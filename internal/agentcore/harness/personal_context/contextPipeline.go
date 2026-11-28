@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -3566,4 +3567,1672 @@ func sortPathsSorted(paths []string) []string {
 	sorted := append([]string{}, paths...)
 	sort.Strings(sorted)
 	return sorted
+}
+
+// 流水线第四块 A：页身份、引用图、可达性、分区契约与校验。
+// Python: context_pipeline.py:112/84/99、3843-3876、3792-3862、6242-6262、
+// 7182-7428、7428-7500、4120-4388、4294-4388、6622-6655、7060-7107、2365-2380。
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// agent 路径上限。Python: context_pipeline.py:112 _MAX_AGENT_CONTEXT_PATH_CHARS
+const maxAgentContextPathChars = 1_024
+
+// 受管主题标记。Python: context_pipeline.py:99
+const managedTopicMarker = "<!-- personal-context:managed-topic -->"
+
+// 回落原因集合。Python: context_pipeline.py:3843 _FALLBACK_REASONS
+var fallbackReasons = map[string]struct{}{
+	"no_readable_semantic_label": {},
+	"generic_or_numeric_only":    {},
+	"invalid_after_sanitization": {},
+}
+
+// 泛化页标签集合。Python: context_pipeline.py:3849 _GENERIC_PAGE_LABELS
+var genericPageLabels = func() map[string]struct{} {
+	labels := map[string]struct{}{}
+	for name := range genericTopicNames {
+		labels[name] = struct{}{}
+	}
+	for _, name := range []string{"body", "content", "document", "documents", "page", "pages",
+		"record", "records", "source", "summary", "低置信", "内容", "摘要", "正文", "无主题", "来源", "记录", "页面"} {
+		labels[name] = struct{}{}
+	}
+	return labels
+}()
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+
+// validationSecretPattern 凭据脱敏。
+// Python: context_pipeline.py:271 _VALIDATION_SECRET
+var validationSecretPattern = regexp.MustCompile(
+	`(?i)(\b(?:token|access[_ -]?token|refresh[_ -]?token|password|passwd|secret|api[_ -]?key|` +
+		`client[_-]?secret|authorization|bearer)\b["']?\s*[:=]\s*["']?)(?:bearer\s+)?[^\s,;&"']+`)
+
+// contextRelativeDiagnosticPattern 上下文相对诊断。
+var contextRelativeDiagnosticPattern = regexp.MustCompile(`\[context-relative [^\]\r\n]{1,480}\]`)
+
+// managedSourceEscapePattern 受管源标记注释转义。
+// Python: context_pipeline.py:6249 re.sub(r"<!--\s*personal-context-managed-source\b", ...)
+var managedSourceEscapePattern = regexp.MustCompile(`(?i)<!--\s*personal-context-managed-source\b`)
+
+// urlPattern / pathLikePattern 清洗用 URL/路径。
+var cleanURLPattern = regexp.MustCompile(`\b\w+://[^\s<>]+|\bwww\.[^\s<>]+`)
+
+var cleanPathPattern = regexp.MustCompile(`(?:^|\s)(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|/)[^\s]+`)
+
+// sourceIDAnywherePattern 任意位置源 ID。
+var sourceIDAnywherePattern = regexp.MustCompile(`src_[0-9a-f]{32}`)
+
+// cjkCountPattern CJK 计数。
+var cjkAllPattern = regexp.MustCompile(`[\x{3400}-\x{9fff}]`)
+
+// asciiWordPattern ascii 词（字母后跟字母数字）。
+var asciiWordPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9]`)
+
+// nonTextPattern 纯数字/符号。
+var nonTextPattern = regexp.MustCompile(`^[\d\W_]+$`)
+
+// sentenceSplitPattern 句子切分。
+var sentenceSplitPattern = regexp.MustCompile(`[\r\n。！？!?；;]+`)
+
+// datePartsPattern 年月形态。
+var yearMonthPattern = regexp.MustCompile(`^\d{4}年\d{2}月$`)
+
+// yearMonthPrefixPattern 年-月前缀。
+var yearMonthPrefixPattern = regexp.MustCompile(`^(\d{4})-(\d{2})`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// RulesSourcePage 组装确定性 rules 页面。
+// Python: context_pipeline.py:6242 _rules_source_page
+func RulesSourcePage(document map[string]any, sourceID string, summaryOverride string, hasSummary bool, titleOverride string, hasTitle bool) string {
+	titleSource := document["title"]
+	if titleSource == nil {
+		titleSource = document["logical_id"]
+	}
+	titleText, _ := titleSource.(string)
+	if titleText == "" {
+		titleText = "来源"
+	}
+	title := markdownLabel(titleText)
+	if hasTitle && titleOverride != "" {
+		title = markdownLabel(titleOverride)
+	}
+	markdownSource, _ := document["markdown"].(string)
+	markdown := strings.TrimRight(markdownSource, " \t\n")
+	markdown = managedSourceEscapePattern.ReplaceAllStringFunc(markdown, func(match string) string {
+		return "&lt;" + strings.TrimPrefix(match, "<")
+	})
+	summaryInput := strings.TrimSpace(shortReferencePattern.ReplaceAllString(markdown, ""))
+	preview := DeterministicBriefingPreview(summaryInput)
+	summary := ""
+	if hasSummary {
+		summary = summaryOverride
+	} else if previewSummary, ok := preview["summary"].(string); ok && strings.TrimSpace(previewSummary) != "" {
+		summary = strings.TrimSpace(previewSummary)
+	} else {
+		summary = emptyDeterministicPreview
+	}
+	comment, _ := managedSourceComment(sourceID)
+	return fmt.Sprintf("# %s\n\n%s\n\n## 摘要\n\n%s\n\n## 正文\n\n%s\n", title, comment, summary, markdown)
+}
+
+// ResolveShortReferences 把 run 令牌替换为最终相对链接。
+// Python: context_pipeline.py:7198 _resolve_short_references
+func ResolveShortReferences(contextRoot string, finalContextRoot string, sourceRoot string, aliasTargets map[string]string) error {
+	if err := assertNoSymlinks(contextRoot); err != nil {
+		return err
+	}
+	type replacement struct {
+		page string
+		data []byte
+	}
+	var replacements []replacement
+	validatedSources := map[string]string{}
+	displayNumbers := map[string]int{}
+	for _, page := range sortedPathsFiltered(walkTreePaths(contextRoot)) {
+		if !pipelinePathIsFile(page) {
+			continue
+		}
+		raw, readErr := os.ReadFile(extendedPath(page))
+		if readErr != nil {
+			return pipelineError("candidate Markdown could not be read for source reference resolution")
+		}
+		text := string(raw)
+		relative, relErr := filepath.Rel(contextRoot, page)
+		if relErr != nil {
+			return relErr
+		}
+		resolved, resolveErr := shortReferenceReplace(text, contextRoot, page, filepath.ToSlash(relative),
+			finalContextRoot, sourceRoot, aliasTargets, validatedSources, displayNumbers)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		if strings.Contains(resolved, "[[ref:") {
+			return pipelineError("candidate contains a malformed or unresolved short source reference")
+		}
+		if resolved != text {
+			replacements = append(replacements, replacement{page: page, data: []byte(resolved)})
+		}
+	}
+	for _, item := range replacements {
+		if err := pipelineAtomicWrite(item.page, item.data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateReferenceGraph 要求每篇 Context Markdown 可达原子源。
+// Python: context_pipeline.py:7307 _validate_reference_graph
+func ValidateReferenceGraph(contextRoot string, finalContextRoot string, sourceRoot string, aliasTargets map[string]string, repairable bool) error {
+	buildError := publishError
+	if repairable {
+		buildError = pipelineError
+	}
+	if err := assertNoSymlinks(contextRoot); err != nil {
+		return err
+	}
+	pages := map[string]string{}
+	for _, page := range walkTreePaths(contextRoot) {
+		if strings.EqualFold(filepath.Ext(page), ".md") && pipelinePathIsFile(page) {
+			relative, relErr := filepath.Rel(contextRoot, page)
+			if relErr != nil {
+				return relErr
+			}
+			pages[filepath.ToSlash(relative)] = page
+		}
+	}
+	if _, exists := pages["description.md"]; !exists {
+		return buildError("candidate root description.md is missing")
+	}
+	contextEdges := map[string]map[string]struct{}{}
+	sourceEdges := map[string]map[string]struct{}{}
+	pageTexts := map[string]string{}
+	var relativeList []string
+	for relative := range pages {
+		relativeList = append(relativeList, relative)
+	}
+	sort.Strings(relativeList)
+	for _, relative := range relativeList {
+		contextEdges[relative] = map[string]struct{}{}
+		sourceEdges[relative] = map[string]struct{}{}
+		raw, readErr := os.ReadFile(extendedPath(pages[relative]))
+		if readErr != nil {
+			return buildError("candidate Markdown reference graph could not be read")
+		}
+		text := string(raw)
+		pageTexts[relative] = text
+		if strings.Contains(shortReferencePattern.ReplaceAllString(text, ""), "[[ref:") {
+			return buildError("candidate contains a malformed or unresolved short source reference")
+		}
+		referenceText := MarkdownReferenceTextP(text)
+		for _, tokenMatch := range shortReferencePattern.FindAllString(referenceText, -1) {
+			sourceID, known := aliasTargets[tokenMatch]
+			if aliasTargets == nil || !known {
+				return buildError("candidate contains an unknown short source reference")
+			}
+			if _, err := referenceSourcePath(sourceRoot, sourceID); err != nil {
+				return err
+			}
+			sourceEdges[relative][sourceID] = struct{}{}
+		}
+		for _, rawTarget := range pipelineLinkTargets(referenceText) {
+			kind, target, classErr := classifyReferenceTarget(rawTarget, relative, contextRoot, finalContextRoot, sourceRoot)
+			if classErr != nil {
+				return classErr
+			}
+			if kind == "" {
+				continue
+			}
+			if kind == "source" {
+				sourceEdges[relative][target] = struct{}{}
+			} else if target == relative {
+				return buildError("candidate Markdown contains a self-reference")
+			} else {
+				contextEdges[relative][target] = struct{}{}
+			}
+		}
+	}
+	// 目录描述页必须链接全部直接子节点。
+	directoriesSet := map[string]struct{}{".": {}}
+	for relative := range pages {
+		directoriesSet[posixDir(relative)] = struct{}{}
+	}
+	var directories []string
+	for directory := range directoriesSet {
+		directories = append(directories, directory)
+	}
+	sort.Slice(directories, func(i, j int) bool {
+		pi, pj := len(strings.Split(directories[i], "/")), len(strings.Split(directories[j], "/"))
+		if pi != pj {
+			return pi < pj
+		}
+		return directories[i] < directories[j]
+	})
+	for _, directory := range directories {
+		description := "description.md"
+		if directory != "." {
+			description = directory + "/description.md"
+		}
+		if _, exists := pages[description]; !exists {
+			return buildError("candidate Context directory is missing description.md")
+		}
+		expected := map[string]struct{}{}
+		for matchedRelative := range pages {
+			if posixDir(matchedRelative) == directory &&
+				!strings.EqualFold(path.Base(matchedRelative), "description.md") {
+				expected[matchedRelative] = struct{}{}
+			}
+		}
+		for child := range directoriesSet {
+			if child != directory && posixDir(child) == directory {
+				expected[child+"/description.md"] = struct{}{}
+			}
+		}
+		for target := range expected {
+			if _, linked := contextEdges[description][target]; !linked {
+				return buildError("candidate description.md does not link every direct child")
+			}
+		}
+	}
+	// 根可达 + 原子源可达闭包。
+	reachableFromRoot := map[string]struct{}{}
+	pending := []string{"description.md"}
+	for len(pending) > 0 {
+		current := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if _, seen := reachableFromRoot[current]; seen {
+			continue
+		}
+		reachableFromRoot[current] = struct{}{}
+		for target := range contextEdges[current] {
+			if _, seen := reachableFromRoot[target]; !seen {
+				pending = append(pending, target)
+			}
+		}
+	}
+	if len(reachableFromRoot) != len(pages) {
+		return buildError("candidate Context contains an orphan Markdown page")
+	}
+	sourceReachable := map[string]struct{}{}
+	for relative, targets := range sourceEdges {
+		if len(targets) > 0 {
+			sourceReachable[relative] = struct{}{}
+		}
+	}
+	for {
+		expanded := map[string]struct{}{}
+		for relative := range sourceReachable {
+			expanded[relative] = struct{}{}
+		}
+		for relative, targets := range contextEdges {
+			for target := range targets {
+				if _, hit := sourceReachable[target]; hit {
+					expanded[relative] = struct{}{}
+					break
+				}
+			}
+		}
+		if len(expanded) == len(sourceReachable) {
+			break
+		}
+		sourceReachable = expanded
+	}
+	if len(sourceReachable) != len(pages) {
+		var stranded []string
+		for relative := range pages {
+			if _, hit := sourceReachable[relative]; !hit {
+				stranded = append(stranded, relative)
+			}
+		}
+		sort.Strings(stranded)
+		details := ""
+		limit := len(stranded)
+		if limit > 5 {
+			limit = 5
+		}
+		for _, relative := range stranded[:limit] {
+			if inertReferenceTokenPresent(pageTexts[relative]) {
+				details += relative + " (contains inert [ref:N] text; use [[ref:N]] instead); "
+			} else {
+				details += relative + "; "
+			}
+		}
+		remainder := ""
+		if len(stranded) > 5 {
+			remainder = fmt.Sprintf(" (+%d more)", len(stranded)-5)
+		}
+		return buildError("candidate Context contains a reference chain without an atomic source: " +
+			details + remainder)
+	}
+	return nil
+}
+
+// SourceIDsReachableFromPage 页面可达的原子源集合。
+// Python: context_pipeline.py:7428 _source_ids_reachable_from_page
+func SourceIDsReachableFromPage(contextRoot string, finalContextRoot string, sourceRoot string, pageRelative string, aliasTargets map[string]string) (map[string]struct{}, error) {
+	logicalContextRoot := contextRoot
+	if finalContextRoot != "" {
+		logicalContextRoot = finalContextRoot
+	}
+	pending := []string{pageRelative}
+	visited := map[string]struct{}{}
+	sources := map[string]struct{}{}
+	for len(pending) > 0 {
+		relative := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if _, seen := visited[relative]; seen {
+			continue
+		}
+		visited[relative] = struct{}{}
+		validatedRelative, err := validatedRelativePath(relative, "existing Context page path")
+		if err != nil {
+			return nil, err
+		}
+		raw, readErr := os.ReadFile(filepath.Join(contextRoot, filepath.FromSlash(validatedRelative)))
+		if readErr != nil {
+			return nil, pipelineError("existing Context reference graph could not be read")
+		}
+		markdown := string(raw)
+		markers := managedSourceMarkerPattern.FindAllStringSubmatch(markdown, -1)
+		if len(markers) > 1 {
+			return nil, pipelineError("managed source identity is duplicated in one Context page")
+		}
+		relatedBegin, relatedFinish, boundsErr := managedBlockBounds(markdown, relatedStart, relatedEnd)
+		if len(markers) > 0 {
+			sources[markers[0][1]] = struct{}{}
+			continue
+		}
+		if boundsErr == nil && (relatedBegin > 0 || relatedFinish > 0) {
+			markdown = markdown[:relatedBegin] + markdown[relatedFinish:]
+		}
+		referenceText := MarkdownReferenceTextP(markdown)
+		if aliasTargets != nil {
+			for _, token := range shortReferencePattern.FindAllString(referenceText, -1) {
+				if sourceID, known := aliasTargets[token]; known {
+					sources[sourceID] = struct{}{}
+				}
+			}
+		}
+		for _, rawTarget := range pipelineLinkTargets(referenceText) {
+			kind, target, classErr := classifyReferenceTarget(rawTarget, relative, contextRoot, logicalContextRoot, sourceRoot)
+			if classErr != nil {
+				return nil, classErr
+			}
+			if kind == "" {
+				continue
+			}
+			if kind == "source" {
+				sources[target] = struct{}{}
+			} else if !strings.EqualFold(path.Base(target), "description.md") {
+				if _, seen := visited[target]; !seen {
+					pending = append(pending, target)
+				}
+			}
+		}
+	}
+	return sources, nil
+}
+
+// PageSourceMetadata 页面可达的原子源元数据列表。
+// Python: context_pipeline.py:3931 _page_source_metadata
+func PageSourceMetadata(contextRoot string, finalContextRoot string, sourceRoot string, pageRelative string, aliasTargets map[string]string) ([]map[string]string, error) {
+	sourceIDs, err := SourceIDsReachableFromPage(contextRoot, finalContextRoot, sourceRoot, pageRelative, aliasTargets)
+	if err != nil {
+		return nil, err
+	}
+	var sortedIDs []string
+	for sourceID := range sourceIDs {
+		sortedIDs = append(sortedIDs, sourceID)
+	}
+	sort.Strings(sortedIDs)
+	metadata := make([]map[string]string, 0, len(sortedIDs))
+	for _, sourceID := range sortedIDs {
+		record, recordErr := ReadSourceMetadata(filepath.Join(sourceRoot, sourceID+".md"))
+		if recordErr != nil {
+			return nil, recordErr
+		}
+		metadata = append(metadata, record)
+	}
+	return metadata, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// inertReferenceTokenPresent 惰性 ref 文本判定（RE2 无 lookbehind，手写）。
+// Python: context_pipeline.py:84 _INERT_REFERENCE_TOKEN
+func inertReferenceTokenPresent(text string) bool {
+	for _, loc := range regexp.MustCompile(`\[ref:(0|[1-9][0-9]*)\]`).FindAllStringIndex(text, -1) {
+		start := loc[0]
+		end := loc[1]
+		precededByBracket := start > 0 && text[start-1] == '['
+		followedByBracket := end < len(text) && text[end] == ']'
+		followedByParen := end < len(text) && text[end] == '('
+		if !precededByBracket && !followedByBracket && !followedByParen {
+			return true
+		}
+	}
+	return false
+}
+
+// posixDir POSIX 目录部分（"." 保留）。
+func posixDir(relative string) string {
+	dir := path.Dir(relative)
+	if dir == "." {
+		return "."
+	}
+	return dir
+}
+
+// pipelineLinkTargets 提取链接目标串（_MARKDOWN_LINK 带目的地捕获）。
+func pipelineLinkTargets(text string) []string {
+	var targets []string
+	offset := 0
+	for {
+		rest := text[offset:]
+		loc := markdownLinkTokenPattern.FindStringSubmatchIndex(rest)
+		if loc == nil {
+			break
+		}
+		// 目的地捕获组：token 模式仅 1 个捕获组（angle|bare 二选一）。
+		target := ""
+		for group := 1; group < len(loc)/2; group++ {
+			if loc[group*2] >= 0 {
+				target = rest[loc[group*2]:loc[group*2+1]]
+				break
+			}
+		}
+		if loc[0] == 0 || rest[loc[0]-1] != '!' {
+			targets = append(targets, target)
+		}
+		if loc[1] == loc[0] {
+			offset++
+		} else {
+			offset += loc[1]
+		}
+	}
+	return targets
+}
+
+// sortedPathsFiltered 路径排序过滤（.md）。
+func sortedPathsFiltered(paths []string) []string {
+	var result []string
+	for _, path := range paths {
+		if strings.EqualFold(filepath.Ext(path), ".md") {
+			result = append(result, path)
+		}
+	}
+	sort.Strings(result)
+	return result
+}
+
+// referenceSourcePath 校验并返回源元数据路径。
+// Python: context_pipeline.py:7182 _reference_source_path
+func referenceSourcePath(sourceRoot string, sourceID string) (string, error) {
+	if !sourceMetadataIDPattern.MatchString(sourceID) {
+		return "", pipelineError("candidate atomic source ID is invalid")
+	}
+	sourcePath := filepath.Join(sourceRoot, sourceID+".md")
+	if _, err := ReadSourceMetadata(sourcePath); err != nil {
+		return "", pipelineError("candidate atomic source metadata is missing or invalid")
+	}
+	return sourcePath, nil
+}
+
+// shortReferenceReplace 单页短引用替换体。
+// Python: context_pipeline.py:7229 _short_reference_replacer
+func shortReferenceReplace(text string, contextRoot string, currentPage string, currentRelative string,
+	finalContextRoot string, sourceRoot string, aliasTargets map[string]string,
+	validatedSources map[string]string, displayNumbers map[string]int) (string, error) {
+	var err error
+	replaced := shortReferencePattern.ReplaceAllStringFunc(text, func(token string) string {
+		if err != nil {
+			return token
+		}
+		sourceID, known := aliasTargets[token]
+		if !known {
+			err = pipelineError("candidate contains an unknown short source reference")
+			return token
+		}
+		sourcePath, cached := validatedSources[sourceID]
+		if !cached {
+			sourcePath, err = referenceSourcePath(sourceRoot, sourceID)
+			if err != nil {
+				return token
+			}
+			validatedSources[sourceID] = sourcePath
+		}
+		pagePath := filepath.Join(finalContextRoot, filepath.FromSlash(currentRelative))
+		relativeTarget, relErr := filepath.Rel(filepath.Dir(pagePath), sourcePath)
+		if relErr != nil {
+			err = pipelineError("candidate source reference cannot be made relative")
+			return token
+		}
+		relativeTarget = strings.ReplaceAll(relativeTarget, "\\", "/")
+		displayNumber, exists := displayNumbers[sourceID]
+		if !exists {
+			displayNumber = len(displayNumbers) + 1
+			displayNumbers[sourceID] = displayNumber
+		}
+		return fmt.Sprintf("[来源%d](%s)", displayNumber, markdownLinkTarget(relativeTarget))
+	})
+	if err != nil {
+		return "", err
+	}
+	return replaced, nil
+}
+
+// classifyReferenceTarget 分类引用目标（context | source | 空跳过）。
+// Python: context_pipeline.py:7270 _classify_reference_target
+func classifyReferenceTarget(rawTarget string, pageRelative string, contextRoot string, finalContextRoot string, sourceRoot string) (string, string, error) {
+	destination := markdownDestination(rawTarget)
+	if destination == "" {
+		return "", "", nil
+	}
+	if len([]rune(destination)) > maxAgentContextPathChars {
+		return "", "", pipelineError("candidate Markdown reference path exceeds the safety limit")
+	}
+	if strings.HasPrefix(destination, "/") || strings.HasPrefix(destination, "\\") ||
+		strings.Contains(destination, "\\") || windowsDriveFullPattern.MatchString(destination) {
+		return "", "", pipelineError("candidate Markdown reference leaves the allowed roots")
+	}
+	if uriSchemePattern.MatchString(destination) {
+		return "", "", nil
+	}
+	if strings.ToLower(path.Ext(destination)) != ".md" {
+		return "", "", nil
+	}
+	logicalContextRoot, _ := filepath.Abs(finalContextRoot)
+	logicalSourceRoot, _ := filepath.Abs(sourceRoot)
+	logicalPage := filepath.Join(logicalContextRoot, filepath.FromSlash(pageRelative))
+	logicalTarget, _ := filepath.Abs(filepath.Join(filepath.Dir(logicalPage), destination))
+	if withinRoot(logicalTarget, logicalContextRoot) {
+		relative, relErr := filepath.Rel(logicalContextRoot, logicalTarget)
+		if relErr != nil {
+			return "", "", nil
+		}
+		relative = filepath.ToSlash(relative)
+		if strings.ToLower(path.Ext(relative)) != ".md" {
+			return "", "", nil
+		}
+		candidateTarget := filepath.Join(contextRoot, filepath.FromSlash(relative))
+		if !pipelinePathIsFile(candidateTarget) || pipelinePathIsLinkOrReparse(candidateTarget) {
+			return "", "", pipelineError("candidate Markdown reference target is missing")
+		}
+		return "context", relative, nil
+	}
+	if withinRoot(logicalTarget, logicalSourceRoot) {
+		relative, relErr := filepath.Rel(logicalSourceRoot, logicalTarget)
+		if relErr != nil {
+			return "", "", pipelineError("candidate Markdown reference leaves the allowed roots")
+		}
+		if len(strings.Split(filepath.ToSlash(relative), "/")) != 1 || strings.ToLower(path.Ext(relative)) != ".md" {
+			return "", "", pipelineError("candidate atomic source reference is invalid")
+		}
+		sourceID := strings.TrimSuffix(filepath.Base(relative), filepath.Ext(relative))
+		if _, err := referenceSourcePath(sourceRoot, sourceID); err != nil {
+			return "", "", err
+		}
+		return "source", sourceID, nil
+	}
+	return "", "", pipelineError("candidate Markdown reference leaves the allowed roots")
+}
+
+// withinRoot target 是否位于 root 之下（含相等）。
+func withinRoot(target string, root string) bool {
+	relative, err := filepath.Rel(root, target)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+// balancedCleanText 发布校验清洗文本（凭据/路径/URL/源 ID 脱敏）。
+// Python: context_pipeline.py:6622 _balanced_clean_text
+func balancedCleanText(markdown string) string {
+	text := markdown
+	for _, pair := range [][2]string{
+		{directoryDescriptionStart, directoryDescriptionEnd},
+		{directoryOverviewStart, directoryOverviewEnd},
+		{rootNavigationStart, rootNavigationEnd},
+		{sourceLinksStart, sourceLinksEnd},
+		{topicLinksStart, topicLinksEnd},
+		{relatedStart, relatedEnd},
+	} {
+		begin, finish, boundsErr := managedBlockBounds(text, pair[0], pair[1])
+		if boundsErr == nil && (begin > 0 || finish > 0) {
+			text = text[:begin] + text[finish:]
+		}
+	}
+	text = htmlCommentPattern.ReplaceAllString(text, " ")
+	text = shortReferencePattern.ReplaceAllString(text, " ")
+	text = markdownInlineLinkPattern.ReplaceAllStringFunc(text, func(match string) string {
+		sub := markdownInlineLinkPattern.FindStringSubmatch(match)
+		if regexp.MustCompile(`^来源\d+$`).MatchString(sub[1]) && sourceIDAnywherePattern.MatchString(sub[2]) {
+			return " "
+		}
+		return sub[1]
+	})
+	text = cleanURLPattern.ReplaceAllString(text, " ")
+	text = cleanPathPattern.ReplaceAllString(text, " ")
+	text = validationSecretPattern.ReplaceAllString(text, "$1[REDACTED]")
+	text = sourceIDAnywherePattern.ReplaceAllString(text, "[SOURCE]")
+	return strings.TrimSpace(text)
+}
+
+// readableTopicIdentity 可读主题身份。
+// Python: context_pipeline.py:7066 _readable_topic_identity
+func readableTopicIdentity(value string) string {
+	label := strings.Join(strings.Fields(norm.NFKC.String(markdownLabel(value))), " ")
+	label = strings.Trim(label, labelTrimChars)
+	if label == "" {
+		return ""
+	}
+	if _, generic := genericPageLabels[strings.ToLower(label)]; generic {
+		return ""
+	}
+	// Python re.UNICODE 下 \w 含 CJK 字母：无字母/数字/下划线才算纯符号。
+	hasWordCharacter := false
+	for _, character := range label {
+		if unicode.IsLetter(character) || unicode.IsDigit(character) || character == '_' {
+			hasWordCharacter = true
+			break
+		}
+	}
+	if !hasWordCharacter {
+		return ""
+	}
+	cjkCount := len(cjkAllPattern.FindAllString(label, -1))
+	hasReadable := cjkCount >= 2 || asciiWordPattern.MatchString(label)
+	if !hasReadable {
+		return ""
+	}
+	return label
+}
+
+// readableTopicCandidate 可读主题候选名。
+// Python: context_pipeline.py:7082 _readable_topic_candidate
+func readableTopicCandidate(value string) (string, error) {
+	identity := readableTopicIdentity(value)
+	if identity == "" {
+		return "", nil
+	}
+	return safeSemanticName(identity)
+}
+
+// semanticTopicIdentity 语义主题身份（标题→标题组→预览句）。
+// Python: context_pipeline.py:7087 _semantic_topic_identity
+func semanticTopicIdentity(title string, headings []string, preview string) string {
+	for _, value := range append([]string{title}, headings...) {
+		if identity := readableTopicIdentity(value); identity != "" {
+			return identity
+		}
+	}
+	for _, value := range sentenceSplitPattern.Split(preview, -1) {
+		if identity := readableTopicIdentity(value); identity != "" {
+			return identity
+		}
+	}
+	return ""
+}
+
+// semanticTopicName 语义主题名。
+// Python: context_pipeline.py:7098 _semantic_topic_name
+func semanticTopicName(title string, headings []string, preview string) (string, error) {
+	identity := semanticTopicIdentity(title, headings, preview)
+	if identity == "" {
+		return "", nil
+	}
+	return safeSemanticName(identity)
+}
+
+// semanticPageStem 语义页干。
+// Python: context_pipeline.py:2365 _semantic_page_stem
+func semanticPageStem(title string, suffix string) (string, error) {
+	base, err := safeSemanticName(title)
+	if err != nil {
+		return "", err
+	}
+	return truncateSemanticContextSegment(base, suffix)
+}
+
+// uniqueSemanticPagePath 无冲突页路径。
+// Python: context_pipeline.py:2372 _unique_semantic_page_path
+func uniqueSemanticPagePath(directory string, title string, sourceID string) (string, error) {
+	clampSeed := func(n int) string {
+		if n > len(sourceID) {
+			return sourceID
+		}
+		return sourceID[:n]
+	}
+	for _, suffix := range []string{"", clampSeed(12), clampSeed(16), clampSeed(20)} {
+		stem, err := semanticPageStem(title, suffix)
+		if err != nil {
+			return "", err
+		}
+		candidate := filepath.Join(directory, stem+".md")
+		if strings.EqualFold(filepath.Base(candidate), "description.md") {
+			continue
+		}
+		if !pipelinePathExists(candidate) {
+			return candidate, nil
+		}
+	}
+	return "", pipelineError("semantic Context page conflicts with existing pages")
+}
+
+// contextPageIdentity 稳定页身份（受管源标记优先，否则内容哈希）。
+// Python: context_pipeline.py:3792 _context_page_identity
+func contextPageIdentity(page string) (string, error) {
+	raw, err := os.ReadFile(extendedPath(page))
+	if err != nil {
+		return "", pipelineError("Context page identity could not be read")
+	}
+	markdown := string(raw)
+	markers := managedSourceMarkerPattern.FindAllStringSubmatch(markdown, -1)
+	if len(markers) > 1 {
+		return "", pipelineError("managed source identity is duplicated in one Context page")
+	}
+	if len(markers) == 1 {
+		return markers[0][1], nil
+	}
+	semanticText := markdown
+	for _, pair := range [][2]string{
+		{rootNavigationStart, rootNavigationEnd},
+		{directoryOverviewStart, directoryOverviewEnd},
+		{sourceLinksStart, sourceLinksEnd},
+		{topicLinksStart, topicLinksEnd},
+		{relatedStart, relatedEnd},
+	} {
+		begin, finish, boundsErr := managedBlockBounds(semanticText, pair[0], pair[1])
+		if boundsErr == nil && (begin > 0 || finish > 0) {
+			semanticText = semanticText[:begin] + semanticText[finish:]
+		}
+	}
+	semanticText = htmlCommentPattern.ReplaceAllString(semanticText, " ")
+	semanticText = markdownInlineLinkPattern.ReplaceAllString(semanticText, "$1")
+	semanticText = strings.Join(strings.Fields(norm.NFKC.String(semanticText)), " ")
+	sum := sha256.Sum256([]byte(semanticText))
+	return fmt.Sprintf("page_%s", hex.EncodeToString(sum[:])[:32]), nil
+}
+
+// contextPagePathsByIdentity 身份 → 相对路径（重复身份加摘要后缀）。
+// Python: context_pipeline.py:3820 _context_page_paths_by_identity
+func contextPagePathsByIdentity(contextRoot string) (map[string]string, error) {
+	pages, err := contextOrdinaryPages(contextRoot)
+	if err != nil {
+		return nil, err
+	}
+	rawByRelative := map[string]string{}
+	relativesByIdentity := map[string][]string{}
+	for _, page := range pages {
+		relative, relErr := filepath.Rel(contextRoot, page)
+		if relErr != nil {
+			return nil, relErr
+		}
+		relative = filepath.ToSlash(relative)
+		identity, idErr := contextPageIdentity(page)
+		if idErr != nil {
+			return nil, idErr
+		}
+		rawByRelative[relative] = identity
+		relativesByIdentity[identity] = append(relativesByIdentity[identity], relative)
+	}
+	result := map[string]string{}
+	var identities []string
+	for identity := range relativesByIdentity {
+		identities = append(identities, identity)
+	}
+	sort.Strings(identities)
+	for _, identity := range identities {
+		relatives := relativesByIdentity[identity]
+		if len(relatives) == 1 {
+			result[identity] = relatives[0]
+			continue
+		}
+		if strings.HasPrefix(identity, "src_") {
+			return nil, pipelineError("managed source identity is duplicated across Context pages")
+		}
+		sort.Slice(relatives, func(i, j int) bool {
+			return identifierLess(relatives[i], relatives[j])
+		})
+		for _, relative := range relatives {
+			result[fmt.Sprintf("%s-%s", identity, Digest(relative)[:8])] = relative
+		}
+	}
+	return result, nil
+}
+
+// pageSemanticPartition 共享可读标签契约分区。
+// Python: context_pipeline.py:4096 _page_semantic_partition
+func pageSemanticPartition(markdown string, metadataLoader func() ([]map[string]string, error)) (string, string, string, error) {
+	headings, preview := semanticMarkdownParts(markdown)
+	sawNonempty := false
+	sawInvalid := false
+	label := ""
+	for _, heading := range headings {
+		level := parseLevel(heading[0])
+		if level != 1 {
+			continue
+		}
+		candidate, state := pageLabelCandidateExtended(heading[1])
+		sawNonempty = sawNonempty || state != "empty"
+		sawInvalid = sawInvalid || state == "invalid"
+		if candidate != "" {
+			label = candidate
+			break
+		}
+	}
+	if label == "" {
+		metadata, loaderErr := metadataLoader()
+		if loaderErr != nil {
+			return "", "", "", loaderErr
+		}
+		var candidates []string
+		for _, item := range metadata {
+			candidates = append(candidates, sourceTitleLabel(item), sourceFilenameLabel(item))
+		}
+		for _, heading := range headings {
+			level := parseLevel(heading[0])
+			if level == 2 || level == 3 {
+				candidates = append(candidates, heading[1])
+			}
+		}
+		for _, value := range sentenceSplitPattern.Split(preview, -1) {
+			if strings.TrimSpace(value) != "" {
+				candidates = append(candidates, value)
+			}
+		}
+		for _, value := range candidates {
+			candidate, state := pageLabelCandidateExtended(value)
+			sawNonempty = sawNonempty || state != "empty"
+			sawInvalid = sawInvalid || state == "invalid"
+			if candidate != "" {
+				label = candidate
+				break
+			}
+		}
+	}
+	if label != "" {
+		return "normal", label, "", nil
+	}
+	reason := "no_readable_semantic_label"
+	if sawInvalid {
+		reason = "invalid_after_sanitization"
+	} else if sawNonempty {
+		reason = "generic_or_numeric_only"
+	}
+	return "fallback", "", reason, nil
+}
+
+// pageLabelCandidateExtended 三态候选（含 invalid 状态）。
+// Python: _page_label_candidate 的 invalid 分支（标签含控制字符时）。
+func pageLabelCandidateExtended(value string) (string, string) {
+	candidate, reason := pageLabelCandidate(value)
+	if candidate == "" && reason == "generic" {
+		// 无控制字符输入下 Python 不会判 invalid；保留 generic 语义。
+		return "", "generic"
+	}
+	return candidate, reason
+}
+
+// contextPagePartition 既有页分区（基线路径保护）。
+// Python: context_pipeline.py:4140 _context_page_partition
+func contextPagePartition(page string, contextRoot string, finalContextRoot string, sourceRoot string, baselineRelative string, allowExistingFallbackPromotion bool, aliasTargets map[string]string) (string, string, string, error) {
+	raw, err := os.ReadFile(extendedPath(page))
+	if err != nil {
+		return "", "", "", pipelineError("Context page could not be read for semantic partitioning")
+	}
+	pageRelative, relErr := filepath.Rel(contextRoot, page)
+	if relErr != nil {
+		return "", "", "", relErr
+	}
+	partition, label, reason, partErr := pageSemanticPartition(string(raw), func() ([]map[string]string, error) {
+		return PageSourceMetadata(contextRoot, finalContextRoot, sourceRoot, filepath.ToSlash(pageRelative), aliasTargets)
+	})
+	if partErr != nil {
+		return "", "", "", partErr
+	}
+	baselineIsFallback := strings.Contains("/"+baselineRelative+"/", "/待整理/")
+	if baselineRelative != "" && !baselineIsFallback {
+		return "normal", label, "", nil
+	}
+	if baselineIsFallback && !allowExistingFallbackPromotion {
+		return "fallback", "", "no_readable_semantic_label", nil
+	}
+	return partition, label, reason, nil
+}
+
+// parseLevel 标题级别字符串转整数。
+func parseLevel(level string) int {
+	n := 0
+	for _, r := range level {
+		if r < '0' || r > '9' {
+			return 0
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
+}
+
+// prospectiveRulesPagePartition 确定性 rules 页预分区。
+// Python: context_pipeline.py:4183 _prospective_rules_page_partition
+func prospectiveRulesPagePartition(document map[string]any, sourceRoot string, sourceID string) (string, string, string, error) {
+	sourcePath, err := referenceSourcePath(sourceRoot, sourceID)
+	if err != nil {
+		return "", "", "", err
+	}
+	return pageSemanticPartition(RulesSourcePage(document, sourceID, "", false, "", false), func() ([]map[string]string, error) {
+		record, recordErr := ReadSourceMetadata(sourcePath)
+		if recordErr != nil {
+			return nil, recordErr
+		}
+		return []map[string]string{record}, nil
+	})
+}
+
+// fallbackMonthFromValue 首见时间 → 年月。
+// Python: context_pipeline.py:4198 _fallback_month_from_value
+func fallbackMonthFromValue(value string) string {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return ""
+	}
+	parsed, parseErr := time.Parse(time.RFC3339, strings.Replace(text, "Z", "+00:00", 1))
+	if parseErr != nil {
+		match := yearMonthPrefixPattern.FindStringSubmatch(text)
+		if match == nil {
+			return ""
+		}
+		return fmt.Sprintf("%s年%s月", match[1], match[2])
+	}
+	return parsed.UTC().Format("2006年01月")
+}
+
+// fallbackRouteFromMetadata 元数据来源路由（可见待整理路径）。
+// Python: context_pipeline.py:4232 _fallback_route_from_metadata
+func fallbackRouteFromMetadata(metadata []map[string]string, previousRelative string) (string, error) {
+	providerSet := map[string]struct{}{}
+	for _, item := range metadata {
+		provider := strings.TrimSpace(item["provider"])
+		if provider != "" {
+			providerSet[provider] = struct{}{}
+		}
+	}
+	var providers []string
+	for provider := range providerSet {
+		providers = append(providers, provider)
+	}
+	sort.Slice(providers, func(i, j int) bool { return identifierLess(providers[i], providers[j]) })
+	providerName := "未归属"
+	if len(providers) > 1 {
+		providerName = "混合来源"
+	} else if len(providers) == 1 {
+		if display, hasDisplay := providerDisplayNames[providers[0]]; hasDisplay {
+			providerName = display
+		} else {
+			name, err := safeSemanticName(providers[0])
+			if err != nil {
+				return "", err
+			}
+			providerName = name
+		}
+	}
+	observedMonths := map[string]struct{}{}
+	for _, item := range metadata {
+		if month := fallbackMonthFromValue(item["first_seen"]); month != "" {
+			observedMonths[month] = struct{}{}
+		}
+	}
+	var months []string
+	for month := range observedMonths {
+		months = append(months, month)
+	}
+	sort.Strings(months)
+	monthName := ""
+	if len(months) > 0 {
+		monthName = months[0]
+	}
+	if monthName == "" && previousRelative != "" {
+		parts := strings.Split(previousRelative, "/")
+		fallbackIndex := -1
+		for index, part := range parts {
+			if part == "待整理" {
+				fallbackIndex = index
+				break
+			}
+		}
+		if fallbackIndex >= 0 {
+			for _, part := range parts[fallbackIndex+1:] {
+				if yearMonthPattern.MatchString(part) {
+					monthName = part
+					break
+				}
+			}
+		}
+	}
+	if monthName == "" {
+		return "", pipelineError("Context fallback page has no stable first-entry time")
+	}
+	return "待整理/" + providerName + "/" + monthName, nil
+}
+
+// fallbackPageRoute 页级出处回落路由。
+// Python: context_pipeline.py:4214 _fallback_page_route
+func fallbackPageRoute(page string, contextRoot string, finalContextRoot string, sourceRoot string, previousRelative string, aliasTargets map[string]string) (string, error) {
+	pageRelative, relErr := filepath.Rel(contextRoot, page)
+	if relErr != nil {
+		return "", relErr
+	}
+	metadata, err := PageSourceMetadata(contextRoot, finalContextRoot, sourceRoot, filepath.ToSlash(pageRelative), aliasTargets)
+	if err != nil {
+		return "", err
+	}
+	return fallbackRouteFromMetadata(metadata, previousRelative)
+}
+
+// sourceFallbackDirectory agent 回落目录选择。
+// Python: context_pipeline.py:4243 _source_fallback_directory
+func sourceFallbackDirectory(contextRoot string, sourceRoot string, sourceID string, maxPages int, hasMaxPages bool, maxSubdirectories int, hasMaxSub bool) (string, error) {
+	sourcePath, err := referenceSourcePath(sourceRoot, sourceID)
+	if err != nil {
+		return "", err
+	}
+	metadata, err := ReadSourceMetadata(sourcePath)
+	if err != nil {
+		return "", err
+	}
+	route, err := fallbackRouteFromMetadata([]map[string]string{metadata}, "")
+	if err != nil {
+		return "", err
+	}
+	routeRoot := filepath.Join(contextRoot, filepath.FromSlash(route))
+	accepts, err := directoryAcceptsNewPage(routeRoot, maxPages, hasMaxPages)
+	if err != nil {
+		return "", err
+	}
+	if accepts {
+		return routeRoot, nil
+	}
+	directories := contextDirectories(routeRoot)
+	for _, directory := range directories[1:] {
+		acceptsDirectory, pageErr := directoryAcceptsNewPage(directory, maxPages, hasMaxPages)
+		if pageErr != nil {
+			return "", pageErr
+		}
+		if acceptsDirectory {
+			return directory, nil
+		}
+	}
+	for _, parent := range directories {
+		acceptsSub, subErr := directoryAcceptsNewSubdirectory(parent, maxSubdirectories, hasMaxSub)
+		if subErr != nil {
+			return "", subErr
+		}
+		if !acceptsSub {
+			continue
+		}
+		for _, suffix := range []string{"", sourceID[4:12], sourceID[4:16], sourceID[4:20]} {
+			name := "来源导航"
+			if suffix != "" {
+				name, err = truncateSemanticContextSegment("来源导航", suffix)
+				if err != nil {
+					return "", err
+				}
+			}
+			candidate := filepath.Join(parent, name)
+			if !pipelinePathExists(candidate) {
+				return candidate, nil
+			}
+			if pipelinePathIsDir(candidate) && !pipelinePathIsLinkOrReparse(candidate) {
+				acceptsCandidate, pageErr := directoryAcceptsNewPage(candidate, maxPages, hasMaxPages)
+				if pageErr != nil {
+					return "", pageErr
+				}
+				if acceptsCandidate {
+					return candidate, nil
+				}
+			}
+		}
+	}
+	return routeRoot, nil
+}
+
+// partitionViolation 分区违约错误。
+// Python: context_pipeline.py:4287 _partition_violation
+func partitionViolation(relative string, reason string, repairable bool) error {
+	if repairable {
+		return pipelineError(fmt.Sprintf("Context partition violation: %s [%s]", relative, reason))
+	}
+	return publishError(fmt.Sprintf("Context partition violation: %s [%s]", relative, reason))
+}
+
+// validateContextPartitionIntegrity 页级 normal/fallback 分区校验。
+// Python: context_pipeline.py:4294 _validate_context_partition_integrity
+func validateContextPartitionIntegrity(contextRoot string, finalContextRoot string, sourceRoot string, baselineRoot string, aliasTargets map[string]string, repairable bool, baselinePathByIdentity map[string]string) error {
+	baselinePaths := map[string]string{}
+	for identity, relative := range baselinePathByIdentity {
+		baselinePaths[identity] = relative
+	}
+	if len(baselinePaths) == 0 && baselineRoot != "" && pipelinePathIsDir(baselineRoot) {
+		paths, err := contextPagePathsByIdentity(baselineRoot)
+		if err != nil {
+			return err
+		}
+		baselinePaths = paths
+	}
+	pendingRoot := filepath.Join(contextRoot, "待整理")
+	directories := contextDirectories(contextRoot)
+	for _, directory := range directories[1:] {
+		if filepath.Base(directory) == "待整理" && directory != pendingRoot {
+			relative, _ := filepath.Rel(contextRoot, directory)
+			return partitionViolation(filepath.ToSlash(relative), "fallback_root_misplaced", repairable)
+		}
+	}
+	pages, err := contextOrdinaryPages(contextRoot)
+	if err != nil {
+		return err
+	}
+	var pendingPages []string
+	for _, page := range pages {
+		relative, _ := filepath.Rel(contextRoot, page)
+		if strings.Contains(filepath.ToSlash(relative), "待整理") {
+			pendingPages = append(pendingPages, page)
+		}
+	}
+	if pipelinePathIsDir(pendingRoot) && len(pendingPages) == 0 {
+		return partitionViolation("待整理", "empty_fallback_tree", repairable)
+	}
+	if len(pendingPages) > 0 {
+		for _, directory := range directories {
+			if directory == pendingRoot || !withinRoot(directory, pendingRoot) {
+				continue
+			}
+			hasPage := false
+			for _, page := range pendingPages {
+				if withinRoot(page, directory) {
+					hasPage = true
+					break
+				}
+			}
+			if !hasPage {
+				relative, _ := filepath.Rel(contextRoot, directory)
+				return partitionViolation(filepath.ToSlash(relative), "empty_fallback_navigation", repairable)
+			}
+		}
+	}
+	for _, page := range pages {
+		relative, relErr := filepath.Rel(contextRoot, page)
+		if relErr != nil {
+			return relErr
+		}
+		relative = filepath.ToSlash(relative)
+		identity, idErr := contextPageIdentity(page)
+		if idErr != nil {
+			return idErr
+		}
+		baselineRelative, hasBaseline := baselinePaths[identity]
+		baselineIsFallback := hasBaseline && strings.Contains("/"+baselineRelative+"/", "/待整理/")
+		if hasBaseline && baselineIsFallback && relative != baselineRelative {
+			return partitionViolation(relative, "baseline_fallback_path_changed", repairable)
+		}
+		inFallback := strings.Contains("/"+relative+"/", "/待整理/")
+		partition, _, reason, partErr := contextPagePartition(page, contextRoot, finalContextRoot, sourceRoot,
+			baselineRelative, false, aliasTargets)
+		if partErr != nil {
+			return partitionViolation(relative, "fallback_source_metadata_invalid", repairable)
+		}
+		if partition == "normal" {
+			if inFallback {
+				return partitionViolation(relative, "normal_page_in_fallback", repairable)
+			}
+			continue
+		}
+		if _, validReason := fallbackReasons[reason]; !validReason {
+			return partitionViolation(relative, "fallback_reason_invalid", repairable)
+		}
+		if !inFallback {
+			return partitionViolation(relative, "fallback_page_outside_fallback", repairable)
+		}
+		metadata, metaErr := PageSourceMetadata(contextRoot, finalContextRoot, sourceRoot, relative, aliasTargets)
+		if metaErr != nil {
+			return partitionViolation(relative, "fallback_source_metadata_invalid", repairable)
+		}
+		if len(metadata) == 0 {
+			return partitionViolation(relative, "fallback_source_metadata_missing", repairable)
+		}
+		route, routeErr := fallbackRouteFromMetadata(metadata, baselineRelative)
+		if routeErr != nil {
+			return partitionViolation(relative, "fallback_source_time_missing", repairable)
+		}
+		if !strings.HasPrefix("/"+relative+"/", "/"+route+"/") {
+			return partitionViolation(relative, "fallback_route_mismatch", repairable)
+		}
+	}
+	return nil
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// SparseCentroid 稀疏质心（L2 归一）。
+// Python: context_pipeline.py:4388 _sparse_centroid
+func SparseCentroid(vectors []map[string]float64) map[string]float64 {
+	summed := map[string]float64{}
+	for _, vector := range vectors {
+		for term, value := range vector {
+			summed[term] += value
+		}
+	}
+	normSquared := 0.0
+	for _, value := range summed {
+		normSquared += value * value
+	}
+	norm := math.Sqrt(normSquared)
+	if norm <= 0.0 {
+		return map[string]float64{}
+	}
+	center := make(map[string]float64, len(summed))
+	for term, value := range summed {
+		center[term] = value / norm
+	}
+	return center
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// clusterIsSemanticallyCoherent 簇语义内聚性。
+// Python: context_pipeline.py:4397 _cluster_is_semantically_coherent
+func clusterIsSemanticallyCoherent(members []string, vectorsByID map[string]map[string]float64, denseVectorsByID map[string][]float64, sourceDistributionsByID map[string]SourceDistribution, hasAccept bool, acceptScore float64) bool {
+	if len(members) < 2 {
+		return true
+	}
+	threshold := acceptScore
+	if !hasAccept {
+		threshold = semanticAcceptFloor
+	}
+	centerVectors := make([]map[string]float64, len(members))
+	for index, member := range members {
+		centerVectors[index] = vectorsByID[member]
+	}
+	center := SparseCentroid(centerVectors)
+	dense := normalizedDenseVectors(denseVectorsByID, members)
+	var denseCenter []float64
+	if dense != nil {
+		dimensions := len(firstDense(dense))
+		denseSum := make([]float64, dimensions)
+		for _, member := range members {
+			for index, value := range dense[member] {
+				denseSum[index] += value
+			}
+		}
+		normSquared := 0.0
+		for _, value := range denseSum {
+			normSquared += value * value
+		}
+		norm := math.Sqrt(normSquared)
+		if norm > 0.0 {
+			denseCenter = make([]float64, dimensions)
+			for index, value := range denseSum {
+				denseCenter[index] = value / norm
+			}
+		}
+	}
+	sources := sourceDistributionsByID
+	var memberSources []SourceDistribution
+	for _, member := range members {
+		memberSources = append(memberSources, sources[member])
+	}
+	centerSource := MeanSourceDistribution(memberSources)
+	for _, member := range members {
+		cosine := 0.0
+		hasCosine := false
+		if dense != nil && denseCenter != nil {
+			cosine, hasCosine = CosineSimilarity(dense[member], denseCenter)
+		}
+		score := SourceAwareScore(
+			FusedSemanticScore(SparseVectorCosine(vectorsByID[member], center), cosine, hasCosine),
+			sources[member], centerSource)
+		if score < threshold {
+			return false
+		}
+	}
+	return true
+}
+
+// hierarchyNodeKey 节点排序键（首成员）。
+// Python: context_pipeline.py:4581 _hierarchy_node_key
+func hierarchyNodeKey(node hierarchyNode) string {
+	return node.Members[0]
+}
+
+// hierarchyNode 层级节点。
+// Python: build_context_slice 内 nodes dict 结构（members/vector/children/source）。
+type hierarchyNode struct {
+	Members  []string
+	Vector   map[string]float64
+	Children []hierarchyNode
+	Source   SourceDistribution
+}
+
+// partitionHierarchyLevel 层级分组（最远中心 + 容量分配）。
+// Python: context_pipeline.py:4585 _partition_hierarchy_level
+func partitionHierarchyLevel(nodes []hierarchyNode, maxSubdirectories int) []hierarchyNode {
+	groupCount := int(math.Ceil(float64(len(nodes)) / float64(maxSubdirectories)))
+	ordered := append([]hierarchyNode{}, nodes...)
+	sort.Slice(ordered, func(i, j int) bool {
+		return hierarchyNodeKey(ordered[i]) < hierarchyNodeKey(ordered[j])
+	})
+	centers := []hierarchyNode{ordered[0]}
+	nodeEqual := func(a hierarchyNode, b hierarchyNode) bool {
+		return a.Members[0] == b.Members[0]
+	}
+	for len(centers) < groupCount {
+		var remaining []hierarchyNode
+		for _, node := range ordered {
+			found := false
+			for _, center := range centers {
+				if nodeEqual(node, center) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				remaining = append(remaining, node)
+			}
+		}
+		bestKey := ""
+		var bestNode hierarchyNode
+		bestMax := -1.0
+		for _, node := range remaining {
+			maxScore := -1.0
+			for _, center := range centers {
+				score := SourceAwareScore(SparseVectorCosine(node.Vector, center.Vector), node.Source, center.Source)
+				if score > maxScore {
+					maxScore = score
+				}
+			}
+			if bestMax < 0 || maxScore < bestMax ||
+				(math.Abs(maxScore-bestMax) <= 1e-12 && hierarchyNodeKey(node) < bestKey) {
+				bestMax = maxScore
+				bestKey = hierarchyNodeKey(node)
+				bestNode = node
+			}
+		}
+		centers = append(centers, bestNode)
+	}
+	groups := make([][]hierarchyNode, len(centers))
+	for index, center := range centers {
+		groups[index] = []hierarchyNode{center}
+	}
+	type rankedItem struct {
+		negBest   float64
+		negMargin float64
+		key       string
+		node      hierarchyNode
+		choices   []int
+	}
+	var ranked []rankedItem
+	for _, node := range ordered {
+		isCenter := false
+		for _, center := range centers {
+			if nodeEqual(node, center) {
+				isCenter = true
+				break
+			}
+		}
+		if isCenter {
+			continue
+		}
+		scores := make([]float64, len(centers))
+		for index, center := range centers {
+			scores[index] = SourceAwareScore(SparseVectorCosine(node.Vector, center.Vector), node.Source, center.Source)
+		}
+		choices := make([]int, len(scores))
+		for index := range scores {
+			choices[index] = index
+		}
+		sort.Slice(choices, func(i, j int) bool {
+			if scores[choices[i]] != scores[choices[j]] {
+				return scores[choices[i]] > scores[choices[j]]
+			}
+			return choices[i] < choices[j]
+		})
+		best := scores[choices[0]]
+		second := 0.0
+		if len(choices) > 1 {
+			second = scores[choices[1]]
+		}
+		ranked = append(ranked, rankedItem{negBest: -best, negMargin: -(best - second), key: hierarchyNodeKey(node), node: node, choices: choices})
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		a, b := ranked[i], ranked[j]
+		if a.negBest != b.negBest {
+			return a.negBest < b.negBest
+		}
+		if a.negMargin != b.negMargin {
+			return a.negMargin < b.negMargin
+		}
+		return a.key < b.key
+	})
+	for _, item := range ranked {
+		for _, index := range item.choices {
+			if len(groups[index]) < maxSubdirectories {
+				groups[index] = append(groups[index], item.node)
+				break
+			}
+		}
+	}
+	var parents []hierarchyNode
+	for _, group := range groups {
+		sort.Slice(group, func(i, j int) bool {
+			return hierarchyNodeKey(group[i]) < hierarchyNodeKey(group[j])
+		})
+		if len(group) == 1 {
+			parents = append(parents, group[0])
+			continue
+		}
+		var members []string
+		var childVectors []map[string]float64
+		var childSources []SourceDistribution
+		for _, child := range group {
+			members = append(members, child.Members...)
+			childVectors = append(childVectors, child.Vector)
+			for range child.Members {
+				childSources = append(childSources, child.Source)
+			}
+		}
+		sort.Slice(members, func(i, j int) bool {
+			return identifierLess(members[i], members[j])
+		})
+		parents = append(parents, hierarchyNode{
+			Members:  members,
+			Vector:   SparseCentroid(childVectors),
+			Children: group,
+			Source:   MeanSourceDistribution(childSources),
+		})
+	}
+	sort.Slice(parents, func(i, j int) bool {
+		return hierarchyNodeKey(parents[i]) < hierarchyNodeKey(parents[j])
+	})
+	return parents
+}
+
+// BuildHierarchicalClusterTree 容量约束层级簇树。
+// Python: context_pipeline.py:4665 _build_hierarchical_cluster_tree。
+// acceptScore 用 hasAccept 区分 Python None。
+func BuildHierarchicalClusterTree(vectorsByID map[string]map[string]float64, maxPagesPerDirectory int, maxSubdirectoriesPerDirectory int, maxRootNodes int, hasMaxRoot bool, denseVectorsByID map[string][]float64, sourceDistributionsByID map[string]SourceDistribution, hasAccept bool, acceptScore float64, affinityGroups [][]string) ([][]string, []hierarchyNode, error) {
+	targetMembers := maxPagesPerDirectory
+	rounded := int(math.Round(float64(maxPagesPerDirectory) * 0.6))
+	if rounded < 1 {
+		rounded = 1
+	}
+	if rounded < targetMembers {
+		targetMembers = rounded
+	}
+	clusters := CapacityConstrainedClusters(vectorsByID, maxPagesPerDirectory, targetMembers,
+		denseVectorsByID, sourceDistributionsByID, hasAccept, acceptScore, affinityGroups)
+	var coherentClusters [][]string
+	for _, cluster := range clusters {
+		if clusterIsSemanticallyCoherent(cluster, vectorsByID, denseVectorsByID, sourceDistributionsByID, hasAccept, acceptScore) {
+			coherentClusters = append(coherentClusters, cluster)
+			continue
+		}
+		for _, member := range cluster {
+			coherentClusters = append(coherentClusters, []string{member})
+		}
+	}
+	sort.Slice(coherentClusters, func(i, j int) bool {
+		return identifierLessFold(coherentClusters[i][0], coherentClusters[j][0])
+	})
+	level := make([]hierarchyNode, len(coherentClusters))
+	for index, cluster := range coherentClusters {
+		vectors := make([]map[string]float64, len(cluster))
+		for memberIndex, member := range cluster {
+			vectors[memberIndex] = vectorsByID[member]
+		}
+		var sources []SourceDistribution
+		for _, member := range cluster {
+			sources = append(sources, sourceDistributionsByID[member])
+		}
+		level[index] = hierarchyNode{
+			Members: cluster,
+			Vector:  SparseCentroid(vectors),
+			Source:  MeanSourceDistribution(sources),
+		}
+	}
+	rootLimit := maxSubdirectoriesPerDirectory
+	if hasMaxRoot {
+		rootLimit = maxRootNodes
+	}
+	if rootLimit < 1 {
+		return nil, nil, pipelineError("hierarchical root capacity must be positive")
+	}
+	for len(level) > rootLimit {
+		level = partitionHierarchyLevel(level, maxSubdirectoriesPerDirectory)
+	}
+	return coherentClusters, level, nil
+}
+
+// semanticClusterName 语义簇名（代表页主题名）。
+// Python: context_pipeline.py:4445 _semantic_cluster_name
+func semanticClusterName(members []string, recordsByID map[string]SemanticRecord, vectorsByID map[string]map[string]float64) (string, error) {
+	centerVectors := make([]map[string]float64, len(members))
+	for index, member := range members {
+		centerVectors[index] = vectorsByID[member]
+	}
+	center := SparseCentroid(centerVectors)
+	sorted := append([]string{}, members...)
+	sort.Slice(sorted, func(i, j int) bool {
+		ci, _ := SparseVectorCosineScore(vectorsByID[sorted[i]], center)
+		cj, _ := SparseVectorCosineScore(vectorsByID[sorted[j]], center)
+		if ci != cj {
+			return ci > cj
+		}
+		return identifierLess(sorted[i], sorted[j])
+	})
+	representative := sorted[0]
+	record := recordsByID[representative]
+	name, err := semanticTopicName(record.Title, record.Headings, record.Preview)
+	if err != nil {
+		return "", err
+	}
+	if name == "" {
+		return safeSemanticName("主题")
+	}
+	return name, nil
+}
+
+// SparseVectorCosineScore 单值包装（len 比较交换后仍取点积）。
+func SparseVectorCosineScore(left map[string]float64, right map[string]float64) (float64, bool) {
+	if len(left) > len(right) {
+		left, right = right, left
+	}
+	dot := 0.0
+	for term, value := range left {
+		dot += value * right[term]
+	}
+	result := math.Max(0.0, math.Min(1.0, dot))
+	return result, true
+}
+
+// oldDirectoryLabel 旧目录语义标签。
+// Python: context_pipeline.py:4462 _old_directory_label
+func oldDirectoryLabel(directory string) (string, error) {
+	description := filepath.Join(directory, "description.md")
+	if pipelinePathIsFile(description) && !pipelinePathIsLinkOrReparse(description) {
+		raw, err := os.ReadFile(extendedPath(description))
+		if err == nil {
+			heading := markdownHeading(string(raw), filepath.Base(directory))
+			return safeSemanticName(heading)
+		}
+	}
+	return safeSemanticName(filepath.Base(directory))
+}
+
+// uniqueReclusterDirectoryName 重组目录唯一名。
+// Python: context_pipeline.py:4475 _unique_recluster_directory_name
+func uniqueReclusterDirectoryName(base string, members []string, usedNames map[string]struct{}) (string, error) {
+	name := base
+	if strings.EqualFold(name, "description.md") {
+		var err error
+		name, err = safeSemanticName(base + "主题")
+		if err != nil {
+			return "", err
+		}
+	} else if _, reserved := reservedContextSegments[strings.ToLower(name)]; reserved {
+		var err error
+		name, err = safeSemanticName(base + "主题")
+		if err != nil {
+			return "", err
+		}
+	}
+	suffixLength := 6
+	for {
+		if _, used := usedNames[strings.ToLower(name)]; !used {
+			break
+		}
+		var err error
+		name, err = truncateSemanticContextSegment(base, Digest(strings.Join(members, "|"))[:suffixLength])
+		if err != nil {
+			return "", err
+		}
+		suffixLength += 2
+	}
+	usedNames[strings.ToLower(name)] = struct{}{}
+	return name, nil
+}
+
+// reclusterNavigationName 重组导航名。
+// Python: context_pipeline.py:4497 _recluster_navigation_name
+func reclusterNavigationName(labels []string, suffix string) (string, error) {
+	if suffix == "" {
+		suffix = "导航"
+	}
+	var representatives []string
+	for _, label := range labels {
+		cleaned := strings.Trim(regexp.MustCompile(`(?:等主题|导航)$`).ReplaceAllString(label, ""), " ·")
+		duplicated := false
+		for _, representative := range representatives {
+			if strings.EqualFold(cleaned, representative) {
+				duplicated = true
+				break
+			}
+		}
+		if cleaned != "" && !duplicated {
+			representatives = append(representatives, cleaned)
+		}
+		if len(representatives) == 2 {
+			break
+		}
+	}
+	bodyLimit := semanticNameMaxChars - len([]rune(suffix))
+	joined := strings.Join(representatives, "·")
+	if joined == "" {
+		joined = "内容"
+	}
+	body := semanticPrefix(joined, bodyLimit)
+	candidate := body + suffix
+	if SemanticContextSegmentIsSafe(candidate, false) {
+		return candidate, nil
+	}
+	return "内容" + suffix, nil
 }
