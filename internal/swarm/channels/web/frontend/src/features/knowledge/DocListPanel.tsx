@@ -1,6 +1,7 @@
 // DocListPanel 知识库详情页文档列表（30.8 spec §3.3）：
 // 文件夹分组 / 状态×阶段双维过滤 tab / 批量操作栏 / 停滞徽标 / 时间线 / 取消重解析按钮。
 // 批量删除经 kb.doc.delete/batch_delete（30.6c 端点）。
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KBDocItem } from './api/kbAdminApi';
 import { DocTimeline } from './DocTimeline';
@@ -25,6 +26,8 @@ interface DocListPanelProps {
   onBatchReparse: (docIds: string[]) => void;
   onBatchCancel: (taskIds: string[]) => void;
   onBatchDelete: (docIds: string[]) => void;
+  // 30.9a：文档重命名（父级调 kb.doc.update；folder_path 原值透传）
+  onRename: (docId: string, fileName: string) => void;
   // docId → 活动 task_id（最新任务；批量取消/取消按钮消费）
   activeTaskIds: Map<string, string>;
 }
@@ -36,12 +39,15 @@ export function DocListPanel({
   docs, statusFilter, stageFilter, selected,
   onStatusFilterChange, onStageFilterChange,
   onToggleSelect, onToggleSelectAll, onOpenDoc,
-  onCancelParse, onReparse, onBatchReparse, onBatchCancel, onBatchDelete, activeTaskIds,
+  onCancelParse, onReparse, onBatchReparse, onBatchCancel, onBatchDelete, onRename, activeTaskIds,
 }: DocListPanelProps) {
   const { t } = useTranslation();
   const visible = filterDocs(docs, statusFilter, stageFilter);
   const groups = groupDocsByFolder(visible);
   const selectedIds = [...selected];
+  // 30.9a：行内重命名态（docId + 输入值）
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
   return (
     <div className="doc-list flex h-full flex-col min-h-0" data-testid="doc-list">
       {/* 双维过滤 tab */}
@@ -144,7 +150,35 @@ export function DocListPanel({
                         {t('knowledge.reparse')}
                       </button>
                     )}
+                    {/* 30.9a：重命名入口 */}
+                    <button
+                      type="button" className="doc-item__rename rounded border px-2 py-0.5 text-xs"
+                      data-testid={`doc-rename-${d.id}`}
+                      onClick={() => { setRenaming(d.id); setRenameValue(d.file_name); }}
+                    >
+                      {t('knowledge.rename', { defaultValue: '重命名' })}
+                    </button>
                   </div>
+                  {/* 30.9a：行内重命名弹层（空值/原名禁用提交） */}
+                  {renaming === d.id && (
+                    <div className="doc-item__rename-row flex items-center gap-2 pt-1" data-testid={`doc-rename-row-${d.id}`}>
+                      <input
+                        className="flex-1 rounded border px-2 py-1 text-sm" data-testid="doc-rename-input"
+                        value={renameValue} onChange={(e) => setRenameValue(e.target.value)}
+                      />
+                      <button
+                        type="button" className="rounded border px-2 py-0.5 text-xs"
+                        data-testid="doc-rename-submit"
+                        disabled={!renameValue.trim() || renameValue.trim() === d.file_name}
+                        onClick={() => { onRename(d.id, renameValue.trim()); setRenaming(null); }}
+                      >
+                        {t('knowledge.save', { defaultValue: '保存' })}
+                      </button>
+                      <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-rename-cancel" onClick={() => setRenaming(null)}>
+                        {t('knowledge.uploadCancel')}
+                      </button>
+                    </div>
+                  )}
                   {docStage(d) && (
                     <span className="doc-item__stage text-xs opacity-60">
                       {t('knowledge.currentStage', { stage: t(`knowledge.stage.${docStage(d)}`, docStage(d)) })}
