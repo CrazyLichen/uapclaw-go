@@ -417,6 +417,9 @@ func (schemaModeClassifier) IsTeamMode(mode string) bool { return schema.IsTeamM
 // IsPlanMode 是否计划模式。
 func (schemaModeClassifier) IsPlanMode(mode string) bool { return schema.IsPlanMode(mode) }
 
+// IsWorkflowMode 是否 workflow 族模式。
+func (schemaModeClassifier) IsWorkflowMode(mode string) bool { return schema.IsWorkflowMode(mode) }
+
 // sessionMetadataAdapter session 子包元数据的接口适配。
 type sessionMetadataAdapter struct{}
 
