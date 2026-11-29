@@ -1,0 +1,238 @@
+package kbadmin
+
+// SearchService 检索测试编排（30.6b spec §2-§4）：三类型 KB 统一经
+// KnowledgeBase.Retrieve（factory.CreateKnowledgeBase 构造）；跨库聚合直调
+// 13.2x RetrieveMultiKBWithSource（聚合逻辑零新增）。徽标：生成问题逐条精确
+// （metadata kind），向量/稀疏/混合按 KB IndexType 打 mode 级（spec 偏差 1）。
+
+import (
+	"context"
+	"errors"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// SearchService 检索测试编排（30.6b 真实现）
+type SearchService struct {
+	// store kbadmin SQLite 台账（enabled 回查）
+	store *Store
+	// kbFactory KB 实例构造接线（具体类型直调，同 KBService/ChunkService 拍板）
+	kbFactory *RetrievalKBFactory
+}
+
+// SearchTestRequest kb.search.test 请求（spec §3 全参数）
+type SearchTestRequest struct {
+	// KBID 主库标识（必填）
+	KBID string
+	// KBIDs 跨库聚合成员（可选，方案 α：显式传值时对这组库聚合检索）
+	KBIDs []string
+	// Query 检索文本
+	Query string
+	// TopK 请求级条数（真值链：请求 → KB config → 5）
+	TopK int
+	// ScoreThreshold 请求级阈值（nil = 走 KB config，仍无则不限制）
+	ScoreThreshold *float64
+	// Rerank 接收不生效（spec 偏差 2：retrieval 无 rerank 阶段，Python 基线亦然）
+	Rerank *bool
+	// UseGeneratedQuestions 生成问题召回开关（显式传值临时覆盖 KB config）
+	UseGeneratedQuestions *bool
+}
+
+// SearchHit kb.search.test 单条命中（spec §4 响应契约）
+type SearchHit struct {
+	// Text 命中正文
+	Text string `json:"text"`
+	// Score 相关性分数（多库聚合 = 跨库最大值）
+	Score float64 `json:"score"`
+	// DocID 来源文档
+	DocID string `json:"doc_id,omitempty"`
+	// ChunkID 分块标识（生成问题条目指原文块）
+	ChunkID string `json:"chunk_id,omitempty"`
+	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级）
+	Source string `json:"source"`
+	// KBIDs 多库聚合时的来源库并集（单库为空）
+	KBIDs []string `json:"kb_ids,omitempty"`
+	// Metadata 向量条目元数据透传
+	Metadata map[string]any `json:"metadata,omitempty"`
+	// Enabled 台账启停标记（缺行视为 true——生成问题条目 chunk_id 指原文块）
+	Enabled bool `json:"enabled"`
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// NewSearchService 构造 SearchService
+func NewSearchService(store *Store, kbFactory *RetrievalKBFactory) *SearchService {
+	return &SearchService{store: store, kbFactory: kbFactory}
+}
+
+// Test 检索测试主链（spec §4 编排顺序固定：构造实例 → 检索/聚合 → 生成问题
+// 过滤 → 徽标 → enabled 回查）
+func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]SearchHit, error) {
+	kbType, err := s.kbType(ctx, req.KBID)
+	if err != nil {
+		return nil, err
+	}
+	mainKB, err := s.kbFactory.CreateKnowledgeBase(ctx, req.KBID, kbType)
+	if err != nil {
+		return nil, err
+	}
+	cfgKB, _ := s.kbFactory.Config(req.KBID)
+
+	retrievalCfg := &common.RetrievalConfig{TopK: searchTopK(req.TopK, cfgKB.Retrieval.TopK)}
+	if req.ScoreThreshold != nil {
+		retrievalCfg.ScoreThreshold = req.ScoreThreshold
+	} else {
+		retrievalCfg.ScoreThreshold = cfgKB.Retrieval.ScoreThreshold
+	}
+
+	type hitSeed struct {
+		text     string
+		score    float64
+		docID    string
+		chunkID  string
+		metadata map[string]any
+		kbIDs    []string
+		sourceKB string // 徽标判定的库（单库=主库；多库=首见来源）
+	}
+	var seeds []hitSeed
+
+	// ── 检索 / 聚合 ──
+	if len(req.KBIDs) > 0 {
+		kbs := make([]knowledgebase.KnowledgeBase, 0, len(req.KBIDs))
+		for _, id := range req.KBIDs {
+			t, gerr := s.kbType(ctx, id)
+			if gerr != nil {
+				// 软失败：成员库缺席跳过（对齐 RetrieveMultiKBGather 单库留空语义）
+				logger.Warn(logComponent).Str("kb_id", id).Err(gerr).
+					Msg("kb search test: member kb skipped")
+				continue
+			}
+			kb, gerr := s.kbFactory.CreateKnowledgeBase(ctx, id, t)
+			if gerr != nil {
+				logger.Warn(logComponent).Str("kb_id", id).Err(gerr).
+					Msg("kb search test: member kb construct failed")
+				continue
+			}
+			kbs = append(kbs, kb)
+		}
+		if len(kbs) == 0 {
+			return []SearchHit{}, nil
+		}
+		merged, err := knowledgebase.RetrieveMultiKBWithSource(ctx, kbs, req.Query, retrievalCfg, &retrievalCfg.TopK)
+		if err != nil {
+			return nil, err
+		}
+		for i := range merged {
+			m := merged[i]
+			seed := hitSeed{text: m.Text, score: m.Score, metadata: m.Metadata, kbIDs: m.KbIDs, sourceKB: req.KBID}
+			seed.docID = metaStr(m.Metadata, "doc_id")
+			seed.chunkID = metaStr(m.Metadata, "chunk_id")
+			if seed.chunkID == "" {
+				seed.chunkID = metaStr(m.Metadata, "chunk_id_field")
+			}
+			seeds = append(seeds, seed)
+		}
+	} else {
+		results, err := mainKB.Retrieve(ctx, req.Query, retrievalCfg)
+		if err != nil {
+			return nil, err
+		}
+		for i := range results {
+			r := results[i]
+			chunkID := r.ChunkID
+			if chunkID == "" {
+				chunkID = metaStr(r.Metadata, "chunk_id")
+			}
+			docID := r.DocID
+			if docID == "" {
+				docID = metaStr(r.Metadata, "doc_id")
+			}
+			seeds = append(seeds, hitSeed{text: r.Text, score: r.Score, docID: docID,
+				chunkID: chunkID, metadata: r.Metadata, sourceKB: req.KBID})
+		}
+	}
+
+	// ── 生成问题开关 ──
+	useGQ := true
+	if cfgKB.Retrieval.UseGeneratedQuestions != nil {
+		useGQ = *cfgKB.Retrieval.UseGeneratedQuestions
+	}
+	if req.UseGeneratedQuestions != nil {
+		useGQ = *req.UseGeneratedQuestions // 请求级临时覆盖（spec §4）
+	}
+
+	// ── 徽标 + enabled 回查 ──
+	mainIndexType := resolveKBIndexType(cfgKB.Retrieval.IndexType)
+	hits := make([]SearchHit, 0, len(seeds))
+	for i := range seeds {
+		sd := &seeds[i]
+		kind, _ := sd.metadata["kind"].(string)
+		if kind == "generated_question" && !useGQ {
+			continue
+		}
+		hit := SearchHit{
+			Text: sd.text, Score: sd.score, DocID: sd.docID, ChunkID: sd.chunkID,
+			KBIDs: sd.kbIDs, Metadata: sd.metadata, Enabled: true,
+			Source: indexTypeBadge(mainIndexType),
+		}
+		if kind == "generated_question" {
+			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）
+		}
+		if sd.chunkID != "" {
+			if meta, err := s.store.Chunk().GetMeta(sd.chunkID); err == nil {
+				hit.Enabled = meta.Enabled
+				if !meta.Enabled {
+					continue // 停用块剔除（spec §4；topK 截取后过滤，偏差 3）
+				}
+			} else if !errors.Is(err, ErrChunkNotFound) {
+				return nil, err
+			} // 缺行视为 true（生成问题条目 chunk_id 指原文块，原文块行已查）
+		}
+		hits = append(hits, hit)
+	}
+	return hits, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// kbType 读 kb_info 归属类型（主库必查；不存在 → ErrKBNotFound）
+func (s *SearchService) kbType(_ context.Context, kbID string) (string, error) {
+	kb, err := s.store.KB().Get(kbID)
+	if err != nil {
+		return "", err
+	}
+	return kb.Type, nil
+}
+
+// searchTopK 真值链：请求 → KB config → 5（对齐 multiKBLimit 惯例，非零即采用）
+func searchTopK(req, cfgKB int) int {
+	if req != 0 {
+		return req
+	}
+	if cfgKB != 0 {
+		return cfgKB
+	}
+	return 5
+}
+
+// indexTypeBadge mode 级徽标（spec 偏差 1：hybrid 条目级来源不可得）
+func indexTypeBadge(t common.IndexTypeKind) string {
+	switch t {
+	case common.IndexTypeBM25:
+		return "sparse"
+	case common.IndexTypeHybrid:
+		return "hybrid"
+	default:
+		return "vector"
+	}
+}
+
+// metaStr metadata 字符串字段安全读取
+func metaStr(m map[string]any, key string) string {
+	v, _ := m[key].(string)
+	return v
+}

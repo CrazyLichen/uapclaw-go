@@ -67,7 +67,7 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		KB:          kbSvc,
 		Doc:         NewDocService(store),
 		Chunk:       NewChunkService(store, kbFactory),
-		Search:      NewSearchService(store),
+		Search:      NewSearchService(store, kbFactory),
 		subscribers: make(map[string]struct{}),
 	}
 	// 30.5 上传槽位表：落盘根目录置于 WorkspaceDir()/kb_uploads（既有
