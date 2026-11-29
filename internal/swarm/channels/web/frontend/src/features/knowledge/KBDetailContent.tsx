@@ -147,6 +147,17 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
     }
   }, [kbId]);
 
+  // 30.9a：文档重命名（folder_path 原值透传，仅改 file_name）
+  const handleRename = useCallback(async (docId: string, fileName: string) => {
+    try {
+      await kbAdminApi.updateDoc({ id: docId, file_name: fileName, folder_path: (docs.find((d) => d.id === docId)?.folder_path ?? '') });
+      setError('');
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [docs, reload]);
+
   if (openDocId) {
     return (
       <DocDetailContent kbId={kbId} docId={openDocId} onBack={() => { setOpenDocId(null); void reload(); }} />
@@ -184,6 +195,7 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
             onBatchReparse={handleBatchReparse}
             onBatchCancel={handleBatchCancel}
             onBatchDelete={handleBatchDelete}
+            onRename={(id, name) => void handleRename(id, name)}
             activeTaskIds={activeTaskIds}
           />
         </div>

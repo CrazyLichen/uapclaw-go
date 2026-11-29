@@ -26,6 +26,7 @@ function renderPanel(docs: KBDocItem[], selected = new Set<string>(), extra: Rec
     onBatchReparse: vi.fn(),
     onBatchCancel: vi.fn(),
     onBatchDelete: vi.fn(),
+    onRename: vi.fn(),
     activeTaskIds: new Map<string, string>(),
     ...extra,
   };
@@ -100,5 +101,31 @@ describe('DocListPanel 渲染与交互', () => {
     expect(props.onOpenDoc).toHaveBeenCalledWith('d1');
     fireEvent.click(screen.getByTestId('doc-select-d1'));
     expect(props.onToggleSelect).toHaveBeenCalledWith('d1');
+  });
+
+  it('30.9a 行内重命名：打开输入弹层预填原名→改名派发 onRename→取消关闭', () => {
+    const props = renderPanel([makeDoc({ id: 'd1', file_name: '旧名.md' })]);
+    fireEvent.click(screen.getByTestId('doc-rename-d1'));
+    const input = screen.getByTestId('doc-rename-input') as HTMLInputElement;
+    expect(input.value).toBe('旧名.md');
+    fireEvent.change(input, { target: { value: '新名.md' } });
+    fireEvent.click(screen.getByTestId('doc-rename-submit'));
+    expect(props.onRename).toHaveBeenCalledWith('d1', '新名.md');
+    expect(screen.queryByTestId('doc-rename-input')).toBeNull();
+    // 取消关闭不派发
+    fireEvent.click(screen.getByTestId('doc-rename-d1'));
+    fireEvent.click(screen.getByTestId('doc-rename-cancel'));
+    expect(props.onRename).toHaveBeenCalledTimes(1);
+  });
+
+  it('30.9a 重命名空值/原名时提交禁用', () => {
+    renderPanel([makeDoc({ id: 'd1', file_name: '旧名.md' })]);
+    fireEvent.click(screen.getByTestId('doc-rename-d1'));
+    const input = screen.getByTestId('doc-rename-input') as HTMLInputElement;
+    expect((screen.getByTestId('doc-rename-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: '旧名.md' } });
+    expect((screen.getByTestId('doc-rename-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: '新名.md' } });
+    expect((screen.getByTestId('doc-rename-submit') as HTMLButtonElement).disabled).toBe(false);
   });
 });
