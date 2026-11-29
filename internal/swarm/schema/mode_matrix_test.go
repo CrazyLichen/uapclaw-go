@@ -203,3 +203,27 @@ func TestReadRequestWorkMode(t *testing.T) {
 		t.Errorf("非法值应返回空串，得 %q", got)
 	}
 }
+
+// TestIsWorkflowMode_决策表 判前缀 agent.workflow.（决议 5）。
+func TestIsWorkflowMode_决策表(t *testing.T) {
+	cases := []struct {
+		name string
+		mode string
+		want bool
+	}{
+		{"诊断模式", "agent.workflow.diagnosis", true},
+		{"未知 workflow 子类也命中前缀", "agent.workflow.foo", true},
+		{"大小写与空白归一后命中", " Agent.Workflow.Diagnosis ", true},
+		{"单 agent 族不命中", "agent.work.normal", false},
+		{"team 族不命中", "team.work.plan", false},
+		{"空串不命中", "", false},
+		{"纯空白不命中", "   ", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := IsWorkflowMode(c.mode); got != c.want {
+				t.Fatalf("IsWorkflowMode(%q) = %v, want %v", c.mode, got, c.want)
+			}
+		})
+	}
+}

@@ -81,6 +81,11 @@ const (
 	ModeTeamPlanNormal Mode = "team.plan.normal"
 	// ModeTeamPlanCode 团队代码规划（legacy，值 team.plan.code）
 	ModeTeamPlanCode Mode = "team.plan.code"
+
+	// ─── workflow 族（领域三十一新增能力域，无 Python 对应物） ───
+
+	// ModeWorkflowDiagnosis 诊断工作流模式（决议 25：统一称诊断模式）
+	ModeWorkflowDiagnosis Mode = "agent.workflow.diagnosis"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────

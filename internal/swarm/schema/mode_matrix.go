@@ -448,6 +448,17 @@ func IsNewCanonicalMode(mode string) bool {
 	return ok
 }
 
+// ModeWorkflowPrefix workflow 族模式前缀（决议 5：新增 workflow 类型免改分类器）。
+const ModeWorkflowPrefix = "agent.workflow."
+
+// IsWorkflowMode 判断模式是否 workflow 族（判前缀）。
+// 与 IsPlanMode/IsTeamMode 家族同款：经 CanonicalizeModeText 归一后判前缀。
+// agent.workflow.* 不进任何 alias/deprecation 表（原样返回即命中前缀）。
+// 本域无 Python 对应物（领域三十一新增能力域）。
+func IsWorkflowMode(mode string) bool {
+	return strings.HasPrefix(CanonicalizeModeText(mode), ModeWorkflowPrefix)
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // resolveSegments 把 (role, environment, state) 三元组解析为模式三元组。
