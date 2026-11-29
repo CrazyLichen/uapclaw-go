@@ -1,4 +1,4 @@
-// features/knowledge/index.tsx 知识库一级页签出口（30.7：列表页 + 详情占位；详情真实内容 ⤵️30.8）
+// features/knowledge/index.tsx 知识库一级页签出口（30.7 列表页 + 30.8 知识库详情页）
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { filterKnowledgeList, searchKnowledgeList, sortKnowledgeList } from './knowledgePresentation';
@@ -8,6 +8,7 @@ import { KnowledgeSidebar } from './KnowledgeSidebar';
 import { KBListContent } from './KBListContent';
 import type { KBStatisticsMap } from './KBListContent';
 import { CreateKBWizard } from './CreateKBWizard/CreateKBWizard';
+import { KBDetailContent } from './KBDetailContent';
 import './styles/knowledge.css';
 
 // KnowledgePage 页面出口（App.tsx 消费）
@@ -58,15 +59,10 @@ export function KnowledgePage() {
   }, [kbs, view, searchQuery, sortKey]);
 
   if (detailKBId) {
-    // 详情占位（30.7 拍板：路由不引入，组件级子视图切换；真实内容 ⤵️30.8）
+    // 知识库详情（30.8：组件级子视图切换，不引入路由）
     return (
       <div className="knowledge-detail flex flex-1 flex-col min-h-0" data-testid="knowledge-detail">
-        <button type="button" className="m-3 self-start rounded-md border px-3 py-1.5 text-sm" data-testid="kb-back" onClick={() => setDetailKBId(null)}>
-          ← {t('knowledge.backToList')}
-        </button>
-        <div className="flex flex-1 items-center justify-center opacity-60" data-testid="kb-detail-placeholder">
-          {t('knowledge.detailBuilding')}
-        </div>
+        <KBDetailContent kbId={detailKBId} onBack={() => setDetailKBId(null)} />
       </div>
     );
   }
