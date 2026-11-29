@@ -78,7 +78,7 @@ func seedSvcChunk(t *testing.T, svc *ChunkService, chunkID, text string) *KBChun
 func TestUpdateChunk_乐观锁冲突(t *testing.T) {
 	svc, _ := newChunkSvc(t)
 	seedSvcChunk(t, svc, "c1", "正文")
-	_, err := svc.Update(context.Background(), "c1", "新文", 99, nil)
+	_, err := svc.Update(context.Background(), "c1", "新文", 99, nil, "")
 	require.ErrorIs(t, err, ErrRevisionConflict)
 	// 冲突响应附最新 revision：台账未被污染
 	meta, err := svc.Meta("c1")
@@ -92,7 +92,7 @@ func TestUpdateChunk_成功链(t *testing.T) {
 	svc, _ := newChunkSvc(t)
 	seedSvcChunk(t, svc, "c2", "旧正文")
 
-	meta, err := svc.Update(context.Background(), "c2", "新正文", 1, nil)
+	meta, err := svc.Update(context.Background(), "c2", "新正文", 1, nil, "")
 	require.NoError(t, err)
 	require.EqualValues(t, 2, meta.Revision)
 	require.NotEmpty(t, meta.ContentHash)
@@ -114,7 +114,7 @@ func TestUpdateChunk_成功链(t *testing.T) {
 func TestRevertChunk_回滚链(t *testing.T) {
 	svc, _ := newChunkSvc(t)
 	seedSvcChunk(t, svc, "c3", "原始正文")
-	_, err := svc.Update(context.Background(), "c3", "编辑后正文", 1, nil)
+	_, err := svc.Update(context.Background(), "c3", "编辑后正文", 1, nil, "")
 	require.NoError(t, err)
 
 	meta, err := svc.Revert(context.Background(), "c3", 1)
@@ -149,7 +149,7 @@ func TestSetChunkEnabled_启停(t *testing.T) {
 func TestDeleteChunk_删除链(t *testing.T) {
 	svc, store := newChunkSvc(t)
 	seedSvcChunk(t, svc, "c5", "待删正文")
-	_, err := svc.Update(context.Background(), "c5", "编辑过", 1, nil)
+	_, err := svc.Update(context.Background(), "c5", "编辑过", 1, nil, "")
 	require.NoError(t, err)
 
 	require.NoError(t, svc.Delete(context.Background(), "c5"))

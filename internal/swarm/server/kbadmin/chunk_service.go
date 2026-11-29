@@ -94,20 +94,26 @@ func (s *ChunkService) Meta(chunkID string) (*KBChunkMeta, error) {
 // Update 编辑链（spec §4 固定顺序：revision 校验 → 旧文入 revision 表 →
 // 向量库先行 → 台账 revision+1；②/③ 失败不写台账，幂等重试安全）。
 // newText 非空触发重嵌替换；enabled 显式传值触发启停（不重嵌）。
+// kbIDHint 为分块不存在时的库归属探测（请求可选 kb_id；sqlite/milvus KB
+// 的 chunk.update 统一 CHUNK_OP_UNSUPPORTED，先于 CHUNK_NOT_FOUND）。
 func (s *ChunkService) Update(ctx context.Context, chunkID, newText string,
-	reqRevision int64, enabled *bool) (*KBChunkMeta, error) {
-	meta, err := s.store.Chunk().GetMeta(chunkID)
+	reqRevision int64, enabled *bool, kbIDHint string) (*KBChunkMeta, error) {
+	// ① 先取台账（kbID 归属）；不存在暂存错误，待 provider 能力检查后放行
+	meta, metaErr := s.store.Chunk().GetMeta(chunkID)
+	kbID := kbIDHint
+	if metaErr == nil {
+		kbID = meta.KBID
+	}
+	editor, emb, err := s.chunkEditor(ctx, kbID)
 	if err != nil {
 		return nil, err
+	}
+	if metaErr != nil {
+		return nil, metaErr
 	}
 	// 乐观锁校验（冲突响应附最新 revision，由分发层从 Meta 回查）
 	if meta.Revision != reqRevision {
 		return nil, fmt.Errorf("%w: latest=%d", ErrRevisionConflict, meta.Revision)
-	}
-
-	editor, emb, err := s.chunkEditor(ctx, meta.KBID)
-	if err != nil {
-		return nil, err
 	}
 	// ② 旧文入历史（快照从向量库回查正文）
 	old, err := editor.GetChunk(ctx, chunkID)
@@ -166,7 +172,7 @@ func (s *ChunkService) Revert(ctx context.Context, chunkID string, targetRevisio
 	logger.Info(logComponent).Str("chunk_id", chunkID).
 		Int64("target_revision", targetRevision).
 		Msg("kb chunk revert started")
-	return s.Update(ctx, chunkID, snap.Text, meta.Revision, nil)
+	return s.Update(ctx, chunkID, snap.Text, meta.Revision, nil, "")
 }
 
 // SetEnabled 启停端点（spec §4：不触发重嵌）
@@ -175,7 +181,7 @@ func (s *ChunkService) SetEnabled(ctx context.Context, chunkID string, enabled b
 	if err != nil {
 		return nil, err
 	}
-	return s.Update(ctx, chunkID, "", meta.Revision, &enabled)
+	return s.Update(ctx, chunkID, "", meta.Revision, &enabled, meta.KBID)
 }
 
 // Delete 删除链（spec §6）：向量库先行 → DAO 删行 → revision 历史保留可查
@@ -202,9 +208,7 @@ func (s *ChunkService) Delete(ctx context.Context, chunkID string) error {
 
 // Revisions 版本历史列表（DAO 倒序直传；limit<=0 取全部）
 func (s *ChunkService) Revisions(chunkID string, limit int) ([]KBChunkRevision, error) {
-	if _, err := s.store.Chunk().GetMeta(chunkID); err != nil {
-		return nil, err
-	}
+	// 无 GetMeta 前置：chunk 删除后历史保留可查（spec §6）
 	list, err := s.store.Chunk().ListRevisions(chunkID)
 	if err != nil {
 		return nil, err

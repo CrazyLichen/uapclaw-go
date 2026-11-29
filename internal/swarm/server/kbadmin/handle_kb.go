@@ -348,6 +348,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 	case schema.ReqMethodKBChunkUpdate:
 		var p struct {
 			ChunkID  string `json:"chunk_id"`
+			KBID     string `json:"kb_id"`
 			Text     string `json:"text"`
 			Revision int64  `json:"revision"`
 			Enabled  *bool  `json:"enabled"`
@@ -355,7 +356,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		meta, err := domain.Chunk.Update(context.Background(), p.ChunkID, p.Text, p.Revision, p.Enabled)
+		meta, err := domain.Chunk.Update(context.Background(), p.ChunkID, p.Text, p.Revision, p.Enabled, p.KBID)
 		if err != nil {
 			if errors.Is(err, ErrRevisionConflict) {
 				// 冲突响应附最新 revision（spec §4）

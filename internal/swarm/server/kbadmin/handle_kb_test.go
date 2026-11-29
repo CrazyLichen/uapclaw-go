@@ -226,7 +226,7 @@ func TestHandleKBRequest_Chunk族真链(t *testing.T) {
 	// update 冲突：附 latest_revision
 	resp = HandleKBRequest(d, &schema.AgentRequest{
 		RequestID: "r1", ReqMethod: schema.ReqMethodKBChunkUpdate,
-		Params: []byte(`{"chunk_id":"hc1","text":"x","revision":99}`),
+		Params: []byte(`{"chunk_id":"hc1","text":"x","revision":99,"kb_id":"kbc"}`),
 	})
 	require.False(t, resp.OK)
 	require.Equal(t, ErrCodeChunkRevisionConflict, resp.Payload["error_code"])
@@ -235,7 +235,7 @@ func TestHandleKBRequest_Chunk族真链(t *testing.T) {
 	// update 成功：revision+1
 	resp = HandleKBRequest(d, &schema.AgentRequest{
 		RequestID: "r2", ReqMethod: schema.ReqMethodKBChunkUpdate,
-		Params: []byte(`{"chunk_id":"hc1","text":"分发层新文","revision":1}`),
+		Params: []byte(`{"chunk_id":"hc1","text":"分发层新文","revision":1,"kb_id":"kbc"}`),
 	})
 	require.True(t, resp.OK, "update: %v", resp.Payload)
 	chunk := resp.Payload["chunk"].(map[string]any)
