@@ -19,12 +19,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/google/uuid"
+
+	corepc "github.com/uapclaw/uapclaw-go/internal/agentcore/harness/personal_context"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/exception"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"gopkg.in/yaml.v3"
 )
 
@@ -59,6 +66,48 @@ type PersonalContextHostAPI struct {
 // 边界对应物，host_api.py:24 import + self._personal_context.* 全部委托点）。
 // 24.3a Core 落地后由真实 Core 实现并注入；方法集随 24.3a 按委托点逐个扩充（每处注释标 Python 行号）。
 type coreRuntime interface {
+	// SetConfiguration 停止态设置或替换完整配置（personal_context.py:468）
+	SetConfiguration(config *corepc.PersonalContextConfig) error
+	// ActivateRuntime 启动 Pipeline 与调度器（personal_context.py:846）
+	ActivateRuntime(ctx context.Context) error
+	// DeactivateRuntime 停止完整运行时（personal_context.py:1568）
+	DeactivateRuntime(ctx context.Context, timeoutSeconds time.Duration) error
+	// Snapshot 有界无凭据快照（personal_context.py:1523）
+	Snapshot() (*corepc.PersonalContextStatus, error)
+	// StartCollection 启用采集并启动（personal_context.py:523）
+	StartCollection(ctx context.Context) error
+	// StopCollection 禁用采集并停止（personal_context.py:534）
+	StopCollection(ctx context.Context, timeoutSeconds time.Duration) error
+	// StartAgentUse / StopAgentUse 智能体使用开关（personal_context.py:551/561）
+	StartAgentUse() error
+	StopAgentUse() error
+	// SetEmbeddingConfiguration 嵌入配置存储（personal_context.py:448）
+	SetEmbeddingConfiguration(modelName string, baseURL string, apiKey string) error
+	// RunFetch 手动采集轮（personal_context.py:1217）
+	RunFetch(ctx context.Context, serviceID *string) (map[string]any, error)
+	// StopFetchRun 停止活跃轮次（personal_context.py:1307）
+	StopFetchRun(ctx context.Context, serviceID string) error
+	// GetFetchRunStatus 运行记录（personal_context.py:1892）
+	GetFetchRunStatus(serviceID *string, runID *string) (any, error)
+	// RemoveFetchCursor/RestoreFetchCursor 游标回滚（personal_context.py:2572/2641）
+	RemoveFetchCursor(serviceID string) ([]byte, error)
+	RestoreFetchCursor(serviceID string, payload []byte) error
+	// RemoveFetchRunHistory/RestoreFetchRunHistory 历史回滚（personal_context.py:2013/2021）
+	RemoveFetchRunHistory(serviceID string) ([]map[string]any, error)
+	RestoreFetchRunHistory(serviceID string, records []map[string]any) error
+	// SetFetchServiceEnabled 调度开关热应用（personal_context.py:1025）
+	SetFetchServiceEnabled(serviceID string, enabled bool) error
+	// Append/Remove/Update/Replace fetch service 配置 mutators（personal_context.py:1053-1216）
+	AppendFetchServiceConfig(service *corepc.PersonalContextFetchServiceConfig) error
+	RemoveFetchServiceConfig(serviceID string) error
+	UpdateFetchServiceConfig(service *corepc.PersonalContextFetchServiceConfig) error
+	ReplaceFetchServiceCredentials(replacements []*corepc.PersonalContextFetchServiceConfig) error
+	// GetGraph/GetTree/SearchGraph/GetGraphPage/GetSource Context 查询（personal_context.py:818-845）
+	GetGraph(ctx context.Context, rootID string, hasRoot bool, depth int) (map[string]any, error)
+	GetTree(ctx context.Context, rootID string, hasRoot bool, depth int) (map[string]any, error)
+	SearchGraph(ctx context.Context, query string) (map[string]any, error)
+	GetGraphPage(ctx context.Context, nodeID string) (map[string]any, error)
+	GetSource(ctx context.Context, sourceID string) (map[string]any, error)
 }
 
 // mutex D-24.3-1：Python asyncio.Lock 在单线程事件循环内重入安全；Go 换 sync.Mutex 并由
@@ -86,13 +135,6 @@ var repositoryPATFields = map[string]string{
 	"gitcode": "pat",
 }
 
-// directoryCapacityDefaultsMaxPages 目录页数默认（Python config.py:41 DEFAULT_MAX_PAGES_PER_DIRECTORY，
-// 经 _directory_capacity_defaults 从 Core Config 读取；Core 未迁暂以常量硬编码，⤴️ 24.3a 改读 Core）
-const directoryCapacityDefaultsMaxPages = 20
-
-// directoryCapacityDefaultsMaxSubdirectories 子目录数默认（Python config.py:42，同上 ⤴️ 24.3a）
-const directoryCapacityDefaultsMaxSubdirectories = 20
-
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewPersonalContextHostAPI 创建 Host API（Python __init__，host_api.py:761-770）。
@@ -108,15 +150,18 @@ func NewPersonalContextHostAPI(home string, cfg *config.Config) *PersonalContext
 		cfgGo:      cfg,
 		errLang:    "zh",
 	}
+	// Python host_api.py:765：self._personal_context = PersonalContext(home=self._home)
+	// 挂账②回收：coreRuntime 真身注入（缝1 工厂表空态，24.3b 注册 9 源工厂）。
+	h.core = corepc.NewPersonalContext(absHome, nil, nil)
 	h.refreshErrorLanguage()
 	return h
 }
 
 // ──────────────────────────── 非导出函数（Python 模块级 helper，同序排列） ────────────────────────────
 
-// directoryCapacityDefaults 目录容量默认值（host_api.py:49-55；Core 未迁以常量代替，⤴️ 24.3a）
+// directoryCapacityDefaults 目录容量默认值（host_api.py:49-55；挂账③回收：改读 Core config 常量）
 func directoryCapacityDefaults() (int, int) {
-	return directoryCapacityDefaultsMaxPages, directoryCapacityDefaultsMaxSubdirectories
+	return corepc.DefaultMaxPagesPerDirectory, corepc.DefaultMaxSubdirectoriesPerDirectory
 }
 
 // globalEmbeddingValues 全局 embedding 配置三元组（host_api.py:58-75；异常时全空）。
@@ -304,36 +349,104 @@ func raiseHostError(message string, statusName string, cause error, reason strin
 	return hostError(message, statusName, cause, reason)
 }
 
-// asHostError 非 HostError 包装（host_api.py:268-277 _as_host_error）
+// asHostError 非 HostError 包装（host_api.py:268-277 _as_host_error）。
+// Python：exc 是 PersonalContext.Error（Core BaseError）时原样透传其 status/code。
 func asHostError(err error, message string, statusName string, reason string) *HostError {
 	var host *HostError
 	if errors.As(err, &host) {
 		return host
 	}
+	var baseErr *exception.BaseError
+	if errors.As(err, &baseErr) {
+		return &HostError{
+			StatusName: baseErr.Status().Name(),
+			Code:       fmt.Sprintf("%d", baseErr.Code()),
+			Msg:        baseErr.Message(),
+			Reason:     reason,
+			Cause:      err,
+		}
+	}
 	return hostError(message, statusName, err, reason)
 }
 
 // statusCodeForName 状态名 → 数字码（Python status_codes.py:32-60 七个 CONTEXT_PROACTIVE_*；
-// D-24.3-2：Core 未迁暂驻本包，⤴️ 24.3a 对齐归属）
+// D-24.3-2 已回收（2026-12-28）：statusCodeForName 委托 Core StatusForName 查表；
+// asHostError 透传 Core BaseError status/code（host_api.py:268-277 语义））
+// buildParsedCoreConfig 构建并解析 Core 配置（模型对注入 + 语义校验）。
+// Python _build_core_config（host_api.py:563-581）：pydantic 解析 model_client/
+// model_request 字典；Go 侧经 AttachModelPair 注入（D-24.3-2 回收）。
+func buildParsedCoreConfig(stored map[string]any) (*corepc.PersonalContextConfig, *HostError) {
+	coreCandidate, herr := buildCoreConfig(stored, defaultModels())
+	if herr != nil {
+		return nil, herr
+	}
+	var client *llmschema.ModelClientConfig
+	var request *llmschema.ModelRequestConfig
+	if clientRaw, hasClient := coreCandidate["model_client"].(map[string]any); hasClient {
+		requestRaw, hasRequest := coreCandidate["model_request"].(map[string]any)
+		if !hasRequest {
+			return nil, raiseHostError("model_client and model_request must be provided together", "", nil, "")
+		}
+		assignedClient, clientErr := parseModelClientConfig(clientRaw)
+		if clientErr != nil {
+			return nil, asHostError(clientErr, "", "", "")
+		}
+		client = assignedClient
+		assignedRequest, requestErr := parseModelRequestConfig(requestRaw)
+		if requestErr != nil {
+			return nil, asHostError(requestErr, "", "", "")
+		}
+		request = assignedRequest
+	}
+	parsed, parseErr := corepc.ConfigFromDictWithModelPair(coreCandidate, client, request)
+	if parseErr != nil {
+		return nil, asHostError(parseErr, "", "", "")
+	}
+	return parsed, nil
+}
+
+// parseModelClientConfig 字典 → llm.ModelClientConfig（pydantic 解析等价：JSON 往返 + ClientID 缺省）。
+func parseModelClientConfig(raw map[string]any) (*llmschema.ModelClientConfig, error) {
+	encoded, marshalErr := json.Marshal(raw)
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+	var client llmschema.ModelClientConfig
+	if unmarshalErr := json.Unmarshal(encoded, &client); unmarshalErr != nil {
+		return nil, unmarshalErr
+	}
+	if client.ClientID == "" {
+		client.ClientID = uuid.New().String()
+	}
+	return &client, nil
+}
+
+// parseModelRequestConfig 字典 → llm.ModelRequestConfig。
+func parseModelRequestConfig(raw map[string]any) (*llmschema.ModelRequestConfig, error) {
+	encoded, marshalErr := json.Marshal(raw)
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+	var request llmschema.ModelRequestConfig
+	if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
+		return nil, unmarshalErr
+	}
+	return &request, nil
+}
+
+// buildCoreServiceConfig 从字典构建 Core 服务配置。
+func buildCoreServiceConfig(service map[string]any) (*corepc.PersonalContextFetchServiceConfig, error) {
+	// Python: PersonalContext.FetchServiceConfig(**service) 服务级构造（host_api.py:1390-1393）
+	return corepc.FetchServiceConfigFromDict(service)
+}
+
+// statusCodeForName 状态名 → 数字码（D-24.3-2 回收：查表委托 Core statusCodes）
 func statusCodeForName(statusName string) string {
-	switch statusName {
-	case "CONTEXT_PROACTIVE_CONFIG_INVALID":
-		return "154000"
-	case "CONTEXT_PROACTIVE_STATE_INVALID":
-		return "154001"
-	case "CONTEXT_PROACTIVE_FILE_EXECUTION_ERROR":
-		return "154002"
-	case "CONTEXT_PROACTIVE_FETCH_EXECUTION_ERROR":
-		return "154003"
-	case "CONTEXT_PROACTIVE_PIPELINE_EXECUTION_ERROR":
-		return "154004"
-	case "CONTEXT_PROACTIVE_PUBLISH_EXECUTION_ERROR":
-		return "154005"
-	case "CONTEXT_PROACTIVE_RUNTIME_TIMEOUT":
-		return "154006"
-	default:
+	name, code := corepc.StatusForName(statusName)
+	if name != statusName {
 		return "BAD_REQUEST"
 	}
+	return fmt.Sprintf("%d", code)
 }
 
 // validateServiceIntegers 服务整数字段校验（host_api.py:280-291）
@@ -621,7 +734,8 @@ func projectStoredConfig(stored map[string]any) (map[string]any, *HostError) {
 }
 
 // buildCoreConfig 构造 Core 配置（host_api.py:563-581；D-24.3-2：Core Config.from_dict 未迁，
-// 本批返回剔除 Core 专属键后的归一化拷贝，⤴️ 24.3a 对齐）
+// 挂账②回收后语义：prepareStoredConfig 保留 stored 半区；Core 半区经
+// buildParsedCoreConfig → corepc.ConfigFromDictWithModelPair（模型对注入）承担）
 func buildCoreConfig(stored map[string]any, models []map[string]any) (map[string]any, *HostError) {
 	raw := deepCopyMap(stored)
 	delete(raw, "provider_credentials") // Python host_api.py:565
@@ -858,16 +972,25 @@ func (h *PersonalContextHostAPI) LocalizeErrorMethod(err error) string {
 // host_api.py:789-796；Core 委托点 _set_embedding_configuration——Core nil 时跳过）
 func (h *PersonalContextHostAPI) refreshEmbeddingConfiguration() {
 	modelName, baseURL, apiKey := globalEmbeddingValues(h.cfgGo)
-	_ = modelName
-	_ = baseURL
-	_ = apiKey
+	if h.core == nil {
+		return
+	}
 	// Python: self._personal_context._set_embedding_configuration(...)（host_api.py:792-796）
+	// 嵌入 provider 构造随 24.3b retrieval 装配落地（spec D-24.3a-10）。
+	_ = h.core.SetEmbeddingConfiguration(modelName, baseURL, apiKey)
 }
 
 // startCollectionWithEmbedding 启动采集（Python _start_collection_with_embedding，host_api.py:798-800）
 func (h *PersonalContextHostAPI) startCollectionWithEmbedding() *HostError {
 	h.refreshEmbeddingConfiguration()
-	// Python: await self._personal_context.start_collection()；Core nil 空转态跳过（D-24.3-5）
+	if h.core == nil {
+		// Core nil 空转态跳过（D-24.3-5 分支保留）
+		return nil
+	}
+	// Python: await self._personal_context.start_collection()（host_api.py:800）
+	if err := h.core.StartCollection(context.Background()); err != nil {
+		return asHostError(err, "", "", "")
+	}
 	return nil
 }
 
@@ -969,15 +1092,34 @@ func (h *PersonalContextHostAPI) applyConfigurationLocked(candidate map[string]a
 		if previous != nil {
 			phase = "stop"
 			rollbackRuntime = true
-			// Python host_api.py:904-916 Core stop/deactivate 委托——空转态跳过（D-24.3-5）
+			// Python host_api.py:904-916 Core stop/deactivate 委托（挂账②回收）
+			if h.core != nil {
+				if stopErr := h.core.DeactivateRuntime(context.Background(), time.Duration(stopTimeoutSeconds)*time.Second); stopErr != nil {
+					return asHostError(stopErr, "PersonalContext runtime could not be stopped", "", "")
+				}
+			}
 		}
 		phase = "set"
 		rollbackRuntime = true
-		// Python: set_configuration(candidate)（host_api.py:920）——空转态跳过
+		// Python: set_configuration(candidate)（host_api.py:920）
+		if h.core != nil {
+			parsedCore, coreErr := buildParsedCoreConfig(candidate)
+			if coreErr != nil {
+				return coreErr
+			}
+			if setErr := h.core.SetConfiguration(parsedCore); setErr != nil {
+				return asHostError(setErr, "", "", "")
+			}
+		}
 		if boolOr(candidate["collection_enabled"]) {
 			phase = "activate"
 			h.refreshEmbeddingConfiguration()
-			// Python: activate_runtime()（host_api.py:925）——空转态跳过
+			// Python: activate_runtime()（host_api.py:925）
+			if h.core != nil {
+				if activateErr := h.core.ActivateRuntime(context.Background()); activateErr != nil {
+					return asHostError(activateErr, "", "", "")
+				}
+			}
 		}
 		phase = "replace"
 		if temporary == "" {
@@ -1229,7 +1371,14 @@ func (h *PersonalContextHostAPI) SetCollectionEnabled(enabled bool) (map[string]
 			if enabled {
 				return h.startCollectionWithEmbedding()
 			}
-			return nil // Python: stop_collection——空转态跳过（D-24.3-5）
+			// Python: stop_collection（host_api.py:1191/1197）；Core nil 空态跳过（D-24.3-5 分支保留）
+			if h.core == nil {
+				return nil
+			}
+			if err := h.core.StopCollection(context.Background(), time.Duration(stopTimeoutSeconds)*time.Second); err != nil {
+				return asHostError(err, "", "", "")
+			}
+			return nil
 		}
 		rollback := func() *HostError {
 			if enabled {
@@ -1261,8 +1410,37 @@ func (h *PersonalContextHostAPI) SetAgentUseEnabled(enabled bool) (map[string]an
 	if serr != nil {
 		return nil, serr
 	}
-	apply := func() *HostError { return nil } // Python start/stop_agent_use——空转态跳过
-	rollback := func() *HostError { return nil }
+	// Python start/stop_agent_use（host_api.py:1228-1236）
+	apply := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		if enabled {
+			if err := h.core.StartAgentUse(); err != nil {
+				return asHostError(err, "", "", "")
+			}
+		} else {
+			if err := h.core.StopAgentUse(); err != nil {
+				return asHostError(err, "", "", "")
+			}
+		}
+		return nil
+	}
+	rollback := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		if enabled {
+			if err := h.core.StopAgentUse(); err != nil {
+				return asHostError(err, "", "", "")
+			}
+		} else {
+			if err := h.core.StartAgentUse(); err != nil {
+				return asHostError(err, "", "", "")
+			}
+		}
+		return nil
+	}
 	if herr = h.applyLiveUpdateLocked(prepared, prepared, payload, apply, rollback, false, false); herr != nil {
 		return nil, herr
 	}
@@ -1302,13 +1480,27 @@ func (h *PersonalContextHostAPI) SetMasterEnabled(enabled bool) (map[string]any,
 			return nil, herr
 		}
 		if enabled {
-			// Python: start_agent_use()（host_api.py:1267）——空转态跳过
+			// Python: start_agent_use()（host_api.py:1267）
+			if h.core != nil {
+				if err := h.core.StartAgentUse(); err != nil {
+					return nil, asHostError(err, "", "", "")
+				}
+			}
 		}
 	} else {
-		// Python apply_master/rollback_master 闭包（host_api.py:1270-1288）——空转态 Core 调用跳过
+		// Python apply_master/rollback_master 闭包（host_api.py:1270-1288）
 		apply := func() *HostError {
 			if enabled {
 				return h.startCollectionWithEmbedding()
+			}
+			if h.core == nil {
+				return nil
+			}
+			if err := h.core.StopAgentUse(); err != nil {
+				return asHostError(err, "", "", "")
+			}
+			if err := h.core.StopCollection(context.Background(), time.Duration(stopTimeoutSeconds)*time.Second); err != nil {
+				return asHostError(err, "", "", "")
 			}
 			return nil
 		}
@@ -1417,8 +1609,29 @@ func (h *PersonalContextHostAPI) CreateFetchService(service map[string]any) (map
 		return nil, herr
 	}
 	_ = createdConfig
-	apply := func() *HostError { return nil } // Python _append_fetch_service_config——空转态跳过
-	rollback := func() *HostError { return nil }
+	// Python _append_fetch_service_config（host_api.py:1390）+ rollback _remove（:1393）
+	apply := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		coreService, buildErr := buildCoreServiceConfig(createdConfig)
+		if buildErr != nil {
+			return asHostError(buildErr, "", "", "")
+		}
+		if err := h.core.AppendFetchServiceConfig(coreService); err != nil {
+			return asHostError(err, "", "", "")
+		}
+		return nil
+	}
+	rollback := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		if err := h.core.RemoveFetchServiceConfig(asString(createdConfig["service_id"])); err != nil {
+			return asHostError(err, "", "", "")
+		}
+		return nil
+	}
 	payload, serr := serializeConfig(prepared)
 	if serr != nil {
 		return nil, serr
@@ -1458,7 +1671,23 @@ func (h *PersonalContextHostAPI) DeleteFetchService(serviceID string) *HostError
 		return raiseHostError("unknown PersonalContext fetch service", "", nil, "unknown_service")
 	}
 	// Python host_api.py:1427-1441 snapshot + _has_active_fetch——空转态无运行，直接通过
-	// Python host_api.py:1443-1457 remove_fetch_cursor/remove_fetch_run_history——Core 委托，空转态跳过
+	// 回滚重建需要删除前的服务字典（Python rollback 用原 service map）
+	var deletedService map[string]any
+	for _, item := range services {
+		if m, ok := item.(map[string]any); ok && asString(m["service_id"]) == normalizedID {
+			deletedService = m
+		}
+	}
+	// Python host_api.py:1443-1457 remove_fetch_cursor/remove_fetch_run_history——Core 委托
+	cursorBackup, cursorErr := h.removeFetchCursorWithCore(normalizedID)
+	if cursorErr != nil {
+		return cursorErr
+	}
+	historyBackup, historyErr := h.removeFetchRunHistoryWithCore(normalizedID)
+	if historyErr != nil {
+		_ = h.restoreFetchCursorWithCore(normalizedID, cursorBackup)
+		return historyErr
+	}
 	kept := make([]any, 0, len(services))
 	for _, item := range services {
 		if m, ok := item.(map[string]any); ok && asString(m["service_id"]) != normalizedID {
@@ -1470,13 +1699,98 @@ func (h *PersonalContextHostAPI) DeleteFetchService(serviceID string) *HostError
 	if herr != nil {
 		return herr
 	}
-	apply := func() *HostError { return nil } // Python _remove_fetch_service_config——空转态跳过
-	rollback := func() *HostError { return nil }
+	// Python _remove_fetch_service_config（host_api.py:1473）apply + rollback restore（:1477-1493）
+	apply := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		if err := h.core.RemoveFetchServiceConfig(normalizedID); err != nil {
+			return asHostError(err, "", "", "")
+		}
+		return nil
+	}
+	rollback := func() *HostError {
+		if h.core != nil {
+			rebuild, buildErr := buildCoreServiceConfig(deletedService)
+			if buildErr != nil {
+				return asHostError(buildErr, "", "", "")
+			}
+			if err := h.core.AppendFetchServiceConfig(rebuild); err != nil {
+				return asHostError(err, "", "", "")
+			}
+		}
+		if err := h.restoreFetchCursorWithCore(normalizedID, cursorBackup); err != nil {
+			return err
+		}
+		if err := h.restoreFetchRunHistoryWithCore(normalizedID, historyBackup); err != nil {
+			return err
+		}
+		return nil
+	}
 	payload, serr := serializeConfig(prepared)
 	if serr != nil {
 		return serr
 	}
 	return h.applyLiveUpdateLocked(prepared, prepared, payload, apply, rollback, false, false)
+}
+
+// removeFetchCursorWithCore / restoreFetchCursorWithCore /
+// removeFetchRunHistoryWithCore / restoreFetchRunHistoryWithCore 游标与历史 Core 委托。
+func (h *PersonalContextHostAPI) removeFetchCursorWithCore(serviceID string) ([]byte, *HostError) {
+	if h.core == nil {
+		return nil, nil
+	}
+	payload, err := h.core.RemoveFetchCursor(serviceID)
+	if err != nil {
+		return nil, asHostError(err, "", "", "")
+	}
+	return payload, nil
+}
+
+func (h *PersonalContextHostAPI) restoreFetchCursorWithCore(serviceID string, payload []byte) *HostError {
+	if h.core == nil {
+		return nil
+	}
+	if err := h.core.RestoreFetchCursor(serviceID, payload); err != nil {
+		return asHostError(err, "", "", "")
+	}
+	return nil
+}
+
+func (h *PersonalContextHostAPI) removeFetchRunHistoryWithCore(serviceID string) ([]map[string]any, *HostError) {
+	if h.core == nil {
+		return nil, nil
+	}
+	records, err := h.core.RemoveFetchRunHistory(serviceID)
+	if err != nil {
+		return nil, asHostError(err, "", "", "")
+	}
+	return records, nil
+}
+
+func (h *PersonalContextHostAPI) restoreFetchRunHistoryWithCore(serviceID string, records []map[string]any) *HostError {
+	if h.core == nil {
+		return nil
+	}
+	if err := h.core.RestoreFetchRunHistory(serviceID, records); err != nil {
+		return asHostError(err, "", "", "")
+	}
+	return nil
+}
+
+// mustBuildService 从归一化配置中重建指定服务配置（rollback 重建用）。
+func mustBuildService(prepared map[string]any, serviceID string) *corepc.PersonalContextFetchServiceConfig {
+	services, _ := prepared["fetch_services"].([]any)
+	for _, item := range services {
+		if m, ok := item.(map[string]any); ok && asString(m["service_id"]) == serviceID {
+			config, err := buildCoreServiceConfig(m)
+			if err != nil {
+				return &corepc.PersonalContextFetchServiceConfig{ServiceID: serviceID}
+			}
+			return config
+		}
+	}
+	return &corepc.PersonalContextFetchServiceConfig{ServiceID: serviceID}
 }
 
 // PatchFetchService 原子修补一个既有采集源（Python patch_fetch_service，host_api.py:1511-1600）
@@ -1514,6 +1828,7 @@ func (h *PersonalContextHostAPI) PatchFetchService(serviceID string, patch map[s
 		return nil, raiseHostError("unknown PersonalContext fetch service", "", nil, "unknown_service")
 	}
 	// Python host_api.py:1556-1570 snapshot + active fetch 守卫——空转态直接通过
+	originalService := deepCopyMap(target)
 	for key, value := range deepCopyMap(patch) {
 		target[key] = value
 	}
@@ -1521,8 +1836,33 @@ func (h *PersonalContextHostAPI) PatchFetchService(serviceID string, patch map[s
 	if herr != nil {
 		return nil, herr
 	}
-	apply := func() *HostError { return nil } // Python _update_fetch_service_config——空转态跳过
-	rollback := func() *HostError { return nil }
+	// Python _update_fetch_service_config apply + rollback（host_api.py:1588-1591）
+	apply := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		coreService, buildErr := buildCoreServiceConfig(target)
+		if buildErr != nil {
+			return asHostError(buildErr, "", "", "")
+		}
+		if err := h.core.UpdateFetchServiceConfig(coreService); err != nil {
+			return asHostError(err, "", "", "")
+		}
+		return nil
+	}
+	rollback := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		coreService, buildErr := buildCoreServiceConfig(originalService)
+		if buildErr != nil {
+			return asHostError(buildErr, "", "", "")
+		}
+		if err := h.core.UpdateFetchServiceConfig(coreService); err != nil {
+			return asHostError(err, "", "", "")
+		}
+		return nil
+	}
 	payload, serr := serializeConfig(prepared)
 	if serr != nil {
 		return nil, serr
@@ -1554,8 +1894,28 @@ func (h *PersonalContextHostAPI) GetFetchRunStatus(serviceID any, runID any) (ma
 			return nil, raiseHostError("run_id requires service_id and a non-empty string", "", nil, "parameter_invalid")
 		}
 	}
-	// Python: core.get_fetch_run_status——空转态返回空结果（Core 未迁，D-24.3-5）
-	return map[string]any{"services": []any{}}, nil
+	if h.core == nil {
+		// 空态返回空结果（D-24.3-5 分支保留）
+		return map[string]any{"services": []any{}}, nil
+	}
+	var serviceIDPtr *string
+	if serviceID != nil {
+		sid := serviceID.(string)
+		serviceIDPtr = &sid
+	}
+	var runIDPtr *string
+	if runID != nil {
+		rid := runID.(string)
+		runIDPtr = &rid
+	}
+	result, err := h.core.GetFetchRunStatus(serviceIDPtr, runIDPtr)
+	if err != nil {
+		return nil, asHostError(err, "", "", "")
+	}
+	if typed, ok := result.(map[string]any); ok {
+		return typed, nil
+	}
+	return map[string]any{"result": result}, nil
 }
 
 // SetFetchServiceEnabled 持久化并热应用单源调度开关（Python set_fetch_service_enabled，host_api.py:1628-1674）
@@ -1591,8 +1951,25 @@ func (h *PersonalContextHostAPI) SetFetchServiceEnabled(serviceID string, enable
 	if herr != nil {
 		return herr
 	}
-	apply := func() *HostError { return nil } // Python set_fetch_service_enabled——空转态跳过
-	rollback := func() *HostError { return nil }
+	// Python set_fetch_service_enabled（host_api.py:1666-1670）
+	apply := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		if err := h.core.SetFetchServiceEnabled(normalizedID, enabled); err != nil {
+			return asHostError(err, "", "", "")
+		}
+		return nil
+	}
+	rollback := func() *HostError {
+		if h.core == nil {
+			return nil
+		}
+		if err := h.core.SetFetchServiceEnabled(normalizedID, !enabled); err != nil {
+			return asHostError(err, "", "", "")
+		}
+		return nil
+	}
 	payload, serr := serializeConfig(prepared)
 	if serr != nil {
 		return serr
@@ -1601,17 +1978,41 @@ func (h *PersonalContextHostAPI) SetFetchServiceEnabled(serviceID string, enable
 }
 
 // RunFetch 委托一次立即采集（Python run_fetch，host_api.py:1676-1692）。
-// D-24.3-5：Core 未迁，按 Python Core 在非 RUNNING 态的错误路径直接报 state_invalid。
+// D-24.3-9 回收：错误消息与状态由 Core 给出；core==nil 空态分支保留（D-24.3-5）。
 func (h *PersonalContextHostAPI) RunFetch(serviceID any) (map[string]any, *HostError) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	reason := "state_invalid"
-	if h.coreConfig == nil {
-		reason = "not_configured"
-	} else if !boolOr(h.coreConfig.(map[string]any)["collection_enabled"]) {
-		reason = "collection_disabled"
+	if h.core == nil {
+		reason := "state_invalid"
+		if h.coreConfig == nil {
+			reason = "not_configured"
+		} else if !boolOr(h.coreConfig.(map[string]any)["collection_enabled"]) {
+			reason = "collection_disabled"
+		}
+		return nil, raiseHostError("PersonalContext runtime is not running", "CONTEXT_PROACTIVE_STATE_INVALID", nil, reason)
 	}
-	return nil, raiseHostError("PersonalContext runtime is not running", "CONTEXT_PROACTIVE_STATE_INVALID", nil, reason)
+	var serviceIDPtr *string
+	if serviceID != nil {
+		sid, ok := serviceID.(string)
+		if !ok {
+			return nil, raiseHostError("service_id must be a string", "", nil, "parameter_invalid")
+		}
+		serviceIDPtr = &sid
+	}
+	result, err := h.core.RunFetch(context.Background(), serviceIDPtr)
+	if err != nil {
+		reason := ""
+		var baseErr *exception.BaseError
+		if errors.As(err, &baseErr) && baseErr.Status().Name() == "CONTEXT_PROACTIVE_STATE_INVALID" {
+			if h.coreConfig == nil {
+				reason = "not_configured"
+			} else if !boolOr(h.coreConfig.(map[string]any)["collection_enabled"]) {
+				reason = "collection_disabled"
+			}
+		}
+		return nil, asHostError(err, "", "", reason)
+	}
+	return result, nil
 }
 
 // StopFetchRun 停止一个活跃采集轮（Python stop_fetch_run，host_api.py:1694-1706）。
@@ -1623,34 +2024,99 @@ func (h *PersonalContextHostAPI) StopFetchRun(serviceID string) (map[string]any,
 	}
 	// Python: 独立 _fetch_run_stop_lock 避免一次 Core 收尾阻塞 create/patch/delete（host_api.py:1702-1705）
 	h.fetchRunStopLock.Lock()
-	h.fetchRunStopLock.Unlock()
+	defer h.fetchRunStopLock.Unlock()
+	if h.core == nil {
+		// Core nil 空态：无可停任务，返回 ok（D-24.3-5 分支保留）
+		return map[string]any{"ok": true}, nil
+	}
+	if err := h.core.StopFetchRun(context.Background(), normalizedID); err != nil {
+		return nil, asHostError(err, "", "", "")
+	}
 	return map[string]any{"ok": true}, nil
 }
 
+// emptyGraphProjection 空态图谱投影（未发布任何 Context=合法空态，支撑 stream_graph 四事件协议）
+func emptyGraphProjection() map[string]any {
+	return map[string]any{"nodes": []any{}, "edges": []any{}, "context_ready": false}
+}
+
+// coreContextError Core 查询错误映射（contextUnavailable 空态保留 D-24.3-5 分支）
+func (h *PersonalContextHostAPI) coreContextError(err error) *HostError {
+	if h.core == nil {
+		return contextUnavailableError()
+	}
+	return asHostError(err, "", "", "")
+}
+
 // GetGraph 读取图谱切片（Python get_graph，host_api.py:1708-1716）。
-// D-24.3-5：Core 未迁返回空图谱（未发布任何 Context=合法空态，支撑 stream_graph 四事件协议）
+// Core 落地后委托真实查询；core==nil 空态返回空图谱（D-24.3-5 分支保留）
 func (h *PersonalContextHostAPI) GetGraph(rootID any, depth int) (map[string]any, *HostError) {
-	return map[string]any{"nodes": []any{}, "edges": []any{}, "context_ready": false}, nil
+	if h.core == nil {
+		return emptyGraphProjection(), nil
+	}
+	rootIDString := ""
+	hasRoot := false
+	if id, ok := rootID.(string); ok {
+		rootIDString, hasRoot = id, true
+	}
+	result, err := h.core.GetGraph(context.Background(), rootIDString, hasRoot, depth)
+	if err != nil {
+		return nil, h.coreContextError(err)
+	}
+	return result, nil
 }
 
 // GetTree 读取文件树切片（Python get_tree，host_api.py:1718-1726）——空态同 GetGraph
 func (h *PersonalContextHostAPI) GetTree(rootID any, depth int) (map[string]any, *HostError) {
-	return map[string]any{"nodes": []any{}, "edges": []any{}, "context_ready": false}, nil
+	if h.core == nil {
+		return emptyGraphProjection(), nil
+	}
+	rootIDString := ""
+	hasRoot := false
+	if id, ok := rootID.(string); ok {
+		rootIDString, hasRoot = id, true
+	}
+	result, err := h.core.GetTree(context.Background(), rootIDString, hasRoot, depth)
+	if err != nil {
+		return nil, h.coreContextError(err)
+	}
+	return result, nil
 }
 
 // SearchGraph 搜索已发布 Context 页（Python search_graph，host_api.py:1728-1731）
 func (h *PersonalContextHostAPI) SearchGraph(query string) (map[string]any, *HostError) {
-	return nil, contextUnavailableError()
+	if h.core == nil {
+		return nil, contextUnavailableError()
+	}
+	result, err := h.core.SearchGraph(context.Background(), query)
+	if err != nil {
+		return nil, h.coreContextError(err)
+	}
+	return result, nil
 }
 
 // GetGraphPage 读取一个已发布 Context 页（Python get_graph_page，host_api.py:1733-1736）
 func (h *PersonalContextHostAPI) GetGraphPage(nodeID string) (map[string]any, *HostError) {
-	return nil, contextUnavailableError()
+	if h.core == nil {
+		return nil, contextUnavailableError()
+	}
+	result, err := h.core.GetGraphPage(context.Background(), nodeID)
+	if err != nil {
+		return nil, h.coreContextError(err)
+	}
+	return result, nil
 }
 
 // GetSource 读取结构化原子来源详情（Python get_source，host_api.py:1738-1741）
 func (h *PersonalContextHostAPI) GetSource(sourceID string) (map[string]any, *HostError) {
-	return nil, contextUnavailableError()
+	if h.core == nil {
+		return nil, contextUnavailableError()
+	}
+	result, err := h.core.GetSource(context.Background(), sourceID)
+	if err != nil {
+		return nil, h.coreContextError(err)
+	}
+	return result, nil
 }
 
 // GetAuthorizationStatus 读取 provider 凭据状态（Python get_authorization_status，host_api.py:1743-1819）
@@ -1738,8 +2204,18 @@ func (h *PersonalContextHostAPI) Start() *HostError {
 		if herr != nil {
 			return herr
 		}
-		h.coreConfig = stored // Python set_configuration——空转态直接落内存
+		h.coreConfig = stored
 		h.storedConfig = stored
+		// Python set_configuration（host_api.py:1969）——挂账②回收
+		if h.core != nil {
+			parsed, coreErr := buildParsedCoreConfig(stored)
+			if coreErr != nil {
+				return coreErr
+			}
+			if setErr := h.core.SetConfiguration(parsed); setErr != nil {
+				return asHostError(setErr, "", "", "")
+			}
+		}
 	}
 	configMap, _ := h.coreConfig.(map[string]any)
 	if configMap == nil || !boolOr(configMap["collection_enabled"]) {
@@ -1747,7 +2223,14 @@ func (h *PersonalContextHostAPI) Start() *HostError {
 	}
 	h.refreshErrorLanguage()
 	h.refreshEmbeddingConfiguration()
-	h.started = true // Python activate_runtime()——空转态置标记（D-24.3-5）
+	// Python activate_runtime()（host_api.py:1986）——挂账②回收：真启动
+	h.started = true
+	if h.core != nil {
+		if activateErr := h.core.ActivateRuntime(context.Background()); activateErr != nil {
+			h.started = false
+			return asHostError(activateErr, "", "", "")
+		}
+	}
 	return nil
 }
 
@@ -1768,13 +2251,18 @@ func (h *PersonalContextHostAPI) GetStatus() map[string]any {
 }
 
 // Stop 停止 Core 运行时但保留配置与已发布文件（Python stop，host_api.py:2016-2034）。
-// D-24.3-5：Core 未迁无可停运行时，仅保留超时校验。
+// 挂账②回收：委托 Core deactivate_runtime（D-24.3-5 分支保留）。
 func (h *PersonalContextHostAPI) Stop(timeoutSeconds float64) *HostError {
 	if timeoutSeconds <= 0 {
 		return raiseHostError("timeout_seconds must be greater than zero", "CONTEXT_PROACTIVE_RUNTIME_TIMEOUT", nil, "")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.core != nil {
+		if err := h.core.DeactivateRuntime(context.Background(), time.Duration(timeoutSeconds)*time.Second); err != nil {
+			return asHostError(err, "", "", "")
+		}
+	}
 	h.started = false
 	return nil
 }
@@ -1789,31 +2277,65 @@ func (h *PersonalContextHostAPI) restorePreviousLocked(previous any, previousSto
 		h.storedConfig = nil
 		return nil
 	}
+	// Python host_api.py:2056-2059：set_configuration(previous) + 条件 activate_runtime
+	if h.core != nil {
+		corePrevious, coreErr := buildParsedCoreConfig(previous.(map[string]any))
+		if coreErr != nil {
+			return coreErr
+		}
+		if setErr := h.core.SetConfiguration(corePrevious); setErr != nil {
+			return asHostError(setErr, "", "", "")
+		}
+	}
 	if wasActive && boolOr(previous.(map[string]any)["collection_enabled"]) {
 		h.refreshEmbeddingConfiguration()
-		// Python: activate_runtime()——空转态跳过
+		if h.core != nil {
+			if activateErr := h.core.ActivateRuntime(context.Background()); activateErr != nil {
+				return asHostError(activateErr, "", "", "")
+			}
+		}
 	}
 	h.coreConfig = previous
 	h.storedConfig = deepCopyMap(previousStored)
 	return nil
 }
 
-// statusSnapshotLocked 最小状态投影（D-24.3-5：Python PersonalContext.Status.model_dump 的
-// Host 侧近似；字段以满足 get_overview/runtime_status 前端消费为准，⤴️ 24.3a 替换为 Core Status）
+// statusSnapshotLocked 状态投影（挂账⑤/D-24.3-8 回收：委托 Core Status 真投影；
+// core==nil 空态分支按 D-24.3-5 保留）
 func (h *PersonalContextHostAPI) statusSnapshotLocked() map[string]any {
-	state := "CREATED"
-	if h.storedConfig != nil {
-		state = "CONFIGURED"
+	if h.core == nil {
+		state := "CREATED"
+		if h.storedConfig != nil {
+			state = "CONFIGURED"
+		}
+		if h.started {
+			state = "RUNNING"
+		}
+		return map[string]any{
+			"state":                state,
+			"pipeline_running":     false,
+			"fetch_service_states": map[string]any{},
+			"fetch_run_progress":   map[string]any{},
+		}
 	}
-	if h.started {
-		state = "RUNNING"
+	status, err := h.core.Snapshot()
+	if err != nil || status == nil {
+		return map[string]any{
+			"state":                "FAILED",
+			"pipeline_running":     false,
+			"fetch_service_states": map[string]any{},
+			"fetch_run_progress":   map[string]any{},
+		}
 	}
-	return map[string]any{
-		"state":                state,
-		"pipeline_running":     false,
-		"fetch_service_states": map[string]any{},
-		"fetch_run_progress":   map[string]any{},
+	encoded, marshalErr := json.Marshal(status)
+	if marshalErr != nil {
+		return map[string]any{"state": status.State, "pipeline_running": status.PipelineRunning}
 	}
+	var result map[string]any
+	if unmarshalErr := json.Unmarshal(encoded, &result); unmarshalErr != nil {
+		return map[string]any{"state": status.State, "pipeline_running": status.PipelineRunning}
+	}
+	return result
 }
 
 // contextUnavailableError 上下文查询在 Core 缺席时的统一错误

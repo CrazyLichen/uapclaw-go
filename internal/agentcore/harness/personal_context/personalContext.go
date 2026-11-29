@@ -373,6 +373,11 @@ type PersonalContext struct {
 	fetchStopPhases          map[string]string
 	invalidatedFetchRuns     map[pipelineRunKey]struct{}
 
+	// embeddingModelName/BaseURL/APIKey Host 持有的内存嵌入配置（停止态可变）。
+	embeddingModelName string
+	embeddingBaseURL   string
+	embeddingAPIKey    string
+
 	// providerFactories 工厂注入缝（构造参数）。
 	// ⤴️ 缝1(fetch 工厂缝)：对齐 Python personal_context.py:83 _PROVIDER_TYPES。
 	// 24.3b 回填：装配层注册 9 源工厂后删除本缝，见 spec「已知偏差」D-24.3a-1。
@@ -3190,4 +3195,337 @@ func (p *PersonalContext) serviceConfig(serviceID string) *PersonalContextFetchS
 		}
 	}
 	return nil
+}
+
+// SetEmbeddingConfiguration 停止态设置 Host 持有的内存嵌入配置。
+// Python: personal_context.py:448 _set_embedding_configuration
+// 偏差登记（spec D-24.3a-10）：Go 侧 APIEmbedding provider 构造随 24.3b retrieval
+// 装配批落地；本批仅移植配置存储与状态守卫语义，激活时 embedding 恒 nil
+// （pipeline 走 rules 回落，行为对齐 Python embedding_config=None）。
+func (p *PersonalContext) SetEmbeddingConfiguration(modelName string, baseURL string, apiKey string) error {
+	candidateSet := modelName != "" && baseURL != "" && apiKey != ""
+	p.stateLockMu.Lock()
+	defer p.stateLockMu.Unlock()
+	if p.state == PersonalContextStateStarting || p.state == PersonalContextStateRunning ||
+		p.state == PersonalContextStateStopping {
+		changed := !p.embeddingConfiguredValuesMatch(modelName, baseURL, apiKey)
+		if !changed {
+			return nil
+		}
+		return stateError("embedding configuration can only change while stopped")
+	}
+	if candidateSet {
+		p.embeddingModelName = modelName
+		p.embeddingBaseURL = baseURL
+		p.embeddingAPIKey = apiKey
+	} else {
+		p.embeddingModelName = ""
+		p.embeddingBaseURL = ""
+		p.embeddingAPIKey = ""
+	}
+	return nil
+}
+
+// embeddingConfiguredValuesMatch 已存嵌入配置与候选等值判定。
+func (p *PersonalContext) embeddingConfiguredValuesMatch(modelName string, baseURL string, apiKey string) bool {
+	if modelName == "" || baseURL == "" || apiKey == "" {
+		return p.embeddingModelName == "" && p.embeddingBaseURL == "" && p.embeddingAPIKey == ""
+	}
+	return p.embeddingModelName == modelName && p.embeddingBaseURL == baseURL && p.embeddingAPIKey == apiKey
+}
+
+// AppendFetchServiceConfig 追加一个已校验服务而不重启无关运行工作。
+// Python: personal_context.py:1053 _append_fetch_service_config
+func (p *PersonalContext) AppendFetchServiceConfig(service *PersonalContextFetchServiceConfig) error {
+	if service == nil {
+		return stateError("service must be PersonalContextFetchServiceConfig")
+	}
+	safeID, err := safeServiceID(service.ServiceID)
+	if err != nil {
+		return err
+	}
+	history, historyErr := p.readRunHistory(safeID)
+	if historyErr != nil {
+		return historyErr
+	}
+	cursor, cursorErr := p.readCursorForConfig(service)
+	if cursorErr != nil {
+		return cursorErr
+	}
+	quarantinedItems, itemErrors := QuarantinedCandidateDiagnostics(cursor)
+	p.stateLockMu.Lock()
+	config := p.config
+	if config == nil {
+		p.stateLockMu.Unlock()
+		return stateError("PersonalContext has not been configured")
+	}
+	for _, item := range config.FetchServices {
+		if item.ServiceID == safeID {
+			p.stateLockMu.Unlock()
+			return stateError("fetch service already exists")
+		}
+	}
+	updated := *config
+	updated.FetchServices = append(append([]PersonalContextFetchServiceConfig{}, config.FetchServices...), *service)
+	p.config = &updated
+	p.fetchStates[safeID] = FetchStateStopped
+	delete(p.fetchErrors, safeID)
+	p.fetchRunProgress[safeID] = FetchRunStatus(safeID, "idle",
+		0, 0, 0, quarantinedItems, itemErrors, quarantinedItems-len(itemErrors),
+		nil, "processing", 0, false)
+	p.fetchRunHistory[safeID] = history
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		pipeline.ReplaceConfiguration(&updated)
+	}
+	shouldStart := updated.CollectionEnabled && p.state == PersonalContextStateRunning && service.Enabled
+	p.stateLockMu.Unlock()
+	if shouldStart {
+		return p.startFetchService(safeID)
+	}
+	return nil
+}
+
+// ReplaceFetchServiceCredentials 替换服务凭据与 provider 实例而不重启工作。
+// Python: personal_context.py:1092 _replace_fetch_service_credentials
+// 凭据半区（credentials 表单）随挂账①延后 24.3b；结构按配置等值语义移植。
+func (p *PersonalContext) ReplaceFetchServiceCredentials(replacements []*PersonalContextFetchServiceConfig) error {
+	if replacements == nil {
+		return stateError("replacements must be fetch service configurations")
+	}
+	replacementByID := map[string]*PersonalContextFetchServiceConfig{}
+	for _, item := range replacements {
+		replacementByID[item.ServiceID] = item
+	}
+	if len(replacementByID) != len(replacements) {
+		return stateError("replacement service IDs must be unique")
+	}
+	p.stateLockMu.Lock()
+	config := p.config
+	if config == nil {
+		p.stateLockMu.Unlock()
+		return stateError("PersonalContext has not been configured")
+	}
+	currentByID := map[string]*PersonalContextFetchServiceConfig{}
+	for index := range config.FetchServices {
+		currentByID[config.FetchServices[index].ServiceID] = &config.FetchServices[index]
+	}
+	for serviceID, replacement := range replacementByID {
+		current, known := currentByID[serviceID]
+		if !known {
+			p.stateLockMu.Unlock()
+			return stateError("unknown fetch service")
+		}
+		withoutCredentials := *current
+		withoutCredentials.Credentials = replacement.Credentials
+		if !serviceConfigsEqual(&withoutCredentials, replacement) {
+			p.stateLockMu.Unlock()
+			return stateError("only fetch service credentials may be replaced")
+		}
+	}
+	replacementProviders := map[string]ContextFetchService{}
+	for serviceID, replacement := range replacementByID {
+		provider, providerErr := p.createFetchProvider(replacement)
+		if providerErr != nil {
+			p.stateLockMu.Unlock()
+			return providerErr
+		}
+		replacementProviders[serviceID] = provider
+	}
+	updated := *config
+	updated.FetchServices = make([]PersonalContextFetchServiceConfig, 0, len(config.FetchServices))
+	for _, item := range config.FetchServices {
+		if replacement, hasReplacement := replacementByID[item.ServiceID]; hasReplacement {
+			updated.FetchServices = append(updated.FetchServices, *replacement)
+		} else {
+			updated.FetchServices = append(updated.FetchServices, item)
+		}
+	}
+	p.fetchMu.Lock()
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		pipeline.ReplaceConfiguration(&updated)
+	}
+	p.config = &updated
+	for serviceID, provider := range replacementProviders {
+		if _, present := p.fetchProviders[serviceID]; present {
+			p.fetchProviders[serviceID] = provider
+		}
+	}
+	p.fetchMu.Unlock()
+	p.stateLockMu.Unlock()
+	return nil
+}
+
+// RemoveFetchServiceConfig 回滚新追加的服务而不重启运行时。
+// Python: personal_context.py:1137 _remove_fetch_service_config
+func (p *PersonalContext) RemoveFetchServiceConfig(serviceID string) error {
+	safeID, err := safeServiceID(serviceID)
+	if err != nil {
+		return err
+	}
+	p.fetchMu.Lock()
+	_, hasScheduled := p.fetchTasks[safeID]
+	_, hasManual := p.manualFetchTasks[safeID]
+	p.fetchMu.Unlock()
+	if hasScheduled || hasManual {
+		if stopErr := p.StopFetchService(context.Background(), safeID, 30*time.Second); stopErr != nil {
+			return stopErr
+		}
+	}
+	p.stateLockMu.Lock()
+	config := p.config
+	if config == nil {
+		p.stateLockMu.Unlock()
+		return stateError("PersonalContext has not been configured")
+	}
+	services := make([]PersonalContextFetchServiceConfig, 0, len(config.FetchServices))
+	for _, item := range config.FetchServices {
+		if item.ServiceID != safeID {
+			services = append(services, item)
+		}
+	}
+	if len(services) == len(config.FetchServices) {
+		p.stateLockMu.Unlock()
+		return nil
+	}
+	updated := *config
+	updated.FetchServices = services
+	p.config = &updated
+	delete(p.fetchStates, safeID)
+	delete(p.fetchErrors, safeID)
+	delete(p.fetchRunProgress, safeID)
+	delete(p.fetchRunHistory, safeID)
+	delete(p.fetchRunIdentity, safeID)
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		pipeline.ReplaceConfiguration(&updated)
+	}
+	p.stateLockMu.Unlock()
+	return nil
+}
+
+// UpdateFetchServiceConfig 更新单个服务的调度字段而不触碰无关服务。
+// Python: personal_context.py:1161 _update_fetch_service_config
+func (p *PersonalContext) UpdateFetchServiceConfig(service *PersonalContextFetchServiceConfig) error {
+	if service == nil {
+		return stateError("service must be PersonalContextFetchServiceConfig")
+	}
+	safeID, err := safeServiceID(service.ServiceID)
+	if err != nil {
+		return err
+	}
+	p.stateLockMu.Lock()
+	config := p.config
+	if config == nil {
+		p.stateLockMu.Unlock()
+		return stateError("PersonalContext has not been configured")
+	}
+	index := -1
+	for candidate, item := range config.FetchServices {
+		if item.ServiceID == safeID {
+			index = candidate
+			break
+		}
+	}
+	if index < 0 {
+		p.stateLockMu.Unlock()
+		return stateError("unknown fetch service")
+	}
+	current := config.FetchServices[index]
+	rescheduled := current
+	rescheduled.IntervalSeconds = service.IntervalSeconds
+	rescheduled.MaxItemsPerRun = service.MaxItemsPerRun
+	rescheduled.Source = service.Source
+	rescheduled.TimeRange = service.TimeRange
+	if !serviceConfigsEqual(&rescheduled, service) {
+		p.stateLockMu.Unlock()
+		return stateError("only fetch service schedule fields may be updated")
+	}
+	sourceChanged := !sourcesEqual(current.Source, service.Source)
+	intervalChanged := current.IntervalSeconds != service.IntervalSeconds
+	services := append([]PersonalContextFetchServiceConfig{}, config.FetchServices...)
+	services[index] = *service
+	updated := *config
+	updated.FetchServices = services
+	var newProvider ContextFetchService
+	if sourceChanged {
+		created, createErr := p.createFetchProvider(service)
+		if createErr != nil {
+			p.stateLockMu.Unlock()
+			return createErr
+		}
+		newProvider = created
+	}
+	p.fetchMu.Lock()
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		pipeline.ReplaceConfiguration(&updated)
+	}
+	p.config = &updated
+	if newProvider != nil {
+		if _, present := p.fetchProviders[safeID]; present {
+			p.fetchProviders[safeID] = newProvider
+		}
+	}
+	_, hasScheduled := p.fetchTasks[safeID]
+	_, running := p.fetchRunning[safeID]
+	shouldRestart := intervalChanged && p.state == PersonalContextStateRunning &&
+		service.Enabled && hasScheduled && !running
+	p.fetchMu.Unlock()
+	p.stateLockMu.Unlock()
+	if shouldRestart {
+		if stopErr := p.StopFetchService(context.Background(), safeID, 30*time.Second); stopErr != nil {
+			return stopErr
+		}
+		return p.startFetchService(safeID)
+	}
+	return nil
+}
+
+// serviceConfigsEqual 服务配置等值（Python model_copy 比较等价）。
+func serviceConfigsEqual(left *PersonalContextFetchServiceConfig, right *PersonalContextFetchServiceConfig) bool {
+	leftJSON, leftErr := json.Marshal(left)
+	rightJSON, rightErr := json.Marshal(right)
+	if leftErr != nil || rightErr != nil {
+		return false
+	}
+	return string(leftJSON) == string(rightJSON)
+}
+
+// sourcesEqual source 字段等值。
+func sourcesEqual(left map[string]any, right map[string]any) bool {
+	return string(mustSortJSON(left)) == string(mustSortJSON(right))
+}
+
+// mustSortJSON 排序键紧凑 JSON（失败回退空串标记）。
+func mustSortJSON(value any) []byte {
+	encoded, err := marshalCompactSorted(value)
+	if err != nil {
+		return []byte("\x00")
+	}
+	return encoded
+}
+
+// StatusForName 按状态名返回 PersonalContext 专属状态码（Host 错误翻译用）。
+// Python: personal_context.py:406 _status_for_name
+func StatusForName(name string) (string, int) {
+	switch name {
+	case "CONTEXT_PROACTIVE_CONFIG_INVALID":
+		return name, StatusCodeContextProactiveConfigInvalid.Code()
+	case "CONTEXT_PROACTIVE_STATE_INVALID":
+		return name, StatusCodeContextProactiveStateInvalid.Code()
+	case "CONTEXT_PROACTIVE_FILE_EXECUTION_ERROR":
+		return name, StatusCodeContextProactiveFileExecutionError.Code()
+	case "CONTEXT_PROACTIVE_FETCH_EXECUTION_ERROR":
+		return name, StatusCodeContextProactiveFetchExecutionError.Code()
+	case "CONTEXT_PROACTIVE_PIPELINE_EXECUTION_ERROR":
+		return name, StatusCodeContextProactivePipelineExecutionError.Code()
+	case "CONTEXT_PROACTIVE_PUBLISH_EXECUTION_ERROR":
+		return name, StatusCodeContextProactivePublishExecutionError.Code()
+	case "CONTEXT_PROACTIVE_RUNTIME_TIMEOUT":
+		return name, StatusCodeContextProactiveRuntimeTimeout.Code()
+	default:
+		return "CONTEXT_PROACTIVE_CONFIG_INVALID", StatusCodeContextProactiveConfigInvalid.Code()
+	}
 }

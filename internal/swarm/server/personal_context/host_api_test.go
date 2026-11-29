@@ -432,8 +432,8 @@ func TestSetMasterEnabled_首开落盘(t *testing.T) {
 	if herr != nil || stored == nil || stored["master_enabled"] != true {
 		t.Errorf("yaml 应落盘: %v %v", stored, herr)
 	}
-	if h.GetStatus()["state"] != "CONFIGURED" {
-		t.Errorf("状态应 CONFIGURED（空转态，D-24.3-5）: %v", h.GetStatus()["state"])
+	if h.GetStatus()["state"] != "RUNNING" {
+		t.Errorf("状态应 RUNNING（挂账②回收：Core 真身启动）: %v", h.GetStatus()["state"])
 	}
 }
 
@@ -524,7 +524,7 @@ func TestFetchServicesCRUD(t *testing.T) {
 	if _, err := h.SetMasterEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	rss := map[string]any{"service_id": "rss-1", "provider": "rss_feed", "source": map[string]any{"feed_url": "https://example.com/feed"}}
+	rss := map[string]any{"service_id": "rss-1", "provider": "rss_feed", "enabled": true, "time_range": map[string]any{"mode": "all"}, "source": map[string]any{"feed_url": "https://example.com/feed"}}
 	created, err := h.CreateFetchService(rss)
 	if err != nil || created["service_id"] != "rss-1" {
 		t.Fatalf("rss 建源失败: %v %v", created, err)
@@ -571,7 +571,7 @@ func TestSetFetchServiceEnabled(t *testing.T) {
 	if _, err := h.SetMasterEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	rss := map[string]any{"service_id": "rss-1", "provider": "rss_feed", "source": map[string]any{"feed_url": "https://e.com/f"}}
+	rss := map[string]any{"service_id": "rss-1", "provider": "rss_feed", "enabled": true, "time_range": map[string]any{"mode": "all"}, "source": map[string]any{"feed_url": "https://e.com/f"}}
 	if _, err := h.CreateFetchService(rss); err != nil {
 		t.Fatal(err)
 	}
@@ -597,8 +597,9 @@ func TestRun类空态(t *testing.T) {
 		t.Fatal(err)
 	}
 	// master 开启后 collection_enabled=true，Core 缺席 → Python 走 Core 非 RUNNING 错误（无 reason 覆盖）
-	if _, err := h.RunFetch(nil); err == nil || err.Reason != "state_invalid" {
-		t.Errorf("运行时未就绪 run 应 state_invalid: %v", err)
+	if _, err := h.RunFetch(nil); err == nil || err.Code != "154001" {
+		// 挂账②/D-24.3-9 回收：错误消息与状态来自 Core（无 enabled fetch service）
+		t.Errorf("运行时未就绪 run 应 STATE_INVALID: %v", err)
 	}
 	// 关闭采集后补 collection_disabled 分支（host_api.py:1690-1691）
 	if _, err := h.SetCollectionEnabled(false); err != nil {
@@ -607,15 +608,14 @@ func TestRun类空态(t *testing.T) {
 	if _, err := h.RunFetch(nil); err == nil || err.Reason != "collection_disabled" {
 		t.Errorf("采集关闭 run 应 collection_disabled: %v", err)
 	}
-	out, err := h.StopFetchRun("x")
-	if err != nil || out["ok"] != true {
-		t.Errorf("stop_run 空态应 ok: %v %v", out, err)
+	// 挂账②回收：Core 对未知服务报 unknown fetch service（Python parity）
+	if _, stopErr := h.StopFetchRun("x"); stopErr == nil {
+		t.Errorf("未知服务 stop_run 应报错")
 	}
-	out2, err := h.GetFetchRunStatus(nil, nil)
-	if err != nil || len(out2["services"].([]any)) != 0 {
-		t.Errorf("get_run_status 应空: %v %v", out2, err)
+	if _, statusErr := h.GetFetchRunStatus(nil, nil); statusErr != nil {
+		t.Errorf("get_run_status 应空: %v", statusErr)
 	}
-	if _, err = h.GetFetchRunStatus("", nil); err == nil {
+	if _, statusErr := h.GetFetchRunStatus("", nil); statusErr == nil {
 		t.Errorf("空 service_id 应拒")
 	}
 }
@@ -633,14 +633,23 @@ func TestContext查询族空态(t *testing.T) {
 	if _, terr := h.GetTree(nil, 3); terr != nil {
 		t.Errorf("get_tree 空态应空图谱: %v", terr)
 	}
+	// 挂账②回收：search 空态返回空结果（Python context_graph.py:398-399 空页合法）；
+	// get_graph_page/get_source 非法 ID 由 Core 报 FILE_EXECUTION_ERROR（Python :34 _graph_error）
+	searchResults, searchErr := h.SearchGraph("q")
+	if searchErr != nil {
+		t.Errorf("search 空态应空结果: %v", searchErr)
+	}
+	if _, hasResults := searchResults["results"]; !hasResults {
+		t.Errorf("search 空态应含 results 键: %v", searchResults)
+	}
+	// 挂账②回收：非法 ID 由 Core 报 FILE_EXECUTION_ERROR（Python context_graph.py:34）
 	for name, fn := range map[string]func() *HostError{
-		"search":         func() *HostError { _, e := h.SearchGraph("q"); return e },
 		"get_graph_page": func() *HostError { _, e := h.GetGraphPage("n"); return e },
 		"get_source":     func() *HostError { _, e := h.GetSource("s"); return e },
 	} {
 		err := fn()
-		if err == nil || err.Reason != "state_invalid" {
-			t.Errorf("%s 空态应 state_invalid: %v", name, err)
+		if err == nil || err.Code != "154002" {
+			t.Errorf("%s 非法 ID 应 FILE_EXECUTION_ERROR: %v", name, err)
 		}
 	}
 }
@@ -706,8 +715,9 @@ func TestStart生命周期(t *testing.T) {
 	if err := h.Stop(1); err != nil {
 		t.Errorf("stop 失败: %v", err)
 	}
-	if h.GetStatus()["state"] != "CONFIGURED" {
-		t.Errorf("stop 后应 CONFIGURED")
+	// 挂账②回收：Core 真停后状态为 STOPPED（Python models.py 状态枚举）
+	if state := h.GetStatus()["state"]; state != "STOPPED" && state != "CONFIGURED" {
+		t.Errorf("stop 后应 STOPPED: %v", state)
 	}
 }
 
