@@ -190,7 +190,7 @@ func (c *LoopBreakComponent) SetController(ctrl LoopController) { c.loopControll
 func NewEmptyExecutable() *EmptyExecutable { return &EmptyExecutable{} }
 
 // OnInvoke 空执行（loop_comp.py:309-310：pass）。
-func (e *EmptyExecutable) OnInvoke(_ context.Context, _ map[string]any, _ session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (e *EmptyExecutable) OnInvoke(_ context.Context, _ map[string]any, _ session.InnerSession, _ map[string]any) (map[string]any, error) {
 	return nil, nil
 }
 
@@ -202,7 +202,7 @@ func NewPostLoopBody() *PostLoopBody { return &PostLoopBody{finishIndex: -1} }
 
 // OnInvoke 后置计数（loop_comp.py:320-327 一比一）：
 // state 读 FINISH_INDEX → 非 nil 同步实例字段 → +1 → update → commit → 返回 nil。
-func (p *PostLoopBody) OnInvoke(_ context.Context, _ map[string]any, sess session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (p *PostLoopBody) OnInvoke(_ context.Context, _ map[string]any, sess session.InnerSession, _ map[string]any) (map[string]any, error) {
 	ws, ok := sess.State().(state.WorkflowState)
 	if !ok {
 		return nil, exception.BuildError(exception.StatusGraphStateCommitError,
@@ -344,7 +344,7 @@ type AdvancedLoopComponent struct {
 	// nodeID 循环节点 ID（Python self._node_id）
 	nodeID string
 	// nodeSession 循环节点会话（Python self._node_session）
-	nodeSession session.BaseSession
+	nodeSession session.InnerSession
 }
 
 // NewAdvancedLoopComponent 构造（loop_comp.py:341-380 一比一）。
@@ -397,7 +397,7 @@ func NewAdvancedLoopComponent(body graph.GeneralExecutor, cond any,
 	// Python: __call__ → atomic_invoke 走 AtomicNode 链（构造回调槽）
 	a.AtomicNode = graph.NewAtomicNode(func(ctx context.Context, kwargs map[string]any) (any, error) {
 		// Python _atomic_invoke（loop_comp.py:388-400）
-		sess, _ := kwargs["session"].(session.BaseSession)
+		sess, _ := kwargs["session"].(session.InnerSession)
 		outputs, err := a.conditionInvoke(sess)
 		if err != nil {
 			// Python: if isinstance(e, BaseError): raise; else build_error 101041
@@ -423,7 +423,7 @@ func (a *AdvancedLoopComponent) Select(ctx context.Context, _ any) ([]string, er
 
 // OnInvoke 执行循环（loop_comp.py:448-467 一比一；D-20-1：node_id/executable_id 走
 // ExecutableIDProvider 断言、parent_id 走 parentIDProvider 断言）。
-func (a *AdvancedLoopComponent) OnInvoke(ctx context.Context, inputs map[string]any, sess session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (a *AdvancedLoopComponent) OnInvoke(ctx context.Context, inputs map[string]any, sess session.InnerSession, _ map[string]any) (map[string]any, error) {
 	// Python: loop_session = session; self._node_id = loop_session.node_id()
 	a.nodeID = executableIDOf(sess)
 	// Python: self._node_session = NodeSession(loop_session, self._node_id)
@@ -493,7 +493,7 @@ func (a *AdvancedLoopComponent) Body() graph.GeneralExecutor { return a.body }
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // conditionInvoke 条件求值与路由（loop_comp.py:402-437 一比一）。
-func (a *AdvancedLoopComponent) conditionInvoke(sess session.BaseSession) ([]string, error) {
+func (a *AdvancedLoopComponent) conditionInvoke(sess session.InnerSession) ([]string, error) {
 	st := sess.State()
 	ws, _ := st.(state.WorkflowState)
 	// Python: index = session.state().get(INDEX)
@@ -592,7 +592,7 @@ func (a *AdvancedLoopComponent) wrapConditionError(err error) error {
 }
 
 // ioStateSnapshot io_state 快照清理（loop_comp.py:454-458 Go 等价）。
-func (a *AdvancedLoopComponent) ioStateSnapshot(ws state.WorkflowState, sess session.BaseSession) map[string]any {
+func (a *AdvancedLoopComponent) ioStateSnapshot(ws state.WorkflowState, sess session.InnerSession) map[string]any {
 	gs, ok := ws.(interface{ GetState() map[string]any })
 	if !ok {
 		return nil
@@ -625,7 +625,7 @@ func (a *AdvancedLoopComponent) ioStateSnapshot(ws state.WorkflowState, sess ses
 }
 
 // executableIDOf 取节点 ID（Python node_id()/executable_id() → ExecutableIDProvider 断言）。
-func executableIDOf(sess session.BaseSession) string {
+func executableIDOf(sess session.InnerSession) string {
 	if ep, ok := sess.(sessioninterfaces.ExecutableIDProvider); ok {
 		return ep.ExecutableID()
 	}
@@ -633,7 +633,7 @@ func executableIDOf(sess session.BaseSession) string {
 }
 
 // parentSessionOf 取父会话（Python session.parent() → ParentProvider 断言）。
-func parentSessionOf(sess session.BaseSession) session.BaseSession {
+func parentSessionOf(sess session.InnerSession) session.InnerSession {
 	if pp, ok := sess.(sessioninterfaces.ParentProvider); ok {
 		return pp.Parent()
 	}
@@ -642,7 +642,7 @@ func parentSessionOf(sess session.BaseSession) session.BaseSession {
 
 // nodeStateOf 节点状态断言（Python state() 返回 CommitState；Go 断言 WorkflowState，
 // 失败返回 nil 由调用方 Get/Update 的 nil-safe 使用承载——Python 鸭子类型等价）。
-func nodeStateOf(sess session.BaseSession) state.WorkflowState {
+func nodeStateOf(sess session.InnerSession) state.WorkflowState {
 	if sess == nil {
 		return nil
 	}
@@ -781,7 +781,7 @@ func (g *LoopGroup) EndComp(endCompID string) error {
 }
 
 // OnInvoke 执行循环体子工作流（loop_comp.py:117-130 一比一）。
-func (g *LoopGroup) OnInvoke(ctx context.Context, inputs map[string]any, sess session.BaseSession, kwargs map[string]any) (map[string]any, error) {
+func (g *LoopGroup) OnInvoke(ctx context.Context, inputs map[string]any, sess session.InnerSession, kwargs map[string]any) (map[string]any, error) {
 	// Python: self.auto_complete_abilities()
 	g.AutoCompleteAbilities()
 	// Python: actor_manager = ActorManager(self._workflow_spec, self._stream_actor, sub_graph=True, session=session)
@@ -986,7 +986,7 @@ func (c *LoopComponent) invokeInner(ctx context.Context, inputs map[string]any, 
 }
 
 // cleanupFinishedStreamNodes finished_stream_nodes 清理（loop_comp.py:125-129 一比一）。
-func (g *LoopGroup) cleanupFinishedStreamNodes(sess session.BaseSession) {
+func (g *LoopGroup) cleanupFinishedStreamNodes(sess session.InnerSession) {
 	ws, ok := sess.State().(state.WorkflowState)
 	if !ok {
 		return
@@ -1015,7 +1015,7 @@ func (g *LoopGroup) cleanupFinishedStreamNodes(sess session.BaseSession) {
 
 // actorSessionOf ActorSession 能力断言（Python ActorManager(session=session) 消费
 // get_env/workflow_state 面；Go 以接口断言承载，不满足时 nil ≙ Python 鸭子缺省）。
-func actorSessionOf(sess session.BaseSession) stream_actor.ActorSession {
+func actorSessionOf(sess session.InnerSession) stream_actor.ActorSession {
 	if as, ok := sess.(stream_actor.ActorSession); ok {
 		return as
 	}

@@ -38,23 +38,23 @@ type ExecutableGraph[I, O any] interface {
 	Executable[I, O]
 	// Invoke 拆信封执行（Python invoke，base.py:13-14）；
 	// 默认实现见 DefaultGraphInvoke
-	Invoke(ctx context.Context, inputs map[string]any, sess session.BaseSession) (O, error)
+	Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (O, error)
 	// Stream 流式执行（Python stream，base.py:16-17 默认 pass）；默认实现见 DefaultGraphStream
 	// 帧元素类型 any（2026-11-21 用户拍板，D-8 延伸）：Python AsyncIterator 无元素类型
 	// 约束，组件产出 OutputSchema/dict 等异构帧；绑 O 会迫使组件装箱信封（D-17-1）
 	// 并在边界出口反复拆封（8.14b 嵌套流式五层断裂链实证）
-	Stream(ctx context.Context, inputs map[string]any, sess session.BaseSession) (<-chan StreamChunk[any], error)
+	Stream(ctx context.Context, inputs map[string]any, sess session.InnerSession) (<-chan StreamChunk[any], error)
 	// Collect 聚合执行（Python collect，base.py:19-20 默认 pass）；默认实现见 DefaultGraphCollect
-	Collect(ctx context.Context, inputs <-chan I, sess session.BaseSession) (O, error)
+	Collect(ctx context.Context, inputs <-chan I, sess session.InnerSession) (O, error)
 	// Transform 流式变换（Python transform，base.py:22-23 默认 pass）；默认实现见 DefaultGraphTransform
-	Transform(ctx context.Context, inputs <-chan I, sess session.BaseSession) (<-chan StreamChunk[any], error)
+	Transform(ctx context.Context, inputs <-chan I, sess session.InnerSession) (<-chan StreamChunk[any], error)
 	// Interrupt 中断图执行（Python interrupt，base.py:25-26 默认 pass）；默认实现见 DefaultGraphInterrupt
 	Interrupt(ctx context.Context, message map[string]any) error
 	// Invoke_ 拆信封后的抽象执行入口（Python 抽象方法 _invoke，base.py:28-30；
 	// Go 接口方法须导出，下划线后缀保留 Python 名字痕迹，偏差 D4）。
 	// config 收窄为 *PregelConfig（2026-11-16 用户拍板，D-8：Python 形参注解 Any
 	// 但全仓唯一合法类型即 PregelConfig/None——None→nil，信封断言失败即 nil 宽容）
-	Invoke_(ctx context.Context, inputs I, sess session.BaseSession, config *pregel.PregelConfig) (O, error)
+	Invoke_(ctx context.Context, inputs I, sess session.InnerSession, config *pregel.PregelConfig) (O, error)
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -63,7 +63,7 @@ type ExecutableGraph[I, O any] interface {
 // → 转发 Invoke_。对齐 .get 宽容取值——config 缺失传 nil 不报错
 // （业务输入缺失=硬错误是消费方 loop_comp.py:171 的语义，留 8.20 复刻，本节不做）。
 // 实现者实现 Invoke 时一行转手本函数即沿用默认行为。
-func DefaultGraphInvoke[I, O any](g ExecutableGraph[I, O], ctx context.Context, envelope map[string]any, sess session.BaseSession) (O, error) {
+func DefaultGraphInvoke[I, O any](g ExecutableGraph[I, O], ctx context.Context, envelope map[string]any, sess session.InnerSession) (O, error) {
 	// Python: inputs.get(INPUTS_KEY) / inputs.get(CONFIG_KEY)——缺失即 nil，宽容
 	var inputs I
 	if raw, ok := envelope[InputsKey].(I); ok {
@@ -91,21 +91,21 @@ func DefaultGraphInvoke[I, O any](g ExecutableGraph[I, O], ctx context.Context, 
 // DefaultGraphStream Python stream 的默认实现（base.py:16-17）：
 // 返回已关闭的空 channel + nil error（偏差 D5）。
 // 实现者实现 Stream 时一行转手本函数即沿用默认 pass。
-func DefaultGraphStream[I, O any](_ ExecutableGraph[I, O], _ context.Context, _ map[string]any, _ session.BaseSession) (<-chan StreamChunk[any], error) {
+func DefaultGraphStream[I, O any](_ ExecutableGraph[I, O], _ context.Context, _ map[string]any, _ session.InnerSession) (<-chan StreamChunk[any], error) {
 	ch := make(chan StreamChunk[any])
 	close(ch)
 	return ch, nil
 }
 
 // DefaultGraphCollect Python collect 的默认实现（base.py:19-20）：零值 + nil error（偏差 D5）。
-func DefaultGraphCollect[I, O any](_ ExecutableGraph[I, O], _ context.Context, _ <-chan I, _ session.BaseSession) (O, error) {
+func DefaultGraphCollect[I, O any](_ ExecutableGraph[I, O], _ context.Context, _ <-chan I, _ session.InnerSession) (O, error) {
 	var zero O
 	return zero, nil
 }
 
 // DefaultGraphTransform Python transform 的默认实现（base.py:22-23）：
 // 返回已关闭的空 channel + nil error（偏差 D5）。
-func DefaultGraphTransform[I, O any](_ ExecutableGraph[I, O], _ context.Context, _ <-chan I, _ session.BaseSession) (<-chan StreamChunk[any], error) {
+func DefaultGraphTransform[I, O any](_ ExecutableGraph[I, O], _ context.Context, _ <-chan I, _ session.InnerSession) (<-chan StreamChunk[any], error) {
 	ch := make(chan StreamChunk[any])
 	close(ch)
 	return ch, nil

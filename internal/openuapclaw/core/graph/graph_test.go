@@ -33,16 +33,16 @@ type fakeExec struct {
 	BaseExecutable[map[string]any, map[string]any]
 }
 
-func (f *fakeExec) OnInvoke(_ context.Context, _ map[string]any, _ session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (f *fakeExec) OnInvoke(_ context.Context, _ map[string]any, _ session.InnerSession, _ map[string]any) (map[string]any, error) {
 	return map[string]any{}, nil
 }
-func (f *fakeExec) OnStream(_ context.Context, _ map[string]any, _ session.BaseSession, _ map[string]any) (<-chan StreamChunk[any], error) {
+func (f *fakeExec) OnStream(_ context.Context, _ map[string]any, _ session.InnerSession, _ map[string]any) (<-chan StreamChunk[any], error) {
 	return nil, nil
 }
-func (f *fakeExec) OnCollect(_ context.Context, _ <-chan map[string]any, _ session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (f *fakeExec) OnCollect(_ context.Context, _ <-chan map[string]any, _ session.InnerSession, _ map[string]any) (map[string]any, error) {
 	return map[string]any{}, nil
 }
-func (f *fakeExec) OnTransform(_ context.Context, _ <-chan map[string]any, _ session.BaseSession, _ map[string]any) (<-chan StreamChunk[any], error) {
+func (f *fakeExec) OnTransform(_ context.Context, _ <-chan map[string]any, _ session.InnerSession, _ map[string]any) (<-chan StreamChunk[any], error) {
 	return nil, nil
 }
 
@@ -349,7 +349,7 @@ func TestReset(t *testing.T) {
 	g.Reset() // 不 panic 即通过（Vertex.Reset 内部复位状态）
 }
 
-// fakeGraphSession 最小 BaseSession（复用 vertex_test 的 fakeInnerSession 形状）
+// fakeGraphSession 最小 InnerSession（复用 vertex_test 的 fakeInnerSession 形状）
 type fakeGraphSession struct {
 	cfg          config.SessionConfig
 	st           state.SessionState
@@ -377,11 +377,11 @@ type fakeGraphCheckpointer struct {
 	gStore              pregel.Store
 }
 
-func (c *fakeGraphCheckpointer) PreWorkflowExecute(_ context.Context, _ session.BaseSession, _ any) error {
+func (c *fakeGraphCheckpointer) PreWorkflowExecute(_ context.Context, _ session.InnerSession, _ any) error {
 	c.preCalls++
 	return nil
 }
-func (c *fakeGraphCheckpointer) PostWorkflowExecute(_ context.Context, _ session.BaseSession, result map[string]any, exception error) error {
+func (c *fakeGraphCheckpointer) PostWorkflowExecute(_ context.Context, _ session.InnerSession, result map[string]any, exception error) error {
 	c.postCalls++
 	c.postResults = append(c.postResults, result)
 	c.postExceptions = append(c.postExceptions, exception)
@@ -390,19 +390,19 @@ func (c *fakeGraphCheckpointer) PostWorkflowExecute(_ context.Context, _ session
 func (c *fakeGraphCheckpointer) GraphStore() pregel.Store { return c.gStore }
 
 // Checkpointer 接口其余方法：本节用例不触达，panic 兜底防误用
-func (c *fakeGraphCheckpointer) PreAgentExecute(context.Context, session.BaseSession, any) error {
+func (c *fakeGraphCheckpointer) PreAgentExecute(context.Context, session.InnerSession, any) error {
 	panic("未实现")
 }
-func (c *fakeGraphCheckpointer) PreAgentTeamExecute(context.Context, session.BaseSession, any) error {
+func (c *fakeGraphCheckpointer) PreAgentTeamExecute(context.Context, session.InnerSession, any) error {
 	panic("未实现")
 }
-func (c *fakeGraphCheckpointer) InterruptAgentExecute(context.Context, session.BaseSession) error {
+func (c *fakeGraphCheckpointer) InterruptAgentExecute(context.Context, session.InnerSession) error {
 	panic("未实现")
 }
-func (c *fakeGraphCheckpointer) PostAgentExecute(context.Context, session.BaseSession) error {
+func (c *fakeGraphCheckpointer) PostAgentExecute(context.Context, session.InnerSession) error {
 	panic("未实现")
 }
-func (c *fakeGraphCheckpointer) PostAgentTeamExecute(context.Context, session.BaseSession) error {
+func (c *fakeGraphCheckpointer) PostAgentTeamExecute(context.Context, session.InnerSession) error {
 	panic("未实现")
 }
 func (c *fakeGraphCheckpointer) SessionExists(context.Context, string) (bool, error) {
@@ -450,16 +450,16 @@ type cancelExec struct {
 	BaseExecutable[map[string]any, map[string]any]
 }
 
-func (f *cancelExec) OnInvoke(_ context.Context, _ map[string]any, _ session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (f *cancelExec) OnInvoke(_ context.Context, _ map[string]any, _ session.InnerSession, _ map[string]any) (map[string]any, error) {
 	return nil, context.Canceled
 }
-func (f *cancelExec) OnStream(_ context.Context, _ map[string]any, _ session.BaseSession, _ map[string]any) (<-chan StreamChunk[any], error) {
+func (f *cancelExec) OnStream(_ context.Context, _ map[string]any, _ session.InnerSession, _ map[string]any) (<-chan StreamChunk[any], error) {
 	return nil, nil
 }
-func (f *cancelExec) OnCollect(_ context.Context, _ <-chan map[string]any, _ session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (f *cancelExec) OnCollect(_ context.Context, _ <-chan map[string]any, _ session.InnerSession, _ map[string]any) (map[string]any, error) {
 	return map[string]any{}, nil
 }
-func (f *cancelExec) OnTransform(_ context.Context, _ <-chan map[string]any, _ session.BaseSession, _ map[string]any) (<-chan StreamChunk[any], error) {
+func (f *cancelExec) OnTransform(_ context.Context, _ <-chan map[string]any, _ session.InnerSession, _ map[string]any) (<-chan StreamChunk[any], error) {
 	return nil, nil
 }
 

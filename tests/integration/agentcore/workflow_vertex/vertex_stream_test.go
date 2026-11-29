@@ -50,7 +50,7 @@ type fakeExe struct {
 }
 
 func (f *fakeExe) OnInvoke(ctx context.Context, inputs map[string]any,
-	sess session.BaseSession, kw map[string]any) (map[string]any, error) {
+	sess session.InnerSession, kw map[string]any) (map[string]any, error) {
 	if f.invokeFn != nil {
 		return f.invokeFn(ctx, inputs)
 	}
@@ -58,7 +58,7 @@ func (f *fakeExe) OnInvoke(ctx context.Context, inputs map[string]any,
 }
 
 func (f *fakeExe) OnCollect(ctx context.Context, inputs <-chan map[string]any,
-	sess session.BaseSession, kw map[string]any) (map[string]any, error) {
+	sess session.InnerSession, kw map[string]any) (map[string]any, error) {
 	m := <-inputs
 	// 逐 StreamReader 消费（对齐 Python 组件迭代 generator 叶子）
 	for k, v := range m {

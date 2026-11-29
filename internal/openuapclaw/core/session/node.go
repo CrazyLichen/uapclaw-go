@@ -336,7 +336,7 @@ func NewWorkflowNodeSessionPair(parent interfaces.InnerSession, nodeID, nodeType
 // Session(session, False/True) 包装（8.17 component.go 四钩子调用）。
 // 类型不符返回 StatusWorkflowInnerOrchestrationError（Python
 // WORKFLOW_INNER_ORCHESTRATION_ERROR 语义对齐）。
-func NewComponentSession(sess BaseSession, streamMode bool) (*NodeSessionFacade, error) {
+func NewComponentSession(sess interfaces.InnerSession, streamMode bool) (*NodeSessionFacade, error) {
 	vsess, ok := sess.(WorkflowVertexSession)
 	if !ok {
 		return nil, exception.BuildError(exception.StatusWorkflowInnerOrchestrationError,

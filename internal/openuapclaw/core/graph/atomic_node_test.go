@@ -28,10 +28,10 @@ type nonCommitState struct {
 	state.SessionState
 }
 
-// fakeAtomicSession 测试用最小会话：嵌入 BaseSession（= interfaces.InnerSession）
+// fakeAtomicSession 测试用最小会话：嵌入 InnerSession（= interfaces.InnerSession）
 // 补齐接口面，仅 State() 有实现。
 type fakeAtomicSession struct {
-	session.BaseSession
+	session.InnerSession
 	st state.SessionState
 }
 
@@ -49,7 +49,7 @@ func TestValidateSessionAndState(t *testing.T) {
 	assert.Equal(t, "session is None", be.Params()["reason"])
 
 	// 分支3：state 非 WorkflowState → "session is not support commit state"
-	//（分支2 isinstance(BaseSession) 已在 Go 编译期由接口参数类型保证，偏差 D2 注销）
+	//（分支2 isinstance(InnerSession) 已在 Go 编译期由接口参数类型保证，偏差 D2 注销）
 	sess := &fakeAtomicSession{st: &nonCommitState{}}
 	_, err = validateSessionAndState(sess)
 	require.Error(t, err)

@@ -26,20 +26,20 @@ func NewNumberCondition(limit any) *NumberCondition {
 }
 
 // Invoke 条件求值（Python invoke）。
-func (c *NumberCondition) Invoke(ctx context.Context, inputs map[string]any, sess session.BaseSession) (bool, error) {
+func (c *NumberCondition) Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (bool, error) {
 	flag, _, err := c.invokeImpl(ctx, inputs, sess)
 	return flag, err
 }
 
 // TraceInfo 默认空串（Python Condition.trace_info 默认 ""）。
-func (c *NumberCondition) TraceInfo(_ session.BaseSession) any { return "" }
+func (c *NumberCondition) TraceInfo(_ session.InnerSession) any { return "" }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // invokeImpl invoke 本体（number.py:14-16 一比一）。
 // Python: limit_num = inputs（dict）→ `current_idx < limit_num` 必然 TypeError
 // 上抛——Go 以等价错误表达（偏差 D-20-4），不走真实比较。
-func (c *NumberCondition) invokeImpl(_ context.Context, _ map[string]any, sess session.BaseSession) (bool, map[string]any, error) {
+func (c *NumberCondition) invokeImpl(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, map[string]any, error) {
 	if _, err := conditionIndex(sess); err != nil {
 		return false, nil, err
 	}
@@ -58,7 +58,7 @@ type NumberConditionInSession struct {
 // Go 构造期收窄 int 后该分支为不可达防御，注释留档。
 func NewNumberConditionInSession(limit int) *NumberConditionInSession {
 	c := &NumberConditionInSession{limit: limit}
-	c.BaseCondition = NewBaseCondition(func(_ context.Context, _ map[string]any, sess session.BaseSession) (bool, map[string]any, error) {
+	c.BaseCondition = NewBaseCondition(func(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, map[string]any, error) {
 		// Python: current_idx < limit_num（裸 bool，无 tuple）
 		cur, err := conditionIndex(sess)
 		if err != nil {
@@ -70,18 +70,18 @@ func NewNumberConditionInSession(limit int) *NumberConditionInSession {
 }
 
 // Invoke 条件求值（Python invoke）。
-func (c *NumberConditionInSession) Invoke(ctx context.Context, inputs map[string]any, sess session.BaseSession) (bool, error) {
+func (c *NumberConditionInSession) Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (bool, error) {
 	flag, _, err := c.invokeImpl(ctx, inputs, sess)
 	return flag, err
 }
 
 // TraceInfo 默认空串（Python Condition.trace_info 默认 ""）。
-func (c *NumberConditionInSession) TraceInfo(_ session.BaseSession) any { return "" }
+func (c *NumberConditionInSession) TraceInfo(_ session.InnerSession) any { return "" }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // invokeImpl invoke 本体（number.py:20-25 一比一）。
-func (c *NumberConditionInSession) invokeImpl(_ context.Context, _ map[string]any, sess session.BaseSession) (bool, map[string]any, error) {
+func (c *NumberConditionInSession) invokeImpl(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, map[string]any, error) {
 	// Python: limit_num = self._limit; if limit_num is None: raise ValueError（Go 构造期收窄，不可达防御）
 	cur, err := conditionIndex(sess)
 	if err != nil {

@@ -48,7 +48,7 @@ const (
 // Python isinstance(BranchRouter)（_workflow.py:281）以结构等价接口承载，
 // SetSession/AllTargets/Select 三方法唯 flow.BranchRouter 满足）。
 type branchRouterLike interface {
-	SetSession(session.BaseSession) error
+	SetSession(session.InnerSession) error
 	AllTargets() map[string]struct{}
 	Select(ctx context.Context, state any) ([]string, error)
 }
@@ -320,7 +320,7 @@ func (w *BaseWorkflow) AddConditionalConnection(srcCompID any, router any) error
 
 // Compile 编译（Python _workflow.py:297-315 三段一比一）。
 // graph.Compile 为 panic 语义（8.1），此处 recover 包装为 COMPILE_ERROR。
-func (w *BaseWorkflow) Compile(sess session.BaseSession, context any) (ec graph.ExecutableGraph[any, map[string]any], err error) {
+func (w *BaseWorkflow) Compile(sess session.InnerSession, context any) (ec graph.ExecutableGraph[any, map[string]any], err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			// Python except Exception → build_error(COMPILE_ERROR, reason=str(e))

@@ -163,7 +163,7 @@ func NewExpressionCondition(expr string) (*ExpressionCondition, error) {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // Invoke 求值实现（Python invoke，expression.py:56-59）。
-func (c *ExpressionCondition) Invoke(_ context.Context, _ map[string]any, sess session.BaseSession) (bool, error) {
+func (c *ExpressionCondition) Invoke(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, error) {
 	if len(c.expression) == 0 {
 		return true, nil
 	}
@@ -171,7 +171,7 @@ func (c *ExpressionCondition) Invoke(_ context.Context, _ map[string]any, sess s
 }
 
 // Call 覆写基座（Python __call__ 覆写，expression.py:61-64：直接求值，不走 atomic 链）。
-func (c *ExpressionCondition) Call(_ context.Context, sess session.BaseSession) (bool, error) {
+func (c *ExpressionCondition) Call(_ context.Context, sess session.InnerSession) (bool, error) {
 	if len(c.expression) == 0 {
 		return true, nil
 	}
@@ -179,7 +179,7 @@ func (c *ExpressionCondition) Call(_ context.Context, sess session.BaseSession) 
 }
 
 // TraceInfo 返回 dict（Python trace_info，expression.py:42-46）。
-func (c *ExpressionCondition) TraceInfo(sess session.BaseSession) any {
+func (c *ExpressionCondition) TraceInfo(sess session.InnerSession) any {
 	return map[string]any{"bool_expression": c.expression, "inputs": c.getInputs(sess)}
 }
 
@@ -187,7 +187,7 @@ func (c *ExpressionCondition) TraceInfo(sess session.BaseSession) any {
 
 // invokeImpl 基座回调槽（≙ Python invoke；原子链经 NewBaseCondition 接入，
 // 虽然 ExpressionCondition.Call 已覆写不走此链，但 Invoke 直调面保持一致）。
-func (c *ExpressionCondition) invokeImpl(_ context.Context, _ map[string]any, sess session.BaseSession) (bool, map[string]any, error) {
+func (c *ExpressionCondition) invokeImpl(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, map[string]any, error) {
 	if len(c.expression) == 0 {
 		return true, nil, nil
 	}
@@ -197,7 +197,7 @@ func (c *ExpressionCondition) invokeImpl(_ context.Context, _ map[string]any, se
 
 // getInputs 变量取值（Python _get_inputs，expression.py:48-54：空表达式或
 // session nil 返回 {}，否则 session.state().get_global(match[2:-1])）。
-func (c *ExpressionCondition) getInputs(sess session.BaseSession) map[string]any {
+func (c *ExpressionCondition) getInputs(sess session.InnerSession) map[string]any {
 	if len(c.expression) == 0 || sess == nil {
 		return map[string]any{}
 	}

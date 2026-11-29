@@ -116,13 +116,13 @@ func TestVertex_Reset(t *testing.T) {
 // fakeVertexExecutable Task2-12 共用的可编程可执行体桩（各任务按需扩字段）
 type fakeVertexExecutable struct {
 	BaseExecutable[map[string]any, map[string]any]
-	invokeFn  func(ctx context.Context, inputs map[string]any, sess session.BaseSession, kw map[string]any) (map[string]any, error)
-	streamFn  func(ctx context.Context, inputs map[string]any, sess session.BaseSession, kw map[string]any) (<-chan StreamChunk[any], error)
-	collectFn func(ctx context.Context, inputs <-chan map[string]any, sess session.BaseSession, kw map[string]any) (map[string]any, error)
+	invokeFn  func(ctx context.Context, inputs map[string]any, sess session.InnerSession, kw map[string]any) (map[string]any, error)
+	streamFn  func(ctx context.Context, inputs map[string]any, sess session.InnerSession, kw map[string]any) (<-chan StreamChunk[any], error)
+	collectFn func(ctx context.Context, inputs <-chan map[string]any, sess session.InnerSession, kw map[string]any) (map[string]any, error)
 }
 
 func (f *fakeVertexExecutable) OnInvoke(ctx context.Context, inputs map[string]any,
-	sess session.BaseSession, kw map[string]any) (map[string]any, error) {
+	sess session.InnerSession, kw map[string]any) (map[string]any, error) {
 	if f.invokeFn != nil {
 		return f.invokeFn(ctx, inputs, sess, kw)
 	}
@@ -130,7 +130,7 @@ func (f *fakeVertexExecutable) OnInvoke(ctx context.Context, inputs map[string]a
 }
 
 func (f *fakeVertexExecutable) OnStream(ctx context.Context, inputs map[string]any,
-	sess session.BaseSession, kw map[string]any) (<-chan StreamChunk[any], error) {
+	sess session.InnerSession, kw map[string]any) (<-chan StreamChunk[any], error) {
 	if f.streamFn != nil {
 		return f.streamFn(ctx, inputs, sess, kw)
 	}
@@ -140,7 +140,7 @@ func (f *fakeVertexExecutable) OnStream(ctx context.Context, inputs map[string]a
 }
 
 func (f *fakeVertexExecutable) OnCollect(ctx context.Context, inputs <-chan map[string]any,
-	sess session.BaseSession, kw map[string]any) (map[string]any, error) {
+	sess session.InnerSession, kw map[string]any) (map[string]any, error) {
 	if f.collectFn != nil {
 		return f.collectFn(ctx, inputs, sess, kw)
 	}
@@ -661,7 +661,7 @@ func TestPostStream_收口分流(t *testing.T) {
 func TestRunExecutable_Invoke策略主干(t *testing.T) {
 	v, _ := newVertexWithActor(t, ability.ComponentAbilityInvoke)
 	exe := &fakeVertexExecutable{
-		invokeFn: func(ctx context.Context, inputs map[string]any, sess session.BaseSession,
+		invokeFn: func(ctx context.Context, inputs map[string]any, sess session.InnerSession,
 			kw map[string]any) (map[string]any, error) {
 			if _, exists := kw["context"]; !exists {
 				t.Error("kwargs 应携带 context 键（vertex.py:139 kwargs.get('context')）")
@@ -684,7 +684,7 @@ func TestRunExecutable_异常分类(t *testing.T) {
 	v, _ := newVertexWithActor(t, ability.ComponentAbilityInvoke)
 	be := exception.BuildError(exception.StatusWorkflowExecutionTimeout)
 	v.executable = &fakeVertexExecutable{
-		invokeFn: func(context.Context, map[string]any, session.BaseSession, map[string]any) (map[string]any, error) {
+		invokeFn: func(context.Context, map[string]any, session.InnerSession, map[string]any) (map[string]any, error) {
 			return nil, be
 		},
 	}
@@ -695,7 +695,7 @@ func TestRunExecutable_异常分类(t *testing.T) {
 	// 通用错误 → 组件执行错误包装（vertex.py:223-233）
 	v2, _ := newVertexWithActor(t, ability.ComponentAbilityInvoke)
 	v2.executable = &fakeVertexExecutable{
-		invokeFn: func(context.Context, map[string]any, session.BaseSession, map[string]any) (map[string]any, error) {
+		invokeFn: func(context.Context, map[string]any, session.InnerSession, map[string]any) (map[string]any, error) {
 			return nil, errors.New("boom")
 		},
 	}
@@ -718,7 +718,7 @@ func TestRunExecutable_Collect策略信封(t *testing.T) {
 	v, _ := newVertexWithActor(t, ability.ComponentAbilityCollect)
 	var gotSchema map[string]any
 	v.executable = &fakeVertexExecutable{
-		collectFn: func(ctx context.Context, inputs <-chan map[string]any, sess session.BaseSession,
+		collectFn: func(ctx context.Context, inputs <-chan map[string]any, sess session.InnerSession,
 			kw map[string]any) (map[string]any, error) {
 			m := <-inputs
 			gotSchema = m
@@ -740,7 +740,7 @@ func TestRunExecutableWithRetry_超时真取消(t *testing.T) {
 	v.nodeConfig = &workflow.NodeSpec{Timeout: 0.05, MaxRetries: 0}
 	started := make(chan struct{})
 	v.executable = &fakeVertexExecutable{
-		invokeFn: func(ctx context.Context, inputs map[string]any, sess session.BaseSession,
+		invokeFn: func(ctx context.Context, inputs map[string]any, sess session.InnerSession,
 			kw map[string]any) (map[string]any, error) {
 			close(started)
 			<-ctx.Done() // 阻塞至超时取消（对齐 asyncio wait_for 取消被包裹协程）
@@ -760,7 +760,7 @@ func TestRunExecutableWithRetry_重试后成功(t *testing.T) {
 	v.nodeConfig = &workflow.NodeSpec{MaxRetries: 2}
 	calls := 0
 	v.executable = &fakeVertexExecutable{
-		invokeFn: func(context.Context, map[string]any, session.BaseSession, map[string]any) (map[string]any, error) {
+		invokeFn: func(context.Context, map[string]any, session.InnerSession, map[string]any) (map[string]any, error) {
 			calls++
 			if calls < 3 {
 				return nil, errors.New("transient")
@@ -892,7 +892,7 @@ func TestCall_成功路径(t *testing.T) {
 func TestCall_异常路径触发NodeError(t *testing.T) {
 	v, _ := newVertexWithActor(t, ability.ComponentAbilityInvoke)
 	v.executable = &fakeVertexExecutable{
-		invokeFn: func(context.Context, map[string]any, session.BaseSession, map[string]any) (map[string]any, error) {
+		invokeFn: func(context.Context, map[string]any, session.InnerSession, map[string]any) (map[string]any, error) {
 			return nil, errors.New("boom")
 		},
 	}
@@ -962,7 +962,7 @@ func TestStreamCall_启动链与成功收割(t *testing.T) {
 	v, _ := newVertexWithActor(t, ability.ComponentAbilityCollect)
 	collectStarted := make(chan struct{})
 	v.executable = &fakeVertexExecutable{
-		collectFn: func(ctx context.Context, inputs <-chan map[string]any, sess session.BaseSession,
+		collectFn: func(ctx context.Context, inputs <-chan map[string]any, sess session.InnerSession,
 			kw map[string]any) (map[string]any, error) {
 			close(collectStarted)
 			return map[string]any{"c": 1}, nil
@@ -1003,7 +1003,7 @@ func TestStreamCall_失败回调(t *testing.T) {
 	v, _ := newVertexWithActor(t, ability.ComponentAbilityCollect)
 	boom := errors.New("collect failed")
 	v.executable = &fakeVertexExecutable{
-		collectFn: func(context.Context, <-chan map[string]any, session.BaseSession, map[string]any) (map[string]any, error) {
+		collectFn: func(context.Context, <-chan map[string]any, session.InnerSession, map[string]any) (map[string]any, error) {
 			return nil, boom
 		},
 	}
@@ -1035,7 +1035,7 @@ func TestStreamCall_取消分类(t *testing.T) {
 	v, _ := newVertexWithActor(t, ability.ComponentAbilityCollect)
 	blockCtx, cancel := context.WithCancel(context.Background())
 	v.executable = &fakeVertexExecutable{
-		collectFn: func(ctx context.Context, inputs <-chan map[string]any, sess session.BaseSession,
+		collectFn: func(ctx context.Context, inputs <-chan map[string]any, sess session.InnerSession,
 			kw map[string]any) (map[string]any, error) {
 			<-ctx.Done() // 阻塞至取消（对齐 Python task.cancel() 打断）
 			return nil, ctx.Err()
@@ -1082,7 +1082,7 @@ func TestVertex_双链并发_race(t *testing.T) {
 	cfg := config.NewSessionConfig(context.Background())
 	parent := &fakeInnerSession{cfg: cfg, st: state.NewInMemoryWorkflowState(), id: "s1"}
 	v := NewVertex("n1", &fakeVertexExecutable{
-		invokeFn: func(context.Context, map[string]any, session.BaseSession, map[string]any) (map[string]any, error) {
+		invokeFn: func(context.Context, map[string]any, session.InnerSession, map[string]any) (map[string]any, error) {
 			return map[string]any{"invoked": true}, nil
 		},
 	})
@@ -1358,7 +1358,7 @@ func TestRunExecutable_Stream策略与子图封装(t *testing.T) {
 	v, _ := newVertexWithActor(t, ability.ComponentAbilityInvoke)
 	var gotInputs map[string]any
 	v.executable = &fakeVertexExecutable{
-		invokeFn: func(ctx context.Context, inputs map[string]any, sess session.BaseSession,
+		invokeFn: func(ctx context.Context, inputs map[string]any, sess session.InnerSession,
 			kw map[string]any) (map[string]any, error) {
 			gotInputs = inputs
 			return map[string]any{}, nil
@@ -1386,7 +1386,7 @@ func TestRunExecutable_Stream策略与子图封装(t *testing.T) {
 	v3, _ := newVertexWithActor(t, ability.ComponentAbilityInvoke)
 	gi := &pregel.GraphInterrupt{}
 	v3.executable = &fakeVertexExecutable{
-		invokeFn: func(context.Context, map[string]any, session.BaseSession, map[string]any) (map[string]any, error) {
+		invokeFn: func(context.Context, map[string]any, session.InnerSession, map[string]any) (map[string]any, error) {
 			return nil, gi
 		},
 	}

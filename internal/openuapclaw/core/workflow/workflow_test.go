@@ -271,12 +271,12 @@ type fakeRespExec struct {
 }
 
 func (f *fakeRespExec) OnInvoke(ctx context.Context, inputs map[string]any,
-	sess session.BaseSession, kwargs map[string]any) (map[string]any, error) {
+	sess session.InnerSession, kwargs map[string]any) (map[string]any, error) {
 	return map[string]any{"response": f.resp}, nil
 }
 
 func (f *fakeRespExec) OnStream(ctx context.Context, inputs map[string]any,
-	sess session.BaseSession, kwargs map[string]any) (<-chan graphexe.StreamChunk[any], error) {
+	sess session.InnerSession, kwargs map[string]any) (<-chan graphexe.StreamChunk[any], error) {
 	out := make(chan graphexe.StreamChunk[any])
 	go func() {
 		defer close(out)
@@ -405,7 +405,7 @@ type subFakeComposable struct {
 func (f *subFakeComposable) GraphInvoker() bool { return true }
 
 func (f *subFakeComposable) OnInvoke(ctx context.Context, inputs map[string]any,
-	sess session.BaseSession, kwargs map[string]any) (map[string]any, error) {
+	sess session.InnerSession, kwargs map[string]any) (map[string]any, error) {
 	// 真实子工作流入口：inputs 为信封 {INPUTS_KEY, CONFIG_KEY}——此处复用
 	// InvokeFn 同款读法；桩内直接起子工作流（InvokeFn 缝在组件层测过，
 	// 此处验证 Workflow.subInvoke 信封路径）
@@ -611,7 +611,7 @@ func (f *realSubComposable) AddComponent(g *graph.PregelGraph, nodeID string, wa
 }
 
 func (f *realSubComposable) OnInvoke(ctx context.Context, inputs map[string]any,
-	sess session.BaseSession, kwargs map[string]any) (map[string]any, error) {
+	sess session.InnerSession, kwargs map[string]any) (map[string]any, error) {
 	nf, err := session.NewComponentSession(sess, false)
 	if err != nil {
 		return nil, err
@@ -680,7 +680,7 @@ func (f *realSubStreamComposable) AddComponent(g *graph.PregelGraph, nodeID stri
 }
 
 func (f *realSubStreamComposable) OnStream(ctx context.Context, inputs map[string]any,
-	sess session.BaseSession, kwargs map[string]any) (<-chan graphexe.StreamChunk[any], error) {
+	sess session.InnerSession, kwargs map[string]any) (<-chan graphexe.StreamChunk[any], error) {
 	nf, err := session.NewComponentSession(sess, false)
 	if err != nil {
 		return nil, err

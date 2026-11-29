@@ -13,7 +13,7 @@ import (
 
 // fakeSession 测试用空会话
 type fakeSession struct {
-	session.BaseSession
+	session.InnerSession
 }
 
 // ──────────────────────────── Executable 接口 ────────────────────────────
@@ -84,7 +84,7 @@ type generalExecutorComp struct {
 	BaseExecutable[map[string]any, map[string]any]
 }
 
-func (generalExecutorComp) OnInvoke(_ context.Context, inputs map[string]any, _ session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (generalExecutorComp) OnInvoke(_ context.Context, inputs map[string]any, _ session.InnerSession, _ map[string]any) (map[string]any, error) {
 	return inputs, nil
 }
 
@@ -108,7 +108,7 @@ type streamComp struct {
 	streamErr error
 }
 
-func (c streamComp) OnStream(_ context.Context, _ map[string]any, _ session.BaseSession, _ map[string]any) (<-chan StreamChunk[any], error) {
+func (c streamComp) OnStream(_ context.Context, _ map[string]any, _ session.InnerSession, _ map[string]any) (<-chan StreamChunk[any], error) {
 	ch := make(chan StreamChunk[any], 3)
 	ch <- StreamChunk[any]{Val: map[string]any{"i": 1}}
 	ch <- StreamChunk[any]{Val: map[string]any{"i": 2}}

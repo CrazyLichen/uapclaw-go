@@ -42,17 +42,17 @@ func NewOutputCallback(outputsFormat map[string]any, roundResultRoot, resultRoot
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // firstInLoop 初始化轮次结果数组（output.py:17-20 一比一）。
-func (c *OutputCallback) firstInLoop(sess session.BaseSession) (any, error) {
+func (c *OutputCallback) firstInLoop(sess session.InnerSession) (any, error) {
 	// Python: _results = []; session.state().update({root: _results}); return None
 	_ = sess.State().Update(map[string]any{c.roundResultRoot: []any{}})
 	return nil, nil
 }
 
 // startRound 无操作（output.py:59-60 return None）。
-func (c *OutputCallback) startRound(_ session.BaseSession) (any, error) { return nil, nil }
+func (c *OutputCallback) startRound(_ session.InnerSession) (any, error) { return nil, nil }
 
 // endRound 累积轮次输出（output.py:46-52 一比一）。
-func (c *OutputCallback) endRound(sess session.BaseSession, loopTimes int) (any, error) {
+func (c *OutputCallback) endRound(sess session.InnerSession, loopTimes int) (any, error) {
 	// Python: results = session.state().get(self._round_result_root)
 	results, _ := sess.State().Get(state.StringKey(c.roundResultRoot)).([]any)
 	// Python: if not isinstance(results, list): raise ValueError("error results in round process")
@@ -77,7 +77,7 @@ func (c *OutputCallback) endRound(sess session.BaseSession, loopTimes int) (any,
 }
 
 // outLoop 收割最终输出（output.py:54-57 一比一）。
-func (c *OutputCallback) outLoop(sess session.BaseSession) (any, error) {
+func (c *OutputCallback) outLoop(sess session.InnerSession) (any, error) {
 	// Python: results = session.state().get(self._roundResultRoot)
 	results, _ := sess.State().Get(state.StringKey(c.roundResultRoot)).([]any)
 	return c.generateOutput(sess, results, []string{}, c.outputsFormat), nil
@@ -85,7 +85,7 @@ func (c *OutputCallback) outLoop(sess session.BaseSession) (any, error) {
 
 // generateOutput 递归收割（output.py:22-44 _generate_output 一比一）：
 // dict 逐键递归 / 引用路径且首段==node_id 取 results[-1] 下钻 / 兜底遍历 results 下钻成数组。
-func (c *OutputCallback) generateOutput(sess session.BaseSession, results []any, root []string, outputFormat any) any {
+func (c *OutputCallback) generateOutput(sess session.InnerSession, results []any, root []string, outputFormat any) any {
 	// Python: if isinstance(output_format, dict)
 	if m, ok := outputFormat.(map[string]any); ok {
 		output := map[string]any{}

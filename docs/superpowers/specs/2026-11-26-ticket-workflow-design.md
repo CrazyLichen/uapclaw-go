@@ -29,7 +29,7 @@
 |---|---|
 | 实现位置 | 本仓（uapclaw-gateway）内，复用既有 KB/agent/skill/HITL 设施 |
 | 多租户 | 不做，单用户 |
-| 工单实体 | 外部工单系统持有，仅 HTTP 调用触发；两侧靠 `problem_id` 关联 |
+| 工单实体 | 外部工单系统持有，仅经 WS 通道触发（决议 20）；两侧靠 `problem_id` 关联 |
 | 编排形态 | workflow（PregelGraph）；**统一图内中断模型**（本轮拍板）：等待外部输入 = 图内抛交互挂起（checkpointer 持久化）+ INPUT_REQUIRED；恢复 = 带 `*interaction.InteractiveInput` 重新 Invoke，引擎按 checkpoint 重放续跑 |
 | 执行模型 | **图内中断统一**：两模式共用同一恢复协议；聊天恢复执行者 = ReAct 中断桥（现成），HTTP 恢复执行者 = envelope 层 runner 直调 `Workflow.Invoke(InteractiveInput)`（引擎恢复不依赖 ReAct，workflow.go Invoke 入参闭集已含 InteractiveInput） |
 | 实例模型 | **双实例共享内核**：HTTP / 聊天 = 两个独立 workflow 执行实例；隔离由 checkpointer 天然承载（挂起态按执行绑定，无需 store 键空间设计）；保留答案归属判定与单活跃实例两条语义规则（§2.3） |
@@ -146,6 +146,14 @@ HTTP 恢复（runner 承担恢复执行者角色，协议同一）：
 
 **HTTP runner 职责清单**：持有 workflow 组件引用；从最近一次 INPUT_REQUIRED 输出/历史记录解析 pending component_id；把 send 输入映射为 InteractiveInput（component_id + answers）；调 Invoke 恢复；把每轮结果追加历史。
 
+**runner 三单元拆分**（2026-11-27 审查拍板，防上帝对象）：runner 同时承担协议适配、恢复执行、业务语义判定三种角色，同包内按文件拆分、语义判定收纯函数：
+
+| 单元（文件） | 职责 | 约束 |
+|---|---|---|
+| `runner.go` | 协议适配 + 恢复执行：持有组件引用、解析 pending component_id、answers→InteractiveInput（复用 buildInteractiveInputFromAnswers）、调 Invoke、结果追加历史 | 只懂帧/协议，不懂诊断业务语义 |
+| `diagnosis_semantics.go` | 业务语义判定（**纯函数**）：①组件清单关键字匹配（纯文本→component/表象）；②答案归属判定（自由文本→特征并入 or pending 应答）；③单活跃实例判定 | 零副作用、可独立单测；聊天侧第二阶段（§2.4 聊天恢复）复用同一单元 |
+| `diagnosis_state.go` | DiagnosisState 强类型定义（§3.9）+ 与图状态序列化边界（runner/节点两侧共用唯一映射点） | 禁止 map[string]any 直传魔法键 |
+
 ### 2.5 通道转发
 
 外部工单与普通聊天走**同一 WS 通道**（本轮拍板）→ gateway web channel → transport `SendRequest/SendRequestNoWait`（E2A）→ agentserver，协议零改动：
@@ -235,7 +243,7 @@ flowchart TD
 
 - **Intent 前置分流**（特征全模糊 → GuidanceNode / 特征就绪 → KBSearchNode）= IntentNode 输出后的 **Pregel 条件边**（8.5 addRouter），非独立节点；
 - **确认卡应答（确认解决/未解决）是恢复输入**，由 ConfirmNode 直接消费；工单系统关单后下发的确认解决走同一 answers 通道，已终态则 no-op；
-- scope 升级（history→business→agent 只进不退）由 KBSearchNode/AgentNode 协作承担。
+- **scope 转移判定收纯函数**（2026-11-27 审查拍板）：scope 状态机（history→business→agent 只进不退、轮数超限、单/多向/无命中三分支）不散落在检索节点内——抽为纯规则函数 `判方向(召回候选, scope, guidance_rounds) → (单/多向/无命中, scope 转移动作)`，KBSearchNode 只做"检索 + 调判定 + 产出候选"，条件边消费判定结果。与 §2.8"判定规则化、生成 LLM 化"一致；判定函数与状态转移表（下表）逐一对应，单测逐行覆盖。
 
 状态转移表：
 
@@ -304,7 +312,9 @@ wait_confirm ──未解决 / 补充文本──▶ scope 升级重查或 Agent
 | 业务库命中 | 写历史库新文档；**业务库不动** | 轻判重（一次向量相似度查询） |
 | AgentNode 处理 | 写历史库全量新文档（含排查链路、附件摘要） | 轻判重（同上） |
 
-轻判重：表象向量与历史库比对，超阈值且根因同向 → 并入既有案例 +1；否则 `AddDocuments`（含三元组抽取 + 长尾合并规则 §2.8）。两条路径均写 `metadata.problem_id`；agent 路径额外注入演进信号。abandon 不沉淀不演进。
+轻判重：表象向量与历史库比对，超阈值且根因同向 → 并入既有案例 +1；否则 `AddDocuments`（含三元组抽取 + 长尾合并规则 §2.8）。两条路径均写 `metadata.problem_id`；abandon 不沉淀不演进。
+
+**落库动作表驱动**（2026-11-27 审查拍板）：三路径处理表（上表）即查表依据——SettleNode 按 `scope` + `hit_doc_ids` 是否非空查表取落库动作（含"agent 路径追加演进信号注入"这一表项字段），节点内不写 if/else 路径分支；演进信号注入（`handleEvolutionFromSignals`）作为表项随 agent 路径触发，不在节点体内散写。新增路径 = 加表项，节点零改动。
 
 ### 3.9 跨轮上下文（图状态 + checkpointer 承载）
 
@@ -349,14 +359,6 @@ wait_confirm ──未解决 / 补充文本──▶ scope 升级重查或 Agent
 |---|---|---|
 | `answers` 数组 | 结构化回答（工单系统按历史里 ask_user_question 载荷渲染自有 UI；含确认解决/未解决/组件选项） | 复用既有 `buildInteractiveInputFromAnswers` 拆包 → InteractiveInput → Invoke 恢复 |
 | 纯文本（query） | 自由文本 | 组件清单关键字匹配（命中填 component；未命中整段并入表象，下轮卡再列组件项，零 LLM）；关单后下发的确认解决同样以此形态到达 |
-
-|---|---|
-| 不传 | 普通评论：并入特征，scope 升级重查（wait_confirm 态）/主流程（初态） |
-| `confirm_solved` | 置待归档标记，等 close |
-| `not_solved` | scope 升级：history→business→agent |
-| `close` | 进 SettleNode 落库+演进，置 closed |
-
-附件走**两阶段契约**（先 media.persist / document.persist 上传落盘拿 path，chat.send 只引用落盘记录），安全检查在上传端点完成（图片校验 + 文档格式黑名单）。
 
 **③ 结果读取 = 轮询既有历史接口，复用现网事件类型（本轮拍板，零自定义事件）**：
 
@@ -493,10 +495,6 @@ sequenceDiagram
     G->>S: E2A session.create（透传）
     S-->>G: res{session_id}
     G-->>T: res{id:1, session_id}
-
-    T->>G: req{method:media.persist, media_items:[图片base64]}
-    S->>S: 落盘 uploads 目录
-    G-->>T: res{id:2, media_items:[{path,filename,...}]}
 
     T->>G: req{method:media.persist, media_items:[图片base64]}
     S->>S: 落盘 uploads 目录

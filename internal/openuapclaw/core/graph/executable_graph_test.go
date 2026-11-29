@@ -19,25 +19,25 @@ type fakeGraph struct {
 	config     *pregel.PregelConfig
 }
 
-func (f *fakeGraph) Invoke_(ctx context.Context, inputs map[string]any, _ session.BaseSession, config *pregel.PregelConfig) (map[string]any, error) {
+func (f *fakeGraph) Invoke_(ctx context.Context, inputs map[string]any, _ session.InnerSession, config *pregel.PregelConfig) (map[string]any, error) {
 	f.invokeArgs = inputs
 	f.config = config
 	return map[string]any{"ok": true}, nil
 }
 
-func (f *fakeGraph) Invoke(ctx context.Context, inputs map[string]any, sess session.BaseSession) (map[string]any, error) {
+func (f *fakeGraph) Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (map[string]any, error) {
 	return DefaultGraphInvoke[map[string]any, map[string]any](f, ctx, inputs, sess)
 }
 
-func (f *fakeGraph) Stream(ctx context.Context, inputs map[string]any, sess session.BaseSession) (<-chan StreamChunk[any], error) {
+func (f *fakeGraph) Stream(ctx context.Context, inputs map[string]any, sess session.InnerSession) (<-chan StreamChunk[any], error) {
 	return DefaultGraphStream[map[string]any, map[string]any](f, ctx, inputs, sess)
 }
 
-func (f *fakeGraph) Collect(ctx context.Context, inputs <-chan map[string]any, sess session.BaseSession) (map[string]any, error) {
+func (f *fakeGraph) Collect(ctx context.Context, inputs <-chan map[string]any, sess session.InnerSession) (map[string]any, error) {
 	return DefaultGraphCollect[map[string]any, map[string]any](f, ctx, inputs, sess)
 }
 
-func (f *fakeGraph) Transform(ctx context.Context, inputs <-chan map[string]any, sess session.BaseSession) (<-chan StreamChunk[any], error) {
+func (f *fakeGraph) Transform(ctx context.Context, inputs <-chan map[string]any, sess session.InnerSession) (<-chan StreamChunk[any], error) {
 	return DefaultGraphTransform[map[string]any, map[string]any](f, ctx, inputs, sess)
 }
 

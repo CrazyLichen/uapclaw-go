@@ -30,7 +30,7 @@ type Graph interface {
 	AddConditionalEdges(sourceNodeID string, router Router) Graph
 	// Compile 编译为可执行图（Python compile，base.py:55-56）
 	// I=any 对齐 Python Input TypeVar 无类型（信封 INPUTS_KEY 取出值可为 InteractiveInput）
-	Compile(sess session.BaseSession, kwargs map[string]any) ExecutableGraph[any, map[string]any]
+	Compile(sess session.InnerSession, kwargs map[string]any) ExecutableGraph[any, map[string]any]
 	// GetNodes 返回节点表浅拷贝（Python get_nodes，base.py:58-59）
 	GetNodes() map[string]*Vertex
 }

@@ -25,8 +25,8 @@ type ProxySession struct {
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// Deprecated: 使用 InnerSession
-type BaseSession = interfaces.InnerSession
+// InnerSession Python InnerSession(ABC) 包内转发别名（全仓统一用此名，原 BaseSession 已删）
+type InnerSession = interfaces.InnerSession
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 

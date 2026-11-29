@@ -29,7 +29,7 @@ func NewIntermediateLoopVarCallback(m map[string]any, root string) *Intermediate
 
 // firstInLoop 首轮注入（intermediate_loop_var.py:13-23 一比一）：
 // get_inputs(映射) → 非 nil update+commit → root 非空时包装 {root: localVars} 返回。
-func (c *IntermediateLoopVarCallback) firstInLoop(sess session.BaseSession) (any, error) {
+func (c *IntermediateLoopVarCallback) firstInLoop(sess session.InnerSession) (any, error) {
 	// Python: local_vars = session.state().get_inputs(self.intermediate_loop_var)
 	var localVars map[string]any
 	if ws, ok := sess.State().(state.WorkflowState); ok {
@@ -53,12 +53,14 @@ func (c *IntermediateLoopVarCallback) firstInLoop(sess session.BaseSession) (any
 }
 
 // outLoop 无操作（intermediate_loop_var.py:26-27 return None）。
-func (c *IntermediateLoopVarCallback) outLoop(_ session.BaseSession) (any, error) { return nil, nil }
+func (c *IntermediateLoopVarCallback) outLoop(_ session.InnerSession) (any, error) { return nil, nil }
 
 // startRound 无操作（intermediate_loop_var.py:29-30 return None）。
-func (c *IntermediateLoopVarCallback) startRound(_ session.BaseSession) (any, error) { return nil, nil }
+func (c *IntermediateLoopVarCallback) startRound(_ session.InnerSession) (any, error) {
+	return nil, nil
+}
 
 // endRound 无操作（intermediate_loop_var.py:32-33 return None）。
-func (c *IntermediateLoopVarCallback) endRound(_ session.BaseSession, _ int) (any, error) {
+func (c *IntermediateLoopVarCallback) endRound(_ session.InnerSession, _ int) (any, error) {
 	return nil, nil
 }

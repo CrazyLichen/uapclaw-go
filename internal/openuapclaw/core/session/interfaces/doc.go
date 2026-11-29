@@ -4,8 +4,8 @@
 // 获取统一的接口定义，避免各自重复声明或产生循环导入。
 // 接口与 Python 的对应关系：
 //   - SessionFacade      → Python agent.Session 和 node.Session 的共有方法集
-//   - InnerSession      → Python BaseSession(ABC)，所有会话类型的基类
-//   - BaseSession       → 已废弃的 InnerSession 别名
+//   - InnerSession      → Python InnerSession(ABC)，所有会话类型的基类
+//   - InnerSession       → 已废弃的 InnerSession 别名
 //   - Checkpointer       → Python Checkpointer(ABC)，检查点器接口
 //   - Storage            → Python Storage(ABC)，状态存储接口
 //   - AgentIDProvider    → Python hasattr(session, "agent_id") 检测

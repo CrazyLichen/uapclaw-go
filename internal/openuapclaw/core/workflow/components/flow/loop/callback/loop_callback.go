@@ -43,21 +43,21 @@ const (
 type LoopCallback struct {
 	graph.AtomicNode
 	// FirstInLoopFn 首轮回调槽（Python first_in_loop 抽象方法）
-	FirstInLoopFn func(sess session.BaseSession) (any, error)
+	FirstInLoopFn func(sess session.InnerSession) (any, error)
 	// StartRoundFn 每轮开始回调槽（Python start_round 抽象方法）
-	StartRoundFn func(sess session.BaseSession) (any, error)
+	StartRoundFn func(sess session.InnerSession) (any, error)
 	// EndRoundFn 每轮结束回调槽（Python end_round 抽象方法）
-	EndRoundFn func(sess session.BaseSession, loopTimes int) (any, error)
+	EndRoundFn func(sess session.InnerSession, loopTimes int) (any, error)
 	// OutLoopFn 跳出回调槽（Python out_loop 抽象方法）
-	OutLoopFn func(sess session.BaseSession) (any, error)
+	OutLoopFn func(sess session.InnerSession) (any, error)
 }
 
 // NewLoopCallback 构造回调基座。四槽任一 nil panic（Python 抽象方法必实现约束）。
 func NewLoopCallback(
-	first func(session.BaseSession) (any, error),
-	start func(session.BaseSession) (any, error),
-	end func(session.BaseSession, int) (any, error),
-	out func(session.BaseSession) (any, error),
+	first func(session.InnerSession) (any, error),
+	start func(session.InnerSession) (any, error),
+	end func(session.InnerSession, int) (any, error),
+	out func(session.InnerSession) (any, error),
 ) LoopCallback {
 	if first == nil || start == nil || end == nil || out == nil {
 		panic("四阶段回调槽不能为 nil（对齐 Python 抽象方法必须实现）")
@@ -66,7 +66,7 @@ func NewLoopCallback(
 	lc.AtomicNode = graph.NewAtomicNode(func(_ context.Context, kwargs map[string]any) (any, error) {
 		// Python loop_callback.py:19-32 _atomic_invoke 一比一
 		stage, _ := kwargs["loop_stage"].(string)
-		sess, _ := kwargs["session"].(session.BaseSession)
+		sess, _ := kwargs["session"].(session.InnerSession)
 		loopTimes, _ := kwargs["loop_times"].(int)
 		var output any
 		var err error
@@ -111,7 +111,7 @@ func schemaKeyOf(m map[string]any) state.StateKey {
 }
 
 // Call 触发回调（Python __call__(loop_stage, session, loop_times=None) → atomic_invoke）。
-func (l *LoopCallback) Call(ctx context.Context, stage string, sess session.BaseSession, loopTimes *int) error {
+func (l *LoopCallback) Call(ctx context.Context, stage string, sess session.InnerSession, loopTimes *int) error {
 	kwargs := map[string]any{"loop_stage": stage, "session": sess}
 	if loopTimes != nil {
 		kwargs["loop_times"] = *loopTimes

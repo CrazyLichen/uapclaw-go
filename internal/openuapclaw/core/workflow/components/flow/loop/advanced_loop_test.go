@@ -29,30 +29,30 @@ type fakeCond struct {
 func newFakeCond(flag bool, err error) *fakeCond {
 	c := &fakeCond{flag: flag, err: err}
 	c.BaseCondition = conditionpkg.NewBaseCondition(
-		func(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, map[string]any, error) {
+		func(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, map[string]any, error) {
 			return flag, nil, err
 		}, nil)
 	return c
 }
 
-func (c *fakeCond) Invoke(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, error) {
+func (c *fakeCond) Invoke(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, error) {
 	return c.flag, c.err
 }
 
-func (c *fakeCond) TraceInfo(_ session.BaseSession) any { return "fake" }
+func (c *fakeCond) TraceInfo(_ session.InnerSession) any { return "fake" }
 
 // fakeBody 空循环体
 type fakeBody struct {
 	graphexeAlias
 }
 
-func (b *fakeBody) OnInvoke(_ context.Context, _ map[string]any, _ session.BaseSession, _ map[string]any) (map[string]any, error) {
+func (b *fakeBody) OnInvoke(_ context.Context, _ map[string]any, _ session.InnerSession, _ map[string]any) (map[string]any, error) {
 	return nil, nil
 }
 
 // fakeNodeSession 循环节点会话（nodeSession 视图；带 Parent/ParentID/Tracer 面）
 type fakeNodeSession struct {
-	session.BaseSession
+	session.InnerSession
 	st state.SessionState
 	id string
 }
@@ -60,12 +60,12 @@ type fakeNodeSession struct {
 func (s *fakeNodeSession) State() state.SessionState { return s.st }
 func (s *fakeNodeSession) ExecutableID() string      { return s.id }
 func (s *fakeNodeSession) ParentID() string          { return "parent_node" }
-func (s *fakeNodeSession) Parent() session.BaseSession {
+func (s *fakeNodeSession) Parent() session.InnerSession {
 	return nil
 }
 func (s *fakeNodeSession) Tracer() *tracer.Tracer { return nil }
 
-func newFakeNodeSession(id string, values map[state.StateKey]any) (session.BaseSession, *fakeLoopState) {
+func newFakeNodeSession(id string, values map[state.StateKey]any) (session.InnerSession, *fakeLoopState) {
 	st := &fakeLoopState{values: values, globals: map[string]any{}}
 	return &fakeNodeSession{st: st, id: id}, st
 }
@@ -79,19 +79,19 @@ type recordingCb struct {
 func newRecordingCb() *recordingCb {
 	r := &recordingCb{}
 	r.LoopCallback = callbackpkg.NewLoopCallback(
-		func(_ session.BaseSession) (any, error) {
+		func(_ session.InnerSession) (any, error) {
 			r.calls = append(r.calls, callbackpkg.StageFirstLoop)
 			return nil, nil
 		},
-		func(_ session.BaseSession) (any, error) {
+		func(_ session.InnerSession) (any, error) {
 			r.calls = append(r.calls, callbackpkg.StageStartRound)
 			return nil, nil
 		},
-		func(_ session.BaseSession, _ int) (any, error) {
+		func(_ session.InnerSession, _ int) (any, error) {
 			r.calls = append(r.calls, callbackpkg.StageEndRound)
 			return nil, nil
 		},
-		func(_ session.BaseSession) (any, error) {
+		func(_ session.InnerSession) (any, error) {
 			r.calls = append(r.calls, callbackpkg.StageOutLoop)
 			return nil, nil
 		},

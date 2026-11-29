@@ -35,14 +35,14 @@ func (s *fakeCbState) Update(data map[string]any) error {
 }
 
 type fakeCbSession struct {
-	session.BaseSession
+	session.InnerSession
 	st state.SessionState
 }
 
 func (s *fakeCbSession) State() state.SessionState { return s.st }
 func (s *fakeCbSession) ExecutableID() string      { return "loop_1" }
 
-func newCbSession(values map[state.StateKey]any, inputs map[string]any) (session.BaseSession, *fakeCbState) {
+func newCbSession(values map[state.StateKey]any, inputs map[string]any) (session.InnerSession, *fakeCbState) {
 	st := &fakeCbState{values: values, inputs: inputs}
 	return &fakeCbSession{st: st}, st
 }
@@ -56,13 +56,13 @@ type fakeLoopCallback struct {
 func newFakeLoopCallback() *fakeLoopCallback {
 	f := &fakeLoopCallback{}
 	f.LoopCallback = NewLoopCallback(
-		func(_ session.BaseSession) (any, error) { f.calls = append(f.calls, StageFirstLoop); return nil, nil },
-		func(_ session.BaseSession) (any, error) { f.calls = append(f.calls, StageStartRound); return nil, nil },
-		func(_ session.BaseSession, _ int) (any, error) {
+		func(_ session.InnerSession) (any, error) { f.calls = append(f.calls, StageFirstLoop); return nil, nil },
+		func(_ session.InnerSession) (any, error) { f.calls = append(f.calls, StageStartRound); return nil, nil },
+		func(_ session.InnerSession, _ int) (any, error) {
 			f.calls = append(f.calls, StageEndRound)
 			return nil, nil
 		},
-		func(_ session.BaseSession) (any, error) { f.calls = append(f.calls, StageOutLoop); return nil, nil },
+		func(_ session.InnerSession) (any, error) { f.calls = append(f.calls, StageOutLoop); return nil, nil },
 	)
 	return f
 }
@@ -87,10 +87,10 @@ func TestLoopCallback_四阶段分派(t *testing.T) {
 func TestLoopCallback_非nil输出落set_outputs(t *testing.T) {
 	sess, st := newCbSession(map[state.StateKey]any{}, map[string]any{})
 	cb := NewLoopCallback(
-		func(_ session.BaseSession) (any, error) { return map[string]any{"k": 1}, nil },
-		func(_ session.BaseSession) (any, error) { return nil, nil },
-		func(_ session.BaseSession, _ int) (any, error) { return nil, nil },
-		func(_ session.BaseSession) (any, error) { return nil, nil },
+		func(_ session.InnerSession) (any, error) { return map[string]any{"k": 1}, nil },
+		func(_ session.InnerSession) (any, error) { return nil, nil },
+		func(_ session.InnerSession, _ int) (any, error) { return nil, nil },
+		func(_ session.InnerSession) (any, error) { return nil, nil },
 	)
 	require.NoError(t, cb.Call(context.Background(), StageFirstLoop, sess, nil))
 	require.Len(t, st.setOutputs, 1)
@@ -101,10 +101,10 @@ func TestLoopCallback_非nil输出落set_outputs(t *testing.T) {
 func TestLoopCallback_阶段错误上抛(t *testing.T) {
 	sess, st := newCbSession(map[state.StateKey]any{}, map[string]any{})
 	cb := NewLoopCallback(
-		func(_ session.BaseSession) (any, error) { return nil, assert.AnError },
-		func(_ session.BaseSession) (any, error) { return nil, nil },
-		func(_ session.BaseSession, _ int) (any, error) { return nil, nil },
-		func(_ session.BaseSession) (any, error) { return nil, nil },
+		func(_ session.InnerSession) (any, error) { return nil, assert.AnError },
+		func(_ session.InnerSession) (any, error) { return nil, nil },
+		func(_ session.InnerSession, _ int) (any, error) { return nil, nil },
+		func(_ session.InnerSession) (any, error) { return nil, nil },
 	)
 	err := cb.Call(context.Background(), StageFirstLoop, sess, nil)
 	require.ErrorIs(t, err, assert.AnError)
@@ -113,10 +113,10 @@ func TestLoopCallback_阶段错误上抛(t *testing.T) {
 
 // TestNewLoopCallback_槽nilpanic（Python 抽象方法必实现）
 func TestNewLoopCallback_槽nilpanic(t *testing.T) {
-	first := func(_ session.BaseSession) (any, error) { return nil, nil }
-	start := func(_ session.BaseSession) (any, error) { return nil, nil }
-	end := func(_ session.BaseSession, _ int) (any, error) { return nil, nil }
-	out := func(_ session.BaseSession) (any, error) { return nil, nil }
+	first := func(_ session.InnerSession) (any, error) { return nil, nil }
+	start := func(_ session.InnerSession) (any, error) { return nil, nil }
+	end := func(_ session.InnerSession, _ int) (any, error) { return nil, nil }
+	out := func(_ session.InnerSession) (any, error) { return nil, nil }
 	assert.Panics(t, func() { NewLoopCallback(nil, start, end, out) })
 	assert.Panics(t, func() { NewLoopCallback(first, nil, end, out) })
 	assert.Panics(t, func() { NewLoopCallback(first, start, nil, out) })

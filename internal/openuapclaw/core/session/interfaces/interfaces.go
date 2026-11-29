@@ -138,6 +138,3 @@ type ExecutableIDProvider interface {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
-// Deprecated: 使用 InnerSession
-type BaseSession = InnerSession

@@ -173,7 +173,7 @@ func newValidGroup(t *testing.T) *LoopGroup {
 }
 
 // newFakeVertexParent 构造顶点会话父桩
-func newFakeVertexParent(t *testing.T) session.BaseSession {
+func newFakeVertexParent(t *testing.T) session.InnerSession {
 	t.Helper()
 	return newFakeVertexSession(t, "loop_1", "loop")
 }

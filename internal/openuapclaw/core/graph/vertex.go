@@ -212,7 +212,7 @@ func (v *Vertex) resetStreamDone() {
 }
 
 // Init 初始化节点会话与能力面（Python init，vertex.py:87-112；步骤一比一，返回 bool）
-func (v *Vertex) Init(sess session.BaseSession, kwargs map[string]any) bool {
+func (v *Vertex) Init(sess session.InnerSession, kwargs map[string]any) bool {
 	// ① NodeSession 构造（vertex.py:88-89）：nodeType=可执行体类型名、skipTrace 透传
 	v.nodeSession = session.NewWorkflowVertexSession(sess, v.nodeID, executableTypeName(v.executable), v.executable.SkipTrace())
 	// ② context 注入（vertex.py:90：self._context = context，原样赋值无类型断言——

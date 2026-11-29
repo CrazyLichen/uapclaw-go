@@ -56,35 +56,35 @@ type nonCommitState struct {
 	state.SessionState
 }
 
-// fakeCondSession 测试用最小会话：嵌入 BaseSession 补齐接口面，仅 State() 有实现。
+// fakeCondSession 测试用最小会话：嵌入 InnerSession 补齐接口面，仅 State() 有实现。
 type fakeCondSession struct {
-	session.BaseSession
+	session.InnerSession
 	st state.SessionState
 }
 
 func (s *fakeCondSession) State() state.SessionState { return s.st }
 
 // mustWorkflowSession 构造带可提交状态（空全局）的会话。
-func mustWorkflowSession(t *testing.T) session.BaseSession {
+func mustWorkflowSession(t *testing.T) session.InnerSession {
 	t.Helper()
 	return &fakeCondSession{st: &fakeCondState{globals: map[string]any{}}}
 }
 
 // mustWorkflowSessionWithState 构造带可提交状态与预置键值的会话（返回状态以便断言）。
-func mustWorkflowSessionWithState(t *testing.T, values map[state.StateKey]any) (session.BaseSession, *fakeCondState) {
+func mustWorkflowSessionWithState(t *testing.T, values map[state.StateKey]any) (session.InnerSession, *fakeCondState) {
 	t.Helper()
 	st := &fakeCondState{globals: map[string]any{}, values: values}
 	return &fakeCondSession{st: st}, st
 }
 
 // mustWorkflowSessionWithGlobals 构造带全局状态的会话。
-func mustWorkflowSessionWithGlobals(t *testing.T, globals map[string]any) session.BaseSession {
+func mustWorkflowSessionWithGlobals(t *testing.T, globals map[string]any) session.InnerSession {
 	t.Helper()
 	return &fakeCondSession{st: &fakeCondState{globals: globals}}
 }
 
 // newPlainSession 构造状态不可提交的会话（校验分支3 用）。
-func newPlainSession(t *testing.T) session.BaseSession {
+func newPlainSession(t *testing.T) session.InnerSession {
 	t.Helper()
 	return &fakeCondSession{st: &nonCommitState{}}
 }
@@ -153,7 +153,7 @@ func TestNewBaseCondition_元组分支updates落outputs(t *testing.T) {
 	sess, st := mustWorkflowSessionWithState(t, map[state.StateKey]any{})
 
 	cond := NewBaseCondition(
-		func(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, map[string]any, error) {
+		func(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, map[string]any, error) {
 			return true, map[string]any{"texts": "你好"}, nil
 		}, nil)
 
@@ -169,7 +169,7 @@ func TestNewBaseCondition_裸bool不触发set_outputs(t *testing.T) {
 	sess, st := mustWorkflowSessionWithState(t, map[state.StateKey]any{})
 
 	cond := NewBaseCondition(
-		func(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, map[string]any, error) {
+		func(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, map[string]any, error) {
 			return false, nil, nil
 		}, nil)
 
@@ -184,7 +184,7 @@ func TestNewBaseCondition_impl报错不落outputs(t *testing.T) {
 	sess, st := mustWorkflowSessionWithState(t, map[state.StateKey]any{})
 
 	cond := NewBaseCondition(
-		func(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, map[string]any, error) {
+		func(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, map[string]any, error) {
 			return false, nil, assert.AnError
 		}, nil)
 

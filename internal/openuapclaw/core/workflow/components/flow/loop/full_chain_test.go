@@ -198,7 +198,7 @@ func TestAdvancedLoopComponent_快照与断言助手(t *testing.T) {
 	assert.Nil(t, parentSessionOf(&bareLoopSession{}))
 }
 
-// bareLoopSession 仅实现 BaseSession（无 ExecutableID/ParentID/Parent provider）
+// bareLoopSession 仅实现 InnerSession（无 ExecutableID/ParentID/Parent provider）
 type bareLoopSession struct {
-	session.BaseSession
+	session.InnerSession
 }

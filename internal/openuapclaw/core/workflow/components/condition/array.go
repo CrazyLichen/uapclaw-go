@@ -32,18 +32,18 @@ func NewArrayCondition(arrays map[string]any, inputSchema any) *ArrayCondition {
 }
 
 // Invoke 条件求值（Python invoke；ArrayCondition 走默认 trace_info ""）。
-func (c *ArrayCondition) Invoke(ctx context.Context, inputs map[string]any, sess session.BaseSession) (bool, error) {
+func (c *ArrayCondition) Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (bool, error) {
 	flag, _, err := c.invokeImpl(ctx, inputs, sess)
 	return flag, err
 }
 
 // TraceInfo 默认空串（Python Condition.trace_info 默认 ""）。
-func (c *ArrayCondition) TraceInfo(_ session.BaseSession) any { return "" }
+func (c *ArrayCondition) TraceInfo(_ session.InnerSession) any { return "" }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // invokeImpl invoke 本体（array.py:16-27 一比一）。
-func (c *ArrayCondition) invokeImpl(_ context.Context, inputs map[string]any, sess session.BaseSession) (bool, map[string]any, error) {
+func (c *ArrayCondition) invokeImpl(_ context.Context, inputs map[string]any, sess session.InnerSession) (bool, map[string]any, error) {
 	// Python: current_idx = session.state().get(INDEX)
 	cur, err := conditionIndex(sess)
 	if err != nil {
@@ -91,18 +91,18 @@ func NewArrayConditionInSession(arrays map[string]any) (*ArrayConditionInSession
 }
 
 // Invoke 条件求值（Python invoke）。
-func (c *ArrayConditionInSession) Invoke(ctx context.Context, inputs map[string]any, sess session.BaseSession) (bool, error) {
+func (c *ArrayConditionInSession) Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (bool, error) {
 	flag, _, err := c.invokeImpl(ctx, inputs, sess)
 	return flag, err
 }
 
 // TraceInfo 默认空串（Python Condition.trace_info 默认 ""）。
-func (c *ArrayConditionInSession) TraceInfo(_ session.BaseSession) any { return "" }
+func (c *ArrayConditionInSession) TraceInfo(_ session.InnerSession) any { return "" }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // invokeImpl invoke 本体（array.py:31-46 一比一）。
-func (c *ArrayConditionInSession) invokeImpl(_ context.Context, _ map[string]any, sess session.BaseSession) (bool, map[string]any, error) {
+func (c *ArrayConditionInSession) invokeImpl(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, map[string]any, error) {
 	// Python: current_idx = session.state().get(INDEX)
 	cur, err := conditionIndex(sess)
 	if err != nil {
@@ -151,7 +151,7 @@ func checkArrays(arrays map[string]any) (int, error) {
 // conditionIndex 读循环轮次（Python state().get(INDEX)）。INDEX 未初始化（None）
 // 时 Python 与 int 比较会 raise TypeError——真实链路中 _condition_invoke 已先初始化，
 // 此处等价上抛防静默错轮。
-func conditionIndex(sess session.BaseSession) (int, error) {
+func conditionIndex(sess session.InnerSession) (int, error) {
 	v := sess.State().Get(state.StringKey(constants.Index))
 	if v == nil {
 		return 0, fmt.Errorf("loop index is not initialized (None cannot compare with int in Python)")

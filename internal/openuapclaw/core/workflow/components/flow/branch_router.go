@@ -51,12 +51,12 @@ func NewBranch(cond any, target []string, branchID string) (*Branch, error) {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // Evaluate 评估条件（Python evaluate: return self._condition(session)）。
-func (b *Branch) Evaluate(ctx context.Context, sess session.BaseSession) (bool, error) {
+func (b *Branch) Evaluate(ctx context.Context, sess session.InnerSession) (bool, error) {
 	return b.condition.Call(ctx, sess)
 }
 
 // TraceInfo 追踪信息（Python trace_info: return self._condition.trace_info(session)）。
-func (b *Branch) TraceInfo(sess session.BaseSession) any {
+func (b *Branch) TraceInfo(sess session.InnerSession) any {
 	return b.condition.TraceInfo(sess)
 }
 
@@ -65,7 +65,7 @@ func (b *Branch) TraceInfo(sess session.BaseSession) any {
 // session 走实例字段捕获（8.5 D2 惯例：Dispatch 的 state 形参恒 nil 不读）。
 type BranchRouter struct {
 	branches    []*Branch
-	session     session.BaseSession
+	session     session.InnerSession
 	reportTrace bool
 	// drawableBranchRouter drawable 投影（Python branch_router.py:47-49
 	// _drawable_branch_router；D-19-1 已回填：env 开启时构造期创建）
@@ -145,8 +145,8 @@ func (r *BranchRouter) AllTargets() map[string]struct{} {
 }
 
 // SetSession 注入会话（Python set_session 双类型分支：
-// Session→取 _inner / BaseSession→直取 / 其余 ValueError；Go 统一 BaseSession 形态）。
-func (r *BranchRouter) SetSession(sess session.BaseSession) error {
+// Session→取 _inner / InnerSession→直取 / 其余 ValueError；Go 统一 InnerSession 形态）。
+func (r *BranchRouter) SetSession(sess session.InnerSession) error {
 	if sess == nil {
 		return errSessionTypeWrong()
 	}

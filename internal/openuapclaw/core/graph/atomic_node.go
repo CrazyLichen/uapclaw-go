@@ -35,8 +35,8 @@ func NewAtomicNode(atomicInvokeFunc func(ctx context.Context, kwargs map[string]
 // 步骤顺序对齐 atomic_node.py:26-31，任一步失败不提交、错误原样上抛。
 func (a *AtomicNode) AtomicInvoke(ctx context.Context, kwargs map[string]any) (any, error) {
 	// Python: session = kwargs.get("session", None)
-	var sess session.BaseSession
-	if raw, ok := kwargs["session"].(session.BaseSession); ok {
+	var sess session.InnerSession
+	if raw, ok := kwargs["session"].(session.InnerSession); ok {
 		sess = raw
 	}
 
@@ -63,9 +63,9 @@ func (a *AtomicNode) AtomicInvoke(ctx context.Context, kwargs map[string]any) (a
 // validateSessionAndState 校验会话与状态可提交（atomic_node.py:13-22 一比一，
 // 三道检查顺序不可调换）。返回断言后的 WorkflowState 供 AtomicInvoke 提交复用，
 // 避免二次断言（Python 侧由属性访问天然获得，Go 需显式传递）。
-// 偏差 D2：Python 第二道 isinstance(session, BaseSession) 检查在 Go 由接口参数
+// 偏差 D2：Python 第二道 isinstance(session, InnerSession) 检查在 Go 由接口参数
 // 类型编译期保证，注销。
-func validateSessionAndState(sess session.BaseSession) (state.WorkflowState, error) {
+func validateSessionAndState(sess session.InnerSession) (state.WorkflowState, error) {
 	if sess == nil {
 		return nil, exception.BuildError(exception.StatusGraphStateCommitError,
 			exception.WithParam("reason", "session is None"))

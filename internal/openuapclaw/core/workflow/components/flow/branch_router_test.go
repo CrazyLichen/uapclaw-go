@@ -32,20 +32,20 @@ type nonCommitBranchState struct {
 
 // fakeBranchSession 测试用最小会话
 type fakeBranchSession struct {
-	session.BaseSession
+	session.InnerSession
 	st state.SessionState
 }
 
 func (s *fakeBranchSession) State() state.SessionState { return s.st }
 
 // mustBranchSession 构造带可提交状态的会话
-func mustBranchSession(t *testing.T) session.BaseSession {
+func mustBranchSession(t *testing.T) session.InnerSession {
 	t.Helper()
 	return &fakeBranchSession{st: &fakeBranchState{globals: map[string]any{}}}
 }
 
 // mustBranchSessionWithGlobals 构造带全局状态的会话
-func mustBranchSessionWithGlobals(t *testing.T, globals map[string]any) session.BaseSession {
+func mustBranchSessionWithGlobals(t *testing.T, globals map[string]any) session.InnerSession {
 	t.Helper()
 	return &fakeBranchSession{st: &fakeBranchState{globals: globals}}
 }
@@ -58,17 +58,17 @@ type alwaysTargetCond struct {
 func newAlwaysTargetCond() *alwaysTargetCond {
 	c := &alwaysTargetCond{}
 	c.BaseCondition = condition.NewBaseCondition(
-		func(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, map[string]any, error) {
+		func(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, map[string]any, error) {
 			return true, nil, nil
 		}, nil)
 	return c
 }
 
-func (c *alwaysTargetCond) Invoke(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, error) {
+func (c *alwaysTargetCond) Invoke(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, error) {
 	return true, nil
 }
 
-func (c *alwaysTargetCond) TraceInfo(_ session.BaseSession) any { return "always" }
+func (c *alwaysTargetCond) TraceInfo(_ session.InnerSession) any { return "always" }
 
 // ──────────────────────────── Branch 三态归一 ────────────────────────────
 

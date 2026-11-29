@@ -56,7 +56,7 @@ type PregelGraph struct {
 	// checkpointer 会话检查点器（graph.py:66）
 	checkpointer interfaces.Checkpointer
 	// sessionRef 编译时绑定的会话（graph.py:67 _session）
-	sessionRef session.BaseSession
+	sessionRef session.InnerSession
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -415,7 +415,7 @@ func sortedKeys[K cmp.Ordered, V any](m map[K]V) []K {
 // Compile 编译构图产物。Python: graph.py:239-265
 // 步骤：①全节点 init（graph.py:240-241）②afterStep 回调（graph.py:243-256）
 // ③建图（graph.py:258-264）：首次取 checkpointer/store 全量编译并缓存；复用仅换 session。
-func (g *PregelGraph) Compile(sess session.BaseSession, kwargs map[string]any) ExecutableGraph[any, map[string]any] {
+func (g *PregelGraph) Compile(sess session.InnerSession, kwargs map[string]any) ExecutableGraph[any, map[string]any] {
 	// ① 逐节点 init（graph.py:240-241）
 	for _, node := range g.nodes {
 		node.Init(sess, kwargs)
@@ -558,22 +558,22 @@ func NewCompiledGraph(p *pregel.Pregel, cp interfaces.Checkpointer) *CompiledGra
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // Invoke 拆信封默认体（Python invoke 继承 base.py:13-14）
-func (c *CompiledGraph) Invoke(ctx context.Context, inputs map[string]any, sess session.BaseSession) (map[string]any, error) {
+func (c *CompiledGraph) Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (map[string]any, error) {
 	return DefaultGraphInvoke[any, map[string]any](c, ctx, inputs, sess)
 }
 
 // Stream pass 占位（Python graph.py:396-397）
-func (c *CompiledGraph) Stream(ctx context.Context, inputs map[string]any, sess session.BaseSession) (<-chan StreamChunk[any], error) {
+func (c *CompiledGraph) Stream(ctx context.Context, inputs map[string]any, sess session.InnerSession) (<-chan StreamChunk[any], error) {
 	return DefaultGraphStream[any, map[string]any](c, ctx, inputs, sess)
 }
 
 // Collect pass 占位（Python 未覆写 collect，继承 base.py:19-20）
-func (c *CompiledGraph) Collect(ctx context.Context, inputs <-chan any, sess session.BaseSession) (map[string]any, error) {
+func (c *CompiledGraph) Collect(ctx context.Context, inputs <-chan any, sess session.InnerSession) (map[string]any, error) {
 	return DefaultGraphCollect[any, map[string]any](c, ctx, inputs, sess)
 }
 
 // Transform pass 占位（Python 未覆写 transform，继承 base.py:22-23）
-func (c *CompiledGraph) Transform(ctx context.Context, inputs <-chan any, sess session.BaseSession) (<-chan StreamChunk[any], error) {
+func (c *CompiledGraph) Transform(ctx context.Context, inputs <-chan any, sess session.InnerSession) (<-chan StreamChunk[any], error) {
 	return DefaultGraphTransform[any, map[string]any](c, ctx, inputs, sess)
 }
 
@@ -585,7 +585,7 @@ func (c *CompiledGraph) Interrupt(ctx context.Context, message map[string]any) e
 // Invoke_ 图执行生命周期（Python _invoke，graph.py:315-394，步骤编号保留）。
 // ctx 经契约传入（偏差 D-6：Python asyncio 协程取消 → Go ctx 取消）；
 // config 收窄 *PregelConfig（偏差 D-8），nil → isMain 默认配置。
-func (c *CompiledGraph) Invoke_(ctx context.Context, inputs any, sess session.BaseSession, config *pregel.PregelConfig) (map[string]any, error) {
+func (c *CompiledGraph) Invoke_(ctx context.Context, inputs any, sess session.InnerSession, config *pregel.PregelConfig) (map[string]any, error) {
 	isMain := false
 	sessionID := sess.SessionID()
 	workflowID := ""
@@ -667,7 +667,7 @@ func (c *CompiledGraph) Invoke_(ctx context.Context, inputs any, sess session.Ba
 //	其他失败不顶替原始取消链（graph.py:377-393）；
 //
 // ③快照为 nil（全新执行中途取消）——不落盘，保留可重跑语义（graph.py:358-364）。
-func (c *CompiledGraph) handleCancellation(ctx context.Context, sess session.BaseSession, sessionID, workflowID string) {
+func (c *CompiledGraph) handleCancellation(ctx context.Context, sess session.InnerSession, sessionID, workflowID string) {
 	graphState, err := c.checkpointer.GraphStore().Get(ctx, sessionID, workflowID)
 	if err != nil {
 		// 分支①

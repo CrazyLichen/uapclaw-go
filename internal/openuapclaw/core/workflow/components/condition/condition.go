@@ -18,11 +18,11 @@ import (
 // Call ≙ __call__（→ atomic_invoke）；Invoke ≙ 抽象方法；TraceInfo ≙ trace_info。
 type Condition interface {
 	// Call 评估条件（Python __call__ → atomic_invoke，走 8.10 校验+CommitCmp 链）
-	Call(ctx context.Context, sess session.BaseSession) (bool, error)
+	Call(ctx context.Context, sess session.InnerSession) (bool, error)
 	// Invoke 条件求值（Python 抽象方法 invoke(inputs, session)）
-	Invoke(ctx context.Context, inputs map[string]any, sess session.BaseSession) (bool, error)
+	Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (bool, error)
 	// TraceInfo 追踪信息（Python trace_info：string 或 dict）
-	TraceInfo(sess session.BaseSession) any
+	TraceInfo(sess session.InnerSession) any
 }
 
 // BaseCondition 条件基座：嵌入 8.10 AtomicNode 承载 atomic_invoke 四步链
@@ -41,7 +41,7 @@ type BaseCondition struct {
 // NewBaseCondition 构造条件基座。invokeImpl 为 nil 时 panic（Python 抽象方法
 // invoke 必须实现，AtomicNode 偏差 D3 同款）。
 func NewBaseCondition(
-	invokeImpl func(ctx context.Context, inputs map[string]any, sess session.BaseSession) (bool, map[string]any, error),
+	invokeImpl func(ctx context.Context, inputs map[string]any, sess session.InnerSession) (bool, map[string]any, error),
 	inputSchema any,
 ) BaseCondition {
 	if invokeImpl == nil {
@@ -50,7 +50,7 @@ func NewBaseCondition(
 	b := BaseCondition{inputSchema: inputSchema}
 	b.AtomicNode = graph.NewAtomicNode(func(ctx context.Context, kwargs map[string]any) (any, error) {
 		// Python _atomic_invoke（condition.py:18-25）：session = kwargs["session"]
-		sess, _ := kwargs["session"].(session.BaseSession)
+		sess, _ := kwargs["session"].(session.InnerSession)
 		// Python: inputs = session.state().get_inputs(self._input_schema) if
 		//         self._input_schema is not None else {}
 		inputs := map[string]any{}
@@ -81,7 +81,7 @@ func NewBaseCondition(
 
 // Call 评估条件（Python __call__：return self.atomic_invoke(session=session)）。
 // 原子链返回值断言 bool（条件语义）；非 bool 视为契约违约上抛。
-func (b *BaseCondition) Call(ctx context.Context, sess session.BaseSession) (bool, error) {
+func (b *BaseCondition) Call(ctx context.Context, sess session.InnerSession) (bool, error) {
 	res, err := b.AtomicInvoke(ctx, map[string]any{"session": sess})
 	if err != nil {
 		return false, err
@@ -105,20 +105,20 @@ type FuncCondition struct {
 func NewFuncCondition(fn func() bool) *FuncCondition {
 	c := &FuncCondition{fn: fn}
 	c.BaseCondition = NewBaseCondition(
-		func(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, map[string]any, error) {
+		func(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, map[string]any, error) {
 			return c.fn(), nil, nil
 		}, nil)
 	return c
 }
 
 // Invoke 直调函数（Python invoke: return self._func()）。
-func (c *FuncCondition) Invoke(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, error) {
+func (c *FuncCondition) Invoke(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, error) {
 	return c.fn(), nil
 }
 
 // TraceInfo 返回函数名（Python self._func.__name__ → runtime.FuncForPC，
 // 8.1 getCallableName 惯例）。
-func (c *FuncCondition) TraceInfo(_ session.BaseSession) any {
+func (c *FuncCondition) TraceInfo(_ session.InnerSession) any {
 	return runtimeFuncName(c.fn)
 }
 
@@ -132,19 +132,19 @@ type AlwaysTrue struct {
 func NewAlwaysTrue() *AlwaysTrue {
 	c := &AlwaysTrue{}
 	c.BaseCondition = NewBaseCondition(
-		func(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, map[string]any, error) {
+		func(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, map[string]any, error) {
 			return true, nil, nil
 		}, nil)
 	return c
 }
 
 // Invoke 恒真（Python invoke: return True）。
-func (c *AlwaysTrue) Invoke(_ context.Context, _ map[string]any, _ session.BaseSession) (bool, error) {
+func (c *AlwaysTrue) Invoke(_ context.Context, _ map[string]any, _ session.InnerSession) (bool, error) {
 	return true, nil
 }
 
 // TraceInfo 返回 "True"（Python trace_info 逐字复刻）。
-func (c *AlwaysTrue) TraceInfo(_ session.BaseSession) any { return "True" }
+func (c *AlwaysTrue) TraceInfo(_ session.InnerSession) any { return "True" }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 

@@ -72,7 +72,7 @@ func (s *fakeLoopState) Update(data map[string]any) error {
 }
 
 type fakeLoopSession struct {
-	session.BaseSession
+	session.InnerSession
 	st         state.SessionState
 	noParentID bool
 }
@@ -85,9 +85,9 @@ func (s *fakeLoopSession) ParentID() string {
 	}
 	return "parent_node"
 }
-func (s *fakeLoopSession) Parent() session.BaseSession { return nil }
+func (s *fakeLoopSession) Parent() session.InnerSession { return nil }
 
-func newLoopSession(values map[state.StateKey]any, globals map[string]any) (session.BaseSession, *fakeLoopState) {
+func newLoopSession(values map[state.StateKey]any, globals map[string]any) (session.InnerSession, *fakeLoopState) {
 	st := &fakeLoopState{values: values, globals: globals}
 	return &fakeLoopSession{st: st}, st
 }
@@ -310,7 +310,7 @@ func newFakeVertexSessionWithParent(t *testing.T, parent *fakeInnerSess, nodeID,
 }
 
 // newFakeVertexSessionInner 构造真实 NodeSession 的根会话（State 为 InMemory WorkflowState）
-func newFakeVertexSessionInner(t *testing.T) session.BaseSession {
+func newFakeVertexSessionInner(t *testing.T) session.InnerSession {
 	t.Helper()
 	parent := &fakeInnerSess{cfg: config.NewSessionConfig(context.Background()), id: "root"}
 	return session.NewWorkflowVertexSession(parent, "root", "", false)

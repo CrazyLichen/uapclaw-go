@@ -1,0 +1,121 @@
+diff --git a/internal/swarm/agents/harness/team/external_cli_prepare_test.go b/internal/swarm/agents/harness/team/external_cli_prepare_test.go
+index 651e1ca1e..cfccda872 100644
+--- a/internal/swarm/agents/harness/team/external_cli_prepare_test.go
++++ b/internal/swarm/agents/harness/team/external_cli_prepare_test.go
+@@ -1,8 +1,8 @@
+ package team
+ 
+ import (
+-	external "github.com/uapclaw/uapclaw-go/internal/agent_teams/external"
+ 	"encoding/json"
++	external "github.com/uapclaw/uapclaw-go/internal/agent_teams/external"
+ 	"os"
+ 	"path/filepath"
+ 	"testing"
+diff --git a/tests/integration/agentcore/workflow_end_render/end_render_test.go b/tests/integration/agentcore/workflow_end_render/end_render_test.go
+index 68d034453..c25633b02 100644
+--- a/tests/integration/agentcore/workflow_end_render/end_render_test.go
++++ b/tests/integration/agentcore/workflow_end_render/end_render_test.go
+@@ -47,20 +47,20 @@ type fakeInner struct {
+ 	wm *stream.StreamWriterManager
+ }
+ 
+-func (f *fakeInner) Config() config.SessionConfig                     { return f.cfg }
+-func (f *fakeInner) State() state.SessionState                        { return f.st }
+-func (f *fakeInner) Tracer() *tracer.Tracer                           { return nil }
++func (f *fakeInner) Config() config.SessionConfig { return f.cfg }
++func (f *fakeInner) State() state.SessionState    { return f.st }
++func (f *fakeInner) Tracer() *tracer.Tracer       { return nil }
+ func (f *fakeInner) StreamWriterManager() *stream.StreamWriterManager {
+ 	if f.wm == nil {
+ 		f.wm = stream.NewStreamWriterManager(stream.NewStreamEmitter())
+ 	}
+ 	return f.wm
+ }
+-func (f *fakeInner) SessionID() string                                { return f.id }
+-func (f *fakeInner) Checkpointer() interfaces.Checkpointer            { return nil }
+-func (f *fakeInner) ActorManager() *stream_actor.ActorManager         { return f.am }
+-func (f *fakeInner) Close() error                                     { return nil }
+-func (f *fakeInner) WorkflowID() string                               { return wfIDEndRender }
++func (f *fakeInner) SessionID() string                        { return f.id }
++func (f *fakeInner) Checkpointer() interfaces.Checkpointer    { return nil }
++func (f *fakeInner) ActorManager() *stream_actor.ActorManager { return f.am }
++func (f *fakeInner) Close() error                             { return nil }
++func (f *fakeInner) WorkflowID() string                       { return wfIDEndRender }
+ 
+ // fakeActorSess ActorManager 会话桩（对齐 workflow_vertex 集成同款）。
+ type fakeActorSess struct{}
+diff --git a/tests/integration/agentteams/externalcli/external_lifecycle_test.go b/tests/integration/agentteams/externalcli/external_lifecycle_test.go
+index 9dbd9cea8..139104abf 100644
+--- a/tests/integration/agentteams/externalcli/external_lifecycle_test.go
++++ b/tests/integration/agentteams/externalcli/external_lifecycle_test.go
+@@ -11,8 +11,8 @@ import (
+ 
+ 	"github.com/stretchr/testify/suite"
+ 
+-	"github.com/uapclaw/uapclaw-go/internal/agent_teams/messager"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/external"
++	"github.com/uapclaw/uapclaw-go/internal/agent_teams/messager"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/schema"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/sessionctx"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/tools"
+diff --git a/tests/integration/agentteams/externalcli/reliability_delivery_test.go b/tests/integration/agentteams/externalcli/reliability_delivery_test.go
+index 03e245e59..20a71ef38 100644
+--- a/tests/integration/agentteams/externalcli/reliability_delivery_test.go
++++ b/tests/integration/agentteams/externalcli/reliability_delivery_test.go
+@@ -29,8 +29,8 @@ import (
+ 
+ 	"github.com/stretchr/testify/suite"
+ 
+-	"github.com/uapclaw/uapclaw-go/internal/agent_teams/messager"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/external"
++	"github.com/uapclaw/uapclaw-go/internal/agent_teams/messager"
+ 	atschema "github.com/uapclaw/uapclaw-go/internal/agent_teams/schema"
+ 	atevents "github.com/uapclaw/uapclaw-go/internal/agent_teams/schema/events"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/tools"
+diff --git a/tests/integration/agentteams/externalcli/session_cleanup_test.go b/tests/integration/agentteams/externalcli/session_cleanup_test.go
+index 8c202aea6..290f8fe84 100644
+--- a/tests/integration/agentteams/externalcli/session_cleanup_test.go
++++ b/tests/integration/agentteams/externalcli/session_cleanup_test.go
+@@ -7,8 +7,8 @@ import (
+ 
+ 	"github.com/stretchr/testify/suite"
+ 
+-	"github.com/uapclaw/uapclaw-go/internal/agent_teams/metadata"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/external"
++	"github.com/uapclaw/uapclaw-go/internal/agent_teams/metadata"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/schema"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/tools/database"
+ 	"github.com/uapclaw/uapclaw-go/internal/agentcore/session"
+diff --git a/tests/integration/agentteams/externalcli/team_mcp_client_test.go b/tests/integration/agentteams/externalcli/team_mcp_client_test.go
+index 8c5a91b14..d3fdcdd5d 100644
+--- a/tests/integration/agentteams/externalcli/team_mcp_client_test.go
++++ b/tests/integration/agentteams/externalcli/team_mcp_client_test.go
+@@ -8,8 +8,8 @@ import (
+ 
+ 	"github.com/stretchr/testify/suite"
+ 
+-	"github.com/uapclaw/uapclaw-go/internal/agent_teams/messager"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/external"
++	"github.com/uapclaw/uapclaw-go/internal/agent_teams/messager"
+ 	atschema "github.com/uapclaw/uapclaw-go/internal/agent_teams/schema"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/spawn"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/tools/database"
+diff --git a/tests/integration/agentteams/externalclipanel/panel_pipeline_test.go b/tests/integration/agentteams/externalclipanel/panel_pipeline_test.go
+index 1affaf01d..8156c493f 100644
+--- a/tests/integration/agentteams/externalclipanel/panel_pipeline_test.go
++++ b/tests/integration/agentteams/externalclipanel/panel_pipeline_test.go
+@@ -11,11 +11,11 @@ import (
+ 
+ 	externalcli "github.com/uapclaw/uapclaw-go/internal/agent_teams/external"
+ 	"github.com/uapclaw/uapclaw-go/internal/agent_teams/schema"
++	harnessprotocol "github.com/uapclaw/uapclaw-go/internal/agentcore/harness_protocol"
++	harnessproviders "github.com/uapclaw/uapclaw-go/internal/agentcore/harness_providers"
+ 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
+ 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm"
+ 	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
+-	harnessproviders "github.com/uapclaw/uapclaw-go/internal/agentcore/harness_providers"
+-	harnessprotocol "github.com/uapclaw/uapclaw-go/internal/agentcore/harness_protocol"
+ 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
+ )
+ 

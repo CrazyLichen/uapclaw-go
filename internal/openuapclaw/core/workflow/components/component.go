@@ -129,7 +129,7 @@ func (c *WorkflowComponent) TraceMetadata() map[string]any {
 // OnInvoke 单进单出钩子：会话校验 → 包装组件级会话 → Trigger 序列 → 转调 InvokeFn。
 // Python: component.py:95-99 on_invoke + 装饰器序列
 // emit_before(COMPONENT_BATCH_INPUT)/transform_io/emit_after(COMPONENT_BATCH_OUTPUT)。
-func (c *WorkflowComponent) OnInvoke(ctx context.Context, inputs map[string]any, sess session.BaseSession, kwargs map[string]any) (map[string]any, error) {
+func (c *WorkflowComponent) OnInvoke(ctx context.Context, inputs map[string]any, sess session.InnerSession, kwargs map[string]any) (map[string]any, error) {
 	compSess, err := session.NewComponentSession(sess, false)
 	if err != nil {
 		return nil, err
@@ -164,7 +164,7 @@ func (c *WorkflowComponent) OnInvoke(ctx context.Context, inputs map[string]any,
 // OnStream 单进流出钩子：会话校验（streamMode=false）→ Trigger 序列 → 转调 StreamFn，
 // 输出转换按帧应用（COMPONENT_STREAM_OUTPUT 逐项语义）。
 // Python: component.py:101-107 on_stream。
-func (c *WorkflowComponent) OnStream(ctx context.Context, inputs map[string]any, sess session.BaseSession, kwargs map[string]any) (<-chan graphexe.StreamChunk[any], error) {
+func (c *WorkflowComponent) OnStream(ctx context.Context, inputs map[string]any, sess session.InnerSession, kwargs map[string]any) (<-chan graphexe.StreamChunk[any], error) {
 	compSess, err := session.NewComponentSession(sess, false)
 	if err != nil {
 		return nil, err
@@ -190,7 +190,7 @@ func (c *WorkflowComponent) OnStream(ctx context.Context, inputs map[string]any,
 
 // OnCollect 流进单出钩子：会话校验（streamMode=true）→ Trigger 序列 → 转调 CollectFn。
 // Python: component.py:109-114 on_collect。
-func (c *WorkflowComponent) OnCollect(ctx context.Context, inputs <-chan map[string]any, sess session.BaseSession, kwargs map[string]any) (map[string]any, error) {
+func (c *WorkflowComponent) OnCollect(ctx context.Context, inputs <-chan map[string]any, sess session.InnerSession, kwargs map[string]any) (map[string]any, error) {
 	compSess, err := session.NewComponentSession(sess, true)
 	if err != nil {
 		return nil, err
@@ -217,7 +217,7 @@ func (c *WorkflowComponent) OnCollect(ctx context.Context, inputs <-chan map[str
 
 // OnTransform 流进流出钩子：会话校验（streamMode=true）→ Trigger 序列 → 转调
 // TransformFn，输出转换按帧应用。Python: component.py:116-122 on_transform。
-func (c *WorkflowComponent) OnTransform(ctx context.Context, inputs <-chan map[string]any, sess session.BaseSession, kwargs map[string]any) (<-chan graphexe.StreamChunk[any], error) {
+func (c *WorkflowComponent) OnTransform(ctx context.Context, inputs <-chan map[string]any, sess session.InnerSession, kwargs map[string]any) (<-chan graphexe.StreamChunk[any], error) {
 	compSess, err := session.NewComponentSession(sess, true)
 	if err != nil {
 		return nil, err
