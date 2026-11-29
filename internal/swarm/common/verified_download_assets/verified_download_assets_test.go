@@ -201,6 +201,11 @@ func TestOwnerIsActive_校验矩阵(t *testing.T) {
 	}
 	// sealed 内容篡改：is_active 不重哈希（对齐 Python L164-175 语义——
 	// 内容完整性由密封副本 0400 权限与 root 归属保护，token↔sidecar 五字段一致性在此校验）
+	// 密封副本为 0400 只读；重写前先放开写位（CI 非 root 用户下
+	// owner 对 0400 文件无写权限，本地 root 会静默通过——勿删本行）。
+	if err := os.Chmod(asset.SealedPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(asset.SealedPath, []byte("tampered"), 0o400); err != nil {
 		t.Fatal(err)
 	}

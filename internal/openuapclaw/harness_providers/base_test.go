@@ -389,6 +389,9 @@ func TestSerializedTurnHarness_轮次串行与后续回执(t *testing.T) {
 
 	content := newTaskInput(t, "任务")
 
+	// 挂住第一轮：否则 scripted 轮瞬间完成，第二条发送时 activeTurn 已清空，
+	// AUTO 不会降级（CI 快机器上的时序竞态）。
+	harness.block()
 	first, err := harness.Send(ctx, content, harnessprotocol.DeliveryModeAuto)
 	require.NoError(t, err)
 	assert.Equal(t, harnessprotocol.DeliveryModeAuto, first.AcceptedMode)
@@ -397,6 +400,8 @@ func TestSerializedTurnHarness_轮次串行与后续回执(t *testing.T) {
 	second, err := harness.Send(ctx, content, harnessprotocol.DeliveryModeAuto)
 	require.NoError(t, err)
 	assert.Equal(t, harnessprotocol.DeliveryModeFollowUp, second.AcceptedMode)
+
+	harness.releaseChan()
 
 	for _, receipt := range []harnessprotocol.SendReceipt{first, second} {
 		events := collectTurn(t, harness, receipt.TurnID)
