@@ -101,6 +101,18 @@ export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
     }
   }, [openChunk, reload]);
 
+  // 30.9a：手动生成分块问题（kb.chunk.generate_questions，成功后重拉问题列表）
+  const generateQuestions = useCallback(async () => {
+    if (!openChunk) return;
+    try {
+      await kbAdminApi.generateQuestions(openChunk.id);
+      setQuestions(await kbAdminApi.listQuestions(openChunk.id));
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [openChunk, reload]);
+
   // locate 原文定位：pdf 文档打开 PdfPreview（blob 缓存复用）；其余由弹层描述文字承担
   const locate = useCallback(async () => {
     if (!openChunk) return;
@@ -215,6 +227,10 @@ export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
           {questions && (
             <div className="text-xs" data-testid="chunk-questions">
               <span className="opacity-60">{t('knowledge.generatedQuestions')}</span>
+              {/* 30.9a：手动生成问题按钮 */}
+              <button type="button" className="ml-2 rounded border px-2 py-0.5 text-xs" data-testid="chunk-generate-questions" onClick={() => void generateQuestions()}>
+                {t('knowledge.generateQuestions', { defaultValue: '生成问题' })}
+              </button>
               {questions.length === 0 ? '—' : (
                 <ul>{questions.map((q, i) => <li key={i}>{q.question}</li>)}</ul>
               )}
