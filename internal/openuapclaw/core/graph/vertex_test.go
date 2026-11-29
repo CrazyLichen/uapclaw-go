@@ -1319,8 +1319,14 @@ func TestPostStream_Transformer轨与StreamOutput(t *testing.T) {
 	close(ch)
 	v.postStream(context.Background(), ch, ability.ComponentAbilityStream)
 	// transformer 轨产出的 message "x"（map）入下游 + END 帧
-	if am.StreamActor("n2").Processor(ability.ComponentAbilityCollect).MainQueueLen() != 2 {
-		t.Fatal("transformer 轨应产出数据帧+END 帧")
+	// 数据帧经 stream actor 异步投递（-race 下 goroutine 调度可慢于断言），
+	// 有界轮询等待两帧（数据+END）落队。
+	deadline := time.Now().Add(2 * time.Second)
+	for am.StreamActor("n2").Processor(ability.ComponentAbilityCollect).MainQueueLen() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("transformer 轨应产出数据帧+END 帧（等待超时）")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

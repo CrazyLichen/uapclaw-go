@@ -170,6 +170,22 @@ func TestWorker_取消中途退出(t *testing.T) {
 	}
 }
 
+// waitDocStatus 轮询等待文档进入期望状态（doc 行更新与 task 终态异步，
+// CI 慢机器上 task completed 后 doc 仍 pending 的竞态需等待收口）。
+func waitDocStatus(t *testing.T, store *Store, docID, status string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		doc, err := store.Doc().Get(docID)
+		if err == nil && doc.ParseStatus == status {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	doc, _ := store.Doc().Get(docID)
+	t.Fatalf("doc 未在 %v 内进入 %s: err=%s status=%s", timeout, status, doc.ErrorMsg, doc.ParseStatus)
+}
+
 // waitTaskStatus 轮询等待任务进入期望状态
 func waitTaskStatus(t *testing.T, store *Store, taskID, status string, timeout time.Duration) {
 	t.Helper()
@@ -341,10 +357,8 @@ func TestRunOne_Enhance后处理终态(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 	waitTaskStatus(t, store, task.ID, "completed", 15*time.Second)
+	waitDocStatus(t, store, doc.ID, "completed", 15*time.Second)
 	gotDoc, _ := store.Doc().Get(doc.ID)
-	if gotDoc.ParseStatus != "completed" {
-		t.Fatalf("doc 应 completed: %s err=%s", gotDoc.ParseStatus, gotDoc.ErrorMsg)
-	}
 	if gotDoc.SummaryState != "succeeded" || gotDoc.TagsState != "succeeded" || gotDoc.QuestionsState != "succeeded" {
 		t.Fatalf("三状态应 succeeded: %s/%s/%s", gotDoc.SummaryState, gotDoc.TagsState, gotDoc.QuestionsState)
 	}
