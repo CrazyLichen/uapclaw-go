@@ -57,7 +57,205 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       });
       return res.chunks ?? [];
     },
+
+    // ─────────────────────────── 30.8：doc/task/chunk/search/upload/download 全方法 ───────────────────────────
+
+    // listDocs kb.doc.list → 文档数组（status 空串=不过滤）
+    async listDocs(kbId: string, status = ''): Promise<KBDocItem[]> {
+      const res = await client.request<{ docs: KBDocItem[] }>('kb.doc.list', { kb_id: kbId, status });
+      return res.docs ?? [];
+    },
+    // getDoc kb.doc.get → 单文档（含 stages_json/三态 enhance 字段/stall_state）
+    async getDoc(id: string): Promise<KBDocItem> {
+      const res = await client.request<{ doc: KBDocItem }>('kb.doc.get', { id });
+      return res.doc;
+    },
+    // reparseDoc kb.doc.reparse → 新解析任务
+    async reparseDoc(docId: string): Promise<KBTaskItem> {
+      const res = await client.request<{ task: KBTaskItem }>('kb.doc.reparse', { doc_id: docId });
+      return res.task;
+    },
+    // cancelParse kb.doc.cancel_parse → 取消解析任务
+    async cancelParse(taskId: string): Promise<void> {
+      await client.request('kb.doc.cancel_parse', { task_id: taskId });
+    },
+    // initUpload kb.doc.upload → 上传槽位（含 upload_id）
+    async initUpload(p: { kb_id: string; file_name: string; size: number; file_hash: string }): Promise<KBUploadSlot> {
+      const res = await client.request<{ upload: KBUploadSlot }>('kb.doc.upload', p);
+      return res.upload;
+    },
+    // uploadChunk kb.file.upload_chunk → 数据面分帧（gateway 薄映射 file.upload_chunk）
+    async uploadChunk(p: { upload_id: string; offset: number; data_base64: string }): Promise<void> {
+      await client.request('kb.file.upload_chunk', p);
+    },
+    // completeUpload kb.file.upload_complete → hash 校验后返回文件标识（触发解析挂点在 server 侧）
+    async completeUpload(uploadId: string): Promise<KBUploadedFile> {
+      const res = await client.request<{ file: KBUploadedFile }>('kb.file.upload_complete', { upload_id: uploadId });
+      return res.file;
+    },
+    // cancelUpload kb.doc.cancel_upload → 清理临时分片
+    async cancelUpload(uploadId: string): Promise<void> {
+      await client.request('kb.doc.cancel_upload', { upload_id: uploadId });
+    },
+    // downloadChunk kb.doc.download → 有界分块读（反向流式单帧：data_base64 + eof）
+    async downloadChunk(p: { path: string; offset: number; limit: number }): Promise<KBDownloadFrame> {
+      return client.request<KBDownloadFrame>('kb.doc.download', p);
+    },
+    // taskProgress kb.task.progress → 全量任务对齐（断线重连兜底）
+    async taskProgress(p: { task_ids: string[]; kb_id: string }): Promise<KBTaskItem[]> {
+      const res = await client.request<{ tasks: KBTaskItem[] }>('kb.task.progress', p);
+      return res.tasks ?? [];
+    },
+    // searchTest kb.search.test → 命中数组（相似度 + 召回来源徽标字段）
+    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; rerank?: boolean; use_generated_questions?: boolean }): Promise<KBSearchHit[]> {
+      const res = await client.request<{ hits: KBSearchHit[] }>('kb.search.test', p);
+      return res.hits ?? [];
+    },
+    // listChunks kb.chunk.list → 分页分块（含 locators_json 正文定位）
+    async listChunks(p: { kb_id: string; doc_id: string; offset: number; limit: number }): Promise<{ chunks: KBChunkItem[]; total: number }> {
+      const res = await client.request<{ chunks: KBChunkItem[]; total: number }>('kb.chunk.list', p);
+      return { chunks: res.chunks ?? [], total: res.total ?? 0 };
+    },
+    // getChunk 无 kb.chunk.get 端点：list 全量后按 id 过滤（后端零改动）
+    async getChunk(kbId: string, docId: string, chunkId: string): Promise<KBChunkItem | undefined> {
+      const { chunks } = await this.listChunks({ kb_id: kbId, doc_id: docId, offset: 0, limit: Number.MAX_SAFE_INTEGER });
+      return chunks.find((c) => c.id === chunkId);
+    },
+    // updateChunk kb.chunk.update（乐观锁 revision；冲突由调用方按 error_code 处理）
+    async updateChunk(p: { chunk_id: string; kb_id: string; text: string; revision: number; enabled?: boolean }): Promise<KBChunkItem> {
+      const res = await client.request<{ chunk: KBChunkItem }>('kb.chunk.update', p);
+      return res.chunk;
+    },
+    // toggleChunk 启停：enabled 显式传值走 update（不重嵌，text 传空串）
+    async toggleChunk(kbId: string, chunkId: string, enabled: boolean, revision: number): Promise<KBChunkItem> {
+      const res = await client.request<{ chunk: KBChunkItem }>('kb.chunk.update', {
+        chunk_id: chunkId, kb_id: kbId, text: '', revision, enabled,
+      });
+      return res.chunk;
+    },
+    // listRevisions kb.chunk.revisions → 版本历史
+    async listRevisions(chunkId: string, limit = 20): Promise<KBChunkRevision[]> {
+      const res = await client.request<{ revisions: KBChunkRevision[] }>('kb.chunk.revisions', { chunk_id: chunkId, limit });
+      return res.revisions ?? [];
+    },
+    // revertChunk kb.chunk.revert → 回滚到指定版本
+    async revertChunk(chunkId: string, targetRevision: number): Promise<KBChunkItem> {
+      const res = await client.request<{ chunk: KBChunkItem }>('kb.chunk.revert', { chunk_id: chunkId, target_revision: targetRevision });
+      return res.chunk;
+    },
+    // deleteChunk kb.chunk.delete
+    async deleteChunk(chunkId: string): Promise<void> {
+      await client.request('kb.chunk.delete', { chunk_id: chunkId });
+    },
+    // listQuestions kb.chunk.list_questions → 生成问题列表
+    async listQuestions(chunkId: string): Promise<KBGeneratedQuestion[]> {
+      const res = await client.request<{ questions: KBGeneratedQuestion[] }>('kb.chunk.list_questions', { chunk_id: chunkId });
+      return res.questions ?? [];
+    },
   };
+}
+
+// ─────────────────────────── 30.8 类型定义（字段对齐 kbadmin models.go json tag） ───────────────────────────
+
+// KBDocItem kb_doc 行（对齐 DocService.List/Get 响应）
+export interface KBDocItem {
+  id: string;
+  kb_id: string;
+  file_name: string;
+  folder_path: string;
+  parse_status: string;
+  stages_json: string;
+  last_activity_at: number;
+  stall_state: string;
+  error_msg: string;
+  retry_count: number;
+  summary: string;
+  tags_json: string;
+  summary_state: string;
+  tags_state: string;
+  questions_state: string;
+  meta_json: string;
+  content_hash: string;
+  created_at: number;
+  updated_at: number;
+  [k: string]: unknown;
+}
+
+// KBTaskItem kb_task 行（对齐 TaskProgress 响应）
+export interface KBTaskItem {
+  id: string;
+  doc_id: string;
+  kb_id: string;
+  status: string;
+  progress: number;
+  stage_desc: string;
+  cancel_reason: string;
+  created_at: number;
+  [k: string]: unknown;
+}
+
+// KBUploadSlot kb.doc.upload 响应槽位
+export interface KBUploadSlot {
+  upload_id: string;
+  [k: string]: unknown;
+}
+
+// KBUploadedFile kb.file.upload_complete 收尾结果（对齐 UploadedFile json tag）
+export interface KBUploadedFile {
+  upload_id: string;
+  kb_id: string;
+  file_name: string;
+  size: number;
+  final_path: string;
+}
+
+// KBDownloadFrame kb.doc.download 单帧
+export interface KBDownloadFrame {
+  data_base64: string;
+  eof: boolean;
+  offset: number;
+}
+
+// KBChunkItem kb.chunk.list 单条（ChunkListItem = KBChunkMeta + 向量库正文）
+export interface KBChunkItem {
+  id: string;
+  doc_id: string;
+  kb_id: string;
+  chunk_type: string;
+  enabled: boolean;
+  revision: number;
+  content_hash: string;
+  locators_json: string;
+  questions_json: string;
+  text: string;
+  [k: string]: unknown;
+}
+
+// KBChunkRevision kb.chunk.revisions 单条
+export interface KBChunkRevision {
+  id: string;
+  chunk_id: string;
+  revision: number;
+  content_json: string;
+  created_at: number;
+}
+
+// KBGeneratedQuestion kb.chunk.list_questions 单条
+export interface KBGeneratedQuestion {
+  question: string;
+  [k: string]: unknown;
+}
+
+// KBSearchHit kb.search.test 单条命中（对齐 SearchHit json tag）
+export interface KBSearchHit {
+  text: string;
+  score: number;
+  doc_id: string;
+  chunk_id: string;
+  source: string;
+  kb_ids?: string[];
+  metadata?: Record<string, unknown>;
+  enabled?: boolean;
 }
 
 // kbAdminApi 页面默认单例

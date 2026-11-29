@@ -44,3 +44,96 @@ test('listKBs 返回 KB 数组、getStatistics 返回统计数组', async () => 
   const stats = await api.getStatistics();
   assert.equal(stats[0].doc_count, 1);
 });
+
+// ─────────────────────────── 30.8 T2：doc/task/chunk/search/upload/download 全方法 ───────────────────────────
+
+const canned308 = {
+  'kb.doc.list': { docs: [{ id: 'd1', kb_id: 'k1', file_name: 'a.pdf', parse_status: 'completed' }] },
+  'kb.doc.get': { doc: { id: 'd1', summary_state: 'succeeded' } },
+  'kb.doc.reparse': { task: { id: 't1', doc_id: 'd1', status: 'pending' } },
+  'kb.doc.cancel_parse': { cancelled: true },
+  'kb.doc.upload': { upload: { upload_id: 'u1' } },
+  'kb.file.upload_chunk': {},
+  'kb.file.upload_complete': { file: { upload_id: 'u1', final_path: 'p', file_hash: 'h', file_name: 'a.pdf', size: 3 } },
+  'kb.doc.cancel_upload': { cancelled: true },
+  'kb.doc.download': { data_base64: 'AAAA', eof: true, offset: 0 },
+  'kb.task.progress': { tasks: [{ id: 't1', status: 'completed' }] },
+  'kb.search.test': { hits: [{ text: 'x', score: 0.9, source: 'vector', doc_id: 'd1', chunk_id: 'c1' }] },
+  'kb.chunk.list': { chunks: [{ id: 'c1', doc_id: 'd1', kb_id: 'k1', text: '正文', revision: 1, enabled: true, locators_json: '[]' }], total: 1 },
+  'kb.chunk.update': { chunk: { id: 'c1', revision: 2 } },
+  'kb.chunk.revisions': { revisions: [{ id: 'r1', chunk_id: 'c1', revision: 1, content_json: '{"text":"旧"}' }] },
+  'kb.chunk.revert': { chunk: { id: 'c1', revision: 3 } },
+  'kb.chunk.delete': { deleted: true },
+  'kb.chunk.list_questions': { questions: [{ question: 'Q' }] },
+};
+
+function fakeClient308(calls) {
+  return {
+    async request(method, params) {
+      calls.push({ method, params: params ?? {} });
+      return canned308[method] ?? {};
+    },
+  };
+}
+
+test('30.8 doc/task/upload/download/search 方法名与参数组装逐一断言', async () => {
+  const calls = [];
+  const api = createKBAdminApi(fakeClient308(calls));
+  await api.listDocs('k1', '');
+  await api.getDoc('d1');
+  await api.reparseDoc('d1');
+  await api.cancelParse('t1');
+  await api.initUpload({ kb_id: 'k1', file_name: 'a.pdf', size: 3, file_hash: 'h' });
+  await api.uploadChunk({ upload_id: 'u', offset: 0, data_base64: 'AA==' });
+  await api.completeUpload('u');
+  await api.cancelUpload('u');
+  await api.downloadChunk({ path: 'p', offset: 0, limit: 100 });
+  await api.taskProgress({ task_ids: ['t1'], kb_id: 'k1' });
+  await api.searchTest({ kb_id: 'k1', query: 'q', top_k: 5 });
+  assert.deepEqual(calls, [
+    { method: 'kb.doc.list', params: { kb_id: 'k1', status: '' } },
+    { method: 'kb.doc.get', params: { id: 'd1' } },
+    { method: 'kb.doc.reparse', params: { doc_id: 'd1' } },
+    { method: 'kb.doc.cancel_parse', params: { task_id: 't1' } },
+    { method: 'kb.doc.upload', params: { kb_id: 'k1', file_name: 'a.pdf', size: 3, file_hash: 'h' } },
+    { method: 'kb.file.upload_chunk', params: { upload_id: 'u', offset: 0, data_base64: 'AA==' } },
+    { method: 'kb.file.upload_complete', params: { upload_id: 'u' } },
+    { method: 'kb.doc.cancel_upload', params: { upload_id: 'u' } },
+    { method: 'kb.doc.download', params: { path: 'p', offset: 0, limit: 100 } },
+    { method: 'kb.task.progress', params: { task_ids: ['t1'], kb_id: 'k1' } },
+    { method: 'kb.search.test', params: { kb_id: 'k1', query: 'q', top_k: 5 } },
+  ]);
+  assert.equal((await api.listDocs('k1'))[0].id, 'd1');
+  assert.equal((await api.completeUpload('u')).final_path, 'p');
+  assert.equal((await api.downloadChunk({ path: 'p', offset: 0, limit: 100 })).eof, true);
+  assert.equal((await api.taskProgress({ task_ids: [], kb_id: 'k1' }))[0].status, 'completed');
+  assert.equal((await api.searchTest({ kb_id: 'k1', query: 'q', top_k: 5 }))[0].source, 'vector');
+});
+
+test('30.8 chunk 族方法名与参数组装逐一断言（getChunk 用 list 过滤）', async () => {
+  const calls = [];
+  const api = createKBAdminApi(fakeClient308(calls));
+  await api.listChunks({ kb_id: 'k1', doc_id: 'd1', offset: 0, limit: 20 });
+  const chunk = await api.getChunk('k1', 'd1', 'c1');
+  await api.updateChunk({ chunk_id: 'c1', kb_id: 'k1', text: '新文', revision: 1 });
+  await api.toggleChunk('k1', 'c1', false, 2);
+  await api.listRevisions('c1', 20);
+  await api.revertChunk('c1', 3);
+  await api.deleteChunk('c1');
+  await api.listQuestions('c1');
+  assert.deepEqual(calls, [
+    { method: 'kb.chunk.list', params: { kb_id: 'k1', doc_id: 'd1', offset: 0, limit: 20 } },
+    // getChunk：list 全量后按 id 过滤（后端无 kb.chunk.get 端点，零改动）
+    { method: 'kb.chunk.list', params: { kb_id: 'k1', doc_id: 'd1', offset: 0, limit: 9007199254740991 } },
+    { method: 'kb.chunk.update', params: { chunk_id: 'c1', kb_id: 'k1', text: '新文', revision: 1 } },
+    // toggleChunk：enabled 显式传值走 update（不重嵌）
+    { method: 'kb.chunk.update', params: { chunk_id: 'c1', kb_id: 'k1', text: '', revision: 2, enabled: false } },
+    { method: 'kb.chunk.revisions', params: { chunk_id: 'c1', limit: 20 } },
+    { method: 'kb.chunk.revert', params: { chunk_id: 'c1', target_revision: 3 } },
+    { method: 'kb.chunk.delete', params: { chunk_id: 'c1' } },
+    { method: 'kb.chunk.list_questions', params: { chunk_id: 'c1' } },
+  ]);
+  assert.equal(chunk.text, '正文');
+  assert.equal((await api.listRevisions('c1'))[0].revision, 1);
+  assert.equal((await api.listQuestions('c1'))[0].question, 'Q');
+});
