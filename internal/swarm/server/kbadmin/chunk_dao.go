@@ -68,3 +68,35 @@ func (d *ChunkDAO) ListRevisions(chunkID string) ([]KBChunkRevision, error) {
 	err := d.db.Where("chunk_id = ?", chunkID).Order("revision DESC").Find(&list).Error
 	return list, err
 }
+
+// GetRevision 按 chunk+版本取单条（revert 数据源）；不存在返回 ErrChunkNotFound
+func (d *ChunkDAO) GetRevision(chunkID string, revision int64) (*KBChunkRevision, error) {
+	var r KBChunkRevision
+	if err := d.db.First(&r, "chunk_id = ? AND revision = ?", chunkID, revision).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrChunkNotFound
+		}
+		return nil, err
+	}
+	return &r, nil
+}
+
+// ListByDocPaged 按 KB/文档分页列出分块元数据 + 总数（kb.chunk.list 消费）
+func (d *ChunkDAO) ListByDocPaged(kbID, docID string, offset, limit int) ([]KBChunkMeta, int64, error) {
+	var total int64
+	q := d.db.Model(&KBChunkMeta{})
+	if kbID != "" {
+		q = q.Where("kb_id = ?", kbID)
+	}
+	if docID != "" {
+		q = q.Where("doc_id = ?", docID)
+	}
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var list []KBChunkMeta
+	if err := q.Order("id").Offset(offset).Limit(limit).Find(&list).Error; err != nil {
+		return nil, 0, err
+	}
+	return list, total, nil
+}

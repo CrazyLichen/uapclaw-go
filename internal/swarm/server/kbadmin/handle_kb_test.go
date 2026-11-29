@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -86,7 +88,8 @@ func TestHandleKBRequest_未实现方法(t *testing.T) {
 }
 
 // TestHandleKBRequest_未实现全族覆盖 测试剩余未实现方法逐一返回 KB_NOT_IMPLEMENTED
-// （30.2 已摘除：kb.doc.list/get/reparse/cancel_parse、kb.task.progress/subscribe）
+// （30.2 已摘除：kb.doc.list/get/reparse/cancel_parse、kb.task.progress/subscribe；
+// 30.6a 已摘除 chunk 族六端点与 chunker.preview）
 func TestHandleKBRequest_未实现全族覆盖(t *testing.T) {
 	d := newTestDomain(t)
 	t.Cleanup(d.Stop)
@@ -100,10 +103,7 @@ func TestHandleKBRequest_未实现全族覆盖(t *testing.T) {
 		schema.ReqMethodKBDocBatchReparse,
 		schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
-		schema.ReqMethodKBChunkList, schema.ReqMethodKBChunkUpdate,
-		schema.ReqMethodKBChunkRevisions, schema.ReqMethodKBChunkRevert,
-		schema.ReqMethodKBChunkDelete, schema.ReqMethodKBChunkGenerateQuestions,
-		schema.ReqMethodKBChunkListQuestions, schema.ReqMethodKBChunkerPreview,
+		schema.ReqMethodKBChunkGenerateQuestions,
 		schema.ReqMethodKBSearchTest,
 	}
 	for _, m := range methods {
@@ -189,4 +189,101 @@ func TestBootstrapErrorResponse(t *testing.T) {
 	require.False(t, resp.OK)
 	require.Equal(t, ErrCodeKBInternal, resp.Payload["error_code"])
 	require.Equal(t, "r1", resp.RequestID)
+}
+
+
+// TestHandleKBRequest_Chunk族真链 chunk 族端点经分发真链可用
+// （冲突码附 latest_revision / 成功链 / list / preview / delete）
+func TestHandleKBRequest_Chunk族真链(t *testing.T) {
+	d := newTestDomain(t)
+	t.Cleanup(d.Stop)
+	ctx := context.Background()
+	// 建 KB（登记 factory config，默认 chroma provider）
+	resp := HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r0", ReqMethod: schema.ReqMethodKBKBCreate,
+		Params: []byte(`{"id":"kbc","name":"分块测试库","config_json":"{}"}`),
+	})
+	require.True(t, resp.OK, "create: %v", resp.Payload)
+
+	// 嵌入替身装配（外部 LLM API 边界）
+	orig := chunkEmbedFactory
+	chunkEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	t.Cleanup(func() { chunkEmbedFactory = orig })
+
+	// 种子 chunk（台账 + 向量库）
+	require.NoError(t, d.Chunk.store.Chunk().CreateMeta(&KBChunkMeta{
+		ID: "hc1", DocID: "d1", KBID: "kbc", ChunkType: "text", Enabled: true, Revision: 1}))
+	idx, err := d.Chunk.kbFactory.CreateIndexer(ctx, "kbc")
+	require.NoError(t, err)
+	ok, err := idx.BuildIndex(ctx,
+		[]common.TextChunk{{ID: "hc1", Text: "原始正文", DocID: "d1",
+			Metadata: map[string]any{"kb_id": "kbc", "enabled": true}}},
+		common.IndexConfig{IndexName: "kb_kbc_chunks", IndexType: "vector"},
+		&fakeSvcEmbed{})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// update 冲突：附 latest_revision
+	resp = HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r1", ReqMethod: schema.ReqMethodKBChunkUpdate,
+		Params: []byte(`{"chunk_id":"hc1","text":"x","revision":99,"kb_id":"kbc"}`),
+	})
+	require.False(t, resp.OK)
+	require.Equal(t, ErrCodeChunkRevisionConflict, resp.Payload["error_code"])
+	require.EqualValues(t, 1, resp.Payload["latest_revision"])
+
+	// update 成功：revision+1
+	resp = HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r2", ReqMethod: schema.ReqMethodKBChunkUpdate,
+		Params: []byte(`{"chunk_id":"hc1","text":"分发层新文","revision":1,"kb_id":"kbc"}`),
+	})
+	require.True(t, resp.OK, "update: %v", resp.Payload)
+	chunk := resp.Payload["chunk"].(map[string]any)
+	require.EqualValues(t, 2, chunk["revision"])
+
+	// list：正文回查为编辑后文本
+	resp = HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r3", ReqMethod: schema.ReqMethodKBChunkList,
+		Params: []byte(`{"kb_id":"kbc","doc_id":"d1"}`),
+	})
+	require.True(t, resp.OK)
+	chunks := resp.Payload["chunks"].([]any)
+	require.Len(t, chunks, 1)
+	require.Equal(t, "分发层新文", chunks[0].(map[string]any)["text"])
+
+	// revisions：编辑前快照在列
+	resp = HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r4", ReqMethod: schema.ReqMethodKBChunkRevisions,
+		Params: []byte(`{"chunk_id":"hc1"}`),
+	})
+	require.True(t, resp.OK)
+	require.Len(t, resp.Payload["revisions"].([]any), 1)
+
+	// preview：无状态试切
+	resp = HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r5", ReqMethod: schema.ReqMethodKBChunkerPreview,
+		Params:    []byte(`{"text":"一二三四五六七八九十重复内容重复内容重复内容","chunk_size":10,"chunk_overlap":2}`),
+	})
+	require.True(t, resp.OK, "preview: %v", resp.Payload)
+
+	// delete：向量库 + 台账双删
+	resp = HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r6", ReqMethod: schema.ReqMethodKBChunkDelete,
+		Params: []byte(`{"chunk_id":"hc1"}`),
+	})
+	require.True(t, resp.OK)
+	_, err = d.Chunk.store.Chunk().GetMeta("hc1")
+	require.ErrorIs(t, err, ErrChunkNotFound)
+}
+
+// TestHandleKBRequest_ChunkNotFound 不存在 chunk → CHUNK_NOT_FOUND
+func TestHandleKBRequest_ChunkNotFound(t *testing.T) {
+	d := newTestDomain(t)
+	t.Cleanup(d.Stop)
+	resp := HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r1", ReqMethod: schema.ReqMethodKBChunkDelete,
+		Params: []byte(`{"chunk_id":"ghost"}`),
+	})
+	require.False(t, resp.OK)
+	require.Equal(t, ErrCodeChunkNotFound, resp.Payload["error_code"])
 }

@@ -180,7 +180,7 @@ func (w *ParseWorker) runOne(taskID string) {
 		return
 	}
 	env := &pipelineEnv{store: w.store, kbFactory: w.factory,
-		embedModel: w.buildEmbedModel(job.Config), sink: w.sink,
+		embedModel: buildEmbedModel(job.Config), sink: w.sink,
 		tripleExtractor: w.tripleExtractor}
 	if err := runPipeline(ctx, job, steps, env); err != nil {
 		// 取消判定以 ctx 确切信号为准（组件可能把 cancel 包装成业务错误如
@@ -288,8 +288,9 @@ func (w *ParseWorker) rollbackDoc(job *ParseJob, ctx context.Context) {
 }
 
 // buildEmbedModel 按 KB config 构造 embedding 客户端（D-30-1-4 消费端；
-// provider 缺省 openai 兼容协议；retrieval/embedding 实现满足 foundation BaseEmbedding）
-func (w *ParseWorker) buildEmbedModel(cfg KBConfig) fembedding.BaseEmbedding {
+// provider 缺省 openai 兼容协议；retrieval/embedding 实现满足 foundation
+// BaseEmbedding。30.6a 提升为包级：ChunkService 编辑链重嵌同源装配）
+func buildEmbedModel(cfg KBConfig) fembedding.BaseEmbedding {
 	ecfg := rembedding.EmbeddingConfig{
 		ModelName: cfg.Embedding.ModelName,
 		BaseURL:   cfg.Embedding.BaseURL,

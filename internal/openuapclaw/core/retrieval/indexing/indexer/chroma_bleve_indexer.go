@@ -14,6 +14,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
+	vf "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/vector_fields"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	vs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 )
@@ -85,6 +86,13 @@ func (ci *ChromaBleveIndexer) BuildIndex(
 		}
 	}
 	// ② TextChunk → 字段 map（chroma 与 Bleve 双写经 store.Add 单咽喉）
+	// 向量字段名从 store 配置取（缺陷修复：原硬编码 "vector" 与
+	// NewDefaultChromaVectorField 的 "embedding" 不一致，向量被 addBatch
+	// 静默跳过——30.6a chunk 级操作真链测试首次暴露）
+	vectorField := "embedding"
+	if cf, ok := ci.store.VectorField().(*vf.ChromaVectorField); ok && cf.VectorFieldName != "" {
+		vectorField = cf.VectorFieldName
+	}
 	data := make([]map[string]any, 0, len(chunks))
 	for _, ch := range chunks {
 		node := map[string]any{
@@ -94,7 +102,7 @@ func (ci *ChromaBleveIndexer) BuildIndex(
 			ci.store.DocIDField(): ch.DocID,
 		}
 		if len(ch.Embedding) > 0 {
-			node["vector"] = ch.Embedding
+			node[vectorField] = ch.Embedding
 		}
 		if chunkID, ok := ch.Metadata["chunk_id"]; ok {
 			node["chunk_id"] = chunkID

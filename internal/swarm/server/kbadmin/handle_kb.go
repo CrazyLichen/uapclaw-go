@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -65,7 +66,7 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	d := &Domain{
 		KB:          kbSvc,
 		Doc:         NewDocService(store),
-		Chunk:       NewChunkService(store),
+		Chunk:       NewChunkService(store, kbFactory),
 		Search:      NewSearchService(store),
 		subscribers: make(map[string]struct{}),
 	}
@@ -328,8 +329,126 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		domain.subscribeChannel(p.ChannelID)
 		return okResponse(request, map[string]any{"subscribed": true})
+	// ── 分块管理面（30.6a 摘除）──
+	case schema.ReqMethodKBChunkList:
+		var p struct {
+			KBID   string `json:"kb_id"`
+			DocID  string `json:"doc_id"`
+			Offset int    `json:"offset"`
+			Limit  int    `json:"limit"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		items, total, err := domain.Chunk.List(context.Background(), p.KBID, p.DocID, p.Offset, p.Limit)
+		if err != nil {
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"chunks": mustJSONAny(items), "total": total})
+	case schema.ReqMethodKBChunkUpdate:
+		var p struct {
+			ChunkID  string `json:"chunk_id"`
+			KBID     string `json:"kb_id"`
+			Text     string `json:"text"`
+			Revision int64  `json:"revision"`
+			Enabled  *bool  `json:"enabled"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		meta, err := domain.Chunk.Update(context.Background(), p.ChunkID, p.Text, p.Revision, p.Enabled, p.KBID)
+		if err != nil {
+			if errors.Is(err, ErrRevisionConflict) {
+				// 冲突响应附最新 revision（spec §4）
+				latest := int64(0)
+				if m, gerr := domain.Chunk.Meta(p.ChunkID); gerr == nil {
+					latest = m.Revision
+				}
+				return errorResponse(request, err.Error(), ErrCodeChunkRevisionConflict,
+					map[string]any{"latest_revision": latest})
+			}
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"chunk": mustJSONValue(meta)})
+	case schema.ReqMethodKBChunkRevisions:
+		var p struct {
+			ChunkID string `json:"chunk_id"`
+			Limit   int    `json:"limit"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		revs, err := domain.Chunk.Revisions(p.ChunkID, p.Limit)
+		if err != nil {
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"revisions": mustJSONAny(revs)})
+	case schema.ReqMethodKBChunkRevert:
+		var p struct {
+			ChunkID        string `json:"chunk_id"`
+			TargetRevision int64  `json:"target_revision"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		meta, err := domain.Chunk.Revert(context.Background(), p.ChunkID, p.TargetRevision)
+		if err != nil {
+			if errors.Is(err, ErrRevisionConflict) {
+				latest := int64(0)
+				if m, gerr := domain.Chunk.Meta(p.ChunkID); gerr == nil {
+					latest = m.Revision
+				}
+				return errorResponse(request, err.Error(), ErrCodeChunkRevisionConflict,
+					map[string]any{"latest_revision": latest})
+			}
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"chunk": mustJSONValue(meta)})
+	case schema.ReqMethodKBChunkDelete:
+		var p struct {
+			ChunkID string `json:"chunk_id"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		if err := domain.Chunk.Delete(context.Background(), p.ChunkID); err != nil {
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"deleted": true})
+	case schema.ReqMethodKBChunkListQuestions:
+		var p struct {
+			ChunkID string `json:"chunk_id"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		questions, err := domain.Chunk.ListQuestions(p.ChunkID)
+		if err != nil {
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"questions": mustJSONAny(questions)})
+	case schema.ReqMethodKBChunkerPreview:
+		var p struct {
+			Text         string `json:"text"`
+			ChunkerType  string `json:"chunker_type"`
+			ChunkSize    int    `json:"chunk_size"`
+			ChunkOverlap int    `json:"chunk_overlap"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		chunks, err := domain.Chunk.Preview(context.Background(), PreviewRequest{
+			Text: p.Text, ChunkerType: p.ChunkerType,
+			ChunkSize: p.ChunkSize, ChunkOverlap: p.ChunkOverlap,
+		})
+		if err != nil {
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"chunks": mustJSONAny(chunks)})
 	// 其余方法族：30.1 只注册不实现（spec D-30-1-2，30.6 各批摘除；
-	// 30.2 已摘除 kb.doc.list/get/reparse/cancel_parse 与 kb.task.progress/subscribe）
+	// 30.2 已摘除 kb.doc.list/get/reparse/cancel_parse 与 kb.task.progress/subscribe；
+	// 30.6a 已摘除 kb.chunk.list/update/revisions/revert/delete/list_questions
+	// 与 kb.chunker.preview）
 	case schema.ReqMethodKBKBPin, schema.ReqMethodKBKBMove,
 		schema.ReqMethodKBKBSetConfig, schema.ReqMethodKBKBStatistics,
 		schema.ReqMethodKBKBGenerateProfile,
@@ -339,10 +458,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		schema.ReqMethodKBDocBatchReparse,
 		schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
-		schema.ReqMethodKBChunkList, schema.ReqMethodKBChunkUpdate,
-		schema.ReqMethodKBChunkRevisions, schema.ReqMethodKBChunkRevert,
-		schema.ReqMethodKBChunkDelete, schema.ReqMethodKBChunkGenerateQuestions,
-		schema.ReqMethodKBChunkListQuestions, schema.ReqMethodKBChunkerPreview,
+		schema.ReqMethodKBChunkGenerateQuestions,
 		schema.ReqMethodKBSearchTest:
 		return notImplemented()
 	default:
@@ -351,6 +467,18 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// chunkErrCode 分块链错误哨兵 → 错误码（spec §10 错误码族）
+func chunkErrCode(err error) string {
+	switch {
+	case errors.Is(err, ErrChunkNotFound), errors.Is(err, indexer.ErrChunkNotFound):
+		return ErrCodeChunkNotFound
+	case errors.Is(err, indexer.ErrChunkOpUnsupported):
+		return ErrCodeChunkOpUnsupported
+	default:
+		return ErrCodeKBInternal
+	}
+}
 
 // uploadErrCode 上传链错误哨兵 → 错误码（spec §5 错误码族）
 func uploadErrCode(err error) string {
@@ -390,11 +518,18 @@ func okResponse(request *schema.AgentRequest, payload map[string]any) *schema.Ag
 	)
 }
 
-// errorResponse 失败响应（OK=false + payload.error_code）
-func errorResponse(request *schema.AgentRequest, message, code string) *schema.AgentResponse {
+// errorResponse 失败响应（OK=false + payload.error_code）。
+// extra 可选附加上下文（如乐观锁冲突附 latest_revision），逐键并入 payload。
+func errorResponse(request *schema.AgentRequest, message, code string, extra ...map[string]any) *schema.AgentResponse {
+	payload := map[string]any{"error": message, "error_code": code}
+	for _, m := range extra {
+		for k, v := range m {
+			payload[k] = v
+		}
+	}
 	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
 		schema.WithResponseOK(false),
-		schema.WithPayload(map[string]any{"error": message, "error_code": code}),
+		schema.WithPayload(payload),
 	)
 }
 
