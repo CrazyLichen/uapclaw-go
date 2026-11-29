@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBDocItem, KBTaskItem } from './api/kbAdminApi';
 import { DocListPanel } from './DocListPanel';
+import { DocUploadFlow } from './DocUploadFlow';
 import { kbTaskEventStore } from './taskEventStore';
 import { activeTasksOf } from './docListPresentation';
 import type { DocStatusFilter, DocStageFilter } from './docListPresentation';
@@ -119,7 +120,8 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
         {error && <span className="kb-detail__error text-sm text-red-500" data-testid="kb-detail-error">{error}</span>}
       </div>
       <div className="kb-detail__body flex min-h-0 flex-1">
-        <div className="kb-detail__left w-1/2 min-w-0 border-r">
+        <div className="kb-detail__left flex w-1/2 min-w-0 flex-col border-r">
+        <DocUploadFlow kbId={kbId} onUploaded={reload} />
           <DocListPanel
             docs={docs}
             statusFilter={statusFilter}
