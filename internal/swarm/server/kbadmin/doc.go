@@ -20,8 +20,10 @@
 //	├── chunk_dao.go     # kb_chunk_meta + kb_chunk_revision DAO
 //	├── task_dao.go      # kb_task DAO
 //	├── kb_service.go    # KBService 三库类型 CRUD 编排 + RetrievalKBFactory
-//	├── llm_assembly.go   # caption 视觉 LLM 装配（GetDefaultModels 单点复用，30.3）
+//	├── llm_assembly.go   # LLM 装配（caption 视觉 30.3 + enhance 三级匹配 30.4）
 //	├── pipeline.go      # 声明式解析步骤计划（parse/chunk/embed/triple）+ locators 落库（30.3）
+//	├── enhance.go        # 30.4 AI 增强后处理（摘要/标签/生成问题三子项+降级兜底+向量条目）
+//	├── enhance_prompts.go # 30.4 WK 提示词原文资产（逐字搬运 Tencent/WeKnora）
 //	├── worker.go        # ParseWorker 固定池（CAS 认领/孤儿恢复/ctx 取消）
 //	├── progress.go      # ProgressSink 观察者（stages_json/事件发布/停滞扫描）
 //	├── doc_service.go   # DocService 解析任务编排（提交/重解析/取消/列表）
