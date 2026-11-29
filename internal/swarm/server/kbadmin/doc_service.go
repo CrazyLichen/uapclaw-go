@@ -1,11 +1,15 @@
 package kbadmin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -29,12 +33,16 @@ type DocService struct {
 	enqueue func(taskID string)
 	// cancelFn 取消在途任务的回调（worker 装配期接线；nil 走 DAO 直接标 cancelled）
 	cancelFn func(taskID string) bool
+	// kbFactory chunk 级向量操作接线（30.6c 删除链；具体类型直调同域拍板）
+	kbFactory *RetrievalKBFactory
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// NewDocService 构造 DocService
-func NewDocService(store *Store) *DocService { return &DocService{store: store} }
+// NewDocService 构造 DocService（kbFactory 可空——删除链以外的调用方零感知）
+func NewDocService(store *Store, kbFactory *RetrievalKBFactory) *DocService {
+	return &DocService{store: store, kbFactory: kbFactory}
+}
 
 // SetEnqueue 注入任务唤醒回调（worker 装配期调用）
 func (s *DocService) SetEnqueue(fn func(taskID string)) { s.enqueue = fn }
@@ -165,4 +173,103 @@ func mustJSONString(v any) string {
 		return "{}"
 	}
 	return string(data)
+}
+
+// DeleteCtx 文档删除链（30.6c spec §1；chunk.delete 同语义：向量库先行 →
+// DAO 删 kb_chunk_meta + kb_doc，revision 历史保留可查）。
+// ctx 命名避让方法集内既有 Delete（历史签名，转发见下）。
+func (s *DocService) Delete(ctx context.Context, docID string) error {
+	doc, err := s.store.Doc().Get(docID)
+	if err != nil {
+		return err
+	}
+	metas, err := s.store.Chunk().ListByDoc(docID)
+	if err != nil {
+		return err
+	}
+	if s.kbFactory != nil && len(metas) > 0 {
+		idx, err := s.kbFactory.CreateIndexer(ctx, doc.KBID)
+		if err != nil {
+			return err
+		}
+		editor, ok := idx.(indexer.ChunkEditor)
+		if !ok {
+			return fmt.Errorf("%w: indexer %T", indexer.ErrChunkOpUnsupported, idx)
+		}
+		indexName := "kb_" + doc.KBID + "_chunks"
+		// 向量库先行（设计文档 §7 操作顺序固定）
+		for i := range metas {
+			if _, err := editor.DeleteChunk(ctx, indexName, metas[i].ID); err != nil {
+				return err
+			}
+		}
+	}
+	// DAO 半边（文档删除清台账行；revision 历史保留）
+	if err := s.store.Chunk().DeleteByDoc(docID); err != nil {
+		return err
+	}
+	return s.store.Doc().Delete(docID)
+}
+
+// BatchDelete 批量删除：逐条独立执行，单失败不中断，返回逐条结果
+func (s *DocService) BatchDelete(ctx context.Context, docIDs []string) ([]BatchItem, error) {
+	out := make([]BatchItem, 0, len(docIDs))
+	for _, id := range docIDs {
+		err := s.Delete(ctx, id)
+		out = append(out, BatchItem{ID: id, OK: err == nil, Error: errString(err)})
+	}
+	return out, nil
+}
+
+// UpdateDoc 文档改名/移动（30.6c；纯 DAO，已入库 chunk 不受影响）
+func (s *DocService) UpdateDoc(docID, fileName, folderPath string) (*KBDoc, error) {
+	doc, err := s.store.Doc().Get(docID)
+	if err != nil {
+		return nil, err
+	}
+	if fileName != "" {
+		doc.FileName = fileName
+	}
+	if folderPath != "" {
+		doc.FolderPath = folderPath
+	}
+	doc.UpdatedAt = time.Now().Unix()
+	if err := s.store.Doc().Update(doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+// BatchReparse 批量重解析：逐条 Reparse，单失败不中断，返回逐条结果
+func (s *DocService) BatchReparse(docIDs []string) ([]BatchItem, error) {
+	out := make([]BatchItem, 0, len(docIDs))
+	for _, id := range docIDs {
+		task, err := s.Reparse(id)
+		if err != nil {
+			out = append(out, BatchItem{ID: id, OK: false, Error: errString(err)})
+			continue
+		}
+		out = append(out, BatchItem{ID: id, OK: true, TaskID: task.ID})
+	}
+	return out, nil
+}
+
+// BatchItem 批量操作单条结果（30.6c 响应契约）
+type BatchItem struct {
+	// ID 目标条目标识
+	ID string `json:"id"`
+	// OK 单条成败
+	OK bool `json:"ok"`
+	// Error 失败原因（成功为空）
+	Error string `json:"error,omitempty"`
+	// TaskID 重解析成功时的新任务标识
+	TaskID string `json:"task_id,omitempty"`
+}
+
+// errString 错误转串（nil → 空）
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

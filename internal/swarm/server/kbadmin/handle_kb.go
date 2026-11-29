@@ -65,7 +65,7 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	}
 	d := &Domain{
 		KB:          kbSvc,
-		Doc:         NewDocService(store),
+		Doc:         NewDocService(store, kbFactory),
 		Chunk:       NewChunkService(store, kbFactory),
 		Search:      NewSearchService(store, kbFactory),
 		subscribers: make(map[string]struct{}),
@@ -497,13 +497,66 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
 		return okResponse(request, map[string]any{"statistics": mustJSONAny(stats)})
+	// ── 文档组织面（30.6c 摘除）──
+	case schema.ReqMethodKBDocDelete:
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		if err := domain.Doc.Delete(context.Background(), p.ID); err != nil {
+			if errors.Is(err, ErrDocNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"deleted": true})
+	case schema.ReqMethodKBDocBatchDelete:
+		var p struct {
+			IDs []string `json:"ids"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		items, err := domain.Doc.BatchDelete(context.Background(), p.IDs)
+		if err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"results": mustJSONAny(items)})
+	case schema.ReqMethodKBDocUpdate:
+		var p struct {
+			ID         string `json:"id"`
+			FileName   string `json:"file_name"`
+			FolderPath string `json:"folder_path"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		doc, err := domain.Doc.UpdateDoc(p.ID, p.FileName, p.FolderPath)
+		if err != nil {
+			if errors.Is(err, ErrDocNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"doc": mustJSONValue(doc)})
+	case schema.ReqMethodKBDocBatchReparse:
+		var p struct {
+			IDs []string `json:"ids"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		items, err := domain.Doc.BatchReparse(p.IDs)
+		if err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"results": mustJSONAny(items)})
 	case schema.ReqMethodKBKBMove,
 		schema.ReqMethodKBKBSetConfig,
 		schema.ReqMethodKBKBGenerateProfile,
 		schema.ReqMethodKBDocImportURL, schema.ReqMethodKBDocImportManual,
-		schema.ReqMethodKBDocUpdate,
-		schema.ReqMethodKBDocDelete, schema.ReqMethodKBDocBatchDelete,
-		schema.ReqMethodKBDocBatchReparse,
 		schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
 		schema.ReqMethodKBChunkGenerateQuestions:

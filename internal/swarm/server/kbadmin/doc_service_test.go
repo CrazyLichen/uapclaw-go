@@ -15,7 +15,7 @@ func newDocSvcWithStore(t *testing.T) (*DocService, *Store, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	svc := NewDocService(store)
+	svc := NewDocService(store, nil)
 	dir := t.TempDir()
 	return svc, store, dir
 }
