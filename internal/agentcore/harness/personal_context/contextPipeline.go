@@ -6110,11 +6110,11 @@ func planContextReclustering(
 			}
 			center := SparseCentroid(centerVectors)
 			type reuseCandidate struct {
-				overlap    int
-				jaccard    float64
-				score      float64
+				overlap     int
+				jaccard     float64
+				score       float64
 				oldRelative string
-				name       string
+				name        string
 			}
 			var candidates []reuseCandidate
 			for _, oldRelative := range oldRelativeKeys {
