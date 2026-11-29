@@ -191,6 +191,7 @@ export interface KBTaskItem {
   stage_desc: string;
   cancel_reason: string;
   created_at: number;
+  stages_json?: string;
   [k: string]: unknown;
 }
 
