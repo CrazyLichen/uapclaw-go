@@ -113,6 +113,16 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
     }
   }, [reload]);
 
+  const handleBatchDelete = useCallback(async (docIds: string[]) => {
+    try {
+      await kbAdminApi.batchDeleteDocs(docIds);
+      setSelected(new Set());
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [reload]);
+
   if (openDocId) {
     return (
       <DocDetailContent kbId={kbId} docId={openDocId} onBack={() => { setOpenDocId(null); void reload(); }} />
@@ -145,6 +155,7 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
             onReparse={handleReparse}
             onBatchReparse={handleBatchReparse}
             onBatchCancel={handleBatchCancel}
+            onBatchDelete={handleBatchDelete}
             activeTaskIds={activeTaskIds}
           />
         </div>

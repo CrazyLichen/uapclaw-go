@@ -5658,6 +5658,7 @@
     "batchSelected": "已选 {{count}} 项",
     "batchReparse": "批量重解析",
     "batchCancel": "批量取消",
+    "batchDelete": "批量删除",
     "selectAll": "全选",
     "folderRoot": "根目录",
     "docEmpty": "暂无文档，拖拽文件开始上传",

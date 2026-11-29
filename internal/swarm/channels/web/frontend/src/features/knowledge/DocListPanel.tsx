@@ -1,6 +1,6 @@
 // DocListPanel 知识库详情页文档列表（30.8 spec §3.3）：
 // 文件夹分组 / 状态×阶段双维过滤 tab / 批量操作栏 / 停滞徽标 / 时间线 / 取消重解析按钮。
-// 批量删除暂缺后端端点（kb.doc.delete 未实现），登记 ⤵️ 见 spec 偏差表。
+// 批量删除经 kb.doc.delete/batch_delete（30.6c 端点）。
 import { useTranslation } from 'react-i18next';
 import type { KBDocItem } from './api/kbAdminApi';
 import { DocTimeline } from './DocTimeline';
@@ -24,6 +24,7 @@ interface DocListPanelProps {
   onReparse: (docId: string) => void;
   onBatchReparse: (docIds: string[]) => void;
   onBatchCancel: (taskIds: string[]) => void;
+  onBatchDelete: (docIds: string[]) => void;
   // docId → 活动 task_id（最新任务；批量取消/取消按钮消费）
   activeTaskIds: Map<string, string>;
 }
@@ -35,7 +36,7 @@ export function DocListPanel({
   docs, statusFilter, stageFilter, selected,
   onStatusFilterChange, onStageFilterChange,
   onToggleSelect, onToggleSelectAll, onOpenDoc,
-  onCancelParse, onReparse, onBatchReparse, onBatchCancel, activeTaskIds,
+  onCancelParse, onReparse, onBatchReparse, onBatchCancel, onBatchDelete, activeTaskIds,
 }: DocListPanelProps) {
   const { t } = useTranslation();
   const visible = filterDocs(docs, statusFilter, stageFilter);
@@ -85,6 +86,12 @@ export function DocListPanel({
             onClick={() => onBatchCancel(selectedIds.map((id) => activeTaskIds.get(id)).filter((x): x is string => Boolean(x)))}
           >
             {t('knowledge.batchCancel')}
+          </button>
+          <button
+            type="button" className="rounded border px-2 py-0.5 text-red-600" data-testid="doc-batch-delete"
+            onClick={() => onBatchDelete(selectedIds)}
+          >
+            {t('knowledge.batchDelete')}
           </button>
         </div>
       )}

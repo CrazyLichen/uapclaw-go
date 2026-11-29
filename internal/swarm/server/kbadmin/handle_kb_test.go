@@ -138,8 +138,9 @@ func TestHandleKBRequest_ReparseCancelParse(t *testing.T) {
 	require.True(t, resp.OK, "%v", resp.Payload)
 }
 
-// TestHandleKBRequest_TaskProgressSubscribe kb.task.progress 全量对齐 + subscribe 注册
-func TestHandleKBRequest_TaskProgressSubscribe(t *testing.T) {
+// TestHandleKBRequest_TaskProgressFanout kb.task.progress 全量对齐 + 提交渠道
+// 自动登记扇出（30.8 偏差：kb.task.subscribe 显式注册已摘除）
+func TestHandleKBRequest_TaskProgressFanout(t *testing.T) {
 	d := newTestDomain(t)
 	t.Cleanup(d.Stop)
 	_ = d.KB.store.Task().Create(&KBTask{ID: "t1", DocID: "d1", KBID: "kb-1",
@@ -147,10 +148,10 @@ func TestHandleKBRequest_TaskProgressSubscribe(t *testing.T) {
 	resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r",
 		ReqMethod: schema.ReqMethodKBTaskProgress, Params: []byte(`{"task_ids":["t1"]}`)})
 	require.True(t, resp.OK, "%v", resp.Payload)
-	resp = HandleKBRequest(d, &schema.AgentRequest{RequestID: "r",
-		ReqMethod: schema.ReqMethodKBTaskSubscribe, Params: []byte(`{"channel_id":"ch-1"}`)})
-	require.True(t, resp.OK, "%v", resp.Payload)
-	// 订阅后事件扇出经注入的 push 函数可达
+	// 提交解析任务的请求（upload_complete/reparse 等）会以 request.ChannelID 登记；
+	// 此处直调等价入口验证扇出可达
+	d.registerTaskChannel("ch-1")
+	// 登记后事件扇出经注入的 push 函数可达
 	var got []TaskEvent
 	d.SetPushFunc(func(channelID string, e TaskEvent) {
 		require.Equal(t, "ch-1", channelID)

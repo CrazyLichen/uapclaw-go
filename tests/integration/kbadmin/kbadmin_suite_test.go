@@ -135,7 +135,7 @@ func (s *KBAdminSuite) TestErrorCode() {
 	for _, method := range []string{
 		"kb.kb.create", "kb.kb.list", "kb.kb.get", "kb.kb.update", "kb.kb.delete",
 		"kb.doc.upload", "kb.chunk.update", "kb.chunker.preview",
-		"kb.search.test", "kb.task.progress", "kb.task.subscribe",
+		"kb.search.test", "kb.task.progress",
 	} {
 		parsed, err := schema.ParseReqMethod(method)
 		s.Require().NoError(err, "method %s 应已注册", method)

@@ -5721,6 +5721,7 @@
     "batchSelected": "{{count}} selected",
     "batchReparse": "Reparse",
     "batchCancel": "Cancel",
+    "batchDelete": "Delete",
     "selectAll": "Select all",
     "folderRoot": "Root",
     "docEmpty": "No documents yet. Drop files to upload.",

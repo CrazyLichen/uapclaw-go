@@ -684,8 +684,6 @@ const (
 	ReqMethodKBSearchTest ReqMethod = "kb.search.test"
 	// ReqMethodKBTaskProgress 任务进度（重连兜底全量对齐）
 	ReqMethodKBTaskProgress ReqMethod = "kb.task.progress"
-	// ReqMethodKBTaskSubscribe 任务进度订阅
-	ReqMethodKBTaskSubscribe ReqMethod = "kb.task.subscribe"
 	// ReqMethodKBFileUploadChunk KB 上传数据面分帧（30.5；gateway 映射为 file.upload_chunk 协议）
 	ReqMethodKBFileUploadChunk ReqMethod = "kb.file.upload_chunk"
 	// ReqMethodKBFileUploadComplete KB 上传收尾（服务端复算 hash）
@@ -1019,7 +1017,6 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodKBChunkerPreview,
 		ReqMethodKBSearchTest,
 		ReqMethodKBTaskProgress,
-		ReqMethodKBTaskSubscribe,
 		ReqMethodKBFileUploadChunk,
 		ReqMethodKBFileUploadComplete,
 		ReqMethodKBDocCancelUpload,

@@ -6,9 +6,11 @@ import (
 	"gorm.io/gorm"
 )
 
-// kb_task 通信面（30.2 spec §5：progress 拉全量兜底 + subscribe 推送注册）。
-// 推送扇出经 Domain.fanoutTaskEvent（观察者出口），WS 帧写出由 server 侧
-// SetPushFunc 注入。
+// kb_task 通信面（30.2 spec §5：progress 拉全量兜底 + 推送扇出）。
+// 30.8 偏差登记：原设计 kb.task.subscribe 前端显式注册推送渠道；实测单用户
+// 全局共享模型下该跳多余（前端从未调用，扇出名册恒空 → 推送链路断裂），
+// 改为提交解析任务的请求在 HandleKBRequest 内以 request.ChannelID 自动登记
+// （registerTaskChannel），kb.task.subscribe 端点按规则 8 摘除。
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -35,8 +37,9 @@ func (d *Domain) TaskProgress(taskIDs []string, kbID string) ([]KBTask, error) {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// subscribeChannel 登记 kb.task.subscribe 订阅（幂等）
-func (d *Domain) subscribeChannel(channelID string) {
+// registerTaskChannel 登记任务事件推送渠道（幂等；提交解析任务的请求自动
+// 调用，替代原 kb.task.subscribe 显式注册——30.8 偏差登记见文件头）
+func (d *Domain) registerTaskChannel(channelID string) {
 	d.subMu.Lock()
 	defer d.subMu.Unlock()
 	if d.subscribers == nil {

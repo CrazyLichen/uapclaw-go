@@ -75,6 +75,16 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       const res = await client.request<{ task: KBTaskItem }>('kb.doc.reparse', { doc_id: docId });
       return res.task;
     },
+    // deleteDoc kb.doc.delete → 删除文档（30.6c 端点，向量库先删→DAO 后删）
+    async deleteDoc(id: string): Promise<void> {
+      await client.request('kb.doc.delete', { id });
+    },
+    // batchDeleteDocs kb.doc.batch_delete → 批量删除（逐项 results：id/ok/error）
+    async batchDeleteDocs(ids: string[]): Promise<{ id: string; ok: boolean; error?: string }[]> {
+      const res = await client.request<{ results: { id: string; ok: boolean; error?: string }[] }>(
+        'kb.doc.batch_delete', { ids });
+      return res.results ?? [];
+    },
     // cancelParse kb.doc.cancel_parse → 取消解析任务
     async cancelParse(taskId: string): Promise<void> {
       await client.request('kb.doc.cancel_parse', { task_id: taskId });

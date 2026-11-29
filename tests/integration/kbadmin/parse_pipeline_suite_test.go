@@ -122,15 +122,12 @@ func (s *KBParsePipelineSuite) TestCreateUploadParse_全链() {
 	s.Require().NotEmpty(chunks, "kb_chunk_meta 应有行")
 }
 
-// TestProgressSubscribe_推送到达 subscribe 后解析进度经推送帧到达。
+// TestProgressSubscribe_推送到达 提交解析任务（upload_complete）自动登记渠道，
+// 解析进度经推送帧到达（30.8 偏差：kb.task.subscribe 显式注册已摘除）。
 func (s *KBParsePipelineSuite) TestProgressSubscribe_推送到达() {
-	rid := s.env.Send("kb.task.subscribe", map[string]any{"channel_id": s.env.ChannelID}, "", false)
-	resp := s.env.AwaitUnary(rid)
-	s.Require().True(resp.OK)
-
 	data := []byte("subscribe push integration payload")
 	uploadID, _ := s.uploadFile("it-parse-kb", "push.txt", data)
-	rid = s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
+	rid := s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
 	s.env.AwaitUnary(rid)
 
 	// 轮询推送帧直至出现 status=completed（push 帧 payload.kb_task_event）

@@ -7,7 +7,7 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// TaskEvent 解析进度事件（kb.task.subscribe 推送载荷，spec §5）
+// TaskEvent 解析进度事件（kb.task 推送载荷，spec §5；渠道登记见 task_progress.go 偏差登记）
 type TaskEvent struct {
 	// TaskID 任务标识
 	TaskID string `json:"task_id"`
