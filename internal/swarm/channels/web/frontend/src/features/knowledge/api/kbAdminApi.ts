@@ -178,6 +178,7 @@ export interface KBDocItem {
   content_hash: string;
   created_at: number;
   updated_at: number;
+  final_path?: string;
   [k: string]: unknown;
 }
 
