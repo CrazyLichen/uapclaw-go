@@ -380,12 +380,15 @@ func (s *KBChunkMgmtSuite) wsRequest(conn *websocket.Conn, id, method string, pa
 		}
 		var envelope map[string]any
 		if err := json.Unmarshal(raw, &envelope); err != nil {
+			s.T().Logf("[frame-skip] 解析失败: %.120s", string(raw))
 			continue
 		}
 		if t, _ := envelope["type"].(string); t != "res" && t != "response" && t != "" {
+			s.T().Logf("[frame-skip] 推送帧 type=%s method=%s id=%v %.80s", t, envelope["method"], envelope["id"], string(raw))
 			continue // 推送帧跳过
 		}
 		if envelope["id"] != id {
+			s.T().Logf("[frame-skip] id 不匹配 期望=%s 实际=%v type=%s", id, envelope["id"], envelope["type"])
 			continue
 		}
 		frame := &wsFrame{}
@@ -423,6 +426,31 @@ func (s *KBChunkMgmtSuite) awaitKBStatus(conn *websocket.Conn, kbID, status stri
 	docDiag := s.wsRequest(conn, fmt.Sprintf("req-diagdoc-%d", time.Now().UnixNano()), "kb.doc.list", map[string]any{"kb_id": kbID})
 	s.T().Logf("轮询超时文档诊断 %s: ok=%v payload=%v", kbID, docDiag.OK, docDiag.Payload)
 	s.FailNow("轮询超时：任务未达 " + status)
+	return nil
+}
+
+// awaitTaskStatus 按 task id 精确等待指定终态（区别于 awaitKBStatus 的
+// 首条匹配——多任务并存时泛匹配会命中旧任务）。
+func (s *KBChunkMgmtSuite) awaitTaskStatus(conn *websocket.Conn, taskID, status string, timeout time.Duration) map[string]any {
+	s.T().Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		resp := s.wsRequest(conn, fmt.Sprintf("req-progress-%d", time.Now().UnixNano()), "kb.task.progress", map[string]any{})
+		if resp.OK {
+			if tasks, ok := resp.Payload["tasks"].([]any); ok {
+				for _, t := range tasks {
+					task, _ := t.(map[string]any)
+					if id, _ := task["id"].(string); id == taskID {
+						if st, _ := task["status"].(string); st == status {
+							return task
+						}
+					}
+				}
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.FailNow("轮询超时：任务未达 " + status + " task_id=" + taskID)
 	return nil
 }
 

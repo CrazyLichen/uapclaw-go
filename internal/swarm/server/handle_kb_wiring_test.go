@@ -44,7 +44,7 @@ func TestHandleMessage_KBNotImplemented(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	env := makeTestEnvelope("kb.doc.import_url", false)
+	env := makeTestEnvelope("kb.doc.preview", false)
 	go func() { s.handleMessage(ctx, env) }()
 
 	recvCh, err := transport.Recv()
@@ -62,6 +62,6 @@ func TestHandleMessage_KBNotImplemented(t *testing.T) {
 		require.NotNil(t, details)
 		require.Equal(t, "KB_NOT_IMPLEMENTED", details["error_code"])
 	case <-time.After(4 * time.Second):
-		t.Fatal("kb.doc.import_url 响应超时")
+		t.Fatal("kb.doc.preview 响应超时")
 	}
 }
