@@ -10,6 +10,8 @@
 //	├── chroma.go         # ChromaIndexer ChromaDB 文档索引实现
 //	├── chroma_bleve_indexer.go # ChromaBleveIndexer chroma+Bleve 组合存储入库面实现
 //	├── chunk_ops.go           # ChunkEditor 分块级向量操作能力接口 + ChromaBleve 实现（30.6a）
+//	├── chunk_ops_sqlite.go    # SQLiteIndexer ChunkEditor 实现（30.6a sqlite 补齐；store.Get 向量反解）
+//	├── chunk_ops_milvus.go    # MilvusIndexer ChunkEditor 实现（30.6a milvus 补齐；SetEnabled 走重嵌）
 //	├── milvus.go         # MilvusIndexer Milvus 文档索引实现
 //	└── sqlite_indexer.go # SQLiteIndexer SQLite 向量存储（D-25-7）入库面实现
 //

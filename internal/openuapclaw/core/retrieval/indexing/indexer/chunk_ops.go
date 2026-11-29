@@ -38,16 +38,20 @@ var ErrChunkNotFound = errors.New("chunk not found in vector store")
 // ChunkEditor 分块级向量操作能力接口（kbadmin 分块管理编排骨架的向量半边）
 type ChunkEditor interface {
 	// GetChunk 按 chunk id 取回正文与元数据（kb.chunk.list 正文回查；
-	// 返回的 TextChunk.Metadata 为普通 map，DocID 取 document_id 字段）
-	GetChunk(ctx context.Context, chunkID string) (*common.TextChunk, error)
+	// 返回的 TextChunk.Metadata 为普通 map，DocID 取 document_id 字段）。
+	// indexName 为 collection 名（kbadmin 约定 kb_<kbID>_chunks；milvus 无
+	// 持久 collection 字段，三 provider 签名对称）。
+	GetChunk(ctx context.Context, indexName, chunkID string) (*common.TextChunk, error)
 	// DeleteChunk 删除单个 chunk 条目（chroma 半边 + Bleve 半边双删）
-	DeleteChunk(ctx context.Context, chunkID string) (bool, error)
+	DeleteChunk(ctx context.Context, indexName, chunkID string) (bool, error)
 	// UpdateChunk 以新文本替换 chunk 正文（保留原 metadata 与 doc_id，
 	// 重嵌向量；向量库先行链的写半边）
-	UpdateChunk(ctx context.Context, chunkID, newText string, embedModel embedding.BaseEmbedding) (bool, error)
+	UpdateChunk(ctx context.Context, indexName, chunkID, newText string, embedModel embedding.BaseEmbedding) (bool, error)
 	// SetChunkEnabled 更新 enabled 标记（store 不支持 metadata 原位更新，
-	// 删 + 按原向量重插，不重嵌正文——spec 已知偏差 3）
-	SetChunkEnabled(ctx context.Context, chunkID string, enabled bool) (bool, error)
+	// 删 + 重插不改正文——spec 已知偏差 3）。chroma/sqlite 优先原向量重插
+	// （不重嵌）；原向量不可得或 milvus（查询回读向量列类型不定）时以
+	// embedModel 重嵌兜底，nil 且无原向量时报错。
+	SetChunkEnabled(ctx context.Context, indexName, chunkID string, enabled bool, embedModel embedding.BaseEmbedding) (bool, error)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -86,7 +90,7 @@ func metadataToMap(m chromav2.DocumentMetadata) map[string]any {
 
 // GetChunk 按 chunk id 取回（chroma id == chunk id，BuildIndex 建链）。
 // document_id 存在 store 文档字段而非 metadata，取回后回填到 DocID。
-func (ci *ChromaBleveIndexer) GetChunk(ctx context.Context, chunkID string) (*common.TextChunk, error) {
+func (ci *ChromaBleveIndexer) GetChunk(ctx context.Context, indexName, chunkID string) (*common.TextChunk, error) {
 	res, err := ci.store.Inner().Collection().Get(ctx, chromav2.WithIDs(chromav2.DocumentID(chunkID)),
 		chromav2.WithInclude(chromav2.IncludeDocuments, chromav2.IncludeMetadatas))
 	if err != nil {
@@ -112,24 +116,24 @@ func (ci *ChromaBleveIndexer) GetChunk(ctx context.Context, chunkID string) (*co
 }
 
 // DeleteChunk 删除单个 chunk（Bleve 先删 → chroma 后删，store.Delete 双删咽喉）
-func (ci *ChromaBleveIndexer) DeleteChunk(ctx context.Context, chunkID string) (bool, error) {
+func (ci *ChromaBleveIndexer) DeleteChunk(ctx context.Context, indexName, chunkID string) (bool, error) {
 	return ci.store.Delete(ctx, []string{chunkID}, nil)
 }
 
 // UpdateChunk 新文重嵌替换：Get 老条目 → 保留 metadata/doc_id 换正文 → 先删后建。
 // embedModel 由调用方（kbadmin，经 KB config 装配）传入；nil 时 BuildIndex
 // 内嵌计算跳过（向量缺失由调用方语义保证，本接口不做二次校验）。
-func (ci *ChromaBleveIndexer) UpdateChunk(ctx context.Context, chunkID, newText string, embedModel embedding.BaseEmbedding) (bool, error) {
-	old, err := ci.GetChunk(ctx, chunkID)
+func (ci *ChromaBleveIndexer) UpdateChunk(ctx context.Context, indexName, chunkID, newText string, embedModel embedding.BaseEmbedding) (bool, error) {
+	old, err := ci.GetChunk(ctx, indexName, chunkID)
 	if err != nil {
 		return false, err
 	}
-	if _, err := ci.DeleteChunk(ctx, chunkID); err != nil {
+	if _, err := ci.DeleteChunk(ctx, indexName, chunkID); err != nil {
 		return false, err
 	}
 	ch := common.TextChunk{ID: chunkID, Text: newText, DocID: old.DocID, Metadata: old.Metadata}
 	ok, err := ci.BuildIndex(ctx, []common.TextChunk{ch},
-		common.IndexConfig{IndexType: common.IndexTypeVector}, embedModel)
+		common.IndexConfig{IndexName: indexName, IndexType: common.IndexTypeVector}, embedModel)
 	if err != nil {
 		return false, err
 	}
@@ -144,7 +148,7 @@ func (ci *ChromaBleveIndexer) UpdateChunk(ctx context.Context, chunkID, newText 
 // SetChunkEnabled 启停：store 不支持 metadata 原位更新，删 + 按原向量重插
 // （原 embedding 经 Get 带 IncludeEmbeddings 取回，vector 不降维、不重算
 // ——spec 已知偏差 3）
-func (ci *ChromaBleveIndexer) SetChunkEnabled(ctx context.Context, chunkID string, enabled bool) (bool, error) {
+func (ci *ChromaBleveIndexer) SetChunkEnabled(ctx context.Context, indexName, chunkID string, enabled bool, embedModel embedding.BaseEmbedding) (bool, error) {
 	res, err := ci.store.Inner().Collection().Get(ctx, chromav2.WithIDs(chromav2.DocumentID(chunkID)),
 		chromav2.WithInclude(chromav2.IncludeDocuments, chromav2.IncludeMetadatas, chromav2.IncludeEmbeddings))
 	if err != nil {
@@ -178,7 +182,7 @@ func (ci *ChromaBleveIndexer) SetChunkEnabled(ctx context.Context, chunkID strin
 	}
 
 	old.Metadata["enabled"] = enabled
-	if _, err := ci.DeleteChunk(ctx, chunkID); err != nil {
+	if _, err := ci.DeleteChunk(ctx, indexName, chunkID); err != nil {
 		return false, err
 	}
 	ch := common.TextChunk{ID: chunkID, Text: old.Text, DocID: old.DocID,
