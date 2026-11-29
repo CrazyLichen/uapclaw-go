@@ -43,7 +43,7 @@ jobs:
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev
+          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -100,7 +100,7 @@ jobs:
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev
+          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -162,7 +162,7 @@ jobs:
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev
+          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -218,7 +218,7 @@ jobs:
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
           sudo apt-get update
-          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev
+          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
