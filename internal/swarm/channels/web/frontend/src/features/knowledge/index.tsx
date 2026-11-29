@@ -7,6 +7,7 @@ import { kbAdminApi } from './api/kbAdminApi';
 import { KnowledgeSidebar } from './KnowledgeSidebar';
 import { KBListContent } from './KBListContent';
 import type { KBStatisticsMap } from './KBListContent';
+import { CreateKBWizard } from './CreateKBWizard/CreateKBWizard';
 import './styles/knowledge.css';
 
 // KnowledgePage 页面出口（App.tsx 消费）
@@ -18,6 +19,7 @@ export function KnowledgePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortKey, setSortKey] = useState<KnowledgeSortKey>('updated_at');
   const [detailKBId, setDetailKBId] = useState<string | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
 
   // 进页签拉全量列表 + 一次统计（spec §2.2）
   const reload = useCallback(async () => {
@@ -84,9 +86,14 @@ export function KnowledgePage() {
           onSortChange={setSortKey}
           onOpen={setDetailKBId}
           onTogglePin={handleTogglePin}
-          onCreate={() => {/* T7 接向导 Modal */}}
+          onCreate={() => setWizardOpen(true)}
         />
       )}
+      <CreateKBWizard
+        open={wizardOpen}
+        onClose={() => setWizardOpen(false)}
+        onCreated={() => { setWizardOpen(false); void reload(); }}
+      />
     </div>
   );
 }
