@@ -22,6 +22,7 @@ package vector_store
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -263,6 +264,48 @@ func (s *SQLiteVectorStore) HybridSearch(ctx context.Context, queryText string, 
 }
 
 // Delete 删除向量（按 id；filterExpr 非 EqMap 形态降级忽略，对齐 chroma 裸字符串 warning 语义）。
+// Get 按 id 批量取回条目（30.6a ChunkEditor 数据源；返回 map 形态与 Add
+// 入参同构：id/textField/metadataField/docIDField/chunk_id/vectorFieldName）。
+// 向量从 vec0 blob 反解 f32（f32Blob 逆变换）；无向量条目缺 vector 键。
+func (s *SQLiteVectorStore) Get(ctx context.Context, ids []string) ([]map[string]any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		var content, metaJSON, docID, chunkID string
+		err := s.conn.QueryRowContext(ctx,
+			fmt.Sprintf("SELECT content, metadata, doc_id, chunk_id FROM \"%s_chunks\" WHERE id = ?", s.collectionName), id).
+			Scan(&content, &metaJSON, &docID, &chunkID)
+		if err != nil {
+			continue // 缺行跳过（对齐 chroma Get 空结果语义）
+		}
+		metadata := make(map[string]any)
+		_ = json.Unmarshal([]byte(metaJSON), &metadata)
+		node := map[string]any{
+			"id":            id,
+			s.textField:     content,
+			s.metadataField: metadata,
+			s.docIDField:    docID,
+			"chunk_id":      chunkID,
+		}
+		// 向量反解（vec0 blob f32 小端；无向量条目跳过）
+		var blob []byte
+		qerr := s.conn.QueryRowContext(ctx,
+			fmt.Sprintf("SELECT v.embedding FROM \"%s_vec\" v JOIN \"%s_vec_map\" m ON m.vec_rowid = v.rowid WHERE m.id = ?",
+				s.collectionName, s.collectionName), id).Scan(&blob)
+		if qerr == nil && len(blob) > 0 {
+			n := len(blob) / 4
+			vec := make([]float64, n)
+			for i := 0; i < n; i++ {
+				vec[i] = float64(math.Float32frombits(binary.LittleEndian.Uint32(blob[i*4:])))
+			}
+			node[s.vectorFieldName] = vec
+		}
+		out = append(out, node)
+	}
+	return out, nil
+}
+
 func (s *SQLiteVectorStore) Delete(ctx context.Context, ids []string, filterExpr query.QueryExpr) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

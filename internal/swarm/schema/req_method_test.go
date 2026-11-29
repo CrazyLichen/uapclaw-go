@@ -410,7 +410,7 @@ func TestReqMethod_PersonalContextWireValues(t *testing.T) {
 // TestKBFileMethods_有效注册 30.5 分帧通道三方法须进 AllReqMethods 白名单且 wire 值正确
 func TestKBFileMethods_有效注册(t *testing.T) {
 	cases := map[ReqMethod]string{
-		ReqMethodKBFileUploadChunk:   "kb.file.upload_chunk",
+		ReqMethodKBFileUploadChunk:    "kb.file.upload_chunk",
 		ReqMethodKBFileUploadComplete: "kb.file.upload_complete",
 		ReqMethodKBDocCancelUpload:    "kb.doc.cancel_upload",
 	}

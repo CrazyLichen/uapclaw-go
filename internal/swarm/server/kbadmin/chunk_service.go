@@ -119,7 +119,7 @@ func (s *ChunkService) Update(ctx context.Context, chunkID, newText string,
 		return nil, fmt.Errorf("%w: latest=%d", ErrRevisionConflict, meta.Revision)
 	}
 	// ② 旧文入历史（快照从向量库回查正文）
-	old, err := editor.GetChunk(ctx, chunkID)
+	old, err := editor.GetChunk(ctx, chunkIndexName(kbID), chunkID)
 	if err != nil {
 		return nil, err
 	}
@@ -131,13 +131,13 @@ func (s *ChunkService) Update(ctx context.Context, chunkID, newText string,
 	}
 	// ③ 向量库先行（启停与编辑可同请求叠加）
 	if enabled != nil {
-		if _, err := editor.SetChunkEnabled(ctx, chunkID, *enabled); err != nil {
+		if _, err := editor.SetChunkEnabled(ctx, chunkIndexName(kbID), chunkID, *enabled, emb); err != nil {
 			return nil, err
 		}
 		meta.Enabled = *enabled
 	}
 	if newText != "" {
-		if _, err := editor.UpdateChunk(ctx, chunkID, newText, emb); err != nil {
+		if _, err := editor.UpdateChunk(ctx, chunkIndexName(kbID), chunkID, newText, emb); err != nil {
 			return nil, err
 		}
 		meta.ContentHash = hashChunkText(newText)
@@ -198,7 +198,7 @@ func (s *ChunkService) Delete(ctx context.Context, chunkID string) error {
 		return err
 	}
 	// 向量库先行（设计文档 §7 操作顺序固定）
-	if _, err := editor.DeleteChunk(ctx, chunkID); err != nil {
+	if _, err := editor.DeleteChunk(ctx, chunkIndexName(meta.KBID), chunkID); err != nil {
 		return err
 	}
 	if err := s.store.Chunk().DeleteMeta(chunkID); err != nil {
@@ -238,7 +238,7 @@ func (s *ChunkService) List(ctx context.Context, kbID, docID string, offset, lim
 	out := make([]ChunkListItem, 0, len(metas))
 	for i := range metas {
 		item := ChunkListItem{KBChunkMeta: metas[i]}
-		ch, err := editor.GetChunk(ctx, metas[i].ID)
+		ch, err := editor.GetChunk(ctx, chunkIndexName(kbID), metas[i].ID)
 		switch {
 		case err == nil:
 			item.Text = ch.Text
@@ -305,6 +305,9 @@ func (s *ChunkService) chunkEditor(ctx context.Context, kbID string) (indexer.Ch
 	cfg, _ := s.kbFactory.Config(kbID)
 	return editor, chunkEmbedFactory(cfg), nil
 }
+
+// chunkIndexName kbadmin chunk collection 名约定（与 pipeline embedStep 同源）
+func chunkIndexName(kbID string) string { return "kb_" + kbID + "_chunks" }
 
 // hashChunkText chunk 正文 sha256 hex（对齐 doc content_hash 惯例）
 func hashChunkText(text string) string {

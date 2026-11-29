@@ -84,25 +84,26 @@ func TestChunkEditor_哨兵错误语义(t *testing.T) {
 func TestGetDeleteChunk_真链(t *testing.T) {
 	idx := NewChromaBleveIndexer(newChunkOpsStore(t))
 	ctx := context.Background()
+	indexName := "kb_test_chunks"
 	seedChunkOps(t, idx, "ck1", "原始正文")
 
-	got, err := idx.GetChunk(ctx, "ck1")
+	got, err := idx.GetChunk(ctx, indexName, "ck1")
 	require.NoError(t, err)
 	require.Equal(t, "原始正文", got.Text)
 	require.Equal(t, "doc1", got.DocID, "document_id 应从 metadata 回填")
 	require.Equal(t, "kb1", got.Metadata["kb_id"])
 
-	del, err := idx.DeleteChunk(ctx, "ck1")
+	del, err := idx.DeleteChunk(ctx, indexName, "ck1")
 	require.NoError(t, err)
 	require.True(t, del)
-	_, err = idx.GetChunk(ctx, "ck1")
+	_, err = idx.GetChunk(ctx, indexName, "ck1")
 	require.ErrorIs(t, err, ErrChunkNotFound)
 }
 
 // TestGetChunk_缺席 ErrChunkNotFound 哨兵（台账残留降级路径判据）
 func TestGetChunk_缺席(t *testing.T) {
 	idx := NewChromaBleveIndexer(newChunkOpsStore(t))
-	_, err := idx.GetChunk(context.Background(), "ghost")
+	_, err := idx.GetChunk(context.Background(), "kb_test_chunks", "ghost")
 	require.ErrorIs(t, err, ErrChunkNotFound)
 }
 
@@ -110,12 +111,13 @@ func TestGetChunk_缺席(t *testing.T) {
 func TestUpdateChunk_真链(t *testing.T) {
 	idx := NewChromaBleveIndexer(newChunkOpsStore(t))
 	ctx := context.Background()
+	indexName := "kb_test_chunks"
 	seedChunkOps(t, idx, "ck2", "旧文")
 
-	ok, err := idx.UpdateChunk(ctx, "ck2", "新正文", &fakeChunkEmbed{})
+	ok, err := idx.UpdateChunk(ctx, indexName, "ck2", "新正文", &fakeChunkEmbed{})
 	require.NoError(t, err)
 	require.True(t, ok)
-	got, err := idx.GetChunk(ctx, "ck2")
+	got, err := idx.GetChunk(ctx, indexName, "ck2")
 	require.NoError(t, err)
 	require.Equal(t, "新正文", got.Text)
 	require.Equal(t, "doc1", got.DocID)
@@ -126,28 +128,28 @@ func TestUpdateChunk_真链(t *testing.T) {
 func TestSetChunkEnabled_真链(t *testing.T) {
 	idx := NewChromaBleveIndexer(newChunkOpsStore(t))
 	ctx := context.Background()
+	indexName := "kb_test_chunks"
 	seedChunkOps(t, idx, "ck3", "启停正文")
 
-	ok, err := idx.SetChunkEnabled(ctx, "ck3", false)
+	ok, err := idx.SetChunkEnabled(ctx, indexName, "ck3", false, &fakeChunkEmbed{})
 	require.NoError(t, err)
 	require.True(t, ok)
-	got, err := idx.GetChunk(ctx, "ck3")
+	got, err := idx.GetChunk(ctx, indexName, "ck3")
 	require.NoError(t, err)
 	require.Equal(t, false, got.Metadata["enabled"])
 	require.Equal(t, "启停正文", got.Text, "启停不改正文")
 	require.Equal(t, "doc1", got.DocID)
 
-	ok, err = idx.SetChunkEnabled(ctx, "ck3", true)
+	ok, err = idx.SetChunkEnabled(ctx, indexName, "ck3", true, &fakeChunkEmbed{})
 	require.NoError(t, err)
 	require.True(t, ok)
-	got, _ = idx.GetChunk(ctx, "ck3")
+	got, _ = idx.GetChunk(ctx, indexName, "ck3")
 	require.Equal(t, true, got.Metadata["enabled"])
 }
 
 // TestSetChunkEnabled_缺席 不存在 chunk 返回 ErrChunkNotFound
 func TestSetChunkEnabled_缺席(t *testing.T) {
 	idx := NewChromaBleveIndexer(newChunkOpsStore(t))
-	_, err := idx.SetChunkEnabled(context.Background(), "ghost", false)
+	_, err := idx.SetChunkEnabled(context.Background(), "kb_test_chunks", "ghost", false, &fakeChunkEmbed{})
 	require.ErrorIs(t, err, ErrChunkNotFound)
 }
-

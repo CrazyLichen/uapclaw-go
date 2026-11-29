@@ -88,7 +88,7 @@ func TestSQLiteIndexer_DeleteIndex按docID(t *testing.T) {
 	idx := newTestSQLiteIndexer(t)
 	ctx := context.Background()
 	cfg := common.IndexConfig{IndexName: "kb_it-sqlite-ix_chunks", IndexType: "vector"}
-	_ , err := idx.BuildIndex(ctx, []common.TextChunk{
+	_, err := idx.BuildIndex(ctx, []common.TextChunk{
 		{ID: "c1", Text: "doc one content", DocID: "d1", Metadata: map[string]any{"chunk_id": "c1"}},
 		{ID: "c2", Text: "doc two content", DocID: "d2", Metadata: map[string]any{"chunk_id": "c2"}},
 	}, cfg, nil)

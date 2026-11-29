@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -79,6 +80,15 @@ func (s *KBChunkMgmtSuite) SetupSuite() {
 	s.Require().NoError(err)
 	s.origWd = wd
 	s.Require().NoError(os.Chdir(s.dataDir))
+	// sqlite provider 真链前提：vec0.so 按 cwd 相对路径解析（lite.ResolveVec0Path
+	// 首选 <cwd>/third_party/...），symlink 指回仓库根（30.6a sqlite 补齐）
+	if _, err := os.Stat(filepath.Join(s.dataDir, "third_party")); err != nil {
+		_, file, _, _ := runtime.Caller(0)
+		repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file))))
+		_ = os.Symlink(repoRoot, filepath.Join(s.dataDir, "repo_root"))
+		s.Require().NoError(os.Symlink(filepath.Join(repoRoot, "third_party"),
+			filepath.Join(s.dataDir, "third_party")))
+	}
 	s.Require().NoError(os.MkdirAll(filepath.Join(s.dataDir, "config"), 0o755))
 	s.Require().NoError(os.MkdirAll(filepath.Join(s.dataDir, "agent", "workspace"), 0o755))
 	yaml := fmt.Sprintf(`workspace:
@@ -282,9 +292,10 @@ func (s *KBChunkMgmtSuite) TestChunkMgmt全链() {
 	s.Require().Equal(len(chunks)-1, len(resp.Payload["chunks"].([]any)), "试切不落台账")
 }
 
-// TestChunkMgmt_sqliteProvider不支持 sqlite provider KB 的 chunk.update
-// → CHUNK_OP_UNSUPPORTED（provider 限制登记的真链断言）
-func (s *KBChunkMgmtSuite) TestChunkMgmt_sqliteProvider不支持() {
+// TestChunkMgmt_sqliteProvider真链 sqlite provider KB 的 chunk 管理真链可用
+// （30.6a sqlite ChunkEditor 补齐后原 CHUNK_OP_UNSUPPORTED 断言失效——
+// 上传解析 → list 正文回查 → update 编辑 → 启停全链 sqlite 真库往返）
+func (s *KBChunkMgmtSuite) TestChunkMgmt_sqliteProvider真链() {
 	conn := s.dial()
 	defer func() { _ = conn.Close() }()
 
@@ -295,12 +306,52 @@ func (s *KBChunkMgmtSuite) TestChunkMgmt_sqliteProvider不支持() {
 	})
 	s.Require().True(resp.OK, "sqlite KB 创建应成功: %v", resp.Payload)
 
-	resp = s.wsRequest(conn, "req-sq-update", "kb.chunk.update", map[string]any{
-		"chunk_id": "ghost-sq", "kb_id": "it-chunk-sq", "text": "x", "revision": 1,
+	// 上传小 txt 解析至 completed
+	txt := []byte("sqlite provider 分块管理真链集成测试内容，需要足够长度确保切分出独立分块供编辑链操作。")
+	up := s.wsRequest(conn, "req-up-sq", "kb.doc.upload", map[string]any{
+		"kb_id": "it-chunk-sq", "file_name": "sq.txt",
+		"size": len(txt), "file_hash": kbSha256Hex(txt),
 	})
-	s.Require().False(resp.OK)
-	s.Require().Equal("CHUNK_OP_UNSUPPORTED", resp.Code,
-		"sqlite provider 应映射 CHUNK_OP_UNSUPPORTED: %v %s", resp.Payload, resp.Error)
+	s.Require().True(up.OK, "%v", up.Payload)
+	upload := up.Payload["upload"].(map[string]any)
+	fr := s.wsRequest(conn, "req-fr-sq", "kb.file.upload_chunk", map[string]any{
+		"upload_id": upload["upload_id"].(string), "resolved_path": upload["resolved_path"].(string),
+		"target_rel_path": "kb_sq_tmp/sq.txt",
+		"data":            kbB64(txt), "final": true,
+	})
+	s.Require().True(fr.OK, "%v", fr.Payload)
+	done := s.wsRequest(conn, "req-done-sq", "kb.file.upload_complete", map[string]any{"upload_id": upload["upload_id"].(string)})
+	s.Require().True(done.OK, "%v", done.Payload)
+	task := s.awaitKBStatus(conn, "it-chunk-sq", "completed", 60*time.Second)
+	docID, _ := task["doc_id"].(string)
+	s.Require().NotEmpty(docID)
+
+	// list 正文回查（sqlite Get 真链）
+	list := s.wsRequest(conn, "req-list-sq", "kb.chunk.list", map[string]any{
+		"kb_id": "it-chunk-sq", "doc_id": docID, "offset": 0, "limit": 10,
+	})
+	s.Require().True(list.OK, "%v", list.Payload)
+	chunks := list.Payload["chunks"].([]any)
+	s.Require().NotEmpty(chunks)
+	first := chunks[0].(map[string]any)
+	cid, _ := first["id"].(string)
+	s.Require().NotEmpty(first["text"], "sqlite 正文回查应非空")
+
+	// update 编辑真链
+	rev, _ := first["revision"].(float64)
+	uresp := s.wsRequest(conn, "req-upd-sq", "kb.chunk.update", map[string]any{
+		"chunk_id": cid, "kb_id": "it-chunk-sq", "text": "sqlite 编辑后正文", "revision": int64(rev),
+	})
+	s.Require().True(uresp.OK, "sqlite update 应真链可用: %v %s", uresp.Payload, uresp.Error)
+	updated := uresp.Payload["chunk"].(map[string]any)
+	s.Require().EqualValues(2, updated["revision"])
+
+	// 启停真链
+	rev2, _ := updated["revision"].(float64)
+	dis := s.wsRequest(conn, "req-dis-sq", "kb.chunk.update", map[string]any{
+		"chunk_id": cid, "kb_id": "it-chunk-sq", "revision": int64(rev2), "enabled": false,
+	})
+	s.Require().True(dis.OK, "%v", dis.Payload)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -366,6 +417,11 @@ func (s *KBChunkMgmtSuite) awaitKBStatus(conn *websocket.Conn, kbID, status stri
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+	// 超时诊断：回放最后一次任务终态
+	diag := s.wsRequest(conn, fmt.Sprintf("req-diag-%d", time.Now().UnixNano()), "kb.task.progress", map[string]any{"kb_id": kbID})
+	s.T().Logf("轮询超时诊断 %s: ok=%v payload=%v", kbID, diag.OK, diag.Payload)
+	docDiag := s.wsRequest(conn, fmt.Sprintf("req-diagdoc-%d", time.Now().UnixNano()), "kb.doc.list", map[string]any{"kb_id": kbID})
+	s.T().Logf("轮询超时文档诊断 %s: ok=%v payload=%v", kbID, docDiag.OK, docDiag.Payload)
 	s.FailNow("轮询超时：任务未达 " + status)
 	return nil
 }
