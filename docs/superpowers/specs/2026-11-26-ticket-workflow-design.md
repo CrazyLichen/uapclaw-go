@@ -69,7 +69,7 @@
 | 21 | **输入字段终版（4 个）**：①问题标题 title（必填）②问题描述 description（必填，params["query"]）③附件（可选，双轨上传）④问题单号 problem_id（外部工单必填 / wf 作为 tool 选填）；reproduce_steps 从 schema 删除；校验 = title+description 非空；label/value 为现网 ask_user 既有契约（value 缺省回传 label），复用不扩展 | §4.3/§7.3 |
 | 22 | **耦合收敛四拍板（2026-11-27 审查）**：①DiagnosisState 强类型图状态（禁 map 魔法键）②scope 方向判定收纯规则函数（检索与流程控制解耦）③SettleNode 落库表驱动（演进信号入表项）④runner 同包三单元拆分（协议适配/语义判定纯函数/状态定义） | §2.4/§3.3/§3.8/§3.9 |
 | 23 | **恢复边界（2026-11-27 审查拍板）**：挂起/恢复只要求**同进程跨 Invoke** 恢复正确（引擎 checkpoint 重放续跑）；不要求跨进程重启恢复 | §6.1 |
-| 24 | **流式聚合与切段（2026-11-27 审查拍板，v2）**：分流在 envelope 层，诊断 runner 消费 workflow 原始 chunk 流不经 adapter；段边界 = **节点提交边界**（跨节点提交，决议 10 机制）——KBSearchNode 整段提交无 delta，AgentNode 节点内攒 delta 归并提交；runner 信号面 = 节点提交帧→chat.message + INTERACTION 帧→确认卡；外部事件面 = chat.message / chat.ask_user_question / chat.error；聊天模式经 react 中断桥同协议不同出口（adapter 转发），tool 方式不变 | §2.4/§7.2 |
+| 24 | **流式聚合与切段（2026-11-27 审查拍板，v3）**：分流在 envelope 层，诊断 runner 消费 workflow 原始 chunk 流不经 adapter；段边界 = **节点提交边界**（跨节点提交，决议 10 机制）——KBSearchNode 整段提交无 delta，AgentNode 节点内攒 delta 归并提交；runner 信号面 = 节点提交帧→**chat.final**（现网既有类型，整段 content 无前置 delta，历史/重放白名单已含）+ INTERACTION 帧→确认卡；**每段恰好一条 final，delta/中间 chunk 一律吞掉**；外部事件面 = chat.final / chat.ask_user_question / chat.error；聊天模式经 react 中断桥同协议不同出口（adapter 转发），tool 方式不变 | §2.4/§7.2 |
 | 25 | **命名收敛**：模式统一称**诊断模式**（mode=agent.workflow.diagnosis），不称 ticket 模式；"工单系统"仅指 WS 模式的外部载体实体，不进入模式/通道/事件命名 | 全文 |
 | CI 结果 | 默认不追踪（规则 11），完成标准 = 本地编译 + vet + 单测 + 集成测试 + 推送 |
 
@@ -154,9 +154,11 @@ HTTP 恢复（runner 承担恢复执行者角色，协议同一）：
 
 | 单元（文件） | 职责 | 约束 |
 |---|---|---|
-| `runner.go` | 协议适配 + 恢复执行 + 流式聚合：持有组件引用、解析 pending component_id、answers→InteractiveInput（复用 buildInteractiveInputFromAnswers）、调 Invoke、结果追加历史；**诊断模式下聚合收口**——按节点提交边界切段、整段发 chat.message（见下） | 只懂帧/协议，不懂诊断业务语义 |
+| `runner.go` | 协议适配 + 恢复执行 + 流式聚合：持有组件引用、解析 pending component_id、answers→InteractiveInput（复用 buildInteractiveInputFromAnswers）、调 Invoke、结果追加历史；**诊断模式下聚合收口**——按节点提交边界切段、整段发 chat.final（见下） | 只懂帧/协议，不懂诊断业务语义 |
 
-**流式聚合与切段机制**（2026-11-27 审查拍板，v2 修正）：分流在 envelope 层（决议 7），诊断 runner 消费的是 **workflow 原始 chunk 流，不经 adapter**——切段信号不得依赖 adapter 的 chat.final。段边界定义在**节点提交边界**（跨节点提交，决议 10 既有机制，questioner_comp 同款）：节点产出完成即向 session 输出流提交一个**完整消息块**，提交动作即段完成信号，与节点内是否有 LLM 无关——KBSearchNode 拼装检索结果一次性整段提交（无 delta）；AgentNode 的 LLM delta 攒在节点内、完成时归并提交。runner 信号面收敛为两种帧：①节点提交帧（完整消息块）→ 转一条完整 `chat.message` 发出；②INTERACTION 挂起帧 → 转确认卡 `chat.ask_user_question`（先发已提交文本段再发卡）。诊断模式外部事件面 = chat.message / chat.ask_user_question / chat.error，工单侧无 delta 拼接、无 final 收尾。gateway 纯透传零改动。
+**流式聚合与切段机制**（2026-11-27 审查拍板，v3 终版）：分流在 envelope 层（决议 7），诊断 runner 消费的是 **workflow 原始 chunk 流，不经 adapter**——切段信号不得依赖 adapter 的 chat.final。段边界定义在**节点提交边界**（跨节点提交，决议 10 既有机制，questioner_comp 同款）：节点产出完成即向 session 输出流提交一个**完整消息块**，提交动作即段完成信号，与节点内是否有 LLM 无关——KBSearchNode 拼装检索结果一次性整段提交（无 delta）；AgentNode 的 LLM delta 攒在节点内、完成时归并提交。runner 信号面收敛为两种帧：①节点提交帧（完整消息块）→ 转一条完整 `chat.final`（content=整段文本，无前置 delta；现网既有类型，历史落盘/重放白名单已含）发出；②INTERACTION 挂起帧 → 转确认卡 `chat.ask_user_question`（先发已提交文本段再发卡）。**每段恰好一条 final（段数 = 节点提交次数，与 token 粒度无关）；delta/中间 chunk 一律吞掉不外发**。诊断模式外部事件面 = chat.final / chat.ask_user_question / chat.error，工单侧无 delta 拼接、无多次收尾判断。gateway 纯透传零改动。
+
+**节点实现纪律**：凡给外部看的产出必须以整段提交块收口（跨节点提交）；delta 只是 AgentNode 内部攒段原料，不构成独立段——这是"一段消息一条 final"成立的前提。
 
 **聊天模式兼容（同一协议，两个出口）**：聊天模式下 workflow 经 react 中断桥（`react_workflow_interrupt.go`）以 diagnose_problem tool 执行，节点提交协议相同、出口不同——节点提交块经 session 输出流 → adapter → web 前端 delta/final（现网机制）；挂起经 `WorkflowOutput{INPUT_REQUIRED}` + `__interaction__` 信封出 ask_user 卡；应答经中断应答通道重放同一 tool call → `Invoke(InteractiveInput)` 恢复。**节点提交 + INTERACTION 挂起 = 两条路径共享的唯一协议**；诊断 runner 直发事件，聊天侧经桥/adapter 转发；聊天用 tool 的方式不变。
 | `diagnosis_semantics.go` | 业务语义判定（**纯函数**）：①组件清单关键字匹配（纯文本→component/表象）；②答案归属判定（自由文本→特征并入 or pending 应答）；③单活跃实例判定 | 零副作用、可独立单测；聊天侧第二阶段（§2.4 聊天恢复）复用同一单元 |
@@ -167,7 +169,7 @@ HTTP 恢复（runner 承担恢复执行者角色，协议同一）：
 外部工单与普通聊天走**同一 WS 通道**（本轮拍板）→ gateway web channel → transport `SendRequest/SendRequestNoWait`（E2A）→ agentserver，协议零改动：
 
 - 工单复用 web 前端的连接/帧协议/方法集（session.create、media.persist、document.persist、chat.send、history.get、chat.cancel），事件帧实时推送，history.get 为断线兜底；断开不触发取消（上游 Python/Go 一致，§7）；
-- 诊断模式（mode=agent.workflow.diagnosis）下节点产出经**跨节点提交**进入 session 输出流——聚合收口在 agentserver runner：按节点提交边界切段、整段发 chat.message，gateway 纯透传零改动；普通聊天不经 runner，adapter 原样转发，打字机效果不变（详见 §2.4 流式聚合与切段）；
+- 诊断模式（mode=agent.workflow.diagnosis）下节点产出经**跨节点提交**进入 session 输出流——聚合收口在 agentserver runner：按节点提交边界切段、整段发 chat.final，gateway 纯透传零改动；普通聊天不经 runner，adapter 原样转发，打字机效果不变（详见 §2.4 流式聚合与切段）；
 - 分流点在 agentserver envelope 层（收到 E2A 请求之后），gateway 只透传。
 
 ### 2.6 帧与结果纪律（防污染）
@@ -386,7 +388,7 @@ DiagnosisState（图状态强类型载体）{
 | `answers` 数组 | 结构化回答（工单系统按历史里 ask_user_question 载荷渲染自有 UI；含确认解决/未解决/组件选项） | 复用既有 `buildInteractiveInputFromAnswers` 拆包 → InteractiveInput → Invoke 恢复 |
 | 纯文本（query） | 自由文本 | 组件清单关键字匹配（命中填 component；未命中整段并入表象，下轮卡再列组件项，零 LLM）；关单后下发的确认解决同样以此形态到达 |
 
-**③ 结果读取 = 轮询既有历史接口，复用现网事件类型（本轮拍板，零自定义事件）**：
+**③ 结果读取 = WS 实时推送为主 + 历史重放兜底，复用现网事件类型（2026-11-27 拍板，零自定义事件）**：工单系统经同一 WS 连接接收 event 帧实时推送——命中方案/诊断结论 = 节点提交块 → `chat.final` 整段（每段恰好一条，delta 不外发，§2.4 v3）；挂起卡 = `chat.ask_user_question`（同一连接推送，无需轮询）；history.get 仅作断线重连兜底（记录自带 id/时间戳，幂等）：
 
 - 引导/确认挂起 → `chat.ask_user_question` 记录（AskUserQuestionPayload.questions：question/options/multi_select，含完整选项列表——与现网 ask_user 中断落盘形态一致，web 历史恢复可重弹卡）：
 
@@ -401,8 +403,8 @@ DiagnosisState（图状态强类型载体）{
 ```
 
 - 用户回答 → `chat.ask_user_answer`（answers 数组，question 绑定；含 selected_options/custom_input）；
-- 关闭沉淀完成 → `chat.final`（最终结论文本，白名单内正常消息）；
-- 外部工单系统轮询历史接口取增量（记录自带 id/时间戳，幂等）；**不感知内部 state 字段**——"当前等待什么" = 最新一条未配对的 ask_user_question；
+- 关闭沉淀完成 → `chat.final`（最终结论文本；实时推送与历史记录同一类型，白名单内正常消息）；
+- **不感知内部 state 字段**——"当前等待什么" = 最新一条未配对的 ask_user_question（实时 event 帧可见）；
 - **metadata 只留会话属性**（mode/channel_id/...），不写任何 workflow 结果——同普通聊天的属性刷新语义；
 - 前端事实（已核）：`historyRestore.ts` 白名单 `ALLOWED_ASSISTANT_EVENT_TYPES` 含 ask_user_question/answer 与 chat.final——ticket 会话在 web 打开可重弹挂起卡（运营可接管），无空泡渲染风险。
 
@@ -565,7 +567,10 @@ sequenceDiagram
     S->>W: Invoke(InteractiveInput) 引擎 checkpoint 重放续跑
     W->>W: 并入特征 → 就绪判定：表象✓组件✓ → KBSearchNode
     alt 历史库高置信单向
-        W->>W: 命中方案（正常流式输出，event 帧推给工单）→ ConfirmNode 轻卡挂起
+        W->>W: KBSearchNode 命中方案整段提交<br/>（跨节点提交，无 LLM 无 delta）
+        S->>S: runner：节点提交块 → chat.final（整段）
+        G-->>T: event{chat.final 命中方案全文}
+        W->>W: ConfirmNode 轻卡挂起
         W-->>S: GraphInterrupt（"问题解决了吗？"）
         S-->>G: event{chat.ask_user_question 确认卡}
         G-->>T: event 帧
@@ -575,9 +580,12 @@ sequenceDiagram
         S-->>G: event{chat.ask_user_question 判别卡}
         G-->>T: event 帧
     else 无命中
-        W->>W: scope 升级 history→business 重查<br/>→ 仍无果 → AgentNode 诊断（skill+日志原文）<br/>→ 结论流式输出 → ConfirmNode 挂起
+        W->>W: scope 升级 history→business 重查<br/>→ 仍无果 → AgentNode 诊断（skill+日志原文）<br/>→ 结论整段提交
+        S->>S: runner：节点提交块 → chat.final（整段）
+        G-->>T: event{chat.final 诊断结论全文}
+        W->>W: ConfirmNode 挂起
         W-->>S: GraphInterrupt
-        S-->>G: event{结论 + 确认卡}
+        S-->>G: event{chat.ask_user_question 确认卡}
         G-->>T: event 帧
     end
     Note over T: 断线兜底：history.get 取增量（记录幂等）
@@ -664,7 +672,7 @@ sequenceDiagram
 → {"type":"req","id":"5","method":"chat.send",
    "params":{"session_id":"web_xxx",
              "answers":[{"question":"问题发生在哪个组件？","selected_options":["push"],"custom_input":""}]}}
-← event{chat.ask_user_answer} + 方案/结论 event 帧 + 后续 ask_user 卡 event 帧
+← event{chat.ask_user_answer} + event{chat.final 方案/结论整段} + 后续 ask_user 卡 event 帧
 ← {"type":"res","id":"5","ok":true}
 ```
 
@@ -687,7 +695,7 @@ sequenceDiagram
 
 **语义要点**：
 - **工单与普通聊天同一 WS 逻辑**：同连接/同帧协议/同方法集，仅 agentserver envelope 层 mode 分流不同；方法集与上传限制细节以 §7.1 时序图与 §7.2 帧示例为准（帧协议：req/res/event 三种帧；附件双轨主备：media.persist/document.persist 为主通道，file.upload_chunk 为超限备通道，chat.send 只引用落盘记录）；
-- 事件帧实时推送（挂起卡、结论、chat.final 均推到同一连接）；history.get 为断线重连兜底；
+- 事件帧实时推送（命中方案/诊断结论 = 节点提交块 → `chat.final` 整段；挂起卡 = `chat.ask_user_question`；均推到同一连接）；history.get 为断线重连兜底；每段恰好一条 final，delta/中间 chunk 不外发（§2.4 v3）；
 - **断开不触发取消**（上游 Python/Go 一致，见 §7 开头）：断开后 workflow 继续跑到挂起/终态并落历史；真正取消须显式 `chat.cancel`；
 - "当前等待什么" = 最新一条未配对的 `chat.ask_user_question`（或 event 帧实时可见）；工单不感知内部 state 字段；
 - 补充信息（非当前卡应答的 chat.send）视为特征并入恢复输入（答案归属判定 §2.3）；

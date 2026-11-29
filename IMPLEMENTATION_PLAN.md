@@ -1561,3 +1561,27 @@ go test -cover -tags=!integration,!llm,!e2e ./...
 **实施顺序建议**（2026-11-28 30.1 设计拍板换序，编号不动）：30.1→**30.5**→30.2→30.3→30.4→30.6（后端串行；30.5 分帧通道提前，30.2 解析链直接吃真上传文件）→30.7→30.8（前端两批）→30.9（随各批补测试，收口批总验证）。每批独立提交、独立绿（build/vet/单测/集成）。📄 30.1 设计 `docs/superpowers/specs/2026-11-28-domain30-30.1-kbadmin-foundation-design.md`。
 
 > **30.4 回填登记**：检索聚合 use_generated_questions（问句向量命中→chunk_id 聚合回原文 + 召回来源徽标）⤵️30.6 · 三状态/问题管理前端消费 ⤵️30.8。偏差登记：D-30-4-1..4 见 spec §11；D-30-4-5 问句向量清理复用 embedStep DeleteIndex 双删（无新增 retrieval 侵入面）；D-30-4-6 Bleve doc_id keyword 分析器修复（uuid 分词潜伏缺陷）。📄 设计 `docs/superpowers/specs/2026-11-29-domain30-30.4-csv-enhance-design.md`。
+
+## 领域三十一：问题诊断工作流（ProblemDiagnosisWorkflow，新增能力域）
+
+> **无上游 Python 对应物**——三级链路（历史 KB→业务 KB→诊断 Agent）+ 图内中断 + 越用越准。📄 整体方案 `docs/superpowers/specs/2026-11-26-ticket-workflow-design.md`（决议 1-25 终版）。
+> 已拍板：统一图内中断（GraphInterrupt + checkpointer，恢复边界=同进程跨 Invoke，决议 23）· 双实例共享内核 · mode=agent.workflow.diagnosis（决议 25 命名收敛，不称 ticket 模式）· DiagnosisState 强类型图状态（决议 22）· scope 方向判定纯函数（决议 22）· SettleNode 表驱动（决议 22）· runner 同包三单元拆分（决议 22）· 流式切段 v3：段边界=节点提交边界，每段恰好一条 chat.final，delta 一律吞掉（决议 24）· 外部事件面 = chat.final / chat.ask_user_question / chat.error 零自定义事件 · 聊天模式经 react 中断桥以 diagnose_problem 单工具接入（同协议不同出口）。
+
+| 步骤 | 状态 | 内容 | 产出 | 参考 |
+|------|------|------|------|------|
+| 31.1 | ☐ | **地基：mode + 输入/状态强类型**：schema 常量 `agent.workflow.diagnosis` + modeClassifier.IsWorkflowMode 判前缀接线；ProblemInput 归一化结构（title/description/attachments/problem_id 四字段+校验，spec §4.3）；DiagnosisState 强类型图状态（Scope/Features/GuidanceRounds/HitDocIDs/QueryText/Trail + 序列化边界，spec §3.9） | `internal/swarm/schema/` · workflow 侧 `diagnosis_state.go` | spec §2.4 §3.9 §4.3 |
+| 31.2 | ☐ | **判定规则纯函数**：scope 方向判定 `判方向(召回候选, scope, guidance_rounds) → (单/多向/无命中, scope 转移动作)`（与 §3.3 状态转移表逐一对应，单测逐行覆盖）；组件清单关键字匹配 + 答案归属判定 + 单活跃实例判定（diagnosis_semantics.go，零副作用） | workflow 侧 `diagnosis_semantics.go` | spec §2.3 §2.4 §3.3 |
+| 31.3 | ☐ | **节点：IntentNode**：附件预处理（图片→视觉模型，日志只读元信息）+ 特征归集 + 就绪判定（表象+组件）+ 检索查询合成；固定模板中断卡（组件项带配置清单选项）挂起；跨节点提交整段产出 | workflow 组件 `intent_node` | spec §3.4 |
+| 31.4 | ☐ | **节点：GuidanceNode**：仅判别式引导（LLM 一次调用生成判别式澄清选项，文案来自历史根因分布与区分性特征）；GuidanceRounds 上限判定；挂起+恢复并入 | workflow 组件 `guidance_node` | spec §3.5 |
+| 31.5 | ☐ | **节点：KBSearchNode**：GraphRetriever 检索（scope 参数化 history/business 双库）；调方向判定纯函数产候选+转移；命中方案整段提交（无 LLM 无 delta）；hit_doc_ids 写图状态 | workflow 组件 `kbsearch_node` | spec §3.6 §3.9 |
+| 31.6 | ☐ | **节点：AgentNode**：诊断 DeepAgent（挂问题定位 skill + 按 path 读附件日志原文）；结论 delta 节点内攒段、完成时归并整段提交；演进信号随路径产出 | workflow 组件 `agent_node` | spec §3.7 |
+| 31.7 | ☐ | **节点：ConfirmNode**：统一汇点轻卡确认节点（KB 命中方案与 Agent 结论均汇入）；确认解决→SettleNode / 未解决→scope 升级重入；挂起即 GraphInterrupt | workflow 组件 `confirm_node` | spec §3.1 §3.2 |
+| 31.8 | ☐ | **节点：SettleNode**：三路径落库动作**表驱动**（scope+hit_doc_ids 查表，节点体零 if/else）；轻判重（表象向量超阈值同根因→+1，否则 AddDocuments 含三元组+长尾合并）；hit_count+1 零判重路径；演进信号作为表项注入（handleEvolutionFromSignals）；abandon 不沉淀不演进 | workflow 组件 `settle_node` | spec §3.8 §5.2 |
+| 31.9 | ☐ | **图装配**：六节点 PregelGraph 装配 + 条件边（AddConditionalConnection 消费方向判定结果，RouterNode 废除口径）；checkpointer 挂起/恢复全链（同进程跨 Invoke；图实例重建+状态重载+挂起点定位）；graph 编排注册（组件清单配置驱动） | workflow 包编排文件 | spec §3.2 §3.3 §5.5 |
+| 31.10 | ☐ | **诊断模式 runner 三单元**：runner.go（协议适配+恢复执行+流式聚合：节点提交块→chat.final / INTERACTION→ask_user 卡，delta 吞掉）；envelope 层 IsWorkflowMode 分流接线（handle_message 读 metadata mode，跳过 BuildInputs/记忆钩子/adapter）；history 追加与断线兜底 | `swarm/server/runtime/`（runner 三文件）+ `session_message_execute.go` 分流 | spec §2.4 §2.7 §4.2③ |
+| 31.11 | ☐ | **聊天模式接入（第二阶段）**：单工具 diagnose_problem（ProblemInput 参数，§4.3 同构）；react 中断桥接线（WorkflowOutput{INPUT_REQUIRED}+__interaction__ 信封，禁 tool result 回喂）；buildInteractiveInputFromAnswers ask_user 契约完整版缺口回填（custom_input/interrupt_id 寻址等，决议 14）；确认卡落盘 history 白名单回归 | `core/single_agent/agents/` + adapter | spec §2.4 §4.2④ |
+| 31.12 | ☐ | **测试收口**：单测 ≥85%（判定纯函数表驱动/切段聚合/答案归属，真实链路禁替身）；集成测试全链（建会话→引导→确认→落库→演进信号，真实跨 KB/agent/checkpointer ≥3 子系统过双层审计门禁；确认卡两态+轮数超限+同进程跨 Invoke 恢复必测）；全量回归零 FAIL | `tests/integration/` | spec §6.1 |
+
+**验证点**：工单 WS 建会话→附件落盘→首提挂起→结构化应答→命中方案整段 chat.final→确认卡→确认解决→历史库沉淀+演进信号全链可用；断线重连 history.get 补增量重弹卡；聊天模式 diagnose_problem 同链可用。
+
+**实施顺序**（自底向前）：31.1 地基 → 31.2 判定纯函数 → 31.3-31.8 六节点逐个（每节点独立提交独立绿）→ 31.9 图装配 → 31.10 诊断 runner → 31.11 聊天接入 → 31.12 测试收口。
