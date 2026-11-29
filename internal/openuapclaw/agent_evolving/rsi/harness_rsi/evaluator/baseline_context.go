@@ -107,7 +107,7 @@ func (c *BaselineJudgeContext) Validate(caseMapping map[string]any) (map[string]
 		}
 		expected, _ := manifest["files"].(map[string]any)
 		actual := map[string]any{}
-		filepath.Walk(artifactsDir, func(path string, info os.FileInfo, walkErr error) error {
+		_ = filepath.Walk(artifactsDir, func(path string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil || info.IsDir() {
 				return walkErr
 			}
@@ -224,7 +224,7 @@ func evidenceDigest(caseDir string) (string, error) {
 	artifactsDir := filepath.Join(caseDir, "artifacts")
 	if info, err := os.Stat(artifactsDir); err == nil && info.IsDir() {
 		var artifactFiles []string
-		filepath.Walk(artifactsDir, func(path string, info os.FileInfo, walkErr error) error {
+		_ = filepath.Walk(artifactsDir, func(path string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}

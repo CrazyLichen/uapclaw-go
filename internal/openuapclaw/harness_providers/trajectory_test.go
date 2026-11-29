@@ -65,7 +65,7 @@ func envelopeOptions(sequence int, ts float64, event harness_protocol.HarnessEve
 func attrsOf(st tracetest.SpanStub) map[string]string {
 	result := map[string]string{}
 	for _, a := range st.Attributes {
-		result[string(a.Key)] = a.Value.Emit()
+		result[string(a.Key)] = a.Value.String()
 	}
 	return result
 }
@@ -406,7 +406,7 @@ func TestObserve_脱敏与SchemaVersion(t *testing.T) {
 	rec.Close()
 	for _, st := range exp.GetSpans() {
 		for _, a := range st.Attributes {
-			value := a.Value.Emit()
+			value := a.Value.String()
 			if strings.Contains(value, "机密输入") || strings.Contains(value, "机密结果") {
 				t.Fatalf("内容未脱敏: %s = %q", string(a.Key), value)
 			}
@@ -451,16 +451,16 @@ func TestRequestParameterAttributes_映射(t *testing.T) {
 	}
 	got := requestParameterAttributeValues(event)
 	if v := got[observability.GenAIRequestTemperature]; v.Type() != attribute.FLOAT64 || v.AsFloat64() != 0.7 {
-		t.Fatalf("temperature 应为 float64(0.7): %v", v.Emit())
+		t.Fatalf("temperature 应为 float64(0.7): %v", v.String())
 	}
 	if v := got[observability.GenAIRequestStream]; v.Type() != attribute.BOOL || !v.AsBool() {
-		t.Fatalf("stream 应为 bool(true): %v", v.Emit())
+		t.Fatalf("stream 应为 bool(true): %v", v.String())
 	}
 	if v := got[observability.GenAIRequestMaxTokens]; v.Type() != attribute.INT64 || v.AsInt64() != 100 {
-		t.Fatalf("max_tokens 应为 int64(100): %v", v.Emit())
+		t.Fatalf("max_tokens 应为 int64(100): %v", v.String())
 	}
 	if v := got[observability.GenAIRequestStopSequences]; v.Type() != attribute.STRING || !strings.Contains(v.AsString(), "END") {
-		t.Fatalf("stop_sequences 漂移: %v", v.Emit())
+		t.Fatalf("stop_sequences 漂移: %v", v.String())
 	}
 }
 
@@ -474,10 +474,10 @@ func TestUsageAttributes_非nil才落盘(t *testing.T) {
 	}
 	got := usageAttributeValues(event)
 	if v := got[observability.GenAIUsageInputTokens]; v.Type() != attribute.INT64 || v.AsInt64() != 10 {
-		t.Fatalf("input tokens 应为 int64(10): %v", v.Emit())
+		t.Fatalf("input tokens 应为 int64(10): %v", v.String())
 	}
 	if v := got[observability.GenAIUsageOutputTokens]; v.Type() != attribute.INT64 || v.AsInt64() != 5 {
-		t.Fatalf("output tokens 应为 int64(5): %v", v.Emit())
+		t.Fatalf("output tokens 应为 int64(5): %v", v.String())
 	}
 	if _, has := got[observability.GenAIUsageCacheReadInputTokens]; has {
 		t.Fatal("nil usage 不得落盘")

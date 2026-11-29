@@ -471,7 +471,7 @@ func (d *ConversationSignalDetector) detectSkilllessUserFeedback(ctx context.Con
 // skilllessPatternFallback 仅在纠正线索命中时发出无归属反馈信号。
 // Python: _skillless_pattern_fallback（from_conv.py:430-434）。
 func (d *ConversationSignalDetector) skilllessPatternFallback(text string) []*EvolutionSignal {
-	if text == "" || correctionPattern.MatchString(text) == false {
+	if text == "" || !correctionPattern.MatchString(text) {
 		return nil
 	}
 	return []*EvolutionSignal{d.makeUserFeedbackSignal(text, "")}
@@ -747,20 +747,18 @@ func (d *ConversationSignalDetector) detectSkillFromToolCalls(toolCalls []map[st
 		} else if name == "skill_tool" {
 			// 尝试解析 arguments（12-04：经 toolCallArgumentsOf 兼容嵌套形态）
 			rawArgs := any(arguments)
-			if rawArgs != nil {
-				var argsDict map[string]any
-				if argsStr, ok := rawArgs.(string); ok {
-					if err := json.Unmarshal([]byte(argsStr), &argsDict); err != nil {
-						logger.Debug(logComponent).Err(err).Str("args", argsStr).
-							Msg("[ConversationSignalDetector] failed to parse skill_tool arguments")
-					}
-				} else if m, ok := rawArgs.(map[string]any); ok {
-					argsDict = m
+			var argsDict map[string]any
+			if argsStr, ok := rawArgs.(string); ok {
+				if err := json.Unmarshal([]byte(argsStr), &argsDict); err != nil {
+					logger.Debug(logComponent).Err(err).Str("args", argsStr).
+						Msg("[ConversationSignalDetector] failed to parse skill_tool arguments")
 				}
-				if argsDict != nil {
-					if v, ok := argsDict["skill_name"]; ok && v != nil {
-						skillName = fmt.Sprintf("%v", v)
-					}
+			} else if m, ok := rawArgs.(map[string]any); ok {
+				argsDict = m
+			}
+			if argsDict != nil {
+				if v, ok := argsDict["skill_name"]; ok && v != nil {
+					skillName = fmt.Sprintf("%v", v)
 				}
 			}
 		}

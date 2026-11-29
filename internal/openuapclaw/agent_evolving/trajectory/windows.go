@@ -772,9 +772,7 @@ func RebaseWindowChain(history, retained any) (*Trajectory, error) {
 	}
 	retainedObj, isTrajectory := retained.(*Trajectory)
 	retainedPayload := retained
-	if isTrajectory {
-		retainedObj = retained.(*Trajectory)
-	} else {
+	if !isTrajectory {
 		retainedObj = nil
 	}
 	retainedEvents := IterTrajectoryEvents(retainedPayload)

@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/schema"
-	cschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	tokeniface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -708,7 +707,7 @@ func (h *snapshotHistoryStub) AddMessages(_ context.Context, messages []llmschem
 	h.messages = append(h.messages, messages...)
 	return h.messages, nil
 }
-func (h *snapshotHistoryStub) GetContextWindow(_ context.Context, _ []llmschema.BaseMessage, _ []cschema.ToolInfoInterface, _ int, _ int, _ ...ceinterface.Option) (*ceinterface.ContextWindow, error) {
+func (h *snapshotHistoryStub) GetContextWindow(_ context.Context, _ []llmschema.BaseMessage, _ []schema.ToolInfoInterface, _ int, _ int, _ ...ceinterface.Option) (*ceinterface.ContextWindow, error) {
 	return nil, nil
 }
 func (h *snapshotHistoryStub) Statistic() *ceinterface.ContextStats { return nil }

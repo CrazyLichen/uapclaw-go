@@ -970,7 +970,8 @@ func spanDetail(span map[string]any) map[string]any {
 	item := spanCommon(span, true)
 	kind := fmt.Sprintf("%v", item["kind"])
 	attrs := trajectory.SpanAttributes(span)
-	if kind == "llm" {
+	switch kind {
+	case "llm":
 		promptsMsgs, completionsMsgs := trajectory.ReadLLMExchange(span)
 		model := strFromAny(attrs[obs.GenAIResponseModel])
 		if model == "" {
@@ -981,7 +982,7 @@ func spanDetail(span map[string]any) map[string]any {
 			"input_messages":  boundedMessages(promptsMsgs),
 			"output_messages": boundedMessages(completionsMsgs),
 		}
-	} else if kind == "tool" {
+	case "tool":
 		toolCall := trajectory.ReadToolCall(span)
 		toolDetail := map[string]any{
 			"name": strFromAny(toolCall["name"]),
@@ -994,7 +995,7 @@ func spanDetail(span map[string]any) map[string]any {
 			toolDetail["output"] = boundedValue(output, reviewDetailTextChars)
 		}
 		item["tool"] = toolDetail
-	} else {
+	default:
 		context := contextAttributes(span)
 		if len(context) > 0 {
 			item["context"] = context

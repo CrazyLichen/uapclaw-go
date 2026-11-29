@@ -28,7 +28,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/tracer"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/utils"
-	sutils "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/utils"
 	compability "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/ability"
 	workflow "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowconfig"
 
@@ -991,7 +990,8 @@ func (v *Vertex) Call(ctx context.Context, stateVal any, config any) (map[string
 		v.isStarted.Store(false)
 		v.isCallStarted.Store(false)
 	}()
-	nodeOutput, callErr := func() (any, error) {
+	var nodeOutput any
+	_, callErr := func() (any, error) {
 		// post_commit 分流（vertex.py:368-371）
 		if v.executable.PostCommit() {
 			if _, err := v.AtomicInvoke(ctx, map[string]any{
@@ -1117,7 +1117,7 @@ func (v *Vertex) sanitizeEndNodeInputs(ctx context.Context, inputs map[string]an
 	// ② 未执行分支清洗（vertex.py:450）
 	inputs = v.sanitizeUnexecutedBranchInputs(ctx, inputs, inputsSchema)
 	// ③ 非混合模式直接返回（vertex.py:451-452）
-	if !(v.hasCall && v.hasStreamCall) {
+	if !v.hasCall || !v.hasStreamCall {
 		return inputs
 	}
 	// ④ 流式输入 schema（vertex.py:453-457）
@@ -1329,7 +1329,7 @@ func (v *Vertex) postInvoke(ctx context.Context, results map[string]any) (map[st
 	// ② 双轨（vertex.py:544-551）：dict → get_by_schema；非 dict → transformer
 	if _, isDict := outputsSchema.(map[string]any); !isDict && outputsSchema != nil {
 		// Python 单一 Callable → Go 双断言（utils.MessageTransformer / state.Transformer）
-		if tr, ok := outputsSchema.(sutils.MessageTransformer); ok {
+		if tr, ok := outputsSchema.(utils.MessageTransformer); ok {
 			results = tr(results)
 		} else if tr, ok := outputsSchema.(state.Transformer); ok {
 			// Transformer 已按 workflow_state.py:127 契约收窄为 map[string]any，直接赋值
@@ -1425,13 +1425,13 @@ func (v *Vertex) postStream(ctx context.Context, resultsIter <-chan StreamChunk[
 	am := v.nodeSession.ActorManager()
 	// ② 输出 schema 双轨（vertex.py:594-598）
 	var outputSchema map[string]any
-	var outputTransformer sutils.MessageTransformer
+	var outputTransformer utils.MessageTransformer
 	if v.nodeConfig != nil && v.nodeConfig.StreamIOConfigs != nil {
 		os, _ := v.nodeConfig.StreamIOConfigs.OutputsSchema.(map[string]any)
 		outputSchema = os
 	}
 	if v.nodeConfig != nil && v.nodeConfig.StreamIOConfigs != nil {
-		if ot, ok := v.nodeConfig.StreamIOConfigs.OutputsSchema.(sutils.MessageTransformer); ok {
+		if ot, ok := v.nodeConfig.StreamIOConfigs.OutputsSchema.(utils.MessageTransformer); ok {
 			outputTransformer = ot
 		}
 	}

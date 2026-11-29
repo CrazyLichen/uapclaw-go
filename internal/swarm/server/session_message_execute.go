@@ -52,12 +52,12 @@ func (t *turnOutcomeTracker) observe(ev *runtime.RuntimeEvent) {
 	if ev.Payload != nil {
 		eventType, _ = ev.Payload["event_type"].(string)
 	}
-	switch {
-	case eventType == "chat.final":
+	switch eventType {
+	case "chat.final":
 		t.sawChatFinal = true
-	case eventType == "runtime.accepted":
+	case "runtime.accepted":
 		t.sawRuntimeAccepted = true
-	case eventType == "team.input.accepted" || eventType == "chat.processing_status_deferred":
+	case "team.input.accepted", "chat.processing_status_deferred":
 		t.sawTeamInputAccepted = true
 	default:
 		if _, ok := runtime.UserInteractionEvents[eventType]; ok {
@@ -131,7 +131,7 @@ func (s *AgentServer) ExecuteInternalSessionMessage(record *SessionMessageRecord
 		channelID = lowerCase(trimSpace(strOf(metadata["channel_id"])))
 	}
 	targetUnsupported := !ok || metadata == nil ||
-		!(s.sessionMessageModeClassifier.IsSingleAgentMode(mode) || s.sessionMessageModeClassifier.IsTeamMode(mode)) ||
+		(!s.sessionMessageModeClassifier.IsSingleAgentMode(mode) && !s.sessionMessageModeClassifier.IsTeamMode(mode)) ||
 		(channelID != "web" && channelID != "tui") ||
 		trimSpace(strOf(metadata["cron_id"])) != ""
 	if targetUnsupported {

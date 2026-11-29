@@ -146,7 +146,7 @@ func SynthesizeSpeech(text string, useJoyaiVoice bool) ([]byte, string, string) 
 		logger.Error(logComponent).Err(err).Str("stage", "tts").Str("endpoint", endpoint).Msg("TTS 请求失败")
 		panicOrError(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		logger.Error(logComponent).Str("stage", "tts").Int("status", resp.StatusCode).Msg("TTS 非成功状态码")
 		panicOrError(fmt.Errorf("TTS 请求失败 (%d)", resp.StatusCode))

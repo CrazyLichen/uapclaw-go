@@ -248,9 +248,7 @@ func TestPrepareRuntimeEvidence_清单与日志拷贝(t *testing.T) {
 	if row["status"] != "available" || row["records_copied"] != 2 {
 		t.Fatalf("日志拷贝不符: %v", row)
 	}
-	if row["source_line"] != nil {
-		// source_line 在 record 内，row 上没有——确认 row 有 path
-	}
+	// source_line 在 record 内，row 上没有；仅确认 row 有 path
 	if row["path"] != "runtime_evidence/invocation_001.jsonl" {
 		t.Fatalf("拷贝路径不符: %v", row["path"])
 	}
@@ -367,7 +365,7 @@ func TestCopyLog_超预算尾先头后(t *testing.T) {
 	// 构造 3 行日志，每行 ~100 字节；预算 250（头 125 尾 125）
 	var sb strings.Builder
 	for i := 1; i <= 3; i++ {
-		sb.WriteString(fmt.Sprintf("{\"n\": %d, \"pad\": \"%s\"}\n", i, strings.Repeat("p", 80)))
+		fmt.Fprintf(&sb, "{\"n\": %d, \"pad\": \"%s\"}\n", i, strings.Repeat("p", 80))
 	}
 	source := filepath.Join(dir, "big.jsonl")
 	if err := os.WriteFile(source, []byte(sb.String()), 0o644); err != nil {

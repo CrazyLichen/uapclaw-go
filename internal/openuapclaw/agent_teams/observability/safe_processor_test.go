@@ -104,6 +104,6 @@ func TestInitObservability_附加处理器panic不炸主链路(t *testing.T) {
 
 // TestNewSafeProcessor_包装后接口完整 safeProcessor 保持 SpanProcessor 接口语义。
 func TestNewSafeProcessor_包装后接口完整(t *testing.T) {
-	var _ sdktrace.SpanProcessor = newSafeProcessor(&recordingProcessor{})
-	var _ trace.TracerProvider = provider // 编译期哨兵：provider 类型未变
+	var _ sdktrace.SpanProcessor = newSafeProcessor(&recordingProcessor{}) //nolint:staticcheck // QF1011 省略类型会失去接口可赋值断言语义，编译期哨兵必须显式类型
+	var _ trace.TracerProvider = provider                                  //nolint:staticcheck // QF1011 省略类型会失去可赋值断言语义，编译期哨兵必须显式类型；provider 类型未变
 }

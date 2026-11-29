@@ -208,7 +208,7 @@ func ValidateActionPolicy(action any, selectedRoles map[string]bool) ActionPolic
 	}
 
 	// Python: candidate_query / install_ref 规则
-	if candidateQuery != "" && !(actionGroup == "skill" && operation == "search") {
+	if candidateQuery != "" && (actionGroup != "skill" || operation != "search") {
 		errs = append(errs, "candidate_query must be empty")
 	}
 	if installRef != "" {

@@ -360,21 +360,22 @@ func (s *TaskService) Modify(owner, session, taskID, commandID string, change Ta
 			return nil
 		}
 		if revision != numInt(task["revision"]) || task["successor_id"] != nil {
-			return fmt.Errorf("Task revision changed; query the current task: %w", TaskRevisionConflict)
+			return fmt.Errorf("Task revision changed; query the current task: %w", ErrTaskRevisionConflict)
 		}
 		status := toString(task["status"])
 		if status != "queued" && status != "running" && status != "completed" {
 			return errors.New("This task cannot accept modifications")
 		}
 		entry := map[string]any{"id": commandID, "instruction": strings.TrimSpace(instruction), "state": "pending"}
-		if status == "queued" {
+		switch status {
+		case "queued":
 			// 与派发认领同一事务：准入处无丢失更新（对齐 :292 注释）
 			if len(toString(task["instruction"]))+len(instruction) > 15970 {
 				return errors.New("Accumulated task instruction exceeds 16000 characters")
 			}
 			task["instruction"] = toString(task["instruction"]) + "\nUser modification: " + strings.TrimSpace(instruction)
 			entry["state"] = "queued_input_updated"
-		} else if status == "completed" {
+		case "completed":
 			child, err := s.successor(db, task, strings.TrimSpace(instruction))
 			if err != nil {
 				return err
@@ -448,9 +449,10 @@ func (s *TaskService) Cancel(ctx context.Context, owner, session, taskID, comman
 			return err
 		}
 		message := "任务已经结束，未执行新的取消操作。"
-		if newStatus == "cancelling" {
+		switch newStatus {
+		case "cancelling":
 			message = "取消已受理，正在等待执行停止；尚未确认停止。"
-		} else if newStatus == "cancelled" {
+		case "cancelled":
 			message = "任务已取消。"
 		}
 		receipt = map[string]any{
@@ -528,7 +530,7 @@ func (s *TaskService) Reorder(owner, session, taskID string, revision int, befor
 			return err
 		}
 		if version != revision {
-			return fmt.Errorf("Queue changed; query before reordering: %w", QueueVersionConflict)
+			return fmt.Errorf("Queue changed; query before reordering: %w", ErrQueueVersionConflict)
 		}
 		queued, err := txRows(db, owner, session)
 		if err != nil {
@@ -841,7 +843,7 @@ func (s *TaskService) kickLocked() {
 	activeCount := 0
 	for _, t := range active {
 		status := toString(t["status"])
-		if status != "unknown" && !(status == "waiting_user" && truthy(t["execution_settled"])) {
+		if status != "unknown" && (status != "waiting_user" || !truthy(t["execution_settled"])) {
 			activeCount++
 		}
 	}
@@ -1393,9 +1395,10 @@ func (s *TaskService) drain(ctx context.Context, admitted map[string]any) {
 				continue
 			}
 			state := toString(change["state"])
-			if state == "claimed" {
+			switch state {
+			case "claimed":
 				change["state"] = "unknown"
-			} else if state == "pending" {
+			case "pending":
 				cs := toString(current["status"])
 				if cs != "waiting_user" && cs != "queued" {
 					change["state"] = "rejected"

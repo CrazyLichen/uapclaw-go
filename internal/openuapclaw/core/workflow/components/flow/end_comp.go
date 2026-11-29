@@ -801,7 +801,7 @@ func (b *TemplateBatchProcessor) Render(ctx context.Context, extra map[string]an
 		if chunk.Err != nil {
 			return "", chunk.Err
 		}
-		sb.WriteString(fmt.Sprintf("%v", chunk.Val.Data))
+		fmt.Fprintf(&sb, "%v", chunk.Val.Data)
 	}
 	return sb.String(), nil
 }

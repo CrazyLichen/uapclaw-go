@@ -17,7 +17,6 @@ import (
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	sessioninteraction "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	sessionstream "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	interruptpkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interrupt"
@@ -945,7 +944,7 @@ func (h *DeepAgentHarness) consumeChunk(
 	ctx context.Context,
 	turn *harness_providers.PendingTurn,
 	state *turnState,
-	chunk stream.Schema,
+	chunk sessionstream.Schema,
 ) error {
 	outChunk, ok := chunk.(sessionstream.OutputSchema)
 	if !ok {

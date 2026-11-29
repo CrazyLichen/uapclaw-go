@@ -94,7 +94,7 @@ func NewTrainingExclusionRecord(exclusionID, trainingDomain, sourceArtifactID, r
 		}
 	}
 	if record.SchemaVersion != TrainingExclusionSchemaVersion ||
-		finiteTimestamp(createdAt) == false || createdAt < 0 {
+		!finiteTimestamp(createdAt) || createdAt < 0 {
 		return nil, fmt.Errorf("training exclusion contract failed")
 	}
 	if _, err := ProjectIDForScope(contextScope); err != nil {
@@ -309,8 +309,9 @@ func (c *TopicStarterOutcomeCollector) matchSummaryPair(earlier, later *SessionS
 func collectorTimestamp(value any) *float64 {
 	switch v := value.(type) {
 	case int:
+		// int 转 float64 后不可能为 Inf/NaN，仅保留负数判断
 		f := float64(v)
-		if math.IsInf(f, 0) || math.IsNaN(f) || f < 0 {
+		if f < 0 {
 			return nil
 		}
 		return &f
@@ -1304,8 +1305,8 @@ func (c *TopicStarterOutcomeCollector) Collect(exposureWindow *[2]float64) (*Out
 	boundEvents := eventPages(c.store, "session_bound", c.maxBoundEvents)
 	if exposureWindow != nil {
 		start, end := exposureWindow[0], exposureWindow[1]
-		if !(math.IsInf(start, 0) == false && math.IsInf(end, 0) == false &&
-			math.IsNaN(start) == false && math.IsNaN(end) == false &&
+		if !(!math.IsInf(start, 0) && !math.IsInf(end, 0) &&
+			!math.IsNaN(start) && !math.IsNaN(end) &&
 			0 <= start && start < end) {
 			return nil, fmt.Errorf("invalid exposure collection window")
 		}

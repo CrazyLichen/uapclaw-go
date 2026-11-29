@@ -1005,7 +1005,7 @@ func (h *questionerDirectReplyHandler) invokeLLMForExtraction(ctx context.Contex
 	cleaned = strings.TrimSpace(cleaned)
 	jsonFence := regexp.MustCompile("(?i)^\\s*```json\\s*|\\s*```\\s*$")
 	cleaned = jsonFence.ReplaceAllString(cleaned, "")
-	squoteFence := regexp.MustCompile("(?i)^\\s*'''json\\s*|\\s*'''\\s*$")
+	squoteFence := regexp.MustCompile(`(?i)^\s*'''json\s*|\s*'''\s*$`)
 	cleaned = squoteFence.ReplaceAllString(cleaned, "")
 	if err := json.Unmarshal([]byte(strings.TrimSpace(cleaned)), &result); err != nil {
 		logger.Error(logger.ComponentAgentCore).

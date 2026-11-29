@@ -305,11 +305,11 @@ func TestAccumulator_terminal六分支(t *testing.T) {
 
 	// aborted（reason.kind=user）→ USER_ABORT
 	acc.lastTurnReason = map[string]any{"reason": map[string]any{"kind": "user"}}
-	kind, result = run(strPtr("aborted"))
+	_, result = run(strPtr("aborted"))
 	assert.Equal(t, harnessprotocol.TurnTerminationKindUserAbort, result.Termination.Kind)
 
 	// interrupted → PROVIDER
-	kind, result = run(strPtr("interrupted"))
+	_, result = run(strPtr("interrupted"))
 	assert.Equal(t, harnessprotocol.TurnTerminationKindProvider, result.Termination.Kind)
 
 	// error → provider 错误码
@@ -327,7 +327,7 @@ func TestAccumulator_terminal六分支(t *testing.T) {
 	assert.Equal(t, "protocol", *result.Error.Category)
 
 	// 未知 finish_reason → DSH_UNKNOWN_FINISH_REASON
-	kind, result = run(strPtr("weird"))
+	_, result = run(strPtr("weird"))
 	assert.Equal(t, "DSH_UNKNOWN_FINISH_REASON", *result.Error.Code)
 }
 

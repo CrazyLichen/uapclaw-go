@@ -99,7 +99,7 @@ func TestReviewListReadExperiences(t *testing.T) {
 	assert.Equal(t, 1, data["total_count"])
 
 	// read + evidence 记账
-	result, err = tools[2].Invoke(ctx, map[string]any{
+	_, err = tools[2].Invoke(ctx, map[string]any{
 		"evolution_review_ref": launch.EvolutionReviewRef,
 		"conversation_id":      "sess1",
 		"record_ids":           []any{"ev_r1"},

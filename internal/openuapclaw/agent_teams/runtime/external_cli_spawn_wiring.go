@@ -9,7 +9,6 @@ package runtime
 import (
 	"context"
 	"fmt"
-	externalbackends "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/external"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	agent "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/agent"
@@ -37,9 +36,9 @@ func WireExternalCliSpawn() {
 		BuildMemberSystemPrompt:     buildMemberSystemPrompt,
 		BuildCliRuntime:             buildExternalCliRuntime,
 		BackendFor:                  backendViewFor,
-		TeamModelToExternal:         externalbackends.TeamModelConfigToExternal,
-		ProviderTakesEndpointModels: externalbackends.ProviderTakesEndpointModels,
-		TakesAuthFallback:           externalbackends.TakesAuthFallback,
+		TeamModelToExternal:         external.TeamModelConfigToExternal,
+		ProviderTakesEndpointModels: external.ProviderTakesEndpointModels,
+		TakesAuthFallback:           external.TakesAuthFallback,
 		NormalizeSkills:             normalizeSkillsShim,
 		InstallSkills:               installSkillsShim,
 		BindOrchestration:           bindExternalMemberOrchestration,
@@ -185,7 +184,7 @@ func buildExternalCliRuntime(ctx context.Context, rtc *atschema.TeamRuntimeConte
 
 // backendViewFor 后端能力视图（Python: backend_for(ctx.cli_agent)）。
 func backendViewFor(cliAgent string) *spawn.ExternalCliBackendView {
-	b := externalbackends.BackendFor(cliAgent)
+	b := external.BackendFor(cliAgent)
 	if b == nil {
 		return nil
 	}

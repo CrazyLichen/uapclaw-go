@@ -102,10 +102,10 @@ type StructuredOutputExhaustedError = memberoptimizer.StructuredOutputExhaustedE
 type StructuredInvokeParams = memberoptimizer.StructuredInvokeParams
 
 // fencedMappingRE 代码围栏内映射提取。Python: output.py:16-18 _FENCED_MAPPING_RE。
-var fencedMappingRE = regexp.MustCompile("(?is)```(?:json|yaml|yml)?\\s*(\\{[\\s\\S]*?\\})\\s*```")
+var fencedMappingRE = regexp.MustCompile(`(?is)\x60{3}(?:json|yaml|yml)?\s*(\{[\s\S]*?\})\s*\x60{3}`)
 
 // bareMappingRE 裸映射提取。Python: output.py:19 _BARE_MAPPING_RE。
-var bareMappingRE = regexp.MustCompile("(?s)(\\{[\\s\\S]*\\})")
+var bareMappingRE = regexp.MustCompile(`(?s)(\{[\s\S]*\})`)
 
 // jsonFencePrefixRE JSON 围栏前缀匹配。Python: output.py:62 re.match(r"```json\s+", stripped, re.I)。
 var jsonFencePrefixRE = regexp.MustCompile("(?i)^```json\\s+")
@@ -207,7 +207,7 @@ func InvokeMemberOptimizerAgentStructured(ctx context.Context, params Structured
 	attempt := 0
 	message := params.UserMessage
 	lastError := ""
-	previous := map[string]any{}
+	var previous map[string]any
 	rawText := ""
 	tracker := params.FeedbackTracker
 	if tracker == nil {
@@ -455,7 +455,7 @@ func pyJSONQuote(s string) string {
 			b.WriteString(`\f`)
 		default:
 			if r < 0x20 {
-				b.WriteString(fmt.Sprintf(`\u%04x`, r))
+				fmt.Fprintf(&b, `\u%04x`, r)
 			} else {
 				b.WriteRune(r)
 			}

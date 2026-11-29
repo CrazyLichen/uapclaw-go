@@ -13,23 +13,23 @@ import (
 func TestTopicStarterOutcomeCollectorBinding(t *testing.T) {
 	store := newTestStore(t)
 	// 负边界拒绝
-	if _, err := NewTopicStarterOutcomeCollector(nil, store, nil, nil, nil,
+	if _, err := NewTopicStarterOutcomeCollector(context.TODO(), store, nil, nil, nil,
 		-1, 100, 10, 10, nil, "", ""); err == nil {
 		t.Fatalf("negative bounds should fail")
 	}
 	// matcher 无 id/version 拒绝
 	matcher := func(earlier, later *SessionSummaryArtifact) (bool, error) { return false, nil }
-	if _, err := NewTopicStarterOutcomeCollector(nil, store, nil, nil, nil,
+	if _, err := NewTopicStarterOutcomeCollector(context.TODO(), store, nil, nil, nil,
 		0, 100, 10, 10, matcher, "", ""); err == nil {
 		t.Fatalf("matcher without binding should fail")
 	}
 	// 绑定完整 → 通过
-	if _, err := NewTopicStarterOutcomeCollector(nil, store, nil, nil, nil,
+	if _, err := NewTopicStarterOutcomeCollector(context.TODO(), store, nil, nil, nil,
 		0, 100, 10, 10, matcher, "m", "v1"); err != nil {
 		t.Fatalf("complete binding: %v", err)
 	}
 	// 无 matcher 但带 id 拒绝
-	if _, err := NewTopicStarterOutcomeCollector(nil, store, nil, nil, nil,
+	if _, err := NewTopicStarterOutcomeCollector(context.TODO(), store, nil, nil, nil,
 		0, 100, 10, 10, nil, "m", ""); err == nil {
 		t.Fatalf("id without matcher should fail")
 	}

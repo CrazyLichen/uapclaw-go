@@ -101,7 +101,7 @@ func (b *SingleHarnessExecutionBackend) Execute(ctx context.Context, params Exec
 	var agent *harness.DeepAgent
 	workspaceDir := filepath.Join(absPath(params.OutputDir), "workspace")
 	roleName := ""
-	workspaceBefore := map[string]map[string]any{}
+	var workspaceBefore map[string]map[string]any
 	workspaceAfter := map[string]map[string]any{}
 	var controlledSkillTreatment *ControlledSkillTreatmentRail
 	var skillUseRails []*RSISkillUseRail
@@ -111,7 +111,7 @@ func (b *SingleHarnessExecutionBackend) Execute(ctx context.Context, params Exec
 	rootRecording := false
 	var sysOperation sysop.SysOperation
 	caseRoot := absPath(params.OutputDir)
-	runtimeConfig := map[string]any{}
+	var runtimeConfig map[string]any
 
 	swebenchDict, isSwebench := params.Case["swebench"].(map[string]any)
 

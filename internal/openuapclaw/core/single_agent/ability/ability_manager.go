@@ -1689,7 +1689,7 @@ func (am *AbilityManager) pauseClientToolCall(toolCall *llmschema.ToolCall, tag 
 	// Python: L1502-1515 client_tool = self._client_tool(card, tag) →
 	// client_request = await client_tool.build_request(arguments, context)
 	// except ClientToolUnavailable → logger.info + client_tool_unavailable_output
-	var clientRequest map[string]any = map[string]any{}
+	clientRequest := map[string]any{}
 	clientTool := am.clientToolOf(card, tag)
 	if clientTool != nil {
 		built, buildErr := clientTool.BuildRequest(arguments, &tool.ClientToolContext{

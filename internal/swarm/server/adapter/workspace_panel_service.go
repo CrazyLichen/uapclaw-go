@@ -189,7 +189,7 @@ func (s *WorkspaceService) PreviewFile(relativePath string, maxBytes any) (map[s
 	if oerr != nil {
 		return nil, &WorkspaceError{Code: "INTERNAL_ERROR", Message: oerr.Error()}
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 	// 只读前 limit(+1) 字节，避免超大文件整文件进内存导致 OOM。
 	sample := make([]byte, limit+1)
 	n, _ := handle.Read(sample)

@@ -93,7 +93,7 @@ func (s *TaskService) Create(params map[string]any) (map[string]any, error) {
 		}
 	}
 	webProxy := normalizeWebProxy(params["web_proxy"])
-	if webProxy != nil && !(*scenario == ScenarioArtifact && *artifactType == ArtifactTypePaper) {
+	if webProxy != nil && (*scenario != ScenarioArtifact || *artifactType != ArtifactTypePaper) {
 		return nil, NewBadRequest("web_proxy 仅支持论文优化", nil)
 	}
 	// 场景字段校验（web §6.1 规则②③）。

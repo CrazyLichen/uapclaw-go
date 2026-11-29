@@ -790,8 +790,9 @@ func (s *SessionMessageService) BeginTargetDelete(ctx context.Context, targetSes
 	deadline := time.After(targetDeleteStopTimeoutSeconds * time.Second)
 	done := make(chan struct{})
 	go func() {
-		s.targetStateMu.Lock()
-		s.targetStateMu.Unlock()
+		//nolint:staticcheck // SA2001 空临界区是有意的锁屏障：等待在飞 enqueue 释放 target_state_mu
+		s.targetStateMu.Lock()   //nolint:staticcheck // SA2001
+		s.targetStateMu.Unlock() //nolint:staticcheck // SA2001
 		close(done)
 	}()
 	select {
@@ -1608,9 +1609,7 @@ func (s *SessionMessageService) executeClaimed(workerCtx context.Context, worker
 // Python: _consume_target :1278-1297 finally
 func (s *SessionMessageService) finalizeClaim(worker *deliveryWorker, claimed *SessionMessageRecord, inputMode string, acquired bool, targetSessionID, runID string, waitingConfirmed, submissionRejected bool) {
 	s.workersMu.Lock()
-	if _, ok := s.executingWorkers[claimed.MessageID]; ok {
-		delete(s.executingWorkers, claimed.MessageID)
-	}
+	delete(s.executingWorkers, claimed.MessageID)
 	s.workersMu.Unlock()
 	if s.onAbandonedWait != nil && !waitingConfirmed && !submissionRejected {
 		_ = s.onAbandonedWait(claimed)
@@ -1661,7 +1660,7 @@ func isValidSessionID(sessionID string) bool {
 		return false
 	}
 	for _, r := range sessionID {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_' {
 			return false
 		}
 	}

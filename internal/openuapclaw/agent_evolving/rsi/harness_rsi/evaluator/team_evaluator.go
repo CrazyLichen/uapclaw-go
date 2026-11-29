@@ -357,7 +357,7 @@ func (te *TeamEvaluator) EvaluateBatch(ctx context.Context, cases []map[string]a
 				}
 				retryHistory = append(retryHistory,
 					caseRetryRecord{Attempt: attempt + 1, Error: transient})
-				os.RemoveAll(caseOutputDir)
+				_ = os.RemoveAll(caseOutputDir)
 				time.Sleep(backoffDelay(attempt))
 				continue
 			}
@@ -369,7 +369,7 @@ func (te *TeamEvaluator) EvaluateBatch(ctx context.Context, cases []map[string]a
 			}
 			retryHistory = append(retryHistory,
 				caseRetryRecord{Attempt: attempt + 1, Error: transient})
-			os.RemoveAll(caseOutputDir)
+			_ = os.RemoveAll(caseOutputDir)
 			time.Sleep(backoffDelay(attempt))
 		}
 		// 重试历史落盘（Python L211-216）。
@@ -602,7 +602,7 @@ func pathIdentity(pathValue string) map[string]string {
 	} else if isDir(path) {
 		hasher := sha256.New()
 		var children []string
-		filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() {
 				children = append(children, p)
 			}

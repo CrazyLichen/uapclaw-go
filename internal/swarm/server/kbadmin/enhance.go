@@ -212,14 +212,14 @@ func isDigits(s string) bool {
 // fallbackSummary 摘要降级兜底（WK first_chunk/empty）：首 chunk 前 512 字；
 // 无 chunk 返回空串（fallback=empty）
 func fallbackSummary(job *ParseJob) string {
-	for _, ch := range job.chunks {
-		text := ch.Text
-		if len(text) > enhanceSummaryTruncate {
-			text = text[:enhanceSummaryTruncate]
-		}
-		return text
+	if len(job.chunks) == 0 {
+		return ""
 	}
-	return ""
+	text := job.chunks[0].Text
+	if len(text) > enhanceSummaryTruncate {
+		text = text[:enhanceSummaryTruncate]
+	}
+	return text
 }
 
 // writeChunkQuestions 单 chunk 问题列表落 QuestionsJSON（qs 空/序列化失败落 "[]"）

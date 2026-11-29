@@ -198,9 +198,11 @@ func driveNodeSpec(t *testing.T, v *Vertex, parent *fakeInnerSession, spec *work
 }
 
 func TestInit_主干默认能力(t *testing.T) {
+	// testCtxKey 自定义 context key 类型（SA1029：禁止空匿名结构体作 key）
+	type testCtxKey struct{}
 	cfg := config.NewSessionConfig(context.Background())
 	cfg.SetEnvs(map[string]any{constants.CompStreamCallTimeoutKey: 3.5})
-	ctxVal := context.WithValue(context.Background(), struct{}{}, "v")
+	ctxVal := context.WithValue(context.Background(), testCtxKey{}, "v")
 	parent := &fakeInnerSession{cfg: cfg, st: state.NewInMemoryWorkflowState(), id: "s1"}
 	exe := &fakeVertexExecutable{}
 	v := NewVertex("n1", exe)

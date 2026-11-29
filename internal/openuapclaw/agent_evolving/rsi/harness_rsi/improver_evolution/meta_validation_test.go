@@ -324,7 +324,7 @@ func TestRequiredMetrics_全分支(t *testing.T) {
 	}
 	// 指标缺失
 	rec["metrics"] = map[string]any{"other": 1.0}
-	got, issues = requiredMetrics("a", rec, "baseline", []string{"top_m_gain"})
+	_, issues = requiredMetrics("a", rec, "baseline", []string{"top_m_gain"})
 	if len(issues) != 1 || issues[0]["code"] != "missing_required_metric" || issues[0]["metric"] != "top_m_gain" {
 		t.Fatalf("unexpected: %v", issues)
 	}
@@ -449,7 +449,6 @@ func TestPromotionDecision_全分支(t *testing.T) {
 	}
 
 	// 回归率上升
-	dec = promotionDecision("live_generation", mk(0.1, 0.01, 0.1), 4, th)
 	// 先构造比率上升输入
 	rateMacro := mk(0.1, 0.01, 0.1)
 	rateMacro["regression_failure_rate"]["delta"] = 0.01
@@ -516,8 +515,9 @@ func TestPairedMetaValidate_空结果与指纹相同(t *testing.T) {
 	if !contains(codes, "identical_improver_policy_digest") {
 		t.Fatalf("unexpected: %v", codes)
 	}
-	if !contains(codes, "empty_checkpoint_results") == false {
-		// 此处两侧非空，不应含 empty
+	// 此处两侧非空，不应含 empty
+	if contains(codes, "empty_checkpoint_results") {
+		t.Fatalf("unexpected: %v", codes)
 	}
 }
 

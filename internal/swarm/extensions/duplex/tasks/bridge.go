@@ -111,7 +111,8 @@ func (e *GatewayTaskEndpoint) Execute(command map[string]any) (map[string]any, e
 		} else if task["execution_bound"] != true {
 			return errors.New("Task execution is not bound")
 		}
-		if action == "claim" {
+		switch action {
+		case "claim":
 			if task["checkpoint_open"] != true {
 				return errors.New("TASK_EXECUTION_BINDING_CLOSED")
 			}
@@ -125,7 +126,7 @@ func (e *GatewayTaskEndpoint) Execute(command map[string]any) (map[string]any, e
 			}
 			task["changes"] = changes
 			result = map[string]any{"changes": pendingOnly(changes)}
-		} else if action == "context_written" || action == "observed" {
+		case "context_written", "observed":
 			if task["checkpoint_open"] != true {
 				return errors.New("TASK_EXECUTION_BINDING_CLOSED")
 			}
@@ -146,9 +147,9 @@ func (e *GatewayTaskEndpoint) Execute(command map[string]any) (map[string]any, e
 				changes = append(changes, change)
 			}
 			task["changes"] = changes
-		} else if action == "close" {
+		case "close":
 			task["checkpoint_open"] = false
-		} else if action == "settle" {
+		case "settle":
 			if task["checkpoint_open"] == true {
 				return errors.New("Task invocation is still open")
 			}

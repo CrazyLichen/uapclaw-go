@@ -85,7 +85,7 @@ func SnapshotFiles(root string, relPaths []string) map[string]string {
 		}
 		// Python: if candidate.is_dir(): rglob sorted
 		var files []string
-		filepath.Walk(candidate, func(path string, info os.FileInfo, err error) error {
+		_ = filepath.Walk(candidate, func(path string, info os.FileInfo, err error) error {
 			if err == nil && !info.IsDir() {
 				files = append(files, path)
 			}
@@ -401,7 +401,7 @@ func BuildDeclaredFileContext(actionWorktree string, declaredPaths []string, max
 		// Python: if candidate.is_dir(): 目录遍历（前 20 文件截断）
 		if info.IsDir() {
 			var files []string
-			filepath.Walk(absCandidate, func(path string, f os.FileInfo, e error) error {
+			_ = filepath.Walk(absCandidate, func(path string, f os.FileInfo, e error) error {
 				if e == nil && !f.IsDir() {
 					files = append(files, path)
 				}

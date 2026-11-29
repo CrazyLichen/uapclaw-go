@@ -22,7 +22,7 @@ const (
 
 	// bidiControlChars 双向文本控制字符（BIDI），从名字中静默剔除。
 	// Python: attachment_safety.py:27 _BIDI_CONTROL_CHARS。
-	bidiControlChars = "[‎‏‪-‮⁦-⁩]"
+	bidiControlChars = "[\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 
 	// unsafeSessionChars 会话目录名只允许字母数字点下划线连字符。
 	// Python: attachment_safety.py:30 _UNSAFE_SESSION_CHARS。

@@ -185,7 +185,7 @@ func failureReasonFromMapping(m map[string]any, fallback string) string {
 // failureReasonFromStruct 对齐 Python 属性分支（reflect 读同名字段）。
 func failureReasonFromStruct(value any, fallback string) string {
 	rv := reflect.ValueOf(value)
-	for rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return truncateReason(fallback)
 		}

@@ -33,7 +33,6 @@ import (
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
-	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
 	saprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation"
 	harnessinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
@@ -2827,7 +2826,7 @@ func (r *SkillEvolutionRail) GetCallbacks() map[agentinterfaces.AgentCallbackEve
 // Python: getattr(getattr(ctx, "inputs", None), "system_prompt_builder", None)
 // 回落 getattr(getattr(ctx, "agent", None), "system_prompt_builder", None)。
 // 偏差（语言层）：Go EventInputs 无 system_prompt_builder 属性，恒走 agent 分支。
-func (r *SkillEvolutionRail) builderFromContext(cbc *agentinterfaces.AgentCallbackContext) saprompt.SystemPromptBuilderInterface {
+func (r *SkillEvolutionRail) builderFromContext(cbc *agentinterfaces.AgentCallbackContext) saprompts.SystemPromptBuilderInterface {
 	if cbc == nil {
 		return nil
 	}

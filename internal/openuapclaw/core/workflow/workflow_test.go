@@ -6,7 +6,6 @@ import (
 	"fmt"
 	graph "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph"
 	graphexe "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/executable"
-	pregelselect "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/pregel"
 	"strings"
 	"testing"
 	"time"
@@ -703,7 +702,7 @@ func (f *realSubStreamComposable) OnStream(ctx context.Context, inputs map[strin
 func TestAddConditionalConnection_装配(t *testing.T) {
 	w := NewWorkflow(nil)
 	w.SetStartComp("start", newRespComp("s", false), nil, nil, nil)
-	router := pregelselect.SelectorFunc(func(ctx context.Context, state any) ([]string, error) {
+	router := pregel.SelectorFunc(func(ctx context.Context, state any) ([]string, error) {
 		return []string{"end"}, nil
 	})
 	w.AddConditionalConnection("start", router)

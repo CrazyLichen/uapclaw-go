@@ -348,21 +348,21 @@ func WriteImproverPolicy(path string, policy *VersionedImproverPolicy) (string, 
 	}
 	temporaryPath := temporary.Name()
 	if _, err := temporary.Write(data); err != nil {
-		temporary.Close()
-		os.Remove(temporaryPath)
+		_ = temporary.Close()
+		_ = os.Remove(temporaryPath)
 		return "", err
 	}
 	if err := temporary.Sync(); err != nil {
-		temporary.Close()
-		os.Remove(temporaryPath)
+		_ = temporary.Close()
+		_ = os.Remove(temporaryPath)
 		return "", err
 	}
 	if err := temporary.Close(); err != nil {
-		os.Remove(temporaryPath)
+		_ = os.Remove(temporaryPath)
 		return "", err
 	}
 	if err := os.Rename(temporaryPath, destination); err != nil {
-		os.Remove(temporaryPath)
+		_ = os.Remove(temporaryPath)
 		return "", err
 	}
 	return destination, nil

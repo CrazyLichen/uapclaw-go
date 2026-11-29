@@ -835,7 +835,7 @@ func (e *IntentDetectionExecutable) formatChatHistory(chatHistory []llmschema.Ba
 	for _, history := range chatHistory[start:] {
 		role := history.GetRole().String()
 		if _, ok := roleMap[role]; ok {
-			sb.WriteString(fmt.Sprintf("%s: %s\n", roleMap[role], history.GetContent().String()))
+			fmt.Fprintf(&sb, "%s: %s\n", roleMap[role], history.GetContent().String())
 		}
 	}
 	return sb.String()

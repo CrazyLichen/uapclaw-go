@@ -609,8 +609,7 @@ func normalizeRequest(request map[string]any, defaultHypothesisID string, knownH
 		if v := optionalNonnegativeInt(request["source_char_start"]); v != nil {
 			sourceCharStart = *v
 		}
-		var sourceCharEnd *int
-		sourceCharEnd = optionalNonnegativeInt(request["source_char_end"])
+		sourceCharEnd := optionalNonnegativeInt(request["source_char_end"])
 		requestedMaxCharsAny, hasRequested := request["max_chars"]
 		// Python: max_chars 缺省时 source_char_end > start → 差值
 		if !hasRequested || requestedMaxCharsAny == nil {
@@ -1490,15 +1489,6 @@ func readEvent(events []map[string]any, request map[string]any) map[string]any {
 	messageIndexPtr := optionalNonnegativeInt(request["message_index"])
 	var matches []map[string]any
 	for _, event := range events {
-		if event["message_index"] == any(messageIndexPtr) || messageIndexPtr == nil {
-			if messageIndexPtr != nil && event["message_index"] == *messageIndexPtr ||
-				(messageIndexPtr == nil && event["message_index"] == nil) {
-				// 匹配 message_index
-			}
-		}
-	}
-	matches = nil
-	for _, event := range events {
 		if messageIndexPtr == nil {
 			continue
 		}
@@ -2144,9 +2134,7 @@ func readArtifactWindow(caseInput *CaseAnalysisInput, request map[string]any, te
 				}
 			}
 			if len(logicalMatches) == 0 {
-				for _, pair := range unambiguousLogicalArtifactMatches(requested, aliases) {
-					logicalMatches = append(logicalMatches, pair)
-				}
+				logicalMatches = append(logicalMatches, unambiguousLogicalArtifactMatches(requested, aliases)...)
 			}
 			if len(logicalMatches) != 1 {
 				return map[string]any{"availability": "not_found", "relative_path": relativePath}
@@ -2344,7 +2332,7 @@ func xlsxText(path string) string {
 	if err != nil {
 		return ""
 	}
-	defer workbook.Close()
+	defer func() { _ = workbook.Close() }()
 	var lines []string
 	totalChars := 0
 	cellCount := 0
@@ -2394,7 +2382,7 @@ func docxText(path string) string {
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return ""
@@ -2467,7 +2455,7 @@ func pdfText(path string) string {
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	reader, err := pdf.NewReader(file, func() int64 {
 		info, statErr := file.Stat()
 		if statErr != nil {
@@ -2509,7 +2497,7 @@ func pptxText(path string) string {
 	if err != nil {
 		return ""
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	// Python: sorted(name for name in archive.namelist()
 	//     if re.fullmatch(r"ppt/slides/slide\d+\.xml", name))[:_MAX_STRUCTURED_PAGES]
 	slideRe := regexp.MustCompile(`^ppt/slides/slide\d+\.xml$`)

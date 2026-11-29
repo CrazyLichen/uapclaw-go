@@ -742,7 +742,7 @@ func removePath(worktreeDir, relPath string) []string {
 	}
 	if info.IsDir() {
 		var removed []string
-		filepath.Walk(target, func(path string, f os.FileInfo, e error) error {
+		_ = filepath.Walk(target, func(path string, f os.FileInfo, e error) error {
 			if e == nil && !f.IsDir() {
 				rel, _ := filepath.Rel(worktreeDir, path)
 				removed = append(removed, NormalizeRelPath(rel))
@@ -750,7 +750,7 @@ func removePath(worktreeDir, relPath string) []string {
 			return nil
 		})
 		sort.Strings(removed)
-		os.RemoveAll(target)
+		_ = os.RemoveAll(target)
 		return removed
 	}
 	if err := os.Remove(target); err != nil {
@@ -952,12 +952,12 @@ func loadYAMLManifestAny(path string) any {
 // writeYAMLManifest YAML manifest 写回。
 // Python: action_executor.py:2252-2256 _write_yaml_manifest。
 func writeYAMLManifest(path string, data any) {
-	os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	out, err := yaml.Marshal(data)
 	if err != nil {
 		return
 	}
-	os.WriteFile(path, out, 0o644)
+	_ = os.WriteFile(path, out, 0o644)
 }
 
 // appendManifestEntry 追加/替换 manifest 条目。

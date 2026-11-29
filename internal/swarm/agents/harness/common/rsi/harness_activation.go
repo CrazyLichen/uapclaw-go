@@ -96,9 +96,7 @@ func (s *HarnessActivationStore) GetActive() map[string]any {
 // ListHistory 历史记录。
 func (s *HarnessActivationStore) ListHistory() []map[string]any {
 	out := []map[string]any{}
-	for _, item := range readAnyList(s.readDocument()["history"]) {
-		out = append(out, item)
-	}
+	out = append(out, readAnyList(s.readDocument()["history"])...)
 	return out
 }
 
@@ -639,9 +637,9 @@ func hashHarnessPackage(packagePath string) (string, error) {
 		if info.Mode()&os.ModeSymlink != 0 {
 			target, _ := os.Readlink(item)
 			digest.Write([]byte("L"))
-			digest.Write([]byte(fmt.Sprintf("%08x", len(relative))))
+			fmt.Fprintf(digest, "%08x", len(relative))
 			digest.Write([]byte(relative))
-			digest.Write([]byte(fmt.Sprintf("%08x", len(target))))
+			fmt.Fprintf(digest, "%08x", len(target))
 			digest.Write([]byte(target))
 			continue
 		}
@@ -649,7 +647,7 @@ func hashHarnessPackage(packagePath string) (string, error) {
 			continue
 		}
 		digest.Write([]byte("F"))
-		digest.Write([]byte(fmt.Sprintf("%08x", len(relative))))
+		fmt.Fprintf(digest, "%08x", len(relative))
 		digest.Write([]byte(relative))
 		data, _ := os.ReadFile(item)
 		digest.Write(data)

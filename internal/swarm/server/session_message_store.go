@@ -181,7 +181,7 @@ func (s *SessionMessageStore) Get(messageID string) (*SessionMessageRecord, erro
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	return scanRecord(db.QueryRow(
 		"SELECT "+sessionMessageColumns+" FROM session_messages WHERE message_id = ?", messageID))
 }
@@ -196,14 +196,14 @@ func (s *SessionMessageStore) QueuedTargets() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rows, err := db.Query(
 		"SELECT DISTINCT target_session_id FROM session_messages " +
 			"WHERE status = 'queued' ORDER BY target_session_id")
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var targets []string
 	for rows.Next() {
 		var t string
@@ -225,7 +225,7 @@ func (s *SessionMessageStore) QueuedForTarget(ownerScopeID, targetSessionID stri
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rows, err := db.Query(
 		"SELECT "+sessionMessageColumns+" FROM session_messages "+
 			"WHERE owner_scope_id = ? AND target_session_id = ? AND status = 'queued' "+
@@ -246,7 +246,7 @@ func (s *SessionMessageStore) ContinueQueuedForTarget(ownerScopeID, targetSessio
 	if err != nil {
 		return 0, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	now := nowFloat()
 	res, err := db.Exec(
 		"UPDATE session_messages AS blocked "+
@@ -278,12 +278,12 @@ func (s *SessionMessageStore) NextQueued(targetSessionID, inputMode string, defe
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if deferSteering && inputMode == "" {
 		// 在取 task 队头前归一化（即使 steer worker 尚未跑）；
 		// 保留不确定投递的屏障。
@@ -341,7 +341,7 @@ func (s *SessionMessageStore) WaitingForTarget(targetSessionID string) (*Session
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rec, err := scanRecord(db.QueryRow(
 		"SELECT "+sessionMessageColumns+" FROM session_messages "+
 			"WHERE target_session_id = ? AND status = 'waiting_user' "+
@@ -363,7 +363,7 @@ func (s *SessionMessageStore) WaitingForPause(targetSessionID string, interactio
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	query := "SELECT " + sessionMessageColumns + " FROM session_messages " +
 		"WHERE target_session_id = ? AND status = 'waiting_user' " +
 		"AND interrupt_request_id IN (" + placeholders(len(ids)) + ") " +
@@ -390,12 +390,12 @@ func (s *SessionMessageStore) SupersedeWaitingForTarget(targetSessionID string) 
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	rows, err := tx.Query(
 		"SELECT message_id FROM session_messages "+
 			"WHERE target_session_id = ? AND status = 'waiting_user' ORDER BY sequence",
@@ -407,12 +407,12 @@ func (s *SessionMessageStore) SupersedeWaitingForTarget(targetSessionID string) 
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -463,7 +463,7 @@ func (s *SessionMessageStore) DeferSteering(messageID string) (*SessionMessageRe
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	res, err := db.Exec(
 		"UPDATE session_messages "+
 			"SET input_mode = '', status = 'queued', execution_request_id = '', "+
@@ -494,7 +494,7 @@ func (s *SessionMessageStore) Claim(messageID, executionRequestID, runtimeRunID 
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	now := nowFloat()
 	var res sql.Result
 	if expectedInputMode == nil {
@@ -559,7 +559,7 @@ func (s *SessionMessageStore) TransitionStatus(messageID, status string, expecte
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	res, err := db.Exec(
 		"UPDATE session_messages "+
 			"SET status = ?, finished_at = ?, updated_at = ?, last_error_code = ?, last_error = ? "+
@@ -589,7 +589,7 @@ func (s *SessionMessageStore) MarkWaiting(messageID, interruptRequestID, interru
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	res, err := db.Exec(
 		"UPDATE session_messages "+
 			"SET status = 'waiting_user', updated_at = ?, "+
@@ -620,7 +620,7 @@ func (s *SessionMessageStore) ReplaceWaitingCorrelation(messageID, interruptRequ
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	res, err := db.Exec(
 		"UPDATE session_messages "+
 			"SET updated_at = ?, interrupt_request_id = ?, interrupt_source = ?, "+
@@ -654,7 +654,7 @@ func (s *SessionMessageStore) ResolveUnknown(messageID, ownerScopeID, participan
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if resolution == "continue_queued" {
 		// 释放排队闸门：COALESCE 保留既有释放时间
 		if _, err := db.Exec(
@@ -716,7 +716,7 @@ func (s *SessionMessageStore) RecoverInflightAsUnknown() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	now := nowFloat()
 	res, err := db.Exec(
 		"UPDATE session_messages "+
@@ -748,12 +748,12 @@ func (s *SessionMessageStore) CancelPendingForTargetWithReason(targetSessionID, 
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	rows, err := tx.Query(
 		"SELECT message_id FROM session_messages "+
 			"WHERE target_session_id = ? "+
@@ -766,12 +766,12 @@ func (s *SessionMessageStore) CancelPendingForTargetWithReason(targetSessionID, 
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -832,7 +832,7 @@ func (s *SessionMessageStore) PendingCounts(targetSessionIDs []string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	statuses := append([]string{}, sessionMessageActiveStatuses...)
 	query := "SELECT target_session_id, COUNT(*) FROM session_messages " +
 		"WHERE target_session_id IN (" + placeholders(len(targetSessionIDs)) + ") " +
@@ -850,7 +850,7 @@ func (s *SessionMessageStore) PendingCounts(targetSessionIDs []string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]int{}
 	for rows.Next() {
 		var sid string
@@ -876,7 +876,7 @@ func (s *SessionMessageStore) BlockingStates(targetSessionIDs []string) (map[str
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rows, err := db.Query(
 		"SELECT target_session_id, status FROM session_messages "+
 			"WHERE target_session_id IN ("+placeholders(len(targetSessionIDs))+") "+
@@ -886,7 +886,7 @@ func (s *SessionMessageStore) BlockingStates(targetSessionIDs []string) (map[str
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	states := map[string]string{}
 	for rows.Next() {
 		var sid, status string
@@ -911,7 +911,7 @@ func (s *SessionMessageStore) ListMessages(ownerScopeID, sessionID string, limit
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rows, err := db.Query(
 		"SELECT "+sessionMessageColumns+" FROM session_messages "+
 			"WHERE owner_scope_id = ? AND (source_session_id = ? OR target_session_id = ?) "+
@@ -933,7 +933,7 @@ func (s *SessionMessageStore) PendingTargetsForSession(ownerScopeID, sessionID s
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	rows, err := db.Query(
 		"SELECT target_session_id FROM session_messages "+
 			"WHERE owner_scope_id = ? AND (source_session_id = ? OR target_session_id = ?) "+
@@ -944,7 +944,7 @@ func (s *SessionMessageStore) PendingTargetsForSession(ownerScopeID, sessionID s
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var t string
@@ -966,7 +966,7 @@ func (s *SessionMessageStore) EnsureSchema() error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	// 校验 journal mode（Python :112-115：actual != expected → OperationalError）
 	var actual string
 	if err := db.QueryRow("PRAGMA journal_mode=" + s.journalMode).Scan(&actual); err != nil {
@@ -1052,12 +1052,12 @@ func (s *SessionMessageStore) Enqueue(params SessionMessageEnqueueParams) (*Sess
 	if err != nil {
 		return nil, false, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	// 幂等检查（Python :279-303）
 	existing, err := scanRecord(tx.QueryRow(
 		"SELECT "+sessionMessageColumns+" FROM session_messages WHERE idempotency_key = ?",
@@ -1319,7 +1319,7 @@ func scanRecord(row *sql.Row) (*SessionMessageRecord, error) {
 
 // scanRecords 多行 → 记录列表（对齐 _rows_to_records :237-245）。
 func scanRecords(rows *sql.Rows) ([]*SessionMessageRecord, error) {
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []*SessionMessageRecord
 	for rows.Next() {
 		var r SessionMessageRecord

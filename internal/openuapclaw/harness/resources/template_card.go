@@ -176,7 +176,7 @@ func ParseAgentTemplateCard(manifestJSON []byte) (AgentTemplateCard, error) {
 	}
 	// Python: runtime = "external" if runtime else "native" —— 空 dict falsy → native
 	runtimeName := "native"
-	if runtime != nil && len(runtime) > 0 {
+	if len(runtime) > 0 {
 		runtimeName = "external"
 	}
 	return AgentTemplateCard{

@@ -41,9 +41,9 @@ const (
 	// steerImageFilesKey prepared inputs 中的图片文件键（Python:
 	// _multimodal_image_files）
 	steerImageFilesKey = "_multimodal_image_files"
-	// inputBoundaryTimeoutSeconds 输入边界发布的有界回压时长。
+	// inputBoundaryTimeout 输入边界发布的有界回压时长。
 	// Python: _INPUT_BOUNDARY_TIMEOUT_SECONDS = 5.0
-	inputBoundaryTimeoutSeconds = 5 * time.Second
+	inputBoundaryTimeout = 5 * time.Second
 	// maxUndeliveredResponseChars 未交付回复累积上限。
 	// Python: _MAX_UNDELIVERED_RESPONSE_CHARS = 8000
 	maxUndeliveredResponseChars = 8000
@@ -282,7 +282,7 @@ func (g *SessionInputGuard) PublishInputReceived(ctx context.Context, entry *hsc
 		}
 	}
 	// Python: asyncio.wait_for(session.write_stream(...), timeout=5.0)
-	err := writeStreamWithTimeout(ctx, sessionRef, "session_input_received", payload, inputBoundaryTimeoutSeconds)
+	err := writeStreamWithTimeout(ctx, sessionRef, "session_input_received", payload, inputBoundaryTimeout)
 	if err != nil {
 		g.failBoundary(entry, err)
 		if errors.Is(err, context.Canceled) {

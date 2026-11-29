@@ -23,13 +23,13 @@ import (
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
-	// probeWaitSeconds 探测等待窗口
+	// probeWait 探测等待窗口
 	// Python: _PROBE_WAIT_SECONDS = 0.2
-	probeWaitSeconds = 200 * time.Millisecond
+	probeWait = 200 * time.Millisecond
 
-	// probeRetrySeconds 探测失败后的重试间隔
+	// probeRetry 探测失败后的重试间隔
 	// Python: _PROBE_RETRY_SECONDS = 30.0
-	probeRetrySeconds = 30 * time.Second
+	probeRetry = 30 * time.Second
 )
 
 // probeEnvNames 参与探测缓存身份的环境变量名。
@@ -216,7 +216,7 @@ func (c *shellCapabilityCache) get(ctx context.Context, osType string) ShellCapa
 
 	// Python 以轮询只读内存态避免共享 loop 持有的 Future；
 	// Go 以条件变量等待结果写入，等价且无忙等。
-	deadline := probe.started.Add(probeWaitSeconds)
+	deadline := probe.started.Add(probeWait)
 	for {
 		c.mu.Lock()
 		result := probe.resultPtr
@@ -260,13 +260,13 @@ func (c *shellCapabilityCache) finish(probe *shellProbe, result ShellCapabilitie
 		probe.resultPtr = &cached
 		c.cachedKey = probe.key
 		c.cached = result
-		c.retryAt = now.Add(probeRetrySeconds)
+		c.retryAt = now.Add(probeRetry)
 	} else {
 		probe.resultPtr = &ShellCapabilities{}
 	}
 	c.probe = nil
 	c.mu.Unlock()
-	if now.Sub(probe.started) > probeWaitSeconds {
+	if now.Sub(probe.started) > probeWait {
 		logger.Info(shellProbeLogComponent).
 			Msg("Shell capability probe finished after " + now.Sub(probe.started).String())
 	}

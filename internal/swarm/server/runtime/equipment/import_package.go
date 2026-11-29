@@ -198,7 +198,7 @@ func importPackageFromPath(params map[string]any, spec importSpec) (map[string]a
 		if tmpErr != nil {
 			return nil, tmpErr
 		}
-		defer os.RemoveAll(tmp)
+		defer func() { _ = os.RemoveAll(tmp) }()
 		extractDir := filepath.Join(tmp, "contents")
 		if extractErr := extractArchive(src, extractDir); extractErr != nil {
 			return nil, extractErr
@@ -340,7 +340,7 @@ func extractZip(src, dest string) error {
 	if openErr != nil {
 		return openErr
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	totalBytes := int64(0)
 	fileCount := 0
 	for _, info := range reader.File {
@@ -376,16 +376,16 @@ func extractZip(src, dest string) error {
 		}
 		out, createErr := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 		if createErr != nil {
-			rc.Close()
+			_ = rc.Close()
 			return createErr
 		}
 		_, copyErr := io.Copy(out, rc)
-		rc.Close()
+		_ = rc.Close()
 		if copyErr != nil {
-			out.Close()
+			_ = out.Close()
 			return copyErr
 		}
-		out.Close()
+		_ = out.Close()
 	}
 	return nil
 }
@@ -396,14 +396,14 @@ func extractTar(src, dest string) error {
 	if openErr != nil {
 		return openErr
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var tr *tar.Reader
 	if strings.HasSuffix(strings.ToLower(src), ".tar.gz") {
 		gz, gzErr := gzip.NewReader(f)
 		if gzErr != nil {
 			return gzErr
 		}
-		defer gz.Close()
+		defer func() { _ = gz.Close() }()
 		tr = tar.NewReader(gz)
 	} else {
 		tr = tar.NewReader(f)
@@ -449,7 +449,7 @@ func extractTar(src, dest string) error {
 			return createErr
 		}
 		_, copyErr := io.Copy(out, tr)
-		out.Close()
+		_ = out.Close()
 		if copyErr != nil {
 			return copyErr
 		}
@@ -543,7 +543,7 @@ func commitImportedPackage(pkgRoot string, spec importSpec) (map[string]any, err
 	if mkErr != nil {
 		return nil, mkErr
 	}
-	defer os.RemoveAll(stagingParent)
+	defer func() { _ = os.RemoveAll(stagingParent) }()
 	staged := filepath.Join(stagingParent, packageID)
 	dest := filepath.Join(localRoot, packageID)
 	if err := copyTreeHelper(pkgRoot, staged); err != nil {

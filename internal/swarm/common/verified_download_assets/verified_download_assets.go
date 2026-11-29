@@ -486,7 +486,7 @@ func copyVerifiedSource(source, destination string) (int64, string, error) {
 	if err != nil {
 		return 0, "", fmt.Errorf("download_asset_source_not_file: %w", err)
 	}
-	defer sourceFile.Close()
+	defer func() { _ = sourceFile.Close() }()
 	openedStat, err := sourceFile.Stat()
 	if err != nil || !openedStat.Mode().IsRegular() {
 		return 0, "", fmt.Errorf("download_asset_source_not_file")
@@ -495,7 +495,7 @@ func copyVerifiedSource(source, destination string) (int64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	defer destinationFile.Close()
+	defer func() { _ = destinationFile.Close() }()
 	digest := sha256.New()
 	copied, err := ioCopyDigest(destinationFile, sourceFile, digest)
 	if err != nil {
@@ -757,7 +757,7 @@ func mustRandomHex32E() (string, error) {
 // isHex 判定 0-9a-f。
 func isHex(s string) bool {
 	for _, c := range s {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
@@ -770,6 +770,6 @@ func fsyncDirBestEffort(dir string) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	_ = f.Sync() // Windows 返回 EINVAL，忽略（Python os.name != "nt" 守卫等价）
 }

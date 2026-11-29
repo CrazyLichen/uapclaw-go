@@ -31,7 +31,7 @@ const memberSkillCopyLockFile = ".member-skill-copy.lock"
 func EnsureMemberSkillCopy(memberSkillsDir, globalSkillsDir, skillName string) (string, error) {
 	// Python: normalized_name = str(skill_name or "").strip()
 	normalized := trimSpaces(skillName)
-	if normalized == "" || safeSkillNamePattern.MatchString(normalized) == false {
+	if normalized == "" || !safeSkillNamePattern.MatchString(normalized) {
 		return "", fmt.Errorf("unsafe Skill name: %q", skillName)
 	}
 

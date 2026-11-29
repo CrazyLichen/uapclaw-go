@@ -159,14 +159,6 @@ func NormalizeForkMessageValues(messages []any) []llmschema.BaseMessage {
 		switch m := message.(type) {
 		case llmschema.BaseMessage:
 			normalized = append(normalized, m)
-		case *llmschema.UserMessage:
-			normalized = append(normalized, m)
-		case *llmschema.AssistantMessage:
-			normalized = append(normalized, m)
-		case *llmschema.SystemMessage:
-			normalized = append(normalized, m)
-		case *llmschema.ToolMessage:
-			normalized = append(normalized, m)
 		case map[string]any:
 			// Python: decode_message(message)（fork.py:165-168）——
 			// 畸形持久化消息整体退化返回 nil

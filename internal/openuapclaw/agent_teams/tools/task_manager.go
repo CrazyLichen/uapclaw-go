@@ -1895,9 +1895,10 @@ func (tm *TeamTaskManager) GetReviewTally(task *database.TeamTaskBase) map[strin
 			verdictTotal++
 			if decision, voted := latestDecision[name]; voted {
 				verdictVoted++
-				if decision == "pass" {
+				switch decision {
+				case "pass":
 					verdictPass++
-				} else if decision == "fail" {
+				case "fail":
 					verdictFail++
 					if feedback := latestFeedback[name]; feedback != "" {
 						failFeedback[name] = feedback

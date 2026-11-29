@@ -1618,11 +1618,11 @@ func pipelineAtomicWrite(path string, data []byte) error {
 		}
 	}()
 	if _, err := tempFile.Write(data); err != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return err
 	}
 	if err := tempFile.Sync(); err != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return err
 	}
 	if err := tempFile.Close(); err != nil {
@@ -2427,7 +2427,7 @@ func replaceManagedBlock(markdown string, start string, end string, body string,
 	if boundsErr != nil {
 		return "", boundsErr
 	}
-	hasBounds := !(begin == 0 && finish == 0)
+	hasBounds := begin != 0 || finish != 0
 	newline := markdownNewline(markdown)
 	normalizedBody := ""
 	hasNormalized := false
@@ -3114,8 +3114,8 @@ func semanticTopicMatchesTitle(description string, title string) bool {
 		return false
 	}
 	existingTitle := markdownHeading(string(raw), "")
-	return strings.ToLower(normalizedBalancedTopicTitle(existingTitle)) ==
-		strings.ToLower(normalizedBalancedTopicTitle(title))
+	return strings.EqualFold(normalizedBalancedTopicTitle(existingTitle),
+		normalizedBalancedTopicTitle(title))
 }
 
 // normalizedBalancedTopicTitle 主题标题归一。
@@ -3186,7 +3186,7 @@ func semanticEquivalentChildren(parent string, name string) ([]string, error) {
 	}
 	sort.Slice(matches, func(i, j int) bool {
 		ni, nj := filepath.Base(matches[i]), filepath.Base(matches[j])
-		if strings.ToLower(ni) != strings.ToLower(nj) {
+		if !strings.EqualFold(ni, nj) {
 			return strings.ToLower(ni) < strings.ToLower(nj)
 		}
 		return ni < nj
@@ -3269,7 +3269,7 @@ func HashFile(path string) (string, error) {
 	if err != nil {
 		return "", publishError("managed file could not be read")
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	buffer := make([]byte, 1024*1024)
 	for {
 		read, readErr := file.Read(buffer)
@@ -5860,7 +5860,7 @@ func planContextReclustering(
 				_, occupied := occupiedTargets[target]
 				_, oldPath := allOldPaths[target]
 				exists := pipelinePathExists(filepath.Join(contextRoot, filepath.FromSlash(target)))
-				if !(used || occupied || (!oldPath && exists)) {
+				if !used && !occupied && (oldPath || !exists) {
 					break
 				}
 				pageStem, stemErr = semanticPageStem(title, Digest(identity)[:suffixLength])
@@ -6261,8 +6261,7 @@ func planContextReclustering(
 			fallbackNodeOf := func(name string, role string, members []string, children []hierarchyNode) fallbackNodeType {
 				return hierarchyNode{Name: name, Role: role, Members: members, Children: children}
 			}
-			var packFallbackNodes func(nodes []hierarchyNode) []hierarchyNode
-			packFallbackNodes = func(nodes []hierarchyNode) []hierarchyNode {
+			var packFallbackNodes = func(nodes []hierarchyNode) []hierarchyNode {
 				level := nodes
 				for len(level) > maxSubdirectoriesPerDirectory {
 					var grouped []hierarchyNode
@@ -6586,7 +6585,7 @@ func relatedContextPages(contextRoot string) ([]string, error) {
 		ri, _ := filepath.Rel(contextRoot, relatedPages[i])
 		rj, _ := filepath.Rel(contextRoot, relatedPages[j])
 		ri, rj = filepath.ToSlash(ri), filepath.ToSlash(rj)
-		if strings.ToLower(ri) != strings.ToLower(rj) {
+		if !strings.EqualFold(ri, rj) {
 			return strings.ToLower(ri) < strings.ToLower(rj)
 		}
 		return ri < rj
@@ -7062,7 +7061,6 @@ func rewrittenMarkdownDestination(rawTarget string, contextRoot string, sourceRo
 	plainDestination := regexp.MustCompile("[?#]").Split(destination, 2)[0]
 	destinationSuffix := ""
 	if len(destination) > len(plainDestination) {
-		destinationSuffix = destination[len([]rune(plainDestination)):len([]rune(destination))]
 		destinationSuffix = string([]rune(destination)[len([]rune(plainDestination)):])
 	}
 	kind, target, classErr := classifyReferenceTarget(rawTarget, oldPageRelative, contextRoot,
@@ -7649,7 +7647,7 @@ func retainValidRelatedDocuments(ctx context.Context, contextRoot string) (map[s
 		ri, _ := filepath.Rel(contextRoot, pages[i])
 		rj, _ := filepath.Rel(contextRoot, pages[j])
 		ri, rj = filepath.ToSlash(ri), filepath.ToSlash(rj)
-		if strings.ToLower(ri) != strings.ToLower(rj) {
+		if !strings.EqualFold(ri, rj) {
 			return strings.ToLower(ri) < strings.ToLower(rj)
 		}
 		return ri < rj
@@ -7733,7 +7731,7 @@ func renderRelatedDocumentSelections(contextRoot string, selectedByRelative map[
 		ri, _ := filepath.Rel(contextRoot, pages[i])
 		rj, _ := filepath.Rel(contextRoot, pages[j])
 		ri, rj = filepath.ToSlash(ri), filepath.ToSlash(rj)
-		if strings.ToLower(ri) != strings.ToLower(rj) {
+		if !strings.EqualFold(ri, rj) {
 			return strings.ToLower(ri) < strings.ToLower(rj)
 		}
 		return ri < rj
@@ -7840,7 +7838,7 @@ func rankRelatedSelections(ctx context.Context, contextRoot string, pages []stri
 		ri, _ := filepath.Rel(contextRoot, managedList[i])
 		rj, _ := filepath.Rel(contextRoot, managedList[j])
 		ri, rj = filepath.ToSlash(ri), filepath.ToSlash(rj)
-		if strings.ToLower(ri) != strings.ToLower(rj) {
+		if !strings.EqualFold(ri, rj) {
 			return strings.ToLower(ri) < strings.ToLower(rj)
 		}
 		return ri < rj
@@ -8053,14 +8051,12 @@ func refreshRelatedDocumentsHybrid(ctx context.Context, contextRoot string, embe
 	}
 	fields := map[string]map[string]float64{}
 	inverted := map[string]map[string]struct{}{}
-	var relativePaths []string
 	for _, page := range pages {
 		relative, relErr := filepath.Rel(contextRoot, page)
 		if relErr != nil {
 			return nil, relErr
 		}
 		relative = filepath.ToSlash(relative)
-		relativePaths = append(relativePaths, relative)
 		pageFields, _, fieldsErr := relatedPageSemantics(page)
 		if fieldsErr != nil {
 			return nil, fieldsErr
@@ -9294,9 +9290,9 @@ func pageSourceCacheUnused() map[string]struct{} {
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// pipelineCancelGraceSeconds run 取消宽限（秒）。
+// pipelineCancelGrace run 取消宽限（秒）。
 // Python: context_pipeline.py:74 _PIPELINE_CANCEL_GRACE_SECONDS
-const pipelineCancelGraceSeconds = 1.0 * time.Second
+const pipelineCancelGrace = 1.0 * time.Second
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -9414,7 +9410,7 @@ func refreshRelatedDocuments(contextRoot string) (map[string]struct{}, error) {
 		}
 		sort.Slice(candidateRelatives, func(i, j int) bool {
 			ci, cj := candidateRelatives[i], candidateRelatives[j]
-			if strings.ToLower(ci) != strings.ToLower(cj) {
+			if !strings.EqualFold(ci, cj) {
 				return strings.ToLower(ci) < strings.ToLower(cj)
 			}
 			return ci < cj
@@ -9439,7 +9435,7 @@ func refreshRelatedDocuments(contextRoot string) (map[string]struct{}, error) {
 			if a.score != b.score {
 				return a.score > b.score
 			}
-			if strings.ToLower(a.relative) != strings.ToLower(b.relative) {
+			if !strings.EqualFold(a.relative, b.relative) {
 				return strings.ToLower(a.relative) < strings.ToLower(b.relative)
 			}
 			return a.relative < b.relative
@@ -9547,7 +9543,7 @@ func legacyManagedSourcePages(contextRoot string, sourceRoot string) (map[string
 			markdown := string(raw)
 			summaryHeading := regexp.MustCompile(`(?m)^## 摘要\s*$`)
 			bodyHeading := regexp.MustCompile(`(?m)^## 正文\s*$`)
-			if summaryHeading.MatchString(markdown) == false || bodyHeading.MatchString(markdown) == false {
+			if !summaryHeading.MatchString(markdown) || !bodyHeading.MatchString(markdown) {
 				continue
 			}
 			_, sourceIDs, targetErr := directReferenceTargets(contextRoot, sourceRoot, page)
@@ -10736,7 +10732,6 @@ func makeTreeReadOnly(root string) error {
 			return statErr
 		}
 		mode := info.Mode()
-		info.Mode().Perm()
 		_ = mode
 		if chmodErr := os.Chmod(extendedPath(target), mode.Perm()&^0o222); chmodErr != nil {
 			return chmodErr
@@ -12792,9 +12787,10 @@ func BalancedDirectoryPayload(directory string, contextRoot string, sourceRoot s
 				if !hasPair {
 					continue
 				}
-				if field == "provider" {
+				switch field {
+				case "provider":
 					providerSet[BalancedSourceLabel(value)] = struct{}{}
-				} else if field == "source_type" {
+				case "source_type":
 					fetchSet[BalancedSourceLabel(value)] = struct{}{}
 				}
 			}
@@ -13232,8 +13228,8 @@ func (s *ContextPipelineService) Start(ctx context.Context) error {
 
 // Stop 停止接收并排空队列，截止时间到即取消未完成工作。
 // Python: context_pipeline.py:7673 stop
-func (s *ContextPipelineService) Stop(ctx context.Context, timeoutSeconds time.Duration) error {
-	if timeoutSeconds <= 0 {
+func (s *ContextPipelineService) Stop(ctx context.Context, timeout time.Duration) error {
+	if timeout <= 0 {
 		return fmt.Errorf("timeout_seconds must be greater than zero")
 	}
 	s.accepting = false
@@ -13241,7 +13237,7 @@ func (s *ContextPipelineService) Stop(ctx context.Context, timeoutSeconds time.D
 		s.failQueued(pipelineError("context pipeline stopped before processing"))
 		return nil
 	}
-	joinCtx, joinCancel := context.WithTimeout(ctx, timeoutSeconds)
+	joinCtx, joinCancel := context.WithTimeout(ctx, timeout)
 	defer joinCancel()
 	joinErr := s.inputQueue.Join(joinCtx)
 	if joinErr != nil {
@@ -13312,7 +13308,7 @@ func (s *ContextPipelineService) CancelRun(ctx context.Context, serviceID string
 	// 取消即 ctx 取消（偏差 D-24.3a-4）。
 	s.activeEventCancel()
 	// Python: wait_for(shield(task), _PIPELINE_CANCEL_GRACE_SECONDS) 超时即返回。
-	graceCtx, graceCancel := context.WithTimeout(ctx, pipelineCancelGraceSeconds)
+	graceCtx, graceCancel := context.WithTimeout(ctx, pipelineCancelGrace)
 	defer graceCancel()
 	_ = graceCtx
 	return nil
@@ -14847,7 +14843,7 @@ func (s *ContextPipelineService) writeRunBriefing(sandbox string, state map[stri
 			}
 			revisionID, _ := metadata["revision_id"].(string)
 			operation, _ := metadata["operation"].(string)
-			title, _ := metadata["title"]
+			title := metadata["title"]
 			headings, _ := preview["headings"].([]map[string]any)
 			summary, _ := preview["summary"].(string)
 			contentChars, _ := preview["content_chars"].(int)
@@ -15979,7 +15975,7 @@ func (s *ContextPipelineService) filesystemBalancedModelAttempt(ctx context.Cont
 						metadata = loaded
 					}
 				}
-				service, _ := metadata["service"]
+				service := metadata["service"]
 				if service == "" {
 					service = "unknown"
 				}

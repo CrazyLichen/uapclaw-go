@@ -31,10 +31,8 @@ func InjectReasoningParams(modelClientConfig map[string]any, modelConfigObj map[
 		firstNonEmpty(asString(modelClientConfig["api_base"]), asString(modelClientConfig["base_url"])),
 		firstNonEmpty(asString(modelClientConfig["model_name"]), asString(modelClientConfig["model"])),
 	)
-	if override != nil {
-		for k, v := range override {
-			runtimeModelConfig[k] = v
-		}
+	for k, v := range override {
+		runtimeModelConfig[k] = v
 	}
 	// Python: reasoning_injector.py:85-86 无档位短路
 	if level == "" {

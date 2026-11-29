@@ -35,9 +35,5 @@ func AttachSubagentObservability(subagent any) {
 	if MaybeAgentObservabilityRail() == nil {
 		return
 	}
-	if _, ok := subagent.(interface {
-		AddObservabilityRailIfAbsent(rail any) bool
-	}); ok {
-		// 具体挂载由 deep_agent.go 的实现承接（防 observability→deep_agent 环）。
-	}
+	// 具体挂载由 deep_agent.go 的实现承接（防 observability→deep_agent 环）。
 }

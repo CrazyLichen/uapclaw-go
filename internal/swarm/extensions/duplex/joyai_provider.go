@@ -154,8 +154,7 @@ func JoyAIParseAction(rawContent string) JoyAIAction {
 	response := responseMarker.FindStringIndex(raw)
 	if delegation != nil && response != nil && markersOnSameLine(raw, response, delegation) {
 		head := raw[:delegation[0]]
-		spoken := strings.TrimSpace(responseMarker.ReplaceAllString(head, "$1"))
-		spoken = strings.TrimSpace(responseMarker.ReplaceAllString(head, ""))
+		spoken := strings.TrimSpace(responseMarker.ReplaceAllString(head, ""))
 		delegationText := strings.TrimSpace(raw[delegation[1]:])
 		return JoyAIAction{Decision: "delegation", Response: spoken, Delegation: delegationText}
 	}
@@ -278,7 +277,7 @@ func JoyAIRequestCompletion(frameDataURL, prompt, joyaiSessionID string, maxToke
 		logger.Error(logComponent).Err(err).Str("provider", "joyai").Msg("JoyAI 请求失败")
 		panicOrError(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		detail := readBodySnippet(resp.Body, 1000)
 		logger.Error(logComponent).Str("provider", "joyai").Int("status", resp.StatusCode).Msg("JoyAI 非成功状态码")
@@ -412,7 +411,7 @@ func JoyAIStreamChannelPCM(text string, onChunk func([]byte)) (int, int) {
 			logger.Error(logComponent).Err(err).Str("provider", "joyai").Str("stage", "tts").Msg("TTS 连接失败")
 			panicOrError(err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_ = conn.SetReadDeadline(time.Now().Add(45 * time.Second))
 		for _, message := range messages {
 			data, _ := json.Marshal(message)
@@ -569,18 +568,18 @@ func joyaiWAVFromPCM16(pcm []byte, sampleRate int) []byte {
 	dataLen := len(pcm)
 	buffer := bytes.NewBuffer(make([]byte, 0, 44+dataLen))
 	buffer.WriteString("RIFF")
-	binary.Write(buffer, binary.LittleEndian, uint32(36+dataLen))
+	_ = binary.Write(buffer, binary.LittleEndian, uint32(36+dataLen))
 	buffer.WriteString("WAVE")
 	buffer.WriteString("fmt ")
-	binary.Write(buffer, binary.LittleEndian, uint32(16))
-	binary.Write(buffer, binary.LittleEndian, uint16(1)) // PCM
-	binary.Write(buffer, binary.LittleEndian, uint16(1)) // 单声道
-	binary.Write(buffer, binary.LittleEndian, uint32(sampleRate))
-	binary.Write(buffer, binary.LittleEndian, uint32(sampleRate*2)) // 字节率
-	binary.Write(buffer, binary.LittleEndian, uint16(2))            // 块对齐
-	binary.Write(buffer, binary.LittleEndian, uint16(16))           // 位深
+	_ = binary.Write(buffer, binary.LittleEndian, uint32(16))
+	_ = binary.Write(buffer, binary.LittleEndian, uint16(1)) // PCM
+	_ = binary.Write(buffer, binary.LittleEndian, uint16(1)) // 单声道
+	_ = binary.Write(buffer, binary.LittleEndian, uint32(sampleRate))
+	_ = binary.Write(buffer, binary.LittleEndian, uint32(sampleRate*2)) // 字节率
+	_ = binary.Write(buffer, binary.LittleEndian, uint16(2))            // 块对齐
+	_ = binary.Write(buffer, binary.LittleEndian, uint16(16))           // 位深
 	buffer.WriteString("data")
-	binary.Write(buffer, binary.LittleEndian, uint32(dataLen))
+	_ = binary.Write(buffer, binary.LittleEndian, uint32(dataLen))
 	buffer.Write(pcm)
 	return buffer.Bytes()
 }
@@ -661,7 +660,7 @@ func joyaiASRSession(asrURL string, setup map[string]any, pcm []byte) (string, b
 	if err != nil {
 		return "", false, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	setupJSON, _ := json.Marshal(setup)
 	if err := conn.WriteMessage(websocket.TextMessage, setupJSON); err != nil {
 		return "", false, err
@@ -725,7 +724,7 @@ func doJSONRequest(req *http.Request, stage string) map[string]any {
 		logger.Error(logComponent).Err(err).Str("stage", stage).Msg("请求失败")
 		panicOrError(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 400 {
 		logger.Error(logComponent).Str("stage", stage).Int("status", resp.StatusCode).Msg("非成功状态码")
 		panicOrError(fmt.Errorf("%s 请求失败 (%d)", stage, resp.StatusCode))

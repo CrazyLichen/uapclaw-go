@@ -10,7 +10,6 @@ import (
 	ateamcoordtypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/agent/coordination/types"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/fsm"
 	ateamprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/prompts"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema/events"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools"
@@ -51,7 +50,7 @@ func (f *fakeTaskManager) Get(ctx context.Context, taskID string) (*database.Tea
 func (f *fakeTaskManager) ListTasks(ctx context.Context, status string) ([]*database.TeamTaskBase, error) {
 	return f.tm.ListTasks(ctx, status)
 }
-func (f *fakeTaskManager) StartTask(ctx context.Context, taskID string) (schema.TaskOpResult, error) {
+func (f *fakeTaskManager) StartTask(ctx context.Context, taskID string) (atschema.TaskOpResult, error) {
 	return f.tm.StartTask(ctx, taskID)
 }
 func (f *fakeTaskManager) GetOtherActiveTaskID(ctx context.Context, memberName, excludeTaskID string) (string, error) {
@@ -83,10 +82,10 @@ func (b *fakeBackend) ListRetirableMembers(context.Context) ([]database.Retirabl
 func (b *fakeBackend) ListShutdownMembers(context.Context) (map[string]bool, error) {
 	return b.shutdown, nil
 }
-func (b *fakeBackend) ShutdownMember(_ context.Context, memberName string) schema.MemberOpResult {
+func (b *fakeBackend) ShutdownMember(_ context.Context, memberName string) atschema.MemberOpResult {
 	b.shutdownCalls = append(b.shutdownCalls, memberName)
 	b.shutdown[memberName] = true
-	return schema.MemberOpResult{OK: true}
+	return atschema.MemberOpResult{OK: true}
 }
 func (b *fakeBackend) MembersWithUnread(context.Context, []string) (map[string]bool, error) {
 	return map[string]bool{}, nil
@@ -326,7 +325,7 @@ func TestRevisionMail_挂起父任务收审视请求(t *testing.T) {
 // TestRetirementPass_OffBehindConstants 内联成员退役 pass 由
 // constants.InlineTaskMemberEnabled 关死。Python: L323-324。
 func TestRetirementPass_OffBehindConstants(t *testing.T) {
-	if schema.InlineTaskMemberEnabled {
+	if atschema.InlineTaskMemberEnabled {
 		t.Skip("上游开关在本版本为 false；开关打开时本用例应改写")
 	}
 	f := setupScheduler(t)

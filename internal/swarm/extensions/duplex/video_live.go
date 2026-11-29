@@ -97,7 +97,7 @@ func AppendJSONL(path string, event map[string]any) {
 		logger.Error(logComponent).Err(err).Str("path", path).Msg("打开遥测日志失败")
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	_, _ = f.Write(append(line, '\n'))
 }
 
@@ -108,7 +108,7 @@ func VideoDuplexEnabled() bool {
 	if value == "" {
 		value = "true"
 	}
-	return !(value == "0" || value == "false" || value == "no" || value == "off")
+	return value != "0" && value != "false" && value != "no" && value != "off"
 }
 
 // RegisterVideoLiveHandler 注册实时问答 RPC 集并返回搜索任务管理器。

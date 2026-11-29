@@ -369,7 +369,6 @@ func (b *cliRuntimeBase) Stop() {
 	if q != nil {
 		q.Close()
 	}
-	return
 }
 
 // Dispose 永久处置本 CLI runtime。

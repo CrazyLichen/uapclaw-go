@@ -3,6 +3,7 @@ package singleharness
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	harnessrsi "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi"
@@ -59,7 +60,8 @@ func (f *fakeEvaluator) EvaluateBatch(ctx context.Context, cases []map[string]an
 // TestRealEvaluatorSatisfiesSeam 真身满足注入面（17.6c，桩哨兵已删，回填件①）。
 func TestRealEvaluatorSatisfiesSeam(t *testing.T) {
 	var invoker EvaluatorInvoker = &evaluator.TeamEvaluator{}
-	if invoker == nil {
+	// 兜底断言用反射判定，规避具体类型与接口 nil 的恒假比较（SA4023）
+	if reflect.ValueOf(invoker).IsNil() {
 		t.Fatal("注入面兜底失败")
 	}
 }

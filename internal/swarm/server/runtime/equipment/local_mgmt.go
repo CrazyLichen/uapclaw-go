@@ -459,7 +459,7 @@ func CreateAgentGroup(params map[string]any) (map[string]any, error) {
 	if mkErr != nil {
 		return nil, mkErr
 	}
-	defer os.RemoveAll(container)
+	defer func() { _ = os.RemoveAll(container) }()
 	stage := filepath.Join(container, packageID)
 	destination := filepath.Join(localRoot, packageID)
 	if err := os.Mkdir(stage, 0o755); err != nil {

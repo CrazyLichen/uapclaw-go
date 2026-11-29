@@ -150,7 +150,7 @@ func DefaultContextSnapshot(store *TopicStarterStore, contextScope string,
 		sessionRecords := records[sessionID]
 		for _, ordinal := range completedPrefix.CompletedUserOrdinals {
 			if representedLocators[locatorKey(sessionID, ordinal)] ||
-				!(0 <= ordinal && ordinal < len(sessionRecords)) {
+				ordinal < 0 || ordinal >= len(sessionRecords) {
 				continue
 			}
 			record := sessionRecords[ordinal]

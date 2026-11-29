@@ -347,7 +347,7 @@ func typeName(value any) string {
 	if t == nil {
 		return "NoneType"
 	}
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t.Name() == "" {

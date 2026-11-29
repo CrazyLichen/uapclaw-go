@@ -651,11 +651,9 @@ func (r *RuntimePromptRail) refreshDynamicAttachments(ctx context.Context, cbc *
 	var configuredModels []string
 	rawAvailableModels, _ := runtimeState["available_models"].([]any)
 	var availableModels []string
-	if rawAvailableModels != nil {
-		for _, item := range rawAvailableModels {
-			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-				availableModels = append(availableModels, strings.TrimSpace(s))
-			}
+	for _, item := range rawAvailableModels {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+			availableModels = append(availableModels, strings.TrimSpace(s))
 		}
 	}
 	modelField, hasModel := runtimeState["model"].(string)

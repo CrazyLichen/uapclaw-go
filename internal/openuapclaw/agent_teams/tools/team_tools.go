@@ -1894,14 +1894,6 @@ func materializeInlineMembers(ctx context.Context, team *TeamBackend, tasks []ma
 			prompt = &p
 		}
 		lifetime := strings.TrimSpace(stringField(member, "lifetime"))
-		opts := make([]SpawnMemberOption, 0, 2)
-		if lifetime != "" {
-			lt := database.MemberLifetime(lifetime)
-			opts = append(opts, WithLifetime(&lt))
-		}
-		if isolation := strings.TrimSpace(stringField(member, "isolation")); isolation != "" {
-			opts = append(opts, WithIsolation(isolation))
-		}
 		// allocation 传 nil：SpawnMember 内部会走 backend 的 modelConfigAllocator，
 		// 与上游 allocate(...) 回调同语义。
 		promptText := ""

@@ -846,7 +846,7 @@ func (m *VideoSearchManager) Operate(ctx context.Context, owner, scope string, c
 			return nil, errors.New("before requires before_job_id")
 		}
 		receipt, err := svc.Reorder(owner, scope, toString(args["job_id"]), numInt(args["queue_version"]), toString(args["before_job_id"]), call.CallID)
-		if err != nil && errors.Is(err, tasks.QueueVersionConflict) {
+		if err != nil && errors.Is(err, tasks.ErrQueueVersionConflict) {
 			receipt = map[string]any{
 				"task_id": args["job_id"], "state": "rejected", "applied": false,
 				"code": "QUEUE_VERSION_CONFLICT", "error": err.Error(),
@@ -910,7 +910,7 @@ func (m *VideoSearchManager) Operate(ctx context.Context, owner, scope string, c
 	default:
 		result, err := svc.Modify(owner, scope, toString(args["job_id"]), call.CallID,
 			tasks.TaskModification{Revision: numInt(args["revision"]), Instruction: toString(args["instruction"])})
-		if err != nil && errors.Is(err, tasks.TaskRevisionConflict) {
+		if err != nil && errors.Is(err, tasks.ErrTaskRevisionConflict) {
 			current, getErr := svc.Get(owner, scope, toString(args["job_id"]))
 			if getErr != nil {
 				return nil, getErr

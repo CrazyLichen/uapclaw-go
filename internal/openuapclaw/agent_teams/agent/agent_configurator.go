@@ -124,7 +124,7 @@ func ResolveAgentSpec(spec atschema.TeamAgentSpec, role atschema.TeamRole, membe
 			return agentSpec
 		}
 	}
-	base := atschema.DeepAgentSpec{}
+	var base atschema.DeepAgentSpec
 	found := false
 	if agentSpec, ok := spec.Agents[string(role)]; ok {
 		base, found = agentSpec, true

@@ -625,7 +625,7 @@ func NewPATrainingExample(userStateSnapshotID string, queryTextLocator, querySou
 	}
 	// 对齐 :155-164 active/passive 分支
 	if e.Domain == "active" {
-		if e.QueryTextLocator == nil || retrievalNonempty(*e.QueryTextLocator) == false || e.QuerySourceStarterID != nil {
+		if e.QueryTextLocator == nil || !retrievalNonempty(*e.QueryTextLocator) || e.QuerySourceStarterID != nil {
 			return nil, NewTerminalRetrievalContractError("invalid_pa_training_example", "", nil)
 		}
 	} else {
@@ -710,7 +710,7 @@ func NewPassiveStarterExample(userStateSnapshotID, contextScope, corpusVersion, 
 		}
 	}
 	// 对齐 :236-244 feature_version_refs
-	if e.FeatureVersionRefs == nil || len(e.FeatureVersionRefs) == 0 {
+	if len(e.FeatureVersionRefs) == 0 {
 		return nil, NewTerminalRetrievalContractError("invalid_passive_starter_example", "", nil)
 	}
 	for k, v := range e.FeatureVersionRefs {
@@ -1636,7 +1636,8 @@ func AdmitCandidateEvidence(extracted *ExtractedCandidateEvidence, now float64) 
 	// 对齐 :1276-1324 来源闸分支
 	var selected []ExactEvidenceSpan
 	sourceGateMode := ""
-	if candidate.FreshnessClass == "evergreen_corpus" {
+	switch candidate.FreshnessClass {
+	case "evergreen_corpus":
 		stable := []ExactEvidenceSpan{}
 		for _, span := range freshSpans {
 			if span.SourceKind == "authoritative" || span.SourceKind == "original" || span.SourceKind == "stable" {
@@ -1648,7 +1649,7 @@ func AdmitCandidateEvidence(extracted *ExtractedCandidateEvidence, now float64) 
 		}
 		selected = []ExactEvidenceSpan{stable[0]}
 		sourceGateMode = "single_stable_source"
-	} else if candidate.FreshnessClass == NewsFreshnessClass {
+	case NewsFreshnessClass:
 		news := []ExactEvidenceSpan{}
 		for _, span := range freshSpans {
 			if span.SourceKind == NewsSourceKind {
@@ -1660,7 +1661,7 @@ func AdmitCandidateEvidence(extracted *ExtractedCandidateEvidence, now float64) 
 		}
 		selected = []ExactEvidenceSpan{news[0]}
 		sourceGateMode = "single_news_report"
-	} else {
+	default:
 		primary := []ExactEvidenceSpan{}
 		for _, span := range freshSpans {
 			if span.SourceKind == "authoritative" || span.SourceKind == "original" {
@@ -2252,7 +2253,7 @@ func ParseISOTimestamp(value string) (float64, bool) {
 		return 0, false
 	}
 	// 对齐 :483 Z → +00:00
-	normalized := strings.Replace(value, "Z", "+00:00", -1)
+	normalized := strings.ReplaceAll(value, "Z", "+00:00")
 	layouts := []string{
 		time.RFC3339Nano,
 		time.RFC3339,

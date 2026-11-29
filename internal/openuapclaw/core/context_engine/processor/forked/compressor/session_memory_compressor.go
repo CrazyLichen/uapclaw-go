@@ -316,10 +316,7 @@ func (c *SessionMemoryCompressor) contextReachesThreshold(ctx context.Context, m
 			"hit":          reached,
 			"reason":       map[bool]string{true: "reached_threshold", false: "below_threshold"}[reached],
 		})
-	if !reached {
-		return false
-	}
-	return true
+	return reached
 }
 
 // loadNotes 读取笔记文件内容（不存在/读失败 → 空）。

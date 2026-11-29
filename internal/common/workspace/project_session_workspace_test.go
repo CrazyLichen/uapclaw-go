@@ -25,13 +25,13 @@ func TestDefaultProjectSessionWorkspaceDir(t *testing.T) {
 	}
 
 	// sid 缺失 → 共享 projects 根
-	got, err = DefaultProjectSessionWorkspaceDir("")
+	_, err = DefaultProjectSessionWorkspaceDir("")
 	if err != nil {
 		t.Fatalf("空 sid 失败: %v", err)
 	}
 
 	// sid 全特殊字符 → 清洗后为空 → 共享根
-	got, err = DefaultProjectSessionWorkspaceDir("///")
+	_, err = DefaultProjectSessionWorkspaceDir("///")
 	if err != nil {
 		t.Fatalf("全特殊 sid 失败: %v", err)
 	}

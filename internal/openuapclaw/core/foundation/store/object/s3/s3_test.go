@@ -40,6 +40,7 @@ func newTestS3Client(handler http.Handler) (*S3Client, *httptest.Server) {
 		o.UsePathStyle = true // 测试时使用路径风格
 	})
 
+	//nolint:staticcheck // AWS SDK v2 transfermanager 迁移牵连非本文件 S3Client 字段类型，与 s3.go 豁免同一登记
 	uploader := manager.NewUploader(client)
 
 	return &S3Client{client: client, uploader: uploader}, server

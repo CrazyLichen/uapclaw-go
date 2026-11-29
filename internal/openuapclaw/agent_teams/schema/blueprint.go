@@ -1,11 +1,6 @@
 package schema
 
 import (
-	railsreliabilitycore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/rails/reliability/core"
-	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
-)
-
-import (
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +11,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/models"
+	railsreliabilitycore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/rails/reliability/core"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/team_workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
 	hinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
@@ -175,7 +171,7 @@ type TeamAgentSpec struct {
 	// ReviewerAgent scheduled dispatch 的一次性评审基座（由 enrich 的
 	// build_reviewer_deep_agent_spec 产出）。25.2b 评审链消费。
 	// Python: reviewer_agent (blueprint.py:208)
-	ReviewerAgent *hschema.DeepAgentSpec `json:"reviewer_agent,omitempty"`
+	ReviewerAgent *harnessschema.DeepAgentSpec `json:"reviewer_agent,omitempty"`
 	// EnableFork 上下文继承（fork）开关。
 	//
 	// True 时成员可调 checkpoint/list_checkpoints 工具，spawn_teammate 接受

@@ -23,10 +23,7 @@ func TestSetHeartbeatService_进程级发布(t *testing.T) {
 	if buildctx.GetHeartbeatJobService() == nil {
 		t.Fatal("buildctx 进程级发布缺失")
 	}
-	// 真接口满足（编译期断言 via 类型断言）
-	if _, ok := buildctx.GetHeartbeatJobService().(buildctx.HeartbeatJobService); !ok {
-		t.Fatal("发布对象应为 HeartbeatJobService 窄面")
-	}
+	// 真接口满足（GetHeartbeatJobService 返回值即窄面类型，nil 判定已兜底）
 	// 收尾清理（进程级静态，勿污染其他用例）
 	am.SetHeartbeatService(nil)
 }

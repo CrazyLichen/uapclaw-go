@@ -89,11 +89,9 @@ func (TracerWorkflowUtils) TraceComponentBegin(ctx context.Context, session Work
 	}
 	metadata := getComponentMetadata(session)
 	// Python: if extra_metadata: metadata.update({k: v for k, v in extra_metadata.items() if v is not None})
-	if extraMetadata != nil {
-		for k, v := range extraMetadata {
-			if v != nil {
-				metadata[k] = v
-			}
+	for k, v := range extraMetadata {
+		if v != nil {
+			metadata[k] = v
 		}
 	}
 	session.Tracer().TriggerWorkflow(ctx, TraceWFCallStart, session.ParentID(), &TriggerParams{

@@ -668,7 +668,7 @@ func swebenchDownloadDependencyManifest(rawURL string) ([]byte, error) {
 			// Python requests.ConnectionError/Timeout → 重试，3 次失败重抛。
 			lastErr = err
 		} else {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode == http.StatusNotFound {
 				return nil, nil // Python 404 → None
 			}

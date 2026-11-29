@@ -22,7 +22,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	personalcontext "github.com/uapclaw/uapclaw-go/internal/swarm/server/personal_context"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
-	serverruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	"path/filepath"
@@ -320,7 +319,7 @@ func (s *AgentServer) scheduleImageModalityWarmup(reason string, resetCache bool
 			if rc {
 				modalityprobe.ResetImageSupportCache()
 			}
-			serverruntime.WarmImageModalityCache(nil, r)
+			runtime.WarmImageModalityCache(nil, r)
 		}
 	}
 	s.imageModalityRefreshMu.Unlock()

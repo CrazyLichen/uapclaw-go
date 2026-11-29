@@ -22,8 +22,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams"
-	common "github.com/uapclaw/uapclaw-go/internal/swarm/common"
-	swarmcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	sessionpaths "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session/lifecycle"
 )
 
@@ -331,7 +330,7 @@ func (s *TeamBindingStore) SetTeamSelection(teamName string, selection map[strin
 	if selection == nil {
 		return TeamBinding{}, &TeamBindingStoreError{Msg: "invalid model selection: empty", Code: "BAD_REQUEST"}
 	}
-	ms, msErr := swarmcommon.ModelSelectionFromMap(selection)
+	ms, msErr := common.ModelSelectionFromMap(selection)
 	if msErr != nil {
 		return TeamBinding{}, &TeamBindingStoreError{
 			Msg:  fmt.Sprintf("invalid model selection: %v", msErr),

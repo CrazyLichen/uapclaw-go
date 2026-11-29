@@ -268,10 +268,6 @@ func (a *externalInvocationAttemptAudit) Receipt() map[string]any {
 
 // BuildStateMaintenanceReceipt 构建状态维护小票（:233-242）。
 func BuildStateMaintenanceReceipt(state map[string]any, refreshReason string) (map[string]any, error) {
-	reason := str(refreshReason)
-	if len([]rune(reason)) == 0 || len([]rune(reason)) != len([]rune(trimOrEmpty(refreshReason))) {
-		// 对齐 Python: str(refresh_reason or "").strip() 判空
-	}
 	if trimOrEmpty(refreshReason) == "" {
 		return nil, &StateMaintenanceReceiptError{Reason: "state_receipt_invalid"}
 	}

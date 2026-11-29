@@ -18,7 +18,6 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
-	interfaces2 "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
@@ -505,7 +504,7 @@ func deepCloneToolCall(tc *llmschema.ToolCall) *llmschema.ToolCall {
 // InteractWithResult 恢复同机制。
 func (a *ReActAgent) popWorkflowResumeInput(sess sessioninterfaces.SessionFacade) any {
 	nodeSess, ok := sess.(interface {
-		InnerNodeSession() interfaces2.InnerSession
+		InnerNodeSession() sessioninterfaces.InnerSession
 	})
 	if !ok {
 		return nil
@@ -576,7 +575,7 @@ func pendingInteractionValue(result map[string]any) (any, bool) {
 // （ability 层 isInterruptPanic 只覆盖工具执行期 panic，此处不在其域内）。
 func (a *ReActAgent) suspendWorkflowInteraction(ctx context.Context, sess sessioninterfaces.SessionFacade, value any) {
 	nodeSess, ok := sess.(interface {
-		InnerNodeSession() interfaces2.InnerSession
+		InnerNodeSession() sessioninterfaces.InnerSession
 		GetExecutableID() string
 	})
 	if !ok {

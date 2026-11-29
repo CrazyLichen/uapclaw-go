@@ -77,14 +77,11 @@ func TestCapacityConstrainedClusters_孤岛保留(t *testing.T) {
 
 func TestCapacityConstrainedClusters_硬容量上限(t *testing.T) {
 	// 8 个同词页面（两两余弦 1.0）+ max_members=3 → 不超 3
-	vectors := oneWordVectors("w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8")
 	// 同词会互相归一？不同词余弦 0；改为同一向量：
-	same := map[string]float64{"bm25:same": 1.0}
-	vectors = map[string]map[string]float64{}
+	vectors := map[string]map[string]float64{}
 	for _, id := range []string{"p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"} {
 		vectors[id] = map[string]float64{"bm25:same": 1.0}
 	}
-	_ = same
 	clusters := CapacityConstrainedClusters(vectors, 3, 3, nil, nil, false, 0, nil)
 	for _, cluster := range clusters {
 		require.LessOrEqual(t, len(cluster), 3)

@@ -131,9 +131,10 @@ func RoleExecutionEvidence(traceRoot, roleName string, rootRecording bool,
 		for _, step := range steps {
 			kind, _ := step["kind"].(string)
 			detail, _ := step["detail"].(map[string]any)
-			if kind == "llm" {
+			switch kind {
+			case "llm":
 				modelCalls++
-			} else if kind == "tool" {
+			case "tool":
 				toolCalls++
 				if _, exists := detail["call_result"]; !exists || detail["call_result"] == nil {
 					missingResult = true
@@ -201,7 +202,8 @@ func RoleTraceDict(traj *trajectory.Trajectory) map[string]any {
 	for _, span := range trajectory.IterSpans(traj.ToOTLP()) {
 		category := trajectory.SpanCategory(span)
 		var step map[string]any
-		if category == "llm" {
+		switch category {
+		case "llm":
 			attributes := trajectory.SpanAttributes(span)
 			prompts, completions := trajectory.ReadLLMExchange(span)
 			lastResponse := map[string]any{}
@@ -218,7 +220,7 @@ func RoleTraceDict(traj *trajectory.Trajectory) map[string]any {
 					"tools":    tools,
 				},
 			}
-		} else if category == "tool" {
+		case "tool":
 			toolCall := trajectory.ReadToolCall(span)
 			detail := map[string]any{
 				"tool_name": stringOrTP(toolCall["name"], ""),
@@ -233,7 +235,7 @@ func RoleTraceDict(traj *trajectory.Trajectory) map[string]any {
 			if errText := stringOrTP(toolCall["error"], ""); errText != "" {
 				step["error"] = errText
 			}
-		} else {
+		default:
 			continue
 		}
 		steps = append(steps, step)

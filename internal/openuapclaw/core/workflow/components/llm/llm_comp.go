@@ -492,7 +492,7 @@ func parseJSONContent(responseContent string) map[string]any {
 func cleanMarkdownBlocks(content string) string {
 	content = strings.TrimSpace(content)
 	// 非 ``` 头尾围栏原样返回（:185-186）
-	if !(strings.HasPrefix(content, "```") && strings.HasSuffix(content, "```")) {
+	if !strings.HasPrefix(content, "```") || !strings.HasSuffix(content, "```") {
 		return content
 	}
 	lines := strings.Split(content, "\n")

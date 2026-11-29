@@ -1,6 +1,7 @@
 package providers_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -50,7 +51,7 @@ func TestBuildSkillRetrieval_开启产出skill_index工具(t *testing.T) {
 	card := tools[0].Card()
 	assert.Equal(t, "skill_index", card.Name)
 	// 三操作可达：list
-	result, err := tools[0].Invoke(nil, map[string]any{"operation": "list"})
+	result, err := tools[0].Invoke(context.Background(), map[string]any{"operation": "list"})
 	require.NoError(t, err)
 	assert.Equal(t, true, result["success"])
 	content, _ := result["__mapped_content"].(string)

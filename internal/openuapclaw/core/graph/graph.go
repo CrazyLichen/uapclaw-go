@@ -254,7 +254,7 @@ func getCallableName(r Router) string {
 	default:
 		// 二级：func.__class__.__name__ → 类型名
 		t := v.Type()
-		if t.Kind() == reflect.Ptr {
+		if t.Kind() == reflect.Pointer {
 			t = t.Elem()
 		}
 		return t.Name()

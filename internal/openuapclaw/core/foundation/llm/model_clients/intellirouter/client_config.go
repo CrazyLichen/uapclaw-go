@@ -156,7 +156,7 @@ func deploymentToMap(dep llmschema.IntelliRouterDeploymentConfig) map[string]any
 	if dep.ModelDescription != nil {
 		data["model_description"] = *dep.ModelDescription
 	}
-	if dep.RequestDefaults != nil && len(dep.RequestDefaults) > 0 {
+	if len(dep.RequestDefaults) > 0 {
 		data["request_defaults"] = dep.RequestDefaults
 	}
 	if dep.TPM != nil {

@@ -66,10 +66,8 @@ func (p *TopicPipeline) FreezeDocuments(plans []map[string]any,
 		err    error
 	}
 	candidateChannels := map[string]chan evidenceOutcome{}
-	var candidateOrder []string
 	for _, plan := range webPlans {
 		candidateID := pyStr(plan["candidate_id"])
-		candidateOrder = append(candidateOrder, candidateID)
 		channel := make(chan evidenceOutcome, 1)
 		candidateChannels[candidateID] = channel
 		if future, present := earlyEvidence[candidateID]; present {
@@ -153,7 +151,7 @@ func (p *TopicPipeline) FreezeDocuments(plans []map[string]any,
 			rawURL := pyStr(searchRow["url"])
 			status := pyIntOf(page["status_code"])
 			content := strings.TrimSpace(pyStr(page["content"]))
-			if !(200 <= status && status < 300) || content == "" {
+			if status < 200 || status >= 300 || content == "" {
 				continue
 			}
 			finalURL := pyStrOr(page["url"], rawURL)
@@ -251,8 +249,8 @@ func (p *TopicPipeline) FreezeDocuments(plans []map[string]any,
 					if dateIdentity != identity {
 						continue
 					}
-					if !(200 <= pyIntOf(datePage["status_code"]) &&
-						pyIntOf(datePage["status_code"]) < 300) {
+					if pyIntOf(datePage["status_code"]) < 200 ||
+						pyIntOf(datePage["status_code"]) >= 300 {
 						continue
 					}
 					if strings.TrimSpace(pyStr(datePage["content"])) == "" {
@@ -634,7 +632,8 @@ func (p *TopicPipeline) GroundPlans(plans []map[string]any,
 			operationRefsByCandidate[candidateID],
 			map[string]string{"operation": "extractor", "operation_id": operationID,
 				"request_id": requestID})
-		externalAudit.RecordAttempt("extractor", operationID, requestID,
+		// 审计记录为尽力而为，失败不影响主流程。
+		_ = externalAudit.RecordAttempt("extractor", operationID, requestID,
 			"v6_evidence_extractor", "ark", candidateID)
 		planLane := OptionalLaneOf(plan)
 		invokeExtractor := EvidenceExtractor(func(ctx context.Context, payload map[string]any) (any, error) {
@@ -656,7 +655,7 @@ func (p *TopicPipeline) GroundPlans(plans []map[string]any,
 					payloadMapOrEmpty(payloadMapOrEmpty(evidence)["extractor"])["component_receipt"] =
 						contract.ComponentReceipt.AsPayload()
 				}
-				externalAudit.RecordFailure("extractor", operationID,
+				_ = externalAudit.RecordFailure("extractor", operationID,
 					ExtractorAuditProviderID, requestID, contract.Reason,
 					float64(time.Since(started).Milliseconds()))
 				terminalStage := "offset_validation"
@@ -666,13 +665,13 @@ func (p *TopicPipeline) GroundPlans(plans []map[string]any,
 				recordDecision(plan, "reject", terminalStage, contract.Reason)
 				return nil
 			}
-			externalAudit.RecordFailure("extractor", operationID,
+			_ = externalAudit.RecordFailure("extractor", operationID,
 				ExtractorAuditProviderID, requestID, "extraction_failed",
 				float64(time.Since(started).Milliseconds()))
 			recordDecision(plan, "reject", "extraction", "extraction_failed")
 			return nil
 		}
-		externalAudit.RecordSuccess("extractor", operationID, ExtractorAuditProviderID,
+		_ = externalAudit.RecordSuccess("extractor", operationID, ExtractorAuditProviderID,
 			requestID, fmt.Sprintf("external-result-%s", newUUIDHex()),
 			float64(time.Since(started).Milliseconds()))
 		payloadMapOrEmpty(payloadMapOrEmpty(evidence)["extractor"])["component_receipt"] =

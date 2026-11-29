@@ -104,7 +104,7 @@ func ServeQwenOmniWebsocket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer browserConn.Close()
+	defer func() { _ = browserConn.Close() }()
 	browser := &safeConn{conn: browserConn}
 	config := QwenOmniRealtimeConfigFromEnvironment()
 	upstreamURL := config.UpstreamWithModel()
@@ -129,7 +129,7 @@ func ServeQwenOmniWebsocket(w http.ResponseWriter, r *http.Request) {
 		closeWithReason(browser, 1011, "Qwen upstream connection failed")
 		return
 	}
-	defer upstreamRaw.Close()
+	defer func() { _ = upstreamRaw.Close() }()
 	upstream := &safeConn{conn: upstreamRaw}
 	// ping/pong：gorilla 默认响应 ping；主动 ping 由读侧看门狗等价（ping_interval=20）
 	logger.Info(logComponent).Str("model", config.Model).Msg("Qwen-Omni Realtime relay connected")
@@ -147,7 +147,7 @@ func ServeQwenOmniWebsocket(w http.ResponseWriter, r *http.Request) {
 		} else {
 			closeCode, closeReason = 1011, "Upstream disconnected without a close frame"
 		}
-		message := safeUpstreamError(errors.New(fmt.Sprintf("Qwen Realtime 连接已关闭（%d）：%s", closeCode, orFallbackReason(closeReason))), config.APIKey)
+		message := safeUpstreamError(fmt.Errorf("Qwen Realtime 连接已关闭（%d）：%s", closeCode, orFallbackReason(closeReason)), config.APIKey)
 		sendGatewayError(browser, "qwen_gateway_upstream_closed", message)
 	}
 	_ = resp

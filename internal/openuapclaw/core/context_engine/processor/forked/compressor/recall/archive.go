@@ -115,7 +115,7 @@ func ArchiveCompressionMessages(
 	succeed := func() (err error) {
 		defer func() {
 			if err != nil {
-				os.RemoveAll(temporaryPath)
+				_ = os.RemoveAll(temporaryPath)
 			}
 		}()
 		chunksDir := filepath.Join(temporaryPath, "chunks")
@@ -159,7 +159,7 @@ func ArchiveCompressionMessages(
 		return nil, succeed
 	}
 	if err := os.Rename(temporaryPath, finalPath); err != nil {
-		os.RemoveAll(temporaryPath)
+		_ = os.RemoveAll(temporaryPath)
 		return nil, err
 	}
 	return &CompressionArchive{MemoryID: memoryID, Path: finalPath}, nil
@@ -184,7 +184,8 @@ func DeleteCompressionArchive(archive *CompressionArchive) error {
 	if !strings.HasPrefix(filepath.Base(resolvedPath), archive.MemoryID+"_") {
 		return fmt.Errorf("compression recall archive directory does not match the memory id")
 	}
-	os.RemoveAll(resolvedPath)
+	// best-effort 清理，删除失败不阻断
+	_ = os.RemoveAll(resolvedPath)
 	return nil
 }
 
@@ -311,7 +312,8 @@ func renderTurn(messages []llm_schema.BaseMessage) string {
 		if role == "" {
 			role = "message"
 		}
-		sections = append(sections, fmt.Sprintf("## %s\n%s", strings.Title(role), content))
+		// strings.Title 已废弃（Go 1.18）：role 为单个小写单词，等价为首字母大写
+		sections = append(sections, fmt.Sprintf("## %s\n%s", strings.ToUpper(role[:1])+role[1:], content))
 	}
 	return strings.TrimSpace(strings.Join(sections, "\n\n"))
 }

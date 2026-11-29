@@ -67,7 +67,7 @@ func checkQwenSession(config QwenOmniRealtimeConfig) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
@@ -105,7 +105,7 @@ func checkJoyaiModels(base, model, key string) error {
 		logger.Error(logComponent).Err(err).Str("provider", "joyai").Str("base", base).Msg("/models 请求失败")
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		logger.Error(logComponent).Str("provider", "joyai").Int("status", resp.StatusCode).Msg("/models 非成功状态码")
 		return errors.New("joyai /models request failed with status " + http.StatusText(resp.StatusCode))

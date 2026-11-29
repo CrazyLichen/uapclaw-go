@@ -539,10 +539,7 @@ func (v *HarnessChangeVerifier) Repair(verificationResult *MemberVerificationRes
 					return
 				}
 				rawRepairs, _ := repairResult["repairs"].([]RepairItem)
-				var repairItems []RepairItem
-				for _, item := range rawRepairs {
-					repairItems = append(repairItems, item)
-				}
+				repairItems := append([]RepairItem(nil), rawRepairs...)
 				afterAttempt := snapshotRepairFiles(integrationDir)
 				forbidden := enforceRepairScope(integrationDir, beforeAttempt, afterAttempt)
 				if len(forbidden) > 0 {
@@ -833,7 +830,7 @@ func listRepairContextFiles(root string) []string {
 		return nil
 	}
 	var files []string
-	filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return nil
 		}
@@ -957,7 +954,7 @@ func snapshotRepairFiles(root string) map[string][]byte {
 	if err != nil || !info.IsDir() {
 		return snapshot
 	}
-	filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil || d.IsDir() {
 			return nil
 		}

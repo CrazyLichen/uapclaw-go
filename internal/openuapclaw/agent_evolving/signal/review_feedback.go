@@ -572,13 +572,14 @@ func TrajectoryExcerpt(traj *trajectory.Trajectory) string {
 	var lines []string
 	for _, span := range spans {
 		category := trajectory.SpanCategory(span)
-		if category == "tool" {
+		switch category {
+		case "tool":
 			toolCall := trajectory.ReadToolCall(span)
 			toolName := fmt.Sprint(toolCall["name"])
 			callArgs := truncateStr(stableText(toolCall["input"]), 800)
 			callResult := truncateStr(stableText(toolCall["output"]), 800)
 			lines = append(lines, fmt.Sprintf("[tool] %s args=%s result=%s", toolName, callArgs, callResult))
-		} else if category == "llm" {
+		case "llm":
 			_, completions := trajectory.ReadLLMExchange(span)
 			var last any
 			if len(completions) > 0 {

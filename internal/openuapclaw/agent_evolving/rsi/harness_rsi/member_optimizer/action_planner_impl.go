@@ -426,14 +426,14 @@ func supportedOptimizationSurfaces(actionDefinitions []harnessrsi.ActionDefiniti
 	surfaces := map[string]bool{}
 	for _, definition := range actionDefinitions {
 		group := strings.TrimSpace(definition.Group)
-		switch {
-		case group == "prompt":
+		switch group {
+		case "prompt":
 			// Python: surfaces.update({"prompt", "prompt_section", "identity", "soul"})
 			surfaces["prompt"] = true
 			surfaces["prompt_section"] = true
 			surfaces["identity"] = true
 			surfaces["soul"] = true
-		case group == "skill" || group == "tool" || group == "rail" || group == "config":
+		case "skill", "tool", "rail", "config":
 			surfaces[group] = true
 		}
 	}
@@ -1854,7 +1854,7 @@ func (p *MemberActionPlanner) Plan(ctx context.Context, params PlanParams) (*Mem
 	if searchDisabledForSingleAction {
 		var filtered []harnessrsi.ActionDefinition
 		for _, definition := range actionDefinitions {
-			if !(definition.Group == "skill" && definition.Operation == "search") {
+			if definition.Group != "skill" || definition.Operation != "search" {
 				filtered = append(filtered, definition)
 			}
 		}

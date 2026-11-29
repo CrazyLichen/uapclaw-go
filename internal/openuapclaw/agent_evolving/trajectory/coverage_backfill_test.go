@@ -890,7 +890,8 @@ func TestWindowsHelpers_批次五(t *testing.T) {
 		t.Fatal("statedIfPresent flag semantics")
 	}
 	// syntheticSpanID 确定性。
-	if syntheticSpanID("ctx", "m1") != syntheticSpanID("ctx", "m1") {
+	first, second := syntheticSpanID("ctx", "m1"), syntheticSpanID("ctx", "m1")
+	if first != second {
 		t.Fatal("synthetic id must be deterministic")
 	}
 	// TeamID/MemberID 访问器（构建器未设团队/成员时为空）。

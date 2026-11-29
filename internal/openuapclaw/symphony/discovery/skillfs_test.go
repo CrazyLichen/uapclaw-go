@@ -97,7 +97,7 @@ func TestSkillFS_LargeFlat(t *testing.T) {
 // TestSkillFS_Freeze 冻结后 refresh 不变
 func TestSkillFS_Freeze(t *testing.T) {
 	root := t.TempDir()
-	fs, settings := makeFS(t, root, 2)
+	_, settings := makeFS(t, root, 2)
 	// 重建为 live 闭包（makeFS 返回的是缓存清单的 fs，这里换成实时扫描）
 	fs, err := NewSkillFS(func() (SkillInventory, error) {
 		return ScanSkillDirectories([]string{root}, nil, nil)

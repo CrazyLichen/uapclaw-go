@@ -225,7 +225,7 @@ func PrepareRuntimeEvidence(caseDir string, execution map[string]any, runtimeDir
 		rawLogs = []any{str}
 	}
 	// Python: declared = isinstance(raw_logs, list) and bool(raw_logs)
-	declared := rawLogs != nil && len(rawLogs) > 0
+	declared := len(rawLogs) > 0
 
 	var sources []string
 	if declared {

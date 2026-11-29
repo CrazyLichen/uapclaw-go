@@ -259,17 +259,17 @@ func externalCLIFieldValue(spec *atschema.ExternalCliAgentSpec, key string) any 
 // （Python ExternalCliAgentSpec.model_fields[name].get_default()）。
 func isDefaultExternalCLIField(spec *atschema.ExternalCliAgentSpec, key string) bool {
 	v := externalCLIFieldValue(spec, key)
-	switch v.(type) {
+	switch val := v.(type) {
 	case nil:
 		return true
 	case string:
-		return v.(string) == ""
+		return val == ""
 	case *bool:
-		return v.(*bool) == nil
+		return val == nil
 	case *float64:
-		return v.(*float64) == nil
+		return val == nil
 	case *int:
-		return v.(*int) == nil
+		return val == nil
 	}
 	return false
 }

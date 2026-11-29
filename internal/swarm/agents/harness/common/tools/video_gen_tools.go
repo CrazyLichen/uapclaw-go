@@ -53,6 +53,7 @@ import (
 const (
 	// pollIntervalSeconds generate_video/check_video_status 自身轮询间隔。
 	// Python: _POLL_INTERVAL_SECONDS:51
+	//nolint:staticcheck // ST1011 命名与 Python 常量 _POLL_INTERVAL_SECONDS 对齐，同包测试引用该名字，不便改名
 	pollIntervalSeconds = 10 * time.Second
 	// maxPollSeconds 单次工具调用内的轮询上限。
 	// Python: _MAX_POLL_SECONDS:52
@@ -68,6 +69,7 @@ const (
 	h3MaxMinSeconds = 5
 	// watchIntervalSeconds 盯单 goroutine 轮询间隔。
 	// Python: _WATCH_POLL_INTERVAL_SECONDS:66
+	//nolint:staticcheck // ST1011 命名与 Python 常量 _WATCH_POLL_INTERVAL_SECONDS 对齐，同包测试引用该名字，不便改名
 	watchIntervalSeconds = 20 * time.Second
 	// watchMaxSeconds 盯单上限 30 分钟。
 	// Python: _WATCH_MAX_SECONDS:67

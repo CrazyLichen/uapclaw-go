@@ -461,7 +461,7 @@ func (e *MemberActionExecutor) ExecuteOneAction(ctx context.Context, action *Mem
 	planSummary := fmt.Sprintf("Plan %s with %d actions in %d waves. Targets: %v.",
 		contextData.plan.PlanID, len(contextData.plan.Actions), len(contextData.plan.ActionWaves), targetRoles)
 	// Python: try: modify 基线校验 / deterministic 分派 / agent 执行 except: failed
-	execResult := map[string]any{}
+	var execResult map[string]any
 	if action.Operation == "modify" {
 		if _, err := os.Stat(filepath.Join(worktreeDir, action.TargetPath)); err != nil {
 			execResult = map[string]any{"status": "failed", "declared_write_paths": declaredPaths,
@@ -612,7 +612,7 @@ func (e *MemberActionExecutor) WriteFailedActionResult(action *MemberOptimizatio
 		DeclaredWritePaths: action.DeclaredWritePaths,
 	})
 	artifactDir := filepath.Join(runDir, "act", shortToken(action.Role), shortToken(action.ActionID))
-	os.MkdirAll(artifactDir, 0o755)
+	_ = os.MkdirAll(artifactDir, 0o755)
 	artifactPath := filepath.Join(artifactDir, "execution.json")
 	payload := map[string]any{
 		"action_id":              action.ActionID,
@@ -628,7 +628,7 @@ func (e *MemberActionExecutor) WriteFailedActionResult(action *MemberOptimizatio
 		"error":                  errText,
 	}
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
-	os.WriteFile(artifactPath, payloadJSON, 0o644)
+	_ = os.WriteFile(artifactPath, payloadJSON, 0o644)
 	return &MemberActionExecutionResult{
 		ActionID:           action.ActionID,
 		Role:               action.Role,
@@ -648,7 +648,7 @@ func (e *MemberActionExecutor) WriteFailedActionResult(action *MemberOptimizatio
 func MergeSubwave(request subwaveMergeRequest) *MemberActionMergeResult {
 	// Python: merge_dir = run_dir / "m" / token(role); merge_artifact = wave_NNN_subwave_NNN.json
 	mergeDir := filepath.Join(request.runDir, "m", shortToken(request.role))
-	os.MkdirAll(mergeDir, 0o755)
+	_ = os.MkdirAll(mergeDir, 0o755)
 	mergeArtifact := filepath.Join(mergeDir, fmt.Sprintf("wave_%03d_subwave_%03d.json", request.waveIndex, request.subwaveIndex))
 	var mergedFiles []string
 	var conflicts []string
@@ -666,15 +666,15 @@ func MergeSubwave(request subwaveMergeRequest) *MemberActionMergeResult {
 			src := filepath.Join(result.WorktreePath, changedFile)
 			dst := filepath.Join(request.integrationDir, changedFile)
 			if info, err := os.Stat(src); err == nil && !info.IsDir() {
-				os.MkdirAll(filepath.Dir(dst), 0o755)
-				copyFileExec(src, dst)
+				_ = os.MkdirAll(filepath.Dir(dst), 0o755)
+				_ = copyFileExec(src, dst)
 				mergedFiles = append(mergedFiles, changedFile)
 			} else if _, dstErr := os.Stat(dst); dstErr == nil {
 				// Python: dst 存在但 src 缺失 → 删除（表达动作删除语义）
 				if dstInfo, _ := os.Stat(dst); dstInfo.IsDir() {
-					os.RemoveAll(dst)
+					_ = os.RemoveAll(dst)
 				} else {
-					os.Remove(dst)
+					_ = os.Remove(dst)
 				}
 				removeEmptyParentDirs(filepath.Dir(dst), request.integrationDir)
 				mergedFiles = append(mergedFiles, changedFile)
@@ -717,7 +717,7 @@ func MergeSubwave(request subwaveMergeRequest) *MemberActionMergeResult {
 		"artifact_path":   mergeArtifact,
 	}
 	payloadJSON, _ := json.MarshalIndent(payload, "", "  ")
-	os.WriteFile(mergeArtifact, payloadJSON, 0o644)
+	_ = os.WriteFile(mergeArtifact, payloadJSON, 0o644)
 	return &MemberActionMergeResult{
 		Role:         request.role,
 		WaveIndex:    request.waveIndex,
@@ -761,13 +761,13 @@ func CreateExecutionAgentForExecutor(ctx context.Context, params ExecutorAgentPa
 // Python: action_executor.py:1613-1626 _write_execution_results（staticmethod）。
 func writeExecutionResults(runDir string, results []*MemberActionExecutionResult) {
 	path := filepath.Join(runDir, "execution_results.json")
-	os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	var out []any
 	for _, result := range results {
 		out = append(out, structToMap(*result))
 	}
 	payload, _ := json.MarshalIndent(map[string]any{"results": out}, "", "  ")
-	os.WriteFile(path, payload, 0o644)
+	_ = os.WriteFile(path, payload, 0o644)
 }
 
 // sortedExecutorTools 排序的允许工具清单。

@@ -315,7 +315,7 @@ func TestEvaluateBatch_并发保序与阶段事件(t *testing.T) {
 	c1Pos := strings.Index(string(data), "case_id: c1")
 	c2Pos := strings.Index(string(data), "case_id: c2")
 	c3Pos := strings.Index(string(data), "case_id: c3")
-	if !(c1Pos < c2Pos && c2Pos < c3Pos) {
+	if c1Pos >= c2Pos || c2Pos >= c3Pos {
 		t.Fatalf("cases 应保输入序: c1@%d c2@%d c3@%d", c1Pos, c2Pos, c3Pos)
 	}
 }

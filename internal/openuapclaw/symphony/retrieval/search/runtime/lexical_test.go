@@ -81,7 +81,7 @@ func TestSingularOf(t *testing.T) {
 		"users":      "user",
 		"ss":         "ss",
 	}
-	for in, _ := range cases {
+	for in := range cases {
 		_ = in
 	}
 	if singularOf("categories") != "category" {

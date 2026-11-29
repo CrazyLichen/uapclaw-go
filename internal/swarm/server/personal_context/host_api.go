@@ -68,13 +68,13 @@ type coreRuntime interface {
 	// ActivateRuntime 启动 Pipeline 与调度器（personal_context.py:846）
 	ActivateRuntime(ctx context.Context) error
 	// DeactivateRuntime 停止完整运行时（personal_context.py:1568）
-	DeactivateRuntime(ctx context.Context, timeoutSeconds time.Duration) error
+	DeactivateRuntime(ctx context.Context, timeout time.Duration) error
 	// Snapshot 有界无凭据快照（personal_context.py:1523）
 	Snapshot() (*corepc.PersonalContextStatus, error)
 	// StartCollection 启用采集并启动（personal_context.py:523）
 	StartCollection(ctx context.Context) error
 	// StopCollection 禁用采集并停止（personal_context.py:534）
-	StopCollection(ctx context.Context, timeoutSeconds time.Duration) error
+	StopCollection(ctx context.Context, timeout time.Duration) error
 	// StartAgentUse / StopAgentUse 智能体使用开关（personal_context.py:551/561）
 	StartAgentUse() error
 	StopAgentUse() error
@@ -1554,9 +1554,7 @@ func (h *PersonalContextHostAPI) CreateFetchService(service map[string]any) (map
 	if herr != nil {
 		return nil, herr
 	}
-	if _, isRepo := repositoryPATFields[normalizedProvider]; isRepo {
-		// Python host_api.py:1372-1380 写路径 PAT 验证——D-24.3-4 空态跳过 ⤴️ 24.3b
-	}
+	// Python host_api.py:1372-1380 写路径 PAT 验证——D-24.3-4 空态跳过 ⤴️ 24.3b
 	createdConfig, herr := findNewService(prepared, existingIDs)
 	if herr != nil {
 		return nil, herr

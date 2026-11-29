@@ -23,7 +23,7 @@ import (
 // Python: processor.py on_start。
 func TestProcessor_OnStart_noop(t *testing.T) {
 	p := NewTrajectorySpanProcessor(64)
-	p.OnStart(nil, nil)
+	p.OnStart(context.TODO(), nil)
 }
 
 // TestNormalizeSpanIDText_variants 短 hex 补零 / UUID / 非 hex 哈希 / 空白。

@@ -67,6 +67,10 @@
 | 19 | **HTTP 零新增字段**：ProblemInput 降级为 runner 内部归一化结构，由既有 chat.send params 拼装（description=query、附件对外用 media_items（图片）/documents（文档日志）走既有 normalize 管线、answers=answers（既有 buildInteractiveInputFromAnswers）、problem_id 新增可选 params 键，files 是内部归一化槽位不对外）；HTTP 纯文本下组件识别 = 组件清单关键字匹配，未命中并入表象下轮重问 | §4.3/§7 |
 | 20 | **工单走 WS 通道（勘误定案）**：与普通聊天同一 `/ws` 连接/帧协议/方法集，事件帧实时推送、history.get 断线兜底；废除「HTTP 端点 + SSE 断开」方案（unary 阻塞语义与超时不适配长诊断）；断开不触发取消（上游 Python/Go 行为一致，代码实证）；取消须显式 chat.cancel | §2.5/§7 |
 | 21 | **输入字段终版（4 个）**：①问题标题 title（必填）②问题描述 description（必填，params["query"]）③附件（可选，双轨上传）④问题单号 problem_id（外部工单必填 / wf 作为 tool 选填）；reproduce_steps 从 schema 删除；校验 = title+description 非空；label/value 为现网 ask_user 既有契约（value 缺省回传 label），复用不扩展 | §4.3/§7.3 |
+| 22 | **耦合收敛四拍板（2026-11-27 审查）**：①DiagnosisState 强类型图状态（禁 map 魔法键）②scope 方向判定收纯规则函数（检索与流程控制解耦）③SettleNode 落库表驱动（演进信号入表项）④runner 同包三单元拆分（协议适配/语义判定纯函数/状态定义） | §2.4/§3.3/§3.8/§3.9 |
+| 23 | **恢复边界（2026-11-27 审查拍板）**：挂起/恢复只要求**同进程跨 Invoke** 恢复正确（引擎 checkpoint 重放续跑）；不要求跨进程重启恢复 | §6.1 |
+| 24 | **流式聚合与切段（2026-11-27 审查拍板，v2）**：分流在 envelope 层，诊断 runner 消费 workflow 原始 chunk 流不经 adapter；段边界 = **节点提交边界**（跨节点提交，决议 10 机制）——KBSearchNode 整段提交无 delta，AgentNode 节点内攒 delta 归并提交；runner 信号面 = 节点提交帧→chat.message + INTERACTION 帧→确认卡；外部事件面 = chat.message / chat.ask_user_question / chat.error；聊天模式经 react 中断桥同协议不同出口（adapter 转发），tool 方式不变 | §2.4/§7.2 |
+| 25 | **命名收敛**：模式统一称**诊断模式**（mode=agent.workflow.diagnosis），不称 ticket 模式；"工单系统"仅指 WS 模式的外部载体实体，不进入模式/通道/事件命名 | 全文 |
 | CI 结果 | 默认不追踪（规则 11），完成标准 = 本地编译 + vet + 单测 + 集成测试 + 推送 |
 
 ---
@@ -125,7 +129,7 @@ agentserver envelope 层（handle_message 分流）
 ```
 启动（两模式同构）：
   Invoke(ProblemInput) → 图执行 → 等待节点（Guidance/Confirm）抛 GraphInterrupt（8.7）
-  → 引擎挂起，执行态写 checkpointer（8.9b 持久 KV，跨时间 gap 可恢复）
+  → 引擎挂起，执行态写 checkpointer（8.9b 持久 KV；恢复边界 = 同进程跨 Invoke，决议 23）
   → WorkflowOutput{State: INPUT_REQUIRED, result: [__interaction__ 等待载荷]}
   → 等待载荷追加进历史记录（外部轮询可见）
 
@@ -150,7 +154,11 @@ HTTP 恢复（runner 承担恢复执行者角色，协议同一）：
 
 | 单元（文件） | 职责 | 约束 |
 |---|---|---|
-| `runner.go` | 协议适配 + 恢复执行：持有组件引用、解析 pending component_id、answers→InteractiveInput（复用 buildInteractiveInputFromAnswers）、调 Invoke、结果追加历史 | 只懂帧/协议，不懂诊断业务语义 |
+| `runner.go` | 协议适配 + 恢复执行 + 流式聚合：持有组件引用、解析 pending component_id、answers→InteractiveInput（复用 buildInteractiveInputFromAnswers）、调 Invoke、结果追加历史；**诊断模式下聚合收口**——按节点提交边界切段、整段发 chat.message（见下） | 只懂帧/协议，不懂诊断业务语义 |
+
+**流式聚合与切段机制**（2026-11-27 审查拍板，v2 修正）：分流在 envelope 层（决议 7），诊断 runner 消费的是 **workflow 原始 chunk 流，不经 adapter**——切段信号不得依赖 adapter 的 chat.final。段边界定义在**节点提交边界**（跨节点提交，决议 10 既有机制，questioner_comp 同款）：节点产出完成即向 session 输出流提交一个**完整消息块**，提交动作即段完成信号，与节点内是否有 LLM 无关——KBSearchNode 拼装检索结果一次性整段提交（无 delta）；AgentNode 的 LLM delta 攒在节点内、完成时归并提交。runner 信号面收敛为两种帧：①节点提交帧（完整消息块）→ 转一条完整 `chat.message` 发出；②INTERACTION 挂起帧 → 转确认卡 `chat.ask_user_question`（先发已提交文本段再发卡）。诊断模式外部事件面 = chat.message / chat.ask_user_question / chat.error，工单侧无 delta 拼接、无 final 收尾。gateway 纯透传零改动。
+
+**聊天模式兼容（同一协议，两个出口）**：聊天模式下 workflow 经 react 中断桥（`react_workflow_interrupt.go`）以 diagnose_problem tool 执行，节点提交协议相同、出口不同——节点提交块经 session 输出流 → adapter → web 前端 delta/final（现网机制）；挂起经 `WorkflowOutput{INPUT_REQUIRED}` + `__interaction__` 信封出 ask_user 卡；应答经中断应答通道重放同一 tool call → `Invoke(InteractiveInput)` 恢复。**节点提交 + INTERACTION 挂起 = 两条路径共享的唯一协议**；诊断 runner 直发事件，聊天侧经桥/adapter 转发；聊天用 tool 的方式不变。
 | `diagnosis_semantics.go` | 业务语义判定（**纯函数**）：①组件清单关键字匹配（纯文本→component/表象）；②答案归属判定（自由文本→特征并入 or pending 应答）；③单活跃实例判定 | 零副作用、可独立单测；聊天侧第二阶段（§2.4 聊天恢复）复用同一单元 |
 | `diagnosis_state.go` | DiagnosisState 强类型定义（§3.9）+ 与图状态序列化边界（runner/节点两侧共用唯一映射点） | 禁止 map[string]any 直传魔法键 |
 
@@ -159,7 +167,7 @@ HTTP 恢复（runner 承担恢复执行者角色，协议同一）：
 外部工单与普通聊天走**同一 WS 通道**（本轮拍板）→ gateway web channel → transport `SendRequest/SendRequestNoWait`（E2A）→ agentserver，协议零改动：
 
 - 工单复用 web 前端的连接/帧协议/方法集（session.create、media.persist、document.persist、chat.send、history.get、chat.cancel），事件帧实时推送，history.get 为断线兜底；断开不触发取消（上游 Python/Go 一致，§7）；
-- ticket 模式 workflow 执行不产流式帧，E2A 响应事件通道不被占用，普通流式会话不受影响；
+- 诊断模式（mode=agent.workflow.diagnosis）下节点产出经**跨节点提交**进入 session 输出流——聚合收口在 agentserver runner：按节点提交边界切段、整段发 chat.message，gateway 纯透传零改动；普通聊天不经 runner，adapter 原样转发，打字机效果不变（详见 §2.4 流式聚合与切段）；
 - 分流点在 agentserver envelope 层（收到 E2A 请求之后），gateway 只透传。
 
 ### 2.6 帧与结果纪律（防污染）
@@ -320,11 +328,29 @@ wait_confirm ──未解决 / 补充文本──▶ scope 升级重查或 Agent
 
 图内中断模型下，跨轮上下文（intent_features / guidance_rounds / scope / hit_doc_ids / trail）作为**图状态**由执行实例携带，挂起时随执行态写入 checkpointer（8.9b 持久 KV）——恢复时重放即可见，无需任何外部 store 键设计：
 
-- `intent_features`：累积结构化特征（键值），每轮合并；
-- `guidance_rounds`：已引导次数（上限可配）；
-- `scope`：当前库级 history→business→agent；
-- `hit_doc_ids`：历史命中案例 doc_id（关闭时直接 `hit_count+1`，零判重）；
-- trail（可选，YAGNI 可缓）：各节点检索/结论摘要，供沉淀文档正文与最终展示拼装。
+**DiagnosisState 强类型**（2026-11-27 审查拍板）：图状态不用 `map[string]any` 魔法键——五节点共享的跨轮上下文收敛为一个强类型结构体（落 `diagnosis_state.go`，runner 与节点两侧共用，见 §2.4），字段与读写归属如下：
+
+```
+DiagnosisState（图状态强类型载体）{
+  Scope           string    // 当前库级 history/business/agent     读:KBSearch 判定函数 写:判定函数/条件边
+  Features        struct{   // 累积结构化特征（键值，非向量）       读:KBSearch/AgentNode 写:IntentNode/恢复并入
+    Symptom       string    // 表象（title+description 合成）
+    Component     string    // 组件归属
+    Extras        []string  // 增强特征（频率/时间模式/报错口头描述等）
+  }
+  GuidanceRounds  int       // 已引导次数（开放式模板卡与判别式引导合并计数） 读:IntentNode/判定函数 写:IntentNode/GuidanceNode
+  HitDocIDs       []string  // 历史命中案例 doc_id               读:SettleNode（零判重 hit_count+1） 写:KBSearchNode
+  QueryText       string    // IntentNode 合成的检索查询          读:KBSearchNode 写:IntentNode
+  Trail           []string  // 各节点检索/结论摘要（YAGNI 可缓）  读:SettleNode/展示 写:各节点
+}
+```
+
+- 字段语义说明：
+  - `Scope`：当前库级 history→business→agent，只进不退，转移由判定纯函数产出（§3.3）；
+  - `Features`：每轮恢复输入并入（IntentNode 就绪判定 + 恢复应答合并）；
+  - `GuidanceRounds`：上限可配（2~3 轮）；开放式模板卡与判别式引导合并计数；
+  - `HitDocIDs`：关闭时直接 `hit_count+1`，零判重；
+  - `Trail`：可选，YAGNI 可缓，供沉淀文档正文与最终展示拼装。
 
 ---
 
@@ -451,7 +477,7 @@ ProblemInput（runner 内部视角，输入字段终版·决议 21）{
 
 ### 5.5 会话状态存储
 
-诊断进度（图状态）由 checkpointer（8.9b Persistence KV）按执行实例承载，挂起/恢复/跨时间 gap 均经 checkpoint 重放——**无独立 workflow store、无键空间设计**。面向外部的事件载荷走历史记录（§4.2③）。
+诊断进度（图状态）由 checkpointer（8.9b Persistence KV）按执行实例承载，挂起/恢复均经 checkpoint 重放（恢复边界 = 同进程跨 Invoke，决议 23）——**无独立 workflow store、无键空间设计**。面向外部的事件载荷走历史记录（§4.2③）。
 
 ---
 
@@ -460,7 +486,7 @@ ProblemInput（runner 内部视角，输入字段终版·决议 21）{
 ### 6.1 测试策略
 
 1. **单测**：真实 KB 会话管线验证（真实链纪律——禁窄接口/替身承载能力面；函数参数收具体类型）；GraphRetriever/判重规则/长尾合并/状态转移表逐一覆盖，目标 ≥85%；
-2. **集成测试**：覆盖"建会话→引导→确认→关闭落库→演进信号"全链，真实跨 KB/agent/checkpointer ≥3 子系统（满足集成审计两层门禁）；确认卡两态（解决/未解决）与轮数超限分支必测；挂起/恢复必测（跨 Invoke 恢复后图状态续跑正确、恢复输入只进绑定执行）；
+2. **集成测试**：覆盖"建会话→引导→确认→关闭落库→演进信号"全链，真实跨 KB/agent/checkpointer ≥3 子系统（满足集成审计两层门禁）；确认卡两态（解决/未解决）与轮数超限分支必测；挂起/恢复必测——**恢复边界 = 同进程跨 Invoke（决议 23）**：跨 Invoke 恢复后图状态续跑正确、恢复输入只进绑定执行；不要求跨进程重启恢复；
 3. **mock 只在边界**：HTTP 端点、LLM 端点；不得 mock 被测子系统本身。
 
 ### 6.2 已知偏差与遗留

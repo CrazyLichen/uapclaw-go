@@ -618,7 +618,7 @@ func mermaidRender(script, endpoint, query string) ([]byte, error) {
 		return nil, exception.BuildError(exception.StatusDrawableGraphToMermaidInvalid,
 			exception.WithParam("reason", err.Error()))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, exception.BuildError(exception.StatusDrawableGraphToMermaidInvalid,

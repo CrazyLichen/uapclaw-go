@@ -1451,10 +1451,7 @@ func TestMiscSmallHelpers(t *testing.T) {
 	if readJSONInv(filepath.Join(t.TempDir(), "missing.json")) == nil {
 		t.Fatal("missing 应返回空 map 而非 nil")
 	}
-	if invStringList2(nil) != nil {
-		// invStringList2 nil 语义按实现
-	}
-	if m := mapValue(nil); m != nil && len(m) != 0 {
+	if m := mapValue(nil); len(m) != 0 {
 		t.Fatal("mapValue nil 应空")
 	}
 	if !passToPassHasItems([]string{"x"}) || passToPassHasItems([]string{}) {

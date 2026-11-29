@@ -726,7 +726,7 @@ func ExtractReadFileSkillSnapshot(messages []llm_schema.BaseMessage) string {
 		}
 		resultText := findToolResultText(messages, toolCall.ID)
 		result := parseJSONishToolResult(resultText)
-		var content any = result
+		var content = result
 		if resultDict, ok := result.(map[string]any); ok {
 			content = resultDict["content"]
 		} else {

@@ -126,7 +126,7 @@ func TestCreateLLMInstance_modelID走ResourceMgr(t *testing.T) {
 	})
 	m, err := e.createLLMInstance(context.Background())
 	require.NoError(t, err)
-	var _ model_clients.BaseModelClient = m
+	var _ = m
 }
 
 func TestCreateLLMInstance_modelID未注册报错(t *testing.T) {

@@ -135,7 +135,7 @@ func CompleteScores(evalRefPath string, expectedCaseIDs map[string]bool) (map[st
 		if raw, present := row["case_id"]; present {
 			caseID = fmt.Sprint(raw)
 		}
-		score, _ := row["score"]
+		score := row["score"]
 		_, duplicate := scores[caseID]
 		if duplicate || caseID == "" {
 			return nil, evalerrors.NewEvaluationInfrastructureError("Evaluation contains duplicate or missing case identities")

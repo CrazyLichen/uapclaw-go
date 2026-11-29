@@ -442,7 +442,6 @@ func (r *EvolutionRail) AfterModelCall(ctx context.Context, cbc *agentinterfaces
 		if errRecord != nil {
 			logger.Warn(logComponent).Err(errRecord).Msg("llm span record failed")
 		}
-	} else {
 	}
 
 	// Python: after_model_call 以 merge=False drain，随后把 enrich 后的

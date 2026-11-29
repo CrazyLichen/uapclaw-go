@@ -262,7 +262,8 @@ func probeCustomAgentModels(ctx context.Context, cliAgent, cliPath string) (map[
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(cwd) // D-15.12-c 先例：TemporaryDirectory → MkdirTemp + defer 删
+	// D-15.12-c 先例：TemporaryDirectory → MkdirTemp + defer 删
+	defer func() { _ = os.RemoveAll(cwd) }()
 	config := harnessprotocol.JsonObject{"cwd": cwd}
 	if cliPath != "" {
 		config["cli_path"] = cliPath

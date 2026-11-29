@@ -267,14 +267,15 @@ func readAgentTemplatePersona(pkgDir string) string {
 			names[j], names[j-1] = names[j-1], names[j]
 		}
 	}
-	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(personaDir, name))
-		if err != nil {
-			return ""
-		}
-		return string(data)
+	// 循环内首个元素即返回：等价取排序后的第一个 README
+	if len(names) == 0 {
+		return ""
 	}
-	return ""
+	data, err := os.ReadFile(filepath.Join(personaDir, names[0]))
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────

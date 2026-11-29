@@ -848,10 +848,8 @@ func HybridListSearch(candidates []*SelectionCandidate, utility *UtilityScoringR
 		}
 	}
 	preferredIDs := []string{}
-	if preferredPositions != nil {
-		for _, index := range preferredPositions {
-			preferredIDs = append(preferredIDs, eligible[index].CandidateID)
-		}
+	for _, index := range preferredPositions {
+		preferredIDs = append(preferredIDs, eligible[index].CandidateID)
 	}
 	// 对齐 :1086-1088 偏好行标 preferred
 	if len(preferredIDs) > 0 {

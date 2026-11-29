@@ -74,8 +74,7 @@ func PrepareHarnessContext(evalRefPath, harnessRefsPath, runtimeDir string) (map
 			return nil, err
 		}
 		// Python: aliases = role.metadata.get("aliases", [])
-		var aliasesList any
-		aliasesList = valueOr(role.Metadata, "aliases", []any{})
+		aliasesList := valueOr(role.Metadata, "aliases", []any{})
 		row := map[string]any{
 			"role":            role.Role,
 			"member_name":     role.MemberName,
@@ -441,7 +440,7 @@ func skillFiles(root string, declarations any) ([]string, error) {
 	seen := map[string]bool{}
 	for _, declaration := range asList(declarations) {
 		// Python: value = declaration.get("dir") if isinstance(dict) else declaration
-		var value any = declaration
+		value := declaration
 		if m, isMap := declaration.(map[string]any); isMap {
 			value = m["dir"]
 		}

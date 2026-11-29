@@ -142,7 +142,7 @@ func TestLoopComponent_访问器与装配面(t *testing.T) {
 
 	// 动态分派三钩子（8.14b D-14b 同缝的回归锚）
 	assert.True(t, loopComp.GraphInvoker())
-	var ge graph.GeneralExecutor = loopComp.ToExecutable()
+	ge := loopComp.ToExecutable()
 	assert.True(t, ge.GraphInvoker(), "ToExecutable 必须保留外层动态类型")
 	// AddComponent 注册自身
 	g := graph.NewPregelGraph()

@@ -43,7 +43,7 @@ func ParseWeightedRubric(text string) ([]map[string]any, []map[string]any, error
 		}
 		match := itemRe.FindStringSubmatch(line)
 		if match != nil {
-			group = numberedRe.MatchString(line) == false
+			group = !numberedRe.MatchString(line)
 			amount := toFloat(match[2]) / 100
 			isWeight := strings.EqualFold(match[1], "weight") || match[1] == "权重"
 			if math.IsInf(amount, 0) || math.IsNaN(amount) || amount <= 0 || amount > 1 {

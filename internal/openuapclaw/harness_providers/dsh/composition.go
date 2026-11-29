@@ -102,7 +102,7 @@ func WriteOverlay(
 		return nil, err
 	}
 	// Python: composition.py:55-56（三条件全空 → nil）
-	if len(configs) == 0 && !(includePrompt && context.SystemPrompt != "") && !enableSkillPlugins {
+	if len(configs) == 0 && (!includePrompt || context.SystemPrompt == "") && !enableSkillPlugins {
 		return nil, nil
 	}
 	envName := "OPENJIUWEN_DSH_HOST_" + strings.ToUpper(

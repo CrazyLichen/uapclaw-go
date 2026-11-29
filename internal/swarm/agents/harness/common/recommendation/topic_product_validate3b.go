@@ -649,9 +649,7 @@ func ValidColdStartPool(manifest map[string]any, cards []map[string]any) bool {
 		revisions = append(revisions, pyStrOr(card["card_revision_id"], ""))
 	}
 	var manifestRevisions []string
-	for _, revision := range pyListStrings(manifest["card_revision_ids"]) {
-		manifestRevisions = append(manifestRevisions, revision)
-	}
+	manifestRevisions = append(manifestRevisions, pyListStrings(manifest["card_revision_ids"])...)
 	if !stringSlicesEqual(revisions, manifestRevisions) {
 		return false
 	}

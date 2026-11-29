@@ -507,11 +507,9 @@ func (l *TeammateWorktreeLifecycle) finalizeMemberWorktree(ctx context.Context, 
 	}
 
 	changedFiles := summary.ChangedFiles
-	removeForce := false
 	if changedFiles > 0 {
 		// 用户改动口径：剔除团队运行时文件/目录（Python :350-353）
 		changedFiles = countUserChangedFiles(ctx, worktreeInfo.WorktreePath)
-		removeForce = changedFiles == 0
 	}
 	if changedFiles > 0 {
 		logger.Info(logComponent).
@@ -549,10 +547,8 @@ func (l *TeammateWorktreeLifecycle) finalizeMemberWorktree(ctx context.Context, 
 		return nil
 	}
 
+	// force 语义已并入 RemoveWorktreeForce
 	removed := manager.RemoveWorktreeForce(ctx, worktreeInfo.WorktreePath, repoRoot)
-	if removeForce {
-		// force 语义已并入 RemoveWorktreeForce
-	}
 	if removed {
 		if cerr := ClearMemberWorktreeMetadata(ctx, memberName, resolved, l.memberWorktreeInfo); cerr != nil {
 			return cerr

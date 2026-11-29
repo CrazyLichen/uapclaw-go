@@ -91,7 +91,7 @@ func ExtractPublishedAt(text, urlText string) (string, string) {
 		pageText := htmlUnescape(tagRE.ReplaceAllString(text, " "))
 		paper := arxivPathRE.FindStringSubmatch(parsedURL.Path)
 		version := ""
-		if paper != nil && len(paper) > 2 {
+		if len(paper) > 2 {
 			version = paper[2]
 		}
 		if paper != nil && version == "" {
@@ -577,9 +577,10 @@ func findElementsByTagName(node *html.Node, tag string) []*html.Node {
 // collectText 深度收集文本（等价 itertext()）。
 func collectText(node *html.Node, sb *strings.Builder) {
 	for c := node.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.TextNode {
+		switch c.Type {
+		case html.TextNode:
 			sb.WriteString(c.Data)
-		} else if c.Type == html.ElementNode {
+		case html.ElementNode:
 			collectText(c, sb)
 		}
 	}

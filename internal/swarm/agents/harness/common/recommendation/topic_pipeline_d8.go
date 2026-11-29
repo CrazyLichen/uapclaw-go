@@ -480,11 +480,11 @@ func (p *TopicPipeline) CandidateEvidenceFor(plan map[string]any,
 		if !newsLane {
 			laneProviderID = configuredProviderID
 		}
-		externalAudit.RecordAttempt("search", operationID, requestID,
+		_ = externalAudit.RecordAttempt("search", operationID, requestID,
 			"live_retrieval_search", laneProviderID, candidateID)
 		if privateQuery(query) {
 			err := &TerminalGenerationRejection{Reason: "search_query_contains_private_material"}
-			externalAudit.RecordFailure("search", operationID, laneProviderID,
+			_ = externalAudit.RecordFailure("search", operationID, laneProviderID,
 				requestID, err.Reason,
 				float64(time.Since(started).Milliseconds()))
 			return "", nil, err
@@ -507,12 +507,12 @@ func (p *TopicPipeline) CandidateEvidenceFor(plan map[string]any,
 			rawRows, _ = pair[1].([]map[string]string)
 		}
 		if resultErr != nil {
-			externalAudit.RecordFailure("search", operationID, laneProviderID,
+			_ = externalAudit.RecordFailure("search", operationID, laneProviderID,
 				requestID, "provider_invocation_failed",
 				float64(time.Since(started).Milliseconds()))
 			return "", nil, resultErr
 		}
-		externalAudit.RecordSuccess("search", operationID, laneProviderID,
+		_ = externalAudit.RecordSuccess("search", operationID, laneProviderID,
 			requestID, fmt.Sprintf("external-result-%s", newUUIDHex()),
 			float64(time.Since(started).Milliseconds()))
 		return rawEngine, rawRows, nil

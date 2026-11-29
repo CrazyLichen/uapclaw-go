@@ -329,9 +329,7 @@ func ModelNameDescription(team *TeamBackend, t locales.Translator) string {
 	}
 	tags := team.ListRouteTags()
 	selectable := make([]string, 0, len(tags))
-	for _, tag := range tags {
-		selectable = append(selectable, tag)
-	}
+	selectable = append(selectable, tags...)
 	catalog, _ := json.Marshal(map[string]any{"selectable_models": selectable})
 	return fmt.Sprintf("%s\n\n<selectable_model_catalog>%s</selectable_model_catalog>",
 		t("spawn_teammate", "model_name_group"), catalog)

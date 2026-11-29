@@ -881,7 +881,7 @@ func validateDatasetPath(path string) ([]map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer os.RemoveAll(tempDir)
+		defer func() { _ = os.RemoveAll(tempDir) }()
 		normalizedPath := filepath.Join(tempDir, "cases.json")
 		payload, err := json.Marshal(normalized)
 		if err != nil {
@@ -890,7 +890,7 @@ func validateDatasetPath(path string) ([]map[string]any, error) {
 		if err := os.WriteFile(normalizedPath, append(payload, '\n'), 0o644); err != nil {
 			return nil, err
 		}
-		dataloader.CopyDatasetFiles(casesFromAny(normalized["cases"]), path, normalizedPath)
+		_, _ = dataloader.CopyDatasetFiles(casesFromAny(normalized["cases"]), path, normalizedPath)
 		loadPath = normalizedPath
 	}
 	cases, err := singleharness.LoadCases([]string{loadPath})
@@ -1141,7 +1141,7 @@ func pathSha256(path string) string {
 	for _, item := range files {
 		relative, _ := filepath.Rel(path, item)
 		relative = strings.ReplaceAll(relative, "\\", "/")
-		digest.Write([]byte(fmt.Sprintf("%08x", len(relative))))
+		fmt.Fprintf(digest, "%08x", len(relative))
 		digest.Write([]byte(relative))
 		h, _ := fileSha256(item)
 		raw, _ := hex.DecodeString(h)

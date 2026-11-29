@@ -109,7 +109,8 @@ func (r *CaseRunner) Execute(ctx context.Context, params CaseRunnerParams) (*har
 	if err != nil {
 		return nil, err
 	}
-	prepareCaseDir(caseDir)
+	// 用例目录准备失败不阻断执行，后续步骤各自兜底。
+	_ = prepareCaseDir(caseDir)
 	// 绑定任务级 home：team_home 与 stable_base 工作区派生落在本用例运行时边界内。
 	runtimeHomeDir := runtimeHomeDir(caseDir, sessionID)
 	if err := os.MkdirAll(runtimeHomeDir, 0o755); err != nil {
@@ -1137,7 +1138,7 @@ func messagesFromLargeRoleTrajectoryFile(path string) []map[string]any {
 	if err != nil {
 		return []map[string]any{}
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	offset := size - readSize
 	if offset < 0 {
 		offset = 0
@@ -1423,11 +1424,11 @@ func harvestArtifacts(workspaceDir, destDir string, expectedFiles []string) map[
 	_ = os.MkdirAll(destDir, 0o755)
 	var harvested []string
 	if len(expected) > 0 {
-		harvested, missing = copyArtifactTrees(sources, destDir)
+		_, _ = copyArtifactTrees(sources, destDir)
 		normalizeDeliverableArtifacts(destDir)
 		missing = filterExpectedArtifacts(destDir, expected)
 	} else {
-		harvested, missing = copyArtifactTrees(sources, destDir)
+		_, missing = copyArtifactTrees(sources, destDir)
 		normalizeDeliverableArtifacts(destDir)
 	}
 	harvested = sortedFileInfos(destDir)
@@ -1506,7 +1507,7 @@ func harvestChangedWorkspaceFiles(workspaceDir, destDir string, workspaceChanges
 			candidatePaths = append(candidatePaths, stringOf(v))
 		}
 	}
-	var harvested, missing []string
+	var missing []string
 	limit := len(candidatePaths)
 	if limit > 200 {
 		limit = 200
@@ -1532,14 +1533,13 @@ func harvestChangedWorkspaceFiles(workspaceDir, destDir string, workspaceChanges
 			missing = append(missing, rel)
 			continue
 		}
-		harvested = append(harvested, filepath.ToSlash(rel))
 	}
 	expected := normalizeExpectedFiles(expectedFiles)
 	normalizeDeliverableArtifacts(destDir)
 	if len(expected) > 0 {
 		missing = append(missing, filterExpectedArtifacts(destDir, expected)...)
 	}
-	harvested = sortedFileInfos(destDir)
+	harvested := sortedFileInfos(destDir)
 	return map[string][]string{"harvested": harvested, "missing": missing}
 }
 

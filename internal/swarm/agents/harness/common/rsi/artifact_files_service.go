@@ -268,7 +268,7 @@ func (s *ArtifactFilesService) materializeArchive(archivePath, taskID string) st
 		cleanup()
 		panic(&RsiError{Code: "ARTIFACT_NOT_FOUND", Message: fmt.Sprintf("产物压缩包无法读取: %s", filepath.Base(archivePath))})
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	zr, err := zip.NewReader(reader, info.Size())
 	if err != nil {
 		cleanup()
@@ -319,13 +319,13 @@ func (s *ArtifactFilesService) materializeArchive(archivePath, taskID string) st
 		}
 		dst, err := os.Create(target)
 		if err != nil {
-			src.Close()
+			_ = src.Close()
 			cleanup()
 			panic(err)
 		}
 		_, _ = io.Copy(dst, src)
-		src.Close()
-		dst.Close()
+		_ = src.Close()
+		_ = dst.Close()
 	}
 	_ = os.RemoveAll(viewRoot)
 	if err := os.Rename(tempRoot, viewRoot); err != nil {

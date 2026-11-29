@@ -307,7 +307,7 @@ func disableTeammateWorktree(channelID, mode string) bool {
 	if strings.ToLower(strings.TrimSpace(channelID)) != "web" {
 		return false
 	}
-	return !(swschema.IsTeamMode(mode) && swschema.IsCodeProfileMode(mode))
+	return !swschema.IsTeamMode(mode) || !swschema.IsCodeProfileMode(mode)
 }
 
 // strFromAny any → 非空字符串（缺失/类型不符返回空串）。

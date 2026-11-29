@@ -214,7 +214,7 @@ func (s *FileTrajectoryStore) Save(trajectory *Trajectory, version string) error
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if _, err := file.Write(append(data, '\n')); err != nil {
 		return err
 	}
@@ -228,7 +228,7 @@ func (s *FileTrajectoryStore) records(path string) []map[string]any {
 	if err != nil {
 		return nil
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var result []map[string]any
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 64*1024*1024)

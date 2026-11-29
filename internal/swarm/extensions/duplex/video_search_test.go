@@ -68,7 +68,7 @@ func TestFallbackRealtimeBrief_降级链(t *testing.T) {
 	if source != "fallback" || summary != "代码已经生成，完整内容已经显示在界面中。" {
 		t.Fatalf("长结果应 fallback 分型文案: %s %s", summary, source)
 	}
-	summary, source = fallbackRealtimeBrief(strings.Repeat("长", 200), "未知分型")
+	summary, _ = fallbackRealtimeBrief(strings.Repeat("长", 200), "未知分型")
 	if summary != "任务已经完成，完整结果已经显示在界面中。" {
 		t.Fatalf("未知分型回 generic: %s", summary)
 	}
@@ -224,7 +224,7 @@ func TestExecuteCoreAgent_非流式_假AgentServer(t *testing.T) {
 		},
 	}}, noStream: true}
 	opts := CoreAgentOptions{Question: "q", Query: "", BriefNonce: "n"}
-	got := recoverResult(func() *CoreAgentResult { return ExecuteCoreAgent(nil, client, opts) })
+	got := recoverResult(func() *CoreAgentResult { return ExecuteCoreAgent(context.TODO(), client, opts) })
 	if got == nil {
 		t.Fatal("应成功返回")
 	}
@@ -251,13 +251,13 @@ func TestExecuteCoreAgent_非流式_假AgentServer(t *testing.T) {
 	}
 	// 失败响应
 	client = &fakeAgentClient{responses: []*schema.AgentResponse{{OK: false, Payload: map[string]any{"error": "Agent 炸了"}}}, noStream: true}
-	err := recoverErr(func() { ExecuteCoreAgent(nil, client, CoreAgentOptions{Question: "q"}) })
+	err := recoverErr(func() { ExecuteCoreAgent(context.TODO(), client, CoreAgentOptions{Question: "q"}) })
 	if err == nil || err.Error() != "Agent 炸了" {
 		t.Fatalf("失败响应应上抛: %v", err)
 	}
 	// 空输出
 	client = &fakeAgentClient{responses: []*schema.AgentResponse{{OK: true, Payload: map[string]any{}}}, noStream: true}
-	err = recoverErr(func() { ExecuteCoreAgent(nil, client, CoreAgentOptions{Question: "q"}) })
+	err = recoverErr(func() { ExecuteCoreAgent(context.TODO(), client, CoreAgentOptions{Question: "q"}) })
 	if err == nil || err.Error() != "Jiuwen Core Agent returned empty output" {
 		t.Fatalf("空输出应报错: %v", err)
 	}
@@ -270,21 +270,21 @@ func TestExecuteCoreAgent_流式事件全链(t *testing.T) {
 		{OK: true, Payload: map[string]any{"event_type": "chat.final", "content": "答案正文"}},
 	}}
 	opts := CoreAgentOptions{Question: "q", BriefNonce: "n"}
-	got := recoverResult(func() *CoreAgentResult { return ExecuteCoreAgent(nil, client, opts) })
+	got := recoverResult(func() *CoreAgentResult { return ExecuteCoreAgent(context.TODO(), client, opts) })
 	if got == nil || got.Answer != "答案正文" {
 		t.Fatalf("流式末帧应作答案: %v", got)
 	}
 
 	// chat.error 上抛
 	client = &fakeAgentClient{stream: []*schema.AgentResponse{{OK: true, Payload: map[string]any{"event_type": "chat.error", "error": "执行失败"}}}}
-	err := recoverErr(func() { ExecuteCoreAgent(nil, client, CoreAgentOptions{Question: "q"}) })
+	err := recoverErr(func() { ExecuteCoreAgent(context.TODO(), client, CoreAgentOptions{Question: "q"}) })
 	if err == nil || err.Error() != "执行失败" {
 		t.Fatalf("chat.error 应上抛: %v", err)
 	}
 
 	// 无末帧 → ExecutionUncertain
 	client = &fakeAgentClient{stream: []*schema.AgentResponse{{OK: true, Payload: map[string]any{"event_type": "chat.delta", "content": "片段"}}}}
-	err = recoverErr(func() { ExecuteCoreAgent(nil, client, CoreAgentOptions{Question: "q"}) })
+	err = recoverErr(func() { ExecuteCoreAgent(context.TODO(), client, CoreAgentOptions{Question: "q"}) })
 	var uncertain *ExecutionUncertainAlias
 	if !errors.As(err, &uncertain) {
 		t.Fatalf("无末帧应 ExecutionUncertain: %v", err)
@@ -296,7 +296,7 @@ func TestExecuteCoreAgent_流式事件全链(t *testing.T) {
 	}}
 	var progress []map[string]any
 	err = recoverErr(func() {
-		ExecuteCoreAgent(nil, client, CoreAgentOptions{Question: "q", OnProgress: func(p map[string]any) error {
+		ExecuteCoreAgent(context.TODO(), client, CoreAgentOptions{Question: "q", OnProgress: func(p map[string]any) error {
 			progress = append(progress, p)
 			return nil
 		}})
@@ -313,7 +313,7 @@ func TestExecuteCoreAgent_流式事件全链(t *testing.T) {
 	client = &fakeAgentClient{stream: []*schema.AgentResponse{
 		{OK: true, Payload: map[string]any{"event_type": "chat.ask_user_question", "source": "ask_user", "request_id": "r1", "questions": []any{map[string]any{"question": "确认？"}}}},
 	}}
-	err = recoverErr(func() { ExecuteCoreAgent(nil, client, CoreAgentOptions{Question: "q"}) })
+	err = recoverErr(func() { ExecuteCoreAgent(context.TODO(), client, CoreAgentOptions{Question: "q"}) })
 	var uncertain2 *ExecutionUncertainAlias
 	if !errors.As(err, &uncertain2) {
 		t.Fatalf("非 interrupt 源不挂起: %v", err)
@@ -331,7 +331,7 @@ func TestExecuteCoreAgent_附件归一化被调(t *testing.T) {
 			return nil
 		},
 	}
-	got := recoverResult(func() *CoreAgentResult { return ExecuteCoreAgent(nil, client, opts) })
+	got := recoverResult(func() *CoreAgentResult { return ExecuteCoreAgent(context.TODO(), client, opts) })
 	if got == nil || !called {
 		t.Fatal("归一化服务应被调")
 	}
@@ -341,7 +341,7 @@ func TestExecuteCoreAgent_附件归一化被调(t *testing.T) {
 	}
 	// 无归一化服务时报错
 	err := recoverErr(func() {
-		ExecuteCoreAgent(nil, &fakeAgentClient{}, CoreAgentOptions{Question: "q", FrameDataURL: "data:image/png;base64,QUJD"})
+		ExecuteCoreAgent(context.TODO(), &fakeAgentClient{}, CoreAgentOptions{Question: "q", FrameDataURL: "data:image/png;base64,QUJD"})
 	})
 	if err == nil || err.Error() != "Core media attachment service is unavailable" {
 		t.Fatalf("缺归一化服务应报错: %v", err)
@@ -355,7 +355,7 @@ func TestExecuteCoreAgent_interaction_answer分支(t *testing.T) {
 		Question:          "q",
 		InteractionAnswer: map[string]any{"params": map[string]any{"answers": []any{}}, "req_method": "chat.answer"},
 	}
-	got := recoverResult(func() *CoreAgentResult { return ExecuteCoreAgent(nil, client, opts) })
+	got := recoverResult(func() *CoreAgentResult { return ExecuteCoreAgent(context.TODO(), client, opts) })
 	if got == nil {
 		t.Fatal("answer 分支应成功")
 	}
@@ -371,7 +371,7 @@ func TestExecuteCoreAgent_interaction_answer分支(t *testing.T) {
 func TestExecuteCoreAgent_managed_task_binding透传(t *testing.T) {
 	client := &fakeAgentClient{responses: []*schema.AgentResponse{{OK: true, Payload: map[string]any{"content": "ok"}}}, noStream: true}
 	binding := map[string]any{"job_id": "j1"}
-	ExecuteCoreAgent(nil, client, CoreAgentOptions{Question: "q", ManagedTaskBinding: binding})
+	ExecuteCoreAgent(context.TODO(), client, CoreAgentOptions{Question: "q", ManagedTaskBinding: binding})
 	if gotBinding, ok := client.sent[0].Params["managed_task_binding"].(map[string]any); !ok || gotBinding["job_id"] != "j1" {
 		t.Fatal("binding 应透传")
 	}

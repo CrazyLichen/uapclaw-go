@@ -4,7 +4,6 @@ package recommendation
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -273,7 +272,6 @@ func TestSummaryLags(t *testing.T) {
 	if !turns["a"] {
 		t.Fatalf("turnIDs mutated")
 	}
-	_ = fmt.Sprint("")
 }
 
 // fakeTopicStageInvoker 测试用阶段调用器。

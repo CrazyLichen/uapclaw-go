@@ -40,7 +40,6 @@ import (
 	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/permissions"
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
-	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -461,10 +460,6 @@ func cronReadonlyBinding(
 	backend, ok := backendValue.(agentcron.CronToolBackend)
 	if !ok || backend == nil {
 		return false
-	}
-	// 受限视图：delegate 挖取内层（Python: restricted → backend._inner）
-	if cronbridge.IsRestrictedCronBackend(backend) {
-		backend = cronbridge.RestrictedInnerBackend(backend)
 	}
 	// 绑定上下文会话一致（Python: backend._bound_context.session_id == session_id）
 	contextValue, hasContext := ability.Properties["cron_context"]

@@ -139,7 +139,7 @@ func TestApplyConfigSet_YAMLSwitches(t *testing.T) {
 	check([]string{"modes", "team", "jiuwen_team", "enable_task_verification"}, false)
 	check([]string{"modes", "team", "jiuwen_team", "enable_member_messaging"}, false)
 	check([]string{"modes", "team", "jiuwen_team", "max_subtask_depth"}, 0)
-	if res.YAMLUpdated == nil || len(res.YAMLUpdated) == 0 {
+	if len(res.YAMLUpdated) == 0 {
 		t.Fatal("yamlUpdated 应非空")
 	}
 }

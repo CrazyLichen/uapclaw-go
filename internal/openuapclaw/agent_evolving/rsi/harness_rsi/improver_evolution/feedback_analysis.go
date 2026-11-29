@@ -375,7 +375,7 @@ func AnalyzeCandidateFeedbackLedgers(
 			newlyPassed, hasNewly := verifier["newly_passed_requirements_count"]
 			regressed, hasRegressed := verifier["regressed_requirements_count"]
 			partialProgressCases, hasPartial := verifier["partial_progress_case_count"]
-			if !(hasRemaining && isNonnegativeInt(remaining) && pythonsem.PyInt(remaining) > 0) {
+			if !hasRemaining || !isNonnegativeInt(remaining) || pythonsem.PyInt(remaining) <= 0 {
 				continue
 			}
 			partialRepairOpportunityIDs[cohortID] = true
@@ -680,8 +680,8 @@ func validateCohort(value any, location string) (map[string]any, error) {
 		}
 		status, _ := metric["status"].(string)
 		if !_METRIC_STATUSES[status] {
-			return nil, errors.New(fmt.Sprintf("%s.metrics.%s.status has unsupported value %s",
-				location, metricName, pythonsem.PyRepr(metric["status"])))
+			return nil, fmt.Errorf("%s.metrics.%s.status has unsupported value %s",
+				location, metricName, pythonsem.PyRepr(metric["status"]))
 		}
 		if status == "available" {
 			if !pythonsem.IsNumber(metric["value"]) {
@@ -758,19 +758,19 @@ func validateCandidate(value any, location string) (map[string]any, error) {
 	availability, _ := activation["availability"].(string)
 	state, _ := activation["state"].(string)
 	if !_ACTIVATION_AVAILABILITIES[availability] {
-		return nil, errors.New(fmt.Sprintf("%s.activation.availability has unsupported value %s",
-			location, pythonsem.PyRepr(activation["availability"])))
+		return nil, fmt.Errorf("%s.activation.availability has unsupported value %s",
+			location, pythonsem.PyRepr(activation["availability"]))
 	}
 	if !_ACTIVATION_STATES[state] {
-		return nil, errors.New(fmt.Sprintf("%s.activation.state has unsupported value %s",
-			location, pythonsem.PyRepr(activation["state"])))
+		return nil, fmt.Errorf("%s.activation.state has unsupported value %s",
+			location, pythonsem.PyRepr(activation["state"]))
 	}
 	if availability == "observed" && state != "triggered" && state != "not_triggered" {
 		return nil, errors.New(location + ".activation.state must be triggered or not_triggered when observed")
 	}
 	if availability != "observed" && state != availability {
-		return nil, errors.New(fmt.Sprintf("%s.activation.state must preserve unavailable state %s",
-			location, pythonsem.PyRepr(availability)))
+		return nil, fmt.Errorf("%s.activation.state must preserve unavailable state %s",
+			location, pythonsem.PyRepr(availability))
 	}
 	surfaces, ok := activation["surfaces"].([]any)
 	if !ok {
@@ -793,8 +793,8 @@ func validateCandidate(value any, location string) (map[string]any, error) {
 	}
 	targetAvailability, _ := target["availability"].(string)
 	if !_REGRESSION_AVAILABILITIES[targetAvailability] {
-		return nil, errors.New(fmt.Sprintf("%s.regression.target.availability has unsupported value %s",
-			location, pythonsem.PyRepr(target["availability"])))
+		return nil, fmt.Errorf("%s.regression.target.availability has unsupported value %s",
+			location, pythonsem.PyRepr(target["availability"]))
 	}
 	count, hasCount := target["regressed_case_count"]
 	if targetAvailability == "observed" {
@@ -826,7 +826,7 @@ func requireMapping(value any, location string) (map[string]any, error) {
 // 数值跨类型相等复刻 Python `1 == 1.0` 语义。
 func requireExact(value any, expected any, location string) error {
 	if !pythonsem.PyEqual(value, expected) {
-		return errors.New(fmt.Sprintf("%s must be %s, got %s", location, pythonsem.PyRepr(expected), pythonsem.PyRepr(value)))
+		return fmt.Errorf("%s must be %s, got %s", location, pythonsem.PyRepr(expected), pythonsem.PyRepr(value))
 	}
 	return nil
 }
@@ -1029,11 +1029,11 @@ func collectHighValueOutsideTopM(cohort map[string]any, threshold float64, oppor
 		}
 	}
 	if candidate == nil {
-		return errors.New(fmt.Sprintf("cohort %s best_of_k_gain candidate_id is not in candidates", pythonsem.PyRepr(cohortID)))
+		return fmt.Errorf("cohort %s best_of_k_gain candidate_id is not in candidates", pythonsem.PyRepr(cohortID))
 	}
 	effectiveM := topM["effective_m"]
 	if pythonsem.IsBool(effectiveM) || !pythonsem.IsInt(effectiveM) || pythonsem.PyInt(effectiveM) < 1 {
-		return errors.New(fmt.Sprintf("cohort %s top_m_gain.effective_m must be a positive integer", pythonsem.PyRepr(cohortID)))
+		return fmt.Errorf("cohort %s top_m_gain.effective_m must be a positive integer", pythonsem.PyRepr(cohortID))
 	}
 	predictedRank := candidate["proposal_rank"].(map[string]any)["predicted_rank"]
 	if pythonsem.PyInt(predictedRank) > pythonsem.PyInt(effectiveM) {
@@ -1328,7 +1328,7 @@ func requireUniqueCohortIDs(cohorts []map[string]any) error {
 	}
 	sort.Strings(duplicates)
 	if len(duplicates) > 0 {
-		return errors.New(fmt.Sprintf("duplicate cohort_id across inputs: %s", strings.Join(duplicates, ", ")))
+		return fmt.Errorf("duplicate cohort_id across inputs: %s", strings.Join(duplicates, ", "))
 	}
 	return nil
 }
@@ -1456,7 +1456,7 @@ func writeCanonicalJSON(buf *bytes.Buffer, value any) error {
 			buf.WriteByte(']')
 			return nil
 		default:
-			return errors.New(fmt.Sprintf("unsupported canonical JSON type %T", value))
+			return fmt.Errorf("unsupported canonical JSON type %T", value)
 		}
 	}
 }

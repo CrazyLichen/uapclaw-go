@@ -41,6 +41,7 @@ type S3Client struct {
 	// client S3 服务客户端
 	client *s3.Client
 	// uploader 分段上传管理器
+	// nolint:staticcheck // 与 Python boto3 upload_fileobj 对齐，维持 manager.Uploader 分段上传语义
 	uploader *manager.Uploader
 }
 
@@ -125,7 +126,7 @@ func NewS3Client(cfg S3ClientConfig) (*S3Client, error) {
 	client := s3.NewFromConfig(awsCfg, clientOpts...)
 
 	// 创建分段上传管理器，对应 Python upload_fileobj 自动分段上传
-	uploader := manager.NewUploader(client)
+	uploader := manager.NewUploader(client) //nolint:staticcheck // 与 Python boto3 upload_fileobj 对齐，维持 manager.Uploader 分段上传语义
 
 	logger.Info(logComponent).
 		Str("server", cfg.Server).
@@ -236,7 +237,7 @@ func (c *S3Client) UploadFile(ctx context.Context, bucketName string, objectName
 	}
 
 	// G-30: 使用分段上传替代 PutObject，大文件自动分片
-	_, err = c.uploader.Upload(ctx, &s3.PutObjectInput{
+	_, err = c.uploader.Upload(ctx, &s3.PutObjectInput{ //nolint:staticcheck // 与 Python boto3 upload_fileobj 对齐，维持 manager.Uploader 分段上传语义
 		Bucket:        aws.String(bucketName),
 		Key:           aws.String(objectName),
 		Body:          file,

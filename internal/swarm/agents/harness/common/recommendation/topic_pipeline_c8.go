@@ -337,12 +337,9 @@ func NewsOnlySuccessorResult(predecessor map[string]any, predecessorCards []map[
 			auditInvocations = append(auditInvocations, invocation)
 		}
 	}
-	for _, invocation := range pyListMaps(externalAudit["invocations"]) {
-		auditInvocations = append(auditInvocations, invocation)
-	}
+	auditInvocations = append(auditInvocations, pyListMaps(externalAudit["invocations"])...)
 
-	var newsSearchReceipts map[string]any
-	newsSearchReceipts = map[string]any{}
+	newsSearchReceipts := map[string]any{}
 	for _, card := range cards {
 		newsSearchReceipts[pyStr(card["card_id"])] = card["search_receipt"]
 	}

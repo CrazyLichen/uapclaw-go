@@ -340,7 +340,6 @@ func (p *TopicPipeline) reusedRIDDecision(ctx context.Context, contextScope stri
 	providerReceipt := mapCopyAny(payloadMapOrEmpty(cached["provider_receipt"]))
 	lineage := payloadMapOrEmpty(providerReceipt["lineage"])
 	if pyStr(lineage["input_snapshot_id"]) != ridInputs.InputSnapshotID {
-		lineage["input_snapshot_id"] = lineage["input_snapshot_id"]
 		providerReceipt["reused_for_input_snapshot_id"] = ridInputs.InputSnapshotID
 	}
 	invokeStage.AppendInvocationReceipt(providerReceipt)

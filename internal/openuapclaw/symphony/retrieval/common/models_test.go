@@ -34,7 +34,7 @@ func TestRetrieverNode(t *testing.T) {
 	}
 	// 缺省 children/items 为空（对齐 Python 默认 ()）
 	leaf := RetrieverNode{NodeID: "n", Label: "l"}
-	if leaf.Children != nil && len(leaf.Children) != 0 {
+	if len(leaf.Children) != 0 {
 		t.Fatalf("缺省子节点应为空: %+v", leaf)
 	}
 }

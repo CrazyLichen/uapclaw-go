@@ -2240,7 +2240,7 @@ func materializeCheckpointFilteredHarness(
 	success := false
 	defer func() {
 		if !success {
-			os.RemoveAll(stagingRoot)
+			_ = os.RemoveAll(stagingRoot)
 		}
 	}()
 	rolesSorted := make([]string, 0, len(baseRoles))
@@ -2299,7 +2299,8 @@ func materializeCheckpointFilteredHarness(
 					break
 				}
 			}
-			if operation == "add" || operation == "modify" {
+			switch operation {
+			case "add", "modify":
 				if candidateRole == "" {
 					return "", fmt.Errorf(
 						"Cannot compose retained capability without its candidate role package: %s:%s",
@@ -2310,12 +2311,12 @@ func materializeCheckpointFilteredHarness(
 					actionGroup, targetRel, runtimeName); err != nil {
 					return "", err
 				}
-			} else if operation == "remove" {
+			case "remove":
 				if err := checkpointRemoveAddedCapability(
 					stagedRoles[role], actionGroup, targetRel, runtimeName); err != nil {
 					return "", err
 				}
-			} else {
+			default:
 				return "", fmt.Errorf(
 					"Checkpoint filtering supports retained add/modify/remove capabilities, got %s:%s",
 					actionGroup, operation)
@@ -2975,10 +2976,7 @@ func copyFilePreserve(source, destination string) error {
 // buildReport 构建运行报告（Python: _build_report）。
 func buildReport(state map[string]any, dataset harnessrsi.DatasetArtifact) map[string]any {
 	accepted := []any{}
-	analysisFailures := []any{}
-	for _, rawFailure := range toAnySlice(state["analysis_failures"]) {
-		analysisFailures = append(analysisFailures, rawFailure)
-	}
+	analysisFailures := append([]any{}, toAnySlice(state["analysis_failures"])...)
 	gates, _ := state["candidate_gates"].([]any)
 	for _, rawGate := range gates {
 		gate, ok := rawGate.(map[string]any)
@@ -4451,7 +4449,6 @@ func (o *SingleHarnessIterativeOptimizationOrchestrator) runEpochCheckpoint(
 		}
 		checkpoints, _ := state["epoch_checkpoints"].([]any)
 		state["epoch_checkpoints"] = append(checkpoints, checkpoint)
-		currentRefs = params.epochStartRefs
 		state["best_score"] = bestScore
 		state["best_harness_refs_path"] = params.epochStartRefs
 		state["retained_case_ids"] = sortedStringSetToAnySlice(params.epochStartRetained)
@@ -5498,7 +5495,7 @@ func (o *SingleHarnessIterativeOptimizationOrchestrator) candidateGate(
 	if err != nil {
 		return nil, err
 	}
-	failingTargetCaseIDs := []string{}
+	var failingTargetCaseIDs []string
 	if o.config.Promotion.Continuous() {
 		failingTargetCaseIDs = sortedStringSet(targetCaseIDs)
 	} else {
@@ -7013,7 +7010,7 @@ func nonpassingCaseIDs(evalRefPath string) (map[string]struct{}, error) {
 			scoreFailed = score != nil && *score < 1.0
 		}
 		if score == nil {
-			scoreFailed = evalCaseExplicitPassed(caseMap) != nil && *evalCaseExplicitPassed(caseMap) == false
+			scoreFailed = evalCaseExplicitPassed(caseMap) != nil && !*evalCaseExplicitPassed(caseMap)
 		}
 		if caseID != "" && (statusFailed || scoreFailed) {
 			caseIDs[caseID] = struct{}{}

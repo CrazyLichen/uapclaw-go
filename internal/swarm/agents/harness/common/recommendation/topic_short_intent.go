@@ -115,9 +115,7 @@ type ShortIntentState struct {
 // AsPayload 序列化（对齐 :81-96 as_payload）。
 func (s *ShortIntentState) AsPayload() map[string]any {
 	lineage := make([]map[string]any, 0, len(s.ReasonEvidenceLineage))
-	for _, item := range s.ReasonEvidenceLineage {
-		lineage = append(lineage, item)
-	}
+	lineage = append(lineage, s.ReasonEvidenceLineage...)
 	var anchor any
 	if s.DriftAnchorSnapshotID != "" {
 		anchor = s.DriftAnchorSnapshotID
@@ -640,8 +638,8 @@ func allHex(value string) bool {
 		return false
 	}
 	for _, character := range value {
-		if !(character >= '0' && character <= '9') &&
-			!(character >= 'a' && character <= 'f') {
+		if (character < '0' || character > '9') &&
+			(character < 'a' || character > 'f') {
 			return false
 		}
 	}

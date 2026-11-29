@@ -140,10 +140,7 @@ func (l *MemberOptimizerPathLayout) WriteRoleMapping(role string) error {
 // Python: path_layout.py:85-99 _infer_runtime_root。
 func inferRuntimeRoot(outputRoot string) string {
 	memberRoot := outputRoot
-	for {
-		if filepath.Base(memberRoot) == "member_optimizations" {
-			break
-		}
+	for filepath.Base(memberRoot) != "member_optimizations" {
 		parent := filepath.Dir(memberRoot)
 		if parent == memberRoot {
 			memberRoot = ""

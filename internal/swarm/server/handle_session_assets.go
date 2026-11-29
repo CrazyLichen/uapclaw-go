@@ -376,14 +376,14 @@ func (s *AgentServer) HandleSessionAssetsRename(ctx context.Context, request *sc
 			&SessionAssetError{Code: "ASSET_NOT_FOUND", Message: fmt.Sprintf("未找到素材: %s", assetID)}), nil
 	}
 	for i, a := range assets {
-		if i != targetIdx && strings.ToLower(sessionAssetString(a, "name")) == strings.ToLower(name) {
+		if i != targetIdx && strings.EqualFold(sessionAssetString(a, "name"), name) {
 			return sessionAssetErrorResponse(request,
 				&SessionAssetError{Code: "NAME_CONFLICT", Message: fmt.Sprintf("名称已被使用: %s", name)}), nil
 		}
 	}
 	target := assets[targetIdx]
 	oldName := sessionAssetString(target, "name")
-	if oldName != "" && strings.ToLower(oldName) != strings.ToLower(name) {
+	if oldName != "" && !strings.EqualFold(oldName, name) {
 		hist, _ := target["name_history"].([]any)
 		target["name_history"] = append(hist, oldName)
 	}

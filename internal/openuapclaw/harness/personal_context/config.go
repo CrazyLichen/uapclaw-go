@@ -328,11 +328,9 @@ func decodePersonalConfigFields(value map[string]any, config *PersonalContextCon
 // ValidateSemantics 语义校验（service_id 唯一、provider 上限、模型配对）。
 // Python: config.py:424 validate_semantics（model_validator mode=after）
 func (c *PersonalContextConfig) ValidateSemantics() error {
-	serviceIDs := make([]string, 0, len(c.FetchServices))
 	seen := map[string]struct{}{}
 	providerCounts := map[string]int{}
 	for _, service := range c.FetchServices {
-		serviceIDs = append(serviceIDs, service.ServiceID)
 		if _, duplicated := seen[service.ServiceID]; duplicated {
 			return fmt.Errorf("fetch_services service_id values must be unique")
 		}
@@ -347,7 +345,7 @@ func (c *PersonalContextConfig) ValidateSemantics() error {
 	if hasClient != hasRequest {
 		return fmt.Errorf("model_client and model_request must be provided together")
 	}
-	if (c.StrategyProfile == "balanced" || c.StrategyProfile == "agent") && !(hasClient && hasRequest) {
+	if (c.StrategyProfile == "balanced" || c.StrategyProfile == "agent") && (!hasClient || !hasRequest) {
 		return fmt.Errorf("%s strategy requires model_client and model_request", c.StrategyProfile)
 	}
 	return nil

@@ -255,8 +255,8 @@ func TestModify_版本冲突(t *testing.T) {
 	task := seedTask
 	// 错误版本
 	if _, err := svc.Modify("u", "s", toString(task["id"]), "md1", TaskModification{Revision: 2, Instruction: "改"}); err == nil ||
-		!errors.Is(err, TaskRevisionConflict) {
-		t.Fatalf("版本冲突应 TaskRevisionConflict: %v", err)
+		!errors.Is(err, ErrTaskRevisionConflict) {
+		t.Fatalf("版本冲突应 ErrTaskRevisionConflict: %v", err)
 	}
 	// 正确版本 → revision 递增
 	receipt, err := svc.Modify("u", "s", toString(task["id"]), "md1", TaskModification{Revision: 1, Instruction: " 改需求 "})
@@ -334,7 +334,7 @@ func TestCancel_两阶段(t *testing.T) {
 	// 等 executor.Cancel 落账（对齐 Python：cancel 先于 observer cancel/gather）
 	deadline2 := time.Now().Add(3 * time.Second)
 	executor.mu.Lock()
-	seen := len(executor.cancels)
+	var seen int
 	executor.mu.Unlock()
 	for time.Now().Before(deadline2) {
 		executor.mu.Lock()
@@ -518,8 +518,8 @@ func TestReorder_QueueVersionConflict(t *testing.T) {
 	}
 	// 错误版本
 	if _, err := svc.Reorder("u", "s", toString(first["id"]), version+123, "", ""); err == nil ||
-		!errors.Is(err, QueueVersionConflict) {
-		t.Fatalf("版本冲突应 QueueVersionConflict: %v", err)
+		!errors.Is(err, ErrQueueVersionConflict) {
+		t.Fatalf("版本冲突应 ErrQueueVersionConflict: %v", err)
 	}
 	// 目标不在等待队列（先做幽灵检查，避免成功重排后任务已被派发）
 	if _, err := svc.Reorder("u", "s", toString(first["id"]), version, "ghost", ""); err == nil ||

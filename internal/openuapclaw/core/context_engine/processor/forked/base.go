@@ -222,9 +222,10 @@ func (p *ContextProcessor) OffloadMessages(
 	}
 
 	if mc != nil {
-		if offloadType == "in_memory" {
+		switch offloadType {
+		case "in_memory":
 			return p.offloadMessagesToMemory(role, content, messages, mc, offloadHandle)
-		} else if offloadType == "filesystem" {
+		case "filesystem":
 			sessionID := mc.SessionID()
 			workspaceDir := mc.WorkspaceDir()
 			// 生成 offload_path

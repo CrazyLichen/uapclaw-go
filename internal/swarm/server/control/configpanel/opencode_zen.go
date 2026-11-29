@@ -176,7 +176,7 @@ func fetchModelsDevCatalog() map[string]map[string]any {
 		logger.Warn(logComponent).Err(err).Msg("[OpencodeZen] failed to fetch models.dev catalog; no free models available this run")
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		zenLastFetchError = fmt.Sprintf("models.dev: HTTP %d", resp.StatusCode)
 		logger.Warn(logComponent).Int("status", resp.StatusCode).Msg("[OpencodeZen] failed to fetch models.dev catalog; no free models available this run")
@@ -228,7 +228,7 @@ func fetchZenFreeModels() []map[string]any {
 		logger.Warn(logComponent).Err(err).Msg("[OpencodeZen] failed to fetch live Zen model list; no free models available this run")
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusOK {
 		var payload struct {
 			Data []map[string]any `json:"data"`
@@ -419,9 +419,7 @@ func GetZenFreeModelEntries() []map[string]any {
 	zenFreeMu.RLock()
 	defer zenFreeMu.RUnlock()
 	out := make([]map[string]any, 0, len(zenFreeEntries))
-	for _, e := range zenFreeEntries {
-		out = append(out, e)
-	}
+	out = append(out, zenFreeEntries...)
 	return out
 }
 

@@ -520,9 +520,7 @@ func (f *InterestFeedback) RestoreRecord(direction *DismissedDirection, at float
 func (f *InterestFeedback) DismissedCardTitles() []string {
 	var titles []string
 	for _, record := range f.standing().dismissedCards {
-		for _, alias := range pyListStrings(record["aliases"]) {
-			titles = append(titles, alias)
-		}
+		titles = append(titles, pyListStrings(record["aliases"])...)
 	}
 	return titles
 }

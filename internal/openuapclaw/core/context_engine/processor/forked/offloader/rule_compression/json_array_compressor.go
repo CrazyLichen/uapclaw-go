@@ -85,7 +85,7 @@ func (JsonArrayCompressor) Compress(content string, ctx *RuleContext) RuleCompre
 // Python: json_array_compressor.py:27 (_compress)
 func compressJSONInner(content string, ctx *RuleContext) (string, bool) {
 	rows := loadJSONArray(content)
-	if rows == nil || len(rows) == 0 {
+	if len(rows) == 0 {
 		return content, false
 	}
 	if allObjects(rows) {

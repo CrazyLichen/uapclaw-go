@@ -35,7 +35,7 @@ func TestBuildTaskClauses_条款切分(t *testing.T) {
 		t.Fatalf("哈希应为 10 位 hex, got %q", digest)
 	}
 	for _, ch := range digest {
-		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
 			t.Fatalf("哈希应为小写 hex, got %q", digest)
 		}
 	}

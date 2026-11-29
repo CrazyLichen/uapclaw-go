@@ -106,7 +106,7 @@ func attrMapOf(span sdktrace.ReadOnlySpan) map[string]any {
 func attrsMap(items []attribute.KeyValue) map[string]any {
 	result := make(map[string]any, len(items))
 	for _, kv := range items {
-		result[string(kv.Key)] = kv.Value.Emit()
+		result[string(kv.Key)] = kv.Value.String()
 	}
 	return result
 }

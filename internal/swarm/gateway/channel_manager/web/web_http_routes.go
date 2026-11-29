@@ -214,10 +214,7 @@ func coerceQueryValue(raw string) any {
 	if lowered == "false" || lowered == "no" {
 		return false
 	}
-	digits := text
-	if strings.HasPrefix(digits, "-") {
-		digits = digits[1:]
-	}
+	digits := strings.TrimPrefix(text, "-")
 	if digits != "" && isAllDigits(digits) {
 		return jsonNumber(text)
 	}
@@ -556,7 +553,7 @@ func RegisterWebHTTPAPIRoutes(r chi.Router, wc *WebChannel) {
 			})
 			return
 		}
-		defer file.Close()
+		defer func() { _ = file.Close() }()
 		raw, err := io.ReadAll(file)
 		if err != nil {
 			writeJSONResponse(w, responseHeaders(rid, "harness.import"), 400, map[string]any{

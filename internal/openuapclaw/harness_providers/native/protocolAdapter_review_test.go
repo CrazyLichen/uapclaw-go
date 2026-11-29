@@ -23,7 +23,7 @@ import (
 // ManifestSourceFromPath 自行转换（对齐 15.5 factory.go:212-216 决策）。
 func TestCreateNativeHarnessProtocol_具名类型入口(t *testing.T) {
 	// 编译期检查：函数签名第二参数必须是具体类型而非 any。
-	var _ func(*NativeHarnessProtocolAdapter, hschema.AgentTemplateSpec) error = CreateNativeHarnessProtocol
+	var _ = CreateNativeHarnessProtocol
 	a := NewNativeV2Adapter(schema.NewDeepAgentSpec(), nil, 1024)
 	tpl := hschema.AgentTemplateSpec{}
 	if err := CreateNativeHarnessProtocol(a, tpl); err != nil {

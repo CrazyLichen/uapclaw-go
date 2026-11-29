@@ -540,7 +540,7 @@ func eventField(event any, name string) any {
 		return e[name]
 	}
 	rv := reflect.ValueOf(event)
-	if rv.Kind() == reflect.Ptr {
+	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
 	if rv.Kind() != reflect.Struct {

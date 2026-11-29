@@ -1076,8 +1076,7 @@ func normalizeMessages(messages any) []map[string]any {
 // messageFieldOf 取 map 消息字段（缺失返 nil）。
 // Python: callback_handler.py:246-250 _get_field（dict 分支）
 func messageFieldOf(message map[string]any, name string) any {
-	value, _ := message[name]
-	return value
+	return message[name]
 }
 
 // messageRoleOf 取消息角色。

@@ -416,11 +416,11 @@ func atomicMetadataWrite(path string, data []byte) error {
 		}
 	}()
 	if _, err := tempFile.Write(data); err != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return sourceMetadataError("atomic source metadata could not be written", err)
 	}
 	if err := tempFile.Sync(); err != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return sourceMetadataError("atomic source metadata could not be written", err)
 	}
 	if err := tempFile.Close(); err != nil {

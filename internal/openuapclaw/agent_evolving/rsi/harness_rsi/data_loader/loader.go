@@ -97,7 +97,7 @@ func LoadJSONCases(path string) ([]map[string]any, error) {
 	if jsonErr := json.Unmarshal(raw, &data); jsonErr != nil {
 		return nil, fmt.Errorf("dataset json is invalid: %s", path)
 	}
-	rawCases := []any{}
+	var rawCases []any
 	suiteShape := false
 	if mapping, ok := data.(map[string]any); ok {
 		if cases, isList := mapping["cases"].([]any); isList {

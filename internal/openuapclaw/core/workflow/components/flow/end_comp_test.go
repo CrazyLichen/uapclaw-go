@@ -721,7 +721,7 @@ func TestEnd_OnTransform_真实StreamReader信封(t *testing.T) {
 		if !ok {
 			t.Fatalf("信封形状不符: %v", c.Val)
 		}
-		resp.WriteString(fmt.Sprintf("%v", f.Payload.(map[string]any)["response"]))
+		fmt.Fprintf(&resp, "%v", f.Payload.(map[string]any)["response"])
 	}
 	if resp.String() != "Hi alice" {
 		t.Fatalf("模板渲染 StreamReader 叶子不符: %q", resp.String())

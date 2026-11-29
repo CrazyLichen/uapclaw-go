@@ -244,7 +244,7 @@ func InstallSkills(sources []SkillSource, provider string, cwd string, conflict 
 		var installErr error
 		func() {
 			// Python: TemporaryDirectory 上下文退出即删（含提交后的 backup 残留）
-			defer os.RemoveAll(stage)
+			defer func() { _ = os.RemoveAll(stage) }()
 			copied := filepath.Join(stage, "new")
 			backup := filepath.Join(stage, "previous")
 			if err := copyFn(item.source, copied); err != nil {

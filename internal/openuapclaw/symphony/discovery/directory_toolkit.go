@@ -1206,7 +1206,8 @@ func (t *InstalledSkillsDirectoryToolkit) read(view *SkillDirectoryView, skills 
 		}
 		content := metadataCard(record)
 		lines := splitLines(content)
-		if mode == "head" {
+		switch mode {
+		case "head":
 			lineCount, err := positiveOf(arguments["line_count"], "line_count", true)
 			if err != nil {
 				return execution{}, err
@@ -1219,7 +1220,7 @@ func (t *InstalledSkillsDirectoryToolkit) read(view *SkillDirectoryView, skills 
 				n = len(lines)
 			}
 			lines = lines[:n]
-		} else if mode == "range" {
+		case "range":
 			start, err := positiveOf(arguments["start_line"], "start_line", false)
 			if err != nil {
 				return execution{}, err
@@ -1958,7 +1959,7 @@ func categoryPathsOf(directory *SkillDirectoryView, category, legacyPaths any) (
 		if p == "/" {
 			continue
 		}
-		if strings.ToLower(categoryFromPath(directory, p)) == strings.ToLower(normalized) {
+		if strings.EqualFold(categoryFromPath(directory, p), normalized) {
 			matches = append(matches, p)
 		}
 	}
@@ -1967,7 +1968,7 @@ func categoryPathsOf(directory *SkillDirectoryView, category, legacyPaths any) (
 			if p == "/" {
 				continue
 			}
-			if strings.ToLower(strings.TrimSpace(node.Label)) == strings.ToLower(normalized) {
+			if strings.EqualFold(strings.TrimSpace(node.Label), normalized) {
 				matches = append(matches, p)
 			}
 		}
@@ -2016,7 +2017,8 @@ func validateRequest(operation string, arguments map[string]any) ([]map[string]a
 	if operation == "read" && arguments["skills"] != nil && arguments["paths"] != nil {
 		return nil, fmt.Errorf("skills and paths are mutually exclusive")
 	}
-	if operation == "list" {
+	switch operation {
+	case "list":
 		view, err := enumOf(strOf(arguments["view"]), listViews, "view")
 		if err != nil {
 			return nil, err
@@ -2028,7 +2030,7 @@ func validateRequest(operation string, arguments map[string]any) ([]map[string]a
 		} else if arguments["max_depth"] != nil || arguments["directories_only"] != false {
 			return nil, fmt.Errorf("max_depth and directories_only require tree view")
 		}
-	} else if operation == "search" {
+	case "search":
 		match := strOf(arguments["match"])
 		if match != "content" && arguments["result"] != "files" {
 			return nil, fmt.Errorf("result is only valid for content search")
@@ -2036,7 +2038,7 @@ func validateRequest(operation string, arguments map[string]any) ([]map[string]a
 		if match != "content" && arguments["fixed_strings"] != false {
 			return nil, fmt.Errorf("fixed_strings is only valid for content search")
 		}
-	} else {
+	default:
 		if arguments["max_depth"] != nil {
 			return nil, fmt.Errorf("max_depth is only valid for list and search")
 		}

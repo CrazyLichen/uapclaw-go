@@ -417,11 +417,12 @@ func textLength(node *html.Node) int {
 func renderContainer(node *html.Node) []string {
 	var blocks []string
 	for child := node.FirstChild; child != nil; child = child.NextSibling {
-		if child.Type == html.TextNode {
+		switch child.Type {
+		case html.TextNode:
 			if text := normalizeText(child.Data); text != "" {
 				blocks = append(blocks, text)
 			}
-		} else if child.Type == html.ElementNode {
+		case html.ElementNode:
 			blocks = append(blocks, renderTag(child)...)
 		}
 	}

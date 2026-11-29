@@ -46,9 +46,8 @@ func (e *pipelineScoringEarly) Cancel() {
 	}
 	e.cancelled = true
 	go func() {
-		if _, ok := <-e.utilityDone; !ok {
-			return
-		}
+		// 排空一次 utilityDone 防止发送方阻塞，接收值本身不使用
+		<-e.utilityDone
 	}()
 }
 
@@ -81,9 +80,7 @@ func SelectionCandidatesFor(plans []map[string]any, contextScope string,
 			scoringFeatures["news_item"] = true
 		}
 		unitIDs := make([]string, 0)
-		for _, unitID := range pyListStrings(plan["source_memory_unit_ids"]) {
-			unitIDs = append(unitIDs, unitID)
-		}
+		unitIDs = append(unitIDs, pyListStrings(plan["source_memory_unit_ids"])...)
 		interestID := pyStrOr(plan["interest_summary_id"], "")
 		anchor := pyStrOr(plan["identity_anchor"], "")
 		candidates = append(candidates, &SelectionCandidate{

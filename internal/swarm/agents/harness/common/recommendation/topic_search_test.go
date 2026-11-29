@@ -58,7 +58,7 @@ func TestOpenJiuwenNativeSearch_成功(t *testing.T) {
 		"engine":          "bing",
 		"result_count":    2,
 	} {
-		got, _ := receipt[key]
+		got := receipt[key]
 		if got != want {
 			t.Fatalf("receipt[%q]=%v want %v", key, got, want)
 		}

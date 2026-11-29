@@ -254,7 +254,7 @@ func isoPublishedAtOrNone(value any) string {
 		return ""
 	}
 	// 无时区的时间点按发布者本地钟表；当 UTC 读会偏移数小时，不可用作发布元数据
-	if parsed.locationUTC() == false && (strings.Contains(text, "T") || strings.Contains(text, ":")) {
+	if !parsed.locationUTC() && (strings.Contains(text, "T") || strings.Contains(text, ":")) {
 		return ""
 	}
 	return text
@@ -271,7 +271,7 @@ func unambiguousSearchPublishedAtOrNone(value any) string {
 	parsed, err := parseISODate(normalized)
 	if err == nil {
 		hasTime := strings.Contains(text, "T") || strings.Contains(text, ":")
-		if hasTime && parsed.locationUTC() == false {
+		if hasTime && !parsed.locationUTC() {
 			return ""
 		}
 		// ISO：无时区按 UTC 归位，有时区转 UTC；文本不变地原样返回
@@ -402,13 +402,13 @@ func V6ProviderInvocationLineage(stage, payload string, result any) map[string]a
 	var skippedSlots []map[string]string
 	hasSkippedSlots := false
 	bindingScope := ""
-	switch {
-	case stage == "v6_session_summarizer" || stage == "rid_interest_distiller":
+	switch stage {
+	case "v6_session_summarizer", "rid_interest_distiller":
 		bindingScope = "all_cards"
-	case stage == "v6_recent_candidate_generator" ||
-		stage == "v6_project_domain_candidate_generator" ||
-		stage == "v6_project_continuation_generator" ||
-		stage == "v6_global_interest_generator":
+	case "v6_recent_candidate_generator",
+		"v6_project_domain_candidate_generator",
+		"v6_project_continuation_generator",
+		"v6_global_interest_generator":
 		bindingScope = "candidate"
 		allowedSlotIDs := map[string]bool{}
 		for _, id := range LineageIds(parsed["candidate_slots"], "slot_id") {
@@ -451,7 +451,7 @@ func V6ProviderInvocationLineage(stage, payload string, result any) map[string]a
 				})
 			}
 		}
-	case stage == "v6_recent_finalizer":
+	case "v6_recent_finalizer":
 		bindingScope = "candidate"
 		requestIDs := map[string]bool{}
 		for _, id := range LineageIds(parsed["candidates"], "candidate_id") {
@@ -462,7 +462,7 @@ func V6ProviderInvocationLineage(stage, payload string, result any) map[string]a
 				candidateIDs = append(candidateIDs, id)
 			}
 		}
-	case stage == "v6_hot_news_matcher":
+	case "v6_hot_news_matcher":
 		// 新闻卡是报道或（无报道时）热榜卡：两者都携带匹配
 		bindingScope = "candidate"
 		idSet := map[string]bool{}
@@ -474,17 +474,17 @@ func V6ProviderInvocationLineage(stage, payload string, result any) map[string]a
 		for id := range idSet {
 			candidateIDs = append(candidateIDs, id)
 		}
-	case stage == "v6_evidence_extractor":
+	case "v6_evidence_extractor":
 		bindingScope = "candidate"
 		if candidateID := strings.TrimSpace(pyStr(parsed["candidate_id"])); candidateID != "" {
 			candidateIDs = []string{candidateID}
 		} else {
 			candidateIDs = []string{}
 		}
-	case stage == "v6_utility_scorer":
+	case "v6_utility_scorer":
 		bindingScope = "candidate"
 		candidateIDs = LineageIds(parsed["candidates"], "candidate_id")
-	case stage == "v6_diversity_scorer":
+	case "v6_diversity_scorer":
 		bindingScope = "candidate"
 		pairCandidateIDs := map[string]bool{}
 		for _, pairValue := range anyListOf(parsed["requested_pairs"]) {
@@ -506,7 +506,7 @@ func V6ProviderInvocationLineage(stage, payload string, result any) map[string]a
 		for id := range pairCandidateIDs {
 			candidateIDs = append(candidateIDs, id)
 		}
-	case stage == "v6_pa_fixed_retriever":
+	case "v6_pa_fixed_retriever":
 		bindingScope = "starter"
 		starterIDs = LineageIds(output["hits"], "starter_id")
 	default:

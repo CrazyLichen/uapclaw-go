@@ -111,7 +111,7 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 	// agent_ws_server.py 挂独立 handler handle_personal_context_request 的层次；
 	// ws_handler 自己构造响应写回，含流式 stream_graph/stream_tree 分帧）。
 	if personalcontext.IsPersonalContextMethod(request.ReqMethod) {
-		personalcontext.HandlePersonalContextRequest(
+		_, _ = personalcontext.HandlePersonalContextRequest(
 			s.personalContext, s, request, nil)
 		return
 	}

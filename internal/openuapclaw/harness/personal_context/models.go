@@ -668,14 +668,15 @@ func (s *PersonalContextStatus) ValidateFetchRunProgress() error {
 			return fmt.Errorf("fetch run progress quarantined diagnostics are inconsistent")
 		}
 		lastError := progress["last_error"]
-		if runState == "succeeded" {
+		switch runState {
+		case "succeeded":
 			if completed != total || failed != 0 {
 				return fmt.Errorf("succeeded fetch run progress requires all items completed")
 			}
 			if percent != 100 {
 				return fmt.Errorf("succeeded fetch run progress must be 100 percent")
 			}
-		} else if runState == "partial_succeeded" {
+		case "partial_succeeded":
 			if completed == 0 || failed == 0 || completed+failed != total {
 				return fmt.Errorf("partial fetch run progress requires completed and failed items")
 			}

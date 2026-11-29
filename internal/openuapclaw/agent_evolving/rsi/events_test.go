@@ -100,7 +100,7 @@ func TestNodeStageEvent_访问器(t *testing.T) {
 
 // TestEventNodeStage_类型别名 别名指向 NodeStageEvent
 func TestEventNodeStage_类型别名(t *testing.T) {
-	var alias EventNodeStage = NewNodeStageEvent("n", nil, nil)
+	alias := NewNodeStageEvent("n", nil, nil)
 	if alias.EventType() != "node.stage" {
 		t.Fatal("别名判别不符")
 	}

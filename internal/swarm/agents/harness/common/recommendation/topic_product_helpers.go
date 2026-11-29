@@ -103,10 +103,11 @@ func ValidSearchReceipt(receipt any) bool {
 		NewsFeedReceiptVersion:
 		providerID := OpenjiuwenNativeSearchProviderID
 		engines := OpenjiuwenNativeSearchEngines
-		if version == LegacyOpenjiuwenNativeSearchReceiptVersion {
+		switch version {
+		case LegacyOpenjiuwenNativeSearchReceiptVersion:
 			providerID = LegacyOpenjiuwenNativeSearchProviderID
 			engines = map[string]bool{"duckduckgo": true}
-		} else if version == NewsFeedReceiptVersion {
+		case NewsFeedReceiptVersion:
 			providerID = NewsFeedProviderID
 			engines = map[string]bool{NewsFeedEngine: true}
 		}
@@ -2094,7 +2095,7 @@ func ridInterestSelectionRejectionReason(manifest map[string]any, cards []map[st
 		}
 		seenSelected[pyStr(id)] = true
 	}
-	if !uniqueSelected && !(len(selectedIDs) == 0 && len(accepted) == 0) {
+	if !uniqueSelected && (len(selectedIDs) != 0 || len(accepted) != 0) {
 		return reason
 	}
 	if !ranksIsMap {
@@ -2845,8 +2846,8 @@ func GroundingEvidenceReceiptRejectionReason(manifest any, cards []map[string]an
 			}
 			componentReceipt := extractor["component_receipt"]
 			if componentReceipt == nil {
-				if !(pyStr(extractorAudit["status"]) == "failure" &&
-					pyStr(decision["reason"]) == "extraction_failed") {
+				if pyStr(extractorAudit["status"]) != "failure" ||
+					pyStr(decision["reason"]) != "extraction_failed" {
 					return failure
 				}
 			} else if !ValidGroundingComponentReceipt(componentReceipt,

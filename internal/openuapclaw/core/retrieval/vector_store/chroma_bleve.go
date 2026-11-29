@@ -182,7 +182,8 @@ func (s *ChromaBleveStore) Add(ctx context.Context, data []map[string]any, opts 
 			bleveContentField: text,
 			bleveDocIDField:   docID,
 		}
-		batch.Index(id, doc)
+		// 失败仅在 Batch 提交时统一上报，此处忽略
+		_ = batch.Index(id, doc)
 	}
 	if err := s.bleveIndex.Batch(batch); err != nil {
 		logger.Error(logComponent).Str("collection", s.collectionName).Err(err).

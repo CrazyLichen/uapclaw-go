@@ -234,14 +234,6 @@ func InvokeBatchedDiversityProxy(ctx context.Context, payload map[string]any,
 			allPairs = append(allPairs, [2]string{typedCandidateIDs[i], typedCandidateIDs[j]})
 		}
 	}
-	var pairBatches [][2]string
-	for start := 0; start < len(allPairs); start += DiversityPairBatchSize {
-		end := start + DiversityPairBatchSize
-		if end > len(allPairs) {
-			end = len(allPairs)
-		}
-		pairBatches = append(pairBatches, allPairs[start:end]...)
-	}
 	// 每批是一段切片：按 DIVERSITY_PAIR_BATCH_SIZE 切批
 	var pairBatchSlices [][][2]string
 	for start := 0; start < len(allPairs); start += DiversityPairBatchSize {

@@ -248,7 +248,7 @@ func TestFactoryTemplatePresetMerge_StaleKeysDegrade(t *testing.T) {
 func TestSessionMemoryCompressorPreset_YamlOverride(t *testing.T) {
 	// 传配置 → enabled + manager 创建
 	memCfg := cecontext.NewSessionMemoryConfig()
-	var memCfgPtr *cecontext.SessionMemoryConfig = &memCfg
+	var memCfgPtr = &memCfg
 	rail := NewContextProcessorRail(WithSessionMemoryConfig(&memCfg))
 	if rail.sessionMemoryMgr == nil {
 		t.Fatal("传入 session_memory_config 应创建 SessionMemoryManager")

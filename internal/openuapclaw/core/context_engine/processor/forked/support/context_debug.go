@@ -82,7 +82,7 @@ func WriteDebugRecord(
 			Msg("failed to write context debug record")
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := json.Marshal(record)
 	if err != nil {
 		logger.Warn(logComponent).

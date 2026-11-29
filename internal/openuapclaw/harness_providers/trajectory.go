@@ -667,7 +667,7 @@ func markHostInput(messages []map[string]any, hostInput string, externalUserIDs 
 // setExternalUserOrigin 陈述该消息携带外部用户发送的内容。
 // Python: trajectory.py:695-699 _set_external_user_origin
 func setExternalUserOrigin(message map[string]any) {
-	metadata := map[string]any{}
+	var metadata map[string]any
 	if m, ok := message["metadata"].(map[string]any); ok {
 		metadata = m
 	} else {

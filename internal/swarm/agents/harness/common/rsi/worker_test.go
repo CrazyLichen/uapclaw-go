@@ -122,10 +122,8 @@ func TestWorkerEnqueue_状态机(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("runner 未启动")
 	}
-	// PAUSED 拒直接 enqueue。
-	if _, err := w.store.UpdateStatus(taskID, []string{"RUNNING"}, "PAUSED", "p"); err != nil {
-		// 任务可能已 RUNNING，先等终态。
-	}
+	// PAUSED 拒直接 enqueue（任务可能已 RUNNING，尽力转入 PAUSED）。
+	_, _ = w.store.UpdateStatus(taskID, []string{"RUNNING"}, "PAUSED", "p")
 	_ = store
 	w.Cancel(taskID, "terminate")
 }

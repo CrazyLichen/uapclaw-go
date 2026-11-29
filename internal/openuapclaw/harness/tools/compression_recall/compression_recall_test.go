@@ -2,6 +2,7 @@
 package compressionrecall
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -71,7 +72,7 @@ func TestToolInvoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := tool.Invoke(nil, map[string]any{"query": "x"})
+	out, err := tool.Invoke(context.TODO(), map[string]any{"query": "x"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	harnessrsi "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi"
-	harnessschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/member_optimizer"
 	agentface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/member_optimizer/agentface"
 	rails "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/member_optimizer/agents/rails"
@@ -332,7 +331,7 @@ func BuildFileToolsForWorkspace(workspacePath, agentName string, sandboxRoots []
 // FormatActionDefinitions 把动作定义渲染为提示词片段。
 // Python: factory.py:500-511 _format_action_definitions（filter_action_definitions
 // 属 action_groups，⤴️ 17.4c2 接线；c1 阶段以注入点承载）。
-func FormatActionDefinitions(definitions []harnessschema.ActionDefinition) string {
+func FormatActionDefinitions(definitions []harnessrsi.ActionDefinition) string {
 	filtered := filterActionDefinitionsFn(definitions)
 	if len(filtered) == 0 {
 		return ""
@@ -347,12 +346,12 @@ func FormatActionDefinitions(definitions []harnessschema.ActionDefinition) strin
 
 // FilterActionDefinitionsFn 动作定义过滤注入点（Python 从 action_groups 导入；
 // 17.4c2 落 action_groups 时以 SetFilterActionDefinitions 接线，避免 c1 反向依赖）。
-var filterActionDefinitionsFn = func(definitions []harnessschema.ActionDefinition) []harnessschema.ActionDefinition {
+var filterActionDefinitionsFn = func(definitions []harnessrsi.ActionDefinition) []harnessrsi.ActionDefinition {
 	return definitions
 }
 
 // SetFilterActionDefinitions 接线动作定义过滤（17.4c2 调用）。
-func SetFilterActionDefinitions(fn func([]harnessschema.ActionDefinition) []harnessschema.ActionDefinition) {
+func SetFilterActionDefinitions(fn func([]harnessrsi.ActionDefinition) []harnessrsi.ActionDefinition) {
 	filterActionDefinitionsFn = fn
 }
 

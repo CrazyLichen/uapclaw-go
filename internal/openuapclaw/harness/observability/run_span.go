@@ -233,7 +233,7 @@ func errorTypeName(err error) string {
 		return ""
 	}
 	t := reflect.TypeOf(err)
-	for t.Kind() == reflect.Ptr {
+	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t == nil {

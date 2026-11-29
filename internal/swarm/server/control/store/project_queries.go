@@ -215,7 +215,7 @@ func LoadPinnedSessions() triple {
 		if !boolFromAny(session["pinned"]) {
 			continue
 		}
-		if channelID != "web" && !(channelID == "__cron__" && stringFromAny(session["cron_id"]) != "") {
+		if channelID != "web" && (channelID != "__cron__" || stringFromAny(session["cron_id"]) == "") {
 			continue
 		}
 		if removedProjectIDs[stringFromAny(session["project_id"])] {

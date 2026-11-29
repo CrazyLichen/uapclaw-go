@@ -25,11 +25,11 @@ import (
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
-	// warmupTotalTimeoutSeconds 整轮预热总超时。
+	// warmupTotalTimeout 整轮预热总超时。
 	// 单个探测自带 5s 超时（外加一次去开关重试）且并发执行，本总闸只防
 	// 「模型客户端无视自身 deadline」——服务启动绝不能被探测挂住。
 	// Python: _WARMUP_TOTAL_TIMEOUT_SECONDS = 30.0 (image_modality_warmup.py:55)
-	warmupTotalTimeoutSeconds = 30 * time.Second
+	warmupTotalTimeout = 30 * time.Second
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -53,7 +53,7 @@ func SetProbeImageSupportFuncForTest(fn func(context.Context, *llm.Model) *bool)
 // WarmImageModalityCache 对配置的每个模型各探测一次并缓存结论。
 //
 // 永不返回错误、永不挂住调用方：探测失败由 probe_image_support 自身吞掉，
-// 整轮受 warmupTotalTimeoutSeconds 约束。
+// 整轮受 warmupTotalTimeout 约束。
 //
 // Python: warm_image_modality_cache:119-200
 func WarmImageModalityCache(configBase map[string]any, reason string) {
@@ -120,9 +120,9 @@ func warmImageModalityCache(ctx context.Context, configBase map[string]any, reas
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(warmupTotalTimeoutSeconds):
+	case <-time.After(warmupTotalTimeout):
 		logger.Warn(logger.ComponentAgentServer).
-			Int("timeout_seconds", int(warmupTotalTimeoutSeconds.Seconds())).
+			Int("timeout_seconds", int(warmupTotalTimeout.Seconds())).
 			Str("reason", reason).
 			Msg("[ImageModalityWarmup] probe round timed out; agents fall back to probing on demand")
 		return false

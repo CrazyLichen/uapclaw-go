@@ -336,7 +336,7 @@ func buildShellAutoConfirmKey(toolName string, command string) string {
 // persisted=true 也必须存（first_check 重载盘快照会丢内存会话规则）。
 func shouldStoreAutoConfirm(approved, autoConfirm, permanent bool,
 	session sessioninterfaces.SessionFacade, autoConfirmKey string, persisted bool) bool {
-	if !(approved && autoConfirm) || session == nil || autoConfirmKey == "" {
+	if (!approved || !autoConfirm) || session == nil || autoConfirmKey == "" {
 		return false
 	}
 	if permanent && persisted {

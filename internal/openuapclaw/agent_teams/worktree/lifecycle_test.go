@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/worktree"
@@ -62,7 +61,7 @@ func newLifecycleFixture(t *testing.T, projectDir string, seedOverrides map[stri
 	// ensure 的 _member_needs_worktree 门读取该声明
 	options := database.BuildMemberOptions(database.MemberOptionsInput{WorktreeIsolation: "worktree"})
 	require.True(t, db.Member().CreateMember(context.Background(), "alice", "team-a", "alice", "{}",
-		"", string(schema.TeamRoleTeammate), "", "", "", "", options))
+		"", string(atschema.TeamRoleTeammate), "", "", "", "", options))
 
 	seed := map[string]any{"project_dir": projectDir}
 	for k, v := range seedOverrides {
@@ -84,7 +83,7 @@ func newLifecycleFixture(t *testing.T, projectDir string, seedOverrides map[stri
 func TestEnsureMemberWorktree_非协调角色返回空(t *testing.T) {
 	cfg, _ := newLifecycleFixture(t, t.TempDir(), nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleHumanAgent, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleHumanAgent, "")
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
@@ -94,7 +93,7 @@ func TestEnsureMemberWorktree_非协调角色返回空(t *testing.T) {
 func TestEnsureMemberWorktree_会话禁用(t *testing.T) {
 	cfg, _ := newLifecycleFixture(t, t.TempDir(), map[string]any{"disable_teammate_worktree": true})
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
@@ -106,7 +105,7 @@ func TestEnsureMemberWorktree_状态门(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "shutdown")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "shutdown")
 	require.NoError(t, err)
 	assert.Empty(t, path)
 }
@@ -121,7 +120,7 @@ func TestEnsureMemberWorktree_新建全链(t *testing.T) {
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
 
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, path)
 	assert.DirExists(t, path)
@@ -148,9 +147,9 @@ func TestEnsureMemberWorktree_复用(t *testing.T) {
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
 
-	path1, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "")
+	path1, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
 	require.NoError(t, err)
-	path2, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "")
+	path2, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
 	require.NoError(t, err)
 	assert.Equal(t, path1, path2)
 	assert.DirExists(t, path1)
@@ -165,7 +164,7 @@ func TestFinalizeMemberWorktree_干净即删(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
 	require.NoError(t, err)
 
 	require.NoError(t, l.FinalizeNonContributingMemberWorktrees(withSessionID(t, "s1")))
@@ -185,7 +184,7 @@ func TestFinalizeMemberWorktree_有提交保留(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
 	require.NoError(t, err)
 
 	// 在 worktree 里做一次提交
@@ -207,7 +206,7 @@ func TestFinalizeMemberWorktree_用户改动保留(t *testing.T) {
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
 	require.NoError(t, err)
 
 	// 用户改一个非运行时文件（未提交）
@@ -238,7 +237,7 @@ func TestRemoveAllCurrentSessionMemberWorktrees_强制删除与孤儿清扫(t *t
 	initGitRepoAt(t, repo)
 	cfg, _ := newLifecycleFixture(t, repo, nil)
 	l := NewTeammateWorktreeLifecycle(cfg)
-	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", schema.TeamRoleTeammate, "")
+	path, err := l.EnsureMemberWorktree(withSessionID(t, "s1"), "alice", atschema.TeamRoleTeammate, "")
 	require.NoError(t, err)
 	// 在 worktree 里留未提交改动（team clean 不做贡献检查，直接强删）
 	require.NoError(t, os.WriteFile(filepath.Join(path, "dirty.txt"), []byte("x"), 0o644))
@@ -355,8 +354,8 @@ func TestClassifyWorktreeContribution_无HeadCommit回退mergeBase(t *testing.T)
 // TestMemberNeedsWorktree_门禁 非协调角色或未声明 isolation 均返回 false。
 // Python: _member_needs_worktree :91-98
 func TestMemberNeedsWorktree_门禁(t *testing.T) {
-	assert.False(t, memberNeedsWorktree(schema.TeamRoleHumanAgent, &database.MemberWorktreeOptions{Isolation: strPtr("worktree")}))
-	assert.False(t, memberNeedsWorktree(schema.TeamRoleTeammate, nil))
-	assert.False(t, memberNeedsWorktree(schema.TeamRoleTeammate, &database.MemberWorktreeOptions{Isolation: strPtr("none")}))
-	assert.True(t, memberNeedsWorktree(schema.TeamRoleTeammate, &database.MemberWorktreeOptions{Isolation: strPtr("worktree")}))
+	assert.False(t, memberNeedsWorktree(atschema.TeamRoleHumanAgent, &database.MemberWorktreeOptions{Isolation: strPtr("worktree")}))
+	assert.False(t, memberNeedsWorktree(atschema.TeamRoleTeammate, nil))
+	assert.False(t, memberNeedsWorktree(atschema.TeamRoleTeammate, &database.MemberWorktreeOptions{Isolation: strPtr("none")}))
+	assert.True(t, memberNeedsWorktree(atschema.TeamRoleTeammate, &database.MemberWorktreeOptions{Isolation: strPtr("worktree")}))
 }

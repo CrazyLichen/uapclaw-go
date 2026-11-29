@@ -590,7 +590,7 @@ func TestSwebenchDownloadDependencyManifest_重试与404(t *testing.T) {
 		_, _ = w.Write([]byte("late"))
 	}))
 	defer server2.Close()
-	content, err = swebenchDownloadDependencyManifest(server2.URL)
+	_, err = swebenchDownloadDependencyManifest(server2.URL)
 	if err != nil {
 		t.Fatalf("retryable statuses must eventually succeed: %v", err)
 	}

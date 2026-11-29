@@ -191,8 +191,7 @@ func (w *Workflow) Invoke(ctx context.Context, inputs any, sess sessioninterface
 		// （constant.py:13），非 WorkflowChunkType 枚举值 "interaction"——原用枚举值
 		// 比对恒不命中，交互挂起被误判 COMPLETED（集成测试 workflow_questioner 实证）
 		for _, chunk := range chunks {
-			if sc, ok := chunk.(stream.Schema); ok &&
-				sc.SchemaType() == interaction.InteractionType {
+			if chunk.SchemaType() == interaction.InteractionType {
 				return &workflowbase.WorkflowOutput{Result: chunks, State: workflowbase.WorkflowExecutionStateInputRequired}, nil
 			}
 		}

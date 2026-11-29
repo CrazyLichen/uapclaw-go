@@ -1455,11 +1455,11 @@ func compactPerCaseDiagnoses(perCaseDiagnoses []map[string]any) []map[string]any
 		if issueCategory == nil || issueCategory == "" {
 			issueCategory = item["category"]
 		}
-		var affectedComponents any = item["affected_components"]
+		var affectedComponents = item["affected_components"]
 		if affectedComponents == nil {
 			affectedComponents = []any{}
 		}
-		var evidenceRefs any = item["evidence_refs"]
+		var evidenceRefs = item["evidence_refs"]
 		if evidenceRefs == nil {
 			evidenceRefs = []any{}
 		}
@@ -1767,10 +1767,7 @@ func diagnosesAreDuplicate(left, right map[string]any) bool {
 	leftObservable := normalizeClusterText(leftCluster["observable_behavior"])
 	rightObservable := normalizeClusterText(rightCluster["observable_behavior"])
 	if leftObservable != "" && rightObservable != "" {
-		if !clusterTextsAreSimilar(leftObservable, rightObservable) {
-			return false
-		}
-		return true
+		return clusterTextsAreSimilar(leftObservable, rightObservable)
 	}
 	if len(leftChecks) > 0 && len(rightChecks) > 0 {
 		return true
@@ -2752,7 +2749,7 @@ func diagnosisValidationConflicts(diagnosis map[string]any, inventory map[string
 			errs = append(errs, "[failure_attribution] failure_layer=evidence requires target_ref=unassigned")
 		}
 		if layer == "runtime" && target != "unassigned" &&
-			!(strings.HasPrefix(target, "member_harness.") && strings.HasSuffix(target, ".config")) {
+			(!strings.HasPrefix(target, "member_harness.") || !strings.HasSuffix(target, ".config")) {
 			errs = append(errs, "[failure_attribution] runtime failures require restricted member config or unassigned")
 		}
 	}
@@ -3192,7 +3189,6 @@ func (s *DiagnosisAgentStrategy) diagnoseOne(
 				repairDiagnoses := normalizeCaseDiagnoses(repairParsed, caseFeedback)
 				if len(repairDiagnoses) > 0 {
 					raw = repairRaw
-					parsed = repairParsed
 					diagnoses = repairDiagnoses
 				}
 			}

@@ -2244,7 +2244,8 @@ func (r *AgentRuntime) CancelRequestWithIntent(ctx context.Context, request *sch
 			SessionID:  snapshot.SessionID,
 			Generation: snapshot.Generation,
 		}
-		if intent == "pause" {
+		switch intent {
+		case "pause":
 			paused, err := r.teamLifecycle(request.ChannelID).PauseSession(
 				ctx, lifecycleCtx, string(sessionpkg.ExecutionCancelCauseUserPause), request.ChannelID)
 			if err != nil {
@@ -2255,7 +2256,7 @@ func (r *AgentRuntime) CancelRequestWithIntent(ctx context.Context, request *sch
 					Msg("team pause_session failed")
 			}
 			teamPaused = paused
-		} else if intent == "cancel" || intent == "stop" {
+		case "cancel", "stop":
 			if err := r.teamLifecycle(request.ChannelID).StopSession(
 				ctx, lifecycleCtx, string(sessionpkg.ExecutionCancelCauseUserCancel)); err != nil {
 				logger.Warn(logger.ComponentAgentCore).
@@ -2463,26 +2464,24 @@ func (r *AgentRuntime) cancelWebCronFence(
 		result = &sessionpkg.CancelExecutionResult{Matched: matched, Cancelled: cancelled, TimedOut: timedOut}
 		// Admission 记录的是 control ID 而非外层 chat request ID（Python :1391-1401）：
 		// 从取消前快照捕获，超时执行仍存活故其 prompt 保留有效
-		if result != nil {
-			timedOutSet := map[string]struct{}{}
-			for _, id := range result.TimedOut {
-				timedOutSet[id] = struct{}{}
+		timedOutSet := map[string]struct{}{}
+		for _, id := range result.TimedOut {
+			timedOutSet[id] = struct{}{}
+		}
+		for i := range snapshot.Executions {
+			item := &snapshot.Executions[i]
+			if len(item.WaitingControlIDs) == 0 {
+				continue
 			}
-			for i := range snapshot.Executions {
-				item := &snapshot.Executions[i]
-				if len(item.WaitingControlIDs) == 0 {
-					continue
-				}
-				if _, hit := ownedIDs[item.ExecutionID]; !hit {
-					continue
-				}
-				if _, out := timedOutSet[item.ExecutionID]; out {
-					continue
-				}
-				for controlID := range item.WaitingControlIDs {
-					id := controlID
-					r.clearPendingInteraction(sessionIDOr(request, "default"), &id)
-				}
+			if _, hit := ownedIDs[item.ExecutionID]; !hit {
+				continue
+			}
+			if _, out := timedOutSet[item.ExecutionID]; out {
+				continue
+			}
+			for controlID := range item.WaitingControlIDs {
+				id := controlID
+				r.clearPendingInteraction(sessionIDOr(request, "default"), &id)
 			}
 		}
 	}

@@ -102,7 +102,7 @@ func resolveRegistryResource(root, raw string, skill bool) (string, error) {
 		mount = "skills"
 	}
 	// Python: refs = [mount / tail]; if not skill: refs.append(mount / Path(raw...))
-	refs := []string{mount}
+	var refs []string
 	if tail != "" && tail != "." {
 		refs = []string{mount + "/" + tail}
 	} else {

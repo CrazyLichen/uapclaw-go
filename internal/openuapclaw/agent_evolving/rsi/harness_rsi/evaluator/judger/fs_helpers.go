@@ -65,7 +65,7 @@ func osReadFileBounded(path string, limit int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	buf := make([]byte, limit)
 	n, err := f.Read(buf)
 	if err != nil && n == 0 {

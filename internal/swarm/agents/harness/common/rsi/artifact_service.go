@@ -142,7 +142,7 @@ func writeSnapshotZip(zipPath string, usable [][2]string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	zw := zip.NewWriter(f)
 	for _, item := range usable {
 		role, src := item[0], item[1]
@@ -151,7 +151,7 @@ func writeSnapshotZip(zipPath string, usable [][2]string) error {
 			arcname = role + "_" + arcname
 		}
 		if err := addPathToZip(zw, src, arcname); err != nil {
-			zw.Close()
+			_ = zw.Close()
 			return err
 		}
 	}
@@ -194,7 +194,7 @@ func addFileToZip(zw *zip.Writer, source, name string) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	w, err := zw.Create(name)
 	if err != nil {
 		return err

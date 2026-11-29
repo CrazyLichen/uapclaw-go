@@ -244,8 +244,7 @@ func ExternalCliSpawn(
 
 	// Python: promote_fallback_model 闭包（:595-602）——引用 teammate_backend，
 	// 在 configure 之后才非 nil；Go 经闭包延迟解引用。
-	var promoteFallbackModel func(ctx context.Context) bool
-	promoteFallbackModel = func(ctx context.Context) bool {
+	promoteFallbackModel := func(ctx context.Context) bool {
 		teammateBackend, ok := teammateBackendRef.Load().(*tools.TeamBackend)
 		if !ok || teammateBackend == nil {
 			return false

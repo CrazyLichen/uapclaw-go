@@ -810,7 +810,7 @@ func TestApprovedRecordIDsFromAnswers(t *testing.T) {
 	accepted, got2, hasMapping = ApprovedRecordIDsFromAnswers(
 		[][]string{{"接受"}}, labels, nil)
 	got = got2
-	if !accepted || hasMapping || got != nil && len(got) != 0 {
+	if !accepted || hasMapping || len(got) != 0 {
 		t.Fatalf("无映射应 hasMapping=false，实际 %v/%v", got, hasMapping)
 	}
 

@@ -829,7 +829,7 @@ func stringOrTPAny(value any) string {
 // 用捕获组边界等价实现，Python 原式 (?<![\w/.-])...(?!...)
 // 语义：前后邻字符不得为字母数字下划线点连字符）。
 func compileArtifactPattern() *regexp.Regexp {
-	return regexp.MustCompile(`(?:^|[\w/.-])?([\w.-]+\.(?:html|css|js|md|json|ya?ml|py|txt))(?=$|[\w/.-])`)
+	return regexp.MustCompile(`(?:^|[\w/.-])?([\w.-]+\.(?:html|css|js|md|json|ya?ml|py|txt))(?:$|[\w/.-])?`)
 }
 
 // findGitExecutable 定位 git（Python shutil.which("git")）。

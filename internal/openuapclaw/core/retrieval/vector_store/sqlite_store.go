@@ -598,7 +598,7 @@ func (s *SQLiteVectorStore) searchLocked(ctx context.Context, queryVector []floa
 			exception.WithCause(err),
 		)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var ids []string
 	var dists []float64
@@ -643,7 +643,7 @@ func (s *SQLiteVectorStore) sparseSearchLocked(ctx context.Context, queryText st
 			Msg("text search failed")
 		return nil, nil
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var ids []string
 	var scores []float64
@@ -773,7 +773,7 @@ func (s *SQLiteVectorStore) IDsByDoc(ctx context.Context, docID string) ([]strin
 			exception.WithCause(err),
 		)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	ids := []string{}
 	for rows.Next() {
 		var id string

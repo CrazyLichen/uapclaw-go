@@ -263,18 +263,19 @@ func ParseQwenOmniToolCall(value any) (QwenOmniToolCall, error) {
 			}
 		}
 		for key, item := range arguments {
-			if key == "answers" {
+			switch key {
+			case "answers":
 				list, isList := item.([]any)
 				if !isList || len(list) < 1 || len(list) > 32 {
 					return QwenOmniToolCall{}, errors.New("Invalid answers")
 				}
-			} else if key == "revision" || key == "offset" || key == "queue_version" {
+			case "revision", "offset", "queue_version":
 				num, isNum := item.(float64)
 				isInt := isNum && num == float64(int64(num))
 				if !isInt || num < minFor(key) {
 					return QwenOmniToolCall{}, fmt.Errorf("Invalid %s", key)
 				}
-			} else {
+			default:
 				s, isStr := item.(string)
 				maxLen := 256
 				if key == "instruction" {

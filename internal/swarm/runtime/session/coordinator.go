@@ -514,7 +514,7 @@ func (c *RuntimeSessionCoordinator) newExecution(
 			handle.Agent = parent.Agent
 		}
 	}
-	c.registry.Register(handle)
+	_ = c.registry.Register(handle)
 
 	c.mu.Lock()
 	record.state = RuntimeSessionStateActive

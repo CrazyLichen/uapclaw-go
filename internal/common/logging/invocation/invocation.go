@@ -462,7 +462,7 @@ func (s *InvocationLogScope) WriteRecord(level string, logType string, fields ma
 		s.WriteError = "*fs.PathError"
 		return
 	}
-	s.stream.Sync()
+	_ = s.stream.Sync()
 	s.BytesWritten += len(encoded)
 	if final {
 		s.closed = true

@@ -614,10 +614,9 @@ func configsEqual(left *PersonalContextConfig, right *PersonalContextConfig) boo
 // Python: personal_context.py:1744 _cancel_authorization
 func (p *PersonalContext) cancelAuthorization(clearError bool) {
 	// 授权链随挂账①延后 24.3b：authorization_task 恒为 nil，
-	// 循环体不执行，语义与 Python task=None 分支一致。
-	if clearError {
-		// authorization_error / authorization_error_step 清零（24.3b 前恒空）。
-	}
+	// 循环体不执行，语义与 Python task=None 分支一致；
+	// clearError 时的错误清零逻辑同样延后（24.3b 前恒空）。
+	_ = clearError
 }
 
 // StartCollection 启用采集并启动 Pipeline 与服务调度器。
@@ -640,8 +639,8 @@ func (p *PersonalContext) StartCollection(ctx context.Context) error {
 
 // StopCollection 禁用采集并在停止 Pipeline 前取消每个活跃轮次。
 // Python: personal_context.py:534 stop_collection
-func (p *PersonalContext) StopCollection(ctx context.Context, timeoutSeconds time.Duration) error {
-	if timeoutSeconds <= 0 {
+func (p *PersonalContext) StopCollection(ctx context.Context, timeout time.Duration) error {
+	if timeout <= 0 {
 		return BuildError(StatusCodeContextProactiveRuntimeTimeout,
 			exception.WithMsg("timeout_seconds must be greater than zero"))
 	}
@@ -657,7 +656,7 @@ func (p *PersonalContext) StopCollection(ctx context.Context, timeoutSeconds tim
 		p.config = &updated
 	}
 	p.stateLockMu.Unlock()
-	return p.deactivateRuntime(ctx, timeoutSeconds, false, true)
+	return p.deactivateRuntime(ctx, timeout, false, true)
 }
 
 // StartAgentUse 启用 Agent 消费但不启动采集工作。
@@ -1436,8 +1435,8 @@ func anyToItemErrors(value any) []map[string]any {
 
 // StopFetchService 停止单个 provider，截止期到即中止其活跃 run。
 // Python: personal_context.py:1439 stop_fetch_service
-func (p *PersonalContext) StopFetchService(ctx context.Context, serviceID string, timeoutSeconds time.Duration) error {
-	if timeoutSeconds <= 0 {
+func (p *PersonalContext) StopFetchService(ctx context.Context, serviceID string, timeout time.Duration) error {
+	if timeout <= 0 {
 		return BuildError(StatusCodeContextProactiveRuntimeTimeout,
 			exception.WithMsg("timeout_seconds must be greater than zero"))
 	}
@@ -1500,7 +1499,7 @@ func (p *PersonalContext) StopFetchService(ctx context.Context, serviceID string
 	}
 	p.fetchMu.Unlock()
 	// Python asyncio.wait(tasks, timeout) 等价：等待全部落定。
-	deadline := time.Now().Add(timeoutSeconds)
+	deadline := time.Now().Add(timeout)
 	timedOut := false
 	var taskError error
 	for _, task := range tasks {
@@ -1626,19 +1625,19 @@ func (p *PersonalContext) Snapshot() (*PersonalContextStatus, error) {
 
 // DeactivateRuntime 停止完整 Core 运行时（含待定授权任务）。
 // Python: personal_context.py:1568 deactivate_runtime
-func (p *PersonalContext) DeactivateRuntime(ctx context.Context, timeoutSeconds time.Duration) error {
-	return p.deactivateRuntime(ctx, timeoutSeconds, true, false)
+func (p *PersonalContext) DeactivateRuntime(ctx context.Context, timeout time.Duration) error {
+	return p.deactivateRuntime(ctx, timeout, true, false)
 }
 
 // deactivateRuntime 在统一截止期下停止全部 provider 任务与唯一 pipeline。
 // Python: personal_context.py:1576 _deactivate_runtime
-func (p *PersonalContext) deactivateRuntime(ctx context.Context, timeoutSeconds time.Duration,
+func (p *PersonalContext) deactivateRuntime(ctx context.Context, timeout time.Duration,
 	cancelAuthorization bool, cancelFetchRuns bool) error {
-	if timeoutSeconds <= 0 {
+	if timeout <= 0 {
 		return BuildError(StatusCodeContextProactiveRuntimeTimeout,
 			exception.WithMsg("timeout_seconds must be greater than zero"))
 	}
-	deadline := time.Now().Add(timeoutSeconds)
+	deadline := time.Now().Add(timeout)
 	p.stateLockMu.Lock()
 	if p.state == PersonalContextStateCreated {
 		p.stateLockMu.Unlock()
@@ -1991,9 +1990,7 @@ func (p *PersonalContext) runManualFetchOnce(ctx context.Context, serviceID stri
 			delete(p.fetchErrors, serviceID)
 		}
 	}
-	if _, present := p.manualFetchTasks[serviceID]; present {
-		delete(p.manualFetchTasks, serviceID)
-	}
+	delete(p.manualFetchTasks, serviceID)
 	p.discardFetchRunTask(serviceID, runTask)
 	delete(p.fetchRunning, serviceID)
 	return runDone
@@ -2191,11 +2188,11 @@ func (p *PersonalContext) writeRunHistory(serviceID string, records []map[string
 	temporary := tempFile.Name()
 	defer func() { _ = os.Remove(temporary) }()
 	if _, writeErr := tempFile.Write(encoded); writeErr != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return fileError("fetch run history write failed", writeErr)
 	}
 	if syncErr := tempFile.Sync(); syncErr != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return fileError("fetch run history write failed", syncErr)
 	}
 	if closeErr := tempFile.Close(); closeErr != nil {
@@ -2871,7 +2868,7 @@ func (p *PersonalContext) RemoveFetchCursor(serviceID string) ([]byte, error) {
 	}
 	openedInfo, statErr := handle.Stat()
 	if statErr != nil || openedInfo.Mode()&os.ModeSymlink != 0 || openedInfo.IsDir() {
-		handle.Close()
+		_ = handle.Close()
 		if statErr != nil {
 			return nil, fileError("cursor removal failed", statErr)
 		}
@@ -2886,7 +2883,7 @@ func (p *PersonalContext) RemoveFetchCursor(serviceID string) ([]byte, error) {
 			break
 		}
 	}
-	handle.Close()
+	_ = handle.Close()
 	if len(payload) > coreMaxCursorBytes {
 		return nil, fileError("cursor file is too large", nil)
 	}
@@ -2939,7 +2936,7 @@ func (p *PersonalContext) deleteFetchCursorWithoutBackup(serviceID string) error
 		return fileError("cursor deletion failed", openErr)
 	}
 	openedInfo, statErr := handle.Stat()
-	handle.Close()
+	_ = handle.Close()
 	if statErr != nil {
 		return fileError("cursor deletion failed", statErr)
 	}
@@ -3008,11 +3005,11 @@ func (p *PersonalContext) RestoreFetchCursor(serviceID string, payload []byte) e
 	temporary := tempFile.Name()
 	defer func() { _ = os.Remove(temporary) }()
 	if _, writeErr := tempFile.Write(payload); writeErr != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return fileError("cursor restore failed", writeErr)
 	}
 	if syncErr := tempFile.Sync(); syncErr != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return fileError("cursor restore failed", syncErr)
 	}
 	if closeErr := tempFile.Close(); closeErr != nil {
@@ -3176,11 +3173,11 @@ func (p *PersonalContext) writeCursor(serviceID string, cursor map[string]any) e
 	temporary := tempFile.Name()
 	defer func() { _ = os.Remove(temporary) }()
 	if _, writeErr := tempFile.Write(encoded); writeErr != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return fileError("cursor write failed", writeErr)
 	}
 	if syncErr := tempFile.Sync(); syncErr != nil {
-		tempFile.Close()
+		_ = tempFile.Close()
 		return fileError("cursor write failed", syncErr)
 	}
 	if closeErr := tempFile.Close(); closeErr != nil {

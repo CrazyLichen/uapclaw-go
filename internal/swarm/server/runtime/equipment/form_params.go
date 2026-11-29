@@ -167,9 +167,7 @@ func applyFormRuntime(tags []map[string]any, mcpNames []string, runtime map[stri
 		return nil, nil, &PackageConflictError{Message: "external harness agent_template does not support connectors"}
 	}
 	newTags := make([]map[string]any, 0, len(tags)+1)
-	for _, t := range tags {
-		newTags = append(newTags, t)
-	}
+	newTags = append(newTags, tags...)
 	newTags = append(newTags, map[string]any{"zh": "外部CLI", "en": "external"})
 	return newTags, []string{}, nil
 }

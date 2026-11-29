@@ -307,7 +307,6 @@ func ComponentLineageRejectionReason(manifest any, cards []map[string]any) strin
 			}
 		}
 		cardInvocations := map[invocationKey]map[string]any{}
-		var cardOrder []invocationKey
 		for _, raw := range rawCardInvocations {
 			invocation := raw.(map[string]any)
 			key := invocationKey{pyStr(invocation["component_id"]),
@@ -316,7 +315,6 @@ func ComponentLineageRejectionReason(manifest any, cards []map[string]any) strin
 				return failure
 			}
 			cardInvocations[key] = invocation
-			cardOrder = append(cardOrder, key)
 		}
 		expected := map[invocationKey]map[string]any{}
 		for _, key := range manifestOrder {

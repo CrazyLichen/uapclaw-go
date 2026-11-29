@@ -650,10 +650,10 @@ func validCandidateSemantics(candidate map[string]any, coldStart bool,
 		unitIDs := candidate["source_memory_unit_ids"].([]any)
 		locators := candidate["source_locators"].([]any)
 		anchors := candidate["context_anchors"].([]any)
-		if !(candidate["interest_summary_id"] == nil &&
-			len(unitIDs) == 0 && len(locators) == 0 &&
-			candidate["identity_anchor"] == "" && len(anchors) == 0 &&
-			candidate["provenance_relation"] == "generic") {
+		if candidate["interest_summary_id"] != nil ||
+			len(unitIDs) != 0 || len(locators) != 0 ||
+			candidate["identity_anchor"] != "" || len(anchors) != 0 ||
+			candidate["provenance_relation"] != "generic" {
 			return false
 		}
 	} else {

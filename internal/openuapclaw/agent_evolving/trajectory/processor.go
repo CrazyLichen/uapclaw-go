@@ -602,7 +602,7 @@ func normalizeSpanIDText(value string) string {
 // isHex 是否全 hex 字符。
 func isHex(text string) bool {
 	for _, c := range text {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
 			return false
 		}
 	}

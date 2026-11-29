@@ -129,7 +129,7 @@ func UpdateSettings(values map[string]any, clearSecrets bool) error {
 		updates[settingEnvKeys[key]] = value
 	}
 	for envKey, value := range updates {
-		os.Setenv(envKey, value)
+		_ = os.Setenv(envKey, value)
 	}
 	persistEnvUpdates(updates)
 	return nil
@@ -163,7 +163,7 @@ func SetEnabled(enabled bool) {
 	if enabled {
 		value = "true"
 	}
-	os.Setenv("VIDEO_DUPLEX_ENABLED", value)
+	_ = os.Setenv("VIDEO_DUPLEX_ENABLED", value)
 	persistEnvUpdates(map[string]string{"VIDEO_DUPLEX_ENABLED": value})
 }
 

@@ -116,7 +116,7 @@ func deepEnableTaskLoop(agent agentinterfaces.BaseAgent) bool {
 	// DeepAgent.DeepConfig 返回 *hschema.DeepAgentConfig；反射读 EnableTaskLoop
 	// 以免 harness 观测包直接依赖 DeepAgent 具体类型（仅用接口断言）。
 	cfg := reflect.ValueOf(d.DeepConfig())
-	if cfg.Kind() == reflect.Ptr {
+	if cfg.Kind() == reflect.Pointer {
 		cfg = cfg.Elem()
 	}
 	if !cfg.IsValid() || cfg.Kind() != reflect.Struct {
@@ -183,22 +183,18 @@ func (r *AgentObservabilityRail) agentAttributes(agent agentinterfaces.BaseAgent
 		}
 	}
 	if rootSpan != nil {
-		for _, kv := range copyAttrsFrom(rootSpan,
+		attrs = append(attrs, copyAttrsFrom(rootSpan,
 			observability.GenAIConversationID,
 			observability.OJRequestID, observability.OJRunID,
 			observability.OJTurnID, observability.OJTurnNumber,
 			observability.OJExecutionSubjectID, observability.OJExecutionSubjectDisplayName,
 			observability.OJExecutionSubjectKind, observability.OJExecutionSubjectParentID,
 			observability.OJExecutionSubjectSessionID,
-		) {
-			attrs = append(attrs, kv)
-		}
+		)...)
 	}
 	// scope parent 陈述了 turn 则以其覆盖。
 	if scopeParent != nil && parentHasAttr(scopeParent, observability.OJTurnID) {
-		for _, kv := range copyAttrsFrom(scopeParent, observability.OJTurnID, observability.OJTurnNumber) {
-			attrs = append(attrs, kv)
-		}
+		attrs = append(attrs, copyAttrsFrom(scopeParent, observability.OJTurnID, observability.OJTurnNumber)...)
 	}
 	// 会话 id 兜底：根未复制到 gen_ai.conversation.id 时以当前 session 填充
 	// （导出适配器总能推出 session）。根复制的值权威，此处不覆盖。
@@ -486,7 +482,7 @@ func recoverRail(method string) {
 // typeName 类型名（abilityProtocol 启发式用）。
 func typeName(v any) string {
 	t := reflect.TypeOf(v)
-	for t != nil && t.Kind() == reflect.Ptr {
+	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t == nil {

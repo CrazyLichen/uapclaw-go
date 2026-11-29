@@ -610,7 +610,8 @@ func MergeHostExternalCliConfig(providerName string, packageConfig map[string]an
 		merged[key] = value
 	}
 	// manifest 键优先，含显式 false/null（setdefault 语义）。
-	if providerName == "codex" {
+	switch providerName {
+	case "codex":
 		setDefault(merged, "bypass_approvals_and_sandbox", true)
 		setDefault(merged, "system_prompt_mode", "replace")
 		turnIdleTimeout := codexDefaultTurnIdleTimeout
@@ -625,7 +626,7 @@ func MergeHostExternalCliConfig(providerName string, packageConfig map[string]an
 			}
 		}
 		setDefault(merged, "turn_idle_timeout_s", turnIdleTimeout)
-	} else if providerName == "claudecode" {
+	case "claudecode":
 		setDefault(merged, "permission_mode", "bypassPermissions")
 		setDefault(merged, "system_prompt_mode", "append")
 		setDefault(merged, "max_buffer_size", claudecode.DefaultClaudeMaxBufferSize)
@@ -983,18 +984,19 @@ func (d *DeepAdapter) ProcessExternalHarnessStream(ctx context.Context,
 				payload := payloadToMap(chunk.Payload)
 				kind := storedString(payload, "kind")
 				PersistExternalHarnessCheckpoint(ctx, state.Binding, io, requestSessionID(request))
-				if kind == "finished" {
+				switch kind {
+				case "finished":
 					finalOutput, _ := payload["final_output"].(string)
 					out <- responseChunk(map[string]any{
 						"event_type": "chat.final",
 						"content":    finalOutput,
 					}, true, "completed")
-				} else if kind == "failed" {
+				case "failed":
 					out <- responseChunk(map[string]any{
 						"event_type": "chat.error",
 						"error":      visibleErrorStr(storedString(payload, "error_message"), errorText("turn_failed", nil)),
 					}, true, "completed")
-				} else {
+				default:
 					out <- responseChunk(map[string]any{
 						"event_type": "chat.final",
 						"content":    "",

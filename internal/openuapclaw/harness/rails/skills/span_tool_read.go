@@ -75,9 +75,9 @@ func fmtSprint(value any) string {
 	if value == nil {
 		return ""
 	}
-	switch value.(type) {
+	switch value := value.(type) {
 	case string:
-		return value.(string)
+		return value
 	default:
 		return fmt.Sprint(value)
 	}

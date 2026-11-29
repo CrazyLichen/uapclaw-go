@@ -49,7 +49,7 @@ func NewTaskStore(path string) (*TaskStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	schema := `
 		CREATE TABLE IF NOT EXISTS managed_tasks (
 			id TEXT PRIMARY KEY, owner TEXT NOT NULL, session TEXT NOT NULL,
@@ -96,7 +96,7 @@ func (s *TaskStore) transaction(fn func(db *sql.Tx) error) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -160,7 +160,7 @@ func txRows(db *sql.Tx, owner, session any) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	tasks := []map[string]any{}
 	for rows.Next() {
 		var body string
@@ -347,7 +347,7 @@ func (s *TaskStore) ReadDirect(taskID string, owner, session any) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	row := db.QueryRow("SELECT owner, session, body FROM managed_tasks WHERE id=?", taskID)
 	var rowOwner, rowSession, body string
 	if err := row.Scan(&rowOwner, &rowSession, &body); err != nil {
@@ -372,7 +372,7 @@ func (s *TaskStore) RowsDirect(owner, session any) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var rows *sql.Rows
 	if owner == nil {
 		rows, err = db.Query("SELECT body FROM managed_tasks ORDER BY rowid")
@@ -384,7 +384,7 @@ func (s *TaskStore) RowsDirect(owner, session any) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	tasks := []map[string]any{}
 	for rows.Next() {
 		var body string

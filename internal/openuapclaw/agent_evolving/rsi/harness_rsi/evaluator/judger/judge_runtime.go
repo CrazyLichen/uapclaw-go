@@ -441,7 +441,7 @@ func (r *JudgeBudgetRail) AfterToolCall(ctx context.Context, cbc *agentinterface
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	_, err = f.Write(append(entry, '\n'))
 	return err
 }

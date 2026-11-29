@@ -136,7 +136,7 @@ func ScanSkillDirectory(skillDir string, maxFiles, maxTotalBytes int) map[string
 	}
 	// Python: sorted(skill_dir.rglob("*"))——按相对路径字典序遍历
 	var paths []string
-	filepath.WalkDir(skillDir, func(path string, d os.DirEntry, walkErr error) error {
+	_ = filepath.WalkDir(skillDir, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr == nil {
 			paths = append(paths, path)
 		}
@@ -1110,7 +1110,7 @@ func sortedStringsCopy(list []string) []string {
 // sortedFilesByExt 按扩展名收集相对路径（Python rglob 字典序等价）。
 func sortedFilesByExt(root, ext string) []string {
 	var out []string
-	filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
@@ -1142,7 +1142,7 @@ func walkPyNodes(root any) []any {
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {
 		switch v.Kind() {
-		case reflect.Ptr:
+		case reflect.Pointer:
 			if v.IsNil() {
 				return
 			}

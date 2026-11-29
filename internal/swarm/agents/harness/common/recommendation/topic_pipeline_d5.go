@@ -177,11 +177,7 @@ func (p *TopicPipeline) SummarizeSessions(snapshot *V6ContextSnapshot,
 		utils.PyFloatStr(config.EffectiveTemperature()), utils.PyFloatStr(config.EffectiveTopP()),
 		config.ContextWindowTokens, config.BaseURL)
 	grouped := map[string][]*V6SourceMessage{}
-	sessionOrder := []string{}
 	for _, message := range snapshot.Messages {
-		if _, seen := grouped[message.SessionID]; !seen {
-			sessionOrder = append(sessionOrder, message.SessionID)
-		}
 		grouped[message.SessionID] = append(grouped[message.SessionID], message)
 	}
 	if len(grouped) == 0 {
@@ -215,7 +211,7 @@ func (p *TopicPipeline) SummarizeSessions(snapshot *V6ContextSnapshot,
 		selectedGrouped[sessionID] = grouped[sessionID]
 	}
 	grouped = selectedGrouped
-	sessionOrder = selectedSessions
+	sessionOrder := selectedSessions
 	sort.Strings(sessionOrder)
 	artifactsBySession := map[string]*SessionSummaryArtifact{}
 	var pendingSessions []map[string]any
@@ -813,9 +809,7 @@ func summaryMetadataDrift(cached *SessionSummaryArtifact, metadata map[string]an
 func SessionSummaryArtifactFromMetadata(summaryText string,
 	metadata map[string]any) (*SessionSummaryArtifact, error) {
 	var sourceEventIDs []string
-	for _, item := range pyListStrings(metadata["source_event_ids"]) {
-		sourceEventIDs = append(sourceEventIDs, item)
-	}
+	sourceEventIDs = append(sourceEventIDs, pyListStrings(metadata["source_event_ids"])...)
 	var sourceLocators []*SessionSourceLocator
 	for _, raw := range pyListMaps(metadata["source_locators"]) {
 		sourceLocators = append(sourceLocators, &SessionSourceLocator{

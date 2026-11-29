@@ -111,9 +111,7 @@ func ApplyNegativePreferences(candidates []map[string]any, negativePreferences [
 			str(candidate["fallback_query"]),
 			str(candidate["identity_anchor"]),
 		}
-		for _, anchor := range anySliceToStrings(candidate["context_anchors"]) {
-			surfaces = append(surfaces, anchor)
-		}
+		surfaces = append(surfaces, anySliceToStrings(candidate["context_anchors"])...)
 		sourceIDs := map[string]struct{}{}
 		for _, unitID := range anySliceToStrings(candidate["source_memory_unit_ids"]) {
 			sourceIDs[unitID] = struct{}{}

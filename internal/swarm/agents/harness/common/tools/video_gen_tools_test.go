@@ -563,7 +563,7 @@ func TestCheckVideoStatusImpl_状态分支(t *testing.T) {
 			_, _ = w.Write([]byte("mp4"))
 			return
 		}
-		_, _ = w.Write([]byte(fmt.Sprintf(`{"id":"j1","status":%q}`, r.Header.Get("X-Mock-Status"))))
+		_, _ = fmt.Fprintf(w, `{"id":"j1","status":%q}`, r.Header.Get("X-Mock-Status"))
 	}))
 	defer server.Close()
 	os.Unsetenv("VIDEO_GEN_PROTOCOL")

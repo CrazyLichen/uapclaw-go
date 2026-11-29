@@ -615,7 +615,7 @@ func (mo *MessageSummaryOffloader) writeDebugLog(mc iface.ModelContext, event st
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err == nil {
 		file, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err == nil {
-			defer file.Close()
+			defer func() { _ = file.Close() }()
 			data, err := json.Marshal(record)
 			if err == nil {
 				_, _ = file.Write(data)

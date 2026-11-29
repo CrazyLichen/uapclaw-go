@@ -300,9 +300,12 @@ func (w *Worker) runLoop() {
 				w.runningTaskID = ""
 				w.mu.Unlock()
 			}()
-			w.store.UpdateStatus(taskID,
+			if _, err := w.store.UpdateStatus(taskID,
 				[]string{string(TaskStatusQueued), string(TaskStatusPaused)},
-				string(TaskStatusRunning), "worker.start")
+				string(TaskStatusRunning), "worker.start"); err != nil {
+				// 状态推进失败仅记录，不阻断任务执行
+				log.Printf("[RSI] 任务置 RUNNING 失败 task=%s err=%v", taskID, err)
+			}
 			w.mu.Lock()
 			resume := w.resumeTaskIDs[taskID]
 			delete(w.resumeTaskIDs, taskID)
@@ -327,8 +330,11 @@ func (w *Worker) executeTask(ctx context.Context, taskID string, resume bool) {
 	}
 	adapter := w.adapterFor(taskView.Scenario, ptrStr(taskView.ArtifactType))
 	if adapter == nil {
-		w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(TaskStatusFailed),
-			"scenario adapter not registered: "+taskView.Scenario)
+		if _, err := w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(TaskStatusFailed),
+			"scenario adapter not registered: "+taskView.Scenario); err != nil {
+			// 状态推进失败仅记录
+			log.Printf("[RSI] 任务置 FAILED 失败 task=%s err=%v", taskID, err)
+		}
 		return
 	}
 	// 事件链路：sink → 有界队列 → 消费协程。
@@ -435,10 +441,7 @@ func (w *Worker) waitForProviderTerminal(ctx context.Context, taskID string, ada
 		hasDeadline = true
 		deadline = time.Now().Add(time.Duration(*w.providerPollTimeout * float64(time.Second)))
 	}
-	for {
-		if hasDeadline && !time.Now().Before(deadline) {
-			break
-		}
+	for !hasDeadline || time.Now().Before(deadline) {
 		state := adapter.ReadState(taskID)
 		status := providerStatusOf(state)
 		if status != "" && !providerInProgress[status] {
@@ -512,7 +515,10 @@ func (w *Worker) applyResultStatus(taskID string, result map[string]any, adapter
 		cause = w.providerFailureReason(taskID, result, adapter,
 			"Provider 执行失败 ("+firstNonEmpty(valueToString(result["error_code"]), lower(status))+")")
 	}
-	w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(target), cause)
+	if _, err := w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(target), cause); err != nil {
+		// 状态推进失败仅记录
+		log.Printf("[RSI] 应用 Provider 结果状态失败 task=%s err=%v", taskID, err)
+	}
 }
 
 // providerFailureReason 失败原因：结果显式消息 > 持久快照 > fallback。
@@ -540,7 +546,10 @@ func (w *Worker) markTerminated(taskID string) {
 	}
 	switch current.Status {
 	case string(TaskStatusCreated), string(TaskStatusQueued), string(TaskStatusRunning), string(TaskStatusPaused):
-		w.store.UpdateStatus(taskID, []string{current.Status}, string(TaskStatusTerminated), "worker.cancelled")
+		if _, err := w.store.UpdateStatus(taskID, []string{current.Status}, string(TaskStatusTerminated), "worker.cancelled"); err != nil {
+			// 状态推进失败仅记录
+			log.Printf("[RSI] 任务置 TERMINATED 失败 task=%s err=%v", taskID, err)
+		}
 	}
 }
 
@@ -550,7 +559,10 @@ func (w *Worker) markFailedIfRunning(taskID string, cause string) {
 	if err != nil || current.Status != string(TaskStatusRunning) {
 		return
 	}
-	w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(TaskStatusFailed), cause)
+	if _, err := w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(TaskStatusFailed), cause); err != nil {
+		// 状态推进失败仅记录
+		log.Printf("[RSI] 任务置 FAILED 失败 task=%s err=%v", taskID, err)
+	}
 }
 
 // adapterFor scenario/artifact_type → adapter 键查找（对齐 Python _adapter_for；
@@ -653,7 +665,10 @@ func (w *Worker) applyControlResult(taskID string, mode string, result map[strin
 		cause = w.providerFailureReason(taskID, result, w.adapterFor(task.Scenario, ptrStr(task.ArtifactType)),
 			"Provider."+mode+" 执行失败 ("+firstNonEmpty(valueToString(result["error_code"]), lower(status))+")")
 	}
-	w.store.UpdateStatus(taskID, []string{current}, string(target), cause)
+	if _, err := w.store.UpdateStatus(taskID, []string{current}, string(target), cause); err != nil {
+		// 状态推进失败仅记录
+		log.Printf("[RSI] Provider 控制收敛状态失败 task=%s err=%v", taskID, err)
+	}
 }
 
 // releaseSlot 让出执行位（对齐 Python _release_slot；HARNESS-only 批内

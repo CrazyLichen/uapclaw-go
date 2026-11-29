@@ -1,6 +1,7 @@
 package judger
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -68,21 +69,21 @@ func TestExactMatchJudger_validateCase(t *testing.T) {
 func TestExactMatchJudger_Judge(t *testing.T) {
 	j := &ExactMatchJudger{}
 	caseMapping := map[string]any{"reference": map[string]any{"answer": "标准答案"}}
-	result, err := j.Judge(nil, caseMapping, &stubExecution{response: "标准答案", status: "passed"}, "", nil)
+	result, err := j.Judge(context.TODO(), caseMapping, &stubExecution{response: "标准答案", status: "passed"}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Score != 1.0 || !result.Passed || result.Reason != "" {
 		t.Fatalf("一致应满分: %+v", result)
 	}
-	result, err = j.Judge(nil, caseMapping, &stubExecution{response: "别的", status: "passed"}, "", nil)
+	result, err = j.Judge(context.TODO(), caseMapping, &stubExecution{response: "别的", status: "passed"}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Score != 0.0 || result.Passed || result.Reason != "response does not exactly match reference answer" {
 		t.Fatalf("不一致应零分: %+v", result)
 	}
-	result, err = j.Judge(nil, caseMapping, &stubExecution{status: "failed", errText: "boom"}, "", nil)
+	result, err = j.Judge(context.TODO(), caseMapping, &stubExecution{status: "failed", errText: "boom"}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestExactMatchJudger_Judge(t *testing.T) {
 		t.Fatalf("执行失败走 _failure_result: %+v", result)
 	}
 	// answer 信封解包后严格相等。
-	result, _ = j.Judge(nil, caseMapping, &stubExecution{
+	result, _ = j.Judge(context.TODO(), caseMapping, &stubExecution{
 		response: map[string]any{"result_type": "answer", "output": "标准答案"}, status: "passed"}, "", nil)
 	if result.Score != 1.0 {
 		t.Fatalf("answer 信封应解包比对: %+v", result)
@@ -125,7 +126,7 @@ func TestScriptBasedJudger_Judge_后端结果直通(t *testing.T) {
 	j := &ScriptBasedJudger{}
 	execution := &stubExecutionWithJudge{stubExecution: stubExecution{status: "passed"},
 		judge: &JudgeResult{Method: "swebench_official", Score: 1.0, Passed: true, Reason: "官方判过"}}
-	result, err := j.Judge(nil, map[string]any{"swebench": map[string]any{}}, execution, "", nil)
+	result, err := j.Judge(context.TODO(), map[string]any{"swebench": map[string]any{}}, execution, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,14 +139,14 @@ func TestScriptBasedJudger_Judge_后端结果直通(t *testing.T) {
 func TestScriptBasedJudger_Judge_参考答案比对(t *testing.T) {
 	j := &ScriptBasedJudger{}
 	caseMapping := map[string]any{"reference": map[string]any{"answer": "参考"}}
-	result, err := j.Judge(nil, caseMapping, &stubExecution{response: "参考", status: "passed"}, "", nil)
+	result, err := j.Judge(context.TODO(), caseMapping, &stubExecution{response: "参考", status: "passed"}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.Score != 1.0 || result.Metadata["rule_engine_status"] != "reference_comparison" {
 		t.Fatalf("参考比对应满分并登记 rule_engine_status: %+v", result)
 	}
-	result, _ = j.Judge(nil, caseMapping, &stubExecution{response: "不同", status: "passed"}, "", nil)
+	result, _ = j.Judge(context.TODO(), caseMapping, &stubExecution{response: "不同", status: "passed"}, "", nil)
 	if result.Score != 0.0 || result.Reason != "response does not match reference" {
 		t.Fatalf("不匹配应零分: %+v", result)
 	}
