@@ -33,19 +33,59 @@ func resolveVisionLLM() *llm.Model {
 	if mcc == nil {
 		mcc = map[string]any{}
 	}
-	// Python: model_name = mcc.get("model_name", "")
-	modelName, _ := mcc["model_name"].(string)
+	// Python: model_name = mcc.get("model_name", "")（装配挪入 assembleModelClient）
 
-	// ModelClientConfig 自定义 UnmarshalJSON，支持 known/extra 字段拆分
+	// ModelClientConfig 反序列化与默认值回退段已抽为 assembleModelClient（30.4
+	// 与 resolveEnhanceLLM 共用，行为零变化）
+	m := assembleModelClient(mcc)
+	if m == nil {
+		logger.Warn(logComponent).
+			Msg("vision LLM assembly failed, image caption disabled")
+	}
+	return m
+}
+
+// pickModelEntry enhance_model 三级匹配（spec §5）：alias → model_name →
+// is_default 条目（无显式默认取第一个）。匹配不到返回 nil。
+func pickModelEntry(entries []map[string]any, enhanceModel string) map[string]any {
+	if enhanceModel != "" {
+		for _, e := range entries { // ① alias
+			if alias, _ := e["alias"].(string); alias != "" && alias == enhanceModel {
+				return e
+			}
+		}
+		for _, e := range entries { // ② model_name
+			if mcc, ok := e["model_client_config"].(map[string]any); ok {
+				if name, _ := mcc["model_name"].(string); name != "" && name == enhanceModel {
+					return e
+				}
+			}
+		}
+	}
+	for _, e := range entries { // ③ is_default
+		if b, _ := e["is_default"].(bool); b {
+			return e
+		}
+	}
+	if len(entries) > 0 {
+		return entries[0]
+	}
+	return nil
+}
+
+// assembleModelClient 从条目的 model_client_config 装配 llm.Model
+// （30.4 从 resolveVisionLLM 抽取共用；行为零变化）。
+// ModelClientConfig 自定义 UnmarshalJSON，支持 known/extra 字段拆分；
+// 回退默认值（对齐 sweeper 装配先例）。失败返回 nil。
+func assembleModelClient(mcc map[string]any) *llm.Model {
 	var clientConfig llmschema.ModelClientConfig
 	if mccData, err := json.Marshal(mcc); err == nil {
 		if err := json.Unmarshal(mccData, &clientConfig); err != nil {
 			logger.Warn(logComponent).Err(err).
-				Msg("ModelClientConfig deserialization failed, image caption disabled")
+				Msg("ModelClientConfig deserialization failed, LLM disabled")
 			return nil
 		}
 	}
-	// 回退默认值（对齐 sweeper 装配先例）
 	if clientConfig.ClientProvider == "" {
 		clientConfig.ClientProvider = "OpenAI"
 	}
@@ -58,7 +98,7 @@ func resolveVisionLLM() *llm.Model {
 	if clientConfig.ClientID == "" {
 		clientConfig.ClientID = uuid.New().String()
 	}
-
+	modelName, _ := mcc["model_name"].(string)
 	modelConfig := llmschema.NewModelRequestConfig(
 		llmschema.WithModelName(modelName),
 	)
@@ -66,8 +106,46 @@ func resolveVisionLLM() *llm.Model {
 	if err != nil {
 		logger.Warn(logComponent).Err(err).
 			Str("model_name", modelName).
-			Msg("vision LLM assembly failed, image caption disabled")
+			Msg("LLM assembly failed")
 		return nil
 	}
 	return model
+}
+
+// resolveEnhanceLLM 按 KB config.enhance_model 装配文本对话 LLM（30.4）。
+// 返回 (nil, "") 表示装配失败：enhance 三子项软降级 failed（spec §5）。
+// 第二返回值为命中路径日志锚点：alias / model_name / fallback / none。
+func resolveEnhanceLLM(enhanceModel string) (*llm.Model, string) {
+	entries := config.GetDefaultModels(nil)
+	if len(entries) == 0 {
+		logger.Warn(logComponent).Msg("no default models configured, kb enhance disabled")
+		return nil, "none"
+	}
+	entry := pickModelEntry(entries, enhanceModel)
+	if entry == nil {
+		return nil, "none"
+	}
+	// 命中路径判定（日志锚点）：按选中条目实际命中的键回判
+	match := "fallback"
+	if enhanceModel != "" {
+		if alias, _ := entry["alias"].(string); alias != "" && alias == enhanceModel {
+			match = "alias"
+		} else if mcc0, ok := entry["model_client_config"].(map[string]any); ok {
+			if name, _ := mcc0["model_name"].(string); name != "" && name == enhanceModel {
+				match = "model_name"
+			}
+		}
+	}
+	mcc, _ := entry["model_client_config"].(map[string]any)
+	if mcc == nil {
+		mcc = map[string]any{}
+	}
+	m := assembleModelClient(mcc)
+	if m == nil {
+		return nil, match
+	}
+	modelName, _ := mcc["model_name"].(string)
+	logger.Info(logComponent).Str("model_name", modelName).Str("match", match).
+		Msg("kb enhance LLM resolved")
+	return m, match
 }
