@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -23,6 +24,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
+	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
 // 单进程采集处理与 Context 发布流水线（第一块：常量 + 纯算法层）。
@@ -4229,6 +4231,8 @@ func balancedCleanText(markdown string) string {
 	text = cleanURLPattern.ReplaceAllString(text, " ")
 	text = cleanPathPattern.ReplaceAllString(text, " ")
 	text = validationSecretPattern.ReplaceAllString(text, "$1[REDACTED]")
+	// Python 在凭据脱敏后追加 _VALIDATION_PATHS 路径脱敏（:6649-6650）。
+	text = redactPathPatterns(text)
 	text = sourceIDAnywherePattern.ReplaceAllString(text, "[SOURCE]")
 	return strings.TrimSpace(text)
 }
@@ -10435,4 +10439,1625 @@ func stringSetEqual(left map[string]struct{}, right map[string]struct{}) bool {
 		}
 	}
 	return true
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// agent 输入/校验预算。
+// Python: context_pipeline.py:110-112 _MAX_AGENT_CONTEXT_FILES/_BYTES/_PATH_CHARS、161-165
+const (
+	maxAgentContextFileBytes = 2 * 1024 * 1024
+
+	// maxAgentContextFiles/maxAgentContextPathChars 已在第一块声明（:6438/:3593）。
+
+	initialPromptDocumentLimit = 12
+	smallPromptSummaryChars    = 1_200
+	largePromptSummaryChars    = 600
+	maxModelOutputChars        = 2_000_000
+	maxValidationErrorChars    = 512
+)
+
+// large run 体量阈值。Python: context_pipeline.py:113-115
+const (
+	largeRunDocumentCount      = 10
+	largeRunTotalDocumentChars = 60_000
+	largeRunMaxDocumentChars   = 40_000
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+
+// nonFallbackAgentStatuses 档位回退禁区状态码。
+// Python: context_pipeline.py:9691 _NON_FALLBACK_AGENT_STATUSES
+var nonFallbackAgentStatuses = map[exception.StatusCode]struct{}{
+	exception.StatusDeepagentConfigParamError:            {},
+	exception.StatusDeepagentInputParamError:             {},
+	exception.StatusDeepagentContextParamError:           {},
+	exception.StatusDeepagentRuntimeError:                {},
+	exception.StatusDeepagentTaskLoopNotImplemented:      {},
+	exception.StatusDeepagentCreateSubagentNotFound:      {},
+	exception.StatusDeepagentLoadPluginError:             {},
+	exception.StatusDeepagentLoadAgentTemplateError:      {},
+	exception.StatusDeepagentUnloadExtensionError:        {},
+	exception.StatusAgentToolNotFound:                    {},
+	exception.StatusAgentTaskNotSupport:                  {},
+	exception.StatusAgentWorkflowExecutionError:          {},
+	exception.StatusAgentPromptParamError:                {},
+	exception.StatusAgentControllerRuntimeError:          {},
+	exception.StatusAgentControllerUserInputProcessError: {},
+	exception.StatusAgentControllerTaskParamError:        {},
+	exception.StatusAgentControllerIntentParamError:      {},
+	exception.StatusAgentControllerTaskExecutionError:    {},
+	exception.StatusAgentControllerEventHandlerError:     {},
+	exception.StatusAgentControllerEventQueueError:       {},
+	exception.StatusComponentLLMTemplateConfigError:      {},
+	exception.StatusComponentLLMResponseConfigInvalid:    {},
+	exception.StatusComponentLLMConfigError:              {},
+	exception.StatusComponentLLMInitFailed:               {},
+	exception.StatusComponentLLMTemplateProcessError:     {},
+	exception.StatusComponentLLMConfigInvalid:            {},
+	exception.StatusComponentToolInputParamError:         {},
+	exception.StatusComponentToolInitFailed:              {},
+	exception.StatusModelInvokeParamError:                {},
+}
+
+// profileFallbackForbiddenStatuses 档位回退硬禁区状态码。
+// Python: context_pipeline.py:9737-9748
+var profileFallbackForbiddenStatuses = map[exception.StatusCode]struct{}{
+	StatusCodeContextProactiveConfigInvalid:         {},
+	StatusCodeContextProactiveStateInvalid:          {},
+	StatusCodeContextProactiveFileExecutionError:    {},
+	StatusCodeContextProactiveFetchExecutionError:   {},
+	StatusCodeContextProactivePublishExecutionError: {},
+	StatusCodeContextProactiveRuntimeTimeout:        {},
+	exception.StatusModelProviderInvalid:            {},
+	exception.StatusModelServiceConfigError:         {},
+	exception.StatusModelConfigError:                {},
+	exception.StatusModelClientConfigInvalid:        {},
+}
+
+// sensitiveMetadataKeys 敏感元数据键集合。
+// Python: context_pipeline.py:233 _SENSITIVE_METADATA_KEYS
+var sensitiveMetadataKeys = map[string]struct{}{
+	"auth": {}, "authentication": {}, "authorization": {}, "authheader": {},
+	"authorizationheader": {}, "apikey": {}, "token": {}, "password": {},
+	"passwd": {}, "secret": {}, "clientsecret": {}, "credential": {},
+	"credentials": {}, "privatekey": {}, "cookie": {}, "cookies": {},
+	"setcookie": {}, "sessioncookie": {}, "provenance": {},
+}
+
+// sensitiveMetadataSuffixes 敏感元数据键后缀。
+// Python: context_pipeline.py:256 _SENSITIVE_METADATA_SUFFIXES
+var sensitiveMetadataSuffixes = []string{
+	"authorization", "apikey", "token", "password", "passwd", "secret",
+	"credential", "credentials", "privatekey", "cookie", "cookies",
+}
+
+// validationURLUserinfoPattern / validationURLQueryPattern 诊断脱敏。
+// Python: context_pipeline.py:268-270 _VALIDATION_URL_USERINFO/_VALIDATION_URL_QUERY
+var (
+	validationURLUserinfoPattern = regexp.MustCompile(`(?i)(\b(?:https?|ftp|file)://)[^@\s/?#]+@`)
+	validationURLQueryPattern    = regexp.MustCompile(`(?i)(\b(?:https?|ftp|file)://[^\s/?#]+(?:/[^\s?#]*)?)[?#][^\s]*`)
+)
+
+// validationPathPatterns 路径脱敏（balanced 清洗与诊断共用）。
+// Python: context_pipeline.py:275 _VALIDATION_PATHS
+// RE2 不支持环视：Python 的 (?<!...)/(?=...) 零宽断言以捕获组 + 替换模板等价
+// 表达（组 1/3 为边界，替换时保留，组 2 为被脱敏路径）。
+var validationPathPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)\b[A-Z]:[\\/][^\s,;&]+`),
+	regexp.MustCompile(`(?i)(^|[^:\w])((?:\\\\|//)[^\s,;&]+)`),
+	regexp.MustCompile(`(?i)(^|[^:\w])(/(?:[A-Za-z0-9_.-]+/){1,}[A-Za-z0-9_.-]+)`),
+	regexp.MustCompile(`(?i)(^|[^:\w])(/[A-Za-z0-9_.-]+)([\s,;&]|$)`),
+}
+
+// redactPathPatterns 按 validationPathPatterns 将路径替换为 [PATH_REDACTED]，
+// 边界捕获组原样保留（等价 Python 零宽环视语义）。
+func redactPathPatterns(text string) string {
+	for index, pattern := range validationPathPatterns {
+		if index == 0 {
+			text = pattern.ReplaceAllString(text, "[PATH_REDACTED]")
+			continue
+		}
+		text = pattern.ReplaceAllString(text, "${1}[PATH_REDACTED]${3}")
+	}
+	return text
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// AgentReference agent 可见引用脱敏（URL 保留 host，本地路径整体隐去）。
+// Python: context_pipeline.py:10618 _agent_reference
+func AgentReference(value any) any {
+	text, ok := value.(string)
+	if !ok {
+		return value
+	}
+	parsed, err := url.Parse(text)
+	if err != nil {
+		return value
+	}
+	if (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+		host := parsed.Hostname()
+		port := parsed.Port()
+		if host == "" {
+			return parsed.Scheme + "://[redacted]"
+		}
+		if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+			host = "[" + host + "]"
+		}
+		safeNetloc := host
+		if port != "" {
+			safeNetloc = host + ":" + port
+		}
+		out := *parsed
+		out.Host = safeNetloc
+		out.RawQuery = ""
+		out.Fragment = ""
+		out.User = nil
+		return out.String()
+	}
+	// 本地源路径不落元数据、不以可执行路径暴露给 Agent。
+	if parsed.Scheme == "file" || filepath.IsAbs(text) || windowsDriveFullPattern.MatchString(text) {
+		return "<local source path withheld; use the supplied content>"
+	}
+	return value
+}
+
+// AgentMetadata 递归脱敏 agent 可见元数据。
+// Python: context_pipeline.py:10641 _agent_metadata
+func AgentMetadata(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		result := map[string]any{}
+		for key, item := range typed {
+			if isSensitiveMetadataKey(key) {
+				continue
+			}
+			result[key] = AgentMetadata(item)
+		}
+		return result
+	case []any:
+		result := make([]any, 0, len(typed))
+		for _, item := range typed {
+			result = append(result, AgentMetadata(item))
+		}
+		return result
+	case string:
+		return AgentReference(typed)
+	default:
+		return value
+	}
+}
+
+// IsSensitiveMetadataKey 敏感元数据键判定（归一化前缀/后缀）。
+// Python: context_pipeline.py:10653 _is_sensitive_metadata_key
+func isSensitiveMetadataKey(value any) bool {
+	normalized := regexp.MustCompile(`[^a-z0-9]`).ReplaceAllString(strings.ToLower(fmt.Sprintf("%v", value)), "")
+	if _, sensitive := sensitiveMetadataKeys[normalized]; sensitive {
+		return true
+	}
+	for _, suffix := range sensitiveMetadataSuffixes {
+		if strings.HasSuffix(normalized, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ModelResultText 提取 balanced 直调 Model 的有界文本响应。
+// Python: context_pipeline.py:10658 _model_result_text
+// （Python 经 duck-typing 兼容 str/Mapping；Go 调用面恒为 *AssistantMessage，
+// 多型分支按类型开关对齐，无 getattr 兜底对象场景。）
+func modelResultText(result any) (string, error) {
+	var text string
+	switch typed := result.(type) {
+	case string:
+		text = typed
+	case *llm.AssistantMessage:
+		text = typed.Content.Text()
+	case map[string]any:
+		value, present := typed["output"]
+		if !present {
+			value, present = typed["content"]
+		}
+		if !present {
+			value = typed["result"]
+		}
+		if str, ok := value.(string); ok {
+			text = str
+		}
+	default:
+		text = ""
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", pipelineError("balanced model returned empty output")
+	}
+	if len(text) > maxModelOutputChars {
+		return "", pipelineError("balanced model output exceeds the configured size limit")
+	}
+	return text, nil
+}
+
+// ProfileFallbackAllowed 判断错误是否允许档位回退。
+// Python: context_pipeline.py:9733 _profile_fallback_allowed
+func ProfileFallbackAllowed(err error) bool {
+	// Python OSError/UnicodeError → Go 文件系统错误。
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return false
+	}
+	var baseErr *exception.BaseError
+	if errors.As(err, &baseErr) {
+		status := baseErr.Status()
+		if _, forbidden := profileFallbackForbiddenStatuses[status]; forbidden {
+			return false
+		}
+		if _, forbidden := nonFallbackAgentStatuses[status]; forbidden {
+			return false
+		}
+		if details, ok := baseErr.Details().(map[string]any); ok {
+			if allowed, present := details["fallback_allowed"]; present && allowed == false {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// MakeTreeReadOnly 移除写位（Agent 输入树冻结）。
+// Python: context_pipeline.py:9899 _make_tree_read_only
+func makeTreeReadOnly(root string) error {
+	if !pipelinePathExists(root) || pipelinePathIsLinkOrReparse(root) {
+		return nil
+	}
+	paths := append(walkTreePaths(root), root)
+	for _, target := range paths {
+		info, statErr := os.Lstat(extendedPath(target))
+		if statErr != nil {
+			return statErr
+		}
+		mode := info.Mode()
+		info.Mode().Perm()
+		_ = mode
+		if chmodErr := os.Chmod(extendedPath(target), mode.Perm()&^0o222); chmodErr != nil {
+			return chmodErr
+		}
+	}
+	return nil
+}
+
+// ProcessedDeletedIDs 处理结果删除 ID 集合。
+// Python: context_pipeline.py:10022 _processed_deleted_ids
+func processedDeletedIDs(processed map[string]any) map[string]struct{} {
+	result := map[string]struct{}{}
+	value, present := processed["deleted_ids"]
+	if !present {
+		return result
+	}
+	if items, ok := value.([]any); ok {
+		for _, item := range items {
+			if str, ok := item.(string); ok {
+				result[str] = struct{}{}
+			}
+		}
+	}
+	return result
+}
+
+// ProcessedChangedIDs 处理结果变更 ID 集合（删除 + 文档）。
+// Python: context_pipeline.py:10027 _processed_changed_ids
+func processedChangedIDs(processed map[string]any) map[string]struct{} {
+	changed := processedDeletedIDs(processed)
+	if documents, ok := processed["documents"].([]any); ok {
+		for _, document := range documents {
+			if typed, ok := document.(map[string]any); ok {
+				if logicalID, ok := typed["logical_id"].(string); ok {
+					changed[logicalID] = struct{}{}
+				}
+			}
+		}
+	}
+	return changed
+}
+
+// ValidateAgentSandboxLayout 拒绝 Agent 越界写入。
+// Python: context_pipeline.py:10039 _validate_agent_sandbox_layout
+func validateAgentSandboxLayout(sandbox string, materializedBaseline map[string][2]string,
+	hasMaterializedBaseline bool, inputsBaseline map[string][2]string, hasInputsBaseline bool) error {
+	if !pipelinePathIsDir(sandbox) || pipelinePathIsLinkOrReparse(sandbox) {
+		return publishError("agent sandbox path is invalid")
+	}
+	if err := assertNoSymlinks(sandbox); err != nil {
+		return err
+	}
+	// .agent_history 为 agent-core 文件/Shell 工具自建审计目录：框架自有、
+	// 永不发布，不得与 Agent 输出目录混淆。
+	allowed := map[string]struct{}{
+		".agent_history": {}, "context": {}, "inputs": {}, "materialized-source": {}, "tmp": {},
+	}
+	entries, listErr := os.ReadDir(extendedPath(sandbox))
+	if listErr != nil {
+		return publishError("agent sandbox path is invalid")
+	}
+	for _, entry := range entries {
+		if _, ok := allowed[entry.Name()]; !ok {
+			return publishError("agent wrote outside the allowed sandbox areas")
+		}
+	}
+	materializedRoot := filepath.Join(sandbox, "materialized-source")
+	materializedExists := pipelinePathExists(materializedRoot)
+	if !hasMaterializedBaseline {
+		if materializedExists {
+			return publishError("agent created an undeclared materialized source")
+		}
+	} else {
+		if !materializedExists {
+			return publishError("agent removed the materialized source")
+		}
+		if pipelinePathIsLinkOrReparse(materializedRoot) || !pipelinePathIsDir(materializedRoot) {
+			return publishError("agent materialized source path is invalid")
+		}
+		if err := ValidateUnchangedTree(materializedRoot, materializedBaseline, "materialized-source"); err != nil {
+			return err
+		}
+	}
+	inputsRoot := filepath.Join(sandbox, "inputs")
+	inputsExists := pipelinePathExists(inputsRoot)
+	if !hasInputsBaseline {
+		if inputsExists {
+			return publishError("agent created undeclared inputs")
+		}
+	} else {
+		if !inputsExists {
+			return publishError("agent removed the supplied inputs")
+		}
+		if pipelinePathIsLinkOrReparse(inputsRoot) || !pipelinePathIsDir(inputsRoot) {
+			return publishError("agent input path is invalid")
+		}
+		if err := ValidateUnchangedTree(inputsRoot, inputsBaseline, "inputs"); err != nil {
+			return err
+		}
+	}
+	tmpRoot := filepath.Join(sandbox, "tmp")
+	if pipelinePathExists(tmpRoot) &&
+		(pipelinePathIsLinkOrReparse(tmpRoot) || !pipelinePathIsDir(tmpRoot)) {
+		return publishError("agent temporary path is invalid")
+	}
+	return nil
+}
+
+// TopLevelHeadingCount 统计围栏外非空 H1 数。
+// Python: context_pipeline.py:10108 _top_level_heading_count
+func topLevelHeadingCount(markdown string) int {
+	count := 0
+	fenceCharacter := byte(0)
+	fenceLength := 0
+	for _, line := range strings.Split(markdown, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if fenceCharacter != 0 {
+			closing := fenceClosingPattern.FindStringSubmatch(line)
+			if closing != nil && closing[1][0] == fenceCharacter && len(closing[1]) >= fenceLength {
+				fenceCharacter = 0
+				fenceLength = 0
+			}
+			continue
+		}
+		opening := fenceOpeningPattern.FindStringSubmatch(line)
+		if opening != nil {
+			fenceCharacter = opening[1][0]
+			fenceLength = len(opening[1])
+			continue
+		}
+		heading := regexp.MustCompile(`^ {0,3}#[ \t]+\S`)
+		if heading.MatchString(line) {
+			count++
+		}
+	}
+	return count
+}
+
+// ValidateAgentPages 拒绝非法 Agent 页面。
+// Python: context_pipeline.py:10136 _validate_agent_pages
+func validateAgentPages(contextRoot string, relativePaths []string) error {
+	for _, relative := range relativePaths {
+		validated, validErr := validatedRelativePath(relative, "agent page path")
+		if validErr != nil {
+			return validErr
+		}
+		page := filepath.Join(contextRoot, filepath.FromSlash(validated))
+		raw, readErr := os.ReadFile(extendedPath(page))
+		if readErr != nil {
+			return publishError("agent page is unreadable")
+		}
+		content := string(raw)
+		if strings.TrimSpace(content) == "" || len(content) > 2_000_000 {
+			return pipelineError("agent page is empty or exceeds the safety limit")
+		}
+		if strings.HasPrefix(strings.TrimLeft(content, " \t\r\n"), "---") {
+			return publishError("agent page must not contain frontmatter")
+		}
+	}
+	return nil
+}
+
+// ValidateFilesystemAgentResult 校验一次真实 Filesystem DeepAgent 轮次。
+// Python: context_pipeline.py:10153 _validate_filesystem_agent_result
+// 模型文本响应除 run_personal_context_agent 的非空检查外有意忽略；
+// 全部有用输出在候选 Context 与根 manifest 中。
+func validateFilesystemAgentResult(text string, sandbox string, processed map[string]any,
+	contextBaseline map[string][2]string, materializedBaseline map[string][2]string, hasMaterializedBaseline bool,
+	inputsBaseline map[string][2]string, hasInputsBaseline bool, baselineRoot string, hasBaselineRoot bool,
+	baselinePathByCandidate map[string]string, hasBaselinePathByCandidate bool, finalContextRoot string,
+	sourceRoot string, aliasTargets map[string]string, hasAliasTargets bool, deletedSourceIDs map[string]struct{},
+	baselineManagedPagesBySource map[string]string, hasBaselineManagedPages bool,
+	maxPagesPerDirectory int, hasMaxPages bool, maxSubdirectoriesPerDirectory int, hasMaxSub bool,
+	capacityExempt bool, baselinePartitionPathByIdentity map[string]string,
+	hasBaselinePartitionPathByIdentity bool) []string {
+	_ = text
+	layoutErr := validateAgentSandboxLayout(sandbox, materializedBaseline, hasMaterializedBaseline,
+		inputsBaseline, hasInputsBaseline)
+	if layoutErr == nil {
+		var candidateErr error
+		changedPaths, changedErr := changedContextPaths(filepath.Join(sandbox, "context"), contextBaseline)
+		if changedErr != nil {
+			candidateErr = changedErr
+		} else {
+			candidateErr = validateAgentCandidate(filepath.Join(sandbox, "context"), contextBaseline, changedPaths,
+				finalContextRoot, true, baselineRoot, hasBaselineRoot, baselinePathByCandidate,
+				hasBaselinePathByCandidate, sourceRoot, false, deletedSourceIDs, materializedBaseline, hasMaterializedBaseline,
+				baselinePartitionPathByIdentity, hasBaselinePartitionPathByIdentity, baselineManagedPagesBySource,
+				hasBaselineManagedPages, maxPagesPerDirectory, hasMaxPages, maxSubdirectoriesPerDirectory,
+				hasMaxSub, capacityExempt, true, true)
+			if candidateErr == nil {
+				documents := processedDocuments(processed)
+				if len(documents) > 0 && hasBaselineRoot {
+					updated, updateErr := agentUpdatedContextKnowledgePage(filepath.Join(sandbox, "context"),
+						contextBaseline)
+					if updateErr != nil {
+						candidateErr = updateErr
+					} else if !updated {
+						candidateErr = pipelineError("agent did not add or update any Context knowledge page")
+					}
+				}
+				if candidateErr == nil && hasAliasTargets {
+					candidateErr = ValidateReferenceGraph(filepath.Join(sandbox, "context"), finalContextRoot,
+						sourceRoot, aliasTargets, true)
+				}
+			}
+		}
+		if candidateErr == nil {
+			return []string{}
+		}
+		var baseErr *exception.BaseError
+		if errors.As(candidateErr, &baseErr) && baseErr.Status() == StatusCodeContextProactivePipelineExecutionError {
+			return boundedValidationErrors(candidateErr)
+		}
+		// 发布/路径/sandbox 失败是安全或完整性失败；不得作为模型修复指令回传。
+		return nil
+	}
+	var baseErr *exception.BaseError
+	if errors.As(layoutErr, &baseErr) && baseErr.Status() == StatusCodeContextProactivePipelineExecutionError {
+		return boundedValidationErrors(layoutErr)
+	}
+	return nil
+}
+
+// ValidateAgentManagedSourceIdentity 受管源身份保持（允许整页移动）。
+// Python: context_pipeline.py:10239 _validate_agent_managed_source_identity
+func validateAgentManagedSourceIdentity(contextRoot string, baselineManagedPagesBySource map[string]string,
+	deletedSourceIDs map[string]struct{}, sourceRoot string, hasSourceRoot bool) (map[string]string, error) {
+	candidatePages, pagesErr := managedPagesBySource(contextRoot)
+	if pagesErr != nil {
+		return nil, pagesErr
+	}
+	markerLikePattern := regexp.MustCompile(`(?i)<!--\s*personal-context-managed-source\b[^>]*-->`)
+	for _, page := range walkTreePaths(contextRoot) {
+		if !strings.EqualFold(path.Ext(page), ".md") || !pipelinePathIsFile(page) {
+			continue
+		}
+		raw, readErr := os.ReadFile(extendedPath(page))
+		if readErr != nil {
+			return nil, publishError("agent managed source identity could not be inspected")
+		}
+		markdown := string(raw)
+		if len(markerLikePattern.FindAllString(markdown, -1)) != len(managedSourceMarkerPattern.FindAllString(markdown, -1)) {
+			return nil, pipelineError("agent managed source marker is malformed")
+		}
+	}
+	expectedIDs := map[string]struct{}{}
+	for sourceID := range baselineManagedPagesBySource {
+		if _, deleted := deletedSourceIDs[sourceID]; deleted {
+			continue
+		}
+		expectedIDs[sourceID] = struct{}{}
+	}
+	if len(candidatePages) != len(expectedIDs) {
+		return nil, pipelineError("agent managed source identities changed")
+	}
+	for sourceID := range candidatePages {
+		if _, expected := expectedIDs[sourceID]; !expected {
+			return nil, pipelineError("agent managed source identities changed")
+		}
+	}
+	if len(candidatePages) > 0 && !hasSourceRoot {
+		return nil, pipelineError("agent managed source metadata root is unavailable")
+	}
+	if hasSourceRoot {
+		for sourceID := range candidatePages {
+			if _, err := referenceSourcePath(sourceRoot, sourceID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	result := map[string]string{}
+	for sourceID, page := range candidatePages {
+		relative, relErr := filepath.Rel(contextRoot, page)
+		if relErr != nil {
+			return nil, pipelineError("agent managed source identity could not be inspected")
+		}
+		result[sourceID] = filepath.ToSlash(relative)
+	}
+	return result, nil
+}
+
+// AgentMovedDescriptionTarget 将缺失描述绑定到一次完整、身份保持的子树移动。
+// Python: context_pipeline.py:10275 _agent_moved_description_target
+func agentMovedDescriptionTarget(contextRoot string, relative string,
+	baselinePathByIdentity map[string]string, candidatePathByIdentity map[string]string) string {
+	oldDirectory := path.Dir(relative)
+	if oldDirectory == "." || oldDirectory == "/" || oldDirectory == "" {
+		return ""
+	}
+	newDirectories := map[string]struct{}{}
+	matchedPage := false
+	for identity, baselineRelative := range baselinePathByIdentity {
+		baselinePage := path.Clean("/" + baselineRelative)[1:]
+		baselineParent := path.Dir(baselinePage)
+		if baselineParent != oldDirectory && !strings.HasPrefix(baselinePage, oldDirectory+"/") {
+			continue
+		}
+		matchedPage = true
+		candidateRelative, present := candidatePathByIdentity[identity]
+		if !present {
+			return ""
+		}
+		suffix := strings.TrimPrefix(baselinePage, oldDirectory+"/")
+		candidateParts := strings.Split(path.Clean("/" + candidateRelative)[1:], "/")
+		suffixParts := strings.Split(suffix, "/")
+		if len(candidateParts) <= len(suffixParts) {
+			return ""
+		}
+		newParts := candidateParts[:len(candidateParts)-len(suffixParts)]
+		newDirectory := strings.Join(newParts, "/")
+		if strings.Join(newParts, "/")+"/"+suffix != strings.Join(candidateParts, "/") {
+			return ""
+		}
+		newDirectories[newDirectory] = struct{}{}
+	}
+	if !matchedPage || len(newDirectories) != 1 {
+		return ""
+	}
+	newDirectory := ""
+	for value := range newDirectories {
+		newDirectory = value
+	}
+	if newDirectory == oldDirectory {
+		return ""
+	}
+	newDescription := path.Join(contextRoot, newDirectory, "description.md")
+	if !pipelinePathIsFile(newDescription) || pipelinePathIsLinkOrReparse(newDescription) {
+		return ""
+	}
+	return newDirectory
+}
+
+// ValidateAgentCandidate 约束 Agent 创建的 Context 文件并拒绝不安全文件/删除。
+// Python: context_pipeline.py:10316 _validate_agent_candidate
+func validateAgentCandidate(contextRoot string, baseline map[string][2]string, changedPaths map[string]struct{},
+	finalContextRoot string, hasFinalContextRoot bool, baselineRoot string, hasBaselineRoot bool, baselinePathByCandidate map[string]string,
+	hasBaselinePathByCandidate bool, sourceRoot string, hasSourceRoot bool, deletedSourceIDs map[string]struct{},
+	materializedBaseline map[string][2]string, hasMaterializedBaseline bool,
+	baselinePathByIdentity map[string]string, hasBaselinePathByIdentity bool,
+	baselineManagedPagesBySource map[string]string, hasBaselineManagedPages bool,
+	maxPagesPerDirectory int, hasMaxPages bool, maxSubdirectoriesPerDirectory int, hasMaxSub bool,
+	capacityExempt bool, requireDescription bool, requireSingleH1 bool) error {
+	if !pipelinePathExists(contextRoot) {
+		return publishError("agent context candidate is missing")
+	}
+	if err := assertNoSymlinks(contextRoot); err != nil {
+		return err
+	}
+	var files []string
+	for _, candidate := range walkTreePaths(contextRoot) {
+		if pipelinePathIsFile(candidate) {
+			files = append(files, candidate)
+		}
+	}
+	if len(files) > maxAgentContextFiles {
+		return pipelineError("agent context file count exceeds the safety limit")
+	}
+	baselinePaths := map[string]struct{}{}
+	for relative := range baseline {
+		baselinePaths[relative] = struct{}{}
+	}
+	candidatePaths := map[string]struct{}{}
+	rootDescription := filepath.Join(contextRoot, "description.md")
+	if requireDescription {
+		if !pipelinePathIsFile(rootDescription) || pipelinePathIsLinkOrReparse(rootDescription) {
+			return pipelineError("agent root description.md is missing or empty")
+		}
+		raw, readErr := os.ReadFile(extendedPath(rootDescription))
+		if readErr != nil {
+			return publishError("agent root description.md is unreadable")
+		}
+		if strings.TrimSpace(string(raw)) == "" {
+			return pipelineError("agent root description.md is missing or empty")
+		}
+	}
+	for _, file := range files {
+		relative, relErr := filepath.Rel(contextRoot, file)
+		if relErr != nil {
+			return publishError("agent context file could not be inspected")
+		}
+		relative = filepath.ToSlash(relative)
+		candidatePaths[relative] = struct{}{}
+		if len(relative) > maxAgentContextPathChars {
+			return pipelineError("agent context path exceeds the safety limit")
+		}
+		info, statErr := os.Stat(extendedPath(file))
+		if statErr != nil {
+			return publishError("agent context file could not be inspected")
+		}
+		if info.Size() > maxAgentContextFileBytes {
+			return pipelineError("agent context file exceeds the safety limit")
+		}
+		if isProgramDescription(relative) {
+			raw, readErr := os.ReadFile(extendedPath(file))
+			if readErr != nil {
+				return publishError("agent description is unreadable")
+			}
+			descriptionText := string(raw)
+			if info.Size() == 0 || strings.TrimSpace(descriptionText) == "" {
+				return pipelineError("agent description is empty")
+			}
+			if strings.HasPrefix(strings.TrimLeft(descriptionText, " \t\r\n"), "---") {
+				return pipelineError("agent description contains frontmatter")
+			}
+			continue
+		}
+		if strings.ToLower(path.Ext(file)) != ".md" {
+			return pipelineError("agent context contains a non-Markdown page")
+		}
+		_, inBaseline := baselinePaths[relative]
+		if !inBaseline {
+			if err := validateAgentPages(contextRoot, []string{relative}); err != nil {
+				return err
+			}
+			if requireSingleH1 {
+				raw, readErr := os.ReadFile(extendedPath(file))
+				if readErr != nil {
+					return publishError("agent context page is unreadable")
+				}
+				if topLevelHeadingCount(string(raw)) != 1 {
+					return pipelineError("agent context page must contain exactly one top-level heading outside fenced code blocks")
+				}
+			}
+		} else {
+			baselineFingerprint, present := baseline[relative]
+			if !present {
+				if err := validateAgentPages(contextRoot, []string{relative}); err != nil {
+					return err
+				}
+				if requireSingleH1 {
+					raw, readErr := os.ReadFile(extendedPath(file))
+					if readErr != nil {
+						return publishError("agent context page is unreadable")
+					}
+					if topLevelHeadingCount(string(raw)) != 1 {
+						return pipelineError("agent context page must contain exactly one top-level heading outside fenced code blocks")
+					}
+				}
+			} else {
+				digest, hashErr := HashFile(file)
+				if hashErr != nil {
+					return hashErr
+				}
+				if [2]string{fmt.Sprint(info.Size()), digest} != baselineFingerprint {
+					if err := validateAgentPages(contextRoot, []string{relative}); err != nil {
+						return err
+					}
+					if requireSingleH1 {
+						raw, readErr := os.ReadFile(extendedPath(file))
+						if readErr != nil {
+							return publishError("agent context page is unreadable")
+						}
+						if topLevelHeadingCount(string(raw)) != 1 {
+							return pipelineError("agent context page must contain exactly one top-level heading outside fenced code blocks")
+						}
+					}
+				}
+			}
+		}
+	}
+	if err := validateNewContextPathSegmentsList(mapKeys(candidatePaths), baselinePaths); err != nil {
+		return err
+	}
+	if deletedSourceIDs == nil {
+		deletedSourceIDs = map[string]struct{}{}
+	}
+	var candidateManagedPagesBySource map[string]string
+	if hasBaselineManagedPages {
+		var identityErr error
+		candidateManagedPagesBySource, identityErr = validateAgentManagedSourceIdentity(contextRoot,
+			baselineManagedPagesBySource, deletedSourceIDs, sourceRoot, hasSourceRoot)
+		if identityErr != nil {
+			return identityErr
+		}
+	} else {
+		candidateManagedPagesBySource = map[string]string{}
+	}
+	baselineManagedSourceByPage := map[string]string{}
+	for sourceID, pageRelative := range baselineManagedPagesBySource {
+		baselineManagedSourceByPage[pageRelative] = sourceID
+	}
+	var candidatePathByIdentity map[string]string
+	if hasBaselinePathByIdentity {
+		var identityErr error
+		candidatePathByIdentity, identityErr = contextPagePathsByIdentity(contextRoot)
+		if identityErr != nil {
+			return identityErr
+		}
+	} else {
+		candidatePathByIdentity = map[string]string{}
+	}
+	baselineIdentityByPath := map[string]string{}
+	for identity, relative := range baselinePathByIdentity {
+		baselineIdentityByPath[relative] = identity
+	}
+	allowedMissingPages := map[string]struct{}{}
+	for _, relative := range sortedStringSet(differenceStringSet(baselinePaths, candidatePaths)) {
+		if isProgramDescription(relative) {
+			if requireDescription {
+				movedTarget := agentMovedDescriptionTarget(contextRoot, relative, baselinePathByIdentity,
+					candidatePathByIdentity)
+				if movedTarget == "" {
+					return pipelineError("agent removed a description.md")
+				}
+			}
+			continue
+		}
+		managedSourceID, isManaged := baselineManagedSourceByPage[relative]
+		if isManaged {
+			if _, deleted := deletedSourceIDs[managedSourceID]; deleted {
+				allowedMissingPages[relative] = struct{}{}
+				continue
+			}
+			if candidateManagedPagesBySource[managedSourceID] != relative {
+				continue
+			}
+		}
+		baselineIdentity, hasIdentity := baselineIdentityByPath[relative]
+		if hasIdentity && candidatePathByIdentity[baselineIdentity] != relative {
+			if _, present := candidatePathByIdentity[baselineIdentity]; present {
+				continue
+			}
+		}
+		if !hasBaselineRoot || !hasSourceRoot {
+			return pipelineError("agent removed an undeclared context file")
+		}
+		baselineRelative := relative
+		if hasBaselinePathByCandidate {
+			if mapped, present := baselinePathByCandidate[relative]; present {
+				baselineRelative = mapped
+			}
+		}
+		sourceIDs, reachableErr := SourceIDsReachableFromPage(baselineRoot, baselineRoot, sourceRoot, baselineRelative, nil)
+		if reachableErr != nil {
+			return reachableErr
+		}
+		if len(sourceIDs) == 0 || !subsetStringSet(sourceIDs, deletedSourceIDs) {
+			return pipelineError("agent removed a page not exclusively linked to deleted sources")
+		}
+		allowedMissingPages[relative] = struct{}{}
+	}
+	for relative := range changedPaths {
+		if _, missing := differenceStringSet(baselinePaths, candidatePaths)[relative]; missing {
+			// 缺失的基线路径已在上方授权（或拒绝）；保留在 changed_paths 中
+			// 仍是本地重组与祖先描述失效所必需。
+			continue
+		}
+		page := filepath.Join(contextRoot, filepath.FromSlash(relative))
+		if !pipelinePathIsFile(page) || pipelinePathIsLinkOrReparse(page) {
+			return pipelineError("agent changed page is missing")
+		}
+	}
+	if hasMaterializedBaseline {
+		// 此检查为 direct balanced 调用方有意保留；DeepAgent 校验器返回前执行同款检查。
+		materializedRoot := filepath.Join(filepath.Dir(contextRoot), "materialized-source")
+		if !pipelinePathIsDir(materializedRoot) || pipelinePathIsLinkOrReparse(materializedRoot) {
+			return publishError("agent materialized source path is invalid")
+		}
+		if err := ValidateUnchangedTree(materializedRoot, materializedBaseline, "materialized-source"); err != nil {
+			return err
+		}
+	}
+	if requireDescription {
+		if err := validateContextRootLayout(contextRoot, true); err != nil {
+			return err
+		}
+		if err := validateDescriptionCoverage(contextRoot, true); err != nil {
+			return err
+		}
+	}
+	if err := validateContextCapacities(contextRoot, maxPagesPerDirectory, maxSubdirectoriesPerDirectory,
+		hasMaxPages || hasMaxSub, true, capacityExempt); err != nil {
+		return err
+	}
+	effectiveFinalContextRoot := finalContextRoot
+	if !hasFinalContextRoot || effectiveFinalContextRoot == "" {
+		effectiveFinalContextRoot = baselineRoot
+	}
+	return validateDescriptionNavigation(contextRoot, effectiveFinalContextRoot, true, sourceRoot,
+		hasSourceRoot, true, allowedMissingPages)
+}
+
+// AgentUpdatedContextKnowledgePage 判断 Agent 是否新增或实质性编辑了普通 Context 页。
+// Python: context_pipeline.py:10505 _agent_updated_context_knowledge_page
+func agentUpdatedContextKnowledgePage(contextRoot string, baseline map[string][2]string) (bool, error) {
+	for _, candidatePage := range walkTreePaths(contextRoot) {
+		if !strings.EqualFold(path.Ext(candidatePage), ".md") || !pipelinePathIsFile(candidatePage) {
+			continue
+		}
+		relative, relErr := filepath.Rel(contextRoot, candidatePage)
+		if relErr != nil {
+			return false, publishError("agent context page is unreadable")
+		}
+		relative = filepath.ToSlash(relative)
+		if isProgramDescription(relative) {
+			continue
+		}
+		fingerprint, present := baseline[relative]
+		if !present {
+			return true, nil
+		}
+		info, statErr := os.Stat(extendedPath(candidatePage))
+		if statErr != nil {
+			return false, publishError("agent context page is unreadable")
+		}
+		digest, hashErr := HashFile(candidatePage)
+		if hashErr != nil {
+			return false, hashErr
+		}
+		if [2]string{fmt.Sprint(info.Size()), digest} != fingerprint {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// PrepareAgentCandidate 给 Filesystem Agent 一份干净的 Context 候选。
+// Python: context_pipeline.py:10530 _prepare_agent_candidate
+func prepareAgentCandidate(contextRoot string, sandbox string) error {
+	candidateContext := filepath.Join(sandbox, "context")
+	if err := copyTree(contextRoot, candidateContext); err != nil {
+		return err
+	}
+	return os.MkdirAll(candidateContext, 0o755)
+}
+
+// MaterializeCandidateSource 将 provider 候选拷贝为 sandbox 内只读子树。
+// Python: context_pipeline.py:10541 _materialize_candidate_source
+func materializeCandidateSource(sourceValue *string, sandbox string, home string) (string, error) {
+	if sourceValue == nil {
+		return "", nil
+	}
+	rawSource := *sourceValue
+	rawSource = strings.TrimPrefix(rawSource, "~")
+	// Python expanduser：~ 前缀替换为用户主目录。
+	if strings.HasPrefix(*sourceValue, "~") {
+		home_, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			return "", publishError("materialized source could not be safely copied")
+		}
+		rawSource = filepath.Join(home_, strings.TrimPrefix(strings.TrimPrefix(rawSource, "~"), "/"))
+	}
+	if err := assertPipelinePathChainNoSymlinks(rawSource); err != nil {
+		return "", publishError("materialized source could not be safely copied")
+	}
+	source, resolveErr := filepath.Abs(rawSource)
+	if resolveErr != nil {
+		return "", publishError("materialized source could not be safely copied")
+	}
+	allowed := false
+	for _, root := range []string{
+		filepath.Join(home, "materialized-sources"),
+		filepath.Join(home, "workspace", "materialized-sources"),
+	} {
+		rootAbs, rootErr := filepath.Abs(root)
+		if rootErr != nil {
+			continue
+		}
+		if withinRoot(source, rootAbs) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed || !pipelinePathIsDir(source) {
+		return "", publishError("materialized source path is outside the managed root")
+	}
+	if err := assertNoSymlinks(source); err != nil {
+		return "", err
+	}
+	target := filepath.Join(sandbox, "materialized-source")
+	if err := copyTree(source, target); err != nil {
+		return "", publishError("materialized source could not be safely copied")
+	}
+	paths := append(walkTreePaths(target), target)
+	for _, targetPath := range paths {
+		if chmodErr := os.Chmod(extendedPath(targetPath), 0o555); chmodErr != nil {
+			return "", publishError("materialized source could not be safely copied")
+		}
+	}
+	return "materialized-source", nil
+}
+
+// IsLargeRun 按严格预览预算阈值分类 run 体量。
+// Python: context_pipeline.py:10584 _is_large_run
+func isLargeRun(processed map[string]any) bool {
+	documents := processedDocuments(processed)
+	lengths := make([]int, 0, len(documents))
+	for _, document := range documents {
+		markdown, _ := document["markdown"].(string)
+		lengths = append(lengths, len([]rune(markdown)))
+	}
+	total := 0
+	maxLength := 0
+	for _, length := range lengths {
+		total += length
+		if length > maxLength {
+			maxLength = length
+		}
+	}
+	return len(documents) > largeRunDocumentCount || total > largeRunTotalDocumentChars || maxLength > largeRunMaxDocumentChars
+}
+
+// AgentDocumentsPayload 构建 Filesystem 模型路径共用的有界文档预览。
+// Python: context_pipeline.py:10596 _agent_documents_payload
+func agentDocumentsPayload(processed map[string]any, largeRun bool, hasLargeRun bool) []map[string]any {
+	documents := processedDocuments(processed)
+	isLarge := isLargeRun(processed)
+	if hasLargeRun {
+		isLarge = largeRun
+	}
+	summaryLimit := smallPromptSummaryChars
+	if isLarge {
+		summaryLimit = largePromptSummaryChars
+	}
+	var result []map[string]any
+	for index, document := range documents {
+		if index >= initialPromptDocumentLimit {
+			break
+		}
+		title, _ := document["title"].(string)
+		if len([]rune(title)) > 512 {
+			title = string([]rune(title)[:512])
+		}
+		markdown, _ := document["markdown"].(string)
+		summary := markdown
+		if len([]rune(summary)) > summaryLimit {
+			summary = string([]rune(summary)[:summaryLimit])
+		}
+		result = append(result, map[string]any{
+			"logical_id":  document["logical_id"],
+			"revision_id": document["revision_id"],
+			"title":       title,
+			"summary":     summary,
+		})
+	}
+	return result
+}
+
+// BoundedValidationErrors 返回修复提示用的短脱敏校验详情。
+// Python: context_pipeline.py:10679 _bounded_validation_errors
+func boundedValidationErrors(err error) []string {
+	var baseErr *exception.BaseError
+	text := ""
+	if errors.As(err, &baseErr) && strings.TrimSpace(baseErr.Message()) != "" {
+		text = baseErr.Message()
+	} else {
+		text = err.Error()
+	}
+	controlPattern := regexp.MustCompile(`[\x00-\x1f\x7f]`)
+	text = controlPattern.ReplaceAllString(text, " ")
+	text = strings.Join(strings.Fields(text), " ")
+	if strings.Contains(strings.ToLower(text), "traceback") || strings.Contains(strings.ToLower(text), "stack trace") {
+		text = "validator reported an internal validation failure"
+	}
+	text = validationURLUserinfoPattern.ReplaceAllString(text, "$1[REDACTED]@")
+	text = validationURLQueryPattern.ReplaceAllString(text, "$1")
+	text = validationSecretPattern.ReplaceAllString(text, "$1[REDACTED]")
+	protectedRelativeDiagnostics := []string{}
+	text = contextRelativeDiagnosticPattern.ReplaceAllStringFunc(text, func(match string) string {
+		protectedRelativeDiagnostics = append(protectedRelativeDiagnostics, match)
+		return fmt.Sprintf("[CONTEXT_RELATIVE_%d]", len(protectedRelativeDiagnostics)-1)
+	})
+	for _, pattern := range validationPathPatterns {
+		text = pattern.ReplaceAllString(text, "[PATH_REDACTED]")
+	}
+	for index, diagnostic := range protectedRelativeDiagnostics {
+		text = strings.ReplaceAll(text, fmt.Sprintf("[CONTEXT_RELATIVE_%d]", index), diagnostic)
+	}
+	if len(text) > maxValidationErrorChars {
+		text = text[:maxValidationErrorChars]
+	}
+	if text == "" {
+		return []string{"output failed validation"}
+	}
+	return []string{text}
+}
+
+// LoadAgentJSON 容忍无害展示包装解码模型 JSON 对象。
+// Python: context_pipeline.py:10707 _load_agent_json
+func loadAgentJSON(text string, errorMessage string) (map[string]any, error) {
+	candidates := []string{strings.TrimSpace(text)}
+	fenced := regexp.MustCompile("(?is)```(?:json)?\\s*(.*?)\\s*```").FindStringSubmatch(candidates[0])
+	if fenced != nil {
+		candidates = append(candidates, strings.TrimSpace(fenced[1]))
+	}
+	for _, candidate := range candidates {
+		var value any
+		if err := json.Unmarshal([]byte(candidate), &value); err == nil {
+			if str, ok := value.(string); ok {
+				var inner any
+				if innerErr := json.Unmarshal([]byte(str), &inner); innerErr == nil {
+					value = inner
+				}
+			}
+			if typed, ok := value.(map[string]any); ok {
+				return typed, nil
+			}
+		}
+		start := strings.Index(candidate, "{")
+		if start >= 0 {
+			decoder := json.NewDecoder(strings.NewReader(candidate[start:]))
+			var probe any
+			if err := decoder.Decode(&probe); err == nil {
+				if typed, ok := probe.(map[string]any); ok {
+					return typed, nil
+				}
+			}
+		}
+	}
+	return nil, pipelineError(errorMessage)
+}
+
+// ValidateCandidate 校验最终候选 Context 树。
+// Python: context_pipeline.py:10736 _validate_candidate
+func validateCandidate(contextRoot string, finalContextRoot string, hasFinalContextRoot bool,
+	sourceRoot string, hasSourceRoot bool, maxPagesPerDirectory int, hasMaxPages bool,
+	maxSubdirectoriesPerDirectory int, hasMaxSub bool, capacityExempt bool) error {
+	if err := assertNoSymlinks(contextRoot); err != nil {
+		return err
+	}
+	if err := assertCanonicalDescriptionNames(contextRoot, false); err != nil {
+		return err
+	}
+	description := filepath.Join(contextRoot, "description.md")
+	raw, readErr := os.ReadFile(extendedPath(description))
+	if readErr != nil {
+		return publishError("candidate description.md is unreadable")
+	}
+	if strings.TrimSpace(string(raw)) == "" {
+		return publishError("candidate description.md is empty")
+	}
+	for _, entry := range walkTreePaths(contextRoot) {
+		if pipelinePathIsFile(entry) && !strings.EqualFold(path.Ext(entry), ".md") {
+			return publishError("candidate Context contains a non-Markdown file")
+		}
+	}
+	if err := validateContextRootLayout(contextRoot, false); err != nil {
+		return err
+	}
+	if err := validateDescriptionCoverage(contextRoot, false); err != nil {
+		return err
+	}
+	if err := validateContextCapacities(contextRoot, maxPagesPerDirectory, maxSubdirectoriesPerDirectory,
+		hasMaxPages || hasMaxSub, false, capacityExempt); err != nil {
+		return err
+	}
+	return validateDescriptionNavigation(contextRoot, finalContextRoot, hasFinalContextRoot, sourceRoot, hasSourceRoot, false, nil)
+}
+
+// ValidateDescriptionNavigation 要求 Context 导航与已验证源链接安全解析。
+// Python: context_pipeline.py:10772 _validate_description_navigation
+func validateDescriptionNavigation(contextRoot string, finalContextRoot string, hasFinalContextRoot bool,
+	sourceRoot string, hasSourceRoot bool, repairable bool, allowedMissing map[string]struct{}) error {
+	resolvedFinalContext := contextRoot
+	if hasFinalContextRoot && finalContextRoot != "" {
+		resolvedFinalContext = finalContextRoot
+	}
+	resolvedFinalContextAbs, _ := filepath.Abs(resolvedFinalContext)
+	var resolvedSourceRootAbs string
+	if hasSourceRoot && sourceRoot != "" {
+		resolvedSourceRootAbs, _ = filepath.Abs(sourceRoot)
+	}
+	errorBuilder := publishError
+	if repairable {
+		errorBuilder = pipelineError
+	}
+	location := func(page string, target string) string {
+		source, relErr := filepath.Rel(contextRoot, page)
+		if relErr != nil {
+			source = page
+		}
+		source = filepath.ToSlash(source)
+		control := regexp.MustCompile(`[\x00-\x1f\x7f]`)
+		safeTarget := control.ReplaceAllString(target, "")
+		safeTarget = strings.ReplaceAll(safeTarget, "]", "%5D")
+		if len(safeTarget) > 240 {
+			safeTarget = safeTarget[:240]
+		}
+		safeTarget = validationSecretPattern.ReplaceAllString(safeTarget, "$1[REDACTED]")
+		if safeTarget == "" {
+			safeTarget = "[empty]"
+		}
+		return fmt.Sprintf("[context-relative %s -> %s]", source, safeTarget)
+	}
+	for _, page := range walkTreePaths(contextRoot) {
+		if !strings.EqualFold(path.Base(page), "description.md") || !pipelinePathIsFile(page) {
+			continue
+		}
+		raw, readErr := os.ReadFile(extendedPath(page))
+		if readErr != nil {
+			return errorBuilder("candidate description navigation could not be read")
+		}
+		text := string(raw)
+		for _, rawTarget := range pipelineLinkTargets(text) {
+			target := strings.TrimSpace(rawTarget)
+			if target == "" || strings.HasPrefix(target, "#") ||
+				strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") ||
+				strings.HasPrefix(target, "mailto:") {
+				continue
+			}
+			angled := strings.HasPrefix(target, "<") && strings.HasSuffix(target, ">")
+			if angled {
+				target = strings.TrimSpace(target[1 : len(target)-1])
+			}
+			if cut := strings.Index(target, "#"); cut >= 0 {
+				target = target[:cut]
+			}
+			if cut := strings.Index(target, "?"); cut >= 0 {
+				target = target[:cut]
+			}
+			target = strings.TrimSpace(target)
+			if target == "" {
+				continue
+			}
+			if !angled {
+				titled := regexp.MustCompile(`^(\S+)\s+(?:"[^"]*"|'[^']*')$`).FindStringSubmatch(target)
+				if titled != nil {
+					target = titled[1]
+				}
+			}
+			if strings.HasPrefix(target, "/") || strings.HasPrefix(target, "\\") ||
+				windowsDriveFullPattern.MatchString(target) {
+				return errorBuilder(fmt.Sprintf("candidate description navigation leaves Context %s",
+					location(page, "[absolute target]")))
+			}
+			pageRelative, relErr := filepath.Rel(contextRoot, page)
+			if relErr != nil {
+				return errorBuilder("candidate description navigation could not be read")
+			}
+			logicalPage := filepath.Join(resolvedFinalContextAbs, filepath.FromSlash(filepath.ToSlash(pageRelative)))
+			targetPath, _ := filepath.Abs(filepath.Join(filepath.Dir(logicalPage), filepath.FromSlash(target)))
+			relativeTarget, relTargetErr := filepath.Rel(resolvedFinalContextAbs, targetPath)
+			if relTargetErr != nil || strings.HasPrefix(relativeTarget, "..") {
+				if !hasSourceRoot || resolvedSourceRootAbs == "" || !withinRoot(targetPath, resolvedSourceRootAbs) {
+					return errorBuilder(fmt.Sprintf("candidate description navigation leaves Context %s",
+						location(page, target)))
+				}
+				sourceRelative, sourceRelErr := filepath.Rel(resolvedSourceRootAbs, targetPath)
+				if sourceRelErr != nil || len(strings.Split(filepath.ToSlash(sourceRelative), "/")) != 1 ||
+					!strings.EqualFold(path.Ext(sourceRelative), ".md") {
+					return errorBuilder("candidate atomic source reference is invalid")
+				}
+				sourceID := strings.TrimSuffix(path.Base(sourceRelative), path.Ext(sourceRelative))
+				if _, err := referenceSourcePath(sourceRoot, sourceID); err != nil {
+					return err
+				}
+				continue
+			}
+			relativeTarget = filepath.ToSlash(relativeTarget)
+			candidateTarget := filepath.Join(contextRoot, filepath.FromSlash(relativeTarget))
+			if !pipelinePathExists(candidateTarget) && allowedMissing != nil {
+				if _, allowed := allowedMissing[relativeTarget]; allowed {
+					continue
+				}
+			}
+			if !pipelinePathExists(candidateTarget) || pipelinePathIsLinkOrReparse(candidateTarget) {
+				return errorBuilder(fmt.Sprintf("candidate description navigation target is missing %s",
+					location(page, target)))
+			}
+		}
+	}
+	return nil
+}
+
+// SnapshotContextNodes 记录图 Markdown 节点的精确与重定位指纹。
+// Python: context_pipeline.py:9798 _snapshot_context_nodes
+func snapshotContextNodes(root string, relocations map[string]string) (map[string][2]string, error) {
+	result := map[string][2]string{}
+	baseline, err := SnapshotManagedFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	relatives := make([]string, 0, len(baseline))
+	for relative := range baseline {
+		relatives = append(relatives, relative)
+	}
+	sort.Strings(relatives)
+	for _, relative := range relatives {
+		fingerprint := baseline[relative]
+		if !strings.EqualFold(path.Ext(relative), ".md") {
+			continue
+		}
+		raw, readErr := os.ReadFile(extendedPath(filepath.Join(root, filepath.FromSlash(relative))))
+		if readErr != nil {
+			return nil, publishError("managed file could not be read")
+		}
+		relocateLink := func(match string) string {
+			sub := markdownLinkTokenPattern.FindStringSubmatchIndex(match)
+			if sub == nil {
+				return match
+			}
+			destinationGroup := -1
+			for group := 1; group < len(sub)/2; group++ {
+				if sub[group*2] >= 0 {
+					destinationGroup = group
+					break
+				}
+			}
+			if destinationGroup < 0 {
+				return match
+			}
+			target := match[sub[destinationGroup*2]:sub[destinationGroup*2+1]]
+			splitDestination, titleSuffix, bracketed := splitMarkdownDestination(target)
+			if splitDestination == "" && titleSuffix == "" {
+				return match
+			}
+			parsed, parseErr := url.Parse(splitDestination)
+			if parseErr != nil || parsed.Scheme != "" || parsed.Host != "" ||
+				!strings.EqualFold(path.Ext(parsed.Path), ".md") {
+				return match
+			}
+			resolved := path.Clean(path.Join(path.Dir(relative), strings.ReplaceAll(parsed.Path, "\\", "/")))
+			if mapped, present := relocations[resolved]; present && relocations != nil {
+				resolved = mapped
+			}
+			canonical := resolved
+			if parsed.RawQuery != "" {
+				canonical += "?" + parsed.RawQuery
+			}
+			if parsed.Fragment != "" {
+				canonical += "#" + parsed.Fragment
+			}
+			if bracketed {
+				canonical = "<" + canonical + ">"
+			}
+			canonical += titleSuffix
+			targetStart := sub[destinationGroup*2] - sub[0]
+			targetEnd := sub[destinationGroup*2+1] - sub[0]
+			return match[:targetStart] + canonical + match[targetEnd:]
+		}
+		relocated := RewriteMarkdownProse(string(raw), func(prose string) string {
+			return markdownLinkTokenPattern.ReplaceAllStringFunc(prose, relocateLink)
+		})
+		digest := sha256.Sum256([]byte(relocated))
+		result[relative] = [2]string{fingerprint[1], hex.EncodeToString(digest[:])}
+	}
+	return result, nil
+}
+
+// CountPublishedNodes 统计发布新增/编辑（移动不视为新增）。
+// Python: context_pipeline.py:9830 _count_published_nodes
+func countPublishedNodes(before map[string][2]string, after map[string][2]string,
+	relocations map[string]string) map[string]any {
+	newPaths := map[string]struct{}{}
+	for relative := range after {
+		newPaths[relative] = struct{}{}
+	}
+	oldPaths := map[string]struct{}{}
+	for relative := range before {
+		oldPaths[relative] = struct{}{}
+	}
+	updated := 0
+	mapping := relocations
+	if mapping == nil {
+		mapping = map[string]string{}
+	}
+	// 先按身份匹配再比较路径：移动页可占据另一移动页的旧路径。
+	// 未移动目标独占任何合并描述更新。
+	var oldSorted []string
+	for old := range before {
+		oldSorted = append(oldSorted, old)
+	}
+	sort.Slice(oldSorted, func(i, j int) bool {
+		mi := mapping[oldSorted[i]] != oldSorted[i]
+		mj := mapping[oldSorted[j]] != oldSorted[j]
+		if mi != mj {
+			return mi
+		}
+		return oldSorted[i] < oldSorted[j]
+	})
+	for _, old := range oldSorted {
+		target := old
+		if mapped, present := mapping[old]; present {
+			target = mapped
+		}
+		if _, present := after[target]; !present {
+			continue
+		}
+		delete(oldPaths, old)
+		if _, present := newPaths[target]; present {
+			if before[old][0] != after[target][0] {
+				updated++
+			}
+			delete(newPaths, target)
+		}
+	}
+	addedCounter := map[string]int{}
+	for relative := range newPaths {
+		addedCounter[after[relative][1]]++
+	}
+	removedCounter := map[string]int{}
+	for relative := range oldPaths {
+		removedCounter[before[relative][1]]++
+	}
+	movedCounter := map[string]int{}
+	for hash, count := range addedCounter {
+		if removedCount, present := removedCounter[hash]; present {
+			if removedCount < count {
+				movedCounter[hash] = removedCount
+			} else {
+				movedCounter[hash] = count
+			}
+		}
+	}
+	fullAddedCounter := map[[2]string]int{}
+	for relative := range newPaths {
+		fullAddedCounter[after[relative]]++
+	}
+	fullRemovedCounter := map[[2]string]int{}
+	for relative := range oldPaths {
+		fullRemovedCounter[before[relative]]++
+	}
+	unchangedMovesCounter := map[[2]string]int{}
+	for fingerprint, count := range fullAddedCounter {
+		if removedCount, present := fullRemovedCounter[fingerprint]; present {
+			if removedCount < count {
+				unchangedMovesCounter[fingerprint] = removedCount
+			} else {
+				unchangedMovesCounter[fingerprint] = count
+			}
+		}
+	}
+	created := 0
+	for hash, count := range addedCounter {
+		if moved, present := movedCounter[hash]; present {
+			count -= moved
+		}
+		created += count
+	}
+	movedTotal := 0
+	for _, count := range movedCounter {
+		movedTotal += count
+	}
+	unchangedTotal := 0
+	for _, count := range unchangedMovesCounter {
+		unchangedTotal += count
+	}
+	updated += movedTotal - unchangedTotal
+	removedOnlyTotal := 0
+	for hash, count := range removedCounter {
+		if moved, present := movedCounter[hash]; present {
+			count -= moved
+		}
+		removedOnlyTotal += count
+	}
+	noNewContent := created == 0 && updated == 0 && removedOnlyTotal == 0
+	return map[string]any{
+		"created_node_count": created,
+		"updated_node_count": updated,
+		"no_new_content":     noNewContent,
+	}
+}
+
+// PrepareAgentInputs 将完整当前批写入只读 Agent 输入树。
+// Python: context_pipeline.py:9910 _prepare_agent_inputs
+// 提示词只告诉 Agent 从哪里开始；源正文、可选原始快照与 Filesystem 阶段
+// Processing 输出以文件形式可用，不被裁剪进模型消息预算。
+func prepareAgentInputs(batch *FetchBatch, sandbox string, processed map[string]any, hasProcessed bool) (map[string][2]string, error) {
+	inputsRoot := filepath.Join(sandbox, "inputs")
+	tmpRoot := filepath.Join(sandbox, "tmp")
+	if pipelinePathExists(inputsRoot) || pipelinePathIsLinkOrReparse(inputsRoot) {
+		if err := makeTreeWritable(inputsRoot); err != nil {
+			return nil, err
+		}
+		if err := removeTreeEntry(inputsRoot); err != nil {
+			return nil, err
+		}
+	}
+	if err := os.MkdirAll(inputsRoot, 0o755); err != nil {
+		return nil, publishError("agent inputs could not be safely prepared")
+	}
+	if err := os.MkdirAll(tmpRoot, 0o755); err != nil {
+		return nil, publishError("agent inputs could not be safely prepared")
+	}
+	if pipelinePathIsLinkOrReparse(inputsRoot) || pipelinePathIsLinkOrReparse(tmpRoot) {
+		return nil, publishError("agent input or temporary path is invalid")
+	}
+	recordRows := []string{}
+	for index, item := range batch.Items {
+		entryName := fmt.Sprintf("%04d-%s", index, Digest(item.LogicalID)[:12])
+		entryRoot := filepath.Join(inputsRoot, "records", entryName)
+		content := ""
+		if item.Content != nil {
+			content = *item.Content
+		}
+		if err := pipelineAtomicWrite(filepath.Join(entryRoot, "content.md"), []byte(content)); err != nil {
+			return nil, publishError("agent inputs could not be safely prepared")
+		}
+		metadata := map[string]any{
+			"index":        index,
+			"logical_id":   item.LogicalID,
+			"revision_id":  item.RevisionID,
+			"operation":    item.Operation,
+			"title":        item.Title,
+			"original_ref": AgentReference(item.OriginalRef),
+			"metadata":     AgentMetadata(item.Metadata),
+		}
+		metadataBytes, marshalErr := marshalSortedJSON(metadata)
+		if marshalErr != nil {
+			return nil, publishError("agent inputs could not be safely prepared")
+		}
+		if err := pipelineAtomicWrite(filepath.Join(entryRoot, "metadata.json"), metadataBytes); err != nil {
+			return nil, publishError("agent inputs could not be safely prepared")
+		}
+		switch raw := item.RawSnapshot.(type) {
+		case string:
+			if err := pipelineAtomicWrite(filepath.Join(entryRoot, "raw-snapshot.txt"), []byte(raw)); err != nil {
+				return nil, publishError("agent inputs could not be safely prepared")
+			}
+		case []byte:
+			if err := pipelineAtomicWrite(filepath.Join(entryRoot, "raw-snapshot.bin"), raw); err != nil {
+				return nil, publishError("agent inputs could not be safely prepared")
+			}
+		}
+		title := item.LogicalID
+		if item.Title != nil && *item.Title != "" {
+			title = *item.Title
+		}
+		recordRows = append(recordRows,
+			fmt.Sprintf("## %04d. %s", index, title),
+			"",
+			fmt.Sprintf("- logical_id: `%s`", item.LogicalID),
+			fmt.Sprintf("- revision_id: `%s`", item.RevisionID),
+			fmt.Sprintf("- operation: `%s`", item.Operation),
+			fmt.Sprintf("- full content: `inputs/records/%s/content.md`", entryName),
+			fmt.Sprintf("- metadata: `inputs/records/%s/metadata.json`", entryName),
+			"",
+		)
+	}
+	if hasProcessed {
+		documentsValue, _ := processed["documents"].([]any)
+		blocksValue, _ := processed["blocks"].([]any)
+		for index, document := range documentsValue {
+			typed, ok := document.(map[string]any)
+			if !ok {
+				continue
+			}
+			logicalID, ok := typed["logical_id"].(string)
+			if !ok {
+				continue
+			}
+			entryName := fmt.Sprintf("%04d-%s", index, Digest(logicalID)[:12])
+			processedRoot := filepath.Join(inputsRoot, "processed", entryName)
+			markdown, _ := typed["markdown"].(string)
+			if err := pipelineAtomicWrite(filepath.Join(processedRoot, "context-document.md"), []byte(markdown)); err != nil {
+				return nil, publishError("agent inputs could not be safely prepared")
+			}
+			var documentBlocks []map[string]any
+			for _, block := range blocksValue {
+				if typedBlock, ok := block.(map[string]any); ok {
+					if blockLogicalID, ok := typedBlock["logical_id"].(string); ok && blockLogicalID == logicalID {
+						documentBlocks = append(documentBlocks, typedBlock)
+					}
+				}
+			}
+			blockLines := make([]string, 0, len(documentBlocks))
+			for _, block := range documentBlocks {
+				line, marshalErr := marshalSortedJSON(block)
+				if marshalErr != nil {
+					return nil, publishError("agent inputs could not be safely prepared")
+				}
+				blockLines = append(blockLines, strings.TrimRight(string(line), "\n"))
+			}
+			blockText := strings.Join(blockLines, "\n")
+			if blockText != "" {
+				blockText += "\n"
+			}
+			if err := pipelineAtomicWrite(filepath.Join(processedRoot, "blocks.jsonl"), []byte(blockText)); err != nil {
+				return nil, publishError("agent inputs could not be safely prepared")
+			}
+		}
+	}
+	briefing := []string{
+		"# PersonalContext Agent Input Briefing",
+		"",
+		"The complete current batch is stored below inputs/records/.",
+		"Read the listed files with sandbox tools when the prompt preview is insufficient.",
+		"inputs/ is PersonalContext-owned and read-only; use tmp/ only for scratch work.",
+		"",
+	}
+	briefing = append(briefing, recordRows...)
+	if hasProcessed {
+		briefing = append(briefing,
+			"## Processing output",
+			"",
+			"Complete processed documents and blocks are under inputs/processed/.",
+			"",
+		)
+	}
+	if err := pipelineAtomicWrite(filepath.Join(inputsRoot, "briefing.md"),
+		[]byte(strings.TrimRight(strings.Join(briefing, "\n"), " \n")+"\n")); err != nil {
+		return nil, publishError("agent inputs could not be safely prepared")
+	}
+	if err := makeTreeReadOnly(inputsRoot); err != nil {
+		return nil, publishError("agent inputs could not be safely prepared")
+	}
+	return SnapshotManagedFiles(inputsRoot)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// sortedStringSet 排序导出集合键。
+func sortedStringSet(set map[string]struct{}) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// differenceStringSet left - right。
+func differenceStringSet(left map[string]struct{}, right map[string]struct{}) map[string]struct{} {
+	result := map[string]struct{}{}
+	for key := range left {
+		if _, present := right[key]; !present {
+			result[key] = struct{}{}
+		}
+	}
+	return result
+}
+
+// subsetStringSet left ⊆ right。
+func subsetStringSet(left map[string]struct{}, right map[string]struct{}) bool {
+	for key := range left {
+		if _, present := right[key]; !present {
+			return false
+		}
+	}
+	return true
+}
+
+// marshalSortedJSON 排序键 JSON（ensure_ascii=False + 缩进 2 + 尾换行）。
+// Python: json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+func marshalSortedJSON(value any) ([]byte, error) {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
 }
