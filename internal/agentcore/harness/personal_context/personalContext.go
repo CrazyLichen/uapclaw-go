@@ -286,7 +286,7 @@ func fetchError(message string) error {
 
 // waitForFetchStop 在共享预算内等待 pipeline 取消与 run 终结。
 // Python: personal_context.py:239 _wait_for_fetch_stop
-func waitForFetchStop(ctx context.Context, done chan error, doneErr *error,
+func waitForFetchStop(ctx context.Context, task *fetchSchedulerTask,
 	pipelineCancel func(ctx context.Context) error, serviceID string, runID string) error {
 	deadline := time.Now().Add(coreStopFinalizeTimeout)
 	if pipelineCancel != nil {
@@ -305,25 +305,21 @@ func waitForFetchStop(ctx context.Context, done chan error, doneErr *error,
 	if remaining <= 0 {
 		return errTimeout
 	}
-	if done == nil {
-		return nil
-	}
 	timer := time.NewTimer(remaining)
 	defer timer.Stop()
-	select {
-	case err := <-done:
-		if doneErr != nil && *doneErr != nil {
-			return *doneErr
+	waitCtx, waitCancel := context.WithCancel(ctx)
+	defer waitCancel()
+	deadlineTimer := time.AfterFunc(remaining, waitCancel)
+	defer deadlineTimer.Stop()
+	_, settled := task.wait(waitCtx)
+	if !settled {
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		if err != nil {
-			return err
-		}
-		return nil
-	case <-timer.C:
 		return errTimeout
-	case <-ctx.Done():
-		return ctx.Err()
 	}
+	result, _ := task.wait(context.Background())
+	return result
 }
 
 // errTimeout 停止终结超时哨兵（Python asyncio.TimeoutError 等价）。
@@ -384,10 +380,63 @@ type PersonalContext struct {
 	providerFactories map[string]ContextFetchServiceFactory
 }
 
-// fetchSchedulerTask 一次 fetch 任务载体（asyncio.Task → goroutine + done 通道）。
+// fetchSchedulerTask 一次 fetch 任务载体（asyncio.Task → goroutine + 完成态）。
+// Python asyncio.Task 可被多个 awaiter 等待；Go 一次性 chan 会被首个读取者
+// 消费（manual 包装 vs StopFetchRun 竞争），改为互斥保护的可广播完成态。
 type fetchSchedulerTask struct {
-	cancel context.CancelFunc
-	done   chan error
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	cond    *sync.Cond
+	settled bool
+	result  error
+}
+
+// newFetchSchedulerTask 创建未完结任务。
+func newFetchSchedulerTask(cancel context.CancelFunc) *fetchSchedulerTask {
+	task := &fetchSchedulerTask{cancel: cancel}
+	task.cond = sync.NewCond(&task.mu)
+	return task
+}
+
+// finish 登记完成结果并唤醒全部等待者。
+func (t *fetchSchedulerTask) finish(err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.settled {
+		return
+	}
+	t.settled = true
+	t.result = err
+	t.cond.Broadcast()
+}
+
+// wait 等待完结并返回 (结果, 是否已完结)。ctx 取消时返回 (ctx.Err(), false)。
+func (t *fetchSchedulerTask) wait(ctx context.Context) (error, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for !t.settled {
+		stopped := make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				t.cond.Broadcast()
+			case <-stopped:
+			}
+		}()
+		t.cond.Wait()
+		close(stopped)
+		if err := ctx.Err(); err != nil {
+			return err, false
+		}
+	}
+	return t.result, true
+}
+
+// isSettled 是否已完结。
+func (t *fetchSchedulerTask) isSettled() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.settled
 }
 
 // stopEvent 停止事件（asyncio.Event → channel + flag）。
@@ -474,6 +523,13 @@ func NewPersonalContext(home string, providerFactories map[string]ContextFetchSe
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+
+// RegisterFetchProviderFactory 注册 provider 工厂（缝1 注册面）。
+// ⤴️ 缝1(fetch 工厂缝)：24.3a 装配/测试经本方法注册；24.3b 注册 9 源工厂后
+// 该调用成为生产装配路径，缝注释按 spec「已知偏差」D-24.3a-1 删除。
+func (p *PersonalContext) RegisterFetchProviderFactory(provider string, factory ContextFetchServiceFactory) {
+	p.providerFactories[provider] = factory
+}
 
 // SetConfiguration 停止态下设置或替换完整配置。
 // Python: personal_context.py:468 set_configuration
@@ -872,13 +928,12 @@ func (p *PersonalContext) cancelRuntimeAfterActivationFailure(pipeline *ContextP
 	p.fetchMu.Unlock()
 	p.fetchMu.Lock()
 	for serviceID, task := range p.fetchTasks {
-		select {
-		case <-task.done:
+		if task.isSettled() {
 			delete(p.fetchTasks, serviceID)
 			delete(p.fetchStopEvents, serviceID)
 			delete(p.fetchProviders, serviceID)
 			p.fetchStates[serviceID] = FetchStateStopped
-		default:
+		} else {
 			p.fetchStates[serviceID] = FetchStateFailed
 		}
 	}
@@ -927,9 +982,7 @@ func (p *PersonalContext) startFetchService(serviceID string) error {
 		return stateError("fetch service is disabled")
 	}
 	if existing, present := p.fetchTasks[safeID]; present {
-		select {
-		case <-existing.done:
-		default:
+		if !existing.isSettled() {
 			return nil
 		}
 	}
@@ -942,11 +995,10 @@ func (p *PersonalContext) startFetchService(serviceID string) error {
 	}
 	stopEvent := NewStopEvent()
 	schedulerCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
+	task := newFetchSchedulerTask(cancel)
 	go func() {
-		done <- p.runFetchService(schedulerCtx, safeID, stopEvent)
+		task.finish(p.runFetchService(schedulerCtx, safeID, stopEvent))
 	}()
-	task := &fetchSchedulerTask{cancel: cancel, done: done}
 	p.fetchProviders[safeID] = provider
 	p.fetchStopEvents[safeID] = stopEvent
 	p.fetchTasks[safeID] = task
@@ -1114,11 +1166,10 @@ func (p *PersonalContext) RunFetch(ctx context.Context, serviceID *string) (map[
 			return nil, runErr
 		}
 		manualCtx, manualCancel := context.WithCancel(ctx)
-		done := make(chan error, 1)
+		task := newFetchSchedulerTask(manualCancel)
 		go func() {
-			done <- p.runManualFetchOnce(manualCtx, targetID, runTask)
+			task.finish(p.runManualFetchOnce(manualCtx, targetID, runTask))
 		}()
-		task := &fetchSchedulerTask{cancel: manualCancel, done: done}
 		p.manualFetchTasks[targetID] = task
 		p.fetchStates[targetID] = FetchStateRunning
 		created[targetID] = createdEntry{task, runTask}
@@ -1213,13 +1264,11 @@ func (p *PersonalContext) StopFetchRun(ctx context.Context, serviceID string) er
 		p.fetchMu.Unlock()
 		return nil
 	}
-	select {
-	case <-task.done:
+	if task.isSettled() {
 		delete(p.activeFetchRunTasks, safeID)
 		delete(p.activeFetchRunStopEvents, safeID)
 		p.fetchMu.Unlock()
 		return nil
-	default:
 	}
 	stopEvent := p.activeFetchRunStopEvents[safeID]
 	progress := p.fetchRunProgress[safeID]
@@ -1266,7 +1315,7 @@ func (p *PersonalContext) StopFetchRun(ctx context.Context, serviceID string) er
 			return p.cancelPipelineRun(cancelCtx, safeID, runID)
 		}
 	}
-	waitErr := waitForFetchStop(ctx, task.done, nil, pipelineCancel, safeID, runID)
+	waitErr := waitForFetchStop(ctx, task, pipelineCancel, safeID, runID)
 	if errors.Is(waitErr, errTimeout) {
 		stopPhase := "unknown"
 		p.fetchMu.Lock()
@@ -1320,12 +1369,7 @@ func (p *PersonalContext) StopFetchRun(ctx context.Context, serviceID string) er
 	}
 	// finally 块
 	p.fetchMu.Lock()
-	taskSettled := false
-	select {
-	case <-task.done:
-		taskSettled = true
-	default:
-	}
+	taskSettled := task.isSettled()
 	if taskSettled {
 		if retainErr := p.retainFetchRun(safeID); retainErr != nil && taskError == nil {
 			taskError = retainErr
@@ -1352,12 +1396,8 @@ func (p *PersonalContext) StopFetchRun(ctx context.Context, serviceID string) er
 	if p.fetchStates[safeID] == FetchStateStopping {
 		scheduler := p.fetchTasks[safeID]
 		nextState := FetchStateStopped
-		if scheduler != nil {
-			select {
-			case <-scheduler.done:
-			default:
-				nextState = FetchStateRunning
-			}
+		if scheduler != nil && !scheduler.isSettled() {
+			nextState = FetchStateRunning
 		}
 		p.fetchStates[safeID] = nextState
 	}
@@ -1417,20 +1457,18 @@ func (p *PersonalContext) StopFetchService(ctx context.Context, serviceID string
 	}
 	var scheduled, manual *fetchSchedulerTask
 	if task, present := p.fetchTasks[safeID]; present {
-		select {
-		case <-task.done:
+		if task.isSettled() {
 			delete(p.fetchTasks, safeID)
 			delete(p.fetchStopEvents, safeID)
 			delete(p.fetchProviders, safeID)
-		default:
+		} else {
 			scheduled = task
 		}
 	}
 	if task, present := p.manualFetchTasks[safeID]; present {
-		select {
-		case <-task.done:
+		if task.isSettled() {
 			delete(p.manualFetchTasks, safeID)
-		default:
+		} else {
 			manual = task
 		}
 	}
@@ -1466,51 +1504,36 @@ func (p *PersonalContext) StopFetchService(ctx context.Context, serviceID string
 			timedOut = true
 			break
 		}
-		timer := time.NewTimer(remaining)
-		select {
-		case err := <-task.done:
-			timer.Stop()
-			if err != nil && !errors.Is(err, context.Canceled) {
-				if taskError == nil {
-					taskError = err
-				}
-			}
-		case <-timer.C:
+		waitCtx, waitCancel := context.WithTimeout(ctx, remaining)
+		result, _ := task.wait(waitCtx)
+		waitCancel()
+		if waitCtx.Err() != nil && !task.isSettled() {
 			timedOut = true
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
+			break
+		}
+		if result != nil && !errors.Is(result, context.Canceled) {
+			if taskError == nil {
+				taskError = result
+			}
 		}
 	}
 	p.fetchMu.Lock()
-	if scheduled != nil {
-		select {
-		case <-scheduled.done:
-			if current, present := p.fetchTasks[safeID]; present && current == scheduled {
-				delete(p.fetchTasks, safeID)
-				delete(p.fetchStopEvents, safeID)
-				delete(p.fetchProviders, safeID)
-			}
-		default:
+	if scheduled != nil && scheduled.isSettled() {
+		if current, present := p.fetchTasks[safeID]; present && current == scheduled {
+			delete(p.fetchTasks, safeID)
+			delete(p.fetchStopEvents, safeID)
+			delete(p.fetchProviders, safeID)
 		}
 	}
-	if manual != nil {
-		select {
-		case <-manual.done:
-			if current, present := p.manualFetchTasks[safeID]; present && current == manual {
-				delete(p.manualFetchTasks, safeID)
-			}
-		default:
+	if manual != nil && manual.isSettled() {
+		if current, present := p.manualFetchTasks[safeID]; present && current == manual {
+			delete(p.manualFetchTasks, safeID)
 		}
 	}
 	var currentTasks []*fetchSchedulerTask
 	for _, task := range []*fetchSchedulerTask{p.fetchTasks[safeID], p.manualFetchTasks[safeID]} {
-		if task != nil {
-			select {
-			case <-task.done:
-			default:
-				currentTasks = append(currentTasks, task)
-			}
+		if task != nil && !task.isSettled() {
+			currentTasks = append(currentTasks, task)
 		}
 	}
 	if len(currentTasks) > 0 {
@@ -1628,10 +1651,8 @@ func (p *PersonalContext) deactivateRuntime(ctx context.Context, timeoutSeconds 
 		p.fetchMu.Lock()
 		var activeRuns []pipelineRunKey
 		for serviceID, task := range p.activeFetchRunTasks {
-			select {
-			case <-task.done:
+			if task.isSettled() {
 				continue
-			default:
 			}
 			if identity := p.fetchRunIdentity[serviceID]; identity != nil {
 				if runID, isString := identity["run_id"].(string); isString {
@@ -1753,9 +1774,7 @@ func (p *PersonalContext) deactivateRuntime(ctx context.Context, timeoutSeconds 
 	p.fetchMu.Lock()
 	for _, tasks := range []map[string]*fetchSchedulerTask{p.fetchTasks, p.manualFetchTasks, p.activeFetchRunTasks} {
 		for _, task := range tasks {
-			select {
-			case <-task.done:
-			default:
+			if !task.isSettled() {
 				activeTasks++
 			}
 		}
@@ -1824,9 +1843,7 @@ func (p *PersonalContext) createFetchProvider(config *PersonalContextFetchServic
 func (p *PersonalContext) startFetchRunTask(serviceID string, provider ContextFetchService,
 	trigger string) (*fetchSchedulerTask, error) {
 	if existing, present := p.activeFetchRunTasks[serviceID]; present {
-		select {
-		case <-existing.done:
-		default:
+		if !existing.isSettled() {
 			return nil, stateError(fmt.Sprintf("fetch service is already running: %s", serviceID))
 		}
 	}
@@ -1848,11 +1865,10 @@ func (p *PersonalContext) startFetchRunTask(serviceID string, provider ContextFe
 	p.fetchRunProgress[serviceID] = FetchRunStatus(serviceID, "running",
 		0, 0, 0, quarantinedItems, itemErrors, omitted, nil, "processing", 0, false)
 	runCtx, runCancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
+	task := newFetchSchedulerTask(runCancel)
 	go func() {
-		done <- p.runFetchOnce(runCtx, serviceID, provider, stopEvent, runID, trigger == "manual")
+		task.finish(p.runFetchOnce(runCtx, serviceID, provider, stopEvent, runID, trigger == "manual"))
 	}()
-	task := &fetchSchedulerTask{cancel: runCancel, done: done}
 	p.activeFetchRunTasks[serviceID] = task
 	p.activeFetchRunStopEvents[serviceID] = stopEvent
 	return task, nil
@@ -1868,12 +1884,7 @@ func newRunID() string {
 // discardFetchRunTask 在调用方持有 fetch 锁时遗忘已终结轮次。
 // Python: personal_context.py:1801 _discard_fetch_run_task
 func (p *PersonalContext) discardFetchRunTask(serviceID string, task *fetchSchedulerTask) {
-	settled := false
-	select {
-	case <-task.done:
-		settled = true
-	default:
-	}
+	settled := task.isSettled()
 	if settled {
 		if retainErr := p.retainFetchRun(serviceID); retainErr != nil {
 			_ = retainErr
@@ -1933,7 +1944,7 @@ func (p *PersonalContext) runFetchService(ctx context.Context, serviceID string,
 			return runErr
 		}
 		p.fetchMu.Unlock()
-		runDone := <-runTask.done
+		runDone, _ := runTask.wait(ctx)
 		p.fetchMu.Lock()
 		if runDone != nil && !errors.Is(runDone, context.Canceled) {
 			if p.fetchStates[serviceID] != FetchStateStopping {
@@ -1956,7 +1967,7 @@ func (p *PersonalContext) runFetchService(ctx context.Context, serviceID string,
 // runManualFetchOnce 手动单次轮次包装。
 // Python: personal_context.py:1860 _run_manual_fetch_once
 func (p *PersonalContext) runManualFetchOnce(ctx context.Context, serviceID string, runTask *fetchSchedulerTask) error {
-	runDone := <-runTask.done
+	runDone, _ := runTask.wait(ctx)
 	p.fetchMu.Lock()
 	defer p.fetchMu.Unlock()
 	if runDone != nil && !errors.Is(runDone, context.Canceled) {
@@ -1968,12 +1979,8 @@ func (p *PersonalContext) runManualFetchOnce(ctx context.Context, serviceID stri
 		if p.fetchStates[serviceID] != FetchStateStopping {
 			scheduler := p.fetchTasks[serviceID]
 			nextState := FetchStateStopped
-			if scheduler != nil {
-				select {
-				case <-scheduler.done:
-				default:
-					nextState = FetchStateRunning
-				}
+			if scheduler != nil && !scheduler.isSettled() {
+				nextState = FetchStateRunning
 			}
 			p.fetchStates[serviceID] = nextState
 			delete(p.fetchErrors, serviceID)

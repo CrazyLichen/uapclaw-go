@@ -102,6 +102,8 @@ type coreRuntime interface {
 	RemoveFetchServiceConfig(serviceID string) error
 	UpdateFetchServiceConfig(service *corepc.PersonalContextFetchServiceConfig) error
 	ReplaceFetchServiceCredentials(replacements []*corepc.PersonalContextFetchServiceConfig) error
+	// RegisterFetchProviderFactory 缝1 工厂注册（personal_context.py:83 _PROVIDER_TYPES）
+	RegisterFetchProviderFactory(provider string, factory corepc.ContextFetchServiceFactory)
 	// GetGraph/GetTree/SearchGraph/GetGraphPage/GetSource Context 查询（personal_context.py:818-845）
 	GetGraph(ctx context.Context, rootID string, hasRoot bool, depth int) (map[string]any, error)
 	GetTree(ctx context.Context, rootID string, hasRoot bool, depth int) (map[string]any, error)
@@ -2240,6 +2242,15 @@ func (h *PersonalContextHostAPI) IsRuntimeEnabled() bool {
 	defer h.mu.Unlock()
 	configMap, _ := h.coreConfig.(map[string]any)
 	return configMap != nil && boolOr(configMap["agent_use_enabled"])
+}
+
+// RegisterFetchProviderFactory 缝1 工厂注册透传（24.3b 装配 9 源 / 集成测试工厂）。
+// ⤴️ 缝1(fetch 工厂缝)：见 spec「已知偏差」D-24.3a-1。
+func (h *PersonalContextHostAPI) RegisterFetchProviderFactory(provider string,
+	factory corepc.ContextFetchServiceFactory) {
+	if h.core != nil {
+		h.core.RegisterFetchProviderFactory(provider, factory)
+	}
 }
 
 // GetStatus 返回 Core 无凭据状态快照（Python get_status，host_api.py:2001-2014）。
