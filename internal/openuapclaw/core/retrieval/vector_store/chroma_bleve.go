@@ -117,6 +117,10 @@ func openOrCreateBleve(path string) (bleve.Index, error) {
 	docIDFieldMapping := bleve.NewTextFieldMapping()
 	docIDFieldMapping.Store = false
 	docIDFieldMapping.IncludeInAll = false
+	// 30.4：doc_id 必须整值可查——默认分析器会把 uuid 按连字符分词，
+	// DeleteByDocID 的 term query 打不中（潜伏缺陷，问句向量清理暴露）。
+	// keyword 分析器保证 doc_id 原样成词
+	docIDFieldMapping.Analyzer = "keyword"
 	docMapping.AddFieldMappingsAt(bleveContentField, contentField)
 	docMapping.AddFieldMappingsAt(bleveDocIDField, docIDFieldMapping)
 	im.DefaultMapping = docMapping
