@@ -6,6 +6,7 @@ import { kbAdminApi } from './api/kbAdminApi';
 import type { KBDocItem, KBTaskItem } from './api/kbAdminApi';
 import { DocListPanel } from './DocListPanel';
 import { DocUploadFlow } from './DocUploadFlow';
+import { DocCreateMenu } from './DocCreateMenu';
 import { DocDetailContent } from './DocDetailContent';
 import { SearchTestPanel } from './SearchTestPanel';
 import { kbTaskEventStore } from './taskEventStore';
@@ -27,6 +28,8 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState('');
   const [openDocId, setOpenDocId] = useState<string | null>(null);
+  // 30.9a：导入失败信息（含 DOC_DUPLICATE 错误码，DocCreateMenu 展示）
+  const [importError, setImportError] = useState<{ message?: string; error_code?: string } | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -123,6 +126,27 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
     }
   }, [reload]);
 
+  // ── 30.9a：URL 导入 / 手写 Markdown（失败保留错误码供 DocCreateMenu 提示）──
+  const handleImportUrl = useCallback(async (url: string) => {
+    try {
+      await kbAdminApi.importUrl({ kb_id: kbId, url });
+      setImportError(null);
+    } catch (e) {
+      setImportError(e as { message?: string; error_code?: string });
+      throw e;
+    }
+  }, [kbId]);
+
+  const handleImportManual = useCallback(async (p: { file_name: string; content: string }) => {
+    try {
+      await kbAdminApi.importManual({ kb_id: kbId, file_name: p.file_name, content: p.content });
+      setImportError(null);
+    } catch (e) {
+      setImportError(e as { message?: string; error_code?: string });
+      throw e;
+    }
+  }, [kbId]);
+
   if (openDocId) {
     return (
       <DocDetailContent kbId={kbId} docId={openDocId} onBack={() => { setOpenDocId(null); void reload(); }} />
@@ -140,7 +164,11 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
       </div>
       <div className="kb-detail__body flex min-h-0 flex-1">
         <div className="kb-detail__left flex w-1/2 min-w-0 flex-col border-r">
-        <DocUploadFlow kbId={kbId} onUploaded={reload} />
+          <div className="flex flex-col gap-2 px-1">
+            <DocUploadFlow kbId={kbId} onUploaded={reload} />
+            {/* 30.9a：新建下拉（URL 导入/手写 Markdown，D-30-9a-1 裁剪上传项） */}
+            <DocCreateMenu kbId={kbId} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
+          </div>
           <DocListPanel
             docs={docs}
             statusFilter={statusFilter}
