@@ -38,6 +38,8 @@ type ParseJob struct {
 	FilePath string
 	// Config KB config 解析结果
 	Config KBConfig
+	// docName 文档名（enhance 问题生成 prompt 用；runOne 从 doc.FileName 填入）
+	docName string
 
 	// docs parsing 中间产物
 	docs []reranker.Document
