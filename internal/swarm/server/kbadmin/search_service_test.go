@@ -28,9 +28,9 @@ func newSearchSvc(t *testing.T) (*SearchService, *Store) {
 	require.NoError(t, store.KB().Create(&KBInfo{ID: "kbs1", Name: "主库", Type: "document"}))
 	require.NoError(t, store.KB().Create(&KBInfo{ID: "kbs2", Name: "成员库", Type: "document"}))
 	orig := chunkEmbedFactory
-	chunkEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	chunkEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
 	kbOrig := kbEmbedFactory
-	kbEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	kbEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
 	t.Cleanup(func() { chunkEmbedFactory = orig; kbEmbedFactory = kbOrig })
 	return &SearchService{store: store, kbFactory: factory}, store
 }
@@ -70,7 +70,7 @@ func TestSearchTest_单库检索(t *testing.T) {
 	hits, err := svc.Test(context.Background(), SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3})
 	require.NoError(t, err)
 	require.NotEmpty(t, hits)
-	require.Equal(t, "vector", hits[0].Source)
+	require.Equal(t, "hybrid", hits[0].Source)
 	require.True(t, hits[0].Enabled)
 	require.Equal(t, "sc1", hits[0].ChunkID)
 }

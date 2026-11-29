@@ -75,7 +75,11 @@ func (s *KBChunkMgmtSuite) SetupSuite() {
 	s.T().Cleanup(srv.Close)
 	s.embedURL = srv.URL
 
-	s.dataDir = s.T().TempDir()
+	s.dataDir = filepath.Join(os.Getenv("KB_DEBUG_DIR"), s.T().Name())
+	if s.dataDir == filepath.Join("", s.T().Name()) {
+		s.dataDir = s.T().TempDir()
+	}
+	_ = os.MkdirAll(s.dataDir, 0o755)
 	wd, err := os.Getwd()
 	s.Require().NoError(err)
 	s.origWd = wd
@@ -372,10 +376,14 @@ func (s *KBChunkMgmtSuite) wsRequest(conn *websocket.Conn, id, method string, pa
 	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
 	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, payload))
 
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(8 * time.Second))
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
+			// 超时诊断：全量 goroutine 栈（定位分发层阻塞点）
+			buf := make([]byte, 1<<19)
+			n := runtime.Stack(buf, true)
+			s.T().Logf("WS 超时全栈:\n%s", buf[:n])
 			s.FailNow("WS 读连接失败: " + err.Error())
 		}
 		var envelope map[string]any

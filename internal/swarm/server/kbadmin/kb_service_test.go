@@ -225,9 +225,9 @@ func TestCreateKnowledgeBase_检索真链(t *testing.T) {
 
 	// 灌语料（与解析链 embedStep 同款 BuildIndex 路径）
 	orig := chunkEmbedFactory
-	chunkEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	chunkEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
 	kbOrig := kbEmbedFactory
-	kbEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	kbEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
 	t.Cleanup(func() { chunkEmbedFactory = orig; kbEmbedFactory = kbOrig })
 	idx, err := factory.CreateIndexer(context.Background(), "kbs1")
 	require.NoError(t, err)

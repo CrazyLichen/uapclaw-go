@@ -20,8 +20,9 @@ const (
 	defaultQuestionCount = 3
 	// defaultQuestionCountMax 生成问题数上限（WK 上限 10）
 	defaultQuestionCountMax = 10
-	// defaultRetrievalIndexType 默认检索模式（对齐 embedStep 既有 vector 默认）
-	defaultRetrievalIndexType = "vector"
+	// defaultRetrievalIndexType 默认检索模式（30.6c 拍板：hybrid=向量+bm25，
+	// chroma_bleve/sqlite 组合存储均真支持，为通用文本库当前最优默认）
+	defaultRetrievalIndexType = "hybrid"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -52,6 +53,9 @@ type RetrievalDefaults struct {
 	IndexType string `json:"index_type"`
 	// UseGeneratedQuestions 生成问题召回开关（默认 true；请求级参数临时覆盖）
 	UseGeneratedQuestions *bool `json:"use_generated_questions"`
+	// UseGraph 图检索开关（nil = 由 KB 类型决定：graph 库 true，document 库 false——
+	// 仅 graph 类型建 triple 索引，document 库无图可检索）
+	UseGraph *bool `json:"use_graph"`
 }
 
 // EnhanceConfig AI 增强（extracting 后处理）配置（30.4）
@@ -148,6 +152,9 @@ func ParseKBConfig(raw string) KBConfig {
 	}
 	if parsed.Retrieval.UseGeneratedQuestions != nil {
 		cfg.Retrieval.UseGeneratedQuestions = parsed.Retrieval.UseGeneratedQuestions
+	}
+	if parsed.Retrieval.UseGraph != nil {
+		cfg.Retrieval.UseGraph = parsed.Retrieval.UseGraph
 	}
 	// enhance 段：JSON 显式出现才覆盖（区分"未配"与"显式 0/关闭"——用指针探针）
 	if raw != "" {

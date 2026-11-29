@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,8 @@ import (
 	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/extractor"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
 )
 
 // ParseWorker 固定池解析执行器（spec §2 方案A：SQLite kb_task 台账为唯一真相源 +
@@ -179,8 +182,15 @@ func (w *ParseWorker) runOne(taskID string) {
 		w.syncDocStatus(doc.ID, "failed", "未知库类型")
 		return
 	}
+	embedModel, embErr := buildEmbedModel(job.Config)
+	if embErr != nil {
+		// embedding 配置缺失：任务显式失败（原静默空客户端失败点远离根因）
+		w.finishTask(task, "failed", "装配 embedding 失败: "+embErr.Error())
+		w.syncDocStatus(doc.ID, "failed", embErr.Error())
+		return
+	}
 	env := &pipelineEnv{store: w.store, kbFactory: w.factory,
-		embedModel: buildEmbedModel(job.Config), sink: w.sink,
+		embedModel: embedModel, sink: w.sink,
 		tripleExtractor: w.tripleExtractor}
 	if err := runPipeline(ctx, job, steps, env); err != nil {
 		// 取消判定以 ctx 确切信号为准（组件可能把 cancel 包装成业务错误如
@@ -287,14 +297,35 @@ func (w *ParseWorker) rollbackDoc(job *ParseJob, ctx context.Context) {
 	}
 }
 
-// buildEmbedModel 按 KB config 构造 embedding 客户端（D-30-1-4 消费端；
-// provider 缺省 openai 兼容协议；retrieval/embedding 实现满足 foundation
-// BaseEmbedding。30.6a 提升为包级：ChunkService 编辑链重嵌同源装配）
-func buildEmbedModel(cfg KBConfig) fembedding.BaseEmbedding {
-	ecfg := rembedding.EmbeddingConfig{
-		ModelName: cfg.Embedding.ModelName,
-		BaseURL:   cfg.Embedding.BaseURL,
-		APIKey:    cfg.Embedding.APIKey,
+// buildEmbedModel 构造 embedding 客户端（D-30-1-4 消费端；provider 缺省
+// openai 兼容协议）。解析顺序（30.6c 拍板③）：KB config embedding →
+// config.yaml embed 段（embed_model/embed_base_url/embed_api_key）→
+// 两处皆空返回错误（原为静默空配置客户端，失败点远离根因——显式报错）。
+func buildEmbedModel(cfg KBConfig) (fembedding.BaseEmbedding, error) {
+	emb := cfg.Embedding
+	if emb.ModelName == "" || emb.BaseURL == "" || emb.APIKey == "" {
+		if c, cerr := config.New(""); cerr == nil {
+			if loaded, lerr := c.Load(); lerr == nil {
+				if em, ok := loaded["embed"].(map[string]any); ok {
+					if emb.ModelName == "" {
+						emb.ModelName, _ = em["embed_model"].(string)
+					}
+					if emb.BaseURL == "" {
+						emb.BaseURL, _ = em["embed_base_url"].(string)
+					}
+					if emb.APIKey == "" {
+						emb.APIKey, _ = em["embed_api_key"].(string)
+					}
+				}
+			}
+		}
 	}
-	return rembedding.NewOpenAIEmbedding(ecfg)
+	if emb.ModelName == "" || emb.BaseURL == "" || emb.APIKey == "" {
+		return nil, fmt.Errorf("embedding 配置缺失：KB config 与 config.yaml embed 段均未配置（model/base_url/api_key）")
+	}
+	return rembedding.NewOpenAIEmbedding(rembedding.EmbeddingConfig{
+		ModelName: emb.ModelName,
+		BaseURL:   emb.BaseURL,
+		APIKey:    emb.APIKey,
+	}), nil
 }
