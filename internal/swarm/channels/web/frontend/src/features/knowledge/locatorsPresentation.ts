@@ -1,0 +1,68 @@
+// locatorsPresentation.ts chunk 原文定位纯逻辑（30.8 spec §3.6/§4.3）。
+// 解析 kb_chunk_meta.locators_json（30.3 sourceloc.SourceLocator json tag 对齐）+ 描述文案。
+// 对齐 internal/common/sourceloc/sourceloc.go：Type（text/image/paragraph/char_range）/
+// PageNo/LineBBoxes/Paragraph/CharStart/CharEnd/Quote。
+
+// KBSourceLocator 单条定位（对齐 SourceLocator json tag）
+export interface KBSourceLocator {
+  type: string;
+  page_no?: number;
+  line_bboxes?: number[][]; // [x0, y0, x1, y1] PDF points（左上原点，y 向下）
+  paragraph?: number;
+  char_start?: number;
+  char_end?: number;
+  quote?: string;
+}
+
+// parseLocators 容错解析 locators_json（空/坏 JSON 返回空数组）
+export function parseLocators(locatorsJson: string | undefined): KBSourceLocator[] {
+  if (!locatorsJson) return [];
+  try {
+    const raw = JSON.parse(locatorsJson);
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+// describeLocator 单条定位描述文字（pdf 页码 / docx 段落 / txt 字符区间）
+export function describeLocator(loc: KBSourceLocator): string {
+  if (loc.page_no && loc.page_no > 0) return `第 ${loc.page_no} 页`;
+  if (loc.paragraph && loc.paragraph > 0) return `第 ${loc.paragraph} 段`;
+  if (typeof loc.char_start === 'number' && typeof loc.char_end === 'number') {
+    return `字符 [${loc.char_start}, ${loc.char_end})`;
+  }
+  return '';
+}
+
+// describeLocators 多条定位聚合描述（去重后顿号连接；全空返回空串）
+export function describeLocators(locs: KBSourceLocator[]): string {
+  const parts = [...new Set(locs.map(describeLocator).filter(Boolean))];
+  return parts.join('、');
+}
+
+// pdfPageOf 取 pdf 锚的首页号（无 pdf 锚返回 0）
+export function pdfPageOf(locs: KBSourceLocator[]): number {
+  for (const loc of locs) {
+    if (loc.page_no && loc.page_no > 0) return loc.page_no;
+  }
+  return 0;
+}
+
+// pdfBBoxesOf 取全部 pdf 行级矩形（供高亮层逐条绘制）
+export function pdfBBoxesOf(locs: KBSourceLocator[]): number[][] {
+  return locs.flatMap((loc) => loc.line_bboxes ?? []);
+}
+
+// toViewportRect bbox（PDF points）→ viewport 像素矩形（pdf.js viewport 转换 + 规整化）。
+// viewport 需提供 convertToViewportRectangle 与 scale；返回 {left, top, width, height}。
+export function toViewportRect(
+  bbox: number[],
+  viewport: { convertToViewportRectangle: (rect: number[]) => number[] },
+): { left: number; top: number; width: number; height: number } {
+  const [x0, y0, x1, y1] = bbox;
+  const [vx0, vy0, vx1, vy1] = viewport.convertToViewportRectangle([x0, y0, x1, y1]);
+  const left = Math.min(vx0, vx1);
+  const top = Math.min(vy0, vy1);
+  return { left, top, width: Math.abs(vx1 - vx0), height: Math.abs(vy1 - vy0) };
+}

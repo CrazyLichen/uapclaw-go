@@ -205,7 +205,8 @@
     "test:mcp-app-view": "esbuild src/components/ChatPanel/McpAppView.tsx src/features/mcpApps/mcpAppContext.ts src/services/webClient.ts --bundle --splitting --packages=external --platform=node --format=esm --outdir=node_modules/.cache/mcp-app-view --loader:.css=empty --define:import.meta.env={} && node --test tests/mcpAppView.test.mjs",
     "test:kb-task-event-store": "esbuild src/features/knowledge/taskEventStore.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/kb-task-event-store/kbTaskEventStore.mjs --define:import.meta.env={} && node --test tests/kbTaskEventStore.test.mjs",
     "test:doc-list-presentation": "esbuild src/features/knowledge/docListPresentation.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/doc-list-presentation/docListPresentation.mjs --define:import.meta.env={} && node --test tests/docListPresentation.test.mjs",
-    "test:upload-flow": "esbuild src/features/knowledge/uploadFlow.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/upload-flow/uploadFlow.mjs --define:import.meta.env={} && node --test tests/uploadFlow.test.mjs"
+    "test:upload-flow": "esbuild src/features/knowledge/uploadFlow.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/upload-flow/uploadFlow.mjs --define:import.meta.env={} && node --test tests/uploadFlow.test.mjs",
+    "test:locators-presentation": "esbuild src/features/knowledge/locatorsPresentation.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/locators-presentation/locatorsPresentation.mjs --define:import.meta.env={} && node --test tests/locatorsPresentation.test.mjs"
   },
   "dependencies": {
     "@a2ui/react": "0.8.0",

@@ -6,6 +6,7 @@ import { kbAdminApi } from './api/kbAdminApi';
 import type { KBDocItem, KBTaskItem } from './api/kbAdminApi';
 import { DocListPanel } from './DocListPanel';
 import { DocUploadFlow } from './DocUploadFlow';
+import { SearchTestPanel } from './SearchTestPanel';
 import { kbTaskEventStore } from './taskEventStore';
 import { activeTasksOf } from './docListPresentation';
 import type { DocStatusFilter, DocStageFilter } from './docListPresentation';
@@ -140,10 +141,7 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
           />
         </div>
         <div className="kb-detail__right flex-1 min-w-0">
-          {/* 检索测试面板 30.8 T6 接线 */}
-          <div className="flex h-full items-center justify-center text-sm opacity-50" data-testid="search-panel-placeholder">
-            {t('knowledge.searchPanelPlaceholder')}
-          </div>
+          <SearchTestPanel kbId={kbId} />
         </div>
       </div>
     </div>
