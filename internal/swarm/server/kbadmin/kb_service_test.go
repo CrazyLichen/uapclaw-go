@@ -249,3 +249,24 @@ func TestCreateKnowledgeBase_检索真链(t *testing.T) {
 	_, err = factory.CreateKnowledgeBase(context.Background(), "nope", "document")
 	require.Error(t, err)
 }
+
+// TestKBService_Pin 置顶翻转：true→false，UpdatedAt 单调不回退
+func TestKBService_Pin(t *testing.T) {
+	svc := newTestService(t)
+	kb, err := svc.Create(context.Background(), "kb-pin", "测试库", "document", "{}", "/")
+	require.NoError(t, err)
+	updated, err := svc.Pin("kb-pin", true)
+	require.NoError(t, err)
+	require.True(t, updated.Pinned)
+	require.GreaterOrEqual(t, updated.UpdatedAt, kb.CreatedAt)
+	updated, err = svc.Pin("kb-pin", false)
+	require.NoError(t, err)
+	require.False(t, updated.Pinned)
+}
+
+// TestKBService_Pin_库不存在 测试不存在返回 ErrKBNotFound
+func TestKBService_Pin_库不存在(t *testing.T) {
+	svc := newTestService(t)
+	_, err := svc.Pin("nope", true)
+	require.ErrorIs(t, err, ErrKBNotFound)
+}

@@ -89,12 +89,12 @@ func TestHandleKBRequest_未实现方法(t *testing.T) {
 
 // TestHandleKBRequest_未实现全族覆盖 测试剩余未实现方法逐一返回 KB_NOT_IMPLEMENTED
 // （30.2 已摘除：kb.doc.list/get/reparse/cancel_parse、kb.task.progress/subscribe；
-// 30.6a 已摘除 chunk 族六端点与 chunker.preview）
+// 30.6a 已摘除 chunk 族六端点与 chunker.preview；30.7 已摘除 kb.kb.pin/statistics）
 func TestHandleKBRequest_未实现全族覆盖(t *testing.T) {
 	d := newTestDomain(t)
 	t.Cleanup(d.Stop)
 	methods := []schema.ReqMethod{
-		schema.ReqMethodKBKBPin, schema.ReqMethodKBKBMove,
+		schema.ReqMethodKBKBMove,
 		schema.ReqMethodKBKBSetConfig, schema.ReqMethodKBKBStatistics,
 		schema.ReqMethodKBKBGenerateProfile,
 		schema.ReqMethodKBDocImportURL,

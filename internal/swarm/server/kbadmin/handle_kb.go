@@ -475,7 +475,23 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 	// 30.2 已摘除 kb.doc.list/get/reparse/cancel_parse 与 kb.task.progress/subscribe；
 	// 30.6a 已摘除 kb.chunk.list/update/revisions/revert/delete/list_questions
 	// 与 kb.chunker.preview；30.6b 已摘除 kb.search.test）
-	case schema.ReqMethodKBKBPin, schema.ReqMethodKBKBMove,
+	case schema.ReqMethodKBKBPin:
+		var p struct {
+			ID     string `json:"id"`
+			Pinned bool   `json:"pinned"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		kb, err := domain.KB.Pin(p.ID, p.Pinned)
+		if err != nil {
+			if errors.Is(err, ErrKBNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"kb": mustJSONValue(kb)})
+	case schema.ReqMethodKBKBMove,
 		schema.ReqMethodKBKBSetConfig, schema.ReqMethodKBKBStatistics,
 		schema.ReqMethodKBKBGenerateProfile,
 		schema.ReqMethodKBDocImportURL, schema.ReqMethodKBDocImportManual,

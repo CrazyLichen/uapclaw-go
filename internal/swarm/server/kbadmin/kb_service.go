@@ -369,6 +369,20 @@ func (s *KBService) Update(kb *KBInfo) (*KBInfo, error) {
 	return kb, nil
 }
 
+// Pin 置顶/取消置顶（单字段更新，同步刷新 UpdatedAt；库不存在报 ErrKBNotFound）
+func (s *KBService) Pin(id string, pinned bool) (*KBInfo, error) {
+	kb, err := s.store.KB().Get(id)
+	if err != nil {
+		return nil, ErrKBNotFound
+	}
+	kb.Pinned = pinned
+	kb.UpdatedAt = time.Now().Unix()
+	if err := s.store.KB().Update(kb); err != nil {
+		return nil, err
+	}
+	return kb, nil
+}
+
 // Delete 删除知识库：MultiKB 引用检查 → 先删 collection 再删 DAO 行（固定顺序，spec §7 一致性）
 func (s *KBService) Delete(ctx context.Context, id string) error {
 	if err := s.checkMultiReferences(id); err != nil {
