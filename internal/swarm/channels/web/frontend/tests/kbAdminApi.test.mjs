@@ -52,6 +52,8 @@ const canned308 = {
   'kb.doc.get': { doc: { id: 'd1', summary_state: 'succeeded' } },
   'kb.doc.reparse': { task: { id: 't1', doc_id: 'd1', status: 'pending' } },
   'kb.doc.cancel_parse': { cancelled: true },
+  'kb.doc.delete': { deleted: true },
+  'kb.doc.batch_delete': { results: [{ id: 'd1', ok: true }] },
   'kb.doc.upload': { upload: { upload_id: 'u1' } },
   'kb.file.upload_chunk': {},
   'kb.file.upload_complete': { file: { upload_id: 'u1', final_path: 'p', file_hash: 'h', file_name: 'a.pdf', size: 3 } },
@@ -83,6 +85,8 @@ test('30.8 doc/task/upload/download/search 方法名与参数组装逐一断言'
   await api.getDoc('d1');
   await api.reparseDoc('d1');
   await api.cancelParse('t1');
+  await api.deleteDoc('d1');
+  await api.batchDeleteDocs(['d1']);
   await api.initUpload({ kb_id: 'k1', file_name: 'a.pdf', size: 3, file_hash: 'h' });
   await api.uploadChunk({ upload_id: 'u', offset: 0, data_base64: 'AA==' });
   await api.completeUpload('u');
@@ -95,6 +99,8 @@ test('30.8 doc/task/upload/download/search 方法名与参数组装逐一断言'
     { method: 'kb.doc.get', params: { id: 'd1' } },
     { method: 'kb.doc.reparse', params: { doc_id: 'd1' } },
     { method: 'kb.doc.cancel_parse', params: { task_id: 't1' } },
+    { method: 'kb.doc.delete', params: { id: 'd1' } },
+    { method: 'kb.doc.batch_delete', params: { ids: ['d1'] } },
     { method: 'kb.doc.upload', params: { kb_id: 'k1', file_name: 'a.pdf', size: 3, file_hash: 'h' } },
     { method: 'kb.file.upload_chunk', params: { upload_id: 'u', offset: 0, data_base64: 'AA==' } },
     { method: 'kb.file.upload_complete', params: { upload_id: 'u' } },
@@ -104,6 +110,7 @@ test('30.8 doc/task/upload/download/search 方法名与参数组装逐一断言'
     { method: 'kb.search.test', params: { kb_id: 'k1', query: 'q', top_k: 5 } },
   ]);
   assert.equal((await api.listDocs('k1'))[0].id, 'd1');
+  assert.equal((await api.batchDeleteDocs(['d1']))[0].ok, true);
   assert.equal((await api.completeUpload('u')).final_path, 'p');
   assert.equal((await api.downloadChunk({ path: 'p', offset: 0, limit: 100 })).eof, true);
   assert.equal((await api.taskProgress({ task_ids: [], kb_id: 'k1' }))[0].status, 'completed');
