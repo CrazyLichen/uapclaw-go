@@ -112,7 +112,8 @@ func TestWorkerEnqueue_状态机(t *testing.T) {
 	if err != nil || status != string(TaskStatusQueued) {
 		t.Fatalf("enqueue 漂移: %v %v", status, err)
 	}
-	// 二次入队幂等。
+	// 二次入队幂等（须在 runner 置 RUNNING 前发起——异步竞态下
+	// RUNNING 任务不允许迁移回 QUEUED，等待放行会让本断言在 CI 慢机器上漂移）。
 	status, err = w.Enqueue(taskID)
 	if err != nil || status != string(TaskStatusQueued) {
 		t.Fatalf("幂等漂移: %v %v", status, err)
