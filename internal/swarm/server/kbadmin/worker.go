@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -195,8 +196,46 @@ func (w *ParseWorker) runOne(taskID string) {
 		w.syncDocStatus(doc.ID, "failed", err.Error())
 		return
 	}
+	// 30.4 enhance 后处理（spec §3）：主链成功 → enhance 子阶段（任务仍
+	// processing）→ 三子项收尾后 completed；enhance 不返回 error（子项
+	// 失败已降级落库），任务终态恒 completed
+	job.docName = doc.FileName
+	w.runEnhanceStage(task, job, env, ctx)
 	w.finishTask(task, "completed", "")
 	w.syncDocStatus(doc.ID, "completed", "")
+}
+
+// runEnhanceStage enhance 子阶段编排：extracting 时间线 enter → runEnhance →
+// exit（按 doc 三状态写 error 摘要或置空）。取消/主链失败路径不触发（spec §3）
+func (w *ParseWorker) runEnhanceStage(task *KBTask, job *ParseJob, env *pipelineEnv, ctx context.Context) {
+	if w.sink != nil {
+		w.sink.OnStageStart(job, "extracting")
+	}
+	runEnhance(ctx, job, env)
+	// 读取三状态判定子阶段成败摘要（stages_json.extracting.error）
+	errSummary := ""
+	if doc, err := w.store.Doc().Get(job.DocID); err == nil {
+		var failed []string
+		if doc.SummaryState == enhanceStateFailed {
+			failed = append(failed, "summary")
+		}
+		if doc.TagsState == enhanceStateFailed {
+			failed = append(failed, "tags")
+		}
+		if doc.QuestionsState == enhanceStateFailed {
+			failed = append(failed, "questions")
+		}
+		if len(failed) > 0 {
+			errSummary = "enhance failed subtasks: " + strings.Join(failed, ",")
+		}
+	}
+	if w.sink != nil {
+		if errSummary != "" {
+			w.sink.OnStageError(job, "extracting", errors.New(errSummary))
+		} else {
+			w.sink.OnStageEnd(job, "extracting")
+		}
+	}
 }
 
 // finishTask 终态落库 + 状态事件

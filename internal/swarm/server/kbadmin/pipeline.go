@@ -19,11 +19,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// ErrExtractingNotImplemented extracting 阶段唯一未实现分支（⤵️30.4，spec §1 拍板）
-var ErrExtractingNotImplemented = errors.New("extracting stage not implemented (30.4)")
-
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // ParseJob 单次解析任务执行上下文
