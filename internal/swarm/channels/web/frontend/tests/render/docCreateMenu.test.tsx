@@ -57,4 +57,20 @@ describe('DocCreateMenu 渲染', () => {
     render(<DocCreateMenu kbId="k1" onImported={() => undefined} error={{ message: 'dup', error_code: 'DOC_DUPLICATE' }} />);
     expect(screen.getByTestId('doc-create-error')).toHaveTextContent('重复');
   });
+
+  it('后端自由文本错误原样展示，不误走 i18n 键路径（启发式修复回归）', async () => {
+    const onImportUrl = vi.fn(async () => { throw new Error('duplicate'); });
+    render(<DocCreateMenu kbId="k1" onImported={() => undefined} onImportUrl={onImportUrl} />);
+    fireEvent.click(screen.getByTestId('doc-create-toggle'));
+    fireEvent.click(screen.getByTestId('doc-create-url-item'));
+    fireEvent.change(screen.getByTestId('doc-create-url-input'), { target: { value: 'https://example.com' } });
+    fireEvent.click(screen.getByTestId('doc-create-url-submit'));
+    await waitFor(() => expect(screen.getByTestId('doc-create-error')).toHaveTextContent('duplicate'));
+    expect(screen.getByTestId('doc-create-error')).not.toHaveTextContent('重复');
+  });
+
+  it('后端其他 error_code 原样展示码文本', () => {
+    render(<DocCreateMenu kbId="k1" onImported={() => undefined} error={{ message: '', error_code: 'KB_NOT_FOUND' }} />);
+    expect(screen.getByTestId('doc-create-error')).toHaveTextContent('KB_NOT_FOUND');
+  });
 });
