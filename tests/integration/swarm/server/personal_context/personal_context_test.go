@@ -22,9 +22,9 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	personal_context "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/personal_context"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	personal_context "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/personal_context"
 	personalcontext "github.com/uapclaw/uapclaw-go/internal/swarm/server/personal_context"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"

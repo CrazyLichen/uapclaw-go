@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	toolkits "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 )
 

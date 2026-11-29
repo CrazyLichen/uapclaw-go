@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	discovery16 "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
+	discovery16 "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	teamtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	agenttoolkits "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/tools"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"

@@ -8,9 +8,9 @@ package sessioninput
 
 import (
 	"context"
-	"strings"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"

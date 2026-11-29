@@ -9,7 +9,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	schema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
@@ -17,6 +16,7 @@ import (
 	saprompt "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/prompts"
 	sections "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/prompts/sections"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	toolkits "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 )
 
