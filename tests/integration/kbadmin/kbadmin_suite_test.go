@@ -110,10 +110,11 @@ func (s *KBAdminSuite) TestCreateListGetUpdateDelete_全链() {
 // TestNotImplemented_全族 测试未实现方法经 E2A 分发返回 KB_NOT_IMPLEMENTED。
 func (s *KBAdminSuite) TestNotImplemented_全族() {
 	methods := []string{
-		"kb.search.test", "kb.kb.pin", "kb.kb.statistics",
+		"kb.kb.pin", "kb.kb.statistics",
 	}
 	// 30.2 已摘除：kb.doc.list/get/reparse/cancel_parse、kb.task.progress/subscribe
 	// 30.6a 已摘除：kb.chunk.list/update/revisions/revert/delete/list_questions、kb.chunker.preview
+	// 30.6b 已摘除：kb.search.test
 	for _, method := range methods {
 		rid := s.env.Send(method, map[string]any{}, "", false)
 		resp := s.env.AwaitUnary(rid)
