@@ -6,6 +6,7 @@ import { kbAdminApi } from './api/kbAdminApi';
 import type { KBDocItem, KBTaskItem } from './api/kbAdminApi';
 import { DocListPanel } from './DocListPanel';
 import { DocUploadFlow } from './DocUploadFlow';
+import { DocDetailContent } from './DocDetailContent';
 import { SearchTestPanel } from './SearchTestPanel';
 import { kbTaskEventStore } from './taskEventStore';
 import { activeTasksOf } from './docListPresentation';
@@ -25,6 +26,7 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
   const [stageFilter, setStageFilter] = useState<DocStageFilter>('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState('');
+  const [openDocId, setOpenDocId] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -111,6 +113,12 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
     }
   }, [reload]);
 
+  if (openDocId) {
+    return (
+      <DocDetailContent kbId={kbId} docId={openDocId} onBack={() => { setOpenDocId(null); void reload(); }} />
+    );
+  }
+
   return (
     <div className="kb-detail flex h-full flex-col" data-testid="kb-detail">
       <div className="kb-detail__header flex items-center gap-2 border-b px-4 py-2">
@@ -132,7 +140,7 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
             onStageFilterChange={setStageFilter}
             onToggleSelect={toggleSelect}
             onToggleSelectAll={toggleSelectAll}
-            onOpenDoc={() => { /* 8b 接线：文档详情跳转（T12） */ }}
+            onOpenDoc={setOpenDocId}
             onCancelParse={handleCancelParse}
             onReparse={handleReparse}
             onBatchReparse={handleBatchReparse}
