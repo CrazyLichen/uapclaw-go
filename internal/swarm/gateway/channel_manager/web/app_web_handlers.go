@@ -3132,9 +3132,31 @@ func sessionProxyForward(wc *WebChannel, ac *routing.AgentClient, method string)
 		code := WsErrBadRequest
 		if c, ok := resp.Payload["code"].(string); ok && c != "" {
 			code = c
+		} else if c, ok := resp.Payload["error_code"].(string); ok && c != "" {
+			// kbadmin（30.1-30.6a）业务错误码形状：payload.error_code
+			// （KB_NOT_FOUND / CHUNK_REVISION_CONFLICT 等，设计文档 §7 错误码族）。
+			// 缺此分支业务码被折叠成 BAD_REQUEST，前端无法分流（30.6a
+			// gateway 侧集成测试首次暴露）。
+			code = c
 		} else if nested, ok := resp.Payload["error"].(map[string]any); ok {
 			if c, ok := nested["code"].(string); ok && c != "" {
 				code = c
+			}
+		}
+		// 附加上下文透传（如乐观锁冲突附 latest_revision）：payload 中
+		// error/error_code/code 之外的键并入 payload 下发
+		if len(resp.Payload) > 0 {
+			extra := make(map[string]any, len(resp.Payload))
+			for k, v := range resp.Payload {
+				switch k {
+				case "error", "code", "error_code":
+					continue
+				}
+				extra[k] = v
+			}
+			if len(extra) > 0 {
+				wc.sendResponse(ws, reqID, false, extra, errMsg, code)
+				return
 			}
 		}
 		wc.sendResponse(ws, reqID, false, nil, errMsg, code)

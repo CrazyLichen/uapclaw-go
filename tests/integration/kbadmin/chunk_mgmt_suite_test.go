@@ -1,0 +1,391 @@
+//go:build integration
+
+// Package kbadmin 30.6a 分块管理端点集成测试（gateway 侧真实 WS）。
+//
+// 跨子系统：swarm/gateway（AppGatewayServer 真实 WS 帧 + kb.* 薄转发）+
+// swarm/server（E2A 分发 + HandleKBRequest 前缀分支）+ swarm/server/kbadmin
+// （ChunkService 乐观锁/revision 台账 + ChunkDAO）+ core/retrieval/indexing
+// （ChromaBleveIndexer chunk 级操作真链 + TextChunker 试切）。真实链路：
+// 客户端 WS 拨号 /ws → kb.kb.create → 分帧上传 txt → 解析完成 →
+// kb.chunk.list/update/revisions/revert/delete + kb.chunker.preview。
+// embedding 用 httptest 本地端点（网络边界替身）；禁替身：不 mock 被测子系统。
+package kbadmin
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/suite"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
+	kbadminserver "github.com/uapclaw/uapclaw-go/internal/swarm/server"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
+	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// KBChunkMgmtSuite 30.6a gateway 侧真实 WS 全链（分块管理面）。
+type KBChunkMgmtSuite struct {
+	isuite.BaseIntegrationSuite
+	embedURL string
+	wsPort   int
+	dataDir  string
+	origWd   string
+	envBackup [][3]string
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// TestKBChunkMgmtSuite 套件入口。
+func TestKBChunkMgmtSuite(t *testing.T) {
+	suite.Run(t, new(KBChunkMgmtSuite))
+}
+
+// SetupSuite 隔离数据目录 + embedding 端点 + 进程内网关/server（30.3 套件同构）。
+func (s *KBChunkMgmtSuite) SetupSuite() {
+	s.BaseIntegrationSuite.SetupSuite()
+
+	// embedding 端点（网络边界替身）：按 input 数量回显固定向量
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{0.1, 0.2, 0.3, 0.4}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "model": "test-embed"})
+	}))
+	s.T().Cleanup(srv.Close)
+	s.embedURL = srv.URL
+
+	s.dataDir = s.T().TempDir()
+	wd, err := os.Getwd()
+	s.Require().NoError(err)
+	s.origWd = wd
+	s.Require().NoError(os.Chdir(s.dataDir))
+	s.Require().NoError(os.MkdirAll(filepath.Join(s.dataDir, "config"), 0o755))
+	s.Require().NoError(os.MkdirAll(filepath.Join(s.dataDir, "agent", "workspace"), 0o755))
+	yaml := fmt.Sprintf(`workspace:
+  path: %s
+models:
+  defaults: []
+`, s.dataDir)
+	s.Require().NoError(os.WriteFile(filepath.Join(s.dataDir, "config", "config.yaml"), []byte(yaml), 0o644))
+
+	s.saveAndSetenv("UAPCLAW_DATA_DIR", s.dataDir)
+	pathutil.ResetCache()
+	kbadminserver.ResetKBDomainForTest()
+
+	tr := transport.NewChannelTransport()
+	agentClient := routing.NewAgentClient(tr)
+	cfg, err := config.New("")
+	s.Require().NoError(err)
+	_, loadErr := cfg.Load()
+	s.Require().NoError(loadErr)
+	agentServer := server.NewAgentServer(cfg, tr)
+	s.Require().NoError(agentServer.Start(s.Ctx))
+
+	s.wsPort = s.pickFreePort()
+	s.saveAndSetenv("UAPCLAW_WEB_PORT", fmt.Sprintf("%d", s.wsPort))
+	pathutil.ResetCache()
+
+	gwServer, err := gateway.NewAppGatewayServer(cfg, agentClient)
+	s.Require().NoError(err)
+	s.Require().NoError(gwServer.Start(s.Ctx))
+	s.Require().NoError(kbWaitTCPReady(s.wsPort, 5*time.Second))
+}
+
+// TearDownSuite 还原工作目录与域单例。
+func (s *KBChunkMgmtSuite) TearDownSuite() {
+	_ = os.Chdir(s.origWd)
+	pathutil.ResetCache()
+	kbadminserver.ResetKBDomainForTest()
+	s.BaseIntegrationSuite.TearDownSuite()
+}
+
+// TestChunkMgmt全链 场景序列（spec 2026-11-29-30.6a §9 全部断言点）：
+// 建 KB → 上传解析 → list 正文回查 → update（正常+冲突+换文真验证）→
+// revisions → revert → 启停 → delete → preview 无状态 → sqlite provider 不支持。
+func (s *KBChunkMgmtSuite) TestChunkMgmt全链() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	// ① 建 KB（embedding 指向本地端点）
+	resp := s.wsRequest(conn, "req-create", "kb.kb.create", map[string]any{
+		"id": "it-chunk-kb", "name": "分块集成库", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL),
+	})
+	s.Require().True(resp.OK, "kb.kb.create 应成功: %v", resp.Payload)
+
+	// ① 分帧上传小 txt 并解析至 completed
+	txt := []byte("知识库管理面的分块管理集成测试内容。第一段讲乐观锁编辑与版本回滚的设计要点。" +
+		"第二段讲启停开关与检索过滤的语义边界。第三段讲正文回查与台账分层的数据契约。" +
+		"第四段补足长度确保切分出多个分块，块管理端点依赖已完成的解析产物。")
+	up := s.wsRequest(conn, "req-upload", "kb.doc.upload", map[string]any{
+		"kb_id": "it-chunk-kb", "file_name": "chunk_mgmt.txt",
+		"size": len(txt), "file_hash": kbSha256Hex(txt),
+	})
+	s.Require().True(up.OK, "kb.doc.upload 应成功: %v", up.Payload)
+	upload := up.Payload["upload"].(map[string]any)
+	uploadID := upload["upload_id"].(string)
+	resolved := upload["resolved_path"].(string)
+
+	const frameSize = 256
+	for off := 0; off < len(txt); off += frameSize {
+		end := off + frameSize
+		if end > len(txt) {
+			end = len(txt)
+		}
+		final := end >= len(txt)
+		fr := s.wsRequest(conn, fmt.Sprintf("req-chunk-%d", off), "kb.file.upload_chunk", map[string]any{
+			"upload_id": uploadID, "resolved_path": resolved,
+			"target_rel_path": "kb_chunk_mgmt_tmp/chunk_mgmt.txt",
+			"data":            kbB64(txt[off:end]), "final": final,
+		})
+		s.Require().True(fr.OK, "分帧 %d 落盘失败: %v", off, fr.Payload)
+	}
+	done := s.wsRequest(conn, "req-complete", "kb.file.upload_complete", map[string]any{"upload_id": uploadID})
+	s.Require().True(done.OK, "upload_complete 应成功: %v", done.Payload)
+	task := s.awaitKBStatus(conn, "it-chunk-kb", "completed", 60*time.Second)
+	docID, _ := task["doc_id"].(string)
+	s.Require().NotEmpty(docID)
+
+	// ② kb.chunk.list 正文回查：chunk 数>0、text 非空、enabled=true
+	resp = s.wsRequest(conn, "req-list", "kb.chunk.list", map[string]any{
+		"kb_id": "it-chunk-kb", "doc_id": docID, "offset": 0, "limit": 50,
+	})
+	s.Require().True(resp.OK, "chunk.list 应成功: %v", resp.Payload)
+	chunks := resp.Payload["chunks"].([]any)
+	s.Require().NotEmpty(chunks, "解析产物应有 chunk")
+	first := chunks[0].(map[string]any)
+	chunkID, _ := first["id"].(string)
+	s.Require().NotEmpty(chunkID)
+	originalText, _ := first["text"].(string)
+	s.Require().NotEmpty(originalText, "正文应从向量库回查非空")
+	s.Require().Equal(true, first["enabled"])
+
+	// ④ 冲突在前：带错误 revision → CHUNK_REVISION_CONFLICT + latest_revision
+	resp = s.wsRequest(conn, "req-conflict", "kb.chunk.update", map[string]any{
+		"chunk_id": chunkID, "kb_id": "it-chunk-kb", "text": "错误版本正文", "revision": 99,
+	})
+	s.Require().False(resp.OK)
+	s.Require().Equal("CHUNK_REVISION_CONFLICT", resp.Code, "业务错误码经 gateway code 透传")
+	s.Require().EqualValues(1, resp.Payload["latest_revision"], "冲突附最新 revision")
+
+	// ③ update 正常：revision 1 → 2
+	resp = s.wsRequest(conn, "req-update", "kb.chunk.update", map[string]any{
+		"chunk_id": chunkID, "kb_id": "it-chunk-kb", "text": "编辑后的分块正文内容", "revision": 1,
+	})
+	s.Require().True(resp.OK, "update 应成功: %v", resp.Payload)
+	chunk := resp.Payload["chunk"].(map[string]any)
+	s.Require().EqualValues(2, chunk["revision"])
+
+	// ⑤ 换文真验证：list 回查新文（向量库真替换）
+	resp = s.wsRequest(conn, "req-list2", "kb.chunk.list", map[string]any{
+		"kb_id": "it-chunk-kb", "doc_id": docID, "offset": 0, "limit": 50,
+	})
+	s.Require().True(resp.OK)
+	found := false
+	for _, c := range resp.Payload["chunks"].([]any) {
+		cm := c.(map[string]any)
+		if cm["id"] == chunkID {
+			found = true
+			s.Require().Equal("编辑后的分块正文内容", cm["text"], "向量库应已换文")
+		}
+	}
+	s.Require().True(found)
+
+	// ⑥ revisions：编辑前快照在列
+	resp = s.wsRequest(conn, "req-revs", "kb.chunk.revisions", map[string]any{"chunk_id": chunkID})
+	s.Require().True(resp.OK, "revisions 应成功: %v", resp.Payload)
+	revs := resp.Payload["revisions"].([]any)
+	s.Require().Len(revs, 1)
+	rev := revs[0].(map[string]any)
+	s.Require().Contains(rev["content_json"], originalText, "快照应含编辑前正文")
+
+	// ⑦ revert：target_revision=1 → revision 递增、正文回旧文
+	resp = s.wsRequest(conn, "req-revert", "kb.chunk.revert", map[string]any{
+		"chunk_id": chunkID, "target_revision": 1,
+	})
+	s.Require().True(resp.OK, "revert 应成功: %v", resp.Payload)
+	chunk = resp.Payload["chunk"].(map[string]any)
+	s.Require().EqualValues(3, chunk["revision"], "回滚等效一次编辑，revision 继续递增")
+	resp = s.wsRequest(conn, "req-list3", "kb.chunk.list", map[string]any{
+		"kb_id": "it-chunk-kb", "doc_id": docID, "offset": 0, "limit": 50,
+	})
+	s.Require().True(resp.OK)
+	for _, c := range resp.Payload["chunks"].([]any) {
+		cm := c.(map[string]any)
+		if cm["id"] == chunkID {
+			s.Require().Equal(originalText, cm["text"], "正文应回到旧文")
+		}
+	}
+
+	// ⑧ 启停：enabled=false → list 标记停用（正文不变）
+	resp = s.wsRequest(conn, "req-disable", "kb.chunk.update", map[string]any{
+		"chunk_id": chunkID, "kb_id": "it-chunk-kb", "revision": 3, "enabled": false,
+	})
+	s.Require().True(resp.OK, "启停应成功: %v", resp.Payload)
+	resp = s.wsRequest(conn, "req-list4", "kb.chunk.list", map[string]any{
+		"kb_id": "it-chunk-kb", "doc_id": docID, "offset": 0, "limit": 50,
+	})
+	s.Require().True(resp.OK)
+	for _, c := range resp.Payload["chunks"].([]any) {
+		cm := c.(map[string]any)
+		if cm["id"] == chunkID {
+			s.Require().Equal(false, cm["enabled"])
+			s.Require().NotEmpty(cm["text"], "启停不改正文")
+		}
+	}
+
+	// ⑨ delete：list 不再含该块；revisions 仍可查（历史保留）
+	resp = s.wsRequest(conn, "req-delete", "kb.chunk.delete", map[string]any{"chunk_id": chunkID})
+	s.Require().True(resp.OK, "delete 应成功: %v", resp.Payload)
+	resp = s.wsRequest(conn, "req-list5", "kb.chunk.list", map[string]any{
+		"kb_id": "it-chunk-kb", "doc_id": docID, "offset": 0, "limit": 50,
+	})
+	s.Require().True(resp.OK)
+	for _, c := range resp.Payload["chunks"].([]any) {
+		s.Require().NotEqual(chunkID, c.(map[string]any)["id"], "已删块不应再出现")
+	}
+	resp = s.wsRequest(conn, "req-revs2", "kb.chunk.revisions", map[string]any{"chunk_id": chunkID})
+	s.Require().True(resp.OK, "删除后历史应保留可查: %v", resp.Payload)
+	s.Require().Len(resp.Payload["revisions"].([]any), 3, "三次变更（编辑/回滚/启停）各留一条快照")
+
+	// ⑩ chunker.preview：无状态试切（多块返回；台账不变由本套件 KB 无新 chunk 佐证）
+	resp = s.wsRequest(conn, "req-preview", "kb.chunker.preview", map[string]any{
+		"text": "试切内容一。试切内容二。试切内容三。试切内容四。试切内容五。试切内容六。",
+		"chunk_size": 20, "chunk_overlap": 2,
+	})
+	s.Require().True(resp.OK, "preview 应成功: %v", resp.Payload)
+	s.Require().Greater(len(resp.Payload["chunks"].([]any)), 1, "长文本应切出多块")
+	resp = s.wsRequest(conn, "req-list6", "kb.chunk.list", map[string]any{
+		"kb_id": "it-chunk-kb", "doc_id": docID, "offset": 0, "limit": 50,
+	})
+	s.Require().True(resp.OK)
+	s.Require().Equal(len(chunks)-1, len(resp.Payload["chunks"].([]any)), "试切不落台账")
+}
+
+// TestChunkMgmt_sqliteProvider不支持 sqlite provider KB 的 chunk.update
+// → CHUNK_OP_UNSUPPORTED（provider 限制登记的真链断言）
+func (s *KBChunkMgmtSuite) TestChunkMgmt_sqliteProvider不支持() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	resp := s.wsRequest(conn, "req-create-sq", "kb.kb.create", map[string]any{
+		"id": "it-chunk-sq", "name": "分块集成库sqlite", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"},`+
+			`"store":{"provider":"sqlite"}}`, s.embedURL),
+	})
+	s.Require().True(resp.OK, "sqlite KB 创建应成功: %v", resp.Payload)
+
+	resp = s.wsRequest(conn, "req-sq-update", "kb.chunk.update", map[string]any{
+		"chunk_id": "ghost-sq", "kb_id": "it-chunk-sq", "text": "x", "revision": 1,
+	})
+	s.Require().False(resp.OK)
+	s.Require().Equal("CHUNK_OP_UNSUPPORTED", resp.Code,
+		"sqlite provider 应映射 CHUNK_OP_UNSUPPORTED: %v %s", resp.Payload, resp.Error)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// dial 拨号 /ws（真实 WS 客户端）。
+func (s *KBChunkMgmtSuite) dial() *websocket.Conn {
+	conn, _, err := websocket.DefaultDialer.Dial(
+		fmt.Sprintf("ws://127.0.0.1:%d/ws", s.wsPort), nil)
+	s.Require().NoError(err, "WS 拨号失败")
+	return conn
+}
+
+// wsRequest 发一元请求帧并等待同 id 响应帧（30.3 套件同款读循环纪律）。
+func (s *KBChunkMgmtSuite) wsRequest(conn *websocket.Conn, id, method string, params map[string]any) *wsFrame {
+	req := map[string]any{"type": "req", "id": id, "method": method, "params": params}
+	payload, err := json.Marshal(req)
+	s.Require().NoError(err)
+	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
+	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, payload))
+
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	for {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			s.FailNow("WS 读连接失败: " + err.Error())
+		}
+		var envelope map[string]any
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			continue
+		}
+		if t, _ := envelope["type"].(string); t != "res" && t != "response" && t != "" {
+			continue // 推送帧跳过
+		}
+		if envelope["id"] != id {
+			continue
+		}
+		frame := &wsFrame{}
+		_ = json.Unmarshal(raw, frame)
+		if frame.Error == "" {
+			if e, ok := envelope["error"].(string); ok {
+				frame.Error = e
+			}
+		}
+		return frame
+	}
+}
+
+// awaitKBStatus 轮询 kb.task.progress 至目标状态。
+func (s *KBChunkMgmtSuite) awaitKBStatus(conn *websocket.Conn, kbID, status string, timeout time.Duration) map[string]any {
+	s.T().Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		resp := s.wsRequest(conn, fmt.Sprintf("req-progress-%d", time.Now().UnixNano()), "kb.task.progress", map[string]any{"kb_id": kbID})
+		if resp.OK {
+			if tasks, ok := resp.Payload["tasks"].([]any); ok {
+				for _, t := range tasks {
+					task, _ := t.(map[string]any)
+					if st, _ := task["status"].(string); st == status {
+						return task
+					}
+				}
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.FailNow("轮询超时：任务未达 " + status)
+	return nil
+}
+
+// pickFreePort 空闲端口。
+func (s *KBChunkMgmtSuite) pickFreePort() int {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	s.Require().NoError(err)
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	return port
+}
+
+// saveAndSetenv 环境变量备份式设置。
+func (s *KBChunkMgmtSuite) saveAndSetenv(key, val string) {
+	orig, had := os.LookupEnv(key)
+	if had {
+		s.envBackup = append(s.envBackup, [3]string{key, orig, "1"})
+	} else {
+		s.envBackup = append(s.envBackup, [3]string{key, "", "0"})
+	}
+	_ = os.Setenv(key, val)
+}
