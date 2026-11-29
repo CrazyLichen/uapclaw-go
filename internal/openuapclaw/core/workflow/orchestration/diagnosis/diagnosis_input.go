@@ -1,6 +1,3 @@
-// Package diagnosis 诊断工作流编排域（领域三十一 ProblemDiagnosisWorkflow）。
-// 根包 core/workflow 为引擎；本子包承载诊断工作流的输入/状态定义、判定纯函数
-// 与节点/图装配（⤴️ 31.2-31.9）。runner（swarm/server/runtime）为本包消费方。
 package diagnosis
 
 // ──────────────────────────── 导入 ────────────────────────────

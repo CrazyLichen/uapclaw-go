@@ -227,3 +227,110 @@ func TestIsWorkflowMode_决策表(t *testing.T) {
 		})
 	}
 }
+
+// TestIsCodeProfileMode_决策表 code profile 族判定（含旧串弃用映射）。
+func TestIsCodeProfileMode_决策表(t *testing.T) {
+	cases := []struct {
+		name string
+		mode string
+		want bool
+	}{
+		{"新三段 agent code 常态", "agent.code.normal", true},
+		{"新三段 agent code 规划", "agent.code.plan", true},
+		{"新三段 team code 常态", "team.code.normal", true},
+		{"新三段 team code 规划", "team.code.plan", true},
+		{"旧串 code 经弃用映射命中", "code", true},
+		{"旧串 code.plan 经弃用映射命中", "code.plan", true},
+		{"work 族不命中", "agent.work.normal", false},
+		{"空串不命中", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := IsCodeProfileMode(c.mode); got != c.want {
+				t.Fatalf("IsCodeProfileMode(%q) = %v, want %v", c.mode, got, c.want)
+			}
+		})
+	}
+}
+
+// TestIsTeamPlanMode_决策表 Team Plan 两族判定（四 canonical）。
+func TestIsTeamPlanMode_决策表(t *testing.T) {
+	cases := []struct {
+		name string
+		mode string
+		want bool
+	}{
+		{"旧串 team.plan.normal", "team.plan.normal", true},
+		{"旧串 team.plan.code", "team.plan.code", true},
+		{"新三段 team.work.plan", "team.work.plan", true},
+		{"新三段 team.code.plan", "team.code.plan", true},
+		{"agent plan 不命中", "agent.work.plan", false},
+		{"team 常态不命中", "team.work.normal", false},
+		{"空串不命中", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := IsTeamPlanMode(c.mode); got != c.want {
+				t.Fatalf("IsTeamPlanMode(%q) = %v, want %v", c.mode, got, c.want)
+			}
+		})
+	}
+}
+
+// TestIsAgentMode_决策表 agent 工作族字面集合（含历史 bare plan/fast）。
+func TestIsAgentMode_决策表(t *testing.T) {
+	cases := []struct {
+		name string
+		mode string
+		want bool
+	}{
+		{"裸 agent", "agent", true},
+		{"历史 agent.plan", "agent.plan", true},
+		{"历史 agent.fast", "agent.fast", true},
+		{"历史裸 plan", "plan", true},
+		{"历史裸 fast", "fast", true},
+		{"新三段 work 常态", "agent.work.normal", true},
+		{"新三段 work 规划", "agent.work.plan", true},
+		{"大小写空白归一命中", " AGENT ", true},
+		{"code 族不命中", "agent.code.normal", false},
+		{"team 族不命中", "team.work.normal", false},
+		{"空串不命中", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := IsAgentMode(c.mode); got != c.want {
+				t.Fatalf("IsAgentMode(%q) = %v, want %v", c.mode, got, c.want)
+			}
+		})
+	}
+}
+
+// TestResolveNewCanonicalMode_三元组 三段解析（含 team.code 特拆与 plan 状态）。
+func TestResolveNewCanonicalMode_三元组(t *testing.T) {
+	cases := []struct {
+		name        string
+		raw         string
+		managerMode string
+		subMode     string
+		canonical   string
+		ok          bool
+	}{
+		{"agent work 常态", "agent.work.normal", "agent", "", "agent.work.normal", true},
+		{"agent work 规划", "agent.work.plan", "agent", "plan", "agent.work.plan", true},
+		{"team design", "team.design", "team", "", "team.design", true},
+		{"team code 常态", "team.code.normal", "code", "team", "team.code.normal", true},
+		{"agent code 常态", "agent.code.normal", "code", "normal", "agent.code.normal", true},
+		{"旧串经弃用映射解析", "agent.plan", "agent", "plan", "agent.work.plan", true},
+		{"未知串不命中", "bogus.mode", "", "", "", false},
+		{"空串不命中", "", "", "", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m, s, cn, ok := ResolveNewCanonicalMode(c.raw)
+			if ok != c.ok || m != c.managerMode || s != c.subMode || cn != c.canonical {
+				t.Fatalf("ResolveNewCanonicalMode(%q) = (%q,%q,%q,%v), want (%q,%q,%q,%v)",
+					c.raw, m, s, cn, ok, c.managerMode, c.subMode, c.canonical, c.ok)
+			}
+		})
+	}
+}
