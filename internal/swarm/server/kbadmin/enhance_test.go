@@ -13,6 +13,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	rembeddingpkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 )
 
 // ──────────────────────────── 测试助手 ────────────────────────────
@@ -168,7 +169,7 @@ func TestEnhanceSummaryAndTags_坏JSON(t *testing.T) {
 
 // TestEnhanceQuestions_成功逐chunk落库 30.4
 func TestEnhanceQuestions_成功逐chunk落库(t *testing.T) {
-	env, job, ids := newEnhanceJob(t, ParseKBConfig(""), 2)
+	env, job, ids := newEnhanceRealEnv(t, "")
 	client := newTestModel(t, func(string) (string, error) {
 		return "问题一\n问题二\n问题三\n", nil
 	})
@@ -185,7 +186,7 @@ func TestEnhanceQuestions_成功逐chunk落库(t *testing.T) {
 
 // TestEnhanceQuestions_单chunk失败其余照常 30.4：部分成功语义
 func TestEnhanceQuestions_单chunk失败其余照常(t *testing.T) {
-	env, job, ids := newEnhanceJob(t, ParseKBConfig(""), 2)
+	env, job, ids := newEnhanceRealEnv(t, "")
 	calls := 0
 	client := newTestModel(t, func(string) (string, error) {
 		calls++
@@ -244,7 +245,7 @@ func TestRunEnhance_全成功(t *testing.T) {
 	}
 	defer func() { enhanceLLMHook = old }()
 
-	env, job, ids := newEnhanceJob(t, ParseKBConfig(""), 2)
+	env, job, ids := newEnhanceRealEnv(t, "")
 	runEnhance(context.Background(), job, env)
 
 	doc := mustDoc(t, env, job.DocID)
@@ -328,5 +329,131 @@ func TestRunEnhance_LLM未装配三子项failed(t *testing.T) {
 	doc := mustDoc(t, env, job.DocID)
 	if doc.SummaryState != "failed" || doc.TagsState != "failed" || doc.QuestionsState != "failed" {
 		t.Fatalf("LLM 未装配三状态应 failed: %s/%s/%s", doc.SummaryState, doc.TagsState, doc.QuestionsState)
+	}
+}
+
+// ──────────────────────────── Task6 真链测试 ────────────────────────────
+
+// newEnhanceRealEnv sqlite provider 真链环境：真实 SQLite 台账 + 真向量库
+// （FTS5+vec）+ httptest embedding 端点（网络边界替身，worker_test 同款）
+func newEnhanceRealEnv(t *testing.T, enhanceCfg string) (*pipelineEnv, *ParseJob, []string) {
+	t.Helper()
+	embedURL := newFixedEmbeddingServer(t)
+	configJSON := `{"store":{"provider":"chroma"},"embedding":{"provider":"openai","model_name":"m","base_url":"` + embedURL + `","api_key":"k"}}` + enhanceCfg
+	st, err := OpenStore(filepath.Join(t.TempDir(), "kb.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	now := time.Now().Unix()
+	if err := st.KB().Create(&KBInfo{ID: "k1", Name: "kb", Type: "document",
+		ConfigJSON: configJSON, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("create kb: %v", err)
+	}
+	if err := st.Doc().Create(&KBDoc{ID: "d1", KBID: "k1", FileName: "doc.txt",
+		ParseStatus: "processing", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("create doc: %v", err)
+	}
+	ids := []string{"c0", "c1"}
+	for _, id := range ids {
+		if err := st.Chunk().CreateMeta(&KBChunkMeta{ID: id, DocID: "d1", KBID: "k1",
+			ChunkType: "text", Enabled: true, Revision: 1}); err != nil {
+			t.Fatalf("create chunk meta: %v", err)
+		}
+	}
+	factory := NewRetrievalKBFactory(t.TempDir())
+	if err := factory.CreateCollection(context.Background(), "k1", configJSON); err != nil {
+		t.Fatalf("create collection: %v", err)
+	}
+	cfg := ParseKBConfig(configJSON)
+	embedModel := rembeddingpkg.NewOpenAIEmbedding(rembeddingpkg.EmbeddingConfig{
+		ModelName: cfg.Embedding.ModelName, BaseURL: cfg.Embedding.BaseURL, APIKey: cfg.Embedding.APIKey})
+	chunks := []common.TextChunk{
+		{ID: "c0", Text: "chunk0 正文", DocID: "d1"},
+		{ID: "c1", Text: "chunk1 正文", DocID: "d1"},
+	}
+	job := &ParseJob{TaskID: "t1", DocID: "d1", KBID: "k1", KBType: "document",
+		Config: cfg, docName: "doc.txt", chunks: chunks}
+	return &pipelineEnv{store: st, kbFactory: factory, embedModel: embedModel}, job, ids
+}
+
+// countQuestionVectors 真链统计问题条目数（Bleve 稀疏半边——本地 chroma
+// 向量查询受 EF 限制返回空，仓内已知：CI 以 query_texts 变通）。
+// 问题条目 ID 形如 c0-gq1，按 -gq 后缀识别。
+func countQuestionVectors(t *testing.T, env *pipelineEnv, queryText string) int {
+	t.Helper()
+	sto := env.kbFactory.stores["k1"]
+	if sto == nil {
+		t.Fatalf("collection 未登记")
+	}
+	res, err := sto.SparseSearch(context.Background(), queryText, 100, nil)
+	if err != nil {
+		t.Fatalf("sparse search: %v", err)
+	}
+	n := 0
+	for _, r := range res {
+		if strings.Contains(r.ID, "-gq") {
+			n++
+		}
+	}
+	return n
+}
+
+// TestQuestionEntry_元数据 30.4：条目 ID/kind/chunk_id 纯函数断言（chroma
+// 侧 metadata 读受 EF 限制，仓内已知；真链写入见下一用例）
+func TestQuestionEntry_元数据(t *testing.T) {
+	job := &ParseJob{DocID: "d1", KBID: "k1"}
+	qc := questionEntry(job, "c0", "钱多久到账？", 1)
+	if qc.ID != "c0-gq1" {
+		t.Fatalf("条目 ID 应 chunkID-gq1, got %s", qc.ID)
+	}
+	if qc.DocID != "d1" || qc.Text != "钱多久到账？" {
+		t.Fatalf("DocID/Text 不符: %+v", qc)
+	}
+	if qc.Metadata["kind"] != "generated_question" || qc.Metadata["chunk_id"] != "c0" ||
+		qc.Metadata["doc_id"] != "d1" || qc.Metadata["kb_id"] != "k1" {
+		t.Fatalf("metadata 不符: %+v", qc.Metadata)
+	}
+}
+
+// TestBuildQuestionIndex_真链写入 30.4：真实 BuildIndex 后稀疏半边可查
+func TestBuildQuestionIndex_真链写入(t *testing.T) {
+	env, job, ids := newEnhanceRealEnv(t, "")
+	if err := buildQuestionIndex(context.Background(), env, job, ids[0], "钱多久到账？", 1); err != nil {
+		t.Fatalf("build question index: %v", err)
+	}
+	if n := countQuestionVectors(t, env, "到账"); n != 1 {
+		t.Fatalf("应有 1 条问题向量, got %d", n)
+	}
+}
+
+// TestCleanupGeneratedQuestions_重置JSON 30.4：DAO 半边重置（向量半边由
+// reparse embedStep DeleteIndex(docID) 双删——Task7 reparse 用例覆盖）
+func TestCleanupGeneratedQuestions_重置JSON(t *testing.T) {
+	env, job, ids := newEnhanceRealEnv(t, "")
+	for _, id := range ids {
+		m, _ := env.store.Chunk().GetMeta(id)
+		m.QuestionsJSON = `["旧问题"]`
+		_ = env.store.Chunk().UpdateMeta(m)
+	}
+	cleanupGeneratedQuestions(env, job)
+	for _, id := range ids {
+		if got := mustChunkMeta(t, env, id).QuestionsJSON; got != "[]" {
+			t.Fatalf("chunk %s QuestionsJSON 应重置, got %s", id, got)
+		}
+	}
+}
+
+// TestEnhanceQuestions_真链建向量 30.4：enhanceQuestions 成功路径逐条建向量条目
+func TestEnhanceQuestions_真链建向量(t *testing.T) {
+	env, job, _ := newEnhanceRealEnv(t, "")
+	client := newTestModel(t, func(string) (string, error) {
+		return "问题一\n问题二", nil
+	})
+	if state := enhanceQuestions(context.Background(), client, job, env); state != enhanceStateSucceeded {
+		t.Fatalf("state 应 succeeded, got %s", state)
+	}
+	if n := countQuestionVectors(t, env, "问题"); n != 4 { // 2 chunk × 2 问
+		t.Fatalf("问题向量应 2 条, got %d", n)
 	}
 }

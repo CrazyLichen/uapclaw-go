@@ -16,6 +16,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -39,6 +40,9 @@ const enhanceSummaryTruncate = 512
 // 调用方（worker.runOne）在 runPipeline 成功后调用；本函数不返回 error——
 // 子项失败已降级落库，任务终态由调用方照常置 completed（spec §3）。
 func runEnhance(ctx context.Context, job *ParseJob, env *pipelineEnv) {
+	// stale 清理（spec §7）：旧 QuestionsJSON 重置（向量半边由 reparse
+	// embedStep DeleteIndex(docID) 双删连带清理——buildQuestionIndex 注释）
+	cleanupGeneratedQuestions(env, job)
 	summaryState, tagsState, questionsState := enhanceStateNone, enhanceStateNone, enhanceStateNone
 	summaryText, tagsJSON := "", "[]"
 
@@ -113,6 +117,14 @@ func enhanceQuestions(ctx context.Context, client *llm.Model, job *ParseJob, env
 		}
 		qs := splitQuestionLines(resp, job.Config.Enhance.QuestionCount)
 		writeChunkQuestions(env, ch.ID, qs)
+		for seq, q := range qs {
+			if berr := buildQuestionIndex(ctx, env, job, ch.ID, q, seq+1); berr != nil {
+				logger.Error(logComponent).Str("chunk_id", ch.ID).Err(berr).
+					Str("question", q).Int("seq", seq+1).
+					Msg("kb enhance question index build failed")
+				state = enhanceStateFailed
+			}
+		}
 	}
 	return state
 }
@@ -256,3 +268,66 @@ func writeEnhanceResult(env *pipelineEnv, job *ParseJob,
 
 // enhanceLLMHook LLM 装配注入钩子（单测替换装配面；生产恒为 resolveEnhanceLLM）
 var enhanceLLMHook = resolveEnhanceLLM
+
+// buildQuestionIndex 单条问题向量条目（对齐 WK IndexInfo：Content=问题、
+// SourceID=chunkID-gqID、ChunkID 指原文——spec §6-4）。同 collection 不新建；
+// DocID 随条目入库（document_id 字段），重解析 embedStep 的 DeleteIndex(docID)
+// 双删通道会连带清理问句条目（spec §7 stale 清理的向量半边——不新增
+// DeleteByMetadata 侵入点，偏差 D-30-4-5）。
+func buildQuestionIndex(ctx context.Context, env *pipelineEnv, job *ParseJob,
+	chunkID, question string, seq int) error {
+	idx, err := env.kbFactory.CreateIndexer(ctx, job.KBID)
+	if err != nil {
+		return err
+	}
+	qc := questionEntry(job, chunkID, question, seq)
+	cfg := common.IndexConfig{IndexName: "kb_" + job.KBID + "_chunks",
+		IndexType: "vector", UseCaptionForImages: false}
+	success, err := idx.BuildIndex(ctx, []common.TextChunk{qc}, cfg, env.embedModel,
+		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))
+	if err != nil {
+		return err
+	}
+	if !success {
+		return fmt.Errorf("Failed to build generated question index")
+	}
+	return nil
+}
+
+// questionEntry 构造单条问题向量条目的 TextChunk（对齐 WK IndexInfo：
+// SourceID=chunkID-gqID、ChunkID 指原文——spec §6-4；纯函数便于元数据断言）
+func questionEntry(job *ParseJob, chunkID, question string, seq int) common.TextChunk {
+	return common.TextChunk{
+		ID:    fmt.Sprintf("%s-gq%d", chunkID, seq),
+		Text:  question,
+		DocID: job.DocID,
+		Metadata: map[string]any{
+			"kind":     "generated_question",
+			"chunk_id": chunkID,
+			"doc_id":   job.DocID,
+			"kb_id":    job.KBID,
+		},
+	}
+}
+
+// cleanupGeneratedQuestions stale 清理（spec §7，规避 WK #3867）DAO 半边：
+// 各 chunk QuestionsJSON 重置 "[]"。向量半边由重解析链 embedStep 的
+// DeleteIndex(docID) 双删连带清理（buildQuestionIndex 注释 D-30-4-5）。
+func cleanupGeneratedQuestions(env *pipelineEnv, job *ParseJob) {
+	metas, err := env.store.Chunk().ListByDoc(job.DocID)
+	if err != nil {
+		logger.Warn(logComponent).Str("doc_id", job.DocID).Err(err).
+			Msg("kb enhance cleanup list chunks failed")
+		return
+	}
+	for i := range metas {
+		if metas[i].QuestionsJSON == "" {
+			continue
+		}
+		metas[i].QuestionsJSON = "[]"
+		if err := env.store.Chunk().UpdateMeta(&metas[i]); err != nil {
+			logger.Warn(logComponent).Str("chunk_id", metas[i].ID).Err(err).
+				Msg("kb enhance cleanup questions reset failed")
+		}
+	}
+}
