@@ -104,7 +104,6 @@ func TestHandleKBRequest_未实现全族覆盖(t *testing.T) {
 		schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
 		schema.ReqMethodKBChunkGenerateQuestions,
-		schema.ReqMethodKBSearchTest,
 	}
 	for _, m := range methods {
 		resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r", ReqMethod: m, Params: []byte(`{}`)})
@@ -191,7 +190,6 @@ func TestBootstrapErrorResponse(t *testing.T) {
 	require.Equal(t, "r1", resp.RequestID)
 }
 
-
 // TestHandleKBRequest_Chunk族真链 chunk 族端点经分发真链可用
 // （冲突码附 latest_revision / 成功链 / list / preview / delete）
 func TestHandleKBRequest_Chunk族真链(t *testing.T) {
@@ -262,7 +260,7 @@ func TestHandleKBRequest_Chunk族真链(t *testing.T) {
 	// preview：无状态试切
 	resp = HandleKBRequest(d, &schema.AgentRequest{
 		RequestID: "r5", ReqMethod: schema.ReqMethodKBChunkerPreview,
-		Params:    []byte(`{"text":"一二三四五六七八九十重复内容重复内容重复内容","chunk_size":10,"chunk_overlap":2}`),
+		Params: []byte(`{"text":"一二三四五六七八九十重复内容重复内容重复内容","chunk_size":10,"chunk_overlap":2}`),
 	})
 	require.True(t, resp.OK, "preview: %v", resp.Payload)
 
@@ -286,4 +284,40 @@ func TestHandleKBRequest_ChunkNotFound(t *testing.T) {
 	})
 	require.False(t, resp.OK)
 	require.Equal(t, ErrCodeChunkNotFound, resp.Payload["error_code"])
+}
+
+// TestHandleKBRequest_SearchTest 30.6b：kb.search.test 分发全链
+func TestHandleKBRequest_SearchTest(t *testing.T) {
+	d := newTestDomain(t)
+	t.Cleanup(d.Stop)
+	// 种库 + 语料（真实 chroma collection）
+	require.NoError(t, d.KB.store.KB().Create(&KBInfo{ID: "kbc", Name: "n", Type: "document"}))
+	require.NoError(t, d.KB.kbFactory.CreateCollection(context.Background(), "kbc", "{}"))
+	origC, origK := chunkEmbedFactory, kbEmbedFactory
+	chunkEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	kbEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	t.Cleanup(func() { chunkEmbedFactory = origC; kbEmbedFactory = origK })
+	idx, err := d.KB.kbFactory.CreateIndexer(context.Background(), "kbc")
+	require.NoError(t, err)
+	ok, err := idx.BuildIndex(context.Background(), []common.TextChunk{
+		{ID: "hc1", Text: "检索测试语料退款", DocID: "d1",
+			Metadata: map[string]any{"kb_id": "kbc", "chunk_id": "hc1", "doc_id": "d1"}},
+	}, common.IndexConfig{IndexName: "kb_kbc_chunks", IndexType: "vector"}, &fakeSvcEmbed{})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// OK 路径
+	resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r1",
+		ReqMethod: schema.ReqMethodKBSearchTest,
+		Params:    []byte(`{"kb_id":"kbc","query":"检索测试语料退款","top_k":3}`)})
+	require.True(t, resp.OK, "%v", resp.Payload)
+	hits := resp.Payload["hits"].([]any)
+	require.NotEmpty(t, hits)
+
+	// KB 不存在
+	resp = HandleKBRequest(d, &schema.AgentRequest{RequestID: "r2",
+		ReqMethod: schema.ReqMethodKBSearchTest,
+		Params:    []byte(`{"kb_id":"nope","query":"x","top_k":3}`)})
+	require.False(t, resp.OK)
+	require.Equal(t, ErrCodeKBNotFound, resp.Payload["error_code"])
 }

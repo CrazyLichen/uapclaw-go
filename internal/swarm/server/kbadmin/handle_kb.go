@@ -445,10 +445,36 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), chunkErrCode(err))
 		}
 		return okResponse(request, map[string]any{"chunks": mustJSONAny(chunks)})
+	// ── 检索测试面（30.6b 摘除）──
+	case schema.ReqMethodKBSearchTest:
+		var p struct {
+			KBID                  string   `json:"kb_id"`
+			KBIDs                 []string `json:"kb_ids"`
+			Query                 string   `json:"query"`
+			TopK                  int      `json:"top_k"`
+			ScoreThreshold        *float64 `json:"score_threshold"`
+			Rerank                *bool    `json:"rerank"`
+			UseGeneratedQuestions *bool    `json:"use_generated_questions"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		hits, err := domain.Search.Test(context.Background(), SearchTestRequest{
+			KBID: p.KBID, KBIDs: p.KBIDs, Query: p.Query, TopK: p.TopK,
+			ScoreThreshold: p.ScoreThreshold, Rerank: p.Rerank,
+			UseGeneratedQuestions: p.UseGeneratedQuestions,
+		})
+		if err != nil {
+			if errors.Is(err, ErrKBNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"hits": mustJSONAny(hits)})
 	// 其余方法族：30.1 只注册不实现（spec D-30-1-2，30.6 各批摘除；
 	// 30.2 已摘除 kb.doc.list/get/reparse/cancel_parse 与 kb.task.progress/subscribe；
 	// 30.6a 已摘除 kb.chunk.list/update/revisions/revert/delete/list_questions
-	// 与 kb.chunker.preview）
+	// 与 kb.chunker.preview；30.6b 已摘除 kb.search.test）
 	case schema.ReqMethodKBKBPin, schema.ReqMethodKBKBMove,
 		schema.ReqMethodKBKBSetConfig, schema.ReqMethodKBKBStatistics,
 		schema.ReqMethodKBKBGenerateProfile,
@@ -458,8 +484,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		schema.ReqMethodKBDocBatchReparse,
 		schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
-		schema.ReqMethodKBChunkGenerateQuestions,
-		schema.ReqMethodKBSearchTest:
+		schema.ReqMethodKBChunkGenerateQuestions:
 		return notImplemented()
 	default:
 		return errorResponse(request, "未知的 kb 方法", ErrCodeKBInternal)
