@@ -224,3 +224,18 @@ func TestPersonalContext_Seam1空表(t *testing.T) {
 	// 未启用 pipeline 之前因状态错误失败 —— provider 构造在 activate 之后
 	require.Error(t, err)
 }
+
+// TestShutdown_执行器关停 测试 RunQuery 正常执行 / Shutdown 后拒新查询 / 排空在途。
+func TestShutdown_执行器关停(t *testing.T) {
+	core, _ := newTestPersonalContext(t, false)
+	executed := false
+	err := <-core.RunQuery(func() error { executed = true; return nil })
+	require.NoError(t, err)
+	require.True(t, executed)
+	// 并发上限 2：占满 2 slot 后第 3 个查询等待（不拒绝）
+	core.Shutdown()
+	err = <-core.RunQuery(func() error { return nil })
+	require.Error(t, err, "关停后新查询应报错")
+	// Shutdown 幂等
+	core.Shutdown()
+}

@@ -374,6 +374,10 @@ type PersonalContext struct {
 	embeddingBaseURL   string
 	embeddingAPIKey    string
 
+	// queryExecutor 查询执行器（Python self._query_executor，personal_context.py:446）
+	queryExecutor     *queryExecutor
+	queryExecutorOnce sync.Once
+
 	// providerFactories 工厂注入缝（构造参数）。
 	// ⤴️ 缝1(fetch 工厂缝)：对齐 Python personal_context.py:83 _PROVIDER_TYPES。
 	// 24.3b 回填：装配层注册 9 源工厂后删除本缝，见 spec「已知偏差」D-24.3a-1。
@@ -519,6 +523,7 @@ func NewPersonalContext(home string, providerFactories map[string]ContextFetchSe
 		invalidatedFetchRuns:     map[pipelineRunKey]struct{}{},
 		providerFactories:        providerFactories,
 		pipelineEmbedding:        pipelineEmbedding,
+		queryExecutor:            newQueryExecutor(),
 	}
 }
 
@@ -3251,11 +3256,21 @@ func (p *PersonalContext) AppendFetchServiceConfig(service *PersonalContextFetch
 	if err != nil {
 		return err
 	}
-	history, historyErr := p.readRunHistory(safeID)
+	var history []map[string]any
+	historyErr := <-p.RunQuery(func() error {
+		var err error
+		history, err = p.readRunHistory(safeID)
+		return err
+	})
 	if historyErr != nil {
 		return historyErr
 	}
-	cursor, cursorErr := p.readCursorForConfig(service)
+	var cursor map[string]any
+	cursorErr := <-p.RunQuery(func() error {
+		var err error
+		cursor, err = p.readCursorForConfig(service)
+		return err
+	})
 	if cursorErr != nil {
 		return cursorErr
 	}
@@ -3535,4 +3550,56 @@ func StatusForName(name string) (string, int) {
 	default:
 		return "CONTEXT_PROACTIVE_CONFIG_INVALID", StatusCodeContextProactiveConfigInvalid.Code()
 	}
+}
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// queryExecutor 查询执行器：2-slot 有界并发 + 可关停。
+// Python: personal_context.py:446 _query_executor（ThreadPoolExecutor max_workers=2）。
+// Python 以 run_in_executor 把阻塞磁盘读挪出事件循环；Go 侧 runQuery 在独立
+// goroutine 占 slot 执行，调用方 await 结果 chan（结构对齐 asyncio 用法）。
+type queryExecutor struct {
+	slots chan struct{}
+	done  chan struct{}
+	wg    sync.WaitGroup
+}
+
+// newQueryExecutor 创建查询执行器（max_workers=2）。
+func newQueryExecutor() *queryExecutor {
+	return &queryExecutor{slots: make(chan struct{}, 2), done: make(chan struct{})}
+}
+
+// RunQuery 在执行器内运行一个阻塞查询，返回结果 chan（Python: personal_context.py:808
+// _run_query —— loop.run_in_executor(self._query_executor, function, *args)）。
+// 关停后新查询立即报错（Python shutdown 后 submit 抛 RuntimeError）。
+func (p *PersonalContext) RunQuery(fn func() error) chan error {
+	result := make(chan error, 1)
+	select {
+	case <-p.queryExecutor.done:
+		result <- fmt.Errorf("query executor is shut down")
+		return result
+	default:
+	}
+	p.queryExecutor.wg.Add(1)
+	go func() {
+		defer p.queryExecutor.wg.Done()
+		defer func() { <-p.queryExecutor.slots }()
+		select {
+		case p.queryExecutor.slots <- struct{}{}:
+		case <-p.queryExecutor.done:
+			result <- fmt.Errorf("query executor is shut down")
+			return
+		}
+		result <- fn()
+	}()
+	return result
+}
+
+// Shutdown 关停查询执行器并等待在途查询完成。
+// Python: personal_context.py:814 shutdown（executor.shutdown() 默认 wait=True）。
+func (p *PersonalContext) Shutdown() {
+	p.queryExecutorOnce.Do(func() {
+		close(p.queryExecutor.done)
+	})
+	p.queryExecutor.wg.Wait()
 }
