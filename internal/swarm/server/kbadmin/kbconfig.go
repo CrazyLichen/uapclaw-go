@@ -20,6 +20,8 @@ const (
 	defaultQuestionCount = 3
 	// defaultQuestionCountMax 生成问题数上限（WK 上限 10）
 	defaultQuestionCountMax = 10
+	// defaultRetrievalIndexType 默认检索模式（对齐 embedStep 既有 vector 默认）
+	defaultRetrievalIndexType = "vector"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -36,6 +38,20 @@ type KBConfig struct {
 	Store StoreConfig `json:"store"`
 	// Enhance AI 增强配置（30.4）
 	Enhance EnhanceConfig `json:"enhance"`
+	// Retrieval 检索默认参数（30.6b：KB config 级默认，请求级可覆盖）
+	Retrieval RetrievalDefaults `json:"retrieval"`
+}
+
+// RetrievalDefaults 检索默认参数（30.6b spec §3：KB config 级默认，请求级可覆盖）
+type RetrievalDefaults struct {
+	// TopK 检索默认条数（0 = 内部回落 5）
+	TopK int `json:"top_k"`
+	// ScoreThreshold 相似度阈值（nil = 不限制）
+	ScoreThreshold *float64 `json:"score_threshold"`
+	// IndexType 检索模式：vector / bm25 / hybrid（默认 vector——对齐 embedStep 既有默认）
+	IndexType string `json:"index_type"`
+	// UseGeneratedQuestions 生成问题召回开关（默认 true；请求级参数临时覆盖）
+	UseGeneratedQuestions *bool `json:"use_generated_questions"`
 }
 
 // EnhanceConfig AI 增强（extracting 后处理）配置（30.4）
@@ -83,6 +99,9 @@ type EmbeddingEndpointConfig struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// boolPtr 布尔指针助手（检索段默认值构造）
+func boolPtr(v bool) *bool { return &v }
+
 // ParseKBConfig 解析 config_json；空/坏 JSON 回退默认（防御性：坏配置不让管理面挂死）
 func ParseKBConfig(raw string) KBConfig {
 	cfg := KBConfig{
@@ -90,6 +109,8 @@ func ParseKBConfig(raw string) KBConfig {
 		Chunker: ChunkerConfig{Type: defaultChunkerType,
 			ChunkSize: defaultChunkerChunkSize, ChunkOverlap: defaultChunkerChunkOverlap},
 		Enhance: EnhanceConfig{Enabled: true, QuestionCount: defaultQuestionCount},
+		Retrieval: RetrievalDefaults{IndexType: defaultRetrievalIndexType,
+			UseGeneratedQuestions: boolPtr(true)},
 	}
 	if raw == "" {
 		return cfg
@@ -115,6 +136,18 @@ func ParseKBConfig(raw string) KBConfig {
 	}
 	if parsed.Store.Provider != "" {
 		cfg.Store = parsed.Store
+	}
+	if parsed.Retrieval.TopK > 0 {
+		cfg.Retrieval.TopK = parsed.Retrieval.TopK
+	}
+	if parsed.Retrieval.ScoreThreshold != nil {
+		cfg.Retrieval.ScoreThreshold = parsed.Retrieval.ScoreThreshold
+	}
+	if parsed.Retrieval.IndexType != "" {
+		cfg.Retrieval.IndexType = parsed.Retrieval.IndexType
+	}
+	if parsed.Retrieval.UseGeneratedQuestions != nil {
+		cfg.Retrieval.UseGeneratedQuestions = parsed.Retrieval.UseGeneratedQuestions
 	}
 	// enhance 段：JSON 显式出现才覆盖（区分"未配"与"显式 0/关闭"——用指针探针）
 	if raw != "" {

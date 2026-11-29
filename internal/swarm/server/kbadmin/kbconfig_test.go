@@ -53,3 +53,35 @@ func TestParseKBConfig_Enhance段(t *testing.T) {
 		t.Fatalf("question_count=0 应落 0(关闭), got %d", cfg4.Enhance.QuestionCount)
 	}
 }
+
+// TestParseKBConfig_Retrieval段 30.6b：检索默认参数默认值/覆盖
+func TestParseKBConfig_Retrieval段(t *testing.T) {
+	// 空配置：index_type 默认 vector、use_generated_questions 默认 true、top_k 0
+	cfg := ParseKBConfig("")
+	if cfg.Retrieval.IndexType != "vector" || cfg.Retrieval.TopK != 0 {
+		t.Fatalf("默认 retrieval 配置不符: %+v", cfg.Retrieval)
+	}
+	if cfg.Retrieval.UseGeneratedQuestions == nil || !*cfg.Retrieval.UseGeneratedQuestions {
+		t.Fatalf("use_generated_questions 应默认 true: %+v", cfg.Retrieval.UseGeneratedQuestions)
+	}
+	if cfg.Retrieval.ScoreThreshold != nil {
+		t.Fatalf("score_threshold 应默认 nil(不限): %+v", cfg.Retrieval.ScoreThreshold)
+	}
+	// 显式覆盖
+	th := 0.42
+	cfg2 := ParseKBConfig(`{"retrieval":{"top_k":8,"score_threshold":0.42,"index_type":"hybrid","use_generated_questions":false}}`)
+	if cfg2.Retrieval.TopK != 8 || cfg2.Retrieval.IndexType != "hybrid" {
+		t.Fatalf("retrieval 覆盖失败: %+v", cfg2.Retrieval)
+	}
+	if cfg2.Retrieval.ScoreThreshold == nil || *cfg2.Retrieval.ScoreThreshold != th {
+		t.Fatalf("threshold 覆盖失败: %+v", cfg2.Retrieval.ScoreThreshold)
+	}
+	if cfg2.Retrieval.UseGeneratedQuestions == nil || *cfg2.Retrieval.UseGeneratedQuestions {
+		t.Fatalf("use_generated_questions=false 覆盖失败")
+	}
+	// 坏 JSON 回落默认
+	cfg3 := ParseKBConfig("{bad")
+	if cfg3.Retrieval.IndexType != "vector" {
+		t.Fatalf("坏 JSON retrieval 应回落默认")
+	}
+}
