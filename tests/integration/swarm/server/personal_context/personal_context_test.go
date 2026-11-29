@@ -24,7 +24,7 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	personal_context "github.com/uapclaw/uapclaw-go/internal/agentcore/harness/personal_context"
+	personal_context "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/personal_context"
 	personalcontext "github.com/uapclaw/uapclaw-go/internal/swarm/server/personal_context"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"

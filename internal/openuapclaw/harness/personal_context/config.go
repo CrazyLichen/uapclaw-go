@@ -1,7 +1,9 @@
 package personal_context
 
 import (
+	"encoding/json"
 	"fmt"
+	"github.com/google/uuid"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -106,6 +108,70 @@ type PersonalContextConfig struct {
 // CONTEXT_PROACTIVE_CONFIG_INVALID。
 func ConfigFromDict(config map[string]any) (*PersonalContextConfig, error) {
 	return ConfigFromDictWithModelPair(config, nil, nil)
+}
+
+// ConfigFromDictWithModelDicts 解析字典并解析内嵌 model_client/model_request 字典后再跑语义校验。
+// Python: config.py:384 from_dict 由 pydantic 一并解析 model_client/model_request 字典
+// （ClientID uuid4 缺省）；Go 侧 llm schema 结构独立，本入口承担 dict→struct 解析
+// （D-24.3-2 回收载体，Host 不摸 llm schema）。
+func ConfigFromDictWithModelDicts(value map[string]any) (*PersonalContextConfig, error) {
+	var client *llm.ModelClientConfig
+	var request *llm.ModelRequestConfig
+	if clientRaw, present := value["model_client"]; present && clientRaw != nil {
+		requestRaw, hasRequest := value["model_request"]
+		if !hasRequest || requestRaw == nil {
+			return nil, BuildError(StatusCodeContextProactiveConfigInvalid,
+				exception.WithParam("error_msg", "invalid PersonalContext configuration: model_client and model_request must be provided together"))
+		}
+		clientMap, clientOk := clientRaw.(map[string]any)
+		requestMap, requestOk := requestRaw.(map[string]any)
+		if !clientOk || !requestOk {
+			return nil, BuildError(StatusCodeContextProactiveConfigInvalid,
+				exception.WithParam("error_msg", "invalid PersonalContext configuration: model_client and model_request must be objects"))
+		}
+		var parseErr error
+		client, parseErr = parseModelClientDict(clientMap)
+		if parseErr != nil {
+			return nil, BuildError(StatusCodeContextProactiveConfigInvalid,
+				exception.WithParam("error_msg", fmt.Sprintf("invalid PersonalContext configuration: %v", parseErr)))
+		}
+		request, parseErr = parseModelRequestDict(requestMap)
+		if parseErr != nil {
+			return nil, BuildError(StatusCodeContextProactiveConfigInvalid,
+				exception.WithParam("error_msg", fmt.Sprintf("invalid PersonalContext configuration: %v", parseErr)))
+		}
+	}
+	return ConfigFromDictWithModelPair(value, client, request)
+}
+
+// parseModelClientDict 字典 → llm.ModelClientConfig（pydantic 解析等价：JSON 往返 + ClientID uuid4 缺省）。
+// Python: schema/config.py ModelClientConfig.client_id 默认 uuid4。
+func parseModelClientDict(raw map[string]any) (*llm.ModelClientConfig, error) {
+	encoded, marshalErr := json.Marshal(raw)
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+	var client llm.ModelClientConfig
+	if unmarshalErr := json.Unmarshal(encoded, &client); unmarshalErr != nil {
+		return nil, unmarshalErr
+	}
+	if client.ClientID == "" {
+		client.ClientID = uuid.New().String()
+	}
+	return &client, nil
+}
+
+// parseModelRequestDict 字典 → llm.ModelRequestConfig。
+func parseModelRequestDict(raw map[string]any) (*llm.ModelRequestConfig, error) {
+	encoded, marshalErr := json.Marshal(raw)
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+	var request llm.ModelRequestConfig
+	if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
+		return nil, unmarshalErr
+	}
+	return &request, nil
 }
 
 // ConfigFromDictWithModelPair 解析字典并注入模型配置对后再跑语义校验。

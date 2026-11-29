@@ -26,12 +26,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
-	corepc "github.com/uapclaw/uapclaw-go/internal/agentcore/harness/personal_context"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
-	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	corepc "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/personal_context"
 	"gopkg.in/yaml.v3"
 )
 
@@ -52,8 +49,8 @@ type PersonalContextHostAPI struct {
 	fetchRunStopLock mutex
 	// storedConfig 已加载的存储配置（Python self._stored_config；nil=未配置）
 	storedConfig map[string]any
-	// coreConfig Core 配置（Python self._config；Core 未迁恒 nil，D-24.3-2）
-	coreConfig any
+	// coreConfig Core 配置字典（Python self._config；nil=未配置）
+	coreConfig map[string]any
 	// errLang 错误语言（Python self._error_language）
 	errLang string
 	// cfgGo 全局配置读取面（Python get_config()/get_default_models() 全局，D-24.3-6）
@@ -382,58 +379,12 @@ func buildParsedCoreConfig(stored map[string]any) (*corepc.PersonalContextConfig
 	if herr != nil {
 		return nil, herr
 	}
-	var client *llmschema.ModelClientConfig
-	var request *llmschema.ModelRequestConfig
-	if clientRaw, hasClient := coreCandidate["model_client"].(map[string]any); hasClient {
-		requestRaw, hasRequest := coreCandidate["model_request"].(map[string]any)
-		if !hasRequest {
-			return nil, raiseHostError("model_client and model_request must be provided together", "", nil, "")
-		}
-		assignedClient, clientErr := parseModelClientConfig(clientRaw)
-		if clientErr != nil {
-			return nil, asHostError(clientErr, "", "", "")
-		}
-		client = assignedClient
-		assignedRequest, requestErr := parseModelRequestConfig(requestRaw)
-		if requestErr != nil {
-			return nil, asHostError(requestErr, "", "", "")
-		}
-		request = assignedRequest
-	}
-	parsed, parseErr := corepc.ConfigFromDictWithModelPair(coreCandidate, client, request)
+	// 模型对 dict 解析在 Core 内承担（D-24.3-2 回收：Host 不摸 llm schema）
+	parsed, parseErr := corepc.ConfigFromDictWithModelDicts(coreCandidate)
 	if parseErr != nil {
 		return nil, asHostError(parseErr, "", "", "")
 	}
 	return parsed, nil
-}
-
-// parseModelClientConfig 字典 → llm.ModelClientConfig（pydantic 解析等价：JSON 往返 + ClientID 缺省）。
-func parseModelClientConfig(raw map[string]any) (*llmschema.ModelClientConfig, error) {
-	encoded, marshalErr := json.Marshal(raw)
-	if marshalErr != nil {
-		return nil, marshalErr
-	}
-	var client llmschema.ModelClientConfig
-	if unmarshalErr := json.Unmarshal(encoded, &client); unmarshalErr != nil {
-		return nil, unmarshalErr
-	}
-	if client.ClientID == "" {
-		client.ClientID = uuid.New().String()
-	}
-	return &client, nil
-}
-
-// parseModelRequestConfig 字典 → llm.ModelRequestConfig。
-func parseModelRequestConfig(raw map[string]any) (*llmschema.ModelRequestConfig, error) {
-	encoded, marshalErr := json.Marshal(raw)
-	if marshalErr != nil {
-		return nil, marshalErr
-	}
-	var request llmschema.ModelRequestConfig
-	if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
-		return nil, unmarshalErr
-	}
-	return &request, nil
 }
 
 // buildCoreServiceConfig 从字典构建 Core 服务配置。
@@ -1017,7 +968,7 @@ func (h *PersonalContextHostAPI) Configure(stored map[string]any) *HostError {
 func (h *PersonalContextHostAPI) applyConfigurationLocked(candidate map[string]any, stored map[string]any, payload []byte, knownPreviousActive bool, knownStatus map[string]any, guardServiceID string) *HostError {
 	previous := h.coreConfig
 	previousStored := h.storedConfig
-	sameConfiguration := previous != nil && configsEquivalent(previous.(map[string]any), candidate)
+	sameConfiguration := previous != nil && configsEquivalent(previous, candidate)
 
 	previousActive := false
 	hasActiveFetch := false
@@ -1056,7 +1007,7 @@ func (h *PersonalContextHostAPI) applyConfigurationLocked(candidate map[string]a
 		return herr
 	}
 	disabling := previous != nil && !boolOr(candidate["collection_enabled"]) &&
-		(boolOr(previous.(map[string]any)["collection_enabled"]) || (sameConfiguration && shutdownPending))
+		(boolOr(previous["collection_enabled"]) || (sameConfiguration && shutdownPending))
 
 	// 运行中的采集轮不得被配置更新静默取消（host_api.py:874-885）
 	if previousActive && hasActiveFetch && !disabling {
@@ -1988,7 +1939,7 @@ func (h *PersonalContextHostAPI) RunFetch(serviceID any) (map[string]any, *HostE
 		reason := "state_invalid"
 		if h.coreConfig == nil {
 			reason = "not_configured"
-		} else if !boolOr(h.coreConfig.(map[string]any)["collection_enabled"]) {
+		} else if !boolOr(h.coreConfig["collection_enabled"]) {
 			reason = "collection_disabled"
 		}
 		return nil, raiseHostError("PersonalContext runtime is not running", "CONTEXT_PROACTIVE_STATE_INVALID", nil, reason)
@@ -2008,7 +1959,7 @@ func (h *PersonalContextHostAPI) RunFetch(serviceID any) (map[string]any, *HostE
 		if errors.As(err, &baseErr) && baseErr.Status().Name() == "CONTEXT_PROACTIVE_STATE_INVALID" {
 			if h.coreConfig == nil {
 				reason = "not_configured"
-			} else if !boolOr(h.coreConfig.(map[string]any)["collection_enabled"]) {
+			} else if !boolOr(h.coreConfig["collection_enabled"]) {
 				reason = "collection_disabled"
 			}
 		}
@@ -2219,8 +2170,7 @@ func (h *PersonalContextHostAPI) Start() *HostError {
 			}
 		}
 	}
-	configMap, _ := h.coreConfig.(map[string]any)
-	if configMap == nil || !boolOr(configMap["collection_enabled"]) {
+	if h.coreConfig == nil || !boolOr(h.coreConfig["collection_enabled"]) {
 		return nil // Python host_api.py:1980-1982
 	}
 	h.refreshErrorLanguage()
@@ -2240,8 +2190,7 @@ func (h *PersonalContextHostAPI) Start() *HostError {
 func (h *PersonalContextHostAPI) IsRuntimeEnabled() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	configMap, _ := h.coreConfig.(map[string]any)
-	return configMap != nil && boolOr(configMap["agent_use_enabled"])
+	return h.coreConfig != nil && boolOr(h.coreConfig["agent_use_enabled"])
 }
 
 // RegisterFetchProviderFactory 缝1 工厂注册透传（24.3b 装配 9 源 / 集成测试工厂）。
@@ -2282,7 +2231,7 @@ func (h *PersonalContextHostAPI) Stop(timeoutSeconds float64) *HostError {
 
 // restorePreviousLocked 失败候选配置后的恢复（Python _restore_previous，host_api.py:2036-2061）。
 // D-24.3-5：Core 委托点（deactivate/set_configuration/activate）空转态跳过。
-func (h *PersonalContextHostAPI) restorePreviousLocked(previous any, previousStored map[string]any, wasActive bool) *HostError {
+func (h *PersonalContextHostAPI) restorePreviousLocked(previous map[string]any, previousStored map[string]any, wasActive bool) *HostError {
 	if previous == nil {
 		h.coreConfig = nil
 		h.storedConfig = nil
@@ -2290,7 +2239,7 @@ func (h *PersonalContextHostAPI) restorePreviousLocked(previous any, previousSto
 	}
 	// Python host_api.py:2056-2059：set_configuration(previous) + 条件 activate_runtime
 	if h.core != nil {
-		corePrevious, coreErr := buildParsedCoreConfig(previous.(map[string]any))
+		corePrevious, coreErr := buildParsedCoreConfig(previous)
 		if coreErr != nil {
 			return coreErr
 		}
@@ -2298,7 +2247,7 @@ func (h *PersonalContextHostAPI) restorePreviousLocked(previous any, previousSto
 			return asHostError(setErr, "", "", "")
 		}
 	}
-	if wasActive && boolOr(previous.(map[string]any)["collection_enabled"]) {
+	if wasActive && boolOr(previous["collection_enabled"]) {
 		h.refreshEmbeddingConfiguration()
 		if h.core != nil {
 			if activateErr := h.core.ActivateRuntime(context.Background()); activateErr != nil {
