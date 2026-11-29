@@ -104,6 +104,8 @@ type SessionMessageModeClassifier interface {
 	IsTeamMode(mode string) bool
 	// IsPlanMode 是否计划模式
 	IsPlanMode(mode string) bool
+	// IsWorkflowMode 是否 workflow 族模式（判前缀 agent.workflow.，领域三十一）
+	IsWorkflowMode(mode string) bool
 }
 
 // SessionMessageMetadataProvider 会话元数据窄接口（偏差登记见文件头）。

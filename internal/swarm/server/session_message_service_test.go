@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -56,6 +57,9 @@ func (fakeModes) IsSingleAgentMode(m string) bool {
 }
 func (fakeModes) IsTeamMode(string) bool   { return false }
 func (fakeModes) IsPlanMode(m string) bool { return m == "plan" }
+func (fakeModes) IsWorkflowMode(m string) bool {
+	return strings.HasPrefix(m, "agent.workflow.")
+}
 
 // fakeMeta 元数据桩。
 type fakeMeta struct {
@@ -492,3 +496,14 @@ func (s *SessionMessageServiceSuite) enqueueParams() SessionMessageEnqueueParams
 }
 
 var _ = fmt.Sprintf // 保留 fmt 引用（测试内未直接用）
+
+// TestSchemaModeClassifier_IsWorkflowMode 适配器转发 schema.IsWorkflowMode。
+func TestSchemaModeClassifier_IsWorkflowMode(t *testing.T) {
+	c := schemaModeClassifier{}
+	if !c.IsWorkflowMode("agent.workflow.diagnosis") {
+		t.Fatal("诊断模式应命中 workflow 族")
+	}
+	if c.IsWorkflowMode("agent.work.normal") {
+		t.Fatal("单 agent 模式不应命中 workflow 族")
+	}
+}
