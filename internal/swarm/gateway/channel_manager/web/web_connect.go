@@ -707,6 +707,9 @@ func isFullPayloadEvent(eventName string) bool {
 		"chat.usage_metadata":       true,
 		"chat.usage_summary":        true,
 		"chat.file":                 true,
+		// kb.task.event（30.8）：kbadmin 解析进度推送，payload 携带 kb_task_event
+		// 透传给前端 taskEventStore（缺失会掉 pure-text 路径剥载荷）
+		"kb.task.event":             true,
 	}
 
 	if fullPayloadEvents[eventName] {
