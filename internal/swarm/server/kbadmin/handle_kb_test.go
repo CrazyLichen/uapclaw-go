@@ -95,9 +95,7 @@ func TestHandleKBRequest_未实现全族覆盖(t *testing.T) {
 	d := newTestDomain(t)
 	t.Cleanup(d.Stop)
 	methods := []schema.ReqMethod{
-		schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
-		schema.ReqMethodKBChunkGenerateQuestions,
 	}
 	for _, m := range methods {
 		resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r", ReqMethod: m, Params: []byte(`{}`)})

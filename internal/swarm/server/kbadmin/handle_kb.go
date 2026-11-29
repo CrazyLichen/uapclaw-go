@@ -641,9 +641,38 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
 		return okResponse(request, map[string]any{"kb": mustJSONValue(kb)})
-	case schema.ReqMethodKBDocRegenerateSummary,
-		schema.ReqMethodKBDocPreview,
-		schema.ReqMethodKBChunkGenerateQuestions:
+	// ── 补做链（30.6c 摘除）──
+	case schema.ReqMethodKBDocRegenerateSummary:
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		doc, err := domain.Doc.RegenerateSummary(context.Background(), p.ID)
+		if err != nil {
+			if errors.Is(err, ErrDocNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"doc": mustJSONValue(doc)})
+	case schema.ReqMethodKBChunkGenerateQuestions:
+		var p struct {
+			ChunkID string `json:"chunk_id"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		meta, err := domain.Chunk.GenerateQuestions(context.Background(), p.ChunkID)
+		if err != nil {
+			if errors.Is(err, ErrChunkNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeChunkNotFound)
+			}
+			return errorResponse(request, err.Error(), chunkErrCode(err))
+		}
+		return okResponse(request, map[string]any{"chunk": mustJSONValue(meta)})
+	case schema.ReqMethodKBDocPreview:
 		return notImplemented()
 	default:
 		return errorResponse(request, "未知的 kb 方法", ErrCodeKBInternal)
