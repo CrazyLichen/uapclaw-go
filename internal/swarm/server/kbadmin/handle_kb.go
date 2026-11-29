@@ -63,9 +63,11 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	if err != nil {
 		return nil, err
 	}
+	docSvc := NewDocService(store, kbFactory)
+	docSvc.SetUploadsRoot(filepath.Join(path.WorkspaceDir(), "kb_uploads"))
 	d := &Domain{
 		KB:          kbSvc,
-		Doc:         NewDocService(store, kbFactory),
+		Doc:         docSvc,
 		Chunk:       NewChunkService(store, kbFactory),
 		Search:      NewSearchService(store, kbFactory),
 		subscribers: make(map[string]struct{}),
@@ -553,10 +555,49 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
 		return okResponse(request, map[string]any{"results": mustJSONAny(items)})
+	// ── 文档导入面（30.6c 摘除）──
+	case schema.ReqMethodKBDocImportManual:
+		var p struct {
+			KBID     string `json:"kb_id"`
+			FileName string `json:"file_name"`
+			Content  string `json:"content"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		task, doc, err := domain.Doc.ImportManual(p.KBID, p.FileName, p.Content, domain.Doc.uploadsRoot)
+		if err != nil {
+			if errors.Is(err, ErrKBNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			if errors.Is(err, ErrDocDuplicate) {
+				return errorResponse(request, err.Error(), "DOC_DUPLICATE")
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"task": mustJSONValue(task), "doc": mustJSONValue(doc)})
+	case schema.ReqMethodKBDocImportURL:
+		var p struct {
+			KBID string `json:"kb_id"`
+			URL  string `json:"url"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		task, doc, err := domain.Doc.ImportURL(p.KBID, p.URL, domain.Doc.uploadsRoot)
+		if err != nil {
+			if errors.Is(err, ErrKBNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			if errors.Is(err, ErrDocDuplicate) {
+				return errorResponse(request, err.Error(), "DOC_DUPLICATE")
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"task": mustJSONValue(task), "doc": mustJSONValue(doc)})
 	case schema.ReqMethodKBKBMove,
 		schema.ReqMethodKBKBSetConfig,
 		schema.ReqMethodKBKBGenerateProfile,
-		schema.ReqMethodKBDocImportURL, schema.ReqMethodKBDocImportManual,
 		schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
 		schema.ReqMethodKBChunkGenerateQuestions:

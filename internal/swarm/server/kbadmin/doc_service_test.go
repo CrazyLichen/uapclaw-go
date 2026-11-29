@@ -2,6 +2,8 @@ package kbadmin
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,5 +90,60 @@ func TestSubmitParseTask_kb不存在拒单(t *testing.T) {
 	_ = os.WriteFile(fp, []byte("hello"), 0o644)
 	if _, _, err := svc.SubmitParseTask("no-such", "a.txt", fp, 5, ""); !errors.Is(err, ErrKBNotFound) {
 		t.Fatalf("期望 ErrKBNotFound, got %v", err)
+	}
+}
+
+// TestImportManual_落盘入队 30.6c：文本落盘 → 解析任务提交真链
+func TestImportManual_落盘入队(t *testing.T) {
+	svc, store, dir := newDocSvcWithStore(t)
+	_ = store.KB().Create(&KBInfo{ID: "kb-im", Name: "n", Type: "document"})
+	enqueue := make(chan string, 1)
+	svc.SetEnqueue(func(id string) { enqueue <- id })
+	svc.SetUploadsRoot(filepath.Join(dir, "kb_uploads"))
+
+	task, doc, err := svc.ImportManual("kb-im", "手册.txt", "手动导入的正文内容", filepath.Join(dir, "kb_uploads"))
+	if err != nil {
+		t.Fatalf("ImportManual: %v", err)
+	}
+	if task.ID == "" || doc.ID == "" {
+		t.Fatal("task/doc 应非空")
+	}
+	if _, err := os.Stat(doc.MetaJSON); err == nil {
+		t.Fatal("MetaJSON 应为 JSON 串而非路径")
+	}
+	select {
+	case id := <-enqueue:
+		if id != task.ID {
+			t.Fatalf("enqueue 任务不符: %s != %s", id, task.ID)
+		}
+	default:
+		t.Fatal("应入队")
+	}
+	// KB 不存在
+	if _, _, err := svc.ImportManual("nope", "x.txt", "c", dir); !errors.Is(err, ErrKBNotFound) {
+		t.Fatalf("应 ErrKBNotFound, got %v", err)
+	}
+}
+
+// TestImportURL_httptest 30.6c：httptest 边界替身拉取 → 落盘 → 任务提交
+func TestImportURL_httptest(t *testing.T) {
+	svc, store, dir := newDocSvcWithStore(t)
+	_ = store.KB().Create(&KBInfo{ID: "kb-iu", Name: "n", Type: "document"})
+	svc.SetUploadsRoot(filepath.Join(dir, "kb_uploads"))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html><body>网页正文抓取测试</body></html>"))
+	}))
+	defer srv.Close()
+
+	task, _, err := svc.ImportURL("kb-iu", srv.URL+"/page", filepath.Join(dir, "kb_uploads"))
+	if err != nil {
+		t.Fatalf("ImportURL: %v", err)
+	}
+	if task.ID == "" {
+		t.Fatal("task 应非空")
+	}
+	// 非 http(s) 拒绝
+	if _, _, err := svc.ImportURL("kb-iu", "ftp://x/y", dir); err == nil {
+		t.Fatal("ftp 应拒绝")
 	}
 }

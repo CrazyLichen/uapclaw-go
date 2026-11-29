@@ -2,14 +2,23 @@ package kbadmin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/attachments"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -35,6 +44,8 @@ type DocService struct {
 	cancelFn func(taskID string) bool
 	// kbFactory chunk 级向量操作接线（30.6c 删除链；具体类型直调同域拍板）
 	kbFactory *RetrievalKBFactory
+	// uploadsRoot 导入落盘根（30.6c ImportManual/ImportURL；与 UploadStore 同根惯例）
+	uploadsRoot string
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -43,6 +54,9 @@ type DocService struct {
 func NewDocService(store *Store, kbFactory *RetrievalKBFactory) *DocService {
 	return &DocService{store: store, kbFactory: kbFactory}
 }
+
+// SetUploadsRoot 注入导入落盘根（30.6c；NewDomain 装配期调用，与 UploadStore 同根）
+func (s *DocService) SetUploadsRoot(root string) { s.uploadsRoot = root }
 
 // SetEnqueue 注入任务唤醒回调（worker 装配期调用）
 func (s *DocService) SetEnqueue(fn func(taskID string)) { s.enqueue = fn }
@@ -272,4 +286,89 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// ImportManual 手动文本导入（30.6c spec §1 方案 A′）：文本落盘为 .txt →
+// 复用 SubmitParseTask 全管线（零重写解析链，与上传同管道）。
+// root 为落盘根（生产装配 WorkspaceDir()/kb_uploads，与 UploadStore 同根）。
+func (s *DocService) ImportManual(kbID, fileName, content string, root string) (*KBTask, *KBDoc, error) {
+	if _, err := s.store.KB().Get(kbID); err != nil {
+		return nil, nil, err
+	}
+	if fileName == "" {
+		fileName = "manual_" + uuid.NewString()[:8] + ".txt"
+	}
+	if filepath.Ext(fileName) == "" {
+		fileName += ".txt"
+	}
+	dir := filepath.Join(root, "manual", kbID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, nil, err
+	}
+	target := filepath.Join(dir, attachments.SafeUploadFilename(fileName, "manual"))
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		return nil, nil, err
+	}
+	sum := sha256.Sum256([]byte(content))
+	hash := hex.EncodeToString(sum[:])
+	return s.SubmitParseTask(kbID, filepath.Base(target), target, int64(len(content)), hash)
+}
+
+// ImportURL URL 导入（30.6c spec §1 拍板②方案 A）：net/http 拉取 → 落盘 →
+// 既有解析链（扩展名由 URL 路径推断，缺省 .html 走 13.14 Web parser）。
+// fetcher 为注入缝（单测 httptest；生产恒 httpDefaultFetcher——先例同
+// chunkEmbedFactory 追认④）。
+func (s *DocService) ImportURL(kbID, rawURL string, root string) (*KBTask, *KBDoc, error) {
+	if _, err := s.store.KB().Get(kbID); err != nil {
+		return nil, nil, err
+	}
+	body, ext, err := docURLFetcher(rawURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	name := fmt.Sprintf("url_%s%s", uuid.NewString()[:8], ext)
+	dir := filepath.Join(root, "manual", kbID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, nil, err
+	}
+	target := filepath.Join(dir, attachments.SafeUploadFilename(name, "url"))
+	if err := os.WriteFile(target, body, 0o644); err != nil {
+		return nil, nil, err
+	}
+	sum := sha256.Sum256(body)
+	hash := hex.EncodeToString(sum[:])
+	return s.SubmitParseTask(kbID, name, target, int64(len(body)), hash)
+}
+
+// docURLFetcher URL 抓取函数签名（注入缝）
+type docURLFetcherFunc func(rawURL string) (body []byte, ext string, err error)
+
+// docURLFetcher 生产实现：net/http 拉取；扩展名按 URL 路径推断，缺省 .html
+var docURLFetcher docURLFetcherFunc = func(rawURL string) ([]byte, string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, "", fmt.Errorf("非法 URL: %s", rawURL)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, "", fmt.Errorf("仅支持 http/https: %s", rawURL)
+	}
+	resp, err := http.Get(rawURL)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("URL 拉取失败: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 50<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	ext := strings.ToLower(filepath.Ext(u.Path))
+	switch ext {
+	case ".html", ".htm", ".md", ".txt", ".pdf", ".json":
+	default:
+		ext = ".html" // 缺省走 Web parser（13.14）
+	}
+	return body, ext, nil
 }

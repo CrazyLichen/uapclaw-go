@@ -76,12 +76,13 @@ func TestHandleKBRequest_GetNotFound(t *testing.T) {
 	require.Equal(t, ErrCodeKBNotFound, resp.Payload["error_code"])
 }
 
-// TestHandleKBRequest_未实现方法 测试 kb.doc.import_url 返回 KB_NOT_IMPLEMENTED
-// （30.5 已实现 kb.doc.upload，本用例改用 doc 族剩余未实现方法承载）
+// TestHandleKBRequest_未实现方法 测试剩余未实现方法返回 KB_NOT_IMPLEMENTED
+// （30.5 已实现 kb.doc.upload；30.6c 已摘除 doc.delete/batch/update/batch_reparse/
+// import_manual/import_url，本用例改用 preview 承载）
 func TestHandleKBRequest_未实现方法(t *testing.T) {
 	d := newTestDomain(t)
 	resp := HandleKBRequest(d, &schema.AgentRequest{
-		RequestID: "r1", ReqMethod: schema.ReqMethodKBDocImportURL, Params: []byte(`{}`),
+		RequestID: "r1", ReqMethod: schema.ReqMethodKBDocPreview, Params: []byte(`{}`),
 	})
 	require.False(t, resp.OK)
 	require.Equal(t, ErrCodeKBNotImplemented, resp.Payload["error_code"])
@@ -97,8 +98,6 @@ func TestHandleKBRequest_未实现全族覆盖(t *testing.T) {
 		schema.ReqMethodKBKBMove,
 		schema.ReqMethodKBKBSetConfig,
 		schema.ReqMethodKBKBGenerateProfile,
-		schema.ReqMethodKBDocImportURL,
-		schema.ReqMethodKBDocImportManual,
 		schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
 		schema.ReqMethodKBChunkGenerateQuestions,
