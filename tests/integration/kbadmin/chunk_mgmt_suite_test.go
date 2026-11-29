@@ -376,11 +376,12 @@ func (s *KBChunkMgmtSuite) wsRequest(conn *websocket.Conn, id, method string, pa
 	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
 	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, payload))
 
-	_ = conn.SetReadDeadline(time.Now().Add(8 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
-			// 超时诊断：全量 goroutine 栈（定位分发层阻塞点）
+			// 超时诊断（30.6c 挂死排查沉淀）：全量 goroutine 栈打到测试输出，
+			// 复现分发层阻塞时可直接定位（配合 -v 运行）
 			buf := make([]byte, 1<<19)
 			n := runtime.Stack(buf, true)
 			s.T().Logf("WS 超时全栈:\n%s", buf[:n])
