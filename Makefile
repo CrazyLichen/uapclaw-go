@@ -1,4 +1,4 @@
-.PHONY: build build-cli web-build clean test test-integration test-llm test-e2e test-all lint proto-gen release
+.PHONY: build build-cli web-build clean test test-integration test-llm test-e2e test-all lint proto-gen release mupdf-win64
 
 # 项目名称
 BINARY_NAME=uapclaw
@@ -67,7 +67,19 @@ RELEASE_STAGE := $(DIST_DIR)/stage
 RELEASE_LDFLAGS := -s -w $(LDFLAGS)
 WIN_CC ?= x86_64-w64-mingw32-gcc
 
-release: web-build
+# Windows 版 mupdf 静态库缓存（scripts/build-mupdf-win64.sh 交叉构建产出，
+# 对齐 Linux 侧 1.23.10 锚定版本；可 MUPDF_WIN64_DIR 覆盖缓存位置）
+MUPDF_WIN64_DIR ?= $(CURDIR)/third_party_cache/mupdf-win64
+MUPDF_WIN64_CFLAGS = -I$(MUPDF_WIN64_DIR)/include
+MUPDF_WIN64_LDFLAGS = -L$(MUPDF_WIN64_DIR)/lib -lmupdf -lmupdf-third -static
+
+# 交叉构建 Windows x64 版 mupdf 静态库（libmupdf.a + libmupdf-third.a + include/）。
+# 缓存已存在则跳过。依赖：gcc-mingw-w64-x86-64 / g++-mingw-w64-x86-64-posix
+mupdf-win64:
+	@test -f $(MUPDF_WIN64_DIR)/lib/libmupdf.a || bash scripts/build-mupdf-win64.sh $(MUPDF_WIN64_DIR)
+	@echo "Windows mupdf 静态库就绪：$(MUPDF_WIN64_DIR)/lib"
+
+release: web-build mupdf-win64
 	@echo "打包 uapclaw $(VERSION)（linux-amd64 / windows-amd64）..."
 	rm -rf $(DIST_DIR)
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/sqlite-vec/linux-amd64
@@ -76,9 +88,13 @@ release: web-build
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw ./cmd/uapclaw/
 	CGO_ENABLED=1 $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw-process ./cmd/uapclaw-process/
-	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WIN_CC) $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
+	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WIN_CC) \
+		CGO_CFLAGS="$(MUPDF_WIN64_CFLAGS)" CGO_LDFLAGS="$(MUPDF_WIN64_LDFLAGS)" \
+		$(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/uapclaw.exe ./cmd/uapclaw/
-	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WIN_CC) $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
+	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WIN_CC) \
+		CGO_CFLAGS="$(MUPDF_WIN64_CFLAGS)" CGO_LDFLAGS="$(MUPDF_WIN64_LDFLAGS)" \
+		$(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/uapclaw-process.exe ./cmd/uapclaw-process/
 	cp -r resources $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/
 	cp -r resources $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
