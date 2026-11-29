@@ -1539,7 +1539,7 @@ go test -cover -tags=!integration,!llm,!e2e ./...
 > **无上游 Python 对应物**——对标 Tencent/WeKnora 的 KB→文档→分块三层组织方式。检索/解析内核复用领域十三既有 `core/retrieval`（零侵入，唯一例外见 30.3）。📄 整体方案 `docs/superpowers/specs/2026-11-28-domain30-kb-admin-design.md`（用户逐节确认定稿）。
 > 已拍板：四层全量（KB/文档/分块/检索测试）· SimpleKB+MultiKB+GraphKB 全覆盖 · 全 WS 通信（gateway 薄转发 E2A，上传下载走分帧通道，零独立 HTTP 路由）· goroutine 池+SQLite 任务表+WS 推送 · 单用户全局共享 · 原文定位全量（pdf bbox + pdf.js 高亮）· 顺带补 CSV。
 > **⤵️ 延后登记**：FAQ/Wiki 库类型、KB 发布 MCP 端点、共享权限/多用户、PPT/EPUB/XMind 解析、docx 在线富渲染（见方案 §11）。
-> **30.2 回填登记**：extracting 执行体（LLM 摘要/标签/生成问题+生成问题向量条目）✅30.4 兑现 · MultiKB 聚合检索与 kb.chunk.list 分块正文回查 ⤵️30.6 · kb_task 推送前端消费 ⤵️30.8 · chunk 原文定位 locators_json 写入链 ✅30.3 兑现。
+> **30.2 回填登记**：extracting 执行体（LLM 摘要/标签/生成问题+生成问题向量条目）✅30.4 兑现 · kb.chunk.list 分块正文回查 ✅30.6a 兑现 · MultiKB 聚合检索 ⤵️30.6b · kb_task 推送前端消费 ⤵️30.8 · chunk 原文定位 locators_json 写入链 ✅30.3 兑现。
 
 | 步骤 | 状态 | 内容 | 产出 | 参考 |
 |------|------|------|------|------|
@@ -1548,7 +1548,8 @@ go test -cover -tags=!integration,!llm,!e2e ./...
 | 30.3 | ✅ | **source_locators 全量**：pdf 页码+bbox 坐标提取链、docx 段落号、字符区间；`retrieval` 包 parser/chunker 侧扩展（**唯一侵入点**，单独提交登记偏差）；chunk locators_json 落 DAO | `core/retrieval/indexing/processor/` | 方案 §8 |
 | 30.4 | ✅ | **CSV 解析 + AI 增强**：CSV 真链验证（13.13 ExcelParser 既有，不新增 parser）；extracting 后处理（enhance 子阶段，对齐 WeKnora post-process）；三状态字段 summary/tags/questions 独立成败+降级兜底；enhance_model 三级匹配装配；生成问题逐 chunk 落库+同 collection 独立向量条目（kind=generated_question）；stale 清理（WK #3867 规避）| 同上 | 方案 §9 |
 | 30.5 | ✅ | **WS 文件分帧通道**：上传（前端切帧→流式落盘→hash 校验→触发解析）/下载预览（反向流式→blob URL）；50MB 默认上限 + 流量控制/背压 | gateway 薄转发 + server 侧帧处理 | 方案 §5（30.5 已实施：B1 薄映射复用 file.upload_chunk 协议，X 边界止步安全落盘；触发解析 ⤵️30.2、前端 UI ⤵️30.8） |
-| 30.6 | ☐ | **检索测试 + 分块管理端点**：kb.search.test（topK/阈值/rerank/use_generated_questions 参数 + 召回来源徽标）；kb.chunk.update 乐观锁/revisions/revert/启停/删除（向量库先行→DAO，失败回滚）；kb.chunker.preview 无状态试切 | 同上 | 方案 §5 §7 |
+| 30.6a | ✅ | **分块管理端点（2026-11-29 交付，方案 B 拆分 a/b；spec `2026-11-29-domain30-30.6a-chunk-mgmt-design.md` §3 落点勘误=indexer 层 ChunkEditor）**：kb.chunk.list 正文回查/乐观锁 update（CHUNK_REVISION_CONFLICT 附最新 revision）/revisions/revert/启停/删除（向量库先行→DAO）；kb.chunker.preview 无状态试切；sqlite/milvus 映射 CHUNK_OP_UNSUPPORTED；gateway sessionProxyForward 业务错误码透传修复（error_code 被折叠 BAD_REQUEST 缺陷，集成测试首次暴露）；ChromaBleveIndexer.BuildIndex 向量键名缺陷修复 | `retrieval/indexing/indexer/chunk_ops.go` · `swarm/server/kbadmin/chunk_service.go` | 方案 §5 §7 |
+| 30.6b | ☐ | **检索测试端点**：kb.search.test（topK/阈值/rerank/use_generated_questions 参数 + 召回来源徽标；kb_ids 临时多库聚合直调 RetrieveMultiKBWithSource） | 同上 | 方案 §5 §7 · spec `2026-11-29-domain30-30.6b-search-test-design.md` |
 | 30.7 | ☐ | **前端页签骨架**：features/knowledge 一级页签 + 知识库列表页（文件夹树/卡片/置顶/创建向导含试切预览面板） | `frontend/src/features/knowledge/` | 方案 §6 |
 | 30.8 | ☐ | **前端详情页**：文档列表（状态过滤/批量操作/拖拽上传/解析时间线/取消重解析）+ 检索测试面板 + 文档详情（分块列表/inline 编辑/版本历史 diff/生成问题管理/pdf.js bbox 高亮） | 同上 | 方案 §6 |
 | 30.9 | ☐ | **测试收口**：单测 ≥85%（状态机表驱动/乐观锁/hash 去重/分帧粘包断包，真实链路禁替身）+ 集成测试全链（WS→转发→kb_admin→retrieval→检索，过双层审计门禁）+ pdf.js e2e 隔离 | `tests/integration/` | 方案 §10 |
