@@ -218,4 +218,3 @@ func (s *TeamSkillRailsSystemSuite) TestTeamSkillEvolutionRail_RequestUserEvolut
 	s.Contains(*result.FollowupPrompt, "evolution_review_ref", "followup 应含审查引用流程")
 	s.Contains(*result.FollowupPrompt, "evolve_skill_experiences", "followup 应含提交流程")
 }
-
