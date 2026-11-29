@@ -66,6 +66,16 @@ type RetrievalKBFactory struct {
 	indexers map[string]indexer.Indexer
 }
 
+// KBStatistics 单个 KB 的聚合计数（列表页卡片统计）
+type KBStatistics struct {
+	// KBID 知识库 ID
+	KBID string `json:"kb_id"`
+	// DocCount 文档数
+	DocCount int64 `json:"doc_count"`
+	// ChunkCount 分块数
+	ChunkCount int64 `json:"chunk_count"`
+}
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewKBService 构造 KBService
@@ -381,6 +391,44 @@ func (s *KBService) Pin(id string, pinned bool) (*KBInfo, error) {
 		return nil, err
 	}
 	return kb, nil
+}
+
+// Statistics 按 KB 聚合文档数与分块数（无文档 KB 也出零值条目；单次调用供列表页整页取全）
+func (s *KBService) Statistics() ([]KBStatistics, error) {
+	kbs, err := s.store.KB().List()
+	if err != nil {
+		return nil, err
+	}
+	type countRow struct {
+		KBID  string
+		Count int64
+	}
+	var docRows, chunkRows []countRow
+	if err := s.store.DB().Model(&KBDoc{}).
+		Select("kb_id, count(*) as count").Group("kb_id").
+		Scan(&docRows).Error; err != nil {
+		return nil, err
+	}
+	if err := s.store.DB().Model(&KBChunkMeta{}).
+		Select("kb_id, count(*) as count").Group("kb_id").
+		Scan(&chunkRows).Error; err != nil {
+		return nil, err
+	}
+	docCount := map[string]int64{}
+	for _, r := range docRows {
+		docCount[r.KBID] = r.Count
+	}
+	chunkCount := map[string]int64{}
+	for _, r := range chunkRows {
+		chunkCount[r.KBID] = r.Count
+	}
+	stats := make([]KBStatistics, 0, len(kbs))
+	for _, kb := range kbs {
+		stats = append(stats, KBStatistics{
+			KBID: kb.ID, DocCount: docCount[kb.ID], ChunkCount: chunkCount[kb.ID],
+		})
+	}
+	return stats, nil
 }
 
 // Delete 删除知识库：MultiKB 引用检查 → 先删 collection 再删 DAO 行（固定顺序，spec §7 一致性）

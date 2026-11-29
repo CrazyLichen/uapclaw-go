@@ -95,7 +95,7 @@ func TestHandleKBRequest_未实现全族覆盖(t *testing.T) {
 	t.Cleanup(d.Stop)
 	methods := []schema.ReqMethod{
 		schema.ReqMethodKBKBMove,
-		schema.ReqMethodKBKBSetConfig, schema.ReqMethodKBKBStatistics,
+		schema.ReqMethodKBKBSetConfig,
 		schema.ReqMethodKBKBGenerateProfile,
 		schema.ReqMethodKBDocImportURL,
 		schema.ReqMethodKBDocImportManual, schema.ReqMethodKBDocUpdate,

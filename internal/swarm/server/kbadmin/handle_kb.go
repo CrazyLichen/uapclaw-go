@@ -491,8 +491,14 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
 		return okResponse(request, map[string]any{"kb": mustJSONValue(kb)})
+	case schema.ReqMethodKBKBStatistics:
+		stats, err := domain.KB.Statistics()
+		if err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"statistics": mustJSONAny(stats)})
 	case schema.ReqMethodKBKBMove,
-		schema.ReqMethodKBKBSetConfig, schema.ReqMethodKBKBStatistics,
+		schema.ReqMethodKBKBSetConfig,
 		schema.ReqMethodKBKBGenerateProfile,
 		schema.ReqMethodKBDocImportURL, schema.ReqMethodKBDocImportManual,
 		schema.ReqMethodKBDocUpdate,
