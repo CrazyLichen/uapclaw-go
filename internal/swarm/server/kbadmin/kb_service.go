@@ -182,7 +182,10 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 		ChunkSize:    cfg.Chunker.ChunkSize,
 		ChunkOverlap: cfg.Chunker.ChunkOverlap,
 	}
-	emb := kbEmbedFactory(cfg)
+	emb, err := kbEmbedFactory(cfg)
+	if err != nil {
+		return nil, err
+	}
 	opts := []knowledgebase.KnowledgeBaseOption{
 		knowledgebase.WithVectorStore(store),
 		knowledgebase.WithEmbedModel(emb),

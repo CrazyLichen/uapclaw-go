@@ -91,7 +91,7 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	hits := resp.Payload["hits"].([]any)
 	s.Require().NotEmpty(hits)
 	h0 := hits[0].(map[string]any)
-	s.Require().Equal("vector", h0["source"], "默认 index_type 应打 mode 级 vector 徽标")
+	s.Require().Equal("hybrid", h0["source"], "默认 index_type 应打 mode 级 hybrid 徽标")
 	s.Require().Equal(true, h0["enabled"])
 
 	// ② 双库 kb_ids 聚合：共享文本去重合并 + KbIDs 并集

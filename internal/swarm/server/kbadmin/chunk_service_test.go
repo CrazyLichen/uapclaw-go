@@ -48,7 +48,7 @@ func newChunkSvc(t *testing.T) (*ChunkService, *Store) {
 	factory := NewRetrievalKBFactory(dir)
 	require.NoError(t, factory.CreateCollection(context.Background(), "kbc1", "{}")) // 默认 chroma provider
 	orig := chunkEmbedFactory
-	chunkEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	chunkEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
 	t.Cleanup(func() { chunkEmbedFactory = orig })
 	return NewChunkService(store, factory), store
 }

@@ -303,7 +303,11 @@ func (s *ChunkService) chunkEditor(ctx context.Context, kbID string) (indexer.Ch
 		return nil, nil, fmt.Errorf("%w: indexer %T", indexer.ErrChunkOpUnsupported, idx)
 	}
 	cfg, _ := s.kbFactory.Config(kbID)
-	return editor, chunkEmbedFactory(cfg), nil
+	emb, err := chunkEmbedFactory(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return editor, emb, nil
 }
 
 // chunkIndexName kbadmin chunk collection 名约定（与 pipeline embedStep 同源）

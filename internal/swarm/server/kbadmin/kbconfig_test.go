@@ -58,7 +58,7 @@ func TestParseKBConfig_Enhance段(t *testing.T) {
 func TestParseKBConfig_Retrieval段(t *testing.T) {
 	// 空配置：index_type 默认 vector、use_generated_questions 默认 true、top_k 0
 	cfg := ParseKBConfig("")
-	if cfg.Retrieval.IndexType != "vector" || cfg.Retrieval.TopK != 0 {
+	if cfg.Retrieval.IndexType != "hybrid" || cfg.Retrieval.TopK != 0 {
 		t.Fatalf("默认 retrieval 配置不符: %+v", cfg.Retrieval)
 	}
 	if cfg.Retrieval.UseGeneratedQuestions == nil || !*cfg.Retrieval.UseGeneratedQuestions {
@@ -81,7 +81,7 @@ func TestParseKBConfig_Retrieval段(t *testing.T) {
 	}
 	// 坏 JSON 回落默认
 	cfg3 := ParseKBConfig("{bad")
-	if cfg3.Retrieval.IndexType != "vector" {
+	if cfg3.Retrieval.IndexType != "hybrid" {
 		t.Fatalf("坏 JSON retrieval 应回落默认")
 	}
 }

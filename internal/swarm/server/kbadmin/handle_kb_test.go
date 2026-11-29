@@ -197,7 +197,7 @@ func TestHandleKBRequest_Chunk族真链(t *testing.T) {
 
 	// 嵌入替身装配（外部 LLM API 边界）
 	orig := chunkEmbedFactory
-	chunkEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	chunkEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
 	t.Cleanup(func() { chunkEmbedFactory = orig })
 
 	// 种子 chunk（台账 + 向量库）
@@ -286,8 +286,8 @@ func TestHandleKBRequest_SearchTest(t *testing.T) {
 	require.NoError(t, d.KB.store.KB().Create(&KBInfo{ID: "kbc", Name: "n", Type: "document"}))
 	require.NoError(t, d.KB.kbFactory.CreateCollection(context.Background(), "kbc", "{}"))
 	origC, origK := chunkEmbedFactory, kbEmbedFactory
-	chunkEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
-	kbEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	chunkEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
+	kbEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
 	t.Cleanup(func() { chunkEmbedFactory = origC; kbEmbedFactory = origK })
 	idx, err := d.KB.kbFactory.CreateIndexer(context.Background(), "kbc")
 	require.NoError(t, err)
