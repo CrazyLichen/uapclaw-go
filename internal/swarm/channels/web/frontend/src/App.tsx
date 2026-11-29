@@ -35,6 +35,7 @@ import {
 import { SessionsPanel } from './components/SessionsPanel';
 import CronPanel from './components/CronPanel';
 import { watchCronExecutionSessions, watchCronRunUpdates } from './features/cron/cronSessionLive';
+import { KnowledgePage } from './features/knowledge';
 import { mergeCronRunUserSeed } from './features/cron/cronSeedMessage';
 import HeartbeatPanel from './components/HeartbeatPanel';
 import { ToolPanel } from './components/ToolPanel';
@@ -4893,6 +4894,11 @@ const showWorkspaceDivider = effectiveTeamAreaExpanded && !showConversationNotFo
                   }}
               />
             </div>
+          </div>
+        )}
+        {activeNav === 'knowledge' && (
+          <div className="chat-layout flex-1 flex min-h-0 overflow-hidden">
+            <KnowledgePage />
           </div>
         )}
         {(activeNav === 'settings' || (isSettingsNarrowViewport && sidebarPeek === 'settings' && !hasFixedSecondarySidebar)) && (

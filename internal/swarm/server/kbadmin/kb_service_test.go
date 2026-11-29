@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -248,4 +249,51 @@ func TestCreateKnowledgeBase_检索真链(t *testing.T) {
 	// 未登记 config 的 kbID 报错
 	_, err = factory.CreateKnowledgeBase(context.Background(), "nope", "document")
 	require.Error(t, err)
+}
+
+// TestKBService_Pin 置顶翻转：true→false，UpdatedAt 单调不回退
+func TestKBService_Pin(t *testing.T) {
+	svc := newTestService(t)
+	kb, err := svc.Create(context.Background(), "kb-pin", "测试库", "document", "{}", "/")
+	require.NoError(t, err)
+	updated, err := svc.Pin("kb-pin", true)
+	require.NoError(t, err)
+	require.True(t, updated.Pinned)
+	require.GreaterOrEqual(t, updated.UpdatedAt, kb.CreatedAt)
+	updated, err = svc.Pin("kb-pin", false)
+	require.NoError(t, err)
+	require.False(t, updated.Pinned)
+}
+
+// TestKBService_Pin_库不存在 测试不存在返回 ErrKBNotFound
+func TestKBService_Pin_库不存在(t *testing.T) {
+	svc := newTestService(t)
+	_, err := svc.Pin("nope", true)
+	require.ErrorIs(t, err, ErrKBNotFound)
+}
+
+// TestKBService_Statistics 按 KB 聚合文档/分块计数（无文档 KB 也出零值条目）
+func TestKBService_Statistics(t *testing.T) {
+	st := newTestStore(t)
+	svc, err := NewKBService(st, NewRetrievalKBFactory(t.TempDir()))
+	require.NoError(t, err)
+	_, err = svc.Create(context.Background(), "kb-s1", "A", "document", "{}", "/")
+	require.NoError(t, err)
+	_, err = svc.Create(context.Background(), "kb-s2", "B", "document", "{}", "/")
+	require.NoError(t, err)
+	now := time.Now().Unix()
+	require.NoError(t, st.Doc().Create(&KBDoc{ID: "d1", KBID: "kb-s1", FileName: "a.txt", ParseStatus: "completed", CreatedAt: now, UpdatedAt: now}))
+	require.NoError(t, st.Doc().Create(&KBDoc{ID: "d2", KBID: "kb-s1", FileName: "b.txt", ParseStatus: "pending", CreatedAt: now, UpdatedAt: now}))
+	require.NoError(t, st.Chunk().CreateMeta(&KBChunkMeta{ID: "c1", DocID: "d1", KBID: "kb-s1", ChunkType: "text", Enabled: true, Revision: 1}))
+	stats, err := svc.Statistics()
+	require.NoError(t, err)
+	require.Len(t, stats, 2)
+	byID := map[string]KBStatistics{}
+	for _, s := range stats {
+		byID[s.KBID] = s
+	}
+	require.Equal(t, int64(2), byID["kb-s1"].DocCount)
+	require.Equal(t, int64(1), byID["kb-s1"].ChunkCount)
+	require.Equal(t, int64(0), byID["kb-s2"].DocCount)
+	require.Equal(t, int64(0), byID["kb-s2"].ChunkCount)
 }
