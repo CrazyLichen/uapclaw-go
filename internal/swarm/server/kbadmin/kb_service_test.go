@@ -4,6 +4,8 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+
+	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -296,4 +298,50 @@ func TestKBService_Statistics(t *testing.T) {
 	require.Equal(t, int64(1), byID["kb-s1"].ChunkCount)
 	require.Equal(t, int64(0), byID["kb-s2"].DocCount)
 	require.Equal(t, int64(0), byID["kb-s2"].ChunkCount)
+}
+
+// TestKBMove_SetConfig_30.6c 移动 + 配置变更触发全库重解析
+func TestKBMove_SetConfig_配置变更重解析(t *testing.T) {
+	svc := newTestService(t)
+	_, err := svc.Create(context.Background(), "kb-mv", "n", "document", "{}", "/")
+	require.NoError(t, err)
+
+	// move：folder_path 更新
+	kb, err := svc.Move("kb-mv", "/新目录")
+	require.NoError(t, err)
+	require.Equal(t, "/新目录", kb.FolderPath)
+
+	// setConfig：坏 provider 拒绝
+	_, _, err = svc.SetConfig(context.Background(), "kb-mv",
+		`{"store":{"provider":"bad"}}`, nil)
+	require.Error(t, err)
+
+	// setConfig：合法配置 → DAO 更新 + factory 登记 + 全库重解析编排
+	reparsed := []string{}
+	_, items, err := svc.SetConfig(context.Background(), "kb-mv",
+		`{"chunker":{"chunk_size":200}}`, func(docID string) (*KBTask, error) {
+			reparsed = append(reparsed, docID)
+			return &KBTask{ID: "tk-" + docID}, nil
+		})
+	require.NoError(t, err)
+	got, err := svc.store.KB().Get("kb-mv")
+	require.NoError(t, err)
+	require.Contains(t, got.ConfigJSON, "chunk_size")
+	require.Len(t, items, 0, "无文档 KB 重解析列表为空")
+	if cfg, ok := svc.kbFactory.Config("kb-mv"); !ok || cfg.Chunker.ChunkSize != 200 {
+		t.Fatalf("factory 配置应刷新: %+v", cfg)
+	}
+	_ = reparsed
+}
+
+// TestGenerateProfile_无LLM报错 30.6c：LLM 未装配时明确报错
+func TestGenerateProfile_无LLM报错(t *testing.T) {
+	svc := newTestService(t)
+	_, err := svc.Create(context.Background(), "kb-gp", "n", "document", "{}", "/")
+	require.NoError(t, err)
+	orig := enhanceLLMHook
+	enhanceLLMHook = func(string) (*llm.Model, string) { return nil, "" }
+	t.Cleanup(func() { enhanceLLMHook = orig })
+	_, err = svc.GenerateProfile(context.Background(), "kb-gp")
+	require.Error(t, err)
 }

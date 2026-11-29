@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -468,4 +469,137 @@ func (s *KBService) checkMultiReferences(id string) error {
 		}
 	}
 	return nil
+}
+
+// Move KB 移动文件夹（30.6c；纯 DAO，collection 无目录语义）
+func (s *KBService) Move(id, folderPath string) (*KBInfo, error) {
+	kb, err := s.store.KB().Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if folderPath != "" {
+		kb.FolderPath = folderPath
+	}
+	kb.UpdatedAt = time.Now().Unix()
+	if err := s.store.KB().Update(kb); err != nil {
+		return nil, err
+	}
+	return kb, nil
+}
+
+// SetConfig 更新 KB 配置并触发全库重解析（30.6c 拍板①方案 B：config_json
+// 与 config.yaml 无关——前者是每库一份的 SQLite 台账配置，后者是全局应用
+// 配置；变更通知机制不适用，全库重解析为自建编排）。reparse 循环复用
+// DocService.Reparse 的建任务链（worker 池排队执行，embedStep 读 factory
+// 登记的新配置）；旧索引由 embedStep 先删后建替换（含旧 embedding 维度）。
+func (f *RetrievalKBFactory) RefreshConfig(kbID, configJSON string) KBConfig {
+	cfg := ParseKBConfig(configJSON)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.configs[kbID] = cfg
+	return cfg
+}
+
+// SetConfig 更新配置并触发全库重解析（30.6c 拍板①方案 B）。返回逐文档任务结果。
+func (s *KBService) SetConfig(ctx context.Context, id, configJSON string,
+	reparse func(docID string) (*KBTask, error)) (*KBInfo, []BatchItem, error) {
+	kb, err := s.store.KB().Get(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	// 解析合法性前置（坏配置拒绝落库——ParseKBConfig 防御性回退会吞错，这里显式校验）
+	if !json.Valid([]byte(configJSON)) {
+		return nil, nil, fmt.Errorf("config_json 非法 JSON")
+	}
+	if cfg := ParseKBConfig(configJSON); cfg.Store.Provider != "" &&
+		cfg.Store.Provider != "chroma" && cfg.Store.Provider != "sqlite" && cfg.Store.Provider != "milvus" {
+		return nil, nil, fmt.Errorf("未知存储 provider: %s", cfg.Store.Provider)
+	}
+	kb.ConfigJSON = configJSON
+	kb.UpdatedAt = time.Now().Unix()
+	if err := s.store.KB().Update(kb); err != nil {
+		return nil, nil, err
+	}
+	s.kbFactory.RefreshConfig(id, configJSON)
+	// 全库重解析：逐 doc 建任务（reparse 注入 DocService.Reparse，避依赖倒挂）
+	docs, err := s.store.Doc().ListByKB(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	items := make([]BatchItem, 0, len(docs))
+	for i := range docs {
+		if docs[i].ParseStatus == "processing" || docs[i].ParseStatus == "pending" {
+			items = append(items, BatchItem{ID: docs[i].ID, OK: false, Error: "解析进行中，跳过"})
+			continue
+		}
+		task, rerr := reparse(docs[i].ID)
+		if rerr != nil {
+			items = append(items, BatchItem{ID: docs[i].ID, OK: false, Error: rerr.Error()})
+			continue
+		}
+		items = append(items, BatchItem{ID: docs[i].ID, OK: true, TaskID: task.ID})
+	}
+	_ = ctx
+	return kb, items, nil
+}
+
+// GenerateProfile KB 描述 AI 生成（30.6c；复用 enhance LLM 装配与 summary
+// prompt，采样库内 chunk 正文拼接近原文——对齐 WeKnora generated_profile）
+func (s *KBService) GenerateProfile(ctx context.Context, id string) (*KBInfo, error) {
+	kb, err := s.store.KB().Get(id)
+	if err != nil {
+		return nil, err
+	}
+	cfg, _ := s.kbFactory.Config(id)
+	client, _ := enhanceLLMHook(cfg.Enhance.Model)
+	if client == nil {
+		return nil, fmt.Errorf("generate profile: enhance LLM 未装配（模型 %q 未命中）", cfg.Enhance.Model)
+	}
+	// 采样 chunk 正文（正文在向量库，经 ChunkEditor.GetChunk 回查；上限 20 块）
+	idx, err := s.kbFactory.CreateIndexer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	editor, ok := idx.(indexer.ChunkEditor)
+	if !ok {
+		return nil, fmt.Errorf("%w: indexer %T", indexer.ErrChunkOpUnsupported, idx)
+	}
+	metas, err := s.store.Chunk().ListByKB(id)
+	if err != nil {
+		return nil, err
+	}
+	var sb strings.Builder
+	count := 0
+	for i := range metas {
+		if count >= 20 {
+			break
+		}
+		ch, gerr := editor.GetChunk(ctx, "kb_"+id+"_chunks", metas[i].ID)
+		if gerr != nil {
+			continue
+		}
+		sb.WriteString(ch.Text)
+		sb.WriteString("\n")
+		count++
+	}
+	if count == 0 {
+		return nil, fmt.Errorf("generate profile: KB %s 无可采样 chunk", id)
+	}
+	resp, err := invokeText(ctx, client, RenderSummaryPrompt("中文", sb.String()[:min(len(sb.String()), enhanceSummaryLimit)]))
+	if err != nil {
+		return nil, err
+	}
+	var profile struct {
+		Summary string   `json:"summary"`
+		Topics  []string `json:"topics"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(resp)), &profile); err != nil {
+		return nil, err
+	}
+	kb.Description = profile.Summary
+	kb.UpdatedAt = time.Now().Unix()
+	if err := s.store.KB().Update(kb); err != nil {
+		return nil, err
+	}
+	return kb, nil
 }

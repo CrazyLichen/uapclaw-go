@@ -38,6 +38,13 @@ func (d *ChunkDAO) GetMeta(id string) (*KBChunkMeta, error) {
 	return &m, nil
 }
 
+// ListByKB 按 KB 全量列出分块（30.6c generateProfile 采样数据源）
+func (d *ChunkDAO) ListByKB(kbID string) ([]KBChunkMeta, error) {
+	var list []KBChunkMeta
+	err := d.db.Where("kb_id = ?", kbID).Find(&list).Error
+	return list, err
+}
+
 // ListByDoc 按文档列出分块
 func (d *ChunkDAO) ListByDoc(docID string) ([]KBChunkMeta, error) {
 	var list []KBChunkMeta

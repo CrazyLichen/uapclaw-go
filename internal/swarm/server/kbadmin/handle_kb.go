@@ -595,10 +595,53 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
 		return okResponse(request, map[string]any{"task": mustJSONValue(task), "doc": mustJSONValue(doc)})
-	case schema.ReqMethodKBKBMove,
-		schema.ReqMethodKBKBSetConfig,
-		schema.ReqMethodKBKBGenerateProfile,
-		schema.ReqMethodKBDocRegenerateSummary,
+	// ── KB 配置面（30.6c 摘除）──
+	case schema.ReqMethodKBKBMove:
+		var p struct {
+			ID         string `json:"id"`
+			FolderPath string `json:"folder_path"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		kb, err := domain.KB.Move(p.ID, p.FolderPath)
+		if err != nil {
+			if errors.Is(err, ErrKBNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"kb": mustJSONValue(kb)})
+	case schema.ReqMethodKBKBSetConfig:
+		var p struct {
+			ID         string `json:"id"`
+			ConfigJSON string `json:"config_json"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		kb, items, err := domain.KB.SetConfig(context.Background(), p.ID, p.ConfigJSON,
+			func(docID string) (*KBTask, error) { return domain.Doc.Reparse(docID) })
+		if err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"kb": mustJSONValue(kb), "results": mustJSONAny(items)})
+	case schema.ReqMethodKBKBGenerateProfile:
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		kb, err := domain.KB.GenerateProfile(context.Background(), p.ID)
+		if err != nil {
+			if errors.Is(err, ErrKBNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"kb": mustJSONValue(kb)})
+	case schema.ReqMethodKBDocRegenerateSummary,
 		schema.ReqMethodKBDocPreview,
 		schema.ReqMethodKBChunkGenerateQuestions:
 		return notImplemented()
