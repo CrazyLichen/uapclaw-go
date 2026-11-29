@@ -16,6 +16,10 @@ const (
 	defaultChunkerChunkSize = 500
 	// defaultChunkerChunkOverlap 默认块重叠
 	defaultChunkerChunkOverlap = 50
+	// defaultQuestionCount 每 chunk 生成问题数默认（WK question_count 对齐）
+	defaultQuestionCount = 3
+	// defaultQuestionCountMax 生成问题数上限（WK 上限 10）
+	defaultQuestionCountMax = 10
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -30,6 +34,19 @@ type KBConfig struct {
 	Embedding EmbeddingEndpointConfig `json:"embedding"`
 	// Store 向量存储 provider 配置（spec §9 分派；缺省 chroma）
 	Store StoreConfig `json:"store"`
+	// Enhance AI 增强配置（30.4）
+	Enhance EnhanceConfig `json:"enhance"`
+}
+
+// EnhanceConfig AI 增强（extracting 后处理）配置（30.4）
+type EnhanceConfig struct {
+	// Model enhance 用模型（config.yaml models.defaults 条目的 alias 或 model_name；
+	// 留空/未命中回落 is_default 条目——spec §5 三级匹配）
+	Model string `json:"model"`
+	// QuestionCount 每 chunk 生成问题数（默认 3，上限 10，0=关闭——WK QuestionGenerationConfig 对齐）
+	QuestionCount int `json:"question_count"`
+	// Enabled 生成问题开关（默认 true）
+	Enabled bool `json:"enabled"`
 }
 
 // StoreConfig 向量存储 provider 配置
@@ -72,6 +89,7 @@ func ParseKBConfig(raw string) KBConfig {
 		MaxFileMB: defaultMaxFileMB,
 		Chunker: ChunkerConfig{Type: defaultChunkerType,
 			ChunkSize: defaultChunkerChunkSize, ChunkOverlap: defaultChunkerChunkOverlap},
+		Enhance: EnhanceConfig{Enabled: true, QuestionCount: defaultQuestionCount},
 	}
 	if raw == "" {
 		return cfg
@@ -97,6 +115,30 @@ func ParseKBConfig(raw string) KBConfig {
 	}
 	if parsed.Store.Provider != "" {
 		cfg.Store = parsed.Store
+	}
+	// enhance 段：JSON 显式出现才覆盖（区分"未配"与"显式 0/关闭"——用指针探针）
+	if raw != "" {
+		var probe struct {
+			Enhance *struct {
+				Model         *string `json:"model"`
+				QuestionCount *int    `json:"question_count"`
+				Enabled       *bool   `json:"enabled"`
+			} `json:"enhance"`
+		}
+		if json.Unmarshal([]byte(raw), &probe) == nil && probe.Enhance != nil {
+			if probe.Enhance.Model != nil {
+				cfg.Enhance.Model = *probe.Enhance.Model
+			}
+			if probe.Enhance.Enabled != nil {
+				cfg.Enhance.Enabled = *probe.Enhance.Enabled
+			}
+			if probe.Enhance.QuestionCount != nil {
+				cfg.Enhance.QuestionCount = *probe.Enhance.QuestionCount
+				if cfg.Enhance.QuestionCount > defaultQuestionCountMax {
+					cfg.Enhance.QuestionCount = defaultQuestionCountMax
+				}
+			}
+		}
 	}
 	return cfg
 }
