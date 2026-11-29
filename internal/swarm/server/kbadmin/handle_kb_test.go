@@ -3,6 +3,7 @@ package kbadmin
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -148,18 +149,54 @@ func TestHandleKBRequest_TaskProgressFanout(t *testing.T) {
 	resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r",
 		ReqMethod: schema.ReqMethodKBTaskProgress, Params: []byte(`{"task_ids":["t1"]}`)})
 	require.True(t, resp.OK, "%v", resp.Payload)
-	// 提交解析任务的请求（upload_complete/reparse 等）会以 request.ChannelID 登记；
-	// 此处直调等价入口验证扇出可达
+	// kb.* 请求入口统一触达刷新（D-30-8-5）：上面 progress 请求的 ChannelID
+	// 已自动登记；换一个渠道直调等价入口验证扇出可达
 	d.registerTaskChannel("ch-1")
-	// 登记后事件扇出经注入的 push 函数可达
+	// 登记后事件扇出经注入的 push 函数可达（入口 progress 请求的空串渠道
+	// 也已登记，两个渠道各收一条；此处只断言 ch-1 的那条）
 	var got []TaskEvent
 	d.SetPushFunc(func(channelID string, e TaskEvent) {
-		require.Equal(t, "ch-1", channelID)
-		got = append(got, e)
+		if channelID == "ch-1" {
+			got = append(got, e)
+		}
 	})
 	d.Sink.EmitStatus(&ParseJob{TaskID: "t1", DocID: "d1", KBID: "kb-1"}, "completed", "")
 	require.Len(t, got, 1)
 	require.Equal(t, "t1", got[0].TaskID)
+}
+
+// TestRegisterTaskChannel_触达刷新与TTL清理 D-30-8-5：入口请求刷新 lastSeen；
+// cleanupStaleTaskChannels 剔除超龄渠道，刷新后渠道保留
+func TestRegisterTaskChannel_触达刷新与TTL清理(t *testing.T) {
+	d := newTestDomain(t)
+	t.Cleanup(d.Stop)
+	// kb.* 请求入口统一触达刷新
+	resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r",
+		ReqMethod: schema.ReqMethodKBTaskProgress, Params: []byte(`{}`)})
+	require.True(t, resp.OK)
+	d.subMu.Lock()
+	fresh := d.subscribers[""] // AgentRequest 无 ChannelID → 空串渠道
+	require.Contains(t, d.subscribers, "")
+	d.subMu.Unlock()
+	require.Greater(t, fresh, int64(0))
+
+	// 手工注入两个渠道：一个超龄、一个新鲜
+	d.subMu.Lock()
+	d.subscribers["stale"] = time.Now().Add(-taskChannelTTL - time.Minute).Unix()
+	d.subscribers["live"] = time.Now().Unix()
+	d.subMu.Unlock()
+	d.cleanupStaleTaskChannels(taskChannelTTL)
+	d.subMu.Lock()
+	require.NotContains(t, d.subscribers, "stale")
+	require.Contains(t, d.subscribers, "live")
+	require.Contains(t, d.subscribers, "")
+	d.subMu.Unlock()
+
+	// 剔除后该渠道不再收到扇出
+	var targets []string
+	d.SetPushFunc(func(channelID string, e TaskEvent) { targets = append(targets, channelID) })
+	d.Sink.EmitStatus(&ParseJob{TaskID: "t1", DocID: "d1", KBID: "kb-1"}, "completed", "")
+	require.NotContains(t, targets, "stale")
 }
 
 // TestHandleKBRequest_未知方法 测试分发 default 分支

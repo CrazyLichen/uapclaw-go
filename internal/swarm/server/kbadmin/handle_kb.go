@@ -32,6 +32,10 @@ const ErrCodeKBInvalidParams = "KB_CONFIG_INVALID"
 // stallScanThreshold 停滞扫描阈值（spec §3：仅标记不自动取消）
 const stallScanThreshold = 10 * time.Minute
 
+// taskChannelTTL 任务事件推送渠道注册表 TTL（30.8 D-30-8-5：超龄未触达剔除，
+// 与停滞扫描阈值同量级；活跃页面每次 reload 均发 kb.* 请求刷新，无感知）
+const taskChannelTTL = 10 * time.Minute
+
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // Domain kb_admin 域聚合（server 侧单点注入）
@@ -48,9 +52,10 @@ type Domain struct {
 	Worker *ParseWorker
 	// Sink 进度观察者（kb.task 推送源）
 	Sink *ProgressSink
-	// subscribers 任务事件推送渠道注册表（提交解析任务的请求自动登记，30.8 偏差）
+	// subscribers 任务事件推送渠道注册表（channelID → lastSeen Unix 秒；
+	// kb.* 请求入口触达刷新 + 周期扫描清理，30.8 D-30-8-5）
 	subMu       sync.Mutex
-	subscribers map[string]struct{}
+	subscribers map[string]int64
 	// push 推送函数（server 侧注入：事件 → WS 帧写出）
 	push func(channelID string, event TaskEvent)
 }
@@ -70,7 +75,7 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		Doc:         docSvc,
 		Chunk:       NewChunkService(store, kbFactory),
 		Search:      NewSearchService(store, kbFactory),
-		subscribers: make(map[string]struct{}),
+		subscribers: make(map[string]int64),
 	}
 	// 30.5 上传槽位表：落盘根目录置于 WorkspaceDir()/kb_uploads（既有
 	// isPathWithinUserDirs 边界内，file.upload_chunk 复用协议可直接写）；
@@ -96,6 +101,8 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		defer ticker.Stop()
 		for range ticker.C {
 			d.Sink.ScanStalled(stallScanThreshold)
+			// 渠道注册表周期清理（30.8 D-30-8-5）：超龄未触达的渠道剔除扇出名册
+			d.cleanupStaleTaskChannels(taskChannelTTL)
 		}
 	}()
 	d.Worker.Start()
@@ -113,8 +120,8 @@ func (d *Domain) Stop() {
 // SetPushFunc 注入推送函数（server 侧接线：事件 → WS 帧写出）
 func (d *Domain) SetPushFunc(fn func(channelID string, event TaskEvent)) { d.push = fn }
 
-// fanoutTaskEvent 事件扇出：逐已登记渠道经 push 发出（渠道在提交解析任务的
-// 请求内自动登记——30.8 偏差登记，原 kb.task.subscribe 显式注册已摘除）
+// fanoutTaskEvent 事件扇出：逐已登记渠道经 push 发出（渠道由 kb.* 请求入口
+// 触达刷新登记，D-30-8-5；原 kb.task.subscribe 显式注册已摘除）
 func (d *Domain) fanoutTaskEvent(event TaskEvent) {
 	d.subMu.Lock()
 	targets := make([]string, 0, len(d.subscribers))
@@ -141,6 +148,9 @@ func BootstrapErrorResponse(request *schema.AgentRequest) *schema.AgentResponse 
 // 对齐 repositories.HandleProjectRequest 写法：返回 *schema.AgentResponse，
 // 失败经 OK=false + payload.error_code 表达；由 server 侧薄适配写回。
 func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.AgentResponse {
+	// 渠道触达刷新（30.8 D-30-8-5）：任何 kb.* 请求证明该渠道活跃，
+	// 统一在入口刷新 lastSeen + 首次登记（含提交解析任务的请求）
+	domain.registerTaskChannel(request.ChannelID)
 	notImplemented := func() *schema.AgentResponse {
 		return errorResponse(request, "方法将在后续批次实现", ErrCodeKBNotImplemented)
 	}
@@ -221,7 +231,6 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return okResponse(request, map[string]any{"upload": mustJSONValue(slot)})
 	case schema.ReqMethodKBFileUploadComplete:
 		// 完成上传触发解析：登记推送渠道（30.8 偏差，替代 kb.task.subscribe）
-		domain.registerTaskChannel(request.ChannelID)
 		var p struct {
 			UploadID string `json:"upload_id"`
 		}
@@ -289,7 +298,6 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		return okResponse(request, map[string]any{"doc": mustJSONValue(doc)})
 	case schema.ReqMethodKBDocReparse:
-		domain.registerTaskChannel(request.ChannelID)
 		var p struct {
 			DocID string `json:"doc_id"`
 		}
@@ -539,7 +547,6 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		return okResponse(request, map[string]any{"doc": mustJSONValue(doc)})
 	case schema.ReqMethodKBDocBatchReparse:
-		domain.registerTaskChannel(request.ChannelID)
 		var p struct {
 			IDs []string `json:"ids"`
 		}
@@ -553,7 +560,6 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return okResponse(request, map[string]any{"results": mustJSONAny(items)})
 	// ── 文档导入面（30.6c 摘除）──
 	case schema.ReqMethodKBDocImportManual:
-		domain.registerTaskChannel(request.ChannelID)
 		var p struct {
 			KBID     string `json:"kb_id"`
 			FileName string `json:"file_name"`
@@ -574,7 +580,6 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		return okResponse(request, map[string]any{"task": mustJSONValue(task), "doc": mustJSONValue(doc)})
 	case schema.ReqMethodKBDocImportURL:
-		domain.registerTaskChannel(request.ChannelID)
 		var p struct {
 			KBID string `json:"kb_id"`
 			URL  string `json:"url"`
@@ -612,7 +617,6 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return okResponse(request, map[string]any{"kb": mustJSONValue(kb)})
 	case schema.ReqMethodKBKBSetConfig:
 		// 全库重解析编排：登记推送渠道（30.8 偏差，替代 kb.task.subscribe）
-		domain.registerTaskChannel(request.ChannelID)
 		var p struct {
 			ID         string `json:"id"`
 			ConfigJSON string `json:"config_json"`
