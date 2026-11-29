@@ -16557,3 +16557,10 @@ func providerOrService(provider string, serviceID string, s *ContextPipelineServ
 	}
 	return s.providerForService(serviceID)
 }
+
+// Size 返回队列 pending 计数（Python Queue.qsize 等价）。
+func (q *PipelineQueue) Size() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.pending
+}
