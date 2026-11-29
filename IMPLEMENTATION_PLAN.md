@@ -1539,7 +1539,7 @@ go test -cover -tags=!integration,!llm,!e2e ./...
 > **无上游 Python 对应物**——对标 Tencent/WeKnora 的 KB→文档→分块三层组织方式。检索/解析内核复用领域十三既有 `core/retrieval`（零侵入，唯一例外见 30.3）。📄 整体方案 `docs/superpowers/specs/2026-11-28-domain30-kb-admin-design.md`（用户逐节确认定稿）。
 > 已拍板：四层全量（KB/文档/分块/检索测试）· SimpleKB+MultiKB+GraphKB 全覆盖 · 全 WS 通信（gateway 薄转发 E2A，上传下载走分帧通道，零独立 HTTP 路由）· goroutine 池+SQLite 任务表+WS 推送 · 单用户全局共享 · 原文定位全量（pdf bbox + pdf.js 高亮）· 顺带补 CSV。
 > **⤵️ 延后登记**：FAQ/Wiki 库类型、KB 发布 MCP 端点、共享权限/多用户、PPT/EPUB/XMind 解析、docx 在线富渲染（见方案 §11）。
-> **30.2 回填登记**：extracting 执行体（LLM 摘要/标签/生成问题+生成问题向量条目）✅30.4 兑现 · kb.chunk.list 分块正文回查 ✅30.6a 兑现 · MultiKB 聚合检索 ✅30.6b 兑现（kb_ids 请求参数表达；实体化 30.7 拍板关闭——不做创建实体）· kb_task 推送前端消费 ⤵️30.8 · chunk 原文定位 locators_json 写入链 ✅30.3 兑现。
+> **30.2 回填登记**：extracting 执行体（LLM 摘要/标签/生成问题+生成问题向量条目）✅30.4 兑现 · kb.chunk.list 分块正文回查 ✅30.6a 兑现 · MultiKB 聚合检索 ✅30.6b 兑现（kb_ids 请求参数表达；实体化 30.7 拍板关闭——不做创建实体）· kb_task 推送前端消费 ✅30.8 兑现（gateway kb.task.event 事件帧 + taskEventStore）· chunk 原文定位 locators_json 写入链 ✅30.3 兑现。
 
 | 步骤 | 状态 | 内容 | 产出 | 参考 |
 |------|------|------|------|------|
@@ -1552,7 +1552,7 @@ go test -cover -tags=!integration,!llm,!e2e ./...
 | 30.6c | ✅ | **管理面收尾（2026-11-29 交付）**：kb.doc.delete/batch_delete（向量库先行→DAO，revision 历史保留）/update/batch_reparse/import_manual/import_url（落盘复用解析管线）/regenerate_summary + kb.chunk.generate_questions（复用 enhance 链）+ kb.kb.move/set_config（方案 B 全库重解析编排，坏 JSON/坏 provider 拒绝）/generate_profile；KB_NOT_IMPLEMENTED 仅剩 kb.doc.preview（预览数据面由 30.5 分帧下载承担）；⚠️ 集成发现 gateway 两层消息架构缺陷：kb.doc.delete 后同进程后续 kb.* 请求静默无响应（怀疑转发通道毒化，独立跟进项） | `kbadmin/doc_service.go` · `kbadmin/kb_service.go` · `kbadmin/regenerate.go` | 方案 §5 |
 | 30.6b | ✅ | **检索测试端点（2026-11-29 交付）**：kb.search.test 全参数（topK 真值链 请求→KB config→5/阈值/生成问题开关请求级覆盖/rerank 接收不生效=偏差 2）；徽标=生成问题逐条精确（metadata kind）+ vector/sparse/hybrid mode 级（偏差 1）；enabled=false 块编排层剔除（偏差 3）；kb_ids 临时多库聚合直调 RetrieveMultiKBWithSource（软失败对齐 gather 语义）；KBConfig 增 retrieval 默认段；factory.CreateKnowledgeBase（SimpleKB/GraphKB 双类型）；SearchService stub 摘除（规则 8 收口） | `kbadmin/search_service.go` · `kbadmin/kbconfig.go` · `kbadmin/kb_service.go` | 方案 §5 §7 · spec `2026-11-29-domain30-30.6b-search-test-design.md` |
 | 30.7 | ✅ | **前端页签骨架**：knowledge 一级页签 + 知识库列表页（三过滤视图[全部/置顶/最近，对齐 WeKnora]/卡片/置顶/创建向导含试切预览面板/详情占位）+ kb.kb.pin/kb.kb.statistics 摘除 | `frontend/src/features/knowledge/`；MultiKB 悬案 30.7 拍板关闭（不做创建实体，仅检索侧 kb_ids） | 方案 §6 · spec 2026-11-29-domain30-30.7 |
-| 30.8 | ☐ | **前端详情页**：文档列表（状态过滤/批量操作/拖拽上传/解析时间线/取消重解析）+ 检索测试面板 + 文档详情（分块列表/inline 编辑/版本历史 diff/生成问题管理/pdf.js bbox 高亮） | 同上 | 方案 §6 |
+| 30.8 | ✅ | **前端详情页**：文档列表（状态过滤/批量操作/拖拽上传/解析时间线/取消重解析）+ 检索测试面板 + 文档详情（分块列表/inline 编辑/版本历史 diff/生成问题管理/pdf.js bbox 高亮） | 同上 | 方案 §6（已实施 2026-11-29：gateway kb_task_event 拦截分支（唯一后端侵入）+ taskEventStore 全局消费 + 8a/8b 全链；D-30-8-1 kb.task.subscribe 摘除改提交自动登记渠道 / D-30-8-2 kb.doc.delete 系 30.6c 已有（误报）仅接线 / D-30-8-3 presentation 纯逻辑测试 / D-30-8-4 pdf.js e2e ⤵️30.9；一比一对照表见 spec 附录 A；设计 `2026-12-10-domain30-30.8-frontend-detail-design.md`） |
 | 30.9 | ☐ | **测试收口**：单测 ≥85%（状态机表驱动/乐观锁/hash 去重/分帧粘包断包，真实链路禁替身）+ 集成测试全链（WS→转发→kb_admin→retrieval→检索，过双层审计门禁）+ pdf.js e2e 隔离 | `tests/integration/` | 方案 §10 |
 
 **验证点**：创建 KB→上传文档→WS 实时解析进度→检索测试→分块编辑回滚→原文 bbox 高亮跳转全链可用；SimpleKB/MultiKB/GraphKB 三类库均可管理。
