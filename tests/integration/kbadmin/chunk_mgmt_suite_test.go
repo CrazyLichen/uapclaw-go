@@ -40,10 +40,10 @@ import (
 // KBChunkMgmtSuite 30.6a gateway 侧真实 WS 全链（分块管理面）。
 type KBChunkMgmtSuite struct {
 	isuite.BaseIntegrationSuite
-	embedURL string
-	wsPort   int
-	dataDir  string
-	origWd   string
+	embedURL  string
+	wsPort    int
+	dataDir   string
+	origWd    string
 	envBackup [][3]string
 }
 
@@ -270,7 +270,7 @@ func (s *KBChunkMgmtSuite) TestChunkMgmt全链() {
 
 	// ⑩ chunker.preview：无状态试切（多块返回；台账不变由本套件 KB 无新 chunk 佐证）
 	resp = s.wsRequest(conn, "req-preview", "kb.chunker.preview", map[string]any{
-		"text": "试切内容一。试切内容二。试切内容三。试切内容四。试切内容五。试切内容六。",
+		"text":       "试切内容一。试切内容二。试切内容三。试切内容四。试切内容五。试切内容六。",
 		"chunk_size": 20, "chunk_overlap": 2,
 	})
 	s.Require().True(resp.OK, "preview 应成功: %v", resp.Payload)
