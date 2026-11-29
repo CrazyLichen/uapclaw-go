@@ -55,14 +55,16 @@ export function pdfBBoxesOf(locs: KBSourceLocator[]): number[][] {
 }
 
 // toViewportRect bbox（PDF points）→ viewport 像素矩形（pdf.js viewport 转换 + 规整化）。
-// viewport 需提供 convertToViewportRectangle 与 scale；返回 {left, top, width, height}。
+// 走 convertToViewportPoint 两角变换（pdfjs v6 类型已移除 convertToViewportRectangle），
+// 规整化为 {left, top, width, height}（非负宽高）。
 export function toViewportRect(
   bbox: number[],
-  viewport: { convertToViewportRectangle: (rect: number[]) => number[] },
+  viewport: { convertToViewportPoint: (x: number, y: number) => number[] },
 ): { left: number; top: number; width: number; height: number } {
   const [x0, y0, x1, y1] = bbox;
-  const [vx0, vy0, vx1, vy1] = viewport.convertToViewportRectangle([x0, y0, x1, y1]);
-  const left = Math.min(vx0, vx1);
-  const top = Math.min(vy0, vy1);
-  return { left, top, width: Math.abs(vx1 - vx0), height: Math.abs(vy1 - vy0) };
+  const [ax, ay] = viewport.convertToViewportPoint(x0, y0);
+  const [bx, by] = viewport.convertToViewportPoint(x1, y1);
+  const left = Math.min(ax, bx);
+  const top = Math.min(ay, by);
+  return { left, top, width: Math.abs(bx - ax), height: Math.abs(by - ay) };
 }

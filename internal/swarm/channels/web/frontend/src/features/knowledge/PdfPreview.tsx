@@ -3,6 +3,7 @@
 // pdfjs-dist 路由级懒加载（React.lazy 由调用方承担）。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { pdfPageOf, pdfBBoxesOf, toViewportRect } from './locatorsPresentation';
 import type { KBSourceLocator } from './locatorsPresentation';
 
@@ -24,7 +25,7 @@ export interface PdfHighlightRect {
 // computeHighlights bbox → viewport 矩形（纯函数，单测覆盖）
 export function computeHighlights(
   bboxes: number[][],
-  viewport: { convertToViewportRectangle: (rect: number[]) => number[] },
+  viewport: { convertToViewportPoint: (x: number, y: number) => number[] },
 ): PdfHighlightRect[] {
   return bboxes.map((b) => toViewportRect(b, viewport));
 }
@@ -36,9 +37,8 @@ export function PdfPreview({ blobUrl, locators, onClose }: PdfPreviewProps) {
   const [numPages, setNumPages] = useState(0);
   const [highlights, setHighlights] = useState<PdfHighlightRect[]>([]);
   const [error, setError] = useState('');
-  // docRef 用 any 承载 pdfjs PDFDocumentProxy（懒加载模块，类型来自 pdfjs-dist）
-  /* eslint-disable @typescript-eslint/no-explicit-any */
-  const docRef = useRef<any>(null);
+  // docRef 承载 pdfjs PDFDocumentProxy（运行时对象来自懒加载的 pdfjs-dist）
+  const docRef = useRef<PDFDocumentProxy | null>(null);
 
   // loadPage 渲染当前页 + 高亮
   const loadPage = useCallback(async () => {
@@ -51,7 +51,9 @@ export function PdfPreview({ blobUrl, locators, onClose }: PdfPreviewProps) {
       const viewport = page.getViewport({ scale });
       canvas.width = viewport.width;
       canvas.height = viewport.height;
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      const canvasContext = canvas.getContext('2d');
+      if (!canvasContext) throw new Error('canvas 2d context 不可用');
+      await page.render({ canvasContext, viewport, canvas }).promise;
       setHighlights(computeHighlights(pdfBBoxesOf(locators.filter((l) => l.page_no === pageNo)), viewport));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
