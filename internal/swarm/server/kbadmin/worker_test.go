@@ -478,6 +478,7 @@ func TestWorker_Reparse关闭开关清理问句向量(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 	waitTaskStatus(t, store, task.ID, "completed", 15*time.Second)
+	waitDocStatus(t, store, doc.ID, "completed", 15*time.Second) // Reparse 前须等 doc 行收口（否则 doc parse in progress 拒绝，CI 慢机器竞态）
 
 	// 首轮解析后应有问句向量（Bleve 稀疏半边，本地 chroma 向量查询受 EF 限制）
 	sto := factory.stores["kb-1"]
