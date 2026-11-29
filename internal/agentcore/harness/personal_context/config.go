@@ -105,7 +105,16 @@ type PersonalContextConfig struct {
 // Python: config.py:384 PersonalContextConfig.from_dict —— 边界处统一转为
 // CONTEXT_PROACTIVE_CONFIG_INVALID。
 func ConfigFromDict(config map[string]any) (*PersonalContextConfig, error) {
-	result, err := normalizePersonalConfig(config)
+	return ConfigFromDictWithModelPair(config, nil, nil)
+}
+
+// ConfigFromDictWithModelPair 解析字典并注入模型配置对后再跑语义校验。
+// Python: config.py:384 from_dict 由 pydantic 一并解析 model_client/model_request；
+// Go 侧 llm schema 结构独立，Host 解析后经本入口注入（D-24.3-2 回收载体）。
+// 校验次序对齐 Python mode=after validator：注入先于 validate_semantics。
+func ConfigFromDictWithModelPair(config map[string]any, modelClient *llm.ModelClientConfig,
+	modelRequest *llm.ModelRequestConfig) (*PersonalContextConfig, error) {
+	result, err := normalizePersonalConfig(config, modelClient, modelRequest)
 	if err != nil {
 		return nil, BuildError(StatusCodeContextProactiveConfigInvalid,
 			exception.WithParam("error_msg", fmt.Sprintf("invalid PersonalContext configuration: %v", err)))
@@ -113,11 +122,33 @@ func ConfigFromDict(config map[string]any) (*PersonalContextConfig, error) {
 	return result, nil
 }
 
+// AttachModelPair 注入模型配置对并重跑语义校验。
+// Python: config.py:384 from_dict 由 pydantic 解析 model_client/model_request 字典；
+// Go 侧 llm schema 结构独立，Host 解析后经本装配助手注入（D-24.3-2 回收载体）。
+// 校验次序对齐 Python mode=after validator：注入后立即 validate_semantics。
+func AttachModelPair(config *PersonalContextConfig, client *llm.ModelClientConfig,
+	request *llm.ModelRequestConfig) error {
+	attachModelPair(config, client, request)
+	return config.ValidateSemantics()
+}
+
+// FetchServiceConfigFromDict 解析单个 fetch 服务配置字典。
+// Python: Host 以 PersonalContext.FetchServiceConfig(**service) 直接构造服务级
+// pydantic（不经过 PersonalContextConfig）；Go 等价入口承接 Host 委托。
+func FetchServiceConfigFromDict(value map[string]any) (*PersonalContextFetchServiceConfig, error) {
+	service, err := normalizeFetchService(value)
+	if err != nil {
+		return nil, BuildError(StatusCodeContextProactiveConfigInvalid,
+			exception.WithParam("error_msg", fmt.Sprintf("invalid PersonalContext fetch service configuration: %v", err)))
+	}
+	return service, nil
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // normalizePersonalConfig 归一化链入口（before → 字段 → after 顺序对齐）。
 // Python: config.py:411 normalize_input / 字段校验 / :424 validate_semantics
-func normalizePersonalConfig(value map[string]any) (*PersonalContextConfig, error) {
+func normalizePersonalConfig(value map[string]any, modelClient *llm.ModelClientConfig, modelRequest *llm.ModelRequestConfig) (*PersonalContextConfig, error) {
 	copied := deepCopyJSON(value)
 	if raw, present := copied["fetch_services"]; present {
 		list, ok := raw.([]any)
@@ -144,6 +175,7 @@ func normalizePersonalConfig(value map[string]any) (*PersonalContextConfig, erro
 		if err := decodePersonalConfigFields(copied, config); err != nil {
 			return nil, err
 		}
+		attachModelPair(config, modelClient, modelRequest)
 		if err := config.ValidateSemantics(); err != nil {
 			return nil, err
 		}
@@ -153,10 +185,21 @@ func normalizePersonalConfig(value map[string]any) (*PersonalContextConfig, erro
 	if err := decodePersonalConfigFields(copied, config); err != nil {
 		return nil, err
 	}
+	attachModelPair(config, modelClient, modelRequest)
 	if err := config.ValidateSemantics(); err != nil {
 		return nil, err
 	}
 	return config, nil
+}
+
+// attachModelPair 注入模型对（nil 对不覆盖既有注入）。
+func attachModelPair(config *PersonalContextConfig, client *llm.ModelClientConfig, request *llm.ModelRequestConfig) {
+	if client != nil {
+		config.ModelClient = client
+	}
+	if request != nil {
+		config.ModelRequest = request
+	}
 }
 
 // decodePersonalConfigFields 解析顶层字段（声明顺序对齐）。
@@ -175,9 +218,15 @@ func decodePersonalConfigFields(value map[string]any, config *PersonalContextCon
 		}
 		config.AgentUseEnabled = checked
 	}
+	// Python: strategy_profile: Literal[...] = "rules"（缺省回落 rules）
 	profile, ok := value["strategy_profile"].(string)
 	if !ok {
-		return fmt.Errorf("strategy_profile must be a string")
+		if _, present := value["strategy_profile"]; !present {
+			config.StrategyProfile = "rules"
+			profile = "rules"
+		} else {
+			return fmt.Errorf("strategy_profile must be a string")
+		}
 	}
 	switch profile {
 	case "rules", "balanced", "agent":
@@ -252,7 +301,7 @@ func normalizeFetchService(value map[string]any) (*PersonalContextFetchServiceCo
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}
-	// time_range 归一化
+	// time_range 归一化（Python config.py:328 字段必填；:349-351 存在时归一化）
 	if raw, present := copied["time_range"]; present {
 		normalized, err := normalizeTimeRange(raw)
 		if err != nil {

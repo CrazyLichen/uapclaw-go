@@ -760,3 +760,9 @@ func (s *AgentServer) stopScheduler() {
 func (s *AgentServer) cancelAllTeamStreamTasks() {
 	// 未实现：等 Team 功能实现后回填
 }
+
+// PersonalContextHost 返回主动上下文宿主 API（24.3 装配面访问器；
+// 供运维面与缝1 工厂注册使用，Python agent_ws_server 持有 host 属性的对应物）。
+func (s *AgentServer) PersonalContextHost() *personalcontext.PersonalContextHostAPI {
+	return s.personalContext
+}
