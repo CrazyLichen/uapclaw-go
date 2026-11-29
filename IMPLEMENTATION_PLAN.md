@@ -1569,7 +1569,7 @@ go test -cover -tags=!integration,!llm,!e2e ./...
 
 | 步骤 | 状态 | 内容 | 产出 | 参考 |
 |------|------|------|------|------|
-| 31.1 | ☐ | **地基：mode + 输入/状态强类型**：schema 常量 `agent.workflow.diagnosis` + modeClassifier.IsWorkflowMode 判前缀接线；ProblemInput 归一化结构（title/description/attachments/problem_id 四字段+校验，spec §4.3）；DiagnosisState 强类型图状态（Scope/Features/GuidanceRounds/HitDocIDs/QueryText/Trail + 序列化边界，spec §3.9） | `internal/swarm/schema/` · workflow 侧 `diagnosis_state.go` | spec §2.4 §3.9 §4.3 |
+| 31.1 | ✅ | **地基：mode + 输入/状态强类型**：schema 常量 `agent.workflow.diagnosis` + modeClassifier.IsWorkflowMode 判前缀接线；ProblemInput 归一化结构（title/description/attachments/problem_id 四字段+校验，spec §4.3）；DiagnosisState 强类型图状态（Scope/Features/GuidanceRounds/HitDocIDs/QueryText/Trail + 序列化边界，spec §3.9） | `internal/swarm/schema/` · workflow 侧 `diagnosis_state.go` | spec §2.4 §3.9 §4.3 |
 | 31.2 | ☐ | **判定规则纯函数**：scope 方向判定 `判方向(召回候选, scope, guidance_rounds) → (单/多向/无命中, scope 转移动作)`（与 §3.3 状态转移表逐一对应，单测逐行覆盖）；组件清单关键字匹配 + 答案归属判定 + 单活跃实例判定（diagnosis_semantics.go，零副作用） | workflow 侧 `diagnosis_semantics.go` | spec §2.3 §2.4 §3.3 |
 | 31.3 | ☐ | **节点：IntentNode**：附件预处理（图片→视觉模型，日志只读元信息）+ 特征归集 + 就绪判定（表象+组件）+ 检索查询合成；固定模板中断卡（组件项带配置清单选项）挂起；跨节点提交整段产出 | workflow 组件 `intent_node` | spec §3.4 |
 | 31.4 | ☐ | **节点：GuidanceNode**：仅判别式引导（LLM 一次调用生成判别式澄清选项，文案来自历史根因分布与区分性特征）；GuidanceRounds 上限判定；挂起+恢复并入 | workflow 组件 `guidance_node` | spec §3.5 |
