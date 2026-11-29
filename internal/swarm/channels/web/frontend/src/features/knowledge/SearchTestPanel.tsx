@@ -71,14 +71,14 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
         />
         <div className="search-panel__row flex items-center gap-2 text-xs">
           <label>
-            {t('knowledge.topK')}
+            {t('knowledge.topKPanel')}
             <input
               type="number" min={1} className="w-16 rounded border px-1 py-0.5" data-testid="search-topk"
               value={topK} onChange={(e) => setTopK(Number(e.target.value) || 1)}
             />
           </label>
           <label>
-            {t('knowledge.scoreThreshold')}
+            {t('knowledge.scoreThresholdPanel')}
             <input
               type="text" className="w-16 rounded border px-1 py-0.5" data-testid="search-threshold"
               placeholder="-" value={scoreThreshold} onChange={(e) => setScoreThreshold(e.target.value)}
@@ -86,11 +86,11 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
           </label>
           <label className="flex items-center gap-1">
             <input type="checkbox" data-testid="search-rerank" checked={rerank} onChange={(e) => setRerank(e.target.checked)} />
-            {t('knowledge.rerank')}
+            {t('knowledge.rerankPanel')}
           </label>
           <label className="flex items-center gap-1">
             <input type="checkbox" data-testid="search-ugq" checked={useGeneratedQuestions} onChange={(e) => setUseGeneratedQuestions(e.target.checked)} />
-            {t('knowledge.useGeneratedQuestions')}
+            {t('knowledge.useGeneratedQuestionsPanel')}
           </label>
           <button
             type="button" className="search-panel__run rounded border px-3 py-0.5" data-testid="search-run"
