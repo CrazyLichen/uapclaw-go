@@ -9,7 +9,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/discovery"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	schema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"

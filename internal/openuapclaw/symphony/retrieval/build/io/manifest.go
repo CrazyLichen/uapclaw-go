@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/build"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
 )
 
 // WriteManifest 写 manifest.json（mode/count/item_paths/worker_ids，可选 item_type）。

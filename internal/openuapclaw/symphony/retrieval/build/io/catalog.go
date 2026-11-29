@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/build"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
 )
 
 // LoadCatalogRecords 逐行读 catalog.jsonl 为目录记录；文件不存在返回空表。

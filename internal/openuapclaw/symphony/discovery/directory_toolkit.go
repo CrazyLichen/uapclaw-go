@@ -18,7 +18,7 @@ import (
 	"strings"
 	"sync"
 
-	lexruntime "github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/search/runtime"
+	lexruntime "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────

@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/build"
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/build/io"
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/io"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
 	"gopkg.in/yaml.v3"
 )
 

@@ -16,7 +16,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/build"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
 )
 
 // 缓存容量（对齐 Python _SKILL_FILE_CACHE_MAX_ENTRIES=2048 与各缓存 128）

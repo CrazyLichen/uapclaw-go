@@ -3,8 +3,8 @@ package discovery
 import (
 	"encoding/json"
 
-	common "github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/common"
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/search/artifacts"
+	common "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/artifacts"
 	"strings"
 	"testing"
 )

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/discovery"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 )
 
 // writeSkillDir 在临时目录下生成一个最小技能（SKILL.md frontmatter）。

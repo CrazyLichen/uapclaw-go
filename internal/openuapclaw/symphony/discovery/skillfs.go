@@ -16,10 +16,10 @@ import (
 	"sort"
 	"strings"
 
-	buildio "github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/build/io"
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/common"
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/search/artifacts"
-	lexruntime "github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/search/runtime"
+	buildio "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/io"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/artifacts"
+	lexruntime "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime"
 )
 
 // 覆盖段常量（对齐 skillfs.py:29-30）

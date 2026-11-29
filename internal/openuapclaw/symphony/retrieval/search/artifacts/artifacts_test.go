@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
 )
 
 // TestLoadCatalogRecords 解析/过滤/排序/三键元数据

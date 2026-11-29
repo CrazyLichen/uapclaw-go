@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/discovery"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	toolkits "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 )

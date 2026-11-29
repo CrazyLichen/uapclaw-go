@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	discovery16 "github.com/uapclaw/uapclaw-go/internal/agentcore/symphony/discovery"
+	discovery16 "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
