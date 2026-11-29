@@ -15,8 +15,22 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/vector_fields"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	vs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 )
+
+// resolveKBIndexType kbconfig 检索模式字符串 → common.IndexTypeKind
+// （"bm25"→BM25、"hybrid"→Hybrid、缺省 vector——对齐 embedStep 既有默认）
+func resolveKBIndexType(s string) common.IndexTypeKind {
+	switch s {
+	case "bm25":
+		return common.IndexTypeBM25
+	case "hybrid":
+		return common.IndexTypeHybrid
+	default:
+		return common.IndexTypeVector
+	}
+}
 
 // ──────────────────────────── 常量 ────────────────────────────
 
@@ -133,6 +147,39 @@ func (f *RetrievalKBFactory) Config(kbID string) (KBConfig, bool) {
 	defer f.mu.Unlock()
 	cfg, ok := f.configs[kbID]
 	return cfg, ok
+}
+
+// CreateKnowledgeBase 构造检索用 KB 实例（30.6b spec §2；读侧组件取 factory
+// 缓存单例，与 CreateIndexer 同源——不新建装配路径）。kbType 由调用方从
+// kb_info 行传入（factory 不读台账，保持单一职责）。
+// graph 类型走 GraphKnowledgeBase（chunks+triples 双索引检索，13.28 既有）。
+// 空 store（milvus collection 由 Indexer 侧建表）暂不支持检索测试——明确报错。
+func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType string) (knowledgebase.KnowledgeBase, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cfg, ok := f.configs[kbID]
+	if !ok {
+		return nil, fmt.Errorf("kb %s config 未登记", kbID)
+	}
+	store, ok := f.stores[kbID]
+	if !ok || store == nil {
+		return nil, fmt.Errorf("kb %s store 未登记（milvus 暂不支持检索测试）", kbID)
+	}
+	kbCfg := common.KnowledgeBaseConfig{
+		KBID:         kbID,
+		IndexType:    resolveKBIndexType(cfg.Retrieval.IndexType),
+		ChunkSize:    cfg.Chunker.ChunkSize,
+		ChunkOverlap: cfg.Chunker.ChunkOverlap,
+	}
+	emb := kbEmbedFactory(cfg)
+	opts := []knowledgebase.KnowledgeBaseOption{
+		knowledgebase.WithVectorStore(store),
+		knowledgebase.WithEmbedModel(emb),
+	}
+	if kbType == "graph" {
+		return knowledgebase.NewGraphKnowledgeBase(kbCfg, nil, nil, opts...)
+	}
+	return knowledgebase.NewSimpleKnowledgeBase(kbCfg, nil, opts...)
 }
 
 // CreateIndexer 为已建 collection 构造 indexer（chunk/triple 索引共用；按 KB

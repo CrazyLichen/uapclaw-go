@@ -2,10 +2,13 @@ package kbadmin
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 )
 
@@ -206,4 +209,43 @@ func TestCreateIndexer_缺省回退chroma(t *testing.T) {
 	if _, ok := idx.(*indexer.ChromaBleveIndexer); !ok {
 		t.Fatalf("缺省应回退 ChromaBleveIndexer（spec §10 组合 store）, got %T", idx)
 	}
+}
+
+// TestCreateKnowledgeBase_检索真链 30.6b T2：构造 KB 实例后 Retrieve 真链命中
+func TestCreateKnowledgeBase_检索真链(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(filepath.Join(dir, "kbadmin.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	factory := NewRetrievalKBFactory(dir)
+	require.NoError(t, factory.CreateCollection(context.Background(), "kbs1", "{}"))
+
+	// 灌语料（与解析链 embedStep 同款 BuildIndex 路径）
+	orig := chunkEmbedFactory
+	chunkEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	kbOrig := kbEmbedFactory
+	kbEmbedFactory = func(KBConfig) fembedding.BaseEmbedding { return &fakeSvcEmbed{} }
+	t.Cleanup(func() { chunkEmbedFactory = orig; kbEmbedFactory = kbOrig })
+	idx, err := factory.CreateIndexer(context.Background(), "kbs1")
+	require.NoError(t, err)
+	chunks := []common.TextChunk{
+		{ID: "sc1", Text: "退款政策说明", DocID: "d1", Metadata: map[string]any{"kb_id": "kbs1"}},
+		{ID: "sc2", Text: "发货时效说明", DocID: "d1", Metadata: map[string]any{"kb_id": "kbs1"}},
+	}
+	ok, err := idx.BuildIndex(context.Background(), chunks,
+		common.IndexConfig{IndexName: "kb_kbs1_chunks", IndexType: "vector"}, &fakeSvcEmbed{})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// 构造检索实例并真链检索
+	kb, err := factory.CreateKnowledgeBase(context.Background(), "kbs1", "document")
+	require.NoError(t, err)
+	results, err := kb.Retrieve(context.Background(), "退款政策", &common.RetrievalConfig{TopK: 3})
+	require.NoError(t, err)
+	require.NotEmpty(t, results)
+	require.Contains(t, results[0].Text, "退款")
+
+	// 未登记 config 的 kbID 报错
+	_, err = factory.CreateKnowledgeBase(context.Background(), "nope", "document")
+	require.Error(t, err)
 }

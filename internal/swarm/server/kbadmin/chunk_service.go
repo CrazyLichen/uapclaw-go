@@ -18,10 +18,10 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -48,6 +48,9 @@ var ErrRevisionConflict = errors.New("chunk revision conflict")
 // chunkEmbedFactory embedding 装配钩子（单测替换装配面；生产恒为
 // buildEmbedModel——对齐 enhance.go enhanceLLMHook 先例）
 var chunkEmbedFactory = buildEmbedModel
+
+// kbEmbedFactory 检索 KB 实例的 embedding 装配钩子（30.6b；同上先例）
+var kbEmbedFactory = buildEmbedModel
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
