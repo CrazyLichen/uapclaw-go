@@ -1,6 +1,7 @@
 package personal_context
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,11 +16,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 
@@ -9674,7 +9677,7 @@ func strictManagedTopicHints(contextRoot string, legacySources map[string]string
 		}
 		markdown := string(raw)
 		begin, finish, boundsErr := managedBlockBounds(markdown, topicLinksStart, topicLinksEnd)
-		if boundsErr == nil {
+		if boundsErr == nil && (begin > 0 || finish > 0) {
 			remaining := strings.TrimSpace(markdown[:begin] + markdown[finish:])
 			links, linksErr := managedLocalLinks(rootDescription, contextRoot, topicLinksStart, topicLinksEnd,
 				"## PersonalContext 受控主题")
@@ -12052,6 +12055,109 @@ func subsetStringSet(left map[string]struct{}, right map[string]struct{}) bool {
 	return true
 }
 
+// rel 相对路径（slash 化，失败回退绝对）。
+func rel(root string, target string) string {
+	relative, err := filepath.Rel(root, target)
+	if err != nil {
+		return filepath.ToSlash(target)
+	}
+	return filepath.ToSlash(relative)
+}
+
+// sortedSetValues 排序导出集合键值。
+func sortedSetValues(set map[string]struct{}) []string {
+	values := make([]string, 0, len(set))
+	for value := range set {
+		values = append(values, value)
+	}
+	sort.Strings(values)
+	return values
+}
+
+// marshalCompactNoEscape 紧凑排序键 JSON。
+func marshalCompactNoEscape(value any) ([]byte, error) {
+	buffer := &bytes.Buffer{}
+	encoder := json.NewEncoder(buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	compact := &bytes.Buffer{}
+	if err := json.Compact(compact, buffer.Bytes()); err != nil {
+		return nil, err
+	}
+	// Go 无 sort_keys 选项：对对象键做递归排序，保证与 Python sort_keys 对拍。
+	return compactJSONKeyOrder(compact.Bytes())
+}
+
+// compactJSONKeyOrder 递归将对象键按字典序重排（Python sort_keys 等价）。
+func compactJSONKeyOrder(data []byte) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	return json.Marshal(sortJSONValue(value))
+}
+
+// sortJSONValue 递归排序对象键。
+func sortJSONValue(value any) any {
+	switch typed := value.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(typed))
+		for key := range typed {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		result := OrderedMap{}
+		for _, key := range keys {
+			result = append(result, OrderedMapEntry{Key: key, Value: sortJSONValue(typed[key])})
+		}
+		return result
+	case []any:
+		for index, item := range typed {
+			typed[index] = sortJSONValue(item)
+		}
+		return typed
+	default:
+		return value
+	}
+}
+
+// OrderedMapEntry 有序对象条目。
+type OrderedMapEntry struct {
+	Key   string
+	Value any
+}
+
+// OrderedMap 保序对象（编码时按序输出键）。
+type OrderedMap []OrderedMapEntry
+
+// MarshalJSON 按插入序输出对象。
+func (m OrderedMap) MarshalJSON() ([]byte, error) {
+	buffer := bytes.Buffer{}
+	buffer.WriteByte('{')
+	for index, entry := range m {
+		if index > 0 {
+			buffer.WriteByte(',')
+		}
+		keyBytes, err := json.Marshal(entry.Key)
+		if err != nil {
+			return nil, err
+		}
+		buffer.Write(keyBytes)
+		buffer.WriteByte(':')
+		valueBytes, err := json.Marshal(entry.Value)
+		if err != nil {
+			return nil, err
+		}
+		buffer.Write(valueBytes)
+	}
+	buffer.WriteByte('}')
+	return buffer.Bytes(), nil
+}
+
 // marshalSortedJSON 排序键 JSON（ensure_ascii=False + 缩进 2 + 尾换行）。
 // Python: json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 func marshalSortedJSON(value any) ([]byte, error) {
@@ -12060,4 +12166,822 @@ func marshalSortedJSON(value any) ([]byte, error) {
 		return nil, err
 	}
 	return append(data, '\n'), nil
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// balanced 呈现层常量。Python: context_pipeline.py:94/122/124
+const (
+	directoryPresentationSchema = "1"
+	balancedDirectoryGroupSize  = 5
+	balancedNewTopicTitleChars  = 80
+	balancedDirectoryBatchSize  = 5
+	balancedPageSummaryLimit    = 450
+	balancedKeywordLimit        = 40
+	balancedDisplayTitleLimit   = 80
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+
+// balancedUnsafeInlinePattern 摘要禁止字符（控制符/尖括号/URL）。
+// Python: context_pipeline.py:6556
+var balancedUnsafeInlinePattern = regexp.MustCompile(`[\x00-\x1f\x7f]|[<>]|(?:\w+://)|(?:www\.)`)
+
+// balancedPathPrefixPattern 路径形态（盘符/相对/绝对前缀）。
+// Python: context_pipeline.py:6527
+var balancedPathPrefixPattern = regexp.MustCompile(`(?:^|\s)(?:[A-Za-z]:[\\/]|\.\.?[\\/]|/[A-Za-z0-9_.-])`)
+
+// balancedHeadingLinePattern 标题行。
+// Python: context_pipeline.py:6525 re.search(r"(?m)^\s*#{1,6}\s", summary)
+var balancedHeadingLinePattern = regexp.MustCompile(`(?m)^\s*#{1,6}\s`)
+
+// balancedDrivePrefixPattern 盘符/根前缀开头。
+// Python: context_pipeline.py:6543
+var balancedDrivePrefixPattern = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
+// balancedDotSegmentPattern 点段（.. 路径穿越）。
+// Python: context_pipeline.py:6545
+var balancedDotSegmentPattern = regexp.MustCompile(`(?:^|[\\/])\.\.?(?:[\\/]|$)`)
+
+// balancedSourceLabelPattern balanced 来源标签白名单。
+// Python: context_pipeline.py:6807
+var balancedSourceLabelPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+
+// balancedKeywordLetterPattern 关键词须含字母/CJK。
+// Python: context_pipeline.py:6614
+var balancedKeywordLetterPattern = regexp.MustCompile(`[A-Za-z\x{3400}-\x{9fff}]`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// LoadBalancedJSON 拒绝重复键的模型 JSON 解码。
+// Python: context_pipeline.py:6564 _load_balanced_json（object_pairs_hook=unique_fields）
+func LoadBalancedJSON(text string) (any, error) {
+	decoder := json.NewDecoder(strings.NewReader(text))
+	decoder.UseNumber()
+	return decodeUniqueJSON(decoder)
+}
+
+// decodeUniqueJSON 递归解码并拒绝重复对象键。
+func decodeUniqueJSON(decoder *json.Decoder) (any, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	delimiter, isDelimiter := token.(json.Delim)
+	if !isDelimiter {
+		return token, nil
+	}
+	switch delimiter {
+	case '{':
+		result := map[string]any{}
+		for decoder.More() {
+			keyToken, keyErr := decoder.Token()
+			if keyErr != nil {
+				return nil, keyErr
+			}
+			key, keyOk := keyToken.(string)
+			if !keyOk {
+				return nil, fmt.Errorf("duplicate model JSON key")
+			}
+			if _, duplicated := result[key]; duplicated {
+				return nil, fmt.Errorf("duplicate model JSON key")
+			}
+			value, valueErr := decodeUniqueJSON(decoder)
+			if valueErr != nil {
+				return nil, valueErr
+			}
+			result[key] = value
+		}
+		if _, closeErr := decoder.Token(); closeErr != nil {
+			return nil, closeErr
+		}
+		return result, nil
+	case '[':
+		var items []any
+		for decoder.More() {
+			value, itemErr := decodeUniqueJSON(decoder)
+			if itemErr != nil {
+				return nil, itemErr
+			}
+			items = append(items, value)
+		}
+		if _, closeErr := decoder.Token(); closeErr != nil {
+			return nil, closeErr
+		}
+		return items, nil
+	default:
+		return nil, fmt.Errorf("unexpected delimiter %v", delimiter)
+	}
+}
+
+// BalancedSummaryIsSafe balanced 摘要安全校验。
+// Python: context_pipeline.py:6520 _balanced_summary_is_safe
+func BalancedSummaryIsSafe(summary string) bool {
+	if summary == "" || len([]rune(summary)) > briefingSummaryChars || strings.Contains(summary, "\x00") {
+		return false
+	}
+	if markdownLinkTokenPattern.MatchString(summary) || shortReferencePattern.MatchString(summary) {
+		return false
+	}
+	if strings.Contains(summary, "<!--") || balancedHeadingLinePattern.MatchString(summary) {
+		return false
+	}
+	if balancedPathPrefixPattern.MatchString(summary) {
+		return false
+	}
+	return true
+}
+
+// BalancedDisplayTitleIsSafe balanced 展示标题安全校验。
+// Python: context_pipeline.py:6532 _balanced_display_title_is_safe
+func BalancedDisplayTitleIsSafe(title string) bool {
+	if _, err := utf8FromString(title); err != nil {
+		return false
+	}
+	if title == "" || len([]rune(title)) > balancedNewTopicTitleChars {
+		return false
+	}
+	if strings.ContainsAny(title, "\x00\n\r") {
+		return false
+	}
+	if strings.Contains(title, "<!--") || markdownLinkTokenPattern.MatchString(title) ||
+		shortReferencePattern.MatchString(title) {
+		return false
+	}
+	if strings.HasPrefix(title, "/") || strings.HasPrefix(title, "\\") || balancedDrivePrefixPattern.MatchString(title) {
+		return false
+	}
+	return !balancedDotSegmentPattern.MatchString(title)
+}
+
+// utf8FromString Python encode("utf-8") 等价（Go 字符串恒为合法 UTF-8，非法字节无法构造）。
+func utf8FromString(value string) (struct{}, error) {
+	for _, character := range value {
+		if character == utf8.RuneError {
+			// Go 解码器将非法字节折叠为 RuneError，仅在该场景拒绝。
+			return struct{}{}, fmt.Errorf("invalid utf-8")
+		}
+	}
+	return struct{}{}, nil
+}
+
+// BalancedPlainTextIsSafe balanced 纯文本安全校验。
+// Python: context_pipeline.py:6548 _balanced_plain_text_is_safe
+func BalancedPlainTextIsSafe(text string, limit int) bool {
+	if _, err := utf8FromString(text); err != nil {
+		return false
+	}
+	if len(text) > limit {
+		return false
+	}
+	if !BalancedSummaryIsSafe(text) {
+		return false
+	}
+	if balancedUnsafeInlinePattern.MatchString(text) {
+		return false
+	}
+	if HumanLabelIsURI(text) {
+		return false
+	}
+	if sourceIDAnywherePattern.MatchString(text) {
+		return false
+	}
+	if validationSecretPattern.MatchString(text) {
+		return false
+	}
+	for _, pattern := range validationPathPatterns {
+		if pattern.MatchString(text) {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseBalancedPageSemantics 校验独立语义记录；绝不接受结构性决策。
+// Python: context_pipeline.py:6576 _parse_balanced_page_semantics
+func ParseBalancedPageSemantics(text string, allowedIndices map[int]struct{}) map[int]map[string]any {
+	value, err := LoadBalancedJSON(text)
+	if err != nil {
+		return map[int]map[string]any{}
+	}
+	typed, ok := value.(map[string]any)
+	if !ok || len(typed) != 1 {
+		return map[int]map[string]any{}
+	}
+	itemsValue, present := typed["items"]
+	if !present {
+		return map[int]map[string]any{}
+	}
+	items, ok := itemsValue.([]any)
+	if !ok {
+		return map[int]map[string]any{}
+	}
+	counts := map[int]int{}
+	for _, item := range items {
+		if typedItem, ok := item.(map[string]any); ok {
+			// Python type(...) is int：JSON 解出的 float 整数不算 int。
+			if number, ok := typedItem["item_index"].(json.Number); ok {
+				if index, parseErr := strconv.Atoi(number.String()); parseErr == nil {
+					counts[index]++
+				}
+			}
+		}
+	}
+	accepted := map[int]map[string]any{}
+	for _, item := range items {
+		typedItem, ok := item.(map[string]any)
+		if !ok || len(typedItem) != 4 {
+			continue
+		}
+		for _, required := range []string{"item_index", "summary", "keywords", "page_title"} {
+			if _, present := typedItem[required]; !present {
+				ok = false
+			}
+		}
+		if !ok {
+			continue
+		}
+		number, isNumber := typedItem["item_index"].(json.Number)
+		if !isNumber {
+			continue
+		}
+		index, parseErr := strconv.Atoi(number.String())
+		if parseErr != nil {
+			continue
+		}
+		if _, allowed := allowedIndices[index]; !allowed || counts[index] != 1 {
+			continue
+		}
+		summary, summaryOk := typedItem["summary"].(string)
+		title, titleOk := typedItem["page_title"].(string)
+		keywords, keywordsOk := typedItem["keywords"].([]any)
+		if !summaryOk || !titleOk || !keywordsOk {
+			continue
+		}
+		summary = strings.TrimSpace(summary)
+		title = strings.TrimSpace(title)
+		if !BalancedPlainTextIsSafe(summary, 450) || !BalancedDisplayTitleIsSafe(title) {
+			continue
+		}
+		if !BalancedPlainTextIsSafe(title, 80) || len(keywords) < 1 || len(keywords) > 8 {
+			continue
+		}
+		words := make([]string, 0, len(keywords))
+		invalid := false
+		for _, keyword := range keywords {
+			word, isString := keyword.(string)
+			if !isString || !BalancedPlainTextIsSafe(strings.TrimSpace(word), 40) {
+				invalid = true
+				break
+			}
+			words = append(words, strings.TrimSpace(word))
+		}
+		if invalid {
+			continue
+		}
+		casefoldSet := map[string]struct{}{}
+		for _, word := range words {
+			casefoldSet[strings.ToLower(word)] = struct{}{}
+		}
+		if len(casefoldSet) != len(words) {
+			continue
+		}
+		hasLetter := true
+		for _, word := range words {
+			if !balancedKeywordLetterPattern.MatchString(word) {
+				hasLetter = false
+			}
+		}
+		if !hasLetter {
+			continue
+		}
+		hasLabelCandidate := false
+		for _, word := range words {
+			if label, _ := pageLabelCandidate(word); label != "" {
+				hasLabelCandidate = true
+			}
+		}
+		if !hasLabelCandidate {
+			continue
+		}
+		accepted[index] = map[string]any{
+			"item_index": index,
+			"summary":    summary,
+			"keywords":   words,
+			"page_title": title,
+		}
+	}
+	return accepted
+}
+
+// BalancedPagePayload balanced 页面载荷。
+// Python: context_pipeline.py:6655 _balanced_page_payload
+func BalancedPagePayload(document map[string]any, itemIndex int, provider string, sourceType string,
+	service string, limit int) map[string]any {
+	markdown, _ := document["markdown"].(string)
+	text := balancedCleanText(markdown)
+	title, _ := document["title"].(string)
+	titleText := balancedCleanText(title)
+	if len([]rune(titleText)) > 160 {
+		titleText = string([]rune(titleText)[:160])
+	}
+	preview := DeterministicBriefingPreview(text)
+	previewText := text
+	if len([]rune(previewText)) > limit {
+		previewText = string([]rune(previewText)[:limit])
+	}
+	return map[string]any{
+		"item_index":  itemIndex,
+		"title":       titleText,
+		"headings":    preview["headings"],
+		"preview":     previewText,
+		"provider":    provider,
+		"source_type": sourceType,
+		"service":     service,
+	}
+}
+
+// ParseBalancedDirectoryPresentation 解析单目录呈现 JSON。
+// Python: context_pipeline.py:6671 _parse_balanced_directory_presentation
+func ParseBalancedDirectoryPresentation(text string, directoryID string) map[string]string {
+	value, err := LoadBalancedJSON(text)
+	if err != nil {
+		return nil
+	}
+	typed, ok := value.(map[string]any)
+	if !ok || len(typed) != 3 {
+		return nil
+	}
+	for _, required := range []string{"directory_id", "directory_title", "directory_description"} {
+		if _, present := typed[required]; !present {
+			return nil
+		}
+	}
+	if id, _ := typed["directory_id"].(string); id != directoryID {
+		return nil
+	}
+	title, titleOk := typed["directory_title"].(string)
+	description, descriptionOk := typed["directory_description"].(string)
+	if !titleOk || !descriptionOk {
+		return nil
+	}
+	title = strings.TrimSpace(title)
+	description = strings.TrimSpace(description)
+	if !BalancedDisplayTitleIsSafe(title) || !BalancedPlainTextIsSafe(title, 80) {
+		return nil
+	}
+	if !BalancedPlainTextIsSafe(description, 450) || sourceIDAnywherePattern.MatchString(description) {
+		return nil
+	}
+	return map[string]string{
+		"directory_id":          directoryID,
+		"directory_title":       title,
+		"directory_description": description,
+	}
+}
+
+// ParseBalancedDirectoryPresentations 解析目录呈现数组 JSON。
+// Python: context_pipeline.py:6691 _parse_balanced_directory_presentations
+func ParseBalancedDirectoryPresentations(text string, allowedIDs map[string]struct{}) map[string]map[string]string {
+	value, err := LoadBalancedJSON(text)
+	if err != nil {
+		return map[string]map[string]string{}
+	}
+	typed, ok := value.(map[string]any)
+	if !ok || len(typed) != 1 {
+		return map[string]map[string]string{}
+	}
+	itemsValue, present := typed["items"]
+	if !present {
+		return map[string]map[string]string{}
+	}
+	items, ok := itemsValue.([]any)
+	if !ok {
+		return map[string]map[string]string{}
+	}
+	accepted := map[string]map[string]string{}
+	rejectedDuplicates := map[string]struct{}{}
+	for _, item := range items {
+		typedItem, isMapping := item.(map[string]any)
+		if !isMapping {
+			continue
+		}
+		directoryID, isString := typedItem["directory_id"].(string)
+		if !isString {
+			continue
+		}
+		if _, allowed := allowedIDs[directoryID]; !allowed {
+			continue
+		}
+		reencoded, _ := json.Marshal(typedItem)
+		parsed := ParseBalancedDirectoryPresentation(string(reencoded), directoryID)
+		if parsed == nil {
+			continue
+		}
+		if _, duplicated := accepted[directoryID]; duplicated {
+			delete(accepted, directoryID)
+			rejectedDuplicates[directoryID] = struct{}{}
+		} else if _, rejected := rejectedDuplicates[directoryID]; !rejected {
+			accepted[directoryID] = parsed
+		}
+	}
+	return accepted
+}
+
+// BalancedDirectoryBatches 按目录组大小分批。
+// Python: context_pipeline.py:6724 _balanced_directory_batches
+func BalancedDirectoryBatches[T any](values []T) [][]T {
+	var batches [][]T
+	for start := 0; start < len(values); start += balancedDirectoryGroupSize {
+		end := start + balancedDirectoryGroupSize
+		if end > len(values) {
+			end = len(values)
+		}
+		batches = append(batches, values[start:end])
+	}
+	return batches
+}
+
+// DirectoryIntro 提取目录简介正文。
+// Python: context_pipeline.py:6731 _directory_intro
+func DirectoryIntro(markdown string) string {
+	begin, finish, boundsErr := managedBlockBounds(markdown, directoryDescriptionStart, directoryDescriptionEnd)
+	if boundsErr != nil || (begin == 0 && finish == 0) {
+		return ""
+	}
+	body := markdown[begin+len(directoryDescriptionStart) : finish-len(directoryDescriptionEnd)]
+	introPattern := regexp.MustCompile(`(?s)^\s*## 目录简介\s*`)
+	return strings.TrimSpace(introPattern.ReplaceAllString(body, ""))
+}
+
+// WriteDirectoryPresentationText 写回目录呈现文本（标题 + 简介块 + 概览签名行）。
+// Python: context_pipeline.py:6740 _write_directory_presentation_text
+func WriteDirectoryPresentationText(markdown string, title string, description string, signature string) (string, error) {
+	headingPattern := regexp.MustCompile(`(?m)^# [^\r\n]+`)
+	// Python re.sub(count=1) 只替换首个匹配。
+	var current string
+	if loc := headingPattern.FindStringIndex(markdown); loc != nil {
+		current = markdown[:loc[0]] + fmt.Sprintf("# %s", title) + markdown[loc[1]:]
+	} else {
+		current = markdown
+	}
+	var writeErr error
+	current, writeErr = replaceManagedBlock(current, directoryDescriptionStart, directoryDescriptionEnd,
+		fmt.Sprintf("## 目录简介\n\n%s", description), true, title)
+	if writeErr != nil {
+		return "", writeErr
+	}
+	begin, finish, boundsErr := managedBlockBounds(current, directoryOverviewStart, directoryOverviewEnd)
+	body := "## 目录概览\n"
+	if boundsErr == nil && (begin > 0 || finish > 0) {
+		body = strings.TrimSpace(current[begin+len(directoryOverviewStart) : finish-len(directoryOverviewEnd)])
+	}
+	presentationLinePattern := regexp.MustCompile(`(?m)^- 呈现(?:版本|签名)：[^\r\n]+\r?\n?`)
+	body = strings.TrimRight(presentationLinePattern.ReplaceAllString(body, ""), " \t\r\n")
+	body += fmt.Sprintf("\n- 呈现版本：%s\n- 呈现签名：%s", directoryPresentationSchema, signature)
+	return replaceManagedBlock(current, directoryOverviewStart, directoryOverviewEnd, body, true, title)
+}
+
+// BalancedDirectoryPresentationSignature 呈现载荷签名（协议局部 ID 与旧标题不入签名）。
+// Python: context_pipeline.py:6765 _balanced_directory_presentation_signature
+func BalancedDirectoryPresentationSignature(payload map[string]any) string {
+	filesValue, hasFiles := payload["files"].([]any)
+	if !hasFiles {
+		filesValue = nil
+	}
+	subdirectoriesValue, hasSubdirectories := payload["subdirectories"].([]any)
+	if !hasSubdirectories {
+		subdirectoriesValue = nil
+	}
+	stripKey := func(items []any, removed string) []any {
+		result := make([]any, 0, len(items))
+		for _, item := range items {
+			if typed, ok := item.(map[string]any); ok {
+				copied := map[string]any{}
+				for key, value := range typed {
+					if key != removed {
+						copied[key] = value
+					}
+				}
+				result = append(result, copied)
+			}
+		}
+		return result
+	}
+	visibleInput := map[string]any{
+		"schema":         directoryPresentationSchema,
+		"role":           payload["role"],
+		"files":          stripKey(filesValue, "page_id"),
+		"subdirectories": stripKey(subdirectoriesValue, "directory_id"),
+	}
+	serialized, marshalErr := marshalCompactSortedJSON(visibleInput)
+	if marshalErr != nil {
+		return ""
+	}
+	digest := sha256.Sum256(serialized)
+	return hex.EncodeToString(digest[:])
+}
+
+// marshalCompactSortedJSON 紧凑排序键 JSON（separators=(",", ":")）。
+func marshalCompactSortedJSON(value any) ([]byte, error) {
+	return marshalCompactNoEscape(value)
+}
+
+// DirectoryPresentationSignature 兼容助手：对目录现场构建载荷并签名。
+// Python: context_pipeline.py:6791 _directory_presentation_signature
+func DirectoryPresentationSignature(directory string, contextRoot string) string {
+	directories := contextDirectories(contextRoot)
+	directoryIDs := map[string]string{}
+	for index, value := range directories {
+		directoryIDs[value] = fmt.Sprintf("directory-%d", index)
+	}
+	payload := BalancedDirectoryPayload(directory, contextRoot,
+		filepath.Join(filepath.Dir(contextRoot), "source-meta"), directoryIDs)
+	return BalancedDirectoryPresentationSignature(payload)
+}
+
+// BalancedSourceLabel balanced 来源标签白名单化。
+// Python: context_pipeline.py:6805 _balanced_source_label
+func BalancedSourceLabel(value any) string {
+	text := ""
+	if value != nil {
+		text = fmt.Sprintf("%v", value)
+	}
+	if balancedSourceLabelPattern.MatchString(text) {
+		return text
+	}
+	return "unknown"
+}
+
+// BalancedDirectoryPayload 目录呈现载荷。
+// Python: context_pipeline.py:6810 _balanced_directory_payload
+func BalancedDirectoryPayload(directory string, contextRoot string, sourceRoot string,
+	directoryIDs map[string]string) map[string]any {
+	description := filepath.Join(directory, "description.md")
+	markdown := ""
+	if pipelinePathIsFile(description) {
+		if raw, readErr := os.ReadFile(extendedPath(description)); readErr == nil {
+			markdown = string(raw)
+		}
+	}
+	title := markdownHeading(markdown, filepath.Base(directory))
+	var files []any
+	var children []any
+	entries, listErr := os.ReadDir(extendedPath(directory))
+	if listErr != nil {
+		entries = nil
+	}
+	var sortedNames []string
+	for _, entry := range entries {
+		sortedNames = append(sortedNames, entry.Name())
+	}
+	sort.Strings(sortedNames)
+	for _, name := range sortedNames {
+		entry := filepath.Join(directory, name)
+		if pipelinePathIsDir(entry) {
+			childDescription := filepath.Join(entry, "description.md")
+			childText := ""
+			if pipelinePathIsFile(childDescription) {
+				if raw, readErr := os.ReadFile(extendedPath(childDescription)); readErr == nil {
+					childText = string(raw)
+				}
+			}
+			intro := DirectoryIntro(childText)
+			if intro == "" {
+				intro = childText
+			}
+			introPreview := balancedCleanText(intro)
+			if len([]rune(introPreview)) > 200 {
+				introPreview = string([]rune(introPreview)[:200])
+			}
+			children = append(children, map[string]any{
+				"directory_id":        directoryIDs[entry],
+				"title":               balancedCleanText(markdownHeading(childText, name)),
+				"description_preview": introPreview,
+			})
+		} else if !strings.EqualFold(name, "description.md") && strings.EqualFold(path.Ext(name), ".md") {
+			raw, readErr := os.ReadFile(extendedPath(entry))
+			if readErr != nil {
+				continue
+			}
+			pageText := string(raw)
+			relative, relErr := filepath.Rel(contextRoot, entry)
+			if relErr != nil {
+				continue
+			}
+			sources := pageSourceDistribution(contextRoot, contextRoot, sourceRoot, filepath.ToSlash(relative), nil)
+			providerSet := map[string]struct{}{}
+			fetchSet := map[string]struct{}{}
+			for key := range sources {
+				field, value, hasPair := strings.Cut(key, "\x00")
+				if !hasPair {
+					continue
+				}
+				if field == "provider" {
+					providerSet[BalancedSourceLabel(value)] = struct{}{}
+				} else if field == "source_type" {
+					fetchSet[BalancedSourceLabel(value)] = struct{}{}
+				}
+			}
+			providerList := sortedSetValues(providerSet)
+			fetchList := sortedSetValues(fetchSet)
+			contentPreview := balancedCleanText(pageText)
+			if len([]rune(contentPreview)) > 200 {
+				contentPreview = string([]rune(contentPreview)[:200])
+			}
+			files = append(files, map[string]any{
+				"page_id":         fmt.Sprintf("page-%d", len(files)),
+				"title":           balancedCleanText(markdownHeading(pageText, strings.TrimSuffix(name, path.Ext(name)))),
+				"content_preview": contentPreview,
+				"provider":        providerList,
+				"fetch":           fetchList,
+			})
+		}
+	}
+	role := "semantic"
+	if directory == contextRoot {
+		role = "root"
+	} else if strings.HasSuffix(title, "导航") {
+		role = "navigation"
+	}
+	return map[string]any{
+		"directory_id":   directoryIDs[directory],
+		"role":           role,
+		"current_title":  balancedCleanText(title),
+		"files":          files,
+		"subdirectories": children,
+	}
+}
+
+// RenameBalancedDirectories 先预检全最终树映射，再只移动新目录身份。
+// Python: context_pipeline.py:6858 _rename_balanced_directories
+func RenameBalancedDirectories(contextRoot string, sourceRoot string, titles map[string]string,
+	existingDirectories map[string]struct{}) error {
+	if err := assertNoSymlinks(contextRoot); err != nil {
+		return err
+	}
+	directories := contextDirectories(contextRoot)
+	directoryMapping := map[string]string{contextRoot: contextRoot}
+	reserved := map[string]map[string]struct{}{}
+	for index, directory := range directories {
+		if index == 0 {
+			continue
+		}
+		parent := path.Dir(directory)
+		if reserved[parent] == nil {
+			reserved[parent] = map[string]struct{}{}
+		}
+		reserved[parent][strings.ToLower(norm.NFC.String(path.Base(directory)))] = struct{}{}
+	}
+	// Python: sorted(directories[1:], key=(len(parts), as_posix))
+	rest := append([]string{}, directories[1:]...)
+	sort.Slice(rest, func(i, j int) bool {
+		pi := len(strings.Split(filepath.ToSlash(rel(contextRoot, rest[i])), "/"))
+		pj := len(strings.Split(filepath.ToSlash(rel(contextRoot, rest[j])), "/"))
+		if pi != pj {
+			return pi < pj
+		}
+		return filepath.ToSlash(rel(contextRoot, rest[i])) < filepath.ToSlash(rel(contextRoot, rest[j]))
+	})
+	for _, directory := range rest {
+		relative := filepath.ToSlash(rel(contextRoot, directory))
+		name := path.Base(directory)
+		title, hasTitle := titles[directory]
+		if hasTitle {
+			_, isExisting := existingDirectories[relative]
+			containsPending := strings.Contains(relative, "待整理")
+			if !isExisting && !containsPending {
+				proposed, nameErr := safeSemanticName(title)
+				if nameErr != nil {
+					return nameErr
+				}
+				if _, reservedName := reservedContextSegments[strings.ToLower(proposed)]; reservedName ||
+					strings.EqualFold(proposed, "description.md") {
+					renamed, renameErr := safeSemanticName(proposed + "主题")
+					if renameErr != nil {
+						return renameErr
+					}
+					proposed = renamed
+				}
+				if proposed != name {
+					name = proposed
+					length := 6
+					parent := path.Dir(directory)
+					for {
+						if _, taken := reserved[parent][strings.ToLower(norm.NFC.String(name))]; !taken {
+							break
+						}
+						truncated, truncErr := truncateSemanticContextSegment(proposed, Digest(relative)[:length])
+						if truncErr != nil {
+							return truncErr
+						}
+						name = truncated
+						length += 2
+						if length > 32 {
+							return pipelineError("balanced directory names conflict")
+						}
+					}
+					reserved[parent][strings.ToLower(norm.NFC.String(name))] = struct{}{}
+				}
+			}
+		}
+		mappedParent, mapped := directoryMapping[path.Dir(directory)]
+		if !mapped {
+			return pipelineError("balanced directory mapping conflicts")
+		}
+		directoryMapping[directory] = path.Join(mappedParent, name)
+	}
+	var pageFiles []string
+	for _, page := range walkTreePaths(contextRoot) {
+		if pipelinePathIsFile(page) {
+			pageFiles = append(pageFiles, page)
+		}
+	}
+	sort.Strings(pageFiles)
+	mapping := map[string]string{}
+	for _, page := range pageFiles {
+		mappedParent, mapped := directoryMapping[path.Dir(page)]
+		if !mapped {
+			return pipelineError("balanced directory mapping conflicts")
+		}
+		if mappedParent != path.Dir(page) {
+			oldRelative := filepath.ToSlash(rel(contextRoot, page))
+			newRelative := filepath.ToSlash(rel(contextRoot, path.Join(mappedParent, path.Base(page))))
+			mapping[oldRelative] = newRelative
+		}
+	}
+	if len(mapping) == 0 {
+		return nil
+	}
+	casefoldSet := map[string]struct{}{}
+	for _, value := range mapping {
+		casefoldSet[strings.ToLower(value)] = struct{}{}
+	}
+	if len(casefoldSet) != len(mapping) {
+		return pipelineError("balanced directory mapping conflicts")
+	}
+	baselinePaths := map[string]struct{}{}
+	for _, page := range pageFiles {
+		baselinePaths[filepath.ToSlash(rel(contextRoot, page))] = struct{}{}
+	}
+	var mappingTargets []string
+	for _, value := range mapping {
+		mappingTargets = append(mappingTargets, value)
+	}
+	if err := validateNewContextPathSegmentsList(mappingTargets, baselinePaths); err != nil {
+		return err
+	}
+	rewritten := map[string][]byte{}
+	for _, page := range pageFiles {
+		old := filepath.ToSlash(rel(contextRoot, page))
+		new := old
+		if mapped, isMapped := mapping[old]; isMapped {
+			new = mapped
+		}
+		if new != old {
+			if pipelinePathExists(path.Join(contextRoot, new)) {
+				if _, stillMapped := mapping[new]; !stillMapped {
+					return pipelineError("balanced directory rename would overwrite a file")
+				}
+			}
+		}
+		raw, readErr := os.ReadFile(extendedPath(page))
+		if readErr != nil {
+			return publishError("managed file could not be read")
+		}
+		markdown := string(raw)
+		updated, rewriteErr := rewriteContextMarkdownLinks(markdown, contextRoot, sourceRoot, old, new, mapping)
+		if rewriteErr != nil {
+			return rewriteErr
+		}
+		if updated != markdown || new != old {
+			rewritten[new] = []byte(updated)
+		}
+	}
+	staged, tempErr := os.MkdirTemp(filepath.Dir(contextRoot), ".personal-context-directory-")
+	if tempErr != nil {
+		return publishError("balanced directory rename would overwrite a file")
+	}
+	defer func() { _ = removeTreeEntry(staged) }()
+	var sortedOld []string
+	for old := range mapping {
+		sortedOld = append(sortedOld, old)
+	}
+	sort.Strings(sortedOld)
+	for index, old := range sortedOld {
+		if err := pipelineReplacePath(path.Join(contextRoot, old), path.Join(staged, fmt.Sprintf("%d.md", index))); err != nil {
+			return err
+		}
+	}
+	var rewrittenKeys []string
+	for new := range rewritten {
+		rewrittenKeys = append(rewrittenKeys, new)
+	}
+	sort.Strings(rewrittenKeys)
+	for _, new := range rewrittenKeys {
+		if err := pipelineAtomicWrite(path.Join(contextRoot, new), rewritten[new]); err != nil {
+			return err
+		}
+	}
+	return removeEmptyDirectories(contextRoot)
 }
