@@ -16,11 +16,14 @@ interface KBListContentProps {
   onSortChange: (key: KnowledgeSortKey) => void;
   onOpen: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
+  // 30.9a：编辑（打开设置弹窗）/ 删除（父级二次确认）
+  onEditKB: (id: string) => void;
+  onDeleteKB: (id: string) => void;
   onCreate: () => void;
 }
 
 export function KBListContent({
-  kbs, statistics, searchQuery, sortKey, onSearchChange, onSortChange, onOpen, onTogglePin, onCreate,
+  kbs, statistics, searchQuery, sortKey, onSearchChange, onSortChange, onOpen, onTogglePin, onEditKB, onDeleteKB, onCreate,
 }: KBListContentProps) {
   const { t } = useTranslation();
   return (
@@ -64,6 +67,8 @@ export function KBListContent({
                 chunkCount={st?.chunk_count ?? 0}
                 onOpen={onOpen}
                 onTogglePin={onTogglePin}
+                onEdit={onEditKB}
+                onDelete={onDeleteKB}
               />
             );
           })}
