@@ -17,7 +17,7 @@ func TestKBModelTableName(t *testing.T) {
 }
 
 // TestKBDoc_EnhanceStateFields_默认值 30.4：三状态字段经真实 Store 落库读回默认 none
-//（GORM default:none 为 DB 层默认；真实链路测试纪律——不走结构体字面量断言）
+// （GORM default:none 为 DB 层默认；真实链路测试纪律——不走结构体字面量断言）
 func TestKBDoc_EnhanceStateFields_默认值(t *testing.T) {
 	st, err := OpenStore(filepath.Join(t.TempDir(), "kb.db"))
 	require.NoError(t, err)
