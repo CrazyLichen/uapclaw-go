@@ -103,10 +103,11 @@ func (s *ProgressSink) ScanStalled(threshold time.Duration) {
 
 // stageProgressWeights 阶段→进度权重（kb_task.progress 0-100）
 var stageProgressWeights = map[string]int{
-	"parsing":   25,
-	"chunking":  50,
-	"embedding": 75,
-	"triple":    90,
+	"parsing":    25,
+	"chunking":   50,
+	"embedding":  75,
+	"triple":     90,
+	"extracting": 95,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

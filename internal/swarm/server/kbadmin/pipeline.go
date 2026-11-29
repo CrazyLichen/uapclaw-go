@@ -19,11 +19,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// ErrExtractingNotImplemented extracting 阶段唯一未实现分支（⤵️30.4，spec §1 拍板）
-var ErrExtractingNotImplemented = errors.New("extracting stage not implemented (30.4)")
-
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // ParseJob 单次解析任务执行上下文
@@ -38,6 +33,8 @@ type ParseJob struct {
 	FilePath string
 	// Config KB config 解析结果
 	Config KBConfig
+	// docName 文档名（enhance 问题生成 prompt 用；runOne 从 doc.FileName 填入）
+	docName string
 
 	// docs parsing 中间产物
 	docs []reranker.Document

@@ -53,8 +53,12 @@ type KBDoc struct {
 	Summary string `gorm:"size:8192" json:"summary"`
 	// TagsJSON AI 标签
 	TagsJSON string `gorm:"type:text" json:"tags_json"`
-	// EnhanceState LLM 二阶段状态：none/succeeded/failed（不阻塞 completed）
-	EnhanceState string `gorm:"size:32;not null;default:none" json:"enhance_state"`
+	// SummaryState 摘要子项状态：none/succeeded/failed（失败降级不阻塞 completed）
+	SummaryState string `gorm:"size:32;not null;default:none" json:"summary_state"`
+	// TagsState 标签子项状态：none/succeeded/failed
+	TagsState string `gorm:"size:32;not null;default:none" json:"tags_state"`
+	// QuestionsState 生成问题子项状态：none/succeeded/failed
+	QuestionsState string `gorm:"size:32;not null;default:none" json:"questions_state"`
 	// MetaJSON 格式/大小/页数
 	MetaJSON string `gorm:"type:text" json:"meta_json"`
 	// ContentHash 内容哈希（同 KB 重复上传冲突判据）

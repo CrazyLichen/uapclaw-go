@@ -8,9 +8,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/extractor"
 )
@@ -295,5 +297,220 @@ func TestDocErrCode(t *testing.T) {
 	}
 	if docErrCode(errors.New("x")) != ErrCodeKBInternal {
 		t.Fatal("默认映射不符")
+	}
+}
+
+// ──────────────────────────── 30.4 enhance 后处理接线 ────────────────────────────
+
+// setEnhanceHook 注入 enhance LLM 装配钩子（返回恢复函数）
+func setEnhanceHook(t *testing.T, fn func(prompt string) (string, error)) {
+	t.Helper()
+	old := enhanceLLMHook
+	enhanceLLMHook = func(string) (*llm.Model, string) {
+		return newTestModel(t, fn), "alias"
+	}
+	t.Cleanup(func() { enhanceLLMHook = old })
+}
+
+// TestRunOne_Enhance后处理终态 30.4：主链成功 → enhance → completed + 三状态 succeeded
+func TestRunOne_Enhance后处理终态(t *testing.T) {
+	store, factory, embedURL := newTestWorkerEnv(t)
+	setEnhanceHook(t, func(prompt string) (string, error) {
+		if strings.Contains(prompt, "question generation assistant") {
+			return "问题一\n问题二", nil
+		}
+		return `{"summary":"文档摘要","topics":["标签A"]}`, nil
+	})
+	_ = store.KB().Create(&KBInfo{ID: "kb-1", Type: "document",
+		ConfigJSON: `{"embedding":{"provider":"openai","model_name":"m","base_url":"` + embedURL + `","api_key":"k"}}`,
+		CreatedAt:  1, UpdatedAt: 1})
+	if err := factory.CreateCollection(context.Background(), "kb-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "a.txt")
+	_ = os.WriteFile(fp, []byte("第一段内容，用于解析测试。\n\n第二段内容足够长以触发切分行为，产生至少一个分块。"), 0o644)
+	svc := NewDocService(store)
+	w := NewParseWorker(store, factory, 2)
+	w.SetSink(NewProgressSink(store, nil))
+	svc.SetEnqueue(w.Enqueue)
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Start()
+	t.Cleanup(w.Stop)
+	waitTaskStatus(t, store, task.ID, "completed", 15*time.Second)
+	gotDoc, _ := store.Doc().Get(doc.ID)
+	if gotDoc.ParseStatus != "completed" {
+		t.Fatalf("doc 应 completed: %s err=%s", gotDoc.ParseStatus, gotDoc.ErrorMsg)
+	}
+	if gotDoc.SummaryState != "succeeded" || gotDoc.TagsState != "succeeded" || gotDoc.QuestionsState != "succeeded" {
+		t.Fatalf("三状态应 succeeded: %s/%s/%s", gotDoc.SummaryState, gotDoc.TagsState, gotDoc.QuestionsState)
+	}
+	if gotDoc.Summary != "文档摘要" {
+		t.Fatalf("摘要未落库: %s", gotDoc.Summary)
+	}
+	var stages []stageRecord
+	if err := json.Unmarshal([]byte(gotDoc.StagesJSON), &stages); err != nil {
+		t.Fatalf("stages_json 解析: %v", err)
+	}
+	var ext *stageRecord
+	for i := range stages {
+		if stages[i].Stage == "extracting" {
+			ext = &stages[i]
+		}
+	}
+	if ext == nil || ext.StartedAt == 0 || ext.FinishedAt == 0 {
+		t.Fatalf("extracting 时间线缺失: %+v", stages)
+	}
+}
+
+// TestRunOne_Enhance失败任务仍completed 30.4：子项全失败不回退 failed
+func TestRunOne_Enhance失败任务仍completed(t *testing.T) {
+	store, factory, embedURL := newTestWorkerEnv(t)
+	setEnhanceHook(t, func(string) (string, error) {
+		return "", errors.New("llm down")
+	})
+	_ = store.KB().Create(&KBInfo{ID: "kb-1", Type: "document",
+		ConfigJSON: `{"embedding":{"provider":"openai","model_name":"m","base_url":"` + embedURL + `","api_key":"k"}}`,
+		CreatedAt:  1, UpdatedAt: 1})
+	if err := factory.CreateCollection(context.Background(), "kb-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "a.txt")
+	_ = os.WriteFile(fp, []byte("第一段内容，用于解析测试。\n\n第二段内容足够长以触发切分行为。"), 0o644)
+	svc := NewDocService(store)
+	w := NewParseWorker(store, factory, 2)
+	w.SetSink(NewProgressSink(store, nil))
+	svc.SetEnqueue(w.Enqueue)
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Start()
+	t.Cleanup(w.Stop)
+	waitTaskStatus(t, store, task.ID, "completed", 15*time.Second)
+	gotDoc, _ := store.Doc().Get(doc.ID)
+	if gotDoc.ParseStatus != "completed" {
+		t.Fatalf("enhance 失败任务应仍 completed, got %s", gotDoc.ParseStatus)
+	}
+	if gotDoc.SummaryState != "failed" || gotDoc.TagsState != "failed" || gotDoc.QuestionsState != "failed" {
+		t.Fatalf("三状态应 failed: %s/%s/%s", gotDoc.SummaryState, gotDoc.TagsState, gotDoc.QuestionsState)
+	}
+	if !strings.Contains(gotDoc.StagesJSON, "enhance failed subtasks") {
+		t.Fatalf("extracting 阶段应记失败摘要: %s", gotDoc.StagesJSON)
+	}
+}
+
+// TestRunOne_取消不进enhance 30.4：主链失败（embedding 端点不可用）→
+// 任务 failed，三状态维持 none（enhance 不触发）
+func TestRunOne_取消不进enhance(t *testing.T) {
+	store, factory, _ := newTestWorkerEnv(t)
+	_ = store.KB().Create(&KBInfo{ID: "kb-1", Type: "document",
+		ConfigJSON: `{"embedding":{"provider":"openai","model_name":"m","base_url":"http://127.0.0.1:1","api_key":"k"}}`,
+		CreatedAt:  1, UpdatedAt: 1})
+	if err := factory.CreateCollection(context.Background(), "kb-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "a.txt")
+	_ = os.WriteFile(fp, []byte("第一段内容。"), 0o644)
+	svc := NewDocService(store)
+	w := NewParseWorker(store, factory, 2)
+	w.SetSink(NewProgressSink(store, nil))
+	svc.SetEnqueue(w.Enqueue)
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Start()
+	t.Cleanup(w.Stop)
+	waitTaskStatus(t, store, task.ID, "failed", 15*time.Second)
+	gotDoc, _ := store.Doc().Get(doc.ID)
+	if gotDoc.SummaryState != "none" || gotDoc.TagsState != "none" || gotDoc.QuestionsState != "none" {
+		t.Fatalf("主链失败 enhance 不触发，三状态应 none: %s/%s/%s",
+			gotDoc.SummaryState, gotDoc.TagsState, gotDoc.QuestionsState)
+	}
+}
+
+// TestWorker_Reparse关闭开关清理问句向量 30.4 stale 清理（spec §7，WK #3867 规避）
+func TestWorker_Reparse关闭开关清理问句向量(t *testing.T) {
+	store, factory, embedURL := newTestWorkerEnv(t)
+	setEnhanceHook(t, func(prompt string) (string, error) {
+		if strings.Contains(prompt, "question generation assistant") {
+			return "问题一\n问题二", nil
+		}
+		return `{"summary":"s","topics":[]}`, nil
+	})
+	cfgOn := `{"embedding":{"provider":"openai","model_name":"m","base_url":"` + embedURL + `","api_key":"k"},"enhance":{"enabled":true,"question_count":3}}`
+	_ = store.KB().Create(&KBInfo{ID: "kb-1", Type: "document", ConfigJSON: cfgOn,
+		CreatedAt: 1, UpdatedAt: 1})
+	if err := factory.CreateCollection(context.Background(), "kb-1", cfgOn); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "a.txt")
+	_ = os.WriteFile(fp, []byte("第一段内容，用于解析测试。\n\n第二段内容足够长以触发切分行为。"), 0o644)
+	svc := NewDocService(store)
+	w := NewParseWorker(store, factory, 2)
+	w.SetSink(NewProgressSink(store, nil))
+	svc.SetEnqueue(w.Enqueue)
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Start()
+	t.Cleanup(w.Stop)
+	waitTaskStatus(t, store, task.ID, "completed", 15*time.Second)
+
+	// 首轮解析后应有问句向量（Bleve 稀疏半边，本地 chroma 向量查询受 EF 限制）
+	sto := factory.stores["kb-1"]
+	if sto == nil {
+		t.Fatal("collection 未登记")
+	}
+	res, err := sto.SparseSearch(context.Background(), "问题", 100, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gqCount := 0
+	for _, r := range res {
+		if strings.Contains(r.ID, "-gq") {
+			gqCount++
+		}
+	}
+	if gqCount == 0 {
+		t.Fatal("首轮解析应产出问句向量")
+	}
+
+	// 关闭生成问题开关 → reparse → 问句向量应清零（正文 chunk 条目不受影响）
+	cfgOff := `{"embedding":{"provider":"openai","model_name":"m","base_url":"` + embedURL + `","api_key":"k"},"enhance":{"enabled":false}}`
+	kb, _ := store.KB().Get("kb-1")
+	kb.ConfigJSON = cfgOff
+	if err := store.KB().Update(kb); err != nil {
+		t.Fatal(err)
+	}
+	// 登记新 config（不可重复 CreateCollection：Bleve 索引文件锁会互斥）
+	factory.mu.Lock()
+	factory.configs["kb-1"] = ParseKBConfig(cfgOff)
+	factory.mu.Unlock()
+	task2, err := svc.Reparse(doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitTaskStatus(t, store, task2.ID, "completed", 15*time.Second)
+	res2, err := sto.SparseSearch(context.Background(), "问题", 100, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range res2 {
+		if strings.Contains(r.ID, "-gq") {
+			t.Fatalf("关闭开关重解析后问句向量应清零，仍见 %s", r.ID)
+		}
+	}
+	gotDoc, _ := store.Doc().Get(doc.ID)
+	if gotDoc.QuestionsState != "none" {
+		t.Fatalf("关闭开关 questions_state 应维持 none, got %s", gotDoc.QuestionsState)
 	}
 }

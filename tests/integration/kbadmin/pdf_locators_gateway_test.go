@@ -14,10 +14,10 @@
 package kbadmin
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net"
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/gorilla/websocket"
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/suite"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
@@ -44,10 +44,10 @@ import (
 // KBLocatorsGatewaySuite 30.3 gateway 侧真实 WS 全链（客户端拨号 /ws，非直投）。
 type KBLocatorsGatewaySuite struct {
 	isuite.BaseIntegrationSuite
-	embedURL string
-	wsPort   int
-	dataDir  string
-	origWd   string
+	embedURL  string
+	wsPort    int
+	dataDir   string
+	origWd    string
 	envBackup [][3]string
 }
 

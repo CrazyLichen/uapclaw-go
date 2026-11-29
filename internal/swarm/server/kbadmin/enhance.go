@@ -1,0 +1,333 @@
+package kbadmin
+
+// enhance 30.4 AI 增强后处理（对齐 WK knowledge:post_process）。
+// 主链成功后执行；三子项顺序独立成败互不影响；失败降级不阻塞
+// 任务 completed（spec §3 §4）。对应 Python 代码：无上游（WeKnora 对标域），
+// 语义对齐 Tencent/WeKnora internal/application/service/knowledge_process.go。
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+)
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// enhance 子项状态值域（KB doc 三状态字段共用）
+const (
+	enhanceStateNone      = "none"
+	enhanceStateSucceeded = "succeeded"
+	enhanceStateFailed    = "failed"
+)
+
+// enhanceSummaryLimit 摘要画像拼接正文总长上限（字符；超限截断记日志）
+const enhanceSummaryLimit = 8000
+
+// enhanceSummaryTruncate 降级摘要截断长度（首 chunk）
+const enhanceSummaryTruncate = 512
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// runEnhance enhance 后处理入口：装配 LLM → 三子项顺序执行 → kb_doc 终写。
+// 调用方（worker.runOne）在 runPipeline 成功后调用；本函数不返回 error——
+// 子项失败已降级落库，任务终态由调用方照常置 completed（spec §3）。
+func runEnhance(ctx context.Context, job *ParseJob, env *pipelineEnv) {
+	// stale 清理（spec §7）：旧 QuestionsJSON 重置（向量半边由 reparse
+	// embedStep DeleteIndex(docID) 双删连带清理——buildQuestionIndex 注释）
+	cleanupGeneratedQuestions(env, job)
+	summaryState, tagsState, questionsState := enhanceStateNone, enhanceStateNone, enhanceStateNone
+	summaryText, tagsJSON := "", "[]"
+
+	client, match := enhanceLLMHook(job.Config.Enhance.Model)
+	if client != nil {
+		// 子项 1+2：摘要+标签（WK 文档画像单调用，偏差 D-30-4-4）
+		s, tg, err := enhanceSummaryAndTags(ctx, client, job)
+		if err != nil {
+			logger.Error(logComponent).Str("doc_id", job.DocID).Err(err).
+				Msg("kb enhance summary/tags failed")
+			summaryState, tagsState = enhanceStateFailed, enhanceStateFailed
+		} else {
+			summaryText, tagsJSON = s, tg
+			summaryState, tagsState = enhanceStateSucceeded, enhanceStateSucceeded
+		}
+		// 子项 3：生成问题（开关关闭跳过，questions_state 维持 none——spec §7）
+		if job.Config.Enhance.Enabled && job.Config.Enhance.QuestionCount > 0 {
+			questionsState = enhanceQuestions(ctx, client, job, env)
+		}
+	} else {
+		summaryState, tagsState, questionsState = enhanceStateFailed, enhanceStateFailed, enhanceStateFailed
+	}
+
+	// 摘要降级兜底（WK summary exhausted retries：先落降级再标 failed）
+	if summaryState == enhanceStateFailed {
+		summaryText = fallbackSummary(job)
+		tagsJSON = "[]"
+	}
+
+	writeEnhanceResult(env, job, summaryState, tagsState, questionsState, summaryText, tagsJSON, match)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// enhanceSummaryAndTags 文档级单调用：chunks 拼接近原文（超限截断记日志）→
+// WK summary prompt → 严格 JSON {summary, topics} → 摘要串 + TagsJSON
+func enhanceSummaryAndTags(ctx context.Context, client *llm.Model, job *ParseJob) (string, string, error) {
+	content := joinChunkTexts(job.chunks, enhanceSummaryLimit)
+	resp, err := invokeText(ctx, client, RenderSummaryPrompt("中文", content))
+	if err != nil {
+		return "", "", err
+	}
+	var profile struct {
+		Summary string   `json:"summary"`
+		Topics  []string `json:"topics"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimSpace(resp)), &profile); err != nil {
+		return "", "", err
+	}
+	tags := profile.Topics
+	if tags == nil {
+		tags = []string{}
+	}
+	tagsJSON, _ := json.Marshal(tags)
+	return profile.Summary, string(tagsJSON), nil
+}
+
+// enhanceQuestions 逐 chunk 单次调用（spec §6-3，WK 默认 3 问/块）。
+// 返回子项状态：任一 chunk 失败即 failed，成功 chunk 照常落库。
+func enhanceQuestions(ctx context.Context, client *llm.Model, job *ParseJob, env *pipelineEnv) string {
+	state := enhanceStateSucceeded
+	for _, ch := range job.chunks {
+		prompt := RenderQuestionsPrompt(job.Config.Enhance.QuestionCount, "中文",
+			job.docName, ch.Text, "")
+		resp, err := invokeText(ctx, client, prompt)
+		if err != nil {
+			logger.Error(logComponent).Str("chunk_id", ch.ID).Err(err).
+				Msg("kb enhance question generation failed for chunk")
+			state = enhanceStateFailed
+			writeChunkQuestions(env, ch.ID, []string{}) // 失败 chunk 记空
+			continue
+		}
+		qs := splitQuestionLines(resp, job.Config.Enhance.QuestionCount)
+		writeChunkQuestions(env, ch.ID, qs)
+		for seq, q := range qs {
+			if berr := buildQuestionIndex(ctx, env, job, ch.ID, q, seq+1); berr != nil {
+				logger.Error(logComponent).Str("chunk_id", ch.ID).Err(berr).
+					Str("question", q).Int("seq", seq+1).
+					Msg("kb enhance question index build failed")
+				state = enhanceStateFailed
+			}
+		}
+	}
+	return state
+}
+
+// invokeText 文本单轮调用（captioner.go:228/248 同构）：user message →
+// Invoke → resp.Content.Text()
+func invokeText(ctx context.Context, client *llm.Model, prompt string) (string, error) {
+	msg := llmschema.NewUserMessage(prompt)
+	resp, err := client.Invoke(ctx, model_clients.NewMessagesParam(msg))
+	if err != nil {
+		return "", err
+	}
+	if resp == nil {
+		return "", fmt.Errorf("llm invoke returned nil response")
+	}
+	return resp.Content.Text(), nil
+}
+
+// joinChunkTexts 按序拼接 chunk 正文（\n\n 分隔）；超限截断 + Warn 日志
+func joinChunkTexts(chunks []common.TextChunk, limit int) string {
+	var b strings.Builder
+	total := 0
+	for i, ch := range chunks {
+		if i > 0 {
+			b.WriteString("\n\n")
+			total += 2
+		}
+		text := ch.Text
+		if total+len(text) > limit {
+			text = text[:max(0, limit-total)]
+			logger.Warn(logComponent).Int("limit", limit).
+				Bool("truncated", true).
+				Msg("kb enhance summary content truncated")
+		}
+		b.WriteString(text)
+		total += len(text)
+		if total >= limit {
+			break
+		}
+	}
+	return b.String()
+}
+
+// splitQuestionLines 按行拆问题：去空行/序号前缀（"1." "1、"），钳 n 条
+func splitQuestionLines(resp string, n int) []string {
+	qs := make([]string, 0, n)
+	for _, line := range strings.Split(resp, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		// 序号前缀剥离（rune 感知："1." "2、" "3：" 等多字节分隔符不切坏）
+		runes := []rune(line)
+		if len(runes) > 1 && isDigits(string(runes[0])) && len(runes) > 2 &&
+			strings.ContainsRune(".、：:", runes[1]) {
+			line = strings.TrimSpace(string(runes[2:]))
+		} else if len(runes) > 2 && isDigits(string(runes[:2])) &&
+			strings.ContainsRune(".、：:", runes[2]) {
+			line = strings.TrimSpace(string(runes[3:]))
+		}
+		if line == "" {
+			continue
+		}
+		qs = append(qs, line)
+		if len(qs) >= n {
+			break
+		}
+	}
+	return qs
+}
+
+// isDigits 判断是否全数字（序号前缀识别）
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// fallbackSummary 摘要降级兜底（WK first_chunk/empty）：首 chunk 前 512 字；
+// 无 chunk 返回空串（fallback=empty）
+func fallbackSummary(job *ParseJob) string {
+	for _, ch := range job.chunks {
+		text := ch.Text
+		if len(text) > enhanceSummaryTruncate {
+			text = text[:enhanceSummaryTruncate]
+		}
+		return text
+	}
+	return ""
+}
+
+// writeChunkQuestions 单 chunk 问题列表落 QuestionsJSON（qs 空/序列化失败落 "[]"）
+func writeChunkQuestions(env *pipelineEnv, chunkID string, qs []string) {
+	meta, err := env.store.Chunk().GetMeta(chunkID)
+	if err != nil {
+		logger.Warn(logComponent).Str("chunk_id", chunkID).Err(err).
+			Msg("kb enhance read chunk meta failed")
+		return
+	}
+	data, err := json.Marshal(qs)
+	if err != nil {
+		data = []byte("[]")
+	}
+	meta.QuestionsJSON = string(data)
+	if err := env.store.Chunk().UpdateMeta(meta); err != nil {
+		logger.Warn(logComponent).Str("chunk_id", chunkID).Err(err).
+			Msg("kb enhance write questions failed")
+	}
+}
+
+// writeEnhanceResult kb_doc enhance 结果终写：五字段 + UpdatedAt
+func writeEnhanceResult(env *pipelineEnv, job *ParseJob,
+	summaryState, tagsState, questionsState, summaryText, tagsJSON, match string) {
+	doc, err := env.store.Doc().Get(job.DocID)
+	if err != nil {
+		logger.Error(logComponent).Str("doc_id", job.DocID).Err(err).
+			Msg("kb enhance read doc failed")
+		return
+	}
+	doc.Summary = summaryText
+	doc.TagsJSON = tagsJSON
+	doc.SummaryState = summaryState
+	doc.TagsState = tagsState
+	doc.QuestionsState = questionsState
+	doc.UpdatedAt = time.Now().Unix()
+	if err := env.store.Doc().Update(doc); err != nil {
+		logger.Error(logComponent).Str("doc_id", job.DocID).Err(err).
+			Msg("kb enhance write doc failed")
+	}
+	logger.Info(logComponent).Str("doc_id", job.DocID).
+		Str("summary_state", summaryState).Str("tags_state", tagsState).
+		Str("questions_state", questionsState).Str("match", match).
+		Msg("kb enhance finished")
+}
+
+// enhanceLLMHook LLM 装配注入钩子（单测替换装配面；生产恒为 resolveEnhanceLLM）
+var enhanceLLMHook = resolveEnhanceLLM
+
+// buildQuestionIndex 单条问题向量条目（对齐 WK IndexInfo：Content=问题、
+// SourceID=chunkID-gqID、ChunkID 指原文——spec §6-4）。同 collection 不新建；
+// DocID 随条目入库（document_id 字段），重解析 embedStep 的 DeleteIndex(docID)
+// 双删通道会连带清理问句条目（spec §7 stale 清理的向量半边——不新增
+// DeleteByMetadata 侵入点，偏差 D-30-4-5）。
+func buildQuestionIndex(ctx context.Context, env *pipelineEnv, job *ParseJob,
+	chunkID, question string, seq int) error {
+	idx, err := env.kbFactory.CreateIndexer(ctx, job.KBID)
+	if err != nil {
+		return err
+	}
+	qc := questionEntry(job, chunkID, question, seq)
+	cfg := common.IndexConfig{IndexName: "kb_" + job.KBID + "_chunks",
+		IndexType: "vector", UseCaptionForImages: false}
+	success, err := idx.BuildIndex(ctx, []common.TextChunk{qc}, cfg, env.embedModel,
+		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))
+	if err != nil {
+		return err
+	}
+	if !success {
+		return fmt.Errorf("Failed to build generated question index")
+	}
+	return nil
+}
+
+// questionEntry 构造单条问题向量条目的 TextChunk（对齐 WK IndexInfo：
+// SourceID=chunkID-gqID、ChunkID 指原文——spec §6-4；纯函数便于元数据断言）
+func questionEntry(job *ParseJob, chunkID, question string, seq int) common.TextChunk {
+	return common.TextChunk{
+		ID:    fmt.Sprintf("%s-gq%d", chunkID, seq),
+		Text:  question,
+		DocID: job.DocID,
+		Metadata: map[string]any{
+			"kind":     "generated_question",
+			"chunk_id": chunkID,
+			"doc_id":   job.DocID,
+			"kb_id":    job.KBID,
+		},
+	}
+}
+
+// cleanupGeneratedQuestions stale 清理（spec §7，规避 WK #3867）DAO 半边：
+// 各 chunk QuestionsJSON 重置 "[]"。向量半边由重解析链 embedStep 的
+// DeleteIndex(docID) 双删连带清理（buildQuestionIndex 注释 D-30-4-5）。
+func cleanupGeneratedQuestions(env *pipelineEnv, job *ParseJob) {
+	metas, err := env.store.Chunk().ListByDoc(job.DocID)
+	if err != nil {
+		logger.Warn(logComponent).Str("doc_id", job.DocID).Err(err).
+			Msg("kb enhance cleanup list chunks failed")
+		return
+	}
+	for i := range metas {
+		if metas[i].QuestionsJSON == "" {
+			continue
+		}
+		metas[i].QuestionsJSON = "[]"
+		if err := env.store.Chunk().UpdateMeta(&metas[i]); err != nil {
+			logger.Warn(logComponent).Str("chunk_id", metas[i].ID).Err(err).
+				Msg("kb enhance cleanup questions reset failed")
+		}
+	}
+}
