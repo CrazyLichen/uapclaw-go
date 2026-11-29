@@ -31,7 +31,7 @@ jobs:
 
   build:
     name: Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       # gomupdf 的 #cgo linux LDFLAGS 只带 -lmupdf -lmupdf-third，
       # 完整传递依赖由环境变量补齐（对齐本机 ~/.bashrc）
@@ -90,7 +90,7 @@ jobs:
   lint:
     name: Lint
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
     steps:
@@ -152,7 +152,7 @@ jobs:
   unit-test:
     name: Unit Test
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
     steps:
@@ -208,7 +208,7 @@ jobs:
   integration-test:
     name: Integration Test
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
     steps:
