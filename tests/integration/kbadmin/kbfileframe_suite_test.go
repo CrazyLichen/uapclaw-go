@@ -71,7 +71,6 @@ func kbSha256Hex(data []byte) string {
 // kbB64 测试助手：base64 编码一帧。
 func kbB64(data []byte) string { return base64.StdEncoding.EncodeToString(data) }
 
-
 // TestUploadFrame_全链还原 测试发起→分帧落盘→hash 收尾→反向下载还原全链。
 func (s *KBFileFrameSuite) TestUploadFrame_全链还原() {
 	data := []byte("kb frame channel integration payload 0123456789")
@@ -103,7 +102,7 @@ func (s *KBFileFrameSuite) TestUploadFrame_全链还原() {
 			"upload_id": uploadID, "resolved_path": resolved,
 			// 既有协议 target_rel_path 为必填校验字段（resolved_path 优先生效）
 			"target_rel_path": "kb_frame_tmp/payload.txt",
-			"data": kbB64(data[off:end]), "final": final,
+			"data":            kbB64(data[off:end]), "final": final,
 		}, "", false)
 		resp = s.env.AwaitUnary(rid)
 		s.Require().True(resp.OK, "分帧 %d 落盘失败: %v", off, resp.Payload)
