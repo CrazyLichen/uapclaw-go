@@ -6,6 +6,16 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { validateUrl, manualFileName } from './docCreatePresentation';
 
+// CreateErrorKind 错误通道：key=本地校验键（走 settingsError.* i18n）；backend=后端返回（error_code 映射，自由文本原样）
+type CreateErrorKind = 'key' | 'backend';
+
+// CreateError 归一化错误结构（kind 显式分流，不再用启发式猜测）
+interface CreateError {
+  kind: CreateErrorKind;
+  message?: string;
+  error_code?: string;
+}
+
 // DocCreateMenuProps 下拉入参
 interface DocCreateMenuProps {
   kbId: string;
@@ -15,7 +25,7 @@ interface DocCreateMenuProps {
   onImportUrl?: (url: string) => Promise<void>;
   // onImportManual 手写 Markdown 回调（父级调 kbAdminApi.importManual；失败抛出）
   onImportManual?: (p: { file_name: string; content: string }) => Promise<void>;
-  // error 父级传入的导入失败信息（含 error_code，如 DOC_DUPLICATE）
+  // error 父级传入的导入失败信息（后端通道；含 error_code，如 DOC_DUPLICATE）
   error?: { message?: string; error_code?: string } | null;
 }
 
@@ -29,13 +39,13 @@ export function DocCreateMenu({ onImported, onImportUrl, onImportManual, error }
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
-  const [localError, setLocalError] = useState<{ message?: string; error_code?: string } | null>(null);
+  const [localError, setLocalError] = useState<CreateError | null>(null);
   const [busy, setBusy] = useState(false);
 
   // submitUrl URL 导入提交（非法不派发；父级失败保留打开态）
   const submitUrl = async () => {
     const err = validateUrl(url);
-    if (err) { setLocalError({ message: err }); return; }
+    if (err) { setLocalError({ kind: 'key', message: err }); return; }
     if (!onImportUrl) return;
     setBusy(true);
     try {
@@ -46,8 +56,8 @@ export function DocCreateMenu({ onImported, onImportUrl, onImportManual, error }
       setLocalError(null);
       onImported();
     } catch (e) {
-      // 保留原始错误结构（error_code=DOC_DUPLICATE 需映射重复提示）
-      setLocalError(e instanceof Error ? { message: e.message } : (e as { message?: string; error_code?: string }));
+      // 后端通道：保留原始结构（error_code=DOC_DUPLICATE 需映射重复提示）
+      setLocalError({ kind: 'backend', ...(e instanceof Error ? { message: e.message } : (e as { message?: string; error_code?: string })) });
     } finally {
       setBusy(false);
     }
@@ -66,21 +76,23 @@ export function DocCreateMenu({ onImported, onImportUrl, onImportManual, error }
       setLocalError(null);
       onImported();
     } catch (e) {
-      setLocalError(e instanceof Error ? { message: e.message } : (e as { message?: string; error_code?: string }));
+      setLocalError({ kind: 'backend', ...(e instanceof Error ? { message: e.message } : (e as { message?: string; error_code?: string })) });
     } finally {
       setBusy(false);
     }
   };
 
-  // errorText 错误展示：本地错误优先（校验键走 settingsError.*，DOC_DUPLICATE 走重复提示），其次父级错误
+  // errorText 错误展示（三通道显式分流）：
+  // ① error_code 有值 → DOC_DUPLICATE 走重复提示，其余原样展示码/文本；
+  // ② 本地校验键（kind=key）→ settingsError.* i18n；
+  // ③ 后端自由文本（kind=backend 无 error_code）→ 原样展示，无文本回退 importFailed。
   const errorText = (() => {
-    const cur = localError ?? error;
+    const cur: CreateError | null | undefined = localError ?? (error ? { kind: 'backend', message: error.message, error_code: error.error_code } : null);
     if (!cur) return '';
     if (cur.error_code === 'DOC_DUPLICATE') return t('knowledge.importDuplicate', { defaultValue: '文档已存在（重复导入）' });
-    if (cur.message && cur.message.includes(' ')) return cur.message; // 任意后端自由文本原样展示
-    return cur.message
-      ? t(`knowledge.settingsError.${cur.message}`, { defaultValue: cur.message })
-      : t('knowledge.importFailed', { defaultValue: '导入失败，请稍后重试' });
+    if (cur.error_code) return cur.message || cur.error_code;
+    if (cur.kind === 'key' && cur.message) return t(`knowledge.settingsError.${cur.message}`, { defaultValue: cur.message });
+    return cur.message || t('knowledge.importFailed', { defaultValue: '导入失败，请稍后重试' });
   })();
 
   return (
