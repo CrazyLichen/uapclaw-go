@@ -41,7 +41,7 @@ func TestRailRegistrationSuite(t *testing.T) {
 // S2 之后 rail 装配统一为幂等 UpdateAgentRails：CreateInstance 末尾的
 // update_runtime_config 就按配置装配一次，slash 分支只需保证不会出现第二份。
 func (s *RailRegistrationSuite) TestSlashFirstMessage_EvolutionRailRegistered() {
-	d := s.newAdapter("agent", evolutionExtra(true, false, false))
+	d := s.newAdapter("agent", evolutionExtra(true, false))
 	s.Require().Equal(1, s.countEvolutionRails(d), "CreateInstance 应按配置装配演进 rail")
 
 	inputs := map[string]any{"query": "/evolve_list", "mode": "agent.work.plan"}
@@ -77,12 +77,13 @@ func (s *RailRegistrationSuite) newAdapter(mode, reactExtra string) *adapter.Dee
 	return d
 }
 
-// evolutionExtra 生成 react.evolution 配置片段。
-func evolutionExtra(enabled, autoScan, skillCreate bool) string {
+// evolutionExtra 生成 react.evolution 配置片段（88138f2d7 后的收敛键：
+// 单一 skill_evolution 开关同时门控 SkillEvolutionRail 与 SkillCreateRail；
+// auto_scan/skill_create 键已随上游删除）。
+func evolutionExtra(skillEvolution, autoSave bool) string {
 	return "  evolution:\n" +
-		"    enabled: " + boolText(enabled) + "\n" +
-		"    auto_scan: " + boolText(autoScan) + "\n" +
-		"    skill_create: " + boolText(skillCreate) + "\n"
+		"    skill_evolution: " + boolText(skillEvolution) + "\n" +
+		"    auto_save: " + boolText(autoSave) + "\n"
 }
 
 // boolText 把 bool 转成 YAML 小写字面量。
@@ -107,7 +108,7 @@ func (s *RailRegistrationSuite) jsonParams(params map[string]any) json.RawMessag
 
 // TestPlanMessage_EvolutionRailRegistered 计划模式消息后注册且幂等。
 func (s *RailRegistrationSuite) TestPlanMessage_EvolutionRailRegistered() {
-	d := s.newAdapter("agent", evolutionExtra(true, false, false))
+	d := s.newAdapter("agent", evolutionExtra(true, false))
 	s.Require().Equal(1, s.countEvolutionRails(d), "CreateInstance 应按配置装配演进 rail")
 
 	for i := 0; i < 2; i++ {
@@ -123,14 +124,14 @@ func (s *RailRegistrationSuite) TestPlanMessage_EvolutionRailRegistered() {
 
 // TestHotReload_EvolutionRailInPlace 热重载不重建演进 rail，只刷新开关。
 func (s *RailRegistrationSuite) TestHotReload_EvolutionRailInPlace() {
-	d := s.newAdapter("agent.work.plan", evolutionExtra(true, false, false))
+	d := s.newAdapter("agent.work.plan", evolutionExtra(true, false))
 	found := d.Instance().FindRailsByType(reflect.TypeOf(&coreevolution.SkillEvolutionRail{}))
 	s.Require().Len(found, 1, "计划模式冷启动后应已注册演进 rail")
 	before, ok := found[0].(*coreevolution.SkillEvolutionRail)
 	s.Require().True(ok)
 	s.False(before.SignalTrigger(), "初始 auto_scan 应为 false")
 
-	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, true, false))
+	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, true))
 	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil))
 
 	found = d.Instance().FindRailsByType(reflect.TypeOf(&coreevolution.SkillEvolutionRail{}))
@@ -138,12 +139,14 @@ func (s *RailRegistrationSuite) TestHotReload_EvolutionRailInPlace() {
 	after, ok := found[0].(*coreevolution.SkillEvolutionRail)
 	s.Require().True(ok)
 	s.Same(before, after, "热重载不得替换演进 rail 实例")
-	s.True(after.SignalTrigger(), "auto_scan 应就地刷新为 true")
+	// signal_trigger 角色固定策略（adapter/leader 恒 False，88138f2d7）：
+	// auto_scan 键已删，热重载不再翻转该开关，仅验证实例未重建。
+	s.False(after.SignalTrigger(), "signal_trigger 恒为角色固定策略，不受配置影响")
 }
 
 // TestHotReload_PreservesStatefulRails 有状态 rail 不得被热重载重建。
 func (s *RailRegistrationSuite) TestHotReload_PreservesStatefulRails() {
-	d := s.newAdapter("agent.work.plan", evolutionExtra(true, false, false))
+	d := s.newAdapter("agent.work.plan", evolutionExtra(true, false))
 
 	inputs := map[string]any{"query": "你好", "mode": "agent.work.plan"}
 	req := schema.NewAgentRequest("req-plan", "itest-channel", schema.ReqMethodChatSend,
@@ -155,7 +158,7 @@ func (s *RailRegistrationSuite) TestHotReload_PreservesStatefulRails() {
 	planBefore := d.Instance().FindRailsByType(reflect.TypeOf(&rails.TaskPlanningRail{}))
 	s.Require().Len(planBefore, 1, "TaskPlanningRail 应已注册")
 
-	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, false, false))
+	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, false))
 	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil))
 
 	planAfter := d.Instance().FindRailsByType(reflect.TypeOf(&rails.TaskPlanningRail{}))
@@ -165,7 +168,7 @@ func (s *RailRegistrationSuite) TestHotReload_PreservesStatefulRails() {
 
 // TestSkillCreate_EnabledRegistersSingleAgentRail skill_create=true 挂单 Agent 版。
 func (s *RailRegistrationSuite) TestSkillCreate_EnabledRegistersSingleAgentRail() {
-	d := s.newAdapter("agent.work.plan", evolutionExtra(true, false, true))
+	d := s.newAdapter("agent.work.plan", evolutionExtra(true, true))
 	s.Equal(1, len(d.Instance().FindRailsByType(reflect.TypeOf(&skills.SkillCreateRail{}))),
 		"应注册单 Agent SkillCreateRail")
 	s.Equal(0, len(d.Instance().FindRailsByType(reflect.TypeOf(&skills.TeamSkillCreateRail{}))),
@@ -174,11 +177,12 @@ func (s *RailRegistrationSuite) TestSkillCreate_EnabledRegistersSingleAgentRail(
 
 // TestSkillCreate_DisabledThenHotEnabled 关闭时不注册，热重载打开后生效。
 func (s *RailRegistrationSuite) TestSkillCreate_DisabledThenHotEnabled() {
-	d := s.newAdapter("agent.work.plan", evolutionExtra(true, false, false))
+	// 收敛后无独立 skill_create 键：skill_evolution=false 即两个 rail 都不注册。
+	d := s.newAdapter("agent.work.plan", evolutionExtra(false, false))
 	s.Equal(0, len(d.Instance().FindRailsByType(reflect.TypeOf(&skills.SkillCreateRail{}))),
-		"skill_create=false 不应注册")
+		"skill_evolution=false 不应注册 SkillCreateRail")
 
-	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, false, true))
+	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, true))
 	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil))
 
 	inputs := map[string]any{"query": "你好", "mode": "agent.work.plan"}

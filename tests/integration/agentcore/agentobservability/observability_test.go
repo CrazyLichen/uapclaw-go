@@ -268,7 +268,7 @@ func (s *ObservabilityChainSuite) TestE2E_配置装配与卸载() {
 	skillsDir := s.T().TempDir()
 	require.NoError(s.T(), coreevolution.ConfigureSkillEvolution(
 		agent, []string{skillsDir}, s.mockModel(), "mock-model", nil,
-		false, nil, false, "cn", false, false), "首次装配应成功")
+		false, nil, false, "cn", false, false, nil), "首次装配应成功")
 
 	evolutionRailType := reflect.TypeOf(&coreevolution.SkillEvolutionRail{})
 	interruptRailType := reflect.TypeOf(&coreevolution.EvolutionInterruptRail{})
@@ -277,13 +277,13 @@ func (s *ObservabilityChainSuite) TestE2E_配置装配与卸载() {
 	// 幂等复用：不新增 rail
 	require.NoError(s.T(), coreevolution.ConfigureSkillEvolution(
 		agent, []string{skillsDir}, s.mockModel(), "mock-model", nil,
-		false, nil, false, "cn", false, false), "同配置幂等装配应成功")
+		false, nil, false, "cn", false, false, nil), "同配置幂等装配应成功")
 	s.Len(agent.FindRailsByType(evolutionRailType, interruptRailType), 2, "幂等装配不应新增 rail")
 
 	// 互斥守卫：换 team 模式报错
 	err := coreevolution.ConfigureSkillEvolution(
 		agent, []string{skillsDir}, s.mockModel(), "mock-model", nil,
-		true, nil, false, "cn", false, false)
+		true, nil, false, "cn", false, false, nil)
 	require.Error(s.T(), err, "跨模式装配应报错")
 
 	// 卸载：全部移除

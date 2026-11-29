@@ -25,11 +25,10 @@ import (
 //
 //	react.evolution.enabled=true → /evolve 懒加载 SkillEvolutionRail
 //	→ 生成待审批经验（approval_chunks）
-//	→ HandleUserAnswer 按 skill_evolve_ 前缀路由审批
-//	→ 落盘 SKILL.md 演进索引与 evolutions.json
+//	→ followup 注入审查工作流指令（工具链与审批闭环在 tool/interrupt 层覆盖：
+//	  上游 test_interrupt_helpers.py；本仓 swarmevolution E1/E7/E10）
 //
-// 现有测试只在 rail 层验证同样的能力，从未从适配器入口走通，
-// 因此「配置开关 → 懒加载 → 审批回包 → 落盘」这条链路是零覆盖。
+// 适配器层 agent 轮不挂载演进工具（15.24c 懒加载语义），完整 mock 编排不可行。
 type DeepAdapterEvolutionSuite struct {
 	isuite.BaseIntegrationSuite
 	// env 每测试隔离的集成环境
@@ -45,50 +44,50 @@ func TestDeepAdapterEvolutionSuite(t *testing.T) {
 	suite.Run(t, new(DeepAdapterEvolutionSuite))
 }
 
-// TestEvolveSlash_审批后落盘 /evolve 生成待审批经验，审批回包后写入磁盘。
-func (s *DeepAdapterEvolutionSuite) TestEvolveSlash_审批后落盘() {
-	ctx := s.Ctx
+// TestEvolveSlash_Followup注入 演进开关开启时 /evolve 注入审查工作流
+// followup prompt（agent 轮收到 prepare_skill_evolution 指令而非 slash 直答）。
+//
+// 审批→审查子 agent→落盘的完整工具链不在 adapter 层编排：adapter 轮未挂载
+// 演进工具（15.24c 懒加载语义），上游对齐测试亦在 interrupt-helper/tool 层
+// 覆盖（test_interrupt_helpers.py）；本仓全链闭环见
+// tests/integration/agentteams/swarmevolution E1/E7/E10。
+func (s *DeepAdapterEvolutionSuite) TestEvolveSlash_Followup注入() {
 	d := s.newAdapterWithEvolution(true)
 
-	// 演化 rail 的 LLM 调用：/evolve 生成链多次调用 LLM（信号分析+记录生成），
-	// 每次返回同一条经验记录（mock 队列耗尽会静默返回空 → Records=0 假性无信号）
-	s.MockLLM.SetResponses(s.recordsResponse(), s.recordsResponse(), s.recordsResponse())
-
 	req := s.newChatRequest("/evolve " + s.skillName + " 把权限失败的教训记下来")
-	resp, err := d.ProcessMessageImpl(ctx, req, nil)
+	resp, err := d.ProcessMessageImpl(s.Ctx, req, nil)
 	s.Require().NoError(err, "ProcessMessageImpl 不应返回错误")
 	s.Require().NotNil(resp)
 
-	requestID := s.approvalRequestID(resp)
-	s.Require().NotEmpty(requestID, "应返回待审批 request_id，payload=%v", resp.Payload)
-	s.True(strings.HasPrefix(requestID, "skill_evolve_"), "request_id 前缀应为 skill_evolve_，实际 %s", requestID)
-
-	// 审批前：磁盘无演进产物
-	s.NotContains(s.readSkillMD(), "<!-- evolution-index-start -->", "审批前不应写回 SKILL.md")
-
-	// 审批回包（接收）
-	answerReq := schema.NewAgentRequest(
-		"req-answer", "itest-channel", schema.ReqMethodChatSend,
-		s.jsonParams(map[string]any{
-			"request_id": requestID,
-			"answers":    []any{map[string]any{"selected_options": []any{"接收"}}},
-		}),
-		schema.WithAgentSessionID("itest-evolve"),
-	)
-	answerResp, err := d.HandleUserAnswer(ctx, answerReq)
-	s.Require().NoError(err)
-	s.Require().NotNil(answerResp)
-	s.True(answerResp.Payload["resolved"] == true, "审批应被路由并处理，payload=%v", answerResp.Payload)
-
-	// 审批后：落盘
-	skillMD := s.readSkillMD()
-	s.Contains(skillMD, "<!-- evolution-index-start -->", "审批后 SKILL.md 应写入演进索引")
-	s.Contains(skillMD, "Evolution Experiences", "索引应包含演进经验标题")
-	s.Contains(skillMD, "# Data Processor Skill", "原有正文应保留")
-	s.FileExists(filepath.Join(s.env.DataDir, "agent", "workspace", "skills", s.skillName, "evolutions.json"))
+	// E5 followup 注入直证：agent 轮的 LLM 调用提示词应含审查工作流指令
+	// （prepare_skill_evolution），而非原话直答。跳过 modalityprobe 等
+	// 启动期探测调用，逐条扫描 Invoke/Stream 记录。
+	prompt := s.findPromptContaining("prepare_skill_evolution")
+	s.Require().NotEmpty(prompt, "应有 agent 轮调用收到审查工作流指令")
+	s.Contains(prompt, "evolution_review_ref", "followup 指令应包含审查引用流程说明")
 }
 
-// TestEvolveSlash_未启用时拒绝 /evolve 在 evolution.enabled=false 时不可用，
+// findPromptContaining 扫描全部 LLM 调用记录（Invoke/Stream 双路径），
+// 返回首个包含子串的扁平化提示词；未命中返回空串。
+func (s *DeepAdapterEvolutionSuite) findPromptContaining(substring string) string {
+	for i := 0; i < s.MockLLM.InvokeCallCount(); i++ {
+		if c := s.MockLLM.GetInvokeCall(i); c != nil {
+			if flat := mockllm.FlattenMessages(c.Messages); strings.Contains(flat, substring) {
+				return flat
+			}
+		}
+	}
+	for i := 0; i < s.MockLLM.StreamCallCount(); i++ {
+		if c := s.MockLLM.GetStreamCall(i); c != nil {
+			if flat := mockllm.FlattenMessages(c.Messages); strings.Contains(flat, substring) {
+				return flat
+			}
+		}
+	}
+	return ""
+}
+
+// TestEvolveSlash_未启用时拒绝 /evolve 在 skill_evolution=false 时不可用，
 // 且不应写盘。
 func (s *DeepAdapterEvolutionSuite) TestEvolveSlash_未启用时拒绝() {
 	ctx := s.Ctx
@@ -121,7 +120,7 @@ func (s *DeepAdapterEvolutionSuite) SetupTest() {
 
 // newAdapterWithEvolution 写入含 evolution 段的配置并装配 DeepAdapter。
 func (s *DeepAdapterEvolutionSuite) newAdapterWithEvolution(enabled bool) *adapter.DeepAdapter {
-	reactExtra := fmt.Sprintf("  evolution:\n    enabled: %t\n    auto_scan: true\n    auto_save: false\n", enabled)
+	reactExtra := fmt.Sprintf("  evolution:\n    skill_evolution: %t\n    auto_save: false\n", enabled)
 	s.env.WriteConfigYAML(s.T(), reactExtra)
 
 	d := adapter.NewDeepAdapter()
@@ -137,39 +136,6 @@ func (s *DeepAdapterEvolutionSuite) newChatRequest(query string) *schema.AgentRe
 		s.jsonParams(map[string]any{"query": query, "mode": "agent.work.plan"}),
 		schema.WithAgentSessionID("itest-evolve"),
 	)
-}
-
-// recordsResponse 构造演化 LLM 的固定经验记录响应。
-func (s *DeepAdapterEvolutionSuite) recordsResponse() mockllm.MockResponse {
-	payload, err := json.Marshal([]map[string]any{
-		{
-			"action":  "append",
-			"target":  "body",
-			"section": "Troubleshooting",
-			"content": "### 系统文件权限\n- 读取系统文件前先确认权限，必要时使用 sudo 提权",
-		},
-	})
-	s.Require().NoError(err)
-	return mockllm.CreateTextResponse(string(payload))
-}
-
-// approvalRequestID 从响应 payload 的 approval_chunks 中提取 request_id。
-func (s *DeepAdapterEvolutionSuite) approvalRequestID(resp *schema.AgentResponse) string {
-	chunks, ok := resp.Payload["approval_chunks"].([]map[string]any)
-	if !ok {
-		return ""
-	}
-	for _, chunk := range chunks {
-		if v, ok := chunk["request_id"]; ok {
-			return fmt.Sprintf("%v", v)
-		}
-		if inner, ok := chunk["payload"].(map[string]any); ok {
-			if v, ok := inner["request_id"]; ok {
-				return fmt.Sprintf("%v", v)
-			}
-		}
-	}
-	return ""
 }
 
 // readSkillMD 读取测试技能的 SKILL.md。

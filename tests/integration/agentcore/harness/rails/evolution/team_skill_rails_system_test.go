@@ -177,13 +177,11 @@ func newPatchMockModel(t *testing.T) *llm.Model {
 	return model
 }
 
-// TestTeamSkillEvolutionRail_审批后演化日志落盘
-// 对齐 Python: test_team_skill_rail_generates_and_persists_patch_after_completion
-//
-// 链路：before_invoke 建轨迹 → 喂 read_file/spawn_member/view_task 工具调用
-// → RequestUserEvolution 生成待审批 patch（返回 requestID + 审批事件）
-// → ApproveRecord 落盘 → LoadFullEvolutionLog 断言 Workflow 章节与内容。
-func (s *TeamSkillRailsSystemSuite) TestTeamSkillEvolutionRail_审批后演化日志落盘() {
+// TestTeamSkillEvolutionRail_RequestUserEvolution_Followup
+// 对齐 Python 新版等价入口（d9f9214e8 后）：RequestUserEvolution 为兼容壳——
+// subject 门通过后返回 agent_prompt 模式 followup（生成与审批由六工具链承接，
+// 审批闭环全链见 tests/integration/agentteams/swarmevolution E1/E7/E10）。
+func (s *TeamSkillRailsSystemSuite) TestTeamSkillEvolutionRail_RequestUserEvolution_Followup() {
 	skillsDir := s.T().TempDir()
 	skillDir := filepath.Join(skillsDir, "research-team")
 	s.Require().NoError(os.MkdirAll(skillDir, 0o755))
@@ -210,29 +208,14 @@ func (s *TeamSkillRailsSystemSuite) TestTeamSkillEvolutionRail_审批后演化�
 		&agentinterfaces.InvokeInputs{ConversationID: "team-evolve"}, nil)
 	s.Require().NoError(rail.BeforeInvoke(ctx, invokeCbc))
 
-	// 2. 工具调用序列（对齐 Python 用例）
-	toolCalls := []*agentinterfaces.ToolCallInputs{
-		{ToolName: "read_file", ToolArgs: map[string]any{"path": filepath.Join(skillDir, "SKILL.md")}, ToolResult: "loaded"},
-		{ToolName: "spawn_member", ToolArgs: map[string]any{"name": "researcher"}, ToolResult: map[string]any{"status": "spawned"}},
-		{ToolName: "view_task", ToolArgs: map[string]any{}, ToolResult: "task-a completed\ntask-b completed"},
-	}
-	for _, ti := range toolCalls {
-		cbc := agentinterfaces.NewAgentCallbackContext(agent, ti, nil)
-		s.Require().NoError(rail.AfterToolCall(ctx, cbc))
-	}
-
-	// 3. 用户主动请求演化（autoApprove=false → 应产生待审批）
+	// 2. 用户主动请求演化：agent_prompt 模式 followup（新版契约）
 	result, err := rail.RequestUserEvolution(ctx, "research-team", "tighten handoff", false)
 	s.Require().NoError(err)
-	s.Require().NotNil(result.RequestID, "应返回待审批 requestID")
-
-	// 4. 审批通过 → 落盘
-	s.Require().NoError(rail.ApproveRecord(ctx, *result.RequestID))
-
-	// 5. 断言演化日志
-	log, err := rail.EvolutionStore().LoadFullEvolutionLog(ctx, "research-team")
-	s.Require().NoError(err)
-	s.Require().Len(log.Entries, 1, "应写入 1 条演化记录")
-	s.Equal("Workflow", log.Entries[0].Change.Section)
-	s.Contains(log.Entries[0].Change.Content, "tighten handoff")
+	s.Require().NotNil(result)
+	s.Equal("agent_prompt", result.Mode, "应返回 agent_prompt 模式")
+	s.Require().NotNil(result.FollowupPrompt, "应返回宿主投递的演进提示词")
+	s.Contains(*result.FollowupPrompt, "prepare_skill_evolution", "followup 应含六工具链指令")
+	s.Contains(*result.FollowupPrompt, "evolution_review_ref", "followup 应含审查引用流程")
+	s.Contains(*result.FollowupPrompt, "evolve_skill_experiences", "followup 应含提交流程")
 }
+

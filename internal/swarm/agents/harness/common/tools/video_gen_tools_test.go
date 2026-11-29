@@ -177,10 +177,9 @@ func TestResolveSavePath(t *testing.T) {
 // setFastPoll 注入短轮询参数（测试不真等 120s）。
 func setFastPoll(t *testing.T) {
 	t.Helper()
-	oldInterval, oldBudget := pollInterval, pollBudget
-	pollInterval = 5 * time.Millisecond
-	pollBudget = 1 // 1 秒预算 × 5ms tick → 若干次轮询
-	t.Cleanup(func() { pollInterval, pollBudget = oldInterval, oldBudget })
+	oldInterval, oldBudget := getPollInterval(), getPollBudget()
+	SetTuning(watchIntervalSeconds, watchMaxSeconds*time.Second, 5*time.Millisecond, 1) // 1 秒预算 × 5ms tick → 若干次轮询
+	t.Cleanup(func() { SetTuning(getWatchInterval(), getWatchMax(), oldInterval, oldBudget) })
 }
 
 // TestGenerateVideoCore_未配置与空prompt 对齐 :395-404 两个早退分支。
@@ -364,10 +363,9 @@ func TestGenerateVideoCore_提交失败与坏JSON(t *testing.T) {
 // setFastWatch 注入短盯单参数。
 func setFastWatch(t *testing.T) {
 	t.Helper()
-	oldI, oldM := watchInterval, watchMax
-	watchInterval = 5 * time.Millisecond
-	watchMax = 60 * time.Millisecond
-	t.Cleanup(func() { watchInterval, watchMax = oldI, oldM })
+	oldI, oldM := getWatchInterval(), getWatchMax()
+	SetTuning(5*time.Millisecond, 60*time.Millisecond, getPollInterval(), getPollBudget())
+	t.Cleanup(func() { SetTuning(oldI, oldM, getPollInterval(), getPollBudget()) })
 }
 
 // waitForWatchDrain 等待盯单集合清空（终态交付或放弃后 discard）。
@@ -389,8 +387,8 @@ func waitForWatchDrain(t *testing.T, timeout time.Duration) {
 // TestWatchUntilSettled_完成交付 chat.final append 推送（用户硬要求覆盖点）。
 func TestWatchUntilSettled_完成交付(t *testing.T) {
 	setFastWatch(t)
-	pollInterval, pollBudget = time.Millisecond, 1
-	defer func() { pollInterval, pollBudget = pollIntervalSeconds, maxPollSeconds }()
+	SetTuning(getWatchInterval(), getWatchMax(), time.Millisecond, 1)
+	defer SetTuning(watchIntervalSeconds, watchMaxSeconds*time.Second, pollIntervalSeconds, maxPollSeconds)
 	saveDir := t.TempDir()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/content") {
@@ -516,8 +514,8 @@ func TestScheduleCompletionWatchIfPending_防重复与无上下文(t *testing.T)
 	// 用可取消 ctx：j2 盯单 goroutine 随测试结束退出（watchInterval 恢复后不再轮询）。
 	ctx, cancel := context.WithCancel(rootCtx("s"))
 	defer cancel()
-	watchInterval = time.Hour // 阻止真实轮询推进
-	defer func() { watchInterval = watchIntervalSeconds }()
+	SetTuning(time.Hour, getWatchMax(), getPollInterval(), getPollBudget()) // 阻止真实轮询推进
+	defer SetTuning(watchIntervalSeconds, watchMaxSeconds*time.Second, pollIntervalSeconds, maxPollSeconds)
 	scheduleCompletionWatchIfPending(ctx, "Video job j2 is still running.", "")
 	scheduleCompletionWatchIfPending(ctx, "Video job j2 is still running.", "")
 	watchedPendingJobsMu.Lock()
@@ -555,9 +553,8 @@ func TestCheckVideoStatusImpl_状态分支(t *testing.T) {
 		t.Fatalf("空 job_id: %q", got)
 	}
 
-	pollInterval, pollBudget = time.Millisecond, 1
-	defer func() { pollInterval, pollBudget = pollIntervalSeconds, maxPollSeconds }()
-	_ = pollBudget
+	SetTuning(getWatchInterval(), getWatchMax(), time.Millisecond, 1)
+	defer SetTuning(watchIntervalSeconds, watchMaxSeconds*time.Second, pollIntervalSeconds, maxPollSeconds)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/content") {
 			_, _ = w.Write([]byte("mp4"))

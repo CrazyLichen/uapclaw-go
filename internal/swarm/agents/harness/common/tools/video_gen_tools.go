@@ -138,13 +138,38 @@ var (
 	watchedPendingJobsMu sync.Mutex
 )
 
-// watchInterval/watchMax 测试注入点（生产值为上方常量）。
+// watch/poll 参数测试注入点（生产值为上方常量）。
+// 后台盯单 goroutine 与测试主 goroutine 并发读写，经互斥访问器收口（-race 门禁）。
 var (
-	watchInterval = watchIntervalSeconds
-	watchMax      = watchMaxSeconds * time.Second
-	pollInterval  = pollIntervalSeconds
-	pollBudget    = maxPollSeconds
+	tuningMu        sync.Mutex
+	watchInterval   = watchIntervalSeconds
+	watchMax        = watchMaxSeconds * time.Second
+	pollIntervalDur = pollIntervalSeconds
+	pollBudgetSecs  = maxPollSeconds
 )
+
+// SetTuning 测试注入入口（互斥保护；生产代码不调用）。
+func SetTuning(wI, wM, pI time.Duration, pB int) {
+	tuningMu.Lock()
+	defer tuningMu.Unlock()
+	watchInterval, watchMax, pollIntervalDur, pollBudgetSecs = wI, wM, pI, pB
+}
+
+// getWatchInterval 读盯单间隔（互斥保护）。
+func getWatchInterval() time.Duration { tuningMu.Lock(); defer tuningMu.Unlock(); return watchInterval }
+
+// getWatchMax 读盯单上限（互斥保护）。
+func getWatchMax() time.Duration { tuningMu.Lock(); defer tuningMu.Unlock(); return watchMax }
+
+// getPollInterval 读轮询间隔（互斥保护）。
+func getPollInterval() time.Duration {
+	tuningMu.Lock()
+	defer tuningMu.Unlock()
+	return pollIntervalDur
+}
+
+// getPollBudget 读轮询预算秒数（互斥保护）。
+func getPollBudget() int { tuningMu.Lock(); defer tuningMu.Unlock(); return pollBudgetSecs }
 
 // videoGenRuntimePush 推送缝（对齐 Python send_runtime_push）。
 // D-23.8-5：由 adapter 装配层桥接 SetDefaultSendPushFunc。
@@ -432,14 +457,15 @@ func pollJob(vctx *videoJobContext, pollingURL string, status string, job map[st
 	if job == nil {
 		job = map[string]any{}
 	}
-	budget := time.Duration(pollBudget) * time.Second
+	budget := time.Duration(getPollBudget()) * time.Second
 	elapsed := time.Duration(0)
 	for {
 		if _, terminal := terminalStatuses[status]; terminal || elapsed >= budget {
 			return status, job, int(elapsed.Seconds()), ""
 		}
-		time.Sleep(pollInterval)
-		elapsed += pollInterval
+		pi := getPollInterval()
+		time.Sleep(pi)
+		elapsed += pi
 		req, err := http.NewRequest(http.MethodGet, pollingURL, nil)
 		if err != nil {
 			return status, job, int(elapsed.Seconds()), fmt.Sprintf("[ERROR]: polling video job %s failed: %v", vctx.jobID, err)
@@ -765,13 +791,13 @@ func watchUntilSettled(ctx context.Context, jobID string, saveDir string, rc *ro
 		}
 	}()
 	elapsed := time.Duration(0)
-	for elapsed < watchMax {
+	for elapsed < getWatchMax() {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(watchInterval):
+		case <-time.After(getWatchInterval()):
 		}
-		elapsed += watchInterval
+		elapsed += getWatchInterval()
 		result := checkVideoStatusImpl(ctx, jobID, saveDir)
 		if IsTerminalJobResult(result) {
 			deliverWatchResult(ctx, jobID, result, rc)

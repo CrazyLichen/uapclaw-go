@@ -118,6 +118,7 @@ func (sessionMessageModesFake) DeprecateMode(mode string) string { return mode }
 func (sessionMessageModesFake) IsSingleAgentMode(string) bool    { return true }
 func (sessionMessageModesFake) IsTeamMode(string) bool           { return false }
 func (sessionMessageModesFake) IsPlanMode(string) bool           { return false }
+func (sessionMessageModesFake) IsWorkflowMode(string) bool       { return false }
 
 // SessionMessagingSuite 跨会话消息邮箱端到端（25.6 批一）。
 type SessionMessagingSuite struct {

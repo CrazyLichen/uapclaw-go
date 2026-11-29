@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +43,39 @@ type MockResponse struct {
 	UsageErrMsg string
 	// OutputTokens usage_metadata.output_tokens（输出 token 计数）
 	OutputTokens int
+}
+
+// FlattenMessages 将 MessagesParam 序列化为纯文本（动态脚本提取运行时值用）。
+// MessageContent 经 fmt.Stringify 兜底；dicts 直接 json 序列化。
+func FlattenMessages(messages model_clients.MessagesParam) string {
+	var sb strings.Builder
+	if messages.IsText() {
+		sb.WriteString(messages.Text())
+	}
+	if messages.IsMessages() {
+		for _, m := range messages.Messages() {
+			if m == nil {
+				sb.WriteString("<nil-msg>\n")
+				continue
+			}
+			sb.WriteString("[")
+			sb.WriteString(fmt.Sprintf("%v", m.GetRole()))
+			sb.WriteString("|")
+			sb.WriteString(fmt.Sprintf("%T", m))
+			sb.WriteString("|")
+			sb.WriteString(m.GetContent().String())
+			sb.WriteString("\n")
+		}
+	}
+	if messages.IsDicts() {
+		for _, d := range messages.Dicts() {
+			if raw, err := json.Marshal(d); err == nil {
+				sb.Write(raw)
+			}
+			sb.WriteString("\n")
+		}
+	}
+	return sb.String()
 }
 
 // InvokeRecord 记录一次 Invoke 调用，用于测试断言。
@@ -261,6 +295,8 @@ func (m *MockModelClient) Stream(ctx context.Context, messages model_clients.Mes
 	chunk := llmschema.NewAssistantMessageChunk(resp.Text)
 	if len(resp.ToolCalls) > 0 {
 		chunk.ToolCalls = resp.ToolCalls
+		// 对齐 Invoke 路径：finish_reason=tool_calls 触发 ReAct 工具执行。
+		chunk.FinishReason = "tool_calls"
 	}
 	chunk.UsageMetadata = &llmschema.UsageMetadata{ModelName: defaultMockModelName}
 	ch <- chunk

@@ -86,7 +86,9 @@ func TestCancelSchedulerRunningTasks_无LoopController(t *testing.T) {
 	assertNotPanicsAdapter(t, func() { d.cancelSchedulerRunningTasks() })
 }
 
-// TestExtractRebuildFollowupPrompt 验证 followup prompt 提取条件。
+// TestExtractRebuildFollowupPrompt 验证 followup prompt 提取条件
+// （对齐上游 _extract_followup_prompt：result_type == "followup" 通用契约，
+// 覆盖 run_rebuild_followup / run_evolve_followup 两类 action）。
 func TestExtractRebuildFollowupPrompt(t *testing.T) {
 	t.Run("nil 返回空", func(t *testing.T) {
 		if got := extractRebuildFollowupPrompt(nil); got != "" {
@@ -94,9 +96,10 @@ func TestExtractRebuildFollowupPrompt(t *testing.T) {
 		}
 	})
 
-	t.Run("action 不匹配返回空", func(t *testing.T) {
+	t.Run("result_type 不匹配返回空", func(t *testing.T) {
 		got := extractRebuildFollowupPrompt(map[string]any{
 			"action":          "other",
+			"result_type":     "content",
 			"followup_prompt": "p",
 		})
 		if got != "" {
@@ -104,13 +107,25 @@ func TestExtractRebuildFollowupPrompt(t *testing.T) {
 		}
 	})
 
-	t.Run("action 匹配时返回裁剪后的 prompt", func(t *testing.T) {
+	t.Run("result_type=followup 时返回裁剪后的 prompt", func(t *testing.T) {
 		got := extractRebuildFollowupPrompt(map[string]any{
 			"action":          "run_rebuild_followup",
+			"result_type":     "followup",
 			"followup_prompt": "  hello  ",
 		})
 		if got != "hello" {
 			t.Fatalf("应返回 hello，实际 %q", got)
+		}
+	})
+
+	t.Run("run_evolve_followup 同样命中通用契约", func(t *testing.T) {
+		got := extractRebuildFollowupPrompt(map[string]any{
+			"action":          "run_evolve_followup",
+			"result_type":     "followup",
+			"followup_prompt": "evolve",
+		})
+		if got != "evolve" {
+			t.Fatalf("应返回 evolve，实际 %q", got)
 		}
 	})
 }

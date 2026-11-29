@@ -43,7 +43,8 @@ type fakeApprovalManager struct {
 	rejectResult  experience.ExperienceApplyResult
 }
 
-func (m *fakeApprovalManager) ApproveRequest(_ context.Context, _ string) (experience.ExperienceApplyResult, error) {
+// ApproveRequest 实现新契约：转发 variadic 部分批准集（15.24d approved_record_ids）。
+func (m *fakeApprovalManager) ApproveRequest(_ context.Context, _ string, _ ...string) (experience.ExperienceApplyResult, error) {
 	return m.approveResult, m.approveErr
 }
 

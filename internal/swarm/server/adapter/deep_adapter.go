@@ -3750,14 +3750,16 @@ func parseStringSlice(params map[string]any, key string) []string {
 	return nil
 }
 
-// extractRebuildFollowupPrompt 从 slash 结果中提取 rebuild followup prompt。
-// Python: _extract_rebuild_followup_prompt() (interface_deep.py L4273-4283)
+// extractRebuildFollowupPrompt 从 slash 结果中提取 followup prompt。
+// Python: _extract_followup_prompt() (interface_deep.py:17461-17473)——
+// 通用契约：result_type == "followup" 的 slash 结果（run_rebuild_followup /
+// run_evolve_followup 等）一律注入 query 继续作为 agent 轮执行。
 func extractRebuildFollowupPrompt(slashResult map[string]any) string {
 	if slashResult == nil {
 		return ""
 	}
-	action, _ := slashResult["action"].(string)
-	if action != "run_rebuild_followup" {
+	resultType, _ := slashResult["result_type"].(string)
+	if resultType != "followup" {
 		return ""
 	}
 	prompt, _ := slashResult["followup_prompt"].(string)
