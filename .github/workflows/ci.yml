@@ -1,6 +1,9 @@
 # CI 自动化流水线
 # 触发条件：push 到 main 或 PR 到 main
 # 阶段：Build（编译门禁）→ Lint / Unit-Test / Integration-Test（三 job 并行）
+#
+# mupdf cgo（30.3 gomupdf）依赖系统 libmupdf-dev 头/库：四个 job 均需安装并导出
+# CGO_LDFLAGS 完整传递依赖（对齐本机 ~/.bashrc 与 Makefile 注释）。
 
 name: CI
 
@@ -29,9 +32,18 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    env:
+      # gomupdf 的 #cgo linux LDFLAGS 只带 -lmupdf -lmupdf-third，
+      # 完整传递依赖由环境变量补齐（对齐本机 ~/.bashrc）
+      CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
     steps:
       - name: Checkout 代码
         uses: actions/checkout@v6
+
+      - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -79,9 +91,16 @@ jobs:
     name: Lint
     needs: [build]
     runs-on: ubuntu-latest
+    env:
+      CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
     steps:
       - name: Checkout 代码
         uses: actions/checkout@v6
+
+      - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -134,9 +153,16 @@ jobs:
     name: Unit Test
     needs: [build]
     runs-on: ubuntu-latest
+    env:
+      CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
     steps:
       - name: Checkout 代码
         uses: actions/checkout@v6
+
+      - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -183,9 +209,16 @@ jobs:
     name: Integration Test
     needs: [build]
     runs-on: ubuntu-latest
+    env:
+      CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
     steps:
       - name: Checkout 代码
         uses: actions/checkout@v6
+
+      - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
