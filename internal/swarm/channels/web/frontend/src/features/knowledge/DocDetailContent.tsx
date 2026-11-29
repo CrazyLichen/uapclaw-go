@@ -69,6 +69,17 @@ export function DocDetailContent({ kbId, docId, onBack }: DocDetailContentProps)
     }
   }, [docId, reload]);
 
+  // 30.9a：重新生成摘要（kb.doc.regenerate_summary，成功就地更新摘要区）
+  const handleRegenerateSummary = useCallback(async () => {
+    try {
+      const updated = await kbAdminApi.regenerateSummary(docId);
+      setDoc((cur) => (cur ? { ...cur, summary: updated.summary, summary_state: updated.summary_state } : cur));
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [docId]);
+
   if (!doc) {
     return (
       <div className="doc-detail flex flex-1 items-center justify-center text-sm opacity-60" data-testid="doc-detail-loading">
@@ -96,6 +107,9 @@ export function DocDetailContent({ kbId, docId, onBack }: DocDetailContentProps)
           </button>
           <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-reparse" onClick={() => void handleReparse()}>
             {t('knowledge.reparse')}
+          </button>
+          <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-regenerate-summary" onClick={() => void handleRegenerateSummary()}>
+            {t('knowledge.regenerateSummary', { defaultValue: '重新生成摘要' })}
           </button>
         </div>
       </div>
