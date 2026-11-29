@@ -1,0 +1,321 @@
+package kbadmin
+
+// ChunkService 分块管理编排（30.6a 真实现，spec
+// 2026-11-29-domain30-30.6a-chunk-mgmt §4-§8）。
+// 编排层只做管理语义（乐观锁、revision 历史、DTO 组装）；
+// 向量操作全部经 indexer.ChunkEditor（CreateIndexer 同源路径）。
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+)
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// 错误码（spec §10）
+const (
+	// ErrCodeChunkRevisionConflict 乐观锁冲突（响应附最新 revision）
+	ErrCodeChunkRevisionConflict = "CHUNK_REVISION_CONFLICT"
+	// ErrCodeChunkNotFound 分块不存在
+	ErrCodeChunkNotFound = "CHUNK_NOT_FOUND"
+	// ErrCodeChunkOpUnsupported 当前 store provider 不支持 chunk 级操作
+	ErrCodeChunkOpUnsupported = "CHUNK_OP_UNSUPPORTED"
+)
+
+// listChunkDefaultLimit kb.chunk.list 默认分页大小
+const listChunkDefaultLimit = 20
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+
+// ErrRevisionConflict 乐观锁冲突哨兵（分发层映射 CHUNK_REVISION_CONFLICT
+// 并附最新 revision）
+var ErrRevisionConflict = errors.New("chunk revision conflict")
+
+// chunkEmbedFactory embedding 装配钩子（单测替换装配面；生产恒为
+// buildEmbedModel——对齐 enhance.go enhanceLLMHook 先例）
+var chunkEmbedFactory = buildEmbedModel
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// ChunkService 分块管理编排（30.6a 真实现）
+type ChunkService struct {
+	// store kbadmin SQLite 台账
+	store *Store
+	// kbFactory collection/indexer 构造接线（具体类型直调，同 KBService 拍板）
+	kbFactory *RetrievalKBFactory
+}
+
+// ChunkListItem kb.chunk.list 单条响应（台账管理字段 + 向量库正文拼装；
+// 30.2 拍板台账不存正文，正文从向量库回查）
+type ChunkListItem struct {
+	KBChunkMeta
+	// Text chunk 正文（向量库回查；台账残留时降级空串 + Warn）
+	Text string `json:"text"`
+}
+
+// PreviewRequest kb.chunker.preview 入参（无状态，与 chunker 配置同形）
+type PreviewRequest struct {
+	// Text 待切分文本
+	Text string `json:"text"`
+	// ChunkerType 切分器类型（本批仅 text）
+	ChunkerType string `json:"chunker_type"`
+	// ChunkSize 块大小
+	ChunkSize int `json:"chunk_size"`
+	// ChunkOverlap 块重叠
+	ChunkOverlap int `json:"chunk_overlap"`
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// NewChunkService 构造 ChunkService
+func NewChunkService(store *Store, kbFactory *RetrievalKBFactory) *ChunkService {
+	return &ChunkService{store: store, kbFactory: kbFactory}
+}
+
+// Meta 按 id 取台账元数据（分发层冲突响应附最新 revision 用）
+func (s *ChunkService) Meta(chunkID string) (*KBChunkMeta, error) {
+	return s.store.Chunk().GetMeta(chunkID)
+}
+
+// Update 编辑链（spec §4 固定顺序：revision 校验 → 旧文入 revision 表 →
+// 向量库先行 → 台账 revision+1；②/③ 失败不写台账，幂等重试安全）。
+// newText 非空触发重嵌替换；enabled 显式传值触发启停（不重嵌）。
+func (s *ChunkService) Update(ctx context.Context, chunkID, newText string,
+	reqRevision int64, enabled *bool) (*KBChunkMeta, error) {
+	meta, err := s.store.Chunk().GetMeta(chunkID)
+	if err != nil {
+		return nil, err
+	}
+	// 乐观锁校验（冲突响应附最新 revision，由分发层从 Meta 回查）
+	if meta.Revision != reqRevision {
+		return nil, fmt.Errorf("%w: latest=%d", ErrRevisionConflict, meta.Revision)
+	}
+
+	editor, emb, err := s.chunkEditor(ctx, meta.KBID)
+	if err != nil {
+		return nil, err
+	}
+	// ② 旧文入历史（快照从向量库回查正文）
+	old, err := editor.GetChunk(ctx, chunkID)
+	if err != nil {
+		return nil, err
+	}
+	rev := &KBChunkRevision{ID: uuid.NewString(), ChunkID: chunkID,
+		Revision: meta.Revision, CreatedAt: time.Now().Unix(),
+		ContentJSON: chunkSnapshotJSON(old)}
+	if err := s.store.Chunk().CreateRevision(rev); err != nil {
+		return nil, err
+	}
+	// ③ 向量库先行（启停与编辑可同请求叠加）
+	if enabled != nil {
+		if _, err := editor.SetChunkEnabled(ctx, chunkID, *enabled); err != nil {
+			return nil, err
+		}
+		meta.Enabled = *enabled
+	}
+	if newText != "" {
+		if _, err := editor.UpdateChunk(ctx, chunkID, newText, emb); err != nil {
+			return nil, err
+		}
+		meta.ContentHash = hashChunkText(newText)
+	}
+	// ④ 台账 revision+1
+	meta.Revision++
+	if err := s.store.Chunk().UpdateMeta(meta); err != nil {
+		return nil, err
+	}
+	logger.Info(logComponent).Str("chunk_id", chunkID).
+		Int64("revision", meta.Revision).
+		Bool("enabled_changed", enabled != nil).
+		Bool("text_changed", newText != "").
+		Msg("kb chunk updated")
+	return meta, nil
+}
+
+// Revert 回滚链（spec §5）：取目标版本正文快照 → 走同一条 Update 链
+// （等效"把旧文再编辑一次"，产生新 revision，历史不断链）
+func (s *ChunkService) Revert(ctx context.Context, chunkID string, targetRevision int64) (*KBChunkMeta, error) {
+	meta, err := s.store.Chunk().GetMeta(chunkID)
+	if err != nil {
+		return nil, err
+	}
+	rev, err := s.store.Chunk().GetRevision(chunkID, targetRevision)
+	if err != nil {
+		return nil, err
+	}
+	var snap struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(rev.ContentJSON), &snap); err != nil {
+		return nil, fmt.Errorf("解析版本快照失败: %w", err)
+	}
+	logger.Info(logComponent).Str("chunk_id", chunkID).
+		Int64("target_revision", targetRevision).
+		Msg("kb chunk revert started")
+	return s.Update(ctx, chunkID, snap.Text, meta.Revision, nil)
+}
+
+// SetEnabled 启停端点（spec §4：不触发重嵌）
+func (s *ChunkService) SetEnabled(ctx context.Context, chunkID string, enabled bool) (*KBChunkMeta, error) {
+	meta, err := s.store.Chunk().GetMeta(chunkID)
+	if err != nil {
+		return nil, err
+	}
+	return s.Update(ctx, chunkID, "", meta.Revision, &enabled)
+}
+
+// Delete 删除链（spec §6）：向量库先行 → DAO 删行 → revision 历史保留可查
+func (s *ChunkService) Delete(ctx context.Context, chunkID string) error {
+	meta, err := s.store.Chunk().GetMeta(chunkID)
+	if err != nil {
+		return err
+	}
+	editor, _, err := s.chunkEditor(ctx, meta.KBID)
+	if err != nil {
+		return err
+	}
+	// 向量库先行（设计文档 §7 操作顺序固定）
+	if _, err := editor.DeleteChunk(ctx, chunkID); err != nil {
+		return err
+	}
+	if err := s.store.Chunk().DeleteMeta(chunkID); err != nil {
+		return err
+	}
+	logger.Info(logComponent).Str("chunk_id", chunkID).Str("kb_id", meta.KBID).
+		Msg("kb chunk deleted")
+	return nil
+}
+
+// Revisions 版本历史列表（DAO 倒序直传；limit<=0 取全部）
+func (s *ChunkService) Revisions(chunkID string, limit int) ([]KBChunkRevision, error) {
+	if _, err := s.store.Chunk().GetMeta(chunkID); err != nil {
+		return nil, err
+	}
+	list, err := s.store.Chunk().ListRevisions(chunkID)
+	if err != nil {
+		return nil, err
+	}
+	if limit > 0 && limit < len(list) {
+		list = list[:limit]
+	}
+	return list, nil
+}
+
+// List 分页 + 正文回查（spec §7）
+func (s *ChunkService) List(ctx context.Context, kbID, docID string, offset, limit int) ([]ChunkListItem, int64, error) {
+	if limit <= 0 {
+		limit = listChunkDefaultLimit
+	}
+	metas, total, err := s.store.Chunk().ListByDocPaged(kbID, docID, offset, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	editor, _, err := s.chunkEditor(ctx, kbID)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]ChunkListItem, 0, len(metas))
+	for i := range metas {
+		item := ChunkListItem{KBChunkMeta: metas[i]}
+		ch, err := editor.GetChunk(ctx, metas[i].ID)
+		switch {
+		case err == nil:
+			item.Text = ch.Text
+		case errors.Is(err, indexer.ErrChunkNotFound):
+			// 台账残留（重解析中断等）降级空正文，不阻塞列表
+			logger.Warn(logComponent).Str("chunk_id", metas[i].ID).
+				Msg("kb chunk list: vector entry missing, empty text fallback")
+		default:
+			return nil, 0, err
+		}
+		out = append(out, item)
+	}
+	return out, total, nil
+}
+
+// ListQuestions 生成问题列表（30.4 落库的 questions_json 直读，不查库）
+func (s *ChunkService) ListQuestions(chunkID string) ([]string, error) {
+	meta, err := s.store.Chunk().GetMeta(chunkID)
+	if err != nil {
+		return nil, err
+	}
+	if meta.QuestionsJSON == "" {
+		return []string{}, nil
+	}
+	var questions []string
+	if err := json.Unmarshal([]byte(meta.QuestionsJSON), &questions); err != nil {
+		return nil, fmt.Errorf("解析生成问题失败: %w", err)
+	}
+	return questions, nil
+}
+
+// Preview 无状态试切（spec §8）：13.x chunker 直接构造 → 切分 → 块列表；
+// 不落任何库、不动 KB 实例。本批仅支持 text 切分器（与解析链 chunkStep 同款）。
+func (s *ChunkService) Preview(ctx context.Context, req PreviewRequest) ([]common.TextChunk, error) {
+	if req.ChunkerType != "" && req.ChunkerType != defaultChunkerType {
+		return nil, fmt.Errorf("暂仅支持 %s 切分器，收到 %q", defaultChunkerType, req.ChunkerType)
+	}
+	if req.ChunkSize <= 0 {
+		req.ChunkSize = defaultChunkerChunkSize
+	}
+	if req.ChunkOverlap <= 0 {
+		req.ChunkOverlap = defaultChunkerChunkOverlap
+	}
+	tc, err := chunker.NewTextChunker(req.ChunkSize, req.ChunkOverlap)
+	if err != nil {
+		return nil, err
+	}
+	return tc.ChunkDocuments(ctx, []reranker.Document{{Text: req.Text}})
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// chunkEditor 取 ChunkEditor 能力（CreateIndexer 同源路径；不支持 provider
+// 统一哨兵 ErrChunkOpUnsupported，分发层映射 CHUNK_OP_UNSUPPORTED）
+func (s *ChunkService) chunkEditor(ctx context.Context, kbID string) (indexer.ChunkEditor, fembedding.BaseEmbedding, error) {
+	idx, err := s.kbFactory.CreateIndexer(ctx, kbID)
+	if err != nil {
+		return nil, nil, err
+	}
+	editor, ok := idx.(indexer.ChunkEditor)
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: indexer %T", indexer.ErrChunkOpUnsupported, idx)
+	}
+	cfg, _ := s.kbFactory.Config(kbID)
+	return editor, chunkEmbedFactory(cfg), nil
+}
+
+// hashChunkText chunk 正文 sha256 hex（对齐 doc content_hash 惯例）
+func hashChunkText(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// chunkSnapshotJSON 版本快照序列化（正文 + doc_id；序列化失败落空串不阻塞——
+// 定位/快照属增强数据，同 marshalLocators 纪律）
+func chunkSnapshotJSON(ch *common.TextChunk) string {
+	if ch == nil {
+		return "{}"
+	}
+	b, err := json.Marshal(map[string]any{"text": ch.Text, "doc_id": ch.DocID})
+	if err != nil {
+		logger.Warn(logComponent).Str("chunk_id", ch.ID).Err(err).
+			Msg("marshal chunk snapshot failed")
+		return "{}"
+	}
+	return string(b)
+}

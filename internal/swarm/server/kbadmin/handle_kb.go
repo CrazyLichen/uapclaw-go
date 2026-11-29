@@ -65,7 +65,7 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	d := &Domain{
 		KB:          kbSvc,
 		Doc:         NewDocService(store),
-		Chunk:       NewChunkService(store),
+		Chunk:       NewChunkService(store, kbFactory),
 		Search:      NewSearchService(store),
 		subscribers: make(map[string]struct{}),
 	}
