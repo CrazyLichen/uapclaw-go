@@ -162,6 +162,55 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       const res = await client.request<{ questions: KBGeneratedQuestion[] }>('kb.chunk.list_questions', { chunk_id: chunkId });
       return res.questions ?? [];
     },
+
+    // ─────────────────────────── 30.9a：附录 A 登记档 11 方法 ───────────────────────────
+
+    // updateKB kb.kb.update → 全量 KBInfo 更新（后端 parseParams 直收 KBInfo 结构，handle_kb.go:195）
+    async updateKB(kb: KBListItem): Promise<KBListItem> {
+      const res = await client.request<{ kb: KBListItem }>('kb.kb.update', kb as unknown as Record<string, unknown>);
+      return res.kb;
+    },
+    // deleteKB kb.kb.delete → 删除知识库（向量库先删→DAO）
+    async deleteKB(id: string): Promise<void> {
+      await client.request('kb.kb.delete', { id });
+    },
+    // moveKB kb.kb.move → 改 folder_path（库文件夹归类，同步返回；非跨库文档移动）
+    async moveKB(id: string, folderPath: string): Promise<KBListItem> {
+      const res = await client.request<{ kb: KBListItem }>('kb.kb.move', { id, folder_path: folderPath });
+      return res.kb;
+    },
+    // setKBConfig kb.kb.set_config → 全库重解析编排（服务端自动登记推送渠道，进度走 kb.task.event）
+    async setKBConfig(id: string, configJson: string): Promise<{ kb: KBListItem; results: { doc_id: string; ok: boolean; error?: string }[] }> {
+      return client.request('kb.kb.set_config', { id, config_json: configJson });
+    },
+    // generateKBProfile kb.kb.generate_profile → 同步生成画像返回 kb
+    async generateKBProfile(id: string): Promise<KBListItem> {
+      const res = await client.request<{ kb: KBListItem }>('kb.kb.generate_profile', { id });
+      return res.kb;
+    },
+    // updateDoc kb.doc.update → 文档改名/folder_path（handle_kb.go:532）
+    async updateDoc(p: { id: string; file_name: string; folder_path: string }): Promise<KBDocItem> {
+      const res = await client.request<{ doc: KBDocItem }>('kb.doc.update', p);
+      return res.doc;
+    },
+    // importManual kb.doc.import_manual → 手写 Markdown 入库（落盘复用解析管线，返回 task+doc）
+    async importManual(p: { kb_id: string; file_name: string; content: string }): Promise<{ task: KBTaskItem; doc: KBDocItem }> {
+      return client.request('kb.doc.import_manual', p);
+    },
+    // importUrl kb.doc.import_url → 网页导入（DOC_DUPLICATE 由调用方按 error_code 处理，返回 task+doc）
+    async importUrl(p: { kb_id: string; url: string }): Promise<{ task: KBTaskItem; doc: KBDocItem }> {
+      return client.request('kb.doc.import_url', p);
+    },
+    // regenerateSummary kb.doc.regenerate_summary → 重新生成摘要
+    async regenerateSummary(id: string): Promise<KBDocItem> {
+      const res = await client.request<{ doc: KBDocItem }>('kb.doc.regenerate_summary', { id });
+      return res.doc;
+    },
+    // generateQuestions kb.chunk.generate_questions → 手动生成分块问题（返回更新后 chunk meta）
+    async generateQuestions(chunkId: string): Promise<KBChunkItem> {
+      const res = await client.request<{ chunk: KBChunkItem }>('kb.chunk.generate_questions', { chunk_id: chunkId });
+      return res.chunk;
+    },
   };
 }
 

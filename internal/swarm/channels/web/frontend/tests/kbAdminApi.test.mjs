@@ -144,3 +144,66 @@ test('30.8 chunk 族方法名与参数组装逐一断言（getChunk 用 list 过
   assert.equal((await api.listRevisions('c1'))[0].revision, 1);
   assert.equal((await api.listQuestions('c1'))[0].question, 'Q');
 });
+
+// ─────────────────────────── 30.9a：附录 A 登记档 11 方法 ───────────────────────────
+
+const canned309a = {
+  'kb.kb.update': { kb: { id: 'a', name: 'n2' } },
+  'kb.kb.delete': { deleted: true },
+  'kb.kb.move': { kb: { id: 'a', folder_path: 'a/b' } },
+  'kb.kb.set_config': { kb: { id: 'a' }, results: [{ doc_id: 'd1', ok: true }] },
+  'kb.kb.generate_profile': { kb: { id: 'a', description: 'AI 画像' } },
+  'kb.doc.update': { doc: { id: 'd1', file_name: 'new.md' } },
+  'kb.doc.import_manual': { task: { id: 't1' }, doc: { id: 'd2', file_name: '手写.md' } },
+  'kb.doc.import_url': { task: { id: 't2' }, doc: { id: 'd3', file_name: 'page.html' } },
+  'kb.doc.regenerate_summary': { doc: { id: 'd1', summary: '新摘要' } },
+  'kb.chunk.generate_questions': { chunk: { id: 'c1', revision: 2 } },
+};
+
+function fakeClient309a(calls) {
+  return {
+    async request(method, params) {
+      calls.push({ method, params: params ?? {} });
+      return canned309a[method] ?? {};
+    },
+  };
+}
+
+test('30.9a 登记档 11 方法名与参数组装逐一断言（对齐 handle_kb.go 各分支入参）', async () => {
+  const calls = [];
+  const api = createKBAdminApi(fakeClient309a(calls));
+  const kbFull = { id: 'a', name: 'n2', description: 'd', type: 'document', config_json: '{}', folder_path: '', pinned: false, created_at: 1, updated_at: 2 };
+  await api.updateKB(kbFull);
+  await api.deleteKB('a');
+  await api.moveKB('a', 'a/b');
+  await api.setKBConfig('a', '{"chunker":{}}');
+  await api.generateKBProfile('a');
+  await api.updateDoc({ id: 'd1', file_name: 'new.md', folder_path: '' });
+  await api.importManual({ kb_id: 'k1', file_name: '手写.md', content: '# hi' });
+  await api.importUrl({ kb_id: 'k1', url: 'https://example.com' });
+  await api.regenerateSummary('d1');
+  await api.generateQuestions('c1');
+  assert.deepEqual(calls, [
+    // kb.kb.update：后端 parseParams 直收 KBInfo 全量结构（handle_kb.go:195）
+    { method: 'kb.kb.update', params: kbFull },
+    { method: 'kb.kb.delete', params: { id: 'a' } },
+    // kb.kb.move：folder_path 归类（非 WeKnora 跨库移动）
+    { method: 'kb.kb.move', params: { id: 'a', folder_path: 'a/b' } },
+    // kb.kb.set_config：全库重解析编排（服务端自动登记推送渠道）
+    { method: 'kb.kb.set_config', params: { id: 'a', config_json: '{"chunker":{}}' } },
+    { method: 'kb.kb.generate_profile', params: { id: 'a' } },
+    { method: 'kb.doc.update', params: { id: 'd1', file_name: 'new.md', folder_path: '' } },
+    { method: 'kb.doc.import_manual', params: { kb_id: 'k1', file_name: '手写.md', content: '# hi' } },
+    { method: 'kb.doc.import_url', params: { kb_id: 'k1', url: 'https://example.com' } },
+    { method: 'kb.doc.regenerate_summary', params: { id: 'd1' } },
+    { method: 'kb.chunk.generate_questions', params: { chunk_id: 'c1' } },
+  ]);
+  assert.equal((await api.updateKB(kbFull)).name, 'n2');
+  assert.equal((await api.moveKB('a', 'a/b')).folder_path, 'a/b');
+  assert.equal((await api.setKBConfig('a', '{}')).results[0].ok, true);
+  assert.equal(typeof (await api.generateKBProfile('a')).description, 'string');
+  assert.equal((await api.importManual({ kb_id: 'k1', file_name: 'x.md', content: 'c' })).task.id, 't1');
+  assert.equal((await api.importUrl({ kb_id: 'k1', url: 'https://e.com' })).doc.file_name, 'page.html');
+  assert.equal((await api.regenerateSummary('d1')).summary, '新摘要');
+  assert.equal((await api.generateQuestions('c1')).revision, 2);
+});
