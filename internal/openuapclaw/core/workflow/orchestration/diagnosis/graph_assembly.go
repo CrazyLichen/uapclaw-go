@@ -1,0 +1,66 @@
+package diagnosis
+
+import (
+	"fmt"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
+	flow "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/flow"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// NewDiagnosisWorkflow 构造诊断工作流图（31.9 spec §4.1；可重入：每次调用产
+// 全新 Workflow 实例，会话态在 checkpointer 不在图实例——跨 Invoke 恢复由
+// 调用方重新构造后 Invoke）。缺位节点注释占位（spec 决议 1）：
+//
+//	// w.AddWorkflowComp(NodeAgent,   /* ⤴️31.6 AgentNode 接回 */ ...)
+//	// w.AddWorkflowComp(NodeConfirm, /* ⤴️31.7 ConfirmNode 接回 */ ...)
+//	// settle 以 flow.End 占位承载终组件（31.8 SettleNode 实施时替换组件本体）
+//
+// 拓扑（spec §4.2）：intent →（主流边）kbsearch_history →（条件边）{
+// business | settle 占位 }；kbsearch_business →（条件边）{ settle 占位 }。
+func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRuntime,
+	deps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
+	rewrite kbsearch.QueryRewriteFunc) (*workflow.Workflow, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("diagnosis assembly: workflow config is nil")
+	}
+	w := workflow.NewWorkflow(nil)
+
+	// 节点注册（真实三节点；vision extractor 本批 nil 降级——31.10 装配侧注入）
+	w.SetStartComp(NodeIntent,
+		intent.NewIntentNodeComponent(cfg, nil, funnel),
+		nil, nil, nil)
+	w.AddWorkflowComp(NodeKBSearchHistory,
+		kbsearch.NewHistoryKBSearchNode(cfg, deps, guidanceRt, rewrite),
+		nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+	w.AddWorkflowComp(NodeKBSearchBusiness,
+		kbsearch.NewBusinessKBSearchNode(cfg, deps, guidanceRt, rewrite),
+		nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+	// ⤴️31.6 AgentNode 接回点（注释占位，spec 决议 2）
+	// w.AddWorkflowComp(NodeAgent, agentNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+	// ⤴️31.7 ConfirmNode 接回点（注释占位；接回后 confirm 表项目标换 NodeConfirm）
+	// w.AddWorkflowComp(NodeConfirm, confirmNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+
+	// 终组件：settle 以 batch End 占位（缺位出口直达；31.8 SettleNode 替换组件本体，
+	// confirm/agent 真节点入图后经其汇入）
+	endCfg, err := flow.NewEndConfig("completed")
+	if err != nil {
+		return nil, fmt.Errorf("diagnosis assembly: end config: %w", err)
+	}
+	endComp, err := flow.NewEnd(endCfg)
+	if err != nil {
+		return nil, fmt.Errorf("diagnosis assembly: end comp: %w", err)
+	}
+	w.SetEndComp(NodeSettle, endComp, nil, nil, nil, nil, "batch", nil)
+
+	// 边（spec §4.2）
+	w.AddConnection([]string{NodeIntent}, NodeKBSearchHistory) // 唯一主流边（决议 5）
+	w.AddConditionalConnection(NodeKBSearchHistory, NewDiagnosisRouter(NodeKBSearchHistory))
+	w.AddConditionalConnection(NodeKBSearchBusiness, NewDiagnosisRouter(NodeKBSearchBusiness))
+	return w, nil
+}
