@@ -126,7 +126,8 @@ type FunnelRuntime struct {
 // 节点不感知入口差异——形态拆分在 ExtractUserAnswer 完成这里只收文本段）：
 // 每段先漏斗①精确匹配；未中 → 漏斗②（funnel 非 nil 且 embedder 可用时）；
 // 仍未中 → 追加 Extras（宁多勿丢）。返回是否发生变更。
-func MergeUserInput(st *DiagnosisState, texts []string, comps []ComponentConfig, funnel *FunnelRuntime) bool {
+// ctx 透传节点取消信号到漏斗② embedding 调用（2026-11-30 ctx 透传修复收口）。
+func MergeUserInput(ctx context.Context, st *DiagnosisState, texts []string, comps []ComponentConfig, funnel *FunnelRuntime) bool {
 	changed := false
 	for _, text := range texts {
 		if strings.TrimSpace(NormalizeText(text)) == "" {
@@ -140,7 +141,7 @@ func MergeUserInput(st *DiagnosisState, texts []string, comps []ComponentConfig,
 		}
 		// 漏斗②：embedding 近邻（歧义/阈值不足 abstain）
 		if funnel != nil && funnel.Embedder != nil {
-			if name, _, _, ok := EmbeddingMatch(context.Background(), text, funnel.Components, funnel.Vecs,
+			if name, _, _, ok := EmbeddingMatch(ctx, text, funnel.Components, funnel.Vecs,
 				funnel.Embedder, funnel.FunnelCfg); ok {
 				st.Features.Component = name
 				changed = true

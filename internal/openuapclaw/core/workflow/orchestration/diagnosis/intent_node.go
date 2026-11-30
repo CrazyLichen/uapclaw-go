@@ -102,7 +102,7 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		}
 		st.GuidanceRounds--
 		// 恢复归并：点卡应答与裸聊天文本收敛同一入口（节点不感知入口差异）
-		MergeUserInput(st, ExtractUserAnswer(ans), n.componentList(), n.funnel)
+		MergeUserInput(ctx, st, ExtractUserAnswer(ans), n.componentList(), n.funnel)
 	}
 }
 

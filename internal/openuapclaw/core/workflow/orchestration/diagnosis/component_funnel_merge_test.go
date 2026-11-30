@@ -13,25 +13,25 @@ func TestMergeUserInput(t *testing.T) {
 	comps := newTestComponents()
 	// 卡片选项命中（漏斗①）
 	st := &DiagnosisState{Features: DiagnosisFeatures{Symptom: "s"}}
-	if changed := MergeUserInput(st, []string{"推送服务"}, comps, nil); !changed || st.Features.Component != "推送服务" {
+	if changed := MergeUserInput(context.Background(), st, []string{"推送服务"}, comps, nil); !changed || st.Features.Component != "推送服务" {
 		t.Fatalf("选项归属: %+v changed=%v", st, changed)
 	}
 	// 自由文本：漏斗①②不中 → Extras
 	st2 := &DiagnosisState{Features: DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
-	if changed := MergeUserInput(st2, []string{"高峰期才出现"}, comps, nil); !changed || len(st2.Features.Extras) != 1 || st2.Features.Extras[0] != "高峰期才出现" {
+	if changed := MergeUserInput(context.Background(), st2, []string{"高峰期才出现"}, comps, nil); !changed || len(st2.Features.Extras) != 1 || st2.Features.Extras[0] != "高峰期才出现" {
 		t.Fatalf("自由文本并入 Extras: %+v", st2)
 	}
 	// 完全判不了归属 → 仍并入 Extras（宁多勿丢）
-	if changed := MergeUserInput(st2, []string{"随便说说"}, comps, nil); !changed || len(st2.Features.Extras) != 2 {
+	if changed := MergeUserInput(context.Background(), st2, []string{"随便说说"}, comps, nil); !changed || len(st2.Features.Extras) != 2 {
 		t.Fatalf("兜底并入: %+v", st2)
 	}
 	// 空文本不变更
-	if changed := MergeUserInput(st2, []string{"  "}, comps, nil); changed {
+	if changed := MergeUserInput(context.Background(), st2, []string{"  "}, comps, nil); changed {
 		t.Fatal("空文本不应变更")
 	}
 	// 别名经漏斗①命中组件（裸文本也可归属）
 	st3 := &DiagnosisState{Features: DiagnosisFeatures{Symptom: "s"}}
-	if changed := MergeUserInput(st3, []string{"notify"}, comps, nil); !changed || st3.Features.Component != "推送服务" {
+	if changed := MergeUserInput(context.Background(), st3, []string{"notify"}, comps, nil); !changed || st3.Features.Component != "推送服务" {
 		t.Fatalf("别名归属: %+v", st3)
 	}
 }
@@ -66,12 +66,12 @@ func TestFunnelRuntime_Level2(t *testing.T) {
 	}
 	st := &DiagnosisState{Features: DiagnosisFeatures{Symptom: "s"}}
 	// deterministicEmbedder 对含"推送"文本返回 (1,0) → 命中推送服务
-	if changed := MergeUserInput(st, []string{"推送有问题"}, comps, fr); !changed || st.Features.Component != "推送服务" {
+	if changed := MergeUserInput(context.Background(), st, []string{"推送有问题"}, comps, fr); !changed || st.Features.Component != "推送服务" {
 		t.Fatalf("漏斗②命中: %+v", st)
 	}
 	// 歧义文本 → (0.7,0.7) 方向 margin 不足 → 不判 → Extras
 	st2 := &DiagnosisState{Features: DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
-	if changed := MergeUserInput(st2, []string{"含糊描述"}, comps, fr); !changed || len(st2.Features.Extras) != 1 {
+	if changed := MergeUserInput(context.Background(), st2, []string{"含糊描述"}, comps, fr); !changed || len(st2.Features.Extras) != 1 {
 		t.Fatalf("歧义 abstain 落 Extras: %+v", st2)
 	}
 }
