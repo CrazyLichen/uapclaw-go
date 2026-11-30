@@ -23,7 +23,27 @@ type WorkflowConfig struct {
 	Funnel FunnelConfig `yaml:"funnel"`
 	// Components 静态组件清单（冷启动兜底；库内聚合并集在图装配时叠加）
 	Components []ComponentConfig `yaml:"components"`
+	// QueryRewrite 查询改写模式（spec 31.4 §4.2：auto=判别规则说了算；
+	// on=恒改写；off=永不触发——纯确定性人工退路）
+	QueryRewrite RewriteMode `yaml:"query_rewrite"`
 }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+
+// RewriteMode 查询改写模式（spec 31.4 §4.2）
+type RewriteMode string
+
+const (
+	// RewriteModeAuto 判别规则触发（默认）
+	RewriteModeAuto RewriteMode = "auto"
+	// RewriteModeOn 恒改写（除单向）
+	RewriteModeOn RewriteMode = "on"
+	// RewriteModeOff 永不改写
+	RewriteModeOff RewriteMode = "off"
+)
+
+// defaultRewriteMode 默认改写模式
+const defaultRewriteMode = RewriteModeAuto
 
 // FunnelConfig 漏斗②阈值（默认 0.80/0.10 保守值；以真实库日志回调校准，spec §5 校准纪律）
 type FunnelConfig struct {
@@ -80,6 +100,7 @@ func LoadWorkflowConfig(dir string) *WorkflowConfig {
 	cfg := &WorkflowConfig{
 		GuidanceRoundsLimit: defaultGuidanceRoundsLimit,
 		Funnel:              FunnelConfig{MatchThreshold: defaultMatchThreshold, MatchMargin: defaultMatchMargin},
+		QueryRewrite:        defaultRewriteMode,
 	}
 	if dir == "" {
 		return cfg
@@ -104,5 +125,8 @@ func LoadWorkflowConfig(dir string) *WorkflowConfig {
 		cfg.Funnel.MatchMargin = loaded.Funnel.MatchMargin
 	}
 	cfg.Components = loaded.Components
+	if loaded.QueryRewrite != "" {
+		cfg.QueryRewrite = loaded.QueryRewrite
+	}
 	return cfg
 }

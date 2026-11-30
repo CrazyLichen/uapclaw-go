@@ -71,6 +71,21 @@ func IsReady(st *DiagnosisState) bool {
 	return st != nil && strings.TrimSpace(st.Features.Symptom) != "" && strings.TrimSpace(st.Features.Component) != ""
 }
 
+// ──────────────────────────── 枚举（追加段） ────────────────────────────
+
+// DiagnosisDirection 检索方向判定结果（判方向纯函数的输出形态枚举 ⤴️31.2/31.5；
+// 本批先定义枚举供改写触发消费，判方向函数本体随 31.5 KBSearchNode 落地）
+type DiagnosisDirection string
+
+const (
+	// DirectionSingle 单向高置信（提交方案）
+	DirectionSingle DiagnosisDirection = "single"
+	// DirectionMulti 多向（判别式引导）
+	DirectionMulti DiagnosisDirection = "multi"
+	// DirectionNone 无命中（scope 升级或改写）
+	DirectionNone DiagnosisDirection = "none"
+)
+
 // ──────────────────────────── 导出函数（追加段） ────────────────────────────
 
 // WorkflowInputsPassThrough 起始输入透传 Transformer（用户拍板 2026-11-30：
@@ -87,5 +102,47 @@ func WorkflowInputsPassThrough() state.Transformer {
 		}
 		logger.Warn(logComponent).Msg("pass-through transformer: readable has no GetState, returning empty")
 		return map[string]any{}
+	}
+}
+
+// ──────────────────────────── 导出函数（31.4 改写触发段） ────────────────────────────
+
+// ShouldRewrite 改写触发判别（CRAG 式结果侧规则，纯函数零副作用，spec 31.4 §4.1）：
+//   - 单向 → 永不触发
+//   - 闩锁已置 → 除单向恒触发（防抖动，一次 corrective 动作后持续走改写路径）
+//   - 无命中 → Extras 非空才触发（数据量判据：组件应答进 Component、表象在
+//     Symptom 均已体现于 QueryText，不算增量；Extras 空=纯原始输入，重写只是
+//     复述无料可融——决议 G-31-4-5）
+//   - 多向 → Extras 非空 且 rounds ≥ limit-1（引导已投入但收敛不动）才触发
+//
+// GuidanceRounds 只做轮数总闸，不兼职判据（rounds>0 可能来自零补充的
+// IntentNode 轮次，会误触发）。
+func ShouldRewrite(st *DiagnosisState, dir DiagnosisDirection, limit int, mode RewriteMode) bool {
+	if st == nil || dir == DirectionSingle {
+		return false
+	}
+	if mode == RewriteModeOff {
+		return false
+	}
+	if mode == RewriteModeOn {
+		return true
+	}
+	if st.RewriteLatched {
+		return true
+	}
+	hasSupplement := len(st.Features.Extras) > 0
+	switch dir {
+	case DirectionNone:
+		return hasSupplement
+	case DirectionMulti:
+		return hasSupplement && st.GuidanceRounds >= limit-1
+	}
+	return false
+}
+
+// LatchRewrite 闩锁置位（触发改写时调用；进图状态随 checkpointer 持久）
+func LatchRewrite(st *DiagnosisState) {
+	if st != nil {
+		st.RewriteLatched = true
 	}
 }
