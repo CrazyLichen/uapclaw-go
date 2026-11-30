@@ -312,7 +312,7 @@ func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessio
 	card := map[string]any{"component": n.component, "questions": qs}
 	st.GuidanceRounds++
 	sess.UpdateState(map[string]any{
-		diagnosis.StateKey():                st.Serialize(),
+		diagnosis.StateKey():              st.Serialize(),
 		diagnosis.StateKey() + ":pending": true,
 	})
 	_, err = sess.InteractWithResult(ctx, card)

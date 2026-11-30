@@ -34,7 +34,7 @@ type RetrievalDeps struct {
 func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, topK int,
 ) ([]common.RetrievalResult, error) {
 	cfg := &common.RetrievalConfig{
-		TopK:    topK,
+		TopK:     topK,
 		UseGraph: boolPtr(true), // 系统两库 use_graph=true（拍板 6）
 	}
 	if deps.History {
