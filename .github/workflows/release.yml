@@ -35,6 +35,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo，Linux 构建需要系统头文件与链接库）
+        run: |
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表（与 ci.yml 同款）
+          for i in 1 2 3; do
+            sudo apt-get update && \
+            sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
+            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+          done
+
       - name: 设置 Go 环境
         uses: actions/setup-go@v5
         with:
