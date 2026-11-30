@@ -60,7 +60,7 @@ func TestWeightByHitCount(t *testing.T) {
 	require.Equal(t, 0.9, mustScore(out, "d1"))
 	require.Equal(t, 0.5, mustScore(out, "d2"))
 	// 排序：d2(0.5×(1+ln11)) > d1(0.9) > d3(0.4×(1+ln2))
-	if !(out[0].DocID == "d2" && out[1].DocID == "d1" && out[2].DocID == "d3") {
+	if out[0].DocID != "d2" || out[1].DocID != "d1" || out[2].DocID != "d3" {
 		t.Fatalf("排序不符: got %s,%s,%s", out[0].DocID, out[1].DocID, out[2].DocID)
 	}
 }

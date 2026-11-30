@@ -313,16 +313,49 @@ func (t *processTransport) ReadFrame(ctx context.Context) (WireFrame, error) {
 			}
 			return frame, nil
 		case err := <-t.readErr:
+			// 读关闭与已排队完整行双就绪时 select 随机择一——EOF 抢先会把
+			// CLI 退出前已写入的尾帧（含 result 帧）整轮丢掉（CI 实证偶发
+			// FAILED/answer 空）。先清已排队行再报关闭。
+			if frame, ok := t.tryQueuedLine(); ok {
+				return frame, nil
+			}
 			return WireFrame{}, fmt.Errorf("codebuddy stdout closed: %w", err)
 		case <-inactivity:
+			// 超时与已排队行双就绪的竞态同上：数据先于超时信号消费
+			if frame, ok := t.tryQueuedLine(); ok {
+				return frame, nil
+			}
 			return WireFrame{}, fmt.Errorf("codebuddy inactivity timeout after %s", t.inactivity)
 		case <-turn:
+			if frame, ok := t.tryQueuedLine(); ok {
+				return frame, nil
+			}
 			return WireFrame{}, fmt.Errorf("codebuddy turn timeout after %s", t.turnTimeout)
 		case <-ctx.Done():
 			return WireFrame{}, ctx.Err()
 		case <-t.exited:
+			// 进程退出同理：退出前泵入 lines 的完整行必须先消费完
+			if frame, ok := t.tryQueuedLine(); ok {
+				return frame, nil
+			}
 			return WireFrame{}, fmt.Errorf("codebuddy process exited: %s", tailString(t.stderrBuffer.String(), 2048))
 		}
+	}
+}
+
+// tryQueuedLine 非阻塞取一条已排队的 stdout 行并解析为帧。
+// 队列为空返回 (zero, false)。pump 在 EOF 前已把完整行投递进 lines，
+// 这些行是 CLI 真实输出，必须先于关闭信号被消费。
+func (t *processTransport) tryQueuedLine() (WireFrame, bool) {
+	select {
+	case line := <-t.lines:
+		frame, err := parseFrame(json.RawMessage(line))
+		if err != nil {
+			return WireFrame{}, false
+		}
+		return frame, true
+	default:
+		return WireFrame{}, false
 	}
 }
 

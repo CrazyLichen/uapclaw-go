@@ -249,7 +249,13 @@ func (s *DuplexTaskSuite) TestTaskResumeAfterRestart() {
 func (s *DuplexTaskSuite) TestInteractionSuspendAndAnswer() {
 	taskPath := filepath.Join(s.T().TempDir(), "tasks.sqlite")
 	store := s.openStore(taskPath)
-	svc, err := tasks.NewTaskService(store, newStubExecutor(store), nil, 2, 2*time.Second)
+	// 门控 stub：Run 不得在本用例 Answer 前自行跑完——执行体先行收敛会把
+	// output_closed 置真并覆盖 waiting_user（CI 实证竞态：「The original
+	// answer channel has closed」偶发）。
+	gate := make(chan struct{})
+	executor := newStubExecutor(store)
+	executor.runGates = []chan struct{}{gate}
+	svc, err := tasks.NewTaskService(store, executor, nil, 2, 2*time.Second)
 	s.Require().NoError(err)
 	s.T().Cleanup(func() { _ = svc.Close() })
 	s.Require().NoError(svc.Start())
@@ -271,6 +277,8 @@ func (s *DuplexTaskSuite) TestInteractionSuspendAndAnswer() {
 	current, err := store.Read(task["id"].(string), nil, nil)
 	s.Require().NoError(err)
 	s.Require().Equal("running", current["status"])
+	// 放行 stub 执行体收敛（等待中放行 → answer channel 已移交控制输入）
+	close(gate)
 }
 
 // TestTelemetryJSONLConcurrent 遥测 JSONL 并发写（对齐 spec §8.5）

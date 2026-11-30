@@ -4,6 +4,7 @@ package codebuddy_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -213,6 +214,11 @@ func (s *ProviderRoundtripSuite) collectTurnEvents(
 	for {
 		event, err := cursor.Next(context.Background())
 		if err != nil {
+			// 耗尽是正常退出；其他错误必须显形（吞错曾把「游标租约冲突/
+			// 轮次不符」伪装成空事件集，CI flaky 不可定位）
+			if !errors.Is(err, harnessprotocol.ErrEventStreamDone) {
+				s.Require().NoError(err, "TurnEvents 游标异常终止")
+			}
 			break
 		}
 		events = append(events, *event)
