@@ -287,11 +287,14 @@ wait_confirm ──未解决 / 补充文本──▶ scope 升级重查或 Agent
 
 开放式澄清**不再是 GuidanceNode 形态**（决议 17）：IntentNode 模糊分支直接抛固定模板中断卡（零 LLM，见 §3.4 第 3 条）。轮数上限 2~3（可配置），开放式模板卡与判别式引导合并计数（图状态 `guidance_rounds`）；超限自动进下一级。判定全规则、不进 LLM；LLM 只干语义工作。
 
-### 3.6 KBSearchNode
+### 3.6 KBSearchNode（2026-12-05 31.5 勘误：单节点 → 双节点）
+
+> **勘误**（31.5 spec `2026-12-05-domain31-31.5-kbsearch-design.md` 拍板 2/8/10/14）：原"单节点 scope 参数化"改为 **HistoryKBSearchNode + BusinessKBSearchNode 双节点**（业界多域 RAG 拆分判定线：问题形态/后处理/失败分支三不同 → 拆检索器、统一状态机）；判别式引导并入 HistoryKBSearchNode 多向分支（GuidanceNode 独立节点废除，§3.1/§3.2/§3.5 同步）。rerank 为新增能力域（Python 基线检索链无此阶段）。
 
 - **复用 `GraphRetriever`，不自建查询管线**：其原生流程即"chunk 检索 + beam search 图扩展（消费 `kb_{id}_triples`）+ RRF k=60 融合"；HybridRetriever 为向量+稀疏 alpha 权重路由（默认 0.5），融合在 store 层；
-- 流程：混合召回（原始完整语句）→ reranker 阈值粗筛（score<阈值剔除）→ LLM 聚类丢弃无关（标记 irrelevant）→ `hit_count` 业务加权（`final_score = rrf_score × f(log(hit_count))`，检索器外编排层做）→ 三元组两跳（表象→根因类别→组件）验证方向 → 单向高置信出方案 / 多向触发引导；
-- scope=history 与 scope=business 同构，参数化复用。
+- **rerank 阶段（31.5a 新增，kb 域检索编排层）**：RRF 融合后统一精排（knowledgebase 编排层单一 hook 出口，GraphKB 两路径统一覆盖）；rerank 分数落 `metadata.rerank_score`；失败降级融合序原样返回。配置双层：config.yaml 全局 `rerank:` 段 + KBConfig per-KB 覆盖（配齐即用，无开关）；
+- 流程：混合召回（原始完整语句）→ rerank 精排（kb 域编排层）→ 阈值粗筛（编排层按 rerank_score 过滤，GraphRetriever score_threshold 仅 vector 模式支持——155201 实测）→ LLM 聚类丢弃无关（标记 irrelevant）→ `hit_count` 业务加权（诊断域节点内，rerank 之后）→ 三元组两跳（表象→根因类别→组件）验证方向 → 判方向纯函数 + Pregel 条件边三分支：单向高置信出方案（含引用溯源）/ 多向触发判别式引导（历史库）/ 无命中改写重查或 scope 升级；
+- 双节点出口：HistoryKBSearchNode（含引导分支/hit_count/引用渲染；无命中→改写→升级 business；多向超限→改写→放行 AgentNode）；BusinessKBSearchNode（命中即确认；无果→改写→AgentNode）；普通文档命中（无根因分歧）即确认出口。
 
 实际例子（表象"收不到消息"，历史两个根因方向）：
 
