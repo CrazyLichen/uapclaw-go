@@ -62,6 +62,9 @@ type EvolutionRail struct {
 	teamID string
 	// memberRole 成员角色
 	memberRole string
+	// teamScopeCapture 团队 rail 捕获路由标记（true = team scope，Python
+	// _TeamTrajectoryCaptureMixin._capture_route 语义；agent rail 恒 false）
+	teamScopeCapture bool
 	// defaultMemberRole 默认成员角色。
 	// Python: EvolutionRail._default_member_role
 	defaultMemberRole string

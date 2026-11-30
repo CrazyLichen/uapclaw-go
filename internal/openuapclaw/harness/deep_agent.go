@@ -2096,9 +2096,13 @@ func (d *DeepAgent) RunOneRound(ctx context.Context, work *hschema.RoundWorkItem
 	}
 	if work.ResetLoop() {
 		coord.Reset()
+		// 对齐 Python 单线程语义：这里对共享 runtime state 做「复制后改」——
+		// 原地置 nil 会与 checkpointer 的异步序列化（json.Marshal 读同一指针）
+		// 构成数据竞争（-race 实证），Python asyncio 单线程无此问题。
 		state := d.LoadState(sess)
-		state.StopConditionState = nil
-		d.saveState(sess, state)
+		resetState := *state
+		resetState.StopConditionState = nil
+		d.saveState(sess, &resetState)
 	}
 
 	inputs := utils.DeepCopyMap(work.Inputs)

@@ -79,7 +79,11 @@ func (c *liveConsumer) StreamCall(ctx context.Context, event chan struct{}, done
 	<-ctx.Done() // 对齐真实 Vertex：执行体存活直至取消
 }
 func (c *liveConsumer) ShouldHandleMessage() bool { return c.handle }
-func (c *liveConsumer) IsDone() bool              { return false }
+
+// IsDone 恒 true：首帧 spawn 门槛（base.go:228 对齐 Python base.py:86-90）
+// 要求消费者处于轮次间隙 IsDone=true，否则首帧被静默丢弃、整链挂死。
+// 真实 Vertex 在轮次间隙返回 true；fake 恒 true 以模拟可接收状态。
+func (c *liveConsumer) IsDone() bool { return true }
 
 // twoProducerSpec A/B(STREAM) → C(COLLECT)，默认单源组
 func twoProducerSpec() *workflow.WorkflowSpec {
