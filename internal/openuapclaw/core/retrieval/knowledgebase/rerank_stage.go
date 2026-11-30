@@ -4,8 +4,8 @@ import (
 	"context"
 	"sort"
 
-	freranker "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	freranker "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	rreranker "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/reranker"
 )
