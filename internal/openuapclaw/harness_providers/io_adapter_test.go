@@ -378,10 +378,15 @@ func TestAdapter_用户输入经InteractiveInput往返(t *testing.T) {
 		assert.Equal(t, harnessprotocol.InteractionResponseStatusCompleted, userResponse.Status)
 		require.NotNil(t, userResponse.Content)
 		assert.Equal(t, "蓝色", userResponse.Content)
-	case err := <-errCh:
-		t.Fatalf("Handle 出错: %v", err)
 	case <-time.After(3 * time.Second):
 		t.Fatal("应答超时")
+	}
+	// response/err 由同一 goroutine 先后送达，不能与 responseCh 进同一 select
+	//（双就绪随机择一会把 nil err 当失败，CI 实证偶发）
+	select {
+	case err := <-errCh:
+		require.NoError(t, err)
+	default:
 	}
 }
 

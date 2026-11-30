@@ -3,6 +3,7 @@
 package harness_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -71,12 +72,28 @@ func (s *MidRoundAnnounceSuite) TestI07_首轮不再等门控() {
 	// 启动即 IDLE（不是 RUNNING），第一条 Send 应立刻开轮
 	s.Equal(harnessprotocol.HarnessStateIdle, h.State())
 
+	// 轮次「开起来」的观测改走状态订阅：Running 是瞬态相位，MockLLM 极快时
+	// 轮次可能在首次轮询前已完成回 IDLE（CI 实证 Eventually 15s 落空）；
+	// 订阅回调记录相位迁移，无论轮次多快都能捕获到 Running。
+	runningSeen := make(chan struct{}, 1)
+	s.Require().NoError(h.Native().Subscribe(s.Ctx,
+		func(ctx context.Context, ev teamharness.HarnessStateEvent) {
+			if ev.New == harnessprotocol.HarnessStateRunning {
+				select {
+				case runningSeen <- struct{}{}:
+				default:
+				}
+			}
+		}, nil))
+
 	s.NoError(h.Send(s.Ctx, "开始工作", false, nil))
 
 	// 关键断言：轮次必须真的开起来（旧门控会在这里永久阻塞）。
 	// 不断言"最终回到 IDLE"——那取决于 MockLLM 响应队列是否够用，
 	// 属测试夹具细节，不是本用例要验证的门控语义。
-	s.Eventually(func() bool {
-		return h.State() == harnessprotocol.HarnessStateRunning
-	}, 15*time.Second, 20*time.Millisecond, "Send 后轮次应立即开始（无门控阻塞）")
+	select {
+	case <-runningSeen:
+	case <-time.After(15 * time.Second):
+		s.Require().Fail("Send 后轮次应立即开始（无门控阻塞）")
+	}
 }
