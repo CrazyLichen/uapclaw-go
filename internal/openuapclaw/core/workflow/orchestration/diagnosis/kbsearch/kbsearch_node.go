@@ -287,9 +287,13 @@ func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, stri
 
 // runGuidance 判别式引导挂起（引擎标准中断流程）：GenerateQuestions（失败回落
 // FallbackQuestions，轮数照常）→ 轮数预增 → InteractWithResult——首调
-// PanicGraphInterrupt 挂起（卡随中断载荷出站）；恢复时引擎重放到同一调用点，
-// 队列应答同步返回 → 轮数回退 → 应答就地归并（问题清单 qs 为词法局部变量，
-// 天然与恢复应答绑定——无节点级状态；恢复输入路由归 31.9 runner 挂起点定位）。
+// PanicGraphInterrupt 挂起（卡随中断载荷出站）；恢复 = 引擎重启图循环、本节点
+// 从头重新执行（非断点续跑），重跑的确定性路径（同库同查询 → 判方向结果不变）
+// 再次到达本 Interact 调用点，队列应答被第一个 Interact 同步弹出 → 轮数回退 →
+// 应答就地归并（问题清单 qs 为词法局部变量，天然绑定）。残余风险：恢复时检索
+// 波动致判方向翻转为单向 → confirm 先于 Interact 返回、应答滞留队列被下游
+// ConfirmNode 误消费——由 31.9 runner 挂起点定位/恢复输入只进绑定执行（决议 23）
+// 兜底（恢复时校验/排空未决交互）。
 // 返回 (false, nil) = 归并失配（丢弃不计数，31.4）。
 func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessionFacade,
 	st *diagnosis.DiagnosisState, cands []diagnosis.RootCauseCandidate) (bool, error) {
