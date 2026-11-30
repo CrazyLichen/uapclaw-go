@@ -345,7 +345,8 @@ jobs:
           # 合并口径：单测 + 集成（-coverpkg=./internal/...）双 profile 拼接后
           # 由 go tool cover 按 (file, block) 去重合并（同块任一二进制覆盖即覆盖）。
           # 债务台账：当前合并口径 77.7%，阈值 75% 过渡；回升至 80% 另立章节。
-          (head -1 coverage-unit.out; tail -n +2 coverage-unit.out; \
+          # 单测 artifact 落盘文件名是 coverage.out（与 coverage-integ.out 不同名）
+          (head -1 coverage.out; tail -n +2 coverage.out; \
            grep -v "^mode:" coverage-integ.out) > coverage-merged.out
           COVERAGE=$(GOFLAGS=-mod=mod go tool cover -func=coverage-merged.out | tail -1 | awk '{print $3}' | sed 's/%//')
           echo "合并覆盖率: ${COVERAGE}%"
