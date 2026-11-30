@@ -256,9 +256,10 @@ func (s *ExpertGroupSuite) TestSpawnExpert_native_binding_store() {
 	s.Require().Equal("writer", record.Ref["name"])
 	s.Require().Contains(member.Prompt, "extra prompt")
 	// 模型选择持久化（同一 binding store 面的 selection 半区）
-	_, err = store.SetTeamSelection("test-team", map[string]any{"mode": "model", "model_name": "m1"})
+	// ModelSelection 契约：type=model + id 必填（model_selection.py:16-38）。
+	_, err = store.SetTeamSelection("test-team", map[string]any{"type": "model", "id": "m1"})
 	s.Require().NoError(err)
-	s.Require().Equal("m1", store.GetTeamSelection("test-team")["model_name"])
+	s.Require().Equal("m1", store.GetTeamSelection("test-team")["id"])
 }
 
 // TestSpawnExpert_external_kind未声明拒绝 外部专家孵化：能力天花板
