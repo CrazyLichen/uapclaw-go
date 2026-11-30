@@ -443,3 +443,29 @@ func TestIntentNode_ResumeWithMapAnswer(t *testing.T) {
 		t.Fatalf("组件归属: %+v", st)
 	}
 }
+
+// TestWorkflowInputsPassThrough 透传 Transformer：GetState 载体全量透传、
+// 窄实现回落空
+func TestWorkflowInputsPassThrough(t *testing.T) {
+	tr := WorkflowInputsPassThrough()
+	got := tr(fakeReadable{snapshot: map[string]any{"title": "t", "description": "d"}})
+	if got["title"] != "t" || got["description"] != "d" {
+		t.Fatalf("全量透传: %v", got)
+	}
+	if got := tr(narrowReadable{}); len(got) != 0 {
+		t.Fatalf("窄实现回落空: %v", got)
+	}
+}
+
+// fakeReadable 带 GetState 的 readable（InMemory/Persistence 同款形态）
+type fakeReadable struct{ snapshot map[string]any }
+
+func (f fakeReadable) Get(state.StateKey) any                              { return nil }
+func (f fakeReadable) GetByPrefix(state.StateKey, string) any              { return nil }
+func (f fakeReadable) GetState() map[string]any                            { return f.snapshot }
+
+// narrowReadable 仅 ReadableStateLike 窄接口（回落空路径）
+type narrowReadable struct{}
+
+func (narrowReadable) Get(state.StateKey) any                 { return nil }
+func (narrowReadable) GetByPrefix(state.StateKey, string) any { return nil }

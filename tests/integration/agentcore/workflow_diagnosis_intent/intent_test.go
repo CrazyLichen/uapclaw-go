@@ -47,11 +47,9 @@ func (s *IntentNodeSuite) buildWorkflow(comp *diagnosis.IntentNode) *workflow.Wo
 	w := workflow.NewWorkflow(nil)
 	w.SetStartComp("start", flow.NewStart(), nil, nil, nil)
 
-	// inputsSchema ${} 映射 = 引擎的 io_state 读取机制（preInvoke GetInputs→
-	// ioState.GetByPrefix）；节点切片视图（CreateNodeState）无 io 公开访问器，
-	// 直读不可达——2026-11-30 管线实证，spec §9-6 终版
-	inputsSchema := map[string]any{"title": "${title}", "description": "${description}"}
-	w.AddWorkflowComp("intent", comp, nil, inputsSchema, nil, nil, nil, nil, 0, -1.0, nil, nil)
+	// 起始输入直达：WorkflowInputsPassThrough Transformer 透传 io_state 全量
+	// 快照（免逐字段 ${} 映射，用户拍板 2026-11-30 终版）
+	w.AddWorkflowComp("intent", comp, nil, diagnosis.WorkflowInputsPassThrough(), nil, nil, nil, nil, 0, -1.0, nil, nil)
 	endCfg, err := flow.NewEndConfig("diag_ready:{{ready}}")
 	s.Require().NoError(err)
 	end, err := flow.NewEnd(endCfg)
