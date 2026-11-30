@@ -313,8 +313,16 @@ func TestExtractUserAnswer(t *testing.T) {
 		"__free_text__": "高峰期才出现",
 		"多问":           []any{"偶发", "仅工作时间"},
 	}})
-	if len(got) != 2 || got[0] != "高峰期才出现" || got[1] != "偶发, 仅工作时间" {
-		t.Fatalf("free_text+多选: %v", got)
+	// answers 为 map 迭代序不固定——只断言集合内容
+	if len(got) != 2 {
+		t.Fatalf("free_text+多选段数: %v", got)
+	}
+	set := map[string]bool{}
+	for _, seg := range got {
+		set[seg] = true
+	}
+	if !set["高峰期才出现"] || !set["偶发, 仅工作时间"] {
+		t.Fatalf("free_text+多选内容: %v", got)
 	}
 	// 形态②：文本直答
 	got = ExtractUserAnswer("推送服务")
