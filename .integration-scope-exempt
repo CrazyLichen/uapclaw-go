@@ -155,3 +155,47 @@ tests/integration/agentcore/memory/external
 tests/integration/agentcore/memory/lite
 # memory/ltm 深测：LTM 检索/生成行为
 tests/integration/agentcore/memory/ltm
+
+# ── 2026-11-30 发版前覆盖门禁收口登记（C. 单模块深度测试，同上先例）──
+# 背景：集成测试此前总在测试失败处中断，覆盖交叉验证首次全量运行，
+# 领域 8-17 时代的组件深测目录集中暴露跨度不足。性质与既有 C 类条目
+# 一致：被测子系统单一、测试深度真实，作为过渡保留，后续补跨子系统
+# 链路或迁回 internal 单测。
+# harness/cli 深测：CLI 形态 harness 行为（2 子系统）
+tests/integration/agentcore/harness/cli
+# harness/tools/multimodal 深测：多模态工具行为
+tests/integration/agentcore/harness/tools/multimodal
+# harness/tools/shell 深测：shell 工具行为
+tests/integration/agentcore/harness/tools/shell
+# multi_agent/handoff 深测：handoff 交接行为
+tests/integration/agentcore/multi_agent/handoff
+# multi_agent/hierarchical 深测：层级多智能体行为
+tests/integration/agentcore/multi_agent/hierarchical
+# multi_agent/team_runtime 深测：团队运行时行为
+tests/integration/agentcore/multi_agent/team_runtime
+# runner 深测：Runner 编排行为
+tests/integration/agentcore/runner
+# session 深测：会话管理行为
+tests/integration/agentcore/session
+# single_agent 深测：单智能体行为
+tests/integration/agentcore/single_agent
+# stream_actor 深测：流 actor 行为（8.12）
+tests/integration/agentcore/stream_actor
+# workflow_branch_comp 深测：分支组件行为（8.19）
+tests/integration/agentcore/workflow_branch_comp
+# workflow_drawable 深测：可视化组件行为（8.16）
+tests/integration/agentcore/workflow_drawable
+# workflow_end_render 深测：Start/End 组件行为（8.17）
+tests/integration/agentcore/workflow_end_render
+# workflow_intent_detection 深测：意图检测组件行为（8.23）
+tests/integration/agentcore/workflow_intent_detection
+# workflow_llm_comp 深测：LLM 组件行为（8.18）
+tests/integration/agentcore/workflow_llm_comp
+# workflow_questioner 深测：提问器组件行为
+tests/integration/agentcore/workflow_questioner
+# workflow_react 深测：ReAct 组件行为
+tests/integration/agentcore/workflow_react
+# workflow_run 深测：workflow 运行面行为（8.14）
+tests/integration/agentcore/workflow_run
+# workflow_vertex 深测：Vertex 行为（8.11）
+tests/integration/agentcore/workflow_vertex
