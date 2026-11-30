@@ -2,7 +2,7 @@
 //
 // 职责：图片识别 + 查询文本合成 + 组件归属三级漏斗 + 就绪判定（spec 31.3 §1-6）。
 // 归并自治：漏斗与 MergeUserInput 为本包私有语义，其他节点不得引用
-//（guidance/kbsearch 等跨包引用必须显式 import——架构决策的编译期约束）。
+// （guidance/kbsearch 等跨包引用必须显式 import——架构决策的编译期约束）。
 // 共享载体（DiagnosisState/NormalizeText/IsReady 等）从根包 diagnosis 引入。
 //
 // 文件目录：

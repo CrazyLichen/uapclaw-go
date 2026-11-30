@@ -4,7 +4,7 @@
 //
 // 职责：候选渲染（强类型→分节 prompt 文本）+ LLM 调用（注入缝）+ 输出 schema
 // 与 ask_user 卡载荷同构映射（薄校验钳制）+ 固定兜底卡 + 引导版归并
-//（guidance_merge.go）。归并自治：不 import intent 子包任何归并/漏斗逻辑。
+// （guidance_merge.go）。归并自治：不 import intent 子包任何归并/漏斗逻辑。
 //
 // 文件目录：
 //

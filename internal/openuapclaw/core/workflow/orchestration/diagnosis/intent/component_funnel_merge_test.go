@@ -55,16 +55,16 @@ func TestParseComponentHint(t *testing.T) {
 }
 
 // TestFunnelRuntime_Level2 有真实向量面时自由文本经漏斗②③交叉一致命中组件
-//（2026-11-30 勘误①：②候选须③交叉验证一致才采信——本用例注入一致的 HintInvoker）
+// （2026-11-30 勘误①：②候选须③交叉验证一致才采信——本用例注入一致的 HintInvoker）
 func TestFunnelRuntime_Level2(t *testing.T) {
 	// 用简单确定性 embedder（测试内构造，向量规则固定——非替身，真实 EmbeddingMatch 计算）
 	emb := &deterministicEmbedder{}
 	comps := newTestComponents()
 	fr := &FunnelRuntime{
-		Components: comps,
-		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
-		Embedder:   emb,
-		FunnelCfg:  diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
+		Components:  comps,
+		Vecs:        map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
+		Embedder:    emb,
+		FunnelCfg:   diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
 		HintInvoker: func(string) (string, bool) { return "推送服务", true },
 	}
 	st := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s"}}

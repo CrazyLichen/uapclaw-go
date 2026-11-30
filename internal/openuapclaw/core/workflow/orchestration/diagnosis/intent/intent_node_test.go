@@ -283,7 +283,7 @@ func TestIntentNode_BuildIntentCard(t *testing.T) {
 	// 收敛后传入：funnel.Components 优先回落 cfg.Components，n.componentList 同款）
 	fr := &FunnelRuntime{
 		Components: []diagnosis.ComponentConfig{{Name: "推送服务", Description: "推送下发"}, {Name: "消息服务"}},
-		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
+		Vecs:       map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 	}
 	cardF := buildIntentCard(ctx, st, fr.Components, fr)
@@ -355,7 +355,7 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 	})
 	fr := &FunnelRuntime{
 		Components: newTestComponents(),
-		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
+		Vecs:       map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 		FunnelCfg:  diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
 		// ②③交叉一致（2026-11-30 勘误①：②候选须③抽取一致才采信）
@@ -403,7 +403,7 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 func TestIntentNode_CardOptionsPreSort(t *testing.T) {
 	fr := &FunnelRuntime{
 		Components: []diagnosis.ComponentConfig{{Name: "消息服务"}, {Name: "推送服务", Description: "推送下发"}},
-		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
+		Vecs:       map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 	}
 	st := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "推送相关"}} // deterministic → (1,0)
@@ -449,13 +449,13 @@ func TestIntentNode_ResumeWithMapAnswer(t *testing.T) {
 
 // TestIntentNode_ResumeFunnel2CrossValidation 单节点级集成（真实会话管线）：
 // freetext 恢复 → 漏斗①未中 → ②高分候选 → ③交叉一致 → Component 采信 → 就绪放行
-//（2026-11-30 勘误①的节点级链路验证；Deterministic embedder + 注入缝真实链计算）
+// （2026-11-30 勘误①的节点级链路验证；Deterministic embedder + 注入缝真实链计算）
 func TestIntentNode_ResumeFunnel2CrossValidation(t *testing.T) {
 	node := newTestIntentNode(t)
 	node.funnel = &FunnelRuntime{
-		Components: []diagnosis.ComponentConfig{{Name: "推送服务", Description: "推送下发"}},
-		Vecs:       map[string][][]float64{"推送服务": {{1, 0}}},
-		Embedder:   &deterministicEmbedder{},
+		Components:  []diagnosis.ComponentConfig{{Name: "推送服务", Description: "推送下发"}},
+		Vecs:        map[string][][]float64{"推送服务": {{1, 0}}},
+		Embedder:    &deterministicEmbedder{},
 		HintInvoker: func(string) (string, bool) { return "推送服务", true },
 	}
 	sess := newIntentTestSession(t)
