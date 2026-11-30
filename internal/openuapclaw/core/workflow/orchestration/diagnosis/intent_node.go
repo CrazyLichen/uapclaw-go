@@ -18,11 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// problemInputKey 节点输入键（runner 首提传入 ProblemInput）
-	problemInputKey = "problem_input"
-)
-
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // IntentNode 意图识别节点（spec 31.3 §1-6；决议 16/17/18 职责收窄：
@@ -113,25 +108,19 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// parseProblemInput 节点输入契约解析（用户拍板 2026-11-30：单一 map 契约——
-// runner 归一化后按指定 map 传参，图编排直连链经 io_state 透传同形态，两端通用；
-// io_state/checkpoint 均 JSON 友好载体，指针经往返退化故不收指针）。
-// 契约：inputs["problem_input"] = map[string]any{
-//   "title": string, "description": string,
-//   "attachments": []map{kind,filename,path,mime_type,size_bytes}, "problem_id": string,
-// }（即 ProblemInput 的 JSON 形态）。
+// parseProblemInput 节点输入契约解析（用户拍板 2026-11-30 终版：**inputs 整体即
+// ProblemInput 形态**——title/description/attachments/problem_id 顶层平铺，无包裹
+// 键；diagnose_problem 工具参数/工单 send params/图编排 io_state 透传同形态，联调
+// 接入时运维工具运行可直接输入）。JSON 往返承载（JSON 友好载体往返安全），多余
+// 键（引擎注入等）由 Unmarshal 忽略，必填校验走 ProblemInput.Validate。
 func parseProblemInput(inputs map[string]any) (*ProblemInput, error) {
-	raw, ok := inputs[problemInputKey]
-	if !ok || raw == nil {
-		return nil, fmt.Errorf("intent node: 缺少 problem_input（首跑必传）")
+	data, err := json.Marshal(inputs)
+	if err != nil {
+		return nil, fmt.Errorf("intent node: inputs 序列化失败: %w", err)
 	}
 	pi := &ProblemInput{}
-	data, err := json.Marshal(raw)
-	if err != nil {
-		return nil, fmt.Errorf("intent node: problem_input 序列化失败: %w", err)
-	}
 	if err := json.Unmarshal(data, pi); err != nil {
-		return nil, fmt.Errorf("intent node: problem_input 形态不符（应为 ProblemInput JSON 形态 map）: %w", err)
+		return nil, fmt.Errorf("intent node: inputs 形态不符（应为 ProblemInput JSON 形态）: %w", err)
 	}
 	if err := pi.Validate(); err != nil {
 		return nil, fmt.Errorf("intent node: %w", err)

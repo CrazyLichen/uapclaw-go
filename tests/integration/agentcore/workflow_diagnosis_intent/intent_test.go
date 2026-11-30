@@ -46,9 +46,9 @@ func (s *IntentNodeSuite) newIntentComp() *diagnosis.IntentNode {
 func (s *IntentNodeSuite) buildWorkflow(comp *diagnosis.IntentNode) *workflow.Workflow {
 	w := workflow.NewWorkflow(nil)
 	w.SetStartComp("start", flow.NewStart(), nil, nil, nil)
-	// inputsSchema：problem_input map 经 io_state 透传（单一 map 契约，指针不收——
-	// JSON 友好载体往返安全，用户拍板 2026-11-30）
-	inputsSchema := map[string]any{"problem_input": "${problem_input}"}
+	// inputsSchema：顶层字段经 io_state 逐字段映射（inputs 整体即 ProblemInput
+	// 形态——diagnose_problem 工具参数/图编排同形态，用户拍板 2026-11-30 终版）
+	inputsSchema := map[string]any{"title": "${title}", "description": "${description}"}
 	w.AddWorkflowComp("intent", comp, nil, inputsSchema, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	endCfg, err := flow.NewEndConfig("diag_ready:{{ready}}")
 	s.Require().NoError(err)
@@ -76,10 +76,10 @@ func (s *IntentNodeSuite) interactionFrame(wo *workflowbase.WorkflowOutput) inte
 }
 
 func (s *IntentNodeSuite) wfInput() map[string]any {
-	return map[string]any{"problem_input": map[string]any{
+	return map[string]any{
 		"title":       "收不到消息",
 		"description": "发送消息后无任何响应",
-	}}
+	}
 }
 
 // TestIntentNode_中断恢复端到端_文本直答 首跑挂起（卡形态契约断言）→
