@@ -1036,12 +1036,14 @@ func TestStreamCall_失败回调(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("失败应调 error_callback")
 	}
+	// streamDone 与 error_callback 由不同路径投递，回调先到不代表 done 已送达
+	//（CI 实证偶发），阻塞等待而非 default 探测
 	select {
 	case err := <-v.streamDone:
 		if !errors.Is(err, boom) {
 			t.Fatalf("streamDone 应携带错误, got %v", err)
 		}
-	default:
+	case <-time.After(2 * time.Second):
 		t.Fatal("streamDone 应已送达")
 	}
 }
