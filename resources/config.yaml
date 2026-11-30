@@ -875,6 +875,12 @@ embed:
   embed_base_url: ${EMBED_API_BASE}
   embed_model: ${EMBED_MODEL}
 
+rerank:
+  # 知识库检索重排序端点（三项配齐即启用 rerank 阶段，缺任一项跳过——无独立开关）
+  api_key: ${RERANK_API_KEY}
+  base_url: ${RERANK_API_BASE}
+  model: ${RERANK_MODEL}
+
 task_memory:
   # Set enabled: true to activate TaskMemoryService skill tools
   # (experience_retrieve, experience_learn, experience_clear)
