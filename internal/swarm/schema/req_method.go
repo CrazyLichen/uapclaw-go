@@ -616,6 +616,8 @@ const (
 	ReqMethodPersonalContextContextGetSource ReqMethod = "personal_context.context.get_source"
 
 	// ── 知识库管理面（领域三十 30.1；WeKnora 对标，Python 无对应物）──
+	// ReqMethodKBGlobalDefaults 全局 embed/rerank 默认查询（31.5a：创建向导回显）
+	ReqMethodKBGlobalDefaults ReqMethod = "kb.global.defaults"
 	// ReqMethodKBKBCreate 创建知识库
 	ReqMethodKBKBCreate ReqMethod = "kb.kb.create"
 	// ReqMethodKBKBList 知识库列表

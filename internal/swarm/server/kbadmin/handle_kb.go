@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
@@ -155,6 +156,18 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return errorResponse(request, "方法将在后续批次实现", ErrCodeKBNotImplemented)
 	}
 	switch request.ReqMethod {
+	case schema.ReqMethodKBGlobalDefaults:
+		// 31.5a 拍板 9：全局 embed/rerank 默认查询（创建向导回显，留空=跟随全局）
+		embed := config.GetGlobalEmbed()
+		rerank := config.GetGlobalRerank()
+		return okResponse(request, map[string]any{
+			"embed": map[string]any{
+				"api_key": embed.APIKey, "base_url": embed.BaseURL, "model": embed.Model,
+			},
+			"rerank": map[string]any{
+				"api_key": rerank.APIKey, "base_url": rerank.BaseURL, "model": rerank.Model,
+			},
+		})
 	case schema.ReqMethodKBKBList:
 		list, err := domain.KB.List()
 		if err != nil {

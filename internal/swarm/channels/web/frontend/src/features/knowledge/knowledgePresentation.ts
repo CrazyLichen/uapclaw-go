@@ -86,12 +86,20 @@ export interface WizardEmbeddingConfig {
   api_key: string;
 }
 
+// WizardRerankConfig rerank 精排端点（31.5a，对齐后端 RerankConfig；留空=跟随全局默认）
+export interface WizardRerankConfig {
+  api_key: string;
+  base_url: string;
+  model: string;
+}
+
 // buildKBConfigJSON 组装 config_json（键名对齐 kbconfig.go KBConfig json 标签）
 export function buildKBConfigJSON(input: {
   embedding: WizardEmbeddingConfig;
   chunker: WizardChunkerConfig;
   retrieval: WizardRetrievalConfig;
   enhance: WizardEnhanceConfig;
+  rerank: WizardRerankConfig;
 }): string {
   return JSON.stringify({
     embedding: input.embedding,
@@ -102,6 +110,7 @@ export function buildKBConfigJSON(input: {
       index_type: input.retrieval.index_type,
       use_generated_questions: input.retrieval.use_generated_questions,
     },
+    rerank: input.rerank,
     enhance: input.enhance,
   });
 }

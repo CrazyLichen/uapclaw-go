@@ -875,15 +875,37 @@
       "jev_custom_api_key": {
         "title": "Custom Jev API key"
       },
-      "model_name": { "title": "Model name", "placeholder": "e.g. glm-4.7" },
-      "alias": { "title": "Custom alias", "placeholder": "e.g. GLM-4.7 Production" },
-      "api_base": { "title": "API URL", "placeholder": "e.g. https://api.openai.com/v1" },
-      "api_key": { "title": "API key", "placeholder": "e.g. sk-..." },
-      "model_provider": { "title": "Model provider" },
-      "reasoning_level": { "title": "Reasoning" },
-      "embed_api_base": { "title": "API URL" },
-      "embed_api_key": { "title": "API key" },
-      "embed_model": { "title": "Model name" },
+      "model_name": {
+        "title": "Model name",
+        "placeholder": "e.g. glm-4.7"
+      },
+      "alias": {
+        "title": "Custom alias",
+        "placeholder": "e.g. GLM-4.7 Production"
+      },
+      "api_base": {
+        "title": "API URL",
+        "placeholder": "e.g. https://api.openai.com/v1"
+      },
+      "api_key": {
+        "title": "API key",
+        "placeholder": "e.g. sk-..."
+      },
+      "model_provider": {
+        "title": "Model provider"
+      },
+      "reasoning_level": {
+        "title": "Reasoning"
+      },
+      "embed_api_base": {
+        "title": "API URL"
+      },
+      "embed_api_key": {
+        "title": "API key"
+      },
+      "embed_model": {
+        "title": "Model name"
+      },
       "asr_api_base": {
         "title": "Speech transcription API URL",
         "description": "Enter an OpenAI-compatible base URL or the full /audio/transcriptions URL.",
@@ -3969,7 +3991,11 @@
       "mineGroup": "Expert Teams",
       "mineLabel": "My asset type"
     },
-    "source": { "builtin": "Official", "local": "Mine", "hub": "Hub" },
+    "source": {
+      "builtin": "Official",
+      "local": "Mine",
+      "hub": "Hub"
+    },
     "categoryLabel": "Expert categories",
     "categoryAll": "All",
     "loadMore": "Load more content",
@@ -5577,7 +5603,7 @@
       "candidateError": "Candidate {{index}}/{{total}} generation failed",
       "scoreSuffix": " · {{score}}"
     }
-    },
+  },
   "teamDispatch": {
     "toggleLabel": "Scheduled Dispatch",
     "toggleHint": "When on, the leader assigns every task to a named member; when off, members claim tasks on their own",
@@ -5714,8 +5740,21 @@
     "pinFailed": "Pin failed, rolled back",
     "loadFailed": "Failed to load knowledge bases",
     "backToList": "Back to list",
-    "docStatus": { "all": "All", "pending": "Pending", "processing": "Parsing", "completed": "Completed", "failed": "Failed", "cancelled": "Cancelled" },
-    "stage": { "all": "All", "parsing": "Parsing", "chunking": "Chunking", "embedding": "Embedding", "extracting": "Enhancing" },
+    "docStatus": {
+      "all": "All",
+      "pending": "Pending",
+      "processing": "Parsing",
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "stage": {
+      "all": "All",
+      "parsing": "Parsing",
+      "chunking": "Chunking",
+      "embedding": "Embedding",
+      "extracting": "Enhancing"
+    },
     "stageAll": "All stages",
     "stageRunning": "running",
     "batchSelected": "{{count}} selected",
@@ -5745,7 +5784,12 @@
     "searchRun": "Search",
     "searchNoHits": "No hits",
     "hitScore": "Score {{score}}",
-    "hitSource": { "vector": "Vector", "sparse": "Sparse", "hybrid": "Hybrid", "generated_question": "Generated question" },
+    "hitSource": {
+      "vector": "Vector",
+      "sparse": "Sparse",
+      "hybrid": "Hybrid",
+      "generated_question": "Generated question"
+    },
     "close": "Close",
     "chunkEnabled": "Enabled",
     "chunkDisabled": "Disabled",
@@ -5757,7 +5801,11 @@
     "docSummary": "Summary",
     "docTags": "Tags",
     "enhanceStates": "Enhance states",
-    "enhanceState": { "none": "Not run", "succeeded": "Succeeded", "failed": "Failed" },
+    "enhanceState": {
+      "none": "Not run",
+      "succeeded": "Succeeded",
+      "failed": "Failed"
+    },
     "chunkTotal": "{{total}} chunks",
     "chunkPageInfo": "Chunks {{from}}-{{to}} of {{total}}",
     "chunkEnableAction": "Enable",
@@ -5819,6 +5867,10 @@
       "embeddingModel": "Embedding Model",
       "embeddingBaseUrl": "Embedding API URL",
       "embeddingApiKey": "Embedding API Key",
+      "rerankTitle": "Rerank (blank = follow global defaults)",
+      "rerankModel": "Rerank model",
+      "rerankBaseUrl": "Rerank base URL",
+      "rerankApiKey": "Rerank API key",
       "chunkerType": "Chunker Type",
       "chunkSize": "Chunk Size",
       "chunkOverlap": "Chunk Overlap",

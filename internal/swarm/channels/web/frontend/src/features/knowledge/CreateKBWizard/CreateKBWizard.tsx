@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { buildKBConfigJSON, validateWizardStep } from '../knowledgePresentation';
 import type {
-  WizardChunkerConfig, WizardEmbeddingConfig, WizardEnhanceConfig, WizardRetrievalConfig,
+  WizardChunkerConfig, WizardEmbeddingConfig, WizardEnhanceConfig, WizardRerankConfig, WizardRetrievalConfig,
 } from '../knowledgePresentation';
 import { kbAdminApi } from '../api/kbAdminApi';
 
@@ -16,6 +16,8 @@ const DEFAULT_EMBEDDING: WizardEmbeddingConfig = { provider: 'openai', model_nam
 const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'char', chunk_size: 500, chunk_overlap: 50 };
 const DEFAULT_RETRIEVAL: WizardRetrievalConfig = { top_k: 5, score_threshold: null, index_type: 'vector', use_generated_questions: true };
 const DEFAULT_ENHANCE: WizardEnhanceConfig = { model: '', question_count: 3, enabled: true };
+// DEFAULT_RERANK rerank 表单（31.5a：打开向导时回显 kb.global.defaults，留空=跟随全局）
+const DEFAULT_RERANK: WizardRerankConfig = { api_key: '', base_url: '', model: '' };
 
 // CreateKBWizardProps 向导入参
 interface CreateKBWizardProps {
@@ -33,6 +35,7 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
   const [chunker, setChunker] = useState(DEFAULT_CHUNKER);
   const [retrieval, setRetrieval] = useState(DEFAULT_RETRIEVAL);
   const [enhance, setEnhance] = useState(DEFAULT_ENHANCE);
+  const [rerank, setRerank] = useState(DEFAULT_RERANK);
   const [errors, setErrors] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   // 试切预览：默认示例文本可替换；参数变更 debounce 500ms 调 kb.chunker.preview（spec §2.3）
@@ -42,6 +45,22 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
 
   useEffect(() => {
     if (!open) { setStep(1); setName(''); setErrors([]); setPreviewText(SAMPLE_TEXT); setPreviewChunks([]); }
+  }, [open]);
+
+  // 31.5a：向导打开时拉取全局 embed/rerank 默认回显（embedding 仅回填空字段，用户改过不覆盖）
+  useEffect(() => {
+    if (!open) return;
+    kbAdminApi.getGlobalDefaults().then((d) => {
+      setEmbedding((prev) => ({
+        ...prev,
+        model_name: prev.model_name || d.embed.model,
+        base_url: prev.base_url || d.embed.base_url,
+        api_key: prev.api_key || d.embed.api_key,
+      }));
+      setRerank({
+        api_key: d.rerank.api_key, base_url: d.rerank.base_url, model: d.rerank.model,
+      });
+    }).catch(() => { /* 全局默认拉取失败 → 保持空表单（跟随全局语义不变） */ });
   }, [open]);
 
   useEffect(() => {
@@ -64,7 +83,7 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
   const submit = useCallback(async () => {
     setSubmitting(true);
     try {
-      const configJson = buildKBConfigJSON({ embedding, chunker, retrieval, enhance });
+      const configJson = buildKBConfigJSON({ embedding, chunker, retrieval, enhance, rerank });
       await kbAdminApi.createKB({ id: '', name: name.trim(), kbType, configJson, folderPath: '' });
       onCreated();
       onClose();
@@ -73,7 +92,7 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
     } finally {
       setSubmitting(false);
     }
-  }, [name, kbType, embedding, chunker, retrieval, enhance, onCreated, onClose]);
+  }, [name, kbType, embedding, chunker, retrieval, enhance, rerank, onCreated, onClose]);
 
   if (!open) return null;
   return (
@@ -156,6 +175,16 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                   onChange={(e) => setRetrieval({ ...retrieval, use_generated_questions: e.target.checked })} />
                 {t('knowledge.wizard.useGeneratedQuestions')}
               </label>
+              {/* 31.5a：rerank 精排端点（回显全局默认，留空=跟随全局） */}
+              <div className="flex flex-col gap-1 border-t pt-2 opacity-90">
+                <span className="text-xs opacity-60">{t('knowledge.wizard.rerankTitle')}</span>
+                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-rerank-model" placeholder={t('knowledge.wizard.rerankModel')}
+                  value={rerank.model} onChange={(e) => setRerank({ ...rerank, model: e.target.value })} />
+                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-rerank-url" placeholder={t('knowledge.wizard.rerankBaseUrl')}
+                  value={rerank.base_url} onChange={(e) => setRerank({ ...rerank, base_url: e.target.value })} />
+                <input className="rounded-md border px-3 py-1.5" type="password" data-testid="kb-wizard-rerank-key" placeholder={t('knowledge.wizard.rerankApiKey')}
+                  value={rerank.api_key} onChange={(e) => setRerank({ ...rerank, api_key: e.target.value })} />
+              </div>
               <label className="flex items-center gap-2">
                 <input type="checkbox" data-testid="kb-wizard-enhance" checked={enhance.enabled}
                   onChange={(e) => setEnhance({ ...enhance, enabled: e.target.checked })} />

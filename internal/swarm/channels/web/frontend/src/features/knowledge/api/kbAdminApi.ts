@@ -8,6 +8,12 @@ interface WSClientShape {
   request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
 }
 
+// GlobalDefaults kb.global.defaults 响应（31.5a：全局 embed/rerank 默认，空值=未配置）
+export interface GlobalDefaults {
+  embed: { api_key: string; base_url: string; model: string };
+  rerank: { api_key: string; base_url: string; model: string };
+}
+
 // CreateKBParams kb.kb.create 入参（对齐 handle_kb.go create 分支字段）
 export interface CreateKBParams {
   id: string;
@@ -56,6 +62,11 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
         chunk_overlap: chunker.chunk_overlap,
       });
       return res.chunks ?? [];
+    },
+    // getGlobalDefaults kb.global.defaults → 全局 embed/rerank 默认（31.5a：创建向导回显）
+    async getGlobalDefaults(): Promise<GlobalDefaults> {
+      const res = await client.request<GlobalDefaults>('kb.global.defaults');
+      return res;
     },
 
     // ─────────────────────────── 30.8：doc/task/chunk/search/upload/download 全方法 ───────────────────────────
