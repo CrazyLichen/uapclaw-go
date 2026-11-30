@@ -88,6 +88,12 @@ func getKBDomain() *kbadmin.Domain {
 			return nil
 		}
 		kbDomainInstance = domain
+		// 31.5 拍板 3/5：域装配即系统库启动期幂等 upsert（不等首个问题；
+		// 失败仅告警不阻断域装配——护栏缺失只影响系统库管控）
+		if err := domain.UpsertSystemKBs(context.Background()); err != nil {
+			logger.Error(logger.ComponentAgentServer).Err(err).
+				Msg("system kb upsert failed on domain bootstrap")
+		}
 	}
 	return kbDomainInstance
 }

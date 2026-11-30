@@ -150,6 +150,9 @@ func (d *Domain) rebuildSystemKB(ctx context.Context, spec systemKBSpec) error {
 // ParseKBConfig 自动回落 config.yaml 全局段，实现"跟随全局默认"）
 func systemKBConfigJSON(spec systemKBSpec) string {
 	cfg := map[string]any{
+		// store=sqlite：系统库零配置默认本地零依赖（拍板增补 2026-12-05——
+		// chroma 需外部服务，与"启动即建、不等首个问题"矛盾；登记 spec §8）
+		"store": map[string]any{"provider": "sqlite"},
 		"chunker": map[string]any{
 			"type": "text", "chunk_size": 500, "chunk_overlap": 50,
 		},
@@ -173,4 +176,14 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 		return "{}"
 	}
 	return string(data)
+}
+
+// NewIntegrationDomain 集成测试装配入口（生产路径 = server handle_kb getKBDomain；
+// 同款参数：SQLite 台账 + 工厂 collection 目录）。
+func NewIntegrationDomain(dataDir string) (*Domain, error) {
+	store, err := OpenStore(dataDir + "/kbadmin/kbadmin.db")
+	if err != nil {
+		return nil, err
+	}
+	return NewDomain(store, NewRetrievalKBFactory(dataDir+"/kbadmin/collections"))
 }

@@ -78,14 +78,25 @@ func kbDocUploadForward(wc *WebChannel, ac *routing.AgentClient) methodHandler {
 			wc.sendResponse(ws, reqID, true, resp.Payload, "", "")
 			return
 		}
+		// 错误提取对齐 sessionProxyForward：error_code 透传（31.5 系统库护栏
+		// KB_READONLY/KB_SEALED 依赖此分支——upload 走本代理，缺透传时业务码
+		// 被折叠成 INTERNAL_ERROR，前端无法分流）
 		errMsg := "request failed"
+		code := WsErrInternalError
 		switch ev := resp.Payload["error"].(type) {
 		case string:
 			if ev != "" {
 				errMsg = ev
 			}
 		}
-		wc.sendResponse(ws, reqID, false, nil, errMsg, WsErrInternalError)
+		if c, ok := resp.Payload["error_code"].(string); ok && c != "" {
+			code = c
+		} else if nested, ok := resp.Payload["error"].(map[string]any); ok {
+			if c, ok := nested["code"].(string); ok && c != "" {
+				code = c
+			}
+		}
+		wc.sendResponse(ws, reqID, false, nil, errMsg, code)
 	}
 }
 
