@@ -108,9 +108,14 @@ func Init(opt InitOption) (*InitResult, error) {
 			logger.Info(logComponent).Str("dir", targetDir).Msg("workspace directory deleted")
 			fmt.Printf("[uapclaw-init] 已删除工作区目录: %s\n", targetDir)
 		} else {
+			// 空目录（含 TempDir 预创建的测试夹具）无既有数据可损，
+			// 增量初始化不经确认——确认保护的是非空目录里的历史配置/记忆。
+			emptyDir := !dirHasEntries(targetDir)
 			fmt.Println("[uapclaw-init] 增量初始化：只添加缺失文件，不覆盖已有文件")
-			fmt.Println("[uapclaw-init] 此操作不可撤销。")
-			if isInteractive() {
+			if !emptyDir {
+				fmt.Println("[uapclaw-init] 此操作不可撤销。")
+			}
+			if isInteractive() && !emptyDir {
 				confirmed := promptYesNo("[uapclaw-init] 继续吗？(yes/no): ")
 				if !confirmed {
 					fmt.Println("[uapclaw-init] 初始化已取消。")
@@ -452,4 +457,13 @@ func fileExists(path string) bool {
 		return false
 	}
 	return !info.IsDir()
+}
+
+// dirHasEntries 目录是否存在且非空（空目录的增量初始化无需确认）。
+func dirHasEntries(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	return len(entries) > 0
 }
