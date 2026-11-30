@@ -1882,9 +1882,15 @@ func (uc *UapClawSwarm) runViaSessionInputCoordinator(ctx context.Context,
 				expected = &eid
 			}
 		}
-		// interaction_ids 从 chunk 提取的桥接属交互挂起批（既有偏差登记不变，
-		// 本次保持 nil——StreamSessionInput 内 MarkAwaitingControl 收到 nil 跳过）
-		var interactionIDs func(*schema.AgentResponseChunk) map[string]struct{}
+		// interaction_ids 从 chunk 提取（Python interaction_ids(RuntimeEvent)：
+		// ask_user/client_tool_request→request_id、activate_interaction→
+		// interaction_id；提取键落在 schema.InteractionIDsFromChunk——server/runtime
+		// 与 swarm/runtime 互斥的依赖约束下，chunk 形态桥只能落 schema 包）。
+		// 缺此接线时执行从不登记 WAITING_CONTROL，流结束即 SUCCEEDED，
+		// 交互应答因无活跃执行而失败（duplex 问答闭环 RUNTIME_FAILED 根因）。
+		interactionIDs := func(chunk *schema.AgentResponseChunk) map[string]struct{} {
+			return schema.InteractionIDsFromChunk(chunk)
+		}
 		opts := swsession.StreamSessionInputOptions{
 			SessionID:           sessionID,
 			RequestID:           request.RequestID,
@@ -1921,10 +1927,9 @@ func requestParamsOfInterface(request *schema.AgentRequest) map[string]any {
 // coordinator 只做执行登记/快照可见/取消链/作用域（包裹，不改生产路径）。
 // chunk→any 桥：adapter 产出的 *AgentResponseChunk 经 any 通道进 runStream，
 // emit 回调转回本函数返回的 out 通道给调用方。
-// 偏差登记：InteractionIDs 传 nil——Python interaction_ids 从 RuntimeEvent
-// 提取交互标识（ask_user 挂起 MarkAwaitingControl）；Go 流 item 是
-// AgentResponseChunk，提取键对齐 ⤴️交互挂起桥接批（净改进：接线前 execution
-// 完全不可见）。
+// InteractionIDs 从 chunk 提取交互标识（schema.InteractionIDsFromChunk）：
+// ask_user 挂起 MarkAwaitingControl（对齐 Python interaction_ids(RuntimeEvent)；
+// 交互挂起桥接批回填，原偏差「传 nil」已销）。
 func (uc *UapClawSwarm) runViaExecutionCoordinator(ctx context.Context,
 	request *schema.AgentRequest, sessionID string, kind swsession.SessionWorkKind,
 	runtime agentRuntimeHandle,
