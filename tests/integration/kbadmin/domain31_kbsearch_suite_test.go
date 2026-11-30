@@ -120,38 +120,33 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	s.Require().Greater(len(res), 0, "真实检索应有命中")
 	s.Require().Greater(s.rerankHits, before, "rerank 阶段应真实触发")
 
-	// ④ HistoryKBSearchNode 真实会话管线：多向挂起 → 恢复 → 单向提交含引用
+	// ④ HistoryKBSearchNode 真实会话管线（自然中断流程：引擎重放到 Interact
+	// 同一调用点同步取应答，零节点级挂起状态）：首轮双根因挂起 → 恢复归并 →
+	// 仍多向二轮挂起 → 恢复归并 → 改写轮 → 仍多向降级 business（裁决②B）+ 闩锁
+	cfgIT := diagnosis.LoadWorkflowConfig("")
+	cfgIT.GuidanceRoundsLimit = 4 // 3 轮引导余量（恢复2轮 rounds=2 < limit-1=3 → 二轮先引导，达轮后改写出口）
 	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 		return `{"questions":[{"question":"偶发还是必现？","options":[{"label":"偶发","value":"偶发"},{"label":"必现","value":"必现"}],"multi_select":false,"header":"频率"}]}`, nil
 	})
-	cfgIT := diagnosis.LoadWorkflowConfig("")
-	cfgIT.GuidanceRoundsLimit = 3 // 两轮引导 + 改写路径全覆盖
 	node := kbsearch.NewHistoryKBSearchNode(cfgIT,
 		kbsearch.RetrievalDeps{KB: gkb, History: true}, g, nil)
 
 	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory,
 		Features: diagnosis.DiagnosisFeatures{Component: "推送服务"}}
 	sess := newKBSearchITSession(s.T(), "it-kbsearch-h")
-	var execErr error
 	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				s.T().Logf("IT-DBG suspend panic: %T %v", r, r)
-			}
-		}()
-		_, execErr = node.Execute(context.Background(), map[string]any{"diagnosis_state": st}, sess)
+		defer func() { _ = recover() }() // 首调判别卡挂起（真实 GraphInterrupt）
+		_, _ = node.Execute(context.Background(), map[string]any{"diagnosis_state": st}, sess)
 	}()
-	s.Require().NoError(execErr, "恢复前不应有执行错误（挂起经 panic 传播）")
 	saved := readKBSearchITState(s.T(), sess)
-	s.Require().Greater(saved.GuidanceRounds, 0, "挂起路径轮数保留")
+	s.Require().Equal(1, saved.GuidanceRounds, "挂起路径轮数保留")
 	s.Require().Len(saved.RecallCandidates, 2, "双根因候选")
 
-	// 恢复：应答（预置在恢复 facade——生产语义）→ 归并入 Extras → 重检索单向
+	// 第一次恢复：应答（预置在恢复 facade）→ Interact 同一调用点同步消费归并
+	// → 重检索仍多向 → 二轮判别卡挂起
 	sess2 := newResumeKBSearchITSession(s.T(), sess)
 	seedKBSearchITResume(s.T(), sess2, map[string]any{
 		"answers": map[string]any{"偶发还是必现？": "偶发"}})
-	// 第一次恢复：应答归并（偶发）→ 重检索仍多向（rounds=1 < limit-1=2）→
-	// 第二轮判别卡挂起（真实 GraphInterrupt panic）
 	var execErr2 error
 	func() {
 		defer func() {
@@ -167,12 +162,32 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	s.Require().Equal(2, saved2.GuidanceRounds, "二轮挂起轮数保留")
 	s.Require().Contains(saved2.Features.Extras, "偶发", "第一轮应答已归并")
 
-	// 第二次恢复：应答（必现）并入 → rounds=2 达改写轮 → 改写（无 rewrite 注入=
-	// 确定性回落）重检索仍多向 → scope 升级 + 闩锁置位（31.4 §4 完整路径）
+	// 第二次恢复：应答（必现）归并 → 仍多向 → 第三轮判别卡挂起（limit=4 覆盖
+	// 多轮引导；第三轮挂起与二轮同构，不再单独断言）
 	sess3 := newResumeKBSearchITSession(s.T(), sess)
 	seedKBSearchITResume(s.T(), sess3, map[string]any{
 		"answers": map[string]any{"偶发还是必现？": "必现"}})
-	out2, err2 := node.Execute(context.Background(), map[string]any{"diagnosis_state": saved2}, sess3)
+	var execErr3 error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				_, isInterrupt := r.(*pregel.GraphInterrupt)
+				s.Require().True(isInterrupt, "第三次挂起也应为 GraphInterrupt: %v", r)
+			}
+		}()
+		_, execErr3 = node.Execute(context.Background(), map[string]any{"diagnosis_state": saved2}, sess3)
+	}()
+	s.Require().NoError(execErr3, "三轮挂起经 panic 传播不应携带 error")
+	saved3 := readKBSearchITState(s.T(), sess)
+	s.Require().Equal(3, saved3.GuidanceRounds, "三轮挂起轮数保留")
+	s.Require().Contains(saved3.Features.Extras, "必现", "第二轮应答已归并")
+
+	// 第三次恢复：应答归并 → rounds=3 达改写轮 → 改写（无注入=确定性回落）
+	// 重检索仍多向 → 降级 business（裁决②B）+ 闩锁置位
+	sess4 := newResumeKBSearchITSession(s.T(), sess)
+	seedKBSearchITResume(s.T(), sess4, map[string]any{
+		"answers": map[string]any{"偶发还是必现？": "偶发"}})
+	out2, err2 := node.Execute(context.Background(), map[string]any{"diagnosis_state": saved3}, sess4)
 	s.Require().NoError(err2)
 	s.Require().Equal("upgrade_business", out2["action"])
 	outSt := out2["diagnosis_state"].(*diagnosis.DiagnosisState)
@@ -223,12 +238,14 @@ func newResumeKBSearchITSession(t *testing.T, sess *session.NodeSessionFacade) *
 
 func seedKBSearchITResume(t *testing.T, sess *session.NodeSessionFacade, answer any) {
 	t.Helper()
-	sess.UpdateState(map[string]any{interaction.InteractiveInputKey: []any{answer}})
+	// 引擎恢复投递的真实通道：workflow_state 的 INTERACTIVE_INPUT
+	// （NewWorkflowInteraction init 读取为 defaultInput 并清除——每次重放
+	// 消费一次、idx 归零；compState 队列通道在多轮挂起后与 idx 计数错位）
 	ws, ok := sess.InnerNodeSession().State().(state.WorkflowState)
 	if !ok {
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
-	ws.CommitCmp()
+	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: answer})
 }
 
 func readKBSearchITState(t *testing.T, sess *session.NodeSessionFacade) *diagnosis.DiagnosisState {

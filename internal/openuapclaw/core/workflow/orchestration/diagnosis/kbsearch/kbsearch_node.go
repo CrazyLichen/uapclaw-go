@@ -10,7 +10,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
@@ -21,10 +20,6 @@ const logComponentNode = logger.ComponentAgentCore
 // retrieveTopK 检索候选集大小（判定输入；业界 rerank 候选 50-75 上限内的
 // 节点侧收敛值——召回/精排在 KB 编排层已按其 TopK 完成）
 const retrieveTopK = 8
-
-// guidancePendingKey 挂起标记的 comp state 键（与诊断状态分立——挂起卡已抛出、
-// 恢复入口需先消费应答再重检索的语义标记）
-const guidancePendingKey = "kbsearch_guidance_pending"
 
 // QueryRewriteFunc 查询改写执行（13.24 QueryRewriter 包装注入；nil=改写不可用，
 // 走确定性查询照跑——31.4 §4.2 失败降级纪律）
@@ -54,9 +49,6 @@ type KBSearchNode struct {
 	history bool
 	// component 卡片组件名（挂起卡 component 字段）
 	component string
-	// pendingCardQuestions 挂起卡的问题清单（挂起与恢复两次调用间经节点实例传递；
-	// 引擎重放同实例语义下卡绑定，生产装配节点实例常驻）
-	pendingCardQuestions []map[string]any
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -86,17 +78,6 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	st, err := loadState(inputs)
 	if err != nil {
 		return nil, err
-	}
-	// 恢复路径：挂起标记在 → 消费判别卡应答（队列必有输入，Interact 同步返回）
-	// 并入特征后再重检索（31.4 示例语义：特征并入 → 重新检索）
-	if pending, _ := sess.GetState(state.StringKey(diagnosis.StateKey() + ":pending")); pending != nil {
-		mergedSt, merr := n.consumePendingGuidance(ctx, sess)
-		if merr != nil {
-			return nil, merr
-		}
-		if mergedSt != nil {
-			st = mergedSt
-		}
 	}
 	rewritten := false // 改写重查每轮判定最多一次（防闩锁+失败降级的无限循环）
 	scope := n.scope()
@@ -134,10 +115,18 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				"citations":       citations,
 			}, nil
 		case ActGuide:
-			if gerr := n.runGuidance(ctx, sess, st, cands); gerr != nil {
+			merged, gerr := n.runGuidance(ctx, sess, st, cands)
+			if gerr != nil {
 				return nil, gerr // GraphInterrupt 挂起向上传播（IntentNode 同链）
 			}
-			continue // 恢复后经入口消费应答 → 重检索
+			// 恢复路径：Interact 同步返回队列应答（引擎重放到同一调用点，
+			// 恢复输入只进绑定执行——决议 23）→ 就地归并 → 重检索
+			// （31.4 示例语义：特征并入 → 重新检索）
+			if !merged {
+				continue // 失配丢弃不计数（31.4 引导版归并纪律）
+			}
+			n.saveState(sess, st)
+			continue
 		case ActRewriteOrUpgrade, ActRewriteOrAgent, ActAgent:
 			// 三出口共用改写前援（31.4 §4：无命中+Extras 非空 / 仍多向且
 			// rounds≥上限-1 → 触发改写再检索一次；闩锁/配置裁决在 ShouldRewrite）
@@ -296,11 +285,14 @@ func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, stri
 	return top, RenderCitations(hist, biz)
 }
 
-// runGuidance 判别式引导挂起：GenerateQuestions（失败回落 FallbackQuestions，
-// 轮数照常）→ 轮数预增 + 挂起标记落 comp state → InteractWithResult 挂起
-// （首调 PanicGraphInterrupt；恢复经 Execute 入口 consumePendingGuidance 消费）。
+// runGuidance 判别式引导挂起（引擎标准中断流程）：GenerateQuestions（失败回落
+// FallbackQuestions，轮数照常）→ 轮数预增 → InteractWithResult——首调
+// PanicGraphInterrupt 挂起（卡随中断载荷出站）；恢复时引擎重放到同一调用点，
+// 队列应答同步返回 → 轮数回退 → 应答就地归并（问题清单 qs 为词法局部变量，
+// 天然与恢复应答绑定——无节点级状态；恢复输入路由归 31.9 runner 挂起点定位）。
+// 返回 (false, nil) = 归并失配（丢弃不计数，31.4）。
 func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessionFacade,
-	st *diagnosis.DiagnosisState, cands []diagnosis.RootCauseCandidate) error {
+	st *diagnosis.DiagnosisState, cands []diagnosis.RootCauseCandidate) (bool, error) {
 	qs, err := n.guidance.GenerateQuestions(ctx, cands, st)
 	if err != nil || len(qs) == 0 {
 		if err != nil {
@@ -309,62 +301,28 @@ func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessio
 		}
 		qs = guidance.FallbackQuestions()
 	}
-	n.pendingCardQuestions = qs // 卡绑定（恢复消费时与应答对齐）
 	card := map[string]any{"component": n.component, "questions": qs}
 	st.GuidanceRounds++
-	sess.UpdateState(map[string]any{
-		diagnosis.StateKey():              st.Serialize(),
-		diagnosis.StateKey() + ":pending": true,
-	})
-	_, err = sess.InteractWithResult(ctx, card)
-	return err // 首调 panic（GraphInterrupt）向上传播；恢复路径经入口消费
-}
-
-// consumePendingGuidance 恢复入口：消费挂起卡应答（队列同步返回）→ 解包
-// {"answers":{...}}（runtime buildInteractiveInputFromAnswers 形态）→
-// MergeGuidanceAnswers 入 Extras+Trail → 清挂起标记。失配丢弃不计数（31.4）。
-// 返回归并后的最新状态（nil=失配丢弃或状态缺失，调用方沿用原状态）
-func (n *KBSearchNode) consumePendingGuidance(ctx context.Context, sess *session.NodeSessionFacade) (*diagnosis.DiagnosisState, error) {
-	qs := n.pendingCardQuestions
-	ans, err := sess.InteractWithResult(ctx, map[string]any{"component": n.component, "questions": qs})
+	n.saveState(sess, st)
+	ans, err := sess.InteractWithResult(ctx, card)
 	if err != nil {
-		return nil, err
+		return false, err // 首调挂起 panic 向上传播（questioner 同链）
 	}
-	// 清标记（先清后归并：归并失配也不重复消费）
-	sess.UpdateState(map[string]any{diagnosis.StateKey() + ":pending": false})
+	st.GuidanceRounds--
+	// runtime buildInteractiveInputFromAnswers 产出形态解包（{"answers": {...}}；
+	// 裸文本/裸 map 不经此包装——IntentNode.ExtractUserAnswer 同款）
 	if m, ok := ans.(map[string]any); ok {
 		if inner, has := m["answers"]; has {
 			ans = inner
 		}
 	}
-	st := n.loadCompState(sess)
-	if st == nil {
-		return nil, nil
-	}
 	_, merged := guidance.MergeGuidanceAnswers(st, qs, ans)
 	if merged {
-		n.saveState(sess, st)
 		logger.Info(logComponentNode).
 			Int("extras_count", len(st.Features.Extras)).
 			Msg("guidance answer merged, re-retrieving")
-		return st, nil
 	}
-	return nil, nil
-}
-
-// loadCompState 从 comp state 读回诊断状态（恢复路径；Save 为 map 形态）
-func (n *KBSearchNode) loadCompState(sess *session.NodeSessionFacade) *diagnosis.DiagnosisState {
-	v, err := sess.GetState(state.StringKey(diagnosis.StateKey()))
-	if err != nil || v == nil {
-		return nil
-	}
-	if m, ok := v.(map[string]any); ok {
-		return diagnosis.FromMap(m)
-	}
-	if st, ok := v.(*diagnosis.DiagnosisState); ok {
-		return st
-	}
-	return nil
+	return merged, nil
 }
 
 // exitAction scope 升级/放行动作出口：history → upgrade_business（scope 置位

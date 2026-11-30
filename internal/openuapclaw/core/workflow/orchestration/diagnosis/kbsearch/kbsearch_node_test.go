@@ -69,12 +69,12 @@ func newResumeFacade(t *testing.T, sess *session.NodeSessionFacade) *session.Nod
 // 提交（intent 测试同款——挂起时 commitCMP，否则 InteractWithResult 读不到）
 func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer any) {
 	t.Helper()
-	sess.UpdateState(map[string]any{interaction.InteractiveInputKey: []any{answer}})
+	// 引擎恢复投递真实通道：workflow_state INTERACTIVE_INPUT（同集成侧）
 	ws, ok := sess.InnerNodeSession().State().(state.WorkflowState)
 	if !ok {
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
-	ws.CommitCmp()
+	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: answer})
 }
 
 // stubRetriever 检索引擎边界替身（外部服务边界，规则 3.3 允许；GraphKB 真链路
@@ -201,16 +201,26 @@ func TestHistoryKBSearchNode_单向提交(t *testing.T) {
 	require.Equal(t, []string{"证书过期"}, candidateRoots(outSt.RecallCandidates))
 }
 
-// TestHistoryKBSearchNode_多向挂起恢复 双根因 → 判别卡挂起 → 恢复归并 → 重检索单向
+// TestHistoryKBSearchNode_多向挂起恢复 双根因 → 判别卡挂起 → 恢复（引擎重放，
+// Interact 同一调用点同步取应答）→ 归并 → 重检索单向（自然中断流程，零节点级挂起状态）
 func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	r := &stubRetriever{responses: [][]common.RetrievalResult{
-		// 第一轮：双方向
+		// 第一轮：双方向（挂起）
 		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案A"),
 			tripleResult("d2", "收不到消息", "根因", "下游限流", "方案B")},
-		// 恢复后重检索：单向
+		// 恢复重放首轮：仍双方向（确定性检索；引擎重放到 Interact 调用点同步取应答）
+		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案A"),
+			tripleResult("d2", "收不到消息", "根因", "下游限流", "方案B")},
+		// 归并后重检索：单向
 		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换证书")},
 	}}
-	n := newTestNode(t, true, r, nil)
+	cfg := diagnosis.LoadWorkflowConfig(t.TempDir())
+	cfg.GuidanceRoundsLimit = 3 // 2 轮引导余量（恢复轮 rounds=1 < limit-1=2 → 再引导）
+	deps := RetrievalDeps{KB: newTestGraphKB(t, r), History: true}
+	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
+		return `{"questions":[{"question":"偶发还是必现？","options":[{"label":"偶发","value":"偶发"},{"label":"必现","value":"必现"}],"multi_select":false,"header":"频率"}]}`, nil
+	})
+	n := NewHistoryKBSearchNode(cfg, deps, g, nil)
 	sess := newTestSession(t, "kbsearch_h")
 	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory}
 
@@ -222,16 +232,17 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	require.Equal(t, 1, saved.GuidanceRounds) // 挂起路径轮数保留
 	require.Len(t, saved.RecallCandidates, 2)
 
-	// 恢复：应答预置在恢复 facade（生产语义：恢复输入经引擎装配的会话队列）
-	// → 入口消费归并入 Extras → 重检索单向
+	// 恢复：应答预置在恢复 facade（生产语义：恢复输入经引擎装配的会话队列，
+	// 引擎重放到 Interact 同一调用点同步返回——恢复输入只进绑定执行，决议 23）
+	// → 就地归并入 Extras → 重检索单向
 	sess2 := newResumeFacade(t, sess)
 	seedResumeInput(t, sess2, map[string]any{"answers": map[string]any{"偶发还是必现？": "偶发"}})
 	out, err := n.Execute(context.Background(), stateInput(saved), sess2)
 	require.NoError(t, err)
 	require.Equal(t, "confirm", out["action"])
 	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
-	require.Contains(t, outSt.Features.Extras, "偶发") // 应答并入 Extras
-	require.Equal(t, 1, outSt.GuidanceRounds)        // 恢复轮直接单向确认（重检索不重进引导，轮数留 1 由图侧终态清理）
+	require.Contains(t, outSt.Features.Extras, "偶发") // 应答并入 Extras（同一调用点同步消费）
+	require.Equal(t, 1, outSt.GuidanceRounds)          // 轮数回退后保持
 }
 
 // TestHistoryKBSearchNode_无命中改写升级 Extras 非空 → 改写重查一次 → 仍无命中升级
