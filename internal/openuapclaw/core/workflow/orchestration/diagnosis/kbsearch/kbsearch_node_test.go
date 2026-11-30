@@ -1,0 +1,306 @@
+package kbsearch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/pregel"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/stream_actor"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/retriever"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
+	sessionconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/config"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/tracer"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
+)
+
+// ──────────────────────────── 测试基建（真实会话管线 + 边界替身） ────────────────────────────
+
+// fakeInnerSession 内层会话最小实现（真实 NodeSessionFacade 管线；intent 测试同款）
+type fakeInnerSession struct {
+	cfg sessionconfig.SessionConfig
+	id  string
+}
+
+func (f *fakeInnerSession) Config() sessionconfig.SessionConfig { return f.cfg }
+func (f *fakeInnerSession) State() state.SessionState {
+	return state.NewInMemoryWorkflowState()
+}
+func (f *fakeInnerSession) Tracer() *tracer.Tracer                           { return nil }
+func (f *fakeInnerSession) StreamWriterManager() *stream.StreamWriterManager { return nil }
+func (f *fakeInnerSession) SessionID() string                                { return f.id }
+func (f *fakeInnerSession) Checkpointer() interfaces.Checkpointer            { return nil }
+func (f *fakeInnerSession) ActorManager() *stream_actor.ActorManager         { return nil }
+func (f *fakeInnerSession) Close() error                                     { return nil }
+
+// newTestSession 真实 NodeSessionFacade（NewComponentSession 管线）
+func newTestSession(t *testing.T, nodeID string) *session.NodeSessionFacade {
+	t.Helper()
+	parent := &fakeInnerSession{cfg: sessionconfig.NewSessionConfig(context.Background()), id: "s1"}
+	vsess := session.NewWorkflowVertexSession(parent, nodeID, nodeID, false)
+	compSess, err := session.NewComponentSession(vsess, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return compSess
+}
+
+// newResumeFacade 共享同一 inner 新建 facade（生产恢复语义：引擎重放新建实例）
+func newResumeFacade(t *testing.T, sess *session.NodeSessionFacade) *session.NodeSessionFacade {
+	t.Helper()
+	f, err := session.NewComponentSession(sess.InnerNodeSession(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// seedResumeInput 预置恢复应答：写 interaction 输入队列暂存后按引擎语义 CommitCmp
+// 提交（intent 测试同款——挂起时 commitCMP，否则 InteractWithResult 读不到）
+func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer any) {
+	t.Helper()
+	sess.UpdateState(map[string]any{interaction.InteractiveInputKey: []any{answer}})
+	ws, ok := sess.InnerNodeSession().State().(state.WorkflowState)
+	if !ok {
+		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
+	}
+	ws.CommitCmp()
+}
+
+// stubRetriever 检索引擎边界替身（外部服务边界，规则 3.3 允许；GraphKB 真链路
+// 保留：Retrieve→rerank 跳过→判定全程真实）
+type stubRetriever struct {
+	responses [][]common.RetrievalResult
+	queries   []string
+}
+
+func (s *stubRetriever) Retrieve(ctx context.Context, query string, topK int,
+	scoreThreshold *float64, mode retriever.RetrievalMode, opts ...retriever.RetrieveOption,
+) ([]common.RetrievalResult, error) {
+	s.queries = append(s.queries, query)
+	if len(s.responses) == 0 {
+		return nil, nil
+	}
+	r := s.responses[0]
+	s.responses = s.responses[1:]
+	return r, nil
+}
+
+func (s *stubRetriever) BatchRetrieve(ctx context.Context, queries []string, topK int,
+	opts ...retriever.RetrieveOption) ([][]common.RetrievalResult, error) {
+	return nil, errors.New("not used")
+}
+func (s *stubRetriever) RetrieveSearchResults(ctx context.Context, query string, topK int,
+	mode retriever.RetrievalMode, opts ...retriever.RetrieveOption) ([]common.SearchResult, error) {
+	return nil, errors.New("not used")
+}
+func (s *stubRetriever) Close() error { return nil }
+
+// tripleResult 三元组 chunk 检索结果（metadata.triple 契约：graph_kb.go:427）
+func tripleResult(docID, subject, predicate, object string, text string) common.RetrievalResult {
+	tr := common.Triple{Subject: subject, Predicate: predicate, Object: object,
+		Metadata: map[string]any{"doc_id": docID, "chunk_id": "c-" + docID}}
+	tj, _ := json.Marshal(tr)
+	return common.RetrievalResult{Text: text, Score: 0.9, DocID: docID,
+		Metadata: map[string]any{"triple": string(tj)}}
+}
+
+// newTestGraphKB 真实 GraphKnowledgeBase（stub 检索引擎注入——SetGraphRetriever
+// 导出缝即 Python kb.graph_retriever = r 对应物）
+func newTestGraphKB(t *testing.T, r retriever.Retriever) *knowledgebase.GraphKnowledgeBase {
+	t.Helper()
+	kb, err := knowledgebase.NewGraphKnowledgeBase(
+		common.KnowledgeBaseConfig{KBID: "sys-test", UseGraph: true}, nil, nil,
+		knowledgebase.WithStrictValidationFalse())
+	require.NoError(t, err)
+	kb.SetGraphRetriever(r)
+	return kb
+}
+
+// newTestNode 默认配置节点（guidance invoke 注入确定性 JSON；rewrite 可注入）
+func newTestNode(t *testing.T, history bool, r retriever.Retriever,
+	rewrite QueryRewriteFunc) *KBSearchNode {
+	t.Helper()
+	cfg := diagnosis.LoadWorkflowConfig(t.TempDir())
+	kb := newTestGraphKB(t, r)
+	deps := RetrievalDeps{KB: kb, History: history}
+	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
+		return `{"questions":[{"question":"偶发还是必现？","options":[{"label":"偶发","value":"偶发"},{"label":"必现","value":"必现"}],"multi_select":false,"header":"频率"}]}`, nil
+	})
+	if history {
+		return NewHistoryKBSearchNode(cfg, deps, g, rewrite)
+	}
+	return NewBusinessKBSearchNode(cfg, deps, g, rewrite)
+}
+
+// readState 从 comp state 读回诊断状态
+func readState(t *testing.T, sess *session.NodeSessionFacade) *diagnosis.DiagnosisState {
+	t.Helper()
+	v, err := sess.GetState(state.StringKey(diagnosis.StateKey()))
+	if err != nil || v == nil {
+		t.Fatalf("节点状态缺失: %v %v", v, err)
+	}
+	if m, ok := v.(map[string]any); ok {
+		if st := diagnosis.FromMap(m); st != nil {
+			return st
+		}
+	}
+	t.Fatalf("状态形态不符: %T", v)
+	return nil
+}
+
+func assertInterrupt(t *testing.T, err error) func() {
+	t.Helper()
+	return func() {
+		if r := recover(); r != nil {
+			gi, ok := r.(*pregel.GraphInterrupt)
+			require.True(t, ok, "挂起 panic 应为 *pregel.GraphInterrupt，实际: %v", r)
+			_ = gi
+			return
+		}
+		if err != nil {
+			var gi *pregel.GraphInterrupt
+			if errors.As(err, &gi) {
+				return
+			}
+		}
+		t.Fatalf("应抛 GraphInterrupt 挂起")
+	}
+}
+
+func stateInput(st *diagnosis.DiagnosisState) map[string]any {
+	return map[string]any{"diagnosis_state": st}
+}
+
+// ──────────────────────────── 节点测试 ────────────────────────────
+
+// TestHistoryKBSearchNode_单向提交 单根因 → 整段提交含引用 + HitDocIDs 落图状态
+func TestHistoryKBSearchNode_单向提交(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换 TLS 证书并重启推送服务"),
+	}}}
+	n := newTestNode(t, true, r, nil)
+	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory}
+	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_h"))
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	require.Contains(t, out["proposal"], "更换 TLS 证书")
+	require.Empty(t, out["citations"]) // history 节点检索结果无 ticket_no → 引用空串（不出现空节）
+	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
+	require.Equal(t, []string{"d1"}, outSt.HitDocIDs)
+	require.Equal(t, []string{"证书过期"}, candidateRoots(outSt.RecallCandidates))
+}
+
+// TestHistoryKBSearchNode_多向挂起恢复 双根因 → 判别卡挂起 → 恢复归并 → 重检索单向
+func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{
+		// 第一轮：双方向
+		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案A"),
+			tripleResult("d2", "收不到消息", "根因", "下游限流", "方案B")},
+		// 恢复后重检索：单向
+		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换证书")},
+	}}
+	n := newTestNode(t, true, r, nil)
+	sess := newTestSession(t, "kbsearch_h")
+	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory}
+
+	func() {
+		defer assertInterrupt(t, nil)()
+		_, _ = n.Execute(context.Background(), stateInput(st), sess) // 首调挂起（panic）
+	}()
+	saved := readState(t, sess)
+	require.Equal(t, 1, saved.GuidanceRounds) // 挂起路径轮数保留
+	require.Len(t, saved.RecallCandidates, 2)
+
+	// 恢复：应答预置在恢复 facade（生产语义：恢复输入经引擎装配的会话队列）
+	// → 入口消费归并入 Extras → 重检索单向
+	sess2 := newResumeFacade(t, sess)
+	seedResumeInput(t, sess2, map[string]any{"answers": map[string]any{"偶发还是必现？": "偶发"}})
+	out, err := n.Execute(context.Background(), stateInput(saved), sess2)
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
+	require.Contains(t, outSt.Features.Extras, "偶发") // 应答并入 Extras
+	require.Equal(t, 1, outSt.GuidanceRounds)        // 恢复轮直接单向确认（重检索不重进引导，轮数留 1 由图侧终态清理）
+}
+
+// TestHistoryKBSearchNode_无命中改写升级 Extras 非空 → 改写重查一次 → 仍无命中升级
+func TestHistoryKBSearchNode_无命中改写升级(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{}, {}}}
+	rewriteCalled := 0
+	n := newTestNode(t, true, r, func(ctx context.Context, q string) (string, error) {
+		rewriteCalled++
+		return q + "（改写：高峰期 推送服务 TLS）", nil
+	})
+	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory,
+		Features: diagnosis.DiagnosisFeatures{Extras: []string{"偶发"}}}
+	sess := newTestSession(t, "kbsearch_h")
+	out, err := n.Execute(context.Background(), stateInput(st), sess)
+	require.NoError(t, err)
+	require.Equal(t, "upgrade_business", out["action"])
+	require.Equal(t, 1, rewriteCalled)  // 改写恰好一次
+	require.Equal(t, 2, len(r.queries)) // 原查询 + 改写查询各检索一次
+	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
+	require.Equal(t, diagnosis.ScopeBusiness, outSt.Scope)
+	require.True(t, outSt.RewriteLatched)
+}
+
+// TestHistoryKBSearchNode_无命中无补充直接升级 Extras 空 → skip 改写（no_supplement）直接升级
+func TestHistoryKBSearchNode_无命中无补充直接升级(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{}}}
+	rewriteCalled := 0
+	n := newTestNode(t, true, r, func(ctx context.Context, q string) (string, error) {
+		rewriteCalled++
+		return q, nil
+	})
+	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory}
+	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_h"))
+	require.NoError(t, err)
+	require.Equal(t, "upgrade_business", out["action"])
+	require.Equal(t, 0, rewriteCalled) // 无补充不改写
+}
+
+// TestBusinessKBSearchNode_无果放行Agent business 无命中+无补充 → action=agent
+func TestBusinessKBSearchNode_无果放行Agent(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{}}}
+	n := newTestNode(t, false, r, nil)
+	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeBusiness}
+	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_b"))
+	require.NoError(t, err)
+	require.Equal(t, "agent", out["action"])
+	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
+	require.Equal(t, diagnosis.ScopeAgent, outSt.Scope)
+}
+
+// TestBusinessKBSearchNode_命中含业务引用 business 命中 → proposal+citations 业务文档形态
+func TestBusinessKBSearchNode_命中含业务引用(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		{Text: "方案正文：重连退避配置", Score: 0.9, DocID: "d9",
+			Metadata: map[string]any{"doc_name": "推送服务手册", "section_path": "3.2 重连机制"}},
+	}}}
+	n := newTestNode(t, false, r, nil)
+	st := &diagnosis.DiagnosisState{QueryText: "推送断连", Scope: diagnosis.ScopeBusiness}
+	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_b"))
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	require.Contains(t, out["citations"], "[业务文档 推送服务手册] 3.2 重连机制")
+}
+
+// candidateRoots 候选根因值列表（断言助手）
+func candidateRoots(cands []diagnosis.RootCauseCandidate) []string {
+	out := make([]string, 0, len(cands))
+	for _, c := range cands {
+		out = append(out, c.RootCause)
+	}
+	return out
+}
