@@ -380,6 +380,12 @@ func (s *KBService) Get(id string) (*KBInfo, error) { return s.store.KB().Get(id
 // CloseIndexers 释放工厂缓存的全部 chroma client（Domain.Stop 消费）
 func (s *KBService) CloseIndexers() { s.kbFactory.CloseAll() }
 
+// RefreshConfigFactory 工厂配置登记刷新（31.5 系统库重建链路消费；
+// handle_kb SetConfig 走 KBService.SetConfig，不走此透传）
+func (s *KBService) RefreshConfigFactory(kbID, configJSON string) KBConfig {
+	return s.kbFactory.RefreshConfig(kbID, configJSON)
+}
+
 // List 列表（纯 DAO）
 func (s *KBService) List() ([]KBInfo, error) { return s.store.KB().List() }
 

@@ -1,0 +1,176 @@
+package kbadmin
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+)
+
+const logComponentKBSystem = logger.ComponentGateway
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// 系统内置库固定 ID（31.5 拍板 3：零配置关联，app 启动装配期幂等 upsert）
+const (
+	// SystemBusinessKBID 问题诊断业务知识库（用户上传文档，库级写锁）
+	SystemBusinessKBID = "sys-diagnosis-business"
+	// SystemHistoryKBID 历史工单知识库（SettleNode 唯一写方，全锁）
+	SystemHistoryKBID = "sys-diagnosis-history"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// systemKBSpec 系统库创建规格（spec §2.1 差异表）
+type systemKBSpec struct {
+	ID       string
+	Name     string
+	History  bool // history=true：chunker 4000/0、score_threshold 0.8、enhance 关、sealed 全锁
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+
+// systemKBSpecs 两个系统库规格（顺序即创建顺序）
+var systemKBSpecs = []systemKBSpec{
+	{ID: SystemBusinessKBID, Name: "问题诊断业务知识库", History: false},
+	{ID: SystemHistoryKBID, Name: "历史工单知识库", History: true},
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// UpsertSystemKBs app（agentserver）启动装配期幂等创建两个系统库（31.5 拍板 3/12）：
+// 首次创建（pinned+readonly/sealed+spec §2.1 参数）；已存在则做 embedding 指纹对比
+// （config.yaml 当前 embedding vs 库内 config_json），不一致触发全量重解析
+// （进度经既有 kb.task.progress 事件面推送界面）；rerank 段变更不触发重建（查询期动作）。
+func (d *Domain) UpsertSystemKBs(ctx context.Context) error {
+	ge := config.GetGlobalEmbed()
+	for _, spec := range systemKBSpecs {
+		if err := d.upsertOneSystemKB(ctx, spec, ge); err != nil {
+			return fmt.Errorf("系统库 %s upsert 失败: %w", spec.ID, err)
+		}
+	}
+	return nil
+}
+
+// embedFingerprint embedding 指纹：model+base_url hash（api_key 不参与——换 key
+// 不改变向量语义空间，不触发重建；31.5 拍板 12）
+func embedFingerprint(model, baseURL string) string {
+	h := sha256.Sum256([]byte(model + "\x00" + baseURL))
+	return hex.EncodeToString(h[:8])
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// upsertOneSystemKB 单库 upsert：创建或指纹对比重建
+func (d *Domain) upsertOneSystemKB(ctx context.Context, spec systemKBSpec, ge config.GlobalEndpoint) error {
+	kb, err := d.KB.Get(spec.ID)
+	if err != nil {
+		// 不存在 → 创建
+		return d.createSystemKB(ctx, spec)
+	}
+	// 已存在 → 指纹对比（库内解析出的 embedding vs config.yaml 当前全局段）
+	cfg := ParseKBConfig(kb.ConfigJSON)
+	if embedFingerprint(cfg.Embedding.ModelName, cfg.Embedding.BaseURL) ==
+		embedFingerprint(ge.Model, ge.BaseURL) {
+		return nil // 指纹一致 → 跳过（幂等）
+	}
+	logger.Warn(logComponentKBSystem).
+		Str("kb_id", spec.ID).
+		Str("old_model", cfg.Embedding.ModelName).
+		Str("new_model", ge.Model).
+		Msg("system kb embedding fingerprint changed, triggering full re-embed")
+	return d.rebuildSystemKB(ctx, spec)
+}
+
+// createSystemKB 首次创建：固定参数 config_json + Pinned/Readonly/Sealed 标记
+func (d *Domain) createSystemKB(ctx context.Context, spec systemKBSpec) error {
+	cfgJSON := systemKBConfigJSON(spec)
+	kb, err := d.KB.Create(ctx, spec.ID, spec.Name, "graph", cfgJSON, "")
+	if err != nil {
+		return err
+	}
+	kb.Pinned = true
+	kb.Readonly = true
+	kb.Sealed = spec.History
+	if _, err := d.KB.Update(kb); err != nil {
+		return err
+	}
+	logger.Info(logComponentKBSystem).
+		Str("kb_id", spec.ID).
+		Str("name", spec.Name).
+		Msg("system kb created")
+	return nil
+}
+
+// rebuildSystemKB 指纹不一致：改写 config_json 为系统默认 + RefreshConfig +
+// 全量重解析（复用 SetConfig 同款链路；文档解析任务由既有 worker 池执行，
+// 进度经 ProgressSink/kb.task.progress 推送界面——拍板 12"重建中"推送）
+func (d *Domain) rebuildSystemKB(ctx context.Context, spec systemKBSpec) error {
+	kb, err := d.KB.Get(spec.ID)
+	if err != nil {
+		return err
+	}
+	cfgJSON := systemKBConfigJSON(spec)
+	kb.ConfigJSON = cfgJSON
+	kb.UpdatedAt = time.Now().Unix()
+	if _, err := d.KB.Update(kb); err != nil {
+		return err
+	}
+	d.KB.RefreshConfigFactory(spec.ID, cfgJSON)
+	// 全量重解析：逐 doc 建任务（复用 DocService.List/Reparse，避依赖倒挂）
+	docs, err := d.Doc.List(spec.ID, "")
+	if err != nil {
+		return err
+	}
+	for i := range docs {
+		if docs[i].ParseStatus == "processing" || docs[i].ParseStatus == "pending" {
+			continue // 解析进行中跳过（SetConfig 同款守卫）
+		}
+		if _, err := d.Doc.Reparse(docs[i].ID); err != nil {
+			logger.Warn(logComponentKBSystem).
+				Str("kb_id", spec.ID).
+				Str("doc_id", docs[i].ID).
+				Err(err).
+				Msg("system kb re-embed doc submit failed")
+		}
+	}
+	logger.Info(logComponentKBSystem).
+		Str("kb_id", spec.ID).
+		Int("doc_count", len(docs)).
+		Msg("system kb re-embed triggered")
+	return nil
+}
+
+// systemKBConfigJSON 系统库默认参数（spec §2.1 差异表；embedding/rerank 段留空——
+// ParseKBConfig 自动回落 config.yaml 全局段，实现"跟随全局默认"）
+func systemKBConfigJSON(spec systemKBSpec) string {
+	cfg := map[string]any{
+		"chunker": map[string]any{
+			"type": "text", "chunk_size": 500, "chunk_overlap": 50,
+		},
+		"retrieval": map[string]any{
+			"index_type": "hybrid",
+			"use_graph":  true,
+		},
+		"enhance": map[string]any{
+			"enabled": !spec.History, "question_count": 3,
+		},
+		"embedding": map[string]any{},
+		"rerank":    map[string]any{},
+	}
+	if spec.History {
+		// 历史工单库差异：一条工单=一个 document（4000/0 整单不切）、阈值 0.8、enhance 关
+		cfg["chunker"] = map[string]any{"type": "text", "chunk_size": 4000, "chunk_overlap": 0}
+		cfg["retrieval"].(map[string]any)["score_threshold"] = 0.8
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return "{}"
+	}
+	return string(data)
+}

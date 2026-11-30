@@ -217,18 +217,27 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 				QuestionCount *int    `json:"question_count"`
 				Enabled       *bool   `json:"enabled"`
 			} `json:"enhance"`
+			Chunker *struct {
+				// ChunkOverlap 指针探针：显式 0（整单不切，31.5 历史工单库）与未配回落默认的区分
+				ChunkOverlap *int `json:"chunk_overlap"`
+			} `json:"chunker"`
 		}
-		if json.Unmarshal([]byte(raw), &probe) == nil && probe.Enhance != nil {
-			if probe.Enhance.Model != nil {
-				cfg.Enhance.Model = *probe.Enhance.Model
+		if json.Unmarshal([]byte(raw), &probe) == nil {
+			if probe.Chunker != nil && probe.Chunker.ChunkOverlap != nil {
+				cfg.Chunker.ChunkOverlap = *probe.Chunker.ChunkOverlap
 			}
-			if probe.Enhance.Enabled != nil {
-				cfg.Enhance.Enabled = *probe.Enhance.Enabled
-			}
-			if probe.Enhance.QuestionCount != nil {
-				cfg.Enhance.QuestionCount = *probe.Enhance.QuestionCount
-				if cfg.Enhance.QuestionCount > defaultQuestionCountMax {
-					cfg.Enhance.QuestionCount = defaultQuestionCountMax
+			if probe.Enhance != nil {
+				if probe.Enhance.Model != nil {
+					cfg.Enhance.Model = *probe.Enhance.Model
+				}
+				if probe.Enhance.Enabled != nil {
+					cfg.Enhance.Enabled = *probe.Enhance.Enabled
+				}
+				if probe.Enhance.QuestionCount != nil {
+					cfg.Enhance.QuestionCount = *probe.Enhance.QuestionCount
+					if cfg.Enhance.QuestionCount > defaultQuestionCountMax {
+						cfg.Enhance.QuestionCount = defaultQuestionCountMax
+					}
 				}
 			}
 		}
