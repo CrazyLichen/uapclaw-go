@@ -119,7 +119,10 @@ func (f *fakeSDKSession) Run(input any, onNotification func(deepseekharness.Noti
 		f.state.mu.Lock()
 		f.state.activeRuns--
 		f.state.mu.Unlock()
-		script.finishedOnce.Do(func() { close(script.finished) })
+		// script 可能为 nil（无脚本默认 done 路径），直接解引用会 panic
+		if script != nil {
+			script.finishedOnce.Do(func() { close(script.finished) })
+		}
 	}()
 
 	if script == nil {
