@@ -162,9 +162,14 @@ func (s *HTTPDispatchE2ESuite) TestHTTP全链会话多轮() {
 	s.Require().Equal(200, sseStatus)
 	s.Require().NotEmpty(sseFrames)
 
-	// ③ history JSON（聚合 frames）
-	hStatus, hBody := s.getJSON(base + "/api/v1/sessions/" + sid + "/history?page_idx=1")
-	s.Require().Equal(200, hStatus)
+	// ③ history JSON（聚合 frames）；聊天结束后历史异步落库，
+	// CI 高负载下首次请求可能早于持久化完成（实证 404），轮询收敛
+	var hStatus int
+	var hBody map[string]any
+	s.Require().Eventually(func() bool {
+		hStatus, hBody = s.getJSON(base + "/api/v1/sessions/" + sid + "/history?page_idx=1")
+		return hStatus == 200
+	}, 10*time.Second, 100*time.Millisecond, "history 应异步收敛为 200")
 	hData := hBody["data"].(map[string]any)
 	s.Require().Equal(sid, hData["session_id"])
 	s.Require().NotNil(hData["messages"])

@@ -252,8 +252,20 @@ func TestWorker_graph类型_triple索引(t *testing.T) {
 	w.Start()
 	t.Cleanup(w.Stop)
 	waitTaskStatus(t, store, task.ID, "completed", 15*time.Second)
-	gotDoc, _ := store.Doc().Get(doc.ID)
-	if gotDoc.ParseStatus != "completed" {
+	// doc 状态与 task 完成非同一事务（worker 异步推进），轮询等待收敛
+	deadline := time.Now().Add(15 * time.Second)
+	var gotDoc *KBDoc
+	for time.Now().Before(deadline) {
+		gotDoc, _ = store.Doc().Get(doc.ID)
+		if gotDoc != nil && gotDoc.ParseStatus == "completed" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if gotDoc == nil || gotDoc.ParseStatus != "completed" {
+		if gotDoc == nil {
+			t.Fatal("graph doc 不存在")
+		}
 		t.Fatalf("graph doc 应 completed, got %s (%s)", gotDoc.ParseStatus, gotDoc.ErrorMsg)
 	}
 }
