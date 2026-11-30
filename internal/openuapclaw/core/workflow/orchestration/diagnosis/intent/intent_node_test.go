@@ -358,6 +358,8 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 		FunnelCfg:  diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
+		// ②③交叉一致（2026-11-30 勘误①：②候选须③抽取一致才采信）
+		HintInvoker: func(string) (string, bool) { return "推送服务", true },
 	}
 	node := NewIntentNodeComponent(diagnosis.LoadWorkflowConfig(t.TempDir()), NewVisionExtractor(visionModel), fr)
 	sess := newIntentTestSession(t)
@@ -442,5 +444,34 @@ func TestIntentNode_ResumeWithMapAnswer(t *testing.T) {
 	}
 	if st := res["diagnosis_state"].(*diagnosis.DiagnosisState); st.Features.Component != "推送服务" {
 		t.Fatalf("组件归属: %+v", st)
+	}
+}
+
+// TestIntentNode_ResumeFunnel2CrossValidation 单节点级集成（真实会话管线）：
+// freetext 恢复 → 漏斗①未中 → ②高分候选 → ③交叉一致 → Component 采信 → 就绪放行
+//（2026-11-30 勘误①的节点级链路验证；Deterministic embedder + 注入缝真实链计算）
+func TestIntentNode_ResumeFunnel2CrossValidation(t *testing.T) {
+	node := newTestIntentNode(t)
+	node.funnel = &FunnelRuntime{
+		Components: []diagnosis.ComponentConfig{{Name: "推送服务", Description: "推送下发"}},
+		Vecs:       map[string][][]float64{"推送服务": {{1, 0}}},
+		Embedder:   &deterministicEmbedder{},
+		HintInvoker: func(string) (string, bool) { return "推送服务", true },
+	}
+	sess := newIntentTestSession(t)
+	node.executeForTest(t, sess, testProblemInput(), func(st *diagnosis.DiagnosisState) {
+		st.GuidanceRounds = 1
+	})
+	seedResumeInput(t, sess, "推送有问题高峰期必现")
+	res, err := node.Execute(context.Background(), testProblemInput(), newResumeFacade(t, sess))
+	if err != nil {
+		t.Fatalf("恢复不应报错: %v", err)
+	}
+	if res["ready"] != true {
+		t.Fatalf("②③交叉采信后应就绪: %v", res)
+	}
+	final := res["diagnosis_state"].(*diagnosis.DiagnosisState)
+	if final.Features.Component != "推送服务" {
+		t.Fatalf("组件归属: %+v", final.Features)
 	}
 }

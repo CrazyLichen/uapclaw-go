@@ -152,13 +152,23 @@ func MergeUserInput(ctx context.Context, st *diagnosis.DiagnosisState, texts []s
 			changed = true
 			continue
 		}
-		// 漏斗②：embedding 近邻（歧义/阈值不足 abstain）
+		// 漏斗②：embedding 近邻 → 仅记"②候选"，须与③交叉验证一致才采信
+		//（2026-11-30 勘误①：②单独高分不采信——弱相似误归属会污染路由键/沉淀键；
+		// 业界 DST 两阶段：先意图判定③、后槽位采信。③不可用/抽不出/不一致 →
+		// abstain → 文本进 Extras 宁多勿丢）
 		if funnel != nil && funnel.Embedder != nil {
 			if name, _, _, ok := EmbeddingMatch(ctx, text, funnel.Components, funnel.Vecs,
 				funnel.Embedder, funnel.FunnelCfg); ok {
-				st.Features.Component = name
-				changed = true
-				continue
+				hint, hit := invokeComponentHint(funnel, text)
+				if hit && hint == name {
+					st.Features.Component = name
+					changed = true
+					continue
+				}
+				logger.Info(logComponent).
+					Str("candidate", name).
+					Bool("hint_hit", hit).
+					Msg("funnel2 candidate rejected: no cross validation with hint")
 			}
 		}
 		// 兜底：自由文本并入 Extras（宁多勿丢）
@@ -190,4 +200,13 @@ func ParseComponentHint(modelOutput string) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+// invokeComponentHint 漏斗③调用（HintInvoker 注入缝，31.9 装配侧把
+// Symptom+用户文本拼好传入；nil → 不命中）。
+func invokeComponentHint(funnel *FunnelRuntime, text string) (string, bool) {
+	if funnel.HintInvoker == nil {
+		return "", false
+	}
+	return funnel.HintInvoker(text)
 }

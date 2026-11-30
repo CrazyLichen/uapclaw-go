@@ -54,7 +54,8 @@ func TestParseComponentHint(t *testing.T) {
 	}
 }
 
-// TestFunnelRuntime_Level2 有真实向量面时自由文本经漏斗②命中组件
+// TestFunnelRuntime_Level2 有真实向量面时自由文本经漏斗②③交叉一致命中组件
+//（2026-11-30 勘误①：②候选须③交叉验证一致才采信——本用例注入一致的 HintInvoker）
 func TestFunnelRuntime_Level2(t *testing.T) {
 	// 用简单确定性 embedder（测试内构造，向量规则固定——非替身，真实 EmbeddingMatch 计算）
 	emb := &deterministicEmbedder{}
@@ -64,11 +65,12 @@ func TestFunnelRuntime_Level2(t *testing.T) {
 		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   emb,
 		FunnelCfg:  diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
+		HintInvoker: func(string) (string, bool) { return "推送服务", true },
 	}
 	st := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s"}}
-	// deterministicEmbedder 对含"推送"文本返回 (1,0) → 命中推送服务
+	// deterministicEmbedder 对含"推送"文本返回 (1,0) → ②候选；③一致 → 采信推送服务
 	if changed := MergeUserInput(context.Background(), st, []string{"推送有问题"}, comps, fr); !changed || st.Features.Component != "推送服务" {
-		t.Fatalf("漏斗②命中: %+v", st)
+		t.Fatalf("漏斗②③交叉命中: %+v", st)
 	}
 	// 歧义文本 → (0.7,0.7) 方向 margin 不足 → 不判 → Extras
 	st2 := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
@@ -102,4 +104,61 @@ func (d *deterministicEmbedder) EmbedDocuments(_ context.Context, texts []string
 func (d *deterministicEmbedder) Dimension() int { return 2 }
 func (d *deterministicEmbedder) DimensionWithContext(context.Context) (int, error) {
 	return 2, nil
+}
+
+// TestMergeUserInput_Funnel2Requires3CrossCheck ②候选须与③抽取交叉验证一致
+// 才采信（2026-11-30 勘误①；②单独高分不采信——防弱相似误归属污染路由/沉淀键；
+// 业界 DST 两阶段：先意图判定、后槽位填充）
+func TestMergeUserInput_Funnel2Requires3CrossCheck(t *testing.T) {
+	base := func(hint func(string) (string, bool)) *FunnelRuntime {
+		return &FunnelRuntime{
+			Components:  []diagnosis.ComponentConfig{{Name: "推送服务", Aliases: []string{"push"}, Description: "推送下发"}},
+			Vecs:        map[string][][]float64{"推送服务": {{1, 0}}},
+			Embedder:    &deterministicEmbedder{},
+			HintInvoker: hint,
+		}
+	}
+	newSt := func() *diagnosis.DiagnosisState {
+		return &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "推送相关"}}
+	}
+
+	// ②高分 + ③一致 → 采信 Component
+	st := newSt()
+	MergeUserInput(context.Background(), st, []string{"推送有问题"}, nil, base(
+		func(string) (string, bool) { return "推送服务", true }))
+	if st.Features.Component != "推送服务" || len(st.Features.Extras) != 0 {
+		t.Fatalf("②+③一致应采信: %+v", st.Features)
+	}
+
+	// ②候选 + ③抽不出 → 不采信 → Extras（宁多勿丢）
+	st = newSt()
+	MergeUserInput(context.Background(), st, []string{"含糊描述"}, nil, base(
+		func(string) (string, bool) { return "", false }))
+	if st.Features.Component != "" || len(st.Features.Extras) != 1 {
+		t.Fatalf("③抽不出不应采信: %+v", st.Features)
+	}
+
+	// ②候选 + ③提及名字与②不同 → 不采信 → Extras
+	st = newSt()
+	MergeUserInput(context.Background(), st, []string{"消息相关问题"}, nil, base(
+		func(string) (string, bool) { return "登录服务", true }))
+	if st.Features.Component != "" || len(st.Features.Extras) != 1 {
+		t.Fatalf("②③不一致不应采信: %+v", st.Features)
+	}
+
+	// ③不可用（HintInvoker nil）→ ②不采信 → Extras
+	st = newSt()
+	MergeUserInput(context.Background(), st, []string{"推送有问题"}, nil, base(nil))
+	if st.Features.Component != "" || len(st.Features.Extras) != 1 {
+		t.Fatalf("③缺失②不应单独采信: %+v", st.Features)
+	}
+
+	// ①别名命中即止：②③均不跑（HintInvoker 不应被调用）
+	st = newSt()
+	invoked := false
+	rt := base(func(string) (string, bool) { invoked = true; return "推送服务", true })
+	MergeUserInput(context.Background(), st, []string{"push"}, rt.Components, rt)
+	if st.Features.Component != "推送服务" || invoked {
+		t.Fatalf("①命中即止: %+v invoked=%v", st.Features, invoked)
+	}
 }
