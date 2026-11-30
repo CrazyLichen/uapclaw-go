@@ -4,6 +4,7 @@ package processcli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -149,6 +150,19 @@ func (s *DuplexJSONLSuite) TestRunJsonl_问答闭环() {
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, ok := w.(http.Flusher)
 		s.Require().True(ok)
+		// 模态探测请求（23.7 read_file 图片探测异步发出）按内容识别直接应答，
+		// 不消耗脚本计数——否则 ask_user 台本被探测吃掉，agent 首轮拿不到工具调用。
+		if body, rerr := io.ReadAll(r.Body); rerr == nil &&
+			bytes.Contains(body, []byte("What color is this image")) {
+			for _, frame := range []string{
+				`data: {"choices":[{"index":0,"delta":{"content":"no"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+				"data: [DONE]",
+			} {
+				_, _ = fmt.Fprintln(w, frame)
+				flusher.Flush()
+			}
+			return
+		}
 		if reqCount.Add(1) == 1 {
 			askArgs := strings.ReplaceAll(`{"query":"继续吗"}`, `"`, `\"`)
 			for _, frame := range []string{
@@ -202,6 +216,7 @@ func (s *DuplexJSONLSuite) TestRunJsonl_问答闭环() {
 		"UAPCLAW_CONFIG=",
 		"UAPCLAW_DATA_DIR="+dataDir,
 		"UAPCLAW_CONFIG_YAML="+filepath.Join(dataDir, "config", "config.yaml"),
+		"LOG_LEVEL=debug",
 	)
 	cmd.Env = env
 	stdin, stdinErr := cmd.StdinPipe()
@@ -273,10 +288,6 @@ func (s *DuplexJSONLSuite) TestRunJsonl_问答闭环() {
 	}
 
 	s.Require().NotNil(last, "未收到终态 result；stdout 记录=%d", len(records))
-	// 临时调试：打印终态记录全文
-	dbg, _ := json.MarshalIndent(last, "", "  ")
-	fmt.Println("DEBUG final result:", string(dbg))
-	fmt.Println("DEBUG stderr:", stderrBuf.String())
 	s.Equal(0, exitCode, "问答闭环应正常退出 0")
 	s.Equal("completed", last["status"], "终态 status 对齐 Python RunStatus.COMPLETED")
 	s.Equal(2, int(reqCount.Load()), "假模型应被调用两次（提问轮 + 应答轮）")
