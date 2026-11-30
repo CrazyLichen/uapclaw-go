@@ -589,9 +589,15 @@ func TestBackground_正常后台仍返回pid(t *testing.T) {
 	h.KillProcessTree()
 }
 
-// TestDrainStderr_上限 验证超长 stderr 被截断并标注
-func TestDrainStderr_上限(t *testing.T) {
-	got := drainStderr(strings.NewReader(strings.Repeat("x", 20000)), 8192)
+// TestLimitedBuffer_上限 验证超限截断并持续消费（不阻塞子进程写端）
+func TestLimitedBuffer_上限(t *testing.T) {
+	b := &limitedBuffer{limit: 8192}
+	payload := strings.Repeat("x", 20000)
+	n, err := b.Write([]byte(payload))
+	if err != nil || n != len(payload) {
+		t.Fatalf("应完整消费写入量，n=%d err=%v", n, err)
+	}
+	got := b.String()
 	if len(got) > 8300 {
 		t.Fatalf("保留量应受 8192 限制，实际 %d", len(got))
 	}
@@ -600,29 +606,22 @@ func TestDrainStderr_上限(t *testing.T) {
 	}
 }
 
-// TestDrainStderr_空输入 验证无 stderr 时返回空串
-func TestDrainStderr_空输入(t *testing.T) {
-	if got := drainStderr(strings.NewReader(""), 8192); got != "" {
+// TestLimitedBuffer_空输入 验证无 stderr 时返回空串
+func TestLimitedBuffer_空输入(t *testing.T) {
+	b := &limitedBuffer{limit: 8192}
+	if _, err := b.Write(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.String(); got != "" {
 		t.Fatalf("空输入应返回空串，实际 %q", got)
 	}
 }
 
-// TestDrainStderr_裁剪空白 验证首尾空白被去除
-func TestDrainStderr_裁剪空白(t *testing.T) {
-	if got := drainStderr(strings.NewReader("  hello  \n"), 8192); got != "hello" {
+// TestLimitedBuffer_裁剪空白 验证首尾空白被去除
+func TestLimitedBuffer_裁剪空白(t *testing.T) {
+	b := &limitedBuffer{limit: 8192}
+	_, _ = b.Write([]byte("  hello  \n"))
+	if got := b.String(); got != "hello" {
 		t.Fatalf("应裁剪空白，实际 %q", got)
-	}
-}
-
-// TestCollectBackgroundStderr_超时返回空 验证管道不关闭时按等待窗返回
-func TestCollectBackgroundStderr_超时返回空(t *testing.T) {
-	ch := make(chan string, 1)
-	done := make(chan struct{})
-	start := time.Now()
-	if got := collectBackgroundStderr(ch, done, 50*time.Millisecond); got != "" {
-		t.Fatalf("超时应返回空串，实际 %q", got)
-	}
-	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-		t.Fatalf("应在等待窗附近返回，实际耗时 %v", elapsed)
 	}
 }
