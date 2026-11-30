@@ -59,10 +59,12 @@ func newTestIntentNode(t *testing.T) *IntentNode {
 	return NewIntentNodeComponent(cfg, nil, nil)
 }
 
+// testProblemInput 节点输入契约（map 形态，ProblemInput 的 JSON 形态——
+// 用户拍板 2026-11-30：runner 归一化后按指定 map 传参，两端通用）
 func testProblemInput() map[string]any {
-	return map[string]any{"problem_input": &ProblemInput{
-		Title:       "收不到消息",
-		Description: "发送消息后无任何响应，高峰期必现",
+	return map[string]any{"problem_input": map[string]any{
+		"title":       "收不到消息",
+		"description": "发送消息后无任何响应，高峰期必现",
 	}}
 }
 
@@ -350,10 +352,10 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 	}
 	node := NewIntentNodeComponent(LoadWorkflowConfig(t.TempDir()), NewVisionExtractor(visionModel), fr)
 	sess := newIntentTestSession(t)
-	inputs := map[string]any{"problem_input": &ProblemInput{
-		Title:       "推送失败",
-		Description: "消息推送 500",
-		Attachments: []ProblemAttachment{{Kind: "image", Path: img, Filename: "error.png", MimeType: "image/png"}},
+	inputs := map[string]any{"problem_input": map[string]any{
+		"title":       "推送失败",
+		"description": "消息推送 500",
+		"attachments": []map[string]any{{"kind": "image", "path": img, "filename": "error.png", "mime_type": "image/png"}},
 	}}
 	// 挂起（组件未归属：Symptom 不含"推送"？——含！漏斗②只对恢复输入跑，首跑不走漏斗）
 	func() {

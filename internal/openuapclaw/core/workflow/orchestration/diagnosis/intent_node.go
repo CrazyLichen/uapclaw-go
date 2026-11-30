@@ -4,6 +4,7 @@ package diagnosis
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -69,20 +70,24 @@ func NewIntentNodeComponent(cfg *WorkflowConfig, vision *VisionExtractor, funnel
 // 恢复信箱：sess.InteractWithResult 首调 PanicGraphInterrupt 挂起（questioner
 // comp.go:635 同款），恢复后返回用户应答 → MergeUserInput 归并 → 重判。
 func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *session.NodeSessionFacade) (map[string]any, error) {
-	st, fresh, err := n.loadOrCreateState(sess, inputs)
+	pi, err := parseProblemInput(inputs)
+	if err != nil {
+		return nil, err
+	}
+	st, fresh, err := n.loadOrCreateState(sess, pi)
 	if err != nil {
 		return nil, err
 	}
 	// ②特征归集（首跑一次，挂起恢复不重跑视觉抽取）：Symptom 已在装载时合成；
 	// 本步做附件预处理（仅图片；document 只取元信息进查询合成，不解析）
 	if fresh {
-		n.collectFeatures(ctx, st, inputs)
+		n.collectFeatures(ctx, st, pi)
 	}
 	for {
 		// ④就绪判定（零生成式）
 		if IsReady(st) || st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit {
 			// ⑤QueryText 合成（就绪路径；超限放行路径同样合成——空字段跳过）
-			st.QueryText = BuildQueryText(st, problemAttachments(inputs))
+			st.QueryText = BuildQueryText(st, pi.Attachments)
 			n.saveState(sess, st)
 			ready := IsReady(st)
 			logger.Info(logComponent).
@@ -108,14 +113,40 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// parseProblemInput 节点输入契约解析（用户拍板 2026-11-30：单一 map 契约——
+// runner 归一化后按指定 map 传参，图编排直连链经 io_state 透传同形态，两端通用；
+// io_state/checkpoint 均 JSON 友好载体，指针经往返退化故不收指针）。
+// 契约：inputs["problem_input"] = map[string]any{
+//   "title": string, "description": string,
+//   "attachments": []map{kind,filename,path,mime_type,size_bytes}, "problem_id": string,
+// }（即 ProblemInput 的 JSON 形态）。
+func parseProblemInput(inputs map[string]any) (*ProblemInput, error) {
+	raw, ok := inputs[problemInputKey]
+	if !ok || raw == nil {
+		return nil, fmt.Errorf("intent node: 缺少 problem_input（首跑必传）")
+	}
+	pi := &ProblemInput{}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil, fmt.Errorf("intent node: problem_input 序列化失败: %w", err)
+	}
+	if err := json.Unmarshal(data, pi); err != nil {
+		return nil, fmt.Errorf("intent node: problem_input 形态不符（应为 ProblemInput JSON 形态 map）: %w", err)
+	}
+	if err := pi.Validate(); err != nil {
+		return nil, fmt.Errorf("intent node: %w", err)
+	}
+	return pi, nil
+}
+
 // loadOrCreateState 状态装载：comp state（挂起恢复可见，CommitCmp 保证）。
 // 值形态两收：内存路径为 *DiagnosisState；checkpoint 恢复路径经 JSON 往返为
-// map（FromMap 还原）——questioner Serialize 同款持久化纪律。皆缺 → 从 inputs
-// 的 ProblemInput 新建（首跑）。
+// map（FromMap 还原）——questioner Serialize 同款持久化纪律。皆缺 → 从
+// ProblemInput 新建（首跑，Validate 已在 parseProblemInput 完成）。
 // 决议 22 修订（2026-11-30）：不再双写 global——跨节点流转走节点返回值 →
 // 引擎 postInvoke 自动写 io_state（vertex.go:1374-1375），下游经
 // GetOutputs/inputsSchema 消费；global 更新不被 CommitCmp/Dump 提交链覆盖。
-func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, inputs map[string]any) (*DiagnosisState, bool, error) {
+func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *ProblemInput) (*DiagnosisState, bool, error) {
 	if v, err := sess.GetState(state.StringKey(diagnosisStateKey)); err == nil && v != nil {
 		if m, ok := v.(map[string]any); ok {
 			if st := FromMap(m); st != nil {
@@ -125,18 +156,6 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, inputs m
 		if st, ok := v.(*DiagnosisState); ok {
 			return st, false, nil
 		}
-	}
-	// 首跑：从 ProblemInput 新建（31.1 Validate 必填校验已在上游完成）。
-	// runner 链传 problem_input 指针；图编排直连链（31.9 装配）上游 Start 经
-	// io_state 传入 title/description 字段 → 就地归一化构造（runner 归一化同款）。
-	pi, _ := inputs[problemInputKey].(*ProblemInput)
-	if pi == nil {
-		title, _ := inputs["title"].(string)
-		desc, _ := inputs["description"].(string)
-		if strings.TrimSpace(title) == "" {
-			return nil, false, fmt.Errorf("intent node: 缺少 problem_input / title（首跑必传）")
-		}
-		pi = &ProblemInput{Title: title, Description: desc}
 	}
 	// ②特征归集·人工池：Symptom = title+description 归一化原貌（零提取，spec §3 第 2 条）
 	return &DiagnosisState{
@@ -149,8 +168,8 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, inputs m
 // collectFeatures 特征归集（首跑）：Symptom 已在 loadOrCreateState 合成；
 // 本步做附件预处理（仅 Kind=image → 视觉抽取；document 只取元信息进查询合成，
 // 不解析——日志分析归 AgentNode）。
-func (n *IntentNode) collectFeatures(ctx context.Context, st *DiagnosisState, inputs map[string]any) {
-	atts := problemAttachments(inputs)
+func (n *IntentNode) collectFeatures(ctx context.Context, st *DiagnosisState, pi *ProblemInput) {
+	atts := pi.Attachments
 	if n.vision == nil || len(atts) == 0 {
 		return
 	}
@@ -185,15 +204,6 @@ func (n *IntentNode) componentList() []ComponentConfig {
 		return n.funnel.Components
 	}
 	return n.cfg.Components
-}
-
-// problemAttachments 从 inputs 取附件引用（缺省空）。
-func problemAttachments(inputs map[string]any) []ProblemAttachment {
-	pi, ok := inputs[problemInputKey].(*ProblemInput)
-	if !ok || pi == nil {
-		return nil
-	}
-	return pi.Attachments
 }
 
 // ExtractUserAnswer 恢复队列元素 → 归并文本段列表（用户拍板 2026-11-30：
