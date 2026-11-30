@@ -10,6 +10,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -86,10 +87,7 @@ func NewBusinessKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 //	agent            business 无命中/超限 → 放行 AgentNode
 func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	sess *session.NodeSessionFacade) (map[string]any, error) {
-	st, err := loadState(inputs)
-	if err != nil {
-		return nil, err
-	}
+	st := n.loadOrCreateState(sess, inputs)
 	rewritten := false // 改写重查每轮判定最多一次（防闩锁+失败降级的无限循环）
 	scope := n.scope()
 	for {
@@ -198,22 +196,50 @@ func (n *KBSearchNode) scope() diagstate.DiagnosisScope {
 	return diagstate.ScopeBusiness
 }
 
-// loadState 节点状态装载：inputs["diagnosis_state"]（IntentNode io_state 透传）
-// 经 JSON 往返还原；缺失 → 空状态（QueryText 空，检索照跑兜底）
-func loadState(inputs map[string]any) (*diagstate.DiagnosisState, error) {
+// loadState 节点状态装载：inputs["diagnosis_state"]（图编排 ${src.diagnosis_state}
+// 映射透传）经 JSON 往返还原；缺失 → nil（loadOrCreateState 回落空状态）
+func loadState(inputs map[string]any) *diagstate.DiagnosisState {
 	raw, ok := inputs["diagnosis_state"]
 	if !ok || raw == nil {
-		return &diagstate.DiagnosisState{}, nil
+		return nil
 	}
 	data, err := json.Marshal(raw)
 	if err != nil {
-		return nil, fmt.Errorf("kbsearch node: diagnosis_state 序列化失败: %w", err)
+		logger.Warn(logComponentNode).
+			Err(err).
+			Msg("kbsearch load state: marshal upstream diagnosis_state failed")
+		return nil
 	}
 	st := &diagstate.DiagnosisState{}
 	if err := json.Unmarshal(data, st); err != nil {
-		return nil, fmt.Errorf("kbsearch node: diagnosis_state 形态不符: %w", err)
+		logger.Warn(logComponentNode).
+			Err(err).
+			Msg("kbsearch load state: upstream diagnosis_state shape mismatch")
+		return nil
 	}
-	return st, nil
+	return st
+}
+
+// loadOrCreateState 状态装载（对齐 IntentNode 同名纪律：comp state 优先——
+// 挂起恢复重放时 inputs 经映射拿到的是上游 io_state 陈旧快照（判别轮数回退，
+// 引导多轮挂起永不收敛），自身 comp state 才是最新（saveState 已提交）；
+// 首跑 comp state 缺失时回落 inputs 映射（图编排上游透传）。
+func (n *KBSearchNode) loadOrCreateState(sess *session.NodeSessionFacade,
+	inputs map[string]any) *diagstate.DiagnosisState {
+	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
+		ws.CommitCmp()
+	}
+	if v, err := sess.GetState(state.StringKey(diagstate.StateKey())); err == nil && v != nil {
+		if m, ok := v.(map[string]any); ok {
+			if st := diagstate.FromMap(m); st != nil {
+				return st
+			}
+		}
+	}
+	if st := loadState(inputs); st != nil {
+		return st
+	}
+	return &diagstate.DiagnosisState{}
 }
 
 // saveState 写 comp state（挂起恢复可见；Serialize 纯数据 map，questioner 同款）
