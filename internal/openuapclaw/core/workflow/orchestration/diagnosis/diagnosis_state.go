@@ -58,8 +58,28 @@ type DiagnosisState struct {
 	HitDocIDs []string `json:"hit_doc_ids,omitempty"`
 	// QueryText IntentNode 合成的检索查询
 	QueryText string `json:"query_text"`
-	// Trail 各节点检索/结论摘要（YAGNI 可缓，供沉淀文档正文与最终展示拼装）
+	// Trail 各节点检索/结论摘要（31.4 启用：各节点追加决策凭据，SettleNode 沉淀
+	// 文档正文与最终展示拼装——原"YAGNI 可缓"，spec 31.4 §5 决议 G-31-4-6）
 	Trail []string `json:"trail,omitempty"`
+	// RecallCandidates 本轮召回候选（KBSearchNode 写；跨挂起周期可见——checkpointer
+	// 只落图状态，直传消息有丢失风险，spec 31.4 §2.1 决议方案A）
+	RecallCandidates []RootCauseCandidate `json:"recall_candidates,omitempty"`
+	// RewriteLatched 查询改写闩锁（触发一次后本会话持续走改写路径直到终态，
+	// 防"改写→单向→再评估→再改写"抖动，spec 31.4 §4.2）
+	RewriteLatched bool `json:"rewrite_latched,omitempty"`
+}
+
+// RootCauseCandidate 召回候选（KBSearchNode 每轮检索写入，31.4 引导/改写/重检索
+// 消费；分组=检索侧按三元组链"表象→根因类别"字段确定性聚合，无聚类算法——spec 31.4 §2.1）。
+type RootCauseCandidate struct {
+	// RootCause 根因类别（三元组链节点）
+	RootCause string `json:"root_cause"`
+	// HitCount 历史命中次数（判别问题文案的"命中次数提示"输入）
+	HitCount int `json:"hit_count"`
+	// Discriminative 区分性特征（历史四元组沉淀）
+	Discriminative []string `json:"discriminative,omitempty"`
+	// CaseSummary 案例摘要（供渲染，不进判别）
+	CaseSummary string `json:"case_summary,omitempty"`
 }
 
 // MachineFindings 附件机器提取池（IntentNode 视觉抽取产出，与人工池 Extras 分立——

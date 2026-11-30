@@ -101,3 +101,33 @@ func TestMachineFindingsCarriedBySerialize(t *testing.T) {
 		t.Fatalf("机器池未随 Serialize 往返: %+v", back)
 	}
 }
+
+// TestDiagnosisState_SerializeGuidanceFields 31.4 新字段 JSON 往返（checkpointer
+// 持久化路径：Serialize→FromMap 后强类型字段无损）。
+func TestDiagnosisState_SerializeGuidanceFields(t *testing.T) {
+	st := &DiagnosisState{
+		Features:       DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"},
+		GuidanceRounds: 1,
+		RecallCandidates: []RootCauseCandidate{
+			{RootCause: "下游限流", HitCount: 12, Discriminative: []string{"仅高峰期"}, CaseSummary: "案例A"},
+			{RootCause: "证书过期", HitCount: 5},
+		},
+		RewriteLatched: true,
+	}
+	got := FromMap(st.Serialize())
+	if got == nil || got.RewriteLatched != true || got.GuidanceRounds != 1 {
+		t.Fatalf("标量字段往返: %+v", got)
+	}
+	if len(got.RecallCandidates) != 2 || got.RecallCandidates[0].RootCause != "下游限流" ||
+		got.RecallCandidates[0].HitCount != 12 || len(got.RecallCandidates[0].Discriminative) != 1 {
+		t.Fatalf("候选往返: %+v", got.RecallCandidates)
+	}
+}
+
+// TestDiagnosisState_FromMapLegacyNoNewFields 旧 checkpoint（无新字段）恢复零值安全。
+func TestDiagnosisState_FromMapLegacyNoNewFields(t *testing.T) {
+	st := FromMap(map[string]any{"scope": "history", "features": map[string]any{"symptom": "x", "component": "y"}})
+	if st == nil || st.RewriteLatched || len(st.RecallCandidates) != 0 {
+		t.Fatalf("旧态恢复: %+v", st)
+	}
+}
