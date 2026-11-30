@@ -42,8 +42,13 @@ jobs:
 
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表
+          for i in 1 2 3; do
+            sudo apt-get update && \
+            sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
+            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+          done
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -99,8 +104,13 @@ jobs:
 
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表
+          for i in 1 2 3; do
+            sudo apt-get update && \
+            sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
+            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+          done
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -161,8 +171,13 @@ jobs:
 
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表
+          for i in 1 2 3; do
+            sudo apt-get update && \
+            sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
+            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+          done
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -208,8 +223,13 @@ jobs:
 
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表
+          for i in 1 2 3; do
+            sudo apt-get update && \
+            sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
+            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+          done
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
