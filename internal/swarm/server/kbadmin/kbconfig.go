@@ -2,6 +2,8 @@ package kbadmin
 
 import (
 	"encoding/json"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -41,6 +43,42 @@ type KBConfig struct {
 	Enhance EnhanceConfig `json:"enhance"`
 	// Retrieval 检索默认参数（30.6b：KB config 级默认，请求级可覆盖）
 	Retrieval RetrievalDefaults `json:"retrieval"`
+	// Rerank 重排序 per-KB 配置（31.5a 拍板 8：per-KB 显式 > 全局默认 > 未配置不启用）
+	Rerank RerankConfig `json:"rerank"`
+}
+
+// RerankConfig per-KB rerank 配置（与 EmbeddingEndpointConfig 同构；空段回落全局默认）
+type RerankConfig struct {
+	// APIKey API 密钥
+	APIKey string `json:"api_key"`
+	// BaseURL 服务端点地址
+	BaseURL string `json:"base_url"`
+	// Model 模型名称
+	Model string `json:"model"`
+}
+
+// ParseOption ParseKBConfig 可选项（注入全局默认回落源）
+type ParseOption func(*parseOptions)
+
+// parseOptions ParseKBConfig 内部选项
+type parseOptions struct {
+	globalEmbed  config.GlobalEndpoint
+	globalRerank config.GlobalEndpoint
+	globalSet    bool
+}
+
+// WithGlobalEndpoint 注入全局 embed/rerank 默认（31.5a：per-KB 未配时回落）
+func WithGlobalEndpoint(embed, rerank config.GlobalEndpoint) ParseOption {
+	return func(o *parseOptions) {
+		o.globalEmbed = embed
+		o.globalRerank = rerank
+		o.globalSet = true
+	}
+}
+
+// ResolveRerankEnabled 三项配齐即启用 rerank（31.5a 拍板 8：无开关概念，配置存在性即开关）
+func ResolveRerankEnabled(r RerankConfig) bool {
+	return r.APIKey != "" && r.BaseURL != "" && r.Model != ""
 }
 
 // RetrievalDefaults 检索默认参数（30.6b spec §3：KB config 级默认，请求级可覆盖）
@@ -106,8 +144,13 @@ type EmbeddingEndpointConfig struct {
 // boolPtr 布尔指针助手（检索段默认值构造）
 func boolPtr(v bool) *bool { return &v }
 
-// ParseKBConfig 解析 config_json；空/坏 JSON 回退默认（防御性：坏配置不让管理面挂死）
-func ParseKBConfig(raw string) KBConfig {
+// ParseKBConfig 解析 config_json；空/坏 JSON 回退默认（防御性：坏配置不让管理面挂死）。
+// opts 可注入全局 embed/rerank 默认（31.5a：per-KB 未配项逐项回落）。
+func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
+	o := &parseOptions{}
+	for _, fn := range opts {
+		fn(o)
+	}
 	cfg := KBConfig{
 		MaxFileMB: defaultMaxFileMB,
 		Chunker: ChunkerConfig{Type: defaultChunkerType,
@@ -117,11 +160,11 @@ func ParseKBConfig(raw string) KBConfig {
 			UseGeneratedQuestions: boolPtr(true)},
 	}
 	if raw == "" {
-		return cfg
+		return applyGlobalFallback(cfg, o)
 	}
 	var parsed KBConfig
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return cfg
+		return applyGlobalFallback(cfg, o)
 	}
 	if parsed.MaxFileMB > 0 {
 		cfg.MaxFileMB = parsed.MaxFileMB
@@ -137,6 +180,9 @@ func ParseKBConfig(raw string) KBConfig {
 	}
 	if parsed.Embedding.Provider != "" {
 		cfg.Embedding = parsed.Embedding
+	}
+	if parsed.Rerank != (RerankConfig{}) {
+		cfg.Rerank = parsed.Rerank
 	}
 	if parsed.Store.Provider != "" {
 		cfg.Store = parsed.Store
@@ -179,6 +225,33 @@ func ParseKBConfig(raw string) KBConfig {
 				}
 			}
 		}
+	}
+	// rerank/embedding 段：31.5a 双层配置——per-KB 显式 > 全局默认（逐项回落）
+	return applyGlobalFallback(cfg, o)
+}
+
+// applyGlobalFallback per-KB 未配项逐项回落全局默认（31.5a 拍板 8）。
+func applyGlobalFallback(cfg KBConfig, o *parseOptions) KBConfig {
+	if !o.globalSet {
+		return cfg
+	}
+	if cfg.Embedding.APIKey == "" {
+		cfg.Embedding.APIKey = o.globalEmbed.APIKey
+	}
+	if cfg.Embedding.BaseURL == "" {
+		cfg.Embedding.BaseURL = o.globalEmbed.BaseURL
+	}
+	if cfg.Embedding.ModelName == "" {
+		cfg.Embedding.ModelName = o.globalEmbed.Model
+	}
+	if cfg.Rerank.APIKey == "" {
+		cfg.Rerank.APIKey = o.globalRerank.APIKey
+	}
+	if cfg.Rerank.BaseURL == "" {
+		cfg.Rerank.BaseURL = o.globalRerank.BaseURL
+	}
+	if cfg.Rerank.Model == "" {
+		cfg.Rerank.Model = o.globalRerank.Model
 	}
 	return cfg
 }
