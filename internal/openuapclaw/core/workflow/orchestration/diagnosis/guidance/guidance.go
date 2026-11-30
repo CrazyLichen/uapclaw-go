@@ -212,13 +212,14 @@ func rootCauseDigest(cands []diagnosis.RootCauseCandidate) string {
 	return strings.Join(parts, ", ")
 }
 
-// asString 值转字符串（nil 安全；与 intent 子包同名助手语义一致——跨子包不可
-// 引用非导出，此处为子包边界副本）
+// asString 值转字符串（nil 安全；转换语义委托公共 llmjson.ForceString——
+// 对齐 Python _force_string，不子包私抄转换逻辑；nil→"" 是卡载荷契约，
+// ForceString 对 nil 走 fmt.Sprint 会得 "<nil>"，故前置守卫）
 func asString(v any) string {
-	if s, ok := v.(string); ok {
-		return s
+	if v == nil {
+		return ""
 	}
-	return ""
+	return llmjson.ForceString(v)
 }
 
 // asBool 值转 bool（非 bool 形态回落 false——卡默认单选）

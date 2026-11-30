@@ -155,12 +155,14 @@ func (v *VisionExtractor) extractOne(ctx context.Context, att diagnosis.ProblemA
 	return llmjson.SchemaRepair(m, VisionJSONSchema)
 }
 
-// asString 值转字符串（nil 安全）
+// asString 值转字符串（nil 安全；转换语义委托公共 llmjson.ForceString——
+// 对齐 Python _force_string，不子包私抄转换逻辑；nil→"" 为视觉抽取契约，
+// ForceString 对 nil 走 fmt.Sprint 会得 "<nil>"，故前置守卫）
 func asString(v any) string {
-	if s, ok := v.(string); ok {
-		return s
+	if v == nil {
+		return ""
 	}
-	return ""
+	return llmjson.ForceString(v)
 }
 
 // asStringSlice 值转字符串列表（元素非字符串 fmt 化，nil 丢弃）
