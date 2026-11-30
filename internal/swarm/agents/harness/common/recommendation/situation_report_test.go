@@ -8,9 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 )
 
 // ──────────────────────────── 会话目录构造辅助 ────────────────────────────
@@ -711,13 +714,29 @@ func TestReadLocalReportWithDeadline_共享在飞读取(t *testing.T) {
 		readReportMu.Unlock()
 	})
 
+	// 人工构造在飞读取：两 waiter 加入同一在飞实例后再收敛——
+	// 原双协程直接并发在 CI 慢调度下可能串行（#1 完整收敛后 #2 才入场，
+	// 各自独立读取指针必不同）；共享语义本身与真实扫描时长无关，
+	// 白盒构造在飞态可确定性验证「后到 waiter 加入当前读取并共享结果」。
+	shared := &SituationReport{RecommendationHistorySummary: "（无推荐历史）"}
+	key := workspace.AgentSessionsDir() + "|20|" + defaultScanModePrefix
+	inFlight := &inFlightReportRead{key: key, done: make(chan struct{})}
+	readReportMu.Lock()
+	readReportState = inFlight
+	readReportMu.Unlock()
+
 	done := make(chan *SituationReport, 2)
 	for i := 0; i < 2; i++ {
 		go func() {
 			done <- readLocalReportWithDeadline(context.Background(), 20, defaultScanModePrefix)
 		}()
 	}
+	// 等 waiter 均已加入在飞读取（阻塞在 done 上）再收敛
+	time.Sleep(100 * time.Millisecond)
+	inFlight.report = shared
+	close(inFlight.done)
 	first, second := <-done, <-done
+	assert.Same(t, first, second, "并发 waiter 应共享同一次本地读取结果")
 	// 两次结果应来自同一次读取（同为 nil 或指针相同）
 	if first == nil && second == nil {
 		return

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session/lifecycle"
 )
 
@@ -97,8 +98,19 @@ func (m *stubMailbox) has(call string) bool {
 // setupRoot 建独立数据根并注入环境。
 func setupRoot(t *testing.T) string {
 	t.Helper()
-	root := t.TempDir()
+	// 不用 t.TempDir()：收尾协程（finalize 重试预算内最后一次
+	// saveCleanupFailure 等）可能在测试退出后仍向 operations 目录写盘，
+	// TempDir 的 RemoveAll 与写盘竞速（CI 实证「directory not empty」）；
+	// 改非登记目录 + 测试结束兜底删除（尽力清，失败不影响结论）。
+	root, err := os.MkdirTemp("", "session-archive-*")
+	if err != nil {
+		t.Fatalf("建隔离根失败: %v", err)
+	}
 	t.Setenv("UAPCLAW_DATA_DIR", root)
+	t.Cleanup(func() {
+		pathutil.ResetCache()
+		_ = os.RemoveAll(root)
+	})
 	return filepath.Join(root, "agent")
 }
 
