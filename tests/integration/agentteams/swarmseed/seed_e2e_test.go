@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/external"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm"
@@ -89,7 +90,9 @@ func (s *SwarmSeedSuite) TestExternalcli消费端吃到重建context() {
 	for _, dir := range extraDirs {
 		s.NotEqual("/proj/cli", dir, "project_dir==cwd 不应重复入 extra_dirs")
 	}
-	s.Contains(extraDirs, "/root/.uapclaw/.agent_teams/pay/team-workspace",
+	// 家目录不得硬编码：CI（/home/runner）与本地（/root）不同，
+	// 从生产路径助手派生（TeamWorkspaceDir 单一真相源）。
+	s.Contains(extraDirs, agent_teams.TeamWorkspaceDir("pay"),
 		"team_workspace 应入 extra_dirs（无项目共享面）")
 }
 
