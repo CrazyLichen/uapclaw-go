@@ -94,6 +94,14 @@ tests/integration/agentcore/workflow_loop_comp
 # 不可能达 ≥3 二级子系统）；测试深度真实（四条端到端真实输入输出），保留为
 # 集成深度用例。2026-11-22 8.20 实施登记。
 
+# 31.3 IntentNode 全链：真实 Workflow.Invoke 挂起（__interaction__ 帧卡形态契约）
+# → InteractiveInput 双形态恢复重放（点卡 map/文本直答 string）→ 超限放行 →
+# End 跨节点 io_state 流转。真实覆盖集中于 openuapclaw/core 单一二级子系统
+# （workflow→graph→session/interaction→orchestration/diagnosis 链路全在 core 下，
+# 结构上不可能达 ≥3 二级子系统）；测试深度真实（三条端到端 Invoke 往返）。
+# 2026-11-30 31.3 实施登记（C. 单模块深度测试，同 workflow_sub_workflow 先例）。
+tests/integration/agentcore/workflow_diagnosis_intent
+
 # ── C. 单模块深度测试（2026-12-24 统一登记，15.24a 门禁收口） ──────────────
 # 背景：b39f7d8d2 顶层目录改名（11-21）后子系统粒度变化，以下目录的覆盖交叉
 # 验证均为 2 个二级子系统（≥30 行/个，覆盖行数真实），不足 ≥3 门槛；改名批仅

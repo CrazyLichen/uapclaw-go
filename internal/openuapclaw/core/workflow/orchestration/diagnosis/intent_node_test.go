@@ -66,18 +66,24 @@ func testProblemInput() map[string]any {
 	}}
 }
 
-// readNodeState 从 comp state 读回诊断状态（挂起恢复可见路径）
+// readNodeState 从 comp state 读回诊断状态（挂起恢复可见路径；Serialize 存
+// map 形态，FromMap 还原）
 func readNodeState(t *testing.T, sess *session.NodeSessionFacade) *DiagnosisState {
 	t.Helper()
-	v, err := sess.GetState(state.StringKey(diagnosisGraphStateKey))
+	v, err := sess.GetState(state.StringKey(diagnosisStateKey))
 	if err != nil || v == nil {
 		t.Fatalf("节点状态缺失: %v %v", v, err)
 	}
-	st, ok := v.(*DiagnosisState)
-	if !ok {
-		t.Fatalf("状态类型不符: %T", v)
+	if m, ok := v.(map[string]any); ok {
+		if st := FromMap(m); st != nil {
+			return st
+		}
 	}
-	return st
+	if st, ok := v.(*DiagnosisState); ok {
+		return st
+	}
+	t.Fatalf("状态形态不符: %T", v)
+	return nil
 }
 
 // assertGraphInterrupt 断言 err 链含 *pregel.GraphInterrupt
@@ -111,7 +117,9 @@ func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer strin
 	ws.CommitCmp()
 }
 
-// executeForTest 模拟首跑挂起（捕获 panic）+ 变更状态（模拟外部流转），供恢复用例预置
+// executeForTest 模拟首跑挂起（捕获 panic）+ 变更状态（模拟外部流转），供恢复用例
+// 预置。saveState 落在暂存层，GetState 只读已提交层——提交对齐生产时序（挂起
+// commitCMP / 节点完成引擎 Commit），测试显式 CommitCmp。
 func (n *IntentNode) executeForTest(t *testing.T, sess *session.NodeSessionFacade, inputs map[string]any, mutate func(*DiagnosisState)) {
 	t.Helper()
 	func() {
@@ -121,6 +129,11 @@ func (n *IntentNode) executeForTest(t *testing.T, sess *session.NodeSessionFacad
 	st := readNodeState(t, sess)
 	mutate(st)
 	n.saveState(sess, st)
+	ws, ok := sess.InnerNodeSession().State().(state.WorkflowState)
+	if !ok {
+		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
+	}
+	ws.CommitCmp()
 }
 
 // ──────────────────────────── 用例 ────────────────────────────
@@ -244,27 +257,71 @@ func TestIntentNode_ResumeAgainNotReady(t *testing.T) {
 	}
 }
 
-// TestIntentNode_BuildIntentCard 卡形态：组件项带清单 options + custom_input 入口
+// TestIntentNode_BuildIntentCard 卡形态：options 为 [{label, description}] map
+// 形态（converter 契约 helpers.go:282-291，字符串选项会被丢弃）；Other 由
+// converter 自动追加不在此自造
 func TestIntentNode_BuildIntentCard(t *testing.T) {
+	ctx := context.Background()
 	st := &DiagnosisState{Features: DiagnosisFeatures{Symptom: "s"}}
-	card := buildIntentCard(st, nil)
+	card := buildIntentCard(ctx, st, newTestComponents(), nil)
 	qs := card["questions"].([]map[string]any)
 	if len(qs) != 1 {
 		t.Fatalf("只缺组件一项: %v", qs)
 	}
 	q := qs[0]
-	opts := q["options"].([]string)
-	if len(opts) != 1 || opts[0] != customOptionLabel {
-		t.Fatalf("空清单仅 custom 入口: %v", opts)
+	opts := q["options"].([]map[string]any)
+	if len(opts) != 2 || opts[0]["label"] != "推送服务" || opts[0]["description"] != "推送下发" {
+		t.Fatalf("清单回落 cfg.Components: %v", opts)
 	}
-	if q["custom_input"] != true {
-		t.Fatal("应允许 custom_input")
+	if _, exists := q["custom_input"]; exists {
+		t.Fatal("custom_input 非 converter 契约字段，不应存在")
+	}
+	// funnel 提供向量面 → options 按相似度预排序（清单由调用方 componentList
+	// 收敛后传入：funnel.Components 优先回落 cfg.Components，n.componentList 同款）
+	fr := &FunnelRuntime{
+		Components: []ComponentConfig{{Name: "推送服务", Description: "推送下发"}, {Name: "消息服务"}},
+		Vecs:       map[string][]float64{"推送服务": {1, 0}, "消息服务": {0, 1}},
+		Embedder:   &deterministicEmbedder{},
+	}
+	cardF := buildIntentCard(ctx, st, fr.Components, fr)
+	qf := cardF["questions"].([]map[string]any)[0]
+	optF := qf["options"].([]map[string]any)
+	if len(optF) != 2 || optF[0]["label"] != "推送服务" {
+		t.Fatalf("向量面预排序: %v", optF)
 	}
 	// 组件已归属 → 卡无 questions（不产空卡）
 	st2 := &DiagnosisState{Features: DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
-	card2 := buildIntentCard(st2, nil)
+	card2 := buildIntentCard(ctx, st2, newTestComponents(), nil)
 	if len(card2["questions"].([]map[string]any)) != 0 {
 		t.Fatal("全就绪不应产卡")
+	}
+}
+
+// TestExtractUserAnswer 双形态：点卡 map（answers dict，含 __free_text__ 与多选）
+// 与文本直答 string（对齐聊天模式拍板 2026-11-30）
+func TestExtractUserAnswer(t *testing.T) {
+	// 形态①：点卡 map
+	got := ExtractUserAnswer(map[string]any{"answers": map[string]any{
+		"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务",
+	}})
+	if len(got) != 1 || got[0] != "推送服务" {
+		t.Fatalf("点卡单选: %v", got)
+	}
+	got = ExtractUserAnswer(map[string]any{"answers": map[string]any{
+		"__free_text__": "高峰期才出现",
+		"多问":           []any{"偶发", "仅工作时间"},
+	}})
+	if len(got) != 2 || got[0] != "高峰期才出现" || got[1] != "偶发, 仅工作时间" {
+		t.Fatalf("free_text+多选: %v", got)
+	}
+	// 形态②：文本直答
+	got = ExtractUserAnswer("推送服务")
+	if len(got) != 1 || got[0] != "推送服务" {
+		t.Fatalf("文本直答: %v", got)
+	}
+	// 空值不产出
+	if ExtractUserAnswer(nil) != nil || ExtractUserAnswer("  ") != nil {
+		t.Fatal("空值不产出段")
 	}
 }
 
@@ -328,16 +385,51 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 	}
 }
 
-// TestIntentNode_CardOptionsPreSort funnel 有向量面时卡 options 按相似度预排序 + custom 入口在尾
+// TestIntentNode_CardOptionsPreSort funnel 有向量面时卡 options 按相似度预排序
+// （[{label, description}] 形态；Other 由 converter 自动追加不在 options 内）
 func TestIntentNode_CardOptionsPreSort(t *testing.T) {
 	fr := &FunnelRuntime{
-		Components: []ComponentConfig{{Name: "消息服务"}, {Name: "推送服务"}},
+		Components: []ComponentConfig{{Name: "消息服务"}, {Name: "推送服务", Description: "推送下发"}},
 		Vecs:       map[string][]float64{"推送服务": {1, 0}, "消息服务": {0, 1}},
 		Embedder:   &deterministicEmbedder{},
 	}
 	st := &DiagnosisState{Features: DiagnosisFeatures{Symptom: "推送相关"}} // deterministic → (1,0)
-	opts := cardOptions(st, fr)
-	if len(opts) != 3 || opts[0] != "推送服务" || opts[len(opts)-1] != customOptionLabel {
-		t.Fatalf("预排序+custom 尾部: %v", opts)
+	opts := cardOptions(context.Background(), st, fr.Components, fr)
+	if len(opts) != 2 || opts[0]["label"] != "推送服务" || opts[1]["label"] != "消息服务" {
+		t.Fatalf("预排序: %v", opts)
+	}
+	if opts[0]["description"] != "推送下发" {
+		t.Fatalf("description 透传: %v", opts[0])
+	}
+}
+
+// TestIntentNode_ResumeWithMapAnswer 点卡 map 形态恢复：answers dict 里的组件
+// 选项命中漏斗① → 就绪（点卡主链，runtime 转换产出形态）
+func TestIntentNode_ResumeWithMapAnswer(t *testing.T) {
+	node := newTestIntentNode(t)
+	sess := newIntentTestSession(t)
+	node.executeForTest(t, sess, testProblemInput(), func(st *DiagnosisState) {
+		st.GuidanceRounds = 1
+		node.saveState(sess, st)
+	})
+	// 预置 map 形态恢复应答（runtime buildInteractiveInputFromAnswers 产出形态）
+	sess.UpdateState(map[string]any{interaction.InteractiveInputKey: []any{map[string]any{
+		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务"},
+	}}})
+	ws, ok := sess.InnerNodeSession().State().(state.WorkflowState)
+	if !ok {
+		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
+	}
+	ws.CommitCmp()
+	resumeSess := newResumeFacade(t, sess)
+	res, err := node.Execute(context.Background(), testProblemInput(), resumeSess)
+	if err != nil {
+		t.Fatalf("map 形态恢复不应报错: %v", err)
+	}
+	if res["ready"] != true {
+		t.Fatalf("点卡 map 恢复应就绪: %v", res)
+	}
+	if st := res["diagnosis_state"].(*DiagnosisState); st.Features.Component != "推送服务" {
+		t.Fatalf("组件归属: %+v", st)
 	}
 }

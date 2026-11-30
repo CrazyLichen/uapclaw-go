@@ -6,8 +6,9 @@ import (
 	"testing"
 )
 
-// TestDiagnosisState_图状态映射 唯一映射点 roundtrip（决议 22①：禁 map 魔法键）。
-func TestDiagnosisState_图状态映射(t *testing.T) {
+// TestDiagnosisState_SerializeRoundtrip comp state 序列化边界（questioner Serialize
+// 同款：checkpointer JSON 往返后指针退化为 map，存 Serialize 纯数据 + FromMap 还原）。
+func TestDiagnosisState_SerializeRoundtrip(t *testing.T) {
 	in := &DiagnosisState{
 		Scope: ScopeBusiness,
 		Features: DiagnosisFeatures{
@@ -20,44 +21,52 @@ func TestDiagnosisState_图状态映射(t *testing.T) {
 		QueryText:      "推送 收不到 push",
 		Trail:          []string{"KBSearch: 未命中"},
 	}
-	gs := ToGraphState(in)
-	if len(gs) != 1 {
-		t.Fatalf("图状态应仅一个键承载结构体，实际 %d 键", len(gs))
+	m := in.Serialize()
+	if len(m) == 0 {
+		t.Fatal("Serialize 应产出字段 map")
 	}
-	out, err := FromGraphState(gs)
+	// 模拟 checkpoint JSON 往返：map 经 Marshal/Unmarshal（指针退化路径）
+	blob, err := json.Marshal(m)
 	if err != nil {
-		t.Fatalf("FromGraphState: %v", err)
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	var restored map[string]any
+	if err := json.Unmarshal(blob, &restored); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	out := FromMap(restored)
+	if out == nil {
+		t.Fatal("FromMap 应从退化 map 还原")
 	}
 	if !reflect.DeepEqual(in, out) {
 		t.Fatalf("roundtrip 不等：in=%+v out=%+v", in, out)
 	}
 }
 
-// TestDiagnosisState_序列化边界 checkpointer（JSON）序列化 roundtrip。
-// 注：图状态 map 经 JSON 反解后指针断言会失败，故此处对 *DiagnosisState 单独序列化；
-// 图状态 map 的 JSON 化仅供阅读，不再反解进 FromGraphState。
-func TestDiagnosisState_序列化边界(t *testing.T) {
-	in := &DiagnosisState{Scope: ScopeHistory, GuidanceRounds: 2, QueryText: "q"}
-	blob, err := json.Marshal(in)
-	if err != nil {
-		t.Fatalf("json.Marshal: %v", err)
-	}
-	var out *DiagnosisState
-	if err := json.Unmarshal(blob, &out); err != nil {
-		t.Fatalf("json.Unmarshal: %v", err)
-	}
-	if in.Scope != out.Scope || in.GuidanceRounds != out.GuidanceRounds || in.QueryText != out.QueryText {
-		t.Fatalf("JSON roundtrip 字段漂移：in=%+v out=%+v", in, out)
+// TestDiagnosisState_FromMap_Wrapped 兼容键包裹形态（存的是 {key: fields}）。
+func TestDiagnosisState_FromMap_Wrapped(t *testing.T) {
+	in := &DiagnosisState{Scope: ScopeHistory, GuidanceRounds: 2}
+	out := FromMap(map[string]any{diagnosisStateKey: in.Serialize()})
+	if out == nil || out.GuidanceRounds != 2 || out.Scope != ScopeHistory {
+		t.Fatalf("键包裹形态应还原: %+v", out)
 	}
 }
 
-// TestDiagnosisState_非法图状态 缺键与键值类型不符报错。
-func TestDiagnosisState_非法图状态(t *testing.T) {
-	if _, err := FromGraphState(map[string]any{}); err == nil {
-		t.Fatal("缺键应返回错误")
+// TestDiagnosisState_FromMap_Invalid nil/坏形态返回零值态外处理由调用方判断——
+// 坏 JSON 形态字段不致命（零值态），这里验证 nil 入参与可解析性。
+func TestDiagnosisState_FromMap_Invalid(t *testing.T) {
+	if FromMap(nil) != nil {
+		t.Fatal("nil map 应返回 nil")
 	}
-	if _, err := FromGraphState(map[string]any{diagnosisGraphStateKey: "not-a-state"}); err == nil {
-		t.Fatal("键值类型不符应返回错误")
+	if st := FromMap(map[string]any{"symptom": 123}); st == nil {
+		t.Fatal("类型漂移字段应容忍并产出态")
+	}
+}
+
+// TestStateKey 统一键契约（comp state 与 io_state 共用）。
+func TestStateKey(t *testing.T) {
+	if StateKey() != "diagnosis_state" {
+		t.Fatalf("StateKey = %q", StateKey())
 	}
 }
 
@@ -84,12 +93,11 @@ func TestMachineFindingsJSONRoundtrip(t *testing.T) {
 	}
 }
 
-// TestToGraphStateCarriesMachineFindings 图状态映射携带机器池（唯一映射点不变）。
-func TestToGraphStateCarriesMachineFindings(t *testing.T) {
+// TestMachineFindingsCarriedBySerialize Serialize 携带机器池。
+func TestMachineFindingsCarriedBySerialize(t *testing.T) {
 	st := &DiagnosisState{MachineFindings: MachineFindings{ErrorCodes: []string{"E1"}}}
-	gs := ToGraphState(st)
-	back, err := FromGraphState(gs)
-	if err != nil || len(back.MachineFindings.ErrorCodes) != 1 {
-		t.Fatalf("机器池未随图状态往返: %+v %v", back, err)
+	back := FromMap(map[string]any{diagnosisStateKey: st.Serialize()})
+	if back == nil || len(back.MachineFindings.ErrorCodes) != 1 {
+		t.Fatalf("机器池未随 Serialize 往返: %+v", back)
 	}
 }

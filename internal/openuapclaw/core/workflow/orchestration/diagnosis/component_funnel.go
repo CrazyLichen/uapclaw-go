@@ -123,28 +123,35 @@ type FunnelRuntime struct {
 // ──────────────────────────── 导出函数（追加段）────────────────────────────
 
 // MergeUserInput 恢复输入归并（spec 31.3 §6；点卡应答与裸聊天文本收敛同一入口，
-// 节点不感知入口差异）：文本先漏斗①精确匹配；未中 → 漏斗②（funnel 非 nil 且
-// embedder 可用时）；仍未中 → 追加 Extras（宁多勿丢）。返回是否发生变更。
-func MergeUserInput(st *DiagnosisState, text string, comps []ComponentConfig, funnel *FunnelRuntime) bool {
-	if strings.TrimSpace(NormalizeText(text)) == "" {
-		return false
-	}
-	// 漏斗①：别名精确匹配
-	if name, ok := AliasMatch(text, comps); ok {
-		st.Features.Component = name
-		return true
-	}
-	// 漏斗②：embedding 近邻（歧义/阈值不足 abstain）
-	if funnel != nil && funnel.Embedder != nil {
-		if name, _, _, ok := EmbeddingMatch(context.Background(), text, funnel.Components, funnel.Vecs,
-			funnel.Embedder, funnel.FunnelCfg); ok {
-			st.Features.Component = name
-			return true
+// 节点不感知入口差异——形态拆分在 ExtractUserAnswer 完成这里只收文本段）：
+// 每段先漏斗①精确匹配；未中 → 漏斗②（funnel 非 nil 且 embedder 可用时）；
+// 仍未中 → 追加 Extras（宁多勿丢）。返回是否发生变更。
+func MergeUserInput(st *DiagnosisState, texts []string, comps []ComponentConfig, funnel *FunnelRuntime) bool {
+	changed := false
+	for _, text := range texts {
+		if strings.TrimSpace(NormalizeText(text)) == "" {
+			continue
 		}
+		// 漏斗①：别名精确匹配
+		if name, ok := AliasMatch(text, comps); ok {
+			st.Features.Component = name
+			changed = true
+			continue
+		}
+		// 漏斗②：embedding 近邻（歧义/阈值不足 abstain）
+		if funnel != nil && funnel.Embedder != nil {
+			if name, _, _, ok := EmbeddingMatch(context.Background(), text, funnel.Components, funnel.Vecs,
+				funnel.Embedder, funnel.FunnelCfg); ok {
+				st.Features.Component = name
+				changed = true
+				continue
+			}
+		}
+		// 兜底：自由文本并入 Extras（宁多勿丢）
+		st.Features.Extras = append(st.Features.Extras, NormalizeText(text))
+		changed = true
 	}
-	// 兜底：自由文本并入 Extras（宁多勿丢）
-	st.Features.Extras = append(st.Features.Extras, NormalizeText(text))
-	return true
+	return changed
 }
 
 // ParseComponentHint 漏斗③解析（spec 31.3 §5）：LLM 从 Symptom 抽"疑似组件

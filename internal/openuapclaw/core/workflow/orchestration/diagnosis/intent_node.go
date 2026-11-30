@@ -10,9 +10,9 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
+	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -20,8 +20,6 @@ import (
 const (
 	// problemInputKey 节点输入键（runner 首提传入 ProblemInput）
 	problemInputKey = "problem_input"
-	// customOptionLabel 中断卡组件项"以上都不是"入口（新组件合法入口，人工确认即 governance）
-	customOptionLabel = "以上都不是（请填写）"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -52,11 +50,19 @@ type IntentNodeResult struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewIntentNodeComponent 构造 IntentNode 组件（vision/funnel 允许 nil——降级路径）。
+// InvokeFn 槽承载 execute（8.17 组件基座批入批出钩子，modelContext 诊断链不消费
+// 直传弃用；GraphInterrupt panic 经引擎 vertex.Call recover 转中断 error，
+// questioner 同链）。
 func NewIntentNodeComponent(cfg *WorkflowConfig, vision *VisionExtractor, funnel *FunnelRuntime) *IntentNode {
 	if cfg == nil {
 		cfg = LoadWorkflowConfig("")
 	}
-	return &IntentNode{cfg: cfg, vision: vision, funnel: funnel}
+	n := &IntentNode{cfg: cfg, vision: vision, funnel: funnel}
+	n.InvokeFn = func(ctx context.Context, inputs map[string]any, sess *session.NodeSessionFacade,
+		_ iface.ModelContext) (map[string]any, error) {
+		return n.Execute(ctx, inputs, sess)
+	}
+	return n
 }
 
 // Execute 节点执行体（对齐 questioner invokeEntry 挂起/恢复语义）。
@@ -70,7 +76,7 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 	// ②特征归集（首跑一次，挂起恢复不重跑视觉抽取）：Symptom 已在装载时合成；
 	// 本步做附件预处理（仅图片；document 只取元信息进查询合成，不解析）
 	if fresh {
-		n.collectFeatures(st, inputs)
+		n.collectFeatures(ctx, st, inputs)
 	}
 	for {
 		// ④就绪判定（零生成式）
@@ -90,38 +96,47 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		// → 回退计数；panic 挂起路径计数保留（挂起态携带轮数，spec §3.4）。
 		st.GuidanceRounds++
 		n.saveState(sess, st)
-		ans, err := sess.InteractWithResult(ctx, buildIntentCard(st, n.funnel))
+		ans, err := sess.InteractWithResult(ctx, buildIntentCard(ctx, st, n.componentList(), n.funnel))
 		if err != nil {
 			return nil, err
 		}
 		st.GuidanceRounds--
 		// 恢复归并：点卡应答与裸聊天文本收敛同一入口（节点不感知入口差异）
-		MergeUserInput(st, answerText(ans), n.componentList(), n.funnel)
+		MergeUserInput(st, ExtractUserAnswer(ans), n.componentList(), n.funnel)
 	}
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// loadOrCreateState 状态装载：comp state（挂起恢复可见，CommitCmp 保证）优先，
-// 回落 global state（引擎重放/新节点会话）；两者皆缺 → 从 inputs 的 ProblemInput
-// 新建（首跑）。spec 31.3 实现注记：诊断状态以同键 diagnosis_state 双写
-// comp+global（comp 保挂起恢复可见性，global 供 runner/引擎节点完成时 commit 消费——
-// 31.9 装配回填验证）。
+// loadOrCreateState 状态装载：comp state（挂起恢复可见，CommitCmp 保证）。
+// 值形态两收：内存路径为 *DiagnosisState；checkpoint 恢复路径经 JSON 往返为
+// map（FromMap 还原）——questioner Serialize 同款持久化纪律。皆缺 → 从 inputs
+// 的 ProblemInput 新建（首跑）。
+// 决议 22 修订（2026-11-30）：不再双写 global——跨节点流转走节点返回值 →
+// 引擎 postInvoke 自动写 io_state（vertex.go:1374-1375），下游经
+// GetOutputs/inputsSchema 消费；global 更新不被 CommitCmp/Dump 提交链覆盖。
 func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, inputs map[string]any) (*DiagnosisState, bool, error) {
-	if v, err := sess.GetState(state.StringKey(diagnosisGraphStateKey)); err == nil && v != nil {
+	if v, err := sess.GetState(state.StringKey(diagnosisStateKey)); err == nil && v != nil {
+		if m, ok := v.(map[string]any); ok {
+			if st := FromMap(m); st != nil {
+				return st, false, nil
+			}
+		}
 		if st, ok := v.(*DiagnosisState); ok {
 			return st, false, nil
 		}
 	}
-	if v, err := sess.GetGlobalState(state.StringKey(diagnosisGraphStateKey)); err == nil && v != nil {
-		if st, ok := v.(*DiagnosisState); ok {
-			return st, false, nil
+	// 首跑：从 ProblemInput 新建（31.1 Validate 必填校验已在上游完成）。
+	// runner 链传 problem_input 指针；图编排直连链（31.9 装配）上游 Start 经
+	// io_state 传入 title/description 字段 → 就地归一化构造（runner 归一化同款）。
+	pi, _ := inputs[problemInputKey].(*ProblemInput)
+	if pi == nil {
+		title, _ := inputs["title"].(string)
+		desc, _ := inputs["description"].(string)
+		if strings.TrimSpace(title) == "" {
+			return nil, false, fmt.Errorf("intent node: 缺少 problem_input / title（首跑必传）")
 		}
-	}
-	// 首跑：从 ProblemInput 新建（31.1 Validate 必填校验已在上游完成）
-	pi, ok := inputs[problemInputKey].(*ProblemInput)
-	if !ok || pi == nil {
-		return nil, false, fmt.Errorf("intent node: 缺少 problem_input（首跑必传）")
+		pi = &ProblemInput{Title: title, Description: desc}
 	}
 	// ②特征归集·人工池：Symptom = title+description 归一化原貌（零提取，spec §3 第 2 条）
 	return &DiagnosisState{
@@ -134,7 +149,7 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, inputs m
 // collectFeatures 特征归集（首跑）：Symptom 已在 loadOrCreateState 合成；
 // 本步做附件预处理（仅 Kind=image → 视觉抽取；document 只取元信息进查询合成，
 // 不解析——日志分析归 AgentNode）。
-func (n *IntentNode) collectFeatures(st *DiagnosisState, inputs map[string]any) {
+func (n *IntentNode) collectFeatures(ctx context.Context, st *DiagnosisState, inputs map[string]any) {
 	atts := problemAttachments(inputs)
 	if n.vision == nil || len(atts) == 0 {
 		return
@@ -148,7 +163,7 @@ func (n *IntentNode) collectFeatures(st *DiagnosisState, inputs map[string]any) 
 	if len(images) == 0 {
 		return
 	}
-	mf, err := n.vision.ExtractImages(context.Background(), images)
+	mf, err := n.vision.ExtractImages(ctx, images)
 	if err != nil {
 		logger.Warn(logComponent).Err(err).Msg("vision extraction failed, skipping")
 		return
@@ -156,10 +171,11 @@ func (n *IntentNode) collectFeatures(st *DiagnosisState, inputs map[string]any) 
 	st.MachineFindings = mf
 }
 
-// saveState 双写 comp+global（见 loadOrCreateState 注记）。
+// saveState 写 comp state（挂起恢复可见，CommitCmp 在挂起前提交）。
+// 存 Serialize() 纯数据字段 map（checkpointer JSON 往返安全，questioner 同款：
+// UpdateState(map{key: 字段map})，GetState 直得字段 map）。
 func (n *IntentNode) saveState(sess *session.NodeSessionFacade, st *DiagnosisState) {
-	sess.UpdateState(map[string]any{diagnosisGraphStateKey: st})
-	sess.UpdateGlobalState(ToGraphState(st))
+	sess.UpdateState(map[string]any{diagnosisStateKey: st.Serialize()})
 }
 
 // componentList 卡片 options 的清单来源：funnel 合并清单优先（含库内聚合），
@@ -180,41 +196,77 @@ func problemAttachments(inputs map[string]any) []ProblemAttachment {
 	return pi.Attachments
 }
 
-// answerText 恢复应答取文本：string 直取；InteractiveInput 取 RawInputs 文本
-// （PlainText 契约）；其他 fmt 化（宁多勿丢）。
-func answerText(ans any) string {
+// ExtractUserAnswer 恢复队列元素 → 归并文本段列表（用户拍板 2026-11-30：
+// 对齐聊天模式双形态——点卡=map、文本直答=string，节点内部自判）。
+// 形态①（点卡主链，runtime buildInteractiveInputFromAnswers 产出，经 checkpointer
+// processInteractiveInputs UserInputs[nodeID] 路由进节点队列，base.go:198-205）：
+// map{"answers": {问题文本: 答案string 或 []string}}——逐条取值（__free_text__
+// 键同样取值）。
+// 形态②（文本直答，聊天框纯文本经 react 桥 buildInteractiveInput fmt.Sprint，
+// 或诊断 runner 透传文本）：string 原样。
+// 兜底：其他形态 fmt 化（宁多勿丢）。空值不产出段。
+func ExtractUserAnswer(ans any) []string {
 	switch v := ans.(type) {
 	case nil:
-		return ""
+		return nil
 	case string:
-		return v
-	default:
-		if ii, ok := v.(*interaction.InteractiveInput); ok {
-			return ii.PlainText()
+		if s := strings.TrimSpace(v); s != "" {
+			return []string{s}
 		}
-		return fmt.Sprintf("%v", v)
+		return nil
+	case map[string]any:
+		answers, ok := v["answers"].(map[string]any)
+		if !ok {
+			// 非契约形态的 map：整值 fmt 化兜底（宁多勿丢）
+			return []string{fmt.Sprintf("%v", v)}
+		}
+		var texts []string
+		for _, val := range answers {
+			switch a := val.(type) {
+			case string:
+				if s := strings.TrimSpace(a); s != "" {
+					texts = append(texts, s)
+				}
+			case []any:
+				var parts []string
+				for _, item := range a {
+					if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+						parts = append(parts, s)
+					}
+				}
+				if len(parts) > 0 {
+					texts = append(texts, strings.Join(parts, ", "))
+				}
+			case nil:
+			default:
+				texts = append(texts, fmt.Sprintf("%v", a))
+			}
+		}
+		return texts
+	default:
+		return []string{fmt.Sprintf("%v", v)}
 	}
 }
 
 // buildIntentCard 固定模板 ask_user 卡（零生成式，spec §6）：questions 只列缺的
 // 字段（现状下实际只缺组件）；组件项 options = 合并清单（funnel 有向量面时按
-// 与 Symptom 相似度预排序）+ 尾部"以上都不是（请填写）"custom_input；漏斗③
-// hint 拼进组件项 question 文案。
-func buildIntentCard(st *DiagnosisState, funnel *FunnelRuntime) map[string]any {
+// 与 Symptom 相似度预排序）+ "Other" 由 converter 内建追加（custom 填写入口）；
+// 漏斗③ hint 拼进组件项 question 文案。
+// options 契约（interrupt/helpers.go:273-291）：[{label, description}] map 形态，
+// 字符串选项会被 converter 丢弃——D-c 修复（2026-11-30）。
+func buildIntentCard(ctx context.Context, st *DiagnosisState, comps []ComponentConfig, funnel *FunnelRuntime) map[string]any {
 	questions := []map[string]any{}
 	if strings.TrimSpace(st.Features.Component) == "" {
-		question := "请选择出现问题的组件（可直接输入填写）："
+		question := "请选择出现问题的组件（可选 Other 手动填写）："
 		if funnel != nil && funnel.Embedder != nil {
 			if hint, ok := extractComponentHint(funnel, st); ok {
-				question = fmt.Sprintf("您提到了「%s」，是否属于以下组件？也可直接输入填写：", hint)
+				question = fmt.Sprintf("您提到了「%s」，是否属于以下组件？也可选 Other 手动填写：", hint)
 			}
 		}
 		questions = append(questions, map[string]any{
-			"key":          "component",
 			"question":     question,
-			"options":      cardOptions(st, funnel),
+			"options":      cardOptions(ctx, st, comps, funnel),
 			"multi_select": false,
-			"custom_input": true,
 		})
 	}
 	return map[string]any{
@@ -223,45 +275,39 @@ func buildIntentCard(st *DiagnosisState, funnel *FunnelRuntime) map[string]any {
 	}
 }
 
-// cardOptions 组件项 options：合并清单按与 Symptom 的 embedding 相似度预排序
-// （最可能排前，提升点选率；无向量面保持清单序）+ 尾部 custom_input 入口。
-func cardOptions(st *DiagnosisState, funnel *FunnelRuntime) []string {
-	comps := funnelComponentNames(funnel)
+// cardOptions 组件项 options：合并清单（funnel 缺省回落节点配置清单——静态保
+// 冷启动）按与 Symptom 的 embedding 相似度预排序（最可能排前，提升点选率；无
+// 向量面保持清单序）；形态 [{label, description}]（converter 契约，
+// helpers.go:282-291——字符串选项会被丢弃）；Other 由 converter 自动追加。
+func cardOptions(ctx context.Context, st *DiagnosisState, comps []ComponentConfig, funnel *FunnelRuntime) []map[string]any {
 	if funnel != nil && funnel.Embedder != nil && len(funnel.Vecs) > 0 {
-		qv, err := funnel.Embedder.EmbedQuery(context.Background(), st.Features.Symptom)
+		qv, err := funnel.Embedder.EmbedQuery(ctx, st.Features.Symptom)
 		if err == nil {
 			type scored struct {
-				name  string
+				idx   int
 				score float64
 			}
 			list := make([]scored, 0, len(comps))
-			for _, name := range comps {
+			for i, c := range comps {
 				s := 0.0
-				if v, has := funnel.Vecs[name]; has {
+				if v, has := funnel.Vecs[c.Name]; has {
 					s = CosineSimilarity(qv, v)
 				}
-				list = append(list, scored{name, s})
+				list = append(list, scored{i, s})
 			}
 			sort.SliceStable(list, func(i, j int) bool { return list[i].score > list[j].score })
-			comps = make([]string, 0, len(list))
+			ordered := make([]ComponentConfig, 0, len(list))
 			for _, it := range list {
-				comps = append(comps, it.name)
+				ordered = append(ordered, comps[it.idx])
 			}
+			comps = ordered
 		}
 	}
-	return append(comps, customOptionLabel)
-}
-
-// funnelComponentNames funnel 合并清单名字列表（nil 回落 nil，由调用方处理）。
-func funnelComponentNames(funnel *FunnelRuntime) []string {
-	if funnel == nil {
-		return nil
+	options := make([]map[string]any, 0, len(comps))
+	for _, c := range comps {
+		options = append(options, map[string]any{"label": c.Name, "description": c.Description})
 	}
-	names := make([]string, 0, len(funnel.Components))
-	for _, c := range funnel.Components {
-		names = append(names, c.Name)
-	}
-	return names
+	return options
 }
 
 // extractComponentHint 漏斗③（LLM 结构化抽取清单外提及，不采信只提示）。

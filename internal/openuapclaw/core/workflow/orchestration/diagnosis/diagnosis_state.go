@@ -3,12 +3,14 @@ package diagnosis
 // ──────────────────────────── 导入 ────────────────────────────
 
 import (
-	"errors"
+	"encoding/json"
 )
 
-// 图状态键：runner 与节点两侧只准经 ToGraphState/FromGraphState 读写本结构体，
-// 禁止在图状态 map 上散写其他魔法键（spec §3.9 决议 22①）。
-const diagnosisGraphStateKey = "diagnosis_state"
+// 节点状态统一键（决议 22 修订 2026-11-30：跨轮上下文载体改为 comp state
+// （挂起存续，CommitCmp 提交）+ io_state（跨节点流转，引擎 postInvoke/preInvoke
+// 自动承载），global 撤销——机制核对见 31.3 会话记录）。本键为节点状态与节点
+// 产出 map 的统一键。
+const diagnosisStateKey = "diagnosis_state"
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
@@ -77,24 +79,46 @@ type MachineFindings struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// ToGraphState 把诊断状态写入图状态 map（唯一映射点：仅一个键承载本结构体）。
-func ToGraphState(st *DiagnosisState) map[string]any {
-	return map[string]any{diagnosisGraphStateKey: st}
+// StateKey 节点状态/节点产出 map 的统一键（comp state 与 io_state 共用）。
+func StateKey() string {
+	return diagnosisStateKey
 }
 
-// FromGraphState 从图状态 map 取出诊断状态（唯一映射点）。
-// 缺键或键值类型不符返回错误（调用方按需新建空态）。
-func FromGraphState(gs map[string]any) (*DiagnosisState, error) {
-	if gs == nil {
-		return nil, errors.New("diagnosis state: 图状态为 nil")
+// Serialize 序列化为纯数据 map（questioner Serialize 同款惯例：comp state 经
+// checkpointer JSON 往返后强类型指针退化为 map，存指针会在持久化恢复后类型
+// 断言失败；JSON 往返指针字段安全解引用）。
+func (s *DiagnosisState) Serialize() map[string]any {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return nil
 	}
-	v, ok := gs[diagnosisGraphStateKey]
-	if !ok {
-		return nil, errors.New("diagnosis state: 图状态缺少 diagnosis_state 键")
+	m := map[string]any{}
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil
 	}
-	st, ok := v.(*DiagnosisState)
-	if !ok {
-		return nil, errors.New("diagnosis state: diagnosis_state 键值类型不符")
+	return m
+}
+
+// FromMap 从节点状态 map 还原（checkpoint 恢复路径：GetState 返回的字段 map 经
+// JSON 往返成 map[string]any，直接反序列化；questioner Deserialize 同款）。
+// 形态不符返回 nil（调用方按新态处理）。
+func FromMap(m map[string]any) *DiagnosisState {
+	if m == nil {
+		return nil
 	}
-	return st, nil
+	if _, hasKey := m[diagnosisStateKey]; hasKey {
+		// 兼容键包裹形态（存的是 {key: fields}）
+		if inner, ok := m[diagnosisStateKey].(map[string]any); ok {
+			m = inner
+		}
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	var st DiagnosisState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil
+	}
+	return &st
 }
