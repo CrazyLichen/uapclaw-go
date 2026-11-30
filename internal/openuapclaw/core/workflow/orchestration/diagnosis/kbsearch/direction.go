@@ -48,6 +48,13 @@ func JudgeDirection(cands []diagnosis.RootCauseCandidate, scope diagnosis.Diagno
 	case len(cands) == 1:
 		return diagnosis.DirectionSingle, ActConfirm
 	default:
+		// 2026-12-05 用户裁决（节点逻辑区分审查）：business 永不引导——多文档
+		// 命中取 rerank top1 即结论（主 spec §3.3"业务库命中→wait_confirm"无
+		// 多向分支；业务库 LLM 抽取三元组可能产多候选，不属于"根因分歧"语义）；
+		// 仅 history 多向触发判别式引导，超限放行
+		if scope != diagnosis.ScopeHistory {
+			return diagnosis.DirectionMulti, ActConfirm
+		}
 		if rounds < limit-1 {
 			return diagnosis.DirectionMulti, ActGuide
 		}

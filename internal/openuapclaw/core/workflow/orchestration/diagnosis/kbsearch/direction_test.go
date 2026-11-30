@@ -32,7 +32,9 @@ func TestJudgeDirection(t *testing.T) {
 		{"单向高置信", candsN(1), diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionSingle, ActConfirm},
 		{"多向未超轮数", candsN(2), diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionMulti, ActGuide},
 		{"多向达改写轮（limit-1）→ 节点侧改写后放行 Agent", candsN(2), diagnosis.ScopeHistory, 2, 3, diagnosis.DirectionMulti, ActAgent},
-		{"多向超限", candsN(3), diagnosis.ScopeBusiness, 3, 3, diagnosis.DirectionMulti, ActAgent},
+		{"history 多向超限→Agent", candsN(3), diagnosis.ScopeHistory, 3, 3, diagnosis.DirectionMulti, ActAgent},
+		{"business 多向→top1 确认（永不引导，2026-12-05 裁决）", candsN(3), diagnosis.ScopeBusiness, 0, 3, diagnosis.DirectionMulti, ActConfirm},
+		{"business 多向达改写轮→top1 确认", candsN(3), diagnosis.ScopeBusiness, 3, 3, diagnosis.DirectionMulti, ActConfirm},
 		{"无命中非末端→改写或升级", nil, diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionNone, ActRewriteOrUpgrade},
 		{"无命中末端→改写或 Agent", nil, diagnosis.ScopeBusiness, 0, 3, diagnosis.DirectionNone, ActRewriteOrAgent},
 	}
