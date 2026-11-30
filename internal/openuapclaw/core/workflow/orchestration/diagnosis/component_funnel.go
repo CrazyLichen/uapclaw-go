@@ -55,7 +55,7 @@ func CosineSimilarity(a, b []float64) float64 {
 // vecs 为聚合清单预计算向量缓存（键=组件 name）。emb/vecs 缺失或计算失败
 // → 不判（abstain）。
 // 每次判定写结构化判分日志（top1/top2 与查询摘要）——真实库阈值校准依据
-//（spec §5 校准纪律：0.80/0.10 仅冷启动默认，不拍脑袋固化）。
+// （spec §5 校准纪律：0.80/0.10 仅冷启动默认，不拍脑袋固化）。
 func EmbeddingMatch(ctx context.Context, text string, comps []ComponentConfig, vecs map[string][]float64,
 	emb embedding.BaseEmbedding, cfg FunnelConfig) (string, float64, float64, bool) {
 	if emb == nil || len(vecs) == 0 {

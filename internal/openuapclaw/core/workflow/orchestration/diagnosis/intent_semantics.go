@@ -36,7 +36,7 @@ func NormalizeText(s string) string {
 // Symptom（=title+description，title 锚前定主题重心）→ ErrorCodes →
 // StackSnippets → UIState → Extras → 附件元信息；空段跳过（不产
 // "组件： 空"类垃圾段）；换行拼接。title 同时独立用于历史库 metadata.title
-//（不进向量）——由 SettleNode/沉淀侧消费，本函数只管检索查询。
+// （不进向量）——由 SettleNode/沉淀侧消费，本函数只管检索查询。
 func BuildQueryText(st *DiagnosisState, attachments []ProblemAttachment) string {
 	var parts []string
 	add := func(s string) {
