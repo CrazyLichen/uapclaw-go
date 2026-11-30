@@ -704,3 +704,14 @@ sequenceDiagram
 - 补充信息（非当前卡应答的 chat.send）视为特征并入恢复输入（答案归属判定 §2.3）；
 - 已终态后下发的"确认解决"为 no-op，仅追加历史。
 
+
+---
+
+## 附录：31.9 勘误登记（2026-12-01，spec 31.9 §8 E1）
+
+> **判定纯函数落点勘误**：§3.3"scope 转移判定收纯函数"——判方向实落
+> `kbsearch/direction.go`（JudgeDirection/ScopeAction/WeightByHitCount，31.5 随域收编）；
+> 组件清单关键字匹配实落 `intent/component_funnel.go` 漏斗①（31.3 交付）；
+> 改写触发规则 ShouldRewrite/LatchRewrite 落 `diagnosis/state` 子包 semantics（31.4 交付，31.9 迁入）。
+> 本节"抽为纯规则函数、单测逐行覆盖"的口径不变，仅落点随消费域收编（跨节点共享载体
+> 于 31.9 提取叶子子包 `diagnosis/state` 消装配 import 环）。
