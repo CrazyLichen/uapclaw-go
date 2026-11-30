@@ -4,6 +4,7 @@ package harness_protocol
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,6 +116,12 @@ func (s *EventOrderSuite) TestEventOrder_dshFakeSDK_text整轮() {
 		harnessprotocol.HarnessInput{Content: "Reply PONG"}, harnessprotocol.DeliveryModeAuto)
 	s.Require().NoError(err)
 	events := s.collectEvents(harness.TurnEvents(&receipt.TurnID))
+	// CI 诊断：事件序与子进程 stderr（codebuddy 假 CLI 在 CI 偶发 failed，本地不可复现）
+	kinds := make([]string, 0, len(events))
+	for _, event := range events {
+		kinds = append(kinds, fmt.Sprintf("%T", event.Event))
+	}
+	s.T().Logf("[EO-DBG] events=%d kinds=%v", len(events), kinds)
 	testhelpers.AssertTurnInvariants(s.T(), events, receipt.TurnID)
 	kind, answer := terminalAndAnswerOf(events)
 	s.Equal(harnessprotocol.TurnEventKindFinished, kind)
