@@ -2,6 +2,7 @@ package codebuddy
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -121,15 +122,8 @@ func NewProcessTransport(options TransportOptions) (Transport, error) {
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
 	stderrBuffer := &syncBuffer{}
 	cmd.Stderr = stderrBuffer
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start codebuddy CLI: %w", err)
-	}
 	transport := &processTransport{
 		cmd:          cmd,
 		stdin:        stdin,
@@ -139,9 +133,16 @@ func NewProcessTransport(options TransportOptions) (Transport, error) {
 		waitOnce:     sync.Once{},
 		exited:       make(chan struct{}),
 		lines:        make(chan string, 16),
-		readErr:      make(chan error, 1),
 	}
-	go transport.pump(stdout)
+	// stdout 走 exec 托管 writer（按行拆分投递 lines），而非 StdoutPipe+自泵
+	// 协程——后者违反 os/exec 契约「Wait 前必须读完管道」：CI 高负载下泵
+	// 协程未读尽内核缓冲，Wait 已撞关 stdout 读端，已写入的帧整段丢失
+	// （CI 实证 toolUse 帧事件偶发为空）。exec 的拷贝协程保证 Wait 返回前
+	// 读尽，wait() 在 Wait 之后才关 exited，行数据零丢失。
+	cmd.Stdout = &lineWriter{lines: transport.lines}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start codebuddy CLI: %w", err)
+	}
 	go transport.wait()
 	return transport, nil
 }
@@ -235,24 +236,32 @@ type processTransport struct {
 	waitOnce     sync.Once
 	exited       chan struct{}
 	lines        chan string
-	readErr      chan error
 	writeMu      sync.Mutex
 	closeOnce    sync.Once
 	closed       bool
 }
 
-// pump 把 stdout 逐行泵进 lines 通道；EOF 时投递读错误。
-func (t *processTransport) pump(stdout io.Reader) {
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 16*1024*1024)
-	for scanner.Scan() {
-		t.lines <- scanner.Text()
+// lineWriter 把子进程 stdout 按 \n 拆行投递进 lines 通道。
+// 仅 exec 内部拷贝协程单协程调用（os/exec 对非 *os.File 的 Stdout 保证
+// Wait 等待拷贝完成），无并发；跨 Write 的半行用 pend 缓存拼接。
+type lineWriter struct {
+	lines chan string
+	pend  []byte
+}
+
+// Write 实现 io.Writer。
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.pend = append(w.pend, p...)
+	for {
+		idx := bytes.IndexByte(w.pend, '\n')
+		if idx < 0 {
+			break
+		}
+		line := string(w.pend[:idx])
+		w.pend = w.pend[idx+1:]
+		w.lines <- line
 	}
-	if err := scanner.Err(); err != nil {
-		t.readErr <- err
-	} else {
-		t.readErr <- io.EOF
-	}
+	return len(p), nil
 }
 
 // wait 等待进程退出并关闭 exited。
@@ -312,14 +321,6 @@ func (t *processTransport) ReadFrame(ctx context.Context) (WireFrame, error) {
 				timer.Reset(t.inactivity)
 			}
 			return frame, nil
-		case err := <-t.readErr:
-			// 读关闭与已排队完整行双就绪时 select 随机择一——EOF 抢先会把
-			// CLI 退出前已写入的尾帧（含 result 帧）整轮丢掉（CI 实证偶发
-			// FAILED/answer 空）。先清已排队行再报关闭。
-			if frame, ok := t.tryQueuedLine(); ok {
-				return frame, nil
-			}
-			return WireFrame{}, fmt.Errorf("codebuddy stdout closed: %w", err)
 		case <-inactivity:
 			// 超时与已排队行双就绪的竞态同上：数据先于超时信号消费
 			if frame, ok := t.tryQueuedLine(); ok {

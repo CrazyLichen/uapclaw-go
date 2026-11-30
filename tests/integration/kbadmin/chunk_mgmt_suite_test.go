@@ -98,7 +98,12 @@ func (s *KBChunkMgmtSuite) SetupSuite() {
 
 	s.dataDir = filepath.Join(os.Getenv("KB_DEBUG_DIR"), s.T().Name())
 	if s.dataDir == filepath.Join("", s.T().Name()) {
-		s.dataDir = s.T().TempDir()
+		// 不用 s.T().TempDir()：chroma/sqlite 有异步落盘协程，TempDir 的
+		// RemoveAll 在 TearDown 后仍可能与写盘竞速（CI 实证「directory
+		// not empty」）；改用非登记目录 + TearDown 兜底删除
+		dir, err := os.MkdirTemp("", "kbchunk-mgmt-*")
+		s.Require().NoError(err)
+		s.dataDir = dir
 	}
 	_ = os.MkdirAll(s.dataDir, 0o755)
 	wd, err := os.Getwd()
@@ -159,6 +164,11 @@ func (s *KBChunkMgmtSuite) TearDownSuite() {
 	_ = os.Chdir(s.origWd)
 	pathutil.ResetCache()
 	kbadminserver.ResetKBDomainForTest()
+	// 非 KB_DEBUG_DIR 时兜底删除隔离目录（异步落盘仍在写也尽力清，
+	// 失败不影响测试结论；CI 机器不留垃圾）
+	if s.dataDir != filepath.Join(os.Getenv("KB_DEBUG_DIR"), s.T().Name()) {
+		_ = os.RemoveAll(s.dataDir)
+	}
 	s.BaseIntegrationSuite.TearDownSuite()
 }
 
