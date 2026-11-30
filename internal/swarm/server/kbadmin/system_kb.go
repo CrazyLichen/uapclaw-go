@@ -28,9 +28,9 @@ const (
 
 // systemKBSpec 系统库创建规格（spec §2.1 差异表）
 type systemKBSpec struct {
-	ID       string
-	Name     string
-	History  bool // history=true：chunker 4000/0、score_threshold 0.8、enhance 关、sealed 全锁
+	ID      string
+	Name    string
+	History bool // history=true：chunker 4000/0、score_threshold 0.8、enhance 关、sealed 全锁
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -149,10 +149,10 @@ func (d *Domain) rebuildSystemKB(ctx context.Context, spec systemKBSpec) error {
 // systemKBConfigJSON 系统库默认参数（spec §2.1 差异表；embedding/rerank 段留空——
 // ParseKBConfig 自动回落 config.yaml 全局段，实现"跟随全局默认"）
 func systemKBConfigJSON(spec systemKBSpec) string {
+	// store 段不写：ParseKBConfig 空 provider 回落 chroma（ChromaBleveStore，
+	// 进程内 PersistentClient 本地落盘，30.6b 组合 store；2026-12-05 用户裁决
+	// 回退——sqlite 增补理由"chroma 需外部服务"不成立，chroma 本地嵌入式）
 	cfg := map[string]any{
-		// store=sqlite：系统库零配置默认本地零依赖（拍板增补 2026-12-05——
-		// chroma 需外部服务，与"启动即建、不等首个问题"矛盾；登记 spec §8）
-		"store": map[string]any{"provider": "sqlite"},
 		"chunker": map[string]any{
 			"type": "text", "chunk_size": 500, "chunk_overlap": 50,
 		},
