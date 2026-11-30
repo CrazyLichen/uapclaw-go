@@ -24,23 +24,35 @@ import (
 // 拓扑（spec §4.2）：intent →（主流边）kbsearch_history →（条件边）{
 // business | settle 占位 }；kbsearch_business →（条件边）{ settle 占位 }。
 func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRuntime,
-	deps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
+	historyDeps, businessDeps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
 	rewrite kbsearch.QueryRewriteFunc) (*workflow.Workflow, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("diagnosis assembly: workflow config is nil")
 	}
 	w := workflow.NewWorkflow(nil)
 
-	// 节点注册（真实三节点；vision extractor 本批 nil 降级——31.10 装配侧注入）
-	w.SetStartComp(NodeIntent,
+	// 节点注册（真实三节点；vision extractor 本批 nil 降级——31.10 装配侧注入）。
+	// start 流式起点 + intent 挂 WorkflowInputsPassThrough（31.3 实证形态：
+	// 恢复重放时 intent 从 io_state 读首轮 inputs，直挂起点会在恢复路径收到
+	// 恢复输入致 ProblemInput 校验失败）
+	w.SetStartComp("start", flow.NewStart(), nil, nil, nil)
+	w.AddWorkflowComp(NodeIntent,
 		intent.NewIntentNodeComponent(cfg, nil, funnel),
-		nil, nil, nil)
+		nil, diagstate.WorkflowInputsPassThrough(), nil, nil, nil, nil, 0, -1.0, nil, nil)
+	// 检索节点 inputs 经 ${src.field} 显式映射承接上游 diagnosis_state
+	//（intent 套件 End 节点 ${intent.ready} 同款——裸 AddConnection 不透传节点 outputs）
 	w.AddWorkflowComp(NodeKBSearchHistory,
-		kbsearch.NewHistoryKBSearchNode(cfg, deps, guidanceRt, rewrite),
-		nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+		kbsearch.NewHistoryKBSearchNode(cfg, historyDeps, guidanceRt, rewrite),
+		nil, map[string]any{
+			"diagnosis_state": "${" + NodeIntent + ".diagnosis_state}",
+			"ready":           "${" + NodeIntent + ".ready}",
+		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	w.AddWorkflowComp(NodeKBSearchBusiness,
-		kbsearch.NewBusinessKBSearchNode(cfg, deps, guidanceRt, rewrite),
-		nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+		kbsearch.NewBusinessKBSearchNode(cfg, businessDeps, guidanceRt, rewrite),
+		nil, map[string]any{
+			"diagnosis_state": "${" + NodeKBSearchHistory + ".diagnosis_state}",
+			"ready":           "${" + NodeKBSearchHistory + ".ready}",
+		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// ⤴️31.6 AgentNode 接回点（注释占位，spec 决议 2）
 	// w.AddWorkflowComp(NodeAgent, agentNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// ⤴️31.7 ConfirmNode 接回点（注释占位；接回后 confirm 表项目标换 NodeConfirm）
@@ -59,6 +71,7 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	w.SetEndComp(NodeSettle, endComp, nil, nil, nil, nil, "batch", nil)
 
 	// 边（spec §4.2）
+	w.AddConnection([]string{"start"}, NodeIntent)
 	w.AddConnection([]string{NodeIntent}, NodeKBSearchHistory) // 唯一主流边（决议 5）
 	w.AddConditionalConnection(NodeKBSearchHistory, NewDiagnosisRouter(NodeKBSearchHistory))
 	w.AddConditionalConnection(NodeKBSearchBusiness, NewDiagnosisRouter(NodeKBSearchBusiness))
