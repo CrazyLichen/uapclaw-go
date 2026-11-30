@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/google/uuid"
 	deepseekharness "github.com/theoneLee/deepseek-harness-sdk-go"
@@ -107,6 +108,9 @@ type DshHarness struct {
 	// sdkHarness 活跃 SDK 句柄（Python: _sdk_harness）
 	sdkHarness DshSDKHarness
 	// sdkSession 活跃 SDK 会话（Python: _sdk_session）
+	// sessionMu 保护 sdkSession/sdkHarness 的读写：ExecuteTurn（监督协程）
+	// 与 CloseSession（Stop 路径）并发——Python asyncio 单线程无此竞争。
+	sessionMu  sync.Mutex
 	sdkSession DshSDKSession
 	// overlay 活跃 overlay（Python: _overlay）
 	overlay *OverlayResult
@@ -310,9 +314,11 @@ func (h *DshHarness) OpenSession(ctx context.Context, harnessContext harnessprot
 // CloseSession 释放 SDK 运行时并清理 overlay。
 // Python: harness.py:137-147 _close_session
 func (h *DshHarness) CloseSession(_ context.Context) error {
+	h.sessionMu.Lock()
 	sdkHarness := h.sdkHarness
 	h.sdkHarness = nil
 	h.sdkSession = nil
+	h.sessionMu.Unlock()
 	var closeErr error
 	if sdkHarness != nil {
 		// Python: harness.py:142-144 _close_sdk_quietly（close 失败仅 debug 日志）
@@ -331,7 +337,9 @@ func (h *DshHarness) CloseSession(_ context.Context) error {
 func (h *DshHarness) ExecuteTurn(ctx context.Context, turn *providers.PendingTurn) (
 	harnessprotocol.TurnEventKind, harnessprotocol.TurnResult, error) {
 	timing := providers.NewTurnTiming()
+	h.sessionMu.Lock()
 	session := h.sdkSession
+	h.sessionMu.Unlock()
 	sessionID := h.base.ProviderSessionID()
 	if session == nil || sessionID == nil {
 		return "", harnessprotocol.TurnResult{}, &harnessprotocol.HarnessProtocolError{
