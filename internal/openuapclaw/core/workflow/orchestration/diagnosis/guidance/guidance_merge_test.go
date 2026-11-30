@@ -15,43 +15,65 @@ func cardFixture() []map[string]any {
 	}}
 }
 
-// TestMergeGuidanceAnswers 引导版归并：options 按问绑定入 Extras；freetext 直入；
-// 失配（question 不在当前卡）丢弃不产出；全失配 = 未消费（调用方 rounds 不计数）
+// TestMergeGuidanceAnswers 引导版归并（2026-11-30 审查定稿）：段去 header 裸文本
+// 入 Extras（与 IntentNode 兜底段形态一致——Extras 是自然语言袋不造结构）；溯源
+// 移 Trail（"引导[header]: 答案"）；options 按问绑定；失配丢弃不产出；
+// free_text 形态（裸 string / __free_text__ 键）本批实现。
 func TestMergeGuidanceAnswers(t *testing.T) {
 	card := cardFixture()
 
-	// 选项应答（value）→ "header: label" 段
+	// 选项应答（value）→ 裸 label 入 Extras；Trail 带问项溯源
 	st := &diagnosis.DiagnosisState{}
 	appended, ok := MergeGuidanceAnswers(st, card, map[string]any{"是偶发还是必现？": "transient"})
-	if !ok || len(appended) != 1 || appended[0] != "现象特征: 偶发" {
+	if !ok || len(appended) != 1 || appended[0] != "偶发" {
 		t.Fatalf("选项应答: %v %v", appended, ok)
 	}
-	if len(st.Features.Extras) != 1 || st.Features.Extras[0] != "现象特征: 偶发" {
-		t.Fatalf("Extras 并入: %+v", st.Features)
+	if len(st.Features.Extras) != 1 || st.Features.Extras[0] != "偶发" {
+		t.Fatalf("Extras 裸文本: %+v", st.Features)
+	}
+	if len(st.Trail) != 1 || st.Trail[0] != "引导[现象特征]: 偶发" {
+		t.Fatalf("Trail 溯源: %+v", st.Trail)
 	}
 
 	// 选项应答（label 直传）→ 同段
 	st = &diagnosis.DiagnosisState{}
 	_, ok = MergeGuidanceAnswers(st, card, map[string]any{"是偶发还是必现？": "偶发"})
-	if !ok || st.Features.Extras[0] != "现象特征: 偶发" {
+	if !ok || st.Features.Extras[0] != "偶发" {
 		t.Fatalf("label 应答: %+v", st.Features)
 	}
 
 	// 列表应答（multi_select）→ 逗号拼接一段
 	st = &diagnosis.DiagnosisState{}
 	_, ok = MergeGuidanceAnswers(st, card, map[string]any{"是偶发还是必现？": []any{"偶发", "必现"}})
-	if !ok || st.Features.Extras[0] != "现象特征: 偶发, 必现" {
+	if !ok || st.Features.Extras[0] != "偶发, 必现" {
 		t.Fatalf("多选: %+v", st.Features)
 	}
 
-	// 自由文本（question 绑定但答案非选项值）→ 原文直入（保留 header 溯源前缀）
+	// 自由文本（question 绑定但答案非选项值）→ 原文直入
 	st = &diagnosis.DiagnosisState{}
 	_, ok = MergeGuidanceAnswers(st, card, map[string]any{"是偶发还是必现？": "高峰期必现"})
-	if !ok || st.Features.Extras[0] != "现象特征: 高峰期必现" {
+	if !ok || st.Features.Extras[0] != "高峰期必现" {
 		t.Fatalf("freetext: %+v", st.Features)
 	}
 
-	// 失配：question 不在当前卡 → 丢弃不产出
+	// 形态②（2026-11-30 审查拍板：free_text 本批就做）——裸 string 直入 Extras
+	st = &diagnosis.DiagnosisState{}
+	appended, ok = MergeGuidanceAnswers(st, card, "偶发但仅限高峰期")
+	if !ok || appended[0] != "偶发但仅限高峰期" || st.Features.Extras[0] != "偶发但仅限高峰期" {
+		t.Fatalf("裸 string: %v %v %+v", appended, ok, st.Features)
+	}
+	if st.Trail[0] != "引导[自由文本]: 偶发但仅限高峰期" {
+		t.Fatalf("裸 string Trail: %+v", st.Trail)
+	}
+
+	// __free_text__ 键（runtime 侧 StructuredAskUserPayload 契约）→ 同裸 string
+	st = &diagnosis.DiagnosisState{}
+	_, ok = MergeGuidanceAnswers(st, card, map[string]any{"__free_text__": "仅高峰期"})
+	if !ok || st.Features.Extras[0] != "仅高峰期" || st.Trail[0] != "引导[自由文本]: 仅高峰期" {
+		t.Fatalf("__free_text__ 键: %+v %+v", st.Features, st.Trail)
+	}
+
+	// 失配：question 不在当前卡 → 丢弃不产出（宁弃勿混）
 	st = &diagnosis.DiagnosisState{}
 	appended, ok = MergeGuidanceAnswers(st, card, map[string]any{"别的问题": "答案"})
 	if ok || len(appended) != 0 || len(st.Features.Extras) != 0 {
@@ -65,11 +87,14 @@ func TestMergeGuidanceAnswers(t *testing.T) {
 		t.Fatalf("前缀匹配应采信: %v", ok)
 	}
 
-	// 空 answers / nil state 防御
+	// 防御：nil state / nil answers / 未知形态
 	if _, ok := MergeGuidanceAnswers(nil, card, map[string]any{"q": "a"}); ok {
 		t.Fatal("nil state 不应消费")
 	}
 	if _, ok := MergeGuidanceAnswers(&diagnosis.DiagnosisState{}, card, nil); ok {
-		t.Fatal("空 answers 不应消费")
+		t.Fatal("nil answers 不应消费")
+	}
+	if _, ok := MergeGuidanceAnswers(&diagnosis.DiagnosisState{}, card, 42); ok {
+		t.Fatal("未知形态不应消费")
 	}
 }

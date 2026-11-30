@@ -9,23 +9,67 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 )
 
+// ──────────────────────────── 常量 ────────────────────────────
+
+// freeTextKey 自由文本应答键（runtime 侧 StructuredAskUserPayload/build_inputs
+// 契约：裸文本直答包装为 answers{"__free_text__": 文本}）
+const freeTextKey = "__free_text__"
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // MergeGuidanceAnswers 引导版归并（spec 31.4 §3；引导阶段组件已就绪，漏斗是
-// IntentNode 职责专属物不适用——KBSearchNode 归并自治，本包不 import intent）：
-// 每条应答按 question 绑定到当前卡；绑定命中：
-//   - 答案为选项 value/label → "header: label" 段入 Extras
-//   - 答案为自由文本 → 原文段入 Extras（就是"对判别问题的回答换了种表达"）
+// IntentNode 职责专属物不适用——KBSearchNode 归并自治，本包不 import intent）。
 //
-// 绑定未命中（失配）→ 丢弃 + Warn，不产出（宁弃勿混——错误绑定会把无关应答
-// 并入特征污染检索）。
-// 返回 (并入段列表, 是否消费了至少一条)。全部失配 = 未消费，调用方 GuidanceRounds
-// 不计数、重新挂起（spec §3 失配纪律）。
-// answers 形态 = ExtractUserAnswer 上游的 answers dict（question 文本 → string 或 []any）。
-func MergeGuidanceAnswers(st *diagnosis.DiagnosisState, cardQuestions []map[string]any, answers map[string]any) ([]string, bool) {
-	if st == nil || len(answers) == 0 {
+// 2026-11-30 审查定稿：
+//   - Extras 段**裸文本**（与 IntentNode 兜底段形态一致——Extras 是自然语言袋，
+//     不造结构前缀；消费端 QueryText/Trail/沉淀文档全按自然语言处理）
+//   - 问项溯源**移 Trail**："引导[header]: 答案"（header 空→"引导: 答案"）
+//   - 失配（question 不在当前卡）→ 丢弃 + Warn，不产出不计轮数（宁弃勿混）
+//
+// answers 形态（三种）：
+//   - string：裸文本直答（runner custom_input 包装前的原形态）→ 直入 Extras
+//   - map 含 freeTextKey：同上
+//   - map question→答案（string 或 []any）：按问绑定——选项 value/label 反查
+//     label、自由文本原文；列表逗号拼接
+//
+// 返回 (并入段列表, 是否消费了至少一条)。全部失配 = 未消费，调用方
+// GuidanceRounds 不计数、重新挂起（spec §3 失配纪律）。
+func MergeGuidanceAnswers(st *diagnosis.DiagnosisState, cardQuestions []map[string]any, answers any) ([]string, bool) {
+	if st == nil || answers == nil {
 		return nil, false
 	}
+	switch a := answers.(type) {
+	case string:
+		return mergeFreeText(st, a)
+	case map[string]any:
+		if raw, has := a[freeTextKey]; has {
+			if s, isStr := raw.(string); isStr {
+				return mergeFreeText(st, s)
+			}
+		}
+		return mergeBoundAnswers(st, cardQuestions, a)
+	default:
+		logger.Warn(logComponent).Msg("guidance answers unknown form, dropped")
+		return nil, false
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// mergeFreeText 裸文本直答：原文入 Extras + Trail 溯源（空串不产出）
+func mergeFreeText(st *diagnosis.DiagnosisState, text string) ([]string, bool) {
+	s := strings.TrimSpace(text)
+	if s == "" {
+		return nil, false
+	}
+	st.Features.Extras = append(st.Features.Extras, s)
+	st.Trail = append(st.Trail, "引导[自由文本]: "+s)
+	return []string{s}, true
+}
+
+// mergeBoundAnswers 按问绑定归并：每条应答匹配当前卡 question（全等或前缀）；
+// 失配丢弃。
+func mergeBoundAnswers(st *diagnosis.DiagnosisState, cardQuestions []map[string]any, answers map[string]any) ([]string, bool) {
 	var appended []string
 	for q, ans := range answers {
 		header, card, matched := matchCardQuestion(q, cardQuestions)
@@ -33,17 +77,16 @@ func MergeGuidanceAnswers(st *diagnosis.DiagnosisState, cardQuestions []map[stri
 			logger.Warn(logComponent).Str("question", q).Msg("guidance answer unmatched, dropped")
 			continue
 		}
-		seg := guidanceAnswerSegment(header, optionLabels(card), ans)
+		seg := guidanceAnswerSegment(optionLabels(card), ans)
 		if seg == "" {
 			continue
 		}
 		st.Features.Extras = append(st.Features.Extras, seg)
+		st.Trail = append(st.Trail, traceEntry(header, seg))
 		appended = append(appended, seg)
 	}
 	return appended, len(appended) > 0
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // matchCardQuestion 应答 question 与当前卡绑定：全等或前缀匹配（前端截断展示
 // 容错）。返回 (header, 命中的卡项, 是否绑定)。
@@ -74,13 +117,13 @@ func optionLabels(card map[string]any) map[string]string {
 	return m
 }
 
-// guidanceAnswerSegment 单条应答转特征段：选项命中 → "header: label"；
-// 字符串/列表自由文本 → 原文（列表逗号拼接）。空段返回 ""。
-func guidanceAnswerSegment(header string, opts map[string]string, ans any) string {
+// guidanceAnswerSegment 单条应答转裸文本段：选项命中 → label；字符串/列表自由
+// 文本 → 原文（列表逗号拼接）。空段返回 ""。
+func guidanceAnswerSegment(opts map[string]string, ans any) string {
 	switch a := ans.(type) {
 	case string:
 		if s := strings.TrimSpace(a); s != "" {
-			return withHeader(header, optLabel(opts, s))
+			return optLabel(opts, s)
 		}
 	case []any:
 		var labels []string
@@ -90,7 +133,7 @@ func guidanceAnswerSegment(header string, opts map[string]string, ans any) strin
 			}
 		}
 		if len(labels) > 0 {
-			return withHeader(header, strings.Join(labels, ", "))
+			return strings.Join(labels, ", ")
 		}
 	}
 	return ""
@@ -104,10 +147,10 @@ func optLabel(opts map[string]string, answer string) string {
 	return answer
 }
 
-// withHeader 拼段（header 空则裸文本）
-func withHeader(header, text string) string {
+// traceEntry Trail 溯源条目（header 空则不带方括号归组）
+func traceEntry(header, text string) string {
 	if header == "" {
-		return text
+		return "引导: " + text
 	}
-	return header + ": " + text
+	return "引导[" + header + "]: " + text
 }
