@@ -283,7 +283,7 @@ func TestIntentNode_BuildIntentCard(t *testing.T) {
 	// 收敛后传入：funnel.Components 优先回落 cfg.Components，n.componentList 同款）
 	fr := &FunnelRuntime{
 		Components: []diagnosis.ComponentConfig{{Name: "推送服务", Description: "推送下发"}, {Name: "消息服务"}},
-		Vecs:       map[string][]float64{"推送服务": {1, 0}, "消息服务": {0, 1}},
+		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 	}
 	cardF := buildIntentCard(ctx, st, fr.Components, fr)
@@ -355,7 +355,7 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 	})
 	fr := &FunnelRuntime{
 		Components: newTestComponents(),
-		Vecs:       map[string][]float64{"推送服务": {1, 0}, "消息服务": {0, 1}},
+		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 		FunnelCfg:  diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
 	}
@@ -401,7 +401,7 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 func TestIntentNode_CardOptionsPreSort(t *testing.T) {
 	fr := &FunnelRuntime{
 		Components: []diagnosis.ComponentConfig{{Name: "消息服务"}, {Name: "推送服务", Description: "推送下发"}},
-		Vecs:       map[string][]float64{"推送服务": {1, 0}, "消息服务": {0, 1}},
+		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 	}
 	st := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "推送相关"}} // deterministic → (1,0)

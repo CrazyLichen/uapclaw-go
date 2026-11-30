@@ -61,7 +61,7 @@ func TestFunnelRuntime_Level2(t *testing.T) {
 	comps := newTestComponents()
 	fr := &FunnelRuntime{
 		Components: comps,
-		Vecs:       map[string][]float64{"推送服务": {1, 0}, "消息服务": {0, 1}},
+		Vecs: map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   emb,
 		FunnelCfg:  diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
 	}

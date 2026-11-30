@@ -290,9 +290,16 @@ func cardOptions(ctx context.Context, st *diagnosis.DiagnosisState, comps []diag
 			list := make([]scored, 0, len(comps))
 			for i, c := range comps {
 				s := 0.0
-				if v, has := funnel.Vecs[c.Name]; has {
-					s = CosineSimilarity(qv, v)
+				// 原型集合 max 聚合（与漏斗②同判据，2026-11-30 勘误②）
+				protoBest := -1.0
+				if protos, has := funnel.Vecs[c.Name]; has {
+					for _, p := range protos {
+						if cs := CosineSimilarity(qv, p); cs > protoBest {
+							protoBest = cs
+						}
+					}
 				}
+				s = protoBest
 				list = append(list, scored{i, s})
 			}
 			sort.SliceStable(list, func(i, j int) bool { return list[i].score > list[j].score })

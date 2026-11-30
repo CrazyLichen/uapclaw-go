@@ -58,7 +58,7 @@ func CosineSimilarity(a, b []float64) float64 {
 // → 不判（abstain）。
 // 每次判定写结构化判分日志（top1/top2 与查询摘要）——真实库阈值校准依据
 // （spec §5 校准纪律：0.80/0.10 仅冷启动默认，不拍脑袋固化）。
-func EmbeddingMatch(ctx context.Context, text string, comps []diagnosis.ComponentConfig, vecs map[string][]float64,
+func EmbeddingMatch(ctx context.Context, text string, comps []diagnosis.ComponentConfig, vecs map[string][][]float64,
 	emb embedding.BaseEmbedding, cfg diagnosis.FunnelConfig) (string, float64, float64, bool) {
 	if emb == nil || len(vecs) == 0 {
 		logger.Debug(logComponent).Msg("embedding match skipped: embedder or vectors missing")
@@ -73,11 +73,19 @@ func EmbeddingMatch(ctx context.Context, text string, comps []diagnosis.Componen
 	best := -1
 	top1, top2 := -1.0, -1.0
 	for i, c := range comps {
-		v, has := vecs[c.Name]
-		if !has {
+		protos := vecs[c.Name]
+		if len(protos) == 0 {
 			continue
 		}
-		scores[i] = CosineSimilarity(qv, v)
+		// max 聚合：与集合内所有原型取最大 cosine（平均会被不相关话术稀释，
+		// 2026-11-30 勘误②）
+		protoBest := -1.0
+		for _, p := range protos {
+			if s := CosineSimilarity(qv, p); s > protoBest {
+				protoBest = s
+			}
+		}
+		scores[i] = protoBest
 		switch {
 		case scores[i] > top1:
 			top2 = top1
@@ -109,8 +117,12 @@ func EmbeddingMatch(ctx context.Context, text string, comps []diagnosis.Componen
 type FunnelRuntime struct {
 	// Components 合并清单（静态配置 + 库内聚合去重）
 	Components []diagnosis.ComponentConfig
-	// Vecs 组件描述向量预计算缓存（键=组件 name；聚合清单时一次性算完）
-	Vecs map[string][]float64
+	// Vecs 原型向量预计算缓存（键=组件 name，值=原型向量集合：库内案例表象向量
+	// 随 SettleNode 沉淀自然生长 + 静态 description 向量；聚合清单时一次性算完。
+	// 2026-11-30 勘误②：比较对象从"组件描述单向量"改为原型集合取 max——业界
+	// semantic-router 零样本实践，一条原型命中即算命中；description 话术纪律：
+	// 写典型问题场景话术而非职责文档腔）
+	Vecs map[string][][]float64
 	// Embedder 知识库域同源 embedder（向量空间一致性）
 	Embedder embedding.BaseEmbedding
 	// FunnelCfg 阈值配置
