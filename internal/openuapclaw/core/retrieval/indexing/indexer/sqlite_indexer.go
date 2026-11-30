@@ -10,6 +10,7 @@ package indexer
 
 import (
 	"context"
+	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
@@ -86,6 +87,12 @@ func (si *SQLiteIndexer) BuildIndex(
 	if len(chunks) == 0 {
 		return false, nil
 	}
+	// ⓪ collection 绑定：sqlite 表名 = {collection}_chunks，collection 取
+	// IndexName 剥掉 _chunks 后缀（chunk 索引 kb_x_chunks → collection kb_x，
+	// 与 SimpleKB 检索/既有路径对齐；triple 索引 kb_x_triples → collection
+	// kb_x_triples 独立建表——此前无视 IndexName 双索引全写进同一 collection，
+	// 13.28 潜伏缺陷，31.5 GraphRetriever 双腿真实检索首次暴露）
+	si.store.SetCollectionName(strings.TrimSuffix(config.IndexName, "_chunks"))
 	// ① 嵌入（向量原地写回 chunk.Embedding；与 chroma 共用 embed_chunks 助手）
 	if embedModel != nil {
 		if err := ComputeChunkEmbeddings(ctx, chunks, embedModel,

@@ -152,7 +152,15 @@ func TestGraphRetriever_动态创建(t *testing.T) {
 	gr.SetIndexType("hybrid")
 	tr, err := gr.GetRetrieverForMode(RetrievalModeHybrid, false)
 	require.NoError(t, err)
-	hr, ok := tr.(*HybridRetriever)
+	// 31.5：动态腿经 collectionScopedRetriever 包装（共享 store 切换绑定到
+	// 每次检索）——解包后断言内层实现
+	var hr *HybridRetriever
+	var ok bool
+	if sc, isScoped := tr.(*collectionScopedRetriever); isScoped {
+		hr, ok = sc.inner.(*HybridRetriever)
+	} else {
+		hr, ok = tr.(*HybridRetriever)
+	}
 	assert.True(t, ok)
 	assert.Equal(t, "hybrid", hr.indexType) // 注入回读（同包可读）
 	assert.Equal(t, "t", store.lastName)    // tripleCollection 注入

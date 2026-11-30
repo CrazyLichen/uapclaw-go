@@ -16,6 +16,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/retriever"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -370,13 +371,23 @@ func (g *GraphKnowledgeBase) ensureGraphRetriever() (retriever.Retriever, error)
 			exception.WithMsg("vector_store is required for graph retrieval"))
 	}
 
+	// 腿 collection 命名按 provider 语义分派（31.5 修复：sqlite 表名 =
+	// {collection}_chunks，腿 collection 须为 kb_x / kb_x_triples；chroma
+	// collection 名 == 索引名维持原命名）。此前统一用 chroma 命名，sqlite
+	// 双腿动态切换后检索全空——13.28 潜伏缺陷，31.5 真实检索首次暴露。
+	chunkCollection := "kb_" + g.config.KBID + "_chunks"
+	tripleCollection := "kb_" + g.config.KBID + "_triples"
+	if _, isSQLite := g.vectorStore.(*vector_store.SQLiteVectorStore); isSQLite {
+		chunkCollection = "kb_" + g.config.KBID
+		tripleCollection = "kb_" + g.config.KBID + "_triples"
+	}
 	gret := retriever.NewGraphRetriever(
 		retriever.WithGraphChunkRetriever(g.chunkRetriever),
 		retriever.WithGraphTripleRetriever(g.tripleRetriever),
 		retriever.WithGraphVectorStore(g.vectorStore),
 		retriever.WithGraphEmbedModel(g.embedModel),
-		retriever.WithGraphChunkCollection("kb_"+g.config.KBID+"_chunks"),
-		retriever.WithGraphTripleCollection("kb_"+g.config.KBID+"_triples"),
+		retriever.WithGraphChunkCollection(chunkCollection),
+		retriever.WithGraphTripleCollection(tripleCollection),
 	)
 	// 注入 index_type：GraphRetriever 的 mode 校验与 AgenticRetriever 的
 	// defaultMode 推导都读它。

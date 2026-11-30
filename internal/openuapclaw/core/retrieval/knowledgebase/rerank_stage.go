@@ -40,6 +40,15 @@ func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query stri
 		loggerWarn("rerank failed, fallback to fusion order", err, ep)
 		return results
 	}
+	for i := range results {
+		// rerank 分数落 metadata（rerank_score）：下游阈值粗筛消费（31.5 编排层
+		// 粗筛语义——GraphRetriever score_threshold 仅 vector 模式支持，hybrid
+		// 模式须由编排层过滤，实测 155201）
+		if results[i].Metadata == nil {
+			results[i].Metadata = map[string]any{}
+		}
+		results[i].Metadata["rerank_score"] = scores[results[i].Text]
+	}
 	sort.SliceStable(results, func(i, j int) bool {
 		return scores[results[i].Text] > scores[results[j].Text]
 	})

@@ -187,8 +187,25 @@ func NewSQLiteVectorStore(config retrievalcommon.VectorStoreConfig, dbPath,
 // CollectionName 集合名
 func (s *SQLiteVectorStore) CollectionName() string { return s.collectionName }
 
-// SetCollectionName 修改集合名（表前缀随之切换）
-func (s *SQLiteVectorStore) SetCollectionName(name string) { s.collectionName = name }
+// SetCollectionName 修改集合名（表前缀随之切换）。
+// 31.5 修复：切换后确保基表存在（GraphRetriever 双腿动态切换到未建过表的
+// collection 时，Add/Get 需要幂等建表——chunks 主表在此补建，FTS/vec 维持
+// 首次使用延迟建表语义）。
+func (s *SQLiteVectorStore) SetCollectionName(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.collectionName == name {
+		return
+	}
+	s.collectionName = name
+	s.dims = 0 // vec 表按 collection 惰性建表：切 collection 后维度缓存失效（31.5）
+	if err := s.ensureBaseTables(); err != nil {
+		logger.Error(sqliteLogComponent).
+			Str("collection_name", name).
+			Err(err).
+			Msg("sqlite store: ensure tables after collection switch failed")
+	}
+}
 
 // DatabaseName 数据库名称（7 属性比对项）
 func (s *SQLiteVectorStore) DatabaseName() string {

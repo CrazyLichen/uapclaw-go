@@ -152,7 +152,8 @@ func (g *GraphRetriever) GetRetrieverForMode(mode RetrievalMode, isChunk bool) (
 	}
 	// Python L339-346：先污染 collection_name 再判空（字面顺序复刻）。
 	// 字段赋值经 collectionNameSetter 断言（接口无此方法，spec §8-9）。
-	if setter, ok := g.vectorStore.(collectionNameSetter); ok {
+	setter, storeIsMutable := g.vectorStore.(collectionNameSetter)
+	if storeIsMutable {
 		setter.SetCollectionName(collectionName)
 	}
 	if collectionName == "" {
@@ -180,6 +181,13 @@ func (g *GraphRetriever) GetRetrieverForMode(mode RetrievalMode, isChunk bool) (
 		retriever = NewSparseRetriever(g.vectorStore)
 	default: // hybrid（Python else 分支）
 		retriever = NewHybridRetriever(g.vectorStore, g.embedModel)
+	}
+
+	// 共享 store 的 collection 切换必须绑定到每次检索执行（chunk/triple 两腿
+	// 共享同一 store 实例，检索器创建与实际查询之间会被另一腿的切换污染——
+	// 31.5 集成实测第二次检索起双腿全空，13.28 潜伏缺陷首次暴露）
+	if storeIsMutable {
+		retriever = &collectionScopedRetriever{inner: retriever, store: setter, name: collectionName}
 	}
 
 	// Python L375-376：index_type 注入动态 retriever（对未实现
@@ -695,4 +703,56 @@ func (g *GraphRetriever) fetchChunk(ctx context.Context, store vector_store.Vect
 			Msg("[graph] Unsupported client type in fetch_chunk")
 		return nil, nil
 	}
+}
+
+// collectionScopedRetriever 每次检索前把共享 store 的 collection 切回本腿
+// （GraphRetriever 动态腿的绑定语义；13.28 动态建腿 + 共享 store 的潜伏缺陷修复）。
+type collectionScopedRetriever struct {
+	inner Retriever
+	store collectionNameSetter
+	name  string
+}
+
+func (c *collectionScopedRetriever) Retrieve(ctx context.Context, query string, topK int,
+	scoreThreshold *float64, mode RetrievalMode, opts ...RetrieveOption) ([]common.RetrievalResult, error) {
+	c.store.SetCollectionName(c.name)
+	return c.inner.Retrieve(ctx, query, topK, scoreThreshold, mode, opts...)
+}
+
+func (c *collectionScopedRetriever) BatchRetrieve(ctx context.Context, queries []string, topK int,
+	opts ...RetrieveOption) ([][]common.RetrievalResult, error) {
+	c.store.SetCollectionName(c.name)
+	return c.inner.BatchRetrieve(ctx, queries, topK, opts...)
+}
+
+func (c *collectionScopedRetriever) RetrieveSearchResults(ctx context.Context, query string, topK int,
+	mode RetrievalMode, opts ...RetrieveOption) ([]common.SearchResult, error) {
+	c.store.SetCollectionName(c.name)
+	return c.inner.RetrieveSearchResults(ctx, query, topK, mode, opts...)
+}
+
+func (c *collectionScopedRetriever) Close() error { return c.inner.Close() }
+
+// SetIndexType IndexTypeCarrier 透传（index_type 注入到达内层检索器）
+func (c *collectionScopedRetriever) SetIndexType(indexType string) {
+	if ic, ok := c.inner.(IndexTypeCarrier); ok {
+		ic.SetIndexType(indexType)
+	}
+}
+
+// IndexType IndexTypeCarrier 透传（读侧回读内层注入值）
+func (c *collectionScopedRetriever) IndexType() string {
+	if ic, ok := c.inner.(IndexTypeCarrier); ok {
+		return ic.IndexType()
+	}
+	return ""
+}
+
+// VectorStore VectorStoreAccessor 透传（fetchTriples/fetchChunks 经此取底层
+// store 做 chunk_id 回链查询——能力面必须穿透包装层）
+func (c *collectionScopedRetriever) VectorStore() vector_store.VectorStore {
+	if vs, ok := c.inner.(VectorStoreAccessor); ok {
+		return vs.VectorStore()
+	}
+	return nil
 }
