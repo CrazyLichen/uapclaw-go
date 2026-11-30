@@ -112,12 +112,14 @@ func newResumeFacade(t *testing.T, sess *session.NodeSessionFacade) *session.Nod
 // （挂起时 commitCMP 同款；否则 Get 读不到暂存更新）
 func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer string) {
 	t.Helper()
-	sess.UpdateState(map[string]any{interaction.InteractiveInputKey: []any{answer}})
+	// 引擎恢复投递真实通道：RawInputs → workflow_state 信箱（checkpointer
+	// processInteractiveInputs 同款；interaction init 读为 defaultInput 读后
+	// 即清——compState 队列通道多轮挂起下与消费游标错位，31.5 实证）
 	ws, ok := sess.InnerNodeSession().State().(state.WorkflowState)
 	if !ok {
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
-	ws.CommitCmp()
+	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: answer})
 }
 
 // executeForTest 模拟首跑挂起（捕获 panic）+ 变更状态（模拟外部流转），供恢复用例
