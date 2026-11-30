@@ -1,6 +1,8 @@
 package workspace
 
 import (
+	"golang.org/x/term"
+
 	"bufio"
 	"fmt"
 	"os"
@@ -326,12 +328,11 @@ func Prepare(opt InitOption) (*CopyDiffResult, error) {
 
 // isInteractive 检查 stdin 是否连接到终端。
 // Python: _is_interactive()
+//
+// 仅凭 ModeCharDevice 判定会把 /dev/null 误判为交互（CI runner 的 go test
+// stdin 是 /dev/null——字符设备但永远 EOF），用 term.IsTerminal 精确判定。
 func isInteractive() bool {
-	fi, err := os.Stdin.Stat()
-	if err != nil {
-		return false
-	}
-	return fi.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(os.Stdin.Fd()))
 }
 
 // promptYesNo 交互式 yes/no 确认。
