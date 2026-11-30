@@ -6,31 +6,32 @@
 // 诊断 Agent）+ 图内中断 + 越用越准的完整设计见
 // docs/superpowers/specs/2026-11-26-ticket-workflow-design.md。
 //
-// 依赖方向（单向）：swarm/server → 本包 → core/workflow → swarm/schema。
-// runner（31.10，swarm/server/runtime）与本包五节点（31.3-31.8）均为消费方。
+// 依赖方向（单向，31.9 起）：swarm/server → diagnosis(根,图装配) →
+// intent / kbsearch → diagnosis/state（叶子）；根 → state。
+// runner（31.10，swarm/server/runtime）消费根包装配门面。
 //
-// 子包布局（2026-11-30 用户拍板）：公共跨节点载体留根，节点专属文件进各自
-// 子包——"归并自治"等节点边界决策获得编译期约束（guidance 不得 import intent
-// 的漏斗归并，跨包引用必须显式）。31.5 起新节点各建子包
-// （kbsearch/agent/confirm/settle）。
+// 子包布局（2026-12-01 31.9 提取）：跨节点共享载体（状态/语义纯函数/配置/
+// 输入归一化）收进叶子子包 diagnosis/state——根包装配需 import intent/kbsearch，
+// 不提取则根↔子包双向 import 成环。节点专属文件仍在各自子包。
 //
 // 根包文件目录：
 //
 //	diagnosis/
 //	├── doc.go                  # 包文档（域根：模块地图 + 子包索引）
-//	├── diagnosis_state.go      # DiagnosisState 强类型图状态 + 序列化唯一映射点（spec §3.9）
-//	├── diagnosis_input.go      # ProblemInput 归一化结构 + 校验（spec §4.3）
-//	├── diagnosis_config.go     # WorkflowConfig 自有配置加载（diagnosis_workflow.yaml）
-//	└── diagnosis_semantics.go # 共享语义纯函数（NormalizeText/BuildQueryText/IsReady/WorkflowInputsPassThrough）
+//	├── graph_assembly.go       # NewDiagnosisWorkflow 三节点图装配（31.9）
+//	└── graph_router.go        # 条件边 router（表驱动 + 缺位动作边界出口）
 //
 // 子包：
 //
+//	diagnosis/state/           # 跨节点共享载体叶子包（DiagnosisState/语义纯函数/
+//	                           # WorkflowConfig/ProblemInput；见其 doc.go）
 //	diagnosis/intent/          # IntentNode 专属（节点/漏斗/视觉抽取；见其 doc.go）
 //	diagnosis/guidance/        # 判别式引导纯方法层（渲染/LLM/schema 映射/引导归并；见其 doc.go）
+//	diagnosis/kbsearch/        # History/Business 双检索节点（方向判定/引用/改写闩锁；见其 doc.go）
 //
-// 后续归属：31.2 判定纯函数补入根 diagnosis_semantics（判方向/归属/单活跃）、
-// 31.5-31.8 kbsearch/agent/confirm/settle 子包、31.9 图装配。
+// 后续归属：31.6-31.8 agent/confirm/settle 节点子包（实施时入图，装配处注释
+// 占位解除）；31.10 runner 信箱层（归属判定/单活跃实例复用 interrupt.MatchAnswers）。
 //
 // 对应设计文档：docs/superpowers/specs/2026-11-26-ticket-workflow-design.md
-// 本批 spec：docs/superpowers/specs/2026-11-29-domain31-31.1-diagnosis-foundation-design.md
+// 本批 spec：docs/superpowers/specs/2026-12-01-domain31-31.9-graph-assembly-design.md
 package diagnosis

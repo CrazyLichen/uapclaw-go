@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"sort"
 	"strings"
 
@@ -28,8 +28,8 @@ import (
 type IntentNode struct {
 	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法——8.20 拍板⚠️）
 	components.WorkflowComponent
-	// cfg 诊断工作流自有配置（diagnosis.LoadWorkflowConfig 产物）
-	cfg *diagnosis.WorkflowConfig
+	// cfg 诊断工作流自有配置（diagstate.LoadWorkflowConfig 产物）
+	cfg *diagstate.WorkflowConfig
 	// vision 视觉抽取器（nil 时图片附件降级跳过）
 	vision *VisionExtractor
 	// funnel 漏斗运行时（31.9 装配注入；nil 时仅漏斗①）
@@ -39,7 +39,7 @@ type IntentNode struct {
 // IntentNodeResult 就绪路径返回（跨节点提交前 KBSearchNode 消费）
 type IntentNodeResult struct {
 	// State 最新诊断状态（含 QueryText/Findings/Component）
-	State *diagnosis.DiagnosisState `json:"diagnosis_state"`
+	State *diagstate.DiagnosisState `json:"diagnosis_state"`
 	// Ready 是否就绪（超限放行为 false，KBSearchNode 兜底无组件维度硬凑）
 	Ready bool `json:"ready"`
 }
@@ -50,9 +50,9 @@ type IntentNodeResult struct {
 // InvokeFn 槽承载 execute（8.17 组件基座批入批出钩子，modelContext 诊断链不消费
 // 直传弃用；GraphInterrupt panic 经引擎 vertex.Call recover 转中断 error，
 // questioner 同链）。
-func NewIntentNodeComponent(cfg *diagnosis.WorkflowConfig, vision *VisionExtractor, funnel *FunnelRuntime) *IntentNode {
+func NewIntentNodeComponent(cfg *diagstate.WorkflowConfig, vision *VisionExtractor, funnel *FunnelRuntime) *IntentNode {
 	if cfg == nil {
-		cfg = diagnosis.LoadWorkflowConfig("")
+		cfg = diagstate.LoadWorkflowConfig("")
 	}
 	n := &IntentNode{cfg: cfg, vision: vision, funnel: funnel}
 	n.InvokeFn = func(ctx context.Context, inputs map[string]any, sess *session.NodeSessionFacade,
@@ -81,11 +81,11 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 	}
 	for {
 		// ④就绪判定（零生成式）
-		if diagnosis.IsReady(st) || st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit {
+		if diagstate.IsReady(st) || st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit {
 			// ⑤QueryText 合成（就绪路径；超限放行路径同样合成——空字段跳过）
-			st.QueryText = diagnosis.BuildQueryText(st, pi.Attachments)
+			st.QueryText = diagstate.BuildQueryText(st, pi.Attachments)
 			n.saveState(sess, st)
-			ready := diagnosis.IsReady(st)
+			ready := diagstate.IsReady(st)
 			logger.Info(logComponent).
 				Bool("ready", ready).
 				Int("guidance_rounds", st.GuidanceRounds).
@@ -110,18 +110,18 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // parseProblemInput 节点输入契约解析（用户拍板 2026-11-30 终版：**inputs 整体即
-// diagnosis.ProblemInput 形态**——title/description/attachments/problem_id 顶层平铺，无包裹
+// diagstate.ProblemInput 形态**——title/description/attachments/problem_id 顶层平铺，无包裹
 // 键；diagnose_problem 工具参数/工单 send params/图编排 io_state 透传同形态，联调
 // 接入时运维工具运行可直接输入）。JSON 往返承载（JSON 友好载体往返安全），多余
-// 键（引擎注入等）由 Unmarshal 忽略，必填校验走 diagnosis.ProblemInput.Validate。
-func parseProblemInput(inputs map[string]any) (*diagnosis.ProblemInput, error) {
+// 键（引擎注入等）由 Unmarshal 忽略，必填校验走 diagstate.ProblemInput.Validate。
+func parseProblemInput(inputs map[string]any) (*diagstate.ProblemInput, error) {
 	data, err := json.Marshal(inputs)
 	if err != nil {
 		return nil, fmt.Errorf("intent node: inputs 序列化失败: %w", err)
 	}
-	pi := &diagnosis.ProblemInput{}
+	pi := &diagstate.ProblemInput{}
 	if err := json.Unmarshal(data, pi); err != nil {
-		return nil, fmt.Errorf("intent node: inputs 形态不符（应为 diagnosis.ProblemInput JSON 形态）: %w", err)
+		return nil, fmt.Errorf("intent node: inputs 形态不符（应为 diagstate.ProblemInput JSON 形态）: %w", err)
 	}
 	if err := pi.Validate(); err != nil {
 		return nil, fmt.Errorf("intent node: %w", err)
@@ -130,27 +130,27 @@ func parseProblemInput(inputs map[string]any) (*diagnosis.ProblemInput, error) {
 }
 
 // loadOrCreateState 状态装载：comp state（挂起恢复可见，CommitCmp 保证）。
-// 值形态两收：内存路径为 *diagnosis.DiagnosisState；checkpoint 恢复路径经 JSON 往返为
-// map（diagnosis.FromMap 还原）——questioner Serialize 同款持久化纪律。皆缺 → 从
-// diagnosis.ProblemInput 新建（首跑，Validate 已在 parseProblemInput 完成）。
+// 值形态两收：内存路径为 *diagstate.DiagnosisState；checkpoint 恢复路径经 JSON 往返为
+// map（diagstate.FromMap 还原）——questioner Serialize 同款持久化纪律。皆缺 → 从
+// diagstate.ProblemInput 新建（首跑，Validate 已在 parseProblemInput 完成）。
 // 决议 22 修订（2026-11-30）：不再双写 global——跨节点流转走节点返回值 →
 // 引擎 postInvoke 自动写 io_state（vertex.go:1374-1375），下游经
 // GetOutputs/inputsSchema 消费；global 更新不被 CommitCmp/Dump 提交链覆盖。
-func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diagnosis.ProblemInput) (*diagnosis.DiagnosisState, bool, error) {
-	if v, err := sess.GetState(state.StringKey(diagnosis.StateKey())); err == nil && v != nil {
+func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diagstate.ProblemInput) (*diagstate.DiagnosisState, bool, error) {
+	if v, err := sess.GetState(state.StringKey(diagstate.StateKey())); err == nil && v != nil {
 		if m, ok := v.(map[string]any); ok {
-			if st := diagnosis.FromMap(m); st != nil {
+			if st := diagstate.FromMap(m); st != nil {
 				return st, false, nil
 			}
 		}
-		if st, ok := v.(*diagnosis.DiagnosisState); ok {
+		if st, ok := v.(*diagstate.DiagnosisState); ok {
 			return st, false, nil
 		}
 	}
 	// ②特征归集·人工池：Symptom = title+description 归一化原貌（零提取，spec §3 第 2 条）
-	return &diagnosis.DiagnosisState{
-		Features: diagnosis.DiagnosisFeatures{
-			Symptom: diagnosis.NormalizeText(pi.Title) + " " + diagnosis.NormalizeText(pi.Description),
+	return &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{
+			Symptom: diagstate.NormalizeText(pi.Title) + " " + diagstate.NormalizeText(pi.Description),
 		},
 	}, true, nil
 }
@@ -158,12 +158,12 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diag
 // collectFeatures 特征归集（首跑）：Symptom 已在 loadOrCreateState 合成；
 // 本步做附件预处理（仅 Kind=image → 视觉抽取；document 只取元信息进查询合成，
 // 不解析——日志分析归 AgentNode）。
-func (n *IntentNode) collectFeatures(ctx context.Context, st *diagnosis.DiagnosisState, pi *diagnosis.ProblemInput) {
+func (n *IntentNode) collectFeatures(ctx context.Context, st *diagstate.DiagnosisState, pi *diagstate.ProblemInput) {
 	atts := pi.Attachments
 	if n.vision == nil || len(atts) == 0 {
 		return
 	}
-	var images []diagnosis.ProblemAttachment
+	var images []diagstate.ProblemAttachment
 	for _, a := range atts {
 		if a.Kind == "image" {
 			images = append(images, a)
@@ -183,13 +183,13 @@ func (n *IntentNode) collectFeatures(ctx context.Context, st *diagnosis.Diagnosi
 // saveState 写 comp state（挂起恢复可见，CommitCmp 在挂起前提交）。
 // 存 Serialize() 纯数据字段 map（checkpointer JSON 往返安全，questioner 同款：
 // UpdateState(map{key: 字段map})，GetState 直得字段 map）。
-func (n *IntentNode) saveState(sess *session.NodeSessionFacade, st *diagnosis.DiagnosisState) {
-	sess.UpdateState(map[string]any{diagnosis.StateKey(): st.Serialize()})
+func (n *IntentNode) saveState(sess *session.NodeSessionFacade, st *diagstate.DiagnosisState) {
+	sess.UpdateState(map[string]any{diagstate.StateKey(): st.Serialize()})
 }
 
 // componentList 卡片 options 的清单来源：funnel 合并清单优先（含库内聚合），
 // 回落静态配置清单。
-func (n *IntentNode) componentList() []diagnosis.ComponentConfig {
+func (n *IntentNode) componentList() []diagstate.ComponentConfig {
 	if n.funnel != nil && len(n.funnel.Components) > 0 {
 		return n.funnel.Components
 	}
@@ -254,7 +254,7 @@ func ExtractUserAnswer(ans any) []string {
 // 漏斗③ hint 拼进组件项 question 文案。
 // options 契约（interrupt/helpers.go:273-291）：[{label, description}] map 形态，
 // 字符串选项会被 converter 丢弃——D-c 修复（2026-11-30）。
-func buildIntentCard(ctx context.Context, st *diagnosis.DiagnosisState, comps []diagnosis.ComponentConfig, funnel *FunnelRuntime) map[string]any {
+func buildIntentCard(ctx context.Context, st *diagstate.DiagnosisState, comps []diagstate.ComponentConfig, funnel *FunnelRuntime) map[string]any {
 	questions := []map[string]any{}
 	if strings.TrimSpace(st.Features.Component) == "" {
 		question := "请选择出现问题的组件（可选 Other 手动填写）："
@@ -279,7 +279,7 @@ func buildIntentCard(ctx context.Context, st *diagnosis.DiagnosisState, comps []
 // 冷启动）按与 Symptom 的 embedding 相似度预排序（最可能排前，提升点选率；无
 // 向量面保持清单序）；形态 [{label, description}]（converter 契约，
 // helpers.go:282-291——字符串选项会被丢弃）；Other 由 converter 自动追加。
-func cardOptions(ctx context.Context, st *diagnosis.DiagnosisState, comps []diagnosis.ComponentConfig, funnel *FunnelRuntime) []map[string]any {
+func cardOptions(ctx context.Context, st *diagstate.DiagnosisState, comps []diagstate.ComponentConfig, funnel *FunnelRuntime) []map[string]any {
 	if funnel != nil && funnel.Embedder != nil && len(funnel.Vecs) > 0 {
 		qv, err := funnel.Embedder.EmbedQuery(ctx, st.Features.Symptom)
 		if err == nil {
@@ -303,7 +303,7 @@ func cardOptions(ctx context.Context, st *diagnosis.DiagnosisState, comps []diag
 				list = append(list, scored{i, s})
 			}
 			sort.SliceStable(list, func(i, j int) bool { return list[i].score > list[j].score })
-			ordered := make([]diagnosis.ComponentConfig, 0, len(list))
+			ordered := make([]diagstate.ComponentConfig, 0, len(list))
 			for _, it := range list {
 				ordered = append(ordered, comps[it.idx])
 			}
@@ -319,7 +319,7 @@ func cardOptions(ctx context.Context, st *diagnosis.DiagnosisState, comps []diag
 
 // extractComponentHint 漏斗③（LLM 结构化抽取清单外提及，不采信只提示）。
 // LLM 调用挂在 FunnelRuntime（31.9 装配注入 hintInvoker）；无注入则跳过。
-func extractComponentHint(funnel *FunnelRuntime, st *diagnosis.DiagnosisState) (string, bool) {
+func extractComponentHint(funnel *FunnelRuntime, st *diagstate.DiagnosisState) (string, bool) {
 	if funnel.HintInvoker == nil {
 		return "", false
 	}

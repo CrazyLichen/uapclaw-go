@@ -6,14 +6,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
 // candsN 构造 n 个不同根因方向的候选
-func candsN(n int) []diagnosis.RootCauseCandidate {
-	out := make([]diagnosis.RootCauseCandidate, 0, n)
+func candsN(n int) []diagstate.RootCauseCandidate {
+	out := make([]diagstate.RootCauseCandidate, 0, n)
 	for i := range n {
-		out = append(out, diagnosis.RootCauseCandidate{RootCause: "rc-" + string(rune('a'+i))})
+		out = append(out, diagstate.RootCauseCandidate{RootCause: "rc-" + string(rune('a'+i))})
 	}
 	return out
 }
@@ -22,21 +22,21 @@ func candsN(n int) []diagnosis.RootCauseCandidate {
 func TestJudgeDirection(t *testing.T) {
 	cases := []struct {
 		name    string
-		cands   []diagnosis.RootCauseCandidate
-		scope   diagnosis.DiagnosisScope
+		cands   []diagstate.RootCauseCandidate
+		scope   diagstate.DiagnosisScope
 		rounds  int
 		limit   int
-		wantDir diagnosis.DiagnosisDirection
+		wantDir diagstate.DiagnosisDirection
 		wantAct ScopeAction
 	}{
-		{"单向高置信", candsN(1), diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionSingle, ActConfirm},
-		{"多向未超轮数", candsN(2), diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionMulti, ActGuide},
-		{"多向达改写轮（limit-1）→ 节点侧改写后放行 Agent", candsN(2), diagnosis.ScopeHistory, 2, 3, diagnosis.DirectionMulti, ActAgent},
-		{"history 多向超限→Agent", candsN(3), diagnosis.ScopeHistory, 3, 3, diagnosis.DirectionMulti, ActAgent},
-		{"business 多向→top1 确认（永不引导，2026-12-05 裁决）", candsN(3), diagnosis.ScopeBusiness, 0, 3, diagnosis.DirectionMulti, ActConfirm},
-		{"business 多向达改写轮→top1 确认", candsN(3), diagnosis.ScopeBusiness, 3, 3, diagnosis.DirectionMulti, ActConfirm},
-		{"无命中非末端→改写或升级", nil, diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionNone, ActRewriteOrUpgrade},
-		{"无命中末端→改写或 Agent", nil, diagnosis.ScopeBusiness, 0, 3, diagnosis.DirectionNone, ActRewriteOrAgent},
+		{"单向高置信", candsN(1), diagstate.ScopeHistory, 0, 3, diagstate.DirectionSingle, ActConfirm},
+		{"多向未超轮数", candsN(2), diagstate.ScopeHistory, 0, 3, diagstate.DirectionMulti, ActGuide},
+		{"多向达改写轮（limit-1）→ 节点侧改写后放行 Agent", candsN(2), diagstate.ScopeHistory, 2, 3, diagstate.DirectionMulti, ActAgent},
+		{"history 多向超限→Agent", candsN(3), diagstate.ScopeHistory, 3, 3, diagstate.DirectionMulti, ActAgent},
+		{"business 多向→top1 确认（永不引导，2026-12-05 裁决）", candsN(3), diagstate.ScopeBusiness, 0, 3, diagstate.DirectionMulti, ActConfirm},
+		{"business 多向达改写轮→top1 确认", candsN(3), diagstate.ScopeBusiness, 3, 3, diagstate.DirectionMulti, ActConfirm},
+		{"无命中非末端→改写或升级", nil, diagstate.ScopeHistory, 0, 3, diagstate.DirectionNone, ActRewriteOrUpgrade},
+		{"无命中末端→改写或 Agent", nil, diagstate.ScopeBusiness, 0, 3, diagstate.DirectionNone, ActRewriteOrAgent},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

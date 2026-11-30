@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
 // TestRenderCandidatesPrompt 强类型候选渲染为分节文本（禁 JSON 倾倒——原始 JSON
 // 对 LLM 是噪音，spec 31.4 §2.2）
 func TestRenderCandidatesPrompt(t *testing.T) {
-	cands := []diagnosis.RootCauseCandidate{
+	cands := []diagstate.RootCauseCandidate{
 		{RootCause: "下游限流", HitCount: 12, Discriminative: []string{"仅高峰期", "超时日志"}},
 		{RootCause: "证书过期", HitCount: 5},
 	}
@@ -64,8 +64,8 @@ func TestGenerateQuestions_Invoke(t *testing.T) {
 	rt := NewGuidanceRuntimeWithInvoke(func(_ context.Context, _ string) (string, error) {
 		return `{"questions": [{"question": "是偶发还是必现？", "options": [{"label": "偶发", "value": "transient"}, {"label": "必现", "value": "always"}], "multi_select": false, "header": "现象特征"}]}`, nil
 	})
-	qs, err := rt.GenerateQuestions(context.Background(), []diagnosis.RootCauseCandidate{{RootCause: "限流", HitCount: 3}},
-		&diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"}})
+	qs, err := rt.GenerateQuestions(context.Background(), []diagstate.RootCauseCandidate{{RootCause: "限流", HitCount: 3}},
+		&diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"}})
 	if err != nil || len(qs) != 1 || qs[0]["question"] != "是偶发还是必现？" {
 		t.Fatalf("生成: %v %v", qs, err)
 	}

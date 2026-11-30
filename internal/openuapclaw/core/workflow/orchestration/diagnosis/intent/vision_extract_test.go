@@ -3,7 +3,7 @@ package intent
 import (
 	"context"
 	"errors"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,7 +37,7 @@ func TestMergeVisionFindings(t *testing.T) {
 // TestVisionExtractDisabled vision 未装配降级：返回空 Findings 不报错（spec §3 降级条款）
 func TestVisionExtractDisabled(t *testing.T) {
 	ex := NewVisionExtractor(nil)
-	mf, err := ex.ExtractImages(context.Background(), []diagnosis.ProblemAttachment{{Kind: "image", Path: "/tmp/a.png", Filename: "a.png"}})
+	mf, err := ex.ExtractImages(context.Background(), []diagstate.ProblemAttachment{{Kind: "image", Path: "/tmp/a.png", Filename: "a.png"}})
 	if err != nil {
 		t.Fatalf("降级不应报错: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestVisionExtractImages_RealChain(t *testing.T) {
 	}
 	ex := NewVisionExtractor(newVisionTestModel(t, fn))
 	img := writeTempVisionImage(t, "error.png")
-	mf, err := ex.ExtractImages(context.Background(), []diagnosis.ProblemAttachment{{Kind: "image", Path: img, Filename: "error.png", MimeType: "image/png"}})
+	mf, err := ex.ExtractImages(context.Background(), []diagstate.ProblemAttachment{{Kind: "image", Path: img, Filename: "error.png", MimeType: "image/png"}})
 	if err != nil {
 		t.Fatalf("抽取不应报错: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestVisionExtractImages_ParseFail(t *testing.T) {
 	ex := NewVisionExtractor(newVisionTestModel(t, fn))
 	img1 := writeTempVisionImage(t, "a.png")
 	img2 := writeTempVisionImage(t, "b.png")
-	mf, err := ex.ExtractImages(context.Background(), []diagnosis.ProblemAttachment{
+	mf, err := ex.ExtractImages(context.Background(), []diagstate.ProblemAttachment{
 		{Kind: "image", Path: img1, Filename: "a.png", MimeType: "image/png"},
 		{Kind: "image", Path: img2, Filename: "b.png", MimeType: "image/png"},
 	})

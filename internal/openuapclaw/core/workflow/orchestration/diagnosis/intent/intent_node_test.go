@@ -3,7 +3,7 @@ package intent
 import (
 	"context"
 	"errors"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"strings"
 	"testing"
 
@@ -55,12 +55,12 @@ func newIntentTestSession(t *testing.T) *session.NodeSessionFacade {
 // newTestIntentNode 默认配置节点（无视觉无漏斗——纯规则路径）
 func newTestIntentNode(t *testing.T) *IntentNode {
 	t.Helper()
-	cfg := diagnosis.LoadWorkflowConfig(t.TempDir())
+	cfg := diagstate.LoadWorkflowConfig(t.TempDir())
 	cfg.Components = newTestComponents() // 组件清单（漏斗①可命中）
 	return NewIntentNodeComponent(cfg, nil, nil)
 }
 
-// testProblemInput 节点输入契约（inputs 整体即 diagnosis.ProblemInput 形态，顶层平铺——
+// testProblemInput 节点输入契约（inputs 整体即 diagstate.ProblemInput 形态，顶层平铺——
 // 用户拍板 2026-11-30 终版：diagnose_problem 工具参数/图编排 io_state 同形态）
 func testProblemInput() map[string]any {
 	return map[string]any{
@@ -70,19 +70,19 @@ func testProblemInput() map[string]any {
 }
 
 // readNodeState 从 comp state 读回诊断状态（挂起恢复可见路径；Serialize 存
-// map 形态，diagnosis.FromMap 还原）
-func readNodeState(t *testing.T, sess *session.NodeSessionFacade) *diagnosis.DiagnosisState {
+// map 形态，diagstate.FromMap 还原）
+func readNodeState(t *testing.T, sess *session.NodeSessionFacade) *diagstate.DiagnosisState {
 	t.Helper()
-	v, err := sess.GetState(state.StringKey(diagnosis.StateKey()))
+	v, err := sess.GetState(state.StringKey(diagstate.StateKey()))
 	if err != nil || v == nil {
 		t.Fatalf("节点状态缺失: %v %v", v, err)
 	}
 	if m, ok := v.(map[string]any); ok {
-		if st := diagnosis.FromMap(m); st != nil {
+		if st := diagstate.FromMap(m); st != nil {
 			return st
 		}
 	}
-	if st, ok := v.(*diagnosis.DiagnosisState); ok {
+	if st, ok := v.(*diagstate.DiagnosisState); ok {
 		return st
 	}
 	t.Fatalf("状态形态不符: %T", v)
@@ -125,7 +125,7 @@ func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer strin
 // executeForTest 模拟首跑挂起（捕获 panic）+ 变更状态（模拟外部流转），供恢复用例
 // 预置。saveState 落在暂存层，GetState 只读已提交层——提交对齐生产时序（挂起
 // commitCMP / 节点完成引擎 Commit），测试显式 CommitCmp。
-func (n *IntentNode) executeForTest(t *testing.T, sess *session.NodeSessionFacade, inputs map[string]any, mutate func(*diagnosis.DiagnosisState)) {
+func (n *IntentNode) executeForTest(t *testing.T, sess *session.NodeSessionFacade, inputs map[string]any, mutate func(*diagstate.DiagnosisState)) {
 	t.Helper()
 	func() {
 		defer func() { _ = recover() }()
@@ -182,7 +182,7 @@ func TestIntentNode_ResumeReady(t *testing.T) {
 	sess := newIntentTestSession(t)
 	// 预置挂起后状态 + 用户应答（模拟恢复：InteractiveInputKey 队列预置，
 	// interaction WaitUserInputs getNextInteractiveInput 消费——真实恢复路径）
-	node.executeForTest(t, sess, testProblemInput(), func(st *diagnosis.DiagnosisState) {
+	node.executeForTest(t, sess, testProblemInput(), func(st *diagstate.DiagnosisState) {
 		st.GuidanceRounds = 1
 		node.saveState(sess, st)
 	})
@@ -197,7 +197,7 @@ func TestIntentNode_ResumeReady(t *testing.T) {
 	if res["ready"] != true {
 		t.Fatalf("应就绪: %v", res)
 	}
-	st := res["diagnosis_state"].(*diagnosis.DiagnosisState)
+	st := res["diagnosis_state"].(*diagstate.DiagnosisState)
 	if st.Features.Component != "推送服务" {
 		t.Fatalf("组件归属: %+v", st)
 	}
@@ -214,7 +214,7 @@ func TestIntentNode_ResumeReady(t *testing.T) {
 func TestIntentNode_RoundLimit(t *testing.T) {
 	node := newTestIntentNode(t)
 	sess := newIntentTestSession(t)
-	node.executeForTest(t, sess, testProblemInput(), func(st *diagnosis.DiagnosisState) {
+	node.executeForTest(t, sess, testProblemInput(), func(st *diagstate.DiagnosisState) {
 		st.GuidanceRounds = node.cfg.GuidanceRoundsLimit // 已达上限
 		node.saveState(sess, st)
 	})
@@ -225,7 +225,7 @@ func TestIntentNode_RoundLimit(t *testing.T) {
 	if res["ready"] != false {
 		t.Fatalf("超限应放行未就绪: %v", res)
 	}
-	st := res["diagnosis_state"].(*diagnosis.DiagnosisState)
+	st := res["diagnosis_state"].(*diagstate.DiagnosisState)
 	if st.QueryText == "" {
 		t.Fatal("放行路径也应合成 QueryText（空字段跳过）")
 	}
@@ -236,7 +236,7 @@ func TestIntentNode_RoundLimit(t *testing.T) {
 func TestIntentNode_ResumeAgainNotReady(t *testing.T) {
 	node := newTestIntentNode(t)
 	sess := newIntentTestSession(t)
-	node.executeForTest(t, sess, testProblemInput(), func(st *diagnosis.DiagnosisState) {
+	node.executeForTest(t, sess, testProblemInput(), func(st *diagstate.DiagnosisState) {
 		st.GuidanceRounds = 1
 		node.saveState(sess, st)
 	})
@@ -267,7 +267,7 @@ func TestIntentNode_ResumeAgainNotReady(t *testing.T) {
 // converter 自动追加不在此自造
 func TestIntentNode_BuildIntentCard(t *testing.T) {
 	ctx := context.Background()
-	st := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s"}}
+	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "s"}}
 	card := buildIntentCard(ctx, st, newTestComponents(), nil)
 	qs := card["questions"].([]map[string]any)
 	if len(qs) != 1 {
@@ -284,7 +284,7 @@ func TestIntentNode_BuildIntentCard(t *testing.T) {
 	// funnel 提供向量面 → options 按相似度预排序（清单由调用方 componentList
 	// 收敛后传入：funnel.Components 优先回落 cfg.Components，n.componentList 同款）
 	fr := &FunnelRuntime{
-		Components: []diagnosis.ComponentConfig{{Name: "推送服务", Description: "推送下发"}, {Name: "消息服务"}},
+		Components: []diagstate.ComponentConfig{{Name: "推送服务", Description: "推送下发"}, {Name: "消息服务"}},
 		Vecs:       map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 	}
@@ -295,7 +295,7 @@ func TestIntentNode_BuildIntentCard(t *testing.T) {
 		t.Fatalf("向量面预排序: %v", optF)
 	}
 	// 组件已归属 → 卡无 questions（不产空卡）
-	st2 := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
+	st2 := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
 	card2 := buildIntentCard(ctx, st2, newTestComponents(), nil)
 	if len(card2["questions"].([]map[string]any)) != 0 {
 		t.Fatal("全就绪不应产卡")
@@ -347,7 +347,7 @@ func TestIntentNode_MissingProblemInput(t *testing.T) {
 	}
 }
 
-// TestIntentNode_FullPipeline 视觉+漏斗②全链：图片附件进 diagnosis.MachineFindings、
+// TestIntentNode_FullPipeline 视觉+漏斗②全链：图片附件进 diagstate.MachineFindings、
 // embedding 命中组件、就绪返回（真实 Model.Invoke 链 + 真实 EmbeddingMatch 计算）
 func TestIntentNode_FullPipeline(t *testing.T) {
 	img := writeTempVisionImage(t, "error.png")
@@ -359,11 +359,11 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 		Components: newTestComponents(),
 		Vecs:       map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
-		FunnelCfg:  diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
+		FunnelCfg:  diagstate.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
 		// ②③交叉一致（2026-11-30 勘误①：②候选须③抽取一致才采信）
 		HintInvoker: func(string) (string, bool) { return "推送服务", true },
 	}
-	node := NewIntentNodeComponent(diagnosis.LoadWorkflowConfig(t.TempDir()), NewVisionExtractor(visionModel), fr)
+	node := NewIntentNodeComponent(diagstate.LoadWorkflowConfig(t.TempDir()), NewVisionExtractor(visionModel), fr)
 	sess := newIntentTestSession(t)
 	inputs := map[string]any{
 		"title":       "推送失败",
@@ -377,7 +377,7 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 	}()
 	st := readNodeState(t, sess)
 	if len(st.MachineFindings.ErrorCodes) != 1 || st.MachineFindings.ErrorCodes[0] != "500" {
-		t.Fatalf("diagnosis.MachineFindings: %+v", st.MachineFindings)
+		t.Fatalf("diagstate.MachineFindings: %+v", st.MachineFindings)
 	}
 	if len(st.MachineFindings.Sources) != 1 {
 		t.Fatalf("provenance: %v", st.MachineFindings.Sources)
@@ -391,7 +391,7 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 	if res["ready"] != true {
 		t.Fatalf("漏斗②命中应就绪: %v", res)
 	}
-	final := res["diagnosis_state"].(*diagnosis.DiagnosisState)
+	final := res["diagnosis_state"].(*diagstate.DiagnosisState)
 	if final.Features.Component != "推送服务" {
 		t.Fatalf("组件: %+v", final)
 	}
@@ -404,11 +404,11 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 // （[{label, description}] 形态；Other 由 converter 自动追加不在 options 内）
 func TestIntentNode_CardOptionsPreSort(t *testing.T) {
 	fr := &FunnelRuntime{
-		Components: []diagnosis.ComponentConfig{{Name: "消息服务"}, {Name: "推送服务", Description: "推送下发"}},
+		Components: []diagstate.ComponentConfig{{Name: "消息服务"}, {Name: "推送服务", Description: "推送下发"}},
 		Vecs:       map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:   &deterministicEmbedder{},
 	}
-	st := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "推送相关"}} // deterministic → (1,0)
+	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "推送相关"}} // deterministic → (1,0)
 	opts := cardOptions(context.Background(), st, fr.Components, fr)
 	if len(opts) != 2 || opts[0]["label"] != "推送服务" || opts[1]["label"] != "消息服务" {
 		t.Fatalf("预排序: %v", opts)
@@ -423,7 +423,7 @@ func TestIntentNode_CardOptionsPreSort(t *testing.T) {
 func TestIntentNode_ResumeWithMapAnswer(t *testing.T) {
 	node := newTestIntentNode(t)
 	sess := newIntentTestSession(t)
-	node.executeForTest(t, sess, testProblemInput(), func(st *diagnosis.DiagnosisState) {
+	node.executeForTest(t, sess, testProblemInput(), func(st *diagstate.DiagnosisState) {
 		st.GuidanceRounds = 1
 		node.saveState(sess, st)
 	})
@@ -444,7 +444,7 @@ func TestIntentNode_ResumeWithMapAnswer(t *testing.T) {
 	if res["ready"] != true {
 		t.Fatalf("点卡 map 恢复应就绪: %v", res)
 	}
-	if st := res["diagnosis_state"].(*diagnosis.DiagnosisState); st.Features.Component != "推送服务" {
+	if st := res["diagnosis_state"].(*diagstate.DiagnosisState); st.Features.Component != "推送服务" {
 		t.Fatalf("组件归属: %+v", st)
 	}
 }
@@ -455,13 +455,13 @@ func TestIntentNode_ResumeWithMapAnswer(t *testing.T) {
 func TestIntentNode_ResumeFunnel2CrossValidation(t *testing.T) {
 	node := newTestIntentNode(t)
 	node.funnel = &FunnelRuntime{
-		Components:  []diagnosis.ComponentConfig{{Name: "推送服务", Description: "推送下发"}},
+		Components:  []diagstate.ComponentConfig{{Name: "推送服务", Description: "推送下发"}},
 		Vecs:        map[string][][]float64{"推送服务": {{1, 0}}},
 		Embedder:    &deterministicEmbedder{},
 		HintInvoker: func(string) (string, bool) { return "推送服务", true },
 	}
 	sess := newIntentTestSession(t)
-	node.executeForTest(t, sess, testProblemInput(), func(st *diagnosis.DiagnosisState) {
+	node.executeForTest(t, sess, testProblemInput(), func(st *diagstate.DiagnosisState) {
 		st.GuidanceRounds = 1
 	})
 	seedResumeInput(t, sess, "推送有问题高峰期必现")
@@ -472,7 +472,7 @@ func TestIntentNode_ResumeFunnel2CrossValidation(t *testing.T) {
 	if res["ready"] != true {
 		t.Fatalf("②③交叉采信后应就绪: %v", res)
 	}
-	final := res["diagnosis_state"].(*diagnosis.DiagnosisState)
+	final := res["diagnosis_state"].(*diagstate.DiagnosisState)
 	if final.Features.Component != "推送服务" {
 		t.Fatalf("组件归属: %+v", final.Features)
 	}

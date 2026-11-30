@@ -5,7 +5,7 @@ import (
 	"sort"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
 // ──────────────────────────── 枚举 ────────────────────────────
@@ -37,28 +37,28 @@ const (
 //   - 单向 → ActConfirm（永不触发改写）
 //   - 多向 → rounds < limit-1 ActGuide；rounds ≥ limit-1 ActAgent
 //     （31.4 §4：仍多向且 rounds≥上限-1 → 节点改写再检索一次，仍多向放行 Agent）
-func JudgeDirection(cands []diagnosis.RootCauseCandidate, scope diagnosis.DiagnosisScope,
-	rounds, limit int) (diagnosis.DiagnosisDirection, ScopeAction) {
+func JudgeDirection(cands []diagstate.RootCauseCandidate, scope diagstate.DiagnosisScope,
+	rounds, limit int) (diagstate.DiagnosisDirection, ScopeAction) {
 	switch {
 	case len(cands) == 0:
-		if scope == diagnosis.ScopeHistory {
-			return diagnosis.DirectionNone, ActRewriteOrUpgrade
+		if scope == diagstate.ScopeHistory {
+			return diagstate.DirectionNone, ActRewriteOrUpgrade
 		}
-		return diagnosis.DirectionNone, ActRewriteOrAgent
+		return diagstate.DirectionNone, ActRewriteOrAgent
 	case len(cands) == 1:
-		return diagnosis.DirectionSingle, ActConfirm
+		return diagstate.DirectionSingle, ActConfirm
 	default:
 		// 2026-12-05 用户裁决（节点逻辑区分审查）：business 永不引导——多文档
 		// 命中取 rerank top1 即结论（主 spec §3.3"业务库命中→wait_confirm"无
 		// 多向分支；业务库 LLM 抽取三元组可能产多候选，不属于"根因分歧"语义）；
 		// 仅 history 多向触发判别式引导，超限放行
-		if scope != diagnosis.ScopeHistory {
-			return diagnosis.DirectionMulti, ActConfirm
+		if scope != diagstate.ScopeHistory {
+			return diagstate.DirectionMulti, ActConfirm
 		}
 		if rounds < limit-1 {
-			return diagnosis.DirectionMulti, ActGuide
+			return diagstate.DirectionMulti, ActGuide
 		}
-		return diagnosis.DirectionMulti, ActAgent
+		return diagstate.DirectionMulti, ActAgent
 	}
 }
 

@@ -18,7 +18,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/flow"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	diagnosisintent "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 )
@@ -34,8 +33,8 @@ func TestIntentNodeSuite(t *testing.T) {
 
 // newIntentComp 规则路径节点（无视觉无漏斗——漏斗①别名匹配可用）
 func (s *IntentNodeSuite) newIntentComp() *diagnosisintent.IntentNode {
-	cfg := diagnosis.LoadWorkflowConfig("")
-	cfg.Components = []diagnosis.ComponentConfig{
+	cfg := diagstate.LoadWorkflowConfig("")
+	cfg.Components = []diagstate.ComponentConfig{
 		{Name: "推送服务", Aliases: []string{"push"}, Description: "推送下发"},
 		{Name: "消息服务", Description: "即时消息"},
 	}
@@ -50,7 +49,7 @@ func (s *IntentNodeSuite) buildWorkflow(comp *diagnosisintent.IntentNode) *workf
 
 	// 起始输入直达：WorkflowInputsPassThrough Transformer 透传 io_state 全量
 	// 快照（免逐字段 ${} 映射，用户拍板 2026-11-30 终版）
-	w.AddWorkflowComp("intent", comp, nil, diagnosis.WorkflowInputsPassThrough(), nil, nil, nil, nil, 0, -1.0, nil, nil)
+	w.AddWorkflowComp("intent", comp, nil, diagstate.WorkflowInputsPassThrough(), nil, nil, nil, nil, 0, -1.0, nil, nil)
 	endCfg, err := flow.NewEndConfig("diag_ready:{{ready}}")
 	s.Require().NoError(err)
 	end, err := flow.NewEnd(endCfg)

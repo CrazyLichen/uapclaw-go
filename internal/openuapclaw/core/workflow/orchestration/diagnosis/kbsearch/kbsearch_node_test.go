@@ -20,8 +20,8 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/tracer"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
 // ──────────────────────────── 测试基建（真实会话管线 + 边界替身） ────────────────────────────
@@ -131,7 +131,7 @@ func newTestGraphKB(t *testing.T, r retriever.Retriever) *knowledgebase.GraphKno
 func newTestNode(t *testing.T, history bool, r retriever.Retriever,
 	rewrite QueryRewriteFunc) *KBSearchNode {
 	t.Helper()
-	cfg := diagnosis.LoadWorkflowConfig(t.TempDir())
+	cfg := diagstate.LoadWorkflowConfig(t.TempDir())
 	kb := newTestGraphKB(t, r)
 	deps := RetrievalDeps{KB: kb, History: history}
 	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
@@ -144,14 +144,14 @@ func newTestNode(t *testing.T, history bool, r retriever.Retriever,
 }
 
 // readState 从 comp state 读回诊断状态
-func readState(t *testing.T, sess *session.NodeSessionFacade) *diagnosis.DiagnosisState {
+func readState(t *testing.T, sess *session.NodeSessionFacade) *diagstate.DiagnosisState {
 	t.Helper()
-	v, err := sess.GetState(state.StringKey(diagnosis.StateKey()))
+	v, err := sess.GetState(state.StringKey(diagstate.StateKey()))
 	if err != nil || v == nil {
 		t.Fatalf("节点状态缺失: %v %v", v, err)
 	}
 	if m, ok := v.(map[string]any); ok {
-		if st := diagnosis.FromMap(m); st != nil {
+		if st := diagstate.FromMap(m); st != nil {
 			return st
 		}
 	}
@@ -178,7 +178,7 @@ func assertInterrupt(t *testing.T, err error) func() {
 	}
 }
 
-func stateInput(st *diagnosis.DiagnosisState) map[string]any {
+func stateInput(st *diagstate.DiagnosisState) map[string]any {
 	return map[string]any{"diagnosis_state": st}
 }
 
@@ -190,13 +190,13 @@ func TestHistoryKBSearchNode_单向提交(t *testing.T) {
 		tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换 TLS 证书并重启推送服务"),
 	}}}
 	n := newTestNode(t, true, r, nil)
-	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory}
+	st := &diagstate.DiagnosisState{QueryText: "收不到消息", Scope: diagstate.ScopeHistory}
 	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_h"))
 	require.NoError(t, err)
 	require.Equal(t, "confirm", out["action"])
 	require.Contains(t, out["proposal"], "更换 TLS 证书")
 	require.Empty(t, out["citations"]) // history 节点检索结果无 ticket_no → 引用空串（不出现空节）
-	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
+	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
 	require.Equal(t, []string{"d1"}, outSt.HitDocIDs)
 	require.Equal(t, []string{"证书过期"}, candidateRoots(outSt.RecallCandidates))
 }
@@ -214,7 +214,7 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 		// 归并后重检索：单向
 		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换证书")},
 	}}
-	cfg := diagnosis.LoadWorkflowConfig(t.TempDir())
+	cfg := diagstate.LoadWorkflowConfig(t.TempDir())
 	cfg.GuidanceRoundsLimit = 3 // 2 轮引导余量（恢复轮 rounds=1 < limit-1=2 → 再引导）
 	deps := RetrievalDeps{KB: newTestGraphKB(t, r), History: true}
 	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
@@ -222,7 +222,7 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	})
 	n := NewHistoryKBSearchNode(cfg, deps, g, nil)
 	sess := newTestSession(t, "kbsearch_h")
-	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory}
+	st := &diagstate.DiagnosisState{QueryText: "收不到消息", Scope: diagstate.ScopeHistory}
 
 	func() {
 		defer assertInterrupt(t, nil)()
@@ -240,9 +240,9 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	out, err := n.Execute(context.Background(), stateInput(saved), sess2)
 	require.NoError(t, err)
 	require.Equal(t, "confirm", out["action"])
-	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
+	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
 	require.Contains(t, outSt.Features.Extras, "偶发") // 应答并入 Extras（同一调用点同步消费）
-	require.Equal(t, 1, outSt.GuidanceRounds)          // 轮数回退后保持
+	require.Equal(t, 1, outSt.GuidanceRounds)        // 轮数回退后保持
 }
 
 // TestHistoryKBSearchNode_无命中改写升级 Extras 非空 → 改写重查一次 → 仍无命中升级
@@ -253,16 +253,16 @@ func TestHistoryKBSearchNode_无命中改写升级(t *testing.T) {
 		rewriteCalled++
 		return q + "（改写：高峰期 推送服务 TLS）", nil
 	})
-	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory,
-		Features: diagnosis.DiagnosisFeatures{Extras: []string{"偶发"}}}
+	st := &diagstate.DiagnosisState{QueryText: "收不到消息", Scope: diagstate.ScopeHistory,
+		Features: diagstate.DiagnosisFeatures{Extras: []string{"偶发"}}}
 	sess := newTestSession(t, "kbsearch_h")
 	out, err := n.Execute(context.Background(), stateInput(st), sess)
 	require.NoError(t, err)
 	require.Equal(t, "upgrade_business", out["action"])
 	require.Equal(t, 1, rewriteCalled)  // 改写恰好一次
 	require.Equal(t, 2, len(r.queries)) // 原查询 + 改写查询各检索一次
-	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
-	require.Equal(t, diagnosis.ScopeBusiness, outSt.Scope)
+	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
+	require.Equal(t, diagstate.ScopeBusiness, outSt.Scope)
 	require.True(t, outSt.RewriteLatched)
 }
 
@@ -274,7 +274,7 @@ func TestHistoryKBSearchNode_无命中无补充直接升级(t *testing.T) {
 		rewriteCalled++
 		return q, nil
 	})
-	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory}
+	st := &diagstate.DiagnosisState{QueryText: "收不到消息", Scope: diagstate.ScopeHistory}
 	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_h"))
 	require.NoError(t, err)
 	require.Equal(t, "upgrade_business", out["action"])
@@ -285,12 +285,12 @@ func TestHistoryKBSearchNode_无命中无补充直接升级(t *testing.T) {
 func TestBusinessKBSearchNode_无果放行Agent(t *testing.T) {
 	r := &stubRetriever{responses: [][]common.RetrievalResult{{}}}
 	n := newTestNode(t, false, r, nil)
-	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeBusiness}
+	st := &diagstate.DiagnosisState{QueryText: "收不到消息", Scope: diagstate.ScopeBusiness}
 	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_b"))
 	require.NoError(t, err)
 	require.Equal(t, "agent", out["action"])
-	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
-	require.Equal(t, diagnosis.ScopeAgent, outSt.Scope)
+	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
+	require.Equal(t, diagstate.ScopeAgent, outSt.Scope)
 }
 
 // TestBusinessKBSearchNode_命中含业务引用 business 命中 → proposal+citations 业务文档形态
@@ -300,7 +300,7 @@ func TestBusinessKBSearchNode_命中含业务引用(t *testing.T) {
 			Metadata: map[string]any{"doc_name": "推送服务手册", "section_path": "3.2 重连机制"}},
 	}}}
 	n := newTestNode(t, false, r, nil)
-	st := &diagnosis.DiagnosisState{QueryText: "推送断连", Scope: diagnosis.ScopeBusiness}
+	st := &diagstate.DiagnosisState{QueryText: "推送断连", Scope: diagstate.ScopeBusiness}
 	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_b"))
 	require.NoError(t, err)
 	require.Equal(t, "confirm", out["action"])
@@ -319,7 +319,7 @@ func TestAggregateCandidates_归类谓词(t *testing.T) {
 }
 
 // candidateRoots 候选根因值列表（断言助手）
-func candidateRoots(cands []diagnosis.RootCauseCandidate) []string {
+func candidateRoots(cands []diagstate.RootCauseCandidate) []string {
 	out := make([]string, 0, len(cands))
 	for _, c := range cands {
 		out = append(out, c.RootCause)

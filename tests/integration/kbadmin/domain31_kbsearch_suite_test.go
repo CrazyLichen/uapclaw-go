@@ -29,7 +29,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/tracer"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	kbadmin "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
@@ -123,7 +123,7 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	// ④ HistoryKBSearchNode 真实会话管线（自然中断流程：引擎重放到 Interact
 	// 同一调用点同步取应答，零节点级挂起状态）：首轮双根因挂起 → 恢复归并 →
 	// 仍多向二轮挂起 → 恢复归并 → 改写轮 → 仍多向降级 business（裁决②B）+ 闩锁
-	cfgIT := diagnosis.LoadWorkflowConfig("")
+	cfgIT := diagstate.LoadWorkflowConfig("")
 	cfgIT.GuidanceRoundsLimit = 4 // 3 轮引导余量（恢复2轮 rounds=2 < limit-1=3 → 二轮先引导，达轮后改写出口）
 	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 		return `{"questions":[{"question":"偶发还是必现？","options":[{"label":"偶发","value":"偶发"},{"label":"必现","value":"必现"}],"multi_select":false,"header":"频率"}]}`, nil
@@ -131,8 +131,8 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	node := kbsearch.NewHistoryKBSearchNode(cfgIT,
 		kbsearch.RetrievalDeps{KB: gkb, History: true}, g, nil)
 
-	st := &diagnosis.DiagnosisState{QueryText: "收不到消息", Scope: diagnosis.ScopeHistory,
-		Features: diagnosis.DiagnosisFeatures{Component: "推送服务"}}
+	st := &diagstate.DiagnosisState{QueryText: "收不到消息", Scope: diagstate.ScopeHistory,
+		Features: diagstate.DiagnosisFeatures{Component: "推送服务"}}
 	sess := newKBSearchITSession(s.T(), "it-kbsearch-h")
 	func() {
 		defer func() { _ = recover() }() // 首调判别卡挂起（真实 GraphInterrupt）
@@ -190,9 +190,9 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	out2, err2 := node.Execute(context.Background(), map[string]any{"diagnosis_state": saved3}, sess4)
 	s.Require().NoError(err2)
 	s.Require().Equal("upgrade_business", out2["action"])
-	outSt := out2["diagnosis_state"].(*diagnosis.DiagnosisState)
+	outSt := out2["diagnosis_state"].(*diagstate.DiagnosisState)
 	s.Require().True(outSt.RewriteLatched, "改写触发闩锁置位")
-	s.Require().Equal(diagnosis.ScopeBusiness, outSt.Scope)
+	s.Require().Equal(diagstate.ScopeBusiness, outSt.Scope)
 	s.Require().Contains(outSt.Features.Extras, "必现", "第二轮应答已归并")
 	s.Require().Greater(s.rerankHits, before, "每轮重检索都走 rerank 阶段")
 }
@@ -248,19 +248,19 @@ func seedKBSearchITResume(t *testing.T, sess *session.NodeSessionFacade, answer 
 	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: answer})
 }
 
-func readKBSearchITState(t *testing.T, sess *session.NodeSessionFacade) *diagnosis.DiagnosisState {
+func readKBSearchITState(t *testing.T, sess *session.NodeSessionFacade) *diagstate.DiagnosisState {
 	t.Helper()
 	// saveState 落暂存层，GetState 只读已提交层——读前显式 CommitCmp
 	// （intent executeForTest 同款时序）
 	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
 		ws.CommitCmp()
 	}
-	v, err := sess.GetState(state.StringKey(diagnosis.StateKey()))
+	v, err := sess.GetState(state.StringKey(diagstate.StateKey()))
 	if err != nil || v == nil {
 		t.Fatalf("节点状态缺失: %v %v", v, err)
 	}
 	if m, ok := v.(map[string]any); ok {
-		if st := diagnosis.FromMap(m); st != nil {
+		if st := diagstate.FromMap(m); st != nil {
 			return st
 		}
 	}

@@ -2,7 +2,7 @@ package intent
 
 import (
 	"context"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"strings"
 	"testing"
 
@@ -13,12 +13,12 @@ import (
 func TestMergeUserInput(t *testing.T) {
 	comps := newTestComponents()
 	// 卡片选项命中（漏斗①）
-	st := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s"}}
+	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "s"}}
 	if changed := MergeUserInput(context.Background(), st, []string{"推送服务"}, comps, nil); !changed || st.Features.Component != "推送服务" {
 		t.Fatalf("选项归属: %+v changed=%v", st, changed)
 	}
 	// 自由文本：漏斗①②不中 → Extras
-	st2 := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
+	st2 := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
 	if changed := MergeUserInput(context.Background(), st2, []string{"高峰期才出现"}, comps, nil); !changed || len(st2.Features.Extras) != 1 || st2.Features.Extras[0] != "高峰期才出现" {
 		t.Fatalf("自由文本并入 Extras: %+v", st2)
 	}
@@ -31,7 +31,7 @@ func TestMergeUserInput(t *testing.T) {
 		t.Fatal("空文本不应变更")
 	}
 	// 别名经漏斗①命中组件（裸文本也可归属）
-	st3 := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s"}}
+	st3 := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "s"}}
 	if changed := MergeUserInput(context.Background(), st3, []string{"notify"}, comps, nil); !changed || st3.Features.Component != "推送服务" {
 		t.Fatalf("别名归属: %+v", st3)
 	}
@@ -64,16 +64,16 @@ func TestFunnelRuntime_Level2(t *testing.T) {
 		Components:  comps,
 		Vecs:        map[string][][]float64{"推送服务": {{1, 0}}, "消息服务": {{0, 1}}},
 		Embedder:    emb,
-		FunnelCfg:   diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
+		FunnelCfg:   diagstate.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10},
 		HintInvoker: func(string) (string, bool) { return "推送服务", true },
 	}
-	st := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s"}}
+	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "s"}}
 	// deterministicEmbedder 对含"推送"文本返回 (1,0) → ②候选；③一致 → 采信推送服务
 	if changed := MergeUserInput(context.Background(), st, []string{"推送有问题"}, comps, fr); !changed || st.Features.Component != "推送服务" {
 		t.Fatalf("漏斗②③交叉命中: %+v", st)
 	}
 	// 歧义文本 → (0.7,0.7) 方向 margin 不足 → 不判 → Extras
-	st2 := &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
+	st2 := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "s", Component: "推送服务"}}
 	if changed := MergeUserInput(context.Background(), st2, []string{"含糊描述"}, comps, fr); !changed || len(st2.Features.Extras) != 1 {
 		t.Fatalf("歧义 abstain 落 Extras: %+v", st2)
 	}
@@ -112,14 +112,14 @@ func (d *deterministicEmbedder) DimensionWithContext(context.Context) (int, erro
 func TestMergeUserInput_Funnel2Requires3CrossCheck(t *testing.T) {
 	base := func(hint func(string) (string, bool)) *FunnelRuntime {
 		return &FunnelRuntime{
-			Components:  []diagnosis.ComponentConfig{{Name: "推送服务", Aliases: []string{"push"}, Description: "推送下发"}},
+			Components:  []diagstate.ComponentConfig{{Name: "推送服务", Aliases: []string{"push"}, Description: "推送下发"}},
 			Vecs:        map[string][][]float64{"推送服务": {{1, 0}}},
 			Embedder:    &deterministicEmbedder{},
 			HintInvoker: hint,
 		}
 	}
-	newSt := func() *diagnosis.DiagnosisState {
-		return &diagnosis.DiagnosisState{Features: diagnosis.DiagnosisFeatures{Symptom: "推送相关"}}
+	newSt := func() *diagstate.DiagnosisState {
+		return &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "推送相关"}}
 	}
 
 	// ②高分 + ③一致 → 采信 Component

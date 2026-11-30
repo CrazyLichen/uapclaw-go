@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -34,7 +34,7 @@ const freeTextKey = "__free_text__"
 //
 // 返回 (并入段列表, 是否消费了至少一条)。全部失配 = 未消费，调用方
 // GuidanceRounds 不计数、重新挂起（spec §3 失配纪律）。
-func MergeGuidanceAnswers(st *diagnosis.DiagnosisState, cardQuestions []map[string]any, answers any) ([]string, bool) {
+func MergeGuidanceAnswers(st *diagstate.DiagnosisState, cardQuestions []map[string]any, answers any) ([]string, bool) {
 	if st == nil || answers == nil {
 		return nil, false
 	}
@@ -57,7 +57,7 @@ func MergeGuidanceAnswers(st *diagnosis.DiagnosisState, cardQuestions []map[stri
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // mergeFreeText 裸文本直答：原文入 Extras + Trail 溯源（空串不产出）
-func mergeFreeText(st *diagnosis.DiagnosisState, text string) ([]string, bool) {
+func mergeFreeText(st *diagstate.DiagnosisState, text string) ([]string, bool) {
 	s := strings.TrimSpace(text)
 	if s == "" {
 		return nil, false
@@ -69,7 +69,7 @@ func mergeFreeText(st *diagnosis.DiagnosisState, text string) ([]string, bool) {
 
 // mergeBoundAnswers 按问绑定归并：每条应答匹配当前卡 question（全等或前缀）；
 // 失配丢弃。
-func mergeBoundAnswers(st *diagnosis.DiagnosisState, cardQuestions []map[string]any, answers map[string]any) ([]string, bool) {
+func mergeBoundAnswers(st *diagstate.DiagnosisState, cardQuestions []map[string]any, answers map[string]any) ([]string, bool) {
 	var appended []string
 	for q, ans := range answers {
 		header, card, matched := matchCardQuestion(q, cardQuestions)
