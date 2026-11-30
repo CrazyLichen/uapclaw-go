@@ -86,7 +86,7 @@ models:
 `, s.dataDir, s.providerName, s.providerName)
 	s.Require().NoError(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte(yaml), 0o644))
 
-	repoRoot, err := filepath.Abs(filepath.Join(s.origWd, "..", "..", "..", "..", ".."))
+	repoRoot, err := filepath.Abs(filepath.Join(s.origWd, "..", "..", "..", ".."))
 	s.Require().NoError(err)
 	s.saveAndSetenv("UAPCLAW_RESOURCES_DIR", filepath.Join(repoRoot, "resources"))
 	s.saveAndSetenv("UAPCLAW_DATA_DIR", s.dataDir)

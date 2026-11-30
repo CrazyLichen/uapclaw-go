@@ -108,15 +108,13 @@ func Init(opt InitOption) (*InitResult, error) {
 			logger.Info(logComponent).Str("dir", targetDir).Msg("workspace directory deleted")
 			fmt.Printf("[uapclaw-init] 已删除工作区目录: %s\n", targetDir)
 		} else {
-			// 空目录（含 TempDir 预创建的测试夹具）无既有数据可损，
-			// 增量初始化不经确认——确认保护的是非空目录里的历史配置/记忆。
-			emptyDir := !dirHasEntries(targetDir)
 			fmt.Println("[uapclaw-init] 增量初始化：只添加缺失文件，不覆盖已有文件")
-			if !emptyDir {
-				fmt.Println("[uapclaw-init] 此操作不可撤销。")
-			}
-			if isInteractive() && !emptyDir {
-				confirmed := promptYesNo("[uapclaw-init] 继续吗？(yes/no): ")
+			fmt.Println("[uapclaw-init] 此操作不可撤销。")
+			if isInteractive() {
+				// 增量路径是非破坏性的（只添加缺失文件）：确认读不到应答
+				// （EOF——CI runner 的 go test stdin 是字符设备但无输入）时
+				// 继续而非取消，与「非交互模式继续」同语义；显式 no 才取消。
+				confirmed := promptYesNoOrDefault("[uapclaw-init] 继续吗？(yes/no): ", true)
 				if !confirmed {
 					fmt.Println("[uapclaw-init] 初始化已取消。")
 					return &InitResult{Cancelled: true}, nil
@@ -338,10 +336,25 @@ func isInteractive() bool {
 
 // promptYesNo 交互式 yes/no 确认。
 func promptYesNo(prompt string) bool {
+	return promptYesNoOrDefault(prompt, false)
+}
+
+// promptYesNoOrDefault 交互式 yes/no 确认；读不到应答（EOF/无输入）时取默认值。
+// EOF 语义由调用方按破坏性决定：destructive（overwrite）默认拒绝，
+// incremental（只添加文件）默认继续——自动化环境（CI）无法应答不应中断。
+func promptYesNoOrDefault(prompt string, defaultOnEOF bool) bool {
 	fmt.Print(prompt)
 	reader := bufio.NewReader(os.Stdin)
-	input, _ := reader.ReadString('\n')
+	input, err := reader.ReadString('\n')
+	if err != nil && strings.TrimSpace(input) == "" {
+		// EOF/读错误且无任何输入：取调用方默认
+		fmt.Println()
+		return defaultOnEOF
+	}
 	input = strings.TrimSpace(strings.ToLower(input))
+	if input == "" {
+		return defaultOnEOF
+	}
 	return input == "yes" || input == "y"
 }
 
