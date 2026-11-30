@@ -10,10 +10,10 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
-	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────

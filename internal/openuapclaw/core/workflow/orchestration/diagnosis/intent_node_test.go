@@ -311,7 +311,7 @@ func TestExtractUserAnswer(t *testing.T) {
 	}
 	got = ExtractUserAnswer(map[string]any{"answers": map[string]any{
 		"__free_text__": "高峰期才出现",
-		"多问":           []any{"偶发", "仅工作时间"},
+		"多问":            []any{"偶发", "仅工作时间"},
 	}})
 	// answers 为 map 迭代序不固定——只断言集合内容
 	if len(got) != 2 {
@@ -460,9 +460,9 @@ func TestWorkflowInputsPassThrough(t *testing.T) {
 // fakeReadable 带 GetState 的 readable（InMemory/Persistence 同款形态）
 type fakeReadable struct{ snapshot map[string]any }
 
-func (f fakeReadable) Get(state.StateKey) any                              { return nil }
-func (f fakeReadable) GetByPrefix(state.StateKey, string) any              { return nil }
-func (f fakeReadable) GetState() map[string]any                            { return f.snapshot }
+func (f fakeReadable) Get(state.StateKey) any                 { return nil }
+func (f fakeReadable) GetByPrefix(state.StateKey, string) any { return nil }
+func (f fakeReadable) GetState() map[string]any               { return f.snapshot }
 
 // narrowReadable 仅 ReadableStateLike 窄接口（回落空路径）
 type narrowReadable struct{}
