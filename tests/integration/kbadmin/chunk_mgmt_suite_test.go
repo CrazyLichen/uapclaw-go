@@ -41,11 +41,13 @@ import (
 // KBChunkMgmtSuite 30.6a gateway 侧真实 WS 全链（分块管理面）。
 type KBChunkMgmtSuite struct {
 	isuite.BaseIntegrationSuite
-	embedURL  string
-	wsPort    int
-	dataDir   string
-	origWd    string
-	envBackup [][3]string
+	embedURL   string
+	rerankURL  string
+	rerankHits int
+	wsPort     int
+	dataDir    string
+	origWd     string
+	envBackup  [][3]string
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -75,6 +77,25 @@ func (s *KBChunkMgmtSuite) SetupSuite() {
 	s.T().Cleanup(srv.Close)
 	s.embedURL = srv.URL
 
+	// 31.5a：rerank 端点（网络边界替身，vLLM /rerank 契约）——按文档序给分，
+	// 首文档最高（命中计数供 rerank 真触发断言）
+	s.rerankHits = 0
+	rerankSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.rerankHits++
+		var req struct {
+			Documents []string `json:"documents"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		results := make([]map[string]any, len(req.Documents))
+		for i := range req.Documents {
+			results[i] = map[string]any{"index": float64(i), "relevance_score": 1.0 - float64(i)*0.1}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	s.T().Cleanup(rerankSrv.Close)
+	s.rerankURL = rerankSrv.URL
+
 	s.dataDir = filepath.Join(os.Getenv("KB_DEBUG_DIR"), s.T().Name())
 	if s.dataDir == filepath.Join("", s.T().Name()) {
 		s.dataDir = s.T().TempDir()
@@ -97,9 +118,17 @@ func (s *KBChunkMgmtSuite) SetupSuite() {
 	s.Require().NoError(os.MkdirAll(filepath.Join(s.dataDir, "agent", "workspace"), 0o755))
 	yaml := fmt.Sprintf(`workspace:
   path: %s
+embed:
+  embed_api_key: k-embed
+  embed_base_url: %s
+  embed_model: test-embed
+rerank:
+  api_key: k-rerank
+  base_url: %s
+  model: test-rerank
 models:
   defaults: []
-`, s.dataDir)
+`, s.dataDir, s.embedURL, s.rerankURL)
 	s.Require().NoError(os.WriteFile(filepath.Join(s.dataDir, "config", "config.yaml"), []byte(yaml), 0o644))
 
 	s.saveAndSetenv("UAPCLAW_DATA_DIR", s.dataDir)
@@ -402,6 +431,9 @@ func (s *KBChunkMgmtSuite) wsRequest(conn *websocket.Conn, id, method string, pa
 		}
 		frame := &wsFrame{}
 		_ = json.Unmarshal(raw, frame)
+		if os.Getenv("KB_DEBUG_RAW") != "" {
+			s.T().Logf("[raw-frame] %.300s", string(raw))
+		}
 		if frame.Error == "" {
 			if e, ok := envelope["error"].(string); ok {
 				frame.Error = e
