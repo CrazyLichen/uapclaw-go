@@ -4,7 +4,7 @@ package intent
 
 import (
 	"context"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"math"
 	"strings"
 
@@ -18,17 +18,17 @@ import (
 // AliasMatch 漏斗①：归一化（TrimSpace/小写/空白折叠）后与清单 name/aliases
 // 全等比对（库内聚合条目 name 直接入参即可）。子串不命中——模糊交漏斗②
 // 语义兜底（spec 31.3 §5：确定性匹配先行，零成本零误判）。
-func AliasMatch(text string, comps []diagnosis.ComponentConfig) (string, bool) {
-	normalized := strings.ToLower(diagnosis.NormalizeText(text))
+func AliasMatch(text string, comps []diagstate.ComponentConfig) (string, bool) {
+	normalized := strings.ToLower(diagstate.NormalizeText(text))
 	if normalized == "" {
 		return "", false
 	}
 	for _, c := range comps {
-		if strings.ToLower(diagnosis.NormalizeText(c.Name)) == normalized {
+		if strings.ToLower(diagstate.NormalizeText(c.Name)) == normalized {
 			return c.Name, true
 		}
 		for _, alias := range c.Aliases {
-			if strings.ToLower(diagnosis.NormalizeText(alias)) == normalized {
+			if strings.ToLower(diagstate.NormalizeText(alias)) == normalized {
 				return c.Name, true
 			}
 		}
@@ -58,8 +58,8 @@ func CosineSimilarity(a, b []float64) float64 {
 // → 不判（abstain）。
 // 每次判定写结构化判分日志（top1/top2 与查询摘要）——真实库阈值校准依据
 // （spec §5 校准纪律：0.80/0.10 仅冷启动默认，不拍脑袋固化）。
-func EmbeddingMatch(ctx context.Context, text string, comps []diagnosis.ComponentConfig, vecs map[string][][]float64,
-	emb embedding.BaseEmbedding, cfg diagnosis.FunnelConfig) (string, float64, float64, bool) {
+func EmbeddingMatch(ctx context.Context, text string, comps []diagstate.ComponentConfig, vecs map[string][][]float64,
+	emb embedding.BaseEmbedding, cfg diagstate.FunnelConfig) (string, float64, float64, bool) {
 	if emb == nil || len(vecs) == 0 {
 		logger.Debug(logComponent).Msg("embedding match skipped: embedder or vectors missing")
 		return "", 0, 0, false
@@ -95,7 +95,7 @@ func EmbeddingMatch(ctx context.Context, text string, comps []diagnosis.Componen
 			top2 = scores[i]
 		}
 	}
-	digest := diagnosis.NormalizeText(text)
+	digest := diagstate.NormalizeText(text)
 	if len(digest) > 20 {
 		digest = digest[:20]
 	}
@@ -116,7 +116,7 @@ func EmbeddingMatch(ctx context.Context, text string, comps []diagnosis.Componen
 // 向量、知识库同源 embedder、阈值配置。nil 或字段缺省时节点只走漏斗①。
 type FunnelRuntime struct {
 	// Components 合并清单（静态配置 + 库内聚合去重）
-	Components []diagnosis.ComponentConfig
+	Components []diagstate.ComponentConfig
 	// Vecs 原型向量预计算缓存（键=组件 name，值=原型向量集合：库内案例表象向量
 	// 随 SettleNode 沉淀自然生长 + 静态 description 向量；聚合清单时一次性算完。
 	// 2026-11-30 勘误②：比较对象从"组件描述单向量"改为原型集合取 max——业界
@@ -126,7 +126,7 @@ type FunnelRuntime struct {
 	// Embedder 知识库域同源 embedder（向量空间一致性）
 	Embedder embedding.BaseEmbedding
 	// FunnelCfg 阈值配置
-	FunnelCfg diagnosis.FunnelConfig
+	FunnelCfg diagstate.FunnelConfig
 	// HintInvoker 漏斗③ LLM 结构化抽取调用缝（31.9 装配注入，symptom→JSON 输出；
 	// nil 时跳过漏斗③）。注入缝而非窄接口：真实 LLM 客户端由装配侧构造传入
 	//（questioner D-24-7 testInvoker 同款先例，Python 所无）。
@@ -140,10 +140,10 @@ type FunnelRuntime struct {
 // 每段先漏斗①精确匹配；未中 → 漏斗②（funnel 非 nil 且 embedder 可用时）；
 // 仍未中 → 追加 Extras（宁多勿丢）。返回是否发生变更。
 // ctx 透传节点取消信号到漏斗② embedding 调用（2026-11-30 ctx 透传修复收口）。
-func MergeUserInput(ctx context.Context, st *diagnosis.DiagnosisState, texts []string, comps []diagnosis.ComponentConfig, funnel *FunnelRuntime) bool {
+func MergeUserInput(ctx context.Context, st *diagstate.DiagnosisState, texts []string, comps []diagstate.ComponentConfig, funnel *FunnelRuntime) bool {
 	changed := false
 	for _, text := range texts {
-		if strings.TrimSpace(diagnosis.NormalizeText(text)) == "" {
+		if strings.TrimSpace(diagstate.NormalizeText(text)) == "" {
 			continue
 		}
 		// 漏斗①：别名精确匹配
@@ -172,7 +172,7 @@ func MergeUserInput(ctx context.Context, st *diagnosis.DiagnosisState, texts []s
 			}
 		}
 		// 兜底：自由文本并入 Extras（宁多勿丢）
-		st.Features.Extras = append(st.Features.Extras, diagnosis.NormalizeText(text))
+		st.Features.Extras = append(st.Features.Extras, diagstate.NormalizeText(text))
 		changed = true
 	}
 	return changed

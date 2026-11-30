@@ -11,8 +11,8 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
 const logComponentNode = logger.ComponentAgentCore
@@ -38,7 +38,7 @@ type KBSearchNode struct {
 	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法）
 	components.WorkflowComponent
 	// cfg 诊断工作流配置（轮数上限/改写模式）
-	cfg *diagnosis.WorkflowConfig
+	cfg *diagstate.WorkflowConfig
 	// deps 检索装配依赖（KB 具体类型；History 标记 scope 形态）
 	deps RetrievalDeps
 	// guidance 判别式引导运行时（nil = 引导能力不可用，多向按超限路径兜底）
@@ -54,13 +54,13 @@ type KBSearchNode struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewHistoryKBSearchNode 构造历史工单库检索节点（sys-diagnosis-history 实例注入）
-func NewHistoryKBSearchNode(cfg *diagnosis.WorkflowConfig, deps RetrievalDeps,
+func NewHistoryKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 	guidanceRt *guidance.GuidanceRuntime, rewrite QueryRewriteFunc) *KBSearchNode {
 	return newKBSearchNode(cfg, deps, guidanceRt, rewrite, true, "history_kbsearch")
 }
 
 // NewBusinessKBSearchNode 构造业务知识库检索节点（sys-diagnosis-business 实例注入）
-func NewBusinessKBSearchNode(cfg *diagnosis.WorkflowConfig, deps RetrievalDeps,
+func NewBusinessKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 	guidanceRt *guidance.GuidanceRuntime, rewrite QueryRewriteFunc) *KBSearchNode {
 	return newKBSearchNode(cfg, deps, guidanceRt, rewrite, false, "business_kbsearch")
 }
@@ -96,7 +96,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		// 业务库特例：普通文档命中（无三元组根因分歧，cands 空）→ 即确认出口
 		// （主 spec §3.3"业务库命中→wait_confirm"；根因两跳验证是历史库语义）
 		if !n.history && act == ActRewriteOrAgent && len(res) > 0 && len(cands) == 0 {
-			dir, act = diagnosis.DirectionSingle, ActConfirm
+			dir, act = diagstate.DirectionSingle, ActConfirm
 		}
 		switch act {
 		case ActConfirm:
@@ -130,9 +130,9 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		case ActRewriteOrUpgrade, ActRewriteOrAgent, ActAgent:
 			// 三出口共用改写前援（31.4 §4：无命中+Extras 非空 / 仍多向且
 			// rounds≥上限-1 → 触发改写再检索一次；闩锁/配置裁决在 ShouldRewrite）
-			if !rewritten && diagnosis.ShouldRewrite(st, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
+			if !rewritten && diagstate.ShouldRewrite(st, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
 				// 改写重查一次（闩锁置位进图状态；失败回落确定性结果照跑）
-				diagnosis.LatchRewrite(st)
+				diagstate.LatchRewrite(st)
 				if n.rewrite != nil {
 					if q, qerr := n.rewrite(ctx, st.QueryText); qerr == nil && q != "" {
 						st.QueryText = q
@@ -145,7 +145,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				n.saveState(sess, st)
 				continue
 			}
-			if !diagnosis.ShouldRewrite(st, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) && dir == diagnosis.DirectionNone {
+			if !diagstate.ShouldRewrite(st, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) && dir == diagstate.DirectionNone {
 				logger.Info(logComponentNode).
 					Str("scope", string(scope)).
 					Str("reason", "no_supplement").
@@ -157,18 +157,18 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 }
 
 // AggregateCandidates 导出供测试与 AgentNode 复用（委托非导出实现）。
-func AggregateCandidates(res []common.RetrievalResult) []diagnosis.RootCauseCandidate {
+func AggregateCandidates(res []common.RetrievalResult) []diagstate.RootCauseCandidate {
 	return aggregateCandidates(res)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // newKBSearchNode 共享构造（InvokeFn 槽承载 Execute，8.17 基座同款）
-func newKBSearchNode(cfg *diagnosis.WorkflowConfig, deps RetrievalDeps,
+func newKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 	guidanceRt *guidance.GuidanceRuntime, rewrite QueryRewriteFunc,
 	history bool, component string) *KBSearchNode {
 	if cfg == nil {
-		cfg = diagnosis.LoadWorkflowConfig("")
+		cfg = diagstate.LoadWorkflowConfig("")
 	}
 	n := &KBSearchNode{cfg: cfg, deps: deps, guidance: guidanceRt,
 		rewrite: rewrite, history: history, component: component}
@@ -180,25 +180,25 @@ func newKBSearchNode(cfg *diagnosis.WorkflowConfig, deps RetrievalDeps,
 }
 
 // scope 节点 scope 形态
-func (n *KBSearchNode) scope() diagnosis.DiagnosisScope {
+func (n *KBSearchNode) scope() diagstate.DiagnosisScope {
 	if n.history {
-		return diagnosis.ScopeHistory
+		return diagstate.ScopeHistory
 	}
-	return diagnosis.ScopeBusiness
+	return diagstate.ScopeBusiness
 }
 
 // loadState 节点状态装载：inputs["diagnosis_state"]（IntentNode io_state 透传）
 // 经 JSON 往返还原；缺失 → 空状态（QueryText 空，检索照跑兜底）
-func loadState(inputs map[string]any) (*diagnosis.DiagnosisState, error) {
+func loadState(inputs map[string]any) (*diagstate.DiagnosisState, error) {
 	raw, ok := inputs["diagnosis_state"]
 	if !ok || raw == nil {
-		return &diagnosis.DiagnosisState{}, nil
+		return &diagstate.DiagnosisState{}, nil
 	}
 	data, err := json.Marshal(raw)
 	if err != nil {
 		return nil, fmt.Errorf("kbsearch node: diagnosis_state 序列化失败: %w", err)
 	}
-	st := &diagnosis.DiagnosisState{}
+	st := &diagstate.DiagnosisState{}
 	if err := json.Unmarshal(data, st); err != nil {
 		return nil, fmt.Errorf("kbsearch node: diagnosis_state 形态不符: %w", err)
 	}
@@ -206,16 +206,16 @@ func loadState(inputs map[string]any) (*diagnosis.DiagnosisState, error) {
 }
 
 // saveState 写 comp state（挂起恢复可见；Serialize 纯数据 map，questioner 同款）
-func (n *KBSearchNode) saveState(sess *session.NodeSessionFacade, st *diagnosis.DiagnosisState) {
-	sess.UpdateState(map[string]any{diagnosis.StateKey(): st.Serialize()})
+func (n *KBSearchNode) saveState(sess *session.NodeSessionFacade, st *diagstate.DiagnosisState) {
+	sess.UpdateState(map[string]any{diagstate.StateKey(): st.Serialize()})
 }
 
 // aggregateCandidates 候选聚合：三元组 chunk（metadata.triple）predicate 含
 // "根因/root" → Object 为根因类别，同 Object 聚合并累计 hit_count；普通 chunk
 // 不产候选（仅计 hit 文档）。检索侧确定性聚合，无聚类算法（31.4 §2.1 决议）。
-func aggregateCandidates(res []common.RetrievalResult) []diagnosis.RootCauseCandidate {
+func aggregateCandidates(res []common.RetrievalResult) []diagstate.RootCauseCandidate {
 	order := []string{}
-	byRC := map[string]*diagnosis.RootCauseCandidate{}
+	byRC := map[string]*diagstate.RootCauseCandidate{}
 	for _, r := range res {
 		tripleJSON, _ := r.Metadata["triple"].(string)
 		if tripleJSON == "" {
@@ -234,7 +234,7 @@ func aggregateCandidates(res []common.RetrievalResult) []diagnosis.RootCauseCand
 		}
 		c, ok := byRC[rc]
 		if !ok {
-			c = &diagnosis.RootCauseCandidate{RootCause: rc, CaseSummary: r.Text}
+			c = &diagstate.RootCauseCandidate{RootCause: rc, CaseSummary: r.Text}
 			byRC[rc] = c
 			order = append(order, rc)
 		}
@@ -242,7 +242,7 @@ func aggregateCandidates(res []common.RetrievalResult) []diagnosis.RootCauseCand
 			c.HitCount += int(hc)
 		}
 	}
-	out := make([]diagnosis.RootCauseCandidate, 0, len(order))
+	out := make([]diagstate.RootCauseCandidate, 0, len(order))
 	for _, k := range order {
 		out = append(out, *byRC[k])
 	}
@@ -296,7 +296,7 @@ func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, stri
 // 本节点终态消亡，不影响 ConfirmNode（不同 nodeID 分区）。
 // 返回 (false, nil) = 归并失配（丢弃不计数，31.4）。
 func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessionFacade,
-	st *diagnosis.DiagnosisState, cands []diagnosis.RootCauseCandidate) (bool, error) {
+	st *diagstate.DiagnosisState, cands []diagstate.RootCauseCandidate) (bool, error) {
 	qs, err := n.guidance.GenerateQuestions(ctx, cands, st)
 	if err != nil || len(qs) == 0 {
 		if err != nil {
@@ -332,15 +332,15 @@ func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessio
 // exitAction scope 升级/放行动作出口：history → upgrade_business（scope 置位
 // business）；business → agent（scope 置位 agent——只进不退，主 spec §3.3 状态机）
 func (n *KBSearchNode) exitAction(sess *session.NodeSessionFacade,
-	st *diagnosis.DiagnosisState, scope diagnosis.DiagnosisScope) (map[string]any, error) {
+	st *diagstate.DiagnosisState, scope diagstate.DiagnosisScope) (map[string]any, error) {
 	st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
 		"scope=%s exit=no_final_hit", scope)))
 	if n.history {
-		st.Scope = diagnosis.ScopeBusiness
+		st.Scope = diagstate.ScopeBusiness
 		n.saveState(sess, st)
 		return map[string]any{"action": "upgrade_business", "diagnosis_state": st}, nil
 	}
-	st.Scope = diagnosis.ScopeAgent
+	st.Scope = diagstate.ScopeAgent
 	n.saveState(sess, st)
 	return map[string]any{"action": "agent", "diagnosis_state": st}, nil
 }

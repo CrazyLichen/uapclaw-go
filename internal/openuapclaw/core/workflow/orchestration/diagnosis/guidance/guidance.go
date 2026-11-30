@@ -28,7 +28,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -90,7 +90,7 @@ func NewGuidanceRuntimeWithInvoke(fn func(ctx context.Context, prompt string) (s
 
 // RenderCandidatesPrompt 强类型候选渲染为分节自然语言（禁 JSON 倾倒——原始 JSON
 // 对 LLM 是噪音；业界语义路由"utterance 工程"：分节话术 + 明确输出 schema 说明）。
-func RenderCandidatesPrompt(cands []diagnosis.RootCauseCandidate, symptom, component string, extras []string) string {
+func RenderCandidatesPrompt(cands []diagstate.RootCauseCandidate, symptom, component string, extras []string) string {
 	var b strings.Builder
 	b.WriteString(guidancePrompt)
 	b.WriteString("\n\n候选根因分布（按历史案例聚类）：\n")
@@ -118,8 +118,8 @@ func RenderCandidatesPrompt(cands []diagnosis.RootCauseCandidate, symptom, compo
 
 // GenerateQuestions 判别问题生成（一次 LLM 调用；解析失败/空产出/模型未装配 →
 // error，调用方记 Error 日志并走 FallbackQuestions 兜底卡——spec §2.2 降级护栏）。
-func (g *GuidanceRuntime) GenerateQuestions(ctx context.Context, cands []diagnosis.RootCauseCandidate,
-	st *diagnosis.DiagnosisState) ([]map[string]any, error) {
+func (g *GuidanceRuntime) GenerateQuestions(ctx context.Context, cands []diagstate.RootCauseCandidate,
+	st *diagstate.DiagnosisState) ([]map[string]any, error) {
 	if g.invoke == nil {
 		return nil, fmt.Errorf("guidance runtime disabled")
 	}
@@ -204,7 +204,7 @@ func ClampQuestions(raw []any) []map[string]any {
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // rootCauseDigest 根因分布摘要（结构化日志字段；候选歪/提示词歪的事后区分依据）
-func rootCauseDigest(cands []diagnosis.RootCauseCandidate) string {
+func rootCauseDigest(cands []diagstate.RootCauseCandidate) string {
 	parts := make([]string, 0, len(cands))
 	for _, c := range cands {
 		parts = append(parts, fmt.Sprintf("%s×%d", c.RootCause, c.HitCount))

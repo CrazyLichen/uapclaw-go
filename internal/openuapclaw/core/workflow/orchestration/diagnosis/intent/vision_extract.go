@@ -5,7 +5,7 @@ package intent
 import (
 	"context"
 	"encoding/base64"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"os"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/llmjson"
@@ -61,10 +61,10 @@ func NewVisionExtractor(visionModel *llm.Model) *VisionExtractor {
 // ExtractImages 逐图抽取现象特征：单图解析失败 Warn 跳过不中断其余图；
 // 多图结果经 MergeVisionFindings 合并去重（provenance=全部来源文件名）。
 // 仅 Kind=image 附件参与（调用方已过滤；本函数对非 image 附件跳过）。
-func (v *VisionExtractor) ExtractImages(ctx context.Context, attachments []diagnosis.ProblemAttachment) (diagnosis.MachineFindings, error) {
+func (v *VisionExtractor) ExtractImages(ctx context.Context, attachments []diagstate.ProblemAttachment) (diagstate.MachineFindings, error) {
 	if v.visionModel == nil {
 		logger.Warn(logComponent).Msg("vision extraction skipped: no vision model")
-		return diagnosis.MachineFindings{}, nil
+		return diagstate.MachineFindings{}, nil
 	}
 	var perImage []map[string]any
 	var sources []string
@@ -83,8 +83,8 @@ func (v *VisionExtractor) ExtractImages(ctx context.Context, attachments []diagn
 
 // MergeVisionFindings 多图结构化结果合并去重（同错误码/消息/堆栈算一条），
 // Sources 汇总全部来源文件名（provenance，业界实践：输出带证据来源）。
-func MergeVisionFindings(perImage []map[string]any, sources []string) diagnosis.MachineFindings {
-	mf := diagnosis.MachineFindings{Sources: sources}
+func MergeVisionFindings(perImage []map[string]any, sources []string) diagstate.MachineFindings {
+	mf := diagstate.MachineFindings{Sources: sources}
 	seen := map[string]bool{}
 	addUnique := func(slice *[]string, val string) {
 		if val == "" || seen[val] {
@@ -119,7 +119,7 @@ func MergeVisionFindings(perImage []map[string]any, sources []string) diagnosis.
 
 // extractOne 单图抽取：读文件 → base64 → 多模态消息 Invoke → llmjson 修复链。
 // 任一步失败 → Warn + nil（软失败，spec §3：识别不到不硬凑）。
-func (v *VisionExtractor) extractOne(ctx context.Context, att diagnosis.ProblemAttachment) map[string]any {
+func (v *VisionExtractor) extractOne(ctx context.Context, att diagstate.ProblemAttachment) map[string]any {
 	logger.Info(logComponent).Str("filename", att.Filename).Str("path", att.Path).Msg("calling vision model for symptom extraction")
 	imageBytes, err := os.ReadFile(att.Path)
 	if err != nil {
