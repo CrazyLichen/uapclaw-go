@@ -114,6 +114,10 @@ type FunnelRuntime struct {
 	Embedder embedding.BaseEmbedding
 	// FunnelCfg 阈值配置
 	FunnelCfg FunnelConfig
+	// HintInvoker 漏斗③ LLM 结构化抽取调用缝（31.9 装配注入，symptom→JSON 输出；
+	// nil 时跳过漏斗③）。注入缝而非窄接口：真实 LLM 客户端由装配侧构造传入
+	//（questioner D-24-7 testInvoker 同款先例，Python 所无）。
+	HintInvoker func(symptom string) (output string, ok bool)
 }
 
 // ──────────────────────────── 导出函数（追加段）────────────────────────────

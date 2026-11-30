@@ -13,6 +13,10 @@
 //
 //	diagnosis/
 //	├── doc.go               # 包文档
+//	├── intent_semantics.go    # IntentNode 纯函数（NormalizeText/BuildQueryText/IsReady）
+//	├── component_funnel.go    # 组件归属三级漏斗（别名/embedding 近邻/MergeUserInput/漏斗③解析）
+//	├── vision_extract.go      # VisionExtractor 视觉现象特征抽取（models.vision 直调+llmjson 修复链）
+//	├── intent_node.go         # IntentNode 节点组件（挂起/恢复/轮数/固定模板中断卡）
 //	├── diagnosis_input.go   # ProblemInput 归一化结构 + 校验（spec §4.3）
 //	└── diagnosis_state.go   # DiagnosisState 强类型图状态 + 序列化唯一映射点（spec §3.9）
 //
