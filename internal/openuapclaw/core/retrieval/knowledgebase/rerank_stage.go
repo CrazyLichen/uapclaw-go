@@ -1,0 +1,56 @@
+package knowledgebase
+
+import (
+	"context"
+	"sort"
+
+	freranker "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	rreranker "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/reranker"
+)
+
+// applyRerankStage KB 检索编排层 rerank 阶段（31.5a，spec 2026-12-05 拍板 8/10）：
+// 混合召回 + RRF 融合之后、top_k 截断之前统一精排（业界基准候选 50-75 条送 cross-encoder）。
+// 挂点 = SimpleKB.Retrieve 出口与 GraphKB.Retrieve 图路径出口（retrieveViaSimpleKB 回落
+// 路径经内嵌 SimpleKB 出口自然覆盖，单一 hook 点不重复触发）。
+// 降级纪律：端点未配齐 → 原样返回；构造/调用失败 → 融合序原样返回 + Warn（不阻塞检索，
+// 对齐 QueryRewriter 降级纪律）。出口分数保真：rerank 分只决定排序，不改写 Score。
+func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query string,
+	results []common.RetrievalResult) []common.RetrievalResult {
+	if !ep.Enabled() || len(results) == 0 {
+		return results
+	}
+	client, err := rreranker.NewStandardReranker(freranker.RerankerConfig{
+		APIKey:    ep.APIKey,
+		APIBase:   ep.BaseURL,
+		ModelName: ep.Model,
+		Timeout:   10,
+	})
+	if err != nil {
+		loggerWarn("rerank client init failed, fallback to fusion order", err, ep)
+		return results
+	}
+	texts := make([]string, len(results))
+	for i, r := range results {
+		texts[i] = r.Text
+	}
+	scores, err := client.Rerank(ctx, query, texts)
+	if err != nil {
+		loggerWarn("rerank failed, fallback to fusion order", err, ep)
+		return results
+	}
+	sort.SliceStable(results, func(i, j int) bool {
+		return scores[results[i].Text] > scores[results[j].Text]
+	})
+	return results
+}
+
+// loggerWarn rerank 降级 Warn 日志（组件级，字段含模型名便于排查）
+func loggerWarn(msg string, err error, ep *common.RerankEndpoint) {
+	logger.Warn(logComponent).
+		Err(err).
+		Str("model", ep.Model).
+		Str("base_url", ep.BaseURL).
+		Msg(msg)
+}

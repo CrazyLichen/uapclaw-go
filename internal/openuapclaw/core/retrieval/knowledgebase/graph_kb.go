@@ -195,9 +195,14 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 		}
 	}
 
-	return r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
+	res, err := r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
 		retriever.WithRetrieveFilters(retrievalConfig.Filters),
 		retriever.WithRetrieveGraphExpansion(retrievalConfig.GraphExpansion))
+	if err != nil {
+		return nil, err
+	}
+	// 31.5a：图路径出口同样经编排层 rerank 精排（回落路径经内嵌 SimpleKB 出口覆盖）
+	return applyRerankStage(ctx, g.config.Rerank, query, res), nil
 }
 
 // DeleteDocuments 删除文档（chunk 索引必删；use_graph 时另删 triple 索引）。

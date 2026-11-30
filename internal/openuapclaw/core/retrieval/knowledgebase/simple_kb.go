@@ -145,8 +145,13 @@ func (s *SimpleKnowledgeBase) Retrieve(ctx context.Context, query string, config
 		}
 	}
 
-	return r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
+	res, err := r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
 		retriever.WithRetrieveFilters(retrievalConfig.Filters))
+	if err != nil {
+		return nil, err
+	}
+	// 31.5a：编排层 rerank 精排（融合后、出口前；端点未配齐/失败降级原序）
+	return applyRerankStage(ctx, s.config.Rerank, query, res), nil
 }
 
 // DeleteDocuments 删除文档。

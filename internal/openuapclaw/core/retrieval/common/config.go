@@ -36,6 +36,25 @@ type KnowledgeBaseConfig struct {
 	ChunkOverlap int
 	// UseCaptionForImages 为 true 时，图片分块仅用文本/标题嵌入
 	UseCaptionForImages bool
+	// Rerank rerank 精排端点（KB 检索编排层阶段，31.5a）。nil/配不齐 = 跳过——
+	// 无开关概念，配置存在性即开关（spec 2026-12-05 拍板 8）
+	Rerank *RerankEndpoint
+}
+
+// RerankEndpoint rerank 精排服务端点（OpenAI 兼容 /rerank 协议，31.5a）。
+// Python 基线检索链无此阶段：新增能力域，偏差登记见 31.5 spec §6。
+type RerankEndpoint struct {
+	// APIKey API 密钥
+	APIKey string
+	// BaseURL API 地址
+	BaseURL string
+	// Model 模型名称
+	Model string
+}
+
+// Enabled 三项配齐判定（配齐即启用）
+func (e *RerankEndpoint) Enabled() bool {
+	return e != nil && e.APIKey != "" && e.BaseURL != "" && e.Model != ""
 }
 
 // RetrievalConfig 检索配置。

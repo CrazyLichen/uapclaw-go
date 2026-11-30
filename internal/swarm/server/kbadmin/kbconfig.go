@@ -151,6 +151,13 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	for _, fn := range opts {
 		fn(o)
 	}
+	// 31.5a：未显式注入全局默认时自动读取 config.yaml 顶层段（单一解析点，
+	// 全部调用方——factory/worker/doc_upload——自动获得 per-KB 未配回落）
+	if !o.globalSet {
+		o.globalEmbed = config.GetGlobalEmbed()
+		o.globalRerank = config.GetGlobalRerank()
+		o.globalSet = true
+	}
 	cfg := KBConfig{
 		MaxFileMB: defaultMaxFileMB,
 		Chunker: ChunkerConfig{Type: defaultChunkerType,

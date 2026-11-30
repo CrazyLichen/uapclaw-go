@@ -182,6 +182,15 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 		ChunkSize:    cfg.Chunker.ChunkSize,
 		ChunkOverlap: cfg.Chunker.ChunkOverlap,
 	}
+	// 31.5a：rerank 端点注入（KBConfig per-KB 覆盖全局后已解析在 cfg.Rerank；
+	// 配不齐时传 nil——knowledgebase 侧 Enabled() 判定跳过）
+	if ResolveRerankEnabled(cfg.Rerank) {
+		kbCfg.Rerank = &common.RerankEndpoint{
+			APIKey:  cfg.Rerank.APIKey,
+			BaseURL: cfg.Rerank.BaseURL,
+			Model:   cfg.Rerank.Model,
+		}
+	}
 	emb, err := kbEmbedFactory(cfg)
 	if err != nil {
 		return nil, err
