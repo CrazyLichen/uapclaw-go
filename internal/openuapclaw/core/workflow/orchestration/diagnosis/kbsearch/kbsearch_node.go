@@ -260,9 +260,11 @@ func aggregateCandidates(res []common.RetrievalResult) []diagnosis.RootCauseCand
 	return out
 }
 
-// isRootCausePredicate 根因谓词判定（确定性规则：谓词含"根因"/"root_cause"）
+// isRootCausePredicate 根因谓词判定（确定性规则，对齐主 spec §5.3 谓词合法边表：
+// "归类"=表象→根因类别（SettleNode 沉淀构造的标准谓词）；兼容"根因/root_cause"
+// 自由文本变体——业务库 LLM OpenIE 抽取不产固定谓词，历史库以"归类"为准）
 func isRootCausePredicate(predicate string) bool {
-	return containsAny(predicate, "根因", "root_cause")
+	return predicate == "归类" || containsAny(predicate, "根因", "root_cause")
 }
 
 // collectHitDocIDs 命中文档 id 汇集（去重保序；SettleNode 消费）

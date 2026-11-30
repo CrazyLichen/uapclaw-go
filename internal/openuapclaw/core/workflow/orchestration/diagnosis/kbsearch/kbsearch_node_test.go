@@ -296,6 +296,17 @@ func TestBusinessKBSearchNode_命中含业务引用(t *testing.T) {
 	require.Contains(t, out["citations"], "[业务文档 推送服务手册] 3.2 重连机制")
 }
 
+// TestAggregateCandidates_归类谓词 主 spec §5.3 合法边表谓词"归类"（表象→根因类别）
+// 必须命中聚合——SettleNode 沉淀构造的标准谓词形态
+func TestAggregateCandidates_归类谓词(t *testing.T) {
+	res := []common.RetrievalResult{
+		tripleResult("d1", "收不到消息", "归类", "证书过期", "方案：更换证书"),
+		tripleResult("d2", "收不到消息", "影响", "证书过期", "组件关系"),
+	}
+	cands := AggregateCandidates(res)
+	require.Equal(t, []string{"证书过期"}, candidateRoots(cands), "归类命中、影响不产候选")
+}
+
 // candidateRoots 候选根因值列表（断言助手）
 func candidateRoots(cands []diagnosis.RootCauseCandidate) []string {
 	out := make([]string, 0, len(cands))
