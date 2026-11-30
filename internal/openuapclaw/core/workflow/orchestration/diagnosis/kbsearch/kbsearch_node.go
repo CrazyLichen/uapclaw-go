@@ -21,6 +21,17 @@ const logComponentNode = logger.ComponentAgentCore
 // 节点侧收敛值——召回/精排在 KB 编排层已按其 TopK 完成）
 const retrieveTopK = 8
 
+// ActionOut 条件边出口动作常量（Execute 返回 outputs["action"] 的取值闭集；
+// 31.9 装配层 router 表驱动消费，禁止魔法串）。
+const (
+	// ActionOutConfirm 单向命中 → ConfirmNode（⤴️31.7，本批缺位走边界出口）
+	ActionOutConfirm = "confirm"
+	// ActionOutUpgradeBusiness history 无命中/超限 → scope 置位 business 升级重查
+	ActionOutUpgradeBusiness = "upgrade_business"
+	// ActionOutAgent business 无命中/超限 → 放行 AgentNode（⤴️31.6，本批缺位走边界出口）
+	ActionOutAgent = "agent"
+)
+
 // QueryRewriteFunc 查询改写执行（13.24 QueryRewriter 包装注入；nil=改写不可用，
 // 走确定性查询照跑——31.4 §4.2 失败降级纪律）
 type QueryRewriteFunc func(ctx context.Context, query string) (string, error)
@@ -109,7 +120,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				Int("hit_docs", len(st.HitDocIDs)).
 				Msg("kbsearch single hit, submitting proposal")
 			return map[string]any{
-				"action":          "confirm",
+				"action":          ActionOutConfirm,
 				"diagnosis_state": st,
 				"proposal":        proposal,
 				"citations":       citations,
@@ -338,11 +349,11 @@ func (n *KBSearchNode) exitAction(sess *session.NodeSessionFacade,
 	if n.history {
 		st.Scope = diagstate.ScopeBusiness
 		n.saveState(sess, st)
-		return map[string]any{"action": "upgrade_business", "diagnosis_state": st}, nil
+		return map[string]any{"action": ActionOutUpgradeBusiness, "diagnosis_state": st}, nil
 	}
 	st.Scope = diagstate.ScopeAgent
 	n.saveState(sess, st)
-	return map[string]any{"action": "agent", "diagnosis_state": st}, nil
+	return map[string]any{"action": ActionOutAgent, "diagnosis_state": st}, nil
 }
 
 // traceEntry 沿用 guidance 包同款 Trail 条目形态

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/pregel"
@@ -325,4 +326,12 @@ func candidateRoots(cands []diagstate.RootCauseCandidate) []string {
 		out = append(out, c.RootCause)
 	}
 	return out
+}
+
+// TestActionOut常量与outputs字面量一致 出口动作常量锚点（31.9：条件边 router
+// 表驱动消费，节点与装配层不得各写字面量）。
+func TestActionOut常量与outputs字面量一致(t *testing.T) {
+	assert.Equal(t, "confirm", string(ActionOutConfirm))
+	assert.Equal(t, "upgrade_business", string(ActionOutUpgradeBusiness))
+	assert.Equal(t, "agent", string(ActionOutAgent))
 }
