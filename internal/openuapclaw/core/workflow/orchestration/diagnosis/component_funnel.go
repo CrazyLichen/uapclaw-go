@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/llmjson"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 )
@@ -98,4 +99,70 @@ func EmbeddingMatch(ctx context.Context, text string, comps []ComponentConfig, v
 		return "", top1, top2, false
 	}
 	return comps[best].Name, top1, top2, true
+}
+
+// ──────────────────────────── 结构体（追加段）────────────────────────────
+
+// FunnelRuntime 漏斗运行时上下文（31.9 图装配注入）：静态+聚合清单、预计算
+// 向量、知识库同源 embedder、阈值配置。nil 或字段缺省时节点只走漏斗①。
+type FunnelRuntime struct {
+	// Components 合并清单（静态配置 + 库内聚合去重）
+	Components []ComponentConfig
+	// Vecs 组件描述向量预计算缓存（键=组件 name；聚合清单时一次性算完）
+	Vecs map[string][]float64
+	// Embedder 知识库域同源 embedder（向量空间一致性）
+	Embedder embedding.BaseEmbedding
+	// FunnelCfg 阈值配置
+	FunnelCfg FunnelConfig
+}
+
+// ──────────────────────────── 导出函数（追加段）────────────────────────────
+
+// MergeUserInput 恢复输入归并（spec 31.3 §6；点卡应答与裸聊天文本收敛同一入口，
+// 节点不感知入口差异）：文本先漏斗①精确匹配；未中 → 漏斗②（funnel 非 nil 且
+// embedder 可用时）；仍未中 → 追加 Extras（宁多勿丢）。返回是否发生变更。
+func MergeUserInput(st *DiagnosisState, text string, comps []ComponentConfig, funnel *FunnelRuntime) bool {
+	if strings.TrimSpace(NormalizeText(text)) == "" {
+		return false
+	}
+	// 漏斗①：别名精确匹配
+	if name, ok := AliasMatch(text, comps); ok {
+		st.Features.Component = name
+		return true
+	}
+	// 漏斗②：embedding 近邻（歧义/阈值不足 abstain）
+	if funnel != nil && funnel.Embedder != nil {
+		if name, _, _, ok := EmbeddingMatch(context.Background(), text, funnel.Components, funnel.Vecs,
+			funnel.Embedder, funnel.FunnelCfg); ok {
+			st.Features.Component = name
+			return true
+		}
+	}
+	// 兜底：自由文本并入 Extras（宁多勿丢）
+	st.Features.Extras = append(st.Features.Extras, NormalizeText(text))
+	return true
+}
+
+// ParseComponentHint 漏斗③解析（spec 31.3 §5）：LLM 从 Symptom 抽"疑似组件
+// 提及"，输出走 llmjson 修复链；仅 explicit=true 且名字非空时返回名字——
+// 清单外提及**不采信**为 Component，只作中断卡文案提示（abstain 哲学）。
+// explicit 按字符串收（LLM 布尔输出易漂移 true/True/true，统一字符串判定；
+// 偏差 D-31.3-4，回收条件=换结构化输出 API）。
+func ParseComponentHint(modelOutput string) (string, bool) {
+	m, ok := llmjson.ParseLLMJSON(llmjson.ExtractJSON(modelOutput))
+	if !ok {
+		return "", false
+	}
+	repaired := llmjson.SchemaRepair(m, map[string]llmjson.SchemaFieldType{
+		"mentioned_component": llmjson.FieldString,
+		"explicit":            llmjson.FieldString,
+	})
+	if repaired["explicit"] != "true" {
+		return "", false
+	}
+	name := strings.TrimSpace(repaired["mentioned_component"].(string))
+	if name == "" {
+		return "", false
+	}
+	return name, true
 }
