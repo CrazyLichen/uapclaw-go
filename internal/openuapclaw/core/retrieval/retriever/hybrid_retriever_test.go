@@ -121,16 +121,33 @@ func TestHybridRetriever_Retrieve_阈值过滤(t *testing.T) {
 }
 
 // TestHybridRetriever_Retrieve_阈值非vector模式 对齐 test_retrieve_score_threshold_invalid_mode
-// （hybrid+threshold → 155201，先于 mode 分支的前置校验）
+// （31.5 E3e 语义扩展：hybrid 模式阈值改为向量腿融合前过滤放行；sparse 维持 155201）
 func TestHybridRetriever_Retrieve_阈值非vector模式(t *testing.T) {
 	r, _, _ := newHybridFixture()
 	threshold := 0.5
-	_, err := r.Retrieve(context.Background(), "test query", 5, &threshold, RetrievalModeHybrid)
+	_, err := r.Retrieve(context.Background(), "test query", 5, &threshold, RetrievalModeSparse)
 	require.Error(t, err)
 	var be *exception.BaseError
 	require.True(t, errors.As(err, &be))
 	assert.Equal(t, 155201, be.Code())
 	assert.Contains(t, be.Message(), "score_threshold is only supported")
+}
+
+// TestHybridRetriever_Retrieve_hybrid阈值向量腿 31.5 E3e：hybrid+threshold 不再
+// 拒绝，StoreOption 透传 store 层（向量腿融合前过滤；fake 捕获 option 断言）
+func TestHybridRetriever_Retrieve_hybrid阈值向量腿(t *testing.T) {
+	r, store, _ := newHybridFixture()
+	threshold := 0.5
+	results, err := r.Retrieve(context.Background(), "test query", 5, &threshold, RetrievalModeHybrid)
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	assert.True(t, store.lastVectorLegThreshold != nil && *store.lastVectorLegThreshold == 0.5,
+		"阈值应经 StoreOption 透传 store 层")
+
+	// nil 阈值：不透传
+	_, err = r.Retrieve(context.Background(), "test query", 5, nil, RetrievalModeHybrid)
+	require.NoError(t, err)
+	assert.True(t, store.lastVectorLegThreshold == nil, "无阈值时不应设置 option")
 }
 
 // ── Go 增强（钉 Python 盲区）──

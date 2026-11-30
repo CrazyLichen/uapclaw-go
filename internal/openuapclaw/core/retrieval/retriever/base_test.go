@@ -105,19 +105,20 @@ type fakeVectorStore struct {
 	lastQueryText  string
 	// hybridResult/hybridErr/lastAlpha/lastHybridVec/hybridCalls 为 13.21
 	// HybridSearch 可编程化桩（mu 保护，BatchRetrieve 并发打桩先例）
-	hybridResult  []common.SearchResult
-	hybridErr     error
-	hybridCalls   int
-	lastAlpha     float64   // alpha 覆写断言用（Python call_args 对应物）
-	lastHybridVec []float64 // embed nil 纯稀疏路径断言用（区别于 search 的 lastQueryVec）
-	mu            sync.Mutex
+	hybridResult           []common.SearchResult
+	hybridErr              error
+	hybridCalls            int
+	lastVectorLegThreshold *float64
+	lastAlpha              float64   // alpha 覆写断言用（Python call_args 对应物）
+	lastHybridVec          []float64 // embed nil 纯稀疏路径断言用（区别于 search 的 lastQueryVec）
+	mu                     sync.Mutex
 }
 
 func (f *fakeVectorStore) CheckVectorField() error { return nil }
 func (f *fakeVectorStore) Add(_ context.Context, _ []map[string]any, _ ...vector_store.StoreOption) error {
 	return nil
 }
-func (f *fakeVectorStore) Search(_ context.Context, queryVector []float64, topK int, _ query.QueryExpr, _ ...vector_store.StoreOption) ([]common.SearchResult, error) {
+func (f *fakeVectorStore) Search(_ context.Context, queryVector []float64, topK int, _ query.QueryExpr, opts ...vector_store.StoreOption) ([]common.SearchResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.searchCalls++
@@ -128,7 +129,7 @@ func (f *fakeVectorStore) Search(_ context.Context, queryVector []float64, topK 
 	}
 	return f.searchResult, f.searchErr
 }
-func (f *fakeVectorStore) SparseSearch(_ context.Context, queryText string, topK int, _ query.QueryExpr, _ ...vector_store.StoreOption) ([]common.SearchResult, error) {
+func (f *fakeVectorStore) SparseSearch(_ context.Context, queryText string, topK int, _ query.QueryExpr, opts ...vector_store.StoreOption) ([]common.SearchResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sparseCalls++
@@ -136,13 +137,19 @@ func (f *fakeVectorStore) SparseSearch(_ context.Context, queryText string, topK
 	f.lastQueryText = queryText
 	return f.sparseResult, f.sparseErr
 }
-func (f *fakeVectorStore) HybridSearch(_ context.Context, queryText string, queryVector []float64, _ int, alpha float64, _ query.QueryExpr, _ ...vector_store.StoreOption) ([]common.SearchResult, error) {
+func (f *fakeVectorStore) HybridSearch(_ context.Context, queryText string, queryVector []float64, _ int, alpha float64, _ query.QueryExpr, opts ...vector_store.StoreOption) ([]common.SearchResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.hybridCalls++
 	f.lastQueryText = queryText
 	f.lastHybridVec = queryVector
 	f.lastAlpha = alpha
+	if len(opts) > 0 {
+		so := vector_store.NewStoreOptions(opts...)
+		f.lastVectorLegThreshold = so.VectorLegScoreThreshold
+	} else {
+		f.lastVectorLegThreshold = nil
+	}
 	return f.hybridResult, f.hybridErr
 }
 func (f *fakeVectorStore) Delete(_ context.Context, _ []string, _ query.QueryExpr) (bool, error) {

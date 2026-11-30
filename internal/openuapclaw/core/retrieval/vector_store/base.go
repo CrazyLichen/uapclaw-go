@@ -59,6 +59,10 @@ type VectorStore interface {
 type StoreOptions struct {
 	// BatchSize 批大小，0 表示使用默认值
 	BatchSize int
+	// VectorLegScoreThreshold 混合检索向量腿融合前阈值过滤（31.5 E3e：
+	// 余弦相似度有 0~1 绝对语义，RRF 融合分没有——hybrid 模式的
+	// score_threshold 经此通道作用于向量腿，BM25 腿不受影响；nil=不过滤）
+	VectorLegScoreThreshold *float64
 }
 
 // StoreOption 向量存储操作的函数选项。
@@ -73,6 +77,13 @@ func NewStoreOptions(opts ...StoreOption) StoreOptions {
 		opt(&o)
 	}
 	return o
+}
+
+// WithVectorLegScoreThreshold 设置混合检索向量腿融合前阈值的 StoreOption。
+func WithVectorLegScoreThreshold(threshold float64) StoreOption {
+	return func(o *StoreOptions) {
+		o.VectorLegScoreThreshold = &threshold
+	}
 }
 
 // WithStoreBatchSize 设置批大小的 StoreOption。

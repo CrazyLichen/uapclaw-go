@@ -79,8 +79,10 @@ func (r *HybridRetriever) Retrieve(ctx context.Context, query string, topK int, 
 		alpha = *options.Alpha
 	}
 
-	// 155201 前置校验（Python L64-68，先于 mode 分支）
-	if scoreThreshold != nil && mode != RetrievalModeVector {
+	// 155201 前置校验（Python L64-68，先于 mode 分支）。
+	// 31.5 E3e 语义扩展：hybrid 模式接受阈值——经 StoreOption 作用于向量腿
+	// 融合前过滤（余弦相似度有绝对语义；RRF 融合分没有）；sparse 维持拒绝。
+	if scoreThreshold != nil && mode == RetrievalModeSparse {
 		return nil, exception.BuildError(
 			exception.StatusRetrievalRetrieverScoreThresholdInvalid,
 			exception.WithParam("error_msg", "score_threshold is only supported when mode='vector'"),
@@ -104,7 +106,11 @@ func (r *HybridRetriever) Retrieve(ctx context.Context, query string, topK int, 
 				return nil, err // Python await 直接冒泡，不包装
 			}
 		}
-		searchResults, err = r.vectorStore.HybridSearch(ctx, query, queryVector, topK, alpha, nil)
+		hybridOpts := []vector_store.StoreOption{}
+		if scoreThreshold != nil {
+			hybridOpts = append(hybridOpts, vector_store.WithVectorLegScoreThreshold(*scoreThreshold))
+		}
+		searchResults, err = r.vectorStore.HybridSearch(ctx, query, queryVector, topK, alpha, nil, hybridOpts...)
 		if err != nil {
 			return nil, err
 		}

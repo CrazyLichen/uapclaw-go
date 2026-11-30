@@ -202,7 +202,8 @@ func (g *GraphRetriever) GetRetrieverForMode(mode RetrievalMode, isChunk bool) (
 
 // Retrieve 图检索主入口。
 // 对齐 Python retrieve（L380-433）：mode 校验 → graph_hops 读取（nil→2）
-// → threshold+mode≠vector 155201 → chunk 检索 → GraphExpansion。
+// → sparse+threshold 155201（hybrid+threshold 放行=向量腿融合前过滤，E3e）→
+// chunk 检索 → GraphExpansion。
 func (g *GraphRetriever) Retrieve(ctx context.Context, query string, topK int, scoreThreshold *float64, mode RetrievalMode, opts ...RetrieveOption) ([]common.RetrievalResult, error) {
 	if mode == "" {
 		// Python 签名默认 "hybrid"（spec §8-1 零值回落同构）
@@ -216,7 +217,9 @@ func (g *GraphRetriever) Retrieve(ctx context.Context, query string, topK int, s
 	if options.GraphHops != nil {
 		graphHops = *options.GraphHops
 	}
-	if scoreThreshold != nil && mode != RetrievalModeVector {
+	// 31.5 E3e 语义扩展：仅 sparse+threshold 拒绝（hybrid 放行=向量腿融合前
+	// 过滤，经 HybridRetriever StoreOption 下沉 store 层）
+	if scoreThreshold != nil && mode == RetrievalModeSparse {
 		return nil, exception.BuildError(
 			exception.StatusRetrievalRetrieverScoreThresholdInvalid,
 			exception.WithParam("error_msg", "score_threshold is only supported when mode='vector'"),

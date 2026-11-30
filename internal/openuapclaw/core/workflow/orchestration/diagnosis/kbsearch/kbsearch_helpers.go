@@ -37,8 +37,13 @@ func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, top
 		TopK:     topK,
 		UseGraph: boolPtr(true), // 系统两库 use_graph=true（拍板 6）
 	}
-	// 历史库阈值粗筛不传 RetrievalConfig.ScoreThreshold——GraphRetriever 仅
-	// vector 模式支持（hybrid 下 155201），编排层在 rerank 后按 rerank_score 过滤
+	// 历史库阈值双层（31.5 E3e）：①hybrid 模式经 StoreOption 作用于向量腿融合
+	// 前过滤（余弦相似度有绝对语义；rerank 失败降级时它是唯一的相关性过滤）；
+	// ②rerank 成功后按 metadata.rerank_score 编排层过滤（rerank 未校准概率语义）
+	if deps.History {
+		th := historyScoreThreshold
+		cfg.ScoreThreshold = &th
+	}
 	res, err := deps.KB.Retrieve(ctx, query, cfg)
 	if err != nil {
 		return nil, err

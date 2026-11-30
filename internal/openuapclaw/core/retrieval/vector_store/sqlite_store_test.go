@@ -134,6 +134,35 @@ func TestSQLiteStore_HybridSearch_两路融合(t *testing.T) {
 	assert.NotEmpty(t, results[0].ID)
 }
 
+// TestSQLiteStore_HybridSearch_向量腿阈值 31.5 E3e：向量腿融合前阈值过滤，
+// BM25 腿不受影响——低余弦文档仅靠 BM25 命中仍应保留
+func TestSQLiteStore_HybridSearch_向量腿阈值(t *testing.T) {
+	s := newTestSQLiteStore(t, "kb_hybrid_th")
+	ctx := context.Background()
+	docs := []map[string]any{
+		// d1 与查询向量 [1,0,0] 余弦=1（过阈值）；d2 余弦=0（被向量腿滤掉）
+		{"id": "d1", "content": "gateway timeout configuration", "embedding": []float64{1, 0, 0}},
+		{"id": "d2", "content": "timeout keywords only", "embedding": []float64{0, 1, 0}},
+	}
+	require.NoError(t, s.Add(ctx, docs))
+
+	// 阈值 0.5：d2 向量腿出局；BM25 腿 "timeout" 两文档都命中
+	results, err := s.HybridSearch(ctx, "timeout", []float64{1, 0, 0}, 2, 0.5, nil,
+		WithVectorLegScoreThreshold(0.5))
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	ids := []string{results[0].ID, results[1].ID}
+	assert.Contains(t, ids, "d1", "d1 两腿全过")
+	assert.Contains(t, ids, "d2", "d2 向量腿被滤但 BM25 腿保留（腿独立性证明）")
+
+	// 阈值 2.0（超越余弦上界）：向量腿全滤，两文档仅 BM25 腿命中——
+	// 结果仍有值（BM25 腿独立性），且 d1 不再必然第一（无向量腿加持）
+	results2, err := s.HybridSearch(ctx, "timeout", []float64{1, 0, 0}, 2, 0.5, nil,
+		WithVectorLegScoreThreshold(2.0))
+	require.NoError(t, err)
+	require.Len(t, results2, 2, "向量腿全滤后 BM25 腿仍独立供结果")
+}
+
 func TestSQLiteStore_HybridSearch_vec不可用时纯FTS兜底(t *testing.T) {
 	s := newTestSQLiteStore(t, "kb_hybrid_degraded")
 	ctx := context.Background()

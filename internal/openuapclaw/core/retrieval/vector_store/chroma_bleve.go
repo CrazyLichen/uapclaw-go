@@ -283,12 +283,24 @@ func (s *ChromaBleveStore) SparseSearch(ctx context.Context, queryText string, t
 
 // HybridSearch 混合搜索：chroma 向量 + Bleve 稀疏 → RRF 融合（sqlite 同款）
 func (s *ChromaBleveStore) HybridSearch(ctx context.Context, queryText string, queryVector []float64,
-	topK int, alpha float64, filters query.QueryExpr, _ ...StoreOption,
+	topK int, alpha float64, filters query.QueryExpr, opts ...StoreOption,
 ) ([]common.SearchResult, error) {
 	_ = alpha // RRF 不使用加权系数（对齐 sqlite HybridSearch 注释语义）
+	so := NewStoreOptions(opts...)
 	vectorResults, err := s.inner.Search(ctx, queryVector, topK, filters)
 	if err != nil {
 		return nil, err
+	}
+	// 31.5 E3e：向量腿融合前阈值过滤（语义对齐 sqlite HybridSearch；余弦
+	// 相似度有绝对语义，RRF 融合分没有）
+	if so.VectorLegScoreThreshold != nil {
+		filtered := make([]common.SearchResult, 0, len(vectorResults))
+		for _, r := range vectorResults {
+			if r.Score >= *so.VectorLegScoreThreshold {
+				filtered = append(filtered, r)
+			}
+		}
+		vectorResults = filtered
 	}
 	sparseResults, err := s.SparseSearch(ctx, queryText, topK, filters)
 	if err != nil {

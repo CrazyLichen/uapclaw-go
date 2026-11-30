@@ -273,11 +273,11 @@ func (s *SQLiteVectorStore) SparseSearch(ctx context.Context, queryText string, 
 
 // HybridSearch 混合搜索（两路 + RRF 融合，chroma 同款语义）。
 func (s *SQLiteVectorStore) HybridSearch(ctx context.Context, queryText string, queryVector []float64,
-	topK int, alpha float64, filters query.QueryExpr, _ ...StoreOption,
+	topK int, alpha float64, filters query.QueryExpr, opts ...StoreOption,
 ) ([]retrievalcommon.SearchResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hybridSearchLocked(ctx, queryText, queryVector, topK, alpha, filters)
+	return s.hybridSearchLocked(ctx, queryText, queryVector, topK, alpha, filters, opts...)
 }
 
 // Delete 删除向量（按 id；filterExpr 非 EqMap 形态降级忽略，对齐 chroma 裸字符串 warning 语义）。
@@ -681,8 +681,9 @@ func (s *SQLiteVectorStore) sparseSearchLocked(ctx context.Context, queryText st
 
 // hybridSearchLocked HybridSearch 的锁内实现（chroma HybridSearch 同款语义：两路 + RRF k=60）。
 func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText string, queryVector []float64,
-	topK int, alpha float64, filters query.QueryExpr,
+	topK int, alpha float64, filters query.QueryExpr, opts ...StoreOption,
 ) ([]retrievalcommon.SearchResult, error) {
+	so := NewStoreOptions(opts...)
 	// 单专用连接下顺序执行两路（连接非并发安全）；RRF 恒等权重与 chroma 一致，alpha 保留签名对齐
 	_ = alpha
 
@@ -694,7 +695,20 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 		if err != nil {
 			logger.Warn(sqliteLogComponent).Str("mode", "vector").Err(err).Msg("hybrid search partial path failed")
 		} else if len(vecResults) > 0 {
-			resultsList = append(resultsList, s.toRetrievalResults(vecResults, idMapping))
+			// 31.5 E3e：向量腿融合前阈值过滤（余弦相似度有绝对语义；BM25 腿
+			// 不受影响——RRF 融合分无相关性语义，不做融合后过滤）
+			if so.VectorLegScoreThreshold != nil {
+				filtered := make([]retrievalcommon.SearchResult, 0, len(vecResults))
+				for _, r := range vecResults {
+					if r.Score >= *so.VectorLegScoreThreshold {
+						filtered = append(filtered, r)
+					}
+				}
+				vecResults = filtered
+			}
+			if len(vecResults) > 0 {
+				resultsList = append(resultsList, s.toRetrievalResults(vecResults, idMapping))
+			}
 		}
 	}
 
