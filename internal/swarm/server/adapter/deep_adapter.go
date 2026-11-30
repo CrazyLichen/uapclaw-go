@@ -2655,6 +2655,12 @@ func (d *DeepAdapter) SetConfigSnapshotsForTest(configCache, configBase map[stri
 	d.setConfigSnapshots(configCache, configBase)
 }
 
+// GetSkillEvolutionRailForTest 取回 ensure/configure 链自建的演进 rail（仅测试用）。
+// 集成测试经 CreateInstance 走生产 ensure 链后引用该 rail 驱动工具链。
+func (d *DeepAdapter) GetSkillEvolutionRailForTest() *evolution.SkillEvolutionRail {
+	return d.skillEvolutionRail
+}
+
 // StartTeamEvolutionWatcherForTest 启动团队演进 watcher（仅测试用）。
 // 集成测试注入已装配的 TeamSkillEvolutionRail 后启动，观察推送帧；
 // 生产路径经 team slash / ensure 链启动。

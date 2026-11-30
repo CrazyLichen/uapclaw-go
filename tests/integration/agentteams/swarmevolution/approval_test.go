@@ -31,7 +31,10 @@ const e10GenerateResp = `[
 // stagePendingForApproval 用 mock LLM 驱动 rail 生成三条 pending 记录并返回审批事件。
 // 真实链：rail generate stage → manager stagePendingChange → pendingApprovalSnapshots。
 func (s *EvolutionE2ESuite) stagePendingForApproval(skillName string) (requestID string, approvalEvent map[string]any) {
-	s.mockScript(e10GenerateResp)
+	// 冗余台本：异步模态探测/意图检测等前置消费者不确定（demand 全局态），
+	// 多份相同生成响应保证 optimizer 拿到目标台本（多余份无害）。
+	s.mockScriptN(e10GenerateResp, 10)
+	println("[E10-DBG] script set, callCount will reset")
 	// 真实 staging 半区：signal 编排（Python _stage_evolution_from_signals 形态）
 	request, event, err := s.rail.StageEvolutionFromSignalsForTest(s.ctx, skillName, "部署排障经验（"+e10Marker1+"）", false)
 	s.Require().NoError(err)

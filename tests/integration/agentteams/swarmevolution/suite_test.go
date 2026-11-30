@@ -9,6 +9,7 @@ package swarmevolution
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -23,9 +24,11 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/checkpointing"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/modalityprobe"
 	coreevolution "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution/review"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
@@ -51,6 +54,9 @@ type EvolutionE2ESuite struct {
 	rail *coreevolution.SkillEvolutionRail
 	// mockLLM rail 侧 Mock 客户端引用（台本注入）
 	mockLLM *integrationmockllm.MockModelClient
+	// providerName 每用例唯一的 registry provider 名（重复注册会被跳过，
+	// 固定名会让后续用例拿到首个用例的旧 mock 实例）
+	providerName string
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -81,8 +87,39 @@ func (s *EvolutionE2ESuite) SetupTest() {
 	pathutil.ResetCache()
 	workspace.SetUserHome(tmp)
 	s.T().Cleanup(func() { workspace.SetUserHome("") })
+	s.mockLLM = integrationmockllm.NewMockModelClient()
+	s.providerName = fmt.Sprintf("mock_swarm_evo_e2e_%d", time.Now().UnixNano())
+	model_clients.GetClientRegistry().Register(s.providerName, "llm", s.mockLLM.Factory())
+	// 预热模态探测缓存：DeepAgent 启动会异步发图像探测 LLM 调用（23.7），
+	// 会随机消耗台本响应（native 套件同款修复）。键 = config 模型的
+	// (api_base, model_name)。
+	modalityprobe.SetCachedImageSupport(modalityprobe.ProbeCacheKey{
+		APIBase:   "http://127.0.0.1:1",
+		ModelName: "test-model",
+	}, true)
 	s.skillsDir = path.AgentSkillsDir()
 	s.Require().NoError(os.MkdirAll(s.skillsDir, 0o755))
+
+	// react.evolution 配置写盘：CreateInstance 的 ensure/configure 链从磁盘
+	// 配置读取演进开关并自建 rail（上游 configure_skill_evolution 语义；
+	// SetConfigSnapshotsForTest 会被 CreateInstance 的配置装载覆盖，不可用）。
+	cfgDir := filepath.Join(tmp, "config")
+	s.Require().NoError(os.MkdirAll(cfgDir, 0o755))
+	// models 段指向注册的 mock provider：CreateInstance 的模型解析链与
+	// ensure 自建 rail 必须共用同一 MockLLM 实例（台本一致）。
+	s.Require().NoError(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(
+		"models:\n"+
+			"  defaults:\n"+
+			"    - model_client_config:\n"+
+			"        model_name: test-model\n"+
+			"        client_provider: "+s.providerName+"\n"+
+			"        api_key: mock-api-key\n"+
+			"        api_base: http://127.0.0.1:1\n"+
+			"      is_default: true\n"+
+			"react:\n"+
+			"  evolution:\n"+
+			"    skill_evolution: true\n"+
+			"    auto_save: false\n"), 0o644))
 }
 
 // TearDownTest 恢复缓存。
@@ -119,37 +156,29 @@ func (s *EvolutionE2ESuite) newEvolutionRail() *coreevolution.SkillEvolutionRail
 // rail 入队 + sendPushFunc 采集器）。
 func (s *EvolutionE2ESuite) newAdapter() *adapter.DeepAdapter {
 	d := adapter.NewDeepAdapter()
-	model := s.newMockModel()
-	d.SetModelForTest(model, "test-model")
-	// react.evolution 配置段（Python get_skill_evolution_enabled / auto_save 门）
-	d.SetConfigSnapshotsForTest(map[string]any{
-		"evolution": map[string]any{"skill_evolution": true, "auto_save": false},
-	}, nil)
+
 	card := agentschema.NewAgentCard(
 		agentschema.WithAgentID("evo-e2e-agent"),
 		agentschema.WithAgentName("evo-e2e"),
 	)
 	instance := harness.NewDeepAgent(card)
 	d.SetInstanceForTest(instance)
-	// rail 复用同一 MockLLM model（保证台本一致）
-	s.rail = coreevolution.NewSkillEvolutionRail(
-		[]string{s.skillsDir}, model, "test-model", "cn",
-		coreevolution.WithSignalTrigger(false),
-		coreevolution.WithAutoSave(false),
-		coreevolution.WithReviewTrigger(true),
-		coreevolution.WithEvolutionReviewRuntime(review.NewEvolutionReviewRuntime(60.0)),
-	)
-	// ensure/configure 幂等复用按「已挂 instance 的 rail」判别——e2e 同样入队
-	instance.AddRail(s.rail)
-	d.SetSkillEvolutionRailForTest(s.rail)
+	// CreateInstance 启动任务循环泵 + ensure/configure 链自建演进 rail
+	//（上游 configure_skill_evolution 语义；SetupTest 已写盘 react.evolution
+	// 配置。预挂 rail 会因 processor/skills_dir 身份比对不匹配而 configure 报错）。
+	// 会话域标记须在 CreateInstance 之前：root 形态会跳过自身 DeepAgent
+	// 构建（router only），ensure/configure 链不会执行。
+	d.MarkAsSessionScoped("web_sess-e2e")
+	s.Require().NoError(d.CreateInstance(s.ctx, map[string]any{}, "agent.work.normal", "", nil))
+	// 取回 adapter 自建的 rail（review_trigger=true / review_runtime 与生产一致）
+	s.rail = d.GetSkillEvolutionRailForTest()
+	s.Require().NotNil(s.rail, "ensure 应自建 SkillEvolutionRail")
 
 	// 推送帧采集器（Python: build_server_push_message → transport.send_push）
 	d.SetSendPushFunc(func(ctx context.Context, msg map[string]any) error {
 		s.pushFrames = append(s.pushFrames, msg)
 		return nil
 	})
-	// 根分流跳过：e2e 直跑本 adapter（单会话形态；Python 每请求也复用同一 adapter）
-	d.MarkAsSessionScoped("web_sess-e2e")
 	return d
 }
 
@@ -204,14 +233,17 @@ var _ = logger.ComponentAgentServer
 
 // ──────────────────────────── E6：/evolve 五命令（新版语义） ────────────────────────────
 
-// mockScript 预设 rail 侧 MockLLM 的响应队列（GenerateRecords 台本）。
-func (s *EvolutionE2ESuite) mockScript(text string) {
-	s.mockScriptN(text, 1)
+// mockScript 预设 rail 侧 MockLLM 的响应队列（按序多条，GenerateRecords 台本）。
+func (s *EvolutionE2ESuite) mockScript(texts ...string) {
+	resps := make([]integrationmockllm.MockResponse, 0, len(texts))
+	for _, text := range texts {
+		resps = append(resps, integrationmockllm.MockResponse{Text: text})
+	}
+	s.mockLLM.SetResponses(resps...)
 }
 
 // mockScriptN 同 mockScript，重复 N 份（多次 LLM 调用的生成链用）。
 func (s *EvolutionE2ESuite) mockScriptN(text string, n int) {
-	s.Require().NotNil(s.mockLLM, "newMockModel 后才可写台本")
 	resps := make([]integrationmockllm.MockResponse, 0, n)
 	for i := 0; i < n; i++ {
 		resps = append(resps, integrationmockllm.MockResponse{Text: text})
