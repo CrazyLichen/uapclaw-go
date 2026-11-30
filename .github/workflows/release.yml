@@ -28,7 +28,7 @@ concurrency:
 jobs:
   release:
     name: Build & Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # libmupdf-dev 在 26.04 不再提供 libmupdf-third，与 ci.yml 各作业对齐
     steps:
       - name: Checkout 代码
         uses: actions/checkout@v4
