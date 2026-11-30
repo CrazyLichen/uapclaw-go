@@ -607,11 +607,24 @@ func TestProcessChunk_三分支(t *testing.T) {
 	default:
 		t.Fatal("输出写入器应收到 End 信封")
 	}
-	// ② 普通节点：produce 转发（n1 --stream--> n2）
+	// ② 普通节点：produce 转发（n1 --stream--> n2）。
+	// 断言用路径队列消费面：processor Run 循环消费主队列与长度轮询竞速（-race 必挂）。
 	v2, am := newVertexAsProducer(t)
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel2()
+	out, err := am.Consume(ctx2, "n2", ability.ComponentAbilityCollect,
+		map[string]any{"text": "${n1}"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader2, ok := out["text"].(*stream_actor.StreamReader)
+	if !ok {
+		t.Fatalf("应返回 StreamReader，实际 %T", out["text"])
+	}
 	v2.processChunk(context.Background(), "x", false, 0, false, ability.ComponentAbilityStream)
-	if am.StreamActor("n2").Processor(ability.ComponentAbilityCollect).MainQueueLen() != 1 {
-		t.Fatal("普通节点应 produce 到下游 actor")
+	val2, ok2 := reader2.Next(ctx2)
+	if !ok2 || val2 != "x" {
+		t.Fatalf("普通节点应 produce 到下游路径队列（值 x），实际 ok=%v val=%v", ok2, val2)
 	}
 }
 
@@ -1317,16 +1330,29 @@ func TestPostStream_Transformer轨与StreamOutput(t *testing.T) {
 	ch := make(chan StreamChunk[any], 1)
 	ch <- StreamChunk[any]{Val: map[string]any{"n1": "raw"}}
 	close(ch)
+	// 断言用确定性消费面（Consume + StreamReader）：processor Run 循环会把主队列
+	// 帧按路径重排（-race 下消费快于队列长度轮询，8.15 旧轮询断言 5/6 必挂）。
+	// Consume 必须先于 postStream——路径队列先建，帧才有落点（对齐上游
+	// consume 注册先于 produce 的时序）。
+	out, err := am.Consume(context.Background(), "n2", ability.ComponentAbilityCollect,
+		map[string]any{"text": "${n1.t}"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, ok := out["text"].(*stream_actor.StreamReader)
+	if !ok {
+		t.Fatalf("应返回 StreamReader，实际 %T", out["text"])
+	}
 	v.postStream(context.Background(), ch, ability.ComponentAbilityStream)
-	// transformer 轨产出的 message "x"（map）入下游 + END 帧
-	// 数据帧经 stream actor 异步投递（-race 下 goroutine 调度可慢于断言），
-	// 有界轮询等待两帧（数据+END）落队。
-	deadline := time.Now().Add(2 * time.Second)
-	for am.StreamActor("n2").Processor(ability.ComponentAbilityCollect).MainQueueLen() < 2 {
-		if time.Now().After(deadline) {
-			t.Fatal("transformer 轨应产出数据帧+END 帧（等待超时）")
-		}
-		time.Sleep(5 * time.Millisecond)
+	val, ok := reader.Next(context.Background())
+	if !ok {
+		t.Fatal("transformer 轨应产出数据帧")
+	}
+	if val != "x" {
+		t.Fatalf("transformer 转换值经路径提取应为 x，实际 %v", val)
+	}
+	if _, ok := reader.Next(context.Background()); ok {
+		t.Fatal("END 帧后读取器应关闭")
 	}
 }
 
