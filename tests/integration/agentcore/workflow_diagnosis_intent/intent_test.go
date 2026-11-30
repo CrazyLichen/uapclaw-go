@@ -19,6 +19,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/flow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagnosisintent "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 )
 
@@ -32,18 +33,18 @@ func TestIntentNodeSuite(t *testing.T) {
 }
 
 // newIntentComp 规则路径节点（无视觉无漏斗——漏斗①别名匹配可用）
-func (s *IntentNodeSuite) newIntentComp() *diagnosis.IntentNode {
+func (s *IntentNodeSuite) newIntentComp() *diagnosisintent.IntentNode {
 	cfg := diagnosis.LoadWorkflowConfig("")
 	cfg.Components = []diagnosis.ComponentConfig{
 		{Name: "推送服务", Aliases: []string{"push"}, Description: "推送下发"},
 		{Name: "消息服务", Description: "即时消息"},
 	}
-	return diagnosis.NewIntentNodeComponent(cfg, nil, nil)
+	return diagnosisintent.NewIntentNodeComponent(cfg, nil, nil)
 }
 
 // buildWorkflow 装配 start → intent → end（End 引用 intent 产出 ready，
 // 实证跨节点 io_state 流转）
-func (s *IntentNodeSuite) buildWorkflow(comp *diagnosis.IntentNode) *workflow.Workflow {
+func (s *IntentNodeSuite) buildWorkflow(comp *diagnosisintent.IntentNode) *workflow.Workflow {
 	w := workflow.NewWorkflow(nil)
 	w.SetStartComp("start", flow.NewStart(), nil, nil, nil)
 
