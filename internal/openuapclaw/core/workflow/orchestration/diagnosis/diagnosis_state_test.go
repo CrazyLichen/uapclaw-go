@@ -60,3 +60,36 @@ func TestDiagnosisState_非法图状态(t *testing.T) {
 		t.Fatal("键值类型不符应返回错误")
 	}
 }
+
+// TestMachineFindingsJSONRoundtrip 机器池序列化往返（checkpointer JSON 承载契约，
+// spec 2026-11-29-domain31-31.3 §4）。
+func TestMachineFindingsJSONRoundtrip(t *testing.T) {
+	mf := MachineFindings{
+		ErrorCodes:    []string{"500"},
+		Messages:      []string{"timeout at 2026-01-01"},
+		StackSnippets: []string{"com.example.db.getConnection"},
+		UIState:       "订单页红色告警",
+		Sources:       []string{"error.png", "log.png"},
+	}
+	data, err := json.Marshal(mf)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	var back MachineFindings
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if !reflect.DeepEqual(mf, back) {
+		t.Fatalf("往返不等: %+v vs %+v", mf, back)
+	}
+}
+
+// TestToGraphStateCarriesMachineFindings 图状态映射携带机器池（唯一映射点不变）。
+func TestToGraphStateCarriesMachineFindings(t *testing.T) {
+	st := &DiagnosisState{MachineFindings: MachineFindings{ErrorCodes: []string{"E1"}}}
+	gs := ToGraphState(st)
+	back, err := FromGraphState(gs)
+	if err != nil || len(back.MachineFindings.ErrorCodes) != 1 {
+		t.Fatalf("机器池未随图状态往返: %+v %v", back, err)
+	}
+}

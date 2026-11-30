@@ -47,6 +47,9 @@ type DiagnosisState struct {
 	Scope DiagnosisScope `json:"scope"`
 	// Features 累积结构化特征
 	Features DiagnosisFeatures `json:"features"`
+	// MachineFindings 附件机器提取池（IntentNode 视觉抽取产出；KBSearch/AgentNode 消费；
+	// 与人工池 Features 分立——来源可信度/可复现性/生命周期不同，spec 31.3 §4）
+	MachineFindings MachineFindings `json:"machine_findings,omitempty"`
 	// GuidanceRounds 已引导次数（开放式卡与判别式引导合并计数；上限可配 2~3 ⤴️31.4）
 	GuidanceRounds int `json:"guidance_rounds"`
 	// HitDocIDs 历史命中案例 doc_id（SettleNode 零判重 hit_count+1）
@@ -55,6 +58,21 @@ type DiagnosisState struct {
 	QueryText string `json:"query_text"`
 	// Trail 各节点检索/结论摘要（YAGNI 可缓，供沉淀文档正文与最终展示拼装）
 	Trail []string `json:"trail,omitempty"`
+}
+
+// MachineFindings 附件机器提取池（IntentNode 视觉抽取产出，与人工池 Extras 分立——
+// 用户口头说的归 Extras，机器从截图看到的归本池；spec 31.3 §4 双池拍板）。
+type MachineFindings struct {
+	// ErrorCodes 错误码/错误标识
+	ErrorCodes []string `json:"error_codes,omitempty"`
+	// Messages 错误消息原文（弹窗/日志行，带时间戳）
+	Messages []string `json:"messages,omitempty"`
+	// StackSnippets 堆栈关键帧（根因信号）
+	StackSnippets []string `json:"stack_snippets,omitempty"`
+	// UIState 界面状态（页面/弹窗/告警标识）
+	UIState string `json:"ui_state,omitempty"`
+	// Sources provenance：来源附件文件名
+	Sources []string `json:"sources,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────

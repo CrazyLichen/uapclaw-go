@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
+	"github.com/uapclaw/uapclaw-go/internal/common/llmjson"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
@@ -39,9 +40,9 @@ type QueryRewriter struct {
 	// jsonOutputParser 解析兜底器
 	jsonOutputParser *output_parsers.JsonOutputParser
 	// compressOutputSchema 压缩输出 schema（theme: list / summary: string）
-	compressOutputSchema map[string]schemaFieldType
+	compressOutputSchema map[string]llmjson.SchemaFieldType
 	// rewriteOutputSchema 改写输出 schema（8 字段）
-	rewriteOutputSchema map[string]schemaFieldType
+	rewriteOutputSchema map[string]llmjson.SchemaFieldType
 	// templateCache 模板缓存：(base, lang) → 内容
 	templateCache map[promptCacheKey]string
 	// cacheMu 模板缓存并发保护（Python asyncio 单线程隐式安全的 Go 显式化）
@@ -60,6 +61,8 @@ type QueryRewriterOption func(*QueryRewriter)
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
+	// logComponent 日志组件标识（原 repair.go 定义，收口后本包保留）
+	logComponent = logger.ComponentAgentCore
 	// defaultCompressRange 默认压缩阈值（Python 默认参数 20）
 	defaultCompressRange = 20
 	// defaultPromptLang 默认提示词语言
@@ -98,19 +101,19 @@ func NewQueryRewriter(cfg *llmschema.ModelConfig, ctx ceinterface.ModelContext, 
 		sessionCtx:    ctx,
 		promptLang:    defaultPromptLang,
 		templateCache: map[promptCacheKey]string{},
-		compressOutputSchema: map[string]schemaFieldType{
-			"theme":   schemaFieldList,
-			"summary": schemaFieldString,
+		compressOutputSchema: map[string]llmjson.SchemaFieldType{
+			"theme":   llmjson.FieldList,
+			"summary": llmjson.FieldString,
 		},
-		rewriteOutputSchema: map[string]schemaFieldType{
-			"before":           schemaFieldString,
-			"intention":        schemaFieldString,
-			"standalone_query": schemaFieldString,
-			"references":       schemaFieldDict,
-			"missing":          schemaFieldList,
-			"typo":             schemaFieldList,
-			"gibberish":        schemaFieldList,
-			"from_history":     schemaFieldString,
+		rewriteOutputSchema: map[string]llmjson.SchemaFieldType{
+			"before":           llmjson.FieldString,
+			"intention":        llmjson.FieldString,
+			"standalone_query": llmjson.FieldString,
+			"references":       llmjson.FieldDict,
+			"missing":          llmjson.FieldList,
+			"typo":             llmjson.FieldList,
+			"gibberish":        llmjson.FieldList,
+			"from_history":     llmjson.FieldString,
 		},
 	}
 	for _, opt := range opts {
@@ -274,14 +277,14 @@ func (q *QueryRewriter) Compress(ctx context.Context, raw []llmschema.BaseMessag
 		contentStr = strings.TrimSpace(resp.Content.Text())
 	}
 	// Python L381: content_json = _extract_json(content_str)
-	contentJSON := extractJSON(contentStr)
+	contentJSON := llmjson.ExtractJSON(contentStr)
 
 	// Python L383-385: 解析链三层。M-03 双分支对齐：
 	// Parse 出错 → Python 分支 2 文案（JSONDecodeError——Python 侧因 parse
 	// 全捕获实际不可达，Go 的 error 返回是等价的解码失败信号，映射到该
 	// 文案以保留具体解码错误 + 完整内容不截断）；
 	// 非 dict → Python 分支 1——rune 截断 500
-	parsed, ok := parseLLMJSON(contentJSON)
+	parsed, ok := llmjson.ParseLLMJSON(contentJSON)
 	if !ok {
 		// 兜底：JsonOutputParser（markdown 代码块提取 + 直接解析）
 		fallback, perr := q.jsonOutputParser.Parse(contentJSON)
@@ -402,11 +405,11 @@ func (q *QueryRewriter) Rewrite(ctx context.Context, query string) (map[string]a
 	if resp != nil {
 		contentStr = strings.TrimSpace(resp.Content.Text())
 	}
-	contentJSON := extractJSON(contentStr)
+	contentJSON := llmjson.ExtractJSON(contentStr)
 
 	// Python L498-508: 解析链三层（同 Compress，M-03 双分支对齐：
 	// Parse error → 分支 2 文案完整不截断；非 dict → 分支 1 rune 截 500）
-	parsed, ok := parseLLMJSON(contentJSON)
+	parsed, ok := llmjson.ParseLLMJSON(contentJSON)
 	if !ok {
 		fallback, perr := q.jsonOutputParser.Parse(contentJSON)
 		if perr != nil {
