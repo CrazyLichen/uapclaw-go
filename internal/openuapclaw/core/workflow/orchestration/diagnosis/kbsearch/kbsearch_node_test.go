@@ -242,7 +242,7 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	require.Equal(t, "confirm", out["action"])
 	outSt := out["diagnosis_state"].(*diagnosis.DiagnosisState)
 	require.Contains(t, outSt.Features.Extras, "偶发") // 应答并入 Extras（同一调用点同步消费）
-	require.Equal(t, 1, outSt.GuidanceRounds)          // 轮数回退后保持
+	require.Equal(t, 1, outSt.GuidanceRounds)        // 轮数回退后保持
 }
 
 // TestHistoryKBSearchNode_无命中改写升级 Extras 非空 → 改写重查一次 → 仍无命中升级

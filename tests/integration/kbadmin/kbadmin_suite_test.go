@@ -78,8 +78,20 @@ func (s *KBAdminSuite) TestCreateListGetUpdateDelete_全链() {
 	resp = s.env.AwaitUnary(rid)
 	s.Require().True(resp.OK)
 	kbs := resp.Payload["kbs"].([]any)
-	s.Require().Len(kbs, 1)
-	s.Require().Equal("集成库", kbs[0].(map[string]any)["name"])
+	// 31.5 起 app 启动装配期幂等 upsert 两个系统库（sys-diagnosis-business/history），
+	// 台账含系统库 + 本用例创建的集成库；断言按 id 查找而非定长。
+	found := map[string]map[string]any{}
+	for _, kb := range kbs {
+		m := kb.(map[string]any)
+		found[m["id"].(string)] = m
+	}
+	s.Require().Contains(found, "it-kb1")
+	s.Require().Equal("集成库", found["it-kb1"]["name"])
+	// 系统库护栏：pinned+readonly（business）/sealed（history）
+	s.Require().Contains(found, kbadmin.SystemBusinessKBID)
+	s.Require().Equal(true, found[kbadmin.SystemBusinessKBID]["readonly"])
+	s.Require().Contains(found, kbadmin.SystemHistoryKBID)
+	s.Require().Equal(true, found[kbadmin.SystemHistoryKBID]["sealed"])
 
 	// get：行级读取
 	rid = s.env.Send("kb.kb.get", map[string]any{"id": "it-kb1"}, "", false)

@@ -20,9 +20,9 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
-		kb      *KBInfo
+		kb                       *KBInfo
 		readonly, sealed, pinned bool
-		typ     string
+		typ                      string
 	}{
 		{biz, true, false, true, "graph"},
 		{hist, true, true, true, "graph"},
