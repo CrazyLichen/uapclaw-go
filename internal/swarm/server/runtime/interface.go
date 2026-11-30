@@ -896,6 +896,15 @@ func (uc *UapClawSwarm) Cleanup() error {
 // 10.3.28f 起根 adapter 是纯 router，不再持有自己的 DeepAgent，
 // 因此该方法在"该 agent 只有根、尚未发生任何会话"时返回 nil。
 // 需要"该会话正在跑的实例"请用 GetLiveSessionInstance。
+// SetAdapterForTest 注入外部构建的适配器（仅测试用）。
+// 集成测试需要 AgentManager 持有测试自建的 *DeepAdapter 以驱动会话并断言
+// 其内部状态（模型缓存/压缩处理器）；生产路径 adapter 由 ensureAdapter 构建。
+func (uc *UapClawSwarm) SetAdapterForTest(a adapter.AgentAdapter) {
+	uc.adapterMu.Lock()
+	uc.adapter = a
+	uc.adapterMu.Unlock()
+}
+
 func (uc *UapClawSwarm) GetInstance() *harness.DeepAgent {
 	if uc == nil {
 		return nil

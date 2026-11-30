@@ -742,6 +742,34 @@ type ModelsValidateLLMError struct{ Message string }
 // Error 实现 error 接口。
 func (e *ModelsValidateLLMError) Error() string { return e.Message }
 
+// ApplyModelsDefaultsFromSaveAll config.save_all 携带 models 列表时的整体替换段
+// （复用 ModelsReplaceAll 的 build + 四连归一/校验 + SetRoundTrip 写回，但不触发
+// reload——reload 由 handle_config 的 changeSet 统一级联，scope 经 YAMLUpdated
+// 追加 "models.defaults" 推导为 model）。
+func ApplyModelsDefaultsFromSaveAll(ctx context.Context, params map[string]any, cryptoProv crypto.CryptoProvider) error {
+	newModels, err := BuildModelsDefaultsFromFrontend(params["models"], cryptoProv)
+	if err != nil {
+		return err
+	}
+	candidate := ReadRawConfig()
+	modelsMap, _ := candidate["models"].(map[string]any)
+	if modelsMap == nil {
+		modelsMap = map[string]any{}
+	}
+	modelsMap["defaults"] = newModels
+	candidate["models"] = modelsMap
+	common.RecoverExistingModelFields(candidate)
+	common.NormalizeLegacyModelNulls(candidate)
+	common.EnsureModelBusinessIDs(candidate)
+	if err := common.RaiseIfInvalid(candidate); err != nil {
+		return err
+	}
+	if err := ReplaceModelsDefaults(newModels); err != nil {
+		return &ConfigPanelInternalError{Message: "failed to update models.defaults"}
+	}
+	return nil
+}
+
 // ModelsReplaceAll 整体替换 models.defaults（Python: models_replace_all_handler
 // :911：build → 四连归一/校验 → SetRoundTrip 写回 → reload（models.defaults →
 // model scope，force）。reload 回调由调用方注入（server 侧 AgentManager 直调，

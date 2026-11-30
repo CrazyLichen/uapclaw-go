@@ -155,6 +155,17 @@ func (s *AgentServer) handleConfigPanelRequest(ctx context.Context, request *sch
 	// （apply_config_payload + apply_config_change_set）。
 	if request.ReqMethod == schema.ReqMethodConfigSet || request.ReqMethod == schema.ReqMethodConfigSaveAll {
 		force := request.ReqMethod == schema.ReqMethodConfigSaveAll
+		// save_all 携带 models 列表 → 整体替换 models.defaults（前端保存模型
+		// 排序/默认勾选经此载荷下发；ApplyConfigSet 只消费标量键，不处理列表）。
+		modelsApplied := false
+		if request.ReqMethod == schema.ReqMethodConfigSaveAll {
+			if modelsRaw, ok := params["models"].([]any); ok && len(modelsRaw) > 0 {
+				if err := configpanel.ApplyModelsDefaultsFromSaveAll(ctx, params, resolveServerCrypto()); err != nil {
+					return applyErrorResponse(request, err), nil
+				}
+				modelsApplied = true
+			}
+		}
 		result, applyErr := configpanel.ApplyConfigSet(ctx, params, resolveServerCrypto())
 		if applyErr != nil {
 			return applyErrorResponse(request, applyErr), nil
@@ -166,6 +177,10 @@ func (s *AgentServer) handleConfigPanelRequest(ctx context.Context, request *sch
 			EnvUpdates:  result.EnvUpdates,
 			YAMLUpdated: result.YAMLUpdated,
 			Force:       force,
+		}
+		if modelsApplied {
+			// models.defaults 已整体替换 → reload scope=model（模型缓存/默认模型跟随）
+			changeSet.YAMLUpdated = append(changeSet.YAMLUpdated, "models.defaults")
 		}
 		// Python: apply_config_change_set → _clear_agent_config_cache / on_config_saved
 		// （AgentServer 进程内直调 AgentManager 重载，对齐 reload_options 语义）

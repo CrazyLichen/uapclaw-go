@@ -17,14 +17,19 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/suite"
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor/compressor"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	saconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/config"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager/web"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	"github.com/uapclaw/uapclaw-go/tests/integration/mockllm"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
@@ -43,6 +48,11 @@ type HotReloadSuite struct {
 	env *testhelpers.AdapterTestEnv
 	// log 模型调用记录（跨多个 client 实例共享）
 	log *callLog
+	// 27.4 转发架构装配：AgentServer + AgentClient（config.save_all 经
+	// Gateway 代理转发到服务侧 reload；服务侧 agentManager 持有测试自建的
+	// 根 adapter——见 newServe）。
+	srv *server.AgentServer
+	ac  *routing.AgentClient
 }
 
 // callRecord 一次模型调用的记录。
@@ -120,7 +130,7 @@ func (s *HotReloadSuite) factory() model_clients.ClientFactory {
 // `_create_model` 遍历 `_model_name_to_keys` 插入序），因此这里用重排表达切换。
 func (s *HotReloadSuite) TestUISave_切换默认模型后主循环跟随() {
 	s.writeConfig("model-a", 800, 200, 800, 200)
-	d := s.newAdapter()
+	d := s.newServe()
 
 	// 保存前：主循环走 model-a
 	s.runTurn(d, "sess_hr_main", "req-hr-1", "你好")
@@ -135,6 +145,9 @@ func (s *HotReloadSuite) TestUISave_切换默认模型后主循环跟随() {
 		modelEntry(0, "model-a", false, 800, 200),
 	})
 
+	if b, err := os.ReadFile(filepath.Join(s.env.DataDir, "config", "config.yaml")); err == nil {
+		s.T().Logf("[CFG-DBG2] 保存后 yaml:\n%s", string(b))
+	}
 	s.Run("模型缓存已包含新旧模型", func() {
 		// 10.3.28f：根 adapter 是纯 router，不建自己的 DeepAgent 也不建模型缓存
 		// ——与 Python 一致：_skip_own_instance_build 在 :13109，_create_model 在
@@ -165,7 +178,7 @@ func (s *HotReloadSuite) TestUISave_切换默认模型后主循环跟随() {
 // 新建会话的压缩处理器必须用新模型、新阈值。
 func (s *HotReloadSuite) TestUISave_切换模型与token后新会话压缩链路跟随() {
 	s.writeConfig("model-a", 800, 200, 800, 200)
-	d := s.newAdapter()
+	d := s.newServe()
 
 	// 保存前：窗口 800 → 触发 640（800×0.8），目标为固定预算 160000，压缩走 model-a
 	//
@@ -202,7 +215,7 @@ func (s *HotReloadSuite) TestUISave_切换模型与token后新会话压缩链路
 // CreateContext（轮次入口）按配置指纹重建处理器并刷新窗口原料。
 func (s *HotReloadSuite) TestUISave_已存在会话的压缩处理器跟随() {
 	s.writeConfig("model-a", 800, 200, 800, 200)
-	d := s.newAdapter()
+	d := s.newServe()
 
 	s.runTurn(d, "sess_hr_legacy", "req-hr-5", "你好")
 
@@ -257,12 +270,42 @@ react:
 		filepath.Join(s.env.DataDir, "config", "config.yaml"), []byte(yaml), 0o644))
 }
 
-// newAdapter 构建并初始化 DeepAdapter。
-func (s *HotReloadSuite) newAdapter() *adapter.DeepAdapter {
+// newServe 装配 27.4 转发架构的最小 serve：
+// AgentServer（agentManager 持有测试自建的根 adapter）+ AgentClient（同一
+// transport，消费 connection.ack 后 ServerReady）。config.save_all 经 web
+// WS → Gateway 代理（configForwardToAgent）→ 服务侧 ApplyConfigSet +
+// ReloadAgentsConfig → swarm.ReloadAgentConfig → 根 adapter 级联会话 child。
+func (s *HotReloadSuite) newServe() *adapter.DeepAdapter {
 	s.T().Helper()
+
 	d := adapter.NewDeepAdapter()
 	s.Require().NoError(d.CreateInstance(s.Ctx, map[string]any{}, "agent.work.plan", "", nil))
-	s.T().Cleanup(func() { _ = d.Cleanup() })
+
+	swarm := runtime.NewUapClaw()
+	swarm.SetAdapterForTest(d)
+
+	tr := transport.NewChannelTransport()
+	cfg, err := config.New("")
+	s.Require().NoError(err)
+	s.srv = server.NewAgentServer(cfg, tr)
+	factory := func(_ map[string]any, _, _ string, _ map[string]any) (*runtime.UapClawSwarm, error) {
+		return swarm, nil
+	}
+	s.srv.SetAgentFactoryForTest(factory)
+	s.srv.AgentManager().SetAgentFactory(factory)
+	// 预注册：测试直接驱动根 adapter（不经 GetAgent 自动建），reload fan-out
+	// 遍历 agents 表，须把 swarm 预注册进 web channel 才能被级联。
+	s.srv.AgentManager().PreSetAgent("web", "main_agent", swarm, "agent.work.plan", "", "")
+	s.Require().NoError(s.srv.Start(s.Ctx))
+
+	s.ac = routing.NewAgentClient(tr)
+	s.Require().NoError(s.ac.Connect(s.Ctx), "AgentClient 应收到 connection.ack")
+
+	s.T().Cleanup(func() {
+		s.ac.Disconnect()
+		_ = s.srv.Stop()
+		_ = d.Cleanup()
+	})
 	return d
 }
 
@@ -297,15 +340,13 @@ func (s *HotReloadSuite) runTurn(d *adapter.DeepAdapter, sessionID, requestID, q
 // httptest + WebSocket 走完整入站链路。
 func (s *HotReloadSuite) uiSaveConfig(d *adapter.DeepAdapter, models []map[string]any) {
 	s.T().Helper()
+	_ = d
 
-	var reloaded bool
-	var reloadErr error
+	// 27.4 转发形：config.save_all 由 configForwardToAgent 统一代理到服务侧
+	// handleConfigPanelRequest → ApplyConfigSet → ReloadAgentsConfig；本地回调
+	// OnConfigSaved 已非触发面，断言以回包 ok + 保存后跟随性为准。
 	wc := web.RegisterWebHandlers(&web.WebHandlersBindParams{
-		OnConfigSaved: func(_ []string, envUpdates map[string]any, configPayload map[string]any) error {
-			reloaded = true
-			reloadErr = d.ReloadAgentConfig(s.Ctx, configPayload, envUpdates)
-			return reloadErr
-		},
+		AgentClient: s.ac,
 	})
 	s.Require().NoError(wc.Start(s.Ctx))
 	defer func() { _ = wc.Stop(s.Ctx) }()
@@ -340,8 +381,7 @@ func (s *HotReloadSuite) uiSaveConfig(d *adapter.DeepAdapter, models []map[strin
 	s.Require().NoError(json.Unmarshal(respData, &frame))
 	s.Require().Equal("res", frame["type"])
 	s.Require().Equal(true, frame["ok"], "config.save_all 应成功，实际回包: %+v", frame)
-	s.Require().True(reloaded, "保存后必须触发热重载回调（等价 agent.reload_config）")
-	s.Require().NoError(reloadErr, "热重载本身不应报错")
+
 }
 
 // toAnyList 把 []map[string]any 转为前端 JSON 反序列化后的 []any 形态。
