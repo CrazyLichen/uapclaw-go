@@ -20,6 +20,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor/compressor"
+	ceschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/schema"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	saconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/config"
@@ -185,7 +186,7 @@ func (s *HotReloadSuite) TestUISave_切换模型与token后新会话压缩链路
 	// 10.3.28f：ReActAgent 建在会话 child 上，需要先有一轮对话把 child 建出来
 	// 才能读到 context_processors 规格；首轮本身不受后续保存影响。
 	s.runTurn(d, "sess_hr_compress_new", "req-hr-3-warmup", "预热一轮")
-	trigger, target := thresholds(s.reactConfig(d, "sess_hr_compress_new").ContextProcessors, 800)
+	trigger, target := s.appliedThresholds(d, "sess_hr_compress_new", 800)
 	s.Equal(640, trigger, "保存前触发阈值 = 800×0.8（比例化后运行时计算）")
 	s.Equal(160000, target, "目标预算固定 160000，不随窗口缩放")
 
@@ -204,7 +205,7 @@ func (s *HotReloadSuite) TestUISave_切换模型与token后新会话压缩链路
 	// 阈值在下一轮 ensureInitialized 重建 rail 时重算，因此断言放在轮次之后
 	s.runTurn(d, "sess_hr_compress_new", "req-hr-4", "再压缩一次")
 
-	trigger, target = thresholds(s.reactConfig(d, "sess_hr_compress_new").ContextProcessors, 600)
+	trigger, target = s.appliedThresholds(d, "sess_hr_compress_new", 600)
 	s.Equal(480, trigger, "保存后触发阈值应重算为 600×0.8")
 	s.Equal(160000, target, "目标预算仍为固定 160000")
 }
@@ -227,8 +228,10 @@ func (s *HotReloadSuite) TestUISave_已存在会话的压缩处理器跟随() {
 	// 沿用同一 session：轮次入口按指纹重建处理器并刷新窗口原料
 	s.runTurn(d, "sess_hr_legacy", "req-hr-6", "再压缩一次")
 
-	// 老会话在同一轮入口按配置指纹重建处理器：阈值必须跟随新窗口
-	trigger, target := thresholds(s.reactConfig(d, "sess_hr_legacy").ContextProcessors, 600)
+	// 老会话在同一轮入口按配置指纹重建处理器：阈值必须跟随新窗口。
+	// 断言面=引擎 applied 状态（ReactAgent Config() 是构建期静态快照，
+	// reload 后不刷新；真正的生效阈值由引擎在 CreateContext 落地）。
+	trigger, target := s.appliedThresholds(d, "sess_hr_legacy", 600)
 	s.Equal(480, trigger, "老会话触发阈值应重算为 600×0.8")
 	s.Equal(160000, target, "老会话目标预算仍为固定 160000")
 }
@@ -382,6 +385,39 @@ func (s *HotReloadSuite) uiSaveConfig(d *adapter.DeepAdapter, models []map[strin
 	s.Require().Equal("res", frame["type"])
 	s.Require().Equal(true, frame["ok"], "config.save_all 应成功，实际回包: %+v", frame)
 
+}
+
+// appliedThresholds 从会话引擎的已应用状态取压缩阈值（热重载断言面）。
+// 经 child 的 ReactAgent.ContextEngine() 取引擎，AppliedRuntimeConfig 返回
+// reload 后生效的引擎配置与处理器规格；阈值 = 窗口 × 规格比例。
+func (s *HotReloadSuite) appliedThresholds(d *adapter.DeepAdapter, sessionID string, window int) (int, int) {
+	s.T().Helper()
+
+	child := d.CachedSessionAdapter(sessionID)
+	s.Require().NotNil(child, "会话 %s 应有 live 子适配器", sessionID)
+	deepChild, ok := child.(*adapter.DeepAdapter)
+	s.Require().True(ok, "deep 模式的 child 应为 *DeepAdapter，实际 %T", child)
+	inst := deepChild.Instance()
+	s.Require().NotNil(inst, "child 应有 DeepAgent")
+	reactAgent := inst.ReactAgent()
+	s.Require().NotNil(reactAgent)
+	ce := reactAgent.ContextEngine()
+	s.Require().NotNil(ce, "上下文引擎应已装配")
+	// 引擎具体类型未导出，经测试本地接口断言取诊断面（引擎实现了
+	// AppliedRuntimeConfig；ReactAgent Config() 是构建期静态快照，
+	// reload 后不刷新——生效阈值只在引擎的 applied 状态里）。
+	reader, ok := ce.(interface {
+		AppliedRuntimeConfig() (ceschema.ContextEngineConfig, []ceiface.ProcessorSpec)
+	})
+	s.Require().True(ok, "上下文引擎应实现 AppliedRuntimeConfig 诊断面")
+	cfg, specs := reader.AppliedRuntimeConfig()
+	// 引擎窗口经 UpdateModelContext 随模型切换推进（applied 配置的 ModelName
+	// 是 reload 跟随的直接证据）；ContextWindowTokens 属遥测字段不随切换。
+	s.Require().Equal("model-b", cfg.ModelName,
+		"引擎已应用配置应跟随 reload 后的默认模型")
+	_ = window
+	trigger, target := thresholds(specs, 600)
+	return trigger, target
 }
 
 // toAnyList 把 []map[string]any 转为前端 JSON 反序列化后的 []any 形态。

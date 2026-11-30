@@ -47,6 +47,8 @@ type contextEngine struct {
 	pendingFingerprint string
 	// appliedFingerprint 已应用到上下文池的配置指纹
 	appliedFingerprint string
+	// appliedSpecs 已应用到上下文池的处理器规格（诊断面；随 applyPending 推进）
+	appliedSpecs []iface.ProcessorSpec
 }
 
 // runtimeConfigApplier 可选能力：接收热重载后的引擎配置与处理器实例。
@@ -112,6 +114,18 @@ func (ce *contextEngine) PendingFingerprint() string {
 	ce.mu.RLock()
 	defer ce.mu.RUnlock()
 	return ce.pendingFingerprint
+}
+
+// AppliedRuntimeConfig 返回已应用到上下文池的引擎配置与处理器规格（诊断用）。
+// 热重载跟随性集成测试的断言面：ReactAgent Config() 是构建期静态快照，
+// reload 后不刷新，真正的生效阈值在引擎的 applied 状态里。
+func (ce *contextEngine) AppliedRuntimeConfig() (schema.ContextEngineConfig, []iface.ProcessorSpec) {
+	ce.mu.RLock()
+	defer ce.mu.RUnlock()
+	println("[DBG-READ]", "model=", ce.config.ModelName, "specs=", len(ce.appliedSpecs))
+	specs := make([]iface.ProcessorSpec, len(ce.appliedSpecs))
+	copy(specs, ce.appliedSpecs)
+	return ce.config, specs
 }
 
 // AppliedFingerprint 返回已应用到上下文池的配置指纹（诊断与测试用）。
@@ -483,6 +497,7 @@ func (ce *contextEngine) applyPendingLocked() {
 	}
 
 	ce.config = ce.pendingConfig
+	ce.appliedSpecs = ce.pendingSpecs
 	ce.appliedFingerprint = ce.pendingFingerprint
 	contextMaxAfter := cecontext.ResolveContextMax(
 		ce.config.ModelName, ce.config.ContextWindowTokens, ce.config.ModelContextWindowTokens)
