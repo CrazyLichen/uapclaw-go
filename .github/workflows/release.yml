@@ -76,6 +76,10 @@ jobs:
           echo "版本号: ${VERSION}"
 
       - name: 构建发布包
+        env:
+          # Linux 构建的 mupdf 静态库全链传递依赖（对齐 ci.yml 与 Makefile 注释；
+          # Windows 步骤内自带 CGO_LDFLAGS 覆盖，不受影响）
+          CGO_LDFLAGS: "-lz -lm -lopenjp2 -ljbig2dec -ljpeg -lfreetype -lgumbo -lmujs -lharfbuzz"
         run: make release VERSION="${{ steps.ver.outputs.version }}"
 
       - name: 冒烟测试（Linux 包）
