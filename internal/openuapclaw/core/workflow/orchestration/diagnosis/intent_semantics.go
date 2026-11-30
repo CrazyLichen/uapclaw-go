@@ -55,7 +55,9 @@ func BuildQueryText(st *DiagnosisState, attachments []ProblemAttachment) string 
 	for _, a := range attachments {
 		meta = append(meta, a.Filename+"("+a.MimeType+")")
 	}
-	add("附件: " + strings.Join(meta, ", "))
+	if len(meta) > 0 {
+		add("附件: " + strings.Join(meta, ", "))
+	}
 	return strings.Join(parts, "\n")
 }
 
