@@ -207,7 +207,7 @@ func (s *TeamDialogSuite) TestTeamContinuousDialog() {
 		// （Python 同样如此），否则成员 send_message(to=leader) 会过不了 roster 校验。
 		mockllm.CreateToolCallResponse("team.build_team",
 			`{"display_name":"测试团队","leader_display_name":"队长","leader_desc":"负责协调","team_desc":"集成测试团队"}`),
-		mockllm.CreateToolCallResponse("team.spawn_member", `{"member_name":"teammate-itest","display_name":"成员","desc":"测试成员"}`),
+		mockllm.CreateToolCallResponse("team.spawn_teammate", `{"member_name":"teammate-itest","display_name":"成员","desc":"测试成员"}`),
 		mockllm.CreateToolCallResponse("team.send_message", `{"to":"teammate-itest","content":"请汇报你的工具清单"}`),
 		mockllm.CreateTextResponse("第一条消息的响应"),
 		// 成员侧轮次：先回消息给 leader，再收尾
@@ -296,6 +296,15 @@ func (s *TeamDialogSuite) TestTeamContinuousDialog() {
 		switch teamEventName(frame) {
 		case "team.member":
 			sawMember = true
+			// 上游 spawn 观测面：MemberSpawnedEvent → TeamMonitor → team.member
+			//（chat.tool_result 帧仅 CLI 工厂路径有——上游 gateway 团队 leader
+			// 不挂 ToolTrackingRail，Python 同样没有，不能作 spawn 判据）。
+			if ev, ok := frame["payload"].(map[string]any)["event"].(map[string]any); ok {
+				if mid, _ := ev["member_id"].(string); mid == "teammate-itest" {
+					memberSpawned = true
+					s.T().Logf("收到成员 spawn 事件: member_id=%s", mid)
+				}
+			}
 			s.T().Logf("收到分类事件: team.member")
 		case "team.message":
 			sawMessage = true
