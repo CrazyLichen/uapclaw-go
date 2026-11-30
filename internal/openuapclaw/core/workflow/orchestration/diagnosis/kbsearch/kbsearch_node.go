@@ -138,7 +138,9 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				return nil, gerr // GraphInterrupt 挂起向上传播（IntentNode 同链）
 			}
 			continue // 恢复后经入口消费应答 → 重检索
-		case ActRewriteOrUpgrade, ActRewriteOrAgent:
+		case ActRewriteOrUpgrade, ActRewriteOrAgent, ActAgent:
+			// 三出口共用改写前援（31.4 §4：无命中+Extras 非空 / 仍多向且
+			// rounds≥上限-1 → 触发改写再检索一次；闩锁/配置裁决在 ShouldRewrite）
 			if !rewritten && diagnosis.ShouldRewrite(st, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
 				// 改写重查一次（闩锁置位进图状态；失败回落确定性结果照跑）
 				diagnosis.LatchRewrite(st)
@@ -160,9 +162,6 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 					Str("reason", "no_supplement").
 					Msg("rewrite_skipped")
 			}
-			return n.exitAction(sess, st, scope)
-		case ActAgent:
-			// 多向超限/改写轮：节点侧已（或无需）改写 → 放行 AgentNode
 			return n.exitAction(sess, st, scope)
 		}
 	}

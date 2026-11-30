@@ -37,13 +37,14 @@ func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, top
 		TopK:     topK,
 		UseGraph: boolPtr(true), // 系统两库 use_graph=true（拍板 6）
 	}
-	if deps.History {
-		th := historyScoreThreshold
-		cfg.ScoreThreshold = &th
-	}
+	// 历史库阈值粗筛不传 RetrievalConfig.ScoreThreshold——GraphRetriever 仅
+	// vector 模式支持（hybrid 下 155201），编排层在 rerank 后按 rerank_score 过滤
 	res, err := deps.KB.Retrieve(ctx, query, cfg)
 	if err != nil {
 		return nil, err
+	}
+	if deps.History {
+		res = filterByScoreThreshold(res, historyScoreThreshold)
 	}
 	if deps.History && deps.Hits != nil && len(res) > 0 {
 		docIDs := make([]string, 0, len(res))
@@ -61,3 +62,19 @@ func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, top
 
 // boolPtr 检索配置布尔指针助手
 func boolPtr(v bool) *bool { return &v }
+
+// filterByScoreThreshold 编排层阈值粗筛（rerank 分数优先，未走 rerank 时回落
+// 原始 Score；31.5 拍板 11）
+func filterByScoreThreshold(res []common.RetrievalResult, threshold float64) []common.RetrievalResult {
+	out := make([]common.RetrievalResult, 0, len(res))
+	for _, r := range res {
+		score := r.Score
+		if rs, ok := r.Metadata["rerank_score"].(float64); ok {
+			score = rs
+		}
+		if score >= threshold {
+			out = append(out, r)
+		}
+	}
+	return out
+}
