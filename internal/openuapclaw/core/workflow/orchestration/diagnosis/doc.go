@@ -7,21 +7,28 @@
 // docs/superpowers/specs/2026-11-26-ticket-workflow-design.md。
 //
 // 依赖方向（单向）：swarm/server → 本包 → core/workflow → swarm/schema。
-// runner（31.10，swarm/server/runtime）与本包六节点（31.3-31.8）均为消费方。
+// runner（31.10，swarm/server/runtime）与本包五节点（31.3-31.8）均为消费方。
 //
-// 文件目录：
+// 子包布局（2026-11-30 用户拍板）：公共跨节点载体留根，节点专属文件进各自
+// 子包——"归并自治"等节点边界决策获得编译期约束（guidance 不得 import intent
+// 的漏斗归并，跨包引用必须显式）。31.5 起新节点各建子包
+// （kbsearch/agent/confirm/settle）。
+//
+// 根包文件目录：
 //
 //	diagnosis/
-//	├── doc.go               # 包文档
-//	├── intent_semantics.go    # IntentNode 纯函数（NormalizeText/BuildQueryText/IsReady）
-//	├── component_funnel.go    # 组件归属三级漏斗（别名/embedding 近邻/MergeUserInput/漏斗③解析）
-//	├── vision_extract.go      # VisionExtractor 视觉现象特征抽取（models.vision 直调+llmjson 修复链）
-//	├── intent_node.go         # IntentNode 节点组件（挂起/恢复/轮数/固定模板中断卡）
-//	├── diagnosis_input.go   # ProblemInput 归一化结构 + 校验（spec §4.3）
-//	└── diagnosis_state.go   # DiagnosisState 强类型图状态 + 序列化唯一映射点（spec §3.9）
+//	├── doc.go                  # 包文档（域根：模块地图 + 子包索引）
+//	├── diagnosis_state.go      # DiagnosisState 强类型图状态 + 序列化唯一映射点（spec §3.9）
+//	├── diagnosis_input.go      # ProblemInput 归一化结构 + 校验（spec §4.3）
+//	├── diagnosis_config.go     # WorkflowConfig 自有配置加载（diagnosis_workflow.yaml）
+//	└── diagnosis_semantics.go # 共享语义纯函数（NormalizeText/BuildQueryText/IsReady/WorkflowInputsPassThrough）
 //
-// 后续归属：31.2 判定纯函数（diagnosis_semantics.go）、31.3-31.8 六节点
-// （intent/guidance/kbsearch/agent/confirm/settle_node）、31.9 图装配。
+// 子包：
+//
+//	diagnosis/intent/          # IntentNode 专属（节点/漏斗/视觉抽取；见其 doc.go）
+//
+// 后续归属：31.2 判定纯函数补入根 diagnosis_semantics（判方向/归属/单活跃/改写触发）、
+// 31.4 guidance 子包、31.5-31.8 kbsearch/agent/confirm/settle 子包、31.9 图装配。
 //
 // 对应设计文档：docs/superpowers/specs/2026-11-26-ticket-workflow-design.md
 // 本批 spec：docs/superpowers/specs/2026-11-29-domain31-31.1-diagnosis-foundation-design.md

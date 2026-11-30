@@ -1,13 +1,14 @@
-package diagnosis
+package intent
 
 import (
 	"context"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"testing"
 )
 
 // newTestComponents 测试清单（推送/消息两个近邻组件，供漏斗①②歧义用例）
-func newTestComponents() []ComponentConfig {
-	return []ComponentConfig{
+func newTestComponents() []diagnosis.ComponentConfig {
+	return []diagnosis.ComponentConfig{
 		{Name: "推送服务", Aliases: []string{"push", "notify"}, Description: "推送下发"},
 		{Name: "消息服务", Aliases: []string{"im"}, Description: "即时消息"},
 	}
@@ -54,12 +55,12 @@ func TestCosineSimilarity(t *testing.T) {
 
 // TestEmbeddingMatch_CachedVectors 组件向量预缓存路径：命中/歧义 abstain/阈值不足
 func TestEmbeddingMatch_CachedVectors(t *testing.T) {
-	comps := []ComponentConfig{
+	comps := []diagnosis.ComponentConfig{
 		{Name: "推送服务", Description: "推送下发"},
 		{Name: "消息服务", Description: "即时消息"},
 	}
 	vecs := map[string][]float64{"推送服务": {1, 0}, "消息服务": {0, 1}}
-	cfg := FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10}
+	cfg := diagnosis.FunnelConfig{MatchThreshold: 0.5, MatchMargin: 0.10}
 	// nil embedder → abstain
 	if _, _, _, ok := EmbeddingMatch(context.Background(), "x", comps, vecs, nil, cfg); ok {
 		t.Fatal("nil embedder 不应判")
