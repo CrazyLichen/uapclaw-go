@@ -1,0 +1,80 @@
+package kbsearch
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+)
+
+// candsN 构造 n 个不同根因方向的候选
+func candsN(n int) []diagnosis.RootCauseCandidate {
+	out := make([]diagnosis.RootCauseCandidate, 0, n)
+	for i := range n {
+		out = append(out, diagnosis.RootCauseCandidate{RootCause: "rc-" + string(rune('a'+i))})
+	}
+	return out
+}
+
+// TestJudgeDirection 主 spec §3.3 状态转移表逐行（31.5 spec §3.1 双节点出口）
+func TestJudgeDirection(t *testing.T) {
+	cases := []struct {
+		name    string
+		cands   []diagnosis.RootCauseCandidate
+		scope   diagnosis.DiagnosisScope
+		rounds  int
+		limit   int
+		wantDir diagnosis.DiagnosisDirection
+		wantAct ScopeAction
+	}{
+		{"单向高置信", candsN(1), diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionSingle, ActConfirm},
+		{"多向未超轮数", candsN(2), diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionMulti, ActGuide},
+		{"多向达改写轮（limit-1）→ 节点侧改写后放行 Agent", candsN(2), diagnosis.ScopeHistory, 2, 3, diagnosis.DirectionMulti, ActAgent},
+		{"多向超限", candsN(3), diagnosis.ScopeBusiness, 3, 3, diagnosis.DirectionMulti, ActAgent},
+		{"无命中非末端→改写或升级", nil, diagnosis.ScopeHistory, 0, 3, diagnosis.DirectionNone, ActRewriteOrUpgrade},
+		{"无命中末端→改写或 Agent", nil, diagnosis.ScopeBusiness, 0, 3, diagnosis.DirectionNone, ActRewriteOrAgent},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir, act := JudgeDirection(c.cands, c.scope, c.rounds, c.limit)
+			require.Equal(t, c.wantDir, dir)
+			require.Equal(t, c.wantAct, act)
+		})
+	}
+}
+
+// TestWeightByHitCount hit_count 业务加权：final = score × (1+log1p(hc))，hc=0 无损、单调
+func TestWeightByHitCount(t *testing.T) {
+	in := []common.RetrievalResult{
+		{DocID: "d1", Score: 0.9}, // hc=0 → 无损
+		{DocID: "d2", Score: 0.5}, // hc=10 → 明显加权
+		{DocID: "d3", Score: 0.4}, // hc=1 → 轻微加权
+	}
+	hits := map[string]int{"d2": 10, "d3": 1}
+	out := WeightByHitCount(in, hits)
+	// 保真：Score 不被改写（加权只影响排序），按 DocID 断言
+	require.Equal(t, 0.9, mustScore(out, "d1"))
+	require.Equal(t, 0.5, mustScore(out, "d2"))
+	// 排序：d2(0.5×(1+ln11)) > d1(0.9) > d3(0.4×(1+ln2))
+	if !(out[0].DocID == "d2" && out[1].DocID == "d1" && out[2].DocID == "d3") {
+		t.Fatalf("排序不符: got %s,%s,%s", out[0].DocID, out[1].DocID, out[2].DocID)
+	}
+}
+
+func mustScore(rs []common.RetrievalResult, id string) float64 {
+	for _, r := range rs {
+		if r.DocID == id {
+			return r.Score
+		}
+	}
+	return -1
+}
+
+// TestHitCountWeight 单调性与零值无损
+func TestHitCountWeight(t *testing.T) {
+	require.InDelta(t, 1.0, hitCountWeight(0), 1e-9)
+	require.Greater(t, hitCountWeight(10), hitCountWeight(1))
+	require.Greater(t, hitCountWeight(1), 1.0)
+}

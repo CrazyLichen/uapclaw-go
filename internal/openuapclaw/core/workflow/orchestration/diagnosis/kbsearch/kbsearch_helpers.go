@@ -1,0 +1,63 @@
+package kbsearch
+
+import (
+	"context"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+)
+
+// historyScoreThreshold 历史工单库 score 阈值（31.5 拍板 11：默认 0.8，随实施调参）
+const historyScoreThreshold = 0.8
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// HitCountProvider 历史库 hit_count 读取（kbadmin 台账回查；实现于节点装配层，
+// 测试注入 map——纯边界替身，加权逻辑本身为纯函数已单测）
+type HitCountProvider func(docIDs []string) map[string]int
+
+// RetrievalDeps 检索装配依赖（节点构造期注入具体类型，拍板 14 域边界）
+type RetrievalDeps struct {
+	// KB 检索门面（GraphKB：混合召回 + beam search 图扩展 + RRF + rerank 均在其编排层）
+	KB *knowledgebase.GraphKnowledgeBase
+	// History scope=history：score 阈值 0.8 + hit_count 业务加权；business：两者皆无
+	History bool
+	// Hits hit_count 读取（History=true 时必注入；nil 不加权）
+	Hits HitCountProvider
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// RetrievalAndRank 检索装配助手（双节点共享）：GraphKB 检索（kb 域编排层已含
+// rerank 精排与阈值粗筛）→ hit_count 业务加权（诊断域，仅历史库）→ 按加权降序。
+// 主 spec §3.6 流程的节点侧编排；候选产出后交 JudgeDirection 三分支。
+func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, topK int,
+) ([]common.RetrievalResult, error) {
+	cfg := &common.RetrievalConfig{
+		TopK:    topK,
+		UseGraph: boolPtr(true), // 系统两库 use_graph=true（拍板 6）
+	}
+	if deps.History {
+		th := historyScoreThreshold
+		cfg.ScoreThreshold = &th
+	}
+	res, err := deps.KB.Retrieve(ctx, query, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if deps.History && deps.Hits != nil && len(res) > 0 {
+		docIDs := make([]string, 0, len(res))
+		for _, r := range res {
+			if r.DocID != "" {
+				docIDs = append(docIDs, r.DocID)
+			}
+		}
+		res = WeightByHitCount(res, deps.Hits(docIDs))
+	}
+	return res, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// boolPtr 检索配置布尔指针助手
+func boolPtr(v bool) *bool { return &v }
