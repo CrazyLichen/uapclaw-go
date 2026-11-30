@@ -21,6 +21,12 @@ import (
 // ErrCodeKBNotImplemented 方法待后续批次实现
 const ErrCodeKBNotImplemented = "KB_NOT_IMPLEMENTED"
 
+// ErrCodeKBReadonly 系统库只读（库级写被拒，31.5 拍板 4/5）
+const ErrCodeKBReadonly = "KB_READONLY"
+
+// ErrCodeKBSealed 系统库封存（历史工单库，文档/分块写被拒）
+const ErrCodeKBSealed = "KB_SEALED"
+
 // ErrCodeKBNotFound 知识库不存在
 const ErrCodeKBNotFound = "KB_NOT_FOUND"
 
@@ -145,6 +151,75 @@ func BootstrapErrorResponse(request *schema.AgentRequest) *schema.AgentResponse 
 	return errorResponse(request, "kb_admin 域装配失败", ErrCodeKBInternal)
 }
 
+// readonlyKBDenySet 库级写方法集（Readonly 库拒绝；31.5 拍板 4：业务库锁到这一级）
+var readonlyKBDenySet = map[schema.ReqMethod]bool{
+	schema.ReqMethodKBKBUpdate:          true,
+	schema.ReqMethodKBKBDelete:          true,
+	schema.ReqMethodKBKBPin:             true,
+	schema.ReqMethodKBKBMove:            true,
+	schema.ReqMethodKBKBSetConfig:       true,
+	schema.ReqMethodKBKBGenerateProfile: true,
+}
+
+// sealedKBDenySet 文档/分块写方法集（Sealed 库拒绝；历史工单库唯一写方 SettleNode）
+var sealedKBDenySet = map[schema.ReqMethod]bool{
+	schema.ReqMethodKBDocUpload:              true,
+	schema.ReqMethodKBFileUploadChunk:        true,
+	schema.ReqMethodKBFileUploadComplete:     true,
+	schema.ReqMethodKBDocCancelUpload:        true,
+	schema.ReqMethodKBDocImportURL:           true,
+	schema.ReqMethodKBDocImportManual:        true,
+	schema.ReqMethodKBDocUpdate:              true,
+	schema.ReqMethodKBDocDelete:              true,
+	schema.ReqMethodKBDocBatchDelete:         true,
+	schema.ReqMethodKBDocReparse:             true,
+	schema.ReqMethodKBDocBatchReparse:        true,
+	schema.ReqMethodKBDocCancelParse:         true,
+	schema.ReqMethodKBDocRegenerateSummary:   true,
+	schema.ReqMethodKBChunkUpdate:            true,
+	schema.ReqMethodKBChunkRevert:            true,
+	schema.ReqMethodKBChunkDelete:            true,
+	schema.ReqMethodKBChunkGenerateQuestions: true,
+}
+
+// guardLockedKB 系统库护栏：命中 deny 集时按 params（id/kb_id）定位库并校验
+// Readonly/Sealed 标记；未命中/无法定位库一律放行（由原分支按既有逻辑报错）。
+func guardLockedKB(domain *Domain, request *schema.AgentRequest) (*schema.AgentResponse, bool) {
+	level := 0
+	if readonlyKBDenySet[request.ReqMethod] {
+		level = 1
+	}
+	if sealedKBDenySet[request.ReqMethod] {
+		level = 2
+	}
+	if level == 0 {
+		return nil, false
+	}
+	var p struct {
+		ID   string `json:"id"`
+		KBID string `json:"kb_id"`
+	}
+	_ = parseParams(request, &p)
+	kbID := p.ID
+	if kbID == "" {
+		kbID = p.KBID
+	}
+	if kbID == "" {
+		return nil, false
+	}
+	kb, err := domain.KB.Get(kbID)
+	if err != nil {
+		return nil, false
+	}
+	if kb.Sealed && level == 2 {
+		return errorResponse(request, "系统知识库已封存（历史工单库），禁止文档写操作", ErrCodeKBSealed), true
+	}
+	if kb.Readonly {
+		return errorResponse(request, "系统知识库为只读，禁止该操作", ErrCodeKBReadonly), true
+	}
+	return nil, false
+}
+
 // HandleKBRequest kb.* 方法族统一分发（30.1 注册全族；未实现返 KB_NOT_IMPLEMENTED）。
 // 对齐 repositories.HandleProjectRequest 写法：返回 *schema.AgentResponse，
 // 失败经 OK=false + payload.error_code 表达；由 server 侧薄适配写回。
@@ -152,6 +227,10 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 	// 渠道触达刷新（30.8 D-30-8-5）：任何 kb.* 请求证明该渠道活跃，
 	// 统一在入口刷新 lastSeen + 首次登记（含提交解析任务的请求）
 	domain.registerTaskChannel(request.ChannelID)
+	// 31.5 系统库护栏：readonly/sealed 库写路径拦截（拍板 4/5）
+	if resp, blocked := guardLockedKB(domain, request); blocked {
+		return resp
+	}
 	notImplemented := func() *schema.AgentResponse {
 		return errorResponse(request, "方法将在后续批次实现", ErrCodeKBNotImplemented)
 	}

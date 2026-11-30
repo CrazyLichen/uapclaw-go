@@ -18,6 +18,10 @@ type KBInfo struct {
 	FolderPath string `gorm:"size:1024" json:"folder_path"`
 	// Pinned 是否置顶
 	Pinned bool `gorm:"not null;default:false" json:"pinned"`
+	// Readonly 库级写锁（31.5 系统库）：拒 update/delete/pin/move/set_config/generate_profile
+	Readonly bool `gorm:"not null;default:false" json:"readonly"`
+	// Sealed 全锁（31.5 历史工单库形态）：额外拒文档/分块写；唯一写方为 SettleNode 直写管线
+	Sealed bool `gorm:"not null;default:false" json:"sealed"`
 	// CreatedAt 创建时间（Unix 秒）
 	CreatedAt int64 `gorm:"not null" json:"created_at"`
 	// UpdatedAt 更新时间（Unix 秒）
