@@ -199,3 +199,5 @@ tests/integration/agentcore/workflow_react
 tests/integration/agentcore/workflow_run
 # workflow_vertex 深测：Vertex 行为（8.11）
 tests/integration/agentcore/workflow_vertex
+# foundation/llm_client 深测：LLM 客户端包装行为（2 子系统边缘，同上 C 类）
+tests/integration/agentcore/foundation/llm_client
