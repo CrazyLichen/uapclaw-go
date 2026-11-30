@@ -93,3 +93,12 @@ func TestFallbackQuestions(t *testing.T) {
 		t.Fatalf("兜底卡: %v", qs)
 	}
 }
+
+// TestNewGuidanceRuntimeNil 未装配路径：nil model → GenerateQuestions 恒 error
+//（调用方走兜底卡；Warn 日志在构造期）
+func TestNewGuidanceRuntimeNil(t *testing.T) {
+	rt := NewGuidanceRuntime(nil)
+	if _, err := rt.GenerateQuestions(context.Background(), nil, nil); err == nil {
+		t.Fatal("未装配应报错")
+	}
+}

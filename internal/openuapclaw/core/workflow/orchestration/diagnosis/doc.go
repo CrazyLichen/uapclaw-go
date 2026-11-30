@@ -26,9 +26,10 @@
 // 子包：
 //
 //	diagnosis/intent/          # IntentNode 专属（节点/漏斗/视觉抽取；见其 doc.go）
+//	diagnosis/guidance/        # 判别式引导纯方法层（渲染/LLM/schema 映射/引导归并；见其 doc.go）
 //
-// 后续归属：31.2 判定纯函数补入根 diagnosis_semantics（判方向/归属/单活跃/改写触发）、
-// 31.4 guidance 子包、31.5-31.8 kbsearch/agent/confirm/settle 子包、31.9 图装配。
+// 后续归属：31.2 判定纯函数补入根 diagnosis_semantics（判方向/归属/单活跃）、
+// 31.5-31.8 kbsearch/agent/confirm/settle 子包、31.9 图装配。
 //
 // 对应设计文档：docs/superpowers/specs/2026-11-26-ticket-workflow-design.md
 // 本批 spec：docs/superpowers/specs/2026-11-29-domain31-31.1-diagnosis-foundation-design.md
