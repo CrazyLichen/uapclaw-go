@@ -30,7 +30,6 @@ func TestFillTemplate_声明序语义(t *testing.T) {
 	assert.Equal(t, "H=user discussed real query syntax Q=real query", out)
 }
 
-
 // TestSchemaRepair schema 校验修复（Python TestSchemaRepair 5 例 + typo 特判）
 func TestSchemaRepair(t *testing.T) {
 	compressSchema := map[string]llmjson.SchemaFieldType{"theme": llmjson.FieldList, "summary": llmjson.FieldString}
