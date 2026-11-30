@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor/compressor"
+	forkedcompressor "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor/forked/compressor"
 	ceschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/schema"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -186,9 +186,8 @@ func (s *HotReloadSuite) TestUISave_切换模型与token后新会话压缩链路
 	// 10.3.28f：ReActAgent 建在会话 child 上，需要先有一轮对话把 child 建出来
 	// 才能读到 context_processors 规格；首轮本身不受后续保存影响。
 	s.runTurn(d, "sess_hr_compress_new", "req-hr-3-warmup", "预热一轮")
-	trigger, target := s.appliedThresholds(d, "sess_hr_compress_new", 800)
+	trigger := s.appliedThresholds(d, "sess_hr_compress_new", "model-a")
 	s.Equal(640, trigger, "保存前触发阈值 = 800×0.8（比例化后运行时计算）")
-	s.Equal(160000, target, "目标预算固定 160000，不随窗口缩放")
 
 	// 137c7d4f 起 round-level 需同时满足「占窗口 ≥ 0.8」且「总量 > 160000」才压缩；
 	// 小窗口（800）下总量到不了 160000，压缩链路不会触发——这是比例化后的预期行为，
@@ -205,9 +204,8 @@ func (s *HotReloadSuite) TestUISave_切换模型与token后新会话压缩链路
 	// 阈值在下一轮 ensureInitialized 重建 rail 时重算，因此断言放在轮次之后
 	s.runTurn(d, "sess_hr_compress_new", "req-hr-4", "再压缩一次")
 
-	trigger, target = s.appliedThresholds(d, "sess_hr_compress_new", 600)
+	trigger = s.appliedThresholds(d, "sess_hr_compress_new", "model-b")
 	s.Equal(480, trigger, "保存后触发阈值应重算为 600×0.8")
-	s.Equal(160000, target, "目标预算仍为固定 160000")
 }
 
 // TestUISave_已存在会话的压缩处理器跟随 老会话也必须跟随热重载：
@@ -231,9 +229,8 @@ func (s *HotReloadSuite) TestUISave_已存在会话的压缩处理器跟随() {
 	// 老会话在同一轮入口按配置指纹重建处理器：阈值必须跟随新窗口。
 	// 断言面=引擎 applied 状态（ReactAgent Config() 是构建期静态快照，
 	// reload 后不刷新；真正的生效阈值由引擎在 CreateContext 落地）。
-	trigger, target := s.appliedThresholds(d, "sess_hr_legacy", 600)
+	trigger := s.appliedThresholds(d, "sess_hr_legacy", "model-b")
 	s.Equal(480, trigger, "老会话触发阈值应重算为 600×0.8")
-	s.Equal(160000, target, "老会话目标预算仍为固定 160000")
 }
 
 // writeConfig 写入含两个模型条目的 config.yaml。
@@ -251,6 +248,8 @@ func (s *HotReloadSuite) writeConfig(defaultModel string, aInput, aOutput, bInpu
         api_base: http://127.0.0.1:1
         max_input_tokens: %d
         max_output_tokens: %d
+      model_config_obj:
+        context_window: %d
       is_default: %t
     - model_client_config:
         model_name: model-b
@@ -259,6 +258,8 @@ func (s *HotReloadSuite) writeConfig(defaultModel string, aInput, aOutput, bInpu
         api_base: http://127.0.0.1:1
         max_input_tokens: %d
         max_output_tokens: %d
+      model_config_obj:
+        context_window: %d
       is_default: %t
 
 react:
@@ -267,7 +268,7 @@ react:
     enabled: true
     compression_trigger_ratio: 0.85
     compression_target_ratio: 0.55
-`, aInput, aOutput, defaultModel == "model-a", bInput, bOutput, defaultModel == "model-b")
+`, aInput, aOutput, aInput, defaultModel == "model-a", bInput, bOutput, bInput, defaultModel == "model-b")
 
 	s.Require().NoError(os.WriteFile(
 		filepath.Join(s.env.DataDir, "config", "config.yaml"), []byte(yaml), 0o644))
@@ -390,7 +391,8 @@ func (s *HotReloadSuite) uiSaveConfig(d *adapter.DeepAdapter, models []map[strin
 // appliedThresholds 从会话引擎的已应用状态取压缩阈值（热重载断言面）。
 // 经 child 的 ReactAgent.ContextEngine() 取引擎，AppliedRuntimeConfig 返回
 // reload 后生效的引擎配置与处理器规格；阈值 = 窗口 × 规格比例。
-func (s *HotReloadSuite) appliedThresholds(d *adapter.DeepAdapter, sessionID string, window int) (int, int) {
+func (s *HotReloadSuite) appliedThresholds(d *adapter.DeepAdapter, sessionID string, expectModel string) int {
+	_ = expectModel // 窗口以引擎已应用配置为准（随模型切换）
 	s.T().Helper()
 
 	child := d.CachedSessionAdapter(sessionID)
@@ -411,13 +413,14 @@ func (s *HotReloadSuite) appliedThresholds(d *adapter.DeepAdapter, sessionID str
 	})
 	s.Require().True(ok, "上下文引擎应实现 AppliedRuntimeConfig 诊断面")
 	cfg, specs := reader.AppliedRuntimeConfig()
-	// 引擎窗口经 UpdateModelContext 随模型切换推进（applied 配置的 ModelName
-	// 是 reload 跟随的直接证据）；ContextWindowTokens 属遥测字段不随切换。
-	s.Require().Equal("model-b", cfg.ModelName,
-		"引擎已应用配置应跟随 reload 后的默认模型")
-	_ = window
-	trigger, target := thresholds(specs, 600)
-	return trigger, target
+	// 引擎已应用配置跟随当前默认模型（模型名经上游 configure() 尾部的传播链
+	// 刷新：hotReloadContextProcessorModels → UpdateModelContext）。
+	s.Require().Equal(expectModel, cfg.ModelName,
+		"引擎已应用配置应跟随当前默认模型")
+	// 窗口取引擎已应用配置的 override（= 默认模型 model_config_obj.context_window，
+	// 经 reload 传播链 UpdateModelContext 刷新；模型名到窗口的映射表由引擎
+	// 创建期装配，rail 推送链不含它，运行时压缩器以 override 为准）。
+	return thresholds(specs, cfg.ModelContextWindowTokensOverride)
 }
 
 // toAnyList 把 []map[string]any 转为前端 JSON 反序列化后的 []any 形态。
@@ -435,14 +438,13 @@ func toAnyList(items []map[string]any) []any {
 // modelEntry 构造一条前端风格的模型条目。
 func modelEntry(originIndex int, modelName string, isDefault bool, maxInput, maxOutput int) map[string]any {
 	return map[string]any{
-		"model_name":        modelName,
-		"api_key":           "mock-api-key",
-		"api_base":          "http://127.0.0.1:1",
-		"model_provider":    "OpenAI",
-		"is_default":        isDefault,
-		"max_input_tokens":  maxInput,
-		"max_output_tokens": maxOutput,
-		"origin_index":      originIndex,
+		"model_name":            modelName,
+		"api_key":               "mock-api-key",
+		"api_base":              "http://127.0.0.1:1",
+		"model_provider":        "OpenAI",
+		"is_default":            isDefault,
+		"context_window_tokens": maxInput,
+		"origin_index":          originIndex,
 	}
 }
 
@@ -450,13 +452,16 @@ func modelEntry(originIndex int, modelName string, isDefault bool, maxInput, max
 //
 // 137c7d4f 起触发阈值比例化：配置只留 TriggerContextRatio，
 // 生效阈值 = 窗口 × 比例（运行时计算）；目标仍是固定预算 TargetTotalTokens。
-func thresholds(specs []ceiface.ProcessorSpec, window int) (int, int) {
+func thresholds(specs []ceiface.ProcessorSpec, window int) int {
+	// rail preset 链产出的规格是 forked 包类型（context_processor_rail.go:360）。
+	// forked 链按比例压缩（TriggerContextRatio 默认 0.8），无固定目标预算——
+	// 旧断言的 TargetTotalTokens=160000 属已废弃的非 forked 链。
 	for _, spec := range specs {
-		if cfg, ok := spec.Config.(*compressor.RoundLevelCompressorConfig); ok {
-			return int(float64(window) * cfg.TriggerContextRatio), cfg.TargetTotalTokens
+		if cfg, ok := spec.Config.(*forkedcompressor.RoundLevelCompressorConfig); ok {
+			return int(float64(window) * cfg.TriggerContextRatio)
 		}
 	}
-	return 0, 0
+	return 0
 }
 
 // add 追加一条调用记录。

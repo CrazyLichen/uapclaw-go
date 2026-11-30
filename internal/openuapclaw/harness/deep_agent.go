@@ -2532,7 +2532,48 @@ func (d *DeepAgent) hotReloadModel(ctx context.Context, config *hschema.DeepAgen
 		return
 	}
 
+	// 尾部：把新主模型传播给上下文处理器（Python configure() 尾部
+	// _hot_reload_context_processor_models(config, rebind_cached=True) 对齐）。
+	d.hotReloadContextProcessorModels(&newReactConfig, config.Model.ModelConfig, config.Model.ClientConfig)
+
 	logger.Info(logComponent).Msg("[DeepAgent] model config hot-reload completed")
+}
+
+// hotReloadContextProcessorModels 让上下文处理器跟随热重载后的主模型。
+// Python: DeepAgent._hot_reload_context_processor_models(config) (deep_agent.py:651-709)
+//
+// 两段语义一比一：
+//  1. 模板段：react_config.context_processors 里已带 model 的配置重绑新主模型
+//     （后续建上下文的处理器种子跟随；只更新已带 model 的配置，保持 rail
+//     注入语义——Python: if getattr(cfg, "model", None) is not None）。
+//  2. 引擎段：经 ReActAgent.update_model_context → ContextEngine → 池内缓存
+//     上下文重绑（模型名/窗口用 configure 解析后的值，不在此处覆盖）。
+func (d *DeepAgent) hotReloadContextProcessorModels(reactCfg *saconfig.ReActAgentConfig, newModel *llmschema.ModelRequestConfig, newModelClient *llmschema.ModelClientConfig) {
+	if d.reactAgent == nil || newModel == nil {
+		return
+	}
+	// 模板段：已带 model 的配置重绑（对齐 Python changed/updated 计数语义）
+	updated := 0
+	for _, spec := range reactCfg.ContextProcessors {
+		if spec.Config == nil {
+			continue
+		}
+		if spec.Config.GetModel() != nil {
+			spec.Config.SetModelDefaults(newModel, newModelClient)
+			updated++
+		}
+	}
+	if updated > 0 {
+		logger.Info(logComponent).
+			Int("updated", updated).
+			Msg("[DeepAgent] Context processor configs rebound to new primary model")
+	}
+	// 引擎段：configure 已解析的模型名/窗口传播到引擎与池内上下文
+	window := 0
+	if reactCfg.ContextEngineConfig.ModelContextWindowTokensOverride > 0 {
+		window = reactCfg.ContextEngineConfig.ModelContextWindowTokensOverride
+	}
+	d.reactAgent.UpdateModelContext(reactCfg.ModelNameVal, window)
 }
 
 // hotReloadTools 同步 AbilityManager 工具卡片。
