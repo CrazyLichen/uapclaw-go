@@ -255,6 +255,10 @@ func NewTeamSkillEvolutionRail(
 		WithEvolutionTrigger(TriggerAfterInvoke),
 	)
 
+	// 团队 rail：轨迹捕获走 team scope（Python _TeamTrajectoryCaptureMixin）。
+	// 必须在 opts 前置——WithTeamSkillTeamID 等选项依赖该路由。
+	r.teamScopeCapture = true
+
 	// 应用选项（此时基类已初始化，Option 可安全设置基类字段）
 	for _, opt := range opts {
 		opt(r)

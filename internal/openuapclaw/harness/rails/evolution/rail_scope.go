@@ -96,8 +96,18 @@ func withScopeMetadata(traj *trajectory.Trajectory, metadata map[string]any) (*t
 // beginScopeCapture 登记 scope 采集（订阅 + 游标初始化）。
 // Python: evolution_rail.py before_invoke 的订阅段（L355-371）。
 func (r *EvolutionRail) beginScopeCapture(sessionID, memberID, teamID string) *invokeCapture {
+	// capture scope 路由（Python evolution_rail.py _capture_route 子类覆写）：
+	// 团队 rail（TeamSkillEvolutionRail）按 team scope 捕获（("team", team_id, session_id)，
+	// 上游 _TeamTrajectoryCaptureMixin）；agent rail 恒 agent scope。
+	// D-25.2b-17 偏差销账：读侧 D-15.24d-5 已切 team scope，写侧若仍 agent scope
+	// 则团队轨迹查询恒空、评审反馈演化证据链断裂（-race/集成实证）。
+	scopeKind := "agent"
+	if r.teamScopeCapture {
+		scopeKind = "team"
+		memberID = ""
+	}
 	capture := &invokeCapture{
-		scopeKey:  scopeKeyOf("agent", sessionID, memberID),
+		scopeKey:  scopeKeyOf(scopeKind, sessionID, memberID),
 		sessionID: sessionID,
 		memberID:  memberID,
 		teamID:    teamID,

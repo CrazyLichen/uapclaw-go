@@ -17,6 +17,7 @@ import (
 
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	saschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/modalityprobe"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	hp "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_protocol"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_providers"
@@ -388,6 +389,12 @@ func (s *NativeE2ESuite) newE2EHarnessFromManifest(manifest hschema.AgentTemplat
 	s.Require().NoError(err, "create_harness 失败")
 	impl, ok := protocol.(*nativeHarness)
 	s.Require().True(ok, "native provider 应产出 DeepAgentHarness，实际 %T", protocol)
+	// 预热模态探测缓存：DeepAgent 启动会发 2 次图像探测 LLM 调用，
+	// 否则会吃掉 setFrames 的帧组（23.7 引入探测后多帧组用例全被污染）。
+	modalityprobe.SetCachedImageSupport(modalityprobe.ProbeCacheKey{
+		APIBase:   manifest.Model.ModelClientConfig.APIBase,
+		ModelName: manifest.Model.ModelRequestConfig.ModelName,
+	}, true)
 	return impl
 }
 
