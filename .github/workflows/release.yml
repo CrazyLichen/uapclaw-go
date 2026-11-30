@@ -51,7 +51,8 @@ jobs:
       - name: 安装 Windows 交叉编译工具链
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+          # mupdf 交叉构建需 C 编译器（gcc）与 C++ 编译器（posix 变体的 g++，Makefile 实测要求）
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64-posix
 
       - name: 解析版本号
         id: ver
