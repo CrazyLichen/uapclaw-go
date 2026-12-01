@@ -6,9 +6,18 @@ import { useTranslation } from 'react-i18next';
 import type { KBDocItem } from './api/kbAdminApi';
 import { DocTimeline } from './DocTimeline';
 import {
-  filterDocs, groupDocsByFolder, isStalled, docStage,
+  filterDocs, groupDocsByFolder, isStalled, docStage, parseStages,
 } from './docListPresentation';
 import type { DocStatusFilter, DocStageFilter } from './docListPresentation';
+
+// latestStageError 失败文档的最新阶段错误（stages_json 最后一个非空 error）
+function latestStageError(doc: KBDocItem): string {
+  const stages = parseStages(doc.stages_json);
+  for (let i = stages.length - 1; i >= 0; i--) {
+    if (stages[i].error) return stages[i].error;
+  }
+  return '';
+}
 
 // DocListPanelProps 列表入参
 interface DocListPanelProps {
@@ -178,6 +187,12 @@ export function DocListPanel({
                         {t('knowledge.uploadCancel')}
                       </button>
                     </div>
+                  )}
+                  {/* 30.10：解析失败透出具体错误（error_msg 优先，缺省取 stages_json 最后阶段错误） */}
+                  {d.parse_status === 'failed' && (d.error_msg || latestStageError(d)) && (
+                    <p className="doc-item__error text-xs text-red-500" data-testid={`doc-error-${d.id}`}>
+                      {t('knowledge.parseErrorLabel')}{d.error_msg || latestStageError(d)}
+                    </p>
                   )}
                   {docStage(d) && (
                     <span className="doc-item__stage text-xs opacity-60">

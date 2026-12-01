@@ -1,9 +1,16 @@
-// DocUploadFlow 拖拽上传入口（30.8 spec §3.4）：
-// 拖拽 → 确认对话框（文件名/大小/目标 KB）→ uploadFile 分帧链 → 完成 reload。
+// DocUploadFlow 上传弹窗（30.8 spec §3.4；30.10 复用专家上传弹窗样式类
+// agent-management-selection-overlay / agent-management-upload-dialog / __hint / upload-picker）：
+// 拖拽/点击选文件 → 扩展名前端校验（不支持的格式在选择时即报错，不再打到后端解析链）→
+// 确认 → uploadFile 分帧链 → 完成 onUploaded。
 import { useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import { Info, X } from 'lucide-react';
 import { uploadFile } from './uploadFlow';
 import type { UploadProgress } from './uploadFlow';
+
+// SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 handle_kb 报错清单；前端选择时即校验）
+const SUPPORTED_EXTS = ['.csv', '.docx', '.gif', '.htm', '.html', '.jfif', '.jpeg', '.jpg', '.json', '.markdown', '.md', '.pdf', '.png', '.tsv', '.txt', '.webp', '.xlsx'];
 
 // DocUploadFlowProps 上传入口入参
 interface DocUploadFlowProps {
@@ -21,8 +28,16 @@ export function DocUploadFlow({ kbId, onUploaded }: DocUploadFlowProps) {
   const handleFiles = useCallback((files: FileList | null) => {
     if (!files || files.length === 0) return;
     setError('');
-    setPending(files[0]);
-  }, []);
+    const file = files[0];
+    const dot = file.name.lastIndexOf('.');
+    const ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : '';
+    if (!SUPPORTED_EXTS.includes(ext)) {
+      setPending(null);
+      setError(t('knowledge.unsupportedFormat', { ext: ext || `（${file.name}）` }));
+      return;
+    }
+    setPending(file);
+  }, [t]);
 
   const handleConfirm = useCallback(async () => {
     if (!pending) return;
@@ -44,49 +59,90 @@ export function DocUploadFlow({ kbId, onUploaded }: DocUploadFlowProps) {
     setError('');
   }, []);
 
-  return (
+  return createPortal(
     <div
-      className="doc-upload flex flex-col items-center justify-center gap-2 border border-dashed px-4 py-3 text-sm"
-      data-testid="doc-upload"
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}
+      className="agent-management-selection-overlay"
+      role="presentation"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) handleCancel(); }}
     >
-      <span>{t('knowledge.dropToUpload')}</span>
-      <button
-        type="button" className="rounded border px-3 py-1" data-testid="doc-upload-pick"
-        onClick={() => inputRef.current?.click()}
+      <section
+        className="agent-management-upload-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="kb-upload-title"
+        data-testid="doc-upload"
+        onMouseDown={(e) => e.stopPropagation()}
       >
-        {t('knowledge.pickFile')}
-      </button>
-      <input
-        ref={inputRef} type="file" className="hidden" data-testid="doc-upload-input"
-        onChange={(e) => handleFiles(e.target.files)}
-      />
-      {error && <span className="doc-upload__error text-xs text-red-500" data-testid="doc-upload-error">{error}</span>}
-      {pending && (
-        <div className="doc-upload__confirm border rounded p-3 text-xs" data-testid="doc-upload-confirm">
-          <div>{t('knowledge.uploadConfirmName', { name: pending.name })}</div>
-          <div>{t('knowledge.uploadConfirmSize', { size: pending.size })}</div>
-          <div>{t('knowledge.uploadConfirmKB', { kbId })}</div>
-          {progress && (
-            <div data-testid="doc-upload-progress">
-              {t('knowledge.uploadProgress', { sent: progress.sent, total: progress.total })}
+        <header>
+          <h2 id="kb-upload-title">{t('knowledge.upload')}</h2>
+          <button type="button" aria-label={t('common.close', { defaultValue: '关闭' })} data-testid="doc-upload-close" onClick={handleCancel}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </header>
+
+        <p className="agent-management-upload-dialog__hint">
+          <Info size={14} aria-hidden="true" />
+          <span>{t('knowledge.uploadHint')}</span>
+        </p>
+
+        {/* 拖拽/点击选文件区（专家上传弹窗同款 picker 样式） */}
+        <div
+          className="agent-management-upload-picker"
+          role="button"
+          tabIndex={0}
+          data-testid="doc-upload-picker"
+          onClick={() => inputRef.current?.click()}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click(); }}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => { e.preventDefault(); handleFiles(e.dataTransfer.files); }}
+        >
+          {pending
+            ? <span className="text-sm font-medium">{pending.name}</span>
+            : <span className="text-sm">{t('knowledge.uploadPickerPlaceholder')}</span>}
+        </div>
+
+        {error && <p className="text-xs text-red-500" data-testid="doc-upload-error">{error}</p>}
+
+        {pending && (
+          <footer data-testid="doc-upload-confirm">
+            <div className="min-w-0 flex-1 text-xs opacity-70">
+              <span>{t('knowledge.uploadConfirmName', { name: pending.name })}</span>
+              <span className="mx-1">·</span>
+              <span>{t('knowledge.uploadConfirmSize', { size: pending.size })}</span>
+              <span className="mx-1">·</span>
+              <span>{t('knowledge.uploadConfirmKB', { kbId })}</span>
+              {progress && (
+                <span className="ml-2" data-testid="doc-upload-progress">
+                  {t('knowledge.uploadProgress', { sent: progress.sent, total: progress.total })}
+                </span>
+              )}
             </div>
-          )}
-          <div className="mt-2 flex gap-2">
             <button
-              type="button" className="rounded border px-2 py-0.5" data-testid="doc-upload-confirm-btn"
+              type="button"
+              className="rounded-full border px-4 py-1 text-sm"
+              data-testid="doc-upload-cancel-btn"
+              onClick={handleCancel}
+            >
+              {t('knowledge.uploadCancel')}
+            </button>
+            <button
+              type="button"
+              className="rounded-full bg-[var(--color-action-primary)] px-4 py-1 text-sm text-white disabled:opacity-50"
+              data-testid="doc-upload-confirm-btn"
               disabled={progress !== null}
-              onClick={handleConfirm}
+              onClick={() => void handleConfirm()}
             >
               {t('knowledge.uploadStart')}
             </button>
-            <button type="button" className="rounded border px-2 py-0.5" data-testid="doc-upload-cancel-btn" onClick={handleCancel}>
-              {t('knowledge.uploadCancel')}
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
+          </footer>
+        )}
+
+        <input
+          ref={inputRef} type="file" className="hidden" data-testid="doc-upload-input"
+          onChange={(e) => { handleFiles(e.target.files); e.target.value = ''; }}
+        />
+      </section>
+    </div>,
+    document.body,
   );
 }

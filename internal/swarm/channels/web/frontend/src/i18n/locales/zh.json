@@ -5918,6 +5918,10 @@
     "configChunkOverlap": "块重叠",
     "configTopK": "检索条数",
     "configThreshold": "相似度阈值",
-    "configNone": "未配置"
+    "configNone": "未配置",
+    "uploadHint": "支持格式：csv / docx / gif / htm / html / jfif / jpeg / jpg / json / markdown / md / pdf / png / tsv / txt / webp / xlsx；可拖拽或点击选择文件",
+    "unsupportedFormat": "不支持的文件格式{{ext}}，仅支持：csv / docx / gif / htm / html / jfif / jpeg / jpg / json / markdown / md / pdf / png / tsv / txt / webp / xlsx",
+    "uploadPickerPlaceholder": "拖拽文件到此处，或点击选择",
+    "parseErrorLabel": "解析失败："
   }
 }

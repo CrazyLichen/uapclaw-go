@@ -5921,6 +5921,10 @@
     "configChunkOverlap": "Chunk overlap",
     "configTopK": "Top K",
     "configThreshold": "Score threshold",
-    "configNone": "Not configured"
+    "configNone": "Not configured",
+    "uploadHint": "Supported formats: csv / docx / gif / htm / html / jfif / jpeg / jpg / json / markdown / md / pdf / png / tsv / txt / webp / xlsx. Drag & drop or click to select.",
+    "unsupportedFormat": "Unsupported format{{ext}}. Only csv / docx / gif / htm / html / jfif / jpeg / jpg / json / markdown / md / pdf / png / tsv / txt / webp / xlsx are supported.",
+    "uploadPickerPlaceholder": "Drag a file here, or click to select",
+    "parseErrorLabel": "Parse failed: "
   }
 }
