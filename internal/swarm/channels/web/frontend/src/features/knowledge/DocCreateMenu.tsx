@@ -1,9 +1,12 @@
 // DocCreateMenu 文档「新建」下拉（30.9a spec §3.2，偏差 D-30-9a-1）：
 // 导入网页（kb.doc.import_url）/ 手写 Markdown（kb.doc.import_manual）。
 // 上传文件不重复入口——既有 DocUploadFlow 拖拽+选文件承担，三合一下拉裁剪为二项。
+// 31.5b：视觉/交互对齐专家管理页创建按钮——主色胶囊（agent-management-create 同款类）
+// + ChevronDown + .dropdown-menu 弹层；置于详情页头部操作区（正文内联按钮已移除）。
 // API 调用由父级注入回调并负责刷新；父级抛错（含 error_code）时保留打开态便于修正。
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ChevronDown } from 'lucide-react';
 import { validateUrl, manualFileName } from './docCreatePresentation';
 
 // CreateErrorKind 错误通道：key=本地校验键（走 settingsError.* i18n）；backend=后端返回（error_code 映射，自由文本原样）
@@ -96,16 +99,25 @@ export function DocCreateMenu({ onImported, onImportUrl, onImportManual, error }
   })();
 
   return (
-    <div className="doc-create relative flex flex-col" data-testid="doc-create">
-      <button type="button" className="self-start rounded border px-3 py-1 text-sm" data-testid="doc-create-toggle" onClick={() => { setOpen((v) => !v); setPane(null); setLocalError(null); }}>
-        {t('knowledge.docCreateNew')} ▾
+    // 对齐专家管理页创建菜单（AgentManagementPanel agent-management-create-menu 同款结构）
+    <div className="agent-management-create-menu relative flex flex-col" data-testid="doc-create">
+      <button
+        type="button"
+        className="agent-management-button agent-management-button--primary agent-management-create"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-testid="doc-create-toggle"
+        onClick={() => { setOpen((v) => !v); setPane(null); setLocalError(null); }}
+      >
+        {t('knowledge.docCreateNew')}
+        <ChevronDown size={15} aria-hidden="true" />
       </button>
       {open && pane === null && (
-        <div className="absolute z-10 mt-1 flex flex-col rounded border bg-white text-xs dark:bg-gray-900" data-testid="doc-create-dropdown">
-          <button type="button" className="px-3 py-1 text-left hover:bg-gray-100 dark:hover:bg-gray-800" data-testid="doc-create-url-item" onClick={() => { setPane('url'); setLocalError(null); }}>
+        <div className="dropdown-menu flex flex-col" role="menu" data-testid="doc-create-dropdown">
+          <button type="button" role="menuitem" className="dropdown-menu-item" data-testid="doc-create-url-item" onClick={() => { setPane('url'); setLocalError(null); }}>
             {t('knowledge.importUrl')}
           </button>
-          <button type="button" className="px-3 py-1 text-left hover:bg-gray-100 dark:hover:bg-gray-800" data-testid="doc-create-manual-item" onClick={() => { setPane('manual'); setLocalError(null); }}>
+          <button type="button" role="menuitem" className="dropdown-menu-item" data-testid="doc-create-manual-item" onClick={() => { setPane('manual'); setLocalError(null); }}>
             {t('knowledge.importManual')}
           </button>
         </div>

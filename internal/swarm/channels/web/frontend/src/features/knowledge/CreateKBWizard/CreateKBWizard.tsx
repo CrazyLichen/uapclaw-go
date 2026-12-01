@@ -3,7 +3,7 @@
 // MultiKB 不做创建实体——类型只有 document/graph）
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { FormPageLayout } from '../../../components/ConnectorMarket/FormPageLayout';
 import { buildKBConfigJSON, validateWizardStep } from '../knowledgePresentation';
@@ -30,12 +30,36 @@ function sanitizeIntInput(raw: string): string {
   return raw.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
 }
 
-// Section 表单分区（对齐专家编辑页 Section 形态）
-function Section({ title, children }: { title: string; children: ReactNode }) {
+// Section 表单分区（对齐专家编辑页 AgentEditor Section 形态：无序号、黑色 14px semibold 标题、
+// 可折叠分区 chevron 在标题左侧；optional=true 时标题尾缀"（可选）"）
+function Section({ title, optional, collapsible, isOpen, onToggle, children }: {
+  title: string;
+  optional?: boolean;
+  collapsible?: boolean;
+  isOpen?: boolean;
+  onToggle?: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const open = collapsible ? isOpen : true;
   return (
     <section className="kb-wizard__section mb-6" data-testid="kb-wizard-section">
-      <h3 className="mb-3 text-[15px] font-medium">{title}</h3>
-      {children}
+      <div className="mb-3 flex items-center gap-2">
+        {collapsible && (
+          <button
+            type="button"
+            className="shrink-0 text-text-muted hover:text-text"
+            aria-expanded={open}
+            onClick={onToggle}
+          >
+            {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+        )}
+        <h2 className="text-[14px] font-semibold leading-[22px] text-text">
+          {title}{optional ? t('common.optional') : ''}
+        </h2>
+      </div>
+      {open && children}
     </section>
   );
 }
@@ -65,8 +89,10 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
   const [previewChunks, setPreviewChunks] = useState<{ id: string; text: string }[]>([]);
   // 预览失败信息（前端校验先行：overlap≥size / size≤0 直接拦；后端错误透传原文）
   const [previewError, setPreviewError] = useState('');
-  // 30.10 反馈③：模型与切分分区默认折叠（基本不用配置），点标题展开
+  // 30.10 反馈③：模型与切分分区默认折叠（基本不用配置），点标题展开；
+  // 31.5b：检索参数分区同样默认折叠（可选配置），对齐专家编辑页折叠形态
   const [section2Open, setSection2Open] = useState(false);
+  const [section3Open, setSection3Open] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -178,7 +204,7 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
         }
       >
         <form data-testid="kb-wizard-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-          <Section title={`1. ${t('knowledge.wizard.step1')}`}>
+          <Section title={t('knowledge.wizard.step1')}>
             <div className="flex flex-col gap-3 text-sm">
               <label className="flex flex-col gap-1">
                 {t('knowledge.wizard.nameLabel')}
@@ -206,17 +232,14 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
             </div>
           </Section>
           {/* 30.9c 反馈⑤/⑥：单列布局（参数区在上，预览区铺满）；输入框补 label；
-              30.10 反馈③：分区默认折叠（基本不用配置），点标题展开/收起 */}
-          <section className="kb-wizard__section mb-6" data-testid="kb-wizard-section-2">
-            <button
-              type="button"
-              className="mb-3 flex items-center gap-1.5 text-[15px] font-medium"
-              data-testid="kb-wizard-section-2-toggle"
-              onClick={() => setSection2Open((v) => !v)}
-            >
-              <ChevronDown size={16} className={`transition-transform${section2Open ? '' : ' -rotate-90'}`} />
-              {`2. ${t('knowledge.wizard.step2')}`}
-            </button>
+              30.10/31.5b：分区默认折叠 + （可选）标注，对齐专家编辑页折叠形态 */}
+          <Section
+            title={t('knowledge.wizard.step2')}
+            optional
+            collapsible
+            isOpen={section2Open}
+            onToggle={() => setSection2Open((v) => !v)}
+          >
             {section2Open && (
             <div className="flex flex-col gap-3 text-sm">
               <div className="grid grid-cols-3 gap-3">
@@ -283,8 +306,15 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
               </div>
             </div>
             )}
-          </section>
-          <Section title={`3. ${t('knowledge.wizard.step3')}`}>
+          </Section>
+          <Section
+            title={t('knowledge.wizard.step3')}
+            optional
+            collapsible
+            isOpen={section3Open}
+            onToggle={() => setSection3Open((v) => !v)}
+          >
+            {section3Open && (
             <div className="flex flex-col gap-3 text-sm">
               <label className="flex flex-col gap-1">
                 {t('knowledge.wizard.topK')}
@@ -335,6 +365,7 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                 </>
               )}
             </div>
+            )}
           </Section>
         </form>
       </FormPageLayout>

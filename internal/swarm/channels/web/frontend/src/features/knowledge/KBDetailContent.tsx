@@ -252,7 +252,10 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
           tags={kb ? [kb.type === 'graph' ? t('knowledge.typeGraph') : t('knowledge.typeDocument')] : undefined}
           actions={
             <div className="detail-actions">
-              <Button variant="primary" size="sm" data-testid="kb-detail-upload" onClick={() => setUploadOpen(true)}>
+              {/* 31.5b：新建（导入网页/手动创建）下拉对齐专家创建按钮形态，置于头部操作区；
+                  上传为既有独立入口，降为次要按钮保持层级（专家页主操作=创建） */}
+              <DocCreateMenu kbId={kbId} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
+              <Button variant="secondary" size="sm" data-testid="kb-detail-upload" onClick={() => setUploadOpen(true)}>
                 <Upload size={14} />
                 {t('knowledge.upload')}
               </Button>
@@ -277,9 +280,8 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
             <ConfigRow label={t('knowledge.configThreshold')} value={cfg.threshold} noneLabel={t('knowledge.configNone')} />
           </div>
         </DetailSection>
-        {/* 文件列表（点击条目预览）+ 新建下拉——上传入口收头部按钮，不再展示分区标题与拖拽提示 */}
+        {/* 文件列表（点击条目预览）——新建/导入入口已收敛到头部操作区（31.5b 对齐专家形态） */}
         <div className="flex flex-col gap-2" data-testid="kb-detail-content">
-          <DocCreateMenu kbId={kbId} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
           <DocListPanel
             docs={docs}
             statusFilter={statusFilter}
