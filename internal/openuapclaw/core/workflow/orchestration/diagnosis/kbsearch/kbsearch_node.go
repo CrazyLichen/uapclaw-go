@@ -90,6 +90,31 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	st := n.loadOrCreateState(sess, inputs)
 	rewritten := false // 改写重查每轮判定最多一次（防闩锁+失败降级的无限循环）
 	scope := n.scope()
+	// ⓪confirm 重入入口（31.7）：inputs["confirm_feedback"] 非空 = 未解决退回
+	//（仅 confirm 产出该键，首跑恒 nil——静态映射无歧义）。归并免漏斗
+	//（guidance.MergeGuidanceAnswers 自由文本形态 → Extras，与引导归并同待遇），
+	// 随后 QueryText 重合成 + 改写重检索；去重判定在检索后（先重写后比对，
+	// spec 31.7 §5.1 用户纠偏顺序）。
+	if fb := diagStr(inputs["confirm_feedback"]); fb != "" {
+		guidance.MergeGuidanceAnswers(st, nil, fb)
+		// 查询重合成（title-boost 序，新特征并入）→ 改写（spec 31.7 §5.1 步骤 2：
+		// 先重合成/重写后比对——重入尊重 off 模式人工退路；失败回落确定性查询）
+		st.QueryText = diagstate.BuildQueryText(st, nil)
+		if n.cfg.QueryRewrite != diagstate.RewriteModeOff && n.rewrite != nil {
+			if q, qerr := n.rewrite(ctx, st.QueryText); qerr == nil && q != "" {
+				st.QueryText = q
+			} else if qerr != nil {
+				logger.Warn(logComponentNode).Err(qerr).
+					Msg("confirm reentry: query rewrite failed, fallback to deterministic query")
+			}
+		}
+		st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
+			"confirm_reentry scope=%s feedback_len=%d", scope, len(fb))))
+		logger.Info(logComponentNode).
+			Str("scope", string(scope)).
+			Int("feedback_len", len(fb)).
+			Msg("kbsearch confirm reentry, feedback merged")
+	}
 	for {
 		// ①检索 + hit 加权（kb 域编排层已含 rerank 精排与阈值粗筛）
 		res, rerr := RetrievalAndRank(ctx, n.deps, st.QueryText, retrieveTopK)
@@ -109,6 +134,20 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		}
 		switch act {
 		case ActConfirm:
+			// 同库去重（31.7 §5.2）：top1 doc_id 与本库已提集合比对——已提出过 =
+			// 无新结论，转升级下行（不重复骚扰）；未提出过 = 登记 + 提交。
+			// 首跑集合为空必通过（保底一次执行，spec 31.7 §5.1）。
+			topDoc := topDocID(res)
+			if containsDocID(st.ProposedDocIDs[scope], topDoc) {
+				logger.Info(logComponentNode).
+					Str("scope", string(scope)).
+					Str("top_doc", topDoc).
+					Msg("kbsearch reentry: top1 already proposed, no new conclusion")
+				st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
+					"scope=%s dedup_hit doc=%s", scope, topDoc)))
+				return n.exitAction(sess, st, scope)
+			}
+			st.ProposedDocIDs = appendProposedDocID(st.ProposedDocIDs, scope, topDoc)
 			proposal, citations := n.buildProposal(res)
 			st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
 				"scope=%s direction=single hit_docs=%d", scope, len(st.HitDocIDs))))
@@ -117,13 +156,12 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				Str("scope", string(scope)).
 				Int("hit_docs", len(st.HitDocIDs)).
 				Msg("kbsearch single hit, submitting proposal")
-			// 方案整段出口（31.10 集成实证定案）：outputs.proposal 经 settle
-			// 终组件 inputs 映射（End 模板 {{response}} 渲染）平铺进非流式
-			// Invoke Result → runner 映射单条 chat.final。[31.10 偏差登记 →
-			// IMPLEMENTATION_PLAN 31.7] "先发已提交文本段再发确认卡"职责本属
-			// ConfirmNode；缺位期由 settle 占位承载，31.7 接回后由其代理发送。
-			// [已删] 节点 WriteStream 自提交——非流式 Invoke 丢弃 stream chunks
-			// （workflow.go:379-383 双结果形态实证），帧不到 Result，无效出口。
+			// 方案整段出口（31.7 接回更新）：outputs.proposal 经 confirm 节点
+			// transformer 取数（${confirm.proposal} 链）——confirm 代理
+			// "先发已提交文本段再发确认卡"；旧 settle 缺位期出口已拆除
+			//（spec 31.7 §8）。[已删] 节点 WriteStream 自提交——非流式 Invoke 丢弃
+			// stream chunks（workflow.go:379-383 双结果形态实证），帧不到 Result，
+			// 无效出口。
 			return map[string]any{
 				"action":          ActionOutConfirm,
 				"diagnosis_state": st,
@@ -406,3 +444,42 @@ func containsAny(s string, subs ...string) bool {
 	}
 	return false
 }
+
+// topDocID 检索结果 top1 的 doc_id（res[0]；空集返回空串）
+func topDocID(res []common.RetrievalResult) string {
+	if len(res) == 0 {
+		return ""
+	}
+	return res[0].DocID
+}
+
+// containsDocID 分桶集合查重（nil/空集安全）
+func containsDocID(ids []string, id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, v := range ids {
+		if v == id {
+			return true
+		}
+	}
+	return false
+}
+
+// appendProposedDocID 分桶集合登记（nil map 初始化；去重追加）
+func appendProposedDocID(m map[diagstate.DiagnosisScope][]string,
+	scope diagstate.DiagnosisScope, id string) map[diagstate.DiagnosisScope][]string {
+	if id == "" {
+		return m
+	}
+	if m == nil {
+		m = map[diagstate.DiagnosisScope][]string{}
+	}
+	if !containsDocID(m[scope], id) {
+		m[scope] = append(m[scope], id)
+	}
+	return m
+}
+
+// diagStr any → string 安全提取（confirm 重入入口 feedback 提取用）
+func diagStr(v any) string { s, _ := v.(string); return s }

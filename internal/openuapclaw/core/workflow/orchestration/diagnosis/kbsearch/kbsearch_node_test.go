@@ -335,3 +335,101 @@ func TestActionOut常量与outputs字面量一致(t *testing.T) {
 	assert.Equal(t, "upgrade_business", string(ActionOutUpgradeBusiness))
 	assert.Equal(t, "agent", string(ActionOutAgent))
 }
+
+// ──────────────────────────── confirm 重入（31.7） ────────────────────────────
+
+// TestKBSearchNode_ConfirmReentry_NewConclusion confirm 未解决退回：归并补充文本
+// → QueryText 重合成 → 改写重检索 → 新 top1（未提出过）→ 登记 ProposedDocIDs
+// → 再进 confirm（spec 31.7 §5.1 终版顺序：先重写后比对）。
+func TestKBSearchNode_ConfirmReentry_NewConclusion(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		tripleResult("d-new", "收不到消息", "根因", "下游限流", "方案：扩容限流阈值"),
+	}}}
+	rewriteCalled := 0
+	n := newTestNode(t, true, r, func(ctx context.Context, q string) (string, error) {
+		rewriteCalled++
+		return q + "（改写）", nil
+	})
+	st := &diagstate.DiagnosisState{
+		QueryText:       "收不到消息",
+		Scope:           diagstate.ScopeHistory,
+		Proposal:        "旧方案",
+		ProposalSource:  diagstate.ScopeHistory,
+		ProposedDocIDs:  map[diagstate.DiagnosisScope][]string{diagstate.ScopeHistory: {"d-old"}},
+	}
+	inputs := stateInput(st)
+	inputs["confirm_feedback"] = "补充：高峰期必现，错误码 E-401"
+	sess := newTestSession(t, "kbsearch_h")
+	out, err := n.Execute(context.Background(), inputs, sess)
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
+	require.Contains(t, outSt.Features.Extras, "补充：高峰期必现，错误码 E-401") // 免漏斗归并入 Extras（原文整句）
+	require.Equal(t, 1, rewriteCalled)                                  // 改写重检索发生
+	require.Contains(t, outSt.QueryText, "改写")                          // QueryText 重合成
+	require.Contains(t, outSt.ProposedDocIDs[diagstate.ScopeHistory], "d-new") // 新方案登记
+	require.NotContains(t, outSt.ProposedDocIDs[diagstate.ScopeHistory], "d-old")
+}
+
+// TestKBSearchNode_ConfirmReentry_DedupDowngrade 重检索 top1 已提出过（同库
+// doc_id 命中）→ 无新结论 → scope 升级下行（history→business；business→agent）。
+func TestKBSearchNode_ConfirmReentry_DedupDowngrade(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		tripleResult("d-old", "收不到消息", "根因", "证书过期", "方案A（已提出过）"),
+	}}}
+	n := newTestNode(t, true, r, nil)
+	st := &diagstate.DiagnosisState{
+		QueryText:      "收不到消息",
+		Scope:          diagstate.ScopeHistory,
+		Proposal:       "旧方案",
+		ProposalSource: diagstate.ScopeHistory,
+		ProposedDocIDs: map[diagstate.DiagnosisScope][]string{diagstate.ScopeHistory: {"d-old"}},
+	}
+	inputs := stateInput(st)
+	inputs["confirm_feedback"] = "还是不行"
+	sess := newTestSession(t, "kbsearch_h")
+	out, err := n.Execute(context.Background(), inputs, sess)
+	require.NoError(t, err)
+	require.Equal(t, "upgrade_business", out["action"]) // 无新结论 → 升级下行
+	require.Empty(t, out["proposal"])
+}
+
+// TestKBSearchNode_ConfirmReentry_BusinessDowngrade business 桶独立：top1 在
+// business 桶命中 → 下行 agent（跨桶不比对——history 桶不影响 business 判定）。
+func TestKBSearchNode_ConfirmReentry_BusinessDowngrade(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		tripleResult("d-b1", "网关 5xx", "根因", "证书过期", "业务库方案"),
+	}}}
+	n := newTestNode(t, false, r, nil)
+	st := &diagstate.DiagnosisState{
+		QueryText:      "网关 5xx",
+		Scope:          diagstate.ScopeBusiness,
+		Proposal:       "旧方案",
+		ProposalSource: diagstate.ScopeBusiness,
+		ProposedDocIDs: map[diagstate.DiagnosisScope][]string{
+			diagstate.ScopeBusiness: {"d-b1"},
+			diagstate.ScopeHistory:  {"d-h1"}, // 跨桶不比对
+		},
+	}
+	inputs := stateInput(st)
+	inputs["confirm_feedback"] = "还不行"
+	sess := newTestSession(t, "kbsearch_b")
+	out, err := n.Execute(context.Background(), inputs, sess)
+	require.NoError(t, err)
+	require.Equal(t, "agent", out["action"])
+}
+
+// TestKBSearchNode_FirstRunNoDedupGate 首跑保底：无 confirm_feedback、集合为空
+// → 命中照常提交（去重闸门不拦首跑——spec 31.7 §5.1 保底一次执行）。
+func TestKBSearchNode_FirstRunNoDedupGate(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换证书"),
+	}}}
+	n := newTestNode(t, true, r, nil)
+	st := &diagstate.DiagnosisState{QueryText: "收不到消息", Scope: diagstate.ScopeHistory}
+	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_h"))
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
+	require.Contains(t, outSt.ProposedDocIDs[diagstate.ScopeHistory], "d1") // 首跑即登记
+}
