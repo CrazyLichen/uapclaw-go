@@ -28,3 +28,19 @@ func TestHandleKBRequest_GlobalDefaults(t *testing.T) {
 	require.Contains(t, rerank, "base_url")
 	require.Contains(t, rerank, "model")
 }
+
+// TestHandleKBRequest_GlobalDefaults_env兜底 config.yaml embed 段解析为空时
+// 用 EMBED_MODEL/EMBED_API_BASE/EMBED_API_KEY 环境变量兜底（30.9c 反馈④：
+// 部署以 env 注入为常态；GetGlobalEmbedFromEnv 此前为死代码，接通后补测试）
+func TestHandleKBRequest_GlobalDefaults_env兜底(t *testing.T) {
+	t.Setenv("EMBED_MODEL", "bge-m3")
+	t.Setenv("EMBED_API_BASE", "https://env.example/v1")
+	t.Setenv("EMBED_API_KEY", "env-key")
+	d := newTestDomain(t)
+	resp := HandleKBRequest(d, &schema.AgentRequest{ReqMethod: schema.ReqMethodKBGlobalDefaults})
+	require.True(t, resp.OK)
+	embed := resp.Payload["embed"].(map[string]any)
+	require.Equal(t, "bge-m3", embed["model"])
+	require.Equal(t, "https://env.example/v1", embed["base_url"])
+	require.Equal(t, "env-key", embed["api_key"])
+}

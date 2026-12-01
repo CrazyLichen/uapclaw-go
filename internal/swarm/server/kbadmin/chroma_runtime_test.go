@@ -3,6 +3,7 @@ package kbadmin
 // EnsureChromaRuntimeLib 单元测试（chroma_runtime.go）
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,11 +56,16 @@ func TestEnsureChromaRuntimeLibIn_目录形态不采纳(t *testing.T) {
 	}
 }
 
-// TestWrapChromaRuntimeErr 运行库类错误附中文指引、其它错误原样透传
+// TestWrapChromaRuntimeErr 运行库类错误附中文指引并类型化（errors.As 可分派）、其它错误原样透传
 func TestWrapChromaRuntimeErr(t *testing.T) {
 	wrapped := WrapChromaRuntimeErr(testErr("创建 ChromaDB AdminClient 失败: error resolving local chroma runtime library path"))
 	if !strings.Contains(wrapped.Error(), "修复指引") || !strings.Contains(wrapped.Error(), ChromaLibFileName()) {
 		t.Fatalf("运行库错误应附指引, got: %v", wrapped)
+	}
+	// 方案B：类型化错误可被 errors.As 识别（handle_kb 分派 CHROMA_RUNTIME_UNAVAILABLE 的依据）
+	var cre *ChromaRuntimeError
+	if !errors.As(wrapped, &cre) {
+		t.Fatal("运行库错误应为 *ChromaRuntimeError（errors.As 可识别）")
 	}
 	plain := WrapChromaRuntimeErr(testErr("普通错误"))
 	if plain.Error() != "普通错误" {

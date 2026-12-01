@@ -33,6 +33,10 @@ const ErrCodeKBNotFound = "KB_NOT_FOUND"
 // ErrCodeKBInternal 内部错误
 const ErrCodeKBInternal = "KB_INTERNAL"
 
+// ErrCodeChromaRuntime chroma 嵌入式运行库不可用（30.9c 反馈⑧方案B：
+// 结构化错误码，前端按码分派中文指引，替代文本嗅探）
+const ErrCodeChromaRuntime = "CHROMA_RUNTIME_UNAVAILABLE"
+
 // ErrCodeKBInvalidParams 参数解析失败
 const ErrCodeKBInvalidParams = "KB_CONFIG_INVALID"
 
@@ -238,6 +242,18 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 	case schema.ReqMethodKBGlobalDefaults:
 		// 31.5a 拍板 9：全局 embed/rerank 默认查询（创建向导回显，留空=跟随全局）
 		embed := config.GetGlobalEmbed()
+		// 30.9c 反馈④：config.yaml embed 段为 ${EMBED_*} 占位符而 env 未注入时
+		// 解析为空串 → 环境变量兜底（GetGlobalEmbedFromEnv 此前为死代码，接通）
+		fallback := config.GetGlobalEmbedFromEnv()
+		if embed.APIKey == "" {
+			embed.APIKey = fallback.APIKey
+		}
+		if embed.BaseURL == "" {
+			embed.BaseURL = fallback.BaseURL
+		}
+		if embed.Model == "" {
+			embed.Model = fallback.Model
+		}
 		rerank := config.GetGlobalRerank()
 		return okResponse(request, map[string]any{
 			"embed": map[string]any{
@@ -281,6 +297,11 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		kb, err := domain.KB.Create(context.Background(), p.ID, p.Name, p.Type, p.ConfigJSON, p.FolderPath)
 		if err != nil {
+			// 30.9c 反馈⑧方案B：chroma 运行库类错误给结构化错误码（前端按码分派中文指引）
+			var cre *ChromaRuntimeError
+			if errors.As(err, &cre) {
+				return errorResponse(request, err.Error(), ErrCodeChromaRuntime)
+			}
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
 		return okResponse(request, map[string]any{"kb": mustJSONValue(kb)})

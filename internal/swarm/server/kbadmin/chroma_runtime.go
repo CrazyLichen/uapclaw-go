@@ -22,6 +22,22 @@ import (
 // chromaLibEnvVar chroma-go 运行库路径环境变量（库原生约定）
 const chromaLibEnvVar = "CHROMA_LIB_PATH"
 
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// ChromaRuntimeError chroma 嵌入式运行库不可用（类型化错误，供 errors.As 分派错误码）
+type ChromaRuntimeError struct {
+	// Err 原始错误（chroma-go resolve/download 失败链）
+	Err error
+	// Msg 附中文修复指引的完整展示文案
+	Msg error
+}
+
+// Error 实现 error 接口（返回带指引的完整文案）
+func (e *ChromaRuntimeError) Error() string { return e.Msg.Error() }
+
+// Unwrap 保留原始错误链（errors.Is/As 可穿透）
+func (e *ChromaRuntimeError) Unwrap() error { return e.Err }
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // EnsureChromaRuntimeLib 自动定位随程序分发的 chroma 运行库：可执行文件同目录
@@ -53,12 +69,17 @@ func ChromaLibFileName() string {
 }
 
 // WrapChromaRuntimeErr chroma 创建失败的运行库类错误附中文修复指引
-// （离线机器 auto-download 必然失败，指引随程序分发/手动放置）
+// （离线机器 auto-download 必然失败，指引随程序分发/手动放置）。
+// 返回 *ChromaRuntimeError 类型化错误——handle_kb 分发层按 errors.As
+// 映射结构化错误码 CHROMA_RUNTIME_UNAVAILABLE（30.9c 方案B，替代前端文本嗅探）。
 func WrapChromaRuntimeErr(err error) error {
 	if err == nil || !isChromaRuntimeErr(err.Error()) {
 		return err
 	}
-	return fmt.Errorf("%w（修复指引：联网环境下 chroma 会自动下载运行库到 ~/.cache/chroma/local_shim；离线机器请将 %s 放到本程序同目录后重启，或改用 sqlite 存储 provider）", err, ChromaLibFileName())
+	return &ChromaRuntimeError{
+		Err: err,
+		Msg: fmt.Errorf("%w（修复指引：联网环境下 chroma 会自动下载运行库到 ~/.cache/chroma/local_shim；离线机器请将 %s 放到本程序同目录后重启，或改用 sqlite 存储 provider）", err, ChromaLibFileName()),
+	}
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

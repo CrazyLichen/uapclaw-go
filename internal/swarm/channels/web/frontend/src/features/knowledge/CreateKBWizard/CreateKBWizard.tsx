@@ -103,9 +103,11 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
       onCreated();
       onClose();
     } catch (e) {
-      // 30.9c 反馈②：后端错误透传；chroma 运行库类错误映射为中文指引
+      // 30.9c 反馈②：后端错误透传；方案B——按结构化错误码分派中文指引
+      // （CHROMA_RUNTIME_UNAVAILABLE，30.9c 反馈⑧）；payload 透传自 WebError
+      const code = (e as { payload?: { error_code?: string } } | null)?.payload?.error_code;
       const msg = e instanceof Error ? e.message : String(e);
-      if (/chroma runtime|ChromaDB AdminClient|local library/i.test(msg)) {
+      if (code === 'CHROMA_RUNTIME_UNAVAILABLE' || /chroma runtime|ChromaDB AdminClient|local library/i.test(msg)) {
         setSubmitError(t('knowledge.wizard.chromaRuntimeError'));
       } else {
         setSubmitError(msg || t('knowledge.wizard.createFailed'));
