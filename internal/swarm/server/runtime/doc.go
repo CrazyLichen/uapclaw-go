@@ -12,6 +12,8 @@
 //
 //	runtime/
 //	├── doc.go                # 包文档
+//	├── diagnosis_assembly.go # 诊断域装配入口（31.10：系统库启动触发权归诊断域——
+//	                         # UpsertSystemKBs → deps 拼装 → NewDiagnosisWorkflow）
 //	├── interface.go          # UapClawSwarm Agent 门面（对齐 interface.py）（10.3.2 回填已完成，⤵️ Team后续请求/TeamManager 10.6.19-23）
 //	├── build_user_prompt.go  # BuildUserPrompt 用户 prompt 包装
 //	├── build_inputs.go       # BuildInputs adapter 输入构建

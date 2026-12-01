@@ -88,12 +88,9 @@ func getKBDomain() *kbadmin.Domain {
 			return nil
 		}
 		kbDomainInstance = domain
-		// 31.5 拍板 3/5：域装配即系统库启动期幂等 upsert（不等首个问题；
-		// 失败仅告警不阻断域装配——护栏缺失只影响系统库管控）
-		if err := domain.UpsertSystemKBs(context.Background()); err != nil {
-			logger.Error(logger.ComponentAgentServer).Err(err).
-				Msg("system kb upsert failed on domain bootstrap")
-		}
+		// 31.10 拍板 6 勘误版：系统库启动创建的触发权已迁诊断域
+		// （runtime.AssembleDiagnosisWorkflow 装配期显式驱动）——kbadmin 懒装配
+		// 不再隐式建库，此处原内嵌 UpsertSystemKBs 调用按规则 8 同改动删除
 	}
 	return kbDomainInstance
 }
