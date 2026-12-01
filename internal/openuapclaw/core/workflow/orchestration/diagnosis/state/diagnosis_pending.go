@@ -15,12 +15,12 @@ const DiagnosisPendingKey = "diagnosis_pending_state"
 type DiagnosisPendingState struct {
 	// InteractionPayload __interaction__ 块解析出的交互 payload
 	// （questions/options/multi_select/custom_input 等，按交互类型形态各异）
-	InteractionPayload map[string]any
+	InteractionPayload map[string]any `json:"interaction_payload"`
 	// ComponentID 恢复寻址用组件 ID（InteractiveInput 构造的 component 定位）
-	ComponentID string
+	ComponentID string `json:"component_id"`
 	// InteractionType 交互类型（chat.ask_user_question / chat.client_tool_request /
 	// harness.activate_interaction……通用转换链分发的依据，不硬编码 ask_user）
-	InteractionType string
+	InteractionType string `json:"interaction_type"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
