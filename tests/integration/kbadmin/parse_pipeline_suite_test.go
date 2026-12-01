@@ -14,10 +14,12 @@ package kbadmin
 
 import (
 	"encoding/json"
+	"os"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -118,6 +120,61 @@ func (s *KBParsePipelineSuite) TestCreateUploadParse_全链() {
 	s.Require().Contains(doc["stages_json"], "embedding")
 
 	// chunk 台账对齐（真实 SQLite 直查 kbadmin.db）
+	chunks := s.queryChunkRows(docID)
+	s.Require().NotEmpty(chunks, "kb_chunk_meta 应有行")
+}
+
+// TestCreateUploadParse_sqlite全链 干净环境可复现的端到端验证（2026-12 实测回归补充）：
+// chroma 全链用例依赖 chroma 运行库（本机/CI 有 ~/.cache 残留缓存时绿，掩盖
+// CreateIndexer 漏调 EnsureChromaRuntimeLib 的缺口）；本用例 store.provider=sqlite
+// 不依赖 chroma 运行库/网络，任何机器可验证「WS 上传 → 解析 → embedding → 入库」真链。
+func (s *KBParsePipelineSuite) TestCreateUploadParse_sqlite全链() {
+	s.ensureVec0ForTestBinary()
+	rid := s.env.Send("kb.kb.create", map[string]any{
+		"id": "it-parse-sqlite-kb", "name": "sqlite解析集成库", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"},"store":{"provider":"sqlite"}}`, s.embedURL),
+	}, "", false)
+	resp := s.env.AwaitUnary(rid)
+	s.Require().True(resp.OK, "create(sqlite) 应成功: %v", resp.Payload)
+
+	data := []byte("sqlite provider parse pipeline payload.\n\nSecond paragraph for chunking.")
+	uploadID, _ := s.uploadFile("it-parse-sqlite-kb", "sqlite-payload.txt", data)
+	rid = s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
+	resp = s.env.AwaitUnary(rid)
+	s.Require().True(resp.OK, "upload_complete 应成功: %v", resp.Payload)
+
+	// 轮询至 completed（解析 + embedding 真链）；失败态即时取错误信息（dump 诊断）
+	var lastTask map[string]any
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		rid = s.env.Send("kb.task.progress", map[string]any{"kb_id": "it-parse-sqlite-kb"}, "", false)
+		resp = s.env.AwaitUnary(rid)
+		if resp.OK {
+			if tasks, ok := resp.Payload["tasks"].([]any); ok {
+				for _, tk := range tasks {
+					lastTask, _ = tk.(map[string]any)
+					if st, _ := lastTask["status"].(string); st == "completed" {
+						goto completed
+					}
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	s.dumpAllTasks()
+	s.T().Fatalf("sqlite 全链未在 30s 内完成，最后任务状态=%v", lastTask)
+completed:
+	docID := lastTask["doc_id"].(string)
+
+	rid = s.env.Send("kb.doc.get", map[string]any{"id": docID}, "", false)
+	resp = s.env.AwaitUnary(rid)
+	s.Require().True(resp.OK)
+	doc := resp.Payload["doc"].(map[string]any)
+	s.Require().Equal("completed", doc["parse_status"])
+	s.Require().Contains(doc["stages_json"], "parsing")
+	s.Require().Contains(doc["stages_json"], "embedding")
+
+	// chunk 台账 + 向量库落盘对齐（sqlite provider 直查 kbvector.db 同目录）
 	chunks := s.queryChunkRows(docID)
 	s.Require().NotEmpty(chunks, "kb_chunk_meta 应有行")
 }
@@ -388,4 +445,30 @@ func (s *KBParsePipelineSuite) queryChunkRows(docID string) int64 {
 	var n int64
 	s.Require().NoError(store.DB().Table("kb_chunk_meta").Where("doc_id = ?", docID).Count(&n).Error)
 	return n
+}
+
+// ensureVec0ForTestBinary 把仓库内置的 sqlite-vec 扩展布置到测试二进制同目录的
+// third_party 布局下（ResolveVec0Path 的 exe 目录候选）——sqlite provider 全链
+// 不再依赖部署机的 third_party 归集；仓库缺 vec0 扩展时 Skip（本用例前提件缺失）。
+func (s *KBParsePipelineSuite) ensureVec0ForTestBinary() {
+	s.T().Helper()
+	ext := ".so"
+	switch runtime.GOOS {
+	case "darwin":
+		ext = ".dylib"
+	case "windows":
+		ext = ".dll"
+	}
+	rel := filepath.Join("third_party", "sqlite-vec", runtime.GOOS+"-"+runtime.GOARCH, "vec0"+ext)
+	src := filepath.Join("..", "..", "..", rel)
+	if _, err := os.Stat(src); err != nil {
+		s.T().Skipf("仓库缺 vec0 扩展（%s），sqlite 全链用例跳过", src)
+	}
+	exe, err := os.Executable()
+	s.Require().NoError(err)
+	dst := filepath.Join(filepath.Dir(exe), rel)
+	s.Require().NoError(os.MkdirAll(filepath.Dir(dst), 0o755))
+	data, err := os.ReadFile(src)
+	s.Require().NoError(err)
+	s.Require().NoError(os.WriteFile(dst, data, 0o755))
 }

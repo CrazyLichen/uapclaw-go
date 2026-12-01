@@ -80,3 +80,33 @@ func TestWrapChromaRuntimeErr(t *testing.T) {
 type testErr string
 
 func (e testErr) Error() string { return string(e) }
+
+// TestEnsureChromaRuntimeLib_thirdPartyDir 探测目录扩展（2026-12 部署实测回归）：
+// 解压目录分层时 exe 同目录找不到库，third_party/chroma 归集布局应命中。
+func TestEnsureChromaRuntimeLib_thirdPartyDir(t *testing.T) {
+	t.Setenv(chromaLibEnvVar, "")
+	base := t.TempDir()
+	tp := filepath.Join(base, "third_party", "chroma")
+	if err := os.MkdirAll(tp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lib := filepath.Join(tp, ChromaLibFileName())
+	if err := os.WriteFile(lib, []byte("fake"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 直接复刻 EnsureChromaRuntimeLib 的候选目录遍历（os.Executable 不可注入，
+	// 候选清单以 EnsureChromaRuntimeLib 源序为准：exe 目录 / third_party / ../third_party）
+	for _, dir := range []string{
+		base,
+		filepath.Join(base, "third_party", "chroma"),
+		filepath.Join(base, "..", "third_party", "chroma"),
+	} {
+		ensureChromaRuntimeLibIn(dir)
+		if os.Getenv(chromaLibEnvVar) != "" {
+			break
+		}
+	}
+	if got := os.Getenv(chromaLibEnvVar); got != lib {
+		t.Fatalf("third_party/chroma 布局应命中, CHROMA_LIB_PATH = %q, want %q", got, lib)
+	}
+}

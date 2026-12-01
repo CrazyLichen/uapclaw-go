@@ -242,6 +242,11 @@ func (f *RetrievalKBFactory) CreateIndexer(_ context.Context, kbID string) (inde
 	var err error
 	switch provider {
 	case "", "chroma":
+		// 30.10 实测缺口修复：解析链构造索引器同样必须先定位运行库——此前只有
+		// CreateCollection 分支调 EnsureChromaRuntimeLib，域重建后 reparse / 直接
+		// 上传解析路径漏调 → CHROMA_LIB_PATH 未设 → chroma-go 联网下载失败报
+		// 155402（部署机无缓存+离线必现；本机/CI 被 ~/.cache 残留掩盖）。幂等。
+		EnsureChromaRuntimeLib()
 		// spec §10：chroma 路径走组合 store 单实例（chroma 向量 + Bleve 倒排），
 		// 入库/检索共享同一 chroma client（消除双 client 读可见性抖动根因）
 		vsConfig.StoreProvider = common.StoreTypeChroma

@@ -40,8 +40,12 @@ func (e *ChromaRuntimeError) Unwrap() error { return e.Err }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// EnsureChromaRuntimeLib 自动定位随程序分发的 chroma 运行库：可执行文件同目录
-// 存在平台对应的共享库时设置 CHROMA_LIB_PATH（用户已显式设置时不覆盖）。
+// EnsureChromaRuntimeLib 自动定位随程序分发的 chroma 运行库，命中即设置
+// CHROMA_LIB_PATH（用户已显式设置时不覆盖）。候选目录：
+//   1. 可执行文件同目录（release 打包布局）
+//   2. <exe目录>/third_party/chroma（third_party 归集布局，与 sqlite 等
+//      三方件目录约定对齐——2026-12 用户部署实测：解压目录分层时同目录找不到）
+//   3. <exe目录>/../third_party/chroma（bin/ 分层布局）
 // 未找到时静默返回——交由 chroma-go 原生 auto-download 或创建期错误指引兜底。
 func EnsureChromaRuntimeLib() {
 	if os.Getenv(chromaLibEnvVar) != "" {
@@ -52,7 +56,17 @@ func EnsureChromaRuntimeLib() {
 		logger.Warn(logComponent).Err(err).Msg("chroma runtime lib locate skipped: executable path unknown")
 		return
 	}
-	ensureChromaRuntimeLibIn(filepath.Dir(exe))
+	base := filepath.Dir(exe)
+	for _, dir := range []string{
+		base,
+		filepath.Join(base, "third_party", "chroma"),
+		filepath.Join(base, "..", "third_party", "chroma"),
+	} {
+		ensureChromaRuntimeLibIn(dir)
+		if os.Getenv(chromaLibEnvVar) != "" {
+			return
+		}
+	}
 }
 
 // ChromaLibFileName 当前平台对应的 chroma 运行库文件名
