@@ -215,27 +215,28 @@ func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 	pending *diagstate.DiagnosisPendingState) (*interaction.InteractiveInput, error) {
 	switch diagstate.ClassifySendInput(params) {
 	case diagstate.SendKindAnswers:
-		// [31.7] confirm 回调保留字通道：answers={"confirm":"resolved"|"unresolved"}
-		// （工单关单/重开回调，spec 31.7 §6 层①）→ 直接映射 string 注入 confirm
-		// 信箱（confirm 恢复输入恒 string——spec 31.7 §7）。
-		if pending != nil && pending.ComponentID == confirm.NodeID {
-			if m, isMap := params["answers"].(map[string]any); isMap {
-				ii, err := interaction.NewInteractiveInput()
-				if err != nil {
-					return nil, err
-				}
-				return ii, ii.Update(confirm.NodeID, strVal(m["confirm"]))
-			}
-		}
 		answers, _ := params["answers"].([]any)
 		requestID, _ := params["request_id"].(string)
 		source, _ := params["source"].(string)
 		interruptID, _ := params["interrupt_id"].(string)
+		// 无寻址键（request_id/interrupt_id 均空）且 pending 可寻址 → 按挂起节点
+		// 通用绑定注入原始 answers（回调语义判定归节点侧——confirm 三层判定
+		// 自行解包 {"confirm":...}；runner 零节点感知，与裸文本分支同款寻址）。
+		// 必须先于结构化构造：空寻址键会落入 buildInteractiveInputFromAnswers
+		// 的 PermissionRail 默认分支产出空寻址 ii（Update("", payload)），
+		// 应答悬挂永不消费（J7_1 实证）。
+		if requestID == "" && interruptID == "" && pending != nil && pending.ComponentID != "" {
+			ii, err := interaction.NewInteractiveInput()
+			if err != nil {
+				return nil, err
+			}
+			return ii, ii.Update(pending.ComponentID, params["answers"])
+		}
 		if ii := buildInteractiveInputFromAnswers(requestID, answers, source, interruptID); ii != nil {
 			return ii, nil
 		}
-		// 结构化解析失败（无 request_id 等寻址键）→ 回落 answers 包裹形态
-		// （intent ExtractUserAnswer 形态②解包；31.9 I2 同款）
+		// 不可寻址 → answers 包裹形态回落（intent ExtractUserAnswer 形态②；
+		// 31.9 I2 同款）
 		return interaction.NewInteractiveInput(map[string]any{"answers": params["answers"]})
 	default:
 		// 裸文本：pending 可寻址 → UserInputs 绑定（react 同款）；不可寻址 →
@@ -458,6 +459,3 @@ func (r *DiagnosisRunner) clearDiagnosisPending(sess interfaces.SessionFacade) {
 	}
 	sess.UpdateState(map[string]any{diagstate.DiagnosisPendingKey: nil})
 }
-
-// strVal any → string 安全提取（diagnosis_semantics_send.go 同款本地实现）
-func strVal(v any) string { s, _ := v.(string); return s }
