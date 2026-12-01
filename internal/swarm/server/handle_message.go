@@ -156,6 +156,8 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		resp, err = s.handleSessionSwitch(ctx, request)
 	case schema.ReqMethodSessionPlanStatus:
 		resp, err = s.handleSessionPlanStatus(ctx, request)
+	case schema.ReqMethodSessionGetMetadata:
+		resp, err = s.handleSessionGetMetadata(ctx, request)
 	case schema.ReqMethodSessionRewind:
 		resp, err = s.handleSessionRewind(ctx, request)
 	case schema.ReqMethodSessionRewindAndRestore:

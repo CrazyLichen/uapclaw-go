@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -15,6 +17,9 @@ import (
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
+	// historyCursorPageSize cursor 协议页大小与 limit 上限（Python _HISTORY_PAGE_SIZE=50，
+	// wire_truncate.py:33；Go 既有 page_idx 分页 20 为历史行为，维持不变）
+	historyCursorPageSize = 50
 	// historyPageSize 历史记录每页大小，对齐 Python _HISTORY_PAGE_SIZE
 	historyPageSize = 20
 	// historyNotFoundError 历史不可用时的错误文案。
@@ -187,8 +192,11 @@ func (s *AgentServer) handleHistoryGet(_ context.Context, request *schema.AgentR
 func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.AgentRequest) ([]*schema.AgentResponseChunk, error) {
 	// 1. 解析 params
 	var params struct {
-		SessionID string `json:"session_id"`
-		PageIdx   int    `json:"page_idx"`
+		SessionID  string  `json:"session_id"`
+		PageIdx    int     `json:"page_idx"`
+		Cursor     json.RawMessage `json:"cursor"`
+		Limit      int     `json:"limit"`
+		SubagentID string  `json:"subagent_id"`
 	}
 	if request.Params != nil {
 		if err := json.Unmarshal(request.Params, &params); err != nil {
@@ -199,7 +207,24 @@ func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.
 		}
 	}
 
-	// 2. 默认 page_idx=1
+	// 2. cursor 协议判定（Python :8591 cursor_protocol = "cursor" in params——
+	// 按 key 存在判定，null 也算；Gateway/查询串可能把 null 丢成空串：视作首页）
+	cursorGiven := len(params.Cursor) > 0
+	requestCursor := ""
+	if cursorGiven {
+		cursorRaw := strings.TrimSpace(string(params.Cursor))
+		cursorRaw = strings.Trim(cursorRaw, `"`)
+		if cursorRaw == "null" {
+			cursorRaw = ""
+		}
+		requestCursor = cursorRaw
+	}
+
+	if cursorGiven {
+		return s.handleHistoryGetStreamCursor(request, params.SessionID, requestCursor, params.Limit, params.SubagentID)
+	}
+
+	// 2b. 旧 page_idx 协议（Python :8601-8608 get_conversation_history 分支）
 	if params.PageIdx <= 0 {
 		params.PageIdx = 1
 	}
@@ -224,32 +249,186 @@ func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.
 	totalPages, _ := data["total_pages"].(int)
 	pageIdx, _ := data["page_idx"].(int)
 
-	// 5. 逐条发送 history.message chunk
+	// 5. 逐条发送 history.message chunk（web 渠道分帧字段对齐 Python
+	// handlers/session.py:1300-1320：session_id/subagent_id/cursor 游标字段；
+	// 旧协议 cursor_protocol=false → cursor 字段为 nil）
 	chunks := make([]*schema.AgentResponseChunk, 0, len(messages)+1)
 	for _, item := range messages {
 		chunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
 			map[string]any{
 				"event_type":  "history.message",
 				"message":     item,
+				"session_id":  params.SessionID,
+				"subagent_id": params.SubagentID,
 				"total_pages": totalPages,
 				"page_idx":    pageIdx,
+				"cursor":      nil,
+				"next_cursor": nil,
+				"has_more":    false,
+				"snapshot_id": nil,
+				"snapshot_end": 0,
 			},
 			schema.WithChunkIsComplete(false),
 		)
 		chunks = append(chunks, chunk)
 	}
 
-	// 6. 完成消息块
+	// 6. 完成消息块（字段同上，Python handlers/session.py:1365-1382）
 	doneChunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
 		map[string]any{
-			"event_type":  "history.message",
-			"status":      "done",
-			"total_pages": totalPages,
-			"page_idx":    pageIdx,
+			"event_type":   "history.message",
+			"status":       "done",
+			"session_id":   params.SessionID,
+			"subagent_id":  params.SubagentID,
+			"total_pages":  totalPages,
+			"page_idx":     pageIdx,
+			"cursor":       nil,
+			"next_cursor":  nil,
+			"has_more":     false,
+			"snapshot_id":  nil,
+			"snapshot_end": 0,
 		},
 		schema.WithChunkIsComplete(true),
 	)
 	chunks = append(chunks, doneChunk)
 
 	return chunks, nil
+}
+
+// handleHistoryGetStreamCursor cursor 协议流式响应。
+// Python: _handle_history_get_stream cursor 分支（:8591-8643）+
+// handlers/session.py:1281-1390（帧字段/错误帧/done 帧）。
+// session_usage / todo.updated 前置快照：Go 无等价来源，跳过（spec 偏差登记）。
+func (s *AgentServer) handleHistoryGetStreamCursor(
+	request *schema.AgentRequest, sessionID, requestCursor string, limit int, subagentID string,
+) ([]*schema.AgentResponseChunk, error) {
+	// Python: limit 上限 _HISTORY_PAGE_SIZE（agent_ws_server.py:13465-13468）
+	if limit <= 0 || limit > historyCursorPageSize {
+		limit = historyCursorPageSize
+	}
+	data, err := getConversationHistoryCursor(sessionID, requestCursor, limit, subagentID)
+	if err != nil {
+		// Python :8602-8626 错误帧：status=error + INVALID_HISTORY_CURSOR /
+		// HISTORY_SNAPSHOT_CHANGED（前端 historyRestore 以 status==='error' fail）
+		code := "INVALID_HISTORY_CURSOR"
+		var snapErr *session.HistorySnapshotChanged
+		if errors.As(err, &snapErr) {
+			code = "HISTORY_SNAPSHOT_CHANGED"
+		}
+		return []*schema.AgentResponseChunk{schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
+			map[string]any{
+				"event_type":  "history.message",
+				"status":      "error",
+				"error":       err.Error(),
+				"code":        code,
+				"session_id":  sessionID,
+				"subagent_id": subagentID,
+				"cursor":      requestCursor,
+			},
+			schema.WithChunkIsComplete(true),
+		)}, nil
+	}
+
+	messages, _ := data["messages"].([]map[string]any)
+	var nextCursor any
+	if data["next_cursor"] != nil {
+		nextCursor = data["next_cursor"]
+	}
+	hasMore := data["has_more"]
+	snapshotID := data["snapshot_id"]
+	snapshotEnd := data["snapshot_end"]
+
+	chunks := make([]*schema.AgentResponseChunk, 0)
+	// Python: use_split（web 通道 _part 分片 + HistoryRecordReassembler 重组）
+	// —— Go 无 split_history_record_for_stream 等价物，单帧直发（偏差登记）。
+	for _, item := range messages {
+		chunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
+			map[string]any{
+				"event_type":   "history.message",
+				"message":      item,
+				"session_id":   sessionID,
+				"subagent_id":  subagentID,
+				"cursor":       cursorWireValue(requestCursor, requestCursor),
+				"next_cursor":  nextCursor,
+				"has_more":     hasMore,
+				"snapshot_id":  snapshotID,
+				"snapshot_end": snapshotEnd,
+			},
+			schema.WithChunkIsComplete(false),
+		)
+		chunks = append(chunks, chunk)
+	}
+
+	doneChunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
+		map[string]any{
+			"event_type":   "history.message",
+			"status":       "done",
+			"session_id":   sessionID,
+			"subagent_id":  subagentID,
+			"cursor":       cursorWireValue(requestCursor, requestCursor),
+			"next_cursor":  nextCursor,
+			"has_more":     hasMore,
+			"snapshot_id":  snapshotID,
+			"snapshot_end": snapshotEnd,
+		},
+		schema.WithChunkIsComplete(true),
+	)
+	chunks = append(chunks, doneChunk)
+	return chunks, nil
+}
+
+// getConversationHistoryCursor cursor 协议历史读取 wrapper。
+// Python: agent_ws_server.py get_conversation_history_cursor（:13455-13476）。
+func getConversationHistoryCursor(
+	sessionID, cursor string, limit int, subagentID string,
+) (map[string]any, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, session.NewInvalidHistoryCursor("session_id is required")
+	}
+	if limit < 1 || limit > historyCursorPageSize {
+		return nil, session.NewInvalidHistoryCursor(
+			"history limit must be between 1 and " + itoa(historyCursorPageSize))
+	}
+	normalizedSubagent := strings.TrimSpace(subagentID)
+	cursorGiven := true
+	if strings.TrimSpace(cursor) == "" {
+		// 空串视作首页（Python :8599-8600 同语义；ReadHistoryCursorPage 内部再兜底）
+	}
+	page, err := session.ReadHistoryCursorPage(
+		sessionID, cursor, cursorGiven, limit, isRestorableHistoryRecord, normalizedSubagent)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{
+		"messages":     page.Messages,
+		"next_cursor":  nil,
+		"has_more":     page.HasMore,
+		"snapshot_id":  nil,
+		"snapshot_end": page.SnapshotEnd,
+	}
+	if page.NextCursor != nil && !page.NextCursorIsNull() {
+		result["next_cursor"] = *page.NextCursor
+	}
+	if page.SnapshotID != nil {
+		result["snapshot_id"] = *page.SnapshotID
+	}
+	if normalizedSubagent != "" {
+		result["subagent_id"] = normalizedSubagent
+	}
+	return result, nil
+}
+
+// itoa int 转字符串（避免 strconv 单点引入）。
+func itoa(v int) string {
+	return fmt.Sprintf("%d", v)
+}
+
+// cursorWireValue 游标 wire 值：空串归一为 nil（JSON null，对齐 Python
+// request_cursor None / next_cursor None 的 null 语义，前端 readHistoryCursorMeta
+// 依赖 has_more/next_cursor 的 boolean/null 三态）。
+func cursorWireValue(value, fallback string) any {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	return fallback
 }

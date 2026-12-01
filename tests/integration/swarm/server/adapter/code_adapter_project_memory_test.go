@@ -144,11 +144,11 @@ func (s *CodeAdapterProjectMemorySuite) TestCreateInstance_explore与plan默认�
 
 	explore := s.subagentByName(inst, "explore_agent")
 	s.Require().NotNil(explore, "explore_agent 应恒挂载")
-	s.Equal(15, explore.MaxIterations, "explore 默认迭代上限应为 15")
+	s.Equal(100, explore.MaxIterations, "explore 默认迭代上限应为 100（Python parse_int(react,100)，interface_code.py:2543）")
 
 	plan := s.subagentByName(inst, "plan_agent")
 	s.Require().NotNil(plan, "plan_agent 应恒挂载")
-	s.Equal(15, plan.MaxIterations, "plan 默认迭代上限应为 15（Python 恒传 react.max_iterations）")
+	s.Equal(100, plan.MaxIterations, "plan 默认迭代上限应为 100（Python parse_int(react,100)，interface_code.py:2561）")
 }
 
 // TestBuildConfiguredSubagents_explore开关被忽略 验证 explore_agent 恒挂载，

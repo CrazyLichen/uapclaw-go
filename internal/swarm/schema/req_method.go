@@ -234,6 +234,9 @@ const (
 
 	// ReqMethodSessionPin 置顶/取消置顶会话（Python SESSION_PIN）
 	ReqMethodSessionPin ReqMethod = "session.pin"
+	// ReqMethodSessionGetMetadata 单会话元数据（Python SESSION_GET_METADATA，
+	// SessionAdapter→session_repository.handle_get_metadata；web WS 薄代理）
+	ReqMethodSessionGetMetadata ReqMethod = "session.get_metadata"
 
 	// ─── 扩展设备管理（extension_package_manager.py）───
 
@@ -1048,6 +1051,7 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodProjectSessionsDeleteArchived,
 		ReqMethodCronSessionsDelete,
 		ReqMethodProjectLifecycle,
+		ReqMethodSessionGetMetadata,
 	}
 }
 

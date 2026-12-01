@@ -473,6 +473,13 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	// resolve_client, resolve_cron)——on_session_deleted 未传（nil no-op）。
 	RegisterLifecycleHandlers(wc, func() *routing.AgentClient { return agentClient }, nil)
 
+	// ─── session.get_metadata（Windows/web 客户端 WS 面） ───
+	// Python: app_web_handlers.py:5690 register_method("session.get_metadata",
+	// _session_get_metadata)——proxy_unary_request 薄代理（:3014-3036），
+	// AgentServer 权威返回元数据 + 运行态快照。
+	wc.registerMethod("session.get_metadata",
+		configForwardToAgent(wc, agentClient, "session.get_metadata"), false)
+
 	// ─── 原生文件选择（B1b-6） ───
 	// Python: app_web_handlers.py:3948-3990（path.select_files/select_directory 是薄代理，不在本期）
 	wc.registerMethod("path.select_file", pathSelectFile(wc), false)

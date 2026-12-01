@@ -174,11 +174,12 @@ func (s *HTTPDispatchE2ESuite) TestHTTP全链会话多轮() {
 	s.Require().Equal(sid, hData["session_id"])
 	s.Require().NotNil(hData["messages"])
 
-	// ④ rename / list（session.get_metadata 无 gateway/server handler，
-	// 属裁决 1 预定义的未实现 RPC → 404 envelope，下游 session 域回填点 27.6）
+	// ④ metadata / rename（session.get_metadata 已随 27.6 回填批实现：
+	// mapped 路由 → 注册表 → AgentServer 元数据直读）
 	gStatus, gBody := s.getJSON(base + "/api/v1/sessions/" + sid)
-	s.Require().Equal(404, gStatus)
-	s.Require().Equal("METHOD_NOT_FOUND", gBody["error"].(map[string]any)["code"])
+	s.Require().Equal(200, gStatus)
+	s.Require().True(gBody["ok"].(bool))
+	s.Require().Equal(sid, gBody["data"].(map[string]any)["session_id"])
 	rStatus, rBody := s.requestJSON("PATCH", base+"/api/v1/sessions/"+sid,
 		[]byte(`{"title":"renamed"}`))
 	s.Require().Equal(200, rStatus)
@@ -247,11 +248,10 @@ func (s *HTTPDispatchE2ESuite) TestHTTP断开后台续跑_结果落历史() {
 		return strings.Contains(string(raw), "断线后台回复")
 	}, 15*time.Second, 100*time.Millisecond, "结果应落 history 可查回")
 
-	// ⑤ metadata 端点状态：session.get_metadata 为预定义未实现 RPC（27.6
-	// 下游缺口）→ 404 METHOD_NOT_FOUND（与本套件既有断言一致，登记现状）
+	// ⑤ metadata 端点：已实现（同 ④）
 	gStatus, gBody := s.getJSON(base + "/api/v1/sessions/" + sid)
-	s.Require().Equal(404, gStatus)
-	s.Require().Equal("METHOD_NOT_FOUND", gBody["error"].(map[string]any)["code"])
+	s.Require().Equal(200, gStatus)
+	s.Require().True(gBody["ok"].(bool))
 }
 
 // ──────────────────────────── 附件 ────────────────────────────

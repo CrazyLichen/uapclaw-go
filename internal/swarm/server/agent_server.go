@@ -408,6 +408,11 @@ func (s *AgentServer) Stop() error {
 	return nil
 }
 
+// AgentRuntime 返回运行时编排实例（跨包守卫窗口同步等装配面使用）。
+func (s *AgentServer) AgentRuntime() *swruntime.AgentRuntime {
+	return s.agentRuntime
+}
+
 // AgentManager 返回 AgentManager 实例，供 handler 使用。
 func (s *AgentServer) AgentManager() *runtime.AgentManager {
 	return s.agentManager

@@ -2653,3 +2653,22 @@ func interactionIDsOfChunk(item any) map[string]struct{} {
 func (r *AgentRuntime) InteractionIDsOfChunk(item any) map[string]struct{} {
 	return interactionIDsOfChunk(item)
 }
+
+// WaitSessionClosed 轮询等待会话 coordinator 记录进入 CLOSED（测试与守卫
+// 窗口同步用；Python 异步受理后的等价观测点为 snapshot_session().state）。
+func (r *AgentRuntime) WaitSessionClosed(sessionID string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		snapshot := r.coordinator.SnapshotSession(sessionID)
+		if snapshot == nil || snapshot.State == sessionpkg.RuntimeSessionStateClosed {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+// WaitSessionClosedFor 跨包守卫窗口同步入口（测试用）：同 WaitSessionClosed。
+func (r *AgentRuntime) WaitSessionClosedFor(sessionID string, timeout time.Duration) bool {
+	return r.WaitSessionClosed(sessionID, timeout)
+}

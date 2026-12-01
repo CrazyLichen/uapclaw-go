@@ -14,6 +14,7 @@
 //	├── handle_session_plan.go # session.plan_status 只读查询（live 优先、metadata 兜底）
 //	├── handle_session.go      # Session 管理 handler（list/create/delete/rename/switch/rewind/fork）
 //	├── handle_lifecycle.go     # lifecycle method 独占分发（session.archive 族/project.lifecycle/cron.sessions.delete）
+//	├── handle_session_metadata.go # session.get_metadata（元数据直读 + 邮箱队列状态补充）
 //	├── archive_wiring.go       # archive.Service 装配（11 注入缝 adapter + StartRecovery/Close）
 //	├── handle_command.go      # Command 系列 handler（add_dir/chrome/compact/context/recap/diff/model/mcp/sandbox/resume/session/status）
 //	├── handle_team.go         # Team handler（delete/snapshot/history_get）

@@ -89,8 +89,15 @@ func (s *SessionProvisionSuite) TestSessionDelete_创建后可删除() {
 	s.Require().NotNil(resp, "删除应返回响应")
 
 	if resp.OK {
-		s.Require().Empty(session.GetSessionMetadata(sessionID),
-			"删除成功后元数据缓存应已清理")
+		// lifecycle 对齐批：删除为异步受理（accepted payload =
+		// {session_id, project_id, accepted, finalizing?/stop_pending?}），
+		// 物理清理由后台 finalizer 完成（Python _handle_lifecycle_request
+		// session.delete 分支同契约）。本进程内环境无真实 Runner（原同步
+		// 路径断言 DELETE_FAILED 的前提），finalizer 的物理清理由 archive
+		// 包单测（TestSession_删除接受即返回 / stubRuntime）覆盖。
+		s.Require().Equal(sessionID, resp.Payload["session_id"],
+			"受理 payload 应含 session_id")
+		s.Require().NotNil(resp.Payload["project_id"], "受理 payload 应含 project_id")
 		return
 	}
 	code, _ := resp.Payload["code"].(string)

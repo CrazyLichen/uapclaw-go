@@ -11,11 +11,11 @@ import (
 // 24.3 +26：personal_context → 249；领域三十 30.1 +35：kb.* 方法族 → 284；
 // 30.8 -1：kb.task.subscribe 摘除（偏差登记：提交请求自动登记渠道）→ 286；
 // lifecycle +7：session.archive/unarchive/archived.list、project.sessions.archive/delete_archived、
-// cron.sessions.delete、project.lifecycle（web lifecycle 对齐批）→ 293）
+// cron.sessions.delete、project.lifecycle（web lifecycle 对齐批）→ 293；+1 session.get_metadata → 294）
 func TestAllReqMethods(t *testing.T) {
 	methods := AllReqMethods()
-	if len(methods) != 293 {
-		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 293", len(methods))
+	if len(methods) != 294 {
+		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 294", len(methods))
 	}
 
 	// 验证无重复
@@ -196,6 +196,8 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 		{ReqMethodSessionRewindAndRestore, "session.rewind_and_restore"},
 		{ReqMethodSessionRewindContext, "session.rewind_context"},
 		{ReqMethodSessionRestoreFiles, "session.restore_files"},
+		{ReqMethodSessionPin, "session.pin"},
+		{ReqMethodSessionGetMetadata, "session.get_metadata"},
 		{ReqMethodSessionArchive, "session.archive"},
 		{ReqMethodSessionUnarchive, "session.unarchive"},
 		{ReqMethodSessionArchivedList, "session.archived.list"},
@@ -330,9 +332,9 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 			t.Errorf("常量值 = %q, want %q", tt.got, tt.want)
 		}
 	}
-	// 验证测试覆盖全部 158 个常量（151 + lifecycle 对齐批新增 7）
-	if len(tests) != 158 {
-		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 158", len(tests))
+	// 验证测试覆盖全部 158 个常量（151 + lifecycle 对齐批新增 7 + session.get_metadata 等 2）
+	if len(tests) != 160 {
+		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 160", len(tests))
 	}
 }
 

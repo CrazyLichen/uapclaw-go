@@ -203,6 +203,11 @@ func (s *TeamPauseChainSuite) TestPause_ClosedSession_StaleGuard() {
 	s.Require().NotNil(deleted)
 	s.Require().True(deleted.OK, "session.delete 应成功: %+v", deleted.Payload)
 
+	// lifecycle 对齐批：删除为异步受理，守卫的 CLOSED 分支要等 finalizer
+	// 物理关闭 coordinator 记录后才生效——轮询等待关闭，与 Python 异步
+	// 受理窗口一致（受理窗口内 pause 出站合法，守卫在 CLOSED 后拒绝）。
+	s.env.Server.AgentRuntime().WaitSessionClosedFor(sessionID, 10*time.Second)
+
 	resp := s.interruptPause(sessionID)
 	s.Require().NotNil(resp)
 	s.Require().True(resp.OK, "closed 会话的 cancel 仍应返回 OK: %+v", resp.Payload)
