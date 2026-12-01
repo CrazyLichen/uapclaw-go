@@ -5780,6 +5780,7 @@
     "useGeneratedQuestionsPanel": "生成问题",
     "searchRun": "检索",
     "searchNoHits": "无命中结果",
+      "searchResultsCount": "TopK 命中 {{count}} 条",
     "hitScore": "相似度 {{score}}",
     "hitSource": {
       "vector": "向量",

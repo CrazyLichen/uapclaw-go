@@ -325,6 +325,10 @@ export interface KBSearchHit {
   score: number;
   doc_id: string;
   chunk_id: string;
+  // 来源文档名（后端回查 kb_doc；展示用，缺失留空）
+  file_name?: string;
+  // 原文定位原文（locators_json 原样透传，parseLocators 消费）
+  locators?: string;
   source: string;
   kb_ids?: string[];
   metadata?: Record<string, unknown>;

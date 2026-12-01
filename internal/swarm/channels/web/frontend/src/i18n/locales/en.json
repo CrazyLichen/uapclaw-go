@@ -5783,6 +5783,7 @@
     "useGeneratedQuestionsPanel": "Generated questions",
     "searchRun": "Search",
     "searchNoHits": "No hits",
+      "searchResultsCount": "TopK hits: {{count}}",
     "hitScore": "Score {{score}}",
     "hitSource": {
       "vector": "Vector",

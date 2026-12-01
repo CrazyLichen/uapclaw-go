@@ -50,6 +50,10 @@ type SearchHit struct {
 	DocID string `json:"doc_id,omitempty"`
 	// ChunkID 分块标识（生成问题条目指原文块）
 	ChunkID string `json:"chunk_id,omitempty"`
+	// FileName 来源文档名（回查 kb_doc；展示用，缺失留空）
+	FileName string `json:"file_name,omitempty"`
+	// Locators 原文定位原文（kb_chunk_meta.locators_json 原样透传，前端 parseLocators 消费）
+	Locators string `json:"locators,omitempty"`
 	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级）
 	Source string `json:"source"`
 	// KBIDs 多库聚合时的来源库并集（单库为空）
@@ -165,6 +169,7 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 
 	// ── 徽标 + enabled 回查 ──
 	mainIndexType := resolveKBIndexType(cfgKB.Retrieval.IndexType)
+	docNames := map[string]string{} // docID → file_name 回查缓存（31.5b 前端展示消费）
 	hits := make([]SearchHit, 0, len(seeds))
 	for i := range seeds {
 		sd := &seeds[i]
@@ -183,12 +188,23 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		if sd.chunkID != "" {
 			if meta, err := s.store.Chunk().GetMeta(sd.chunkID); err == nil {
 				hit.Enabled = meta.Enabled
+				hit.Locators = meta.LocatorsJSON // 原文定位原样透传（前端 parseLocators 消费）
 				if !meta.Enabled {
 					continue // 停用块剔除（spec §4；topK 截取后过滤，偏差 3）
 				}
 			} else if !errors.Is(err, ErrChunkNotFound) {
 				return nil, err
 			} // 缺行视为 true（生成问题条目 chunk_id 指原文块，原文块行已查）
+		}
+		if sd.docID != "" {
+			name, ok := docNames[sd.docID]
+			if !ok {
+				if doc, err := s.store.Doc().Get(sd.docID); err == nil {
+					name = doc.FileName
+				}
+				docNames[sd.docID] = name
+			}
+			hit.FileName = name
 		}
 		hits = append(hits, hit)
 	}

@@ -1,11 +1,15 @@
-// SearchTestPanel 检索测试面板（30.8 spec §3.5）：
-// 参数区（query/topK/阈值/use_generated_questions）+ 结果卡片（相似度/来源徽标）+ 点击弹 chunk 详情。
+// SearchTestPanel 检索测试面板（30.8 spec §3.5；31.5b 反馈：左右排版对齐文件预览）：
+// 左栏 = 查询输入 + 检索参数（topK/阈值/生成问题召回 + 检索按钮），
+// 右栏 = 结果列表（头部 TopK 条数 + 逐条卡片：排名/相似度/来源徽标/来源文档名/原文定位描述/正文）
+// + 点击命中弹 chunk 详情（含 locators 坐标）。
 // rerank 无请求级参数（31.5a 拍板 8：库配置端点三项配齐即启用，请求级开关已删除）。
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FilePreviewPanel } from '../../components/ui';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBChunkItem, KBSearchHit } from './api/kbAdminApi';
 import { ChunkDetailModal } from './ChunkDetailModal';
+import { parseLocators, describeLocators } from './locatorsPresentation';
 
 // SearchTestPanelProps 面板入参
 interface SearchTestPanelProps {
@@ -59,69 +63,93 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   }, [kbId]);
 
   return (
-    <div className="search-panel flex h-full flex-col gap-2 p-3" data-testid="search-panel">
-      <div className="search-panel__params flex flex-col gap-2" data-testid="search-params">
-        <textarea
-          className="search-panel__query rounded border px-2 py-1.5 text-sm"
-          data-testid="search-query"
-          placeholder={t('knowledge.searchQueryPlaceholder')}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <div className="search-panel__row flex items-center gap-2 text-xs">
-          <label>
-            {t('knowledge.topKPanel')}
-            <input
-              type="number" min={1} className="w-16 rounded border px-1 py-0.5" data-testid="search-topk"
-              value={topK} onChange={(e) => setTopK(Number(e.target.value) || 1)}
+    <>
+      {/* 左右排版对齐文件预览：左=输入+参数（296px 侧栏），右=结果列表 */}
+      <FilePreviewPanel
+        testId="search-panel"
+        className="search-panel"
+        left={
+          <div className="flex flex-col gap-2 p-3" data-testid="search-params">
+            <textarea
+              className="search-panel__query min-h-24 rounded border px-2 py-1.5 text-sm"
+              data-testid="search-query"
+              placeholder={t('knowledge.searchQueryPlaceholder')}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
             />
-          </label>
-          <label>
-            {t('knowledge.scoreThresholdPanel')}
-            <input
-              type="text" className="w-16 rounded border px-1 py-0.5" data-testid="search-threshold"
-              placeholder="-" value={scoreThreshold} onChange={(e) => setScoreThreshold(e.target.value)}
-            />
-          </label>
-          <label className="flex items-center gap-1">
-            <input type="checkbox" data-testid="search-ugq" checked={useGeneratedQuestions} onChange={(e) => setUseGeneratedQuestions(e.target.checked)} />
-            {t('knowledge.useGeneratedQuestionsPanel')}
-          </label>
-          <button
-            type="button" className="search-panel__run rounded border px-3 py-0.5" data-testid="search-run"
-            disabled={loading} onClick={handleSearch}
-          >
-            {t('knowledge.searchRun')}
-          </button>
-        </div>
-        {error && <span className="search-panel__error text-xs text-red-500" data-testid="search-error">{error}</span>}
-      </div>
-      <div className="search-panel__results flex-1 overflow-y-auto" data-testid="search-results">
-        {(hits ?? []).map((hit, i) => (
-          <button
-            key={`${hit.chunk_id}-${i}`} type="button"
-            className="search-hit mb-2 flex w-full flex-col gap-1 rounded border p-2 text-left"
-            data-testid={`search-hit-${i}`}
-            onClick={() => void handleOpenChunk(hit)}
-          >
-            <div className="search-hit__meta flex items-center gap-2 text-xs">
-              <span className="search-hit__score opacity-70">{t('knowledge.hitScore', { score: hit.score.toFixed(4) })}</span>
-              {SOURCE_KEYS.includes(hit.source as typeof SOURCE_KEYS[number]) && (
-                <span className="search-hit__source rounded bg-blue-100 px-1.5 py-0.5 text-blue-700 dark:bg-blue-900 dark:text-blue-300" data-testid={`search-hit-source-${i}`}>
-                  {t(`knowledge.hitSource.${hit.source}`)}
-                </span>
+            <label className="flex flex-col gap-1 text-xs">
+              {t('knowledge.topKPanel')}
+              <input
+                type="number" min={1} className="rounded border px-1 py-0.5" data-testid="search-topk"
+                value={topK} onChange={(e) => setTopK(Number(e.target.value) || 1)}
+              />
+            </label>
+            <label className="flex flex-col gap-1 text-xs">
+              {t('knowledge.scoreThresholdPanel')}
+              <input
+                type="text" className="rounded border px-1 py-0.5" data-testid="search-threshold"
+                placeholder="-" value={scoreThreshold} onChange={(e) => setScoreThreshold(e.target.value)}
+              />
+            </label>
+            <label className="flex items-center gap-1 text-xs">
+              <input type="checkbox" data-testid="search-ugq" checked={useGeneratedQuestions} onChange={(e) => setUseGeneratedQuestions(e.target.checked)} />
+              {t('knowledge.useGeneratedQuestionsPanel')}
+            </label>
+            <button
+              type="button" className="search-panel__run rounded border px-3 py-1 text-sm" data-testid="search-run"
+              disabled={loading} onClick={handleSearch}
+            >
+              {t('knowledge.searchRun')}
+            </button>
+            {error && <span className="search-panel__error text-xs text-red-500" data-testid="search-error">{error}</span>}
+          </div>
+        }
+        right={
+          <div className="flex min-h-0 flex-1 flex-col" data-testid="search-results">
+            <div className="flex items-center gap-2 border-b px-3 py-2 text-sm text-text-muted" data-testid="search-results-header">
+              {t('knowledge.searchResultsCount', { count: hits?.length ?? 0, defaultValue: 'TopK 命中 {{count}} 条' })}
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {(hits ?? []).map((hit, i) => {
+                const locators = describeLocators(parseLocators(hit.locators));
+                return (
+                  <button
+                    key={`${hit.chunk_id}-${i}`} type="button"
+                    className="search-hit mb-2 flex w-full flex-col gap-1 rounded border p-2 text-left"
+                    data-testid={`search-hit-${i}`}
+                    onClick={() => void handleOpenChunk(hit)}
+                  >
+                    <div className="search-hit__meta flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-medium opacity-70" data-testid={`search-hit-rank-${i}`}>#{i + 1}</span>
+                      <span className="search-hit__score opacity-70">{t('knowledge.hitScore', { score: hit.score.toFixed(4) })}</span>
+                      {SOURCE_KEYS.includes(hit.source as typeof SOURCE_KEYS[number]) && (
+                        <span className="search-hit__source rounded bg-blue-100 px-1.5 py-0.5 text-blue-700 dark:bg-blue-900 dark:text-blue-300" data-testid={`search-hit-source-${i}`}>
+                          {t(`knowledge.hitSource.${hit.source}`)}
+                        </span>
+                      )}
+                      {hit.file_name && (
+                        <span className="rounded bg-secondary px-1.5 py-0.5 text-text-secondary" data-testid={`search-hit-doc-${i}`}>
+                          {hit.file_name}
+                        </span>
+                      )}
+                      {locators && (
+                        <span className="opacity-60" data-testid={`search-hit-locators-${i}`}>{locators}</span>
+                      )}
+                    </div>
+                    <div className="search-hit__text line-clamp-3 text-sm">{hit.text}</div>
+                  </button>
+                );
+              })}
+              {hits !== null && hits.length === 0 && (
+                <div className="search-panel__empty text-sm opacity-60" data-testid="search-empty">{t('knowledge.searchNoHits')}</div>
               )}
             </div>
-            <div className="search-hit__text line-clamp-3 text-sm">{hit.text}</div>
-          </button>
-        ))}
-        {hits !== null && hits.length === 0 && (
-          <div className="search-panel__empty text-sm opacity-60" data-testid="search-empty">{t('knowledge.searchNoHits')}</div>
-        )}
-      </div>
+          </div>
+        }
+      />
       {openChunk && (
         <ChunkDetailModal chunk={openChunk} onClose={() => setOpenChunk(null)} />
       )}
-    </div>
+    </>
   );
 }
