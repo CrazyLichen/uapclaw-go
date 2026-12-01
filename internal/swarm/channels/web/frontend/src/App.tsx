@@ -57,7 +57,7 @@ import { DesignerPage } from './features/designer/components/DesignerPage';
 import { submitDesignComposer } from './features/designer/designerEntry';
 import type { CodeReviewTarget } from './features/code-mode/types';
 
-import { FEATURE_APP_UPDATER_UI, FEATURE_PERSONAL_CONTEXT_UI } from './featureFlags';
+import { FEATURE_APP_UPDATER_UI, FEATURE_CONNECTOR_MARKET_UI, FEATURE_PERSONAL_CONTEXT_UI } from './featureFlags';
 import {
   beginHistoryRestore,
   fetchHistoryCursorBatch,
@@ -615,6 +615,13 @@ function AppContent({
 
   useEffect(() => {
     if (!FEATURE_APP_UPDATER_UI && activeNav === 'updatepanel') {
+      setActiveNav('chat');
+    }
+  }, [activeNav]);
+
+  // FEATURE_CONNECTOR_MARKET_UI=false 时"扩展"不可达，误入则回落工作台
+  useEffect(() => {
+    if (!FEATURE_CONNECTOR_MARKET_UI && activeNav === 'connectorMarket') {
       setActiveNav('chat');
     }
   }, [activeNav]);
@@ -4961,7 +4968,7 @@ const showWorkspaceDivider = effectiveTeamAreaExpanded && !showConversationNotFo
             />
           </div>
         )}
-        {activeNav === 'connectorMarket' && (
+        {FEATURE_CONNECTOR_MARKET_UI && activeNav === 'connectorMarket' && (
           <div className="app-page-body">
             <div className="page-content">
               <ConnectorMarketPanel

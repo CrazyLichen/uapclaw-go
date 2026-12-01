@@ -5,7 +5,7 @@
  */
 
 import { useCallback } from 'react';
-import { FEATURE_APP_UPDATER_UI } from '../../featureFlags';
+import { FEATURE_APP_UPDATER_UI, FEATURE_CONNECTOR_MARKET_UI } from '../../featureFlags';
 import { useTranslation } from 'react-i18next';
 import './SessionSidebar.css';
 import PlusIcon from '../../assets/sidebar/plus.svg?react';
@@ -101,7 +101,8 @@ const mainNavItems: NavItem[] = [
   { key: 'agents', labelKey: 'nav.agent', icon: <AgentDesignIcon aria-hidden /> },
   { key: 'skills', labelKey: 'nav.skills', icon: <SkillDesignIcon aria-hidden /> },
   { key: 'knowledge', labelKey: 'nav.knowledge', icon: knowledgeNavIcon },
-  { key: 'connectorMarket', labelKey: 'nav.connectorMarket', icon: connectorMarketNavIcon },
+  // FEATURE_CONNECTOR_MARKET_UI=false 时不显示扩展页签（见 featureFlags.ts）
+  ...(FEATURE_CONNECTOR_MARKET_UI ? [{ key: 'connectorMarket' as MainNavKey, labelKey: 'nav.connectorMarket', icon: connectorMarketNavIcon }] : []),
   { key: 'experiments', labelKey: 'nav.experiments', icon: experimentsNavIcon },
   { key: 'personalContext', labelKey: 'nav.personalContext', icon: personalContextNavIcon },
   { key: 'settings', labelKey: 'nav.settings', icon: <SettingsIcon aria-hidden /> },

@@ -29,7 +29,7 @@ const PLATFORM_ALIASES: Record<string, FrontendPlatform | null> = {
 };
 
 const HIDDEN_NAV_ITEMS_BY_PLATFORM: Record<FrontendPlatform, readonly SidebarNavKey[]> = {
-  web: ['sessions'],
+  web: ['sessions', 'connectorMarket'],
   harmony: ['sessions', 'updatepanel', 'connectorMarket', 'experiments'],
 };
 

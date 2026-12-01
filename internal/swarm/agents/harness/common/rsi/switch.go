@@ -18,14 +18,14 @@ const RsiEnabledConfigKey = "rsi.enabled"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// RsiEnabledFromConfig 读取 rsi.enabled（缺省 false = 实验入口关闭）。
-func RsiEnabledFromConfig(cfg *configpkg.Config) bool {
-	defer func() { _ = recover() }()
-	if cfg == nil {
-		cfg = &configpkg.Config{}
+// RsiEnabledFromData 从已加载的配置数据（config.Load() 返回的 map）读取
+// rsi.enabled（缺省 false = 实验入口关闭）。
+func RsiEnabledFromData(data map[string]any) bool {
+	section, _ := data["rsi"].(map[string]any)
+	if section == nil {
+		return false
 	}
-	value := cfg.Get(RsiEnabledConfigKey)
-	enabled, _ := value.(bool)
+	enabled, _ := section["enabled"].(bool)
 	return enabled
 }
 

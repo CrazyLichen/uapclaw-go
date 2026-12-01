@@ -143,17 +143,18 @@ test('expert catalog renders inside the standard page shell and toolbar', async 
   }
 
   assert.match(markup, /class="app-page-body"/);
+  // 2026-12-01 收缩：只留"我的专家"，默认落 mine
   assert.match(
     markup,
-    /class="page-content agent-management-panel agent-management-panel--catalog"[^>]*data-testid="agent-management-panel"/,
+    /class="page-content agent-management-panel agent-management-panel--mine"[^>]*data-testid="agent-management-panel"/,
   );
   assert.match(markup, /data-testid="common-page-header"/);
   assert.match(markup, /class="page-toolbar"[^>]*data-testid="page-toolbar"/);
   // 2026-09-11 页签迁移到共享 ui/Tabs：class 变为 "tabs ..."（role=tablist 不变），
   // tab 项语义由 data-testid="agent-management-primary-tab" + data-variant 表达
   assert.match(markup, /class="tabs[^"]*"[^>]*data-testid="agent-management-primary-tabs"/);
-  assert.match(markup, /data-testid="agent-management-primary-tab"[^>]*data-variant="catalog"/);
   assert.match(markup, /data-testid="agent-management-primary-tab"[^>]*data-variant="mine"/);
+  assert.doesNotMatch(markup, /data-variant="catalog"/);
   assert.match(markup, /data-testid="agent-management-search"[^>]*class="relative flex-shrink-0"/);
 });
 
@@ -563,36 +564,16 @@ test('empty manual definitions do not synthesize an Other domain tag', () => {
   assert.doesNotMatch(agentDetailSource, /categoryOther/);
 });
 
-test('group card actions keep uninstall in the detail page and install created groups before listing', () => {
+test('local experts and groups are usable right after create/upload (install chain disabled)', () => {
+  // 2026-12-01：市场安装链路已禁用（client.ts D-1 market_unavailable），
+  // 本地创建/上传导入即生效，不再触发 installDefinition / installGroup。
   assert.doesNotMatch(groupCardSource, /onUninstall|data-variant=\{item\.installed \? 'uninstall'/);
   assert.doesNotMatch(groupCatalogSource, /onUninstall/);
   assert.match(groupDetailSource, /data-variant="uninstall"/);
-  assert.match(
-    panelSource,
-    /groupClient\.createGroup\([\s\S]*groupClient\.installGroup\(result\.id\)[\s\S]*loadGroups\('mine'\)/,
-  );
-  assert.match(panelSource, /groupClient\.importGroup\(path\)[\s\S]*groupClient\.installGroup\(result\.id\)/);
-  assert.match(panelSource, /client\.createAgent\([\s\S]*handleInstall\(id\)/);
-  assert.match(panelSource, /client\.importAgentTemplate\(path\)[\s\S]*handleInstall\(result\.id, \{ suppressInlineError: true \}\)/);
-});
-
-test('failed expert upload install rolls back the import and shows the backend error in the notice slot', () => {
-  assert.match(panelSource, /onError: \(message\) => \{ installErrorMessage = message; \}/);
-  // Only a definite backend rejection rolls the import back; uncertain
-  // outcomes (timeout/disconnect) keep the package for a manual retry.
-  assert.match(panelSource, /installFailed = outcome === 'failed';/);
-  assert.match(panelSource, /installOutcomeUnknown = outcome === 'uncertain';/);
-  assert.match(
-    panelSource,
-    /if \(installFailed\) \{[\s\S]*client\.deleteDefinition\(result\.id\)[\s\S]*\}[\s\S]*showActionNotice\(installErrorMessage \|\| t\('agentManagement\.states\.actionError'\), true\);/,
-  );
-  assert.match(
-    panelSource,
-    /\} else if \(installOutcomeUnknown\) \{\s*\n\s*showActionNotice\(t\('agentManagement\.states\.installOutcomeUnknown'\), true\);/,
-  );
-  // The canned "imported but install failed" notice is fully replaced by the
-  // raw backend error message.
-  assert.doesNotMatch(panelSource, /uploadImportedInstallFailed/);
+  assert.doesNotMatch(panelSource, /createGroup\([\s\S]{0,400}installGroup\(result\.id\)/);
+  assert.doesNotMatch(panelSource, /importGroup\(path\)[\s\S]{0,400}installGroup\(result\.id\)/);
+  assert.doesNotMatch(panelSource, /createAgent\([\s\S]{0,200}handleInstall\(id\)/);
+  assert.doesNotMatch(panelSource, /importAgentTemplate\(path\)[\s\S]{0,400}handleInstall\(result\.id/);
 });
 
 test('uncertain install errors are classified as transport failures', () => {
@@ -620,8 +601,9 @@ test('uncertain install errors are classified as transport failures', () => {
 
 test('primary management tabs retain tab semantics and chat picker enforces mode locks', () => {
   assert.match(panelSource, /<Tabs[\s\S]*ariaLabel=\{t\('agentManagement\.tabsLabel'\)\}/);
-  assert.match(panelSource, /\{ value: 'catalog', label: t\('agentManagement\.tabs\.catalog'\) \}/);
-  assert.match(panelSource, /\{ value: 'teams', label: t\('agentManagement\.tabs\.teams'\) \}/);
+  // 2026-12-01：专家广场/专家团广场页签移除，只保留"我的专家"
+  assert.doesNotMatch(panelSource, /\{ value: 'catalog', label: t\('agentManagement\.tabs\.catalog'\) \}/);
+  assert.doesNotMatch(panelSource, /\{ value: 'teams', label: t\('agentManagement\.tabs\.teams'\) \}/);
   assert.match(panelSource, /\{ value: 'mine', label: t\('agentManagement\.tabs\.mine'\) \}/);
   assert.match(
     inputAreaSource,

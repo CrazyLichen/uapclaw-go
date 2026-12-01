@@ -16,6 +16,7 @@ import NewConversationIcon from '../../assets/new_conversation.svg?react';
 import SourceManagerIcon from '../../assets/skill-panel/source-manager.svg?react';
 import RefreshIcon from '../../assets/skill-panel/refresh.svg?react';
 import { PageCard, PageHeader, PageToolbar, PageToolbarSearch, Tabs, LoadingSpinner, EmptyState } from '../ui';
+import { FEATURE_SKILL_MARKET_UI, FEATURE_SKILL_UPLOAD_UI } from '../../featureFlags';
 import { webRequest } from '../../services/webClient';
 import { SourceManagerModal } from '../../features/SourceManagerModal';
 import { SkillNetSearchModal } from '../../features/SkillNetSearchModal';
@@ -131,6 +132,8 @@ function CreateSkillMenu({
         <>
           <div className="fixed inset-0 z-40" onClick={() => onToggle(false)} />
           <div className="dropdown-menu">
+            {/* 上传本地技能入口暂隐藏：后端 /file-api/skills/upload-temp 与 skills.import_upload 未实现（404） */}
+            {!FEATURE_SKILL_UPLOAD_UI ? null : (
             <button
               onClick={onUploadLocal}
               disabled={uploadDisabled}
@@ -140,6 +143,7 @@ function CreateSkillMenu({
             >
               {t('skills.actions.uploadLocalSkill')}
             </button>
+            )}
             <button
               onClick={onDocToSkill}
               className="flex items-center w-full px-3 py-2 text-sm text-left text-text hover:bg-secondary"
@@ -174,7 +178,7 @@ export function SkillPanel({
   const { t } = useTranslation();
   // 导航与页签
   const enterpriseEdition = isEnterprise();
-  const [activeTab, setActiveTab] = useState<'my' | 'marketplace' | 'graph'>('marketplace');
+  const [activeTab, setActiveTab] = useState<'my' | 'marketplace' | 'graph'>('my');
   const [marketplaceSubView, setMarketplaceSubView] = useState<MarketplaceSubView>('list');
   const [mySkillsSubTab, setMySkillsSubTab] = useState<MySkillsSubTab>('all');
   const [marketplaceCategory, setMarketplaceCategory] = useState<(typeof MARKETPLACE_CATEGORIES)[number]>('all');
@@ -1337,7 +1341,7 @@ export function SkillPanel({
   // 企业版页签收敛后，若残留 graph 状态则回落到广场
   useEffect(() => {
     if (enterpriseEdition && activeTab === 'graph') {
-      setActiveTab('marketplace');
+      setActiveTab(FEATURE_SKILL_MARKET_UI ? 'marketplace' : 'my');
     }
   }, [enterpriseEdition, activeTab]);
 
@@ -1443,7 +1447,8 @@ export function SkillPanel({
           value={activeTab}
           onChange={handleMainTabChange}
           items={[
-            { value: 'marketplace', label: t('skills.tabs.marketplace') },
+            // FEATURE_SKILL_MARKET_UI=false：技能广场隐藏，只留我的技能 + 技能图谱
+            ...(FEATURE_SKILL_MARKET_UI ? [{ value: 'marketplace' as const, label: t('skills.tabs.marketplace') }] : []),
             { value: 'my', label: t('skills.tabs.mySkills') },
             ...(!enterpriseEdition
               ? [{ value: 'graph' as const, label: t('skills.tabs.skillGraph') }]

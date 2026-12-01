@@ -245,7 +245,8 @@ export function AgentManagementPanel({
   const client = useMemo<AgentManagementClient>(() => createAgentManagementClient(), []);
   const groupClient = useMemo<AgentGroupManagementClient>(() => createAgentGroupManagementClient(), []);
   const [state, dispatch] = useReducer(agentManagementReducer, initialAgentManagementState);
-  const [view, setView] = useState<PanelView>('catalog');
+  // 0.5.0 用户裁决：专家广场/专家团广场隐藏，只保留"我的专家"（tab 收缩，默认落"我的"）
+  const [view, setView] = useState<PanelView>('mine');
   useEffect(() => {
     onViewChange?.(view);
   }, [view, onViewChange]);
@@ -1160,8 +1161,8 @@ export function AgentManagementPanel({
           return;
         }
         const id = draft.id || deriveAgentId(draft.name);
+        // 本地专家创建即用（市场安装链路已禁用，见 client.ts D-1），不再触发安装
         await client.createAgent({ ...draft, id });
-        await handleInstall(id);
       }
       await loadCatalog();
       setEditingId(null);
@@ -1190,7 +1191,7 @@ export function AgentManagementPanel({
         ...groupDraft,
         id: groupDraft.id || deriveAgentGroupId(groupDraft.name),
       });
-      await groupClient.installGroup(result.id);
+      // 本地专家团创建即用，不再触发安装（市场安装链路已禁用）
       await loadGroups('mine');
       setGroupMineQuery('');
       setMineKind('group');
@@ -1250,31 +1251,12 @@ export function AgentManagementPanel({
       const result = kind === 'group'
         ? await groupClient.importGroup(path)
         : await client.importAgentTemplate(path);
-      let installFailed = false;
-      let installOutcomeUnknown = false;
-      let installErrorMessage = '';
+      // 上传导入即完成：安装链路已禁用（client.ts D-1），导入后直接进"我的"
       if (kind === 'group') {
-        await groupClient.installGroup(result.id);
         await loadGroups('mine');
         setMineKind('group');
         setGroupMineQuery('');
       } else {
-        const outcome = await handleInstall(result.id, {
-          suppressInlineError: true,
-          onError: (message) => { installErrorMessage = message; },
-        });
-        installFailed = outcome === 'failed';
-        installOutcomeUnknown = outcome === 'uncertain';
-        if (installFailed) {
-          // A definite install failure must fail the whole upload: roll back
-          // the just-imported package so no half-imported expert is left
-          // behind. An uncertain outcome (timeout/disconnect) keeps the
-          // import: the backend may still be installing, so deleting here
-          // could remove a working expert.
-          try {
-            await client.deleteDefinition(result.id);
-          } catch { /* best-effort rollback; keep the import for a manual retry */ }
-        }
         await loadCatalog();
         setMineKind('agent');
         setMineQuery('');
@@ -1283,16 +1265,7 @@ export function AgentManagementPanel({
       setUploadError(null);
       setGroupUploadDialogOpen(false);
       setView('mine');
-      if (installFailed) {
-        // Show the raw backend error in the same inline notice slot the
-        // success message uses, replacing the old canned "imported but
-        // install failed" text.
-        showActionNotice(installErrorMessage || t('agentManagement.states.actionError'), true);
-      } else if (installOutcomeUnknown) {
-        showActionNotice(t('agentManagement.states.installOutcomeUnknown'), true);
-      } else {
-        showActionNotice(t(kind === 'group' ? 'agentManagement.group.states.uploadSuccess' : 'agentManagement.states.uploadSuccess', { id: result.id }));
-      }
+      showActionNotice(t(kind === 'group' ? 'agentManagement.group.states.uploadSuccess' : 'agentManagement.states.uploadSuccess', { id: result.id }));
     } catch (error) {
       const message = formatActionError(error, t(kind === 'group' ? 'agentManagement.group.states.uploadError' : 'agentManagement.states.uploadError'));
       if (kind === 'group') setGroupUploadError(message);
@@ -1382,8 +1355,6 @@ export function AgentManagementPanel({
                 setView(nextView as 'catalog' | 'teams' | 'mine');
               }}
               items={[
-                { value: 'catalog', label: t('agentManagement.tabs.catalog') },
-                { value: 'teams', label: t('agentManagement.tabs.teams') },
                 { value: 'mine', label: t('agentManagement.tabs.mine') },
               ]}
 

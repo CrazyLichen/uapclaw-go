@@ -40,7 +40,13 @@ var (
 func (s *AgentServer) HandleRSIRequest(ctx context.Context, request *schema.AgentRequest) {
 	var resp *schema.AgentResponse
 	// 实验入口开关（对齐 Python gateway rsi.enabled：关→入口拒绝）。
-	if !rsi.RsiEnabledFromConfig(nil) && !rsi.EnvFallbackEnabled() {
+	// ⚠️ 必须读运行时加载的真实配置（config.Load() 的 map）：此前误传 nil
+	// 得到空配置恒判 false，导致 rsi.enabled: true 也被拒（0.5.0 回归根因）。
+	configData, cfgErr := s.config.Load()
+	if cfgErr != nil {
+		logger.Warn(rsiLogComponent).Err(cfgErr).Msg("load config for rsi switch failed")
+	}
+	if !rsi.RsiEnabledFromData(configData) && !rsi.EnvFallbackEnabled() {
 		s.writeResponse(request.RequestID, request.ChannelID, rsiErrorResponse(
 			request, "RSI 实验入口未开启", "RSI_DISABLED"))
 		return
