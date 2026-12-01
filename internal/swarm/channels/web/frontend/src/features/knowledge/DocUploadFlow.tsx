@@ -16,9 +16,11 @@ const SUPPORTED_EXTS = ['.csv', '.docx', '.gif', '.htm', '.html', '.jfif', '.jpe
 interface DocUploadFlowProps {
   kbId: string;
   onUploaded: () => void;
+  // onClose 关闭回调（31.5b：详情页上传按钮条件渲染本组件；关闭/完成时同步父级状态）
+  onClose?: () => void;
 }
 
-export function DocUploadFlow({ kbId, onUploaded }: DocUploadFlowProps) {
+export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<File | null>(null);
@@ -47,17 +49,19 @@ export function DocUploadFlow({ kbId, onUploaded }: DocUploadFlowProps) {
       setPending(null);
       setProgress(null);
       onUploaded();
+      onClose?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setProgress(null);
     }
-  }, [kbId, pending, onUploaded]);
+  }, [kbId, pending, onUploaded, onClose]);
 
   const handleCancel = useCallback(() => {
     setPending(null);
     setProgress(null);
     setError('');
-  }, []);
+    onClose?.();
+  }, [onClose]);
 
   return createPortal(
     <div

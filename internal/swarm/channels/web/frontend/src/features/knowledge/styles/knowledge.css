@@ -2,13 +2,18 @@
    主体沿用 tailwind 工具类；active 配色复用主题变量 --color-sidebar-nav-active */
 
 /* 页面底色对齐专家（agent-management-panel 同款 surface-content 白底，
-   覆盖 App.tsx chat-layout 宿主的 surface-shell 灰底） */
+   覆盖 App.tsx chat-layout 宿主的 surface-shell 灰底）。
+   31.5b：kb-detail 根不滚动（对齐技能详情骨架——滚动收敛到 detail-body，
+   返回按钮间距/贴顶行为与专家一致） */
 .page-content[data-testid='knowledge-page'],
 .page-content[data-testid='knowledge-create'],
 [data-testid='kb-detail'].knowledge-page {
   background: var(--color-surface-content);
   color: var(--color-text-primary);
-  overflow-y: auto;
+}
+
+[data-testid='kb-detail'].knowledge-page {
+  overflow-y: hidden;
 }
 
 /* 工具行两行网格对齐专家 mine 形态：行1 左 Tab / 右 筛选+搜索+创建；行2 类型筛选 chips */
