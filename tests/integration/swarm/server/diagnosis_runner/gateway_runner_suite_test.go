@@ -33,6 +33,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
@@ -105,6 +106,21 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 	}))
 	t.Cleanup(embedSrv.Close)
 
+	// rerank 端点（协议边界替身：按文档序给分，首文档最高——31.9 套件同款）
+	rerankSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Documents []string `json:"documents"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		results := make([]map[string]any, len(req.Documents))
+		for i := range req.Documents {
+			results[i] = map[string]any{"index": float64(i), "relevance_score": 1.0 - float64(i)*0.1}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	t.Cleanup(rerankSrv.Close)
+
 	// guidance LLM 端点（协议边界替身：OpenAI 兼容 /chat/completions 返回
 	// 固定判别问题 JSON；问题内容可预测 → J2 逐字段断言）
 	guidanceSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +162,10 @@ embed:
   embed_api_key: k-embed
   embed_base_url: %s
   embed_model: test-embed
+rerank:
+  api_key: k-rerank
+  base_url: %s
+  model: test-rerank
 models:
   defaults:
     - model_client_config:
@@ -155,10 +175,11 @@ models:
         api_base: %s
         verify_ssl: false
       is_default: true
-`, dataDir, embedSrv.URL, guidanceSrv.URL)
+`, dataDir, embedSrv.URL, rerankSrv.URL, guidanceSrv.URL)
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
-	// 诊断工作流组件清单（漏斗①别名面；31.9 套件 cfg.Components 同源形态）
-	wfYaml := `components:
+	// 诊断工作流配置（31.9 套件同源：轮数上限 3 + 组件清单漏斗①别名面）
+	wfYaml := `guidance_rounds_limit: 3
+components:
   - name: 推送服务
     aliases: [push]
     description: 消息推送下发链路
@@ -179,6 +200,10 @@ models:
 	// 31.9 套件同款形态）
 	d := server.DiagnosisKBDomainForTest()
 	require.NoError(t, d.UpsertSystemKBs(context.Background()))
+	// 种子灌库必须带真实 embedding client（nil 会产出空向量索引 → 检索 0 命中
+	// → 全链直达缺位 settle——2026-12-14 J1/J2 根因；31.9 套件同款）
+	emb := rembedding.NewOpenAIEmbedding(rembedding.EmbeddingConfig{
+		ModelName: "test-embed", BaseURL: embedSrv.URL, APIKey: "k-embed"})
 	seedKB := func(kbID string, seeds []common.TextChunk) {
 		if len(seeds) == 0 {
 			return
@@ -189,7 +214,7 @@ models:
 			{IndexName: fmt.Sprintf("kb_%s_chunks", kbID), IndexType: common.IndexTypeHybrid},
 			{IndexName: fmt.Sprintf("kb_%s_triples", kbID), IndexType: common.IndexTypeHybrid},
 		} {
-			ok, err := idx.BuildIndex(context.Background(), seeds, ic, nil)
+			ok, err := idx.BuildIndex(context.Background(), seeds, ic, emb)
 			require.NoError(t, err)
 			require.True(t, ok)
 		}
@@ -218,10 +243,24 @@ func (d *diagnosisEnv) sendFirst(title, desc string) []*schema.AgentResponseChun
 	return d.env.AwaitStreamEnd(rid)
 }
 
-// sendResume 恢复（answers 点卡 / 裸文本）。
+// sendResume 恢复（裸文本）。
 func (d *diagnosisEnv) sendResume(params map[string]any) []*schema.AgentResponseChunk {
 	d.t.Helper()
 	rid := d.env.Send(string(schema.ReqMethodChatSend), params, d.sess, true)
+	return d.env.AwaitStreamEnd(rid)
+}
+
+// sendPointCard 点卡恢复（前端契约形态：从上一张卡取 request_id，answers
+// 结构化列表回填 question/selected_options；source=ask_user_interrupt）。
+func (d *diagnosisEnv) sendPointCard(card map[string]any, question string, option string) []*schema.AgentResponseChunk {
+	d.t.Helper()
+	reqID, _ := card["request_id"].(string)
+	rid := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+		"answers": []any{map[string]any{
+			"question": question, "selected_options": []any{option},
+		}},
+		"source": "ask_user_interrupt", "request_id": reqID,
+	}, d.sess, true)
 	return d.env.AwaitStreamEnd(rid)
 }
 
@@ -273,7 +312,7 @@ const intentCardQuestion = "请选择出现问题的组件（可选 Other 手动
 // TestJ1_intent卡点卡恢复_单向命中_final段合法性 真实引擎全链：首提缺组件
 // → intent 卡挂起 → 点卡恢复 → 真实检索命中预置语料 → chat.final 整段含
 // 预置根因/方案（不许"看到数据就行"——逐项断言内容来源）。
-func (s *GatewayRunnerSuite) TestJ1_intent卡点卡恢复_单向命中_final段合法性() {
+func (s *GatewayRunnerSuite) TestJ1_intent卡点卡恢复_单向命中终态() {
 	seeds := []common.TextChunk{
 		tripleChunk("c-1", "doc-it-1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
 	}
@@ -283,10 +322,31 @@ func (s *GatewayRunnerSuite) TestJ1_intent卡点卡恢复_单向命中_final段�
 	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	s.Require().NotNil(askUserChunk(first), "缺组件应挂起 intent 卡")
 
-	// 点卡恢复：选组件 → 真实检索单向命中 → 方案整段提交
-	chunks := d.sendResume(map[string]any{"answers": map[string]any{intentCardQuestion: "推送服务"}})
+	// 点卡恢复：选组件 → 真实检索单向命中 → confirm 出口 → 终态
+	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	s.Require().NotNil(chunks, "恢复应有产出")
+
+	// pending 清除合法性：终态后再次首提不被单活跃拦截
+	errC := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
+	s.Nil(errC, "终态后 pending 应已清除")
+}
+
+// TestJ1b_单向命中方案final段断言 命中方案整段提交：节点自提交流
+// （EndNodeStream 完整帧 → runner 映射单条 chat.final）→ 历史落盘。
+// [31.10 偏差登记 → IMPLEMENTATION_PLAN 31.7]："先发已提交文本段再发确认卡"
+// 职责本属 ConfirmNode；缺位期由 KBSearchNode 自己发送，31.7 接回后由其代理。
+func (s *GatewayRunnerSuite) TestJ1b_单向命中方案final段断言() {
+	seeds := []common.TextChunk{
+		tripleChunk("c-1", "doc-it-1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
+	}
+	d := newDiagnosisEnv(s.T(), seeds, nil)
+
+	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
+	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
+
+	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
 	texts := chunkTexts(chunks)
-	s.Require().NotEmpty(texts, "命中方案应有 chat.final 段（整段提交）")
+	s.Require().NotEmpty(texts, "命中方案应有 chat.final 段（节点自提交流）")
 
 	// 结果合法性：方案内容必须来自预置语料（根因+方案逐项命中）
 	joined := strings.Join(texts, "\n")
@@ -317,7 +377,12 @@ func (s *GatewayRunnerSuite) TestJ2_多向引导挂起_askuser卡逐项断言() 
 	// 首提 intent 卡 → 点卡选组件 → 多向 → 判别引导挂起卡
 	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	chunks := d.sendResume(map[string]any{"answers": map[string]any{intentCardQuestion: "推送服务"}})
+	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	for i, c := range chunks {
+		if c != nil {
+			s.T().Logf("DBGJ2 chunk[%d] payload=%v", i, c.Payload)
+		}
+	}
 	card := askUserChunk(chunks)
 	s.Require().NotNil(card, "多向候选应挂起判别引导卡")
 
@@ -330,12 +395,16 @@ func (s *GatewayRunnerSuite) TestJ2_多向引导挂起_askuser卡逐项断言() 
 	s.Equal("频率", q0["header"])
 	s.Equal(false, q0["multi_select"])
 	opts, _ := q0["options"].([]any)
-	s.Require().Len(opts, 2)
+	s.Require().GreaterOrEqual(len(opts), 2)
+	// 卡面 options 契约 = {label, description}（guidance 渲染 + converter；
+	// 前端回传按 label，无 value 键）
 	o0, _ := opts[0].(map[string]any)
 	o1, _ := opts[1].(map[string]any)
 	s.Equal("偶发", o0["label"])
-	s.Equal("偶发", o0["value"])
-	s.Equal("必现", o1["value"])
+	s.Equal("必现", o1["label"])
+	// converter 内建追加 "Other" 手动填写占位（interrupt/helpers.go 契约）
+	last, _ := opts[len(opts)-1].(map[string]any)
+	s.Equal("Other", last["label"])
 
 	// 卡入历史（断线重放依据）
 	records, err := session.ReadHistoryRecords(d.sess)
@@ -359,11 +428,13 @@ func (s *GatewayRunnerSuite) TestJ3_点卡恢复_续跑至终态() {
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	s.Require().NotNil(askUserChunk(d.sendFirst("收不到消息", "发送后无响应")), "前置：intent 卡挂起")
-	s.Require().NotNil(askUserChunk(d.sendResume(map[string]any{"answers": map[string]any{intentCardQuestion: "推送服务"}})), "前置：多向引导卡挂起")
+	first := d.sendFirst("收不到消息", "发送后无响应")
+	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
+	guideCard := askUserChunk(d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务"))
+	s.Require().NotNil(guideCard, "前置：多向引导卡挂起")
 
 	// 点卡恢复（answers 契约：频率判别）
-	chunks := d.sendResume(map[string]any{"answers": map[string]any{"频率": "偶发"}})
+	chunks := d.sendPointCard(guideCard, "偶发还是必现？", "偶发")
 	s.Require().NotNil(chunks, "恢复应有产出")
 
 	// pending 清除合法性：再次首提不被单活跃拦截（无"已有进行中的诊断"错误）
@@ -398,18 +469,19 @@ func (s *GatewayRunnerSuite) TestJ5_单活跃与首提校验() {
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	s.Require().NotNil(askUserChunk(d.sendFirst("收不到消息", "发送后无响应")))
+	// 首提校验失败（title 缺失）——须在无 pending 时测（有 pending 时
+	// query 走裸文本恢复分支，不进首提校验）
+	errC2 := errorChunk(d.sendFirst("", "只有描述没标题"))
+	s.Require().NotNil(errC2)
+	s.Contains(errC2["message"], "title")
+
+	firstCard := askUserChunk(d.sendFirst("收不到消息", "发送后无响应"))
+	s.Require().NotNil(firstCard)
 
 	// 单活跃
 	errC := errorChunk(d.sendFirst("再来一单", "x"))
 	s.Require().NotNil(errC)
 	s.Contains(errC["message"], "已有进行中的诊断")
-
-	// 首提校验失败（title 缺失）——pending 活跃下 query 走恢复，先清态再测
-	d.sendResume(map[string]any{"answers": map[string]any{intentCardQuestion: "推送服务"}})
-	errC2 := errorChunk(d.sendFirst("", "只有描述没标题"))
-	s.Require().NotNil(errC2)
-	s.Contains(errC2["message"], "title")
 }
 
 // TestJ6_断线重弹_历史增量重放 挂起后重连读历史 → 最新 ask_user 记录可重弹卡

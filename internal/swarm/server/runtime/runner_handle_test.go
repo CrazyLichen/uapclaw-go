@@ -143,13 +143,19 @@ func TestHandleSend_点卡恢复(t *testing.T) {
 	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"title": "t", "query": "d"}))
 	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
-		map[string]any{"answers": map[string]any{"频率": "偶发"}}))
+		map[string]any{
+			"answers": []any{map[string]any{
+				"question": "频率", "selected_options": []any{"偶发"},
+			}},
+			"source": "ask_user_interrupt", "request_id": "intent_node",
+		}))
 
-	// 恢复输入 = InteractiveInput，RawInputs = {"answers": {...}} 包裹形态
-	// （31.9 I2 实证：intent ExtractUserAnswer 形态②按 answers 键解包）
+	// 恢复输入 = 主链归一化产物：UserInputs[交互ID] = {"answers": {...}} 包裹
+	// （buildInteractiveInputFromAnswers AskUserRail 分支；形态①②包裹统一）
 	ii, ok := ff.lastIn.(*interaction.InteractiveInput)
 	require.True(t, ok)
-	assert.Equal(t, map[string]any{"answers": map[string]any{"频率": "偶发"}}, ii.RawInputs)
+	assert.Equal(t, map[string]any{"answers": map[string]any{"频率": "偶发"}},
+		ii.UserInputs["intent_node"])
 
 	// 终态段下行 + pending 清除
 	assert.Equal(t, "chat.final", sink.events[len(sink.events)-1]["event_type"])

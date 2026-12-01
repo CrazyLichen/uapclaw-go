@@ -66,7 +66,9 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 
 	// 终组件：settle 以 batch End 占位（缺位出口直达；31.8 SettleNode 替换组件本体，
 	// confirm/agent 真节点入图后经其汇入）
-	endCfg, err := flow.NewEndConfig("completed")
+	// 模板引用 proposal 输入变量（End comp outputs = {"response": 方案整段}
+	// → 非流式 Invoke Result 平铺 → runner 映射单条 chat.final）
+	endCfg, err := flow.NewEndConfig("{{response}}")
 	if err != nil {
 		return nil, fmt.Errorf("diagnosis assembly: end config: %w", err)
 	}
@@ -74,7 +76,13 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	if err != nil {
 		return nil, fmt.Errorf("diagnosis assembly: end comp: %w", err)
 	}
-	w.SetEndComp(NodeSettle, endComp, nil, nil, nil, nil, "batch", nil)
+	// settle 输入映射：proposal 经终组件 outputs 平铺 → workflow_final 帧
+	//（31.10 偏差登记 → IMPLEMENTATION_PLAN 31.7：方案段流出口缺位期由
+	// End 占位承载 proposal 键；31.7 ConfirmNode 接回后"先发文本段再发确认卡"
+	// 由其代理，节点侧 WriteStream 自提交随之移除）
+	w.SetEndComp(NodeSettle, endComp, map[string]any{
+		"response": "${" + NodeKBSearchHistory + ".proposal}",
+	}, nil, nil, nil, "batch", nil)
 
 	// 边（spec §4.2）
 	w.AddConnection([]string{"start"}, NodeIntent)

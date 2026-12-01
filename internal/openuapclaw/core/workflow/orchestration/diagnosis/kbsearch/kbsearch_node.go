@@ -117,6 +117,13 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				Str("scope", string(scope)).
 				Int("hit_docs", len(st.HitDocIDs)).
 				Msg("kbsearch single hit, submitting proposal")
+			// 方案整段出口（31.10 集成实证定案）：outputs.proposal 经 settle
+			// 终组件 inputs 映射（End 模板 {{response}} 渲染）平铺进非流式
+			// Invoke Result → runner 映射单条 chat.final。[31.10 偏差登记 →
+			// IMPLEMENTATION_PLAN 31.7] "先发已提交文本段再发确认卡"职责本属
+			// ConfirmNode；缺位期由 settle 占位承载，31.7 接回后由其代理发送。
+			// [已删] 节点 WriteStream 自提交——非流式 Invoke 丢弃 stream chunks
+			// （workflow.go:379-383 双结果形态实证），帧不到 Result，无效出口。
 			return map[string]any{
 				"action":          ActionOutConfirm,
 				"diagnosis_state": st,

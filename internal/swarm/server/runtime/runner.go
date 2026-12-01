@@ -93,6 +93,20 @@ func (r *DiagnosisRunner) SessionFor(sessionID string) interfaces.SessionFacade 
 // 节点提交帧 → 一条完整 chat.final；__interaction__ 帧 → 通用转换链按类型映射；
 // delta/中间帧一律吞掉（每段恰好一条 final）。
 func (r *DiagnosisRunner) ConsumeWorkflowOutput(out *workflowbase.WorkflowOutput) []emittedEvent {
+	// 双形态：INPUT_REQUIRED → []stream.Schema（挂起帧流）；COMPLETED →
+	// workflowGetOutputs(endCompID) map（终组件 outputs 平铺——非流式 Invoke
+	// 的 stream chunks 被丢弃，workflow.go:379-383 双结果形态）。
+	if m, ok := out.Result.(map[string]any); ok {
+		if resp, has := m["response"]; has {
+			if text, isStr := resp.(string); isStr && text != "" {
+				return []emittedEvent{{
+					EventType: "chat.final",
+					Payload:   map[string]any{"event_type": "chat.final", "content": text},
+				}}
+			}
+		}
+		return nil
+	}
 	chunks, _ := out.Result.([]stream.Schema)
 	return consumeWorkflowChunkStream(schemaSliceToAny(chunks))
 }
@@ -187,20 +201,32 @@ func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID
 	return r.consumeAndPersist(ctx, requestID, channelID, sessionID, sess, outAny)
 }
 
-// buildInteractiveInput 恢复输入构造。
-// [实施偏差 D-31.10-2] 原计划按 react 桥 buildInteractiveInput 以 UserInputs
-// 绑定组件 ID 寻址；31.5/31.9 引擎集成实证：workflow 节点交互恢复投递走
-// RawInputs（workflow_state InteractiveInputKey，读后即清）——UserInputs 队列
-// 在同节点多轮挂起下与消费游标错位（31.5 实测）。故点卡与裸文本统一
-// RawInputs 形态（answers map / 文本串），ComponentID 保留在 pending 态供
-// 卡面寻址与排障。回收条件：引擎恢复投递支持组件绑定寻址时切回 UserInputs。
+// buildInteractiveInput 恢复输入构造（一比一复用 chat 模式点卡主链）：
+//
+//	点卡：params["answers"] 为前端契约结构化列表（[{question, selected_options,
+//	  custom_input}]）+ source/request_id/interrupt_id（卡面携带）→
+//	  buildInteractiveInputFromAnswers（build_inputs.go，chat.resume 同款编排）
+//	  → ii.Update(交互ID, 归一化答案) 节点信箱绑定——信箱键=卡面交互 ID
+//	  （转换链 request_id=InteractionOutput.ID=节点 executable ID）。
+//	裸文本：NewInteractiveInput(text) RawInputs——workflow_state 全局
+//	  InteractiveInputKey（31.5/31.9 集成实证通道），特征并入由图内归并。
+//	[2026-12-14 定位纪要] 此前"UserInputs 队列不消费"判断有误：打点实证队列
+//	  读写均通，重问根因是对照实验答案为裸 map——ExtractUserAnswer 形态②解包
+//	  失败整串 fmt 兜底 → AliasMatch 不中 → Extras 并入 → Component 仍空 →
+//	  重问。引擎读取侧无缺陷。
 func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 	pending *diagstate.DiagnosisPendingState) (*interaction.InteractiveInput, error) {
 	switch diagstate.ClassifySendInput(params) {
 	case diagstate.SendKindAnswers:
-		// 点卡主链形态（31.9 I2 实证）：RawInputs = {"answers": {...}} 包裹——
-		// intent ExtractUserAnswer 形态②按 answers 键解包；裸 map 解析为空
-		// → 归并空 → 节点重问（2026-12-14 集成实证）
+		answers, _ := params["answers"].([]any)
+		requestID, _ := params["request_id"].(string)
+		source, _ := params["source"].(string)
+		interruptID, _ := params["interrupt_id"].(string)
+		if ii := buildInteractiveInputFromAnswers(requestID, answers, source, interruptID); ii != nil {
+			return ii, nil
+		}
+		// 结构化解析失败（无 request_id 等寻址键）→ 回落 answers 包裹形态
+		// （intent ExtractUserAnswer 形态②解包；31.9 I2 同款）
 		return interaction.NewInteractiveInput(map[string]any{"answers": params["answers"]})
 	default:
 		return interaction.NewInteractiveInput(diagStrOf(params["query"]))
@@ -310,6 +336,7 @@ func consumeWorkflowChunkStream(chunks []any) []emittedEvent {
 			continue
 		}
 		if os.Type == constants.EndNodeStream {
+			// 节点提交块（流式 Invoke 形态；非流式见 ConsumeWorkflowOutput map 分支）
 			if ev := mapNodeCommitChunk(os); ev != nil {
 				events = append(events, *ev)
 			}
