@@ -1,5 +1,26 @@
-/* knowledge 页签样式（30.7；30.9c 反馈①改版：侧栏移除，改顶部 Tab+类型筛选）；
+/* knowledge 页签样式（30.7；30.10 对齐专家页形态）；
    主体沿用 tailwind 工具类；active 配色复用主题变量 --color-sidebar-nav-active */
+
+/* 页面底色对齐专家（agent-management-panel 同款 surface-content 白底，
+   覆盖 App.tsx chat-layout 宿主的 surface-shell 灰底） */
+.page-content[data-testid='knowledge-page'],
+.page-content[data-testid='knowledge-create'] {
+  background: var(--color-surface-content);
+  color: var(--color-text-primary);
+  overflow-y: auto;
+}
+
+/* 工具行两行网格对齐专家 mine 形态：行1 左 Tab / 右 筛选+搜索+创建；行2 类型筛选 chips */
+.knowledge-page .page-toolbar.knowledge-page-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  row-gap: 12px;
+}
+
+.knowledge-page .page-toolbar.knowledge-page-toolbar .knowledge-toolbar-actions {
+  justify-self: end;
+}
 
 .knowledge-type-filter__item--active {
   background: var(--color-sidebar-nav-active);

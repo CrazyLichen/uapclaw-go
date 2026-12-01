@@ -24,39 +24,38 @@ export function KBListContent({
   kbs, statistics, onOpen, onTogglePin, onEditKB, onDeleteKB, onCreate,
 }: KBListContentProps) {
   const { t } = useTranslation();
+  if (kbs.length === 0) {
+    return (
+      <EmptyState id="kb-empty" text={t('knowledge.emptyCreate')}>
+        <button
+          type="button"
+          className="h-[28px] w-[96px] rounded-full border border-[var(--color-button-border)] bg-card text-[12px] text-text"
+          data-testid="kb-create-empty"
+          onClick={onCreate}
+        >
+          {t('knowledge.createKB')}
+        </button>
+      </EmptyState>
+    );
+  }
   return (
-    <div className="kb-list flex-1 flex flex-col min-h-0" data-testid="kb-list">
-      {kbs.length === 0 ? (
-        <EmptyState id="kb-empty" text={t('knowledge.emptyCreate')}>
-          <button
-            type="button"
-            className="h-[28px] w-[96px] rounded-full border border-[var(--color-button-border)] bg-card text-[12px] text-text"
-            data-testid="kb-create-empty"
-            onClick={onCreate}
-          >
-            {t('knowledge.createKB')}
-          </button>
-        </EmptyState>
-      ) : (
-        <div className="card-grid-auto flex-1 overflow-y-auto px-4 pb-4" data-testid="kb-list-grid">
-          {/* 30.10 卡片大小对齐专家：card-grid-auto（minmax(360px,1fr) + 16px gap，index.css 全站统一） */}
-          {kbs.map(kb => {
-            const st = statistics.get(kb.id);
-            return (
-              <KBCard
-                key={kb.id}
-                kb={kb}
-                docCount={st?.doc_count ?? 0}
-                chunkCount={st?.chunk_count ?? 0}
-                onOpen={onOpen}
-                onTogglePin={onTogglePin}
-                onEdit={onEditKB}
-                onDelete={onDeleteKB}
-              />
-            );
-          })}
-        </div>
-      )}
+    // 30.10 卡片大小对齐专家：card-grid-auto（minmax(360px,1fr) + 16px gap，index.css 全站统一）
+    <div className="card-grid-auto" data-testid="kb-list-grid">
+      {kbs.map(kb => {
+        const st = statistics.get(kb.id);
+        return (
+          <KBCard
+            key={kb.id}
+            kb={kb}
+            docCount={st?.doc_count ?? 0}
+            chunkCount={st?.chunk_count ?? 0}
+            onOpen={onOpen}
+            onTogglePin={onTogglePin}
+            onEdit={onEditKB}
+            onDelete={onDeleteKB}
+          />
+        );
+      })}
     </div>
   );
 }

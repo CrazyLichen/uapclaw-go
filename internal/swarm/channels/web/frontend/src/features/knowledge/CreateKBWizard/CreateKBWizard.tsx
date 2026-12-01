@@ -135,7 +135,8 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
 
   if (!open) return null;
   return (
-    <div className="kb-wizard" data-testid="kb-wizard">
+    // flex 撑满宿主（page-content），form-page-layout height:100% 才能生效 → body 区可滚动
+    <div className="kb-wizard flex min-h-0 flex-1 flex-col" data-testid="kb-wizard">
       <FormPageLayout
         onBack={onClose}
         title={t('knowledge.wizard.title')}
