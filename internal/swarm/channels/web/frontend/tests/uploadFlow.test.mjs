@@ -27,7 +27,7 @@ function fakeApi(calls) {
       return { upload_id: 'u1', resolved_path: '/ws/kb_uploads/u1/a.bin' };
     },
     async uploadChunk(p) {
-      calls.push({ method: 'kb.file.upload_chunk', params: { upload_id: p.upload_id, resolved_path: p.resolved_path, data: p.data } });
+      calls.push({ method: 'kb.file.upload_chunk', params: { upload_id: p.upload_id, target_rel_path: p.target_rel_path, resolved_path: p.resolved_path, data: p.data } });
       if (failOnChunk === calls.filter((c) => c.method === 'kb.file.upload_chunk').length - 1) throw new Error('chunk fail');
     },
     async completeUpload(uploadId) {
@@ -59,6 +59,7 @@ test('uploadFile 全链：init → 顺序分帧 → complete，帧大小 64KB', 
   assert.equal(chunkCalls.length, 3);
   // 30.5 数据面协议：每帧带 resolved_path（槽位落盘路径）+ data（base64）
   assert.deepEqual(chunkCalls.map((c) => c.params.resolved_path), Array(3).fill('/ws/kb_uploads/u1/a.bin'));
+  assert.deepEqual(chunkCalls.map((c) => c.params.target_rel_path), Array(3).fill('kb_uploads/u1/a.bin'));
   assert.ok(chunkCalls.every((c) => typeof c.params.data === 'string'));
   // 帧内容与源字节一致
   assert.equal(Buffer.from(chunkCalls[2].params.data, 'base64').length, 10);

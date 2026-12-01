@@ -88,7 +88,7 @@ test('30.8 doc/task/upload/download/search 方法名与参数组装逐一断言'
   await api.deleteDoc('d1');
   await api.batchDeleteDocs(['d1']);
   await api.initUpload({ kb_id: 'k1', file_name: 'a.pdf', size: 3, file_hash: 'h' });
-  await api.uploadChunk({ upload_id: 'u', resolved_path: 'rp', data: 'AA==' });
+  await api.uploadChunk({ upload_id: 'u', target_rel_path: 'kb_uploads/u/a.pdf', resolved_path: 'rp', data: 'AA==' });
   await api.completeUpload('u');
   await api.cancelUpload('u');
   await api.downloadChunk({ path: 'p', offset: 0, limit: 100 });
@@ -102,7 +102,7 @@ test('30.8 doc/task/upload/download/search 方法名与参数组装逐一断言'
     { method: 'kb.doc.delete', params: { id: 'd1' } },
     { method: 'kb.doc.batch_delete', params: { ids: ['d1'] } },
     { method: 'kb.doc.upload', params: { kb_id: 'k1', file_name: 'a.pdf', size: 3, file_hash: 'h' } },
-    { method: 'kb.file.upload_chunk', params: { upload_id: 'u', resolved_path: 'rp', data: 'AA==' } },
+    { method: 'kb.file.upload_chunk', params: { upload_id: 'u', target_rel_path: 'kb_uploads/u/a.pdf', resolved_path: 'rp', data: 'AA==' } },
     { method: 'kb.file.upload_complete', params: { upload_id: 'u' } },
     { method: 'kb.doc.cancel_upload', params: { upload_id: 'u' } },
     { method: 'kb.doc.download', params: { path: 'p', offset: 0, limit: 100 } },
