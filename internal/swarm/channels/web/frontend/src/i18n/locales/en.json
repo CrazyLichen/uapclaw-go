@@ -5890,22 +5890,22 @@
       "next": "Next",
       "submit": "Create",
       "createFailed": "Failed to create knowledge base",
-      "chromaRuntimeError": "Failed to create knowledge base: Chroma runtime library unavailable. It auto-downloads when online; on offline machines place chroma_shim.dll (Windows) next to this program and restart, or switch the KB store provider to sqlite."
+      "chromaRuntimeError": "Failed to create knowledge base: Chroma runtime library unavailable. It auto-downloads when online; on offline machines place chroma_shim.dll (Windows) next to this program and restart, or switch the KB store provider to sqlite.",
+      "embeddingModelLabel": "Embedding model (prefilled from global config, editable)",
+      "embeddingBaseUrlLabel": "Embedding API base URL",
+      "embeddingApiKeyLabel": "Embedding API key",
+      "chunkSizeLabel": "Chunk size (max characters per chunk)",
+      "chunkOverlapLabel": "Chunk overlap (shared characters between chunks)",
+      "previewHint": "Simulated chunking with current parameters, one item per chunk; preview refreshes when size/overlap change",
+      "previewFailed": "Chunk preview failed, please check parameters",
+      "chunkIndex": "Chunk {{index}} · {{length}} chars",
+      "enhanceModelLabel": "Enhance model (empty = default)",
+      "enhanceQuestionCountLabel": "Questions per chunk (default 3, max 10)",
+      "enhanceQuestionCountHint": "Number of questions generated per chunk during enhance, used for generated-question recall"
     },
     "pageTitle": "Knowledge Bases",
     "pageSubtitle": "Create and manage knowledge bases with unified parsing, chunking, embedding and retrieval settings",
     "typeDocumentDesc": "Chunk and index documents for vector/hybrid retrieval — best for Q&A over materials",
-    "typeGraphDesc": "Extract entities and relations into a knowledge graph — best for multi-hop queries",
-    "embeddingModelLabel": "Embedding model (prefilled from global config, editable)",
-    "embeddingBaseUrlLabel": "Embedding API base URL",
-    "embeddingApiKeyLabel": "Embedding API key",
-    "chunkSizeLabel": "Chunk size (max characters per chunk)",
-    "chunkOverlapLabel": "Chunk overlap (shared characters between chunks)",
-    "previewHint": "Simulated chunking with current parameters, one item per chunk; preview refreshes when size/overlap change",
-    "previewFailed": "Chunk preview failed, please check parameters",
-    "chunkIndex": "Chunk {{index}} · {{length}} chars",
-    "enhanceModelLabel": "Enhance model (empty = default)",
-    "enhanceQuestionCountLabel": "Questions per chunk (default 3, max 10)",
-    "enhanceQuestionCountHint": "Number of questions generated per chunk during enhance, used for generated-question recall"
+    "typeGraphDesc": "Extract entities and relations into a knowledge graph — best for multi-hop queries"
   }
 }

@@ -2,7 +2,7 @@
 // 形态——PageHeader 标题介绍 + 顶部 Tab（全部/最近更新）+ 类型筛选 chips + 卡片网格）
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { PageHeader, Tabs } from '../../components/ui';
+import { Button, PageHeader, PageToolbarSearch, Tabs } from '../../components/ui';
 import { filterKnowledgeByType, filterKnowledgeList, searchKnowledgeList, sortKnowledgeList } from './knowledgePresentation';
 import type { KBListItem, KnowledgeSortKey, KnowledgeTypeFilter, KnowledgeView } from './knowledgePresentation';
 import { kbAdminApi } from './api/kbAdminApi';
@@ -136,35 +136,66 @@ export function KnowledgePage() {
     <div className="knowledge-page flex flex-1 flex-col min-h-0" data-testid="knowledge-page">
       <div className="page-shell flex-none">
         <PageHeader title={t('knowledge.pageTitle')} subtitle={t('knowledge.pageSubtitle')} />
-        <Tabs
-          role="tablist"
-          ariaLabel={t('knowledge.pageTitle')}
-          wrapperTestId="knowledge-primary-tabs"
-          itemTestId="knowledge-primary-tab"
-          className="page-tabs"
-          value={view}
-          onChange={(v) => setView(v as KnowledgeView)}
-          items={[
-            { value: 'all', label: t('knowledge.viewAll') },
-            { value: 'recent', label: t('knowledge.viewRecent') },
-          ]}
-        />
-        {/* 30.9c 反馈①：库类型筛选 chips（仅"全部" Tab 展示） */}
-        {view === 'all' && (
-          <div className="knowledge-type-filter mt-2 flex gap-2 text-sm" data-testid="knowledge-type-filter">
-            {(['all', 'document', 'graph'] as const).map(tp => (
-              <button
-                key={tp}
-                type="button"
-                className={`knowledge-type-filter__item rounded-full border px-3 py-1${typeFilter === tp ? ' knowledge-type-filter__item--active border-blue-500 text-blue-600' : ' opacity-70'}`}
-                data-testid={`knowledge-type-filter-${tp}`}
-                onClick={() => setTypeFilter(tp)}
-              >
-                {tp === 'all' ? t('knowledge.viewAll') : t(tp === 'graph' ? 'knowledge.typeGraph' : 'knowledge.typeDocument')}
-              </button>
-            ))}
+        {/* 30.10 布局对齐：工具行对齐专家管理页——Tab/筛选居左，搜索/排序/创建居右 */}
+        <div className="page-toolbar" data-testid="knowledge-page-toolbar">
+          <div className="flex items-center gap-4">
+            <Tabs
+              role="tablist"
+              ariaLabel={t('knowledge.pageTitle')}
+              wrapperTestId="knowledge-primary-tabs"
+              itemTestId="knowledge-primary-tab"
+              className="page-tabs"
+              value={view}
+              onChange={(v) => setView(v as KnowledgeView)}
+              items={[
+                { value: 'all', label: t('knowledge.viewAll') },
+                { value: 'recent', label: t('knowledge.viewRecent') },
+              ]}
+            />
+            {/* 库类型筛选 chips（仅"全部" Tab 展示） */}
+            {view === 'all' && (
+              <div className="knowledge-type-filter flex gap-2 text-sm" data-testid="knowledge-type-filter">
+                {(['all', 'document', 'graph'] as const).map(tp => (
+                  <button
+                    key={tp}
+                    type="button"
+                    className={`knowledge-type-filter__item rounded-full border px-3 py-1${typeFilter === tp ? ' knowledge-type-filter__item--active border-blue-500 text-blue-600' : ' opacity-70'}`}
+                    data-testid={`knowledge-type-filter-${tp}`}
+                    onClick={() => setTypeFilter(tp)}
+                  >
+                    {tp === 'all' ? t('knowledge.viewAll') : t(tp === 'graph' ? 'knowledge.typeGraph' : 'knowledge.typeDocument')}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        )}
+          <div className="knowledge-toolbar-actions flex items-center gap-2" data-testid="knowledge-toolbar-actions">
+            <PageToolbarSearch
+              wrapperTestId="knowledge-search"
+              inputTestId="kb-search"
+              name="knowledge-search"
+              autoComplete="off"
+              aria-label={t('knowledge.searchPlaceholder')}
+              placeholder={t('knowledge.searchPlaceholder')}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onClear={() => setSearchQuery('')}
+            />
+            <select
+              className="kb-list__sort rounded-md border px-2 py-1.5 text-sm"
+              data-testid="kb-sort"
+              value={sortKey}
+              onChange={(e) => setSortKey(e.target.value as KnowledgeSortKey)}
+            >
+              <option value="updated_at">{t('knowledge.sortUpdated')}</option>
+              <option value="created_at">{t('knowledge.sortCreated')}</option>
+              <option value="name">{t('knowledge.sortName')}</option>
+            </select>
+            <Button variant="primary" size="sm" data-testid="kb-create" onClick={() => setWizardOpen(true)}>
+              {t('knowledge.createKB')}
+            </Button>
+          </div>
+        </div>
       </div>
       {kbs === null ? (
         <div className="flex-1" data-testid="kb-loading" />
@@ -172,15 +203,10 @@ export function KnowledgePage() {
         <KBListContent
           kbs={visible}
           statistics={statistics}
-          searchQuery={searchQuery}
-          sortKey={sortKey}
-          onSearchChange={setSearchQuery}
-          onSortChange={setSortKey}
           onOpen={setDetailKBId}
           onTogglePin={handleTogglePin}
           onEditKB={handleEditKB}
           onDeleteKB={handleDeleteKB}
-          onCreate={() => setWizardOpen(true)}
         />
       )}
       <CreateKBWizard

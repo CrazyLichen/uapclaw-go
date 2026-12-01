@@ -5887,22 +5887,22 @@
       "next": "下一步",
       "submit": "创建",
       "createFailed": "创建知识库失败",
-      "chromaRuntimeError": "创建知识库失败：Chroma 运行库不可用。联网环境下会自动下载运行库；离线机器请将 chroma_shim.dll（Windows）放到本程序目录后重启，或将知识库存储改为 sqlite。"
+      "chromaRuntimeError": "创建知识库失败：Chroma 运行库不可用。联网环境下会自动下载运行库；离线机器请将 chroma_shim.dll（Windows）放到本程序目录后重启，或将知识库存储改为 sqlite。",
+      "embeddingModelLabel": "Embedding 模型（已从全局配置预填，可修改）",
+      "embeddingBaseUrlLabel": "Embedding API 地址",
+      "embeddingApiKeyLabel": "Embedding API Key",
+      "chunkSizeLabel": "块大小（每块最大字符数）",
+      "chunkOverlapLabel": "块重叠（相邻块重复字符数）",
+      "previewHint": "按当前参数模拟切分，每块一条；调整块大小/重叠后预览自动刷新",
+      "previewFailed": "切分预览失败，请检查参数",
+      "chunkIndex": "第 {{index}} 块 · {{length}} 字",
+      "enhanceModelLabel": "增强模型（留空用默认）",
+      "enhanceQuestionCountLabel": "每块生成问题数（默认 3，上限 10）",
+      "enhanceQuestionCountHint": "解析增强时每块生成的问题条数，用于生成问题召回"
     },
     "pageTitle": "知识库管理",
     "pageSubtitle": "创建并管理知识库，统一配置文档解析、分块、向量模型与检索索引",
     "typeDocumentDesc": "以文档为单位切分入库，支持向量/混合检索，适合资料问答",
-    "typeGraphDesc": "抽取实体与关系构建知识图谱，适合多跳关联查询",
-    "embeddingModelLabel": "Embedding 模型（已从全局配置预填，可修改）",
-    "embeddingBaseUrlLabel": "Embedding API 地址",
-    "embeddingApiKeyLabel": "Embedding API Key",
-    "chunkSizeLabel": "块大小（每块最大字符数）",
-    "chunkOverlapLabel": "块重叠（相邻块重复字符数）",
-    "previewHint": "按当前参数模拟切分，每块一条；调整块大小/重叠后预览自动刷新",
-    "previewFailed": "切分预览失败，请检查参数",
-    "chunkIndex": "第 {{index}} 块 · {{length}} 字",
-    "enhanceModelLabel": "增强模型（留空用默认）",
-    "enhanceQuestionCountLabel": "每块生成问题数（默认 3，上限 10）",
-    "enhanceQuestionCountHint": "解析增强时每块生成的问题条数，用于生成问题召回"
+    "typeGraphDesc": "抽取实体与关系构建知识图谱，适合多跳关联查询"
   }
 }
