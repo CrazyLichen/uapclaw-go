@@ -11,6 +11,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
@@ -163,4 +164,59 @@ func TestConsumeStream_顺序_文本段先于卡(t *testing.T) {
 	require.Len(t, evs, 2)
 	assert.Equal(t, "chat.final", evs[0].EventType, "已提交文本段先发")
 	assert.Equal(t, "chat.ask_user_question", evs[1].EventType, "卡后发")
+}
+
+// ──────────────────────────── 31.7 confirm 拦截与拆除 ────────────────────────────
+
+// confirmInteractFrame confirm 挂起交互帧（confirm_node.go InteractWithResult 产出形态）
+func confirmInteractFrame() stream.OutputSchema {
+	return stream.OutputSchema{
+		Type:  interaction.InteractionType,
+		Index: 0,
+		Payload: interaction.InteractionOutput{ID: "confirm",
+			Value: map[string]any{"component": "diagnosis_confirm",
+				"questions": []map[string]any{{"question": "问题解决了吗？", "type": "plain"}}}},
+	}
+}
+
+// TestConsumeWorkflowOutput_ConfirmIntercepted 工单模式拦截：结论段 chat.final
+// 外发、diagnosis_confirm 交互帧吞掉（spec 31.7 §3）。
+func TestConsumeWorkflowOutput_ConfirmIntercepted(t *testing.T) {
+	r := &DiagnosisRunner{}
+	out := &workflowbase.WorkflowOutput{
+		Result: []stream.Schema{
+			stream.OutputSchema{Type: constants.EndNodeStream, Index: 0,
+				Payload: map[string]any{"response": "方案A全文"}},
+			confirmInteractFrame(),
+		},
+		State: workflowbase.WorkflowExecutionStateInputRequired,
+	}
+	events := r.ConsumeWorkflowOutput(out)
+	require.Len(t, events, 1)
+	assert.Equal(t, "chat.final", events[0].EventType)
+	assert.Equal(t, "方案A全文", events[0].Payload["content"])
+}
+
+// TestExtractPending_ConfirmFrame confirm 帧的 pending 提取：ComponentID 切至
+// confirm 节点（寻址锚点，spec 31.7 §7）。
+func TestExtractPending_ConfirmFrame(t *testing.T) {
+	r := &DiagnosisRunner{}
+	out := &workflowbase.WorkflowOutput{
+		Result: []stream.Schema{confirmInteractFrame()},
+		State:  workflowbase.WorkflowExecutionStateInputRequired,
+	}
+	p := r.extractPending(out)
+	require.NotNil(t, p)
+	assert.Equal(t, "confirm", p.ComponentID)
+}
+
+// TestConsumeWorkflowOutput_CompletedNoText 终态 map 形态不再外发文本（map 平铺
+// 分支拆除——spec 31.7 §8 拆除 3，防 confirm 结论重复 chat.final）。
+func TestConsumeWorkflowOutput_CompletedNoText(t *testing.T) {
+	r := &DiagnosisRunner{}
+	out := &workflowbase.WorkflowOutput{
+		Result: map[string]any{"response": "残留方案段"},
+		State:  workflowbase.WorkflowExecutionStateCompleted,
+	}
+	assert.Empty(t, r.ConsumeWorkflowOutput(out))
 }

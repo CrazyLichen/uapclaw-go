@@ -11,6 +11,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sessionstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/interrupt"
@@ -96,17 +97,9 @@ func (r *DiagnosisRunner) ConsumeWorkflowOutput(out *workflowbase.WorkflowOutput
 	// 双形态：INPUT_REQUIRED → []stream.Schema（挂起帧流）；COMPLETED →
 	// workflowGetOutputs(endCompID) map（终组件 outputs 平铺——非流式 Invoke
 	// 的 stream chunks 被丢弃，workflow.go:379-383 双结果形态）。
-	if m, ok := out.Result.(map[string]any); ok {
-		if resp, has := m["response"]; has {
-			if text, isStr := resp.(string); isStr && text != "" {
-				return []emittedEvent{{
-					EventType: "chat.final",
-					Payload:   map[string]any{"event_type": "chat.final", "content": text},
-				}}
-			}
-		}
-		return nil
-	}
+	// [31.7 拆除 3] 终态 map 分支不再外发文本——方案段流出口由 ConfirmNode
+	// WriteStream 代理（settle 占位 inputs 置 nil），保留平铺会把 confirm 已
+	// 流出的结论再发一遍（重复 chat.final，spec 31.7 §8）。
 	chunks, _ := out.Result.([]stream.Schema)
 	return consumeWorkflowChunkStream(schemaSliceToAny(chunks))
 }
@@ -271,6 +264,24 @@ func (r *DiagnosisRunner) consumeAndPersist(ctx context.Context, requestID, chan
 // extractPending 从挂起输出提取 pending 态（首个 __interaction__ 帧：
 // ComponentID = 交互 ID（节点寻址锚点），InteractionType = 转换链事件类型）。
 func (r *DiagnosisRunner) extractPending(out *workflowbase.WorkflowOutput) *diagstate.DiagnosisPendingState {
+	// [31.7] confirm 帧优先：工单模式下该帧被拦截（事件面无 ask_user 事件），
+	// 必须从原始 Result 块直接提取——pending 链不断，寻址锚点切至 confirm 节点。
+	if chunks, ok := out.Result.([]stream.Schema); ok {
+		for _, c := range chunks {
+			os, isSchema := c.(stream.OutputSchema)
+			if !isSchema || os.Type != interaction.InteractionType {
+				continue
+			}
+			pm := serverutils.PayloadToMap(os.Payload)
+			if vm, ok := pm["value"].(map[string]any); ok && vm["component"] == confirm.ComponentMarker {
+				return &diagstate.DiagnosisPendingState{
+					InteractionPayload: vm,
+					ComponentID:        diagStrOf(pm["id"]),
+					InteractionType:    "chat.ask_user_question",
+				}
+			}
+		}
+	}
 	for _, ev := range r.ConsumeWorkflowOutput(out) {
 		if ev.EventType == "chat.ask_user_question" {
 			return &diagstate.DiagnosisPendingState{
@@ -345,7 +356,9 @@ func consumeWorkflowChunkStream(chunks []any) []emittedEvent {
 			continue // trace/delta/未知中间帧：吞掉
 		}
 		if os.Type == interaction.InteractionType {
-			events = append(events, mapInteractionChunk(os.Payload))
+			if ev := mapInteractionChunk(os.Payload); ev != nil {
+				events = append(events, *ev)
+			}
 			continue
 		}
 		if os.Type == constants.EndNodeStream {
@@ -360,16 +373,25 @@ func consumeWorkflowChunkStream(chunks []any) []emittedEvent {
 	return events
 }
 
-// mapInteractionChunk __interaction__ 帧 → 通用转换链分发。
+// mapInteractionChunk __interaction__ 帧 → 通用转换链分发（nil = 吞帧不外发）。
 // payload 经 PayloadToMap 桥接为 map（InteractionOutput 对象/JSON 往返 map 双形态）；
 // converter 契约 = interactions 列表（ParseInteractionPayload 内部已包列表）。
-func mapInteractionChunk(payload any) emittedEvent {
+func mapInteractionChunk(payload any) *emittedEvent {
 	m := serverutils.PayloadToMap(payload)
 	if m == nil {
-		return emittedEvent{EventType: "chat.error", Payload: map[string]any{
+		return &emittedEvent{EventType: "chat.error", Payload: map[string]any{
 			"event_type": "chat.error",
 			"message":    "诊断交互帧 payload 无法桥接",
 		}}
+	}
+	// [31.7] 工单模式拦截（spec 31.7 §3）：confirm 卡不推送给工单 UI——
+	// 结论段已由 EndNodeStream 帧先行 chat.final；聊天桥按 payload questions
+	// 形态零改动渲染（识别键与本标记无关）。
+	if vm, ok := m["value"].(map[string]any); ok && vm["component"] == confirm.ComponentMarker {
+		logger.Info(logComponentRunner).
+			Str("interaction_id", fmt.Sprint(m["id"])).
+			Msg("confirm interaction intercepted for ticket mode")
+		return nil
 	}
 	// 通用转换链：activate_confirm → harness.activate_interaction；
 	// ask_user（结构化/plain/permission）→ chat.ask_user_question；
@@ -381,12 +403,12 @@ func mapInteractionChunk(payload any) emittedEvent {
 		logger.Warn(logComponentRunner).
 			Str("interaction_id", fmt.Sprint(m["id"])).
 			Msg("diagnosis graph produced unrecognized interaction type")
-		return emittedEvent{EventType: "chat.error", Payload: map[string]any{
+		return &emittedEvent{EventType: "chat.error", Payload: map[string]any{
 			"event_type": "chat.error",
 			"message":    "诊断图产生未识别的交互类型",
 		}}
 	}
-	return emittedEvent{EventType: eventType, Payload: event}
+	return &emittedEvent{EventType: eventType, Payload: event}
 }
 
 // ──────────────────────────── pending 存取 ────────────────────────────
