@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -9,7 +10,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sessionstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/interrupt"
@@ -22,12 +22,32 @@ const logComponentRunner = logger.ComponentAgentServer
 
 // DiagnosisRunner 诊断模式 runner（31.10 三单元之一：协议适配 + 恢复执行 +
 // 流式聚合；只懂帧/协议，不懂诊断业务语义——语义判定收 state 包纯函数）。
-// 消费 workflow 原始 chunk 流不经 adapter；产出经 emit 缝（Task 4 编排注入
-// ChunkWriter 实现）推 E2A 下行，gateway 纯透传。
+// 消费 workflow 原始 chunk 流不经 adapter；产出经 sink 缝（server 侧适配注入
+// writeChunk/历史追加，runtime 不得反向 import server——server 已 import runtime）
+// 推 E2A 下行，gateway 纯透传。
 type DiagnosisRunner struct {
-	// workflowRef 诊断工作流图引用（AssembleDiagnosisWorkflow 产出；可重入：
-	// 跨 Invoke 恢复须重建实例，装配函数每次调用产新图）
-	workflowRef *workflow.Workflow
+	// assemble 图实例工厂（可重入：跨 Invoke 恢复须重建实例——31.9 集成实证
+	// 复用实例会命中节点交互缓存旧应答；AssembleDiagnosisWorkflow 每调用产新图）
+	assemble func() (workflowInvoker, error)
+	// sink 下行发送缝（Task 5 装配注入；nil 时仅翻译不发送，供纯函数级测试）
+	sink EventSink
+	// seq chunk 序号自增（同请求内递增）
+	seq int
+}
+
+// workflowInvoker 图执行缝（真实链 = *workflow.Workflow.Invoke；替身只落注入缝）。
+type workflowInvoker interface {
+	Invoke(ctx context.Context, inputs any, sess interfaces.SessionFacade,
+		modelContext any, kwargs map[string]any) (any, error)
+}
+
+// EventSink runner 下行发送缝（依赖倒置：runtime 不得 import server；
+// AgentServer 侧 Task 5 接线适配 writeChunk/历史追加）。
+type EventSink interface {
+	// WriteChunk E2A chunk 下行（AgentServer.writeChunk 适配）
+	WriteChunk(requestID, channelID string, payload map[string]any, sequence int, isStream bool) bool
+	// AppendHistory 追加历史记录（断线重放兜底源，Task 6 细化白名单）
+	AppendHistory(record map[string]any)
 }
 
 // emittedEvent runner 翻译产物（纯判定结果；下行发送与历史追加由编排层落）。
@@ -41,9 +61,9 @@ type emittedEvent struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// NewDiagnosisRunner 构造 runner。
-func NewDiagnosisRunner(wf *workflow.Workflow) *DiagnosisRunner {
-	return &DiagnosisRunner{workflowRef: wf}
+// NewDiagnosisRunner 构造 runner（assemble：图实例工厂；sink：下行发送缝）。
+func NewDiagnosisRunner(assemble func() (workflowInvoker, error), sink EventSink) *DiagnosisRunner {
+	return &DiagnosisRunner{assemble: assemble, sink: sink}
 }
 
 // ConsumeWorkflowOutput 消费一轮 Invoke 产出的 chunk 流（协议适配主入口）：
@@ -54,7 +74,167 @@ func (r *DiagnosisRunner) ConsumeWorkflowOutput(out *workflowbase.WorkflowOutput
 	return consumeWorkflowChunkStream(schemaSliceToAny(chunks))
 }
 
+// HandleSend chat.send 分流入口（envelope 层 Task 5 接线调用）。
+//
+//	首提（title 非空）：pending 活跃 → 单活跃提示帧；否则 ProblemInput 平铺
+//	  Invoke → chunk 流翻译下行 → 挂起态 Save。
+//	点卡（answers）：pending 缺失 → "没有进行中的诊断"提示；否则 UserInputs
+//	  绑定组件恢复（buildInteractiveInput 同构）→ Invoke → 下行 → 终态 Clear。
+//	裸文本（query）：pending 缺失 → 提示；否则 RawInputs 形态恢复（特征并入
+//	  由图内归并，31.4 引导归并语义）。
+//
+// Python 对应物：AgentWebSocketServer._handle_message 诊断分支（域 31 新增）。
+func (r *DiagnosisRunner) HandleSend(ctx context.Context, requestID, channelID string,
+	sess interfaces.SessionFacade, params map[string]any) error {
+	pending := r.loadDiagnosisPending(sess)
+	switch diagstate.ClassifySendInput(params) {
+	case diagstate.SendKindFirstSubmit:
+		if pending != nil {
+			return r.emitOnly(ctx, requestID, channelID, "chat.error", "已有进行中的诊断，请先回应挂起卡片或补充特征")
+		}
+		return r.invokeFirst(ctx, requestID, channelID, sess, params)
+	case diagstate.SendKindAnswers, diagstate.SendKindFreeText:
+		if pending == nil {
+			return r.emitOnly(ctx, requestID, channelID, "chat.error", "没有进行中的诊断，请重新提交问题（title + 描述）")
+		}
+		return r.invokeResume(ctx, requestID, channelID, sess, pending, params)
+	default:
+		return r.emitOnly(ctx, requestID, channelID, "chat.error", "chat.send 载荷为空，无法识别意图")
+	}
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// emitOnly 只下行一条提示/错误帧（不 Invoke、不动 pending）。
+func (r *DiagnosisRunner) emitOnly(_ context.Context, requestID, channelID, eventType, message string) error {
+	r.emit(requestID, channelID, emittedEvent{
+		EventType: eventType,
+		Payload:   map[string]any{"event_type": eventType, "message": message},
+	})
+	return nil
+}
+
+// invokeFirst 首提：ProblemInput 校验 → Invoke 平铺 → 翻译下行 → 挂起 Save。
+func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID string,
+	sess interfaces.SessionFacade, params map[string]any) error {
+	in := diagstate.ProblemInput{
+		Title:       diagStrOf(params["title"]),
+		Description: diagStrOf(params["query"]),
+		ProblemID:   diagStrOf(params["problem_id"]),
+	}
+	if err := in.Validate(); err != nil {
+		return r.emitOnly(ctx, requestID, channelID, "chat.error", err.Error())
+	}
+	wf, err := r.assemble()
+	if err != nil {
+		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断工作流装配失败："+err.Error())
+	}
+	outAny, err := wf.Invoke(ctx, map[string]any{
+		"title": in.Title, "description": in.Description,
+	}, sess, nil, nil)
+	if err != nil {
+		logger.Error(logComponentRunner).Err(err).
+			Str("request_id", requestID).
+			Msg("diagnosis first invoke failed")
+		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断执行失败："+err.Error())
+	}
+	return r.consumeAndPersist(ctx, requestID, channelID, sess, outAny)
+}
+
+// invokeResume 恢复：buildInteractiveInput 同构寻址（点卡 UserInputs 绑定
+// 组件 ID / 裸文本 RawInputs）→ Invoke → 下行 → 终态 Clear。
+func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID string,
+	sess interfaces.SessionFacade, pending *diagstate.DiagnosisPendingState, params map[string]any) error {
+	ii, err := r.buildInteractiveInput(params, pending)
+	if err != nil {
+		return r.emitOnly(ctx, requestID, channelID, "chat.error", "恢复输入构造失败："+err.Error())
+	}
+	wf, err := r.assemble()
+	if err != nil {
+		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断工作流装配失败："+err.Error())
+	}
+	outAny, err := wf.Invoke(ctx, ii, sess, nil, nil)
+	if err != nil {
+		logger.Error(logComponentRunner).Err(err).
+			Str("request_id", requestID).
+			Str("component_id", pending.ComponentID).
+			Msg("diagnosis resume invoke failed")
+		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断恢复执行失败："+err.Error())
+	}
+	return r.consumeAndPersist(ctx, requestID, channelID, sess, outAny)
+}
+
+// buildInteractiveInput 恢复输入构造（react 桥 buildInteractiveInput 同构语义：
+// 点卡 → InteractiveInput.Update(组件 ID, answers) 绑定寻址；裸文本 →
+// NewInteractiveInput(text) RawInputs——特征并入由图内归并，31.4 语义）。
+func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
+	pending *diagstate.DiagnosisPendingState) (*interaction.InteractiveInput, error) {
+	switch diagstate.ClassifySendInput(params) {
+	case diagstate.SendKindAnswers:
+		ii, err := interaction.NewInteractiveInput()
+		if err != nil {
+			return nil, err
+		}
+		// 组件 ID 缺失 fallback：react 桥取现有首个值——诊断 pending 必有 ID，
+		// 仍按 react 同款兜底（空 ID 时 Update 允许空串，与 Python 一致）
+		compID := pending.ComponentID
+		return ii, ii.Update(compID, params["answers"])
+	default:
+		return interaction.NewInteractiveInput(diagStrOf(params["query"]))
+	}
+}
+
+// consumeAndPersist 翻译下行 + 挂起态落 session state（终态清 pending）。
+func (r *DiagnosisRunner) consumeAndPersist(ctx context.Context, requestID, channelID string,
+	sess interfaces.SessionFacade, outAny any) error {
+	out, ok := outAny.(*workflowbase.WorkflowOutput)
+	if !ok {
+		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断执行返回形态异常")
+	}
+	events := r.ConsumeWorkflowOutput(out)
+	for _, ev := range events {
+		r.emit(requestID, channelID, ev)
+	}
+	if out.State == workflowbase.WorkflowExecutionStateInputRequired {
+		if p := r.extractPending(out); p != nil {
+			r.saveDiagnosisPending(sess, p)
+		}
+		return nil
+	}
+	// 终态（completed/closed/abandoned）：挂起态清除
+	r.clearDiagnosisPending(sess)
+	return nil
+}
+
+// extractPending 从挂起输出提取 pending 态（首个 __interaction__ 帧：
+// ComponentID = 交互 ID（节点寻址锚点），InteractionType = 转换链事件类型）。
+func (r *DiagnosisRunner) extractPending(out *workflowbase.WorkflowOutput) *diagstate.DiagnosisPendingState {
+	for _, ev := range r.ConsumeWorkflowOutput(out) {
+		if ev.EventType == "chat.ask_user_question" {
+			return &diagstate.DiagnosisPendingState{
+				InteractionPayload: ev.Payload,
+				ComponentID:        diagStrOf(ev.Payload["request_id"]),
+				InteractionType:    ev.EventType,
+			}
+		}
+	}
+	return nil
+}
+
+// emit 下行发送（sink nil 时跳过——纯判定测试形态）。
+func (r *DiagnosisRunner) emit(requestID, channelID string, ev emittedEvent) {
+	if r.sink == nil {
+		return
+	}
+	r.seq++
+	r.sink.WriteChunk(requestID, channelID, ev.Payload, r.seq, true)
+}
+
+// diagStrOf any → string 安全提取（agent_manager_rsi.go 既有 strOf，此处独立命名）。
+func diagStrOf(v any) string {
+	s, _ := v.(string)
+	return s
+}
 
 // schemaSliceToAny []stream.Schema → []any（映射纯函数收 any 切片，便于表驱动单测）。
 func schemaSliceToAny(chunks []stream.Schema) []any {
