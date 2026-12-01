@@ -337,7 +337,15 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 		"project.get_cron_sessions",
 		"project.pinned_sessions",
 	} {
-		wc.registerMethod(m, configForwardToAgent(wc, agentClient, m), false)
+		forwarder := configForwardToAgent(wc, agentClient, m)
+		if m == "project.list" {
+			// Python app_web_handlers.py:3164：_project_list 开头 ensure_lifecycle_watch
+			forwarder = func(ws wsSender, reqID string, params map[string]any, sessionID string) {
+				wc.EnsureLifecycleWatch()
+				forwarder(ws, reqID, params, sessionID)
+			}
+		}
+		wc.registerMethod(m, forwarder, false)
 	}
 
 	// ─── 会话控制面（Python app_web_handlers.py:5694 _session_pin——
@@ -459,6 +467,11 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 	// Python: app_web_handlers.py:5692-5693（两个都是 proxy_unary_request 薄代理）
 	wc.registerMethod("session.rename", sessionProxyForward(wc, agentClient, "session.rename"), false)
 	wc.registerMethod("session.plan_status", sessionProxyForward(wc, agentClient, "session.plan_status"), false)
+
+	// ─── 会话生命周期（lifecycle 对齐批） ───
+	// Python: app_web_handlers.py:5713 register_lifecycle_handlers(channel,
+	// resolve_client, resolve_cron)——on_session_deleted 未传（nil no-op）。
+	RegisterLifecycleHandlers(wc, func() *routing.AgentClient { return agentClient }, nil)
 
 	// ─── 原生文件选择（B1b-6） ───
 	// Python: app_web_handlers.py:3948-3990（path.select_files/select_directory 是薄代理，不在本期）

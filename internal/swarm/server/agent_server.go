@@ -23,6 +23,7 @@ import (
 	personalcontext "github.com/uapclaw/uapclaw-go/internal/swarm/server/personal_context"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session/archive"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	"path/filepath"
 )
@@ -68,6 +69,9 @@ type AgentServer struct {
 	// agentConfigService Agent 配置 CRUD 服务
 	// Python: self._agent_config_service = AgentConfigService(workspace_dir)
 	agentConfigService *runtime.AgentConfigService
+	// archiveService 会话归档/删除生命周期服务（Python agent_ws_server.py:1724
+	// SessionArchiveService(self._execution_runtime())；handle_lifecycle.go 消费）
+	archiveService *archive.Service
 	// sessionStreamTasks 流式任务登记表（sessionID → 当前流任务 entry）
 	// 存 entry 指针而非裸 cancel：收尾需要按身份判定「槽里还是不是我」
 	sessionStreamTasks map[string]*streamTaskEntry
@@ -182,6 +186,10 @@ func NewAgentServer(cfg *config.Config, transport transport.AgentTransport) *Age
 	// delete）都要经它。Python service.py:403-409 由 __init__ 自造；Go 侧依赖方向相反
 	// （provisioner 的依赖在 server 层），故改为构造后注入。
 	server.agentRuntime.SetSessionProvisioner(server.provisioner)
+	// 会话生命周期服务装配（Python agent_ws_server.py:1724-1725
+	// SessionArchiveService(self._execution_runtime()) + preparation.register；
+	// StartRecovery 在 Start 中启动，Close 在 Stop 中调用）。
+	server.archiveService = server.AssembleArchiveService()
 	// 进程级心跳服务注入（Python agent_ws_server.py:1334 set_heartbeat_service）。
 	// 服务体（HeartbeatRailRuntime）⤴️15.20——装配点保留、暂传 nil（buildctx
 	// Get 返回 nil，member_rails 心跳门控走既有跳过路径）。
@@ -242,6 +250,10 @@ func (s *AgentServer) Start(ctx context.Context) error {
 				Msg("personal_context best-effort start failed")
 		}
 	}()
+
+	// 归档服务启动恢复（Python agent_ws_server.py:1725
+	// preparation.register("archive", start_recovery)——重启后恢复未完成 finalizer）
+	go s.archiveService.StartRecovery(context.Background())
 
 	// 注入默认 SendPush 到 adapter 包，避免 adapter→server→adapter 循环依赖
 	adapter.SetDefaultSendPushFunc(s.SendPush)
@@ -365,6 +377,12 @@ func (s *AgentServer) Stop() error {
 
 	// 3. 停止调度器（对齐 Python agent_ws_server.py L732）
 	s.stopScheduler()
+
+	// 3b. 关闭归档服务（Python agent_ws_server.py:2248-2251
+	// self._archive_service.close()——等在途 finalizer 收尾）
+	if s.archiveService != nil {
+		s.archiveService.Close()
+	}
 
 	// 4. 取消所有 team 流式任务（对齐 Python agent_ws_server.py L737）
 	s.cancelAllTeamStreamTasks()

@@ -1,6 +1,7 @@
 package lifecycle
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,6 +34,15 @@ var (
 
 // Error 实现 error 接口。
 func (e *LifecycleError) Error() string { return e.Message }
+
+// AsLifecycleError 从错误链中提取 *LifecycleError；非 lifecycle 错误返回 nil。
+func AsLifecycleError(err error) *LifecycleError {
+	var lcErr *LifecycleError
+	if errors.As(err, &lcErr) {
+		return lcErr
+	}
+	return nil
+}
 
 // GetAgentSessionsDir 会话根目录。
 // Python: lifecycle.py get_agent_sessions_dir → utils.get_agent_sessions_dir()

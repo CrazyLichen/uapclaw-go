@@ -47,6 +47,8 @@ type WebChannel struct {
 	clientsMu sync.RWMutex
 	// methodHandlers RPC 方法注册表（对齐 Python WebChannel._method_handlers）
 	methodHandlers map[string]methodHandler
+	// lifecycleRegistry lifecycle 注册面（watch 触发点用；未注册时 nil）
+	lifecycleRegistry *lifecycleHandlerRegistry
 	// localOnlyMethods 仅本地处理、不转发 Agent 的方法集（对齐 _local_only_methods）
 	localOnlyMethods map[string]bool
 	// methodsMu 保护 methodHandlers / localOnlyMethods
@@ -654,6 +656,15 @@ func (wc *WebChannel) sendResponse(ws wsSender, reqID string, ok bool, payload m
 	}
 	if err := ws.WriteJSON(frame); err != nil {
 		logger.Warn(logComponent).Err(err).Str("req_id", reqID).Msg("写 res 帧失败")
+	}
+}
+
+// sendEventTo 向单条连接发送事件帧（lifecycle handler 定向事件用，
+// Python channel.send_event 对应物；broadcastEvent 的单连接版）。
+func (wc *WebChannel) sendEventTo(ws wsSender, event string, payload map[string]any) {
+	frame := map[string]any{"type": "event", "event": event, "payload": payload}
+	if err := ws.WriteJSON(frame); err != nil {
+		logger.Warn(logComponent).Err(err).Str("event", event).Msg("写 event 帧失败")
 	}
 }
 

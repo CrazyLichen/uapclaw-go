@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session/archive"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -294,9 +296,9 @@ func TestHandleSessionDelete_缺少SessionID(t *testing.T) {
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionDelete,
 		json.RawMessage(`{}`))
 
-	resp, err := s.handleSessionDelete(context.Background(), req)
-	if err != nil {
-		t.Fatalf("handleSessionDelete 返回错误: %v", err)
+	resp, consumed := s.HandleLifecycleRequest(req)
+	if !consumed {
+		t.Fatal("session.delete 应被 lifecycle 分发消费")
 	}
 	if resp.OK {
 		t.Error("resp.OK 应为 false")
@@ -304,7 +306,8 @@ func TestHandleSessionDelete_缺少SessionID(t *testing.T) {
 }
 
 // TestHandleSessionDelete_会话不存在 验证目录不存在时返回 NOT_FOUND。
-// Python: session_dir.exists() 守卫（agent_ws_server.py L1537-1544）。
+// Python: lifecycle service.session → NOT_FOUND（agent_ws_server.py:6224
+// LifecycleError → results 单条 {code,error}）。
 func TestHandleSessionDelete_会话不存在(t *testing.T) {
 	_, s, cleanup := setupTestSessionsDir(t)
 	defer cleanup()
@@ -312,9 +315,9 @@ func TestHandleSessionDelete_会话不存在(t *testing.T) {
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionDelete,
 		json.RawMessage(`{"session_id": "no_such_session"}`))
 
-	resp, err := s.handleSessionDelete(context.Background(), req)
-	if err != nil {
-		t.Fatalf("handleSessionDelete 返回错误: %v", err)
+	resp, consumed := s.HandleLifecycleRequest(req)
+	if !consumed {
+		t.Fatal("session.delete 应被 lifecycle 分发消费")
 	}
 	if resp.OK {
 		t.Error("resp.OK 应为 false")
@@ -338,9 +341,9 @@ func TestHandleSessionDelete_空SessionID空白字符(t *testing.T) {
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionDelete,
 		json.RawMessage(`{"session_id": "   "}`))
 
-	resp, err := s.handleSessionDelete(context.Background(), req)
-	if err != nil {
-		t.Fatalf("handleSessionDelete 返回错误: %v", err)
+	resp, consumed := s.HandleLifecycleRequest(req)
+	if !consumed {
+		t.Fatal("session.delete 应被 lifecycle 分发消费")
 	}
 	if resp.OK {
 		t.Error("resp.OK 应为 false")
@@ -657,10 +660,11 @@ func TestHandleSessionSwitch_无会话标识报错(t *testing.T) {
 	}
 }
 
-// TestHandleSessionDelete_七阶段事务成功 校验删除走 provisioner。
-// 10.3.28c：原「正常删除」用例改写——删除改为七阶段事务，
-// 成功后目录删除 + 元数据缓存清理 + plan 状态重置。
-func TestHandleSessionDelete_七阶段事务成功(t *testing.T) {
+// TestHandleSessionDelete_lifecycle异步受理 校验删除走 archive.Service 异步受理。
+// Python: _handle_lifecycle_request session.* 分支（agent_ws_server.py:6197-6231）——
+// 单条 delete 成功 payload = {session_id, project_id, accepted?, finalizing?, stop_pending?}；
+// 物理删除由后台 finalizer 经 runtime.DeleteSession 完成。
+func TestHandleSessionDelete_lifecycle异步受理(t *testing.T) {
 	sessionsDir, s, cleanup := setupTestSessionsDir(t)
 	defer cleanup()
 
@@ -669,18 +673,35 @@ func TestHandleSessionDelete_七阶段事务成功(t *testing.T) {
 		"mode":       "agent.plan",
 		"channel_id": "web",
 	})
+	// 注入桩 runtime：finalizer 调 DeleteSession 时删目录。
+	s.archiveService = archive.NewService(&stubArchiveRuntime{
+		deleteFn: func(ctx context.Context, channelID, sessionID string) error {
+			return os.RemoveAll(filepath.Join(sessionsDir, sessionID))
+		},
+	}, "test-owner")
 
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionDelete,
 		json.RawMessage(`{"session_id": "sess_del"}`))
-	resp, err := s.handleSessionDelete(context.Background(), req)
-	if err != nil {
-		t.Fatalf("不应返回 error: %v", err)
+	resp, consumed := s.HandleLifecycleRequest(req)
+	if !consumed {
+		t.Fatal("session.delete 应被 lifecycle 分发消费")
 	}
 	if !resp.OK {
 		t.Fatalf("resp.OK 应为 true，实际 payload=%v", resp.Payload)
 	}
-	if _, statErr := os.Stat(filepath.Join(sessionsDir, "sess_del")); !os.IsNotExist(statErr) {
-		t.Fatal("会话目录应已被删除")
+	if resp.Payload["session_id"] != "sess_del" {
+		t.Errorf("payload.session_id = %v, want sess_del", resp.Payload["session_id"])
+	}
+	// 物理删除由后台 finalizer 完成：轮询等待目录消失。
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, statErr := os.Stat(filepath.Join(sessionsDir, "sess_del")); os.IsNotExist(statErr) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("finalizer 未在 3s 内删除会话目录")
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -691,9 +712,9 @@ func TestHandleSessionDelete_目录不存在报NOT_FOUND(t *testing.T) {
 
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionDelete,
 		json.RawMessage(`{"session_id": "not_exist"}`))
-	resp, err := s.handleSessionDelete(context.Background(), req)
-	if err != nil {
-		t.Fatalf("不应返回 error: %v", err)
+	resp, consumed := s.HandleLifecycleRequest(req)
+	if !consumed {
+		t.Fatal("session.delete 应被 lifecycle 分发消费")
 	}
 	if resp.OK {
 		t.Fatal("目录不存在应失败")
@@ -702,4 +723,14 @@ func TestHandleSessionDelete_目录不存在报NOT_FOUND(t *testing.T) {
 	if payload["code"] != "NOT_FOUND" {
 		t.Fatalf("code = %v, want NOT_FOUND", payload["code"])
 	}
+}
+
+// stubArchiveRuntime archive.Service 测试桩：DeleteSession 行为可注入。
+type stubArchiveRuntime struct {
+	deleteFn func(ctx context.Context, channelID, sessionID string) error
+}
+
+// DeleteSession 实现 archive.SessionRuntime。
+func (s *stubArchiveRuntime) DeleteSession(ctx context.Context, channelID, sessionID string) error {
+	return s.deleteFn(ctx, channelID, sessionID)
 }

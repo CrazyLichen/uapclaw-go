@@ -9,11 +9,13 @@ import (
 // （27.4 新增 14 个配置面板方法 + 27.8 媒体/文件域十常量 + 27-A B2 workspace 四常量：192；
 // 2026-11-27 +10：session.assets+项目控制面 → 203（+1 session.pin）；+20：扩展设备管理 → 223；
 // 24.3 +26：personal_context → 249；领域三十 30.1 +35：kb.* 方法族 → 284；
-// 30.8 -1：kb.task.subscribe 摘除（偏差登记：提交请求自动登记渠道）→ 286）
+// 30.8 -1：kb.task.subscribe 摘除（偏差登记：提交请求自动登记渠道）→ 286；
+// lifecycle +7：session.archive/unarchive/archived.list、project.sessions.archive/delete_archived、
+// cron.sessions.delete、project.lifecycle（web lifecycle 对齐批）→ 293）
 func TestAllReqMethods(t *testing.T) {
 	methods := AllReqMethods()
-	if len(methods) != 286 {
-		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 286", len(methods))
+	if len(methods) != 293 {
+		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 293", len(methods))
 	}
 
 	// 验证无重复
@@ -194,6 +196,13 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 		{ReqMethodSessionRewindAndRestore, "session.rewind_and_restore"},
 		{ReqMethodSessionRewindContext, "session.rewind_context"},
 		{ReqMethodSessionRestoreFiles, "session.restore_files"},
+		{ReqMethodSessionArchive, "session.archive"},
+		{ReqMethodSessionUnarchive, "session.unarchive"},
+		{ReqMethodSessionArchivedList, "session.archived.list"},
+		{ReqMethodProjectSessionsArchive, "project.sessions.archive"},
+		{ReqMethodProjectSessionsDeleteArchived, "project.sessions.delete_archived"},
+		{ReqMethodCronSessionsDelete, "cron.sessions.delete"},
+		{ReqMethodProjectLifecycle, "project.lifecycle"},
 		{ReqMethodHistoryGet, "history.get"},
 		{ReqMethodHistoryListTurns, "history.list_turns"},
 		{ReqMethodTeamDelete, "team.delete"},
@@ -321,9 +330,9 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 			t.Errorf("常量值 = %q, want %q", tt.got, tt.want)
 		}
 	}
-	// 验证测试覆盖全部 151 个常量（149 + 10.7.2 新增 2）
-	if len(tests) != 151 {
-		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 149", len(tests))
+	// 验证测试覆盖全部 158 个常量（151 + lifecycle 对齐批新增 7）
+	if len(tests) != 158 {
+		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 158", len(tests))
 	}
 }
 

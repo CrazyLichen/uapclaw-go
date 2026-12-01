@@ -137,6 +137,23 @@ const (
 	// ReqMethodSessionRestoreFiles 恢复会话文件
 	ReqMethodSessionRestoreFiles ReqMethod = "session.restore_files"
 
+	// ─── 会话生命周期（lifecycle_handlers.py / _handle_lifecycle_request）───
+
+	// ReqMethodSessionArchive 归档会话（Python SESSION_ARCHIVE，agent_ws_server.py:6110）
+	ReqMethodSessionArchive ReqMethod = "session.archive"
+	// ReqMethodSessionUnarchive 取消归档（Python SESSION_UNARCHIVE）
+	ReqMethodSessionUnarchive ReqMethod = "session.unarchive"
+	// ReqMethodSessionArchivedList 归档会话列表（Python SESSION_ARCHIVED_LIST）
+	ReqMethodSessionArchivedList ReqMethod = "session.archived.list"
+	// ReqMethodProjectSessionsArchive 项目下批量归档会话（Python PROJECT_SESSIONS_ARCHIVE）
+	ReqMethodProjectSessionsArchive ReqMethod = "project.sessions.archive"
+	// ReqMethodProjectSessionsDeleteArchived 项目下批量删除已归档会话（Python PROJECT_SESSIONS_DELETE_ARCHIVED）
+	ReqMethodProjectSessionsDeleteArchived ReqMethod = "project.sessions.delete_archived"
+	// ReqMethodCronSessionsDelete 删除某 cron 的全部会话（Python CRON_SESSIONS_DELETE，agent_ws_server.py:6114）
+	ReqMethodCronSessionsDelete ReqMethod = "cron.sessions.delete"
+	// ReqMethodProjectLifecycle 项目生命周期快照/事件（Python PROJECT_LIFECYCLE，watch 轮询数据源）
+	ReqMethodProjectLifecycle ReqMethod = "project.lifecycle"
+
 	// ReqMethodProactiveTick 触发一次主动推荐 tick
 	// Python: ReqMethod.PROACTIVE_TICK（server/dispatch.py:157 映射到 handlers/ops.py）
 	ReqMethodProactiveTick ReqMethod = "proactive.tick"
@@ -1022,6 +1039,13 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodKBFileUploadChunk,
 		ReqMethodKBFileUploadComplete,
 		ReqMethodKBDocCancelUpload,
+		ReqMethodSessionArchive,
+		ReqMethodSessionUnarchive,
+		ReqMethodSessionArchivedList,
+		ReqMethodProjectSessionsArchive,
+		ReqMethodProjectSessionsDeleteArchived,
+		ReqMethodCronSessionsDelete,
+		ReqMethodProjectLifecycle,
 	}
 }
 

@@ -16,6 +16,7 @@
 //	├── doc.go              # 包文档
 //	├── web_connect.go      # WebChannel 核心（WS 服务端 + 连接管理 + 两层消息架构）
 //	├── app_web_handlers.go # 全部 RPC handler + 注册 + 配置写入 + 内存采集
+//	├── web_lifecycle_handlers.go # lifecycle WS 注册面（6 方法转发 + 事件派生 + watch 补投递）
 //	├── web_http_routes.go      # 27-A B2：/api/v1 CORE 路由 + envelope + 三分发通道（unary/stream/history）
 //	├── http_routes_mapped.go   # 27-A B2：mapped 路由表全量（130 行）+ catalog + 校验
 //	├── web_http_dispatch.go    # 27-A B2：HTTP 分发面（回环信任边界 + Message 构造）

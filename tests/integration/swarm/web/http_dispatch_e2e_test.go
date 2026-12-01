@@ -192,11 +192,13 @@ func (s *HTTPDispatchE2ESuite) TestHTTP全链会话多轮() {
 	s.Require().Equal(200, iStatus)
 	s.Require().True(iBody["ok"].(bool))
 
-	// ⑥ delete：session.delete 无 gateway/server handler（27.6 下游缺口）→
-	// 裁决 1 预定义 METHOD_NOT_FOUND 404 envelope
+	// ⑥ delete：session.delete 经 mapped 路由落 lifecycle 分发（lifecycle
+	// 对齐批接线后可用），回 200 envelope + ok=true + payload 含 session_id
 	dStatus, dBody := s.requestJSON("DELETE", base+"/api/v1/sessions/"+sid, nil)
-	s.Require().Equal(404, dStatus)
-	s.Require().Equal("METHOD_NOT_FOUND", dBody["error"].(map[string]any)["code"])
+	s.Require().Equal(200, dStatus)
+	s.Require().True(dBody["ok"].(bool))
+	dPayload := dBody["data"].(map[string]any)
+	s.Require().Equal(sid, dPayload["session_id"])
 }
 
 // TestHTTP断开后台续跑_结果落历史 HTTP unary chat.send 发出后客户端立即断开：
@@ -335,6 +337,64 @@ func (s *HTTPDispatchE2ESuite) TestHTTPVerifiedDownload全链() {
 	s.Require().NoError(rerr3)
 	defer func() { _ = resp3.Body.Close() }()
 	s.Require().Equal(400, resp3.StatusCode)
+}
+
+// ──────────────────────────── lifecycle 归档链 ────────────────────────────
+
+// TestHTTP会话生命周期链 archive → archived.list → unarchive → delete_archived
+// 全链（lifecycle 对齐批：mapped 路由 → 注册表 → AgentServer lifecycle 分发）。
+func (s *HTTPDispatchE2ESuite) TestHTTP会话生命周期链() {
+	base := s.baseURL()
+
+	// ① 建两个会话
+	sid1 := s.makeLifecycleSession("lc_a")
+	sid2 := s.makeLifecycleSession("lc_b")
+
+	// ② 批量归档（session.archive，body.session_ids）
+	aStatus, aBody := s.postJSON(base+"/api/v1/sessions/actions/archive",
+		[]byte(`{"session_ids":["`+sid1+`","`+sid2+`"]}`))
+	s.Require().Equal(200, aStatus)
+	s.Require().True(aBody["ok"].(bool), "archive 应成功: %v", aBody)
+
+	// ③ 归档列表应含两会话
+	s.Require().Eventually(func() bool {
+		_, lBody := s.getJSON(base + "/api/v1/archived-sessions?limit=50")
+		if lBody == nil {
+			return false
+		}
+		data, _ := lBody["data"].(map[string]any)
+		sessions, _ := data["sessions"].([]any)
+		for _, entry := range sessions {
+			if m, ok := entry.(map[string]any); ok {
+				if id, _ := m["session_id"].(string); id == sid1 {
+					return true
+				}
+			}
+		}
+		return false
+	}, 15*time.Second, 100*time.Millisecond, "归档列表应收编 %s（finalizer 搬目录异步收敛）", sid1)
+
+	// ④ 取消归档 sid2
+	uStatus, uBody := s.postJSON(base+"/api/v1/sessions/actions/unarchive",
+		[]byte(`{"session_ids":["`+sid2+`"]}`))
+	s.Require().Equal(200, uStatus)
+	s.Require().True(uBody["ok"].(bool), "unarchive 应成功: %v", uBody)
+
+	// ⑤ 清空归档（project.sessions.delete_archived）
+	dStatus, dBody := s.postJSON(base+"/api/v1/projects/default/sessions/actions/delete-archived",
+		[]byte(`{}`))
+	s.Require().Equal(200, dStatus)
+	s.Require().True(dBody["ok"].(bool), "delete_archived 应成功: %v", dBody)
+}
+
+// makeLifecycleSession 建一个最小会话目录（归档链只关心目录与元数据）。
+func (s *HTTPDispatchE2ESuite) makeLifecycleSession(sessionID string) string {
+	s.T().Helper()
+	root := filepath.Join(s.dataDir, "agent", "sessions", sessionID)
+	s.Require().NoError(os.MkdirAll(root, 0o755))
+	meta := fmt.Sprintf(`{"session_id":%q,"project_id":"default"}`, sessionID)
+	s.Require().NoError(os.WriteFile(filepath.Join(root, "metadata.json"), []byte(meta), 0o644))
+	return sessionID
 }
 
 // ──────────────────────────── workspace 操作 ────────────────────────────

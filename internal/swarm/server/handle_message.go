@@ -123,6 +123,14 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		return
 	}
 
+	// 会话生命周期（lifecycle 对齐批）：lifecycle method 集合独占分发，
+	// 不落入后续 adapter/旧路径（Python agent_ws_server.py:2856
+	// `if await self._handle_lifecycle_request(...): return` 同位语义）。
+	if resp, consumed := s.HandleLifecycleRequest(request); consumed {
+		s.writeResponse(request.RequestID, request.ChannelID, resp)
+		return
+	}
+
 	var resp *schema.AgentResponse
 	switch request.ReqMethod {
 	// 语音任务（23.9 复审批2 后半：checkpoint ACK 与产物文件查询）
@@ -139,8 +147,6 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		resp, err = s.handleSessionSwitch(ctx, request)
 	case schema.ReqMethodSessionPlanStatus:
 		resp, err = s.handleSessionPlanStatus(ctx, request)
-	case schema.ReqMethodSessionDelete:
-		resp, err = s.handleSessionDelete(ctx, request)
 	case schema.ReqMethodSessionRewind:
 		resp, err = s.handleSessionRewind(ctx, request)
 	case schema.ReqMethodSessionRewindAndRestore:

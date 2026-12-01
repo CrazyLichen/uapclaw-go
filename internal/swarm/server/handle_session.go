@@ -26,12 +26,6 @@ type sessionRenameParams struct {
 	Title *string `json:"title"`
 }
 
-// sessionDeleteParams session.delete 请求参数
-type sessionDeleteParams struct {
-	// SessionID 会话标识
-	SessionID string `json:"session_id"`
-}
-
 // sessionCreateParams session.create 请求参数
 type sessionCreateParams struct {
 	// SessionID 会话标识（可选，未指定时自动生成）
@@ -147,56 +141,6 @@ func (s *AgentServer) handleSessionSwitch(ctx context.Context, request *schema.A
 			"switched":    switched.Switched,
 			"moa_enabled": switched.MoaEnabled,
 		}),
-	), nil
-}
-
-// handleSessionDelete 处理 session.delete 请求。
-// 10.3.28c：改为 provisioner 的七阶段事务（原 147 行行内实现已删除）。
-// 阶段顺序与回滚分界见设计文档 §6.1；本函数只做参数解析与结果映射。
-// Python: agent_ws_server.py _handle_session_delete
-func (s *AgentServer) handleSessionDelete(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
-	params := parseSessionParams(request)
-	target := strings.TrimSpace(paramString(params, "session_id"))
-	if target == "" {
-		return schema.NewAgentResponse(request.RequestID, request.ChannelID,
-			schema.WithResponseOK(false),
-			schema.WithPayload(map[string]any{
-				"error": "session_id is required",
-				"code":  "BAD_REQUEST",
-			}),
-		), nil
-	}
-	result, err := s.provisioner.DeleteSession(ctx, swruntime.DeleteSessionOptions{
-		ChannelID:      request.ChannelID,
-		SessionID:      target,
-		QuiesceSession: s.quiesceSessionForDelete,
-		DisposeSession: s.disposeSessionAfterResourceRelease,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if !result.OK {
-		logger.Warn(logComponent).
-			Str("session_id", target).
-			Str("code", result.ErrorCode).
-			Bool("recovery_required", result.RecoveryRequired).
-			Msg("session.delete failed")
-		return schema.NewAgentResponse(request.RequestID, request.ChannelID,
-			schema.WithResponseOK(false),
-			schema.WithPayload(map[string]any{
-				"error":             result.ErrorMessage,
-				"code":              result.ErrorCode,
-				"deleted":           result.Deleted,
-				"recovery_required": result.RecoveryRequired,
-			}),
-		), nil
-	}
-	s.planController.ResetSession(target)
-	logger.Info(logComponent).
-		Str("session_id", target).
-		Msg("session deleted")
-	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
-		schema.WithPayload(map[string]any{"session_id": target}),
 	), nil
 }
 
