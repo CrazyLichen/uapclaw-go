@@ -219,7 +219,10 @@ func (ac *AgentClient) SendRequest(ctx context.Context, envelope *e2a.E2AEnvelop
 	envelope.IsStream = false
 	rid := transport.WireRequestIDKey(envelope.RequestID)
 
-	logger.Info(logComponent).
+	// Python 为 logger.info（agent_client.py:577 [E2A][out][nostream]）；Go 降为 Debug：
+	// web lifecycle watch 每 2s 轮询一次 project.lifecycle，空闲时该日志以 Info 级
+	// 周期刷屏。偏差登记：对齐降级（Python:info → Go:debug），其余字段不变。
+	logger.Debug(logComponent).
 		Str("event_type", "E2A_OUT_NOSTREAM").
 		Str("request_id", rid).
 		Str("channel", envelope.Channel).

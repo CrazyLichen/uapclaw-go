@@ -287,7 +287,9 @@ func (tm *TaskManager) GetTask(_ context.Context, filter *TaskFilter) ([]*schema
 		result[i] = shallowCopyTask(task)
 	}
 
-	logger.Info(logComponent).
+	// Python 侧 get_task 无任何日志（task_manager.py 全文件 0 处 logger 调用），
+	// Go 原为 Info，空闲调度循环每秒刷一条 matched_count=0；降为 Debug 降噪。
+	logger.Debug(logComponent).
 		Int("matched_count", len(result)).
 		Msg("task query completed")
 
