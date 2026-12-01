@@ -322,13 +322,24 @@ func (s *GatewayRunnerSuite) TestJ1_intent卡点卡恢复_单向命中终态() {
 	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	s.Require().NotNil(askUserChunk(first), "缺组件应挂起 intent 卡")
 
-	// 点卡恢复：选组件 → 真实检索单向命中 → confirm 出口 → 终态
+	// 点卡恢复：选组件 → 真实检索单向命中 → confirm 挂起（[31.7 接回改写]
+	// 旧语义"confirm 出口直达终态"不成立——产出与确认分离，流程停在 confirm
+	// 等待表态，pending 活跃）
 	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
 	s.Require().NotNil(chunks, "恢复应有产出")
+	s.NotEmpty(chunkTexts(chunks), "命中方案段外发（ConfirmNode 代理）")
+	s.Nil(askUserChunk(chunks), "confirm 卡不推送工单（拦截）")
 
-	// pending 清除合法性：终态后再次首提不被单活跃拦截
+	// 挂起期单活跃拦截
 	errC := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
-	s.Nil(errC, "终态后 pending 应已清除")
+	s.NotNil(errC, "confirm 挂起期首提应被单活跃拦截")
+
+	// 保留字回调 → 终态 → pending 清除（再次首提不被拦截）
+	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Require().NotNil(final)
+	s.Empty(chunkTexts(final), "终态零重复 final")
+	errC2 := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
+	s.Nil(errC2, "终态后 pending 应已清除")
 }
 
 // TestJ1b_单向命中方案final段断言 命中方案整段提交：节点自提交流
@@ -517,6 +528,10 @@ func (s *GatewayRunnerSuite) TestJ6_断线重弹_历史增量重放() {
 // business 命中的 WriteStream+挂起出口依赖 ConfirmNode 接回（End comp 模板
 // 多变量部分 nil 触发有值等待死等，实证见 IMPLEMENTATION_PLAN 31.7 登记）。
 func (s *GatewayRunnerSuite) TestJ7_business升级命中_方案段出口() {
+	// [31.7 接回改写] 旧断言（settle biz_response 键 + 终态 pending 清除）按
+	// 新出口语义重写：business 命中方案段经 ConfirmNode WriteStream 代理
+	//（终组件零文本）；流程停在 confirm 挂起——pending 未清除（等待确认），
+	// 保留字回调后终态。
 	// history 不灌种子（检索 0 命中 → scope 升级 business）——注：固定向量
 	// + rerank 桩下任何种子都恒命中，无法用"无关种子"构造无命中场景
 	var historySeeds []common.TextChunk
@@ -530,16 +545,24 @@ func (s *GatewayRunnerSuite) TestJ7_business升级命中_方案段出口() {
 
 	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
 	texts := chunkTexts(chunks)
-	s.Require().NotEmpty(texts, "business 命中方案应有 chat.final 段（settle biz_response 键）")
+	s.Require().NotEmpty(texts, "business 命中方案应有 chat.final 段（ConfirmNode WriteStream 代理）")
 
-	// 结果合法性：方案内容必须来自 business 预置语料（history 未命中 →
-	// biz_response 变量承载，response 空 → 拼接结果即 business proposal）
+	// 结果合法性：方案内容必须来自 business 预置语料（history 未命中 → 升级）
 	joined := strings.Join(texts, "\n")
 	s.Contains(joined, "推送网关地址", "方案段必须含 business 预置语料内容")
+	s.Nil(askUserChunk(chunks), "confirm 卡不推送工单（拦截）")
 
-	// pending 清除合法性
+	// 挂起期 pending 活跃（旧断言"终态后 pending 应已清除"不成立——产出与
+	// 确认分离，流程停在 confirm 等待表态）
 	errC := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
-	s.Nil(errC, "终态后 pending 应已清除")
+	s.NotNil(errC, "confirm 挂起期首提应被单活跃拦截")
+
+	// 保留字回调 → 终态（零重复 final）
+	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Require().NotNil(final)
+	s.Empty(chunkTexts(final), "终态零重复 final（map 平铺分支已拆）")
+	errC2 := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
+	s.Nil(errC2, "终态后 pending 应已清除")
 }
 
 var _ = assert.Nil // 断言助手引用保持
