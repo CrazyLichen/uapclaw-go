@@ -11,6 +11,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -1097,8 +1098,10 @@ func (v *Vertex) preInvoke(ctx context.Context) map[string]any {
 	}
 	// ④ End 节点批量输入清洗（vertex.py:429-430）
 	if inputs != nil {
+		println("DBG sanitize gate execType=", fmt.Sprintf("%T", v.executable), " isEndNode=", v.isEndNode, " tplNil=", v.executableTemplate() == nil)
 		if sd, ok := inputsSchema.(map[string]any); ok && v.isEndNode {
 			inputs = v.sanitizeEndNodeInputs(ctx, inputs, sd)
+			println("DBG sanitized inputs=", inputs)
 		}
 	}
 	// ⑤ 输入埋点（vertex.py:431）
@@ -1143,15 +1146,17 @@ func (v *Vertex) sanitizeEndNodeInputs(ctx context.Context, inputs map[string]an
 	return inputs
 }
 
-// templateLike 模板鸭子探测契约（Python getattr(exe, '_template') 的接口化）
-type templateLike interface {
+// TemplateLike 模板鸭子探测契约（Python getattr(exe, '_template') 的接口化；
+// 导出供组件包实现 Template() 访问器——31.10 实证 End 缺此访问器令
+// sanitizeEndNodeInputs 整体短路，多源模板 nil 段触发模板等待死锁）
+type TemplateLike interface {
 	// SetDataSourceCount 设置模板数据源计数（Python template.set_data_source_count）
 	SetDataSourceCount(int)
 }
 
 // executableTemplate 取可执行体模板（nil 表示无模板，清洗短路）
-func (v *Vertex) executableTemplate() templateLike {
-	prov, ok := v.executable.(interface{ Template() templateLike })
+func (v *Vertex) executableTemplate() TemplateLike {
+	prov, ok := v.executable.(interface{ Template() TemplateLike })
 	if !ok {
 		return nil
 	}

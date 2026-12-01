@@ -68,7 +68,7 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	// confirm/agent 真节点入图后经其汇入）
 	// 模板引用 proposal 输入变量（End comp outputs = {"response": 方案整段}
 	// → 非流式 Invoke Result 平铺 → runner 映射单条 chat.final）
-	endCfg, err := flow.NewEndConfig("{{response}}")
+	endCfg, err := flow.NewEndConfig("{{response}}{{biz_response}}")
 	if err != nil {
 		return nil, fmt.Errorf("diagnosis assembly: end config: %w", err)
 	}

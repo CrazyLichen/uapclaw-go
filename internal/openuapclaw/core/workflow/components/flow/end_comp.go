@@ -23,6 +23,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph"
 	graphexe "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/executable"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/stream_actor"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
@@ -444,6 +445,17 @@ type End struct {
 	mix bool
 }
 
+// Template 模板访问器（Python vertex.py:447-449 getattr(_template) 鸭子探测的
+// 对齐件——vertex.sanitizeEndNodeInputs 经 executableTemplate() 断言此方法；
+// 缺失时 End 节点的未执行分支输入清洗整体短路，多源模板的 nil 段不被置空串，
+// 触发模板等待死锁——31.10 集成实证 2026-12-01）。
+func (e *End) Template() graph.TemplateLike {
+	if e.template == nil {
+		return nil
+	}
+	return e.template
+}
+
 // NewEnd 构造：conf 非 nil → 校验 + 建 TemplateProcessor，失败抛
 // StatusComponentEndParamInvalid（reason 语义对齐 f"conf is invalid, {str(e)}"）。
 // Python: __init__（end_comp.py:39-51）。
@@ -459,6 +471,10 @@ func NewEnd(conf *EndConfig) (*End, error) {
 		e.conf = conf
 		e.template = NewTemplateProcessor(conf.ResponseTemplate)
 	}
+	// ToExecutableFn 注入 self（槽优先惯例，8.14b/8.20 成对先例）：保住 End
+	// 外层类型——否则 ToExecutable 返回基座值拷贝，Template() 等提升方法
+	// 断言不到（31.10 集成实证：sanitizeEndNodeInputs 因此整体短路）。
+	e.ToExecutableFn = func() graphexe.GeneralExecutor { return e }
 	// StreamFn 绑定（Python stream，end_comp.py:91-142）
 	e.StreamFn = func(ctx context.Context, inputs map[string]any, sess *session.NodeSessionFacade, _ iface.ModelContext) (<-chan graphexe.StreamChunk[any], error) {
 		logger.Debug(logComponent).
@@ -662,6 +678,7 @@ func NewEnd(conf *EndConfig) (*End, error) {
 // render 批渲染：懒建 batchTemplate →（mix 首拍条件等待）→ 渲染 → notifyAll → 清空。
 // Python: _render（end_comp.py:214-245）一比一，mix 分支内联（规则 12.2）。
 func (e *End) render(ctx context.Context, inputs map[string]any, timeout float64, sess *session.NodeSessionFacade) (map[string]any, error) {
+	println("DBG render inputs=", fmt.Sprint(inputs))
 	e.btMu.Lock()
 	if e.batchTemplate == nil {
 		e.batchTemplate = &TemplateBatchProcessor{template: e.template, inputs: inputs, notify: make(chan struct{})}

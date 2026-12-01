@@ -1150,7 +1150,7 @@ type templateExe struct {
 	tpl *fakeTemplate
 }
 
-func (t *templateExe) Template() templateLike { return t.tpl }
+func (t *templateExe) Template() TemplateLike { return t.tpl }
 
 type fakeTemplate struct{ count int }
 

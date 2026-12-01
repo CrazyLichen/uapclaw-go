@@ -516,10 +516,10 @@ func (s *GatewayRunnerSuite) TestJ6_断线重弹_历史增量重放() {
 // 方案段流出口 ⤴️31.7：settle 单键只能承载 history（必经节点恒有值）；
 // business 命中的 WriteStream+挂起出口依赖 ConfirmNode 接回（End comp 模板
 // 多变量部分 nil 触发有值等待死等，实证见 IMPLEMENTATION_PLAN 31.7 登记）。
-func (s *GatewayRunnerSuite) TestJ7_business升级命中_链路断言() {
-	historySeeds := []common.TextChunk{
-		tripleChunk("c-1", "doc-it-1", "打印机卡纸", "进纸传感器故障", "清洁传感器"),
-	}
+func (s *GatewayRunnerSuite) TestJ7_business升级命中_方案段出口() {
+	// history 不灌种子（检索 0 命中 → scope 升级 business）——注：固定向量
+	// + rerank 桩下任何种子都恒命中，无法用"无关种子"构造无命中场景
+	var historySeeds []common.TextChunk
 	businessSeeds := []common.TextChunk{
 		chunkOnly("b-1", "doc-biz-1", "收不到消息：推送服务网关配置缺失，需在管理后台补全推送网关地址并重启服务"),
 	}
@@ -529,9 +529,15 @@ func (s *GatewayRunnerSuite) TestJ7_business升级命中_链路断言() {
 	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
 
 	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
-	s.Require().NotNil(chunks, "business 升级链路应有产出")
+	texts := chunkTexts(chunks)
+	s.Require().NotEmpty(texts, "business 命中方案应有 chat.final 段（settle biz_response 键）")
 
-	// pending 清除合法性（business 命中出口直达 settle 占位 → 终态）
+	// 结果合法性：方案内容必须来自 business 预置语料（history 未命中 →
+	// biz_response 变量承载，response 空 → 拼接结果即 business proposal）
+	joined := strings.Join(texts, "\n")
+	s.Contains(joined, "推送网关地址", "方案段必须含 business 预置语料内容")
+
+	// pending 清除合法性
 	errC := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
 	s.Nil(errC, "终态后 pending 应已清除")
 }
