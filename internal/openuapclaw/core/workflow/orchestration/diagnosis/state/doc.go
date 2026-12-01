@@ -12,7 +12,8 @@
 //	├── diagnosis_state.go      # DiagnosisState 强类型图状态 + 序列化唯一映射点（主 spec §3.9）
 //	├── diagnosis_semantics.go  # 共享语义纯函数（NormalizeText/BuildQueryText/IsReady/ShouldRewrite/LatchRewrite 等）
 //	├── diagnosis_config.go     # WorkflowConfig 自有配置加载（diagnosis_workflow.yaml）
-//	└── diagnosis_input.go     # ProblemInput 归一化结构 + 校验（spec §4.3；intent/runner 两侧消费）
+//	├── diagnosis_input.go     # ProblemInput 归一化结构 + 校验（spec §4.3；intent/runner 两侧消费）
+//	└── diagnosis_pending.go   # DiagnosisPendingState runner 挂起态 + 专用键（31.10 拍板 5；唯一映射点同款）
 //
 // 对应设计文档：docs/superpowers/specs/2026-12-01-domain31-31.9-graph-assembly-design.md §3
 // （实施偏差：ProblemInput 因 intent 节点直消费随本批入叶子包，spec §3 原定留根包，收口批勘误）
