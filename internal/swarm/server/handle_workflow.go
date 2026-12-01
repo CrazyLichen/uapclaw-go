@@ -124,14 +124,21 @@ func (d *diagnosisEventSink) WriteChunk(requestID, channelID string, payload map
 	return d.server.writeChunk(requestID, channelID, chunk, sequence, isStream)
 }
 
-// AppendHistory 历史追加（白名单类型 chat.final/chat.ask_user_question；
-// 断线重放兜底源，Task 6 细化）。
+// AppendHistory 历史追加（31.10 E7 断线重弹兑现）：白名单 chat.final /
+// chat.ask_user_question；ask_user 卡的 questions/answers 载荷经 extra 展开
+// 落记录顶层——history.get 重放时前端按 payload 重弹卡。
 func (d *diagnosisEventSink) AppendHistory(sessionID string, record map[string]any) {
 	eventType, _ := record["event_type"].(string)
 	content, _ := record["content"].(string)
+	if content == "" {
+		if m, ok := record["message"].(string); ok {
+			content = m
+		}
+	}
+	// extra：整份 payload 展开（questions 等卡面字段保留，重放重弹依赖）
 	session.AppendHistoryRecord(sessionID, strOf(record["request_id"]),
 		strOf(record["channel_id"]), "assistant", content, nowFloat(), eventType,
-		nil, nil, "")
+		record, nil, "agent.workflow.diagnosis")
 }
 
 // errText error → string。

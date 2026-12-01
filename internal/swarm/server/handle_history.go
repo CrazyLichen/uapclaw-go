@@ -28,19 +28,22 @@ const (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-var (
-	// restorableAssistantEventTypes 可恢复的助手事件类型集合，对齐 Python _HISTORY_RESTORABLE_ASSISTANT_EVENT_TYPES
-	restorableAssistantEventTypes = map[string]bool{
-		"chat.final":               true,
-		"chat.tool_call":           true,
-		"chat.tool_result":         true,
-		"chat.usage_summary":       true,
-		"chat.file":                true,
-		"team.message":             true,
-		"context.compact_boundary": true,
-		"context.compact_summary":  true,
-	}
-)
+	var (
+		// restorableAssistantEventTypes 可恢复的助手事件类型集合，对齐 Python _HISTORY_RESTORABLE_ASSISTANT_EVENT_TYPES
+		restorableAssistantEventTypes = map[string]bool{
+			"chat.final":               true,
+			"chat.tool_call":           true,
+			"chat.tool_result":         true,
+			"chat.usage_summary":       true,
+			"chat.file":                true,
+			"team.message":             true,
+			"context.compact_boundary": true,
+			"context.compact_summary":  true,
+			// 31.10 诊断模式：挂起卡入历史恢复面（主 spec §4.2③——history.get
+			// 为断线重连兜底，AskUserQuestionPayload 前端已有渲染且历史恢复可重弹）
+			"chat.ask_user_question": true,
+		}
+	)
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 

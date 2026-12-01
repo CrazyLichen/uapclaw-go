@@ -51,8 +51,13 @@ func (s *recordingSink) WriteChunk(_, _ string, payload map[string]any, _ int, _
 	s.events = append(s.events, payload)
 	return true
 }
-func (s *recordingSink) AppendHistory(_ string, record map[string]any) {
-	s.history = append(s.history, record)
+func (s *recordingSink) AppendHistory(sessionID string, record map[string]any) {
+	// 真实 sink 语义镜像：历史记录携带会话寻址（AppendHistoryRecord 归一化）
+	rec := map[string]any{"session_id": sessionID}
+	for k, v := range record {
+		rec[k] = v
+	}
+	s.history = append(s.history, rec)
 }
 
 // pendingOut 构造挂起输出（intent 卡 ask_user 交互帧）。
