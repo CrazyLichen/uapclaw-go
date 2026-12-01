@@ -146,12 +146,12 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
   }, [open, section2Open, previewText, chunker, t]);
 
   const submit = useCallback(async () => {
-    // 整页表单：提交时一次性校验三个分区（原分步 next 的 validateWizardStep 1/2/3 合并）
-    const ctx = { name, kb_type: kbType, chunker, retrieval: { top_k: retrieval.top_k } };
+    // 整页表单：提交时校验（原分步 next 的 validateWizardStep 1/2 合并；
+    // step3 的 top_k 校验随创建表单移除 top_k/阈值输入一并取消——检索条数/阈值在检索测试页按次指定）
+    const ctx = { name, kb_type: kbType, chunker };
     const errs = [
       ...validateWizardStep(1, ctx),
       ...validateWizardStep(2, ctx),
-      ...validateWizardStep(3, ctx),
     ];
     if (errs.length > 0) { setErrors(errs); return; }
     setErrors([]);
@@ -316,22 +316,14 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
           >
             {section3Open && (
             <div className="flex flex-col gap-3 text-sm">
-              <label className="flex flex-col gap-1">
-                {t('knowledge.wizard.topK')}
-                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-topk" type="number" min={1}
-                  value={retrieval.top_k} onChange={(e) => setRetrieval({ ...retrieval, top_k: Number(sanitizeIntInput(e.target.value)) })} />
-              </label>
-              <label className="flex flex-col gap-1">
-                {t('knowledge.wizard.scoreThreshold')}
-                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-threshold" type="number" step="0.1"
-                  value={retrieval.score_threshold ?? ''}
-                  onChange={(e) => setRetrieval({ ...retrieval, score_threshold: e.target.value === '' ? null : Number(e.target.value) })} />
-              </label>
+              {/* 31.5b 反馈：top_k/相似度阈值不在创建时配置——真值链为 请求级 → KB config → 默认 5/不限，
+                  检索测试页可按次指定；此处仅保留召回开关与 rerank/增强端点 */}
               <label className="flex items-center gap-2">
                 <input type="checkbox" data-testid="kb-wizard-questions" checked={retrieval.use_generated_questions}
                   onChange={(e) => setRetrieval({ ...retrieval, use_generated_questions: e.target.checked })} />
                 {t('knowledge.wizard.useGeneratedQuestions')}
               </label>
+              <span className="text-xs opacity-60">{t('knowledge.wizard.useGeneratedQuestionsHint', { defaultValue: '解析时按每块问题数预生成问题条目入库；此处控制检索时是否召回这些问题条目' })}</span>
               {/* 31.5a：rerank 精排端点（回显全局默认，留空=跟随全局） */}
               <div className="flex flex-col gap-1 border-t pt-2 opacity-90">
                 <span className="text-xs opacity-60">{t('knowledge.wizard.rerankTitle')}</span>

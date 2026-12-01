@@ -5882,6 +5882,7 @@
       "scoreThreshold": "相似度阈值（留空不限制）",
       "indexType": "检索模式",
       "useGeneratedQuestions": "生成问题召回",
+      "useGeneratedQuestionsHint": "解析时按每块问题数预生成问题条目入库；此处控制检索时是否召回这些问题条目",
       "enhanceEnabled": "解析后生成摘要/标签/问题",
       "enhanceModel": "增强模型（留空用默认）",
       "enhanceQuestionCount": "每块生成问题数",

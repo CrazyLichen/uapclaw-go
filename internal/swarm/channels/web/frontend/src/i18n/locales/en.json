@@ -5885,6 +5885,7 @@
       "scoreThreshold": "Score threshold (empty = unlimited)",
       "indexType": "Retrieval mode",
       "useGeneratedQuestions": "Generated question recall",
+      "useGeneratedQuestionsHint": "Questions are pre-generated per chunk at parse time; this controls whether those entries are recalled at query time",
       "enhanceEnabled": "Generate summary/tags/questions after parsing",
       "enhanceModel": "Enhance model (empty = default)",
       "enhanceQuestionCount": "Questions per chunk",
