@@ -255,6 +255,17 @@ func (s *AgentServer) Start(ctx context.Context) error {
 	// preparation.register("archive", start_recovery)——重启后恢复未完成 finalizer）
 	go s.archiveService.StartRecovery(context.Background())
 
+	// 30.10 修复：系统库启动期幂等预建（对齐 31.5 拍板 3/12「app 启动装配期
+	// 幂等创建 sys-diagnosis-business/history」；31.10 拍板 6 触发权迁诊断域装配后
+	// 仅首个诊断请求才懒触发，工单首问前系统库可能未就绪且 kb.* 集成断言 stale）。
+	// upsert 幂等，诊断装配期仍会重试；失败仅记日志不阻断主服务。
+	if kbDomain := getKBDomain(); kbDomain != nil {
+		if err := kbDomain.UpsertSystemKBs(context.Background()); err != nil {
+			logger.Warn(logComponent).Err(err).
+				Msg("system kb startup upsert failed (diagnosis assembly will retry)")
+		}
+	}
+
 	// 注入默认 SendPush 到 adapter 包，避免 adapter→server→adapter 循环依赖
 	adapter.SetDefaultSendPushFunc(s.SendPush)
 	// 10.7.2: 建议就绪推送经 SendPush 通道（对齐 Python _fork 内即时构造 transport）
