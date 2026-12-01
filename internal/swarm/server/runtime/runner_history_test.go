@@ -46,7 +46,7 @@ func TestConsumeStream_断线重弹语义(t *testing.T) {
 	require.Len(t, sink.history, 1)
 	rec := sink.history[0]
 	assert.Equal(t, "chat.ask_user_question", rec["event_type"])
-	assert.Equal(t, "r-9", rec["request_id"])
+	assert.Equal(t, "intent_node", rec["request_id"], "转换链 request_id=交互 ID（组件寻址锚点）")
 	require.NotNil(t, rec["questions"], "重弹依据 questions 必须落历史")
 }
 
