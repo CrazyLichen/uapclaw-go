@@ -81,17 +81,24 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	// comp state 优先装载（挂起恢复重放时 inputs 为陈旧快照，自身 comp state
 	// 最新——kbsearch loadOrCreateState 同款纪律）
 	st := n.loadState(sess, inputs)
+	// 结论段仅在"新方案首次呈现"时外发（挂起恢复重放防重播——同 proposal 已
+	// 呈现则跳过 WriteStream；back→重检索出新 proposal 时照常外发）
+	fresh := !st.ProposalPresented || st.Proposal != proposal || st.ProposalSource != src
 	st.Proposal = proposal
 	st.ProposalSource = src
-	// ②结论段先行（EndNodeStream 帧；runner 消费端 Payload{"response": 整段}）
-	if err := sess.WriteStream(ctx, stream.OutputSchema{
-		Type:  constants.EndNodeStream,
-		Index: 0,
-		Payload: map[string]any{
-			"response": proposal,
-		},
-	}); err != nil {
-		return nil, err
+	if fresh {
+		// ②结论段先行（EndNodeStream 帧；runner 消费端 Payload{"response": 整段}）
+		if err := sess.WriteStream(ctx, stream.OutputSchema{
+			Type:  constants.EndNodeStream,
+			Index: 0,
+			Payload: map[string]any{
+				"response": proposal,
+			},
+		}); err != nil {
+			return nil, err
+		}
+		st.ProposalPresented = true
+		n.saveState(sess, st) // 呈现标记入 comp state（挂起 commitCMP 前落盘）
 	}
 	// ③挂起（恢复重放重新到达本调用点，队列应答同步弹出——InteractWithResult
 	// 首调 PanicGraphInterrupt，IntentNode/kbsearch 同链）

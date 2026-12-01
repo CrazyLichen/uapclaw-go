@@ -81,6 +81,11 @@ func loadNodeState(tr state.ReadableStateLike, src diagstate.DiagnosisScope) *di
 	if !ok {
 		return nil
 	}
+	// 双形态：内存直传为强类型指针（进程内 io_state 深拷贝保留结构体）；
+	// checkpoint JSON 往返后退化为 map（Serialize 惯例，diagnosis_state.go 注记）
+	if stPtr, ok := stRaw.(*diagstate.DiagnosisState); ok {
+		return stPtr
+	}
 	stMap, ok := stRaw.(map[string]any)
 	if !ok {
 		return nil

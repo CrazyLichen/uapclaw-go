@@ -88,6 +88,9 @@ type DiagnosisState struct {
 	ProposalSource DiagnosisScope `json:"proposal_source,omitempty"`
 	// ConfirmAnswer confirm 恢复应答判定结果（三层判定产出；NewConfirmRouter 消费）
 	ConfirmAnswer ConfirmAnswerKind `json:"confirm_answer,omitempty"`
+	// ProposalPresented 结论段已流式呈现标记（31.7：挂起恢复重放防重播——
+	// resume 时同 proposal 已呈现则跳过 WriteStream，产出与确认分离）
+	ProposalPresented bool `json:"proposal_presented,omitempty"`
 	// ProposedDocIDs 本会话已提出过方案的 doc_id 集合（**按 scope 分桶**——两库
 	// doc_id 不同维度且三元组异源，跨库不比对，spec 31.7 §5.2 用户裁决）
 	ProposedDocIDs map[DiagnosisScope][]string `json:"proposed_doc_ids,omitempty"`
