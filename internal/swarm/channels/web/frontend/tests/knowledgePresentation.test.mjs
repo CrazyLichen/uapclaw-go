@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  filterKnowledgeList, sortKnowledgeList, searchKnowledgeList,
+  filterKnowledgeList, filterKnowledgeByType, sortKnowledgeList, searchKnowledgeList,
   buildKBConfigJSON, validateWizardStep,
 } from '../node_modules/.cache/knowledge-presentation/knowledgePresentation.mjs';
 
@@ -11,24 +11,29 @@ const FIXTURES = [
   { id: 'c', name: '临时库',   description: '备注',            type: 'document', pinned: false, created_at: 300, updated_at: 1000 },
 ];
 
-test('filterKnowledgeList 三视图', () => {
+test('filterKnowledgeList 两视图（30.9c 反馈①：置顶视图移除）', () => {
   assert.deepEqual(filterKnowledgeList(FIXTURES, 'all').map(k => k.id), ['a', 'b', 'c']);
-  assert.deepEqual(filterKnowledgeList(FIXTURES, 'pinned').map(k => k.id), ['a']);
-  assert.deepEqual(filterKnowledgeList(FIXTURES, 'recent').map(k => k.id), ['c', 'a', 'b'], 'recent=按更新时间取前 10（3 条全保留）');
+  assert.deepEqual(filterKnowledgeList(FIXTURES, 'recent').map(k => k.id), ['a', 'c', 'b'], 'recent=按更新时间取前 10（pinned 的 a 恒置顶）');
 });
 
-test('sortKnowledgeList 三种排序（不改变入参）', () => {
+test('filterKnowledgeByType 库类型筛选', () => {
+  assert.deepEqual(filterKnowledgeByType(FIXTURES, 'all').length, 3);
+  assert.deepEqual(filterKnowledgeByType(FIXTURES, 'document').map(k => k.id), ['a', 'c']);
+  assert.deepEqual(filterKnowledgeByType(FIXTURES, 'graph').map(k => k.id), ['b']);
+});
+
+test('sortKnowledgeList 三种排序（pinned 置顶；不改变入参）', () => {
   const byUpdated = sortKnowledgeList(FIXTURES, 'updated_at');
-  assert.deepEqual(byUpdated.map(k => k.id), ['c', 'a', 'b']);
+  assert.deepEqual(byUpdated.map(k => k.id), ['a', 'c', 'b'], 'pinned 的 a 恒置顶，其余按更新时间倒序');
   const byCreated = sortKnowledgeList(FIXTURES, 'created_at');
-  assert.deepEqual(byCreated.map(k => k.id), ['c', 'b', 'a']);
+  assert.deepEqual(byCreated.map(k => k.id), ['a', 'c', 'b']);
   // name 排序用 ASCII fixture（localeCompare 中文序随 ICU 环境变化，断言不锚定）
   const ascii = [
     { id: 'n2', name: 'banana', description: '', type: 'document', pinned: false, created_at: 1, updated_at: 1 },
-    { id: 'n1', name: 'Apple', description: '', type: 'document', pinned: false, created_at: 1, updated_at: 1 },
+    { id: 'n1', name: 'Apple', description: '', type: 'document', pinned: true,  created_at: 1, updated_at: 1 },
     { id: 'n3', name: 'cherry', description: '', type: 'document', pinned: false, created_at: 1, updated_at: 1 },
   ];
-  assert.deepEqual(sortKnowledgeList(ascii, 'name').map(k => k.id), ['n1', 'n2', 'n3']);
+  assert.deepEqual(sortKnowledgeList(ascii, 'name').map(k => k.id), ['n1', 'n2', 'n3'], 'pinned 的 n1 置顶');
   assert.equal(FIXTURES[0].id, 'a', '入参数组不得被原地排序');
 });
 

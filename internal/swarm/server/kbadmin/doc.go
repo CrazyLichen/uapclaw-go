@@ -15,6 +15,7 @@
 //	├── models.go        # 五表 GORM 结构体
 //	├── store.go         # Store：打开 SQLite（busy_timeout+WAL）+ AutoMigrate
 //	├── kbconfig.go      # KBConfig 解析（上限/chunker/embedding 配置）
+//	├── chroma_runtime.go # chroma 运行库自动定位（CHROMA_LIB_PATH）+ 失败指引
 //	├── kb_dao.go        # kb_info DAO
 //	├── doc_dao.go       # kb_doc DAO
 //	├── chunk_dao.go     # kb_chunk_meta + kb_chunk_revision DAO

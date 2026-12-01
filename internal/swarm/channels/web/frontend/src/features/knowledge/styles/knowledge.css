@@ -1,7 +1,7 @@
-/* knowledge 页签样式（30.7）：侧栏/卡片轻量点缀，主体沿用 tailwind 工具类；
-   active 配色复用侧栏既有主题变量 --color-sidebar-nav-active（SessionSidebar.css 同源） */
+/* knowledge 页签样式（30.7；30.9c 反馈①改版：侧栏移除，改顶部 Tab+类型筛选）；
+   主体沿用 tailwind 工具类；active 配色复用主题变量 --color-sidebar-nav-active */
 
-.knowledge-sidebar__item--active {
+.knowledge-type-filter__item--active {
   background: var(--color-sidebar-nav-active);
   font-weight: 500;
 }

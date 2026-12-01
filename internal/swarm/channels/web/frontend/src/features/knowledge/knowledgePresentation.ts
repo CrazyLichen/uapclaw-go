@@ -21,27 +21,31 @@ export interface KBStatisticsItem {
   chunk_count: number;
 }
 
-// KnowledgeView 侧栏过滤视图
-export type KnowledgeView = 'all' | 'pinned' | 'recent';
+// KnowledgeView 顶部 Tab 过滤视图（30.9c 反馈①：全部/最近更新两视图；
+// 置顶不再单独成视图——"全部"内 pinned 项置顶排序）
+export type KnowledgeView = 'all' | 'recent';
+// KnowledgeTypeFilter 库类型筛选（"全部" Tab 下的 chips）
+export type KnowledgeTypeFilter = 'all' | 'document' | 'graph';
 // KnowledgeSortKey 排序键
 export type KnowledgeSortKey = 'updated_at' | 'created_at' | 'name';
 
-// filterKnowledgeList 侧栏三视图过滤（recent = 按更新时间取前 10）
+// filterKnowledgeList 顶部 Tab 过滤（recent = 按更新时间取前 10）
 export function filterKnowledgeList(list: KBListItem[], view: KnowledgeView): KBListItem[] {
-  switch (view) {
-    case 'pinned':
-      return list.filter(kb => kb.pinned);
-    case 'recent':
-      return sortKnowledgeList(list, 'updated_at').slice(0, 10);
-    default:
-      return list;
-  }
+  if (view === 'recent') return sortKnowledgeList(list, 'updated_at').slice(0, 10);
+  return list;
 }
 
-// sortKnowledgeList 排序（纯函数，不原地改入参；name 按字典序）
+// filterKnowledgeByType 库类型筛选（typeFilter='all' 全量透传）
+export function filterKnowledgeByType(list: KBListItem[], typeFilter: KnowledgeTypeFilter): KBListItem[] {
+  if (typeFilter === 'all') return list;
+  return list.filter(kb => kb.type === typeFilter);
+}
+
+// sortKnowledgeList 排序（纯函数，不原地改入参；pinned 项恒置顶，name 按字典序）
 export function sortKnowledgeList(list: KBListItem[], key: KnowledgeSortKey): KBListItem[] {
   const sorted = [...list];
   sorted.sort((l, r) => {
+    if (l.pinned !== r.pinned) return l.pinned ? -1 : 1;
     if (key === 'name') return l.name.localeCompare(r.name);
     return r[key] - l[key]; // updated_at / created_at 均倒序
   });

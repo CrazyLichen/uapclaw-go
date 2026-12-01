@@ -73,13 +73,28 @@ MUPDF_WIN64_DIR ?= $(CURDIR)/third_party_cache/mupdf-win64
 MUPDF_WIN64_CFLAGS = -I$(MUPDF_WIN64_DIR)/include
 MUPDF_WIN64_LDFLAGS = -L$(MUPDF_WIN64_DIR)/lib -lmupdf -lmupdf-third -static
 
+# chroma 嵌入式运行库（30.9c 反馈⑧：随程序分发，版本锚定 go.mod 中
+# chroma-go-local v0.3.4；启动时 EnsureChromaRuntimeLib 自动定位程序同目录库文件）
+CHROMA_GO_LOCAL_VER := v0.3.4
+CHROMA_SHIM_CACHE ?= $(CURDIR)/third_party_cache/chroma-shim
+CHROMA_SHIM_URL := https://releases.amikos.tech/chroma-go-local/$(CHROMA_GO_LOCAL_VER)/chroma-go-local-$(CHROMA_GO_LOCAL_VER)-windows-amd64.tar.gz
+
 # 交叉构建 Windows x64 版 mupdf 静态库（libmupdf.a + libmupdf-third.a + include/）。
 # 缓存已存在则跳过。依赖：gcc-mingw-w64-x86-64 / g++-mingw-w64-x86-64-posix
 mupdf-win64:
 	@test -f $(MUPDF_WIN64_DIR)/lib/libmupdf.a || bash scripts/build-mupdf-win64.sh $(MUPDF_WIN64_DIR)
 	@echo "Windows mupdf 静态库就绪：$(MUPDF_WIN64_DIR)/lib"
 
-release: web-build mupdf-win64
+# 下载 chroma windows 运行库到缓存（已存在则跳过；网络不可达时报错并提示手动放置）
+chroma-shim-win64:
+	@test -f $(CHROMA_SHIM_CACHE)/chroma_shim.dll || { mkdir -p $(CHROMA_SHIM_CACHE) \
+		&& curl -fsSL $(CHROMA_SHIM_URL) -o $(CHROMA_SHIM_CACHE)/chroma-shim.tar.gz \
+		&& tar -xzf $(CHROMA_SHIM_CACHE)/chroma-shim.tar.gz -C $(CHROMA_SHIM_CACHE) \
+		&& find $(CHROMA_SHIM_CACHE) -name chroma_shim.dll -exec mv {} $(CHROMA_SHIM_CACHE)/chroma_shim.dll \; ; } \
+		|| { echo "chroma_shim.dll 下载失败（离线机器请手动下载 $(CHROMA_SHIM_URL) 解出 chroma_shim.dll 放入 $(CHROMA_SHIM_CACHE)）"; exit 1; }
+	@test -f $(CHROMA_SHIM_CACHE)/chroma_shim.dll && echo "chroma 运行库就绪：$(CHROMA_SHIM_CACHE)/chroma_shim.dll"
+
+release: web-build mupdf-win64 chroma-shim-win64
 	@echo "打包 uapclaw $(VERSION)（linux-amd64 / windows-amd64）..."
 	rm -rf $(DIST_DIR)
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/sqlite-vec/linux-amd64
@@ -102,6 +117,8 @@ release: web-build mupdf-win64
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/sqlite-vec/linux-amd64/
 	cp third_party/sqlite-vec/windows-amd64/vec0.dll \
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/sqlite-vec/windows-amd64/
+	cp $(CHROMA_SHIM_CACHE)/chroma_shim.dll \
+		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
 	cp packaging/release/README.md packaging/release/start.sh $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/
 	cp packaging/release/README.md packaging/release/start.bat $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
 	chmod +x $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw \

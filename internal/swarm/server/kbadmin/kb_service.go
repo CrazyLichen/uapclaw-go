@@ -126,6 +126,8 @@ func (f *RetrievalKBFactory) CreateCollection(_ context.Context, kbID, configJSO
 			"content", vector_fields.NewDefaultChromaVectorField(),
 			"sparse_vector", "metadata", "document_id",
 		)
+		// 30.9c 反馈⑧：运行库类错误附中文修复指引（离线机器 auto-download 必然失败）
+		err = WrapChromaRuntimeErr(err)
 	case "sqlite":
 		// D-25-7 私有 provider：FTS5 bm25 + sqlite-vec，本地零依赖真混合检索
 		vsConfig.StoreProvider = common.StoreTypeSqlite

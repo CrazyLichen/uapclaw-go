@@ -19,6 +19,11 @@ const DEFAULT_ENHANCE: WizardEnhanceConfig = { model: '', question_count: 3, ena
 // DEFAULT_RERANK rerank 表单（31.5a：打开向导时回显 kb.global.defaults，留空=跟随全局）
 const DEFAULT_RERANK: WizardRerankConfig = { api_key: '', base_url: '', model: '' };
 
+// sanitizeIntInput 数字输入规整（30.9c 反馈⑥）：剥非数字与前导零（0500→500）
+function sanitizeIntInput(raw: string): string {
+  return raw.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+}
+
 // CreateKBWizardProps 向导入参
 interface CreateKBWizardProps {
   open: boolean;
@@ -37,14 +42,21 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
   const [enhance, setEnhance] = useState(DEFAULT_ENHANCE);
   const [rerank, setRerank] = useState(DEFAULT_RERANK);
   const [errors, setErrors] = useState<string[]>([]);
+  // 创建失败后端错误透传（30.9c 反馈②：不再吞 message；chroma 运行库类错误映射中文指引）
+  const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // 试切预览：默认示例文本可替换；参数变更 debounce 500ms 调 kb.chunker.preview（spec §2.3）
   const [previewText, setPreviewText] = useState(SAMPLE_TEXT);
   const [previewChunks, setPreviewChunks] = useState<{ id: string; text: string }[]>([]);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (!open) { setStep(1); setName(''); setErrors([]); setPreviewText(SAMPLE_TEXT); setPreviewChunks([]); }
+    if (!open) {
+      setStep(1); setName(''); setErrors([]); setSubmitError('');
+      setPreviewText(SAMPLE_TEXT); setPreviewChunks([]); setPreviewFailed(false);
+      return;
+    }
   }, [open]);
 
   // 31.5a：向导打开时拉取全局 embed/rerank 默认回显（embedding 仅回填空字段，用户改过不覆盖）
@@ -68,7 +80,9 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
     if (debounceRef.current) clearTimeout(debounceRef.current);
     if (chunker.chunk_size <= 0) { setPreviewChunks([]); return; }
     debounceRef.current = setTimeout(() => {
-      void kbAdminApi.previewChunks(previewText, chunker).then(setPreviewChunks).catch(() => setPreviewChunks([]));
+      void kbAdminApi.previewChunks(previewText, chunker)
+        .then((chunks) => { setPreviewChunks(chunks); setPreviewFailed(false); })
+        .catch(() => { setPreviewFailed(true); });
     }, 500);
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [open, previewText, chunker]);
@@ -82,17 +96,24 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
 
   const submit = useCallback(async () => {
     setSubmitting(true);
+    setSubmitError('');
     try {
       const configJson = buildKBConfigJSON({ embedding, chunker, retrieval, enhance, rerank });
       await kbAdminApi.createKB({ id: '', name: name.trim(), kbType, configJson, folderPath: '' });
       onCreated();
       onClose();
-    } catch {
-      setErrors(['create_failed']);
+    } catch (e) {
+      // 30.9c 反馈②：后端错误透传；chroma 运行库类错误映射为中文指引
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/chroma runtime|ChromaDB AdminClient|local library/i.test(msg)) {
+        setSubmitError(t('knowledge.wizard.chromaRuntimeError'));
+      } else {
+        setSubmitError(msg || t('knowledge.wizard.createFailed'));
+      }
     } finally {
       setSubmitting(false);
     }
-  }, [name, kbType, embedding, chunker, retrieval, enhance, rerank, onCreated, onClose]);
+  }, [name, kbType, embedding, chunker, retrieval, enhance, rerank, onCreated, onClose, t]);
 
   if (!open) return null;
   return (
@@ -115,11 +136,17 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                 {t('knowledge.wizard.typeLabel')}
                 <div className="flex gap-2">
                   {(['document', 'graph'] as const).map(tp => (
-                    <button key={tp} type="button"
-                      className={`rounded-md border px-3 py-1.5${kbType === tp ? ' border-blue-500 text-blue-600' : ''}`}
+                    <button key={tp} type="button" className="flex-1 rounded-md border p-3 text-left"
+                      title={t(tp === 'graph' ? 'knowledge.typeGraphDesc' : 'knowledge.typeDocumentDesc')}
                       data-testid={`kb-wizard-type-${tp}`}
                       onClick={() => setKbType(tp)}>
-                      {t(tp === 'graph' ? 'knowledge.typeGraph' : 'knowledge.typeDocument')}
+                      <span className={`font-medium${kbType === tp ? ' text-blue-600' : ''}`}>
+                        {t(tp === 'graph' ? 'knowledge.typeGraph' : 'knowledge.typeDocument')}
+                      </span>
+                      {/* 30.9c 反馈③：库类型差异说明 */}
+                      <span className="mt-1 block text-xs opacity-60">
+                        {t(tp === 'graph' ? 'knowledge.typeGraphDesc' : 'knowledge.typeDocumentDesc')}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -127,31 +154,58 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
             </div>
           )}
           {step === 2 && (
-            <div className="flex gap-4">
-              <div className="flex w-1/2 flex-col gap-3 text-sm">
-                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-emb-model" placeholder={t('knowledge.wizard.embeddingModel')}
-                  value={embedding.model_name} onChange={(e) => setEmbedding({ ...embedding, model_name: e.target.value })} />
-                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-emb-url" placeholder={t('knowledge.wizard.embeddingBaseUrl')}
-                  value={embedding.base_url} onChange={(e) => setEmbedding({ ...embedding, base_url: e.target.value })} />
-                <input className="rounded-md border px-3 py-1.5" type="password" data-testid="kb-wizard-emb-key" placeholder={t('knowledge.wizard.embeddingApiKey')}
-                  value={embedding.api_key} onChange={(e) => setEmbedding({ ...embedding, api_key: e.target.value })} />
-                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-chunk-size" placeholder={t('knowledge.wizard.chunkSize')} type="number"
-                  value={chunker.chunk_size} onChange={(e) => setChunker({ ...chunker, chunk_size: Number(e.target.value) })} />
-                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-chunk-overlap" placeholder={t('knowledge.wizard.chunkOverlap')} type="number"
-                  value={chunker.chunk_overlap} onChange={(e) => setChunker({ ...chunker, chunk_overlap: Number(e.target.value) })} />
+            // 30.9c 反馈⑤/⑥：单列布局（参数区在上，预览区铺满）；输入框补 label
+            <div className="flex flex-col gap-3 text-sm">
+              <div className="grid grid-cols-3 gap-3">
+                <label className="flex flex-col gap-1">
+                  {t('knowledge.wizard.embeddingModelLabel')}
+                  <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-emb-model"
+                    value={embedding.model_name} onChange={(e) => setEmbedding({ ...embedding, model_name: e.target.value })} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  {t('knowledge.wizard.embeddingBaseUrlLabel')}
+                  <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-emb-url"
+                    value={embedding.base_url} onChange={(e) => setEmbedding({ ...embedding, base_url: e.target.value })} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  {t('knowledge.wizard.embeddingApiKeyLabel')}
+                  <input className="rounded-md border px-3 py-1.5" type="password" data-testid="kb-wizard-emb-key"
+                    value={embedding.api_key} onChange={(e) => setEmbedding({ ...embedding, api_key: e.target.value })} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  {t('knowledge.wizard.chunkSizeLabel')}
+                  <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-chunk-size" type="number" min={1}
+                    value={chunker.chunk_size > 0 ? chunker.chunk_size : ''}
+                    onChange={(e) => setChunker({ ...chunker, chunk_size: Number(sanitizeIntInput(e.target.value)) })} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  {t('knowledge.wizard.chunkOverlapLabel')}
+                  <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-chunk-overlap" type="number" min={0}
+                    value={chunker.chunk_overlap > 0 ? chunker.chunk_overlap : ''}
+                    onChange={(e) => setChunker({ ...chunker, chunk_overlap: Number(sanitizeIntInput(e.target.value)) })} />
+                </label>
               </div>
-              <div className="kb-wizard__preview flex w-1/2 flex-col border rounded-md p-3" data-testid="kb-wizard-preview">
+              <div className="kb-wizard__preview flex flex-1 flex-col border rounded-md p-3" data-testid="kb-wizard-preview">
                 <div className="flex items-center justify-between text-sm">
                   <span>{t('knowledge.wizard.previewTitle')}</span>
                   <button type="button" className="text-xs opacity-60" data-testid="kb-wizard-preview-reset" onClick={() => setPreviewText(SAMPLE_TEXT)}>
                     {t('knowledge.wizard.previewReset')}
                   </button>
                 </div>
-                <textarea className="mt-2 h-24 rounded border p-2 text-xs" data-testid="kb-wizard-preview-text"
+                {/* 30.9c 反馈⑤：预览说明 */}
+                <p className="mt-1 text-xs opacity-60">{t('knowledge.wizard.previewHint')}</p>
+                <textarea className="mt-2 h-20 rounded border p-2 text-xs" data-testid="kb-wizard-preview-text"
                   value={previewText} onChange={(e) => setPreviewText(e.target.value)} placeholder={t('knowledge.wizard.previewPlaceholder')} />
+                {previewFailed && (
+                  <p className="mt-2 text-xs text-red-500" data-testid="kb-wizard-preview-failed">{t('knowledge.wizard.previewFailed')}</p>
+                )}
+                {/* 30.9c 反馈⑤：分块卡片（块序号+字符数+内容），切分边界可见 */}
                 <ul className="mt-2 flex-1 overflow-y-auto text-xs" data-testid="kb-wizard-preview-chunks">
-                  {previewChunks.map(c => (
-                    <li key={c.id} className="mb-1 rounded bg-neutral-100 p-1.5 dark:bg-neutral-800">{c.text}</li>
+                  {previewChunks.map((c, i) => (
+                    <li key={c.id} className="mb-1.5 rounded border bg-neutral-50 p-1.5 dark:bg-neutral-800">
+                      <span className="mr-2 font-medium opacity-70">{t('knowledge.wizard.chunkIndex', { index: i + 1, length: c.text.length })}</span>
+                      <span className="opacity-80">{c.text}</span>
+                    </li>
                   ))}
                 </ul>
               </div>
@@ -161,8 +215,8 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
             <div className="flex flex-col gap-3 text-sm">
               <label className="flex flex-col gap-1">
                 {t('knowledge.wizard.topK')}
-                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-topk" type="number"
-                  value={retrieval.top_k} onChange={(e) => setRetrieval({ ...retrieval, top_k: Number(e.target.value) })} />
+                <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-topk" type="number" min={1}
+                  value={retrieval.top_k} onChange={(e) => setRetrieval({ ...retrieval, top_k: Number(sanitizeIntInput(e.target.value)) })} />
               </label>
               <label className="flex flex-col gap-1">
                 {t('knowledge.wizard.scoreThreshold')}
@@ -192,10 +246,19 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
               </label>
               {enhance.enabled && (
                 <>
-                  <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-enhance-model" placeholder={t('knowledge.wizard.enhanceModel')}
-                    value={enhance.model} onChange={(e) => setEnhance({ ...enhance, model: e.target.value })} />
-                  <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-qcount" type="number" placeholder={t('knowledge.wizard.enhanceQuestionCount')}
-                    value={enhance.question_count} onChange={(e) => setEnhance({ ...enhance, question_count: Number(e.target.value) })} />
+                  <label className="flex flex-col gap-1">
+                    {t('knowledge.wizard.enhanceModelLabel')}
+                    <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-enhance-model"
+                      value={enhance.model} onChange={(e) => setEnhance({ ...enhance, model: e.target.value })} />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    {/* 30.9c 反馈⑦：question_count 说明（默认 3、上限 10） */}
+                    {t('knowledge.wizard.enhanceQuestionCountLabel')}
+                    <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-qcount" type="number" min={1} max={10}
+                      value={enhance.question_count > 0 ? enhance.question_count : ''}
+                      onChange={(e) => setEnhance({ ...enhance, question_count: Number(sanitizeIntInput(e.target.value)) })} />
+                    <span className="text-xs opacity-60">{t('knowledge.wizard.enhanceQuestionCountHint')}</span>
+                  </label>
                 </>
               )}
             </div>
@@ -205,6 +268,10 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
           <div className="kb-wizard__errors mt-2 text-sm text-red-500" data-testid="kb-wizard-errors">
             {errors.map(code => <p key={code}>{t(`knowledge.wizard.${code}`, { defaultValue: code })}</p>)}
           </div>
+        )}
+        {/* 30.9c 反馈②：创建失败后端错误透传（chroma 运行库类错误已映射中文指引） */}
+        {submitError && (
+          <p className="mt-2 text-sm text-red-500" data-testid="kb-wizard-submit-error">{submitError}</p>
         )}
         <div className="kb-wizard__footer mt-4 flex justify-end gap-2">
           {step > 1 && (

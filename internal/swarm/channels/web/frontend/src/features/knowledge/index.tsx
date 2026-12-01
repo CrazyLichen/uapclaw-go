@@ -1,10 +1,11 @@
-// features/knowledge/index.tsx 知识库一级页签出口（30.7 列表页 + 30.8 知识库详情页）
+// features/knowledge/index.tsx 知识库一级页签出口（30.9c 反馈①改版：对齐专家管理
+// 形态——PageHeader 标题介绍 + 顶部 Tab（全部/最近更新）+ 类型筛选 chips + 卡片网格）
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { filterKnowledgeList, searchKnowledgeList, sortKnowledgeList } from './knowledgePresentation';
-import type { KBListItem, KnowledgeSortKey, KnowledgeView } from './knowledgePresentation';
+import { PageHeader, Tabs } from '../../components/ui';
+import { filterKnowledgeByType, filterKnowledgeList, searchKnowledgeList, sortKnowledgeList } from './knowledgePresentation';
+import type { KBListItem, KnowledgeSortKey, KnowledgeTypeFilter, KnowledgeView } from './knowledgePresentation';
 import { kbAdminApi } from './api/kbAdminApi';
-import { KnowledgeSidebar } from './KnowledgeSidebar';
 import { KBListContent } from './KBListContent';
 import type { KBStatisticsMap } from './KBListContent';
 import { CreateKBWizard } from './CreateKBWizard/CreateKBWizard';
@@ -18,6 +19,8 @@ export function KnowledgePage() {
   const [kbs, setKbs] = useState<KBListItem[] | null>(null);
   const [statistics, setStatistics] = useState<KBStatisticsMap>(new Map());
   const [view, setView] = useState<KnowledgeView>('all');
+  // 30.9c 反馈①：库类型筛选（"全部" Tab 下的 chips）
+  const [typeFilter, setTypeFilter] = useState<KnowledgeTypeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortKey, setSortKey] = useState<KnowledgeSortKey>('updated_at');
   const [detailKBId, setDetailKBId] = useState<string | null>(null);
@@ -51,18 +54,12 @@ export function KnowledgePage() {
     }
   }, [kbs, t]);
 
-  // counts 侧栏计数（30.9a 不变）
-  const counts = useMemo(() => ({
-    all: kbs?.length ?? 0,
-    pinned: (kbs ?? []).filter(kb => kb.pinned).length,
-    recent: Math.min(kbs?.length ?? 0, 10),
-  }), [kbs]);
-
   const visible = useMemo(() => {
     const filtered = filterKnowledgeList(kbs ?? [], view);
-    const searched = searchKnowledgeList(filtered, searchQuery);
+    const byType = filterKnowledgeByType(filtered, typeFilter);
+    const searched = searchKnowledgeList(byType, searchQuery);
     return view === 'recent' ? searched : sortKnowledgeList(searched, sortKey);
-  }, [kbs, view, searchQuery, sortKey]);
+  }, [kbs, view, typeFilter, searchQuery, sortKey]);
 
   // ── 30.9a：编辑/删除/设置保存/分块配置/画像 handlers ──
 
@@ -136,8 +133,39 @@ export function KnowledgePage() {
   }
 
   return (
-    <div className="knowledge-page flex flex-1 min-h-0" data-testid="knowledge-page">
-      <KnowledgeSidebar active={view} counts={counts} onChange={setView} />
+    <div className="knowledge-page flex flex-1 flex-col min-h-0" data-testid="knowledge-page">
+      <div className="page-shell flex-none">
+        <PageHeader title={t('knowledge.pageTitle')} subtitle={t('knowledge.pageSubtitle')} />
+        <Tabs
+          role="tablist"
+          ariaLabel={t('knowledge.pageTitle')}
+          wrapperTestId="knowledge-primary-tabs"
+          itemTestId="knowledge-primary-tab"
+          className="page-tabs"
+          value={view}
+          onChange={(v) => setView(v as KnowledgeView)}
+          items={[
+            { value: 'all', label: t('knowledge.viewAll') },
+            { value: 'recent', label: t('knowledge.viewRecent') },
+          ]}
+        />
+        {/* 30.9c 反馈①：库类型筛选 chips（仅"全部" Tab 展示） */}
+        {view === 'all' && (
+          <div className="knowledge-type-filter mt-2 flex gap-2 text-sm" data-testid="knowledge-type-filter">
+            {(['all', 'document', 'graph'] as const).map(tp => (
+              <button
+                key={tp}
+                type="button"
+                className={`knowledge-type-filter__item rounded-full border px-3 py-1${typeFilter === tp ? ' knowledge-type-filter__item--active border-blue-500 text-blue-600' : ' opacity-70'}`}
+                data-testid={`knowledge-type-filter-${tp}`}
+                onClick={() => setTypeFilter(tp)}
+              >
+                {tp === 'all' ? t('knowledge.viewAll') : t(tp === 'graph' ? 'knowledge.typeGraph' : 'knowledge.typeDocument')}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
       {kbs === null ? (
         <div className="flex-1" data-testid="kb-loading" />
       ) : (

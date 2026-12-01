@@ -349,7 +349,10 @@
   "videoLive": {
     "modelFallback": "视频模型",
     "subtitle": "实时多屏音视频问答",
-    "status": { "connecting": "正在连接 Full-duplex 模型并申请麦克风权限…", "speaking": "模型正在回答…" },
+    "status": {
+      "connecting": "正在连接 Full-duplex 模型并申请麦克风权限…",
+      "speaking": "模型正在回答…"
+    },
     "coreAgent": {
       "startFailed": "Jiuwen Core Agent 未能启动任务：{{message}}",
       "startFailedSummary": "任务未能启动，错误信息已经显示在界面中。"
@@ -390,7 +393,11 @@
       "assistant": "助手",
       "searchCompleted": "九问搜索 Agent 搜索完成"
     },
-    "search": { "ready": "准备搜索", "selectHistory": "选择搜索记录", "latest": "最新搜索（自动）" },
+    "search": {
+      "ready": "准备搜索",
+      "selectHistory": "选择搜索记录",
+      "latest": "最新搜索（自动）"
+    },
     "input": {
       "activePlaceholder": "也可以在当前会话中输入文字……",
       "inactivePlaceholder": "先开启 Full-duplex……",
@@ -868,15 +875,37 @@
       "jev_custom_api_key": {
         "title": "自定义 Jev API 密钥"
       },
-      "model_name": { "title": "模型名称", "placeholder": "例如：glm-4.7" },
-      "alias": { "title": "自定义别名", "placeholder": "例如：GLM-4.7 生产环境" },
-      "api_base": { "title": "API 地址", "placeholder": "例如：https://api.openai.com/v1" },
-      "api_key": { "title": "API 密钥", "placeholder": "例如：sk-..." },
-      "model_provider": { "title": "模型提供商" },
-      "reasoning_level": { "title": "推理" },
-      "embed_api_base": { "title": "API 地址" },
-      "embed_api_key": { "title": "API 密钥" },
-      "embed_model": { "title": "模型名称" },
+      "model_name": {
+        "title": "模型名称",
+        "placeholder": "例如：glm-4.7"
+      },
+      "alias": {
+        "title": "自定义别名",
+        "placeholder": "例如：GLM-4.7 生产环境"
+      },
+      "api_base": {
+        "title": "API 地址",
+        "placeholder": "例如：https://api.openai.com/v1"
+      },
+      "api_key": {
+        "title": "API 密钥",
+        "placeholder": "例如：sk-..."
+      },
+      "model_provider": {
+        "title": "模型提供商"
+      },
+      "reasoning_level": {
+        "title": "推理"
+      },
+      "embed_api_base": {
+        "title": "API 地址"
+      },
+      "embed_api_key": {
+        "title": "API 密钥"
+      },
+      "embed_model": {
+        "title": "模型名称"
+      },
       "asr_api_base": {
         "title": "语音转写 API 地址",
         "description": "填写 OpenAI 兼容 Base URL 或完整的 /audio/transcriptions 地址。",
@@ -924,30 +953,83 @@
         "title": "技能索引",
         "description": "启用已安装技能的树状目录，增强智能体的结构化技能发现能力（*可能消耗额外 Token）"
       },
-      "free_search_ddg_enabled": { "title": "DuckDuckGo 搜索", "description": "启用 DuckDuckGo 免费搜索来源。" },
-      "free_search_bing_enabled": { "title": "Bing 搜索", "description": "启用 Bing 免费搜索来源。" },
-      "jina_api_key": { "title": "Jina API 密钥" },
-      "bocha_api_key": { "title": "博查 API 密钥" },
-      "perplexity_api_key": { "title": "Perplexity API 密钥" },
-      "serper_api_key": { "title": "Serper API 密钥" },
-      "github_token": { "title": "GitHub 访问令牌" },
-      "vision_api_base": { "title": "API 地址" },
-      "vision_api_key": { "title": "API 密钥" },
-      "vision_model": { "title": "模型名称" },
-      "vision_provider": { "title": "模型提供商" },
-      "audio_api_base": { "title": "API 地址" },
-      "audio_api_key": { "title": "API 密钥" },
-      "audio_model": { "title": "模型名称" },
-      "audio_provider": { "title": "模型提供商" },
-      "video_api_base": { "title": "API 地址" },
-      "video_api_key": { "title": "API 密钥" },
-      "video_model": { "title": "模型名称" },
-      "video_provider": { "title": "模型提供商" },
-      "video_gen_provider": { "title": "模型提供商" },
-      "video_gen_protocol": { "title": "协议" },
-      "video_gen_api_base": { "title": "API 地址", "placeholder": "例如 https://openrouter.ai/api/v1" },
-      "video_gen_api_key": { "title": "API 密钥", "placeholder": "例如 sk-..." },
-      "video_gen_model": { "title": "模型名称", "placeholder": "例如 bytedance/seedance-2.0-fast" },
+      "free_search_ddg_enabled": {
+        "title": "DuckDuckGo 搜索",
+        "description": "启用 DuckDuckGo 免费搜索来源。"
+      },
+      "free_search_bing_enabled": {
+        "title": "Bing 搜索",
+        "description": "启用 Bing 免费搜索来源。"
+      },
+      "jina_api_key": {
+        "title": "Jina API 密钥"
+      },
+      "bocha_api_key": {
+        "title": "博查 API 密钥"
+      },
+      "perplexity_api_key": {
+        "title": "Perplexity API 密钥"
+      },
+      "serper_api_key": {
+        "title": "Serper API 密钥"
+      },
+      "github_token": {
+        "title": "GitHub 访问令牌"
+      },
+      "vision_api_base": {
+        "title": "API 地址"
+      },
+      "vision_api_key": {
+        "title": "API 密钥"
+      },
+      "vision_model": {
+        "title": "模型名称"
+      },
+      "vision_provider": {
+        "title": "模型提供商"
+      },
+      "audio_api_base": {
+        "title": "API 地址"
+      },
+      "audio_api_key": {
+        "title": "API 密钥"
+      },
+      "audio_model": {
+        "title": "模型名称"
+      },
+      "audio_provider": {
+        "title": "模型提供商"
+      },
+      "video_api_base": {
+        "title": "API 地址"
+      },
+      "video_api_key": {
+        "title": "API 密钥"
+      },
+      "video_model": {
+        "title": "模型名称"
+      },
+      "video_provider": {
+        "title": "模型提供商"
+      },
+      "video_gen_provider": {
+        "title": "模型提供商"
+      },
+      "video_gen_protocol": {
+        "title": "协议"
+      },
+      "video_gen_api_base": {
+        "title": "API 地址",
+        "placeholder": "例如 https://openrouter.ai/api/v1"
+      },
+      "video_gen_api_key": {
+        "title": "API 密钥",
+        "placeholder": "例如 sk-..."
+      },
+      "video_gen_model": {
+        "title": "模型名称",
+        "placeholder": "例如 bytedance/seedance-2.0-fast"
+      },
       "video_gen_enabled": {
         "title": "视频生成",
         "description": "启用视频生成工具（文生视频）；关闭后仍保留已保存的模型配置。"
@@ -3906,7 +3988,11 @@
       "mineGroup": "专家团",
       "mineLabel": "我的资产类型"
     },
-    "source": { "builtin": "官方", "local": "我的", "hub": "Hub" },
+    "source": {
+      "builtin": "官方",
+      "local": "我的",
+      "hub": "Hub"
+    },
     "categoryLabel": "专家分类",
     "categoryAll": "全部",
     "loadMore": "加载更多内容",
@@ -5514,7 +5600,7 @@
       "candidateError": "候选 {{index}}/{{total}} 生成失败",
       "scoreSuffix": " · 得分 {{score}}"
     }
-    },
+  },
   "teamDispatch": {
     "toggleLabel": "调度模式",
     "toggleHint": "开启后 Leader 将每个任务指派给具名成员；关闭则由成员自主认领任务",
@@ -5635,7 +5721,6 @@
   },
   "knowledge": {
     "viewAll": "全部",
-    "viewPinned": "置顶收藏",
     "viewRecent": "最近更新",
     "searchPlaceholder": "搜索知识库",
     "sortUpdated": "按更新时间",
@@ -5651,8 +5736,21 @@
     "pinFailed": "置顶操作失败，已回滚",
     "loadFailed": "知识库列表加载失败",
     "backToList": "返回列表",
-    "docStatus": { "all": "全部", "pending": "待解析", "processing": "解析中", "completed": "已完成", "failed": "失败", "cancelled": "已取消" },
-    "stage": { "all": "全部", "parsing": "解析", "chunking": "分块", "embedding": "向量化", "extracting": "增强" },
+    "docStatus": {
+      "all": "全部",
+      "pending": "待解析",
+      "processing": "解析中",
+      "completed": "已完成",
+      "failed": "失败",
+      "cancelled": "已取消"
+    },
+    "stage": {
+      "all": "全部",
+      "parsing": "解析",
+      "chunking": "分块",
+      "embedding": "向量化",
+      "extracting": "增强"
+    },
     "stageAll": "全部阶段",
     "stageRunning": "进行中",
     "batchSelected": "已选 {{count}} 项",
@@ -5682,7 +5780,12 @@
     "searchRun": "检索",
     "searchNoHits": "无命中结果",
     "hitScore": "相似度 {{score}}",
-    "hitSource": { "vector": "向量", "sparse": "稀疏", "hybrid": "混合", "generated_question": "生成问题" },
+    "hitSource": {
+      "vector": "向量",
+      "sparse": "稀疏",
+      "hybrid": "混合",
+      "generated_question": "生成问题"
+    },
     "close": "关闭",
     "chunkEnabled": "启用",
     "chunkDisabled": "停用",
@@ -5694,7 +5797,11 @@
     "docSummary": "摘要",
     "docTags": "标签",
     "enhanceStates": "增强状态",
-    "enhanceState": { "none": "未执行", "succeeded": "成功", "failed": "失败" },
+    "enhanceState": {
+      "none": "未执行",
+      "succeeded": "成功",
+      "failed": "失败"
+    },
     "chunkTotal": "共 {{total}} 块",
     "chunkPageInfo": "第 {{from}}-{{to}} 块 / 共 {{total}} 块",
     "chunkEnableAction": "启用",
@@ -5779,7 +5886,23 @@
       "prev": "上一步",
       "next": "下一步",
       "submit": "创建",
-      "createFailed": "创建知识库失败"
-    }
+      "createFailed": "创建知识库失败",
+      "chromaRuntimeError": "创建知识库失败：Chroma 运行库不可用。联网环境下会自动下载运行库；离线机器请将 chroma_shim.dll（Windows）放到本程序目录后重启，或将知识库存储改为 sqlite。"
+    },
+    "pageTitle": "知识库管理",
+    "pageSubtitle": "创建并管理知识库，统一配置文档解析、分块、向量模型与检索索引",
+    "typeDocumentDesc": "以文档为单位切分入库，支持向量/混合检索，适合资料问答",
+    "typeGraphDesc": "抽取实体与关系构建知识图谱，适合多跳关联查询",
+    "embeddingModelLabel": "Embedding 模型（已从全局配置预填，可修改）",
+    "embeddingBaseUrlLabel": "Embedding API 地址",
+    "embeddingApiKeyLabel": "Embedding API Key",
+    "chunkSizeLabel": "块大小（每块最大字符数）",
+    "chunkOverlapLabel": "块重叠（相邻块重复字符数）",
+    "previewHint": "按当前参数模拟切分，每块一条；调整块大小/重叠后预览自动刷新",
+    "previewFailed": "切分预览失败，请检查参数",
+    "chunkIndex": "第 {{index}} 块 · {{length}} 字",
+    "enhanceModelLabel": "增强模型（留空用默认）",
+    "enhanceQuestionCountLabel": "每块生成问题数（默认 3，上限 10）",
+    "enhanceQuestionCountHint": "解析增强时每块生成的问题条数，用于生成问题召回"
   }
 }

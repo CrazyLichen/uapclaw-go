@@ -1,0 +1,83 @@
+package kbadmin
+
+// chroma 嵌入式运行库定位（30.9c 用户反馈⑧：Windows 环境创建知识库失败——
+// chroma-go PersistentClient 需要 dlopen 一个预编译共享库（chroma_shim.dll /
+// libchroma_shim.so / libchroma_shim.dylib），缺省从 releases.amikos.tech 自动
+// 下载到 ~/.cache/chroma/local_shim；离线/无缓存机器直接失败报 155402。
+// 该库是 Rust FFI 动态库，无法静态编进单体 Go 程序；替代方案是随程序分发
+// （release 打包附带），启动时自动定位并设 CHROMA_LIB_PATH。
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+)
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// chromaLibEnvVar chroma-go 运行库路径环境变量（库原生约定）
+const chromaLibEnvVar = "CHROMA_LIB_PATH"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// EnsureChromaRuntimeLib 自动定位随程序分发的 chroma 运行库：可执行文件同目录
+// 存在平台对应的共享库时设置 CHROMA_LIB_PATH（用户已显式设置时不覆盖）。
+// 未找到时静默返回——交由 chroma-go 原生 auto-download 或创建期错误指引兜底。
+func EnsureChromaRuntimeLib() {
+	if os.Getenv(chromaLibEnvVar) != "" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("chroma runtime lib locate skipped: executable path unknown")
+		return
+	}
+	ensureChromaRuntimeLibIn(filepath.Dir(exe))
+}
+
+// ChromaLibFileName 当前平台对应的 chroma 运行库文件名
+// （对齐 chroma-go client_local_library_download.go 平台映射）
+func ChromaLibFileName() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "chroma_shim.dll"
+	case "darwin":
+		return "libchroma_shim.dylib"
+	default:
+		return "libchroma_shim.so"
+	}
+}
+
+// WrapChromaRuntimeErr chroma 创建失败的运行库类错误附中文修复指引
+// （离线机器 auto-download 必然失败，指引随程序分发/手动放置）
+func WrapChromaRuntimeErr(err error) error {
+	if err == nil || !isChromaRuntimeErr(err.Error()) {
+		return err
+	}
+	return fmt.Errorf("%w（修复指引：联网环境下 chroma 会自动下载运行库到 ~/.cache/chroma/local_shim；离线机器请将 %s 放到本程序同目录后重启，或改用 sqlite 存储 provider）", err, ChromaLibFileName())
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// ensureChromaRuntimeLibIn 在指定目录查找平台运行库并设环境变量（测试可注入目录）
+func ensureChromaRuntimeLibIn(dir string) {
+	path := filepath.Join(dir, ChromaLibFileName())
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return
+	}
+	_ = os.Setenv(chromaLibEnvVar, path)
+	logger.Info(logComponent).Str("lib_path", path).Msg("chroma runtime library located next to executable")
+}
+
+// isChromaRuntimeErr 判定是否 chroma 运行库类错误
+// （chroma-go resolve/auto-download 失败与本仓 AdminClient 包装两层文案）
+func isChromaRuntimeErr(msg string) bool {
+	return strings.Contains(msg, "chroma runtime") ||
+		strings.Contains(msg, "ChromaDB AdminClient") ||
+		strings.Contains(msg, "local library")
+}

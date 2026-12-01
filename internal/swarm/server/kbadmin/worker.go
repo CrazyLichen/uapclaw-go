@@ -304,20 +304,16 @@ func (w *ParseWorker) rollbackDoc(job *ParseJob, ctx context.Context) {
 func buildEmbedModel(cfg KBConfig) (fembedding.BaseEmbedding, error) {
 	emb := cfg.Embedding
 	if emb.ModelName == "" || emb.BaseURL == "" || emb.APIKey == "" {
-		if c, cerr := config.New(""); cerr == nil {
-			if loaded, lerr := c.Load(); lerr == nil {
-				if em, ok := loaded["embed"].(map[string]any); ok {
-					if emb.ModelName == "" {
-						emb.ModelName, _ = em["embed_model"].(string)
-					}
-					if emb.BaseURL == "" {
-						emb.BaseURL, _ = em["embed_base_url"].(string)
-					}
-					if emb.APIKey == "" {
-						emb.APIKey, _ = em["embed_api_key"].(string)
-					}
-				}
-			}
+		// config.yaml embed 段单点解析（31.5a config.GetGlobalEmbed；原内联 map 读取收口去重）
+		def := config.GetGlobalEmbed()
+		if emb.ModelName == "" {
+			emb.ModelName = def.Model
+		}
+		if emb.BaseURL == "" {
+			emb.BaseURL = def.BaseURL
+		}
+		if emb.APIKey == "" {
+			emb.APIKey = def.APIKey
 		}
 	}
 	if emb.ModelName == "" || emb.BaseURL == "" || emb.APIKey == "" {
