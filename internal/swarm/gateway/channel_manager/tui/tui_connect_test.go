@@ -78,14 +78,14 @@ func TestForwardSetDiff(t *testing.T) {
 	}
 }
 
-// TestForwardSetCounts 集合计数（80/75，机器核对基准）。
+// TestForwardSetCounts 集合计数（81/76，机器核对基准）。
 // Python: tui_connect.py L101-197 / L199-329
 func TestForwardSetCounts(t *testing.T) {
-	if len(ForwardReqMethods) != 80 {
-		t.Errorf("ForwardReqMethods = %d 项, 期望 80", len(ForwardReqMethods))
+	if len(ForwardReqMethods) != 81 {
+		t.Errorf("ForwardReqMethods = %d 项, 期望 81", len(ForwardReqMethods))
 	}
-	if len(ForwardNoLocalHandlerMethods) != 75 {
-		t.Errorf("ForwardNoLocalHandlerMethods = %d 项, 期望 75", len(ForwardNoLocalHandlerMethods))
+	if len(ForwardNoLocalHandlerMethods) != 76 {
+		t.Errorf("ForwardNoLocalHandlerMethods = %d 项, 期望 76", len(ForwardNoLocalHandlerMethods))
 	}
 }
 

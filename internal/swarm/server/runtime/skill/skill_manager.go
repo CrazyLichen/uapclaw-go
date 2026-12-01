@@ -28,6 +28,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// ──────────────────────────── 常量 ────────────────────────────
+
+const (
+	// skillErrInvalidPkg 无效包体（对齐 Python ERROR_SKILL_INVALID_PACKAGE）。
+	skillErrInvalidPkg = "SKILL_INVALID_PACKAGE"
+	// skillErrFileTooLarge 上传包超限（对齐 Python ERROR_SKILL_FILE_TOO_LARGE）。
+	skillErrFileTooLarge = "SKILL_FILE_TOO_LARGE"
+	// skillErrAlreadyExists 同名已存在（对齐 Python ERROR_SKILL_ALREADY_EXISTS）。
+	skillErrAlreadyExists = "SKILL_ALREADY_EXISTS"
+	// skillZipMaxUploadBytes 上传包大小上限 50 MiB（对齐 Python _SKILL_ZIP_MAX_UPLOAD_BYTES）。
+	skillZipMaxUploadBytes = 50 * 1024 * 1024
+)
+
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // SkillManager 技能管理器，对应 skills.* 请求方法
@@ -2342,6 +2355,159 @@ func (sm *SkillManager) ListDisabledSkills() []string {
 // Python: SkillManager.list_execution_disabled_skills()
 func (sm *SkillManager) ListExecutionDisabledSkills() []string {
 	return ListExecutionDisabledSkills(sm.state)
+}
+
+// HandleSkillsImportUpload 导入浏览器上传的本地 zip 技能包。
+// Python: SkillManager.handle_skills_import_upload(params)（skill_manager.py:5178）。
+// 仅接受 .zip；overwrite=false 且同名已存在时返回 SKILL_ALREADY_EXISTS。
+func (sm *SkillManager) HandleSkillsImportUpload(ctx context.Context, params map[string]any) (map[string]any, error) {
+	if params == nil {
+		params = map[string]any{}
+	}
+	pathStr := toString(params["path"])
+	overwrite := parseSkillOverwrite(params["overwrite"])
+	if pathStr == "" {
+		return skillUploadFailure(skillErrInvalidPkg, "缺少上传文件 path")
+	}
+
+	src := pathStr
+	abs, err := filepath.Abs(src)
+	if err != nil {
+		return skillUploadFailure(skillErrInvalidPkg, "上传文件不存在: "+pathStr)
+	}
+	if resolved, resErr := filepath.EvalSymlinks(abs); resErr == nil {
+		abs = resolved
+	}
+	if !fileExists(abs) {
+		return skillUploadFailure(skillErrInvalidPkg, "上传文件不存在: "+pathStr)
+	}
+	nameLower := strings.ToLower(filepath.Base(abs))
+	if strings.HasSuffix(nameLower, ".skill") || strings.HasSuffix(nameLower, ".skill.zip") {
+		return skillUploadFailure(skillErrInvalidPkg, "仅接受 .zip 文件")
+	}
+	if !strings.HasSuffix(nameLower, ".zip") {
+		return skillUploadFailure(skillErrInvalidPkg, "仅接受 .zip 文件")
+	}
+
+	if info, statErr := os.Stat(abs); statErr != nil {
+		return skillUploadFailure(skillErrInvalidPkg, "上传文件不存在: "+pathStr)
+	} else if info.Size() > skillZipMaxUploadBytes {
+		return skillUploadFailure(skillErrFileTooLarge,
+			fmt.Sprintf("上传包超过限制（%d 字节）", skillZipMaxUploadBytes))
+	}
+
+	// 对齐 Python: tempfile.TemporaryDirectory(prefix="jiuwenswarm_import_upload_")
+	tmpDir, err := os.MkdirTemp("", "jiuwenswarm_import_upload_")
+	if err != nil {
+		return skillUploadFailure(skillErrInvalidPkg, "创建导入临时目录失败: "+err.Error())
+	}
+	defer os.RemoveAll(tmpDir)
+
+	if err := extractZIP(abs, tmpDir); err != nil {
+		return skillUploadFailure(skillErrInvalidPkg, "解压上传包失败: "+err.Error())
+	}
+
+	// 对齐 Python: _extract_skill_package_file + _assert_skill_package_safe——
+	// zip 根可能是技能目录本身（SKILL.md 在包内一级），向下定位含 SKILL.md 的目录。
+	skillDir := findSkillMDPath(tmpDir)
+	if skillDir == "" {
+		return skillUploadFailure(skillErrInvalidPkg, "包内未找到 SKILL.md，不是有效 Skill 包")
+	}
+
+	// 对齐 Python: _install_imported_skill_dir(force=overwrite, origin="file-api:upload",
+	// conflict_code=SKILL_ALREADY_EXISTS)——目录导入语义与 import_local 目录分支一致。
+	mdPath := sm.tryFindSkillFile(skillDir)
+	meta := sm.parseSkillMD(mdPath)
+	rawSkillName := toString(meta["name"])
+	safeSkillName, err := safePathName(rawSkillName, "skill")
+	if err != nil {
+		logRejectedName("skills.import_upload", "skill", rawSkillName, err)
+		return skillUploadFailure(skillErrInvalidPkg, err.Error())
+	}
+
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	dest, err := safeChildPath(sm.skillsDir, safeSkillName, "skill")
+	if err != nil {
+		return skillUploadFailure(skillErrInvalidPkg, err.Error())
+	}
+	if dirExists(dest) && !overwrite {
+		return skillUploadFailure(skillErrAlreadyExists,
+			fmt.Sprintf("skill %s 已存在，需确认覆盖", safeSkillName))
+	}
+	if dirExists(dest) {
+		if err := safeRmtree(dest); err != nil {
+			logger.Warn(logComponent).Err(err).Str("path", dest).Msg("failed to remove existing skill directory")
+			return skillUploadFailure(skillErrInvalidPkg, "覆盖旧目录失败: "+err.Error())
+		}
+	}
+	if err := copyDir(skillDir, dest); err != nil {
+		return skillUploadFailure(skillErrInvalidPkg, "导入失败: "+err.Error())
+	}
+
+	sm.addLocalSkill(map[string]any{
+		"name":         safeSkillName,
+		"origin":       "file-api:upload",
+		"source":       "local",
+		"installed_at": time.Now().UTC().Format(time.RFC3339),
+	})
+	sm.refreshAgentDataIndexes()
+
+	logger.Info(logComponent).
+		Str("skill", safeSkillName).
+		Str("origin", "file-api:upload").
+		Str("dest", dest).
+		Bool("overwrite", overwrite).
+		Msg("import_upload done")
+
+	return map[string]any{
+		"success": true,
+		"skill": map[string]any{
+			"name":           safeSkillName,
+			"source":         "local",
+			"workspace_path": dest,
+		},
+	}, nil
+}
+
+// skillUploadFailure 组装 skills.import_upload 失败 payload（带稳定 code，
+// 对齐 Python SkillRpcError 经 dispatcher 透传 code 的线上形态）。
+func skillUploadFailure(code, detail string) (map[string]any, error) {
+	return map[string]any{"success": false, "detail": detail, "code": code}, nil
+}
+
+// findSkillMDPath 在解压目录内（含自身与子目录）定位 SKILL.md 所在目录。
+// 对齐 Python: _extract_skill_package_file 的包根识别（zip 根或包内一级目录）。
+func findSkillMDPath(root string) string {
+	if fileExists(filepath.Join(root, "SKILL.md")) {
+		return root
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			sub := filepath.Join(root, entry.Name())
+			if fileExists(filepath.Join(sub, "SKILL.md")) {
+				return sub
+			}
+		}
+	}
+	return ""
+}
+
+// parseSkillOverwrite 对齐 Python _parse_overwrite：bool 直取；字符串按
+// {"1","true","yes","on"} 判真。
+func parseSkillOverwrite(raw any) bool {
+	if b, ok := raw.(bool); ok {
+		return b
+	}
+	switch strings.ToLower(strings.TrimSpace(toString(raw))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

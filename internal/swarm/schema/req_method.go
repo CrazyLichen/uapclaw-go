@@ -369,6 +369,8 @@ const (
 	ReqMethodSkillsInstall ReqMethod = "skills.install"
 	// ReqMethodSkillsImportLocal 导入本地技能
 	ReqMethodSkillsImportLocal ReqMethod = "skills.import_local"
+	// ReqMethodSkillsImportUpload 导入浏览器上传的本地 zip 技能包
+	ReqMethodSkillsImportUpload ReqMethod = "skills.import_upload"
 	// ReqMethodSkillsMarketplaceAdd 从市场添加技能
 	ReqMethodSkillsMarketplaceAdd ReqMethod = "skills.marketplace.add"
 	// ReqMethodSkillsMarketplaceRemove 从市场移除技能

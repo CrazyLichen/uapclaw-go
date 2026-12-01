@@ -18,6 +18,7 @@
 //	web/
 //	├── doc.go          # 包文档
 //	├── app_web.go      # file-api 路由装配
+//	├── skills_upload_temp.go  # /file-api/skills/upload-temp multipart 上传（对齐 Python skills_multipart_http.py）
 //	├── dist.go         # 前端产物来源解析（工作区优先 → 内嵌兜底）+ SPA 处理器
 //	├── file_api.go     # 本地文件接口实现（读/写/列目录/下载/索引重建）
 //	├── file_download_verified.go # 27-A B2：verified-asset 下载半区（验签分块 + HEAD/Range/416）

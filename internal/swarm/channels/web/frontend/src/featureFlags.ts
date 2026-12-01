@@ -23,9 +23,3 @@ export const FEATURE_CONNECTOR_MARKET_UI = false;
  */
 export const FEATURE_SKILL_MARKET_UI = false;
 
-/**
- * "上传本地技能"入口开关。
- * 后端 /file-api/skills/upload-temp 与 skills.import_upload 未实现（0.5.0 上传 404），
- * 链路补齐前先隐藏入口。
- */
-export const FEATURE_SKILL_UPLOAD_UI = false;

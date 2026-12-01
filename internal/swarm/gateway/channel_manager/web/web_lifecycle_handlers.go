@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -42,28 +42,28 @@ var lifecycleMethods = []string{
 // lifecycleParamBlacklist 浏览器不可注入的内部字段（转发前剥除）。
 // Python: lifecycle_handlers.py:156-167。
 var lifecycleParamBlacklist = map[string]bool{
-	"_lifecycle_stage":          true,
-	"operation_id":              true,
-	"generation":                true,
-	"stopped_cron_jobs":         true,
-	"deleted_cron_jobs":         true,
-	"completed_cron_job_ids":    true,
+	"_lifecycle_stage":       true,
+	"operation_id":           true,
+	"generation":             true,
+	"stopped_cron_jobs":      true,
+	"deleted_cron_jobs":      true,
+	"completed_cron_job_ids": true,
 }
 
 // lifecycleFinalizingMethods 成功后需 mark_sessions_idle 的方法。
 // Python: lifecycle_handlers.py:190-198。
 var lifecycleFinalizingMethods = map[string]bool{
-	"session.archive":                     true,
-	"session.delete":                      true,
-	"project.sessions.archive":            true,
-	"project.sessions.delete_archived":    true,
+	"session.archive":                  true,
+	"session.delete":                   true,
+	"project.sessions.archive":         true,
+	"project.sessions.delete_archived": true,
 }
 
 // lifecycleDeletedCallbacks 成功后触发 on_session_deleted 回调的方法。
 // Python: lifecycle_handlers.py:169-181（注册处未传回调 → no-op）。
 var lifecycleDeletedCallbacks = map[string]bool{
-	"session.delete":                      true,
-	"project.sessions.delete_archived":    true,
+	"session.delete":                   true,
+	"project.sessions.delete_archived": true,
 }
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -429,4 +429,3 @@ func lifecycleResultItems(payload map[string]any) []map[string]any {
 	}
 	return []map[string]any{payload}
 }
-

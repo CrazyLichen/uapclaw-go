@@ -57,9 +57,9 @@ func TestSkillRouteHandler_核心方法(t *testing.T) {
 }
 
 // TestSkillRouteCount_30 验证 skills.* 路由总数为 30
-func TestSkillRouteCount_30(t *testing.T) {
-	if count := SkillRouteCount(); count != 30 {
-		t.Errorf("SkillRouteCount() = %d, want 30", count)
+func TestSkillRouteCount_31(t *testing.T) {
+	if count := SkillRouteCount(); count != 31 {
+		t.Errorf("SkillRouteCount() = %d, want 31", count)
 	}
 }
 

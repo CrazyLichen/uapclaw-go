@@ -549,6 +549,7 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 		"skills.toggle":             {"ok": true},
 		"skills.install":            {"ok": true},
 		"skills.import_local":       {"ok": true},
+		"skills.import_upload":      {"ok": true},
 		"skills.uninstall":          {"ok": true},
 		"skills.marketplace.add":    {"ok": true},
 		"skills.marketplace.remove": {"ok": true},

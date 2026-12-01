@@ -21,6 +21,7 @@ func FileAPIRouter() http.Handler {
 	r.Get("/ws-debug-config", HandleWsDebugConfigGet)
 	r.Post("/ws-debug-config", HandleWsDebugConfigPost)
 	r.Post("/rebuild-agent-data", HandleRebuildAgentData)
+	r.Post("/skills/upload-temp", HandleSkillsUploadTemp)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "not_found")
 	})

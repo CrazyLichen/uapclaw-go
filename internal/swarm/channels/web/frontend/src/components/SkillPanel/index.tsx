@@ -16,7 +16,7 @@ import NewConversationIcon from '../../assets/new_conversation.svg?react';
 import SourceManagerIcon from '../../assets/skill-panel/source-manager.svg?react';
 import RefreshIcon from '../../assets/skill-panel/refresh.svg?react';
 import { PageCard, PageHeader, PageToolbar, PageToolbarSearch, Tabs, LoadingSpinner, EmptyState } from '../ui';
-import { FEATURE_SKILL_MARKET_UI, FEATURE_SKILL_UPLOAD_UI } from '../../featureFlags';
+import { FEATURE_SKILL_MARKET_UI } from '../../featureFlags';
 import { webRequest } from '../../services/webClient';
 import { SourceManagerModal } from '../../features/SourceManagerModal';
 import { SkillNetSearchModal } from '../../features/SkillNetSearchModal';
@@ -132,8 +132,6 @@ function CreateSkillMenu({
         <>
           <div className="fixed inset-0 z-40" onClick={() => onToggle(false)} />
           <div className="dropdown-menu">
-            {/* 上传本地技能入口暂隐藏：后端 /file-api/skills/upload-temp 与 skills.import_upload 未实现（404） */}
-            {!FEATURE_SKILL_UPLOAD_UI ? null : (
             <button
               onClick={onUploadLocal}
               disabled={uploadDisabled}
@@ -143,7 +141,6 @@ function CreateSkillMenu({
             >
               {t('skills.actions.uploadLocalSkill')}
             </button>
-            )}
             <button
               onClick={onDocToSkill}
               className="flex items-center w-full px-3 py-2 text-sm text-left text-text hover:bg-secondary"
