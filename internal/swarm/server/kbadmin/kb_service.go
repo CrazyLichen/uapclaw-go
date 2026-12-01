@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/vector_fields"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
@@ -296,18 +297,27 @@ func (f *RetrievalKBFactory) DeleteCollection(ctx context.Context, kbID string) 
 	if hasIdx {
 		_ = idx.Close()
 	}
-	if !ok {
-		return nil // 幂等：未登记视为已删
+	// 30.10 残留修复：先 DeleteTable（chroma 内部 sqlite 系统库须可用），
+	// 再关句柄（sqlite provider 的 db 连接——Windows 上句柄未释放 RemoveAll 会失败），
+	// 最后删 collection 落盘目录（DeleteTable 只删 collection/表，
+	// <dataDir>/<kbID>/ 父目录残留——chroma 持久化目录与 sqlite kbvector.db）。
+	if ok && store != nil {
+		if err := store.DeleteTable(ctx, "kb_"+kbID); err != nil {
+			logger.Error(logComponent).Str("kb_id", kbID).Err(err).
+				Msg("kb collection deletion failed")
+			return fmt.Errorf("删除 kb collection 失败: %w", err)
+		}
+		_ = store.Close()
+	} else {
+		// milvus provider 无本地 store 登记（collection 由 milvus 服务端管理），
+		// 本地 DeleteTable 不适用；未登记（域重建后删除）同样无本地 store——
+		// 目录清理照常执行（幂等）
 	}
-	// milvus provider 无本地 store 登记（collection 由 milvus 服务端管理），
-	// 本地 DeleteTable 不适用——远端 collection 清理随 milvus 侧生命周期
-	if store == nil {
-		return nil
-	}
-	if err := store.DeleteTable(ctx, "kb_"+kbID); err != nil {
-		logger.Error(logComponent).Str("kb_id", kbID).Err(err).
-			Msg("kb collection deletion failed")
-		return fmt.Errorf("删除 kb collection 失败: %w", err)
+	if f.dataDir != "" {
+		if err := os.RemoveAll(filepath.Join(f.dataDir, kbID)); err != nil {
+			logger.Warn(logComponent).Str("kb_id", kbID).Err(err).
+				Msg("kb collection dir removal failed")
+		}
 	}
 	return nil
 }
@@ -469,6 +479,29 @@ func (s *KBService) Statistics() ([]KBStatistics, error) {
 func (s *KBService) Delete(ctx context.Context, id string) error {
 	if err := s.checkMultiReferences(id); err != nil {
 		return err
+	}
+	// 30.10 残留修复：删库同时清理上传源文件（kb_uploads/{upload_id}/{file}）。
+	// 文件路径登记在 doc.MetaJSON.final_path（KBDoc 无独立列），先取后删；
+	// 路径必须落在 kb_uploads 根内（防 MetaJSON 被改后的路径逃逸）。
+	if docs, err := s.store.Doc().ListByKB(id); err == nil {
+		uploadsRoot := filepath.Join(pathutil.WorkspaceDir(), "kb_uploads")
+		for _, d := range docs {
+			var meta struct {
+				FinalPath string `json:"final_path"`
+			}
+			if json.Unmarshal([]byte(d.MetaJSON), &meta) != nil || meta.FinalPath == "" {
+				continue
+			}
+			dir := filepath.Dir(meta.FinalPath)
+			cleanDir := filepath.Clean(dir)
+			if !strings.HasPrefix(cleanDir+string(filepath.Separator), uploadsRoot+string(filepath.Separator)) {
+				continue
+			}
+			if err := os.RemoveAll(cleanDir); err != nil {
+				logger.Warn(logComponent).Str("kb_id", id).Str("dir", cleanDir).Err(err).
+					Msg("kb upload source dir removal failed")
+			}
+		}
 	}
 	if err := s.kbFactory.DeleteCollection(ctx, id); err != nil {
 		return err

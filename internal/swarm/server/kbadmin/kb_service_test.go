@@ -2,10 +2,13 @@ package kbadmin
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -344,4 +347,42 @@ func TestGenerateProfile_无LLM报错(t *testing.T) {
 	t.Cleanup(func() { enhanceLLMHook = orig })
 	_, err = svc.GenerateProfile(context.Background(), "kb-gp")
 	require.Error(t, err)
+}
+
+// TestKBService_Delete_落盘目录与上传源文件清理 残留修复回归（2026-12 实测）：
+// 删库须同步清理 ①collection 落盘目录（<dataDir>/<kbID>/，chroma/sqlite 残留）
+// ②上传源文件目录（kb_uploads/{upload_id}/，路径登记在 doc.MetaJSON.final_path）。
+func TestKBService_Delete_落盘目录与上传源文件清理(t *testing.T) {
+	st := newTestStore(t)
+	dataDir := t.TempDir()
+	svc, err := NewKBService(st, NewRetrievalKBFactory(dataDir))
+	require.NoError(t, err)
+	_, err = svc.Create(context.Background(), "kb-rm", "残留清理库", "document", "{}", "/")
+	require.NoError(t, err)
+
+	// ① collection 落盘目录（CreateCollection 已建 <dataDir>/kb-rm/chroma）
+	colDir := filepath.Join(dataDir, "kb-rm")
+	require.DirExists(t, colDir, "create 后 collection 目录应存在")
+
+	// ② 上传源文件：预置 doc 行（MetaJSON.final_path 指向 kb_uploads 子目录）+ 文件
+	workspace := pathutil.WorkspaceDir()
+	uploadDir := filepath.Join(workspace, "kb_uploads", "rm-upload-1")
+	require.NoError(t, os.MkdirAll(uploadDir, 0o755))
+	srcFile := filepath.Join(uploadDir, "a.txt")
+	require.NoError(t, os.WriteFile(srcFile, []byte("x"), 0o644))
+	now := time.Now().Unix()
+	require.NoError(t, st.Doc().Create(&KBDoc{ID: "doc-rm", KBID: "kb-rm", FileName: "a.txt",
+		ParseStatus: "completed", MetaJSON: fmt.Sprintf(`{"final_path":%q}`, srcFile),
+		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}))
+	// 路径逃逸防护：MetaJSON 指向 kb_uploads 外的目录不应被清
+	escapeDir := filepath.Join(t.TempDir(), "escape")
+	require.NoError(t, os.MkdirAll(escapeDir, 0o755))
+	require.NoError(t, st.Doc().Create(&KBDoc{ID: "doc-escape", KBID: "kb-rm", FileName: "b.txt",
+		ParseStatus: "completed", MetaJSON: fmt.Sprintf(`{"final_path":%q}`, filepath.Join(escapeDir, "b.txt")),
+		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}))
+
+	require.NoError(t, svc.Delete(context.Background(), "kb-rm"))
+	require.NoDirExists(t, colDir, "删库后 collection 目录应清理")
+	require.NoDirExists(t, uploadDir, "删库后上传源文件目录应清理")
+	require.DirExists(t, escapeDir, "kb_uploads 外路径不应被清理")
 }
