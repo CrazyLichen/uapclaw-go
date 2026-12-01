@@ -511,4 +511,29 @@ func (s *GatewayRunnerSuite) TestJ6_断线重弹_历史增量重放() {
 	assert.NotNil(s.T(), lastAskUser["questions"], "重弹依据 questions 在记录中")
 }
 
+// TestJ7_business升级命中_链路断言 history 无命中种子 → scope 升级 business
+// → chunkOnly 命中（无三元组 → 确认出口特例）→ 终态 + pending 清除。
+// 方案段流出口 ⤴️31.7：settle 单键只能承载 history（必经节点恒有值）；
+// business 命中的 WriteStream+挂起出口依赖 ConfirmNode 接回（End comp 模板
+// 多变量部分 nil 触发有值等待死等，实证见 IMPLEMENTATION_PLAN 31.7 登记）。
+func (s *GatewayRunnerSuite) TestJ7_business升级命中_链路断言() {
+	historySeeds := []common.TextChunk{
+		tripleChunk("c-1", "doc-it-1", "打印机卡纸", "进纸传感器故障", "清洁传感器"),
+	}
+	businessSeeds := []common.TextChunk{
+		chunkOnly("b-1", "doc-biz-1", "收不到消息：推送服务网关配置缺失，需在管理后台补全推送网关地址并重启服务"),
+	}
+	d := newDiagnosisEnv(s.T(), historySeeds, businessSeeds)
+
+	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
+	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
+
+	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	s.Require().NotNil(chunks, "business 升级链路应有产出")
+
+	// pending 清除合法性（business 命中出口直达 settle 占位 → 终态）
+	errC := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
+	s.Nil(errC, "终态后 pending 应已清除")
+}
+
 var _ = assert.Nil // 断言助手引用保持

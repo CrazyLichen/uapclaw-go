@@ -379,14 +379,17 @@ func (n *KBSearchNode) exitAction(sess *session.NodeSessionFacade,
 	st *diagstate.DiagnosisState, scope diagstate.DiagnosisScope) (map[string]any, error) {
 	st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
 		"scope=%s exit=no_final_hit", scope)))
+	// proposal 空串兜底（31.10）：settle 终组件模板双变量（{{response}}{{biz_response}}）
+	// 要求全变量有值——任一 nil 会触发 End comp"有值场景等待"死等（end_comp.py:429
+	// 语义）；无命中出口 outputs 恒带空 proposal 键，命中方文本拼接不受影响。
 	if n.history {
 		st.Scope = diagstate.ScopeBusiness
 		n.saveState(sess, st)
-		return map[string]any{"action": ActionOutUpgradeBusiness, "diagnosis_state": st}, nil
+		return map[string]any{"action": ActionOutUpgradeBusiness, "diagnosis_state": st, "proposal": ""}, nil
 	}
 	st.Scope = diagstate.ScopeAgent
 	n.saveState(sess, st)
-	return map[string]any{"action": ActionOutAgent, "diagnosis_state": st}, nil
+	return map[string]any{"action": ActionOutAgent, "diagnosis_state": st, "proposal": ""}, nil
 }
 
 // traceEntry 沿用 guidance 包同款 Trail 条目形态

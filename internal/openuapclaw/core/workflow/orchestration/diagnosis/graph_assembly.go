@@ -76,12 +76,15 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	if err != nil {
 		return nil, fmt.Errorf("diagnosis assembly: end comp: %w", err)
 	}
-	// settle 输入映射：proposal 经终组件 outputs 平铺 → workflow_final 帧
-	//（31.10 偏差登记 → IMPLEMENTATION_PLAN 31.7：方案段流出口缺位期由
-	// End 占位承载 proposal 键；31.7 ConfirmNode 接回后"先发文本段再发确认卡"
-	// 由其代理，节点侧 WriteStream 自提交随之移除）
+	// settle 输入映射：history/business 两侧 proposal 均接入（用户拍板
+	// 2026-12-14：缺位期两个 KB 命中产出都要有流出口，31.7 统一改回）。
+	// 模板双变量拼接：未命中分支的变量值 nil → 单源跳过（end_comp.go
+	// renderStreamLoop None 跳过语义）→ 拼接结果即命中方的 proposal。
+	// [31.10 偏差登记 → IMPLEMENTATION_PLAN 31.7] 方案段流出口缺位期由
+	// End 占位承载；31.7 ConfirmNode 接回后"先发文本段再发确认卡"由其代理。
 	w.SetEndComp(NodeSettle, endComp, map[string]any{
-		"response": "${" + NodeKBSearchHistory + ".proposal}",
+		"response":     "${" + NodeKBSearchHistory + ".proposal}",
+		"biz_response": "${" + NodeKBSearchBusiness + ".proposal}",
 	}, nil, nil, nil, "batch", nil)
 
 	// 边（spec §4.2）
