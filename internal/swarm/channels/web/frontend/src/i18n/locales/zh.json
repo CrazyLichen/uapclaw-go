@@ -5778,6 +5778,7 @@
     "topKPanel": "TopK",
     "scoreThresholdPanel": "阈值",
     "rerankPanel": "Rerank",
+      "rerankPanelHint": "Rerank 由库配置决定（端点三项配齐即启用），命中按精排分排序",
     "useGeneratedQuestionsPanel": "生成问题",
     "searchRun": "检索",
     "searchNoHits": "无命中结果",

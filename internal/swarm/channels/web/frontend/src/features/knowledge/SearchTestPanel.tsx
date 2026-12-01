@@ -1,5 +1,7 @@
 // SearchTestPanel 检索测试面板（30.8 spec §3.5）：
-// 参数区（query/topK/阈值/rerank/use_generated_questions）+ 结果卡片（相似度/来源徽标）+ 点击弹 chunk 详情。
+// 参数区（query/topK/阈值/use_generated_questions + rerank 状态提示）+ 结果卡片（相似度/来源徽标）
+// + 点击弹 chunk 详情。31.5b 反馈澄清：rerank 无请求级开关（31.5a 拍板 8：配置存在性即开关，
+// APIKey/BaseURL/Model 三项配齐即启用），此处展示状态提示而非可勾选项。
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { kbAdminApi } from './api/kbAdminApi';
@@ -19,7 +21,6 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [query, setQuery] = useState('');
   const [topK, setTopK] = useState(5);
   const [scoreThreshold, setScoreThreshold] = useState('');
-  const [rerank, setRerank] = useState(false);
   const [useGeneratedQuestions, setUseGeneratedQuestions] = useState(false);
   const [hits, setHits] = useState<KBSearchHit[] | null>(null);
   const [loading, setLoading] = useState(false);
@@ -37,7 +38,6 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
         query,
         top_k: topK,
         score_threshold: Number.isFinite(threshold) ? threshold : undefined,
-        rerank,
         use_generated_questions: useGeneratedQuestions,
       });
       setHits(result);
@@ -46,7 +46,7 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
     } finally {
       setLoading(false);
     }
-  }, [kbId, query, topK, scoreThreshold, rerank, useGeneratedQuestions]);
+  }, [kbId, query, topK, scoreThreshold, useGeneratedQuestions]);
 
   // handleOpenChunk 检索命中 → chunk 详情弹层（kb.chunk.list 全量过滤实现）
   const handleOpenChunk = useCallback(async (hit: KBSearchHit) => {
@@ -84,10 +84,10 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
               placeholder="-" value={scoreThreshold} onChange={(e) => setScoreThreshold(e.target.value)}
             />
           </label>
-          <label className="flex items-center gap-1">
-            <input type="checkbox" data-testid="search-rerank" checked={rerank} onChange={(e) => setRerank(e.target.checked)} />
-            {t('knowledge.rerankPanel')}
-          </label>
+          {/* rerank 无请求级开关（31.5a 拍板 8：库配置三项配齐即启用），展示状态提示 */}
+          <span className="opacity-60" data-testid="search-rerank-hint">
+            {t('knowledge.rerankPanelHint', { defaultValue: 'Rerank 由库配置决定（端点三项配齐即启用），命中按精排分排序' })}
+          </span>
           <label className="flex items-center gap-1">
             <input type="checkbox" data-testid="search-ugq" checked={useGeneratedQuestions} onChange={(e) => setUseGeneratedQuestions(e.target.checked)} />
             {t('knowledge.useGeneratedQuestionsPanel')}
