@@ -12,9 +12,18 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session/archive"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 )
+
+// flusherFunc 把包级刷盘函数适配为 archive.WriterFlusher。
+type flusherFunc func(timeoutSeconds float64) bool
+
+// FlushPendingWrites 实现 archive.WriterFlusher。
+func (f flusherFunc) FlushPendingWrites(timeoutSeconds float64) bool {
+	return f(timeoutSeconds)
+}
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -54,9 +63,17 @@ func (s *AgentServer) AssembleArchiveService() *archive.Service {
 	if s.sessionMessageService != nil {
 		service.SetMailbox(&archiveMailboxAdapter{inner: s.sessionMessageService})
 	}
+	// WriterFlusher（Python runtime.flush_pending_writes 的 metadata/history
+	// 两路，session_archive.py _finalize_session_body：停运行时后先刷盘再
+	// fence/搬目录，防止队列里未落盘的消息随目录丢失）。包级队列函数
+	// FlushMetadataQueue/FlushHistoryQueue 与 WriterFlusher 同签名。
+	service.SetFlushers(
+		flusherFunc(session.FlushMetadataQueue),
+		flusherFunc(session.FlushHistoryQueue),
+	)
 	// HeartbeatStopper：心跳服务体 ⤴️15.20（agent_manager.SetHeartbeatService(nil)），
 	// 服务面缺失时不注入——对应 Python getattr 探测为假。
-	// RunningProbe / Flushers / GenerationProbe / ReindexPins /
+	// RunningProbe / GenerationProbe / ReindexPins /
 	// RemoveMetadataCache：Go 侧无等价面，不注入（Python 同样探测跳过），
 	// 回填点登记在 spec 已知偏差。
 	// ProjectRestorer / SessionHasLeftProject：D-16 项目存储缺失 → 不注入
