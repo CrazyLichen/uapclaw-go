@@ -17,6 +17,10 @@ export type FilePreviewTreeNode = {
   previewable?: boolean;
   /** 需要强调展示的文件（如 Agent 的 SKILL.md） */
   highlight?: boolean;
+  /** 可选状态徽标（如知识库文档解析状态），渲染在文件名右上/右侧 */
+  statusLabel?: string;
+  /** 状态徽标配色：ok=成功 / warn=进行中 / error=失败；缺省为中性灰 */
+  statusVariant?: 'ok' | 'warn' | 'error';
   children?: FilePreviewTreeNode[];
 };
 
@@ -138,6 +142,14 @@ function TreeEntry({
           )}
         </span>
         <span className="file-preview-tree__entry-label">{entry.label}</span>
+        {entry.statusLabel ? (
+          <span
+            className={`file-preview-tree__entry-badge${entry.statusVariant ? ` is-${entry.statusVariant}` : ''}`}
+            data-testid={`${itemTestId}-status`}
+          >
+            {entry.statusLabel}
+          </span>
+        ) : null}
         <span className="file-preview-tree__entry-chevron" aria-hidden="true">
           {isDirectory ? isExpanded ? <CollapseIcon width={16} height={16} /> : <ArrowRightIcon width={16} height={16} /> : null}
         </span>

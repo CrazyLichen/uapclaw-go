@@ -4,7 +4,7 @@
 // 数据加载 + kbTaskEventStore 订阅（实时刷新）+ 断线重连 kb.task.progress 兜底。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Upload } from 'lucide-react';
+import { History, RefreshCw, SquarePen, Upload } from 'lucide-react';
 import BackIcon from '../../assets/work-mode/arrow-left.svg?react';
 import MoreIcon from '../../assets/work-mode/more-rimless.svg?react';
 import {
@@ -17,6 +17,7 @@ import type { KBDocItem } from './api/kbAdminApi';
 import type { KBListItem } from './knowledgePresentation';
 import { DocUploadFlow } from './DocUploadFlow';
 import { DocCreateMenu } from './DocCreateMenu';
+import { DocManageDrawer } from './DocManageDrawer';
 import { SearchTestPanel } from './SearchTestPanel';
 import { kbTaskEventStore } from './taskEventStore';
 import { getDocBlobUrl } from './docDownload';
@@ -72,18 +73,32 @@ function docExt(doc: KBDocItem): string {
   return dot >= 0 ? name.slice(dot).toLowerCase() : '';
 }
 
-// buildDocTree 文档 → 文件预览树（按 folder_path 分组目录节点；previewable 仅文本/图片类）
-function buildDocTree(docs: KBDocItem[]): FilePreviewTreeNode[] {
+// docStatusBadge 解析状态 → 树节点状态徽标（文本 + 语义配色；31.5b 反馈：树节点标注解析状态）
+function docStatusBadge(doc: KBDocItem, t: (k: string) => string): { statusLabel: string; statusVariant: 'ok' | 'warn' | 'error' } | null {
+  switch (doc.parse_status) {
+    case 'succeeded': return { statusLabel: t('knowledge.docStatus.succeeded'), statusVariant: 'ok' };
+    case 'failed': return { statusLabel: t('knowledge.docStatus.failed'), statusVariant: 'error' };
+    case 'processing':
+    case 'pending': return { statusLabel: t(`knowledge.docStatus.${doc.parse_status}`), statusVariant: 'warn' };
+    default: return null;
+  }
+}
+
+// buildDocTree 文档 → 文件预览树（按 folder_path 分组目录节点；previewable 仅文本/图片类；
+// 文件节点带解析状态徽标）
+function buildDocTree(docs: KBDocItem[], t: (k: string) => string): FilePreviewTreeNode[] {
   const dirs = new Map<string, FilePreviewTreeNode>();
   const files: FilePreviewTreeNode[] = [];
   for (const doc of docs) {
     const ext = docExt(doc);
     const previewable = PREVIEWABLE_EXTS.includes(ext) || isPreviewableImagePath(doc.file_name || '');
+    const badge = docStatusBadge(doc, t);
     const node: FilePreviewTreeNode = {
       path: doc.id,
       label: doc.file_name,
       kind: 'file',
       previewable,
+      ...badge,
     };
     const dir = (doc.folder_path || '').replace(/^\/+|\/+$/g, '');
     if (!dir) {
@@ -129,6 +144,8 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
   const [docPreviewText, setDocPreviewText] = useState<string | null>(null);
   const [docPreviewUrl, setDocPreviewUrl] = useState<string | null>(null);
   const [docPreviewStatus, setDocPreviewStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  // 31.5b 反馈：文档管理抽屉（分块编辑/版本回滚等），对齐连接器选择抽屉形态
+  const [manageDocId, setManageDocId] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     setDocsLoading(true);
@@ -230,8 +247,19 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
   }
 
   // docTree 文档树（文件预览页签左侧）；docPreviewFile 右侧预览文件描述
-  const docTree = useMemo(() => buildDocTree(docs), [docs]);
+  const docTree = useMemo(() => buildDocTree(docs, t), [docs, t]);
   const selectedDoc = selectedDocId ? docs.find((d) => d.id === selectedDocId) ?? null : null;
+
+  // handleReparseSelected 对当前预览文档发起重解析并刷新树状态徽标
+  const handleReparseSelected = useCallback(async () => {
+    if (!selectedDoc) return;
+    try {
+      await kbAdminApi.reparseDoc(selectedDoc.id);
+      await reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [selectedDoc, reload]);
   const docPreviewFile: FilePreviewContentFile | null = useMemo(() => {
     if (!selectedDoc) return null;
     // 切换加载中沿用上一次内容占位，避免预览面板高度塌缩（对齐技能详情行为）
@@ -355,7 +383,57 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                 />
               }
               right={
-                <FilePreviewContent
+                /* 对齐专家文件预览右侧形态：上方标题栏（文件名 + 解析状态 + 操作按钮）
+                   + 下方内容预览；操作按钮 = 重解析 / 分块编辑 / 版本回滚（后两者开管理抽屉） */
+                <div className="flex min-h-0 flex-1 flex-col">
+                  {selectedDoc && (
+                    <div className="flex items-center gap-2 border-b px-3 py-2" data-testid="kb-doc-preview-toolbar">
+                      <span className="min-w-0 truncate text-sm font-medium text-text" data-testid="kb-doc-preview-title">
+                        {selectedDoc.file_name}
+                      </span>
+                      {(() => {
+                        const b = docStatusBadge(selectedDoc, t);
+                        return b ? (
+                          <span className={`file-preview-tree__entry-badge is-${b.statusVariant}`} data-testid="kb-doc-preview-status">
+                            {b.statusLabel}
+                          </span>
+                        ) : null;
+                      })()}
+                      <div className="ml-auto flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
+                          title={t('knowledge.reparse')}
+                          aria-label={t('knowledge.reparse')}
+                          data-testid="kb-doc-preview-reparse"
+                          onClick={() => void handleReparseSelected()}
+                        >
+                          <RefreshCw size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
+                          title={t('knowledge.chunkEdit', { defaultValue: '分块编辑' })}
+                          aria-label={t('knowledge.chunkEdit', { defaultValue: '分块编辑' })}
+                          data-testid="kb-doc-preview-chunk-edit"
+                          onClick={() => setManageDocId(selectedDoc.id)}
+                        >
+                          <SquarePen size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
+                          title={t('knowledge.revisionRollback', { defaultValue: '版本回滚' })}
+                          aria-label={t('knowledge.revisionRollback', { defaultValue: '版本回滚' })}
+                          data-testid="kb-doc-preview-revision"
+                          onClick={() => setManageDocId(selectedDoc.id)}
+                        >
+                          <History size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <FilePreviewContent
                   testId="kb-doc-file-preview-content"
                   selected={Boolean(selectedDoc)}
                   selectedPreviewable={Boolean(selectedDoc && (PREVIEWABLE_EXTS.includes(selectedDoc ? docExt(selectedDoc) : '') || isPreviewableImagePath(selectedDoc?.file_name || '')))}
@@ -375,6 +453,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                     binaryDownload: t('skills.detail.binaryFileDownload'),
                   }}
                 />
+                </div>
               }
             />
           ) : (
@@ -388,6 +467,16 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
       {/* 31.5b：上传弹层（DocUploadFlow 自带 portal 弹层，不再外套 Dialog——修复双弹层） */}
       {uploadOpen && (
         <DocUploadFlow kbId={kbId} onUploaded={reload} onClose={() => setUploadOpen(false)} />
+      )}
+      {/* 31.5b：文档管理抽屉（分块编辑/版本回滚/解析管理），关闭后刷新树状态徽标 */}
+      {manageDocId && (
+        <DocManageDrawer
+          kbId={kbId}
+          docId={manageDocId}
+          fileName={docs.find((d) => d.id === manageDocId)?.file_name ?? manageDocId}
+          onClose={() => setManageDocId(null)}
+          onChanged={() => void reload()}
+        />
       )}
       {/* 30.10：删除库二次确认 */}
       <Dialog

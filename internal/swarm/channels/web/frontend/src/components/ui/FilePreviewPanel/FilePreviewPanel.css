@@ -115,6 +115,25 @@
   line-height: 14px;
 }
 
+/* 状态徽标语义配色（知识库文档解析状态等）：成功绿 / 进行中琥珀 / 失败红 */
+.file-preview-tree__entry-badge.is-ok {
+  border-color: var(--color-success-border, #86c79b);
+  background: var(--color-success-subtle, #e6f6eb);
+  color: var(--color-success-text, #1d7a3e);
+}
+
+.file-preview-tree__entry-badge.is-warn {
+  border-color: var(--color-warning-border, #e8c26a);
+  background: var(--color-warning-subtle, #fdf3dd);
+  color: var(--color-warning-text, #8a5b00);
+}
+
+.file-preview-tree__entry-badge.is-error {
+  border-color: var(--color-danger-border, #e79b9b);
+  background: var(--color-danger-subtle, #fdecec);
+  color: var(--color-danger-text, #b42318);
+}
+
 .file-preview-tree__retry-btn {
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-sm);

@@ -91,7 +91,7 @@ export function DocDetailContent({ kbId, docId, onBack }: DocDetailContentProps)
     <div className="doc-detail flex h-full flex-col" data-testid="doc-detail">
       <div className="doc-detail__header flex items-center gap-2 border-b px-4 py-2">
         <button type="button" className="rounded border px-2 py-1 text-sm" data-testid="doc-detail-back" onClick={onBack}>
-          {t('knowledge.backToList')}
+          {t('agentManagement.actions.back')}
         </button>
         <span className="text-sm font-medium">{doc.file_name}</span>
         <span className="doc-detail__status rounded px-1.5 py-0.5 text-xs" data-testid="doc-detail-status">
