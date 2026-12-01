@@ -167,6 +167,23 @@ func wrapWithTrail(wc *WebChannel, method string, recorder *trailRecorder, tag s
 	}, false)
 }
 
+// TestDispatch_projectList_包装闭包不递归 0.5.1 Windows 栈溢出回归：
+// project.list 包装闭包若捕获被自赋值的 forwarder 变量，会形成
+// EnsureLifecycleWatch→闭包→EnsureLifecycleWatch 无限递归直至进程崩溃。
+// 修复后调用必须正常返回（agentClient 缺位时回 INTERNAL_ERROR 帧）。
+func TestDispatch_projectList_包装闭包不递归(t *testing.T) {
+	wc := NewWebChannel(WebChannelConfig{Enabled: true}, nil, nil)
+	RegisterWebHandlers(&WebHandlersBindParams{Channel: wc})
+
+	conn := startDispatchTestServer(t, wc)
+	sendReq(t, conn, "r-project-list", "project.list", map[string]any{})
+
+	frame := readFrame(t, conn, 2*time.Second)
+	assert.Equal(t, "res", frame["type"])
+	assert.Equal(t, "r-project-list", frame["id"])
+	assert.Equal(t, false, frame["ok"], "agentClient 缺位应回失败帧而非崩溃")
+}
+
 // TestDispatch_chatSend_先handler后回调 chat.send 属 _HANDLER_BEFORE_CALLBACK_METHODS。
 // 上游顺序：本地 handler（写 ack）→ 回调转发；且 handler 已应答时不再补帧。
 func TestDispatch_chatSend_先handler后回调(t *testing.T) {

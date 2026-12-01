@@ -337,15 +337,18 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 		"project.get_cron_sessions",
 		"project.pinned_sessions",
 	} {
-		forwarder := configForwardToAgent(wc, agentClient, m)
+		base := configForwardToAgent(wc, agentClient, m)
 		if m == "project.list" {
-			// Python app_web_handlers.py:3164：_project_list 开头 ensure_lifecycle_watch
-			forwarder = func(ws wsSender, reqID string, params map[string]any, sessionID string) {
+			// Python app_web_handlers.py:3164：_project_list 开头 ensure_lifecycle_watch。
+			// 注意：包装闭包必须捕获独立的 base 变量——若直接对 forwarder 自赋值，
+			// 闭包捕获变量本身会形成无限递归（0.5.1 Windows 栈溢出根因）。
+			wc.registerMethod(m, func(ws wsSender, reqID string, params map[string]any, sessionID string) {
 				wc.EnsureLifecycleWatch()
-				forwarder(ws, reqID, params, sessionID)
-			}
+				base(ws, reqID, params, sessionID)
+			}, false)
+		} else {
+			wc.registerMethod(m, base, false)
 		}
-		wc.registerMethod(m, forwarder, false)
 	}
 
 	// ─── 会话控制面（Python app_web_handlers.py:5694 _session_pin——
