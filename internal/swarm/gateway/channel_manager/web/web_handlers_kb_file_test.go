@@ -14,6 +14,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 )
@@ -146,4 +147,43 @@ func TestExtractUploadID(t *testing.T) {
 	}))
 	assert.Empty(t, extractUploadID(map[string]any{}))
 	assert.Empty(t, extractUploadID(nil))
+}
+
+// TestKBGlobalDefaults_gateway注册与真链转发 30.10 实锤回归：
+// kb.global.defaults 曾漏登记 AllReqMethods() → gateway kb.* 注册遍历跳过 →
+// web WS 分发 unknown method（server 侧 handler/单测都在，缺口只在注册清单）。
+// 本用例两层断言：①注册齐全；②真实 AgentServer 链转发返回 embed/rerank 段。
+func TestKBGlobalDefaults_gateway注册与真链转发(t *testing.T) {
+	cfg, err := config.New("")
+	require.NoError(t, err)
+	tr := transport.NewChannelTransport()
+	srv := server.NewAgentServer(cfg, tr)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, srv.Start(ctx))
+
+	ac := routing.NewAgentClient(tr)
+	require.NoError(t, ac.Connect(ctx))
+	require.True(t, ac.WaitServerReady(ctx))
+	defer ac.Disconnect()
+
+	wc := newTestChannel()
+	RegisterWebHandlers(&WebHandlersBindParams{Channel: wc, AgentClient: ac})
+
+	// ① 注册齐全（清单缺漏在注册层即可拦截）
+	wc.methodsMu.RLock()
+	_, ok := wc.methodHandlers[string(schema.ReqMethodKBGlobalDefaults)]
+	wc.methodsMu.RUnlock()
+	require.True(t, ok, "kb.global.defaults 未注册（AllReqMethods 漏登记？）")
+
+	// ② 真链转发：gateway → AgentServer → kbadmin 返回 embed/rerank 两段
+	payload, herr := dispatch(wc, string(schema.ReqMethodKBGlobalDefaults), map[string]any{}, "sess-gdefaults")
+	require.NoError(t, herr)
+	require.Contains(t, payload, "embed")
+	require.Contains(t, payload, "rerank")
+	embed, ok := payload["embed"].(map[string]any)
+	require.True(t, ok)
+	require.Contains(t, embed, "model")
+	require.Contains(t, embed, "base_url")
+	require.Contains(t, embed, "api_key")
 }

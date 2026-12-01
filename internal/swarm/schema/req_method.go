@@ -1007,6 +1007,9 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodPluginPackagesInstall,
 		ReqMethodPluginPackagesUninstall,
 		// 知识库管理面（领域三十 30.1）
+		// ReqMethodKBGlobalDefaults 全局 embed/rerank 默认（31.5a：gateway kb.* 注册
+		// 遍历本清单，漏登记会导致 web WS 分发 unknown method——2026-12 实锤后补）
+		ReqMethodKBGlobalDefaults,
 		ReqMethodKBKBCreate,
 		ReqMethodKBKBList,
 		ReqMethodKBKBGet,

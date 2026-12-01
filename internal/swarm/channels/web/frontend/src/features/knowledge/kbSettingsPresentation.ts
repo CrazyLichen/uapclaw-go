@@ -2,8 +2,8 @@
 // 独立于 React 以便 node --test 直测（对齐 knowledgePresentation 惯例）。
 import type { WizardChunkerConfig } from './knowledgePresentation';
 
-// DEFAULT_CHUNKER 与 CreateKBWizard 默认值一致（char/500/50）
-export const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'char', chunk_size: 500, chunk_overlap: 50 };
+// DEFAULT_CHUNKER 与 CreateKBWizard 默认值一致（text/500/50；type 对齐后端唯一支持的 text）
+export const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'text', chunk_size: 500, chunk_overlap: 50 };
 
 // extractChunker 从 config_json 提取分块参数（坏 JSON/缺段/字段不合法回退默认值）
 export function extractChunker(configJson: string): WizardChunkerConfig {

@@ -107,8 +107,8 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
             <label className="flex flex-col gap-1">
               <span className="text-xs opacity-60">{t('knowledge.chunkerType')}</span>
               <select className="rounded border px-2 py-1" data-testid="kb-settings-chunk-type" value={chunker.type} onChange={(e) => setChunker({ ...chunker, type: e.target.value })}>
-                <option value="char">char</option>
-                <option value="token">token</option>
+                {/* 后端解析链/试切仅支持 text 切分器（chunk_service.Preview 同款约束） */}
+                <option value="text">text</option>
               </select>
             </label>
             <label className="flex flex-col gap-1">

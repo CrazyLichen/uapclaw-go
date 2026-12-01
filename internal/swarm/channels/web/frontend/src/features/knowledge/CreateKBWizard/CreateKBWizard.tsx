@@ -16,7 +16,9 @@ const SAMPLE_TEXT = '知识库用于组织相关资料，并统一配置分块�
 
 // DEFAULT_EMBEDDING embedding 默认表单（provider/model 由用户填，回填默认值只是骨架）
 const DEFAULT_EMBEDDING: WizardEmbeddingConfig = { provider: 'openai', model_name: '', base_url: '', api_key: '' };
-const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'char', chunk_size: 500, chunk_overlap: 50 };
+// DEFAULT_CHUNKER 创建表单默认切分配置（type 对齐后端唯一支持的 text，chunk_service.Preview/解析链
+// 仅接受 text——'char' 会报「暂仅支持 text 切分器」KB_INTERNAL）
+const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'text', chunk_size: 500, chunk_overlap: 50 };
 const DEFAULT_RETRIEVAL: WizardRetrievalConfig = { top_k: 5, score_threshold: null, index_type: 'vector', use_generated_questions: true };
 const DEFAULT_ENHANCE: WizardEnhanceConfig = { model: '', question_count: 3, enabled: true };
 // DEFAULT_RERANK rerank 表单（31.5a：打开表单时回显 kb.global.defaults，留空=跟随全局）
