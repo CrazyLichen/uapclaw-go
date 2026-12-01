@@ -33,6 +33,10 @@ type DiagnosisRouter struct {
 // 诊断图节点 id（引擎寻址层 UserInputs[nodeID] 的 key，与挂起帧
 // InteractionOutput.ID 一致；装配与路由两侧共用）。
 const (
+	// DiagnosisWorkflowID 诊断工作流稳定卡 ID（31.10 实证：图侧 checkpoint
+	// 以 (sessionID, workflowID) 寻址——uuid 卡 ID 随重建实例漂移会令
+	// 跨 Invoke 恢复失败；可重入语义依赖此稳定 ID）
+	DiagnosisWorkflowID = "problem_diagnosis_workflow"
 	// NodeIntent 就绪判定节点
 	NodeIntent = "intent"
 	// NodeKBSearchHistory 历史知识库检索节点

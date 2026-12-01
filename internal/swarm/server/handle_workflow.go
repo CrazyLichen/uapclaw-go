@@ -6,8 +6,10 @@ import (
 	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 )
@@ -67,6 +69,9 @@ func (s *AgentServer) HandleWorkflowChatSend(ctx context.Context, request *schem
 			Str("request_id", request.RequestID).
 			Msg("diagnosis handle send failed")
 	}
+	// 终止哨兵：流结束标记（对齐普通 chat 流式收尾——消费侧 IsTerminal 即止）
+	s.writeChunk(request.RequestID, request.ChannelID,
+		schema.NewTerminalChunk(request.RequestID, request.ChannelID), -1, true)
 	// 请求收尾：chunk 流已由 runner 下行，此处统一写响应帧关闭请求
 	s.writeResponse(request.RequestID, request.ChannelID, schema.NewAgentResponse(request.RequestID, request.ChannelID))
 }
@@ -77,6 +82,10 @@ func ResetDiagnosisRunnerForTest() {
 	diagnosisRunnerInstance = nil
 	diagnosisAssembleErr = nil
 }
+
+// DiagnosisKBDomainForTest 测试访问器：集成套件经同一域实例灌种子语料
+// （runner 懒装配与套件共享 getKBDomain 单飞）。非测试代码不得调用。
+func DiagnosisKBDomainForTest() *kbadmin.Domain { return getKBDomain() }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
@@ -90,22 +99,23 @@ func (s *AgentServer) lazyDiagnosisRunner() *runtime.DiagnosisRunner {
 			return
 		}
 		_, err := runtime.AssembleDiagnosisWorkflow(context.Background(),
-			kbDomain, diagstate.LoadWorkflowConfig(""))
+			kbDomain, diagstate.LoadWorkflowConfig(workspace.WorkspaceDir()+"/config"))
 		if err != nil {
 			diagnosisAssembleErr = err
 			return
 		}
+		asm, err := runtime.AssembleDiagnosisWorkflow(context.Background(),
+			kbDomain, diagstate.LoadWorkflowConfig(workspace.WorkspaceDir()+"/config"))
+		if err != nil {
+			diagnosisAssembleErr = err
+			return
+		}
+		// 图实例复用（31.9 集成实证口径）：挂起恢复依赖实例内输入队列续放；
+		// 稳定卡 ID（DiagnosisWorkflowID）+ comp state 优先装载（b6bf66b97）
+		// 使多轮挂起在同实例下收敛（31.9 I4 多轮挂起恢复实证）。
+		wf := asm.Workflow
 		diagnosisRunnerInstance = runtime.NewDiagnosisRunner(
-			func() (runtime.WorkflowInvoker, error) {
-				// 可重入：跨 Invoke 恢复须重建图实例（会话态在 checkpointer）；
-				// 每次 Invoke 重新装配（*workflow.Workflow 直接满足 WorkflowInvoker）
-				rebuilt, rerr := runtime.AssembleDiagnosisWorkflow(context.Background(),
-					kbDomain, diagstate.LoadWorkflowConfig(""))
-				if rerr != nil {
-					return nil, rerr
-				}
-				return rebuilt.Workflow, nil
-			},
+			func() (runtime.WorkflowInvoker, error) { return wf, nil },
 			&diagnosisEventSink{server: s},
 		)
 	})

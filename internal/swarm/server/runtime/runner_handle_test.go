@@ -145,10 +145,11 @@ func TestHandleSend_点卡恢复(t *testing.T) {
 	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"answers": map[string]any{"频率": "偶发"}}))
 
-	// 恢复输入 = InteractiveInput，UserInputs 绑定组件 ID
+	// 恢复输入 = InteractiveInput，RawInputs = {"answers": {...}} 包裹形态
+	// （31.9 I2 实证：intent ExtractUserAnswer 形态②按 answers 键解包）
 	ii, ok := ff.lastIn.(*interaction.InteractiveInput)
 	require.True(t, ok)
-	assert.Equal(t, map[string]any{"频率": "偶发"}, ii.UserInputs["intent_node"])
+	assert.Equal(t, map[string]any{"answers": map[string]any{"频率": "偶发"}}, ii.RawInputs)
 
 	// 终态段下行 + pending 清除
 	assert.Equal(t, "chat.final", sink.events[len(sink.events)-1]["event_type"])

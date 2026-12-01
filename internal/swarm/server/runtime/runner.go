@@ -187,21 +187,21 @@ func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID
 	return r.consumeAndPersist(ctx, requestID, channelID, sessionID, sess, outAny)
 }
 
-// buildInteractiveInput 恢复输入构造（react 桥 buildInteractiveInput 同构语义：
-// 点卡 → InteractiveInput.Update(组件 ID, answers) 绑定寻址；裸文本 →
-// NewInteractiveInput(text) RawInputs——特征并入由图内归并，31.4 语义）。
+// buildInteractiveInput 恢复输入构造。
+// [实施偏差 D-31.10-2] 原计划按 react 桥 buildInteractiveInput 以 UserInputs
+// 绑定组件 ID 寻址；31.5/31.9 引擎集成实证：workflow 节点交互恢复投递走
+// RawInputs（workflow_state InteractiveInputKey，读后即清）——UserInputs 队列
+// 在同节点多轮挂起下与消费游标错位（31.5 实测）。故点卡与裸文本统一
+// RawInputs 形态（answers map / 文本串），ComponentID 保留在 pending 态供
+// 卡面寻址与排障。回收条件：引擎恢复投递支持组件绑定寻址时切回 UserInputs。
 func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 	pending *diagstate.DiagnosisPendingState) (*interaction.InteractiveInput, error) {
 	switch diagstate.ClassifySendInput(params) {
 	case diagstate.SendKindAnswers:
-		ii, err := interaction.NewInteractiveInput()
-		if err != nil {
-			return nil, err
-		}
-		// 组件 ID 缺失 fallback：react 桥取现有首个值——诊断 pending 必有 ID，
-		// 仍按 react 同款兜底（空 ID 时 Update 允许空串，与 Python 一致）
-		compID := pending.ComponentID
-		return ii, ii.Update(compID, params["answers"])
+		// 点卡主链形态（31.9 I2 实证）：RawInputs = {"answers": {...}} 包裹——
+		// intent ExtractUserAnswer 形态②按 answers 键解包；裸 map 解析为空
+		// → 归并空 → 节点重问（2026-12-14 集成实证）
+		return interaction.NewInteractiveInput(map[string]any{"answers": params["answers"]})
 	default:
 		return interaction.NewInteractiveInput(diagStrOf(params["query"]))
 	}
