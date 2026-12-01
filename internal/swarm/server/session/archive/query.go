@@ -229,7 +229,9 @@ func (s *Service) DeleteCronSessions(ctx context.Context, cronID, channelID stri
 		for index < len(group) {
 			e := group[index]
 			index++
-			result, err := s.Session(ctx, e.sid, "delete", channelID, pid)
+			// Python: _session(sid, "delete", channel_id, pid, preloaded_meta=meta)
+			result, err := s.Session(ctx, e.sid, "delete", channelID, pid,
+				WithProjectID(pid), WithPreloadedMeta(e.meta))
 			if err != nil {
 				var lcErr *lifecycle.LifecycleError
 				if errors.As(err, &lcErr) {
@@ -330,7 +332,8 @@ func (s *Service) ProjectBatch(ctx context.Context, projectID, action, channelID
 		if action == "archive" {
 			batchAction = "archive"
 		}
-		result, err := s.Session(ctx, sid, batchAction, channelID, projectID)
+		result, err := s.Session(ctx, sid, batchAction, channelID, projectID,
+			WithProjectID(projectID), WithPreloadedMeta(inventoryByID[sid].Metadata))
 		if err != nil {
 			var lcErr *lifecycle.LifecycleError
 			if errors.As(err, &lcErr) {

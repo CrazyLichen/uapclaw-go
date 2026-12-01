@@ -19,8 +19,40 @@ import (
 //  2. 无 parentOperation 时先拿**项目锁**（顺序不可颠倒：项目级联已持项目锁，
 //     会话锁在内层），并检查项目上是否有未完成操作
 //  3. 进入 acceptSession
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// sessionOptions Session 可选参数载体。
+type sessionOptions struct {
+	// projectID 显式项目归属（批量调用方清点时已推导，跳过重复推导）。
+	// Python: _session 的 project_id 参数
+	projectID string
+	// preloadedMeta 清点快照元数据（免重复读盘）。
+	// Python: _session 的 preloaded_meta 参数——"Batch callers already hold
+	// the project execution lock and pass their inventory snapshot; only
+	// the single-session path re-reads."（session_archive.py:876-877）
+	preloadedMeta map[string]any
+}
+
+// SessionOption Session 可选参数（函数式 option）。
+type SessionOption func(*sessionOptions)
+
+// WithProjectID 显式指定项目归属（批量路径：清点阶段已推导）。
+// Python: _session(sid, action, channel_id, project_id, ...)
+func WithProjectID(projectID string) SessionOption {
+	return func(o *sessionOptions) { o.projectID = projectID }
+}
+
+// WithPreloadedMeta 传入清点快照元数据（批量路径：免重复读盘）。
+// Python: _session(..., preloaded_meta=...)
+func WithPreloadedMeta(meta map[string]any) SessionOption {
+	return func(o *sessionOptions) { o.preloadedMeta = meta }
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
 func (s *Service) Session(
 	ctx context.Context, sessionID, action, channelID, parentOperation string,
+	opts ...SessionOption,
 ) (map[string]any, error) {
 	if _, err := lifecycle.ValidateID(sessionID); err != nil {
 		return nil, err
@@ -29,12 +61,27 @@ func (s *Service) Session(
 		return nil, &lifecycle.LifecycleError{
 			Code: "BAD_REQUEST", Message: "unknown session lifecycle action"}
 	}
-
-	meta, metaErr := lifecycle.RawMetadata(sessionID)
-	if metaErr != nil {
-		meta = map[string]any{}
+	var o sessionOptions
+	for _, opt := range opts {
+		opt(&o)
 	}
-	projectID := lifecycle.ProjectIDFor(meta, nil)
+
+	// Python: meta = preloaded_meta if preloaded_meta is not None
+	//   else lc.raw_metadata(session_id)——批量路径共享清点快照，单条路径重读。
+	meta := o.preloadedMeta
+	if meta == nil {
+		loaded, metaErr := lifecycle.RawMetadata(sessionID)
+		if metaErr != nil {
+			meta = map[string]any{}
+		} else {
+			meta = loaded
+		}
+	}
+	// Python: 项目归属显式传入或按元数据推导。
+	projectID := o.projectID
+	if projectID == "" {
+		projectID = lifecycle.ProjectIDFor(meta, nil)
+	}
 
 	if parentOperation == "" {
 		release, lockErr := s.lockWait("project", projectID)
@@ -49,19 +96,21 @@ func (s *Service) Session(
 					Code: "OPERATION_IN_PROGRESS", Message: "project operation is pending"}
 			}
 		}
-		result, acceptErr := s.acceptSession(ctx, sessionID, action, channelID, projectID)
+		result, acceptErr := s.acceptSession(ctx, sessionID, action, channelID, projectID, meta)
 		release()
 		return result, acceptErr
 	}
-	return s.acceptSession(ctx, sessionID, action, channelID, projectID)
+	return s.acceptSession(ctx, sessionID, action, channelID, projectID, meta)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// acceptSession 会话锁内的接受阶段。
+// acceptSession 会话锁内的接受阶段（meta 由 Session 传入：
+// preloaded_meta 或单条路径自读，Python _session 同一语义）。
 // Python: session_archive.py _session（:864）
 func (s *Service) acceptSession(
 	ctx context.Context, sessionID, action, channelID, projectID string,
+	meta map[string]any,
 ) (map[string]any, error) {
 	release, err := s.lockWait("session", sessionID)
 	if err != nil {
@@ -83,10 +132,6 @@ func (s *Service) acceptSession(
 		return nil, &lifecycle.LifecycleError{Code: "NOT_FOUND", Message: "session not found"}
 	}
 
-	meta, metaErr := lifecycle.RawMetadata(sessionID)
-	if metaErr != nil {
-		meta = map[string]any{}
-	}
 	isCronSession := hasCronID(meta) || strings.HasPrefix(sessionID, "cron_") ||
 		strings.HasPrefix(sessionID, "heartbeat_")
 	// 子代理控制与会话适配器按 Agent 持有，Agent 又按渠道缓存：
