@@ -116,6 +116,10 @@ func (f *RetrievalKBFactory) CreateCollection(_ context.Context, kbID, configJSO
 	var err error
 	switch cfg.Store.Provider {
 	case "", "chroma":
+		// 30.9c 反馈⑧：先定位随程序分发的运行库（程序目录存在 chroma_shim.dll/
+		// libchroma_shim.so 时设 CHROMA_LIB_PATH）——必须在首个 chroma client
+		// 创建前就位；幂等（env 已设直接返回）。系统库启动 upsert 同样走本分支。
+		EnsureChromaRuntimeLib()
 		// chroma 域扩展实现（spec §10）：ChromaVectorStore + Bleve 倒排组合——
 		// 向量半边原样 chroma，稀疏半边由 Bleve BM25 接管（替代伪 EF 路径）
 		vsConfig.StoreProvider = common.StoreTypeChroma

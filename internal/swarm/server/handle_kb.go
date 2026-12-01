@@ -72,9 +72,6 @@ func getKBDomain() *kbadmin.Domain {
 	kbWiringMu.Lock()
 	defer kbWiringMu.Unlock()
 	if kbDomainInstance == nil && kbWiringErr == nil {
-		// 30.9c 反馈⑧：先定位随程序分发的 chroma 运行库（程序目录存在
-		// chroma_shim.dll/libchroma_shim.so 时设 CHROMA_LIB_PATH）
-		kbadmin.EnsureChromaRuntimeLib()
 		store, err := kbadmin.OpenStore(workspace.WorkspaceDir() + "/kbadmin/kbadmin.db")
 		if err != nil {
 			logger.Error(logger.ComponentAgentServer).Err(err).
