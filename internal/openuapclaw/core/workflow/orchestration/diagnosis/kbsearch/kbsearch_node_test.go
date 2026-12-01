@@ -392,7 +392,7 @@ func TestKBSearchNode_ConfirmReentry_DedupDowngrade(t *testing.T) {
 	out, err := n.Execute(context.Background(), inputs, sess)
 	require.NoError(t, err)
 	require.Equal(t, "upgrade_business", out["action"]) // 无新结论 → 升级下行
-	require.Empty(t, out["proposal"])
+	require.NotContains(t, out, "proposal")            // 旧空 proposal 键已随 settle 双键拆除
 }
 
 // TestKBSearchNode_ConfirmReentry_BusinessDowngrade business 桶独立：top1 在

@@ -149,6 +149,10 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			}
 			st.ProposedDocIDs = appendProposedDocID(st.ProposedDocIDs, scope, topDoc)
 			proposal, citations := n.buildProposal(res)
+			// proposal 入状态链（spec 31.7 §2.2：三上游写 Proposal/ProposalSource，
+			// confirm transformer 统一取数消费——outputs 独立键仅兼容保留）
+			st.Proposal = proposal
+			st.ProposalSource = scope
 			st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
 				"scope=%s direction=single hit_docs=%d", scope, len(st.HitDocIDs))))
 			n.saveState(sess, st)
@@ -417,17 +421,16 @@ func (n *KBSearchNode) exitAction(sess *session.NodeSessionFacade,
 	st *diagstate.DiagnosisState, scope diagstate.DiagnosisScope) (map[string]any, error) {
 	st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
 		"scope=%s exit=no_final_hit", scope)))
-	// proposal 空串兜底（31.10）：settle 终组件模板双变量（{{response}}{{biz_response}}）
-	// 要求全变量有值——任一 nil 会触发 End comp"有值场景等待"死等（end_comp.py:429
-	// 语义）；无命中出口 outputs 恒带空 proposal 键，命中方文本拼接不受影响。
+	// [31.7 拆除] 旧"空 proposal 键兜底"随 settle 双键模板一并撤销——终组件
+	// inputs 置 nil 后无变量等待语义（spec 31.7 §8）
 	if n.history {
 		st.Scope = diagstate.ScopeBusiness
 		n.saveState(sess, st)
-		return map[string]any{"action": ActionOutUpgradeBusiness, "diagnosis_state": st, "proposal": ""}, nil
+		return map[string]any{"action": ActionOutUpgradeBusiness, "diagnosis_state": st}, nil
 	}
 	st.Scope = diagstate.ScopeAgent
 	n.saveState(sess, st)
-	return map[string]any{"action": ActionOutAgent, "diagnosis_state": st, "proposal": ""}, nil
+	return map[string]any{"action": ActionOutAgent, "diagnosis_state": st}, nil
 }
 
 // traceEntry 沿用 guidance 包同款 Trail 条目形态
