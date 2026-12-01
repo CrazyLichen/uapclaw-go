@@ -7,10 +7,10 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
@@ -57,9 +57,13 @@ func NewConfirmNode(cfg *diagstate.WorkflowConfig, classifier *IntentClassifier)
 // Execute 四步执行体（spec 31.7 §2.3）：
 // ①归一化取数防御（inputs 已由 ConfirmInputs transformer 归一）
 // ②WriteStream 结论段先行（EndNodeStream 帧 → runner mapNodeCommitChunk →
-//   chat.final；INPUT_REQUIRED 时 Invoke 保留全部 chunks——workflow.go:193-198）
+//
+//	chat.final；INPUT_REQUIRED 时 Invoke 保留全部 chunks——workflow.go:193-198）
+//
 // ③标准中断挂起（payload=标准 ask_user 形态 + component 标记；工单模式由
-//   runner 拦截、聊天桥按形态渲染）
+//
+//	runner 拦截、聊天桥按形态渲染）
+//
 // ④恢复三层判定（user_input 恒 string——spec 31.7 §7）
 func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	sess *session.NodeSessionFacade) (map[string]any, error) {
