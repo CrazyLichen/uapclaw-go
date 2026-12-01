@@ -1,9 +1,13 @@
-// KBDetailContent 知识库详情页容器（30.8 spec §3）：左文档列表 + 右检索测试面板。
+// KBDetailContent 知识库详情页（30.10 对齐专家详情形态：detail-back 返回 + 右侧操作
+// （上传弹框/删除库）+ DetailSection 分区——库配置基本信息 / 内容详情（文件列表，点击预览）/ 检索测试。
 // 数据加载 + kbTaskEventStore 订阅（实时刷新）+ 断线重连 kb.task.progress 兜底。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ArrowLeft, Trash2, Upload } from 'lucide-react';
+import { Button, Dialog, DetailSection } from '../../components/ui';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBDocItem, KBTaskItem } from './api/kbAdminApi';
+import type { KBListItem } from './knowledgePresentation';
 import { DocListPanel } from './DocListPanel';
 import { DocUploadFlow } from './DocUploadFlow';
 import { DocCreateMenu } from './DocCreateMenu';
@@ -13,6 +17,46 @@ import { kbTaskEventStore } from './taskEventStore';
 import { activeTasksOf } from './docListPresentation';
 import type { DocStatusFilter, DocStageFilter } from './docListPresentation';
 
+// KBConfigView config_json 展示视图（缺段回退"未配置"）
+interface KBConfigView {
+  embedModel: string;
+  embedUrl: string;
+  chunkerType: string;
+  chunkSize: string;
+  chunkOverlap: string;
+  topK: string;
+  threshold: string;
+}
+
+// parseKBConfig 解析 config_json 为展示行（坏 JSON/缺段逐项回退）
+function parseKBConfig(configJson: string): KBConfigView {
+  const none = '';
+  let c: { embedding?: { model?: string; base_url?: string }; chunker?: { type?: string; chunk_size?: number; chunk_overlap?: number }; retrieval?: { top_k?: number; score_threshold?: number | null } } = {};
+  try {
+    const parsed = JSON.parse(configJson);
+    if (parsed && typeof parsed === 'object') c = parsed;
+  } catch { /* 坏 JSON → 全部回退"未配置" */ }
+  return {
+    embedModel: c.embedding?.model ?? none,
+    embedUrl: c.embedding?.base_url ?? none,
+    chunkerType: c.chunker?.type ?? none,
+    chunkSize: c.chunker?.chunk_size != null ? String(c.chunker.chunk_size) : none,
+    chunkOverlap: c.chunker?.chunk_overlap != null ? String(c.chunker.chunk_overlap) : none,
+    topK: c.retrieval?.top_k != null ? String(c.retrieval.top_k) : none,
+    threshold: c.retrieval?.score_threshold != null ? String(c.retrieval.score_threshold) : none,
+  };
+}
+
+// ConfigRow 配置行（label + value；空值显示"未配置"）
+function ConfigRow({ label, value, noneLabel }: { label: string; value: string; noneLabel: string }) {
+  return (
+    <div className="flex gap-2 text-sm" data-testid="kb-config-row">
+      <span className="w-40 shrink-0 opacity-60">{label}</span>
+      <span className="min-w-0 break-all">{value || <span className="opacity-40">{noneLabel}</span>}</span>
+    </div>
+  );
+}
+
 // KBDetailContentProps 详情页入参
 interface KBDetailContentProps {
   kbId: string;
@@ -21,6 +65,7 @@ interface KBDetailContentProps {
 
 export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
   const { t } = useTranslation();
+  const [kb, setKb] = useState<KBListItem | null>(null);
   const [docs, setDocs] = useState<KBDocItem[]>([]);
   const [tasks, setTasks] = useState<KBTaskItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<DocStatusFilter>('');
@@ -30,13 +75,20 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
   const [openDocId, setOpenDocId] = useState<string | null>(null);
   // 30.9a：导入失败信息（含 DOC_DUPLICATE 错误码，DocCreateMenu 展示）
   const [importError, setImportError] = useState<{ message?: string; error_code?: string } | null>(null);
+  // 30.10：上传弹框 / 删除库确认框
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const reload = useCallback(async () => {
     try {
-      const [list, progress] = await Promise.all([
+      const [detail, list, progress] = await Promise.all([
+        kbAdminApi.getKB(kbId),
         kbAdminApi.listDocs(kbId),
         kbAdminApi.taskProgress({ task_ids: [], kb_id: kbId }),
       ]);
+      setKb(detail);
       setDocs(list);
       kbTaskEventStore.alignByProgress(progress);
       setTasks(progress);
@@ -158,51 +210,141 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
     }
   }, [docs, reload]);
 
+  // 30.10：删除库（确认后 kb.kb.delete → 返回列表）
+  const handleDeleteKB = useCallback(async () => {
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      await kbAdminApi.deleteKB(kbId);
+      setDeleting(false);
+      setDeleteConfirm(false);
+      onBack();
+    } catch (e) {
+      setDeleting(false);
+      setDeleteError(e instanceof Error ? e.message : String(e));
+    }
+  }, [kbId, onBack]);
+
   if (openDocId) {
     return (
       <DocDetailContent kbId={kbId} docId={openDocId} onBack={() => { setOpenDocId(null); void reload(); }} />
     );
   }
 
+  const cfg = parseKBConfig(kb?.config_json ?? '');
+
   return (
-    <div className="kb-detail flex h-full flex-col" data-testid="kb-detail">
-      <div className="kb-detail__header flex items-center gap-2 border-b px-4 py-2">
-        <button type="button" className="kb-detail__back rounded border px-2 py-1 text-sm" data-testid="kb-detail-back" onClick={onBack}>
-          {t('knowledge.backToList')}
-        </button>
-        <span className="kb-detail__kbid text-sm font-medium">{kbId}</span>
-        {error && <span className="kb-detail__error text-sm text-red-500" data-testid="kb-detail-error">{error}</span>}
-      </div>
-      <div className="kb-detail__body flex min-h-0 flex-1">
-        <div className="kb-detail__left flex w-1/2 min-w-0 flex-col border-r">
-          <div className="flex flex-col gap-2 px-1">
-            <DocUploadFlow kbId={kbId} onUploaded={reload} />
-            {/* 30.9a：新建下拉（URL 导入/手写 Markdown，D-30-9a-1 裁剪上传项） */}
-            <DocCreateMenu kbId={kbId} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
+    <div className="page-content knowledge-page" data-testid="kb-detail">
+      <div className="page-shell flex-none">
+        {/* 头部对齐专家详情：detail-back 返回 + 标题 + 右侧操作（上传弹框/删除库） */}
+        <div className="flex items-center gap-3 pt-6" data-testid="kb-detail-header">
+          <button type="button" className="detail-back" data-testid="kb-detail-back" onClick={onBack}>
+            <ArrowLeft size={16} />
+            {t('knowledge.backToList')}
+          </button>
+          <span className="min-w-0 flex-1 truncate text-lg font-semibold">{kb?.name ?? kbId}</span>
+          <div className="flex items-center gap-2">
+            <Button size="sm" data-testid="kb-detail-upload" onClick={() => setUploadOpen(true)}>
+              <Upload size={14} />
+              {t('knowledge.upload')}
+            </Button>
+            <button
+              type="button"
+              className="page-card-action"
+              aria-label={t('knowledge.kbDelete')}
+              data-tooltip={t('knowledge.kbDelete')}
+              data-testid="kb-detail-delete"
+              onClick={() => setDeleteConfirm(true)}
+            >
+              <Trash2 size={16} className="text-text-meta" />
+            </button>
           </div>
-          <DocListPanel
-            docs={docs}
-            statusFilter={statusFilter}
-            stageFilter={stageFilter}
-            selected={selected}
-            onStatusFilterChange={setStatusFilter}
-            onStageFilterChange={setStageFilter}
-            onToggleSelect={toggleSelect}
-            onToggleSelectAll={toggleSelectAll}
-            onOpenDoc={setOpenDocId}
-            onCancelParse={handleCancelParse}
-            onReparse={handleReparse}
-            onBatchReparse={handleBatchReparse}
-            onBatchCancel={handleBatchCancel}
-            onBatchDelete={handleBatchDelete}
-            onRename={(id, name) => void handleRename(id, name)}
-            activeTaskIds={activeTaskIds}
-          />
         </div>
-        <div className="kb-detail__right flex-1 min-w-0">
-          <SearchTestPanel kbId={kbId} />
-        </div>
+        {error && <p className="mt-2 text-sm text-red-500" data-testid="kb-detail-error">{error}</p>}
       </div>
+      <div className="detail-body flex-1" data-testid="kb-detail-body">
+        {/* 库配置基本信息（对齐专家"能力介绍"分区位置）：embedding/切分/检索参数 */}
+        <DetailSection title={t('knowledge.detailConfigTitle')} testId="kb-detail-config">
+          <div className="flex flex-col gap-1.5">
+            <ConfigRow label={t('knowledge.configEmbedding')} value={cfg.embedModel} noneLabel={t('knowledge.configNone')} />
+            <ConfigRow label={t('knowledge.configEmbeddingUrl')} value={cfg.embedUrl} noneLabel={t('knowledge.configNone')} />
+            <ConfigRow label={t('knowledge.configChunker')} value={cfg.chunkerType} noneLabel={t('knowledge.configNone')} />
+            <ConfigRow label={t('knowledge.configChunkSize')} value={cfg.chunkSize} noneLabel={t('knowledge.configNone')} />
+            <ConfigRow label={t('knowledge.configChunkOverlap')} value={cfg.chunkOverlap} noneLabel={t('knowledge.configNone')} />
+            <ConfigRow label={t('knowledge.configTopK')} value={cfg.topK} noneLabel={t('knowledge.configNone')} />
+            <ConfigRow label={t('knowledge.configThreshold')} value={cfg.threshold} noneLabel={t('knowledge.configNone')} />
+          </div>
+        </DetailSection>
+        {/* 内容详情：文件列表（点击条目预览）+ 新建下拉（URL 导入/手写 Markdown） */}
+        <DetailSection title={t('knowledge.detailContentTitle')} testId="kb-detail-content">
+          <div className="flex flex-col gap-2">
+            <DocCreateMenu kbId={kbId} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
+            <DocListPanel
+              docs={docs}
+              statusFilter={statusFilter}
+              stageFilter={stageFilter}
+              selected={selected}
+              onStatusFilterChange={setStatusFilter}
+              onStageFilterChange={setStageFilter}
+              onToggleSelect={toggleSelect}
+              onToggleSelectAll={toggleSelectAll}
+              onOpenDoc={setOpenDocId}
+              onCancelParse={handleCancelParse}
+              onReparse={handleReparse}
+              onBatchReparse={handleBatchReparse}
+              onBatchCancel={handleBatchCancel}
+              onBatchDelete={handleBatchDelete}
+              onRename={(id, name) => void handleRename(id, name)}
+              activeTaskIds={activeTaskIds}
+            />
+          </div>
+        </DetailSection>
+        {/* 检索测试（KB 特有保留） */}
+        <DetailSection title={t('knowledge.detailSearchTitle')} testId="kb-detail-search">
+          <SearchTestPanel kbId={kbId} />
+        </DetailSection>
+      </div>
+      {/* 30.10：上传弹框（拖拽/选择文件 → 分帧上传 → 完成刷新） */}
+      <Dialog
+        open={uploadOpen}
+        titleId="kb-upload-dialog-title"
+        onCancel={() => setUploadOpen(false)}
+        onBackdropClick={() => setUploadOpen(false)}
+      >
+        {uploadOpen && (
+          <div className="flex w-[420px] flex-col gap-3 p-4" data-testid="kb-upload-dialog">
+            <h3 id="kb-upload-dialog-title" className="text-base font-semibold text-text">
+              {t('knowledge.upload')}
+            </h3>
+            <DocUploadFlow kbId={kbId} onUploaded={reload} />
+          </div>
+        )}
+      </Dialog>
+      {/* 30.10：删除库二次确认 */}
+      <Dialog
+        open={deleteConfirm}
+        titleId="kb-detail-delete-title"
+        onCancel={() => setDeleteConfirm(false)}
+        onBackdropClick={() => setDeleteConfirm(false)}
+      >
+        {deleteConfirm && (
+          <div className="flex w-[420px] flex-col gap-3 p-4" data-testid="kb-detail-delete-dialog">
+            <h3 id="kb-detail-delete-title" className="text-base font-semibold text-text">
+              {t('knowledge.kbDelete')}
+            </h3>
+            <span className="text-sm">{t('knowledge.kbDeleteConfirm', { name: kb?.name ?? kbId })}</span>
+            {deleteError && <span className="text-xs text-red-500" data-testid="kb-detail-delete-error">{deleteError}</span>}
+            <div className="flex justify-end gap-2">
+              <Button size="sm" disabled={deleting} onClick={() => setDeleteConfirm(false)}>
+                {t('knowledge.uploadCancel')}
+              </Button>
+              <Button size="sm" variant="danger" loading={deleting} data-testid="kb-detail-delete-confirm" onClick={() => void handleDeleteKB()}>
+                {t('knowledge.kbDelete')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }

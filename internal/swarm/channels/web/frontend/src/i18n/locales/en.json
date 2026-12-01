@@ -5908,6 +5908,19 @@
     "pageTitle": "Knowledge Bases",
     "pageSubtitle": "Create and manage knowledge bases with unified parsing, chunking, embedding and retrieval settings",
     "typeDocumentDesc": "Chunk and index documents for vector/hybrid retrieval — best for Q&A over materials",
-    "typeGraphDesc": "Extract entities and relations into a knowledge graph — best for multi-hop queries"
+    "typeGraphDesc": "Extract entities and relations into a knowledge graph — best for multi-hop queries",
+    "detailConfigTitle": "KB Configuration",
+    "detailContentTitle": "Content",
+    "detailSearchTitle": "Retrieval Test",
+    "upload": "Upload",
+    "searchDialogTitle": "Search & Sort",
+    "configEmbedding": "Embedding model",
+    "configEmbeddingUrl": "Embedding URL",
+    "configChunker": "Chunker",
+    "configChunkSize": "Chunk size",
+    "configChunkOverlap": "Chunk overlap",
+    "configTopK": "Top K",
+    "configThreshold": "Score threshold",
+    "configNone": "Not configured"
   }
 }

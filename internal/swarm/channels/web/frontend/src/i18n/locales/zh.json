@@ -5905,6 +5905,19 @@
     "pageTitle": "知识库管理",
     "pageSubtitle": "创建并管理知识库，统一配置文档解析、分块、向量模型与检索索引",
     "typeDocumentDesc": "以文档为单位切分入库，支持向量/混合检索，适合资料问答",
-    "typeGraphDesc": "抽取实体与关系构建知识图谱，适合多跳关联查询"
+    "typeGraphDesc": "抽取实体与关系构建知识图谱，适合多跳关联查询",
+    "detailConfigTitle": "库配置基本信息",
+    "detailContentTitle": "内容详情",
+    "detailSearchTitle": "检索测试",
+    "upload": "上传",
+    "searchDialogTitle": "搜索与排序",
+    "configEmbedding": "Embedding 模型",
+    "configEmbeddingUrl": "Embedding 地址",
+    "configChunker": "切分器",
+    "configChunkSize": "块大小",
+    "configChunkOverlap": "块重叠",
+    "configTopK": "检索条数",
+    "configThreshold": "相似度阈值",
+    "configNone": "未配置"
   }
 }

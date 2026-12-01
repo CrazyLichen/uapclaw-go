@@ -106,8 +106,8 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       return res.upload;
     },
     // uploadChunk kb.file.upload_chunk → 数据面分帧（gateway 薄映射 file.upload_chunk；
-    // 协议要求 upload_id + resolved_path + data 三键，resolved_path 自 kb.doc.upload 槽位带入）
-    async uploadChunk(p: { upload_id: string; resolved_path: string; data: string }): Promise<void> {
+    // 协议四键：upload_id + target_rel_path（校验必填）+ resolved_path（槽位认领落盘路径）+ data）
+    async uploadChunk(p: { upload_id: string; target_rel_path: string; resolved_path: string; data: string }): Promise<void> {
       await client.request('kb.file.upload_chunk', p);
     },
     // completeUpload kb.file.upload_complete → hash 校验后返回文件标识（触发解析挂点在 server 侧）
