@@ -24,6 +24,7 @@ export function KnowledgePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortKey, setSortKey] = useState<KnowledgeSortKey>('updated_at');
   const [detailKBId, setDetailKBId] = useState<string | null>(null);
+  // 创建入口：整页创建视图（对齐专家页签创建形态，非弹窗）
   const [wizardOpen, setWizardOpen] = useState(false);
   // 30.9a：设置弹窗 / 删除确认框 / 操作错误提示
   const [settingsKBId, setSettingsKBId] = useState<string | null>(null);
@@ -132,6 +133,19 @@ export function KnowledgePage() {
     );
   }
 
+  if (wizardOpen) {
+    // 整页创建视图（30.10：对齐专家页签创建形态，替换原弹窗向导）
+    return (
+      <div className="knowledge-create flex flex-1 flex-col min-h-0" data-testid="knowledge-create">
+        <CreateKBWizard
+          open={wizardOpen}
+          onClose={() => setWizardOpen(false)}
+          onCreated={() => { setWizardOpen(false); void reload(); }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="knowledge-page flex flex-1 flex-col min-h-0" data-testid="knowledge-page">
       <div className="page-shell flex-none">
@@ -209,11 +223,6 @@ export function KnowledgePage() {
           onDeleteKB={handleDeleteKB}
         />
       )}
-      <CreateKBWizard
-        open={wizardOpen}
-        onClose={() => setWizardOpen(false)}
-        onCreated={() => { setWizardOpen(false); void reload(); }}
-      />
       {/* 30.9a：KB 设置弹窗（编辑/分块配置/画像） */}
       {settingsKBId && (() => {
         const kb = (kbs ?? []).find((x) => x.id === settingsKBId);

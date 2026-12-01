@@ -1,7 +1,10 @@
-// CreateKBWizard 三步创建向导（30.7 拍板：①名称+类型 ②embedding+chunker+试切预览 ③检索参数+生成问题开关；
+// CreateKBWizard 整页创建表单（对齐专家页签创建形态：FormPageLayout + Section 分区，
+// 取消原三步弹窗的分步导航；三个分区对应原 step1/2/3：基本信息 / 模型与切分 / 检索参数；
 // MultiKB 不做创建实体——类型只有 document/graph）
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ReactNode } from 'react';
+import { FormPageLayout } from '../../../components/ConnectorMarket/FormPageLayout';
 import { buildKBConfigJSON, validateWizardStep } from '../knowledgePresentation';
 import type {
   WizardChunkerConfig, WizardEmbeddingConfig, WizardEnhanceConfig, WizardRerankConfig, WizardRetrievalConfig,
@@ -16,12 +19,22 @@ const DEFAULT_EMBEDDING: WizardEmbeddingConfig = { provider: 'openai', model_nam
 const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'char', chunk_size: 500, chunk_overlap: 50 };
 const DEFAULT_RETRIEVAL: WizardRetrievalConfig = { top_k: 5, score_threshold: null, index_type: 'vector', use_generated_questions: true };
 const DEFAULT_ENHANCE: WizardEnhanceConfig = { model: '', question_count: 3, enabled: true };
-// DEFAULT_RERANK rerank 表单（31.5a：打开向导时回显 kb.global.defaults，留空=跟随全局）
+// DEFAULT_RERANK rerank 表单（31.5a：打开表单时回显 kb.global.defaults，留空=跟随全局）
 const DEFAULT_RERANK: WizardRerankConfig = { api_key: '', base_url: '', model: '' };
 
 // sanitizeIntInput 数字输入规整（30.9c 反馈⑥）：剥非数字与前导零（0500→500）
 function sanitizeIntInput(raw: string): string {
   return raw.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+}
+
+// Section 表单分区（对齐专家编辑页 Section 形态）
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="kb-wizard__section mb-6" data-testid="kb-wizard-section">
+      <h3 className="mb-3 text-[15px] font-medium">{title}</h3>
+      {children}
+    </section>
+  );
 }
 
 // CreateKBWizardProps 向导入参
@@ -33,7 +46,6 @@ interface CreateKBWizardProps {
 
 export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps) {
   const { t } = useTranslation();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [name, setName] = useState('');
   const [kbType, setKbType] = useState<'document' | 'graph'>('document');
   const [embedding, setEmbedding] = useState(DEFAULT_EMBEDDING);
@@ -53,13 +65,13 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
 
   useEffect(() => {
     if (!open) {
-      setStep(1); setName(''); setErrors([]); setSubmitError('');
+      setName(''); setErrors([]); setSubmitError('');
       setPreviewText(SAMPLE_TEXT); setPreviewChunks([]); setPreviewFailed(false);
       return;
     }
   }, [open]);
 
-  // 31.5a：向导打开时拉取全局 embed/rerank 默认回显（embedding 仅回填空字段，用户改过不覆盖）
+  // 31.5a：表单打开时拉取全局 embed/rerank 默认回显（embedding 仅回填空字段，用户改过不覆盖）
   useEffect(() => {
     if (!open) return;
     kbAdminApi.getGlobalDefaults().then((d) => {
@@ -87,14 +99,16 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
   }, [open, previewText, chunker]);
 
-  const next = useCallback(() => {
-    const errs = validateWizardStep(step, { name, kb_type: kbType, chunker, retrieval: { top_k: retrieval.top_k } });
+  const submit = useCallback(async () => {
+    // 整页表单：提交时一次性校验三个分区（原分步 next 的 validateWizardStep 1/2/3 合并）
+    const ctx = { name, kb_type: kbType, chunker, retrieval: { top_k: retrieval.top_k } };
+    const errs = [
+      ...validateWizardStep(1, ctx),
+      ...validateWizardStep(2, ctx),
+      ...validateWizardStep(3, ctx),
+    ];
     if (errs.length > 0) { setErrors(errs); return; }
     setErrors([]);
-    setStep(s => (s === 3 ? 3 : (s + 1) as 2 | 3));
-  }, [step, name, kbType, chunker, retrieval]);
-
-  const submit = useCallback(async () => {
     setSubmitting(true);
     setSubmitError('');
     try {
@@ -119,22 +133,37 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
 
   if (!open) return null;
   return (
-    <div className="kb-wizard fixed inset-0 z-50 flex items-center justify-center bg-black/40" data-testid="kb-wizard" onClick={onClose}>
-      <div className="kb-wizard__panel flex max-h-[85vh] w-[720px] flex-col rounded-xl bg-white p-6 dark:bg-neutral-900" onClick={(e) => e.stopPropagation()}>
-        <h2 className="kb-wizard__title text-lg font-medium">{t('knowledge.wizard.title')}</h2>
-        <div className="kb-wizard__steps mt-2 flex gap-2 text-sm opacity-70" data-testid="kb-wizard-steps">
-          {[1, 2, 3].map(s => (
-            <span key={s} className={s === step ? 'font-medium opacity-100' : ''}>{`${s}. ${t(`knowledge.wizard.step${s}`)}`}</span>
-          ))}
-        </div>
-        <div className="kb-wizard__body mt-4 flex-1 overflow-y-auto" data-testid={`kb-wizard-step-${step}`}>
-          {step === 1 && (
-            <div className="flex flex-col gap-3">
-              <label className="flex flex-col gap-1 text-sm">
+    <div className="kb-wizard" data-testid="kb-wizard">
+      <FormPageLayout
+        onBack={onClose}
+        title={t('knowledge.wizard.title')}
+        testId="kb-wizard-page"
+        onConfirm={() => void submit()}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('knowledge.wizard.submit')}
+        confirmLoading={submitting}
+        footerSlot={
+          <>
+            {errors.length > 0 && (
+              <div className="kb-wizard__errors text-sm text-red-500" data-testid="kb-wizard-errors">
+                {errors.map(code => <p key={code}>{t(`knowledge.wizard.${code}`, { defaultValue: code })}</p>)}
+              </div>
+            )}
+            {/* 30.9c 反馈②：创建失败后端错误透传（chroma 运行库类错误已映射中文指引） */}
+            {submitError && (
+              <p className="text-sm text-red-500" data-testid="kb-wizard-submit-error">{submitError}</p>
+            )}
+          </>
+        }
+      >
+        <form data-testid="kb-wizard-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+          <Section title={`1. ${t('knowledge.wizard.step1')}`}>
+            <div className="flex flex-col gap-3 text-sm">
+              <label className="flex flex-col gap-1">
                 {t('knowledge.wizard.nameLabel')}
                 <input className="rounded-md border px-3 py-1.5" data-testid="kb-wizard-name" value={name} onChange={(e) => setName(e.target.value)} />
               </label>
-              <div className="flex flex-col gap-1 text-sm">
+              <div className="flex flex-col gap-1">
                 {t('knowledge.wizard.typeLabel')}
                 <div className="flex gap-2">
                   {(['document', 'graph'] as const).map(tp => (
@@ -154,9 +183,9 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                 </div>
               </div>
             </div>
-          )}
-          {step === 2 && (
-            // 30.9c 反馈⑤/⑥：单列布局（参数区在上，预览区铺满）；输入框补 label
+          </Section>
+          {/* 30.9c 反馈⑤/⑥：单列布局（参数区在上，预览区铺满）；输入框补 label */}
+          <Section title={`2. ${t('knowledge.wizard.step2')}`}>
             <div className="flex flex-col gap-3 text-sm">
               <div className="grid grid-cols-3 gap-3">
                 <label className="flex flex-col gap-1">
@@ -187,7 +216,7 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                     onChange={(e) => setChunker({ ...chunker, chunk_overlap: Number(sanitizeIntInput(e.target.value)) })} />
                 </label>
               </div>
-              <div className="kb-wizard__preview flex flex-1 flex-col border rounded-md p-3" data-testid="kb-wizard-preview">
+              <div className="kb-wizard__preview flex flex-col border rounded-md p-3" data-testid="kb-wizard-preview">
                 <div className="flex items-center justify-between text-sm">
                   <span>{t('knowledge.wizard.previewTitle')}</span>
                   <button type="button" className="text-xs opacity-60" data-testid="kb-wizard-preview-reset" onClick={() => setPreviewText(SAMPLE_TEXT)}>
@@ -202,7 +231,7 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                   <p className="mt-2 text-xs text-red-500" data-testid="kb-wizard-preview-failed">{t('knowledge.wizard.previewFailed')}</p>
                 )}
                 {/* 30.9c 反馈⑤：分块卡片（块序号+字符数+内容），切分边界可见 */}
-                <ul className="mt-2 flex-1 overflow-y-auto text-xs" data-testid="kb-wizard-preview-chunks">
+                <ul className="mt-2 max-h-60 overflow-y-auto text-xs" data-testid="kb-wizard-preview-chunks">
                   {previewChunks.map((c, i) => (
                     <li key={c.id} className="mb-1.5 rounded border bg-neutral-50 p-1.5 dark:bg-neutral-800">
                       <span className="mr-2 font-medium opacity-70">{t('knowledge.wizard.chunkIndex', { index: i + 1, length: c.text.length })}</span>
@@ -212,8 +241,8 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                 </ul>
               </div>
             </div>
-          )}
-          {step === 3 && (
+          </Section>
+          <Section title={`3. ${t('knowledge.wizard.step3')}`}>
             <div className="flex flex-col gap-3 text-sm">
               <label className="flex flex-col gap-1">
                 {t('knowledge.wizard.topK')}
@@ -264,34 +293,9 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                 </>
               )}
             </div>
-          )}
-        </div>
-        {errors.length > 0 && (
-          <div className="kb-wizard__errors mt-2 text-sm text-red-500" data-testid="kb-wizard-errors">
-            {errors.map(code => <p key={code}>{t(`knowledge.wizard.${code}`, { defaultValue: code })}</p>)}
-          </div>
-        )}
-        {/* 30.9c 反馈②：创建失败后端错误透传（chroma 运行库类错误已映射中文指引） */}
-        {submitError && (
-          <p className="mt-2 text-sm text-red-500" data-testid="kb-wizard-submit-error">{submitError}</p>
-        )}
-        <div className="kb-wizard__footer mt-4 flex justify-end gap-2">
-          {step > 1 && (
-            <button type="button" className="rounded-md border px-3 py-1.5 text-sm" data-testid="kb-wizard-prev" onClick={() => setStep(s => (s - 1) as 1 | 2)}>
-              {t('knowledge.wizard.prev')}
-            </button>
-          )}
-          {step < 3 ? (
-            <button type="button" className="rounded-md border px-3 py-1.5 text-sm" data-testid="kb-wizard-next" onClick={next}>
-              {t('knowledge.wizard.next')}
-            </button>
-          ) : (
-            <button type="button" disabled={submitting} className="rounded-md border px-3 py-1.5 text-sm" data-testid="kb-wizard-submit" onClick={() => void submit()}>
-              {t('knowledge.wizard.submit')}
-            </button>
-          )}
-        </div>
-      </div>
+          </Section>
+        </form>
+      </FormPageLayout>
     </div>
   );
 }
