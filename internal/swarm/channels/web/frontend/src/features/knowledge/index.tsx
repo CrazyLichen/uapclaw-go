@@ -128,10 +128,12 @@ export function KnowledgePage() {
   }, [reload]);
 
   if (detailKBId) {
-    // 知识库详情（30.8：组件级子视图切换，不引入路由）
+    // 知识库详情（30.8：组件级子视图切换，不引入路由）；
+    // 30.10：列表数据直接传入（标题/配置即时渲染，不再回退显示内部 id）
+    const detailKB = (kbs ?? []).find((k) => k.id === detailKBId) ?? null;
     return (
       <div className="knowledge-detail flex flex-1 flex-col min-h-0" data-testid="knowledge-detail">
-        <KBDetailContent kbId={detailKBId} onBack={() => setDetailKBId(null)} />
+        <KBDetailContent kbId={detailKBId} kb={detailKB} onBack={() => setDetailKBId(null)} />
       </div>
     );
   }

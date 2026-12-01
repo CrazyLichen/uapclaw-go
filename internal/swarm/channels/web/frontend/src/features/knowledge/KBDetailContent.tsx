@@ -57,15 +57,17 @@ function ConfigRow({ label, value, noneLabel }: { label: string; value: string; 
   );
 }
 
-// KBDetailContentProps 详情页入参
+// KBDetailContentProps 详情页入参（kb 为列表页带入的库对象，标题/配置即时渲染；
+// getKB 仅作刷新兜底——此前 getKB 未返回时标题回退显示内部 id）
 interface KBDetailContentProps {
   kbId: string;
+  kb?: KBListItem | null;
   onBack: () => void;
 }
 
-export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
+export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContentProps) {
   const { t } = useTranslation();
-  const [kb, setKb] = useState<KBListItem | null>(null);
+  const [kb, setKb] = useState<KBListItem | null>(initialKB ?? null);
   const [docs, setDocs] = useState<KBDocItem[]>([]);
   const [tasks, setTasks] = useState<KBTaskItem[]>([]);
   const [statusFilter, setStatusFilter] = useState<DocStatusFilter>('');
@@ -242,7 +244,7 @@ export function KBDetailContent({ kbId, onBack }: KBDetailContentProps) {
             <ArrowLeft size={16} />
             {t('knowledge.backToList')}
           </button>
-          <span className="min-w-0 flex-1 truncate text-lg font-semibold">{kb?.name ?? kbId}</span>
+          <span className="min-w-0 flex-1 truncate text-lg font-semibold">{kb?.name || kbId}</span>
           <div className="flex items-center gap-2">
             <Button size="sm" data-testid="kb-detail-upload" onClick={() => setUploadOpen(true)}>
               <Upload size={14} />
