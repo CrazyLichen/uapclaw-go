@@ -17,7 +17,7 @@ const mocked = vi.mocked(kbAdminApi, true);
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('SearchTestPanel 渲染与交互', () => {
-  it('检索参数组装（query/topK/阈值/use_generated_questions；rerank 为状态提示非请求参数）', async () => {
+  it('检索参数组装（query/topK/阈值/use_generated_questions；rerank 无请求级参数）', async () => {
     mocked.searchTest.mockResolvedValue([]);
     render(<SearchTestPanel kbId="k1" />);
     const user = userEvent.setup();
@@ -26,12 +26,11 @@ describe('SearchTestPanel 渲染与交互', () => {
     await user.click(screen.getByTestId('search-ugq'));
     await user.click(screen.getByTestId('search-run'));
     await waitFor(() => expect(mocked.searchTest).toHaveBeenCalledTimes(1));
-    // rerank 无请求级开关（31.5a 拍板 8：配置存在性即开关），payload 不含 rerank 字段
+    // rerank 请求级参数已删除（31.5a 拍板 8：库配置端点三项配齐即启用），payload 不含 rerank 字段
     expect(mocked.searchTest).toHaveBeenCalledWith({
       kb_id: 'k1', query: '你好', top_k: 5,
       score_threshold: 0.5, use_generated_questions: true,
     });
-    expect(screen.getByTestId('search-rerank-hint')).toBeInTheDocument();
   });
 
   it('空 query 不触发检索', async () => {

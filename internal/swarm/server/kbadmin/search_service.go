@@ -36,8 +36,6 @@ type SearchTestRequest struct {
 	TopK int
 	// ScoreThreshold 请求级阈值（nil = 走 KB config，仍无则不限制）
 	ScoreThreshold *float64
-	// Rerank 接收不生效（spec 偏差 2：retrieval 无 rerank 阶段，Python 基线亦然）
-	Rerank *bool
 	// UseGeneratedQuestions 生成问题召回开关（显式传值临时覆盖 KB config）
 	UseGeneratedQuestions *bool
 }

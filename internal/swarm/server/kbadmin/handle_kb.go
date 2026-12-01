@@ -571,7 +571,6 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			Query                 string   `json:"query"`
 			TopK                  int      `json:"top_k"`
 			ScoreThreshold        *float64 `json:"score_threshold"`
-			Rerank                *bool    `json:"rerank"`
 			UseGeneratedQuestions *bool    `json:"use_generated_questions"`
 		}
 		if err := parseParams(request, &p); err != nil {
@@ -579,7 +578,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		hits, err := domain.Search.Test(context.Background(), SearchTestRequest{
 			KBID: p.KBID, KBIDs: p.KBIDs, Query: p.Query, TopK: p.TopK,
-			ScoreThreshold: p.ScoreThreshold, Rerank: p.Rerank,
+			ScoreThreshold: p.ScoreThreshold,
 			UseGeneratedQuestions: p.UseGeneratedQuestions,
 		})
 		if err != nil {

@@ -1,7 +1,6 @@
 // SearchTestPanel 检索测试面板（30.8 spec §3.5）：
-// 参数区（query/topK/阈值/use_generated_questions + rerank 状态提示）+ 结果卡片（相似度/来源徽标）
-// + 点击弹 chunk 详情。31.5b 反馈澄清：rerank 无请求级开关（31.5a 拍板 8：配置存在性即开关，
-// APIKey/BaseURL/Model 三项配齐即启用），此处展示状态提示而非可勾选项。
+// 参数区（query/topK/阈值/use_generated_questions）+ 结果卡片（相似度/来源徽标）+ 点击弹 chunk 详情。
+// rerank 无请求级参数（31.5a 拍板 8：库配置端点三项配齐即启用，请求级开关已删除）。
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { kbAdminApi } from './api/kbAdminApi';
@@ -84,10 +83,6 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
               placeholder="-" value={scoreThreshold} onChange={(e) => setScoreThreshold(e.target.value)}
             />
           </label>
-          {/* rerank 无请求级开关（31.5a 拍板 8：库配置三项配齐即启用），展示状态提示 */}
-          <span className="opacity-60" data-testid="search-rerank-hint">
-            {t('knowledge.rerankPanelHint', { defaultValue: 'Rerank 由库配置决定（端点三项配齐即启用），命中按精排分排序' })}
-          </span>
           <label className="flex items-center gap-1">
             <input type="checkbox" data-testid="search-ugq" checked={useGeneratedQuestions} onChange={(e) => setUseGeneratedQuestions(e.target.checked)} />
             {t('knowledge.useGeneratedQuestionsPanel')}

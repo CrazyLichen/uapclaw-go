@@ -5780,8 +5780,6 @@
     "searchQueryPlaceholder": "Search test query",
     "topKPanel": "TopK",
     "scoreThresholdPanel": "Threshold",
-    "rerankPanel": "Rerank",
-      "rerankPanelHint": "Rerank is governed by KB config (enabled when all three endpoint fields are set); hits are ordered by rerank score",
     "useGeneratedQuestionsPanel": "Generated questions",
     "searchRun": "Search",
     "searchNoHits": "No hits",

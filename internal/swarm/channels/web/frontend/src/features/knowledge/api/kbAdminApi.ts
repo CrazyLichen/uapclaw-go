@@ -129,7 +129,7 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       return res.tasks ?? [];
     },
     // searchTest kb.search.test → 命中数组（相似度 + 召回来源徽标字段）
-    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; rerank?: boolean; use_generated_questions?: boolean }): Promise<KBSearchHit[]> {
+    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean }): Promise<KBSearchHit[]> {
       const res = await client.request<{ hits: KBSearchHit[] }>('kb.search.test', p);
       return res.hits ?? [];
     },
