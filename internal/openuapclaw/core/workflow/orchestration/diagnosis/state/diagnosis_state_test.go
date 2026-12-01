@@ -131,3 +131,36 @@ func TestDiagnosisState_FromMapLegacyNoNewFields(t *testing.T) {
 		t.Fatalf("旧态恢复: %+v", st)
 	}
 }
+
+// TestDiagnosisState_ProposalFields 31.7 新字段：Proposal 链式携带 + 来源标记 +
+// 确认应答枚举 + 已提方案分桶（JSON 往返指针退化安全）。
+func TestDiagnosisState_ProposalFields(t *testing.T) {
+	st := &DiagnosisState{
+		Proposal:       "重启网关进程即可恢复",
+		ProposalSource: ScopeHistory,
+		ConfirmAnswer:  ConfirmAnswered,
+		ProposedDocIDs: map[DiagnosisScope][]string{
+			ScopeHistory:  {"doc-1"},
+			ScopeBusiness: nil,
+		},
+	}
+	m := st.Serialize()
+	got := FromMap(m)
+	if got == nil {
+		t.Fatal("FromMap 返回 nil")
+	}
+	if got.Proposal != st.Proposal || got.ProposalSource != ScopeHistory {
+		t.Fatalf("proposal 往返失真: %+v", got)
+	}
+	if got.ConfirmAnswer != ConfirmAnswered {
+		t.Fatalf("confirm_answer 往返失真: %q", got.ConfirmAnswer)
+	}
+	if ids := got.ProposedDocIDs[ScopeHistory]; len(ids) != 1 || ids[0] != "doc-1" {
+		t.Fatalf("proposed_doc_ids 往返失真: %v", got.ProposedDocIDs)
+	}
+	// 旧态兼容：无新字段时零值语义不变
+	old := FromMap(map[string]any{"scope": "history", "features": map[string]any{"symptom": "x"}})
+	if old == nil || old.Proposal != "" || old.ConfirmAnswer != "" || old.ProposedDocIDs != nil {
+		t.Fatalf("旧态零值失真: %+v", old)
+	}
+}

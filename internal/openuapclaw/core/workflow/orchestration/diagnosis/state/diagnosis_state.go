@@ -28,6 +28,19 @@ const (
 	ScopeAgent DiagnosisScope = "agent"
 )
 
+// ConfirmAnswerKind confirm 恢复应答判定枚举（31.7 三层判定产出）。
+type ConfirmAnswerKind string
+
+const (
+	// ConfirmAnswered 确认解决（保留字直判或 LLM classified=confirmed）→ settle
+	ConfirmAnswered ConfirmAnswerKind = "confirmed"
+	// ConfirmUnresolvedSupplement 未解决且带补充 → 退回源节点重检索
+	ConfirmUnresolvedSupplement ConfirmAnswerKind = "unresolved_supplement"
+	// ConfirmSupplementOnly 纯补充（无未解决语义）→ 路由同 unresolved_supplement，
+	// Trail 区分供沉淀审计
+	ConfirmSupplementOnly ConfirmAnswerKind = "supplement_only"
+)
+
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // DiagnosisFeatures 累积结构化特征（键值，非向量）。
@@ -67,6 +80,17 @@ type DiagnosisState struct {
 	// RewriteLatched 查询改写闩锁（触发一次后本会话持续走改写路径直到终态，
 	// 防"改写→单向→再评估→再改写"抖动，spec 31.4 §4.2）
 	RewriteLatched bool `json:"rewrite_latched,omitempty"`
+	// Proposal 本轮方案全文（kbsearch top1 / agent 结论；31.7 起随状态链式携带，
+	// confirm 经 transformer 统一取数消费）
+	Proposal string `json:"proposal,omitempty"`
+	// ProposalSource 当前 Proposal 的产出节点 scope（"从哪来的退回哪里"寻址键，
+	// 31.7 confirm 未解决退回路由；scope 只进不退）
+	ProposalSource DiagnosisScope `json:"proposal_source,omitempty"`
+	// ConfirmAnswer confirm 恢复应答判定结果（三层判定产出；NewConfirmRouter 消费）
+	ConfirmAnswer ConfirmAnswerKind `json:"confirm_answer,omitempty"`
+	// ProposedDocIDs 本会话已提出过方案的 doc_id 集合（**按 scope 分桶**——两库
+	// doc_id 不同维度且三元组异源，跨库不比对，spec 31.7 §5.2 用户裁决）
+	ProposedDocIDs map[DiagnosisScope][]string `json:"proposed_doc_ids,omitempty"`
 }
 
 // RootCauseCandidate 召回候选（KBSearchNode 每轮检索写入，31.4 引导/改写/重检索
