@@ -3,6 +3,7 @@
 // MultiKB 不做创建实体——类型只有 document/graph）
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { FormPageLayout } from '../../../components/ConnectorMarket/FormPageLayout';
 import { buildKBConfigJSON, validateWizardStep } from '../knowledgePresentation';
@@ -11,8 +12,8 @@ import type {
 } from '../knowledgePresentation';
 import { kbAdminApi } from '../api/kbAdminApi';
 
-// 试切预览默认示例文本（循环 4 次凑出多块切分效果）
-const SAMPLE_TEXT = '知识库用于组织相关资料，并统一配置分块、向量模型与检索索引。文件、网页等内容作为知识条目管理，入库后按配置解析和建立索引。不同知识库可以使用独立的处理配置。提问时可限定检索范围。'.repeat(4);
+// 试切预览默认示例文本（循环 12 段 ~1080 字：默认 500/50 参数下能切出 3 块，预览效果可见）
+const SAMPLE_TEXT = '知识库用于组织相关资料，并统一配置分块、向量模型与检索索引。文件、网页等内容作为知识条目管理，入库后按配置解析和建立索引。不同知识库可以使用独立的处理配置。提问时可限定检索范围。'.repeat(12);
 
 // DEFAULT_EMBEDDING embedding 默认表单（provider/model 由用户填，回填默认值只是骨架）
 const DEFAULT_EMBEDDING: WizardEmbeddingConfig = { provider: 'openai', model_name: '', base_url: '', api_key: '' };
@@ -62,13 +63,16 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
   // 试切预览：默认示例文本可替换；参数变更 debounce 500ms 调 kb.chunker.preview（spec §2.3）
   const [previewText, setPreviewText] = useState(SAMPLE_TEXT);
   const [previewChunks, setPreviewChunks] = useState<{ id: string; text: string }[]>([]);
-  const [previewFailed, setPreviewFailed] = useState(false);
+  // 预览失败信息（前端校验先行：overlap≥size / size≤0 直接拦；后端错误透传原文）
+  const [previewError, setPreviewError] = useState('');
+  // 30.10 反馈③：模型与切分分区默认折叠（基本不用配置），点标题展开
+  const [section2Open, setSection2Open] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!open) {
       setName(''); setErrors([]); setSubmitError('');
-      setPreviewText(SAMPLE_TEXT); setPreviewChunks([]); setPreviewFailed(false);
+      setPreviewText(SAMPLE_TEXT); setPreviewChunks([]); setPreviewError('');
       return;
     }
   }, [open]);
@@ -90,16 +94,30 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    // 折叠态不发预览请求（30.10 反馈③：收起=基本不用配置）
+    if (!open || !section2Open) { setPreviewChunks([]); setPreviewError(''); return; }
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (chunker.chunk_size <= 0) { setPreviewChunks([]); return; }
+    // 前端校验先行（30.10 反馈②：overlap≥size 后端报 KB_INTERNAL 不透明，先拦并给出明确文案）
+    if (chunker.chunk_size <= 0) {
+      setPreviewChunks([]); setPreviewError(t('knowledge.wizard.chunkSizePositive'));
+      return;
+    }
+    if (chunker.chunk_overlap >= chunker.chunk_size) {
+      setPreviewChunks([]); setPreviewError(t('knowledge.wizard.overlapLeSize'));
+      return;
+    }
+    setPreviewError('');
     debounceRef.current = setTimeout(() => {
       void kbAdminApi.previewChunks(previewText, chunker)
-        .then((chunks) => { setPreviewChunks(chunks); setPreviewFailed(false); })
-        .catch(() => { setPreviewFailed(true); });
+        .then((chunks) => { setPreviewChunks(chunks); setPreviewError(''); })
+        .catch((e) => {
+          // 后端错误透传原文（如 chunk_overlap must be less than chunk_size）
+          setPreviewChunks([]);
+          setPreviewError(e instanceof Error && e.message ? e.message : t('knowledge.wizard.previewFailed'));
+        });
     }, 500);
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
-  }, [open, previewText, chunker]);
+  }, [open, section2Open, previewText, chunker, t]);
 
   const submit = useCallback(async () => {
     // 整页表单：提交时一次性校验三个分区（原分步 next 的 validateWizardStep 1/2/3 合并）
@@ -187,8 +205,19 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
               </div>
             </div>
           </Section>
-          {/* 30.9c 反馈⑤/⑥：单列布局（参数区在上，预览区铺满）；输入框补 label */}
-          <Section title={`2. ${t('knowledge.wizard.step2')}`}>
+          {/* 30.9c 反馈⑤/⑥：单列布局（参数区在上，预览区铺满）；输入框补 label；
+              30.10 反馈③：分区默认折叠（基本不用配置），点标题展开/收起 */}
+          <section className="kb-wizard__section mb-6" data-testid="kb-wizard-section-2">
+            <button
+              type="button"
+              className="mb-3 flex items-center gap-1.5 text-[15px] font-medium"
+              data-testid="kb-wizard-section-2-toggle"
+              onClick={() => setSection2Open((v) => !v)}
+            >
+              <ChevronDown size={16} className={`transition-transform${section2Open ? '' : ' -rotate-90'}`} />
+              {`2. ${t('knowledge.wizard.step2')}`}
+            </button>
+            {section2Open && (
             <div className="flex flex-col gap-3 text-sm">
               <div className="grid grid-cols-3 gap-3">
                 <label className="flex flex-col gap-1">
@@ -230,21 +259,31 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                 <p className="mt-1 text-xs opacity-60">{t('knowledge.wizard.previewHint')}</p>
                 <textarea className="mt-2 h-20 rounded border p-2 text-xs" data-testid="kb-wizard-preview-text"
                   value={previewText} onChange={(e) => setPreviewText(e.target.value)} placeholder={t('knowledge.wizard.previewPlaceholder')} />
-                {previewFailed && (
-                  <p className="mt-2 text-xs text-red-500" data-testid="kb-wizard-preview-failed">{t('knowledge.wizard.previewFailed')}</p>
+                {previewError && (
+                  <p className="mt-2 text-xs text-red-500" data-testid="kb-wizard-preview-failed">{previewError}</p>
                 )}
-                {/* 30.9c 反馈⑤：分块卡片（块序号+字符数+内容），切分边界可见 */}
+                {/* 30.9c 反馈⑤：分块卡片（块序号+字符数+内容），切分边界可见；
+                    30.10 反馈③：相邻块重叠尾部高亮（与下一块开头重复的部分） */}
                 <ul className="mt-2 max-h-60 overflow-y-auto text-xs" data-testid="kb-wizard-preview-chunks">
-                  {previewChunks.map((c, i) => (
-                    <li key={c.id} className="mb-1.5 rounded border bg-neutral-50 p-1.5 dark:bg-neutral-800">
-                      <span className="mr-2 font-medium opacity-70">{t('knowledge.wizard.chunkIndex', { index: i + 1, length: c.text.length })}</span>
-                      <span className="opacity-80">{c.text}</span>
-                    </li>
-                  ))}
+                  {previewChunks.map((c, i) => {
+                    const overlapLen = i < previewChunks.length - 1
+                      ? Math.min(chunker.chunk_overlap, c.text.length)
+                      : 0;
+                    const head = overlapLen > 0 ? c.text.slice(0, c.text.length - overlapLen) : c.text;
+                    const tail = overlapLen > 0 ? c.text.slice(c.text.length - overlapLen) : '';
+                    return (
+                      <li key={c.id} className="mb-1.5 rounded border bg-neutral-50 p-1.5 dark:bg-neutral-800">
+                        <span className="mr-2 font-medium opacity-70">{t('knowledge.wizard.chunkIndex', { index: i + 1, length: c.text.length })}</span>
+                        <span className="opacity-80">{head}</span>
+                        {tail && <span className="bg-yellow-200 text-amber-900 dark:bg-yellow-700/50 dark:text-amber-100">{tail}</span>}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             </div>
-          </Section>
+            )}
+          </section>
           <Section title={`3. ${t('knowledge.wizard.step3')}`}>
             <div className="flex flex-col gap-3 text-sm">
               <label className="flex flex-col gap-1">
