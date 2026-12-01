@@ -135,6 +135,9 @@ type DeepAdapter struct {
 	// externalHarnessState 会话私有 External Harness 运行态（懒启动的 IOAdapter 等）。
 	// Python: _external_harness（:1961）
 	externalHarnessState *ExternalHarnessSessionState
+	// loadedAgentTemplate 当前挂载的本地专家模板（child 会话级，根上恒空）。
+	// Python: _loaded_agent_template（interface_deep.py:2248）。
+	loadedAgentTemplate *loadedTemplateEntry
 	// sessionChildFactory 造一个与原适配器同类的新适配器。
 	// Python: type(self)()（_new_session_scoped_adapter :2680）
 	//
@@ -1313,6 +1316,15 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 	}
 
 	// External Harness 会话（Python: :18193-18198）——非流式拒绝。
+	// 会话阶段装备门卫（Python :18303 ensure_chat_extensions）。
+	if req.ReqMethod == schema.ReqMethodChatSend {
+		if gateErr := d.EnsureChatEquipment(ctx, req); gateErr != nil {
+			return schema.NewAgentResponse(req.RequestID, req.ChannelID,
+				schema.WithResponseOK(false),
+				schema.WithPayload(map[string]any{"error": gateErr.Error()}),
+			), nil
+		}
+	}
 	if d.externalHarnessBinding != nil {
 		return schema.NewAgentResponse(req.RequestID, req.ChannelID,
 			schema.WithResponseOK(false),
@@ -1617,9 +1629,21 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 	}
 
 	// External Harness 会话分流（Python: :19001-19068；15.18 接线：child 流式入口）。
-	// _ensure_chat_extensions 门卫为 equipment 扩展半区（D-e12 已随 15.18a
-	// 回收批闭合 2026-11-27：本地管理半区移植、D-18-12 结构性跳过语义保持——
-	// 扩展装配面仍属执行平面挂账）。
+	// D-e12/D-18-12 挂账已闭合（2026-12-01）：_ensure_chat_extensions 执行平面
+	// 门卫已移植（见 ensure_chat_equipment.go，两 chat 站点各一处门卫）。
+	// 会话阶段装备门卫（Python :19540 ensure_chat_extensions；在 child 上执行，
+	// d.loadedAgentTemplate 即 child 态；拒绝走 chat.error 终态）。
+	if req.ReqMethod == schema.ReqMethodChatSend {
+		if gateErr := d.EnsureChatEquipment(ctx, req); gateErr != nil {
+			ch := make(chan *schema.AgentResponseChunk, 1)
+			ch <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
+				"event_type": "chat.error",
+				"error":      gateErr.Error(),
+			}, schema.WithChunkIsComplete(true))
+			close(ch)
+			return ch, nil
+		}
+	}
 	if d.externalHarnessBinding != nil {
 		return d.ProcessExternalHarnessStream(ctx, d.externalHarnessState, req, inputs), nil
 	}

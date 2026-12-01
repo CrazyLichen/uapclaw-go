@@ -62,6 +62,15 @@ func (d *DeepAdapter) UnloadEquipmentIfLoaded(kind, packageID string) error {
 		typedChild.externalHarnessBinding = nil
 		typedChild.externalHarnessState = nil
 	}
+	// 本地专家模板卸载（Python :3174-3179：根自身 + 扇出）。
+	if kind == "agent_templates" && d.loadedAgentTemplate != nil && d.loadedAgentTemplate.Name == pid {
+		if d.instance != nil {
+			if _, err := d.instance.UnloadExtension(context.Background(), d.loadedAgentTemplate.Record); err != nil {
+				return fmt.Errorf("unload equipment failed: kind=%s id=%s: %w", kind, pid, err)
+			}
+		}
+		d.loadedAgentTemplate = nil
+	}
 	if failed != "" {
 		return fmt.Errorf("unload equipment failed: %s", failed)
 	}

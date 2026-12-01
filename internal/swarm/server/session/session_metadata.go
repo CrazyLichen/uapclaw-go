@@ -39,6 +39,9 @@ type SessionMetadataUpdate struct {
 	Mode *string
 	// TeamName 团队名称
 	TeamName *string
+	// SessionEquipment 会话装备快照（agent_template_name/plugin_names/mcp）。
+	// Python: update_session_metadata(session_equipment=...)；nil=不修改。
+	SessionEquipment map[string]any
 }
 
 // metadataWriteItem 异步写入队列条目
@@ -311,6 +314,9 @@ func UpdateSessionMetadata(update SessionMetadataUpdate) {
 		if update.ChannelMetadata != nil {
 			metadata["channel_metadata"] = update.ChannelMetadata
 		}
+		if update.SessionEquipment != nil {
+			metadata["session_equipment"] = update.SessionEquipment
+		}
 	} else {
 		// 更新现有元数据
 		if update.ChannelID != nil {
@@ -351,6 +357,11 @@ func UpdateSessionMetadata(update SessionMetadataUpdate) {
 		currentTitle, _ := metadata["title"].(string)
 		if currentTitle == "" && update.UserContent != nil && *update.UserContent != "" {
 			metadata["title"] = AutoTitle(*update.UserContent)
+		}
+
+		// session_equipment 会话装备快照直写（对齐 Python session_equipment= 入参）
+		if update.SessionEquipment != nil {
+			metadata["session_equipment"] = update.SessionEquipment
 		}
 
 		// channel_metadata 仅在首次为空时补充写入（不覆盖）
