@@ -5,8 +5,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Upload } from 'lucide-react';
-import BackIcon from '../../../assets/work-mode/arrow-left.svg?react';
-import MoreIcon from '../../../assets/work-mode/more-rimless.svg?react';
+import BackIcon from '../../assets/work-mode/arrow-left.svg?react';
+import MoreIcon from '../../assets/work-mode/more-rimless.svg?react';
 import {
   Button, Dialog, DetailSection, EntityHeader, FilePreviewContent, FilePreviewPanel, FilePreviewTree,
   PageToolbar, Tabs, isPreviewableImagePath,
