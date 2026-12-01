@@ -5,6 +5,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	flow "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/flow"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
@@ -21,8 +22,9 @@ import (
 //	// w.AddWorkflowComp(NodeConfirm, /* ⤴️31.7 ConfirmNode 接回 */ ...)
 //	// settle 以 flow.End 占位承载终组件（31.8 SettleNode 实施时替换组件本体）
 //
-// 拓扑（spec §4.2）：intent →（主流边）kbsearch_history →（条件边）{
-// business | settle 占位 }；kbsearch_business →（条件边）{ settle 占位 }。
+// 拓扑（spec §4.2，31.7 接回）：intent →（主流边）kbsearch_history →（条件边）
+// { business | confirm }；kbsearch_business →（条件边）{ confirm | settle 占位 }；
+// confirm →（条件边）{ settle | 退回源节点（环）}。
 func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRuntime,
 	historyDeps, businessDeps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
 	rewrite kbsearch.QueryRewriteFunc) (*workflow.Workflow, error) {
@@ -50,25 +52,35 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	w.AddWorkflowComp(NodeKBSearchHistory,
 		kbsearch.NewHistoryKBSearchNode(cfg, historyDeps, guidanceRt, rewrite),
 		nil, map[string]any{
-			"diagnosis_state": "${" + NodeIntent + ".diagnosis_state}",
-			"ready":           "${" + NodeIntent + ".ready}",
+			"diagnosis_state":  "${" + NodeIntent + ".diagnosis_state}",
+			"ready":            "${" + NodeIntent + ".ready}",
+			"confirm_feedback": "${" + NodeConfirm + ".feedback}", // 31.7：confirm 未解决退回（首跑 nil）
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	w.AddWorkflowComp(NodeKBSearchBusiness,
 		kbsearch.NewBusinessKBSearchNode(cfg, businessDeps, guidanceRt, rewrite),
 		nil, map[string]any{
-			"diagnosis_state": "${" + NodeKBSearchHistory + ".diagnosis_state}",
-			"ready":           "${" + NodeKBSearchHistory + ".ready}",
+			"diagnosis_state":  "${" + NodeKBSearchHistory + ".diagnosis_state}",
+			"ready":            "${" + NodeKBSearchHistory + ".ready}",
+			"confirm_feedback": "${" + NodeConfirm + ".feedback}", // 31.7：confirm 未解决退回（首跑 nil）
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
+	// ConfirmNode 真节点（31.7 接回）：inputsSchema 走 transformer 轨统一取数
+	//（ConfirmInputs 深度序探测，非 dict 多键轨——spec 31.7 §2.1 偏差 D-1）；
+	// classifier nil 降级（恒兜底 unresolved_supplement），真实模型接线 ⤴️31.12
+	w.AddWorkflowComp(NodeConfirm, confirm.NewConfirmNode(cfg, nil),
+		nil, confirm.ConfirmInputs(), nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// ⤴️31.6 AgentNode 接回点（注释占位，spec 决议 2）
 	// w.AddWorkflowComp(NodeAgent, agentNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
-	// ⤴️31.7 ConfirmNode 接回点（注释占位；接回后 confirm 表项目标换 NodeConfirm）
-	// w.AddWorkflowComp(NodeConfirm, confirmNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 
 	// 终组件：settle 以 batch End 占位（缺位出口直达；31.8 SettleNode 替换组件本体，
 	// confirm/agent 真节点入图后经其汇入）
 	// 模板引用 proposal 输入变量（End comp outputs = {"response": 方案整段}
 	// → 非流式 Invoke Result 平铺 → runner 映射单条 chat.final）
-	endCfg, err := flow.NewEndConfig("{{response}}{{biz_response}}")
+	// settle End 占位（31.7 接回更新）：方案段流出口已由 ConfirmNode WriteStream
+	// 代理（spec 31.7 §8 拆除 1/2）——占位模板置空、inputs 置 nil，终态返回
+	// 不再携带文本（防 confirm 结论重复外发）；31.8 SettleNode 实施时替换本体。
+	// 模板保留 {{response}} 变量引用但 inputs 置 nil——End 校验拒绝空模板
+	//（100010），无映射变量渲染为空（renderStreamLoop None 跳过语义），终态零文本
+	endCfg, err := flow.NewEndConfig("{{response}}")
 	if err != nil {
 		return nil, fmt.Errorf("diagnosis assembly: end config: %w", err)
 	}
@@ -76,21 +88,14 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	if err != nil {
 		return nil, fmt.Errorf("diagnosis assembly: end comp: %w", err)
 	}
-	// settle 输入映射：history/business 两侧 proposal 均接入（用户拍板
-	// 2026-12-14：缺位期两个 KB 命中产出都要有流出口，31.7 统一改回）。
-	// 模板双变量拼接：未命中分支的变量值 nil → 单源跳过（end_comp.go
-	// renderStreamLoop None 跳过语义）→ 拼接结果即命中方的 proposal。
-	// [31.10 偏差登记 → IMPLEMENTATION_PLAN 31.7] 方案段流出口缺位期由
-	// End 占位承载；31.7 ConfirmNode 接回后"先发文本段再发确认卡"由其代理。
-	w.SetEndComp(NodeSettle, endComp, map[string]any{
-		"response":     "${" + NodeKBSearchHistory + ".proposal}",
-		"biz_response": "${" + NodeKBSearchBusiness + ".proposal}",
-	}, nil, nil, nil, "batch", nil)
+	w.SetEndComp(NodeSettle, endComp, nil, nil, nil, nil, "batch", nil)
 
 	// 边（spec §4.2）
 	w.AddConnection([]string{"start"}, NodeIntent)
 	w.AddConnection([]string{NodeIntent}, NodeKBSearchHistory) // 唯一主流边（决议 5）
 	w.AddConditionalConnection(NodeKBSearchHistory, NewDiagnosisRouter(NodeKBSearchHistory))
 	w.AddConditionalConnection(NodeKBSearchBusiness, NewDiagnosisRouter(NodeKBSearchBusiness))
+	// confirm 条件边（31.7）：confirmed→settle / 其余按 ProposalSource 退回源节点
+	w.AddConditionalConnection(NodeConfirm, confirm.NewConfirmRouter())
 	return w, nil
 }

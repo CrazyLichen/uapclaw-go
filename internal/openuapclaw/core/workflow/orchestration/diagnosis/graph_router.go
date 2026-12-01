@@ -60,12 +60,11 @@ const (
 // 零改边）。
 func NewDiagnosisRouter(src string) *DiagnosisRouter {
 	targets := map[string]string{
-		kbsearch.ActionOutConfirm: NodeSettle, // confirm 节点 ⤴️31.7，暂直达终组件
-		kbsearch.ActionOutAgent:   NodeSettle, // agent 节点 ⤴️31.6，暂直达终组件
+		kbsearch.ActionOutConfirm: NodeConfirm, // confirm 真节点（31.7 接回）
+		kbsearch.ActionOutAgent:   NodeSettle,  // agent 节点 ⤴️31.6，暂直达终组件
 	}
 	unserviced := map[string]bool{
-		kbsearch.ActionOutConfirm: true,
-		kbsearch.ActionOutAgent:   true,
+		kbsearch.ActionOutAgent: true,
 	}
 	if src == NodeKBSearchHistory {
 		targets[kbsearch.ActionOutUpgradeBusiness] = NodeKBSearchBusiness

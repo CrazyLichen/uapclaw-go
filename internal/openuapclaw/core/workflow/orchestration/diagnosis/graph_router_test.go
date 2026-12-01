@@ -54,7 +54,7 @@ func TestRouter_表驱动分发(t *testing.T) {
 		action  string
 		wantHit []string // 命中的路由目标（缺位/非法 → settle 终组件占位 = 边界出口）
 	}{
-		{kbsearch.ActionOutConfirm, []string{"settle"}},
+		{kbsearch.ActionOutConfirm, []string{NodeConfirm}}, // 31.7 接回：confirm 真节点
 		{kbsearch.ActionOutUpgradeBusiness, []string{"kbsearch_business"}},
 		{kbsearch.ActionOutAgent, []string{"settle"}},
 		{"bogus", []string{"settle"}},
@@ -72,8 +72,9 @@ func TestRouter_表驱动分发(t *testing.T) {
 			endComp, err := flow.NewEnd(endCfg)
 			require.NoError(t, err)
 			w.SetEndComp("settle", endComp, nil, nil, nil, nil, "batch", nil)
-			// upgrade_business 目标节点注册（路由可达性）
+			// upgrade_business / confirm 目标节点注册（路由可达性；31.7 confirm 接回）
 			w.AddWorkflowComp(NodeKBSearchBusiness, &actionComposable{exec: &actionComp{outs: map[string]any{}}}, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+			w.AddWorkflowComp(NodeConfirm, &actionComposable{exec: &actionComp{outs: map[string]any{}}}, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 			w.AddConditionalConnection(NodeKBSearchHistory, r)
 			sess := session.NewSession(session.WithEnvs(map[string]any{}))
 			_, err = w.Invoke(context.Background(), map[string]any{}, sess, nil, nil)

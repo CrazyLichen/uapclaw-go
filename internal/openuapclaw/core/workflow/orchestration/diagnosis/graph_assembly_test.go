@@ -25,13 +25,12 @@ func TestNewDiagnosisWorkflow_拓扑完整性(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, w)
 	nodes := w.Internal().Graph().GetNodes()
-	// 真实三节点 + settle 终组件在图中
-	for _, id := range []string{"start", NodeIntent, NodeKBSearchHistory, NodeKBSearchBusiness, NodeSettle} {
+	// 真实节点 + settle 终组件在图中（31.7 接回：confirm 入图）
+	for _, id := range []string{"start", NodeIntent, NodeKBSearchHistory, NodeKBSearchBusiness, NodeConfirm, NodeSettle} {
 		assert.Contains(t, nodes, id, id+" 应已注册")
 	}
 	// 缺位节点不在图中（占位仅注释 + router 表项直达 settle）
 	assert.NotContains(t, nodes, NodeAgent)
-	assert.NotContains(t, nodes, NodeConfirm)
 }
 
 // TestNewDiagnosisWorkflow_可重入 两次构造互不串状态。
