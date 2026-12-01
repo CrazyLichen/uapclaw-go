@@ -24,11 +24,11 @@ function fakeApi(calls) {
   const api = {
     async initUpload(p) {
       calls.push({ method: 'kb.doc.upload', params: p });
-      return { upload_id: 'u1' };
+      return { upload_id: 'u1', resolved_path: '/ws/kb_uploads/u1/a.bin' };
     },
     async uploadChunk(p) {
-      calls.push({ method: 'kb.file.upload_chunk', params: { upload_id: p.upload_id, offset: p.offset, data_base64: p.data_base64 } });
-      if (failOnChunk === p.offset) throw new Error('chunk fail');
+      calls.push({ method: 'kb.file.upload_chunk', params: { upload_id: p.upload_id, resolved_path: p.resolved_path, data: p.data } });
+      if (failOnChunk === calls.filter((c) => c.method === 'kb.file.upload_chunk').length - 1) throw new Error('chunk fail');
     },
     async completeUpload(uploadId) {
       calls.push({ method: 'kb.file.upload_complete', params: { upload_id: uploadId } });
@@ -57,9 +57,11 @@ test('uploadFile 全链：init → 顺序分帧 → complete，帧大小 64KB', 
   // 3 帧：offset 0 / 64KB / 128KB
   const chunkCalls = calls.filter((c) => c.method === 'kb.file.upload_chunk');
   assert.equal(chunkCalls.length, 3);
-  assert.deepEqual(chunkCalls.map((c) => c.params.offset), [0, UPLOAD_FRAME_SIZE, UPLOAD_FRAME_SIZE * 2]);
+  // 30.5 数据面协议：每帧带 resolved_path（槽位落盘路径）+ data（base64）
+  assert.deepEqual(chunkCalls.map((c) => c.params.resolved_path), Array(3).fill('/ws/kb_uploads/u1/a.bin'));
+  assert.ok(chunkCalls.every((c) => typeof c.params.data === 'string'));
   // 帧内容与源字节一致
-  assert.equal(Buffer.from(chunkCalls[2].params.data_base64, 'base64').length, 10);
+  assert.equal(Buffer.from(chunkCalls[2].params.data, 'base64').length, 10);
   assert.equal(calls[calls.length - 1].method, 'kb.file.upload_complete');
   // 进度：3 次，最终 sent=total
   assert.equal(progress[progress.length - 1].sent, bytes.length);
@@ -71,7 +73,7 @@ test('uploadFile 失败路径：帧失败 → cancelUpload 清理 → 抛原错�
   const file = fakeFile('a.bin', new Uint8Array(UPLOAD_FRAME_SIZE * 2));
   const calls = [];
   const api = fakeApi(calls);
-  api._failOnChunk(UPLOAD_FRAME_SIZE);
+  api._failOnChunk(1); // 第 2 帧（0 起）失败——协议不再下发 offset，按帧序号注入
   await assert.rejects(() => uploadFile('k1', file, {}, api), /chunk fail/);
   assert.ok(calls.some((c) => c.method === 'kb.doc.cancel_upload' && c.params.upload_id === 'u1'));
 });

@@ -36,6 +36,10 @@ export async function uploadFile(kbId: string, file: File, callbacks: UploadCall
   const buf = await file.arrayBuffer();
   const fileHash = await sha256Hex(buf);
   const slot = await api.initUpload({ kb_id: kbId, file_name: file.name, size: file.size, file_hash: fileHash });
+  // 30.5 数据面协议：file.upload_chunk 要求 upload_id + resolved_path + data；
+  // resolved_path 自 kb.doc.upload 槽位带入（kb_uploads/{upload_id}/{file_name}，
+  // 首帧 O_CREATE 建档、后续帧 append，顺序由 await 链保证）
+  const resolvedPath = typeof slot.resolved_path === 'string' ? slot.resolved_path : '';
   try {
     let offset = 0;
     const bytes = new Uint8Array(buf);
@@ -44,8 +48,8 @@ export async function uploadFile(kbId: string, file: File, callbacks: UploadCall
       const frame = bytes.slice(offset, end);
       await api.uploadChunk({
         upload_id: slot.upload_id,
-        offset,
-        data_base64: arrayBufferToBase64(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength)),
+        resolved_path: resolvedPath,
+        data: arrayBufferToBase64(frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength)),
       });
       offset = end;
       callbacks.onProgress?.({ sent: offset, total: bytes.length });
