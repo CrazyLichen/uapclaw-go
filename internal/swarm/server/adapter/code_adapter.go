@@ -332,13 +332,13 @@ func (c *CodeAdapter) CreateInstance(ctx context.Context, config map[string]any,
 	resolvedLanguage := c.resolveRuntimeLanguage()
 
 	params := harness_config.CreateDeepAgentParams{
-		Model:               c.deep.modelSnapshot(),
-		Card:                agentCard,
-		SystemPrompt:        systemPrompt,
-		ToolCards:           toolCards,
-		Subagents:           subagentSpecs,
-		Rails:               railsList,
-		EnableTaskLoop:      c.deep.resolveEnableTaskLoop(reactCache, configBase),
+		Model:          c.deep.modelSnapshot(),
+		Card:           agentCard,
+		SystemPrompt:   systemPrompt,
+		ToolCards:      toolCards,
+		Subagents:      subagentSpecs,
+		Rails:          railsList,
+		EnableTaskLoop: c.deep.resolveEnableTaskLoop(reactCache, configBase),
 		// Python: convert_code_config_to_deep_agent_spec → _optional_max_iterations(
 		// react_snapshot.get("max_iterations"))（agents/harness/code/spec.py:283）——
 		// 未配置（0）= 无上限，不设默认值。

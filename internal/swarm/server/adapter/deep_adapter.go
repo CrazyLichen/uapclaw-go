@@ -966,8 +966,8 @@ func (d *DeepAdapter) CreateInstance(ctx context.Context, configMap map[string]a
 		AddGeneralPurposeAgent: shouldEnableGeneralAgent,
 		// Python: max_iterations=parse_optional_int(config.get("max_iterations"))
 		// （interface_deep.py:11784）——未配置（0）= 无上限，不设默认值。
-		MaxIterations:          paramsInt(config, "max_iterations", 0),
-		Workspace:              hworkspace.NewWorkspace(d.workspaceDir, resolvedLanguage),
+		MaxIterations: paramsInt(config, "max_iterations", 0),
+		Workspace:     hworkspace.NewWorkspace(d.workspaceDir, resolvedLanguage),
 		// Python: interface_deep.py:13200
 		//   skills=list(agent_definition.get("skills") or ()) if agent_definition else None
 		// 无声明式定义时保持 nil（对齐 Python create_instance 不传 skills）
@@ -3413,6 +3413,12 @@ func (d *DeepAdapter) configBaseSnapshot() map[string]any {
 	return d.configBase
 }
 
+// ConfigCacheForTest 取当前配置缓存（仅测试用）：热重载跟随性集成测试断言
+// reload 发布的 react 快照。
+func (d *DeepAdapter) ConfigCacheForTest() map[string]any {
+	return d.configCache
+}
+
 // setConfigSnapshots 原子发布配置快照（configCache/configBase）。
 func (d *DeepAdapter) setConfigSnapshots(configCache, configBase map[string]any) {
 	d.stateMu.Lock()
@@ -3930,11 +3936,11 @@ func (d *DeepAdapter) makeDeepAgentConfig(model *llm.Model, config map[string]an
 	shouldEnableGeneralAgent = shouldEnableGeneralAgent && (d.subMode == "plan" || strings.HasPrefix(d.mode, "agent"))
 
 	return &hschema.DeepAgentConfig{
-		Model:                  model,
-		Card:                   card,
-		SystemPrompt:           commonprompt.BuildAgentIdentityPrompt(d.resolvePromptLanguage()),
-		ContextEngineConfig:    d.deepAgentContextEngineConfig(config, configBase),
-		EnableTaskLoop:         d.resolveEnableTaskLoop(config, configBase),
+		Model:               model,
+		Card:                card,
+		SystemPrompt:        commonprompt.BuildAgentIdentityPrompt(d.resolvePromptLanguage()),
+		ContextEngineConfig: d.deepAgentContextEngineConfig(config, configBase),
+		EnableTaskLoop:      d.resolveEnableTaskLoop(config, configBase),
 		// Python: max_iterations=parse_optional_int(config.get("max_iterations"))
 		// （interface_deep.py:11784）——未配置（0）= 无上限，不设默认值。
 		MaxIterations:          paramsInt(config, "max_iterations", 0),
