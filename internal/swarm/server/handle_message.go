@@ -131,6 +131,15 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		return
 	}
 
+	// 诊断工作流分流（领域三十一 31.10 拍板 7：分流在 envelope 层）：
+	// chat.send 且目标会话 mode 命中 agent.workflow.* → 交诊断 runner；
+	// 跳过普通对话链路（BuildInputs/记忆钩子/adapter 构造/AppendHistoryRecord——
+	// workflow 不是对话链路，事件由 runner 主动追加历史）；coordinator 不经。
+	if isWorkflowModeChatSend(request) {
+		s.HandleWorkflowChatSend(ctx, request)
+		return
+	}
+
 	var resp *schema.AgentResponse
 	switch request.ReqMethod {
 	// 语音任务（23.9 复审批2 后半：checkpoint ACK 与产物文件查询）

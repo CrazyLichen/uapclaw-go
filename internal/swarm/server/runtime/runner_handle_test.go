@@ -38,8 +38,8 @@ func (f *fakeWorkflowFactory) Invoke(ctx context.Context, inputs any,
 	return out, nil
 }
 
-// wfOf fake 工厂产 workflowInvoker（Invoke 缝替身只落注入缝）。
-func wfOf(ff *fakeWorkflowFactory) workflowInvoker { return ff }
+// wfOf fake 工厂产 WorkflowInvoker（Invoke 缝替身只落注入缝）。
+func wfOf(ff *fakeWorkflowFactory) WorkflowInvoker { return ff }
 
 // recordingSink 记录下行事件（断言用）。
 type recordingSink struct {
@@ -51,7 +51,9 @@ func (s *recordingSink) WriteChunk(_, _ string, payload map[string]any, _ int, _
 	s.events = append(s.events, payload)
 	return true
 }
-func (s *recordingSink) AppendHistory(record map[string]any) { s.history = append(s.history, record) }
+func (s *recordingSink) AppendHistory(_ string, record map[string]any) {
+	s.history = append(s.history, record)
+}
 
 // pendingOut 构造挂起输出（intent 卡 ask_user 交互帧）。
 func pendingOut(reqID string) *workflowbase.WorkflowOutput {
@@ -73,12 +75,12 @@ func pendingOut(reqID string) *workflowbase.WorkflowOutput {
 // → pending Save + ask_user 卡下行。
 func TestHandleSend_首提(t *testing.T) {
 	ff := &fakeWorkflowFactory{outputs: []*workflowbase.WorkflowOutput{pendingOut("r-1")}}
-	r := &DiagnosisRunner{assemble: func() (workflowInvoker, error) { return wfOf(ff), nil }}
+	r := &DiagnosisRunner{assemble: func() (WorkflowInvoker, error) { return wfOf(ff), nil }}
 	sess := newRunnerTestSession()
 	sink := &recordingSink{}
 	r.sink = sink
 
-	err := r.HandleSend(context.Background(), "req", "ch", sess,
+	err := r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"title": "收不到消息", "query": "发送后无响应"})
 	require.NoError(t, err)
 
@@ -100,17 +102,17 @@ func TestHandleSend_首提(t *testing.T) {
 // TestHandleSend_单活跃 pending 活跃时收到首提类输入 → 提示帧，不 Invoke。
 func TestHandleSend_单活跃(t *testing.T) {
 	ff := &fakeWorkflowFactory{outputs: []*workflowbase.WorkflowOutput{pendingOut("r-1")}}
-	r := &DiagnosisRunner{assemble: func() (workflowInvoker, error) { return wfOf(ff), nil }}
+	r := &DiagnosisRunner{assemble: func() (WorkflowInvoker, error) { return wfOf(ff), nil }}
 	sess := newRunnerTestSession()
 	sink := &recordingSink{}
 	r.sink = sink
 
-	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", sess,
+	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"title": "新问题", "query": "d"}))
 	require.Equal(t, 1, ff.calls)
 
 	// 再发首提 → 单活跃提示，Invoke 次数不变
-	require.NoError(t, r.HandleSend(context.Background(), "req2", "ch", sess,
+	require.NoError(t, r.HandleSend(context.Background(), "req2", "ch", "sess-1", sess,
 		map[string]any{"title": "再来一单", "query": "x"}))
 	assert.Equal(t, 1, ff.calls, "单活跃：不再 Invoke")
 	last := sink.events[len(sink.events)-1]
@@ -128,14 +130,14 @@ func TestHandleSend_点卡恢复(t *testing.T) {
 		}},
 	}
 	ff := &fakeWorkflowFactory{outputs: []*workflowbase.WorkflowOutput{pendingOut("r-1"), finalOut}}
-	r := &DiagnosisRunner{assemble: func() (workflowInvoker, error) { return wfOf(ff), nil }}
+	r := &DiagnosisRunner{assemble: func() (WorkflowInvoker, error) { return wfOf(ff), nil }}
 	sess := newRunnerTestSession()
 	sink := &recordingSink{}
 	r.sink = sink
 
-	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", sess,
+	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"title": "t", "query": "d"}))
-	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", sess,
+	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"answers": map[string]any{"频率": "偶发"}}))
 
 	// 恢复输入 = InteractiveInput，UserInputs 绑定组件 ID
@@ -153,22 +155,22 @@ func TestHandleSend_点卡恢复(t *testing.T) {
 func TestHandleSend_裸文本恢复(t *testing.T) {
 	suppOut := pendingOut("r-2")
 	ff := &fakeWorkflowFactory{outputs: []*workflowbase.WorkflowOutput{pendingOut("r-1"), suppOut}}
-	r := &DiagnosisRunner{assemble: func() (workflowInvoker, error) { return wfOf(ff), nil }}
+	r := &DiagnosisRunner{assemble: func() (WorkflowInvoker, error) { return wfOf(ff), nil }}
 	sess := newRunnerTestSession()
 	sink := &recordingSink{}
 	r.sink = sink
 
 	// 无 pending 裸文本 → 提示帧
-	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", sess,
+	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"query": "随便聊聊"}))
 	last := sink.events[len(sink.events)-1]
 	assert.Equal(t, "chat.error", last["event_type"])
 	assert.Contains(t, fmt.Sprint(last["message"]), "没有进行中的诊断")
 
 	// 首提挂起后裸文本 → RawInputs 恢复
-	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", sess,
+	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"title": "t", "query": "d"}))
-	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", sess,
+	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"query": "补充特征：偶发"}))
 	ii, ok := ff.lastIn.(*interaction.InteractiveInput)
 	require.True(t, ok)
@@ -178,10 +180,10 @@ func TestHandleSend_裸文本恢复(t *testing.T) {
 // TestHandleSend_首提校验失败 title 缺失 → chat.error，不 Invoke。
 func TestHandleSend_首提校验失败(t *testing.T) {
 	ff := &fakeWorkflowFactory{}
-	r := &DiagnosisRunner{assemble: func() (workflowInvoker, error) { return wfOf(ff), nil }}
+	r := &DiagnosisRunner{assemble: func() (WorkflowInvoker, error) { return wfOf(ff), nil }}
 	sink := &recordingSink{}
 	r.sink = sink
-	err := r.HandleSend(context.Background(), "req", "ch", newRunnerTestSession(),
+	err := r.HandleSend(context.Background(), "req", "ch", "sess-2", newRunnerTestSession(),
 		map[string]any{"query": "只有描述没标题"})
 	require.NoError(t, err)
 	assert.Equal(t, 0, ff.calls)

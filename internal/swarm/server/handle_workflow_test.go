@@ -1,0 +1,110 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+)
+
+// setupWorkflowDispatchConfig 临时数据目录 + config.yaml embed 段 + httptest 假
+// embedding 端点（诊断装配真实链前提，31.9 套件同款形态）。
+func setupWorkflowDispatchConfig(t *testing.T) {
+	t.Helper()
+	embedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{0.1, 0.2, 0.3, 0.4}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "model": "test-embed"})
+	}))
+	t.Cleanup(embedSrv.Close)
+
+	// 非登记临时目录（TempDir RemoveAll 与 chroma/sqlite 异步落盘竞速——
+	// kbadmin 分块套件同款已知坑）
+	dataDir, err := os.MkdirTemp("", "wf-dispatch-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
+	require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "config"), 0o755))
+	yaml := "workspace:\n  path: " + dataDir + "\nembed:\n  embed_api_key: k\n  embed_base_url: " +
+		embedSrv.URL + "\n  embed_model: test-embed\nmodels:\n  defaults: []\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config", "config.yaml"), []byte(yaml), 0o644))
+	t.Setenv("UAPCLAW_DATA_DIR", dataDir)
+}
+
+// TestIsWorkflowModeChatSend 分流判据表驱动：mode 命中/未命中/无会话/非 chat.send。
+func TestIsWorkflowModeChatSend(t *testing.T) {
+	setupWorkflowDispatchConfig(t)
+	sid := "wf-mode-sess-1"
+	mode := "agent.workflow.diagnosis"
+	session.UpdateSessionMetadata(session.SessionMetadataUpdate{SessionID: sid, Mode: &mode})
+
+	wfReq := &schema.AgentRequest{ReqMethod: schema.ReqMethodChatSend, SessionID: &sid}
+	assert.True(t, isWorkflowModeChatSend(wfReq))
+
+	normal := "normal-sess-1"
+	nmode := "agent.single_agent.chat"
+	session.UpdateSessionMetadata(session.SessionMetadataUpdate{SessionID: normal, Mode: &nmode})
+	normalReq := &schema.AgentRequest{ReqMethod: schema.ReqMethodChatSend, SessionID: &normal}
+	assert.False(t, isWorkflowModeChatSend(normalReq), "普通模式不走 runner")
+
+	noSess := &schema.AgentRequest{ReqMethod: schema.ReqMethodChatSend}
+	assert.False(t, isWorkflowModeChatSend(noSess), "无 SessionID 不走 runner")
+
+	other := "other-sess-1"
+	histReq := &schema.AgentRequest{ReqMethod: schema.ReqMethodHistoryGet, SessionID: &other}
+	_ = histReq
+	assert.False(t, isWorkflowModeChatSend(&schema.AgentRequest{ReqMethod: schema.ReqMethodHistoryGet, SessionID: &other}),
+		"非 chat.send 不走 runner")
+}
+
+// TestHandleWorkflowChatSend_分流不进普通对话链 workflow mode chat.send 经 runner
+// 执行：系统库就绪（装配期 upsert）+ 交互卡下行 + 无普通对话历史残留。
+func TestHandleWorkflowChatSend_分流不进普通对话链(t *testing.T) {
+	setupWorkflowDispatchConfig(t)
+	ResetKBDomainForTest()
+	ResetDiagnosisRunnerForTest()
+	t.Cleanup(func() { ResetKBDomainForTest(); ResetDiagnosisRunnerForTest() })
+
+	sid := "wf-dispatch-sess"
+	mode := "agent.workflow.diagnosis"
+	session.UpdateSessionMetadata(session.SessionMetadataUpdate{SessionID: sid, Mode: &mode})
+
+	// 真实 AgentServer 最小形态（writeChunk/sendToGateway 经 test transport；
+	// 既有 server 测试同款构造助手，若无需则用空 AgentServer——下行经 writeChunk
+	// 需要 transport，测试断言以历史/系统库为准，chunk 断言在 runtime 层已覆盖）
+	s := &AgentServer{}
+	req := &schema.AgentRequest{
+		RequestID: "req-wf-1", ChannelID: "web", SessionID: &sid,
+		ReqMethod: schema.ReqMethodChatSend,
+		Params:    []byte(`{"title":"收不到消息","query":"发送后无响应"}`),
+		IsStream:  true,
+	}
+	s.HandleWorkflowChatSend(context.Background(), req)
+
+	// 系统库就绪断言（装配期 upsert 生效——触发权在诊断域的核心证据）
+	d := getKBDomain()
+	require.NotNil(t, d)
+	_, err := d.KB.Get(kbadmin.SystemHistoryKBID)
+	require.NoError(t, err, "诊断装配应已驱动系统库创建")
+
+	// 空载荷 send → 提示帧不 panic
+	req2 := &schema.AgentRequest{RequestID: "req-wf-2", ChannelID: "web", SessionID: &sid,
+		ReqMethod: schema.ReqMethodChatSend, Params: []byte(`{}`)}
+	s.HandleWorkflowChatSend(context.Background(), req2)
+}

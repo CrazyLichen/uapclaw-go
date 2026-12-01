@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
@@ -14,6 +15,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/interrupt"
 	serverutils "github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
+	"sync"
 )
 
 const logComponentRunner = logger.ComponentAgentServer
@@ -28,15 +30,19 @@ const logComponentRunner = logger.ComponentAgentServer
 type DiagnosisRunner struct {
 	// assemble 图实例工厂（可重入：跨 Invoke 恢复须重建实例——31.9 集成实证
 	// 复用实例会命中节点交互缓存旧应答；AssembleDiagnosisWorkflow 每调用产新图）
-	assemble func() (workflowInvoker, error)
+	assemble func() (WorkflowInvoker, error)
 	// sink 下行发送缝（Task 5 装配注入；nil 时仅翻译不发送，供纯函数级测试）
 	sink EventSink
 	// seq chunk 序号自增（同请求内递增）
 	seq int
+	// sessions 会话门面注册表（进程内复用——pending 落 session state 为内存态，
+	// 同会话须复用同一 facade；进程重启丢失走历史重放兜底，spec §4.2③）
+	sessMu   sync.Mutex
+	sessions map[string]interfaces.SessionFacade
 }
 
-// workflowInvoker 图执行缝（真实链 = *workflow.Workflow.Invoke；替身只落注入缝）。
-type workflowInvoker interface {
+// WorkflowInvoker 图执行缝（真实链 = *workflow.Workflow.Invoke；替身只落注入缝）。
+type WorkflowInvoker interface {
 	Invoke(ctx context.Context, inputs any, sess interfaces.SessionFacade,
 		modelContext any, kwargs map[string]any) (any, error)
 }
@@ -46,8 +52,9 @@ type workflowInvoker interface {
 type EventSink interface {
 	// WriteChunk E2A chunk 下行（AgentServer.writeChunk 适配）
 	WriteChunk(requestID, channelID string, payload map[string]any, sequence int, isStream bool) bool
-	// AppendHistory 追加历史记录（断线重放兜底源，Task 6 细化白名单）
-	AppendHistory(record map[string]any)
+	// AppendHistory 追加历史记录（断线重放兜底源；白名单 chat.final/
+	// chat.ask_user_question 由 runner emit 侧过滤）
+	AppendHistory(sessionID string, record map[string]any)
 }
 
 // emittedEvent runner 翻译产物（纯判定结果；下行发送与历史追加由编排层落）。
@@ -62,8 +69,24 @@ type emittedEvent struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewDiagnosisRunner 构造 runner（assemble：图实例工厂；sink：下行发送缝）。
-func NewDiagnosisRunner(assemble func() (workflowInvoker, error), sink EventSink) *DiagnosisRunner {
-	return &DiagnosisRunner{assemble: assemble, sink: sink}
+func NewDiagnosisRunner(assemble func() (WorkflowInvoker, error), sink EventSink) *DiagnosisRunner {
+	return &DiagnosisRunner{assemble: assemble, sink: sink, sessions: map[string]interfaces.SessionFacade{}}
+}
+
+// SessionFor 会话门面注册表（同会话复用同一 facade——pending 落 session state
+// 内存态，跨 Invoke 恢复依赖同实例；重启丢失走历史重放兜底）。
+func (r *DiagnosisRunner) SessionFor(sessionID string) interfaces.SessionFacade {
+	r.sessMu.Lock()
+	defer r.sessMu.Unlock()
+	if r.sessions == nil {
+		r.sessions = map[string]interfaces.SessionFacade{}
+	}
+	if f, ok := r.sessions[sessionID]; ok {
+		return f
+	}
+	f := session.NewSession(session.WithSessionID(sessionID))
+	r.sessions[sessionID] = f
+	return f
 }
 
 // ConsumeWorkflowOutput 消费一轮 Invoke 产出的 chunk 流（协议适配主入口）：
@@ -84,30 +107,30 @@ func (r *DiagnosisRunner) ConsumeWorkflowOutput(out *workflowbase.WorkflowOutput
 //	  由图内归并，31.4 引导归并语义）。
 //
 // Python 对应物：AgentWebSocketServer._handle_message 诊断分支（域 31 新增）。
-func (r *DiagnosisRunner) HandleSend(ctx context.Context, requestID, channelID string,
+func (r *DiagnosisRunner) HandleSend(ctx context.Context, requestID, channelID, sessionID string,
 	sess interfaces.SessionFacade, params map[string]any) error {
 	pending := r.loadDiagnosisPending(sess)
 	switch diagstate.ClassifySendInput(params) {
 	case diagstate.SendKindFirstSubmit:
 		if pending != nil {
-			return r.emitOnly(ctx, requestID, channelID, "chat.error", "已有进行中的诊断，请先回应挂起卡片或补充特征")
+			return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "已有进行中的诊断，请先回应挂起卡片或补充特征")
 		}
-		return r.invokeFirst(ctx, requestID, channelID, sess, params)
+		return r.invokeFirst(ctx, requestID, channelID, sessionID, sess, params)
 	case diagstate.SendKindAnswers, diagstate.SendKindFreeText:
 		if pending == nil {
-			return r.emitOnly(ctx, requestID, channelID, "chat.error", "没有进行中的诊断，请重新提交问题（title + 描述）")
+			return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "没有进行中的诊断，请重新提交问题（title + 描述）")
 		}
-		return r.invokeResume(ctx, requestID, channelID, sess, pending, params)
+		return r.invokeResume(ctx, requestID, channelID, sessionID, sess, pending, params)
 	default:
-		return r.emitOnly(ctx, requestID, channelID, "chat.error", "chat.send 载荷为空，无法识别意图")
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "chat.send 载荷为空，无法识别意图")
 	}
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // emitOnly 只下行一条提示/错误帧（不 Invoke、不动 pending）。
-func (r *DiagnosisRunner) emitOnly(_ context.Context, requestID, channelID, eventType, message string) error {
-	r.emit(requestID, channelID, emittedEvent{
+func (r *DiagnosisRunner) emitOnly(_ context.Context, requestID, channelID, sessionID, eventType, message string) error {
+	r.emit(requestID, channelID, sessionID, emittedEvent{
 		EventType: eventType,
 		Payload:   map[string]any{"event_type": eventType, "message": message},
 	})
@@ -115,7 +138,7 @@ func (r *DiagnosisRunner) emitOnly(_ context.Context, requestID, channelID, even
 }
 
 // invokeFirst 首提：ProblemInput 校验 → Invoke 平铺 → 翻译下行 → 挂起 Save。
-func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID string,
+func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID, sessionID string,
 	sess interfaces.SessionFacade, params map[string]any) error {
 	in := diagstate.ProblemInput{
 		Title:       diagStrOf(params["title"]),
@@ -123,11 +146,11 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID 
 		ProblemID:   diagStrOf(params["problem_id"]),
 	}
 	if err := in.Validate(); err != nil {
-		return r.emitOnly(ctx, requestID, channelID, "chat.error", err.Error())
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", err.Error())
 	}
 	wf, err := r.assemble()
 	if err != nil {
-		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断工作流装配失败："+err.Error())
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断工作流装配失败："+err.Error())
 	}
 	outAny, err := wf.Invoke(ctx, map[string]any{
 		"title": in.Title, "description": in.Description,
@@ -136,22 +159,22 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID 
 		logger.Error(logComponentRunner).Err(err).
 			Str("request_id", requestID).
 			Msg("diagnosis first invoke failed")
-		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断执行失败："+err.Error())
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断执行失败："+err.Error())
 	}
-	return r.consumeAndPersist(ctx, requestID, channelID, sess, outAny)
+	return r.consumeAndPersist(ctx, requestID, channelID, sessionID, sess, outAny)
 }
 
 // invokeResume 恢复：buildInteractiveInput 同构寻址（点卡 UserInputs 绑定
 // 组件 ID / 裸文本 RawInputs）→ Invoke → 下行 → 终态 Clear。
-func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID string,
+func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID, sessionID string,
 	sess interfaces.SessionFacade, pending *diagstate.DiagnosisPendingState, params map[string]any) error {
 	ii, err := r.buildInteractiveInput(params, pending)
 	if err != nil {
-		return r.emitOnly(ctx, requestID, channelID, "chat.error", "恢复输入构造失败："+err.Error())
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "恢复输入构造失败："+err.Error())
 	}
 	wf, err := r.assemble()
 	if err != nil {
-		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断工作流装配失败："+err.Error())
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断工作流装配失败："+err.Error())
 	}
 	outAny, err := wf.Invoke(ctx, ii, sess, nil, nil)
 	if err != nil {
@@ -159,9 +182,9 @@ func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID
 			Str("request_id", requestID).
 			Str("component_id", pending.ComponentID).
 			Msg("diagnosis resume invoke failed")
-		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断恢复执行失败："+err.Error())
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断恢复执行失败："+err.Error())
 	}
-	return r.consumeAndPersist(ctx, requestID, channelID, sess, outAny)
+	return r.consumeAndPersist(ctx, requestID, channelID, sessionID, sess, outAny)
 }
 
 // buildInteractiveInput 恢复输入构造（react 桥 buildInteractiveInput 同构语义：
@@ -185,15 +208,15 @@ func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 }
 
 // consumeAndPersist 翻译下行 + 挂起态落 session state（终态清 pending）。
-func (r *DiagnosisRunner) consumeAndPersist(ctx context.Context, requestID, channelID string,
+func (r *DiagnosisRunner) consumeAndPersist(ctx context.Context, requestID, channelID, sessionID string,
 	sess interfaces.SessionFacade, outAny any) error {
 	out, ok := outAny.(*workflowbase.WorkflowOutput)
 	if !ok {
-		return r.emitOnly(ctx, requestID, channelID, "chat.error", "诊断执行返回形态异常")
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断执行返回形态异常")
 	}
 	events := r.ConsumeWorkflowOutput(out)
 	for _, ev := range events {
-		r.emit(requestID, channelID, ev)
+		r.emit(requestID, channelID, sessionID, ev)
 	}
 	if out.State == workflowbase.WorkflowExecutionStateInputRequired {
 		if p := r.extractPending(out); p != nil {
@@ -221,13 +244,18 @@ func (r *DiagnosisRunner) extractPending(out *workflowbase.WorkflowOutput) *diag
 	return nil
 }
 
-// emit 下行发送（sink nil 时跳过——纯判定测试形态）。
-func (r *DiagnosisRunner) emit(requestID, channelID string, ev emittedEvent) {
+// emit 下行发送 + 历史追加（白名单：chat.final / chat.ask_user_question 落
+// history.json——断线重放兜底源；sink nil 时仅跳过下行，供纯判定测试形态）。
+func (r *DiagnosisRunner) emit(requestID, channelID, sessionID string, ev emittedEvent) {
 	if r.sink == nil {
 		return
 	}
 	r.seq++
 	r.sink.WriteChunk(requestID, channelID, ev.Payload, r.seq, true)
+	switch ev.EventType {
+	case "chat.final", "chat.ask_user_question":
+		r.sink.AppendHistory(sessionID, ev.Payload)
+	}
 }
 
 // diagStrOf any → string 安全提取（agent_manager_rsi.go 既有 strOf，此处独立命名）。
