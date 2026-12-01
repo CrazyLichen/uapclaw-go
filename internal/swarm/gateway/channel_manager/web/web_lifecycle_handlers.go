@@ -178,8 +178,12 @@ func (r *lifecycleHandlerRegistry) handler(method string) methodHandler {
 		if ok && r.onSessionDeleted != nil && lifecycleDeletedCallbacks[method] {
 			// Python :169-181：results（单条退化为 [payload]）逐项回调。
 			for _, item := range lifecycleResultItems(payload) {
-				if okItem, _ := item["ok"].(bool); !okItem {
-					continue
+				// Python item.get("ok", True)：ok 字段缺失视为成功
+				// （Go 单会话删除 payload 无 ok 键，按缺失即 false 会吞掉事件）
+				if okItem, exists := item["ok"]; exists {
+					if b, isBool := okItem.(bool); isBool && !b {
+						continue
+					}
 				}
 				sid, _ := item["session_id"].(string)
 				if sid == "" {
@@ -209,8 +213,12 @@ func (r *lifecycleHandlerRegistry) handler(method string) methodHandler {
 		if method == "session.unarchive" {
 			projectIDs := map[string]bool{}
 			for _, item := range lifecycleResultItems(payload) {
-				if okItem, _ := item["ok"].(bool); !okItem {
-					continue
+				// Python item.get("ok", True)：ok 字段缺失视为成功
+				// （Go 单会话删除 payload 无 ok 键，按缺失即 false 会吞掉事件）
+				if okItem, exists := item["ok"]; exists {
+					if b, isBool := okItem.(bool); isBool && !b {
+						continue
+					}
 				}
 				restored, _ := item["restored"].(bool)
 				if !restored {
@@ -224,12 +232,8 @@ func (r *lifecycleHandlerRegistry) handler(method string) methodHandler {
 				r.wc.broadcastEvent("project.restored", map[string]any{"project_id": pid})
 			}
 		}
-		// 非 .list 成功 → 事件派生（Python :212-238）
+		// 非 .list 成功 → 事件派生（Python :212-238 逐分支）
 		if method == "session.archived.list" || len(method) >= 5 && method[len(method)-5:] == ".list" {
-			return
-		}
-		if _, hasOperationID := payload["operation_id"]; hasOperationID {
-			// 受理未完成（后台收尾中）：事件由 watch 补发
 			return
 		}
 		event := strings.ReplaceAll(method, ".archive", ".archived")
@@ -243,21 +247,45 @@ func (r *lifecycleHandlerRegistry) handler(method string) methodHandler {
 				event = "session.deleted"
 			}
 		}
-		for _, item := range lifecycleResultItems(payload) {
-			if okItem, _ := item["ok"].(bool); !okItem {
-				continue
+		// Python :222-234：session.*/project.sessions.* 逐条定向发送——
+		// 即使 accepted/finalizing（payload 带 operation_id）也要发，
+		// 否则前端拿不到 session.deleted、列表条目不会消失（0.5.1 删除不刷新根因之一）
+		if strings.HasPrefix(method, "session.") || strings.HasPrefix(method, "project.sessions.") {
+			hasOperationID := false
+			if _, exists := payload["operation_id"]; exists {
+				hasOperationID = true
 			}
-			sid, _ := item["session_id"].(string)
-			if sid == "" {
-				continue
+			for _, item := range lifecycleResultItems(payload) {
+				// Python item.get("ok", True)：ok 字段缺失视为成功
+				// （Go 单会话删除 payload 无 ok 键，按缺失即 false 会吞掉事件）
+				if okItem, exists := item["ok"]; exists {
+					if b, isBool := okItem.(bool); isBool && !b {
+						continue
+					}
+				}
+				sid, _ := item["session_id"].(string)
+				if sid == "" {
+					continue
+				}
+				sessionClosed := (event == "session.archived" || event == "session.deleted") && !hasOperationID
+				if sessionClosed && r.clearExpertProcessing != nil {
+					r.clearExpertProcessing(sid)
+				}
+				// 定向发送：只发发起请求的这条连接（Python :232-234）
+				r.wc.sendEventTo(ws, event, item)
 			}
-			if (event == "session.archived" || event == "session.deleted") &&
-				r.clearExpertProcessing != nil {
-				r.clearExpertProcessing(sid)
-			}
-			// 定向发送：只发发起请求的这条连接（Python :232-234）
-			r.wc.sendEventTo(ws, event, item)
+			return
 		}
+		// Python :235-238：其余方法仅受理已同步完成时回事件
+		if _, exists := payload["operation_id"]; exists {
+			return
+		}
+		if method == "project.delete" {
+			if deleted, _ := payload["deleted"].(bool); !deleted {
+				return
+			}
+		}
+		r.wc.sendEventTo(ws, event, payload)
 	}
 }
 
@@ -305,7 +333,11 @@ func (r *lifecycleHandlerRegistry) watch(done chan struct{}) {
 			// 无连接：退出（Python watchers dict 语义等价——下轮 ensureWatch 重建）
 			return
 		}
-		ok, payload := r.call("project.lifecycle", "lifecycle-watch", map[string]any{"events": true}, "")
+		// Python: fetch_agent_unary 内部 _new_fetch_request_id() 每次换号
+		// （e2a_proxy.py:52-66）——request_id 是响应路由唯一键，同一连接上
+		// 复用同一 id 会被 AgentClient 的 cancelled 残留标记静默丢弃，
+		// 轮询会整体停摆（0.5.1 删除不刷新根因之二）。
+		ok, payload := r.call("project.lifecycle", "fetch-watch-"+hexUUID(), map[string]any{"events": true}, "")
 		if !ok {
 			// Python: DuplicateRequestIdError=warning，其余=debug
 			logger.Debug(logComponentLifecycle).Msg("lifecycle watch poll failed")
@@ -318,59 +350,74 @@ func (r *lifecycleHandlerRegistry) watch(done chan struct{}) {
 				continue
 			}
 			eventName, _ := entry["event"].(string)
+			// Python :59：resource_id/revision/project_id 都在 entry.payload 内
+			payloadIn, _ := entry["payload"].(map[string]any)
+			if payloadIn == nil {
+				continue
+			}
 			kind, _ := entry["kind"].(string)
 			completed, _ := entry["completed"].(bool)
-			resourceID, _ := entry["resource_id"].(string)
+			resourceID, _ := payloadIn["resource_id"].(string)
 			key := revisionKey{event: eventName, resourceID: resourceID}
-			revision := 0
-			if rev, exists := entry["revision"]; exists {
-				if f, isFloat := rev.(float64); isFloat {
-					revision = int(f)
-				} else if i, isInt := rev.(int); isInt {
-					revision = i
-				}
+			// Python :60-63：previous 初值 -1，revision <= previous 跳过
+			previous := -1
+			if stored, exists := revisions[key]; exists {
+				previous = stored
 			}
-			if revisions[key] >= revision && revision > 0 {
+			revision := 0
+			if rev, isFloat := payloadIn["revision"].(float64); isFloat {
+				revision = int(rev)
+			} else if i, isInt := payloadIn["revision"].(int); isInt {
+				revision = i
+			}
+			if revision <= previous {
 				continue
 			}
 			revisions[key] = revision
-			if first {
-				continue
-			}
 			if completed && (kind == "archive" || kind == "delete") &&
 				strings.HasPrefix(eventName, "session.") {
 				r.markSessionsIdle([]string{resourceID})
 			}
-			// 补发本体事件 + completed 后缀事件（Python :71-88）
+			if first {
+				continue
+			}
+			// 补发本体事件（payload 为投影载荷，Python :69-70）
+			r.wc.broadcastEvent(eventName, payloadIn)
+			if !completed || kind != "archive" && kind != "unarchive" && kind != "delete" {
+				continue
+			}
+			// Python :71-75：delete 且 project 级未删成功除外
 			entryResult, _ := entry["result"].(map[string]any)
+			if entryResult == nil {
+				entryResult = map[string]any{}
+			}
+			if kind == "delete" && strings.HasPrefix(eventName, "project.") {
+				if deleted, _ := entryResult["deleted"].(bool); !deleted {
+					continue
+				}
+			}
+			var suffix string
+			switch kind {
+			case "archive":
+				suffix = "archived"
+			case "unarchive":
+				suffix = "unarchived"
+			case "delete":
+				suffix = "deleted"
+			}
+			// Python :83：派生事件名取 event 首段（session → session.deleted），
+			// 不是截尾（截尾会产出前端不认识的 session.lifecycle.deleted）
+			base := eventName
+			if idx := strings.IndexByte(base, '.'); idx >= 0 {
+				base = base[:idx]
+			}
+			// Python :84-88：{**result, project_id: payload.project_id}
 			payloadOut := map[string]any{}
 			for k, v := range entryResult {
 				payloadOut[k] = v
 			}
-			if projectID, hasProject := entry["project_id"]; hasProject {
-				if _, existsAlready := payloadOut["project_id"]; !existsAlready {
-					payloadOut["project_id"] = projectID
-				}
-			}
-			r.wc.broadcastEvent(eventName, payloadOut)
-			if completed && (kind == "archive" || kind == "unarchive" || kind == "delete") {
-				var suffix string
-				switch kind {
-				case "archive":
-					suffix = "archived"
-				case "unarchive":
-					suffix = "unarchived"
-				case "delete":
-					suffix = "deleted"
-				}
-				base := eventName
-				if idx := strings.LastIndexByte(base, '.'); idx >= 0 {
-					base = base[:idx]
-				}
-				derived := base + "." + suffix
-				// Python：delete 且 project 级未删成功除外（:84-88 简化为同源判断）
-				r.wc.broadcastEvent(derived, payloadOut)
-			}
+			payloadOut["project_id"] = payloadIn["project_id"]
+			r.wc.broadcastEvent(base+"."+suffix, payloadOut)
 		}
 		first = false
 	}
@@ -381,8 +428,11 @@ func (r *lifecycleHandlerRegistry) watch(done chan struct{}) {
 func completedSessionIDs(payload map[string]any) []string {
 	ids := make([]string, 0)
 	for _, item := range lifecycleResultItems(payload) {
-		if ok, _ := item["ok"].(bool); !ok {
-			continue
+		// Python :119 not item.get("ok", True)：ok 缺失视为成功
+		if okItem, exists := item["ok"]; exists {
+			if b, isBool := okItem.(bool); isBool && !b {
+				continue
+			}
 		}
 		if v, exists := item["finalizing"]; exists {
 			if f, isBool := v.(bool); isBool && f {
