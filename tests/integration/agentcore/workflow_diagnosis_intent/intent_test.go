@@ -19,6 +19,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/flow"
 	diagnosisintent "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 )
 
@@ -47,9 +48,14 @@ func (s *IntentNodeSuite) buildWorkflow(comp *diagnosisintent.IntentNode) *workf
 	w := workflow.NewWorkflow(nil)
 	w.SetStartComp("start", flow.NewStart(), nil, nil, nil)
 
-	// 起始输入直达：WorkflowInputsPassThrough Transformer 透传 io_state 全量
-	// 快照（免逐字段 ${} 映射，用户拍板 2026-11-30 终版）
-	w.AddWorkflowComp("intent", comp, nil, diagstate.WorkflowInputsPassThrough(), nil, nil, nil, nil, 0, -1.0, nil, nil)
+	// 起始输入直达：裸 ${field} dict schema（对齐上游 E2E 惯例；裸引用从
+	// io_state 顶层解析首轮 CommitUserInputs 平铺入参，31.9 E10 对齐勘误）
+	w.AddWorkflowComp("intent", comp, nil, map[string]any{
+		"title":       "${title}",
+		"description": "${description}",
+		"attachments": "${attachments}",
+		"problem_id":  "${problem_id}",
+	}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	endCfg, err := flow.NewEndConfig("diag_ready:{{ready}}")
 	s.Require().NoError(err)
 	end, err := flow.NewEnd(endCfg)

@@ -5,9 +5,6 @@ package state
 import (
 	"strings"
 	"unicode"
-
-	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -85,25 +82,6 @@ const (
 	// DirectionNone 无命中（scope 升级或改写）
 	DirectionNone DiagnosisDirection = "none"
 )
-
-// ──────────────────────────── 导出函数（追加段） ────────────────────────────
-
-// WorkflowInputsPassThrough 起始输入透传 Transformer（用户拍板 2026-11-30：
-// 免逐字段 ${} 映射——工作流初始输入由 CommitUserInputs 平铺写入 io_state，
-// 本 Transformer 经 GetState 全量快照透传给节点，起始输入直达第一节点）。
-// 作为 inputsSchema 传入 AddWorkflowComp（引擎 preInvoke 的 Transformer 轨），
-// 31.9 装配所有 diagnosis 节点统一一行接线。
-func WorkflowInputsPassThrough() state.Transformer {
-	return func(r state.ReadableStateLike) map[string]any {
-		// 生产 readable 为 io_state 全量快照载体（InMemory/Persistence 均带
-		// GetState）；仅暴露 Get/GetByPrefix 的窄实现回落空（无直读面）
-		if s, ok := r.(interface{ GetState() map[string]any }); ok {
-			return s.GetState()
-		}
-		logger.Warn(logComponent).Msg("pass-through transformer: readable has no GetState, returning empty")
-		return map[string]any{}
-	}
-}
 
 // ──────────────────────────── 导出函数（31.4 改写触发段） ────────────────────────────
 

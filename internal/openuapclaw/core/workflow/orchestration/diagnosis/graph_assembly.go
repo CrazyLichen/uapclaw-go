@@ -32,13 +32,19 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	w := workflow.NewWorkflow(nil)
 
 	// 节点注册（真实三节点；vision extractor 本批 nil 降级——31.10 装配侧注入）。
-	// start 流式起点 + intent 挂 WorkflowInputsPassThrough（31.3 实证形态：
-	// 恢复重放时 intent 从 io_state 读首轮 inputs，直挂起点会在恢复路径收到
-	// 恢复输入致 ProblemInput 校验失败）
+	// start 流式起点中转（恢复重放防应答串扰）+ intent 裸引用 dict schema
+	//（对齐上游 E2E 惯例 tests/system_tests/workflow/test_real_workflow.py：
+	// 裸 ${field} 从 io_state 顶层解析首轮 CommitUserInputs 平铺入参；
+	// 恢复 Invoke 走 InteractiveInput 分支不重写 DEFAULT 键，重放稳定）
 	w.SetStartComp("start", flow.NewStart(), nil, nil, nil)
 	w.AddWorkflowComp(NodeIntent,
 		intent.NewIntentNodeComponent(cfg, nil, funnel),
-		nil, diagstate.WorkflowInputsPassThrough(), nil, nil, nil, nil, 0, -1.0, nil, nil)
+		nil, map[string]any{
+			"title":       "${title}",
+			"description": "${description}",
+			"attachments": "${attachments}",
+			"problem_id":  "${problem_id}",
+		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// 检索节点 inputs 经 ${src.field} 显式映射承接上游 diagnosis_state
 	//（intent 套件 End 节点 ${intent.ready} 同款——裸 AddConnection 不透传节点 outputs）
 	w.AddWorkflowComp(NodeKBSearchHistory,
