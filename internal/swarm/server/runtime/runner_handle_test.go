@@ -67,8 +67,10 @@ func pendingOut(reqID string) *workflowbase.WorkflowOutput {
 		Result: []stream.Schema{stream.OutputSchema{
 			Type: interaction.InteractionType,
 			Payload: interaction.InteractionOutput{
+				// 真实链契约：converter request_id = 交互 ID = 节点 executable ID
+				//（pending.ComponentID 寻址锚点，与卡 ID 同源）
 				ID:    "intent_node",
-				Value: map[string]any{"request_id": reqID, "questions": []map[string]any{{"question": "q", "header": "h"}}},
+				Value: map[string]any{"request_id": "intent_node", "questions": []map[string]any{{"question": "q", "header": "h"}}},
 			},
 		}},
 	}
@@ -179,14 +181,15 @@ func TestHandleSend_裸文本恢复(t *testing.T) {
 	assert.Equal(t, "chat.error", last["event_type"])
 	assert.Contains(t, fmt.Sprint(last["message"]), "没有进行中的诊断")
 
-	// 首提挂起后裸文本 → RawInputs 恢复
+	// 首提挂起后裸文本 → UserInputs 绑定（react 同款：pending 可寻址，
+	// 队列元素 string 由节点侧 string 分支消费）
 	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"title": "t", "query": "d"}))
 	require.NoError(t, r.HandleSend(context.Background(), "req", "ch", "sess-1", sess,
 		map[string]any{"query": "补充特征：偶发"}))
 	ii, ok := ff.lastIn.(*interaction.InteractiveInput)
 	require.True(t, ok)
-	assert.Equal(t, "补充特征：偶发", ii.RawInputs)
+	assert.Equal(t, "补充特征：偶发", ii.UserInputs["intent_node"])
 }
 
 // TestHandleSend_首提校验失败 title 缺失 → chat.error，不 Invoke。

@@ -201,15 +201,19 @@ func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID
 	return r.consumeAndPersist(ctx, requestID, channelID, sessionID, sess, outAny)
 }
 
-// buildInteractiveInput 恢复输入构造（一比一复用 chat 模式点卡主链）：
+// buildInteractiveInput 恢复输入构造（一比一复用 chat 模式 react 恢复语义，
+// react_workflow_interrupt.go buildInteractiveInput:435 同构）：
 //
 //	点卡：params["answers"] 为前端契约结构化列表（[{question, selected_options,
 //	  custom_input}]）+ source/request_id/interrupt_id（卡面携带）→
 //	  buildInteractiveInputFromAnswers（build_inputs.go，chat.resume 同款编排）
-//	  → ii.Update(交互ID, 归一化答案) 节点信箱绑定——信箱键=卡面交互 ID
-//	  （转换链 request_id=InteractionOutput.ID=节点 executable ID）。
-//	裸文本：NewInteractiveInput(text) RawInputs——workflow_state 全局
-//	  InteractiveInputKey（31.5/31.9 集成实证通道），特征并入由图内归并。
+//	  → ii.Update(交互ID, {"answers": {...}} 归一化) 节点信箱绑定——信箱键=
+//	  卡面交互 ID（转换链 request_id=InteractionOutput.ID=节点 executable ID）。
+//	裸文本：pending.ComponentID 非空（诊断模式必能寻址）→ UserInputs 绑定
+//	  （react 同款 componentIDs 非空分支：ii.Update(compID, text)——队列元素
+//	  string，intent ExtractUserAnswer string 分支 / guidance MergeGuidanceAnswers
+//	  string 分支（mergeFreeText→Extras）均可消费）；ComponentID 缺失才回落
+//	  RawInputs（workflow_state 全局 InteractiveInputKey，react 裸 fallback 同款）。
 //	[2026-12-14 定位纪要] 此前"UserInputs 队列不消费"判断有误：打点实证队列
 //	  读写均通，重问根因是对照实验答案为裸 map——ExtractUserAnswer 形态②解包
 //	  失败整串 fmt 兜底 → AliasMatch 不中 → Extras 并入 → Component 仍空 →
@@ -229,6 +233,15 @@ func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 		// （intent ExtractUserAnswer 形态②解包；31.9 I2 同款）
 		return interaction.NewInteractiveInput(map[string]any{"answers": params["answers"]})
 	default:
+		// 裸文本：pending 可寻址 → UserInputs 绑定（react 同款）；不可寻址 →
+		// RawInputs 全局回落
+		if pending != nil && pending.ComponentID != "" {
+			ii, err := interaction.NewInteractiveInput()
+			if err != nil {
+				return nil, err
+			}
+			return ii, ii.Update(pending.ComponentID, diagStrOf(params["query"]))
+		}
 		return interaction.NewInteractiveInput(diagStrOf(params["query"]))
 	}
 }
