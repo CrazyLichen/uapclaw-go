@@ -5736,6 +5736,8 @@
     "typeGraph": "Graph",
     "docsUnit": "docs",
     "chunksUnit": "chunks",
+    "pin": "Pin",
+    "unpin": "Unpin",
     "pinFailed": "Pin failed, rolled back",
     "loadFailed": "Failed to load knowledge bases",
     "backToList": "Back to list",

@@ -5733,6 +5733,8 @@
     "typeGraph": "图谱库",
     "docsUnit": "篇文档",
     "chunksUnit": "个分块",
+    "pin": "置顶",
+    "unpin": "取消置顶",
     "pinFailed": "置顶操作失败，已回滚",
     "loadFailed": "知识库列表加载失败",
     "backToList": "返回列表",

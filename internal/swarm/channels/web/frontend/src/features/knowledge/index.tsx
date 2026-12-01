@@ -221,6 +221,7 @@ export function KnowledgePage() {
           onTogglePin={handleTogglePin}
           onEditKB={handleEditKB}
           onDeleteKB={handleDeleteKB}
+          onCreate={() => setWizardOpen(true)}
         />
       )}
       {/* 30.9a：KB 设置弹窗（编辑/分块配置/画像） */}
