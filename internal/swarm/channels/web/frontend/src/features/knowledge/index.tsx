@@ -2,8 +2,8 @@
 // 形态——PageHeader 标题介绍 + 顶部 Tab（全部/最近更新）+ 类型筛选 chips + 卡片网格）
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Filter } from 'lucide-react';
-import { Button, Dialog, PageHeader, Tabs } from '../../components/ui';
+import { Button, PageHeader, PageToolbarSearch, Tabs } from '../../components/ui';
+import { FilterDropdown } from '../../components/SkillPanel/SkillPanelWidgets';
 import { filterKnowledgeByType, filterKnowledgeList, searchKnowledgeList, sortKnowledgeList } from './knowledgePresentation';
 import type { KBListItem, KnowledgeSortKey, KnowledgeTypeFilter, KnowledgeView } from './knowledgePresentation';
 import { kbAdminApi } from './api/kbAdminApi';
@@ -24,8 +24,8 @@ export function KnowledgePage() {
   const [typeFilter, setTypeFilter] = useState<KnowledgeTypeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortKey, setSortKey] = useState<KnowledgeSortKey>('updated_at');
-  // 30.10 搜索/排序弹框（右上角漏斗按钮触发，不占工具行比例）
-  const [searchDialogOpen, setSearchDialogOpen] = useState(false);
+  // 排序筛选下拉开合（专家同款 FilterDropdown）
+  const [sortOpen, setSortOpen] = useState(false);
   const [detailKBId, setDetailKBId] = useState<string | null>(null);
   // 创建入口：整页创建视图（对齐专家页签创建形态，非弹窗）
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -172,17 +172,31 @@ export function KnowledgePage() {
             ]}
           />
           <div className="knowledge-toolbar-actions flex items-center gap-2" data-testid="knowledge-toolbar-actions">
-            {/* 30.10 搜索/排序收进弹框：右上角漏斗图标按钮，不占工具行比例 */}
-            <button
-              type="button"
-              className="page-card-action"
-              aria-label={t('knowledge.searchDialogTitle')}
-              data-tooltip={t('knowledge.searchDialogTitle')}
-              data-testid="knowledge-search-trigger"
-              onClick={() => setSearchDialogOpen(true)}
-            >
-              <Filter size={16} className="text-text-meta" />
-            </button>
+            {/* 排序筛选：专家同款 FilterDropdown（无边框文字下拉），置于搜索框左侧 */}
+            <FilterDropdown
+              open={sortOpen}
+              onToggle={setSortOpen}
+              onClose={() => setSortOpen(false)}
+              value={sortKey}
+              onChange={(next) => { setSortKey(next); setSortOpen(false); }}
+              options={[
+                { value: 'updated_at', label: t('knowledge.sortUpdated') },
+                { value: 'created_at', label: t('knowledge.sortCreated') },
+                { value: 'name', label: t('knowledge.sortName') },
+              ]}
+              testId="kb-sort"
+            />
+            <PageToolbarSearch
+              wrapperTestId="knowledge-search"
+              inputTestId="kb-search"
+              name="knowledge-search"
+              autoComplete="off"
+              aria-label={t('knowledge.searchPlaceholder')}
+              placeholder={t('knowledge.searchPlaceholder')}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onClear={() => setSearchQuery('')}
+            />
             <Button variant="primary" size="sm" data-testid="kb-create" onClick={() => setWizardOpen(true)}>
               {t('knowledge.createKB')}
             </Button>
@@ -233,55 +247,6 @@ export function KnowledgePage() {
           />
         ) : null;
       })()}
-      {/* 30.10 搜索/排序弹框（漏斗按钮触发） */}
-      <Dialog
-        open={searchDialogOpen}
-        titleId="knowledge-search-dialog-title"
-        onCancel={() => setSearchDialogOpen(false)}
-        onBackdropClick={() => setSearchDialogOpen(false)}
-      >
-        {searchDialogOpen && (
-          <div className="flex w-[360px] flex-col gap-3 p-4" data-testid="knowledge-search-dialog">
-            <h3 id="knowledge-search-dialog-title" className="text-base font-semibold text-text">
-              {t('knowledge.searchDialogTitle')}
-            </h3>
-            <input
-              className="w-full rounded-md border px-3 py-1.5 text-sm"
-              data-testid="kb-search"
-              autoFocus
-              placeholder={t('knowledge.searchPlaceholder')}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            <div className="flex flex-col gap-1 text-sm">
-              <span className="text-xs opacity-60">{t('knowledge.sortUpdated')}</span>
-              <div className="flex flex-col">
-                {([
-                  { value: 'updated_at', label: t('knowledge.sortUpdated') },
-                  { value: 'created_at', label: t('knowledge.sortCreated') },
-                  { value: 'name', label: t('knowledge.sortName') },
-                ] as const).map(opt => (
-                  <label key={opt.value} className="flex items-center gap-2 py-0.5">
-                    <input
-                      type="radio"
-                      name="kb-sort"
-                      checked={sortKey === opt.value}
-                      onChange={() => setSortKey(opt.value)}
-                      data-testid={`kb-sort-${opt.value}`}
-                    />
-                    {opt.label}
-                  </label>
-                ))}
-              </div>
-            </div>
-            <div className="flex justify-end">
-              <Button size="sm" data-testid="knowledge-search-close" onClick={() => setSearchDialogOpen(false)}>
-                {t('common.confirm')}
-              </Button>
-            </div>
-          </div>
-        )}
-      </Dialog>
       {/* 30.9a：KB 删除二次确认框 */}
       {confirmDeleteKB && (
         <div className="kb-delete fixed inset-0 z-50 flex items-center justify-center bg-black/40" data-testid="kb-delete-overlay" onClick={() => setConfirmDeleteKB(null)}>

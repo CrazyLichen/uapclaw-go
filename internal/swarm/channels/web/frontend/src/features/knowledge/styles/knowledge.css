@@ -4,7 +4,8 @@
 /* 页面底色对齐专家（agent-management-panel 同款 surface-content 白底，
    覆盖 App.tsx chat-layout 宿主的 surface-shell 灰底） */
 .page-content[data-testid='knowledge-page'],
-.page-content[data-testid='knowledge-create'] {
+.page-content[data-testid='knowledge-create'],
+[data-testid='kb-detail'].knowledge-page {
   background: var(--color-surface-content);
   color: var(--color-text-primary);
   overflow-y: auto;
