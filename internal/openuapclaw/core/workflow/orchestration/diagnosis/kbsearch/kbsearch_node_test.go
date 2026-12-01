@@ -367,8 +367,9 @@ func TestKBSearchNode_ConfirmReentry_NewConclusion(t *testing.T) {
 	require.Contains(t, outSt.Features.Extras, "补充：高峰期必现，错误码 E-401") // 免漏斗归并入 Extras（原文整句）
 	require.Equal(t, 1, rewriteCalled)                                  // 改写重检索发生
 	require.Contains(t, outSt.QueryText, "改写")                          // QueryText 重合成
-	require.Contains(t, outSt.ProposedDocIDs[diagstate.ScopeHistory], "d-new") // 新方案登记
-	require.NotContains(t, outSt.ProposedDocIDs[diagstate.ScopeHistory], "d-old")
+	// 新方案登记入桶；已提集合为累积语义（d-old 保留）——去重只在提交前判定
+	require.Contains(t, outSt.ProposedDocIDs[diagstate.ScopeHistory], "d-new")
+	require.Contains(t, outSt.ProposedDocIDs[diagstate.ScopeHistory], "d-old")
 }
 
 // TestKBSearchNode_ConfirmReentry_DedupDowngrade 重检索 top1 已提出过（同库
