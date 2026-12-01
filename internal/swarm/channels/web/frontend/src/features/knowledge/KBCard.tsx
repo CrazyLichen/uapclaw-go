@@ -1,8 +1,13 @@
 // KBCard 知识库卡片（30.10 对齐专家卡片：PageCard 统一骨架 + label chips（类型/统计）+
-// 悬浮图标操作（置顶/编辑/删除，hover 浮现 + tooltip）；点击进详情）
-import { Star, SquarePen, Trash2 } from 'lucide-react';
+// 悬浮图标操作（置顶）+ 胶囊文字按钮（编辑，对齐专家卡片"安装"按钮形态，复用
+// connector-market-card-install 样式类）；点击进详情。
+// 31.5 系统库（readonly）：置顶/编辑禁用；删除入口只在详情页（卡片不重复提供）
+import { Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { PageCard } from '../../components/ui';
+// 编辑胶囊按钮复用专家卡片"安装"样式类（App.tsx 静态引入 ConnectorMarket，样式已全局可用；
+// 显式 import 与 ExtensionPickerPanel 先例一致，防后续改懒加载时漏样式）
+import '../../components/ConnectorMarket/ConnectorMarket.css';
 import { useAdaptiveTooltip } from '../../hooks/useAdaptiveTooltip';
 import type { KBListItem } from './knowledgePresentation';
 
@@ -13,16 +18,15 @@ interface KBCardProps {
   chunkCount: number;
   onOpen: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
-  // 30.9a：编辑（打开 KBSettingsDialog）/ 删除（父级二次确认后 kb.kb.delete）
+  // 30.9a：编辑（打开 KBSettingsDialog）
   onEdit: (id: string) => void;
-  onDelete: (id: string) => void;
 }
 
-export function KBCard({ kb, docCount, chunkCount, onOpen, onTogglePin, onEdit, onDelete }: KBCardProps) {
+export function KBCard({ kb, docCount, chunkCount, onOpen, onTogglePin, onEdit }: KBCardProps) {
   const { t } = useTranslation();
   const pinTip = useAdaptiveTooltip({ placement: 'top' });
-  const editTip = useAdaptiveTooltip({ placement: 'top' });
-  const deleteTip = useAdaptiveTooltip({ placement: 'top' });
+  // 系统库（readonly）：置顶/编辑被后端拒绝（readonlyKBDenySet），前端禁用
+  const locked = kb.readonly;
   const typeLabel = kb.type === 'graph' ? t('knowledge.typeGraph') : t('knowledge.typeDocument');
   return (
     <PageCard
@@ -42,32 +46,23 @@ export function KBCard({ kb, docCount, chunkCount, onOpen, onTogglePin, onEdit, 
             aria-label={kb.pinned ? 'unpin' : 'pin'}
             data-tooltip={kb.pinned ? t('knowledge.unpin') : t('knowledge.pin')}
             data-testid={`kb-pin-${kb.id}`}
-            onClick={(e) => { e.stopPropagation(); onTogglePin(kb.id, !kb.pinned); }}
+            disabled={locked}
+            onClick={(e) => { e.stopPropagation(); if (!locked) onTogglePin(kb.id, !kb.pinned); }}
             {...pinTip.handlers}
           >
             <Star size={16} className={kb.pinned ? 'text-yellow-500' : 'text-text-meta'} />
           </button>
+          {/* 编辑：对齐专家卡片"安装"胶囊按钮形态（悬浮浮现，同款样式类） */}
           <button
             type="button"
-            className="page-card-action"
+            className="connector-market-card-install"
             aria-label="edit"
             data-tooltip={t('knowledge.kbEdit')}
             data-testid={`kb-edit-${kb.id}`}
-            onClick={(e) => { e.stopPropagation(); onEdit(kb.id); }}
-            {...editTip.handlers}
+            disabled={locked}
+            onClick={(e) => { e.stopPropagation(); if (!locked) onEdit(kb.id); }}
           >
-            <SquarePen size={16} className="text-text-meta" />
-          </button>
-          <button
-            type="button"
-            className="page-card-action"
-            aria-label="delete"
-            data-tooltip={t('knowledge.kbDelete')}
-            data-testid={`kb-delete-${kb.id}`}
-            onClick={(e) => { e.stopPropagation(); onDelete(kb.id); }}
-            {...deleteTip.handlers}
-          >
-            <Trash2 size={16} className="text-text-meta" />
+            {t('knowledge.kbEdit')}
           </button>
         </div>
       }

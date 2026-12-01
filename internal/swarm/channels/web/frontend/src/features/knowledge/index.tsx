@@ -29,9 +29,8 @@ export function KnowledgePage() {
   const [detailKBId, setDetailKBId] = useState<string | null>(null);
   // 创建入口：整页创建视图（对齐专家页签创建形态，非弹窗）
   const [wizardOpen, setWizardOpen] = useState(false);
-  // 30.9a：设置弹窗 / 删除确认框 / 操作错误提示
+  // 30.9a：设置弹窗 / 操作错误提示（删除入口收敛到详情页，卡片不再提供删除）
   const [settingsKBId, setSettingsKBId] = useState<string | null>(null);
-  const [confirmDeleteKB, setConfirmDeleteKB] = useState<KBListItem | null>(null);
   const [settingsError, setSettingsError] = useState('');
 
   // 进页签拉全量列表 + 一次统计（spec §2.2）
@@ -65,28 +64,10 @@ export function KnowledgePage() {
     return view === 'recent' ? searched : sortKnowledgeList(searched, sortKey);
   }, [kbs, view, typeFilter, searchQuery, sortKey]);
 
-  // ── 30.9a：编辑/删除/设置保存/分块配置/画像 handlers ──
+  // ── 30.9a：编辑/设置保存/分块配置/画像 handlers ──
 
   // handleEditKB 打开设置弹窗
   const handleEditKB = useCallback((id: string) => setSettingsKBId(id), []);
-
-  // handleDeleteKB 打开二次确认框（展示 KB 名称警示）
-  const handleDeleteKB = useCallback((id: string) => {
-    setConfirmDeleteKB((kbs ?? []).find((x) => x.id === id) ?? null);
-  }, [kbs]);
-
-  // handleDeleteKBConfirmed 确认后删除并刷新
-  const handleDeleteKBConfirmed = useCallback(async () => {
-    if (!confirmDeleteKB) return;
-    try {
-      await kbAdminApi.deleteKB(confirmDeleteKB.id);
-      setConfirmDeleteKB(null);
-      setSettingsError('');
-      await reload();
-    } catch (e) {
-      setSettingsError(e instanceof Error ? e.message : String(e));
-    }
-  }, [confirmDeleteKB, reload]);
 
   // handleSaveBasic 基本信息：folder_path 变更走 move（先归类），名称/描述走 update（spec §3.1）
   const handleSaveBasic = useCallback(async (kb: KBListItem, p: { name: string; description: string; folder_path: string }) => {
@@ -229,7 +210,6 @@ export function KnowledgePage() {
             onOpen={setDetailKBId}
             onTogglePin={handleTogglePin}
             onEditKB={handleEditKB}
-            onDeleteKB={handleDeleteKB}
             onCreate={() => setWizardOpen(true)}
           />
         </div>
@@ -244,26 +224,10 @@ export function KnowledgePage() {
             onSaveBasic={(p) => void handleSaveBasic(kb, p)}
             onSetConfig={(cfg) => void handleSetConfig(kb, cfg)}
             onGenerateProfile={() => void handleGenerateProfile(kb)}
+            apiError={settingsError}
           />
         ) : null;
       })()}
-      {/* 30.9a：KB 删除二次确认框 */}
-      {confirmDeleteKB && (
-        <div className="kb-delete fixed inset-0 z-50 flex items-center justify-center bg-black/40" data-testid="kb-delete-overlay" onClick={() => setConfirmDeleteKB(null)}>
-          <div className="flex w-[420px] max-w-[90vw] flex-col gap-3 rounded-lg border bg-white p-4 text-sm dark:bg-gray-900" data-testid="kb-delete-dialog" onClick={(e) => e.stopPropagation()}>
-            <span data-testid="kb-delete-text">{t('knowledge.kbDeleteConfirm', { name: confirmDeleteKB.name })}</span>
-            {settingsError && <span className="text-xs text-red-500" data-testid="kb-delete-error">{settingsError}</span>}
-            <div className="flex gap-2">
-              <button type="button" className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-600" data-testid="kb-delete-confirm" onClick={() => void handleDeleteKBConfirmed()}>
-                {t('knowledge.kbDelete')}
-              </button>
-              <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="kb-delete-cancel" onClick={() => setConfirmDeleteKB(null)}>
-                {t('knowledge.uploadCancel')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -16,12 +16,14 @@ interface KBSettingsDialogProps {
   // onSetConfig 保存分块配置（已过重解析确认，收全量 config_json）
   onSetConfig: (configJson: string) => void;
   onGenerateProfile: () => void;
+  // 父组件 API 调用错误（保存/画像失败时父级 setSettingsError 传入展示）
+  apiError?: string;
 }
 
 // TabKey 页签键
 type TabKey = 'basic' | 'chunker';
 
-export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGenerateProfile }: KBSettingsDialogProps) {
+export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGenerateProfile, apiError }: KBSettingsDialogProps) {
   const { t } = useTranslation();
   const [tab, setTab] = useState<TabKey>('basic');
   const [name, setName] = useState(kb.name);
@@ -91,6 +93,7 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
               <input className="rounded border px-2 py-1" data-testid="kb-settings-folder" value={folderPath} onChange={(e) => setFolderPath(e.target.value)} />
             </label>
             {basicError && <span className="text-xs text-red-500" data-testid="kb-settings-basic-error">{t(`knowledge.settingsError.${basicError}`, basicError)}</span>}
+            {apiError && <span className="text-xs text-red-500" data-testid="kb-settings-api-error">{apiError}</span>}
             <div className="flex gap-2">
               <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="kb-settings-basic-save" onClick={saveBasic}>
                 {t('knowledge.save')}

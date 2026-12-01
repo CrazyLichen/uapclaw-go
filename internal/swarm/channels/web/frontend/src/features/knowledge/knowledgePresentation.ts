@@ -10,6 +10,10 @@ export interface KBListItem {
   config_json: string;
   folder_path: string;
   pinned: boolean;
+  // 31.5 系统库标记（对齐后端 KBInfo json 标签）：readonly 拒 KB 级写（update/delete/pin 等），
+  // sealed 额外拒文档/分块写（历史工单库形态）；前端据此禁用对应按钮
+  readonly: boolean;
+  sealed: boolean;
   created_at: number;
   updated_at: number;
 }

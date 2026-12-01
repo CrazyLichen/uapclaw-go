@@ -256,7 +256,8 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                 <Upload size={14} />
                 {t('knowledge.upload')}
               </Button>
-              <Button variant="secondary" size="sm" data-testid="kb-detail-delete" onClick={() => setDeleteConfirm(true)}>
+              {/* 31.5 系统库（readonly）：后端拒 kb.kb.delete，前端禁用删除按钮 */}
+              <Button variant="secondary" size="sm" data-testid="kb-detail-delete" disabled={kb?.readonly ?? false} onClick={() => setDeleteConfirm(true)}>
                 <Trash2 size={14} />
                 {t('knowledge.kbDelete')}
               </Button>

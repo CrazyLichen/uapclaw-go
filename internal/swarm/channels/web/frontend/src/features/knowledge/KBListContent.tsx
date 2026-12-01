@@ -13,15 +13,14 @@ interface KBListContentProps {
   statistics: KBStatisticsMap;
   onOpen: (id: string) => void;
   onTogglePin: (id: string, pinned: boolean) => void;
-  // 30.9a：编辑（打开设置弹窗）/ 删除（父级二次确认）
+  // 30.9a：编辑（打开设置弹窗）；删除入口只在详情页（卡片不再提供）
   onEditKB: (id: string) => void;
-  onDeleteKB: (id: string) => void;
   // 30.10：空态「新建知识库」直达按钮（对齐专家空态创建入口）
   onCreate: () => void;
 }
 
 export function KBListContent({
-  kbs, statistics, onOpen, onTogglePin, onEditKB, onDeleteKB, onCreate,
+  kbs, statistics, onOpen, onTogglePin, onEditKB, onCreate,
 }: KBListContentProps) {
   const { t } = useTranslation();
   if (kbs.length === 0) {
@@ -52,7 +51,6 @@ export function KBListContent({
             onOpen={onOpen}
             onTogglePin={onTogglePin}
             onEdit={onEditKB}
-            onDelete={onDeleteKB}
           />
         );
       })}
