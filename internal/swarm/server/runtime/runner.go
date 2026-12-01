@@ -215,6 +215,18 @@ func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 	pending *diagstate.DiagnosisPendingState) (*interaction.InteractiveInput, error) {
 	switch diagstate.ClassifySendInput(params) {
 	case diagstate.SendKindAnswers:
+		// [31.7] confirm 回调保留字通道：answers={"confirm":"resolved"|"unresolved"}
+		// （工单关单/重开回调，spec 31.7 §6 层①）→ 直接映射 string 注入 confirm
+		// 信箱（confirm 恢复输入恒 string——spec 31.7 §7）。
+		if pending != nil && pending.ComponentID == confirm.NodeID {
+			if m, isMap := params["answers"].(map[string]any); isMap {
+				ii, err := interaction.NewInteractiveInput()
+				if err != nil {
+					return nil, err
+				}
+				return ii, ii.Update(confirm.NodeID, strVal(m["confirm"]))
+			}
+		}
 		answers, _ := params["answers"].([]any)
 		requestID, _ := params["request_id"].(string)
 		source, _ := params["source"].(string)
@@ -446,3 +458,6 @@ func (r *DiagnosisRunner) clearDiagnosisPending(sess interfaces.SessionFacade) {
 	}
 	sess.UpdateState(map[string]any{diagstate.DiagnosisPendingKey: nil})
 }
+
+// strVal any → string 安全提取（diagnosis_semantics_send.go 同款本地实现）
+func strVal(v any) string { s, _ := v.(string); return s }

@@ -165,12 +165,19 @@ func extractUserInput(ans any) string {
 				return s
 			}
 			if mm, ok := inner.(map[string]any); ok {
+				// 工单回调 answers={"confirm": "resolved"} 包裹形态（runner
+				// 结构建；正常路径已在 runner 侧拆为 string——此为兜底解包）
+				if v, has := mm["confirm"]; has {
+					return diagStr(v)
+				}
 				if q, has := mm["user_input"]; has {
-					if s, ok := q.(string); ok {
-						return s
-					}
+					return diagStr(q)
 				}
 			}
+		}
+		// 裸 {"confirm": ...} 无 answers 包裹（runner 分支缺失时的兜底）
+		if v, has := m["confirm"]; has {
+			return diagStr(v)
 		}
 	}
 	return ""
