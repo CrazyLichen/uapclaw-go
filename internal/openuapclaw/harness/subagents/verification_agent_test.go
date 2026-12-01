@@ -25,7 +25,7 @@ func TestBuildVerificationAgentConfig_默认配置(t *testing.T) {
 	require.NotNil(t, cfg)
 	assert.Equal(t, "verification_agent", cfg.AgentCard.GetName())
 	assert.Empty(t, cfg.FactoryName, "VerificationAgent 不设 FactoryName（对齐 Python：走通用路径）")
-	assert.Equal(t, 40, cfg.MaxIterations, "VerificationAgent MaxIterations 默认应为 40")
+	assert.Equal(t, 50, cfg.MaxIterations, "VerificationAgent MaxIterations 默认应为 50（Python verification_agent.py:289）")
 	assert.False(t, cfg.EnableTaskLoop)
 	assert.False(t, cfg.RestrictToWorkDir, "VerificationAgent RestrictToWorkDir 默认应为 false")
 	assert.Equal(t, model, cfg.Model)

@@ -517,7 +517,7 @@ func TestBuildConfiguredSubagents_browserAgent未启用runtime时跳过(t *testi
 }
 
 // TestBuildConfiguredSubagents_browserAgentMaxIterations回退 对齐 Python parse_int 语义：
-// browser_agent.max_iterations 优先，回退 react.max_iterations，再回退 15
+// browser_agent.max_iterations 优先，未配置时直接取默认 100（不回退 react，interface_deep.py:5699-5702）
 func TestBuildConfiguredSubagents_browserAgentMaxIterations回退(t *testing.T) {
 	d := NewDeepAdapter()
 	d.model = &llm.Model{}
@@ -540,7 +540,9 @@ func TestBuildConfiguredSubagents_browserAgentMaxIterations回退(t *testing.T) 
 		}
 	}
 
-	// 未配置 → 回退 react.max_iterations=20
+	// 未配置 → 不回退 react.max_iterations，直接取默认 100
+	// （Python: parse_int(browser_agent_cfg.get(...), DEFAULT_BROWSER_AGENT_MAX_ITERATIONS=100)，
+	// interface_deep.py:5699-5702——无 react 中间层）
 	config2 := map[string]any{
 		"subagents": map[string]any{
 			"browser_agent": map[string]any{"enabled": true},
@@ -550,13 +552,13 @@ func TestBuildConfiguredSubagents_browserAgentMaxIterations回退(t *testing.T) 
 	specs2, _ := d.buildConfiguredSubagents(config2, nil)
 	for _, s := range specs2 {
 		if cfg, ok := s.(*hschema.SubAgentConfig); ok && cfg.FactoryName == "browser_agent" {
-			if cfg.MaxIterations != 20 {
-				t.Errorf("MaxIterations = %d, want 20（回退 react.max_iterations）", cfg.MaxIterations)
+			if cfg.MaxIterations != 100 {
+				t.Errorf("MaxIterations = %d, want 100（不回退 react.max_iterations，直接取默认）", cfg.MaxIterations)
 			}
 		}
 	}
 
-	// 都未配置 → 默认 15
+	// 都未配置 → 默认 100
 	config3 := map[string]any{
 		"subagents": map[string]any{
 			"browser_agent": map[string]any{"enabled": true},
@@ -565,8 +567,8 @@ func TestBuildConfiguredSubagents_browserAgentMaxIterations回退(t *testing.T) 
 	specs3, _ := d.buildConfiguredSubagents(config3, nil)
 	for _, s := range specs3 {
 		if cfg, ok := s.(*hschema.SubAgentConfig); ok && cfg.FactoryName == "browser_agent" {
-			if cfg.MaxIterations != 15 {
-				t.Errorf("MaxIterations = %d, want 15（默认值）", cfg.MaxIterations)
+			if cfg.MaxIterations != 100 {
+				t.Errorf("MaxIterations = %d, want 100（默认值）", cfg.MaxIterations)
 			}
 		}
 	}

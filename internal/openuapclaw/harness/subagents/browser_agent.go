@@ -134,11 +134,12 @@ func BuildBrowserAgentConfig(model *llm.Model, params *hschema.SubagentCreatePar
 	cfg.PromptMode = params.PromptMode
 	cfg.EnableTaskLoop = params.EnableTaskLoop
 
-	// MaxIterations：用户未提供（0）时默认 25
-	// Python: max_iterations=25
+	// MaxIterations：用户未提供（0）时默认 100
+	// Python: build_browser_agent_config max_iterations =
+	// DEFAULT_BROWSER_AGENT_MAX_ITERATIONS=100（harness/subagents/browser_agent.py:68,371）
 	cfg.MaxIterations = params.MaxIterations
 	if cfg.MaxIterations == 0 {
-		cfg.MaxIterations = 25
+		cfg.MaxIterations = 100
 	}
 
 	cfg.FactoryName = BrowserAgentFactoryName

@@ -22,7 +22,7 @@ func TestBuildResearchAgentConfig_默认配置(t *testing.T) {
 	require.NotNil(t, cfg)
 	assert.Equal(t, "research_agent", cfg.AgentCard.GetName())
 	assert.Equal(t, "research_agent", cfg.FactoryName)
-	assert.Equal(t, 15, cfg.MaxIterations)
+	assert.Equal(t, 50, cfg.MaxIterations)
 	assert.False(t, cfg.EnableTaskLoop)
 	assert.True(t, cfg.RestrictToWorkDir)
 	assert.Equal(t, model, cfg.Model)

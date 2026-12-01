@@ -339,7 +339,10 @@ func (c *CodeAdapter) CreateInstance(ctx context.Context, config map[string]any,
 		Subagents:           subagentSpecs,
 		Rails:               railsList,
 		EnableTaskLoop:      c.deep.resolveEnableTaskLoop(reactCache, configBase),
-		MaxIterations:       paramsInt(reactCache, "max_iterations", 15),
+		// Python: convert_code_config_to_deep_agent_spec → _optional_max_iterations(
+		// react_snapshot.get("max_iterations"))（agents/harness/code/spec.py:283）——
+		// 未配置（0）= 无上限，不设默认值。
+		MaxIterations:       paramsInt(reactCache, "max_iterations", 0),
 		Workspace:           hworkspace.NewWorkspace(c.deep.workspaceDir, resolvedLanguage),
 		Language:            resolvedLanguage,
 		EnableTaskPlanning:  true, // Python: 硬编码 true
@@ -925,9 +928,10 @@ func (c *CodeAdapter) buildConfiguredSubagents(config map[string]any, configBase
 	subagentsCfg, _ := config["subagents"].(map[string]any)
 
 	// 迭代上限两段回退（对齐 Python parse_int 语义）：
-	// Python: max_iterations=parse_int(cfg.get("max_iterations"), react_cfg.get("max_iterations", 15))
-	// 注意 plan_agent 同样以 react.max_iterations 为基准——plan builder 自身的 25 默认值永不生效。
-	defaultMaxIterations := parseIntAny(config["max_iterations"], 15)
+	// Python: parse_int(cfg.get("max_iterations"), parse_int(react_cfg.get("max_iterations"), 100))
+	// （interface_code.py:2541-2543/2559-2561/2586-2588）——explore/plan/code
+	// 三个子代理均以 react.max_iterations 为基准，终值 100。
+	defaultMaxIterations := parseIntAny(config["max_iterations"], 100)
 	exploreAgentCfg, _ := subagentsCfg["explore_agent"].(map[string]any)
 	planAgentCfg, _ := subagentsCfg["plan_agent"].(map[string]any)
 	codeAgentCfg, _ := subagentsCfg["code_agent"].(map[string]any)

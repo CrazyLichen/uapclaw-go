@@ -144,11 +144,12 @@ func BuildExploreAgentConfig(model *llm.Model, params *hschema.SubagentCreatePar
 	cfg.PromptMode = params.PromptMode
 	cfg.EnableTaskLoop = params.EnableTaskLoop
 
-	// MaxIterations：用户未提供（0）时默认 15
-	// Python: max_iterations=15
+	// MaxIterations：用户未提供（0）时默认 50
+	// Python: build_explore_agent_config max_iterations: int = 50
+	// （harness/subagents/explore_agent.py:173）
 	cfg.MaxIterations = params.MaxIterations
 	if cfg.MaxIterations == 0 {
-		cfg.MaxIterations = 15
+		cfg.MaxIterations = 50
 	}
 
 	// 不设 FactoryName（对齐 Python：explore_agent 不设 factory_name，走通用路径）

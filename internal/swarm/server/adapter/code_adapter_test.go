@@ -549,7 +549,7 @@ func TestCodeAdapterBuildConfiguredSubagents_BrowserRuntime未开启(t *testing.
 }
 
 // TestCodeAdapterBuildConfiguredSubagents_CodeAgentMaxIterations 验证 code_agent
-// 迭代上限按 code_agent.max_iterations → react.max_iterations → 15 回退。
+// 迭代上限按 code_agent.max_iterations → react.max_iterations → 100 回退（interface_code.py:2586-2588）。
 func TestCodeAdapterBuildConfiguredSubagents_CodeAgentMaxIterations(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -570,10 +570,10 @@ func TestCodeAdapterBuildConfiguredSubagents_CodeAgentMaxIterations(t *testing.T
 			want:     20,
 		},
 		{
-			name:     "回退默认15",
+			name:     "回退默认100",
 			reactMax: 0,
 			codeCfg:  map[string]any{"enabled": true},
-			want:     15,
+			want:     100,
 		},
 	}
 

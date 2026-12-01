@@ -35,8 +35,8 @@ func TestBuildCodeAgentConfig_默认值(t *testing.T) {
 	if cfg.FactoryName != "code_agent" {
 		t.Errorf("FactoryName 期望 %q，实际 %q", "code_agent", cfg.FactoryName)
 	}
-	if cfg.MaxIterations != 15 {
-		t.Errorf("MaxIterations 期望 15，实际 %d", cfg.MaxIterations)
+	if cfg.MaxIterations != 50 {
+		t.Errorf("MaxIterations 期望 50，实际 %d", cfg.MaxIterations)
 	}
 	if cfg.RestrictToWorkDir {
 		t.Error("RestrictToWorkDir 默认应为 false")

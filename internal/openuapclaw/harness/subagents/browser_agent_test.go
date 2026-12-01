@@ -23,7 +23,7 @@ func TestBuildBrowserAgentConfig_默认配置(t *testing.T) {
 	require.NotNil(t, cfg)
 	assert.Equal(t, "browser_agent", cfg.AgentCard.GetName())
 	assert.Equal(t, BrowserAgentFactoryName, cfg.FactoryName)
-	assert.Equal(t, 25, cfg.MaxIterations)
+	assert.Equal(t, 100, cfg.MaxIterations)
 	assert.False(t, cfg.EnableTaskLoop)
 	assert.True(t, cfg.RestrictToWorkDir)
 	assert.Equal(t, model, cfg.Model)

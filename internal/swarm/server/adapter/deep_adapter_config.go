@@ -823,10 +823,9 @@ func (d *DeepAdapter) buildResearchSubagentParams(config map[string]any, configB
 	// Python: resolved_language = self._resolve_runtime_language()
 	resolvedLanguage := d.resolveRuntimeLanguage()
 
-	// Python: max_iterations=parse_int(
-	//   Python: research_agent_cfg.get("max_iterations"),
-	//   Python: 获取 max_iterations 配置（默认 15）
-	// )
+	// Python: parse_int(research_agent_cfg.get("max_iterations"),
+	//   parse_int(react_cfg.get("max_iterations"), 100))
+	// （interface_deep.py:5661-5663）——两级回退，终值 100。
 	maxIterations := 0
 	subagentsCfg, _ := config["subagents"].(map[string]any)
 	if subagentsCfg != nil {
@@ -854,7 +853,7 @@ func (d *DeepAdapter) buildResearchSubagentParams(config map[string]any, configB
 		}
 	}
 	if maxIterations == 0 {
-		maxIterations = 15
+		maxIterations = 100
 	}
 
 	return &hschema.SubagentCreateParams{
@@ -932,21 +931,21 @@ func (d *DeepAdapter) resolveManagedBrowserBinaryFromConfig(configBase map[strin
 
 // buildBrowserSubagentParams 从配置构建 browser 子代理的 SubagentCreateParams。
 // 对齐 Python _build_configured_subagents 中对 build_browser_agent_config 的调用：
-// max_iterations=parse_int(browser_agent_cfg.get("max_iterations"), react_cfg.get("max_iterations", 15))。
+// max_iterations=parse_int(browser_agent_cfg.get("max_iterations"),
+// DEFAULT_BROWSER_AGENT_MAX_ITERATIONS)。
 // Python: interface_deep.py _build_configured_subagents
 func (d *DeepAdapter) buildBrowserSubagentParams(config map[string]any, browserAgentCfg map[string]any) *hschema.SubagentCreateParams {
 	resolvedLanguage := d.resolveRuntimeLanguage()
 
-	// Python: parse_int(browser_agent_cfg.get("max_iterations"), react_cfg.get("max_iterations", 15))
+	// Python: parse_int(browser_agent_cfg.get("max_iterations"), 100)
+	// （interface_deep.py:5699-5702，DEFAULT_BROWSER_AGENT_MAX_ITERATIONS=100，
+	// browser_defaults.py:3）——只有一级回退，不经过 react.max_iterations。
 	maxIterations := 0
 	if browserAgentCfg != nil {
 		maxIterations = parseIntAny(browserAgentCfg["max_iterations"], 0)
 	}
 	if maxIterations == 0 {
-		maxIterations = parseIntAny(config["max_iterations"], 0)
-	}
-	if maxIterations == 0 {
-		maxIterations = 15
+		maxIterations = 100
 	}
 
 	return &hschema.SubagentCreateParams{
@@ -963,7 +962,8 @@ func (d *DeepAdapter) buildBrowserSubagentParams(config map[string]any, browserA
 // 调用方需先确认 browser runtime 已启用。本函数负责：
 //  1. BROWSER_DRIVER 缺省注入 managed；
 //  2. BROWSER_MANAGED_BINARY 从 browser.chrome_path 解析；
-//  3. max_iterations 两级回退（browser_agent.max_iterations → react.max_iterations → 15）；
+//  3. max_iterations 一级回退（browser_agent.max_iterations → 100，
+//     Python 无 react.max_iterations 中间层，interface_deep.py:5699-5702）；
 //  4. 调用 BuildBrowserAgentConfig。
 func (d *DeepAdapter) buildBrowserSubagentSpec(
 	model *llm.Model,

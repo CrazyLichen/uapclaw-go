@@ -130,11 +130,12 @@ func BuildPlanAgentConfig(model *llm.Model, params *hschema.SubagentCreateParams
 	cfg.PromptMode = params.PromptMode
 	cfg.EnableTaskLoop = params.EnableTaskLoop
 
-	// MaxIterations：用户未提供（0）时默认 25
-	// Python: max_iterations=25
+	// MaxIterations：用户未提供（0）时默认 50
+	// Python: build_plan_agent_config max_iterations: int = 50
+	// （harness/subagents/plan_agent.py:103）
 	cfg.MaxIterations = params.MaxIterations
 	if cfg.MaxIterations == 0 {
-		cfg.MaxIterations = 25
+		cfg.MaxIterations = 50
 	}
 
 	// 不设 FactoryName（对齐 Python：plan_agent 不设 factory_name，走通用路径）

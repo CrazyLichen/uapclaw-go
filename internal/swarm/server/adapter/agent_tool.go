@@ -319,12 +319,15 @@ func (t *AgentTool) createSubAgent(ctx context.Context, agentDef *types.AgentDef
 		resolvedPromptMode = spec.PromptMode
 	}
 
-	// Python: max_iterations=spec.max_iterations if spec.max_iterations is not None else parent_config.max_iterations
-	// 三级 fallback：spec.MaxIterations → parent MaxIterations → 默认 15
-	maxIter := 15 // 全局默认值
+	// Python: max_iterations=spec.max_iterations if spec.max_iterations is not None
+	//   else self._deep_config.max_iterations （deep_agent.py:1687-1691）
+	// 两级 fallback：spec.MaxIterations → parent MaxIterations；0=无上限
+	// （Python deep_config.max_iterations 未配置即 None → resolve_inner_react_max_iterations
+	// 返回 sys.maxsize，无第三级默认——Go 不引入 Python 没有的 15 兜底）。
+	maxIter := 0
 	if spec.MaxIterations > 0 {
 		maxIter = spec.MaxIterations
-	} else if deepCfg != nil && deepCfg.MaxIterations > 0 {
+	} else if deepCfg != nil {
 		maxIter = deepCfg.MaxIterations
 	}
 

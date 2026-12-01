@@ -87,11 +87,12 @@ func BuildCodeAgentConfig(model *llm.Model, params *hschema.SubagentCreateParams
 	cfg.PromptMode = params.PromptMode
 	cfg.EnableTaskLoop = params.EnableTaskLoop
 
-	// MaxIterations：用户未提供（0）时默认 15
-	// Python: max_iterations=15
+	// MaxIterations：用户未提供（0）时默认 50
+	// Python: build_code_agent_config max_iterations: int = 50
+	// （harness/subagents/code_agent.py:155）
 	cfg.MaxIterations = params.MaxIterations
 	if cfg.MaxIterations == 0 {
-		cfg.MaxIterations = 15
+		cfg.MaxIterations = 50
 	}
 
 	cfg.FactoryName = CodeAgentFactoryName

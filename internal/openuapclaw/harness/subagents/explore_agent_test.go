@@ -22,7 +22,7 @@ func TestBuildExploreAgentConfig_默认配置(t *testing.T) {
 	require.NotNil(t, cfg)
 	assert.Equal(t, "explore_agent", cfg.AgentCard.GetName())
 	assert.Empty(t, cfg.FactoryName, "ExploreAgent 不设 FactoryName（对齐 Python：走通用路径）")
-	assert.Equal(t, 15, cfg.MaxIterations)
+	assert.Equal(t, 50, cfg.MaxIterations)
 	assert.False(t, cfg.EnableTaskLoop)
 	assert.False(t, cfg.RestrictToWorkDir, "ExploreAgent RestrictToWorkDir 默认应为 false")
 	assert.Equal(t, model, cfg.Model)

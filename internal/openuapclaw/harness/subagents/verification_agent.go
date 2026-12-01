@@ -260,11 +260,12 @@ func BuildVerificationAgentConfig(model *llm.Model, params *hschema.SubagentCrea
 	cfg.PromptMode = params.PromptMode
 	cfg.EnableTaskLoop = params.EnableTaskLoop
 
-	// MaxIterations：用户未提供（0）时默认 40
-	// Python: max_iterations=40
+	// MaxIterations：用户未提供（0）时默认 50
+	// Python: build_verification_agent_config max_iterations: int = 50
+	// （harness/subagents/verification_agent.py:289）
 	cfg.MaxIterations = params.MaxIterations
 	if cfg.MaxIterations == 0 {
-		cfg.MaxIterations = 40
+		cfg.MaxIterations = 50
 	}
 
 	// 不设 FactoryName（对齐 Python：verification_agent 不设 factory_name，走通用路径）

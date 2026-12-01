@@ -961,7 +961,9 @@ func (d *DeepAdapter) CreateInstance(ctx context.Context, configMap map[string]a
 		Rails:                  railsList,
 		EnableTaskLoop:         d.resolveEnableTaskLoop(config, configBase),
 		AddGeneralPurposeAgent: shouldEnableGeneralAgent,
-		MaxIterations:          paramsInt(config, "max_iterations", 15),
+		// Python: max_iterations=parse_optional_int(config.get("max_iterations"))
+		// （interface_deep.py:11784）——未配置（0）= 无上限，不设默认值。
+		MaxIterations:          paramsInt(config, "max_iterations", 0),
 		Workspace:              hworkspace.NewWorkspace(d.workspaceDir, resolvedLanguage),
 		// Python: interface_deep.py:13200
 		//   skills=list(agent_definition.get("skills") or ()) if agent_definition else None
@@ -3909,7 +3911,9 @@ func (d *DeepAdapter) makeDeepAgentConfig(model *llm.Model, config map[string]an
 		SystemPrompt:           commonprompt.BuildAgentIdentityPrompt(d.resolvePromptLanguage()),
 		ContextEngineConfig:    d.deepAgentContextEngineConfig(config, configBase),
 		EnableTaskLoop:         d.resolveEnableTaskLoop(config, configBase),
-		MaxIterations:          paramsInt(config, "max_iterations", 15),
+		// Python: max_iterations=parse_optional_int(config.get("max_iterations"))
+		// （interface_deep.py:11784）——未配置（0）= 无上限，不设默认值。
+		MaxIterations:          paramsInt(config, "max_iterations", 0),
 		Subagents:              subagentSpecs,
 		AddGeneralPurposeAgent: shouldEnableGeneralAgent,
 		Tools:                  toolCards,
