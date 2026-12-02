@@ -128,10 +128,14 @@ release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/sqlite-vec/linux-amd64/
 	cp third_party/sqlite-vec/windows-amd64/vec0.dll \
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/sqlite-vec/windows-amd64/
+	# chroma 运行库按 third_party 归集布局（31.5b 反馈：与 sqlite-vec 同款
+	# third_party/<组件>/<平台>/ 目录约定；EnsureChromaRuntimeLib 候选目录覆盖）
+	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/chroma/linux-amd64
+	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/chroma/windows-amd64
 	cp $(CHROMA_SHIM_CACHE)/libchroma_shim.so \
-		$(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/
+		$(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/chroma/linux-amd64/
 	cp $(CHROMA_SHIM_CACHE)/chroma_shim.dll \
-		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
+		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/chroma/windows-amd64/
 	cp packaging/release/README.md packaging/release/start.sh $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/
 	cp packaging/release/README.md packaging/release/start.bat $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
 	chmod +x $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw \
