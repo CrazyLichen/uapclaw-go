@@ -12,7 +12,11 @@
 package kbadmin
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -31,12 +35,24 @@ func TestKBChunkingSuite(t *testing.T) {
 	suite.Run(t, new(KBChunkingSuite))
 }
 
+// testDataDir 解析器 testdata 绝对路径（suite 运行 cwd 可能被 harness 改写）。
+func testDataDir() string {
+	_, thisFile, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(thisFile),
+		"../../../internal/openuapclaw/core/retrieval/indexing/processor/parser/testdata")
+}
+
 // uploadAndAwait 分帧上传内容并等待解析完成，返回 docID。
 // chunker 非 nil 时随 upload_complete 下发文档级切分器覆盖（31.5b 反馈②）。
 func (s *KBChunkingSuite) uploadAndAwait(conn *websocket.Conn, reqPrefix, kbID, fileName, content string, chunker map[string]any) string {
+	return s.uploadAndAwaitBytes(conn, reqPrefix, kbID, fileName, []byte(content), chunker)
+}
+
+// uploadAndAwaitBytes 二进制文档（docx/pdf/xlsx）上传-解析等待版。
+func (s *KBChunkingSuite) uploadAndAwaitBytes(conn *websocket.Conn, reqPrefix, kbID, fileName string, data []byte, chunker map[string]any) string {
 	up := s.wsRequest(conn, reqPrefix+"-upload", "kb.doc.upload", map[string]any{
 		"kb_id": kbID, "file_name": fileName,
-		"size": len(content), "file_hash": kbSha256Hex([]byte(content)),
+		"size": len(data), "file_hash": kbSha256Hex(data),
 	})
 	s.Require().True(up.OK, "kb.doc.upload 应成功: %v", up.Payload)
 	upload := up.Payload["upload"].(map[string]any)
@@ -44,15 +60,15 @@ func (s *KBChunkingSuite) uploadAndAwait(conn *websocket.Conn, reqPrefix, kbID, 
 	resolved := upload["resolved_path"].(string)
 
 	const frameSize = 256
-	for off := 0; off < len(content); off += frameSize {
+	for off := 0; off < len(data); off += frameSize {
 		end := off + frameSize
-		if end > len(content) {
-			end = len(content)
+		if end > len(data) {
+			end = len(data)
 		}
 		fr := s.wsRequest(conn, fmt.Sprintf("%s-chunk-%d", reqPrefix, off), "kb.file.upload_chunk", map[string]any{
 			"upload_id": uploadID, "resolved_path": resolved,
 			"target_rel_path": "kb_chunking_tmp/" + fileName,
-			"data":            kbB64([]byte(content)[off:end]), "final": end >= len(content),
+			"data":            kbB64(data[off:end]), "final": end >= len(data),
 		})
 		s.Require().True(fr.OK, "分帧 %d 落盘失败: %v", off, fr.Payload)
 	}
@@ -214,4 +230,81 @@ func (s *KBChunkingSuite) listChunks(conn *websocket.Conn, reqID, kbID, docID st
 		out = append(out, c.(map[string]any))
 	}
 	return out
+}
+
+// TestChunking_真实docx标题感知 真实 fixture_word.docx（Title/Heading 1-3 真链
+// 解析产出 markdown 标记）→ auto 策略 heading Tier 命中：块边界=标题行、面包屑
+// metadata（31.5b 反馈：真实带标题文档验证，替代纯文本构造）。
+func (s *KBChunkingSuite) TestChunking_真实docx标题感知() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	resp := s.wsRequest(conn, "ck-docx-create", "kb.kb.create", map[string]any{
+		"id": "it-ck-docx", "name": "docx切分验证库", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL),
+	})
+	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
+
+	data, err := os.ReadFile(filepath.Join(testDataDir(), "fixture_word.docx"))
+	s.Require().NoError(err, "fixture_word.docx 读取失败")
+	docID := s.uploadAndAwaitBytes(conn, "ck-docx", "it-ck-docx", "fixture_word.docx", data, nil)
+	chunks := s.listChunks(conn, "ck-docx-list", "it-ck-docx", docID)
+	s.Require().NotEmpty(chunks)
+
+	withHeading := 0
+	withBreadcrumb := 0
+	for _, c := range chunks {
+		text, _ := c["text"].(string)
+		if strings.HasPrefix(text, "#") {
+			withHeading++
+		}
+		if meta, ok := c["metadata"].(map[string]any); ok {
+			if _, has := meta["context_header"]; has {
+				withBreadcrumb++
+			}
+		}
+	}
+	s.Require().Greater(withHeading, 0, "docx 标题段应成块起始（heading Tier 命中）")
+	s.Require().Greater(withBreadcrumb, 0, "docx 标题段应携带面包屑")
+}
+
+// TestChunking_真实pdf无结构回落 真实 fixture_pdf_multipage.pdf（纯文本无标题/
+// 编号结构）→ auto 画像无结构信号回落 legacy：解析完成 + 每块带 pdf 页锚 locator
+// （text 锚 page_no≥1）。
+func (s *KBChunkingSuite) TestChunking_真实pdf无结构回落() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	resp := s.wsRequest(conn, "ck-pdf-create", "kb.kb.create", map[string]any{
+		"id": "it-ck-pdf", "name": "pdf切分验证库", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL),
+	})
+	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
+
+	data, err := os.ReadFile(filepath.Join(testDataDir(), "fixture_pdf_multipage.pdf"))
+	s.Require().NoError(err, "fixture_pdf_multipage.pdf 读取失败")
+	docID := s.uploadAndAwaitBytes(conn, "ck-pdf", "it-ck-pdf", "fixture_pdf_multipage.pdf", data, nil)
+	chunks := s.listChunks(conn, "ck-pdf-list", "it-ck-pdf", docID)
+	s.Require().NotEmpty(chunks)
+
+	withPDFAnchor := 0
+	for _, c := range chunks {
+		locsJSON, _ := c["locators_json"].(string)
+		if locsJSON == "" {
+			continue
+		}
+		var locs []map[string]any
+		if jsonErr := json.Unmarshal([]byte(locsJSON), &locs); jsonErr != nil {
+			continue
+		}
+		for _, l := range locs {
+			if t, _ := l["type"].(string); t == "text" { // pdf 页锚也走 text 类型（LocatorTypeText）
+				if page, _ := l["page_no"].(float64); page >= 1 {
+					withPDFAnchor++
+					break
+				}
+			}
+		}
+	}
+	s.Require().Greater(withPDFAnchor, 0, "pdf 块应携带页锚 locator")
 }
