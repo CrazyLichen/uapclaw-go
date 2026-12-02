@@ -236,7 +236,6 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
     setDocPreviewUrl(null);
     const ext = docExt(doc);
     const isText = PREVIEWABLE_EXTS.includes(ext);
-    const isImage = isPreviewableImagePath(doc.file_name || '');
     // 全类型统一取 blob URL：图片走图片预览，其余格式供 FilePreviewContent 下载兜底
     setDocPreviewStatus('loading');
     const filePath = doc.final_path || doc.file_name;
