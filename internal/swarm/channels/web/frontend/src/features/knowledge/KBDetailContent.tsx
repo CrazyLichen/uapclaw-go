@@ -76,33 +76,35 @@ function docExt(doc: KBDocItem): string {
   return dot >= 0 ? name.slice(dot).toLowerCase() : '';
 }
 
-// docStatusBadge 解析状态 → 树节点状态徽标（文本 + 语义配色；31.5b 反馈：树节点标注解析状态）。
-// task（活动任务）优先生效：kb_task.progress 0-100 经事件流实时推送，台账行可能滞后；
-// processing 徽标带进度百分比，completed/succeeded 归一为成功
-function docStatusBadge(doc: KBDocItem, t: (k: string) => string, task?: KBTaskItem): { statusLabel: string; statusVariant: 'ok' | 'warn' | 'error' } | null {
+// docStatusBadge 解析状态 → 树节点/标题栏状态徽标（31.5b 反馈①：图标化短标签——
+// ✓/✕/⟳N% 替代长文本，避免挤占文件名；活动任务优先生效，progress 0-100 经事件流
+// 实时推送；台账行滞后归一：任务 completed → ✓）
+function docStatusBadge(doc: KBDocItem, task?: KBTaskItem): { statusLabel: string; statusVariant: 'ok' | 'warn' | 'error' } | null {
   if (task && (task.status === 'processing' || task.status === 'pending')) {
-    return { statusLabel: `${t(`knowledge.docStatus.${task.status}`)} ${Math.round(task.progress)}%`, statusVariant: 'warn' };
+    return { statusLabel: `⟳ ${Math.round(task.progress)}%`, statusVariant: 'warn' };
   }
   // 台账行滞后归一：任务已 completed 而文档行未刷 → 成功
   if (doc.parse_status === 'pending' || doc.parse_status === 'processing') {
-    return { statusLabel: task?.status === 'completed' ? t('knowledge.docStatus.succeeded') : t(`knowledge.docStatus.${doc.parse_status}`), statusVariant: task?.status === 'completed' ? 'ok' : 'warn' };
+    return task?.status === 'completed'
+      ? { statusLabel: '✓', statusVariant: 'ok' }
+      : { statusLabel: '⟳', statusVariant: 'warn' };
   }
   switch (doc.parse_status) {
-    case 'succeeded': return { statusLabel: t('knowledge.docStatus.succeeded'), statusVariant: 'ok' };
-    case 'failed': return { statusLabel: t('knowledge.docStatus.failed'), statusVariant: 'error' };
+    case 'succeeded': return { statusLabel: '✓', statusVariant: 'ok' };
+    case 'failed': return { statusLabel: '✕', statusVariant: 'error' };
     default: return null;
   }
 }
 
 // buildDocTree 文档 → 文件预览树（按 folder_path 分组目录节点；previewable 仅文本/图片类；
 // 文件节点带解析状态徽标）
-function buildDocTree(docs: KBDocItem[], t: (k: string) => string, activeTasks: Map<string, KBTaskItem>): FilePreviewTreeNode[] {
+function buildDocTree(docs: KBDocItem[], activeTasks: Map<string, KBTaskItem>): FilePreviewTreeNode[] {
   const dirs = new Map<string, FilePreviewTreeNode>();
   const files: FilePreviewTreeNode[] = [];
   for (const doc of docs) {
     const ext = docExt(doc);
     const previewable = PREVIEWABLE_EXTS.includes(ext) || isPreviewableImagePath(doc.file_name || '');
-    const badge = docStatusBadge(doc, t, activeTasks.get(doc.id));
+    const badge = docStatusBadge(doc, activeTasks.get(doc.id));
     const node: FilePreviewTreeNode = {
       path: doc.id,
       label: doc.file_name,
@@ -236,19 +238,17 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
     setSelectedDocId(docId);
     setDocPreviewText(null);
     setDocPreviewUrl(null);
-    const ext = docExt(doc);
-    const isText = PREVIEWABLE_EXTS.includes(ext);
-    // 全类型统一取 blob URL：图片走图片预览，其余格式供 FilePreviewContent 下载兜底
+    // 全类型统一取 blob URL：文本可解码即渲染文本预览（31.5b 反馈②——不再只看
+    // 扩展名，txt/无扩展名等按内容判定）；解码失败（二进制）回落下载/图片路径
     setDocPreviewStatus('loading');
     const filePath = doc.final_path || doc.file_name;
     getDocBlobUrl(filePath)
       .then((url) => {
         setDocPreviewUrl(url);
-        if (isText) {
-          // 文本类：从同一 blob 解码 UTF-8 文本（getDocBlobUrl 已缓存，无二次拉取）
-          return blobTextOf(url).then((text) => setDocPreviewText(text));
-        }
-        return undefined;
+        return blobTextOf(url).then((text) => {
+          // 可文本化判定：非空且无 NUL 字节（二进制内容 UTF-8 解码必产生乱码/NUL）
+          if (text && !text.includes('\u0000')) setDocPreviewText(text);
+        });
       })
       .then(() => setDocPreviewStatus('success'))
       .catch(() => setDocPreviewStatus('error'));
@@ -260,7 +260,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
   }
 
   // docTree 文档树（文件预览页签左侧）；docPreviewFile 右侧预览文件描述
-  const docTree = useMemo(() => buildDocTree(docs, t, activeTasksOf(tasks)), [docs, t, tasks]);
+  const docTree = useMemo(() => buildDocTree(docs, activeTasksOf(tasks)), [docs, tasks]);
   const selectedDoc = selectedDocId ? docs.find((d) => d.id === selectedDocId) ?? null : null;
   // 选中文档的活动任务（进度条 + 阶段描述消费）
   const selectedTask = selectedDoc ? activeTasksOf(tasks).get(selectedDoc.id) ?? null : null;
@@ -439,12 +439,12 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                    系列 CSS——标题/状态徽标/进度/操作按钮同行），下方内容预览（hideHeader 防双标题） */
                 <div className="flex min-h-0 flex-1 flex-col">
                   {selectedDoc && (
-                    <div className="file-preview-content__header" data-testid="kb-doc-preview-toolbar">
-                      <span className="file-preview-content__header-title" title={selectedDoc.file_name} data-testid="kb-doc-preview-title">
+                    <div className="file-preview-content__header !gap-1.5 !px-3 !py-1.5" data-testid="kb-doc-preview-toolbar">
+                      <span className="file-preview-content__header-title !text-sm !font-medium" title={selectedDoc.file_name} data-testid="kb-doc-preview-title">
                         {selectedDoc.file_name}
                       </span>
                       {(() => {
-                        const b = docStatusBadge(selectedDoc, t, selectedTask ?? undefined);
+                        const b = docStatusBadge(selectedDoc, selectedTask ?? undefined);
                         return b ? (
                           <span className={`file-preview-tree__entry-badge is-${b.statusVariant}`} data-testid="kb-doc-preview-status">
                             {b.statusLabel}
@@ -453,15 +453,15 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                       })()}
                       {/* 解析进度条（31.5b 反馈：无进度不可感知）+ 阶段描述 */}
                       {selectedTask && (selectedTask.status === 'processing' || selectedTask.status === 'pending') && (
-                        <div className="flex min-w-0 items-center gap-2" data-testid="kb-doc-preview-progress">
-                          <div className="h-1.5 w-28 overflow-hidden rounded-full bg-secondary">
+                        <div className="flex min-w-0 items-center gap-1" data-testid="kb-doc-preview-progress">
+                          <div className="h-1 w-20 overflow-hidden rounded-full bg-secondary">
                             <div className="h-full rounded-full bg-[var(--color-chat-accent)] transition-all" style={{ width: `${Math.min(100, Math.max(0, selectedTask.progress))}%` }} />
                           </div>
                           {selectedTask.stage_desc && <span className="min-w-0 truncate text-xs opacity-60">{selectedTask.stage_desc}</span>}
                         </div>
                       )}
                       {/* 操作按钮：视觉复用专家文件预览 header-actions 按钮样式（同 class 继承） */}
-                      <div className="file-preview-content__header-actions">
+                      <div className="file-preview-content__header-actions !gap-0.5">
                         <button
                           type="button"
                           onClick={() => void handleCopySelected()}
