@@ -78,6 +78,18 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	if err != nil {
 		return nil, err
 	}
+	// 31.5b 修复：config 登记是进程内存态（建库/改配置时登记），服务重启/域重建后
+	// 直接检索测试 → factory 未登记 → "kb %s config 未登记"。此处从台账 config_json
+	// 懒登记（CreateCollection 对 chroma get-or-create 幂等，重复调用安全）
+	if _, ok := s.kbFactory.Config(req.KBID); !ok {
+		kb, gerr := s.store.KB().Get(req.KBID)
+		if gerr != nil {
+			return nil, gerr
+		}
+		if cerr := s.kbFactory.CreateCollection(ctx, req.KBID, kb.ConfigJSON); cerr != nil {
+			return nil, cerr
+		}
+	}
 	mainKB, err := s.kbFactory.CreateKnowledgeBase(ctx, req.KBID, kbType)
 	if err != nil {
 		return nil, err

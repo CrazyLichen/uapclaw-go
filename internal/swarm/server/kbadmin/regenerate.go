@@ -23,9 +23,16 @@ func (s *DocService) RegenerateSummary(ctx context.Context, docID string) (*KBDo
 	if s.kbFactory == nil {
 		return nil, fmt.Errorf("regenerate summary: kbFactory 未接线")
 	}
+	// 31.5b：config 登记是进程内存态（建库/改配置时登记），域重建/服务重启后
+	// 直接重生成会未登记——从台账 config_json 懒登记（RefreshConfig 仅登记 config，
+	// 不触发 store 构造，与检索测试入口同策略）
 	cfg, ok := s.kbFactory.Config(doc.KBID)
 	if !ok {
-		return nil, fmt.Errorf("kb %s config 未登记", doc.KBID)
+		kb, gerr := s.store.KB().Get(doc.KBID)
+		if gerr != nil {
+			return nil, gerr
+		}
+		cfg = s.kbFactory.RefreshConfig(doc.KBID, kb.ConfigJSON)
 	}
 	client, match := enhanceLLMHook(cfg.Enhance.Model)
 	if client == nil {
@@ -58,9 +65,14 @@ func (s *ChunkService) GenerateQuestions(ctx context.Context, chunkID string) (*
 	if err != nil {
 		return nil, err
 	}
+	// 31.5b：同 RegenerateSummary——未登记时从台账 config_json 懒登记
 	cfg, ok := s.kbFactory.Config(meta.KBID)
 	if !ok {
-		return nil, fmt.Errorf("kb %s config 未登记", meta.KBID)
+		kb, gerr := s.store.KB().Get(meta.KBID)
+		if gerr != nil {
+			return nil, gerr
+		}
+		cfg = s.kbFactory.RefreshConfig(meta.KBID, kb.ConfigJSON)
 	}
 	client, _ := enhanceLLMHook(cfg.Enhance.Model)
 	if client == nil {
