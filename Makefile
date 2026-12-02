@@ -71,7 +71,7 @@ WIN_CC ?= x86_64-w64-mingw32-gcc
 # 对齐 Linux 侧 1.23.10 锚定版本；可 MUPDF_WIN64_DIR 覆盖缓存位置）
 MUPDF_WIN64_DIR ?= $(CURDIR)/third_party_cache/mupdf-win64
 MUPDF_WIN64_CFLAGS = -I$(MUPDF_WIN64_DIR)/include
-MUPDF_WIN64_LDFLAGS = -L$(MUPDF_WIN64_DIR)/lib -lmupdf -lmupdf-third -static
+MUPDF_WIN64_LDFLAGS = -L$(MUPDF_WIN64_DIR)/lib -lmupdf -lmupdf-third -lz -static
 
 # chroma 嵌入式运行库（30.9c 反馈⑧：随程序分发，版本锚定 go.mod 中
 # chroma-go-local v0.3.4；启动时 EnsureChromaRuntimeLib 自动定位程序同目录库文件。
@@ -110,9 +110,11 @@ release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux
 	rm -rf $(DIST_DIR)
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/sqlite-vec/linux-amd64
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/sqlite-vec/windows-amd64
-	CGO_ENABLED=1 $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
+	# 31.5b：linux release 链接显式补 mupdf 依赖库（freetype/zlib/jbig2dec/openjp2/
+	# gumbo/jpeg/harfbuzz/mujs——系统 libmupdf.a 半静态，cgo 链接顺序下必须显式追加）
+	CGO_ENABLED=1 CGO_LDFLAGS_ALLOW=".*" CGO_LDFLAGS="-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs" $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw ./cmd/uapclaw/
-	CGO_ENABLED=1 $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
+	CGO_ENABLED=1 CGO_LDFLAGS_ALLOW=".*" CGO_LDFLAGS="-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs" $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw-process ./cmd/uapclaw-process/
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WIN_CC) \
 		CGO_CFLAGS="$(MUPDF_WIN64_CFLAGS)" CGO_LDFLAGS="$(MUPDF_WIN64_LDFLAGS)" \
