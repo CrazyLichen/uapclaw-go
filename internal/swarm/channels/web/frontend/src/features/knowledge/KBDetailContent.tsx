@@ -39,13 +39,13 @@ interface KBConfigView {
 // parseKBConfig 解析 config_json 为展示行（坏 JSON/缺段逐项回退）
 function parseKBConfig(configJson: string): KBConfigView {
   const none = '';
-  let c: { embedding?: { model?: string; base_url?: string }; chunker?: { type?: string; chunk_size?: number; chunk_overlap?: number }; retrieval?: { top_k?: number; score_threshold?: number | null } } = {};
+  let c: { embedding?: { model?: string; model_name?: string; base_url?: string }; chunker?: { type?: string; chunk_size?: number; chunk_overlap?: number }; retrieval?: { top_k?: number; score_threshold?: number | null } } = {};
   try {
     const parsed = JSON.parse(configJson);
     if (parsed && typeof parsed === 'object') c = parsed;
   } catch { /* 坏 JSON → 全部回退"未配置" */ }
   return {
-    embedModel: c.embedding?.model ?? none,
+    embedModel: c.embedding?.model ?? c.embedding?.model_name ?? none,
     embedUrl: c.embedding?.base_url ?? none,
     chunkerType: c.chunker?.type ?? none,
     chunkSize: c.chunker?.chunk_size != null ? String(c.chunker.chunk_size) : none,
@@ -79,9 +79,9 @@ function docExt(doc: KBDocItem): string {
 // docStatusBadge 解析状态 → 树节点/标题栏状态徽标（31.5b 反馈①：图标化短标签——
 // ✓/✕/⟳N% 替代长文本，避免挤占文件名；活动任务优先生效，progress 0-100 经事件流
 // 实时推送；台账行滞后归一：任务 completed → ✓）
-function docStatusBadge(doc: KBDocItem, task?: KBTaskItem): { statusLabel: string; statusVariant: 'ok' | 'warn' | 'error' } | null {
+function docStatusBadge(doc: KBDocItem, task?: KBTaskItem, withProgress = false): { statusLabel: string; statusVariant: 'ok' | 'warn' | 'error' } | null {
   if (task && (task.status === 'processing' || task.status === 'pending')) {
-    return { statusLabel: `⟳ ${Math.round(task.progress)}%`, statusVariant: 'warn' };
+    return { statusLabel: withProgress ? `⟳ ${Math.round(task.progress)}%` : '⟳', statusVariant: 'warn' };
   }
   // 台账行滞后归一：任务已 completed 而文档行未刷 → 成功
   if (doc.parse_status === 'pending' || doc.parse_status === 'processing') {
@@ -104,7 +104,7 @@ function buildDocTree(docs: KBDocItem[], activeTasks: Map<string, KBTaskItem>): 
   for (const doc of docs) {
     const ext = docExt(doc);
     const previewable = PREVIEWABLE_EXTS.includes(ext) || isPreviewableImagePath(doc.file_name || '');
-    const badge = docStatusBadge(doc, activeTasks.get(doc.id));
+    const badge = docStatusBadge(doc, activeTasks.get(doc.id)); // 树徽标：⟳ 不带进度（反馈②）
     const node: FilePreviewTreeNode = {
       path: doc.id,
       label: doc.file_name,
@@ -444,7 +444,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                         {selectedDoc.file_name}
                       </span>
                       {(() => {
-                        const b = docStatusBadge(selectedDoc, selectedTask ?? undefined);
+                        const b = docStatusBadge(selectedDoc, selectedTask ?? undefined, true); // 标题栏：⟳ N% 带进度（反馈②）
                         return b ? (
                           <span className={`file-preview-tree__entry-badge is-${b.statusVariant}`} data-testid="kb-doc-preview-status">
                             {b.statusLabel}

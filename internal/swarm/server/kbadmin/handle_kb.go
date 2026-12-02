@@ -148,11 +148,27 @@ func (d *Domain) SetPushFunc(fn func(channelID string, event TaskEvent)) { d.pus
 // 触达刷新登记，D-30-8-5；原 kb.task.subscribe 显式注册已摘除）
 func (d *Domain) fanoutTaskEvent(event TaskEvent) {
 	d.subMu.Lock()
-	targets := make([]string, 0, len(d.subscribers))
+	targets := make([]string, 0, len(d.subscribers)+1)
 	for ch := range d.subscribers {
 		targets = append(targets, ch)
 	}
 	d.subMu.Unlock()
+	// 31.5b 反馈：终态事件（status）不可依赖渠道注册表——注册靠 kb.* 请求触达
+	// 保活（TTL 10 分钟），用户停页不动超时被剔除后终态丢失（前端卡在中间态，
+	// 手动刷新才恢复）。终态广播到 "web" 全局渠道（WebChannel 广播给所有连接，
+	// 事件自带 kb_id/task_id 前端自过滤）；中间态保持定向扇出降噪。
+	if event.Phase == "status" {
+		dup := false
+		for _, ch := range targets {
+			if ch == "web" {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			targets = append(targets, "web")
+		}
+	}
 	for _, ch := range targets {
 		if d.push != nil {
 			d.push(ch, event)
