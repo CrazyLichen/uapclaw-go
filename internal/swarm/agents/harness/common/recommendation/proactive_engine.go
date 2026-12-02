@@ -142,6 +142,15 @@ func (e *ProactiveEngine) RebuildProactiveAgent(builder ProactiveAgentBuilder) {
 	e.SetProactiveAgentBuilder(builder)
 }
 
+// ProactiveAgentBuilder 返回已注册的 agent 构造器；未注册返回 nil。
+// 供 server 侧 reload 分支复用同一构造器重建（Python rebuild_proactive_agent
+// 直接传模块级 build_proactive_agent；Go 构造器闭包持 ctx，经本只读取回）。
+func (e *ProactiveEngine) ProactiveAgentBuilder() ProactiveAgentBuilder {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.agentBuilder
+}
+
 // SetTriggerMainAgentCallback 设置触发主 agent 跑一轮的回调。
 // Python: proactive_engine.py:279 set_trigger_main_agent_callback
 func (e *ProactiveEngine) SetTriggerMainAgentCallback(callback ProactiveTriggerFunc) {
