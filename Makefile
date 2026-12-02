@@ -74,9 +74,9 @@ MUPDF_WIN64_CFLAGS = -I$(MUPDF_WIN64_DIR)/include
 MUPDF_WIN64_LDFLAGS = -L$(MUPDF_WIN64_DIR)/lib -lmupdf -lmupdf-third -lz -static
 
 # chroma 嵌入式运行库（30.9c 反馈⑧：随程序分发，版本锚定 go.mod 中
-# chroma-go-local v0.3.4；启动时 EnsureChromaRuntimeLib 自动定位程序同目录库文件。
+# chroma-go-local v0.3.5（31.5b：v0.3.4 Windows Upsert FFI 读 NULL 崩溃，探针定位后升级；v0.4.1 客户端 FFI 兼容已 Wine+Linux 双验证）；启动时 EnsureChromaRuntimeLib 自动定位程序同目录库文件。
 # windows=chroma_shim.dll / linux=libchroma_shim.so，双平台 release 均附带）
-CHROMA_GO_LOCAL_VER := v0.3.4
+CHROMA_GO_LOCAL_VER := v0.3.5
 CHROMA_SHIM_CACHE ?= $(CURDIR)/third_party_cache/chroma-shim
 CHROMA_SHIM_URL_WIN := https://releases.amikos.tech/chroma-go-local/$(CHROMA_GO_LOCAL_VER)/chroma-go-local-$(CHROMA_GO_LOCAL_VER)-windows-amd64.tar.gz
 CHROMA_SHIM_URL_LINUX := https://releases.amikos.tech/chroma-go-local/$(CHROMA_GO_LOCAL_VER)/chroma-go-local-$(CHROMA_GO_LOCAL_VER)-linux-amd64.tar.gz
