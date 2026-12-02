@@ -1,7 +1,10 @@
-// chroma-probe 独立探针：脱离服务进程，最小化调用链复现 chroma 嵌入式运行时
-// 初始化（NewPersistentClient → CreateCollection → Upsert → Query）。
-// 每阶段立即 flush 输出——若中途进程被原生层杀掉，最后一条输出即崩溃前最后一刻。
-// 用法：chroma-probe.exe <持久化目录>
+// chroma-probe 分模式探针：把 Upsert 的数据维度拆开逐项验证——
+// 定位"读 NULL"崩在哪个序列化分支（文本/向量/元数据/文档ID组合）。
+// 用法：chroma-probe.exe <持久化目录> <mode>
+//   mode = emb     仅向量（无文本）
+//   mode = text    仅文本（无向量，consistent_hash EF 纯 SHA256）
+//   mode = meta    向量 + 元数据
+//   mode = docid   向量 + UUID 文档 ID
 package main
 
 import (
@@ -22,13 +25,17 @@ func step(format string, args ...any) {
 
 func main() {
 	ctx := context.Background()
+	mode := "emb"
+	if len(os.Args) > 2 {
+		mode = os.Args[2]
+	}
 	persistDir := "."
 	if len(os.Args) > 1 {
 		persistDir = os.Args[1]
 	}
 	_ = os.MkdirAll(persistDir, 0o755)
 	abs, _ := filepath.Abs(persistDir)
-	step("persist dir = %s", abs)
+	step("persist dir = %s  mode = %s", abs, mode)
 
 	step("阶段1: 创建 PersistentClient（首次 dlopen + Rust 运行时启动）")
 	client, err := v2.NewPersistentClient(
@@ -50,17 +57,29 @@ func main() {
 	}
 	step("阶段2 完成 collection=%s", col.Name())
 
-	step("阶段3: Upsert 一条向量")
-	err = col.Upsert(ctx,
-		v2.WithIDs("probe-1"),
-		v2.WithTexts("chroma probe smoke text"),
-		v2.WithEmbeddings(embeddings.NewEmbeddingFromFloat32([]float32{0.1, 0.2, 0.3, 0.4})),
-	)
+	step("阶段3(" + mode + "): Upsert")
+	opts := []v2.CollectionAddOption{v2.WithIDs("id-1")}
+	switch mode {
+	case "emb":
+		opts = append(opts, v2.WithEmbeddings(embeddings.NewEmbeddingFromFloat32([]float32{0.1, 0.2, 0.3, 0.4})))
+	case "text":
+		opts = append(opts, v2.WithTexts("chroma probe text payload"))
+	case "meta":
+		opts = append(opts,
+			v2.WithEmbeddings(embeddings.NewEmbeddingFromFloat32([]float32{0.1, 0.2, 0.3, 0.4})),
+			v2.WithMetadatas(v2.NewMetadata(v2.NewStringAttribute("file_name", "doc.txt"))))
+	case "docid":
+		opts = append(opts,
+			v2.WithIDs("fa06d8bd-17af-4346-92e2-0404f6a342b2"),
+			v2.WithEmbeddings(embeddings.NewEmbeddingFromFloat32([]float32{0.1, 0.2, 0.3, 0.4})),
+			v2.WithTexts("doc id smoke"))
+	}
+	err = col.Upsert(ctx, opts...)
 	if err != nil {
 		step("阶段3 失败: %v", err)
 		os.Exit(13)
 	}
-	step("阶段3 完成")
+	step("阶段3(" + mode + ") 完成——该数据维度不触发崩溃")
 
 	step("阶段4: Query 召回")
 	_, err = col.Query(ctx, v2.WithQueryEmbeddings(embeddings.NewEmbeddingFromFloat32([]float32{0.1, 0.2, 0.3, 0.4})), v2.WithNResults(1))
