@@ -42,11 +42,12 @@ func (e *ChromaRuntimeError) Unwrap() error { return e.Err }
 
 // EnsureChromaRuntimeLib 自动定位随程序分发的 chroma 运行库，命中即设置
 // CHROMA_LIB_PATH（用户已显式设置时不覆盖）。候选目录：
-//   1. 可执行文件同目录（兼容旧版解压根目录布局）
-//   2. <exe目录>/third_party/chroma/<平台>（third_party 归集布局，与 sqlite-vec
-//      的 third_party/<组件>/<平台>/ 目录约定对齐——31.5b 起为 release 标准布局）
-//   3. <exe目录>/third_party/chroma（不分平台的历史布局）
-//   4. <exe目录>/../third_party/chroma（bin/ 分层布局）
+//  1. 可执行文件同目录（兼容旧版解压根目录布局）
+//  2. <exe目录>/third_party/chroma/<平台>（third_party 归集布局，与 sqlite-vec
+//     的 third_party/<组件>/<平台>/ 目录约定对齐——31.5b 起为 release 标准布局）
+//  3. <exe目录>/third_party/chroma（不分平台的历史布局）
+//  4. <exe目录>/../third_party/chroma（bin/ 分层布局）
+//
 // 未找到时静默返回——交由 chroma-go 原生 auto-download 或创建期错误指引兜底。
 func EnsureChromaRuntimeLib() {
 	if os.Getenv(chromaLibEnvVar) != "" {

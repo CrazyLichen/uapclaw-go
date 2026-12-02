@@ -68,7 +68,7 @@ func TestWorker_全链完成(t *testing.T) {
 	sink := NewProgressSink(store, nil)
 	w.SetSink(sink)
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestWorker_取消中途退出(t *testing.T) {
 	w.SetSink(sink)
 	svc.SetEnqueue(w.Enqueue)
 	svc.SetCancelFn(w.CancelTask)
-	task, _, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, _, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestWorker_graph类型_triple索引(t *testing.T) {
 	w.SetSink(NewProgressSink(store, nil))
 	w.SetTripleExtractor(&fakeTripleExtractor{})
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kg-1", "g.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kg-1", "g.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestWorker_graph类型_无抽取器跳过triple(t *testing.T) {
 	w := NewParseWorker(store, factory, 1)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kg-2", "g2.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kg-2", "g2.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestRunOne_Enhance后处理终态(t *testing.T) {
 	w := NewParseWorker(store, factory, 2)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestRunOne_Enhance失败任务仍completed(t *testing.T) {
 	w := NewParseWorker(store, factory, 2)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +445,7 @@ func TestRunOne_取消不进enhance(t *testing.T) {
 	w := NewParseWorker(store, factory, 2)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +481,7 @@ func TestWorker_Reparse关闭开关清理问句向量(t *testing.T) {
 	w := NewParseWorker(store, factory, 2)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

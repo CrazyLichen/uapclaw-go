@@ -38,6 +38,9 @@ type SearchTestRequest struct {
 	ScoreThreshold *float64
 	// UseGeneratedQuestions 生成问题召回开关（显式传值临时覆盖 KB config）
 	UseGeneratedQuestions *bool
+	// Rerank 请求级 rerank 覆盖（31.5b 反馈：rerank 从新建向导迁移至检索测试；
+	// nil = 走 KB config（默认 config.yaml 全局段））
+	Rerank *RerankConfig
 }
 
 // SearchHit kb.search.test 单条命中（spec §4 响应契约）
@@ -90,7 +93,7 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			return nil, cerr
 		}
 	}
-	mainKB, err := s.kbFactory.CreateKnowledgeBase(ctx, req.KBID, kbType)
+	mainKB, err := s.kbFactory.CreateKnowledgeBaseWithRerank(ctx, req.KBID, kbType, req.Rerank)
 	if err != nil {
 		return nil, err
 	}

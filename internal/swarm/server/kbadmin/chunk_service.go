@@ -21,7 +21,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -68,6 +67,8 @@ type ChunkListItem struct {
 	KBChunkMeta
 	// Text chunk 正文（向量库回查；台账残留时降级空串 + Warn）
 	Text string `json:"text"`
+	// Metadata 向量条目元数据透传（31.5b：含 WeKnora 切分面包屑 context_header）
+	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
 // PreviewRequest kb.chunker.preview 入参（无状态，与 chunker 配置同形）
@@ -242,6 +243,7 @@ func (s *ChunkService) List(ctx context.Context, kbID, docID string, offset, lim
 		switch {
 		case err == nil:
 			item.Text = ch.Text
+			item.Metadata = ch.Metadata // 31.5b：面包屑/溯源元数据透传
 		case errors.Is(err, indexer.ErrChunkNotFound):
 			// 台账残留（重解析中断等）降级空正文，不阻塞列表
 			logger.Warn(logComponent).Str("chunk_id", metas[i].ID).
@@ -273,20 +275,16 @@ func (s *ChunkService) ListQuestions(chunkID string) ([]string, error) {
 // Preview 无状态试切（spec §8）：13.x chunker 直接构造 → 切分 → 块列表；
 // 不落任何库、不动 KB 实例。本批仅支持 text 切分器（与解析链 chunkStep 同款）。
 func (s *ChunkService) Preview(ctx context.Context, req PreviewRequest) ([]common.TextChunk, error) {
-	if req.ChunkerType != "" && req.ChunkerType != defaultChunkerType {
-		return nil, fmt.Errorf("暂仅支持 %s 切分器，收到 %q", defaultChunkerType, req.ChunkerType)
-	}
+	// 31.5b：WeKnora 切分器接线——策略全量透传（auto/heading/heuristic/recursive/
+	// legacy），与解析管线共用 SplitDocText（预览所见 = 入库所得）
 	if req.ChunkSize <= 0 {
 		req.ChunkSize = defaultChunkerChunkSize
 	}
 	if req.ChunkOverlap <= 0 {
 		req.ChunkOverlap = defaultChunkerChunkOverlap
 	}
-	tc, err := chunker.NewTextChunker(req.ChunkSize, req.ChunkOverlap)
-	if err != nil {
-		return nil, err
-	}
-	return tc.ChunkDocuments(ctx, []reranker.Document{{Text: req.Text}})
+	return SplitDocText([]reranker.Document{{Text: req.Text}},
+		ChunkerConfig{Type: WeknoraStrategy(req.ChunkerType), ChunkSize: req.ChunkSize, ChunkOverlap: req.ChunkOverlap}), nil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

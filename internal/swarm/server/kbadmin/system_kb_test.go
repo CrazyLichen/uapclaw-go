@@ -35,7 +35,7 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 
 	// 参数锁死断言（spec §2.1 差异表）
 	cBiz := ParseKBConfig(biz.ConfigJSON)
-	require.Equal(t, "text", cBiz.Chunker.Type)
+	require.Equal(t, "auto", cBiz.Chunker.Type) // 31.5b：业务库切分策略 auto
 	require.Equal(t, 500, cBiz.Chunker.ChunkSize)
 	require.Equal(t, 50, cBiz.Chunker.ChunkOverlap)
 	require.Equal(t, "hybrid", cBiz.Retrieval.IndexType)

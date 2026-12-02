@@ -33,7 +33,7 @@ func TestSubmitParseTask_建任务建文档(t *testing.T) {
 	if err := os.WriteFile(fp, []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 5, "hash-a")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 5, "hash-a", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,11 +54,11 @@ func TestSubmitParseTask_重复上传拒单(t *testing.T) {
 	_ = store.KB().Create(&KBInfo{ID: "kb-1", Name: "n", CreatedAt: 1, UpdatedAt: 1})
 	fp := filepath.Join(dir, "a.txt")
 	_ = os.WriteFile(fp, []byte("hello"), 0o644)
-	_, _, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 5, "dup-hash")
+	_, _, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 5, "dup-hash", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = svc.SubmitParseTask("kb-1", "other.txt", fp, 5, "dup-hash")
+	_, _, err = svc.SubmitParseTask("kb-1", "other.txt", fp, 5, "dup-hash", nil)
 	if !errors.Is(err, ErrDocDuplicate) {
 		t.Fatalf("同 KB 同 hash 第二次应 DOC_DUPLICATE, got %v", err)
 	}
@@ -70,7 +70,7 @@ func TestSubmitParseTask_failed文档放行重复(t *testing.T) {
 	_ = store.KB().Create(&KBInfo{ID: "kb-1", Name: "n", CreatedAt: 1, UpdatedAt: 1})
 	fp := filepath.Join(dir, "a.txt")
 	_ = os.WriteFile(fp, []byte("hello"), 0o644)
-	_, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 5, "dup-hash")
+	_, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 5, "dup-hash", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestSubmitParseTask_failed文档放行重复(t *testing.T) {
 	if err := store.Doc().Update(doc); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = svc.SubmitParseTask("kb-1", "a.txt", fp, 5, "dup-hash"); err != nil {
+	if _, _, err = svc.SubmitParseTask("kb-1", "a.txt", fp, 5, "dup-hash", nil); err != nil {
 		t.Fatalf("failed 文档同 hash 应放行重建, got %v", err)
 	}
 }
@@ -88,7 +88,7 @@ func TestSubmitParseTask_kb不存在拒单(t *testing.T) {
 	svc, _, dir := newDocSvcWithStore(t)
 	fp := filepath.Join(dir, "a.txt")
 	_ = os.WriteFile(fp, []byte("hello"), 0o644)
-	if _, _, err := svc.SubmitParseTask("no-such", "a.txt", fp, 5, ""); !errors.Is(err, ErrKBNotFound) {
+	if _, _, err := svc.SubmitParseTask("no-such", "a.txt", fp, 5, "", nil); !errors.Is(err, ErrKBNotFound) {
 		t.Fatalf("期望 ErrKBNotFound, got %v", err)
 	}
 }

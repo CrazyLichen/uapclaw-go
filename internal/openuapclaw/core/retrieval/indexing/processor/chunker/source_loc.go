@@ -222,3 +222,9 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// ChunkRange 查找 text 在 docText 中的游标推进区间（31.5b：kbadmin WeKnora
+// 切分接线 chunking.Split 产块后的原文定位复用；chunkRange 导出包装）。
+func ChunkRange(docText, text string, cursor *int) (int, int, bool) {
+	return chunkRange(docText, text, cursor)
+}

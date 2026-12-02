@@ -1,0 +1,217 @@
+//go:build integration
+
+// Package kbadmin 31.5b WeKnora 切分器对齐——真实文档切分效果验证集成测试。
+//
+// 跨子系统：kbadmin 解析管线（parseStep→chunkStep→embedding 真链）+ chunking 包
+// （WeKnora internal/infrastructure/chunker 1:1 迁移：文档画像→Tier 链→校验→回退）
+// + 台账/向量库落库。真实 md 文档（多级标题）验证：
+//  1. strategy=auto 命中 heading Tier——块边界落在标题处（标题+正文不拆散）
+//  2. 面包屑 ContextHeader 落 chunk metadata
+//  3. 文档级切分器覆盖（upload_complete.chunker）——同库两文档不同切分结果
+//  4. kb.chunker.preview 三策略试切输出差异（dry-run 不落库）
+package kbadmin
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/suite"
+)
+
+// KBChunkingSuite WeKnora 切分效果集成（复用 chunk_mgmt harness）
+type KBChunkingSuite struct {
+	KBChunkMgmtSuite
+}
+
+// TestKBChunkingSuite 套件入口。
+func TestKBChunkingSuite(t *testing.T) {
+	suite.Run(t, new(KBChunkingSuite))
+}
+
+// uploadAndAwait 分帧上传内容并等待解析完成，返回 docID。
+// chunker 非 nil 时随 upload_complete 下发文档级切分器覆盖（31.5b 反馈②）。
+func (s *KBChunkingSuite) uploadAndAwait(conn *websocket.Conn, reqPrefix, kbID, fileName, content string, chunker map[string]any) string {
+	up := s.wsRequest(conn, reqPrefix+"-upload", "kb.doc.upload", map[string]any{
+		"kb_id": kbID, "file_name": fileName,
+		"size": len(content), "file_hash": kbSha256Hex([]byte(content)),
+	})
+	s.Require().True(up.OK, "kb.doc.upload 应成功: %v", up.Payload)
+	upload := up.Payload["upload"].(map[string]any)
+	uploadID := upload["upload_id"].(string)
+	resolved := upload["resolved_path"].(string)
+
+	const frameSize = 256
+	for off := 0; off < len(content); off += frameSize {
+		end := off + frameSize
+		if end > len(content) {
+			end = len(content)
+		}
+		fr := s.wsRequest(conn, fmt.Sprintf("%s-chunk-%d", reqPrefix, off), "kb.file.upload_chunk", map[string]any{
+			"upload_id": uploadID, "resolved_path": resolved,
+			"target_rel_path": "kb_chunking_tmp/" + fileName,
+			"data":            kbB64([]byte(content)[off:end]), "final": end >= len(content),
+		})
+		s.Require().True(fr.OK, "分帧 %d 落盘失败: %v", off, fr.Payload)
+	}
+	completeParams := map[string]any{"upload_id": uploadID}
+	if chunker != nil {
+		completeParams["chunker"] = chunker
+	}
+	done := s.wsRequest(conn, reqPrefix+"-complete", "kb.file.upload_complete", completeParams)
+	s.Require().True(done.OK, "upload_complete 应成功: %v", done.Payload)
+	return s.awaitDocCompleted(conn, kbID, fileName, 60*time.Second)
+}
+
+// awaitDocCompleted 轮询 fileName 对应文档至 parse_status=completed
+// （按 fileName 匹配：同 KB 多文档 + 同内容去重场景下，"首个 completed 任务"
+// 会拿到别的文档——31.5b 修复；suite 级已返回表防重复返回）。
+var awaitedDocIDs = map[string]bool{}
+
+func (s *KBChunkingSuite) awaitDocCompleted(conn *websocket.Conn, kbID, fileName string, timeout time.Duration) string {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if resp := s.wsRequest(conn, fmt.Sprintf("poll-%d", time.Now().UnixNano()), "kb.doc.list", map[string]any{"kb_id": kbID}); resp.OK {
+			if docs, ok := resp.Payload["docs"].([]any); ok {
+				for _, d := range docs {
+					dd, _ := d.(map[string]any)
+					id, _ := dd["id"].(string)
+					fn, _ := dd["file_name"].(string)
+					st, _ := dd["parse_status"].(string)
+					if fn == fileName && st == "completed" && !awaitedDocIDs[id] {
+						awaitedDocIDs[id] = true
+						return id
+					}
+				}
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	diag := s.wsRequest(conn, fmt.Sprintf("diag-%d", time.Now().UnixNano()), "kb.doc.list", map[string]any{"kb_id": kbID})
+	s.T().Logf("轮询超时文档诊断 %s: %v", kbID, diag.Payload)
+	s.FailNow("轮询超时：" + fileName + " 未完成")
+	return ""
+}
+
+// previewChunks kb.chunker.preview helper。
+func (s *KBChunkingSuite) previewChunks(conn *websocket.Conn, reqID, text, strategy string) []map[string]any {
+	resp := s.wsRequest(conn, reqID, "kb.chunker.preview", map[string]any{
+		"text": text, "chunker_type": strategy, "chunk_size": 500, "chunk_overlap": 50,
+	})
+	s.Require().True(resp.OK, "chunker.preview 应成功: %v", resp.Payload)
+	raw, _ := resp.Payload["chunks"].([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, c := range raw {
+		out = append(out, c.(map[string]any))
+	}
+	return out
+}
+
+// TestChunking_标题感知切分 真实 md（多级标题+长段落）走 auto 策略：
+// heading Tier 命中（块边界=标题、面包屑入 metadata）。
+func (s *KBChunkingSuite) TestChunking_标题感知切分() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	resp := s.wsRequest(conn, "ck-create", "kb.kb.create", map[string]any{
+		"id": "it-ck-auto", "name": "切分效果验证库", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL),
+	})
+	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
+
+	// 真实 md：多级标题 + 每节长正文（块数>标题数可判定 heading 感知）
+	var b strings.Builder
+	for i := 1; i <= 6; i++ {
+		fmt.Fprintf(&b, "## 切分验证章节%d 采集器配置\n", i)
+		body := "本节阐述第" + fmt.Sprint(i) + "号采集器的配置要点。"
+		for rep := 0; rep < 40; rep++ {
+			fmt.Fprint(&b, body)
+		}
+		fmt.Fprint(&b, "\n")
+	}
+	docID := s.uploadAndAwait(conn, "ck-a", "it-ck-auto", "headings.md", b.String(), nil)
+	chunks := s.listChunks(conn, "ck-list", "it-ck-auto", docID)
+	s.Require().NotEmpty(chunks)
+
+	withHeading := 0
+	withBreadcrumb := 0
+	for _, c := range chunks {
+		text, _ := c["text"].(string)
+		if strings.Contains(text, "## 切分验证章节") {
+			withHeading++
+		}
+		if meta, ok := c["metadata"].(map[string]any); ok {
+			if _, has := meta["context_header"]; has {
+				withBreadcrumb++
+			}
+		}
+	}
+	s.Require().Greater(withHeading, 0, "应存在标题起始块（heading Tier 命中）")
+	s.Require().Greater(withBreadcrumb, 0, "应存在面包屑 context_header metadata")
+}
+
+// TestChunking_文档级切分覆盖 同库两文档：文档级 chunker 覆盖生效——
+// legacy + 小 chunk_size 产块数显著多于默认 auto。
+func (s *KBChunkingSuite) TestChunking_文档级切分覆盖() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	resp := s.wsRequest(conn, "ck-ovr-create", "kb.kb.create", map[string]any{
+		"id": "it-ck-ovr", "name": "切分覆盖验证库", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL),
+	})
+	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
+
+	// 同 KB 上传两份内容相同文档会触发 hash 去重（30.x 判据）——第二份加后缀
+	content := "共享文本内容用于对比不同切分策略的产物差异。" + strings.Repeat("补充段落内容使文档足够长以产生多块切分。", 8)
+	docDefault := s.uploadAndAwait(conn, "ck-d1", "it-ck-ovr", "default.md", content, nil)
+	docOverride := s.uploadAndAwait(conn, "ck-d2", "it-ck-ovr", "override.md", content+"（覆盖测试版）",
+		map[string]any{"type": "legacy", "chunk_size": 60, "chunk_overlap": 0})
+
+	def := s.listChunks(conn, "ck-l1", "it-ck-ovr", docDefault)
+	ovr := s.listChunks(conn, "ck-l2", "it-ck-ovr", docOverride)
+	s.Require().NotEmpty(def)
+	s.Require().NotEmpty(ovr)
+	s.Require().Greater(len(ovr), len(def), "覆盖（legacy+60字）应产块多于默认（auto）: %d vs %d", len(ovr), len(def))
+}
+
+// TestChunking_预览三策略差异 kb.chunker.preview dry-run：heading vs legacy
+// 产块不同（标题文档），预览不落库。
+func (s *KBChunkingSuite) TestChunking_预览三策略差异() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	text := "## 第一章 架构\n架构章节正文内容若干，覆盖分层与模块边界说明。\n\n## 第二章 实现\n实现章节正文内容若干，覆盖关键路径与错误处理约定。\n"
+	heads := map[string][]map[string]any{
+		"auto":    s.previewChunks(conn, "ck-p1", text, "auto"),
+		"heading": s.previewChunks(conn, "ck-p2", text, "heading"),
+		"legacy":  s.previewChunks(conn, "ck-p3", text, "legacy"),
+	}
+	countWithHeading := func(blocks []map[string]any) int {
+		n := 0
+		for _, blk := range blocks {
+			if strings.Contains(fmt.Sprint(blk["text"]), "## ") {
+				n++
+			}
+		}
+		return n
+	}
+	s.Require().Greater(countWithHeading(heads["heading"]), 0, "heading 策略应产出含标题块")
+	s.Require().NotEqual(len(heads["heading"]), len(heads["legacy"]), "heading 与 legacy 产块数应不同")
+}
+
+// listChunks 拉全量块（id/text/metadata）。
+func (s *KBChunkingSuite) listChunks(conn *websocket.Conn, reqID, kbID, docID string) []map[string]any {
+	resp := s.wsRequest(conn, reqID, "kb.chunk.list", map[string]any{
+		"kb_id": kbID, "doc_id": docID, "offset": 0, "limit": 200,
+	})
+	s.Require().True(resp.OK, "chunk.list 应成功: %v", resp.Payload)
+	raw := resp.Payload["chunks"].([]any)
+	out := make([]map[string]any, 0, len(raw))
+	for _, c := range raw {
+		out = append(out, c.(map[string]any))
+	}
+	return out
+}

@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Info, X } from 'lucide-react';
 import { uploadFile } from './uploadFlow';
+import { kbAdminApi } from './api/kbAdminApi';
 import type { UploadProgress } from './uploadFlow';
 
 // SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 handle_kb 报错清单；前端选择时即校验）
@@ -26,6 +27,33 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
   const [pending, setPending] = useState<File | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [error, setError] = useState('');
+  // 31.5b 反馈②：文档级切分器可选（默认跟随库配置 auto；展开可选策略/参数 + 试切预览）
+  const [chunkerOpen, setChunkerOpen] = useState(false);
+  const [strategy, setStrategy] = useState('auto');
+  const [chunkSize, setChunkSize] = useState(500);
+  const [chunkOverlap, setChunkOverlap] = useState(50);
+  const [previewChunks, setPreviewChunks] = useState<string>('');
+  const [previewing, setPreviewing] = useState(false);
+
+  // runPreview 选中文本试切（kb.chunker.preview dry-run，不落库）
+  const runPreview = useCallback(async () => {
+    if (!pending) return;
+    setPreviewing(true);
+    try {
+      const text = await pending.slice(0, 64 * 1024).text();
+      const chunks = await kbAdminApi.previewChunks(text, { type: strategy, chunk_size: chunkSize, chunk_overlap: chunkOverlap });
+      setPreviewChunks(chunks.map((c, i) => `#${i + 1} (${c.text.length}字): ${c.text.slice(0, 120)}${c.text.length > 120 ? '…' : ''}`).join('\n\n'));
+    } catch (e) {
+      setPreviewChunks(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPreviewing(false);
+    }
+  }, [pending, strategy, chunkSize, chunkOverlap]);
+
+  // chunkerOverride 展开时按当前表单下发；未展开 = 跟随库配置
+  const chunkerOverride = chunkerOpen
+    ? { type: strategy, chunk_size: chunkSize || 500, chunk_overlap: chunkOverlap || 0 }
+    : undefined;
 
   const handleFiles = useCallback((files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -45,7 +73,7 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
     if (!pending) return;
     setProgress({ sent: 0, total: pending.size });
     try {
-      await uploadFile(kbId, pending, { onProgress: setProgress });
+      await uploadFile(kbId, pending, { onProgress: setProgress }, kbAdminApi, chunkerOverride);
       setPending(null);
       setProgress(null);
       onUploaded();
@@ -54,7 +82,7 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
       setError(e instanceof Error ? e.message : String(e));
       setProgress(null);
     }
-  }, [kbId, pending, onUploaded, onClose]);
+  }, [kbId, pending, onUploaded, onClose, chunkerOverride]);
 
   const handleCancel = useCallback(() => {
     setPending(null);
@@ -103,6 +131,52 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
           {pending
             ? <span className="text-sm font-medium">{pending.name}</span>
             : <span className="text-sm">{t('knowledge.uploadPickerPlaceholder')}</span>}
+        </div>
+
+        {/* 31.5b 反馈②：切分器文档级可选（默认跟随库配置 auto）+ 试切预览 */}
+        <div className="rounded-md border px-3 py-2 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" data-testid="doc-upload-chunker-toggle" checked={chunkerOpen}
+              onChange={(e) => setChunkerOpen(e.target.checked)} />
+            <span>{t('knowledge.uploadChunkerTitle', { defaultValue: '自定义切分器（默认跟随库配置）' })}</span>
+          </label>
+          {chunkerOpen && (
+            <div className="mt-2 flex flex-col gap-2">
+              <div className="grid grid-cols-3 gap-2">
+                <label className="flex flex-col gap-1 text-xs">
+                  {t('knowledge.uploadChunkerStrategy', { defaultValue: '切分策略' })}
+                  <select className="rounded border px-2 py-1" data-testid="doc-upload-strategy" value={strategy}
+                    onChange={(e) => setStrategy(e.target.value)}>
+                    <option value="auto">auto（推荐）</option>
+                    <option value="heading">heading</option>
+                    <option value="heuristic">heuristic</option>
+                    <option value="recursive">recursive</option>
+                    <option value="legacy">legacy</option>
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1 text-xs">
+                  {t('knowledge.wizard.chunkSizeLabel')}
+                  <input className="rounded border px-2 py-1" type="number" min={1} data-testid="doc-upload-chunk-size"
+                    value={chunkSize} onChange={(e) => setChunkSize(Number(e.target.value) || 500)} />
+                </label>
+                <label className="flex flex-col gap-1 text-xs">
+                  {t('knowledge.wizard.chunkOverlapLabel')}
+                  <input className="rounded border px-2 py-1" type="number" min={0} data-testid="doc-upload-chunk-overlap"
+                    value={chunkOverlap} onChange={(e) => setChunkOverlap(Number(e.target.value) || 0)} />
+                </label>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" className="rounded border px-3 py-1 text-xs disabled:opacity-50"
+                  data-testid="doc-upload-preview-btn" disabled={!pending || previewing} onClick={() => void runPreview()}>
+                  {previewing ? t('common.loading') : t('knowledge.uploadChunkerPreview', { defaultValue: '试切预览' })}
+                </button>
+                <span className="text-xs opacity-50">{t('knowledge.uploadChunkerPreviewHint', { defaultValue: '取文件前 64KB 试切，不落库' })}</span>
+              </div>
+              {previewChunks && (
+                <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded bg-neutral-50 p-2 text-xs dark:bg-neutral-800" data-testid="doc-upload-preview-chunks">{previewChunks}</pre>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 31.5b 反馈③：报错长文本限高滚动 + 断词换行，不撑爆弹层 */}

@@ -153,8 +153,10 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 	// 进程内 PersistentClient 本地落盘，30.6b 组合 store；2026-12-05 用户裁决
 	// 回退——sqlite 增补理由"chroma 需外部服务"不成立，chroma 本地嵌入式）
 	cfg := map[string]any{
+		// 31.5b：业务库切分策略 auto（WeKnora 文档画像自适应：标题/启发式/递归
+		// Tier 链——word 标题/md 结构文档走 heading 感知切分）
 		"chunker": map[string]any{
-			"type": "text", "chunk_size": 500, "chunk_overlap": 50,
+			"type": "auto", "chunk_size": 500, "chunk_overlap": 50,
 		},
 		"retrieval": map[string]any{
 			"index_type": "hybrid",

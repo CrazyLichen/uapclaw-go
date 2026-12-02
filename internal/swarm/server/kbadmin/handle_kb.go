@@ -376,12 +376,13 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 	case schema.ReqMethodKBFileUploadComplete:
 		// 完成上传触发解析：登记推送渠道（30.8 偏差，替代 kb.task.subscribe）
 		var p struct {
-			UploadID string `json:"upload_id"`
+			UploadID string         `json:"upload_id"`
+			Chunker  *ChunkerConfig `json:"chunker,omitempty"` // 文档级切分器覆盖（31.5b 反馈②）
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		done, err := domain.Doc.CompleteUpload(p.UploadID)
+		done, err := domain.Doc.CompleteUploadWithChunker(p.UploadID, p.Chunker)
 		if err != nil {
 			return errorResponse(request, err.Error(), uploadErrCode(err))
 		}
@@ -597,20 +598,22 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 	// ── 检索测试面（30.6b 摘除）──
 	case schema.ReqMethodKBSearchTest:
 		var p struct {
-			KBID                  string   `json:"kb_id"`
-			KBIDs                 []string `json:"kb_ids"`
-			Query                 string   `json:"query"`
-			TopK                  int      `json:"top_k"`
-			ScoreThreshold        *float64 `json:"score_threshold"`
-			UseGeneratedQuestions *bool    `json:"use_generated_questions"`
+			KBID                  string        `json:"kb_id"`
+			KBIDs                 []string      `json:"kb_ids"`
+			Query                 string        `json:"query"`
+			TopK                  int           `json:"top_k"`
+			ScoreThreshold        *float64      `json:"score_threshold"`
+			UseGeneratedQuestions *bool         `json:"use_generated_questions"`
+			Rerank                *RerankConfig `json:"rerank,omitempty"` // 请求级覆盖（31.5b：rerank 迁移至检索测试）
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
 		hits, err := domain.Search.Test(context.Background(), SearchTestRequest{
 			KBID: p.KBID, KBIDs: p.KBIDs, Query: p.Query, TopK: p.TopK,
-			ScoreThreshold: p.ScoreThreshold,
+			ScoreThreshold:        p.ScoreThreshold,
 			UseGeneratedQuestions: p.UseGeneratedQuestions,
+			Rerank:                p.Rerank,
 		})
 		if err != nil {
 			if errors.Is(err, ErrKBNotFound) {

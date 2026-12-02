@@ -32,7 +32,7 @@ export interface UploadCallbacks {
 
 // uploadFile 执行完整上传链：initUpload → uploadChunk 顺序分帧 → completeUpload。
 // 任一帧失败 → cancelUpload 清理分片后抛错（30.5 断连清理护栏的显式路径）。
-export async function uploadFile(kbId: string, file: File, callbacks: UploadCallbacks = {}, api = kbAdminApi): Promise<KBUploadedFileLike> {
+export async function uploadFile(kbId: string, file: File, callbacks: UploadCallbacks = {}, api = kbAdminApi, chunker?: { type: string; chunk_size: number; chunk_overlap: number }): Promise<KBUploadedFileLike> {
   const buf = await file.arrayBuffer();
   const fileHash = await sha256Hex(buf);
   const slot = await api.initUpload({ kb_id: kbId, file_name: file.name, size: file.size, file_hash: fileHash });
@@ -57,7 +57,8 @@ export async function uploadFile(kbId: string, file: File, callbacks: UploadCall
       offset = end;
       callbacks.onProgress?.({ sent: offset, total: bytes.length });
     }
-    return await api.completeUpload(slot.upload_id);
+    // 31.5b 反馈②：文档级切分器覆盖随 upload_complete 下发（undefined = 跟随 KB）
+    return await api.completeUpload(slot.upload_id, chunker);
   } catch (e) {
     try {
       await api.cancelUpload(slot.upload_id);

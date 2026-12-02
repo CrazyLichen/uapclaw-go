@@ -13,7 +13,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/extractor"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/parser"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
@@ -130,13 +129,15 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 // chunkStep chunking：TextChunker 切分 + 中间产物落 kb_chunk_meta
 // （台账只存管理字段不存正文——spec §1 拍板；chunk 正文一份在向量库）
 func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
-	tc, err := chunker.NewTextChunker(job.Config.Chunker.ChunkSize, job.Config.Chunker.ChunkOverlap)
-	if err != nil {
-		return err
-	}
-	chunks, err := tc.ChunkDocuments(ctx, job.docs)
-	if err != nil {
-		return err
+	// 31.5b：WeKnora 切分器接线（chunking.Split；文档画像 → Tier 链 → 校验 →
+	// 回退），Excel 行列单块保护 + 面包屑进索引输入——与 ChunkService.Preview
+	// 共用 SplitDocText（预览所见 = 入库所得）
+	chunks := SplitDocText(job.docs, job.Config.Chunker)
+	// doc_id 兜底（metadata 缺失时按 job 归一）
+	for i := range chunks {
+		if chunks[i].DocID == "" {
+			chunks[i].DocID = job.DocID
+		}
 	}
 	for i := range chunks {
 		if chunks[i].ID == "" {

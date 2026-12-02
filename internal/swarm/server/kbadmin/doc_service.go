@@ -66,7 +66,7 @@ func (s *DocService) SetCancelFn(fn func(taskID string) bool) { s.cancelFn = fn 
 
 // SubmitParseTask 建解析任务：KB 存在校验 → hash 去重 → 建 kb_doc(pending) +
 // kb_task(pending) → 唤醒 worker（spec §3 数据流入口）
-func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int64, contentHash string) (*KBTask, *KBDoc, error) {
+func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int64, contentHash string, chunkerOverride *ChunkerConfig) (*KBTask, *KBDoc, error) {
 	if _, err := s.store.KB().Get(kbID); err != nil {
 		return nil, nil, ErrKBNotFound
 	}
@@ -90,7 +90,7 @@ func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int6
 	now := time.Now().Unix()
 	doc := &KBDoc{ID: uuid.NewString(), KBID: kbID, FileName: fileName,
 		ParseStatus: "pending", ContentHash: contentHash,
-		MetaJSON:       mustJSONString(map[string]any{"size": size, "final_path": finalPath}),
+		MetaJSON:       mustJSONString(metaWithChunker(size, finalPath, chunkerOverride)),
 		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}
 	if err := s.store.Doc().Create(doc); err != nil {
 		return nil, nil, err
@@ -311,7 +311,7 @@ func (s *DocService) ImportManual(kbID, fileName, content string, root string) (
 	}
 	sum := sha256.Sum256([]byte(content))
 	hash := hex.EncodeToString(sum[:])
-	return s.SubmitParseTask(kbID, filepath.Base(target), target, int64(len(content)), hash)
+	return s.SubmitParseTask(kbID, filepath.Base(target), target, int64(len(content)), hash, nil)
 }
 
 // ImportURL URL 导入（30.6c spec §1 拍板②方案 A）：net/http 拉取 → 落盘 →
@@ -337,7 +337,7 @@ func (s *DocService) ImportURL(kbID, rawURL string, root string) (*KBTask, *KBDo
 	}
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:])
-	return s.SubmitParseTask(kbID, name, target, int64(len(body)), hash)
+	return s.SubmitParseTask(kbID, name, target, int64(len(body)), hash, nil)
 }
 
 // docURLFetcher URL 抓取函数签名（注入缝）
@@ -371,4 +371,16 @@ var docURLFetcher docURLFetcherFunc = func(rawURL string) ([]byte, string, error
 		ext = ".html" // 缺省走 Web parser（13.14）
 	}
 	return body, ext, nil
+}
+
+// metaWithChunker 组装 doc.MetaJSON：final_path 之上叠加文档级切分器覆盖
+// （31.5b 反馈②：切分配置从库级下沉文档级；nil = 跟随 KB 配置）。
+func metaWithChunker(size int64, finalPath string, chunkerOverride *ChunkerConfig) map[string]any {
+	meta := map[string]any{"size": size, "final_path": finalPath}
+	if chunkerOverride != nil {
+		meta["chunker"] = map[string]any{
+			"type": chunkerOverride.Type, "chunk_size": chunkerOverride.ChunkSize, "chunk_overlap": chunkerOverride.ChunkOverlap,
+		}
+	}
+	return meta
 }

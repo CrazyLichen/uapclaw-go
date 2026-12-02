@@ -25,6 +25,10 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [topK, setTopK] = useState(5);
   const [scoreThreshold, setScoreThreshold] = useState('');
   const [useGeneratedQuestions, setUseGeneratedQuestions] = useState(false);
+  // 31.5b：rerank 请求级覆盖（31.5a 拍板 8 的撤销——rerank 从库配置迁移至检索
+  // 测试请求级；勾选并填齐三项即按覆盖执行，不填走 config.yaml 全局段）
+  const [rerankOn, setRerankOn] = useState(false);
+  const [rerank, setRerank] = useState({ base_url: '', model: '', api_key: '' });
   const [hits, setHits] = useState<KBSearchHit[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -42,6 +46,9 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
         top_k: topK,
         score_threshold: Number.isFinite(threshold) ? threshold : undefined,
         use_generated_questions: useGeneratedQuestions,
+        rerank: rerankOn && rerank.base_url && rerank.model && rerank.api_key
+          ? { base_url: rerank.base_url, model: rerank.model, api_key: rerank.api_key }
+          : undefined,
       });
       setHits(result);
     } catch (e) {
@@ -49,7 +56,7 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
     } finally {
       setLoading(false);
     }
-  }, [kbId, query, topK, scoreThreshold, useGeneratedQuestions]);
+  }, [kbId, query, topK, scoreThreshold, useGeneratedQuestions, rerankOn, rerank]);
 
   // handleOpenChunk 检索命中 → chunk 详情弹层（kb.chunk.list 全量过滤实现）
   const handleOpenChunk = useCallback(async (hit: KBSearchHit) => {
@@ -95,6 +102,21 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
               <input type="checkbox" data-testid="search-ugq" checked={useGeneratedQuestions} onChange={(e) => setUseGeneratedQuestions(e.target.checked)} />
               {t('knowledge.useGeneratedQuestionsPanel')}
             </label>
+            {/* 31.5b：rerank 请求级覆盖（勾选并填齐三项生效；留空走全局 config.yaml） */}
+            <label className="flex items-center gap-1 text-xs">
+              <input type="checkbox" data-testid="search-rerank-toggle" checked={rerankOn} onChange={(e) => setRerankOn(e.target.checked)} />
+              {t('knowledge.searchRerankOverride', { defaultValue: '启用 rerank 精排（本次覆盖）' })}
+            </label>
+            {rerankOn && (
+              <div className="flex flex-col gap-1 rounded border p-2 text-xs" data-testid="search-rerank-fields">
+                <input className="rounded border px-1 py-0.5" data-testid="search-rerank-model" placeholder={t('knowledge.wizard.rerankModel')}
+                  value={rerank.model} onChange={(e) => setRerank({ ...rerank, model: e.target.value })} />
+                <input className="rounded border px-1 py-0.5" data-testid="search-rerank-url" placeholder={t('knowledge.wizard.rerankBaseUrl')}
+                  value={rerank.base_url} onChange={(e) => setRerank({ ...rerank, base_url: e.target.value })} />
+                <input className="rounded border px-1 py-0.5" type="password" data-testid="search-rerank-key" placeholder={t('knowledge.wizard.rerankApiKey')}
+                  value={rerank.api_key} onChange={(e) => setRerank({ ...rerank, api_key: e.target.value })} />
+              </div>
+            )}
             <button
               type="button" className="search-panel__run rounded border px-3 py-1 text-sm" data-testid="search-run"
               disabled={loading} onClick={handleSearch}

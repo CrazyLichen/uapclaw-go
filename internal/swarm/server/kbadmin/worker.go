@@ -164,10 +164,14 @@ func (w *ParseWorker) runOne(taskID string) {
 	job := &ParseJob{TaskID: task.ID, DocID: doc.ID, KBID: task.KBID, KBType: kb.Type,
 		Config: ParseKBConfig(kb.ConfigJSON)}
 	var meta struct {
-		FinalPath string `json:"final_path"`
+		FinalPath string         `json:"final_path"`
+		Chunker   *ChunkerConfig `json:"chunker,omitempty"` // 文档级切分器覆盖（31.5b 反馈②）
 	}
 	_ = json.Unmarshal([]byte(doc.MetaJSON), &meta)
 	job.FilePath = meta.FinalPath
+	if meta.Chunker != nil {
+		job.Config.Chunker = *meta.Chunker
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancels.Store(taskID, cancel)

@@ -12,8 +12,9 @@ import (
 const (
 	// defaultMaxFileMB 默认单文件上限（MB）
 	defaultMaxFileMB = 50
-	// defaultChunkerType 默认切分器类型
-	defaultChunkerType = "text"
+	// defaultChunkerType 默认切分策略（31.5b WeKnora 对齐：auto=文档画像自适应，
+	// 合法值 auto/heading/heuristic/recursive/legacy；旧值 text/char 兼容映射 legacy）
+	defaultChunkerType = "auto"
 	// defaultChunkerChunkSize 默认块大小
 	defaultChunkerChunkSize = 500
 	// defaultChunkerChunkOverlap 默认块重叠

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"time"
 
 	"github.com/stretchr/testify/require"

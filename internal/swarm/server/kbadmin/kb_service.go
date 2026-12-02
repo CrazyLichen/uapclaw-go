@@ -172,6 +172,33 @@ func (f *RetrievalKBFactory) Config(kbID string) (KBConfig, bool) {
 // kb_info 行传入（factory 不读台账，保持单一职责）。
 // graph 类型走 GraphKnowledgeBase（chunks+triples 双索引检索，13.28 既有）。
 // 空 store（milvus collection 由 Indexer 侧建表）暂不支持检索测试——明确报错。
+// CreateKnowledgeBaseWithRerank 同 CreateKnowledgeBase，请求级 rerank 覆盖
+// （31.5b：rerank 从新建向导迁移至检索测试，nil = 走 KB config；KB 实例是
+// factory 缓存单例的旁路构造——rerank 属 KB 实例装配参数，不回写登记表）
+func (f *RetrievalKBFactory) CreateKnowledgeBaseWithRerank(ctx context.Context, kbID, kbType string, rerank *RerankConfig) (knowledgebase.KnowledgeBase, error) {
+	if rerank != nil {
+		f.mu.Lock()
+		saved := f.configs[kbID]
+		ok := false
+		if cfg, ok2 := f.configs[kbID]; ok2 {
+			ok = true
+			_ = cfg
+			overridden := cfg
+			overridden.Rerank = *rerank
+			f.configs[kbID] = overridden
+		}
+		f.mu.Unlock()
+		kb, err := f.CreateKnowledgeBase(ctx, kbID, kbType)
+		f.mu.Lock()
+		if ok {
+			f.configs[kbID] = saved
+		}
+		f.mu.Unlock()
+		return kb, err
+	}
+	return f.CreateKnowledgeBase(ctx, kbID, kbType)
+}
+
 func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType string) (knowledgebase.KnowledgeBase, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

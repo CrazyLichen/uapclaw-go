@@ -111,8 +111,12 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       await client.request('kb.file.upload_chunk', p);
     },
     // completeUpload kb.file.upload_complete → hash 校验后返回文件标识（触发解析挂点在 server 侧）
-    async completeUpload(uploadId: string): Promise<KBUploadedFile> {
-      const res = await client.request<{ file: KBUploadedFile }>('kb.file.upload_complete', { upload_id: uploadId });
+    async completeUpload(uploadId: string, chunker?: { type: string; chunk_size: number; chunk_overlap: number }): Promise<KBUploadedFile> {
+      // 31.5b 反馈②：chunker 文档级切分器覆盖（undefined = 跟随 KB 配置）
+      const res = await client.request<{ file: KBUploadedFile }>('kb.file.upload_complete', {
+        upload_id: uploadId,
+        ...(chunker ? { chunker } : {}),
+      });
       return res.file;
     },
     // cancelUpload kb.doc.cancel_upload → 清理临时分片
@@ -129,7 +133,7 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       return res.tasks ?? [];
     },
     // searchTest kb.search.test → 命中数组（相似度 + 召回来源徽标字段）
-    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean }): Promise<KBSearchHit[]> {
+    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean; rerank?: { base_url: string; model: string; api_key: string } }): Promise<KBSearchHit[]> {
       const res = await client.request<{ hits: KBSearchHit[] }>('kb.search.test', p);
       return res.hits ?? [];
     },

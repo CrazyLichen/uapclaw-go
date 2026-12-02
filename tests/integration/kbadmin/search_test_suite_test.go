@@ -118,10 +118,12 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	s.Require().True(resp.OK, "软失败不应报错: %v", resp.Payload)
 	s.Require().NotEmpty(resp.Payload["hits"].([]any))
 
-	// ④ 生成问题开关 + rerank 参数：接收不生效、响应结构不受影响
+	// ④ 生成问题开关 + rerank 请求级覆盖（31.5b：rerank 迁移至检索测试，
+	// 对象三项 = 生效覆盖；端点不可达不影响响应结构——rerank 失败软降级）
 	resp = s.wsRequest(conn, "req-s4", "kb.search.test", map[string]any{
 		"kb_id": "it-search-a", "query": "共享文本段落", "top_k": 5,
-		"use_generated_questions": false, "rerank": true,
+		"use_generated_questions": false,
+		"rerank": map[string]any{"base_url": "http://127.0.0.1:9", "model": "m", "api_key": "k"},
 	})
 	s.Require().True(resp.OK, "开关/rerank 参数应被接收: %v", resp.Payload)
 
