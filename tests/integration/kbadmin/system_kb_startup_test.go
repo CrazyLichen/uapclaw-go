@@ -7,6 +7,8 @@
 //
 // 跨子系统：swarm/server（AgentServer.Start 启动装配）+ swarm/server/kbadmin
 // （UpsertSystemKBs + KBService/DAO）+ core/retrieval（真实 collection 创建）。
+// suite 形态（双层审计文件级门禁要求 suite.Run 入口；2026-12-02 补齐，原直测
+// 函数语义一比一迁入，归属 883dc803a 引入）。
 package kbadmin
 
 import (
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
@@ -22,8 +25,25 @@ import (
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
 
-// TestSystemKBStartupAutoCreate Start 即建两系统库 + 二次启动幂等跳过。
-func TestSystemKBStartupAutoCreate(t *testing.T) {
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// SystemKBStartupSuite 系统库启动自动创建套件。
+type SystemKBStartupSuite struct {
+	suite.Suite
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// TestSystemKBStartupSuite suite.Run 入口。
+func TestSystemKBStartupSuite(t *testing.T) {
+	suite.Run(t, new(SystemKBStartupSuite))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// TestStartAutoCreateAndIdempotent Start 即建两系统库 + 二次启动幂等跳过。
+func (s *SystemKBStartupSuite) TestStartAutoCreateAndIdempotent() {
+	t := s.T()
 	t.Setenv(pathutil.EnvDataDir, t.TempDir())
 	pathutil.ResetCache()
 	server.ResetKBDomainForTest()
