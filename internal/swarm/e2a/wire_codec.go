@@ -173,7 +173,10 @@ func EncodeAgentResponseForWire(resp *schema.AgentResponse, responseID string, s
 		return fallbackWireUnaryFromLegacy(agentResponseToMap(resp), responseID, sequence, exc)
 	}
 
-	logger.Info(logComponent).
+	// Python 真源在外部 openjiuwen_protocol 包（本仓仅 re-export 别名，无法核对级别）。
+	// Go 由 Info 降 Debug：lifecycle watch 每 2s 轮询的 unary 响应都会打一条，
+	// 周期性刷屏且成功路径无定位价值（失败路径 Error 日志保留）。
+	logger.Debug(logComponent).
 		Str("request_id", rid).
 		Str("response_id", responseID).
 		Str("response_kind", e2a.ResponseKind).
