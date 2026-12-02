@@ -22,6 +22,10 @@ interface CreateError {
 // DocCreateMenuProps 下拉入参
 interface DocCreateMenuProps {
   kbId: string;
+  // 31.5b 反馈：label 按钮名（详情页合并上传/新建为单按钮，label="上传"）；缺省=「新建」
+  label?: string;
+  // onUpload 下拉首项「上传」回调（打开上传弹层；不传则不渲染该项）
+  onUpload?: () => void;
   // onImported 导入成功后刷新（父级 reload）
   onImported: () => void;
   // onImportUrl 合法 URL 回调（父级调 kbAdminApi.importUrl；失败抛出）
@@ -35,7 +39,7 @@ interface DocCreateMenuProps {
 // Pane 当前展开的子面板
 type Pane = null | 'url' | 'manual';
 
-export function DocCreateMenu({ onImported, onImportUrl, onImportManual, error }: DocCreateMenuProps) {
+export function DocCreateMenu({ label, onUpload, onImported, onImportUrl, onImportManual, error }: DocCreateMenuProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [pane, setPane] = useState<Pane>(null);
@@ -109,11 +113,16 @@ export function DocCreateMenu({ onImported, onImportUrl, onImportManual, error }
         data-testid="doc-create-toggle"
         onClick={() => { setOpen((v) => !v); setPane(null); setLocalError(null); }}
       >
-        {t('knowledge.docCreateNew')}
+        {label ?? t('knowledge.docCreateNew')}
         <ChevronDown size={15} aria-hidden="true" />
       </button>
       {open && pane === null && (
         <div className="dropdown-menu flex flex-col" role="menu" data-testid="doc-create-dropdown">
+          {onUpload && (
+            <button type="button" role="menuitem" className="dropdown-menu-item" data-testid="doc-create-upload-item" onClick={() => { setOpen(false); onUpload(); }}>
+              {t('knowledge.upload')}
+            </button>
+          )}
           <button type="button" role="menuitem" className="dropdown-menu-item" data-testid="doc-create-url-item" onClick={() => { setPane('url'); setLocalError(null); }}>
             {t('knowledge.importUrl')}
           </button>

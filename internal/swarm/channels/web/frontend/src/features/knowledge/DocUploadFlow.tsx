@@ -105,7 +105,8 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
             : <span className="text-sm">{t('knowledge.uploadPickerPlaceholder')}</span>}
         </div>
 
-        {error && <p className="text-xs text-red-500" data-testid="doc-upload-error">{error}</p>}
+        {/* 31.5b 反馈③：报错长文本限高滚动 + 断词换行，不撑爆弹层 */}
+        {error && <p className="max-h-24 overflow-y-auto break-all text-xs text-red-500" data-testid="doc-upload-error">{error}</p>}
 
         {pending && (
           <footer data-testid="doc-upload-confirm">

@@ -4,7 +4,7 @@
 // 数据加载 + kbTaskEventStore 订阅（实时刷新）+ 断线重连 kb.task.progress 兜底。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { History, RefreshCw, SquarePen, Upload } from 'lucide-react';
+import { History, RefreshCw, SquarePen } from 'lucide-react';
 import BackIcon from '../../assets/work-mode/arrow-left.svg?react';
 import MoreIcon from '../../assets/work-mode/more-rimless.svg?react';
 import {
@@ -288,19 +288,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
           tags={kb ? [kb.type === 'graph' ? t('knowledge.typeGraph') : t('knowledge.typeDocument')] : undefined}
           actions={
             <div className="flex items-center gap-2 flex-shrink-0">
-              <DocCreateMenu kbId={kbId} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
-              {/* 上传：对齐专家详情胶囊按钮（去试试同款 32px 圆角胶囊视觉与交互） */}
-              <button
-                type="button"
-                className="flex items-center justify-center rounded-[16px] text-sm text-control-emphasis bg-card border border-control-emphasis hover:bg-secondary/30 whitespace-nowrap"
-                style={{ height: '32px', padding: '0 24px' }}
-                data-testid="kb-detail-upload"
-                onClick={() => setUploadOpen(true)}
-              >
-                <Upload size={14} className="mr-1" aria-hidden="true" />
-                {t('knowledge.upload')}
-              </button>
-              {/* 删除：对齐专家详情"更多"菜单方式（MoreIcon + dropdown-menu），不再平铺按钮 */}
+              {/* 删除：专家详情同款 MoreIcon 更多菜单，置于上传按钮左侧（31.5b 反馈②） */}
               <div className="relative">
                 <button
                   type="button"
@@ -328,6 +316,9 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                   </>
                 ) : null}
               </div>
+              {/* 上传/新建合并为单按钮（31.5b 反馈①）：新建下拉同款主色胶囊，按钮名「上传」，
+                  下拉项 = 上传（弹层）/ 导入网页 / 手写 Markdown */}
+              <DocCreateMenu kbId={kbId} label={t('knowledge.upload')} onUpload={() => setUploadOpen(true)} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
             </div>
           }
         />

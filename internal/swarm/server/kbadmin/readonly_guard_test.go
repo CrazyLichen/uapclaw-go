@@ -59,7 +59,8 @@ func TestHandleKBRequest_Readonly库级护栏(t *testing.T) {
 		require.Equal(t, ErrCodeKBReadonly, kbRespErrCode(t, resp), string(c.method))
 	}
 
-	// 放行清单：get/list/statistics/document 查看类（只要不因护栏拒绝即可）
+	// 放行清单：get/list/statistics/document 查看类 + 库内文档操作（31.5b 反馈：
+	// 业务库 readonly 只锁库级写，上传/导入/重解析等文档操作放行）
 	allowCases := []struct {
 		method schema.ReqMethod
 		params map[string]any
@@ -67,6 +68,9 @@ func TestHandleKBRequest_Readonly库级护栏(t *testing.T) {
 		{schema.ReqMethodKBKBGet, map[string]any{"id": id}},
 		{schema.ReqMethodKBKBList, nil},
 		{schema.ReqMethodKBDocList, map[string]any{"kb_id": id}},
+		{schema.ReqMethodKBDocUpload, map[string]any{"kb_id": id, "file_name": "a.txt", "size": 1, "file_hash": "h"}},
+		{schema.ReqMethodKBDocImportManual, map[string]any{"kb_id": id, "text": "x"}},
+		{schema.ReqMethodKBDocReparse, map[string]any{"kb_id": id, "doc_id": "d1"}},
 	}
 	for _, c := range allowCases {
 		req := &schema.AgentRequest{ReqMethod: c.method, Params: mustParams(t, c.params)}

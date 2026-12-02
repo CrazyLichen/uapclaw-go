@@ -218,7 +218,9 @@ func guardLockedKB(domain *Domain, request *schema.AgentRequest) (*schema.AgentR
 	if kb.Sealed && level == 2 {
 		return errorResponse(request, "系统知识库已封存（历史工单库），禁止文档写操作", ErrCodeKBSealed), true
 	}
-	if kb.Readonly {
+	// 31.5b 反馈：readonly 只锁库级写（level 1）；库内文档/分块操作（level 2）放行——
+	// 问题诊断业务库形态 = 允许上传/导入/重解析，仅禁库管理操作（历史工单库 readonly+sealed 全锁不受影响）
+	if kb.Readonly && level == 1 {
 		return errorResponse(request, "系统知识库为只读，禁止该操作", ErrCodeKBReadonly), true
 	}
 	return nil, false

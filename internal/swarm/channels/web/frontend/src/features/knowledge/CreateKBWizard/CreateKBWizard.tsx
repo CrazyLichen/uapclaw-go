@@ -289,15 +289,21 @@ export function CreateKBWizard({ open, onClose, onCreated }: CreateKBWizardProps
                     30.10 反馈③：相邻块重叠尾部高亮（与下一块开头重复的部分） */}
                 <ul className="mt-2 max-h-60 overflow-y-auto text-xs" data-testid="kb-wizard-preview-chunks">
                   {previewChunks.map((c, i) => {
-                    const overlapLen = i < previewChunks.length - 1
+                    // 31.5b 反馈⑤：相邻块重叠可视化双向标注——块尾与下一块开头重复的部分：
+                    // 尾部黄色（与下一块开头重复），非首块的头部蓝色（与上一块尾部重复）
+                    const tailLen = i < previewChunks.length - 1
                       ? Math.min(chunker.chunk_overlap, c.text.length)
                       : 0;
-                    const head = overlapLen > 0 ? c.text.slice(0, c.text.length - overlapLen) : c.text;
-                    const tail = overlapLen > 0 ? c.text.slice(c.text.length - overlapLen) : '';
+                    const headLen = i > 0 ? Math.min(chunker.chunk_overlap, c.text.length) : 0;
+                    const midStart = Math.min(headLen, c.text.length - tailLen);
+                    const head = c.text.slice(0, headLen);
+                    const mid = c.text.slice(midStart, c.text.length - tailLen);
+                    const tail = c.text.slice(c.text.length - tailLen);
                     return (
                       <li key={c.id} className="mb-1.5 rounded border bg-neutral-50 p-1.5 dark:bg-neutral-800">
                         <span className="mr-2 font-medium opacity-70">{t('knowledge.wizard.chunkIndex', { index: i + 1, length: c.text.length })}</span>
-                        <span className="opacity-80">{head}</span>
+                        {head && <span className="bg-blue-200 text-blue-900 dark:bg-blue-800/50 dark:text-blue-100">{head}</span>}
+                        <span className="opacity-80">{mid}</span>
                         {tail && <span className="bg-yellow-200 text-amber-900 dark:bg-yellow-700/50 dark:text-amber-100">{tail}</span>}
                       </li>
                     );
