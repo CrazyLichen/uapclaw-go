@@ -237,17 +237,13 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
     const ext = docExt(doc);
     const isText = PREVIEWABLE_EXTS.includes(ext);
     const isImage = isPreviewableImagePath(doc.file_name || '');
-    if (!isText && !isImage) {
-      // 不可预览格式：内容留空（FilePreviewContent 走"下载查看"路径）
-      setDocPreviewStatus('success');
-      return;
-    }
+    // 全类型统一取 blob URL：图片走图片预览，其余格式供 FilePreviewContent 下载兜底
     setDocPreviewStatus('loading');
     const filePath = doc.final_path || doc.file_name;
     getDocBlobUrl(filePath)
       .then((url) => {
         setDocPreviewUrl(url);
-        if (!isImage) {
+        if (isText) {
           // 文本类：从同一 blob 解码 UTF-8 文本（getDocBlobUrl 已缓存，无二次拉取）
           return blobTextOf(url).then((text) => setDocPreviewText(text));
         }
@@ -405,6 +401,9 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                   status={docsLoading ? 'loading' : 'success'}
                   selectedPath={selectedDocId}
                   onSelectFile={selectDoc}
+                  // 31.5b 反馈：不可预览文档（图片解析中/二进制等）也可选中——
+                  // 预览工具栏（重解析/删除/分块管理）挂在选中文档上，禁选=无法管理
+                  allowUnsupportedSelection
                   onRetry={() => void reload()}
                   labels={{
                     loading: t('common.loading'),
