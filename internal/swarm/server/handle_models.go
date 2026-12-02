@@ -16,6 +16,7 @@ import (
 
 	modelcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	rt "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 )
 
@@ -144,9 +145,22 @@ func (s *AgentServer) HandleModelsUpsert(ctx context.Context, request *schema.Ag
 
 // reloadAgentsAfterModelsChange 模型变更后的配置重载（Python _apply_models_change 等价）。
 // Python: config_panel/models_handlers.py _apply_models_change(on_config_saved, agent_client, changed_keys)。
+// models.* 变更映射 model scope（models_handlers.py:970-985 _models_reload_options），
+// agent_ws_server.py:12912-12921 据此 should_refresh_image_modality → 重置并重探图像模态缓存
+// （supports_vision 声明条目预填缓存，存量 agent 下一轮判定立即生效，无需重启）。
 // 重载失败不回滚写入，仅反映在 applied_without_restart=false（前端提示需重启）。
 func (s *AgentServer) reloadAgentsAfterModelsChange(ctx context.Context) bool {
-	if err := s.reloadAgentsConfig(ctx); err != nil {
+	// Python: "model" in reload_scopes → schedule_image_modality_warmup(reset=True)
+	s.scheduleImageModalityWarmup("model config change", true)
+	if s.agentManager == nil || s.config == nil {
+		return false
+	}
+	configData, err := s.config.Load()
+	if err != nil {
+		return false
+	}
+	opts := rt.ReloadOptions{ReloadScopes: []string{"model"}}
+	if err := s.agentManager.ReloadAgentsConfig(ctx, configData, nil, opts); err != nil {
 		return false
 	}
 	return true
