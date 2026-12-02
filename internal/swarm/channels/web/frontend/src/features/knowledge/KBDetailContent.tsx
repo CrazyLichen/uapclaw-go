@@ -4,7 +4,7 @@
 // 数据加载 + kbTaskEventStore 订阅（实时刷新）+ 断线重连 kb.task.progress 兜底。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { History, RefreshCw, SquarePen } from 'lucide-react';
+import { History, RefreshCw, SquarePen, Trash2 } from 'lucide-react';
 import BackIcon from '../../assets/work-mode/arrow-left.svg?react';
 import MoreIcon from '../../assets/work-mode/more-rimless.svg?react';
 import {
@@ -20,7 +20,7 @@ import { DocCreateMenu } from './DocCreateMenu';
 import { DocManageDrawer } from './DocManageDrawer';
 import { SearchTestPanel } from './SearchTestPanel';
 import { kbTaskEventStore } from './taskEventStore';
-import { getDocBlobUrl } from './docDownload';
+import { getDocBlobUrl, revokeDocBlobUrl } from './docDownload';
 
 // KBConfigView config_json 展示视图（缺段回退"未配置"）
 interface KBConfigView {
@@ -146,6 +146,10 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
   const [docPreviewStatus, setDocPreviewStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   // 31.5b 反馈：文档管理抽屉（分块编辑/版本回滚等），对齐连接器选择抽屉形态
   const [manageDocId, setManageDocId] = useState<string | null>(null);
+  // 31.5b 反馈：删除文档二次确认（向量库→台账，成功后清除选中并刷新）
+  const [deleteDocConfirm, setDeleteDocConfirm] = useState<KBDocItem | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState(false);
+  const [deleteDocError, setDeleteDocError] = useState('');
 
   const reload = useCallback(async () => {
     setDocsLoading(true);
@@ -260,6 +264,30 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
       setError(e instanceof Error ? e.message : String(e));
     }
   }, [selectedDoc, reload]);
+
+  // handleDeleteDocConfirmed 确认后删除文档（kb.doc.delete：向量库先删→台账后删），
+  // 成功清除预览选中并刷新文档树
+  const handleDeleteDocConfirmed = useCallback(async () => {
+    if (!deleteDocConfirm) return;
+    setDeletingDoc(true);
+    setDeleteDocError('');
+    try {
+      await kbAdminApi.deleteDoc(deleteDocConfirm.id);
+      if (deleteDocConfirm.final_path) revokeDocBlobUrl(deleteDocConfirm.final_path);
+      if (selectedDocId === deleteDocConfirm.id) {
+        setSelectedDocId(null);
+        setDocPreviewText(null);
+        setDocPreviewUrl(null);
+        setDocPreviewStatus('idle');
+      }
+      setDeleteDocConfirm(null);
+      setDeletingDoc(false);
+      await reload();
+    } catch (e) {
+      setDeletingDoc(false);
+      setDeleteDocError(e instanceof Error ? e.message : String(e));
+    }
+  }, [deleteDocConfirm, selectedDocId, reload]);
   const docPreviewFile: FilePreviewContentFile | null = useMemo(() => {
     if (!selectedDoc) return null;
     // 切换加载中沿用上一次内容占位，避免预览面板高度塌缩（对齐技能详情行为）
@@ -421,6 +449,17 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                         >
                           <History size={14} />
                         </button>
+                        {/* 31.5b 反馈：删除文档入口（二次确认后 kb.doc.delete，向量库→台账） */}
+                        <button
+                          type="button"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-danger"
+                          title={t('knowledge.docDelete', { defaultValue: '删除文档' })}
+                          aria-label={t('knowledge.docDelete', { defaultValue: '删除文档' })}
+                          data-testid="kb-doc-preview-delete"
+                          onClick={() => setDeleteDocConfirm(selectedDoc)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
                       </div>
                     </div>
                   )}
@@ -469,6 +508,33 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
           onChanged={() => void reload()}
         />
       )}
+      {/* 31.5b：删除文档二次确认 */}
+      <Dialog
+        open={deleteDocConfirm !== null}
+        titleId="kb-doc-delete-title"
+        onCancel={() => setDeleteDocConfirm(null)}
+        onBackdropClick={() => setDeleteDocConfirm(null)}
+      >
+        {deleteDocConfirm && (
+          <div className="flex w-[420px] flex-col gap-3 p-4" data-testid="kb-doc-delete-dialog">
+            <h3 id="kb-doc-delete-title" className="text-base font-semibold text-text">
+              {t('knowledge.docDelete', { defaultValue: '删除文档' })}
+            </h3>
+            <span className="text-sm">
+              {t('knowledge.docDeleteConfirm', { name: deleteDocConfirm.file_name, defaultValue: '确认删除文档「{{name}}」？将同时删除其全部分块与向量索引。' })}
+            </span>
+            {deleteDocError && <span className="text-xs text-red-500" data-testid="kb-doc-delete-error">{deleteDocError}</span>}
+            <div className="flex justify-end gap-2">
+              <Button size="sm" disabled={deletingDoc} onClick={() => setDeleteDocConfirm(null)}>
+                {t('knowledge.uploadCancel')}
+              </Button>
+              <Button size="sm" variant="danger" loading={deletingDoc} data-testid="kb-doc-delete-confirm" onClick={() => void handleDeleteDocConfirmed()}>
+                {t('knowledge.docDelete', { defaultValue: '删除文档' })}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
       {/* 30.10：删除库二次确认 */}
       <Dialog
         open={deleteConfirm}
