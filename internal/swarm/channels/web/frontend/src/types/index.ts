@@ -150,15 +150,10 @@ export interface ModelEntry {
   reasoning_level?: string;
   context_window_tokens?: number;
   /**
-   * 输入上限（token）：该模型可接受的输入量，用作上下文窗口分母；0 表示未配置。
-   * 持久化位置为模型条目的 model_client_config.max_input_tokens。
+   * 原生图片输入能力声明：该模型的接口是否接受图片字节（base64 data URI）。
+   * 持久化位置为模型条目的 model_client_config.supports_vision；缺省视为不支持。
    */
-  max_input_tokens?: number;
-  /**
-   * 输出上限（token）：作为请求 max_tokens 的默认值；0 表示不限制。
-   * 持久化位置为模型条目的 model_client_config.max_output_tokens。
-   */
-  max_output_tokens?: number;
+  supports_vision?: boolean;
   /** 同 model_name 组内的默认勾选标识 */
   is_default?: boolean;
   /** 可选别名，用于快捷切换模型（如 "gpt" → "gpt-4o"） */

@@ -537,20 +537,11 @@ export function ModelDialog({
     ),
   });
   formItems.push({
-    name: 'max_input_tokens',
-    label: t('settingsPanel.models.maxInputTokens'),
-    component: 'input',
-    placeholder: t('settingsPanel.models.maxInputTokensPlaceholder'),
-    helpTips: t('settingsPanel.models.maxInputTokensHint'),
-    onChange: invalidateConnectionState,
-  });
-  formItems.push({
-    name: 'max_output_tokens',
-    label: t('settingsPanel.models.maxOutputTokens'),
-    component: 'input',
-    placeholder: t('settingsPanel.models.maxOutputTokensPlaceholder'),
-    helpTips: t('settingsPanel.models.maxOutputTokensHint'),
-    onChange: invalidateConnectionState,
+    name: 'supports_vision',
+    label: t('settingsPanel.models.supportsVision'),
+    component: 'switch',
+    switchLabel: t('settingsPanel.models.supportsVisionSwitch'),
+    helpTips: t('settingsPanel.models.supportsVisionHint'),
   });
   if (reasoning && reasoning.options.length > 0) {
     formItems.push({
@@ -645,8 +636,6 @@ export function ModelDialog({
             api_base: [{ validator: () => errors.api_base }],
             reasoning_level: [{ validator: () => errors.reasoning_level }],
             context_window_tokens: [{ validator: () => errors.context_window_tokens }],
-            max_input_tokens: [{ validator: () => errors.max_input_tokens }],
-            max_output_tokens: [{ validator: () => errors.max_output_tokens }],
           }}
           items={formItems}
         />

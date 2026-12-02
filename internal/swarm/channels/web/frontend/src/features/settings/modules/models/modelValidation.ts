@@ -4,7 +4,6 @@ import { CUSTOM_VENDOR_SELECTION, OPENAI_ACCOUNT_SELECTION, findVendorPreset, ty
 import { getEditableModels } from './modelListOperations';
 import { getModelDisplayName } from './modelPresentation';
 import { isReasoningLevelSupported, resolveModelReasoning } from './modelReasoning';
-import { parseTokenLimitDraft } from './tokenLimits';
 
 export type ModelDraftErrors = Partial<Record<keyof ModelDraft, string>>;
 
@@ -52,13 +51,6 @@ export function validateModelDraft(
   const apiKey = value.api_key.trim();
   if (parseContextWindowTokens(value.context_window_tokens) === null) {
     errors.context_window_tokens = t('settingsPanel.models.validation.contextWindowInvalid');
-  }
-  // token 上限：空串 = 未配置；非负整数之外一律报错（对齐 Go 后端 config_apply 校验）
-  if (parseTokenLimitDraft(value.max_input_tokens) === null) {
-    errors.max_input_tokens = t('settingsPanel.models.validation.tokenLimitInvalid');
-  }
-  if (parseTokenLimitDraft(value.max_output_tokens) === null) {
-    errors.max_output_tokens = t('settingsPanel.models.validation.tokenLimitInvalid');
   }
   const account = value.vendor_selection === OPENAI_ACCOUNT_SELECTION;
   const preset = findVendorPreset(catalog, value.vendor_selection);
