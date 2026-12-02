@@ -126,6 +126,11 @@ type ChunkerConfig struct {
 	ChunkSize int `json:"chunk_size"`
 	// ChunkOverlap 块重叠
 	ChunkOverlap int `json:"chunk_overlap"`
+	// EnableParentChild 父子分块开关（31.5c：子块检索、父块回答——WeKnora
+	// enable_parent_child 对齐；子块大小=ChunkSize，父块=ParentChunkSize）
+	EnableParentChild bool `json:"enable_parent_child"`
+	// ParentChunkSize 父块大小（0=4096 对齐 WeKnora 默认）
+	ParentChunkSize int `json:"parent_chunk_size,omitempty"`
 }
 
 // EmbeddingEndpointConfig embedding 服务端点配置
@@ -182,6 +187,11 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	}
 	if parsed.Chunker.ChunkSize > 0 {
 		cfg.Chunker.ChunkSize = parsed.Chunker.ChunkSize
+	}
+	// 31.5c：父子分块开关/父块大小（显式配置才生效；false 缺省=关闭）
+	cfg.Chunker.EnableParentChild = parsed.Chunker.EnableParentChild
+	if parsed.Chunker.ParentChunkSize > 0 {
+		cfg.Chunker.ParentChunkSize = parsed.Chunker.ParentChunkSize
 	}
 	if parsed.Chunker.ChunkOverlap > 0 {
 		cfg.Chunker.ChunkOverlap = parsed.Chunker.ChunkOverlap

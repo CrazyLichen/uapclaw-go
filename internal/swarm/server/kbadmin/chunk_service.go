@@ -194,6 +194,15 @@ func (s *ChunkService) Delete(ctx context.Context, chunkID string) error {
 	if err != nil {
 		return err
 	}
+	// 31.5c：父块不进向量索引——跳过向量删除直接删台账
+	if meta.ChunkType == "parent" {
+		if err := s.store.Chunk().DeleteMeta(chunkID); err != nil {
+			return err
+		}
+		logger.Info(logComponent).Str("chunk_id", chunkID).Str("kb_id", meta.KBID).
+			Msg("kb parent chunk deleted")
+		return nil
+	}
 	editor, _, err := s.chunkEditor(ctx, meta.KBID)
 	if err != nil {
 		return err
@@ -239,6 +248,12 @@ func (s *ChunkService) List(ctx context.Context, kbID, docID string, offset, lim
 	out := make([]ChunkListItem, 0, len(metas))
 	for i := range metas {
 		item := ChunkListItem{KBChunkMeta: metas[i]}
+		// 31.5c：父块不进向量索引——正文直读台账 Content（跳过向量回查）
+		if metas[i].ChunkType == "parent" {
+			item.Text = metas[i].Content
+			out = append(out, item)
+			continue
+		}
 		ch, err := editor.GetChunk(ctx, chunkIndexName(kbID), metas[i].ID)
 		switch {
 		case err == nil:

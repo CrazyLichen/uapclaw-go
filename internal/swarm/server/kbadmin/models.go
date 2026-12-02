@@ -96,6 +96,15 @@ type KBChunkMeta struct {
 	LocatorsJSON string `gorm:"type:text" json:"locators_json"`
 	// QuestionsJSON 生成问题列表及 embedding 存储状态（30.4 回填）
 	QuestionsJSON string `gorm:"type:text" json:"questions_json"`
+	// ParentChunkID 父块标识（31.5c 父子分块：子块指向父块；父块为空）
+	ParentChunkID string `gorm:"index;size:64" json:"parent_chunk_id,omitempty"`
+	// PreChunkID 前一父块（父块链表，检索回捞上下文扩展用）
+	PreChunkID string `gorm:"size:64" json:"pre_chunk_id,omitempty"`
+	// NextChunkID 后一父块（父块链表）
+	NextChunkID string `gorm:"size:64" json:"next_chunk_id,omitempty"`
+	// Content 父块正文（31.5c：父块不进向量索引，正文落台账供检索回捞；
+	// 子块为空——正文一份在向量库）
+	Content string `gorm:"type:text" json:"content,omitempty"`
 }
 
 // TableName 表名

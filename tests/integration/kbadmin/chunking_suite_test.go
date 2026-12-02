@@ -308,3 +308,64 @@ func (s *KBChunkingSuite) TestChunking_真实pdf无结构回落() {
 	}
 	s.Require().Greater(withPDFAnchor, 0, "pdf 块应携带页锚 locator")
 }
+
+// TestChunking_父子分块回捞 真实链：enable_parent_child KB 上传长 md →
+// chunk.list 父块（chunk_type=parent、content 落台账）+ 子块（parent_chunk_id
+// 装配、数量>父块）→ kb.search.test 命中子块后正文回捞父块（大窗口回答）。
+func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	resp := s.wsRequest(conn, "ck-pc-create", "kb.kb.create", map[string]any{
+		"id": "it-ck-pc", "name": "父子分块验证库", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"},"chunker":{"type":"auto","chunk_size":200,"enable_parent_child":true,"parent_chunk_size":1200}}`, s.embedURL),
+	})
+	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
+
+	var b strings.Builder
+	for i := 1; i <= 4; i++ {
+		fmt.Fprintf(&b, "## 父子分块章节%d 运维要点\n", i)
+		body := "本节说明第" + fmt.Sprint(i) + "号采集器在运维场景的定位要点。"
+		for rep := 0; rep < 30; rep++ {
+			fmt.Fprint(&b, body)
+		}
+		fmt.Fprint(&b, "\n")
+	}
+	docID := s.uploadAndAwait(conn, "ck-pc", "it-ck-pc", "parent_child.md", b.String(), nil)
+	chunks := s.listChunks(conn, "ck-pc-list", "it-ck-pc", docID)
+	s.Require().NotEmpty(chunks)
+
+	parents := 0
+	children := 0
+	for _, c := range chunks {
+		ct, _ := c["chunk_type"].(string)
+		if ct == "parent" {
+			parents++
+			content, _ := c["content"].(string)
+			s.Require().NotEmpty(content, "父块正文应落台账 Content")
+			pid, _ := c["parent_chunk_id"].(string)
+			s.Require().Empty(pid, "父块不应携带 parent_chunk_id")
+			continue
+		}
+		children++
+		pid, _ := c["parent_chunk_id"].(string)
+		s.Require().NotEmpty(pid, "子块应装配 parent_chunk_id")
+	}
+	s.Require().Greater(parents, 0, "应存在父块")
+	s.Require().Greater(children, parents, "子块数应多于父块数: %d/%d", children, parents)
+
+	// 检索回捞：命中子块 → 正文为父块内容（窗口 > 子块 chunk_size 200）
+	search := s.wsRequest(conn, "ck-pc-search", "kb.search.test", map[string]any{
+		"kb_id": "it-ck-pc", "query": "采集器 运维要点", "top_k": 5,
+	})
+	s.Require().True(search.OK, "检索应成功: %v", search.Payload)
+	hits, _ := search.Payload["hits"].([]any)
+	s.Require().NotEmpty(hits)
+	first := hits[0].(map[string]any)
+	text, _ := first["text"].(string)
+	s.Require().Greater(len([]rune(text)), 200, "命中正文应为父块内容（>子块窗口 200）: len=%d", len([]rune(text)))
+	meta, _ := first["metadata"].(map[string]any)
+	s.Require().NotNil(meta)
+	_, hasParent := meta["parent_chunk_id"]
+	s.Require().True(hasParent, "命中 metadata 应携带 parent_chunk_id: %v", meta)
+}

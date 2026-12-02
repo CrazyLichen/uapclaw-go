@@ -61,13 +61,15 @@ func SplitDocText(docs []reranker.Document, cfg ChunkerConfig) []common.TextChun
 					locs = append(locs, chunker.MapCharRangeLocator(start, end, docText))
 				}
 			}
-			chunks = append(chunks, newWeknoraChunk(doc.Text, doc, locs...))
+			chunks = append(chunks, newWeknoraChunk(doc.Text, doc, 0, 1, locs...))
 			continue
 		}
 		// WeKnora Split：文档画像 → Tier 链（heading/heuristic/legacy）→ 校验 → 回退；
 		// 面包屑 ContextHeader 只入 metadata（不拼正文——保 chunkRange 精确子串定位；
 		// embedding 前缀增强挂后续批，spec 偏差登记）
-		for _, c := range chunking.Split(docText, splitterCfg) {
+		subs := chunking.Split(docText, splitterCfg)
+		nSubs := len(subs)
+		for i, c := range subs {
 			cursor := 0
 			var locs []sourceloc.SourceLocator
 			if start, end, ok := chunker.ChunkRange(docText, c.Content, &cursor); ok {
@@ -78,7 +80,7 @@ func SplitDocText(docs []reranker.Document, cfg ChunkerConfig) []common.TextChun
 			} else if sm != nil {
 				logger.Warn(logComponent).Msg("chunk_locator_miss (weknora split)")
 			}
-			chunk := newWeknoraChunk(c.Content, doc, locs...)
+			chunk := newWeknoraChunk(c.Content, doc, i, nSubs, locs...)
 			if c.ContextHeader != "" {
 				chunk.Metadata["context_header"] = c.ContextHeader
 			}
@@ -88,16 +90,49 @@ func SplitDocText(docs []reranker.Document, cfg ChunkerConfig) []common.TextChun
 	return chunks
 }
 
+// SplitDocParentChild 父子两级切分统一入口（31.5c：WeKnora enable_parent_child
+// 对齐——父块 4096 提供大窗口、子块 ChunkSize 做检索匹配；父块不进向量索引，
+// 正文随台账回捞；子块 Seq 全文档连续，ParentChunkID 由 chunkStep 装配）。
+// 返回（父块, 子块）：父块 Content=正文；子块仍为精确原文子串（定位不丢）。
+func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.TextChunk, []common.TextChunk) {
+	base := chunking.SplitterConfig{
+		ChunkSize:    cfg.ChunkSize,
+		ChunkOverlap: cfg.ChunkOverlap,
+		Strategy:     WeknoraStrategy(cfg.Type),
+	}
+	parentCfg, childCfg := chunking.DeriveParentChildConfigs(base, cfg.ParentChunkSize, cfg.ChunkSize)
+	parents := make([]common.TextChunk, 0)
+	children := make([]common.TextChunk, 0)
+	for _, doc := range docs {
+		result := chunking.SplitParentChild(doc.Text, parentCfg, childCfg)
+		docParents := make([]common.TextChunk, 0, len(result.Parents))
+		for _, pc := range result.Parents {
+			p := newWeknoraChunk(pc.Content, doc, 0, len(result.Parents))
+			p.Metadata["chunk_type"] = "parent"
+			docParents = append(docParents, p)
+		}
+		parents = append(parents, docParents...)
+		for _, cc := range result.Children {
+			c := newWeknoraChunk(cc.Content, doc, cc.Seq, len(result.Children))
+			if cc.ContextHeader != "" {
+				c.Metadata["context_header"] = cc.ContextHeader
+			}
+			// ParentChunkID 经 metadata 暂存索引（chunkStep 用 docParents 下标装配）
+			c.Metadata["_parent_index"] = cc.ParentIndex
+			children = append(children, c)
+		}
+	}
+	return parents, children
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // newWeknoraChunk 构造 TextChunk（ID 新生成；locator 由调用方可选提供）。
-func newWeknoraChunk(text string, doc reranker.Document, locators ...sourceloc.SourceLocator) common.TextChunk {
-	meta := map[string]any{"kind": "text"}
-	for k, v := range doc.Metadata {
-		if _, exists := meta[k]; !exists {
-			meta[k] = v
-		}
-	}
+func newWeknoraChunk(text string, doc reranker.Document, chunkIndex, totalChunks int, locators ...sourceloc.SourceLocator) common.TextChunk {
+	// 31.5c：chunk_id 三键经 chunker.MergeChunkMetadata（检索 enabled 过滤与
+	// 父子回捞依赖此键——31.5b 曾漏装，导出包装后补齐）
+	meta := chunker.MergeChunkMetadata(doc.Metadata, chunkIndex, totalChunks, "")
+	meta["kind"] = "text"
 	return common.TextChunk{
 		ID:             uuid.NewString(),
 		Text:           text,

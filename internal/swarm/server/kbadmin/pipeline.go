@@ -34,6 +34,8 @@ type ParseJob struct {
 	Config KBConfig
 	// docName 文档名（enhance 问题生成 prompt 用；runOne 从 doc.FileName 填入）
 	docName string
+	// parents 父块（31.5c：父子分块时落台账不进索引；单级切分为空）
+	parents []common.TextChunk
 
 	// docs parsing 中间产物
 	docs []reranker.Document
@@ -129,27 +131,62 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 // chunkStep chunking：TextChunker 切分 + 中间产物落 kb_chunk_meta
 // （台账只存管理字段不存正文——spec §1 拍板；chunk 正文一份在向量库）
 func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
-	// 31.5b：WeKnora 切分器接线（chunking.Split；文档画像 → Tier 链 → 校验 →
-	// 回退），Excel 行列单块保护 + 面包屑进索引输入——与 ChunkService.Preview
-	// 共用 SplitDocText（预览所见 = 入库所得）
-	chunks := SplitDocText(job.docs, job.Config.Chunker)
+	var chunks []common.TextChunk
+	var parents []common.TextChunk
+	if job.Config.Chunker.EnableParentChild {
+		// 31.5c：父子分块——父块落台账（不进向量），子块进索引
+		parents, chunks = SplitDocParentChild(job.docs, job.Config.Chunker)
+	} else {
+		// 31.5b：WeKnora 切分器接线（chunking.Split；文档画像 → Tier 链 → 校验 →
+		// 回退），Excel 行列单块保护——与 ChunkService.Preview 共用 SplitDocText
+		chunks = SplitDocText(job.docs, job.Config.Chunker)
+	}
 	// doc_id 兜底（metadata 缺失时按 job 归一）
 	for i := range chunks {
 		if chunks[i].DocID == "" {
 			chunks[i].DocID = job.DocID
 		}
 	}
-	for i := range chunks {
-		if chunks[i].ID == "" {
-			chunks[i].ID = uuid.NewString()
+	// 31.5c：父块先落 ID 并建链表（子块 ParentChunkID 装配依赖）
+	parentIDs := make([]string, len(parents))
+	for i := range parents {
+		parentIDs[i] = uuid.NewString()
+		meta := &KBChunkMeta{ID: parentIDs[i], DocID: job.DocID, KBID: job.KBID,
+			ChunkType: "parent", Enabled: true, Revision: 1,
+			Content: parents[i].Text}
+		// 父块链表（文档级顺序）
+		if i > 0 {
+			meta.PreChunkID = parentIDs[i-1]
 		}
-		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,
-			ChunkType: "text", Enabled: true, Revision: 1,
-			LocatorsJSON: marshalLocators(chunks[i].SourceLocators)}
+		if i+1 < len(parents) {
+			meta.NextChunkID = parentIDs[i+1]
+		}
 		if err := env.store.Chunk().CreateMeta(meta); err != nil {
 			return err
 		}
 	}
+	for i := range chunks {
+		if chunks[i].ID == "" {
+			chunks[i].ID = uuid.NewString()
+		}
+		// 31.5c：chunk_id 键回填（检索命中 enabled 过滤与父子回捞依赖此键）
+		chunks[i].Metadata["chunk_id"] = chunks[i].ID
+		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,
+			ChunkType: "text", Enabled: true, Revision: 1,
+			LocatorsJSON: marshalLocators(chunks[i].SourceLocators)}
+		// 父子装配：metadata _parent_index → 父块 ID
+		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx < len(parentIDs) {
+			meta.ParentChunkID = parentIDs[idx]
+		}
+		if err := env.store.Chunk().CreateMeta(meta); err != nil {
+			return err
+		}
+	}
+	// 清理装配辅助键（不进向量 metadata）
+	for i := range chunks {
+		delete(chunks[i].Metadata, "_parent_index")
+	}
+	job.parents = parents
 	job.chunks = chunks
 	return nil
 }
