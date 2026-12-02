@@ -113,7 +113,8 @@ export function KnowledgePage() {
     // 30.10：列表数据直接传入（标题/配置即时渲染，不再回退显示内部 id）
     const detailKB = (kbs ?? []).find((k) => k.id === detailKBId) ?? null;
     return (
-      <div className="knowledge-detail flex flex-1 flex-col min-h-0" data-testid="knowledge-detail">
+      // 31.5b 反馈④：加 page-content 类——与新建页同款 32px 顶部内边距，返回按钮高度对齐
+      <div className="knowledge-detail page-content flex flex-1 flex-col min-h-0" data-testid="knowledge-detail">
         <KBDetailContent kbId={detailKBId} kb={detailKB} onBack={() => setDetailKBId(null)} />
       </div>
     );

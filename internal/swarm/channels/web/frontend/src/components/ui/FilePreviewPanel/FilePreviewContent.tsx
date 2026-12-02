@@ -49,6 +49,8 @@ export type FilePreviewContentProps = {
   errorText?: string | null;
   labels: FilePreviewContentLabels;
   testId?: string;
+  /** 31.5b：隐藏内置头部（调用方在更外层提供单行标题栏时用，避免双标题双行） */
+  hideHeader?: boolean;
 };
 
 /**
@@ -64,6 +66,7 @@ export function FilePreviewContent({
   errorText,
   labels,
   testId = 'file-preview-content',
+  hideHeader = false,
 }: FilePreviewContentProps) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const isMarkdown = file ? isMarkdownFilePath(file.path) : false;
@@ -118,7 +121,8 @@ export function FilePreviewContent({
       ) : null}
       {selected && selectedPreviewable && file ? (
         <>
-          <header className="file-preview-content__header">
+          {!hideHeader ? (
+            <header className="file-preview-content__header">
             <span className="file-preview-content__header-title" title={file.path} data-testid={`${testId}-title`}>
               {getPreviewFileLabel(file.path)}
             </span>
@@ -146,6 +150,7 @@ export function FilePreviewContent({
               </button>
             </div>
           </header>
+          ) : null}
           <div className="file-preview-content__body" data-testid={`${testId}-body`}>
             {status === 'loading' && !showStaleContentDuringLoading ? (
               <div className="file-preview-state" data-testid={stateTestId} data-variant="loading">

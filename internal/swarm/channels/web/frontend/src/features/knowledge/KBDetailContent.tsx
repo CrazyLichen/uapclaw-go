@@ -4,12 +4,14 @@
 // 数据加载 + kbTaskEventStore 订阅（实时刷新）+ 断线重连 kb.task.progress 兜底。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { History, RefreshCw, SquarePen, Trash2 } from 'lucide-react';
+import { ArrowDownToLine, History, RefreshCw, SquarePen, Trash2 } from 'lucide-react';
 import BackIcon from '../../assets/work-mode/arrow-left.svg?react';
 import MoreIcon from '../../assets/work-mode/more-rimless.svg?react';
+import FileCopyIcon from '../../assets/agent-management/file-copy.svg?react';
+import { writeClipboard } from '../../utils/writeClipboard';
 import {
   Button, Dialog, DetailSection, EntityHeader, FilePreviewContent, FilePreviewPanel, FilePreviewTree,
-  PageToolbar, Tabs, isPreviewableImagePath,
+  PageToolbar, Tabs, downloadPreviewFile, getPreviewCopyText, isPreviewableImagePath,
 } from '../../components/ui';
 import type { FilePreviewContentFile, FilePreviewTreeNode } from '../../components/ui';
 import { kbAdminApi } from './api/kbAdminApi';
@@ -303,8 +305,27 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
     if (docPreviewStatus === 'loading') {
       return { path: selectedDoc.id, content: docPreviewText, downloadUrl: docPreviewUrl };
     }
-    return { path: selectedDoc.id, content: docPreviewText, downloadUrl: docPreviewUrl };
+    // path 传 file_name（非 doc id）：FilePreviewContent 按 path 判定渲染类型
+    // （md/json/图片），标题展示也用它（31.5b 反馈②：右侧不再出现 UUID 标题）
+    return { path: selectedDoc.file_name, content: docPreviewText, downloadUrl: docPreviewUrl };
   }, [selectedDoc, docPreviewStatus, docPreviewText, docPreviewUrl]);
+
+  // handleCopySelected 复制当前预览文本（专家预览同款 writeClipboard 链）
+  const handleCopySelected = useCallback(async () => {
+    if (!docPreviewText) return;
+    await writeClipboard(getPreviewCopyText(selectedDoc?.file_name ?? '', docPreviewText));
+  }, [selectedDoc, docPreviewText]);
+
+  // handleDownloadSelected 下载当前文档（文本走内容、二进制走 blob URL）
+  const handleDownloadSelected = useCallback(async () => {
+    if (!selectedDoc) return;
+    const ok = await downloadPreviewFile({
+      filename: selectedDoc.file_name,
+      content: docPreviewText,
+      downloadUrl: docPreviewUrl,
+    });
+    if (!ok) setError(t('artifacts.downloadFailed', { name: selectedDoc.file_name }));
+  }, [selectedDoc, docPreviewText, docPreviewUrl, t]);
 
   const cfg = parseKBConfig(kb?.config_json ?? '');
 
@@ -368,8 +389,8 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
             <ConfigRow label={t('knowledge.configChunker')} value={cfg.chunkerType} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configChunkSize')} value={cfg.chunkSize} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configChunkOverlap')} value={cfg.chunkOverlap} noneLabel={t('knowledge.configNone')} />
-            <ConfigRow label={t('knowledge.configTopK')} value={cfg.topK} noneLabel={t('knowledge.configNone')} />
-            <ConfigRow label={t('knowledge.configThreshold')} value={cfg.threshold} noneLabel={t('knowledge.configNone')} />
+            {/* 31.5b 反馈⑤：top_k/相似度阈值不再展示——创建向导已移除（真值链 请求级 → 默认 5/不限，
+                检索测试页按次指定），配置里残留的旧值不再作为"基础配置"呈现 */}
           </div>
         </DetailSection>
         {/* 31.5b 双页签（文件预览 / 检索测试）：对齐技能详情"内容详情/文件预览"双 Tab 形态，
@@ -414,12 +435,12 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                 />
               }
               right={
-                /* 对齐专家文件预览右侧形态：上方标题栏（文件名 + 解析状态 + 操作按钮）
-                   + 下方内容预览；操作按钮 = 重解析 / 分块编辑 / 版本回滚（后两者开管理抽屉） */
+                /* 对齐专家文件预览右侧形态：单行标题栏（复用 file-preview-content__header
+                   系列 CSS——标题/状态徽标/进度/操作按钮同行），下方内容预览（hideHeader 防双标题） */
                 <div className="flex min-h-0 flex-1 flex-col">
                   {selectedDoc && (
-                    <div className="flex items-center gap-2 border-b px-3 py-2" data-testid="kb-doc-preview-toolbar">
-                      <span className="min-w-0 truncate text-sm font-medium text-text" data-testid="kb-doc-preview-title">
+                    <div className="file-preview-content__header" data-testid="kb-doc-preview-toolbar">
+                      <span className="file-preview-content__header-title" title={selectedDoc.file_name} data-testid="kb-doc-preview-title">
                         {selectedDoc.file_name}
                       </span>
                       {(() => {
@@ -439,53 +460,71 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                           {selectedTask.stage_desc && <span className="min-w-0 truncate text-xs opacity-60">{selectedTask.stage_desc}</span>}
                         </div>
                       )}
-                      <div className="ml-auto flex shrink-0 items-center gap-1">
+                      {/* 操作按钮：视觉复用专家文件预览 header-actions 按钮样式（同 class 继承） */}
+                      <div className="file-preview-content__header-actions">
                         <button
                           type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
+                          onClick={() => void handleCopySelected()}
+                          disabled={docPreviewStatus !== 'success' || !docPreviewText}
+                          aria-label={t('agentManagement.files.copy')}
+                          title={t('agentManagement.files.copy')}
+                          data-testid="kb-doc-preview-copy"
+                        >
+                          <FileCopyIcon width={16} height={16} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadSelected()}
+                          disabled={docPreviewStatus !== 'success' || (!docPreviewText && !docPreviewUrl)}
+                          aria-label={t('agentManagement.files.download')}
+                          title={t('agentManagement.files.download')}
+                          data-testid="kb-doc-preview-download"
+                        >
+                          <ArrowDownToLine size={16} strokeWidth={1.5} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
                           title={t('knowledge.reparse')}
                           aria-label={t('knowledge.reparse')}
                           data-testid="kb-doc-preview-reparse"
                           onClick={() => void handleReparseSelected()}
                         >
-                          <RefreshCw size={14} />
+                          <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
                           title={t('knowledge.chunkEdit', { defaultValue: '分块编辑' })}
                           aria-label={t('knowledge.chunkEdit', { defaultValue: '分块编辑' })}
                           data-testid="kb-doc-preview-chunk-edit"
                           onClick={() => setManageDocId(selectedDoc.id)}
                         >
-                          <SquarePen size={14} />
+                          <SquarePen size={16} strokeWidth={1.5} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
                           title={t('knowledge.revisionRollback', { defaultValue: '版本回滚' })}
                           aria-label={t('knowledge.revisionRollback', { defaultValue: '版本回滚' })}
                           data-testid="kb-doc-preview-revision"
                           onClick={() => setManageDocId(selectedDoc.id)}
                         >
-                          <History size={14} />
+                          <History size={16} strokeWidth={1.5} aria-hidden="true" />
                         </button>
-                        {/* 31.5b 反馈：删除文档入口（二次确认后 kb.doc.delete，向量库→台账） */}
+                        {/* 删除文档入口（二次确认后 kb.doc.delete，向量库→台账） */}
                         <button
                           type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-danger"
                           title={t('knowledge.docDelete', { defaultValue: '删除文档' })}
                           aria-label={t('knowledge.docDelete', { defaultValue: '删除文档' })}
                           data-testid="kb-doc-preview-delete"
                           onClick={() => setDeleteDocConfirm(selectedDoc)}
                         >
-                          <Trash2 size={14} />
+                          <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
                         </button>
                       </div>
                     </div>
                   )}
                   <FilePreviewContent
                   testId="kb-doc-file-preview-content"
+                  hideHeader
                   selected={Boolean(selectedDoc)}
                   selectedPreviewable={Boolean(selectedDoc && (PREVIEWABLE_EXTS.includes(selectedDoc ? docExt(selectedDoc) : '') || isPreviewableImagePath(selectedDoc?.file_name || '')))}
                   file={docPreviewFile}

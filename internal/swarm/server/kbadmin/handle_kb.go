@@ -97,7 +97,20 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			uploads.CleanupExpired()
+			// 31.5b 修复：completed 上传目录即文档 final_path，janitor 清扫前先归集
+			// 保护清单（ListAll 全量文档的 final_path 目录），避免误删导致预览失败
+			protected := map[string]struct{}{}
+			if docs, derr := store.Doc().ListAll(); derr == nil {
+				for i := range docs {
+					var meta struct {
+						FinalPath string `json:"final_path"`
+					}
+					if json.Unmarshal([]byte(docs[i].MetaJSON), &meta) == nil && meta.FinalPath != "" {
+						protected[filepath.Dir(meta.FinalPath)] = struct{}{}
+					}
+				}
+			}
+			uploads.CleanupExpiredProtected(protected)
 		}
 	}()
 	// 30.2 解析任务链装配：worker 池 + 进度观察者 + 任务提交/取消接线 +

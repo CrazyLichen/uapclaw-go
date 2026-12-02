@@ -167,9 +167,34 @@ func (s *UploadStore) CleanupExpired() {
 	s.cleanupOrphanDirs(now)
 }
 
+// CleanupExpiredProtected janitor（31.5b 修复：completed 上传的目录即文档 final_path
+// 长期保存——纯槽位视角的孤儿清扫会把它当"断线遗留"误删，导致预览读取失败/重解析断档）。
+// protected 为受保护目录集合（调用方从 kb_doc.final_path 归集），命中一律跳过。
+func (s *UploadStore) CleanupExpiredProtected(protected map[string]struct{}) {
+	s.mu.Lock()
+	var expired []*UploadSlot
+	now := time.Now()
+	for _, slot := range s.slots {
+		if now.Sub(slot.CreatedAt) > s.ttl {
+			expired = append(expired, slot)
+			s.release(slot)
+		}
+	}
+	s.mu.Unlock()
+	for _, slot := range expired {
+		_ = os.RemoveAll(filepath.Dir(slot.ResolvedPath))
+	}
+	s.cleanupOrphanDirsProtected(now, protected)
+}
+
 // cleanupOrphanDirs janitor（D-30-5-R1 A 拍板）：清扫「无槽位引用且 mtime 超龄」的
 // upload 子目录——已完成/断线遗留目录滞留 kb_uploads 的问题；在途槽位目录跳过。
 func (s *UploadStore) cleanupOrphanDirs(now time.Time) {
+	s.cleanupOrphanDirsProtected(now, nil)
+}
+
+// cleanupOrphanDirsProtected 同 cleanupOrphanDirs，protected 额外保护文档 final_path 目录
+func (s *UploadStore) cleanupOrphanDirsProtected(now time.Time, protected map[string]struct{}) {
 	entries, err := os.ReadDir(s.root)
 	if err != nil {
 		return
@@ -186,6 +211,9 @@ func (s *UploadStore) cleanupOrphanDirs(now time.Time) {
 		}
 		dir := filepath.Join(s.root, entry.Name())
 		if _, used := live[dir]; used {
+			continue
+		}
+		if _, isProtected := protected[dir]; isProtected {
 			continue
 		}
 		fi, err := entry.Info()

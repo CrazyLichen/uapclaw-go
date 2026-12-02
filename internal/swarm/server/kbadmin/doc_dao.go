@@ -60,6 +60,13 @@ func (d *DocDAO) ListByStatus(status string) ([]KBDoc, error) {
 	return list, err
 }
 
+// ListAll 全量文档（31.5b：上传目录 janitor 构建 final_path 保护清单用）
+func (d *DocDAO) ListAll() ([]KBDoc, error) {
+	var list []KBDoc
+	err := d.db.Find(&list).Error
+	return list, err
+}
+
 // Update 更新文档记录
 func (d *DocDAO) Update(doc *KBDoc) error { return d.db.Save(doc).Error }
 
