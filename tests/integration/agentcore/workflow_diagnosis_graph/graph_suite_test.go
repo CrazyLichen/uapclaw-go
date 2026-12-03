@@ -170,7 +170,7 @@ func (s *GraphSuite) newCase(seeds []common.TextChunk) (*workflow.Workflow, *ses
 	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg, nil,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil)
+		g, nil, nil)
 	s.Require().NoError(err)
 	return w, session.NewSession(session.WithEnvs(map[string]any{})), hkb, bkb
 }
@@ -258,13 +258,17 @@ func (s *GraphSuite) TestI2_intent卡点卡恢复_单向命中确认出口() {
 	s.Require().True(ok)
 	s.Contains(fmt.Sprintf("%v", card), "推送服务")
 
-	// 点卡恢复 → 检索真链（rerank 计数递增）→ 单向命中 → 边界出口 Completed
+	// 点卡恢复 → 检索真链（rerank 计数递增）→ 单向命中 → ConfirmNode 挂起
+	// [31.7/31.8 接回更新：确认与产出分离——产出段经 WriteStream 代理，卡不外发]
 	before := s.rerankHits
 	out2 := s.resume(w, sess, map[string]any{
 		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务"},
 	})
-	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out2.State, "确认缺位出口应正常终态")
+	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "单向命中应挂起 confirm 卡")
 	s.Greater(s.rerankHits, before, "history 检索应真实触发 rerank 阶段")
+	// 保留字回调 → SettleNode 归档 → 终态
+	out3 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State, "确认解决经 SettleNode 归档后终态")
 }
 
 // TestI3_intent卡裸文本恢复_Extras并入再就绪 string 形态恢复（文本直答）→
@@ -279,11 +283,13 @@ func (s *GraphSuite) TestI3_intent卡裸文本恢复_Extras并入再就绪() {
 	out2 := s.resume(w, sess, "高峰期才出现")
 	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "文本直答未命中组件应再挂起")
 
-	// 点卡恢复 → 就绪 → 检索 → 边界出口
+	// 点卡恢复 → 就绪 → 检索 → [31.7/31.8 接回更新] ConfirmNode 挂起 → 确认 → 终态
 	out3 := s.resume(w, sess, map[string]any{
 		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "push"},
 	})
-	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State, "别名 push 应命中推送服务就绪")
+	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out3.State, "别名 push 命中后应挂起 confirm 卡")
+	out4 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out4.State, "确认解决经 SettleNode 归档后终态")
 }
 
 // ──────────────────────────── I4/I7：多向判别引导多轮挂起恢复 → agent 出口 ────────────────────────────
@@ -391,7 +397,7 @@ func (s *GraphSuite) TestI1_漏斗2聚合清单与描述向量预计算_真实�
 	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg, funnel,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil)
+		g, nil, nil)
 	s.Require().NoError(err)
 
 	sess := session.NewSession(session.WithEnvs(map[string]any{}))
@@ -402,9 +408,14 @@ func (s *GraphSuite) TestI1_漏斗2聚合清单与描述向量预计算_真实�
 
 	// 裸文本恢复：漏斗①未命中 → ②近邻+③交叉一致 → 采信 → 就绪
 	// （卡 options 断言聚合清单：见首跑卡帧含"通知渠道"——库内聚合计入项）
+	// [31.7/31.8 接回更新] 就绪 → 检索命中 → ConfirmNode 挂起（确认与产出分离）→
+	// 保留字回调 → SettleNode 真实归档 → 终态
 	out2 := s.resume(w, sess, "消息推送失败")
-	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out2.State,
-		"②③交叉采信应就绪并走完检索确认出口")
+	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State,
+		"②③交叉采信就绪后检索命中应挂起 confirm 卡")
+	out3 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State,
+		"确认解决应经 SettleNode 归档后终态")
 }
 
 // TestI10_mode分流面契约 诊断模式分流前置面（31.10 envelope 层消费契约，

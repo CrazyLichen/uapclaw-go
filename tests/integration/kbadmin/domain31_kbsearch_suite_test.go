@@ -131,8 +131,8 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	node := kbsearch.NewHistoryKBSearchNode(cfgIT,
 		kbsearch.RetrievalDeps{KB: gkb, History: true}, g, nil)
 
-	st := &diagstate.DiagnosisState{QueryText: "收不到消息", Scope: diagstate.ScopeHistory,
-		Features: diagstate.DiagnosisFeatures{Component: "推送服务"}}
+	st := &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"}}
 	sess := newKBSearchITSession(s.T(), "it-kbsearch-h")
 	func() {
 		defer func() { _ = recover() }() // 首调判别卡挂起（真实 GraphInterrupt）
@@ -140,7 +140,8 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	}()
 	saved := readKBSearchITState(s.T(), sess)
 	s.Require().Equal(1, saved.GuidanceRounds, "挂起路径轮数保留")
-	s.Require().Len(saved.RecallCandidates, 2, "双根因候选")
+	savedLoop := readKBSearchITLoop(s.T(), sess)
+	s.Require().Len(savedLoop.RecallCandidates, 2, "双根因候选")
 
 	// 第一次恢复：应答（预置在恢复 facade）→ Interact 同一调用点同步消费归并
 	// → 重检索仍多向 → 二轮判别卡挂起
@@ -191,8 +192,7 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	s.Require().NoError(err2)
 	s.Require().Equal("upgrade_business", out2["action"])
 	outSt := out2["diagnosis_state"].(*diagstate.DiagnosisState)
-	s.Require().True(outSt.RewriteLatched, "改写触发闩锁置位")
-	s.Require().Equal(diagstate.ScopeBusiness, outSt.Scope)
+	s.Require().True(readKBSearchITLoop(s.T(), sess).RewriteLatched, "改写触发闩锁置位")
 	s.Require().Contains(outSt.Features.Extras, "必现", "第二轮应答已归并")
 	s.Require().Greater(s.rerankHits, before, "每轮重检索都走 rerank 阶段")
 }
@@ -246,6 +246,31 @@ func seedKBSearchITResume(t *testing.T, sess *session.NodeSessionFacade, answer 
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
 	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: answer})
+}
+
+// itLoopStateSnapshot 循环态本地镜像（kbsearchLoopState 非导出——测试侧 JSON 镜像）
+type itLoopStateSnapshot struct {
+	RecallCandidates []diagstate.RootCauseCandidate `json:"recall_candidates"`
+	RewriteLatched   bool                           `json:"rewrite_latched"`
+}
+
+// readKBSearchITLoop 节点私有循环态读回（31.8：候选/闩锁迁入）
+func readKBSearchITLoop(t *testing.T, sess *session.NodeSessionFacade) *itLoopStateSnapshot {
+	t.Helper()
+	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
+		ws.CommitCmp()
+	}
+	v, err := sess.GetState(state.StringKey("kbsearch_loop_state"))
+	if err != nil || v == nil {
+		return &itLoopStateSnapshot{}
+	}
+	if m, ok := v.(map[string]any); ok {
+		blob, _ := json.Marshal(m)
+		out := &itLoopStateSnapshot{}
+		_ = json.Unmarshal(blob, out)
+		return out
+	}
+	return &itLoopStateSnapshot{}
 }
 
 func readKBSearchITState(t *testing.T, sess *session.NodeSessionFacade) *diagstate.DiagnosisState {
