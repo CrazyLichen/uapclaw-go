@@ -50,7 +50,7 @@ func zhipuEmbedCfg() (string, bool) {
 }
 
 // setupZhipuKB 建库（provider 指定 sqlite/chroma）+ 前置探测配额。
-func (s *KBSearchZhipuSuite) setupZhipuKB(kbID, provider string) {
+func (s *KBParsePipelineSuite) setupZhipuKB(kbID, provider string) {
 	embJSON, ok := zhipuEmbedCfg()
 	if !ok {
 		s.T().Skip("ZHIPU_BUILTIN_API_KEY 未注入且内置常量为空")
@@ -65,7 +65,7 @@ func (s *KBSearchZhipuSuite) setupZhipuKB(kbID, provider string) {
 }
 
 // awaitZhipuStatus 轮询任务终态（completed/failed 均返回；失败/超时打印任务视图辅助诊断）。
-func (s *KBSearchZhipuSuite) awaitZhipuStatus(kbID string, timeout time.Duration) map[string]any {
+func (s *KBParsePipelineSuite) awaitZhipuStatus(kbID string, timeout time.Duration) map[string]any {
 	s.T().Helper()
 	deadline := time.Now().Add(timeout)
 	var last map[string]any
@@ -148,7 +148,7 @@ func isQuotaErr(msg string) bool {
 }
 
 // logDocError 失败诊断：拉取文档 error_msg/stages_json 落日志，返回 error_msg。
-func (s *KBSearchZhipuSuite) logDocError(docID any) string {
+func (s *KBParsePipelineSuite) logDocError(docID any) string {
 	rid := s.env.Send("kb.doc.get", map[string]any{"id": fmt.Sprint(docID)}, "", false)
 	resp := s.env.AwaitUnary(rid)
 	if resp.OK {
@@ -162,7 +162,7 @@ func (s *KBSearchZhipuSuite) logDocError(docID any) string {
 }
 
 // runSearchHit 发起 kb.search.test 并断言命中且正文含关键词。
-func (s *KBSearchZhipuSuite) runSearchHit(kbID, query string) {
+func (s *KBParsePipelineSuite) runSearchHit(kbID, query string) {
 	rid := s.env.Send("kb.search.test", map[string]any{
 		"kb_id": kbID, "query": query, "top_k": 5, "use_generated_questions": false,
 	}, "", false)
