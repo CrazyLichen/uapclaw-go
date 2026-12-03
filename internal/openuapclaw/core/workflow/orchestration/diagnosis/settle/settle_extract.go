@@ -21,8 +21,10 @@ const logComponentSettle = logger.ComponentAgentCore
 // extractPrompt 摘要五项抽取提示词（spec 31.8 决议 6：一次 LLM 调用五项输出；
 // 逐字管理常量；triples 由模型按结论内容自行取舍——business 无根因时可能只产
 // 方案/影响边，决议 3"产出边由内容决定"）。
-const extractPrompt = `你是工单问题沉淀助手。请从下面的案例正文中抽取以下五项，输出严格 JSON（不要多余文字）：
-{"symptom_brief":"表象摘要：精简规范化表述（用于库内去重比对，≤30字）","root_cause_brief":"根因摘要：精简规范化根因类别名（结论未含根因时留空串）","component":"归属组件（正文可判时填，否则空串）","steps":["排查检查点1-3条：怎么确认/排除该根因，每条一句话"],"triples":[{"subject":"表象","predicate":"归类","object":"根因"},{"subject":"根因","predicate":"方案","object":"方案摘要"},{"subject":"根因","predicate":"影响","object":"组件"}]}
+// 2026-12-16 真模型实测加固（deepseek-v4-1-flash 偶发省略 steps 键 / 输出
+// 解释文字）：steps 必填不可省略；只输出单个 JSON 对象，禁止解释与第二个代码块。
+const extractPrompt = `你是工单问题沉淀助手。请从下面的案例正文中抽取以下五项。只输出一个 JSON 对象，禁止任何解释文字、前后缀或第二个代码块。五个键都必须存在，不可省略：
+{"symptom_brief":"表象摘要：精简规范化表述（用于库内去重比对，≤30字）","root_cause_brief":"根因摘要：精简规范化根因类别名（结论未含根因时留空串）","component":"归属组件（正文可判时填，否则空串）","steps":["排查检查点1-3条：怎么确认/排除该根因，每条一句话，必填不可省略——即使正文未明示根因，也给验证或排除步骤"],"triples":[{"subject":"表象","predicate":"归类","object":"根因"},{"subject":"根因","predicate":"方案","object":"方案摘要"},{"subject":"根因","predicate":"影响","object":"组件"}]}
 谓词仅允许：归类/方案/影响。表象摘要与根因摘要用规范化短语（同义不同措辞应取通用说法）。
 
 案例正文：
@@ -149,6 +151,13 @@ func parseExtractOut(modelOutput string) (*ExtractOut, error) {
 			})
 		}
 	}
+	logger.Info(logComponentSettle).
+		Int("raw_len", len(modelOutput)).
+		Int("steps_count", len(out.Steps)).
+		Int("triples_count", len(out.Triples)).
+		Str("symptom_brief", out.SymptomBrief).
+		Str("root_cause_brief", out.RootCauseBrief).
+		Msg("settle extract parsed")
 	return out, nil
 }
 

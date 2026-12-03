@@ -226,8 +226,9 @@ func TestSettleLLMSuite(t *testing.T) {
 			brief, _ := r.Metadata["symptom_brief"].(string)
 			require.NotEmpty(t, brief, "真实模型摘要非空（降级回退为原文全文，此处应为规范化摘要）")
 			require.LessOrEqual(t, len([]rune(brief)), 60, "表象摘要应为精简形态")
-			steps, _ := r.Metadata["discriminative"].([]any)
-			require.NotEmpty(t, steps, "真实模型排查步骤非空")
+			// 类型无关断言：sqlite store 内存路径直传原生 []string，JSON 往返
+			// 路径回 []any——契约差异真实存在（登记 spec 偏差），断言只看内容非空
+			require.NotEmpty(t, toStringsAny(r.Metadata["discriminative"]), "真实模型排查步骤非空")
 		}
 	}
 	require.True(t, foundCase, "business 路径新案例归档（真实模型抽取）")
@@ -262,4 +263,23 @@ func runEnvResolved(t *testing.T, d *diagnosisEnv, title, desc, component string
 		"answers": map[string]any{"confirm": "resolved"}}, d.sess, true)
 	finalChunks := d.env.AwaitStreamEnd(final)
 	require.Nil(t, errorChunk(finalChunks), "确认解决不应报错: %v", errorChunk(finalChunks))
+}
+
+// toStringsAny metadata 列表字段类型无关取值（[]string 原生直传 / []any JSON
+// 往返双形态——sqlite store 内存路径不经历序列化往返，契约差异登记 spec）。
+func toStringsAny(v any) []string {
+	switch list := v.(type) {
+	case []string:
+		return list
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
