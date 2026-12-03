@@ -146,23 +146,42 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 	var b strings.Builder
 	pageMaps := make([]sourceloc.PageMap, 0, len(pages))
 	for _, pd := range pages {
-		pa := assemblePageText(pd.Words)
-		pm := sourceloc.PageMap{PageNo: pd.PageNo, PageText: pa.text, Images: pd.Images}
+		var pageText string
+		var pageWords []sourceloc.PageWord
+		// 31.5m 批 3：质量管线产物优先（分栏/标题/清理后的页文本 + 重排词）
+		var wordRel []int
+		if pd.QualityText != "" {
+			pageText = pd.QualityText
+			pageWords = pd.QualityWords
+		} else {
+			pa := assemblePageText(pd.Words)
+			pageText = pa.text
+			pageWords = pd.Words
+			wordRel = pa.wordRel
+		}
+		pm := sourceloc.PageMap{PageNo: pd.PageNo, PageText: pageText, Images: pd.Images}
 
 		// 非空页文本入全文；词区间折算（pageStart 在分隔符写入后取值）
 		pageStart := -1
-		if pa.text != "" {
+		if pageText != "" {
 			if b.Len() > 0 {
 				b.WriteString("\n")
 			}
 			pageStart = b.Len()
-			b.WriteString(pa.text)
+			b.WriteString(pageText)
 		}
-		for i := range pd.Words {
-			pd.Words[i].CharStart = pageStart + pa.wordRel[i]
-			pd.Words[i].CharEnd = pd.Words[i].CharStart + len(pd.Words[i].Text)
+		// 质量管线：词区间已在页内重算（页相对）→ 加页偏移；旧路径：wordRel
+		for i := range pageWords {
+			if pd.QualityText != "" {
+				// 31.5m：质量词已在页内重算（页相对）→ 加页偏移
+				pageWords[i].CharStart = pageStart + pageWords[i].CharStart
+				pageWords[i].CharEnd = pageStart + pageWords[i].CharEnd
+			} else {
+				pageWords[i].CharStart = pageStart + wordRel[i]
+				pageWords[i].CharEnd = pageWords[i].CharStart + len(pageWords[i].Text)
+			}
 		}
-		pm.Words = pd.Words
+		pm.Words = pageWords
 
 		// 该页图片归档 → caption（整页一批，caption 下标 = 图片下标）
 		// 31.5k：caption 补 <image_caption> 标签（与 pptx/docx 侧闭环一致，
@@ -203,6 +222,9 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 		// 31.5k：扫描页 VLM OCR（WeKnora"渲染交 Go App VLM"同语义）——无文字
 		// 层页渲染 PNG → OCRTexts → <image_ocr> 标签作该页文本入全文；OCR 文本
 		// 无词级 bbox，locator 粒度=页级（spec §14 登记）
+		// 31.5m：矢量图区域渲染 → 独立 image 文档（不内联正文）
+		imageItems = append(imageItems, pd.FigureItems...)
+
 		if len(pd.Words) == 0 && len(pd.RenderPNG) > 0 {
 			ocrPath, aerr := archivePageOCRPNG(baseDir, filename, pd.PageNo, pd.RenderPNG)
 			if aerr == nil {

@@ -340,3 +340,44 @@ func TestRowsToDocuments_空表头行(t *testing.T) {
 		t.Fatalf("空 rows docs = %d, want 0", len(docs3))
 	}
 }
+
+// TestExcelSheetRows_合并单元格回填 31.5m 批 2：WeKnora fill_merged_cells_xlsx
+// 一比一——merged 矩形覆盖格取 master（左上）值。
+func TestExcelSheetRows_合并单元格回填(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "merge.xlsx")
+	f := excelize.NewFile()
+	if err := f.SetCellValue("Sheet1", "B2", "合并值"); err != nil {
+		t.Fatal(err)
+	}
+	// B2:D3 合并 → C3 等覆盖格原为空，回填后应取 "合并值"
+	if err := f.MergeCell("Sheet1", "B2", "D3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetCellValue("Sheet1", "A1", "独立"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	sheets, err := excelSheetRows(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sheets) == 0 {
+		t.Fatal("应有 sheet")
+	}
+	rows := sheets[0].rows
+	if len(rows) < 3 {
+		t.Fatalf("应 ≥3 行，实际 %d", len(rows))
+	}
+	// B2=master（index 1,1）；C3（index 2,2）回填后 = "合并值"
+	if fmt.Sprintf("%v", rows[2][2]) != "合并值" {
+		t.Fatalf("C3 应回填 master 值，实际 %v (%T)", rows[2][2], rows[2][2])
+	}
+	if fmt.Sprintf("%v", rows[0][0]) != "独立" {
+		t.Fatalf("独立格不受影响: %v", rows[0][0])
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"image/draw"
 	imagepng "image/png"
 	xdraw "golang.org/x/image/draw"
+	"path/filepath"
 
 	"github.com/srijanmukherjee/gomupdf"
 	"github.com/srijanmukherjee/gomupdf/experimental"
@@ -30,6 +31,12 @@ type pdfPageData struct {
 	Images []sourceloc.PageImage
 	// RenderPNG 无文字层页渲染缓存（31.5k 扫描页 OCR 消费；nil=未渲染/有文字层）
 	RenderPNG []byte
+	// QualityText/QualityWords 31.5m 批 3 质量管线产物（非空时 parseWithLocators
+	// 用其替代 assemblePageText——分栏/标题/清理后的页文本与重排词）
+	QualityText  string
+	QualityWords []sourceloc.PageWord
+	// FigureItems 矢量图区域渲染产物（31.5m 批 3；RENDER_VECTOR_FIGURES）
+	FigureItems []imageDocItem
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -79,6 +86,17 @@ func extractPDFPages(path string) ([]pdfPageData, error) {
 				Data: extracted.Bytes,
 				Ext:  extracted.Ext,
 			})
+		}
+		// 31.5m 批 3：质量管线（默认开；env 全关或页无 span → nil 旧行为）
+		if pdfQualityEnabled() {
+			if qText, qWords, _ := qualityPageText(page, pd.Words); qText != "" {
+				pd.QualityText = qText
+				pd.QualityWords = qWords
+			}
+			if lines := qualityPageLinesForExtract(page); len(lines) > 0 {
+				pd.FigureItems = extractVectorFigureItems(page, lines, pd.PageNo,
+					filepath.Dir(path), filepath.Base(path))
+			}
 		}
 		pages = append(pages, pd)
 	}
