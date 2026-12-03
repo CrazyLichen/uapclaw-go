@@ -8,10 +8,11 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	"strings"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -136,6 +137,12 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 	if dedupIn == nil {
 		dedupIn = degradeExtractOut(st)
 	}
+	// ③b steps 确定性兜底（2026-12-16 真模型实证：deepseek 偶发省略 steps 键；
+	// 排查步骤主料本就来自结论——Troubleshooting/Solution 分句合成，不依赖
+	// LLM 输出完整性；抽取成功与降级两路统一兜底）
+	if len(dedupIn.Steps) == 0 {
+		dedupIn.Steps = deriveSteps(st.Conclusion)
+	}
 	var dr *DedupResult
 	if d.Lookup != nil {
 		var err error
@@ -212,6 +219,28 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 }
 
 // ──────────────────────────── 非导出辅助 ────────────────────────────
+
+// deriveSteps 排查步骤确定性合成（结论 Troubleshooting/Solution 按分句切，
+// ≤3 条；steps 主料=结论，LLM 偶发省略不致 metadata.discriminative 落空）。
+func deriveSteps(c diagstate.DiagnosisConclusion) []string {
+	raw := strings.TrimSpace(c.Troubleshooting + "；" + c.Solution)
+	if raw == "；" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == '；' || r == '。' || r == '\n' || r == ';'
+	})
+	out := make([]string, 0, 3)
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+			if len(out) == 3 {
+				break
+			}
+		}
+	}
+	return out
+}
 
 // degradeExtractOut 抽取降级形态：以状态内确定性字段合成（无 LLM 也能归一/落边——
 // 边端点用原始表象/根因，归一近邻查询仍可聚合）
