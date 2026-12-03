@@ -63,3 +63,4 @@ coding_memory/uap-claw-go/memory.db
 internal/openuapclaw/core/retrieval/indexing/processor/parser/images/
 internal/swarm/server/kbadmin/images/
 third_party_cache/
+internal/openuapclaw/core/retrieval/indexing/processor/parser/testdata/images/
