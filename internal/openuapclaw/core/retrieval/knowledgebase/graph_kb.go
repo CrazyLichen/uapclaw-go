@@ -16,6 +16,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/retriever"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 )
@@ -61,6 +62,16 @@ func NewGraphKnowledgeBase(config common.KnowledgeBaseConfig,
 		chunkRetriever:    chunkRetriever,
 		tripleRetriever:   tripleRetriever,
 	}, nil
+}
+
+// AttachWriterComponents settle 写入组件后置注入（Python kb.chunker = c /
+// kb.index_manager = im 属性赋值对应物；工厂检索装配不含 chunker/indexManager——
+// 构造期注入会触发 store/indexer database_name 构造校验，factory indexer 的
+// database_name 为惰性 per-call extra（AddDocuments/AddTripleIndex 调用时携带），
+// 后置注入绕开构造校验——31.8 沉淀写入必需）
+func (g *GraphKnowledgeBase) AttachWriterComponents(c chunker.Chunker, im indexer.Indexer) {
+	g.chunker = c
+	g.indexManager = im
 }
 
 // SetGraphRetriever 注入图检索器（Python kb.graph_retriever = r 的显式对应物）。

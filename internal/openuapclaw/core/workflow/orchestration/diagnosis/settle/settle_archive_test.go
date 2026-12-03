@@ -110,7 +110,7 @@ func stubState(scope diagstate.DiagnosisScope, citations []string) *diagstate.Di
 // stubLookup 按 case_doc_id 返回既有边（key=case_doc_id）
 func stubLookup(byCase map[string][]common.Triple) EdgeLookup {
 	return func(ctx context.Context, filter map[string]string) ([]common.Triple, error) {
-		return byCase[filter["case_doc_id"]], nil
+		return byCase[filter["doc_id"]], nil
 	}
 }
 

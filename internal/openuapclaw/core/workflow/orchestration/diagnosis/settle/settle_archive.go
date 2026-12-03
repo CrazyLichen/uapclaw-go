@@ -2,6 +2,7 @@ package settle
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -38,8 +39,14 @@ type Deps struct {
 
 // Archive 按落库动作表执行（spec 31.8 §5.3 ②-⑥；节点体零路径分支——查表分流）。
 func Archive(ctx context.Context, d *Deps, st *diagstate.DiagnosisState) error {
+	// 缺位装配防御（deps/KB nil = 图装配未注入沉淀依赖——测试/缺位期形态）：
+	// 沉淀跳过不报错（终态照常，缺位语义与 agent 节点缺位同构）
 	if d == nil || d.KB == nil {
-		return fmt.Errorf("settle archive: deps/kb nil")
+		logger.Warn(logComponentSettle).Msg("settle skip: deps/kb nil (assembly not injected)")
+		if st != nil {
+			st.Trail = append(st.Trail, "settle: skipped (deps nil)")
+		}
+		return nil
 	}
 	if st == nil {
 		return fmt.Errorf("settle archive: state nil")
@@ -80,7 +87,7 @@ func bumpCitationEdges(ctx context.Context, d *Deps, st *diagstate.DiagnosisStat
 		if d.Lookup == nil {
 			break // 未装配边查询 → 命中路径只记 trail（闭环不阻塞）
 		}
-		edges, err := d.Lookup(ctx, map[string]string{"case_doc_id": docID})
+		edges, err := d.Lookup(ctx, map[string]string{"doc_id": docID})
 		if err != nil {
 			logger.Warn(logComponentSettle).Err(err).
 				Str("case_doc_id", docID).
@@ -91,7 +98,7 @@ func bumpCitationEdges(ctx context.Context, d *Deps, st *diagstate.DiagnosisStat
 			copy := cloneTriple(tr)
 			annotateEdge(&copy, docID)
 			copy.Metadata["hit_count"] = 1 // 新副本按单次命中计数；聚合求和=原值+1
-			if err := d.KB.AddTripleIndex(ctx, []common.Triple{copy}); err != nil {
+			if err := appendEdgeChunk(ctx, d.KB, copy); err != nil {
 				logger.Warn(logComponentSettle).Err(err).
 					Str("case_doc_id", docID).
 					Msg("settle bump copy failed, skip")
@@ -221,6 +228,28 @@ func degradeExtractOut(st *diagstate.DiagnosisState) *ExtractOut {
 		out.Triples = append(out.Triples, edgeTriple(st.Conclusion.RootCause, "影响", st.Features.Component))
 	}
 	return out
+}
+
+// appendEdgeChunk 命中路径 bump 副本的 chunk 形态写入（与新增路径①同构）
+func appendEdgeChunk(ctx context.Context, kb *knowledgebase.GraphKnowledgeBase,
+	tr common.Triple) error {
+	tj, _ := json.Marshal([]string{tr.Subject, tr.Predicate, tr.Object})
+	docID, _ := tr.Metadata["doc_id"].(string)
+	_, err := kb.AddDocuments(ctx, []reranker.Document{{
+		ID:   uuid.NewString(),
+		Text: tr.Subject + " " + tr.Predicate + " " + tr.Object,
+		Metadata: map[string]any{
+			"doc_id":      docID,
+			"chunk_id":    uuid.NewString(),
+			"triple":      string(tj),
+			"subject":     tr.Subject,
+			"predicate":   tr.Predicate,
+			"object":      tr.Object,
+			"case_doc_id": tr.Metadata["case_doc_id"],
+			"hit_count":   tr.Metadata["hit_count"],
+		},
+	}})
+	return err
 }
 
 // edgeTriple 边快捷构造（Metadata 非 nil 契约）

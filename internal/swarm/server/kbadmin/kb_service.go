@@ -278,7 +278,20 @@ func (f *RetrievalKBFactory) CreateKnowledgeBaseWithRerank(ctx context.Context, 
 	return f.CreateKnowledgeBase(ctx, kbID, kbType)
 }
 
+// CreateKnowledgeBaseForSettle settle 专用写入实例（31.8 决议 1/10）：graph 形态 +
+// 调用方注入的附加组件（chunker/indexManager）+ strict_validation 关闭——种子集合
+// 与 KB config 的空间差异不阻塞沉淀主链（检索侧未启用该校验，写入侧同口径）
+func (f *RetrievalKBFactory) CreateKnowledgeBaseForSettle(_ context.Context, kbID, kbType string,
+	extra ...knowledgebase.KnowledgeBaseOption) (knowledgebase.KnowledgeBase, error) {
+	return f.createKnowledgeBase(kbID, kbType, extra...)
+}
+
 func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType string) (knowledgebase.KnowledgeBase, error) {
+	return f.createKnowledgeBase(kbID, kbType)
+}
+
+func (f *RetrievalKBFactory) createKnowledgeBase(kbID, kbType string,
+	extra ...knowledgebase.KnowledgeBaseOption) (knowledgebase.KnowledgeBase, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	cfg, ok := f.configs[kbID]
@@ -321,6 +334,7 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 			opts = append(opts, knowledgebase.WithChunkEnrichProvider(f.enrichProvider))
 		}
 	}
+	opts = append(opts, extra...)
 	if kbType == "graph" {
 		return knowledgebase.NewGraphKnowledgeBase(kbCfg, nil, nil, opts...)
 	}

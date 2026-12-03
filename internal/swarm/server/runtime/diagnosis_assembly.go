@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
@@ -12,6 +13,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -134,7 +136,22 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 //   - Extract：models.defaults 条目运行时（nil 降级纪律）。
 func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	grad *llm.Model) (*settle.Deps, error) {
-	wkbI, err := kbDomain.KB.Factory().CreateKnowledgeBase(ctx, kbadmin.SystemHistoryKBID, "graph")
+	// chunker/indexer 先建（按系统库 config——history 4000/0 text 切分器，
+	// 案例整段单块语义；indexer 与检索侧共享同实例缓存）
+	cfgGot, regOK := kbDomain.KB.Factory().Config(kbadmin.SystemHistoryKBID)
+	if !regOK {
+		return nil, fmt.Errorf("settle 写入实例 config 未登记")
+	}
+	ch, err := buildSettleChunker(cfgGot.Chunker.Type, cfgGot.Chunker.ChunkSize, cfgGot.Chunker.ChunkOverlap)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := kbDomain.KB.Factory().CreateIndexer(ctx, kbadmin.SystemHistoryKBID)
+	if err != nil {
+		return nil, fmt.Errorf("settle 写入实例 indexer 构造失败: %w", err)
+	}
+	wkbI, err := kbDomain.KB.Factory().CreateKnowledgeBaseForSettle(ctx, kbadmin.SystemHistoryKBID, "graph",
+		knowledgebase.WithStrictValidationFalse())
 	if err != nil {
 		return nil, fmt.Errorf("settle 写入实例构造失败: %w", err)
 	}
@@ -142,6 +159,10 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	if !ok {
 		return nil, fmt.Errorf("settle 写入实例非 GraphKnowledgeBase（%T）", wkbI)
 	}
+	// 后置注入 chunker/indexManager（构造期注入触发 database_name 构造校验——
+	// factory indexer 惰性 per-call extra，见 AttachWriterComponents 注记）
+	wkb.AttachWriterComponents(ch, idx)
+
 	lookup := func(ctx context.Context, filter map[string]string) ([]common.Triple, error) {
 		// 查询文本：端点 caption 优先（语义查询主路）；case_doc_id 回查场景
 		// 过滤已限定结果集，查询向量取中性词（topK 覆盖案例全部边）
@@ -184,6 +205,20 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	}, nil
 }
 
+// buildSettleChunker 按系统库 chunker 配置构造切分器（text 类型；未知类型回落
+// text 默认——系统库配置由 31.5 upsert 定死，本分支覆盖现网形态）
+func buildSettleChunker(typ string, size, overlap int) (chunker.Chunker, error) {
+	if size <= 0 {
+		size, overlap = 4000, 0
+	}
+	if typ != "" && typ != "text" {
+		logger.Warn(logComponentDiagnosisAssembly).
+			Str("type", typ).
+			Msg("settle chunker type fallback to text")
+	}
+	return chunker.NewTextChunker(size, overlap)
+}
+
 // sideNeighbor 归类边单侧实体近邻闭包（side=subject 表象 / object 根因）
 func sideNeighbor(wkb *knowledgebase.GraphKnowledgeBase, side string) settle.EntityNeighbor {
 	return func(ctx context.Context, text string, topK int) ([]settle.ScoredEntity, error) {
@@ -201,11 +236,28 @@ func sideNeighbor(wkb *knowledgebase.GraphKnowledgeBase, side string) settle.Ent
 	}
 }
 
-// tripleFromMeta 检索 metadata → Triple（平铺字段；settle annotateEdge 写入契约）
+// tripleFromMeta 检索 metadata → Triple（平铺字段优先——settle annotateEdge 写入
+// 契约；回退解析嵌套 triple JSON——31.5 种子 chunk 形态，aggregateCandidates 同款）
 func tripleFromMeta(meta map[string]any) common.Triple {
 	str := func(k string) string { s, _ := meta[k].(string); return s }
 	tr := common.Triple{Subject: str("subject"), Predicate: str("predicate"), Object: str("object"),
 		Metadata: map[string]any{}}
+	if tr.Subject == "" || tr.Object == "" || tr.Predicate == "" {
+		if tj, _ := meta["triple"].(string); tj != "" {
+			var parsed common.Triple
+			if err := json.Unmarshal([]byte(tj), &parsed); err == nil {
+				if tr.Subject == "" {
+					tr.Subject = parsed.Subject
+				}
+				if tr.Predicate == "" {
+					tr.Predicate = parsed.Predicate
+				}
+				if tr.Object == "" {
+					tr.Object = parsed.Object
+				}
+			}
+		}
+	}
 	for k, v := range meta {
 		tr.Metadata[k] = v
 	}
