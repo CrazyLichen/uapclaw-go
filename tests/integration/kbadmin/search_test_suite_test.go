@@ -36,7 +36,7 @@ func TestKBSearchTestSuite(t *testing.T) {
 func (s *KBSearchTestSuite) seedKBWithDoc(conn *websocket.Conn, kbID, name, content string) string {
 	resp := s.wsRequest(conn, "req-create-"+kbID, "kb.kb.create", map[string]any{
 		"id": kbID, "name": name, "type": "document",
-		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL),
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"},"retrieval":{"vector_threshold":0,"keyword_threshold":0}}`, s.embedURL),
 	})
 	s.Require().True(resp.OK, "create %s 应成功: %v", kbID, resp.Payload)
 	txt := []byte(content)
