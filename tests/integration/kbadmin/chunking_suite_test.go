@@ -369,3 +369,31 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 	_, hasParent := meta["parent_chunk_id"]
 	s.Require().True(hasParent, "命中 metadata 应携带 parent_chunk_id: %v", meta)
 }
+
+// TestChunking_真实pptx标题感知 真实 fixture_pptx.pptx（最小合法 OOXML：两页
+// 标题占位符+正文+缩进列表）→ 标题转 markdown 标记 → heading Tier 命中。
+func (s *KBChunkingSuite) TestChunking_真实pptx标题感知() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	resp := s.wsRequest(conn, "ck-pptx-create", "kb.kb.create", map[string]any{
+		"id": "it-ck-pptx", "name": "pptx切分验证库", "type": "document",
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL),
+	})
+	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
+
+	data, err := os.ReadFile(filepath.Join(testDataDir(), "fixture_pptx.pptx"))
+	s.Require().NoError(err, "fixture_pptx.pptx 读取失败")
+	docID := s.uploadAndAwaitBytes(conn, "ck-pptx", "it-ck-pptx", "fixture_pptx.pptx", data, nil)
+	chunks := s.listChunks(conn, "ck-pptx-list", "it-ck-pptx", docID)
+	s.Require().NotEmpty(chunks)
+
+	withHeading := 0
+	for _, c := range chunks {
+		text, _ := c["text"].(string)
+		if strings.HasPrefix(text, "# ") {
+			withHeading++
+		}
+	}
+	s.Require().Greater(withHeading, 0, "pptx 标题段应成块起始（heading Tier 命中）")
+}

@@ -11,7 +11,7 @@ import { kbAdminApi } from './api/kbAdminApi';
 import type { UploadProgress } from './uploadFlow';
 
 // SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 handle_kb 报错清单；前端选择时即校验）
-const SUPPORTED_EXTS = ['.csv', '.docx', '.gif', '.htm', '.html', '.jfif', '.jpeg', '.jpg', '.json', '.markdown', '.md', '.pdf', '.png', '.tsv', '.txt', '.webp', '.xlsx'];
+const SUPPORTED_EXTS = ['.csv', '.docx', '.pptx', '.gif', '.htm', '.html', '.jfif', '.jpeg', '.jpg', '.json', '.markdown', '.md', '.pdf', '.png', '.tsv', '.txt', '.webp', '.xlsx'];
 
 // DocUploadFlowProps 上传入口入参
 interface DocUploadFlowProps {
