@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
-	"strings"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -171,9 +170,7 @@ func TestIntentNode_FirstRunNotReady(t *testing.T) {
 	if st.Features.Symptom != "收不到消息 发送消息后无任何响应，高峰期必现" {
 		t.Fatalf("Symptom 归一化合成: %q", st.Features.Symptom)
 	}
-	if st.QueryText != "" {
-		t.Fatalf("挂起时不应合成 QueryText: %q", st.QueryText)
-	}
+	// 31.8 决议 12：State 不携带 QueryText（kbsearch 现拼）
 }
 
 // TestIntentNode_ResumeReady 恢复并入组件 → 就绪返回：rounds 不再 +1，QueryText 合成
@@ -204,10 +201,7 @@ func TestIntentNode_ResumeReady(t *testing.T) {
 	if st.GuidanceRounds != 1 {
 		t.Fatalf("就绪轮不再 +1: %d", st.GuidanceRounds)
 	}
-	// QueryText 按 spec 合成序不含组件（组件是过滤维度非查询文本，spec 31.3 §3 第 6 条）
-	if !strings.Contains(st.QueryText, "收不到消息") {
-		t.Fatalf("QueryText: %q", st.QueryText)
-	}
+	// 31.8 决议 12：State 不携带 QueryText——就绪路径不再合成（kbsearch 现拼）
 }
 
 // TestIntentNode_RoundLimit 轮数超限 → 不再抛卡放行（ready=false 兜底进 KBSearch）
@@ -226,9 +220,8 @@ func TestIntentNode_RoundLimit(t *testing.T) {
 		t.Fatalf("超限应放行未就绪: %v", res)
 	}
 	st := res["diagnosis_state"].(*diagstate.DiagnosisState)
-	if st.QueryText == "" {
-		t.Fatal("放行路径也应合成 QueryText（空字段跳过）")
-	}
+	// 31.8 决议 12：State 不携带 QueryText——超限放行路径同样不合成（kbsearch 现拼）
+	_ = st
 }
 
 // TestIntentNode_ResumeAgainNotReady 恢复自由文本（非组件）→ 并入 Extras，
@@ -395,8 +388,10 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 	if final.Features.Component != "推送服务" {
 		t.Fatalf("组件: %+v", final)
 	}
-	if !strings.Contains(final.QueryText, "500") {
-		t.Fatalf("QueryText 应含机器池错误码: %q", final.QueryText)
+	// 31.8 决议 12：机器池错误码由 kbsearch 现拼进查询（State 不携带 QueryText）——
+	// 此处只断言机器池已在状态内（标签版合成见 state 包 TestBuildQueryText_标签版）
+	if len(final.MachineFindings.ErrorCodes) == 0 {
+		t.Fatalf("机器池错误码应在状态内: %+v", final.MachineFindings)
 	}
 }
 

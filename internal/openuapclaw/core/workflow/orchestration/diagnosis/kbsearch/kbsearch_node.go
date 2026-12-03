@@ -88,45 +88,44 @@ func NewBusinessKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	sess *session.NodeSessionFacade) (map[string]any, error) {
 	st := n.loadOrCreateState(sess, inputs)
+	loop := loadLoopState(sess)
 	rewritten := false // 改写重查每轮判定最多一次（防闩锁+失败降级的无限循环）
 	scope := n.scope()
-	// ⓪confirm 重入入口（31.7）：inputs["confirm_feedback"] 非空 = 未解决退回
-	//（仅 confirm 产出该键，首跑恒 nil——静态映射无歧义）。归并免漏斗
-	//（guidance.MergeGuidanceAnswers 自由文本形态 → Extras，与引导归并同待遇），
-	// 随后 QueryText 重合成 + 改写重检索；去重判定在检索后（先重写后比对，
+	// ⓪confirm 重入感知（31.8 决议 14：不再读 inputs["confirm_feedback"] 传参键——
+	// loop.ProposedDigest 非零 = 本节点已提出过结论 = confirm 未解决退回重跑；
+	// 用户补充文本由 confirm 侧并入 Extras（共享特征池），此处无需重复归并）。
+	// 查询现拼（新特征自动并入）+ 改写重检索；去重判定在检索后（先重写后比对，
 	// spec 31.7 §5.1 用户纠偏顺序）。
-	if fb := diagStr(inputs["confirm_feedback"]); fb != "" {
-		guidance.MergeGuidanceAnswers(st, nil, fb)
-		// 查询重合成（title-boost 序，新特征并入）→ 改写（spec 31.7 §5.1 步骤 2：
-		// 先重合成/重写后比对——重入尊重 off 模式人工退路；失败回落确定性查询）
-		st.QueryText = diagstate.BuildQueryText(st, nil)
+	if loop.ProposedDigest {
+		cur := composeQuery(st, loop)
 		if n.cfg.QueryRewrite != diagstate.RewriteModeOff && n.rewrite != nil {
-			if q, qerr := n.rewrite(ctx, st.QueryText); qerr == nil && q != "" {
-				st.QueryText = q
+			if q, qerr := n.rewrite(ctx, cur); qerr == nil && q != "" {
+				loop.RewrittenCore = q
 			} else if qerr != nil {
 				logger.Warn(logComponentNode).Err(qerr).
 					Msg("confirm reentry: query rewrite failed, fallback to deterministic query")
 			}
 		}
 		st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
-			"confirm_reentry scope=%s feedback_len=%d", scope, len(fb))))
+			"confirm_reentry scope=%s extras=%d", scope, len(st.Features.Extras))))
 		logger.Info(logComponentNode).
 			Str("scope", string(scope)).
-			Int("feedback_len", len(fb)).
-			Msg("kbsearch confirm reentry, feedback merged")
+			Int("extras_count", len(st.Features.Extras)).
+			Msg("kbsearch confirm reentry detected via loop state")
 	}
 	for {
-		// ①检索 + hit 加权（kb 域编排层已含 rerank 精排与阈值粗筛）
-		res, rerr := RetrievalAndRank(ctx, n.deps, st.QueryText, retrieveTopK)
+		// ①检索 + hit 加权（kb 域编排层已含 rerank 精排与阈值粗筛；查询现拼——
+		// 31.8 决议 12：核心段=RewrittenCore 或 Symptom+Extras，固定段现拼）
+		res, rerr := RetrievalAndRank(ctx, n.deps, composeQuery(st, loop), retrieveTopK)
 		if rerr != nil {
 			return nil, rerr
 		}
-		// ②候选确定性聚合（三元组链字段聚合，无聚类算法）
+		// ②候选确定性聚合（三元组链字段聚合，无聚类算法；31.8：迁 loop state）
 		cands := AggregateCandidates(res)
-		st.RecallCandidates = cands
-		// ③判方向
+		loop.RecallCandidates = cands
+		// ③判方向（scope=节点实例静态属性，31.8 决议 4：State 不携带 Scope）
 		dir, act := JudgeDirection(cands, scope, st.GuidanceRounds, n.cfg.GuidanceRoundsLimit)
-		st.HitDocIDs = collectHitDocIDs(res)
+		hitDocs := collectHitDocIDs(res)
 		// 业务库特例：普通文档命中（无三元组根因分歧，cands 空）→ 即确认出口
 		// （主 spec §3.3"业务库命中→wait_confirm"；根因两跳验证是历史库语义）
 		if !n.history && act == ActRewriteOrAgent && len(res) > 0 && len(cands) == 0 {
@@ -134,38 +133,44 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		}
 		switch act {
 		case ActConfirm:
-			// 同库去重（31.7 §5.2）：top1 doc_id 与本库已提集合比对——已提出过 =
-			// 无新结论，转升级下行（不重复骚扰）；未提出过 = 登记 + 提交。
-			// 首跑集合为空必通过（保底一次执行，spec 31.7 §5.1）。
+			// 同库去重（31.7 §5.2；31.8 决议 14：分桶迁 loop state）：top1 doc_id
+			// 与本库已提集合比对——已提出过 = 无新结论，转升级下行（不重复骚扰）；
+			// 未提出过 = 登记 + 提交。首跑集合为空必通过（保底一次执行）。
 			topDoc := topDocID(res)
-			if containsDocID(st.ProposedDocIDs[scope], topDoc) {
+			if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
 				logger.Info(logComponentNode).
 					Str("scope", string(scope)).
 					Str("top_doc", topDoc).
 					Msg("kbsearch reentry: top1 already proposed, no new conclusion")
 				st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
 					"scope=%s dedup_hit doc=%s", scope, topDoc)))
-				return n.exitAction(sess, st, scope)
+				return n.exitAction(sess, st, loop, scope)
 			}
-			st.ProposedDocIDs = appendProposedDocID(st.ProposedDocIDs, scope, topDoc)
+			loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
 			proposal, citations := n.buildProposal(res)
-			// proposal 入状态链（spec 31.7 §2.2：三上游写 Proposal/ProposalSource，
-			// confirm transformer 统一取数消费——outputs 独立键仅兼容保留）
-			st.Proposal = proposal
-			st.ProposalSource = scope
+			// 结论入状态链（31.8 决议 14：DiagnosisConclusion 结构化载体——
+			// RootCause 取候选聚合 top1；Troubleshooting 31.5b 判定树细化，
+			// 案例排查段暂并入 Solution 全文）：
+			rc := ""
+			if len(cands) > 0 {
+				rc = cands[0].RootCause
+			}
+			st.Conclusion = diagstate.DiagnosisConclusion{
+				RootCause:   rc,
+				Solution:    proposal,
+				Citations:   hitDocs,
+				SourceScope: scope,
+			}
+			loop.ProposedDigest = true
 			st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
-				"scope=%s direction=single hit_docs=%d", scope, len(st.HitDocIDs))))
-			n.saveState(sess, st)
+				"scope=%s direction=single hit_docs=%d", scope, len(hitDocs))))
+			n.saveState(sess, st, loop)
 			logger.Info(logComponentNode).
 				Str("scope", string(scope)).
-				Int("hit_docs", len(st.HitDocIDs)).
-				Msg("kbsearch single hit, submitting proposal")
-			// 方案整段出口（31.7 接回更新）：outputs.proposal 经 confirm 节点
-			// transformer 取数（${confirm.proposal} 链）——confirm 代理
-			// "先发已提交文本段再发确认卡"；旧 settle 缺位期出口已拆除
-			//（spec 31.7 §8）。[已删] 节点 WriteStream 自提交——非流式 Invoke 丢弃
-			// stream chunks（workflow.go:379-383 双结果形态实证），帧不到 Result，
-			// 无效出口。
+				Int("hit_docs", len(hitDocs)).
+				Msg("kbsearch single hit, submitting conclusion")
+			// 结论出口（31.8：outputs.conclusion 结构化；proposal/citations 独立键
+			// 仅兼容保留——confirm transformer 31.7 接回批切 Conclusion 消费）
 			return map[string]any{
 				"action":          ActionOutConfirm,
 				"diagnosis_state": st,
@@ -173,7 +178,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				"citations":       citations,
 			}, nil
 		case ActGuide:
-			merged, gerr := n.runGuidance(ctx, sess, st, cands)
+			merged, gerr := n.runGuidance(ctx, sess, st, loop, cands)
 			if gerr != nil {
 				return nil, gerr // GraphInterrupt 挂起向上传播（IntentNode 同链）
 			}
@@ -183,33 +188,33 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			if !merged {
 				continue // 失配丢弃不计数（31.4 引导版归并纪律）
 			}
-			n.saveState(sess, st)
+			n.saveState(sess, st, loop)
 			continue
 		case ActRewriteOrUpgrade, ActRewriteOrAgent, ActAgent:
-			// 三出口共用改写前援（31.4 §4：无命中+Extras 非空 / 仍多向且
-			// rounds≥上限-1 → 触发改写再检索一次；闩锁/配置裁决在 ShouldRewrite）
-			if !rewritten && diagstate.ShouldRewrite(st, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
-				// 改写重查一次（闩锁置位进图状态；失败回落确定性结果照跑）
-				diagstate.LatchRewrite(st)
+			// 三出口共用改写前援（31.4 §4；31.8：闩锁/改写产物迁 loop state，
+			// ShouldRewrite 闩锁入参化——固定段永不进改写，决议 12）
+			if !rewritten && diagstate.ShouldRewrite(st, loop.RewriteLatched, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
+				// 改写重查一次（闩锁置位 loop state；失败回落确定性结果照跑）
+				loop.RewriteLatched = true
 				if n.rewrite != nil {
-					if q, qerr := n.rewrite(ctx, st.QueryText); qerr == nil && q != "" {
-						st.QueryText = q
+					if q, qerr := n.rewrite(ctx, composeQuery(st, loop)); qerr == nil && q != "" {
+						loop.RewrittenCore = q
 					} else if qerr != nil {
 						logger.Warn(logComponentNode).Err(qerr).
 							Msg("query rewrite failed, fallback to deterministic query")
 					}
 				}
 				rewritten = true
-				n.saveState(sess, st)
+				n.saveState(sess, st, loop)
 				continue
 			}
-			if !diagstate.ShouldRewrite(st, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) && dir == diagstate.DirectionNone {
+			if !diagstate.ShouldRewrite(st, loop.RewriteLatched, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) && dir == diagstate.DirectionNone {
 				logger.Info(logComponentNode).
 					Str("scope", string(scope)).
 					Str("reason", "no_supplement").
 					Msg("rewrite_skipped")
 			}
-			return n.exitAction(sess, st, scope)
+			return n.exitAction(sess, st, loop, scope)
 		}
 	}
 }
@@ -291,9 +296,12 @@ func (n *KBSearchNode) loadOrCreateState(sess *session.NodeSessionFacade,
 	return &diagstate.DiagnosisState{}
 }
 
-// saveState 写 comp state（挂起恢复可见；Serialize 纯数据 map，questioner 同款）
-func (n *KBSearchNode) saveState(sess *session.NodeSessionFacade, st *diagstate.DiagnosisState) {
+// saveState 写 comp state（挂起恢复可见；Serialize 纯数据 map，questioner 同款；
+// 31.8：同步保存节点私有 loop state——两键同 CommitCmp 提交）
+func (n *KBSearchNode) saveState(sess *session.NodeSessionFacade, st *diagstate.DiagnosisState,
+	loop *kbsearchLoopState) {
 	sess.UpdateState(map[string]any{diagstate.StateKey(): st.Serialize()})
+	saveLoopState(sess, loop)
 }
 
 // aggregateCandidates 候选聚合：三元组 chunk（metadata.triple）predicate 含
@@ -382,7 +390,8 @@ func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, stri
 // 本节点终态消亡，不影响 ConfirmNode（不同 nodeID 分区）。
 // 返回 (false, nil) = 归并失配（丢弃不计数，31.4）。
 func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessionFacade,
-	st *diagstate.DiagnosisState, cands []diagstate.RootCauseCandidate) (bool, error) {
+	st *diagstate.DiagnosisState, loop *kbsearchLoopState,
+	cands []diagstate.RootCauseCandidate) (bool, error) {
 	qs, err := n.guidance.GenerateQuestions(ctx, cands, st)
 	if err != nil || len(qs) == 0 {
 		if err != nil {
@@ -393,7 +402,7 @@ func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessio
 	}
 	card := map[string]any{"component": n.component, "questions": qs}
 	st.GuidanceRounds++
-	n.saveState(sess, st)
+	n.saveState(sess, st, loop)
 	ans, err := sess.InteractWithResult(ctx, card)
 	if err != nil {
 		return false, err // 首调挂起 panic 向上传播（questioner 同链）
@@ -415,21 +424,21 @@ func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessio
 	return merged, nil
 }
 
-// exitAction scope 升级/放行动作出口：history → upgrade_business（scope 置位
-// business）；business → agent（scope 置位 agent——只进不退，主 spec §3.3 状态机）
+// exitAction scope 升级/放行动作出口：history → upgrade_business；business → agent
+// （只进不退，主 spec §3.3 状态机；31.8 决议 4：scope 不写 State——节点实例静态
+// 属性承载，条件边按 outputs.action 路由）
 func (n *KBSearchNode) exitAction(sess *session.NodeSessionFacade,
-	st *diagstate.DiagnosisState, scope diagstate.DiagnosisScope) (map[string]any, error) {
+	st *diagstate.DiagnosisState, loop *kbsearchLoopState,
+	scope diagstate.DiagnosisScope) (map[string]any, error) {
 	st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
 		"scope=%s exit=no_final_hit", scope)))
 	// [31.7 拆除] 旧"空 proposal 键兜底"随 settle 双键模板一并撤销——终组件
 	// inputs 置 nil 后无变量等待语义（spec 31.7 §8）
 	if n.history {
-		st.Scope = diagstate.ScopeBusiness
-		n.saveState(sess, st)
+		n.saveState(sess, st, loop)
 		return map[string]any{"action": ActionOutUpgradeBusiness, "diagnosis_state": st}, nil
 	}
-	st.Scope = diagstate.ScopeAgent
-	n.saveState(sess, st)
+	n.saveState(sess, st, loop)
 	return map[string]any{"action": ActionOutAgent, "diagnosis_state": st}, nil
 }
 
@@ -469,14 +478,13 @@ func containsDocID(ids []string, id string) bool {
 	return false
 }
 
-// appendProposedDocID 分桶集合登记（nil map 初始化；去重追加）
-func appendProposedDocID(m map[diagstate.DiagnosisScope][]string,
-	scope diagstate.DiagnosisScope, id string) map[diagstate.DiagnosisScope][]string {
+// appendProposedDocID 分桶集合登记（nil map 初始化；去重追加；31.8：键为 scope 字符串）
+func appendProposedDocID(m map[string][]string, scope, id string) map[string][]string {
 	if id == "" {
 		return m
 	}
 	if m == nil {
-		m = map[diagstate.DiagnosisScope][]string{}
+		m = map[string][]string{}
 	}
 	if !containsDocID(m[scope], id) {
 		m[scope] = append(m[scope], id)

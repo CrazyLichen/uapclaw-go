@@ -33,9 +33,9 @@ func nodeOuts(outputs map[string]any, nodeID string) map[string]any {
 	return map[string]any{nodeID: outputs}
 }
 
-// stMap diagnosis_state 序列化形态快捷构造。
+// stMap diagnosis_state 序列化形态快捷构造（31.8：结论载体 Solution）。
 func stMap(proposal string, src diagstate.DiagnosisScope) map[string]any {
-	st := diagstate.DiagnosisState{Proposal: proposal, ProposalSource: src}
+	st := diagstate.DiagnosisState{Conclusion: diagstate.DiagnosisConclusion{Solution: proposal, SourceScope: src}}
 	return st.Serialize()
 }
 
@@ -153,7 +153,8 @@ func (f *actionComposable) ToExecutable() graphexe.GeneralExecutor { return f.ex
 func TestConfirmInputs_RealChain(t *testing.T) {
 	captured := map[string]any{}
 	capComp := &captureComposable{capture: &captured}
-	st := diagstate.DiagnosisState{Proposal: "真实链方案", ProposalSource: diagstate.ScopeBusiness}
+	st := diagstate.DiagnosisState{Conclusion: diagstate.DiagnosisConclusion{
+		Solution: "真实链方案", SourceScope: diagstate.ScopeBusiness}}
 
 	w := workflow.NewWorkflow(nil)
 	// 上游节点用真实探测序内的 id（kbsearch_business）——ProbeProposal 只认
