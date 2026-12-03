@@ -5949,6 +5949,9 @@
     "locateAmbiguous": "Multiple similar matches found; not auto-located",
     "locateMissing": "Content not found in source (document may have changed)",
     "locatePartial": "Partially located",
-    "locateUnsupportedFormat": "Source locate is not supported for this format"
+    "locateUnsupportedFormat": "Source locate is not supported for this format",
+    "viewPreview": "Preview",
+    "viewMerged": "Merged view",
+    "viewChunks": "View chunks"
   }
 }

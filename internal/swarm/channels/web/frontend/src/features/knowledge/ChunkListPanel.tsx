@@ -19,6 +19,9 @@ import { Pagination } from '../../components/common/Pagination';
 interface ChunkListPanelProps {
   kbId: string;
   docId: string;
+  // onLocate 定位上抛（31.5g：DocContentPanel 接管后切预览视图原地高亮；
+  // 未传时保留内置 DocLocateView 全屏覆盖兜底）
+  onLocate?: (chunk: KBChunkItem) => void;
 }
 
 // tChunkType 分块类型 → 中文标签（chunk_type 恒 text/image_ocr/image_caption，与
@@ -28,7 +31,7 @@ function tChunkType(v: string): string {
   return labels[v] ?? v;
 }
 
-export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
+export function ChunkListPanel({ kbId, docId, onLocate }: ChunkListPanelProps) {
   const { t } = useTranslation();
   const [chunks, setChunks] = useState<KBChunkItem[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -140,6 +143,12 @@ export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
   // 无任何 locator 锚的 chunk 仍提示不支持（WeKnora 无锚引文同款降级）
   const locate = useCallback(async (chunk: KBChunkItem) => {
     setLocateHintChunkId(null);
+    if (onLocate) {
+      const locators = parseLocators(chunk.locators_json);
+      if (locators.length === 0) { setLocateHintChunkId(chunk.id); return; }
+      onLocate(chunk);
+      return;
+    }
     const locators = parseLocators(chunk.locators_json);
     if (locators.length === 0) {
       setLocateHintChunkId(chunk.id);
@@ -152,7 +161,7 @@ export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [docId]);
+  }, [docId, onLocate]);
 
   const startEdit = useCallback((chunk: KBChunkItem) => {
     setEditingChunkId(chunk.id);

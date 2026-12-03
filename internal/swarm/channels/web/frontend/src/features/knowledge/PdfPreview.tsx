@@ -22,6 +22,8 @@ interface PdfPreviewProps {
   sentence?: string;
   // onOpenDetail 片段详情入口（DocLocateView 头部「片段详情」按钮）
   onOpenDetail?: () => void;
+  // embedded 内嵌模式（31.5g DocContentPanel 预览视图）：去全屏壳，填满父容器
+  embedded?: boolean;
   onClose: () => void;
 }
 
@@ -83,7 +85,7 @@ function textHitsInGlyphs(info: { text: string; glyphs: PageGlyph[] }, quote: st
   return rects;
 }
 
-export function PdfPreview({ blobUrl, locators, scope, sentence, onOpenDetail, onClose }: PdfPreviewProps) {
+export function PdfPreview({ blobUrl, locators, scope, sentence, onOpenDetail, embedded, onClose }: PdfPreviewProps) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pageNo, setPageNo] = useState(1);
@@ -196,8 +198,12 @@ export function PdfPreview({ blobUrl, locators, scope, sentence, onOpenDetail, o
         : '';
 
   return (
-    <div className="pdf-preview fixed inset-0 z-50 flex flex-col bg-black/60" data-testid="pdf-preview">
-      <div className="pdf-preview__bar flex items-center gap-2 bg-white px-3 py-1.5 text-xs dark:bg-gray-900">
+    <div
+      className={embedded ? 'pdf-preview flex min-h-0 flex-1 flex-col' : 'pdf-preview fixed inset-0 z-50 flex flex-col bg-black/60'}
+      data-testid="pdf-preview"
+      data-embedded={embedded || undefined}
+    >
+      <div className="pdf-preview__bar flex items-center gap-2 border-b bg-white px-3 py-1.5 text-xs dark:bg-gray-900">
         <button type="button" className="rounded border px-2 py-0.5" data-testid="pdf-prev-page" disabled={pageNo <= 1} onClick={() => setPageNo(pageNo - 1)}>
           {t('knowledge.prev')}
         </button>
