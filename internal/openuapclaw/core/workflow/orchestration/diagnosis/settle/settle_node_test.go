@@ -147,3 +147,23 @@ func TestSettleNode_降级路径(t *testing.T) {
 	st := readSettleState(t, sess)
 	assert.Contains(t, st.Trail[len(st.Trail)-1], "degraded=true")
 }
+
+// TestSettleNode_空结论不沉淀 agent 缺位直达 settle（Conclusion 空）→ 跳过归档
+// 零写入（"确认解决即沉淀"语义要求存在被确认的结论）
+func TestSettleNode_空结论不沉淀(t *testing.T) {
+	kb, idx := newArchiveKB(t)
+	n := NewSettleNodeComponent(&Deps{KB: kb, Lookup: stubLookupEmpty(),
+		SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(), Extract: stubExtractRT()})
+	st := &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "推送收不到"},
+		Input:    diagstate.ProblemInput{Title: "推送收不到"},
+		// Conclusion 零值（agent 缺位）
+	}
+	sess := newSettleTestSession(t, "settle")
+	out, err := n.Execute(context.Background(), map[string]any{"diagnosis_state": st}, sess)
+	require.NoError(t, err)
+	assert.Equal(t, ActionOutSettleDone, out["action"])
+	assert.Empty(t, idx.calls, "空结论零写入")
+	fin := readSettleState(t, sess)
+	assert.Contains(t, fin.Trail[len(fin.Trail)-1], "skipped")
+}

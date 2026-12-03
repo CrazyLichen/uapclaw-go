@@ -47,6 +47,15 @@ func Archive(ctx context.Context, d *Deps, st *diagstate.DiagnosisState) error {
 	cited := len(st.Conclusion.Citations) > 0
 	act := LookupAction(st.Conclusion.SourceScope, cited)
 	entry := EntryOf(act)
+	// 防御：无结论不沉淀（agent 缺位直达 settle 时 Conclusion 空——"确认解决
+	// 即沉淀"语义要求存在被确认的结论；空结论归档会产生垃圾案例）
+	if entry.action != actHitCount && st.Conclusion.Solution == "" {
+		logger.Warn(logComponentSettle).
+			Str("scope", string(st.Conclusion.SourceScope)).
+			Msg("settle skip: no conclusion to archive (agent pending integration)")
+		st.Trail = append(st.Trail, "settle: skipped (empty conclusion)")
+		return nil
+	}
 	logger.Info(logComponentSettle).
 		Str("action", string(act)).
 		Str("scope", string(st.Conclusion.SourceScope)).
