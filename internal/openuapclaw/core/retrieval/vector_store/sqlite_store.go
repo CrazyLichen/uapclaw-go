@@ -754,8 +754,21 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 	if err != nil {
 		logger.Warn(sqliteLogComponent).Str("mode", "text").Err(err).Msg("hybrid search partial path failed")
 	} else if len(textResults) > 0 {
-		sparseLegs = textResults
-		resultsList = append(resultsList, s.toRetrievalResults(textResults, idMapping))
+		// 31.5i：关键词腿融合前阈值过滤（WeKnora keywords min_score 对齐；
+		// sparse 分为 -bm25 归一分，越大越相关）
+		if so.SparseLegScoreThreshold != nil {
+			filtered := make([]retrievalcommon.SearchResult, 0, len(textResults))
+			for _, r := range textResults {
+				if r.Score >= *so.SparseLegScoreThreshold {
+					filtered = append(filtered, r)
+				}
+			}
+			textResults = filtered
+		}
+		if len(textResults) > 0 {
+			sparseLegs = textResults
+			resultsList = append(resultsList, s.toRetrievalResults(textResults, idMapping))
+		}
 	}
 
 	if len(resultsList) == 0 {

@@ -59,6 +59,9 @@ type VectorStore interface {
 type StoreOptions struct {
 	// BatchSize 批大小，0 表示使用默认值
 	BatchSize int
+	// SparseLegScoreThreshold 混合检索关键词腿融合前阈值过滤（31.5i WeKnora
+	// keywords min_score 对齐：BM25 归一分 [-bm25]，双路各自独立带参召回）
+	SparseLegScoreThreshold *float64
 	// VectorLegScoreThreshold 混合检索向量腿融合前阈值过滤（31.5 E3e：
 	// 余弦相似度有 0~1 绝对语义，RRF 融合分没有——hybrid 模式的
 	// score_threshold 经此通道作用于向量腿，BM25 腿不受影响；nil=不过滤）
@@ -77,6 +80,14 @@ func NewStoreOptions(opts ...StoreOption) StoreOptions {
 		opt(&o)
 	}
 	return o
+}
+
+// WithSparseLegScoreThreshold 设置混合检索关键词腿融合前阈值的 StoreOption
+// （31.5i WeKnora keyword_threshold 对齐）。
+func WithSparseLegScoreThreshold(threshold float64) StoreOption {
+	return func(o *StoreOptions) {
+		o.SparseLegScoreThreshold = &threshold
+	}
 }
 
 // WithVectorLegScoreThreshold 设置混合检索向量腿融合前阈值的 StoreOption。

@@ -305,6 +305,15 @@ func (s *ChromaBleveStore) HybridSearch(ctx context.Context, queryText string, q
 	sparseResults, err := s.SparseSearch(ctx, queryText, topK, filters)
 	if err != nil {
 		sparseResults = nil // 稀疏半边失败降级为纯向量（对齐 sqlite 容错）
+	} else if so.SparseLegScoreThreshold != nil {
+		// 31.5i：关键词腿融合前阈值过滤（WeKnora keywords min_score 对齐）
+		filtered := make([]common.SearchResult, 0, len(sparseResults))
+		for _, r := range sparseResults {
+			if r.Score >= *so.SparseLegScoreThreshold {
+				filtered = append(filtered, r)
+			}
+		}
+		sparseResults = filtered
 	}
 	toRetrieval := func(in []common.SearchResult) []common.RetrievalResult {
 		out := make([]common.RetrievalResult, 0, len(in))

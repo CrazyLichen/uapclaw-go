@@ -67,6 +67,10 @@ type RetrievalConfig struct {
 	TopK int
 	// ScoreThreshold 分数阈值，nil 表示不限制
 	ScoreThreshold *float64
+	// SparseScoreThreshold 混合检索关键词腿融合前阈值（31.5i WeKnora
+	// keyword_threshold 对齐；Go 私有扩展，Python RetrievalConfig 无对应字段
+	// ——spec 30.3 §12 偏差登记）
+	SparseScoreThreshold *float64
 	// UseGraph 是否使用图检索，nil 表示使用默认配置
 	UseGraph *bool
 	// Agentic 是否使用 Agentic 检索

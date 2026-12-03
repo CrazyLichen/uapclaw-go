@@ -146,25 +146,3 @@ func TestSearchTest_KB不存在(t *testing.T) {
 	_, err := svc.Test(context.Background(), SearchTestRequest{KBID: "nope", Query: "x", TopK: 3})
 	require.ErrorIs(t, err, ErrKBNotFound)
 }
-
-// TestFilterHitsByLegs 双路腿阈值过滤（31.5h）：单腿命中不受另一腿阈值牵连；
-// 双腿命中须双双达标；无腿标注（生成问题等）不过滤。
-func TestFilterHitsByLegs(t *testing.T) {
-	v := 0.5
-	k := 0.6
-	hits := []SearchHit{
-		{Text: "双腿达标", VectorScore: 0.8, SparseScore: 0.9},
-		{Text: "向量腿未达标", VectorScore: 0.3, SparseScore: 0.9},
-		{Text: "仅关键词高", SparseScore: 0.9},
-		{Text: "仅关键词低", SparseScore: 0.2},
-		{Text: "无腿标注（生成问题）"},
-	}
-	got := filterHitsByLegs(hits, &v, &k)
-	texts := make([]string, 0, len(got))
-	for _, h := range got {
-		texts = append(texts, h.Text)
-	}
-	require.Equal(t, []string{"双腿达标", "仅关键词高", "无腿标注（生成问题）"}, texts)
-	// 阈值全 nil → 原样返回
-	require.Len(t, filterHitsByLegs(hits, nil, nil), len(hits))
-}

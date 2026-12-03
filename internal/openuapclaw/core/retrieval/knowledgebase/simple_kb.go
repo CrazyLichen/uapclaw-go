@@ -146,7 +146,8 @@ func (s *SimpleKnowledgeBase) Retrieve(ctx context.Context, query string, config
 	}
 
 	res, err := r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
-		retriever.WithRetrieveFilters(retrievalConfig.Filters))
+		retriever.WithRetrieveFilters(retrievalConfig.Filters),
+		retriever.WithSparseScoreThresholdOf(retrievalConfig.SparseScoreThreshold))
 	if err != nil {
 		return nil, err
 	}

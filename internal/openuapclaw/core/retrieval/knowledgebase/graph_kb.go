@@ -197,6 +197,7 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 	}
 
 	res, err := r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
+		retriever.WithSparseScoreThresholdOf(retrievalConfig.SparseScoreThreshold),
 		retriever.WithRetrieveFilters(retrievalConfig.Filters),
 		retriever.WithRetrieveGraphExpansion(retrievalConfig.GraphExpansion))
 	if err != nil {

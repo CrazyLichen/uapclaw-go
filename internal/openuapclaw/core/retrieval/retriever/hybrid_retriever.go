@@ -110,6 +110,10 @@ func (r *HybridRetriever) Retrieve(ctx context.Context, query string, topK int, 
 		if scoreThreshold != nil {
 			hybridOpts = append(hybridOpts, vector_store.WithVectorLegScoreThreshold(*scoreThreshold))
 		}
+		// 31.5i：关键词腿融合前阈值（WeKnora keyword_threshold 对齐）
+		if options.SparseScoreThreshold != nil {
+			hybridOpts = append(hybridOpts, vector_store.WithSparseLegScoreThreshold(*options.SparseScoreThreshold))
+		}
 		searchResults, err = r.vectorStore.HybridSearch(ctx, query, queryVector, topK, alpha, nil, hybridOpts...)
 		if err != nil {
 			return nil, err
