@@ -15,7 +15,9 @@
 //	├── kb_helpers.go    # 包级复用：默认检索配置 / mode 推导 / database_name 取值 / agentic 包装（13.28）
 //	├── simple_kb.go     # SimpleKnowledgeBase 完整实现（13.27，5 抽象方法 + 懒创建 + agentic 包装）
 //	├── multi_kb.go      # 跨知识库聚合检索两函数（13.27）
-//	└── graph_kb.go      # GraphKnowledgeBase 图增强实现（13.28，双索引写入 + 图路径检索）
+//	└── graph_kb.go      # GraphKnowledgeBase 图增强实现（13.28，双索引写入 + 图路径检索；
+//	                     # 31.8 增 AddTripleIndex 显式落边 / SearchTriples caption 语义
+//	                     # 查询 / AttachWriterComponents 写入组件后置注入）
 //
 // SimpleKnowledgeBase（13.27）实现 5 抽象方法，是检索查询管线在会话侧的
 // 总入口；multi_kb.go 提供跨知识库聚合检索。
