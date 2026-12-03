@@ -154,7 +154,7 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		parentIDs[i] = uuid.NewString()
 		meta := &KBChunkMeta{ID: parentIDs[i], DocID: job.DocID, KBID: job.KBID,
 			ChunkType: "parent", Enabled: true, Revision: 1,
-			Content: parents[i].Text}
+			ChunkIndex: i, Content: parents[i].Text}
 		// 父块链表（文档级顺序）
 		if i > 0 {
 			meta.PreChunkID = parentIDs[i-1]
@@ -180,7 +180,7 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		}
 		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,
 			ChunkType: chunkType, Enabled: true, Revision: 1,
-			LocatorsJSON: marshalLocators(chunks[i].SourceLocators)}
+			ChunkIndex: i, LocatorsJSON: marshalLocators(chunks[i].SourceLocators)}
 		// 父子装配：metadata _parent_index → 父块 ID
 		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx < len(parentIDs) {
 			meta.ParentChunkID = parentIDs[idx]

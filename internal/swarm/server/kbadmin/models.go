@@ -96,6 +96,9 @@ type KBChunkMeta struct {
 	LocatorsJSON string `gorm:"type:text" json:"locators_json"`
 	// QuestionsJSON 生成问题列表及 embedding 存储状态（30.4 回填）
 	QuestionsJSON string `gorm:"type:text" json:"questions_json"`
+	// ChunkIndex 文档内序号（31.5j 现场乱序修复：分块列表/合并视图按此排序；
+	// 旧行 0 值 tie 落 rowid 序——重解析后归位）
+	ChunkIndex int `gorm:"not null;default:0" json:"chunk_index"`
 	// ParentChunkID 父块标识（31.5c 父子分块：子块指向父块；父块为空）
 	ParentChunkID string `gorm:"index;size:64" json:"parent_chunk_id,omitempty"`
 	// PreChunkID 前一父块（父块链表，检索回捞上下文扩展用）
