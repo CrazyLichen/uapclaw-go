@@ -58,8 +58,6 @@ type DiagnosisFeatures struct {
 // checkpoint 重放（决议 23：恢复边界 = 同进程跨 Invoke）。
 // 字段形态为暂定版本，后续章节实施时可按消费需要调整。
 type DiagnosisState struct {
-	// Scope 当前库级
-	Scope DiagnosisScope `json:"scope"`
 	// Features 累积结构化特征
 	Features DiagnosisFeatures `json:"features"`
 	// MachineFindings 附件机器提取池（IntentNode 视觉抽取产出；KBSearch/AgentNode 消费；
@@ -67,33 +65,29 @@ type DiagnosisState struct {
 	MachineFindings MachineFindings `json:"machine_findings,omitempty"`
 	// GuidanceRounds 已引导次数（开放式卡与判别式引导合并计数；上限可配 2~3 ⤴️31.4）
 	GuidanceRounds int `json:"guidance_rounds"`
-	// HitDocIDs 历史命中案例 doc_id（SettleNode 零判重 hit_count+1）
-	HitDocIDs []string `json:"hit_doc_ids,omitempty"`
-	// QueryText IntentNode 合成的检索查询
-	QueryText string `json:"query_text"`
-	// Trail 各节点检索/结论摘要（31.4 启用：各节点追加决策凭据，SettleNode 沉淀
-	// 文档正文与最终展示拼装——原"YAGNI 可缓"，spec 31.4 §5 决议 G-31-4-6）
+	// Trail 各节点检索/结论摘要（31.4 启用：各节点追加决策凭据；31.8 修订——
+	// 仅前端过程展示用，不进归档不进抽取，spec 31.8 决议 5/6）
 	Trail []string `json:"trail,omitempty"`
-	// RecallCandidates 本轮召回候选（KBSearchNode 写；跨挂起周期可见——checkpointer
-	// 只落图状态，直传消息有丢失风险，spec 31.4 §2.1 决议方案A）
-	RecallCandidates []RootCauseCandidate `json:"recall_candidates,omitempty"`
-	// RewriteLatched 查询改写闩锁（触发一次后本会话持续走改写路径直到终态，
-	// 防"改写→单向→再评估→再改写"抖动，spec 31.4 §4.2）
-	RewriteLatched bool `json:"rewrite_latched,omitempty"`
-	// Proposal 本轮方案全文（kbsearch top1 / agent 结论；31.7 起随状态链式携带，
-	// confirm 经 transformer 统一取数消费）
-	Proposal string `json:"proposal,omitempty"`
-	// ProposalSource 当前 Proposal 的产出节点 scope（"从哪来的退回哪里"寻址键，
-	// 31.7 confirm 未解决退回路由；scope 只进不退）
-	ProposalSource DiagnosisScope `json:"proposal_source,omitempty"`
-	// ConfirmAnswer confirm 恢复应答判定结果（三层判定产出；NewConfirmRouter 消费）
-	ConfirmAnswer ConfirmAnswerKind `json:"confirm_answer,omitempty"`
-	// ProposalPresented 结论段已流式呈现标记（31.7：挂起恢复重放防重播——
-	// resume 时同 proposal 已呈现则跳过 WriteStream，产出与确认分离）
-	ProposalPresented bool `json:"proposal_presented,omitempty"`
-	// ProposedDocIDs 本会话已提出过方案的 doc_id 集合（**按 scope 分桶**——两库
-	// doc_id 不同维度且三元组异源，跨库不比对，spec 31.7 §5.2 用户裁决）
-	ProposedDocIDs map[DiagnosisScope][]string `json:"proposed_doc_ids,omitempty"`
+	// Conclusion 结构化定位结论（31.8 决议 14：单一载体永远最新覆盖——
+	// 吸收原 Proposal/ProposalSource/HitDocIDs；kbsearch/agent 写，
+	// confirm 序列化消费、settle 归档消费、未解决按 SourceScope 回退）
+	Conclusion DiagnosisConclusion `json:"conclusion,omitempty"`
+}
+
+// DiagnosisConclusion 结构化定位结论（spec 31.8 §3.1：kbsearch history/business
+// 命中与 agent 结论统一载体；confirm 序列化消费、settle 归档消费、未解决按
+// SourceScope 回退）。
+type DiagnosisConclusion struct {
+	// RootCause 推测的问题根因（摘要）
+	RootCause string `json:"root_cause,omitempty"`
+	// Troubleshooting 排查方法（kbsearch=案例排查段；agent=排查叙述）
+	Troubleshooting string `json:"troubleshooting,omitempty"`
+	// Solution 解决步骤
+	Solution string `json:"solution,omitempty"`
+	// Citations 来源引用（知识库 doc_id+标题 / agent 工具溯源）
+	Citations []string `json:"citations,omitempty"`
+	// SourceScope 产出来源 scope（回退路由键；settle 表驱动查表键之一）
+	SourceScope DiagnosisScope `json:"source_scope,omitempty"`
 }
 
 // RootCauseCandidate 召回候选（KBSearchNode 每轮检索写入，31.4 引导/改写/重检索

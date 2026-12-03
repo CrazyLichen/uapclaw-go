@@ -7,6 +7,30 @@ import (
 	"unicode"
 )
 
+// ──────────────────────────── 常量（31.8 §4 追加段） ────────────────────────────
+
+// 章节标签常量（spec 31.8 §4）：检索查询（BuildQueryText）与 SettleNode 沉淀
+// 正文共用同一套——查询侧"错误码：xxx"与库内同标签向量对称，检索命中率提升；
+// 节序由使用方拼接序保证，空节跳过。
+const (
+	// SectionSymptom 表象节标签
+	SectionSymptom = "表象："
+	// SectionErrorCodes 错误码节标签
+	SectionErrorCodes = "错误码："
+	// SectionStack 堆栈信息节标签
+	SectionStack = "堆栈信息："
+	// SectionUIState 界面状态节标签
+	SectionUIState = "界面状态："
+	// SectionExtras 补充特征节标签
+	SectionExtras = "补充特征："
+	// SectionTrouble 排查方法节标签（沉淀正文）
+	SectionTrouble = "排查方法："
+	// SectionRootCause 根因节标签（沉淀正文）
+	SectionRootCause = "根因："
+	// SectionSolution 方案节标签（沉淀正文）
+	SectionSolution = "方案："
+)
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NormalizeText 格式级归一化：TrimSpace + 连续空白折叠为单空格 + 去零宽字符
@@ -32,31 +56,23 @@ func NormalizeText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// BuildQueryText 检索查询合成（title-boost 序，spec §3 第 6 条）：
-// Symptom（=title+description，title 锚前定主题重心）→ ErrorCodes →
-// StackSnippets → UIState → Extras → 附件元信息；空段跳过（不产
-// "组件： 空"类垃圾段）；换行拼接。title 同时独立用于历史库 metadata.title
-// （不进向量）——由 SettleNode/沉淀侧消费，本函数只管检索查询。
-func BuildQueryText(st *DiagnosisState, attachments []ProblemAttachment) string {
+// BuildQueryText 检索查询合成（31.8 决议 12 标签版：五节固定序+章节标签，空节
+// 跳过——查询侧标签与库内沉淀正文同源，向量语义对称；附件元信息段删除，图片
+// 内容已入机器池章节、文件名无判别价值）。31.5b 将迁 kbsearch 现拼（A1 拆字段），
+// 本函数保持纯函数形态。
+func BuildQueryText(st *DiagnosisState) string {
 	var parts []string
-	add := func(s string) {
+	add := func(label, s string) {
 		if t := strings.TrimSpace(s); t != "" {
-			parts = append(parts, t)
+			parts = append(parts, label+t)
 		}
 	}
 	if st != nil {
-		add(st.Features.Symptom)
-		add(strings.Join(st.MachineFindings.ErrorCodes, " "))
-		add(strings.Join(st.MachineFindings.StackSnippets, " "))
-		add(st.MachineFindings.UIState)
-		add(strings.Join(st.Features.Extras, " "))
-	}
-	var meta []string
-	for _, a := range attachments {
-		meta = append(meta, a.Filename+"("+a.MimeType+")")
-	}
-	if len(meta) > 0 {
-		add("附件: " + strings.Join(meta, ", "))
+		add(SectionSymptom, st.Features.Symptom)
+		add(SectionErrorCodes, strings.Join(st.MachineFindings.ErrorCodes, " "))
+		add(SectionStack, strings.Join(st.MachineFindings.StackSnippets, " "))
+		add(SectionUIState, st.MachineFindings.UIState)
+		add(SectionExtras, strings.Join(st.Features.Extras, " "))
 	}
 	return strings.Join(parts, "\n")
 }
@@ -85,17 +101,10 @@ const (
 
 // ──────────────────────────── 导出函数（31.4 改写触发段） ────────────────────────────
 
-// ShouldRewrite 改写触发判别（CRAG 式结果侧规则，纯函数零副作用，spec 31.4 §4.1）：
-//   - 单向 → 永不触发
-//   - 闩锁已置 → 除单向恒触发（防抖动，一次 corrective 动作后持续走改写路径）
-//   - 无命中 → Extras 非空才触发（数据量判据：组件应答进 Component、表象在
-//     Symptom 均已体现于 QueryText，不算增量；Extras 空=纯原始输入，重写只是
-//     复述无料可融——决议 G-31-4-5）
-//   - 多向 → Extras 非空 且 rounds ≥ limit-1（引导已投入但收敛不动）才触发
-//
-// GuidanceRounds 只做轮数总闸，不兼职判据（rounds>0 可能来自零补充的
-// IntentNode 轮次，会误触发）。
-func ShouldRewrite(st *DiagnosisState, dir DiagnosisDirection, limit int, mode RewriteMode) bool {
+// ShouldRewrite 改写触发判别（CRAG 式结果侧规则，纯函数零副作用，spec 31.4 §4.1；
+// 31.8 修订：闩锁改由 kbsearch comp state 承载，本函数收 latched 入参——31.5b
+// 将随判定树重构精化改写范围为"表象+补充特征"核心段）：
+func ShouldRewrite(st *DiagnosisState, latched bool, dir DiagnosisDirection, limit int, mode RewriteMode) bool {
 	if st == nil || dir == DirectionSingle {
 		return false
 	}
@@ -105,7 +114,7 @@ func ShouldRewrite(st *DiagnosisState, dir DiagnosisDirection, limit int, mode R
 	if mode == RewriteModeOn {
 		return true
 	}
-	if st.RewriteLatched {
+	if latched {
 		return true
 	}
 	hasSupplement := len(st.Features.Extras) > 0
@@ -118,9 +127,5 @@ func ShouldRewrite(st *DiagnosisState, dir DiagnosisDirection, limit int, mode R
 	return false
 }
 
-// LatchRewrite 闩锁置位（触发改写时调用；进图状态随 checkpointer 持久）
-func LatchRewrite(st *DiagnosisState) {
-	if st != nil {
-		st.RewriteLatched = true
-	}
-}
+// LatchRewrite 已删除（31.8 规则 8：闩锁迁移 kbsearch comp state loop_state.RewriteLatched，
+// 由节点直写；不留兼容壳）
