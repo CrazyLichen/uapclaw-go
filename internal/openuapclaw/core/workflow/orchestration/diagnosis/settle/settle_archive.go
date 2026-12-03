@@ -227,6 +227,10 @@ func annotateEdge(tr *common.Triple, caseDocID string) {
 	tr.Metadata["case_doc_id"] = caseDocID
 	tr.Metadata["hit_count"] = 1
 	tr.Metadata["chunk_id"] = caseDocID
+	// 平铺端点/谓词字段（Lookup 字段过滤键依赖——向量 store metadata 过滤消费）
+	tr.Metadata["subject"] = tr.Subject
+	tr.Metadata["predicate"] = tr.Predicate
+	tr.Metadata["object"] = tr.Object
 	switch tr.Predicate {
 	case "归类":
 		tr.Metadata["subject_type"], tr.Metadata["object_type"] = "表象", "根因类别"
