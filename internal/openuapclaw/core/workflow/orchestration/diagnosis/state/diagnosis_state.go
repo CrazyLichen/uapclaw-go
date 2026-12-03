@@ -72,6 +72,9 @@ type DiagnosisState struct {
 	// 吸收原 Proposal/ProposalSource/HitDocIDs；kbsearch/agent 写，
 	// confirm 序列化消费、settle 归档消费、未解决按 SourceScope 回退）
 	Conclusion DiagnosisConclusion `json:"conclusion,omitempty"`
+	// Input 原始问题输入（值类型携带——ProblemInput 首跑归一后随状态链流转；
+	// settle 归档 metadata.problem_id/title 消费，spec 31.8 §3.1 实施期增补）
+	Input ProblemInput `json:"input,omitempty"`
 }
 
 // DiagnosisConclusion 结构化定位结论（spec 31.8 §3.1：kbsearch history/business

@@ -152,6 +152,8 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diag
 		Features: diagstate.DiagnosisFeatures{
 			Symptom: diagstate.NormalizeText(pi.Title) + " " + diagstate.NormalizeText(pi.Description),
 		},
+		// 31.8：原始输入随状态链携带（settle 归档 metadata 消费）
+		Input: *pi,
 	}, true, nil
 }
 
