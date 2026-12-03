@@ -74,7 +74,7 @@ func TestProbeProposal_深度序探测(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			proposal, src, ok := ProbeProposal(&fakeReadable{data: tc.data})
+			proposal, src, _, ok := ProbeProposal(&fakeReadable{data: tc.data})
 			if ok != tc.wantOK || src != tc.wantSrc {
 				t.Fatalf("src=%q ok=%v want=%q/%v", src, ok, tc.wantSrc, tc.wantOK)
 			}
