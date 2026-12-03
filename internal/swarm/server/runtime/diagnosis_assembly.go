@@ -11,7 +11,9 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
@@ -93,11 +95,23 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 	}
 	g := guidance.NewGuidanceRuntime(grad)
 
+	// 步③b：settle 归档依赖（31.8 §5.4：专用写入实例 extractor=nil——决议 10；
+	// 绕护栏直调——决议 1；Lookup/Neighbor 闭包走 SearchTriples 单点；
+	// 抽取运行时复用 guidance 模型条目；演进信号 EvolveFn nil——
+	// handleEvolutionFromSignals 属 skill 域 rail 内部方法，31.6 AgentNode
+	// 接回批桥接，表项 evolution=true 时 fn nil 跳过并记日志）
+	sdeps, err := buildSettleDeps(ctx, kbDomain, grad)
+	if err != nil {
+		logger.Error(logComponentDiagnosisAssembly).Err(err).
+			Msg("settle deps build failed on diagnosis assembly")
+		return nil, fmt.Errorf("诊断装配: settle 依赖构造失败: %w", err)
+	}
+
 	// 步④：成图（funnel 漏斗运行时 ⤴️31.12 真模型批；当前 nil 合法）
 	w, err := diagnosis.NewDiagnosisWorkflow(cfg, nil,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil)
+		g, nil, sdeps)
 	if err != nil {
 		logger.Error(logComponentDiagnosisAssembly).Err(err).
 			Msg("diagnosis workflow assembly failed")
@@ -111,6 +125,92 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// buildSettleDeps settle 归档依赖构造（31.8 §5.4）：
+//   - 写入实例=工厂 graph 实例（系统库装配不注入 extractor——决议 10 勘误前提）；
+//   - Lookup：边级字段查询闭包（filter 有 case_doc_id → 按案例回查全部边；
+//     有端点三元组 → caption 语义查询+端点等值校验）；
+//   - SymptomNeighbor/RootCauseNeighbor：归类边 subject/object 侧实体近邻；
+//   - Extract：models.defaults 条目运行时（nil 降级纪律）。
+func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
+	grad *llm.Model) (*settle.Deps, error) {
+	wkbI, err := kbDomain.KB.Factory().CreateKnowledgeBase(ctx, kbadmin.SystemHistoryKBID, "graph")
+	if err != nil {
+		return nil, fmt.Errorf("settle 写入实例构造失败: %w", err)
+	}
+	wkb, ok := wkbI.(*knowledgebase.GraphKnowledgeBase)
+	if !ok {
+		return nil, fmt.Errorf("settle 写入实例非 GraphKnowledgeBase（%T）", wkbI)
+	}
+	lookup := func(ctx context.Context, filter map[string]string) ([]common.Triple, error) {
+		// 查询文本：端点 caption 优先（语义查询主路）；case_doc_id 回查场景
+		// 过滤已限定结果集，查询向量取中性词（topK 覆盖案例全部边）
+		q := filter["subject"] + " " + filter["predicate"] + " " + filter["object"]
+		if q == "  " {
+			q = "triple"
+		}
+		fm := map[string]any{}
+		for k, v := range filter {
+			if v != "" {
+				fm[k] = v
+			}
+		}
+		res, err := wkb.SearchTriples(ctx, q, 20, fm)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]common.Triple, 0, len(res))
+		for _, r := range res {
+			tr := tripleFromMeta(r.Metadata)
+			// 端点等值校验（过滤字段齐备时确定性复核——语义查询近邻噪声剔除）
+			if filter["subject"] != "" && tr.Subject != filter["subject"] {
+				continue
+			}
+			if filter["object"] != "" && tr.Object != filter["object"] {
+				continue
+			}
+			out = append(out, tr)
+		}
+		return out, nil
+	}
+	symptomN := sideNeighbor(wkb, "subject")
+	rootCauseN := sideNeighbor(wkb, "object")
+	return &settle.Deps{
+		KB:                wkb,
+		Lookup:            lookup,
+		SymptomNeighbor:   symptomN,
+		RootCauseNeighbor: rootCauseN,
+		Extract:           settle.NewExtractRuntime(grad),
+	}, nil
+}
+
+// sideNeighbor 归类边单侧实体近邻闭包（side=subject 表象 / object 根因）
+func sideNeighbor(wkb *knowledgebase.GraphKnowledgeBase, side string) settle.EntityNeighbor {
+	return func(ctx context.Context, text string, topK int) ([]settle.ScoredEntity, error) {
+		res, err := wkb.SearchTriples(ctx, text, topK, map[string]any{"predicate": "归类"})
+		if err != nil {
+			return nil, err
+		}
+		out := make([]settle.ScoredEntity, 0, len(res))
+		for _, r := range res {
+			if name, _ := r.Metadata[side].(string); name != "" {
+				out = append(out, settle.ScoredEntity{Name: name, Score: r.Score})
+			}
+		}
+		return out, nil
+	}
+}
+
+// tripleFromMeta 检索 metadata → Triple（平铺字段；settle annotateEdge 写入契约）
+func tripleFromMeta(meta map[string]any) common.Triple {
+	str := func(k string) string { s, _ := meta[k].(string); return s }
+	tr := common.Triple{Subject: str("subject"), Predicate: str("predicate"), Object: str("object"),
+		Metadata: map[string]any{}}
+	for k, v := range meta {
+		tr.Metadata[k] = v
+	}
+	return tr
+}
 
 // guidanceModel 取 models.defaults 首个可用条目构造 *llm.Model
 // （image_modality_warmup buildProbeModels 同款条目解析；一个坏条目不拖垮装配——

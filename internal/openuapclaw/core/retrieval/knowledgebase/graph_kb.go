@@ -12,6 +12,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/query"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
@@ -462,6 +463,26 @@ func (g *GraphKnowledgeBase) AddTripleIndex(ctx context.Context, triples []commo
 	logger.Info(logComponent).Int("triple_chunk_count", len(tripleChunks)).
 		Msg("Built triple index with triples")
 	return nil
+}
+
+// SearchTriples triples collection caption 语义查询（31.8 settle 归一/查边消费
+// 单点：装配层 Lookup/Neighbor 闭包经本方法查询——embed+过滤，不需要独立检索器）。
+// filters 为 metadata 标量等值条件（query.EqMap 折叠），nil 表示无过滤。
+func (g *GraphKnowledgeBase) SearchTriples(ctx context.Context, queryText string,
+	topK int, filters map[string]any) ([]common.SearchResult, error) {
+	if g.embedModel == nil || g.vectorStore == nil {
+		return nil, exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("search_triples requires embed_model and vector_store"))
+	}
+	vec, err := g.embedModel.EmbedQuery(ctx, queryText)
+	if err != nil {
+		return nil, err
+	}
+	var expr query.QueryExpr
+	if len(filters) > 0 {
+		expr = query.EqMap(filters)
+	}
+	return g.vectorStore.Search(ctx, vec, topK, expr)
 }
 
 func TriplesToTextChunks(triples []common.Triple) []common.TextChunk {

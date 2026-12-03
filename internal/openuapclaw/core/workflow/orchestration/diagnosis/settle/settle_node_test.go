@@ -73,7 +73,7 @@ func readSettleState(t *testing.T, sess *session.NodeSessionFacade) *diagstate.D
 func newSpyNode(t *testing.T) (*SettleNode, *Deps, *session.NodeSessionFacade) {
 	t.Helper()
 	kb, _ := newArchiveKB(t)
-	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), Neighbor: stubNeighbor(),
+	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: stubExtractRT()}
 	return NewSettleNodeComponent(d), d, newSettleTestSession(t, "settle")
 }
@@ -104,7 +104,7 @@ func TestSettleNode_Execute_HitCountPath(t *testing.T) {
 	existingEdge.Metadata = map[string]any{"case_doc_id": "case_001", "hit_count": 3}
 	n := NewSettleNodeComponent(&Deps{KB: kb,
 		Lookup: stubLookup(map[string][]common.Triple{"case_001": {existingEdge}}),
-		Neighbor: stubNeighbor()})
+		SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor()})
 	out, err := n.Execute(context.Background(),
 		map[string]any{"diagnosis_state": stubState(diagstate.ScopeHistory, []string{"case_001"})},
 		newSettleTestSession(t, "settle"))
@@ -117,7 +117,7 @@ func TestSettleNode_Execute_HitCountPath(t *testing.T) {
 func TestSettleNode_EvolveFnNil_跳过(t *testing.T) {
 	kb, idx := newArchiveKB(t)
 	n := NewSettleNodeComponent(&Deps{KB: kb, Lookup: stubLookupEmpty(),
-		Neighbor: stubNeighbor(), Extract: stubExtractRT()})
+		SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(), Extract: stubExtractRT()})
 	out, err := n.Execute(context.Background(),
 		map[string]any{"diagnosis_state": stubState(diagstate.ScopeAgent, nil)},
 		newSettleTestSession(t, "settle"))
@@ -138,7 +138,7 @@ func TestSettleNode_Archive失败上抛(t *testing.T) {
 // TestSettleNode_降级路径 抽取运行时 nil → 降级归档不中断（运行时验证 degraded 标记）
 func TestSettleNode_降级路径(t *testing.T) {
 	kb, _ := newArchiveKB(t)
-	n := NewSettleNodeComponent(&Deps{KB: kb, Lookup: stubLookupEmpty(), Neighbor: stubNeighbor()})
+	n := NewSettleNodeComponent(&Deps{KB: kb, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor()})
 	sess := newSettleTestSession(t, "settle")
 	out, err := n.Execute(context.Background(),
 		map[string]any{"diagnosis_state": stubState(diagstate.ScopeAgent, nil)}, sess)
