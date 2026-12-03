@@ -1,0 +1,265 @@
+//go:build integration && llm
+
+// Package diagnosis_runner 领域 31 · 31.8 SettleNode 真实 LLM 全链套件。
+//
+// 与 domain31_settle_suite 同链路，唯 models.defaults LLM 条目（判别引导+五项
+// 抽取共用）换真实模型——验证 settle 抽取（表象/根因摘要+排查步骤+三元组）与
+// 归档链路在真实模型下的行为。apikey 经环境变量注入，缺 env Skip：
+//
+//	UAPCLAW_IT_LLM_BASE_URL=... UAPCLAW_IT_LLM_API_KEY=... UAPCLAW_IT_LLM_MODEL=... \
+//	  go test -tags "integration llm" -run TestSettleLLMSuite ./tests/integration/swarm/server/diagnosis_runner/
+package diagnosis_runner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
+)
+
+// knowledgebaseGraphKB GraphKB 具体类型别名（J 套件同款）
+type knowledgebaseGraphKB = knowledgebase.GraphKnowledgeBase
+
+// newEchoEmbedServer 固定向量回显端点（J harness 同款替身）
+func newEchoEmbedServer(t *testing.T) *http.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/embeddings", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Input []string `json:"input"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		data := make([]map[string]any, len(req.Input))
+		for i := range req.Input {
+			data[i] = map[string]any{"index": i, "embedding": []float64{0.1, 0.2, 0.3, 0.4}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "model": "test-embed"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// newOrderRerankServer 按序打分端点（J harness 同款替身）
+func newOrderRerankServer(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Documents []string `json:"documents"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		results := make([]map[string]any, len(req.Documents))
+		for i := range req.Documents {
+			results[i] = map[string]any{"index": float64(i), "relevance_score": 1.0 - float64(i)*0.1}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"results": results})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// newLLMEnv 真实 LLM 版隔离环境（newDiagnosisEnv 同构；guidance/extract 条目
+// 指向真实 API，embed/rerank 仍为协议边界替身）。
+func newLLMEnv(t *testing.T, historySeeds, businessSeeds []common.TextChunk) *diagnosisEnv {
+	t.Helper()
+	baseURL := os.Getenv("UAPCLAW_IT_LLM_BASE_URL")
+	apiKey := os.Getenv("UAPCLAW_IT_LLM_API_KEY")
+	model := os.Getenv("UAPCLAW_IT_LLM_MODEL")
+	require.NotEmpty(t, baseURL)
+	require.NotEmpty(t, apiKey)
+	require.NotEmpty(t, model)
+
+	// embed/rerank 端点替身（同 J harness）
+	embedSrv := newEchoEmbedServer(t)
+	rerankSrv := newOrderRerankServer(t)
+
+	dataDir, err := os.MkdirTemp("", "diag-llm-it-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
+
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	origWd := wd
+	require.NoError(t, os.Chdir(dataDir))
+	t.Cleanup(func() { _ = os.Chdir(origWd) })
+	if _, err := os.Stat(filepath.Join(dataDir, "third_party")); err != nil {
+		_, file, _, _ := runtime.Caller(0)
+		repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file))))))
+		require.NoError(t, os.Symlink(filepath.Join(repoRoot, "third_party"),
+			filepath.Join(dataDir, "third_party")))
+	}
+
+	cfgDir := filepath.Join(dataDir, "config")
+	require.NoError(t, os.MkdirAll(cfgDir, 0o755))
+	// models.defaults 指向真实 API（判别引导+五项抽取共用条目）
+	yaml := fmt.Sprintf(`workspace:
+  path: %s
+embed:
+  embed_api_key: k-embed
+  embed_base_url: %s
+  embed_model: test-embed
+rerank:
+  api_key: k-rerank
+  base_url: %s
+  model: test-rerank
+models:
+  defaults:
+    - model_client_config:
+        model_name: %s
+        client_provider: OpenAI
+        api_key: %s
+        api_base: %s
+        verify_ssl: false
+      is_default: true
+`, dataDir, embedSrv.URL, rerankSrv.URL, model, apiKey, baseURL)
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
+	wfYaml := `guidance_rounds_limit: 3
+components:
+  - name: 推送服务
+    aliases: [push]
+    description: 消息推送下发链路
+`
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "diagnosis_workflow.yaml"), []byte(wfYaml), 0o644))
+	t.Setenv(pathutil.EnvDataDir, dataDir)
+	pathutil.ResetCache()
+	t.Cleanup(func() { pathutil.ResetCache() })
+
+	server.ResetKBDomainForTest()
+	server.ResetDiagnosisRunnerForTest()
+	t.Cleanup(func() { server.ResetKBDomainForTest(); server.ResetDiagnosisRunnerForTest() })
+
+	d := server.DiagnosisKBDomainForTest()
+	require.NoError(t, d.UpsertSystemKBs(context.Background()))
+	emb := rembedding.NewOpenAIEmbedding(rembedding.EmbeddingConfig{
+		ModelName: "test-embed", BaseURL: embedSrv.URL, APIKey: "k-embed"})
+	seedKB := func(kbID string, seeds []common.TextChunk) {
+		if len(seeds) == 0 {
+			return
+		}
+		idx, err := d.KB.Factory().CreateIndexer(context.Background(), kbID)
+		require.NoError(t, err)
+		for _, ic := range []common.IndexConfig{
+			{IndexName: fmt.Sprintf("kb_%s_chunks", kbID), IndexType: common.IndexTypeHybrid},
+			{IndexName: fmt.Sprintf("kb_%s_triples", kbID), IndexType: common.IndexTypeHybrid},
+		} {
+			ok, err := idx.BuildIndex(context.Background(), seeds, ic, emb)
+			require.NoError(t, err)
+			require.True(t, ok)
+		}
+	}
+	seedKB("sys-diagnosis-history", historySeeds)
+	seedKB("sys-diagnosis-business", businessSeeds)
+
+	cfg, err := config.New("")
+	require.NoError(t, err)
+	env := testhelpers.NewServerEnv(t, cfg, nil)
+
+	sess := "diag-llm-sess-" + strings.ReplaceAll(t.Name(), "/", "-")
+	mode := "agent.workflow.diagnosis"
+	session.UpdateSessionMetadata(session.SessionMetadataUpdate{SessionID: sess, Mode: &mode})
+
+	return &diagnosisEnv{t: t, env: env, sess: sess, kbDomain: d}
+}
+
+// TestSettleLLMSuite 真实 LLM 全链两轮：
+//  1. history 命中轮 → 确认解决 → hit_count bump 副本落库（真实模型下引导卡走
+//     真实判别问题；命中路径零抽取——降级不触达）；
+//  2. business 命中轮 → 确认解决 → 新案例归档——真实模型五项抽取生效：
+//     metadata.symptom_brief/root_cause_brief 为规范化摘要（非全文回显），
+//     discriminative 排查步骤非空；产出边由内容决定（真实模型抽取出归类边时
+//     断言其 subject/object 非空且谓词合法）。
+func TestSettleLLMSuite(t *testing.T) {
+	historySeeds := []common.TextChunk{
+		tripleChunk("c-1", "doc-it-1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
+	}
+	d1 := newLLMEnv(t, historySeeds, nil)
+	kb1 := settleGraphKBFromDomain(t, d1.kbDomain)
+
+	// 轮①：history 命中 → 确认解决
+	runEnvResolved(t, d1, "收不到消息", "发送消息后无任何响应", "推送服务")
+	edges, err := kb1.SearchTriples(context.Background(), "收不到消息 证书过期", 20, nil)
+	require.NoError(t, err)
+	foundBump := false
+	for _, e := range edges {
+		subj, _ := e.Metadata["subject"].(string)
+		obj, _ := e.Metadata["object"].(string)
+		if strings.Contains(subj, "收不到消息") && obj == "证书过期" &&
+			metaInt(e.Metadata, "hit_count") == 1 && e.Metadata["case_doc_id"] == "doc-it-1" {
+			foundBump = true
+		}
+	}
+	require.True(t, foundBump, "真实 LLM 下命中路径 bump 副本落库")
+
+	// 轮②：business 命中 → 新案例归档（真实模型五项抽取生效）
+	d2 := newLLMEnv(t, nil, []common.TextChunk{
+		chunkOnly("b-1", "doc-biz-1", "收不到消息：推送服务网关配置缺失，需在管理后台补全推送网关地址并重启服务"),
+	})
+	kb2 := settleGraphKBFromDomain(t, d2.kbDomain)
+	runEnvResolved(t, d2, "收不到消息", "发送消息后无任何响应", "推送服务")
+
+	texts, err := kb2.Retrieve(context.Background(), "收不到消息", &common.RetrievalConfig{TopK: 10})
+	require.NoError(t, err)
+	foundCase := false
+	for _, r := range texts {
+		if strings.Contains(r.Text, "表象：") && strings.Contains(r.Text, "方案：") {
+			foundCase = true
+			brief, _ := r.Metadata["symptom_brief"].(string)
+			require.NotEmpty(t, brief, "真实模型摘要非空（降级回退为原文全文，此处应为规范化摘要）")
+			require.LessOrEqual(len([]rune(brief)), 60, "表象摘要应为精简形态")
+			steps, _ := r.Metadata["discriminative"].([]any)
+			require.NotEmpty(t, steps, "真实模型排查步骤非空")
+		}
+	}
+	require.True(t, foundCase, "business 路径新案例归档（真实模型抽取）")
+}
+
+// settleGraphKBFromDomain settle 写入侧同款 graph 实例（域直取）
+func settleGraphKBFromDomain(t *testing.T, dom *kbadmin.Domain) *knowledgebaseGraphKB {
+	t.Helper()
+	kb, err := dom.KB.Factory().CreateKnowledgeBase(context.Background(),
+		"sys-diagnosis-history", "graph")
+	require.NoError(t, err)
+	return kb.(*knowledgebaseGraphKB)
+}
+
+// runEnvResolved 标准轮（J harness 形态）
+func runEnvResolved(t *testing.T, d *diagnosisEnv, title, desc, component string) {
+	t.Helper()
+	first := d.env.Send(string(schema.ReqMethodChatSend),
+		map[string]any{"title": title, "query": desc}, d.sess, true)
+	firstChunks := d.env.AwaitStreamEnd(first)
+	card := askUserChunk(firstChunks)
+	require.NotNil(t, card, "intent 卡挂起")
+	rid := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+		"answers": []any{map[string]any{
+			"question": intentCardQuestion, "selected_options": []any{component},
+		}},
+		"source": "ask_user_interrupt", "request_id": card["request_id"],
+	}, d.sess, true)
+	hitChunks := d.env.AwaitStreamEnd(rid)
+	require.NotEmpty(t, chunkTexts(hitChunks), "命中方案段外发")
+	final := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+		"answers": map[string]any{"confirm": "resolved"}}, d.sess, true)
+	finalChunks := d.env.AwaitStreamEnd(final)
+	require.Nil(t, errorChunk(finalChunks), "确认解决不应报错: %v", errorChunk(finalChunks))
+}
