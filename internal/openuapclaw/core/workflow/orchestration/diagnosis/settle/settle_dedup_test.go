@@ -84,7 +84,7 @@ func TestNormalizeAndDedup_同表象异根因并存(t *testing.T) {
 			edge("推送收不到", "归类", "下游限流"), // 同表象异根因 → insert（并存）
 		},
 	}
-	res, err := NormalizeAndDedup(context.Background(), out, neighbor, lookupStub(existing))
+	res, err := NormalizeAndDedup(context.Background(), out, neighbor, neighbor, lookupStub(existing))
 	require.NoError(t, err)
 	require.Len(t, res.ToBump, 1)
 	require.Len(t, res.ToInsert, 1)
@@ -97,7 +97,7 @@ func TestNormalizeAndDedup_根因空过滤归类(t *testing.T) {
 		SymptomBrief: "推送断连",
 		Triples:      []common.Triple{edge("推送断连", "归类", "")},
 	}
-	res, err := NormalizeAndDedup(context.Background(), out, nil, lookupStub(nil))
+	res, err := NormalizeAndDedup(context.Background(), out, nil, nil, lookupStub(nil))
 	require.NoError(t, err)
 	assert.Empty(t, res.ToInsert)
 	assert.Equal(t, "推送断连", res.Symptom)
@@ -117,7 +117,7 @@ func TestNormalizeAndDedup_同义措辞归一(t *testing.T) {
 		RootCauseBrief: "证书到期",
 		Triples:        []common.Triple{edge("推送收不到", "归类", "证书到期")},
 	}
-	res, err := NormalizeAndDedup(context.Background(), out, neighbor, lookupStub(existing))
+	res, err := NormalizeAndDedup(context.Background(), out, neighbor, neighbor, lookupStub(existing))
 	require.NoError(t, err)
 	require.Len(t, res.ToBump, 1, "归一后应与既有边全等命中")
 	assert.Equal(t, "证书过期", res.RootCause)

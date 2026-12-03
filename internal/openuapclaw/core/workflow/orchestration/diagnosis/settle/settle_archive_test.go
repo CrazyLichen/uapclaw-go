@@ -154,7 +154,7 @@ func TestArchive_HitCountPath(t *testing.T) {
 	existingEdge := edgeTriple("推送收不到", "归类", "证书过期")
 	existingEdge.Metadata = map[string]any{"case_doc_id": "case_001", "hit_count": 3}
 	d := &Deps{KB: kb, Lookup: stubLookup(map[string][]common.Triple{"case_001": {existingEdge}}),
-		Neighbor: stubNeighbor()}
+		SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor()}
 	st := stubState(diagstate.ScopeHistory, []string{"case_001"})
 	require.NoError(t, Archive(context.Background(), d, st))
 	// bump 副本：hit_count=1 新副本 + case_doc_id=case_001（聚合=3+1）
@@ -168,7 +168,7 @@ func TestArchive_HitCountPath(t *testing.T) {
 func TestArchive_AgentPath_NewCase(t *testing.T) {
 	kb, idx := newArchiveKB(t)
 	evolved := false
-	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), Neighbor: stubNeighbor(),
+	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: stubExtractRT(),
 		EvolveFn: func(ctx context.Context, st *diagstate.DiagnosisState) { evolved = true },
 		Now:      func() time.Time { return time.Unix(1700000000, 0) }}
@@ -197,7 +197,7 @@ func TestArchive_AgentPath_NewCase(t *testing.T) {
 // 归类边按内容取舍（可能无归类边），案例照常归档
 func TestArchive_BusinessPath_无根因降级(t *testing.T) {
 	kb, idx := newArchiveKB(t)
-	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), Neighbor: stubNeighbor(),
+	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: NewExtractRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 			return `{"symptom_brief":"推送断连","root_cause_brief":"","component":"推送服务",
 				"steps":[],"triples":[]}`, nil
@@ -212,7 +212,7 @@ func TestArchive_BusinessPath_无根因降级(t *testing.T) {
 // 为状态兜底值），Error 后链路不中断（spec §5.4）
 func TestArchive_抽取失败降级(t *testing.T) {
 	kb, idx := newArchiveKB(t)
-	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), Neighbor: stubNeighbor(),
+	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: failExtractRT()}
 	st := stubState(diagstate.ScopeAgent, nil)
 	require.NoError(t, Archive(context.Background(), d, st), "降级不中断闭环")

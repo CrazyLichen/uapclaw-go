@@ -84,16 +84,17 @@ func DedupEdges(ctx context.Context, triples []common.Triple, lookup EdgeLookup)
 	return res, nil
 }
 
-// NormalizeAndDedup 编排入口：先归一表象/根因实体，重写边端点后全等分流
+// NormalizeAndDedup 编排入口：先归一表象/根因实体（双侧近邻缝——表象比对归类边
+// subject 侧、根因比对 object 侧，装配层闭包各自实现），重写边端点后全等分流
 // （决议 7/9：归一在落边前——同义措辞汇到同一实体，多根因分叉才能被判定树看到）。
-func NormalizeAndDedup(ctx context.Context, out *ExtractOut, neighbor EntityNeighbor,
+func NormalizeAndDedup(ctx context.Context, out *ExtractOut, symptomN, rootCauseN EntityNeighbor,
 	lookup EdgeLookup) (*DedupResult, error) {
 	if out == nil {
 		return &DedupResult{}, nil
 	}
 	res := &DedupResult{
-		Symptom:   NormalizeEntity(ctx, out.SymptomBrief, neighbor),
-		RootCause: NormalizeEntity(ctx, out.RootCauseBrief, neighbor),
+		Symptom:   NormalizeEntity(ctx, out.SymptomBrief, symptomN),
+		RootCause: NormalizeEntity(ctx, out.RootCauseBrief, rootCauseN),
 	}
 	// 边端点重写：subject/object 若等于原摘要名 → 换归一后实体名
 	rewritten := make([]common.Triple, 0, len(out.Triples))

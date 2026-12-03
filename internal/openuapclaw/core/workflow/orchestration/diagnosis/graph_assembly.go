@@ -9,6 +9,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
@@ -16,18 +17,17 @@ import (
 
 // NewDiagnosisWorkflow 构造诊断工作流图（31.9 spec §4.1；可重入：每次调用产
 // 全新 Workflow 实例，会话态在 checkpointer 不在图实例——跨 Invoke 恢复由
-// 调用方重新构造后 Invoke）。缺位节点注释占位（spec 决议 1）：
+// 调用方重新构造后 Invoke）。
 //
 //	// w.AddWorkflowComp(NodeAgent,   /* ⤴️31.6 AgentNode 接回 */ ...)
-//	// w.AddWorkflowComp(NodeConfirm, /* ⤴️31.7 ConfirmNode 接回 */ ...)
-//	// settle 以 flow.End 占位承载终组件（31.8 SettleNode 实施时替换组件本体）
+//	// settle：31.8 SettleNode 已接回（终组件本体；无下游边）
 //
-// 拓扑（spec §4.2，31.7 接回）：intent →（主流边）kbsearch_history →（条件边）
-// { business | confirm }；kbsearch_business →（条件边）{ confirm | settle 占位 }；
-// confirm →（条件边）{ settle | 退回源节点（环）}。
+// 拓扑（spec §4.2，31.7/31.8 接回）：intent →（主流边）kbsearch_history →（条件边）
+// { business | confirm }；kbsearch_business →（条件边）{ confirm | settle }；
+// confirm →（条件边）{ settle | 退回源节点（环）}；settle 终组件。
 func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRuntime,
 	historyDeps, businessDeps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
-	rewrite kbsearch.QueryRewriteFunc) (*workflow.Workflow, error) {
+	rewrite kbsearch.QueryRewriteFunc, settleDeps *settle.Deps) (*workflow.Workflow, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("diagnosis assembly: workflow config is nil")
 	}
@@ -52,16 +52,12 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	w.AddWorkflowComp(NodeKBSearchHistory,
 		kbsearch.NewHistoryKBSearchNode(cfg, historyDeps, guidanceRt, rewrite),
 		nil, map[string]any{
-			"diagnosis_state":  "${" + NodeIntent + ".diagnosis_state}",
-			"ready":            "${" + NodeIntent + ".ready}",
-			"confirm_feedback": "${" + NodeConfirm + ".feedback}", // 31.7：confirm 未解决退回（首跑 nil）
+			"diagnosis_state": "${" + NodeIntent + ".diagnosis_state}",
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	w.AddWorkflowComp(NodeKBSearchBusiness,
 		kbsearch.NewBusinessKBSearchNode(cfg, businessDeps, guidanceRt, rewrite),
 		nil, map[string]any{
-			"diagnosis_state":  "${" + NodeKBSearchHistory + ".diagnosis_state}",
-			"ready":            "${" + NodeKBSearchHistory + ".ready}",
-			"confirm_feedback": "${" + NodeConfirm + ".feedback}", // 31.7：confirm 未解决退回（首跑 nil）
+			"diagnosis_state": "${" + NodeKBSearchHistory + ".diagnosis_state}",
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// ConfirmNode 真节点（31.7 接回）：inputsSchema 走 transformer 轨统一取数
 	//（ConfirmInputs 深度序探测，非 dict 多键轨——spec 31.7 §2.1 偏差 D-1）；
@@ -71,24 +67,12 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	// ⤴️31.6 AgentNode 接回点（注释占位，spec 决议 2）
 	// w.AddWorkflowComp(NodeAgent, agentNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 
-	// 终组件：settle 以 batch End 占位（缺位出口直达；31.8 SettleNode 替换组件本体，
-	// confirm/agent 真节点入图后经其汇入）
-	// 模板引用 proposal 输入变量（End comp outputs = {"response": 方案整段}
-	// → 非流式 Invoke Result 平铺 → runner 映射单条 chat.final）
-	// settle End 占位（31.7 接回更新）：方案段流出口已由 ConfirmNode WriteStream
-	// 代理（spec 31.7 §8 拆除 1/2）——占位模板置空、inputs 置 nil，终态返回
-	// 不再携带文本（防 confirm 结论重复外发）；31.8 SettleNode 实施时替换本体。
-	// 模板保留 {{response}} 变量引用但 inputs 置 nil——End 校验拒绝空模板
-	//（100010），无映射变量渲染为空（renderStreamLoop None 跳过语义），终态零文本
-	endCfg, err := flow.NewEndConfig("{{response}}")
-	if err != nil {
-		return nil, fmt.Errorf("diagnosis assembly: end config: %w", err)
-	}
-	endComp, err := flow.NewEnd(endCfg)
-	if err != nil {
-		return nil, fmt.Errorf("diagnosis assembly: end comp: %w", err)
-	}
-	w.SetEndComp(NodeSettle, endComp, nil, nil, nil, nil, "batch", nil)
+	// 终组件：31.8 SettleNode 本体（唯一系统库写入口；无下游边——表驱动落库见
+	// settle 包）。inputs 经 diagnosis_state 链式承接 confirm 最新态
+	//（${confirm.diagnosis_state}；确认解决应答触发——spec 31.8 §5.5）
+	w.AddWorkflowComp(NodeSettle, settle.NewSettleNodeComponent(settleDeps), nil,
+		map[string]any{"diagnosis_state": "${" + NodeConfirm + ".diagnosis_state}"},
+		nil, nil, nil, nil, 0, -1.0, nil, nil)
 
 	// 边（spec §4.2）
 	w.AddConnection([]string{"start"}, NodeIntent)

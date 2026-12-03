@@ -22,8 +22,10 @@ type Deps struct {
 	KB *knowledgebase.GraphKnowledgeBase
 	// Lookup 边级字段查询（装配层闭包：caption embedding+过滤+端点等值校验）
 	Lookup EdgeLookup
-	// Neighbor 实体近邻查询（装配层闭包：embed+triples collection 检索）
-	Neighbor EntityNeighbor
+	// SymptomNeighbor 表象实体近邻（归类边 subject 侧比对）
+	SymptomNeighbor EntityNeighbor
+	// RootCauseNeighbor 根因实体近邻（归类边 object 侧比对）
+	RootCauseNeighbor EntityNeighbor
 	// Extract 摘要五项抽取运行时（nil = 未装配 → 降级归档路径）
 	Extract *ExtractRuntime
 	// EvolveFn 演进信号注入（handleEvolutionFromSignals 桥接；nil 跳过）
@@ -121,7 +123,7 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 	var dr *DedupResult
 	if d.Lookup != nil {
 		var err error
-		dr, err = NormalizeAndDedup(ctx, dedupIn, d.Neighbor, d.Lookup)
+		dr, err = NormalizeAndDedup(ctx, dedupIn, d.SymptomNeighbor, d.RootCauseNeighbor, d.Lookup)
 		if err != nil {
 			logger.Warn(logComponentSettle).Err(err).
 				Str("case_doc_id", caseDocID).
