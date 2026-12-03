@@ -202,7 +202,9 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 	if err != nil {
 		return nil, err
 	}
-	// 31.5a：图路径出口同样经编排层 rerank 精排（回落路径经内嵌 SimpleKB 出口覆盖）
+	// 31.5c：图路径出口同样先父块回捞（回落路径经内嵌 SimpleKB 出口自然覆盖）
+	// → 31.5a rerank 精排（父文本打分）
+	res = applyParentStage(ctx, g.parentProvider, res)
 	return applyRerankStage(ctx, g.config.Rerank, query, res), nil
 }
 

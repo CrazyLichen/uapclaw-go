@@ -75,6 +75,9 @@ type Domain struct {
 
 // NewDomain 组装 kb_admin 域
 func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
+	// 31.5c：父块回捞 provider 装配期注入——检索接口内统一编排（kb.search.test
+	// 与诊断工作流 kbsearch 双链自动生效；检索差异化走配置与 provider 输入）
+	kbFactory.SetParentContentProvider(chunkMetaParentProvider{store: store})
 	kbSvc, err := NewKBService(store, kbFactory)
 	if err != nil {
 		return nil, err

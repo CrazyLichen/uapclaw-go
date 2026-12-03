@@ -66,6 +66,9 @@ type RetrievalKBFactory struct {
 	// indexers kbID → 缓存的 indexer（单实例复用：chroma PersistentClient
 	// 反复新建存在跨实例读可见性抖动，实测 155108 dedup 误报；单实例消除）
 	indexers map[string]indexer.Indexer
+	// parentProvider 父块正文提供者（31.5c：Domain 装配期注入——检索接口内
+	// 统一父块回捞，kb.search.test 与诊断工作流 kbsearch 双链自动生效）
+	parentProvider knowledgebase.ParentContentProvider
 }
 
 // KBStatistics 单个 KB 的聚合计数（列表页卡片统计）
@@ -90,6 +93,35 @@ func NewKBService(store *Store, kbFactory *RetrievalKBFactory) (*KBService, erro
 func NewRetrievalKBFactory(dataDir string) *RetrievalKBFactory {
 	return &RetrievalKBFactory{dataDir: dataDir, stores: make(map[string]vs.VectorStore),
 		configs: make(map[string]KBConfig), indexers: make(map[string]indexer.Indexer)}
+}
+
+// SetParentContentProvider 注入父块正文提供者（Domain 装配期调用一次；
+// 31.5c 统一检索接口——检索差异化走配置与 provider 输入，调用方不再各自编排）。
+func (f *RetrievalKBFactory) SetParentContentProvider(p knowledgebase.ParentContentProvider) {
+	f.parentProvider = p
+}
+
+// chunkMetaParentProvider 台账实现：子块 chunkID → 父块（ParentChunkID →
+// Content）。无父/查无的 ID 不在返回 map 中（applyParentStage 保留子块正文）。
+type chunkMetaParentProvider struct {
+	store *Store
+}
+
+// ParentContents 批量回捞父块（31.5c 检索接口内父块回捞的台账实现）。
+func (c chunkMetaParentProvider) ParentContents(_ context.Context, chunkIDs []string) map[string]knowledgebase.ParentContent {
+	out := make(map[string]knowledgebase.ParentContent)
+	for _, id := range chunkIDs {
+		meta, err := c.store.Chunk().GetMeta(id)
+		if err != nil || meta.ParentChunkID == "" {
+			continue
+		}
+		pmeta, perr := c.store.Chunk().GetMeta(meta.ParentChunkID)
+		if perr != nil || pmeta.Content == "" {
+			continue
+		}
+		out[id] = knowledgebase.ParentContent{ParentChunkID: meta.ParentChunkID, Content: pmeta.Content}
+	}
+	return out
 }
 
 // CreateCollection 为 KB 创建向量库 collection（按 KB config store.provider 分派，
@@ -232,6 +264,10 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 	opts := []knowledgebase.KnowledgeBaseOption{
 		knowledgebase.WithVectorStore(store),
 		knowledgebase.WithEmbedModel(emb),
+	}
+	// 31.5c：父子回捞 provider 注入（nil = 未装配，检索出口原样返回）
+	if f.parentProvider != nil {
+		opts = append(opts, knowledgebase.WithParentContentProvider(f.parentProvider))
 	}
 	if kbType == "graph" {
 		return knowledgebase.NewGraphKnowledgeBase(kbCfg, nil, nil, opts...)

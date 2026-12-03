@@ -207,14 +207,8 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 				if !meta.Enabled {
 					continue // 停用块剔除（spec §4；topK 截取后过滤，偏差 3）
 				}
-				// 31.5c 父子分块：命中子块 → 正文回捞父块（小块匹配、父窗口回答；
-				// WeKnora 04-chunking §5 同款）。父块缺行/正文空 → 保留子块正文
-				if meta.ParentChunkID != "" {
-					if pmeta, perr := s.store.Chunk().GetMeta(meta.ParentChunkID); perr == nil && pmeta.Content != "" {
-						hit.Text = pmeta.Content
-						hit.Metadata["parent_chunk_id"] = meta.ParentChunkID
-					}
-				}
+				// 31.5c：父块回捞已下沉检索接口（applyParentStage，factory 注入
+				// provider）——hit.Text 即父块正文，metadata 带 parent_chunk_id
 			} else if !errors.Is(err, ErrChunkNotFound) {
 				return nil, err
 			} // 缺行视为 true（生成问题条目 chunk_id 指原文块，原文块行已查）

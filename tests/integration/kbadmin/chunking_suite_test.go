@@ -318,7 +318,7 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 
 	resp := s.wsRequest(conn, "ck-pc-create", "kb.kb.create", map[string]any{
 		"id": "it-ck-pc", "name": "父子分块验证库", "type": "document",
-		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"},"chunker":{"type":"auto","chunk_size":200,"enable_parent_child":true,"parent_chunk_size":1200}}`, s.embedURL),
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"},"chunker":{"type":"auto","chunk_size":200,"enable_parent_child":true,"parent_chunk_size":1200},"retrieval":{"index_type":"hybrid"},"rerank":{"base_url":"%s","model":"m","api_key":"k"}}`, s.embedURL, s.rerankURL),
 	})
 	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
 
@@ -368,6 +368,18 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 	s.Require().NotNil(meta)
 	_, hasParent := meta["parent_chunk_id"]
 	s.Require().True(hasParent, "命中 metadata 应携带 parent_chunk_id: %v", meta)
+
+	// rerank 输入=父文本（31.5c：回捞下沉检索接口，rerank 移至回捞之后——
+	// WeKnora qa 链语义；rerank 桩记录 documents 文本长度）。存在父块输入即
+	// 断言成立——"父即子"块（ParentIndex=-1）无父可回捞，子块原样送 rerank
+	// 是 WeKnora 同款边界语义
+	withParentInput := false
+	for _, l := range s.rerankTextLens {
+		if l > 200 {
+			withParentInput = true
+		}
+	}
+	s.Require().True(withParentInput, "rerank 输入应含父块内容: %v", s.rerankTextLens)
 }
 
 // TestChunking_真实pptx标题感知 真实 fixture_pptx.pptx（最小合法 OOXML：两页

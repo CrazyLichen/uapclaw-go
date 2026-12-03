@@ -150,7 +150,9 @@ func (s *SimpleKnowledgeBase) Retrieve(ctx context.Context, query string, config
 	if err != nil {
 		return nil, err
 	}
-	// 31.5a：编排层 rerank 精排（融合后、出口前；端点未配齐/失败降级原序）
+	// 31.5c：父块回捞（子块→父正文，接口内统一编排）→ 31.5a rerank 精排
+	// （对最终父文本打分，对齐 WeKnora qa 链语义；端点未配齐/失败降级原序）
+	res = applyParentStage(ctx, s.parentProvider, res)
 	return applyRerankStage(ctx, s.config.Rerank, query, res), nil
 }
 
