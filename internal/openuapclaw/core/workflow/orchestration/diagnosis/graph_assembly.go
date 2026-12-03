@@ -48,7 +48,7 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 			"problem_id":  "${problem_id}",
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// 检索节点 inputs 经 ${src.field} 显式映射承接上游 diagnosis_state
-	//（intent 套件 End 节点 ${intent.ready} 同款——裸 AddConnection 不透传节点 outputs）
+	//（31.5b 起 intent 不再输出 ready 键——下游消费面收敛到 diagnosis_state）——裸 AddConnection 不透传节点 outputs）
 	w.AddWorkflowComp(NodeKBSearchHistory,
 		kbsearch.NewHistoryKBSearchNode(cfg, historyDeps, guidanceRt, rewrite),
 		nil, map[string]any{
