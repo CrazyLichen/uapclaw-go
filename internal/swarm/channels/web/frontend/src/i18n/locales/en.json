@@ -5742,8 +5742,23 @@
       "pending": "Pending",
       "processing": "Parsing",
       "completed": "Completed",
+      "succeeded": "Completed",
       "failed": "Failed",
       "cancelled": "Cancelled"
+    },
+    "chunkerStrategy": {
+      "auto": "Adaptive (auto)",
+      "heading": "By headings (heading)",
+      "heuristic": "By structure heuristics (heuristic)",
+      "recursive": "Recursive by separators (recursive)",
+      "legacy": "Fixed-length (text)"
+    },
+    "chunkerStrategyHint": {
+      "auto": "Picks heading/heuristic/fixed-length tier from the document profile; recommended",
+      "heading": "Splits by Markdown heading levels; best for structured docs",
+      "heuristic": "Splits by paragraph/list structure; for semi-structured text",
+      "recursive": "Recursively splits by separators down to the target size",
+      "legacy": "Fixed-length window split (the legacy text chunker)"
     },
     "stage": {
       "all": "All",

@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { Info, X } from 'lucide-react';
 import { uploadFile } from './uploadFlow';
 import { kbAdminApi } from './api/kbAdminApi';
+import { CHUNKER_STRATEGY_OPTIONS } from './kbSettingsPresentation';
 import type { UploadProgress } from './uploadFlow';
 
 // SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 handle_kb 报错清单；前端选择时即校验）
@@ -30,9 +31,13 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
   // 31.5b 反馈②：文档级切分器可选（默认跟随库配置 auto；展开可选策略/参数 + 试切预览）
   const [chunkerOpen, setChunkerOpen] = useState(false);
   const [strategy, setStrategy] = useState('auto');
-  const [chunkSize, setChunkSize] = useState(500);
-  const [chunkOverlap, setChunkOverlap] = useState(50);
-  const [previewChunks, setPreviewChunks] = useState<string>('');
+  // 31.5c 反馈②：默认块大小/重叠对齐 WeKnora（512/80，与后端 kbconfig 默认一致）
+  const [chunkSize, setChunkSize] = useState(512);
+  const [chunkOverlap, setChunkOverlap] = useState(80);
+  // 31.5c 反馈③：试切预览改为原文+分段对照（previewText 原文 + previewChunks 分块结果）
+  const [previewChunks, setPreviewChunks] = useState<string[]>([]);
+  const [previewText, setPreviewText] = useState<string>('');
+  const [previewError, setPreviewError] = useState('');
   const [previewing, setPreviewing] = useState(false);
 
   // runPreview 选中文本试切（kb.chunker.preview dry-run，不落库）
@@ -42,9 +47,13 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
     try {
       const text = await pending.slice(0, 64 * 1024).text();
       const chunks = await kbAdminApi.previewChunks(text, { type: strategy, chunk_size: chunkSize, chunk_overlap: chunkOverlap });
-      setPreviewChunks(chunks.map((c, i) => `#${i + 1} (${c.text.length}字): ${c.text.slice(0, 120)}${c.text.length > 120 ? '…' : ''}`).join('\n\n'));
+      setPreviewText(text);
+      setPreviewChunks(chunks.map((c) => c.text));
+      setPreviewError('');
     } catch (e) {
-      setPreviewChunks(e instanceof Error ? e.message : String(e));
+      setPreviewText('');
+      setPreviewChunks([]);
+      setPreviewError(e instanceof Error ? e.message : String(e));
     } finally {
       setPreviewing(false);
     }
@@ -52,7 +61,7 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
 
   // chunkerOverride 展开时按当前表单下发；未展开 = 跟随库配置
   const chunkerOverride = chunkerOpen
-    ? { type: strategy, chunk_size: chunkSize || 500, chunk_overlap: chunkOverlap || 0 }
+    ? { type: strategy, chunk_size: chunkSize || 512, chunk_overlap: chunkOverlap || 0 }
     : undefined;
 
   const handleFiles = useCallback((files: FileList | null) => {
@@ -147,17 +156,17 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
                   {t('knowledge.uploadChunkerStrategy', { defaultValue: '切分策略' })}
                   <select className="rounded border px-2 py-1" data-testid="doc-upload-strategy" value={strategy}
                     onChange={(e) => setStrategy(e.target.value)}>
-                    <option value="auto">auto（推荐）</option>
-                    <option value="heading">heading</option>
-                    <option value="heuristic">heuristic</option>
-                    <option value="recursive">recursive</option>
-                    <option value="legacy">legacy</option>
+                    {/* 策略全量放行（后端 WeknoraStrategy 合法集）；legacy 前端口径展示为 text */}
+                    {CHUNKER_STRATEGY_OPTIONS.map((s) => (
+                      <option key={s} value={s}>{t(`knowledge.chunkerStrategy.${s}`, s)}</option>
+                    ))}
                   </select>
+                  <span className="opacity-50">{t(`knowledge.chunkerStrategyHint.${strategy}`, '')}</span>
                 </label>
                 <label className="flex flex-col gap-1 text-xs">
                   {t('knowledge.wizard.chunkSizeLabel')}
                   <input className="rounded border px-2 py-1" type="number" min={1} data-testid="doc-upload-chunk-size"
-                    value={chunkSize} onChange={(e) => setChunkSize(Number(e.target.value) || 500)} />
+                    value={chunkSize} onChange={(e) => setChunkSize(Number(e.target.value) || 512)} />
                 </label>
                 <label className="flex flex-col gap-1 text-xs">
                   {t('knowledge.wizard.chunkOverlapLabel')}
@@ -172,8 +181,13 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
                 </button>
                 <span className="text-xs opacity-50">{t('knowledge.uploadChunkerPreviewHint', { defaultValue: '取文件前 64KB 试切，不落库' })}</span>
               </div>
-              {previewChunks && (
-                <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded bg-neutral-50 p-2 text-xs dark:bg-neutral-800" data-testid="doc-upload-preview-chunks">{previewChunks}</pre>
+              {/* 31.5c 反馈③：原文 + 分段对照——分块在原文上按出现顺序标界，
+                  未落入任何分块的间隙文本以弱化样式穿插展示 */}
+              {previewError && <span className="text-xs text-red-500" data-testid="doc-upload-preview-error">{previewError}</span>}
+              {previewChunks.length > 0 && (
+                <div className="max-h-64 overflow-y-auto rounded bg-neutral-50 p-2 text-xs dark:bg-neutral-800" data-testid="doc-upload-preview-chunks">
+                  {renderPreviewSegments(previewText, previewChunks, t('knowledge.uploadChunkerGap', { defaultValue: '（未入块内容）' }))}
+                </div>
               )}
             </div>
           )}
@@ -223,5 +237,53 @@ export function DocUploadFlow({ kbId, onUploaded, onClose }: DocUploadFlowProps)
       </section>
     </div>,
     document.body,
+  );
+}
+
+// PreviewSegment 预览分段（kind=chunk 已入块 / gap 未入块间隙）
+interface PreviewSegment {
+  kind: 'chunk' | 'gap';
+  index: number;
+  text: string;
+}
+
+// buildPreviewSegments 把分块映射回原文：顺序 indexOf 定位每块（重叠块从上一
+// 块终点之后找首个未消费出现，避免重叠区被重复消费），两块之间的原文记 gap。
+// 定位失败的块（前 64KB 截断尾部被切等）直接追加为 chunk 段不丢内容。
+function buildPreviewSegments(text: string, chunks: string[]): PreviewSegment[] {
+  const segs: PreviewSegment[] = [];
+  let cursor = 0;
+  for (const c of chunks) {
+    if (!c) continue;
+    let start = text.indexOf(c, cursor);
+    if (start < 0) start = text.indexOf(c);
+    if (start < 0) {
+      segs.push({ kind: 'chunk', index: segs.filter((s) => s.kind === 'chunk').length + 1, text: c });
+      continue;
+    }
+    if (start > cursor) segs.push({ kind: 'gap', index: 0, text: text.slice(cursor, start) });
+    const end = Math.min(start + c.length, text.length);
+    segs.push({ kind: 'chunk', index: segs.filter((s) => s.kind === 'chunk').length + 1, text: text.slice(start, end) });
+    cursor = Math.max(cursor, end);
+  }
+  if (cursor < text.length) segs.push({ kind: 'gap', index: 0, text: text.slice(cursor) });
+  return segs;
+}
+
+// renderPreviewSegments 原文+分段渲染（块=带序号徽标的白底块；gap=弱化斜体）
+function renderPreviewSegments(text: string, chunks: string[], gapLabel: string) {
+  const segs = buildPreviewSegments(text, chunks);
+  return segs.map((s, i) =>
+    s.kind === 'chunk' ? (
+      <div key={i} className="my-1 rounded border border-blue-200 bg-white p-1.5 dark:bg-neutral-900" data-testid="doc-upload-preview-chunk">
+        <span className="mr-1 rounded bg-blue-100 px-1 text-[10px] text-blue-700 dark:bg-blue-900 dark:text-blue-200">#{s.index}</span>
+        <span className="whitespace-pre-wrap break-all">{s.text}</span>
+      </div>
+    ) : (
+      <div key={i} className="my-1 whitespace-pre-wrap break-all italic opacity-40" data-testid="doc-upload-preview-gap">
+        {s.text.trim() ? s.text : ''}
+        <span className="ml-1 text-[10px] not-italic">{gapLabel}</span>
+      </div>
+    ),
   );
 }

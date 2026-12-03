@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownToLine, History, RefreshCw, SquarePen, Trash2 } from 'lucide-react';
 import BackIcon from '../../assets/work-mode/arrow-left.svg?react';
-import MoreIcon from '../../assets/work-mode/more-rimless.svg?react';
 import FileCopyIcon from '../../assets/agent-management/file-copy.svg?react';
 import { writeClipboard } from '../../utils/writeClipboard';
 import {
@@ -30,8 +29,6 @@ interface KBConfigView {
   embedModel: string;
   embedUrl: string;
   chunkerType: string;
-  chunkSize: string;
-  chunkOverlap: string;
   topK: string;
   threshold: string;
 }
@@ -39,7 +36,7 @@ interface KBConfigView {
 // parseKBConfig 解析 config_json 为展示行（坏 JSON/缺段逐项回退）
 function parseKBConfig(configJson: string): KBConfigView {
   const none = '';
-  let c: { embedding?: { model?: string; model_name?: string; base_url?: string }; chunker?: { type?: string; chunk_size?: number; chunk_overlap?: number }; retrieval?: { top_k?: number; score_threshold?: number | null } } = {};
+  let c: { embedding?: { model?: string; model_name?: string; base_url?: string }; chunker?: { type?: string }; retrieval?: { top_k?: number; score_threshold?: number | null } } = {};
   try {
     const parsed = JSON.parse(configJson);
     if (parsed && typeof parsed === 'object') c = parsed;
@@ -47,12 +44,20 @@ function parseKBConfig(configJson: string): KBConfigView {
   return {
     embedModel: c.embedding?.model ?? c.embedding?.model_name ?? none,
     embedUrl: c.embedding?.base_url ?? none,
-    chunkerType: c.chunker?.type ?? none,
-    chunkSize: c.chunker?.chunk_size != null ? String(c.chunker.chunk_size) : none,
-    chunkOverlap: c.chunker?.chunk_overlap != null ? String(c.chunker.chunk_overlap) : none,
+    // 31.5c 反馈①：切分策略中文展示（legacy 口径统一为 text）
+    chunkerType: c.chunker?.type ? tStrategy(c.chunker.type) : none,
     topK: c.retrieval?.top_k != null ? String(c.retrieval.top_k) : none,
     threshold: c.retrieval?.score_threshold != null ? String(c.retrieval.score_threshold) : none,
   };
+}
+
+// tStrategy 切分策略值 → 中文短标签（未知值原样返回）
+function tStrategy(v: string): string {
+  const labels: Record<string, string> = {
+    auto: '自适应切分', heading: '按标题切分', heuristic: '按结构启发切分',
+    recursive: '按分隔符递归切分', legacy: '按固定长度切分',
+  };
+  return labels[v] ?? v;
 }
 
 // ConfigRow 配置行（label + value；空值显示"未配置"）
@@ -149,7 +154,6 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
   // 31.5b：双页签（文件预览 / 检索测试）——文件预览对齐技能详情 FilePreviewPanel 形态
   const [detailTab, setDetailTab] = useState<'files' | 'search'>('files');
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
@@ -346,34 +350,19 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
           tags={kb ? [kb.type === 'graph' ? t('knowledge.typeGraph') : t('knowledge.typeDocument')] : undefined}
           actions={
             <div className="flex items-center gap-2 flex-shrink-0">
-              {/* 删除：专家详情同款 MoreIcon 更多菜单，置于上传按钮左侧（31.5b 反馈②） */}
-              <div className="relative">
+              {/* 31.5c 反馈④：删除为专家详情同款 detail-action 文字链直出按钮；
+                  readonly（系统库）直接隐藏——后端本就拒绝删除 */}
+              {!kb?.readonly && (
                 <button
                   type="button"
-                  onClick={() => setMenuOpen((v) => !v)}
-                  className={`w-7 h-7 flex items-center justify-center rounded-md text-text hover:bg-secondary ${menuOpen ? 'bg-secondary' : ''}`}
-                  aria-expanded={menuOpen}
-                  data-testid="kb-detail-menu"
+                  className="detail-action"
+                  onClick={() => setDeleteConfirm(true)}
+                  data-testid="kb-detail-delete"
                 >
-                  <MoreIcon aria-hidden />
+                  <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                  {t('knowledge.kbDelete')}
                 </button>
-                {menuOpen ? (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-                    <div className="dropdown-menu" data-testid="kb-detail-menu-popover">
-                      <button
-                        type="button"
-                        className="flex items-center w-full px-3 py-2 text-sm text-left text-text hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
-                        disabled={kb?.readonly ?? false}
-                        data-testid="kb-detail-menu-delete"
-                        onClick={() => { setMenuOpen(false); setDeleteConfirm(true); }}
-                      >
-                        {t('knowledge.kbDelete')}
-                      </button>
-                    </div>
-                  </>
-                ) : null}
-              </div>
+              )}
               {/* 上传/新建合并为单按钮（31.5b 反馈①）：新建下拉同款主色胶囊，按钮名「上传」，
                   下拉项 = 上传（弹层）/ 导入网页 / 手写 Markdown */}
               <DocCreateMenu kbId={kbId} label={t('knowledge.upload')} onUpload={() => setUploadOpen(true)} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
@@ -387,8 +376,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
             <ConfigRow label={t('knowledge.configEmbedding')} value={cfg.embedModel} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configEmbeddingUrl')} value={cfg.embedUrl} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configChunker')} value={cfg.chunkerType} noneLabel={t('knowledge.configNone')} />
-            <ConfigRow label={t('knowledge.configChunkSize')} value={cfg.chunkSize} noneLabel={t('knowledge.configNone')} />
-            <ConfigRow label={t('knowledge.configChunkOverlap')} value={cfg.chunkOverlap} noneLabel={t('knowledge.configNone')} />
+            {/* 31.5c 反馈②：块大小/块重叠不再在库配置展示（默认 512/80，文档级编辑时展示） */}
             {/* 31.5b 反馈⑤：top_k/相似度阈值不再展示——创建向导已移除（真值链 请求级 → 默认 5/不限，
                 检索测试页按次指定），配置里残留的旧值不再作为"基础配置"呈现 */}
           </div>
@@ -457,7 +445,8 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                           <div className="h-1 w-20 overflow-hidden rounded-full bg-secondary">
                             <div className="h-full rounded-full bg-[var(--color-chat-accent)] transition-all" style={{ width: `${Math.min(100, Math.max(0, selectedTask.progress))}%` }} />
                           </div>
-                          {selectedTask.stage_desc && <span className="min-w-0 truncate text-xs opacity-60">{selectedTask.stage_desc}</span>}
+                          {/* 31.5c 反馈⑤：阶段描述过 i18n（事件流 stage 为英文原始值） */}
+                          {selectedTask.stage_desc && <span className="min-w-0 truncate text-xs opacity-60">{t(`knowledge.stage.${selectedTask.stage_desc}`, selectedTask.stage_desc)}</span>}
                         </div>
                       )}
                       {/* 操作按钮：视觉复用专家文件预览 header-actions 按钮样式（同 class 继承） */}

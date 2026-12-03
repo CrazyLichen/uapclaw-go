@@ -5739,8 +5739,23 @@
       "pending": "待解析",
       "processing": "解析中",
       "completed": "已完成",
+      "succeeded": "已完成",
       "failed": "失败",
       "cancelled": "已取消"
+    },
+    "chunkerStrategy": {
+      "auto": "自适应切分（auto）",
+      "heading": "按标题切分（heading）",
+      "heuristic": "按结构启发切分（heuristic）",
+      "recursive": "按分隔符递归切分（recursive）",
+      "legacy": "按固定长度切分（text）"
+    },
+    "chunkerStrategyHint": {
+      "auto": "按文档画像自动选择标题/启发/定长切分层，多数文档推荐",
+      "heading": "利用 Markdown 标题层级切块，适合带目录结构的文档",
+      "heuristic": "按段落/列表等结构特征切块，适合无标题的半结构化文本",
+      "recursive": "按分隔符递归细分到目标块大小，通用文本",
+      "legacy": "定长窗口切分（即旧 text 切分器），保证均匀块长"
     },
     "stage": {
       "all": "全部",

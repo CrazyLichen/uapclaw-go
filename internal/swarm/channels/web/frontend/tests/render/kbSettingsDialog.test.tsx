@@ -43,12 +43,15 @@ describe('KBSettingsDialog 渲染', () => {
     expect(screen.getByTestId('kb-settings-basic-error')).toBeInTheDocument();
   });
 
-  it('分块页签：从 config_json 预填；参数变更先弹重解析确认，确认后才派发 onSetConfig', () => {
+  it('分块页签：类型下拉全策略中文选项；类型变更先弹重解析确认，确认后才派发 onSetConfig', () => {
     const onSetConfig = vi.fn();
     renderDlg({ onSetConfig });
     fireEvent.click(screen.getByTestId('kb-settings-tab-chunker'));
-    expect((screen.getByTestId('kb-settings-chunk-size') as HTMLInputElement).value).toBe('500');
-    fireEvent.change(screen.getByTestId('kb-settings-chunk-size'), { target: { value: '600' } });
+    // 31.5c 反馈①：全策略下拉（auto/heading/heuristic/recursive/legacy），块参数不再暴露
+    expect(screen.getByTestId('kb-settings-chunk-type')).toBeInTheDocument();
+    expect(screen.queryByTestId('kb-settings-chunk-size')).toBeNull();
+    expect(screen.queryByTestId('kb-settings-chunk-overlap')).toBeNull();
+    fireEvent.change(screen.getByTestId('kb-settings-chunk-type'), { target: { value: 'legacy' } });
     fireEvent.click(screen.getByTestId('kb-settings-chunker-save'));
     // 先出现确认框，不直接派发
     expect(onSetConfig).not.toHaveBeenCalled();
@@ -56,7 +59,8 @@ describe('KBSettingsDialog 渲染', () => {
     fireEvent.click(screen.getByTestId('kb-settings-reparse-confirm'));
     expect(onSetConfig).toHaveBeenCalledTimes(1);
     const cfg = JSON.parse(onSetConfig.mock.calls[0][0] as string);
-    expect(cfg.chunker).toEqual({ type: 'char', chunk_size: 600, chunk_overlap: 50 });
+    // 块参数从原 config_json 原样保留（不再编辑）
+    expect(cfg.chunker).toEqual({ type: 'legacy', chunk_size: 500, chunk_overlap: 50 });
     expect(cfg.embedding.model).toBe('m1');
   });
 
@@ -67,16 +71,6 @@ describe('KBSettingsDialog 渲染', () => {
     fireEvent.click(screen.getByTestId('kb-settings-chunker-save'));
     expect(onSetConfig).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('kb-settings-reparse-confirm-box')).toBeNull();
-  });
-
-  it('非法分块参数（overlap >= size）显示校验错误不派发', () => {
-    const onSetConfig = vi.fn();
-    renderDlg({ onSetConfig });
-    fireEvent.click(screen.getByTestId('kb-settings-tab-chunker'));
-    fireEvent.change(screen.getByTestId('kb-settings-chunk-overlap'), { target: { value: '500' } });
-    fireEvent.click(screen.getByTestId('kb-settings-chunker-save'));
-    expect(onSetConfig).not.toHaveBeenCalled();
-    expect(screen.getByTestId('kb-settings-chunker-error')).toBeInTheDocument();
   });
 
   it('生成画像按钮回调 onGenerateProfile', () => {

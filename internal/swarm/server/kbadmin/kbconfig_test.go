@@ -7,7 +7,7 @@ func TestParseKBConfig_默认值(t *testing.T) {
 	if cfg.MaxFileMB != 50 {
 		t.Fatalf("默认上限应 50MB, got %d", cfg.MaxFileMB)
 	}
-	if cfg.Chunker.Type != "auto" || cfg.Chunker.ChunkSize != 500 || cfg.Chunker.ChunkOverlap != 50 { // 31.5b：出厂策略 auto
+	if cfg.Chunker.Type != "auto" || cfg.Chunker.ChunkSize != 512 || cfg.Chunker.ChunkOverlap != 80 { // 31.5b：出厂策略 auto；31.5c 反馈：默认值 WeKnora 对齐 512/80
 		t.Fatalf("默认 chunker 配置不符: %+v", cfg.Chunker)
 	}
 }

@@ -74,12 +74,12 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
     // listDocs kb.doc.list → 文档数组（status 空串=不过滤）
     async listDocs(kbId: string, status = ''): Promise<KBDocItem[]> {
       const res = await client.request<{ docs: KBDocItem[] }>('kb.doc.list', { kb_id: kbId, status });
-      return res.docs ?? [];
+      return (res.docs ?? []).map(withFinalPath);
     },
     // getDoc kb.doc.get → 单文档（含 stages_json/三态 enhance 字段/stall_state）
     async getDoc(id: string): Promise<KBDocItem> {
       const res = await client.request<{ doc: KBDocItem }>('kb.doc.get', { id });
-      return res.doc;
+      return withFinalPath(res.doc);
     },
     // reparseDoc kb.doc.reparse → 新解析任务
     async reparseDoc(docId: string): Promise<KBTaskItem> {
@@ -341,3 +341,16 @@ export interface KBSearchHit {
 
 // kbAdminApi 页面默认单例
 export const kbAdminApi = createKBAdminApi();
+
+// withFinalPath 从 meta_json 拍平 final_path（31.5c 反馈②：后端 KBDoc 无独立
+// final_path 字段，源文件路径登记在 meta_json.final_path——此前前端读
+// doc.final_path 恒 undefined，回退 file_name 导致 kb.doc.download 报
+// KB_UPLOAD_NOT_FOUND、文档预览恒"读取失败"）
+function withFinalPath(doc: KBDocItem): KBDocItem {
+  if (doc.final_path) return doc;
+  try {
+    const meta = JSON.parse(doc.meta_json ?? '') as { final_path?: string };
+    if (meta.final_path) return { ...doc, final_path: meta.final_path };
+  } catch { /* 坏 JSON → 回退 undefined，调用方走 file_name 兜底 */ }
+  return doc;
+}

@@ -15,10 +15,10 @@ const (
 	// defaultChunkerType 默认切分策略（31.5b WeKnora 对齐：auto=文档画像自适应，
 	// 合法值 auto/heading/heuristic/recursive/legacy；旧值 text/char 兼容映射 legacy）
 	defaultChunkerType = "auto"
-	// defaultChunkerChunkSize 默认块大小
-	defaultChunkerChunkSize = 500
-	// defaultChunkerChunkOverlap 默认块重叠
-	defaultChunkerChunkOverlap = 50
+	// defaultChunkerChunkSize 默认块大小（WeKnora chunking 包 DefaultChunkSize 对齐）
+	defaultChunkerChunkSize = 512
+	// defaultChunkerChunkOverlap 默认块重叠（DefaultChunkOverlap 对齐，约 15%）
+	defaultChunkerChunkOverlap = 80
 	// defaultQuestionCount 每 chunk 生成问题数默认（WK question_count 对齐）
 	defaultQuestionCount = 3
 	// defaultQuestionCountMax 生成问题数上限（WK 上限 10）

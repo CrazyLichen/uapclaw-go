@@ -7,12 +7,12 @@ import {
 
 const CFG = JSON.stringify({ embedding: { model: 'm1' }, chunker: { type: 'char', chunk_size: 500, chunk_overlap: 50 }, retrieval: { top_k: 5 } });
 
-test('extractChunker 从 config_json 提取分块参数，缺省回退 text/500/50', () => {
+test('extractChunker 从 config_json 提取分块参数，缺省回退 auto/512/80', () => {
   assert.deepEqual(extractChunker(CFG), { type: 'char', chunk_size: 500, chunk_overlap: 50 });
-  assert.deepEqual(extractChunker('{}'), { type: 'text', chunk_size: 500, chunk_overlap: 50 });
-  assert.deepEqual(extractChunker('not-json'), { type: 'text', chunk_size: 500, chunk_overlap: 50 });
+  assert.deepEqual(extractChunker('{}'), { type: 'auto', chunk_size: 512, chunk_overlap: 80 });
+  assert.deepEqual(extractChunker('not-json'), { type: 'auto', chunk_size: 512, chunk_overlap: 80 });
   assert.deepEqual(extractChunker(JSON.stringify({ chunker: { type: 'token', chunk_size: 800, chunk_overlap: 100 } })), { type: 'token', chunk_size: 800, chunk_overlap: 100 });
-  assert.deepEqual(DEFAULT_CHUNKER, { type: 'text', chunk_size: 500, chunk_overlap: 50 });
+  assert.deepEqual(DEFAULT_CHUNKER, { type: 'auto', chunk_size: 512, chunk_overlap: 80 });
 });
 
 test('buildKBConfigJSON 只替换 chunker 段其余原样保留，坏 JSON 抛 CONFIG_INVALID', () => {

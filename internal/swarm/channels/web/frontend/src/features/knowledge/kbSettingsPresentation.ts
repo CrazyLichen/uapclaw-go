@@ -2,8 +2,9 @@
 // 独立于 React 以便 node --test 直测（对齐 knowledgePresentation 惯例）。
 import type { WizardChunkerConfig } from './knowledgePresentation';
 
-// DEFAULT_CHUNKER 与 CreateKBWizard 默认值一致（text/500/50；type 对齐后端唯一支持的 text）
-export const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'text', chunk_size: 500, chunk_overlap: 50 };
+// DEFAULT_CHUNKER 与 CreateKBWizard 默认值一致（auto/512/80；对齐 WeKnora chunking 包默认，
+// type=auto 文档画像自适应，后端 WeknoraStrategy 合法集 auto/heading/heuristic/recursive/legacy）
+export const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'auto', chunk_size: 512, chunk_overlap: 80 };
 
 // extractChunker 从 config_json 提取分块参数（坏 JSON/缺段/字段不合法回退默认值）
 export function extractChunker(configJson: string): WizardChunkerConfig {
@@ -31,6 +32,10 @@ export function buildKBConfigJSON(configJson: string, chunker: WizardChunkerConf
   }
   return JSON.stringify({ ...parsed, chunker });
 }
+
+// CHUNKER_STRATEGY_OPTIONS 切分策略合法集（对齐后端 WeknoraStrategy 直传值；
+// legacy 前端展示为 text——两者同为定长递归切分语义，用户口径统一叫 text）
+export const CHUNKER_STRATEGY_OPTIONS = ['auto', 'heading', 'heuristic', 'recursive', 'legacy'] as const;
 
 // validateBasic 基本信息校验（名称必填；folder_path 不得首尾斜杠/连续斜杠）
 export function validateBasic(p: { name: string; folder_path: string }): string {
