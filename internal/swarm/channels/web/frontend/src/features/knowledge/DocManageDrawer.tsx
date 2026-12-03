@@ -19,7 +19,7 @@ export function DocManageDrawer({ kbId, docId, fileName, onClose, onChanged }: D
     <FormDrawer
       title={fileName}
       testId="kb-doc-manage-drawer"
-      width={760}
+      width={900}
       onClose={onClose}
       // 无确认/取消语义（管理面自带操作按钮）；空 fragment 占位绕开 FormDrawer 的默认 footer
       footer={<></>}

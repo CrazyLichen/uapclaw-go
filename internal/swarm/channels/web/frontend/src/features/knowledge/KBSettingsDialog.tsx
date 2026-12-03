@@ -81,15 +81,15 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
         {tab === 'basic' && (
           <div className="kb-settings__basic flex flex-col gap-2 text-sm" data-testid="kb-settings-basic">
             <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.kbName')}</span>
+              <span className="text-xs text-text-secondary">{t('knowledge.kbName')}</span>
               <input className="rounded border px-2 py-1" data-testid="kb-settings-name" value={name} onChange={(e) => setName(e.target.value)} />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.kbDescription')}</span>
+              <span className="text-xs text-text-secondary">{t('knowledge.kbDescription')}</span>
               <textarea className="h-20 rounded border p-2" data-testid="kb-settings-description" value={description} onChange={(e) => setDescription(e.target.value)} />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.kbFolder')}</span>
+              <span className="text-xs text-text-secondary">{t('knowledge.kbFolder')}</span>
               <input className="rounded border px-2 py-1" data-testid="kb-settings-folder" value={folderPath} onChange={(e) => setFolderPath(e.target.value)} />
             </label>
             {basicError && <span className="text-xs text-red-500" data-testid="kb-settings-basic-error">{t(`knowledge.settingsError.${basicError}`, basicError)}</span>}
@@ -108,14 +108,14 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
         {tab === 'chunker' && (
           <div className="kb-settings__chunker flex flex-col gap-2 text-sm" data-testid="kb-settings-chunker">
             <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.chunkerType')}</span>
+              <span className="text-xs text-text-secondary">{t('knowledge.chunkerType')}</span>
               <select className="rounded border px-2 py-1" data-testid="kb-settings-chunk-type" value={chunker.type} onChange={(e) => setChunker({ ...chunker, type: e.target.value })}>
                 {/* 策略全量放行（后端 WeknoraStrategy 合法集）；中文标签见 chunkerStrategy* i18n */}
                 {CHUNKER_STRATEGY_OPTIONS.map((s) => (
                   <option key={s} value={s}>{t(`knowledge.chunkerStrategy.${s}`, s)}</option>
                 ))}
               </select>
-              <span className="text-xs opacity-60">{t(`knowledge.chunkerStrategyHint.${chunker.type}`, '')}</span>
+              <span className="text-xs text-text-secondary">{t(`knowledge.chunkerStrategyHint.${chunker.type}`, '')}</span>
             </label>
             {/* 31.5c 反馈②：块大小/块重叠不再在库配置暴露（默认 512/80，文档级编辑时展示） */}
             {chunkerError && <span className="text-xs text-red-500" data-testid="kb-settings-chunker-error">{t(`knowledge.settingsError.${chunkerError}`, chunkerError)}</span>}

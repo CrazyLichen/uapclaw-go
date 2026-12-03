@@ -14,6 +14,13 @@ interface DocDetailContentProps {
   onBack: () => void;
 }
 
+// ENHANCE_ITEMS 增强三态展示项（31.5d 反馈③：状态符号前带项目名——摘要/标签/问题生成）
+const ENHANCE_ITEMS: { key: 'summary_state' | 'tags_state' | 'questions_state'; label: string }[] = [
+  { key: 'summary_state', label: '摘要' },
+  { key: 'tags_state', label: '标签' },
+  { key: 'questions_state', label: '问题生成' },
+];
+
 // DocDetailContent 组件
 export function DocDetailContent({ kbId, docId, onBack }: DocDetailContentProps) {
   const { t } = useTranslation();
@@ -82,7 +89,7 @@ export function DocDetailContent({ kbId, docId, onBack }: DocDetailContentProps)
 
   if (!doc) {
     return (
-      <div className="doc-detail flex flex-1 items-center justify-center text-sm opacity-60" data-testid="doc-detail-loading">
+      <div className="doc-detail flex flex-1 items-center justify-center text-sm text-text-secondary" data-testid="doc-detail-loading">
         {error || t('knowledge.docLoading')}
       </div>
     );
@@ -99,35 +106,45 @@ export function DocDetailContent({ kbId, docId, onBack }: DocDetailContentProps)
         </span>
         {error && <span className="doc-detail__error text-xs text-red-500" data-testid="doc-detail-error">{error}</span>}
         <div className="ml-auto flex gap-2">
-          <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-download" onClick={() => void handleDownload()}>
+          <button type="button" className="rounded border px-2.5 py-1 text-sm" data-testid="doc-download" onClick={() => void handleDownload()}>
             {t('knowledge.docDownload')}
           </button>
-          <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-preview" onClick={() => void handlePreview()}>
+          <button type="button" className="rounded border px-2.5 py-1 text-sm" data-testid="doc-preview" onClick={() => void handlePreview()}>
             {t('knowledge.docPreview')}
           </button>
-          <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-reparse" onClick={() => void handleReparse()}>
+          <button type="button" className="rounded border px-2.5 py-1 text-sm" data-testid="doc-reparse" onClick={() => void handleReparse()}>
             {t('knowledge.reparse')}
           </button>
-          <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-regenerate-summary" onClick={() => void handleRegenerateSummary()}>
+          <button type="button" className="rounded border px-2.5 py-1 text-sm" data-testid="doc-regenerate-summary" onClick={() => void handleRegenerateSummary()}>
             {t('knowledge.regenerateSummary', { defaultValue: '重新生成摘要' })}
           </button>
         </div>
       </div>
-      {/* 上半元信息：摘要/标签/三态 enhance 徽标 */}
-      <div className="doc-detail__meta grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-b px-4 py-2 text-xs" data-testid="doc-meta">
-        <span className="opacity-60">{t('knowledge.docSummary')}</span>
+      {/* 上半元信息：摘要/标签/增强三态（31.5d 反馈③：带项目名徽标——摘要/标签/问题生成
+          各自显示状态符号，不再是三个裸「成功」） */}
+      <div className="doc-detail__meta grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 border-b px-4 py-2 text-sm" data-testid="doc-meta">
+        <span className="text-text-secondary">{t('knowledge.docSummary')}</span>
         <span data-testid="doc-detail-summary">{doc.summary || '—'}</span>
-        <span className="opacity-60">{t('knowledge.docTags')}</span>
+        <span className="text-text-secondary">{t('knowledge.docTags')}</span>
         <span data-testid="doc-detail-tags">{safeTags(doc.tags_json)}</span>
-        <span className="opacity-60">{t('knowledge.enhanceStates')}</span>
-        <span className="flex gap-1" data-testid="doc-detail-enhance-states">
-          {(['summary_state', 'tags_state', 'questions_state'] as const).map((k) => (
+        <span className="text-text-secondary">{t('knowledge.enhanceStates')}</span>
+        <span className="flex flex-wrap gap-1.5" data-testid="doc-detail-enhance-states">
+          {ENHANCE_ITEMS.map((item) => (
             <span
-              key={k}
-              className={`rounded px-1.5 py-0.5 ${doc[k] === 'succeeded' ? 'bg-green-100 text-green-700' : doc[k] === 'failed' ? 'bg-red-100 text-red-600' : 'bg-gray-100 opacity-70'}`}
-              data-testid={`doc-detail-${k}`}
+              key={item.key}
+              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 ${
+                doc[item.key] === 'succeeded'
+                  ? 'border-green-200 bg-green-50 text-green-700'
+                  : doc[item.key] === 'failed'
+                    ? 'border-red-200 bg-red-50 text-red-600'
+                    : 'border-gray-200 bg-gray-50 text-text-secondary'
+              }`}
+              data-testid={`doc-detail-${item.key}`}
             >
-              {t(`knowledge.enhanceState.${doc[k]}`, doc[k])}
+              <span className="font-medium">{item.label}</span>
+              <span aria-hidden="true">
+                {doc[item.key] === 'succeeded' ? '✓' : doc[item.key] === 'failed' ? '✕' : '—'}
+              </span>
             </span>
           ))}
         </span>

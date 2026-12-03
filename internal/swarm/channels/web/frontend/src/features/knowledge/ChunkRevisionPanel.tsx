@@ -62,10 +62,10 @@ export function ChunkRevisionPanel({ chunk, onReverted }: ChunkRevisionPanelProp
   }, [chunk.id, selectedRev, onReverted]);
 
   if (revisions === null) {
-    return <div className="text-xs opacity-60" data-testid="chunk-rev-loading">{error || '…'}</div>;
+    return <div className="text-xs text-text-secondary" data-testid="chunk-rev-loading">{error || '…'}</div>;
   }
   if (revisions.length < 2) {
-    return <div className="text-xs opacity-60" data-testid="chunk-rev-empty">{t('knowledge.revisionNotEnough')}</div>;
+    return <div className="text-xs text-text-secondary" data-testid="chunk-rev-empty">{t('knowledge.revisionNotEnough')}</div>;
   }
   const pair = pickDefaultPair(revisions)!;
   const prev = selectedRev !== null ? revisions.find((r) => r.revision === selectedRev) ?? pair[0] : pair[0];

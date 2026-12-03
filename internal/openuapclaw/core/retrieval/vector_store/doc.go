@@ -10,6 +10,7 @@
 //	├── chroma.go           # ChromaVectorStore 实现
 //	├── milvus.go           # MilvusVectorStore 实现（MilvusClient 接口 + 适配器）
 //	├── sqlite_store.go     # SQLiteVectorStore 实现（Go 私有 provider，spec D-25-7：vec0 + FTS5 bm25）
+//	├── hybrid_legs.go      # hybrid 融合双路标注（31.5d：命中来源 + 各腿原始分 metadata）
 //	└── store.go            # CreateVectorStore 工厂 + StoreCreateOptions
 //
 // 对应 Python 代码：

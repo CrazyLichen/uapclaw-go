@@ -5797,9 +5797,10 @@
     "searchResultsCount": "TopK hits: {{count}}",
     "hitScore": "Score {{score}}",
     "hitSource": {
-      "vector": "Vector",
-      "sparse": "Sparse",
+      "vector": "Vector hit",
+      "sparse": "Keyword hit",
       "hybrid": "Hybrid",
+      "vector+sparse": "Vector+Keyword",
       "generated_question": "Generated question"
     },
     "close": "Close",
@@ -5813,22 +5814,15 @@
     "docSummary": "Summary",
     "docTags": "Tags",
     "enhanceStates": "Enhance states",
-    "enhanceState": {
-      "none": "Not run",
-      "succeeded": "Succeeded",
-      "failed": "Failed"
-    },
     "chunkTotal": "{{total}} chunks",
     "chunkPageInfo": "Chunks {{from}}-{{to}} of {{total}}",
-    "chunkEnableAction": "Enable",
-    "chunkDisableAction": "Disable",
     "chunkRevisions": "Revisions",
     "chunkLocate": "Locate source",
     "chunkDelete": "Delete",
     "revisionConflict": "Content changed by others (latest rev {{latest}}). Refreshed, please retry.",
     "chunkSave": "Save",
     "generatedQuestions": "Generated questions",
-    "revisionNotEnough": "Not enough revisions to compare",
+    "revisionNotEnough": "No revision history (chunk never edited)",
     "revertTo": "Revert to rev {{revision}}",
     "kbEdit": "Edit",
     "kbDelete": "Delete",
@@ -5939,6 +5933,18 @@
     "uploadPickerPlaceholder": "Drag a file here, or click to select",
     "parseErrorLabel": "Parse failed: ",
     "prev": "Previous",
-    "next": "Next"
+    "next": "Next",
+    "chunkSegment": "Segment {{n}}",
+    "chunkWordCount": "{{n}} chars",
+    "chunkEditAction": "Edit content",
+    "chunkDisableTip": "Disabling excludes this chunk from retrieval (content kept)",
+    "chunkEnableTip": "Re-enable to include this chunk in retrieval",
+    "chunkDeleteConfirm": "Delete this chunk? Its vector index will be removed too.",
+    "locateUnsupported": "No page locators for this chunk (only PDF supports locate)",
+    "noGeneratedQuestions": "No generated questions",
+    "generatingQuestions": "Generating…",
+    "chunkDetailTitle": "Segment detail",
+    "hitVectorScore": "Vector {{score}}",
+    "hitSparseScore": "Keyword {{score}}"
   }
 }

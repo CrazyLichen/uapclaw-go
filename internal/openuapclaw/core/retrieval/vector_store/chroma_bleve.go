@@ -323,7 +323,8 @@ func (s *ChromaBleveStore) HybridSearch(ctx context.Context, queryText string, q
 	for _, r := range fused {
 		results = append(results, common.SearchResult{Text: r.Text, Score: r.Score, Metadata: r.Metadata})
 	}
-	return results, nil
+	// 31.5d：双路标注（命中来源 + 各腿原始分；chroma 融合不回填 ID，键走文本哈希兜底）
+	return annotateHybridLegs(results, vectorResults, sparseResults), nil
 }
 
 // TableExists 检查集合是否存在（透传 chroma）

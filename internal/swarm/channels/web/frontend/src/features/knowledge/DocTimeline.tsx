@@ -17,7 +17,7 @@ export function DocTimeline({ doc }: DocTimelineProps) {
       {stages.map((s) => (
         <div key={s.stage} className="doc-timeline__stage flex items-center gap-2">
           <span className="doc-timeline__name">{t(`knowledge.stage.${s.stage}`, s.stage)}</span>
-          <span className="doc-timeline__elapsed opacity-60">
+          <span className="doc-timeline__elapsed text-text-secondary">
             {stageElapsed(s) > 0 ? `${(stageElapsed(s) / 1000).toFixed(1)}s` : t('knowledge.stageRunning')}
           </span>
           {s.error && <span className="doc-timeline__error text-red-500" data-testid={`doc-timeline-error-${doc.id}`}>{s.error}</span>}

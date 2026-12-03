@@ -190,7 +190,7 @@ export function KnowledgePage() {
                 <button
                   key={tp}
                   type="button"
-                  className={`knowledge-type-filter__item rounded-full border px-3 py-1${typeFilter === tp ? ' knowledge-type-filter__item--active border-blue-500 text-blue-600' : ' opacity-70'}`}
+                  className={`knowledge-type-filter__item rounded-full border px-3 py-1${typeFilter === tp ? ' knowledge-type-filter__item--active border-blue-500 text-blue-600' : ' text-text-secondary'}`}
                   data-testid={`knowledge-type-filter-${tp}`}
                   onClick={() => setTypeFilter(tp)}
                 >

@@ -725,6 +725,8 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 	var resultsList [][]retrievalcommon.RetrievalResult
 	idMapping := make(map[string]string)
 
+	// 31.5d：融合前保存两路腿原始结果（annotateHybridLegs 消费，双相似度展示）
+	var vecLegs, sparseLegs []retrievalcommon.SearchResult
 	if queryVector != nil && s.vecAvailable && s.dims > 0 {
 		vecResults, err := s.searchLocked(ctx, queryVector, topK*2, filters)
 		if err != nil {
@@ -742,6 +744,7 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 				vecResults = filtered
 			}
 			if len(vecResults) > 0 {
+				vecLegs = vecResults
 				resultsList = append(resultsList, s.toRetrievalResults(vecResults, idMapping))
 			}
 		}
@@ -751,6 +754,7 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 	if err != nil {
 		logger.Warn(sqliteLogComponent).Str("mode", "text").Err(err).Msg("hybrid search partial path failed")
 	} else if len(textResults) > 0 {
+		sparseLegs = textResults
 		resultsList = append(resultsList, s.toRetrievalResults(textResults, idMapping))
 	}
 
@@ -787,7 +791,8 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 			Metadata: metadata,
 		})
 	}
-	return fusedResults, nil
+	// 31.5d：双路标注（命中来源 + 各腿原始分）
+	return annotateHybridLegs(fusedResults, vecLegs, sparseLegs), nil
 }
 
 // deleteLocked Delete 的锁内实现（vec/vec_map/fts/chunks 四表连带清理）。

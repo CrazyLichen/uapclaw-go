@@ -5794,9 +5794,10 @@
     "searchResultsCount": "TopK 命中 {{count}} 条",
     "hitScore": "相似度 {{score}}",
     "hitSource": {
-      "vector": "向量",
-      "sparse": "稀疏",
+      "vector": "向量命中",
+      "sparse": "关键词命中",
       "hybrid": "混合",
+      "vector+sparse": "向量+关键词",
       "generated_question": "生成问题"
     },
     "close": "关闭",
@@ -5810,22 +5811,15 @@
     "docSummary": "摘要",
     "docTags": "标签",
     "enhanceStates": "增强状态",
-    "enhanceState": {
-      "none": "未执行",
-      "succeeded": "成功",
-      "failed": "失败"
-    },
     "chunkTotal": "共 {{total}} 块",
     "chunkPageInfo": "第 {{from}}-{{to}} 块 / 共 {{total}} 块",
-    "chunkEnableAction": "启用",
-    "chunkDisableAction": "停用",
     "chunkRevisions": "版本历史",
     "chunkLocate": "原文定位",
     "chunkDelete": "删除",
     "revisionConflict": "内容已被他人修改（最新版本 rev {{latest}}），已刷新，请重试",
     "chunkSave": "保存",
     "generatedQuestions": "生成问题",
-    "revisionNotEnough": "版本数不足，无法对照",
+    "revisionNotEnough": "暂无历史版本（分块未被编辑过）",
     "revertTo": "回滚到 rev {{revision}}",
     "kbEdit": "编辑",
     "kbDelete": "删除",
@@ -5936,6 +5930,18 @@
     "uploadPickerPlaceholder": "拖拽文件到此处，或点击选择",
     "parseErrorLabel": "解析失败：",
     "prev": "上一页",
-    "next": "下一页"
+    "next": "下一页",
+    "chunkSegment": "片段 {{n}}",
+    "chunkWordCount": "{{n}} 字",
+    "chunkEditAction": "编辑内容",
+    "chunkDisableTip": "停用后该分块不参与检索召回（内容保留）",
+    "chunkEnableTip": "启用后恢复参与检索召回",
+    "chunkDeleteConfirm": "确认删除该分块？将同时删除其向量索引。",
+    "locateUnsupported": "该分块无页码定位信息（仅 PDF 支持跳转原文）",
+    "noGeneratedQuestions": "暂无生成问题",
+    "generatingQuestions": "生成中…",
+    "chunkDetailTitle": "片段详情",
+    "hitVectorScore": "向量 {{score}}",
+    "hitSparseScore": "关键词 {{score}}"
   }
 }

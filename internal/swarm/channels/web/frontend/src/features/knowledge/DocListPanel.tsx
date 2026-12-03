@@ -118,7 +118,7 @@ export function DocListPanel({
         </label>
         {groups.map((g) => (
           <div key={g.folder || '_root'} className="doc-list__group">
-            <div className="doc-list__folder bg-gray-50 px-3 py-1 text-xs font-medium opacity-70">
+            <div className="doc-list__folder bg-gray-50 px-3 py-1 text-xs font-medium text-text-secondary">
               {g.folder || t('knowledge.folderRoot')}
             </div>
             {g.docs.map((d) => {
@@ -195,7 +195,7 @@ export function DocListPanel({
                     </p>
                   )}
                   {docStage(d) && (
-                    <span className="doc-item__stage text-xs opacity-60">
+                    <span className="doc-item__stage text-xs text-text-secondary">
                       {t('knowledge.currentStage', { stage: t(`knowledge.stage.${docStage(d)}`, docStage(d)) })}
                     </span>
                   )}
@@ -206,7 +206,7 @@ export function DocListPanel({
           </div>
         ))}
         {visible.length === 0 && (
-          <div className="doc-list__empty flex h-32 items-center justify-center text-sm opacity-60" data-testid="doc-empty">
+          <div className="doc-list__empty flex h-32 items-center justify-center text-sm text-text-secondary" data-testid="doc-empty">
             {t('knowledge.docEmpty')}
           </div>
         )}

@@ -64,8 +64,8 @@ function tStrategy(v: string): string {
 function ConfigRow({ label, value, noneLabel }: { label: string; value: string; noneLabel: string }) {
   return (
     <div className="flex gap-2 text-sm" data-testid="kb-config-row">
-      <span className="w-40 shrink-0 opacity-60">{label}</span>
-      <span className="min-w-0 break-all">{value || <span className="opacity-40">{noneLabel}</span>}</span>
+      <span className="w-40 shrink-0 text-text-secondary">{label}</span>
+      <span className="min-w-0 break-all">{value || <span className="text-text-secondary">{noneLabel}</span>}</span>
     </div>
   );
 }
@@ -450,7 +450,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                             <div className="h-full rounded-full bg-[var(--color-chat-accent)] transition-all" style={{ width: `${Math.min(100, Math.max(0, selectedTask.progress))}%` }} />
                           </div>
                           {/* 31.5c 反馈⑤：阶段描述过 i18n（事件流 stage 为英文原始值） */}
-                          {selectedTask.stage_desc && <span className="min-w-0 truncate text-xs opacity-60">{t(`knowledge.stage.${selectedTask.stage_desc}`, selectedTask.stage_desc)}</span>}
+                          {selectedTask.stage_desc && <span className="min-w-0 truncate text-xs text-text-secondary">{t(`knowledge.stage.${selectedTask.stage_desc}`, selectedTask.stage_desc)}</span>}
                         </div>
                       )}
                       {/* 操作按钮：视觉复用专家文件预览 header-actions 按钮样式（同 class 继承） */}

@@ -32,3 +32,37 @@
   background: var(--color-sidebar-nav-active);
   font-weight: 500;
 }
+
+/* ── 31.5d：分块卡片（复刻 WeKnora chunk-item 形态）── */
+
+/* 卡片：白底圆角描边；hover 提亮描边（WeKnora chunk-item 同观感） */
+.kb-chunk-card {
+  background: var(--color-surface-content);
+  border-color: var(--color-border, #e5e7eb);
+  transition: border-color 0.15s ease;
+}
+
+.kb-chunk-card:hover {
+  border-color: var(--color-sidebar-nav-active);
+}
+
+/* 卡片图标操作按钮：WeKnora icon-action-btn 同款（方形文字钮，hover 主色） */
+.kb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--color-text-secondary, #6b7280);
+}
+
+.kb-icon-btn:hover {
+  background: var(--color-secondary, #f3f4f6);
+  color: var(--color-chat-accent, #2563eb);
+}
+
+/* 停用分块整卡灰显（WeKnora chunk-item--disabled 同语义：不参与检索召回） */
+.kb-chunk-card--disabled {
+  background: var(--color-secondary, #f9fafb);
+}
