@@ -267,7 +267,7 @@ func TestCaptionImages_单图成功(t *testing.T) {
 		t.Fatalf("content 应为 2 个分片，实际 %d", len(gotParts))
 	}
 	// 分片 1：提示词文本
-	if gotParts[0].Type != "text" || !strings.HasPrefix(gotParts[0].Text, "You are an assistant") {
+	if gotParts[0].Type != "text" || !strings.HasPrefix(gotParts[0].Text, "You are a document image analysis assistant") {
 		t.Errorf("分片 1 应为提示词文本，实际 type=%s", gotParts[0].Type)
 	}
 	// 分片 2：data URI，base64 解码后等于原件字节

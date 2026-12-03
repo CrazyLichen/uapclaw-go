@@ -252,9 +252,10 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 	// 配不齐时传 nil——knowledgebase 侧 Enabled() 判定跳过）
 	if ResolveRerankEnabled(cfg.Rerank) {
 		kbCfg.Rerank = &common.RerankEndpoint{
-			APIKey:  cfg.Rerank.APIKey,
-			BaseURL: cfg.Rerank.BaseURL,
-			Model:   cfg.Rerank.Model,
+			APIKey:    cfg.Rerank.APIKey,
+			BaseURL:   cfg.Rerank.BaseURL,
+			Model:     cfg.Rerank.Model,
+			Threshold: cfg.Retrieval.RerankThreshold, // 31.5h：精排阈值闸门
 		}
 	}
 	emb, err := kbEmbedFactory(cfg)

@@ -21,7 +21,7 @@ interface SearchTestPanelProps {
 export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
-  const [topK, setTopK] = useState(5);
+  const [topK, setTopK] = useState(10);
   const [scoreThreshold, setScoreThreshold] = useState('');
   const [useGeneratedQuestions, setUseGeneratedQuestions] = useState(false);
   // 31.5b：rerank 请求级覆盖（31.5a 拍板 8 的撤销——rerank 从库配置迁移至检索
@@ -34,6 +34,8 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [openChunk, setOpenChunk] = useState<KBChunkItem | null>(null);
   // 31.5d：命中详情弹层标题用来源文件名（KBChunkItem 无 file_name，随命中暂存）
   const [openChunkFileName, setOpenChunkFileName] = useState('');
+  // 31.5h：命中正文展开态
+  const [expandedHits, setExpandedHits] = useState<Set<number>>(new Set());
   // 31.5f：命中卡片点击 → 统一原文定位查看器（方案A）；片段详情经查看器头部按钮
   const [locate, setLocate] = useState<{ fileName: string; blobUrl: string; hit: KBSearchHit; docId: string } | null>(null);
 
@@ -198,7 +200,19 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                         <span className="text-text-secondary" data-testid={`search-hit-locators-${i}`}>{locators}</span>
                       )}
                     </div>
-                    <div className="search-hit__text line-clamp-3 text-sm">{hit.text}</div>
+                    <div className={expandedHits.has(i) ? 'search-hit__text whitespace-pre-wrap text-sm' : 'search-hit__text line-clamp-3 text-sm'}>{hit.text}</div>
+                    {/* 31.5h：显式双入口（WeKnora 引文即点即定位对齐）+ 正文展开切换 */}
+                    <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                      <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid={`search-hit-locate-${i}`} onClick={() => void handleOpenLocate(hit)}>
+                        {t('knowledge.chunkLocate')}
+                      </button>
+                      <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid={`search-hit-detail-${i}`} onClick={() => void handleOpenChunkFromViewer(hit)}>
+                        {t('knowledge.chunkDetailTitle')}
+                      </button>
+                      <button type="button" className="ml-auto text-xs text-text-secondary" data-testid={`search-hit-expand-${i}`} onClick={() => setExpandedHits((cur) => { const n = new Set(cur); if (n.has(i)) { n.delete(i); } else { n.add(i); } return n; })}>
+                        {expandedHits.has(i) ? t('knowledge.hitCollapse', { defaultValue: '收起' }) : t('knowledge.hitExpand', { defaultValue: '展开全文' })}
+                      </button>
+                    </div>
                   </button>
                 );
               })}

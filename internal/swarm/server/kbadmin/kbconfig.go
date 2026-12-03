@@ -26,6 +26,14 @@ const (
 	// defaultRetrievalIndexType 默认检索模式（30.6c 拍板：hybrid=向量+bm25，
 	// chroma_bleve/sqlite 组合存储均真支持，为通用文本库当前最优默认）
 	defaultRetrievalIndexType = "hybrid"
+	// defaultRetrievalTopK 默认召回量（31.5h 对齐 WeKnora embedding_top_k=30：
+	// 大召回粗筛 + rerank 精排兜底，替代小召回高阈值）
+	defaultRetrievalTopK = 30
+	// 默认三层阈值（31.5h 对齐 WeKnora：vector_threshold 0.2 / keyword_threshold
+	// 0.3 / rerank_threshold 0.3——召回层低阈值粗筛，rerank 层精度闸门）
+	defaultVectorThreshold  = 0.2
+	defaultKeywordThreshold = 0.3
+	defaultRerankThreshold  = 0.3
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -84,10 +92,19 @@ func ResolveRerankEnabled(r RerankConfig) bool {
 
 // RetrievalDefaults 检索默认参数（30.6b spec §3：KB config 级默认，请求级可覆盖）
 type RetrievalDefaults struct {
-	// TopK 检索默认条数（0 = 内部回落 5）
+	// TopK 检索默认条数（0 = 内部回落 30，31.5h 对齐 WeKnora embedding_top_k）
 	TopK int `json:"top_k"`
-	// ScoreThreshold 相似度阈值（nil = 不限制）
+	// ScoreThreshold 相似度阈值（nil = 不限制）。31.5h 兼容字段：显式配置时
+	// 映射为 VectorThreshold（其语义本就是 hybrid 向量腿余弦阈值），新配置
+	// 建议直接用 retrieval.vector_threshold
 	ScoreThreshold *float64 `json:"score_threshold"`
+	// VectorThreshold 向量腿余弦阈值（nil = 默认 0.2，WeKnora 对齐）
+	VectorThreshold *float64 `json:"vector_threshold"`
+	// KeywordThreshold 关键词腿阈值（-bm25 归一分，nil = 默认 0.3，WeKnora 对齐）
+	KeywordThreshold *float64 `json:"keyword_threshold"`
+	// RerankThreshold rerank 精排阈值（nil = 默认 0.3，WeKnora 对齐；rerank
+	// 启用时生效）
+	RerankThreshold *float64 `json:"rerank_threshold"`
 	// IndexType 检索模式：vector / bm25 / hybrid（默认 vector——对齐 embedStep 既有默认）
 	IndexType string `json:"index_type"`
 	// UseGeneratedQuestions 生成问题召回开关（默认 true；请求级参数临时覆盖）
@@ -150,6 +167,22 @@ type EmbeddingEndpointConfig struct {
 // boolPtr 布尔指针助手（检索段默认值构造）
 func boolPtr(v bool) *bool { return &v }
 
+// floatPtr 浮点指针助手（31.5h 三层阈值默认值构造）
+func floatPtr(v float64) *float64 { return &v }
+
+// resolveVectorThreshold 生效向量腿阈值：显式 vector_threshold > 兼容
+// score_threshold > 默认 0.2（nil 返回 nil 表示不限制）
+func (r RetrievalDefaults) resolveVectorThreshold() *float64 {
+	switch {
+	case r.VectorThreshold != nil:
+		return r.VectorThreshold
+	case r.ScoreThreshold != nil:
+		return r.ScoreThreshold
+	default:
+		return floatPtr(defaultVectorThreshold)
+	}
+}
+
 // ParseKBConfig 解析 config_json；空/坏 JSON 回退默认（防御性：坏配置不让管理面挂死）。
 // opts 可注入全局 embed/rerank 默认（31.5a：per-KB 未配项逐项回落）。
 func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
@@ -170,7 +203,10 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 			ChunkSize: defaultChunkerChunkSize, ChunkOverlap: defaultChunkerChunkOverlap},
 		Enhance: EnhanceConfig{Enabled: true, QuestionCount: defaultQuestionCount},
 		Retrieval: RetrievalDefaults{IndexType: defaultRetrievalIndexType,
-			UseGeneratedQuestions: boolPtr(true)},
+			UseGeneratedQuestions: boolPtr(true),
+			VectorThreshold:       floatPtr(defaultVectorThreshold),
+			KeywordThreshold:      floatPtr(defaultKeywordThreshold),
+			RerankThreshold:       floatPtr(defaultRerankThreshold)},
 	}
 	if raw == "" {
 		return applyGlobalFallback(cfg, o)
@@ -210,6 +246,15 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	}
 	if parsed.Retrieval.ScoreThreshold != nil {
 		cfg.Retrieval.ScoreThreshold = parsed.Retrieval.ScoreThreshold
+	}
+	if parsed.Retrieval.VectorThreshold != nil {
+		cfg.Retrieval.VectorThreshold = parsed.Retrieval.VectorThreshold
+	}
+	if parsed.Retrieval.KeywordThreshold != nil {
+		cfg.Retrieval.KeywordThreshold = parsed.Retrieval.KeywordThreshold
+	}
+	if parsed.Retrieval.RerankThreshold != nil {
+		cfg.Retrieval.RerankThreshold = parsed.Retrieval.RerankThreshold
 	}
 	if parsed.Retrieval.IndexType != "" {
 		cfg.Retrieval.IndexType = parsed.Retrieval.IndexType

@@ -8,6 +8,13 @@ interface WSClientShape {
   request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
 }
 
+// PreviewResult 试切结果（31.5h：tier/stats 对齐 WeKnora KBChunkingDebug）
+export interface PreviewResult {
+  chunks: { id: string; text: string }[];
+  tier?: string;
+  stats?: { count: number; avg_chars: number; min_chars: number; max_chars: number };
+}
+
 // GlobalDefaults kb.global.defaults 响应（31.5a：全局 embed/rerank 默认，空值=未配置）
 export interface GlobalDefaults {
   embed: { api_key: string; base_url: string; model: string };
@@ -53,15 +60,20 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       const res = await client.request<{ kb: KBListItem }>('kb.kb.get', { id });
       return res.kb;
     },
-    // previewChunks kb.chunker.preview → 无状态试切（向导第②步 debounce 消费）
-    async previewChunks(text: string, chunker: { type: string; chunk_size: number; chunk_overlap: number }): Promise<{ id: string; text: string }[]> {
-      const res = await client.request<{ chunks: { id: string; text: string }[] }>('kb.chunker.preview', {
+    // previewChunks kb.chunker.preview → 无状态试切（31.5h：响应补 tier/stats，
+    // KBChunkingDebug 对齐——tier=实际胜出切分层，stats=块数/平均/min/max 字数）
+    async previewChunks(text: string, chunker: { type: string; chunk_size: number; chunk_overlap: number }): Promise<PreviewResult> {
+      const res = await client.request<{
+        chunks: { id: string; text: string }[];
+        tier?: string;
+        stats?: { count: number; avg_chars: number; min_chars: number; max_chars: number };
+      }>('kb.chunker.preview', {
         text,
         chunker_type: chunker.type,
         chunk_size: chunker.chunk_size,
         chunk_overlap: chunker.chunk_overlap,
       });
-      return res.chunks ?? [];
+      return { chunks: res.chunks ?? [], tier: res.tier ?? '', stats: res.stats };
     },
     // getGlobalDefaults kb.global.defaults → 全局 embed/rerank 默认（31.5a：创建向导回显）
     async getGlobalDefaults(): Promise<GlobalDefaults> {

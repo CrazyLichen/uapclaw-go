@@ -366,3 +366,22 @@ func TestHTMLFileParserProcess_经self派发(t *testing.T) {
 		t.Fatalf("Process 应派发到覆写 Parse: err=%v docs=%d", err, len(docs))
 	}
 }
+
+// TestHTMLToMarkdown_结构保留 31.5h：标题/列表/表格/链接转 Markdown。
+func TestHTMLToMarkdown_结构保留(t *testing.T) {
+	html := `<div><h2>概述</h2><p>正文段落 <a href="/x">链接文字</a>。</p>
+	<ul><li>甲</li><li>乙</li></ul>
+	<table><tr><th>列A</th><th>列B</th></tr><tr><td>1</td><td>2</td></tr></table></div>`
+	got := htmlToMarkdown(parseHTML(html).Find("body"))
+	for _, want := range []string{
+		"## 概述",
+		"正文段落 [链接文字](/x)",
+		"- 甲",
+		"| 列A | 列B |",
+		"| 1 | 2 |",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("缺 %q:\n%s", want, got)
+		}
+	}
+}

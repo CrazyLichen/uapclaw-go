@@ -108,10 +108,12 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	cfgKB, _ := s.kbFactory.Config(req.KBID)
 
 	retrievalCfg := &common.RetrievalConfig{TopK: searchTopK(req.TopK, cfgKB.Retrieval.TopK)}
+	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；KB 级走
+	// 三层阈值解析（vector_threshold > score_threshold 兼容 > 默认 0.2）
 	if req.ScoreThreshold != nil {
 		retrievalCfg.ScoreThreshold = req.ScoreThreshold
 	} else {
-		retrievalCfg.ScoreThreshold = cfgKB.Retrieval.ScoreThreshold
+		retrievalCfg.ScoreThreshold = cfgKB.Retrieval.resolveVectorThreshold()
 	}
 
 	type hitSeed struct {
@@ -243,7 +245,29 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		}
 		hits = append(hits, hit)
 	}
-	return hits, nil
+	// 31.5h：分层阈值过滤（WeKnora 对齐——向量腿 0.2/关键词腿 0.3 粗筛；
+	// rerank 阈值在 knowledgebase applyRerankStage 闸门，两路各自独立语义：
+	// 命中来源含某腿才按该腿阈值过滤，单腿命中不受另一腿阈值牵连）
+	return filterHitsByLegs(hits, cfgKB.Retrieval.resolveVectorThreshold(), cfgKB.Retrieval.KeywordThreshold), nil
+}
+
+// filterHitsByLegs 双路腿阈值过滤（metadata kb_vector_score/kb_sparse_score
+// 为 31.5d hybrid 融合标注；缺失视为未命中该腿，不过滤）
+func filterHitsByLegs(hits []SearchHit, vectorThreshold, keywordThreshold *float64) []SearchHit {
+	if vectorThreshold == nil && keywordThreshold == nil {
+		return hits
+	}
+	out := make([]SearchHit, 0, len(hits))
+	for _, h := range hits {
+		if vectorThreshold != nil && h.VectorScore > 0 && h.VectorScore < *vectorThreshold {
+			continue
+		}
+		if keywordThreshold != nil && h.SparseScore > 0 && h.SparseScore < *keywordThreshold {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -257,7 +281,8 @@ func (s *SearchService) kbType(_ context.Context, kbID string) (string, error) {
 	return kb.Type, nil
 }
 
-// searchTopK 真值链：请求 → KB config → 5（对齐 multiKBLimit 惯例，非零即采用）
+// searchTopK 真值链：请求 → KB config → 30（31.5h 对齐 WeKnora embedding_top_k=30：
+// 大召回粗筛 + rerank 精排兜底；非零即采用）
 func searchTopK(req, cfgKB int) int {
 	if req != 0 {
 		return req
@@ -265,7 +290,7 @@ func searchTopK(req, cfgKB int) int {
 	if cfgKB != 0 {
 		return cfgKB
 	}
-	return 5
+	return defaultRetrievalTopK
 }
 
 // indexTypeBadge mode 级徽标（spec 偏差 1：hybrid 条目级来源不可得）

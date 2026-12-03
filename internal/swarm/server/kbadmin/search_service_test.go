@@ -22,8 +22,11 @@ func newSearchSvc(t *testing.T) (*SearchService, *Store) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	factory := NewRetrievalKBFactory(dir)
-	require.NoError(t, factory.CreateCollection(context.Background(), "kbs1", "{}"))
-	require.NoError(t, factory.CreateCollection(context.Background(), "kbs2", "{}"))
+	// 31.5h：默认三层阈值（vector 0.2/keyword 0.3）会过滤 fake embedding 的
+	// 低相似度命中——测试库显式置 0 关闭粗筛，聚焦检索编排断言本身
+	const thresholdOffConfig = `{"retrieval":{"vector_threshold":0,"keyword_threshold":0}}`
+	require.NoError(t, factory.CreateCollection(context.Background(), "kbs1", thresholdOffConfig))
+	require.NoError(t, factory.CreateCollection(context.Background(), "kbs2", thresholdOffConfig))
 	// kb_info 台账行（kbType 查归属类型）
 	require.NoError(t, store.KB().Create(&KBInfo{ID: "kbs1", Name: "主库", Type: "document"}))
 	require.NoError(t, store.KB().Create(&KBInfo{ID: "kbs2", Name: "成员库", Type: "document"}))
@@ -142,4 +145,26 @@ func TestSearchTest_KB不存在(t *testing.T) {
 	svc, _ := newSearchSvc(t)
 	_, err := svc.Test(context.Background(), SearchTestRequest{KBID: "nope", Query: "x", TopK: 3})
 	require.ErrorIs(t, err, ErrKBNotFound)
+}
+
+// TestFilterHitsByLegs 双路腿阈值过滤（31.5h）：单腿命中不受另一腿阈值牵连；
+// 双腿命中须双双达标；无腿标注（生成问题等）不过滤。
+func TestFilterHitsByLegs(t *testing.T) {
+	v := 0.5
+	k := 0.6
+	hits := []SearchHit{
+		{Text: "双腿达标", VectorScore: 0.8, SparseScore: 0.9},
+		{Text: "向量腿未达标", VectorScore: 0.3, SparseScore: 0.9},
+		{Text: "仅关键词高", SparseScore: 0.9},
+		{Text: "仅关键词低", SparseScore: 0.2},
+		{Text: "无腿标注（生成问题）"},
+	}
+	got := filterHitsByLegs(hits, &v, &k)
+	texts := make([]string, 0, len(got))
+	for _, h := range got {
+		texts = append(texts, h.Text)
+	}
+	require.Equal(t, []string{"双腿达标", "仅关键词高", "无腿标注（生成问题）"}, texts)
+	// 阈值全 nil → 原样返回
+	require.Len(t, filterHitsByLegs(hits, nil, nil), len(hits))
 }

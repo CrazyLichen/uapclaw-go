@@ -210,10 +210,11 @@ func TestChunkerPreview_无状态试切(t *testing.T) {
 	for len(long) < 600 {
 		long = append(long, []byte("测试内容段落。")...)
 	}
-	chunks, err := svc.Preview(context.Background(), PreviewRequest{Text: string(long),
+	chunks, diag, err := svc.Preview(context.Background(), PreviewRequest{Text: string(long),
 		ChunkSize: 100, ChunkOverlap: 10})
 	require.NoError(t, err)
 	require.Greater(t, len(chunks), 1, "长文本应切出多块")
+	require.NotEmpty(t, diag.SelectedTier, "31.5h：诊断应带胜出 tier")
 
 	after, _, err := svc.List(context.Background(), "kbc1", "doc1", 0, 100)
 	require.NoError(t, err)
@@ -223,7 +224,7 @@ func TestChunkerPreview_无状态试切(t *testing.T) {
 // TestChunkerPreview_不支持类型 未知策略值回落 auto（31.5b：全策略放行，未知值归一 auto 不报错）
 func TestChunkerPreview_不支持类型(t *testing.T) {
 	svc, _ := newChunkSvc(t)
-	out, err := svc.Preview(context.Background(), PreviewRequest{Text: "hello world", ChunkerType: "semantic"})
+	out, _, err := svc.Preview(context.Background(), PreviewRequest{Text: "hello world", ChunkerType: "semantic"})
 	require.NoError(t, err)
 	require.NotEmpty(t, out)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin/chunking"
 	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -288,8 +289,9 @@ func (s *ChunkService) ListQuestions(chunkID string) ([]string, error) {
 }
 
 // Preview 无状态试切（spec §8）：13.x chunker 直接构造 → 切分 → 块列表；
-// 不落任何库、不动 KB 实例。本批仅支持 text 切分器（与解析链 chunkStep 同款）。
-func (s *ChunkService) Preview(ctx context.Context, req PreviewRequest) ([]common.TextChunk, error) {
+// 不落任何库、不动 KB 实例。31.5h：返回诊断（实际胜出 tier），预览端点补
+// tier/统计展示（KBChunkingDebug 对齐）。
+func (s *ChunkService) Preview(ctx context.Context, req PreviewRequest) ([]common.TextChunk, *chunking.Diagnostics, error) {
 	// 31.5b：WeKnora 切分器接线——策略全量透传（auto/heading/heuristic/recursive/
 	// legacy），与解析管线共用 SplitDocText（预览所见 = 入库所得）
 	if req.ChunkSize <= 0 {
@@ -298,8 +300,9 @@ func (s *ChunkService) Preview(ctx context.Context, req PreviewRequest) ([]commo
 	if req.ChunkOverlap <= 0 {
 		req.ChunkOverlap = defaultChunkerChunkOverlap
 	}
-	return SplitDocText([]reranker.Document{{Text: req.Text}},
-		ChunkerConfig{Type: WeknoraStrategy(req.ChunkerType), ChunkSize: req.ChunkSize, ChunkOverlap: req.ChunkOverlap}), nil
+	chunks, diag := SplitDocTextWithDiagnostics([]reranker.Document{{Text: req.Text}},
+		ChunkerConfig{Type: WeknoraStrategy(req.ChunkerType), ChunkSize: req.ChunkSize, ChunkOverlap: req.ChunkOverlap})
+	return chunks, diag, nil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

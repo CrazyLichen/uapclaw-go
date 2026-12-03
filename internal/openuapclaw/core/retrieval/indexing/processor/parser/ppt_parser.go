@@ -5,18 +5,26 @@ package parser
 // word_parser 同款：标题占位符转 markdown 标题，正文段落保留，切分器
 // heading 感知自然生效）。
 //
+// 31.5h WeKnora 对齐扩展（pptx_converter/pptx_media 语义）：
+//   - p:graphicFrame（表格）→ GFM md 表（与 docx tableToMarkdown 同口径）；
+//   - p:pic（图片）→ 提取媒体二进制归档 → 视觉 LLM 描述 → <image_caption>
+//     标签按形状文档序内联（WeKnora image-first 同语义；WMF/EMF 等不可直读
+//     格式跳过并记日志——栅格化依赖 ImageMagick 不引入）。
+//
 // PPTX（OOXML）结构：zip → ppt/slides/slide{N}.xml（幻灯片顺序按数字排序）→
-// p:sld/p:cSld/p:spTree/p:sp（形状）→ p:nvSpPr/p:nvPr/p:ph（占位符 type）+
-// p:txBody/a:p（段落，a:r/a:t 文本 run，a:pPr@lvl 缩进级别）。
+// p:cSld/p:spTree 下 p:sp（形状）/p:graphicFrame（表格）/p:pic（图片）按文档
+// 序混排 → rels（ppt/slides/_rels/slideN.xml.rels）解析 r:embed → ppt/media/*。
 // 标题映射：ph type ∈ {title, ctrTitle} → "# 文本"；secTitle → "## 文本"；
 // 正文段落按 lvl 前缀缩进 + 列表标记（对齐大纲语义）。
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/xml"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -36,13 +44,6 @@ type PptParser struct {
 	*BaseParser
 }
 
-// slideXML p:sld 子集（只取文本骨架；命名空间前缀按 OOXML 原样小写）。
-type slideXML struct {
-	SpTree struct {
-		Sp []shapeXML `xml:"sp"`
-	} `xml:"cSld>spTree"`
-}
-
 // shapeXML p:sp 子集。
 type shapeXML struct {
 	NvSpPr struct {
@@ -55,6 +56,29 @@ type shapeXML struct {
 	TxBody struct {
 		Paras []paraXML `xml:"p"`
 	} `xml:"txBody"`
+}
+
+// graphicFrameXML p:graphicFrame 子集（表格；合并单元格 gridSpan/vMerge 拍平
+// ——对齐 WeKnora markitdown 转换粒度）。
+type graphicFrameXML struct {
+	Tbl struct {
+		Tr []struct {
+			Tc []struct {
+				TxBody struct {
+					Paras []paraXML `xml:"p"`
+				} `xml:"txBody"`
+			} `xml:"tc"`
+		} `xml:"tr"`
+	} `xml:"tbl"`
+}
+
+// picXML p:pic 子集（图片；r:embed 指向 rels 中的媒体条目）。
+type picXML struct {
+	BlipFill struct {
+		Blip struct {
+			Embed string `xml:"embed,attr"`
+		} `xml:"blip"`
+	} `xml:"blipFill"`
 }
 
 // paraXML a:p 段落子集。
@@ -91,7 +115,7 @@ func NewPptParser() (*PptParser, error) {
 // ParseContent 解析 PPTX 为 markdown 文本（标题占位符 → # 标记；整体软失败
 // 对齐 word_parser 语义：error → Error 日志 + 空串）。
 func (p *PptParser) ParseContent(ctx context.Context, filePath string, llmClient *llm.Model) (string, error) {
-	content, _, err := parsePptx(filePath)
+	content, _, err := parsePptx(ctx, filePath, NewImageCaptioner(llmClient))
 	if err != nil {
 		logger.Error(logComponent).
 			Str("file_path", filePath).
@@ -106,7 +130,7 @@ func (p *PptParser) ParseContent(ctx context.Context, filePath string, llmClient
 // slide 锚；char_range 保留兜底）。
 func (p *PptParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
 	o := NewParseOptions(opts...)
-	content, slides, err := parsePptx(doc)
+	content, slides, err := parsePptx(ctx, doc, NewImageCaptioner(o.LLMClient))
 	if err != nil {
 		logger.Error(logComponent).
 			Str("file_path", doc).
@@ -135,17 +159,37 @@ func init() {
 	})
 }
 
+// slideRels 幻灯片 rels 映射（r:embed → zip 内媒体路径）
+type slideRels map[string]string
+
 // parsePptx PPTX 解析主体（非导出，便于单测直接驱动）：
-// zip 展开 → 幻灯片按序号排序 → 逐形状提取（标题→# / secTitle→## / 正文段落
-// lvl 缩进列表）→ "\n\n" 连接幻灯片块 → "\n".join 行。
-// parsePptx 解析 pptx：拼装 markdown 全文 + 逐页 SlideMap（31.5f：记录每页
-// 在全文中的字符区间，供 chunk 区间求交产出 slide 定位）。
-func parsePptx(filePath string) (string, []sourceloc.SlideMap, error) {
+// zip 展开 → 幻灯片按序号排序 → spTree 按**文档序**提取 p:sp（标题/正文）/
+// p:graphicFrame（md 表）/p:pic（归档+视觉描述 <image_caption> 内联）→
+// 后向游标按行归页产出 SlideMap。
+func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner) (string, []sourceloc.SlideMap, error) {
 	zr, err := zip.OpenReader(filePath)
 	if err != nil {
 		return "", nil, fmt.Errorf("open pptx zip: %w", err)
 	}
 	defer func() { _ = zr.Close() }()
+
+	// 媒体条目按名索引（p:pic r:embed 解引用）
+	mediaByName := map[string]*zip.File{}
+	relsBySlide := map[string]slideRels{}
+	for _, f := range zr.File {
+		if strings.HasPrefix(f.Name, "ppt/media/") {
+			mediaByName[f.Name] = f
+		}
+		if m := slideRelsRe.FindStringSubmatch(f.Name); m != nil {
+			rels, rerr := readSlideRels(f)
+			if rerr != nil {
+				logger.Warn(logComponent).Str("rels", f.Name).Err(rerr).Msg("slide rels parse failed")
+				continue
+			}
+			// 键与幻灯片条目 zip 路径对齐（m[1] = slideN.xml）
+			relsBySlide["ppt/slides/"+m[1]] = rels
+		}
+	}
 
 	// 收集幻灯片文件并按序号排序
 	type slideFile struct {
@@ -167,54 +211,152 @@ func parsePptx(filePath string) (string, []sourceloc.SlideMap, error) {
 	}
 	sort.Slice(slideFiles, func(i, j int) bool { return slideFiles[i].n < slideFiles[j].n })
 
+	baseName := filepath.Base(filePath)
 	lines := make([]string, 0, 64)
 	// lineSlide 每行归属的幻灯片序号（0=分隔空行，不归属任何页）
 	lineSlide := make([]int, 0, 64)
+	// pendingCaptions 行下标 → 归档图片路径（描述二阶段回填，保持文档序）
+	pendingCaptions := map[int]string{}
+	captionPaths := make([]string, 0)
+	captionLineIdx := make([]int, 0)
+
 	for _, sf := range slideFiles {
 		if len(lines) > 0 {
 			lines = append(lines, "") // 幻灯片之间空行分隔（markdown 块语义）
 			lineSlide = append(lineSlide, 0)
 		}
-		rc, err := sf.f.Open()
-		if err != nil {
-			return "", nil, fmt.Errorf("open slide %d: %w", sf.n, err)
-		}
-		raw, err := io.ReadAll(rc)
-		_ = rc.Close()
+		raw, err := readZipFile(sf.f)
 		if err != nil {
 			return "", nil, fmt.Errorf("read slide %d: %w", sf.n, err)
 		}
-		var sld slideXML
-		if err := xml.Unmarshal(raw, &sld); err != nil {
-			return "", nil, fmt.Errorf("unmarshal slide %d: %w", sf.n, err)
+		rels := relsBySlide[sf.f.Name]
+		addLine := func(line string) {
+			lines = append(lines, line)
+			lineSlide = append(lineSlide, sf.n)
 		}
-		for _, sp := range sld.SpTree.Sp {
-			phType := strings.ToLower(sp.NvSpPr.NvPr.Ph.Type)
-			for _, para := range sp.TxBody.Paras {
-				text := strings.Join(para.Texts, "")
-				text = strings.TrimSpace(text)
-				if text == "" {
+		// 文档序遍历 spTree 子元素（sp/graphicFrame/pic 混排保序）
+		dec := xml.NewDecoder(bytes.NewReader(raw))
+		for {
+			tok, terr := dec.Token()
+			if terr == io.EOF {
+				break
+			}
+			if terr != nil {
+				return "", nil, fmt.Errorf("tokenize slide %d: %w", sf.n, terr)
+			}
+			se, ok := tok.(xml.StartElement)
+			if !ok {
+				continue
+			}
+			switch se.Name.Local {
+			case "sp":
+				var sp shapeXML
+				if err := dec.DecodeElement(&sp, &se); err != nil {
+					logger.Warn(logComponent).Int("slide", sf.n).Err(err).Msg("slide shape decode failed")
 					continue
 				}
-				var line string
-				switch {
-				case phType == "title" || phType == "ctrtitle":
-					line = "# " + text
-				case phType == "sectitle":
-					line = "## " + text
-				default:
-					// 正文段落：大纲缩进级别 → 列表标记（lvl 0 原样，更深缩进层级）
-					if para.PPr.Lvl > 0 {
-						line = strings.Repeat("  ", para.PPr.Lvl) + "- " + text
-					} else {
-						line = text
+				phType := strings.ToLower(sp.NvSpPr.NvPr.Ph.Type)
+				for _, para := range sp.TxBody.Paras {
+					text := strings.TrimSpace(strings.Join(para.Texts, ""))
+					if text == "" {
+						continue
+					}
+					switch {
+					case phType == "title" || phType == "ctrtitle":
+						addLine("# " + text)
+					case phType == "sectitle":
+						addLine("## " + text)
+					default:
+						if para.PPr.Lvl > 0 {
+							addLine(strings.Repeat("  ", para.PPr.Lvl) + "- " + text)
+						} else {
+							addLine(text)
+						}
 					}
 				}
-				lines = append(lines, line)
-				lineSlide = append(lineSlide, sf.n)
+			case "graphicFrame":
+				var gf graphicFrameXML
+				if err := dec.DecodeElement(&gf, &se); err != nil {
+					logger.Warn(logComponent).Int("slide", sf.n).Err(err).Msg("slide table decode failed")
+					continue
+				}
+				rows := make([][]string, 0, len(gf.Tbl.Tr))
+				for _, tr := range gf.Tbl.Tr {
+					row := make([]string, 0, len(tr.Tc))
+					for _, tc := range tr.Tc {
+						cellParts := make([]string, 0, len(tc.TxBody.Paras))
+						for _, para := range tc.TxBody.Paras {
+							if text := strings.TrimSpace(strings.Join(para.Texts, "")); text != "" {
+								cellParts = append(cellParts, text)
+							}
+						}
+						row = append(row, strings.Join(cellParts, " "))
+					}
+					rows = append(rows, row)
+				}
+				if md := tableToMarkdown(rows); md != "" {
+					for _, tl := range strings.Split(strings.TrimRight(md, "\n"), "\n") {
+						addLine(tl)
+					}
+				}
+			case "pic":
+				var pic picXML
+				if err := dec.DecodeElement(&pic, &se); err != nil {
+					logger.Warn(logComponent).Int("slide", sf.n).Err(err).Msg("slide picture decode failed")
+					continue
+				}
+				mediaPath, ok := resolveSlideMedia(rels, pic.BlipFill.Blip.Embed)
+				if !ok {
+					logger.Warn(logComponent).Int("slide", sf.n).Str("embed", pic.BlipFill.Blip.Embed).
+						Msg("slide picture embed unresolved, skipping")
+					continue
+				}
+				mf := mediaByName[mediaPath]
+				if mf == nil {
+					continue
+				}
+				data, derr := readZipFile(mf)
+				if derr != nil {
+					logger.Warn(logComponent).Str("media", mediaPath).Err(derr).Msg("slide media read failed")
+					continue
+				}
+				archivePath, aerr := archiveSlideImage(baseName, sf.n, len(captionPaths), mf.Name, data)
+				if aerr != nil {
+					logger.Warn(logComponent).Str("media", mediaPath).Err(aerr).Msg("slide media archive failed")
+					continue
+				}
+				idx := len(lines)
+				addLine(imageCaptionPlaceholder)
+				pendingCaptions[idx] = archivePath
+				captionPaths = append(captionPaths, archivePath)
+				captionLineIdx = append(captionLineIdx, idx)
 			}
 		}
 	}
+
+	// 二阶段回填视觉描述（串行批量，对齐 CaptionImages 顺序语义）
+	if len(captionPaths) > 0 && captioner != nil {
+		captions := captioner.CaptionImages(ctx, captionPaths)
+		for i, idx := range captionLineIdx {
+			caption := ""
+			if i < len(captions) {
+				caption = strings.TrimSpace(captions[i])
+			}
+			if caption != "" {
+				lines[idx] = "<image_caption>" + caption + "</image_caption>"
+			} else {
+				// 描述失败：占位行移除（保 SlideMap 区间精确）
+				lines[idx] = ""
+				lineSlide[idx] = 0
+			}
+		}
+	} else {
+		for idx := range pendingCaptions {
+			lines[idx] = ""
+			lineSlide[idx] = 0
+		}
+	}
+
 	// 后向游标按行归页：每页字符区间 = 该页首行起点 → 末行终点（行以 \n 连接）
 	content := strings.Join(lines, "\n")
 	slideMaps := make([]sourceloc.SlideMap, 0, len(slideFiles))
@@ -244,6 +386,86 @@ func parsePptx(filePath string) (string, []sourceloc.SlideMap, error) {
 	}
 	logger.Info(logComponent).
 		Int("slide_count", len(slideFiles)).
+		Int("image_count", len(captionPaths)).
 		Msg("pptx parsing completed")
 	return content, slideMaps, nil
+}
+
+// imageCaptionPlaceholder 图片描述占位行（二阶段回填目标；空串在归一化后
+// 不影响文本匹配）
+const imageCaptionPlaceholder = "\u0000image_caption_slot"
+
+// slideRelsRe 幻灯片 rels 文件名（ppt/slides/_rels/slideN.xml.rels）
+var slideRelsRe = regexp.MustCompile(`^ppt/slides/_rels/(slide\d+\.xml)\.rels$`)
+
+// readSlideRels 解析 rels XML（r:embed → Target；media 相对路径归一为 zip 根）
+func readSlideRels(f *zip.File) (slideRels, error) {
+	raw, err := readZipFile(f)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Relationships []struct {
+			ID     string `xml:"Id,attr"`
+			Target string `xml:"Target,attr"`
+		} `xml:"Relationship"`
+	}
+	if err := xml.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	rels := slideRels{}
+	for _, r := range doc.Relationships {
+		target := r.Target
+		target = strings.TrimPrefix(target, "../") // ../media/x → media/x
+		target = strings.TrimPrefix(target, "/")
+		rels[r.ID] = "ppt/" + strings.TrimPrefix(target, "ppt/")
+	}
+	return rels, nil
+}
+
+// resolveSlideMedia r:embed → zip 媒体路径（rels 缺失/embed 无效返回 false）
+func resolveSlideMedia(rels slideRels, embed string) (string, bool) {
+	if embed == "" || rels == nil {
+		return "", false
+	}
+	target, ok := rels[embed]
+	if !ok || !strings.HasPrefix(target, "ppt/media/") {
+		return "", false
+	}
+	return target, true
+}
+
+// archiveSlideImage 归档图片字节到 savedImageDir（与 pdf/word 归档同布局：
+// images/{filename}__slide_{N}__img_{i}.{ext}）
+func archiveSlideImage(docName string, slideN, imgIdx int, mediaName string, data []byte) (string, error) {
+	ext := strings.ToLower(filepath.Ext(mediaName))
+	if ext == "" {
+		ext = ".png"
+	}
+	// WMF/EMF 等不可直读格式：视觉模型无法消费，跳过（WeKnora 栅格化依赖
+	// ImageMagick，本仓不引入）
+	switch ext {
+	case ".wmf", ".emf":
+		return "", fmt.Errorf("unreadable media format %s", ext)
+	}
+	dir := savedImageDir
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	name := fmt.Sprintf("%s__slide_%d__img_%d%s", docName, slideN, imgIdx, ext)
+	full := filepath.Join(dir, name)
+	if err := os.WriteFile(full, data, 0o644); err != nil {
+		return "", err
+	}
+	return full, nil
+}
+
+// readZipFile 读取 zip 条目全量字节
+func readZipFile(f *zip.File) ([]byte, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rc.Close() }()
+	return io.ReadAll(rc)
 }

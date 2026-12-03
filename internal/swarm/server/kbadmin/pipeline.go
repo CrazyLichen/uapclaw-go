@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -171,8 +172,14 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		}
 		// 31.5c：chunk_id 键回填（检索命中 enabled 过滤与父子回捞依赖此键）
 		chunks[i].Metadata["chunk_id"] = chunks[i].ID
+		// 31.5h：含 <image_caption> 标签的块 → chunk_type=image_caption
+		// （models.go 枚举首个产出方；enhance_prompts 画像规则随之生效）
+		chunkType := "text"
+		if strings.Contains(chunks[i].Text, "<image_caption>") {
+			chunkType = "image_caption"
+		}
 		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,
-			ChunkType: "text", Enabled: true, Revision: 1,
+			ChunkType: chunkType, Enabled: true, Revision: 1,
 			LocatorsJSON: marshalLocators(chunks[i].SourceLocators)}
 		// 父子装配：metadata _parent_index → 父块 ID
 		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx < len(parentIDs) {

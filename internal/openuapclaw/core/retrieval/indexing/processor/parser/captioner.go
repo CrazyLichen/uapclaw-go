@@ -30,14 +30,21 @@ type ImageCaptioner struct {
 
 const (
 	// imageCaptionPrompt 图片描述生成提示词。
-	// Python: captioner.py IMAGE_CAPTION_PROMPT（逐字复制，禁止翻译改写——
-	// 记忆 feedback_prompt_verbatim_copy 既定规则）。
-	imageCaptionPrompt = "You are an assistant specialized in document and image analysis. " +
-		"Your task is to provide a detailed, qualitative description of the provided image " +
-		"so that it can be embedded and used for semantic retrieval. " +
-		"Describe all visible content including text, figures, charts, tables, diagrams, and layout. " +
-		"Focus on what the image conveys and means, not just what it literally depicts. " +
-		"Do not include any preamble — output only the description."
+	// 31.5h 用户拍板：抛弃 Python openjiuwen 逐字 prompt，改用 WeKnora 语义版。
+	// 来源：WeKnora 无固定摄取提示词（图片描述 per-deployment tunable，前端
+	// ImagePipelineSettings 可调）——本 prompt 合成自其源码两处语义：
+	// internal/agent/tool_images.go 的 image-first 描述目标 + 尾句逐字取自
+	// toolImageDescriptionCaution（fallible observation 纪律）。
+	// 出处登记 docs/superpowers/specs/2026-12-09-domain30-30.3-source-locators-design.md §11。
+	imageCaptionPrompt = "You are a document image analysis assistant for a knowledge base. " +
+		"Describe the provided image so that the description can be embedded into the document text " +
+		"and used for semantic retrieval. " +
+		"Cover all visible content: text, figures, charts, tables, diagrams and layout; " +
+		"state what the image conveys and means, not merely what it depicts. " +
+		"These are fallible observations, not a verbatim source: for chart or table values, " +
+		"report only numbers explicitly paired with their category, series and unit, " +
+		"and state uncertainty rather than guessing. " +
+		"Do not include any preamble -- output only the description."
 
 	// savedImageDir 归档图片目录（相对路径，字面对齐 Python SAVED_IMAGE_DIR = "images"）。
 	savedImageDir = "images"

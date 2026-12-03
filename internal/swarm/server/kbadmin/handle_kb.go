@@ -12,6 +12,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
@@ -590,14 +591,19 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		chunks, err := domain.Chunk.Preview(context.Background(), PreviewRequest{
+		chunks, diag, err := domain.Chunk.Preview(context.Background(), PreviewRequest{
 			Text: p.Text, ChunkerType: p.ChunkerType,
 			ChunkSize: p.ChunkSize, ChunkOverlap: p.ChunkOverlap,
 		})
 		if err != nil {
 			return errorResponse(request, err.Error(), chunkErrCode(err))
 		}
-		return okResponse(request, map[string]any{"chunks": mustJSONAny(chunks)})
+		// 31.5h：tier + 统计（KBChunkingDebug 对齐：块数/平均/min/max 字数）
+		return okResponse(request, map[string]any{
+			"chunks": mustJSONAny(chunks),
+			"tier":   string(diag.SelectedTier),
+			"stats":  previewStats(chunks),
+		})
 	// ── 检索测试面（30.6b 摘除）──
 	case schema.ReqMethodKBSearchTest:
 		var p struct {
@@ -829,6 +835,30 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return notImplemented()
 	default:
 		return errorResponse(request, "未知的 kb 方法", ErrCodeKBInternal)
+	}
+}
+
+// previewStats 试切统计（rune 字数口径；空输入零值）
+func previewStats(chunks []common.TextChunk) map[string]any {
+	if len(chunks) == 0 {
+		return map[string]any{"count": 0, "avg_chars": 0, "min_chars": 0, "max_chars": 0}
+	}
+	total, minLen, maxLen := 0, -1, 0
+	for _, c := range chunks {
+		n := len([]rune(c.Text))
+		total += n
+		if minLen < 0 || n < minLen {
+			minLen = n
+		}
+		if n > maxLen {
+			maxLen = n
+		}
+	}
+	return map[string]any{
+		"count":     len(chunks),
+		"avg_chars": total / len(chunks),
+		"min_chars": minLen,
+		"max_chars": maxLen,
 	}
 }
 

@@ -52,6 +52,17 @@ func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query stri
 	sort.SliceStable(results, func(i, j int) bool {
 		return scores[results[i].Text] > scores[results[j].Text]
 	})
+	// 31.5h：rerank_threshold 精排闸门（WeKnora rerank_threshold 对齐；rerank
+	// 分有绝对相关性语义——低于阈值的条目剔除，nil 不过滤）
+	if ep.Threshold != nil {
+		filtered := make([]common.RetrievalResult, 0, len(results))
+		for _, r := range results {
+			if scores[r.Text] >= *ep.Threshold {
+				filtered = append(filtered, r)
+			}
+		}
+		return filtered
+	}
 	return results
 }
 

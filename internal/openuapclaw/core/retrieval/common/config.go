@@ -50,6 +50,9 @@ type RerankEndpoint struct {
 	BaseURL string
 	// Model 模型名称
 	Model string
+	// Threshold rerank 精排阈值（31.5h WeKnora rerank_threshold 对齐；nil =
+	// 不过滤。rerank 分数有绝对相关性语义，此层是精度闸门）
+	Threshold *float64
 }
 
 // Enabled 三项配齐判定（配齐即启用）

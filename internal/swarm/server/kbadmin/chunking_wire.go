@@ -7,6 +7,9 @@ package kbadmin
 // 共用，保证"预览所见 = 入库所得"（WeKnora chunker/preview 同款约束）。
 
 import (
+	"fmt"
+	"strings"
+
 	"github.com/google/uuid"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -38,15 +41,26 @@ func WeknoraStrategy(chunkerType string) string {
 // SplitDocText 文档级切分统一入口（31.5b 反馈②：切分器配置文档级可选）。
 // Excel 行列（metadata.source_type ∈ row/column，ExcelParser 产物）整体单块
 // 保护（对齐 WeKnora HybridChunker 的 noSplitWhen 默认谓词语义——结构化表格
-// 行不拆散）；其余文档走 chunking.Split（文档画像 → Tier 链 → 校验 → 回退）。
+// 行不拆散）；其余文档走 chunking.SplitWithDiagnostics（文档画像 → Tier 链 →
+// 校验 → 回退）——31.5h：诊断（实际胜出 tier/画像摘要）写 Info 日志并落
+// chunk metadata chunker_tier，替换此前诊断被丢弃的 Split。
 // 面包屑（ContextHeader）按 WeKnora EmbeddingContent 语义拼入索引输入正文。
 func SplitDocText(docs []reranker.Document, cfg ChunkerConfig) []common.TextChunk {
+	chunks, _ := SplitDocTextWithDiagnostics(docs, cfg)
+	return chunks
+}
+
+// SplitDocTextWithDiagnostics SplitDocText 的诊断版（31.5h：预览端点展示实际
+// 胜出 tier 与统计；多文档时返回最后一个非 Excel 行列文档的诊断——预览单文档
+// 场景即该文档）。
+func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([]common.TextChunk, *chunking.Diagnostics) {
 	splitterCfg := chunking.SplitterConfig{
 		ChunkSize:    cfg.ChunkSize,
 		ChunkOverlap: cfg.ChunkOverlap,
 		Strategy:     WeknoraStrategy(cfg.Type),
 	}
 	chunks := make([]common.TextChunk, 0)
+	var lastDiag *chunking.Diagnostics
 	for _, doc := range docs {
 		docText := doc.Text
 		sm := doc.SourceMaps
@@ -71,7 +85,9 @@ func SplitDocText(docs []reranker.Document, cfg ChunkerConfig) []common.TextChun
 		// WeKnora Split：文档画像 → Tier 链（heading/heuristic/legacy）→ 校验 → 回退；
 		// 面包屑 ContextHeader 只入 metadata（不拼正文——保 chunkRange 精确子串定位；
 		// embedding 前缀增强挂后续批，spec 偏差登记）
-		subs := chunking.Split(docText, splitterCfg)
+		subs, diag := chunking.SplitWithDiagnostics(docText, splitterCfg)
+		logChunkerDiagnostics(doc, diag, splitterCfg)
+		lastDiag = diag
 		nSubs := len(subs)
 		for i, c := range subs {
 			cursor := 0
@@ -88,10 +104,51 @@ func SplitDocText(docs []reranker.Document, cfg ChunkerConfig) []common.TextChun
 			if c.ContextHeader != "" {
 				chunk.Metadata["context_header"] = c.ContextHeader
 			}
+			// 31.5h：实际胜出切分层随块落 metadata（解析结果可查）
+			chunk.Metadata["chunker_tier"] = string(diag.SelectedTier)
 			chunks = append(chunks, chunk)
 		}
 	}
-	return chunks
+	return chunks, lastDiag
+}
+
+// logChunkerDiagnostics 切分诊断 Info 日志（31.5h：实际胜出 tier/画像摘要
+// 生产可观测——此前仅 Debug 级 rejection 日志，选层不可见）。
+func logChunkerDiagnostics(doc reranker.Document, diag *chunking.Diagnostics, cfg chunking.SplitterConfig) {
+	entry := logger.Info(logComponent).
+		Str("doc_id", docIDOf(doc)).
+		Str("strategy", cfg.Strategy).
+		Str("chunk_size", fmt.Sprintf("%d", cfg.ChunkSize)).
+		Str("selected_tier", string(diag.SelectedTier)).
+		Str("tier_chain", tierChainLabel(diag.TierChain))
+	if diag.Profile != nil {
+		entry = entry.
+			Int("md_heading_total", diag.Profile.MdHeadingTotal).
+			Int("numbered_sections", diag.Profile.NumberedSectionCount).
+			Int("total_chars", diag.Profile.TotalChars)
+	}
+	if len(diag.Rejected) > 0 {
+		entry = entry.Str("rejected_tiers", tierRejectionsLabel(diag.Rejected))
+	}
+	entry.Msg("chunker: split diagnostics")
+}
+
+// tierChainLabel tier 链 → 逗号串（日志/前端展示用）
+func tierChainLabel(chain []chunking.StrategyTier) string {
+	parts := make([]string, 0, len(chain))
+	for _, t := range chain {
+		parts = append(parts, string(t))
+	}
+	return strings.Join(parts, ",")
+}
+
+// tierRejectionsLabel 拒绝记录 → "tier:reason" 分号串
+func tierRejectionsLabel(rejections []chunking.TierRejection) string {
+	parts := make([]string, 0, len(rejections))
+	for _, r := range rejections {
+		parts = append(parts, string(r.Tier)+":"+r.Reason)
+	}
+	return strings.Join(parts, ";")
 }
 
 // SplitDocParentChild 父子两级切分统一入口（31.5c：WeKnora enable_parent_child

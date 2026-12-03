@@ -33,7 +33,7 @@ describe('SearchTestPanel 渲染与交互', () => {
     await waitFor(() => expect(mocked.searchTest).toHaveBeenCalledTimes(1));
     // rerank 请求级参数已删除（31.5a 拍板 8：库配置端点三项配齐即启用），payload 不含 rerank 字段
     expect(mocked.searchTest).toHaveBeenCalledWith({
-      kb_id: 'k1', query: '你好', top_k: 5,
+      kb_id: 'k1', query: '你好', top_k: 10,
       score_threshold: 0.5, use_generated_questions: true,
     });
   });
