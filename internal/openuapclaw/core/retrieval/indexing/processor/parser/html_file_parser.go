@@ -7,10 +7,14 @@ package parser
 import (
 	"context"
 	"fmt"
+	"os"
 	"regexp"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/markusmobius/go-trafilatura"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/dlclark/regexp2"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
@@ -375,6 +379,69 @@ func htmlTable(sel *goquery.Selection) string {
 	return tableToMarkdown(rows)
 }
 
+// ──────────────────────────── 31.5k：trafilatura 正文抽取 ────────────────────────────
+
+// htmlMainContentEnabled UAPCLAW_HTML_MAIN_CONTENT 开关（默认关=主内容选择既有
+// 行为；开=trafilatura 抽正文。WeKnora DOCREADER_HTML_MAIN_CONTENT 同语义——
+// 其默认关=整页转换，我们默认关=主内容选择（既有行为），差异 spec §14 登记）
+func htmlMainContentEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("UAPCLAW_HTML_MAIN_CONTENT")))
+	return v == "1" || v == "true" || v == "on" || v == "yes"
+}
+
+// trafilaturaMainContent trafilatura 正文抽取（markusmobius/go-trafilatura 纯 Go
+// 移植，与 Python trafilatura v2 同算法）。回退规则（WeKnora docreader 对齐）：
+// 抽取 <250 字符、< 整页文本 15%、或正文段重复 → 返回 nil 走既有主内容选择路径。
+func trafilaturaMainContent(html string, soup *goquery.Document) *goquery.Selection {
+	fullText := htmlToMarkdown(soup.Find("body"))
+	ex, err := trafilatura.Extract(strings.NewReader(html), trafilatura.Options{EnableFallback: true, IncludeLinks: true, IncludeImages: true})
+	if err != nil || ex == nil || ex.ContentNode == nil {
+		logger.Warn(logComponent).Err(err).Msg("trafilatura extract failed, fallback to selector path")
+		return nil
+	}
+	extracted := htmlToMarkdown(goquery.NewDocumentFromNode(ex.ContentNode).Selection)
+	// 回退规则①：过短（<250 字符，WeKnora 同款常量）
+	if len([]rune(extracted)) < 250 {
+		return nil
+	}
+	// 回退规则②：占整页文本 <15%（WeKnora 同款比例）
+	fullRunes := len([]rune(fullText))
+	if fullRunes > 0 && len([]rune(extracted))*100 < fullRunes*15 {
+		return nil
+	}
+	// 回退规则③：抽取器额外重复正文段落（连续重复行占比 >30% 简化判定）
+	if duplicatedLineRatio(extracted) > 0.3 {
+		return nil
+	}
+	// ContentNode 是 *html.Node（x/net/html）——包一层 goquery 供 htmlToMarkdown 消费
+	return goquery.NewDocumentFromNode(ex.ContentNode).Selection
+}
+
+// duplicatedLineRatio 非空行中重复行占比（回退规则③简化判定）
+func duplicatedLineRatio(text string) float64 {
+	lines := strings.Split(text, "\n")
+	counts := map[string]int{}
+	nonEmpty := 0
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" {
+			continue
+		}
+		nonEmpty++
+		counts[t]++
+	}
+	if nonEmpty == 0 {
+		return 0
+	}
+	dup := 0
+	for _, c := range counts {
+		if c > 1 {
+			dup += c - 1
+		}
+	}
+	return float64(dup) / float64(nonEmpty)
+}
+
 // collectTextLength 递归收集文本节点长度（textLength 辅助）。
 // 文本节点 TrimSpace 后计入；script/style 标签整体跳过（子树不递归）。
 func collectTextLength(sel *goquery.Selection, total *int) {
@@ -415,7 +482,21 @@ func appendTextNodes(sel *goquery.Selection, parts *[]string) {
 func (p *HTMLFileParser) parseHTMLToDocs(html string, docID string, source string) ([]reranker.Document, error) {
 	soup := parseHTML(html)
 	title := extractTitle(soup)
+	// 31.5k：trafilatura 正文抽取路径（UAPCLAW_HTML_MAIN_CONTENT 开，WeKnora
+	// DOCREADER_HTML_MAIN_CONTENT 同语义；回退规则照抄——<250 字 / <整页 15% /
+	// 重复段落 → 回退主内容选择路径）
 	contentNode := findMainContent(soup)
+	if contentNode == nil {
+		return nil, exception.BuildError(
+			exception.StatusRetrievalIndexingFetchError,
+			exception.WithMsg("Could not find main content in HTML (source="+source+")"),
+		)
+	}
+	if htmlMainContentEnabled() {
+		if tfNode := trafilaturaMainContent(html, soup); tfNode != nil {
+			contentNode = tfNode
+		}
+	}
 	if contentNode == nil {
 		return nil, exception.BuildError(
 			exception.StatusRetrievalIndexingFetchError,

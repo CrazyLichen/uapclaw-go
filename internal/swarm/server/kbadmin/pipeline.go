@@ -172,10 +172,12 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		}
 		// 31.5c：chunk_id 键回填（检索命中 enabled 过滤与父子回捞依赖此键）
 		chunks[i].Metadata["chunk_id"] = chunks[i].ID
-		// 31.5h：含 <image_caption> 标签的块 → chunk_type=image_caption
-		// （models.go 枚举首个产出方；enhance_prompts 画像规则随之生效）
+		// 31.5h：含 <image_caption> 标签的块 → chunk_type=image_caption；
+		// 31.5k：<image_ocr>（扫描页文字）→ image_ocr（枚举第二产出方）
 		chunkType := "text"
-		if strings.Contains(chunks[i].Text, "<image_caption>") {
+		if strings.Contains(chunks[i].Text, "<image_ocr>") {
+			chunkType = "image_ocr"
+		} else if strings.Contains(chunks[i].Text, "<image_caption>") {
 			chunkType = "image_caption"
 		}
 		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,

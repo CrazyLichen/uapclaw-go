@@ -385,3 +385,49 @@ func TestHTMLToMarkdown_结构保留(t *testing.T) {
 		}
 	}
 }
+
+// TestParseHTMLToDocs_trafilatura开关 31.5k：UAPCLAW_HTML_MAIN_CONTENT 开关
+// 两态 + 回退规则（抽取过短 → 回退主内容选择路径）。
+func TestParseHTMLToDocs_trafilatura开关(t *testing.T) {
+	p, _ := NewHTMLFileParser()
+	html := `<html><head><title>测试页</title></head><body>
+	<nav>导航栏 首页 产品 关于 联系我们 版权所有 备案号 冗长导航文本填充分量</nav>
+	<article>` + strings.Repeat("这是正文段落内容，用于验证 trafilatura 正文抽取路径与主内容选择路径的差异。", 6) + `</article>
+	<footer>页脚 备案 冗长页脚文本填充分量页脚备案号链接隐私条款</footer></body></html>`
+
+	// 开关关（默认）：主内容选择路径 → article 命中，导航/页脚不进正文
+	docs, err := p.parseHTMLToDocs(html, "d1", "http://x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(docs[0].Text, "导航栏") || strings.Contains(docs[0].Text, "页脚") {
+		t.Fatalf("默认路径应选主内容（不含导航/页脚）:\n%s", docs[0].Text)
+	}
+	if !strings.Contains(docs[0].Text, "正文段落内容") {
+		t.Fatalf("默认路径应含正文:\n%s", docs[0].Text)
+	}
+
+	// 开关开：trafilatura 抽正文（正文充分 → 不触发回退）
+	t.Setenv("UAPCLAW_HTML_MAIN_CONTENT", "true")
+	docs2, err := p.parseHTMLToDocs(html, "d2", "http://x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(docs2[0].Text, "正文段落内容") {
+		t.Fatalf("trafilatura 路径应含正文:\n%s", docs2[0].Text)
+	}
+	if strings.Contains(docs2[0].Text, "备案号") && strings.Contains(docs2[0].Text, "导航栏") {
+		t.Fatalf("trafilatura 路径应剥离导航/页脚:\n%s", docs2[0].Text)
+	}
+
+	// 回退：正文过短（<250 字符抽取结果）→ 回退主内容选择路径（仍产出有效文档）
+	shortHTML := `<html><body><nav>菜单 首页 关于</nav><p>太短</p>
+	<main>` + strings.Repeat("主内容选择路径命中文本。", 20) + `</main></body></html>`
+	docs3, err := p.parseHTMLToDocs(shortHTML, "d3", "http://x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(docs3[0].Text, "主内容选择路径命中文本") {
+		t.Fatalf("回退后应走主内容选择路径:\n%s", docs3[0].Text)
+	}
+}

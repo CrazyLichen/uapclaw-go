@@ -46,6 +46,18 @@ const (
 		"and state uncertainty rather than guessing. " +
 		"Do not include any preamble -- output only the description."
 
+	// imageOCRPrompt 扫描页文字提取提示词（31.5k WeKnora 语义：渲染图片交
+	// Go App VLM 提取文字——"最终文字识别仍由 Go App 的 VLM 完成"，docreader
+	// README；RapidOCR 仅几何预处理默认关，不引入）。合成来源同 imageCaptionPrompt
+	// 先例，spec §14 登记。
+	imageOCRPrompt = "You are a document text extraction assistant. " +
+		"Extract ALL visible text from this document page image, " +
+		"preserving the natural reading order (top-to-bottom, left-to-right). " +
+		"Keep the text verbatim: do not summarize, translate, add commentary, " +
+		"or infer content that is not visible. " +
+		"Preserve list numbering and table cell separators with | where a table is visible. " +
+		"Do not include any preamble -- output only the extracted text."
+
 	// savedImageDir 归档图片目录（相对路径，字面对齐 Python SAVED_IMAGE_DIR = "images"）。
 	savedImageDir = "images"
 )
@@ -125,11 +137,31 @@ func (c *ImageCaptioner) CaptionImages(ctx context.Context, imageLocs []string) 
 				Msg("image file does not exist, skipping captioning")
 			caption = ""
 		} else {
-			caption = c.llmCall(ctx, imageLoc)
+			caption = c.llmCall(ctx, imageLoc, imageCaptionPrompt)
 		}
 		captions = append(captions, caption)
 	}
 	return captions
+}
+
+// OCRTexts 逐图提取文字（31.5k 扫描页 VLM OCR；WeKnora"渲染交 Go App VLM"
+// 同语义）。白名单 gate/nil 软失败同 CaptionImages；顺序与输入一致。
+// 非 image 输入缺失文件 → Warn + 空串占位。
+func (c *ImageCaptioner) OCRTexts(ctx context.Context, imageLocs []string) []string {
+	texts := make([]string, 0, len(imageLocs))
+	for _, imageLoc := range imageLocs {
+		var text string
+		if _, err := os.Stat(imageLoc); err != nil {
+			logger.Warn(logComponent).
+				Str("image_loc", imageLoc).
+				Msg("image file does not exist, skipping OCR")
+			text = ""
+		} else {
+			text = c.llmCall(ctx, imageLoc, imageOCRPrompt)
+		}
+		texts = append(texts, text)
+	}
+	return texts
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -183,7 +215,7 @@ func (c *ImageCaptioner) isLLMSupported() {
 //  6. 任一步失败 → Warn + 返回空串（软失败）
 //
 // Python: captioner.py ImageCaptioner._llm_call_async
-func (c *ImageCaptioner) llmCall(ctx context.Context, imageLoc string) string {
+func (c *ImageCaptioner) llmCall(ctx context.Context, imageLoc, prompt string) string {
 	if c.llmClient == nil {
 		return ""
 	}
@@ -222,7 +254,7 @@ func (c *ImageCaptioner) llmCall(ctx context.Context, imageLoc string) string {
 	msg := llmschema.NewUserMessage("", llmschema.WithMultiModalContent(
 		llmschema.ContentPart{
 			Type: "text",
-			Text: imageCaptionPrompt,
+			Text: prompt,
 		},
 		llmschema.ContentPart{
 			Type: "image_url",

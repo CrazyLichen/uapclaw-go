@@ -158,6 +158,8 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 		pm.Words = pd.Words
 
 		// 该页图片归档 → caption（整页一批，caption 下标 = 图片下标）
+		// 31.5k：caption 补 <image_caption> 标签（与 pptx/docx 侧闭环一致，
+		// pipeline chunk_type 判定与 enhance 画像规则依赖标签）
 		imgPaths := make([]string, 0, len(pd.Images))
 		for i, img := range pd.Images {
 			imagePath, aerr := archivePageImage(filename, pd.PageNo, i, img)
@@ -183,16 +185,48 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 					b.WriteString("\n")
 				}
 				capStart := b.Len()
-				b.WriteString(c)
+				b.WriteString("<image_caption>" + c + "</image_caption>")
 				pm.CaptionAnchors = append(pm.CaptionAnchors, sourceloc.CaptionAnchor{
 					Start: capStart, End: b.Len(), ImageIndex: i,
 				})
 			}
 		}
 
+		// 31.5k：扫描页 VLM OCR（WeKnora"渲染交 Go App VLM"同语义）——无文字
+		// 层页渲染 PNG → OCRTexts → <image_ocr> 标签作该页文本入全文；OCR 文本
+		// 无词级 bbox，locator 粒度=页级（spec §14 登记）
+		if len(pd.Words) == 0 && len(pd.RenderPNG) > 0 {
+			ocrPath, aerr := archivePageOCRPNG(filename, pd.PageNo, pd.RenderPNG)
+			if aerr == nil {
+				ocrTexts := captioner.OCRTexts(ctx, []string{ocrPath})
+				if len(ocrTexts) > 0 && strings.TrimSpace(ocrTexts[0]) != "" {
+					if b.Len() > 0 {
+						b.WriteString("\n")
+					}
+					b.WriteString("<image_ocr>" + strings.TrimSpace(ocrTexts[0]) + "</image_ocr>")
+				}
+			} else {
+				logger.Warn(logComponent).Err(aerr).
+					Str("file_path", doc).
+					Msg("failed to archive ocr page image")
+			}
+		}
+
 		pageMaps = append(pageMaps, pm)
 	}
 	return b.String(), pageMaps, nil
+}
+
+// archivePageOCRPNG 归档扫描页渲染 PNG（images/{filename}__page_{N}_ocr.png）
+func archivePageOCRPNG(filename string, pageNo int, png []byte) (string, error) {
+	if err := os.MkdirAll(savedImageDir, 0o755); err != nil {
+		return "", err
+	}
+	full := filepath.Join(savedImageDir, fmt.Sprintf("%s__page_%d_ocr.png", filename, pageNo))
+	if err := os.WriteFile(full, png, 0o644); err != nil {
+		return "", err
+	}
+	return full, nil
 }
 
 // assemblePageText 单页词→文本：同 Line 空格 join、跨 Line "\n" 分隔，

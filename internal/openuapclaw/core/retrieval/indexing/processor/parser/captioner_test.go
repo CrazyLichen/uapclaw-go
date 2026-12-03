@@ -300,7 +300,7 @@ func TestCaptionImages_文件不存在(t *testing.T) {
 // TestLLMCall_禁用态 测试 nil client 返回空串。
 func TestLLMCall_禁用态(t *testing.T) {
 	c := NewImageCaptioner(nil)
-	if got := c.llmCall(t.Context(), "whatever.png"); got != "" {
+	if got := c.llmCall(t.Context(), "whatever.png", imageCaptionPrompt); got != "" {
 		t.Errorf("禁用态应返回空串，实际 %q", got)
 	}
 }
@@ -312,7 +312,7 @@ func TestLLMCall_调用失败软失败(t *testing.T) {
 		return nil, errors.New("boom")
 	})
 	c := NewImageCaptioner(model)
-	if got := c.llmCall(t.Context(), src); got != "" {
+	if got := c.llmCall(t.Context(), src, imageCaptionPrompt); got != "" {
 		t.Errorf("Invoke 失败应返回空串，实际 %q", got)
 	}
 }
@@ -327,7 +327,7 @@ func TestLLMCall_mime回落(t *testing.T) {
 		return llmschema.NewAssistantMessage("x"), nil
 	})
 	c := NewImageCaptioner(model)
-	_ = c.llmCall(t.Context(), src)
+	_ = c.llmCall(t.Context(), src, imageCaptionPrompt)
 	if !strings.HasPrefix(gotURL, "data:image/png;base64,") {
 		t.Errorf("无扩展名应回落 image/png，实际 %s", gotURL[:30])
 	}

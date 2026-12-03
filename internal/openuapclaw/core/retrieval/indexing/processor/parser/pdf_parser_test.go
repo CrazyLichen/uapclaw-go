@@ -276,7 +276,7 @@ func TestPDFParser_ParseContent_双通道(t *testing.T) {
 
 	// 断言拼接顺序：页1文本 → caption → 页2文本（Python 同页+追加序语义；
 	// MuPDF 词组装下页文本词空格 join，与单行 Tj 文本一致）
-	want := "page one text\nimage caption\npage two text"
+	want := "page one text\n<image_caption>image caption</image_caption>\npage two text"
 	if content != want {
 		t.Errorf("content 应为:\n%q\n实际:\n%q", want, content)
 	}
@@ -431,8 +431,8 @@ func TestPDFParser_Parse_caption宿主锚(t *testing.T) {
 		t.Fatalf("应 1 个 caption 锚，实际 %d", len(anchors))
 	}
 	a := anchors[0]
-	if got := text[a.Start:a.End]; got != "generated caption text" {
-		t.Fatalf("锚区间切片 %q != caption 文本", got)
+	if got := text[a.Start:a.End]; got != "<image_caption>generated caption text</image_caption>" {
+		t.Fatalf("锚区间切片 %q != 带标签 caption 文本（31.5k）", got)
 	}
 	if a.ImageIndex != 0 {
 		t.Fatalf("宿主图下标应为 0，实际 %d", a.ImageIndex)
@@ -453,5 +453,29 @@ func TestPDFParser_注册(t *testing.T) {
 	factory, _ := getParserFactory(".pdf")
 	if _, ok := factory().(*PDFParser); !ok {
 		t.Error("工厂应产出 *PDFParser")
+	}
+}
+// TestPDFParser_扫描页OCR 31.5k：无文字层页（纯图片页）→ 渲染 PNG → 视觉模型
+// OCR → <image_ocr> 标签入全文；有文字层页不受影响。模型名 qwen-vl 系进白名单。
+func TestPDFParser_扫描页OCR(t *testing.T) {
+	chdirTemp(t)
+	// page1 仅图片（无文字层）；page2 正常文本
+	pdfPath := writeTempPDF(t, "scan.pdf", []string{"", "real text page two"}, map[int]bool{1: true})
+
+	model := newCaptionModel(t, llmschema.NewModelRequestConfig(llmschema.WithModelName("qwen-vl-plus")),
+		func(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
+			return llmschema.NewAssistantMessage("SCANNED PAGE TEXT CONTENT"), nil
+		})
+
+	p := newPDFParserOrFatal(t)
+	content, _, err := p.parseWithLocators(t.Context(), pdfPath, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(content, "<image_ocr>SCANNED PAGE TEXT CONTENT</image_ocr>") {
+		t.Fatalf("扫描页应产 <image_ocr> 标签文本:\n%s", content)
+	}
+	if !strings.Contains(content, "real text page two") {
+		t.Fatalf("有文字层页不受影响:\n%s", content)
 	}
 }
