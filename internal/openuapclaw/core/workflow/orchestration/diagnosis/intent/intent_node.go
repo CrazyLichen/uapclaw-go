@@ -38,10 +38,8 @@ type IntentNode struct {
 
 // IntentNodeResult 就绪路径返回（跨节点提交前 KBSearchNode 消费）
 type IntentNodeResult struct {
-	// State 最新诊断状态（含 QueryText/Findings/Component）
+	// State 最新诊断状态（含 Features/Conclusion 等）
 	State *diagstate.DiagnosisState `json:"diagnosis_state"`
-	// Ready 是否就绪（超限放行为 false，KBSearchNode 兜底无组件维度硬凑）
-	Ready bool `json:"ready"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -83,14 +81,16 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		// ④就绪判定（零生成式）
 		if diagstate.IsReady(st) || st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit {
 			// ⑤QueryText 合成已迁 kbsearch 现拼（31.8 决议 12：State 不携带查询，
-			// 各节点按章节标签规则自拼；ready 键保留——31.5b 判定树重构时删）
+			// 各节点按章节标签规则自拼）
 			n.saveState(sess, st)
 			ready := diagstate.IsReady(st)
 			logger.Info(logComponent).
 				Bool("ready", ready).
 				Int("guidance_rounds", st.GuidanceRounds).
 				Msg("intent node finished")
-			return map[string]any{"diagnosis_state": st, "ready": ready}, nil
+			// ready 键删除（31.5b 决议 6：kbsearch 经 state.Features.Component
+			// 自判 IsReady——跨节点映射面收敛，31.8 §3 同方向）
+			return map[string]any{"diagnosis_state": st}, nil
 		}
 		// 不就绪 → 轮数预增 → 固定模板中断卡（首调 PanicGraphInterrupt 挂起）。
 		// 轮数语义 = 卡片抛出次数：调用返回 = 消费了待用恢复输入（未真正抛新卡）
