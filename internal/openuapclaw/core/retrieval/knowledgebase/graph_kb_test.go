@@ -836,3 +836,49 @@ func TestGraphKB_三元组元数据非字符串(t *testing.T) {
 	assert.Equal(t, "", chunks[0].DocID)
 	assert.Equal(t, "", chunks[0].Metadata["chunk_id"])
 }
+
+// ──────────────────────────── AddTripleIndex 显式落边（31.8） ────────────────────────────
+
+// TestGraphKB_AddTripleIndex_落边 复刻 AddDocuments triples 分支步骤：
+// TriplesToTextChunks → BuildIndex(kb_{id}_triples)（use_caption 硬编码 true）。
+func TestGraphKB_AddTripleIndex_落边(t *testing.T) {
+	im := &graphIndexer{buildOK: true}
+	kb, err := NewGraphKnowledgeBase(
+		common.KnowledgeBaseConfig{KBID: "test_kb", IndexType: common.IndexTypeVector, UseGraph: true},
+		nil, nil, WithIndexManager(im))
+	require.NoError(t, err)
+
+	tris := []common.Triple{{
+		Subject: "推送收不到", Predicate: "归类", Object: "证书过期",
+		Metadata: map[string]any{"case_doc_id": "case_001", "hit_count": 1},
+	}}
+	require.NoError(t, kb.AddTripleIndex(context.Background(), tris))
+	require.Len(t, im.calls, 1)
+	call := im.calls[0]
+	assert.Equal(t, "kb_test_kb_triples", call.cfg.IndexName)
+	assert.Equal(t, common.IndexTypeVector, call.cfg.IndexType)
+	assert.True(t, call.cfg.UseCaptionForImages)
+	require.Len(t, call.chunks, 1)
+	assert.Contains(t, call.chunks[0].Text, "推送收不到")
+}
+
+// TestGraphKB_AddTripleIndex_空集零调用 空三元组集合不触 BuildIndex。
+func TestGraphKB_AddTripleIndex_空集零调用(t *testing.T) {
+	im := &graphIndexer{buildOK: true}
+	kb, err := NewGraphKnowledgeBase(
+		common.KnowledgeBaseConfig{KBID: "test_kb", UseGraph: true},
+		nil, nil, WithIndexManager(im))
+	require.NoError(t, err)
+	require.NoError(t, kb.AddTripleIndex(context.Background(), nil))
+	assert.Len(t, im.calls, 0)
+}
+
+// TestGraphKB_AddTripleIndex_缺组件 指数管理器缺失显式报错（不静默）。
+func TestGraphKB_AddTripleIndex_缺组件(t *testing.T) {
+	kb, err := NewGraphKnowledgeBase(
+		common.KnowledgeBaseConfig{KBID: "test_kb", UseGraph: true}, nil, nil)
+	require.NoError(t, err)
+	err = kb.AddTripleIndex(context.Background(), []common.Triple{
+		{Subject: "a", Predicate: "归类", Object: "b"}})
+	require.Error(t, err)
+}
