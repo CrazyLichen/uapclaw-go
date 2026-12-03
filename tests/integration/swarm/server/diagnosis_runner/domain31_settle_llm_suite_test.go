@@ -225,7 +225,7 @@ func TestSettleLLMSuite(t *testing.T) {
 			foundCase = true
 			brief, _ := r.Metadata["symptom_brief"].(string)
 			require.NotEmpty(t, brief, "真实模型摘要非空（降级回退为原文全文，此处应为规范化摘要）")
-			require.LessOrEqual(len([]rune(brief)), 60, "表象摘要应为精简形态")
+			require.LessOrEqual(t, len([]rune(brief)), 60, "表象摘要应为精简形态")
 			steps, _ := r.Metadata["discriminative"].([]any)
 			require.NotEmpty(t, steps, "真实模型排查步骤非空")
 		}
