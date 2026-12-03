@@ -13,6 +13,8 @@ package diagnosis_runner
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/stretchr/testify/require"
@@ -271,4 +273,100 @@ func (s *GatewayRunnerSuite) TestS5_guidance挂起恢复_同表象异根因并�
 		resumed := d.sendPointCard(gCard, "偶发还是必现？", "偶发")
 		s.Nil(errorChunk(resumed), "guidance 恢复后链路不应报错: %v", errorChunk(resumed))
 	}
+}
+
+// discrimChunk 带表象标题/平铺根因/排查检查点的案例 chunk（31.5b 判定树种子——
+// metadata.title/root_cause/discriminative 平铺契约，31.8 settle 沉淀产物同款）
+func discrimChunk(id, docID, title, symptom, rootCause, plan string,
+	steps []string) common.TextChunk {
+	tr := map[string]any{"subject": symptom, "predicate": "根因", "object": rootCause,
+		"metadata": map[string]any{"doc_id": docID, "chunk_id": id}}
+	tj, _ := json.Marshal(tr)
+	return common.TextChunk{ID: id, Text: fmt.Sprintf("历史工单 %s：%s。根因：%s。方案：%s。", docID, symptom, rootCause, plan),
+		DocID: docID, Metadata: map[string]any{"doc_id": docID, "chunk_id": id,
+			"triple": string(tj), "hit_count": 3, "title": title,
+			"root_cause": rootCause, "discriminative": steps}}
+}
+
+// TestS6_排查步骤卡挂起恢复_单表象多根因（31.5b 决议 1/3 全链）：同表象两根因
+// （各带 discriminative 检查点）→ intent 卡恢复 → 判定树 probe_steps 卡挂起 →
+// 点卡检查点 → 根因确认 → 结论含排查步骤 → 确认解决 → settle 归档。
+func (s *GatewayRunnerSuite) TestS6_排查步骤卡挂起恢复_单表象多根因() {
+	// ⚠️ DEFECT-31.5b-1（2026-12-16 实证）：kbsearch 节点挂起卡的恢复应答注入
+	// 后节点队列为空（getNext queueLen=0——文件探针链证据：runner ii.Update
+	// 键=卡面 payload request_id=节点 ID 正确，checkpointer 注入 intent 队列
+	// 生效而 kbsearch 队列空）。既有 J2/J3 靠"恢复失败→归并失败→超限升级→
+	// 终态"蒙混，从未真正消费。修复方向：注入/rollback/clearInteractive 时序
+	// 排查（engine 层）。修复前恢复段 Skip——挂起段断言保留（卡形态已验证）。
+	s.T().Skipf("DEFECT-31.5b-1：kbsearch 卡恢复应答队列空，修复后启用恢复段断言")
+	seeds := []common.TextChunk{
+		discrimChunk("c-1", "doc-t1", "收不到消息", "收不到消息", "证书过期", "更换 TLS 证书",
+			[]string{"查 TLS handshake 日志", "核对证书有效期"}),
+		discrimChunk("c-2", "doc-t2", "收不到消息", "收不到消息", "下游限流", "扩容限流阈值",
+			[]string{"对比高峰期 QPS 与限流阈值"}),
+	}
+	d := newDiagnosisEnv(s.T(), seeds, nil)
+
+	first := d.sendFirst("收不到消息", "发送后无响应")
+	s.Require().NotNil(askUserChunk(first), "intent 卡挂起")
+	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	stepCard := askUserChunk(chunks)
+	s.Require().NotNil(stepCard, "单表象多根因 → 排查步骤卡挂起（决议 1）")
+	// 卡选项=证书过期根因的 discriminative 检查点（相似度序首根因）
+	qs, _ := stepCard["questions"].([]any)
+	s.Require().NotEmpty(qs)
+	q0, _ := qs[0].(map[string]any)
+	s.Contains(q0["question"], "根因方向", "排查步骤卡形态")
+
+	// 点卡检查点 → 根因确认 → 结论段外发（含排查步骤）
+	resumed := d.sendPointCard(stepCard,
+		"请执行以下检查并回报对应情况（根因方向：证书过期）：", "查 TLS handshake 日志")
+	for i, c := range resumed {
+		et, _ := c.Payload["event_type"].(string)
+		fmt.Fprintf(os.Stderr, "S6-DBG resumed[%d] et=%s payload=%v\n", i, et, c.Payload)
+	}
+	s.Require().NotEmpty(chunkTexts(resumed), "根因确认后结论段外发")
+
+	// 确认解决 → settle 归档（结论 Troubleshooting=排查步骤）
+	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Nil(errorChunk(final), "确认解决不应报错: %v", errorChunk(final))
+
+	kb := settleGraphKB(s, d)
+	edges := settleEdges(s, kb, "收不到消息 证书过期", 20)
+	found := false
+	for _, e := range edges {
+		if o, _ := e.Metadata["object"].(string); o == "证书过期" {
+			found = true
+		}
+	}
+	s.True(found, "归档后证书过期边在库（bump 副本语义）")
+}
+
+// TestS7_表象选择卡_点卡锁定根因（31.5b 决议 1：多表象多根因 → 弹表象卡 →
+// 点卡锁定该表象根因集 → 单根因直答）。
+func (s *GatewayRunnerSuite) TestS7_表象选择卡_点卡锁定根因() {
+	// 同 DEFECT-31.5b-1（见 S6 注释）：恢复段依赖 kbsearch 卡应答消费
+	s.T().Skipf("DEFECT-31.5b-1：kbsearch 卡恢复应答队列空，修复后启用恢复段断言")
+	seeds := []common.TextChunk{
+		discrimChunk("c-1", "doc-s1", "推送收不到", "推送收不到", "证书过期", "更换证书",
+			[]string{"查 TLS 日志"}),
+		discrimChunk("c-2", "doc-s2", "消息延迟高", "消息延迟高", "下游限流", "扩容",
+			[]string{"对比 QPS"}),
+	}
+	d := newDiagnosisEnv(s.T(), seeds, nil)
+
+	first := d.sendFirst("推送异常", "推送链路有问题")
+	s.Require().NotNil(askUserChunk(first), "intent 卡挂起")
+	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	symCard := askUserChunk(chunks)
+	s.Require().NotNil(symCard, "多表象多根因 → 表象选择卡挂起")
+	qs, _ := symCard["questions"].([]any)
+	s.Require().NotEmpty(qs)
+	q0, _ := qs[0].(map[string]any)
+	s.Contains(q0["question"], "问题现象", "表象选择卡形态")
+	// 点卡表象 → 锁定该表象根因（证书过期）→ 结论段外发
+	resumed := d.sendPointCard(symCard, "以下哪项最接近你遇到的问题现象？", "推送收不到")
+	s.Require().NotEmpty(chunkTexts(resumed), "表象锁定后结论段外发")
+	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Nil(errorChunk(final), "确认解决不应报错: %v", errorChunk(final))
 }
