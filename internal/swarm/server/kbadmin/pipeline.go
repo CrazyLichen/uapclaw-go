@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
+	"fmt"
 
 	"github.com/google/uuid"
 
@@ -134,12 +134,23 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	var chunks []common.TextChunk
 	var parents []common.TextChunk
+	// 31.5l：图片衍生文档（caption/OCR/vector）不进父子切分——WeKnora 三子块
+	// 挂宿主 text chunk（ParentChunkID=宿主文档首父块）；非父子模式走单块谓词
+	var mainDocs, imageDocs []reranker.Document
+	for _, d := range job.docs {
+		if isImageSourceDoc(d) {
+			imageDocs = append(imageDocs, d)
+		} else {
+			mainDocs = append(mainDocs, d)
+		}
+	}
 	if job.Config.Chunker.EnableParentChild {
 		// 31.5c：父子分块——父块落台账（不进向量），子块进索引
-		parents, chunks = SplitDocParentChild(job.docs, job.Config.Chunker)
+		parents, chunks = SplitDocParentChild(mainDocs, job.Config.Chunker)
+		chunks = append(chunks, SplitDocText(imageDocs, job.Config.Chunker)...)
 	} else {
 		// 31.5b：WeKnora 切分器接线（chunking.Split；文档画像 → Tier 链 → 校验 →
-		// 回退），Excel 行列单块保护——与 ChunkService.Preview 共用 SplitDocText
+		// 回退），Excel 行列/image 单块保护——与 ChunkService.Preview 共用 SplitDocText
 		chunks = SplitDocText(job.docs, job.Config.Chunker)
 	}
 	// doc_id 兜底（metadata 缺失时按 job 归一）
@@ -172,13 +183,12 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		}
 		// 31.5c：chunk_id 键回填（检索命中 enabled 过滤与父子回捞依赖此键）
 		chunks[i].Metadata["chunk_id"] = chunks[i].ID
-		// 31.5h：含 <image_caption> 标签的块 → chunk_type=image_caption；
-		// 31.5k：<image_ocr>（扫描页文字）→ image_ocr（枚举第二产出方）
+		// 31.5l：chunk_type 由 source_type metadata 判定（caption/OCR 独立
+		// chunk 化后标签机制废止；31.5h 标签扫描随之删除）
 		chunkType := "text"
-		if strings.Contains(chunks[i].Text, "<image_ocr>") {
-			chunkType = "image_ocr"
-		} else if strings.Contains(chunks[i].Text, "<image_caption>") {
-			chunkType = "image_caption"
+		if st, ok := chunks[i].Metadata["source_type"].(string); ok &&
+			(st == "image_caption" || st == "image_ocr" || st == "image_vector") {
+			chunkType = st
 		}
 		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,
 			ChunkType: chunkType, Enabled: true, Revision: 1,
@@ -187,13 +197,27 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx < len(parentIDs) {
 			meta.ParentChunkID = parentIDs[idx]
 		}
+		// 31.5l：image 子 chunk 挂宿主文档首父块
+		if idx, ok := chunks[i].Metadata["_image_parent_index"].(int); ok && idx < len(parentIDs) {
+			meta.ParentChunkID = parentIDs[idx]
+		}
 		if err := env.store.Chunk().CreateMeta(meta); err != nil {
 			return err
+		}
+	}
+	// 31.5l：image 子 chunk ParentChunkID = 宿主文档首父块（WeKnora 三子块挂
+	// 宿主 text chunk 同语义；宿主定位粒度=文档父块级，spec §15 登记）
+	if len(parentIDs) > 0 {
+		for i := range chunks {
+			if isImageSourceChunk(chunks[i].Metadata) {
+				chunks[i].Metadata["_image_parent_index"] = 0
+			}
 		}
 	}
 	// 清理装配辅助键（不进向量 metadata）
 	for i := range chunks {
 		delete(chunks[i].Metadata, "_parent_index")
+		delete(chunks[i].Metadata, "_image_parent_index")
 	}
 	job.parents = parents
 	job.chunks = chunks
@@ -218,7 +242,27 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		logger.Warn(logComponent).Str("doc_id", job.DocID).Err(derr).
 			Msg("delete stale doc index before build failed")
 	}
-	success, err := idx.BuildIndex(ctx, job.chunks, indexConfig, env.embedModel,
+	// 31.5l：image 子 chunk 文本为空（captioner 禁用态 + 无多模态 embedder）
+	// 时不进文本嵌入索引——空文本必被 embedding 层拒绝（155000），台账保留
+	// （kb.chunk.list 可见 image 空块，批 B 多模态模型接入后重解析激活）
+	embeddable := make([]common.TextChunk, 0, len(job.chunks))
+	skippedEmpty := 0
+	for _, c := range job.chunks {
+		if c.Text == "" {
+			if isImageSourceChunk(c.Metadata) {
+				skippedEmpty++
+				continue
+			}
+			return fmt.Errorf("retrieval embedding_input is invalid: 正文块出现空文本（chunk_id=%s）", c.ID)
+		}
+		embeddable = append(embeddable, c)
+	}
+	if skippedEmpty > 0 {
+		logger.Warn(logComponent).Str("doc_id", job.DocID).
+			Int("skipped_empty_image_chunks", skippedEmpty).
+			Msg("empty image caption/ocr chunks skipped from embedding (no captioner/multimodal)")
+	}
+	success, err := idx.BuildIndex(ctx, embeddable, indexConfig, env.embedModel,
 		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))
 	if err != nil {
 		return err

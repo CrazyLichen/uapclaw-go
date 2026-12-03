@@ -60,7 +60,7 @@ func NewPDFParser() (*PDFParser, error) {
 // （对齐 Python except → logger.error → return None）。
 // Python: pdf_parser.py PDFParser._parse
 func (p *PDFParser) ParseContent(ctx context.Context, doc string, llmClient *llm.Model) (string, error) {
-	content, _, err := p.parseWithLocators(ctx, doc, llmClient)
+	content, _, _, err := p.parseWithLocators(ctx, doc, llmClient, "")
 	if err != nil {
 		// 对齐 Python: logger.error(f"Failed to parse PDF {file_path}: {e}")
 		logger.Error(logComponent).
@@ -78,7 +78,7 @@ func (p *PDFParser) ParseContent(ctx context.Context, doc string, llmClient *llm
 // 软失败语义与 ParseContent 一致：err → Error 日志 + 空切片。
 func (p *PDFParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
 	o := NewParseOptions(opts...)
-	content, pageMaps, err := p.parseWithLocators(ctx, doc, o.LLMClient)
+	content, pageMaps, imageDocs, err := p.parseWithLocators(ctx, doc, o.LLMClient, o.DocID)
 	if err != nil {
 		// 对齐 Python: logger.error(f"Failed to parse PDF {file_path}: {e}")
 		logger.Error(logComponent).
@@ -87,15 +87,19 @@ func (p *PDFParser) Parse(ctx context.Context, doc string, opts ...ParseOption) 
 			Msg("failed to parse pdf")
 		return []reranker.Document{}, nil
 	}
-	if content == "" {
-		return []reranker.Document{}, nil
+	// 31.5l：caption/OCR 独立 Document 并列返回（image 子文档 ID 前缀用宿主
+	// docID——parseStep 统一回填 doc.ID 后此 ID 即 kb_doc.ID 前缀语义）
+	docs := []reranker.Document{}
+	if content != "" {
+		docs = append(docs, reranker.Document{
+			ID:         o.DocID,
+			Text:       content,
+			Metadata:   map[string]any{},
+			SourceMaps: &sourceloc.SourceMaps{Pages: pageMaps},
+		})
 	}
-	return []reranker.Document{{
-		ID:         o.DocID,
-		Text:       content,
-		Metadata:   map[string]any{},
-		SourceMaps: &sourceloc.SourceMaps{Pages: pageMaps},
-	}}, nil
+	docs = append(docs, imageDocs...)
+	return docs, nil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -127,14 +131,17 @@ type pageAssemble struct {
 //  4. 词区间 = 页起始 offset + 页内 offset（全文为顺序追加，折算精确）；
 //     caption 记 CaptionAnchor（全文区间 + 宿主图下标）
 //  5. 产出 PageMap sidecar
-func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient *llm.Model) (string, []sourceloc.PageMap, error) {
+func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient *llm.Model, hostDocID string) (string, []sourceloc.PageMap, []reranker.Document, error) {
 	pages, err := extractPDFPages(doc)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 
 	captioner := NewImageCaptioner(llmClient)
 	filename := filepath.Base(doc)
+	baseDir := filepath.Dir(doc)
+	// 31.5l：caption/OCR 收集态（独立 Document，不进正文流）
+	var imageItems []imageDocItem
 
 	var b strings.Builder
 	pageMaps := make([]sourceloc.PageMap, 0, len(pages))
@@ -162,7 +169,7 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 		// pipeline chunk_type 判定与 enhance 画像规则依赖标签）
 		imgPaths := make([]string, 0, len(pd.Images))
 		for i, img := range pd.Images {
-			imagePath, aerr := archivePageImage(filename, pd.PageNo, i, img)
+			imagePath, aerr := archivePageImage(baseDir, filename, pd.PageNo, i, img)
 			if aerr != nil {
 				logger.Error(logComponent).Err(aerr).
 					Str("file_path", doc).
@@ -176,18 +183,19 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 			}
 		}
 		if len(imgPaths) > 0 {
+			// 31.5l：caption 独立化——不再内联正文（`<image_caption>` 标签与
+			// CaptionAnchor 机制废止），收集为独立 image 文档
 			captions := captioner.CaptionImages(ctx, imgPaths)
 			for i, c := range captions {
-				if c == "" || i >= len(pd.Images) {
+				if c == "" || i >= len(pd.Images) || i >= len(imgPaths) {
 					continue
 				}
-				if b.Len() > 0 {
-					b.WriteString("\n")
-				}
-				capStart := b.Len()
-				b.WriteString("<image_caption>" + c + "</image_caption>")
-				pm.CaptionAnchors = append(pm.CaptionAnchors, sourceloc.CaptionAnchor{
-					Start: capStart, End: b.Len(), ImageIndex: i,
+				imageItems = append(imageItems, imageDocItem{
+					Kind:   ImageSourceCaption,
+					Text:   c,
+					Path:   imgPaths[i],
+					PageNo: pd.PageNo,
+					BBox:   imageBBoxOf(pd.Images[i]),
 				})
 			}
 		}
@@ -196,14 +204,17 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 		// 层页渲染 PNG → OCRTexts → <image_ocr> 标签作该页文本入全文；OCR 文本
 		// 无词级 bbox，locator 粒度=页级（spec §14 登记）
 		if len(pd.Words) == 0 && len(pd.RenderPNG) > 0 {
-			ocrPath, aerr := archivePageOCRPNG(filename, pd.PageNo, pd.RenderPNG)
+			ocrPath, aerr := archivePageOCRPNG(baseDir, filename, pd.PageNo, pd.RenderPNG)
 			if aerr == nil {
 				ocrTexts := captioner.OCRTexts(ctx, []string{ocrPath})
 				if len(ocrTexts) > 0 && strings.TrimSpace(ocrTexts[0]) != "" {
-					if b.Len() > 0 {
-						b.WriteString("\n")
-					}
-					b.WriteString("<image_ocr>" + strings.TrimSpace(ocrTexts[0]) + "</image_ocr>")
+					// 31.5l：OCR 独立化（同 caption）——不进正文流
+					imageItems = append(imageItems, imageDocItem{
+						Kind:   ImageSourceOCR,
+						Text:   strings.TrimSpace(ocrTexts[0]),
+						Path:   ocrPath,
+						PageNo: pd.PageNo,
+					})
 				}
 			} else {
 				logger.Warn(logComponent).Err(aerr).
@@ -214,15 +225,16 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 
 		pageMaps = append(pageMaps, pm)
 	}
-	return b.String(), pageMaps, nil
+	return b.String(), pageMaps, newImageDocuments(hostDocID, imageItems), nil
 }
 
-// archivePageOCRPNG 归档扫描页渲染 PNG（images/{filename}__page_{N}_ocr.png）
-func archivePageOCRPNG(filename string, pageNo int, png []byte) (string, error) {
-	if err := os.MkdirAll(savedImageDir, 0o755); err != nil {
+// archivePageOCRPNG 归档扫描页渲染 PNG（{baseDir}/images/{filename}__page_{N}_ocr.png）
+func archivePageOCRPNG(baseDir, filename string, pageNo int, png []byte) (string, error) {
+	imageDir := filepath.Join(baseDir, imageSubDir)
+	if err := os.MkdirAll(imageDir, 0o755); err != nil {
 		return "", err
 	}
-	full := filepath.Join(savedImageDir, fmt.Sprintf("%s__page_%d_ocr.png", filename, pageNo))
+	full := filepath.Join(imageDir, fmt.Sprintf("%s__page_%d_ocr.png", filename, pageNo))
 	if err := os.WriteFile(full, png, 0o644); err != nil {
 		return "", err
 	}
@@ -253,15 +265,16 @@ func assemblePageText(words []sourceloc.PageWord) pageAssemble {
 
 // archivePageImage 归档单张页图片（旧 extractImagesByPage 命名语义）。
 // Python: pdf_parser.py _extract_images_from_pdf_page 命名复刻
-func archivePageImage(filename string, pageNo, imgIndex int, img sourceloc.PageImage) (string, error) {
-	if err := os.MkdirAll(savedImageDir, 0o755); err != nil {
+func archivePageImage(baseDir, filename string, pageNo, imgIndex int, img sourceloc.PageImage) (string, error) {
+	imageDir := filepath.Join(baseDir, imageSubDir)
+	if err := os.MkdirAll(imageDir, 0o755); err != nil {
 		return "", fmt.Errorf("创建图片目录失败: %w", err)
 	}
 	ext := img.Ext
 	if ext == "" {
 		ext = "png" // 防御：无扩展名回落 png
 	}
-	imagePath := filepath.Join(savedImageDir, fmt.Sprintf("%s__page_%d__img_%d.%s", filename, pageNo, imgIndex, ext))
+	imagePath := filepath.Join(imageDir, fmt.Sprintf("%s__page_%d__img_%d.%s", filename, pageNo, imgIndex, ext))
 	if err := os.WriteFile(imagePath, img.Data, 0o644); err != nil {
 		return "", fmt.Errorf("落盘图片失败: %w", err)
 	}

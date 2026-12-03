@@ -58,8 +58,10 @@ const (
 		"Preserve list numbering and table cell separators with | where a table is visible. " +
 		"Do not include any preamble -- output only the extracted text."
 
-	// savedImageDir 归档图片目录（相对路径，字面对齐 Python SAVED_IMAGE_DIR = "images"）。
-	savedImageDir = "images"
+	// imageSubDir 归档图片子目录名（31.5l：固定挂源文件同级的 images/ 子目录
+	// ——kb_uploads/{文档目录}/images/，随文档删除整目录回收；原 savedImageDir
+	// 相对 CWD 的随机落点废止）
+	imageSubDir = "images"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -82,25 +84,32 @@ func NewImageCaptioner(llmClient *llm.Model) *ImageCaptioner {
 	return c
 }
 
-// CpImage 复制图片到 savedImageDir 目录并返回目标路径。
+// CpImage 复制图片到源文件同级 images/ 子目录并返回目标路径（31.5l 归档迁移
+// ——kb_uploads/{文档目录}/images/；Python cp_image 的 savedImageDir 全局常量
+// 废止，Go 无默认参数惯例下显式传源路径推导 baseDir）。
 // 分支（逐条对齐 Python cp_image）：
 //  1. 源不存在 → 返回 error（对齐 raise FileNotFoundError）
 //  2. 目标目录创建失败 → 返回 error（对齐 makedirs 异常传播）
 //  3. 源与目标同一路径 → 跳过复制直接返回目标
 //  4. 复制失败 → Warn 日志 + 返回原路径 + nil（软失败，对齐 Python fallback）
 //
-// Python: captioner.py ImageCaptioner.cp_image（static method；Go 无默认参数，
-// targetDir 定死 savedImageDir 常量——全 codebase 无非默认调用，spec 决策 5）
+// Python: captioner.py ImageCaptioner.cp_image（static method）
 func CpImage(imageLoc string) (string, error) {
+	return CpImageInto(filepath.Dir(imageLoc), imageLoc)
+}
+
+// CpImageInto 复制图片到 baseDir/images/（31.5l 归档迁移核心实现）。
+func CpImageInto(baseDir, imageLoc string) (string, error) {
 	if _, err := os.Stat(imageLoc); err != nil {
 		return "", err
 	}
 
-	if err := os.MkdirAll(savedImageDir, 0o755); err != nil {
+	destDir := filepath.Join(baseDir, imageSubDir)
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return "", err
 	}
 
-	destPath := filepath.Join(savedImageDir, filepath.Base(imageLoc))
+	destPath := filepath.Join(destDir, filepath.Base(imageLoc))
 
 	// 仅当目标与源不同路径时复制（对齐 Python abspath 比较）
 	srcAbs, srcErr := filepath.Abs(imageLoc)

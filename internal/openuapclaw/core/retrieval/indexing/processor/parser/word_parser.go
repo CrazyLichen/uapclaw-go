@@ -55,7 +55,7 @@ func NewWordParser() (*WordParser, error) {
 func (p *WordParser) ParseContent(ctx context.Context, filePath string, llmClient *llm.Model) (string, error) {
 	captioner := NewImageCaptioner(llmClient)
 
-	result, _, err := parseWordDocx(ctx, filePath, filepath.Base(filePath), captioner)
+	result, _, _, err := parseWordDocx(ctx, filePath, filepath.Base(filePath), captioner)
 	if err != nil {
 		// 对齐 Python: logger.error(f"Failed to parse DOCX {file_path}: {e}")
 		logger.Error(logComponent).
@@ -74,7 +74,7 @@ func (p *WordParser) ParseContent(ctx context.Context, filePath string, llmClien
 func (p *WordParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
 	o := NewParseOptions(opts...)
 	captioner := NewImageCaptioner(o.LLMClient)
-	content, paraMaps, err := parseWordDocx(ctx, doc, filepath.Base(doc), captioner)
+	content, paraMaps, imageItems, err := parseWordDocx(ctx, doc, filepath.Base(doc), captioner)
 	if err != nil {
 		// 对齐 Python: logger.error(f"Failed to parse DOCX {file_path}: {e}")
 		logger.Error(logComponent).
@@ -83,34 +83,40 @@ func (p *WordParser) Parse(ctx context.Context, doc string, opts ...ParseOption)
 			Msg("failed to parse DOCX")
 		return []reranker.Document{}, nil
 	}
-	if content == "" {
-		return []reranker.Document{}, nil
+	// 31.5l：caption 独立 Document 并列返回（空正文仍产 image 文档——图片型 docx）
+	docs := []reranker.Document{}
+	if content != "" {
+		docs = append(docs, reranker.Document{
+			ID:         o.DocID,
+			Text:       content,
+			Metadata:   map[string]any{},
+			SourceMaps: &sourceloc.SourceMaps{Paragraphs: paraMaps},
+		})
 	}
-	return []reranker.Document{{
-		ID:         o.DocID,
-		Text:       content,
-		Metadata:   map[string]any{},
-		SourceMaps: &sourceloc.SourceMaps{Paragraphs: paraMaps},
-	}}, nil
+	docs = append(docs, newImageDocuments(o.DocID, imageItems)...)
+	return docs, nil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // parseWordDocx DOCX 解析主体（非导出，便于单测直接驱动）。
 // Python: word_parser.py WordParser._parse 的 try 块主体（不含软失败包装）。
-func parseWordDocx(ctx context.Context, filePath, filename string, captioner *ImageCaptioner) (string, []sourceloc.ParagraphMap, error) {
+func parseWordDocx(ctx context.Context, filePath, filename string, captioner *ImageCaptioner) (string, []sourceloc.ParagraphMap, []imageDocItem, error) {
 	dm, err := loadDocxModel(filePath)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	blocks := dm.parseBlocks()
+	// 31.5l：归档目录 = 源 docx 同级 images/（kb_uploads/{文档目录}/images/）
+	baseDir := filepath.Dir(filePath)
 
 	var content []string
 	paraMaps := make([]sourceloc.ParagraphMap, 0)
+	var imageItems []imageDocItem
 	for paragraphNum, blk := range blocks {
-		lines, err := parseWordBlock(ctx, dm, blk, paragraphNum, filename, captioner)
+		lines, err := parseWordBlock(ctx, dm, blk, paragraphNum, filename, baseDir, captioner, &imageItems)
 		if err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
 		content = append(content, lines...)
 		// 30.3：段落映射（para 块非空文本入 sidecar；表格块无段落锚不收集）
@@ -128,29 +134,42 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 			kept = append(kept, line)
 		}
 	}
-	return strings.Join(kept, "\n"), paraMaps, nil
+	return strings.Join(kept, "\n"), paraMaps, imageItems, nil
 }
 
-// parseWordBlock 对齐 Python _parse_block：段落 → markdown + 图片 caption；表格 → markdown。
+// parseWordBlock 对齐 Python _parse_block：段落 → markdown；表格 → markdown。
+// 31.5l：caption 脱离正文流——图片提取+描述收集为独立 image 条目（原文档文本
+// 不再追加 caption；此前 docx 侧连标签都没有的裸文本漏网一并修复）。
 // Python: word_parser.py WordParser._parse_block
-func parseWordBlock(ctx context.Context, dm *docxModel, blk docxBlock, paragraphNum int, filename string, captioner *ImageCaptioner) ([]string, error) {
+func parseWordBlock(ctx context.Context, dm *docxModel, blk docxBlock, paragraphNum int, filename, baseDir string, captioner *ImageCaptioner, items *[]imageDocItem) ([]string, error) {
 	if blk.kind == "para" {
 		var paraText []string
 		if md := paragraphToMarkdown(blk.text, blk.styleUI); md != "" {
 			paraText = append(paraText, md)
 		}
 		// 图片提取（坏图炸整篇：error 向上传播）
-		images, err := dm.extractImages(blk.paraXML, filename, paragraphNum, savedImageDir)
+		images, err := dm.extractImages(blk.paraXML, filename, paragraphNum, filepath.Join(baseDir, imageSubDir))
 		if err != nil {
 			return nil, err
 		}
-		if captioner != nil && len(images) > 0 {
+		if len(images) > 0 {
 			// 对齐 Python: captions = await image_captioner.caption_images(extracted_images)
-			captions := captioner.CaptionImages(ctx, images)
-			for _, caption := range captions {
-				if caption != "" {
-					paraText = append(paraText, caption)
+			// 31.5l：captioner 禁用态也产 image 子文档（空文本 caption+vector——
+			// 13.4 isImageChunk 纯图片嵌入兜底，禁用态≠解析失败）
+			captions := make([]string, len(images))
+			if captioner != nil {
+				captions = captioner.CaptionImages(ctx, images)
+			}
+			for i, caption := range captions {
+				if i >= len(images) {
+					continue
 				}
+				*items = append(*items, imageDocItem{
+					Kind:   ImageSourceCaption,
+					Text:   caption,
+					Path:   images[i],
+					ParaNo: paragraphNum,
+				})
 			}
 		}
 		return paraText, nil

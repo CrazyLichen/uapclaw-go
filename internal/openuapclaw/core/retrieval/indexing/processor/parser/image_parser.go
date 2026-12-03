@@ -79,13 +79,26 @@ func (p *ImageParser) Parse(ctx context.Context, doc string, opts ...ParseOption
 		return []reranker.Document{}, nil
 	}
 
-	return []reranker.Document{{
-		ID:   o.DocID,
+	// 31.5l：对齐 WeKnora 图片文件双 chunk——caption chunk（文本向量）+
+	// image_vector chunk（图片向量，Content 复用 caption；caption 空时仅 caption
+	// Document 产出、vector 由 13.4 EmbedMultimodal 纯图片路径兜底）
+	docs := []reranker.Document{{
+		ID:   o.DocID + "__img_0__" + ImageSourceCaption,
 		Text: content,
 		Metadata: map[string]any{
-			"image_path": savedPath,
+			"source_type": ImageSourceCaption,
+			"image_path":  savedPath,
 		},
-	}}, nil
+	}}
+	docs = append(docs, reranker.Document{
+		ID:   o.DocID + "__img_1__" + ImageSourceVector,
+		Text: content,
+		Metadata: map[string]any{
+			"source_type": ImageSourceVector,
+			"image_path":  savedPath,
+		},
+	})
+	return docs, nil
 }
 
 // ParseContent 对齐 Python _parse：构造 captioner 对归档路径生成 caption。

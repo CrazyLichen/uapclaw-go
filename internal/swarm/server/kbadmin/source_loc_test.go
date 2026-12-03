@@ -55,30 +55,30 @@ func TestMapChunkLocators_跨行保留(t *testing.T) {
 	}
 }
 
-// TestMapChunkLocators_caption宿主锚 caption 区间 → image 锚（宿主图 bbox）。
-func TestMapChunkLocators_caption宿主锚(t *testing.T) {
-	// 全文 = "body text\ncaption words"；caption 在第 2 页（区间 10..23）
-	docText := "body text\ncaption words"
-	pm := sourceloc.PageMap{PageNo: 2,
-		Words: []sourceloc.PageWord{
-			{Text: "caption", BBox: sourceloc.BBox{10, 100, 60, 112}, CharStart: 10, CharEnd: 17},
-			{Text: "words", BBox: sourceloc.BBox{70, 100, 110, 112}, CharStart: 18, CharEnd: 23},
-		},
-		Images:         []sourceloc.PageImage{{BBox: sourceloc.BBox{100, 100, 200, 200}, Data: []byte{1}, Ext: "png"}},
-		CaptionAnchors: []sourceloc.CaptionAnchor{{Start: 10, End: 23, ImageIndex: 0}},
+// TestSynthesizeImageLocator 31.5l：image 子 chunk 定位合成（caption/OCR/vector
+// → 宿主页 + 宿主图 bbox；无页无 bbox 不合成）。
+func TestSynthesizeImageLocator(t *testing.T) {
+	// caption：页码 + bbox
+	loc, ok := SynthesizeImageLocator(map[string]any{
+		"source_type": "image_caption", "page_no": 2,
+		"image_bbox": []float64{100, 100, 200, 200},
+	})
+	if !ok || loc.Type != sourceloc.LocatorTypeImage || loc.PageNo != 2 ||
+		len(loc.LineBBoxes) != 1 || loc.LineBBoxes[0] != (sourceloc.BBox{100, 100, 200, 200}) {
+		t.Fatalf("caption 锚字段不符: %+v ok=%v", loc, ok)
 	}
-	locs := MapChunkLocators(docText, 10, 23, &sourceloc.SourceMaps{Pages: []sourceloc.PageMap{pm}})
-	var hasImage bool
-	for _, l := range locs {
-		if l.Type == sourceloc.LocatorTypeImage {
-			hasImage = true
-			if l.PageNo != 2 || len(l.LineBBoxes) != 1 || l.LineBBoxes[0] != (sourceloc.BBox{100, 100, 200, 200}) {
-				t.Fatalf("image 锚字段不符: %+v", l)
-			}
-		}
+	// OCR 无 bbox：仅页锚
+	loc2, ok2 := SynthesizeImageLocator(map[string]any{"source_type": "image_ocr", "page_no": 3})
+	if !ok2 || loc2.PageNo != 3 || len(loc2.LineBBoxes) != 0 {
+		t.Fatalf("OCR 页锚不符: %+v ok=%v", loc2, ok2)
 	}
-	if !hasImage {
-		t.Fatalf("应含 image 宿主锚: %+v", locs)
+	// 无页无 bbox：不合成
+	if _, ok3 := SynthesizeImageLocator(map[string]any{"source_type": "image_caption"}); ok3 {
+		t.Fatal("无页无 bbox 应不合成")
+	}
+	// 非 image 类型：不合成
+	if _, ok4 := SynthesizeImageLocator(map[string]any{"source_type": "row"}); ok4 {
+		t.Fatal("row 不应合成 image 锚")
 	}
 }
 

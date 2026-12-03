@@ -115,17 +115,6 @@ func mapPDFLocators(docText string, start, end int, pageMaps []sourceloc.PageMap
 				Quote:      quoteOf(docText, start, end),
 			})
 		}
-		// caption 宿主锚（区间相交 → image 锚，bbox = 宿主图 placement）
-		for _, ca := range pm.CaptionAnchors {
-			if ca.Start < end && ca.End > start && ca.ImageIndex < len(pm.Images) {
-				out = append(out, sourceloc.SourceLocator{
-					Type:       sourceloc.LocatorTypeImage,
-					PageNo:     pm.PageNo,
-					LineBBoxes: []sourceloc.BBox{pm.Images[ca.ImageIndex].BBox},
-					Quote:      quoteOf(docText, ca.Start, ca.End),
-				})
-			}
-		}
 	}
 	return out
 }
@@ -271,4 +260,34 @@ func min(a, b int) int {
 // 切分接线 chunking.Split 产块后的原文定位复用；chunkRange 导出包装）。
 func ChunkRange(docText, text string, cursor *int) (int, int, bool) {
 	return chunkRange(docText, text, cursor)
+}
+
+// SynthesizeImageLocator 图片衍生 chunk 定位合成（31.5l：caption/OCR/vector
+// 锚到宿主页 + 宿主图 placement bbox——metadata page_no/image_bbox 消费；
+// pdf 宿主图有 bbox 产 image 锚，pptx/docx 无 bbox 产页/段落级文本锚或不产）
+func SynthesizeImageLocator(metadata map[string]any) (sourceloc.SourceLocator, bool) {
+	st, _ := metadata["source_type"].(string)
+	if st != "image_caption" && st != "image_ocr" && st != "image_vector" {
+		return sourceloc.SourceLocator{}, false
+	}
+	loc := sourceloc.SourceLocator{Type: sourceloc.LocatorTypeImage}
+	if pn, ok := metadata["page_no"].(int); ok && pn > 0 {
+		loc.PageNo = pn
+	}
+	if bb, ok := metadata["image_bbox"].([]float64); ok && len(bb) == 4 {
+		loc.LineBBoxes = []sourceloc.BBox{{bb[0], bb[1], bb[2], bb[3]}}
+	} else if loc.PageNo <= 0 {
+		return sourceloc.SourceLocator{}, false // 无页无 bbox：无锚可合成
+	}
+	return loc, true
+}
+
+// isImageSourceChunk 图片衍生 chunk 判定（chunking_wire/pipeline 共享谓词）
+func isImageSourceChunk(metadata map[string]any) bool {
+	switch st, _ := metadata["source_type"].(string); st {
+	case "image_caption", "image_ocr", "image_vector":
+		return true
+	default:
+		return false
+	}
 }

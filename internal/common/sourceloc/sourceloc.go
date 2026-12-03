@@ -57,14 +57,6 @@ type PageImage struct {
 	Ext string
 }
 
-// CaptionAnchor caption 文本块锚（caption 非原文，锚到宿主图）
-type CaptionAnchor struct {
-	// Start/End 全文字符区间（半开）
-	Start, End int
-	// ImageIndex 宿主图在本页 Images 的下标
-	ImageIndex int
-}
-
 // PageMap 单页映射（pdf sidecar 元素）
 type PageMap struct {
 	// PageNo 页号（1 起）
@@ -75,8 +67,6 @@ type PageMap struct {
 	Words []PageWord
 	// Images 页内展示图片
 	Images []PageImage
-	// CaptionAnchors caption 锚（全文区间坐标）
-	CaptionAnchors []CaptionAnchor
 }
 
 // ParagraphMap docx 段落映射 sidecar 元素

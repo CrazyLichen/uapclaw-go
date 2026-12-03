@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/srijanmukherjee/gomupdf"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -220,7 +221,7 @@ func TestArchivePageImage_命名与落盘(t *testing.T) {
 	chdirTemp(t)
 
 	img := sourceloc.PageImage{Data: tinyJPEGBytes, Ext: "jpeg"}
-	path, err := archivePageImage("doc.pdf", 1, 0, img)
+	path, err := archivePageImage(".", "doc.pdf", 1, 0, img)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +237,7 @@ func TestArchivePageImage_命名与落盘(t *testing.T) {
 	}
 	// 空扩展名回落 png
 	img2 := sourceloc.PageImage{Data: []byte{1}, Ext: ""}
-	path2, err := archivePageImage("doc.pdf", 1, 1, img2)
+	path2, err := archivePageImage(".", "doc.pdf", 1, 1, img2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,16 +275,15 @@ func TestPDFParser_ParseContent_双通道(t *testing.T) {
 		t.Fatalf("ParseContent 不应报错: %v", err)
 	}
 
-	// 断言拼接顺序：页1文本 → caption → 页2文本（Python 同页+追加序语义；
-	// MuPDF 词组装下页文本词空格 join，与单行 Tj 文本一致）
-	want := "page one text\n<image_caption>image caption</image_caption>\npage two text"
+	// 31.5l：caption 独立化——正文纯文本（页1→页2），caption 不再内联
+	want := "page one text\npage two text"
 	if content != want {
 		t.Errorf("content 应为:\n%q\n实际:\n%q", want, content)
 	}
-	// 落盘验证（扩展名来自 gomupdf 原生格式识别）
-	matches, _ := filepath.Glob(filepath.Join("images", "doc.pdf__page_1__img_0.*"))
+	// 落盘验证（31.5l 归档迁移：dir(pdf)/images/；扩展名来自 gomupdf 原生格式识别）
+	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(pdfPath), "images", "doc.pdf__page_1__img_0.*"))
 	if len(matches) != 1 {
-		t.Errorf("图片应落盘 images/doc.pdf__page_1__img_0.*: %v", matches)
+		t.Errorf("图片应落盘 {pdf目录}/images/doc.pdf__page_1__img_0.*: %v", matches)
 	}
 }
 
@@ -406,8 +406,9 @@ func TestPDFParser_Parse_sidecar词区间(t *testing.T) {
 	}
 }
 
-// TestPDFParser_Parse_caption宿主锚 caption 文本块锚到宿主图（image 锚）。
-func TestPDFParser_Parse_caption宿主锚(t *testing.T) {
+// TestPDFParser_Parse_caption独立文档 31.5l：caption 脱离正文流 → 独立
+// image_caption Document（metadata 携带 image_path/page_no/image_bbox）。
+func TestPDFParser_Parse_caption独立文档(t *testing.T) {
 	chdirTemp(t)
 
 	pdfPath := writeTempPDF(t, "cap.pdf", []string{"before caption", "after caption"}, map[int]bool{1: true})
@@ -417,28 +418,37 @@ func TestPDFParser_Parse_caption宿主锚(t *testing.T) {
 	})
 
 	p := newPDFParserOrFatal(t)
-	docs, err := p.Parse(t.Context(), pdfPath, WithLLMClient(model))
+	docs, err := p.Parse(t.Context(), pdfPath, WithLLMClient(model), WithDocID("d1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(docs) != 1 {
-		t.Fatal("应产出 1 个 Document")
+	// 正文 1 + image_caption 1
+	if len(docs) != 2 {
+		t.Fatalf("应产出 2 个 Document（正文+caption），实际 %d", len(docs))
 	}
-	text := docs[0].Text
-	maps := docs[0].SourceMaps.Pages
-	anchors := maps[0].CaptionAnchors
-	if len(anchors) != 1 {
-		t.Fatalf("应 1 个 caption 锚，实际 %d", len(anchors))
+	main, capDoc := docs[0], docs[1]
+	if strings.Contains(main.Text, "generated caption text") {
+		t.Fatalf("caption 不应内联正文:\n%s", main.Text)
 	}
-	a := anchors[0]
-	if got := text[a.Start:a.End]; got != "<image_caption>generated caption text</image_caption>" {
-		t.Fatalf("锚区间切片 %q != 带标签 caption 文本（31.5k）", got)
+	if capDoc.Metadata["source_type"] != ImageSourceCaption {
+		t.Fatalf("source_type 应 image_caption: %v", capDoc.Metadata)
 	}
-	if a.ImageIndex != 0 {
-		t.Fatalf("宿主图下标应为 0，实际 %d", a.ImageIndex)
+	if capDoc.Text != "generated caption text" {
+		t.Fatalf("caption 文本: %q", capDoc.Text)
 	}
-	if len(maps[0].Images) != 1 {
-		t.Fatalf("第 1 页应 1 张图（placement），实际 %d", len(maps[0].Images))
+	if _, ok := capDoc.Metadata["image_path"]; !ok {
+		t.Fatal("metadata.image_path 必须存在")
+	}
+	if capDoc.Metadata["page_no"] != 1 {
+		t.Fatalf("metadata.page_no 应 1: %v", capDoc.Metadata)
+	}
+	if _, ok := capDoc.Metadata["image_bbox"]; !ok {
+		t.Fatal("metadata.image_bbox 必须存在（宿主图 placement）")
+	}
+	// 归档落 {pdf目录}/images/（扩展名来自 gomupdf 原生格式识别）
+	matches, _ := filepath.Glob(filepath.Join(filepath.Dir(pdfPath), "images", "cap.pdf__page_1__img_0.*"))
+	if len(matches) != 1 {
+		t.Fatalf("caption 图片应归档: %v", matches)
 	}
 }
 
@@ -468,14 +478,24 @@ func TestPDFParser_扫描页OCR(t *testing.T) {
 		})
 
 	p := newPDFParserOrFatal(t)
-	content, _, err := p.parseWithLocators(t.Context(), pdfPath, model)
+	content, _, imageDocs, err := p.parseWithLocators(t.Context(), pdfPath, model, "d1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(content, "<image_ocr>SCANNED PAGE TEXT CONTENT</image_ocr>") {
-		t.Fatalf("扫描页应产 <image_ocr> 标签文本:\n%s", content)
+	// 31.5l：OCR 独立化——正文不含 OCR 文本，image 文档携带
+	if strings.Contains(content, "SCANNED PAGE TEXT CONTENT") {
+		t.Fatalf("OCR 文本不应内联正文:\n%s", content)
 	}
 	if !strings.Contains(content, "real text page two") {
 		t.Fatalf("有文字层页不受影响:\n%s", content)
+	}
+	var ocrDoc *reranker.Document
+	for i := range imageDocs {
+		if imageDocs[i].Metadata["source_type"] == ImageSourceOCR {
+			ocrDoc = &imageDocs[i]
+		}
+	}
+	if ocrDoc == nil || ocrDoc.Text != "SCANNED PAGE TEXT CONTENT" {
+		t.Fatalf("应产 image_ocr 独立文档: %+v", imageDocs)
 	}
 }

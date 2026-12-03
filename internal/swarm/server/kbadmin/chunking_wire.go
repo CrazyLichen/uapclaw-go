@@ -38,6 +38,17 @@ func WeknoraStrategy(chunkerType string) string {
 	}
 }
 
+// isImageSourceDoc 图片衍生文档判定（31.5l：caption/OCR/image_vector 独立
+// chunk——WeKnora IsImageChildChunkType 同语义，单块保护不切分）
+func isImageSourceDoc(doc reranker.Document) bool {
+	switch st, _ := doc.Metadata["source_type"].(string); st {
+	case "image_caption", "image_ocr", "image_vector":
+		return true
+	default:
+		return false
+	}
+}
+
 // SplitDocText 文档级切分统一入口（31.5b 反馈②：切分器配置文档级可选）。
 // Excel 行列（metadata.source_type ∈ row/column，ExcelParser 产物）整体单块
 // 保护（对齐 WeKnora HybridChunker 的 noSplitWhen 默认谓词语义——结构化表格
@@ -64,6 +75,16 @@ func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([
 	for _, doc := range docs {
 		docText := doc.Text
 		sm := doc.SourceMaps
+		// 31.5l：图片衍生文档（caption/OCR/vector）单块保护——文本即整体，
+		// 无需画像/tier；定位锚走 SynthesizeImageLocator（宿主页/图 bbox）
+		if isImageSourceDoc(doc) {
+			var locs []sourceloc.SourceLocator
+			if imgLoc, ok := SynthesizeImageLocator(doc.Metadata); ok {
+				locs = append(locs, imgLoc)
+			}
+			chunks = append(chunks, newWeknoraChunk(doc.Text, doc, 0, 1, locs...))
+			continue
+		}
 		// Excel 行/列整块保护（对齐 WeKnora noSplitWhen 默认谓词）——单块走
 		// 全范围定位映射（pdf 页锚/docx 段落 sidecar 不丢）
 		if st, _ := doc.Metadata["source_type"].(string); st == "row" || st == "column" {

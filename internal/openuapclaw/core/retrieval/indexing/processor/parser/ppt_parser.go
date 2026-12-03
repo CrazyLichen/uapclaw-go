@@ -115,7 +115,7 @@ func NewPptParser() (*PptParser, error) {
 // ParseContent 解析 PPTX 为 markdown 文本（标题占位符 → # 标记；整体软失败
 // 对齐 word_parser 语义：error → Error 日志 + 空串）。
 func (p *PptParser) ParseContent(ctx context.Context, filePath string, llmClient *llm.Model) (string, error) {
-	content, _, err := parsePptx(ctx, filePath, NewImageCaptioner(llmClient))
+	content, _, _, err := parsePptx(ctx, filePath, NewImageCaptioner(llmClient), "")
 	if err != nil {
 		logger.Error(logComponent).
 			Str("file_path", filePath).
@@ -130,7 +130,7 @@ func (p *PptParser) ParseContent(ctx context.Context, filePath string, llmClient
 // slide 锚；char_range 保留兜底）。
 func (p *PptParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
 	o := NewParseOptions(opts...)
-	content, slides, err := parsePptx(ctx, doc, NewImageCaptioner(o.LLMClient))
+	content, slides, imageDocs, err := parsePptx(ctx, doc, NewImageCaptioner(o.LLMClient), o.DocID)
 	if err != nil {
 		logger.Error(logComponent).
 			Str("file_path", doc).
@@ -138,15 +138,18 @@ func (p *PptParser) Parse(ctx context.Context, doc string, opts ...ParseOption) 
 			Msg("failed to parse PPTX")
 		return []reranker.Document{}, nil
 	}
-	if content == "" {
-		return []reranker.Document{}, nil
+	// 31.5l：caption 独立 Document 并列返回
+	docs := []reranker.Document{}
+	if content != "" {
+		docs = append(docs, reranker.Document{
+			ID:         o.DocID,
+			Text:       content,
+			Metadata:   map[string]any{},
+			SourceMaps: &sourceloc.SourceMaps{Slides: slides, CharRange: true},
+		})
 	}
-	return []reranker.Document{{
-		ID:         o.DocID,
-		Text:       content,
-		Metadata:   map[string]any{},
-		SourceMaps: &sourceloc.SourceMaps{Slides: slides, CharRange: true},
-	}}, nil
+	docs = append(docs, imageDocs...)
+	return docs, nil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -166,10 +169,10 @@ type slideRels map[string]string
 // zip 展开 → 幻灯片按序号排序 → spTree 按**文档序**提取 p:sp（标题/正文）/
 // p:graphicFrame（md 表）/p:pic（归档+视觉描述 <image_caption> 内联）→
 // 后向游标按行归页产出 SlideMap。
-func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner) (string, []sourceloc.SlideMap, error) {
+func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner, hostDocID string) (string, []sourceloc.SlideMap, []reranker.Document, error) {
 	zr, err := zip.OpenReader(filePath)
 	if err != nil {
-		return "", nil, fmt.Errorf("open pptx zip: %w", err)
+		return "", nil, nil, fmt.Errorf("open pptx zip: %w", err)
 	}
 	defer func() { _ = zr.Close() }()
 
@@ -207,18 +210,18 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner) 
 		}
 	}
 	if len(slideFiles) == 0 {
-		return "", nil, fmt.Errorf("no slides found in %s", filepath.Base(filePath))
+		return "", nil, nil, fmt.Errorf("no slides found in %s", filepath.Base(filePath))
 	}
 	sort.Slice(slideFiles, func(i, j int) bool { return slideFiles[i].n < slideFiles[j].n })
 
 	baseName := filepath.Base(filePath)
+	baseDir := filepath.Dir(filePath)
 	lines := make([]string, 0, 64)
 	// lineSlide 每行归属的幻灯片序号（0=分隔空行，不归属任何页）
 	lineSlide := make([]int, 0, 64)
 	// pendingCaptions 行下标 → 归档图片路径（描述二阶段回填，保持文档序）
-	pendingCaptions := map[int]string{}
 	captionPaths := make([]string, 0)
-	captionLineIdx := make([]int, 0)
+	captionSlideNo := make([]int, 0)
 
 	for _, sf := range slideFiles {
 		if len(lines) > 0 {
@@ -227,7 +230,7 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner) 
 		}
 		raw, err := readZipFile(sf.f)
 		if err != nil {
-			return "", nil, fmt.Errorf("read slide %d: %w", sf.n, err)
+			return "", nil, nil, fmt.Errorf("read slide %d: %w", sf.n, err)
 		}
 		rels := relsBySlide[sf.f.Name]
 		addLine := func(line string) {
@@ -242,7 +245,7 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner) 
 				break
 			}
 			if terr != nil {
-				return "", nil, fmt.Errorf("tokenize slide %d: %w", sf.n, terr)
+				return "", nil, nil, fmt.Errorf("tokenize slide %d: %w", sf.n, terr)
 			}
 			se, ok := tok.(xml.StartElement)
 			if !ok {
@@ -320,40 +323,32 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner) 
 					logger.Warn(logComponent).Str("media", mediaPath).Err(derr).Msg("slide media read failed")
 					continue
 				}
-				archivePath, aerr := archiveSlideImage(baseName, sf.n, len(captionPaths), mf.Name, data)
+				archivePath, aerr := archiveSlideImage(baseDir, baseName, sf.n, len(captionPaths), mf.Name, data)
 				if aerr != nil {
 					logger.Warn(logComponent).Str("media", mediaPath).Err(aerr).Msg("slide media archive failed")
 					continue
 				}
-				idx := len(lines)
-				addLine(imageCaptionPlaceholder)
-				pendingCaptions[idx] = archivePath
+				// 31.5l：占位行机制废止——caption 收集为独立条目
 				captionPaths = append(captionPaths, archivePath)
-				captionLineIdx = append(captionLineIdx, idx)
+				captionSlideNo = append(captionSlideNo, sf.n)
 			}
 		}
 	}
 
-	// 二阶段回填视觉描述（串行批量，对齐 CaptionImages 顺序语义）
+	// 31.5l：caption 独立化——批量生成后收集为 image 文档条目（不进正文行）
+	var imageItems []imageDocItem
 	if len(captionPaths) > 0 && captioner != nil {
 		captions := captioner.CaptionImages(ctx, captionPaths)
-		for i, idx := range captionLineIdx {
-			caption := ""
-			if i < len(captions) {
-				caption = strings.TrimSpace(captions[i])
+		for i, c := range captions {
+			if strings.TrimSpace(c) == "" || i >= len(captionSlideNo) {
+				continue
 			}
-			if caption != "" {
-				lines[idx] = "<image_caption>" + caption + "</image_caption>"
-			} else {
-				// 描述失败：占位行移除（保 SlideMap 区间精确）
-				lines[idx] = ""
-				lineSlide[idx] = 0
-			}
-		}
-	} else {
-		for idx := range pendingCaptions {
-			lines[idx] = ""
-			lineSlide[idx] = 0
+			imageItems = append(imageItems, imageDocItem{
+				Kind:   ImageSourceCaption,
+				Text:   strings.TrimSpace(c),
+				Path:   captionPaths[i],
+				PageNo: captionSlideNo[i],
+			})
 		}
 	}
 
@@ -388,12 +383,8 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner) 
 		Int("slide_count", len(slideFiles)).
 		Int("image_count", len(captionPaths)).
 		Msg("pptx parsing completed")
-	return content, slideMaps, nil
+	return content, slideMaps, newImageDocuments(hostDocID, imageItems), nil
 }
-
-// imageCaptionPlaceholder 图片描述占位行（二阶段回填目标；空串在归一化后
-// 不影响文本匹配）
-const imageCaptionPlaceholder = "\u0000image_caption_slot"
 
 // slideRelsRe 幻灯片 rels 文件名（ppt/slides/_rels/slideN.xml.rels）
 var slideRelsRe = regexp.MustCompile(`^ppt/slides/_rels/(slide\d+\.xml)\.rels$`)
@@ -437,7 +428,7 @@ func resolveSlideMedia(rels slideRels, embed string) (string, bool) {
 
 // archiveSlideImage 归档图片字节到 savedImageDir（与 pdf/word 归档同布局：
 // images/{filename}__slide_{N}__img_{i}.{ext}）
-func archiveSlideImage(docName string, slideN, imgIdx int, mediaName string, data []byte) (string, error) {
+func archiveSlideImage(baseDir, docName string, slideN, imgIdx int, mediaName string, data []byte) (string, error) {
 	ext := strings.ToLower(filepath.Ext(mediaName))
 	if ext == "" {
 		ext = ".png"
@@ -448,12 +439,12 @@ func archiveSlideImage(docName string, slideN, imgIdx int, mediaName string, dat
 	case ".wmf", ".emf":
 		return "", fmt.Errorf("unreadable media format %s", ext)
 	}
-	dir := savedImageDir
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	imageDir := filepath.Join(baseDir, imageSubDir)
+	if err := os.MkdirAll(imageDir, 0o755); err != nil {
 		return "", err
 	}
 	name := fmt.Sprintf("%s__slide_%d__img_%d%s", docName, slideN, imgIdx, ext)
-	full := filepath.Join(dir, name)
+	full := filepath.Join(imageDir, name)
 	if err := os.WriteFile(full, data, 0o644); err != nil {
 		return "", err
 	}
