@@ -82,8 +82,8 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 	for {
 		// ④就绪判定（零生成式）
 		if diagstate.IsReady(st) || st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit {
-			// ⑤QueryText 合成（就绪路径；超限放行路径同样合成——空字段跳过）
-			st.QueryText = diagstate.BuildQueryText(st, pi.Attachments)
+			// ⑤QueryText 合成已迁 kbsearch 现拼（31.8 决议 12：State 不携带查询，
+			// 各节点按章节标签规则自拼；ready 键保留——31.5b 判定树重构时删）
 			n.saveState(sess, st)
 			ready := diagstate.IsReady(st)
 			logger.Info(logComponent).

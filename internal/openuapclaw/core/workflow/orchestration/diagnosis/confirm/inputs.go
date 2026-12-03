@@ -29,7 +29,8 @@ var probeOrder = []diagstate.DiagnosisScope{
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // ProbeProposal 统一取数纯函数：按深度优先序探测三上游命名空间，取第一个
-// diagnosis_state.Proposal 非空的节点产出。返回 (proposal, proposalSource, found)；
+// diagnosis_state.Conclusion.Solution 非空的节点产出（31.8 决议 14：结构化结论
+// 载体替代 Proposal 字符串）。返回 (solution, proposalSource, found)；
 // 全空 = 缺位（调用方按防御分支处置）。
 //
 // 键形态（真实链校准实证）：io_state 顶层键=节点 id，值为双层嵌套
@@ -38,8 +39,8 @@ var probeOrder = []diagstate.DiagnosisScope{
 func ProbeProposal(tr state.ReadableStateLike) (string, diagstate.DiagnosisScope, bool) {
 	for _, src := range probeOrder {
 		st := loadNodeState(tr, src)
-		if st != nil && st.Proposal != "" {
-			return st.Proposal, src, true
+		if st != nil && st.Conclusion.Solution != "" {
+			return st.Conclusion.Solution, src, true
 		}
 	}
 	return "", "", false

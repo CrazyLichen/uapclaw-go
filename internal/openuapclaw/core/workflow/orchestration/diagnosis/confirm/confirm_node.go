@@ -67,7 +67,8 @@ func NewConfirmNode(cfg *diagstate.WorkflowConfig, classifier *IntentClassifier)
 // ④恢复三层判定（user_input 恒 string——spec 31.7 §7）
 func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	sess *session.NodeSessionFacade) (map[string]any, error) {
-	// ①归一化取数 + 防御
+	// ①归一化取数 + 防御（31.8 决议 14：结论消费改 DiagnosisConclusion 结构化
+	// 载体——comp state 最新态携带；inputs proposal/proposal_source 兼容键回落）
 	ready, _ := inputs["ready"].(bool)
 	if !ready {
 		logger.Error(logComponentConfirm).
@@ -75,30 +76,36 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 			Msg("confirm node: proposal missing (upstream produced empty)")
 		return nil, fmt.Errorf("confirm node: proposal missing")
 	}
-	proposal := diagStr(inputs["proposal"])
-	srcRaw, _ := inputs["proposal_source"].(string)
-	src := diagstate.DiagnosisScope(srcRaw)
 	// comp state 优先装载（挂起恢复重放时 inputs 为陈旧快照，自身 comp state
 	// 最新——kbsearch loadOrCreateState 同款纪律）
 	st := n.loadState(sess, inputs)
-	// 结论段仅在"新方案首次呈现"时外发（挂起恢复重放防重播——同 proposal 已
-	// 呈现则跳过 WriteStream；back→重检索出新 proposal 时照常外发）
-	fresh := !st.ProposalPresented || st.Proposal != proposal || st.ProposalSource != src
-	st.Proposal = proposal
-	st.ProposalSource = src
+	cstate := loadConfirmState(sess)
+	solution := st.Conclusion.Solution
+	if solution == "" {
+		solution = diagStr(inputs["proposal"])
+	}
+	src := st.Conclusion.SourceScope
+	if src == "" {
+		src = diagstate.DiagnosisScope(diagStr(inputs["proposal_source"]))
+	}
+	// 结论段仅在"新方案首次呈现"时外发（挂起恢复重放防重播——同结论已呈现则
+	// 跳过 WriteStream；back→重检索出新结论时照常外发；31.8：呈现标记迁私有
+	// comp state，以"结论内容+来源"为呈现指纹）
+	fresh := !cstate.Presented || cstate.PresentedKey != presentationKey(solution, src)
 	if fresh {
 		// ②结论段先行（EndNodeStream 帧；runner 消费端 Payload{"response": 整段}）
 		if err := sess.WriteStream(ctx, stream.OutputSchema{
 			Type:  constants.EndNodeStream,
 			Index: 0,
 			Payload: map[string]any{
-				"response": proposal,
+				"response": solution,
 			},
 		}); err != nil {
 			return nil, err
 		}
-		st.ProposalPresented = true
-		n.saveState(sess, st) // 呈现标记入 comp state（挂起 commitCMP 前落盘）
+		cstate.Presented = true
+		cstate.PresentedKey = presentationKey(solution, src)
+		saveConfirmState(sess, cstate) // 呈现标记入私有 comp state（挂起 commitCMP 前落盘）
 	}
 	// ③挂起（恢复重放重新到达本调用点，队列应答同步弹出——InteractWithResult
 	// 首调 PanicGraphInterrupt，IntentNode/kbsearch 同链）
@@ -109,12 +116,19 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	if err != nil {
 		return nil, err
 	}
-	// ④三层判定（恢复路径）
+	// ④三层判定（恢复路径；31.8 决议 14：判定结果迁 confirm 私有 comp state——
+	// 路由由本节点 outputs.action 自决，不写共享 state）
 	userInput := extractUserInput(ans)
 	kind, via := ClassifyUserInput(ctx, n.classifier, userInput)
-	st.ConfirmAnswer = kind
+	cstate.Answer = kind
+	saveConfirmState(sess, cstate)
 	st.Trail = append(st.Trail, fmt.Sprintf("confirm: answer=%s via=%s input=%q",
 		kind, via, truncate(userInput, 80)))
+	if kind != diagstate.ConfirmAnswered && userInput != "" {
+		// 未解决/纯补充：用户文本并入共享 Extras（31.8 决议——kbsearch 退回重入
+		// 经 loop.ProposedDigest 感知后重检索，补充特征由 Extras 携带）
+		st.Features.Extras = append(st.Features.Extras, userInput)
+	}
 	n.saveState(sess, st)
 	logger.Info(logComponentConfirm).
 		Str("answer", string(kind)).
@@ -143,14 +157,16 @@ func (n *ConfirmNode) loadState(sess *session.NodeSessionFacade,
 	}
 	if v, err := sess.GetState(state.StringKey(diagstate.StateKey())); err == nil && v != nil {
 		if m, ok := v.(map[string]any); ok {
-			if st := diagstate.FromMap(m); st != nil && st.Proposal != "" {
+			if st := diagstate.FromMap(m); st != nil && st.Conclusion.Solution != "" {
 				return st
 			}
 		}
 	}
-	st := &diagstate.DiagnosisState{Proposal: diagStr(inputs["proposal"])}
+	st := &diagstate.DiagnosisState{Conclusion: diagstate.DiagnosisConclusion{
+		Solution: diagStr(inputs["proposal"]),
+	}}
 	if src, ok := inputs["proposal_source"].(string); ok {
-		st.ProposalSource = diagstate.DiagnosisScope(src)
+		st.Conclusion.SourceScope = diagstate.DiagnosisScope(src)
 	}
 	return st
 }
@@ -192,6 +208,11 @@ func extractUserInput(ans any) string {
 
 // diagStr any → string 安全提取
 func diagStr(v any) string { s, _ := v.(string); return s }
+
+// presentationKey 呈现指纹（结论内容+来源——防重播判定键，31.8 迁私有 comp state）
+func presentationKey(solution string, src diagstate.DiagnosisScope) string {
+	return string(src) + "|" + solution
+}
 
 // truncate 审计文案截断
 func truncate(s string, n int) string {

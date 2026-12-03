@@ -128,8 +128,10 @@ func TestConfirmNode_恢复保留字直判(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ActionOutSettle, outs["action"])
 	st := outs["diagnosis_state"].(*diagstate.DiagnosisState)
-	assert.Equal(t, diagstate.ConfirmAnswered, st.ConfirmAnswer)
-	assert.Equal(t, diagstate.ScopeHistory, st.ProposalSource)
+	// 31.8 决议 14：判定结果迁 confirm 私有 comp state（answer 经 confirm_state 读回）
+	cst := readConfirmStateForTest(t, resume)
+	assert.Equal(t, diagstate.ConfirmAnswered, cst.Answer)
+	assert.Equal(t, diagstate.ScopeHistory, st.Conclusion.SourceScope)
 }
 
 // TestConfirmNode_恢复LLM兜底 nil classifier + 自由文本 → 兜底 unresolved_supplement
@@ -148,7 +150,28 @@ func TestConfirmNode_恢复LLM兜底(t *testing.T) {
 	assert.Equal(t, "business", outs["back_source"])
 	assert.Equal(t, "还是不行，高频报错", outs["feedback"])
 	st := outs["diagnosis_state"].(*diagstate.DiagnosisState)
-	assert.Equal(t, diagstate.ConfirmUnresolvedSupplement, st.ConfirmAnswer)
+	assert.Equal(t, "还是不行，高频报错", outs["feedback"])
+	// 31.8 决议 14：判定迁私有态；补充文本并入共享 Extras（kbsearch 退回重入消费）
+	cst := readConfirmStateForTest(t, resume)
+	assert.Equal(t, diagstate.ConfirmUnresolvedSupplement, cst.Answer)
+	assert.Contains(t, st.Features.Extras, "还是不行，高频报错")
+}
+
+// readConfirmStateForTest 读 confirm 私有 comp state（先 CommitCmp，同 kbsearch 助手）
+func readConfirmStateForTest(t *testing.T, sess *session.NodeSessionFacade) *confirmState {
+	t.Helper()
+	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
+		ws.CommitCmp()
+	}
+	v, err := sess.GetState(state.StringKey(confirmStateKey))
+	if err != nil || v == nil {
+		t.Fatalf("confirm state 缺失: %v %v", v, err)
+	}
+	if m, ok := v.(map[string]any); ok {
+		return fromConfirmMap(m)
+	}
+	t.Fatalf("confirm state 形态不符: %T", v)
+	return nil
 }
 
 // newClassifyStubServer 分类端点桩（httptest；规则 3.3 允许的外部 HTTP 边界）
