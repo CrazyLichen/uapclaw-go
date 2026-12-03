@@ -67,12 +67,14 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	// ⤴️31.6 AgentNode 接回点（注释占位，spec 决议 2）
 	// w.AddWorkflowComp(NodeAgent, agentNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 
-	// 终组件：31.8 SettleNode 本体（唯一系统库写入口；无下游边——表驱动落库见
-	// settle 包）。inputs 经 diagnosis_state 链式承接 confirm 最新态
+	// 终组件：31.8 SettleNode 本体（唯一系统库写入口；表驱动落库见 settle 包）。
+	// 经 SetEndComp 注册——End 标记承载流式结束哨兵语义（普通 comp 无终态帧，
+	// runner 流式收尾挂死实测）；responseMode=batch → invoke 能力。
+	// inputs 经 diagnosis_state 链式承接 confirm 最新态
 	//（${confirm.diagnosis_state}；确认解决应答触发——spec 31.8 §5.5）
-	w.AddWorkflowComp(NodeSettle, settle.NewSettleNodeComponent(settleDeps), nil,
+	w.SetEndComp(NodeSettle, settle.NewSettleNodeComponent(settleDeps),
 		map[string]any{"diagnosis_state": "${" + NodeConfirm + ".diagnosis_state}"},
-		nil, nil, nil, nil, 0, -1.0, nil, nil)
+		nil, nil, nil, "batch", nil)
 
 	// 边（spec §4.2）
 	w.AddConnection([]string{"start"}, NodeIntent)

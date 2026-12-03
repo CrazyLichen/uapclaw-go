@@ -2,6 +2,7 @@ package confirm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -106,6 +107,9 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 		cstate.Presented = true
 		cstate.PresentedKey = presentationKey(solution, src)
 		saveConfirmState(sess, cstate) // 呈现标记入私有 comp state（挂起 commitCMP 前落盘）
+		// diagnosis_state 同批落盘（挂起恢复后 loadState comp state 优先——
+		// 不落盘则恢复回落 inputs 归一化结果，Features/Conclusion 部分字段丢失）
+		n.saveState(sess, st)
 	}
 	// ③挂起（恢复重放重新到达本调用点，队列应答同步弹出——InteractWithResult
 	// 首调 PanicGraphInterrupt，IntentNode/kbsearch 同链）
@@ -158,6 +162,25 @@ func (n *ConfirmNode) loadState(sess *session.NodeSessionFacade,
 	if v, err := sess.GetState(state.StringKey(diagstate.StateKey())); err == nil && v != nil {
 		if m, ok := v.(map[string]any); ok {
 			if st := diagstate.FromMap(m); st != nil && st.Conclusion.Solution != "" {
+				return st
+			}
+		}
+	}
+	// 回落优先取上游全量态（31.8 集成实证：恢复从头重执行语义下 Features 等
+	// 字段随链续传；proposal/proposal_source 兼容键仅覆盖结论两字段）
+	if raw, ok := inputs["diagnosis_state"]; ok && raw != nil {
+		data, merr := json.Marshal(raw)
+		if merr == nil {
+			st := &diagstate.DiagnosisState{}
+			if uerr := json.Unmarshal(data, st); uerr == nil {
+				if st.Conclusion.Solution == "" {
+					st.Conclusion.Solution = diagStr(inputs["proposal"])
+				}
+				if st.Conclusion.SourceScope == "" {
+					if src, ok := inputs["proposal_source"].(string); ok {
+						st.Conclusion.SourceScope = diagstate.DiagnosisScope(src)
+					}
+				}
 				return st
 			}
 		}

@@ -126,13 +126,14 @@ func TestSettleNode_EvolveFnNil_跳过(t *testing.T) {
 	assert.NotEmpty(t, idx.calls)
 }
 
-// TestSettleNode_Archive失败上抛 KB nil → error 向上传播（runner 侧处置）
-func TestSettleNode_Archive失败上抛(t *testing.T) {
+// TestSettleNode_缺位装配跳过 deps/KB nil（缺位装配形态）→ 沉淀跳过终态照常
+func TestSettleNode_缺位装配跳过(t *testing.T) {
 	n := NewSettleNodeComponent(&Deps{KB: nil})
-	_, err := n.Execute(context.Background(),
+	out, err := n.Execute(context.Background(),
 		map[string]any{"diagnosis_state": stubState(diagstate.ScopeAgent, nil)},
 		newSettleTestSession(t, "settle"))
-	require.Error(t, err)
+	require.NoError(t, err)
+	assert.Equal(t, ActionOutSettleDone, out["action"])
 }
 
 // TestSettleNode_降级路径 抽取运行时 nil → 降级归档不中断（运行时验证 degraded 标记）
