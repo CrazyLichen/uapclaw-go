@@ -97,12 +97,13 @@ func (s *KBSearchZhipuSuite) TestZhipu真链_sqlite上传后检索命中() {
 	s.ensureVec0ForTestBinary()
 	s.setupZhipuKB("it-zhipu-sqlite-kb", "sqlite")
 
+	// 31.5c 反馈⑥：完整走 WS kb 域分帧上传（kb.doc.upload → file.upload_chunk 分帧 →
+	// kb.file.upload_complete 挂点建任务），不用 import_manual 旁路
 	content := "# 需求模板\n\n本需求模板用于统一团队的需求录入格式。\n\n## 字段说明\n\n需求模板包含背景、目标、验收标准三部分。检索测试应能命中需求模板关键词。\n\n补充段落：知识库文档级切分器支持 auto 自适应策略，默认块大小 512、块重叠 80。\n"
-	rid := s.env.Send("kb.doc.import_manual", map[string]any{
-		"kb_id": "it-zhipu-sqlite-kb", "file_name": "需求模板说明.md", "content": content,
-	}, "", false)
+	uploadID, _ := s.uploadFile("it-zhipu-sqlite-kb", "需求模板说明.md", []byte(content))
+	rid := s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
 	resp := s.env.AwaitUnary(rid)
-	s.Require().True(resp.OK, "import_manual 应成功: %v", resp.Payload)
+	s.Require().True(resp.OK, "upload_complete 应成功: %v", resp.Payload)
 
 	task := s.awaitZhipuStatus("it-zhipu-sqlite-kb", 180*time.Second)
 	s.Require().NotNil(task)
@@ -122,12 +123,12 @@ func (s *KBSearchZhipuSuite) TestZhipu真链_sqlite上传后检索命中() {
 func (s *KBSearchZhipuSuite) TestZhipu真链_chroma上传后检索命中() {
 	s.setupZhipuKB("it-zhipu-chroma-kb", "chroma")
 
+	// 同上：WS 分帧上传全链
 	content := "# 需求模板\n\n知识库检索验证文档：需求模板关键词出现在首行标题与正文中。\n\n补充段落：混合检索结合向量与 BM25 倒排，适合中文关键词召回。\n"
-	rid := s.env.Send("kb.doc.import_manual", map[string]any{
-		"kb_id": "it-zhipu-chroma-kb", "file_name": "需求模板说明.md", "content": content,
-	}, "", false)
+	uploadID, _ := s.uploadFile("it-zhipu-chroma-kb", "需求模板说明.md", []byte(content))
+	rid := s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
 	resp := s.env.AwaitUnary(rid)
-	s.Require().True(resp.OK, "import_manual 应成功: %v", resp.Payload)
+	s.Require().True(resp.OK, "upload_complete 应成功: %v", resp.Payload)
 
 	task := s.awaitZhipuStatus("it-zhipu-chroma-kb", 180*time.Second)
 	s.Require().NotNil(task)
