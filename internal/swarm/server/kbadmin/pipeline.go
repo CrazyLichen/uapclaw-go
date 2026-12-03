@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -214,6 +215,27 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 			}
 		}
 	}
+	// 31.5l 批 B：image_vector chunk 合成（WeKnora indexImageVector 同语义：
+	// Content=caption 优先回退 OCR；扫描页 OCR-only 无 caption → 跳过——
+	// "multimodal embeddings are weakest on dense text"；父块/定位同 caption）
+	vectorChunks := make([]common.TextChunk, 0)
+	for i := range chunks {
+		if st, _ := chunks[i].Metadata["source_type"].(string); st != "image_caption" {
+			continue
+		}
+		if strings.TrimSpace(chunks[i].Text) == "" {
+			continue
+		}
+		vc := chunks[i]
+		vc.ID = chunks[i].ID + "__vec"
+		vc.Metadata = make(map[string]any, len(chunks[i].Metadata)+1)
+		for k, v := range chunks[i].Metadata {
+			vc.Metadata[k] = v
+		}
+		vc.Metadata["source_type"] = "image_vector"
+		vectorChunks = append(vectorChunks, vc)
+	}
+	chunks = append(chunks, vectorChunks...)
 	// 清理装配辅助键（不进向量 metadata）
 	for i := range chunks {
 		delete(chunks[i].Metadata, "_parent_index")

@@ -2,6 +2,7 @@ package indexer
 
 import (
 	"context"
+	"fmt"
 	"os"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -202,6 +203,20 @@ func ComputeChunkEmbeddings(
 				Err(err).
 				Msg("multimodal embedding failed")
 			return err
+		}
+		// 31.5l 批 B：维度闸门（WeKnora indexImageVector 同语义——图片向量必须
+		// 与文本向量同维度同空间，不符则该 chunk 弃用降级为文本嵌入重试）
+		if dims := embedModel.Dimension(); dims > 0 && len(vec) != dims {
+			logger.Warn(logComponent).
+				Str("image_path", imgPath).
+				Int("image_dims", len(vec)).
+				Int("index_dims", dims).
+				Msg("image vector dimension mismatch, falling back to caption text embedding")
+			fallback, ferr := embedModel.EmbedDocuments(ctx, []string{chunk.Text})
+			if ferr != nil || len(fallback) == 0 {
+				return fmt.Errorf("image vector dims %d != index %d 且文本回退失败: %w", len(vec), dims, ferr)
+			}
+			vec = fallback[0]
 		}
 		chunk.Embedding = vec
 	}

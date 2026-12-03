@@ -250,7 +250,46 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		}
 		hits = append(hits, hit)
 	}
-	return hits, nil
+	// 31.5l 批 B：image 证据合并（WeKnora InheritImageEvidence 对齐）——
+	// 同 image_path 的 image_vector 命中与 caption/ocr 命中去重：保留文本命中
+	// （rerank/回答上下文更稳），继承图片证据标记（kb_image_evidence=true）
+	return mergeImageEvidence(hits), nil
+}
+
+// mergeImageEvidence 同 image_path 去重：image_vector 命中被 caption/ocr 命中
+// 吸收（保留方 metadata 标 kb_image_evidence=true 供前端取原图）；无冲突原样。
+func mergeImageEvidence(hits []SearchHit) []SearchHit {
+	isVector := func(h SearchHit) bool {
+		st, _ := h.Metadata["source_type"].(string)
+		return st == "image_vector"
+	}
+	byPath := map[string]int{}
+	kept := make([]SearchHit, 0, len(hits))
+	for _, h := range hits {
+		path, _ := h.Metadata["image_path"].(string)
+		if path != "" {
+			if i, ok := byPath[path]; ok {
+				prevIsVector := isVector(kept[i])
+				// 同图冲突：保留文本命中，吸收 vector 命中的证据
+						if isVector(h) && !prevIsVector {
+					if kept[i].Metadata == nil {
+						kept[i].Metadata = map[string]any{}
+					}
+					kept[i].Metadata["kb_image_evidence"] = true
+					continue
+				}
+				if !isVector(h) && prevIsVector {
+					h.Metadata["kb_image_evidence"] = true
+					kept[i] = h
+					continue
+				}
+			} else {
+				byPath[path] = len(kept)
+			}
+		}
+		kept = append(kept, h)
+	}
+	return kept
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

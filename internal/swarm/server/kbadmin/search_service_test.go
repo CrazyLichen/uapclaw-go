@@ -146,3 +146,24 @@ func TestSearchTest_KB不存在(t *testing.T) {
 	_, err := svc.Test(context.Background(), SearchTestRequest{KBID: "nope", Query: "x", TopK: 3})
 	require.ErrorIs(t, err, ErrKBNotFound)
 }
+
+// TestMergeImageEvidence 同图去重与证据继承（31.5l 批 B，WeKnora
+// InheritImageEvidence 对齐）。
+func TestMergeImageEvidence(t *testing.T) {
+	hits := []SearchHit{
+		{Metadata: map[string]any{"source_type": "image_vector", "image_path": "/a/img.png"}},
+		{Text: "描述", Metadata: map[string]any{"source_type": "image_caption", "image_path": "/a/img.png"}},
+		{Text: "普通命中"},
+		{Text: "另一图描述", Metadata: map[string]any{"source_type": "image_caption", "image_path": "/b/img.png"}},
+	}
+	got := mergeImageEvidence(hits)
+	if len(got) != 3 {
+		t.Fatalf("去重后应 3 条，实际 %d", len(got))
+	}
+	if got[0].Metadata["source_type"] != "image_caption" || got[0].Metadata["kb_image_evidence"] != true {
+		t.Fatalf("同图冲突应保留文本命中并继承证据: %+v", got[0])
+	}
+	if got[1].Text != "普通命中" {
+		t.Fatalf("普通命中不应被吸收: %+v", got[1])
+	}
+}

@@ -323,9 +323,20 @@ func buildEmbedModel(cfg KBConfig) (fembedding.BaseEmbedding, error) {
 	if emb.ModelName == "" || emb.BaseURL == "" || emb.APIKey == "" {
 		return nil, fmt.Errorf("embedding 配置缺失：KB config 与 config.yaml embed 段均未配置（model/base_url/api_key）")
 	}
-	return rembedding.NewOpenAIEmbedding(rembedding.EmbeddingConfig{
+	embCfg := rembedding.EmbeddingConfig{
 		ModelName: emb.ModelName,
 		BaseURL:   emb.BaseURL,
 		APIKey:    emb.APIKey,
-	}), nil
+	}
+	// 31.5l 批 B：多模态 embedding 分派（image_vector 图搜图）——vllm/dashscope
+	// 客户端实现 MultimodalEmbedder（EmbedMultimodal 图片输入）；openai 客户端
+	// 刻意不实现（13.4 M-29 能力探测语义），image chunk 自动降级 caption 文本向量
+	switch emb.Provider {
+	case "vllm":
+		return rembedding.NewVLLMEmbedding(rembedding.NewOpenAIEmbedding(embCfg)), nil
+	case "dashscope":
+		return rembedding.NewDashscopeEmbedding(embCfg), nil
+	default:
+		return rembedding.NewOpenAIEmbedding(embCfg), nil
+	}
 }
