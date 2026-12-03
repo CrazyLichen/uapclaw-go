@@ -54,3 +54,28 @@ func TestResolveRerankEnabled(t *testing.T) {
 		t.Fatal("全空应不启用")
 	}
 }
+
+// TestResolveVectorThreshold_向量路默认不启用（31.5i 用户拍板：bm25 阈值/向量
+// topK/rerank 阈值；向量阈值仅显式配置生效，兼容 score_threshold 链保留）。
+func TestResolveVectorThreshold_向量路默认不启用(t *testing.T) {
+	cfg := ParseKBConfig("")
+	if cfg.Retrieval.resolveVectorThreshold() != nil {
+		t.Fatalf("未配置时向量阈值应为 nil: %v", *cfg.Retrieval.resolveVectorThreshold())
+	}
+	if cfg.Retrieval.KeywordThreshold == nil || *cfg.Retrieval.KeywordThreshold != 0.3 {
+		t.Fatalf("keyword_threshold 默认 0.3: %v", cfg.Retrieval.KeywordThreshold)
+	}
+	if cfg.Retrieval.RerankThreshold == nil || *cfg.Retrieval.RerankThreshold != 0.3 {
+		t.Fatalf("rerank_threshold 默认 0.3: %v", cfg.Retrieval.RerankThreshold)
+	}
+	// 显式 vector_threshold 生效（含 0=关闭）
+	cfg2 := ParseKBConfig(`{"retrieval":{"vector_threshold":0.5}}`)
+	if cfg2.Retrieval.resolveVectorThreshold() == nil || *cfg2.Retrieval.resolveVectorThreshold() != 0.5 {
+		t.Fatalf("显式向量阈值应生效: %v", cfg2.Retrieval.resolveVectorThreshold())
+	}
+	// 兼容链：旧 score_threshold → 向量阈值
+	cfg3 := ParseKBConfig(`{"retrieval":{"score_threshold":0.4}}`)
+	if cfg3.Retrieval.resolveVectorThreshold() == nil || *cfg3.Retrieval.resolveVectorThreshold() != 0.4 {
+		t.Fatalf("兼容 score_threshold 应生效: %v", cfg3.Retrieval.resolveVectorThreshold())
+	}
+}

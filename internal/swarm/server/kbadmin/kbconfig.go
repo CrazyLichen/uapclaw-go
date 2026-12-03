@@ -29,9 +29,9 @@ const (
 	// defaultRetrievalTopK 默认召回量（31.5h 对齐 WeKnora embedding_top_k=30：
 	// 大召回粗筛 + rerank 精排兜底，替代小召回高阈值）
 	defaultRetrievalTopK = 30
-	// 默认三层阈值（31.5h 对齐 WeKnora：vector_threshold 0.2 / keyword_threshold
-	// 0.3 / rerank_threshold 0.3——召回层低阈值粗筛，rerank 层精度闸门）
-	defaultVectorThreshold  = 0.2
+	// 默认三层阈值（31.5h→31.5i 用户拍板口径：向量路只 topK 不设阈值——
+	// BM25/余弦粗筛误杀风险归零；keyword_threshold 0.3 / rerank_threshold 0.3
+	// 保留默认。三项均可配置，用于控制不同检索方式的过滤强度）
 	defaultKeywordThreshold = 0.3
 	defaultRerankThreshold  = 0.3
 )
@@ -98,7 +98,8 @@ type RetrievalDefaults struct {
 	// 映射为 VectorThreshold（其语义本就是 hybrid 向量腿余弦阈值），新配置
 	// 建议直接用 retrieval.vector_threshold
 	ScoreThreshold *float64 `json:"score_threshold"`
-	// VectorThreshold 向量腿余弦阈值（nil = 默认 0.2，WeKnora 对齐）
+	// VectorThreshold 向量腿余弦阈值（nil = 不启用，向量路只 topK——31.5i
+	// 用户拍板：向量靠大召回 + rerank 精排兜底；需要粗筛的库可显式配置）
 	VectorThreshold *float64 `json:"vector_threshold"`
 	// KeywordThreshold 关键词腿阈值（-bm25 归一分，nil = 默认 0.3，WeKnora 对齐）
 	KeywordThreshold *float64 `json:"keyword_threshold"`
@@ -171,7 +172,8 @@ func boolPtr(v bool) *bool { return &v }
 func floatPtr(v float64) *float64 { return &v }
 
 // resolveVectorThreshold 生效向量腿阈值：显式 vector_threshold > 兼容
-// score_threshold > 默认 0.2（nil 返回 nil 表示不限制）
+// score_threshold；都未配 → nil（不启用——31.5i：向量路只 topK，靠 rerank
+// 精排兜底，BM25 路仍按 keyword_threshold 粗筛）
 func (r RetrievalDefaults) resolveVectorThreshold() *float64 {
 	switch {
 	case r.VectorThreshold != nil:
@@ -179,7 +181,7 @@ func (r RetrievalDefaults) resolveVectorThreshold() *float64 {
 	case r.ScoreThreshold != nil:
 		return r.ScoreThreshold
 	default:
-		return floatPtr(defaultVectorThreshold)
+		return nil
 	}
 }
 
@@ -204,7 +206,6 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 		Enhance: EnhanceConfig{Enabled: true, QuestionCount: defaultQuestionCount},
 		Retrieval: RetrievalDefaults{IndexType: defaultRetrievalIndexType,
 			UseGeneratedQuestions: boolPtr(true),
-			VectorThreshold:       floatPtr(defaultVectorThreshold),
 			KeywordThreshold:      floatPtr(defaultKeywordThreshold),
 			RerankThreshold:       floatPtr(defaultRerankThreshold)},
 	}
