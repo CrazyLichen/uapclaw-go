@@ -191,10 +191,11 @@ func TestIntentNode_ResumeReady(t *testing.T) {
 	if err != nil {
 		t.Fatalf("恢复就绪不应报错: %v", err)
 	}
-	if res["ready"] != true {
-		t.Fatalf("应就绪: %v", res)
-	}
+	// 31.5b 决议 6：ready 键删除——就绪实证=组件归属（diagnosis_state 消费）
 	st := res["diagnosis_state"].(*diagstate.DiagnosisState)
+	if st.Features.Component == "" {
+		t.Fatalf("应就绪（组件归属非空）: %+v", st)
+	}
 	if st.Features.Component != "推送服务" {
 		t.Fatalf("组件归属: %+v", st)
 	}
@@ -216,8 +217,9 @@ func TestIntentNode_RoundLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("超限放行不应报错/挂起: %v", err)
 	}
-	if res["ready"] != false {
-		t.Fatalf("超限应放行未就绪: %v", res)
+	// 31.5b 决议 6：ready 键删除——未就绪实证=组件为空
+	if st := res["diagnosis_state"].(*diagstate.DiagnosisState); st.Features.Component != "" {
+		t.Fatalf("超限放行应未归属组件: %+v", st)
 	}
 	st := res["diagnosis_state"].(*diagstate.DiagnosisState)
 	// 31.8 决议 12：State 不携带 QueryText——超限放行路径同样不合成（kbsearch 现拼）
@@ -381,10 +383,11 @@ func TestIntentNode_FullPipeline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("恢复不应报错: %v", err)
 	}
-	if res["ready"] != true {
-		t.Fatalf("漏斗②命中应就绪: %v", res)
-	}
+	// 31.5b 决议 6：ready 键删除——就绪实证=组件归属
 	final := res["diagnosis_state"].(*diagstate.DiagnosisState)
+	if final.Features.Component == "" {
+		t.Fatalf("漏斗②命中应就绪: %+v", final)
+	}
 	if final.Features.Component != "推送服务" {
 		t.Fatalf("组件: %+v", final)
 	}
@@ -436,9 +439,7 @@ func TestIntentNode_ResumeWithMapAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("map 形态恢复不应报错: %v", err)
 	}
-	if res["ready"] != true {
-		t.Fatalf("点卡 map 恢复应就绪: %v", res)
-	}
+	// 31.5b 决议 6：ready 键删除——就绪实证=组件归属
 	if st := res["diagnosis_state"].(*diagstate.DiagnosisState); st.Features.Component != "推送服务" {
 		t.Fatalf("组件归属: %+v", st)
 	}
@@ -464,10 +465,11 @@ func TestIntentNode_ResumeFunnel2CrossValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("恢复不应报错: %v", err)
 	}
-	if res["ready"] != true {
-		t.Fatalf("②③交叉采信后应就绪: %v", res)
-	}
+	// 31.5b 决议 6：ready 键删除——就绪实证=组件归属
 	final := res["diagnosis_state"].(*diagstate.DiagnosisState)
+	if final.Features.Component == "" {
+		t.Fatalf("②③交叉采信后应就绪: %+v", final)
+	}
 	if final.Features.Component != "推送服务" {
 		t.Fatalf("组件归属: %+v", final.Features)
 	}

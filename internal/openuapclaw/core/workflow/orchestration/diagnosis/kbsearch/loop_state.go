@@ -30,6 +30,10 @@ type kbsearchLoopState struct {
 	// ProposedDigest 已提出结论记录（confirm 退回重入感知键——首跑为空，
 	// 有记录即退回重跑；31.8 决议 14：ConfirmAnswer 撤出共享 state）
 	ProposedDigest bool `json:"proposed_digest,omitempty"`
+	// SentRootCauses 已发过排查步骤卡的根因（31.5b 决议 1：逐根因确认循环防重）
+	SentRootCauses []string `json:"sent_root_causes,omitempty"`
+	// SentSymptoms 已弹过的表象选项（31.5b 决议 1：表象选择卡防重弹）
+	SentSymptoms []string `json:"sent_symptoms,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
