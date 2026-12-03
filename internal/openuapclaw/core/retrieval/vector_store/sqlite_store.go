@@ -415,9 +415,22 @@ func (s *SQLiteVectorStore) ensureFTSTable(ctx context.Context) error {
 }
 
 // ensureVecTable 建 vec0 虚拟表（惰性：首条带向量写入时按实际维度建）+ rowid 映射表。
+// 31.5c 反馈⑧修复：DDL 必须携带 distance_metric——vec0 默认 l2，而 Search 分数
+// 按 config.DistanceMetric 换算（cosine → ConvertCosineDistance），漏传会导致
+// cosine 库分数全错（L2 距离 ≈2 被换算成 ≈0 的相似度），score_threshold 一旦
+// 配置即全军过滤（线上"检索不到结果"根因）。排序不受影响（归一化向量 L2 序
+// = 余弦序），故历史表仅分数失真；checkVectorFieldLocked 检出旧表自动重建。
 func (s *SQLiteVectorStore) ensureVecTable(ctx context.Context, dims int) error {
-	ddl := fmt.Sprintf("CREATE VIRTUAL TABLE IF NOT EXISTS \"%s_vec\" USING vec0(embedding float[%d])",
-		s.collectionName, dims)
+	// 旧表重建守卫：IF NOT EXISTS 不会修正历史 l2 表，写入路径同样需要检出
+	if err := s.checkVectorFieldLocked(); err != nil {
+		return err
+	}
+	metricOpt := ""
+	if s.distanceMetric == "cosine" {
+		metricOpt = " distance_metric=cosine"
+	}
+	ddl := fmt.Sprintf("CREATE VIRTUAL TABLE IF NOT EXISTS \"%s_vec\" USING vec0(embedding float[%d]%s)",
+		s.collectionName, dims, metricOpt)
 	if _, err := s.conn.ExecContext(ctx, ddl); err != nil {
 		return exception.BuildError(
 			exception.StatusRetrievalVectorStoreProviderInvalid,
@@ -440,6 +453,9 @@ func (s *SQLiteVectorStore) ensureVecTable(ctx context.Context, dims int) error 
 }
 
 // checkVectorFieldLocked CheckVectorField 的锁内实现。
+// 31.5c 反馈⑧连带修复：检出历史 vec 表（无 distance_metric 声明，即旧 DDL 建
+// 的 l2 表）与当前 metric 不符 → drop 重建 vec 映射表（vec 数据为派生数据，
+// 重建后由 reparse 重嵌；chunks/FTS 台账不受影响），否则旧表分数换算恒错。
 func (s *SQLiteVectorStore) checkVectorFieldLocked() error {
 	if !s.vecAvailable {
 		return nil
@@ -451,7 +467,26 @@ func (s *SQLiteVectorStore) checkVectorFieldLocked() error {
 	if err == sql.ErrNoRows {
 		return nil // 表未建：惰性建表前无实际配置可校验
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	hasCosine := strings.Contains(vecSQL, "distance_metric=cosine")
+	// l2 表 + 当前期望 cosine → 旧 DDL 遗留，drop 重建（下次带向量写入时按新 DDL 建）
+	if s.distanceMetric == "cosine" && !hasCosine {
+		logger.Warn(sqliteLogComponent).
+			Str("collection_name", s.collectionName).
+			Msg("sqlite store: 历史 vec 表缺 distance_metric=cosine（旧 DDL），drop 重建——请对受影响文档发起重解析以重嵌入")
+		if _, err := s.conn.ExecContext(context.Background(),
+			fmt.Sprintf("DROP TABLE IF EXISTS \"%s_vec\"", s.collectionName)); err != nil {
+			return err
+		}
+		if _, err := s.conn.ExecContext(context.Background(),
+			fmt.Sprintf("DROP TABLE IF EXISTS \"%s_vec_map\"", s.collectionName)); err != nil {
+			return err
+		}
+		s.dims = 0
+	}
+	return nil
 }
 
 // addLocked Add 的锁内实现（三表写入：chunks UPSERT + FTS 先删后插 + vec0 有向量才写）。

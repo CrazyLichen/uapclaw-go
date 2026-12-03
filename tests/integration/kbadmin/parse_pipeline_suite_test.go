@@ -14,10 +14,10 @@ package kbadmin
 
 import (
 	"encoding/json"
-	"os"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -467,6 +467,9 @@ func (s *KBParsePipelineSuite) ensureVec0ForTestBinary() {
 	exe, err := os.Executable()
 	s.Require().NoError(err)
 	dst := filepath.Join(filepath.Dir(exe), rel)
+	if _, err := os.Stat(dst); err == nil {
+		return // 已就位：覆写会改写进程内已 dlopen 的同一 inode 页 → 随机 SIGSEGV
+	}
 	s.Require().NoError(os.MkdirAll(filepath.Dir(dst), 0o755))
 	data, err := os.ReadFile(src)
 	s.Require().NoError(err)

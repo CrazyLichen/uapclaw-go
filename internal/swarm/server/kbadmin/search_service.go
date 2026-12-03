@@ -147,6 +147,9 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			m := merged[i]
 			seed := hitSeed{text: m.Text, score: m.Score, metadata: m.Metadata, kbIDs: m.KbIDs, sourceKB: req.KBID}
 			seed.docID = metaStr(m.Metadata, "doc_id")
+			if seed.docID == "" {
+				seed.docID = metaStr(m.Metadata, "document_id") // 13.x MergeChunkMetadata 键名（31.5c 反馈：file_name 恒空根因）
+			}
 			seed.chunkID = metaStr(m.Metadata, "chunk_id")
 			if seed.chunkID == "" {
 				seed.chunkID = metaStr(m.Metadata, "chunk_id_field")
@@ -167,6 +170,9 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			docID := r.DocID
 			if docID == "" {
 				docID = metaStr(r.Metadata, "doc_id")
+			}
+			if docID == "" {
+				docID = metaStr(r.Metadata, "document_id") // 13.x MergeChunkMetadata 键名（31.5c 反馈：file_name 恒空根因）
 			}
 			seeds = append(seeds, hitSeed{text: r.Text, score: r.Score, docID: docID,
 				chunkID: chunkID, metadata: r.Metadata, sourceKB: req.KBID})

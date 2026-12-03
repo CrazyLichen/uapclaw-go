@@ -331,7 +331,19 @@ func (f *RetrievalKBFactory) CreateIndexer(_ context.Context, kbID string) (inde
 		idx = indexer.NewChromaBleveIndexer(inner)
 	case "sqlite":
 		vsConfig.StoreProvider = common.StoreTypeSqlite
-		idx, err = indexer.NewSQLiteIndexer(vsConfig, filepath.Join(f.dataDir, kbID, "kbvector.db"))
+		// 31.5c 反馈⑧修复：vec0 扩展 KNN 只对写入连接可见（跨连接 knn 恒 0 行
+		// → 检索链 BM25 兜底、分数全错）——入库/检索共享 factory 登记的同一
+		// store 实例（chroma 单实例拍板同款）；未登记（域重建后 reparse）才新建
+		if inner, ok := f.stores[kbID].(*vs.SQLiteVectorStore); ok && inner != nil {
+			idx = indexer.NewSQLiteIndexerWithStore(vsConfig, inner)
+		} else {
+			idx, err = indexer.NewSQLiteIndexer(vsConfig, filepath.Join(f.dataDir, kbID, "kbvector.db"))
+			if err == nil {
+				if si, ok := idx.(*indexer.SQLiteIndexer); ok {
+					f.stores[kbID] = si.Store()
+				}
+			}
+		}
 	case "milvus":
 		vsConfig.StoreProvider = common.StoreTypeMilvus
 		idx, err = indexer.NewMilvusIndexer(vsConfig, cfg.Store.MilvusURI, cfg.Store.MilvusToken)
