@@ -8,7 +8,7 @@ export default defineConfig({
     environment: 'jsdom',
     globals: false,
     setupFiles: ['tests/render/setup.ts'],
-    include: ['tests/render/**/*.test.tsx'],
+    include: ['tests/render/**/*.test.tsx', 'tests/sourceLocate/**/*.test.ts'],
     css: false,
   },
 });

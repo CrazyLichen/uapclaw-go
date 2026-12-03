@@ -102,10 +102,11 @@ func (p *PptParser) ParseContent(ctx context.Context, filePath string, llmClient
 	return content, nil
 }
 
-// Parse 解析文档并注入 char_range sidecar（30.3 覆写点；txt/md 同款）。
+// Parse 解析文档并注入 slide sidecar（31.5f：幻灯片序号+全文区间，对齐 WeKnora
+// slide 锚；char_range 保留兜底）。
 func (p *PptParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
 	o := NewParseOptions(opts...)
-	content, _, err := parsePptx(doc)
+	content, slides, err := parsePptx(doc)
 	if err != nil {
 		logger.Error(logComponent).
 			Str("file_path", doc).
@@ -120,7 +121,7 @@ func (p *PptParser) Parse(ctx context.Context, doc string, opts ...ParseOption) 
 		ID:         o.DocID,
 		Text:       content,
 		Metadata:   map[string]any{},
-		SourceMaps: &sourceloc.SourceMaps{CharRange: true},
+		SourceMaps: &sourceloc.SourceMaps{Slides: slides, CharRange: true},
 	}}, nil
 }
 
@@ -137,7 +138,9 @@ func init() {
 // parsePptx PPTX 解析主体（非导出，便于单测直接驱动）：
 // zip 展开 → 幻灯片按序号排序 → 逐形状提取（标题→# / secTitle→## / 正文段落
 // lvl 缩进列表）→ "\n\n" 连接幻灯片块 → "\n".join 行。
-func parsePptx(filePath string) (string, []sourceloc.ParagraphMap, error) {
+// parsePptx 解析 pptx：拼装 markdown 全文 + 逐页 SlideMap（31.5f：记录每页
+// 在全文中的字符区间，供 chunk 区间求交产出 slide 定位）。
+func parsePptx(filePath string) (string, []sourceloc.SlideMap, error) {
 	zr, err := zip.OpenReader(filePath)
 	if err != nil {
 		return "", nil, fmt.Errorf("open pptx zip: %w", err)
@@ -149,25 +152,28 @@ func parsePptx(filePath string) (string, []sourceloc.ParagraphMap, error) {
 		n int
 		f *zip.File
 	}
-	slides := make([]slideFile, 0)
+	slideFiles := make([]slideFile, 0)
 	for _, f := range zr.File {
 		if m := slideFileRe.FindStringSubmatch(f.Name); m != nil {
 			n := 0
 			for _, ch := range m[1] {
 				n = n*10 + int(ch-'0')
 			}
-			slides = append(slides, slideFile{n: n, f: f})
+			slideFiles = append(slideFiles, slideFile{n: n, f: f})
 		}
 	}
-	if len(slides) == 0 {
+	if len(slideFiles) == 0 {
 		return "", nil, fmt.Errorf("no slides found in %s", filepath.Base(filePath))
 	}
-	sort.Slice(slides, func(i, j int) bool { return slides[i].n < slides[j].n })
+	sort.Slice(slideFiles, func(i, j int) bool { return slideFiles[i].n < slideFiles[j].n })
 
 	lines := make([]string, 0, 64)
-	for si, sf := range slides {
-		if si > 0 {
+	// lineSlide 每行归属的幻灯片序号（0=分隔空行，不归属任何页）
+	lineSlide := make([]int, 0, 64)
+	for _, sf := range slideFiles {
+		if len(lines) > 0 {
 			lines = append(lines, "") // 幻灯片之间空行分隔（markdown 块语义）
+			lineSlide = append(lineSlide, 0)
 		}
 		rc, err := sf.f.Open()
 		if err != nil {
@@ -190,24 +196,54 @@ func parsePptx(filePath string) (string, []sourceloc.ParagraphMap, error) {
 				if text == "" {
 					continue
 				}
+				var line string
 				switch {
 				case phType == "title" || phType == "ctrtitle":
-					lines = append(lines, "# "+text)
+					line = "# " + text
 				case phType == "sectitle":
-					lines = append(lines, "## "+text)
+					line = "## " + text
 				default:
 					// 正文段落：大纲缩进级别 → 列表标记（lvl 0 原样，更深缩进层级）
 					if para.PPr.Lvl > 0 {
-						lines = append(lines, strings.Repeat("  ", para.PPr.Lvl)+"- "+text)
+						line = strings.Repeat("  ", para.PPr.Lvl) + "- " + text
 					} else {
-						lines = append(lines, text)
+						line = text
 					}
 				}
+				lines = append(lines, line)
+				lineSlide = append(lineSlide, sf.n)
 			}
 		}
 	}
+	// 后向游标按行归页：每页字符区间 = 该页首行起点 → 末行终点（行以 \n 连接）
+	content := strings.Join(lines, "\n")
+	slideMaps := make([]sourceloc.SlideMap, 0, len(slideFiles))
+	pos := 0
+	type span struct{ start, end int }
+	spans := map[int]span{}
+	for i, line := range lines {
+		start, end := pos, pos+len(line)
+		pos = end + 1 // "\n" 连接符
+		if n := lineSlide[i]; n > 0 {
+			if s, ok := spans[n]; ok {
+				s.end = end
+				spans[n] = s
+			} else {
+				spans[n] = span{start: start, end: end}
+			}
+		}
+	}
+	for _, sf := range slideFiles {
+		s := spans[sf.n]
+		slideMaps = append(slideMaps, sourceloc.SlideMap{
+			Slide:     sf.n,
+			Text:      content[s.start:s.end],
+			CharStart: s.start,
+			CharEnd:   s.end,
+		})
+	}
 	logger.Info(logComponent).
-		Int("slide_count", len(slides)).
+		Int("slide_count", len(slideFiles)).
 		Msg("pptx parsing completed")
-	return strings.Join(lines, "\n"), nil, nil
+	return content, slideMaps, nil
 }

@@ -55,11 +55,15 @@ func SplitDocText(docs []reranker.Document, cfg ChunkerConfig) []common.TextChun
 		if st, _ := doc.Metadata["source_type"].(string); st == "row" || st == "column" {
 			cursor := 0
 			var locs []sourceloc.SourceLocator
-			if start, end, ok := chunker.ChunkRange(docText, docText, &cursor); ok {
-				locs = chunker.MapChunkLocators(docText, start, end, sm)
+			if start, end, ok := ChunkRange(docText, docText, &cursor); ok {
+				locs = MapChunkLocators(docText, start, end, sm)
 				if sm != nil && sm.CharRange {
-					locs = append(locs, chunker.MapCharRangeLocator(start, end, docText))
+					locs = append(locs, MapCharRangeLocator(start, end, docText))
 				}
+			}
+			// 31.5f：Excel 行/列 chunk 合成 sheet 定位（metadata → sheet+row 锚）
+			if sheetLoc, ok := SynthesizeSheetLocator(doc.Metadata); ok {
+				locs = append(locs, sheetLoc)
 			}
 			chunks = append(chunks, newWeknoraChunk(doc.Text, doc, 0, 1, locs...))
 			continue
@@ -72,10 +76,10 @@ func SplitDocText(docs []reranker.Document, cfg ChunkerConfig) []common.TextChun
 		for i, c := range subs {
 			cursor := 0
 			var locs []sourceloc.SourceLocator
-			if start, end, ok := chunker.ChunkRange(docText, c.Content, &cursor); ok {
-				locs = chunker.MapChunkLocators(docText, start, end, sm)
+			if start, end, ok := ChunkRange(docText, c.Content, &cursor); ok {
+				locs = MapChunkLocators(docText, start, end, sm)
 				if sm != nil && sm.CharRange {
-					locs = append(locs, chunker.MapCharRangeLocator(start, end, c.Content))
+					locs = append(locs, MapCharRangeLocator(start, end, c.Content))
 				}
 			} else if sm != nil {
 				logger.Warn(logComponent).Msg("chunk_locator_miss (weknora split)")

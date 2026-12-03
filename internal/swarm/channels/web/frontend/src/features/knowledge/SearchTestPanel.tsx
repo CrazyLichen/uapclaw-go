@@ -9,7 +9,9 @@ import { FilePreviewPanel } from '../../components/ui';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBChunkItem, KBSearchHit } from './api/kbAdminApi';
 import { ChunkDetailModal } from './ChunkDetailModal';
+import { DocLocateView } from './DocLocateView';
 import { parseLocators, describeLocators } from './locatorsPresentation';
+import { getDocBlobUrl } from './docDownload';
 
 // SearchTestPanelProps 面板入参
 interface SearchTestPanelProps {
@@ -32,6 +34,8 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [openChunk, setOpenChunk] = useState<KBChunkItem | null>(null);
   // 31.5d：命中详情弹层标题用来源文件名（KBChunkItem 无 file_name，随命中暂存）
   const [openChunkFileName, setOpenChunkFileName] = useState('');
+  // 31.5f：命中卡片点击 → 统一原文定位查看器（方案A）；片段详情经查看器头部按钮
+  const [locate, setLocate] = useState<{ fileName: string; blobUrl: string; hit: KBSearchHit; docId: string } | null>(null);
 
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
@@ -57,10 +61,22 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
     }
   }, [kbId, query, topK, scoreThreshold, useGeneratedQuestions, rerankOn, rerank]);
 
-  // handleOpenChunk 检索命中 → chunk 详情弹层（kb.chunk.list 全量过滤实现）
-  const handleOpenChunk = useCallback(async (hit: KBSearchHit) => {
-    if (!hit.doc_id || !hit.chunk_id) return;
+  // handleOpenLocate 检索命中 → 原文定位查看器（31.5f 方案A：doc blob + DocLocateView）
+  const handleOpenLocate = useCallback(async (hit: KBSearchHit) => {
+    if (!hit.doc_id) return;
     setOpenChunkFileName(hit.file_name ?? '');
+    try {
+      const doc = await kbAdminApi.getDoc(hit.doc_id);
+      const url = await getDocBlobUrl(doc.final_path ?? '');
+      setLocate({ fileName: doc.file_name, blobUrl: url, hit, docId: hit.doc_id });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [kbId]);
+
+  // handleOpenChunkFromViewer 定位查看器「片段详情」入口（kb.chunk.list 全量过滤）
+  const handleOpenChunkFromViewer = useCallback(async (hit: KBSearchHit) => {
+    if (!hit.doc_id || !hit.chunk_id) return;
     try {
       const chunk = await kbAdminApi.getChunk(kbId, hit.doc_id, hit.chunk_id);
       if (chunk) setOpenChunk(chunk);
@@ -143,7 +159,7 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                     key={`${hit.chunk_id}-${i}`} type="button"
                     className="search-hit mb-2 flex w-full flex-col gap-1 rounded border p-2 text-left"
                     data-testid={`search-hit-${i}`}
-                    onClick={() => void handleOpenChunk(hit)}
+                    onClick={() => void handleOpenLocate(hit)}
                   >
                     <div className="search-hit__meta flex flex-wrap items-center gap-2 text-xs">
                       <span className="font-medium text-text" data-testid={`search-hit-rank-${i}`}>#{i + 1}</span>
@@ -193,6 +209,17 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
           </div>
         }
       />
+      {locate && (
+        <DocLocateView
+          blobUrl={locate.blobUrl}
+          fileName={locate.fileName}
+          locators={parseLocators(locate.hit.locators)}
+          scope={locate.hit.text}
+          sentence={query}
+          onOpenDetail={() => void handleOpenChunkFromViewer(locate.hit)}
+          onClose={() => setLocate(null)}
+        />
+      )}
       {openChunk && (
         <ChunkDetailModal
           chunk={openChunk}

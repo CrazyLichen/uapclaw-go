@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { findTextRange, highlightRanges, scrollRectIntoContainer } from '../../utils/sourceLocate/sourceLocatorDom';
 
 type DocxPreviewState = 'loading' | 'ready' | 'error';
 
 const DOCX_PAGE_CLASS = 'docx-artifact-page';
 
-export function DocxPreview({ url, title }: { url: string; title: string }) {
+export function DocxPreview({ url, title, locateQuotes }: { url: string; title: string; locateQuotes?: string[] }) {
+  // locateCleanup 引用高亮清理（quote 命中 → CSS Highlight/降级 <mark> + 滚动）
+  const locateCleanupRef = useRef<(() => void) | null>(null);
   const { t } = useTranslation();
   const bodyRef = useRef<HTMLDivElement>(null);
   const styleRef = useRef<HTMLDivElement>(null);
@@ -95,6 +98,27 @@ export function DocxPreview({ url, title }: { url: string; title: string }) {
       styleHost.replaceChildren();
     };
   }, [url]);
+
+  // 31.5f：原文定位——渲染完成后按 locateQuotes 归一化匹配段落 DOM，
+  // 高亮 + 滚动（WeKnora sourceLocatorDom 同款）
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || state !== 'ready' || !locateQuotes?.length) return;
+    locateCleanupRef.current?.();
+    locateCleanupRef.current = null;
+    let range: Range | null = null;
+    for (const quote of locateQuotes) {
+      range = findTextRange(body, quote);
+      if (range) break;
+    }
+    if (!range) return;
+    locateCleanupRef.current = highlightRanges([range]);
+    scrollRectIntoContainer(body, range.getBoundingClientRect());
+    return () => {
+      locateCleanupRef.current?.();
+      locateCleanupRef.current = null;
+    };
+  }, [state, locateQuotes]);
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col" aria-label={title} data-testid="artifact-docx-preview">

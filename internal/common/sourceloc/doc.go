@@ -3,5 +3,5 @@
 // 文件目录：
 //
 //	sourceloc/
-//	└── sourceloc.go # BBox/PageWord/PageImage/PageMap/ParagraphMap/SourceMaps/SourceLocator 类型 + LocatorType 常量
+//	└── sourceloc.go # BBox/PageWord/PageImage/PageMap/ParagraphMap/SlideMap/SourceMaps/SourceLocator 类型 + LocatorType 常量
 package sourceloc

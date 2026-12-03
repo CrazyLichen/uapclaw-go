@@ -23,6 +23,10 @@ const (
 	LocatorTypeParagraph = "paragraph"
 	// LocatorTypeCharRange 字符区间锚（txt/md）
 	LocatorTypeCharRange = "char_range"
+	// LocatorTypeSlide pptx 幻灯片页锚（31.5f：对齐 WeKnora SourceLocatorSlide）
+	LocatorTypeSlide = "slide"
+	// LocatorTypeSheet xlsx/csv 工作表行区间锚（31.5f：对齐 WeKnora SourceLocatorSheet）
+	LocatorTypeSheet = "sheet"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -83,14 +87,27 @@ type ParagraphMap struct {
 	Text string
 }
 
+// SlideMap pptx 幻灯片映射 sidecar 元素（31.5f 新增：slide 序号 + 全文区间）
+type SlideMap struct {
+	// Slide 幻灯片序号（1 起，演示顺序）
+	Slide int
+	// Text 该页拼装文本
+	Text string
+	// CharStart/CharEnd 该页在拼装全文中的字符区间（半开；chunk 区间求交用）
+	CharStart int
+	CharEnd   int
+}
+
 // SourceMaps 解析产物 sidecar 载体（Document.SourceMaps 字段类型）。
-// 三格式互斥：pdf 填 Pages、docx 填 Paragraphs、txt/md 置 CharRange；
-// 其余格式为 nil（无定位）。
+// 格式互斥：pdf 填 Pages、docx 填 Paragraphs、pptx 填 Slides、txt/md 置
+// CharRange；其余格式为 nil（无定位）。
 type SourceMaps struct {
 	// Pages pdf 页-词映射（nil=非 pdf 或无坐标）
 	Pages []PageMap
 	// Paragraphs docx 段落映射（nil=非 docx）
 	Paragraphs []ParagraphMap
+	// Slides pptx 幻灯片映射（nil=非 pptx）
+	Slides []SlideMap
 	// CharRange txt/md char_range 标记（chunk 全文区间即原文区间）
 	CharRange bool
 }
@@ -108,6 +125,13 @@ type SourceLocator struct {
 	// CharStart/CharEnd txt/md 全文字符区间（半开）
 	CharStart int `json:"char_start,omitempty"`
 	CharEnd   int `json:"char_end,omitempty"`
+	// Slide pptx 幻灯片序号（1 起；31.5f 对齐 WeKnora slide 锚）
+	Slide int `json:"slide,omitempty"`
+	// Sheet xlsx/csv 工作表名（31.5f 对齐 WeKnora sheet 锚）
+	Sheet string `json:"sheet,omitempty"`
+	// RowStart/RowEnd 表格行区间（1 起，与电子表格应用展示行号一致）
+	RowStart int `json:"row_start,omitempty"`
+	RowEnd   int `json:"row_end,omitempty"`
 	// Quote 引用原文（WeKnora 同款：前端高亮时页内定位句子）
 	Quote string `json:"quote,omitempty"`
 }

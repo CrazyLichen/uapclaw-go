@@ -40,12 +40,15 @@ export function PresentationPreview({
   url,
   title,
   size,
+  locateSlide,
   onStructureInvalidChange,
 }: {
   artifactId: string;
   url: string;
   title: string;
   size?: number;
+  // locateSlide 定位页（1 起；31.5f：原文定位 slide 锚跳页）
+  locateSlide?: number;
   onStructureInvalidChange?: (artifactId: string, invalid: boolean) => void;
 }) {
   const { t } = useTranslation();
@@ -141,7 +144,7 @@ export function PresentationPreview({
         <PreviewMessage danger>{t('artifacts.presentationPreviewFailed')}</PreviewMessage>
       </div>
     );
-  return <PresentationViewer presentation={presentation} title={title} />;
+  return <PresentationViewer presentation={presentation} title={title} locateSlide={locateSlide} />;
 }
 
 async function readLimitedResponse(response: Response): Promise<ArrayBuffer> {
@@ -168,10 +171,19 @@ async function readLimitedResponse(response: Response): Promise<ArrayBuffer> {
   return result.buffer;
 }
 
-function PresentationViewer({ presentation, title }: { presentation: PresentationData; title: string }) {
+function PresentationViewer({ presentation, title, locateSlide }: { presentation: PresentationData; title: string; locateSlide?: number }) {
   const { t } = useTranslation();
   const [slideIndex, setSlideIndex] = useState(0);
   const canvasRef = useRef<HTMLDivElement>(null);
+  // 31.5f：原文定位 slide 锚 → 跳页（presentation 就绪后一次生效）
+  const locateAppliedRef = useRef(false);
+  useEffect(() => {
+    if (locateAppliedRef.current || !locateSlide || locateSlide < 1) return;
+    if (locateSlide <= presentation.slides.length) {
+      locateAppliedRef.current = true;
+      setSlideIndex(locateSlide - 1);
+    }
+  }, [presentation, locateSlide]);
   const thumbnailListRef = useRef<HTMLDivElement>(null);
   const thumbnailListId = useId();
   const [thumbnailScrollState, setThumbnailScrollState] = useState({ isOverflowing: false, canScrollBack: false, canScrollForward: false });

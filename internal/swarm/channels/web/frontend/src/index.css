@@ -2732,3 +2732,20 @@ body.workspace-resize-active iframe {
   line-height: 20px;
   white-space: nowrap;
 }
+/* 31.5f：原文定位高亮（WeKnora chat-citations 同款视觉——CSS Custom Highlight API
+   优先，降级 <mark class="source-locate-mark">；整块命中用 .source-locate-block） */
+::highlight(source-locate) {
+  background-color: rgba(250, 204, 21, 0.45);
+  color: inherit;
+}
+
+.source-locate-mark {
+  background-color: rgba(250, 204, 21, 0.45);
+  color: inherit;
+}
+
+.source-locate-block {
+  outline: 2px solid rgba(234, 179, 8, 0.7);
+  outline-offset: -2px;
+  background-color: rgba(250, 204, 21, 0.18);
+}

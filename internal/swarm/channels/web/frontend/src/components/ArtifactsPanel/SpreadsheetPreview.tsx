@@ -37,7 +37,13 @@ function PreviewMessage({ children, danger = false }: { children: string; danger
   );
 }
 
-export function SpreadsheetPreview({ url, title, size }: { url: string; title: string; size?: number }) {
+export function SpreadsheetPreview({
+  url, title, size, locateSheet, locateRow,
+}: {
+  url: string; title: string; size?: number;
+  // locateSheet/locateRow 原文定位：工作表名 + 行号（1 起；31.5f sheet 锚）
+  locateSheet?: string; locateRow?: number;
+}) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<PreviewStatus>(size !== undefined && size > MAX_SPREADSHEET_PREVIEW_BYTES ? 'too-large' : 'loading');
   const [workbook, setWorkbook] = useState<SpreadsheetWorkbookData | null>(null);
@@ -133,7 +139,7 @@ export function SpreadsheetPreview({ url, title, size }: { url: string; title: s
       </div>
     );
   }
-  return <WorkbookViewer workbook={workbook} title={title} />;
+  return <WorkbookViewer workbook={workbook} title={title} locateSheet={locateSheet} locateRow={locateRow} />;
 }
 
 async function readLimitedResponse(response: Response): Promise<ArrayBuffer> {
@@ -162,7 +168,7 @@ async function readLimitedResponse(response: Response): Promise<ArrayBuffer> {
   return buffer.buffer;
 }
 
-function WorkbookViewer({ workbook, title }: { workbook: SpreadsheetWorkbookData; title: string }) {
+function WorkbookViewer({ workbook, title, locateSheet, locateRow }: { workbook: SpreadsheetWorkbookData; title: string; locateSheet?: string; locateRow?: number }) {
   const { t } = useTranslation();
   const tabPanelId = useId();
   const visibleSheets = useMemo(() => workbook.sheets.filter(sheet => sheet.state === 'visible'), [workbook.sheets]);
@@ -171,6 +177,21 @@ function WorkbookViewer({ workbook, title }: { workbook: SpreadsheetWorkbookData
   const [activeSheetId, setActiveSheetId] = useState(initialSheet?.id ?? 0);
   const tabRefs = useRef(new Map<number, HTMLButtonElement>());
   const activeSheet = visibleSheets.find(sheet => sheet.id === activeSheetId) ?? visibleSheets[0];
+
+  // 31.5f：原文定位——locateSheet 命名工作表 + locateRow 行跳转（工作簿就绪后一次生效）
+  const locateAppliedRef = useRef(false);
+  useEffect(() => {
+    if (locateAppliedRef.current) return;
+    if (!locateSheet && !locateRow) return;
+    let targetId = activeSheetId;
+    if (locateSheet) {
+      const found = visibleSheets.find(sheet => sheet.name === locateSheet);
+      if (!found) return;
+      targetId = found.id;
+    }
+    locateAppliedRef.current = true;
+    if (targetId !== activeSheetId) setActiveSheetId(targetId);
+  }, [visibleSheets, locateSheet, locateRow, activeSheetId]);
 
   const activateSheet = (sheetId: number, focus = false) => {
     setActiveSheetId(sheetId);
@@ -233,7 +254,7 @@ function WorkbookViewer({ workbook, title }: { workbook: SpreadsheetWorkbookData
       </div>
       {activeSheet ? (
         <div id={tabPanelId} role="tabpanel" className="min-h-0 flex-1" data-testid="artifact-spreadsheet-sheet-panel">
-          <WorksheetGrid key={activeSheet.id} sheet={activeSheet} styles={workbook.styles} />
+          <WorksheetGrid key={activeSheet.id} sheet={activeSheet} styles={workbook.styles} locateRow={locateRow} />
         </div>
       ) : (
         <PreviewMessage>{t('artifacts.spreadsheetEmptyWorkbook')}</PreviewMessage>
@@ -242,13 +263,25 @@ function WorkbookViewer({ workbook, title }: { workbook: SpreadsheetWorkbookData
   );
 }
 
-function WorksheetGrid({ sheet, styles }: { sheet: SpreadsheetSheetData; styles: SpreadsheetCellStyle[] }) {
+function WorksheetGrid({ sheet, styles, locateRow }: { sheet: SpreadsheetSheetData; styles: SpreadsheetCellStyle[]; locateRow?: number }) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollFrameRef = useRef<number | null>(null);
   const [viewport, setViewport] = useState<Viewport>({ width: 0, height: 0, scrollLeft: 0, scrollTop: 0 });
   const rowMetrics = useMemo(() => buildAxisMetrics(sheet.rowCount, sheet.defaultRowHeight, sheet.rowSizes), [sheet]);
   const columnMetrics = useMemo(() => buildAxisMetrics(sheet.columnCount, sheet.defaultColumnWidth, sheet.columnSizes), [sheet]);
+  // 31.5f：原文定位行高亮（scrollToRow 定位 + 半透明覆盖带）
+  const [locateHighlightRow, setLocateHighlightRow] = useState<number | undefined>(undefined);
+  const locateAppliedRef = useRef(false);
+  useEffect(() => {
+    if (locateAppliedRef.current || !locateRow || locateRow < 1 || locateRow > sheet.rowCount) return;
+    locateAppliedRef.current = true;
+    setLocateHighlightRow(locateRow);
+    const el = scrollRef.current;
+    if (!el) return;
+    const top = rowMetrics.offsets[locateRow - 1] ?? 0;
+    el.scrollTop = Math.max(0, top - COLUMN_HEADER_HEIGHT - 12);
+  }, [locateRow, sheet.rowCount, rowMetrics]);
   const cellMap = useMemo(() => {
     const map = new Map<string, SpreadsheetCellData>();
     sheet.rows.forEach(row => row.cells.forEach(cell => map.set(cellKey(cell.row, cell.column), cell)));
@@ -386,6 +419,16 @@ function WorksheetGrid({ sheet, styles }: { sheet: SpreadsheetSheetData; styles:
           }}
         >
           {cells}
+          {locateHighlightRow !== undefined && locateHighlightRow >= firstRow && locateHighlightRow <= lastRow && (
+            <div
+              className="absolute left-0 right-0 bg-yellow-300/30 border border-yellow-500"
+              data-testid="spreadsheet-locate-band"
+              style={{
+                top: COLUMN_HEADER_HEIGHT + (rowMetrics.offsets[locateHighlightRow - 1] ?? 0) - viewport.scrollTop,
+                height: (rowMetrics.offsets[locateHighlightRow] ?? 0) - (rowMetrics.offsets[locateHighlightRow - 1] ?? 0),
+              }}
+            />
+          )}
           {sheet.images.map(image => (
             <img
               key={image.id}

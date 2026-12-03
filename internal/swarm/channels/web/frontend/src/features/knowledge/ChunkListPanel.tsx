@@ -8,10 +8,10 @@ import { Crosshair, HelpCircle, History, Pencil, Power, Trash2 } from 'lucide-re
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBChunkItem, KBGeneratedQuestion } from './api/kbAdminApi';
 import { ChunkRevisionPanel } from './ChunkRevisionPanel';
-import { PdfPreview } from './PdfPreview';
+import { DocLocateView } from './DocLocateView';
 import { getDocBlobUrl } from './docDownload';
 import { chunkTypes, filterByType, paginate, isRevisionConflict, latestRevisionFromError } from './chunkListPresentation';
-import { parseLocators, pdfPageOf, describeLocators } from './locatorsPresentation';
+import { parseLocators, describeLocators } from './locatorsPresentation';
 import { CHUNK_PAGE_SIZE } from './chunkListPresentation';
 import { Pagination } from '../../components/common/Pagination';
 
@@ -44,9 +44,8 @@ export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
   const [questions, setQuestions] = useState<KBGeneratedQuestion[] | null>(null);
   const [generating, setGenerating] = useState(false);
   const [historyChunkId, setHistoryChunkId] = useState<string | null>(null);
-  // 定位：PDF 预览 / 非 PDF 提示
-  const [pdfChunk, setPdfChunk] = useState<KBChunkItem | null>(null);
-  const [pdfUrl, setPdfUrl] = useState('');
+  // 定位：统一 DocLocateView（31.5f 全格式）；无任何 locator 时提示不支持
+  const [locateDoc, setLocateDoc] = useState<{ fileName: string; blobUrl: string; chunk: KBChunkItem } | null>(null);
   const [locateHintChunkId, setLocateHintChunkId] = useState<string | null>(null);
   // 删除确认（卡片内确认条）
   const [deleteChunkId, setDeleteChunkId] = useState<string | null>(null);
@@ -137,19 +136,19 @@ export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
     setQuestionsChunkId(null);
   }, [historyChunkId]);
 
-  // locate 原文定位：PDF（page_no locator + final_path）→ PdfPreview；其余提示不支持
+  // locate 原文定位（31.5f）：取 doc → blob URL → DocLocateView 按格式分发；
+  // 无任何 locator 锚的 chunk 仍提示不支持（WeKnora 无锚引文同款降级）
   const locate = useCallback(async (chunk: KBChunkItem) => {
     setLocateHintChunkId(null);
     const locators = parseLocators(chunk.locators_json);
-    if (pdfPageOf(locators) <= 0) {
+    if (locators.length === 0) {
       setLocateHintChunkId(chunk.id);
       return;
     }
     try {
       const doc = await kbAdminApi.getDoc(docId);
       const url = await getDocBlobUrl(doc.final_path ?? '');
-      setPdfUrl(url);
-      setPdfChunk(chunk);
+      setLocateDoc({ fileName: doc.file_name, blobUrl: url, chunk });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -326,8 +325,14 @@ export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
         onPageChange={(p) => setOffset((p - 1) * CHUNK_PAGE_SIZE)}
         onPageSizeChange={() => undefined}
       />
-      {pdfChunk && pdfUrl && (
-        <PdfPreview blobUrl={pdfUrl} locators={parseLocators(pdfChunk.locators_json)} onClose={() => { setPdfChunk(null); setPdfUrl(''); }} />
+      {locateDoc && (
+        <DocLocateView
+          blobUrl={locateDoc.blobUrl}
+          fileName={locateDoc.fileName}
+          locators={parseLocators(locateDoc.chunk.locators_json)}
+          scope={locateDoc.chunk.text}
+          onClose={() => setLocateDoc(null)}
+        />
       )}
     </div>
   );

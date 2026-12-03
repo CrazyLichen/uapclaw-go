@@ -107,39 +107,3 @@ func TestParentChildTableSourceOffsets(t *testing.T) {
 		}
 	}
 }
-
-func TestParentChildTableCitationUsesSourceRow(t *testing.T) {
-	prefix := "| Item | City |\n| --- | --- |\n" + strings.Repeat("| 苹果🍎 | 北京 |\n", 12)
-	lastRow := "| last | row |\n"
-	text := prefix + lastRow
-	index := NewIndex(text, []SourceBlock{
-		{Start: 0, End: len([]rune(prefix)), Locator: SourceLocator{
-			Type: SourceLocatorSheet, Sheet: "Sheet1", RowStart: 1, RowEnd: 13,
-		}},
-		{Start: len([]rune(prefix)), End: len([]rune(text)), Locator: SourceLocator{
-			Type: SourceLocatorSheet, Sheet: "Sheet1", RowStart: 14, RowEnd: 14,
-		}},
-	})
-	parentCfg := SplitterConfig{
-		ChunkSize: 80, ChunkOverlap: 5, Separators: []string{"\n\n", "\n"}, Strategy: StrategyLegacy,
-	}
-	childCfg := parentCfg
-	childCfg.ChunkSize = 12
-	result := SplitParentChild(text, parentCfg, childCfg)
-	for _, child := range result.Children {
-		if child.Content != lastRow {
-			continue
-		}
-		// ProcessDocument assigns source evidence with these exact offsets.
-		locators := index.Locators(child.Start, child.End)
-		if len(locators) != 1 {
-			t.Fatalf("last row has %d source locators, want one", len(locators))
-		}
-		loc := locators[0]
-		if loc.Sheet != "Sheet1" || loc.RowStart != 14 || loc.RowEnd != 14 || loc.Quote != "| last | row |" {
-			t.Fatalf("last row points to the wrong source: %+v", loc)
-		}
-		return
-	}
-	t.Fatal("last table row was not retained as a child")
-}

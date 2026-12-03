@@ -57,8 +57,16 @@ type SearchHit struct {
 	FileName string `json:"file_name,omitempty"`
 	// Locators 原文定位原文（kb_chunk_meta.locators_json 原样透传，前端 parseLocators 消费）
 	Locators string `json:"locators,omitempty"`
-	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级）
+	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级；
+	// 31.5d：hybrid 模式下 legs 非空时以条目级 legs 为准）
 	Source string `json:"source"`
+	// Legs 条目级命中来源（31.5d hybrid 融合标注 metadata kb_hybrid_legs 透传：
+	// vector / sparse / vector+sparse；非 hybrid 或旧数据为空）
+	Legs string `json:"legs,omitempty"`
+	// VectorScore 向量腿原始分（余弦相似度；legs 含 vector 时有效）
+	VectorScore float64 `json:"vector_score,omitempty"`
+	// SparseScore 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
+	SparseScore float64 `json:"sparse_score,omitempty"`
 	// KBIDs 多库聚合时的来源库并集（单库为空）
 	KBIDs []string `json:"kb_ids,omitempty"`
 	// Metadata 向量条目元数据透传
@@ -203,6 +211,10 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			KBIDs: sd.kbIDs, Metadata: sd.metadata, Enabled: true,
 			Source: indexTypeBadge(mainIndexType),
 		}
+		// 31.5d：hybrid 条目级命中来源 + 双路原始分（spec 偏差 1 的回收半边）
+		hit.Legs, _ = sd.metadata["kb_hybrid_legs"].(string)
+		hit.VectorScore, _ = sd.metadata["kb_vector_score"].(float64)
+		hit.SparseScore, _ = sd.metadata["kb_sparse_score"].(float64)
 		if kind == "generated_question" {
 			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）
 		}

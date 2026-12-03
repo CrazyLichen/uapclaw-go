@@ -5945,6 +5945,10 @@
     "generatingQuestions": "Generating…",
     "chunkDetailTitle": "Segment detail",
     "hitVectorScore": "Vector {{score}}",
-    "hitSparseScore": "Keyword {{score}}"
+    "hitSparseScore": "Keyword {{score}}",
+    "locateAmbiguous": "Multiple similar matches found; not auto-located",
+    "locateMissing": "Content not found in source (document may have changed)",
+    "locatePartial": "Partially located",
+    "locateUnsupportedFormat": "Source locate is not supported for this format"
   }
 }

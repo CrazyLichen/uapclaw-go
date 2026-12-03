@@ -4,8 +4,8 @@
 // 启发式边界/Tier3 递归兜底）→ 结果校验（validator）→ 逐级回退。
 // 适配点仅三处：包名 chunker→chunking、logger 换本仓组件日志、
 // docparser.UnwrapLinkedImages 依赖子图随包迁入（unwrap_linked_images.go）。
-// sourceloc_index.go / source_locator.go 为测试消费的最小定位子集（1:1 迁自
-// WeKnora internal/sourceloc/assign.go + internal/types/source_locator.go）。
+// 31.5f：原 sourceloc_index.go/source_locator.go 定位子集已删除（生产零调用，
+// 职责归并 common/sourceloc + kbadmin/source_loc.go，规则 8 新旧并存清理）。
 //
 // 对应 Python 代码：无——WeKnora 为 Go 实现（新对齐基线，区别于 openjiuwen）。
 // 上游：github.com/Tencent/WeKnora @ main（2026-12 快照）。
@@ -27,7 +27,5 @@
 //	├── budget.go               # 受保护区间大小预算
 //	├── fenced_code.go          # fenced 代码块辅助
 //	├── unwrap_linked_images.go # docparser.UnwrapLinkedImages 依赖子图（图片嵌套链接展平）
-//	├── sourceloc_index.go      # 定位对齐 Index/Align（1:1 迁自 WeKnora sourceloc）
-//	├── source_locator.go       # SourceLocator 类型族（1:1 迁自 WeKnora types）
 //	└── *_test.go               # 上游 18 个测试文件逐字迁移（仅 import 适配）
 package chunking

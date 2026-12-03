@@ -11,6 +11,10 @@ export interface KBSourceLocator {
   paragraph?: number;
   char_start?: number;
   char_end?: number;
+  slide?: number;
+  sheet?: string;
+  row_start?: number;
+  row_end?: number;
   quote?: string;
 }
 
@@ -25,8 +29,16 @@ export function parseLocators(locatorsJson: string | undefined): KBSourceLocator
   }
 }
 
-// describeLocator 单条定位描述文字（pdf 页码 / docx 段落 / txt 字符区间）
+// describeLocator 单条定位描述文字（31.5f 扩 slide/sheet：pdf 页码 / docx 段落 /
+// pptx 幻灯片 / xlsx 工作表行区间 / txt 字符区间）
 export function describeLocator(loc: KBSourceLocator): string {
+  if (loc.type === 'slide' && (loc.slide ?? 0) > 0) return `第 ${loc.slide} 页幻灯片`;
+  if (loc.type === 'sheet' && (loc.row_start ?? 0) > 0) {
+    const sheet = loc.sheet ? `${loc.sheet} ` : '';
+    return loc.row_end && loc.row_end !== loc.row_start
+      ? `${sheet}第 ${loc.row_start}-${loc.row_end} 行`
+      : `${sheet}第 ${loc.row_start} 行`;
+  }
   if (loc.page_no && loc.page_no > 0) return `第 ${loc.page_no} 页`;
   if (loc.paragraph && loc.paragraph > 0) return `第 ${loc.paragraph} 段`;
   if (typeof loc.char_start === 'number' && typeof loc.char_end === 'number') {
