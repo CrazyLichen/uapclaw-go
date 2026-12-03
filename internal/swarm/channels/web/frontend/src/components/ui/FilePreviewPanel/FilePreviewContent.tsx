@@ -11,6 +11,7 @@ import {
   getPreviewCopyText,
   getPreviewFileLabel,
   isJsonFilePath,
+  isHtmlFilePath,
   isMarkdownFilePath,
   isPdfFilePath,
   isPreviewableImagePath,
@@ -72,6 +73,7 @@ export function FilePreviewContent({
   const isMarkdown = file ? isMarkdownFilePath(file.path) : false;
   const isPython = file ? isPythonFilePath(file.path) : false;
   const isJson = file ? isJsonFilePath(file.path) : false;
+  const isHtml = file ? isHtmlFilePath(file.path) : false;
   const isPdf = file ? isPdfFilePath(file.path) : false;
   const isImage = file ? isPreviewableImagePath(file.path) : false;
   const markdownParts = useMemo(() => splitMarkdownFrontMatter(file?.content || ''), [file]);
@@ -189,11 +191,22 @@ export function FilePreviewContent({
                 {formattedContent || ' '}
               </pre>
             ) : null}
+            {(status === 'success' || showStaleContentDuringLoading) && file.content != null && isHtml ? (
+              /* 31.5c 反馈⑤：html 按格式渲染（沙箱 iframe srcDoc），不再显示源码 */
+              <iframe
+                title={getPreviewFileLabel(file.path)}
+                srcDoc={file.content}
+                sandbox=""
+                className="file-preview-pdf h-full min-h-[320px] w-full bg-white"
+                data-testid={`${testId}-html`}
+              />
+            ) : null}
             {(status === 'success' || showStaleContentDuringLoading) &&
             file.content != null &&
             !isMarkdown &&
             !isPython &&
-            !isJson ? (
+            !isJson &&
+            !isHtml ? (
               <pre className="file-preview-code" data-testid={`${testId}-code`}>
                 {file.content || ' '}
               </pre>

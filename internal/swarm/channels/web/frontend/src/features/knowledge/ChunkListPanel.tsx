@@ -11,6 +11,7 @@ import { getDocBlobUrl } from './docDownload';
 import { chunkTypes, filterByType, paginate, isRevisionConflict, latestRevisionFromError } from './chunkListPresentation';
 import { parseLocators, pdfPageOf } from './locatorsPresentation';
 import { CHUNK_PAGE_SIZE } from './chunkListPresentation';
+import { Pagination } from '../../components/common/Pagination';
 
 // ChunkListPanelProps 分块列表入参
 interface ChunkListPanelProps {
@@ -168,15 +169,17 @@ export function ChunkListPanel({ kbId, docId }: ChunkListPanelProps) {
           </button>
         ))}
       </div>
-      <div className="chunk-list__pager flex items-center gap-2 border-t px-4 py-1.5 text-xs" data-testid="chunk-pager">
-        <button type="button" className="rounded border px-2 py-0.5" data-testid="chunk-prev" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - CHUNK_PAGE_SIZE))}>
-          {t('knowledge.prev')}
-        </button>
-        <span>{t('knowledge.chunkPageInfo', { from: Math.min(offset + 1, visible.length), to: Math.min(offset + CHUNK_PAGE_SIZE, visible.length), total: visible.length })}</span>
-        <button type="button" className="rounded border px-2 py-0.5" data-testid="chunk-next" disabled={!page.hasMore} onClick={() => setOffset(offset + CHUNK_PAGE_SIZE)}>
-          {t('knowledge.next')}
-        </button>
-      </div>
+      {/* 31.5c 反馈④：对齐全局分页控件（common/Pagination），修复 knowledge.prev/next
+          裸键文案 + disabled 恒置（按 total 推总页数） */}
+      <Pagination
+        className="chunk-list__pager border-t px-4 py-1.5 text-xs"
+        page={Math.floor(offset / CHUNK_PAGE_SIZE) + 1}
+        totalPages={Math.max(1, Math.ceil(visible.length / CHUNK_PAGE_SIZE))}
+        total={visible.length}
+        pageSize={CHUNK_PAGE_SIZE}
+        onPageChange={(p) => setOffset((p - 1) * CHUNK_PAGE_SIZE)}
+        onPageSizeChange={() => undefined}
+      />
       {openChunk && !pdfUrl && (
         <ChunkDetailModal
           chunk={openChunk}

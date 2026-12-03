@@ -95,7 +95,11 @@ function docStatusBadge(doc: KBDocItem, task?: KBTaskItem, withProgress = false)
       : { statusLabel: '⟳', statusVariant: 'warn' };
   }
   switch (doc.parse_status) {
-    case 'succeeded': return { statusLabel: '✓', statusVariant: 'ok' };
+    // 31.5c 反馈⑦：后端终态是 completed（'succeeded' 仅 summary/tags 三态子项用），
+    // 旧 case 只认 succeeded → 刷新后成功徽标消失
+    case 'completed':
+    case 'succeeded':
+      return { statusLabel: '✓', statusVariant: 'ok' };
     case 'failed': return { statusLabel: '✕', statusVariant: 'error' };
     default: return null;
   }
@@ -545,7 +549,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
       </div>
       {/* 31.5b：上传弹层（DocUploadFlow 自带 portal 弹层，不再外套 Dialog——修复双弹层） */}
       {uploadOpen && (
-        <DocUploadFlow kbId={kbId} onUploaded={reload} onClose={() => setUploadOpen(false)} />
+        <DocUploadFlow kbId={kbId} kbName={kb?.name || kbId} onUploaded={reload} onClose={() => setUploadOpen(false)} />
       )}
       {/* 31.5b：文档管理抽屉（分块编辑/版本回滚/解析管理），关闭后刷新树状态徽标 */}
       {manageDocId && (

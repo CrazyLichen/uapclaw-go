@@ -5791,7 +5791,7 @@
     "useGeneratedQuestionsPanel": "生成问题",
     "searchRun": "检索",
     "searchNoHits": "无命中结果",
-      "searchResultsCount": "TopK 命中 {{count}} 条",
+    "searchResultsCount": "TopK 命中 {{count}} 条",
     "hitScore": "相似度 {{score}}",
     "hitSource": {
       "vector": "向量",
@@ -5934,6 +5934,8 @@
     "uploadHint": "支持格式：csv / docx / gif / htm / html / jfif / jpeg / jpg / json / markdown / md / pdf / png / tsv / txt / webp / xlsx；可拖拽或点击选择文件",
     "unsupportedFormat": "不支持的文件格式{{ext}}，仅支持：csv / docx / gif / htm / html / jfif / jpeg / jpg / json / markdown / md / pdf / png / tsv / txt / webp / xlsx",
     "uploadPickerPlaceholder": "拖拽文件到此处，或点击选择",
-    "parseErrorLabel": "解析失败："
+    "parseErrorLabel": "解析失败：",
+    "prev": "上一页",
+    "next": "下一页"
   }
 }

@@ -5794,7 +5794,7 @@
     "useGeneratedQuestionsPanel": "Generated questions",
     "searchRun": "Search",
     "searchNoHits": "No hits",
-      "searchResultsCount": "TopK hits: {{count}}",
+    "searchResultsCount": "TopK hits: {{count}}",
     "hitScore": "Score {{score}}",
     "hitSource": {
       "vector": "Vector",
@@ -5937,6 +5937,8 @@
     "uploadHint": "Supported formats: csv / docx / gif / htm / html / jfif / jpeg / jpg / json / markdown / md / pdf / png / tsv / txt / webp / xlsx. Drag & drop or click to select.",
     "unsupportedFormat": "Unsupported format{{ext}}. Only csv / docx / gif / htm / html / jfif / jpeg / jpg / json / markdown / md / pdf / png / tsv / txt / webp / xlsx are supported.",
     "uploadPickerPlaceholder": "Drag a file here, or click to select",
-    "parseErrorLabel": "Parse failed: "
+    "parseErrorLabel": "Parse failed: ",
+    "prev": "Previous",
+    "next": "Next"
   }
 }

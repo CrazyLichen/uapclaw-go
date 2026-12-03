@@ -197,6 +197,16 @@ func (s *DocService) Delete(ctx context.Context, docID string) error {
 	if err != nil {
 		return err
 	}
+	// 31.5c 反馈⑥：先取消在途解析任务（文件已删，worker 继续解析会产生孤儿分块
+	// 与"日志仍在提取"现象）——worker 在途走 ctx 取消收尾，pending 无执行体直接标 cancelled
+	tasks, terr := s.store.Task().ListByDoc(docID)
+	if terr == nil {
+		for i := range tasks {
+			if tasks[i].Status == "pending" || tasks[i].Status == "processing" {
+				_ = s.CancelParse(tasks[i].ID)
+			}
+		}
+	}
 	metas, err := s.store.Chunk().ListByDoc(docID)
 	if err != nil {
 		return err
