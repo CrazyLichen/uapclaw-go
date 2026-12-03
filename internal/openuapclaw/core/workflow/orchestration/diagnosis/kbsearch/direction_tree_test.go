@@ -13,7 +13,7 @@ func TestJudgeTree_全分支表驱动(t *testing.T) {
 		want TreeAction
 		rc   string
 	}{
-		{"无命中→upgrade", TreeInput{HasResults: false}, TreeUpgrade, ""},
+		{"无命中→upgrade（Exhausted=false 走改写前援）", TreeInput{HasResults: false}, TreeUpgrade, ""},
 		{"单根因→confirm", TreeInput{HasResults: true, Roots: []string{"证书过期"},
 			RootSteps: steps}, TreeConfirmRoot, "证书过期"},
 		{"单表象多根因→probe_steps", TreeInput{HasResults: true,

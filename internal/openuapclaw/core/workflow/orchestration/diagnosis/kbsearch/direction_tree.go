@@ -65,7 +65,8 @@ type TreeOut struct {
 //	过滤后集合空 → upgrade（发完/弹完仍未收敛）
 func JudgeTree(in TreeInput) TreeOut {
 	if !in.HasResults {
-		return TreeOut{Action: TreeUpgrade, Exhausted: true}
+		// 无命中：Exhausted=false——调用方走改写前援（重查同结果再升级）
+		return TreeOut{Action: TreeUpgrade, Exhausted: false}
 	}
 	roots := filterUnsent(in.Roots, in.SentRoots)
 	switch {
@@ -73,8 +74,12 @@ func JudgeTree(in TreeInput) TreeOut {
 		return TreeOut{Action: TreeConfirmRoot, RootCause: roots[0],
 			Steps: in.RootSteps[roots[0]]}
 	case len(roots) == 0:
+		if len(in.Roots) == 0 {
+			// 普通文档命中（无三元组根因语义）→ top1 直答（空根因）
+			return TreeOut{Action: TreeConfirmRoot}
+		}
 		// 原始根因全在已发送集合（排查步骤逐个发完仍未解决）→ 升级
-		return TreeOut{Action: TreeUpgrade, Exhausted: len(in.Roots) > 0}
+		return TreeOut{Action: TreeUpgrade, Exhausted: true}
 	}
 	symptoms := filterUnsent(in.Symptoms, in.SentSymptoms)
 	if len(symptoms) == 0 && len(in.Symptoms) > 0 {

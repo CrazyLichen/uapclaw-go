@@ -53,8 +53,11 @@ type KBSearchNode struct {
 	cfg *diagstate.WorkflowConfig
 	// deps 检索装配依赖（KB 具体类型；History 标记 scope 形态）
 	deps RetrievalDeps
-	// guidance 判别式引导运行时（nil = 引导能力不可用，多向按超限路径兜底）
+	// guidance 判别式引导运行时（nil = 引导能力不可用，多向按超限路径兜底；
+	// 31.5b 决议 3：判定树接管后降级为排查步骤素材缺失时的兜底卡）
 	guidance *guidance.GuidanceRuntime
+	// probe TripleProbe 三入口探测（31.5b 决议 2；nil 安全——Probe 恒空回落聚合）
+	probe *TripleProbe
 	// rewrite 查询改写执行（nil=不可用）
 	rewrite QueryRewriteFunc
 	// history scope 形态：true=HistoryKBSearchNode / false=BusinessKBSearchNode
@@ -120,15 +123,29 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		if rerr != nil {
 			return nil, rerr
 		}
-		// ②候选确定性聚合（三元组链字段聚合，无聚类算法；31.8：迁 loop state）
+		// ②候选确定性聚合（三元组链字段聚合，无聚类算法；31.8：迁 loop state）+
+		// 组件后过滤排序（31.5b 决议 5：一次检索，匹配者排前，空集降级全量）
+		res = FavorComponent(res, st.Features.Component)
 		cands := AggregateCandidates(res)
 		loop.RecallCandidates = cands
-		// ③判方向（scope=节点实例静态属性，31.8 决议 4：State 不携带 Scope）
-		dir, act := JudgeDirection(cands, scope, st.GuidanceRounds, n.cfg.GuidanceRoundsLimit)
 		hitDocs := collectHitDocIDs(res)
+		// ③判方向（31.5b：history 由判定树接管——决议 1；business 保持个数制
+		// 特例，graph 扩展由 KB.Retrieve 编排层 beam search 承担）
+		if n.history {
+			handled, out, terr := n.executeTree(ctx, sess, st, loop, res, cands,
+				hitDocs, scope, &rewritten)
+			if terr != nil {
+				return nil, terr
+			}
+			if handled {
+				return out, nil
+			}
+			continue // 判定树挂起恢复/归并后重检索
+		}
+		dir, act := JudgeDirection(cands, scope, st.GuidanceRounds, n.cfg.GuidanceRoundsLimit)
 		// 业务库特例：普通文档命中（无三元组根因分歧，cands 空）→ 即确认出口
 		// （主 spec §3.3"业务库命中→wait_confirm"；根因两跳验证是历史库语义）
-		if !n.history && act == ActRewriteOrAgent && len(res) > 0 && len(cands) == 0 {
+		if act == ActRewriteOrAgent && len(res) > 0 && len(cands) == 0 {
 			dir, act = diagstate.DirectionSingle, ActConfirm
 		}
 		switch act {
@@ -234,7 +251,8 @@ func newKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 		cfg = diagstate.LoadWorkflowConfig("")
 	}
 	n := &KBSearchNode{cfg: cfg, deps: deps, guidance: guidanceRt,
-		rewrite: rewrite, history: history, component: component}
+		rewrite: rewrite, history: history, component: component,
+		probe: NewTripleProbe(deps)}
 	n.InvokeFn = func(ctx context.Context, inputs map[string]any, sess *session.NodeSessionFacade,
 		_ iface.ModelContext) (map[string]any, error) {
 		return n.Execute(ctx, inputs, sess)
@@ -494,3 +512,325 @@ func appendProposedDocID(m map[string][]string, scope, id string) map[string][]s
 
 // diagStr any → string 安全提取（confirm 重入入口 feedback 提取用）
 func diagStr(v any) string { s, _ := v.(string); return s }
+
+// ──────────────────────────── 判定树执行段（31.5b，追加） ────────────────────────────
+
+// judgeTree 构造判定树输入并判定（TripleProbe 接线——决议 2；候选聚合回落）。
+func (n *KBSearchNode) judgeTree(ctx context.Context, st *diagstate.DiagnosisState,
+	loop *kbsearchLoopState, res []common.RetrievalResult,
+	cands []diagstate.RootCauseCandidate) TreeOut {
+	titles := candidateTitles(res)
+	probe := n.probe.Probe(ctx, st, titles)
+	return JudgeTree(TreeInput{
+		Roots:        mergeRoots(probe, cands),
+		RootSteps:    collectRootSteps(res),
+		Symptoms:     SortSymptoms(titles),
+		SentRoots:    loop.SentRootCauses,
+		SentSymptoms: loop.SentSymptoms,
+		HasResults:   len(res) > 0,
+	})
+}
+
+// executeTree 判定树执行段（31.5b 决议 1/3/4/7；返回 handled=true 表示已产出
+// 出口 map；false 表示挂起恢复/归并后需重检索——调用方 continue 外层循环）。
+func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessionFacade,
+	st *diagstate.DiagnosisState, loop *kbsearchLoopState, res []common.RetrievalResult,
+	cands []diagstate.RootCauseCandidate, hitDocs []string, scope diagstate.DiagnosisScope,
+	rewritten *bool) (bool, map[string]any, error) {
+	tree := n.judgeTree(ctx, st, loop, res, cands)
+	switch tree.Action {
+	case TreeConfirmRoot:
+		return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs, scope,
+			tree.RootCause, strings.Join(tree.Steps, "；"))
+	case TreeProbeSteps:
+		if st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit-1 {
+			// 轮数守卫（对齐旧判定多向超限语义，J3 实证）：不再发卡 → 升级下行
+			out, err := n.exitAction(sess, st, loop, scope)
+			return true, out, err
+		}
+		if len(tree.Steps) == 0 {
+			// 决议 3 兜底：排查步骤素材缺失 → 现判别式引导卡（恢复归并 Extras）
+			merged, gerr := n.runGuidance(ctx, sess, st, loop, cands)
+			if gerr != nil {
+				return false, nil, gerr
+			}
+			if !merged {
+				// 失配丢弃：该根因本轮已处理过，防同卡死循环
+				loop.SentRootCauses = append(loop.SentRootCauses, tree.RootCause)
+			}
+			return false, nil, nil
+		}
+		card := buildStepsCard(n.component, tree.RootCause, tree.Steps)
+		st.GuidanceRounds++
+		n.saveState(sess, st, loop)
+		ans, err := sess.InteractWithResult(ctx, card)
+		if err != nil {
+			return false, nil, err // 首调挂起 panic 向上传播
+		}
+		st.GuidanceRounds--
+		am := unwrapAnswer(ans)
+		if am != nil && pickOption(am, tree.Steps) != "" {
+			// 点卡检查点 → 该根因方向确认 → 提交结论（含排查步骤）
+			loop.SentRootCauses = append(loop.SentRootCauses, tree.RootCause)
+			return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
+				scope, tree.RootCause, strings.Join(tree.Steps, "；"))
+		}
+		// 自由文本 → 归并 Extras（宁多勿丢）+ 该根因标记已处理 → 重检索
+		guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans))
+		loop.SentRootCauses = append(loop.SentRootCauses, tree.RootCause)
+		st.Trail = append(st.Trail, traceEntry("kbsearch",
+			fmt.Sprintf("scope=%s probe_steps free_text root=%s", scope, tree.RootCause)))
+		n.saveState(sess, st, loop)
+		return false, nil, nil
+	case TreeSelectSymptom:
+		if st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit-1 {
+			// 轮数守卫（同上）：表象卡循环同样受轮数上限约束
+			out, err := n.exitAction(sess, st, loop, scope)
+			return true, out, err
+		}
+		card := buildSymptomCard(n.component, tree.Symptoms)
+		st.GuidanceRounds++
+		n.saveState(sess, st, loop)
+		ans, err := sess.InteractWithResult(ctx, card)
+		if err != nil {
+			return false, nil, err
+		}
+		st.GuidanceRounds--
+		am := unwrapAnswer(ans)
+		if am != nil && pickOption(am, tree.Symptoms) != "" {
+			// 点卡表象 → 登记已弹 → 重检索（下一轮判定树按该表象根因集收敛）
+			loop.SentSymptoms = append(loop.SentSymptoms, pickOption(am, tree.Symptoms))
+			n.saveState(sess, st, loop)
+			return false, nil, nil
+		}
+		// 自由文本 → 归并 Extras → 重检索（决议 4：相似度匹配 echo 向量恒视同
+		// 点卡；真向量分支归 llm 套件——包含匹配失效即按自由文本归并，宁多勿丢）
+		guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans))
+		st.Trail = append(st.Trail, traceEntry("kbsearch",
+			fmt.Sprintf("scope=%s select_symptom free_text", scope)))
+		n.saveState(sess, st, loop)
+		return false, nil, nil
+	case TreeUpgrade:
+		if tree.Exhausted {
+			st.Trail = append(st.Trail, traceEntry("kbsearch",
+				fmt.Sprintf("scope=%s tree_exhausted roots=%d symptoms=%d",
+					scope, len(tree.RootCause), len(tree.Symptoms))))
+			out, err := n.exitAction(sess, st, loop, scope)
+			return true, out, err
+		}
+		// 非穷尽（无命中）：history 原改写前援语义保留（决议 4 重查同结果升级
+		// 由闩锁一次+exit 语义承担）
+		if !*rewritten && diagstate.ShouldRewrite(st, loop.RewriteLatched,
+			diagstate.DirectionNone, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
+			loop.RewriteLatched = true
+			if n.rewrite != nil {
+				if q, qerr := n.rewrite(ctx, composeQuery(st, loop)); qerr == nil && q != "" {
+					loop.RewrittenCore = q
+				} else if qerr != nil {
+					logger.Warn(logComponentNode).Err(qerr).
+						Msg("query rewrite failed, fallback to deterministic query")
+				}
+			}
+			*rewritten = true
+			n.saveState(sess, st, loop)
+			return false, nil, nil
+		}
+		out, err := n.exitAction(sess, st, loop, scope)
+		return true, out, err
+	}
+	out, err := n.exitAction(sess, st, loop, scope)
+	return true, out, err
+}
+
+// submitTreeConclusion 判定树 confirm 出口（同库去重 + Conclusion 结构化 +
+// proposal/citations 兼容键——business ActConfirm 同语义）
+func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
+	st *diagstate.DiagnosisState, loop *kbsearchLoopState,
+	res []common.RetrievalResult, cands []diagstate.RootCauseCandidate,
+	hitDocs []string, scope diagstate.DiagnosisScope, rc, trouble string,
+) (bool, map[string]any, error) {
+	proposal, citations := n.buildProposal(res)
+	topDoc := topDocID(res)
+	if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
+		logger.Info(logComponentNode).
+			Str("scope", string(scope)).
+			Str("top_doc", topDoc).
+			Msg("kbsearch reentry: top1 already proposed, no new conclusion")
+		st.Trail = append(st.Trail, traceEntry("kbsearch",
+			fmt.Sprintf("scope=%s dedup_hit doc=%s", scope, topDoc)))
+		out, err := n.exitAction(sess, st, loop, scope)
+		return true, out, err
+	}
+	loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
+	st.Conclusion = diagstate.DiagnosisConclusion{
+		RootCause:       rc,
+		Troubleshooting: trouble,
+		Solution:        proposal,
+		Citations:       hitDocs,
+		SourceScope:     scope,
+	}
+	loop.ProposedDigest = true
+	st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
+		"scope=%s direction=single hit_docs=%d", scope, len(hitDocs))))
+	n.saveState(sess, st, loop)
+	logger.Info(logComponentNode).
+		Str("scope", string(scope)).
+		Int("hit_docs", len(hitDocs)).
+		Msg("kbsearch tree confirm, submitting conclusion")
+	return true, map[string]any{
+		"action":          ActionOutConfirm,
+		"diagnosis_state": st,
+		"proposal":        proposal,
+		"citations":       citations,
+	}, nil
+}
+
+// candidateTitles 候选案例表象标识（metadata.title 非空，检索序保序）
+func candidateTitles(res []common.RetrievalResult) []string {
+	out := make([]string, 0, len(res))
+	for _, r := range res {
+		if t, _ := r.Metadata["title"].(string); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// mergeRoots 根因集合合并（probe 验证根因优先 → 未验证候选 → 聚合回落，去重保序）
+func mergeRoots(probe TripleProbeResult, cands []diagstate.RootCauseCandidate) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(probe.RootCauses)+len(cands))
+	add := func(rc string) {
+		if rc != "" && !seen[rc] {
+			seen[rc] = true
+			out = append(out, rc)
+		}
+	}
+	for _, rc := range probe.RootCauses {
+		add(rc)
+	}
+	for _, rc := range probe.CandidateRootCauses {
+		add(rc)
+	}
+	for _, c := range cands {
+		add(c.RootCause)
+	}
+	return out
+}
+
+// collectRootSteps 根因 → 排查检查点聚合（候选案例 metadata.discriminative；
+// sqlite store 内存 []string / JSON 往返 []any 双形态——类型无关取值）
+func collectRootSteps(res []common.RetrievalResult) map[string][]string {
+	out := map[string][]string{}
+	for _, r := range res {
+		rc, _ := r.Metadata["root_cause"].(string)
+		if rc == "" {
+			continue
+		}
+		for _, s := range metadataStrings(r.Metadata["discriminative"]) {
+			dup := false
+			for _, e := range out[rc] {
+				if e == s {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				out[rc] = append(out[rc], s)
+			}
+		}
+	}
+	return out
+}
+
+// metadataStrings metadata 列表字段类型无关取值（[]string / []any 双形态）
+func metadataStrings(v any) []string {
+	switch list := v.(type) {
+	case []string:
+		return list
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// buildStepsCard 排查步骤卡（options=检查点文案；header=根因方向——恢复侧
+// 按选项值匹配定根因）
+func buildStepsCard(component, rootCause string, steps []string) map[string]any {
+	opts := make([]map[string]any, 0, len(steps))
+	for _, s := range steps {
+		opts = append(opts, map[string]any{"label": s, "value": s})
+	}
+	qs := []map[string]any{{
+		"question":     "请执行以下检查并回报对应情况（根因方向：" + rootCause + "）：",
+		"options":      opts,
+		"multi_select": false,
+		"header":       rootCause,
+	}}
+	return map[string]any{"component": component, "questions": qs}
+}
+
+// buildSymptomCard 表象选择卡（options=候选表象 title；防重弹由 SentSymptoms）
+func buildSymptomCard(component string, symptoms []string) map[string]any {
+	opts := make([]map[string]any, 0, len(symptoms))
+	for _, s := range symptoms {
+		opts = append(opts, map[string]any{"label": s, "value": s})
+	}
+	qs := []map[string]any{{
+		"question":     "以下哪项最接近你遇到的问题现象？",
+		"options":      opts,
+		"multi_select": false,
+		"header":       "表象",
+	}}
+	return map[string]any{"component": component, "questions": qs}
+}
+
+// unwrapAnswer 恢复应答解包（buildInteractiveInputFromAnswers 形态 {"answers":{q:val}}）
+func unwrapAnswer(ans any) map[string]any {
+	if m, ok := ans.(map[string]any); ok {
+		if inner, has := m["answers"]; has {
+			if im, ok2 := inner.(map[string]any); ok2 {
+				return im
+			}
+		}
+	}
+	return nil
+}
+
+// pickOption 应答 map 中命中选项集的值（点卡判定；自由文本返回空串）
+func pickOption(am map[string]any, options []string) string {
+	optSet := map[string]bool{}
+	for _, o := range options {
+		optSet[o] = true
+	}
+	for _, v := range am {
+		if s, ok := v.(string); ok && optSet[s] {
+			return s
+		}
+	}
+	return ""
+}
+
+// rawAnswerText 恢复应答的文本形态提取（裸 string 直用；map 取值拼接）
+func rawAnswerText(ans any) string {
+	if s, ok := ans.(string); ok {
+		return s
+	}
+	if am := unwrapAnswer(ans); am != nil {
+		parts := make([]string, 0, len(am))
+		for _, v := range am {
+			if s, ok := v.(string); ok {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, " ")
+	}
+	return ""
+}
