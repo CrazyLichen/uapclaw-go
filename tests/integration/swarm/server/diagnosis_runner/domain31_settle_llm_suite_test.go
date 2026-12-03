@@ -85,9 +85,9 @@ func newLLMEnv(t *testing.T, historySeeds, businessSeeds []common.TextChunk) *di
 	baseURL := os.Getenv("UAPCLAW_IT_LLM_BASE_URL")
 	apiKey := os.Getenv("UAPCLAW_IT_LLM_API_KEY")
 	model := os.Getenv("UAPCLAW_IT_LLM_MODEL")
-	require.NotEmpty(t, baseURL)
-	require.NotEmpty(t, apiKey)
-	require.NotEmpty(t, model)
+	if baseURL == "" || apiKey == "" || model == "" {
+		t.Skip("真实 LLM 环境变量未配置")
+	}
 
 	// embed/rerank 端点替身（同 J harness）
 	embedSrv := newEchoEmbedServer(t)
