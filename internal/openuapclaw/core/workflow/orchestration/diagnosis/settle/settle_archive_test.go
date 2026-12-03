@@ -232,3 +232,25 @@ func TestArchive_Lookup失败命中路径(t *testing.T) {
 	require.NoError(t, Archive(context.Background(), d, st))
 	assert.Empty(t, idx.calls, "查边失败零写入")
 }
+
+// TestDeriveSteps_steps确定性兜底（2026-12-16 真模型实证 deepseek 偶发省略
+// steps 键；排查步骤主料=结论，分句合成 ≤3 条）。
+func TestDeriveSteps(t *testing.T) {
+	cases := []struct {
+		name string
+		c    diagstate.DiagnosisConclusion
+		want int
+	}{
+		{"trouble+solution分句", diagstate.DiagnosisConclusion{
+			Troubleshooting: "查日志有无 TLS 错误；核对证书有效期。",
+			Solution:        "更换证书并重启服务"}, 3},
+		{"仅solution", diagstate.DiagnosisConclusion{Solution: "补全网关地址并重启服务"}, 1},
+		{"全空", diagstate.DiagnosisConclusion{}, 0},
+	}
+	for _, tc := range cases {
+		got := deriveSteps(tc.c)
+		if len(got) != tc.want {
+			t.Fatalf("%s: got %d steps %v", tc.name, len(got), got)
+		}
+	}
+}

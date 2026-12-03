@@ -235,3 +235,40 @@ func metaInt(m map[string]any, key string) int64 {
 func sessionUpdateMode(sessID, mode string) {
 	session.UpdateSessionMetadata(session.SessionMetadataUpdate{SessionID: sessID, Mode: &mode})
 }
+
+// TestS5_guidance挂起恢复_同表象异根因并存（31.8 spec 决议 9 + 2026-12-16 覆盖
+// 缺口补验）：种子两案例同表象异根因（同症多因建模）→ 全链走到 kbsearch 多向 →
+// guidance 判别卡挂起（第二个中断点）→ 点卡恢复 → 重检索继续执行不报错。
+// 断言①种子拓扑：同表象两条归类边并存；②guidance 卡真实挂起外发；③恢复后
+// 链继续（二次卡或收敛，均不得 error）。
+func (s *GatewayRunnerSuite) TestS5_guidance挂起恢复_同表象异根因并存() {
+	seeds := []common.TextChunk{
+		tripleChunk("c-1", "doc-it-1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
+		tripleChunk("c-2", "doc-it-2", "收不到消息", "下游限流", "扩容限流阈值并重启推送服务"),
+	}
+	d := newDiagnosisEnv(s.T(), seeds, nil)
+	kb := settleGraphKB(s, d)
+
+	// ①同表象异根因拓扑（决议 9 同症多因）：两案例文档同表象并存——
+	// triples 向量检索在 echo 固定向量替身下不可靠（全等向量），拓扑断言走
+	// chunks 侧双案例可召回；triples 侧并存由 settle_dedup 单测+真嵌入 llm
+	// 套件覆盖（真向量）。
+	texts := settleCaseTexts(s, kb, "收不到消息")
+	docIDs := map[string]bool{}
+	for _, r := range texts {
+		docIDs[r.DocID] = true
+	}
+	s.True(docIDs["doc-it-1"], "种子案例①（证书过期）可召回")
+	s.True(docIDs["doc-it-2"], "种子案例②（下游限流）可召回——同表象异根因并存")
+
+	// ②全链：intent 卡 → 点卡 → 多向 → guidance 卡挂起（第二中断点真实外发）
+	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
+	s.Require().NotNil(askUserChunk(first), "intent 卡挂起")
+	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	gCard := askUserChunk(chunks)
+	if s.NotNil(gCard, "多向应触发 guidance 判别卡挂起（种子两根因同表象）") {
+		// ③guidance 卡点卡恢复 → 重检索继续执行（二次卡或收敛均不得 error）
+		resumed := d.sendPointCard(gCard, "偶发还是必现？", "偶发")
+		s.Nil(errorChunk(resumed), "guidance 恢复后链路不应报错: %v", errorChunk(resumed))
+	}
+}

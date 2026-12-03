@@ -1,8 +1,14 @@
 package settle
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+
 	"context"
 	"errors"
+	serveradapter "github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,4 +68,32 @@ func TestExtractFive_未装配降级(t *testing.T) {
 	rt := NewExtractRuntime(nil)
 	_, err := rt.ExtractFive(context.Background(), "正文", diagstate.DiagnosisConclusion{})
 	require.Error(t, err)
+}
+
+// TestNewExtractRuntime_response_format 结构化输出走协议级 response_format
+// （2026-12-16 拍板：prompt 格式约束不稳定，协议约束才可靠；llmjson 修复链仅兜底）。
+// 真实 Model（BuildModelFromEntry 指向 httptest 端点）断言请求体携带
+// response_format=json_object 且五项契约在真调用链下成立。
+func TestNewExtractRuntime_response_format(t *testing.T) {
+	var reqBody []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqBody, _ = io.ReadAll(r.Body)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{
+				"role": "assistant", "content": goodExtractJSON,
+			}}},
+		})
+	}))
+	defer srv.Close()
+	mcc := map[string]any{"model_name": "test-json", "client_provider": "OpenAI",
+		"api_key": "k", "api_base": srv.URL}
+	model, err := serveradapter.BuildModelFromEntry(mcc, nil)
+	require.NoError(t, err)
+	rt := NewExtractRuntime(model)
+	out, err := rt.ExtractFive(context.Background(), "表象：推送收不到",
+		diagstate.DiagnosisConclusion{RootCause: "证书过期"})
+	require.NoError(t, err)
+	require.Equal(t, "推送收不到", out.SymptomBrief)
+	require.Contains(t, string(reqBody), `"response_format"`)
+	require.Contains(t, string(reqBody), `"json_object"`)
 }

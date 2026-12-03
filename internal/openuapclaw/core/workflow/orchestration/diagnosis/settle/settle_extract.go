@@ -21,9 +21,10 @@ const logComponentSettle = logger.ComponentAgentCore
 // extractPrompt 摘要五项抽取提示词（spec 31.8 决议 6：一次 LLM 调用五项输出；
 // 逐字管理常量；triples 由模型按结论内容自行取舍——business 无根因时可能只产
 // 方案/影响边，决议 3"产出边由内容决定"）。
-// 2026-12-16 真模型实测加固（deepseek-v4-1-flash 偶发省略 steps 键 / 输出
-// 解释文字）：steps 必填不可省略；只输出单个 JSON 对象，禁止解释与第二个代码块。
-const extractPrompt = `你是工单问题沉淀助手。请从下面的案例正文中抽取以下五项。只输出一个 JSON 对象，禁止任何解释文字、前后缀或第二个代码块。五个键都必须存在，不可省略：
+// 2026-12-16 真模型实测加固（deepseek-v4-1-flash 偶发省略 steps 键）：steps 必填
+// 不可省略。同日拍板：JSON 输出约束走 response_format 协议级结构化输出（见
+// NewExtractRuntime），提示词不再承担格式强制（仅保留五键 schema 描述）。
+const extractPrompt = `你是工单问题沉淀助手。请从下面的案例正文中抽取以下五项。五个键都必须存在，不可省略：
 {"symptom_brief":"表象摘要：精简规范化表述（用于库内去重比对，≤30字）","root_cause_brief":"根因摘要：精简规范化根因类别名（结论未含根因时留空串）","component":"归属组件（正文可判时填，否则空串）","steps":["排查检查点1-3条：怎么确认/排除该根因，每条一句话，必填不可省略——即使正文未明示根因，也给验证或排除步骤"],"triples":[{"subject":"表象","predicate":"归类","object":"根因"},{"subject":"根因","predicate":"方案","object":"方案摘要"},{"subject":"根因","predicate":"影响","object":"组件"}]}
 谓词仅允许：归类/方案/影响。表象摘要与根因摘要用规范化短语（同义不同措辞应取通用说法）。
 
@@ -56,6 +57,8 @@ type ExtractRuntime struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewExtractRuntime 装配构造（文本消息一次 Invoke，guidance 同款形态）。
+// 2026-12-16 拍板：结构化抽取走 response_format（OpenAI json_object——协议级
+// 约束，不依赖提示词格式要求——prompt 约束不稳定）；llmjson 修复链保留作兜底。
 func NewExtractRuntime(model *llm.Model) *ExtractRuntime {
 	if model == nil {
 		logger.Warn(logComponentSettle).Msg("extract runtime disabled: models.defaults not available")
@@ -63,7 +66,8 @@ func NewExtractRuntime(model *llm.Model) *ExtractRuntime {
 	}
 	return &ExtractRuntime{invoke: func(ctx context.Context, prompt string) (string, error) {
 		msg := llmschema.NewUserMessage(prompt)
-		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg))
+		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg),
+			model_clients.WithResponseFormat(map[string]any{"type": "json_object"}))
 		if err != nil {
 			return "", err
 		}
