@@ -80,7 +80,8 @@ func newOrderRerankServer(t *testing.T) *httptest.Server {
 
 // newLLMEnv 真实 LLM 版隔离环境（newDiagnosisEnv 同构；guidance/extract 条目
 // 指向真实 API，embed/rerank 仍为协议边界替身）。
-func newLLMEnv(t *testing.T, historySeeds, businessSeeds []common.TextChunk) *diagnosisEnv {
+func newLLMEnv(t *testing.T, historySeeds, businessSeeds []common.TextChunk,
+	realEmbed ...bool) *diagnosisEnv {
 	t.Helper()
 	baseURL := os.Getenv("UAPCLAW_IT_LLM_BASE_URL")
 	apiKey := os.Getenv("UAPCLAW_IT_LLM_API_KEY")
@@ -89,9 +90,22 @@ func newLLMEnv(t *testing.T, historySeeds, businessSeeds []common.TextChunk) *di
 		t.Skip("真实 LLM 环境变量未配置")
 	}
 
-	// embed/rerank 端点替身（同 J harness）
-	embedSrv := newEchoEmbedServer(t)
+	// embed：默认协议边界替身（echo）；realEmbed=true 时换真实端点
+	//（doubao-embedding-vision 经 ark coding 网关——31.5c 套件同款协议）
+	useRealEmbed := len(realEmbed) > 0 && realEmbed[0]
+	embedURL := newEchoEmbedServer(t).URL
+	embedCfg := fmt.Sprintf(`{"provider":"openai","model_name":"test-embed","base_url":%q,"api_key":"k-embed"}`, embedURL)
+	embedSrv := newEchoEmbedServer(t) // 占位保持生命周期（真嵌入时同样建替身 rerank）
 	rerankSrv := newOrderRerankServer(t)
+	if useRealEmbed {
+		arkKey := strings.TrimSpace(os.Getenv("ARK_CODING_API_KEY"))
+		if arkKey == "" {
+			t.Skip("ARK_CODING_API_KEY 未配置（真嵌入用例）")
+		}
+		embedURL = "https://ark.cn-beijing.volces.com/api/coding/v3"
+		embedCfg = fmt.Sprintf(`{"provider":"openai","model_name":"doubao-embedding-vision-251215","base_url":%q,"api_key":%q}`, embedURL, arkKey)
+	}
+	_ = embedSrv
 
 	dataDir, err := os.MkdirTemp("", "diag-llm-it-*")
 	require.NoError(t, err)
@@ -115,9 +129,9 @@ func newLLMEnv(t *testing.T, historySeeds, businessSeeds []common.TextChunk) *di
 	yaml := fmt.Sprintf(`workspace:
   path: %s
 embed:
-  embed_api_key: k-embed
+  embed_api_key: %s
   embed_base_url: %s
-  embed_model: test-embed
+  embed_model: %s
 rerank:
   api_key: k-rerank
   base_url: %s
@@ -131,7 +145,8 @@ models:
         api_base: %s
         verify_ssl: false
       is_default: true
-`, dataDir, embedSrv.URL, rerankSrv.URL, model, apiKey, baseURL)
+`, dataDir, embedCfgAPIKey(embedCfg), embedURL, embedCfgModelName(embedCfg),
+		rerankSrv.URL, model, apiKey, baseURL)
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
 	wfYaml := `guidance_rounds_limit: 3
 components:
@@ -151,7 +166,7 @@ components:
 	d := server.DiagnosisKBDomainForTest()
 	require.NoError(t, d.UpsertSystemKBs(context.Background()))
 	emb := rembedding.NewOpenAIEmbedding(rembedding.EmbeddingConfig{
-		ModelName: "test-embed", BaseURL: embedSrv.URL, APIKey: "k-embed"})
+		ModelName: embedCfgModelName(embedCfg), BaseURL: embedURL, APIKey: embedCfgAPIKey(embedCfg)})
 	seedKB := func(kbID string, seeds []common.TextChunk) {
 		if len(seeds) == 0 {
 			return
@@ -282,4 +297,65 @@ func toStringsAny(v any) []string {
 	default:
 		return nil
 	}
+}
+
+
+// embedCfgModelName / embedCfgAPIKey embed 配置 JSON 字段提取（真嵌入用例
+// emb 客户端与 config.yaml 同源——避免双份字面量漂移）。
+func embedCfgModelName(cfg string) string {
+	var m struct {
+		ModelName string `json:"model_name"`
+	}
+	_ = json.Unmarshal([]byte(cfg), &m)
+	return m.ModelName
+}
+
+func embedCfgAPIKey(cfg string) string {
+	var m struct {
+		APIKey string `json:"api_key"`
+	}
+	_ = json.Unmarshal([]byte(cfg), &m)
+	return m.APIKey
+}
+
+// TestSettleLLMRealEmbedSuite 真实文档嵌入全链（chat+embedding 双真）：
+// 真实案例叙述文档（完整四段叙述）经真 doubao-embedding-vision 嵌入 history
+// 库 → 真 chat 模型（deepseek-v4-1-flash）驱动 intent 组件判定 → 真向量检索
+// 语义命中（非 echo 固定向量巧合）→ 确认解决 → settle bump 断言边 hit_count。
+// 运行：ARK_CODING_API_KEY=... UAPCLAW_IT_LLM_BASE_URL=...（coding 网关）
+//   UAPCLAW_IT_LLM_API_KEY=... UAPCLAW_IT_LLM_MODEL=... //   go test -tags "sqlite_fts5 test integration llm" -run TestSettleLLMRealEmbedSuite //   ./tests/integration/swarm/server/diagnosis_runner/
+func TestSettleLLMRealEmbedSuite(t *testing.T) {
+	// 真实叙述案例（tripleChunk 带 metadata.triple 聚合契约键——spec §5.2 表 2）+
+	// text 开头=表象段（spec §5.2 对称设计：真嵌入实测叙述式开头相似度被稀释）
+	historySeeds := []common.TextChunk{
+		tripleChunk("c-real-1", "doc-real-1", "推送消息收不到", "证书过期",
+			"更换 TLS 证书并重启推送服务"),
+	}
+	d := newLLMEnv(t, historySeeds, nil, true)
+
+	// 真向量检索语义命中前置断言（echo 固定向量下所有 query 同分——真嵌入
+	// 下表象与种子叙述语义相近才命中，排除巧合）
+	kb := settleGraphKBFromDomain(t, d.kbDomain)
+	res, err := kb.Retrieve(context.Background(), "推送消息收不到 高峰期复现",
+		&common.RetrievalConfig{TopK: 5})
+	require.NoError(t, err)
+	require.NotEmpty(t, res, "真实嵌入下语义检索命中种子案例")
+	require.Equal(t, "doc-real-1", res[0].DocID, "top1 为种子案例")
+
+	// 全链：真 chat 模型 + 真向量检索 → 确认解决 → bump
+	runEnvResolved(t, d, "推送消息收不到", "发送消息后接收端无响应，已持续两天", "推送服务")
+
+	edges, err := kb.SearchTriples(context.Background(), "推送消息收不到 证书过期", 20, nil)
+	require.NoError(t, err)
+	found := false
+	for _, e := range edges {
+		subj, _ := e.Metadata["subject"].(string)
+		obj, _ := e.Metadata["object"].(string)
+		if obj == "证书过期" && metaInt(e.Metadata, "hit_count") >= 1 &&
+			e.Metadata["case_doc_id"] == "doc-real-1" {
+			found = true
+		}
+		_ = subj
+	}
+	require.True(t, found, "真实嵌入+真模型全链 bump 副本落库（case_doc_id 指回种子案例）")
 }

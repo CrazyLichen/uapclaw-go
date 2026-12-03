@@ -54,7 +54,9 @@ type ServerEnv struct {
 // ──────────────────────────── 常量 ────────────────────────────
 
 // serverEnvWaitTimeoutDefault 单次等待响应的默认上限（httptest 替身链路秒级完成）。
-const serverEnvWaitTimeoutDefault = 30 * time.Second
+// 真模型链路（reasoning 模型多次调用，31.8 llm 套件实测 deepseek-v4-1-flash
+// 全轮 ~40s+）：窗口放大到 180s，替身链路不受影响（秒级 done）。
+const serverEnvWaitTimeoutDefault = 180 * time.Second
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 

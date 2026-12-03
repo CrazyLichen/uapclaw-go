@@ -9,7 +9,6 @@ import (
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -102,14 +101,11 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 				"response": solution,
 			},
 		}); err != nil {
-			return nil, err
+					return nil, err
 		}
-		cstate.Presented = true
+			cstate.Presented = true
 		cstate.PresentedKey = presentationKey(solution, src)
 		saveConfirmState(sess, cstate) // 呈现标记入私有 comp state（挂起 commitCMP 前落盘）
-		// diagnosis_state 同批落盘（挂起恢复后 loadState comp state 优先——
-		// 不落盘则恢复回落 inputs 归一化结果，Features/Conclusion 部分字段丢失）
-		n.saveState(sess, st)
 	}
 	// ③挂起（恢复重放重新到达本调用点，队列应答同步弹出——InteractWithResult
 	// 首调 PanicGraphInterrupt，IntentNode/kbsearch 同链）
@@ -118,7 +114,7 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	}}
 	ans, err := sess.InteractWithResult(ctx, card)
 	if err != nil {
-		return nil, err
+			return nil, err
 	}
 	// ④三层判定（恢复路径；31.8 决议 14：判定结果迁 confirm 私有 comp state——
 	// 路由由本节点 outputs.action 自决，不写共享 state）
@@ -133,7 +129,6 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 		// 经 loop.ProposedDigest 感知后重检索，补充特征由 Extras 携带）
 		st.Features.Extras = append(st.Features.Extras, userInput)
 	}
-	n.saveState(sess, st)
 	logger.Info(logComponentConfirm).
 		Str("answer", string(kind)).
 		Str("via", via).
@@ -156,18 +151,11 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 // comp state 缺失 → inputs 归一化结果回落（首跑形态）。
 func (n *ConfirmNode) loadState(sess *session.NodeSessionFacade,
 	inputs map[string]any) *diagstate.DiagnosisState {
-	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
-		ws.CommitCmp()
-	}
-	if v, err := sess.GetState(state.StringKey(diagstate.StateKey())); err == nil && v != nil {
-		if m, ok := v.(map[string]any); ok {
-			if st := diagstate.FromMap(m); st != nil && st.Conclusion.Solution != "" {
-				return st
-			}
-		}
-	}
-	// 回落优先取上游全量态（31.8 集成实证：恢复从头重执行语义下 Features 等
-	// 字段随链续传；proposal/proposal_source 兼容键仅覆盖结论两字段）
+	// 31.8 修复（J7_2 实证）：diagnosis_state 一律 inputs 装载——confirm 是
+	// 状态消费方非写入方：comp state 里是自己上次 saveState 的旧快照，back
+	// 重新进入时会把上游最新结论压掉（fresh 误判 false → 方案段不发）。
+	// 挂起恢复重放从头执行 Execute 且 inputs 快照全量（④逻辑重跑），无信息丢失。
+	_ = sess // 会话仅用于 confirmState 交互私有态（loadConfirmState），不再承载共享态
 	if raw, ok := inputs["diagnosis_state"]; ok && raw != nil {
 		data, merr := json.Marshal(raw)
 		if merr == nil {
@@ -192,11 +180,6 @@ func (n *ConfirmNode) loadState(sess *session.NodeSessionFacade,
 		st.Conclusion.SourceScope = diagstate.DiagnosisScope(src)
 	}
 	return st
-}
-
-// saveState 写 comp state（挂起恢复可见；Serialize 纯数据 map）
-func (n *ConfirmNode) saveState(sess *session.NodeSessionFacade, st *diagstate.DiagnosisState) {
-	sess.UpdateState(map[string]any{diagstate.StateKey(): st.Serialize()})
 }
 
 // extractUserInput 恢复应答 → string（形态解包：{"answers": ...} 包装 / 裸 string
