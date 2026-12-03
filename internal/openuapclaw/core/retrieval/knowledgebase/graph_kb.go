@@ -430,6 +430,40 @@ func (g *GraphKnowledgeBase) retrieveViaSimpleKB(ctx context.Context, query stri
 // triple 用 json.Marshal（紧凑）而非 Python json.dumps 的 ", " 形态，
 // 语义等价、字节不同（spec §8-2）。
 // Python: add_documents L144-158
+// AddTripleIndex 显式落三元组边（31.8 决议 10 勘误：Settle 一次 LLM 抽取产出
+// 五项（含三元组），写入实例 extractor=nil 不触发 AddDocuments 内部分支——
+// 三元组由调用方经本方法落库）。复刻 AddDocuments triples 分支步骤：
+// TriplesToTextChunks → BuildIndex(kb_{id}_triples)；use_caption_for_images
+// 硬编码 true（与 chunk 索引不对称，内部分支同款）。
+func (g *GraphKnowledgeBase) AddTripleIndex(ctx context.Context, triples []common.Triple) error {
+	if len(triples) == 0 {
+		return nil
+	}
+	if g.indexManager == nil {
+		return exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("add_triple_index requires index_manager"))
+	}
+	tripleConfig := common.IndexConfig{
+		IndexName:           "kb_" + g.config.KBID + "_triples",
+		IndexType:           g.config.IndexType,
+		UseCaptionForImages: true,
+	}
+	tripleChunks := TriplesToTextChunks(triples)
+	databaseName := vectorStoreDatabaseName(g.vectorStore)
+	success, err := g.indexManager.BuildIndex(ctx, tripleChunks, tripleConfig, g.embedModel,
+		indexer.WithIndexExtra("database_name", databaseName))
+	if err != nil {
+		return err
+	}
+	if !success {
+		return exception.BuildError(exception.StatusRetrievalKbChunkIndexBuildExecutionError,
+			exception.WithMsg("Failed to build triple index"))
+	}
+	logger.Info(logComponent).Int("triple_chunk_count", len(tripleChunks)).
+		Msg("Built triple index with triples")
+	return nil
+}
+
 func TriplesToTextChunks(triples []common.Triple) []common.TextChunk {
 	chunks := make([]common.TextChunk, 0, len(triples))
 	for i, t := range triples {
