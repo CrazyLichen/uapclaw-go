@@ -40,7 +40,7 @@ import (
 type knowledgebaseGraphKB = knowledgebase.GraphKnowledgeBase
 
 // newEchoEmbedServer 固定向量回显端点（J harness 同款替身）
-func newEchoEmbedServer(t *testing.T) *http.Server {
+func newEchoEmbedServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/embeddings", func(w http.ResponseWriter, r *http.Request) {
