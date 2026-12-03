@@ -1,0 +1,274 @@
+package settle
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// Deps 归档执行依赖（构造期注入具体类型，真实链纪律——禁窄替身承载能力面；
+// Lookup/Neighbor/Extract 走函数/运行时注入缝，对齐 HitCountProvider 惯例）。
+type Deps struct {
+	// KB settle 专用写入实例（extractor=nil，决议 10；绕护栏直调，决议 1）
+	KB *knowledgebase.GraphKnowledgeBase
+	// Lookup 边级字段查询（装配层闭包：caption embedding+过滤+端点等值校验）
+	Lookup EdgeLookup
+	// Neighbor 实体近邻查询（装配层闭包：embed+triples collection 检索）
+	Neighbor EntityNeighbor
+	// Extract 摘要五项抽取运行时（nil = 未装配 → 降级归档路径）
+	Extract *ExtractRuntime
+	// EvolveFn 演进信号注入（handleEvolutionFromSignals 桥接；nil 跳过）
+	EvolveFn func(ctx context.Context, st *diagstate.DiagnosisState)
+	// Now settled_at 时钟（测试注入；nil 用 time.Now）
+	Now func() time.Time
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// Archive 按落库动作表执行（spec 31.8 §5.3 ②-⑥；节点体零路径分支——查表分流）。
+func Archive(ctx context.Context, d *Deps, st *diagstate.DiagnosisState) error {
+	if d == nil || d.KB == nil {
+		return fmt.Errorf("settle archive: deps/kb nil")
+	}
+	if st == nil {
+		return fmt.Errorf("settle archive: state nil")
+	}
+	cited := len(st.Conclusion.Citations) > 0
+	act := LookupAction(st.Conclusion.SourceScope, cited)
+	entry := EntryOf(act)
+	logger.Info(logComponentSettle).
+		Str("action", string(act)).
+		Str("scope", string(st.Conclusion.SourceScope)).
+		Msg("settle archive by action table")
+	switch entry.action {
+	case actHitCount:
+		// 历史库命中：边级 hit_count 增量（append-only 聚合，偏差 5）；
+		// 案例文档 metadata.hit_count bump ⤴️kbadmin 台账批（spec §7 偏差 5）
+		return bumpCitationEdges(ctx, d, st)
+	default:
+		return archiveNewCase(ctx, d, st, entry)
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// bumpCitationEdges 命中路径：对每个引用案例的既有边做 hit_count 增量副本
+// （偏差 5；Lookup 缺失/失败时降级跳过——增量是优化不是闸门）
+func bumpCitationEdges(ctx context.Context, d *Deps, st *diagstate.DiagnosisState) error {
+	bumped := 0
+	for _, docID := range st.Conclusion.Citations {
+		if d.Lookup == nil {
+			break // 未装配边查询 → 命中路径只记 trail（闭环不阻塞）
+		}
+		edges, err := d.Lookup(ctx, map[string]string{"case_doc_id": docID})
+		if err != nil {
+			logger.Warn(logComponentSettle).Err(err).
+				Str("case_doc_id", docID).
+				Msg("settle bump: citation edge lookup failed, skip")
+			continue
+		}
+		for _, tr := range edges {
+			copy := cloneTriple(tr)
+			annotateEdge(&copy, docID)
+			copy.Metadata["hit_count"] = 1 // 新副本按单次命中计数；聚合求和=原值+1
+			if err := d.KB.AddTripleIndex(ctx, []common.Triple{copy}); err != nil {
+				logger.Warn(logComponentSettle).Err(err).
+					Str("case_doc_id", docID).
+					Msg("settle bump copy failed, skip")
+				continue
+			}
+			bumped++
+		}
+	}
+	st.Trail = append(st.Trail, fmt.Sprintf("settle: hit_count bumped docs=%d edges=%d",
+		len(st.Conclusion.Citations), bumped))
+	return nil
+}
+
+// archiveNewCase 新案例归档（spec §5.3 ③-⑤）：抽取→归一去重→案例文档→边落库→演进信号
+func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
+	entry settleEntry) error {
+	caseDocID := uuid.NewString()
+	caseText := BuildCaseText(st)
+
+	// ③摘要五项抽取（一次 LLM 调用；失败降级——案例本体不丢，spec §5.4）
+	var ext *ExtractOut
+	if entry.extract && d.Extract != nil {
+		var err error
+		ext, err = d.Extract.ExtractFive(ctx, caseText, st.Conclusion)
+		if err != nil {
+			logger.Warn(logComponentSettle).Err(err).
+				Str("case_doc_id", caseDocID).
+				Msg("settle extract failed, degrade to no-brief archive")
+			ext = nil
+		}
+	}
+
+	// ④归一+边级去重（决议 7/9；抽取降级时以状态内确定性字段合成抽取形态）
+	dedupIn := ext
+	if dedupIn == nil {
+		dedupIn = degradeExtractOut(st)
+	}
+	var dr *DedupResult
+	if d.Lookup != nil {
+		var err error
+		dr, err = NormalizeAndDedup(ctx, dedupIn, d.Neighbor, d.Lookup)
+		if err != nil {
+			logger.Warn(logComponentSettle).Err(err).
+				Str("case_doc_id", caseDocID).
+				Msg("settle dedup failed, degrade to direct insert")
+			dr = &DedupResult{ToInsert: dedupIn.Triples}
+		}
+	} else {
+		dr = &DedupResult{ToInsert: dedupIn.Triples}
+	}
+
+	// ⑤案例文档（chunks collection）+ 边（triples collection）双写
+	caseDoc := reranker.Document{ID: caseDocID, Text: caseText, Metadata: map[string]any{
+		"problem_id":       st.Input.ProblemID,
+		"component":        firstNonEmpty(dedupIn.Component, st.Features.Component),
+		"title":            st.Input.Title,
+		"hit_count":        1,
+		"settled_at":       nowUnix(d),
+		"symptom_brief":    briefOr(dedupIn.SymptomBrief, st.Features.Symptom),
+		"root_cause_brief": briefOr(dedupIn.RootCauseBrief, st.Conclusion.RootCause),
+		"discriminative":   dedupIn.Steps,
+		"source_scope":     string(st.Conclusion.SourceScope),
+	}}
+	if _, err := d.KB.AddDocuments(ctx, []reranker.Document{caseDoc}); err != nil {
+		return fmt.Errorf("settle archive: add case doc: %w", err)
+	}
+	// 新边：metadata 全套（doc_id=case_doc_id——DeleteDocuments 级联删边）
+	inserts := make([]common.Triple, 0, len(dr.ToInsert))
+	for _, tr := range dr.ToInsert {
+		copy := cloneTriple(tr)
+		annotateEdge(&copy, caseDocID)
+		inserts = append(inserts, copy)
+	}
+	if len(inserts) > 0 {
+		if err := d.KB.AddTripleIndex(ctx, inserts); err != nil {
+			// triples 落库失败降级：案例照常归档（spec §5.4），Warn 带上下文
+			logger.Warn(logComponentSettle).Err(err).
+				Str("case_doc_id", caseDocID).
+				Int("edge_count", len(inserts)).
+				Msg("settle triples build failed, case archived without edges")
+		}
+	}
+	// bump 边（append-only 副本，偏差 5）
+	bumped := 0
+	for _, tr := range dr.ToBump {
+		copy := cloneTriple(tr)
+		annotateEdge(&copy, caseDocID)
+		copy.Metadata["hit_count"] = 1 // 新副本按单次命中计数；聚合求和=原值+1
+		if err := d.KB.AddTripleIndex(ctx, []common.Triple{copy}); err != nil {
+			logger.Warn(logComponentSettle).Err(err).
+				Str("case_doc_id", caseDocID).
+				Msg("settle bump copy failed, skip")
+			continue
+		}
+		bumped++
+	}
+
+	// ⑥演进信号（表项字段触发；仅 agent 路径）
+	if entry.evolution && d.EvolveFn != nil {
+		d.EvolveFn(ctx, st)
+	}
+	st.Trail = append(st.Trail, fmt.Sprintf("settle: archived case=%s edges_new=%d edges_bump=%d degraded=%v",
+		caseDocID, len(inserts), bumped, ext == nil))
+	logger.Info(logComponentSettle).
+		Str("case_doc_id", caseDocID).
+		Int("edges_new", len(inserts)).
+		Int("edges_bump", bumped).
+		Bool("degraded", ext == nil).
+		Msg("settle case archived")
+	return nil
+}
+
+// ──────────────────────────── 非导出辅助 ────────────────────────────
+
+// degradeExtractOut 抽取降级形态：以状态内确定性字段合成（无 LLM 也能归一/落边——
+// 边端点用原始表象/根因，归一近邻查询仍可聚合）
+func degradeExtractOut(st *diagstate.DiagnosisState) *ExtractOut {
+	out := &ExtractOut{
+		SymptomBrief:   st.Features.Symptom,
+		RootCauseBrief: st.Conclusion.RootCause,
+		Component:      st.Features.Component,
+	}
+	if st.Conclusion.RootCause != "" && st.Conclusion.Solution != "" {
+		out.Triples = append(out.Triples, edgeTriple(st.Features.Symptom, "归类", st.Conclusion.RootCause))
+	}
+	if st.Conclusion.RootCause != "" && st.Features.Component != "" {
+		out.Triples = append(out.Triples, edgeTriple(st.Conclusion.RootCause, "影响", st.Features.Component))
+	}
+	return out
+}
+
+// edgeTriple 边快捷构造（Metadata 非 nil 契约）
+func edgeTriple(s, p, o string) common.Triple {
+	return common.Triple{Subject: s, Predicate: p, Object: o, Metadata: map[string]any{}}
+}
+
+// annotateEdge 边 metadata 全套（spec §6：doc_id/case_doc_id/hit_count/类型枚举/
+// problem_id；doc_id=case_doc_id——DeleteDocuments(docID) 级联删边）
+func annotateEdge(tr *common.Triple, caseDocID string) {
+	if tr.Metadata == nil {
+		tr.Metadata = map[string]any{}
+	}
+	tr.Metadata["doc_id"] = caseDocID
+	tr.Metadata["case_doc_id"] = caseDocID
+	tr.Metadata["hit_count"] = 1
+	tr.Metadata["chunk_id"] = caseDocID
+	switch tr.Predicate {
+	case "归类":
+		tr.Metadata["subject_type"], tr.Metadata["object_type"] = "表象", "根因类别"
+	case "方案":
+		tr.Metadata["subject_type"], tr.Metadata["object_type"] = "根因类别", "方案"
+	case "影响":
+		tr.Metadata["subject_type"], tr.Metadata["object_type"] = "根因类别", "组件"
+	}
+}
+
+// nowUnix settled_at（时钟注入）
+func nowUnix(d *Deps) int64 {
+	if d.Now != nil {
+		return d.Now().Unix()
+	}
+	return time.Now().Unix()
+}
+
+// firstNonEmpty 首个非空串
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// briefOr 摘要回退（抽取降级时用确定性字段兜底）
+func briefOr(brief, fallback string) string {
+	if brief != "" {
+		return brief
+	}
+	return fallback
+}
+
+// cloneTriple 边副本（Metadata 深拷贝——annotateEdge 覆写不污染源）
+func cloneTriple(tr common.Triple) common.Triple {
+	c := common.Triple{Subject: tr.Subject, Predicate: tr.Predicate, Object: tr.Object,
+		Metadata: make(map[string]any, len(tr.Metadata)+2)}
+	for k, v := range tr.Metadata {
+		c.Metadata[k] = v
+	}
+	return c
+}
