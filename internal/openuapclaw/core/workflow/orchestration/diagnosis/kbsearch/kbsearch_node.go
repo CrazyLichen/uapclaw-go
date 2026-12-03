@@ -1,5 +1,6 @@
 package kbsearch
 
+// ──────────────────────────── 导入 ────────────────────────────
 import (
 	"context"
 	"encoding/json"
@@ -598,10 +599,37 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 		st.GuidanceRounds--
 		am := unwrapAnswer(ans)
 		if am != nil && pickOption(am, tree.Symptoms) != "" {
-			// 点卡表象 → 登记已弹 → 重检索（下一轮判定树按该表象根因集收敛）
-			loop.SentSymptoms = append(loop.SentSymptoms, pickOption(am, tree.Symptoms))
+			// 点卡表象 → 锁定该表象根因集（决议 1：不同表象返回对应根因）：
+			// 单根因 → confirm；多根因 → 当轮转排查步骤卡；已发完 → 升级
+			t := pickOption(am, tree.Symptoms)
+			loop.SentSymptoms = append(loop.SentSymptoms, t)
+			subRoots := filterUnsent(rootsBySymptom(res)[t], loop.SentRootCauses)
 			n.saveState(sess, st, loop)
-			return false, nil, nil
+			switch {
+			case len(subRoots) == 0:
+				out, err := n.exitAction(sess, st, loop, scope)
+				return true, out, err
+			case len(subRoots) == 1:
+				return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
+					scope, subRoots[0], strings.Join(collectRootSteps(res)[subRoots[0]], "；"))
+			default:
+				steps := collectRootSteps(res)[subRoots[0]]
+				card2 := buildStepsCard(n.component, subRoots[0], steps)
+				st.GuidanceRounds++
+				n.saveState(sess, st, loop)
+				ans2, err := sess.InteractWithResult(ctx, card2)
+				if err != nil {
+					return false, nil, err
+				}
+				st.GuidanceRounds--
+				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
+				if am2 := unwrapAnswer(ans2); am2 != nil && pickOption(am2, steps) != "" {
+					return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
+						scope, subRoots[0], strings.Join(steps, "；"))
+				}
+				guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans2))
+				return false, nil, nil
+			}
 		}
 		// 自由文本 → 归并 Extras → 重检索（决议 4：相似度匹配 echo 向量恒视同
 		// 点卡；真向量分支归 llm 套件——包含匹配失效即按自由文本归并，宁多勿丢）
@@ -683,6 +711,30 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 		"proposal":        proposal,
 		"citations":       citations,
 	}, nil
+}
+
+// rootsBySymptom 表象 → 根因集合（候选案例 metadata.title/root_cause 聚合；
+// select 卡恢复路由用）
+func rootsBySymptom(res []common.RetrievalResult) map[string][]string {
+	out := map[string][]string{}
+	for _, r := range res {
+		t, _ := r.Metadata["title"].(string)
+		rc, _ := r.Metadata["root_cause"].(string)
+		if t == "" || rc == "" {
+			continue
+		}
+		dup := false
+		for _, e := range out[t] {
+			if e == rc {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			out[t] = append(out[t], rc)
+		}
+	}
+	return out
 }
 
 // candidateTitles 候选案例表象标识（metadata.title 非空，检索序保序）
@@ -792,7 +844,8 @@ func buildSymptomCard(component string, symptoms []string) map[string]any {
 	return map[string]any{"component": component, "questions": qs}
 }
 
-// unwrapAnswer 恢复应答解包（buildInteractiveInputFromAnswers 形态 {"answers":{q:val}}）
+// unwrapAnswer 恢复应答解包（双形态：buildInteractiveInputFromAnswers 包装
+// {"answers":{q:val}}；runner 恢复通道实态为直 map {q:val}——runGuidance 同款）
 func unwrapAnswer(ans any) map[string]any {
 	if m, ok := ans.(map[string]any); ok {
 		if inner, has := m["answers"]; has {
@@ -800,19 +853,31 @@ func unwrapAnswer(ans any) map[string]any {
 				return im
 			}
 		}
+		return m
 	}
 	return nil
 }
 
-// pickOption 应答 map 中命中选项集的值（点卡判定；自由文本返回空串）
+// pickOption 应答 map 中命中选项集的值（点卡判定；自由文本返回空串）。
+// 选项值双形态：string 直答 / []any（selected_options 数组——sendPointCard
+// answers 契约经 runner 拆包后保留列表形态）
 func pickOption(am map[string]any, options []string) string {
 	optSet := map[string]bool{}
 	for _, o := range options {
 		optSet[o] = true
 	}
 	for _, v := range am {
-		if s, ok := v.(string); ok && optSet[s] {
-			return s
+		switch tv := v.(type) {
+		case string:
+			if optSet[tv] {
+				return tv
+			}
+		case []any:
+			for _, item := range tv {
+				if s, ok := item.(string); ok && optSet[s] {
+					return s
+				}
+			}
 		}
 	}
 	return ""
