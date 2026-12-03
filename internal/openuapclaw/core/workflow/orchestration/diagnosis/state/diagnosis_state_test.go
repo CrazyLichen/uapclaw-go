@@ -10,15 +10,12 @@ import (
 // 同款：checkpointer JSON 往返后指针退化为 map，存 Serialize 纯数据 + FromMap 还原）。
 func TestDiagnosisState_SerializeRoundtrip(t *testing.T) {
 	in := &DiagnosisState{
-		Scope: ScopeBusiness,
 		Features: DiagnosisFeatures{
 			Symptom:   "推送收不到",
 			Component: "push",
 			Extras:    []string{"高峰期必现"},
 		},
 		GuidanceRounds: 1,
-		HitDocIDs:      []string{"doc-1"},
-		QueryText:      "推送 收不到 push",
 		Trail:          []string{"KBSearch: 未命中"},
 	}
 	m := in.Serialize()
@@ -45,9 +42,9 @@ func TestDiagnosisState_SerializeRoundtrip(t *testing.T) {
 
 // TestDiagnosisState_FromMap_Wrapped 兼容键包裹形态（存的是 {key: fields}）。
 func TestDiagnosisState_FromMap_Wrapped(t *testing.T) {
-	in := &DiagnosisState{Scope: ScopeHistory, GuidanceRounds: 2}
+	in := &DiagnosisState{GuidanceRounds: 2}
 	out := FromMap(map[string]any{diagnosisStateKey: in.Serialize()})
-	if out == nil || out.GuidanceRounds != 2 || out.Scope != ScopeHistory {
+	if out == nil || out.GuidanceRounds != 2 {
 		t.Fatalf("键包裹形态应还原: %+v", out)
 	}
 }
@@ -102,65 +99,63 @@ func TestMachineFindingsCarriedBySerialize(t *testing.T) {
 	}
 }
 
-// TestDiagnosisState_SerializeGuidanceFields 31.4 新字段 JSON 往返（checkpointer
-// 持久化路径：Serialize→FromMap 后强类型字段无损）。
+// TestDiagnosisState_SerializeGuidanceFields GuidanceRounds JSON 往返（31.8 瘦身
+// 后 RecallCandidates/RewriteLatched 迁 kbsearch comp state，State 只留轮数）。
 func TestDiagnosisState_SerializeGuidanceFields(t *testing.T) {
 	st := &DiagnosisState{
 		Features:       DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"},
 		GuidanceRounds: 1,
-		RecallCandidates: []RootCauseCandidate{
-			{RootCause: "下游限流", HitCount: 12, Discriminative: []string{"仅高峰期"}, CaseSummary: "案例A"},
-			{RootCause: "证书过期", HitCount: 5},
-		},
-		RewriteLatched: true,
 	}
 	got := FromMap(st.Serialize())
-	if got == nil || got.RewriteLatched != true || got.GuidanceRounds != 1 {
+	if got == nil || got.GuidanceRounds != 1 {
 		t.Fatalf("标量字段往返: %+v", got)
-	}
-	if len(got.RecallCandidates) != 2 || got.RecallCandidates[0].RootCause != "下游限流" ||
-		got.RecallCandidates[0].HitCount != 12 || len(got.RecallCandidates[0].Discriminative) != 1 {
-		t.Fatalf("候选往返: %+v", got.RecallCandidates)
 	}
 }
 
 // TestDiagnosisState_FromMapLegacyNoNewFields 旧 checkpoint（无新字段）恢复零值安全。
 func TestDiagnosisState_FromMapLegacyNoNewFields(t *testing.T) {
-	st := FromMap(map[string]any{"scope": "history", "features": map[string]any{"symptom": "x", "component": "y"}})
-	if st == nil || st.RewriteLatched || len(st.RecallCandidates) != 0 {
+	st := FromMap(map[string]any{"features": map[string]any{"symptom": "x", "component": "y"}})
+	if st == nil || st.Conclusion.SourceScope != "" || len(st.Conclusion.Citations) != 0 {
 		t.Fatalf("旧态恢复: %+v", st)
 	}
 }
 
-// TestDiagnosisState_ProposalFields 31.7 新字段：Proposal 链式携带 + 来源标记 +
-// 确认应答枚举 + 已提方案分桶（JSON 往返指针退化安全）。
-func TestDiagnosisState_ProposalFields(t *testing.T) {
+// TestConclusionOverwrite 覆盖语义：永远最新（spec 31.8 §3.1）。
+func TestConclusionOverwrite(t *testing.T) {
+	st := &DiagnosisState{}
+	st.Conclusion = DiagnosisConclusion{RootCause: "r1", SourceScope: ScopeHistory}
+	st.Conclusion = DiagnosisConclusion{RootCause: "r2", SourceScope: ScopeAgent}
+	if st.Conclusion.RootCause != "r2" || st.Conclusion.SourceScope != ScopeAgent {
+		t.Fatalf("expected latest overwrite, got %+v", st.Conclusion)
+	}
+}
+
+// TestSlimmedStateJSONRoundtrip 终版五字段 JSON 往返（checkpointer 契约）+
+// 删除字段序列化键归零断言（spec 31.8 §3.2）。
+func TestSlimmedStateJSONRoundtrip(t *testing.T) {
 	st := &DiagnosisState{
-		Proposal:       "重启网关进程即可恢复",
-		ProposalSource: ScopeHistory,
-		ConfirmAnswer:  ConfirmAnswered,
-		ProposedDocIDs: map[DiagnosisScope][]string{
-			ScopeHistory:  {"doc-1"},
-			ScopeBusiness: nil,
+		Features:        DiagnosisFeatures{Symptom: "s", Component: "c", Extras: []string{"e1"}},
+		MachineFindings: MachineFindings{ErrorCodes: []string{"E1"}},
+		GuidanceRounds:  1,
+		Trail:           []string{"t1"},
+		Conclusion: DiagnosisConclusion{
+			RootCause: "证书过期", Troubleshooting: "查日志", Solution: "换证书",
+			Citations: []string{"case_001"}, SourceScope: ScopeHistory,
 		},
 	}
 	m := st.Serialize()
-	got := FromMap(m)
-	if got == nil {
-		t.Fatal("FromMap 返回 nil")
+	back := FromMap(m)
+	if back == nil || back.Conclusion.RootCause != "证书过期" || back.Conclusion.SourceScope != ScopeHistory {
+		t.Fatalf("roundtrip lost conclusion: %+v", back)
 	}
-	if got.Proposal != st.Proposal || got.ProposalSource != ScopeHistory {
-		t.Fatalf("proposal 往返失真: %+v", got)
+	if _, has := m["scope"]; has {
+		t.Fatal("scope key must be deleted")
 	}
-	if got.ConfirmAnswer != ConfirmAnswered {
-		t.Fatalf("confirm_answer 往返失真: %q", got.ConfirmAnswer)
-	}
-	if ids := got.ProposedDocIDs[ScopeHistory]; len(ids) != 1 || ids[0] != "doc-1" {
-		t.Fatalf("proposed_doc_ids 往返失真: %v", got.ProposedDocIDs)
-	}
-	// 旧态兼容：无新字段时零值语义不变
-	old := FromMap(map[string]any{"scope": "history", "features": map[string]any{"symptom": "x"}})
-	if old == nil || old.Proposal != "" || old.ConfirmAnswer != "" || old.ProposedDocIDs != nil {
-		t.Fatalf("旧态零值失真: %+v", old)
+	for _, k := range []string{"hit_doc_ids", "query_text", "proposal", "proposal_source",
+		"confirm_answer", "proposed_doc_ids", "recall_candidates", "rewrite_latched",
+		"proposal_presented"} {
+		if _, has := m[k]; has {
+			t.Fatalf("slimmed field %s must be deleted", k)
+		}
 	}
 }
