@@ -68,17 +68,21 @@ func JudgeTree(in TreeInput) TreeOut {
 		// 无命中：Exhausted=false——调用方走改写前援（重查同结果再升级）
 		return TreeOut{Action: TreeUpgrade, Exhausted: false}
 	}
-	roots := filterUnsent(in.Roots, in.SentRoots)
+	// 收敛判定用全量 roots（2026-12-16 修正：SentRoots 是"发卡循环"游标——
+	// 兜底引导后用户应答归并、重检索收敛为单根因时，该根因可能已被兜底
+	// 标记——若参与过滤会把收敛结论误判升级扔掉；确认分支不受发卡游标约束）
 	switch {
-	case len(roots) == 1:
-		return TreeOut{Action: TreeConfirmRoot, RootCause: roots[0],
-			Steps: in.RootSteps[roots[0]]}
-	case len(roots) == 0:
-		if len(in.Roots) == 0 {
-			// 普通文档命中（无三元组根因语义）→ top1 直答（空根因）
-			return TreeOut{Action: TreeConfirmRoot}
-		}
-		// 原始根因全在已发送集合（排查步骤逐个发完仍未解决）→ 升级
+	case len(in.Roots) == 1:
+		return TreeOut{Action: TreeConfirmRoot, RootCause: in.Roots[0],
+			Steps: in.RootSteps[in.Roots[0]]}
+	case len(in.Roots) == 0:
+		// 普通文档命中（无三元组根因语义）→ top1 直答（空根因）
+		return TreeOut{Action: TreeConfirmRoot}
+	}
+	// 多根因：SentRoots 只约束发卡循环（下一张卡发给未处理过的根因；
+	// 全发完仍未收敛 → 升级）
+	roots := filterUnsent(in.Roots, in.SentRoots)
+	if len(roots) == 0 {
 		return TreeOut{Action: TreeUpgrade, Exhausted: true}
 	}
 	symptoms := filterUnsent(in.Symptoms, in.SentSymptoms)

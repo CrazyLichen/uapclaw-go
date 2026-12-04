@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -406,10 +405,6 @@ func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, stri
 func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessionFacade,
 	st *diagstate.DiagnosisState, loop *kbsearchLoopState,
 	cands []diagstate.RootCauseCandidate) (bool, error) {
-	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
-		_, _ = f.WriteString("BPROBE runGuidance enter\n")
-		_ = f.Close()
-	}
 	qs, err := n.guidance.GenerateQuestions(ctx, cands, st)
 	if err != nil || len(qs) == 0 {
 		if err != nil {
@@ -538,11 +533,6 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 	cands []diagstate.RootCauseCandidate, hitDocs []string, scope diagstate.DiagnosisScope,
 	rewritten *bool) (bool, map[string]any, error) {
 	tree := n.judgeTree(ctx, st, loop, res, cands)
-	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
-		_, _ = f.WriteString(fmt.Sprintf("BPROBE tree history=%v action=%s roots=%q resLen=%d proposed=%v rounds=%d sentRoots=%v\n",
-			n.history, tree.Action, tree.RootCause, len(res), loop.ProposedDigest, st.GuidanceRounds, loop.SentRootCauses))
-		_ = f.Close()
-	}
 	switch tree.Action {
 	case TreeConfirmRoot:
 		return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs, scope,
