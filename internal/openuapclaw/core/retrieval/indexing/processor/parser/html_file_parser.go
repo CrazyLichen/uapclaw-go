@@ -381,9 +381,10 @@ func htmlTable(sel *goquery.Selection) string {
 
 // ──────────────────────────── 31.5k：trafilatura 正文抽取 ────────────────────────────
 
-// htmlMainContentEnabled UAPCLAW_HTML_MAIN_CONTENT 开关（默认关=主内容选择既有
-// 行为；开=trafilatura 抽正文。WeKnora DOCREADER_HTML_MAIN_CONTENT 同语义——
-// 其默认关=整页转换，我们默认关=主内容选择（既有行为），差异 spec §14 登记）
+// htmlMainContentEnabled UAPCLAW_HTML_MAIN_CONTENT 开关（31.5x 对齐 WeKnora
+// DOCREADER_HTML_MAIN_CONTENT 默认关——主内容抽取关闭=整页转换。检索对拍
+// 实证：规范类大文档（RFC9110）主内容选择只出 7k 字 vs 整页 645k，404 定义
+// 丢失致召回失败（spec §14 差异废止，默认值反转；env 显式开启仍走 trafilatura）
 func htmlMainContentEnabled() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("UAPCLAW_HTML_MAIN_CONTENT")))
 	return v == "1" || v == "true" || v == "on" || v == "yes"
@@ -408,6 +409,22 @@ func trafilaturaMainContent(html string, soup *goquery.Document) *goquery.Select
 	fullRunes := len([]rune(fullText))
 	if fullRunes > 0 && len([]rune(extracted))*100 < fullRunes*15 {
 		return nil
+	}
+	// 回退规则④（31.5x）：规范类大文档——go-trafilatura 对多表格文档（如
+	// RFC/规范）把表格压平成短文本，抽取/原始 HTML 比过低且原页表格多时
+	// 判定抽取失真 → 走既有主内容选择路径（WeKnora python trafilatura 此类
+	// 页面返回 None 走全页兜底，同语义；检索对拍实证 404 定义丢失，spec §30）
+	tables := soup.Find("table")
+	if tables != nil && tables.Length() >= 5 {
+		rawRatio := float64(len([]rune(extracted))) / float64(len(html))
+		if rawRatio < 0.30 {
+			logger.Info(logComponent).
+				Int("extracted", len([]rune(extracted))).
+				Int("html_len", len(html)).
+				Int("tables", tables.Length()).
+				Msg("html trafilatura extraction distorted (table-heavy doc), fallback to full conversion")
+			return nil
+		}
 	}
 	// 回退规则③：抽取器额外重复正文段落（连续重复行占比 >30% 简化判定）
 	if duplicatedLineRatio(extracted) > 0.3 {
@@ -482,30 +499,33 @@ func appendTextNodes(sel *goquery.Selection, parts *[]string) {
 func (p *HTMLFileParser) parseHTMLToDocs(html string, docID string, source string) ([]reranker.Document, error) {
 	soup := parseHTML(html)
 	title := extractTitle(soup)
-	// 31.5k：trafilatura 正文抽取路径（UAPCLAW_HTML_MAIN_CONTENT 开，WeKnora
-	// DOCREADER_HTML_MAIN_CONTENT 同语义；回退规则照抄——<250 字 / <整页 15% /
-	// 重复段落 → 回退主内容选择路径）
-	contentNode := findMainContent(soup)
-	if contentNode == nil {
-		return nil, exception.BuildError(
-			exception.StatusRetrievalIndexingFetchError,
-			exception.WithMsg("Could not find main content in HTML (source="+source+")"),
-		)
-	}
+	// 31.5x 对齐 WeKnora html_parser.py:85-110——整页转换恒先算（_full_markdown
+	// 同构），UAPCLAW_HTML_MAIN_CONTENT 默认关=直接返回整页（默认值反转，
+	// spec §14 差异废止；检索对拍实证主内容选择把 RFC9110 缩到 7k/645k 致
+	// 404 定义丢失召回失败）；开=trafilatura 抽取+守卫不过回退整页
+	fullMarkdown := htmlToMarkdown(soup.Find("body"))
+	text := fullMarkdown
 	if htmlMainContentEnabled() {
+		contentNode := findMainContent(soup)
+		if contentNode == nil {
+			return nil, exception.BuildError(
+				exception.StatusRetrievalIndexingFetchError,
+				exception.WithMsg("Could not find main content in HTML (source="+source+")"),
+			)
+		}
 		if tfNode := trafilaturaMainContent(html, soup); tfNode != nil {
 			contentNode = tfNode
 		}
+		if contentNode == nil {
+			return nil, exception.BuildError(
+				exception.StatusRetrievalIndexingFetchError,
+				exception.WithMsg("Could not find main content in HTML (source="+source+")"),
+			)
+		}
+		// 31.5h：结构保留转换（WeKnora markitdown/html 同语义）——标题/列表/表格/
+		// 链接/图片转 Markdown，替换纯文本节点拼接（此前标题与表格全部丢失）
+		text = htmlToMarkdown(contentNode)
 	}
-	if contentNode == nil {
-		return nil, exception.BuildError(
-			exception.StatusRetrievalIndexingFetchError,
-			exception.WithMsg("Could not find main content in HTML (source="+source+")"),
-		)
-	}
-	// 31.5h：结构保留转换（WeKnora markitdown/html 同语义）——标题/列表/表格/
-	// 链接/图片转 Markdown，替换纯文本节点拼接（此前标题与表格全部丢失）
-	text := htmlToMarkdown(contentNode)
 	if len(text) == 0 || len(text) < htmlMinArticleLength {
 		return nil, exception.BuildError(
 			exception.StatusRetrievalIndexingFetchError,

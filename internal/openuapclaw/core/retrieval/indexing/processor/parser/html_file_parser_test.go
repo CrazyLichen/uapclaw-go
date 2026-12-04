@@ -395,13 +395,14 @@ func TestParseHTMLToDocs_trafilatura开关(t *testing.T) {
 	<article>` + strings.Repeat("这是正文段落内容，用于验证 trafilatura 正文抽取路径与主内容选择路径的差异。", 6) + `</article>
 	<footer>页脚 备案 冗长页脚文本填充分量页脚备案号链接隐私条款</footer></body></html>`
 
-	// 开关关（默认）：主内容选择路径 → article 命中，导航/页脚不进正文
+	// 31.5x 开关关（默认）：整页转换（WeKnora html_main_content=False 对齐）
+	// ——导航/页脚进正文（默认值反转，主内容选择仅 env 显式开启）
 	docs, err := p.parseHTMLToDocs(html, "d1", "http://x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(docs[0].Text, "导航栏") || strings.Contains(docs[0].Text, "页脚") {
-		t.Fatalf("默认路径应选主内容（不含导航/页脚）:\n%s", docs[0].Text)
+	if !strings.Contains(docs[0].Text, "导航栏") || !strings.Contains(docs[0].Text, "页脚") {
+		t.Fatalf("默认路径应为整页转换（含导航/页脚）:\n%s", docs[0].Text)
 	}
 	if !strings.Contains(docs[0].Text, "正文段落内容") {
 		t.Fatalf("默认路径应含正文:\n%s", docs[0].Text)
