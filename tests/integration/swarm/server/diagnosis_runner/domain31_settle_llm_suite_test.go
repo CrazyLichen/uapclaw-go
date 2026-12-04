@@ -24,6 +24,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
+
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -358,4 +362,35 @@ func TestSettleLLMRealEmbedSuite(t *testing.T) {
 		_ = subj
 	}
 	require.True(t, found, "真实嵌入+真模型全链 bump 副本落库（case_doc_id 指回种子案例）")
+}
+
+// TestConfirmLLMClassifySuite confirm 应答三态分类真实 LLM 判定（31.5b 真实
+// 模型接线验证）：models.defaults 真模型 → NewIntentClassifierFromModel →
+// 业界分类提示词 → 三态判定（confirmed/unresolved_supplement/supplement_only）。
+// apikey 经环境变量注入，缺 env Skip：
+//
+//	go test -tags "integration llm" -run TestConfirmLLMClassifySuite ./tests/integration/swarm/server/diagnosis_runner/
+func TestConfirmLLMClassifySuite(t *testing.T) {
+	baseURL := os.Getenv("UAPCLAW_IT_LLM_BASE_URL")
+	apiKey := os.Getenv("UAPCLAW_IT_LLM_API_KEY")
+	modelName := os.Getenv("UAPCLAW_IT_LLM_MODEL")
+	if baseURL == "" || apiKey == "" || modelName == "" {
+		t.Skip("真实 LLM 环境变量未配置")
+	}
+	m, err := adapter.BuildModelFromEntry(
+		map[string]any{"provider": "openai", "model_name": modelName,
+			"api_base": baseURL, "api_key": apiKey}, nil)
+	require.NoError(t, err)
+	cls := confirm.NewIntentClassifierFromModel(m)
+	require.NotNil(t, cls, "真实模型构造 classifier")
+
+	ctx := context.Background()
+	// ①认可语义 → confirmed（保留字之外的天然语言变体，走真实 LLM）
+	kind, via := confirm.ClassifyUserInput(ctx, cls, "搞定了，推送恢复正常了，谢谢")
+	require.Equal(t, confirm.ViaLLM(), via, "真实 LLM 途径")
+	require.Equal(t, diagstate.ConfirmAnswered, kind, "认可语义判定")
+	// ②未解决语义 → unresolved_supplement（J7_2 同款输入）
+	kind2, via2 := confirm.ClassifyUserInput(ctx, cls, "还是不行，重启后依然复现，报 502")
+	require.Equal(t, confirm.ViaLLM(), via2)
+	require.Equal(t, diagstate.ConfirmUnresolvedSupplement, kind2, "未解决语义判定")
 }
