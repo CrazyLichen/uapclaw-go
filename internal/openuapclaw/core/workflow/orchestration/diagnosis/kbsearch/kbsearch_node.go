@@ -35,8 +35,10 @@ const (
 )
 
 // QueryRewriteFunc 查询改写执行（13.24 QueryRewriter 包装注入；nil=改写不可用，
-// 走确定性查询照跑——31.4 §4.2 失败降级纪律）
-type QueryRewriteFunc func(ctx context.Context, query string) (string, error)
+// 走确定性查询照跑——31.4 §4.2 失败降级纪律）。
+// 31.6：携带 DiagnosisState——改写器历史源=History 对话史（真实 SessionModelContext
+// 装配），组装装在 server 侧（buildDiagnosisRewrite），节点侧零感知。
+type QueryRewriteFunc func(ctx context.Context, st *diagstate.DiagnosisState, query string) (string, error)
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -212,7 +214,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	if loop.ProposedDigest {
 		cur := composeQuery(st, loop)
 		if n.cfg.QueryRewrite != diagstate.RewriteModeOff && n.rewrite != nil {
-			if q, qerr := n.rewrite(ctx, cur); qerr == nil && q != "" {
+			if q, qerr := n.rewrite(ctx, st, cur); qerr == nil && q != "" {
 				loop.RewrittenCore = q
 			} else if qerr != nil {
 				logger.Warn(logComponentNode).Err(qerr).
@@ -303,7 +305,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				// 改写重查一次（闩锁置位 loop state；失败回落确定性结果照跑）
 				loop.RewriteLatched = true
 				if n.rewrite != nil {
-					if q, qerr := n.rewrite(ctx, composeQuery(st, loop)); qerr == nil && q != "" {
+					if q, qerr := n.rewrite(ctx, st, composeQuery(st, loop)); qerr == nil && q != "" {
 						loop.RewrittenCore = q
 					} else if qerr != nil {
 						logger.Warn(logComponentNode).Err(qerr).
@@ -691,7 +693,7 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 			diagstate.DirectionNone, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
 			loop.RewriteLatched = true
 			if n.rewrite != nil {
-				if q, qerr := n.rewrite(ctx, composeQuery(st, loop)); qerr == nil && q != "" {
+				if q, qerr := n.rewrite(ctx, st, composeQuery(st, loop)); qerr == nil && q != "" {
 					loop.RewrittenCore = q
 				} else if qerr != nil {
 					logger.Warn(logComponentNode).Err(qerr).

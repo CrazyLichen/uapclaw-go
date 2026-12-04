@@ -308,7 +308,7 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 func TestHistoryKBSearchNode_无命中改写升级(t *testing.T) {
 	r := &stubRetriever{responses: [][]common.RetrievalResult{{}, {}}}
 	rewriteCalled := 0
-	n := newTestNode(t, true, r, func(ctx context.Context, q string) (string, error) {
+	n := newTestNode(t, true, r, func(ctx context.Context, st *diagstate.DiagnosisState, q string) (string, error) {
 		rewriteCalled++
 		return q + "（改写：高峰期 推送服务 TLS）", nil
 	})
@@ -328,7 +328,7 @@ func TestHistoryKBSearchNode_无命中改写升级(t *testing.T) {
 func TestHistoryKBSearchNode_无命中无补充直接升级(t *testing.T) {
 	r := &stubRetriever{responses: [][]common.RetrievalResult{{}}}
 	rewriteCalled := 0
-	n := newTestNode(t, true, r, func(ctx context.Context, q string) (string, error) {
+	n := newTestNode(t, true, r, func(ctx context.Context, st *diagstate.DiagnosisState, q string) (string, error) {
 		rewriteCalled++
 		return q, nil
 	})
@@ -402,7 +402,7 @@ func TestKBSearchNode_ConfirmReentry_NewConclusion(t *testing.T) {
 		tripleResult("d-new", "收不到消息", "根因", "下游限流", "方案：扩容限流阈值"),
 	}}}
 	rewriteCalled := 0
-	n := newTestNode(t, true, r, func(ctx context.Context, q string) (string, error) {
+	n := newTestNode(t, true, r, func(ctx context.Context, st *diagstate.DiagnosisState, q string) (string, error) {
 		rewriteCalled++
 		return q + "（改写）", nil
 	})

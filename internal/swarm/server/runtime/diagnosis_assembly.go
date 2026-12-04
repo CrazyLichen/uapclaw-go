@@ -7,10 +7,13 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/query_rewriter"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
@@ -115,11 +118,16 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 		return nil, fmt.Errorf("诊断装配: settle 依赖构造失败: %w", err)
 	}
 
+	// 步③c：查询改写接真（31.6——原 nil 缺口；diagnosis_completion 模板；
+	// 历史源=DiagnosisState.History 经真实 SessionModelContext；构造失败降级 nil
+	// 与 guidance 同款纪律：调用方走确定性 query）
+	rewriteFn := buildDiagnosisRewrite(grad)
+
 	// 步④：成图（funnel 漏斗运行时 ⤴️31.12 真模型批；当前 nil 合法）
 	w, err := diagnosis.NewDiagnosisWorkflow(cfg, nil,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, sdeps, classifier)
+		g, rewriteFn, sdeps, classifier)
 	if err != nil {
 		logger.Error(logComponentDiagnosisAssembly).Err(err).
 			Msg("diagnosis workflow assembly failed")
@@ -268,6 +276,46 @@ func tripleFromMeta(meta map[string]any) common.Triple {
 		tr.Metadata[k] = v
 	}
 	return tr
+}
+
+// buildDiagnosisRewrite 构造诊断域查询改写闭包（kbsearch.QueryRewriteFunc 形态）。
+// 每次调用以 DiagnosisState.History 临时装配真实 SessionModelContext（压缩写回
+// 不回写 state）；diagnosis_completion 模板 + guidance 同款模型条目。
+// grad nil（models.defaults 无可用条目）→ 返回 nil（改写禁用降级纪律）。
+func buildDiagnosisRewrite(grad *llm.Model) kbsearch.QueryRewriteFunc {
+	if grad == nil {
+		return nil
+	}
+	return func(ctx context.Context, st *diagstate.DiagnosisState, query string) (string, error) {
+		if st == nil {
+			return "", fmt.Errorf("diagnosis rewrite: state nil")
+		}
+		mc, err := diagstate.NewHistoryModelContext("diag_rewrite", "diag_rewrite_session",
+			diagstate.HistoryToMessages(st.History))
+		if err != nil {
+			logger.Warn(logComponentDiagnosisAssembly).Err(err).
+				Msg("diagnosis rewrite model context build failed")
+			return "", err
+		}
+		qr, err := query_rewriter.NewQueryRewriter(diagRewriterModelConfig(), mc,
+			query_rewriter.WithModelClientOption(grad),
+			query_rewriter.WithRewriteTemplate("diagnosis_completion"))
+		if err != nil {
+			return "", err
+		}
+		out, err := qr.Rewrite(ctx, query)
+		if err != nil {
+			return "", err
+		}
+		return commonutils.PyText(out["standalone_query"]), nil
+	}
+}
+
+// diagRewriterModelConfig 改写器 ModelConfig 最小形态（WithModelClientOption
+// 注入真 Model 后 ModelInfo 不参与内部构造——仅占位补齐签名）。
+func diagRewriterModelConfig() *llmschema.ModelConfig {
+	mi := llmschema.NewBaseModelInfo("https://ark.local", llmschema.WithModelNameForInfo("rewrite"))
+	return llmschema.NewModelConfig("OpenAI", *mi)
 }
 
 // guidanceModel 取 models.defaults 首个可用条目构造 *llm.Model
