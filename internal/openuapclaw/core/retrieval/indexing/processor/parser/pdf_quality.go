@@ -65,6 +65,12 @@ const (
 // pdfSentencePunctSuffixes 句末标点集合（:1179-1180）
 const pdfSentencePunctSuffixes = ".。!！?？,，;；:："
 
+// pdfWordGapWidthRatio 词间隙阈值系数（WeKnora WORD_GAP_WIDTH_RATIO=0.4，
+// env UAPCLAW_PDF_WORD_GAP_WIDTH_RATIO 覆盖）
+func pdfWordGapWidthRatio() float64 {
+	return pdfEnvFloat("UAPCLAW_PDF_WORD_GAP_WIDTH_RATIO", 0.4)
+}
+
 // 正则族（对齐 WeKnora :150-179 字面）
 var (
 	// _PDF_ARTIFACT_RE / _PDF_ARTIFACT_JOIN_RE
@@ -234,13 +240,28 @@ func qualityLinesFromSpans(spans []gomupdf.Span, pageW float64) []qline {
 func newQlineFromSpans(items []spanItem) qline {
 	sorted := append([]spanItem{}, items...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].sp.BBox.X < sorted[j].sp.BBox.X })
+	// 31.5p：span 间隙空格插入（WeKnora WORD_GAP_WIDTH_RATIO 0.4 对齐——
+	// 无空格字形的 PDF（arXiv 双栏等）span 间会被直接粘连成 "willbe"；
+	// span 间隙 > 0.4×中位 span 高即插空格。行内 char 级 gap 需要 advance
+	// box（RawDict 无），偏差 spec §21 登记）
+	widths := make([]float64, 0, len(sorted))
+	for _, it := range sorted {
+		if w := it.sp.BBox.W; w > 0 {
+			widths = append(widths, w)
+		}
+	}
+	gapThresh := medianOf(widths) * pdfWordGapWidthRatio()
 	var b strings.Builder
 	l := qline{x0: sorted[0].sp.BBox.X}
 	for i, it := range sorted {
-		b.WriteString(it.sp.Text)
 		if i > 0 {
 			l.x0 = math.Min(l.x0, it.sp.BBox.X)
+			prev := sorted[i-1]
+			if gap := it.sp.BBox.X - prev.sp.BBox.X1(); gap > gapThresh {
+				b.WriteByte(' ')
+			}
 		}
+		b.WriteString(it.sp.Text)
 		l.x1 = math.Max(l.x1, it.sp.BBox.X1())
 		l.y0 = math.Min(l.y0, it.sp.BBox.Y)
 		l.y1 = math.Max(l.y1, it.sp.BBox.Y1())
