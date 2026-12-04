@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/llmjson"
@@ -262,6 +263,10 @@ func (g *GuidanceRuntime) MatchSymptom(ctx context.Context, symptoms []string, t
 		strings.Join(symptoms, "\n"), text))
 	if err != nil {
 		return "", err
+	}
+	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
+		_, _ = f.WriteString(fmt.Sprintf("BPROBE matchsymptom raw=%q\n", resp))
+		_ = f.Close()
 	}
 	return parseMatchSymptom(resp)
 }

@@ -165,6 +165,36 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 					nil, nil, n.scope(), subRoots[0], strings.Join(steps, "；"))
 				return out, err
 			}
+			guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans))
+			loop.LastCard, loop.LastCardRoot = nil, ""
+			n.saveState(sess, st, loop)
+		} else if text := rawAnswerText(ans); text != "" {
+			// 裸文本恢复（sendResume query）unwrap 后 am 为 nil——
+			// 走表象锁定/判别（与 map 形态应答同语义，用户定稿）
+			matched := ""
+			if n.guidance != nil {
+				if m, merr := n.guidance.MatchSymptom(ctx, symptomOptions(loop.LastCard), text); merr == nil && m != "" {
+					matched = m
+				} else if merr != nil {
+					logger.Warn(logComponentNode).Err(merr).
+						Msg("symptom agreement classify failed, treat as disagree")
+				}
+			}
+			if matched != "" {
+				loop.SentSymptoms = append(loop.SentSymptoms, matched)
+				loop.LastCard, loop.LastCardRoot = nil, ""
+				n.saveState(sess, st, loop)
+				subRoots := filterUnsent(rootsBySymptom(loop.LastRes)[matched], loop.SentRootCauses)
+				if len(subRoots) == 0 {
+					out, err := n.exitAction(sess, st, loop, n.scope())
+					return out, err
+				}
+				steps := collectRootSteps(loop.LastRes)[subRoots[0]]
+				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
+				_, out, err := n.submitTreeConclusion(sess, st, loop, loop.LastRes,
+					nil, nil, n.scope(), subRoots[0], strings.Join(steps, "；"))
+				return out, err
+			}
 			guidance.MergeGuidanceAnswers(st, nil, text)
 			loop.LastCard, loop.LastCardRoot = nil, ""
 			n.saveState(sess, st, loop)
