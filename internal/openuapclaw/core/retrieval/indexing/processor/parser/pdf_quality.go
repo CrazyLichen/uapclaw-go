@@ -750,18 +750,12 @@ func extractVectorFigureItems(page *gomupdf.Page, lines []qline, pageNo int,
 		if !pdfFigureCaptionRe.MatchString(l.text) {
 			continue
 		}
-		// caption bbox 上方矩形：高度上探至页高×0.38（cap 至 caption 顶——
-		// y 向下原点：上方 = y 减小），下界 = caption 顶
+		// caption bbox 上方矩形（WeKnora _bbox_above_caption 对齐——有 caption
+		// 即产出区域，无吞并行时以 caption 行范围 + 默认下探高度兜底）
 		capTop := l.y0
-		pageH := l.y1 - l.y0 // 近似：无页高上下文时用行高兜底；调用方传入页高优先
-		_ = pageH
 		maxH := pdfEnvFloat("UAPCLAW_PDF_MAX_FIGURE_HEIGHT_RATIO", pdfMaxFigureHeightRatio) * pageHeightOf(lines)
-		minH := pdfMinFigureHeightRatio * pageHeightOf(lines)
 		region := figureRegionAbove(lines, li, capTop, maxH)
 		h := region.y1 - region.y0
-		if h < minH {
-			continue
-		}
 		// 6% 边距外扩（_expand_chart_bbox :491-500）
 		mx := (region.x1 - region.x0) * pdfChartBBoxExpandFrac
 		my := h * pdfChartBBoxExpandFrac
@@ -803,9 +797,11 @@ func pageHeightOf(lines []qline) float64 {
 	return y1 - y0
 }
 
-// figureRegionAbove caption 上方矩形（_bbox_above_caption :575-607 简化保真：
-// 上探 maxH，水平扩展吞并区内 interior/debris 行）
+// figureRegionAbove caption 上方矩形（_bbox_above_caption :575-607 对齐：
+// 上探 maxH，水平扩展吞并区内 interior/debris 行；无吞并行时以 caption 行
+// 水平范围 + 最小高度（0.08 页高）兜底——WK 有 caption 即渲染，同口径）
 func figureRegionAbove(lines []qline, capIdx int, capTop, maxH float64) (r struct{ x0, x1, y0, y1 float64 }) {
+	minH := pdfMinFigureHeightRatio * pageHeightOf(lines)
 	r.x0, r.x1 = math.MaxFloat64, 0
 	r.y0, r.y1 = capTop-maxH, capTop
 	for i := capIdx - 1; i >= 0; i-- {
@@ -820,8 +816,12 @@ func figureRegionAbove(lines []qline, capIdx int, capTop, maxH float64) (r struc
 		}
 	}
 	if r.x1 <= r.x0 {
-		// 无吞并行：以 caption 行水平范围为基准
+		// 无吞并行：以 caption 行水平范围为基准 + 默认高度（capTop-minH）
 		r.x0, r.x1 = lines[capIdx].x0, lines[capIdx].x1
+		r.y0 = capTop - math.Max(minH, maxH*0.2)
+	}
+	if r.y1-r.y0 < minH {
+		r.y0 = capTop - minH
 	}
 	return r
 }
