@@ -92,7 +92,7 @@ var (
 
 	// _FIGURE_CAPTION（:164）
 	pdfFigureCaptionRe = regexp.MustCompile(`(?i)\bfigure\s*\d+`)
-	pdfArxivLineRe     = regexp.MustCompile(`^arXiv:\s*\S+`)
+	pdfArxivLineRe     = regexp.MustCompile(`^#{0,6}[[:space:]]*arXiv:\s*\S+`) // 31.5w：允许 promote 注入的 # 前缀
 	pdfArxivInlineRe   = regexp.MustCompile(`arXiv:\S+`)
 	pdfPageNumCtxRe    = regexp.MustCompile(`(?i)\bpage\b|\bp\.\s*\d|\b\d+\s+of\s+\d+|\b\d+\s*/\s*\d+`)
 	pdfPageNumOnlyRe   = regexp.MustCompile(`^\d{1,3}$`)
@@ -422,6 +422,10 @@ func promoteHeadings(lines []qline) {
 		if len([]rune(l.text)) > pdfHeadingMaxChars || len([]rune(l.text)) < minChars {
 			continue
 		}
+		// 31.5w：arXiv 横幅水印不提升为标题（大字号陷阱，检索对拍实证）
+		if pdfArxivBannerRe.MatchString(strings.TrimSpace(l.text)) {
+			continue
+		}
 		if endsWithSentencePunct(l.text) {
 			continue
 		}
@@ -513,6 +517,11 @@ func stripArxivAndPageNumLines(lines []string) []string {
 	for i, l := range lines {
 		t := strings.TrimSpace(l)
 		if pdfArxivLineRe.MatchString(t) {
+			continue
+		}
+		// 31.5w：arXiv 页首横幅水印（"[cs.CL] 2 Aug 2023"——大字号会触发标题
+		// 提升并前缀进每个 chunk，检索对拍实证污染嵌入/相似度；spec §28）
+		if pdfArxivBannerRe.MatchString(t) {
 			continue
 		}
 		if pdfPageNumOnlyRe.MatchString(t) {
@@ -832,6 +841,12 @@ func isChartDebrisText(t string) bool {
 	if t == "" {
 		return false
 	}
+	// 31.5w：arXiv 页首横幅水印（"[cs.CL] 2 Aug 2023" 形态）——检索对拍实证
+	// 污染链：大字号 → 标题提升 → 前缀进每个 chunk → 嵌入/相似度被污染
+	// （WeKnora plain 路径无标题提升故未暴露；spec §21/§28）
+	if pdfArxivBannerRe.MatchString(t) {
+		return true
+	}
 	if pdfChartDebrisLineRe.MatchString(t) {
 		return true
 	}
@@ -840,6 +855,9 @@ func isChartDebrisText(t string) bool {
 	}
 	return false
 }
+
+// pdfArxivBannerRe arXiv 页首横幅水印行（"[cs.CL] 2 Aug 2023" 及变体）
+var pdfArxivBannerRe = regexp.MustCompile(`^#{0,6}[[:space:]]*\[\w+\.\w+\][[:space:]]+\d{1,2}[[:space:]]+[A-Za-z]+[[:space:]]+\d{4}[[:space:]]*$`)
 
 // digitCount 数字字符计数
 func digitCount(s string) int {
