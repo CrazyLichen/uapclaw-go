@@ -31,11 +31,11 @@ func TestJudgeTree_全分支表驱动(t *testing.T) {
 			TreeConfirmRoot, "下游限流"},
 		{"全部根因已发→upgrade", TreeInput{HasResults: true,
 			Roots: []string{"证书过期", "下游限流"}, RootSteps: steps,
-			Symptoms: []string{"收不到消息"},
+			Symptoms:  []string{"收不到消息"},
 			SentRoots: []string{"证书过期", "下游限流"}}, TreeUpgrade, ""},
 		{"表象全弹过→发完未解决→upgrade", TreeInput{HasResults: true,
 			Roots: []string{"证书过期", "下游限流"}, RootSteps: steps,
-			Symptoms: []string{"收不到消息", "消息延迟"},
+			Symptoms:     []string{"收不到消息", "消息延迟"},
 			SentSymptoms: []string{"收不到消息", "消息延迟"}}, TreeUpgrade, ""},
 	}
 	for _, tc := range cases {

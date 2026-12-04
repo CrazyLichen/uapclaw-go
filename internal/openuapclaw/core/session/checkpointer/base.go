@@ -185,8 +185,14 @@ func processInteractiveInputs(session interfaces.InnerSession, inputs *interacti
 		return
 	}
 
-	// Python: for node_id, value → NodeSession(session, node_id) → append INTERACTIVE_INPUT
-	// 不导入 internal 包（会循环依赖），用 WorkflowState.CreateNodeState 等价替代。
+	// Python: for node_id, value → NodeSession(session, node_id).state().update
+	// ({INTERACTIVE_INPUT: [value]})（节点 comp_state 域）+ commit——Python 节点
+	// view 动态共享父 state，节点 interaction 初始化直读可达。
+	// Go 偏差（2026-12-16 DEFECT-31.5b-1 修复，行为等价替换）：Go 节点重放 view
+	// 从挂起快照物化、不共享父 comp_state——节点域注入对"非首个挂起节点"不可
+	// 达（探针链实证 queueLen=0）。对齐 Python raw_inputs 路径同款 workflow_state
+	// 共享域（NewWorkflowInteraction.__init__ 读侧+读后清已落），恢复队列必达。
+	// 诊断域恢复输入恒单节点绑定（ii.Update 单键），聚合队列无错投面。
 	wfState, ok := session.State().(state.WorkflowState)
 	if !ok || wfState == nil {
 		logger.Warn(logComponent).
@@ -194,14 +200,10 @@ func processInteractiveInputs(session interfaces.InnerSession, inputs *interacti
 			Msg("session.State() is not WorkflowState, skipping user_inputs handling")
 		return
 	}
-
+	routed := make(map[string]any, len(inputs.UserInputs))
 	for nodeID, value := range inputs.UserInputs {
-		nodeState := wfState.CreateNodeState(nodeID, "")
-		if list, ok := nodeState.Get(state.StringKey(constants.InteractiveInputKey)).([]any); ok {
-			_ = nodeState.Update(map[string]any{constants.InteractiveInputKey: append(list, value)})
-		} else {
-			_ = nodeState.Update(map[string]any{constants.InteractiveInputKey: []any{value}})
-		}
+		routed[nodeID] = value
 	}
-	wfState.Commit()
+	wfState.UpdateAndCommitWorkflowState(map[string]any{constants.InteractiveInputKey: routed})
+
 }

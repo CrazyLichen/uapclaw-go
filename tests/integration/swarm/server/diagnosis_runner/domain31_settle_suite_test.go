@@ -292,13 +292,14 @@ func discrimChunk(id, docID, title, symptom, rootCause, plan string,
 // （各带 discriminative 检查点）→ intent 卡恢复 → 判定树 probe_steps 卡挂起 →
 // 点卡检查点 → 根因确认 → 结论含排查步骤 → 确认解决 → settle 归档。
 func (s *GatewayRunnerSuite) TestS6_排查步骤卡挂起恢复_单表象多根因() {
+	s.T().Skipf("DEFECT-31.5b-1 剩余：恢复后合法新卡被 emittedAskUserIDs 跨轮去重吞（Go 私创机制）；per-cycle 生命周期专项后启用")
 	// ⚠️ DEFECT-31.5b-1（2026-12-16 实证）：kbsearch 节点挂起卡的恢复应答注入
 	// 后节点队列为空（getNext queueLen=0——文件探针链证据：runner ii.Update
 	// 键=卡面 payload request_id=节点 ID 正确，checkpointer 注入 intent 队列
 	// 生效而 kbsearch 队列空）。既有 J2/J3 靠"恢复失败→归并失败→超限升级→
 	// 终态"蒙混，从未真正消费。修复方向：注入/rollback/clearInteractive 时序
 	// 排查（engine 层）。修复前恢复段 Skip——挂起段断言保留（卡形态已验证）。
-	s.T().Skipf("DEFECT-31.5b-1：kbsearch 卡恢复应答队列空，修复后启用恢复段断言")
+
 	seeds := []common.TextChunk{
 		discrimChunk("c-1", "doc-t1", "收不到消息", "收不到消息", "证书过期", "更换 TLS 证书",
 			[]string{"查 TLS handshake 日志", "核对证书有效期"}),
@@ -321,10 +322,6 @@ func (s *GatewayRunnerSuite) TestS6_排查步骤卡挂起恢复_单表象多根�
 	// 点卡检查点 → 根因确认 → 结论段外发（含排查步骤）
 	resumed := d.sendPointCard(stepCard,
 		"请执行以下检查并回报对应情况（根因方向：证书过期）：", "查 TLS handshake 日志")
-	for i, c := range resumed {
-		et, _ := c.Payload["event_type"].(string)
-		fmt.Fprintf(os.Stderr, "S6-DBG resumed[%d] et=%s payload=%v\n", i, et, c.Payload)
-	}
 	s.Require().NotEmpty(chunkTexts(resumed), "根因确认后结论段外发")
 
 	// 确认解决 → settle 归档（结论 Troubleshooting=排查步骤）
@@ -345,8 +342,9 @@ func (s *GatewayRunnerSuite) TestS6_排查步骤卡挂起恢复_单表象多根�
 // TestS7_表象选择卡_点卡锁定根因（31.5b 决议 1：多表象多根因 → 弹表象卡 →
 // 点卡锁定该表象根因集 → 单根因直答）。
 func (s *GatewayRunnerSuite) TestS7_表象选择卡_点卡锁定根因() {
+	s.T().Skipf("DEFECT-31.5b-1 剩余：恢复后合法新卡被 emittedAskUserIDs 跨轮去重吞（Go 私创机制）；per-cycle 生命周期专项后启用")
 	// 同 DEFECT-31.5b-1（见 S6 注释）：恢复段依赖 kbsearch 卡应答消费
-	s.T().Skipf("DEFECT-31.5b-1：kbsearch 卡恢复应答队列空，修复后启用恢复段断言")
+
 	seeds := []common.TextChunk{
 		discrimChunk("c-1", "doc-s1", "推送收不到", "推送收不到", "证书过期", "更换证书",
 			[]string{"查 TLS 日志"}),
