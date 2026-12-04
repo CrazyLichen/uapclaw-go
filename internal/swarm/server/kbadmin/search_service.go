@@ -60,6 +60,9 @@ type SearchHit struct {
 	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级；
 	// 31.5d：hybrid 模式下 legs 非空时以条目级 legs 为准）
 	Source string `json:"source"`
+	// GraphTruncations 图检索截断原因（31.5v 对齐 WeKnora truncation_reasons
+	// ——graph 路径上限裁剪时记录，调用方据此判断结果完整性）
+	GraphTruncations []string `json:"graph_truncations,omitempty"`
 	// Legs 条目级命中来源（31.5d hybrid 融合标注 metadata kb_hybrid_legs 透传：
 	// vector / sparse / vector+sparse；非 hybrid 或旧数据为空）
 	Legs string `json:"legs,omitempty"`
@@ -193,6 +196,21 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		}
 	}
 
+	// 31.5v：图检索截断原因透传（payload meta——对齐 WeKnora
+	// truncation_reasons；仅图路径命中带 metadata 键）
+	truncReasons := []string{}
+	seenReason := map[string]bool{}
+	for i := range seeds {
+		if raw, ok := seeds[i].metadata["graph_truncation_reasons"].([]string); ok {
+			for _, r := range raw {
+				if !seenReason[r] {
+					seenReason[r] = true
+					truncReasons = append(truncReasons, r)
+				}
+			}
+		}
+	}
+
 	// ── 生成问题开关 ──
 	// 31.5m：KB 级开关摘除，代码默认 true，请求级临时覆盖
 	useGQ := resolvedRetrievalDefaults().UseGeneratedQuestions
@@ -234,6 +252,7 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		if kind == "generated_question" {
 			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）
 		}
+		hit.GraphTruncations = truncReasons
 		if sd.chunkID != "" {
 			if meta, ok := metaByID[sd.chunkID]; ok {
 				hit.Enabled = meta.Enabled

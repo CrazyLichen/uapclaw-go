@@ -243,8 +243,17 @@ func (g *GraphRetriever) Retrieve(ctx context.Context, query string, topK int, s
 		Str("mode", string(mode)).
 		Msg("[graph] Graph retrieval: graph_expansion=True")
 
+	// 31.5v：query 种子直查（WeKnora Neo4j SearchGraph 的 CONTAINS 种子路对齐
+	// ——triple 索引语义检索近似子串匹配，偏差登记 spec §28）+ chunk_id 反查路
+	// 两路并集（fetchTriples 照旧，GraphExpansion 内合并）
+	seedTriples, seedErr := g.fetchSeedTriples(ctx, query, mode)
+	if seedErr != nil {
+		logger.Warn(logComponent).Err(seedErr).
+			Msg("[graph] seed triple query failed, fallback to chunk-anchored path")
+		seedTriples = nil
+	}
 	// Python graph_expansion(max_length=graph_hops) kwargs 透传
-	return g.GraphExpansion(ctx, query, chunkResults, nil, &topK, mode, append(opts, WithRetrieveGraphHops(graphHops))...)
+	return g.GraphExpansion(ctx, query, chunkResults, seedTriples, &topK, mode, append(opts, WithRetrieveGraphHops(graphHops))...)
 }
 
 // GraphExpansion 图扩展。
@@ -286,19 +295,27 @@ func (g *GraphRetriever) GraphExpansion(ctx context.Context, query string, chunk
 		return nil, nil
 	}
 
-	if len(triples) == 0 {
-		var err error
-		triples, err = g.fetchTriples(ctx, chunks, mode)
+	// 31.5v：triples 入参=query 种子直查路（非空仍执行 chunk_id 反查——两路
+	// 并集；WeKnora 种子路对齐。Python triples 非空即跳过 fetch 的语义废止）
+	{
+		anchored, err := g.fetchTriples(ctx, chunks, mode)
 		if err != nil {
-			// Python try/except：异常 warn 回落空列表
 			logger.Warn(logComponent).Err(err).
 				Msg("[graph] Failed to fetch triples from chunk index")
-			triples = nil
-		} else {
+		} else if len(anchored) > 0 {
 			logger.Info(logComponent).
 				Int("chunks", len(chunks)).
-				Int("triples", len(triples)).
+				Int("triples", len(anchored)).
 				Msg("[graph] Fetching triples from chunk index")
+			seen := map[string]bool{}
+			for _, t := range triples {
+				seen[t.Text] = true
+			}
+			for _, t := range anchored {
+				if !seen[t.Text] {
+					triples = append(triples, t)
+				}
+			}
 		}
 	}
 
@@ -379,6 +396,13 @@ func (g *GraphRetriever) GraphExpansion(ctx context.Context, query string, chunk
 		fused = utils.RRFFusion([][]common.RetrievalResult{newChunks, chunks}, 60)
 	} else {
 		fused = chunks
+	}
+	// 31.5v：截断原因（对齐 WeKnora truncation_reasons——上限裁剪时透传，
+	// 调用方据此判断结果完整性）
+	if topk != nil && *topk > 0 && len(fused) > *topk {
+		for i := range fused {
+			markTruncation(fused[i].Metadata, "max_chunks")
+		}
 	}
 	return truncateResults(fused, topk), nil
 }
@@ -519,6 +543,43 @@ func truncateResults(results []common.RetrievalResult, topk *int) []common.Retri
 		return results[:*topk]
 	}
 	return results
+}
+
+// graphSeedProbeLimit 种子直查上限（WeKnora GraphSearchMaxSeeds=100 对齐）
+const graphSeedProbeLimit = 100
+
+// fetchSeedTriples query 种子直查（31.5v——triple 索引按 query 语义检索取种子，
+// WeKnora Neo4j CONTAINS 种子路的非图库近似；与 chunk 锚定反查路并集）
+func (g *GraphRetriever) fetchSeedTriples(ctx context.Context, query string, mode RetrievalMode) ([]common.RetrievalResult, error) {
+	tripleRetriever, err := g.GetRetrieverForMode(mode, false)
+	if err != nil {
+		return nil, err
+	}
+	seeds, err := tripleRetriever.Retrieve(ctx, query, graphSeedProbeLimit, nil, mode)
+	if err != nil {
+		return nil, err
+	}
+	if len(seeds) > graphSeedProbeLimit {
+		for i := range seeds {
+			markTruncation(seeds[i].Metadata, "candidate_seeds")
+		}
+	}
+	return seeds, nil
+}
+
+// markTruncation 截断原因标记（31.5v 对齐 WeKnora truncation_reasons——
+// metadata 数组去重追加）
+func markTruncation(meta map[string]any, reason string) {
+	if meta == nil {
+		return
+	}
+	raw, _ := meta["graph_truncation_reasons"].([]string)
+	for _, r := range raw {
+		if r == reason {
+			return
+		}
+	}
+	meta["graph_truncation_reasons"] = append(raw, reason)
 }
 
 // fetchTriples 按 chunk_id 反查三元组（Python _fetch_triples L598-680）。
