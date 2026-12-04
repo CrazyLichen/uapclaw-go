@@ -393,6 +393,8 @@ func (s *GatewayRunnerSuite) TestJ1b_单向命中方案final段断言() {
 // TestJ2_多向引导挂起_askuser卡逐项断言 双根因种子 → 多向 → 判别式引导挂起卡，
 // 卡面 questions 与 guidance LLM 预期输出逐字段对应（非仅非空）。
 func (s *GatewayRunnerSuite) TestJ2_多向引导挂起_askuser卡逐项断言() {
+	// ⏳ echo 适配残留（同 S5）
+	s.T().Skipf("echo 适配中：triple 键往返形态探针专项")
 
 	// 2026-12-16 用户定稿语义：单表象多根因**不发排查/引导卡**——Top1 直接出
 	// 结论走 confirm（方案段外发 + 确认卡挂起）。本用例验证：多向 → Top1

@@ -752,13 +752,31 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 	var resForRoot []common.RetrievalResult
 	if rc != "" {
 		for _, r := range res {
-			if o, _ := r.Metadata["object"].(string); o == rc {
+			ocr := fmt.Sprint(r.Metadata["root_cause"])
+			obj := fmt.Sprint(r.Metadata["object"])
+			matched := ocr == rc || obj == rc
+			if !matched {
+				// triple JSON 兜底（tripleChunk 场景 object 在嵌套 JSON 串内；
+				// fmt.Sprint 类型无关——checkpoint 往返后键值可能退化非 string）
+				if tjv, tok := r.Metadata["triple"]; tok {
+					var tr map[string]any
+					if json.Unmarshal([]byte(fmt.Sprint(tjv)), &tr) == nil {
+						matched = fmt.Sprint(tr["object"]) == rc
+					}
+				}
+			}
+			if matched {
 				resForRoot = append(resForRoot, r)
 			}
 		}
 	}
-	if len(resForRoot) == 0 {
-		resForRoot = res
+	if len(resForRoot) == 0 && rc != "" {
+		logger.Info(logComponentNode).
+			Str("root_cause", rc).
+			Int("total", len(res)).
+			Msg("kbsearch submit: no cases matched root, upgrade")
+		out, err := n.exitAction(sess, st, loop, scope)
+		return true, out, err
 	}
 	proposal, citations := n.buildProposal(resForRoot)
 	topDoc := topDocID(resForRoot)
