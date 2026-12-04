@@ -97,6 +97,9 @@ func extractPDFPages(path string) ([]pdfPageData, error) {
 				pd.FigureItems = extractVectorFigureItems(page, lines, pd.PageNo,
 					filepath.Dir(path), filepath.Base(path))
 			}
+			// 31.5y：图标记注入正文流（WeKnora _inject_figure_markdown_before_
+			// captions 对齐——渲染完成、路径已知后注入 caption 行前）
+			pd.QualityText = injectFigureMarkdownBeforeCaptionsText(pd.QualityText, pd.FigureItems)
 		}
 		pages = append(pages, pd)
 	}

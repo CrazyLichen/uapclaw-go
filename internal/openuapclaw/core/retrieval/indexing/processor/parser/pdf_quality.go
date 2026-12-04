@@ -207,6 +207,7 @@ func qualityPageText(page *gomupdf.Page, words []sourceloc.PageWord) (string, []
 	if pdfEnvBool("UAPCLAW_PDF_STRIP_CHART_DEBRIS", true) {
 		textLines = stripNoisePageLines(textLines)
 	}
+
 	// 词重排：按最终行序收集词（词中心落行 y 带内、x 行区间内）+ offset 重算
 	orderedWords := reorderWords(words, lines)
 	text := strings.Join(textLines, "\n")
@@ -483,6 +484,33 @@ func sanitizePageLines(lines []string) []string {
 	return out
 }
 
+// injectFigureMarkdownBeforeCaptionsText 图标记注入页文本（WeKnora
+// _inject_figure_markdown_before_captions :620-639 一比一——按 FigureItems
+// 顺序，页文本中首个未标记的图注行前插 `![fname](ref_path)\n\n`）
+func injectFigureMarkdownBeforeCaptionsText(pageText string, items []imageDocItem) string {
+	if len(items) == 0 || pageText == "" {
+		return pageText
+	}
+	lines := strings.Split(pageText, "\n")
+	clipIdx := 0
+	for i, ln := range lines {
+		if clipIdx >= len(items) {
+			break
+		}
+		if !pdfFigureCaptionRe.MatchString(ln) {
+			continue
+		}
+		if i > 0 && strings.HasPrefix(strings.TrimSpace(lines[i-1]), "![") {
+			continue
+		}
+		refPath := items[clipIdx].Path
+		fname := refPath[strings.LastIndex(refPath, "/")+1:]
+		lines[i] = fmt.Sprintf("![%s](%s)\n\n%s", fname, refPath, ln)
+		clipIdx++
+	}
+	return strings.Join(lines, "\n")
+}
+
 // stripNoisePageLines arXiv/页码条 + 图注上方行 + 图表碎屑（:329-397 复刻，
 // 顺序对齐 _postprocess_pdf_text）
 func stripNoisePageLines(lines []string) []string {
@@ -755,15 +783,27 @@ func extractVectorFigureItems(page *gomupdf.Page, lines []qline, pageNo int,
 	}
 	var items []imageDocItem
 	figIdx := 0
-	for li, l := range lines {
+	// 31.5y：caption 定位用 span 级 bbox（图内词表文字会与图注行聚成巨行——
+	// 行 bbox y 跨全页致渲染区域失效产空白图，对拍实证；span 高度正常且匹配
+	// Figure N 的 span 才是干净 caption 锚点，WeKnora 行级 bbox 同语义）
+	spanCaptions := captionSpansFromPage(page)
+	usedSpan := 0
+	for _, l := range lines {
 		if !pdfFigureCaptionRe.MatchString(l.text) {
 			continue
 		}
-		// caption bbox 上方矩形（WeKnora _bbox_above_caption 对齐——有 caption
-		// 即产出区域，无吞并行时以 caption 行范围 + 默认下探高度兜底）
-		capTop := l.y0
+		var capTop float64
+		var capX0, capX1 float64
+		if usedSpan < len(spanCaptions) {
+			sc := spanCaptions[usedSpan]
+			usedSpan++
+			capTop, capX0, capX1 = sc.y0, sc.x0, sc.x1
+		} else {
+			capTop, capX0, capX1 = l.y0, l.x0, l.x1
+		}
 		maxH := pdfEnvFloat("UAPCLAW_PDF_MAX_FIGURE_HEIGHT_RATIO", pdfMaxFigureHeightRatio) * pageHeightOf(lines)
-		region := figureRegionAbove(lines, li, capTop, maxH)
+		// span 锚定区域：caption span 上方矩形（宽=span 水平范围）
+		region := struct{ x0, x1, y0, y1 float64 }{capX0, capX1, capTop - maxH, capTop}
 		h := region.y1 - region.y0
 		// 6% 边距外扩（_expand_chart_bbox :491-500）
 		mx := (region.x1 - region.x0) * pdfChartBBoxExpandFrac
@@ -788,6 +828,37 @@ func extractVectorFigureItems(page *gomupdf.Page, lines []qline, pageNo int,
 		figIdx++
 	}
 	return items
+}
+
+// captionSpanItem caption span 锚点（y0 顶、x0/x1 水平范围）
+type captionSpanItem struct{ y0, x0, x1 float64 }
+
+// captionSpansFromPage 从页 spans 提取干净的 Figure caption 锚点（31.5y——
+// span 高度 <0.1 页高即正常单行；图内词表文字与图注聚成的巨行不采用）
+func captionSpansFromPage(page *gomupdf.Page) []captionSpanItem {
+	spans, err := page.Spans()
+	if err != nil || len(spans) == 0 {
+		return nil
+	}
+	var pageH float64
+	for _, sp := range spans {
+		pageH = math.Max(pageH, sp.BBox.Y1())
+	}
+	if pageH <= 0 {
+		pageH = 842
+	}
+	out := make([]captionSpanItem, 0, 4)
+	for _, sp := range spans {
+		h := sp.BBox.Y1() - sp.BBox.Y
+		if h <= 0 || h > pageH*0.1 {
+			continue
+		}
+		if !pdfFigureCaptionRe.MatchString(sp.Text) {
+			continue
+		}
+		out = append(out, captionSpanItem{y0: sp.BBox.Y, x0: sp.BBox.X, x1: sp.BBox.X1()})
+	}
+	return out
 }
 
 // pageHeightOf 页高近似（行 y 覆盖范围）
