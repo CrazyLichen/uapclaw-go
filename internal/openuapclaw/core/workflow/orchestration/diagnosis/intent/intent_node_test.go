@@ -118,7 +118,12 @@ func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer strin
 	if !ok {
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
-	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: answer})
+	// 31.5b 恢复注入新契约：workflow_state 域按节点路由 {nodeID: answer}
+	nodeID := ""
+	if ep, ok := sess.InnerNodeSession().(interfaces.ExecutableIDProvider); ok {
+		nodeID = ep.ExecutableID()
+	}
+	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: map[string]any{nodeID: answer}})
 }
 
 // executeForTest 模拟首跑挂起（捕获 panic）+ 变更状态（模拟外部流转），供恢复用例

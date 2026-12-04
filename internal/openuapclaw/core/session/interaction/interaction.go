@@ -83,10 +83,38 @@ func NewWorkflowInteraction(session interfaces.InnerSession) *WorkflowInteractio
 		panic(fmt.Sprintf("当前状态 %T 不支持 Workflow 操作（未实现 WorkflowState 接口），对齐 Python AttributeError", session.State()))
 	}
 
-	// 从 workflow_state 读取 INTERACTIVE_INPUT
-	workflowInteractiveInput := ws.GetWorkflowState(state.StringKey(InteractiveInputKey))
-	if workflowInteractiveInput != nil {
-		// 清除 workflow_state 中的 INTERACTIVE_INPUT
+	// 从 workflow_state 读取本节点路由队列（恢复注入按 {nodeID: value} 路由——
+	// 对齐 Python 按节点队列语义；共享域必达，绕开 Go 节点 view 物化时序）
+	var nodeID string
+	if p, ok := session.(interfaces.ExecutableIDProvider); ok {
+		nodeID = p.ExecutableID() // getExecutableID 同款探测（base.go 惯例）
+	}
+	raw := ws.GetWorkflowState(state.StringKey(InteractiveInputKey))
+	// 双形态判据：map 且键含本节点 ID → 恢复注入路由形态（取本节点队列+读后清
+	// 本键）；否则整体即本节点队列（raw_inputs 语义 / 单测直写，读后清整体）
+	var workflowInteractiveInput any
+	if routed, ok := raw.(map[string]any); ok {
+		if nodeID != "" {
+			if q, has := routed[nodeID]; has {
+				workflowInteractiveInput = q
+				rest := make(map[string]any, len(routed))
+				for k, v := range routed {
+					if k != nodeID {
+						rest[k] = v
+					}
+				}
+				if len(rest) == 0 {
+					ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
+				} else {
+					ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: rest})
+				}
+			}
+		} else {
+			workflowInteractiveInput = raw
+			ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
+		}
+	} else if raw != nil {
+		workflowInteractiveInput = raw
 		ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
 	}
 

@@ -28,11 +28,11 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
 
@@ -299,7 +299,6 @@ func toStringsAny(v any) []string {
 	}
 }
 
-
 // embedCfgModelName / embedCfgAPIKey embed 配置 JSON 字段提取（真嵌入用例
 // emb 客户端与 config.yaml 同源——避免双份字面量漂移）。
 func embedCfgModelName(cfg string) string {
@@ -323,7 +322,8 @@ func embedCfgAPIKey(cfg string) string {
 // 库 → 真 chat 模型（deepseek-v4-1-flash）驱动 intent 组件判定 → 真向量检索
 // 语义命中（非 echo 固定向量巧合）→ 确认解决 → settle bump 断言边 hit_count。
 // 运行：ARK_CODING_API_KEY=... UAPCLAW_IT_LLM_BASE_URL=...（coding 网关）
-//   UAPCLAW_IT_LLM_API_KEY=... UAPCLAW_IT_LLM_MODEL=... //   go test -tags "sqlite_fts5 test integration llm" -run TestSettleLLMRealEmbedSuite //   ./tests/integration/swarm/server/diagnosis_runner/
+//
+//	UAPCLAW_IT_LLM_API_KEY=... UAPCLAW_IT_LLM_MODEL=... //   go test -tags "sqlite_fts5 test integration llm" -run TestSettleLLMRealEmbedSuite //   ./tests/integration/swarm/server/diagnosis_runner/
 func TestSettleLLMRealEmbedSuite(t *testing.T) {
 	// 真实叙述案例（tripleChunk 带 metadata.triple 聚合契约键——spec §5.2 表 2）+
 	// text 开头=表象段（spec §5.2 对称设计：真嵌入实测叙述式开头相似度被稀释）

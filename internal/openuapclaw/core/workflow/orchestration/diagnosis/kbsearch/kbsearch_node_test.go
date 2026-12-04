@@ -75,7 +75,12 @@ func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer any) 
 	if !ok {
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
-	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: answer})
+	// 31.5b 恢复注入新契约：workflow_state 域按节点路由 {nodeID: answer}
+	nodeID := ""
+	if ep, ok := sess.InnerNodeSession().(interfaces.ExecutableIDProvider); ok {
+		nodeID = ep.ExecutableID()
+	}
+	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: map[string]any{nodeID: answer}})
 }
 
 // stubRetriever 检索引擎边界替身（外部服务边界，规则 3.3 允许；GraphKB 真链路
@@ -299,8 +304,8 @@ func TestHistoryKBSearchNode_无命中改写升级(t *testing.T) {
 	out, err := n.Execute(context.Background(), stateInput(st), sess)
 	require.NoError(t, err)
 	require.Equal(t, "upgrade_business", out["action"])
-	require.Equal(t, 1, rewriteCalled)  // 改写恰好一次
-	require.Equal(t, 2, len(r.queries)) // 原查询 + 改写查询各检索一次
+	require.Equal(t, 1, rewriteCalled)                              // 改写恰好一次
+	require.Equal(t, 2, len(r.queries))                             // 原查询 + 改写查询各检索一次
 	require.Contains(t, readLoopState(t, sess).RewrittenCore, "改写") // 改写产物入 loop state
 	require.True(t, readLoopState(t, sess).RewriteLatched)
 }
