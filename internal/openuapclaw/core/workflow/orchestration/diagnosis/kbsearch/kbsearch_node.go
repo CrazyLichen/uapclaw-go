@@ -124,7 +124,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			if t := pickOption(am, symptomOptions(loop.LastCard)); t != "" {
 				// 点卡锁定表象：SentSymptoms 防重弹 + 从快照取该表象根因集，
 				// 走单表象流程（Top1 直答 confirm；无根因 → 升级）
-				loop.SentSymptoms = append(loop.SentSymptoms, t)
+				appendSymptomLocked(loop, st, t)
 				loop.LastCard, loop.LastCardRoot = nil, ""
 				n.saveState(sess, st, loop)
 				subRoots := filterUnsent(rootsBySymptom(loop.LastRes)[t], loop.SentRootCauses)
@@ -151,7 +151,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				}
 			}
 			if matched != "" {
-				loop.SentSymptoms = append(loop.SentSymptoms, matched)
+				appendSymptomLocked(loop, st, matched)
 				loop.LastCard, loop.LastCardRoot = nil, ""
 				n.saveState(sess, st, loop)
 				subRoots := filterUnsent(rootsBySymptom(loop.LastRes)[matched], loop.SentRootCauses)
@@ -181,7 +181,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				}
 			}
 			if matched != "" {
-				loop.SentSymptoms = append(loop.SentSymptoms, matched)
+				appendSymptomLocked(loop, st, matched)
 				loop.LastCard, loop.LastCardRoot = nil, ""
 				n.saveState(sess, st, loop)
 				subRoots := filterUnsent(rootsBySymptom(loop.LastRes)[matched], loop.SentRootCauses)
@@ -392,15 +392,20 @@ func (n *KBSearchNode) loadOrCreateState(sess *session.NodeSessionFacade,
 	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
 		ws.CommitCmp()
 	}
+	// inputs 优先（2026-12-16 对齐 confirm loadState 的 J7_2 语义）：back 重入
+	// 时 inputs 携带 confirm 清回的 Phase=Retrieved——comp state 里是挂起时刻
+	// 快照（card_pending），优先读会把快道误命中、表象卡重弹（D 用例探针铁证：
+	// exec phase=card_pending sentS=[推送收不到] 混合态=两键提交时序分叉）。
+	// comp state 仅在 inputs 缺失时兜底（挂起重放无新 inputs 场景）。
+	if st := loadState(inputs); st != nil {
+		return st
+	}
 	if v, err := sess.GetState(state.StringKey(diagstate.StateKey())); err == nil && v != nil {
 		if m, ok := v.(map[string]any); ok {
 			if st := diagstate.FromMap(m); st != nil {
 				return st
 			}
 		}
-	}
-	if st := loadState(inputs); st != nil {
-		return st
 	}
 	return &diagstate.DiagnosisState{}
 }
@@ -814,6 +819,23 @@ func metaRootCause(m map[string]any) string {
 // metaSymptom 表象键双形态：settle 写 symptom_brief，种子/旧行为写 title。
 func metaSymptom(m map[string]any) string {
 	return metaKeysStr(m, "title", "symptom_brief")
+}
+
+// appendSymptomLocked 表象锁定记账（判重 + Phase 清回——锁定后 kbsearch 重入
+// 必须走正常检索流程：card_pending 残留会让快道误命中重挂表象卡，2026-12-16
+// D 用例探针铁证 phase=card_pending → 表象卡重弹连环）。
+func appendSymptomLocked(loop *kbsearchLoopState, st *diagstate.DiagnosisState, t string) {
+	dup := false
+	for _, e := range loop.SentSymptoms {
+		if e == t {
+			dup = true
+			break
+		}
+	}
+	if !dup {
+		loop.SentSymptoms = append(loop.SentSymptoms, t)
+	}
+	st.Phase = diagstate.PhaseRetrieved
 }
 
 // rootsBySymptom 表象 → 根因集合（候选案例 metadata.title/root_cause 聚合；

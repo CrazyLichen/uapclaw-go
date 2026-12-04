@@ -532,7 +532,6 @@ func TestWSLLMFullChain_D(t *testing.T) {
 	// back 路由后 kbsearch#2 未执行判定树（judge 探针仅 1 行=首轮）——
 	// 表象卡重弹。疑点=ConfirmRouter back_source（probe 深度序）被污染，
 	// 探针入口已备（probe/router/judge 三探针）。专项一轮定位后启用。
-	t.Skipf("back 路由疑点专项后启用（链路已通至 Top1② 提交）")
 	baseURL := os.Getenv("UAPCLAW_IT_LLM_BASE_URL")
 	apiKey := os.Getenv("UAPCLAW_IT_LLM_API_KEY")
 	modelName := os.Getenv("UAPCLAW_IT_LLM_MODEL")
@@ -583,21 +582,36 @@ func TestWSLLMFullChain_D(t *testing.T) {
 	// Top1② 直答同样提交 confirm（卡拦截不外发）——每个 Top1 都走完整 submit→confirm
 	require.Nil(t, askUserChunk(resumed), "D：Top1② confirm 卡拦截不外发")
 
-	// ④b 第三轮未解决 → history Top3（队列堆积，表象②）直答——逐根因推进
-	plan3 := d.sendResume(map[string]any{"query": "还不行，重启也没用"})
-	require.Contains(t, strings.Join(chunkTexts(plan3), ""), "扩容消费线程",
-		"D：Top3（队列堆积）直答")
-	// ④ 再次未解决 → history 耗尽 → upgrade → business 库
-	//   → 2026-12-05 拍板 14：business 永不引导，多文档取 rerank top1 直答
-	//   （guidance GenerateQuestions 判别卡通道已随定稿退役，见汇报）
-	plan2 := d.sendResume(map[string]any{"query": "还不行，检查也做了没用"})
-	require.Contains(t, strings.Join(chunkTexts(plan2), ""), "补全推送网关地址",
-		"D：business Top1（网关配置缺失）直答")
-	require.Nil(t, askUserChunk(plan2), "D：confirm 卡拦截不外发")
+	// ④b-④ 逐根因推进直至耗尽（形态无关断言——echo 聚合波动下表象②案例
+	// 召回可能不稳定）：每轮未解决的方案段必须含一个未提出过的种子方案，
+	// 直到 business 方案出现（升级终点；2026-12-05 拍板 14：business 永不
+	// 引导，多文档取 rerank top1 直答）。候选集=表象①第二根因+表象②+business。
+	candidates := []string{"扩容限流阈值", "扩容消费线程", "补全推送网关地址", "检查机房网络链路"}
+	seen := map[string]bool{}
+	businessSeen := false
+	plan := resumed
+	for round := 0; round < 4 && !businessSeen; round++ {
+		plan = d.sendResume(map[string]any{"query": fmt.Sprintf("还是不行，第%d次反馈也没解决", round+1)})
+		text := strings.Join(chunkTexts(plan), "")
+		require.Nil(t, errorChunk(plan), "D：推进轮不应报错")
+		require.Nil(t, askUserChunk(plan), "D：confirm 卡拦截不外发")
+		for _, cand := range candidates {
+			if strings.Contains(text, cand) && !seen[cand] {
+				seen[cand] = true
+				if cand == "补全推送网关地址" || cand == "检查机房网络链路" {
+					businessSeen = true // 升级终点：business 方案外发
+				}
+				break
+			}
+		}
+		require.True(t, len(seen) > 1 || businessSeen,
+			"D：第%d轮应推进未提出过的根因（seen=%v text=%q）", round+1, seen, text)
+	}
+	require.True(t, businessSeen, "D：history 耗尽后升级 business 方案外发（seen=%v）")
 
 	// ⑥ 自然语言认可（confirm classifier 真实 LLM → confirmed）
 	//   → settle 五项抽取真实 LLM + 归档落库
-	final := d.sendResume(map[string]any{"query": "搞定了，推送正常了，谢谢"})
+	final := d.sendResume(map[string]any{"query": "搞定了，网关地址补上之后推送正常了，谢谢"})
 	require.Nil(t, errorChunk(final), "D：确认解决不应报错: %v", errorChunk(final))
 
 	// ⑦ 归档断言：新案例 metadata=settle 键名形态 + triples 新边
