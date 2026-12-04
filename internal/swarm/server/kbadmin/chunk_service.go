@@ -143,6 +143,9 @@ func (s *ChunkService) Update(ctx context.Context, chunkID, newText string,
 			return nil, err
 		}
 		meta.ContentHash = hashChunkText(newText)
+		// 31.5r：编辑同步台账正文（对齐 WeKnora chunk 表编辑双写——正文真相
+		// 源收敛台账；向量库换文仍先行，失败回滚台账不变）
+		meta.Content = newText
 	}
 	// ④ 台账 revision+1
 	meta.Revision++
@@ -196,7 +199,7 @@ func (s *ChunkService) Delete(ctx context.Context, chunkID string) error {
 		return err
 	}
 	// 31.5c：父块不进向量索引——跳过向量删除直接删台账
-	if meta.ChunkType == "parent" {
+	if meta.ChunkType == "parent_text" {
 		if err := s.store.Chunk().DeleteMeta(chunkID); err != nil {
 			return err
 		}
@@ -249,23 +252,38 @@ func (s *ChunkService) List(ctx context.Context, kbID, docID string, offset, lim
 	out := make([]ChunkListItem, 0, len(metas))
 	for i := range metas {
 		item := ChunkListItem{KBChunkMeta: metas[i]}
-		// 31.5c：父块不进向量索引——正文直读台账 Content（跳过向量回查）
-		if metas[i].ChunkType == "parent" {
-			item.Text = metas[i].Content
-			out = append(out, item)
-			continue
+		// 31.5r：正文真相源收敛台账（对齐 WeKnora——全块正文落 Content 列；
+		// 31.5c 时代父块直读/子块向量回查二分废止）；面包屑/图片等富字段
+		// 从台账列透传 metadata（向量 payload 固定键集后不再持久化）
+		item.Text = metas[i].Content
+		mm := map[string]any{}
+		if metas[i].ContextHeader != "" {
+			mm["context_header"] = metas[i].ContextHeader
 		}
-		ch, err := editor.GetChunk(ctx, chunkIndexName(kbID), metas[i].ID)
-		switch {
-		case err == nil:
-			item.Text = ch.Text
-			item.Metadata = ch.Metadata // 31.5b：面包屑/溯源元数据透传
-		case errors.Is(err, indexer.ErrChunkNotFound):
-			// 台账残留（重解析中断等）降级空正文，不阻塞列表
-			logger.Warn(logComponent).Str("chunk_id", metas[i].ID).
-				Msg("kb chunk list: vector entry missing, empty text fallback")
-		default:
-			return nil, 0, err
+		if metas[i].ImageInfo != "" {
+			mm["image_info"] = metas[i].ImageInfo
+		}
+		if metas[i].MetadataJSON != "" {
+			var extra map[string]any
+			if json.Unmarshal([]byte(metas[i].MetadataJSON), &extra) == nil {
+				for k, v := range extra {
+					mm[k] = v
+				}
+			}
+		}
+		item.Metadata = mm
+		if metas[i].Content == "" {
+			// 台账正文缺失（存量行/中断）降级向量回查，不阻塞列表
+			ch, err := editor.GetChunk(ctx, chunkIndexName(kbID), metas[i].ID)
+			switch {
+			case err == nil:
+				item.Text = ch.Text
+			case errors.Is(err, indexer.ErrChunkNotFound):
+				logger.Warn(logComponent).Str("chunk_id", metas[i].ID).
+					Msg("kb chunk list: vector entry missing, empty text fallback")
+			default:
+				return nil, 0, err
+			}
 		}
 		out = append(out, item)
 	}

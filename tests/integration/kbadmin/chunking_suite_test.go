@@ -339,7 +339,7 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 	children := 0
 	for _, c := range chunks {
 		ct, _ := c["chunk_type"].(string)
-		if ct == "parent" {
+		if ct == "parent_text" {
 			parents++
 			content, _ := c["content"].(string)
 			s.Require().NotEmpty(content, "父块正文应落台账 Content")
@@ -371,15 +371,16 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 
 	// rerank 输入=父文本（31.5c：回捞下沉检索接口，rerank 移至回捞之后——
 	// WeKnora qa 链语义；rerank 桩记录 documents 文本长度）。存在父块输入即
-	// 断言成立——"父即子"块（ParentIndex=-1）无父可回捞，子块原样送 rerank
-	// 是 WeKnora 同款边界语义
-	withParentInput := false
+	// 31.5o/31.5r 口径：rerank 打分对象=chunk 本体 passage（WeKnora
+	// knowledgebase_search_rerank.go 同序——父块扩展在 rerank 之后），rerank
+	// 输入应为子块窗口级（≤chunk_size 200 上限附近），不再断言含父块长文本
+	withChildOnly := true
 	for _, l := range s.rerankTextLens {
-		if l > 200 {
-			withParentInput = true
+		if l > 600 {
+			withChildOnly = false
 		}
 	}
-	s.Require().True(withParentInput, "rerank 输入应含父块内容: %v", s.rerankTextLens)
+	s.Require().True(withChildOnly, "rerank 输入应为 chunk 本体（父块扩展在 rerank 之后）: %v", s.rerankTextLens)
 }
 
 // TestChunking_真实pptx标题感知 真实 fixture_pptx.pptx（最小合法 OOXML：两页

@@ -84,7 +84,8 @@ type KBChunkMeta struct {
 	DocID string `gorm:"index;size:64;not null" json:"doc_id"`
 	// KBID 归属知识库
 	KBID string `gorm:"index;size:64;not null" json:"kb_id"`
-	// ChunkType 类型：text / image_ocr / image_caption（对齐 WeKnora 类型集）
+	// ChunkType 类型：text / parent_text / image_ocr / image_caption /
+	// generated_question（31.5r 对齐 WeKnora 枚举：parent→parent_text））
 	ChunkType string `gorm:"size:32;not null;default:text" json:"chunk_type"`
 	// Enabled 启停开关（检索侧过滤）
 	Enabled bool `gorm:"not null;default:true" json:"enabled"`
@@ -105,9 +106,33 @@ type KBChunkMeta struct {
 	PreChunkID string `gorm:"size:64" json:"pre_chunk_id,omitempty"`
 	// NextChunkID 后一父块（父块链表）
 	NextChunkID string `gorm:"size:64" json:"next_chunk_id,omitempty"`
-	// Content 父块正文（31.5c：父块不进向量索引，正文落台账供检索回捞；
-	// 子块为空——正文一份在向量库）
+	// Content chunk 正文（31.5r 对齐 WeKnora chunks.Content——全块落台账，
+	// 正文真相源收敛 SQLite；31.5c 时代"父块专用"语义废止）
 	Content string `gorm:"type:text" json:"content,omitempty"`
+	// SourceContent parser 原文（31.5r 对齐 WeKnora SourceContent——首次入库
+	// 时=Content，编辑不覆盖；编辑 diff 基线）
+	SourceContent string `gorm:"type:text" json:"source_content,omitempty"`
+	// ContextHeader markdown 标题面包屑（31.5r 对齐 WeKnora ContextHeader——
+	// 索引输入重建用；从向量 metadata 移入列）
+	ContextHeader string `gorm:"type:text" json:"context_header,omitempty"`
+	// StartAt 正文起始字符偏移（31.5r 对齐 WeKnora StartAt——CharRange locator
+	// 区间，无则 0）
+	StartAt int `gorm:"not null;default:0" json:"start_at,omitempty"`
+	// EndAt 正文结束字符偏移（半开）
+	EndAt int `gorm:"not null;default:0" json:"end_at,omitempty"`
+	// ImageInfo 图片信息 JSON（31.5r 对齐 WeKnora ImageInfo——path/caption/
+	// ocr/page_no/bbox；image 子 chunk 填写）
+	ImageInfo string `gorm:"type:text" json:"image_info,omitempty"`
+	// MetadataJSON 通用 metadata（31.5r 对齐 WeKnora Metadata——kind 等自由键；
+	// questions 仍走专用 QuestionsJSON 列，登记差异）
+	MetadataJSON string `gorm:"type:text" json:"metadata_json,omitempty"`
+	// IndexStatus 索引同步状态：ready/processing/failed（31.5r 对齐 WeKnora
+	// IndexStatus——chunkStep 写 ready，编辑链 processing→ready）
+	IndexStatus string `gorm:"size:32;not null;default:ready" json:"index_status"`
+	// CreatedAt 创建时间（Unix 秒）
+	CreatedAt int64 `gorm:"not null" json:"created_at"`
+	// UpdatedAt 更新时间（Unix 秒）
+	UpdatedAt int64 `gorm:"not null" json:"updated_at"`
 }
 
 // TableName 表名

@@ -283,6 +283,7 @@ func buildQuestionIndex(ctx context.Context, env *pipelineEnv, job *ParseJob,
 	qc := questionEntry(job, chunkID, question, seq)
 	cfg := common.IndexConfig{IndexName: "kb_" + job.KBID + "_chunks",
 		IndexType: "vector", UseCaptionForImages: false}
+	qc.Metadata = NormalizeVectorMetadata(qc.Metadata)
 	success, err := idx.BuildIndex(ctx, []common.TextChunk{qc}, cfg, env.embedModel,
 		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))
 	if err != nil {
@@ -307,10 +308,11 @@ func questionEntry(job *ParseJob, chunkID, question string, seq int) common.Text
 		Text:  question,
 		DocID: job.DocID,
 		Metadata: map[string]any{
-			"kind":     "generated_question",
-			"chunk_id": chunkID,
-			"doc_id":   job.DocID,
-			"kb_id":    job.KBID,
+			"kind":          "generated_question",
+			"vector_row_id": fmt.Sprintf("%s-gq%d", chunkID, seq),
+			"chunk_id":      chunkID,
+			"doc_id":        job.DocID,
+			"kb_id":         job.KBID,
 		},
 	}
 }

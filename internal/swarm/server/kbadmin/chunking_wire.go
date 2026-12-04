@@ -190,7 +190,7 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 		docParents := make([]common.TextChunk, 0, len(result.Parents))
 		for _, pc := range result.Parents {
 			p := newWeknoraChunk(pc.Content, doc, 0, len(result.Parents))
-			p.Metadata["chunk_type"] = "parent"
+			p.Metadata["chunk_type"] = "parent_text"
 			docParents = append(docParents, p)
 		}
 		parents = append(parents, docParents...)

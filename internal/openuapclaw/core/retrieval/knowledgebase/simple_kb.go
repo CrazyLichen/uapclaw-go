@@ -155,6 +155,9 @@ func (s *SimpleKnowledgeBase) Retrieve(ctx context.Context, query string, config
 	// 用 **chunk 本体文本** 的模型 passage（标题+面包屑+清洗正文，rerank_stage
 	// 构造），父块/nearby 上下文扩展在 rerank **之后**（enrichRerankedResults
 	// 同语义）。31.5c 的"父文本打分"口径废止（qa 链理解误判，spec §19）
+	// 31.5r：命中富化在 rerank 前（对齐 WeKnora enrich→rerank 顺序——
+	// rerank passage 的正文/标题/面包屑取台账富化结果）
+	res = enrichStage(ctx, s.enrichProvider, res)
 	res = applyRerankStage(ctx, s.config.Rerank, query, res)
 	return applyParentStage(ctx, s.parentProvider, res), nil
 }

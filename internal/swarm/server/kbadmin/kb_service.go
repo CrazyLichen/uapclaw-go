@@ -54,6 +54,8 @@ type KBService struct {
 // RetrievalKBFactory collection/indexer 生命周期接线（spec §9 provider 分派）：
 // 按 KB config store.provider 分派 chroma（默认）/ sqlite / milvus
 type RetrievalKBFactory struct {
+	// enrichProvider 命中富化提供者（31.5r；nil=直通）
+	enrichProvider knowledgebase.ChunkEnrichProvider
 	// dataDir 各 KB collection 持久化根目录（<dataDir>/<kbID>/chroma 或 kbvector.db）
 	dataDir string
 	// mu stores/configs 并发保护
@@ -97,6 +99,11 @@ func NewRetrievalKBFactory(dataDir string) *RetrievalKBFactory {
 
 // SetParentContentProvider 注入父块正文提供者（Domain 装配期调用一次；
 // 31.5c 统一检索接口——检索差异化走配置与 provider 输入，调用方不再各自编排）。
+// SetChunkEnrichProvider 注入命中富化提供者（31.5r）。
+func (f *RetrievalKBFactory) SetChunkEnrichProvider(p knowledgebase.ChunkEnrichProvider) {
+	f.enrichProvider = p
+}
+
 func (f *RetrievalKBFactory) SetParentContentProvider(p knowledgebase.ParentContentProvider) {
 	f.parentProvider = p
 }
@@ -109,17 +116,33 @@ type chunkMetaParentProvider struct {
 
 // ParentContents 批量回捞父块（31.5c 检索接口内父块回捞的台账实现）。
 func (c chunkMetaParentProvider) ParentContents(_ context.Context, chunkIDs []string) map[string]knowledgebase.ParentContent {
+	// 31.5r：批量回查（对齐 WeKnora listChunksByIDWithShared——原 N+1 GetMeta
+	// 两跳改 IN 查询一次 + 内存两跳）
+	metas, err := c.store.Chunk().ListByIDs(chunkIDs)
+	if err != nil {
+		return map[string]knowledgebase.ParentContent{}
+	}
+	parentIDs := make([]string, 0, len(chunkIDs))
+	for _, id := range chunkIDs {
+		if m := metas[id]; m != nil && m.ParentChunkID != "" {
+			parentIDs = append(parentIDs, m.ParentChunkID)
+		}
+	}
+	parents, perr := c.store.Chunk().ListByIDs(parentIDs)
+	if perr != nil {
+		return map[string]knowledgebase.ParentContent{}
+	}
 	out := make(map[string]knowledgebase.ParentContent)
 	for _, id := range chunkIDs {
-		meta, err := c.store.Chunk().GetMeta(id)
-		if err != nil || meta.ParentChunkID == "" {
+		m := metas[id]
+		if m == nil || m.ParentChunkID == "" {
 			continue
 		}
-		pmeta, perr := c.store.Chunk().GetMeta(meta.ParentChunkID)
-		if perr != nil || pmeta.Content == "" {
+		pmeta := parents[m.ParentChunkID]
+		if pmeta == nil || pmeta.Content == "" {
 			continue
 		}
-		out[id] = knowledgebase.ParentContent{ParentChunkID: meta.ParentChunkID, Content: pmeta.Content}
+		out[id] = knowledgebase.ParentContent{ParentChunkID: m.ParentChunkID, Content: pmeta.Content}
 	}
 	return out
 }
@@ -270,6 +293,9 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 	// 31.5c：父子回捞 provider 注入（nil = 未装配，检索出口原样返回）
 	if f.parentProvider != nil {
 		opts = append(opts, knowledgebase.WithParentContentProvider(f.parentProvider))
+		if f.enrichProvider != nil {
+			opts = append(opts, knowledgebase.WithChunkEnrichProvider(f.enrichProvider))
+		}
 	}
 	if kbType == "graph" {
 		return knowledgebase.NewGraphKnowledgeBase(kbCfg, nil, nil, opts...)
@@ -744,4 +770,45 @@ func (s *KBService) GenerateProfile(ctx context.Context, id string) (*KBInfo, er
 		return nil, err
 	}
 	return kb, nil
+}
+
+// chunkMetaEnrichProvider 台账富化实现（31.5r 对齐 WeKnora
+// processSearchResultsAtRevisions）：批量 ListByIDs + doc 表文件名回查。
+type chunkMetaEnrichProvider struct {
+	store *Store
+}
+
+// EnrichChunks 批量富化（缺失 ID=Found false 保留命中——gq 纯向量行）。
+func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string) map[string]knowledgebase.ChunkEnrich {
+	metas, err := c.store.Chunk().ListByIDs(ids)
+	if err != nil {
+		return map[string]knowledgebase.ChunkEnrich{}
+	}
+	// 文档标题回查（rerank passage 第一段；对齐 WK KnowledgeTitle 来自 Knowledge 表）
+	docIDs := make([]string, 0)
+	for _, m := range metas {
+		docIDs = append(docIDs, m.DocID)
+	}
+	docNames := map[string]string{}
+	if len(docIDs) > 0 {
+		var docs []KBDoc
+		if err := c.store.db.Where("id IN ?", docIDs).Find(&docs).Error; err == nil {
+			for i := range docs {
+				docNames[docs[i].ID] = docs[i].FileName
+			}
+		}
+	}
+	out := make(map[string]knowledgebase.ChunkEnrich, len(metas))
+	for id, m := range metas {
+		// image_vector 等纯向量行不参与检索正文（对齐 WK isSearchableChunk
+		// 类型白名单——image_* 台账行在检索面由 search_service 处理）
+		out[id] = knowledgebase.ChunkEnrich{
+			Content:       m.Content,
+			ContextHeader: m.ContextHeader,
+			FileName:      docNames[m.DocID],
+			Enabled:       m.Enabled,
+			Found:         true,
+		}
+	}
+	return out
 }

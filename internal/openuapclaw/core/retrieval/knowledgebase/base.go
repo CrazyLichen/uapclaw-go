@@ -84,6 +84,9 @@ type BaseKnowledgeBase struct {
 	// parentProvider 父块正文提供者（31.5c 父子分块：nil = 未启用父子语义，
 	// 检索出口不做父块回捞；kbadmin 工厂装配期注入，统一检索接口内生效）
 	parentProvider ParentContentProvider
+	// enrichProvider 命中富化提供者（31.5r 对齐 WeKnora：向量 payload 固定
+	// 键集后正文/面包屑/文档标题由台账批量回查补齐；nil = 无台账路径直通）
+	enrichProvider ChunkEnrichProvider
 	// config 知识库配置
 	config common.KnowledgeBaseConfig
 	// vectorStore 读侧组件（检索）
@@ -165,6 +168,12 @@ func WithVectorStore(vs vector_store.VectorStore) KnowledgeBaseOption {
 // WithParentContentProvider 注入父块正文提供者（父子分块检索编排用）。
 func WithParentContentProvider(p ParentContentProvider) KnowledgeBaseOption {
 	return func(b *BaseKnowledgeBase) { b.parentProvider = p }
+}
+
+// WithChunkEnrichProvider 注入命中富化提供者（31.5r：rerank 前批量回查
+// 台账补正文/面包屑/文档标题——对齐 WeKnora 命中后 enrich）。
+func WithChunkEnrichProvider(p ChunkEnrichProvider) KnowledgeBaseOption {
+	return func(b *BaseKnowledgeBase) { b.enrichProvider = p }
 }
 
 // WithEmbedModel 设置嵌入模型。

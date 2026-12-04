@@ -38,6 +38,24 @@ func (d *ChunkDAO) GetMeta(id string) (*KBChunkMeta, error) {
 	return &m, nil
 }
 
+// ListByIDs 批量按 ID 查询分块元数据（31.5r 对齐 WeKnora
+// listChunksByIDWithShared——检索命中富化/父块回捞共用；缺失 ID 不报错，
+// 返回命中行）
+func (d *ChunkDAO) ListByIDs(ids []string) (map[string]*KBChunkMeta, error) {
+	if len(ids) == 0 {
+		return map[string]*KBChunkMeta{}, nil
+	}
+	var list []KBChunkMeta
+	if err := d.db.Where("id IN ?", ids).Find(&list).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]*KBChunkMeta, len(list))
+	for i := range list {
+		out[list[i].ID] = &list[i]
+	}
+	return out, nil
+}
+
 // ListByKB 按 KB 全量列出分块（30.6c generateProfile 采样数据源）
 func (d *ChunkDAO) ListByKB(kbID string) ([]KBChunkMeta, error) {
 	var list []KBChunkMeta

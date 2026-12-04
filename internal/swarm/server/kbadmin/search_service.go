@@ -7,7 +7,6 @@ package kbadmin
 
 import (
 	"context"
-	"errors"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -201,9 +200,21 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		useGQ = *req.UseGeneratedQuestions // 请求级临时覆盖（spec §4）
 	}
 
-	// ── 徽标 + enabled 回查 ──
+	// ── 徽标 + 批量回查富化（31.5r 对齐 WeKnora
+	// processSearchResultsAtRevisions：命中仅带主键/分数 → 台账批量回查补
+	// 富字段 Text=Content/Locators/Enabled/ContextHeader）──
 	mainIndexType := resolveKBIndexType(resolvedRetrievalDefaults().IndexType)
 	docNames := map[string]string{} // docID → file_name 回查缓存（31.5b 前端展示消费）
+	allIDs := make([]string, 0, len(seeds))
+	for i := range seeds {
+		if seeds[i].chunkID != "" {
+			allIDs = append(allIDs, seeds[i].chunkID)
+		}
+	}
+	metaByID, merr := s.store.Chunk().ListByIDs(allIDs)
+	if merr != nil {
+		return nil, merr
+	}
 	hits := make([]SearchHit, 0, len(seeds))
 	for i := range seeds {
 		sd := &seeds[i]
@@ -224,16 +235,20 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）
 		}
 		if sd.chunkID != "" {
-			if meta, err := s.store.Chunk().GetMeta(sd.chunkID); err == nil {
+			if meta, ok := metaByID[sd.chunkID]; ok {
 				hit.Enabled = meta.Enabled
 				hit.Locators = meta.LocatorsJSON // 原文定位原样透传（前端 parseLocators 消费）
+				// 31.5r：富化职责在 SimpleKB.Retrieve 内部（enrichStage，rerank
+				// 前）——本层不覆盖 Text（父块回捞文本不能被子块 Content 冲掉）
+				if meta.ContextHeader != "" {
+					if hit.Metadata == nil {
+						hit.Metadata = map[string]any{}
+					}
+					hit.Metadata["context_header"] = meta.ContextHeader
+				}
 				if !meta.Enabled {
 					continue // 停用块剔除（spec §4；topK 截取后过滤，偏差 3）
 				}
-				// 31.5c：父块回捞已下沉检索接口（applyParentStage，factory 注入
-				// provider）——hit.Text 即父块正文，metadata 带 parent_chunk_id
-			} else if !errors.Is(err, ErrChunkNotFound) {
-				return nil, err
 			} // 缺行视为 true（生成问题条目 chunk_id 指原文块，原文块行已查）
 		}
 		if sd.docID != "" {

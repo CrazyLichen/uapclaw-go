@@ -86,6 +86,9 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	// 31.5c：父块回捞 provider 装配期注入——检索接口内统一编排（kb.search.test
 	// 与诊断工作流 kbsearch 双链自动生效；检索差异化走配置与 provider 输入）
 	kbFactory.SetParentContentProvider(chunkMetaParentProvider{store: store})
+	// 31.5r：命中富化 provider 装配期注入（rerank 前批量回查台账补
+	// 正文/面包屑/文档标题——对齐 WeKnora enrich→rerank 顺序）
+	kbFactory.SetChunkEnrichProvider(chunkMetaEnrichProvider{store: store})
 	kbSvc, err := NewKBService(store, kbFactory)
 	if err != nil {
 		return nil, err

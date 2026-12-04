@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 
+	"time"
+
 	"github.com/google/uuid"
 
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
@@ -191,7 +193,7 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	for i := range parents {
 		parentIDs[i] = uuid.NewString()
 		meta := &KBChunkMeta{ID: parentIDs[i], DocID: job.DocID, KBID: job.KBID,
-			ChunkType: "parent", Enabled: true, Revision: 1,
+			ChunkType: "parent_text", Enabled: true, Revision: 1,
 			ChunkIndex: i, Content: parents[i].Text}
 		// 父块链表（文档级顺序）
 		if i > 0 {
@@ -206,6 +208,7 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	}
 	// 31.5n：image 子 chunk 宿主映射（attachImageHostParents 写入 metadata）
 	attachImageHostParents(chunks)
+	prevChunkID := ""
 	for i := range chunks {
 		if chunks[i].ID == "" {
 			chunks[i].ID = uuid.NewString()
@@ -221,7 +224,38 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		}
 		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,
 			ChunkType: chunkType, Enabled: true, Revision: 1,
-			ChunkIndex: i, LocatorsJSON: marshalLocators(chunks[i].SourceLocators)}
+			ChunkIndex: i, LocatorsJSON: marshalLocators(chunks[i].SourceLocators),
+			// 31.5r 对齐 WeKnora chunks 全列：正文真相源收敛台账；向量库 payload
+			// 收敛为固定键集后，富字段（面包屑/图片/宿主）以此处为准
+			Content:      chunks[i].Text,
+			SourceContent: chunks[i].Text,
+			ContentHash:  hashChunkText(chunks[i].Text),
+			IndexStatus:  "ready",
+			CreatedAt:    time.Now().Unix(),
+			UpdatedAt:    time.Now().Unix()}
+		// 面包屑提升为列（向量 metadata 不再持久化，31.5r）
+		if hdr, ok := chunks[i].Metadata["context_header"].(string); ok {
+			meta.ContextHeader = hdr
+		}
+		// StartAt/EndAt：CharRange locator 区间（对齐 WeKnora StartAt/EndAt）
+		for _, loc := range chunks[i].SourceLocators {
+			if loc.Type == sourceloc.LocatorTypeCharRange {
+				meta.StartAt, meta.EndAt = loc.CharStart, loc.CharEnd
+				break
+			}
+		}
+		// ImageInfo 列（image 子 chunk：path/caption/ocr/page_no 组 JSON，
+		// 对齐 WeKnora ImageInfo 结构）
+		if chunkType == "image_caption" || chunkType == "image_ocr" {
+			meta.ImageInfo = marshalImageInfo(chunks[i].Metadata)
+		}
+		// 通用 metadata 列（kind 等自由键；对齐 WeKnora Metadata）
+		meta.MetadataJSON = marshalChunkMetaJSON(chunks[i].Metadata)
+		// 子块 Pre/Next 链（对齐 WeKnora 子块全链——31.5c 时代仅父块建链）
+		if i > 0 {
+			meta.PreChunkID = prevChunkID
+		}
+		prevChunkID = chunks[i].ID
 		// 父子装配：metadata _parent_index → 父块 ID
 		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx < len(parentIDs) {
 			meta.ParentChunkID = parentIDs[idx]
@@ -316,6 +350,11 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		}
 		embeddable = append(embeddable, vectorChunks...)
 	}
+	// 31.5r：向量 metadata 收敛为对齐键集（WeKnora payload schema——固定
+	// 键；扩展键已移台账列，检索富化走批量回查）
+	for i := range embeddable {
+		embeddable[i].Metadata = NormalizeVectorMetadata(embeddable[i].Metadata)
+	}
 	success, err := idx.BuildIndex(ctx, embeddable, indexConfig, env.embedModel,
 		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))
 	if err != nil {
@@ -364,6 +403,54 @@ func tripleStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 			Msg("Built triple index with triples")
 	}
 	return nil
+}
+
+// marshalImageInfo image 子 chunk 的图片信息 JSON（31.5r 对齐 WeKnora
+// ImageInfo：path/caption/ocr/page_no/x0..y1；无键的略过）
+func marshalImageInfo(m map[string]any) string {
+	info := map[string]any{}
+	for k, key := range map[string]string{
+		"image_path": "path", "caption": "caption", "ocr_text": "ocr",
+		"page_no": "page_no", "x0": "x0", "y0": "y0", "x1": "x1", "y1": "y1",
+	} {
+		if v, ok := m[k]; ok && v != nil {
+			info[key] = v
+		}
+	}
+	if len(info) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(info)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// marshalChunkMetaJSON 通用 metadata JSON（31.5r 对齐 WeKnora Metadata——
+// 排除已提升为列的键与装配辅助键）
+func marshalChunkMetaJSON(m map[string]any) string {
+	exclude := map[string]bool{
+		"chunk_id": true, "doc_id": true, "kb_id": true, "document_id": true,
+		"file_name": true, "context_header": true, "kb_host_chunk_id": true,
+		"_parent_index": true, "_image_parent_index": true,
+		"kb_hybrid_legs": true, "kb_vector_score": true, "kb_sparse_score": true,
+	}
+	info := map[string]any{}
+	for k, v := range m {
+		if exclude[k] || v == nil {
+			continue
+		}
+		info[k] = v
+	}
+	if len(info) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(info)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // marshalLocators 序列化 chunk 原文定位（30.3）。空/序列化失败落空串

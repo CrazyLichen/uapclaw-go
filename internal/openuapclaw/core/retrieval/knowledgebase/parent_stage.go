@@ -3,7 +3,8 @@ package knowledgebase
 // parent_stage.go KB 检索编排层父块回捞阶段（31.5c 父子分块：WeKnora
 // 04-chunking §5 对齐——子块小窗口精确匹配，命中后回捞父块正文作为回答
 // 上下文；挂点 = SimpleKB.Retrieve 出口与 GraphKB.Retrieve 图路径出口，
-// rerank 之前（rerank 对最终父文本打分，对齐 WeKnora qa 链语义））。
+// rerank 之后（31.5o 对齐 WeKnora knowledgebase_search_rerank.go——rerank
+// 打分对象=chunk 本体 passage，父块上下文扩展在其后）。
 
 import (
 	"context"
@@ -17,8 +18,6 @@ import (
 // ParentIndex=-1"父即子"语义一致）。
 func applyParentStage(ctx context.Context, p ParentContentProvider,
 	results []common.RetrievalResult) []common.RetrievalResult {
-	if len(results) > 0 {
-	}
 	if p == nil || len(results) == 0 {
 		return results
 	}
