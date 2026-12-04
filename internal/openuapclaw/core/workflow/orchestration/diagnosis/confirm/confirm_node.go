@@ -8,7 +8,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -56,7 +55,7 @@ func NewConfirmNode(cfg *diagstate.WorkflowConfig, classifier *IntentClassifier)
 
 // Execute 四步执行体（spec 31.7 §2.3）：
 // ①归一化取数防御（inputs 已由 ConfirmInputs transformer 归一）
-// ②WriteStream 结论段先行（EndNodeStream 帧 → runner mapNodeCommitChunk →
+// ②WriteStream 结论段先行（31.6：answer 帧 → runner ParseStreamChunk 映射 →
 //
 //	chat.final；INPUT_REQUIRED 时 Invoke 保留全部 chunks——workflow.go:193-198）
 //
@@ -93,12 +92,15 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	// comp state，以"结论内容+来源"为呈现指纹）
 	fresh := !cstate.Presented || cstate.PresentedKey != presentationKey(solution, src)
 	if fresh {
-		// ②结论段先行（EndNodeStream 帧；runner 消费端 Payload{"response": 整段}）
+		// ②结论段先行（31.6 勘误：answer 帧——runner ParseStreamChunk 同款映射
+		// → chat.final；EndNodeStream 特判已删，全节点统一聊天协议）
 		if err := sess.WriteStream(ctx, stream.OutputSchema{
-			Type:  constants.EndNodeStream,
+			Type:  "answer",
 			Index: 0,
 			Payload: map[string]any{
-				"response": solution,
+				"output":      solution,
+				"result_type": "answer",
+				"chunked":     false,
 			},
 		}); err != nil {
 			return nil, err
