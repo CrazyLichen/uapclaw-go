@@ -67,12 +67,11 @@ describe('DocUploadFlow 渲染与交互', () => {
     expect(screen.getByTestId('doc-upload-enhance-instructions')).toBeInTheDocument();
   });
 
-  it('图像描述分区：语言枚举四项 + 自动；模型输入默认展开', async () => {
+  it('图像描述分区：走默认配置（31.5m 反馈⑧——模型/语言不暴露，仅开关）', async () => {
     render(<DocUploadFlow kbId="k1" onUploaded={() => undefined} />);
     await userEvent.setup().click(screen.getByTestId('doc-upload-nav-image'));
-    expect(screen.getByTestId('doc-upload-caption-model')).toBeInTheDocument();
-    const select = screen.getByTestId('doc-upload-caption-language') as HTMLSelectElement;
-    expect(select.options.length).toBe(5); // 自动 + 四枚举
     expect(screen.getByTestId('doc-upload-caption-enabled')).toBeInTheDocument();
+    expect(screen.queryByTestId('doc-upload-caption-model')).toBeNull();
+    expect(screen.queryByTestId('doc-upload-caption-language')).toBeNull();
   });
 });

@@ -48,9 +48,6 @@ const PREVIEW_SAMPLES: { id: string; label: string; build: () => string }[] = [
   },
 ];
 
-// CAPTION_LANGUAGES 描述语言枚举（31.5m 对齐 WeKnora description_language 四枚举；空=自动）
-const CAPTION_LANGUAGES = ['chinese', 'english', 'korean', 'russian'] as const;
-
 // fileExt 文件扩展名（小写）
 function fileExt(name: string): string {
   const dot = name.lastIndexOf('.');
@@ -104,8 +101,6 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose 
   const [enhanceInstructions, setEnhanceInstructions] = useState('');
   // 图像描述配置（开关+视觉模型+语言；默认开启=自动语义）
   const [captionEnabled, setCaptionEnabled] = useState(true);
-  const [captionModel, setCaptionModel] = useState('');
-  const [captionLanguage, setCaptionLanguage] = useState('');
   // URL 导入子面板（继续添加下拉三通道之一）
   const [urlOpen, setUrlOpen] = useState(false);
   const [urlValue, setUrlValue] = useState('');
@@ -185,12 +180,8 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose 
       question_count: Math.max(1, Math.min(10, enhanceCount || 3)),
       ...(enhanceInstructions ? { custom_instructions: enhanceInstructions } : {}),
     } : undefined,
-    image_caption: {
-      enabled: captionEnabled,
-      ...(captionModel ? { model: captionModel } : {}),
-      ...(captionLanguage ? { language: captionLanguage } : {}),
-    },
-  }), [strategy, chunkSize, chunkOverlap, enhanceEnabled, enhanceModel, enhanceCount, enhanceInstructions, captionEnabled, captionModel, captionLanguage]);
+    image_caption: { enabled: captionEnabled },
+  }), [strategy, chunkSize, chunkOverlap, enhanceEnabled, enhanceModel, enhanceCount, enhanceInstructions, captionEnabled]);
 
   // handleConfirm 确认上传并解析：逐文件入全局任务队列（右上浮层承接进度与终态），
   // 弹窗即关（WeKnora UploadConfirmDialog → uploadQueue 行为对齐）
@@ -237,10 +228,9 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose 
   const enhanceStatus = enhanceEnabled
     ? t('knowledge.uploadEnhanceStatusOn', { defaultValue: `已开启 · ${Math.max(1, Math.min(10, enhanceCount || 3))} 问` })
     : t('knowledge.uploadEnhanceStatusOff', { defaultValue: '关闭' });
+  // 31.5m 反馈⑧：模型/语言走默认——徽标恒「自动」
   const captionStatus = captionEnabled
-    ? (captionLanguage
-        ? `${t(`knowledge.captionLanguage.${captionLanguage}`, captionLanguage)}`
-        : t('knowledge.uploadImageStatusAuto', { defaultValue: '自动' }))
+    ? t('knowledge.uploadImageStatusAuto', { defaultValue: '自动' })
     : t('knowledge.uploadImageStatusOff', { defaultValue: '关闭' });
   const navItems: { key: ConfigSection; label: string; status: string }[] = [
     { key: 'chunker', label: t('knowledge.uploadSectionChunker', { defaultValue: '切分' }), status: chunkerStatus },
@@ -476,28 +466,9 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose 
                   {t('knowledge.uploadCaptionEnabled', { defaultValue: '文档内嵌图片生成描述' })}
                 </label>
                 <p className="text-xs text-text-secondary">
-                  {t('knowledge.uploadImageHint', { defaultValue: '开启后图片描述以 <image_caption> 标签内联到原文位置参与检索；无可用视觉模型时自动跳过仅收正文。' })}
+                  {/* 31.5m 反馈⑧：模型/语言走默认（对齐 wk 默认配置），界面不暴露 */}
+                  {t('knowledge.uploadImageHint', { defaultValue: '开启后按默认视觉模型自动生成描述，以 <image_caption> 标签内联到原文位置参与检索；无可用视觉模型时自动跳过仅收正文。' })}
                 </p>
-                {captionEnabled && (
-                  <>
-                    <label className="flex flex-col gap-1 text-xs">
-                      {t('knowledge.uploadCaptionModel', { defaultValue: '视觉模型' })}
-                      <input className="rounded border px-2 py-1" data-testid="doc-upload-caption-model"
-                        placeholder={t('knowledge.uploadCaptionModelPlaceholder', { defaultValue: '留空使用默认视觉模型（gpt-4o / qwen-vl 系）' })}
-                        value={captionModel} onChange={(e) => setCaptionModel(e.target.value)} />
-                    </label>
-                    <label className="flex flex-col gap-1 text-xs">
-                      {t('knowledge.uploadCaptionLanguage', { defaultValue: '描述语言' })}
-                      <select className="rounded border px-2 py-1" data-testid="doc-upload-caption-language"
-                        value={captionLanguage} onChange={(e) => setCaptionLanguage(e.target.value)}>
-                        <option value="">{t('knowledge.uploadCaptionLanguageAuto', { defaultValue: '自动' })}</option>
-                        {CAPTION_LANGUAGES.map((lang) => (
-                          <option key={lang} value={lang}>{t(`knowledge.captionLanguage.${lang}`, lang)}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </>
-                )}
               </div>
             )}
           </div>
