@@ -368,7 +368,9 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 
 // tripleStep graph 追加步骤：TripleExtractor 抽取 + triple 索引
 // （逐行对照 graph_kb.go:126-156：抽取→空集跳过→TriplesToTextChunks→BuildIndex，
-// use_caption_for_images 硬编码 true——三元组恒走 text-only 嵌入路径）
+// use_caption_for_images 硬编码 true——三元组恒走 text-only 嵌入路径）。
+// 31.5u：抽取器推荐装配 WKGraphExtractor（WeKnora graphBuilder 一比一移植——
+// entity/relationship 抽取+合并频次+ChunkIDs 多源展开），spec §27
 func tripleStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	if env.tripleExtractor == nil {
 		// 未装配抽取器 = UseGraph 关闭等价语义：跳过不失败
