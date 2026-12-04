@@ -456,7 +456,12 @@ func TestKBSearchNode_ConfirmReentry_BusinessDowngrade(t *testing.T) {
 	})
 	out, err := n.Execute(context.Background(), stateInput(st), sess)
 	require.NoError(t, err)
-	require.Equal(t, "agent", out["action"])
+	// 31.5b 契约更新（J7_2 实证）：business 域去自 dedup——提交幂等支撑
+	// ConfirmNode 挂起引擎全图重放（二次执行不得把刚提交结论误判"无新结论"
+	// →agent 缺位→方案段丢失）；"已提出转升级"语义由上游 history 层 dedup
+	// 承担。business 重入照常重新提交（ConfirmNode Presented 防重播兜底）。
+	require.Equal(t, "confirm", out["action"])
+	require.Equal(t, "业务库方案", out["proposal"])
 }
 
 // TestKBSearchNode_FirstRunNoDedupGate 首跑保底：无已提记录、集合为空
