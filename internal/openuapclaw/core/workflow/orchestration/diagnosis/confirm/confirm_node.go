@@ -103,6 +103,8 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 		}); err != nil {
 			return nil, err
 		}
+		// 31.6：呈现的方案文本用户可见 → assistant History 事件（忠实重放）
+		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "confirm", Text: solution})
 		cstate.Presented = true
 		cstate.PresentedKey = presentationKey(solution, src)
 		saveConfirmState(sess, cstate) // 呈现标记入私有 comp state（挂起 commitCMP 前落盘）
@@ -122,8 +124,8 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	kind, via := ClassifyUserInput(ctx, n.classifier, userInput)
 	cstate.Answer = kind
 	saveConfirmState(sess, cstate)
-	st.Trail = append(st.Trail, fmt.Sprintf("confirm: answer=%s via=%s input=%q",
-		kind, via, truncate(userInput, 80)))
+	// 31.6：用户应答（原话）→ user History 事件；kind/via 内部判定走日志字段
+	st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "confirm", Text: userInput})
 	if kind != diagstate.ConfirmAnswered && userInput != "" {
 		// 未解决/纯补充：用户文本并入共享 Extras（31.8 决议——kbsearch 退回重入
 		// 经 loop.ProposedDigest 感知后重检索，补充特征由 Extras 携带）
@@ -136,6 +138,7 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 		Str("answer", string(kind)).
 		Str("via", via).
 		Str("source", string(src)).
+		Str("input", truncate(userInput, 80)).
 		Msg("confirm answer classified")
 	if kind == diagstate.ConfirmAnswered {
 		return map[string]any{"action": ActionOutSettle, "diagnosis_state": st}, nil

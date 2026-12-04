@@ -39,7 +39,6 @@ const (
 	// ConfirmUnresolvedSupplement 未解决且带补充 → 退回源节点重检索
 	ConfirmUnresolvedSupplement ConfirmAnswerKind = "unresolved_supplement"
 	// ConfirmSupplementOnly 纯补充（无未解决语义）→ 路由同 unresolved_supplement，
-	// Trail 区分供沉淀审计
 	ConfirmSupplementOnly ConfirmAnswerKind = "supplement_only"
 )
 
@@ -67,10 +66,6 @@ type DiagnosisState struct {
 	MachineFindings MachineFindings `json:"machine_findings,omitempty"`
 	// GuidanceRounds 已引导次数（开放式卡与判别式引导合并计数；上限可配 2~3 ⤴️31.4）
 	GuidanceRounds int `json:"guidance_rounds"`
-	// Trail 各节点检索/结论摘要（31.4 启用：各节点追加决策凭据；31.8 修订——
-	// 仅前端过程展示用，不进归档不进抽取，spec 31.8 决议 5/6）
-	// ⚠️31.6：本字段由 History []HistoryEvent 替代（spec 31.6 §4），同改动删除
-	Trail []string `json:"trail,omitempty"`
 	// History 各节点按处理时序追加的对话事件（user/assistant 交替）。
 	// 31.6 新增：AgentNode 上下文播种、kbsearch QueryRewriter 历史源、
 	// 前端过程展示的单一事实源（替代只写不读的 Trail，spec 31.6 §4）。

@@ -14,7 +14,7 @@ func TestAppendHistory_追加时序(t *testing.T) {
 	if st.History[0].Role != "user" || st.History[1].Role != "assistant" {
 		t.Fatalf("时序错: %+v", st.History)
 	}
-	// 空文本不产出（与 Trail append 同纪律）
+	// 空文本不产出（append 纪律）
 	st.AppendHistory(HistoryEvent{Role: "user", Text: "  "})
 	if len(st.History) != 2 {
 		t.Fatalf("空文本应被丢弃: %d", len(st.History))

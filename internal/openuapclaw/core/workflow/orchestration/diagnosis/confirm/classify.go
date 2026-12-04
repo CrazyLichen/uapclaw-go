@@ -18,7 +18,7 @@ import (
 
 const logComponentConfirm = logger.ComponentAgentCore
 
-// 判定途径（Trail 审计字段）
+// 判定途径（日志审计字段）
 const (
 	viaReserved = "reserved_word"
 	viaLLM      = "llm_classify"
@@ -89,7 +89,7 @@ type classifyResponse struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // ClassifyUserInput 三层判定入口（顺序固定：①保留字 ②LLM ③兜底）。
-// 返回 (判定, 途径)；途径供 Trail 审计。
+// 返回 (判定, 途径)；途径供日志审计。
 func ClassifyUserInput(ctx context.Context, cls *IntentClassifier, text string) (diagstate.ConfirmAnswerKind, string) {
 	switch text {
 	case ReservedResolved:

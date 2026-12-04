@@ -83,7 +83,7 @@ func NewExtractRuntimeWithInvoke(fn func(ctx context.Context, prompt string) (st
 	return &ExtractRuntime{invoke: fn}
 }
 
-// ExtractFive 一次 LLM 调用产出五项（输入=案例正文+结论；Trail 不入参——决议 6）。
+// ExtractFive 一次 LLM 调用产出五项（输入=案例正文+结论；排查凭据不入参——决议 6）。
 // 解析走 llmjson 修复链（ParseComponentHint 同款）；LLM 失败如实上抛——降级归档
 // 由调用方（settle_archive）处置（spec §5.4）。
 func (r *ExtractRuntime) ExtractFive(ctx context.Context, caseText string,

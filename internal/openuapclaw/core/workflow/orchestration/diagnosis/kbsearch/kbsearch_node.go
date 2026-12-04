@@ -219,8 +219,6 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 					Msg("confirm reentry: query rewrite failed, fallback to deterministic query")
 			}
 		}
-		st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
-			"confirm_reentry scope=%s extras=%d", scope, len(st.Features.Extras))))
 		logger.Info(logComponentNode).
 			Str("scope", string(scope)).
 			Int("extras_count", len(st.Features.Extras)).
@@ -283,8 +281,8 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				SourceScope: scope,
 			}
 			loop.ProposedDigest = true
-			st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
-				"scope=%s direction=single hit_docs=%d", scope, len(hitDocs))))
+			// 31.6：方案提交即用户可见（confirm 代理呈现）→ assistant History 事件
+			st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "kb_" + string(scope), Text: proposal})
 			n.saveState(sess, st, loop)
 			logger.Info(logComponentNode).
 				Str("scope", string(scope)).
@@ -499,8 +497,9 @@ func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, stri
 func (n *KBSearchNode) exitAction(sess *session.NodeSessionFacade,
 	st *diagstate.DiagnosisState, loop *kbsearchLoopState,
 	scope diagstate.DiagnosisScope) (map[string]any, error) {
-	st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
-		"scope=%s exit=no_final_hit", scope)))
+	logger.Info(logComponentNode).
+		Str("scope", string(scope)).
+		Msg("kbsearch exit: no final hit")
 	// [31.7 拆除] 旧"空 proposal 键兜底"随 settle 双键模板一并撤销——终组件
 	// inputs 置 nil 后无变量等待语义（spec 31.7 §8）
 	if n.history {
@@ -509,11 +508,6 @@ func (n *KBSearchNode) exitAction(sess *session.NodeSessionFacade,
 	}
 	n.saveState(sess, st, loop)
 	return map[string]any{"action": ActionOutAgent, "diagnosis_state": st}, nil
-}
-
-// traceEntry 沿用 guidance 包同款 Trail 条目形态
-func traceEntry(header, text string) string {
-	return header + ": " + text
 }
 
 // containsAny s 含任一子串
@@ -614,6 +608,8 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 		loop.LastCard, loop.LastCardRoot = card, ""
 		loop.LastRes = res // 锁定表象后从快照取根因集（恢复重放跳过检索）
 		st.Phase = diagstate.PhaseCardPending
+		// 31.6：卡文案用户可见 → assistant History 事件（忠实重放）
+		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "kb_" + string(scope), Text: cardQuestionText(card)})
 		n.saveState(sess, st, loop)
 		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
@@ -674,15 +670,18 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 		}
 		// 不同意：答复进 Extras → 重查过滤已发表象+根因循环
 		guidance.MergeGuidanceAnswers(st, nil, text)
-		st.Trail = append(st.Trail, traceEntry("kbsearch",
-			fmt.Sprintf("scope=%s select_symptom disagree requery", scope)))
+		logger.Info(logComponentNode).
+			Str("scope", string(scope)).
+			Msg("kbsearch select_symptom disagree, requery")
 		n.saveState(sess, st, loop)
 		return false, nil, nil
 	case TreeUpgrade:
 		if tree.Exhausted {
-			st.Trail = append(st.Trail, traceEntry("kbsearch",
-				fmt.Sprintf("scope=%s tree_exhausted roots=%d symptoms=%d",
-					scope, len(tree.RootCause), len(tree.Symptoms))))
+			logger.Info(logComponentNode).
+				Str("scope", string(scope)).
+				Int("roots", len(tree.RootCause)).
+				Int("symptoms", len(tree.Symptoms)).
+				Msg("kbsearch tree exhausted")
 			out, err := n.exitAction(sess, st, loop, scope)
 			return true, out, err
 		}
@@ -756,8 +755,6 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 			Str("scope", string(scope)).
 			Str("top_doc", topDoc).
 			Msg("kbsearch reentry: top1 already proposed, no new conclusion")
-		st.Trail = append(st.Trail, traceEntry("kbsearch",
-			fmt.Sprintf("scope=%s dedup_hit doc=%s", scope, topDoc)))
 		out, err := n.exitAction(sess, st, loop, scope)
 		return true, out, err
 	}
@@ -782,8 +779,8 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 		SourceScope:     scope,
 	}
 	loop.ProposedDigest = true
-	st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
-		"scope=%s direction=single hit_docs=%d", scope, len(hitDocs))))
+	// 31.6：方案提交即用户可见（confirm 代理呈现）→ assistant History 事件
+	st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "kb_" + string(scope), Text: proposal})
 	n.saveState(sess, st, loop)
 	logger.Info(logComponentNode).
 		Str("scope", string(scope)).
@@ -967,6 +964,21 @@ func buildSymptomCard(component string, symptoms []string) map[string]any {
 		"header":       "表象",
 	}}
 	return map[string]any{"component": component, "questions": qs}
+}
+
+// cardQuestionText 卡面首个 question 文本（31.6：History 卡事件取文案用；
+// 形态异常返回空串——AppendHistory 空文本不产出）。
+func cardQuestionText(card map[string]any) string {
+	qs, _ := card["questions"].([]any)
+	if len(qs) == 0 {
+		return ""
+	}
+	qm, _ := qs[0].(map[string]any)
+	if qm == nil {
+		return ""
+	}
+	q, _ := qm["question"].(string)
+	return q
 }
 
 // unwrapAnswer 恢复应答解包（双形态：buildInteractiveInputFromAnswers 包装

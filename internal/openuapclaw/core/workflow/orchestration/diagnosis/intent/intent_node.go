@@ -96,8 +96,11 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		// 轮数语义 = 卡片抛出次数：调用返回 = 消费了待用恢复输入（未真正抛新卡）
 		// → 回退计数；panic 挂起路径计数保留（挂起态携带轮数，spec §3.4）。
 		st.GuidanceRounds++
+		// 31.6：卡文案用户可见 → assistant History 事件（忠实重放）
+		card := buildIntentCard(ctx, st, n.componentList(), n.funnel)
+		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "intent", Text: cardQuestionText(card)})
 		n.saveState(sess, st)
-		ans, err := sess.InteractWithResult(ctx, buildIntentCard(ctx, st, n.componentList(), n.funnel))
+		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
 			return nil, err
 		}
@@ -105,6 +108,21 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		// 恢复归并：点卡应答与裸聊天文本收敛同一入口（节点不感知入口差异）
 		MergeUserInput(ctx, st, ExtractUserAnswer(ans), n.componentList(), n.funnel)
 	}
+}
+
+// cardQuestionText 卡面首个 question 文本（31.6：History 卡事件取文案用；
+// 形态异常返回空串——AppendHistory 空文本不产出）。
+func cardQuestionText(card map[string]any) string {
+	qs, _ := card["questions"].([]any)
+	if len(qs) == 0 {
+		return ""
+	}
+	qm, _ := qs[0].(map[string]any)
+	if qm == nil {
+		return ""
+	}
+	q, _ := qm["question"].(string)
+	return q
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

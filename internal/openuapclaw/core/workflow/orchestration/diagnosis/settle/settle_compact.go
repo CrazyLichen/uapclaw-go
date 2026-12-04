@@ -23,7 +23,7 @@ const maxMessagesInBody = 2
 //	UIState       仅 ErrorCodes 为空时进（降级补充信号）
 //	Sources       恒走 metadata，不进向量正文
 //
-// Trail 不进正文（决议 5：内部定位过程；排查方法由结论 Troubleshooting 承载）。
+// 内部定位过程凭据不进正文（决议 5：内部定位过程；排查方法由结论 Troubleshooting 承载）。
 func BuildCaseText(st *diagstate.DiagnosisState) string {
 	if st == nil {
 		return ""
