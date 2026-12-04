@@ -101,9 +101,9 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 				"response": solution,
 			},
 		}); err != nil {
-					return nil, err
+			return nil, err
 		}
-			cstate.Presented = true
+		cstate.Presented = true
 		cstate.PresentedKey = presentationKey(solution, src)
 		saveConfirmState(sess, cstate) // 呈现标记入私有 comp state（挂起 commitCMP 前落盘）
 	}
@@ -114,7 +114,7 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	}}
 	ans, err := sess.InteractWithResult(ctx, card)
 	if err != nil {
-			return nil, err
+		return nil, err
 	}
 	// ④三层判定（恢复路径；31.8 决议 14：判定结果迁 confirm 私有 comp state——
 	// 路由由本节点 outputs.action 自决，不写共享 state）

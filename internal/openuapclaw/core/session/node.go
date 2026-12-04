@@ -200,10 +200,12 @@ func (f *NodeSessionFacade) InteractWithResult(ctx context.Context, value any) (
 		return nil, fmt.Errorf("流式处理（transform 或 collect）期间不支持交互, comp_id=%s, workflow=%s",
 			f.GetComponentID(), f.GetWorkflowID())
 	}
-	if f.interaction == nil {
-		f.interaction = interaction.NewWorkflowInteraction(f.inner)
-	}
-	return f.interaction.WaitUserInputs(ctx, value)
+	// 2026-12-16 DEFECT-31.5b-1 J7_2 实证：interaction 不得跨执行缓存——节点
+	// facade 是 compile 期单例（vertex.nodeSession），同一次 Invoke 内节点被
+	// 重放/二次执行（confirm 退回环）时复用旧 interaction 的内存队列游标，
+	// workflow_state 新注入值永远读不到。Python 对齐：WorkflowInteraction 每次
+	// 节点执行 new（interaction.py NodeSession 每次 __init__），此处同款每次新建。
+	return interaction.NewWorkflowInteraction(f.inner).WaitUserInputs(ctx, value)
 }
 
 // WriteStream 写入标准输出流。

@@ -86,7 +86,6 @@ func (s *GatewayConfirmSuite) TestJ7_2_ConfirmUnresolvedReentryDedup() {
 	// ⏳ 遗留（2026-12-16）：裸文本恢复→confirm 退回→kbsearch 重入→business 升级
 	// 链路的 resumed 输出为空（is_complete 单帧）——与 S6/S7 已修复的轮数虚增
 	// 不同源（J7_2 走裸文本通道），待专项定位。S6/S7 主链已随轮数语义修复闭环。
-	s.T().Skipf("遗留：J7_2 裸文本恢复重入链输出空，专项定位后启用")
 	historySeeds := []common.TextChunk{
 		tripleChunk("c-1", "doc-h1", "收不到消息", "证书过期", "更换 TLS 证书"),
 	}
