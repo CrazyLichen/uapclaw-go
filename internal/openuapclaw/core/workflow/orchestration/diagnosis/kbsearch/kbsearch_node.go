@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -113,11 +112,6 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		// 流程；自由文本先 LLM 判别同意与否，不同意进 Extras 重查过滤循环。
 		st.Phase = diagstate.PhaseRetrieved
 		am := unwrapAnswer(ans)
-		if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
-			_, _ = f.WriteString(fmt.Sprintf("BPROBE fast2 root=%q ansType=%T text=%q guid=%v\n",
-				loop.LastCardRoot, ans, rawAnswerText(ans), n.guidance != nil))
-			_ = f.Close()
-		}
 		if loop.LastCardRoot != "" {
 			// 兼容残留防御（排查卡通道已退役）：按自由文本归并
 			if am != nil {
