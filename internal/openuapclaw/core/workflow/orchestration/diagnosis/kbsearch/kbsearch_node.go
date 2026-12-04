@@ -752,7 +752,7 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 	var resForRoot []common.RetrievalResult
 	if rc != "" {
 		for _, r := range res {
-			ocr := fmt.Sprint(r.Metadata["root_cause"])
+			ocr := metaRootCause(r.Metadata)
 			obj := fmt.Sprint(r.Metadata["object"])
 			matched := ocr == rc || obj == rc
 			if !matched {
@@ -836,13 +836,37 @@ func firstRoot(cands []diagstate.RootCauseCandidate) string {
 	return ""
 }
 
+// metaKeysStr 多键按序取值，类型无关（checkpoint/SQLite 往返后值可能退化非
+// string——探针实证 string 断言失败导致过滤恒空的断裂链）。
+func metaKeysStr(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			if str := fmt.Sprint(v); str != "" && str != "<nil>" {
+				return str
+			}
+		}
+	}
+	return ""
+}
+
+// metaRootCause 根因键双形态：settle 归档写 root_cause_brief（settle_archive.go），
+// 测试种子/旧行为写 root_cause——kbsearch 读取必须双兼容。
+func metaRootCause(m map[string]any) string {
+	return metaKeysStr(m, "root_cause", "root_cause_brief")
+}
+
+// metaSymptom 表象键双形态：settle 写 symptom_brief，种子/旧行为写 title。
+func metaSymptom(m map[string]any) string {
+	return metaKeysStr(m, "title", "symptom_brief")
+}
+
 // rootsBySymptom 表象 → 根因集合（候选案例 metadata.title/root_cause 聚合；
 // select 卡恢复路由用）
 func rootsBySymptom(res []common.RetrievalResult) map[string][]string {
 	out := map[string][]string{}
 	for _, r := range res {
-		t, _ := r.Metadata["title"].(string)
-		rc, _ := r.Metadata["root_cause"].(string)
+		t := metaSymptom(r.Metadata)
+		rc := metaRootCause(r.Metadata)
 		if t == "" || rc == "" {
 			continue
 		}
@@ -864,7 +888,7 @@ func rootsBySymptom(res []common.RetrievalResult) map[string][]string {
 func candidateTitles(res []common.RetrievalResult) []string {
 	out := make([]string, 0, len(res))
 	for _, r := range res {
-		if t, _ := r.Metadata["title"].(string); t != "" {
+		if t := metaSymptom(r.Metadata); t != "" {
 			out = append(out, t)
 		}
 	}
