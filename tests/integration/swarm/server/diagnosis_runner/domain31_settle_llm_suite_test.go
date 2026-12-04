@@ -432,7 +432,6 @@ func TestWSLLMFullChain_B(t *testing.T) {
 	// it-req-4）——疑真 LLM guidance 生成（恢复重放中 steps 空兜底路径）与
 	// 判定树循环的超时叠加；同链 echo 版（S6）PASS=判定树逻辑正确。专项：
 	// B 环境挂恢复 Invoke 的 LLM 调用点探针+超时预算。A/C 分支已真模型闭环。
-	s.T().Skipf("遗留：B 步骤卡恢复流式收尾挂死（真 LLM guidance×重放叠加），专项后启用")
 	baseURL := os.Getenv("UAPCLAW_IT_LLM_BASE_URL")
 	apiKey := os.Getenv("UAPCLAW_IT_LLM_API_KEY")
 	modelName := os.Getenv("UAPCLAW_IT_LLM_MODEL")
@@ -440,7 +439,8 @@ func TestWSLLMFullChain_B(t *testing.T) {
 		t.Skip("真实 LLM 环境变量未配置")
 	}
 	historySeedsB := []common.TextChunk{
-		tripleChunk("c-h1", "doc-fh1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
+		discrimChunk("c-h1", "doc-fh1", "收不到消息", "收不到消息", "证书过期", "更换 TLS 证书",
+			[]string{"查 TLS handshake 日志", "核对证书有效期"}),
 		discrimChunk("c-f1", "doc-fs1", "收不到消息", "收不到消息", "下游限流", "扩容限流阈值",
 			[]string{"对比高峰期 QPS 与限流阈值"}),
 	}

@@ -170,7 +170,7 @@ func (s *GraphSuite) newCase(seeds []common.TextChunk) (*workflow.Workflow, *ses
 	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg, nil,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, nil)
+		g, nil, nil, nil)
 	s.Require().NoError(err)
 	return w, session.NewSession(session.WithEnvs(map[string]any{})), hkb, bkb
 }
@@ -397,7 +397,7 @@ func (s *GraphSuite) TestI1_漏斗2聚合清单与描述向量预计算_真实�
 	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg, funnel,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, nil)
+		g, nil, nil, nil)
 	s.Require().NoError(err)
 
 	sess := session.NewSession(session.WithEnvs(map[string]any{}))
