@@ -26,23 +26,16 @@ func (s *DocService) RegenerateSummary(ctx context.Context, docID string) (*KBDo
 	// 31.5b：config 登记是进程内存态（建库/改配置时登记），域重建/服务重启后
 	// 直接重生成会未登记——从台账 config_json 懒登记（RefreshConfig 仅登记 config，
 	// 不触发 store 构造，与检索测试入口同策略）
-	cfg, ok := s.kbFactory.Config(doc.KBID)
-	if !ok {
-		kb, gerr := s.store.KB().Get(doc.KBID)
-		if gerr != nil {
-			return nil, gerr
-		}
-		cfg = s.kbFactory.RefreshConfig(doc.KBID, kb.ConfigJSON)
-	}
-	client, match := enhanceLLMHook(cfg.Enhance.Model)
+	client, match := enhanceLLMHook(docEnhanceOverride(doc).Model)
 	if client == nil {
-		return nil, fmt.Errorf("regenerate summary: enhance LLM 未装配（模型 %q 未命中）", cfg.Enhance.Model)
+		return nil, fmt.Errorf("regenerate summary: enhance LLM 未装配（模型 %q 未命中）", docEnhanceOverride(doc).Model)
 	}
 	chunks, err := s.docChunks(ctx, doc.KBID, docID)
 	if err != nil {
 		return nil, err
 	}
-	job := &ParseJob{DocID: docID, KBID: doc.KBID, Config: cfg, docName: doc.FileName, chunks: chunks}
+	job := &ParseJob{DocID: docID, KBID: doc.KBID, docName: doc.FileName, chunks: chunks,
+		Enhance: docEnhanceRuntime(doc)}
 	summary, tagsJSON, err := enhanceSummaryAndTags(ctx, client, job)
 	if err != nil {
 		return nil, err
@@ -65,18 +58,14 @@ func (s *ChunkService) GenerateQuestions(ctx context.Context, chunkID string) (*
 	if err != nil {
 		return nil, err
 	}
-	// 31.5b：同 RegenerateSummary——未登记时从台账 config_json 懒登记
-	cfg, ok := s.kbFactory.Config(meta.KBID)
-	if !ok {
-		kb, gerr := s.store.KB().Get(meta.KBID)
-		if gerr != nil {
-			return nil, gerr
-		}
-		cfg = s.kbFactory.RefreshConfig(meta.KBID, kb.ConfigJSON)
+	doc, err := s.store.Doc().Get(meta.DocID)
+	if err != nil {
+		return nil, err
 	}
-	client, _ := enhanceLLMHook(cfg.Enhance.Model)
+	enh := docEnhanceRuntime(doc)
+	client, _ := enhanceLLMHook(enh.Model)
 	if client == nil {
-		return nil, fmt.Errorf("generate questions: enhance LLM 未装配（模型 %q 未命中）", cfg.Enhance.Model)
+		return nil, fmt.Errorf("generate questions: enhance LLM 未装配（模型 %q 未命中）", enh.Model)
 	}
 	editor, emb, err := s.chunkEditor(ctx, meta.KBID)
 	if err != nil {
@@ -86,16 +75,12 @@ func (s *ChunkService) GenerateQuestions(ctx context.Context, chunkID string) (*
 	if err != nil {
 		return nil, err
 	}
-	doc, err := s.store.Doc().Get(meta.DocID)
-	if err != nil {
-		return nil, err
-	}
-	prompt := RenderQuestionsPrompt(cfg.Enhance.QuestionCount, "中文", doc.FileName, ch.Text, "")
+	prompt := RenderQuestionsPrompt(enh.QuestionCount, "中文", doc.FileName, ch.Text, "", docEnhanceOverride(doc).CustomInstructions)
 	resp, err := invokeText(ctx, client, prompt)
 	if err != nil {
 		return nil, err
 	}
-	qs := splitQuestionLines(resp, cfg.Enhance.QuestionCount)
+	qs := splitQuestionLines(resp, enh.QuestionCount)
 	// 台账半边
 	meta.QuestionsJSON = mustJSONString(qs)
 	if err := s.store.Chunk().UpdateMeta(meta); err != nil {
@@ -103,7 +88,7 @@ func (s *ChunkService) GenerateQuestions(ctx context.Context, chunkID string) (*
 	}
 	// 向量半边（buildQuestionIndex 同款；env 按需组装）
 	env := &pipelineEnv{store: s.store, kbFactory: s.kbFactory, embedModel: emb}
-	job := &ParseJob{DocID: meta.DocID, KBID: meta.KBID, Config: cfg, docName: doc.FileName}
+	job := &ParseJob{DocID: meta.DocID, KBID: meta.KBID, docName: doc.FileName, Enhance: enh}
 	for seq, q := range qs {
 		if err := buildQuestionIndex(ctx, env, job, chunkID, q, seq+1); err != nil {
 			return nil, err

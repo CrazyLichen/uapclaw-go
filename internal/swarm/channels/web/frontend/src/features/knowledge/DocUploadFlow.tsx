@@ -1,16 +1,18 @@
-// DocUploadFlow 上传确认弹窗（31.5h 对齐 WeKnora UploadConfirmDialog 三栏形态）：
-// 左=文件清单（继续添加下拉/逐项移除/批量计数）+ 中=解析配置分区导航（切分/增强/
-// 图像描述，状态徽标）+ 右=当前分区配置表单（切分区含 KBChunkingDebug 同款试切
-// 预览：统计条+tier 标签+可展开 chunk 卡片+示例一键填充）。上传执行=弹窗内进度条。
-// 确认 → 逐文件 uploadFile 分帧链 → 完成 onUploaded。
+// DocUploadFlow 上传确认弹窗（31.5m 对齐 WeKnora UploadConfirmDialog 三栏形态）：
+// 左=文件清单（继续添加下拉：添加文件/上传文件夹/导入URL、逐项移除/批量计数）
+// + 中=解析配置分区导航（切分/增强/图像描述，状态徽标）+ 右=当前分区配置表单
+// （切分区含试切预览：统计条+tier 标签+可展开 chunk 卡片+示例一键填充；增强区=
+// 开关+模型+问题数+自定义指令；图像描述区=开关+视觉模型+描述语言枚举）。
+// 确认 → 逐文件入全局上传任务队列（uploadTasksState，右上浮层跨页存活），
+// 弹窗即关——弹窗内不再承载上传进度条（31.5m 反馈① WeKnora 行为对齐）。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, Info, Plus, X } from 'lucide-react';
-import { uploadFile } from './uploadFlow';
+import { ChevronDown, Plus, X } from 'lucide-react';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { PreviewResult } from './api/kbAdminApi';
 import { CHUNKER_STRATEGY_OPTIONS } from './kbSettingsPresentation';
+import { kbUploadTasks } from './uploadTasks/uploadTasksState';
 
 // SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 handle_kb 报错清单；前端选择时即校验）
 const SUPPORTED_EXTS = ['.csv', '.docx', '.pptx', '.gif', '.htm', '.html', '.jfif', '.jpeg', '.jpg', '.json', '.markdown', '.md', '.pdf', '.png', '.tsv', '.txt', '.webp', '.xlsx'];
@@ -46,6 +48,9 @@ const PREVIEW_SAMPLES: { id: string; label: string; build: () => string }[] = [
   },
 ];
 
+// CAPTION_LANGUAGES 描述语言枚举（31.5m 对齐 WeKnora description_language 四枚举；空=自动）
+const CAPTION_LANGUAGES = ['chinese', 'english', 'korean', 'russian'] as const;
+
 // fileExt 文件扩展名（小写）
 function fileExt(name: string): string {
   const dot = name.lastIndexOf('.');
@@ -72,17 +77,18 @@ interface DocUploadFlowProps {
   kbId: string;
   // kbName 目标库中文名（左栏目标标签）
   kbName?: string;
+  // initialFiles 外部注入的初始文件（全局拖拽/入口下拉通道，挂载即入清单）
+  initialFiles?: File[];
   onUploaded: () => void;
-  // onClose 关闭回调（31.5b：详情页上传按钮条件渲染本组件；关闭/完成时同步父级状态）
+  // onClose 关闭回调（详情页上传按钮条件渲染本组件；关闭/完成时同步父级状态）
   onClose?: () => void;
 }
 
-export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFlowProps) {
+export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose }: DocUploadFlowProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const [progress, setProgress] = useState<{ name: string; sent: number; total: number } | null>(null);
-  const [uploadDone, setUploadDone] = useState(0);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const [files, setFiles] = useState<File[]>(() => initialFiles ? [...initialFiles] : []);
   const [error, setError] = useState('');
   const [section, setSection] = useState<ConfigSection>('chunker');
   const addOpenRef = useRef<HTMLDivElement>(null);
@@ -91,6 +97,19 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
   const [strategy, setStrategy] = useState('auto');
   const [chunkSize, setChunkSize] = useState(512);
   const [chunkOverlap, setChunkOverlap] = useState(80);
+  // 增强配置（31.5m 结构化：开关+模型+问题数+自定义指令；默认关闭——显式开启才生成）
+  const [enhanceEnabled, setEnhanceEnabled] = useState(false);
+  const [enhanceModel, setEnhanceModel] = useState('');
+  const [enhanceCount, setEnhanceCount] = useState(3);
+  const [enhanceInstructions, setEnhanceInstructions] = useState('');
+  // 图像描述配置（开关+视觉模型+语言；默认开启=自动语义）
+  const [captionEnabled, setCaptionEnabled] = useState(true);
+  const [captionModel, setCaptionModel] = useState('');
+  const [captionLanguage, setCaptionLanguage] = useState('');
+  // URL 导入子面板（继续添加下拉三通道之一）
+  const [urlOpen, setUrlOpen] = useState(false);
+  const [urlValue, setUrlValue] = useState('');
+  const [urlBusy, setUrlBusy] = useState(false);
   // 试切预览（KBChunkingDebug 形态：统计条 + tier + 可展开卡片）
   const [previewSource, setPreviewSource] = useState(PREVIEW_SAMPLES[0]!.build());
   const [preview, setPreview] = useState<PreviewResult | null>(null);
@@ -157,42 +176,76 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
     return () => document.removeEventListener('mousedown', onDoc);
   }, [addOpen]);
 
-  const chunkerOverride = { type: strategy, chunk_size: chunkSize || 512, chunk_overlap: chunkOverlap || 0 };
+  // 文档级解析覆盖（31.5m：随 upload_complete 下发；空段省略 = 跟随 KB/默认）
+  const buildOverride = useCallback(() => ({
+    chunker: { type: strategy, chunk_size: chunkSize || 512, chunk_overlap: chunkOverlap || 0 },
+    enhance: enhanceEnabled ? {
+      enabled: true,
+      ...(enhanceModel ? { model: enhanceModel } : {}),
+      question_count: Math.max(1, Math.min(10, enhanceCount || 3)),
+      ...(enhanceInstructions ? { custom_instructions: enhanceInstructions } : {}),
+    } : undefined,
+    image_caption: {
+      enabled: captionEnabled,
+      ...(captionModel ? { model: captionModel } : {}),
+      ...(captionLanguage ? { language: captionLanguage } : {}),
+    },
+  }), [strategy, chunkSize, chunkOverlap, enhanceEnabled, enhanceModel, enhanceCount, enhanceInstructions, captionEnabled, captionModel, captionLanguage]);
 
-  const handleConfirm = useCallback(async () => {
-    if (files.length === 0 || progress) return;
-    setError('');
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i]!;
-      try {
-        setProgress({ name: file.name, sent: 0, total: file.size });
-        await uploadFile(kbId, file, { onProgress: (p) => setProgress({ name: file.name, sent: p.sent, total: p.total }) }, kbAdminApi, chunkerOverride);
-        setUploadDone(i + 1);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-        setProgress(null);
-        return;
-      }
+  // handleConfirm 确认上传并解析：逐文件入全局任务队列（右上浮层承接进度与终态），
+  // 弹窗即关（WeKnora UploadConfirmDialog → uploadQueue 行为对齐）
+  const handleConfirm = useCallback(() => {
+    if (files.length === 0) return;
+    const override = buildOverride();
+    for (const file of files) {
+      kbUploadTasks.enqueue(kbId, kbName || kbId, file, override);
     }
-    setProgress(null);
     setFiles([]);
-    setUploadDone(0);
+    setError('');
     onUploaded();
     onClose?.();
-  }, [kbId, files, onUploaded, onClose, chunkerOverride, progress]);
+  }, [kbId, kbName, files, onUploaded, onClose, buildOverride]);
+
+  // handleImportUrl 继续添加下拉的 URL 导入通道（kb.doc.import_url，入解析任务）
+  const handleImportUrl = useCallback(async () => {
+    const url = urlValue.trim();
+    if (!url || urlBusy) return;
+    setUrlBusy(true);
+    try {
+      await kbAdminApi.importUrl({ kb_id: kbId, url });
+      setUrlValue('');
+      setUrlOpen(false);
+      setAddOpen(false);
+      onUploaded();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setUrlBusy(false);
+    }
+  }, [urlValue, urlBusy, kbId, onUploaded]);
 
   const handleCancel = useCallback(() => {
     setFiles([]);
-    setProgress(null);
     setError('');
     onClose?.();
   }, [onClose]);
 
-  // navItems 分区导航（状态徽标：issue 红点占位——WeKnora nav-item 同款结构）
-  const navItems: { key: ConfigSection; label: string; status: string; tone: 'muted' | 'ok' }[] = [
-    { key: 'chunker', label: t('knowledge.uploadSectionChunker', { defaultValue: '切分' }), status: strategy === 'auto' ? 'auto' : t(`knowledge.chunkerStrategy.${strategy}`, strategy), tone: 'ok' },
-    { key: 'enhance', label: t('knowledge.uploadSectionEnhance', { defaultValue: '增强' }), status: t('knowledge.uploadEnhanceStatus', { defaultValue: '按库配置' }), tone: 'muted' },
-    { key: 'image', label: t('knowledge.uploadSectionImage', { defaultValue: '图像描述' }), status: t('knowledge.uploadImageStatus', { defaultValue: '自动' }), tone: 'muted' },
+  // navItems 分区导航（状态徽标推导：WeKnora nav-status 同款语义）
+  const chunkerStatus = strategy === 'auto'
+    ? t('knowledge.uploadChunkerStatusAuto', { defaultValue: `自动 · ${chunkSize}` })
+    : `${t(`knowledge.chunkerStrategy.${strategy}`, strategy)} · ${chunkSize}`;
+  const enhanceStatus = enhanceEnabled
+    ? t('knowledge.uploadEnhanceStatusOn', { defaultValue: `已开启 · ${Math.max(1, Math.min(10, enhanceCount || 3))} 问` })
+    : t('knowledge.uploadEnhanceStatusOff', { defaultValue: '关闭' });
+  const captionStatus = captionEnabled
+    ? (captionLanguage
+        ? `${t(`knowledge.captionLanguage.${captionLanguage}`, captionLanguage)}`
+        : t('knowledge.uploadImageStatusAuto', { defaultValue: '自动' }))
+    : t('knowledge.uploadImageStatusOff', { defaultValue: '关闭' });
+  const navItems: { key: ConfigSection; label: string; status: string }[] = [
+    { key: 'chunker', label: t('knowledge.uploadSectionChunker', { defaultValue: '切分' }), status: chunkerStatus },
+    { key: 'enhance', label: t('knowledge.uploadSectionEnhance', { defaultValue: '增强' }), status: enhanceStatus },
+    { key: 'image', label: t('knowledge.uploadSectionImage', { defaultValue: '图像描述' }), status: captionStatus },
   ];
 
   return createPortal(
@@ -224,14 +277,35 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
               <span className="text-sm font-medium">{t('knowledge.upload')}</span>
               {total > 0 && <span className="rounded bg-secondary px-1.5 py-0.5 text-xs" data-testid="doc-upload-count">{total}</span>}
               <div className="relative ml-auto" ref={addOpenRef}>
-                <button type="button" className="rounded border px-1.5 py-0.5 text-xs" data-testid="doc-upload-add-btn" onClick={() => setAddOpen((v) => !v)}>
+                <button type="button" className="rounded border px-1.5 py-0.5 text-xs" data-testid="doc-upload-add-btn" onClick={() => { setAddOpen((v) => !v); setUrlOpen(false); }}>
                   <Plus size={12} className="inline" aria-hidden="true" />
                 </button>
-                {addOpen && (
+                {addOpen && !urlOpen && (
                   <div className="absolute right-0 z-10 mt-1 w-40 rounded-md border bg-white p-1 text-sm shadow-md dark:bg-gray-900" data-testid="doc-upload-add-menu">
                     <button type="button" className="w-full rounded px-2 py-1 text-left text-xs hover:bg-secondary" onClick={() => { setAddOpen(false); inputRef.current?.click(); }}>
-                      {t('knowledge.uploadAddFile', { defaultValue: '添加文件' })}
+                      {t('knowledge.uploadAddFile', { defaultValue: '上传文档' })}
                     </button>
+                    <button type="button" className="w-full rounded px-2 py-1 text-left text-xs hover:bg-secondary" onClick={() => { setAddOpen(false); folderInputRef.current?.click(); }}>
+                      {t('knowledge.uploadAddFolder', { defaultValue: '上传文件夹' })}
+                    </button>
+                    <button type="button" className="w-full rounded px-2 py-1 text-left text-xs hover:bg-secondary" data-testid="doc-upload-add-url" onClick={() => setUrlOpen(true)}>
+                      {t('knowledge.importUrl')}
+                    </button>
+                  </div>
+                )}
+                {addOpen && urlOpen && (
+                  <div className="absolute right-0 z-10 mt-1 w-56 rounded-md border bg-white p-2 text-sm shadow-md dark:bg-gray-900" data-testid="doc-upload-url-pane">
+                    <input className="w-full rounded border px-2 py-1 text-xs" autoFocus placeholder="https://…" value={urlValue}
+                      onChange={(e) => setUrlValue(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') void handleImportUrl(); }} />
+                    <div className="mt-2 flex justify-end gap-1">
+                      <button type="button" className="rounded border px-2 py-0.5 text-xs" onClick={() => { setUrlOpen(false); setAddOpen(false); }}>
+                        {t('common.cancel')}
+                      </button>
+                      <button type="button" className="rounded bg-[var(--color-action-primary)] px-2 py-0.5 text-xs text-white disabled:opacity-50" disabled={urlBusy || !urlValue.trim()} data-testid="doc-upload-url-submit" onClick={() => void handleImportUrl()}>
+                        {t('knowledge.importSubmit')}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -260,16 +334,6 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
                 </ul>
               )}
             </div>
-            {progress && (
-              <div className="flex flex-col gap-1" data-testid="doc-upload-progress">
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                  <div className="h-full rounded-full bg-[var(--color-action-primary)] transition-all" style={{ width: `${Math.min(100, Math.round((progress.sent / Math.max(1, progress.total)) * 100))}%` }} />
-                </div>
-                <span className="text-xs text-text-secondary">
-                  {uploadDone}/{total} · {progress.name} {t('knowledge.uploadProgress', { sent: progress.sent, total: progress.total })}
-                </span>
-              </div>
-            )}
             {error && <p className="max-h-24 overflow-y-auto break-all text-xs text-red-500" data-testid="doc-upload-error">{error}</p>}
           </div>
 
@@ -285,7 +349,7 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
                 onClick={() => setSection(item.key)}
               >
                 <span>{item.label}</span>
-                <span className={`text-xs ${item.tone === 'ok' ? 'text-text-secondary' : 'opacity-60'}`}>{item.status}</span>
+                <span className="text-xs text-text-secondary">{item.status}</span>
               </button>
             ))}
           </nav>
@@ -326,7 +390,7 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
                       {s.label}
                     </button>
                   ))}
-                  {pendingBinary && <span className="ml-auto text-text-secondary">{t('knowledge.uploadPreviewBinary', { defaultValue: '二进制格式不支持文本试切，入库解析后可在分块列表查看' })}</span>}
+                  {pendingBinary && <span className="ml-auto text-text-secondary">{t('knowledge.uploadPreviewBinary', { defaultValue: 'Excel/PDF 等二进制格式暂不支持上传前试切，入库解析后可在分块列表查看实际切分效果' })}</span>}
                 </div>
                 {previewError && <span className="text-xs text-red-500" data-testid="doc-upload-preview-error">{previewError}</span>}
                 {/* 统计条 + tier 标签（WeKnora chunk-stats/profile 对齐） */}
@@ -371,19 +435,69 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
               </div>
             )}
             {section === 'enhance' && (
-              <div className="flex flex-col gap-2 text-sm" data-testid="doc-upload-enhance-panel">
-                <p className="flex items-start gap-1.5 text-xs text-text-secondary">
-                  <Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                  <span>{t('knowledge.uploadEnhanceHint', { defaultValue: '解析完成后按库配置执行 AI 增强：文档摘要、标签抽取、逐块问题生成（提高检索召回）。模型与开关在库配置中设置。' })}</span>
+              <div className="flex flex-col gap-3 text-sm" data-testid="doc-upload-enhance-panel">
+                <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" data-testid="doc-upload-enhance-enabled" checked={enhanceEnabled}
+                    onChange={(e) => setEnhanceEnabled(e.target.checked)} />
+                  {t('knowledge.uploadEnhanceEnabled', { defaultValue: '解析完成后执行 AI 增强' })}
+                </label>
+                <p className="text-xs text-text-secondary">
+                  {t('knowledge.uploadEnhanceHint', { defaultValue: '开启后按文档级配置执行：文档摘要、标签抽取、逐块问题生成（提高检索召回）。' })}
                 </p>
+                {enhanceEnabled && (
+                  <>
+                    <label className="flex flex-col gap-1 text-xs">
+                      {t('knowledge.wizard.enhanceModelLabel')}
+                      <input className="rounded border px-2 py-1" data-testid="doc-upload-enhance-model"
+                        placeholder={t('knowledge.uploadEnhanceModelPlaceholder', { defaultValue: '留空使用默认模型' })}
+                        value={enhanceModel} onChange={(e) => setEnhanceModel(e.target.value)} />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs">
+                      {t('knowledge.wizard.enhanceQuestionCountLabel')}
+                      <input className="rounded border px-2 py-1" data-testid="doc-upload-enhance-count" type="number" min={1} max={10}
+                        value={enhanceCount} onChange={(e) => setEnhanceCount(Number(e.target.value) || 3)} />
+                      <span className="text-text-secondary">{t('knowledge.wizard.enhanceQuestionCountHint')}</span>
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs">
+                      {t('knowledge.uploadEnhanceInstructions', { defaultValue: '自定义指令' })}
+                      <textarea className="h-20 rounded border p-2" data-testid="doc-upload-enhance-instructions" maxLength={4000}
+                        placeholder={t('knowledge.uploadEnhanceInstructionsHint', { defaultValue: '追加到问题生成指令（可选，≤4000 字）' })}
+                        value={enhanceInstructions} onChange={(e) => setEnhanceInstructions(e.target.value)} />
+                    </label>
+                  </>
+                )}
               </div>
             )}
             {section === 'image' && (
-              <div className="flex flex-col gap-2 text-sm" data-testid="doc-upload-image-panel">
-                <p className="flex items-start gap-1.5 text-xs text-text-secondary">
-                  <Info size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                  <span>{t('knowledge.uploadImageHint', { defaultValue: '文档内嵌图片按模型白名单自动生成描述（gpt-4o / qwen-vl 系），描述以 <image_caption> 标签内联到原文位置参与检索；不满足白名单时跳过描述仅收正文。' })}</span>
+              <div className="flex flex-col gap-3 text-sm" data-testid="doc-upload-image-panel">
+                <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" data-testid="doc-upload-caption-enabled" checked={captionEnabled}
+                    onChange={(e) => setCaptionEnabled(e.target.checked)} />
+                  {t('knowledge.uploadCaptionEnabled', { defaultValue: '文档内嵌图片生成描述' })}
+                </label>
+                <p className="text-xs text-text-secondary">
+                  {t('knowledge.uploadImageHint', { defaultValue: '开启后图片描述以 <image_caption> 标签内联到原文位置参与检索；无可用视觉模型时自动跳过仅收正文。' })}
                 </p>
+                {captionEnabled && (
+                  <>
+                    <label className="flex flex-col gap-1 text-xs">
+                      {t('knowledge.uploadCaptionModel', { defaultValue: '视觉模型' })}
+                      <input className="rounded border px-2 py-1" data-testid="doc-upload-caption-model"
+                        placeholder={t('knowledge.uploadCaptionModelPlaceholder', { defaultValue: '留空使用默认视觉模型（gpt-4o / qwen-vl 系）' })}
+                        value={captionModel} onChange={(e) => setCaptionModel(e.target.value)} />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs">
+                      {t('knowledge.uploadCaptionLanguage', { defaultValue: '描述语言' })}
+                      <select className="rounded border px-2 py-1" data-testid="doc-upload-caption-language"
+                        value={captionLanguage} onChange={(e) => setCaptionLanguage(e.target.value)}>
+                        <option value="">{t('knowledge.uploadCaptionLanguageAuto', { defaultValue: '自动' })}</option>
+                        {CAPTION_LANGUAGES.map((lang) => (
+                          <option key={lang} value={lang}>{t(`knowledge.captionLanguage.${lang}`, lang)}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -402,8 +516,8 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
             type="button"
             className="rounded-full bg-[var(--color-action-primary)] px-4 py-1 text-sm text-white disabled:opacity-50"
             data-testid="doc-upload-confirm-btn"
-            disabled={files.length === 0 || progress !== null}
-            onClick={() => void handleConfirm()}
+            disabled={files.length === 0}
+            onClick={handleConfirm}
           >
             {t('knowledge.uploadStart')}
           </button>
@@ -411,6 +525,12 @@ export function DocUploadFlow({ kbId, kbName, onUploaded, onClose }: DocUploadFl
 
         <input
           ref={inputRef} type="file" className="hidden" multiple data-testid="doc-upload-input"
+          onChange={(e) => { appendFiles(e.target.files); e.target.value = ''; }}
+        />
+        <input
+          ref={folderInputRef} type="file" className="hidden" multiple
+          // @ts-expect-error webkitdirectory 为浏览器非标属性（WeKnora folderInput 同款）
+          webkitdirectory="true" data-testid="doc-upload-folder-input"
           onChange={(e) => { appendFiles(e.target.files); e.target.value = ''; }}
         />
       </section>

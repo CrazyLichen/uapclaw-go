@@ -106,20 +106,19 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	if err != nil {
 		return nil, err
 	}
-	cfgKB, _ := s.kbFactory.Config(req.KBID)
+	// 31.5m：KB 级检索配置摘除——检索参数全部走请求级 + 代码默认
 
 	retrievalCfg := &common.RetrievalConfig{
-		TopK: searchTopK(req.TopK, cfgKB.Retrieval.TopK),
+		TopK: searchTopK(req.TopK),
 		// 31.5i：keyword_threshold → 关键词腿融合前阈值（WeKnora keywords
-		// min_score 对齐——双路各自独立带参召回 → RRF → rerank → 阈值）
-		SparseScoreThreshold: cfgKB.Retrieval.KeywordThreshold,
+		// min_score 对齐——双路各自独立带参召回 → RRF → rerank → 阈值）。
+		// 31.5m：KB 级检索配置摘除，代码默认内化（resolvedRetrievalDefaults）
+		SparseScoreThreshold: ptrFloat64(resolvedRetrievalDefaults().KeywordThreshold),
 	}
-	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；KB 级走
-	// 三层阈值解析（vector_threshold > score_threshold 兼容 > 默认 0.2）
+	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；
+	// 31.5m：无请求级阈值 → nil（向量路只 topK 不设阈值——31.5i 拍板口径）
 	if req.ScoreThreshold != nil {
 		retrievalCfg.ScoreThreshold = req.ScoreThreshold
-	} else {
-		retrievalCfg.ScoreThreshold = cfgKB.Retrieval.resolveVectorThreshold()
 	}
 
 	type hitSeed struct {
@@ -196,16 +195,14 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	}
 
 	// ── 生成问题开关 ──
-	useGQ := true
-	if cfgKB.Retrieval.UseGeneratedQuestions != nil {
-		useGQ = *cfgKB.Retrieval.UseGeneratedQuestions
-	}
+	// 31.5m：KB 级开关摘除，代码默认 true，请求级临时覆盖
+	useGQ := resolvedRetrievalDefaults().UseGeneratedQuestions
 	if req.UseGeneratedQuestions != nil {
 		useGQ = *req.UseGeneratedQuestions // 请求级临时覆盖（spec §4）
 	}
 
 	// ── 徽标 + enabled 回查 ──
-	mainIndexType := resolveKBIndexType(cfgKB.Retrieval.IndexType)
+	mainIndexType := resolveKBIndexType(resolvedRetrievalDefaults().IndexType)
 	docNames := map[string]string{} // docID → file_name 回查缓存（31.5b 前端展示消费）
 	hits := make([]SearchHit, 0, len(seeds))
 	for i := range seeds {
@@ -276,6 +273,11 @@ func dedupeHits(hits []SearchHit) []SearchHit {
 			idKey = id + "|gq"
 		}
 		key := strings.TrimSpace(h.Text)
+		// 31.5m 顺手修（基线既有红）：同 chunk_id 去重此前 seenID 只记不查，
+		// 同块不同文本命中重复保留；gq 条目 idKey 带 |gq 后缀视图独立
+		if idKey != "" && seenID[idKey] {
+			continue
+		}
 		if key != "" && seenText[key] {
 			continue
 		}
@@ -337,17 +339,17 @@ func (s *SearchService) kbType(_ context.Context, kbID string) (string, error) {
 	return kb.Type, nil
 }
 
-// searchTopK 真值链：请求 → KB config → 30（31.5h 对齐 WeKnora embedding_top_k=30：
-// 大召回粗筛 + rerank 精排兜底；非零即采用）
-func searchTopK(req, cfgKB int) int {
+// searchTopK 真值链：请求 → 代码默认 30（31.5h 对齐 WeKnora embedding_top_k=30：
+// 大召回粗筛 + rerank 精排兜底；非零即采用。31.5m：KB config 级摘除）
+func searchTopK(req int) int {
 	if req != 0 {
 		return req
 	}
-	if cfgKB != 0 {
-		return cfgKB
-	}
 	return defaultRetrievalTopK
 }
+
+// ptrFloat64 浮点指针助手（检索默认阈值构造；地址不可取常量故经变量）
+func ptrFloat64(v float64) *float64 { return &v }
 
 // indexTypeBadge mode 级徽标（spec 偏差 1：hybrid 条目级来源不可得）
 func indexTypeBadge(t common.IndexTypeKind) string {

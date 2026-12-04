@@ -211,8 +211,8 @@ export function ChunkListPanel({ kbId, docId, onLocate }: ChunkListPanelProps) {
                   {t('knowledge.chunkSegment', { n: offset + i + 1 })}
                 </span>
                 <span className="rounded bg-secondary px-1.5 py-0.5">{tChunkType(c.chunk_type)}</span>
-                <span>{t('knowledge.chunkWordCount', { n: c.text.length })}</span>
-                <span>rev {c.revision}</span>
+                {/* 31.5m：对齐 WeKnora chunk-meta「N 字符 · ~M tokens」；rev 移入历史版本弹窗 */}
+                <span>{t('knowledge.chunkWordCount', { n: c.text.length })} · ~{Math.max(1, Math.ceil(c.text.length / 1.6))} tok</span>
                 <span className={c.enabled ? 'text-green-600' : 'text-orange-500'}>
                   {c.enabled ? t('knowledge.chunkEnabled') : t('knowledge.chunkDisabled')}
                 </span>

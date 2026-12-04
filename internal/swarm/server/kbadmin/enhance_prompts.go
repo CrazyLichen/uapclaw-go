@@ -48,6 +48,7 @@ const wkSummaryPrompt = "You are a precise document profiling expert. You read t
 const wkQuestionsPrompt = "You are a question generation assistant optimizing for search retrieval. Your goal is to generate the questions that <main_content> can BEST answer — the questions a user would ask when they truly need this information." + "\n" +
 	"Note: <surrounding_context> (if present) is only for helping you understand <main_content> better. Generate questions ONLY about <main_content>." + "\n" +
 	"" + "\n" +
+	"{{custom_instructions}}" + "\n" +
 	"{{context}}" + "\n" +
 	"<main_content>" + "\n" +
 	"Document name: {{doc_name}}" + "\n" +
@@ -90,12 +91,19 @@ func RenderSummaryPrompt(language, content string) string {
 }
 
 // RenderQuestionsPrompt 渲染问题生成 prompt；surroundingContext 为空时
-// {{context}} 行落空（WK 语境可选语义）
-func RenderQuestionsPrompt(questionCount int, language, docName, content, surroundingContext string) string {
+// {{context}} 行落空（WK 语境可选语义）。customInstructions 为文档级
+// 自定义指令（31.5m，对齐 WeKnora question_generation_config.custom_instructions；
+// 空 = 占位行落空）。非空时以 Custom Instructions 小节注入。
+func RenderQuestionsPrompt(questionCount int, language, docName, content, surroundingContext, customInstructions string) string {
+	instructions := ""
+	if strings.TrimSpace(customInstructions) != "" {
+		instructions = "## Custom Instructions\n" + strings.TrimSpace(customInstructions)
+	}
 	p := strings.ReplaceAll(wkQuestionsPrompt, "{{question_count}}", strconv.Itoa(questionCount))
 	p = strings.ReplaceAll(p, "{{language}}", language)
 	p = strings.ReplaceAll(p, "{{doc_name}}", docName)
 	p = strings.ReplaceAll(p, "{{context}}", surroundingContext)
 	p = strings.ReplaceAll(p, "{{content}}", content)
+	p = strings.ReplaceAll(p, "{{custom_instructions}}", instructions)
 	return p
 }

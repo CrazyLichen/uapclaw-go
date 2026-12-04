@@ -71,21 +71,6 @@ export interface WizardChunkerConfig {
   chunk_overlap: number;
 }
 
-// WizardRetrievalConfig 第③步检索默认参数（对齐后端 RetrievalDefaults）
-export interface WizardRetrievalConfig {
-  top_k: number;
-  score_threshold: number | null;
-  index_type: string;
-  use_generated_questions: boolean;
-}
-
-// WizardEnhanceConfig 生成问题配置（对齐后端 EnhanceConfig）
-export interface WizardEnhanceConfig {
-  model: string;
-  question_count: number;
-  enabled: boolean;
-}
-
 // WizardEmbeddingConfig embedding 端点配置（对齐后端 EmbeddingEndpointConfig）
 export interface WizardEmbeddingConfig {
   provider: string;
@@ -94,33 +79,13 @@ export interface WizardEmbeddingConfig {
   api_key: string;
 }
 
-// WizardRerankConfig rerank 精排端点（31.5a，对齐后端 RerankConfig；留空=跟随全局默认）
-export interface WizardRerankConfig {
-  api_key: string;
-  base_url: string;
-  model: string;
-}
-
-// buildKBConfigJSON 组装 config_json（键名对齐 kbconfig.go KBConfig json 标签）
+// buildKBConfigJSON 组装 config_json（键名对齐 kbconfig.go KBConfig json 标签）。
+// 31.5m 反馈⑥：检索参数与增强从创建配置摘除（检索走请求级+代码默认，增强随
+// 文档级上传下发），创建期只写 embedding。
 export function buildKBConfigJSON(input: {
   embedding: WizardEmbeddingConfig;
-  chunker: WizardChunkerConfig;
-  retrieval: WizardRetrievalConfig;
-  enhance: WizardEnhanceConfig;
-  rerank: WizardRerankConfig;
 }): string {
-  return JSON.stringify({
-    embedding: input.embedding,
-    chunker: input.chunker,
-    retrieval: {
-      top_k: input.retrieval.top_k,
-      score_threshold: input.retrieval.score_threshold,
-      index_type: input.retrieval.index_type,
-      use_generated_questions: input.retrieval.use_generated_questions,
-    },
-    rerank: input.rerank,
-    enhance: input.enhance,
-  });
+  return JSON.stringify({ embedding: input.embedding });
 }
 
 // WizardErrorCode 向导校验错误码（i18n 键后缀）
@@ -131,10 +96,11 @@ export type WizardErrorCode =
   | 'overlap_le_size'
   | 'top_k_positive';
 
-// validateWizardStep 按步校验向导表单（返回错误码数组，空数组=通过）
+// validateWizardStep 按步校验向导表单（返回错误码数组，空数组=通过）。
+// 31.5m：step3 检索校验随创建表单检索分区摘除（step 入参保留兼容既有调用位）。
 export function validateWizardStep(
   step: 1 | 2 | 3,
-  form: { name?: string; kb_type?: string; chunker?: WizardChunkerConfig; retrieval?: Partial<WizardRetrievalConfig> },
+  form: { name?: string; kb_type?: string; chunker?: WizardChunkerConfig; retrieval?: { top_k?: number } },
 ): WizardErrorCode[] {
   const errors: WizardErrorCode[] = [];
   if (step === 1) {

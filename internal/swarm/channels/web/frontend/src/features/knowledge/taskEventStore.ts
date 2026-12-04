@@ -95,6 +95,11 @@ export class KBTaskEventStore {
     return [...this.tasks.values()].filter((t) => t.kb_id === kbId);
   }
 
+  // snapshotById 单任务快照（31.5m：全局上传任务面板消费；不存在返回 undefined）
+  snapshotById(taskId: string): KBTaskItem | undefined {
+    return this.tasks.get(taskId);
+  }
+
   // notifyOnChange 注册变更监听（React useEffect 订阅入口）
   notifyOnChange(l: Listener): () => void {
     this.listeners.add(l);

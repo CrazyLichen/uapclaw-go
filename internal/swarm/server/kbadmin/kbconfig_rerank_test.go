@@ -55,27 +55,18 @@ func TestResolveRerankEnabled(t *testing.T) {
 	}
 }
 
-// TestResolveVectorThreshold_向量路默认不启用（31.5i 用户拍板：bm25 阈值/向量
-// topK/rerank 阈值；向量阈值仅显式配置生效，兼容 score_threshold 链保留）。
-func TestResolveVectorThreshold_向量路默认不启用(t *testing.T) {
-	cfg := ParseKBConfig("")
-	if cfg.Retrieval.resolveVectorThreshold() != nil {
-		t.Fatalf("未配置时向量阈值应为 nil: %v", *cfg.Retrieval.resolveVectorThreshold())
+// TestResolvedRetrievalDefaults_代码默认（31.5m：KB 级检索配置摘除——默认值
+// 内化为代码常量；旧 config_json 残留 retrieval 键由 unmarshal 容错忽略）。
+func TestResolvedRetrievalDefaults_代码默认(t *testing.T) {
+	d := resolvedRetrievalDefaults()
+	if d.TopK != 30 || d.KeywordThreshold != 0.3 || d.RerankThreshold != 0.3 ||
+		d.IndexType != "hybrid" || !d.UseGeneratedQuestions {
+		t.Fatalf("检索代码默认不符: %+v", d)
 	}
-	if cfg.Retrieval.KeywordThreshold == nil || *cfg.Retrieval.KeywordThreshold != 0.3 {
-		t.Fatalf("keyword_threshold 默认 0.3: %v", cfg.Retrieval.KeywordThreshold)
-	}
-	if cfg.Retrieval.RerankThreshold == nil || *cfg.Retrieval.RerankThreshold != 0.3 {
-		t.Fatalf("rerank_threshold 默认 0.3: %v", cfg.Retrieval.RerankThreshold)
-	}
-	// 显式 vector_threshold 生效（含 0=关闭）
-	cfg2 := ParseKBConfig(`{"retrieval":{"vector_threshold":0.5}}`)
-	if cfg2.Retrieval.resolveVectorThreshold() == nil || *cfg2.Retrieval.resolveVectorThreshold() != 0.5 {
-		t.Fatalf("显式向量阈值应生效: %v", cfg2.Retrieval.resolveVectorThreshold())
-	}
-	// 兼容链：旧 score_threshold → 向量阈值
-	cfg3 := ParseKBConfig(`{"retrieval":{"score_threshold":0.4}}`)
-	if cfg3.Retrieval.resolveVectorThreshold() == nil || *cfg3.Retrieval.resolveVectorThreshold() != 0.4 {
-		t.Fatalf("兼容 score_threshold 应生效: %v", cfg3.Retrieval.resolveVectorThreshold())
+	// 旧 config_json 含 retrieval/enhance 段可正常加载（忽略残留键）
+	cfg := ParseKBConfig(`{"retrieval":{"vector_threshold":0.5,"score_threshold":0.4,"top_k":9},` +
+		`"enhance":{"enabled":true,"question_count":7}}`)
+	if cfg.Chunker.ChunkSize != defaultChunkerChunkSize || cfg.Rerank != (RerankConfig{}) {
+		t.Fatalf("残留键应被忽略且默认配置不变: %+v", cfg)
 	}
 }

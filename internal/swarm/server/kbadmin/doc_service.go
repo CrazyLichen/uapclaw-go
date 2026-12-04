@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,8 +66,9 @@ func (s *DocService) SetEnqueue(fn func(taskID string)) { s.enqueue = fn }
 func (s *DocService) SetCancelFn(fn func(taskID string) bool) { s.cancelFn = fn }
 
 // SubmitParseTask 建解析任务：KB 存在校验 → hash 去重 → 建 kb_doc(pending) +
-// kb_task(pending) → 唤醒 worker（spec §3 数据流入口）
-func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int64, contentHash string, chunkerOverride *ChunkerConfig) (*KBTask, *KBDoc, error) {
+// kb_task(pending) → 唤醒 worker（spec §3 数据流入口）。override 为文档级
+// 解析覆盖（31.5m：chunker/enhance/image_caption 三键；nil = 跟随 KB）。
+func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int64, contentHash string, override *DocParseOverride) (*KBTask, *KBDoc, error) {
 	if _, err := s.store.KB().Get(kbID); err != nil {
 		return nil, nil, ErrKBNotFound
 	}
@@ -90,7 +92,7 @@ func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int6
 	now := time.Now().Unix()
 	doc := &KBDoc{ID: uuid.NewString(), KBID: kbID, FileName: fileName,
 		ParseStatus: "pending", ContentHash: contentHash,
-		MetaJSON:       mustJSONString(metaWithChunker(size, finalPath, chunkerOverride)),
+		MetaJSON:       mustJSONString(metaWithParseOverride(size, finalPath, override)),
 		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}
 	if err := s.store.Doc().Create(doc); err != nil {
 		return nil, nil, err
@@ -107,14 +109,24 @@ func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int6
 	return task, doc, nil
 }
 
-// Reparse 重解析：failed/cancelled/completed 文档建新任务行（旧行保留作历史，spec §3）
-func (s *DocService) Reparse(docID string) (*KBTask, error) {
+// Reparse 重解析：failed/cancelled/completed 文档建新任务行（旧行保留作历史，spec §3）。
+// override 非 nil 时改写文档级解析覆盖（31.5m 对齐 WeKnora batch-reparse 可带
+// process_config：重解析即改配置的入口；nil = 沿用上传时文档配置）。
+func (s *DocService) Reparse(docID string, override *DocParseOverride) (*KBTask, error) {
 	doc, err := s.store.Doc().Get(docID)
 	if err != nil {
 		return nil, ErrDocNotFound
 	}
 	if doc.ParseStatus == "pending" || doc.ParseStatus == "processing" {
 		return nil, ErrDocParseActive
+	}
+	if override != nil {
+		var oldMeta struct {
+			Size      int64  `json:"size"`
+			FinalPath string `json:"final_path"`
+		}
+		_ = json.Unmarshal([]byte(doc.MetaJSON), &oldMeta)
+		doc.MetaJSON = mustJSONString(metaWithParseOverride(oldMeta.Size, oldMeta.FinalPath, override))
 	}
 	now := time.Now().Unix()
 	doc.ParseStatus = "pending"
@@ -191,6 +203,10 @@ func mustJSONString(v any) string {
 
 // DeleteCtx 文档删除链（30.6c spec §1；chunk.delete 同语义：向量库先行 →
 // DAO 删 kb_chunk_meta + kb_doc，revision 历史保留可查）。
+// docDeleteVectorConcurrency 删除向量分块的并行度上限（chroma 单 client
+// 并发保护，31.5m 反馈④）
+const docDeleteVectorConcurrency = 8
+
 // ctx 命名避让方法集内既有 Delete（历史签名，转发见下）。
 func (s *DocService) Delete(ctx context.Context, docID string) error {
 	doc, err := s.store.Doc().Get(docID)
@@ -221,11 +237,33 @@ func (s *DocService) Delete(ctx context.Context, docID string) error {
 			return fmt.Errorf("%w: indexer %T", indexer.ErrChunkOpUnsupported, idx)
 		}
 		indexName := "kb_" + doc.KBID + "_chunks"
-		// 向量库先行（设计文档 §7 操作顺序固定）
+		// 向量库先行（设计文档 §7 操作顺序固定）。31.5m 反馈④：有界并行删除
+		// （大文档逐块串行是删除超时的主因）；单块失败聚合不中断——全部失败
+		// 汇总上抛（文档不删、可重试；幂等靠 embedStep DeleteIndex 先删后建）。
+		// ctx 超时/取消优先于聚合错误上抛
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, docDeleteVectorConcurrency)
+		var mu sync.Mutex
+		var failed []string
 		for i := range metas {
-			if _, err := editor.DeleteChunk(ctx, indexName, metas[i].ID); err != nil {
-				return err
-			}
+			wg.Add(1)
+			go func(chunkID string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if _, err := editor.DeleteChunk(ctx, indexName, chunkID); err != nil {
+					mu.Lock()
+					failed = append(failed, chunkID)
+					mu.Unlock()
+				}
+			}(metas[i].ID)
+		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if len(failed) > 0 {
+			return fmt.Errorf("删除向量分块失败 %d/%d（如 %s...）", len(failed), len(metas), failed[0])
 		}
 	}
 	// DAO 半边（文档删除清台账行；revision 历史保留）
@@ -268,7 +306,7 @@ func (s *DocService) UpdateDoc(docID, fileName, folderPath string) (*KBDoc, erro
 func (s *DocService) BatchReparse(docIDs []string) ([]BatchItem, error) {
 	out := make([]BatchItem, 0, len(docIDs))
 	for _, id := range docIDs {
-		task, err := s.Reparse(id)
+		task, err := s.Reparse(id, nil)
 		if err != nil {
 			out = append(out, BatchItem{ID: id, OK: false, Error: errString(err)})
 			continue
@@ -383,13 +421,55 @@ var docURLFetcher docURLFetcherFunc = func(rawURL string) ([]byte, string, error
 	return body, ext, nil
 }
 
-// metaWithChunker 组装 doc.MetaJSON：final_path 之上叠加文档级切分器覆盖
-// （31.5b 反馈②：切分配置从库级下沉文档级；nil = 跟随 KB 配置）。
-func metaWithChunker(size int64, finalPath string, chunkerOverride *ChunkerConfig) map[string]any {
+// docEnhanceOverride 读 doc.MetaJSON 的文档级增强覆盖（31.5m；nil = 未下发）。
+func docEnhanceOverride(doc *KBDoc) *DocEnhanceOverride {
+	var meta struct {
+		Enhance *DocEnhanceOverride `json:"enhance,omitempty"`
+	}
+	_ = json.Unmarshal([]byte(doc.MetaJSON), &meta)
+	return meta.Enhance
+}
+
+// docEnhanceRuntime 组装增强运行时配置：文档级覆盖优先，未下发默认关闭
+// （QuestionCount 默认 3——手动补做链 GenerateQuestions 显式入口照常可用）。
+func docEnhanceRuntime(doc *KBDoc) EnhanceConfig {
+	cfg := EnhanceConfig{Enabled: false, QuestionCount: defaultQuestionCount}
+	if o := docEnhanceOverride(doc); o != nil {
+		cfg.Enabled = o.Enabled
+		cfg.Model = o.Model
+		if o.QuestionCount > 0 {
+			cfg.QuestionCount = o.QuestionCount
+			if cfg.QuestionCount > defaultQuestionCountMax {
+				cfg.QuestionCount = defaultQuestionCountMax
+			}
+		}
+	}
+	return cfg
+}
+
+// metaWithParseOverride 组装 doc.MetaJSON：final_path 之上叠加文档级解析覆盖
+// （31.5m：切分/增强/图像描述三键随上传下发；nil 段 = 跟随 KB 配置）。
+func metaWithParseOverride(size int64, finalPath string, override *DocParseOverride) map[string]any {
 	meta := map[string]any{"size": size, "final_path": finalPath}
-	if chunkerOverride != nil {
+	if override == nil {
+		return meta
+	}
+	if override.Chunker != nil {
 		meta["chunker"] = map[string]any{
-			"type": chunkerOverride.Type, "chunk_size": chunkerOverride.ChunkSize, "chunk_overlap": chunkerOverride.ChunkOverlap,
+			"type": override.Chunker.Type, "chunk_size": override.Chunker.ChunkSize, "chunk_overlap": override.Chunker.ChunkOverlap,
+		}
+	}
+	if override.Enhance != nil {
+		meta["enhance"] = map[string]any{
+			"enabled": override.Enhance.Enabled, "model": override.Enhance.Model,
+			"question_count": override.Enhance.QuestionCount,
+			"custom_instructions": override.Enhance.CustomInstructions,
+		}
+	}
+	if override.ImageCaption != nil {
+		meta["image_caption"] = map[string]any{
+			"enabled": override.ImageCaption.Enabled, "model": override.ImageCaption.Model,
+			"language": override.ImageCaption.Language,
 		}
 	}
 	return meta

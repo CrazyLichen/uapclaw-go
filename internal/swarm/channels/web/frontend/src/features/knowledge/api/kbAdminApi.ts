@@ -15,6 +15,14 @@ export interface PreviewResult {
   stats?: { count: number; avg_chars: number; min_chars: number; max_chars: number };
 }
 
+// DocParseOverrideLike 文档级解析覆盖（对齐后端 DocParseOverride，31.5m：
+// chunker/enhance/image_caption 随 upload_complete / reparse 下发，nil 段 = 跟随 KB）
+export interface DocParseOverrideLike {
+  chunker?: { type: string; chunk_size: number; chunk_overlap: number };
+  enhance?: { enabled: boolean; model?: string; question_count?: number; custom_instructions?: string };
+  image_caption?: { enabled: boolean; model?: string; language?: string };
+}
+
 // GlobalDefaults kb.global.defaults 响应（31.5a：全局 embed/rerank 默认，空值=未配置）
 export interface GlobalDefaults {
   embed: { api_key: string; base_url: string; model: string };
@@ -123,11 +131,13 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       await client.request('kb.file.upload_chunk', p);
     },
     // completeUpload kb.file.upload_complete → hash 校验后返回文件标识（触发解析挂点在 server 侧）
-    async completeUpload(uploadId: string, chunker?: { type: string; chunk_size: number; chunk_overlap: number }): Promise<KBUploadedFile> {
-      // 31.5b 反馈②：chunker 文档级切分器覆盖（undefined = 跟随 KB 配置）
+    async completeUpload(uploadId: string, override?: DocParseOverrideLike): Promise<KBUploadedFile> {
+      // 31.5m：文档级解析覆盖（chunker/enhance/image_caption 三键；undefined 段 = 跟随 KB/默认）
       const res = await client.request<{ file: KBUploadedFile }>('kb.file.upload_complete', {
         upload_id: uploadId,
-        ...(chunker ? { chunker } : {}),
+        ...(override?.chunker ? { chunker: override.chunker } : {}),
+        ...(override?.enhance ? { enhance: override.enhance } : {}),
+        ...(override?.image_caption ? { image_caption: override.image_caption } : {}),
       });
       return res.file;
     },

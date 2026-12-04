@@ -18,8 +18,11 @@ import (
 )
 
 // resolveVisionLLM 从平台默认模型配置解析视觉 LLM 客户端（caption 用）。
-// 装配失败 Warn 日志 + 返回 nil（captioner 禁用态），不阻塞解析。
-func resolveVisionLLM() *llm.Model {
+// override 为文档级图像描述覆盖（31.5m）：nil = 自动（首条默认模型）；
+// Enabled=false 调用方不进本函数；Model 非 nil 按三级匹配选条目（未命中
+// Warn 后回落首条）。装配失败 Warn 日志 + 返回 nil（captioner 禁用态），
+// 不阻塞解析。
+func resolveVisionLLM(override *DocImageCaptionOverride) *llm.Model {
 	// Python: from jiuwenswarm.common.config import get_default_models
 	entries := config.GetDefaultModels(nil)
 	if len(entries) == 0 {
@@ -28,6 +31,14 @@ func resolveVisionLLM() *llm.Model {
 	}
 
 	entry := entries[0]
+	if override != nil && override.Model != "" {
+		if picked := pickModelEntry(entries, override.Model); picked != nil {
+			entry = picked
+		} else {
+			logger.Warn(logComponent).Str("model", override.Model).
+				Msg("caption vision model not matched, fallback to first default")
+		}
+	}
 	// Python: mcc = entry.get("model_client_config", {})
 	mcc, _ := entry["model_client_config"].(map[string]any)
 	if mcc == nil {

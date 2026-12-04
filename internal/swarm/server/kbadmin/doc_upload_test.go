@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -204,4 +205,74 @@ func sha256HexOf(data []byte) string {
 // itoa 测试助手：int → 十进制字符串
 func itoa(v int) string {
 	return strconv.Itoa(v)
+}
+
+// TestDocUpload_解析覆盖随complete下发 31.5m：upload_complete 携带
+// enhance/image_caption 覆盖 → 落 doc.MetaJSON，worker meta 解析可读回
+func TestDocUpload_解析覆盖随complete下发(t *testing.T) {
+	d := newTestDomainWithUpload(t)
+	data := []byte("override doc")
+	resp := HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r1", ReqMethod: schema.ReqMethodKBDocUpload,
+		Params: []byte(`{"kb_id":"kb1","file_name":"ov.txt","size":12,"file_hash":""}`),
+	})
+	require.True(t, resp.OK)
+	slot := resp.Payload["upload"].(map[string]any)
+	require.NoError(t, os.WriteFile(slot["resolved_path"].(string), data, 0o644))
+
+	resp = HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r2", ReqMethod: schema.ReqMethodKBFileUploadComplete,
+		Params: []byte(`{"upload_id":"` + slot["upload_id"].(string) + `",` +
+			`"enhance":{"enabled":true,"model":"enh-alias","question_count":5,"custom_instructions":"面向售后场景"},` +
+			`"image_caption":{"enabled":false,"model":"vlm-1","language":"english"}}`),
+	})
+	require.True(t, resp.OK)
+
+	docs, err := d.Doc.store.Doc().ListByKB("kb1")
+	require.NoError(t, err)
+	require.Len(t, docs, 1)
+	meta := docs[0].MetaJSON
+	var m struct {
+		Enhance      *DocEnhanceOverride      `json:"enhance"`
+		ImageCaption *DocImageCaptionOverride `json:"image_caption"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(meta), &m))
+	require.NotNil(t, m.Enhance)
+	require.True(t, m.Enhance.Enabled)
+	require.Equal(t, "enh-alias", m.Enhance.Model)
+	require.Equal(t, 5, m.Enhance.QuestionCount)
+	require.Equal(t, "面向售后场景", m.Enhance.CustomInstructions)
+	require.NotNil(t, m.ImageCaption)
+	require.False(t, m.ImageCaption.Enabled)
+	require.Equal(t, "vlm-1", m.ImageCaption.Model)
+	require.Equal(t, "english", m.ImageCaption.Language)
+}
+
+// TestDocUpload_非法图像描述语言拒单 31.5m：language 枚举校验失败 → INVALID_PARAMS
+func TestDocUpload_非法图像描述语言拒单(t *testing.T) {
+	d := newTestDomainWithUpload(t)
+	resp := HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r1", ReqMethod: schema.ReqMethodKBDocUpload,
+		Params: []byte(`{"kb_id":"kb1","file_name":"a.txt","size":1,"file_hash":""}`),
+	})
+	require.True(t, resp.OK)
+	slot := resp.Payload["upload"].(map[string]any)
+	require.NoError(t, os.WriteFile(slot["resolved_path"].(string), []byte("x"), 0o644))
+
+	resp = HandleKBRequest(d, &schema.AgentRequest{
+		RequestID: "r2", ReqMethod: schema.ReqMethodKBFileUploadComplete,
+		Params: []byte(`{"upload_id":"` + slot["upload_id"].(string) + `",` +
+			`"image_caption":{"enabled":true,"language":"french"}}`),
+	})
+	require.False(t, resp.OK)
+	require.Equal(t, ErrCodeKBInvalidParams, resp.Payload["error_code"])
+}
+
+// TestValidateCaptionLanguage_枚举校验 空串=自动放行；非法值拒绝
+func TestValidateCaptionLanguage_枚举校验(t *testing.T) {
+	for _, ok := range []string{"", "chinese", "english", "korean", "russian"} {
+		require.NoError(t, validateCaptionLanguage(ok), ok)
+	}
+	require.Error(t, validateCaptionLanguage("french"))
+	require.Error(t, validateCaptionLanguage("zh"))
 }

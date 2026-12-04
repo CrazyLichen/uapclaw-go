@@ -41,8 +41,15 @@ const ErrCodeChromaRuntime = "CHROMA_RUNTIME_UNAVAILABLE"
 // ErrCodeKBInvalidParams 参数解析失败
 const ErrCodeKBInvalidParams = "KB_CONFIG_INVALID"
 
+// ErrCodeDocDeleteTimeout 文档删除超时（31.5m 反馈④：删除带 30s 超时上下文，
+// 向量库逐块删除挂死不再拖死管理面；前端按码提示可重试）
+const ErrCodeDocDeleteTimeout = "DOC_DELETE_TIMEOUT"
+
 // stallScanThreshold 停滞扫描阈值（spec §3：仅标记不自动取消）
 const stallScanThreshold = 10 * time.Minute
+
+// docDeleteTimeout 文档删除整体超时（31.5m 反馈④；向量库逐块删除挂死保护）
+const docDeleteTimeout = 30 * time.Second
 
 // taskChannelTTL 任务事件推送渠道注册表 TTL（30.8 D-30-8-5：超龄未触达剔除，
 // 与停滞扫描阈值同量级；活跃页面每次 reload 均发 kb.* 请求刷新，无感知）
@@ -379,14 +386,21 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return okResponse(request, map[string]any{"upload": mustJSONValue(slot)})
 	case schema.ReqMethodKBFileUploadComplete:
 		// 完成上传触发解析：登记推送渠道（30.8 偏差，替代 kb.task.subscribe）
+		// 31.5m：chunker 单键泛化为 chunker/enhance/image_caption 三键文档级覆盖
 		var p struct {
-			UploadID string         `json:"upload_id"`
-			Chunker  *ChunkerConfig `json:"chunker,omitempty"` // 文档级切分器覆盖（31.5b 反馈②）
+			UploadID string `json:"upload_id"`
+			DocParseOverride
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		done, err := domain.Doc.CompleteUploadWithChunker(p.UploadID, p.Chunker)
+		override := p.DocParseOverride
+		if override.ImageCaption != nil {
+			if verr := validateCaptionLanguage(override.ImageCaption.Language); verr != nil {
+				return errorResponse(request, verr.Error(), ErrCodeKBInvalidParams)
+			}
+		}
+		done, err := domain.Doc.CompleteUploadWithOverride(p.UploadID, &override)
 		if err != nil {
 			return errorResponse(request, err.Error(), uploadErrCode(err))
 		}
@@ -447,13 +461,25 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		return okResponse(request, map[string]any{"doc": mustJSONValue(doc)})
 	case schema.ReqMethodKBDocReparse:
+		// 31.5m：可选文档级解析覆盖（chunker/enhance/image_caption）——重解析即改配置
 		var p struct {
 			DocID string `json:"doc_id"`
+			DocParseOverride
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		task, err := domain.Doc.Reparse(p.DocID)
+		override := p.DocParseOverride
+		if override.ImageCaption != nil {
+			if verr := validateCaptionLanguage(override.ImageCaption.Language); verr != nil {
+				return errorResponse(request, verr.Error(), ErrCodeKBInvalidParams)
+			}
+		}
+		var ov *DocParseOverride
+		if override.Chunker != nil || override.Enhance != nil || override.ImageCaption != nil {
+			ov = &override
+		}
+		task, err := domain.Doc.Reparse(p.DocID, ov)
 		if err != nil {
 			return errorResponse(request, err.Error(), docErrCode(err))
 		}
@@ -665,9 +691,15 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		if err := domain.Doc.Delete(context.Background(), p.ID); err != nil {
+		// 31.5m 反馈④：删除带超时上下文（向量库逐块删除挂死保护）
+		delCtx, delCancel := context.WithTimeout(context.Background(), docDeleteTimeout)
+		defer delCancel()
+		if err := domain.Doc.Delete(delCtx, p.ID); err != nil {
 			if errors.Is(err, ErrDocNotFound) {
 				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return errorResponse(request, err.Error(), ErrCodeDocDeleteTimeout)
 			}
 			return errorResponse(request, err.Error(), chunkErrCode(err))
 		}
@@ -679,8 +711,14 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		items, err := domain.Doc.BatchDelete(context.Background(), p.IDs)
+		// 31.5m 反馈④：批量删除同挂超时上下文（整批共享一个超时窗）
+		delCtx, delCancel := context.WithTimeout(context.Background(), docDeleteTimeout)
+		defer delCancel()
+		items, err := domain.Doc.BatchDelete(delCtx, p.IDs)
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return errorResponse(request, err.Error(), ErrCodeDocDeleteTimeout)
+			}
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
 		return okResponse(request, map[string]any{"results": mustJSONAny(items)})
@@ -780,7 +818,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
 		kb, items, err := domain.KB.SetConfig(context.Background(), p.ID, p.ConfigJSON,
-			func(docID string) (*KBTask, error) { return domain.Doc.Reparse(docID) })
+			func(docID string) (*KBTask, error) { return domain.Doc.Reparse(docID, nil) })
 		if err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}

@@ -30,7 +30,7 @@ const (
 type systemKBSpec struct {
 	ID      string
 	Name    string
-	History bool // history=true：chunker 4000/0、score_threshold 0.8、enhance 关、sealed 全锁
+	History bool // history=true：chunker 4000/0（一条工单=一个 document 整单不切）
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -131,7 +131,7 @@ func (d *Domain) rebuildSystemKB(ctx context.Context, spec systemKBSpec) error {
 		if docs[i].ParseStatus == "processing" || docs[i].ParseStatus == "pending" {
 			continue // 解析进行中跳过（SetConfig 同款守卫）
 		}
-		if _, err := d.Doc.Reparse(docs[i].ID); err != nil {
+		if _, err := d.Doc.Reparse(docs[i].ID, nil); err != nil {
 			logger.Warn(logComponentKBSystem).
 				Str("kb_id", spec.ID).
 				Str("doc_id", docs[i].ID).
@@ -158,20 +158,15 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 		"chunker": map[string]any{
 			"type": "auto", "chunk_size": 500, "chunk_overlap": 50,
 		},
-		"retrieval": map[string]any{
-			"index_type": "hybrid",
-			"use_graph":  true,
-		},
-		"enhance": map[string]any{
-			"enabled": !spec.History, "question_count": 3,
-		},
 		"embedding": map[string]any{},
 		"rerank":    map[string]any{},
+		// 31.5m：retrieval/enhance 段从库配置摘除——检索走请求级+代码默认，
+		// 增强随文档级覆盖下发（历史工单库 enhance 开/0.8 向量阈值语义随之
+		// 失效，属 31.5m 反馈⑥「KB 级检索与增强配置删除」裁决的连带影响）
 	}
 	if spec.History {
-		// 历史工单库差异：一条工单=一个 document（4000/0 整单不切）、阈值 0.8、enhance 关
+		// 历史工单库差异：一条工单=一个 document（4000/0 整单不切）
 		cfg["chunker"] = map[string]any{"type": "text", "chunk_size": 4000, "chunk_overlap": 0}
-		cfg["retrieval"].(map[string]any)["score_threshold"] = 0.8
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {

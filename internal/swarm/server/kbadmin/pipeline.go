@@ -35,8 +35,14 @@ type ParseJob struct {
 	FilePath string
 	// Config KB config 解析结果
 	Config KBConfig
+	// Enhance 增强运行时配置（31.5m：KB 级摘除，由文档级覆盖驱动，worker 填入）
+	Enhance EnhanceConfig
 	// docName 文档名（enhance 问题生成 prompt 用；runOne 从 doc.FileName 填入）
 	docName string
+	// enhanceInstructions 文档级问题生成自定义指令（31.5m；空 = 无追加）
+	enhanceInstructions string
+	// CaptionOverride 文档级图像描述覆盖（31.5m；nil = 自动：有可用视觉模型即启用）
+	CaptionOverride *DocImageCaptionOverride
 	// parents 父块（31.5c：父子分块时落台账不进索引；单级切分为空）
 	parents []common.TextChunk
 
@@ -118,8 +124,11 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	if err != nil {
 		return err
 	}
-	// 30.3：caption 视觉 LLM 装配（无可用模型 → nil，captioner 禁用态软失败）
-	docs, err := ap.Process(ctx, job.FilePath, parser.WithLLMClient(resolveVisionLLM()))
+	// 30.3：caption 视觉 LLM 装配（无可用模型 → nil，captioner 禁用态软失败）。
+	// 31.5m：文档级覆盖——nil CaptionOverride = 自动（有可用视觉模型即启用）；
+	// Enabled=false 显式关闭（不装配客户端）；Model 非 nil 优先按 alias/
+	// model_name 匹配默认模型表（pickModelEntry 三级匹配，未命中回落首条）
+	docs, err := ap.Process(ctx, job.FilePath, parser.WithLLMClient(resolveVisionLLM(job.CaptionOverride)))
 	if err != nil {
 		return err
 	}

@@ -31,9 +31,12 @@ func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query stri
 		loggerWarn("rerank client init failed, fallback to fusion order", err, ep)
 		return results
 	}
+	// 31.5o：rerank passage 构造（WeKnora reranking/passage.go ModelPassage
+	// 复刻——标题+面包屑+清洗正文；enrichments 偏差 spec §19：图片 caption/
+	// OCR 与生成问题串在我们的架构下是独立 chunk 独立打分，不在 passage 内拼）
 	texts := make([]string, len(results))
 	for i, r := range results {
-		texts[i] = r.Text
+		texts[i] = modelPassage(r)
 	}
 	scores, err := client.Rerank(ctx, query, texts)
 	if err != nil {

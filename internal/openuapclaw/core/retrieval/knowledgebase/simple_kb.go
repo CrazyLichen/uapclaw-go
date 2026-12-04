@@ -151,10 +151,12 @@ func (s *SimpleKnowledgeBase) Retrieve(ctx context.Context, query string, config
 	if err != nil {
 		return nil, err
 	}
-	// 31.5c：父块回捞（子块→父正文，接口内统一编排）→ 31.5a rerank 精排
-	// （对最终父文本打分，对齐 WeKnora qa 链语义；端点未配齐/失败降级原序）
-	res = applyParentStage(ctx, s.parentProvider, res)
-	return applyRerankStage(ctx, s.config.Rerank, query, res), nil
+	// 31.5o：对齐 WeKnora knowledgebase_search_rerank.go 顺序——rerank 打分
+	// 用 **chunk 本体文本** 的模型 passage（标题+面包屑+清洗正文，rerank_stage
+	// 构造），父块/nearby 上下文扩展在 rerank **之后**（enrichRerankedResults
+	// 同语义）。31.5c 的"父文本打分"口径废止（qa 链理解误判，spec §19）
+	res = applyRerankStage(ctx, s.config.Rerank, query, res)
+	return applyParentStage(ctx, s.parentProvider, res), nil
 }
 
 // DeleteDocuments 删除文档。

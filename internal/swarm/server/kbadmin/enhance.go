@@ -46,7 +46,7 @@ func runEnhance(ctx context.Context, job *ParseJob, env *pipelineEnv) {
 	summaryState, tagsState, questionsState := enhanceStateNone, enhanceStateNone, enhanceStateNone
 	summaryText, tagsJSON := "", "[]"
 
-	client, match := enhanceLLMHook(job.Config.Enhance.Model)
+	client, match := enhanceLLMHook(job.Enhance.Model)
 	if client != nil {
 		// 子项 1+2：摘要+标签（WK 文档画像单调用，偏差 D-30-4-4）
 		s, tg, err := enhanceSummaryAndTags(ctx, client, job)
@@ -59,7 +59,7 @@ func runEnhance(ctx context.Context, job *ParseJob, env *pipelineEnv) {
 			summaryState, tagsState = enhanceStateSucceeded, enhanceStateSucceeded
 		}
 		// 子项 3：生成问题（开关关闭跳过，questions_state 维持 none——spec §7）
-		if job.Config.Enhance.Enabled && job.Config.Enhance.QuestionCount > 0 {
+		if job.Enhance.Enabled && job.Enhance.QuestionCount > 0 {
 			questionsState = enhanceQuestions(ctx, client, job, env)
 		}
 	} else {
@@ -105,8 +105,8 @@ func enhanceSummaryAndTags(ctx context.Context, client *llm.Model, job *ParseJob
 func enhanceQuestions(ctx context.Context, client *llm.Model, job *ParseJob, env *pipelineEnv) string {
 	state := enhanceStateSucceeded
 	for _, ch := range job.chunks {
-		prompt := RenderQuestionsPrompt(job.Config.Enhance.QuestionCount, "中文",
-			job.docName, ch.Text, "")
+		prompt := RenderQuestionsPrompt(job.Enhance.QuestionCount, "中文",
+			job.docName, ch.Text, "", job.enhanceInstructions)
 		resp, err := invokeText(ctx, client, prompt)
 		if err != nil {
 			logger.Error(logComponent).Str("chunk_id", ch.ID).Err(err).
@@ -115,7 +115,7 @@ func enhanceQuestions(ctx context.Context, client *llm.Model, job *ParseJob, env
 			writeChunkQuestions(env, ch.ID, []string{}) // 失败 chunk 记空
 			continue
 		}
-		qs := splitQuestionLines(resp, job.Config.Enhance.QuestionCount)
+		qs := splitQuestionLines(resp, job.Enhance.QuestionCount)
 		writeChunkQuestions(env, ch.ID, qs)
 		for seq, q := range qs {
 			if berr := buildQuestionIndex(ctx, env, job, ch.ID, q, seq+1); berr != nil {
@@ -297,6 +297,11 @@ func buildQuestionIndex(ctx context.Context, env *pipelineEnv, job *ParseJob,
 // questionEntry 构造单条问题向量条目的 TextChunk（对齐 WK IndexInfo：
 // SourceID=chunkID-gqID、ChunkID 指原文——spec §6-4；纯函数便于元数据断言）
 func questionEntry(job *ParseJob, chunkID, question string, seq int) common.TextChunk {
+	// 31.5o：行文本拼文档标题前缀（WeKnora buildKnowledgeIndexContent 对齐
+	// ——title+"\n"+content；问题不带主题上下文时标题保证可召回）
+	if job.docName != "" {
+		question = job.docName + "\n" + question
+	}
 	return common.TextChunk{
 		ID:    fmt.Sprintf("%s-gq%d", chunkID, seq),
 		Text:  question,

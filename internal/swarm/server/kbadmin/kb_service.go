@@ -243,19 +243,20 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 		return nil, fmt.Errorf("kb %s store 未登记（milvus 暂不支持检索测试）", kbID)
 	}
 	kbCfg := common.KnowledgeBaseConfig{
-		KBID:         kbID,
-		IndexType:    resolveKBIndexType(cfg.Retrieval.IndexType),
+		KBID:      kbID,
+		IndexType: resolveKBIndexType(resolvedRetrievalDefaults().IndexType),
 		ChunkSize:    cfg.Chunker.ChunkSize,
 		ChunkOverlap: cfg.Chunker.ChunkOverlap,
 	}
 	// 31.5a：rerank 端点注入（KBConfig per-KB 覆盖全局后已解析在 cfg.Rerank；
-	// 配不齐时传 nil——knowledgebase 侧 Enabled() 判定跳过）
+	// 配不齐时传 nil——knowledgebase 侧 Enabled() 判定跳过）。31.5m：精排阈值
+	// 走代码默认（KB 级检索配置摘除）
 	if ResolveRerankEnabled(cfg.Rerank) {
 		kbCfg.Rerank = &common.RerankEndpoint{
 			APIKey:    cfg.Rerank.APIKey,
 			BaseURL:   cfg.Rerank.BaseURL,
 			Model:     cfg.Rerank.Model,
-			Threshold: cfg.Retrieval.RerankThreshold, // 31.5h：精排阈值闸门
+			Threshold: ptrFloat64(resolvedRetrievalDefaults().RerankThreshold), // 31.5h：精排阈值闸门
 		}
 	}
 	emb, err := kbEmbedFactory(cfg)
@@ -692,10 +693,9 @@ func (s *KBService) GenerateProfile(ctx context.Context, id string) (*KBInfo, er
 	if err != nil {
 		return nil, err
 	}
-	cfg, _ := s.kbFactory.Config(id)
-	client, _ := enhanceLLMHook(cfg.Enhance.Model)
+	client, _ := enhanceLLMHook("") // 31.5m：KB 级 enhance 模型摘除，回落 is_default 条目
 	if client == nil {
-		return nil, fmt.Errorf("generate profile: enhance LLM 未装配（模型 %q 未命中）", cfg.Enhance.Model)
+		return nil, fmt.Errorf("generate profile: enhance LLM 未装配")
 	}
 	// 采样 chunk 正文（正文在向量库，经 ChunkEditor.GetChunk 回查；上限 20 块）
 	idx, err := s.kbFactory.CreateIndexer(ctx, id)

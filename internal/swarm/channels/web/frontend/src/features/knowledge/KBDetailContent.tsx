@@ -26,14 +26,12 @@ interface KBConfigView {
   embedModel: string;
   embedUrl: string;
   chunkerType: string;
-  topK: string;
-  threshold: string;
 }
 
 // parseKBConfig 解析 config_json 为展示行（坏 JSON/缺段逐项回退）
 function parseKBConfig(configJson: string): KBConfigView {
   const none = '';
-  let c: { embedding?: { model?: string; model_name?: string; base_url?: string }; chunker?: { type?: string }; retrieval?: { top_k?: number; score_threshold?: number | null } } = {};
+  let c: { embedding?: { model?: string; model_name?: string; base_url?: string }; chunker?: { type?: string } } = {};
   try {
     const parsed = JSON.parse(configJson);
     if (parsed && typeof parsed === 'object') c = parsed;
@@ -43,8 +41,6 @@ function parseKBConfig(configJson: string): KBConfigView {
     embedUrl: c.embedding?.base_url ?? none,
     // 31.5c 反馈①：切分策略中文展示（legacy 口径统一为 text）
     chunkerType: c.chunker?.type ? tStrategy(c.chunker.type) : none,
-    topK: c.retrieval?.top_k != null ? String(c.retrieval.top_k) : none,
-    threshold: c.retrieval?.score_threshold != null ? String(c.retrieval.score_threshold) : none,
   };
 }
 
@@ -294,8 +290,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
             <ConfigRow label={t('knowledge.configEmbeddingUrl')} value={cfg.embedUrl} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configChunker')} value={cfg.chunkerType} noneLabel={t('knowledge.configNone')} />
             {/* 31.5c 反馈②：块大小/块重叠不再在库配置展示（默认 512/80，文档级编辑时展示） */}
-            {/* 31.5b 反馈⑤：top_k/相似度阈值不再展示——创建向导已移除（真值链 请求级 → 默认 5/不限，
-                检索测试页按次指定），配置里残留的旧值不再作为"基础配置"呈现 */}
+            {/* 31.5m 反馈⑥：检索参数从库配置摘除——真值链 请求级 → 代码默认（top 30/0.3/hybrid） */}
           </div>
         </DetailSection>
         {/* 31.5b 双页签（文件预览 / 检索测试）：对齐技能详情"内容详情/文件预览"双 Tab 形态，
