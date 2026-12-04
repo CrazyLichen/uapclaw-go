@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 
+	"strings"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
@@ -250,10 +251,43 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		}
 		hits = append(hits, hit)
 	}
+	// 31.5n：基础去重（WeKnora merge 插件 Step2/Step8 对齐——ID + 文本签名）
+	hits = dedupeHits(hits)
 	// 31.5l 批 B：image 证据合并（WeKnora InheritImageEvidence 对齐）——
 	// 同 image_path 的 image_vector 命中与 caption/ocr 命中去重：保留文本命中
 	// （rerank/回答上下文更稳），继承图片证据标记（kb_image_evidence=true）
 	return mergeImageEvidence(hits), nil
+}
+
+// dedupeHits 基础去重（WeKnora removeDuplicateResults 基础语义——按命中实体
+// ID + 内容签名保留首个；rerank 是否配置均执行：WeKnora merge 插件在 rerank
+// 之后无条件运行，selectInputResults 无 rerank 时回落 search 结果）。
+// 30.4 差异：我们的生成问题命中是独立台账 chunk（chunk_id 映射原文块，
+// spec 偏差 1 例外半边）——WeKnora 无此形态（questions 存 chunk metadata 不产
+// 独立命中），去重键区分 gq 视图（同原文块的 gq 命中与正文命中不互斥）。
+func dedupeHits(hits []SearchHit) []SearchHit {
+	seenID := map[string]bool{}
+	seenText := map[string]bool{}
+	out := make([]SearchHit, 0, len(hits))
+	for _, h := range hits {
+		id, _ := h.Metadata["chunk_id"].(string)
+		idKey := id
+		if h.Source == "generated_question" {
+			idKey = id + "|gq"
+		}
+		key := strings.TrimSpace(h.Text)
+		if key != "" && seenText[key] {
+			continue
+		}
+		if idKey != "" {
+			seenID[idKey] = true
+		}
+		if key != "" {
+			seenText[key] = true
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // mergeImageEvidence 同 image_path 去重：image_vector 命中被 caption/ocr 命中

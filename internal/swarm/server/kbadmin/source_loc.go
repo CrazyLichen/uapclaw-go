@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
 
 // source_loc 30.3 source_locators 的 chunk 级映射。
@@ -290,4 +291,69 @@ func isImageSourceChunk(metadata map[string]any) bool {
 	default:
 		return false
 	}
+}
+
+// attachImageHostParents image 子 chunk 宿主精确关联（31.5n，WeKnora
+// payload.ChunkID 语义对齐）：按宿主正文 chunk 的定位锚匹配——pdf 页号
+// （LocatorTypePage）/docx 段落号（LocatorTypeParagraph）/pptx slide
+// （LocatorTypeSlide）与 image 子文档 metadata page_no/para_no 对上即宿主；
+// image_vector 之上不存在（合成在 embedStep）。宿主 ID 写 metadata
+// kb_host_chunk_id。
+func attachImageHostParents(chunks []common.TextChunk) {
+	for i := range chunks {
+		if !isImageSourceChunk(chunks[i].Metadata) {
+			continue
+		}
+		hostIdx := -1
+		pn, _ := chunks[i].Metadata["page_no"].(int)
+		para, _ := chunks[i].Metadata["para_no"].(int)
+		for j := range chunks {
+			if j == i || isImageSourceChunk(chunks[j].Metadata) {
+				continue
+			}
+			if chunkAnchorsMatch(chunks[j], pn, para) {
+				hostIdx = j
+				break
+			}
+		}
+		if hostIdx >= 0 {
+			chunks[i].Metadata["kb_host_chunk_id"] = chunks[hostIdx].ID
+		}
+	}
+}
+
+// chunkAnchorsMatch 正文 chunk 定位锚是否覆盖页号/段落号
+func chunkAnchorsMatch(c common.TextChunk, pageNo, paraNo int) bool {
+	for _, loc := range c.SourceLocators {
+		switch loc.Type {
+		case sourceloc.LocatorTypeText: // pdf 页锚=文本锚（页码+行 bbox）
+			if pageNo > 0 && loc.PageNo == pageNo {
+				return true
+			}
+		case sourceloc.LocatorTypeParagraph:
+			if paraNo > 0 && loc.Paragraph == paraNo {
+				return true
+			}
+		case sourceloc.LocatorTypeSlide:
+			if pageNo > 0 && loc.Slide == pageNo {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hostParentID 宿主 chunk 的父块 ID（父子模式：宿主的 _parent_index →
+// parentIDs；单级模式：无父块台账 → 返回宿主 chunk 本体 ID——检索回捞
+// 无台账行时跳过，等价 WeKnora 无 parent_text 场景）
+func hostParentID(hostChunkID string, chunks []common.TextChunk, parentIDs []string) string {
+	for j := range chunks {
+		if chunks[j].ID == hostChunkID {
+			if idx, ok := chunks[j].Metadata["_parent_index"].(int); ok && idx < len(parentIDs) {
+				return parentIDs[idx]
+			}
+			return hostChunkID
+		}
+	}
+	return ""
 }

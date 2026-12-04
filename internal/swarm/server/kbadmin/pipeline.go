@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
@@ -178,6 +179,8 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 			return err
 		}
 	}
+	// 31.5n：image 子 chunk 宿主映射（attachImageHostParents 写入 metadata）
+	attachImageHostParents(chunks)
 	for i := range chunks {
 		if chunks[i].ID == "" {
 			chunks[i].ID = uuid.NewString()
@@ -198,44 +201,24 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx < len(parentIDs) {
 			meta.ParentChunkID = parentIDs[idx]
 		}
-		// 31.5l：image 子 chunk 挂宿主文档首父块
-		if idx, ok := chunks[i].Metadata["_image_parent_index"].(int); ok && idx < len(parentIDs) {
-			meta.ParentChunkID = parentIDs[idx]
+		// 31.5n：image 子 chunk 宿主关联——ParentChunkID 取宿主 chunk 的父块
+		// （有台账的父块，等价 WeKnora image→text→parent_text 两跳展开结果；
+		// WeKnora 存宿主 chunk ID 本体，展开逻辑在 resolveParentChunks 显式
+		// 二跳——单跳等价，偏差 spec §18 登记）；kb_host_chunk_id 保存宿主
+		// chunk ID 本体（进向量 metadata，检索命中可见）
+		if hid, ok := chunks[i].Metadata["kb_host_chunk_id"].(string); ok && hid != "" {
+			meta.ParentChunkID = hostParentID(hid, chunks, parentIDs)
 		}
 		if err := env.store.Chunk().CreateMeta(meta); err != nil {
 			return err
 		}
 	}
-	// 31.5l：image 子 chunk ParentChunkID = 宿主文档首父块（WeKnora 三子块挂
-	// 宿主 text chunk 同语义；宿主定位粒度=文档父块级，spec §15 登记）
-	if len(parentIDs) > 0 {
-		for i := range chunks {
-			if isImageSourceChunk(chunks[i].Metadata) {
-				chunks[i].Metadata["_image_parent_index"] = 0
-			}
-		}
-	}
-	// 31.5l 批 B：image_vector chunk 合成（WeKnora indexImageVector 同语义：
-	// Content=caption 优先回退 OCR；扫描页 OCR-only 无 caption → 跳过——
-	// "multimodal embeddings are weakest on dense text"；父块/定位同 caption）
-	vectorChunks := make([]common.TextChunk, 0)
-	for i := range chunks {
-		if st, _ := chunks[i].Metadata["source_type"].(string); st != "image_caption" {
-			continue
-		}
-		if strings.TrimSpace(chunks[i].Text) == "" {
-			continue
-		}
-		vc := chunks[i]
-		vc.ID = chunks[i].ID + "__vec"
-		vc.Metadata = make(map[string]any, len(chunks[i].Metadata)+1)
-		for k, v := range chunks[i].Metadata {
-			vc.Metadata[k] = v
-		}
-		vc.Metadata["source_type"] = "image_vector"
-		vectorChunks = append(vectorChunks, vc)
-	}
-	chunks = append(chunks, vectorChunks...)
+	// 31.5n：image 子 chunk 精确挂宿主（WeKnora payload.ChunkID 同语义——
+	// 按宿主正文 chunk 的定位锚匹配：pdf 页号/docx 段落号/pptx slide 号）
+	attachImageHostParents(chunks)
+	// 31.5n 批：image_vector chunk 合成 **移至 embedStep**（31.5n 对齐
+	// WeKnora AsImageEmbedder 语义——embedding 模型不支持图片输入时**不建**
+	// image_vector chunk，而非降级文本向量；合成需要 embedModel 能力判定）
 	// 清理装配辅助键（不进向量 metadata）
 	for i := range chunks {
 		delete(chunks[i].Metadata, "_parent_index")
@@ -283,6 +266,30 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		logger.Warn(logComponent).Str("doc_id", job.DocID).
 			Int("skipped_empty_image_chunks", skippedEmpty).
 			Msg("empty image caption/ocr chunks skipped from embedding (no captioner/multimodal)")
+	}
+	// 31.5n：image_vector chunk 合成（WeKnora AsImageEmbedder 对齐）——
+	// **仅当 embedding 模型支持图片输入**才建（无多模态 → 不建，非降级）；
+	// 每个 caption chunk（文本非空）派生 vector chunk（Content=caption、
+	// 同 image_path/宿主/定位）；OCR-only 扫描页无 caption → 不建
+	if _, multimodal := env.embedModel.(rembedding.MultimodalEmbedder); multimodal {
+		vectorChunks := make([]common.TextChunk, 0)
+		for i := range embeddable {
+			if st, _ := embeddable[i].Metadata["source_type"].(string); st != "image_caption" {
+				continue
+			}
+			if strings.TrimSpace(embeddable[i].Text) == "" {
+				continue
+			}
+			vc := embeddable[i]
+			vc.ID = embeddable[i].ID + "__vec"
+			vc.Metadata = make(map[string]any, len(embeddable[i].Metadata)+1)
+			for k, v := range embeddable[i].Metadata {
+				vc.Metadata[k] = v
+			}
+			vc.Metadata["source_type"] = "image_vector"
+			vectorChunks = append(vectorChunks, vc)
+		}
+		embeddable = append(embeddable, vectorChunks...)
 	}
 	success, err := idx.BuildIndex(ctx, embeddable, indexConfig, env.embedModel,
 		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))

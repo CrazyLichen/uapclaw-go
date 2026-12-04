@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
@@ -165,5 +166,45 @@ func TestMergeImageEvidence(t *testing.T) {
 	}
 	if got[1].Text != "普通命中" {
 		t.Fatalf("普通命中不应被吸收: %+v", got[1])
+	}
+}
+
+// TestDedupeHits 基础去重（31.5n：WeKnora Step2/8 对齐——同 chunk_id/同文本
+// 保留首个；rerank 无配置也执行）。
+func TestDedupeHits(t *testing.T) {
+	hits := []SearchHit{
+		{Text: "正文A", Metadata: map[string]any{"chunk_id": "c1"}},
+		{Text: "正文A", Metadata: map[string]any{"chunk_id": "c2"}},  // 同文本
+		{Text: "正文B", Metadata: map[string]any{"chunk_id": "c1"}},  // 同 ID
+		{Text: "正文C", Metadata: map[string]any{"chunk_id": "c3"}},
+		{Text: "怎么申请退款", Source: "generated_question", Metadata: map[string]any{"chunk_id": "c1"}}, // gq 视图不去重
+	}
+	got := dedupeHits(hits)
+	if len(got) != 3 {
+		t.Fatalf("去重后应 3 条（gq 视图独立），实际 %d", len(got))
+	}
+	if got[0].Text != "正文A" || got[1].Text != "正文C" {
+		t.Fatalf("应保留首个: %+v", got)
+	}
+	if got[2].Source != "generated_question" {
+		t.Fatalf("gq 视图应保留: %+v", got[2])
+	}
+}
+
+// TestAttachImageHostParents 宿主精确关联（31.5n：WeKnora payload.ChunkID
+// 对齐——caption 按页号匹配宿主正文 chunk，kb_host_chunk_id 写 metadata）。
+func TestAttachImageHostParents(t *testing.T) {
+	chunks := []common.TextChunk{
+		{ID: "host1", Metadata: map[string]any{},
+			SourceLocators: []sourceloc.SourceLocator{{Type: sourceloc.LocatorTypeText, PageNo: 3}}},
+		{ID: "cap1", Metadata: map[string]any{"source_type": "image_caption", "page_no": 3, "image_path": "/x/y.png"}},
+		{ID: "cap2", Metadata: map[string]any{"source_type": "image_caption", "page_no": 9, "image_path": "/x/z.png"}},
+	}
+	attachImageHostParents(chunks)
+	if chunks[1].Metadata["kb_host_chunk_id"] != "host1" {
+		t.Fatalf("cap1 应挂 host1: %v", chunks[1].Metadata)
+	}
+	if _, ok := chunks[2].Metadata["kb_host_chunk_id"]; ok {
+		t.Fatal("cap2 无宿主（第 9 页无正文 chunk）不应挂")
 	}
 }
