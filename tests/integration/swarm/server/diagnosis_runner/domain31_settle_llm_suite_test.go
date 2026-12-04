@@ -450,31 +450,24 @@ func TestWSLLMFullChain_B(t *testing.T) {
 	}
 	d := newLLMEnv(t, historySeedsB, businessSeedsB)
 
-	// ── 分支 B：排查步骤卡循环 + 自然语言未解决（真 LLM 分类）→ dedup 升级 ──
+	// ── 分支 B（2026-12-16 定稿语义）：单表象多根因 Top1 直答 confirm 循环
+	//（不受 round 限制）——自然语言未解决（真 LLM 分类 unresolved）→ back
+	// 重入 SentRootCauses 过滤推进下一 Top1 → 全部发完无新结果 → 耗尽
+	// upgrade → agent 缺位 → 边界 settle ──
 	firstB := d.sendFirst("收不到消息", "发送后无响应")
 	cardB := askUserChunk(firstB)
 	require.NotNil(t, cardB, "B：intent 卡挂起")
-	afterIntent := d.sendPointCard(cardB, intentCardQuestion, "推送服务")
-	stepCard := askUserChunk(afterIntent)
-	require.NotNil(t, stepCard, "B：多根因 → 排查步骤卡挂起（第一张：证书过期）")
-	// 点卡检查点①（证书过期）→ 归并 Extras → 重检索仍双根因 → 判定树发卡
-	// 循环：第二张步骤卡（下游限流）挂起（探针实证序列）
-	concl := d.sendPointCard(stepCard,
-		"请执行以下检查并回报对应情况（根因方向：证书过期）：", "查 TLS handshake 日志")
-	stepCard2 := askUserChunk(concl)
-	require.NotNil(t, stepCard2, "B：第二张排查步骤卡（下游限流）挂起")
-	// 点卡检查点② → 重检索收敛单根因 → 直答：结论段外发 + confirm 卡拦截
-	concl2 := d.sendPointCard(stepCard2,
-		"请执行以下检查并回报对应情况（根因方向：下游限流）：", "对比高峰期 QPS 与限流阈值")
-	require.NotEmpty(t, chunkTexts(concl2), "B：根因确认后结论段外发")
-	require.Nil(t, askUserChunk(concl2), "B：confirm 卡拦截不外发")
-	// 排查卡循环耗尽（全部根因发过仍未收敛）→ upgrade → agent 缺位 →
-	// 边界出口 settle 终态（判定树 31.5b 语义：发完仍多向不重复骚扰，
-	// 升级下行；agent 接回 ⤴️31.6）
+	plan1 := d.sendPointCard(cardB, intentCardQuestion, "推送服务")
+	require.Contains(t, strings.Join(chunkTexts(plan1), ""), "更换 TLS 证书", "B：Top1（证书过期）直答")
+	require.Nil(t, askUserChunk(plan1), "B：confirm 卡拦截不外发（工单模式 UI 契约）")
+	// 自然语言未解决（真 LLM 分类 unresolved_supplement）→ back → 过滤推进
 	resumed := d.sendResume(map[string]any{"query": "还是不行，重启后依然复现，报 502"})
-	require.Nil(t, errorChunk(resumed), "B：耗尽升级终态无错误")
-	require.Empty(t, chunkTexts(resumed), "B：agent 缺位边界 settle 零方案段")
-
+	require.Contains(t, strings.Join(chunkTexts(resumed), ""), "扩容限流阈值", "B：过滤推进下一 Top1（下游限流）")
+	require.Nil(t, askUserChunk(resumed), "B：confirm 卡拦截不外发")
+	// 再次未解决（真 LLM 分类）→ 无新结果 → 耗尽 upgrade → agent 缺位边界 settle
+	final := d.sendResume(map[string]any{"query": "还不行，重启也没用"})
+	require.Nil(t, errorChunk(final), "B：耗尽升级终态无错误")
+	require.Empty(t, chunkTexts(final), "B：agent 缺位边界 settle 零方案段")
 }
 
 // TestWSLLMFullChain_C 裸文本恢复分支（J7_2 链）。

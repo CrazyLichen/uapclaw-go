@@ -107,15 +107,70 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		if err != nil {
 			return nil, err // 重放无应答 → 幂等再挂起
 		}
-		// 有应答 → 清 Phase，落入主流程（归并/收敛由主流程承载）
+		// 有应答 → 清 Phase。消费语义按卡类型分流（用户定稿）：LastCardRoot
+		// 空 = 表象选择卡（kbsearch 唯一自发中断）——点卡锁定表象走单表象
+		// 流程；自由文本先 LLM 判别同意与否，不同意进 Extras 重查过滤循环。
 		st.Phase = diagstate.PhaseRetrieved
 		am := unwrapAnswer(ans)
-		if am != nil {
-			st.GuidanceRounds-- // 快道消费代 runGuidance 消费段完成 ++/-- 配对
-			guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans))
+		if loop.LastCardRoot != "" {
+			// 兼容残留防御（排查卡通道已退役）：按自由文本归并
+			if am != nil {
+				guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans))
+			}
 			loop.SentRootCauses = append(loop.SentRootCauses, loop.LastCardRoot)
+			loop.LastCard, loop.LastCardRoot = nil, ""
+			n.saveState(sess, st, loop)
+		} else if am != nil {
+			if t := pickOption(am, symptomOptions(loop.LastCard)); t != "" {
+				// 点卡锁定表象：SentSymptoms 防重弹 + 从快照取该表象根因集，
+				// 走单表象流程（Top1 直答 confirm；无根因 → 升级）
+				loop.SentSymptoms = append(loop.SentSymptoms, t)
+				loop.LastCard, loop.LastCardRoot = nil, ""
+				n.saveState(sess, st, loop)
+				subRoots := filterUnsent(rootsBySymptom(loop.LastRes)[t], loop.SentRootCauses)
+				if len(subRoots) == 0 {
+					out, err := n.exitAction(sess, st, loop, n.scope())
+					return out, err
+				}
+				steps := collectRootSteps(loop.LastRes)[subRoots[0]]
+				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
+				_, out, err := n.submitTreeConclusion(sess, st, loop, loop.LastRes,
+					nil, nil, n.scope(), subRoots[0], strings.Join(steps, "；"))
+				return out, err
+			}
+			// 自由文本：先 LLM 判别是否认同某表象（guidance.MatchSymptom）——
+			// 同意 → 锁定该表象走单表象流程；不同意/不确定 → Extras → 重查过滤
+			text := rawAnswerText(ans)
+			matched := ""
+			if n.guidance != nil {
+				if m, merr := n.guidance.MatchSymptom(ctx, symptomOptions(loop.LastCard), text); merr == nil && m != "" {
+					matched = m
+				} else if merr != nil {
+					logger.Warn(logComponentNode).Err(merr).
+						Msg("symptom agreement classify failed, treat as disagree")
+				}
+			}
+			if matched != "" {
+				loop.SentSymptoms = append(loop.SentSymptoms, matched)
+				loop.LastCard, loop.LastCardRoot = nil, ""
+				n.saveState(sess, st, loop)
+				subRoots := filterUnsent(rootsBySymptom(loop.LastRes)[matched], loop.SentRootCauses)
+				if len(subRoots) == 0 {
+					out, err := n.exitAction(sess, st, loop, n.scope())
+					return out, err
+				}
+				steps := collectRootSteps(loop.LastRes)[subRoots[0]]
+				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
+				_, out, err := n.submitTreeConclusion(sess, st, loop, loop.LastRes,
+					nil, nil, n.scope(), subRoots[0], strings.Join(steps, "；"))
+				return out, err
+			}
+			guidance.MergeGuidanceAnswers(st, nil, text)
+			loop.LastCard, loop.LastCardRoot = nil, ""
+			n.saveState(sess, st, loop)
+		} else {
+			loop.LastCard, loop.LastCardRoot = nil, ""
 		}
-		n.saveState(sess, st, loop)
 	}
 	rewritten := false // 改写重查每轮判定最多一次（防闩锁+失败降级的无限循环）
 	scope := n.scope()
@@ -568,66 +623,33 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 		return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs, scope,
 			tree.RootCause, strings.Join(tree.Steps, "；"))
 	case TreeProbeSteps:
-		// 轮数语义对齐 intent（2026-12-16 DEFECT-31.5b-1 终版修复）：rounds=
-		// 已消费卡数（消费成功后 ++），挂起重放不计数——旧"发卡前 ++"在同
-		// Invoke 内挂起重放时虚增（探针实证 rounds=2），守卫误杀恢复消费。
-		// 守卫改判"发新卡前"：已消费 limit-1 张仍多向 → 升级。
-		if st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit-1 {
+		// 2026-12-16 用户定稿：单表象多根因（含单根因同步骤）**不发排查卡**
+		// ——Top1 根因直接出结论走 confirm；confirm 循环不受 round 限制，
+		// 升级由"无新结果"驱动（SentRootCauses 过滤后 roots 空 → JudgeTree
+		// upgrade）。未解决 back 回来（Phase 已由 confirm 清回）重检索 +
+		// 重写，SentRootCauses（语义=已出过结论的根因）过滤推进下一个。
+		return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs, scope,
+			tree.RootCause, strings.Join(tree.Steps, "；"))
+	case TreeSelectSymptom:
+		// 表象选择卡受 round 限制（用户定稿：confirm 循环不受限，表象卡受限
+		// 达上限直接升级）；守卫判据=已发过的表象数（SentSymptoms 累积）
+		if len(loop.SentSymptoms) >= n.cfg.GuidanceRoundsLimit-1 {
 			out, err := n.exitAction(sess, st, loop, scope)
 			return true, out, err
 		}
-		if len(tree.Steps) == 0 {
-			// 决议 3 兜底：排查步骤素材缺失 → 现判别式引导卡（恢复归并 Extras）。
-			// 2026-12-16 加固（B 分支真模型挂死实证）：无论归并成败，该根因都
-			// 标记已处理——真实 LLM 生成单次数十秒，归并成功不标记时恢复重放
-			// 会同根因反复兜底生成（探针实证 runGuidance ×N → Invoke 长时间
-			// 不结束 → 客户端流式收尾超时）；标记后重放经 roots 过滤推进到
-			// 下一根因或升级，兜底卡最多发一轮。
-			// 归并在 runGuidance 内完成（Extras 副作用）；返回值仅审计用
-			if _, gerr := n.runGuidance(ctx, sess, st, loop, cands); gerr != nil {
-				return false, nil, gerr
-			}
-			loop.SentRootCauses = append(loop.SentRootCauses, tree.RootCause)
-			n.saveState(sess, st, loop)
-			return false, nil, nil
-		}
-		card := buildStepsCard(n.component, tree.RootCause, tree.Steps)
-		loop.LastCard, loop.LastCardRoot = card, tree.RootCause
+		card := buildSymptomCard(n.component, tree.Symptoms)
+		// 表象选择卡 = kbsearch 唯一自行发卡的中断：Phase 快道承载重放幂等
+		//（重放跳过检索直接重挂此卡，零向量调用）
+		loop.LastCard, loop.LastCardRoot = card, ""
+		loop.LastRes = res // 锁定表象后从快照取根因集（恢复重放跳过检索）
 		st.Phase = diagstate.PhaseCardPending
 		n.saveState(sess, st, loop)
 		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
 			return false, nil, err // 首调挂起 panic 向上传播（重放不计轮数）
 		}
-		// 消费成功才计数（对齐 intent ++/-- 配对语义；重放消费路径同此行）
-		st.GuidanceRounds++
 		st.Phase = diagstate.PhaseRetrieved
-		n.saveState(sess, st, loop)
-		am := unwrapAnswer(ans)
-		if am != nil && pickOption(am, tree.Steps) != "" {
-			// 点卡检查点 → 该根因方向确认 → 提交结论（含排查步骤）
-			loop.SentRootCauses = append(loop.SentRootCauses, tree.RootCause)
-			return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
-				scope, tree.RootCause, strings.Join(tree.Steps, "；"))
-		}
-		// 自由文本 → 归并 Extras（宁多勿丢）+ 该根因标记已处理 → 重检索
-		guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans))
-		loop.SentRootCauses = append(loop.SentRootCauses, tree.RootCause)
-		st.Trail = append(st.Trail, traceEntry("kbsearch",
-			fmt.Sprintf("scope=%s probe_steps free_text root=%s", scope, tree.RootCause)))
-		n.saveState(sess, st, loop)
-		return false, nil, nil
-	case TreeSelectSymptom:
-		if st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit-1 {
-			out, err := n.exitAction(sess, st, loop, scope)
-			return true, out, err
-		}
-		card := buildSymptomCard(n.component, tree.Symptoms)
-		ans, err := sess.InteractWithResult(ctx, card)
-		if err != nil {
-			return false, nil, err // 首调挂起 panic 向上传播（重放不计轮数）
-		}
-		st.GuidanceRounds++ // 消费成功才计数（probe_steps 同款语义）
+		loop.LastCard, loop.LastCardRoot = nil, ""
 		am := unwrapAnswer(ans)
 		if am != nil && pickOption(am, tree.Symptoms) != "" {
 			// 点卡表象 → 锁定该表象根因集（决议 1：不同表象返回对应根因）：
@@ -644,29 +666,45 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 				return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
 					scope, subRoots[0], strings.Join(collectRootSteps(res)[subRoots[0]], "；"))
 			default:
+				// 锁定表象后仍多根因：Top1 直答（用户定稿——单表象多根因与
+				// 单根因同一步骤，统一走 confirm 确认；不发散查卡）
 				steps := collectRootSteps(res)[subRoots[0]]
-				card2 := buildStepsCard(n.component, subRoots[0], steps)
-				st.GuidanceRounds++
-				n.saveState(sess, st, loop)
-				ans2, err := sess.InteractWithResult(ctx, card2)
-				if err != nil {
-					return false, nil, err
-				}
-				st.GuidanceRounds--
-				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
-				if am2 := unwrapAnswer(ans2); am2 != nil && pickOption(am2, steps) != "" {
-					return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
-						scope, subRoots[0], strings.Join(steps, "；"))
-				}
-				guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans2))
-				return false, nil, nil
+				return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
+					scope, subRoots[0], strings.Join(steps, "；"))
 			}
 		}
-		// 自由文本 → 归并 Extras → 重检索（决议 4：相似度匹配 echo 向量恒视同
-		// 点卡；真向量分支归 llm 套件——包含匹配失效即按自由文本归并，宁多勿丢）
-		guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans))
+		// 自由文本（用户定稿 3）：先走 guidance LLM 确认用户是否认同某个表象——
+		// 同意 → 缩小根因范围（锁定该表象）走单表象流程（Top1 直答 confirm）；
+		// 不同意/不确定 → 用户答复进 Extras → 重查并过滤已发过的表象和根因循环
+		text := rawAnswerText(ans)
+		matched := ""
+		if n.guidance != nil {
+			if m, merr := n.guidance.MatchSymptom(ctx, tree.Symptoms, text); merr == nil && m != "" {
+				matched = m
+			} else if merr != nil {
+				logger.Warn(logComponentNode).Err(merr).
+					Msg("symptom agreement classify failed, treat as disagree")
+			}
+		}
+		if matched != "" {
+			// LLM 确认同意某表象 → 锁定该表象根因集走单表象流程
+			loop.SentSymptoms = append(loop.SentSymptoms, matched)
+			subRoots := filterUnsent(rootsBySymptom(res)[matched], loop.SentRootCauses)
+			switch {
+			case len(subRoots) == 0:
+				out, err := n.exitAction(sess, st, loop, scope)
+				return true, out, err
+			default:
+				steps := collectRootSteps(res)[subRoots[0]]
+				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
+				return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
+					scope, subRoots[0], strings.Join(steps, "；"))
+			}
+		}
+		// 不同意：答复进 Extras → 重查过滤已发表象+根因循环
+		guidance.MergeGuidanceAnswers(st, nil, text)
 		st.Trail = append(st.Trail, traceEntry("kbsearch",
-			fmt.Sprintf("scope=%s select_symptom free_text", scope)))
+			fmt.Sprintf("scope=%s select_symptom disagree requery", scope)))
 		n.saveState(sess, st, loop)
 		return false, nil, nil
 	case TreeUpgrade:
@@ -708,8 +746,22 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 	res []common.RetrievalResult, cands []diagstate.RootCauseCandidate,
 	hitDocs []string, scope diagstate.DiagnosisScope, rc, trouble string,
 ) (bool, map[string]any, error) {
-	proposal, citations := n.buildProposal(res)
-	topDoc := topDocID(res)
+	// 按 rc 过滤案例（2026-12-16 定稿语义：Top1 直答的 proposal/topDoc 必须取
+	// 该根因的案例——全量 res 的 top1 可能是已提过的其他根因案例，dedup 会
+	// 误判"无新结论"提前升级；SentRootCauses 过滤推进的正是根因维度）
+	var resForRoot []common.RetrievalResult
+	if rc != "" {
+		for _, r := range res {
+			if o, _ := r.Metadata["object"].(string); o == rc {
+				resForRoot = append(resForRoot, r)
+			}
+		}
+	}
+	if len(resForRoot) == 0 {
+		resForRoot = res
+	}
+	proposal, citations := n.buildProposal(resForRoot)
+	topDoc := topDocID(resForRoot)
 	if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
 		logger.Info(logComponentNode).
 			Str("scope", string(scope)).
@@ -721,6 +773,18 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 		return true, out, err
 	}
 	loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
+	if rc != "" {
+		dup := false
+		for _, r := range loop.SentRootCauses {
+			if r == rc {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			loop.SentRootCauses = append(loop.SentRootCauses, rc)
+		}
+	}
 	st.Conclusion = diagstate.DiagnosisConclusion{
 		RootCause:       rc,
 		Troubleshooting: trouble,
@@ -939,4 +1003,30 @@ func rawAnswerText(ans any) string {
 		return strings.Join(parts, " ")
 	}
 	return ""
+}
+
+// symptomOptions 从表象卡快照反查表象选项（快道锁定用）
+func symptomOptions(card map[string]any) []string {
+	if card == nil {
+		return nil
+	}
+	qs, _ := card["questions"].([]any)
+	var opts []string
+	for _, q := range qs {
+		qm, ok := q.(map[string]any)
+		if !ok {
+			continue
+		}
+		ol, _ := qm["options"].([]any)
+		for _, o := range ol {
+			om, _ := o.(map[string]any)
+			if lb, _ := om["label"].(string); lb != "" {
+				opts = append(opts, lb)
+			}
+			if lb, _ := om["value"].(string); lb != "" && lb != "Other" {
+				opts = append(opts, lb)
+			}
+		}
+	}
+	return opts
 }

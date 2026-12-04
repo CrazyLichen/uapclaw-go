@@ -69,6 +69,20 @@ func tripleChunk(id, docID, symptom, rootCause, plan string) common.TextChunk {
 		DocID: docID, Metadata: map[string]any{"doc_id": docID, "chunk_id": id, "triple": string(tj), "hit_count": 3}}
 }
 
+// discrimChunk 平铺排查检查点变体（31.5b 判定树种子：metadata 携带
+// root_cause/discriminative 平铺——collectRootSteps 素材源）。
+func discrimChunk(id, docID, title, symptom, rootCause, plan string, steps []string) common.TextChunk {
+	tr := map[string]any{"subject": symptom, "predicate": "根因", "object": rootCause,
+		"metadata": map[string]any{"doc_id": docID, "chunk_id": id}}
+	tj, _ := json.Marshal(tr)
+	stepStr := strings.Join(steps, "；")
+	return common.TextChunk{ID: id, DocID: docID,
+		Text: fmt.Sprintf("历史工单 %s：%s。根因：%s。方案：%s。排查：%s。", docID, symptom, rootCause, plan, stepStr),
+		Metadata: map[string]any{"doc_id": docID, "chunk_id": id, "triple": string(tj),
+			"hit_count": 3, "title": title, "root_cause": rootCause, "plan": plan,
+			"discriminative": steps}}
+}
+
 // chunkOnly 无三元组 chunk（业务库命中形态）。
 func chunkOnly(id, docID, text string) common.TextChunk {
 	return common.TextChunk{ID: id, Text: text, DocID: docID,
@@ -379,45 +393,26 @@ func (s *GatewayRunnerSuite) TestJ1b_单向命中方案final段断言() {
 // TestJ2_多向引导挂起_askuser卡逐项断言 双根因种子 → 多向 → 判别式引导挂起卡，
 // 卡面 questions 与 guidance LLM 预期输出逐字段对应（非仅非空）。
 func (s *GatewayRunnerSuite) TestJ2_多向引导挂起_askuser卡逐项断言() {
+
+	// 2026-12-16 用户定稿语义：单表象多根因**不发排查/引导卡**——Top1 直接出
+	// 结论走 confirm（方案段外发 + 确认卡挂起）。本用例验证：多向 → Top1
+	// 方案段 + confirm 确认卡逐项断言 + 卡落历史（断线重放依据）。
 	seeds := []common.TextChunk{
 		tripleChunk("c-1", "doc-m1", "收不到消息", "证书过期", "更换证书"),
 		tripleChunk("c-2", "doc-m2", "收不到消息", "路由配置错误", "修正路由表"),
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	// 首提 intent 卡 → 点卡选组件 → 多向 → 判别引导挂起卡
 	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
 	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
-	for i, c := range chunks {
-		if c != nil {
-			s.T().Logf("DBGJ2 chunk[%d] payload=%v", i, c.Payload)
-		}
-	}
-	card := askUserChunk(chunks)
-	s.Require().NotNil(card, "多向候选应挂起判别引导卡")
+	// Top1（证书过期）直答：方案段 + confirm 确认卡
+	s.NotEmpty(chunkTexts(chunks), "Top1 结论段外发")
+	s.Contains(strings.Join(chunkTexts(chunks), ""), "更换证书", "Top1 根因方案")
+	// confirm 卡被工单模式拦截不外发（31.7 UI 契约：方案段先行，用户直接回响应）
+	s.Nil(askUserChunk(chunks), "confirm 卡拦截不外发")
 
-	// 逐字段断言（预期 = guidance LLM 桩输出 schema）
-	qs, ok := card["questions"].([]any)
-	s.Require().True(ok)
-	s.Require().Len(qs, 1)
-	q0, _ := qs[0].(map[string]any)
-	s.Equal("偶发还是必现？", q0["question"])
-	s.Equal("频率", q0["header"])
-	s.Equal(false, q0["multi_select"])
-	opts, _ := q0["options"].([]any)
-	s.Require().GreaterOrEqual(len(opts), 2)
-	// 卡面 options 契约 = {label, description}（guidance 渲染 + converter；
-	// 前端回传按 label，无 value 键）
-	o0, _ := opts[0].(map[string]any)
-	o1, _ := opts[1].(map[string]any)
-	s.Equal("偶发", o0["label"])
-	s.Equal("必现", o1["label"])
-	// converter 内建追加 "Other" 手动填写占位（interrupt/helpers.go 契约）
-	last, _ := opts[len(opts)-1].(map[string]any)
-	s.Equal("Other", last["label"])
-
-	// 卡入历史（断线重放依据）
+	// 卡入历史（断线重放依据：拦截发生在翻译层，挂起帧已落 session 历史）
 	records, err := session.ReadHistoryRecords(d.sess)
 	s.Require().NoError(err)
 	found := false
@@ -430,9 +425,10 @@ func (s *GatewayRunnerSuite) TestJ2_多向引导挂起_askuser卡逐项断言() 
 	s.True(found, "ask_user 卡应落历史")
 }
 
-// TestJ3_点卡恢复_续跑至终态 J2 挂起后按 options 结构化应答 → 归属命中恢复 →
-// 后续段/终态 → pending 清除（再次首提不再单活跃拦截）。
+// TestJ3_点卡恢复_续跑至终态（2026-12-16 定稿语义）：Top1 直答 → confirm 卡
+// → 保留字 resolved → settle 终态 → pending 清除（再次首提不被单活跃拦截）。
 func (s *GatewayRunnerSuite) TestJ3_点卡恢复_续跑至终态() {
+
 	seeds := []common.TextChunk{
 		tripleChunk("c-1", "doc-m1", "收不到消息", "证书过期", "更换证书"),
 		tripleChunk("c-2", "doc-m2", "收不到消息", "路由配置错误", "修正路由表"),
@@ -441,12 +437,14 @@ func (s *GatewayRunnerSuite) TestJ3_点卡恢复_续跑至终态() {
 
 	first := d.sendFirst("收不到消息", "发送后无响应")
 	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	guideCard := askUserChunk(d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务"))
-	s.Require().NotNil(guideCard, "前置：多向引导卡挂起")
+	planChunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	s.NotEmpty(chunkTexts(planChunks), "Top1 结论段外发")
+	s.Nil(askUserChunk(planChunks), "confirm 卡拦截不外发")
 
-	// 点卡恢复（answers 契约：频率判别）
-	chunks := d.sendPointCard(guideCard, "偶发还是必现？", "偶发")
+	// 保留字 resolved → settle 终态
+	chunks := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
 	s.Require().NotNil(chunks, "恢复应有产出")
+	s.Nil(errorChunk(chunks), "确认解决不应报错: %v", errorChunk(chunks))
 
 	// pending 清除合法性：再次首提不被单活跃拦截（无"已有进行中的诊断"错误）
 	chunks2 := d.sendFirst("另一个问题", "另一单描述")
