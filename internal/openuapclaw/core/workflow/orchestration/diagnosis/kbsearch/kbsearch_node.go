@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -112,6 +113,11 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		// 流程；自由文本先 LLM 判别同意与否，不同意进 Extras 重查过滤循环。
 		st.Phase = diagstate.PhaseRetrieved
 		am := unwrapAnswer(ans)
+		if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
+			_, _ = f.WriteString(fmt.Sprintf("BPROBE fast2 root=%q ansType=%T text=%q guid=%v\n",
+				loop.LastCardRoot, ans, rawAnswerText(ans), n.guidance != nil))
+			_ = f.Close()
+		}
 		if loop.LastCardRoot != "" {
 			// 兼容残留防御（排查卡通道已退役）：按自由文本归并
 			if am != nil {
@@ -298,19 +304,6 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				"proposal":        proposal,
 				"citations":       citations,
 			}, nil
-		case ActGuide:
-			merged, gerr := n.runGuidance(ctx, sess, st, loop, cands)
-			if gerr != nil {
-				return nil, gerr // GraphInterrupt 挂起向上传播（IntentNode 同链）
-			}
-			// 恢复路径：Interact 同步返回队列应答（引擎重放到同一调用点，
-			// 恢复输入只进绑定执行——决议 23）→ 就地归并 → 重检索
-			// （31.4 示例语义：特征并入 → 重新检索）
-			if !merged {
-				continue // 失配丢弃不计数（31.4 引导版归并纪律）
-			}
-			n.saveState(sess, st, loop)
-			continue
 		case ActRewriteOrUpgrade, ActRewriteOrAgent, ActAgent:
 			// 三出口共用改写前援（31.4 §4；31.8：闩锁/改写产物迁 loop state，
 			// ShouldRewrite 闩锁入参化——固定段永不进改写，决议 12）
@@ -499,57 +492,6 @@ func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, stri
 		biz = res
 	}
 	return top, RenderCitations(hist, biz)
-}
-
-// runGuidance 判别式引导挂起（引擎标准中断流程）：GenerateQuestions（失败回落
-// FallbackQuestions，轮数照常）→ 轮数预增 → InteractWithResult——首调
-// PanicGraphInterrupt 挂起（卡随中断载荷出站）；恢复 = 引擎重启图循环、本节点
-// 从头重新执行（非断点续跑），重跑的确定性路径（同库同查询 → 判方向结果不变）
-// 再次到达本 Interact 调用点，队列应答被第一个 Interact 同步弹出 → 轮数回退 →
-// 应答就地归并（问题清单 qs 为词法局部变量，天然绑定）。队列按 nodeID 分区
-// （workflow_state 投递键 + compState 队列均为节点命名空间，读后即清），跨节点
-// 无污染——即使恢复时检索波动致判方向翻转为单向、应答滞留本节点队列，也随
-// 本节点终态消亡，不影响 ConfirmNode（不同 nodeID 分区）。
-// 返回 (false, nil) = 归并失配（丢弃不计数，31.4）。
-func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessionFacade,
-	st *diagstate.DiagnosisState, loop *kbsearchLoopState,
-	cands []diagstate.RootCauseCandidate) (bool, error) {
-	qs, err := n.guidance.GenerateQuestions(ctx, cands, st)
-	if err != nil || len(qs) == 0 {
-		if err != nil {
-			logger.Warn(logComponentNode).Err(err).
-				Msg("guidance generation failed, fallback card")
-		}
-		qs = guidance.FallbackQuestions()
-	}
-	card := map[string]any{"component": n.component, "questions": qs}
-	// LLM 生成结果缓存进 loop.LastCard + Phase（用户拍板 1）：恢复重放直接
-	// 复用已生成卡幂等重挂，不再重复调 LLM（B 分支挂死根因）
-	loop.LastCard, loop.LastCardRoot = card, firstRoot(cands)
-	st.Phase = diagstate.PhaseCardPending
-	st.GuidanceRounds++
-	n.saveState(sess, st, loop)
-	ans, err := sess.InteractWithResult(ctx, card)
-	if err != nil {
-		return false, err // 首调挂起 panic 向上传播（questioner 同链）
-	}
-	st.GuidanceRounds--
-	st.Phase = diagstate.PhaseRetrieved
-	loop.LastCard, loop.LastCardRoot = nil, ""
-	// runtime buildInteractiveInputFromAnswers 产出形态解包（{"answers": {...}}；
-	// 裸文本/裸 map 不经此包装——IntentNode.ExtractUserAnswer 同款）
-	if m, ok := ans.(map[string]any); ok {
-		if inner, has := m["answers"]; has {
-			ans = inner
-		}
-	}
-	_, merged := guidance.MergeGuidanceAnswers(st, qs, ans)
-	if merged {
-		logger.Info(logComponentNode).
-			Int("extras_count", len(st.Features.Extras)).
-			Msg("guidance answer merged, re-retrieving")
-	}
-	return merged, nil
 }
 
 // exitAction scope 升级/放行动作出口：history → upgrade_business；business → agent
@@ -856,16 +798,6 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 	}, nil
 }
 
-// firstRoot 候选首根因（兜底卡 root 归档用）
-func firstRoot(cands []diagstate.RootCauseCandidate) string {
-	for _, c := range cands {
-		if c.RootCause != "" {
-			return c.RootCause
-		}
-	}
-	return ""
-}
-
 // metaKeysStr 多键按序取值，类型无关（checkpoint/SQLite 往返后值可能退化非
 // string——探针实证 string 断言失败导致过滤恒空的断裂链）。
 func metaKeysStr(m map[string]any, keys ...string) string {
@@ -1022,7 +954,7 @@ func buildSymptomCard(component string, symptoms []string) map[string]any {
 }
 
 // unwrapAnswer 恢复应答解包（双形态：buildInteractiveInputFromAnswers 包装
-// {"answers":{q:val}}；runner 恢复通道实态为直 map {q:val}——runGuidance 同款）
+// {"answers":{q:val}}；runner 恢复通道实态为直 map {q:val}）
 func unwrapAnswer(ans any) map[string]any {
 	if m, ok := ans.(map[string]any); ok {
 		if inner, has := m["answers"]; has {
