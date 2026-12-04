@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+		"github.com/google/uuid"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -73,6 +74,16 @@ func runEnhance(ctx context.Context, job *ParseJob, env *pipelineEnv) {
 	}
 
 	writeEnhanceResult(env, job, summaryState, tagsState, questionsState, summaryText, tagsJSON, match)
+
+	// 31.5t：summary chunk（对齐 WeKnora knowledge_process.go:1905-1974——
+	// 摘要作为 chunk_type=summary 落台账 + 入同一向量索引（source_type=2），
+	// ParentChunkID=首正文块、ChunkIndex=max+1；白名单含 summary 参与检索）
+	if strings.TrimSpace(summaryText) != "" {
+		if err := createSummaryChunk(ctx, env, job, summaryText); err != nil {
+			logger.Error(logComponent).Str("doc_id", job.DocID).Err(err).
+				Msg("kb summary chunk create failed")
+		}
+	}
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -337,4 +348,70 @@ func cleanupGeneratedQuestions(env *pipelineEnv, job *ParseJob) {
 				Msg("kb enhance cleanup questions reset failed")
 		}
 	}
+}
+
+// createSummaryChunk 摘要 chunk 创建（31.5t 对齐 WeKnora：台账 chunk_type=
+// summary 全列 + 同一 collection 索引 source_type=2（SummarySourceType）；
+// Content = "# Summary\n" + 摘要（WK buildSummaryChunkContent——我们无
+// profile.Gist 前缀半区，差异登记 spec §26）。
+func createSummaryChunk(ctx context.Context, env *pipelineEnv, job *ParseJob, summary string) error {
+	metas, err := env.store.Chunk().ListByDoc(job.DocID)
+	if err != nil {
+		return err
+	}
+	maxIdx := 0
+	firstTextID := ""
+	for i := range metas {
+		if metas[i].ChunkIndex > maxIdx {
+			maxIdx = metas[i].ChunkIndex
+		}
+		if firstTextID == "" && metas[i].ChunkType == "text" {
+			firstTextID = metas[i].ID
+		}
+	}
+	id := uuid.NewString()
+	content := "# Summary\n" + strings.TrimSpace(summary)
+	meta := &KBChunkMeta{
+		ID: id, DocID: job.DocID, KBID: job.KBID,
+		ChunkType: "summary", Enabled: true, Revision: 1,
+		ContentHash: hashChunkText(content), ChunkIndex: maxIdx + 1,
+		ParentChunkID: firstTextID,
+		Content:       content, SourceContent: content,
+		IndexStatus: "ready",
+		CreatedAt:   time.Now().Unix(), UpdatedAt: time.Now().Unix(),
+	}
+	if err := env.store.Chunk().CreateMeta(meta); err != nil {
+		return err
+	}
+	// 入同一 collection（对齐 WK IndexInfo——摘要块进向量索引）；
+	// kbFactory 未装配（单测环境）→ 台账已写，索引跳过
+	if env.kbFactory == nil {
+		return nil
+	}
+	idx, err := env.kbFactory.CreateIndexer(ctx, job.KBID)
+	if err != nil {
+		return err
+	}
+	cfg := common.IndexConfig{IndexName: "kb_" + job.KBID + "_chunks",
+		IndexType: "vector", UseCaptionForImages: false}
+	chunk := common.TextChunk{
+		ID:    id,
+		Text:  content,
+		DocID: job.DocID,
+		Metadata: NormalizeVectorMetadata(map[string]any{
+			"chunk_id":    id,
+			"doc_id":      job.DocID,
+			"kb_id":       job.KBID,
+			"source_type": "summary",
+		}),
+	}
+	success, err := idx.BuildIndex(ctx, []common.TextChunk{chunk}, cfg, env.embedModel,
+		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))
+	if err != nil {
+		return err
+	}
+	if !success {
+		return fmt.Errorf("summary chunk index build failed")
+	}
+	return nil
 }

@@ -173,7 +173,9 @@ func (s *KBEnhanceSuite) TestEnhance全链() {
 	// chunk QuestionsJSON 落库（真实 SQLite 直查）
 	store := s.openEnhanceStore()
 	metas := []map[string]any{}
-	s.Require().NoError(store.DB().Table("kb_chunk_meta").Where("doc_id = ?", docID).Find(&metas).Error)
+	// 31.5t：summary chunk 行无生成问题，排除后再断言
+	s.Require().NoError(store.DB().Table("kb_chunk_meta").
+		Where("doc_id = ? AND chunk_type != ?", docID, "summary").Find(&metas).Error)
 	s.Require().NotEmpty(metas)
 	qCount := 0
 	for _, m := range metas {

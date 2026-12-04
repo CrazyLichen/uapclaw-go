@@ -265,6 +265,9 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	}
 	// 31.5n：基础去重（WeKnora merge 插件 Step2/Step8 对齐——ID + 文本签名）
 	hits = dedupeHits(hits)
+	// 31.5t：跨库近重复合并（WeKnora removePartialOverlaps 对齐——子串包含
+	// 或 token 重叠 0.85/独有词 2%/规模比 3）
+	hits = removePartialOverlaps(hits)
 	// 31.5l 批 B：image 证据合并（WeKnora InheritImageEvidence 对齐）——
 	// 同 image_path 的 image_vector 命中与 caption/ocr 命中去重：保留文本命中
 	// （rerank/回答上下文更稳），继承图片证据标记（kb_image_evidence=true）

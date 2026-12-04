@@ -25,6 +25,9 @@ type ChunkEnrich struct {
 	// Questions 该 chunk 的全部生成问题串（31.5r 对齐 WeKnora rerank
 	// enrichments——GetQuestionStrings 全量拼入 passage，无论命中哪一条）
 	Questions []string
+	// ImageTexts 关联图片的 caption/OCR 文本（31.5t 对齐 WeKnora EnrichedPassage
+	// ImageInfo enrichment——caption 与 OCR 各一条，去重、≠正文）
+	ImageTexts []string
 	// Found 台账有行（gq 等纯向量行缺行=false，保留命中不剔除）
 	Found bool
 }
@@ -76,6 +79,9 @@ func enrichStage(ctx context.Context, p ChunkEnrichProvider, results []common.Re
 			}
 			if len(e.Questions) > 0 {
 				results[i].Metadata["kb_questions"] = e.Questions
+			}
+			if len(e.ImageTexts) > 0 {
+				results[i].Metadata["kb_image_texts"] = e.ImageTexts
 			}
 		}
 		out = append(out, results[i])

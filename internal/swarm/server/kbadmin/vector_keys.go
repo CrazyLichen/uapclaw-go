@@ -23,15 +23,19 @@ const (
 	VectorKeyIsRecommended  = "is_recommended"
 )
 
-// WK ChunkSourceType int 枚举（types/embedding.go:7-15）：Chunk=0/Image=3
+// WK ChunkSourceType int 枚举（types/embedding.go:7-15）：Chunk=0/Passage=1/
+// Summary=2/Image=3
 const (
-	VectorSourceTypeChunk int = 0
-	VectorSourceTypeImage int = 3
+	VectorSourceTypeChunk   int = 0
+	VectorSourceTypePassage int = 1
+	VectorSourceTypeSummary int = 2
+	VectorSourceTypeImage   int = 3
 )
 
 // NormalizeVectorMetadata 把 TextChunk.Metadata 收敛为对齐键集（写入索引前
 // 调用；旧键 doc_id/kb_id 同批删除——rule 8，存量索引重解析重建）
 func NormalizeVectorMetadata(m map[string]any) map[string]any {
+	st, _ := m["source_type"].(string)
 	out := map[string]any{
 		VectorKeyChunkID:       strVal(m, "chunk_id"),
 		VectorKeyKnowledgeID:   strVal(m, "doc_id"),
@@ -46,6 +50,9 @@ func NormalizeVectorMetadata(m map[string]any) map[string]any {
 		out[VectorKeySourceID] = strVal(m, "vector_row_id")
 		out[VectorKeyChunkID] = strVal(m, "chunk_id")
 		out[VectorKeySourceType] = VectorSourceTypeChunk
+	} else if st == "summary" {
+		out[VectorKeySourceID] = strVal(m, "chunk_id")
+		out[VectorKeySourceType] = VectorSourceTypeSummary
 	} else if isImageSourceChunk(m) {
 		out[VectorKeySourceID] = strVal(m, "chunk_id")
 		out[VectorKeySourceType] = VectorSourceTypeImage

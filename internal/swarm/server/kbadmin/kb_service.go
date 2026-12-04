@@ -108,6 +108,30 @@ func (f *RetrievalKBFactory) SetParentContentProvider(p knowledgebase.ParentCont
 	f.parentProvider = p
 }
 
+// imageTextsFromInfo 解析 ImageInfo JSON → caption/OCR 文本列表（31.5t；
+// 去重与空值过滤，正文本身不再重复）
+func imageTextsFromInfo(infoJSON, body string) []string {
+	if infoJSON == "" {
+		return nil
+	}
+	var info map[string]any
+	if json.Unmarshal([]byte(infoJSON), &info) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, key := range []string{"caption", "ocr"} {
+		v, _ := info[key].(string)
+		v = strings.TrimSpace(v)
+		if v == "" || v == strings.TrimSpace(body) || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
 // chunkMetaParentProvider 台账实现：子块 chunkID → 父块（ParentChunkID →
 // Content）。无父/查无的 ID 不在返回 map 中（applyParentStage 保留子块正文）。
 type chunkMetaParentProvider struct {
@@ -806,6 +830,9 @@ func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string)
 		if m.QuestionsJSON != "" {
 			_ = json.Unmarshal([]byte(m.QuestionsJSON), &qs)
 		}
+		// 31.5t：ImageInfo → caption/OCR 富化文本（对齐 WeKnora EnrichedPassage
+		// ——去重、≠正文）
+		imgTexts := imageTextsFromInfo(m.ImageInfo, m.Content)
 		out[id] = knowledgebase.ChunkEnrich{
 			Content:       m.Content,
 			ContextHeader: m.ContextHeader,
@@ -813,6 +840,7 @@ func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string)
 			Enabled:       m.Enabled,
 			Found:         true,
 			Questions:     qs,
+			ImageTexts:    imgTexts,
 		}
 	}
 	return out

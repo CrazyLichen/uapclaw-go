@@ -45,11 +45,27 @@ var (
 // 无论命中哪一条问题行；kb_questions metadata）
 func modelPassage(r common.RetrievalResult) string {
 	p := cleanPassage(r.Text)
+	// enrichments（对齐 WeKnora EnrichedPassage——图片 caption/OCR 各一条在前，
+	// 生成问题串一条在后，join "\n"）
+	var enrichments []string
+	body := strings.TrimSpace(r.Text)
+	addText := func(t string) {
+		t = strings.TrimSpace(t)
+		if t != "" && t != body {
+			enrichments = append(enrichments, t)
+		}
+	}
+	for _, t := range imageTexts(r) {
+		addText(t)
+	}
 	if qs := questionStrings(r); len(qs) > 0 {
+		enrichments = append(enrichments, strings.Join(qs, "; "))
+	}
+	if len(enrichments) > 0 {
 		if strings.TrimSpace(p) != "" {
 			p += "\n\n"
 		}
-		p += strings.Join(qs, "; ")
+		p += strings.Join(enrichments, "\n")
 	}
 	if strings.TrimSpace(p) == "" {
 		return p
@@ -72,6 +88,15 @@ func questionStrings(r common.RetrievalResult) []string {
 	return raw
 }
 
+// imageTexts 命中关联图片的 caption/OCR 文本（enrichStage 富化的 kb_image_texts）
+func imageTexts(r common.RetrievalResult) []string {
+	raw, ok := r.Metadata["kb_image_texts"].([]string)
+	if !ok {
+		return nil
+	}
+	return raw
+}
+
 // metaStr metadata 字符串读取（nil 安全）
 func metaStr(r common.RetrievalResult, key string) string {
 	if r.Metadata == nil {
@@ -81,11 +106,70 @@ func metaStr(r common.RetrievalResult, key string) string {
 	return strings.TrimSpace(v)
 }
 
+// passageFence 行首围栏识别（对齐 WeKnora passageFence——返回围栏字符与长度；
+// 围栏内的代码块逐字保留不清洗）
+func passageFence(line string) (marker byte, length int) {
+	trimmed := strings.TrimLeft(line, " ")
+	if len(line)-len(trimmed) > 3 || len(trimmed) == 0 {
+		return 0, 0
+	}
+	marker = trimmed[0]
+	if marker != '`' && marker != '~' {
+		return 0, 0
+	}
+	for length < len(trimmed) && trimmed[length] == marker {
+		length++
+	}
+	return marker, length
+}
+
 // cleanPassage markdown/结构噪音清洗（WeKnora CleanPassage 复刻，顺序一致：
 // LaTeX 解包 → HTML 标签 → 嵌套图片解包 → 图片引用删 → 链接转显示文本 →
 // 裸 URL 删 → 表格分隔行删 → 表格行转逗号文本 → 标题符剥 → 引用符剥 →
 // 粗斜体解包 → 列表符剥 → 连续空行折叠）
 func cleanPassage(text string) string {
+	// 围栏分段（对齐 WeKnora CleanPassage 结构——代码围栏内逐字保留，围栏外
+	// 逐段清洗；空围栏（```) 开合切换）
+	var out strings.Builder
+	prose := strings.Builder{}
+	flush := func() {
+		if prose.Len() == 0 {
+			return
+		}
+		out.WriteString(cleanPassageProse(prose.String()))
+		prose.Reset()
+	}
+	var fenceChar byte
+	fenceLength := 0
+	for _, line := range strings.Split(text, "\n") {
+		marker, length := passageFence(line)
+		switch {
+		case fenceChar == 0 && marker != 0 && length >= 3:
+			// 开围栏：先清洗围栏前的 prose
+			flush()
+			fenceChar, fenceLength = marker, length
+			out.WriteString(line)
+			out.WriteString("\n")
+		case fenceChar != 0 && marker == fenceChar && length >= fenceLength &&
+			strings.TrimSpace(strings.TrimLeft(line, " ")[length:]) == "":
+			// 闭围栏：逐字保留后回到 prose 清洗
+			fenceChar = 0
+			out.WriteString(line)
+			out.WriteString("\n")
+		case fenceChar != 0:
+			out.WriteString(line) // 围栏内逐字
+			out.WriteString("\n")
+		default:
+			prose.WriteString(line)
+			prose.WriteString("\n")
+		}
+	}
+	flush()
+	return passageExcessNLRe.ReplaceAllString(out.String(), "\n\n")
+}
+
+// cleanPassageProse 单段清洗（围栏外；WeKnora 11 步顺序一致）
+func cleanPassageProse(text string) string {
 	text = passageLatexBlockRe.ReplaceAllString(text, "$1")
 	text = passageHTMLTagRe.ReplaceAllString(text, "")
 	text = passageLinkedImageRe.ReplaceAllString(text, "![$1]($1)")
@@ -107,6 +191,5 @@ func cleanPassage(text string) string {
 	text = passageBoldItalic2Re.ReplaceAllString(text, "$1")
 	text = passageBoldItalic1Re.ReplaceAllString(text, "$1")
 	text = passageListMarkerRe.ReplaceAllString(text, "")
-	text = passageExcessNLRe.ReplaceAllString(text, "\n\n")
 	return strings.Trim(text, "\n")
 }
