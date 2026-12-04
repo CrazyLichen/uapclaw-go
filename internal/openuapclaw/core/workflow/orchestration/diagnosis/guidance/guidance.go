@@ -22,7 +22,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/llmjson"
@@ -212,10 +211,6 @@ const matchSymptomPrompt = `你是售后工单诊断系统的表象确认器。�
 // 卡自由文本先 LLM 确认同意与否——同意→锁定该表象缩小根因范围；不同意→
 // 答复进 Extras 重查过滤循环）。invoke 未装配 → 返回不匹配（调用方兜底）。
 func (g *GuidanceRuntime) MatchSymptom(ctx context.Context, symptoms []string, text string) (string, error) {
-	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
-		_, _ = f.WriteString(fmt.Sprintf("BPROBE matchenter symptoms=%v text=%q\n", symptoms, text))
-		_ = f.Close()
-	}
 	if g == nil || g.invoke == nil {
 		return "", fmt.Errorf("guidance runtime not configured")
 	}
@@ -223,10 +218,6 @@ func (g *GuidanceRuntime) MatchSymptom(ctx context.Context, symptoms []string, t
 		strings.Join(symptoms, "\n"), text))
 	if err != nil {
 		return "", err
-	}
-	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
-		_, _ = f.WriteString(fmt.Sprintf("BPROBE matchsymptom raw=%q\n", resp))
-		_ = f.Close()
 	}
 	return parseMatchSymptom(resp)
 }

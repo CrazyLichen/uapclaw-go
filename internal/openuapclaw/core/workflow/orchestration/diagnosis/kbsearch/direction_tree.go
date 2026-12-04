@@ -3,8 +3,6 @@ package kbsearch
 // ──────────────────────────── 导入 ────────────────────────────
 
 import (
-	"fmt"
-	"os"
 	"sort"
 )
 
@@ -66,10 +64,6 @@ type TreeOut struct {
 //	多根因 & 多表象 → select_symptom（未弹表象）
 //	过滤后集合空 → upgrade（发完/弹完仍未收敛）
 func JudgeTree(in TreeInput) TreeOut {
-	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
-		_, _ = f.WriteString(fmt.Sprintf("BPROBE judge roots=%v sentR=%v symptoms=%v sentS=%v has=%v\n", in.Roots, in.SentRoots, in.Symptoms, in.SentSymptoms, in.HasResults))
-		_ = f.Close()
-	}
 	if !in.HasResults {
 		// 无命中：Exhausted=false——调用方走改写前援（重查同结果再升级）
 		return TreeOut{Action: TreeUpgrade, Exhausted: false}
