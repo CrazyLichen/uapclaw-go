@@ -12,6 +12,7 @@ import (
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -126,11 +127,26 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	}
 	// 30.3：caption 视觉 LLM 装配（无可用模型 → nil，captioner 禁用态软失败）。
 	// 31.5m：文档级覆盖——nil CaptionOverride = 自动（有可用视觉模型即启用）；
-	// Enabled=false 显式关闭（不装配客户端）；Model 非 nil 优先按 alias/
-	// model_name 匹配默认模型表（pickModelEntry 三级匹配，未命中回落首条）
-	docs, err := ap.Process(ctx, job.FilePath, parser.WithLLMClient(resolveVisionLLM(job.CaptionOverride)))
+	// Enabled=false 显式关闭：不装配视觉客户端（captioner/OCR 均禁用）且过滤
+	// 图片衍生文档——不产生 caption/OCR/image_vector 空块（31.5m 反馈⑨：
+	// 开关语义 = 整单跳过图片描述链，对齐 WeKnora vlm_config.enabled=false）
+	var visionClient *llm.Model
+	if job.CaptionOverride == nil || job.CaptionOverride.Enabled {
+		visionClient = resolveVisionLLM(job.CaptionOverride)
+	}
+	docs, err := ap.Process(ctx, job.FilePath, parser.WithLLMClient(visionClient))
 	if err != nil {
 		return err
+	}
+	if job.CaptionOverride != nil && !job.CaptionOverride.Enabled {
+		kept := make([]reranker.Document, 0, len(docs))
+		for _, d := range docs {
+			if isImageSourceDoc(d) {
+				continue
+			}
+			kept = append(kept, d)
+		}
+		docs = kept
 	}
 	// 文档 ID 统一为 kb_doc.ID（向量库 doc_id 维度对齐；删除/重建以 docID 为粒度）
 	for i := range docs {

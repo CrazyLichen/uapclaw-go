@@ -19,10 +19,13 @@ import (
 
 // resolveVisionLLM 从平台默认模型配置解析视觉 LLM 客户端（caption 用）。
 // override 为文档级图像描述覆盖（31.5m）：nil = 自动（首条默认模型）；
-// Enabled=false 调用方不进本函数；Model 非 nil 按三级匹配选条目（未命中
-// Warn 后回落首条）。装配失败 Warn 日志 + 返回 nil（captioner 禁用态），
-// 不阻塞解析。
+// Enabled=false 调用方（parseStep）短路不进本函数；Model 非 nil 按三级匹配
+// 选条目（未命中 Warn 后回落首条）。装配失败 Warn 日志 + 返回 nil
+// （captioner 禁用态），不阻塞解析。
 func resolveVisionLLM(override *DocImageCaptionOverride) *llm.Model {
+	if override != nil && !override.Enabled {
+		return nil
+	}
 	// Python: from jiuwenswarm.common.config import get_default_models
 	entries := config.GetDefaultModels(nil)
 	if len(entries) == 0 {
