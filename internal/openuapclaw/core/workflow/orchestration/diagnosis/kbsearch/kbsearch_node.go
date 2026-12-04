@@ -151,19 +151,13 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		}
 		switch act {
 		case ActConfirm:
-			// 同库去重（31.7 §5.2；31.8 决议 14：分桶迁 loop state）：top1 doc_id
-			// 与本库已提集合比对——已提出过 = 无新结论，转升级下行（不重复骚扰）；
-			// 未提出过 = 登记 + 提交。首跑集合为空必通过（保底一次执行）。
+			// 提交（business 域无自身去重——"已提出转升级"语义由上游 history 层
+			// 承担（31.7 §5.2 升级判定在 history dedup 出口）；business 是升级
+			// 终点库，提交必须幂等：ConfirmNode 挂起触发引擎全图重放时本节点
+			// 二次执行（J7_2 探针实证 business judge ×2），dedup 会把刚提交的
+			// 结论误判"无新结论"→agent 缺位→settle→方案段丢失。
+			// ConfirmNode Presented 防重播兜底外发重复（同 key 静默、新 key 外发）。
 			topDoc := topDocID(res)
-			if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
-				logger.Info(logComponentNode).
-					Str("scope", string(scope)).
-					Str("top_doc", topDoc).
-					Msg("kbsearch reentry: top1 already proposed, no new conclusion")
-				st.Trail = append(st.Trail, traceEntry("kbsearch", fmt.Sprintf(
-					"scope=%s dedup_hit doc=%s", scope, topDoc)))
-				return n.exitAction(sess, st, loop, scope)
-			}
 			loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
 			proposal, citations := n.buildProposal(res)
 			// 结论入状态链（31.8 决议 14：DiagnosisConclusion 结构化载体——
