@@ -93,6 +93,30 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	sess *session.NodeSessionFacade) (map[string]any, error) {
 	st := n.loadOrCreateState(sess, inputs)
 	loop := loadLoopState(sess)
+	// Phase 快道（2026-12-16 用户拍板 1：状态枚举驱动）——card_pending =
+	// 排查/引导卡挂起中（用户未应答的引擎重放）：跳过检索与 LLM 生成，
+	// 直接用 loop.LastCard 快照幂等重挂。消费语义由读后清保证（新实例载入
+	// 即清 state，不会重复消费）；有应答 → 消费后清 Phase 落入主流程
+	// （归并 Extras → 真重检索一次不省）。
+	if st.Phase == diagstate.PhaseCardPending && loop.LastCard != nil {
+		logger.Info(logComponentNode).
+			Str("scope", string(n.scope())).
+			Str("last_card_root", loop.LastCardRoot).
+			Msg("kbsearch replay: phase=card_pending, skip retrieval/LLM, re-interact cached card")
+		ans, err := sess.InteractWithResult(ctx, loop.LastCard)
+		if err != nil {
+			return nil, err // 重放无应答 → 幂等再挂起
+		}
+		// 有应答 → 清 Phase，落入主流程（归并/收敛由主流程承载）
+		st.Phase = diagstate.PhaseRetrieved
+		am := unwrapAnswer(ans)
+		if am != nil {
+			st.GuidanceRounds-- // 快道消费代 runGuidance 消费段完成 ++/-- 配对
+			guidance.MergeGuidanceAnswers(st, nil, rawAnswerText(ans))
+			loop.SentRootCauses = append(loop.SentRootCauses, loop.LastCardRoot)
+		}
+		n.saveState(sess, st, loop)
+	}
 	rewritten := false // 改写重查每轮判定最多一次（防闩锁+失败降级的无限循环）
 	scope := n.scope()
 	// ⓪confirm 重入感知（31.8 决议 14：不再读 inputs["confirm_feedback"] 传参键——
@@ -414,6 +438,10 @@ func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessio
 		qs = guidance.FallbackQuestions()
 	}
 	card := map[string]any{"component": n.component, "questions": qs}
+	// LLM 生成结果缓存进 loop.LastCard + Phase（用户拍板 1）：恢复重放直接
+	// 复用已生成卡幂等重挂，不再重复调 LLM（B 分支挂死根因）
+	loop.LastCard, loop.LastCardRoot = card, firstRoot(cands)
+	st.Phase = diagstate.PhaseCardPending
 	st.GuidanceRounds++
 	n.saveState(sess, st, loop)
 	ans, err := sess.InteractWithResult(ctx, card)
@@ -421,6 +449,8 @@ func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessio
 		return false, err // 首调挂起 panic 向上传播（questioner 同链）
 	}
 	st.GuidanceRounds--
+	st.Phase = diagstate.PhaseRetrieved
+	loop.LastCard, loop.LastCardRoot = nil, ""
 	// runtime buildInteractiveInputFromAnswers 产出形态解包（{"answers": {...}}；
 	// 裸文本/裸 map 不经此包装——IntentNode.ExtractUserAnswer 同款）
 	if m, ok := ans.(map[string]any); ok {
@@ -562,12 +592,16 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 			return false, nil, nil
 		}
 		card := buildStepsCard(n.component, tree.RootCause, tree.Steps)
+		loop.LastCard, loop.LastCardRoot = card, tree.RootCause
+		st.Phase = diagstate.PhaseCardPending
+		n.saveState(sess, st, loop)
 		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
 			return false, nil, err // 首调挂起 panic 向上传播（重放不计轮数）
 		}
 		// 消费成功才计数（对齐 intent ++/-- 配对语义；重放消费路径同此行）
 		st.GuidanceRounds++
+		st.Phase = diagstate.PhaseRetrieved
 		n.saveState(sess, st, loop)
 		am := unwrapAnswer(ans)
 		if am != nil && pickOption(am, tree.Steps) != "" {
@@ -708,6 +742,16 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 		"proposal":        proposal,
 		"citations":       citations,
 	}, nil
+}
+
+// firstRoot 候选首根因（兜底卡 root 归档用）
+func firstRoot(cands []diagstate.RootCauseCandidate) string {
+	for _, c := range cands {
+		if c.RootCause != "" {
+			return c.RootCause
+		}
+	}
+	return ""
 }
 
 // rootsBySymptom 表象 → 根因集合（候选案例 metadata.title/root_cause 聚合；

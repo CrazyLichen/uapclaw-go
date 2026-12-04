@@ -128,6 +128,9 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 		// 未解决/纯补充：用户文本并入共享 Extras（31.8 决议——kbsearch 退回重入
 		// 经 loop.ProposedDigest 感知后重检索，补充特征由 Extras 携带）
 		st.Features.Extras = append(st.Features.Extras, userInput)
+		// Phase 清回（2026-12-16 Phase 快道配套）：kbsearch 发卡时置
+		// card_pending，back 重入若不清，快道会误命中劫持 confirm 的恢复循环
+		st.Phase = diagstate.PhaseRetrieved
 	}
 	logger.Info(logComponentConfirm).
 		Str("answer", string(kind)).

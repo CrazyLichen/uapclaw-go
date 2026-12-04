@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -277,17 +279,27 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	require.Equal(t, 1, saved.GuidanceRounds) // 挂起路径轮数保留
 	require.Len(t, loop.RecallCandidates, 2)
 
-	// 恢复：应答预置在恢复 facade（生产语义：恢复输入经引擎装配的会话队列，
-	// 引擎重放到 Interact 同一调用点同步返回——恢复输入只进绑定执行，决议 23）
-	// → 就地归并入 Extras → 重检索单向
+	// 恢复（2026-12-16 语义修正）：Phase 快道消费应答归并 Extras → 主流程
+	// 重检索（BatchRetrieve 弹序：恢复轮仍返回双案例多向）→ 判定树发卡循环
+	// → 第二张兜底卡挂起（正确行为：SentRootCauses 过滤推进 + 轮数守卫约束）
 	sess2 := newResumeFacade(t, sess)
 	seedResumeInput(t, sess2, map[string]any{"answers": map[string]any{"偶发还是必现？": "偶发"}})
-	out, err := n.Execute(context.Background(), stateInput(saved), sess2)
-	require.NoError(t, err)
-	require.Equal(t, "confirm", out["action"])
-	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
-	require.Contains(t, outSt.Features.Extras, "偶发") // 应答并入 Extras（同一调用点同步消费）
-	require.Equal(t, 1, outSt.GuidanceRounds)        // 轮数回退后保持
+	_, suspendErr := func() (o map[string]any, e error) {
+		defer func() {
+			if r := recover(); r != nil {
+				e = fmt.Errorf("suspended: %v", r)
+			}
+		}()
+		return n.Execute(context.Background(), stateInput(saved), sess2)
+	}()
+	require.Error(t, suspendErr, "恢复轮第二张兜底卡挂起（发卡循环）")
+	saved2 := readState(t, sess2)
+	require.Contains(t, saved2.Features.Extras, "偶发") // 应答并入 Extras
+	require.Equal(t, 1, saved2.GuidanceRounds)        // ++/-- 配对回退保持
+	loop2 := readLoopState(t, sess2)
+	require.Contains(t, strings.Join(loop2.SentRootCauses, ","), "证书过期") // 发卡游标推进
+	require.Equal(t, diagstate.PhaseCardPending, saved2.Phase)           // Phase 停在挂起
+	require.NotNil(t, loop2.LastCard, "第二张卡快照已缓存")                       // 重放缓存就位
 }
 
 // TestHistoryKBSearchNode_无命中改写升级 Extras 非空 → 改写重查一次 → 仍无命中升级
