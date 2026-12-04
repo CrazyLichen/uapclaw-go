@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 
@@ -247,59 +246,62 @@ func TestHistoryKBSearchNode_单向提交(t *testing.T) {
 	require.True(t, loop.ProposedDigest)
 }
 
-// TestHistoryKBSearchNode_多向挂起恢复 双根因 → 判别卡挂起 → 恢复（引擎重放，
-// Interact 同一调用点同步取应答）→ 归并 → 重检索单向（自然中断流程，零节点级挂起状态）
+// TestHistoryKBSearchNode_多向Top1直答与过滤推进（2026-12-16 用户定稿）：
+// 单表象多根因不发排查卡——Top1 直接出结论走 confirm（正常返回）；
+// back 重入（Extras 带用户输入）后 SentRootCauses 过滤推进下一个 Top1；
+// 全部发完 → 无新结果 → 升级（confirm 循环不受 round 限制）。
 func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	r := &stubRetriever{responses: [][]common.RetrievalResult{
-		// 第一轮：双方向（挂起）
-		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案A"),
-			tripleResult("d2", "收不到消息", "根因", "下游限流", "方案B")},
-		// 恢复重放首轮：仍双方向（确定性检索；引擎重放到 Interact 调用点同步取应答）
-		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案A"),
-			tripleResult("d2", "收不到消息", "根因", "下游限流", "方案B")},
-		// 归并后重检索：单向
-		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换证书")},
+		// 首轮：双根因多向
+		{tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换 TLS 证书"),
+			tripleResult("d2", "收不到消息", "根因", "下游限流", "方案：扩容限流阈值")},
+		// back 重入轮：重检索单向（下游限流——SentRootCauses 过滤证书过期后推进）
+		{tripleResult("d2", "收不到消息", "根因", "下游限流", "方案：扩容限流阈值")},
+		// 第三轮：stub 弹尽 → 空响应 → 无新结果 → 升级
+		{},
 	}}
 	cfg := diagstate.LoadWorkflowConfig(t.TempDir())
-	cfg.GuidanceRoundsLimit = 3 // 2 轮引导余量（恢复轮 rounds=1 < limit-1=2 → 再引导）
 	deps := RetrievalDeps{KB: newTestGraphKB(t, r), History: true}
-	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
-		return `{"questions":[{"question":"偶发还是必现？","options":[{"label":"偶发","value":"偶发"},{"label":"必现","value":"必现"}],"multi_select":false,"header":"频率"}]}`, nil
-	})
-	n := NewHistoryKBSearchNode(cfg, deps, g, nil)
+	n := NewHistoryKBSearchNode(cfg, deps, nil, nil)
 	sess := newTestSession(t, "kbsearch_h")
-	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息"}}
 
-	func() {
-		defer assertInterrupt(t, nil)()
-		_, _ = n.Execute(context.Background(), stateInput(st), sess) // 首调挂起（panic）
-	}()
-	saved := readState(t, sess)
-	loop := readLoopState(t, sess)
-	require.Equal(t, 1, saved.GuidanceRounds) // 挂起路径轮数保留
-	require.Len(t, loop.RecallCandidates, 2)
+	// 首轮：多向 → Top1（证书过期）直答 → confirm outputs（正常返回不挂起）
+	out, err := n.Execute(context.Background(), stateInput(&diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息"},
+	}), sess)
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
+	require.Equal(t, "证书过期", outSt.Conclusion.RootCause, "Top1 直答")
+	require.True(t, outSt.Phase == diagstate.PhaseRetrieved, "提交后 Phase 清回")
+	loop1 := readLoopState(t, sess)
+	require.Equal(t, []string{"证书过期"}, loop1.SentRootCauses, "发卡游标推进")
+	require.True(t, loop1.ProposedDigest)
 
-	// 恢复（2026-12-16 语义修正）：Phase 快道消费应答归并 Extras → 主流程
-	// 重检索（BatchRetrieve 弹序：恢复轮仍返回双案例多向）→ 判定树发卡循环
-	// → 第二张兜底卡挂起（正确行为：SentRootCauses 过滤推进 + 轮数守卫约束）
-	sess2 := newResumeFacade(t, sess)
-	seedResumeInput(t, sess2, map[string]any{"answers": map[string]any{"偶发还是必现？": "偶发"}})
-	_, suspendErr := func() (o map[string]any, e error) {
-		defer func() {
-			if r := recover(); r != nil {
-				e = fmt.Errorf("suspended: %v", r)
-			}
-		}()
-		return n.Execute(context.Background(), stateInput(saved), sess2)
-	}()
-	require.Error(t, suspendErr, "恢复轮第二张兜底卡挂起（发卡循环）")
-	saved2 := readState(t, sess2)
-	require.Contains(t, saved2.Features.Extras, "偶发") // 应答并入 Extras
-	require.Equal(t, 1, saved2.GuidanceRounds)        // ++/-- 配对回退保持
-	loop2 := readLoopState(t, sess2)
-	require.Contains(t, strings.Join(loop2.SentRootCauses, ","), "证书过期") // 发卡游标推进
-	require.Equal(t, diagstate.PhaseCardPending, saved2.Phase)           // Phase 停在挂起
-	require.NotNil(t, loop2.LastCard, "第二张卡快照已缓存")                       // 重放缓存就位
+	// back 重入（模拟 confirm 未解决退回：Extras 已由 confirm 并入共享态、
+	// Phase 已清回）→ 重检索 → SentRootCauses 过滤 → 下一 Top1（下游限流）
+	st2 := &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Extras: []string{"还是不行"}},
+		Phase:    diagstate.PhaseRetrieved,
+	}
+	loop2 := readLoopState(t, sess)
+	loop2.ProposedDigest = true
+	saveLoopState(sess, loop2)
+	out2, err := n.Execute(context.Background(), stateInput(st2), sess)
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out2["action"])
+	out2St := out2["diagnosis_state"].(*diagstate.DiagnosisState)
+	require.Equal(t, "下游限流", out2St.Conclusion.RootCause, "过滤推进下一 Top1")
+	require.Contains(t, strings.Join(readLoopState(t, sess).SentRootCauses, ","), "下游限流")
+
+	// 第三轮：无新结果（全部根因已提出，stub 弹尽空响应）→ 无新 → 升级
+	st3 := &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Extras: []string{"还是不行2"}},
+		Phase:    diagstate.PhaseRetrieved,
+	}
+	out3, err := n.Execute(context.Background(), stateInput(st3), sess)
+	require.NoError(t, err)
+	require.NotEqual(t, "confirm", out3["action"], "无新结果应升级")
 }
 
 // TestHistoryKBSearchNode_无命中改写升级 Extras 非空 → 改写重查一次 → 仍无命中升级

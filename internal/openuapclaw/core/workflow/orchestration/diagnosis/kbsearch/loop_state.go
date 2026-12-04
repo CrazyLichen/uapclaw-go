@@ -2,6 +2,7 @@ package kbsearch
 
 import (
 	"encoding/json"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
@@ -39,6 +40,9 @@ type kbsearchLoopState struct {
 	LastCard map[string]any `json:"last_card,omitempty"`
 	// LastCardRoot 挂起卡对应根因（消费后归并/提交定位）
 	LastCardRoot string `json:"last_card_root,omitempty"`
+	// LastRes 表象卡挂起时的检索结果快照（锁定表象后从快照取该表象根因集
+	// 走单表象流程——重放/恢复跳过检索）
+	LastRes []common.RetrievalResult `json:"last_res,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────

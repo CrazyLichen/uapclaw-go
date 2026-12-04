@@ -20,6 +20,7 @@ package guidance
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -226,4 +227,66 @@ func asString(v any) string {
 func asBool(v any) bool {
 	b, _ := v.(bool)
 	return b
+}
+
+// lowConfidenceThreshold LLM 判别低置信兜底阈值（与 confirm.classify 同语义）
+const lowConfidenceThreshold = 0.6
+
+// matchSymptomPrompt 表象认同判别提示词（业界分类最佳实践：任务 + 互斥候选
+// 定义 + 严格 JSON 输出 + 无匹配语义）。
+const matchSymptomPrompt = `你是售后工单诊断系统的表象确认器。系统此前向用户列出了若干候选问题表象，用户用自由文本做出了回应。请判断用户的回应是否认同其中某一个表象：
+
+候选表象：
+%s
+
+用户回应：%s
+
+判断规则：
+- 用户明确表示其中一个表象符合他的情况（如"就是推送收不到"、"对，消息发不出去"）→ 匹配该表象
+- 用户否认全部候选、或描述了列表之外的新表象 → 不匹配
+- 用户只是在补充背景信息、没有表态 → 不匹配
+
+输出要求：只输出一个 JSON 对象，不要输出任何其他内容，格式：
+{"matched": "匹配的表象原文，不匹配则为空串", "confidence": 0.0到1.0的数字}
+
+判断拿不准时降低 confidence（低于 0.6 系统会按不匹配处理，宁可保守）。`
+
+// MatchSymptom LLM 判别用户自由文本是否认同某候选表象（用户定稿 3：多表象
+// 卡自由文本先 LLM 确认同意与否——同意→锁定该表象缩小根因范围；不同意→
+// 答复进 Extras 重查过滤循环）。invoke 未装配 → 返回不匹配（调用方兜底）。
+func (g *GuidanceRuntime) MatchSymptom(ctx context.Context, symptoms []string, text string) (string, error) {
+	if g == nil || g.invoke == nil {
+		return "", fmt.Errorf("guidance runtime not configured")
+	}
+	resp, err := g.invoke(ctx, fmt.Sprintf(matchSymptomPrompt,
+		strings.Join(symptoms, "\n"), text))
+	if err != nil {
+		return "", err
+	}
+	return parseMatchSymptom(resp)
+}
+
+// parseMatchSymptom 判别结果解析（LLM 输出 JSON 容错：剥离围栏/前后噪音）。
+func parseMatchSymptom(resp string) (string, error) {
+	raw := strings.TrimSpace(resp)
+	raw = strings.TrimPrefix(raw, "```json")
+	raw = strings.TrimPrefix(raw, "```")
+	raw = strings.TrimSuffix(raw, "```")
+	if i := strings.Index(raw, "{"); i > 0 {
+		raw = raw[i:]
+	}
+	if j := strings.LastIndex(raw, "}"); j >= 0 && j+1 <= len(raw) {
+		raw = raw[:j+1]
+	}
+	var cr struct {
+		Matched    string  `json:"matched"`
+		Confidence float64 `json:"confidence"`
+	}
+	if err := json.Unmarshal([]byte(raw), &cr); err != nil {
+		return "", fmt.Errorf("match symptom output not JSON: %w", err)
+	}
+	if cr.Confidence < lowConfidenceThreshold {
+		return "", fmt.Errorf("low confidence %.2f", cr.Confidence)
+	}
+	return cr.Matched, nil
 }
