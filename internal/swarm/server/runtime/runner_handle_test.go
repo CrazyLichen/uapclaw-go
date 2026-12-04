@@ -133,7 +133,7 @@ func TestHandleSend_点卡恢复(t *testing.T) {
 	finalOut := &workflowbase.WorkflowOutput{
 		State: workflowbase.WorkflowExecutionStateCompleted,
 		Result: []stream.Schema{stream.OutputSchema{
-			Type: "end node stream", Payload: map[string]any{"response": "确认收到，问题已解决"},
+			Type: "answer", Payload: map[string]any{"output": "确认收到，问题已解决", "result_type": "answer"},
 		}},
 	}
 	ff := &fakeWorkflowFactory{outputs: []*workflowbase.WorkflowOutput{pendingOut("r-1"), finalOut}}

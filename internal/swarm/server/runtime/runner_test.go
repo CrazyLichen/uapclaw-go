@@ -7,12 +7,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
 )
 
 // ──────────────────────────── pending 存取 ────────────────────────────
@@ -83,29 +82,33 @@ func TestDiagnosisPending_键不撞react桥(t *testing.T) {
 
 // ──────────────────────────── chunk 流→E2A 映射 ────────────────────────────
 
-// TestMapNodeCommitChunk_节点提交块转final EndNodeStream 完整帧 → 一条 chat.final
-// （content=整段，无前置 delta）。
-func TestMapNodeCommitChunk_节点提交块转final(t *testing.T) {
-	frame := stream.OutputSchema{
-		Type:    constants.EndNodeStream,
-		Index:   1,
-		Payload: map[string]any{"response": "命中方案：更换 TLS 证书并重启推送服务"},
+// TestConsumeStream_全协议映射 31.6：delta/answer/tool/reasoning 透传，
+// answer → chat.final（ParseStreamChunk 同款映射）；EndNodeStream 特判已删。
+func TestConsumeStream_全协议映射(t *testing.T) {
+	chunks := []any{
+		stream.OutputSchema{Type: "content_chunk", Payload: map[string]any{"content": "排查"}},
+		stream.OutputSchema{Type: "tool_call", Payload: map[string]any{"tool_call": map[string]any{"name": "read_file"}}},
+		stream.OutputSchema{Type: "llm_reasoning", Payload: map[string]any{"content": "思考"}},
+		stream.OutputSchema{Type: "answer", Payload: map[string]any{"output": "命中方案：更换 TLS 证书并重启推送服务", "result_type": "answer"}},
+		stream.TraceSchema{Type: "trace", Payload: "mid"}, // trace 吞掉
 	}
-	ev := mapNodeCommitChunk(frame)
-	require.NotNil(t, ev)
-	assert.Equal(t, "chat.final", ev.EventType)
-	assert.Equal(t, "命中方案：更换 TLS 证书并重启推送服务", ev.Payload["content"])
+	evs := consumeWorkflowChunkStream(chunks)
+	require.Len(t, evs, 4)
+	assert.Equal(t, "chat.delta", evs[0].EventType)
+	assert.Equal(t, "排查", evs[0].Payload["content"])
+	assert.Equal(t, "chat.tool_call", evs[1].EventType)
+	assert.Equal(t, "chat.reasoning", evs[2].EventType)
+	assert.Equal(t, "chat.final", evs[3].EventType)
+	assert.Equal(t, "命中方案：更换 TLS 证书并重启推送服务", evs[3].Payload["content"])
 }
 
-// TestConsumeStream_delta吞掉与每段一条final 提交帧之间夹杂的 delta/中间帧一律吞掉；
-// 段数 = 提交帧数（与 token 粒度无关）。
-func TestConsumeStream_delta吞掉与每段一条final(t *testing.T) {
+// TestConsumeStream_每段一条final 31.6：两节点各一条 answer 帧 → 恰好两条 final；
+// 中间 trace/空帧不外发。
+func TestConsumeStream_每段一条final(t *testing.T) {
 	chunks := []any{
-		stream.OutputSchema{Type: "llm_delta", Payload: "更"}, // delta 吞掉
-		stream.OutputSchema{Type: "llm_delta", Payload: "换"}, // delta 吞掉
-		stream.OutputSchema{Type: constants.EndNodeStream, Payload: map[string]any{"response": "方案A"}},
-		stream.TraceSchema{Type: "trace", Payload: "mid"}, // trace 吞掉
-		stream.OutputSchema{Type: constants.EndNodeStream, Payload: map[string]any{"response": "方案B"}},
+		stream.OutputSchema{Type: "answer", Payload: map[string]any{"output": "方案A", "result_type": "answer"}},
+		stream.TraceSchema{Type: "trace", Payload: "mid"},
+		stream.OutputSchema{Type: "answer", Payload: map[string]any{"output": "方案B", "result_type": "answer"}},
 	}
 	evs := consumeWorkflowChunkStream(chunks)
 	finals := 0
@@ -114,7 +117,7 @@ func TestConsumeStream_delta吞掉与每段一条final(t *testing.T) {
 			finals++
 		}
 	}
-	assert.Equal(t, 2, finals, "每段恰好一条 final，delta/trace 不外发")
+	assert.Equal(t, 2, finals, "每段恰好一条 final，trace 不外发")
 }
 
 // TestConsumeStream_interaction分发 __interaction__ 帧 → 通用转换链
@@ -157,7 +160,8 @@ func TestConsumeStream_顺序_文本段先于卡(t *testing.T) {
 		Value: map[string]any{"request_id": "r-2", "questions": []map[string]any{{"question": "q"}}},
 	}
 	chunks := []any{
-		stream.OutputSchema{Type: constants.EndNodeStream, Payload: map[string]any{"response": "检索结果段"}},
+		// 31.6：文本段=ConfirmNode answer 帧（EndNodeStream 特判已删）
+		stream.OutputSchema{Type: "answer", Payload: map[string]any{"output": "检索结果段", "result_type": "answer"}},
 		stream.OutputSchema{Type: interaction.InteractionType, Payload: io},
 	}
 	evs := consumeWorkflowChunkStream(chunks)
@@ -185,8 +189,9 @@ func TestConsumeWorkflowOutput_ConfirmIntercepted(t *testing.T) {
 	r := &DiagnosisRunner{}
 	out := &workflowbase.WorkflowOutput{
 		Result: []stream.Schema{
-			stream.OutputSchema{Type: constants.EndNodeStream, Index: 0,
-				Payload: map[string]any{"response": "方案A全文"}},
+			// 31.6：结论段 = ConfirmNode answer 帧（EndNodeStream 特判已删）
+			stream.OutputSchema{Type: "answer", Index: 0,
+				Payload: map[string]any{"output": "方案A全文", "result_type": "answer"}},
 			confirmInteractFrame(),
 		},
 		State: workflowbase.WorkflowExecutionStateInputRequired,
