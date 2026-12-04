@@ -110,8 +110,11 @@ func newRealEnv(t *testing.T, historySeeds []common.TextChunk) *realEnv {
 		t.Skipf("LLM 端点不可达（网络），跳过真模型用例: %v", chatErr)
 	}
 	embReq, _ := json.Marshal(map[string]any{"model": embedModel, "input": []string{"探针"}})
-	embResp, embErr := http.Post(embedBase+"/embeddings", "application/json",
+	embReq2, _ := http.NewRequest(http.MethodPost, embedBase+"/embeddings",
 		strings.NewReader(string(embReq)))
+	embReq2.Header.Set("Content-Type", "application/json")
+	embReq2.Header.Set("Authorization", "Bearer "+embedKey)
+	embResp, embErr := http.DefaultClient.Do(embReq2)
 	if embErr != nil {
 		t.Skipf("嵌入端点不可达（网络），跳过: %v", embErr)
 	}
