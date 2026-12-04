@@ -89,6 +89,15 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 			Msg("diagnosis agent build failed")
 		return n.failOutput(st, sess, fmt.Errorf("agent build: %w", err))
 	}
+	// 先显式初始化（CreateNewContextEngine 依赖 reactAgent 就绪——
+	// Stream 内部 ensureInitialized 是惰性的，播种必须前置）
+	ctx, initErr := deepAgent.EnsureInitialized(ctx)
+	if initErr != nil {
+		logger.Error(logComponentAgent).Err(initErr).
+			Str("component", ComponentMarker).
+			Msg("diagnosis agent init failed")
+		return n.failOutput(st, sess, fmt.Errorf("agent init: %w", initErr))
+	}
 	sessionID := agentSessionID(st)
 	if _, err := deepAgent.CreateNewContextEngine(ctx, sessionID,
 		diagstate.HistoryToMessages(st.History)); err != nil {
@@ -215,6 +224,11 @@ func joinParts(parts []string) string {
 // → ActionOutConfirm（凡出口经确认，用户可补充重试——spec 31.6 §6）。
 func (n *AgentNode) failOutput(st *diagstate.DiagnosisState,
 	sess *session.NodeSessionFacade, cause error) (map[string]any, error) {
+	// 31.8 决议 14：结论消费统一走 Conclusion 结构化载体——失败告知文本
+	// 同样入 Conclusion（confirm transformer 读 Conclusion.Solution，proposal
+	// 键仅为兼容保留）
+	st.Conclusion.Solution = failureNotice
+	st.Conclusion.SourceScope = diagstate.ScopeAgent
 	st.AppendHistory(diagstate.HistoryEvent{
 		Role: "assistant", Stage: "agent", Text: failureNotice,
 	})

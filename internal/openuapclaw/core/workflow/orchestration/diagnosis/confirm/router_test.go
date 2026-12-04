@@ -38,7 +38,7 @@ func TestConfirmRouter_Select(t *testing.T) {
 		{"confirmed→settle", confirmOuts(ActionOutSettle, ""), NodeSettle},
 		{"未解决退回 history", confirmOuts(ActionOutBack, string(diagstate.ScopeHistory)), NodeKBSearchHistory},
 		{"未解决退回 business", confirmOuts(ActionOutBack, string(diagstate.ScopeBusiness)), NodeKBSearchBusiness},
-		{"未知来源降级 settle", confirmOuts(ActionOutBack, "agent"), NodeSettle},
+		{"agent 退回真节点（31.6 接回）", confirmOuts(ActionOutBack, string(diagstate.ScopeAgent)), NodeAgent},
 		{"未知 action 降级 settle", confirmOuts("bogus", ""), NodeSettle},
 	}
 	for _, tc := range cases {
@@ -50,6 +50,7 @@ func TestConfirmRouter_Select(t *testing.T) {
 			// 退回目标 dummy 节点 + settle 终组件（路由可达性；graph_router_test 同款）
 			w.AddWorkflowComp(NodeKBSearchHistory, &actionComposable{exec: &actionComp{outs: map[string]any{}}}, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 			w.AddWorkflowComp(NodeKBSearchBusiness, &actionComposable{exec: &actionComp{outs: map[string]any{}}}, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+			w.AddWorkflowComp(NodeAgent, &actionComposable{exec: &actionComp{outs: map[string]any{}}}, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil) // 31.6 接回
 			endCfg, cfgErr := flow.NewEndConfig("completed")
 			require.NoError(t, cfgErr)
 			endComp, compErr := flow.NewEnd(endCfg)
