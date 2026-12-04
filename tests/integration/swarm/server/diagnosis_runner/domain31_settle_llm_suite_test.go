@@ -456,18 +456,20 @@ func TestWSLLMFullChain_B(t *testing.T) {
 	require.NotNil(t, cardB, "B：intent 卡挂起")
 	afterIntent := d.sendPointCard(cardB, intentCardQuestion, "推送服务")
 	stepCard := askUserChunk(afterIntent)
-	require.NotNil(t, stepCard, "B：多根因 → 排查步骤卡挂起")
-	// 点卡检查点 → 根因确认 → 结论段外发
+	require.NotNil(t, stepCard, "B：多根因 → 排查步骤卡挂起（第一张：证书过期）")
+	// 点卡检查点① → 应答归并 Extras → 重检索收敛为单根因（探针实证
+	// resLen=1）→ 判定树直答：结论段外发 + confirm 卡挂起（拦截）
 	concl := d.sendPointCard(stepCard,
 		"请执行以下检查并回报对应情况（根因方向：证书过期）：", "查 TLS handshake 日志")
 	require.NotEmpty(t, chunkTexts(concl), "B：根因确认后结论段外发")
+	require.Nil(t, askUserChunk(concl), "B：confirm 卡拦截不外发")
 	// 自然语言未解决（真 LLM 分类 unresolved_supplement）→ back → history dedup
-	// → business 升级 → 新方案段外发 + 新确认卡挂起（拦截）
-	resumed := d.sendResume(map[string]any{"query": "还是不行，重启后依然复现，报 502"})
-	newPlan := chunkTexts(resumed)
-	require.NotEmpty(t, newPlan, "B：重入新方案段外发")
-	require.Contains(t, strings.Join(newPlan, ""), "限流阈值", "B：新结论来自 business 升级")
-	require.Nil(t, askUserChunk(resumed), "B：confirm 卡拦截不外发")
+	// → business 升级 → 新方案段外发
+	concl2 := d.sendResume(map[string]any{"query": "还是不行，重启后依然复现，报 502"})
+	newPlan := chunkTexts(concl2)
+	require.NotEmpty(t, newPlan, "B：升级后新方案段外发")
+	require.Contains(t, strings.Join(newPlan, ""), "补全推送网关地址", "B：新结论来自 business 升级")
+	require.Nil(t, askUserChunk(concl2), "B：confirm 卡拦截不外发")
 	// 保留字 resolved → settle 终态
 	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
 	require.Nil(t, errorChunk(final), "B：终态无错误")

@@ -25,10 +25,17 @@ func TestJudgeTree_全分支表驱动(t *testing.T) {
 		{"多表象多根因→select_symptom", TreeInput{HasResults: true,
 			Roots: []string{"证书过期", "下游限流"}, RootSteps: steps,
 			Symptoms: []string{"收不到消息", "消息延迟"}}, TreeSelectSymptom, ""},
-		{"已发根因过滤后单根因→confirm", TreeInput{HasResults: true,
+		// 2026-12-16 语义修正：收敛判定用全量 roots（SentRoots 只约束发卡循环）
+		// ——双根因+已发一张卡 → 仍是 probe_steps（下一张卡发给未处理根因）
+		{"已发根因后下一张卡→probe_steps", TreeInput{HasResults: true,
 			Roots: []string{"证书过期", "下游限流"}, RootSteps: steps,
 			Symptoms: []string{"收不到消息"}, SentRoots: []string{"证书过期"}},
-			TreeConfirmRoot, "下游限流"},
+			TreeProbeSteps, "下游限流"},
+		// 兜底归并后重检索收敛为单根因（该根因可能已被兜底标记）→ confirm
+		{"收敛判定不受发卡游标约束→confirm", TreeInput{HasResults: true,
+			Roots: []string{"证书过期"}, RootSteps: steps,
+			Symptoms: []string{"收不到消息"}, SentRoots: []string{"证书过期"}},
+			TreeConfirmRoot, "证书过期"},
 		{"全部根因已发→upgrade", TreeInput{HasResults: true,
 			Roots: []string{"证书过期", "下游限流"}, RootSteps: steps,
 			Symptoms:  []string{"收不到消息"},
