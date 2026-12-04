@@ -35,6 +35,9 @@ type QueryRewriter struct {
 	sessionCtx ceinterface.ModelContext
 	// promptLang 提示词语言后缀（zh/en）
 	promptLang string
+	// rewriteTemplate 改写模板名（默认 "intention_completion"；31.6 诊断域
+	// 注入 "diagnosis_completion"，spec 2026-12-05 §4.4）
+	rewriteTemplate string
 	// llm 内部 LLM 客户端
 	llm *llm.Model
 	// jsonOutputParser 解析兜底器
@@ -81,6 +84,12 @@ func WithPromptLang(lang string) QueryRewriterOption {
 	return func(q *QueryRewriter) { q.promptLang = lang }
 }
 
+// WithRewriteTemplate 覆写改写模板名（默认 "intention_completion"；
+// 31.6 诊断域注入 "diagnosis_completion"——Rewrite 主体逻辑零改动）。
+func WithRewriteTemplate(name string) QueryRewriterOption {
+	return func(q *QueryRewriter) { q.rewriteTemplate = name }
+}
+
 // WithModelClientOption 注入外部 Model（测试通道；传入则跳过内部构造）。
 func WithModelClientOption(m *llm.Model) QueryRewriterOption {
 	return func(q *QueryRewriter) { q.llm = m }
@@ -98,8 +107,9 @@ func NewQueryRewriter(cfg *llmschema.ModelConfig, ctx ceinterface.ModelContext, 
 	q := &QueryRewriter{
 		modelConfig:   cfg,
 		compressRange: defaultCompressRange,
-		sessionCtx:    ctx,
-		promptLang:    defaultPromptLang,
+		sessionCtx:      ctx,
+		promptLang:      defaultPromptLang,
+		rewriteTemplate: "intention_completion",
 		templateCache: map[promptCacheKey]string{},
 		compressOutputSchema: map[string]llmjson.SchemaFieldType{
 			"theme":   llmjson.FieldList,
@@ -329,8 +339,8 @@ func (q *QueryRewriter) Rewrite(ctx context.Context, query string) (map[string]a
 			exception.WithParam("error_msg", "query must be a non-empty string"),
 		)
 	}
-	// Python L444: load_template("intention_completion")
-	promptTemplate, err := q.LoadTemplate("intention_completion")
+	// Python L444: load_template（31.6：模板名可覆写——诊断域 diagnosis_completion）
+	promptTemplate, err := q.LoadTemplate(q.rewriteTemplate)
 	if err != nil {
 		return nil, err
 	}
