@@ -27,7 +27,8 @@ import (
 // confirm →（条件边）{ settle | 退回源节点（环）}；settle 终组件。
 func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRuntime,
 	historyDeps, businessDeps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
-	rewrite kbsearch.QueryRewriteFunc, settleDeps *settle.Deps) (*workflow.Workflow, error) {
+	rewrite kbsearch.QueryRewriteFunc, settleDeps *settle.Deps,
+	classifier *confirm.IntentClassifier) (*workflow.Workflow, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("diagnosis assembly: workflow config is nil")
 	}
@@ -62,7 +63,7 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	// ConfirmNode 真节点（31.7 接回）：inputsSchema 走 transformer 轨统一取数
 	//（ConfirmInputs 深度序探测，非 dict 多键轨——spec 31.7 §2.1 偏差 D-1）；
 	// classifier nil 降级（恒兜底 unresolved_supplement），真实模型接线 ⤴️31.12
-	w.AddWorkflowComp(NodeConfirm, confirm.NewConfirmNode(cfg, nil),
+	w.AddWorkflowComp(NodeConfirm, confirm.NewConfirmNode(cfg, classifier),
 		nil, confirm.ConfirmInputs(), nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// ⤴️31.6 AgentNode 接回点（注释占位，spec 决议 2）
 	// w.AddWorkflowComp(NodeAgent, agentNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)

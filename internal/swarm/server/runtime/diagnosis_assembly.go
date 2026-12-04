@@ -8,12 +8,13 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -95,6 +96,11 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 		logger.Warn(logComponentDiagnosisAssembly).Err(err).
 			Msg("guidance model build failed; guidance runtime disabled")
 	}
+	// 步③：confirm 应答分类器（真实 LLM 三态判定——业界分类提示词，见
+	// confirm.NewIntentClassifierFromModel；models.defaults 同款复用 guidance
+	// 条目；nil 降级恒兜底 unresolved_supplement）
+	classifier := confirm.NewIntentClassifierFromModel(grad)
+
 	g := guidance.NewGuidanceRuntime(grad)
 
 	// 步③b：settle 归档依赖（31.8 §5.4：专用写入实例 extractor=nil——决议 10；
@@ -113,7 +119,7 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 	w, err := diagnosis.NewDiagnosisWorkflow(cfg, nil,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, sdeps)
+		g, nil, sdeps, classifier)
 	if err != nil {
 		logger.Error(logComponentDiagnosisAssembly).Err(err).
 			Msg("diagnosis workflow assembly failed")
