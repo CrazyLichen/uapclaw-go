@@ -75,7 +75,21 @@ type DiagnosisState struct {
 	// Input 原始问题输入（值类型携带——ProblemInput 首跑归一后随状态链流转；
 	// settle 归档 metadata.problem_id/title 消费，spec 31.8 §3.1 实施期增补）
 	Input ProblemInput `json:"input,omitempty"`
+	// Phase 诊断阶段枚举（2026-12-16 用户拍板：状态机显式化——kbsearch 发卡
+	// 时置 CardPending 并缓存卡快照；恢复重放按 Phase 跳过检索/LLM 幂等重挂；
+	// 消费成功清回 Retrieved）
+	Phase DiagnosisPhase `json:"phase,omitempty"`
 }
+
+// DiagnosisPhase 阶段枚举类型与取值
+type DiagnosisPhase string
+
+const (
+	// PhaseRetrieved 检索/判定完成，无挂起（默认值）
+	PhaseRetrieved DiagnosisPhase = ""
+	// PhaseCardPending 排查/引导卡挂起中（用户未应答——重放跳过检索/LLM）
+	PhaseCardPending DiagnosisPhase = "card_pending"
+)
 
 // DiagnosisConclusion 结构化定位结论（spec 31.8 §3.1：kbsearch history/business
 // 命中与 agent 结论统一载体；confirm 序列化消费、settle 归档消费、未解决按

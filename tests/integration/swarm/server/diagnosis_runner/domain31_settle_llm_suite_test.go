@@ -457,23 +457,23 @@ func TestWSLLMFullChain_B(t *testing.T) {
 	afterIntent := d.sendPointCard(cardB, intentCardQuestion, "推送服务")
 	stepCard := askUserChunk(afterIntent)
 	require.NotNil(t, stepCard, "B：多根因 → 排查步骤卡挂起（第一张：证书过期）")
-	// 点卡检查点① → 应答归并 Extras → 重检索收敛为单根因（探针实证
-	// resLen=1）→ 判定树直答：结论段外发 + confirm 卡挂起（拦截）
+	// 点卡检查点①（证书过期）→ 归并 Extras → 重检索仍双根因 → 判定树发卡
+	// 循环：第二张步骤卡（下游限流）挂起（探针实证序列）
 	concl := d.sendPointCard(stepCard,
 		"请执行以下检查并回报对应情况（根因方向：证书过期）：", "查 TLS handshake 日志")
-	require.NotEmpty(t, chunkTexts(concl), "B：根因确认后结论段外发")
-	require.Nil(t, askUserChunk(concl), "B：confirm 卡拦截不外发")
-	// 自然语言未解决（真 LLM 分类 unresolved_supplement）→ back → history dedup
-	// → business 升级 → 新方案段外发
-	concl2 := d.sendResume(map[string]any{"query": "还是不行，重启后依然复现，报 502"})
-	newPlan := chunkTexts(concl2)
-	require.NotEmpty(t, newPlan, "B：升级后新方案段外发")
-	require.Contains(t, strings.Join(newPlan, ""), "补全推送网关地址", "B：新结论来自 business 升级")
+	stepCard2 := askUserChunk(concl)
+	require.NotNil(t, stepCard2, "B：第二张排查步骤卡（下游限流）挂起")
+	// 点卡检查点② → 重检索收敛单根因 → 直答：结论段外发 + confirm 卡拦截
+	concl2 := d.sendPointCard(stepCard2,
+		"请执行以下检查并回报对应情况（根因方向：下游限流）：", "对比高峰期 QPS 与限流阈值")
+	require.NotEmpty(t, chunkTexts(concl2), "B：根因确认后结论段外发")
 	require.Nil(t, askUserChunk(concl2), "B：confirm 卡拦截不外发")
-	// 保留字 resolved → settle 终态
-	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
-	require.Nil(t, errorChunk(final), "B：终态无错误")
-	require.Empty(t, chunkTexts(final), "B：终态零重复 final")
+	// 排查卡循环耗尽（全部根因发过仍未收敛）→ upgrade → agent 缺位 →
+	// 边界出口 settle 终态（判定树 31.5b 语义：发完仍多向不重复骚扰，
+	// 升级下行；agent 接回 ⤴️31.6）
+	resumed := d.sendResume(map[string]any{"query": "还是不行，重启后依然复现，报 502"})
+	require.Nil(t, errorChunk(resumed), "B：耗尽升级终态无错误")
+	require.Empty(t, chunkTexts(resumed), "B：agent 缺位边界 settle 零方案段")
 
 }
 

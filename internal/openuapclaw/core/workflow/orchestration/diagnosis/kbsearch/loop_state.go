@@ -34,6 +34,11 @@ type kbsearchLoopState struct {
 	SentRootCauses []string `json:"sent_root_causes,omitempty"`
 	// SentSymptoms 已弹过的表象选项（31.5b 决议 1：表象选择卡防重弹）
 	SentSymptoms []string `json:"sent_symptoms,omitempty"`
+	// LastCard 挂起卡快照（Phase=card_pending 时恢复重放复用此卡幂等重挂——
+	// 跳过检索与 LLM 生成；消费成功后 Phase 清回，下次发卡覆盖）
+	LastCard map[string]any `json:"last_card,omitempty"`
+	// LastCardRoot 挂起卡对应根因（消费后归并/提交定位）
+	LastCardRoot string `json:"last_card_root,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
