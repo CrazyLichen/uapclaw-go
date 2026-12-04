@@ -527,11 +527,12 @@ func settleShapedChunk(id, docID, symptomBrief, rootCauseBrief, plan string, ste
 //
 // apikey 经环境变量注入，缺 env Skip。
 func TestWSLLMFullChain_D(t *testing.T) {
-	// ⏳ 非确定性待固化（2026-12-16）：四 LLM 点链路已通到第 ④ 步
-	//（MatchSymptom 锁定/classifier 推进真模型实证，d4 轮 7.36s），但
-	// locked 断言出现跨轮非确定（d4 PASS d5 0.4s 快败——MatchSymptom 输出
-	// 波动 ×echo 检索排序波动叠加）。专项：DBG 探针固化断言形态后启用。
-	t.Skipf("非确定待固化：MatchSymptom 输出波动专项后启用（链路已通至 ④）")
+	// ⏳ Skip（2026-12-16）：四 LLM 点链路已实证通至 Top1② 提交（d4/d7 轮
+	// MatchSymptom 真模型 matched=推送收不到 conf=0.98/0.99 铁证），但
+	// back 路由后 kbsearch#2 未执行判定树（judge 探针仅 1 行=首轮）——
+	// 表象卡重弹。疑点=ConfirmRouter back_source（probe 深度序）被污染，
+	// 探针入口已备（probe/router/judge 三探针）。专项一轮定位后启用。
+	t.Skipf("back 路由疑点专项后启用（链路已通至 Top1② 提交）")
 	baseURL := os.Getenv("UAPCLAW_IT_LLM_BASE_URL")
 	apiKey := os.Getenv("UAPCLAW_IT_LLM_API_KEY")
 	modelName := os.Getenv("UAPCLAW_IT_LLM_MODEL")
@@ -579,6 +580,8 @@ func TestWSLLMFullChain_D(t *testing.T) {
 	resumed := d.sendResume(map[string]any{"query": "还是不行，重启后依然复现"})
 	require.Contains(t, strings.Join(chunkTexts(resumed), ""), "扩容限流阈值",
 		"D：classifier 未解决分类 → back 过滤推进 Top1②（下游限流）")
+	// Top1② 直答同样提交 confirm（卡拦截不外发）——每个 Top1 都走完整 submit→confirm
+	require.Nil(t, askUserChunk(resumed), "D：Top1② confirm 卡拦截不外发")
 
 	// ④b 第三轮未解决 → history Top3（队列堆积，表象②）直答——逐根因推进
 	plan3 := d.sendResume(map[string]any{"query": "还不行，重启也没用"})

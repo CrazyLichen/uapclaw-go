@@ -118,50 +118,6 @@ func RenderCandidatesPrompt(cands []diagstate.RootCauseCandidate, symptom, compo
 	return b.String()
 }
 
-// GenerateQuestions 判别问题生成（一次 LLM 调用；解析失败/空产出/模型未装配 →
-// error，调用方记 Error 日志并走 FallbackQuestions 兜底卡——spec §2.2 降级护栏）。
-func (g *GuidanceRuntime) GenerateQuestions(ctx context.Context, cands []diagstate.RootCauseCandidate,
-	st *diagstate.DiagnosisState) ([]map[string]any, error) {
-	if g.invoke == nil {
-		return nil, fmt.Errorf("guidance runtime disabled")
-	}
-	var extras []string
-	symptom, component := "", ""
-	if st != nil {
-		symptom, component, extras = st.Features.Symptom, st.Features.Component, st.Features.Extras
-	}
-	prompt := RenderCandidatesPrompt(cands, symptom, component, extras)
-	// 根因分布结构化日志（候选歪了 vs prompt 歪了的事后区分依据，spec §2.2）
-	logger.Info(logComponent).
-		Int("candidate_count", len(cands)).
-		Str("root_cause_distribution", rootCauseDigest(cands)).
-		Msg("guidance llm invoked for disambiguation")
-	out, err := g.invoke(ctx, prompt)
-	if err != nil {
-		return nil, err
-	}
-	m, ok := llmjson.ParseLLMJSON(llmjson.ExtractJSON(out))
-	if !ok {
-		return nil, fmt.Errorf("guidance output not parseable after repair")
-	}
-	raw, _ := m["questions"].([]any)
-	qs := ClampQuestions(raw)
-	if len(qs) == 0 {
-		return nil, fmt.Errorf("guidance output empty after clamp")
-	}
-	return qs, nil
-}
-
-// FallbackQuestions 固定兜底卡（开放式模板形态；解析失败/空产出的降级路径，
-// GuidanceRounds 照常 +1——不挂死，spec §2.2）
-func FallbackQuestions() []map[string]any {
-	return []map[string]any{{
-		"question": "为帮助定位，请补充该问题的发生频率、影响范围与报错信息",
-		"options":  []map[string]any{},
-		"header":   "补充",
-	}}
-}
-
 // ClampQuestions 薄校验钳制：≤4 问、空 question 剔除、无 label option 剔除；
 // 无 options 合法（自由补充问）。产出即 ask_user 卡载荷字段形态（导出供 31.5
 // KBSearchNode 消费侧复用同一钳制）。
@@ -256,6 +212,10 @@ const matchSymptomPrompt = `你是售后工单诊断系统的表象确认器。�
 // 卡自由文本先 LLM 确认同意与否——同意→锁定该表象缩小根因范围；不同意→
 // 答复进 Extras 重查过滤循环）。invoke 未装配 → 返回不匹配（调用方兜底）。
 func (g *GuidanceRuntime) MatchSymptom(ctx context.Context, symptoms []string, text string) (string, error) {
+	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
+		_, _ = f.WriteString(fmt.Sprintf("BPROBE matchenter symptoms=%v text=%q\n", symptoms, text))
+		_ = f.Close()
+	}
 	if g == nil || g.invoke == nil {
 		return "", fmt.Errorf("guidance runtime not configured")
 	}
