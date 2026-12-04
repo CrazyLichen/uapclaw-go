@@ -11,7 +11,9 @@ import (
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
+	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -50,21 +52,20 @@ type Deps struct {
 
 // AgentNode 诊断兜底节点。
 type AgentNode struct {
+	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法——8.20 拍板⚠️）
+	components.WorkflowComponent
 	deps Deps
 }
 
 // NewAgentNode 构造。
 func NewAgentNode(deps Deps) *AgentNode {
-	return &AgentNode{deps: deps}
-}
-
-// InvokeFn workflow 组件适配（graph_assembly AddWorkflowComp 消费）。
-func (n *AgentNode) InvokeFn() func(ctx context.Context, inputs map[string]any,
-	sess *session.NodeSessionFacade, modelContext any) (map[string]any, error) {
-	return func(ctx context.Context, inputs map[string]any,
-		sess *session.NodeSessionFacade, _ any) (map[string]any, error) {
+	n := &AgentNode{deps: deps}
+	// 组件基座执行槽（8.17 槽位模式：InvokeFn 承载 Invoke 面四钩子适配）
+	n.InvokeFn = func(ctx context.Context, inputs map[string]any,
+		sess *session.NodeSessionFacade, _ iface.ModelContext) (map[string]any, error) {
 		return n.Execute(ctx, inputs, sess)
 	}
+	return n
 }
 
 // Execute 四步执行体（spec 31.6 §2）：

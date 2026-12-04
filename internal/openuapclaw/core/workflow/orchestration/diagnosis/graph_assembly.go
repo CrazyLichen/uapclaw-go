@@ -8,6 +8,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -23,14 +24,18 @@ import (
 //	// settle：31.8 SettleNode 已接回（终组件本体；无下游边）
 //
 // 拓扑（spec §4.2，31.7/31.8 接回）：intent →（主流边）kbsearch_history →（条件边）
-// { business | confirm }；kbsearch_business →（条件边）{ confirm | settle }；
-// confirm →（条件边）{ settle | 退回源节点（环）}；settle 终组件。
+// { business | confirm }；kbsearch_business →（条件边）{ agent | confirm }；
+// agent →（固定单边）confirm；confirm →（条件边）{ settle | 退回源节点（环）}；
+// settle 终组件。
 func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRuntime,
 	historyDeps, businessDeps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
 	rewrite kbsearch.QueryRewriteFunc, settleDeps *settle.Deps,
-	classifier *confirm.IntentClassifier) (*workflow.Workflow, error) {
+	classifier *confirm.IntentClassifier, agentDeps *agent.Deps) (*workflow.Workflow, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("diagnosis assembly: workflow config is nil")
+	}
+	if agentDeps == nil {
+		return nil, fmt.Errorf("diagnosis assembly: agent deps nil")
 	}
 	w := workflow.NewWorkflow(nil) // DBG-REVERT-CHECK
 
@@ -65,8 +70,12 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	// classifier nil 降级（恒兜底 unresolved_supplement），真实模型接线 ⤴️31.12
 	w.AddWorkflowComp(NodeConfirm, confirm.NewConfirmNode(cfg, classifier),
 		nil, confirm.ConfirmInputs(), nil, nil, nil, nil, 0, -1.0, nil, nil)
-	// ⤴️31.6 AgentNode 接回点（注释占位，spec 决议 2）
-	// w.AddWorkflowComp(NodeAgent, agentNode, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+	// AgentNode 真节点（31.6 接回）：harness DeepAgent 完整装配注入
+	//（BuildAgent/BuildInputs 生产实现在 server 侧 diagnosis_assembly——
+	// 依赖注入面与 kbsearch rewrite 同构）；结论经 answer 帧透传 + confirm
+	// 单边出口
+	w.AddWorkflowComp(NodeAgent, agent.NewAgentNode(*agentDeps),
+		nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 
 	// 终组件：31.8 SettleNode 本体（唯一系统库写入口；表驱动落库见 settle 包）。
 	// 经 SetEndComp 注册——End 标记承载流式结束哨兵语义（普通 comp 无终态帧，
@@ -80,6 +89,7 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	// 边（spec §4.2）
 	w.AddConnection([]string{"start"}, NodeIntent)
 	w.AddConnection([]string{NodeIntent}, NodeKBSearchHistory) // 唯一主流边（决议 5）
+	w.AddConnection([]string{NodeAgent}, NodeConfirm)          // agent 结论 → confirm（31.6 固定单边）
 	w.AddConditionalConnection(NodeKBSearchHistory, NewDiagnosisRouter(NodeKBSearchHistory))
 	w.AddConditionalConnection(NodeKBSearchBusiness, NewDiagnosisRouter(NodeKBSearchBusiness))
 	// confirm 条件边（31.7）：confirmed→settle / 其余按 ProposalSource 退回源节点

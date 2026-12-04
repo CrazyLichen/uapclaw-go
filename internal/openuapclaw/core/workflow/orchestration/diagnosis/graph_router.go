@@ -43,7 +43,7 @@ const (
 	NodeKBSearchHistory = "kbsearch_history"
 	// NodeKBSearchBusiness 业务知识库检索节点
 	NodeKBSearchBusiness = "kbsearch_business"
-	// NodeAgent 诊断 Agent 节点（⤴️31.6 缺位）
+	// NodeAgent 诊断 Agent 节点（31.6 接回）
 	NodeAgent = "agent"
 	// NodeConfirm 确认节点（⤴️31.7 缺位）
 	NodeConfirm = "confirm"
@@ -61,11 +61,9 @@ const (
 func NewDiagnosisRouter(src string) *DiagnosisRouter {
 	targets := map[string]string{
 		kbsearch.ActionOutConfirm: NodeConfirm, // confirm 真节点（31.7 接回）
-		kbsearch.ActionOutAgent:   NodeSettle,  // agent 节点 ⤴️31.6，暂直达终组件
+		kbsearch.ActionOutAgent:   NodeAgent,   // agent 真节点（31.6 接回）
 	}
-	unserviced := map[string]bool{
-		kbsearch.ActionOutAgent: true,
-	}
+	unserviced := map[string]bool{}
 	if src == NodeKBSearchHistory {
 		targets[kbsearch.ActionOutUpgradeBusiness] = NodeKBSearchBusiness
 	}
