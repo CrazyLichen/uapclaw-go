@@ -9,10 +9,10 @@ import (
 	"context"
 	"errors"
 
-	"strings"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+	"strings"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -307,7 +307,7 @@ func mergeImageEvidence(hits []SearchHit) []SearchHit {
 			if i, ok := byPath[path]; ok {
 				prevIsVector := isVector(kept[i])
 				// 同图冲突：保留文本命中，吸收 vector 命中的证据
-						if isVector(h) && !prevIsVector {
+				if isVector(h) && !prevIsVector {
 					if kept[i].Metadata == nil {
 						kept[i].Metadata = map[string]any{}
 					}

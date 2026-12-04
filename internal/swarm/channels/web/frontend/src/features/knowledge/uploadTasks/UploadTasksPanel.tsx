@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { CheckCircle2, Clock, Loader2, RefreshCw, X, XCircle } from 'lucide-react';
 import { kbUploadTasks } from './uploadTasksState';
-import type { UploadTask, UploadTaskPhase } from './uploadTasksState';
+import type { UploadTask } from './uploadTasksState';
 import { ProgressRing } from './ProgressRing';
 
 // phaseMeta 相位元数据（文案 + 图标形态）
@@ -94,6 +94,3 @@ export function UploadTasksPanel() {
     </div>
   );
 }
-
-// phaseType 断言守卫（导出仅供测试；防枚举裁剪漂移）
-export const UPLOAD_TASK_PHASES: readonly UploadTaskPhase[] = ['waiting', 'uploading', 'parsing', 'ready', 'failed', 'cancelled'] as const;

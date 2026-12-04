@@ -241,7 +241,12 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
       await reload();
     } catch (e) {
       setDeletingDoc(false);
-      setDeleteDocError(e instanceof Error ? e.message : String(e));
+      // 31.5m 反馈④：删除超时按 DOC_DELETE_TIMEOUT 错误码映射中文提示（30s 保护窗）
+      const code = (e as { payload?: { error_code?: string } } | null)?.payload?.error_code;
+      const msg = e instanceof Error ? e.message : String(e);
+      setDeleteDocError(code === 'DOC_DELETE_TIMEOUT'
+        ? t('knowledge.docDeleteTimeout', { defaultValue: '删除超时（向量库响应过慢），文档未删除，请稍后重试' })
+        : msg);
     }
   }, [deleteDocConfirm, selectedDocId, reload]);
   const cfg = parseKBConfig(kb?.config_json ?? '');

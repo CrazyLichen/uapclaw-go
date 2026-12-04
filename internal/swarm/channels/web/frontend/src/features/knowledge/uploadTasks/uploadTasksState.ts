@@ -12,6 +12,9 @@ import type { DocParseOverrideLike } from '../api/kbAdminApi';
 // UploadTaskPhase 任务相位（WeKnora itemPhase 对齐裁剪：saving 并入 uploading）
 export type UploadTaskPhase = 'waiting' | 'uploading' | 'parsing' | 'ready' | 'failed' | 'cancelled';
 
+// UPLOAD_TASK_PHASES 相位枚举完备性守卫（防枚举裁剪漂移，测试消费）
+export const UPLOAD_TASK_PHASES: readonly UploadTaskPhase[] = ['waiting', 'uploading', 'parsing', 'ready', 'failed', 'cancelled'] as const;
+
 // UploadTask 全局任务单条
 export interface UploadTask {
   // id 任务行标识（上传期 = 本地 uuid；complete 后补 taskId 解析任务 id）

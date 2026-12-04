@@ -140,9 +140,9 @@ func (s *KBEnhanceSuite) TearDownSuite() {
 
 // TestCSV全链 csv 经 AutoFileParser→ExcelParser 真链解析 → enhance → completed。
 func (s *KBEnhanceSuite) TestCSV全链() {
-	s.createKB("it30-4-csv", "CSV 集成库", s.enhanceCfg("it-enhance-model", true))
+	s.createKB("it30-4-csv", "CSV 集成库", s.embedCfg())
 	data := []byte("name,dept\nAlice,Eng\nBob,Ops\nCarol,Fin\nDave,HR\n")
-	s.uploadEnhanceFile("it30-4-csv", "roster.csv", data)
+	s.uploadEnhanceFile("it30-4-csv", "roster.csv", data, enhanceOverride("it-enhance-model", true))
 	task := s.awaitLatestCompleted("it30-4-csv", 60*time.Second)
 	docID := task["doc_id"].(string)
 
@@ -157,9 +157,9 @@ func (s *KBEnhanceSuite) TestCSV全链() {
 
 // TestEnhance全链 txt 全链：三状态 succeeded + 摘要/标签/问题落库 + 问句向量条目。
 func (s *KBEnhanceSuite) TestEnhance全链() {
-	s.createKB("it30-4-eh", "增强集成库", s.enhanceCfg("it-enhance-model", true))
+	s.createKB("it30-4-eh", "增强集成库", s.embedCfg())
 	data := []byte("增强集成测试正文第一段，内容足够长以触发切分。\n\n第二段内容，继续填充以产生多个分块。")
-	s.uploadEnhanceFile("it30-4-eh", "doc.txt", data)
+	s.uploadEnhanceFile("it30-4-eh", "doc.txt", data, enhanceOverride("it-enhance-model", true))
 	task := s.awaitLatestCompleted("it30-4-eh", 60*time.Second)
 	docID := task["doc_id"].(string)
 
@@ -192,9 +192,9 @@ func (s *KBEnhanceSuite) TestEnhance全链() {
 // TestEnhance失败兜底 enhance_model 指向失败端点 → 任务 completed、三状态 failed、
 // 降级摘要落库。
 func (s *KBEnhanceSuite) TestEnhance失败兜底() {
-	s.createKB("it30-4-fail", "失败兜底库", s.enhanceCfg("it-fail-model", true))
+	s.createKB("it30-4-fail", "失败兜底库", s.embedCfg())
 	data := []byte("失败兜底集成正文第一段。\n\n第二段内容。")
-	s.uploadEnhanceFile("it30-4-fail", "doc.txt", data)
+	s.uploadEnhanceFile("it30-4-fail", "doc.txt", data, enhanceOverride("it-fail-model", true))
 	task := s.awaitLatestCompleted("it30-4-fail", 60*time.Second)
 	docID := task["doc_id"].(string)
 
@@ -210,25 +210,19 @@ func (s *KBEnhanceSuite) TestEnhance失败兜底() {
 	s.Require().Equal(0, s.countGQEntries("it30-4-fail"))
 }
 
-// TestStale清理 关闭生成问题开关重解析 → 旧问句向量清零（WK #3867 规避）。
+// TestStale清理 reparse 携带文档级覆盖关闭生成问题 → 旧问句向量清零（WK #3867 规避）。
 func (s *KBEnhanceSuite) TestStale清理() {
-	s.createKB("it30-4-stale", "Stale 清理库", s.enhanceCfg("it-enhance-model", true))
+	s.createKB("it30-4-stale", "Stale 清理库", s.embedCfg())
 	data := []byte("stale 清理集成正文第一段。\n\n第二段内容。")
-	s.uploadEnhanceFile("it30-4-stale", "doc.txt", data)
+	s.uploadEnhanceFile("it30-4-stale", "doc.txt", data, enhanceOverride("it-enhance-model", true))
 	task := s.awaitLatestCompleted("it30-4-stale", 60*time.Second)
 	docID := task["doc_id"].(string)
 	s.Require().Greater(s.countGQEntries("it30-4-stale"), 0, "首轮应有问句向量")
 
-	// kb.kb.update 关闭生成问题
-	cfgOff := s.enhanceCfg("it-enhance-model", false)
-	rid := s.env.Send("kb.kb.update", map[string]any{
-		"id": "it30-4-stale", "name": "Stale 清理库", "type": "document",
-		"config_json": cfgOff}, "", false)
+	// 31.5m：kb.kb.update 不再承载 enhance 开关——reparse 携带文档级覆盖关闭
+	rid := s.env.Send("kb.doc.reparse", map[string]any{
+		"doc_id": docID, "enhance": enhanceOverride("it-enhance-model", false)}, "", false)
 	resp := s.env.AwaitUnary(rid)
-	s.Require().True(resp.OK, "kb.update 应成功: %v", resp.Payload)
-
-	rid = s.env.Send("kb.doc.reparse", map[string]any{"doc_id": docID}, "", false)
-	resp = s.env.AwaitUnary(rid)
 	s.Require().True(resp.OK, "reparse 应成功: %v", resp.Payload)
 	s.awaitTaskStatus(resp.Payload["task"].(map[string]any)["id"].(string), "completed", 60*time.Second)
 
@@ -241,10 +235,14 @@ func (s *KBEnhanceSuite) TestStale清理() {
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// enhanceCfg 构造带 embedding + enhance 的 KB config JSON
-func (s *KBEnhanceSuite) enhanceCfg(enhanceModel string, questionsEnabled bool) string {
-	return fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"},"enhance":{"model":"%s","enabled":%t,"question_count":3}}`,
-		s.embedURL, enhanceModel, questionsEnabled)
+// embedCfg 构造仅含 embedding 的 KB config JSON（31.5m：enhance 从库配置摘除）
+func (s *KBEnhanceSuite) embedCfg() string {
+	return fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL)
+}
+
+// enhanceOverride 文档级增强覆盖（31.5m：随 upload_complete / reparse 下发）
+func enhanceOverride(model string, enabled bool) map[string]any {
+	return map[string]any{"enabled": enabled, "model": model, "question_count": 3}
 }
 
 // createKB E2A 建 KB
@@ -256,7 +254,7 @@ func (s *KBEnhanceSuite) createKB(id, name, configJSON string) {
 }
 
 // uploadEnhanceFile 分帧上传 + upload_complete 挂点（30.2 同款协议形态）
-func (s *KBEnhanceSuite) uploadEnhanceFile(kbID, fileName string, data []byte) {
+func (s *KBEnhanceSuite) uploadEnhanceFile(kbID, fileName string, data []byte, enhance map[string]any) {
 	latestFileByKB[kbID] = fileName
 	hash := kbSha256Hex(data)
 	rid := s.env.Send("kb.doc.upload", map[string]any{
@@ -284,7 +282,11 @@ func (s *KBEnhanceSuite) uploadEnhanceFile(kbID, fileName string, data []byte) {
 		resp = s.env.AwaitUnary(rid)
 		s.Require().True(resp.OK, "分帧 %d 落盘失败: %v", off, resp.Payload)
 	}
-	rid = s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
+	completeParams := map[string]any{"upload_id": uploadID}
+	if enhance != nil {
+		completeParams["enhance"] = enhance
+	}
+	rid = s.env.Send("kb.file.upload_complete", completeParams, "", false)
 	resp = s.env.AwaitUnary(rid)
 	s.Require().True(resp.OK, "upload_complete 应成功: %v", resp.Payload)
 }

@@ -3,7 +3,6 @@
 // 库类型之下，「基本信息」标题随字段平铺取消，检索/增强随文档级上传下发）
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronUp } from 'lucide-react';
 import { FormPageLayout } from '../../../components/ConnectorMarket/FormPageLayout';
 import { buildKBConfigJSON, validateWizardStep } from '../knowledgePresentation';
 import type { WizardEmbeddingConfig } from '../knowledgePresentation';
