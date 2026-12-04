@@ -29,6 +29,9 @@ type SimpleKnowledgeBase struct {
 	retriever retriever.Retriever
 	// retrieverMu 懒创建并发保护（同一 KB 并发 Retrieve 只建一次）
 	retrieverMu sync.Mutex
+	// sparseRetriever 仅关键词检索器（31.5z 查询扩展兜底消费——懒创建，
+	// 与 hybrid retriever 共享同一 vector store）
+	sparseRetriever retriever.Retriever
 }
 
 // 编译期断言：SimpleKnowledgeBase 完整实现 KnowledgeBase 接口
@@ -160,6 +163,20 @@ func (s *SimpleKnowledgeBase) Retrieve(ctx context.Context, query string, config
 	res = enrichStage(ctx, s.enrichProvider, res)
 	res = applyRerankStage(ctx, s.config.Rerank, query, res)
 	return applyParentStage(ctx, s.parentProvider, res), nil
+}
+
+// RetrieveKeywordOnly 仅关键词检索（31.5z 对齐 WeKnora query_expansion——
+// 低召回兜底的变体检索入口，DisableVectorMatch 同语义：变体嵌入与原 query
+// 几乎相同，向量路无增益只补关键词召回；不做 enrich/rerank/父块回捞——
+// 扩展结果由调用方与主检索结果合并后统一处理）
+func (s *SimpleKnowledgeBase) RetrieveKeywordOnly(ctx context.Context, query string, topK int, threshold *float64) ([]common.RetrievalResult, error) {
+	s.retrieverMu.Lock()
+	if s.sparseRetriever == nil {
+		s.sparseRetriever = retriever.NewSparseRetriever(s.vectorStore)
+	}
+	sr := s.sparseRetriever
+	s.retrieverMu.Unlock()
+	return sr.Retrieve(ctx, query, topK, threshold, retriever.RetrievalModeSparse)
 }
 
 // DeleteDocuments 删除文档。

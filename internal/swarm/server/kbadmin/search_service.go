@@ -287,6 +287,52 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	// 31.5t：跨库近重复合并（WeKnora removePartialOverlaps 对齐——子串包含
 	// 或 token 重叠 0.85/独有词 2%/规模比 3）
 	hits = removePartialOverlaps(hits)
+
+	// ── 31.5z：查询扩展兜底（WeKnora runQueryExpansion 一比一——首轮召回
+	// 不足（结果数 < topK）且开关开启时，生成 ≤5 个本地变体仅走关键词路
+	// 检索（阈值放宽 ×0.8、向量腿关闭——变体嵌入与原 query 几乎相同无增益），
+	// 结果并入统一去重）
+	if resolvedRetrievalDefaults().EnableQueryExpansion &&
+		len(hits) < max(1, resolvedRetrievalDefaults().TopK) {
+		if kwKB, ok := mainKB.(*knowledgebase.SimpleKnowledgeBase); ok {
+			topK := resolvedRetrievalDefaults().TopK
+			expTopK := topK * 2
+			expKwTh := resolvedRetrievalDefaults().KeywordThreshold * 0.8
+			for _, variant := range ExpandQueries(req.Query) {
+				res, xerr := kwKB.RetrieveKeywordOnly(ctx, variant, expTopK, ptrFloat64(expKwTh))
+				if xerr != nil {
+					logger.Warn(logComponent).Str("query", variant).Err(xerr).
+						Msg("query expansion variant search failed")
+					continue
+				}
+				for _, r := range res {
+					chunkID := r.ChunkID
+					if chunkID == "" {
+						chunkID = metaStr(r.Metadata, "chunk_id")
+					}
+					if chunkID == "" {
+						continue // 变体命中无主键（不应发生——固定键集）
+					}
+					docID := r.DocID
+					if docID == "" {
+						docID = metaStr(r.Metadata, "knowledge_id")
+					}
+					hits = append(hits, SearchHit{
+						Text: r.Text, Score: r.Score, DocID: docID, ChunkID: chunkID,
+						KBIDs: []string{req.KBID}, Metadata: map[string]any{
+							"chunk_id": chunkID, "expansion": true,
+						}, Enabled: true, Source: "expansion",
+					})
+				}
+			}
+					// 扩展并入后统一去重：仅 ID+文本签名（WeKnora merge 插件同款）。
+			// 不再跑 removePartialOverlaps——主链父块回捞文本（rerank 后替换）
+			// 会与扩展变体命中的子块文本构成"子串包含"对撞且 BM25 分占优，
+			// 误删父块（对拍实证 31.5z 回归根因）；WK 无此问题因其父块替换
+			// 在 merge 之后（spec §32 登记）
+			hits = dedupeHits(hits)
+		}
+	}
 	// 31.5l 批 B：image 证据合并（WeKnora InheritImageEvidence 对齐）——
 	// 同 image_path 的 image_vector 命中与 caption/ocr 命中去重：保留文本命中
 	// （rerank/回答上下文更稳），继承图片证据标记（kb_image_evidence=true）

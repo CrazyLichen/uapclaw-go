@@ -124,6 +124,9 @@ type RetrievalRuntime struct {
 	IndexType string
 	// UseGeneratedQuestions 生成问题召回开关
 	UseGeneratedQuestions bool
+	// EnableQueryExpansion 查询扩展兜底开关（31.5z 对齐 WeKnora
+	// enable_query_expansion 默认 true——低召回时本地变体仅关键词路兜底）
+	EnableQueryExpansion bool
 }
 
 // resolvedRetrievalDefaults 检索默认值（31.5m：原 KB config retrieval 段
@@ -136,6 +139,7 @@ func resolvedRetrievalDefaults() RetrievalRuntime {
 		RerankThreshold:       defaultRerankThreshold,
 		IndexType:             defaultRetrievalIndexType,
 		UseGeneratedQuestions: true,
+		EnableQueryExpansion:  true, // WeKnora config.yaml enable_query_expansion: true
 	}
 }
 
