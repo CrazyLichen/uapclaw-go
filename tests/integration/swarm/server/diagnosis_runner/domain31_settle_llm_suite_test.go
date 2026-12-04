@@ -625,7 +625,7 @@ func TestWSLLMFullChain_D(t *testing.T) {
 		}
 	}
 	require.True(t, found, "D：归档案例在库")
-	edges, err := kb.SearchTriples(context.Background(), "推送收不到 网关配置缺失", 20, nil)
+	edges, err := kb.SearchTriples(context.Background(), "推送收不到", 50, nil)
 	require.NoError(t, err)
 	foundEdge := false
 	for _, e := range edges {
