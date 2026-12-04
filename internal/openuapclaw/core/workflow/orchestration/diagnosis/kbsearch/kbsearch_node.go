@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -405,6 +406,10 @@ func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, stri
 func (n *KBSearchNode) runGuidance(ctx context.Context, sess *session.NodeSessionFacade,
 	st *diagstate.DiagnosisState, loop *kbsearchLoopState,
 	cands []diagstate.RootCauseCandidate) (bool, error) {
+	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
+		_, _ = f.WriteString("BPROBE runGuidance enter\n")
+		_ = f.Close()
+	}
 	qs, err := n.guidance.GenerateQuestions(ctx, cands, st)
 	if err != nil || len(qs) == 0 {
 		if err != nil {
@@ -533,6 +538,11 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 	cands []diagstate.RootCauseCandidate, hitDocs []string, scope diagstate.DiagnosisScope,
 	rewritten *bool) (bool, map[string]any, error) {
 	tree := n.judgeTree(ctx, st, loop, res, cands)
+	if f, ferr := os.OpenFile("/tmp/bprobe.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
+		_, _ = f.WriteString(fmt.Sprintf("BPROBE tree history=%v action=%s roots=%q resLen=%d proposed=%v rounds=%d sentRoots=%v\n",
+			n.history, tree.Action, tree.RootCause, len(res), loop.ProposedDigest, st.GuidanceRounds, loop.SentRootCauses))
+		_ = f.Close()
+	}
 	switch tree.Action {
 	case TreeConfirmRoot:
 		return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs, scope,
@@ -547,15 +557,18 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 			return true, out, err
 		}
 		if len(tree.Steps) == 0 {
-			// 决议 3 兜底：排查步骤素材缺失 → 现判别式引导卡（恢复归并 Extras）
-			merged, gerr := n.runGuidance(ctx, sess, st, loop, cands)
-			if gerr != nil {
+			// 决议 3 兜底：排查步骤素材缺失 → 现判别式引导卡（恢复归并 Extras）。
+			// 2026-12-16 加固（B 分支真模型挂死实证）：无论归并成败，该根因都
+			// 标记已处理——真实 LLM 生成单次数十秒，归并成功不标记时恢复重放
+			// 会同根因反复兜底生成（探针实证 runGuidance ×N → Invoke 长时间
+			// 不结束 → 客户端流式收尾超时）；标记后重放经 roots 过滤推进到
+			// 下一根因或升级，兜底卡最多发一轮。
+			// 归并在 runGuidance 内完成（Extras 副作用）；返回值仅审计用
+			if _, gerr := n.runGuidance(ctx, sess, st, loop, cands); gerr != nil {
 				return false, nil, gerr
 			}
-			if !merged {
-				// 失配丢弃：该根因本轮已处理过，防同卡死循环
-				loop.SentRootCauses = append(loop.SentRootCauses, tree.RootCause)
-			}
+			loop.SentRootCauses = append(loop.SentRootCauses, tree.RootCause)
+			n.saveState(sess, st, loop)
 			return false, nil, nil
 		}
 		card := buildStepsCard(n.component, tree.RootCause, tree.Steps)
