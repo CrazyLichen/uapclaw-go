@@ -66,3 +66,12 @@ func resultMetaString(m map[string]any, key string) string {
 	}
 	return ""
 }
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// ApplyParentStage 父块回捞阶段导出包装（31.5z——上层查询扩展编排统一
+// 编排用，rerank 之后执行）。
+func ApplyParentStage(ctx context.Context, p ParentContentProvider,
+	results []common.RetrievalResult) []common.RetrievalResult {
+	return applyParentStage(ctx, p, results)
+}

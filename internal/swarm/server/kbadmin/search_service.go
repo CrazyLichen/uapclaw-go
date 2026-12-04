@@ -174,7 +174,10 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			seeds = append(seeds, seed)
 		}
 	} else {
-		results, err := mainKB.Retrieve(ctx, req.Query, retrievalCfg)
+		// 31.5z：管线顺序对齐 WeKnora chat pipeline——主链 RetrieveRaw（enrich
+		// 止）→ 扩展合并去重 → 统一 rerank → 父块回捞（search → expansion
+		// merge → dedupe → rerank → parent expansion 同构）
+		results, err := mainKB.(*knowledgebase.SimpleKnowledgeBase).RetrieveRaw(ctx, req.Query, retrievalCfg)
 		if err != nil {
 			return nil, err
 		}
@@ -291,7 +294,8 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	// ── 31.5z：查询扩展兜底（WeKnora runQueryExpansion 一比一——首轮召回
 	// 不足（结果数 < topK）且开关开启时，生成 ≤5 个本地变体仅走关键词路
 	// 检索（阈值放宽 ×0.8、向量腿关闭——变体嵌入与原 query 几乎相同无增益），
-	// 结果并入统一去重）
+	// 结果并入统一去重。此时全链尚为 chunk 本体文本（父块未回捞）——
+	// partial overlap 对撞不可能，与 WK merge 阶段同语义）
 	if resolvedRetrievalDefaults().EnableQueryExpansion &&
 		len(hits) < max(1, resolvedRetrievalDefaults().TopK) {
 		if kwKB, ok := mainKB.(*knowledgebase.SimpleKnowledgeBase); ok {
@@ -325,14 +329,68 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 					})
 				}
 			}
-					// 扩展并入后统一去重：仅 ID+文本签名（WeKnora merge 插件同款）。
-			// 不再跑 removePartialOverlaps——主链父块回捞文本（rerank 后替换）
-			// 会与扩展变体命中的子块文本构成"子串包含"对撞且 BM25 分占优，
-			// 误删父块（对拍实证 31.5z 回归根因）；WK 无此问题因其父块替换
-			// 在 merge 之后（spec §32 登记）
+					// 扩展并入后统一去重（WeKnora merge 插件同款——ID+文本签名+
+			// partial overlap；此刻全链为 chunk 本体文本，父块未回捞，对撞
+			// 不可能——31.5z 初版误删父块回归的根因已由管线顺序对齐消除）
 			hits = dedupeHits(hits)
+			hits = removePartialOverlaps(hits)
 		}
 	}
+		// ── 31.5z：统一 rerank + 父块回捞（扩展合并去重之后——对齐 WeKnora
+	// search → expansion merge → dedupe → rerank → parent expansion 顺序；
+	// rerank 打分对象=chunk 本体 passage，父块上下文扩展在其后）
+	if skb, ok := mainKB.(*knowledgebase.SimpleKnowledgeBase); ok {
+		rr := make([]common.RetrievalResult, 0, len(hits))
+		for i := range hits {
+			md := hits[i].Metadata
+			if md == nil {
+				md = map[string]any{}
+			}
+			md["__hit_idx"] = i // 索引映射（gq/正文可能同 chunk_id，不能按 ID 重排）
+			rr = append(rr, common.RetrievalResult{
+				Text: hits[i].Text, Score: hits[i].Score, ChunkID: hits[i].ChunkID,
+				DocID: hits[i].DocID, Metadata: md,
+			})
+		}
+		rr = knowledgebase.ApplyRerankStage(ctx, skb.RerankEndpoint(), req.Query, rr)
+		rr = knowledgebase.ApplyParentStage(ctx, skb.ParentProvider(), rr)
+		ordered := make([]SearchHit, len(hits))
+		filled := make([]bool, len(hits))
+		for i := range rr {
+			idx, _ := rr[i].Metadata["__hit_idx"].(int)
+			if idx < 0 || idx >= len(hits) {
+				continue
+			}
+			ordered[idx] = hits[idx]
+			filled[idx] = true
+			if rr[i].Text != "" {
+				ordered[idx].Text = rr[i].Text
+			}
+			for k, v := range rr[i].Metadata {
+				if k == "__hit_idx" {
+					continue
+				}
+				if _, exists := ordered[idx].Metadata[k]; !exists {
+					ordered[idx].Metadata[k] = v
+				}
+			}
+		}
+		final := make([]SearchHit, 0, len(hits))
+		for i := range rr {
+			idx, _ := rr[i].Metadata["__hit_idx"].(int)
+			if idx >= 0 && idx < len(hits) && filled[idx] {
+				final = append(final, ordered[idx])
+				filled[idx] = false
+			}
+		}
+		for i := range ordered {
+			if filled[i] {
+				final = append(final, ordered[i])
+			}
+		}
+		hits = final
+	}
+
 	// 31.5l 批 B：image 证据合并（WeKnora InheritImageEvidence 对齐）——
 	// 同 image_path 的 image_vector 命中与 caption/ocr 命中去重：保留文本命中
 	// （rerank/回答上下文更稳），继承图片证据标记（kb_image_evidence=true）

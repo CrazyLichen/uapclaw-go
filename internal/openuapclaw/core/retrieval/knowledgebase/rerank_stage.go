@@ -79,3 +79,13 @@ func loggerWarn(msg string, err error, ep *common.RerankEndpoint) {
 		Str("base_url", ep.BaseURL).
 		Msg(msg)
 }
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// ApplyRerankStage rerank 阶段导出包装（31.5z——上层查询扩展编排统一
+// rerank 用：search → expansion merge → dedupe → rerank → parent expansion
+// 对齐 WeKnora chat pipeline 顺序）。
+func ApplyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query string,
+	results []common.RetrievalResult) []common.RetrievalResult {
+	return applyRerankStage(ctx, ep, query, results)
+}
