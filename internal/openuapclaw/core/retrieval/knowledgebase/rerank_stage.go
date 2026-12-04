@@ -34,15 +34,17 @@ func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query stri
 	// 31.5o：rerank passage 构造（WeKnora reranking/passage.go ModelPassage
 	// 复刻——标题+面包屑+清洗正文；enrichments 偏差 spec §19：图片 caption/
 	// OCR 与生成问题串在我们的架构下是独立 chunk 独立打分，不在 passage 内拼）
-	texts := make([]string, len(results))
+	passages := make([]string, len(results))
 	for i, r := range results {
-		texts[i] = modelPassage(r)
+		passages[i] = modelPassage(r)
 	}
-	scores, err := client.Rerank(ctx, query, texts)
+	scores, err := client.Rerank(ctx, query, passages)
 	if err != nil {
 		loggerWarn("rerank failed, fallback to fusion order", err, ep)
 		return results
 	}
+	// 31.5o：分数按 **passage 文本** 键一致使用（打分/排序/阈值三处同键；
+	// passage ≠ 原文时用 r.Text 查分会全零——集成实证）
 	for i := range results {
 		// rerank 分数落 metadata（rerank_score）：下游阈值粗筛消费（31.5 编排层
 		// 粗筛语义——GraphRetriever score_threshold 仅 vector 模式支持，hybrid
@@ -50,17 +52,17 @@ func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query stri
 		if results[i].Metadata == nil {
 			results[i].Metadata = map[string]any{}
 		}
-		results[i].Metadata["rerank_score"] = scores[results[i].Text]
+		results[i].Metadata["rerank_score"] = scores[passages[i]]
 	}
 	sort.SliceStable(results, func(i, j int) bool {
-		return scores[results[i].Text] > scores[results[j].Text]
+		return scores[passages[i]] > scores[passages[j]]
 	})
 	// 31.5h：rerank_threshold 精排闸门（WeKnora rerank_threshold 对齐；rerank
 	// 分有绝对相关性语义——低于阈值的条目剔除，nil 不过滤）
 	if ep.Threshold != nil {
 		filtered := make([]common.RetrievalResult, 0, len(results))
-		for _, r := range results {
-			if scores[r.Text] >= *ep.Threshold {
+		for i, r := range results {
+			if scores[passages[i]] >= *ep.Threshold {
 				filtered = append(filtered, r)
 			}
 		}
