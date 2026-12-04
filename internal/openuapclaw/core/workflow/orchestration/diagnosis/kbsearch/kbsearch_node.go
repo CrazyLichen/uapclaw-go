@@ -544,8 +544,11 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 		return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs, scope,
 			tree.RootCause, strings.Join(tree.Steps, "；"))
 	case TreeProbeSteps:
+		// 轮数语义对齐 intent（2026-12-16 DEFECT-31.5b-1 终版修复）：rounds=
+		// 已消费卡数（消费成功后 ++），挂起重放不计数——旧"发卡前 ++"在同
+		// Invoke 内挂起重放时虚增（探针实证 rounds=2），守卫误杀恢复消费。
+		// 守卫改判"发新卡前"：已消费 limit-1 张仍多向 → 升级。
 		if st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit-1 {
-			// 轮数守卫（对齐旧判定多向超限语义，J3 实证）：不再发卡 → 升级下行
 			out, err := n.exitAction(sess, st, loop, scope)
 			return true, out, err
 		}
@@ -562,13 +565,13 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 			return false, nil, nil
 		}
 		card := buildStepsCard(n.component, tree.RootCause, tree.Steps)
-		st.GuidanceRounds++
-		n.saveState(sess, st, loop)
 		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
-			return false, nil, err // 首调挂起 panic 向上传播
+			return false, nil, err // 首调挂起 panic 向上传播（重放不计轮数）
 		}
-		st.GuidanceRounds--
+		// 消费成功才计数（对齐 intent ++/-- 配对语义；重放消费路径同此行）
+		st.GuidanceRounds++
+		n.saveState(sess, st, loop)
 		am := unwrapAnswer(ans)
 		if am != nil && pickOption(am, tree.Steps) != "" {
 			// 点卡检查点 → 该根因方向确认 → 提交结论（含排查步骤）
@@ -585,18 +588,15 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 		return false, nil, nil
 	case TreeSelectSymptom:
 		if st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit-1 {
-			// 轮数守卫（同上）：表象卡循环同样受轮数上限约束
 			out, err := n.exitAction(sess, st, loop, scope)
 			return true, out, err
 		}
 		card := buildSymptomCard(n.component, tree.Symptoms)
-		st.GuidanceRounds++
-		n.saveState(sess, st, loop)
 		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
-			return false, nil, err
+			return false, nil, err // 首调挂起 panic 向上传播（重放不计轮数）
 		}
-		st.GuidanceRounds--
+		st.GuidanceRounds++ // 消费成功才计数（probe_steps 同款语义）
 		am := unwrapAnswer(ans)
 		if am != nil && pickOption(am, tree.Symptoms) != "" {
 			// 点卡表象 → 锁定该表象根因集（决议 1：不同表象返回对应根因）：
