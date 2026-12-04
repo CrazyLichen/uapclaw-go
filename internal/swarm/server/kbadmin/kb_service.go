@@ -802,12 +802,17 @@ func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string)
 	for id, m := range metas {
 		// image_vector 等纯向量行不参与检索正文（对齐 WK isSearchableChunk
 		// 类型白名单——image_* 台账行在检索面由 search_service 处理）
+		var qs []string
+		if m.QuestionsJSON != "" {
+			_ = json.Unmarshal([]byte(m.QuestionsJSON), &qs)
+		}
 		out[id] = knowledgebase.ChunkEnrich{
 			Content:       m.Content,
 			ContextHeader: m.ContextHeader,
 			FileName:      docNames[m.DocID],
 			Enabled:       m.Enabled,
 			Found:         true,
+			Questions:     qs,
 		}
 	}
 	return out

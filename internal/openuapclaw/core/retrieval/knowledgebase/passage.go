@@ -38,10 +38,19 @@ var (
 	passageExcessNLRe    = regexp.MustCompile(`\n{3,}`)
 )
 
-// modelPassage rerank 打分文本（标题 + 面包屑 + 清洗正文；与 WeKnora
-// ModelPassage 同序：正文在中间，标题最先、面包屑次之）
+// modelPassage rerank 打分文本（标题 + 面包屑 + 清洗正文 + enrichments；
+// 与 WeKnora ModelPassage 同序：正文在中间，标题最先、面包屑次之）。
+// enrichments = 该 chunk 的全部生成问题串（31.5r 对齐 WeKnora
+// includeGeneratedQuestions——enrichStage 从台账 QuestionsJSON 取全量，
+// 无论命中哪一条问题行；kb_questions metadata）
 func modelPassage(r common.RetrievalResult) string {
 	p := cleanPassage(r.Text)
+	if qs := questionStrings(r); len(qs) > 0 {
+		if strings.TrimSpace(p) != "" {
+			p += "\n\n"
+		}
+		p += strings.Join(qs, "; ")
+	}
 	if strings.TrimSpace(p) == "" {
 		return p
 	}
@@ -52,6 +61,15 @@ func modelPassage(r common.RetrievalResult) string {
 		p = title + "\n\n" + p
 	}
 	return p
+}
+
+// questionStrings 命中的全部生成问题串（enrichStage 富化的 kb_questions）
+func questionStrings(r common.RetrievalResult) []string {
+	raw, ok := r.Metadata["kb_questions"].([]string)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	return raw
 }
 
 // metaStr metadata 字符串读取（nil 安全）

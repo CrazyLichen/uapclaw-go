@@ -22,6 +22,9 @@ type ChunkEnrich struct {
 	FileName string
 	// Enabled 启停（false 剔除，对齐 WK isSearchableChunk）
 	Enabled bool
+	// Questions 该 chunk 的全部生成问题串（31.5r 对齐 WeKnora rerank
+	// enrichments——GetQuestionStrings 全量拼入 passage，无论命中哪一条）
+	Questions []string
 	// Found 台账有行（gq 等纯向量行缺行=false，保留命中不剔除）
 	Found bool
 }
@@ -70,6 +73,9 @@ func enrichStage(ctx context.Context, p ChunkEnrichProvider, results []common.Re
 			}
 			if e.FileName != "" {
 				results[i].Metadata["file_name"] = e.FileName
+			}
+			if len(e.Questions) > 0 {
+				results[i].Metadata["kb_questions"] = e.Questions
 			}
 		}
 		out = append(out, results[i])
