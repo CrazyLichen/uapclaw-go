@@ -292,7 +292,6 @@ func discrimChunk(id, docID, title, symptom, rootCause, plan string,
 // （各带 discriminative 检查点）→ intent 卡恢复 → 判定树 probe_steps 卡挂起 →
 // 点卡检查点 → 根因确认 → 结论含排查步骤 → 确认解决 → settle 归档。
 func (s *GatewayRunnerSuite) TestS6_排查步骤卡挂起恢复_单表象多根因() {
-	s.T().Skipf("DEFECT-31.5b-1 剩余：恢复后合法新卡被 emittedAskUserIDs 跨轮去重吞（Go 私创机制）；per-cycle 生命周期专项后启用")
 	// ⚠️ DEFECT-31.5b-1（2026-12-16 实证）：kbsearch 节点挂起卡的恢复应答注入
 	// 后节点队列为空（getNext queueLen=0——文件探针链证据：runner ii.Update
 	// 键=卡面 payload request_id=节点 ID 正确，checkpointer 注入 intent 队列
@@ -342,7 +341,6 @@ func (s *GatewayRunnerSuite) TestS6_排查步骤卡挂起恢复_单表象多根�
 // TestS7_表象选择卡_点卡锁定根因（31.5b 决议 1：多表象多根因 → 弹表象卡 →
 // 点卡锁定该表象根因集 → 单根因直答）。
 func (s *GatewayRunnerSuite) TestS7_表象选择卡_点卡锁定根因() {
-	s.T().Skipf("DEFECT-31.5b-1 剩余：恢复后合法新卡被 emittedAskUserIDs 跨轮去重吞（Go 私创机制）；per-cycle 生命周期专项后启用")
 	// 同 DEFECT-31.5b-1（见 S6 注释）：恢复段依赖 kbsearch 卡应答消费
 
 	seeds := []common.TextChunk{
