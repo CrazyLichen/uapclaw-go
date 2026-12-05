@@ -5144,7 +5144,9 @@ function App({
       <AssetPublishHost />
       {/* 31.5m：全局拖拽遮罩 + 选库弹层（KBUploadHost）与右上全局上传任务面板（WeKnora 对齐） */}
       <KBUploadHost />
-      <UploadTasksPanel />
+      <UploadTasksPanel onOpenDoc={(_kbId, docId) => {
+        window.dispatchEvent(new CustomEvent('kbOpenDoc', { detail: { kbId: _kbId, docId } }));
+      }} />
     </ErrorBoundary>
   );
 }
