@@ -11,7 +11,6 @@ import {
   parseReasoningRules,
   resolveModelReasoning,
 } from './modelReasoning';
-import { formatTokenLimitDraft, parseTokenLimitDraft } from './tokenLimits';
 
 export type ModelProtocol = 'openai' | 'anthropic';
 export type ModelInputMode = 'options' | 'manual';
@@ -30,10 +29,8 @@ export type ModelDraft = {
   api_base: string;
   reasoning_level: string;
   context_window_tokens: string;
-  /** 输入上限（token）草稿；空串表示未配置 */
-  max_input_tokens: string;
-  /** 输出上限（token）草稿；空串表示不限制 */
-  max_output_tokens: string;
+  /** 原生图片输入能力声明（model_client_config.supports_vision）；默认不支持 */
+  supports_vision: boolean;
   is_default: boolean;
 };
 
@@ -47,8 +44,7 @@ const MODEL_DRAFT_FIELDS: readonly (keyof ModelDraft)[] = [
   'api_base',
   'reasoning_level',
   'context_window_tokens',
-  'max_input_tokens',
-  'max_output_tokens',
+  'supports_vision',
   'is_default',
 ];
 
@@ -197,8 +193,7 @@ export function createModelDraft(model: ModelEntry | undefined, catalog: VendorP
       api_base: '',
       reasoning_level: '',
       context_window_tokens: normalizeContextWindowTokens(DEFAULT_CONTEXT_WINDOW_TOKENS),
-      max_input_tokens: '',
-      max_output_tokens: '',
+      supports_vision: false,
       is_default: false,
     };
   }
@@ -218,8 +213,7 @@ export function createModelDraft(model: ModelEntry | undefined, catalog: VendorP
       api_base: model.api_base,
       reasoning_level: model.reasoning_level ?? '',
       context_window_tokens: contextWindowTokens,
-      max_input_tokens: formatTokenLimitDraft(model.max_input_tokens),
-      max_output_tokens: formatTokenLimitDraft(model.max_output_tokens),
+      supports_vision: model.supports_vision === true,
       is_default: model.is_default ?? false,
     };
   }
@@ -241,8 +235,7 @@ export function createModelDraft(model: ModelEntry | undefined, catalog: VendorP
     api_base: model.api_base,
     reasoning_level: model.reasoning_level ?? '',
     context_window_tokens: contextWindowTokens,
-    max_input_tokens: formatTokenLimitDraft(model.max_input_tokens),
-    max_output_tokens: formatTokenLimitDraft(model.max_output_tokens),
+    supports_vision: model.supports_vision === true,
     is_default: model.is_default ?? false,
   };
 }
@@ -309,9 +302,8 @@ export function modelDraftToEntry(
     model_provider: existing?.model_provider ?? '',
     reasoning_level: draft.reasoning_level,
     context_window_tokens: resolveDraftContextWindowTokens(draft.context_window_tokens),
-    // 0 表示未配置（与后端 config_apply 语义一致）；解析失败沿用原值，避免静默清空
-    max_input_tokens: parseTokenLimitDraft(draft.max_input_tokens) ?? existing?.max_input_tokens ?? 0,
-    max_output_tokens: parseTokenLimitDraft(draft.max_output_tokens) ?? existing?.max_output_tokens ?? 0,
+    // 原生图片输入能力声明：布尔直写，false 即显式声明不支持（后端短路探测）
+    supports_vision: draft.supports_vision === true,
     is_default: draft.is_default,
   };
 

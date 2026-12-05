@@ -19,9 +19,10 @@ func TestWordParserParse_golden对拍(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if len(docs) != 1 {
-		t.Fatalf("docs = %d, want 1（WordParser 单文档产出）", len(docs))
+	if len(docs) < 1 {
+		t.Fatalf("docs 为空")
 	}
+	// 31.5l：docs[0] 恒为正文（caption/image 子文档并列在后，不参与 golden 对拍）
 	// golden 对拍（fixture_word.golden.json 的 result 字段）
 	want := loadGoldenString(t, "testdata/fixture_word.golden.json")
 	if docs[0].Text != want {
@@ -84,11 +85,15 @@ func TestWordParserParse_图片落盘(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if len(docs) != 1 {
-		t.Fatalf("docs = %d, want 1", len(docs))
+	// 31.5l：正文 1 + caption（禁用态空文本）+ image_vector 双文档
+	if len(docs) != 2 {
+		t.Fatalf("docs = %d, want 2（正文+caption；image_vector 由批 B chunkStep 合成）", len(docs))
 	}
-	// 图片落盘 images/{filename}__para_6__img_0.png（相对路径 savedImageDir）
-	wantPath := filepath.Join("images", "fixture_word.docx__para_6__img_0.png")
+	if docs[1].Metadata["source_type"] != ImageSourceCaption {
+		t.Fatalf("image 子文档类型不符: %v", docs[1].Metadata["source_type"])
+	}
+	// 31.5l：归档迁移——落 docx 同级 images/（testdata/images/）
+	wantPath := filepath.Join(filepath.Dir(filepath.Join(oldWd, "testdata/fixture_word.docx")), "images", "fixture_word.docx__para_6__img_0.png")
 	if _, err := os.Stat(wantPath); err != nil {
 		t.Fatalf("图片应落盘 %s: %v", wantPath, err)
 	}

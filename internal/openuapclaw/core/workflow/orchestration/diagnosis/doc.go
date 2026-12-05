@@ -28,9 +28,11 @@
 //	diagnosis/intent/          # IntentNode 专属（节点/漏斗/视觉抽取；见其 doc.go）
 //	diagnosis/guidance/        # 判别式引导纯方法层（渲染/LLM/schema 映射/引导归并；见其 doc.go）
 //	diagnosis/kbsearch/        # History/Business 双检索节点（方向判定/引用/改写闩锁；见其 doc.go）
+//	diagnosis/confirm/         # ConfirmNode 统一确认节点（三层判定/结论呈现防重播；见其 doc.go）
+//	diagnosis/settle/          # SettleNode 沉淀节点（表驱动落库/抽取/归一去重；见其 doc.go）
 //
-// 后续归属：31.6-31.8 agent/confirm/settle 节点子包（实施时入图，装配处注释
-// 占位解除）；31.10 runner 信箱层（归属判定/单活跃实例复用 interrupt.MatchAnswers）。
+// 后续归属：31.6 AgentNode 节点子包（实施时入图，装配处注释占位解除）；
+// 31.10 runner 信箱层（归属判定/单活跃实例复用 interrupt.MatchAnswers）。
 //
 // 对应设计文档：docs/superpowers/specs/2026-11-26-ticket-workflow-design.md
 // 本批 spec：docs/superpowers/specs/2026-12-01-domain31-31.9-graph-assembly-design.md

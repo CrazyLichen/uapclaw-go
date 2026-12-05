@@ -12,6 +12,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
@@ -40,8 +41,15 @@ const ErrCodeChromaRuntime = "CHROMA_RUNTIME_UNAVAILABLE"
 // ErrCodeKBInvalidParams 参数解析失败
 const ErrCodeKBInvalidParams = "KB_CONFIG_INVALID"
 
+// ErrCodeDocDeleteTimeout 文档删除超时（31.5m 反馈④：删除带 30s 超时上下文，
+// 向量库逐块删除挂死不再拖死管理面；前端按码提示可重试）
+const ErrCodeDocDeleteTimeout = "DOC_DELETE_TIMEOUT"
+
 // stallScanThreshold 停滞扫描阈值（spec §3：仅标记不自动取消）
 const stallScanThreshold = 10 * time.Minute
+
+// docDeleteTimeout 文档删除整体超时（31.5m 反馈④；向量库逐块删除挂死保护）
+const docDeleteTimeout = 30 * time.Second
 
 // taskChannelTTL 任务事件推送渠道注册表 TTL（30.8 D-30-8-5：超龄未触达剔除，
 // 与停滞扫描阈值同量级；活跃页面每次 reload 均发 kb.* 请求刷新，无感知）
@@ -75,6 +83,12 @@ type Domain struct {
 
 // NewDomain 组装 kb_admin 域
 func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
+	// 31.5c：父块回捞 provider 装配期注入——检索接口内统一编排（kb.search.test
+	// 与诊断工作流 kbsearch 双链自动生效；检索差异化走配置与 provider 输入）
+	kbFactory.SetParentContentProvider(chunkMetaParentProvider{store: store})
+	// 31.5r：命中富化 provider 装配期注入（rerank 前批量回查台账补
+	// 正文/面包屑/文档标题——对齐 WeKnora enrich→rerank 顺序）
+	kbFactory.SetChunkEnrichProvider(chunkMetaEnrichProvider{store: store})
 	kbSvc, err := NewKBService(store, kbFactory)
 	if err != nil {
 		return nil, err
@@ -97,7 +111,20 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for range ticker.C {
-			uploads.CleanupExpired()
+			// 31.5b 修复：completed 上传目录即文档 final_path，janitor 清扫前先归集
+			// 保护清单（ListAll 全量文档的 final_path 目录），避免误删导致预览失败
+			protected := map[string]struct{}{}
+			if docs, derr := store.Doc().ListAll(); derr == nil {
+				for i := range docs {
+					var meta struct {
+						FinalPath string `json:"final_path"`
+					}
+					if json.Unmarshal([]byte(docs[i].MetaJSON), &meta) == nil && meta.FinalPath != "" {
+						protected[filepath.Dir(meta.FinalPath)] = struct{}{}
+					}
+				}
+			}
+			uploads.CleanupExpiredProtected(protected)
 		}
 	}()
 	// 30.2 解析任务链装配：worker 池 + 进度观察者 + 任务提交/取消接线 +
@@ -135,11 +162,27 @@ func (d *Domain) SetPushFunc(fn func(channelID string, event TaskEvent)) { d.pus
 // 触达刷新登记，D-30-8-5；原 kb.task.subscribe 显式注册已摘除）
 func (d *Domain) fanoutTaskEvent(event TaskEvent) {
 	d.subMu.Lock()
-	targets := make([]string, 0, len(d.subscribers))
+	targets := make([]string, 0, len(d.subscribers)+1)
 	for ch := range d.subscribers {
 		targets = append(targets, ch)
 	}
 	d.subMu.Unlock()
+	// 31.5b 反馈：终态事件（status）不可依赖渠道注册表——注册靠 kb.* 请求触达
+	// 保活（TTL 10 分钟），用户停页不动超时被剔除后终态丢失（前端卡在中间态，
+	// 手动刷新才恢复）。终态广播到 "web" 全局渠道（WebChannel 广播给所有连接，
+	// 事件自带 kb_id/task_id 前端自过滤）；中间态保持定向扇出降噪。
+	if event.Phase == "status" {
+		dup := false
+		for _, ch := range targets {
+			if ch == "web" {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			targets = append(targets, "web")
+		}
+	}
 	for _, ch := range targets {
 		if d.push != nil {
 			d.push(ch, event)
@@ -346,13 +389,21 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return okResponse(request, map[string]any{"upload": mustJSONValue(slot)})
 	case schema.ReqMethodKBFileUploadComplete:
 		// 完成上传触发解析：登记推送渠道（30.8 偏差，替代 kb.task.subscribe）
+		// 31.5m：chunker 单键泛化为 chunker/enhance/image_caption 三键文档级覆盖
 		var p struct {
 			UploadID string `json:"upload_id"`
+			DocParseOverride
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		done, err := domain.Doc.CompleteUpload(p.UploadID)
+		override := p.DocParseOverride
+		if override.ImageCaption != nil {
+			if verr := validateCaptionLanguage(override.ImageCaption.Language); verr != nil {
+				return errorResponse(request, verr.Error(), ErrCodeKBInvalidParams)
+			}
+		}
+		done, err := domain.Doc.CompleteUploadWithOverride(p.UploadID, &override)
 		if err != nil {
 			return errorResponse(request, err.Error(), uploadErrCode(err))
 		}
@@ -413,13 +464,25 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		return okResponse(request, map[string]any{"doc": mustJSONValue(doc)})
 	case schema.ReqMethodKBDocReparse:
+		// 31.5m：可选文档级解析覆盖（chunker/enhance/image_caption）——重解析即改配置
 		var p struct {
 			DocID string `json:"doc_id"`
+			DocParseOverride
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		task, err := domain.Doc.Reparse(p.DocID)
+		override := p.DocParseOverride
+		if override.ImageCaption != nil {
+			if verr := validateCaptionLanguage(override.ImageCaption.Language); verr != nil {
+				return errorResponse(request, verr.Error(), ErrCodeKBInvalidParams)
+			}
+		}
+		var ov *DocParseOverride
+		if override.Chunker != nil || override.Enhance != nil || override.ImageCaption != nil {
+			ov = &override
+		}
+		task, err := domain.Doc.Reparse(p.DocID, ov)
 		if err != nil {
 			return errorResponse(request, err.Error(), docErrCode(err))
 		}
@@ -557,31 +620,38 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		chunks, err := domain.Chunk.Preview(context.Background(), PreviewRequest{
+		chunks, diag, err := domain.Chunk.Preview(context.Background(), PreviewRequest{
 			Text: p.Text, ChunkerType: p.ChunkerType,
 			ChunkSize: p.ChunkSize, ChunkOverlap: p.ChunkOverlap,
 		})
 		if err != nil {
 			return errorResponse(request, err.Error(), chunkErrCode(err))
 		}
-		return okResponse(request, map[string]any{"chunks": mustJSONAny(chunks)})
+		// 31.5h：tier + 统计（KBChunkingDebug 对齐：块数/平均/min/max 字数）
+		return okResponse(request, map[string]any{
+			"chunks": mustJSONAny(chunks),
+			"tier":   string(diag.SelectedTier),
+			"stats":  previewStats(chunks),
+		})
 	// ── 检索测试面（30.6b 摘除）──
 	case schema.ReqMethodKBSearchTest:
 		var p struct {
-			KBID                  string   `json:"kb_id"`
-			KBIDs                 []string `json:"kb_ids"`
-			Query                 string   `json:"query"`
-			TopK                  int      `json:"top_k"`
-			ScoreThreshold        *float64 `json:"score_threshold"`
-			UseGeneratedQuestions *bool    `json:"use_generated_questions"`
+			KBID                  string        `json:"kb_id"`
+			KBIDs                 []string      `json:"kb_ids"`
+			Query                 string        `json:"query"`
+			TopK                  int           `json:"top_k"`
+			ScoreThreshold        *float64      `json:"score_threshold"`
+			UseGeneratedQuestions *bool         `json:"use_generated_questions"`
+			Rerank                *RerankConfig `json:"rerank,omitempty"` // 请求级覆盖（31.5b：rerank 迁移至检索测试）
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
 		hits, err := domain.Search.Test(context.Background(), SearchTestRequest{
 			KBID: p.KBID, KBIDs: p.KBIDs, Query: p.Query, TopK: p.TopK,
-			ScoreThreshold: p.ScoreThreshold,
+			ScoreThreshold:        p.ScoreThreshold,
 			UseGeneratedQuestions: p.UseGeneratedQuestions,
+			Rerank:                p.Rerank,
 		})
 		if err != nil {
 			if errors.Is(err, ErrKBNotFound) {
@@ -624,9 +694,15 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		if err := domain.Doc.Delete(context.Background(), p.ID); err != nil {
+		// 31.5m 反馈④：删除带超时上下文（向量库逐块删除挂死保护）
+		delCtx, delCancel := context.WithTimeout(context.Background(), docDeleteTimeout)
+		defer delCancel()
+		if err := domain.Doc.Delete(delCtx, p.ID); err != nil {
 			if errors.Is(err, ErrDocNotFound) {
 				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				return errorResponse(request, err.Error(), ErrCodeDocDeleteTimeout)
 			}
 			return errorResponse(request, err.Error(), chunkErrCode(err))
 		}
@@ -638,8 +714,14 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		items, err := domain.Doc.BatchDelete(context.Background(), p.IDs)
+		// 31.5m 反馈④：批量删除同挂超时上下文（整批共享一个超时窗）
+		delCtx, delCancel := context.WithTimeout(context.Background(), docDeleteTimeout)
+		defer delCancel()
+		items, err := domain.Doc.BatchDelete(delCtx, p.IDs)
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return errorResponse(request, err.Error(), ErrCodeDocDeleteTimeout)
+			}
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
 		return okResponse(request, map[string]any{"results": mustJSONAny(items)})
@@ -739,7 +821,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
 		kb, items, err := domain.KB.SetConfig(context.Background(), p.ID, p.ConfigJSON,
-			func(docID string) (*KBTask, error) { return domain.Doc.Reparse(docID) })
+			func(docID string) (*KBTask, error) { return domain.Doc.Reparse(docID, nil) })
 		if err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
@@ -794,6 +876,30 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return notImplemented()
 	default:
 		return errorResponse(request, "未知的 kb 方法", ErrCodeKBInternal)
+	}
+}
+
+// previewStats 试切统计（rune 字数口径；空输入零值）
+func previewStats(chunks []common.TextChunk) map[string]any {
+	if len(chunks) == 0 {
+		return map[string]any{"count": 0, "avg_chars": 0, "min_chars": 0, "max_chars": 0}
+	}
+	total, minLen, maxLen := 0, -1, 0
+	for _, c := range chunks {
+		n := len([]rune(c.Text))
+		total += n
+		if minLen < 0 || n < minLen {
+			minLen = n
+		}
+		if n > maxLen {
+			maxLen = n
+		}
+	}
+	return map[string]any{
+		"count":     len(chunks),
+		"avg_chars": total / len(chunks),
+		"min_chars": minLen,
+		"max_chars": maxLen,
 	}
 }
 

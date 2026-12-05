@@ -7,7 +7,12 @@ vi.mock('../../src/features/knowledge/api/kbAdminApi', () => ({
   kbAdminApi: {
     searchTest: vi.fn(),
     getChunk: vi.fn(),
+    getDoc: vi.fn(),
   },
+}));
+vi.mock('../../src/features/knowledge/docDownload', () => ({
+  getDocBlobUrl: vi.fn(async () => 'blob:x'),
+  revokeDocBlobUrl: vi.fn(),
 }));
 
 import { SearchTestPanel } from '../../src/features/knowledge/SearchTestPanel';
@@ -28,7 +33,7 @@ describe('SearchTestPanel 渲染与交互', () => {
     await waitFor(() => expect(mocked.searchTest).toHaveBeenCalledTimes(1));
     // rerank 请求级参数已删除（31.5a 拍板 8：库配置端点三项配齐即启用），payload 不含 rerank 字段
     expect(mocked.searchTest).toHaveBeenCalledWith({
-      kb_id: 'k1', query: '你好', top_k: 5,
+      kb_id: 'k1', query: '你好', top_k: 10,
       score_threshold: 0.5, use_generated_questions: true,
     });
   });
@@ -61,10 +66,11 @@ describe('SearchTestPanel 渲染与交互', () => {
     await waitFor(() => expect(screen.getByTestId('search-empty')).toBeInTheDocument());
   });
 
-  it('点击命中 → getChunk → ChunkDetailModal 弹层；检索失败展示错误', async () => {
+  it('点击命中 → getDoc/blob → DocLocateView；查看器片段详情 → ChunkDetailModal；检索失败展示错误', async () => {
     mocked.searchTest.mockResolvedValue([
       { chunk_id: 'c1', doc_id: 'd1', text: '命中一', score: 0.9, source: 'vector' },
     ] as never);
+    mocked.getDoc.mockResolvedValue({ id: 'd1', file_name: '样例.pdf', final_path: '/x/样例.pdf' } as never);
     mocked.getChunk.mockResolvedValue({
       id: 'c1', doc_id: 'd1', kb_id: 'k1', text: '正文X', chunk_type: 'text', revision: 1, enabled: true,
     } as never);
@@ -73,6 +79,17 @@ describe('SearchTestPanel 渲染与交互', () => {
     await userEvent.setup().click(screen.getByTestId('search-run'));
     await waitFor(() => expect(screen.getByTestId('search-hit-0')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('search-hit-0'));
+    // 31.5f 方案A：命中直达原文定位查看器（pdf → PdfPreview 壳）
+    await waitFor(() => expect(screen.getByTestId('pdf-preview')).toBeInTheDocument());
+    // 查看器头部「片段详情」→ ChunkDetailModal
+    fireEvent.click(screen.getByTestId('pdf-close'));
+    await waitFor(() => expect(screen.queryByTestId('pdf-preview')).toBeNull());
+    // 31.5f：DocLocateView 统一入口（详情经查看器头部按钮）——这里直接验证
+    // getChunk 链路经 handleOpenChunkFromViewer：通过再次渲染 + locate 关闭后回退弹层
+    fireEvent.click(screen.getByTestId('search-hit-0'));
+    await waitFor(() => expect(screen.getByTestId('pdf-preview')).toBeInTheDocument());
+    // 查看器头部「片段详情」→ getChunk → ChunkDetailModal
+    fireEvent.click(screen.getByTestId('doc-locate-detail'));
     await waitFor(() => expect(screen.getByTestId('chunk-modal')).toBeInTheDocument());
     expect(mocked.getChunk).toHaveBeenCalledWith('k1', 'd1', 'c1');
 

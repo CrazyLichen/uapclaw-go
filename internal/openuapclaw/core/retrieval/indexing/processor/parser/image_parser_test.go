@@ -41,19 +41,29 @@ func TestImageParser_Parse_正常(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse 不应报错: %v", err)
 	}
-	if len(docs) != 1 {
-		t.Fatalf("应返回 1 个 Document，实际 %d", len(docs))
+	// 31.5l：双 chunk——caption + image_vector（WeKnora image 文件同语义）
+	if len(docs) != 2 {
+		t.Fatalf("应返回 2 个 Document（caption+image_vector），实际 %d", len(docs))
 	}
 	d := docs[0]
-	if d.ID != "doc-1" {
-		t.Errorf("ID 应透传 doc-1，实际 %q", d.ID)
+	if d.Metadata["source_type"] != ImageSourceCaption {
+		t.Errorf("doc0 应为 image_caption，实际 %v", d.Metadata["source_type"])
 	}
 	if d.Text != "default caption" {
 		t.Errorf("Text 应为 caption，实际 %q", d.Text)
 	}
 	gotPath, _ := d.Metadata["image_path"].(string)
-	if gotPath != filepath.Join("images", "photo.png") {
-		t.Errorf("image_path 应为归档路径，实际 %q", gotPath)
+	// 31.5l 归档迁移：落 src 同级 images/（kb_uploads/{文档目录}/images/）
+	wantPath := filepath.Join(filepath.Dir(src), "images", "photo.png")
+	if gotPath != wantPath {
+		t.Errorf("image_path 应为归档路径 %s，实际 %q", wantPath, gotPath)
+	}
+	vd := docs[1]
+	if vd.Metadata["source_type"] != ImageSourceVector {
+		t.Errorf("doc1 应为 image_vector，实际 %v", vd.Metadata["source_type"])
+	}
+	if vd.Text != "default caption" || vd.Metadata["image_path"] != gotPath {
+		t.Errorf("vector doc 应复用 caption 文本与 image_path: %+v", vd.Metadata)
 	}
 }
 
@@ -73,8 +83,8 @@ func TestImageParser_Parse_禁用态(t *testing.T) {
 	if err != nil {
 		t.Fatalf("禁用态不应报错: %v", err)
 	}
-	if len(docs) != 1 {
-		t.Fatalf("禁用态仍应返回 1 个 Document（空文本走 13.4 纯图片嵌入），实际 %d", len(docs))
+	if len(docs) != 2 {
+		t.Fatalf("禁用态仍应返回 2 个 Document（空文本 caption + vector），实际 %d", len(docs))
 	}
 	if docs[0].Text != "" {
 		t.Errorf("禁用态 Text 应为空串，实际 %q", docs[0].Text)
@@ -114,14 +124,14 @@ func TestImageParser_Parse_B1归档路径直通(t *testing.T) {
 
 	p := newImageParserOrFatal(t)
 	docs, err := p.Parse(t.Context(), src, WithLLMClient(model))
-	if err != nil || len(docs) != 1 {
+	if err != nil || len(docs) != 2 {
 		t.Fatalf("Parse 应成功: %v, %d docs", err, len(docs))
 	}
 	if !invoked {
 		t.Fatal("LLM 应被调用一次")
 	}
-	// 副本存在且与原件一致（caption 走副本）
-	copied := filepath.Join("images", "b1.png")
+	// 副本存在且与原件一致（caption 走副本；31.5l 落 src 同级 images/）
+	copied := filepath.Join(filepath.Dir(src), "images", "b1.png")
 	if _, err := os.Stat(copied); err != nil {
 		t.Fatalf("归档副本应存在: %v", err)
 	}
@@ -162,7 +172,7 @@ func TestImageParser_LazyParse转发(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LazyParse 不应报错: %v", err)
 	}
-	if len(seen) != 1 {
-		t.Fatalf("禁用态 LazyParse 应回调 1 次（空文本 Document 也产出），实际 %d", len(seen))
+	if len(seen) != 2 {
+		t.Fatalf("禁用态 LazyParse 应回调 2 次（caption+vector 双 Document），实际 %d", len(seen))
 	}
 }

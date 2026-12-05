@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 )
 
 // TestRunPipeline_按序执行 步骤按声明序执行
@@ -69,5 +71,32 @@ func TestPipelinePlans_步骤计划声明(t *testing.T) {
 	}
 	if _, ok := pipelinePlans["multi"]; ok {
 		t.Fatal("multi 聚合库无文档级操作，不得入计划表")
+	}
+}
+
+// TestParseStep_图像描述关闭过滤图片文档 31.5m 反馈⑨：文档级覆盖 Enabled=false
+// → 不装配视觉客户端（captioner/OCR 禁用）且过滤图片衍生文档——不产生
+// caption/OCR/image_vector 块。纯逻辑断言走 resolveVisionLLM 短路 + 过滤谓词
+func TestParseStep_图像描述关闭过滤图片文档(t *testing.T) {
+	if resolveVisionLLM(&DocImageCaptionOverride{Enabled: false}) != nil {
+		t.Fatal("Enabled=false 应短路返回 nil 客户端（不装配 captioner）")
+	}
+	// 自动态（nil 覆盖）：无默认模型配置 → nil（禁用态软失败，此处仅验证不 panic）
+	_ = resolveVisionLLM(nil)
+	// 过滤谓词：Enabled=false 下图片衍生文档应被剔除（走 chunkStep 同款 isImageSourceDoc）
+	docs := []reranker.Document{
+		{Text: "正文段落", Metadata: map[string]any{}},
+		{Text: "", Metadata: map[string]any{"source_type": "image_caption", "image_path": "/a.png"}},
+		{Text: "", Metadata: map[string]any{"source_type": "image_ocr", "image_path": "/b.png"}},
+	}
+	kept := make([]reranker.Document, 0, len(docs))
+	for _, d := range docs {
+		if isImageSourceDoc(d) {
+			continue
+		}
+		kept = append(kept, d)
+	}
+	if len(kept) != 1 || kept[0].Text != "正文段落" {
+		t.Fatalf("Enabled=false 应仅保留正文文档: %+v", kept)
 	}
 }

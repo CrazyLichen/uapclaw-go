@@ -2,6 +2,7 @@ package kbadmin
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 )
@@ -12,12 +13,13 @@ import (
 const (
 	// defaultMaxFileMB 默认单文件上限（MB）
 	defaultMaxFileMB = 50
-	// defaultChunkerType 默认切分器类型
-	defaultChunkerType = "text"
-	// defaultChunkerChunkSize 默认块大小
-	defaultChunkerChunkSize = 500
-	// defaultChunkerChunkOverlap 默认块重叠
-	defaultChunkerChunkOverlap = 50
+	// defaultChunkerType 默认切分策略（31.5b WeKnora 对齐：auto=文档画像自适应，
+	// 合法值 auto/heading/heuristic/recursive/legacy；旧值 text/char 兼容映射 legacy）
+	defaultChunkerType = "auto"
+	// defaultChunkerChunkSize 默认块大小（WeKnora chunking 包 DefaultChunkSize 对齐）
+	defaultChunkerChunkSize = 512
+	// defaultChunkerChunkOverlap 默认块重叠（DefaultChunkOverlap 对齐，约 15%）
+	defaultChunkerChunkOverlap = 80
 	// defaultQuestionCount 每 chunk 生成问题数默认（WK question_count 对齐）
 	defaultQuestionCount = 3
 	// defaultQuestionCountMax 生成问题数上限（WK 上限 10）
@@ -25,11 +27,46 @@ const (
 	// defaultRetrievalIndexType 默认检索模式（30.6c 拍板：hybrid=向量+bm25，
 	// chroma_bleve/sqlite 组合存储均真支持，为通用文本库当前最优默认）
 	defaultRetrievalIndexType = "hybrid"
+	// defaultRetrievalTopK 默认召回量（31.5h 对齐 WeKnora embedding_top_k=30：
+	// 大召回粗筛 + rerank 精排兜底，替代小召回高阈值）
+	defaultRetrievalTopK = 30
+	// 默认三层阈值（31.5h→31.5i 用户拍板口径：向量路只 topK 不设阈值——
+	// BM25/余弦粗筛误杀风险归零；keyword_threshold 0.3 / rerank_threshold 0.3
+	// 保留默认。三项均可配置，用于控制不同检索方式的过滤强度）
+	defaultKeywordThreshold = 0.3
+	defaultRerankThreshold  = 0.3
+	// defaultRerankTopK rerank 后返回条数（31.5w 对齐 WeKnora
+	// types/retrieval_config.go RerankTopK default:10）
+	defaultRerankTopK = 10
+	// 默认图像描述语言集（31.5m 对齐 WeKnora description_language 四枚举）
+	captionLanguageChinese = "chinese"
+	captionLanguageEnglish = "english"
+	captionLanguageKorean  = "korean"
+	captionLanguageRussian = "russian"
 )
+
+// validCaptionLanguages 合法描述语言集合（空 = 自动，不在此列）
+var validCaptionLanguages = map[string]bool{
+	captionLanguageChinese: true, captionLanguageEnglish: true,
+	captionLanguageKorean: true, captionLanguageRussian: true,
+}
+
+// validateCaptionLanguage 校验文档级图像描述语言枚举（非法值返回 error，
+// 拒绝静默落盘坏值——对齐规则「Python Enum 校验 vs Go 裸 string」盲区教训）。
+func validateCaptionLanguage(lang string) error {
+	if lang == "" || validCaptionLanguages[lang] {
+		return nil
+	}
+	return fmt.Errorf("非法的图像描述语言 %q（合法值：chinese/english/korean/russian）", lang)
+}
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// KBConfig kb_info.config_json 的解析结果（kbadmin 编排消费面）
+// KBConfig kb_info.config_json 的解析结果（kbadmin 编排消费面）。
+// 31.5m 反馈⑥：检索参数与 AI 增强从库配置摘除——检索走「请求级 → 代码
+// 默认」（resolvedRetrievalDefaults），增强随文档级解析覆盖下发
+// （DocParseOverride.Enhance）；旧 config_json 中残留 retrieval/enhance 键
+// 由 struct unmarshal 容错忽略。
 type KBConfig struct {
 	// MaxFileMB 单文件上限（MB），D-30-5-1 回填消费点
 	MaxFileMB int `json:"max_file_mb"`
@@ -39,10 +76,6 @@ type KBConfig struct {
 	Embedding EmbeddingEndpointConfig `json:"embedding"`
 	// Store 向量存储 provider 配置（spec §9 分派；缺省 chroma）
 	Store StoreConfig `json:"store"`
-	// Enhance AI 增强配置（30.4）
-	Enhance EnhanceConfig `json:"enhance"`
-	// Retrieval 检索默认参数（30.6b：KB config 级默认，请求级可覆盖）
-	Retrieval RetrievalDefaults `json:"retrieval"`
 	// Rerank 重排序 per-KB 配置（31.5a 拍板 8：per-KB 显式 > 全局默认 > 未配置不启用）
 	Rerank RerankConfig `json:"rerank"`
 }
@@ -81,30 +114,91 @@ func ResolveRerankEnabled(r RerankConfig) bool {
 	return r.APIKey != "" && r.BaseURL != "" && r.Model != ""
 }
 
-// RetrievalDefaults 检索默认参数（30.6b spec §3：KB config 级默认，请求级可覆盖）
-type RetrievalDefaults struct {
-	// TopK 检索默认条数（0 = 内部回落 5）
-	TopK int `json:"top_k"`
-	// ScoreThreshold 相似度阈值（nil = 不限制）
-	ScoreThreshold *float64 `json:"score_threshold"`
-	// IndexType 检索模式：vector / bm25 / hybrid（默认 vector——对齐 embedStep 既有默认）
-	IndexType string `json:"index_type"`
-	// UseGeneratedQuestions 生成问题召回开关（默认 true；请求级参数临时覆盖）
-	UseGeneratedQuestions *bool `json:"use_generated_questions"`
-	// UseGraph 图检索开关（nil = 由 KB 类型决定：graph 库 true，document 库 false——
-	// 仅 graph 类型建 triple 索引，document 库无图可检索）
-	UseGraph *bool `json:"use_graph"`
+// RetrievalRuntime 检索生效参数（31.5m：KB 级检索配置摘除后的代码默认，
+// 非持久化；请求级 SearchTestRequest 字段临时覆盖）
+type RetrievalRuntime struct {
+	// TopK 检索默认条数（对齐 WeKnora embedding_top_k）
+	TopK int
+	// KeywordThreshold 关键词腿阈值（-bm25 归一分，WeKnora 对齐）
+	KeywordThreshold float64
+	// RerankThreshold rerank 精排阈值（rerank 启用时生效）
+	RerankThreshold float64
+	// IndexType 检索模式：vector / bm25 / hybrid
+	IndexType string
+	// UseGeneratedQuestions 生成问题召回开关
+	UseGeneratedQuestions bool
+	// EnableQueryExpansion 查询扩展兜底开关（31.5z 对齐 WeKnora
+	// enable_query_expansion 默认 true——低召回时本地变体仅关键词路兜底）
+	// RerankTopK rerank 后返回条数（31.5w 对齐 WeKnora rerank_top_k；
+	// D-31.5w-1：代码默认 10）
+	RerankTopK int
+	EnableQueryExpansion bool
 }
 
-// EnhanceConfig AI 增强（extracting 后处理）配置（30.4）
+// resolvedRetrievalDefaults 检索默认值（31.5m：原 KB config retrieval 段
+// 内化为代码常量；31.5h/31.5i 拍板口径原样保留——向量路只 topK 不设阈值，
+// 靠 rerank 精排兜底）
+func resolvedRetrievalDefaults() RetrievalRuntime {
+	return RetrievalRuntime{
+		TopK:                  defaultRetrievalTopK,
+		KeywordThreshold:      defaultKeywordThreshold,
+		RerankThreshold:       defaultRerankThreshold,
+		IndexType:             defaultRetrievalIndexType,
+		UseGeneratedQuestions: true,
+		EnableQueryExpansion:  true, // WeKnora config.yaml enable_query_expansion: true
+		RerankTopK:            defaultRerankTopK, // D-31.5w-1：对齐 WeKnora RetrievalConfig default:10
+	}
+}
+
+// EnhanceConfig AI 增强（extracting 后处理）运行时配置（30.4）。
+// 31.5m：不再从库 config_json 解析——随文档级覆盖（DocEnhanceOverride）
+// 下发，未配置默认关闭；Model 留空回落 is_default 条目。
 type EnhanceConfig struct {
 	// Model enhance 用模型（config.yaml models.defaults 条目的 alias 或 model_name；
 	// 留空/未命中回落 is_default 条目——spec §5 三级匹配）
 	Model string `json:"model"`
 	// QuestionCount 每 chunk 生成问题数（默认 3，上限 10，0=关闭——WK QuestionGenerationConfig 对齐）
 	QuestionCount int `json:"question_count"`
-	// Enabled 生成问题开关（默认 true）
+	// Enabled 生成问题开关（默认 false——显式开启才生成）
 	Enabled bool `json:"enabled"`
+}
+
+// DocParseOverride 文档级解析覆盖（31.5m 反馈①：随 kb.file.upload_complete
+// 下发，落 doc.MetaJSON；nil 段 = 跟随库配置/默认。对齐 WeKnora
+// KnowledgeProcessOverrides：切分/增强/图像描述均为 per-doc，检索不入此结构）。
+type DocParseOverride struct {
+	// Chunker 切分器覆盖（31.5b 反馈②既有语义）
+	Chunker *ChunkerConfig `json:"chunker,omitempty"`
+	// Enhance AI 增强覆盖（30.4 下沉文档级）
+	Enhance *DocEnhanceOverride `json:"enhance,omitempty"`
+	// ImageCaption 图像描述覆盖（31.5m 新增；nil = 自动：有可用视觉模型即启用）
+	ImageCaption *DocImageCaptionOverride `json:"image_caption,omitempty"`
+}
+
+// DocEnhanceOverride 文档级 AI 增强覆盖（对齐 WeKnora question_generation_config
+// + enhance 模型位；Enabled=false 时问题生成跳过）。
+type DocEnhanceOverride struct {
+	// Enabled 问题生成开关（文档级显式开关；默认关闭——显式开启才生成）
+	Enabled bool `json:"enabled"`
+	// Model enhance 用模型（alias 或 model_name；空 = 回落 is_default 条目）
+	Model string `json:"model,omitempty"`
+	// QuestionCount 每 chunk 生成问题数（1-10，0 = 默认 3）
+	QuestionCount int `json:"question_count,omitempty"`
+	// CustomInstructions 问题生成自定义指令（追加进 prompt；对齐 WeKnora
+	// question_generation_config.custom_instructions，上限 4000 字符）
+	CustomInstructions string `json:"custom_instructions,omitempty"`
+}
+
+// DocImageCaptionOverride 文档级图像描述覆盖（对齐 WeKnora vlm_config 子集）。
+type DocImageCaptionOverride struct {
+	// Enabled 图像描述开关（文档级显式开关；nil 段整体缺省 = 自动）
+	Enabled bool `json:"enabled"`
+	// Model 视觉模型（alias 或 model_name；空 = 回落默认模型表首条）
+	Model string `json:"model,omitempty"`
+	// Language 描述语言枚举（chinese/english/korean/russian；空 = 自动）。
+	// ⤴️31.5m：parser ParseContent 仅透传 LLMClient（Python _parse 契约），
+	// 语言注入缝未打通，当前落盘暂不生效——回收条件见 spec 已知偏差节
+	Language string `json:"language,omitempty"`
 }
 
 // StoreConfig 向量存储 provider 配置
@@ -125,6 +219,11 @@ type ChunkerConfig struct {
 	ChunkSize int `json:"chunk_size"`
 	// ChunkOverlap 块重叠
 	ChunkOverlap int `json:"chunk_overlap"`
+	// EnableParentChild 父子分块开关（31.5c：子块检索、父块回答——WeKnora
+	// enable_parent_child 对齐；子块大小=ChunkSize，父块=ParentChunkSize）
+	EnableParentChild bool `json:"enable_parent_child"`
+	// ParentChunkSize 父块大小（0=4096 对齐 WeKnora 默认）
+	ParentChunkSize int `json:"parent_chunk_size,omitempty"`
 }
 
 // EmbeddingEndpointConfig embedding 服务端点配置
@@ -140,9 +239,6 @@ type EmbeddingEndpointConfig struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-// boolPtr 布尔指针助手（检索段默认值构造）
-func boolPtr(v bool) *bool { return &v }
 
 // ParseKBConfig 解析 config_json；空/坏 JSON 回退默认（防御性：坏配置不让管理面挂死）。
 // opts 可注入全局 embed/rerank 默认（31.5a：per-KB 未配项逐项回落）。
@@ -162,9 +258,6 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 		MaxFileMB: defaultMaxFileMB,
 		Chunker: ChunkerConfig{Type: defaultChunkerType,
 			ChunkSize: defaultChunkerChunkSize, ChunkOverlap: defaultChunkerChunkOverlap},
-		Enhance: EnhanceConfig{Enabled: true, QuestionCount: defaultQuestionCount},
-		Retrieval: RetrievalDefaults{IndexType: defaultRetrievalIndexType,
-			UseGeneratedQuestions: boolPtr(true)},
 	}
 	if raw == "" {
 		return applyGlobalFallback(cfg, o)
@@ -182,6 +275,11 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	if parsed.Chunker.ChunkSize > 0 {
 		cfg.Chunker.ChunkSize = parsed.Chunker.ChunkSize
 	}
+	// 31.5c：父子分块开关/父块大小（显式配置才生效；false 缺省=关闭）
+	cfg.Chunker.EnableParentChild = parsed.Chunker.EnableParentChild
+	if parsed.Chunker.ParentChunkSize > 0 {
+		cfg.Chunker.ParentChunkSize = parsed.Chunker.ParentChunkSize
+	}
 	if parsed.Chunker.ChunkOverlap > 0 {
 		cfg.Chunker.ChunkOverlap = parsed.Chunker.ChunkOverlap
 	}
@@ -194,51 +292,17 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	if parsed.Store.Provider != "" {
 		cfg.Store = parsed.Store
 	}
-	if parsed.Retrieval.TopK > 0 {
-		cfg.Retrieval.TopK = parsed.Retrieval.TopK
-	}
-	if parsed.Retrieval.ScoreThreshold != nil {
-		cfg.Retrieval.ScoreThreshold = parsed.Retrieval.ScoreThreshold
-	}
-	if parsed.Retrieval.IndexType != "" {
-		cfg.Retrieval.IndexType = parsed.Retrieval.IndexType
-	}
-	if parsed.Retrieval.UseGeneratedQuestions != nil {
-		cfg.Retrieval.UseGeneratedQuestions = parsed.Retrieval.UseGeneratedQuestions
-	}
-	if parsed.Retrieval.UseGraph != nil {
-		cfg.Retrieval.UseGraph = parsed.Retrieval.UseGraph
-	}
-	// enhance 段：JSON 显式出现才覆盖（区分"未配"与"显式 0/关闭"——用指针探针）
+	// chunker 段指针探针：显式 0（整单不切，31.5 历史工单库）与未配回落默认的区分
+	// （31.5m：retrieval/enhance 段摘除，旧 config_json 残留键由 unmarshal 容错忽略）
 	if raw != "" {
 		var probe struct {
-			Enhance *struct {
-				Model         *string `json:"model"`
-				QuestionCount *int    `json:"question_count"`
-				Enabled       *bool   `json:"enabled"`
-			} `json:"enhance"`
 			Chunker *struct {
-				// ChunkOverlap 指针探针：显式 0（整单不切，31.5 历史工单库）与未配回落默认的区分
 				ChunkOverlap *int `json:"chunk_overlap"`
 			} `json:"chunker"`
 		}
 		if json.Unmarshal([]byte(raw), &probe) == nil {
 			if probe.Chunker != nil && probe.Chunker.ChunkOverlap != nil {
 				cfg.Chunker.ChunkOverlap = *probe.Chunker.ChunkOverlap
-			}
-			if probe.Enhance != nil {
-				if probe.Enhance.Model != nil {
-					cfg.Enhance.Model = *probe.Enhance.Model
-				}
-				if probe.Enhance.Enabled != nil {
-					cfg.Enhance.Enabled = *probe.Enhance.Enabled
-				}
-				if probe.Enhance.QuestionCount != nil {
-					cfg.Enhance.QuestionCount = *probe.Enhance.QuestionCount
-					if cfg.Enhance.QuestionCount > defaultQuestionCountMax {
-						cfg.Enhance.QuestionCount = defaultQuestionCountMax
-					}
-				}
 			}
 		}
 	}

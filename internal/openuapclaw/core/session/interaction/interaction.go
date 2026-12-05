@@ -83,10 +83,15 @@ func NewWorkflowInteraction(session interfaces.InnerSession) *WorkflowInteractio
 		panic(fmt.Sprintf("当前状态 %T 不支持 Workflow 操作（未实现 WorkflowState 接口），对齐 Python AttributeError", session.State()))
 	}
 
-	// 从 workflow_state 读取 INTERACTIVE_INPUT
-	workflowInteractiveInput := ws.GetWorkflowState(state.StringKey(InteractiveInputKey))
-	if workflowInteractiveInput != nil {
-		// 清除 workflow_state 中的 INTERACTIVE_INPUT
+	// 从 workflow_state 读取恢复注入队列（整体即本节点队列，读后清整体）。
+	// Python 单语义对齐（2026-12-05 用户裁决）：共享域只承载 RawInputs 裸值
+	// （checkpointer 注入侧单形态），UserInputs 恢复 Python 节点域路由——
+	// 此前的「map 即 {nodeID: value} 路由形态」双形态启发式已退役（点卡
+	// RawInputs 恰为 map 时被误判路由形态丢信）。
+	raw := ws.GetWorkflowState(state.StringKey(InteractiveInputKey))
+	var workflowInteractiveInput any
+	if raw != nil {
+		workflowInteractiveInput = raw
 		ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
 	}
 
@@ -119,7 +124,7 @@ func NewAgentInteraction(session interfaces.InnerSession) *AgentInteraction {
 // 2. 队列为空时：提交检查点 → 写流输出 → panic GraphInterrupt
 // Python: WorkflowInteraction.wait_user_inputs(value)
 func (w *WorkflowInteraction) WaitUserInputs(ctx context.Context, value any) (any, error) {
-	res := w.getNextInteractiveInput()
+	res := w.consumeNextInteractiveInput()
 	if res != nil {
 		return res, nil
 	}
@@ -217,7 +222,7 @@ func (s *SimpleAgentInteraction) WaitUserInputs(ctx context.Context, message any
 // Python: AgentInteraction.wait_user_inputs(value)
 // Python: await self._agent_session.checkpointer().interrupt_agent_execute(self._session)
 func (a *AgentInteraction) WaitUserInputs(ctx context.Context, value any) (any, error) {
-	inputs := a.getNextInteractiveInput()
+	inputs := a.consumeNextInteractiveInput()
 	if inputs != nil {
 		return inputs, nil
 	}
@@ -251,7 +256,7 @@ func (a *AgentInteraction) WaitUserInputs(ctx context.Context, value any) (any, 
 // checkpointer 路由的用户反馈——与 WaitUserInputs 的队列消费同语义，
 // 但不触发挂起。
 func (w *WorkflowInteraction) PopPendingInteractiveInput() any {
-	return w.getNextInteractiveInput()
+	return w.consumeNextInteractiveInput()
 }
 
 // SuspendNodeInteraction 工作流节点级交互挂起：提交检查点 → 写交互帧 →
@@ -265,7 +270,7 @@ func (w *WorkflowInteraction) SuspendNodeInteraction(ctx context.Context, value 
 	// interaction 实例，节点 state 为 CommitState 缓冲、清空写回时序不可靠；
 	// 旧反馈已由恢复路径消费进 InterruptionState.CollectedInput，残留丢弃
 	// 不丢数据——挂起语义即"等待新输入"）。
-	for w.getNextInteractiveInput() != nil {
+	for w.consumeNextInteractiveInput() != nil {
 	}
 	commitCMP(w.session)
 	nodeID := getExecutableID(w.session)

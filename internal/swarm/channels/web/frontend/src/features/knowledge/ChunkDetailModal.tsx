@@ -1,19 +1,27 @@
-// ChunkDetailModal 分块详情弹层（30.8 spec §3.6，8a/8b 共用最终形态）：
-// 正文展示 + 定位描述文字 + 操作入口插槽（8b 注入编辑/启停/删除/版本/生成问题）。
+// ChunkDetailModal 分块详情弹层（31.5d 改造：检索测试命中详情用）：
+// 标题「片段详情 · 文件名」替代裸 UUID；chunk_type 中文标签；正文 + 定位描述 + 操作插槽。
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KBChunkItem } from './api/kbAdminApi';
 import { parseLocators, describeLocators } from './locatorsPresentation';
 
+// tChunkTypeLabel 分块类型 → 中文标签（与 ChunkListPanel 同口径）
+function tChunkTypeLabel(v: string): string {
+  const labels: Record<string, string> = { text: '文本', image_ocr: '图片 OCR', image_caption: '图片描述' };
+  return labels[v] ?? v;
+}
+
 // ChunkDetailModalProps 弹层入参
 interface ChunkDetailModalProps {
   chunk: KBChunkItem;
+  // title 弹层标题（检索命中传「片段详情 · 文件名」；缺省回退片段详情）
+  title?: string;
   onClose: () => void;
-  // actions 操作插槽（8b ChunkListPanel 注入；8a 检索面板先只用默认无）
+  // actions 操作插槽
   actions?: ReactNode;
 }
 
-export function ChunkDetailModal({ chunk, onClose, actions }: ChunkDetailModalProps) {
+export function ChunkDetailModal({ chunk, title, onClose, actions }: ChunkDetailModalProps) {
   const { t } = useTranslation();
   const locators = parseLocators(chunk.locators_json);
   const locatorText = describeLocators(locators);
@@ -25,10 +33,13 @@ export function ChunkDetailModal({ chunk, onClose, actions }: ChunkDetailModalPr
         onClick={(e) => e.stopPropagation()}
       >
         <div className="chunk-modal__header flex items-center gap-2">
-          <span className="chunk-modal__id text-sm font-medium">{chunk.id}</span>
-          <span className="chunk-modal__type rounded bg-gray-100 px-1.5 py-0.5 text-xs dark:bg-gray-800">{chunk.chunk_type}</span>
-          <span className="chunk-modal__revision text-xs opacity-60">rev {chunk.revision}</span>
-          <span className="chunk-modal__enabled text-xs opacity-60">
+          {/* 31.5d：标题从裸 UUID 改「片段详情 · 文件名」；类型中文标签 */}
+          <span className="chunk-modal__title text-sm font-medium" data-testid="chunk-modal-title">
+            {title ?? t('knowledge.chunkDetailTitle')}
+          </span>
+          <span className="chunk-modal__type rounded bg-gray-100 px-1.5 py-0.5 text-xs dark:bg-gray-800">{tChunkTypeLabel(chunk.chunk_type)}</span>
+          <span className="chunk-modal__revision text-xs text-text-secondary">rev {chunk.revision}</span>
+          <span className="chunk-modal__enabled text-xs text-text-secondary">
             {chunk.enabled ? t('knowledge.chunkEnabled') : t('knowledge.chunkDisabled')}
           </span>
           <button type="button" className="chunk-modal__close ml-auto rounded border px-2 py-0.5 text-xs" data-testid="chunk-modal-close" onClick={onClose}>
@@ -39,7 +50,7 @@ export function ChunkDetailModal({ chunk, onClose, actions }: ChunkDetailModalPr
           {chunk.text}
         </div>
         {locatorText && (
-          <div className="chunk-modal__locator text-xs opacity-70" data-testid="chunk-modal-locator">
+          <div className="chunk-modal__locator text-xs text-text-secondary" data-testid="chunk-modal-locator">
             {t('knowledge.locatorLabel')}：{locatorText}
           </div>
         )}

@@ -30,7 +30,7 @@ const (
 type systemKBSpec struct {
 	ID      string
 	Name    string
-	History bool // history=true：chunker 4000/0、score_threshold 0.8、enhance 关、sealed 全锁
+	History bool // history=true：chunker 4000/0（一条工单=一个 document 整单不切）
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -131,7 +131,7 @@ func (d *Domain) rebuildSystemKB(ctx context.Context, spec systemKBSpec) error {
 		if docs[i].ParseStatus == "processing" || docs[i].ParseStatus == "pending" {
 			continue // 解析进行中跳过（SetConfig 同款守卫）
 		}
-		if _, err := d.Doc.Reparse(docs[i].ID); err != nil {
+		if _, err := d.Doc.Reparse(docs[i].ID, nil); err != nil {
 			logger.Warn(logComponentKBSystem).
 				Str("kb_id", spec.ID).
 				Str("doc_id", docs[i].ID).
@@ -153,23 +153,26 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 	// 进程内 PersistentClient 本地落盘，30.6b 组合 store；2026-12-05 用户裁决
 	// 回退——sqlite 增补理由"chroma 需外部服务"不成立，chroma 本地嵌入式）
 	cfg := map[string]any{
+		// 31.5b：业务库切分策略 auto（WeKnora 文档画像自适应：标题/启发式/递归
+		// Tier 链——word 标题/md 结构文档走 heading 感知切分）
 		"chunker": map[string]any{
-			"type": "text", "chunk_size": 500, "chunk_overlap": 50,
-		},
-		"retrieval": map[string]any{
-			"index_type": "hybrid",
-			"use_graph":  true,
-		},
-		"enhance": map[string]any{
-			"enabled": !spec.History, "question_count": 3,
+			"type": "auto", "chunk_size": 500, "chunk_overlap": 50,
 		},
 		"embedding": map[string]any{},
 		"rerank":    map[string]any{},
+		// 31.5m：retrieval/enhance 段从库配置摘除——检索走请求级+代码默认，
+		// 增强随文档级覆盖下发（历史工单库 enhance 开/0.8 向量阈值语义随之
+		// 失效，属 31.5m 反馈⑥「KB 级检索与增强配置删除」裁决的连带影响）
 	}
 	if spec.History {
-		// 历史工单库差异：一条工单=一个 document（4000/0 整单不切）、阈值 0.8、enhance 关
-		cfg["chunker"] = map[string]any{"type": "text", "chunk_size": 4000, "chunk_overlap": 0}
-		cfg["retrieval"].(map[string]any)["score_threshold"] = 0.8
+		// 历史工单库切分定稿（31.5x）：父子分块——子块 512 精确匹配、父块
+		// 4096 承载整单全文（原 4000/0 整单不切的"全文一次带进上下文"语义
+		// 由父块回捞承接）；保持 text 型不用 auto（多父块概率高，一单一父块
+		// 语义破裂）；一条工单=一个 document 不变
+		cfg["chunker"] = map[string]any{
+			"type": "text", "chunk_size": 512, "chunk_overlap": 50,
+			"enable_parent_child": true, "parent_chunk_size": 4096,
+		}
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {

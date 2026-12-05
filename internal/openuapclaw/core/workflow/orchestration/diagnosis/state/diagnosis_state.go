@@ -4,6 +4,8 @@ package state
 
 import (
 	"encoding/json"
+	"strings"
+	"time"
 )
 
 // 节点状态统一键（决议 22 修订 2026-11-30：跨轮上下文载体改为 comp state
@@ -37,7 +39,6 @@ const (
 	// ConfirmUnresolvedSupplement 未解决且带补充 → 退回源节点重检索
 	ConfirmUnresolvedSupplement ConfirmAnswerKind = "unresolved_supplement"
 	// ConfirmSupplementOnly 纯补充（无未解决语义）→ 路由同 unresolved_supplement，
-	// Trail 区分供沉淀审计
 	ConfirmSupplementOnly ConfirmAnswerKind = "supplement_only"
 )
 
@@ -58,8 +59,6 @@ type DiagnosisFeatures struct {
 // checkpoint 重放（决议 23：恢复边界 = 同进程跨 Invoke）。
 // 字段形态为暂定版本，后续章节实施时可按消费需要调整。
 type DiagnosisState struct {
-	// Scope 当前库级
-	Scope DiagnosisScope `json:"scope"`
 	// Features 累积结构化特征
 	Features DiagnosisFeatures `json:"features"`
 	// MachineFindings 附件机器提取池（IntentNode 视觉抽取产出；KBSearch/AgentNode 消费；
@@ -67,33 +66,79 @@ type DiagnosisState struct {
 	MachineFindings MachineFindings `json:"machine_findings,omitempty"`
 	// GuidanceRounds 已引导次数（开放式卡与判别式引导合并计数；上限可配 2~3 ⤴️31.4）
 	GuidanceRounds int `json:"guidance_rounds"`
-	// HitDocIDs 历史命中案例 doc_id（SettleNode 零判重 hit_count+1）
-	HitDocIDs []string `json:"hit_doc_ids,omitempty"`
-	// QueryText IntentNode 合成的检索查询
-	QueryText string `json:"query_text"`
-	// Trail 各节点检索/结论摘要（31.4 启用：各节点追加决策凭据，SettleNode 沉淀
-	// 文档正文与最终展示拼装——原"YAGNI 可缓"，spec 31.4 §5 决议 G-31-4-6）
-	Trail []string `json:"trail,omitempty"`
-	// RecallCandidates 本轮召回候选（KBSearchNode 写；跨挂起周期可见——checkpointer
-	// 只落图状态，直传消息有丢失风险，spec 31.4 §2.1 决议方案A）
-	RecallCandidates []RootCauseCandidate `json:"recall_candidates,omitempty"`
-	// RewriteLatched 查询改写闩锁（触发一次后本会话持续走改写路径直到终态，
-	// 防"改写→单向→再评估→再改写"抖动，spec 31.4 §4.2）
-	RewriteLatched bool `json:"rewrite_latched,omitempty"`
-	// Proposal 本轮方案全文（kbsearch top1 / agent 结论；31.7 起随状态链式携带，
-	// confirm 经 transformer 统一取数消费）
-	Proposal string `json:"proposal,omitempty"`
-	// ProposalSource 当前 Proposal 的产出节点 scope（"从哪来的退回哪里"寻址键，
-	// 31.7 confirm 未解决退回路由；scope 只进不退）
-	ProposalSource DiagnosisScope `json:"proposal_source,omitempty"`
-	// ConfirmAnswer confirm 恢复应答判定结果（三层判定产出；NewConfirmRouter 消费）
-	ConfirmAnswer ConfirmAnswerKind `json:"confirm_answer,omitempty"`
-	// ProposalPresented 结论段已流式呈现标记（31.7：挂起恢复重放防重播——
-	// resume 时同 proposal 已呈现则跳过 WriteStream，产出与确认分离）
-	ProposalPresented bool `json:"proposal_presented,omitempty"`
-	// ProposedDocIDs 本会话已提出过方案的 doc_id 集合（**按 scope 分桶**——两库
-	// doc_id 不同维度且三元组异源，跨库不比对，spec 31.7 §5.2 用户裁决）
-	ProposedDocIDs map[DiagnosisScope][]string `json:"proposed_doc_ids,omitempty"`
+	// History 各节点按处理时序追加的对话事件（user/assistant 交替）。
+	// 31.6 新增：AgentNode 上下文播种、kbsearch QueryRewriter 历史源、
+	// 前端过程展示的单一事实源（替代只写不读的 Trail，spec 31.6 §4）。
+	// 暴露面=忠实重放：用户看到过什么、说过什么；检索内部结论不进。
+	History []HistoryEvent `json:"history,omitempty"`
+	// Conclusion 结构化定位结论（31.8 决议 14：单一载体永远最新覆盖——
+	// 吸收原 Proposal/ProposalSource/HitDocIDs；kbsearch/agent 写，
+	// confirm 序列化消费、settle 归档消费、未解决按 SourceScope 回退）
+	Conclusion DiagnosisConclusion `json:"conclusion,omitempty"`
+	// Input 原始问题输入（值类型携带——ProblemInput 首跑归一后随状态链流转；
+	// settle 归档 metadata.problem_id/title 消费，spec 31.8 §3.1 实施期增补）
+	Input ProblemInput `json:"input,omitempty"`
+	// Phase 诊断阶段枚举（2026-12-16 用户拍板：状态机显式化——kbsearch 发卡
+	// 时置 CardPending 并缓存卡快照；恢复重放按 Phase 跳过检索/LLM 幂等重挂；
+	// 消费成功清回 Retrieved）
+	Phase DiagnosisPhase `json:"phase,omitempty"`
+}
+
+// DiagnosisPhase 阶段枚举类型与取值
+type DiagnosisPhase string
+
+const (
+	// PhaseRetrieved 检索/判定完成，无挂起（默认值）
+	PhaseRetrieved DiagnosisPhase = ""
+	// PhaseCardPending 排查/引导卡挂起中（用户未应答——重放跳过检索/LLM）
+	PhaseCardPending DiagnosisPhase = "card_pending"
+)
+
+// DiagnosisConclusion 结构化定位结论（spec 31.8 §3.1：kbsearch history/business
+// 命中与 agent 结论统一载体；confirm 序列化消费、settle 归档消费、未解决按
+// SourceScope 回退）。
+type DiagnosisConclusion struct {
+	// RootCause 推测的问题根因（摘要）
+	RootCause string `json:"root_cause,omitempty"`
+	// Troubleshooting 排查方法（kbsearch=案例排查段；agent=排查叙述）
+	Troubleshooting string `json:"troubleshooting,omitempty"`
+	// Solution 解决步骤
+	Solution string `json:"solution,omitempty"`
+	// Citations 来源引用（知识库 doc_id+标题 / agent 工具溯源）
+	Citations []string `json:"citations,omitempty"`
+	// SourceScope 产出来源 scope（回退路由键；settle 表驱动查表键之一）
+	SourceScope DiagnosisScope `json:"source_scope,omitempty"`
+}
+
+// HistoryEvent 各节点处理时序对话事件（31.6 共享件，spec 31.6 §4.1）。
+type HistoryEvent struct {
+	// Role 消息角色："user"（用户输入/应答，存归一 label 不存裸 option value）
+	// | "assistant"（卡文案/呈现方案/结论）
+	Role string `json:"role"`
+	// Stage 事件来源节点："intent"|"kb_history"|"kb_business"|"guidance"|"confirm"|"agent"
+	Stage string `json:"stage"`
+	// Text 事件文本
+	Text string `json:"text"`
+	// Timestamp 事件时刻（AppendHistory 缺省补 time.Now）
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// AppendHistory 追加一条对话事件（Text 空白不产出；时间戳缺省补当前时刻）。
+// copy-on-write 纪律（31.6 KReal4 实证）：不原地扩旧底层数组——checkpointer
+// 异步 json.Marshal 读 History 快照与节点 append 并发构成 data race（Marshal
+// 读到撕裂的 slice header → 序列化异常态，graph suite 挂死实证）。COW 使
+// 持旧引用的 Marshal 看到不可变快照，新事件写进新数组。
+func (s *DiagnosisState) AppendHistory(ev HistoryEvent) {
+	if strings.TrimSpace(ev.Text) == "" {
+		return
+	}
+	if ev.Timestamp.IsZero() {
+		ev.Timestamp = time.Now()
+	}
+	next := make([]HistoryEvent, 0, len(s.History)+1)
+	next = append(next, s.History...)
+	next = append(next, ev)
+	s.History = next
 }
 
 // RootCauseCandidate 召回候选（KBSearchNode 每轮检索写入，31.4 引导/改写/重检索

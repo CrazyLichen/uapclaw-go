@@ -164,10 +164,35 @@ func (w *ParseWorker) runOne(taskID string) {
 	job := &ParseJob{TaskID: task.ID, DocID: doc.ID, KBID: task.KBID, KBType: kb.Type,
 		Config: ParseKBConfig(kb.ConfigJSON)}
 	var meta struct {
-		FinalPath string `json:"final_path"`
+		FinalPath    string                    `json:"final_path"`
+		Chunker      *ChunkerConfig            `json:"chunker,omitempty"` // 文档级切分器覆盖（31.5b 反馈②）
+		Enhance      *DocEnhanceOverride       `json:"enhance,omitempty"`       // 文档级增强覆盖（31.5m）
+		ImageCaption *DocImageCaptionOverride  `json:"image_caption,omitempty"` // 文档级图像描述覆盖（31.5m）
 	}
 	_ = json.Unmarshal([]byte(doc.MetaJSON), &meta)
 	job.FilePath = meta.FinalPath
+	if meta.Chunker != nil {
+		job.Config.Chunker = *meta.Chunker
+	}
+	// 31.5m：增强运行时配置——KB 级摘除，仅由文档级覆盖（meta.Enhance）驱动，
+	// 未下发默认关闭；Model 留空回落 is_default 条目
+	enhanceCfg := EnhanceConfig{Enabled: false, QuestionCount: defaultQuestionCount}
+	if meta.Enhance != nil {
+		enhanceCfg.Enabled = meta.Enhance.Enabled
+		if meta.Enhance.Model != "" {
+			enhanceCfg.Model = meta.Enhance.Model
+		}
+		if meta.Enhance.QuestionCount > 0 {
+			enhanceCfg.QuestionCount = meta.Enhance.QuestionCount
+			if enhanceCfg.QuestionCount > defaultQuestionCountMax {
+				enhanceCfg.QuestionCount = defaultQuestionCountMax
+			}
+		}
+		job.enhanceInstructions = meta.Enhance.CustomInstructions
+	}
+	job.Enhance = enhanceCfg
+	// 31.5m：文档级图像描述覆盖（nil = 自动；Enabled=false 显式关闭 captioner）
+	job.CaptionOverride = meta.ImageCaption
 
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancels.Store(taskID, cancel)
@@ -319,9 +344,20 @@ func buildEmbedModel(cfg KBConfig) (fembedding.BaseEmbedding, error) {
 	if emb.ModelName == "" || emb.BaseURL == "" || emb.APIKey == "" {
 		return nil, fmt.Errorf("embedding 配置缺失：KB config 与 config.yaml embed 段均未配置（model/base_url/api_key）")
 	}
-	return rembedding.NewOpenAIEmbedding(rembedding.EmbeddingConfig{
+	embCfg := rembedding.EmbeddingConfig{
 		ModelName: emb.ModelName,
 		BaseURL:   emb.BaseURL,
 		APIKey:    emb.APIKey,
-	}), nil
+	}
+	// 31.5l 批 B：多模态 embedding 分派（image_vector 图搜图）——vllm/dashscope
+	// 客户端实现 MultimodalEmbedder（EmbedMultimodal 图片输入）；openai 客户端
+	// 刻意不实现（13.4 M-29 能力探测语义），image chunk 自动降级 caption 文本向量
+	switch emb.Provider {
+	case "vllm":
+		return rembedding.NewVLLMEmbedding(rembedding.NewOpenAIEmbedding(embCfg)), nil
+	case "dashscope":
+		return rembedding.NewDashscopeEmbedding(embCfg), nil
+	default:
+		return rembedding.NewOpenAIEmbedding(embCfg), nil
+	}
 }

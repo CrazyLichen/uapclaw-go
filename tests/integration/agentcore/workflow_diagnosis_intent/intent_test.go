@@ -42,8 +42,9 @@ func (s *IntentNodeSuite) newIntentComp() *diagnosisintent.IntentNode {
 	return diagnosisintent.NewIntentNodeComponent(cfg, nil, nil)
 }
 
-// buildWorkflow 装配 start → intent → end（End 引用 intent 产出 ready，
-// 实证跨节点 io_state 流转）
+// buildWorkflow 装配 start → intent → end（End 引用 intent 产出 diagnosis_state，
+// 实证跨节点 io_state 流转；31.5b 决议 6：ready 键删除，流转实证以 state 内
+// Features.Component 值为标志物）
 func (s *IntentNodeSuite) buildWorkflow(comp *diagnosisintent.IntentNode) *workflow.Workflow {
 	w := workflow.NewWorkflow(nil)
 	w.SetStartComp("start", flow.NewStart(), nil, nil, nil)
@@ -56,11 +57,11 @@ func (s *IntentNodeSuite) buildWorkflow(comp *diagnosisintent.IntentNode) *workf
 		"attachments": "${attachments}",
 		"problem_id":  "${problem_id}",
 	}, nil, nil, nil, nil, 0, -1.0, nil, nil)
-	endCfg, err := flow.NewEndConfig("diag_ready:{{ready}}")
+	endCfg, err := flow.NewEndConfig("comp_flow:{{final_state}}")
 	s.Require().NoError(err)
 	end, err := flow.NewEnd(endCfg)
 	s.Require().NoError(err)
-	w.SetEndComp("end", end, map[string]any{"ready": "${intent.ready}"}, nil, nil, nil, "batch", nil)
+	w.SetEndComp("end", end, map[string]any{"final_state": "${intent.diagnosis_state}"}, nil, nil, nil, "batch", nil)
 	w.AddConnection([]string{"start"}, "intent")
 	w.AddConnection([]string{"intent"}, "end")
 	return w
@@ -125,8 +126,8 @@ func (s *IntentNodeSuite) TestIntentNode_中断恢复端到端_文本直答() {
 	wo2, ok := out2.(*workflowbase.WorkflowOutput)
 	s.Require().True(ok)
 	s.Equal(workflowbase.WorkflowExecutionStateCompleted, wo2.State, "恢复后应完成")
-	// 下游 End 真实执行：ready=true 经 io_state 流转到 End（跨节点流转实证）
-	s.Contains(fmt.Sprintf("%v", wo2.Result), "diag_ready:true")
+	// 下游 End 真实执行：组件值经 diagnosis_state io_state 流转到 End（跨节点流转实证）
+	s.Contains(fmt.Sprintf("%v", wo2.Result), "推送服务")
 }
 
 // TestIntentNode_中断恢复端到端_点卡Map 点卡 map 形态恢复（runtime
@@ -153,7 +154,7 @@ func (s *IntentNodeSuite) TestIntentNode_中断恢复端到端_点卡Map() {
 	s.Require().NoError(err)
 	wo2 := out2.(*workflowbase.WorkflowOutput)
 	s.Equal(workflowbase.WorkflowExecutionStateCompleted, wo2.State)
-	s.Contains(fmt.Sprintf("%v", wo2.Result), "diag_ready:true")
+	s.Contains(fmt.Sprintf("%v", wo2.Result), "推送服务")
 }
 
 // TestIntentNode_恢复自由文本再挂起 文本直答不命中组件 → 并入 Extras →
@@ -176,7 +177,7 @@ func (s *IntentNodeSuite) TestIntentNode_恢复自由文本再挂起与超限放
 	s.Require().NoError(err)
 	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.(*workflowbase.WorkflowOutput).State)
 
-	// 第 2 恢复：仍自由文本 → 超限（默认 2 轮）→ 放行 ready=false → End 流转
+	// 第 2 恢复：仍自由文本 → 超限（默认 2 轮）→ 放行（组件未归属）→ End 流转
 	ii2, err := interaction.NewInteractiveInput()
 	s.Require().NoError(err)
 	s.Require().NoError(ii2.Update("intent", "每次都超时"))
@@ -184,5 +185,6 @@ func (s *IntentNodeSuite) TestIntentNode_恢复自由文本再挂起与超限放
 	s.Require().NoError(err)
 	wo3 := out3.(*workflowbase.WorkflowOutput)
 	s.Equal(workflowbase.WorkflowExecutionStateCompleted, wo3.State, "超限应放行完成")
-	s.Contains(fmt.Sprintf("%v", wo3.Result), "diag_ready:false")
+	// 31.5b 决议 6：ready 键删除——超限放行的实证=组件未归属（state 无"推送服务"）
+	s.NotContains(fmt.Sprintf("%v", wo3.Result), "推送服务")
 }

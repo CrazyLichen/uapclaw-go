@@ -48,6 +48,19 @@ func NewSQLiteIndexer(config common.VectorStoreConfig, dbPath string) (*SQLiteIn
 	}, nil
 }
 
+// NewSQLiteIndexerWithStore 复用既有 store 实例构造 SQLiteIndexer。
+// 31.5c 反馈⑧修复：vendored vec0 扩展 KNN 只对**写入连接**可见——入库与检索
+// 必须共享同一 store 实例（chroma 路径"单实例消除读可见性抖动"同款拍板）。
+// Close 语义注意：共享实例下 Close 会关闭共用连接，仅限 Domain.Stop（CloseAll）
+// 进程级收口调用。
+func NewSQLiteIndexerWithStore(config common.VectorStoreConfig, store *vs.SQLiteVectorStore) *SQLiteIndexer {
+	return &SQLiteIndexer{
+		store:          store,
+		databaseName:   config.DatabaseName,
+		collectionName: config.CollectionName,
+	}
+}
+
 // DatabaseName 返回数据库名称（13.26 validate_index 消费）
 func (si *SQLiteIndexer) DatabaseName() string { return si.databaseName }
 

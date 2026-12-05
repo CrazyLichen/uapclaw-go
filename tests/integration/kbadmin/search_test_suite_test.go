@@ -36,7 +36,7 @@ func TestKBSearchTestSuite(t *testing.T) {
 func (s *KBSearchTestSuite) seedKBWithDoc(conn *websocket.Conn, kbID, name, content string) string {
 	resp := s.wsRequest(conn, "req-create-"+kbID, "kb.kb.create", map[string]any{
 		"id": kbID, "name": name, "type": "document",
-		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"}}`, s.embedURL),
+		"config_json": fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":"%s","api_key":"k"},"retrieval":{"vector_threshold":0,"keyword_threshold":0}}`, s.embedURL),
 	})
 	s.Require().True(resp.OK, "create %s 应成功: %v", kbID, resp.Payload)
 	txt := []byte(content)
@@ -118,10 +118,12 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	s.Require().True(resp.OK, "软失败不应报错: %v", resp.Payload)
 	s.Require().NotEmpty(resp.Payload["hits"].([]any))
 
-	// ④ 生成问题开关 + rerank 参数：接收不生效、响应结构不受影响
+	// ④ 生成问题开关 + rerank 请求级覆盖（31.5b：rerank 迁移至检索测试，
+	// 对象三项 = 生效覆盖；端点不可达不影响响应结构——rerank 失败软降级）
 	resp = s.wsRequest(conn, "req-s4", "kb.search.test", map[string]any{
 		"kb_id": "it-search-a", "query": "共享文本段落", "top_k": 5,
-		"use_generated_questions": false, "rerank": true,
+		"use_generated_questions": false,
+		"rerank": map[string]any{"base_url": "http://127.0.0.1:9", "model": "m", "api_key": "k"},
 	})
 	s.Require().True(resp.OK, "开关/rerank 参数应被接收: %v", resp.Payload)
 

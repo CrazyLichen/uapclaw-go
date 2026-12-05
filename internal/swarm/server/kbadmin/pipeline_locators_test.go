@@ -78,7 +78,7 @@ func TestChunkStep_locators落库(t *testing.T) {
 // TestResolveVisionLLM_无配置软失败 默认模型未配置时返回 nil 不报错
 // （captioner 禁用态，spec §6）。
 func TestResolveVisionLLM_无配置软失败(t *testing.T) {
-	m := resolveVisionLLM()
+	m := resolveVisionLLM(nil)
 	// 环境无默认模型配置时为 nil；有配置时非 nil 且可直接调用装配面
 	if m == nil {
 		t.Log("环境无默认模型配置，caption 禁用态（符合软失败语义）")

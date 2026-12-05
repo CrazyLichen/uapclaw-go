@@ -33,23 +33,19 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 		require.Equal(t, tc.sealed, tc.kb.Sealed)
 	}
 
-	// 参数锁死断言（spec §2.1 差异表）
+	// 参数锁死断言（spec §2.1 差异表；31.5m：retrieval/enhance 段已从库配置摘除）
 	cBiz := ParseKBConfig(biz.ConfigJSON)
-	require.Equal(t, "text", cBiz.Chunker.Type)
+	require.Equal(t, "auto", cBiz.Chunker.Type) // 31.5b：业务库切分策略 auto
 	require.Equal(t, 500, cBiz.Chunker.ChunkSize)
 	require.Equal(t, 50, cBiz.Chunker.ChunkOverlap)
-	require.Equal(t, "hybrid", cBiz.Retrieval.IndexType)
-	require.NotNil(t, cBiz.Retrieval.UseGraph)
-	require.True(t, *cBiz.Retrieval.UseGraph)
-	require.True(t, cBiz.Enhance.Enabled)
 
 	cHist := ParseKBConfig(hist.ConfigJSON)
-	require.Equal(t, 4000, cHist.Chunker.ChunkSize)
-	require.Equal(t, 0, cHist.Chunker.ChunkOverlap)
-	require.Equal(t, "hybrid", cHist.Retrieval.IndexType)
-	require.NotNil(t, cHist.Retrieval.ScoreThreshold)
-	require.InDelta(t, 0.8, *cHist.Retrieval.ScoreThreshold, 1e-9)
-	require.False(t, cHist.Enhance.Enabled)
+	// 31.5x：历史库父子切分定稿——子块 512/50，父块 4096（原 4000/0 整单不切
+	// 的全文语义由父块回捞承接）
+	require.Equal(t, 512, cHist.Chunker.ChunkSize)
+	require.Equal(t, 50, cHist.Chunker.ChunkOverlap)
+	require.True(t, cHist.Chunker.EnableParentChild)
+	require.Equal(t, 4096, cHist.Chunker.ParentChunkSize)
 }
 
 // TestUpsertSystemKBs_幂等指纹一致 已存在且 embedding 指纹一致 → 跳过（不重建）

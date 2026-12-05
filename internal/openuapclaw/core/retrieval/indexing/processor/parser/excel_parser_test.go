@@ -283,8 +283,8 @@ func TestRowsToDocuments_includeHeaderFalse(t *testing.T) {
 		{cellString("bob"), cellString(""), cellString("")},
 	}
 	docs := rowsToDocuments(rows, "S", "b", 0, false)
-	if len(docs) != 5 {
-		t.Fatalf("docs = %d, want 5（2 行 + 3 列，Python 基准）", len(docs))
+	if len(docs) != 2 {
+		t.Fatalf("docs = %d, want 2（仅行块——31.5q 对齐 WeKnora 删列块）", len(docs))
 	}
 	// 行文档：仅非空值
 	if docs[0].ID != "b_s0_r2" || docs[0].Text != "alice, x, 30" {
@@ -294,20 +294,9 @@ func TestRowsToDocuments_includeHeaderFalse(t *testing.T) {
 	if docs[1].ID != "b_s0_r4" || docs[1].Text != "bob" {
 		t.Errorf("docs[1] = %q %q, want b_s0_r4 'bob'", docs[1].ID, docs[1].Text)
 	}
-	// 列文档：纯 values join，无前缀
-	if docs[2].ID != "b_s0_c0" || docs[2].Text != "alice, bob" {
-		t.Errorf("docs[2] = %q %q, want b_s0_c0 'alice, bob'", docs[2].ID, docs[2].Text)
-	}
-	// 空表头列回落 Column 2（metadata column_name）+ 非空过滤
-	if docs[3].ID != "b_s0_c1" || docs[3].Text != "x" {
-		t.Errorf("docs[3] = %q %q, want b_s0_c1 'x'", docs[3].ID, docs[3].Text)
-	}
-	if docs[3].Metadata["column_name"] != "Column 2" {
-		t.Errorf("docs[3].Metadata[column_name] = %v, want Column 2", docs[3].Metadata["column_name"])
-	}
-	// 值列
-	if docs[4].ID != "b_s0_c2" || docs[4].Text != "30" {
-		t.Errorf("docs[4] = %q %q, want b_s0_c2 '30'", docs[4].ID, docs[4].Text)
+	// 31.5q：列文档已删（对齐 WeKnora 只产行块），docs 只剩 2 个行块
+	if len(docs) != 2 {
+		t.Fatalf("docs = %d, want 2（列块已删）", len(docs))
 	}
 }
 
@@ -316,16 +305,10 @@ func TestRowsToDocuments_includeHeaderFalse(t *testing.T) {
 // 空表头格在列文档循环回落 Column N。
 // 空 rows[0]（[]）：headers=[] → range(0) 空 → 0 docs。
 func TestRowsToDocuments_空表头行(t *testing.T) {
-	// 全空串表头
+	// 全空串表头：数据行 1 行 → 1 行块（列块已删）
 	docs := rowsToDocuments([][]cellValue{{cellString(""), cellString("")}, {cellString("v1"), cellString("v2")}}, "S", "b", 0, true)
-	if len(docs) != 2 {
-		t.Fatalf("docs = %d, want 2（0 行 + 2 列，Python 基准）", len(docs))
-	}
-	if docs[0].ID != "b_s0_c0" || docs[0].Text != "Column name: Column 1. Values: v1" {
-		t.Errorf("docs[0] = %q %q", docs[0].ID, docs[0].Text)
-	}
-	if docs[1].ID != "b_s0_c1" || docs[1].Text != "Column name: Column 2. Values: v2" {
-		t.Errorf("docs[1] = %q %q", docs[1].ID, docs[1].Text)
+	if len(docs) != 1 {
+		t.Fatalf("docs = %d, want 1（1 行块，列块已删）", len(docs))
 	}
 
 	// 空首行（headers 空 → 0 docs）
@@ -338,5 +321,46 @@ func TestRowsToDocuments_空表头行(t *testing.T) {
 	docs3 := rowsToDocuments(nil, "S", "b", 0, true)
 	if len(docs3) != 0 {
 		t.Fatalf("空 rows docs = %d, want 0", len(docs3))
+	}
+}
+
+// TestExcelSheetRows_合并单元格回填 31.5m 批 2：WeKnora fill_merged_cells_xlsx
+// 一比一——merged 矩形覆盖格取 master（左上）值。
+func TestExcelSheetRows_合并单元格回填(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "merge.xlsx")
+	f := excelize.NewFile()
+	if err := f.SetCellValue("Sheet1", "B2", "合并值"); err != nil {
+		t.Fatal(err)
+	}
+	// B2:D3 合并 → C3 等覆盖格原为空，回填后应取 "合并值"
+	if err := f.MergeCell("Sheet1", "B2", "D3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetCellValue("Sheet1", "A1", "独立"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SaveAs(path); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	sheets, err := excelSheetRows(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sheets) == 0 {
+		t.Fatal("应有 sheet")
+	}
+	rows := sheets[0].rows
+	if len(rows) < 3 {
+		t.Fatalf("应 ≥3 行，实际 %d", len(rows))
+	}
+	// B2=master（index 1,1）；C3（index 2,2）回填后 = "合并值"
+	if fmt.Sprintf("%v", rows[2][2]) != "合并值" {
+		t.Fatalf("C3 应回填 master 值，实际 %v (%T)", rows[2][2], rows[2][2])
+	}
+	if fmt.Sprintf("%v", rows[0][0]) != "独立" {
+		t.Fatalf("独立格不受影响: %v", rows[0][0])
 	}
 }

@@ -15,7 +15,7 @@ describe('ChunkDetailModal 渲染', () => {
     const onClose = vi.fn();
     render(<ChunkDetailModal chunk={baseChunk} onClose={onClose} />);
     expect(screen.getByTestId('chunk-modal-text')).toHaveTextContent('chunk 正文');
-    expect(screen.getByText('text')).toBeInTheDocument();
+    expect(screen.getByText('\u6587\u672c')).toBeInTheDocument();
     expect(screen.getByText('rev 3')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('chunk-modal-close'));
     expect(onClose).toHaveBeenCalledTimes(1);

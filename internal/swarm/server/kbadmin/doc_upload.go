@@ -3,6 +3,7 @@ package kbadmin
 import (
 	"errors"
 	"os"
+	"sync"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
@@ -41,6 +42,37 @@ func (s *DocService) InitUpload(kbID, fileName string, totalSize int64, expected
 // **不触发解析**（30.5 X 边界拍板，⤵️30.2 在此加挂点：接管文件 + 建解析任务）。
 // 文件保留在 kb_uploads/{upload_id}/{file_name} 原位，FinalPath 即该路径。
 func (s *DocService) CompleteUpload(uploadID string) (*UploadedFile, error) {
+	return s.CompleteUploadWithOverride(uploadID, nil)
+}
+
+// pendingParseOverrides upload→解析覆盖暂存（upload 帧携带 → complete 帧消费；
+// UploadSlot 结构 1:1 对齐不动，覆盖走旁路缓存，TTL 清理随槽位 release）。
+// 31.5m：chunker 单键泛化为 chunker/enhance/image_caption 三键一次下发。
+var pendingParseOverrides = struct {
+	sync.Mutex
+	m map[string]*DocParseOverride
+}{m: map[string]*DocParseOverride{}}
+
+// CompleteUploadWithOverride 完成上传并应用文档级解析覆盖（nil = 跟随 KB）。
+func (s *DocService) CompleteUploadWithOverride(uploadID string, o *DocParseOverride) (*UploadedFile, error) {
+	if o != nil && *o != (DocParseOverride{}) {
+		pendingParseOverrides.Lock()
+		pendingParseOverrides.m[uploadID] = o
+		pendingParseOverrides.Unlock()
+	}
+	return s.completeUpload(uploadID)
+}
+
+// pendingParseOverride 取并清掉该 upload 的解析覆盖（complete 消费一次）。
+func (s *DocService) pendingParseOverride(uploadID string) *DocParseOverride {
+	pendingParseOverrides.Lock()
+	defer pendingParseOverrides.Unlock()
+	o := pendingParseOverrides.m[uploadID]
+	delete(pendingParseOverrides.m, uploadID)
+	return o
+}
+
+func (s *DocService) completeUpload(uploadID string) (*UploadedFile, error) {
 	slot, err := s.uploads.Complete(uploadID)
 	if err != nil {
 		return nil, err
@@ -53,7 +85,7 @@ func (s *DocService) CompleteUpload(uploadID string) (*UploadedFile, error) {
 	// hash 用槽位登记的期望值（Complete 已复算校验一致；空则 SubmitParseTask 内兜底计算）。
 	// 挂点失败不吞上传结果：文件已安全落盘，解析可手动 reparse 重试。
 	if _, _, err := s.SubmitParseTask(slot.KBID, slot.FileName, slot.ResolvedPath,
-		fi.Size(), slot.ExpectedHash); err != nil {
+		fi.Size(), slot.ExpectedHash, s.pendingParseOverride(slot.UploadID)); err != nil {
 		logger.Error(logComponent).Str("upload_id", slot.UploadID).
 			Str("kb_id", slot.KBID).Err(err).
 			Msg("parse task submission after upload failed")

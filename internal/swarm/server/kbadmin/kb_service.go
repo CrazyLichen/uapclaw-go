@@ -54,6 +54,8 @@ type KBService struct {
 // RetrievalKBFactory collection/indexer 生命周期接线（spec §9 provider 分派）：
 // 按 KB config store.provider 分派 chroma（默认）/ sqlite / milvus
 type RetrievalKBFactory struct {
+	// enrichProvider 命中富化提供者（31.5r；nil=直通）
+	enrichProvider knowledgebase.ChunkEnrichProvider
 	// dataDir 各 KB collection 持久化根目录（<dataDir>/<kbID>/chroma 或 kbvector.db）
 	dataDir string
 	// mu stores/configs 并发保护
@@ -66,6 +68,9 @@ type RetrievalKBFactory struct {
 	// indexers kbID → 缓存的 indexer（单实例复用：chroma PersistentClient
 	// 反复新建存在跨实例读可见性抖动，实测 155108 dedup 误报；单实例消除）
 	indexers map[string]indexer.Indexer
+	// parentProvider 父块正文提供者（31.5c：Domain 装配期注入——检索接口内
+	// 统一父块回捞，kb.search.test 与诊断工作流 kbsearch 双链自动生效）
+	parentProvider knowledgebase.ParentContentProvider
 }
 
 // KBStatistics 单个 KB 的聚合计数（列表页卡片统计）
@@ -90,6 +95,80 @@ func NewKBService(store *Store, kbFactory *RetrievalKBFactory) (*KBService, erro
 func NewRetrievalKBFactory(dataDir string) *RetrievalKBFactory {
 	return &RetrievalKBFactory{dataDir: dataDir, stores: make(map[string]vs.VectorStore),
 		configs: make(map[string]KBConfig), indexers: make(map[string]indexer.Indexer)}
+}
+
+// SetParentContentProvider 注入父块正文提供者（Domain 装配期调用一次；
+// 31.5c 统一检索接口——检索差异化走配置与 provider 输入，调用方不再各自编排）。
+// SetChunkEnrichProvider 注入命中富化提供者（31.5r）。
+func (f *RetrievalKBFactory) SetChunkEnrichProvider(p knowledgebase.ChunkEnrichProvider) {
+	f.enrichProvider = p
+}
+
+func (f *RetrievalKBFactory) SetParentContentProvider(p knowledgebase.ParentContentProvider) {
+	f.parentProvider = p
+}
+
+// imageTextsFromInfo 解析 ImageInfo JSON → caption/OCR 文本列表（31.5t；
+// 去重与空值过滤，正文本身不再重复）
+func imageTextsFromInfo(infoJSON, body string) []string {
+	if infoJSON == "" {
+		return nil
+	}
+	var info map[string]any
+	if json.Unmarshal([]byte(infoJSON), &info) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, key := range []string{"caption", "ocr"} {
+		v, _ := info[key].(string)
+		v = strings.TrimSpace(v)
+		if v == "" || v == strings.TrimSpace(body) || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+// chunkMetaParentProvider 台账实现：子块 chunkID → 父块（ParentChunkID →
+// Content）。无父/查无的 ID 不在返回 map 中（applyParentStage 保留子块正文）。
+type chunkMetaParentProvider struct {
+	store *Store
+}
+
+// ParentContents 批量回捞父块（31.5c 检索接口内父块回捞的台账实现）。
+func (c chunkMetaParentProvider) ParentContents(_ context.Context, chunkIDs []string) map[string]knowledgebase.ParentContent {
+	// 31.5r：批量回查（对齐 WeKnora listChunksByIDWithShared——原 N+1 GetMeta
+	// 两跳改 IN 查询一次 + 内存两跳）
+	metas, err := c.store.Chunk().ListByIDs(chunkIDs)
+	if err != nil {
+		return map[string]knowledgebase.ParentContent{}
+	}
+	parentIDs := make([]string, 0, len(chunkIDs))
+	for _, id := range chunkIDs {
+		if m := metas[id]; m != nil && m.ParentChunkID != "" {
+			parentIDs = append(parentIDs, m.ParentChunkID)
+		}
+	}
+	parents, perr := c.store.Chunk().ListByIDs(parentIDs)
+	if perr != nil {
+		return map[string]knowledgebase.ParentContent{}
+	}
+	out := make(map[string]knowledgebase.ParentContent)
+	for _, id := range chunkIDs {
+		m := metas[id]
+		if m == nil || m.ParentChunkID == "" {
+			continue
+		}
+		pmeta := parents[m.ParentChunkID]
+		if pmeta == nil || pmeta.Content == "" {
+			continue
+		}
+		out[id] = knowledgebase.ParentContent{ParentChunkID: m.ParentChunkID, Content: pmeta.Content}
+	}
+	return out
 }
 
 // CreateCollection 为 KB 创建向量库 collection（按 KB config store.provider 分派，
@@ -172,7 +251,47 @@ func (f *RetrievalKBFactory) Config(kbID string) (KBConfig, bool) {
 // kb_info 行传入（factory 不读台账，保持单一职责）。
 // graph 类型走 GraphKnowledgeBase（chunks+triples 双索引检索，13.28 既有）。
 // 空 store（milvus collection 由 Indexer 侧建表）暂不支持检索测试——明确报错。
+// CreateKnowledgeBaseWithRerank 同 CreateKnowledgeBase，请求级 rerank 覆盖
+// （31.5b：rerank 从新建向导迁移至检索测试，nil = 走 KB config；KB 实例是
+// factory 缓存单例的旁路构造——rerank 属 KB 实例装配参数，不回写登记表）
+func (f *RetrievalKBFactory) CreateKnowledgeBaseWithRerank(ctx context.Context, kbID, kbType string, rerank *RerankConfig) (knowledgebase.KnowledgeBase, error) {
+	if rerank != nil {
+		f.mu.Lock()
+		saved := f.configs[kbID]
+		ok := false
+		if cfg, ok2 := f.configs[kbID]; ok2 {
+			ok = true
+			_ = cfg
+			overridden := cfg
+			overridden.Rerank = *rerank
+			f.configs[kbID] = overridden
+		}
+		f.mu.Unlock()
+		kb, err := f.CreateKnowledgeBase(ctx, kbID, kbType)
+		f.mu.Lock()
+		if ok {
+			f.configs[kbID] = saved
+		}
+		f.mu.Unlock()
+		return kb, err
+	}
+	return f.CreateKnowledgeBase(ctx, kbID, kbType)
+}
+
+// CreateKnowledgeBaseForSettle settle 专用写入实例（31.8 决议 1/10）：graph 形态 +
+// 调用方注入的附加组件（chunker/indexManager）+ strict_validation 关闭——种子集合
+// 与 KB config 的空间差异不阻塞沉淀主链（检索侧未启用该校验，写入侧同口径）
+func (f *RetrievalKBFactory) CreateKnowledgeBaseForSettle(_ context.Context, kbID, kbType string,
+	extra ...knowledgebase.KnowledgeBaseOption) (knowledgebase.KnowledgeBase, error) {
+	return f.createKnowledgeBase(kbID, kbType, extra...)
+}
+
 func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType string) (knowledgebase.KnowledgeBase, error) {
+	return f.createKnowledgeBase(kbID, kbType)
+}
+
+func (f *RetrievalKBFactory) createKnowledgeBase(kbID, kbType string,
+	extra ...knowledgebase.KnowledgeBaseOption) (knowledgebase.KnowledgeBase, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	cfg, ok := f.configs[kbID]
@@ -184,18 +303,20 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 		return nil, fmt.Errorf("kb %s store 未登记（milvus 暂不支持检索测试）", kbID)
 	}
 	kbCfg := common.KnowledgeBaseConfig{
-		KBID:         kbID,
-		IndexType:    resolveKBIndexType(cfg.Retrieval.IndexType),
+		KBID:      kbID,
+		IndexType: resolveKBIndexType(resolvedRetrievalDefaults().IndexType),
 		ChunkSize:    cfg.Chunker.ChunkSize,
 		ChunkOverlap: cfg.Chunker.ChunkOverlap,
 	}
 	// 31.5a：rerank 端点注入（KBConfig per-KB 覆盖全局后已解析在 cfg.Rerank；
-	// 配不齐时传 nil——knowledgebase 侧 Enabled() 判定跳过）
+	// 配不齐时传 nil——knowledgebase 侧 Enabled() 判定跳过）。31.5m：精排阈值
+	// 走代码默认（KB 级检索配置摘除）
 	if ResolveRerankEnabled(cfg.Rerank) {
 		kbCfg.Rerank = &common.RerankEndpoint{
-			APIKey:  cfg.Rerank.APIKey,
-			BaseURL: cfg.Rerank.BaseURL,
-			Model:   cfg.Rerank.Model,
+			APIKey:    cfg.Rerank.APIKey,
+			BaseURL:   cfg.Rerank.BaseURL,
+			Model:     cfg.Rerank.Model,
+			Threshold: ptrFloat64(resolvedRetrievalDefaults().RerankThreshold), // 31.5h：精排阈值闸门
 		}
 	}
 	emb, err := kbEmbedFactory(cfg)
@@ -206,6 +327,14 @@ func (f *RetrievalKBFactory) CreateKnowledgeBase(_ context.Context, kbID, kbType
 		knowledgebase.WithVectorStore(store),
 		knowledgebase.WithEmbedModel(emb),
 	}
+	// 31.5c：父子回捞 provider 注入（nil = 未装配，检索出口原样返回）
+	if f.parentProvider != nil {
+		opts = append(opts, knowledgebase.WithParentContentProvider(f.parentProvider))
+		if f.enrichProvider != nil {
+			opts = append(opts, knowledgebase.WithChunkEnrichProvider(f.enrichProvider))
+		}
+	}
+	opts = append(opts, extra...)
 	if kbType == "graph" {
 		return knowledgebase.NewGraphKnowledgeBase(kbCfg, nil, nil, opts...)
 	}
@@ -268,7 +397,19 @@ func (f *RetrievalKBFactory) CreateIndexer(_ context.Context, kbID string) (inde
 		idx = indexer.NewChromaBleveIndexer(inner)
 	case "sqlite":
 		vsConfig.StoreProvider = common.StoreTypeSqlite
-		idx, err = indexer.NewSQLiteIndexer(vsConfig, filepath.Join(f.dataDir, kbID, "kbvector.db"))
+		// 31.5c 反馈⑧修复：vec0 扩展 KNN 只对写入连接可见（跨连接 knn 恒 0 行
+		// → 检索链 BM25 兜底、分数全错）——入库/检索共享 factory 登记的同一
+		// store 实例（chroma 单实例拍板同款）；未登记（域重建后 reparse）才新建
+		if inner, ok := f.stores[kbID].(*vs.SQLiteVectorStore); ok && inner != nil {
+			idx = indexer.NewSQLiteIndexerWithStore(vsConfig, inner)
+		} else {
+			idx, err = indexer.NewSQLiteIndexer(vsConfig, filepath.Join(f.dataDir, kbID, "kbvector.db"))
+			if err == nil {
+				if si, ok := idx.(*indexer.SQLiteIndexer); ok {
+					f.stores[kbID] = si.Store()
+				}
+			}
+		}
 	case "milvus":
 		vsConfig.StoreProvider = common.StoreTypeMilvus
 		idx, err = indexer.NewMilvusIndexer(vsConfig, cfg.Store.MilvusURI, cfg.Store.MilvusToken)
@@ -616,10 +757,9 @@ func (s *KBService) GenerateProfile(ctx context.Context, id string) (*KBInfo, er
 	if err != nil {
 		return nil, err
 	}
-	cfg, _ := s.kbFactory.Config(id)
-	client, _ := enhanceLLMHook(cfg.Enhance.Model)
+	client, _ := enhanceLLMHook("") // 31.5m：KB 级 enhance 模型摘除，回落 is_default 条目
 	if client == nil {
-		return nil, fmt.Errorf("generate profile: enhance LLM 未装配（模型 %q 未命中）", cfg.Enhance.Model)
+		return nil, fmt.Errorf("generate profile: enhance LLM 未装配")
 	}
 	// 采样 chunk 正文（正文在向量库，经 ChunkEditor.GetChunk 回查；上限 20 块）
 	idx, err := s.kbFactory.CreateIndexer(ctx, id)
@@ -668,4 +808,61 @@ func (s *KBService) GenerateProfile(ctx context.Context, id string) (*KBInfo, er
 		return nil, err
 	}
 	return kb, nil
+}
+
+// chunkMetaEnrichProvider 台账富化实现（31.5r 对齐 WeKnora
+// processSearchResultsAtRevisions）：批量 ListByIDs + doc 表文件名回查。
+type chunkMetaEnrichProvider struct {
+	store *Store
+}
+
+// EnrichChunks 批量富化（缺失 ID=Found false 保留命中——gq 纯向量行）。
+func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string) map[string]knowledgebase.ChunkEnrich {
+	metas, err := c.store.Chunk().ListByIDs(ids)
+	if err != nil {
+		return map[string]knowledgebase.ChunkEnrich{}
+	}
+	// 文档标题回查（rerank passage 第一段；对齐 WK KnowledgeTitle 来自 Knowledge 表）
+	docIDs := make([]string, 0)
+	for _, m := range metas {
+		docIDs = append(docIDs, m.DocID)
+	}
+	docNames := map[string]string{}
+	if len(docIDs) > 0 {
+		var docs []KBDoc
+		if err := c.store.db.Where("id IN ?", docIDs).Find(&docs).Error; err == nil {
+			for i := range docs {
+				docNames[docs[i].ID] = docs[i].FileName
+			}
+		}
+	}
+	out := make(map[string]knowledgebase.ChunkEnrich, len(metas))
+	for id, m := range metas {
+		// image_vector 等纯向量行不参与检索正文（对齐 WK isSearchableChunk
+		// 类型白名单——image_* 台账行在检索面由 search_service 处理）
+		var qs []string
+		if m.QuestionsJSON != "" {
+			_ = json.Unmarshal([]byte(m.QuestionsJSON), &qs)
+		}
+		// 31.5t：ImageInfo → caption/OCR 富化文本（对齐 WeKnora EnrichedPassage
+		// ——去重、≠正文）
+		imgTexts := imageTextsFromInfo(m.ImageInfo, m.Content)
+		// 31.5x：台账 MetadataJSON 自由键回灌（诊断案例 title/root_cause_brief/
+		// hit_count 等检索消费方依赖；向量固定键不在台账自由键列）
+		var freeMeta map[string]any
+		if m.MetadataJSON != "" {
+			_ = json.Unmarshal([]byte(m.MetadataJSON), &freeMeta)
+		}
+		out[id] = knowledgebase.ChunkEnrich{
+			Content:       m.Content,
+			ContextHeader: m.ContextHeader,
+			FileName:      docNames[m.DocID],
+			Enabled:       m.Enabled,
+			Found:         true,
+			Questions:     qs,
+			ImageTexts:    imgTexts,
+			Metadata:      freeMeta,
+		}
+	}
+	return out
 }

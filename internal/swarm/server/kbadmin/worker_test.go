@@ -68,7 +68,7 @@ func TestWorker_全链完成(t *testing.T) {
 	sink := NewProgressSink(store, nil)
 	w.SetSink(sink)
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestWorker_取消中途退出(t *testing.T) {
 	w.SetSink(sink)
 	svc.SetEnqueue(w.Enqueue)
 	svc.SetCancelFn(w.CancelTask)
-	task, _, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, _, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestWorker_graph类型_triple索引(t *testing.T) {
 	w.SetSink(NewProgressSink(store, nil))
 	w.SetTripleExtractor(&fakeTripleExtractor{})
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kg-1", "g.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kg-1", "g.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestWorker_graph类型_无抽取器跳过triple(t *testing.T) {
 	w := NewParseWorker(store, factory, 1)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kg-2", "g2.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kg-2", "g2.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +360,7 @@ func TestRunOne_Enhance后处理终态(t *testing.T) {
 	w := NewParseWorker(store, factory, 2)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", &DocParseOverride{Enhance: &DocEnhanceOverride{Enabled: true, QuestionCount: 3}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,7 +409,7 @@ func TestRunOne_Enhance失败任务仍completed(t *testing.T) {
 	w := NewParseWorker(store, factory, 2)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", &DocParseOverride{Enhance: &DocEnhanceOverride{Enabled: true, QuestionCount: 3}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +445,7 @@ func TestRunOne_取消不进enhance(t *testing.T) {
 	w := NewParseWorker(store, factory, 2)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +481,7 @@ func TestWorker_Reparse关闭开关清理问句向量(t *testing.T) {
 	w := NewParseWorker(store, factory, 2)
 	w.SetSink(NewProgressSink(store, nil))
 	svc.SetEnqueue(w.Enqueue)
-	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "")
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", &DocParseOverride{Enhance: &DocEnhanceOverride{Enabled: true, QuestionCount: 3}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,18 +509,23 @@ func TestWorker_Reparse关闭开关清理问句向量(t *testing.T) {
 		t.Fatal("首轮解析应产出问句向量")
 	}
 
-	// 关闭生成问题开关 → reparse → 问句向量应清零（正文 chunk 条目不受影响）
-	cfgOff := `{"embedding":{"provider":"openai","model_name":"m","base_url":"` + embedURL + `","api_key":"k"},"enhance":{"enabled":false}}`
-	kb, _ := store.KB().Get("kb-1")
-	kb.ConfigJSON = cfgOff
-	if err := store.KB().Update(kb); err != nil {
+	// 关闭生成问题开关（31.5m：per-doc 覆盖摘除——改写 doc.MetaJSON 模拟关闭）
+	// → reparse → 问句向量应清零（正文 chunk 条目不受影响）
+	gotDoc0, err := store.Doc().Get(doc.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// 登记新 config（不可重复 CreateCollection：Bleve 索引文件锁会互斥）
-	factory.mu.Lock()
-	factory.configs["kb-1"] = ParseKBConfig(cfgOff)
-	factory.mu.Unlock()
-	task2, err := svc.Reparse(doc.ID)
+	var metaMap map[string]any
+	if err := json.Unmarshal([]byte(gotDoc0.MetaJSON), &metaMap); err != nil {
+		t.Fatal(err)
+	}
+	delete(metaMap, "enhance")
+	metaBytes, _ := json.Marshal(metaMap)
+	gotDoc0.MetaJSON = string(metaBytes)
+	if err := store.Doc().Update(gotDoc0); err != nil {
+		t.Fatal(err)
+	}
+	task2, err := svc.Reparse(doc.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

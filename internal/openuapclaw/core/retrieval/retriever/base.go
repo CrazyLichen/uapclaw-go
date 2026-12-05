@@ -53,6 +53,9 @@ const (
 // 2026-10-28 拍板）。原"Extra 收纳 **kwargs"设计见 13.19 spec §4.1，
 // 修订记录归档两 spec，原约定不删除。
 type RetrieveOptions struct {
+	// SparseScoreThreshold 混合检索关键词腿融合前阈值（31.5i WeKnora
+	// keyword_threshold 对齐；nil=不过滤。Go 私有扩展，spec 30.3 §12 登记）
+	SparseScoreThreshold *float64
 	// Alpha hybrid 检索权重（0=纯稀疏，1=纯向量，0.5=平衡）。
 	// nil = 未设置 → HybridRetriever 回落构造默认；非 nil = 调用时覆写。
 	// 指针类型区分"未设"与"显式 0"（alpha=0 是合法纯稀疏语义，不能与
@@ -126,4 +129,10 @@ func WithRetrieveGraphExpansion(v bool) RetrieveOption {
 // 均不消费（死参数字面复刻，见 RetrieveOptions.Filters 注释）。
 func WithRetrieveFilters(filters map[string]any) RetrieveOption {
 	return func(o *RetrieveOptions) { o.Filters = filters }
+}
+
+// WithSparseScoreThreshold 设置关键词腿融合前阈值（31.5i WeKnora
+// keyword_threshold 对齐；仅 HybridRetriever 消费；nil=不过滤透传）。
+func WithSparseScoreThresholdOf(threshold *float64) RetrieveOption {
+	return func(o *RetrieveOptions) { o.SparseScoreThreshold = threshold }
 }

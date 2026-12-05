@@ -8,6 +8,21 @@ interface WSClientShape {
   request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
 }
 
+// PreviewResult 试切结果（31.5h：tier/stats 对齐 WeKnora KBChunkingDebug）
+export interface PreviewResult {
+  chunks: { id: string; text: string }[];
+  tier?: string;
+  stats?: { count: number; avg_chars: number; min_chars: number; max_chars: number };
+}
+
+// DocParseOverrideLike 文档级解析覆盖（对齐后端 DocParseOverride，31.5m：
+// chunker/enhance/image_caption 随 upload_complete / reparse 下发，nil 段 = 跟随 KB）
+export interface DocParseOverrideLike {
+  chunker?: { type: string; chunk_size: number; chunk_overlap: number };
+  enhance?: { enabled: boolean; model?: string; question_count?: number; custom_instructions?: string };
+  image_caption?: { enabled: boolean; model?: string; language?: string };
+}
+
 // GlobalDefaults kb.global.defaults 响应（31.5a：全局 embed/rerank 默认，空值=未配置）
 export interface GlobalDefaults {
   embed: { api_key: string; base_url: string; model: string };
@@ -53,15 +68,20 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       const res = await client.request<{ kb: KBListItem }>('kb.kb.get', { id });
       return res.kb;
     },
-    // previewChunks kb.chunker.preview → 无状态试切（向导第②步 debounce 消费）
-    async previewChunks(text: string, chunker: { type: string; chunk_size: number; chunk_overlap: number }): Promise<{ id: string; text: string }[]> {
-      const res = await client.request<{ chunks: { id: string; text: string }[] }>('kb.chunker.preview', {
+    // previewChunks kb.chunker.preview → 无状态试切（31.5h：响应补 tier/stats，
+    // KBChunkingDebug 对齐——tier=实际胜出切分层，stats=块数/平均/min/max 字数）
+    async previewChunks(text: string, chunker: { type: string; chunk_size: number; chunk_overlap: number }): Promise<PreviewResult> {
+      const res = await client.request<{
+        chunks: { id: string; text: string }[];
+        tier?: string;
+        stats?: { count: number; avg_chars: number; min_chars: number; max_chars: number };
+      }>('kb.chunker.preview', {
         text,
         chunker_type: chunker.type,
         chunk_size: chunker.chunk_size,
         chunk_overlap: chunker.chunk_overlap,
       });
-      return res.chunks ?? [];
+      return { chunks: res.chunks ?? [], tier: res.tier ?? '', stats: res.stats };
     },
     // getGlobalDefaults kb.global.defaults → 全局 embed/rerank 默认（31.5a：创建向导回显）
     async getGlobalDefaults(): Promise<GlobalDefaults> {
@@ -74,12 +94,12 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
     // listDocs kb.doc.list → 文档数组（status 空串=不过滤）
     async listDocs(kbId: string, status = ''): Promise<KBDocItem[]> {
       const res = await client.request<{ docs: KBDocItem[] }>('kb.doc.list', { kb_id: kbId, status });
-      return res.docs ?? [];
+      return (res.docs ?? []).map(withFinalPath);
     },
     // getDoc kb.doc.get → 单文档（含 stages_json/三态 enhance 字段/stall_state）
     async getDoc(id: string): Promise<KBDocItem> {
       const res = await client.request<{ doc: KBDocItem }>('kb.doc.get', { id });
-      return res.doc;
+      return withFinalPath(res.doc);
     },
     // reparseDoc kb.doc.reparse → 新解析任务
     async reparseDoc(docId: string): Promise<KBTaskItem> {
@@ -111,8 +131,14 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       await client.request('kb.file.upload_chunk', p);
     },
     // completeUpload kb.file.upload_complete → hash 校验后返回文件标识（触发解析挂点在 server 侧）
-    async completeUpload(uploadId: string): Promise<KBUploadedFile> {
-      const res = await client.request<{ file: KBUploadedFile }>('kb.file.upload_complete', { upload_id: uploadId });
+    async completeUpload(uploadId: string, override?: DocParseOverrideLike): Promise<KBUploadedFile> {
+      // 31.5m：文档级解析覆盖（chunker/enhance/image_caption 三键；undefined 段 = 跟随 KB/默认）
+      const res = await client.request<{ file: KBUploadedFile }>('kb.file.upload_complete', {
+        upload_id: uploadId,
+        ...(override?.chunker ? { chunker: override.chunker } : {}),
+        ...(override?.enhance ? { enhance: override.enhance } : {}),
+        ...(override?.image_caption ? { image_caption: override.image_caption } : {}),
+      });
       return res.file;
     },
     // cancelUpload kb.doc.cancel_upload → 清理临时分片
@@ -129,7 +155,7 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       return res.tasks ?? [];
     },
     // searchTest kb.search.test → 命中数组（相似度 + 召回来源徽标字段）
-    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean }): Promise<KBSearchHit[]> {
+    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean; rerank?: { base_url: string; model: string; api_key: string } }): Promise<KBSearchHit[]> {
       const res = await client.request<{ hits: KBSearchHit[] }>('kb.search.test', p);
       return res.hits ?? [];
     },
@@ -330,6 +356,12 @@ export interface KBSearchHit {
   // 原文定位原文（locators_json 原样透传，parseLocators 消费）
   locators?: string;
   source: string;
+  // 31.5d：条目级命中来源（hybrid 融合标注 kb_hybrid_legs：vector/sparse/vector+sparse；空=模式级）
+  legs?: string;
+  // 向量腿原始分（余弦相似度；legs 含 vector 时有效）
+  vector_score?: number;
+  // 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
+  sparse_score?: number;
   kb_ids?: string[];
   metadata?: Record<string, unknown>;
   enabled?: boolean;
@@ -337,3 +369,16 @@ export interface KBSearchHit {
 
 // kbAdminApi 页面默认单例
 export const kbAdminApi = createKBAdminApi();
+
+// withFinalPath 从 meta_json 拍平 final_path（31.5c 反馈②：后端 KBDoc 无独立
+// final_path 字段，源文件路径登记在 meta_json.final_path——此前前端读
+// doc.final_path 恒 undefined，回退 file_name 导致 kb.doc.download 报
+// KB_UPLOAD_NOT_FOUND、文档预览恒"读取失败"）
+function withFinalPath(doc: KBDocItem): KBDocItem {
+  if (doc.final_path) return doc;
+  try {
+    const meta = JSON.parse(doc.meta_json ?? '') as { final_path?: string };
+    if (meta.final_path) return { ...doc, final_path: meta.final_path };
+  } catch { /* 坏 JSON → 回退 undefined，调用方走 file_name 兜底 */ }
+  return doc;
+}

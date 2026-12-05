@@ -38,10 +38,8 @@ type IntentNode struct {
 
 // IntentNodeResult 就绪路径返回（跨节点提交前 KBSearchNode 消费）
 type IntentNodeResult struct {
-	// State 最新诊断状态（含 QueryText/Findings/Component）
+	// State 最新诊断状态（含 Features/Conclusion 等）
 	State *diagstate.DiagnosisState `json:"diagnosis_state"`
-	// Ready 是否就绪（超限放行为 false，KBSearchNode 兜底无组件维度硬凑）
-	Ready bool `json:"ready"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -82,22 +80,27 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 	for {
 		// ④就绪判定（零生成式）
 		if diagstate.IsReady(st) || st.GuidanceRounds >= n.cfg.GuidanceRoundsLimit {
-			// ⑤QueryText 合成（就绪路径；超限放行路径同样合成——空字段跳过）
-			st.QueryText = diagstate.BuildQueryText(st, pi.Attachments)
+			// ⑤QueryText 合成已迁 kbsearch 现拼（31.8 决议 12：State 不携带查询，
+			// 各节点按章节标签规则自拼）
 			n.saveState(sess, st)
 			ready := diagstate.IsReady(st)
 			logger.Info(logComponent).
 				Bool("ready", ready).
 				Int("guidance_rounds", st.GuidanceRounds).
 				Msg("intent node finished")
-			return map[string]any{"diagnosis_state": st, "ready": ready}, nil
+			// ready 键删除（31.5b 决议 6：kbsearch 经 state.Features.Component
+			// 自判 IsReady——跨节点映射面收敛，31.8 §3 同方向）
+			return map[string]any{"diagnosis_state": st}, nil
 		}
 		// 不就绪 → 轮数预增 → 固定模板中断卡（首调 PanicGraphInterrupt 挂起）。
 		// 轮数语义 = 卡片抛出次数：调用返回 = 消费了待用恢复输入（未真正抛新卡）
 		// → 回退计数；panic 挂起路径计数保留（挂起态携带轮数，spec §3.4）。
 		st.GuidanceRounds++
+		// 31.6：卡文案用户可见 → assistant History 事件（忠实重放）
+		card := buildIntentCard(ctx, st, n.componentList(), n.funnel)
+		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "intent", Text: cardQuestionText(card)})
 		n.saveState(sess, st)
-		ans, err := sess.InteractWithResult(ctx, buildIntentCard(ctx, st, n.componentList(), n.funnel))
+		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
 			return nil, err
 		}
@@ -105,6 +108,21 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		// 恢复归并：点卡应答与裸聊天文本收敛同一入口（节点不感知入口差异）
 		MergeUserInput(ctx, st, ExtractUserAnswer(ans), n.componentList(), n.funnel)
 	}
+}
+
+// cardQuestionText 卡面首个 question 文本（31.6：History 卡事件取文案用；
+// 形态异常返回空串——AppendHistory 空文本不产出）。
+func cardQuestionText(card map[string]any) string {
+	qs, _ := card["questions"].([]any)
+	if len(qs) == 0 {
+		return ""
+	}
+	qm, _ := qs[0].(map[string]any)
+	if qm == nil {
+		return ""
+	}
+	q, _ := qm["question"].(string)
+	return q
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -148,11 +166,23 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diag
 		}
 	}
 	// ②特征归集·人工池：Symptom = title+description 归一化原貌（零提取，spec §3 第 2 条）
-	return &diagstate.DiagnosisState{
+	st := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{
 			Symptom: diagstate.NormalizeText(pi.Title) + " " + diagstate.NormalizeText(pi.Description),
 		},
-	}, true, nil
+		// 31.8：原始输入随状态链携带（settle 归档 metadata 消费）
+		Input: *pi,
+	}
+	// 31.6：首问与附件引用入 History（忠实重放——AgentNode/改写器的对话史
+	// 必须携带首问原文与附件路径，KReal4 真模型实证缺失导致模型"看不到
+	// 首问/日志路径"）
+	st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "intent",
+		Text: st.Features.Symptom})
+	for _, a := range pi.Attachments {
+		st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "intent",
+			Text: fmt.Sprintf("附件[%s] %s：%s", a.Kind, a.Filename, a.Path)})
+	}
+	return st, true, nil
 }
 
 // collectFeatures 特征归集（首跑）：Symptom 已在 loadOrCreateState 合成；

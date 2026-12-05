@@ -16,13 +16,13 @@ func TestRenderSummaryPrompt_占位替换(t *testing.T) {
 
 // TestRenderQuestionsPrompt_占位替换 30.4：五占位符全替换
 func TestRenderQuestionsPrompt_占位替换(t *testing.T) {
-	out := RenderQuestionsPrompt(3, "中文", "doc.txt", "chunk 正文", "")
+	out := RenderQuestionsPrompt(3, "中文", "doc.txt", "chunk 正文", "", "")
 	if !strings.Contains(out, "3") || !strings.Contains(out, "chunk 正文") ||
 		!strings.Contains(out, "doc.txt") || strings.Contains(out, "{{") {
 		t.Fatalf("questions prompt 占位符未正确替换")
 	}
 	// 语境非空传入也应替换
-	out2 := RenderQuestionsPrompt(3, "中文", "d", "c", "上文")
+	out2 := RenderQuestionsPrompt(3, "中文", "d", "c", "上文", "")
 	if strings.Contains(out2, "{{context}}") || !strings.Contains(out2, "上文") {
 		t.Fatalf("context 占位符未正确替换")
 	}

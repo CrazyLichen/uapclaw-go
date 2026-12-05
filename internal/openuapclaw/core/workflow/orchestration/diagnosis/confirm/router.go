@@ -16,6 +16,7 @@ const (
 	NodeSettle           = "settle"
 	NodeKBSearchHistory  = "kbsearch_history"
 	NodeKBSearchBusiness = "kbsearch_business"
+	NodeAgent            = "agent" // 31.6 接回：agent 退回目标（graph_router.go NodeAgent 同值）
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -34,7 +35,7 @@ type ConfirmRouter struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// NewConfirmRouter 构造（表内 agent 目标 ⤴️31.6 接回时补——本批未知来源降级 settle）。
+// NewConfirmRouter 构造（agent 退回目标已随 31.6 接回）。
 func NewConfirmRouter() *ConfirmRouter { return &ConfirmRouter{} }
 
 // SetSession 注入工作流会话（branchRouterLike 结构面，构图期调用）。
@@ -52,6 +53,7 @@ func (r *ConfirmRouter) AllTargets() map[string]struct{} {
 		NodeSettle:           {},
 		NodeKBSearchHistory:  {},
 		NodeKBSearchBusiness: {},
+		NodeAgent:            {}, // 31.6 接回
 	}
 }
 
@@ -75,11 +77,8 @@ func (r *ConfirmRouter) Select(_ context.Context, _ any) ([]string, error) {
 		case diagstate.ScopeBusiness:
 			return []string{NodeKBSearchBusiness}, nil
 		case diagstate.ScopeAgent:
-			// agent 节点 ⤴️31.6 接回；本批缺位降级 settle（宁降级不误路由）
-			logger.Warn(logComponentConfirm).
-				Str("back_source", backSource).
-				Msg("confirm router: agent back-target not assembled, fall through to settle")
-			return []string{NodeSettle}, nil
+			// agent 节点退回（31.6 接回——⤴️31.7 登记项兑现）
+			return []string{NodeAgent}, nil
 		default:
 			logger.Warn(logComponentConfirm).
 				Str("back_source", backSource).

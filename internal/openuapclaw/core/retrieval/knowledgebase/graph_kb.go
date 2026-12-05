@@ -12,9 +12,11 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/query"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/retriever"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 )
@@ -60,6 +62,16 @@ func NewGraphKnowledgeBase(config common.KnowledgeBaseConfig,
 		chunkRetriever:    chunkRetriever,
 		tripleRetriever:   tripleRetriever,
 	}, nil
+}
+
+// AttachWriterComponents settle 写入组件后置注入（Python kb.chunker = c /
+// kb.index_manager = im 属性赋值对应物；工厂检索装配不含 chunker/indexManager——
+// 构造期注入会触发 store/indexer database_name 构造校验，factory indexer 的
+// database_name 为惰性 per-call extra（AddDocuments/AddTripleIndex 调用时携带），
+// 后置注入绕开构造校验——31.8 沉淀写入必需）
+func (g *GraphKnowledgeBase) AttachWriterComponents(c chunker.Chunker, im indexer.Indexer) {
+	g.chunker = c
+	g.indexManager = im
 }
 
 // SetGraphRetriever 注入图检索器（Python kb.graph_retriever = r 的显式对应物）。
@@ -197,13 +209,30 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 	}
 
 	res, err := r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
+		retriever.WithSparseScoreThresholdOf(retrievalConfig.SparseScoreThreshold),
 		retriever.WithRetrieveFilters(retrievalConfig.Filters),
 		retriever.WithRetrieveGraphExpansion(retrievalConfig.GraphExpansion))
 	if err != nil {
 		return nil, err
 	}
-	// 31.5a：图路径出口同样经编排层 rerank 精排（回落路径经内嵌 SimpleKB 出口覆盖）
-	return applyRerankStage(ctx, g.config.Rerank, query, res), nil
+	// 31.5c：图路径出口与回落路径统一编排（31.5w：search → expansion merge →
+	// dedupe → rerank → parent expansion → filter top_k 对齐 WeKnora chat
+	// pipeline；原 31.5c parent→rerank 顺序与 31.5o 口径相反，随编排统一修正）
+	res = enrichStage(ctx, g.enrichProvider, res)
+	pipeline := &RetrievePipeline{
+		Rerank:      g.config.Rerank,
+		Parent:      g.parentProvider,
+		KeywordOnly: g,
+	}
+	return RunRetrievePipeline(ctx, pipeline, query, retrievalConfig, res), nil
+}
+
+// RetrieveKeywordOnly 仅关键词检索（31.5w：查询扩展变体检索能力——
+// GraphKB 与 SimpleKB 同语义，sparse 检索器直接建在共享向量库上；不做
+// enrich/rerank/父块回捞——扩展结果由编排层与主检索结果合并后统一处理）
+func (g *GraphKnowledgeBase) RetrieveKeywordOnly(ctx context.Context, query string, topK int, threshold *float64) ([]common.RetrievalResult, error) {
+	sr := retriever.NewSparseRetriever(g.vectorStore)
+	return sr.Retrieve(ctx, query, topK, threshold, retriever.RetrievalModeSparse)
 }
 
 // DeleteDocuments 删除文档（chunk 索引必删；use_graph 时另删 triple 索引）。
@@ -427,6 +456,60 @@ func (g *GraphKnowledgeBase) retrieveViaSimpleKB(ctx context.Context, query stri
 // triple 用 json.Marshal（紧凑）而非 Python json.dumps 的 ", " 形态，
 // 语义等价、字节不同（spec §8-2）。
 // Python: add_documents L144-158
+// AddTripleIndex 显式落三元组边（31.8 决议 10 勘误：Settle 一次 LLM 抽取产出
+// 五项（含三元组），写入实例 extractor=nil 不触发 AddDocuments 内部分支——
+// 三元组由调用方经本方法落库）。复刻 AddDocuments triples 分支步骤：
+// TriplesToTextChunks → BuildIndex(kb_{id}_triples)；use_caption_for_images
+// 硬编码 true（与 chunk 索引不对称，内部分支同款）。
+func (g *GraphKnowledgeBase) AddTripleIndex(ctx context.Context, triples []common.Triple) error {
+	if len(triples) == 0 {
+		return nil
+	}
+	if g.indexManager == nil {
+		return exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("add_triple_index requires index_manager"))
+	}
+	tripleConfig := common.IndexConfig{
+		IndexName:           "kb_" + g.config.KBID + "_triples",
+		IndexType:           g.config.IndexType,
+		UseCaptionForImages: true,
+	}
+	tripleChunks := TriplesToTextChunks(triples)
+	databaseName := vectorStoreDatabaseName(g.vectorStore)
+	success, err := g.indexManager.BuildIndex(ctx, tripleChunks, tripleConfig, g.embedModel,
+		indexer.WithIndexExtra("database_name", databaseName))
+	if err != nil {
+		return err
+	}
+	if !success {
+		return exception.BuildError(exception.StatusRetrievalKbChunkIndexBuildExecutionError,
+			exception.WithMsg("Failed to build triple index"))
+	}
+	logger.Info(logComponent).Int("triple_chunk_count", len(tripleChunks)).
+		Msg("Built triple index with triples")
+	return nil
+}
+
+// SearchTriples triples collection caption 语义查询（31.8 settle 归一/查边消费
+// 单点：装配层 Lookup/Neighbor 闭包经本方法查询——embed+过滤，不需要独立检索器）。
+// filters 为 metadata 标量等值条件（query.EqMap 折叠），nil 表示无过滤。
+func (g *GraphKnowledgeBase) SearchTriples(ctx context.Context, queryText string,
+	topK int, filters map[string]any) ([]common.SearchResult, error) {
+	if g.embedModel == nil || g.vectorStore == nil {
+		return nil, exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("search_triples requires embed_model and vector_store"))
+	}
+	vec, err := g.embedModel.EmbedQuery(ctx, queryText)
+	if err != nil {
+		return nil, err
+	}
+	var expr query.QueryExpr
+	if len(filters) > 0 {
+		expr = query.EqMap(filters)
+	}
+	return g.vectorStore.Search(ctx, vec, topK, expr)
+}
+
 func TriplesToTextChunks(triples []common.Triple) []common.TextChunk {
 	chunks := make([]common.TextChunk, 0, len(triples))
 	for i, t := range triples {

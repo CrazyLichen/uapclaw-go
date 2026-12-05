@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
@@ -22,8 +23,11 @@ func newSearchSvc(t *testing.T) (*SearchService, *Store) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 	factory := NewRetrievalKBFactory(dir)
-	require.NoError(t, factory.CreateCollection(context.Background(), "kbs1", "{}"))
-	require.NoError(t, factory.CreateCollection(context.Background(), "kbs2", "{}"))
+	// 31.5h：默认三层阈值（vector 0.2/keyword 0.3）会过滤 fake embedding 的
+	// 低相似度命中——测试库显式置 0 关闭粗筛，聚焦检索编排断言本身
+	const thresholdOffConfig = `{"retrieval":{"vector_threshold":0,"keyword_threshold":0}}`
+	require.NoError(t, factory.CreateCollection(context.Background(), "kbs1", thresholdOffConfig))
+	require.NoError(t, factory.CreateCollection(context.Background(), "kbs2", thresholdOffConfig))
 	// kb_info 台账行（kbType 查归属类型）
 	require.NoError(t, store.KB().Create(&KBInfo{ID: "kbs1", Name: "主库", Type: "document"}))
 	require.NoError(t, store.KB().Create(&KBInfo{ID: "kbs2", Name: "成员库", Type: "document"}))
@@ -142,4 +146,43 @@ func TestSearchTest_KB不存在(t *testing.T) {
 	svc, _ := newSearchSvc(t)
 	_, err := svc.Test(context.Background(), SearchTestRequest{KBID: "nope", Query: "x", TopK: 3})
 	require.ErrorIs(t, err, ErrKBNotFound)
+}
+
+// TestMergeImageEvidence 同图去重与证据继承（31.5l 批 B，WeKnora
+// InheritImageEvidence 对齐）。
+func TestMergeImageEvidence(t *testing.T) {
+	hits := []SearchHit{
+		{Metadata: map[string]any{"source_type": "image_vector", "image_path": "/a/img.png"}},
+		{Text: "描述", Metadata: map[string]any{"source_type": "image_caption", "image_path": "/a/img.png"}},
+		{Text: "普通命中"},
+		{Text: "另一图描述", Metadata: map[string]any{"source_type": "image_caption", "image_path": "/b/img.png"}},
+	}
+	got := mergeImageEvidence(hits)
+	if len(got) != 3 {
+		t.Fatalf("去重后应 3 条，实际 %d", len(got))
+	}
+	if got[0].Metadata["source_type"] != "image_caption" || got[0].Metadata["kb_image_evidence"] != true {
+		t.Fatalf("同图冲突应保留文本命中并继承证据: %+v", got[0])
+	}
+	if got[1].Text != "普通命中" {
+		t.Fatalf("普通命中不应被吸收: %+v", got[1])
+	}
+}
+
+// TestAttachImageHostParents 宿主精确关联（31.5n：WeKnora payload.ChunkID
+// 对齐——caption 按页号匹配宿主正文 chunk，kb_host_chunk_id 写 metadata）。
+func TestAttachImageHostParents(t *testing.T) {
+	chunks := []common.TextChunk{
+		{ID: "host1", Metadata: map[string]any{},
+			SourceLocators: []sourceloc.SourceLocator{{Type: sourceloc.LocatorTypeText, PageNo: 3}}},
+		{ID: "cap1", Metadata: map[string]any{"source_type": "image_caption", "page_no": 3, "image_path": "/x/y.png"}},
+		{ID: "cap2", Metadata: map[string]any{"source_type": "image_caption", "page_no": 9, "image_path": "/x/z.png"}},
+	}
+	attachImageHostParents(chunks)
+	if chunks[1].Metadata["kb_host_chunk_id"] != "host1" {
+		t.Fatalf("cap1 应挂 host1: %v", chunks[1].Metadata)
+	}
+	if _, ok := chunks[2].Metadata["kb_host_chunk_id"]; ok {
+		t.Fatal("cap2 无宿主（第 9 页无正文 chunk）不应挂")
+	}
 }

@@ -4,103 +4,97 @@
 // 数据加载 + kbTaskEventStore 订阅（实时刷新）+ 断线重连 kb.task.progress 兜底。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { History, RefreshCw, SquarePen, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import BackIcon from '../../assets/work-mode/arrow-left.svg?react';
-import MoreIcon from '../../assets/work-mode/more-rimless.svg?react';
 import {
-  Button, Dialog, DetailSection, EntityHeader, FilePreviewContent, FilePreviewPanel, FilePreviewTree,
-  PageToolbar, Tabs, isPreviewableImagePath,
+  Button, Dialog, DetailSection, EntityHeader, FilePreviewPanel, FilePreviewTree, PageToolbar, Tabs,
 } from '../../components/ui';
-import type { FilePreviewContentFile, FilePreviewTreeNode } from '../../components/ui';
+import type { FilePreviewTreeNode } from '../../components/ui';
+import { DocContentPanel, canPreviewOf } from './DocContentPanel';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBDocItem, KBTaskItem } from './api/kbAdminApi';
 import type { KBListItem } from './knowledgePresentation';
 import { DocUploadFlow } from './DocUploadFlow';
 import { DocCreateMenu } from './DocCreateMenu';
-import { DocManageDrawer } from './DocManageDrawer';
 import { SearchTestPanel } from './SearchTestPanel';
 import { kbTaskEventStore } from './taskEventStore';
 import { activeTasksOf } from './docListPresentation';
-import { getDocBlobUrl, revokeDocBlobUrl } from './docDownload';
+import { revokeDocBlobUrl } from './docDownload';
 
 // KBConfigView config_json 展示视图（缺段回退"未配置"）
 interface KBConfigView {
   embedModel: string;
   embedUrl: string;
   chunkerType: string;
-  chunkSize: string;
-  chunkOverlap: string;
-  topK: string;
-  threshold: string;
 }
 
 // parseKBConfig 解析 config_json 为展示行（坏 JSON/缺段逐项回退）
 function parseKBConfig(configJson: string): KBConfigView {
   const none = '';
-  let c: { embedding?: { model?: string; base_url?: string }; chunker?: { type?: string; chunk_size?: number; chunk_overlap?: number }; retrieval?: { top_k?: number; score_threshold?: number | null } } = {};
+  let c: { embedding?: { model?: string; model_name?: string; base_url?: string }; chunker?: { type?: string } } = {};
   try {
     const parsed = JSON.parse(configJson);
     if (parsed && typeof parsed === 'object') c = parsed;
   } catch { /* 坏 JSON → 全部回退"未配置" */ }
   return {
-    embedModel: c.embedding?.model ?? none,
+    embedModel: c.embedding?.model ?? c.embedding?.model_name ?? none,
     embedUrl: c.embedding?.base_url ?? none,
-    chunkerType: c.chunker?.type ?? none,
-    chunkSize: c.chunker?.chunk_size != null ? String(c.chunker.chunk_size) : none,
-    chunkOverlap: c.chunker?.chunk_overlap != null ? String(c.chunker.chunk_overlap) : none,
-    topK: c.retrieval?.top_k != null ? String(c.retrieval.top_k) : none,
-    threshold: c.retrieval?.score_threshold != null ? String(c.retrieval.score_threshold) : none,
+    // 31.5c 反馈①：切分策略中文展示（legacy 口径统一为 text）
+    chunkerType: c.chunker?.type ? tStrategy(c.chunker.type) : none,
   };
+}
+
+// tStrategy 切分策略值 → 中文短标签（未知值原样返回）
+function tStrategy(v: string): string {
+  const labels: Record<string, string> = {
+    auto: '自适应切分', heading: '按标题切分', heuristic: '按结构启发切分',
+    recursive: '按分隔符递归切分', legacy: '按固定长度切分',
+  };
+  return labels[v] ?? v;
 }
 
 // ConfigRow 配置行（label + value；空值显示"未配置"）
 function ConfigRow({ label, value, noneLabel }: { label: string; value: string; noneLabel: string }) {
   return (
     <div className="flex gap-2 text-sm" data-testid="kb-config-row">
-      <span className="w-40 shrink-0 opacity-60">{label}</span>
-      <span className="min-w-0 break-all">{value || <span className="opacity-40">{noneLabel}</span>}</span>
+      <span className="w-40 shrink-0 text-text-secondary">{label}</span>
+      <span className="min-w-0 break-all">{value || <span className="text-text-secondary">{noneLabel}</span>}</span>
     </div>
   );
 }
 
-// PREVIEWABLE_EXTS 文本类可预览扩展名（其余文本外格式走"不可预览/下载"路径；图片由
-// FilePreviewContent 按 isPreviewableImagePath 走 downloadUrl 图片预览）
-const PREVIEWABLE_EXTS = ['.md', '.markdown', '.txt', '.csv', '.json', '.tsv', '.htm', '.html'];
-
-// docExt 文档扩展名（小写，无扩展名回空串）
-function docExt(doc: KBDocItem): string {
-  const name = doc.file_name || '';
-  const dot = name.lastIndexOf('.');
-  return dot >= 0 ? name.slice(dot).toLowerCase() : '';
-}
-
-// docStatusBadge 解析状态 → 树节点状态徽标（文本 + 语义配色；31.5b 反馈：树节点标注解析状态）。
-// task（活动任务）优先生效：kb_task.progress 0-100 经事件流实时推送，台账行可能滞后；
-// processing 徽标带进度百分比，completed/succeeded 归一为成功
-function docStatusBadge(doc: KBDocItem, t: (k: string) => string, task?: KBTaskItem): { statusLabel: string; statusVariant: 'ok' | 'warn' | 'error' } | null {
+// docStatusBadge 解析状态 → 树节点/标题栏状态徽标（31.5b 反馈①：图标化短标签——
+// ✓/✕/⟳N% 替代长文本，避免挤占文件名；活动任务优先生效，progress 0-100 经事件流
+// 实时推送；台账行滞后归一：任务 completed → ✓）
+function docStatusBadge(doc: KBDocItem, task?: KBTaskItem, withProgress = false): { statusLabel: string; statusVariant: 'ok' | 'warn' | 'error' } | null {
   if (task && (task.status === 'processing' || task.status === 'pending')) {
-    return { statusLabel: `${t(`knowledge.docStatus.${task.status}`)} ${Math.round(task.progress)}%`, statusVariant: 'warn' };
+    return { statusLabel: withProgress ? `⟳ ${Math.round(task.progress)}%` : '⟳', statusVariant: 'warn' };
   }
   // 台账行滞后归一：任务已 completed 而文档行未刷 → 成功
   if (doc.parse_status === 'pending' || doc.parse_status === 'processing') {
-    return { statusLabel: task?.status === 'completed' ? t('knowledge.docStatus.succeeded') : t(`knowledge.docStatus.${doc.parse_status}`), statusVariant: task?.status === 'completed' ? 'ok' : 'warn' };
+    return task?.status === 'completed'
+      ? { statusLabel: '✓', statusVariant: 'ok' }
+      : { statusLabel: '⟳', statusVariant: 'warn' };
   }
   switch (doc.parse_status) {
-    case 'succeeded': return { statusLabel: t('knowledge.docStatus.succeeded'), statusVariant: 'ok' };
-    case 'failed': return { statusLabel: t('knowledge.docStatus.failed'), statusVariant: 'error' };
+    // 31.5c 反馈⑦：后端终态是 completed（'succeeded' 仅 summary/tags 三态子项用），
+    // 旧 case 只认 succeeded → 刷新后成功徽标消失
+    case 'completed':
+    case 'succeeded':
+      return { statusLabel: '✓', statusVariant: 'ok' };
+    case 'failed': return { statusLabel: '✕', statusVariant: 'error' };
     default: return null;
   }
 }
 
 // buildDocTree 文档 → 文件预览树（按 folder_path 分组目录节点；previewable 仅文本/图片类；
 // 文件节点带解析状态徽标）
-function buildDocTree(docs: KBDocItem[], t: (k: string) => string, activeTasks: Map<string, KBTaskItem>): FilePreviewTreeNode[] {
+function buildDocTree(docs: KBDocItem[], activeTasks: Map<string, KBTaskItem>): FilePreviewTreeNode[] {
   const dirs = new Map<string, FilePreviewTreeNode>();
   const files: FilePreviewTreeNode[] = [];
   for (const doc of docs) {
-    const ext = docExt(doc);
-    const previewable = PREVIEWABLE_EXTS.includes(ext) || isPreviewableImagePath(doc.file_name || '');
-    const badge = docStatusBadge(doc, t, activeTasks.get(doc.id));
+    const previewable = canPreviewOf(doc.file_name || '');
+    const badge = docStatusBadge(doc, activeTasks.get(doc.id)); // 树徽标：⟳ 不带进度（反馈②）
     const node: FilePreviewTreeNode = {
       path: doc.id,
       label: doc.file_name,
@@ -145,15 +139,9 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
   // 31.5b：双页签（文件预览 / 检索测试）——文件预览对齐技能详情 FilePreviewPanel 形态
   const [detailTab, setDetailTab] = useState<'files' | 'search'>('files');
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
-  const [docPreviewText, setDocPreviewText] = useState<string | null>(null);
-  const [docPreviewUrl, setDocPreviewUrl] = useState<string | null>(null);
-  const [docPreviewStatus, setDocPreviewStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  // 31.5b 反馈：文档管理抽屉（分块编辑/版本回滚等），对齐连接器选择抽屉形态
-  const [manageDocId, setManageDocId] = useState<string | null>(null);
   // 31.5b 反馈：删除文档二次确认（向量库→台账，成功后清除选中并刷新）
   const [deleteDocConfirm, setDeleteDocConfirm] = useState<KBDocItem | null>(null);
   const [deletingDoc, setDeletingDoc] = useState(false);
@@ -227,57 +215,16 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
     }
   }, [kbId, onBack]);
 
-  // selectDoc 选中文档并加载预览内容（文本类解码 UTF-8；图片/二进制取 blob URL 走图片预览或下载）
+  // selectDoc 选中文档（31.5g：内容加载/blob 取用移交 DocContentPanel）
   const selectDoc = useCallback((docId: string) => {
-    const doc = docs.find((d) => d.id === docId);
-    if (!doc) return;
     setSelectedDocId(docId);
-    setDocPreviewText(null);
-    setDocPreviewUrl(null);
-    const ext = docExt(doc);
-    const isText = PREVIEWABLE_EXTS.includes(ext);
-    const isImage = isPreviewableImagePath(doc.file_name || '');
-    if (!isText && !isImage) {
-      // 不可预览格式：内容留空（FilePreviewContent 走"下载查看"路径）
-      setDocPreviewStatus('success');
-      return;
-    }
-    setDocPreviewStatus('loading');
-    const filePath = doc.final_path || doc.file_name;
-    getDocBlobUrl(filePath)
-      .then((url) => {
-        setDocPreviewUrl(url);
-        if (!isImage) {
-          // 文本类：从同一 blob 解码 UTF-8 文本（getDocBlobUrl 已缓存，无二次拉取）
-          return blobTextOf(url).then((text) => setDocPreviewText(text));
-        }
-        return undefined;
-      })
-      .then(() => setDocPreviewStatus('success'))
-      .catch(() => setDocPreviewStatus('error'));
-  }, [docs]);
-
-  // blobTextOf 从 blob URL 读回文本（仅文本预览用；fetch 本地 blob URL 无网络开销）
-  async function blobTextOf(url: string): Promise<string> {
-    return (await fetch(url)).text();
-  }
+  }, []);
 
   // docTree 文档树（文件预览页签左侧）；docPreviewFile 右侧预览文件描述
-  const docTree = useMemo(() => buildDocTree(docs, t, activeTasksOf(tasks)), [docs, t, tasks]);
+  const docTree = useMemo(() => buildDocTree(docs, activeTasksOf(tasks)), [docs, tasks]);
   const selectedDoc = selectedDocId ? docs.find((d) => d.id === selectedDocId) ?? null : null;
   // 选中文档的活动任务（进度条 + 阶段描述消费）
   const selectedTask = selectedDoc ? activeTasksOf(tasks).get(selectedDoc.id) ?? null : null;
-
-  // handleReparseSelected 对当前预览文档发起重解析并刷新树状态徽标
-  const handleReparseSelected = useCallback(async () => {
-    if (!selectedDoc) return;
-    try {
-      await kbAdminApi.reparseDoc(selectedDoc.id);
-      await reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [selectedDoc, reload]);
 
   // handleDeleteDocConfirmed 确认后删除文档（kb.doc.delete：向量库先删→台账后删），
   // 成功清除预览选中并刷新文档树
@@ -288,29 +235,20 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
     try {
       await kbAdminApi.deleteDoc(deleteDocConfirm.id);
       if (deleteDocConfirm.final_path) revokeDocBlobUrl(deleteDocConfirm.final_path);
-      if (selectedDocId === deleteDocConfirm.id) {
-        setSelectedDocId(null);
-        setDocPreviewText(null);
-        setDocPreviewUrl(null);
-        setDocPreviewStatus('idle');
-      }
+      if (selectedDocId === deleteDocConfirm.id) setSelectedDocId(null);
       setDeleteDocConfirm(null);
       setDeletingDoc(false);
       await reload();
     } catch (e) {
       setDeletingDoc(false);
-      setDeleteDocError(e instanceof Error ? e.message : String(e));
+      // 31.5m 反馈④：删除超时按 DOC_DELETE_TIMEOUT 错误码映射中文提示（30s 保护窗）
+      const code = (e as { payload?: { error_code?: string } } | null)?.payload?.error_code;
+      const msg = e instanceof Error ? e.message : String(e);
+      setDeleteDocError(code === 'DOC_DELETE_TIMEOUT'
+        ? t('knowledge.docDeleteTimeout', { defaultValue: '删除超时（向量库响应过慢），文档未删除，请稍后重试' })
+        : msg);
     }
   }, [deleteDocConfirm, selectedDocId, reload]);
-  const docPreviewFile: FilePreviewContentFile | null = useMemo(() => {
-    if (!selectedDoc) return null;
-    // 切换加载中沿用上一次内容占位，避免预览面板高度塌缩（对齐技能详情行为）
-    if (docPreviewStatus === 'loading') {
-      return { path: selectedDoc.id, content: docPreviewText, downloadUrl: docPreviewUrl };
-    }
-    return { path: selectedDoc.id, content: docPreviewText, downloadUrl: docPreviewUrl };
-  }, [selectedDoc, docPreviewStatus, docPreviewText, docPreviewUrl]);
-
   const cfg = parseKBConfig(kb?.config_json ?? '');
 
   return (
@@ -330,34 +268,19 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
           tags={kb ? [kb.type === 'graph' ? t('knowledge.typeGraph') : t('knowledge.typeDocument')] : undefined}
           actions={
             <div className="flex items-center gap-2 flex-shrink-0">
-              {/* 删除：专家详情同款 MoreIcon 更多菜单，置于上传按钮左侧（31.5b 反馈②） */}
-              <div className="relative">
+              {/* 31.5c 反馈④：删除为专家详情同款 detail-action 文字链直出按钮；
+                  readonly（系统库）直接隐藏——后端本就拒绝删除 */}
+              {!kb?.readonly && (
                 <button
                   type="button"
-                  onClick={() => setMenuOpen((v) => !v)}
-                  className={`w-7 h-7 flex items-center justify-center rounded-md text-text hover:bg-secondary ${menuOpen ? 'bg-secondary' : ''}`}
-                  aria-expanded={menuOpen}
-                  data-testid="kb-detail-menu"
+                  className="detail-action"
+                  onClick={() => setDeleteConfirm(true)}
+                  data-testid="kb-detail-delete"
                 >
-                  <MoreIcon aria-hidden />
+                  <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                  {t('knowledge.kbDelete')}
                 </button>
-                {menuOpen ? (
-                  <>
-                    <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-                    <div className="dropdown-menu" data-testid="kb-detail-menu-popover">
-                      <button
-                        type="button"
-                        className="flex items-center w-full px-3 py-2 text-sm text-left text-text hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed"
-                        disabled={kb?.readonly ?? false}
-                        data-testid="kb-detail-menu-delete"
-                        onClick={() => { setMenuOpen(false); setDeleteConfirm(true); }}
-                      >
-                        {t('knowledge.kbDelete')}
-                      </button>
-                    </div>
-                  </>
-                ) : null}
-              </div>
+              )}
               {/* 上传/新建合并为单按钮（31.5b 反馈①）：新建下拉同款主色胶囊，按钮名「上传」，
                   下拉项 = 上传（弹层）/ 导入网页 / 手写 Markdown */}
               <DocCreateMenu kbId={kbId} label={t('knowledge.upload')} onUpload={() => setUploadOpen(true)} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
@@ -371,10 +294,8 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
             <ConfigRow label={t('knowledge.configEmbedding')} value={cfg.embedModel} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configEmbeddingUrl')} value={cfg.embedUrl} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configChunker')} value={cfg.chunkerType} noneLabel={t('knowledge.configNone')} />
-            <ConfigRow label={t('knowledge.configChunkSize')} value={cfg.chunkSize} noneLabel={t('knowledge.configNone')} />
-            <ConfigRow label={t('knowledge.configChunkOverlap')} value={cfg.chunkOverlap} noneLabel={t('knowledge.configNone')} />
-            <ConfigRow label={t('knowledge.configTopK')} value={cfg.topK} noneLabel={t('knowledge.configNone')} />
-            <ConfigRow label={t('knowledge.configThreshold')} value={cfg.threshold} noneLabel={t('knowledge.configNone')} />
+            {/* 31.5c 反馈②：块大小/块重叠不再在库配置展示（默认 512/80，文档级编辑时展示） */}
+            {/* 31.5m 反馈⑥：检索参数从库配置摘除——真值链 请求级 → 代码默认（top 30/0.3/hybrid） */}
           </div>
         </DetailSection>
         {/* 31.5b 双页签（文件预览 / 检索测试）：对齐技能详情"内容详情/文件预览"双 Tab 形态，
@@ -405,6 +326,9 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                   status={docsLoading ? 'loading' : 'success'}
                   selectedPath={selectedDocId}
                   onSelectFile={selectDoc}
+                  // 31.5b 反馈：不可预览文档（图片解析中/二进制等）也可选中——
+                  // 预览工具栏（重解析/删除/分块管理）挂在选中文档上，禁选=无法管理
+                  allowUnsupportedSelection
                   onRetry={() => void reload()}
                   labels={{
                     loading: t('common.loading'),
@@ -416,97 +340,21 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
                 />
               }
               right={
-                /* 对齐专家文件预览右侧形态：上方标题栏（文件名 + 解析状态 + 操作按钮）
-                   + 下方内容预览；操作按钮 = 重解析 / 分块编辑 / 版本回滚（后两者开管理抽屉） */
-                <div className="flex min-h-0 flex-1 flex-col">
-                  {selectedDoc && (
-                    <div className="flex items-center gap-2 border-b px-3 py-2" data-testid="kb-doc-preview-toolbar">
-                      <span className="min-w-0 truncate text-sm font-medium text-text" data-testid="kb-doc-preview-title">
-                        {selectedDoc.file_name}
-                      </span>
-                      {(() => {
-                        const b = docStatusBadge(selectedDoc, t, selectedTask ?? undefined);
-                        return b ? (
-                          <span className={`file-preview-tree__entry-badge is-${b.statusVariant}`} data-testid="kb-doc-preview-status">
-                            {b.statusLabel}
-                          </span>
-                        ) : null;
-                      })()}
-                      {/* 解析进度条（31.5b 反馈：无进度不可感知）+ 阶段描述 */}
-                      {selectedTask && (selectedTask.status === 'processing' || selectedTask.status === 'pending') && (
-                        <div className="flex min-w-0 items-center gap-2" data-testid="kb-doc-preview-progress">
-                          <div className="h-1.5 w-28 overflow-hidden rounded-full bg-secondary">
-                            <div className="h-full rounded-full bg-[var(--color-chat-accent)] transition-all" style={{ width: `${Math.min(100, Math.max(0, selectedTask.progress))}%` }} />
-                          </div>
-                          {selectedTask.stage_desc && <span className="min-w-0 truncate text-xs opacity-60">{selectedTask.stage_desc}</span>}
-                        </div>
-                      )}
-                      <div className="ml-auto flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
-                          title={t('knowledge.reparse')}
-                          aria-label={t('knowledge.reparse')}
-                          data-testid="kb-doc-preview-reparse"
-                          onClick={() => void handleReparseSelected()}
-                        >
-                          <RefreshCw size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
-                          title={t('knowledge.chunkEdit', { defaultValue: '分块编辑' })}
-                          aria-label={t('knowledge.chunkEdit', { defaultValue: '分块编辑' })}
-                          data-testid="kb-doc-preview-chunk-edit"
-                          onClick={() => setManageDocId(selectedDoc.id)}
-                        >
-                          <SquarePen size={14} />
-                        </button>
-                        <button
-                          type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-text"
-                          title={t('knowledge.revisionRollback', { defaultValue: '版本回滚' })}
-                          aria-label={t('knowledge.revisionRollback', { defaultValue: '版本回滚' })}
-                          data-testid="kb-doc-preview-revision"
-                          onClick={() => setManageDocId(selectedDoc.id)}
-                        >
-                          <History size={14} />
-                        </button>
-                        {/* 31.5b 反馈：删除文档入口（二次确认后 kb.doc.delete，向量库→台账） */}
-                        <button
-                          type="button"
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-text-muted hover:bg-secondary hover:text-danger"
-                          title={t('knowledge.docDelete', { defaultValue: '删除文档' })}
-                          aria-label={t('knowledge.docDelete', { defaultValue: '删除文档' })}
-                          data-testid="kb-doc-preview-delete"
-                          onClick={() => setDeleteDocConfirm(selectedDoc)}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  <FilePreviewContent
-                  testId="kb-doc-file-preview-content"
-                  selected={Boolean(selectedDoc)}
-                  selectedPreviewable={Boolean(selectedDoc && (PREVIEWABLE_EXTS.includes(selectedDoc ? docExt(selectedDoc) : '') || isPreviewableImagePath(selectedDoc?.file_name || '')))}
-                  file={docPreviewFile}
-                  status={docPreviewStatus}
-                  labels={{
-                    selectPrompt: t('skills.detail.selectFileToPreview'),
-                    notPreviewable: t('skills.detail.notPreviewable'),
-                    loading: t('common.loading'),
-                    readError: t('agentManagement.files.readError'),
-                    copy: t('agentManagement.files.copy'),
-                    copied: t('agentManagement.files.copied'),
-                    copyFailed: t('agentManagement.files.copyFailed'),
-                    download: t('agentManagement.files.download'),
-                    downloadFailed: t('artifacts.downloadFailed', { name: selectedDoc?.file_name ?? '' }),
-                    noPreview: t('skills.detail.noPreview'),
-                    binaryDownload: t('skills.detail.binaryFileDownload'),
-                  }}
-                />
-                </div>
+                /* 31.5g：DocContentPanel 直出（预览/合并/分块三视图 + 元信息 + 操作行），
+                   替代旧「标题栏+FilePreviewContent + 抽屉两级跳转」链路 */
+                selectedDoc ? (
+                  <DocContentPanel
+                    kbId={kbId}
+                    doc={selectedDoc}
+                    task={selectedTask}
+                    onChanged={() => void reload()}
+                    onDeleteDoc={setDeleteDocConfirm}
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center text-sm text-text-secondary" data-testid="kb-doc-panel-empty">
+                    {t('skills.detail.selectFileToPreview')}
+                  </div>
+                )
               }
             />
           ) : (
@@ -519,17 +367,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
       </div>
       {/* 31.5b：上传弹层（DocUploadFlow 自带 portal 弹层，不再外套 Dialog——修复双弹层） */}
       {uploadOpen && (
-        <DocUploadFlow kbId={kbId} onUploaded={reload} onClose={() => setUploadOpen(false)} />
-      )}
-      {/* 31.5b：文档管理抽屉（分块编辑/版本回滚/解析管理），关闭后刷新树状态徽标 */}
-      {manageDocId && (
-        <DocManageDrawer
-          kbId={kbId}
-          docId={manageDocId}
-          fileName={docs.find((d) => d.id === manageDocId)?.file_name ?? manageDocId}
-          onClose={() => setManageDocId(null)}
-          onChanged={() => void reload()}
-        />
+        <DocUploadFlow kbId={kbId} kbName={kb?.name || kbId} onUploaded={reload} onClose={() => setUploadOpen(false)} />
       )}
       {/* 31.5b：删除文档二次确认 */}
       <Dialog

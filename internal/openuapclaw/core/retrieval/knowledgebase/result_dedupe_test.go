@@ -1,0 +1,146 @@
+package knowledgebase
+
+// result_dedupe_test.go 基础去重/近重复合并单测（31.5t/31.5n；31.5w 随编排层迁入）。
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+)
+
+// TestMergePartialOverlaps_子串包含 短文本为长文本字面子串 → 分低者删。
+func TestMergePartialOverlaps_子串包含(t *testing.T) {
+	results := []common.RetrievalResult{
+		{Text: "退款需在 7 天内申请，逾期不受理", Score: 0.9},
+		{Text: "退款需在 7 天内申请，逾期不受理，需提供订单号", Score: 0.8},
+	}
+	got := MergePartialOverlaps(results)
+	// WK victim 语义：分数高者胜（0.9 短文本保留；同分才删短保长）
+	if len(got) != 1 {
+		t.Fatalf("应保留 1 条（子串包含合并）: %d", len(got))
+	}
+	if got[0].Score != 0.9 {
+		t.Fatalf("分数高者应保留: %+v", got)
+	}
+}
+
+// TestMergePartialOverlaps_分数优先 短文本分数更高 → 删长保短。
+func TestMergePartialOverlaps_分数优先(t *testing.T) {
+	results := []common.RetrievalResult{
+		{Text: "退款需在 7 天内申请", Score: 0.9},
+		{Text: "退款需在 7 天内申请，逾期不受理", Score: 0.5},
+	}
+	got := MergePartialOverlaps(results)
+	if len(got) != 1 || got[0].Score != 0.9 {
+		t.Fatalf("分数高者应保留: %+v", got)
+	}
+}
+
+// TestMergePartialOverlaps_独立结论保留 重叠高但短文本独有词占比 >2% → 保留。
+func TestMergePartialOverlaps_独立结论保留(t *testing.T) {
+	// a 非 b 字面子串（重叠高但各自有独立结论——独有词占比 >2% 保护）
+	a := "申请退款的入口在订单详情页右上角按钮处"
+	b := "退款的申请流程是先在订单页提交申请，并附上发票扫描件与物流单号，审核周期五个工作日，超时需联系客服热线处理"
+	got := MergePartialOverlaps([]common.RetrievalResult{{Text: a, Score: 0.9}, {Text: b, Score: 0.8}})
+	if len(got) != 2 {
+		t.Fatalf("独有词超阈不应合并: %d", len(got))
+	}
+}
+
+// TestMergePartialOverlaps_规模比保护 两侧 token 数比 >3 → 保留（防父块包含子块）。
+func TestMergePartialOverlaps_规模比保护(t *testing.T) {
+	// 短文本非长文本字面子串（措辞不同），但 token 几乎全包含——规模比 >3 保护
+	short := "要点采集器部署"
+	var long strings.Builder
+	long.WriteString("采集器部署要点与注意事项。")
+	for i := 0; i < 30; i++ {
+		long.WriteString("每台主机需要安装采集器客户端并配置上报地址，启动后自动注册。")
+	}
+	got := MergePartialOverlaps([]common.RetrievalResult{{Text: short, Score: 0.9}, {Text: long.String(), Score: 0.8}})
+	if len(got) != 2 {
+		t.Fatalf("规模比超限不应合并: %d", len(got))
+	}
+}
+
+// TestTokenizeSimple_中文单字 中文按单字粒度、英文按词。
+func TestTokenizeSimple_中文单字(t *testing.T) {
+	toks := tokenizeSimple("退款 refund")
+	if _, ok := toks["退"]; !ok {
+		t.Fatalf("中文单字应入集: %v", toks)
+	}
+	if _, ok := toks["refund"]; !ok {
+		t.Fatalf("英文词应入集: %v", toks)
+	}
+}
+
+// TestDedupeResults 基础去重（31.5n：WeKnora Step2/8 对齐——同 chunk_id/同文本
+// 保留首个；gq 视图独立）。
+func TestDedupeResults(t *testing.T) {
+	results := []common.RetrievalResult{
+		{Text: "正文A", Metadata: map[string]any{"chunk_id": "c1"}},
+		{Text: "正文A", Metadata: map[string]any{"chunk_id": "c2"}}, // 同文本
+		{Text: "正文B", Metadata: map[string]any{"chunk_id": "c1"}}, // 同 ID
+		{Text: "正文C", Metadata: map[string]any{"chunk_id": "c3"}},
+		{Text: "怎么申请退款", Metadata: map[string]any{"chunk_id": "c1", "kind": "generated_question"}}, // gq 视图不去重
+	}
+	got := DedupeResults(results)
+	if len(got) != 3 {
+		t.Fatalf("去重后应 3 条（gq 视图独立），实际 %d", len(got))
+	}
+	if got[0].Text != "正文A" || got[1].Text != "正文C" {
+		t.Fatalf("应保留首个: %+v", got)
+	}
+	if kind, _ := got[2].Metadata["kind"].(string); kind != "generated_question" {
+		t.Fatalf("gq 视图应保留: %+v", got[2])
+	}
+}
+
+// TestFilterTopKStage_折叠与截断 同父多子命中折叠占一槽 + RerankTopK 截断。
+func TestFilterTopKStage_折叠与截断(t *testing.T) {
+	results := []common.RetrievalResult{
+		{ChunkID: "c1", DocID: "d1", Score: 0.9, Text: "父文本A", Metadata: map[string]any{"parent_chunk_id": "p1"}},
+		{ChunkID: "c2", DocID: "d1", Score: 0.85, Text: "父文本A", Metadata: map[string]any{"parent_chunk_id": "p1"}},
+		{ChunkID: "c3", DocID: "d2", Score: 0.8, Text: "父文本B", Metadata: map[string]any{"parent_chunk_id": "p2"}},
+		{ChunkID: "c4", DocID: "d3", Score: 0.7, Text: "独立命中", Metadata: map[string]any{"chunk_id": "c4"}},
+	}
+	cfg := &common.RetrievalConfig{RerankTopK: 2}
+	got := FilterTopKStage(cfg, results)
+	if len(got) != 2 {
+		t.Fatalf("RerankTopK=2 应截到 2 条: %d", len(got))
+	}
+	// p1 组折叠为 1 槽（组分=最高子块 0.9），p2 组 0.8 占第二槽；c4 (0.7) 被截掉
+	if got[0].ChunkID != "c1" || got[0].Score != 0.9 {
+		t.Fatalf("p1 组代表应为最高分子块且继承组分: %+v", got[0])
+	}
+	if subs, _ := got[0].Metadata["sub_chunk_ids"].([]string); len(subs) != 1 || subs[0] != "c2" {
+		t.Fatalf("组内兄弟子块应记 sub_chunk_ids: %+v", got[0].Metadata)
+	}
+	if got[1].ChunkID != "c3" || got[1].Score != 0.8 {
+		t.Fatalf("p2 组应占第二槽: %+v", got[1])
+	}
+}
+
+// TestFilterTopKStage_零值不截断 RerankTopK=0 保持原样。
+func TestFilterTopKStage_零值不截断(t *testing.T) {
+	results := []common.RetrievalResult{
+		{ChunkID: "c1", Score: 0.9}, {ChunkID: "c2", Score: 0.8}, {ChunkID: "c3", Score: 0.7},
+	}
+	got := FilterTopKStage(&common.RetrievalConfig{}, results)
+	if len(got) != 3 {
+		t.Fatalf("RerankTopK=0 不截断: %d", len(got))
+	}
+}
+
+// TestSortResultsDeterministically 同分 tie-break 确定性。
+func TestSortResultsDeterministically(t *testing.T) {
+	results := []common.RetrievalResult{
+		{ChunkID: "c2", DocID: "d1", Score: 0.9},
+		{ChunkID: "c1", DocID: "d1", Score: 0.9},
+		{ChunkID: "c9", DocID: "d0", Score: 0.9},
+	}
+	SortResultsDeterministically(results)
+	if results[0].DocID != "d0" || results[1].ChunkID != "c1" || results[2].ChunkID != "c2" {
+		t.Fatalf("确定性排序结果不符: %+v", results)
+	}
+}

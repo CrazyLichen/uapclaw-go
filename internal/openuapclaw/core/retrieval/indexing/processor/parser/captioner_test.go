@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -123,8 +124,8 @@ func TestCpImage_文件不存在(t *testing.T) {
 	}
 }
 
-// TestCpImage_源即目标 测试源文件已在 images 目录时跳过复制。
-func TestCpImage_源即目标(t *testing.T) {
+// TestCpImage_归档到源同级images 31.5l：CpImage 落点到 dir(src)/images/。
+func TestCpImage_归档到源同级images(t *testing.T) {
 	dir := t.TempDir()
 	oldWd, _ := os.Getwd()
 	if err := os.Chdir(dir); err != nil {
@@ -133,21 +134,21 @@ func TestCpImage_源即目标(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(oldWd) })
 
 	src := writeTempImage(t, "in_place.png")
-	// 预先放入 images/ 使源=目标
-	if err := os.MkdirAll("images", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	dest := filepath.Join("images", "in_place.png")
-	if err := os.WriteFile(dest, mustRead(t, src), 0o644); err != nil {
-		t.Fatal(err)
-	}
 
-	got, err := CpImage(dest)
+	got, err := CpImage(src)
 	if err != nil {
 		t.Fatalf("不应报错: %v", err)
 	}
-	if got != dest {
-		t.Errorf("源=目标时应原样返回 %s，实际 %s", dest, got)
+	want := filepath.Join(filepath.Dir(src), "images", "in_place.png")
+	if got != want {
+		t.Errorf("归档路径应 %s，实际 %s", want, got)
+	}
+	data, err := os.ReadFile(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, mustRead(t, src)) {
+		t.Error("落盘字节应与原字节一致")
 	}
 }
 
@@ -267,7 +268,7 @@ func TestCaptionImages_单图成功(t *testing.T) {
 		t.Fatalf("content 应为 2 个分片，实际 %d", len(gotParts))
 	}
 	// 分片 1：提示词文本
-	if gotParts[0].Type != "text" || !strings.HasPrefix(gotParts[0].Text, "You are an assistant") {
+	if gotParts[0].Type != "text" || !strings.HasPrefix(gotParts[0].Text, "You are a document image analysis assistant") {
 		t.Errorf("分片 1 应为提示词文本，实际 type=%s", gotParts[0].Type)
 	}
 	// 分片 2：data URI，base64 解码后等于原件字节
@@ -300,7 +301,7 @@ func TestCaptionImages_文件不存在(t *testing.T) {
 // TestLLMCall_禁用态 测试 nil client 返回空串。
 func TestLLMCall_禁用态(t *testing.T) {
 	c := NewImageCaptioner(nil)
-	if got := c.llmCall(t.Context(), "whatever.png"); got != "" {
+	if got := c.llmCall(t.Context(), "whatever.png", imageCaptionPrompt); got != "" {
 		t.Errorf("禁用态应返回空串，实际 %q", got)
 	}
 }
@@ -312,7 +313,7 @@ func TestLLMCall_调用失败软失败(t *testing.T) {
 		return nil, errors.New("boom")
 	})
 	c := NewImageCaptioner(model)
-	if got := c.llmCall(t.Context(), src); got != "" {
+	if got := c.llmCall(t.Context(), src, imageCaptionPrompt); got != "" {
 		t.Errorf("Invoke 失败应返回空串，实际 %q", got)
 	}
 }
@@ -327,7 +328,7 @@ func TestLLMCall_mime回落(t *testing.T) {
 		return llmschema.NewAssistantMessage("x"), nil
 	})
 	c := NewImageCaptioner(model)
-	_ = c.llmCall(t.Context(), src)
+	_ = c.llmCall(t.Context(), src, imageCaptionPrompt)
 	if !strings.HasPrefix(gotURL, "data:image/png;base64,") {
 		t.Errorf("无扩展名应回落 image/png，实际 %s", gotURL[:30])
 	}

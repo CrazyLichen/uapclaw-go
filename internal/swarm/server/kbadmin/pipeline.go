@@ -4,16 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
+
+	"time"
 
 	"github.com/google/uuid"
 
+	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/extractor"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/parser"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
@@ -33,8 +38,16 @@ type ParseJob struct {
 	FilePath string
 	// Config KB config 解析结果
 	Config KBConfig
+	// Enhance 增强运行时配置（31.5m：KB 级摘除，由文档级覆盖驱动，worker 填入）
+	Enhance EnhanceConfig
 	// docName 文档名（enhance 问题生成 prompt 用；runOne 从 doc.FileName 填入）
 	docName string
+	// enhanceInstructions 文档级问题生成自定义指令（31.5m；空 = 无追加）
+	enhanceInstructions string
+	// CaptionOverride 文档级图像描述覆盖（31.5m；nil = 自动：有可用视觉模型即启用）
+	CaptionOverride *DocImageCaptionOverride
+	// parents 父块（31.5c：父子分块时落台账不进索引；单级切分为空）
+	parents []common.TextChunk
 
 	// docs parsing 中间产物
 	docs []reranker.Document
@@ -114,10 +127,28 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	if err != nil {
 		return err
 	}
-	// 30.3：caption 视觉 LLM 装配（无可用模型 → nil，captioner 禁用态软失败）
-	docs, err := ap.Process(ctx, job.FilePath, parser.WithLLMClient(resolveVisionLLM()))
+	// 30.3：caption 视觉 LLM 装配（无可用模型 → nil，captioner 禁用态软失败）。
+	// 31.5m：文档级覆盖——nil CaptionOverride = 自动（有可用视觉模型即启用）；
+	// Enabled=false 显式关闭：不装配视觉客户端（captioner/OCR 均禁用）且过滤
+	// 图片衍生文档——不产生 caption/OCR/image_vector 空块（31.5m 反馈⑨：
+	// 开关语义 = 整单跳过图片描述链，对齐 WeKnora vlm_config.enabled=false）
+	var visionClient *llm.Model
+	if job.CaptionOverride == nil || job.CaptionOverride.Enabled {
+		visionClient = resolveVisionLLM(job.CaptionOverride)
+	}
+	docs, err := ap.Process(ctx, job.FilePath, parser.WithLLMClient(visionClient))
 	if err != nil {
 		return err
+	}
+	if job.CaptionOverride != nil && !job.CaptionOverride.Enabled {
+		kept := make([]reranker.Document, 0, len(docs))
+		for _, d := range docs {
+			if isImageSourceDoc(d) {
+				continue
+			}
+			kept = append(kept, d)
+		}
+		docs = kept
 	}
 	// 文档 ID 统一为 kb_doc.ID（向量库 doc_id 维度对齐；删除/重建以 docID 为粒度）
 	for i := range docs {
@@ -130,25 +161,130 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 // chunkStep chunking：TextChunker 切分 + 中间产物落 kb_chunk_meta
 // （台账只存管理字段不存正文——spec §1 拍板；chunk 正文一份在向量库）
 func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
-	tc, err := chunker.NewTextChunker(job.Config.Chunker.ChunkSize, job.Config.Chunker.ChunkOverlap)
-	if err != nil {
-		return err
-	}
-	chunks, err := tc.ChunkDocuments(ctx, job.docs)
-	if err != nil {
-		return err
-	}
-	for i := range chunks {
-		if chunks[i].ID == "" {
-			chunks[i].ID = uuid.NewString()
+	var chunks []common.TextChunk
+	var parents []common.TextChunk
+	// 31.5l：图片衍生文档（caption/OCR/vector）不进父子切分——WeKnora 三子块
+	// 挂宿主 text chunk（ParentChunkID=宿主文档首父块）；非父子模式走单块谓词
+	var mainDocs, imageDocs []reranker.Document
+	for _, d := range job.docs {
+		if isImageSourceDoc(d) {
+			imageDocs = append(imageDocs, d)
+		} else {
+			mainDocs = append(mainDocs, d)
 		}
-		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,
-			ChunkType: "text", Enabled: true, Revision: 1,
-			LocatorsJSON: marshalLocators(chunks[i].SourceLocators)}
+	}
+	if job.Config.Chunker.EnableParentChild {
+		// 31.5c：父子分块——父块落台账（不进向量），子块进索引
+		parents, chunks = SplitDocParentChild(mainDocs, job.Config.Chunker)
+		chunks = append(chunks, SplitDocText(imageDocs, job.Config.Chunker)...)
+	} else {
+		// 31.5b：WeKnora 切分器接线（chunking.Split；文档画像 → Tier 链 → 校验 →
+		// 回退），Excel 行列/image 单块保护——与 ChunkService.Preview 共用 SplitDocText
+		chunks = SplitDocText(job.docs, job.Config.Chunker)
+	}
+	// doc_id 兜底（metadata 缺失时按 job 归一）
+	for i := range chunks {
+		if chunks[i].DocID == "" {
+			chunks[i].DocID = job.DocID
+		}
+	}
+	// 31.5c：父块先落 ID 并建链表（子块 ParentChunkID 装配依赖）
+	parentIDs := make([]string, len(parents))
+	for i := range parents {
+		parentIDs[i] = uuid.NewString()
+		meta := &KBChunkMeta{ID: parentIDs[i], DocID: job.DocID, KBID: job.KBID,
+			ChunkType: "parent_text", Enabled: true, Revision: 1,
+			ChunkIndex: i, Content: parents[i].Text}
+		// 父块链表（文档级顺序）
+		if i > 0 {
+			meta.PreChunkID = parentIDs[i-1]
+		}
+		if i+1 < len(parents) {
+			meta.NextChunkID = parentIDs[i+1]
+		}
 		if err := env.store.Chunk().CreateMeta(meta); err != nil {
 			return err
 		}
 	}
+	// 31.5n：image 子 chunk 宿主映射（attachImageHostParents 写入 metadata）
+	attachImageHostParents(chunks)
+	prevChunkID := ""
+	for i := range chunks {
+		if chunks[i].ID == "" {
+			chunks[i].ID = uuid.NewString()
+		}
+		// 31.5c：chunk_id 键回填（检索命中 enabled 过滤与父子回捞依赖此键）
+		chunks[i].Metadata["chunk_id"] = chunks[i].ID
+		// 31.5l：chunk_type 由 source_type metadata 判定（caption/OCR 独立
+		// chunk 化后标签机制废止；31.5h 标签扫描随之删除）
+		chunkType := "text"
+		if st, ok := chunks[i].Metadata["source_type"].(string); ok &&
+			(st == "image_caption" || st == "image_ocr" || st == "image_vector") {
+			chunkType = st
+		}
+		meta := &KBChunkMeta{ID: chunks[i].ID, DocID: job.DocID, KBID: job.KBID,
+			ChunkType: chunkType, Enabled: true, Revision: 1,
+			ChunkIndex: i, LocatorsJSON: marshalLocators(chunks[i].SourceLocators),
+			// 31.5r 对齐 WeKnora chunks 全列：正文真相源收敛台账；向量库 payload
+			// 收敛为固定键集后，富字段（面包屑/图片/宿主）以此处为准
+			Content:      chunks[i].Text,
+			SourceContent: chunks[i].Text,
+			ContentHash:  hashChunkText(chunks[i].Text),
+			IndexStatus:  "ready",
+			CreatedAt:    time.Now().Unix(),
+			UpdatedAt:    time.Now().Unix()}
+		// 面包屑提升为列（向量 metadata 不再持久化，31.5r）
+		if hdr, ok := chunks[i].Metadata["context_header"].(string); ok {
+			meta.ContextHeader = hdr
+		}
+		// StartAt/EndAt：CharRange locator 区间（对齐 WeKnora StartAt/EndAt）
+		for _, loc := range chunks[i].SourceLocators {
+			if loc.Type == sourceloc.LocatorTypeCharRange {
+				meta.StartAt, meta.EndAt = loc.CharStart, loc.CharEnd
+				break
+			}
+		}
+		// ImageInfo 列（image 子 chunk：path/caption/ocr/page_no 组 JSON，
+		// 对齐 WeKnora ImageInfo 结构）
+		if chunkType == "image_caption" || chunkType == "image_ocr" {
+			meta.ImageInfo = marshalImageInfo(chunks[i].Metadata)
+		}
+		// 通用 metadata 列（kind 等自由键；对齐 WeKnora Metadata）
+		meta.MetadataJSON = marshalChunkMetaJSON(chunks[i].Metadata)
+		// 子块 Pre/Next 链（对齐 WeKnora 子块全链——31.5c 时代仅父块建链）
+		if i > 0 {
+			meta.PreChunkID = prevChunkID
+		}
+		prevChunkID = chunks[i].ID
+		// 父子装配：metadata _parent_index → 父块 ID（-1 = 无宿主父块——
+		// 31.5x 归档短案例触发的越界修复：idx<0 不得索引 parentIDs）
+		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx >= 0 && idx < len(parentIDs) {
+			meta.ParentChunkID = parentIDs[idx]
+		}
+		// 31.5n：image 子 chunk 宿主关联——ParentChunkID 取宿主 chunk 的父块
+		// （有台账的父块，等价 WeKnora image→text→parent_text 两跳展开结果；
+		// WeKnora 存宿主 chunk ID 本体，展开逻辑在 resolveParentChunks 显式
+		// 二跳——单跳等价，偏差 spec §18 登记）；kb_host_chunk_id 保存宿主
+		// chunk ID 本体（进向量 metadata，检索命中可见）
+		if hid, ok := chunks[i].Metadata["kb_host_chunk_id"].(string); ok && hid != "" {
+			meta.ParentChunkID = hostParentID(hid, chunks, parentIDs)
+		}
+		if err := env.store.Chunk().CreateMeta(meta); err != nil {
+			return err
+		}
+	}
+	// 31.5n：image 子 chunk 精确挂宿主（WeKnora payload.ChunkID 同语义——
+	// 按宿主正文 chunk 的定位锚匹配：pdf 页号/docx 段落号/pptx slide 号）
+	attachImageHostParents(chunks)
+	// 31.5n 批：image_vector chunk 合成 **移至 embedStep**（31.5n 对齐
+	// WeKnora AsImageEmbedder 语义——embedding 模型不支持图片输入时**不建**
+	// image_vector chunk，而非降级文本向量；合成需要 embedModel 能力判定）
+	// 清理装配辅助键（不进向量 metadata）
+	for i := range chunks {
+		delete(chunks[i].Metadata, "_parent_index")
+		delete(chunks[i].Metadata, "_image_parent_index")
+	}
+	job.parents = parents
 	job.chunks = chunks
 	return nil
 }
@@ -171,7 +307,56 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		logger.Warn(logComponent).Str("doc_id", job.DocID).Err(derr).
 			Msg("delete stale doc index before build failed")
 	}
-	success, err := idx.BuildIndex(ctx, job.chunks, indexConfig, env.embedModel,
+	// 31.5l：image 子 chunk 文本为空（captioner 禁用态 + 无多模态 embedder）
+	// 时不进文本嵌入索引——空文本必被 embedding 层拒绝（155000），台账保留
+	// （kb.chunk.list 可见 image 空块，批 B 多模态模型接入后重解析激活）
+	embeddable := make([]common.TextChunk, 0, len(job.chunks))
+	skippedEmpty := 0
+	for _, c := range job.chunks {
+		if c.Text == "" {
+			if isImageSourceChunk(c.Metadata) {
+				skippedEmpty++
+				continue
+			}
+			return fmt.Errorf("retrieval embedding_input is invalid: 正文块出现空文本（chunk_id=%s）", c.ID)
+		}
+		embeddable = append(embeddable, c)
+	}
+	if skippedEmpty > 0 {
+		logger.Warn(logComponent).Str("doc_id", job.DocID).
+			Int("skipped_empty_image_chunks", skippedEmpty).
+			Msg("empty image caption/ocr chunks skipped from embedding (no captioner/multimodal)")
+	}
+	// 31.5n：image_vector chunk 合成（WeKnora AsImageEmbedder 对齐）——
+	// **仅当 embedding 模型支持图片输入**才建（无多模态 → 不建，非降级）；
+	// 每个 caption chunk（文本非空）派生 vector chunk（Content=caption、
+	// 同 image_path/宿主/定位）；OCR-only 扫描页无 caption → 不建
+	if _, multimodal := env.embedModel.(rembedding.MultimodalEmbedder); multimodal {
+		vectorChunks := make([]common.TextChunk, 0)
+		for i := range embeddable {
+			if st, _ := embeddable[i].Metadata["source_type"].(string); st != "image_caption" {
+				continue
+			}
+			if strings.TrimSpace(embeddable[i].Text) == "" {
+				continue
+			}
+			vc := embeddable[i]
+			vc.ID = embeddable[i].ID + "__vec"
+			vc.Metadata = make(map[string]any, len(embeddable[i].Metadata)+1)
+			for k, v := range embeddable[i].Metadata {
+				vc.Metadata[k] = v
+			}
+			vc.Metadata["source_type"] = "image_vector"
+			vectorChunks = append(vectorChunks, vc)
+		}
+		embeddable = append(embeddable, vectorChunks...)
+	}
+	// 31.5r：向量 metadata 收敛为对齐键集（WeKnora payload schema——固定
+	// 键；扩展键已移台账列，检索富化走批量回查）
+	for i := range embeddable {
+		embeddable[i].Metadata = NormalizeVectorMetadata(embeddable[i].Metadata)
+	}
+	success, err := idx.BuildIndex(ctx, embeddable, indexConfig, env.embedModel,
 		indexer.WithIndexExtra("database_name", "kb_"+job.KBID))
 	if err != nil {
 		return err
@@ -184,7 +369,9 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 
 // tripleStep graph 追加步骤：TripleExtractor 抽取 + triple 索引
 // （逐行对照 graph_kb.go:126-156：抽取→空集跳过→TriplesToTextChunks→BuildIndex，
-// use_caption_for_images 硬编码 true——三元组恒走 text-only 嵌入路径）
+// use_caption_for_images 硬编码 true——三元组恒走 text-only 嵌入路径）。
+// 31.5u：抽取器推荐装配 WKGraphExtractor（WeKnora graphBuilder 一比一移植——
+// entity/relationship 抽取+合并频次+ChunkIDs 多源展开），spec §27
 func tripleStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	if env.tripleExtractor == nil {
 		// 未装配抽取器 = UseGraph 关闭等价语义：跳过不失败
@@ -219,6 +406,54 @@ func tripleStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 			Msg("Built triple index with triples")
 	}
 	return nil
+}
+
+// marshalImageInfo image 子 chunk 的图片信息 JSON（31.5r 对齐 WeKnora
+// ImageInfo：path/caption/ocr/page_no/x0..y1；无键的略过）
+func marshalImageInfo(m map[string]any) string {
+	info := map[string]any{}
+	for k, key := range map[string]string{
+		"image_path": "path", "caption": "caption", "ocr_text": "ocr",
+		"page_no": "page_no", "x0": "x0", "y0": "y0", "x1": "x1", "y1": "y1",
+	} {
+		if v, ok := m[k]; ok && v != nil {
+			info[key] = v
+		}
+	}
+	if len(info) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(info)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// marshalChunkMetaJSON 通用 metadata JSON（31.5r 对齐 WeKnora Metadata——
+// 排除已提升为列的键与装配辅助键）
+func marshalChunkMetaJSON(m map[string]any) string {
+	exclude := map[string]bool{
+		"chunk_id": true, "doc_id": true, "kb_id": true, "document_id": true,
+		"file_name": true, "context_header": true, "kb_host_chunk_id": true,
+		"_parent_index": true, "_image_parent_index": true,
+		"kb_hybrid_legs": true, "kb_vector_score": true, "kb_sparse_score": true,
+	}
+	info := map[string]any{}
+	for k, v := range m {
+		if exclude[k] || v == nil {
+			continue
+		}
+		info[k] = v
+	}
+	if len(info) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(info)
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }
 
 // marshalLocators 序列化 chunk 原文定位（30.3）。空/序列化失败落空串

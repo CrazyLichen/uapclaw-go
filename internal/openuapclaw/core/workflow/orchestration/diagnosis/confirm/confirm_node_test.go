@@ -72,7 +72,17 @@ func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer any) 
 	if !ok {
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
-	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: answer})
+	// 恢复注入节点域契约（对齐 Python NodeSession update 直写本体；
+	// 2026-12-05 语义对齐——checkpointer UserInputs 同款）
+	nodeID := ""
+	if ep, ok := sess.InnerNodeSession().(interfaces.ExecutableIDProvider); ok {
+		nodeID = ep.ExecutableID()
+	}
+	nodeView := ws.CreateNodeState(nodeID, "")
+	_ = nodeView.Update(map[string]any{interaction.InteractiveInputKey: []any{answer}})
+	if nws, ok := nodeView.(state.WorkflowState); ok {
+		nws.CommitCmp()
+	}
 }
 
 // confirmInputs 节点输入契约（ConfirmInputs transformer 归一化形态）
@@ -128,8 +138,10 @@ func TestConfirmNode_恢复保留字直判(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ActionOutSettle, outs["action"])
 	st := outs["diagnosis_state"].(*diagstate.DiagnosisState)
-	assert.Equal(t, diagstate.ConfirmAnswered, st.ConfirmAnswer)
-	assert.Equal(t, diagstate.ScopeHistory, st.ProposalSource)
+	// 31.8 决议 14：判定结果迁 confirm 私有 comp state（answer 经 confirm_state 读回）
+	cst := readConfirmStateForTest(t, resume)
+	assert.Equal(t, diagstate.ConfirmAnswered, cst.Answer)
+	assert.Equal(t, diagstate.ScopeHistory, st.Conclusion.SourceScope)
 }
 
 // TestConfirmNode_恢复LLM兜底 nil classifier + 自由文本 → 兜底 unresolved_supplement
@@ -146,9 +158,34 @@ func TestConfirmNode_恢复LLM兜底(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ActionOutBack, outs["action"])
 	assert.Equal(t, "business", outs["back_source"])
-	assert.Equal(t, "还是不行，高频报错", outs["feedback"])
 	st := outs["diagnosis_state"].(*diagstate.DiagnosisState)
-	assert.Equal(t, diagstate.ConfirmUnresolvedSupplement, st.ConfirmAnswer)
+	// 31.8 决议 14：判定迁私有态；补充文本并入共享 Extras（kbsearch 退回重入
+	// / agent 增量 query 消费）——不新增 outputs 字段（feedback 已删，31.6）
+	cst := readConfirmStateForTest(t, resume)
+	assert.Equal(t, diagstate.ConfirmUnresolvedSupplement, cst.Answer)
+	assert.Contains(t, st.Features.Extras, "还是不行，高频报错")
+	// 用户原话入 History（user/confirm——agent 增量 query 载体）
+	last := st.History[len(st.History)-1]
+	assert.Equal(t, "user", last.Role)
+	assert.Equal(t, "confirm", last.Stage)
+	assert.Equal(t, "还是不行，高频报错", last.Text)
+}
+
+// readConfirmStateForTest 读 confirm 私有 comp state（先 CommitCmp，同 kbsearch 助手）
+func readConfirmStateForTest(t *testing.T, sess *session.NodeSessionFacade) *confirmState {
+	t.Helper()
+	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
+		ws.CommitCmp()
+	}
+	v, err := sess.GetState(state.StringKey(confirmStateKey))
+	if err != nil || v == nil {
+		t.Fatalf("confirm state 缺失: %v %v", v, err)
+	}
+	if m, ok := v.(map[string]any); ok {
+		return fromConfirmMap(m)
+	}
+	t.Fatalf("confirm state 形态不符: %T", v)
+	return nil
 }
 
 // newClassifyStubServer 分类端点桩（httptest；规则 3.3 允许的外部 HTTP 边界）

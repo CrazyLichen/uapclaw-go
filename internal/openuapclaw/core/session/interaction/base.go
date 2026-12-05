@@ -103,6 +103,7 @@ func (b *BaseInteraction) initInteractiveInputs() {
 					Str("action", "init_interactive_inputs").
 					Msg("failed to update interactive inputs to session state")
 			}
+			commitInteractionState(st)
 			b.latestInteractiveInput = b.interactiveInputs[len(b.interactiveInputs)-1]
 		}
 		return
@@ -124,6 +125,7 @@ func (b *BaseInteraction) initInteractiveInputs() {
 				Str("action", "init_interactive_inputs").
 				Msg("failed to write back interactive inputs to session state")
 		}
+		commitInteractionState(st)
 		b.latestInteractiveInput = b.interactiveInputs[len(b.interactiveInputs)-1]
 	}
 }
@@ -141,6 +143,53 @@ func (b *BaseInteraction) getNextInteractiveInput() any {
 		return res
 	}
 	return nil
+}
+
+// consumeNextInteractiveInput 取下一个输入并按「读后清」纪律把剩余队列落盘。
+// 背景（DEFECT-31.5b-1 信箱断裂同链修复）：getNextInteractiveInput 只推进内存
+// idx——initInteractiveInputs 每次构造都会把 state 持久化队列与 defaultInput
+// 合并，已消费输入在下一次 interaction 构造时重新入队（节点单次执行内多次
+// interact 场景同一答案被无限重消费并反复并入业务状态，Extras 写放大千倍→
+// DeepCopy/Serialize 平方级爆炸挂死）。回写剩余队列使消费落盘，多输入队列
+// 语义保持（未消费项仍在队列中等待后续 interact 取用）。
+func (b *BaseInteraction) consumeNextInteractiveInput() any {
+	res := b.getNextInteractiveInput()
+	if res == nil {
+		return nil
+	}
+	b.persistRemainingInputs()
+	return res
+}
+
+// persistRemainingInputs 把未消费的剩余队列写回 session state（空队列清空该键）。
+func (b *BaseInteraction) persistRemainingInputs() {
+	st := b.session.State()
+	if st == nil {
+		return
+	}
+	var remaining any
+	if b.interactiveInputs != nil && b.idx < len(b.interactiveInputs) {
+		remaining = append([]any{}, b.interactiveInputs[b.idx:]...)
+	}
+	if err := st.Update(map[string]any{InteractiveInputKey: remaining}); err != nil {
+		logger.Error(logComponent).
+			Err(err).
+			Str("action", "persist_remaining_inputs").
+			Msg("failed to persist remaining interactive inputs")
+	}
+	commitInteractionState(st)
+}
+
+// commitInteractionStateLike comp state 写直落本体（语义对齐 Python update）。
+// Python state().update() 直写本体立即生效；Go WorkflowCommitState.Update 仅入
+// 暂存缓冲（InMemoryCommitState.updates），不 Commit 则本体不可见——注入直写
+// 本体后（checkpointer 节点域 CommitCmp），消费清理若只写缓冲，残留队列会被
+// 下一轮 init 读回（写放大复现）。四域全量提交与挂起前 commitCMP 同时点语义
+// 一致（mid-execution 提前合并的是同一批数据）。
+func commitInteractionState(st state.SessionState) {
+	if ws, ok := st.(state.WorkflowState); ok {
+		ws.Commit()
+	}
 }
 
 // writeInteractionOutput 写入交互输出到流。

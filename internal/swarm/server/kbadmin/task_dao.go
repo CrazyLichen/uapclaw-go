@@ -45,5 +45,12 @@ func (d *TaskDAO) ListByStatus(status string) ([]KBTask, error) {
 	return list, err
 }
 
+// ListByDoc 按文档列任务行（31.5c 反馈⑥：删除文档前取消在途解析任务）
+func (d *TaskDAO) ListByDoc(docID string) ([]KBTask, error) {
+	var list []KBTask
+	err := d.db.Where("doc_id = ?", docID).Order("created_at DESC").Find(&list).Error
+	return list, err
+}
+
 // Update 更新任务
 func (d *TaskDAO) Update(task *KBTask) error { return d.db.Save(task).Error }

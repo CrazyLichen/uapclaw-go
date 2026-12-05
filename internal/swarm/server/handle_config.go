@@ -9,6 +9,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/crypto"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
 	rt "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
 
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
@@ -104,6 +105,49 @@ func (s *AgentServer) handleAgentReloadConfig(ctx context.Context, request *sche
 				"error": err.Error(),
 			}),
 		), nil
+	}
+
+	// Python: agent_ws_server.py:12936-12956 reload 成功后停掉所有暂停中的团队
+	// runtime：暂停 runtime 里固化着旧配置的实例（模型客户端/团队 spec 构建期绑定），
+	// 放任恢复会用已失效的模型继续跑；停掉后下次交互按最新配置重建，票据保留。
+	// 清理失败只告警，不拒绝 reload（Python except Exception 同款）。
+	agentReloadScopes := map[string]struct{}{
+		"model": {}, "multimodal": {}, "search": {}, "team": {},
+		"permissions": {}, "agent_runtime": {},
+	}
+	shouldReloadAgents := len(opts.ReloadScopes) == 0
+	for _, scope := range opts.ReloadScopes {
+		if _, ok := agentReloadScopes[scope]; ok {
+			shouldReloadAgents = true
+			break
+		}
+	}
+	if shouldReloadAgents {
+		if stopped := team.StopAllPausedTeamSessionRuntimesAcrossManagers(ctx, "agent.reload_config: "); stopped > 0 {
+			logger.Info(logComponentAgentServer).Int("stopped", stopped).
+				Strs("reload_scopes", opts.ReloadScopes).
+				Msg("stopped paused team runtimes after agent.reload_config")
+		}
+	}
+
+	// Python: agent_ws_server.py:12958-12985 proactive 引擎热重载 + 重建推荐 agent。
+	// proagent 构建期固化模型实例且不在主 agent 链路里，主 agent 热更新它不跟着走；
+	// 不重建会继续用旧模型（可能已失效/欠费）。重建 = 丢旧引用，下次 tick 惰性重build，
+	// 进行中的 tick 保留自己的 agent 直到结束（proactive_engine.py:268 语义）。
+	shouldReloadProactive := len(opts.ReloadScopes) == 0
+	for _, scope := range opts.ReloadScopes {
+		if scope == "model" || scope == "proactive" || scope == "agent_runtime" {
+			shouldReloadProactive = true
+			break
+		}
+	}
+	if s.proactiveEngine != nil && shouldReloadProactive {
+		s.proactiveEngine.ReloadConfig(readProactiveRecommendationConfig(s.config))
+		if builder := s.proactiveEngine.ProactiveAgentBuilder(); builder != nil {
+			s.proactiveEngine.RebuildProactiveAgent(builder)
+		} else {
+			logger.Warn(logComponentAgentServer).Msg("proactive agent rebuild failed: nil builder")
+		}
 	}
 
 	return schema.NewAgentResponse(request.RequestID, request.ChannelID,

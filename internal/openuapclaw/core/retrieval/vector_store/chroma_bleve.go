@@ -19,6 +19,8 @@ package vector_store
 
 import (
 	"context"
+	"encoding/json"
+	chromav2 "github.com/amikos-tech/chroma-go/pkg/api/v2"
 	"fmt"
 	"os"
 	"sync"
@@ -270,15 +272,62 @@ func (s *ChromaBleveStore) SparseSearch(ctx context.Context, queryText string, t
 			Msg("bleve keyword search failed")
 		return nil, nil
 	}
+	// 31.8 真链实证修复：bleve 半边只存 content（spec §10），原始 chunk metadata
+	//（doc_id/chunk_id/triple 等）必须按 hit.ID 回查 chroma 补全——sparse-only
+	// 命中时 metadata 缺失会断聚合/沉淀引用链（echo 固定向量下向量腿恒中被掩盖）。
+	metaByID := s.hydrateMetadataByID(ctx, res.Hits)
 	results := make([]common.SearchResult, 0, len(res.Hits))
 	for _, hit := range res.Hits {
 		results = append(results, common.SearchResult{
-			ID:    hit.ID,
-			Text:  bleveStoredText(hit),
-			Score: hit.Score,
+			ID:       hit.ID,
+			Text:     bleveStoredText(hit),
+			Score:    hit.Score,
+			Metadata: metaByID[hit.ID],
 		})
 	}
 	return results, nil
+}
+
+// hydrateMetadataByID 按 bleve 命中 id 批量回查 chroma metadata（单次 Get；
+// 失败 Warn 软降级返回空 map——不阻断检索，对齐 sqlite hydrateResults 容错）。
+func (s *ChromaBleveStore) hydrateMetadataByID(ctx context.Context,
+	hits []*search.DocumentMatch) map[string]map[string]any {
+	out := make(map[string]map[string]any, len(hits))
+	if len(hits) == 0 {
+		return out
+	}
+	collection, err := s.inner.getCollection(ctx)
+	if err != nil {
+		logger.Warn(logComponent).
+			Str("method", "SparseSearch").
+			Str("provider", "chroma_bleve").
+			Err(err).Msg("bleve hydrate: chroma collection get failed")
+		return out
+	}
+	ids := make([]chromav2.DocumentID, 0, len(hits))
+	for _, hit := range hits {
+		ids = append(ids, chromav2.DocumentID(hit.ID))
+	}
+	gr, err := collection.Get(ctx, chromav2.WithIDsGet(ids...),
+		chromav2.WithIncludeGet(chromav2.IncludeMetadatas))
+	if err != nil {
+		logger.Warn(logComponent).
+			Str("method", "SparseSearch").
+			Str("provider", "chroma_bleve").
+			Err(err).Msg("bleve hydrate: chroma get failed")
+		return out
+	}
+	for i, id := range gr.GetIDs() {
+		var m map[string]any
+		if metas := gr.GetMetadatas(); i < len(metas) && metas[i] != nil {
+			// DocumentMetadata 无键迭代 API——经 MarshalJSON 往返还原键值
+			if b, jerr := json.Marshal(metas[i]); jerr == nil {
+				_ = json.Unmarshal(b, &m)
+			}
+		}
+		out[string(id)] = m
+	}
+	return out
 }
 
 // HybridSearch 混合搜索：chroma 向量 + Bleve 稀疏 → RRF 融合（sqlite 同款）
@@ -305,6 +354,15 @@ func (s *ChromaBleveStore) HybridSearch(ctx context.Context, queryText string, q
 	sparseResults, err := s.SparseSearch(ctx, queryText, topK, filters)
 	if err != nil {
 		sparseResults = nil // 稀疏半边失败降级为纯向量（对齐 sqlite 容错）
+	} else if so.SparseLegScoreThreshold != nil {
+		// 31.5i：关键词腿融合前阈值过滤（WeKnora keywords min_score 对齐）
+		filtered := make([]common.SearchResult, 0, len(sparseResults))
+		for _, r := range sparseResults {
+			if r.Score >= *so.SparseLegScoreThreshold {
+				filtered = append(filtered, r)
+			}
+		}
+		sparseResults = filtered
 	}
 	toRetrieval := func(in []common.SearchResult) []common.RetrievalResult {
 		out := make([]common.RetrievalResult, 0, len(in))
@@ -323,7 +381,8 @@ func (s *ChromaBleveStore) HybridSearch(ctx context.Context, queryText string, q
 	for _, r := range fused {
 		results = append(results, common.SearchResult{Text: r.Text, Score: r.Score, Metadata: r.Metadata})
 	}
-	return results, nil
+	// 31.5d：双路标注（命中来源 + 各腿原始分；chroma 融合不回填 ID，键走文本哈希兜底）
+	return annotateHybridLegs(results, vectorResults, sparseResults), nil
 }
 
 // TableExists 检查集合是否存在（透传 chroma）

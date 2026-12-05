@@ -41,13 +41,14 @@ import (
 // KBChunkMgmtSuite 30.6a gateway 侧真实 WS 全链（分块管理面）。
 type KBChunkMgmtSuite struct {
 	isuite.BaseIntegrationSuite
-	embedURL   string
-	rerankURL  string
-	rerankHits int
-	wsPort     int
-	dataDir    string
-	origWd     string
-	envBackup  [][3]string
+	embedURL       string
+	rerankURL      string
+	rerankHits     int
+	rerankTextLens []int
+	wsPort         int
+	dataDir        string
+	origWd         string
+	envBackup      [][3]string
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -86,6 +87,11 @@ func (s *KBChunkMgmtSuite) SetupSuite() {
 			Documents []string `json:"documents"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		lens := make([]int, len(req.Documents))
+		for i, d := range req.Documents {
+			lens[i] = len([]rune(d))
+		}
+		s.rerankTextLens = lens
 		results := make([]map[string]any, len(req.Documents))
 		for i := range req.Documents {
 			results[i] = map[string]any{"index": float64(i), "relevance_score": 1.0 - float64(i)*0.1}

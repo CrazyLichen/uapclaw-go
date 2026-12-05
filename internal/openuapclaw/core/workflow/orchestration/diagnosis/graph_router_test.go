@@ -56,7 +56,7 @@ func TestRouter_表驱动分发(t *testing.T) {
 	}{
 		{kbsearch.ActionOutConfirm, []string{NodeConfirm}}, // 31.7 接回：confirm 真节点
 		{kbsearch.ActionOutUpgradeBusiness, []string{"kbsearch_business"}},
-		{kbsearch.ActionOutAgent, []string{"settle"}},
+		{kbsearch.ActionOutAgent, []string{NodeAgent}}, // 31.6 接回：agent 真节点
 		{"bogus", []string{"settle"}},
 	}
 	for _, tc := range cases {
@@ -66,7 +66,8 @@ func TestRouter_表驱动分发(t *testing.T) {
 			w.SetStartComp(NodeKBSearchHistory, &actionComposable{exec: &actionComp{outs: map[string]any{
 				"action": tc.action,
 			}}}, nil, nil, nil)
-			// 缺位出口落点：settle 终组件占位（flow.End no-op）
+			// 缺位出口落点：settle 终组件占位（flow.End no-op；31.6 起 agent
+			// 已接回，agent 表项落点=NodeAgent——测试图注册占位节点可达性）
 			endCfg, err := flow.NewEndConfig("completed")
 			require.NoError(t, err)
 			endComp, err := flow.NewEnd(endCfg)
@@ -75,6 +76,7 @@ func TestRouter_表驱动分发(t *testing.T) {
 			// upgrade_business / confirm 目标节点注册（路由可达性；31.7 confirm 接回）
 			w.AddWorkflowComp(NodeKBSearchBusiness, &actionComposable{exec: &actionComp{outs: map[string]any{}}}, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 			w.AddWorkflowComp(NodeConfirm, &actionComposable{exec: &actionComp{outs: map[string]any{}}}, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+			w.AddWorkflowComp(NodeAgent, &actionComposable{exec: &actionComp{outs: map[string]any{}}}, nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
 			w.AddConditionalConnection(NodeKBSearchHistory, r)
 			sess := session.NewSession(session.WithEnvs(map[string]any{}))
 			_, err = w.Invoke(context.Background(), map[string]any{}, sess, nil, nil)

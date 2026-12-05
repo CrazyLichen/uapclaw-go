@@ -43,18 +43,14 @@ test('searchKnowledgeList 按 name/description 不区分大小写过滤', () => 
   assert.equal(searchKnowledgeList(FIXTURES, '  ').length, 3, '空白搜索词返回全量');
 });
 
-test('buildKBConfigJSON 组装 config_json（第②③步配置 → KBConfig 契约）', () => {
+test('buildKBConfigJSON 组装 config_json（31.5m：创建只写 embedding）', () => {
   const json = buildKBConfigJSON({
     embedding: { provider: 'openai', model_name: 'bge-large', base_url: 'http://e', api_key: 'k' },
-    chunker: { type: 'char', chunk_size: 500, chunk_overlap: 50 },
-    retrieval: { top_k: 5, score_threshold: 0.3, index_type: 'vector', use_generated_questions: true },
-    enhance: { model: 'glm-4.5-flash', question_count: 3, enabled: true },
   });
   const parsed = JSON.parse(json);
-  assert.equal(parsed.chunker.chunk_size, 500);
-  assert.equal(parsed.retrieval.top_k, 5);
   assert.equal(parsed.embedding.model_name, 'bge-large');
-  assert.equal(parsed.enhance.enabled, true);
+  assert.equal(parsed.retrieval, undefined, '检索参数随文档级下发，创建 config 不携带');
+  assert.equal(parsed.enhance, undefined, '增强随文档级下发，创建 config 不携带');
 });
 
 test('validateWizardStep 三步校验', () => {
@@ -62,6 +58,6 @@ test('validateWizardStep 三步校验', () => {
   assert.deepEqual(validateWizardStep(1, { name: 'X', kb_type: '' }), ['kb_type_required']);
   assert.deepEqual(validateWizardStep(2, { chunker: { chunk_size: 0, chunk_overlap: 0 } }), ['chunk_size_positive']);
   assert.deepEqual(validateWizardStep(2, { chunker: { chunk_size: 500, chunk_overlap: 600 } }), ['overlap_le_size']);
+  // 31.5m：step3 校验保留（检索分区已摘除，向后兼容）
   assert.deepEqual(validateWizardStep(3, { retrieval: { top_k: 0 } }), ['top_k_positive']);
-  assert.deepEqual(validateWizardStep(3, { retrieval: { top_k: 5 } }), []);
 });

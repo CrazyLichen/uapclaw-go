@@ -38,17 +38,39 @@ func (d *ChunkDAO) GetMeta(id string) (*KBChunkMeta, error) {
 	return &m, nil
 }
 
+// ListByIDs 批量按 ID 查询分块元数据（31.5r 对齐 WeKnora
+// listChunksByIDWithShared——检索命中富化/父块回捞共用；缺失 ID 不报错，
+// 返回命中行）
+func (d *ChunkDAO) ListByIDs(ids []string) (map[string]*KBChunkMeta, error) {
+	if len(ids) == 0 {
+		return map[string]*KBChunkMeta{}, nil
+	}
+	var list []KBChunkMeta
+	if err := d.db.Where("id IN ?", ids).Find(&list).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]*KBChunkMeta, len(list))
+	for i := range list {
+		out[list[i].ID] = &list[i]
+	}
+	return out, nil
+}
+
 // ListByKB 按 KB 全量列出分块（30.6c generateProfile 采样数据源）
 func (d *ChunkDAO) ListByKB(kbID string) ([]KBChunkMeta, error) {
 	var list []KBChunkMeta
-	err := d.db.Where("kb_id = ?", kbID).Find(&list).Error
+	// 31.5j：按文档内序号排序（chunk UUID 主键序=随机，现场乱序根因）
+	err := d.db.Where("kb_id = ?", kbID).
+		Order("chunk_index ASC, rowid ASC").Find(&list).Error
 	return list, err
 }
 
 // ListByDoc 按文档列出分块
 func (d *ChunkDAO) ListByDoc(docID string) ([]KBChunkMeta, error) {
 	var list []KBChunkMeta
-	err := d.db.Where("doc_id = ?", docID).Find(&list).Error
+	// 31.5j：文档内序号排序（同 ListByKB）
+	err := d.db.Where("doc_id = ?", docID).
+		Order("chunk_index ASC, rowid ASC").Find(&list).Error
 	return list, err
 }
 
@@ -102,7 +124,7 @@ func (d *ChunkDAO) ListByDocPaged(kbID, docID string, offset, limit int) ([]KBCh
 		return nil, 0, err
 	}
 	var list []KBChunkMeta
-	if err := q.Order("id").Offset(offset).Limit(limit).Find(&list).Error; err != nil {
+	if err := q.Order("chunk_index ASC, rowid ASC").Offset(offset).Limit(limit).Find(&list).Error; err != nil {
 		return nil, 0, err
 	}
 	return list, total, nil

@@ -6,7 +6,6 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sessionstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
@@ -46,6 +45,15 @@ type DiagnosisRunner struct {
 type WorkflowInvoker interface {
 	Invoke(ctx context.Context, inputs any, sess interfaces.SessionFacade,
 		modelContext any, kwargs map[string]any) (any, error)
+}
+
+// WorkflowStreamInvoker 流式图执行缝（31.6 用户拍板：wf.Stream 复用 session
+// stream 通道逐帧实时外发，内部节点控制发什么）。真实链 *workflow.Workflow
+// 实现此接口；测试 fake 只实现 Invoke 时回退批式路径。
+type WorkflowStreamInvoker interface {
+	WorkflowInvoker
+	Stream(ctx context.Context, inputs any, sess interfaces.SessionFacade,
+		modelContext any, streamModes []stream.StreamMode, kwargs map[string]any) (<-chan any, error)
 }
 
 // EventSink runner 下行发送缝（依赖倒置：runtime 不得 import server；
@@ -91,8 +99,9 @@ func (r *DiagnosisRunner) SessionFor(sessionID string) interfaces.SessionFacade 
 }
 
 // ConsumeWorkflowOutput 消费一轮 Invoke 产出的 chunk 流（协议适配主入口）：
-// 节点提交帧 → 一条完整 chat.final；__interaction__ 帧 → 通用转换链按类型映射；
-// delta/中间帧一律吞掉（每段恰好一条 final）。
+// 31.6 全协议映射（ParseStreamChunk 同款：delta/answer/tool/reasoning 透传，
+// answer→chat.final）；__interaction__ 帧 → 通用转换链按类型映射；段边界 =
+// 节点发帧契约（每节点恰好一条 answer/提交帧）。
 func (r *DiagnosisRunner) ConsumeWorkflowOutput(out *workflowbase.WorkflowOutput) []emittedEvent {
 	// 双形态：INPUT_REQUIRED → []stream.Schema（挂起帧流）；COMPLETED →
 	// workflowGetOutputs(endCompID) map（终组件 outputs 平铺——非流式 Invoke
@@ -152,6 +161,26 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID,
 		Description: diagStrOf(params["query"]),
 		ProblemID:   diagStrOf(params["problem_id"]),
 	}
+	// 31.6：附件引用透传（chat.send 引用落盘记录 path——media.persist/
+	// document.persist 先落盘，spec 主 spec 决议 19；AgentNode 按 path 读原文）
+	for _, item := range diagSliceOf(params["attachments"]) {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		pa := diagstate.ProblemAttachment{
+			Kind:     diagStrOf(m["kind"]),
+			Filename: diagStrOf(m["filename"]),
+			Path:     diagStrOf(m["path"]),
+			MimeType: diagStrOf(m["mime_type"]),
+		}
+		if sz, ok := m["size_bytes"].(float64); ok {
+			pa.SizeBytes = int64(sz)
+		}
+		if pa.Path != "" {
+			in.Attachments = append(in.Attachments, pa)
+		}
+	}
 	if err := in.Validate(); err != nil {
 		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", err.Error())
 	}
@@ -159,9 +188,14 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID,
 	if err != nil {
 		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断工作流装配失败："+err.Error())
 	}
-	outAny, err := wf.Invoke(ctx, map[string]any{
+	inputs := map[string]any{
 		"title": in.Title, "description": in.Description,
-	}, sess, nil, nil)
+		"attachments": in.Attachments,
+	}
+	if r.streamInvokeAvailable(wf) {
+		return r.streamAndPersist(ctx, requestID, channelID, sessionID, sess, wf, inputs)
+	}
+	outAny, err := wf.Invoke(ctx, inputs, sess, nil, nil)
 	if err != nil {
 		logger.Error(logComponentRunner).Err(err).
 			Str("request_id", requestID).
@@ -182,6 +216,9 @@ func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID
 	wf, err := r.assemble()
 	if err != nil {
 		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断工作流装配失败："+err.Error())
+	}
+	if r.streamInvokeAvailable(wf) {
+		return r.streamAndPersist(ctx, requestID, channelID, sessionID, sess, wf, ii)
 	}
 	outAny, err := wf.Invoke(ctx, ii, sess, nil, nil)
 	if err != nil {
@@ -253,6 +290,82 @@ func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 }
 
 // consumeAndPersist 翻译下行 + 挂起态落 session state（终态清 pending）。
+// streamInvokeAvailable 真实链判定（*workflow.Workflow 实现 Stream——测试
+// fake 只实现 Invoke 时回退批式路径）。
+func (r *DiagnosisRunner) streamInvokeAvailable(wf WorkflowInvoker) bool {
+	_, ok := wf.(WorkflowStreamInvoker)
+	return ok
+}
+
+// streamAndPersist 流式消费：wf.Stream 逐帧实时翻译下行（31.6 用户拍板——
+// 复用 session stream 通道，帧序与实时性由内部节点控制），挂起/终态按帧面判定：
+//   - confirm 交互帧（含被拦截帧）→ pending 保存（寻址锚点）
+//   - workflow_final 帧 → 终态 Clear
+//   - channel 关闭且无 workflow_final → 挂起（图中断——交互帧即挂起证据）
+func (r *DiagnosisRunner) streamAndPersist(ctx context.Context, requestID, channelID, sessionID string,
+	sess interfaces.SessionFacade, wf WorkflowInvoker, inputs any) error {
+	streamer := wf.(WorkflowStreamInvoker)
+	frameCh, err := streamer.Stream(ctx, inputs, sess, nil, nil, nil)
+	if err != nil {
+		logger.Error(logComponentRunner).Err(err).
+			Str("request_id", requestID).
+			Msg("diagnosis stream invoke failed")
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断执行失败："+err.Error())
+	}
+	var pending *diagstate.DiagnosisPendingState
+	completed := false
+	for chunk := range frameCh {
+		os, ok := chunk.(stream.OutputSchema)
+		if !ok {
+			continue // trace 等非信封帧：跳过
+		}
+		// workflow_final = 终态补帧（end comp outputs）
+		if os.Type == "workflow_final" {
+			completed = true
+			continue
+		}
+		// 原始交互帧（含工单拦截的 confirm 卡）→ pending 提取（不发事件）
+		if os.Type == interaction.InteractionType {
+			if p := r.pendingFromInteractionFrame(os); p != nil {
+				pending = p
+			}
+		}
+		// 逐帧实时翻译下行（复用既有纯函数——单帧表驱动）
+		for _, ev := range consumeWorkflowChunkStream([]any{os}) {
+			// 非拦截卡（intent/kbsearch/guidance）→ pending 提取（ask_user
+			// 事件即挂起证据——extractPending 流式形态）
+			if ev.EventType == "chat.ask_user_question" && pending == nil {
+				pending = &diagstate.DiagnosisPendingState{
+					InteractionPayload: ev.Payload,
+					ComponentID:        diagStrOf(ev.Payload["request_id"]),
+					InteractionType:    ev.EventType,
+				}
+			}
+			r.emit(requestID, channelID, sessionID, ev)
+		}
+	}
+	if pending != nil && !completed {
+		r.saveDiagnosisPending(sess, pending)
+		return nil
+	}
+	// 终态（workflow_final 补帧）：挂起态清除
+	r.clearDiagnosisPending(sess)
+	return nil
+}
+
+// pendingFromInteractionFrame 原始交互帧 → pending（extractPending 的流式形态）。
+func (r *DiagnosisRunner) pendingFromInteractionFrame(os stream.OutputSchema) *diagstate.DiagnosisPendingState {
+	pm := serverutils.PayloadToMap(os.Payload)
+	if vm, ok := pm["value"].(map[string]any); ok && vm["component"] == confirm.ComponentMarker {
+		return &diagstate.DiagnosisPendingState{
+			InteractionPayload: vm,
+			ComponentID:        diagStrOf(pm["id"]),
+			InteractionType:    "chat.ask_user_question",
+		}
+	}
+	return nil
+}
+
 func (r *DiagnosisRunner) consumeAndPersist(ctx context.Context, requestID, channelID, sessionID string,
 	sess interfaces.SessionFacade, outAny any) error {
 	out, ok := outAny.(*workflowbase.WorkflowOutput)
@@ -322,6 +435,13 @@ func (r *DiagnosisRunner) emit(requestID, channelID, sessionID string, ev emitte
 }
 
 // diagStrOf any → string 安全提取（agent_manager_rsi.go 既有 strOf，此处独立命名）。
+func diagSliceOf(v any) []any {
+	if slice, ok := v.([]any); ok {
+		return slice
+	}
+	return nil
+}
+
 func diagStrOf(v any) string {
 	s, _ := v.(string)
 	return s
@@ -336,37 +456,26 @@ func schemaSliceToAny(chunks []stream.Schema) []any {
 	return out
 }
 
-// mapNodeCommitChunk 节点提交块 → chat.final（EndNodeStream 完整帧，
-// Payload{"response": 整段文本}；无前置 delta——spec §2.4 v3：每段恰好一条 final）。
-func mapNodeCommitChunk(frame stream.OutputSchema) *emittedEvent {
-	payload, ok := frame.Payload.(map[string]any)
-	if !ok {
-		return nil
-	}
-	text, _ := payload["response"].(string)
-	if text == "" {
-		return nil
-	}
-	return &emittedEvent{
-		EventType: "chat.final",
-		Payload:   map[string]any{"event_type": "chat.final", "content": text},
-	}
-}
-
-// consumeWorkflowChunkStream chunk 流翻译（纯函数，表驱动可测）：
+// consumeWorkflowChunkStream chunk 流翻译（纯函数，表驱动可测）。
+// 31.6 修订（spec 2026-12-05 §5）：全协议映射——复用 ParseStreamChunk 与普通
+// 聊天模式同构（delta/answer→final/tool/reasoning/usage 全透传）；EndNodeStream
+// 节点提交特判删除（ConfirmNode 已改 answer 帧，决议 24 v3 勘误）。段边界
+// = 节点发帧契约（AgentNode 1 条 answer、ConfirmNode 1 条 answer）。
 //
-//	①stream.OutputSchema && Type==EndNodeStream → 节点提交块 → chat.final；
-//	②stream.OutputSchema && Type==__interaction__ → 通用转换链
+//	①stream.OutputSchema && Type==__interaction__ → 通用转换链
 //	  （ConvertInteractionsToAskUserQuestion 既有 adapter 转换，兼容全部交互形态，
 //	  不硬编码 ask_user）→ ask_user 卡；转换链不识别的形态 → chat.error
 //	  （诊断图不该产生的交互，spec §3.1）；
-//	③其余（delta/中间帧/trace）→ 吞掉不外发。
+//	②其余 → ParseStreamChunk 同款映射（hasStreamedContent 跨帧状态：
+//	  本轮已发过 delta 时 answer→final 整段替换）。
 func consumeWorkflowChunkStream(chunks []any) []emittedEvent {
 	events := make([]emittedEvent, 0, len(chunks))
+	usage := &serverutils.UsageAccumulator{}
+	hasStreamedContent := false
 	for _, c := range chunks {
 		os, ok := c.(stream.OutputSchema)
 		if !ok {
-			continue // trace/delta/未知中间帧：吞掉
+			continue // trace/未知中间帧：吞掉
 		}
 		if os.Type == interaction.InteractionType {
 			if ev := mapInteractionChunk(os.Payload); ev != nil {
@@ -374,14 +483,21 @@ func consumeWorkflowChunkStream(chunks []any) []emittedEvent {
 			}
 			continue
 		}
-		if os.Type == constants.EndNodeStream {
-			// 节点提交块（流式 Invoke 形态；非流式见 ConsumeWorkflowOutput map 分支）
-			if ev := mapNodeCommitChunk(os); ev != nil {
-				events = append(events, *ev)
-			}
+		payload := serverutils.ParseStreamChunk(&os, usage, nil, nil, hasStreamedContent)
+		if payload == nil {
+			continue // 空内容/任务完成/未知帧：吞掉
+		}
+		eventType, _ := payload["event_type"].(string)
+		if eventType == "" {
 			continue
 		}
-		// 其余输出帧（中间产物）：诊断模式外部事件面外无 delta，一律吞掉
+		if eventType == "chat.delta" {
+			hasStreamedContent = true
+		}
+		if eventType == "task_completion" {
+			continue
+		}
+		events = append(events, emittedEvent{EventType: eventType, Payload: payload})
 	}
 	return events
 }
@@ -398,7 +514,7 @@ func mapInteractionChunk(payload any) *emittedEvent {
 		}}
 	}
 	// [31.7] 工单模式拦截（spec 31.7 §3）：confirm 卡不推送给工单 UI——
-	// 结论段已由 EndNodeStream 帧先行 chat.final；聊天桥按 payload questions
+	// 结论段已由 answer 帧先行 chat.final（31.6）；聊天桥按 payload questions
 	// 形态零改动渲染（识别键与本标记无关）。
 	if vm, ok := m["value"].(map[string]any); ok && vm["component"] == confirm.ComponentMarker {
 		logger.Info(logComponentRunner).

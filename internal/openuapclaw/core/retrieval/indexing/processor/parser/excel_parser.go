@@ -205,9 +205,17 @@ func rowsToDocuments(rows [][]cellValue, sheetName, baseID string, sheetIndex in
 		for colIdx := 0; colIdx < n; colIdx++ {
 			h := headers[colIdx]
 			v := cellStr(row[colIdx])
-			if includeHeader && h != "" {
-				parts = append(parts, h+": "+v)
-			} else if !includeHeader && v != "" {
+			if includeHeader {
+				// 31.5q：空表头格回落 "Column N" 轴名兜底（对齐 WeKnora 每个非空
+				// cell 都有键——"A: 值" 的轴名语义；空表头不再丢整行）
+				key := h
+				if key == "" {
+					key = fmt.Sprintf("Column %d", colIdx+1)
+				}
+				if v != "" {
+					parts = append(parts, key+": "+v)
+				}
+			} else if v != "" {
 				parts = append(parts, v)
 			}
 		}
@@ -228,40 +236,10 @@ func rowsToDocuments(rows [][]cellValue, sheetName, baseID string, sheetIndex in
 	}
 
 	// 列文档
-	for colIdx, colName := range headers {
-		if colName == "" {
-			colName = fmt.Sprintf("Column %d", colIdx+1)
-		}
-		var values []string
-		for _, row := range dataRows {
-			if colIdx < len(row) {
-				if v := cellStr(row[colIdx]); v != "" {
-					values = append(values, v)
-				}
-			}
-		}
-		var text string
-		if includeHeader {
-			if len(values) > 0 {
-				text = fmt.Sprintf("Column name: %s. Values: %s", colName, strings.Join(values, ", "))
-			} else {
-				text = fmt.Sprintf("Column name: %s. Values: (empty)", colName)
-			}
-		} else {
-			text = strings.Join(values, ", ")
-		}
-		docID := fmt.Sprintf("%s_s%d_c%d", baseID, sheetIndex, colIdx)
-		docs = append(docs, reranker.Document{
-			ID:   docID,
-			Text: text,
-			Metadata: map[string]any{
-				"sheet_name":  sheetName,
-				"column_name": colName,
-				"source_type": "column",
-			},
-		})
-	}
-
+	// 31.5q：列文档删除（对齐 WeKnora ExcelParser——只产行块 "列名: 值"；
+	// 列块在大表上总量 = 行数×列宽 的冗余复制，GPT 级大表实测 11658 行块
+	// 被列块膨胀到 2765 万字，spec §22）。SynthesizeSheetLocator 的 column
+	// 分支与 chunking_wire 谓词保留读取兼容（存量索引）。
 	return docs
 }
 

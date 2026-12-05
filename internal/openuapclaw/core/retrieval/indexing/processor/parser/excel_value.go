@@ -147,9 +147,64 @@ func excelSheetRows(filePath string) ([]excelSheet, error) {
 		if err != nil {
 			return nil, err
 		}
+		// 31.5m 批 2：合并单元格值回填（WeKnora xlsx_merge.py
+		// fill_merged_cells_xlsx 一比一——unmerge 后逐格赋 master 值）
+		applyMergeFill(f, sheet, rows)
 		sheets = append(sheets, excelSheet{name: sheet, rows: rows})
 	}
 	return sheets, nil
+}
+
+// applyMergeFill 合并单元格值回填（WeKnora xlsx_merge.py fill_merged_cells_xlsx
+// :179-233 对齐）：每个合并矩形取 master（左上）值下放到覆盖区每个 cell。
+// 行为对齐：
+//   - openpyxl unmerge_cells 后覆盖格清空再赋 master 值——excelize GetRows 中
+//     覆盖格本就为空值，赋 master 即同款结果
+//   - master 为文本时强制字符串语义（Python cell.data_type="s"，防止 "=1+2"、
+//     "#N/A" 等字面量被二次解释）——Go cellValue 侧经 excelCellValue 已按
+//     字面量还原，master 覆盖后类型随 master
+// 百分比物化（Python _materialize_percentage_cells，env DOCREADER_XLSX_PERCENT_AS_TEXT
+// 默认关）不移植；xlsx_repair.py 三修复为 openpyxl 专属严格性（excelize 宽容）
+// ——spec §17 登记。
+func applyMergeFill(f *excelize.File, sheet string, rows [][]cellValue) {
+	merges, err := f.GetMergeCells(sheet)
+	if err != nil || len(merges) == 0 {
+		return
+	}
+	// 对齐 openpyxl：unmerge 后覆盖格成为真实 cell → max_column 扩到合并矩形
+	// 右下（WeKnora xlsx_merge 同效果）；行宽不足先补 cellNone
+	for _, m := range merges {
+		c2, r2, _ := excelize.CellNameToCoordinates(m.GetEndAxis())
+		for ri := len(rows); ri < r2; ri++ {
+			rows = append(rows, make([]cellValue, 0))
+		}
+		for ri := 1; ri <= r2 && ri-1 < len(rows); ri++ {
+			for len(rows[ri-1]) < c2 {
+				rows[ri-1] = append(rows[ri-1], cellNone{})
+			}
+		}
+	}
+	for _, m := range merges {
+		// master = 矩形左上（StartAxis）；覆盖区逐格赋值（含 master 自身——幂等）
+		c1, r1, _ := excelize.CellNameToCoordinates(m.GetStartAxis())
+		c2, r2, _ := excelize.CellNameToCoordinates(m.GetEndAxis())
+		// master 值取自网格（行 0 基 = r-1）；越界网格（尾部空行裁剪边缘）跳过
+		if r1-1 >= len(rows) || c1-1 >= len(rows[r1-1]) {
+			continue
+		}
+		master := rows[r1-1][c1-1]
+		for ri := r1; ri <= r2; ri++ {
+			if ri-1 >= len(rows) {
+				break
+			}
+			for ci := c1; ci <= c2; ci++ {
+				if ci-1 >= len(rows[ri-1]) {
+					break
+				}
+				rows[ri-1][ci-1] = master
+			}
+		}
+	}
 }
 
 // readSheetRows 读单 sheet 为类型化行（满宽 pad）。

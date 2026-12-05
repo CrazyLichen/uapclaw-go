@@ -54,3 +54,19 @@ func TestResolveRerankEnabled(t *testing.T) {
 		t.Fatal("全空应不启用")
 	}
 }
+
+// TestResolvedRetrievalDefaults_代码默认（31.5m：KB 级检索配置摘除——默认值
+// 内化为代码常量；旧 config_json 残留 retrieval 键由 unmarshal 容错忽略）。
+func TestResolvedRetrievalDefaults_代码默认(t *testing.T) {
+	d := resolvedRetrievalDefaults()
+	if d.TopK != 30 || d.KeywordThreshold != 0.3 || d.RerankThreshold != 0.3 ||
+		d.IndexType != "hybrid" || !d.UseGeneratedQuestions {
+		t.Fatalf("检索代码默认不符: %+v", d)
+	}
+	// 旧 config_json 含 retrieval/enhance 段可正常加载（忽略残留键）
+	cfg := ParseKBConfig(`{"retrieval":{"vector_threshold":0.5,"score_threshold":0.4,"top_k":9},` +
+		`"enhance":{"enabled":true,"question_count":7}}`)
+	if cfg.Chunker.ChunkSize != defaultChunkerChunkSize || cfg.Rerank != (RerankConfig{}) {
+		t.Fatalf("残留键应被忽略且默认配置不变: %+v", cfg)
+	}
+}

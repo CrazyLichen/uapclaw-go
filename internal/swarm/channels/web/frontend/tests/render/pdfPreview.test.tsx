@@ -12,6 +12,13 @@ vi.mock('pdfjs-dist', () => {
   const page = {
     getViewport: () => viewport,
     render: () => ({ promise: Promise.resolve() }),
+    // 31.5f：resolvePdfSource 文本级裁决消费文字层（bbox block 级路径不触达）
+    getTextContent: async () => ({
+      items: [
+        { str: 'Alpha Beta', transform: [1, 0, 0, 12, 72, 90], width: 120, height: 12 },
+        { str: 'Gamma', transform: [1, 0, 0, 12, 72, 110], width: 60, height: 12 },
+      ],
+    }),
   };
   const doc = { numPages: 2, getPage: async () => page };
   return {
@@ -47,7 +54,7 @@ describe('computeHighlights 纯函数', () => {
 
 describe('PdfPreview 渲染（pdfjs mock）', () => {
   const locators = [
-    { type: 'pdf', page_no: 1, line_bboxes: [[72, 72, 300, 90]] },
+    { type: 'text', page_no: 1, line_bboxes: [[72, 72, 300, 90]], quote: 'Alpha Beta' },
   ];
 
   it('页码指示渲染 + 关闭回调；加载成功后画高亮矩形', async () => {

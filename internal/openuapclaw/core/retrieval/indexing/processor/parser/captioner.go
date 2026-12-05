@@ -30,17 +30,38 @@ type ImageCaptioner struct {
 
 const (
 	// imageCaptionPrompt 图片描述生成提示词。
-	// Python: captioner.py IMAGE_CAPTION_PROMPT（逐字复制，禁止翻译改写——
-	// 记忆 feedback_prompt_verbatim_copy 既定规则）。
-	imageCaptionPrompt = "You are an assistant specialized in document and image analysis. " +
-		"Your task is to provide a detailed, qualitative description of the provided image " +
-		"so that it can be embedded and used for semantic retrieval. " +
-		"Describe all visible content including text, figures, charts, tables, diagrams, and layout. " +
-		"Focus on what the image conveys and means, not just what it literally depicts. " +
-		"Do not include any preamble — output only the description."
+	// 31.5h 用户拍板：抛弃 Python openjiuwen 逐字 prompt，改用 WeKnora 语义版。
+	// 来源：WeKnora 无固定摄取提示词（图片描述 per-deployment tunable，前端
+	// ImagePipelineSettings 可调）——本 prompt 合成自其源码两处语义：
+	// internal/agent/tool_images.go 的 image-first 描述目标 + 尾句逐字取自
+	// toolImageDescriptionCaution（fallible observation 纪律）。
+	// 出处登记 docs/superpowers/specs/2026-12-09-domain30-30.3-source-locators-design.md §11。
+	imageCaptionPrompt = "You are a document image analysis assistant for a knowledge base. " +
+		"Describe the provided image so that the description can be embedded into the document text " +
+		"and used for semantic retrieval. " +
+		"Cover all visible content: text, figures, charts, tables, diagrams and layout; " +
+		"state what the image conveys and means, not merely what it depicts. " +
+		"These are fallible observations, not a verbatim source: for chart or table values, " +
+		"report only numbers explicitly paired with their category, series and unit, " +
+		"and state uncertainty rather than guessing. " +
+		"Do not include any preamble -- output only the description."
 
-	// savedImageDir 归档图片目录（相对路径，字面对齐 Python SAVED_IMAGE_DIR = "images"）。
-	savedImageDir = "images"
+	// imageOCRPrompt 扫描页文字提取提示词（31.5k WeKnora 语义：渲染图片交
+	// Go App VLM 提取文字——"最终文字识别仍由 Go App 的 VLM 完成"，docreader
+	// README；RapidOCR 仅几何预处理默认关，不引入）。合成来源同 imageCaptionPrompt
+	// 先例，spec §14 登记。
+	imageOCRPrompt = "You are a document text extraction assistant. " +
+		"Extract ALL visible text from this document page image, " +
+		"preserving the natural reading order (top-to-bottom, left-to-right). " +
+		"Keep the text verbatim: do not summarize, translate, add commentary, " +
+		"or infer content that is not visible. " +
+		"Preserve list numbering and table cell separators with | where a table is visible. " +
+		"Do not include any preamble -- output only the extracted text."
+
+	// imageSubDir 归档图片子目录名（31.5l：固定挂源文件同级的 images/ 子目录
+	// ——kb_uploads/{文档目录}/images/，随文档删除整目录回收；原 savedImageDir
+	// 相对 CWD 的随机落点废止）
+	imageSubDir = "images"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -63,25 +84,32 @@ func NewImageCaptioner(llmClient *llm.Model) *ImageCaptioner {
 	return c
 }
 
-// CpImage 复制图片到 savedImageDir 目录并返回目标路径。
+// CpImage 复制图片到源文件同级 images/ 子目录并返回目标路径（31.5l 归档迁移
+// ——kb_uploads/{文档目录}/images/；Python cp_image 的 savedImageDir 全局常量
+// 废止，Go 无默认参数惯例下显式传源路径推导 baseDir）。
 // 分支（逐条对齐 Python cp_image）：
 //  1. 源不存在 → 返回 error（对齐 raise FileNotFoundError）
 //  2. 目标目录创建失败 → 返回 error（对齐 makedirs 异常传播）
 //  3. 源与目标同一路径 → 跳过复制直接返回目标
 //  4. 复制失败 → Warn 日志 + 返回原路径 + nil（软失败，对齐 Python fallback）
 //
-// Python: captioner.py ImageCaptioner.cp_image（static method；Go 无默认参数，
-// targetDir 定死 savedImageDir 常量——全 codebase 无非默认调用，spec 决策 5）
+// Python: captioner.py ImageCaptioner.cp_image（static method）
 func CpImage(imageLoc string) (string, error) {
+	return CpImageInto(filepath.Dir(imageLoc), imageLoc)
+}
+
+// CpImageInto 复制图片到 baseDir/images/（31.5l 归档迁移核心实现）。
+func CpImageInto(baseDir, imageLoc string) (string, error) {
 	if _, err := os.Stat(imageLoc); err != nil {
 		return "", err
 	}
 
-	if err := os.MkdirAll(savedImageDir, 0o755); err != nil {
+	destDir := filepath.Join(baseDir, imageSubDir)
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return "", err
 	}
 
-	destPath := filepath.Join(savedImageDir, filepath.Base(imageLoc))
+	destPath := filepath.Join(destDir, filepath.Base(imageLoc))
 
 	// 仅当目标与源不同路径时复制（对齐 Python abspath 比较）
 	srcAbs, srcErr := filepath.Abs(imageLoc)
@@ -118,11 +146,31 @@ func (c *ImageCaptioner) CaptionImages(ctx context.Context, imageLocs []string) 
 				Msg("image file does not exist, skipping captioning")
 			caption = ""
 		} else {
-			caption = c.llmCall(ctx, imageLoc)
+			caption = c.llmCall(ctx, imageLoc, imageCaptionPrompt)
 		}
 		captions = append(captions, caption)
 	}
 	return captions
+}
+
+// OCRTexts 逐图提取文字（31.5k 扫描页 VLM OCR；WeKnora"渲染交 Go App VLM"
+// 同语义）。白名单 gate/nil 软失败同 CaptionImages；顺序与输入一致。
+// 非 image 输入缺失文件 → Warn + 空串占位。
+func (c *ImageCaptioner) OCRTexts(ctx context.Context, imageLocs []string) []string {
+	texts := make([]string, 0, len(imageLocs))
+	for _, imageLoc := range imageLocs {
+		var text string
+		if _, err := os.Stat(imageLoc); err != nil {
+			logger.Warn(logComponent).
+				Str("image_loc", imageLoc).
+				Msg("image file does not exist, skipping OCR")
+			text = ""
+		} else {
+			text = c.llmCall(ctx, imageLoc, imageOCRPrompt)
+		}
+		texts = append(texts, text)
+	}
+	return texts
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -176,7 +224,7 @@ func (c *ImageCaptioner) isLLMSupported() {
 //  6. 任一步失败 → Warn + 返回空串（软失败）
 //
 // Python: captioner.py ImageCaptioner._llm_call_async
-func (c *ImageCaptioner) llmCall(ctx context.Context, imageLoc string) string {
+func (c *ImageCaptioner) llmCall(ctx context.Context, imageLoc, prompt string) string {
 	if c.llmClient == nil {
 		return ""
 	}
@@ -215,7 +263,7 @@ func (c *ImageCaptioner) llmCall(ctx context.Context, imageLoc string) string {
 	msg := llmschema.NewUserMessage("", llmschema.WithMultiModalContent(
 		llmschema.ContentPart{
 			Type: "text",
-			Text: imageCaptionPrompt,
+			Text: prompt,
 		},
 		llmschema.ContentPart{
 			Type: "image_url",

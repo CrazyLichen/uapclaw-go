@@ -81,6 +81,12 @@ type BaseKnowledgeBase struct {
 	mu sync.RWMutex
 	// strictValidation 严格校验开关（Python strict_validation，默认 true）
 	strictValidation bool
+	// parentProvider 父块正文提供者（31.5c 父子分块：nil = 未启用父子语义，
+	// 检索出口不做父块回捞；kbadmin 工厂装配期注入，统一检索接口内生效）
+	parentProvider ParentContentProvider
+	// enrichProvider 命中富化提供者（31.5r 对齐 WeKnora：向量 payload 固定
+	// 键集后正文/面包屑/文档标题由台账批量回查补齐；nil = 无台账路径直通）
+	enrichProvider ChunkEnrichProvider
 	// config 知识库配置
 	config common.KnowledgeBaseConfig
 	// vectorStore 读侧组件（检索）
@@ -97,6 +103,21 @@ type BaseKnowledgeBase struct {
 	indexManager indexer.Indexer
 	// llmClient LLM 客户端（agentic 检索等）
 	llmClient model_clients.BaseModelClient
+}
+
+// ParentContent 父块回捞结果（正文 + 父块标识）。
+type ParentContent struct {
+	// ParentChunkID 父块标识（metadata parent_chunk_id 消费）
+	ParentChunkID string
+	// Content 父块正文
+	Content string
+}
+
+// ParentContentProvider 父块正文提供者（31.5c 父子分块：子块命中 → 父块正文
+// 回捞——检索接口内部统一编排，调用方差异走配置输入；kbadmin 台账实现注入）。
+type ParentContentProvider interface {
+	// ParentContents 批量查询子块对应的父块（无父/查无的 ID 不在返回 map 中）
+	ParentContents(ctx context.Context, chunkIDs []string) map[string]ParentContent
 }
 
 // KnowledgeBaseOption BaseKnowledgeBase 构造选项。
@@ -142,6 +163,17 @@ func NewBaseKnowledgeBase(config common.KnowledgeBaseConfig, opts ...KnowledgeBa
 // WithVectorStore 设置读侧组件。
 func WithVectorStore(vs vector_store.VectorStore) KnowledgeBaseOption {
 	return func(b *BaseKnowledgeBase) { b.vectorStore = vs }
+}
+
+// WithParentContentProvider 注入父块正文提供者（父子分块检索编排用）。
+func WithParentContentProvider(p ParentContentProvider) KnowledgeBaseOption {
+	return func(b *BaseKnowledgeBase) { b.parentProvider = p }
+}
+
+// WithChunkEnrichProvider 注入命中富化提供者（31.5r：rerank 前批量回查
+// 台账补正文/面包屑/文档标题——对齐 WeKnora 命中后 enrich）。
+func WithChunkEnrichProvider(p ChunkEnrichProvider) KnowledgeBaseOption {
+	return func(b *BaseKnowledgeBase) { b.enrichProvider = p }
 }
 
 // WithEmbedModel 设置嵌入模型。

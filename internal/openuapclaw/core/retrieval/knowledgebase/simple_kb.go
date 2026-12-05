@@ -29,6 +29,9 @@ type SimpleKnowledgeBase struct {
 	retriever retriever.Retriever
 	// retrieverMu 懒创建并发保护（同一 KB 并发 Retrieve 只建一次）
 	retrieverMu sync.Mutex
+	// sparseRetriever 仅关键词检索器（31.5z 查询扩展兜底消费——懒创建，
+	// 与 hybrid retriever 共享同一 vector store）
+	sparseRetriever retriever.Retriever
 }
 
 // 编译期断言：SimpleKnowledgeBase 完整实现 KnowledgeBase 接口
@@ -146,12 +149,62 @@ func (s *SimpleKnowledgeBase) Retrieve(ctx context.Context, query string, config
 	}
 
 	res, err := r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
-		retriever.WithRetrieveFilters(retrievalConfig.Filters))
+		retriever.WithRetrieveFilters(retrievalConfig.Filters),
+		retriever.WithSparseScoreThresholdOf(retrievalConfig.SparseScoreThreshold))
 	if err != nil {
 		return nil, err
 	}
-	// 31.5a：编排层 rerank 精排（融合后、出口前；端点未配齐/失败降级原序）
-	return applyRerankStage(ctx, s.config.Rerank, query, res), nil
+	// 31.5o：对齐 WeKnora knowledgebase_search_rerank.go 顺序——rerank 打分
+	// 用 **chunk 本体文本** 的模型 passage（标题+面包屑+清洗正文，rerank_stage
+	// 构造），父块/nearby 上下文扩展在 rerank **之后**（enrichRerankedResults
+	// 同语义）。31.5c 的"父文本打分"口径废止（qa 链理解误判，spec §19）
+	// 31.5r：命中富化在 rerank 前（对齐 WeKnora enrich→rerank 顺序——
+	// rerank passage 的正文/标题/面包屑取台账富化结果）
+	// 31.5w：管线顺序对齐 WeKnora chat pipeline——召回+富化后统一走
+	// RunRetrievePipeline（扩展合并去重 → rerank → 父块回捞 → FilterTopK）
+	res = enrichStage(ctx, s.enrichProvider, res)
+	pipeline := &RetrievePipeline{
+		Rerank:      s.config.Rerank,
+		Parent:      s.parentProvider,
+		KeywordOnly: s,
+	}
+	return RunRetrievePipeline(ctx, pipeline, query, retrievalConfig, res), nil
+}
+
+// RetrieveRaw 原始检索（31.5z 对齐 WeKnora chat pipeline 顺序——检索层只到
+// enrich 止，rerank/父块回捞由调用方在扩展合并去重之后统一执行：
+// search → expansion merge → dedupe → rerank → parent expansion）。
+func (s *SimpleKnowledgeBase) RetrieveRaw(ctx context.Context, query string, config *common.RetrievalConfig, opts ...KBOption) ([]common.RetrievalResult, error) {
+	r, err := s.ensureRetriever()
+	if err != nil {
+		return nil, err
+	}
+	retrievalConfig := config
+	if retrievalConfig == nil {
+		retrievalConfig = defaultRetrievalConfig()
+	}
+	mode := resolveRetrievalMode(s.config.IndexType)
+	res, err := r.Retrieve(ctx, query, retrievalConfig.TopK, retrievalConfig.ScoreThreshold, mode,
+		retriever.WithRetrieveFilters(retrievalConfig.Filters),
+		retriever.WithSparseScoreThresholdOf(retrievalConfig.SparseScoreThreshold))
+	if err != nil {
+		return nil, err
+	}
+	return enrichStage(ctx, s.enrichProvider, res), nil
+}
+
+// RetrieveKeywordOnly 仅关键词检索（31.5z 对齐 WeKnora query_expansion——
+// 低召回兜底的变体检索入口，DisableVectorMatch 同语义：变体嵌入与原 query
+// 几乎相同，向量路无增益只补关键词召回；不做 enrich/rerank/父块回捞——
+// 扩展结果由调用方与主检索结果合并后统一处理）
+func (s *SimpleKnowledgeBase) RetrieveKeywordOnly(ctx context.Context, query string, topK int, threshold *float64) ([]common.RetrievalResult, error) {
+	s.retrieverMu.Lock()
+	if s.sparseRetriever == nil {
+		s.sparseRetriever = retriever.NewSparseRetriever(s.vectorStore)
+	}
+	sr := s.sparseRetriever
+	s.retrieverMu.Unlock()
+	return sr.Retrieve(ctx, query, topK, threshold, retriever.RetrievalModeSparse)
 }
 
 // DeleteDocuments 删除文档。

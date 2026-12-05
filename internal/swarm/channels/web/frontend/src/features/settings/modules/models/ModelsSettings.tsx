@@ -76,8 +76,7 @@ export function parseModelResource(payload: unknown): ModelEntry {
     temperature: typeof config.temperature === 'number' ? config.temperature : undefined,
     reasoning_level: typeof config.reasoning_level === 'string' ? config.reasoning_level : '',
     context_window_tokens: typeof config.context_window === 'number' ? config.context_window : undefined,
-    max_input_tokens: typeof client.max_input_tokens === 'number' ? client.max_input_tokens : undefined,
-    max_output_tokens: typeof client.max_output_tokens === 'number' ? client.max_output_tokens : undefined,
+    supports_vision: client.supports_vision === true,
     is_default: model.is_default === true,
     vendor_key: typeof client.vendor_key === 'string' ? client.vendor_key : undefined,
     plan:
@@ -102,10 +101,10 @@ export function buildModelResourcePayload(model: ModelEntry): Record<string, unk
   if (model.vendor_key) client.vendor_key = model.vendor_key;
   if (model.plan) client.plan = model.plan;
   if (model.endpoint_profile) client.endpoint_profile = model.endpoint_profile;
-  // token 上限落在 model_client_config：Go 后端 config_apply 与 deep_adapter 消费这两个键，
-  // 0 表示未配置（不下发，避免把「未配置」写成显式 0 覆盖旧值）。
-  if (model.max_input_tokens) client.max_input_tokens = model.max_input_tokens;
-  if (model.max_output_tokens) client.max_output_tokens = model.max_output_tokens;
+  // 原生图片输入能力声明落在 model_client_config.supports_vision：
+  // Go 后端四级解析链（rails/multimodal.go）第 3 级直接消费该键，声明后跳过模态探测。
+  // 显式写 true/false 两种取值（不写则后端按 auto 走探测），缺省勾选态为不支持。
+  client.supports_vision = model.supports_vision === true;
   const config: Record<string, unknown> = {};
   if (model.temperature !== undefined) config.temperature = model.temperature;
   config.reasoning_level = model.reasoning_level ?? '';

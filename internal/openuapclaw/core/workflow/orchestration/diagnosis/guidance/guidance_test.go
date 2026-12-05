@@ -58,47 +58,11 @@ func TestClampQuestions_UpperBound(t *testing.T) {
 	}
 }
 
-// TestGenerateQuestions_Invoke 链路：注入缝输出 JSON → 解析 → 钳制 → 载荷形态；
-// 解析失败 → error（调用方走兜底卡）
-func TestGenerateQuestions_Invoke(t *testing.T) {
-	rt := NewGuidanceRuntimeWithInvoke(func(_ context.Context, _ string) (string, error) {
-		return `{"questions": [{"question": "是偶发还是必现？", "options": [{"label": "偶发", "value": "transient"}, {"label": "必现", "value": "always"}], "multi_select": false, "header": "现象特征"}]}`, nil
-	})
-	qs, err := rt.GenerateQuestions(context.Background(), []diagstate.RootCauseCandidate{{RootCause: "限流", HitCount: 3}},
-		&diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"}})
-	if err != nil || len(qs) != 1 || qs[0]["question"] != "是偶发还是必现？" {
-		t.Fatalf("生成: %v %v", qs, err)
-	}
-
-	rt2 := NewGuidanceRuntimeWithInvoke(func(_ context.Context, _ string) (string, error) {
-		return "不是 json", nil
-	})
-	if _, err := rt2.GenerateQuestions(context.Background(), nil, nil); err == nil {
-		t.Fatal("解析失败应报错走兜底")
-	}
-
-	// 空产出（钳制后无问题）→ error 走兜底
-	rt3 := NewGuidanceRuntimeWithInvoke(func(_ context.Context, _ string) (string, error) {
-		return `{"questions": []}`, nil
-	})
-	if _, err := rt3.GenerateQuestions(context.Background(), nil, nil); err == nil {
-		t.Fatal("空产出应报错走兜底")
-	}
-}
-
-// TestFallbackQuestions 兜底卡：固定开放式模板形态（rounds 照常计数的载体）
-func TestFallbackQuestions(t *testing.T) {
-	qs := FallbackQuestions()
-	if len(qs) == 0 || qs[0]["question"] == nil {
-		t.Fatalf("兜底卡: %v", qs)
-	}
-}
-
-// TestNewGuidanceRuntimeNil 未装配路径：nil model → GenerateQuestions 恒 error
-// （调用方走兜底卡；Warn 日志在构造期）
+// TestNewGuidanceRuntimeNil 未装配路径：nil model → runtime 降级（Warn 日志在
+// 构造期；MatchSymptom 恒 error 走调用方兜底）
 func TestNewGuidanceRuntimeNil(t *testing.T) {
 	rt := NewGuidanceRuntime(nil)
-	if _, err := rt.GenerateQuestions(context.Background(), nil, nil); err == nil {
+	if _, err := rt.MatchSymptom(context.Background(), []string{"推送收不到"}, "就是收不到"); err == nil {
 		t.Fatal("未装配应报错")
 	}
 }

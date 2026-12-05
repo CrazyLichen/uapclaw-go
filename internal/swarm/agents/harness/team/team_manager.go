@@ -11,6 +11,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
+	runteampool "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/runtime"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -301,6 +302,37 @@ func StopTeamSessionRuntimeAcrossManagers(ctx context.Context, sessionID string,
 		}
 	}
 	return stopped
+}
+
+// StopAllPausedTeamSessionRuntimesAcrossManagers 停掉本进程所有已暂停的团队 runtime。
+// 对齐 Python: stop_all_paused_team_session_runtimes_across_managers(reason)
+// （team_manager.py:4217 → stop_all_paused_session_runtimes:3867-3887）：
+// 列出全局 Runner 池中 state==PAUSED 的团队，按 session 逐个停止（offload），
+// 保留票据与组织信息；返回停掉的个数。配置 reload 后调用——暂停 runtime 里
+// 固化着旧配置的实例，放任恢复会用已失效的模型继续跑。
+func StopAllPausedTeamSessionRuntimesAcrossManagers(ctx context.Context, reason string) int {
+	pausedSessionIDs := make(map[string]struct{})
+	for _, info := range runteampool.ListActiveTeams() {
+		if info.State != runteampool.RuntimeStatePaused {
+			continue
+		}
+		if sid := strings.TrimSpace(info.SessionID); sid != "" {
+			pausedSessionIDs[sid] = struct{}{}
+		}
+	}
+	stoppedCount := 0
+	for sid := range pausedSessionIDs {
+		stopped := false
+		for _, mgr := range GetAllTeamManagers() {
+			if s, _ := mgr.StopSessionRuntime(ctx, sid, reason, true, nil, ""); s {
+				stopped = true
+			}
+		}
+		if stopped {
+			stoppedCount++
+		}
+	}
+	return stoppedCount
 }
 
 // GetAllTeamManagers 返回所有 channel 的 TeamManager 快照。

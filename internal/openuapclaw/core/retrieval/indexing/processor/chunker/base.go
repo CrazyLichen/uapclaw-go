@@ -173,3 +173,10 @@ func mergeChunkMetadata(docMeta map[string]any, chunkIndex, totalChunks int, chu
 	meta["chunk_id"] = chunkID
 	return meta
 }
+
+// MergeChunkMetadata 溯源元数据合并导出包装（31.5c：kbadmin WeKnora 切分
+// 接线 SplitDocText/SplitDocParentChild 复用——chunk_id 键是检索 enabled 过滤
+// 与父子回捞的依赖，缺省会静默失效）。函数体一比一转发 mergeChunkMetadata。
+func MergeChunkMetadata(docMeta map[string]any, chunkIndex, totalChunks int, chunkID string) map[string]any {
+	return mergeChunkMetadata(docMeta, chunkIndex, totalChunks, chunkID)
+}

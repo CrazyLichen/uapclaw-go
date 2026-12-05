@@ -22,8 +22,8 @@ const freeTextKey = "__free_text__"
 //
 // 2026-11-30 审查定稿：
 //   - Extras 段**裸文本**（与 IntentNode 兜底段形态一致——Extras 是自然语言袋，
-//     不造结构前缀；消费端 QueryText/Trail/沉淀文档全按自然语言处理）
-//   - 问项溯源**移 Trail**："引导[header]: 答案"（header 空→"引导: 答案"）
+//     不造结构前缀；消费端 BuildQueryText/沉淀文档全按自然语言处理）
+//   - 问项溯源**入 History**（31.6：user 事件存归一 label）
 //   - 失配（question 不在当前卡）→ 丢弃 + Warn，不产出不计轮数（宁弃勿混）
 //
 // answers 形态（三种）：
@@ -56,14 +56,15 @@ func MergeGuidanceAnswers(st *diagstate.DiagnosisState, cardQuestions []map[stri
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// mergeFreeText 裸文本直答：原文入 Extras + Trail 溯源（空串不产出）
+// mergeFreeText 裸文本直答：原文入 Extras + History 溯源（空串不产出）。
+// 31.6：Trail 删除，用户应答（归一原文）入 History user 事件——忠实重放。
 func mergeFreeText(st *diagstate.DiagnosisState, text string) ([]string, bool) {
 	s := strings.TrimSpace(text)
 	if s == "" {
 		return nil, false
 	}
 	st.Features.Extras = append(st.Features.Extras, s)
-	st.Trail = append(st.Trail, "引导[自由文本]: "+s)
+	st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "guidance", Text: s})
 	return []string{s}, true
 }
 
@@ -72,7 +73,7 @@ func mergeFreeText(st *diagstate.DiagnosisState, text string) ([]string, bool) {
 func mergeBoundAnswers(st *diagstate.DiagnosisState, cardQuestions []map[string]any, answers map[string]any) ([]string, bool) {
 	var appended []string
 	for q, ans := range answers {
-		header, card, matched := matchCardQuestion(q, cardQuestions)
+		_, card, matched := matchCardQuestion(q, cardQuestions)
 		if !matched {
 			logger.Warn(logComponent).Str("question", q).Msg("guidance answer unmatched, dropped")
 			continue
@@ -82,7 +83,9 @@ func mergeBoundAnswers(st *diagstate.DiagnosisState, cardQuestions []map[string]
 			continue
 		}
 		st.Features.Extras = append(st.Features.Extras, seg)
-		st.Trail = append(st.Trail, traceEntry(header, seg))
+		// 31.6：问项溯源入 History user 事件（归一 label；问项 header 经
+		// Stage 承载不了——问项归属随 assistant 卡事件在发卡点记录）
+		st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "guidance", Text: seg})
 		appended = append(appended, seg)
 	}
 	return appended, len(appended) > 0
@@ -147,10 +150,4 @@ func optLabel(opts map[string]string, answer string) string {
 	return answer
 }
 
-// traceEntry Trail 溯源条目（header 空则不带方括号归组）
-func traceEntry(header, text string) string {
-	if header == "" {
-		return "引导: " + text
-	}
-	return "引导[" + header + "]: " + text
-}
+// 31.6：traceEntry 随 Trail 删除（History 事件文本不再造"引导[header]"结构前缀）

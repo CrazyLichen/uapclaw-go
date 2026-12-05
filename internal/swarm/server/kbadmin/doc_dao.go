@@ -2,6 +2,7 @@ package kbadmin
 
 import (
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 )
@@ -60,8 +61,36 @@ func (d *DocDAO) ListByStatus(status string) ([]KBDoc, error) {
 	return list, err
 }
 
+// ListAll 全量文档（31.5b：上传目录 janitor 构建 final_path 保护清单用）
+func (d *DocDAO) ListAll() ([]KBDoc, error) {
+	var list []KBDoc
+	err := d.db.Find(&list).Error
+	return list, err
+}
+
 // Update 更新文档记录
 func (d *DocDAO) Update(doc *KBDoc) error { return d.db.Save(doc).Error }
 
 // Delete 按 ID 删除
 func (d *DocDAO) Delete(id string) error { return d.db.Delete(&KBDoc{}, "id = ?", id).Error }
+
+// EnsureArchived 归档案例文档行补建（31.5x：settle 走 kbadmin pipeline 前置——
+// enrich 富化 FileName 与 doc 删除级联依赖 kb_doc 行；已存在跳过，幂等）。
+func (d *DocDAO) EnsureArchived(id, kbID, title string, _ int) error {
+	var n int64
+	if err := d.db.Model(&KBDoc{}).Where("id = ?", id).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	name := title
+	if name == "" {
+		name = "archived-case-" + id[:8]
+	}
+	now := time.Now().Unix()
+	return d.Create(&KBDoc{
+		ID: id, KBID: kbID, FileName: name, ParseStatus: "completed",
+		LastActivityAt: now,
+	})
+}

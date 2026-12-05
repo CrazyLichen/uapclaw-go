@@ -1,4 +1,4 @@
-.PHONY: build build-cli web-build clean test test-integration test-llm test-e2e test-all lint proto-gen release mupdf-win64 chroma-shim-win64 chroma-shim-linux
+.PHONY: build build-cli web-build clean test test-integration test-llm test-e2e test-all lint proto-gen release mupdf-win64 chroma-shim-win64 chroma-shim-linux vcredist-dlls
 
 # 项目名称
 BINARY_NAME=uapclaw
@@ -71,13 +71,17 @@ WIN_CC ?= x86_64-w64-mingw32-gcc
 # 对齐 Linux 侧 1.23.10 锚定版本；可 MUPDF_WIN64_DIR 覆盖缓存位置）
 MUPDF_WIN64_DIR ?= $(CURDIR)/third_party_cache/mupdf-win64
 MUPDF_WIN64_CFLAGS = -I$(MUPDF_WIN64_DIR)/include
-MUPDF_WIN64_LDFLAGS = -L$(MUPDF_WIN64_DIR)/lib -lmupdf -lmupdf-third -static
+MUPDF_WIN64_LDFLAGS = -L$(MUPDF_WIN64_DIR)/lib -lmupdf -lmupdf-third -lz -static
 
 # chroma 嵌入式运行库（30.9c 反馈⑧：随程序分发，版本锚定 go.mod 中
-# chroma-go-local v0.3.4；启动时 EnsureChromaRuntimeLib 自动定位程序同目录库文件。
+# chroma-go-local v0.3.5（31.5b：v0.3.4 Windows Upsert FFI 读 NULL 崩溃，探针定位后升级；v0.4.1 客户端 FFI 兼容已 Wine+Linux 双验证）；启动时 EnsureChromaRuntimeLib 自动定位程序同目录库文件。
 # windows=chroma_shim.dll / linux=libchroma_shim.so，双平台 release 均附带）
-CHROMA_GO_LOCAL_VER := v0.3.4
+CHROMA_GO_LOCAL_VER := v0.3.5
 CHROMA_SHIM_CACHE ?= $(CURDIR)/third_party_cache/chroma-shim
+# VC++ 2015-2022 x64 运行库三件套（31.5b：随包 app-local 部署——chroma_shim.dll 的
+# C++ 组件调用用户系统 msvcp140 时读 NULL 崩溃（dump 定位 msvcp140+0x132f8），
+# 打包新版 CRT 后 exe 目录搜索顺序先于 System32，与用户系统 CRT 解耦）
+VCREDIST_DIR ?= $(CURDIR)/third_party_cache/vcredist
 CHROMA_SHIM_URL_WIN := https://releases.amikos.tech/chroma-go-local/$(CHROMA_GO_LOCAL_VER)/chroma-go-local-$(CHROMA_GO_LOCAL_VER)-windows-amd64.tar.gz
 CHROMA_SHIM_URL_LINUX := https://releases.amikos.tech/chroma-go-local/$(CHROMA_GO_LOCAL_VER)/chroma-go-local-$(CHROMA_GO_LOCAL_VER)-linux-amd64.tar.gz
 
@@ -105,14 +109,16 @@ chroma-shim-linux:
 		|| { echo "libchroma_shim.so 下载失败（离线机器请手动下载 $(CHROMA_SHIM_URL_LINUX) 解出 libchroma_shim.so 放入 $(CHROMA_SHIM_CACHE)）"; exit 1; }
 	@test -f $(CHROMA_SHIM_CACHE)/libchroma_shim.so && echo "chroma 运行库就绪：$(CHROMA_SHIM_CACHE)/libchroma_shim.so"
 
-release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux
+release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux vcredist-dlls
 	@echo "打包 uapclaw $(VERSION)（linux-amd64 / windows-amd64）..."
 	rm -rf $(DIST_DIR)
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/sqlite-vec/linux-amd64
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/sqlite-vec/windows-amd64
-	CGO_ENABLED=1 $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
+	# 31.5b：linux release 链接显式补 mupdf 依赖库（freetype/zlib/jbig2dec/openjp2/
+	# gumbo/jpeg/harfbuzz/mujs——系统 libmupdf.a 半静态，cgo 链接顺序下必须显式追加）
+	CGO_ENABLED=1 CGO_LDFLAGS_ALLOW=".*" CGO_LDFLAGS="-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs" $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw ./cmd/uapclaw/
-	CGO_ENABLED=1 $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
+	CGO_ENABLED=1 CGO_LDFLAGS_ALLOW=".*" CGO_LDFLAGS="-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs" $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw-process ./cmd/uapclaw-process/
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WIN_CC) \
 		CGO_CFLAGS="$(MUPDF_WIN64_CFLAGS)" CGO_LDFLAGS="$(MUPDF_WIN64_LDFLAGS)" \
@@ -128,9 +134,17 @@ release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/sqlite-vec/linux-amd64/
 	cp third_party/sqlite-vec/windows-amd64/vec0.dll \
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/sqlite-vec/windows-amd64/
+	# chroma 运行库按 third_party 归集布局（31.5b 反馈：与 sqlite-vec 同款
+	# third_party/<组件>/<平台>/ 目录约定；EnsureChromaRuntimeLib 候选目录覆盖）
+	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/chroma/linux-amd64
+	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/chroma/windows-amd64
 	cp $(CHROMA_SHIM_CACHE)/libchroma_shim.so \
-		$(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/
+		$(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/chroma/linux-amd64/
 	cp $(CHROMA_SHIM_CACHE)/chroma_shim.dll \
+		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/chroma/windows-amd64/
+	# VC++ 运行库 app-local：exe 同目录（DLL 搜索顺序 exe 目录优先，chroma_shim
+	# 的 MSVCP140/VCRUNTIME140 依赖落在我们打包的版本上，不依赖用户系统 CRT）
+	cp $(VCREDIST_DIR)/msvcp140.dll $(VCREDIST_DIR)/vcruntime140.dll $(VCREDIST_DIR)/vcruntime140_1.dll \
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
 	cp packaging/release/README.md packaging/release/start.sh $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/
 	cp packaging/release/README.md packaging/release/start.bat $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
@@ -141,6 +155,13 @@ release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux
 	cd $(DIST_DIR) && sha256sum uapclaw-$(VERSION)-linux-amd64.tar.gz uapclaw-$(VERSION)-windows-amd64.zip > sha256sums.txt
 	rm -rf $(RELEASE_STAGE)
 	@ls -lh $(DIST_DIR)
+
+# 提取 VC++ x64 运行库三件套到缓存（已存在则跳过；供 release 随包分发）
+vcredist-dlls:
+	@test -f $(VCREDIST_DIR)/msvcp140.dll && test -f $(VCREDIST_DIR)/vcruntime140.dll \
+		&& test -f $(VCREDIST_DIR)/vcruntime140_1.dll \
+		&& { echo "vcredist 三件套就绪：$(VCREDIST_DIR)"; } \
+		|| bash scripts/fetch-vcredist.sh $(VCREDIST_DIR)
 
 # 运行测试（带覆盖率）
 test-cover:

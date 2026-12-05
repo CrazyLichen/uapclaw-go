@@ -13,9 +13,19 @@
 //	├── base.go          # KnowledgeBase 接口 + BaseKnowledgeBase + 构造/setter/模板方法（13.26）
 //	├── validate.go      # ValidateIndex 三段式 + attrEqual + isChromaType（13.26）
 //	├── kb_helpers.go    # 包级复用：默认检索配置 / mode 推导 / database_name 取值 / agentic 包装（13.28）
+//	├── passage.go       # rerank passage 构造（标题+面包屑+清洗正文，31.5o）
+//	├── enrich.go        # 命中富化阶段（31.5r 对齐 WeKnora 台账批量回查）
+//	├── rerank_stage.go  # rerank 阶段（31.5a/31.5o）
+//	├── parent_stage.go  # 父块回捞阶段（31.5c，rerank 之后——31.5o）
+//	├── query_expansion.go # 查询扩展变体生成（31.5z 对齐 WeKnora；31.5w 迁入）
+//	├── result_dedupe.go # 基础去重 + 近重复合并（31.5n/31.5t；31.5w 迁入）
+//	├── filter_top_k.go  # rerank 后截断：父块槽折叠+确定性排序+RerankTopK（31.5w）
+//	├── orchestration.go # 统一检索编排 RunRetrievePipeline（31.5w 对齐 WeKnora chat pipeline）
 //	├── simple_kb.go     # SimpleKnowledgeBase 完整实现（13.27，5 抽象方法 + 懒创建 + agentic 包装）
 //	├── multi_kb.go      # 跨知识库聚合检索两函数（13.27）
-//	└── graph_kb.go      # GraphKnowledgeBase 图增强实现（13.28，双索引写入 + 图路径检索）
+//	└── graph_kb.go      # GraphKnowledgeBase 图增强实现（13.28，双索引写入 + 图路径检索；
+//	                     # 31.8 增 AddTripleIndex 显式落边 / SearchTriples caption 语义
+//	                     # 查询 / AttachWriterComponents 写入组件后置注入）
 //
 // SimpleKnowledgeBase（13.27）实现 5 抽象方法，是检索查询管线在会话侧的
 // 总入口；multi_kb.go 提供跨知识库聚合检索。

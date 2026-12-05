@@ -93,8 +93,10 @@ func newEnhanceJob(t *testing.T, cfg KBConfig, chunkCount int) (*pipelineEnv, *P
 	for i, id := range ids {
 		chunks = append(chunks, common.TextChunk{ID: id, Text: fmt.Sprintf("chunk %d 正文", i), DocID: "d1"})
 	}
+	// 31.5m：enhance 运行时配置由 job.Enhance 承载（KB 级摘除，测试默认开启问句生成）
 	job := &ParseJob{TaskID: "t1", DocID: "d1", KBID: "k1", KBType: "document",
-		Config: cfg, docName: "doc.txt", chunks: chunks}
+		Config: cfg, Enhance: EnhanceConfig{Enabled: true, QuestionCount: defaultQuestionCount},
+		docName: "doc.txt", chunks: chunks}
 	return &pipelineEnv{store: st}, job, ids
 }
 
@@ -306,8 +308,9 @@ func TestRunEnhance_开关关闭跳过questions(t *testing.T) {
 	}
 	defer func() { enhanceLLMHook = old }()
 
-	cfg := ParseKBConfig(`{"enhance":{"enabled":false}}`)
-	env, job, _ := newEnhanceJob(t, cfg, 1)
+	// 31.5m：开关在 job.Enhance（KB 级摘除）——helper 默认开，此处显式关闭
+	env, job, _ := newEnhanceJob(t, ParseKBConfig(``), 1)
+	job.Enhance.Enabled = false
 	runEnhance(context.Background(), job, env)
 	doc := mustDoc(t, env, job.DocID)
 	if doc.QuestionsState != "none" {
@@ -372,8 +375,10 @@ func newEnhanceRealEnv(t *testing.T, enhanceCfg string) (*pipelineEnv, *ParseJob
 		{ID: "c0", Text: "chunk0 正文", DocID: "d1"},
 		{ID: "c1", Text: "chunk1 正文", DocID: "d1"},
 	}
+	// 31.5m：enhance 运行时配置由 job.Enhance 承载（KB 级摘除，测试默认开启问句生成）
 	job := &ParseJob{TaskID: "t1", DocID: "d1", KBID: "k1", KBType: "document",
-		Config: cfg, docName: "doc.txt", chunks: chunks}
+		Config: cfg, Enhance: EnhanceConfig{Enabled: true, QuestionCount: defaultQuestionCount},
+		docName: "doc.txt", chunks: chunks}
 	return &pipelineEnv{store: st, kbFactory: factory, embedModel: embedModel}, job, ids
 }
 

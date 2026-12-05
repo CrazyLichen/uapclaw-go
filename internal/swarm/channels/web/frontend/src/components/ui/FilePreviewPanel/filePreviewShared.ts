@@ -54,6 +54,11 @@ export function isPdfFilePath(path: string): boolean {
   return /\.pdf$/i.test(path);
 }
 
+/** html 文件判定（31.5c 反馈⑤：按格式渲染而非显示源码） */
+export function isHtmlFilePath(path: string): boolean {
+  return /\.x?html?$/i.test(path);
+}
+
 /** 拆分 Markdown front matter（--- 包裹的头部），返回原文片段与正文 */
 export function splitMarkdownFrontMatter(content: string): { frontMatter: string | null; body: string } {
   const match = /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);

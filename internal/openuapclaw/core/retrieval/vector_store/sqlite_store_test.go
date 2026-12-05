@@ -358,3 +358,34 @@ func TestSQLiteStore_元数据字符串形态与appendMetaField(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.Equal(t, "v", results[0].Metadata["k"])
 }
+
+// TestSQLiteStore_HybridSearch_关键词腿阈值 31.5i：BM25 腿融合前阈值过滤
+// （WeKnora keywords min_score 对齐），向量腿不受影响——低 BM25 文档仅靠
+// 向量命中仍应保留。
+func TestSQLiteStore_HybridSearch_关键词腿阈值(t *testing.T) {
+	s := newTestSQLiteStore(t, "kb_hybrid_sparse_th")
+	ctx := context.Background()
+	docs := []map[string]any{
+		// d1 BM25 强命中；d2 内容不含查询词 → BM25 腿不命中，仅靠向量 [1,0,0]
+		{"id": "d1", "content": "gateway timeout configuration", "embedding": []float64{1, 0, 0}},
+		{"id": "d2", "content": "unrelated content", "embedding": []float64{1, 0, 0}},
+	}
+	require.NoError(t, s.Add(ctx, docs))
+
+	// 阈值 0（关）：BM25 腿 d1 命中 → 融合结果含 d1
+	results, err := s.HybridSearch(ctx, "gateway", []float64{1, 0, 0}, 2, 0.5, nil,
+		WithSparseLegScoreThreshold(0))
+	require.NoError(t, err)
+	require.NotEmpty(t, results)
+	ids := []string{results[0].ID, results[1].ID}
+	assert.Contains(t, ids, "d1")
+
+	// 阈值超越 BM25 归一分上界：关键词腿全滤，d2 仅向量腿仍独立供结果
+	results2, err := s.HybridSearch(ctx, "gateway", []float64{1, 0, 0}, 2, 0.5, nil,
+		WithSparseLegScoreThreshold(2.0))
+	require.NoError(t, err)
+	require.Len(t, results2, 2, "BM25 腿全滤后向量腿独立供结果（两文档余弦同为 1）")
+	for _, r := range results2 {
+		assert.Equal(t, "vector", r.Metadata["kb_hybrid_legs"], "结果应仅含向量腿")
+	}
+}

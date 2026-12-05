@@ -6,6 +6,8 @@ import {
   isMultiModelCollaborationEnabled,
 } from './features/multiModelCollaboration/featureConfig';
 import { AssetPublishHost } from './components/AssetPublishDrawer';
+import { KBUploadHost } from './features/knowledge/KBUploadHost';
+import { UploadTasksPanel } from './features/knowledge/uploadTasks/UploadTasksPanel';
 import { isEnterprise, ENTERPRISE_HIDDEN_NAV_ITEMS } from './edition';
 // Copyright (c) Huawei Technologies Co., Ltd. 2025-2026. All rights reserved.
 
@@ -5140,6 +5142,9 @@ function App({
         resolveSettingsRequest={resolveSettingsRequest}
       />
       <AssetPublishHost />
+      {/* 31.5m：全局拖拽遮罩 + 选库弹层（KBUploadHost）与右上全局上传任务面板（WeKnora 对齐） */}
+      <KBUploadHost />
+      <UploadTasksPanel />
     </ErrorBoundary>
   );
 }

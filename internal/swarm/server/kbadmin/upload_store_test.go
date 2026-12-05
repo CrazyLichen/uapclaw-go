@@ -159,3 +159,29 @@ func TestUploadStore_孤儿目录janitor(t *testing.T) {
 		t.Fatal("在途槽位被误摘除")
 	}
 }
+
+// TestUploadStore_保护清单跳过 31.5b 修复回归：completed 目录即文档 final_path，
+// CleanupExpiredProtected 携带保护清单时不得误删（否则预览/重解析断档）
+func TestUploadStore_保护清单跳过(t *testing.T) {
+	st := NewUploadStore(t.TempDir())
+	slot, _ := st.InitUpload("kb-1", "doc.txt", 1, "")
+	_ = os.WriteFile(slot.ResolvedPath, []byte("x"), 0o644)
+	if _, err := st.Complete(slot.UploadID); err != nil {
+		t.Fatalf("Complete: %v", err)
+	}
+	dir := filepath.Dir(slot.ResolvedPath)
+	old := time.Now().Add(-2 * uploadTTLDefault)
+	if err := os.Chtimes(dir, old, old); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	// 携带该目录的保护清单 → 不清扫
+	st.CleanupExpiredProtected(map[string]struct{}{dir: {}})
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatal("受保护目录被误清扫（31.5b 反馈①回归）")
+	}
+	// 无保护清单 → 照常清扫
+	st.CleanupExpiredProtected(map[string]struct{}{})
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("孤儿目录未被清理")
+	}
+}

@@ -1,4 +1,5 @@
-// kbSettingsPresentation.test.mjs 知识库设置弹窗纯逻辑（分块参数提取/回写/校验/重解析提示判定）
+// kbSettingsPresentation.test.mjs 知识库设置弹窗纯逻辑（分块参数提取/回写/校验/重解析提示判定；
+// 31.5w 增父子分块三字段用例）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -7,12 +8,17 @@ import {
 
 const CFG = JSON.stringify({ embedding: { model: 'm1' }, chunker: { type: 'char', chunk_size: 500, chunk_overlap: 50 }, retrieval: { top_k: 5 } });
 
-test('extractChunker 从 config_json 提取分块参数，缺省回退 text/500/50', () => {
-  assert.deepEqual(extractChunker(CFG), { type: 'char', chunk_size: 500, chunk_overlap: 50 });
-  assert.deepEqual(extractChunker('{}'), { type: 'text', chunk_size: 500, chunk_overlap: 50 });
-  assert.deepEqual(extractChunker('not-json'), { type: 'text', chunk_size: 500, chunk_overlap: 50 });
-  assert.deepEqual(extractChunker(JSON.stringify({ chunker: { type: 'token', chunk_size: 800, chunk_overlap: 100 } })), { type: 'token', chunk_size: 800, chunk_overlap: 100 });
-  assert.deepEqual(DEFAULT_CHUNKER, { type: 'text', chunk_size: 500, chunk_overlap: 50 });
+test('extractChunker 从 config_json 提取分块参数，缺省回退默认值（31.5w 含父子字段）', () => {
+  assert.deepEqual(extractChunker(CFG), { type: 'char', chunk_size: 500, chunk_overlap: 50, enable_parent_child: false, parent_chunk_size: 4096 });
+  assert.deepEqual(extractChunker('{}'), { type: 'auto', chunk_size: 512, chunk_overlap: 80, enable_parent_child: false, parent_chunk_size: 4096 });
+  assert.deepEqual(extractChunker('not-json'), { type: 'auto', chunk_size: 512, chunk_overlap: 80, enable_parent_child: false, parent_chunk_size: 4096 });
+  assert.deepEqual(extractChunker(JSON.stringify({ chunker: { type: 'token', chunk_size: 800, chunk_overlap: 100 } })), { type: 'token', chunk_size: 800, chunk_overlap: 100, enable_parent_child: false, parent_chunk_size: 4096 });
+  assert.deepEqual(DEFAULT_CHUNKER, { type: 'auto', chunk_size: 512, chunk_overlap: 80, enable_parent_child: false, parent_chunk_size: 4096 });
+  // 父子字段显式配置透传
+  assert.deepEqual(
+    extractChunker(JSON.stringify({ chunker: { type: 'text', chunk_size: 512, chunk_overlap: 50, enable_parent_child: true, parent_chunk_size: 8192 } })),
+    { type: 'text', chunk_size: 512, chunk_overlap: 50, enable_parent_child: true, parent_chunk_size: 8192 },
+  );
 });
 
 test('buildKBConfigJSON 只替换 chunker 段其余原样保留，坏 JSON 抛 CONFIG_INVALID', () => {
@@ -41,9 +47,21 @@ test('validateChunker 尺寸正整数 overlap 非负且小于 size', () => {
   assert.equal(validateChunker({ type: 'char', chunk_size: 500, chunk_overlap: 50 }), '');
 });
 
-test('needsReparseHint 分块参数任一变更即需全库重解析提示', () => {
-  assert.equal(needsReparseHint({ type: 'char', chunk_size: 500, chunk_overlap: 50 }, { type: 'char', chunk_size: 500, chunk_overlap: 50 }), false);
-  assert.equal(needsReparseHint({ type: 'char', chunk_size: 500, chunk_overlap: 50 }, { type: 'char', chunk_size: 600, chunk_overlap: 50 }), true);
-  assert.equal(needsReparseHint({ type: 'char', chunk_size: 500, chunk_overlap: 50 }, { type: 'token', chunk_size: 500, chunk_overlap: 50 }), true);
-  assert.equal(needsReparseHint({ type: 'char', chunk_size: 500, chunk_overlap: 50 }, { type: 'char', chunk_size: 500, chunk_overlap: 60 }), true);
+test('validateChunker 父子开启时父块尺寸须正整数且 ≥ chunk_size（31.5w）', () => {
+  assert.equal(validateChunker({ type: 'text', chunk_size: 512, chunk_overlap: 50, enable_parent_child: true, parent_chunk_size: 4096 }), '');
+  assert.equal(validateChunker({ type: 'text', chunk_size: 512, chunk_overlap: 50, enable_parent_child: true, parent_chunk_size: 0 }), 'PARENT_SIZE_INVALID');
+  assert.equal(validateChunker({ type: 'text', chunk_size: 512, chunk_overlap: 50, enable_parent_child: true, parent_chunk_size: 256 }), 'PARENT_SIZE_INVALID');
+  // 关闭时父块尺寸不参与校验
+  assert.equal(validateChunker({ type: 'text', chunk_size: 512, chunk_overlap: 50, enable_parent_child: false }), '');
+});
+
+test('needsReparseHint 分块参数任一变更即需全库重解析提示（31.5w 含父子字段）', () => {
+  const base = { type: 'char', chunk_size: 500, chunk_overlap: 50, enable_parent_child: false, parent_chunk_size: 4096 };
+  assert.equal(needsReparseHint(base, { ...base }), false);
+  assert.equal(needsReparseHint(base, { ...base, chunk_size: 600 }), true);
+  assert.equal(needsReparseHint(base, { ...base, type: 'token' }), true);
+  assert.equal(needsReparseHint(base, { ...base, chunk_overlap: 60 }), true);
+  assert.equal(needsReparseHint(base, { ...base, enable_parent_child: true }), true);
+  assert.equal(needsReparseHint(base, { ...base, enable_parent_child: true, parent_chunk_size: 8192 }), true);
+  assert.equal(needsReparseHint(base, { ...base, parent_chunk_size: 8192 }), true);
 });

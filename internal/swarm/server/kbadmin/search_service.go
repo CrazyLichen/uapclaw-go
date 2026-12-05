@@ -7,7 +7,6 @@ package kbadmin
 
 import (
 	"context"
-	"errors"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -38,6 +37,9 @@ type SearchTestRequest struct {
 	ScoreThreshold *float64
 	// UseGeneratedQuestions 生成问题召回开关（显式传值临时覆盖 KB config）
 	UseGeneratedQuestions *bool
+	// Rerank 请求级 rerank 覆盖（31.5b 反馈：rerank 从新建向导迁移至检索测试；
+	// nil = 走 KB config（默认 config.yaml 全局段））
+	Rerank *RerankConfig
 }
 
 // SearchHit kb.search.test 单条命中（spec §4 响应契约）
@@ -54,8 +56,19 @@ type SearchHit struct {
 	FileName string `json:"file_name,omitempty"`
 	// Locators 原文定位原文（kb_chunk_meta.locators_json 原样透传，前端 parseLocators 消费）
 	Locators string `json:"locators,omitempty"`
-	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级）
+	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级；
+	// 31.5d：hybrid 模式下 legs 非空时以条目级 legs 为准）
 	Source string `json:"source"`
+	// GraphTruncations 图检索截断原因（31.5v 对齐 WeKnora truncation_reasons
+	// ——graph 路径上限裁剪时记录，调用方据此判断结果完整性）
+	GraphTruncations []string `json:"graph_truncations,omitempty"`
+	// Legs 条目级命中来源（31.5d hybrid 融合标注 metadata kb_hybrid_legs 透传：
+	// vector / sparse / vector+sparse；非 hybrid 或旧数据为空）
+	Legs string `json:"legs,omitempty"`
+	// VectorScore 向量腿原始分（余弦相似度；legs 含 vector 时有效）
+	VectorScore float64 `json:"vector_score,omitempty"`
+	// SparseScore 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
+	SparseScore float64 `json:"sparse_score,omitempty"`
 	// KBIDs 多库聚合时的来源库并集（单库为空）
 	KBIDs []string `json:"kb_ids,omitempty"`
 	// Metadata 向量条目元数据透传
@@ -78,17 +91,39 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	if err != nil {
 		return nil, err
 	}
-	mainKB, err := s.kbFactory.CreateKnowledgeBase(ctx, req.KBID, kbType)
+	// 31.5b 修复：config 登记是进程内存态（建库/改配置时登记），服务重启/域重建后
+	// 直接检索测试 → factory 未登记 → "kb %s config 未登记"。此处从台账 config_json
+	// 懒登记（CreateCollection 对 chroma get-or-create 幂等，重复调用安全）
+	if _, ok := s.kbFactory.Config(req.KBID); !ok {
+		kb, gerr := s.store.KB().Get(req.KBID)
+		if gerr != nil {
+			return nil, gerr
+		}
+		if cerr := s.kbFactory.CreateCollection(ctx, req.KBID, kb.ConfigJSON); cerr != nil {
+			return nil, cerr
+		}
+	}
+	mainKB, err := s.kbFactory.CreateKnowledgeBaseWithRerank(ctx, req.KBID, kbType, req.Rerank)
 	if err != nil {
 		return nil, err
 	}
-	cfgKB, _ := s.kbFactory.Config(req.KBID)
+	// 31.5m：KB 级检索配置摘除——检索参数全部走请求级 + 代码默认
 
-	retrievalCfg := &common.RetrievalConfig{TopK: searchTopK(req.TopK, cfgKB.Retrieval.TopK)}
+	retrievalCfg := &common.RetrievalConfig{
+		TopK: searchTopK(req.TopK),
+		// 31.5i：keyword_threshold → 关键词腿融合前阈值（WeKnora keywords
+		// min_score 对齐——双路各自独立带参召回 → RRF → rerank → 阈值）。
+		// 31.5m：KB 级检索配置摘除，代码默认内化（resolvedRetrievalDefaults）
+		SparseScoreThreshold: ptrFloat64(resolvedRetrievalDefaults().KeywordThreshold),
+		// 31.5w：编排下沉 SimpleKB.Retrieve（扩展合并去重→rerank→父块→
+		// FilterTopK），检索面仅传开关与截断条数
+		EnableQueryExpansion: resolvedRetrievalDefaults().EnableQueryExpansion,
+		RerankTopK:           resolvedRetrievalDefaults().RerankTopK,
+	}
+	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；
+	// 31.5m：无请求级阈值 → nil（向量路只 topK 不设阈值——31.5i 拍板口径）
 	if req.ScoreThreshold != nil {
 		retrievalCfg.ScoreThreshold = req.ScoreThreshold
-	} else {
-		retrievalCfg.ScoreThreshold = cfgKB.Retrieval.ScoreThreshold
 	}
 
 	type hitSeed struct {
@@ -128,10 +163,38 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		if err != nil {
 			return nil, err
 		}
+		// 31.5w：跨库聚合去重（WeKnora merge 插件 Step2/Step8 +
+		// removePartialOverlaps——各成员库已过 per-KB 编排，此处聚合面收口；
+		// 索引暂存 metadata 过桥，去重后按下标还原完整 MultiKBRetrievalResult）
+		flat := make([]common.RetrievalResult, 0, len(merged))
+		for i := range merged {
+			m := merged[i]
+			if m.Metadata == nil {
+				m.Metadata = map[string]any{}
+			}
+			m.Metadata["__mkb_idx"] = i
+			flat = append(flat, common.RetrievalResult{
+				Text: m.Text, Score: m.Score, Metadata: m.Metadata,
+			})
+		}
+		flat = knowledgebase.DedupeResults(flat)
+		flat = knowledgebase.MergePartialOverlaps(flat)
+		kept := make([]common.MultiKBRetrievalResult, 0, len(flat))
+		for i := range flat {
+			idx, _ := flat[i].Metadata["__mkb_idx"].(int)
+			if idx < 0 || idx >= len(merged) {
+				continue
+			}
+			kept = append(kept, merged[idx])
+		}
+		merged = kept
 		for i := range merged {
 			m := merged[i]
 			seed := hitSeed{text: m.Text, score: m.Score, metadata: m.Metadata, kbIDs: m.KbIDs, sourceKB: req.KBID}
 			seed.docID = metaStr(m.Metadata, "doc_id")
+			if seed.docID == "" {
+				seed.docID = metaStr(m.Metadata, "document_id") // 13.x MergeChunkMetadata 键名（31.5c 反馈：file_name 恒空根因）
+			}
 			seed.chunkID = metaStr(m.Metadata, "chunk_id")
 			if seed.chunkID == "" {
 				seed.chunkID = metaStr(m.Metadata, "chunk_id_field")
@@ -139,6 +202,9 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			seeds = append(seeds, seed)
 		}
 	} else {
+		// 31.5w：编排已下沉 SimpleKB.Retrieve（search → expansion merge →
+		// dedupe → rerank → parent expansion → filter top_k 对齐 WeKnora
+		// chat pipeline 顺序）——检索面只做结果映射，不再自行编排
 		results, err := mainKB.Retrieve(ctx, req.Query, retrievalCfg)
 		if err != nil {
 			return nil, err
@@ -153,23 +219,51 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			if docID == "" {
 				docID = metaStr(r.Metadata, "doc_id")
 			}
+			if docID == "" {
+				docID = metaStr(r.Metadata, "document_id") // 13.x MergeChunkMetadata 键名（31.5c 反馈：file_name 恒空根因）
+			}
 			seeds = append(seeds, hitSeed{text: r.Text, score: r.Score, docID: docID,
 				chunkID: chunkID, metadata: r.Metadata, sourceKB: req.KBID})
 		}
 	}
 
-	// ── 生成问题开关 ──
-	useGQ := true
-	if cfgKB.Retrieval.UseGeneratedQuestions != nil {
-		useGQ = *cfgKB.Retrieval.UseGeneratedQuestions
+	// 31.5v：图检索截断原因透传（payload meta——对齐 WeKnora
+	// truncation_reasons；仅图路径命中带 metadata 键）
+	truncReasons := []string{}
+	seenReason := map[string]bool{}
+	for i := range seeds {
+		if raw, ok := seeds[i].metadata["graph_truncation_reasons"].([]string); ok {
+			for _, r := range raw {
+				if !seenReason[r] {
+					seenReason[r] = true
+					truncReasons = append(truncReasons, r)
+				}
+			}
+		}
 	}
+
+	// ── 生成问题开关 ──
+	// 31.5m：KB 级开关摘除，代码默认 true，请求级临时覆盖
+	useGQ := resolvedRetrievalDefaults().UseGeneratedQuestions
 	if req.UseGeneratedQuestions != nil {
 		useGQ = *req.UseGeneratedQuestions // 请求级临时覆盖（spec §4）
 	}
 
-	// ── 徽标 + enabled 回查 ──
-	mainIndexType := resolveKBIndexType(cfgKB.Retrieval.IndexType)
+	// ── 徽标 + 批量回查富化（31.5r 对齐 WeKnora
+	// processSearchResultsAtRevisions：命中仅带主键/分数 → 台账批量回查补
+	// 富字段 Text=Content/Locators/Enabled/ContextHeader）──
+	mainIndexType := resolveKBIndexType(resolvedRetrievalDefaults().IndexType)
 	docNames := map[string]string{} // docID → file_name 回查缓存（31.5b 前端展示消费）
+	allIDs := make([]string, 0, len(seeds))
+	for i := range seeds {
+		if seeds[i].chunkID != "" {
+			allIDs = append(allIDs, seeds[i].chunkID)
+		}
+	}
+	metaByID, merr := s.store.Chunk().ListByIDs(allIDs)
+	if merr != nil {
+		return nil, merr
+	}
 	hits := make([]SearchHit, 0, len(seeds))
 	for i := range seeds {
 		sd := &seeds[i]
@@ -182,18 +276,29 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			KBIDs: sd.kbIDs, Metadata: sd.metadata, Enabled: true,
 			Source: indexTypeBadge(mainIndexType),
 		}
+		// 31.5d：hybrid 条目级命中来源 + 双路原始分（spec 偏差 1 的回收半边）
+		hit.Legs, _ = sd.metadata["kb_hybrid_legs"].(string)
+		hit.VectorScore, _ = sd.metadata["kb_vector_score"].(float64)
+		hit.SparseScore, _ = sd.metadata["kb_sparse_score"].(float64)
 		if kind == "generated_question" {
 			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）
 		}
+		hit.GraphTruncations = truncReasons
 		if sd.chunkID != "" {
-			if meta, err := s.store.Chunk().GetMeta(sd.chunkID); err == nil {
+			if meta, ok := metaByID[sd.chunkID]; ok {
 				hit.Enabled = meta.Enabled
 				hit.Locators = meta.LocatorsJSON // 原文定位原样透传（前端 parseLocators 消费）
+				// 31.5r：富化职责在 SimpleKB.Retrieve 内部（enrichStage，rerank
+				// 前）——本层不覆盖 Text（父块回捞文本不能被子块 Content 冲掉）
+				if meta.ContextHeader != "" {
+					if hit.Metadata == nil {
+						hit.Metadata = map[string]any{}
+					}
+					hit.Metadata["context_header"] = meta.ContextHeader
+				}
 				if !meta.Enabled {
 					continue // 停用块剔除（spec §4；topK 截取后过滤，偏差 3）
 				}
-			} else if !errors.Is(err, ErrChunkNotFound) {
-				return nil, err
 			} // 缺行视为 true（生成问题条目 chunk_id 指原文块，原文块行已查）
 		}
 		if sd.docID != "" {
@@ -208,7 +313,50 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 		}
 		hits = append(hits, hit)
 	}
-	return hits, nil
+
+	// 31.5l 批 B：image 证据合并（WeKnora InheritImageEvidence 对齐）——
+	// 同 image_path 的 image_vector 命中与 caption/ocr 命中去重：保留文本命中
+	// （rerank/回答上下文更稳），继承图片证据标记（kb_image_evidence=true）。
+	// 31.5w：基础去重/近重复合并/查询扩展/rerank/父块回捞/FilterTopK 已全部
+	// 下沉 SimpleKB.Retrieve（编排统一，对齐 WeKnora chat pipeline 顺序），
+	// 检索测试面不再重复编排（原 31.5z 编排段删除——规则 8）
+	return mergeImageEvidence(hits), nil
+}
+
+// mergeImageEvidence 同 image_path 去重：image_vector 命中被 caption/ocr 命中
+// 吸收（保留方 metadata 标 kb_image_evidence=true 供前端取原图）；无冲突原样。
+func mergeImageEvidence(hits []SearchHit) []SearchHit {
+	isVector := func(h SearchHit) bool {
+		st, _ := h.Metadata["source_type"].(string)
+		return st == "image_vector"
+	}
+	byPath := map[string]int{}
+	kept := make([]SearchHit, 0, len(hits))
+	for _, h := range hits {
+		path, _ := h.Metadata["image_path"].(string)
+		if path != "" {
+			if i, ok := byPath[path]; ok {
+				prevIsVector := isVector(kept[i])
+				// 同图冲突：保留文本命中，吸收 vector 命中的证据
+				if isVector(h) && !prevIsVector {
+					if kept[i].Metadata == nil {
+						kept[i].Metadata = map[string]any{}
+					}
+					kept[i].Metadata["kb_image_evidence"] = true
+					continue
+				}
+				if !isVector(h) && prevIsVector {
+					h.Metadata["kb_image_evidence"] = true
+					kept[i] = h
+					continue
+				}
+			} else {
+				byPath[path] = len(kept)
+			}
+		}
+		kept = append(kept, h)
+	}
+	return kept
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -222,16 +370,17 @@ func (s *SearchService) kbType(_ context.Context, kbID string) (string, error) {
 	return kb.Type, nil
 }
 
-// searchTopK 真值链：请求 → KB config → 5（对齐 multiKBLimit 惯例，非零即采用）
-func searchTopK(req, cfgKB int) int {
+// searchTopK 真值链：请求 → 代码默认 30（31.5h 对齐 WeKnora embedding_top_k=30：
+// 大召回粗筛 + rerank 精排兜底；非零即采用。31.5m：KB config 级摘除）
+func searchTopK(req int) int {
 	if req != 0 {
 		return req
 	}
-	if cfgKB != 0 {
-		return cfgKB
-	}
-	return 5
+	return defaultRetrievalTopK
 }
+
+// ptrFloat64 浮点指针助手（检索默认阈值构造；地址不可取常量故经变量）
+func ptrFloat64(v float64) *float64 { return &v }
 
 // indexTypeBadge mode 级徽标（spec 偏差 1：hybrid 条目级来源不可得）
 func indexTypeBadge(t common.IndexTypeKind) string {

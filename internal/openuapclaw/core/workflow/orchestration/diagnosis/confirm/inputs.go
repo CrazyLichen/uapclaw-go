@@ -29,20 +29,22 @@ var probeOrder = []diagstate.DiagnosisScope{
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // ProbeProposal 统一取数纯函数：按深度优先序探测三上游命名空间，取第一个
-// diagnosis_state.Proposal 非空的节点产出。返回 (proposal, proposalSource, found)；
-// 全空 = 缺位（调用方按防御分支处置）。
+// diagnosis_state.Conclusion.Solution 非空的节点产出（31.8 决议 14：结构化结论
+// 载体替代 Proposal 字符串）。返回 (solution, proposalSource, fullState, found)；
+// fullState=上游完整 diagnosis_state（确认恢复从头重执行语义下 Features 等字段
+// 随状态链续传的载体——31.8 集成实证：仅透传结论串会丢表象/根因）；全空 = 缺位。
 //
 // 键形态（真实链校准实证）：io_state 顶层键=节点 id，值为双层嵌套
 // {nodeID: outputs}（SetOutputs UpdateByID(nodeID, {nodeID: data})，
 // workflow_commit_state.go:62-71）。
-func ProbeProposal(tr state.ReadableStateLike) (string, diagstate.DiagnosisScope, bool) {
+func ProbeProposal(tr state.ReadableStateLike) (string, diagstate.DiagnosisScope, *diagstate.DiagnosisState, bool) {
 	for _, src := range probeOrder {
 		st := loadNodeState(tr, src)
-		if st != nil && st.Proposal != "" {
-			return st.Proposal, src, true
+		if st != nil && st.Conclusion.Solution != "" {
+			return st.Conclusion.Solution, src, st, true
 		}
 	}
-	return "", "", false
+	return "", "", nil, false
 }
 
 // ConfirmInputs 装配注册用 inputsSchema（state.Transformer 轨，非 dict 多键轨
@@ -53,12 +55,16 @@ func ProbeProposal(tr state.ReadableStateLike) (string, diagstate.DiagnosisScope
 // 缺位时 ready=false 透传，节点体按防御分支处置。
 func ConfirmInputs() state.Transformer {
 	return func(tr state.ReadableStateLike) map[string]any {
-		proposal, src, ok := ProbeProposal(tr)
-		return map[string]any{
+		proposal, src, full, ok := ProbeProposal(tr)
+		out := map[string]any{
 			"proposal":        proposal,
 			"proposal_source": string(src),
 			"ready":           ok,
 		}
+		if full != nil {
+			out["diagnosis_state"] = full.Serialize() // 全量上游状态随链透传
+		}
+		return out
 	}
 }
 

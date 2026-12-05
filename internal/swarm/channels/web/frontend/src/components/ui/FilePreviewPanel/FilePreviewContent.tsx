@@ -11,6 +11,7 @@ import {
   getPreviewCopyText,
   getPreviewFileLabel,
   isJsonFilePath,
+  isHtmlFilePath,
   isMarkdownFilePath,
   isPdfFilePath,
   isPreviewableImagePath,
@@ -49,6 +50,8 @@ export type FilePreviewContentProps = {
   errorText?: string | null;
   labels: FilePreviewContentLabels;
   testId?: string;
+  /** 31.5b：隐藏内置头部（调用方在更外层提供单行标题栏时用，避免双标题双行） */
+  hideHeader?: boolean;
 };
 
 /**
@@ -64,11 +67,13 @@ export function FilePreviewContent({
   errorText,
   labels,
   testId = 'file-preview-content',
+  hideHeader = false,
 }: FilePreviewContentProps) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const isMarkdown = file ? isMarkdownFilePath(file.path) : false;
   const isPython = file ? isPythonFilePath(file.path) : false;
   const isJson = file ? isJsonFilePath(file.path) : false;
+  const isHtml = file ? isHtmlFilePath(file.path) : false;
   const isPdf = file ? isPdfFilePath(file.path) : false;
   const isImage = file ? isPreviewableImagePath(file.path) : false;
   const markdownParts = useMemo(() => splitMarkdownFrontMatter(file?.content || ''), [file]);
@@ -118,7 +123,8 @@ export function FilePreviewContent({
       ) : null}
       {selected && selectedPreviewable && file ? (
         <>
-          <header className="file-preview-content__header">
+          {!hideHeader ? (
+            <header className="file-preview-content__header">
             <span className="file-preview-content__header-title" title={file.path} data-testid={`${testId}-title`}>
               {getPreviewFileLabel(file.path)}
             </span>
@@ -146,6 +152,7 @@ export function FilePreviewContent({
               </button>
             </div>
           </header>
+          ) : null}
           <div className="file-preview-content__body" data-testid={`${testId}-body`}>
             {status === 'loading' && !showStaleContentDuringLoading ? (
               <div className="file-preview-state" data-testid={stateTestId} data-variant="loading">
@@ -184,11 +191,22 @@ export function FilePreviewContent({
                 {formattedContent || ' '}
               </pre>
             ) : null}
+            {(status === 'success' || showStaleContentDuringLoading) && file.content != null && isHtml ? (
+              /* 31.5c 反馈⑤：html 按格式渲染（沙箱 iframe srcDoc），不再显示源码 */
+              <iframe
+                title={getPreviewFileLabel(file.path)}
+                srcDoc={file.content}
+                sandbox=""
+                className="file-preview-pdf h-full min-h-[320px] w-full bg-white"
+                data-testid={`${testId}-html`}
+              />
+            ) : null}
             {(status === 'success' || showStaleContentDuringLoading) &&
             file.content != null &&
             !isMarkdown &&
             !isPython &&
-            !isJson ? (
+            !isJson &&
+            !isHtml ? (
               <pre className="file-preview-code" data-testid={`${testId}-code`}>
                 {file.content || ' '}
               </pre>

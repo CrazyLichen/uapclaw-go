@@ -17,9 +17,10 @@ func TestWordParser_Parse_段落sidecar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if len(docs) != 1 {
-		t.Fatalf("docs = %d, want 1", len(docs))
+	if len(docs) < 1 {
+		t.Fatalf("docs 为空")
 	}
+	// 31.5l：docs[0] 恒为正文（image 子文档并列在后）
 	sm := docs[0].SourceMaps
 	if sm == nil || len(sm.Paragraphs) == 0 {
 		t.Fatal("Document.SourceMaps 应含非空 Paragraphs")

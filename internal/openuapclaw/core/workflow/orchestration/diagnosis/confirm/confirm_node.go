@@ -2,13 +2,12 @@ package confirm
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -56,7 +55,7 @@ func NewConfirmNode(cfg *diagstate.WorkflowConfig, classifier *IntentClassifier)
 
 // Execute 四步执行体（spec 31.7 §2.3）：
 // ①归一化取数防御（inputs 已由 ConfirmInputs transformer 归一）
-// ②WriteStream 结论段先行（EndNodeStream 帧 → runner mapNodeCommitChunk →
+// ②WriteStream 结论段先行（31.6：answer 帧 → runner ParseStreamChunk 映射 →
 //
 //	chat.final；INPUT_REQUIRED 时 Invoke 保留全部 chunks——workflow.go:193-198）
 //
@@ -67,7 +66,8 @@ func NewConfirmNode(cfg *diagstate.WorkflowConfig, classifier *IntentClassifier)
 // ④恢复三层判定（user_input 恒 string——spec 31.7 §7）
 func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	sess *session.NodeSessionFacade) (map[string]any, error) {
-	// ①归一化取数 + 防御
+	// ①归一化取数 + 防御（31.8 决议 14：结论消费改 DiagnosisConclusion 结构化
+	// 载体——comp state 最新态携带；inputs proposal/proposal_source 兼容键回落）
 	ready, _ := inputs["ready"].(bool)
 	if !ready {
 		logger.Error(logComponentConfirm).
@@ -75,30 +75,41 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 			Msg("confirm node: proposal missing (upstream produced empty)")
 		return nil, fmt.Errorf("confirm node: proposal missing")
 	}
-	proposal := diagStr(inputs["proposal"])
-	srcRaw, _ := inputs["proposal_source"].(string)
-	src := diagstate.DiagnosisScope(srcRaw)
 	// comp state 优先装载（挂起恢复重放时 inputs 为陈旧快照，自身 comp state
 	// 最新——kbsearch loadOrCreateState 同款纪律）
 	st := n.loadState(sess, inputs)
-	// 结论段仅在"新方案首次呈现"时外发（挂起恢复重放防重播——同 proposal 已
-	// 呈现则跳过 WriteStream；back→重检索出新 proposal 时照常外发）
-	fresh := !st.ProposalPresented || st.Proposal != proposal || st.ProposalSource != src
-	st.Proposal = proposal
-	st.ProposalSource = src
+	cstate := loadConfirmState(sess)
+	solution := st.Conclusion.Solution
+	if solution == "" {
+		solution = diagStr(inputs["proposal"])
+	}
+	src := st.Conclusion.SourceScope
+	if src == "" {
+		src = diagstate.DiagnosisScope(diagStr(inputs["proposal_source"]))
+	}
+	// 结论段仅在"新方案首次呈现"时外发（挂起恢复重放防重播——同结论已呈现则
+	// 跳过 WriteStream；back→重检索出新结论时照常外发；31.8：呈现标记迁私有
+	// comp state，以"结论内容+来源"为呈现指纹）
+	fresh := !cstate.Presented || cstate.PresentedKey != presentationKey(solution, src)
 	if fresh {
-		// ②结论段先行（EndNodeStream 帧；runner 消费端 Payload{"response": 整段}）
+		// ②结论段先行（31.6 勘误：answer 帧——runner ParseStreamChunk 同款映射
+		// → chat.final；EndNodeStream 特判已删，全节点统一聊天协议）
 		if err := sess.WriteStream(ctx, stream.OutputSchema{
-			Type:  constants.EndNodeStream,
+			Type:  "answer",
 			Index: 0,
 			Payload: map[string]any{
-				"response": proposal,
+				"output":      solution,
+				"result_type": "answer",
+				"chunked":     false,
 			},
 		}); err != nil {
 			return nil, err
 		}
-		st.ProposalPresented = true
-		n.saveState(sess, st) // 呈现标记入 comp state（挂起 commitCMP 前落盘）
+		// 31.6：呈现的方案文本用户可见 → assistant History 事件（忠实重放）
+		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "confirm", Text: solution})
+		cstate.Presented = true
+		cstate.PresentedKey = presentationKey(solution, src)
+		saveConfirmState(sess, cstate) // 呈现标记入私有 comp state（挂起 commitCMP 前落盘）
 	}
 	// ③挂起（恢复重放重新到达本调用点，队列应答同步弹出——InteractWithResult
 	// 首调 PanicGraphInterrupt，IntentNode/kbsearch 同链）
@@ -109,25 +120,36 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	if err != nil {
 		return nil, err
 	}
-	// ④三层判定（恢复路径）
+	// ④三层判定（恢复路径；31.8 决议 14：判定结果迁 confirm 私有 comp state——
+	// 路由由本节点 outputs.action 自决，不写共享 state）
 	userInput := extractUserInput(ans)
 	kind, via := ClassifyUserInput(ctx, n.classifier, userInput)
-	st.ConfirmAnswer = kind
-	st.Trail = append(st.Trail, fmt.Sprintf("confirm: answer=%s via=%s input=%q",
-		kind, via, truncate(userInput, 80)))
-	n.saveState(sess, st)
+	cstate.Answer = kind
+	saveConfirmState(sess, cstate)
+	// 31.6：用户应答（原话）→ user History 事件；kind/via 内部判定走日志字段
+	st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "confirm", Text: userInput})
+	if kind != diagstate.ConfirmAnswered && userInput != "" {
+		// 未解决/纯补充：用户文本并入共享 Extras（31.8 决议——kbsearch 退回重入
+		// 经 loop.ProposedDigest 感知后重检索，补充特征由 Extras 携带）
+		st.Features.Extras = append(st.Features.Extras, userInput)
+		// Phase 清回（2026-12-16 Phase 快道配套）：kbsearch 发卡时置
+		// card_pending，back 重入若不清，快道会误命中劫持 confirm 的恢复循环
+		st.Phase = diagstate.PhaseRetrieved
+	}
 	logger.Info(logComponentConfirm).
 		Str("answer", string(kind)).
 		Str("via", via).
 		Str("source", string(src)).
+		Str("input", truncate(userInput, 80)).
 		Msg("confirm answer classified")
 	if kind == diagstate.ConfirmAnswered {
 		return map[string]any{"action": ActionOutSettle, "diagnosis_state": st}, nil
 	}
+	// 用户原话已入 History（user/confirm）+ Extras（31.8 决议载体）——
+	// 下游（kbsearch 重入归并 / agent 增量 query）从状态链取，不新增字段
 	return map[string]any{
 		"action":          ActionOutBack,
 		"back_source":     string(src),
-		"feedback":        userInput, // 未解决补充文本 → kbsearch 重入归并
 		"diagnosis_state": st,
 	}, nil
 }
@@ -138,26 +160,35 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 // comp state 缺失 → inputs 归一化结果回落（首跑形态）。
 func (n *ConfirmNode) loadState(sess *session.NodeSessionFacade,
 	inputs map[string]any) *diagstate.DiagnosisState {
-	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
-		ws.CommitCmp()
-	}
-	if v, err := sess.GetState(state.StringKey(diagstate.StateKey())); err == nil && v != nil {
-		if m, ok := v.(map[string]any); ok {
-			if st := diagstate.FromMap(m); st != nil && st.Proposal != "" {
+	// 31.8 修复（J7_2 实证）：diagnosis_state 一律 inputs 装载——confirm 是
+	// 状态消费方非写入方：comp state 里是自己上次 saveState 的旧快照，back
+	// 重新进入时会把上游最新结论压掉（fresh 误判 false → 方案段不发）。
+	// 挂起恢复重放从头执行 Execute 且 inputs 快照全量（④逻辑重跑），无信息丢失。
+	_ = sess // 会话仅用于 confirmState 交互私有态（loadConfirmState），不再承载共享态
+	if raw, ok := inputs["diagnosis_state"]; ok && raw != nil {
+		data, merr := json.Marshal(raw)
+		if merr == nil {
+			st := &diagstate.DiagnosisState{}
+			if uerr := json.Unmarshal(data, st); uerr == nil {
+				if st.Conclusion.Solution == "" {
+					st.Conclusion.Solution = diagStr(inputs["proposal"])
+				}
+				if st.Conclusion.SourceScope == "" {
+					if src, ok := inputs["proposal_source"].(string); ok {
+						st.Conclusion.SourceScope = diagstate.DiagnosisScope(src)
+					}
+				}
 				return st
 			}
 		}
 	}
-	st := &diagstate.DiagnosisState{Proposal: diagStr(inputs["proposal"])}
+	st := &diagstate.DiagnosisState{Conclusion: diagstate.DiagnosisConclusion{
+		Solution: diagStr(inputs["proposal"]),
+	}}
 	if src, ok := inputs["proposal_source"].(string); ok {
-		st.ProposalSource = diagstate.DiagnosisScope(src)
+		st.Conclusion.SourceScope = diagstate.DiagnosisScope(src)
 	}
 	return st
-}
-
-// saveState 写 comp state（挂起恢复可见；Serialize 纯数据 map）
-func (n *ConfirmNode) saveState(sess *session.NodeSessionFacade, st *diagstate.DiagnosisState) {
-	sess.UpdateState(map[string]any{diagstate.StateKey(): st.Serialize()})
 }
 
 // extractUserInput 恢复应答 → string（形态解包：{"answers": ...} 包装 / 裸 string
@@ -192,6 +223,11 @@ func extractUserInput(ans any) string {
 
 // diagStr any → string 安全提取
 func diagStr(v any) string { s, _ := v.(string); return s }
+
+// presentationKey 呈现指纹（结论内容+来源——防重播判定键，31.8 迁私有 comp state）
+func presentationKey(solution string, src diagstate.DiagnosisScope) string {
+	return string(src) + "|" + solution
+}
 
 // truncate 审计文案截断
 func truncate(s string, n int) string {

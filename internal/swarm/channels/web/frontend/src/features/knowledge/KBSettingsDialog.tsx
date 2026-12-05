@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KBListItem, WizardChunkerConfig } from './knowledgePresentation';
-import { extractChunker, buildKBConfigJSON, validateBasic, validateChunker, needsReparseHint } from './kbSettingsPresentation';
+import { extractChunker, buildKBConfigJSON, validateBasic, validateChunker, needsReparseHint, CHUNKER_STRATEGY_OPTIONS } from './kbSettingsPresentation';
 
 // KBSettingsDialogProps 弹窗入参（父组件负责调 API 与刷新）
 interface KBSettingsDialogProps {
@@ -81,15 +81,15 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
         {tab === 'basic' && (
           <div className="kb-settings__basic flex flex-col gap-2 text-sm" data-testid="kb-settings-basic">
             <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.kbName')}</span>
+              <span className="text-xs text-text-secondary">{t('knowledge.kbName')}</span>
               <input className="rounded border px-2 py-1" data-testid="kb-settings-name" value={name} onChange={(e) => setName(e.target.value)} />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.kbDescription')}</span>
+              <span className="text-xs text-text-secondary">{t('knowledge.kbDescription')}</span>
               <textarea className="h-20 rounded border p-2" data-testid="kb-settings-description" value={description} onChange={(e) => setDescription(e.target.value)} />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.kbFolder')}</span>
+              <span className="text-xs text-text-secondary">{t('knowledge.kbFolder')}</span>
               <input className="rounded border px-2 py-1" data-testid="kb-settings-folder" value={folderPath} onChange={(e) => setFolderPath(e.target.value)} />
             </label>
             {basicError && <span className="text-xs text-red-500" data-testid="kb-settings-basic-error">{t(`knowledge.settingsError.${basicError}`, basicError)}</span>}
@@ -108,20 +108,31 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
         {tab === 'chunker' && (
           <div className="kb-settings__chunker flex flex-col gap-2 text-sm" data-testid="kb-settings-chunker">
             <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.chunkerType')}</span>
+              <span className="text-xs text-text-secondary">{t('knowledge.chunkerType')}</span>
               <select className="rounded border px-2 py-1" data-testid="kb-settings-chunk-type" value={chunker.type} onChange={(e) => setChunker({ ...chunker, type: e.target.value })}>
-                {/* 后端解析链/试切仅支持 text 切分器（chunk_service.Preview 同款约束） */}
-                <option value="text">text</option>
+                {/* 策略全量放行（后端 WeknoraStrategy 合法集）；中文标签见 chunkerStrategy* i18n */}
+                {CHUNKER_STRATEGY_OPTIONS.map((s) => (
+                  <option key={s} value={s}>{t(`knowledge.chunkerStrategy.${s}`, s)}</option>
+                ))}
               </select>
+              <span className="text-xs text-text-secondary">{t(`knowledge.chunkerStrategyHint.${chunker.type}`, '')}</span>
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.chunkerSize')}</span>
-              <input type="number" className="rounded border px-2 py-1" data-testid="kb-settings-chunk-size" value={chunker.chunk_size} onChange={(e) => setChunker({ ...chunker, chunk_size: Number(e.target.value) })} />
+            {/* 31.5c 反馈②：块大小/块重叠不再在库配置暴露（默认 512/80，文档级编辑时展示） */}
+            {/* 31.5w：父子分块开关 + 父块大小（child=chunk_size，对齐 WeKnora chunking） */}
+            <label className="flex items-center gap-2" data-testid="kb-settings-parent-child">
+              <input type="checkbox" checked={chunker.enable_parent_child === true}
+                onChange={(e) => setChunker({ ...chunker, enable_parent_child: e.target.checked })} />
+              <span className="text-xs text-text-secondary">{t('knowledge.parentChildToggle')}</span>
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs opacity-60">{t('knowledge.chunkerOverlap')}</span>
-              <input type="number" className="rounded border px-2 py-1" data-testid="kb-settings-chunk-overlap" value={chunker.chunk_overlap} onChange={(e) => setChunker({ ...chunker, chunk_overlap: Number(e.target.value) })} />
-            </label>
+            {chunker.enable_parent_child && (
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-text-secondary">{t('knowledge.parentChunkSize')}</span>
+                <input type="number" min={1} className="rounded border px-2 py-1"
+                  data-testid="kb-settings-parent-size"
+                  value={chunker.parent_chunk_size ?? 4096}
+                  onChange={(e) => setChunker({ ...chunker, parent_chunk_size: Number(e.target.value) })} />
+              </label>
+            )}
             {chunkerError && <span className="text-xs text-red-500" data-testid="kb-settings-chunker-error">{t(`knowledge.settingsError.${chunkerError}`, chunkerError)}</span>}
             <button type="button" className="self-start rounded border px-2 py-0.5 text-xs" data-testid="kb-settings-chunker-save" onClick={saveChunker}>
               {t('knowledge.save')}

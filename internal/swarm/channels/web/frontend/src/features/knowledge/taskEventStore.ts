@@ -16,6 +16,18 @@ export interface KBParsedTaskEvent {
   timestamp: number;
 }
 
+// STAGE_START_PROGRESS started(stage) 相位到达时的进度基线（31.5b 反馈②：
+// 后端进度只在阶段 finished 推进，parsing 长阶段期间恒 0% 不可感知；
+// 前端按"上一阶段 finished = 本阶段 started"推导阶段起点权重，纯展示推导不改后端。
+// 权重表对齐 kbadmin/progress.go stageProgressWeights）
+const STAGE_START_PROGRESS: Record<string, number> = {
+  parsing: 0,
+  chunking: 25,
+  embedding: 50,
+  triple: 75,
+  extracting: 90,
+};
+
 // EventClientShape webClient.on 的最小结构（注入面：仅 WS 协议边界替身）
 // handler 收到完整 WsEvent（payload 挂 event.payload），对齐 TypedEventHandler 签名
 export interface EventClientShape {
@@ -46,7 +58,19 @@ export class KBTaskEventStore {
       id: e.task_id, doc_id: e.doc_id, kb_id: e.kb_id,
       status: 'pending', progress: 0, stage_desc: '', cancel_reason: '', created_at: e.timestamp,
     };
-    if (e.phase === 'status' && e.status) cur.status = e.status;
+    if (e.phase === 'status' && e.status) {
+      cur.status = e.status;
+    } else if (e.phase === 'started' && STAGE_START_PROGRESS[e.stage] !== undefined) {
+      // started(stage)：进度推到本阶段起点权重 + stage_desc 实时显示当前阶段
+      // （后端快照只在阶段 finished 推进——31.5b 反馈②：长阶段期间前端自推导展示）
+      if (STAGE_START_PROGRESS[e.stage] > cur.progress) {
+        cur.progress = STAGE_START_PROGRESS[e.stage];
+      }
+      cur.stage_desc = e.stage;
+      cur.status = 'processing';
+    } else if (e.phase === 'finished') {
+      cur.stage_desc = e.stage;
+    }
     let stages: Record<string, { started_at: number; error: string }> = {};
     try {
       stages = cur.stages_json ? JSON.parse(cur.stages_json) : {};
@@ -69,6 +93,11 @@ export class KBTaskEventStore {
   // getTasksForKB 按 kb_id 过滤快照
   getTasksForKB(kbId: string): KBTaskItem[] {
     return [...this.tasks.values()].filter((t) => t.kb_id === kbId);
+  }
+
+  // snapshotById 单任务快照（31.5m：全局上传任务面板消费；不存在返回 undefined）
+  snapshotById(taskId: string): KBTaskItem | undefined {
+    return this.tasks.get(taskId);
   }
 
   // notifyOnChange 注册变更监听（React useEffect 订阅入口）

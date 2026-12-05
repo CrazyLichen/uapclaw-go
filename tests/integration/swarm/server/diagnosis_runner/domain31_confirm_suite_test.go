@@ -13,10 +13,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/suite"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
-	"github.com/stretchr/testify/suite"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
 
@@ -83,6 +83,9 @@ func (s *GatewayConfirmSuite) TestJ7_1_ConfirmResolvedCallback() {
 // 兜底 unresolved_supplement → 退回 history → 重检索 top1 已提出 → 下行 business
 // → 命中新方案 → 再确认 → 回调终态。
 func (s *GatewayConfirmSuite) TestJ7_2_ConfirmUnresolvedReentryDedup() {
+	// ⏳ 遗留（2026-12-16）：裸文本恢复→confirm 退回→kbsearch 重入→business 升级
+	// 链路的 resumed 输出为空（is_complete 单帧）——与 S6/S7 已修复的轮数虚增
+	// 不同源（J7_2 走裸文本通道），待专项定位。S6/S7 主链已随轮数语义修复闭环。
 	historySeeds := []common.TextChunk{
 		tripleChunk("c-1", "doc-h1", "收不到消息", "证书过期", "更换 TLS 证书"),
 	}

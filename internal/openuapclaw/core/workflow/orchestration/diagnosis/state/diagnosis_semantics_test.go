@@ -19,7 +19,8 @@ func TestNormalizeText(t *testing.T) {
 	}
 }
 
-// TestBuildQueryText title-boost 序合成，空字段跳过（spec §3 第 6 条）
+// TestBuildQueryText 31.8 决议 12 标签版：五节固定序+章节标签，空节跳过，
+// 附件元信息段删除（图片内容已入机器池章节）
 func TestBuildQueryText(t *testing.T) {
 	st := &DiagnosisState{
 		Features: DiagnosisFeatures{Symptom: "标题 内容", Component: "推送服务", Extras: []string{"高峰期出现"}},
@@ -27,19 +28,18 @@ func TestBuildQueryText(t *testing.T) {
 			ErrorCodes: []string{"500", "502"}, StackSnippets: []string{"db.getConnection"}, UIState: "红色告警",
 		},
 	}
-	atts := []ProblemAttachment{{Filename: "error.png", MimeType: "image/png"}}
-	got := BuildQueryText(st, atts)
-	want := "标题 内容\n500 502\ndb.getConnection\n红色告警\n高峰期出现\n附件: error.png(image/png)"
+	got := BuildQueryText(st)
+	want := "表象：标题 内容\n错误码：500 502\n堆栈信息：db.getConnection\n界面状态：红色告警\n补充特征：高峰期出现"
 	if got != want {
 		t.Fatalf("合成错:\n got=%q\nwant=%q", got, want)
 	}
-	// 全空机器池/Extras/附件 → 只有 Symptom（不产垃圾段）
-	got2 := BuildQueryText(&DiagnosisState{Features: DiagnosisFeatures{Symptom: "仅表象"}}, nil)
-	if got2 != "仅表象" {
+	// 全空机器池/Extras → 只有表象节（空节跳过不产垃圾段）
+	got2 := BuildQueryText(&DiagnosisState{Features: DiagnosisFeatures{Symptom: "仅表象"}})
+	if got2 != "表象：仅表象" {
 		t.Fatalf("空字段跳过错: %q", got2)
 	}
 	// nil state 安全
-	if got := BuildQueryText(nil, nil); got != "" {
+	if got := BuildQueryText(nil); got != "" {
 		t.Fatalf("nil state: %q", got)
 	}
 }
@@ -63,67 +63,56 @@ func TestIsReady(t *testing.T) {
 	}
 }
 
-// TestShouldRewrite 改写触发规则矩阵（spec 31.4 §4.1；判据=数据量 Extras 非空，
-// rounds 只做总闸不兼职判据——rounds>0 可能来自零补充轮次会误触发）
+// TestShouldRewrite 改写触发规则矩阵（spec 31.4 §4.1；31.8 修订：闩锁入参化——
+// 迁 kbsearch comp state；判据=数据量 Extras 非空，rounds 只做总闸不兼职判据）
 func TestShouldRewrite(t *testing.T) {
-	ready := func(extras []string, rounds int, latched bool) *DiagnosisState {
+	ready := func(extras []string, rounds int) *DiagnosisState {
 		return &DiagnosisState{
 			Features:       DiagnosisFeatures{Symptom: "s", Component: "c", Extras: extras},
 			GuidanceRounds: rounds,
-			RewriteLatched: latched,
 		}
 	}
 	limit := 2
 
 	// 单向：永不触发
-	if ShouldRewrite(ready(nil, 0, false), DirectionSingle, limit, RewriteModeAuto) {
+	if ShouldRewrite(ready(nil, 0), false, DirectionSingle, limit, RewriteModeAuto) {
 		t.Fatal("单向不应改写")
 	}
 	// 无命中 + Extras 空 → skip（纯原始输入无料可融）
-	if ShouldRewrite(ready(nil, 0, false), DirectionNone, limit, RewriteModeAuto) {
+	if ShouldRewrite(ready(nil, 0), false, DirectionNone, limit, RewriteModeAuto) {
 		t.Fatal("无命中+无补充不应改写")
 	}
 	// 无命中 + Extras 非空 → 触发
-	if !ShouldRewrite(ready([]string{"偶发"}, 0, false), DirectionNone, limit, RewriteModeAuto) {
+	if !ShouldRewrite(ready([]string{"偶发"}, 0), false, DirectionNone, limit, RewriteModeAuto) {
 		t.Fatal("无命中+有补充应改写")
 	}
 	// 无命中 + rounds>0 但 Extras 空 → 仍 skip（数据量判据，非过程量）
-	if ShouldRewrite(ready(nil, 2, false), DirectionNone, limit, RewriteModeAuto) {
+	if ShouldRewrite(ready(nil, 2), false, DirectionNone, limit, RewriteModeAuto) {
 		t.Fatal("rounds>0 但 Extras 空不应改写")
 	}
 	// 多向收敛不动（rounds ≥ 上限-1）→ 触发
-	if !ShouldRewrite(ready([]string{"偶发"}, 1, false), DirectionMulti, limit, RewriteModeAuto) {
+	if !ShouldRewrite(ready([]string{"偶发"}, 1), false, DirectionMulti, limit, RewriteModeAuto) {
 		t.Fatal("收敛不动应改写")
 	}
 	// 多向但 rounds 未到 → 不触发（还在引导环内）
-	if ShouldRewrite(ready([]string{"偶发"}, 0, false), DirectionMulti, limit, RewriteModeAuto) {
+	if ShouldRewrite(ready([]string{"偶发"}, 0), false, DirectionMulti, limit, RewriteModeAuto) {
 		t.Fatal("引导未到上限不应改写")
 	}
 	// 闩锁已置 → 除单向恒触发
-	if !ShouldRewrite(ready(nil, 0, true), DirectionNone, limit, RewriteModeAuto) {
+	if !ShouldRewrite(ready(nil, 0), true, DirectionNone, limit, RewriteModeAuto) {
 		t.Fatal("闩锁置位应恒改写")
 	}
 	// off 全禁 / on 全开（除单向）
-	if ShouldRewrite(ready([]string{"偶发"}, 1, false), DirectionNone, limit, RewriteModeOff) {
+	if ShouldRewrite(ready([]string{"偶发"}, 1), false, DirectionNone, limit, RewriteModeOff) {
 		t.Fatal("off 全禁")
 	}
-	if !ShouldRewrite(ready(nil, 0, false), DirectionNone, limit, RewriteModeOn) {
+	if !ShouldRewrite(ready(nil, 0), false, DirectionNone, limit, RewriteModeOn) {
 		t.Fatal("on 全开")
 	}
 	// nil state 防御
-	if ShouldRewrite(nil, DirectionNone, limit, RewriteModeAuto) {
+	if ShouldRewrite(nil, false, DirectionNone, limit, RewriteModeAuto) {
 		t.Fatal("nil state 不应触发")
 	}
-}
-
-// TestLatchRewrite 闩锁置位（进图状态随 checkpointer 持久）
-func TestLatchRewrite(t *testing.T) {
-	st := &DiagnosisState{}
-	LatchRewrite(st)
-	if !st.RewriteLatched {
-		t.Fatal("置位")
-	}
-	LatchRewrite(nil) // 不 panic
 }
 
 // TestLoadWorkflowConfigRewriteMode 配置加载：query_rewrite 键与默认值
@@ -135,5 +124,20 @@ func TestLoadWorkflowConfigRewriteMode(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "diagnosis_workflow.yaml"), []byte("query_rewrite: off\n"), 0o644)
 	if cfg := LoadWorkflowConfig(dir); cfg.QueryRewrite != RewriteModeOff {
 		t.Fatalf("off 配置: %v", cfg.QueryRewrite)
+	}
+}
+
+// TestSectionConstants 章节标签常量契约（spec 31.8 §4：值序固定，查询与沉淀正文共用）
+func TestSectionConstants(t *testing.T) {
+	pairs := []struct{ got, want string }{
+		{SectionSymptom, "表象："}, {SectionErrorCodes, "错误码："},
+		{SectionStack, "堆栈信息："}, {SectionUIState, "界面状态："},
+		{SectionExtras, "补充特征："}, {SectionTrouble, "排查方法："},
+		{SectionRootCause, "根因："}, {SectionSolution, "方案："},
+	}
+	for _, p := range pairs {
+		if p.got != p.want {
+			t.Fatalf("标签漂移: got=%q want=%q", p.got, p.want)
+		}
 	}
 }
