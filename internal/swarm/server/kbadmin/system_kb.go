@@ -165,8 +165,14 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 		// 失效，属 31.5m 反馈⑥「KB 级检索与增强配置删除」裁决的连带影响）
 	}
 	if spec.History {
-		// 历史工单库差异：一条工单=一个 document（4000/0 整单不切）
-		cfg["chunker"] = map[string]any{"type": "text", "chunk_size": 4000, "chunk_overlap": 0}
+		// 历史工单库切分定稿（31.5x）：父子分块——子块 512 精确匹配、父块
+		// 4096 承载整单全文（原 4000/0 整单不切的"全文一次带进上下文"语义
+		// 由父块回捞承接）；保持 text 型不用 auto（多父块概率高，一单一父块
+		// 语义破裂）；一条工单=一个 document 不变
+		cfg["chunker"] = map[string]any{
+			"type": "text", "chunk_size": 512, "chunk_overlap": 50,
+			"enable_parent_child": true, "parent_chunk_size": 4096,
+		}
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {

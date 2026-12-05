@@ -40,8 +40,12 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 	require.Equal(t, 50, cBiz.Chunker.ChunkOverlap)
 
 	cHist := ParseKBConfig(hist.ConfigJSON)
-	require.Equal(t, 4000, cHist.Chunker.ChunkSize)
-	require.Equal(t, 0, cHist.Chunker.ChunkOverlap)
+	// 31.5x：历史库父子切分定稿——子块 512/50，父块 4096（原 4000/0 整单不切
+	// 的全文语义由父块回捞承接）
+	require.Equal(t, 512, cHist.Chunker.ChunkSize)
+	require.Equal(t, 50, cHist.Chunker.ChunkOverlap)
+	require.True(t, cHist.Chunker.EnableParentChild)
+	require.Equal(t, 4096, cHist.Chunker.ParentChunkSize)
 }
 
 // TestUpsertSystemKBs_幂等指纹一致 已存在且 embedding 指纹一致 → 跳过（不重建）

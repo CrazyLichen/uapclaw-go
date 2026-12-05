@@ -167,26 +167,32 @@ func TestArchive_HitCountPath(t *testing.T) {
 // TestArchive_AgentPath_NewCase agent 路径：案例文档+边双写+metadata 全套+演进信号
 func TestArchive_AgentPath_NewCase(t *testing.T) {
 	kb, idx := newArchiveKB(t)
+	_ = idx
 	evolved := false
-	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
+	// 31.5x：案例文档走 Archive 闭包（kbadmin 同步入口测试替身——捕获 doc 断言）
+	var archivedDoc *reranker.Document
+	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, doc reranker.Document) error {
+		archivedDoc = &doc
+		return nil
+	}, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: stubExtractRT(),
 		EvolveFn: func(ctx context.Context, st *diagstate.DiagnosisState) { evolved = true },
 		Now:      func() time.Time { return time.Unix(1700000000, 0) }}
 	st := stubState(diagstate.ScopeAgent, nil)
 	require.NoError(t, Archive(context.Background(), d, st))
 	require.True(t, evolved, "agent 路径演进信号触发")
-	// 案例文档（第一个 BuildIndex 调用 = chunks collection）
-	require.NotEmpty(t, idx.calls)
-	caseChunk := idx.calls[0]
+	// 案例文档（Archive 捕获；chunks 台账/向量写入由 kbadmin ArchiveCaseDoc 承担）
+	require.NotNil(t, archivedDoc, "案例文档应经 Archive 归档")
+	caseChunk := *archivedDoc
 	assert.Equal(t, "T-123", caseChunk.Metadata["problem_id"])
 	assert.Equal(t, "推送收不到", caseChunk.Metadata["title"])
 	assert.Equal(t, int64(1700000000), caseChunk.Metadata["settled_at"])
 	assert.Equal(t, []string{"检查证书有效期"}, caseChunk.Metadata["discriminative"])
 	assert.Contains(t, caseChunk.Text, "表象：推送收不到")
 	assert.Contains(t, caseChunk.Text, "方案：更换证书并轮换")
-	// 边（第二个 BuildIndex 调用 = triples collection）
-	require.GreaterOrEqual(t, len(idx.calls), 3, "案例1块+边2条")
-	edgeChunks := idx.calls[1:]
+	// 边（BuildIndex 调用 = triples collection；案例 chunk 已走 Archive 闭包）
+	require.GreaterOrEqual(t, len(idx.calls), 2, "边2条")
+	edgeChunks := idx.calls
 	for _, ec := range edgeChunks {
 		assert.Equal(t, ec.DocID, ec.Metadata["case_doc_id"], "doc_id=case_doc_id 级联删边契约")
 		assert.Equal(t, 1, ec.Metadata["hit_count"])
@@ -196,8 +202,12 @@ func TestArchive_AgentPath_NewCase(t *testing.T) {
 // TestArchive_BusinessPath_无根因降级 business 命中（结论无根因）→ 抽取照跑、
 // 归类边按内容取舍（可能无归类边），案例照常归档
 func TestArchive_BusinessPath_无根因降级(t *testing.T) {
-	kb, idx := newArchiveKB(t)
-	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
+	kb, _ := newArchiveKB(t)
+	archived := 0
+	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, doc reranker.Document) error {
+		archived++
+		return nil
+	}, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: NewExtractRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 			return `{"symptom_brief":"推送断连","root_cause_brief":"","component":"推送服务",
 				"steps":[],"triples":[]}`, nil
@@ -205,21 +215,24 @@ func TestArchive_BusinessPath_无根因降级(t *testing.T) {
 	st := stubState(diagstate.ScopeBusiness, nil)
 	st.Conclusion.RootCause = ""
 	require.NoError(t, Archive(context.Background(), d, st))
-	require.NotEmpty(t, idx.calls, "案例文档照常归档")
+	require.Equal(t, 1, archived, "案例文档照常归档")
 }
 
 // TestArchive_抽取失败降级 LLM 整体失败 → 案例以确定性字段归档（无摘要 metadata
 // 为状态兜底值），Error 后链路不中断（spec §5.4）
 func TestArchive_抽取失败降级(t *testing.T) {
-	kb, idx := newArchiveKB(t)
-	d := &Deps{KB: kb, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
+	kb, _ := newArchiveKB(t)
+	var archivedDoc *reranker.Document
+	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, doc reranker.Document) error {
+		archivedDoc = &doc
+		return nil
+	}, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: failExtractRT()}
 	st := stubState(diagstate.ScopeAgent, nil)
 	require.NoError(t, Archive(context.Background(), d, st), "降级不中断闭环")
-	require.NotEmpty(t, idx.calls)
-	caseChunk := idx.calls[0]
-	assert.Equal(t, "推送收不到", caseChunk.Metadata["symptom_brief"], "降级回退确定性字段")
-	assert.Equal(t, "证书过期", caseChunk.Metadata["root_cause_brief"])
+	require.NotNil(t, archivedDoc)
+	assert.Equal(t, "推送收不到", archivedDoc.Metadata["symptom_brief"], "降级回退确定性字段")
+	assert.Equal(t, "证书过期", archivedDoc.Metadata["root_cause_brief"])
 }
 
 // TestArchive_Lookup失败命中路径 bump 查边失败 → 降级跳过不中断（增量是优化不是闸门）

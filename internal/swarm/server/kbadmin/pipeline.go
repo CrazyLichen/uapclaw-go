@@ -256,8 +256,9 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 			meta.PreChunkID = prevChunkID
 		}
 		prevChunkID = chunks[i].ID
-		// 父子装配：metadata _parent_index → 父块 ID
-		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx < len(parentIDs) {
+		// 父子装配：metadata _parent_index → 父块 ID（-1 = 无宿主父块——
+		// 31.5x 归档短案例触发的越界修复：idx<0 不得索引 parentIDs）
+		if idx, ok := chunks[i].Metadata["_parent_index"].(int); ok && idx >= 0 && idx < len(parentIDs) {
 			meta.ParentChunkID = parentIDs[idx]
 		}
 		// 31.5n：image 子 chunk 宿主关联——ParentChunkID 取宿主 chunk 的父块

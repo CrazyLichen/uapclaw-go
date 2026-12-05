@@ -13,8 +13,8 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/query_rewriter"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
@@ -165,16 +165,8 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 //   - Extract：models.defaults 条目运行时（nil 降级纪律）。
 func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	grad *llm.Model) (*settle.Deps, error) {
-	// chunker/indexer 先建（按系统库 config——history 4000/0 text 切分器，
-	// 案例整段单块语义；indexer 与检索侧共享同实例缓存）
-	cfgGot, regOK := kbDomain.KB.Factory().Config(kbadmin.SystemHistoryKBID)
-	if !regOK {
-		return nil, fmt.Errorf("settle 写入实例 config 未登记")
-	}
-	ch, err := buildSettleChunker(cfgGot.Chunker.Type, cfgGot.Chunker.ChunkSize, cfgGot.Chunker.ChunkOverlap)
-	if err != nil {
-		return nil, err
-	}
+	// indexer 先建（31.5x：chunker 注入随 AddDocuments 退役删除；
+	// indexer 与检索侧共享同实例缓存）
 	idx, err := kbDomain.KB.Factory().CreateIndexer(ctx, kbadmin.SystemHistoryKBID)
 	if err != nil {
 		return nil, fmt.Errorf("settle 写入实例 indexer 构造失败: %w", err)
@@ -188,9 +180,16 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	if !ok {
 		return nil, fmt.Errorf("settle 写入实例非 GraphKnowledgeBase（%T）", wkbI)
 	}
-	// 后置注入 chunker/indexManager（构造期注入触发 database_name 构造校验——
-	// factory indexer 惰性 per-call extra，见 AttachWriterComponents 注记）
-	wkb.AttachWriterComponents(ch, idx)
+	// 后置注入 indexManager（31.5x：AddDocuments 案例归档退役——chunker 注入
+	// 删除，wkb 只承担 AddTripleIndex 边落库；构造期注入触发 database_name
+	// 构造校验——factory indexer 惰性 per-call extra，见 AttachWriterComponents 注记）
+	wkb.AttachWriterComponents(nil, idx)
+
+	// 31.5x：案例文本归档闭包（kbadmin 同步入口——台账行/父子切分/富化键集
+	// 统一继承；绑定历史库 KBID）
+	archiveFn := func(ctx context.Context, docID string, doc reranker.Document) error {
+		return kbDomain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, doc)
+	}
 
 	lookup := func(ctx context.Context, filter map[string]string) ([]common.Triple, error) {
 		// 查询文本：端点 caption 优先（语义查询主路）；case_doc_id 回查场景
@@ -227,6 +226,7 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	rootCauseN := sideNeighbor(wkb, "object")
 	return &settle.Deps{
 		KB:                wkb,
+		Archive:           archiveFn,
 		Lookup:            lookup,
 		SymptomNeighbor:   symptomN,
 		RootCauseNeighbor: rootCauseN,
@@ -234,19 +234,6 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	}, nil
 }
 
-// buildSettleChunker 按系统库 chunker 配置构造切分器（text 类型；未知类型回落
-// text 默认——系统库配置由 31.5 upsert 定死，本分支覆盖现网形态）
-func buildSettleChunker(typ string, size, overlap int) (chunker.Chunker, error) {
-	if size <= 0 {
-		size, overlap = 4000, 0
-	}
-	if typ != "" && typ != "text" {
-		logger.Warn(logComponentDiagnosisAssembly).
-			Str("type", typ).
-			Msg("settle chunker type fallback to text")
-	}
-	return chunker.NewTextChunker(size, overlap)
-}
 
 // sideNeighbor 归类边单侧实体近邻闭包（side=subject 表象 / object 根因）
 func sideNeighbor(wkb *knowledgebase.GraphKnowledgeBase, side string) settle.EntityNeighbor {

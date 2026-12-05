@@ -20,8 +20,14 @@ import (
 // Deps 归档执行依赖（构造期注入具体类型，真实链纪律——禁窄替身承载能力面；
 // Lookup/Neighbor/Extract 走函数/运行时注入缝，对齐 HitCountProvider 惯例）。
 type Deps struct {
-	// KB settle 专用写入实例（extractor=nil，决议 10；绕护栏直调，决议 1）
+	// KB settle 专用写入实例（extractor=nil，决议 10；绕护栏直调，决议 1）——
+	// 31.5x 起 AddDocuments 案例归档退役，本实例只承担 AddTripleIndex 边落库
+	// （indexManager/embedModel 注入保留，chunker 注入删除）
 	KB *knowledgebase.GraphKnowledgeBase
+	// Archive 案例文本归档执行（31.5x：kbadmin.Domain.ArchiveCaseDoc 闭包绑定
+	// 历史库 KBID——案例文本统一走 kbadmin pipeline 台账/父子切分/富化键集）；
+	// nil = 装配缺位 → 案例文档跳过（边照常落库，缺位语义与 deps/KB nil 同构）
+	Archive func(ctx context.Context, docID string, doc reranker.Document) error
 	// Lookup 边级字段查询（装配层闭包：caption embedding+过滤+端点等值校验）
 	Lookup EdgeLookup
 	// SymptomNeighbor 表象实体近邻（归类边 subject 侧比对）
@@ -156,7 +162,10 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		dr = &DedupResult{ToInsert: dedupIn.Triples}
 	}
 
-	// ⑤案例文档（chunks collection）+ 边（triples collection）双写
+	// ⑤案例文档（chunks collection）+ 边（triples collection）双写。
+	// 31.5x：案例文本统一走 kbadmin 同步归档入口（台账行 + 父子切分 + 富化
+	// 键集继承——旧 AddDocuments 旧链退役，规则 8）；Archive 缺位 → 案例文档
+	// 跳过并 Warn（边照常落库，缺位语义同构）
 	caseDoc := reranker.Document{ID: caseDocID, Text: caseText, Metadata: map[string]any{
 		"problem_id":       st.Input.ProblemID,
 		"component":        firstNonEmpty(dedupIn.Component, st.Features.Component),
@@ -168,8 +177,12 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		"discriminative":   dedupIn.Steps,
 		"source_scope":     string(st.Conclusion.SourceScope),
 	}}
-	if _, err := d.KB.AddDocuments(ctx, []reranker.Document{caseDoc}); err != nil {
-		return fmt.Errorf("settle archive: add case doc: %w", err)
+	if d.Archive == nil {
+		logger.Warn(logComponentSettle).
+			Str("case_doc_id", caseDocID).
+			Msg("settle archive: case doc sink not injected (assembly missing), skip case doc")
+	} else if err := d.Archive(ctx, caseDocID, caseDoc); err != nil {
+		return fmt.Errorf("settle archive: archive case doc: %w", err)
 	}
 	// 新边：metadata 全套（doc_id=case_doc_id——DeleteDocuments 级联删边）
 	inserts := make([]common.Triple, 0, len(dr.ToInsert))

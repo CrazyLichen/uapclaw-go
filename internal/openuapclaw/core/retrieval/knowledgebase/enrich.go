@@ -30,6 +30,9 @@ type ChunkEnrich struct {
 	ImageTexts []string
 	// Found 台账有行（gq 等纯向量行缺行=false，保留命中不剔除）
 	Found bool
+	// Metadata 台账 MetadataJSON 自由键回灌（31.5x——诊断案例 title/
+	// root_cause_brief/hit_count 等消费方依赖；向量固定键不在此列）
+	Metadata map[string]any
 }
 
 // ChunkEnrichProvider 台账富化提供者（kbadmin 注入；nil=无台账路径直通）
@@ -82,6 +85,12 @@ func enrichStage(ctx context.Context, p ChunkEnrichProvider, results []common.Re
 			}
 			if len(e.ImageTexts) > 0 {
 				results[i].Metadata["kb_image_texts"] = e.ImageTexts
+			}
+			// 31.5x：台账自由键回灌（不覆盖已有键——向量固定键/上游赋值优先）
+			for k, v := range e.Metadata {
+				if _, exists := results[i].Metadata[k]; !exists {
+					results[i].Metadata[k] = v
+				}
 			}
 		}
 		out = append(out, results[i])

@@ -847,6 +847,12 @@ func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string)
 		// 31.5t：ImageInfo → caption/OCR 富化文本（对齐 WeKnora EnrichedPassage
 		// ——去重、≠正文）
 		imgTexts := imageTextsFromInfo(m.ImageInfo, m.Content)
+		// 31.5x：台账 MetadataJSON 自由键回灌（诊断案例 title/root_cause_brief/
+		// hit_count 等检索消费方依赖；向量固定键不在台账自由键列）
+		var freeMeta map[string]any
+		if m.MetadataJSON != "" {
+			_ = json.Unmarshal([]byte(m.MetadataJSON), &freeMeta)
+		}
 		out[id] = knowledgebase.ChunkEnrich{
 			Content:       m.Content,
 			ContextHeader: m.ContextHeader,
@@ -855,6 +861,7 @@ func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string)
 			Found:         true,
 			Questions:     qs,
 			ImageTexts:    imgTexts,
+			Metadata:      freeMeta,
 		}
 	}
 	return out
