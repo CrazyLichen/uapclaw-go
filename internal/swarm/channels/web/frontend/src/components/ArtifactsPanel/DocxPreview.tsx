@@ -2,12 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { findTextRange, highlightRanges, scrollRectIntoContainer } from '../../utils/sourceLocate/sourceLocatorDom';
+import { sourceQuoteText } from '../../utils/sourceLocate/sourceLocator';
+import type { KBSourceLocator } from '../../utils/sourceLocate/sourceLocator';
 
 type DocxPreviewState = 'loading' | 'ready' | 'error';
 
 const DOCX_PAGE_CLASS = 'docx-artifact-page';
 
-export function DocxPreview({ url, title, locateQuotes }: { url: string; title: string; locateQuotes?: string[] }) {
+// DocxPreviewProps 入参（31.5f：locateQuotes quote 归一化匹配兜底；
+// locateLocators paragraph 段落号主锚——对齐 WeKnora locateDocx：
+// 段落号索引渲染块 + quote 块级复核 + 全局 quote 兜底）
+export function DocxPreview({ url, title, locateQuotes, locateLocators }: {
+  url: string;
+  title: string;
+  locateQuotes?: string[];
+  locateLocators?: KBSourceLocator[];
+}) {
   // locateCleanup 引用高亮清理（quote 命中 → CSS Highlight/降级 <mark> + 滚动）
   const locateCleanupRef = useRef<(() => void) | null>(null);
   const { t } = useTranslation();
@@ -99,15 +109,40 @@ export function DocxPreview({ url, title, locateQuotes }: { url: string; title: 
     };
   }, [url]);
 
-  // 31.5f：原文定位——渲染完成后按 locateQuotes 归一化匹配段落 DOM，
-  // 高亮 + 滚动（WeKnora sourceLocatorDom 同款）
+  // 31.5f：原文定位——渲染完成后按 locator 落位 + quote 匹配兜底。
+  // paragraph 锚主路径（对齐 WeKnora locateDocx）：段落号 → 渲染块（P/TABLE）
+  // → quote 块级复核（分页拆分/序号漂移时全局复核），quote 命中才收窄，
+  // 无 quote 高亮整块；paragraph 锚全部落空再走 locateQuotes 归一化匹配。
   useEffect(() => {
     const body = bodyRef.current;
-    if (!body || state !== 'ready' || !locateQuotes?.length) return;
+    if (!body || state !== 'ready') return;
     locateCleanupRef.current?.();
     locateCleanupRef.current = null;
+    const paraLocs = (locateLocators ?? []).filter(l =>
+      l.type === 'paragraph' && Number.isSafeInteger(l.paragraph) && (l.paragraph ?? 0) >= 1);
+    if (paraLocs.length) {
+      const blocks = docxBlockElements(body);
+      const ranges: Range[] = [];
+      for (const loc of paraLocs) {
+        const el = blocks[(loc.paragraph ?? 1) - 1];
+        const quote = sourceQuoteText(loc.quote || '');
+        const region = quote
+          ? (el ? findTextRange(el, quote) : null) || findTextRange(body, quote)
+          : (el ? wholeBlockRange(el) : null);
+        if (region) ranges.push(region);
+      }
+      if (ranges.length) {
+        locateCleanupRef.current = highlightRanges(ranges);
+        scrollRectIntoContainer(body, ranges[0].getBoundingClientRect());
+        return () => {
+          locateCleanupRef.current?.();
+          locateCleanupRef.current = null;
+        };
+      }
+    }
+    // 兜底：quote 归一化匹配段落 DOM（WeKnora locateQuote 同语义）
     let range: Range | null = null;
-    for (const quote of locateQuotes) {
+    for (const quote of locateQuotes ?? []) {
       range = findTextRange(body, quote);
       if (range) break;
     }
@@ -118,7 +153,7 @@ export function DocxPreview({ url, title, locateQuotes }: { url: string; title: 
       locateCleanupRef.current?.();
       locateCleanupRef.current = null;
     };
-  }, [state, locateQuotes]);
+  }, [state, locateQuotes, locateLocators]);
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col" aria-label={title} data-testid="artifact-docx-preview">
@@ -137,4 +172,22 @@ export function DocxPreview({ url, title, locateQuotes }: { url: string; title: 
       )}
     </div>
   );
+}
+
+// docxBlockElements 渲染块序列（对齐 WeKnora locateDocx：section>article 的
+// P/TABLE 子元素按文档序；docx-preview 版本结构差异时回退 body 下全部 P/TABLE）
+function docxBlockElements(root: HTMLElement): Element[] {
+  const sections = Array.from(root.querySelectorAll('section > article'));
+  const blocks = sections.flatMap(article =>
+    Array.from(article.children).filter(c => c.tagName === 'P' || c.tagName === 'TABLE'));
+  if (blocks.length) return blocks;
+  return Array.from(root.querySelectorAll('p, table'));
+}
+
+// wholeBlockRange 整块内容 Range（locator 无 quote 时高亮整块）
+function wholeBlockRange(el: Element): Range {
+  const doc = el.ownerDocument || document;
+  const range = doc.createRange();
+  range.selectNodeContents(el);
+  return range;
 }

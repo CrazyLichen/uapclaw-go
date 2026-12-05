@@ -279,7 +279,7 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
       <div className="flex min-h-0 flex-1 flex-col" data-testid="doc-panel-body">
         {viewMode === 'preview' && canPreview && blobUrl && (
           ext === '.docx' ? (
-            <DocxPreview url={blobUrl} title={doc.file_name} locateQuotes={locateQuotes} />
+            <DocxPreview url={blobUrl} title={doc.file_name} locateQuotes={locateQuotes} locateLocators={locate ?? undefined} />
           ) : ext === '.pptx' ? (
             <PresentationPreview artifactId={`kb-${doc.id}`} url={blobUrl} title={doc.file_name} locateSlide={locateSlide || undefined} />
           ) : ext === '.xlsx' || ext === '.xlsm' ? (
