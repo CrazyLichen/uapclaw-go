@@ -10,6 +10,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -27,6 +28,7 @@ import (
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	harness "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
+	hworkspace "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/workspace"
 	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
@@ -338,8 +340,12 @@ func buildAgentDeps(grad *llm.Model) agent.Deps {
 				return nil, fmt.Errorf("diagnosis agent: model unavailable (models.defaults empty)")
 			}
 			return harness.CreateDeepAgent(ctx, hconfig.CreateDeepAgentParams{
-				SystemPrompt:   diagnosisAgentPrompt(),
-				Model:          grad,
+				SystemPrompt: diagnosisAgentPrompt(),
+				Model:        grad,
+				// 31.6 回填（用户拍板）：显式 workspace（聊天模式同款
+				// AgentWorkspaceDir）——read_file 沙箱=workspace root，附件物化
+				// 进其中；替代临时形态"进程 CWD 兜底"
+				Workspace:      hworkspace.NewWorkspace(pathutil.AgentWorkspaceDir(), "zh"),
 				EnableTaskLoop: true, // 31.6 KReal4：task loop 模式（tool_call/reasoning 流帧产出面；单轮模式无 tool 帧）
 				Rails: []interfaces.AgentRail{
 					commrails.NewJiuClawStreamEventRail(), // 流事件发射（tool_call/tool_result/usage——聊天模式同款）
@@ -360,12 +366,9 @@ func diagnosisAgentPrompt() string {
 		"给出根因分析与排查结论。结论一次性完整输出；文档附件请使用 read_file 工具按 path 读取原文。"
 }
 
-// agentWorkspaceDir 附件物化目录（read_file 沙箱=进程 CWD——KReal4 实证
-// glm 拒读 CWD 外绝对路径；落盘 CWD 内相对路径供工具读取）。
-const agentWorkspaceDir = "agent_workspace_files"
-
-// materializeAttachment 附件物化进 CWD 沙箱：复制原文到 agent_workspace_files/
-// 并返回工作空间内相对路径（复制失败回落原 path——可读性降级不阻断）。
+// materializeAttachment 附件物化进诊断 agent 工作空间（聊天模式同款
+// AgentWorkspaceDir——read_file 沙箱=workspace root；KReal4 实证 glm 拒读
+// 工作空间外路径），返回 workspace 内路径（复制失败回落原 path 降级不阻断）。
 func materializeAttachment(a diagstate.ProblemAttachment) string {
 	data, err := os.ReadFile(a.Path)
 	if err != nil {
@@ -374,14 +377,15 @@ func materializeAttachment(a diagstate.ProblemAttachment) string {
 			Msg("diagnosis agent attachment materialize read failed")
 		return a.Path
 	}
-	if err := os.MkdirAll(agentWorkspaceDir, 0o755); err != nil {
+	wsRoot := pathutil.AgentWorkspaceDir()
+	if err := os.MkdirAll(wsRoot, 0o755); err != nil {
 		return a.Path
 	}
 	name := filepath.Base(a.Filename)
 	if name == "" || name == "." || name == "/" {
 		name = "attachment"
 	}
-	dst := filepath.Join(agentWorkspaceDir, name)
+	dst := filepath.Join(wsRoot, name)
 	if err := os.WriteFile(dst, data, 0o644); err != nil {
 		logger.Warn(logComponentDiagnosisAssembly).Err(err).
 			Str("dst", dst).
