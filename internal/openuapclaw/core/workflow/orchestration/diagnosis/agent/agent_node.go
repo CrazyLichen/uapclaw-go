@@ -11,11 +11,13 @@ import (
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
+	gsession "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
+	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 )
@@ -108,11 +110,16 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 	}
 	inputsMap := n.deps.BuildInputs(ctx, st)
 	inputsMap["conversation_id"] = sessionID
+	delete(inputsMap, "conversation_id") // 会话经 AgentOption 显式传入（task loop 语义）
 
 	// ③单轮流式执行：帧零加工透传；answer/llm_output 攒段捕获结论
 	//（resultFromStreamChunk 同款语义——answer 优先，无显式 answer 帧时
 	// llm_output 攒段回落）
-	ch, err := deepAgent.Stream(ctx, inputsMap)
+	// 31.6 KReal4 修订：task loop 模式（与聊天模式同构——tool_call/reasoning
+	// 流帧仅 task loop 产出；单轮模式整条 core 无 tool 帧生产者）；session 显式
+	// 传入（prepareSingleRoundSession 对 task loop 返回 nil——调用方持有语义）
+	agentSess := gsession.NewSession(gsession.WithSessionID(sessionID))
+	ch, err := deepAgent.Stream(ctx, inputsMap, agentinterfaces.WithSession(agentSess))
 	if err != nil {
 		logger.Error(logComponentAgent).Err(err).
 			Str("component", ComponentMarker).
@@ -120,6 +127,8 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 		return n.failOutput(st, sess, fmt.Errorf("agent stream: %w", err))
 	}
 	proposal, toolCalls, streamErr := n.consumeStream(ctx, sess, ch)
+	// task loop 首轮完成后 channel 保持开启（等下一轮输入）——结论已捕获即收口
+	_ = deepAgent.Stop(context.Background())
 
 	// ④收口（result_type=error answer 帧 → 失败出口；凡出口经确认）
 	if streamErr != nil {
@@ -150,8 +159,10 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 
 // consumeStream 透传 chunk 帧并捕获结论。
 //
-//	透传：stream.OutputSchema 原样 WriteStream（runner 侧 ParseStreamChunk 映射
-//	  为 chat.delta/final/tool_call 等）；非 OutputSchema（trace 等）跳过。
+//	透传：delta/tool_call/reasoning 等 OutputSchema 原样 WriteStream（runner
+//	  侧 ParseStreamChunk 映射为 chat.delta/tool_call 等）；answer 帧**捕获不
+//	  透传**——31.6 KReal4 真模型实证：透传 + confirm 呈现同文双发 final，
+//	  段出口统一收敛到 ConfirmNode（每段恰好一条 final，spec 决议 24）。
 //	捕获：answer 帧（result_type=answer）直接取 output；llm_output 攒段回落
 //	  （deep_agent.go resultFromStreamChunk 同款语义——单轮模式无显式 answer 帧）。
 func (n *AgentNode) consumeStream(ctx context.Context, sess *session.NodeSessionFacade,
@@ -180,11 +191,14 @@ func (n *AgentNode) consumeStream(ctx context.Context, sess *session.NodeSession
 				}
 				return "", toolCalls, fmt.Errorf("agent llm error: %s", errText)
 			}
-			// answer 帧：优先取 output 字段（resultFromStreamChunk 同款）
+			// answer 帧：优先取 output 字段（resultFromStreamChunk 同款）；
+			// 结论到手即收口（task loop 首轮后 channel 不关闭——等下轮输入）
 			if text, _ := payload["output"].(string); text != "" {
 				proposal = text
+				return proposal, toolCalls, nil
 			} else if text, _ := payload["content"].(string); text != "" {
 				proposal = text
+				return proposal, toolCalls, nil
 			}
 		case "llm_output":
 			if text, _ := payload["content"].(string); text != "" {
@@ -192,6 +206,10 @@ func (n *AgentNode) consumeStream(ctx context.Context, sess *session.NodeSession
 			}
 		case "tool_call":
 			toolCalls++
+		}
+		// answer 帧捕获不透传（段出口统一 confirm——防同文双发 final）
+		if os.Type == "answer" {
+			continue
 		}
 		// 零加工透传（runner 全协议映射消费——31.6 §5）
 		if err := sess.WriteStream(ctx, os); err != nil {

@@ -72,10 +72,14 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 		nil, confirm.ConfirmInputs(), nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// AgentNode 真节点（31.6 接回）：harness DeepAgent 完整装配注入
 	//（BuildAgent/BuildInputs 生产实现在 server 侧 diagnosis_assembly——
-	// 依赖注入面与 kbsearch rewrite 同构）；结论经 answer 帧透传 + confirm
-	// 单边出口
+	// 依赖注入面与 kbsearch rewrite 同构）；结论经 answer 帧捕获 + confirm
+	// 单边出口。
+	// inputsSchema 裸 "${diagnosis_state}"：多源入口（business 无果放行 /
+	// confirm 未解决退回）——引擎 postInvoke 自动把最新节点 outputs 平铺
+	// io_state 顶层（决议 22），裸引用取最新流转值（KReal4 实证缺此映射
+	// agent 拿到空 state——History/附件全丢）
 	w.AddWorkflowComp(NodeAgent, agent.NewAgentNode(*agentDeps),
-		nil, nil, nil, nil, nil, nil, 0, -1.0, nil, nil)
+		nil, agent.AgentInputs(), nil, nil, nil, nil, 0, -1.0, nil, nil)
 
 	// 终组件：31.8 SettleNode 本体（唯一系统库写入口；表驱动落库见 settle 包）。
 	// 经 SetEndComp 注册——End 标记承载流式结束哨兵语义（普通 comp 无终态帧，

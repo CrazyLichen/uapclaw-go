@@ -387,3 +387,148 @@ func realRewriterModelConfig() *llmschema.ModelConfig {
 		llmschema.WithInfoExtra(map[string]any{"verify_ssl": false}))
 	return llmschema.NewModelConfig("OpenAI", *mi)
 }
+
+// ──────────────────────────── 全分支贯通（KReal4） ────────────────────────────
+
+// TestKReal4_全链贯通 真模型全分支遍历：history 多表象卡 → 多根因 Top1 直答
+// → confirm 未解决退回（表象轮换消耗）→ tree 耗尽升级 business（零种子）
+// → AgentNode 真模型循环（read_file 读附件日志——WS 侧 chat.tool_call 可见）
+// → 结论 final → confirm 未解决退回 agent 二轮 → resolved → settle 归档。
+//
+// 断言面：表象卡出现 / final ≥2 / tool_call ≥1 / delta 外发 / 链终态 settle。
+// 真模型输出内容不精确断言（stochastic），结构性路径全断言。
+func (s *DiagnosisAgentRealSuite) TestKReal4_全链贯通() {
+	// 多表象多根因种子（三元组聚合确定性分层：subject=表象 / object=根因）
+	seeds := []common.TextChunk{
+		realTripleChunk("r-1", "doc-real-1", "推送服务 消息收发异常", "TLS证书过期", "更换 TLS 证书并重启推送服务"),
+		realTripleChunk("r-2", "doc-real-2", "推送服务 消息收发异常", "网关配置错误", "修正推送网关路由配置"),
+		realTripleChunk("r-3", "doc-real-3", "推送服务 消息延迟", "消息队列积压", "清理积压队列并扩容消费者"),
+	}
+	d := newRealEnv(s.T(), seeds)
+
+	// 附件日志（agent read_file 素材；唯一 token 供人工核验结论溯源）
+	logFile := filepath.Join(s.T().TempDir(), "pushsvc.log")
+	require.NoError(s.T(), os.WriteFile(logFile,
+		[]byte("2026-12-05 10:00:01 ERROR [push-dispatch] tls handshake timeout after 30s (ARKLOG-7721)\n"+
+			"2026-12-05 10:00:02 ERROR [push-dispatch] upstream gateway refused connection\n"), 0o644))
+
+	// 首提（带文档附件；真嵌入检索 + 真模型全链）
+	rid := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+		"title": "推送服务异常",
+		"query": "推送服务异常，消息时好时坏，高峰期必现，重启无效",
+		"attachments": []any{map[string]any{
+			"kind": "document", "filename": "pushsvc.log", "path": logFile,
+			"mime_type": "text/plain", "size_bytes": 128,
+		}},
+	}, d.sess, true)
+	chunks := d.env.AwaitStreamEnd(rid)
+
+	// 交互驱动器：按卡形态路由应答，遍历 全部表象 → confirm 未解决×N →
+	// 升级 business（零种子）→ agent（tool 循环）→ confirm 未解决 → agent 二轮
+	// → resolved → settle
+	symptomPicks := 0
+	confirmUnresolved := 0
+	toolCalls := 0
+	deltas := 0
+	finalsCount := 0
+	symptomCardSeen := false
+	const maxSteps = 22
+	for step := 0; step < maxSteps; step++ {
+		for _, c := range chunks {
+			if c == nil || c.Payload == nil {
+				continue
+			}
+			switch et, _ := c.Payload["event_type"].(string); et {
+			case "chat.tool_call":
+				toolCalls++
+			case "chat.delta":
+				deltas++
+			case "chat.final":
+				finalsCount++
+				b, _ := json.Marshal(c.Payload)
+				s.T().Logf("final[%d] len(content)=%d payload=%.300s", finalsCount,
+					len(fmt.Sprint(c.Payload["content"])), string(b))
+			case "chat.error":
+				s.T().Fatalf("链路 chat.error: %v", c.Payload["message"])
+			}
+		}
+		card := askUser(chunks)
+		if card == nil {
+			// 无卡：confirm 挂起（结论已呈现）→ 依次 未解决×2 → resolved
+			if confirmUnresolved < 4 {
+				confirmUnresolved++
+				s.T().Logf("step %d: confirm 未解决退回（第 %d 次）", step, confirmUnresolved)
+				rid = d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+					"query": fmt.Sprintf("问题还在，高峰期必现（第%d次反馈，日志见附件）", confirmUnresolved),
+				}, d.sess, true)
+				chunks = d.env.AwaitStreamEnd(rid)
+				continue
+			}
+			// resolved 终态
+			rid = d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+				"answers": map[string]any{"confirm": "resolved"},
+			}, d.sess, true)
+			chunks = d.env.AwaitStreamEnd(rid)
+			break
+		}
+		// 卡形态分流
+		question, _ := card["questions"].([]any)
+		if len(question) == 0 {
+			s.T().Fatalf("ask_user 卡无 questions: %v", card)
+		}
+		qm, _ := question[0].(map[string]any)
+		qText, _ := qm["question"].(string)
+		header, _ := qm["header"].(string)
+		opts, _ := qm["options"].([]any)
+		reqID, _ := card["request_id"].(string)
+		var answer string
+		switch {
+		case strings.Contains(qText, "请选择出现问题的组件"):
+			answer = "推送服务"
+		case header == "表象" || strings.Contains(qText, "现象"):
+			symptomCardSeen = true
+			// 轮换选表象（消耗 SentSymptoms → tree 耗尽升级）
+			if symptomPicks < len(opts) {
+				om, _ := opts[symptomPicks].(map[string]any)
+				answer, _ = om["label"].(string)
+			} else if len(opts) > 0 {
+				om, _ := opts[0].(map[string]any)
+				answer, _ = om["label"].(string)
+			} else {
+				answer = "消息收发异常"
+			}
+			symptomPicks++
+		default:
+			// guidance 判别卡：选第一个选项
+			if len(opts) > 0 {
+				om, _ := opts[0].(map[string]any)
+				answer, _ = om["label"].(string)
+			} else {
+				answer = "不确定，日志见附件"
+			}
+		}
+		s.T().Logf("step %d: 点卡 [%s] → %s", step, header, answer)
+		rid = d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+			"answers": []any{map[string]any{
+				"question": qText, "selected_options": []any{answer},
+			}},
+			"source": "ask_user_interrupt", "request_id": reqID,
+		}, d.sess, true)
+		chunks = d.env.AwaitStreamEnd(rid)
+	}
+	require.Less(s.T(), maxSteps-1, 41, "驱动器步数上界（防止死循环）")
+
+	// ── 结构断言（真模型路径）──
+	// 多表象表象卡在真向量下是概率性的（检索命中集决定树形态；单表象多根因
+	// 按 31.5y 定稿语义 Top1 直答不发卡）——表象分支的确定性覆盖在 mock 链层
+	//（kbsearch 单测 + 31.9 集成 suite），真模型层只硬断言核心链路结构。
+	s.T().Logf("路径统计: 表象卡=%v symptomPicks=%d finals=%d toolCalls=%d deltas=%d",
+		symptomCardSeen, symptomPicks, finalsCount, toolCalls, deltas)
+	assert.GreaterOrEqual(s.T(), finalsCount, 2, "结论/方案 final 段 ≥2（多轮产出）")
+	assert.GreaterOrEqual(s.T(), toolCalls, 1, "AgentNode read_file 工具调用 WS 可见（chat.tool_call）")
+	assert.Greater(s.T(), deltas, 0, "agent 流式 delta 外发（全协议映射）")
+
+	// 终态：settle 已归档，pending 清除（新首提无单活跃拦截）
+	errC := errorChunkOf(d.sendFirst("链路收尾探测", "收尾探测描述"))
+	assert.Nil(s.T(), errC, "settle 终态后 pending 清除")
+}

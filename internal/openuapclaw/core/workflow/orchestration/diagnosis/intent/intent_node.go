@@ -166,13 +166,23 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diag
 		}
 	}
 	// ②特征归集·人工池：Symptom = title+description 归一化原貌（零提取，spec §3 第 2 条）
-	return &diagstate.DiagnosisState{
+	st := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{
 			Symptom: diagstate.NormalizeText(pi.Title) + " " + diagstate.NormalizeText(pi.Description),
 		},
 		// 31.8：原始输入随状态链携带（settle 归档 metadata 消费）
 		Input: *pi,
-	}, true, nil
+	}
+	// 31.6：首问与附件引用入 History（忠实重放——AgentNode/改写器的对话史
+	// 必须携带首问原文与附件路径，KReal4 真模型实证缺失导致模型"看不到
+	// 首问/日志路径"）
+	st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "intent",
+		Text: st.Features.Symptom})
+	for _, a := range pi.Attachments {
+		st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "intent",
+			Text: fmt.Sprintf("附件[%s] %s：%s", a.Kind, a.Filename, a.Path)})
+	}
+	return st, true, nil
 }
 
 // collectFeatures 特征归集（首跑）：Symptom 已在 loadOrCreateState 合成；

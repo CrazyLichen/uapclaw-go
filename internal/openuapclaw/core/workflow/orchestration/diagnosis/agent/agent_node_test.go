@@ -241,17 +241,10 @@ func TestAgentNode_consumeStream_error帧(t *testing.T) {
 	assert.Contains(t, err.Error(), "boom")
 }
 
-// TestAgentNode_会话键与会话覆写 BuildInputs 产物 conversation_id 被节点覆写
-//（problem_id → diag_agent_<pid>）。
+// TestAgentNode_会话键派生 problem_id → diag_agent_<pid>（31.6 KReal4 修订：
+// 会话经 AgentOption 显式传入——inputs 不再携带 conversation_id，派生函数为
+// 会话键唯一事实源）。
 func TestAgentNode_会话键与会话覆写(t *testing.T) {
-	var captured map[string]any
-	n, sess := newScriptedAgent(t, []string{"结论"}, nil, func(st *diagstate.DiagnosisState) map[string]any {
-		captured = map[string]any{"query": "指引", "conversation_id": "WRONG"}
-		return captured
-	})
-	st := &diagstate.DiagnosisState{}
-	st.Input.ProblemID = "T-9"
-	_, err := n.Execute(context.Background(), map[string]any{"diagnosis_state": st}, sess)
-	require.NoError(t, err)
-	assert.Equal(t, "diag_agent_T-9", captured["conversation_id"], "节点覆写会话键")
+	assert.Equal(t, "diag_agent_T-9", agentSessionID(&diagstate.DiagnosisState{Input: diagstate.ProblemInput{ProblemID: "T-9"}}))
+	assert.Equal(t, "diag_agent_default", agentSessionID(&diagstate.DiagnosisState{}))
 }

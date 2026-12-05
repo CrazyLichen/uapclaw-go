@@ -152,6 +152,26 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID,
 		Description: diagStrOf(params["query"]),
 		ProblemID:   diagStrOf(params["problem_id"]),
 	}
+	// 31.6：附件引用透传（chat.send 引用落盘记录 path——media.persist/
+	// document.persist 先落盘，spec 主 spec 决议 19；AgentNode 按 path 读原文）
+	for _, item := range diagSliceOf(params["attachments"]) {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		pa := diagstate.ProblemAttachment{
+			Kind:     diagStrOf(m["kind"]),
+			Filename: diagStrOf(m["filename"]),
+			Path:     diagStrOf(m["path"]),
+			MimeType: diagStrOf(m["mime_type"]),
+		}
+		if sz, ok := m["size_bytes"].(float64); ok {
+			pa.SizeBytes = int64(sz)
+		}
+		if pa.Path != "" {
+			in.Attachments = append(in.Attachments, pa)
+		}
+	}
 	if err := in.Validate(); err != nil {
 		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", err.Error())
 	}
@@ -161,6 +181,7 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID,
 	}
 	outAny, err := wf.Invoke(ctx, map[string]any{
 		"title": in.Title, "description": in.Description,
+		"attachments": in.Attachments,
 	}, sess, nil, nil)
 	if err != nil {
 		logger.Error(logComponentRunner).Err(err).
@@ -322,6 +343,13 @@ func (r *DiagnosisRunner) emit(requestID, channelID, sessionID string, ev emitte
 }
 
 // diagStrOf any → string 安全提取（agent_manager_rsi.go 既有 strOf，此处独立命名）。
+func diagSliceOf(v any) []any {
+	if slice, ok := v.([]any); ok {
+		return slice
+	}
+	return nil
+}
+
 func diagStrOf(v any) string {
 	s, _ := v.(string)
 	return s

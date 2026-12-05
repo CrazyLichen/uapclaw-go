@@ -108,6 +108,13 @@ func (s *AgentNodeSuite) TestK2_Agent退回重入() {
 	second := d.sendResume(map[string]any{"query": "问题还在，高峰期必现"})
 	s.Require().NotNil(second)
 	texts := chunkTexts(second)
+	if len(texts) == 0 {
+		for i, c := range second {
+			if c != nil && c.Payload != nil {
+				s.T().Logf("K2 chunk[%d]: %v", i, c.Payload)
+			}
+		}
+	}
 	s.NotEmpty(texts, "退回 agent 二轮应有新结论 final 段")
 	s.Contains(strings.Join(texts, "\n"), "questions", "二轮结论同样来自 stub LLM 响应")
 }
