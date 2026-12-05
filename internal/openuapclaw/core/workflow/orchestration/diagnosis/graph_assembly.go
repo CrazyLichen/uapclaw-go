@@ -30,7 +30,8 @@ import (
 func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRuntime,
 	historyDeps, businessDeps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
 	rewrite kbsearch.QueryRewriteFunc, settleDeps *settle.Deps,
-	classifier *confirm.IntentClassifier, agentDeps *agent.Deps) (*workflow.Workflow, error) {
+	classifier *confirm.IntentClassifier, agentDeps *agent.Deps,
+	polishRt *kbsearch.PolishRuntime) (*workflow.Workflow, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("diagnosis assembly: workflow config is nil")
 	}
@@ -55,13 +56,17 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// 检索节点 inputs 经 ${src.field} 显式映射承接上游 diagnosis_state
 	//（31.5b 起 intent 不再输出 ready 键——下游消费面收敛到 diagnosis_state）——裸 AddConnection 不透传节点 outputs）
+	historyNode := kbsearch.NewHistoryKBSearchNode(cfg, historyDeps, guidanceRt, rewrite)
+	historyNode.SetPolish(polishRt) // 31.5y 结论润色（nil = 确定性路径零变更）
 	w.AddWorkflowComp(NodeKBSearchHistory,
-		kbsearch.NewHistoryKBSearchNode(cfg, historyDeps, guidanceRt, rewrite),
+		historyNode,
 		nil, map[string]any{
 			"diagnosis_state": "${" + NodeIntent + ".diagnosis_state}",
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
+	businessNode := kbsearch.NewBusinessKBSearchNode(cfg, businessDeps, guidanceRt, rewrite)
+	businessNode.SetPolish(polishRt)
 	w.AddWorkflowComp(NodeKBSearchBusiness,
-		kbsearch.NewBusinessKBSearchNode(cfg, businessDeps, guidanceRt, rewrite),
+		businessNode,
 		nil, map[string]any{
 			"diagnosis_state": "${" + NodeKBSearchHistory + ".diagnosis_state}",
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)

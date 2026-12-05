@@ -138,7 +138,19 @@ func (v *VisionExtractor) extractOne(ctx context.Context, att diagstate.ProblemA
 			URL: "data:" + mimeType + ";base64," + imageB64,
 		}},
 	))
-	resp, err := v.visionModel.Invoke(ctx, model_clients.NewMessagesParam(msg))
+	// 31.5y 审计收口（拍板升级）：VisionJSONSchema → Structured Outputs
+	resp, err := v.visionModel.Invoke(ctx, model_clients.NewMessagesParam(msg),
+		model_clients.WithStructuredJSON("vision_extract", map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"error_code":     map[string]any{"type": "string"},
+				"error_messages": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"stack_snippets": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"ui_state":       map[string]any{"type": "string"},
+			},
+			"required":             []string{"error_code", "error_messages", "stack_snippets", "ui_state"},
+			"additionalProperties": false,
+		}))
 	if err != nil {
 		logger.Warn(logComponent).Str("filename", att.Filename).Err(err).Msg("vision extraction invoke failed")
 		return nil

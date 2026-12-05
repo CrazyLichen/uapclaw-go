@@ -121,9 +121,10 @@ func mapPDFLocators(docText string, start, end int, pageMaps []sourceloc.PageMap
 }
 
 // mapParagraphLocators docx 锚：段落文本与 chunk 文本相交 → paragraph 锚。
+// Quote=段落文本（WeKnora 语义：前端按块复核 quote 落在段落 DOM 内，
+// 整块 chunk 文本跨段落时无法做块级复核）。
 func mapParagraphLocators(docText string, start, end int, paraMaps []sourceloc.ParagraphMap) []sourceloc.SourceLocator {
 	var out []sourceloc.SourceLocator
-	quote := quoteOf(docText, start, end)
 	for _, pm := range paraMaps {
 		if pm.Text == "" {
 			continue
@@ -133,8 +134,10 @@ func mapParagraphLocators(docText string, start, end int, paraMaps []sourceloc.P
 		if chunksOverlap(docText, start, end, pm.Text) {
 			out = append(out, sourceloc.SourceLocator{
 				Type:      sourceloc.LocatorTypeParagraph,
-				Paragraph: pm.Paragraph,
-				Quote:     quote,
+				// WeKnora block 号 1 基（前端 blocks[paragraph-1] 索引渲染块）；
+				// word_parser paragraphNum 0 基，出口 +1 对齐
+				Paragraph: pm.Paragraph + 1,
+				Quote:     pm.Text,
 			})
 		}
 	}
@@ -331,7 +334,9 @@ func chunkAnchorsMatch(c common.TextChunk, pageNo, paraNo int) bool {
 				return true
 			}
 		case sourceloc.LocatorTypeParagraph:
-			if paraNo > 0 && loc.Paragraph == paraNo {
+			// paragraph 锚 1 基（mapParagraphLocators 出口 +1）；metadata
+			// para_no 为 word_parser 0 基段落号 → 锚-1 对齐
+			if paraNo > 0 && loc.Paragraph == paraNo+1 {
 				return true
 			}
 		case sourceloc.LocatorTypeSlide:

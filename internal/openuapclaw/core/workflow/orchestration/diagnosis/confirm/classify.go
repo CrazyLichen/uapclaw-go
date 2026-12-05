@@ -118,7 +118,22 @@ func NewIntentClassifierFromModel(model *llm.Model) *IntentClassifier {
 	}
 	return &IntentClassifier{invoke: func(ctx context.Context, prompt string) (string, error) {
 		msg := llmschema.NewUserMessage(prompt)
-		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg))
+		// 31.5y 审计收口（拍板升级）：三态判定 → Structured Outputs（enum
+		// 枚举由 API 强制——三态永不越界）；llmjson 修复链保留兜底
+		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg),
+			model_clients.WithStructuredJSON("confirm_verdict", map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"intent": map[string]any{
+						"type": "string",
+						"enum": []string{"confirmed", "unresolved_supplement", "supplement_only"},
+					},
+					"confidence": map[string]any{"type": "number"},
+					"reason":     map[string]any{"type": "string"},
+				},
+				"required":             []string{"intent", "confidence", "reason"},
+				"additionalProperties": false,
+			}))
 		if err != nil {
 			return "", err
 		}

@@ -7,6 +7,8 @@ package kbadmin
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -40,6 +42,34 @@ type SearchTestRequest struct {
 	// Rerank 请求级 rerank 覆盖（31.5b 反馈：rerank 从新建向导迁移至检索测试；
 	// nil = 走 KB config（默认 config.yaml 全局段））
 	Rerank *RerankConfig
+	// RerankEnabled rerank 显式开关（2026-12-05 spec §1.1：false = 显式跳过
+	// rerank 腿——即使 per-KB/config.yaml 已配置；nil/true = 走三层回落链。
+	// false 时以空 rerank 段覆盖 KB config，ResolveRerankEnabled 判定关闭）
+	RerankEnabled *bool
+	// WithAnswer 答案渲染开关（spec §1.2：true = 检索合并后取 chunks 经
+	// config.yaml 主模型同步一次调用生成答案；0 结果不调 LLM）
+	WithAnswer bool
+}
+
+// SearchTestResult kb.search.test 响应（2026-12-05 spec §1.5）：
+// hits 既有契约不变；answer/answer_refs 仅 WithAnswer 且调用成功时存在。
+type SearchTestResult struct {
+	// Hits 检索命中（顺序即 [ref-N] 序号序，N 从 1 起）
+	Hits []SearchHit `json:"hits"`
+	// Answer LLM 答案原文（未开启答案渲染时为空）
+	Answer string `json:"answer,omitempty"`
+	// AnswerRefs 引用清单（与上下文 [ref-N] 一一对应，前端据此跳转）
+	AnswerRefs []SearchAnswerRef `json:"answer_refs,omitempty"`
+}
+
+// SearchAnswerRef 答案引用条目
+type SearchAnswerRef struct {
+	// Ref 引用序号（context 中 [ref-N]）
+	Ref int `json:"ref"`
+	// ChunkID 来源分块
+	ChunkID string `json:"chunk_id"`
+	// DocID 来源文档
+	DocID string `json:"doc_id"`
 }
 
 // SearchHit kb.search.test 单条命中（spec §4 响应契约）
@@ -85,8 +115,8 @@ func NewSearchService(store *Store, kbFactory *RetrievalKBFactory) *SearchServic
 }
 
 // Test 检索测试主链（spec §4 编排顺序固定：构造实例 → 检索/聚合 → 生成问题
-// 过滤 → 徽标 → enabled 回查）
-func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]SearchHit, error) {
+// 过滤 → 徽标 → enabled 回查 → [WithAnswer 答案渲染]）
+func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) (*SearchTestResult, error) {
 	kbType, err := s.kbType(ctx, req.KBID)
 	if err != nil {
 		return nil, err
@@ -103,7 +133,7 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			return nil, cerr
 		}
 	}
-	mainKB, err := s.kbFactory.CreateKnowledgeBaseWithRerank(ctx, req.KBID, kbType, req.Rerank)
+	mainKB, err := s.kbFactory.CreateKnowledgeBaseWithRerank(ctx, req.KBID, kbType, effectiveRerankOverride(req))
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +187,7 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 			kbs = append(kbs, kb)
 		}
 		if len(kbs) == 0 {
-			return []SearchHit{}, nil
+			return &SearchTestResult{Hits: []SearchHit{}}, nil
 		}
 		merged, err := knowledgebase.RetrieveMultiKBWithSource(ctx, kbs, req.Query, retrievalCfg, &retrievalCfg.TopK)
 		if err != nil {
@@ -320,7 +350,46 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) ([]Sear
 	// 31.5w：基础去重/近重复合并/查询扩展/rerank/父块回捞/FilterTopK 已全部
 	// 下沉 SimpleKB.Retrieve（编排统一，对齐 WeKnora chat pipeline 顺序），
 	// 检索测试面不再重复编排（原 31.5z 编排段删除——规则 8）
-	return mergeImageEvidence(hits), nil
+	hits = mergeImageEvidence(hits)
+	result := &SearchTestResult{Hits: hits}
+	// 2026-12-05 spec §1.2：答案渲染——hits 定稿后取 chunks 走主模型同步一次
+	// 调用；0 结果不调 LLM（对齐 WeKnora CLI 语义：0 结果给诊断提示而非空答案）
+	if req.WithAnswer && len(hits) > 0 {
+		answer, refs, aerr := s.generateAnswer(ctx, req.Query, hits)
+		if aerr != nil {
+			return nil, aerr
+		}
+		result.Answer = answer
+		result.AnswerRefs = refs
+	}
+	return result, nil
+}
+
+// generateAnswer 答案生成（2026-12-05 spec §1.2-§1.4）：hits 拼上下文 →
+// WeKnora default_kb 系统消息 + default_context 用户消息 → 主模型单次调用。
+// prompt 对齐 enhance 链路：enhanceLLMHook("") 回落 is_default 条目。
+func (s *SearchService) generateAnswer(ctx context.Context, query string, hits []SearchHit) (string, []SearchAnswerRef, error) {
+	client, _ := enhanceLLMHook("")
+	if client == nil {
+		return "", nil, fmt.Errorf("generate answer: LLM 未装配（config.yaml 无默认模型）")
+	}
+	system, user, err := RenderSearchAnswerPrompts("中文", BuildSearchAnswerContext(hits), query, time.Now())
+	if err != nil {
+		return "", nil, err
+	}
+	resp, err := invokeMessages(ctx, client, system, user)
+	if err != nil {
+		logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
+			Str("method", "SearchService.generateAnswer").
+			Int("hits_count", len(hits)).Bool("with_answer", true).Err(err).
+			Msg("kb search answer generation failed")
+		return "", nil, err
+	}
+	refs := make([]SearchAnswerRef, 0, len(hits))
+	for i := range hits {
+		refs = append(refs, SearchAnswerRef{Ref: i + 1, ChunkID: hits[i].ChunkID, DocID: hits[i].DocID})
+	}
+	return resp, refs, nil
 }
 
 // mergeImageEvidence 同 image_path 去重：image_vector 命中被 caption/ocr 命中
@@ -398,4 +467,14 @@ func indexTypeBadge(t common.IndexTypeKind) string {
 func metaStr(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return v
+}
+
+// effectiveRerankOverride rerank 开关与覆盖段合成（2026-12-05 spec §1.1）：
+// RerankEnabled=false 优先——空 rerank 段覆盖 KB config（ResolveRerankEnabled
+// 三键判空即关闭），显式关闭优先于回落链；其余走既有语义（req.Rerank 覆盖 / nil 回落）
+func effectiveRerankOverride(req SearchTestRequest) *RerankConfig {
+	if req.RerankEnabled != nil && !*req.RerankEnabled {
+		return &RerankConfig{}
+	}
+	return req.Rerank
 }

@@ -175,7 +175,12 @@ func tierRejectionsLabel(rejections []chunking.TierRejection) string {
 // SplitDocParentChild 父子两级切分统一入口（31.5c：WeKnora enable_parent_child
 // 对齐——父块 4096 提供大窗口、子块 ChunkSize 做检索匹配；父块不进向量索引，
 // 正文随台账回捞；子块 Seq 全文档连续，ParentChunkID 由 chunkStep 装配）。
-// 返回（父块, 子块）：父块 Content=正文；子块仍为精确原文子串（定位不丢）。
+// 返回（父块, 子块）：父块 Content=正文；子块仍为精确原文子串。
+// locator 产链（31.5f 对齐补齐）：父块按 ChunkRange 游标定全文区间（父块可带
+// overlap 重叠段，游标进 1 防同位重复命中）；子块在父块区间内二次定位后做
+// 全文区间求交（MapChunkLocators）+ char_range 锚；Excel row/column 单块
+// 保护走 SynthesizeSheetLocator——与非父子路径 SplitDocTextWithDiagnostics
+// 同口径，保证"预览所见 = 入库所得"约束在父子模式下同样成立。
 func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.TextChunk, []common.TextChunk) {
 	base := chunking.SplitterConfig{
 		ChunkSize:    cfg.ChunkSize,
@@ -186,7 +191,43 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 	parents := make([]common.TextChunk, 0)
 	children := make([]common.TextChunk, 0)
 	for _, doc := range docs {
+		// Excel 行/列单块保护（对齐 WeKnora noSplitWhen 默认谓词——结构化
+		// 表格行不拆散）：一父一子，定位 = 全文区间求交 + sheet 锚
+		if st, _ := doc.Metadata["source_type"].(string); st == "row" || st == "column" {
+			var locs []sourceloc.SourceLocator
+			cursor := 0
+			if start, end, ok := ChunkRange(doc.Text, doc.Text, &cursor); ok {
+				locs = MapChunkLocators(doc.Text, start, end, doc.SourceMaps)
+				if doc.SourceMaps != nil && doc.SourceMaps.CharRange {
+					locs = append(locs, MapCharRangeLocator(start, end, doc.Text))
+				}
+			}
+			if sheetLoc, ok := SynthesizeSheetLocator(doc.Metadata); ok {
+				locs = append(locs, sheetLoc)
+			}
+			p := newWeknoraChunk(doc.Text, doc, 0, 1)
+			p.Metadata["chunk_type"] = "parent_text"
+			c := newWeknoraChunk(doc.Text, doc, 0, 1, locs...)
+			c.Metadata["_parent_index"] = 0
+			parents = append(parents, p)
+			children = append(children, c)
+			continue
+		}
 		result := chunking.SplitParentChild(doc.Text, parentCfg, childCfg)
+		docText := doc.Text
+		sm := doc.SourceMaps
+		// 父块全文区间（游标推进；区间缺失时子块回落全文游标定位）
+		parentRanges := make([][2]int, len(result.Parents))
+		parentLocated := make([]bool, len(result.Parents))
+		pCursor := 0
+		for i := range result.Parents {
+			if start, end, ok := ChunkRange(docText, result.Parents[i].Content, &pCursor); ok {
+				parentRanges[i] = [2]int{start, end}
+				parentLocated[i] = true
+			} else {
+				logger.Warn(logComponent).Str("doc_id", docIDOf(doc)).Msg("chunk_locator_miss (parent)")
+			}
+		}
 		docParents := make([]common.TextChunk, 0, len(result.Parents))
 		for _, pc := range result.Parents {
 			p := newWeknoraChunk(pc.Content, doc, 0, len(result.Parents))
@@ -201,6 +242,30 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 			}
 			// ParentChunkID 经 metadata 暂存索引（chunkStep 用 docParents 下标装配）
 			c.Metadata["_parent_index"] = cc.ParentIndex
+			// 子块定位：父块区间内二次定位 → 全文区间求交（区间缺失回落
+			// 全文游标定位——preprocessor 改写文本的防御路径）
+			var locs []sourceloc.SourceLocator
+			var start, end int
+			var ok bool
+			if cc.ParentIndex >= 0 && cc.ParentIndex < len(parentRanges) && parentLocated[cc.ParentIndex] {
+				pr := parentRanges[cc.ParentIndex]
+				if rel := strings.Index(docText[pr[0]:pr[1]], cc.Content); rel >= 0 {
+					start, end, ok = pr[0]+rel, pr[0]+rel+len(cc.Content), true
+				}
+			}
+			if !ok {
+				cCursor := 0
+				start, end, ok = ChunkRange(docText, cc.Content, &cCursor)
+			}
+			if ok {
+				locs = MapChunkLocators(docText, start, end, sm)
+				if sm != nil && sm.CharRange {
+					locs = append(locs, MapCharRangeLocator(start, end, cc.Content))
+				}
+			} else if sm != nil {
+				logger.Warn(logComponent).Str("doc_id", docIDOf(doc)).Msg("chunk_locator_miss (child)")
+			}
+			c.SourceLocators = locs
 			children = append(children, c)
 		}
 	}

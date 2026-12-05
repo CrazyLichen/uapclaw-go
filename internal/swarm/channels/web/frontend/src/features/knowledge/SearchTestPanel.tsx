@@ -1,13 +1,14 @@
 // SearchTestPanel 检索测试面板（30.8 spec §3.5；31.5b 反馈：左右排版对齐文件预览）：
-// 左栏 = 查询输入 + 检索参数（topK/阈值/生成问题召回 + 检索按钮），
-// 右栏 = 结果列表（头部 TopK 条数 + 逐条卡片：排名/相似度/来源徽标/来源文档名/原文定位描述/正文）
+// 左栏 = 查询输入 + 检索参数（topK/阈值/过滤问题召回/rerank 开关/答案渲染 + 检索按钮），
+// 右栏 = WeKnora 对齐结果区（摘要行「「query」匹配 N 条」+ LLM 答案区 + 逐条卡片）
 // + 点击命中弹 chunk 详情（含 locators 坐标）。
-// rerank 无请求级参数（31.5a 拍板 8：库配置端点三项配齐即启用，请求级开关已删除）。
+// 2026-12-05 spec §2：表单收窄——rerank 改单开关（rerank_enabled，显式关闭语义）；
+// 请求级 rerank 三键覆盖输入删除（回落链照旧生效）；topK 默认对齐后端常量 30。
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FilePreviewPanel } from '../../components/ui';
 import { kbAdminApi } from './api/kbAdminApi';
-import type { KBChunkItem, KBSearchHit } from './api/kbAdminApi';
+import type { KBChunkItem, KBSearchAnswerRef, KBSearchHit, KBSearchTestResult } from './api/kbAdminApi';
 import { ChunkDetailModal } from './ChunkDetailModal';
 import { DocLocateView } from './DocLocateView';
 import { parseLocators, describeLocators } from './locatorsPresentation';
@@ -18,17 +19,21 @@ interface SearchTestPanelProps {
   kbId: string;
 }
 
+// UGQTriState 过滤问题召回三态：'default'=跟随默认（不下发）/'on'/'off'
+type UGQTriState = 'default' | 'on' | 'off';
+// RerankTriState rerank 开关三态：'default'=跟随配置（不下发）/'on'（下发 true）/'off'（下发 false=显式跳过 rerank 腿）
+type RerankTriState = 'default' | 'on' | 'off';
+
 export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
-  const [topK, setTopK] = useState(10);
+  // 2026-12-05 spec §2.1：默认 30 对齐后端常量 defaultRetrievalTopK（修复 10≠30 脱节）
+  const [topK, setTopK] = useState(30);
   const [scoreThreshold, setScoreThreshold] = useState('');
-  const [useGeneratedQuestions, setUseGeneratedQuestions] = useState(false);
-  // 31.5b：rerank 请求级覆盖（31.5a 拍板 8 的撤销——rerank 从库配置迁移至检索
-  // 测试请求级；勾选并填齐三项即按覆盖执行，不填走 config.yaml 全局段）
-  const [rerankOn, setRerankOn] = useState(false);
-  const [rerank, setRerank] = useState({ base_url: '', model: '', api_key: '' });
-  const [hits, setHits] = useState<KBSearchHit[] | null>(null);
+  const [ugqState, setUgqState] = useState<UGQTriState>('default');
+  const [rerankState, setRerankState] = useState<RerankTriState>('default');
+  const [withAnswer, setWithAnswer] = useState(true);
+  const [result, setResult] = useState<KBSearchTestResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [openChunk, setOpenChunk] = useState<KBChunkItem | null>(null);
@@ -36,8 +41,12 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [openChunkFileName, setOpenChunkFileName] = useState('');
   // 31.5h：命中正文展开态
   const [expandedHits, setExpandedHits] = useState<Set<number>>(new Set());
+  // 2026-12-05 spec §2.2：答案引用徽标点击 → 高亮对应 chunk 卡片
+  const [highlightRef, setHighlightRef] = useState<number | null>(null);
   // 31.5f：命中卡片点击 → 统一原文定位查看器（方案A）；片段详情经查看器头部按钮
   const [locate, setLocate] = useState<{ fileName: string; blobUrl: string; hit: KBSearchHit; docId: string } | null>(null);
+
+  const hits = result?.hits ?? null;
 
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
@@ -45,23 +54,37 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
     setError('');
     try {
       const threshold = scoreThreshold.trim() === '' ? undefined : Number(scoreThreshold);
-      const result = await kbAdminApi.searchTest({
+      const res = await kbAdminApi.searchTest({
         kb_id: kbId,
         query,
         top_k: topK,
         score_threshold: Number.isFinite(threshold) ? threshold : undefined,
-        use_generated_questions: useGeneratedQuestions,
-        rerank: rerankOn && rerank.base_url && rerank.model && rerank.api_key
-          ? { base_url: rerank.base_url, model: rerank.model, api_key: rerank.api_key }
-          : undefined,
+        // 三态开关：default 不下发（跟随后端默认/回落链），显式拨动才传值
+        use_generated_questions: ugqState === 'default' ? undefined : ugqState === 'on',
+        rerank_enabled: rerankState === 'default' ? undefined : rerankState === 'on',
+        with_answer: withAnswer,
       });
-      setHits(result);
+      setResult(res);
+      setExpandedHits(new Set());
+      setHighlightRef(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
-  }, [kbId, query, topK, scoreThreshold, useGeneratedQuestions, rerankOn, rerank]);
+  }, [kbId, query, topK, scoreThreshold, ugqState, rerankState, withAnswer]);
+
+  // handleRefJump 答案引用徽标 → 滚动并高亮对应 chunk 卡片
+  const handleRefJump = useCallback((ref: KBSearchAnswerRef) => {
+    setHighlightRef(ref.ref);
+    const idx = (result?.hits ?? []).findIndex((h) => h.chunk_id === ref.chunk_id);
+    if (idx >= 0) {
+      // jsdom 无 scrollIntoView 实现（vitest 渲染测试），找不到或抛错都忽略
+      try {
+        document.querySelector(`[data-testid="search-hit-${idx}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch { /* ignore */ }
+    }
+  }, [result]);
 
   // handleOpenLocate 检索命中 → 原文定位查看器（31.5f 方案A：doc blob + DocLocateView）
   const handleOpenLocate = useCallback(async (hit: KBSearchHit) => {
@@ -116,25 +139,31 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                 placeholder="-" value={scoreThreshold} onChange={(e) => setScoreThreshold(e.target.value)}
               />
             </label>
-            <label className="flex items-center gap-1 text-xs">
-              <input type="checkbox" data-testid="search-ugq" checked={useGeneratedQuestions} onChange={(e) => setUseGeneratedQuestions(e.target.checked)} />
+            {/* 2026-12-05 spec §2.1：过滤问题召回三态（default=跟随默认不下发） */}
+            <label className="flex flex-col gap-1 text-xs">
               {t('knowledge.useGeneratedQuestionsPanel')}
+              <select className="rounded border px-1 py-0.5" data-testid="search-ugq" value={ugqState}
+                onChange={(e) => setUgqState(e.target.value as UGQTriState)}>
+                <option value="default">{t('knowledge.triStateDefault', { defaultValue: '跟随默认' })}</option>
+                <option value="on">{t('knowledge.triStateOn', { defaultValue: '开启' })}</option>
+                <option value="off">{t('knowledge.triStateOff', { defaultValue: '关闭' })}</option>
+              </select>
             </label>
-            {/* 31.5b：rerank 请求级覆盖（勾选并填齐三项生效；留空走全局 config.yaml） */}
+            {/* 2026-12-05 spec §2.1：rerank 单开关三态——off=显式跳过 rerank 腿（优先于回落链）；三键覆盖输入删除 */}
+            <label className="flex flex-col gap-1 text-xs">
+              {t('knowledge.searchRerankOverride', { defaultValue: '启用 rerank 精排' })}
+              <select className="rounded border px-1 py-0.5" data-testid="search-rerank-toggle" value={rerankState}
+                onChange={(e) => setRerankState(e.target.value as RerankTriState)}>
+                <option value="default">{t('knowledge.triStateDefault', { defaultValue: '跟随默认' })}</option>
+                <option value="on">{t('knowledge.triStateOn', { defaultValue: '开启' })}</option>
+                <option value="off">{t('knowledge.triStateOff', { defaultValue: '关闭' })}</option>
+              </select>
+            </label>
+            {/* 2026-12-05 spec §2.1：答案渲染开关（同步一次返回） */}
             <label className="flex items-center gap-1 text-xs">
-              <input type="checkbox" data-testid="search-rerank-toggle" checked={rerankOn} onChange={(e) => setRerankOn(e.target.checked)} />
-              {t('knowledge.searchRerankOverride', { defaultValue: '启用 rerank 精排（本次覆盖）' })}
+              <input type="checkbox" data-testid="search-with-answer" checked={withAnswer} onChange={(e) => setWithAnswer(e.target.checked)} />
+              {t('knowledge.searchWithAnswer', { defaultValue: '生成答案' })}
             </label>
-            {rerankOn && (
-              <div className="flex flex-col gap-1 rounded border p-2 text-xs" data-testid="search-rerank-fields">
-                <input className="rounded border px-1 py-0.5" data-testid="search-rerank-model" placeholder={t('knowledge.wizard.rerankModel')}
-                  value={rerank.model} onChange={(e) => setRerank({ ...rerank, model: e.target.value })} />
-                <input className="rounded border px-1 py-0.5" data-testid="search-rerank-url" placeholder={t('knowledge.wizard.rerankBaseUrl')}
-                  value={rerank.base_url} onChange={(e) => setRerank({ ...rerank, base_url: e.target.value })} />
-                <input className="rounded border px-1 py-0.5" type="password" data-testid="search-rerank-key" placeholder={t('knowledge.wizard.rerankApiKey')}
-                  value={rerank.api_key} onChange={(e) => setRerank({ ...rerank, api_key: e.target.value })} />
-              </div>
-            )}
             <button
               type="button" className="search-panel__run rounded border px-3 py-1 text-sm" data-testid="search-run"
               disabled={loading} onClick={handleSearch}
@@ -146,10 +175,35 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
         }
         right={
           <div className="flex min-h-0 flex-1 flex-col" data-testid="search-results">
+            {/* 2026-12-05 spec §2.2：摘要行对齐 WeKnora knowledgeChunksDisplay（「query」匹配 N 条） */}
             <div className="flex items-center gap-2 border-b px-3 py-2 text-sm text-text" data-testid="search-results-header">
-              <span>{t('knowledge.searchResultsCount', { count: hits?.length ?? 0, defaultValue: 'TopK 命中 {{count}} 条' })}</span>
+              {hits !== null && (
+                <span>
+                  {t('knowledge.searchMatches', { query, count: hits.length, defaultValue: '「{{query}}」匹配 {{count}} 条' })}
+                </span>
+              )}
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {/* 2026-12-05 spec §2.2：LLM 答案区（with_answer 同步一次返回；引用徽标点击跳对应 chunk 卡片） */}
+              {result?.answer && (
+                <div className="search-panel__answer mb-3 rounded border p-3 text-sm" data-testid="search-answer">
+                  <div className="mb-1 text-xs font-medium text-text-secondary">{t('knowledge.searchAnswerTitle', { defaultValue: '回答' })}</div>
+                  <div className="whitespace-pre-wrap">{result.answer}</div>
+                  {result.answer_refs && result.answer_refs.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {result.answer_refs.map((r) => (
+                        <button key={r.ref} type="button"
+                          className={highlightRef === r.ref
+                            ? 'search-answer__ref rounded bg-blue-600 px-1.5 py-0.5 text-xs text-white'
+                            : 'search-answer__ref rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-700 dark:bg-blue-900 dark:text-blue-300'}
+                          data-testid={`search-answer-ref-${r.ref}`} onClick={() => handleRefJump(r)}>
+                          [ref-{r.ref}]
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
               {(hits ?? []).map((hit, i) => {
                 const locators = describeLocators(parseLocators(hit.locators));
                 // 31.5d：条目级命中来源（legs 精确 > 生成问题 > 模式级 source 兜底；未知值不渲染徽标）
@@ -159,7 +213,11 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                 return (
                   <button
                     key={`${hit.chunk_id}-${i}`} type="button"
-                    className="search-hit mb-2 flex w-full flex-col gap-1 rounded border p-2 text-left"
+                    className={
+                      highlightRef === i + 1
+                        ? 'search-hit search-hit--highlighted mb-2 flex w-full flex-col gap-1 rounded border border-blue-500 p-2 text-left ring-2 ring-blue-300'
+                        : 'search-hit mb-2 flex w-full flex-col gap-1 rounded border p-2 text-left'
+                    }
                     data-testid={`search-hit-${i}`}
                     onClick={() => void handleOpenLocate(hit)}
                   >
@@ -217,7 +275,14 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                 );
               })}
               {hits !== null && hits.length === 0 && (
-                <div className="search-panel__empty text-sm text-text-secondary" data-testid="search-empty">{t('knowledge.searchNoHits')}</div>
+                // 2026-12-05 spec §2.2：0 结果诊断提示对齐 WeKnora CLI emptyContentSearchHint
+                // ——可能是无匹配，也可能是 KB 未索引完成
+                <div className="search-panel__empty text-sm text-text-secondary" data-testid="search-empty">
+                  {t('knowledge.searchNoHits')}
+                  <div className="mt-1 text-xs text-text-secondary" data-testid="search-empty-hint">
+                    {t('knowledge.searchNoHitsHint', { defaultValue: '可能是无匹配，也可能是知识库尚未索引完成——请检查文档解析状态（parse_status）后再试。' })}
+                  </div>
+                </div>
               )}
             </div>
           </div>

@@ -154,6 +154,20 @@ func invokeText(ctx context.Context, client *llm.Model, prompt string) (string, 
 	return resp.Content.Text(), nil
 }
 
+// invokeMessages 系统消息 + 用户消息单轮调用（2026-12-05 检索测试答案渲染，
+// spec §1.2）：system message → Invoke → resp.Content.Text()
+func invokeMessages(ctx context.Context, client *llm.Model, system, user string) (string, error) {
+	resp, err := client.Invoke(ctx, model_clients.NewMessagesParam(
+		llmschema.NewSystemMessage(system), llmschema.NewUserMessage(user)))
+	if err != nil {
+		return "", err
+	}
+	if resp == nil {
+		return "", fmt.Errorf("llm invoke returned nil response")
+	}
+	return resp.Content.Text(), nil
+}
+
 // joinChunkTexts 按序拼接 chunk 正文（\n\n 分隔）；超限截断 + Warn 日志
 func joinChunkTexts(chunks []common.TextChunk, limit int) string {
 	var b strings.Builder

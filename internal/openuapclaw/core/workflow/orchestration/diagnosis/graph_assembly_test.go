@@ -39,7 +39,7 @@ func agentTestDeps() *agent.Deps {
 func TestNewDiagnosisWorkflow_拓扑完整性(t *testing.T) {
 	cfg := &state.WorkflowConfig{GuidanceRoundsLimit: 2}
 	h, b := testAssemblyDeps(t)
-	w, err := NewDiagnosisWorkflow(cfg, nil, h, b, nil, nil, nil, nil, agentTestDeps())
+	w, err := NewDiagnosisWorkflow(cfg, nil, h, b, nil, nil, nil, nil, agentTestDeps(), nil)
 	require.NoError(t, err)
 	require.NotNil(t, w)
 	nodes := w.Internal().Graph().GetNodes()
@@ -55,9 +55,9 @@ func TestNewDiagnosisWorkflow_拓扑完整性(t *testing.T) {
 func TestNewDiagnosisWorkflow_可重入(t *testing.T) {
 	cfg := &state.WorkflowConfig{GuidanceRoundsLimit: 2}
 	h, b := testAssemblyDeps(t)
-	w1, err := NewDiagnosisWorkflow(cfg, nil, h, b, nil, nil, nil, nil, agentTestDeps())
+	w1, err := NewDiagnosisWorkflow(cfg, nil, h, b, nil, nil, nil, nil, agentTestDeps(), nil)
 	require.NoError(t, err)
-	w2, err := NewDiagnosisWorkflow(cfg, nil, h, b, nil, nil, nil, nil, agentTestDeps())
+	w2, err := NewDiagnosisWorkflow(cfg, nil, h, b, nil, nil, nil, nil, agentTestDeps(), nil)
 	require.NoError(t, err)
 	assert.NotSame(t, w1, w2)
 }
@@ -65,7 +65,7 @@ func TestNewDiagnosisWorkflow_可重入(t *testing.T) {
 // TestNewDiagnosisWorkflow_nilCfg 拒绝 nil 配置。
 func TestNewDiagnosisWorkflow_nilCfg(t *testing.T) {
 	h, b := testAssemblyDeps(t)
-	_, err := NewDiagnosisWorkflow(nil, nil, h, b, nil, nil, nil, nil, agentTestDeps())
+	_, err := NewDiagnosisWorkflow(nil, nil, h, b, nil, nil, nil, nil, agentTestDeps(), nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "workflow config is nil")
 }

@@ -138,10 +138,13 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 	agentD := buildAgentDeps(grad)
 
 	// 步④：成图（funnel 漏斗运行时 ⤴️31.12 真模型批；当前 nil 合法）
+	// 31.5y：结论润色运行时（guidance 同款模型条目 + kbadmin 案例台账缓存——
+	// doc_id+sha256 重放幂等）；model nil 降级确定性路径
+	polishRt := kbsearch.NewPolishRuntime(grad, kbPolishCache{domain: kbDomain})
 	w, err := diagnosis.NewDiagnosisWorkflow(cfg, nil,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, rewriteFn, sdeps, classifier, &agentD)
+		g, rewriteFn, sdeps, classifier, &agentD, polishRt)
 	if err != nil {
 		logger.Error(logComponentDiagnosisAssembly).Err(err).
 			Msg("diagnosis workflow assembly failed")
@@ -447,4 +450,22 @@ func guidanceModel() (*llm.Model, error) {
 		return model, nil
 	}
 	return nil, fmt.Errorf("models.defaults 无可用条目")
+}
+
+// kbPolishCache 润色缓存适配（kbsearch.CasePolishCache 窄接口 ← kbadmin Domain
+// 案例台账自由键实现——31.5y GetCasePolish/SetCasePolish 直通）。
+type kbPolishCache struct {
+	domain *kbadmin.Domain
+}
+
+func (c kbPolishCache) GetPolish(ctx context.Context, docID, hash string) (string, bool) {
+	v, h, ok := c.domain.GetCasePolish(ctx, docID)
+	if !ok || h != hash {
+		return "", false
+	}
+	return v, true
+}
+
+func (c kbPolishCache) PutPolish(ctx context.Context, docID, hash, text string) error {
+	return c.domain.SetCasePolish(ctx, docID, hash, text)
 }

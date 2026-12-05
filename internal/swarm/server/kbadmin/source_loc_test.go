@@ -92,7 +92,7 @@ func TestMapChunkLocators_paragraph(t *testing.T) {
 	}
 	locs := MapChunkLocators(docText, 0, len("段落一文本"), &sourceloc.SourceMaps{Paragraphs: paraMaps})
 	if len(locs) != 1 || locs[0].Type != sourceloc.LocatorTypeParagraph ||
-		locs[0].Paragraph != 3 {
+		locs[0].Paragraph != 4 { // 0 基段落号 3 → 锚 1 基
 		t.Fatalf("paragraph 锚不符: %+v", locs)
 	}
 	if locs[0].Quote != "段落一文本" {

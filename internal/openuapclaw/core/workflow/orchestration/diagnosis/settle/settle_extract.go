@@ -69,8 +69,33 @@ func NewExtractRuntime(model *llm.Model) *ExtractRuntime {
 	}
 	return &ExtractRuntime{invoke: func(ctx context.Context, prompt string) (string, error) {
 		msg := llmschema.NewUserMessage(prompt)
+		// 31.5y 审计收口（拍板升级）：六项抽取 → Structured Outputs
 		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg),
-			model_clients.WithResponseFormat(map[string]any{"type": "json_object"}))
+			model_clients.WithStructuredJSON("settle_extract", map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"symptom_brief":    map[string]any{"type": "string"},
+					"root_cause_brief": map[string]any{"type": "string"},
+					"component":        map[string]any{"type": "string"},
+					"steps":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"questions":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"triples": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"subject":   map[string]any{"type": "string"},
+								"predicate": map[string]any{"type": "string", "enum": []string{"归类", "方案", "影响"}},
+								"object":    map[string]any{"type": "string"},
+							},
+							"required":             []string{"subject", "predicate", "object"},
+							"additionalProperties": false,
+						},
+					},
+				},
+				"required":             []string{"symptom_brief", "root_cause_brief", "component", "steps", "questions", "triples"},
+				"additionalProperties": false,
+			}))
 		if err != nil {
 			return "", err
 		}

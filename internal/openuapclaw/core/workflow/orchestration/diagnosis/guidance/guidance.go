@@ -73,7 +73,42 @@ func NewGuidanceRuntime(model *llm.Model) *GuidanceRuntime {
 	}
 	return &GuidanceRuntime{invoke: func(ctx context.Context, prompt string) (string, error) {
 		msg := llmschema.NewUserMessage(prompt)
-		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg))
+		// 31.5y 审计收口（拍板升级）：questions 为 JSON 输出 → Structured
+		// Outputs（json_schema strict——schema 级约束比 json_object 更稳定）；
+		// llmjson 修复链保留兜底
+		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg),
+			model_clients.WithStructuredJSON("guidance_questions", map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"questions": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"question":    map[string]any{"type": "string"},
+								"multi_select": map[string]any{"type": "boolean"},
+								"header":      map[string]any{"type": "string"},
+								"options": map[string]any{
+									"type": "array",
+									"items": map[string]any{
+										"type": "object",
+										"properties": map[string]any{
+											"label": map[string]any{"type": "string"},
+											"value": map[string]any{"type": "string"},
+										},
+										"required": []string{"label", "value"},
+										"additionalProperties": false,
+									},
+								},
+							},
+							"required": []string{"question", "options", "multi_select", "header"},
+							"additionalProperties": false,
+						},
+					},
+				},
+				"required":             []string{"questions"},
+				"additionalProperties": false,
+			}))
 		if err != nil {
 			return "", err
 		}

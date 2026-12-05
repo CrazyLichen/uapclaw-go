@@ -5962,6 +5962,13 @@
     "uploadImageHint": "文档内嵌图片按模型白名单自动生成描述（gpt-4o / qwen-vl 系），描述以 <image_caption> 标签内联到原文位置参与检索；不满足白名单时跳过描述仅收正文。",
     "uploadPreviewBinary": "二进制格式不支持文本试切，入库解析后可在分块列表查看",
     "hitExpand": "展开全文",
-    "hitCollapse": "收起"
+    "hitCollapse": "收起",
+    "searchMatches": "「{{query}}」匹配 {{count}} 条",
+    "searchAnswerTitle": "回答",
+    "searchWithAnswer": "生成答案",
+    "searchNoHitsHint": "可能是无匹配，也可能是知识库尚未索引完成——请检查文档解析状态（parse_status）后再试。",
+    "triStateDefault": "跟随默认",
+    "triStateOn": "开启",
+    "triStateOff": "关闭"
   }
 }

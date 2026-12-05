@@ -156,3 +156,30 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	s.Require().False(resp.OK)
 	s.Require().Equal("KB_NOT_FOUND", resp.Code, "业务错误码经 gateway 透传")
 }
+
+// TestSearchTest新参数与新响应形状 2026-12-05 spec：rerank_enabled=false（显式
+// 跳过 rerank 腿）经 gateway 接收不报错；响应新形状 hits/answer/answer_refs
+// 三键齐备（未开 with_answer 时 answer 为空）——LLM 调用链由单测 mock 覆盖，
+// 集成面不触发真实模型调用。
+func (s *KBSearchTestSuite) TestSearchTest新参数与新响应形状() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	kbID := "it-search-rerank-off"
+	s.seedKBWithDoc(conn, kbID, "rerank-off 库",
+		"rerank 显式关闭场景的集成检索文本段落，需要足够长度确保成为独立分块被向量召回，用于 rerank_enabled=false 的参数接收与新响应形状断言。")
+
+	resp := s.wsRequest(conn, "req-rerank-off", "kb.search.test", map[string]any{
+		"kb_id": kbID, "query": "rerank 显式关闭", "top_k": 3,
+		"rerank_enabled": false,
+	})
+	s.Require().True(resp.OK, "rerank_enabled=false 应接收: %v", resp.Payload)
+	hits, _ := resp.Payload["hits"].([]any)
+	s.Require().Greater(len(hits), 0, "应有命中")
+	_, hasAnswer := resp.Payload["answer"]
+	s.Require().True(hasAnswer, "响应应含 answer 键（未开 with_answer 时为空）")
+	answer, _ := resp.Payload["answer"].(string)
+	s.Require().Empty(answer)
+	_, hasRefs := resp.Payload["answer_refs"]
+	s.Require().True(hasRefs, "响应应含 answer_refs 键")
+}

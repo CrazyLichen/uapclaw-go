@@ -94,7 +94,7 @@ export function DocLocateView({ blobUrl, fileName, locators, scope, sentence, on
       </div>
       <div className="doc-locate__body min-h-0 flex-1">
         {kind === 'docx' && (
-          <DocxPreview url={blobUrl} title={fileName} locateQuotes={quotes} />
+          <DocxPreview url={blobUrl} title={fileName} locateQuotes={quotes} locateLocators={parsed} />
         )}
         {kind === 'pptx' && (
           <PresentationPreview artifactId={`locate-${fileName}`} url={blobUrl} title={fileName} locateSlide={firstSlide || undefined} />

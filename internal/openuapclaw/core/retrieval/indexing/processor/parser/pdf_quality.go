@@ -209,9 +209,10 @@ func qualityPageText(page *gomupdf.Page, words []sourceloc.PageWord) (string, []
 	}
 
 	// 词重排：按最终行序收集词（词中心落行 y 带内、x 行区间内）+ offset 重算
+	// （清理删行不改相对序——全局前向游标按阅读序对齐，见 recomputeWordOffsets）
 	orderedWords := reorderWords(words, lines)
 	text := strings.Join(textLines, "\n")
-	recomputeWordOffsets(orderedWords, textLines, text)
+	orderedWords = recomputeWordOffsets(orderedWords, text)
 	return text, orderedWords, true
 }
 
@@ -695,8 +696,16 @@ func tailLooksLikeNumericTable(lines []string) bool {
 
 // ──────────────────────────── 词重排与 offset（侧car一致性） ────────────────────────────
 
+// maxReorderLineBand 参与词重排匹配的最大行 y 带高（pt）。竖排横幅/水印行
+// （31.5w：arXiv 竖排水印 y 跨全页）y 带远超此值——若参与匹配，会把 x 带内
+// 散布全页的无关词（左缘公式片段等）收进同一组，词序前移打乱阅读序，全局
+// 游标 offset 对齐雪崩（真实 arXiv PDF 实证 396 词仅剩 10 存活）。超带行自身
+// 的词落入未匹配尾段，被清理文本删除后由 recomputeWordOffsets 剔除。
+const maxReorderLineBand = 72.0
+
 // reorderWords 词按质量行序重排（词中心落行 y 带 + x 行区间内）；未落入任何
-// 行的词（噪音行被清理）丢弃——保「词文本 ⊆ 页文本」不变式。
+// 行的词（噪音行被清理/超带行）尾段追加，由 recomputeWordOffsets 按文本对齐
+// 剔除——保「词文本 ⊆ 页文本」不变式。
 func reorderWords(words []sourceloc.PageWord, lines []qline) []sourceloc.PageWord {
 	if len(lines) == 0 || len(words) == 0 {
 		return words
@@ -704,6 +713,9 @@ func reorderWords(words []sourceloc.PageWord, lines []qline) []sourceloc.PageWor
 	consumed := make([]bool, len(words))
 	out := make([]sourceloc.PageWord, 0, len(words))
 	for _, l := range lines {
+		if l.y1-l.y0 > maxReorderLineBand {
+			continue // 超带行（竖排横幅/水印）不参与匹配
+		}
 		// 行内按 x 排序消费（保持阅读序）
 		type cand struct {
 			i int
@@ -726,7 +738,8 @@ func reorderWords(words []sourceloc.PageWord, lines []qline) []sourceloc.PageWor
 			out = append(out, words[c.i])
 		}
 	}
-	// 未匹配词（分栏容差外）：按原序追加（对齐 WeKnora 保底——正文不丢词）
+	// 未匹配词（分栏容差外/超带行）：按原序追加（对齐 WeKnora 保底——正文
+	// 不丢词；recomputeWordOffsets 按文本对齐剔除被清理词）
 	for i, w := range words {
 		if !consumed[i] {
 			out = append(out, w)
@@ -735,40 +748,55 @@ func reorderWords(words []sourceloc.PageWord, lines []qline) []sourceloc.PageWor
 	return out
 }
 
-// recomputeWordOffsets 清理后重算词的全文区间（保词文本 ⊆ 页文本不变式；
-// 找不到的词从列表剔除）
-func recomputeWordOffsets(words []sourceloc.PageWord, textLines []string, text string) {
-	lineStarts := make([]int, 0, len(textLines))
-	pos := 0
-	for _, l := range textLines {
-		lineStarts = append(lineStarts, pos)
-		pos += len(l) + 1 // "\n"
-	}
-	lineIdx := 0
-	offsetInLine := 0
-	for i := range words {
-		w := &words[i]
-		if lineIdx >= len(textLines) {
-			w.CharStart, w.CharEnd = 0, 0
+// recomputeWordOffsets 清理后重算词的全文区间。
+// 对齐策略两层：①全局前向游标（阅读序主对齐，清理只删不改序故相对序保持）；
+// ②失败词回退「全文最近出现位置」——XY-cut 分栏排序下词序与文本序存在局部
+// 交错（真实 arXiv PDF 实证：页脚作者块与摘要交错，纯游标对齐 396 词仅 47
+// 存活），词锚只用于 chunk 区间求交、无单调性要求，就近回退保词不误删；
+// 全文无出现的词（被清理删除的横幅/页码/碎屑）剔除——保「词文本 ⊆ 页文本」
+// 不变式。
+func recomputeWordOffsets(words []sourceloc.PageWord, text string) []sourceloc.PageWord {
+	out := make([]sourceloc.PageWord, 0, len(words))
+	cursor := 0
+	for _, w := range words {
+		if w.Text == "" || len(text) == 0 {
 			continue
 		}
-		lineText := textLines[lineIdx]
-		start := strings.Index(lineText[offsetInLine:], w.Text)
-		for start < 0 && lineIdx+1 < len(textLines) {
-			lineIdx++
-			offsetInLine = 0
-			lineText = textLines[lineIdx]
-			start = strings.Index(lineText, w.Text)
+		if cursor < len(text) {
+			if rel := strings.Index(text[cursor:], w.Text); rel >= 0 {
+				w.CharStart = cursor + rel
+				w.CharEnd = w.CharStart + len(w.Text)
+				cursor = w.CharEnd
+				out = append(out, w)
+				continue
+			}
 		}
-		if start < 0 {
-			w.CharStart, w.CharEnd = 0, 0
+		// 回退：全文最近出现（多处出现取离游标最近者）
+		bestStart := -1
+		bestDist := 1 << 30
+		for start := 0; start < len(text); {
+			idx := strings.Index(text[start:], w.Text)
+			if idx < 0 {
+				break
+			}
+			at := start + idx
+			d := at - cursor
+			if d < 0 {
+				d = -d
+			}
+			if d < bestDist {
+				bestDist, bestStart = d, at
+			}
+			start = at + 1
+		}
+		if bestStart < 0 {
 			continue
 		}
-		w.CharStart = lineStarts[lineIdx] + offsetInLine + start
-		w.CharEnd = w.CharStart + len(w.Text)
-		offsetInLine = start + len(w.Text)
+		w.CharStart = bestStart
+		w.CharEnd = bestStart + len(w.Text)
+		out = append(out, w)
 	}
-	_ = text
+	return out
 }
 
 // ──────────────────────────── 矢量图裁剪渲染（:471-709 精选） ────────────────────────────

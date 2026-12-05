@@ -22,19 +22,34 @@ const mocked = vi.mocked(kbAdminApi, true);
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe('SearchTestPanel 渲染与交互', () => {
-  it('检索参数组装（query/topK/阈值/use_generated_questions；rerank 无请求级参数）', async () => {
-    mocked.searchTest.mockResolvedValue([]);
+  it('检索参数组装（topK 默认 30；三态开关显式拨动才下发；rerank_enabled 显式关闭）', async () => {
+    mocked.searchTest.mockResolvedValue({ hits: [] });
     render(<SearchTestPanel kbId="k1" />);
     const user = userEvent.setup();
     await user.type(screen.getByTestId('search-query'), '你好');
     await user.type(screen.getByTestId('search-threshold'), '0.5');
-    await user.click(screen.getByTestId('search-ugq'));
+    // 2026-12-05 spec §2.1：三态 select——default 不下发，显式拨动才传值
+    await user.selectOptions(screen.getByTestId('search-ugq'), 'on');
+    await user.selectOptions(screen.getByTestId('search-rerank-toggle'), 'off');
     await user.click(screen.getByTestId('search-run'));
     await waitFor(() => expect(mocked.searchTest).toHaveBeenCalledTimes(1));
-    // rerank 请求级参数已删除（31.5a 拍板 8：库配置端点三项配齐即启用），payload 不含 rerank 字段
     expect(mocked.searchTest).toHaveBeenCalledWith({
-      kb_id: 'k1', query: '你好', top_k: 10,
+      kb_id: 'k1', query: '你好', top_k: 30,
       score_threshold: 0.5, use_generated_questions: true,
+      rerank_enabled: false, with_answer: true,
+    });
+    // 跟随默认态：两开关均不下发
+    cleanup();
+    vi.clearAllMocks();
+    mocked.searchTest.mockResolvedValue({ hits: [] });
+    render(<SearchTestPanel kbId="k1" />);
+    await user.type(screen.getByTestId('search-query'), 'q');
+    await user.click(screen.getByTestId('search-run'));
+    await waitFor(() => expect(mocked.searchTest).toHaveBeenCalledTimes(1));
+    expect(mocked.searchTest).toHaveBeenCalledWith({
+      kb_id: 'k1', query: 'q', top_k: 30,
+      score_threshold: undefined, use_generated_questions: undefined,
+      rerank_enabled: undefined, with_answer: true,
     });
   });
 
@@ -45,21 +60,23 @@ describe('SearchTestPanel 渲染与交互', () => {
   });
 
   it('命中渲染相似度与召回来源徽标；未知 source 不渲染徽标', async () => {
-    mocked.searchTest.mockResolvedValue([
+    mocked.searchTest.mockResolvedValue({ hits: [
       { chunk_id: 'c1', doc_id: 'd1', text: '命中一', score: 0.9123, source: 'vector' },
       { chunk_id: 'c2', doc_id: 'd1', text: '命中二', score: 0.5, source: 'unknown_src' },
-    ] as never);
+    ] } as never);
     render(<SearchTestPanel kbId="k1" />);
     await userEvent.setup().type(screen.getByTestId('search-query'), 'q');
     await userEvent.setup().click(screen.getByTestId('search-run'));
     await waitFor(() => expect(screen.getByTestId('search-hit-0')).toBeInTheDocument());
+    // 2026-12-05 spec §2.2：摘要行对齐 WeKnora（「query」匹配 N 条）
+    expect(screen.getByTestId('search-results-header')).toHaveTextContent('q');
     expect(screen.getByTestId('search-hit-source-0')).toBeInTheDocument();
     expect(screen.queryByTestId('search-hit-source-1')).toBeNull();
     expect(screen.getByText('命中一')).toBeInTheDocument();
   });
 
-  it('空结果渲染 empty 文案', async () => {
-    mocked.searchTest.mockResolvedValue([]);
+  it('空结果渲染 empty 文案（附诊断提示）', async () => {
+    mocked.searchTest.mockResolvedValue({ hits: [] });
     render(<SearchTestPanel kbId="k1" />);
     await userEvent.setup().type(screen.getByTestId('search-query'), 'q');
     await userEvent.setup().click(screen.getByTestId('search-run'));
@@ -67,9 +84,9 @@ describe('SearchTestPanel 渲染与交互', () => {
   });
 
   it('点击命中 → getDoc/blob → DocLocateView；查看器片段详情 → ChunkDetailModal；检索失败展示错误', async () => {
-    mocked.searchTest.mockResolvedValue([
+    mocked.searchTest.mockResolvedValue({ hits: [
       { chunk_id: 'c1', doc_id: 'd1', text: '命中一', score: 0.9, source: 'vector' },
-    ] as never);
+    ] } as never);
     mocked.getDoc.mockResolvedValue({ id: 'd1', file_name: '样例.pdf', final_path: '/x/样例.pdf' } as never);
     mocked.getChunk.mockResolvedValue({
       id: 'c1', doc_id: 'd1', kb_id: 'k1', text: '正文X', chunk_type: 'text', revision: 1, enabled: true,
@@ -100,5 +117,26 @@ describe('SearchTestPanel 渲染与交互', () => {
     await userEvent.setup().type(screen.getByTestId('search-query'), 'q');
     await userEvent.setup().click(screen.getByTestId('search-run'));
     await waitFor(() => expect(screen.getByTestId('search-error')).toHaveTextContent('检索失败'));
+  });
+
+  it('答案区：answer 渲染 + 引用徽标点击高亮对应 chunk 卡片', async () => {
+    mocked.searchTest.mockResolvedValue({
+      hits: [
+        { chunk_id: 'c1', doc_id: 'd1', text: '命中一', score: 0.9, source: 'vector' },
+        { chunk_id: 'c2', doc_id: 'd1', text: '命中二', score: 0.8, source: 'vector' },
+      ],
+      answer: '根据资料回答',
+      answer_refs: [{ ref: 1, chunk_id: 'c1', doc_id: 'd1' }, { ref: 2, chunk_id: 'c2', doc_id: 'd1' }],
+    } as never);
+    render(<SearchTestPanel kbId="k1" />);
+    await userEvent.setup().type(screen.getByTestId('search-query'), 'q');
+    await userEvent.setup().click(screen.getByTestId('search-run'));
+    await waitFor(() => expect(screen.getByTestId('search-answer')).toBeInTheDocument());
+    expect(screen.getByTestId('search-answer')).toHaveTextContent('根据资料回答');
+    expect(screen.getByTestId('search-answer-ref-1')).toHaveTextContent('[ref-1]');
+    // 点击引用徽标 → 对应卡片高亮
+    await userEvent.setup().click(screen.getByTestId('search-answer-ref-2'));
+    expect(screen.getByTestId('search-hit-1').className).toContain('search-hit--highlighted');
+    expect(screen.getByTestId('search-hit-0').className).not.toContain('search-hit--highlighted');
   });
 });

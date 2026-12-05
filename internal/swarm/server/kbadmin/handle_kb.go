@@ -642,16 +642,20 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			TopK                  int           `json:"top_k"`
 			ScoreThreshold        *float64      `json:"score_threshold"`
 			UseGeneratedQuestions *bool         `json:"use_generated_questions"`
-			Rerank                *RerankConfig `json:"rerank,omitempty"` // 请求级覆盖（31.5b：rerank 迁移至检索测试）
+			Rerank                *RerankConfig `json:"rerank,omitempty"`      // 请求级覆盖（31.5b：rerank 迁移至检索测试）
+			RerankEnabled         *bool         `json:"rerank_enabled"`        // rerank 显式开关（2026-12-05 spec §1.1：false=显式关闭）
+			WithAnswer            bool          `json:"with_answer"`           // 答案渲染开关（2026-12-05 spec §1.2）
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		hits, err := domain.Search.Test(context.Background(), SearchTestRequest{
+		result, err := domain.Search.Test(context.Background(), SearchTestRequest{
 			KBID: p.KBID, KBIDs: p.KBIDs, Query: p.Query, TopK: p.TopK,
 			ScoreThreshold:        p.ScoreThreshold,
 			UseGeneratedQuestions: p.UseGeneratedQuestions,
 			Rerank:                p.Rerank,
+			RerankEnabled:         p.RerankEnabled,
+			WithAnswer:            p.WithAnswer,
 		})
 		if err != nil {
 			if errors.Is(err, ErrKBNotFound) {
@@ -659,7 +663,11 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			}
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
-		return okResponse(request, map[string]any{"hits": mustJSONAny(hits)})
+		return okResponse(request, map[string]any{
+			"hits":        mustJSONAny(result.Hits),
+			"answer":      result.Answer,
+			"answer_refs": mustJSONAny(result.AnswerRefs),
+		})
 	// 其余方法族：30.1 只注册不实现（spec D-30-1-2，30.6 各批摘除；
 	// 30.2 已摘除 kb.doc.list/get/reparse/cancel_parse 与 kb.task.progress/subscribe；
 	// 30.6a 已摘除 kb.chunk.list/update/revisions/revert/delete/list_questions
