@@ -5,6 +5,7 @@ package workflow_diagnosis_graph
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,11 +27,13 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	diagnosis "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
 	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
+	harness "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	kbadmin "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 )
 
@@ -170,7 +173,14 @@ func (s *GraphSuite) newCase(seeds []common.TextChunk) (*workflow.Workflow, *ses
 	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg, nil,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, nil, nil)
+		g, nil, nil, nil, &agent.Deps{
+			BuildAgent: func(ctx context.Context) (*harness.DeepAgent, error) {
+				return nil, errors.New("agent node not exercised in this suite")
+			},
+			BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
+				return map[string]any{"query": ""}
+			},
+		})
 	s.Require().NoError(err)
 	return w, session.NewSession(session.WithEnvs(map[string]any{})), hkb, bkb
 }
@@ -397,7 +407,14 @@ func (s *GraphSuite) TestI1_漏斗2聚合清单与描述向量预计算_真实�
 	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg, funnel,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, nil, nil)
+		g, nil, nil, nil, &agent.Deps{
+			BuildAgent: func(ctx context.Context) (*harness.DeepAgent, error) {
+				return nil, errors.New("agent node not exercised in this suite")
+			},
+			BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
+				return map[string]any{"query": ""}
+			},
+		})
 	s.Require().NoError(err)
 
 	sess := session.NewSession(session.WithEnvs(map[string]any{}))

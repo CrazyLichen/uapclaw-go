@@ -109,8 +109,9 @@ func TestPptParser_表格与图片占位(t *testing.T) {
 	if strings.Contains(text, "image_caption_slot") {
 		t.Fatalf("无 captioner 时占位行应移除:\n%s", text)
 	}
-	// 图片归档仍发生（文件存在）
-	if _, err := os.Stat(filepath.Join("images", "tbl.pptx__slide_1__img_0.png")); err != nil {
+	// 图片归档仍发生（文件存在——归档布局=源文件同级 images/ 子目录，
+	// captioner.go imageSubDir 纪律；非 CWD 相对路径）
+	if _, err := os.Stat(filepath.Join(dir, "images", "tbl.pptx__slide_1__img_0.png")); err != nil {
 		t.Fatalf("媒体应归档: %v", err)
 	}
 }

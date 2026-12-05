@@ -4,22 +4,33 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/chunker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/query_rewriter"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	harness "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
+	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
+	"strings"
 )
 
 const logComponentDiagnosisAssembly = logger.ComponentAgentServer
@@ -115,11 +126,21 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 		return nil, fmt.Errorf("诊断装配: settle 依赖构造失败: %w", err)
 	}
 
+	// 步③c：查询改写接真（31.6——原 nil 缺口；diagnosis_completion 模板；
+	// 历史源=DiagnosisState.History 经真实 SessionModelContext；构造失败降级 nil
+	// 与 guidance 同款纪律：调用方走确定性 query）
+	rewriteFn := buildDiagnosisRewrite(grad)
+
+	// 步③d：AgentNode 装配依赖（31.6）：BuildAgent=harness.CreateDeepAgent
+	//（诊断 SystemPrompt 替换 identity 节 + guidance 模型条目）；BuildInputs=
+	// BuildUserPrompt 原函数复用（文档附件元数据 + 多模态图片）
+	agentD := buildAgentDeps(grad)
+
 	// 步④：成图（funnel 漏斗运行时 ⤴️31.12 真模型批；当前 nil 合法）
 	w, err := diagnosis.NewDiagnosisWorkflow(cfg, nil,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, sdeps, classifier)
+		g, rewriteFn, sdeps, classifier, &agentD)
 	if err != nil {
 		logger.Error(logComponentDiagnosisAssembly).Err(err).
 			Msg("diagnosis workflow assembly failed")
@@ -268,6 +289,162 @@ func tripleFromMeta(meta map[string]any) common.Triple {
 		tr.Metadata[k] = v
 	}
 	return tr
+}
+
+// buildDiagnosisRewrite 构造诊断域查询改写闭包（kbsearch.QueryRewriteFunc 形态）。
+// 每次调用以 DiagnosisState.History 临时装配真实 SessionModelContext（压缩写回
+// 不回写 state）；diagnosis_completion 模板 + guidance 同款模型条目。
+// grad nil（models.defaults 无可用条目）→ 返回 nil（改写禁用降级纪律）。
+func buildDiagnosisRewrite(grad *llm.Model) kbsearch.QueryRewriteFunc {
+	if grad == nil {
+		return nil
+	}
+	return func(ctx context.Context, st *diagstate.DiagnosisState, query string) (string, error) {
+		if st == nil {
+			return "", fmt.Errorf("diagnosis rewrite: state nil")
+		}
+		mc, err := diagstate.NewHistoryModelContext("diag_rewrite", "diag_rewrite_session",
+			diagstate.HistoryToMessages(st.History))
+		if err != nil {
+			logger.Warn(logComponentDiagnosisAssembly).Err(err).
+				Msg("diagnosis rewrite model context build failed")
+			return "", err
+		}
+		qr, err := query_rewriter.NewQueryRewriter(diagRewriterModelConfig(), mc,
+			query_rewriter.WithModelClientOption(grad),
+			query_rewriter.WithRewriteTemplate("diagnosis_completion"))
+		if err != nil {
+			return "", err
+		}
+		out, err := qr.Rewrite(ctx, query)
+		if err != nil {
+			return "", err
+		}
+		return commonutils.PyText(out["standalone_query"]), nil
+	}
+}
+
+// buildAgentDeps AgentNode 装配依赖（31.6 spec §3）：
+//   - BuildAgent：harness.CreateDeepAgent 完整装配——SystemPrompt 诊断模板
+//     （identity 节替换）；模型=guidance 条目复用；grad nil 时返回 build 错误
+//     （agent 路径无模型不可用——失败出口经 confirm 由节点自身兜底）
+//   - BuildInputs：BuildUserPrompt 原函数复用——content=诊断指引、
+//     files=文档五字段元数据（uploaded_documents 同款形态）、
+//     图片附件=_multimodal_image_files（聊天模式同款多模态链）
+func buildAgentDeps(grad *llm.Model) agent.Deps {
+	return agent.Deps{
+		BuildAgent: func(ctx context.Context) (*harness.DeepAgent, error) {
+			if grad == nil {
+				return nil, fmt.Errorf("diagnosis agent: model unavailable (models.defaults empty)")
+			}
+			return harness.CreateDeepAgent(ctx, hconfig.CreateDeepAgentParams{
+				SystemPrompt:   diagnosisAgentPrompt(),
+				Model:          grad,
+				EnableTaskLoop: true, // 31.6 KReal4：task loop 模式（tool_call/reasoning 流帧产出面；单轮模式无 tool 帧）
+				Rails: []interfaces.AgentRail{
+					commrails.NewJiuClawStreamEventRail(), // 流事件发射（tool_call/tool_result/usage——聊天模式同款）
+				},
+			})
+		},
+		BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
+			return buildAgentInputs(st)
+		},
+	}
+}
+
+// diagnosisAgentPrompt 诊断场景系统提示词（spec 31.6 §3：cfg.SystemPrompt
+// 替换 identity 节；逐字管理惯例——文本在 skill 专项讨论前为本占位版本，
+// spec §10-1 待专项定稿）。
+func diagnosisAgentPrompt() string {
+	return "你是问题定位工作流的诊断助手。职责：基于问题上下文与附件日志，" +
+		"给出根因分析与排查结论。结论一次性完整输出；文档附件请使用 read_file 工具按 path 读取原文。"
+}
+
+// agentWorkspaceDir 附件物化目录（read_file 沙箱=进程 CWD——KReal4 实证
+// glm 拒读 CWD 外绝对路径；落盘 CWD 内相对路径供工具读取）。
+const agentWorkspaceDir = "agent_workspace_files"
+
+// materializeAttachment 附件物化进 CWD 沙箱：复制原文到 agent_workspace_files/
+// 并返回工作空间内相对路径（复制失败回落原 path——可读性降级不阻断）。
+func materializeAttachment(a diagstate.ProblemAttachment) string {
+	data, err := os.ReadFile(a.Path)
+	if err != nil {
+		logger.Warn(logComponentDiagnosisAssembly).Err(err).
+			Str("path", a.Path).
+			Msg("diagnosis agent attachment materialize read failed")
+		return a.Path
+	}
+	if err := os.MkdirAll(agentWorkspaceDir, 0o755); err != nil {
+		return a.Path
+	}
+	name := filepath.Base(a.Filename)
+	if name == "" || name == "." || name == "/" {
+		name = "attachment"
+	}
+	dst := filepath.Join(agentWorkspaceDir, name)
+	if err := os.WriteFile(dst, data, 0o644); err != nil {
+		logger.Warn(logComponentDiagnosisAssembly).Err(err).
+			Str("dst", dst).
+			Msg("diagnosis agent attachment materialize write failed")
+		return a.Path
+	}
+	return dst
+}
+
+// buildAgentInputs 首轮 inputs 装配（BuildUserPrompt 原函数复用，与聊天模式
+// 逐字节同构——spec 31.6 §3）。
+func buildAgentInputs(st *diagstate.DiagnosisState) map[string]any {
+	in := st.Input
+	files := map[string]any{}
+	docs := make([]map[string]any, 0, len(in.Attachments))
+	imgs := make([]map[string]any, 0)
+	for _, a := range in.Attachments {
+		path := a.Path
+		if a.Kind == "document" {
+			path = materializeAttachment(a) // 文档 → 沙箱内物化（read_file 可读）
+		}
+		entry := map[string]any{
+			"filename": a.Filename, "path": path,
+			"mime_type": a.MimeType, "size_bytes": a.SizeBytes,
+		}
+		if a.Kind == "document" {
+			docs = append(docs, entry) // 文档 → files 元数据（read_file 工具读）
+		} else {
+			imgs = append(imgs, entry) // 图片 → 多模态链
+		}
+	}
+	if len(docs) > 0 {
+		files["uploaded_documents"] = docs
+	}
+	query := BuildUserPrompt(
+		diagnosisAgentInstruction(len(docs), len(imgs)),
+		files, "diagnosis", "zh", nil,
+		map[string]any{"problem_id": in.ProblemID})
+	inputs := map[string]any{"query": query}
+	if len(imgs) > 0 {
+		inputs["_multimodal_image_files"] = imgs
+	}
+	return inputs
+}
+
+// diagnosisAgentInstruction 首条消息指引文本（附件形态分叉）。
+func diagnosisAgentInstruction(docCount, imgCount int) string {
+	var b strings.Builder
+	b.WriteString("请基于以上诊断上下文给出排查结论，一次性完整输出。")
+	if docCount > 0 {
+		b.WriteString("文档附件请用 read_file 工具按 path 读取原文后再下结论。")
+	}
+	if imgCount > 0 {
+		b.WriteString("截图附件已随消息提供，请结合分析。")
+	}
+	return b.String()
+}
+
+// diagRewriterModelConfig 改写器 ModelConfig 最小形态（WithModelClientOption
+// 注入真 Model 后 ModelInfo 不参与内部构造——仅占位补齐签名）。
+func diagRewriterModelConfig() *llmschema.ModelConfig {
+	mi := llmschema.NewBaseModelInfo("https://ark.local", llmschema.WithModelNameForInfo("rewrite"))
+	return llmschema.NewModelConfig("OpenAI", *mi)
 }
 
 // guidanceModel 取 models.defaults 首个可用条目构造 *llm.Model

@@ -44,9 +44,7 @@ func Archive(ctx context.Context, d *Deps, st *diagstate.DiagnosisState) error {
 	// 沉淀跳过不报错（终态照常，缺位语义与 agent 节点缺位同构）
 	if d == nil || d.KB == nil {
 		logger.Warn(logComponentSettle).Msg("settle skip: deps/kb nil (assembly not injected)")
-		if st != nil {
-			st.Trail = append(st.Trail, "settle: skipped (deps nil)")
-		}
+		_ = st
 		return nil
 	}
 	if st == nil {
@@ -61,7 +59,6 @@ func Archive(ctx context.Context, d *Deps, st *diagstate.DiagnosisState) error {
 		logger.Warn(logComponentSettle).
 			Str("scope", string(st.Conclusion.SourceScope)).
 			Msg("settle skip: no conclusion to archive (agent pending integration)")
-		st.Trail = append(st.Trail, "settle: skipped (empty conclusion)")
 		return nil
 	}
 	logger.Info(logComponentSettle).
@@ -108,8 +105,10 @@ func bumpCitationEdges(ctx context.Context, d *Deps, st *diagstate.DiagnosisStat
 			bumped++
 		}
 	}
-	st.Trail = append(st.Trail, fmt.Sprintf("settle: hit_count bumped docs=%d edges=%d",
-		len(st.Conclusion.Citations), bumped))
+	logger.Info(logComponentSettle).
+		Int("docs", len(st.Conclusion.Citations)).
+		Int("edges_bumped", bumped).
+		Msg("settle hit_count bumped")
 	return nil
 }
 
@@ -207,8 +206,6 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 	if entry.evolution && d.EvolveFn != nil {
 		d.EvolveFn(ctx, st)
 	}
-	st.Trail = append(st.Trail, fmt.Sprintf("settle: archived case=%s edges_new=%d edges_bump=%d degraded=%v",
-		caseDocID, len(inserts), bumped, ext == nil))
 	logger.Info(logComponentSettle).
 		Str("case_doc_id", caseDocID).
 		Int("edges_new", len(inserts)).

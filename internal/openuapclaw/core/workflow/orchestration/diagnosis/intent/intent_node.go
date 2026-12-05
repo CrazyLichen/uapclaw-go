@@ -96,8 +96,11 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		// 轮数语义 = 卡片抛出次数：调用返回 = 消费了待用恢复输入（未真正抛新卡）
 		// → 回退计数；panic 挂起路径计数保留（挂起态携带轮数，spec §3.4）。
 		st.GuidanceRounds++
+		// 31.6：卡文案用户可见 → assistant History 事件（忠实重放）
+		card := buildIntentCard(ctx, st, n.componentList(), n.funnel)
+		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "intent", Text: cardQuestionText(card)})
 		n.saveState(sess, st)
-		ans, err := sess.InteractWithResult(ctx, buildIntentCard(ctx, st, n.componentList(), n.funnel))
+		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
 			return nil, err
 		}
@@ -105,6 +108,21 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		// 恢复归并：点卡应答与裸聊天文本收敛同一入口（节点不感知入口差异）
 		MergeUserInput(ctx, st, ExtractUserAnswer(ans), n.componentList(), n.funnel)
 	}
+}
+
+// cardQuestionText 卡面首个 question 文本（31.6：History 卡事件取文案用；
+// 形态异常返回空串——AppendHistory 空文本不产出）。
+func cardQuestionText(card map[string]any) string {
+	qs, _ := card["questions"].([]any)
+	if len(qs) == 0 {
+		return ""
+	}
+	qm, _ := qs[0].(map[string]any)
+	if qm == nil {
+		return ""
+	}
+	q, _ := qm["question"].(string)
+	return q
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -148,13 +166,23 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diag
 		}
 	}
 	// ②特征归集·人工池：Symptom = title+description 归一化原貌（零提取，spec §3 第 2 条）
-	return &diagstate.DiagnosisState{
+	st := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{
 			Symptom: diagstate.NormalizeText(pi.Title) + " " + diagstate.NormalizeText(pi.Description),
 		},
 		// 31.8：原始输入随状态链携带（settle 归档 metadata 消费）
 		Input: *pi,
-	}, true, nil
+	}
+	// 31.6：首问与附件引用入 History（忠实重放——AgentNode/改写器的对话史
+	// 必须携带首问原文与附件路径，KReal4 真模型实证缺失导致模型"看不到
+	// 首问/日志路径"）
+	st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "intent",
+		Text: st.Features.Symptom})
+	for _, a := range pi.Attachments {
+		st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "intent",
+			Text: fmt.Sprintf("附件[%s] %s：%s", a.Kind, a.Filename, a.Path)})
+	}
+	return st, true, nil
 }
 
 // collectFeatures 特征归集（首跑）：Symptom 已在 loadOrCreateState 合成；

@@ -7,7 +7,7 @@
 //     路径分支；新增路径=加表项）；
 //   - 轻判重删除（决议 2）：history 命中→hit_count+1；business/agent 直接入库，
 //     "重复问题"信息聚合交给实体归一+边级去重；
-//   - 摘要+三元组一次 LLM 调用五项输出（决议 6），Trail 不进归档不进抽取；
+//   - 摘要+三元组一次 LLM 调用五项输出（决议 6），排查凭据（31.6 起日志承载）不进归档不进抽取；
 //   - 写入面=专用 extractor=nil 的 GraphKnowledgeBase 实例（绕 readonly/sealed
 //     护栏直调，决议 1；护栏管 kb_admin 管理面，沉淀是设计内唯一合法写路径），
 //     三元组经 GraphKnowledgeBase.AddTripleIndex 显式落边；

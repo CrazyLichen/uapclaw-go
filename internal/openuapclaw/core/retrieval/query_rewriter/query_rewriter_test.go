@@ -631,3 +631,25 @@ func (s *stubQRClient) SupportsKVCacheAffinity() bool { return false }
 func (s *stubQRClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any {
 	return map[string]any{}
 }
+
+// TestRewrite_诊断模板选择（31.6：WithRewriteTemplate 覆写模板名，
+// Rewrite 主体逻辑复用；模板文件 prompts/diagnosis_completion_{lang}.md）
+func TestRewrite_诊断模板选择(t *testing.T) {
+	fmc := &fakeModelContext{}
+	currentQuery := "推送服务收不到消息"
+	qr := newQRTestRewriter(t,
+		&stubQRClient{rewriteResp: makeFullRewriteResponse("推送服务偶发收不到消息 高峰期")},
+		fmc, WithRewriteTemplate("diagnosis_completion"))
+	result, err := qr.Rewrite(context.Background(), currentQuery)
+	assert.NoError(t, err)
+	assert.Equal(t, "推送服务偶发收不到消息 高峰期", result["standalone_query"])
+}
+
+// TestLoadTemplate_诊断模板可加载（模板文件存在 + 占位符契约）
+func TestLoadTemplate_诊断模板可加载(t *testing.T) {
+	qr := newQRTestRewriter(t, &stubQRClient{}, &fakeModelContext{})
+	content, err := qr.LoadTemplate("diagnosis_completion")
+	assert.NoError(t, err)
+	assert.Contains(t, content, "{history}")
+	assert.Contains(t, content, "{query}")
+}

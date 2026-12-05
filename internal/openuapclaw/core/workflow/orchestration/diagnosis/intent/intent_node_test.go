@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	"strings"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -477,5 +478,29 @@ func TestIntentNode_ResumeFunnel2CrossValidation(t *testing.T) {
 	}
 	if final.Features.Component != "推送服务" {
 		t.Fatalf("组件归属: %+v", final.Features)
+	}
+}
+
+// TestIntentNode_History首问与附件 31.6：fresh 装载即写入首问/附件 History 事件
+// （忠实重放——AgentNode/改写器对话史必须携带；KReal4 真模型实证缺失缺陷回归锚）。
+func TestIntentNode_History首问与附件(t *testing.T) {
+	node := newTestIntentNode(t)
+	sess := newIntentTestSession(t)
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = node.Execute(context.Background(), testProblemInput(), sess)
+	}()
+	st := readNodeState(t, sess)
+	if st == nil {
+		t.Fatal("state nil")
+	}
+	if len(st.History) == 0 {
+		t.Fatalf("首问 History 事件缺失: %+v", st.History)
+	}
+	if st.History[0].Role != "user" || st.History[0].Stage != "intent" {
+		t.Fatalf("首问事件形态: %+v", st.History[0])
+	}
+	if !strings.Contains(st.History[0].Text, "收不到消息") {
+		t.Fatalf("首问原文: %q", st.History[0].Text)
 	}
 }

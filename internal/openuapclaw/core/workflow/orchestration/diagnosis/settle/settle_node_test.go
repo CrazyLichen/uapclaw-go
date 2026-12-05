@@ -93,7 +93,7 @@ func TestSettleNode_Execute_AgentPath(t *testing.T) {
 	require.True(t, evolved, "agent 表项演进信号触发")
 	st := readSettleState(t, sess)
 	assert.Equal(t, diagstate.ScopeAgent, st.Conclusion.SourceScope)
-	assert.NotEmpty(t, st.Trail)
+	// 31.6：settle 不写 History（前置节点已写；此处 stub 无前置历史）
 }
 
 // TestSettleNode_Execute_HitCountPath history 命中路径：bump 分流（零新案例）+
@@ -145,8 +145,7 @@ func TestSettleNode_降级路径(t *testing.T) {
 		map[string]any{"diagnosis_state": stubState(diagstate.ScopeAgent, nil)}, sess)
 	require.NoError(t, err)
 	assert.Equal(t, ActionOutSettleDone, out["action"])
-	st := readSettleState(t, sess)
-	assert.Contains(t, st.Trail[len(st.Trail)-1], "degraded=true")
+	_ = readSettleState(t, sess) // 31.6：degraded 凭据迁日志（settle case archived degraded=true）
 }
 
 // TestSettleNode_空结论不沉淀 agent 缺位直达 settle（Conclusion 空）→ 跳过归档
@@ -165,6 +164,5 @@ func TestSettleNode_空结论不沉淀(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ActionOutSettleDone, out["action"])
 	assert.Empty(t, idx.calls, "空结论零写入")
-	fin := readSettleState(t, sess)
-	assert.Contains(t, fin.Trail[len(fin.Trail)-1], "skipped")
+	// 31.6：skip 凭据迁日志（settle archive skipped）
 }

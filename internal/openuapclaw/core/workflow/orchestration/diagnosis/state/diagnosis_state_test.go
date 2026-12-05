@@ -16,7 +16,7 @@ func TestDiagnosisState_SerializeRoundtrip(t *testing.T) {
 			Extras:    []string{"高峰期必现"},
 		},
 		GuidanceRounds: 1,
-		Trail:          []string{"KBSearch: 未命中"},
+		History:        []HistoryEvent{{Role: "assistant", Stage: "kb_history", Text: "未命中"}},
 	}
 	m := in.Serialize()
 	if len(m) == 0 {
@@ -137,7 +137,7 @@ func TestSlimmedStateJSONRoundtrip(t *testing.T) {
 		Features:        DiagnosisFeatures{Symptom: "s", Component: "c", Extras: []string{"e1"}},
 		MachineFindings: MachineFindings{ErrorCodes: []string{"E1"}},
 		GuidanceRounds:  1,
-		Trail:           []string{"t1"},
+		History:         []HistoryEvent{{Role: "user", Text: "t1"}},
 		Conclusion: DiagnosisConclusion{
 			RootCause: "证书过期", Troubleshooting: "查日志", Solution: "换证书",
 			Citations: []string{"case_001"}, SourceScope: ScopeHistory,

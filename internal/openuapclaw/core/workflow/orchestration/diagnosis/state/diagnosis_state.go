@@ -4,6 +4,8 @@ package state
 
 import (
 	"encoding/json"
+	"strings"
+	"time"
 )
 
 // 节点状态统一键（决议 22 修订 2026-11-30：跨轮上下文载体改为 comp state
@@ -37,7 +39,6 @@ const (
 	// ConfirmUnresolvedSupplement 未解决且带补充 → 退回源节点重检索
 	ConfirmUnresolvedSupplement ConfirmAnswerKind = "unresolved_supplement"
 	// ConfirmSupplementOnly 纯补充（无未解决语义）→ 路由同 unresolved_supplement，
-	// Trail 区分供沉淀审计
 	ConfirmSupplementOnly ConfirmAnswerKind = "supplement_only"
 )
 
@@ -65,9 +66,11 @@ type DiagnosisState struct {
 	MachineFindings MachineFindings `json:"machine_findings,omitempty"`
 	// GuidanceRounds 已引导次数（开放式卡与判别式引导合并计数；上限可配 2~3 ⤴️31.4）
 	GuidanceRounds int `json:"guidance_rounds"`
-	// Trail 各节点检索/结论摘要（31.4 启用：各节点追加决策凭据；31.8 修订——
-	// 仅前端过程展示用，不进归档不进抽取，spec 31.8 决议 5/6）
-	Trail []string `json:"trail,omitempty"`
+	// History 各节点按处理时序追加的对话事件（user/assistant 交替）。
+	// 31.6 新增：AgentNode 上下文播种、kbsearch QueryRewriter 历史源、
+	// 前端过程展示的单一事实源（替代只写不读的 Trail，spec 31.6 §4）。
+	// 暴露面=忠实重放：用户看到过什么、说过什么；检索内部结论不进。
+	History []HistoryEvent `json:"history,omitempty"`
 	// Conclusion 结构化定位结论（31.8 决议 14：单一载体永远最新覆盖——
 	// 吸收原 Proposal/ProposalSource/HitDocIDs；kbsearch/agent 写，
 	// confirm 序列化消费、settle 归档消费、未解决按 SourceScope 回退）
@@ -105,6 +108,30 @@ type DiagnosisConclusion struct {
 	Citations []string `json:"citations,omitempty"`
 	// SourceScope 产出来源 scope（回退路由键；settle 表驱动查表键之一）
 	SourceScope DiagnosisScope `json:"source_scope,omitempty"`
+}
+
+// HistoryEvent 各节点处理时序对话事件（31.6 共享件，spec 31.6 §4.1）。
+type HistoryEvent struct {
+	// Role 消息角色："user"（用户输入/应答，存归一 label 不存裸 option value）
+	// | "assistant"（卡文案/呈现方案/结论）
+	Role string `json:"role"`
+	// Stage 事件来源节点："intent"|"kb_history"|"kb_business"|"guidance"|"confirm"|"agent"
+	Stage string `json:"stage"`
+	// Text 事件文本
+	Text string `json:"text"`
+	// Timestamp 事件时刻（AppendHistory 缺省补 time.Now）
+	Timestamp time.Time `json:"timestamp"`
+}
+
+// AppendHistory 追加一条对话事件（Text 空白不产出；时间戳缺省补当前时刻）。
+func (s *DiagnosisState) AppendHistory(ev HistoryEvent) {
+	if strings.TrimSpace(ev.Text) == "" {
+		return
+	}
+	if ev.Timestamp.IsZero() {
+		ev.Timestamp = time.Now()
+	}
+	s.History = append(s.History, ev)
 }
 
 // RootCauseCandidate 召回候选（KBSearchNode 每轮检索写入，31.4 引导/改写/重检索

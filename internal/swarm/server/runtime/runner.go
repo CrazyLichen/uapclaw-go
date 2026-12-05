@@ -6,7 +6,6 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sessionstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
@@ -91,8 +90,9 @@ func (r *DiagnosisRunner) SessionFor(sessionID string) interfaces.SessionFacade 
 }
 
 // ConsumeWorkflowOutput 消费一轮 Invoke 产出的 chunk 流（协议适配主入口）：
-// 节点提交帧 → 一条完整 chat.final；__interaction__ 帧 → 通用转换链按类型映射；
-// delta/中间帧一律吞掉（每段恰好一条 final）。
+// 31.6 全协议映射（ParseStreamChunk 同款：delta/answer/tool/reasoning 透传，
+// answer→chat.final）；__interaction__ 帧 → 通用转换链按类型映射；段边界 =
+// 节点发帧契约（每节点恰好一条 answer/提交帧）。
 func (r *DiagnosisRunner) ConsumeWorkflowOutput(out *workflowbase.WorkflowOutput) []emittedEvent {
 	// 双形态：INPUT_REQUIRED → []stream.Schema（挂起帧流）；COMPLETED →
 	// workflowGetOutputs(endCompID) map（终组件 outputs 平铺——非流式 Invoke
@@ -152,6 +152,26 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID,
 		Description: diagStrOf(params["query"]),
 		ProblemID:   diagStrOf(params["problem_id"]),
 	}
+	// 31.6：附件引用透传（chat.send 引用落盘记录 path——media.persist/
+	// document.persist 先落盘，spec 主 spec 决议 19；AgentNode 按 path 读原文）
+	for _, item := range diagSliceOf(params["attachments"]) {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		pa := diagstate.ProblemAttachment{
+			Kind:     diagStrOf(m["kind"]),
+			Filename: diagStrOf(m["filename"]),
+			Path:     diagStrOf(m["path"]),
+			MimeType: diagStrOf(m["mime_type"]),
+		}
+		if sz, ok := m["size_bytes"].(float64); ok {
+			pa.SizeBytes = int64(sz)
+		}
+		if pa.Path != "" {
+			in.Attachments = append(in.Attachments, pa)
+		}
+	}
 	if err := in.Validate(); err != nil {
 		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", err.Error())
 	}
@@ -161,6 +181,7 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID,
 	}
 	outAny, err := wf.Invoke(ctx, map[string]any{
 		"title": in.Title, "description": in.Description,
+		"attachments": in.Attachments,
 	}, sess, nil, nil)
 	if err != nil {
 		logger.Error(logComponentRunner).Err(err).
@@ -322,6 +343,13 @@ func (r *DiagnosisRunner) emit(requestID, channelID, sessionID string, ev emitte
 }
 
 // diagStrOf any → string 安全提取（agent_manager_rsi.go 既有 strOf，此处独立命名）。
+func diagSliceOf(v any) []any {
+	if slice, ok := v.([]any); ok {
+		return slice
+	}
+	return nil
+}
+
 func diagStrOf(v any) string {
 	s, _ := v.(string)
 	return s
@@ -336,37 +364,26 @@ func schemaSliceToAny(chunks []stream.Schema) []any {
 	return out
 }
 
-// mapNodeCommitChunk 节点提交块 → chat.final（EndNodeStream 完整帧，
-// Payload{"response": 整段文本}；无前置 delta——spec §2.4 v3：每段恰好一条 final）。
-func mapNodeCommitChunk(frame stream.OutputSchema) *emittedEvent {
-	payload, ok := frame.Payload.(map[string]any)
-	if !ok {
-		return nil
-	}
-	text, _ := payload["response"].(string)
-	if text == "" {
-		return nil
-	}
-	return &emittedEvent{
-		EventType: "chat.final",
-		Payload:   map[string]any{"event_type": "chat.final", "content": text},
-	}
-}
-
-// consumeWorkflowChunkStream chunk 流翻译（纯函数，表驱动可测）：
+// consumeWorkflowChunkStream chunk 流翻译（纯函数，表驱动可测）。
+// 31.6 修订（spec 2026-12-05 §5）：全协议映射——复用 ParseStreamChunk 与普通
+// 聊天模式同构（delta/answer→final/tool/reasoning/usage 全透传）；EndNodeStream
+// 节点提交特判删除（ConfirmNode 已改 answer 帧，决议 24 v3 勘误）。段边界
+// = 节点发帧契约（AgentNode 1 条 answer、ConfirmNode 1 条 answer）。
 //
-//	①stream.OutputSchema && Type==EndNodeStream → 节点提交块 → chat.final；
-//	②stream.OutputSchema && Type==__interaction__ → 通用转换链
+//	①stream.OutputSchema && Type==__interaction__ → 通用转换链
 //	  （ConvertInteractionsToAskUserQuestion 既有 adapter 转换，兼容全部交互形态，
 //	  不硬编码 ask_user）→ ask_user 卡；转换链不识别的形态 → chat.error
 //	  （诊断图不该产生的交互，spec §3.1）；
-//	③其余（delta/中间帧/trace）→ 吞掉不外发。
+//	②其余 → ParseStreamChunk 同款映射（hasStreamedContent 跨帧状态：
+//	  本轮已发过 delta 时 answer→final 整段替换）。
 func consumeWorkflowChunkStream(chunks []any) []emittedEvent {
 	events := make([]emittedEvent, 0, len(chunks))
+	usage := &serverutils.UsageAccumulator{}
+	hasStreamedContent := false
 	for _, c := range chunks {
 		os, ok := c.(stream.OutputSchema)
 		if !ok {
-			continue // trace/delta/未知中间帧：吞掉
+			continue // trace/未知中间帧：吞掉
 		}
 		if os.Type == interaction.InteractionType {
 			if ev := mapInteractionChunk(os.Payload); ev != nil {
@@ -374,14 +391,21 @@ func consumeWorkflowChunkStream(chunks []any) []emittedEvent {
 			}
 			continue
 		}
-		if os.Type == constants.EndNodeStream {
-			// 节点提交块（流式 Invoke 形态；非流式见 ConsumeWorkflowOutput map 分支）
-			if ev := mapNodeCommitChunk(os); ev != nil {
-				events = append(events, *ev)
-			}
+		payload := serverutils.ParseStreamChunk(&os, usage, nil, nil, hasStreamedContent)
+		if payload == nil {
+			continue // 空内容/任务完成/未知帧：吞掉
+		}
+		eventType, _ := payload["event_type"].(string)
+		if eventType == "" {
 			continue
 		}
-		// 其余输出帧（中间产物）：诊断模式外部事件面外无 delta，一律吞掉
+		if eventType == "chat.delta" {
+			hasStreamedContent = true
+		}
+		if eventType == "task_completion" {
+			continue
+		}
+		events = append(events, emittedEvent{EventType: eventType, Payload: payload})
 	}
 	return events
 }
@@ -398,7 +422,7 @@ func mapInteractionChunk(payload any) *emittedEvent {
 		}}
 	}
 	// [31.7] 工单模式拦截（spec 31.7 §3）：confirm 卡不推送给工单 UI——
-	// 结论段已由 EndNodeStream 帧先行 chat.final；聊天桥按 payload questions
+	// 结论段已由 answer 帧先行 chat.final（31.6）；聊天桥按 payload questions
 	// 形态零改动渲染（识别键与本标记无关）。
 	if vm, ok := m["value"].(map[string]any); ok && vm["component"] == confirm.ComponentMarker {
 		logger.Info(logComponentRunner).

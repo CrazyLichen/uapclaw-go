@@ -17,12 +17,12 @@ func cardFixture() []map[string]any {
 
 // TestMergeGuidanceAnswers 引导版归并（2026-11-30 审查定稿）：段去 header 裸文本
 // 入 Extras（与 IntentNode 兜底段形态一致——Extras 是自然语言袋不造结构）；溯源
-// 移 Trail（"引导[header]: 答案"）；options 按问绑定；失配丢弃不产出；
+// 溯源入 History（31.6：user 事件存归一 label）；options 按问绑定；失配丢弃不产出；
 // free_text 形态（裸 string / __free_text__ 键）本批实现。
 func TestMergeGuidanceAnswers(t *testing.T) {
 	card := cardFixture()
 
-	// 选项应答（value）→ 裸 label 入 Extras；Trail 带问项溯源
+	// 选项应答（value）→ 裸 label 入 Extras；History 带溯源
 	st := &diagstate.DiagnosisState{}
 	appended, ok := MergeGuidanceAnswers(st, card, map[string]any{"是偶发还是必现？": "transient"})
 	if !ok || len(appended) != 1 || appended[0] != "偶发" {
@@ -31,8 +31,9 @@ func TestMergeGuidanceAnswers(t *testing.T) {
 	if len(st.Features.Extras) != 1 || st.Features.Extras[0] != "偶发" {
 		t.Fatalf("Extras 裸文本: %+v", st.Features)
 	}
-	if len(st.Trail) != 1 || st.Trail[0] != "引导[现象特征]: 偶发" {
-		t.Fatalf("Trail 溯源: %+v", st.Trail)
+	if len(st.History) != 1 || st.History[0].Role != "user" || st.History[0].Stage != "guidance" ||
+		st.History[0].Text != "偶发" {
+		t.Fatalf("History 溯源: %+v", st.History)
 	}
 
 	// 选项应答（label 直传）→ 同段
@@ -62,15 +63,15 @@ func TestMergeGuidanceAnswers(t *testing.T) {
 	if !ok || appended[0] != "偶发但仅限高峰期" || st.Features.Extras[0] != "偶发但仅限高峰期" {
 		t.Fatalf("裸 string: %v %v %+v", appended, ok, st.Features)
 	}
-	if st.Trail[0] != "引导[自由文本]: 偶发但仅限高峰期" {
-		t.Fatalf("裸 string Trail: %+v", st.Trail)
+	if st.History[0].Text != "偶发但仅限高峰期" {
+		t.Fatalf("裸 string History: %+v", st.History)
 	}
 
 	// __free_text__ 键（runtime 侧 StructuredAskUserPayload 契约）→ 同裸 string
 	st = &diagstate.DiagnosisState{}
 	_, ok = MergeGuidanceAnswers(st, card, map[string]any{"__free_text__": "仅高峰期"})
-	if !ok || st.Features.Extras[0] != "仅高峰期" || st.Trail[0] != "引导[自由文本]: 仅高峰期" {
-		t.Fatalf("__free_text__ 键: %+v %+v", st.Features, st.Trail)
+	if !ok || st.Features.Extras[0] != "仅高峰期" || st.History[0].Text != "仅高峰期" {
+		t.Fatalf("__free_text__ 键: %+v %+v", st.Features, st.History)
 	}
 
 	// 失配：question 不在当前卡 → 丢弃不产出（宁弃勿混）

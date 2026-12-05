@@ -1650,7 +1650,11 @@ func (d *DeepAgent) CreateNewContextEngine(ctx context.Context, sessionID string
 	//     Python: history_messages=normalized_messages,
 	// )
 	sess := session.NewSession(session.WithSessionID(newSessionID), session.WithCard(card))
-	_, err := reactAgent.ContextEngine().CreateContext(ctx, "default_context_id", sess,
+	// 31.6 实证修复（2026-12-05）：contextID 必须与 react 侧取用键一致——
+	// react_helpers.go:78/react_invoke.go:251,1539 均以 "default_context"
+	// GetContext/CreateContext；原 "default_context_id" 键入池后永不被读
+	//（播种静默失效——KReal4 真模型链实证模型看不到 History/首问）。
+	_, err := reactAgent.ContextEngine().CreateContext(ctx, "default_context", sess,
 		ceinterface.WithHistoryMessages(normalizedMessages))
 	if err != nil {
 		return "", err

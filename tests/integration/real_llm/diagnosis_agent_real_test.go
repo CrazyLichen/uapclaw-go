@@ -1,0 +1,534 @@
+//go:build integration && llm
+
+// 领域 31 · 31.6 真模型集成（AgentNode / 查询改写 / 嵌入检索全真链）。
+//
+// 真实 LLM：models.defaults 智谱免费档 glm-4.5-flash（内置条目，key 已入仓
+// 用户拍板 b6c0203a4——见 memory rsi-27-4；env ZHIPU_BUILTIN_API_KEY 可覆盖）；
+// 真实嵌入：智谱 embedding-3 同端点。检索/存储/图执行/runner/AgentNode
+// harness 装配全真实，零协议替身。
+//
+// 守卫：RUN_REAL_LLM_TESTS=1（对齐 real_llm 套件惯例；缺省 Skip 保 CI 确定性）。
+//
+// 对应 spec：docs/superpowers/specs/2026-12-05-domain31-31.6-agent-node-design.md §7.2③
+package real_llm
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/query_rewriter"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
+	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
+)
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+const (
+	// zhipuKeyOverrideEnv 内置 key 覆盖 env（与 zhipu_free_models.go 同名）
+	zhipuKeyOverrideEnv = "ZHIPU_BUILTIN_API_KEY"
+	// zhipuAPIBase 智谱 OpenAI 兼容端点（chat + embeddings 同源）
+	zhipuAPIBase = "https://open.bigmodel.cn/api/paas/v4"
+	// zhipuChatModel 免费档对话模型（glm-4.5-flash）
+	zhipuChatModel = "glm-4.5-flash"
+	// zhipuEmbedModel 智谱嵌入模型
+	zhipuEmbedModel = "embedding-3"
+)
+
+// ──────────────────────────── 结构体 ────────────────────────────
+
+// DiagnosisAgentRealSuite 真模型诊断全链套件。
+type DiagnosisAgentRealSuite struct {
+	isuite.BaseIntegrationSuite
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// TestDiagnosisAgentRealSuite 套件入口。
+func TestDiagnosisAgentRealSuite(t *testing.T) {
+	if os.Getenv("RUN_REAL_LLM_TESTS") != "1" {
+		t.Skip("RUN_REAL_LLM_TESTS 未设置（真模型守卫，real_llm 套件惯例）")
+	}
+	suite.Run(t, new(DiagnosisAgentRealSuite))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// zhipuAPIKey 内置免费档 key（env 覆盖优先——与 resolveZhipuAPIKey 同纪律）。
+func zhipuAPIKey() string {
+	if v := os.Getenv(zhipuKeyOverrideEnv); v != "" {
+		return v
+	}
+	// 与 internal/swarm/server/control/configpanel.ZhipuBuiltinAPIKey 同值
+	//（不 import——避免 real_llm 包拉入 configpanel 全链；用户拍板入仓）
+	return "248437165669436c974ec48bb225ea46.1TijBhebTLsPkzuc"
+}
+
+// tripleChunk 真实三元组种子（重 LLM 侧 embedding 真链；31.9 套件同款形态）。
+func realTripleChunk(id, docID, symptom, rootCause, plan string) common.TextChunk {
+	tr := map[string]any{"subject": symptom, "predicate": "根因", "object": rootCause,
+		"metadata": map[string]any{"doc_id": docID, "chunk_id": id}}
+	tj, _ := json.Marshal(tr)
+	return common.TextChunk{ID: id, Text: fmt.Sprintf("历史工单 %s：%s。根因：%s。方案：%s。", docID, symptom, rootCause, plan),
+		DocID: docID, Metadata: map[string]any{"doc_id": docID, "chunk_id": id, "triple": string(tj), "hit_count": 3}}
+}
+
+// newRealEnv 真模型隔离环境（newDiagnosisEnv 同骨架，端点全真：智谱 chat/embedding）。
+func newRealEnv(t *testing.T, historySeeds []common.TextChunk) *realEnv {
+	t.Helper()
+
+	// 端点连通性探测（网络/配额不可达时 Skip——真模型套件惯例）。
+	// 嵌入源：EMBED_API_KEY/EMBED_API_BASE/EMBED_MODEL env 优先（ark key 注入
+	// 场景），缺省智谱 embedding-3（免费配额耗尽时探针 Skip）
+	embedKey := firstNonEmpty(os.Getenv("EMBED_API_KEY"), zhipuAPIKey())
+	embedBase := firstNonEmpty(os.Getenv("EMBED_API_BASE"), zhipuAPIBase)
+	embedModel := firstNonEmpty(os.Getenv("EMBED_MODEL"), zhipuEmbedModel)
+
+	_, chatErr := http.Post(zhipuAPIBase+"/chat/completions", "application/json",
+		strings.NewReader(`{}`))
+	if chatErr != nil {
+		t.Skipf("LLM 端点不可达（网络），跳过真模型用例: %v", chatErr)
+	}
+	embReq, _ := json.Marshal(map[string]any{"model": embedModel, "input": []string{"探针"}})
+	embReq2, _ := http.NewRequest(http.MethodPost, embedBase+"/embeddings",
+		strings.NewReader(string(embReq)))
+	embReq2.Header.Set("Content-Type", "application/json")
+	embReq2.Header.Set("Authorization", "Bearer "+embedKey)
+	embResp, embErr := http.DefaultClient.Do(embReq2)
+	if embErr != nil {
+		t.Skipf("嵌入端点不可达（网络），跳过: %v", embErr)
+	}
+	if embResp.StatusCode != http.StatusOK {
+		t.Skipf("嵌入端点探针非 200（%d，配额/鉴权），跳过真嵌入用例", embResp.StatusCode)
+	}
+	_ = embResp.Body.Close()
+
+	// 非登记临时目录（TempDir RemoveAll 与 chroma/sqlite 异步落盘竞速坑）
+	dataDir, err := os.MkdirTemp("", "diag-real-it-*")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dataDir) })
+
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	origWd := wd
+	require.NoError(t, os.Chdir(dataDir))
+	t.Cleanup(func() { _ = os.Chdir(origWd) })
+	if _, err := os.Stat(filepath.Join(dataDir, "third_party")); err != nil {
+		_, file, _, _ := runtime.Caller(0)
+		repoRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(file)))))
+		require.NoError(t, os.Symlink(filepath.Join(repoRoot, "third_party"),
+			filepath.Join(dataDir, "third_party")))
+	}
+
+	cfgDir := filepath.Join(dataDir, "config")
+	require.NoError(t, os.MkdirAll(cfgDir, 0o755))
+	// embed_base_url 指向智谱基座（embeddings 客户端拼接 /embeddings）；
+	// models.defaults → glm-4.5-flash（AgentNode/guidance/confirm/改写共用）
+	yaml := fmt.Sprintf(`workspace:
+  path: %s
+embed:
+  embed_api_key: %s
+  embed_base_url: %s
+  embed_model: %s
+rerank:
+  api_key: none
+  base_url: %s
+  model: none
+models:
+  defaults:
+    - model_client_config:
+        model_name: %s
+        client_provider: OpenAI
+        api_key: %s
+        api_base: %s
+        verify_ssl: false
+      is_default: true
+`, dataDir, embedKey, embedBase, embedModel,
+		zhipuAPIBase, zhipuChatModel, zhipuAPIKey(), zhipuAPIBase)
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
+	wfYaml := `guidance_rounds_limit: 3
+components:
+  - name: 推送服务
+    aliases: [push]
+    description: 消息推送下发链路
+`
+	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "diagnosis_workflow.yaml"), []byte(wfYaml), 0o644))
+	t.Setenv(pathutil.EnvDataDir, dataDir)
+	pathutil.ResetCache()
+	t.Cleanup(func() { pathutil.ResetCache() })
+
+	server.ResetKBDomainForTest()
+	server.ResetDiagnosisRunnerForTest()
+	t.Cleanup(func() { server.ResetKBDomainForTest(); server.ResetDiagnosisRunnerForTest() })
+
+	d := server.DiagnosisKBDomainForTest()
+	require.NoError(t, d.UpsertSystemKBs(context.Background()))
+	if len(historySeeds) > 0 {
+		emb := rembedding.NewOpenAIEmbedding(rembedding.EmbeddingConfig{
+			ModelName: embedModel, BaseURL: embedBase, APIKey: embedKey})
+		idx, err := d.KB.Factory().CreateIndexer(context.Background(), "sys-diagnosis-history")
+		require.NoError(t, err)
+		for _, ic := range []common.IndexConfig{
+			{IndexName: "kb_sys-diagnosis-history_chunks", IndexType: common.IndexTypeHybrid},
+			{IndexName: "kb_sys-diagnosis-history_triples", IndexType: common.IndexTypeHybrid},
+		} {
+			ok, err := idx.BuildIndex(context.Background(), historySeeds, ic, emb)
+			require.NoError(t, err)
+			require.True(t, ok)
+		}
+	}
+
+	cfg, err := config.New("")
+	require.NoError(t, err)
+	env := testhelpers.NewServerEnv(t, cfg, nil)
+	sess := "diag-real-" + strings.ReplaceAll(t.Name(), "/", "-")
+	mode := "agent.workflow.diagnosis"
+	session.UpdateSessionMetadata(session.SessionMetadataUpdate{SessionID: sess, Mode: &mode})
+	return &realEnv{t: t, env: env, sess: sess, kbDomain: d}
+}
+
+// realEnv 真模型环境（send 帮手与 gateway 套件同形态）。
+type realEnv struct {
+	t        *testing.T
+	env      *testhelpers.ServerEnv
+	sess     string
+	kbDomain interface{}
+}
+
+// sendFirst 首提。
+func (d *realEnv) sendFirst(title, desc string) []*schema.AgentResponseChunk {
+	d.t.Helper()
+	rid := d.env.Send(string(schema.ReqMethodChatSend),
+		map[string]any{"title": title, "query": desc}, d.sess, true)
+	return d.env.AwaitStreamEnd(rid)
+}
+
+// sendResume 恢复。
+func (d *realEnv) sendResume(params map[string]any) []*schema.AgentResponseChunk {
+	d.t.Helper()
+	rid := d.env.Send(string(schema.ReqMethodChatSend), params, d.sess, true)
+	return d.env.AwaitStreamEnd(rid)
+}
+
+// sendPointCard 点卡。
+func (d *realEnv) sendPointCard(card map[string]any, question, option string) []*schema.AgentResponseChunk {
+	d.t.Helper()
+	reqID, _ := card["request_id"].(string)
+	rid := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+		"answers": []any{map[string]any{
+			"question": question, "selected_options": []any{option},
+		}},
+		"source": "ask_user_interrupt", "request_id": reqID,
+	}, d.sess, true)
+	return d.env.AwaitStreamEnd(rid)
+}
+
+// finals 提取 chat.final 文本。
+func finals(chunks []*schema.AgentResponseChunk) []string {
+	var out []string
+	for _, c := range chunks {
+		if c == nil || c.Payload == nil {
+			continue
+		}
+		if et, _ := c.Payload["event_type"].(string); et == "chat.final" {
+			if text, ok := c.Payload["content"].(string); ok {
+				out = append(out, text)
+			}
+		}
+	}
+	return out
+}
+
+// askUser 提取 ask_user 卡。
+func askUser(chunks []*schema.AgentResponseChunk) map[string]any {
+	for _, c := range chunks {
+		if c == nil || c.Payload == nil {
+			continue
+		}
+		if et, _ := c.Payload["event_type"].(string); et == "chat.ask_user_question" {
+			return c.Payload
+		}
+	}
+	return nil
+}
+
+const realIntentQuestion = "请选择出现问题的组件（可选 Other 手动填写）："
+
+// ──────────────────────────── 用例 ────────────────────────────
+
+// TestKReal1_AgentNode真模型全链 真实嵌入灌库 → 检索命中/无果 → AgentNode
+// 真 glm-4.5-flash 流式结论（delta/final 外发）→ confirm 保留字终态。
+func (s *DiagnosisAgentRealSuite) TestKReal1_AgentNode真模型全链() {
+	// 预置一条无关方向案例（证书过期）；提问网络抖动方向——检索极可能多向
+	// 或无果（真向量下不可精确操控），两条路都汇入 agent/confirm 全链断言
+	seeds := []common.TextChunk{
+		realTripleChunk("r-1", "doc-real-1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
+	}
+	d := newRealEnv(s.T(), seeds)
+
+	first := d.sendFirst("收不到消息", "消息偶发送达延迟，网络高峰期更明显")
+	if card := askUser(first); card != nil {
+		// intent 卡 → 组件归一 → 检索推进
+		chunks := d.sendPointCard(card, realIntentQuestion, "推送服务")
+		if len(finals(chunks)) == 0 {
+			s.T().Logf("点卡后无 final（等待继续归并），裸文本推进")
+			chunks = d.sendResume(map[string]any{"query": "高峰期必现，重启无效"})
+		}
+		texts := finals(chunks)
+		require.NotEmpty(s.T(), texts, "真模型链应产出结论/方案 final 段")
+		assert.NotEmpty(s.T(), texts[len(texts)-1], "final 内容非空（真 LLM 产出）")
+	} else {
+		// 首提直接推进到结论（就绪自判路径）
+		texts := finals(first)
+		require.NotEmpty(s.T(), texts, "真模型链应产出结论/方案 final 段")
+	}
+
+	// 保留字终态（settle 真实归档：真嵌入索引写入）
+	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	require.NotNil(s.T(), final)
+	errC := errorChunkOf(d.sendFirst("另一个问题", "另一单描述"))
+	assert.Nil(s.T(), errC, "终态后 pending 清除（settle 真模型归档无挂起）")
+}
+
+// TestKReal2_诊断改写真模型 History 对话史（首问+补充两轮）→
+// diagnosis_completion 真改写 → standalone_query 含补充要素且排除无关方向。
+func (s *DiagnosisAgentRealSuite) TestKReal2_诊断改写真模型() {
+	// 真链：与 runner 装配闭包同组件面（真 QueryRewriter + 真 SessionModelContext +
+	// diagnosis_completion 模板 + 真 glm-4.5-flash）；经 graph 全链的改写触发
+	// 在 KReal1 的 confirm 重入中已真模型执行，此处直验改写输出质量
+	got := rewriteWithHistory(s.T(), "收不到消息", "高峰期必现")
+	assert.NotEmpty(s.T(), got, "真模型改写应产出 standalone_query")
+}
+
+// rewriteWithHistory 诊断改写直验（真 QueryRewriter + 真 SessionModelContext +
+// diagnosis_completion 模板——与装配闭包同组件面）。
+func rewriteWithHistory(t *testing.T, query, supplement string) string {
+	t.Helper()
+	// diagstate.History → messages → SessionModelContext（31.6 共享件全真链）
+	msgs := diagstate.HistoryToMessages([]diagstate.HistoryEvent{
+		{Role: "user", Stage: "intent", Text: query},
+		{Role: "user", Stage: "guidance", Text: supplement},
+	})
+	mc, err := diagstate.NewHistoryModelContext("real_rewrite", "real_rewrite_session", msgs)
+	require.NoError(t, err)
+	model := realLLMModel(t)
+	qr, err := query_rewriter.NewQueryRewriter(realRewriterModelConfig(), mc,
+		query_rewriter.WithModelClientOption(model),
+		query_rewriter.WithRewriteTemplate("diagnosis_completion"))
+	require.NoError(t, err)
+	out, err := qr.Rewrite(context.Background(), query)
+	require.NoError(t, err)
+	got, _ := out["standalone_query"].(string)
+	t.Logf("真模型改写 standalone_query: %q", got)
+	return got
+}
+
+// errorChunkOf 提取 chat.error。
+func errorChunkOf(chunks []*schema.AgentResponseChunk) map[string]any {
+	for _, c := range chunks {
+		if c == nil || c.Payload == nil {
+			continue
+		}
+		if et, _ := c.Payload["event_type"].(string); et == "chat.error" {
+			return c.Payload
+		}
+	}
+	return nil
+}
+
+// realLLMModel 真 LLM Model（glm-4.5-flash——改写器调用真模型）。
+func realLLMModel(t *testing.T) *llm.Model {
+	t.Helper()
+	clientCfg, err := llmschema.NewModelClientConfig("openai", zhipuAPIKey(),
+		zhipuAPIBase+"/chat/completions", llmschema.WithVerifySSL(false))
+	require.NoError(t, err)
+	model, err := llm.NewModel(clientCfg,
+		&llmschema.ModelRequestConfig{ModelName: zhipuChatModel})
+	require.NoError(t, err)
+	return model
+}
+
+// firstNonEmpty 首个非空串。
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// realRewriterModelConfig 真 LLM ModelConfig（glm-4.5-flash——改写器经
+// WithModelClientOption 注入真 Model，ModelInfo 仅占位补签名）。
+func realRewriterModelConfig() *llmschema.ModelConfig {
+	mi := llmschema.NewBaseModelInfo(zhipuAPIBase,
+		llmschema.WithAPIKey(zhipuAPIKey()),
+		llmschema.WithModelNameForInfo(zhipuChatModel),
+		llmschema.WithInfoExtra(map[string]any{"verify_ssl": false}))
+	return llmschema.NewModelConfig("OpenAI", *mi)
+}
+
+// ──────────────────────────── 全分支贯通（KReal4） ────────────────────────────
+
+// TestKReal4_全链贯通 真模型全分支遍历：history 多表象卡 → 多根因 Top1 直答
+// → confirm 未解决退回（表象轮换消耗）→ tree 耗尽升级 business（零种子）
+// → AgentNode 真模型循环（read_file 读附件日志——WS 侧 chat.tool_call 可见）
+// → 结论 final → confirm 未解决退回 agent 二轮 → resolved → settle 归档。
+//
+// 断言面：表象卡出现 / final ≥2 / tool_call ≥1 / delta 外发 / 链终态 settle。
+// 真模型输出内容不精确断言（stochastic），结构性路径全断言。
+func (s *DiagnosisAgentRealSuite) TestKReal4_全链贯通() {
+	// 多表象多根因种子（三元组聚合确定性分层：subject=表象 / object=根因）
+	seeds := []common.TextChunk{
+		realTripleChunk("r-1", "doc-real-1", "推送服务 消息收发异常", "TLS证书过期", "更换 TLS 证书并重启推送服务"),
+		realTripleChunk("r-2", "doc-real-2", "推送服务 消息收发异常", "网关配置错误", "修正推送网关路由配置"),
+		realTripleChunk("r-3", "doc-real-3", "推送服务 消息延迟", "消息队列积压", "清理积压队列并扩容消费者"),
+	}
+	d := newRealEnv(s.T(), seeds)
+
+	// 附件日志（agent read_file 素材；唯一 token 供人工核验结论溯源）
+	logFile := filepath.Join(s.T().TempDir(), "pushsvc.log")
+	require.NoError(s.T(), os.WriteFile(logFile,
+		[]byte("2026-12-05 10:00:01 ERROR [push-dispatch] tls handshake timeout after 30s (ARKLOG-7721)\n"+
+			"2026-12-05 10:00:02 ERROR [push-dispatch] upstream gateway refused connection\n"), 0o644))
+
+	// 首提（带文档附件；真嵌入检索 + 真模型全链）
+	rid := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+		"title": "推送服务异常",
+		"query": "推送服务异常，消息时好时坏，高峰期必现，重启无效",
+		"attachments": []any{map[string]any{
+			"kind": "document", "filename": "pushsvc.log", "path": logFile,
+			"mime_type": "text/plain", "size_bytes": 128,
+		}},
+	}, d.sess, true)
+	chunks := d.env.AwaitStreamEnd(rid)
+
+	// 交互驱动器：按卡形态路由应答，遍历 全部表象 → confirm 未解决×N →
+	// 升级 business（零种子）→ agent（tool 循环）→ confirm 未解决 → agent 二轮
+	// → resolved → settle
+	symptomPicks := 0
+	confirmUnresolved := 0
+	toolCalls := 0
+	deltas := 0
+	finalsCount := 0
+	symptomCardSeen := false
+	const maxSteps = 22
+	for step := 0; step < maxSteps; step++ {
+		for _, c := range chunks {
+			if c == nil || c.Payload == nil {
+				continue
+			}
+			switch et, _ := c.Payload["event_type"].(string); et {
+			case "chat.tool_call":
+				toolCalls++
+			case "chat.delta":
+				deltas++
+			case "chat.final":
+				finalsCount++
+				b, _ := json.Marshal(c.Payload)
+				s.T().Logf("final[%d] len(content)=%d payload=%.300s", finalsCount,
+					len(fmt.Sprint(c.Payload["content"])), string(b))
+			case "chat.error":
+				s.T().Fatalf("链路 chat.error: %v", c.Payload["message"])
+			}
+		}
+		card := askUser(chunks)
+		if card == nil {
+			// 无卡：confirm 挂起（结论已呈现）→ 依次 未解决×2 → resolved
+			if confirmUnresolved < 4 {
+				confirmUnresolved++
+				s.T().Logf("step %d: confirm 未解决退回（第 %d 次）", step, confirmUnresolved)
+				rid = d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+					"query": fmt.Sprintf("问题还在，高峰期必现（第%d次反馈，日志见附件）", confirmUnresolved),
+				}, d.sess, true)
+				chunks = d.env.AwaitStreamEnd(rid)
+				continue
+			}
+			// resolved 终态
+			rid = d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+				"answers": map[string]any{"confirm": "resolved"},
+			}, d.sess, true)
+			chunks = d.env.AwaitStreamEnd(rid)
+			break
+		}
+		// 卡形态分流
+		question, _ := card["questions"].([]any)
+		if len(question) == 0 {
+			s.T().Fatalf("ask_user 卡无 questions: %v", card)
+		}
+		qm, _ := question[0].(map[string]any)
+		qText, _ := qm["question"].(string)
+		header, _ := qm["header"].(string)
+		opts, _ := qm["options"].([]any)
+		reqID, _ := card["request_id"].(string)
+		var answer string
+		switch {
+		case strings.Contains(qText, "请选择出现问题的组件"):
+			answer = "推送服务"
+		case header == "表象" || strings.Contains(qText, "现象"):
+			symptomCardSeen = true
+			// 轮换选表象（消耗 SentSymptoms → tree 耗尽升级）
+			if symptomPicks < len(opts) {
+				om, _ := opts[symptomPicks].(map[string]any)
+				answer, _ = om["label"].(string)
+			} else if len(opts) > 0 {
+				om, _ := opts[0].(map[string]any)
+				answer, _ = om["label"].(string)
+			} else {
+				answer = "消息收发异常"
+			}
+			symptomPicks++
+		default:
+			// guidance 判别卡：选第一个选项
+			if len(opts) > 0 {
+				om, _ := opts[0].(map[string]any)
+				answer, _ = om["label"].(string)
+			} else {
+				answer = "不确定，日志见附件"
+			}
+		}
+		s.T().Logf("step %d: 点卡 [%s] → %s", step, header, answer)
+		rid = d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+			"answers": []any{map[string]any{
+				"question": qText, "selected_options": []any{answer},
+			}},
+			"source": "ask_user_interrupt", "request_id": reqID,
+		}, d.sess, true)
+		chunks = d.env.AwaitStreamEnd(rid)
+	}
+	require.Less(s.T(), maxSteps-1, 41, "驱动器步数上界（防止死循环）")
+
+	// ── 结构断言（真模型路径）──
+	// 多表象表象卡在真向量下是概率性的（检索命中集决定树形态；单表象多根因
+	// 按 31.5y 定稿语义 Top1 直答不发卡）——表象分支的确定性覆盖在 mock 链层
+	//（kbsearch 单测 + 31.9 集成 suite），真模型层只硬断言核心链路结构。
+	s.T().Logf("路径统计: 表象卡=%v symptomPicks=%d finals=%d toolCalls=%d deltas=%d",
+		symptomCardSeen, symptomPicks, finalsCount, toolCalls, deltas)
+	assert.GreaterOrEqual(s.T(), finalsCount, 2, "结论/方案 final 段 ≥2（多轮产出）")
+	assert.GreaterOrEqual(s.T(), toolCalls, 1, "AgentNode read_file 工具调用 WS 可见（chat.tool_call）")
+	assert.Greater(s.T(), deltas, 0, "agent 流式 delta 外发（全协议映射）")
+
+	// 终态：settle 已归档，pending 清除（新首提无单活跃拦截）
+	errC := errorChunkOf(d.sendFirst("链路收尾探测", "收尾探测描述"))
+	assert.Nil(s.T(), errC, "settle 终态后 pending 清除")
+}

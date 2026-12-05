@@ -136,8 +136,27 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 	t.Cleanup(rerankSrv.Close)
 
 	// guidance LLM 端点（协议边界替身：OpenAI 兼容 /chat/completions 返回
-	// 固定判别问题 JSON；问题内容可预测 → J2 逐字段断言）
+	// 固定判别问题 JSON；问题内容可预测 → J2 逐字段断言）。
+	// 31.6：stream:true 请求（AgentNode DeepAgent 流式）→ SSE delta 帧——
+	// 同一替身双形态，Invoke（guidance/confirm 分类）走 JSON、Stream 走 SSE
 	guidanceSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Stream bool `json:"stream"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl := w.(http.Flusher)
+			payload, _ := json.Marshal(map[string]any{
+				"choices": []map[string]any{
+					{"delta": map[string]any{"role": "assistant", "content": guidanceJSON}},
+				},
+			})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+			fl.Flush()
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{
