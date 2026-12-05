@@ -809,3 +809,62 @@ func (s *DiagnosisAgentRealSuite) TestKReal7_改写重检索效果() {
 	assert.True(s.T(), rawRank < 0 || rwRank <= rawRank,
 		"携带补充要素的改写 query 应提升目标案例排名（raw=%d rw=%d）", rawRank, rwRank)
 }
+
+// TestKReal8_无命中升级business_agent出口 history 库只种语义无关文档（ark 真
+// 嵌入下与推送 query 相似度低于阈值 = 真无命中）→ JudgeTree 无命中改写前援
+// （真 LLM diagnosis_completion 改写重查一次）→ 同结果 → exitAction 升级
+// business（零种子空库无果）→ 放行 AgentNode 真模型 → 结论 final → confirm
+// 卡 → resolved → settle 归档。31.8 spec §8.2「升级 business→agent 出口」
+// 真嵌入版覆盖（graph suite echo 向量下无命中不可达——I5 ⤴️登记兑现）。
+func (s *DiagnosisAgentRealSuite) TestKReal8_无命中升级business_agent出口() {
+	// 语义无关种子（真嵌入下与「推送服务收不到消息」低于向量阈值 → 无命中）
+	seeds := []common.TextChunk{
+		realTripleChunk("r-8", "doc-real-8", "打印机卡纸", "进纸器磨损", "更换进纸器组件并校准纸张通道"),
+	}
+	d := newRealEnv(s.T(), seeds)
+
+	// 首提 → intent 卡 → 点卡
+	first := d.sendFirst("推送服务收不到消息", "消息偶发送达延迟，高峰期更明显")
+	card := askUser(first)
+	require.NotNil(s.T(), card, "首提应挂 intent 卡（缺组件）")
+	afterCard := d.sendPointCard(card, realIntentQuestion, "推送服务")
+	errC := errorChunkOf(afterCard)
+	require.Nil(s.T(), errC, "点卡后链路 chat.error: %v", errC)
+
+	// 无命中升级链：history 改写重查→升级 business（空库）→ agent 真模型
+	// （tool 循环可见）→ agent 结论 final → 后续卡（agent 补充问卡或 confirm
+	// 卡）驱动收敛至 resolved → settle 归档
+	finalsGot := finals(afterCard)
+	require.NotEmpty(s.T(), finalsGot, "agent 真模型应产出结论 final（升级出口）")
+	s.T().Logf("升级出口 agent final len=%d", len(finalsGot[len(finalsGot)-1]))
+
+	// 收敛驱动：可见卡（agent 补充问卡——工单模式拦截 confirm 卡不可见）选
+	// 首选项应答；无可见卡 = confirm 挂起 → 保留字回调终态
+	chunks := afterCard
+	for step := 0; step < 6; step++ {
+		card := askUser(chunks)
+		if card == nil {
+			break // confirm 挂起（卡已拦截）→ resolved
+		}
+		question, _ := card["questions"].([]any)
+		require.NotEmpty(s.T(), question, "ask_user 卡无 questions")
+		qm, _ := question[0].(map[string]any)
+		qText, _ := qm["question"].(string)
+		opts, _ := qm["options"].([]any)
+		var answer string
+		if len(opts) > 0 {
+			om, _ := opts[0].(map[string]any)
+			answer, _ = om["label"].(string)
+		} else {
+			answer = "自研 WebSocket 推送服务"
+		}
+		s.T().Logf("step %d: 点卡 [%s] → %s", step, qText, answer)
+		chunks = d.sendPointCard(card, qText, answer)
+		errC := errorChunkOf(chunks)
+		require.Nil(s.T(), errC, "升级链驱动 chat.error: %v", errC)
+	}
+	// resolved → settle 归档 → pending 清除
+	_ = d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	errC = errorChunkOf(d.sendFirst("收尾探测", "收尾探测描述"))
+	assert.Nil(s.T(), errC, "settle 终态后 pending 清除")
+}
