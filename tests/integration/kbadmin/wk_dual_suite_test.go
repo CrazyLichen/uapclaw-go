@@ -108,9 +108,8 @@ func (s *KBSearchWeKnoraDualSuite) seedDualDoc(conn *websocket.Conn, kbID, name,
 	}
 	done := s.wsRequest(conn, "req-done-"+name, "kb.file.upload_complete", map[string]any{"upload_id": uploadID})
 	s.Require().True(done.OK, "upload_complete 应成功: %v", done.Payload)
-	task := s.awaitKBStatus(conn, kbID, "completed", 180*time.Second)
-	docID, _ := task["doc_id"].(string)
-	s.Require().NotEmpty(docID)
+	// 上传完成即返回（解析异步）；完成态在 seedDualDocs 尾部统一等待
+	_ = done
 }
 
 // seedDualDocs 建库（ark 真 embedding + sqlite provider）+ 逐段上传（一段一文档，对齐 corpus pid）。
@@ -122,9 +121,45 @@ func (s *KBSearchWeKnoraDualSuite) seedDualDocs(conn *websocket.Conn, kbID strin
 		"id": kbID, "name": "WK对拍库", "type": "document", "config_json": cfgJSON,
 	})
 	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
+	names := make([]string, 0, len(dualBenchmark.corpus))
 	for pid, text := range dualBenchmark.corpus {
-		s.seedDualDoc(conn, kbID, fmt.Sprintf("wk-corpus-%s.txt", pid), text)
+		name := fmt.Sprintf("wk-corpus-%s.txt", pid)
+		names = append(names, name)
+		s.seedDualDoc(conn, kbID, name, text)
 	}
+	// 等全部文档 completed 再检索（awaitKBStatus 是首条匹配——4 文档并发解析
+	// 时任一 completed 即放行，检索会打在其余文档未入库的时点上，产生
+	// "找不到 UNIX"式的召回漂移。按 file_name 精确对齐逐个确认）
+	s.awaitAllDocsCompleted(conn, kbID, names)
+}
+
+// awaitAllDocsCompleted 逐文档精确等待 completed（对齐 chunking 套件
+// awaitDocCompleted 语义：按 file_name 匹配，不受多任务并存干扰）。
+func (s *KBSearchWeKnoraDualSuite) awaitAllDocsCompleted(conn *websocket.Conn, kbID string, names []string) {
+	pending := make(map[string]bool, len(names))
+	for _, n := range names {
+		pending[n] = true
+	}
+	deadline := time.Now().Add(180 * time.Second)
+	for time.Now().Before(deadline) {
+		if resp := s.wsRequest(conn, fmt.Sprintf("poll-dual-%d", time.Now().UnixNano()), "kb.doc.list", map[string]any{"kb_id": kbID}); resp.OK {
+			if docs, ok := resp.Payload["docs"].([]any); ok {
+				for _, d := range docs {
+					dd, _ := d.(map[string]any)
+					fn, _ := dd["file_name"].(string)
+					st, _ := dd["parse_status"].(string)
+					if pending[fn] && st == "completed" {
+						delete(pending, fn)
+					}
+				}
+			}
+		}
+		if len(pending) == 0 {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.FailNow(fmt.Sprintf("轮询超时：文档未全部完成，剩余 %v", pending))
 }
 
 // TestWeKnoraDataset对拍 全链：4 段真 embedding 入库 → WS kb.search.test
@@ -191,3 +226,4 @@ func (s *KBSearchWeKnoraDualSuite) TestWeKnoraDataset对拍() {
 	s.T().Logf("WK参考答案: %s\nGO答案: %s\n关键词命中 %d/5", dualBenchmark.answer, answer, kHit)
 	s.Require().GreaterOrEqual(kHit, 3, "答案应覆盖 WK 参考答案关键词至少 3/5")
 }
+
