@@ -102,6 +102,13 @@ const (
 	// InteractiveInputKey 交互输入在 session state 中的键。
 	// Python: openjiuwen/core/common/constants/constant.py (INTERACTIVE_INPUT)
 	InteractiveInputKey = "__interactive_input__"
+	// RawInteractiveInputMarker InteractiveInputKey 值内层包装键：标识「raw_inputs
+	// 整体语义」形态（区别于 {nodeID: value} 按节点路由形态）。
+	// 背景：恢复注入共享域是 Go 已登记偏差（DEFECT-31.5b-1 半修复 a2c229d4c）——
+	// UserInputs 路由写 {nodeID: value}，RawInputs 写裸值；裸值若恰为 map（点卡
+	// {"answers":...}）会被读侧「map 即路由」启发式误判而丢信。包装键显式消歧，
+	// 读侧优先识别本键，其余形态保持既有启发式兼容（单测直写不受影响）。
+	RawInteractiveInputMarker = "__raw_interactive_input__"
 	// EndNodeStream End 节点流式信封类型标识。
 	// Python: openjiuwen/core/common/constants/constant.py:19 (END_NODE_STREAM)
 	EndNodeStream = "end node stream"

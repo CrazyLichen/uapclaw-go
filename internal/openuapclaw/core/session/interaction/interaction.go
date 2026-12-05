@@ -6,6 +6,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/pregel"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
@@ -90,30 +91,36 @@ func NewWorkflowInteraction(session interfaces.InnerSession) *WorkflowInteractio
 		nodeID = p.ExecutableID() // getExecutableID 同款探测（base.go 惯例）
 	}
 	raw := ws.GetWorkflowState(state.StringKey(InteractiveInputKey))
-	// 双形态判据：map 且键含本节点 ID → 恢复注入路由形态（取本节点队列+读后清
-	// 本键）；否则整体即本节点队列（raw_inputs 语义 / 单测直写，读后清整体）
+	// 形态判据（优先级序）：
+	// ①map 且含 RawInteractiveInputMarker 包装键 → raw_inputs 整体语义（checkpointer
+	//   processInteractiveInputs RawInputs 分支产物——点卡 {"answers":...} map 若裸写
+	//   会被②误判为路由形态丢信，故写侧显式包装消歧）
+	// ②map 且键含本节点 ID → 恢复注入路由形态（取本节点队列+读后清本键）
+	// ③其余 → 整体即本节点队列（raw_inputs 兼容形态 / 单测直写，读后清整体）
 	var workflowInteractiveInput any
-	if routed, ok := raw.(map[string]any); ok {
-		if nodeID != "" {
-			if q, has := routed[nodeID]; has {
-				workflowInteractiveInput = q
-				rest := make(map[string]any, len(routed))
-				for k, v := range routed {
-					if k != nodeID {
-						rest[k] = v
-					}
-				}
-				if len(rest) == 0 {
-					ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
-				} else {
-					ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: rest})
+	switch m, isMap := raw.(map[string]any); {
+	case isMap && len(m) == 1 && m[constants.RawInteractiveInputMarker] != nil:
+		// ①raw_inputs 包装形态：整体即本节点队列，读后清整体
+		workflowInteractiveInput = m[constants.RawInteractiveInputMarker]
+		ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
+	case isMap && nodeID != "":
+		// ②路由形态 {nodeID: value}：取本节点队列，读后清本键
+		if q, has := m[nodeID]; has {
+			workflowInteractiveInput = q
+			rest := make(map[string]any, len(m))
+			for k, v := range m {
+				if k != nodeID {
+					rest[k] = v
 				}
 			}
-		} else {
-			workflowInteractiveInput = raw
-			ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
+			if len(rest) == 0 {
+				ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
+			} else {
+				ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: rest})
+			}
 		}
-	} else if raw != nil {
+	case raw != nil:
+		// ③其余裸值：整体即本节点队列（raw_inputs 兼容形态 / 单测直写），读后清整体
 		workflowInteractiveInput = raw
 		ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
 	}
@@ -147,7 +154,7 @@ func NewAgentInteraction(session interfaces.InnerSession) *AgentInteraction {
 // 2. 队列为空时：提交检查点 → 写流输出 → panic GraphInterrupt
 // Python: WorkflowInteraction.wait_user_inputs(value)
 func (w *WorkflowInteraction) WaitUserInputs(ctx context.Context, value any) (any, error) {
-	res := w.getNextInteractiveInput()
+	res := w.consumeNextInteractiveInput()
 	if res != nil {
 		return res, nil
 	}
@@ -245,7 +252,7 @@ func (s *SimpleAgentInteraction) WaitUserInputs(ctx context.Context, message any
 // Python: AgentInteraction.wait_user_inputs(value)
 // Python: await self._agent_session.checkpointer().interrupt_agent_execute(self._session)
 func (a *AgentInteraction) WaitUserInputs(ctx context.Context, value any) (any, error) {
-	inputs := a.getNextInteractiveInput()
+	inputs := a.consumeNextInteractiveInput()
 	if inputs != nil {
 		return inputs, nil
 	}
@@ -279,7 +286,7 @@ func (a *AgentInteraction) WaitUserInputs(ctx context.Context, value any) (any, 
 // checkpointer 路由的用户反馈——与 WaitUserInputs 的队列消费同语义，
 // 但不触发挂起。
 func (w *WorkflowInteraction) PopPendingInteractiveInput() any {
-	return w.getNextInteractiveInput()
+	return w.consumeNextInteractiveInput()
 }
 
 // SuspendNodeInteraction 工作流节点级交互挂起：提交检查点 → 写交互帧 →
@@ -293,7 +300,7 @@ func (w *WorkflowInteraction) SuspendNodeInteraction(ctx context.Context, value 
 	// interaction 实例，节点 state 为 CommitState 缓冲、清空写回时序不可靠；
 	// 旧反馈已由恢复路径消费进 InterruptionState.CollectedInput，残留丢弃
 	// 不丢数据——挂起语义即"等待新输入"）。
-	for w.getNextInteractiveInput() != nil {
+	for w.consumeNextInteractiveInput() != nil {
 	}
 	commitCMP(w.session)
 	nodeID := getExecutableID(w.session)

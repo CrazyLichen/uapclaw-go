@@ -734,8 +734,7 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 	// 误判"无新结论"提前升级；SentRootCauses 过滤推进的正是根因维度）
 	var resForRoot []common.RetrievalResult
 	if rc != "" {
-		for _, r := range res {
-			ocr := metaRootCause(r.Metadata)
+		for _, r := range res {			ocr := metaRootCause(r.Metadata)
 			obj := fmt.Sprint(r.Metadata["object"])
 			matched := ocr == rc || obj == rc
 			if !matched {
@@ -752,6 +751,12 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 				resForRoot = append(resForRoot, r)
 			}
 		}
+	}
+	if rc == "" {
+		// 普通文档直答（JudgeTree 空根因 TreeConfirmRoot 语义）：无过滤分支
+		// 执行，resForRoot 必须回落全量命中——否则 buildProposal 空集产出空
+		// conclusion，confirm 收到空 proposal 必然防御报错（断裂链实证）
+		resForRoot = res
 	}
 	if len(resForRoot) == 0 && rc != "" {
 		logger.Info(logComponentNode).

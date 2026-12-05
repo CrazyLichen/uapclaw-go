@@ -305,9 +305,10 @@ func (s *GraphSuite) TestI3_intent卡裸文本恢复_Extras并入再就绪() {
 // ──────────────────────────── I4/I7：多向判别引导多轮挂起恢复 → agent 出口 ────────────────────────────
 
 // TestI4_I7_多向判别引导_多轮挂起恢复至agent出口 双三元组种子（双根因多向）→
-// intent 点卡就绪 → history 判别卡挂起（帧寻址 kbsearch_history）→ 恢复归并 →
-// 二轮判别卡挂起（同会话跨 Invoke 多轮中断恢复）→ 恢复 → 达改写轮改写 →
-// 仍多向放行 → ActAgent 缺位直达 settle → Completed。
+// intent 点卡就绪 → history 检索：单表象多根因不发排查卡（2026-12-16 定稿）
+// → Top1 根因直出结论 → confirm 卡挂起 → 未解决反馈退回 kbsearch_history
+// （SentRootCauses 过滤推进）→ 下一根因直出结论 → confirm 再挂起 →
+// 保留字回调 → SettleNode 归档 → Completed。
 func (s *GraphSuite) TestI4_I7_多向判别引导_多轮挂起恢复至agent出口() {
 	w, sess, _, _ := s.newCase([]common.TextChunk{
 		tripleChunk("c-1", "doc-it-1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
@@ -318,28 +319,37 @@ func (s *GraphSuite) TestI4_I7_多向判别引导_多轮挂起恢复至agent出�
 	out := s.invokeFirst(w, sess)
 	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State)
 
-	// 点卡就绪 → history 多向 → 第一轮判别卡挂起
+	// 点卡就绪 → history 双根因同表象 → Top1 直出结论 → confirm 卡挂起
 	out2 := s.resume(w, sess, map[string]any{
 		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务"},
 	})
-	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "多向应触发判别式引导挂起")
+	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "Top1 直出结论应挂 confirm 卡")
 	io2 := s.interactionFrame(out2)
-	s.Equal("kbsearch_history", io2.ID, "第二轮挂起帧应寻址 kbsearch_history")
-	s.Contains(fmt.Sprintf("%v", io2.Value), "偶发还是必现", "判别卡应为引导问题")
+	s.Equal("confirm", io2.ID, "挂起帧应寻址 confirm")
+	s.Contains(fmt.Sprintf("%v", io2.Value), "问题解决了吗", "应为确认卡")
 
-	// 一轮恢复归并 → comp state 轮数累积达 limit-1=2 → 改写闩锁重查 → 仍多向放行
-	// → agent 缺位直达 settle（边界出口）
+	// 未解决反馈 → confirm 退回 kbsearch_history（SentRootCauses 过滤推进
+	// 下一根因）→ 直出结论 → confirm 再挂起（同会话跨 Invoke 多轮中断恢复）
 	out3 := s.resume(w, sess, map[string]any{
-		"answers": map[string]any{"偶发还是必现？": "偶发"}})
-	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State, "agent 缺位边界出口应正常终态")
+		"answers": map[string]any{"问题解决了吗？（确认解决请回复 resolved；未解决请直接描述现状）": "偶发"}})
+	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out3.State, "未解决应退回重检索再挂 confirm 卡")
+	io3 := s.interactionFrame(out3)
+	s.Equal("confirm", io3.ID, "第二轮挂起帧仍应寻址 confirm")
+
+	// 保留字回调 → SettleNode 归档 → 终态
+	out4 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out4.State, "确认解决经 SettleNode 归档后终态")
 }
 
 // ──────────────────────────── I5/I6/I9：无命中升级 business → agent 出口（全链冒烟） ────────────────────────────
 
 // TestI5_I6_I9_chunk无三元组_升级business_agent出口 历史库只种无三元组 chunk
-// （候选聚合空 = 无命中）→ ActRewriteOrUpgrade（Extras 空不改写）→ scope 升级
-// business → business 空库无果 → ActAgent 缺位 → settle → Completed。
-// 全链冒烟：intent 卡 → 恢复 → 双库检索真链 → 两级 scope 推进 → 边界出口。
+// （普通文档命中）→ JudgeTree 空根因直答（2026-12-16 定稿：普通文档命中 top1
+// 直出结论，不再升级）→ confirm 卡挂起 → 保留字回调 → SettleNode 归档 →
+// Completed。全链冒烟：intent 卡 → 恢复 → 双库检索真链 → 确认归档。
+// [升级 business → agent 缺位出口路径随"普通文档直答"定稿不再经由无三元组
+// chunk 触发（echo 向量下任何种子均命中，无命中升级不可达）——升级链路由
+// history 无命中场景另行覆盖 ⤴️登记]
 func (s *GraphSuite) TestI5_I6_I9_chunk无三元组_升级business_agent出口() {
 	w, sess, _, _ := s.newCase([]common.TextChunk{
 		chunkOnly("c-x", "doc-x", "历史工单 T-X：收不到消息，处理记录：重启推送服务后恢复。"),
@@ -353,10 +363,15 @@ func (s *GraphSuite) TestI5_I6_I9_chunk无三元组_升级business_agent出口()
 		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务"},
 	})
 
-	// 无三元组 → history 无命中 → upgrade business → business 空库 → agent 缺位
-	// → 边界出口 Completed（全链冒烟终态）
-	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out2.State)
-	s.Greater(s.rerankHits, before, "双库检索都应真实触发 rerank 阶段")
+	// 普通文档命中（无三元组根因语义）→ top1 直出结论 → confirm 卡挂起
+	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State)
+	s.Greater(s.rerankHits, before, "history 检索应真实触发 rerank 阶段")
+	io2 := s.interactionFrame(out2)
+	s.Equal("confirm", io2.ID, "普通文档直答应寻址 confirm")
+
+	// 保留字回调 → SettleNode 归档 → 终态
+	out3 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State, "确认解决经 SettleNode 归档后终态")
 }
 
 // TestI8_断线重弹占位 断线重弹依赖 runner history 追加层（31.10 计划原文

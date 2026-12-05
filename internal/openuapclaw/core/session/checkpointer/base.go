@@ -173,9 +173,13 @@ func getWorkflowID(session interfaces.InnerSession) string {
 // 提取为公共函数，InMemory 和 Persistence 版本共用，消除代码重复（CP-25）。
 func processInteractiveInputs(session interfaces.InnerSession, inputs *interaction.InteractiveInput) {
 	// Python: if inputs.raw_inputs is not None → update_and_commit_workflow_state
+	// RawInputs 整体语义经 RawInteractiveInputMarker 包装写入（消歧 {nodeID: value}
+	// 路由形态——点卡恢复 RawInputs 恰为 map，裸写会被读侧路由启发式误判丢信）
 	if inputs.RawInputs != nil {
 		if wfState, ok := session.State().(state.WorkflowState); ok && wfState != nil {
-			wfState.UpdateAndCommitWorkflowState(map[string]any{constants.InteractiveInputKey: inputs.RawInputs})
+			wfState.UpdateAndCommitWorkflowState(map[string]any{constants.InteractiveInputKey: map[string]any{
+				constants.RawInteractiveInputMarker: inputs.RawInputs,
+			}})
 		}
 		return
 	}

@@ -143,6 +143,40 @@ func (b *BaseInteraction) getNextInteractiveInput() any {
 	return nil
 }
 
+// consumeNextInteractiveInput 取下一个输入并按「读后清」纪律把剩余队列落盘。
+// 背景（DEFECT-31.5b-1 信箱断裂同链修复）：getNextInteractiveInput 只推进内存
+// idx——initInteractiveInputs 每次构造都会把 state 持久化队列与 defaultInput
+// 合并，已消费输入在下一次 interaction 构造时重新入队（节点单次执行内多次
+// interact 场景同一答案被无限重消费并反复并入业务状态，Extras 写放大千倍→
+// DeepCopy/Serialize 平方级爆炸挂死）。回写剩余队列使消费落盘，多输入队列
+// 语义保持（未消费项仍在队列中等待后续 interact 取用）。
+func (b *BaseInteraction) consumeNextInteractiveInput() any {
+	res := b.getNextInteractiveInput()
+	if res == nil {
+		return nil
+	}
+	b.persistRemainingInputs()
+	return res
+}
+
+// persistRemainingInputs 把未消费的剩余队列写回 session state（空队列清空该键）。
+func (b *BaseInteraction) persistRemainingInputs() {
+	st := b.session.State()
+	if st == nil {
+		return
+	}
+	var remaining any
+	if b.interactiveInputs != nil && b.idx < len(b.interactiveInputs) {
+		remaining = append([]any{}, b.interactiveInputs[b.idx:]...)
+	}
+	if err := st.Update(map[string]any{InteractiveInputKey: remaining}); err != nil {
+		logger.Error(logComponent).
+			Err(err).
+			Str("action", "persist_remaining_inputs").
+			Msg("failed to persist remaining interactive inputs")
+	}
+}
+
 // writeInteractionOutput 写入交互输出到流。
 // ✅ 5.10 已回填：StreamWriterManager 类型确定后直接调用
 func writeInteractionOutput(ctx context.Context, session interfaces.InnerSession, outputType string, index int, payload any) error {
