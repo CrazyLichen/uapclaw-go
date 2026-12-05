@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -32,6 +30,7 @@ import (
 	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
+	sysop_builder "github.com/uapclaw/uapclaw-go/internal/swarm/server/sysop_builder"
 	"strings"
 )
 
@@ -344,43 +343,22 @@ func buildAgentDeps(grad *llm.Model) agent.Deps {
 				SystemPrompt: diagnosisAgentPrompt(),
 				Model:        grad,
 				// 31.6 回填（用户拍板）：显式 workspace（聊天模式同款
-				// AgentWorkspaceDir）——read_file 沙箱=workspace root，附件物化
-				// 进其中；替代临时形态"进程 CWD 兜底"
+				// AgentWorkspaceDir）——相对路径基准与工作区初始化锚点
 				Workspace:      hworkspace.NewWorkspace(pathutil.AgentWorkspaceDir(), "zh"),
 				EnableTaskLoop: true, // 31.6 KReal4：task loop 模式（tool_call/reasoning 流帧产出面；单轮模式无 tool 帧）
 				Rails: []interfaces.AgentRail{
 					commrails.NewJiuClawStreamEventRail(), // 流事件发射（tool_call/tool_result/usage——聊天模式同款）
 				},
+				// [2026-12-05 用户裁决：对齐聊天透传] SysOperation 显式注入聊天
+				// 同款 LOCAL 卡（LocalWorkConfig 零值 restrict_to_sandbox=false）——
+				// 工厂默认 restrict=true 曾把 uploads（agent/sessions/...，兄弟
+				// 目录）拒在沙箱外，逼出物化/History 改写补偿链；透传后附件原
+				// 路径（History 忠实重放）直接可读，两条补偿链退役
+				SysOperation: sysop_builder.CreateSysOperationFromCard(sysop_builder.CreateLocalSysOpCard()),
 			})
 		},
 		BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
 			return buildAgentInputs(st)
-		},
-		// 播种前 History 附件路径物化改写（历史原文沙箱外必拒——KReal4 实证；
-		// state History 忠实重放不动，仅改 agent 播种视图。附件事件文本形态=
-		// intent 写入的「附件[kind] filename：path」，document 件按 path 物化替换）
-		PrepareHistory: func(events []diagstate.HistoryEvent) []diagstate.HistoryEvent {
-			out := make([]diagstate.HistoryEvent, len(events))
-			copy(out, events)
-			for i, ev := range out {
-				text := ev.Text
-				if !strings.HasPrefix(text, "附件[document]") {
-					continue
-				}
-				idx := strings.LastIndex(text, "：")
-				if idx < 0 {
-					continue
-				}
-				orig := strings.TrimSpace(text[idx+len("："):])
-				if orig == "" {
-					continue
-				}
-				mat := materializeAttachment(diagstate.ProblemAttachment{
-					Kind: "document", Filename: filepath.Base(orig), Path: orig,
-				})
-				out[i].Text = text[:idx+len("：")] + mat
-			}
-			return out
 		},
 	}
 }
@@ -393,35 +371,6 @@ func diagnosisAgentPrompt() string {
 		"给出根因分析与排查结论。结论一次性完整输出；文档附件请使用 read_file 工具按 path 读取原文。"
 }
 
-// materializeAttachment 附件物化进诊断 agent 工作空间（聊天模式同款
-// AgentWorkspaceDir——read_file 沙箱=workspace root；KReal4 实证 glm 拒读
-// 工作空间外路径），返回 workspace 内路径（复制失败回落原 path 降级不阻断）。
-func materializeAttachment(a diagstate.ProblemAttachment) string {
-	data, err := os.ReadFile(a.Path)
-	if err != nil {
-		logger.Warn(logComponentDiagnosisAssembly).Err(err).
-			Str("path", a.Path).
-			Msg("diagnosis agent attachment materialize read failed")
-		return a.Path
-	}
-	wsRoot := pathutil.AgentWorkspaceDir()
-	if err := os.MkdirAll(wsRoot, 0o755); err != nil {
-		return a.Path
-	}
-	name := filepath.Base(a.Filename)
-	if name == "" || name == "." || name == "/" {
-		name = "attachment"
-	}
-	dst := filepath.Join(wsRoot, name)
-	if err := os.WriteFile(dst, data, 0o644); err != nil {
-		logger.Warn(logComponentDiagnosisAssembly).Err(err).
-			Str("dst", dst).
-			Msg("diagnosis agent attachment materialize write failed")
-		return a.Path
-	}
-	return dst
-}
-
 // buildAgentInputs 首轮 inputs 装配（BuildUserPrompt 原函数复用，与聊天模式
 // 逐字节同构——spec 31.6 §3）。
 func buildAgentInputs(st *diagstate.DiagnosisState) map[string]any {
@@ -430,10 +379,9 @@ func buildAgentInputs(st *diagstate.DiagnosisState) map[string]any {
 	docs := make([]map[string]any, 0, len(in.Attachments))
 	imgs := make([]map[string]any, 0)
 	for _, a := range in.Attachments {
+		// 附件原路径透传（sysop restrict=false 对齐聊天——uploads/落盘引用
+		// 均直接可读；物化链已退役，用户裁决 2026-12-05）
 		path := a.Path
-		if a.Kind == "document" {
-			path = materializeAttachment(a) // 文档 → 沙箱内物化（read_file 可读）
-		}
 		entry := map[string]any{
 			"filename": a.Filename, "path": path,
 			"mime_type": a.MimeType, "size_bytes": a.SizeBytes,
