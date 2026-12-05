@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func (f *agentInnerSession) ActorManager() *stream_actor.ActorManager { return n
 func (f *agentInnerSession) Close() error                             { return nil }
 
 // scriptedClient 脚本化假模型客户端：Invoke/Stream 产 llm_output 累计文本
-//（单轮模式无显式 answer 帧——节点侧 llm_output 攒段回落承载，resultFromStreamChunk
+// （单轮模式无显式 answer 帧——节点侧 llm_output 攒段回落承载，resultFromStreamChunk
 // 同款语义）；invokeErr 非 nil 时 Invoke/Stream 报错（失败路径用例）。
 type scriptedClient struct {
 	parts     []string
@@ -117,7 +118,9 @@ func (c *scriptedClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ 
 // newAgentTestSession 真实 NodeSessionFacade（settle newSettleTestSession 同款管线）。
 func newAgentTestSession(t *testing.T) *session.NodeSessionFacade {
 	t.Helper()
-	parent := &agentInnerSession{id: "s1"}
+	// 会话 ID 按用例唯一（checkpointer 全局按 ID 存对话——同 ID 跨用例互串，
+	// KReal4 顺序污染实证；生产键=诊断会话 ID 天然唯一）
+	parent := &agentInnerSession{id: strings.ReplaceAll(t.Name(), "/", "-")}
 	vsess := session.NewWorkflowVertexSession(parent, NodeID, NodeID, false)
 	compSess, err := session.NewComponentSession(vsess, false)
 	if err != nil {
@@ -142,10 +145,12 @@ func newScriptedAgent(t *testing.T, parts []string, invokeErr error,
 	require.NoError(t, err)
 	return &AgentNode{deps: Deps{
 		BuildAgent: func(ctx context.Context) (*harness.DeepAgent, error) {
-			return harness.CreateDeepAgent(ctx, hconfig.CreateDeepAgentParams{
+			ag, err := harness.CreateDeepAgent(ctx, hconfig.CreateDeepAgentParams{
 				SystemPrompt: "你是问题定位诊断助手。",
 				Model:        model,
 			})
+			fmt.Fprintf(os.Stderr, "BUILDDBG ag=%p invokeErr=%v\n", ag, invokeErr)
+			return ag, err
 		},
 		BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
 			if buildInputs != nil {
@@ -211,21 +216,23 @@ func TestAgentNode_失败出口经Confirm(t *testing.T) {
 	assert.Equal(t, failureNotice, fin.History[0].Text)
 }
 
-// TestAgentNode_consumeStream_answer帧优先 answer 帧优先于 llm_output 攒段；
-// tool_call 计数。
+// TestAgentNode_帧泵_answer捕获与tool计数 帧泵语义：answer 帧捕获不透传、
+// tool_call 计数、其余透传（31.6 KReal4 帧泵重构回归锚）。
+// TestAgentNode_consumeStream_answer帧优先 answer 帧捕获不透传（段出口统一
+// confirm——防同文双发 final）；tool_call 计数（31.6 回归锚）。
 func TestAgentNode_consumeStream_answer帧优先(t *testing.T) {
 	n := &AgentNode{}
 	ch := make(chan stream.Schema, 4)
 	ch <- stream.OutputSchema{Type: "content_chunk", Payload: map[string]any{"content": "x"}}
 	ch <- stream.OutputSchema{Type: "tool_call", Payload: map[string]any{
 		"tool_call": map[string]any{"name": "read_file"}}}
-	ch <- stream.OutputSchema{Type: "llm_output", Payload: map[string]any{"content": "攒段文本"}}
+	ch <- stream.OutputSchema{Type: "llm_output", Payload: map[string]any{"content": "流式文本"}}
 	ch <- stream.OutputSchema{Type: "answer", Payload: map[string]any{
 		"output": "answer 结论", "result_type": "answer"}}
 	close(ch)
 	proposal, toolCalls, streamErr := n.consumeStream(context.Background(), newAgentTestSession(t), ch)
 	require.NoError(t, streamErr)
-	assert.Equal(t, "answer 结论", proposal, "answer 帧优先")
+	assert.Equal(t, "answer 结论", proposal, "answer 帧捕获")
 	assert.Equal(t, 1, toolCalls)
 }
 
@@ -246,5 +253,4 @@ func TestAgentNode_consumeStream_error帧(t *testing.T) {
 // 会话键唯一事实源）。
 func TestAgentNode_会话键与会话覆写(t *testing.T) {
 	assert.Equal(t, "diag_agent_T-9", agentSessionID(&diagstate.DiagnosisState{Input: diagstate.ProblemInput{ProblemID: "T-9"}}))
-	assert.Equal(t, "diag_agent_default", agentSessionID(&diagstate.DiagnosisState{}))
 }

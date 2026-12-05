@@ -23,7 +23,9 @@ var agentProbeOrder = []string{"confirm", "kbsearch_business", "kbsearch_history
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // AgentInputs 多源探测 inputsSchema：取第一个携带 diagnosis_state 的上游节点
-// 产出，全量序列化透传（History/附件/结论随链续传——忠实重放数据面）。
+// 产出，全量序列化透传（History/附件/结论随链续传——忠实重放数据面）；
+// confirm 未解决退回时附加 feedback（用户增量——agent 二轮 SendInput 经 query
+// 承载进既有会话，KReal4 用户拍板：实例复用+增量输入）。
 func AgentInputs() state.Transformer {
 	return func(tr state.ReadableStateLike) map[string]any {
 		for _, nodeID := range agentProbeOrder {
@@ -47,7 +49,12 @@ func AgentInputs() state.Transformer {
 			if st == nil {
 				continue
 			}
-			return map[string]any{"diagnosis_state": st.Serialize()}
+			out := map[string]any{"diagnosis_state": st.Serialize()}
+			// confirm 退回增量（未解决补充文本——confirm outputs.feedback）
+			if fb, ok := outs["feedback"].(string); ok && fb != "" {
+				out["feedback"] = fb
+			}
+			return out
 		}
 		return map[string]any{"diagnosis_state": nil}
 	}

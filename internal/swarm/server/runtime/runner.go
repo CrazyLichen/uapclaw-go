@@ -47,6 +47,15 @@ type WorkflowInvoker interface {
 		modelContext any, kwargs map[string]any) (any, error)
 }
 
+// WorkflowStreamInvoker 流式图执行缝（31.6 用户拍板：wf.Stream 复用 session
+// stream 通道逐帧实时外发，内部节点控制发什么）。真实链 *workflow.Workflow
+// 实现此接口；测试 fake 只实现 Invoke 时回退批式路径。
+type WorkflowStreamInvoker interface {
+	WorkflowInvoker
+	Stream(ctx context.Context, inputs any, sess interfaces.SessionFacade,
+		modelContext any, streamModes []stream.StreamMode, kwargs map[string]any) (<-chan any, error)
+}
+
 // EventSink runner 下行发送缝（依赖倒置：runtime 不得 import server；
 // AgentServer 侧 Task 5 接线适配 writeChunk/历史追加）。
 type EventSink interface {
@@ -179,10 +188,14 @@ func (r *DiagnosisRunner) invokeFirst(ctx context.Context, requestID, channelID,
 	if err != nil {
 		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断工作流装配失败："+err.Error())
 	}
-	outAny, err := wf.Invoke(ctx, map[string]any{
+	inputs := map[string]any{
 		"title": in.Title, "description": in.Description,
 		"attachments": in.Attachments,
-	}, sess, nil, nil)
+	}
+	if r.streamInvokeAvailable(wf) {
+		return r.streamAndPersist(ctx, requestID, channelID, sessionID, sess, wf, inputs)
+	}
+	outAny, err := wf.Invoke(ctx, inputs, sess, nil, nil)
 	if err != nil {
 		logger.Error(logComponentRunner).Err(err).
 			Str("request_id", requestID).
@@ -203,6 +216,9 @@ func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID
 	wf, err := r.assemble()
 	if err != nil {
 		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断工作流装配失败："+err.Error())
+	}
+	if r.streamInvokeAvailable(wf) {
+		return r.streamAndPersist(ctx, requestID, channelID, sessionID, sess, wf, ii)
 	}
 	outAny, err := wf.Invoke(ctx, ii, sess, nil, nil)
 	if err != nil {
@@ -274,6 +290,82 @@ func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 }
 
 // consumeAndPersist 翻译下行 + 挂起态落 session state（终态清 pending）。
+// streamInvokeAvailable 真实链判定（*workflow.Workflow 实现 Stream——测试
+// fake 只实现 Invoke 时回退批式路径）。
+func (r *DiagnosisRunner) streamInvokeAvailable(wf WorkflowInvoker) bool {
+	_, ok := wf.(WorkflowStreamInvoker)
+	return ok
+}
+
+// streamAndPersist 流式消费：wf.Stream 逐帧实时翻译下行（31.6 用户拍板——
+// 复用 session stream 通道，帧序与实时性由内部节点控制），挂起/终态按帧面判定：
+//   - confirm 交互帧（含被拦截帧）→ pending 保存（寻址锚点）
+//   - workflow_final 帧 → 终态 Clear
+//   - channel 关闭且无 workflow_final → 挂起（图中断——交互帧即挂起证据）
+func (r *DiagnosisRunner) streamAndPersist(ctx context.Context, requestID, channelID, sessionID string,
+	sess interfaces.SessionFacade, wf WorkflowInvoker, inputs any) error {
+	streamer := wf.(WorkflowStreamInvoker)
+	frameCh, err := streamer.Stream(ctx, inputs, sess, nil, nil, nil)
+	if err != nil {
+		logger.Error(logComponentRunner).Err(err).
+			Str("request_id", requestID).
+			Msg("diagnosis stream invoke failed")
+		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "诊断执行失败："+err.Error())
+	}
+	var pending *diagstate.DiagnosisPendingState
+	completed := false
+	for chunk := range frameCh {
+		os, ok := chunk.(stream.OutputSchema)
+		if !ok {
+			continue // trace 等非信封帧：跳过
+		}
+		// workflow_final = 终态补帧（end comp outputs）
+		if os.Type == "workflow_final" {
+			completed = true
+			continue
+		}
+		// 原始交互帧（含工单拦截的 confirm 卡）→ pending 提取（不发事件）
+		if os.Type == interaction.InteractionType {
+			if p := r.pendingFromInteractionFrame(os); p != nil {
+				pending = p
+			}
+		}
+		// 逐帧实时翻译下行（复用既有纯函数——单帧表驱动）
+		for _, ev := range consumeWorkflowChunkStream([]any{os}) {
+			// 非拦截卡（intent/kbsearch/guidance）→ pending 提取（ask_user
+			// 事件即挂起证据——extractPending 流式形态）
+			if ev.EventType == "chat.ask_user_question" && pending == nil {
+				pending = &diagstate.DiagnosisPendingState{
+					InteractionPayload: ev.Payload,
+					ComponentID:        diagStrOf(ev.Payload["request_id"]),
+					InteractionType:    ev.EventType,
+				}
+			}
+			r.emit(requestID, channelID, sessionID, ev)
+		}
+	}
+	if pending != nil && !completed {
+		r.saveDiagnosisPending(sess, pending)
+		return nil
+	}
+	// 终态（workflow_final 补帧）：挂起态清除
+	r.clearDiagnosisPending(sess)
+	return nil
+}
+
+// pendingFromInteractionFrame 原始交互帧 → pending（extractPending 的流式形态）。
+func (r *DiagnosisRunner) pendingFromInteractionFrame(os stream.OutputSchema) *diagstate.DiagnosisPendingState {
+	pm := serverutils.PayloadToMap(os.Payload)
+	if vm, ok := pm["value"].(map[string]any); ok && vm["component"] == confirm.ComponentMarker {
+		return &diagstate.DiagnosisPendingState{
+			InteractionPayload: vm,
+			ComponentID:        diagStrOf(pm["id"]),
+			InteractionType:    "chat.ask_user_question",
+		}
+	}
+	return nil
+}
+
 func (r *DiagnosisRunner) consumeAndPersist(ctx context.Context, requestID, channelID, sessionID string,
 	sess interfaces.SessionFacade, outAny any) error {
 	out, ok := outAny.(*workflowbase.WorkflowOutput)

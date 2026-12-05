@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,10 @@ func (c *echoClient) Invoke(_ context.Context, mp model_clients.MessagesParam,
 		if strings.Contains(text, "diag-attach-pushsvc.log") {
 			c.seen["doc"] = true
 		}
+	}
+	fmt.Fprintln(os.Stderr, "ECHODBG msgs:")
+	for i, m := range mp.Messages() {
+		fmt.Fprintf(os.Stderr, "ECHODBG [%d] %.80s\n", i, m.GetContent().Text())
 	}
 	return &llmschema.AssistantMessage{DefaultMessage: llmschema.DefaultMessage{
 		Content: llmschema.NewTextContent(fmt.Sprintf("ECHO(seed=%v,query=%v,doc=%v)",
@@ -111,6 +116,7 @@ func TestAgentNode_上下文播种与首条消息(t *testing.T) {
 		Model:        model,
 	})
 	require.NoError(t, err)
+	fmt.Fprintf(os.Stderr, "SEEDDBG ag=%p\n", ag)
 
 	// AgentNode 执行体路径：EnsureInitialized → CreateNewContextEngine(播种) → Stream
 	n := &AgentNode{deps: Deps{
@@ -126,6 +132,7 @@ func TestAgentNode_上下文播种与首条消息(t *testing.T) {
 	out, execErr := n.Execute(context.Background(), map[string]any{"diagnosis_state": st}, sess)
 	require.NoError(t, execErr)
 
+	fmt.Fprintf(os.Stderr, "SEEDDBG seen=%v\n", client.seen)
 	require.NotNil(t, client.seen, "echo 未被调用")
 	require.True(t, client.seen["seed"], "History 播种应达模型消息面（31.6 播种键修复回归锚）")
 	require.True(t, client.seen["query"], "首条 query 应达模型消息面")

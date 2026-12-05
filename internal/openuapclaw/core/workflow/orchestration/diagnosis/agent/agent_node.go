@@ -3,6 +3,12 @@ package agent
 // AgentNode 诊断兜底节点（31.6）：harness DeepAgent 完整装配，结论流式透传。
 // spec: docs/superpowers/specs/2026-12-05-domain31-31.6-agent-node-design.md §2/§3。
 //
+// 31.6 KReal4 终版形态（用户拍板 2026-12-05）：**每轮重建实例 + 全量重播种**
+//（contextPool 是实例内存态，对话唯一事实源=state.History——重建后从 History
+// 重播种语义等价，无缓存生命周期/租约/守卫链复杂度；实例复用形态曾实证与
+// checkpointer 交互引发 graph suite 挂死，已回退）。task loop 流式形态
+//（EnableTaskLoop=true + Stream）承载 tool_call/reasoning 帧产出面。
+//
 // 对应 Python 代码：无（Go 侧 31.6 新增域件）。
 
 import (

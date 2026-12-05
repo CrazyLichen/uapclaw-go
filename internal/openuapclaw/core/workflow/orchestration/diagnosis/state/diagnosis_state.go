@@ -124,6 +124,10 @@ type HistoryEvent struct {
 }
 
 // AppendHistory 追加一条对话事件（Text 空白不产出；时间戳缺省补当前时刻）。
+// copy-on-write 纪律（31.6 KReal4 实证）：不原地扩旧底层数组——checkpointer
+// 异步 json.Marshal 读 History 快照与节点 append 并发构成 data race（Marshal
+// 读到撕裂的 slice header → 序列化异常态，graph suite 挂死实证）。COW 使
+// 持旧引用的 Marshal 看到不可变快照，新事件写进新数组。
 func (s *DiagnosisState) AppendHistory(ev HistoryEvent) {
 	if strings.TrimSpace(ev.Text) == "" {
 		return
@@ -131,7 +135,10 @@ func (s *DiagnosisState) AppendHistory(ev HistoryEvent) {
 	if ev.Timestamp.IsZero() {
 		ev.Timestamp = time.Now()
 	}
-	s.History = append(s.History, ev)
+	next := make([]HistoryEvent, 0, len(s.History)+1)
+	next = append(next, s.History...)
+	next = append(next, ev)
+	s.History = next
 }
 
 // RootCauseCandidate 召回候选（KBSearchNode 每轮检索写入，31.4 引导/改写/重检索
