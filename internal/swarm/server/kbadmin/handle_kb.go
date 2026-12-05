@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/google/uuid"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -67,6 +68,8 @@ type Domain struct {
 	Chunk *ChunkService
 	// Search 检索测试编排（30.6 回填）
 	Search *SearchService
+	// store 底层存储（31.5m-ui：tag 直访；其余编排走 service）
+	store *Store
 	// Worker 解析执行器（30.2）
 	Worker *ParseWorker
 	// Sink 进度观察者（kb.task 推送源）
@@ -100,6 +103,7 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		Doc:         docSvc,
 		Chunk:       NewChunkService(store, kbFactory),
 		Search:      NewSearchService(store, kbFactory),
+		store:       store,
 		subscribers: make(map[string]int64),
 	}
 	// 30.5 上传槽位表：落盘根目录置于 WorkspaceDir()/kb_uploads（既有
@@ -390,8 +394,13 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 	case schema.ReqMethodKBFileUploadComplete:
 		// 完成上传触发解析：登记推送渠道（30.8 偏差，替代 kb.task.subscribe）
 		// 31.5m：chunker 单键泛化为 chunker/enhance/image_caption 三键文档级覆盖
+		// 31.5m-ui：folder_path/tag_ids 上传元数据（目的地/标签指派）
 		var p struct {
 			UploadID string `json:"upload_id"`
+			// FolderPath 目标文档夹（空 = 库根；WeKnora destination 对齐）
+			FolderPath string `json:"folder_path,omitempty"`
+			// TagIDs 指派的库标签 ID 集
+			TagIDs []string `json:"tag_ids,omitempty"`
 			DocParseOverride
 		}
 		if err := parseParams(request, &p); err != nil {
@@ -403,7 +412,8 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 				return errorResponse(request, verr.Error(), ErrCodeKBInvalidParams)
 			}
 		}
-		done, err := domain.Doc.CompleteUploadWithOverride(p.UploadID, &override)
+		meta := &DocUploadMeta{FolderPath: p.FolderPath, TagIDs: p.TagIDs}
+		done, err := domain.Doc.CompleteUploadWithOverride(p.UploadID, &override, meta)
 		if err != nil {
 			return errorResponse(request, err.Error(), uploadErrCode(err))
 		}
@@ -612,10 +622,13 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		return okResponse(request, map[string]any{"questions": mustJSONAny(questions)})
 	case schema.ReqMethodKBChunkerPreview:
 		var p struct {
-			Text         string `json:"text"`
-			ChunkerType  string `json:"chunker_type"`
-			ChunkSize    int    `json:"chunk_size"`
-			ChunkOverlap int    `json:"chunk_overlap"`
+			Text         string   `json:"text"`
+			ChunkerType  string   `json:"chunker_type"`
+			ChunkSize    int      `json:"chunk_size"`
+			ChunkOverlap int      `json:"chunk_overlap"`
+			Separators   []string `json:"separators,omitempty"`
+			TokenLimit   int      `json:"token_limit,omitempty"`
+			Languages    []string `json:"languages,omitempty"`
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
@@ -623,6 +636,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		chunks, diag, err := domain.Chunk.Preview(context.Background(), PreviewRequest{
 			Text: p.Text, ChunkerType: p.ChunkerType,
 			ChunkSize: p.ChunkSize, ChunkOverlap: p.ChunkOverlap,
+			Separators: p.Separators, TokenLimit: p.TokenLimit, Languages: p.Languages,
 		})
 		if err != nil {
 			return errorResponse(request, err.Error(), chunkErrCode(err))
@@ -642,9 +656,9 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			TopK                  int           `json:"top_k"`
 			ScoreThreshold        *float64      `json:"score_threshold"`
 			UseGeneratedQuestions *bool         `json:"use_generated_questions"`
-			Rerank                *RerankConfig `json:"rerank,omitempty"`      // 请求级覆盖（31.5b：rerank 迁移至检索测试）
-			RerankEnabled         *bool         `json:"rerank_enabled"`        // rerank 显式开关（2026-12-05 spec §1.1：false=显式关闭）
-			WithAnswer            bool          `json:"with_answer"`           // 答案渲染开关（2026-12-05 spec §1.2）
+			Rerank                *RerankConfig `json:"rerank,omitempty"` // 请求级覆盖（31.5b：rerank 迁移至检索测试）
+			RerankEnabled         *bool         `json:"rerank_enabled"`   // rerank 显式开关（2026-12-05 spec §1.1：false=显式关闭）
+			WithAnswer            bool          `json:"with_answer"`      // 答案渲染开关（2026-12-05 spec §1.2）
 		}
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
@@ -880,6 +894,53 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			return errorResponse(request, err.Error(), chunkErrCode(err))
 		}
 		return okResponse(request, map[string]any{"chunk": mustJSONValue(meta)})
+	// ── 库标签（31.5m-ui：WeKnora tag 实体对齐）──
+	case schema.ReqMethodKBTagList:
+		var p struct {
+			KBID string `json:"kb_id"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		tags, err := domain.store.Tag().List(p.KBID)
+		if err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"tags": mustJSONAny(tags)})
+	case schema.ReqMethodKBTagCreate:
+		var p struct {
+			KBID  string `json:"kb_id"`
+			Name  string `json:"name"`
+			Color string `json:"color"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		if p.Name == "" {
+			return errorResponse(request, "标签名不能为空", ErrCodeKBInvalidParams)
+		}
+		tag := &KBTag{ID: uuid.NewString(), KBID: p.KBID, Name: p.Name, Color: p.Color, CreatedAt: time.Now().Unix()}
+		if err := domain.store.Tag().Create(tag); err != nil {
+			if errors.Is(err, ErrTagDuplicate) {
+				return errorResponse(request, err.Error(), "TAG_DUPLICATE")
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"tag": mustJSONValue(tag)})
+	case schema.ReqMethodKBTagDelete:
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := parseParams(request, &p); err != nil {
+			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
+		}
+		if err := domain.store.Tag().Delete(p.ID); err != nil {
+			if errors.Is(err, ErrTagNotFound) {
+				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
+			}
+			return errorResponse(request, err.Error(), ErrCodeKBInternal)
+		}
+		return okResponse(request, map[string]any{"deleted": true})
 	case schema.ReqMethodKBDocPreview:
 		return notImplemented()
 	default:
@@ -936,6 +997,8 @@ func uploadErrCode(err error) string {
 		return "KB_UPLOAD_NOT_FOUND"
 	case errors.Is(err, ErrHashMismatch):
 		return "UPLOAD_HASH_MISMATCH"
+	case errors.Is(err, ErrDocDuplicate):
+		return "DOC_DUPLICATE"
 	default:
 		return ErrCodeKBInternal
 	}

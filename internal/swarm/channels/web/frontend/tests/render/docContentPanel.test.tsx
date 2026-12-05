@@ -24,6 +24,8 @@ vi.mock('../../src/features/knowledge/api/kbAdminApi', () => ({
       { id: 'c1', text: '分块一', enabled: true, revision: 1, chunk_type: 'text', locators_json: '[]' },
       { id: 'c2', text: '分块二', enabled: true, revision: 1, chunk_type: 'text', locators_json: '[]' },
     ], total: 2 })),
+    listTags: vi.fn(async () => []),
+    listDocs: vi.fn(async () => []),
     reparseDoc: vi.fn(async () => ({})),
     regenerateSummary: vi.fn(async () => ({})),
     listQuestions: vi.fn(async () => []),
@@ -84,12 +86,15 @@ describe('DocContentPanel 三视图', () => {
     await waitFor(() => expect(screen.getByTestId('doc-panel-view-preview')).toHaveClass('bg-blue-500'));
   });
 
-  it('重解析/重新生成摘要回调后触发 onChanged', async () => {
+  it('重解析弹窗（31.5m-ui reparse 模式）确认后带覆盖重解析并触发 onChanged；摘要回调直达', async () => {
     const { kbAdminApi } = await import('../../src/features/knowledge/api/kbAdminApi');
     const onChanged = vi.fn();
     render(<DocContentPanel kbId="k1" doc={makeDoc()} onChanged={onChanged} />);
+    // 点击重解析 → 打开确认弹窗（WeKnora reparse 模式）
     fireEvent.click(screen.getByTestId('doc-panel-reparse'));
-    await waitFor(() => expect(kbAdminApi.reparseDoc).toHaveBeenCalledWith('d1'));
+    await waitFor(() => expect(screen.getByTestId('doc-upload-reparse-source')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('doc-upload-confirm-btn'));
+    await waitFor(() => expect(kbAdminApi.reparseDoc).toHaveBeenCalledWith('d1', expect.objectContaining({ chunker: expect.anything() })));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     fireEvent.click(screen.getByTestId('doc-panel-regenerate-summary'));
     await waitFor(() => expect(kbAdminApi.regenerateSummary).toHaveBeenCalledWith('d1'));

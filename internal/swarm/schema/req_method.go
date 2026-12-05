@@ -700,6 +700,12 @@ const (
 	ReqMethodKBChunkDelete ReqMethod = "kb.chunk.delete"
 	// ReqMethodKBChunkGenerateQuestions 生成问题
 	ReqMethodKBChunkGenerateQuestions ReqMethod = "kb.chunk.generate_questions"
+	// ReqMethodKBTagList 库标签列表（31.5m-ui：WeKnora tag 实体对齐）
+	ReqMethodKBTagList ReqMethod = "kb.tag.list"
+	// ReqMethodKBTagCreate 创建库标签
+	ReqMethodKBTagCreate ReqMethod = "kb.tag.create"
+	// ReqMethodKBTagDelete 删除库标签
+	ReqMethodKBTagDelete ReqMethod = "kb.tag.delete"
 	// ReqMethodKBChunkListQuestions 问题列表
 	ReqMethodKBChunkListQuestions ReqMethod = "kb.chunk.list_questions"
 	// ReqMethodKBChunkerPreview 无状态试切
@@ -1040,6 +1046,9 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodKBChunkRevert,
 		ReqMethodKBChunkDelete,
 		ReqMethodKBChunkGenerateQuestions,
+		ReqMethodKBTagList,
+		ReqMethodKBTagCreate,
+		ReqMethodKBTagDelete,
 		ReqMethodKBChunkListQuestions,
 		ReqMethodKBChunkerPreview,
 		ReqMethodKBSearchTest,

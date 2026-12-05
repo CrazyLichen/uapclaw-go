@@ -20,9 +20,9 @@ type Store struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// AllModels 返回五表模型切片（AutoMigrate 与集成测试共用）
+// AllModels 返回模型切片（AutoMigrate 与集成测试共用）
 func AllModels() []any {
-	return []any{&KBInfo{}, &KBDoc{}, &KBChunkMeta{}, &KBChunkRevision{}, &KBTask{}}
+	return []any{&KBInfo{}, &KBDoc{}, &KBChunkMeta{}, &KBChunkRevision{}, &KBTask{}, &KBTag{}}
 }
 
 // OpenStore 打开（或创建）kbadmin SQLite 存储并自动迁移五表。
@@ -58,6 +58,9 @@ func (s *Store) Chunk() *ChunkDAO { return NewChunkDAO(s.db) }
 
 // Task 返回 kb_task DAO
 func (s *Store) Task() *TaskDAO { return NewTaskDAO(s.db) }
+
+// Tag 标签库数据访问（WeKnora tag 实体对齐）
+func (s *Store) Tag() *TagDAO { return NewTagDAO(s.db) }
 
 // Close 关闭底层连接
 func (s *Store) Close() error {

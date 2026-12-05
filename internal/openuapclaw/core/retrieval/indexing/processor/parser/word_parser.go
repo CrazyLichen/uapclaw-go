@@ -73,7 +73,7 @@ func (p *WordParser) ParseContent(ctx context.Context, filePath string, llmClien
 // 软失败语义与 ParseContent 一致：err → Error 日志 + 空切片。
 func (p *WordParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
 	o := NewParseOptions(opts...)
-	captioner := NewImageCaptioner(o.LLMClient)
+	captioner := NewImageCaptioner(o.LLMClient, o.CaptionLanguage)
 	content, paraMaps, imageItems, err := parseWordDocx(ctx, doc, filepath.Base(doc), captioner)
 	if err != nil {
 		// 对齐 Python: logger.error(f"Failed to parse DOCX {file_path}: {e}")

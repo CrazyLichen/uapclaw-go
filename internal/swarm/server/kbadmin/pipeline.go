@@ -11,13 +11,13 @@ import (
 
 	"github.com/google/uuid"
 
-	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/extractor"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/parser"
@@ -136,7 +136,13 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	if job.CaptionOverride == nil || job.CaptionOverride.Enabled {
 		visionClient = resolveVisionLLM(job.CaptionOverride)
 	}
-	docs, err := ap.Process(ctx, job.FilePath, parser.WithLLMClient(visionClient))
+	// 31.5m-ui：描述语言注入缝回收（WithCaptionLanguage → prompt 尾缀；
+	// 空 = 默认英文）
+	opts := []parser.ParseOption{parser.WithLLMClient(visionClient)}
+	if job.CaptionOverride != nil && job.CaptionOverride.Language != "" {
+		opts = append(opts, parser.WithCaptionLanguage(job.CaptionOverride.Language))
+	}
+	docs, err := ap.Process(ctx, job.FilePath, opts...)
 	if err != nil {
 		return err
 	}
@@ -227,12 +233,12 @@ func chunkStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 			ChunkIndex: i, LocatorsJSON: marshalLocators(chunks[i].SourceLocators),
 			// 31.5r 对齐 WeKnora chunks 全列：正文真相源收敛台账；向量库 payload
 			// 收敛为固定键集后，富字段（面包屑/图片/宿主）以此处为准
-			Content:      chunks[i].Text,
+			Content:       chunks[i].Text,
 			SourceContent: chunks[i].Text,
-			ContentHash:  hashChunkText(chunks[i].Text),
-			IndexStatus:  "ready",
-			CreatedAt:    time.Now().Unix(),
-			UpdatedAt:    time.Now().Unix()}
+			ContentHash:   hashChunkText(chunks[i].Text),
+			IndexStatus:   "ready",
+			CreatedAt:     time.Now().Unix(),
+			UpdatedAt:     time.Now().Unix()}
 		// 面包屑提升为列（向量 metadata 不再持久化，31.5r）
 		if hdr, ok := chunks[i].Metadata["context_header"].(string); ok {
 			meta.ContextHeader = hdr

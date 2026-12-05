@@ -69,6 +69,10 @@ func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([
 		ChunkSize:    cfg.ChunkSize,
 		ChunkOverlap: cfg.ChunkOverlap,
 		Strategy:     WeknoraStrategy(cfg.Type),
+		// 31.5m-ui：WeKnora chunkingConfig 三可选字段透传（空值 = 切分器默认）
+		Separators: cfg.Separators,
+		TokenLimit: cfg.TokenLimit,
+		Languages:  cfg.Languages,
 	}
 	chunks := make([]common.TextChunk, 0)
 	var lastDiag *chunking.Diagnostics
@@ -186,6 +190,9 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 		ChunkSize:    cfg.ChunkSize,
 		ChunkOverlap: cfg.ChunkOverlap,
 		Strategy:     WeknoraStrategy(cfg.Type),
+		Separators:   cfg.Separators,
+		TokenLimit:   cfg.TokenLimit,
+		Languages:    cfg.Languages,
 	}
 	parentCfg, childCfg := chunking.DeriveParentChildConfigs(base, cfg.ParentChunkSize, cfg.ChunkSize)
 	parents := make([]common.TextChunk, 0)

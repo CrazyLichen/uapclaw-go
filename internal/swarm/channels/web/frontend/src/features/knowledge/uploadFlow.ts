@@ -1,7 +1,7 @@
 // uploadFlow.ts 拖拽上传链纯逻辑（30.8 spec §3.4）：
 // 确认信息组装 → sha256 → 64KB 分帧顺序上传 → completeUpload → 失败 cancelUpload 清理。
 import { kbAdminApi } from './api/kbAdminApi';
-import type { DocParseOverrideLike } from './api/kbAdminApi';
+import type { DocParseOverrideLike, UploadMeta } from './api/kbAdminApi';
 
 // UPLOAD_FRAME_SIZE 分帧大小（64KB/帧）
 export const UPLOAD_FRAME_SIZE = 64 * 1024;
@@ -34,7 +34,7 @@ export interface UploadCallbacks {
 // uploadFile 执行完整上传链：initUpload → uploadChunk 顺序分帧 → completeUpload。
 // 任一帧失败 → cancelUpload 清理分片后抛错（30.5 断连清理护栏的显式路径）。
 // override 文档级解析覆盖（31.5m：chunker/enhance/image_caption，undefined 段 = 跟随 KB）。
-export async function uploadFile(kbId: string, file: File, callbacks: UploadCallbacks = {}, api = kbAdminApi, override?: DocParseOverrideLike): Promise<KBUploadedFileLike> {
+export async function uploadFile(kbId: string, file: File, callbacks: UploadCallbacks = {}, api = kbAdminApi, override?: DocParseOverrideLike, meta?: UploadMeta): Promise<KBUploadedFileLike> {
   const buf = await file.arrayBuffer();
   const fileHash = await sha256Hex(buf);
   const slot = await api.initUpload({ kb_id: kbId, file_name: file.name, size: file.size, file_hash: fileHash });
@@ -60,7 +60,8 @@ export async function uploadFile(kbId: string, file: File, callbacks: UploadCall
       callbacks.onProgress?.({ sent: offset, total: bytes.length });
     }
     // 31.5m：文档级解析覆盖随 upload_complete 下发（undefined = 跟随 KB/默认）
-    return await api.completeUpload(slot.upload_id, override);
+    // 31.5m-ui：folder_path/tag_ids 上传元数据同帧下发
+    return await api.completeUpload(slot.upload_id, override, meta);
   } catch (e) {
     try {
       await api.cancelUpload(slot.upload_id);

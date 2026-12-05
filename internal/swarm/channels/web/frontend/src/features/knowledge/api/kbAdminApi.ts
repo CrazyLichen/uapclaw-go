@@ -18,9 +18,30 @@ export interface PreviewResult {
 // DocParseOverrideLike 文档级解析覆盖（对齐后端 DocParseOverride，31.5m：
 // chunker/enhance/image_caption 随 upload_complete / reparse 下发，nil 段 = 跟随 KB）
 export interface DocParseOverrideLike {
-  chunker?: { type: string; chunk_size: number; chunk_overlap: number };
-  enhance?: { enabled: boolean; model?: string; question_count?: number; custom_instructions?: string };
+  chunker?: {
+    type: string; chunk_size: number; chunk_overlap: number;
+    // 31.5m-ui：WeKnora chunkingConfig 可选三字段 + 父子分块
+    separators?: string[]; token_limit?: number; languages?: string[];
+    enable_parent_child?: boolean; parent_chunk_size?: number;
+  };
+  // 31.5m-ui：摘要/问题生成拆区（summary_enabled nil = 开启默认）
+  enhance?: { enabled: boolean; model?: string; question_count?: number; custom_instructions?: string; summary_enabled?: boolean };
   image_caption?: { enabled: boolean; model?: string; language?: string };
+}
+
+// KBTagItem 库标签（kb.tag.list 对齐 WeKnora tag 实体）
+export interface KBTagItem {
+  id: string;
+  kb_id: string;
+  name: string;
+  color?: string;
+  created_at: number;
+}
+
+// UploadMeta 上传元数据（31.5m-ui：目的地文件夹 + 标签指派）
+export interface UploadMeta {
+  folder_path?: string;
+  tag_ids?: string[];
 }
 
 // GlobalDefaults kb.global.defaults 响应（31.5a：全局 embed/rerank 默认，空值=未配置）
@@ -70,7 +91,7 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
     },
     // previewChunks kb.chunker.preview → 无状态试切（31.5h：响应补 tier/stats，
     // KBChunkingDebug 对齐——tier=实际胜出切分层，stats=块数/平均/min/max 字数）
-    async previewChunks(text: string, chunker: { type: string; chunk_size: number; chunk_overlap: number }): Promise<PreviewResult> {
+    async previewChunks(text: string, chunker: { type: string; chunk_size: number; chunk_overlap: number; separators?: string[]; token_limit?: number; languages?: string[] }): Promise<PreviewResult> {
       const res = await client.request<{
         chunks: { id: string; text: string }[];
         tier?: string;
@@ -78,6 +99,9 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       }>('kb.chunker.preview', {
         text,
         chunker_type: chunker.type,
+        ...(chunker.separators?.length ? { separators: chunker.separators } : {}),
+        ...(chunker.token_limit ? { token_limit: chunker.token_limit } : {}),
+        ...(chunker.languages?.length ? { languages: chunker.languages } : {}),
         chunk_size: chunker.chunk_size,
         chunk_overlap: chunker.chunk_overlap,
       });
@@ -101,9 +125,15 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       const res = await client.request<{ doc: KBDocItem }>('kb.doc.get', { id });
       return withFinalPath(res.doc);
     },
-    // reparseDoc kb.doc.reparse → 新解析任务
-    async reparseDoc(docId: string): Promise<KBTaskItem> {
-      const res = await client.request<{ task: KBTaskItem }>('kb.doc.reparse', { doc_id: docId });
+    // reparseDoc kb.doc.reparse → 新解析任务（override 非 nil = 重解析即改配置，
+    // 31.5m 语义；31.5m-ui 上传确认弹窗 reparse 模式复用）
+    async reparseDoc(docId: string, override?: DocParseOverrideLike): Promise<KBTaskItem> {
+      const res = await client.request<{ task: KBTaskItem }>('kb.doc.reparse', {
+        doc_id: docId,
+        ...(override?.chunker ? { chunker: override.chunker } : {}),
+        ...(override?.enhance ? { enhance: override.enhance } : {}),
+        ...(override?.image_caption ? { image_caption: override.image_caption } : {}),
+      });
       return res.task;
     },
     // deleteDoc kb.doc.delete → 删除文档（30.6c 端点，向量库先删→DAO 后删）
@@ -131,15 +161,32 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       await client.request('kb.file.upload_chunk', p);
     },
     // completeUpload kb.file.upload_complete → hash 校验后返回文件标识（触发解析挂点在 server 侧）
-    async completeUpload(uploadId: string, override?: DocParseOverrideLike): Promise<KBUploadedFile> {
+    async completeUpload(uploadId: string, override?: DocParseOverrideLike, meta?: UploadMeta): Promise<KBUploadedFile> {
       // 31.5m：文档级解析覆盖（chunker/enhance/image_caption 三键；undefined 段 = 跟随 KB/默认）
+      // 31.5m-ui：folder_path/tag_ids 上传元数据
       const res = await client.request<{ file: KBUploadedFile }>('kb.file.upload_complete', {
         upload_id: uploadId,
         ...(override?.chunker ? { chunker: override.chunker } : {}),
         ...(override?.enhance ? { enhance: override.enhance } : {}),
         ...(override?.image_caption ? { image_caption: override.image_caption } : {}),
+        ...(meta?.folder_path ? { folder_path: meta.folder_path } : {}),
+        ...(meta?.tag_ids?.length ? { tag_ids: meta.tag_ids } : {}),
       });
       return res.file;
+    },
+    // listTags kb.tag.list → 库标签列表（31.5m-ui）
+    async listTags(kbId: string): Promise<KBTagItem[]> {
+      const res = await client.request<{ tags: KBTagItem[] }>('kb.tag.list', { kb_id: kbId });
+      return res.tags ?? [];
+    },
+    // createTag kb.tag.create → 新建库标签
+    async createTag(kbId: string, name: string, color?: string): Promise<KBTagItem> {
+      const res = await client.request<{ tag: KBTagItem }>('kb.tag.create', { kb_id: kbId, name, ...(color ? { color } : {}) });
+      return res.tag;
+    },
+    // deleteTag kb.tag.delete → 删除库标签
+    async deleteTag(id: string): Promise<void> {
+      await client.request('kb.tag.delete', { id });
     },
     // cancelUpload kb.doc.cancel_upload → 清理临时分片
     async cancelUpload(uploadId: string): Promise<void> {
@@ -268,6 +315,8 @@ export interface KBDocItem {
   retry_count: number;
   summary: string;
   tags_json: string;
+  // tag_ids_json 上传指派的库标签 ID 集（31.5m-ui）
+  tag_ids_json?: string;
   summary_state: string;
   tags_state: string;
   questions_state: string;

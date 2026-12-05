@@ -45,31 +45,51 @@ func (s *DocService) CompleteUpload(uploadID string) (*UploadedFile, error) {
 	return s.CompleteUploadWithOverride(uploadID, nil)
 }
 
-// pendingParseOverrides upload→解析覆盖暂存（upload 帧携带 → complete 帧消费；
-// UploadSlot 结构 1:1 对齐不动，覆盖走旁路缓存，TTL 清理随槽位 release）。
-// 31.5m：chunker 单键泛化为 chunker/enhance/image_caption 三键一次下发。
+// pendingParseOverrides upload→解析覆盖/上传元数据暂存（upload 帧携带 →
+// complete 帧消费；UploadSlot 结构 1:1 对齐不动，走旁路缓存，TTL 清理随槽位
+// release）。31.5m：chunker 单键泛化为 chunker/enhance/image_caption 三键一次
+// 下发；31.5m-ui：folder_path/tag_ids 上传元数据同通道。
+type pendingUploadState struct {
+	override *DocParseOverride
+	meta     *DocUploadMeta
+}
+
 var pendingParseOverrides = struct {
 	sync.Mutex
-	m map[string]*DocParseOverride
-}{m: map[string]*DocParseOverride{}}
+	m map[string]*pendingUploadState
+}{m: map[string]*pendingUploadState{}}
+
+// DocUploadMeta 上传元数据（WeKnora 上传确认目的地/标签指派对齐）。
+type DocUploadMeta struct {
+	// FolderPath 目标文档夹路径（空 = 库根）
+	FolderPath string `json:"folder_path,omitempty"`
+	// TagIDs 指派的库标签 ID 集（校验归属后落 kb_doc.tag_ids_json）
+	TagIDs []string `json:"tag_ids,omitempty"`
+}
 
 // CompleteUploadWithOverride 完成上传并应用文档级解析覆盖（nil = 跟随 KB）。
-func (s *DocService) CompleteUploadWithOverride(uploadID string, o *DocParseOverride) (*UploadedFile, error) {
-	if o != nil && *o != (DocParseOverride{}) {
+func (s *DocService) CompleteUploadWithOverride(uploadID string, o *DocParseOverride, meta ...*DocUploadMeta) (*UploadedFile, error) {
+	st := &pendingUploadState{override: o}
+	if len(meta) > 0 {
+		st.meta = meta[0]
+	}
+	if *st != (pendingUploadState{}) {
 		pendingParseOverrides.Lock()
-		pendingParseOverrides.m[uploadID] = o
+		pendingParseOverrides.m[uploadID] = st
 		pendingParseOverrides.Unlock()
 	}
 	return s.completeUpload(uploadID)
 }
 
-// pendingParseOverride 取并清掉该 upload 的解析覆盖（complete 消费一次）。
-func (s *DocService) pendingParseOverride(uploadID string) *DocParseOverride {
+// pendingUploadTake 取并清掉该 upload 的解析覆盖与上传元数据（complete 消费一次）。
+func (s *DocService) pendingUploadTake(uploadID string) *pendingUploadState {
 	pendingParseOverrides.Lock()
 	defer pendingParseOverrides.Unlock()
-	o := pendingParseOverrides.m[uploadID]
-	delete(pendingParseOverrides.m, uploadID)
-	return o
+	st, ok := pendingParseOverrides.m[uploadID]
+	if ok {
+		delete(pendingParseOverrides.m, uploadID)
+	}
+	return st
 }
 
 func (s *DocService) completeUpload(uploadID string) (*UploadedFile, error) {
@@ -84,8 +104,19 @@ func (s *DocService) completeUpload(uploadID string) (*UploadedFile, error) {
 	// D-30-5-2 挂点（30.2 收口）：落盘成功接管文件 + 建解析任务。
 	// hash 用槽位登记的期望值（Complete 已复算校验一致；空则 SubmitParseTask 内兜底计算）。
 	// 挂点失败不吞上传结果：文件已安全落盘，解析可手动 reparse 重试。
+	st := s.pendingUploadTake(slot.UploadID)
+	var override *DocParseOverride
+	var meta *DocUploadMeta
+	if st != nil {
+		override, meta = st.override, st.meta
+	}
 	if _, _, err := s.SubmitParseTask(slot.KBID, slot.FileName, slot.ResolvedPath,
-		fi.Size(), slot.ExpectedHash, s.pendingParseOverride(slot.UploadID)); err != nil {
+		fi.Size(), slot.ExpectedHash, override, meta); err != nil {
+		// DOC_DUPLICATE 是确定性拒绝（前端需按码切 duplicate 相位）——上抛；
+		// 其余挂点失败不吞上传结果：文件已安全落盘，解析可手动 reparse 重试
+		if errors.Is(err, ErrDocDuplicate) {
+			return nil, err
+		}
 		logger.Error(logComponent).Str("upload_id", slot.UploadID).
 			Str("kb_id", slot.KBID).Err(err).
 			Msg("parse task submission after upload failed")

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-		"github.com/google/uuid"
+	"github.com/google/uuid"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -47,17 +47,22 @@ func runEnhance(ctx context.Context, job *ParseJob, env *pipelineEnv) {
 	summaryState, tagsState, questionsState := enhanceStateNone, enhanceStateNone, enhanceStateNone
 	summaryText, tagsJSON := "", "[]"
 
+	// 摘要+标签子项开关（WeKnora uploadConfirm 文档摘要区对齐：nil = 开启默认）
+	summaryOn := job.Enhance.SummaryEnabled == nil || *job.Enhance.SummaryEnabled
 	client, match := enhanceLLMHook(job.Enhance.Model)
 	if client != nil {
-		// 子项 1+2：摘要+标签（WK 文档画像单调用，偏差 D-30-4-4）
-		s, tg, err := enhanceSummaryAndTags(ctx, client, job)
-		if err != nil {
-			logger.Error(logComponent).Str("doc_id", job.DocID).Err(err).
-				Msg("kb enhance summary/tags failed")
-			summaryState, tagsState = enhanceStateFailed, enhanceStateFailed
-		} else {
-			summaryText, tagsJSON = s, tg
-			summaryState, tagsState = enhanceStateSucceeded, enhanceStateSucceeded
+		// 子项 1+2：摘要+标签（WK 文档画像单调用，偏差 D-30-4-4；摘要关闭跳过，
+		// 两态维持 none——问题生成不受此开关影响）
+		if summaryOn {
+			s, tg, err := enhanceSummaryAndTags(ctx, client, job)
+			if err != nil {
+				logger.Error(logComponent).Str("doc_id", job.DocID).Err(err).
+					Msg("kb enhance summary/tags failed")
+				summaryState, tagsState = enhanceStateFailed, enhanceStateFailed
+			} else {
+				summaryText, tagsJSON = s, tg
+				summaryState, tagsState = enhanceStateSucceeded, enhanceStateSucceeded
+			}
 		}
 		// 子项 3：生成问题（开关关闭跳过，questions_state 维持 none——spec §7）
 		if job.Enhance.Enabled && job.Enhance.QuestionCount > 0 {

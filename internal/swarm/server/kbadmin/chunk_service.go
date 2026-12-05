@@ -82,6 +82,16 @@ type PreviewRequest struct {
 	ChunkSize int `json:"chunk_size"`
 	// ChunkOverlap 块重叠
 	ChunkOverlap int `json:"chunk_overlap"`
+	// Separators 递归分隔符集（31.5m-ui：WeKnora separators 对齐）
+	Separators []string `json:"separators,omitempty"`
+	// TokenLimit token 上限（0 = 不启用）
+	TokenLimit int `json:"token_limit,omitempty"`
+	// Languages 切分语言集（de/en/zh）
+	Languages []string `json:"languages,omitempty"`
+	// EnableParentChild 父子分块（预览仅展示子块级粒度）
+	EnableParentChild bool `json:"enable_parent_child,omitempty"`
+	// ParentChunkSize 父块大小
+	ParentChunkSize int `json:"parent_chunk_size,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -319,7 +329,8 @@ func (s *ChunkService) Preview(ctx context.Context, req PreviewRequest) ([]commo
 		req.ChunkOverlap = defaultChunkerChunkOverlap
 	}
 	chunks, diag := SplitDocTextWithDiagnostics([]reranker.Document{{Text: req.Text}},
-		ChunkerConfig{Type: WeknoraStrategy(req.ChunkerType), ChunkSize: req.ChunkSize, ChunkOverlap: req.ChunkOverlap})
+		ChunkerConfig{Type: WeknoraStrategy(req.ChunkerType), ChunkSize: req.ChunkSize, ChunkOverlap: req.ChunkOverlap,
+			Separators: req.Separators, TokenLimit: req.TokenLimit, Languages: req.Languages})
 	return chunks, diag, nil
 }
 

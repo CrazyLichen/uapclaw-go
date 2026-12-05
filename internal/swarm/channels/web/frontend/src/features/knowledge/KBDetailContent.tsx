@@ -124,9 +124,11 @@ interface KBDetailContentProps {
   kbId: string;
   kb?: KBListItem | null;
   onBack: () => void;
+  // initialDocId 上传任务面板「查看」跳转定位的文档（加载后选中）
+  initialDocId?: string | null;
 }
 
-export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContentProps) {
+export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: KBDetailContentProps) {
   const { t } = useTranslation();
   const [kb, setKb] = useState<KBListItem | null>(initialKB ?? null);
   const [docs, setDocs] = useState<KBDocItem[]>([]);
@@ -161,12 +163,16 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack }: KBDetailContent
       setDocs(list);
       kbTaskEventStore.alignByProgress(progress);
       setError('');
+      // 31.5m-ui：上传任务「查看」跳转定位（加载完成后选中文档）
+      if (initialDocId && list.some((d) => d.id === initialDocId)) {
+        setSelectedDocId(initialDocId);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setDocsLoading(false);
     }
-  }, [kbId]);
+  }, [kbId, initialDocId]);
 
   useEffect(() => {
     kbTaskEventStore.attach();

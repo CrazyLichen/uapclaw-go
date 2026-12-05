@@ -130,7 +130,7 @@ func (p *PptParser) ParseContent(ctx context.Context, filePath string, llmClient
 // slide 锚；char_range 保留兜底）。
 func (p *PptParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
 	o := NewParseOptions(opts...)
-	content, slides, imageDocs, err := parsePptx(ctx, doc, NewImageCaptioner(o.LLMClient), o.DocID)
+	content, slides, imageDocs, err := parsePptx(ctx, doc, NewImageCaptioner(o.LLMClient, o.CaptionLanguage), o.DocID)
 	if err != nil {
 		logger.Error(logComponent).
 			Str("file_path", doc).

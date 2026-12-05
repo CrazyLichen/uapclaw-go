@@ -164,10 +164,10 @@ func (w *ParseWorker) runOne(taskID string) {
 	job := &ParseJob{TaskID: task.ID, DocID: doc.ID, KBID: task.KBID, KBType: kb.Type,
 		Config: ParseKBConfig(kb.ConfigJSON)}
 	var meta struct {
-		FinalPath    string                    `json:"final_path"`
-		Chunker      *ChunkerConfig            `json:"chunker,omitempty"` // 文档级切分器覆盖（31.5b 反馈②）
-		Enhance      *DocEnhanceOverride       `json:"enhance,omitempty"`       // 文档级增强覆盖（31.5m）
-		ImageCaption *DocImageCaptionOverride  `json:"image_caption,omitempty"` // 文档级图像描述覆盖（31.5m）
+		FinalPath    string                   `json:"final_path"`
+		Chunker      *ChunkerConfig           `json:"chunker,omitempty"`       // 文档级切分器覆盖（31.5b 反馈②）
+		Enhance      *DocEnhanceOverride      `json:"enhance,omitempty"`       // 文档级增强覆盖（31.5m）
+		ImageCaption *DocImageCaptionOverride `json:"image_caption,omitempty"` // 文档级图像描述覆盖（31.5m）
 	}
 	_ = json.Unmarshal([]byte(doc.MetaJSON), &meta)
 	job.FilePath = meta.FinalPath
@@ -179,6 +179,7 @@ func (w *ParseWorker) runOne(taskID string) {
 	enhanceCfg := EnhanceConfig{Enabled: false, QuestionCount: defaultQuestionCount}
 	if meta.Enhance != nil {
 		enhanceCfg.Enabled = meta.Enhance.Enabled
+		enhanceCfg.SummaryEnabled = meta.Enhance.SummaryEnabled
 		if meta.Enhance.Model != "" {
 			enhanceCfg.Model = meta.Enhance.Model
 		}

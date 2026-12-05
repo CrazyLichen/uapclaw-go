@@ -32,6 +32,23 @@ export function KnowledgePage() {
   // 30.9a：设置弹窗 / 操作错误提示（删除入口收敛到详情页，卡片不再提供删除）
   const [settingsKBId, setSettingsKBId] = useState<string | null>(null);
   const [settingsError, setSettingsError] = useState('');
+  // 31.5m-ui：上传任务面板「查看」跳转（window 事件 → 定位库 + 文档）
+  const [openDocRequest, setOpenDocRequest] = useState<{ kbId: string; docId: string } | null>(null);
+  const [openDocId, setOpenDocId] = useState<string | null>(null);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const d = (e as CustomEvent<{ kbId: string; docId: string }>).detail;
+      if (d?.kbId && d?.docId) {
+        setOpenDocRequest(d);
+        setOpenDocId(d.docId);
+      }
+    };
+    window.addEventListener('kbOpenDoc', onOpen);
+    return () => window.removeEventListener('kbOpenDoc', onOpen);
+  }, []);
+  useEffect(() => {
+    if (openDocRequest) setDetailKBId(openDocRequest.kbId);
+  }, [openDocRequest]);
 
   // 进页签拉全量列表 + 一次统计（spec §2.2）
   const reload = useCallback(async () => {
@@ -115,7 +132,7 @@ export function KnowledgePage() {
     return (
       // 31.5b 反馈④：加 page-content 类——与新建页同款 32px 顶部内边距，返回按钮高度对齐
       <div className="knowledge-detail page-content flex flex-1 flex-col min-h-0" data-testid="knowledge-detail">
-        <KBDetailContent kbId={detailKBId} kb={detailKB} onBack={() => { setDetailKBId(null); void reload(); }} />
+        <KBDetailContent kbId={detailKBId} kb={detailKB} initialDocId={openDocId} onBack={() => { setDetailKBId(null); setOpenDocId(null); void reload(); }} />
       </div>
     );
   }

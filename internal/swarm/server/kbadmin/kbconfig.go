@@ -131,7 +131,7 @@ type RetrievalRuntime struct {
 	// enable_query_expansion 默认 true——低召回时本地变体仅关键词路兜底）
 	// RerankTopK rerank 后返回条数（31.5w 对齐 WeKnora rerank_top_k；
 	// D-31.5w-1：代码默认 10）
-	RerankTopK int
+	RerankTopK           int
 	EnableQueryExpansion bool
 }
 
@@ -145,7 +145,7 @@ func resolvedRetrievalDefaults() RetrievalRuntime {
 		RerankThreshold:       defaultRerankThreshold,
 		IndexType:             defaultRetrievalIndexType,
 		UseGeneratedQuestions: true,
-		EnableQueryExpansion:  true, // WeKnora config.yaml enable_query_expansion: true
+		EnableQueryExpansion:  true,              // WeKnora config.yaml enable_query_expansion: true
 		RerankTopK:            defaultRerankTopK, // D-31.5w-1：对齐 WeKnora RetrievalConfig default:10
 	}
 }
@@ -161,6 +161,9 @@ type EnhanceConfig struct {
 	QuestionCount int `json:"question_count"`
 	// Enabled 生成问题开关（默认 false——显式开启才生成）
 	Enabled bool `json:"enabled"`
+	// SummaryEnabled 摘要+标签子项开关（31.5m-ui：WeKnora 文档摘要区对齐；
+	// nil = 开启默认）
+	SummaryEnabled *bool `json:"summary_enabled,omitempty"`
 }
 
 // DocParseOverride 文档级解析覆盖（31.5m 反馈①：随 kb.file.upload_complete
@@ -187,6 +190,9 @@ type DocEnhanceOverride struct {
 	// CustomInstructions 问题生成自定义指令（追加进 prompt；对齐 WeKnora
 	// question_generation_config.custom_instructions，上限 4000 字符）
 	CustomInstructions string `json:"custom_instructions,omitempty"`
+	// SummaryEnabled 摘要+标签子项开关（WeKnora uploadConfirm 文档摘要区对齐；
+	// nil = 开启默认，false = 跳过摘要/标签仅做问题生成）
+	SummaryEnabled *bool `json:"summary_enabled,omitempty"`
 }
 
 // DocImageCaptionOverride 文档级图像描述覆盖（对齐 WeKnora vlm_config 子集）。
@@ -224,6 +230,14 @@ type ChunkerConfig struct {
 	EnableParentChild bool `json:"enable_parent_child"`
 	// ParentChunkSize 父块大小（0=4096 对齐 WeKnora 默认）
 	ParentChunkSize int `json:"parent_chunk_size,omitempty"`
+	// Separators 递归切分分隔符集（WeKnora chunkingConfig.separators 对齐；
+	// 空 = 切分器默认 ["\n\n","\n","。"）
+	Separators []string `json:"separators,omitempty"`
+	// TokenLimit token 上限（WeKnora tokenLimit 对齐；0 = 不启用——超限时
+	// ChunkSize 按 token 预算收缩）
+	TokenLimit int `json:"token_limit,omitempty"`
+	// Languages 切分语言集（WeKnora languages 对齐 de/en/zh；空 = 不限定）
+	Languages []string `json:"languages,omitempty"`
 }
 
 // EmbeddingEndpointConfig embedding 服务端点配置

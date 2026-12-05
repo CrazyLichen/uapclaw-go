@@ -31,6 +31,23 @@ type KBInfo struct {
 // TableName 表名
 func (KBInfo) TableName() string { return "kb_info" }
 
+// KBTag 库标签（WeKnora tag 实体对齐：KB 内唯一命名，上传时指派给文档）
+type KBTag struct {
+	// ID 标签唯一标识
+	ID string `gorm:"primaryKey;size:64" json:"id"`
+	// KBID 归属知识库
+	KBID string `gorm:"index;size:64;not null" json:"kb_id"`
+	// Name 标签名（同 KB 内唯一）
+	Name string `gorm:"size:128;not null" json:"name"`
+	// Color 展示色（WeKnora tag color；空 = 默认）
+	Color string `gorm:"size:32" json:"color"`
+	// CreatedAt 创建时间（Unix 秒）
+	CreatedAt int64 `gorm:"not null" json:"created_at"`
+}
+
+// TableName 表名
+func (KBTag) TableName() string { return "kb_tag" }
+
 // KBDoc 文档元数据（kb_doc，一行一文档）
 type KBDoc struct {
 	// ID 文档唯一标识
@@ -57,6 +74,8 @@ type KBDoc struct {
 	Summary string `gorm:"size:8192" json:"summary"`
 	// TagsJSON AI 标签
 	TagsJSON string `gorm:"type:text" json:"tags_json"`
+	// TagIDsJSON 上传时指派的库标签 ID 集（WeKnora tag_ids 对齐；JSON 数组）
+	TagIDsJSON string `gorm:"type:text" json:"tag_ids_json"`
 	// SummaryState 摘要子项状态：none/succeeded/failed（失败降级不阻塞 completed）
 	SummaryState string `gorm:"size:32;not null;default:none" json:"summary_state"`
 	// TagsState 标签子项状态：none/succeeded/failed

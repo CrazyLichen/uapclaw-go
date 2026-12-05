@@ -68,7 +68,8 @@ func (s *DocService) SetCancelFn(fn func(taskID string) bool) { s.cancelFn = fn 
 // SubmitParseTask 建解析任务：KB 存在校验 → hash 去重 → 建 kb_doc(pending) +
 // kb_task(pending) → 唤醒 worker（spec §3 数据流入口）。override 为文档级
 // 解析覆盖（31.5m：chunker/enhance/image_caption 三键；nil = 跟随 KB）。
-func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int64, contentHash string, override *DocParseOverride) (*KBTask, *KBDoc, error) {
+// meta 为上传元数据（31.5m-ui：folder_path/tag_ids；nil = 库根/无标签）。
+func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int64, contentHash string, override *DocParseOverride, meta ...*DocUploadMeta) (*KBTask, *KBDoc, error) {
 	if _, err := s.store.KB().Get(kbID); err != nil {
 		return nil, nil, ErrKBNotFound
 	}
@@ -94,6 +95,25 @@ func (s *DocService) SubmitParseTask(kbID, fileName, finalPath string, size int6
 		ParseStatus: "pending", ContentHash: contentHash,
 		MetaJSON:       mustJSONString(metaWithParseOverride(size, finalPath, override)),
 		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}
+	// 31.5m-ui：上传元数据（文件夹/标签指派）落文档行；tag_ids 校验归属
+	if len(meta) > 0 && meta[0] != nil {
+		doc.FolderPath = meta[0].FolderPath
+		if len(meta[0].TagIDs) > 0 {
+			tags, err := s.store.Tag().ListByIDs(meta[0].TagIDs)
+			if err != nil {
+				return nil, nil, err
+			}
+			valid := make([]string, 0, len(tags))
+			for _, t := range tags {
+				if t.KBID == kbID {
+					valid = append(valid, t.ID)
+				}
+			}
+			if len(valid) > 0 {
+				doc.TagIDsJSON = mustJSONString(valid)
+			}
+		}
+	}
 	if err := s.store.Doc().Create(doc); err != nil {
 		return nil, nil, err
 	}
@@ -436,6 +456,7 @@ func docEnhanceRuntime(doc *KBDoc) EnhanceConfig {
 	cfg := EnhanceConfig{Enabled: false, QuestionCount: defaultQuestionCount}
 	if o := docEnhanceOverride(doc); o != nil {
 		cfg.Enabled = o.Enabled
+		cfg.SummaryEnabled = o.SummaryEnabled
 		cfg.Model = o.Model
 		if o.QuestionCount > 0 {
 			cfg.QuestionCount = o.QuestionCount
@@ -454,23 +475,16 @@ func metaWithParseOverride(size int64, finalPath string, override *DocParseOverr
 	if override == nil {
 		return meta
 	}
+	// 31.5m-ui：整结构体序列化（此前手挑键丢失 separators/token_limit/languages/
+	// parent_child/summary_enabled——worker 侧按完整 ChunkerConfig 反序列化）
 	if override.Chunker != nil {
-		meta["chunker"] = map[string]any{
-			"type": override.Chunker.Type, "chunk_size": override.Chunker.ChunkSize, "chunk_overlap": override.Chunker.ChunkOverlap,
-		}
+		meta["chunker"] = override.Chunker
 	}
 	if override.Enhance != nil {
-		meta["enhance"] = map[string]any{
-			"enabled": override.Enhance.Enabled, "model": override.Enhance.Model,
-			"question_count": override.Enhance.QuestionCount,
-			"custom_instructions": override.Enhance.CustomInstructions,
-		}
+		meta["enhance"] = override.Enhance
 	}
 	if override.ImageCaption != nil {
-		meta["image_caption"] = map[string]any{
-			"enabled": override.ImageCaption.Enabled, "model": override.ImageCaption.Model,
-			"language": override.ImageCaption.Language,
-		}
+		meta["image_caption"] = override.ImageCaption
 	}
 	return meta
 }

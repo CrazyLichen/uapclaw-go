@@ -24,6 +24,9 @@ import (
 type ImageCaptioner struct {
 	// llmClient 可选 LLM 客户端（nil = 禁用态：仅归档不 caption）。
 	llmClient *llm.Model
+	// language 描述语言（31.5m-ui：WeKnora vlm_config.description_language
+	// 对齐；空 = 默认英文 prompt）
+	language string
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -78,10 +81,28 @@ var (
 // NewImageCaptioner 构造 ImageCaptioner。
 // 构造即调用 isLLMSupported（对齐 Python __init__ 内 self._is_llm_supported()）。
 // Python: captioner.py ImageCaptioner.__init__
-func NewImageCaptioner(llmClient *llm.Model) *ImageCaptioner {
+func NewImageCaptioner(llmClient *llm.Model, language ...string) *ImageCaptioner {
 	c := &ImageCaptioner{llmClient: llmClient}
+	if len(language) > 0 {
+		c.language = language[0]
+	}
 	c.isLLMSupported()
 	return c
+}
+
+// captionLanguageSuffix 描述语言指令尾缀（语言枚举 → 英文名注入 prompt；
+// 空/未知语言返回空串——保持默认英文输出）。
+func captionLanguageSuffix(lang string) string {
+	names := map[string]string{
+		"chinese": "Simplified Chinese",
+		"english": "English",
+		"korean":  "Korean",
+		"russian": "Russian",
+	}
+	if name, ok := names[lang]; ok && lang != "english" {
+		return "\nRespond in " + name + "."
+	}
+	return ""
 }
 
 // CpImage 复制图片到源文件同级 images/ 子目录并返回目标路径（31.5l 归档迁移
@@ -146,7 +167,7 @@ func (c *ImageCaptioner) CaptionImages(ctx context.Context, imageLocs []string) 
 				Msg("image file does not exist, skipping captioning")
 			caption = ""
 		} else {
-			caption = c.llmCall(ctx, imageLoc, imageCaptionPrompt)
+			caption = c.llmCall(ctx, imageLoc, imageCaptionPrompt+captionLanguageSuffix(c.language))
 		}
 		captions = append(captions, caption)
 	}
@@ -166,7 +187,7 @@ func (c *ImageCaptioner) OCRTexts(ctx context.Context, imageLocs []string) []str
 				Msg("image file does not exist, skipping OCR")
 			text = ""
 		} else {
-			text = c.llmCall(ctx, imageLoc, imageOCRPrompt)
+			text = c.llmCall(ctx, imageLoc, imageOCRPrompt+captionLanguageSuffix(c.language))
 		}
 		texts = append(texts, text)
 	}

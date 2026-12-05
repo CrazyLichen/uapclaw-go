@@ -51,6 +51,9 @@ type ParseOptions struct {
 	DocID string
 	// LLMClient 可选 LLM 客户端（Python llm_client），13.15 Captioner 消费。
 	LLMClient *llm.Model
+	// CaptionLanguage 图像描述语言（31.5m-ui：WeKnora vlm_config
+	// description_language 注入缝回收——空 = 默认英文 prompt）
+	CaptionLanguage string
 	// Extra 额外参数（Python **kwargs），13.11 AutoFileParser 消费 file_name 等。
 	Extra map[string]any
 	// Timeout 请求超时（Python timeout float 秒→Duration）。零值=未设，
@@ -102,6 +105,13 @@ func WithDocID(docID string) ParseOption {
 func WithLLMClient(client *llm.Model) ParseOption {
 	return func(o *ParseOptions) {
 		o.LLMClient = client
+	}
+}
+
+// WithCaptionLanguage 设置图像描述语言（31.5m-ui 注入缝回收）。
+func WithCaptionLanguage(lang string) ParseOption {
+	return func(o *ParseOptions) {
+		o.CaptionLanguage = lang
 	}
 }
 

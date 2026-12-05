@@ -107,7 +107,8 @@ func (p *ImageParser) Parse(ctx context.Context, doc string, opts ...ParseOption
 // 空 caption → 返回空串（对齐 Python return None 的 falsy 语义）。
 // Python: image_parser.py ImageParser._parse
 func (p *ImageParser) ParseContent(ctx context.Context, doc string, llmClient *llm.Model) (string, error) {
-	captioner := NewImageCaptioner(llmClient)
+	// 单图文件路径无 ParseOptions 通道（Python _parse 契约固定签名）——默认语言
+captioner := NewImageCaptioner(llmClient)
 	captions := captioner.CaptionImages(ctx, []string{doc})
 
 	// 对齐 Python: "\n".join([caption for caption in captions if caption]) if captions else None

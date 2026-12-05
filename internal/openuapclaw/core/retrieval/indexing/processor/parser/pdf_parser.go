@@ -78,7 +78,7 @@ func (p *PDFParser) ParseContent(ctx context.Context, doc string, llmClient *llm
 // 软失败语义与 ParseContent 一致：err → Error 日志 + 空切片。
 func (p *PDFParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
 	o := NewParseOptions(opts...)
-	content, pageMaps, imageDocs, err := p.parseWithLocators(ctx, doc, o.LLMClient, o.DocID)
+	content, pageMaps, imageDocs, err := p.parseWithLocators(ctx, doc, o.LLMClient, o.DocID, o.CaptionLanguage)
 	if err != nil {
 		// 对齐 Python: logger.error(f"Failed to parse PDF {file_path}: {e}")
 		logger.Error(logComponent).
@@ -131,13 +131,17 @@ type pageAssemble struct {
 //  4. 词区间 = 页起始 offset + 页内 offset（全文为顺序追加，折算精确）；
 //     caption 记 CaptionAnchor（全文区间 + 宿主图下标）
 //  5. 产出 PageMap sidecar
-func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient *llm.Model, hostDocID string) (string, []sourceloc.PageMap, []reranker.Document, error) {
+func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient *llm.Model, hostDocID string, captionLanguage ...string) (string, []sourceloc.PageMap, []reranker.Document, error) {
 	pages, err := extractPDFPages(doc)
 	if err != nil {
 		return "", nil, nil, err
 	}
 
-	captioner := NewImageCaptioner(llmClient)
+	var capLang string
+	if len(captionLanguage) > 0 {
+		capLang = captionLanguage[0]
+	}
+	captioner := NewImageCaptioner(llmClient, capLang)
 	filename := filepath.Base(doc)
 	baseDir := filepath.Dir(doc)
 	// 31.5l：caption/OCR 收集态（独立 Document，不进正文流）

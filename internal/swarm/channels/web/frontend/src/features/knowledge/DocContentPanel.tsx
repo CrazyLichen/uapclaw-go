@@ -16,6 +16,7 @@ import { kbAdminApi } from './api/kbAdminApi';
 import type { KBDocItem, KBChunkItem } from './api/kbAdminApi';
 import type { KBTaskItem } from './api/kbAdminApi';
 import { ChunkListPanel } from './ChunkListPanel';
+import { DocUploadFlow } from './DocUploadFlow';
 import { PdfPreview } from './PdfPreview';
 import { DocLocateView } from './DocLocateView';
 import { getDocBlobUrl, revokeDocBlobUrl } from './docDownload';
@@ -153,14 +154,10 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
     if (!ok) setError(t('artifacts.downloadFailed', { name: doc.file_name }));
   }, [doc.file_name, previewText, blobUrl, t]);
 
-  const handleReparse = useCallback(async () => {
-    try {
-      await kbAdminApi.reparseDoc(doc.id);
-      onChanged?.();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [doc.id, onChanged]);
+  // handleReparse 重新解析改走确认弹窗（31.5m-ui：WeKnora reparse 模式——
+  // 源文档面板 + 解析配置可改，确认后 kb.doc.reparse 带覆盖下发）
+  const [reparseOpen, setReparseOpen] = useState(false);
+  const handleReparse = useCallback(() => setReparseOpen(true), []);
 
   const handleRegenerateSummary = useCallback(async () => {
     setRegenerating(true);
@@ -324,6 +321,16 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
           <ChunkListPanel kbId={kbId} docId={doc.id} onLocate={handleLocate} />
         )}
       </div>
+      {/* 重解析确认弹窗（31.5m-ui：WeKnora mode=reparse 同形态） */}
+      {reparseOpen && (
+        <DocUploadFlow
+          kbId={kbId}
+          kbName={doc.file_name}
+          onUploaded={onChanged ?? (() => undefined)}
+          onClose={() => setReparseOpen(false)}
+          reparseDoc={{ docId: doc.id, fileName: doc.file_name }}
+        />
+      )}
       {/* 不可预览格式的定位兜底：全屏覆盖查看器 */}
       {overlayLocate && (
         <DocLocateView
