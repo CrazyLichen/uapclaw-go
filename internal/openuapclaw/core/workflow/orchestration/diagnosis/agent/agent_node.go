@@ -56,6 +56,11 @@ type Deps struct {
 	// query=诊断指引、files=文档五字段元数据、多模态图片=_multimodal_image_files；
 	// conversation_id 由节点统一覆写；测试=fake）
 	BuildInputs func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any
+	// PrepareHistory 播种前 History 视图改写（可选，nil 恒等）。生产=附件路径
+	// 物化改写（History 忠实重放持有沙箱外原始路径，read_file 沙箱=workspace
+	// root 必拒——播种视图统一替换为物化路径，state History 原样不动）；
+	// KReal4 真模型实证：模型优先采信 History 中的原始路径，拒绝后放弃读取。
+	PrepareHistory func([]diagstate.HistoryEvent) []diagstate.HistoryEvent
 }
 
 // AgentNode 诊断兜底节点。
@@ -107,8 +112,12 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 		return n.failOutput(st, sess, fmt.Errorf("agent init: %w", initErr))
 	}
 	sessionID := agentSessionID(st)
+	seeded := st.History
+	if n.deps.PrepareHistory != nil {
+		seeded = n.deps.PrepareHistory(st.History)
+	}
 	if _, err := deepAgent.CreateNewContextEngine(ctx, sessionID,
-		diagstate.HistoryToMessages(st.History)); err != nil {
+		diagstate.HistoryToMessages(seeded)); err != nil {
 		logger.Error(logComponentAgent).Err(err).
 			Str("component", ComponentMarker).
 			Msg("diagnosis agent context seed failed")

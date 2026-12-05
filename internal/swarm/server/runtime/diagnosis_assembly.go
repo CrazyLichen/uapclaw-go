@@ -356,6 +356,32 @@ func buildAgentDeps(grad *llm.Model) agent.Deps {
 		BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
 			return buildAgentInputs(st)
 		},
+		// 播种前 History 附件路径物化改写（历史原文沙箱外必拒——KReal4 实证；
+		// state History 忠实重放不动，仅改 agent 播种视图。附件事件文本形态=
+		// intent 写入的「附件[kind] filename：path」，document 件按 path 物化替换）
+		PrepareHistory: func(events []diagstate.HistoryEvent) []diagstate.HistoryEvent {
+			out := make([]diagstate.HistoryEvent, len(events))
+			copy(out, events)
+			for i, ev := range out {
+				text := ev.Text
+				if !strings.HasPrefix(text, "附件[document]") {
+					continue
+				}
+				idx := strings.LastIndex(text, "：")
+				if idx < 0 {
+					continue
+				}
+				orig := strings.TrimSpace(text[idx+len("："):])
+				if orig == "" {
+					continue
+				}
+				mat := materializeAttachment(diagstate.ProblemAttachment{
+					Kind: "document", Filename: filepath.Base(orig), Path: orig,
+				})
+				out[i].Text = text[:idx+len("：")] + mat
+			}
+			return out
+		},
 	}
 }
 

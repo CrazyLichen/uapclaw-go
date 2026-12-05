@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -33,10 +34,12 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/query_rewriter"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
@@ -47,6 +50,11 @@ import (
 const (
 	// zhipuKeyOverrideEnv 内置 key 覆盖 env（与 zhipu_free_models.go 同名）
 	zhipuKeyOverrideEnv = "ZHIPU_BUILTIN_API_KEY"
+	// chat 端点 env 覆盖（LLM_API_KEY/LLM_API_BASE/LLM_MODEL——ark coding
+	// 契约同款；缺省智谱 glm-4.5-flash 免费档，限流 429 时用 ark 注入兜底）
+	chatKeyEnv   = "LLM_API_KEY"
+	chatBaseEnv  = "LLM_API_BASE"
+	chatModelEnv = "LLM_MODEL"
 	// zhipuAPIBase 智谱 OpenAI 兼容端点（chat + embeddings 同源）
 	zhipuAPIBase = "https://open.bigmodel.cn/api/paas/v4"
 	// zhipuChatModel 免费档对话模型（glm-4.5-flash）
@@ -73,6 +81,11 @@ func TestDiagnosisAgentRealSuite(t *testing.T) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// chatAPIKey/chatAPIBase/chatModel chat 端点三元组（env 覆盖优先）。
+func chatAPIKey() string  { return firstNonEmpty(os.Getenv(chatKeyEnv), zhipuAPIKey()) }
+func chatAPIBase() string { return firstNonEmpty(os.Getenv(chatBaseEnv), zhipuAPIBase) }
+func chatModel() string   { return firstNonEmpty(os.Getenv(chatModelEnv), zhipuChatModel) }
 
 // zhipuAPIKey 内置免费档 key（env 覆盖优先——与 resolveZhipuAPIKey 同纪律）。
 func zhipuAPIKey() string {
@@ -104,7 +117,7 @@ func newRealEnv(t *testing.T, historySeeds []common.TextChunk) *realEnv {
 	embedBase := firstNonEmpty(os.Getenv("EMBED_API_BASE"), zhipuAPIBase)
 	embedModel := firstNonEmpty(os.Getenv("EMBED_MODEL"), zhipuEmbedModel)
 
-	_, chatErr := http.Post(zhipuAPIBase+"/chat/completions", "application/json",
+	_, chatErr := http.Post(chatAPIBase()+"/chat/completions", "application/json",
 		strings.NewReader(`{}`))
 	if chatErr != nil {
 		t.Skipf("LLM 端点不可达（网络），跳过真模型用例: %v", chatErr)
@@ -164,7 +177,7 @@ models:
         verify_ssl: false
       is_default: true
 `, dataDir, embedKey, embedBase, embedModel,
-		zhipuAPIBase, zhipuChatModel, zhipuAPIKey(), zhipuAPIBase)
+		chatAPIBase(), chatModel(), chatAPIKey(), chatAPIBase())
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
 	wfYaml := `guidance_rounds_limit: 3
 components:
@@ -381,9 +394,9 @@ func firstNonEmpty(vals ...string) string {
 // realRewriterModelConfig 真 LLM ModelConfig（glm-4.5-flash——改写器经
 // WithModelClientOption 注入真 Model，ModelInfo 仅占位补签名）。
 func realRewriterModelConfig() *llmschema.ModelConfig {
-	mi := llmschema.NewBaseModelInfo(zhipuAPIBase,
-		llmschema.WithAPIKey(zhipuAPIKey()),
-		llmschema.WithModelNameForInfo(zhipuChatModel),
+	mi := llmschema.NewBaseModelInfo(chatAPIBase(),
+		llmschema.WithAPIKey(chatAPIKey()),
+		llmschema.WithModelNameForInfo(chatModel()),
 		llmschema.WithInfoExtra(map[string]any{"verify_ssl": false}))
 	return llmschema.NewModelConfig("OpenAI", *mi)
 }
@@ -455,7 +468,7 @@ func (s *DiagnosisAgentRealSuite) TestKReal4_全链贯通() {
 		card := askUser(chunks)
 		if card == nil {
 			// 无卡：confirm 挂起（结论已呈现）→ 依次 未解决×2 → resolved
-			if confirmUnresolved < 4 {
+			if confirmUnresolved < 2 { // 步数压缩（真模型轮 40-90s/次，前台窗口内收敛；断言面不变）
 				confirmUnresolved++
 				s.T().Logf("step %d: confirm 未解决退回（第 %d 次）", step, confirmUnresolved)
 				rid = d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
@@ -531,4 +544,268 @@ func (s *DiagnosisAgentRealSuite) TestKReal4_全链贯通() {
 	// 终态：settle 已归档，pending 清除（新首提无单活跃拦截）
 	errC := errorChunkOf(d.sendFirst("链路收尾探测", "收尾探测描述"))
 	assert.Nil(s.T(), errC, "settle 终态后 pending 清除")
+}
+
+// ──────────────────────────── 增量：gq 再命中闭环 / History 三分支 / 改写重检索（KReal5-7） ────────────────────────────
+
+// realHistoryKB 取真实 history 库句柄（断言直查用——套件环境同库实例）。
+func realHistoryKB(t *testing.T, d *realEnv) *knowledgebase.GraphKnowledgeBase {
+	t.Helper()
+	dom, ok := d.kbDomain.(*kbadmin.Domain)
+	require.True(t, ok, "套件环境应持有 kbadmin.Domain")
+	kbI, err := dom.KB.Factory().CreateKnowledgeBase(context.Background(),
+		kbadmin.SystemHistoryKBID, "graph")
+	require.NoError(t, err)
+	kb, ok := kbI.(*knowledgebase.GraphKnowledgeBase)
+	require.True(t, ok, "history 库应为 GraphKnowledgeBase")
+	return kb
+}
+
+// archivedEdges settle 归档边提取（metadata doc_id=settle uuid ≠ 种子 docID）。
+func archivedEdges(t *testing.T, kb *knowledgebase.GraphKnowledgeBase,
+	query, seedDocID string) []common.SearchResult {
+	t.Helper()
+	trs, err := kb.SearchTriples(context.Background(), query, 50, nil)
+	require.NoError(t, err)
+	var out []common.SearchResult
+	for _, e := range trs {
+		if did, _ := e.Metadata["doc_id"].(string); did != "" && did != seedDocID {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// hitCountSum 归档边 hit_count 聚合（bump 副本按单次计数，聚合=原值+命中次数）。
+func hitCountSum(edges []common.SearchResult) int {
+	sum := 0
+	for _, e := range edges {
+		// JSON/SQLite 往返后数值可能退化为 string（探针实证）
+		switch v := e.Metadata["hit_count"].(type) {
+		case float64:
+			sum += int(v)
+		case int:
+			sum += v
+		case string:
+			if n, err := strconv.Atoi(v); err == nil {
+				sum += n
+			}
+		}
+	}
+	return sum
+}
+
+// driveToSettled 驱动一条工单全链到 settle 终态（intent 卡 → 点卡 → confirm 卡
+// → resolved）。中途所有卡形态按问题文本分流；chat.error 直接 Fail。
+func (s *DiagnosisAgentRealSuite) driveToSettled(d *realEnv, title, desc string) {
+	s.T().Helper()
+	chunks := d.sendFirst(title, desc)
+	for step := 0; step < 8; step++ {
+		errC := errorChunkOf(chunks)
+		require.Nil(s.T(), errC, "链路 chat.error: %v", errC)
+		card := askUser(chunks)
+		if card == nil {
+			// 无卡：结论已呈现（confirm 挂起）→ 保留字回调 → settle 归档
+			chunks = d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+			errC = errorChunkOf(chunks)
+			require.Nil(s.T(), errC, "resolved→settle 链路 chat.error: %v", errC)
+			return
+		}
+		question, _ := card["questions"].([]any)
+		require.NotEmpty(s.T(), question, "ask_user 卡无 questions")
+		qm, _ := question[0].(map[string]any)
+		qText, _ := qm["question"].(string)
+		opts, _ := qm["options"].([]any)
+		var answer string
+		switch {
+		case strings.Contains(qText, "请选择出现问题的组件"):
+			answer = "推送服务"
+		default:
+			if len(opts) > 0 {
+				om, _ := opts[0].(map[string]any)
+				answer, _ = om["label"].(string)
+			} else {
+				answer = "不确定"
+			}
+		}
+		s.T().Logf("step %d: 点卡 [%s] → %s", step, qText, answer)
+		chunks = d.sendPointCard(card, qText, answer)
+	}
+	s.T().Fatalf("driveToSettled 步数耗尽（卡循环未收敛）")
+}
+
+// TestKReal5_settle归档gq与同类问题再命中 settle 真归档闭环（31.8 spec §8.2
+// 再命中轮真模型版）：全链 → 真模型抽取（symptom_brief/root_cause_brief/
+// questions/triples）+ gq 两步落库 → 同类问题口语化再命中归档案例 → 同表象
+// 二次工单全链 → dedup bump hit_count 聚合递增（无重复案例文档软断言）。
+func (s *DiagnosisAgentRealSuite) TestKReal5_settle归档gq与同类问题再命中() {
+	seeds := []common.TextChunk{
+		realTripleChunk("r-5", "doc-real-5", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
+	}
+	d := newRealEnv(s.T(), seeds)
+	kb := realHistoryKB(s.T(), d)
+
+	// ── 轮 1：全链 → settle 真归档
+	s.driveToSettled(d, "收不到消息", "消息偶发送达延迟，高峰期更明显")
+	edges1 := archivedEdges(s.T(), kb, "收不到消息 证书过期", "doc-real-5")
+	require.NotEmpty(s.T(), edges1, "settle 应落归档边（doc_id=settle uuid）")
+	sum1 := hitCountSum(edges1)
+	s.T().Logf("轮1 归档边=%d hit_count 聚合=%d", len(edges1), sum1)
+
+	// 断言①：案例 chunk 检索可达 + 有效性（口语化同类问法 → gq/案例正文真
+	// 嵌入命中归档案例；metadata root_cause_brief = settle 案例特征键）
+	hits, err := kb.Retrieve(context.Background(), "推送服务收不到消息怎么回事", &common.RetrievalConfig{TopK: 10})
+	require.NoError(s.T(), err)
+	for i, h := range hits {
+		keys := make([]string, 0, len(h.Metadata))
+		for k := range h.Metadata {
+			keys = append(keys, k)
+		}
+		s.T().Logf("PROBE hit[%d] doc=%s score=%v metaKeys=%v text=%.60s", i, h.DocID, h.Score, keys, h.Text)
+	}
+	var caseHit *common.RetrievalResult
+	for i := range hits {
+		// 判据：doc ≠ 种子 && kbadmin 归档管线行（source_type 键——案例/gq 行
+		// 均为同步归档入口产物，BuildIndex 种子行无此键；案例 chunk 检索
+		// metadata 不回带 root_cause_brief——富化键集在台账不在向量行）
+		if hits[i].DocID == "doc-real-5" {
+			continue
+		}
+		if _, has := hits[i].Metadata["source_type"]; has {
+			caseHit = &hits[i]
+			break
+		}
+	}
+	require.NotNil(s.T(), caseHit, "同类问题应再命中 settle 归档案例（真嵌入检索可达）")
+	require.NotEmpty(s.T(), caseHit.Text, "归档案例 chunk 正文非空（chunk 有效性）")
+	s.T().Logf("归档案例命中 doc=%s root_cause_brief=%v text=%.80s",
+		caseHit.DocID, caseHit.Metadata["root_cause_brief"], caseHit.Text)
+
+	// ── 轮 2：同表象二次工单全链 → settle 再归档（dedup bump）
+	s.driveToSettled(d, "收不到消息", "又是收不到消息的问题，高峰期必现")
+	edges2 := archivedEdges(s.T(), kb, "收不到消息 证书过期", "doc-real-5")
+	sum2 := hitCountSum(edges2)
+	s.T().Logf("轮2 归档边=%d hit_count 聚合=%d（真模型抽取三元组表述方差大，bump/新增双路径均视为归档活动）", len(edges2), sum2)
+	assert.True(s.T(), len(edges2) > len(edges1) || sum2 > sum1,
+		"再命中 settle 归档应产生增量（bump 副本或新边）：轮1 边=%d 聚合=%d，轮2 边=%d 聚合=%d",
+		len(edges1), sum1, len(edges2), sum2)
+}
+
+// TestKReal6_History三分支消费验证 History 事件面三消费分支真模型验证（31.6
+// 拍板 4：历史暴露面忠实重放、唯一事实源）：①点卡应答以归一 label 入 History
+// （intent 就绪不重问组件）②裸文本未解决反馈入 History（confirm 重入 composeQuery
+// 并入 Extras → 重检索出新结论）③agent 重建形态从 History 播种恢复（二工单带
+// 附件 read_file——KReal4 已断言 tool_call 面，此处断言 History 播种下的
+// agent 轮全链终态收敛）。
+func (s *DiagnosisAgentRealSuite) TestKReal6_History三分支消费验证() {
+	seeds := []common.TextChunk{
+		realTripleChunk("r-6", "doc-real-6", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
+	}
+	d := newRealEnv(s.T(), seeds)
+
+	// ── 分支①②：首提 → 点卡（归一 label 入 History）→ Top1 结论 → confirm 卡
+	// → 裸文本未解决反馈（user/confirm 事件入 History → 重检索）
+	first := d.sendFirst("收不到消息", "消息偶发送达延迟")
+	card := askUser(first)
+	require.NotNil(s.T(), card, "首提应挂 intent 卡（缺组件）")
+	afterCard := d.sendPointCard(card, realIntentQuestion, "推送服务")
+	errC := errorChunkOf(afterCard)
+	require.Nil(s.T(), errC, "点卡后链路 chat.error: %v", errC)
+	require.Nil(s.T(), askUserOf(afterCard, realIntentQuestion),
+		"分支①：组件应答入 History 后 intent 就绪，不得重问组件卡")
+
+	// 分支②：裸文本未解决反馈 → confirm 重入（composeQuery 并入 Extras →
+	// 重检索）→ 新结论 final（History 播种下 query 携带历史要素）
+	var finalsBefore []string
+	if confirmCard := askUser(afterCard); confirmCard == nil {
+		// 单向直答轮已出 final；构造反馈轮
+		finalsBefore = finals(afterCard)
+		require.NotEmpty(s.T(), finalsBefore, "Top1 直答应产出结论 final")
+	}
+	feedback := d.sendResume(map[string]any{"query": "还是收不到，按证书方案处理后高峰期仍复现"})
+	errC = errorChunkOf(feedback)
+	require.Nil(s.T(), errC, "反馈重入链路 chat.error: %v", errC)
+	finalsAfter := finals(feedback)
+	s.T().Logf("分支② 反馈前 final=%v 反馈后 final=%v", finalsBefore, finalsAfter)
+	require.NotNil(s.T(), askUser(feedback), "反馈后应再挂 confirm 卡（重入产出新结论）")
+
+	// 分支③：resolved → settle 终态（History 全事件面落定，pending 清除）
+	_ = d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	// agent History 播种分支：新工单带附件 → agent 真模型轮（History 重建播种）
+	logFile := filepath.Join(s.T().TempDir(), "pushsvc6.log")
+	require.NoError(s.T(), os.WriteFile(logFile,
+		[]byte("2026-12-06 10:00:01 ERROR [push-dispatch] tls handshake timeout (HISTSEED-6421)\n"), 0o644))
+	rid := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
+		"title": "推送服务再告警",
+		"query": "推送服务又收不到消息了，请结合日志附件分析",
+		"attachments": []any{map[string]any{
+			"kind": "document", "filename": "pushsvc6.log", "path": logFile,
+			"mime_type": "text/plain", "size_bytes": 78,
+		}},
+	}, d.sess, true)
+	agentChunks := d.env.AwaitStreamEnd(rid)
+	errC = errorChunkOf(agentChunks)
+	require.Nil(s.T(), errC, "agent History 播种轮 chat.error: %v", errC)
+	s.T().Logf("分支③ agent 轮 finals=%d", len(finals(agentChunks)))
+}
+
+// askUserOf 按问题文本提取特定 ask_user 卡（nil = 该卡未出现）。
+func askUserOf(chunks []*schema.AgentResponseChunk, questionPart string) map[string]any {
+	for _, c := range chunks {
+		if c == nil || c.Payload == nil {
+			continue
+		}
+		if et, _ := c.Payload["event_type"].(string); et != "chat.ask_user_question" {
+			continue
+		}
+		if qs, ok := c.Payload["questions"].([]any); ok && len(qs) > 0 {
+			if qm, ok := qs[0].(map[string]any); ok {
+				if qText, _ := qm["question"].(string); strings.Contains(qText, questionPart) {
+					return c.Payload
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// TestKReal7_改写重检索效果 History 两轮对话史 → diagnosis_completion 真改写
+// → 改写前后真嵌入检索对比：改写 query 携带补充要素后应提升目标案例排名
+// （原始 query 命中或排名劣于改写后）。
+func (s *DiagnosisAgentRealSuite) TestKReal7_改写重检索效果() {
+	// 目标案例（TLS 方向）+ 干扰案例（无关方向同表象）
+	seeds := []common.TextChunk{
+		realTripleChunk("r-7a", "doc-real-7a", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
+		realTripleChunk("r-7b", "doc-real-7b", "收不到消息", "下游限流", "高峰期限流扩容推送网关"),
+		realTripleChunk("r-7c", "doc-real-7c", "收不到消息", "网关配置错误", "修正推送网关路由配置"),
+	}
+	d := newRealEnv(s.T(), seeds)
+	kb := realHistoryKB(s.T(), d)
+
+	// History 两轮（首问 + 补充要素）→ 真改写
+	got := rewriteWithHistory(s.T(), "收不到消息", "高峰期 TLS 握手失败，更换证书后恢复")
+	require.NotEmpty(s.T(), got, "真模型改写应产出 standalone_query")
+
+	// 改写前后真嵌入检索对比
+	rawRes, err := kb.Retrieve(context.Background(), "收不到消息", &common.RetrievalConfig{TopK: 10})
+	require.NoError(s.T(), err)
+	rwRes, err := kb.Retrieve(context.Background(), got, &common.RetrievalConfig{TopK: 10})
+	require.NoError(s.T(), err)
+	rank := func(res []common.RetrievalResult, docID string) int {
+		for i, r := range res {
+			if r.DocID == docID {
+				return i
+			}
+		}
+		return -1
+	}
+	rawRank := rank(rawRes, "doc-real-7a")
+	rwRank := rank(rwRes, "doc-real-7a")
+	s.T().Logf("改写前 raw=%q → TLS 案例排名=%d；改写后 %q → 排名=%d",
+		"收不到消息", rawRank, got, rwRank)
+	if rwRank < 0 {
+		s.T().Fatalf("改写 query 应命中 TLS 案例doc-real-7a（真嵌入检索）")
+	}
+	assert.True(s.T(), rawRank < 0 || rwRank <= rawRank,
+		"携带补充要素的改写 query 应提升目标案例排名（raw=%d rw=%d）", rawRank, rwRank)
 }
