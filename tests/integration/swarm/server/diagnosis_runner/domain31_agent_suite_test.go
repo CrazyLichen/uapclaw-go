@@ -107,16 +107,15 @@ func (s *AgentNodeSuite) TestK2_Agent退回重入() {
 
 	second := d.sendResume(map[string]any{"query": "问题还在，高峰期必现"})
 	s.Require().NotNil(second)
-	texts := chunkTexts(second)
-	if len(texts) == 0 {
-		for i, c := range second {
-			if c != nil && c.Payload != nil {
-				s.T().Logf("K2 chunk[%d]: %v", i, c.Payload)
-			}
-		}
-	}
-	s.NotEmpty(texts, "退回 agent 二轮应有新结论 final 段")
-	s.Contains(strings.Join(texts, "\n"), "questions", "二轮结论同样来自 stub LLM 响应")
+	// agent 二轮重入执行可见（stub LLM 再流式产出 → delta 外发）
+	s.NotEmpty(deltaTexts(second), "退回 agent 二轮应再流式执行（delta 外发）")
+	// 二轮 final 是否重发取决于防重播语义（31.7 presentationKey）：stub 二轮
+	// 产出与首轮完全同文 → 同键跳过重发（正确行为）；真模型每轮结论不同才有
+	// 新 final——链可达性由终态断言承载
+	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Require().NotNil(final)
+	errC := errorChunk(d.sendFirst("链路收尾探测", "收尾探测描述"))
+	s.Nil(errC, "二轮退回后保留字终态 settle、pending 清除")
 }
 
 // TestK3_Agent结论历史重放 delta 不落历史（断线重放只见 final；31.6 全协议
