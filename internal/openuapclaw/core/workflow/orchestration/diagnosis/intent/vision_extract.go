@@ -138,7 +138,9 @@ func (v *VisionExtractor) extractOne(ctx context.Context, att diagstate.ProblemA
 			URL: "data:" + mimeType + ";base64," + imageB64,
 		}},
 	))
-	resp, err := v.visionModel.Invoke(ctx, model_clients.NewMessagesParam(msg))
+	// 31.5y 审计收口：VisionJSONSchema 结构化抽取 → response_format 协议级约束
+	resp, err := v.visionModel.Invoke(ctx, model_clients.NewMessagesParam(msg),
+		model_clients.WithResponseFormat(map[string]any{"type": "json_object"}))
 	if err != nil {
 		logger.Warn(logComponent).Str("filename", att.Filename).Err(err).Msg("vision extraction invoke failed")
 		return nil

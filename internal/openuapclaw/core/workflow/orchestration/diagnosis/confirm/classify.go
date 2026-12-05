@@ -118,7 +118,9 @@ func NewIntentClassifierFromModel(model *llm.Model) *IntentClassifier {
 	}
 	return &IntentClassifier{invoke: func(ctx context.Context, prompt string) (string, error) {
 		msg := llmschema.NewUserMessage(prompt)
-		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg))
+		// 31.5y 审计收口：三态判定为 JSON 输出 → response_format 协议级约束
+		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg),
+			model_clients.WithResponseFormat(map[string]any{"type": "json_object"}))
 		if err != nil {
 			return "", err
 		}

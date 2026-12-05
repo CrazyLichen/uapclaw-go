@@ -73,7 +73,10 @@ func NewGuidanceRuntime(model *llm.Model) *GuidanceRuntime {
 	}
 	return &GuidanceRuntime{invoke: func(ctx context.Context, prompt string) (string, error) {
 		msg := llmschema.NewUserMessage(prompt)
-		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg))
+		// 31.5y 审计收口：questions 为 JSON 输出 → response_format 协议级约束
+		//（settle Extract 拍板同款；提示词格式要求不稳定，协议级更确定）
+		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg),
+			model_clients.WithResponseFormat(map[string]any{"type": "json_object"}))
 		if err != nil {
 			return "", err
 		}
