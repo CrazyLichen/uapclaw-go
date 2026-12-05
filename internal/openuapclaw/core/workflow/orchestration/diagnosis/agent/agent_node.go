@@ -114,9 +114,19 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 			Msg("diagnosis agent context seed failed")
 		return n.failOutput(st, sess, fmt.Errorf("context seed: %w", err))
 	}
-	inputsMap := n.deps.BuildInputs(ctx, st)
-	inputsMap["conversation_id"] = sessionID
-	delete(inputsMap, "conversation_id") // 会话经 AgentOption 显式传入（task loop 语义）
+	// 轮输入（用户拍板：agent 对象每轮重建、历史从 state.History 播种恢复；
+	// 用户反馈增量继续以 query 承载——confirm 未解决退回时 AgentInputs 透传
+	// feedback，裸文本直发=用户原话，不包诊断指引 JSON）
+	var inputsMap map[string]any
+	if feedback, _ := inputs["feedback"].(string); feedback != "" {
+		inputsMap = map[string]any{"query": feedback}
+		logger.Info(logComponentAgent).
+			Str("component", ComponentMarker).
+			Int("feedback_len", len(feedback)).
+			Msg("diagnosis agent resumed with user feedback")
+	} else {
+		inputsMap = n.deps.BuildInputs(ctx, st)
+	}
 
 	// ③单轮流式执行：帧零加工透传；answer/llm_output 攒段捕获结论
 	//（resultFromStreamChunk 同款语义——answer 优先，无显式 answer 帧时
