@@ -103,6 +103,7 @@ func (b *BaseInteraction) initInteractiveInputs() {
 					Str("action", "init_interactive_inputs").
 					Msg("failed to update interactive inputs to session state")
 			}
+			commitInteractionState(st)
 			b.latestInteractiveInput = b.interactiveInputs[len(b.interactiveInputs)-1]
 		}
 		return
@@ -124,6 +125,7 @@ func (b *BaseInteraction) initInteractiveInputs() {
 				Str("action", "init_interactive_inputs").
 				Msg("failed to write back interactive inputs to session state")
 		}
+		commitInteractionState(st)
 		b.latestInteractiveInput = b.interactiveInputs[len(b.interactiveInputs)-1]
 	}
 }
@@ -174,6 +176,19 @@ func (b *BaseInteraction) persistRemainingInputs() {
 			Err(err).
 			Str("action", "persist_remaining_inputs").
 			Msg("failed to persist remaining interactive inputs")
+	}
+	commitInteractionState(st)
+}
+
+// commitInteractionStateLike comp state 写直落本体（语义对齐 Python update）。
+// Python state().update() 直写本体立即生效；Go WorkflowCommitState.Update 仅入
+// 暂存缓冲（InMemoryCommitState.updates），不 Commit 则本体不可见——注入直写
+// 本体后（checkpointer 节点域 CommitCmp），消费清理若只写缓冲，残留队列会被
+// 下一轮 init 读回（写放大复现）。四域全量提交与挂起前 commitCMP 同时点语义
+// 一致（mid-execution 提前合并的是同一批数据）。
+func commitInteractionState(st state.SessionState) {
+	if ws, ok := st.(state.WorkflowState); ok {
+		ws.Commit()
 	}
 }
 

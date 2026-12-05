@@ -112,19 +112,23 @@ func newResumeFacade(t *testing.T, sess *session.NodeSessionFacade) *session.Nod
 // （挂起时 commitCMP 同款；否则 Get 读不到暂存更新）
 func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer string) {
 	t.Helper()
-	// 引擎恢复投递真实通道：RawInputs → workflow_state 信箱（checkpointer
-	// processInteractiveInputs 同款；interaction init 读为 defaultInput 读后
-	// 即清——compState 队列通道多轮挂起下与消费游标错位，31.5 实证）
+	// 引擎恢复投递真实通道：UserInputs 节点域直写（checkpointer
+	// processInteractiveInputs 对齐 Python NodeSession update 同款）
 	ws, ok := sess.InnerNodeSession().State().(state.WorkflowState)
 	if !ok {
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
-	// 31.5b 恢复注入新契约：workflow_state 域按节点路由 {nodeID: answer}
+	// 恢复注入节点域契约（对齐 Python NodeSession update 直写本体；
+	// 2026-12-05 语义对齐——checkpointer UserInputs 同款）
 	nodeID := ""
 	if ep, ok := sess.InnerNodeSession().(interfaces.ExecutableIDProvider); ok {
 		nodeID = ep.ExecutableID()
 	}
-	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: map[string]any{nodeID: answer}})
+	nodeView := ws.CreateNodeState(nodeID, "")
+	_ = nodeView.Update(map[string]any{interaction.InteractiveInputKey: []any{answer}})
+	if nws, ok := nodeView.(state.WorkflowState); ok {
+		nws.CommitCmp()
+	}
 }
 
 // executeForTest 模拟首跑挂起（捕获 panic）+ 变更状态（模拟外部流转），供恢复用例

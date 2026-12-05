@@ -6,7 +6,6 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/pregel"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/constants"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
@@ -84,43 +83,14 @@ func NewWorkflowInteraction(session interfaces.InnerSession) *WorkflowInteractio
 		panic(fmt.Sprintf("当前状态 %T 不支持 Workflow 操作（未实现 WorkflowState 接口），对齐 Python AttributeError", session.State()))
 	}
 
-	// 从 workflow_state 读取本节点路由队列（恢复注入按 {nodeID: value} 路由——
-	// 对齐 Python 按节点队列语义；共享域必达，绕开 Go 节点 view 物化时序）
-	var nodeID string
-	if p, ok := session.(interfaces.ExecutableIDProvider); ok {
-		nodeID = p.ExecutableID() // getExecutableID 同款探测（base.go 惯例）
-	}
+	// 从 workflow_state 读取恢复注入队列（整体即本节点队列，读后清整体）。
+	// Python 单语义对齐（2026-12-05 用户裁决）：共享域只承载 RawInputs 裸值
+	// （checkpointer 注入侧单形态），UserInputs 恢复 Python 节点域路由——
+	// 此前的「map 即 {nodeID: value} 路由形态」双形态启发式已退役（点卡
+	// RawInputs 恰为 map 时被误判路由形态丢信）。
 	raw := ws.GetWorkflowState(state.StringKey(InteractiveInputKey))
-	// 形态判据（优先级序）：
-	// ①map 且含 RawInteractiveInputMarker 包装键 → raw_inputs 整体语义（checkpointer
-	//   processInteractiveInputs RawInputs 分支产物——点卡 {"answers":...} map 若裸写
-	//   会被②误判为路由形态丢信，故写侧显式包装消歧）
-	// ②map 且键含本节点 ID → 恢复注入路由形态（取本节点队列+读后清本键）
-	// ③其余 → 整体即本节点队列（raw_inputs 兼容形态 / 单测直写，读后清整体）
 	var workflowInteractiveInput any
-	switch m, isMap := raw.(map[string]any); {
-	case isMap && len(m) == 1 && m[constants.RawInteractiveInputMarker] != nil:
-		// ①raw_inputs 包装形态：整体即本节点队列，读后清整体
-		workflowInteractiveInput = m[constants.RawInteractiveInputMarker]
-		ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
-	case isMap && nodeID != "":
-		// ②路由形态 {nodeID: value}：取本节点队列，读后清本键
-		if q, has := m[nodeID]; has {
-			workflowInteractiveInput = q
-			rest := make(map[string]any, len(m))
-			for k, v := range m {
-				if k != nodeID {
-					rest[k] = v
-				}
-			}
-			if len(rest) == 0 {
-				ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
-			} else {
-				ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: rest})
-			}
-		}
-	case raw != nil:
-		// ③其余裸值：整体即本节点队列（raw_inputs 兼容形态 / 单测直写），读后清整体
+	if raw != nil {
 		workflowInteractiveInput = raw
 		ws.UpdateAndCommitWorkflowState(map[string]any{InteractiveInputKey: nil})
 	}

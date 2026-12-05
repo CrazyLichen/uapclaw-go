@@ -72,12 +72,17 @@ func seedResumeInput(t *testing.T, sess *session.NodeSessionFacade, answer any) 
 	if !ok {
 		t.Fatalf("state 类型: %T", sess.InnerNodeSession().State())
 	}
-	// 31.5b 恢复注入新契约：workflow_state 域按节点路由 {nodeID: answer}
+	// 恢复注入节点域契约（对齐 Python NodeSession update 直写本体；
+	// 2026-12-05 语义对齐——checkpointer UserInputs 同款）
 	nodeID := ""
 	if ep, ok := sess.InnerNodeSession().(interfaces.ExecutableIDProvider); ok {
 		nodeID = ep.ExecutableID()
 	}
-	ws.UpdateAndCommitWorkflowState(map[string]any{interaction.InteractiveInputKey: map[string]any{nodeID: answer}})
+	nodeView := ws.CreateNodeState(nodeID, "")
+	_ = nodeView.Update(map[string]any{interaction.InteractiveInputKey: []any{answer}})
+	if nws, ok := nodeView.(state.WorkflowState); ok {
+		nws.CommitCmp()
+	}
 }
 
 // confirmInputs 节点输入契约（ConfirmInputs transformer 归一化形态）
