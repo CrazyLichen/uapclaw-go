@@ -344,12 +344,11 @@ func (s *GraphSuite) TestI4_I7_多向判别引导_多轮挂起恢复至agent出�
 // ──────────────────────────── I5/I6/I9：无命中升级 business → agent 出口（全链冒烟） ────────────────────────────
 
 // TestI5_I6_I9_chunk无三元组_升级business_agent出口 历史库只种无三元组 chunk
-// （普通文档命中）→ JudgeTree 空根因直答（2026-12-16 定稿：普通文档命中 top1
-// 直出结论，不再升级）→ confirm 卡挂起 → 保留字回调 → SettleNode 归档 →
-// Completed。全链冒烟：intent 卡 → 恢复 → 双库检索真链 → 确认归档。
-// [升级 business → agent 缺位出口路径随"普通文档直答"定稿不再经由无三元组
-// chunk 触发（echo 向量下任何种子均命中，无命中升级不可达）——升级链路由
-// history 无命中场景另行覆盖 ⤴️登记]
+// （空根因命中=异常态，用户裁决 2026-12-05：防御出口——Warn+升级，不直发空
+// 结论）→ exitAction 升级 business（空库无果）→ ActAgent → agent（BuildAgent
+// stub 失败）→ failOutput → confirm 卡挂起 → 保留字回调 → SettleNode 归档 →
+// Completed。全链冒烟：intent 卡 → 恢复 → 双库检索真链 → 两级兜底出口 →
+// 确认归档（升级→agent 失败出口链路的确定性覆盖）。
 func (s *GraphSuite) TestI5_I6_I9_chunk无三元组_升级business_agent出口() {
 	w, sess, _, _ := s.newCase([]common.TextChunk{
 		chunkOnly("c-x", "doc-x", "历史工单 T-X：收不到消息，处理记录：重启推送服务后恢复。"),
@@ -363,11 +362,11 @@ func (s *GraphSuite) TestI5_I6_I9_chunk无三元组_升级business_agent出口()
 		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务"},
 	})
 
-	// 普通文档命中（无三元组根因语义）→ top1 直出结论 → confirm 卡挂起
+	// 空根因防御升级 → business 空库 → agent 失败出口 → confirm 卡挂起
 	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State)
 	s.Greater(s.rerankHits, before, "history 检索应真实触发 rerank 阶段")
 	io2 := s.interactionFrame(out2)
-	s.Equal("confirm", io2.ID, "普通文档直答应寻址 confirm")
+	s.Equal("confirm", io2.ID, "升级→agent 失败出口应收敛 confirm 卡")
 
 	// 保留字回调 → SettleNode 归档 → 终态
 	out3 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})

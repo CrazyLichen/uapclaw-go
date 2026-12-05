@@ -76,7 +76,10 @@ func JudgeTree(in TreeInput) TreeOut {
 		return TreeOut{Action: TreeConfirmRoot, RootCause: in.Roots[0],
 			Steps: in.RootSteps[in.Roots[0]]}
 	case len(in.Roots) == 0:
-		// 普通文档命中（无三元组根因语义）→ top1 直答（空根因）
+		// 空根因命中：历史库 sealed 护栏下生产仅 settle 归档写入（案例恒带
+		// 三元组），此形态=异常态（settle 抽取降级产物等）——树层保持
+		// TreeConfirmRoot 形态交 submitTreeConclusion 防御出口（Warn+升级，
+		// 用户裁决 2026-12-05：不直发空结论）
 		return TreeOut{Action: TreeConfirmRoot}
 	}
 	// 多根因：SentRoots 只约束发卡循环（下一张卡发给未处理过的根因；

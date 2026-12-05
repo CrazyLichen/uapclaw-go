@@ -752,11 +752,16 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 			}
 		}
 	}
+	// 防御（用户裁决 2026-12-05）：历史库 sealed 护栏下生产仅 settle 归档写入，
+	// 案例恒带三元组——空根因命中（settle 抽取降级产物等异常态）不走直发，
+	// 记日志后走升级出口交业务库/agent 兜底
 	if rc == "" {
-		// 普通文档直答（JudgeTree 空根因 TreeConfirmRoot 语义）：无过滤分支
-		// 执行，resForRoot 必须回落全量命中——否则 buildProposal 空集产出空
-		// conclusion，confirm 收到空 proposal 必然防御报错（断裂链实证）
-		resForRoot = res
+		logger.Warn(logComponentNode).
+			Str("scope", string(scope)).
+			Int("hits", len(res)).
+			Msg("kbsearch submit: empty root cause hit (history KB should only contain settle-archived cases with triples), degrade to upgrade")
+		out, err := n.exitAction(sess, st, loop, scope)
+		return true, out, err
 	}
 	if len(resForRoot) == 0 && rc != "" {
 		logger.Info(logComponentNode).
