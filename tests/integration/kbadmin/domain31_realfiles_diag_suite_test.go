@@ -210,3 +210,28 @@ func (s *KBRealFilesDiagSuite) Test诊断_xlsx表格文档() {
 	s.runSearch("it-diag-xlsx-kb", "alice")
 	s.runSearch("it-diag-xlsx-kb", "Name")
 }
+
+// Test诊断_pdf多页文档 pdf 真实解析检索（31.5w 对拍：解析→切分→命中 dump，
+// fixture 两页英文文本——第 1 页 Alpha Bravo Charlie / KB locator fixture
+// page one，第 2 页 Delta Echo on page two + 嵌图）。
+func (s *KBRealFilesDiagSuite) Test诊断_pdf多页文档() {
+	s.setupDiagKB("it-diag-pdf-kb")
+	data, err := os.ReadFile(filepath.Join(testDataDir(), "fixture_pdf_multipage.pdf"))
+	s.Require().NoError(err)
+	s.uploadAndAwait("it-diag-pdf-kb", "fixture.pdf", data)
+	s.dumpChunks("it-diag-pdf-kb")
+	s.runSearch("it-diag-pdf-kb", "Alpha Bravo Charlie")
+	s.runSearch("it-diag-pdf-kb", "Delta Echo page two")
+}
+
+// Test诊断_docx标题文档 docx 真实解析检索（31.5w 对拍：标题/表格结构正文，
+// fixture golden 文本——Doc Title/Chapter One/表格 master 行）。
+func (s *KBRealFilesDiagSuite) Test诊断_docx标题文档() {
+	s.setupDiagKB("it-diag-docx-kb")
+	data, err := os.ReadFile(filepath.Join(testDataDir(), "fixture_word.docx"))
+	s.Require().NoError(err)
+	s.uploadAndAwait("it-diag-docx-kb", "fixture.docx", data)
+	s.dumpChunks("it-diag-docx-kb")
+	s.runSearch("it-diag-docx-kb", "Chapter One One")
+	s.runSearch("it-diag-docx-kb", "plain paragraph")
+}

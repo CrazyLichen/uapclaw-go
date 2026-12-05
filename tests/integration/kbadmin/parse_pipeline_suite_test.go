@@ -43,6 +43,9 @@ type KBParsePipelineSuite struct {
 	embedURL string
 	// currentFileName 最近一次 uploadFile 的文件名（latestTaskByKB 按文档匹配任务行）
 	currentFileName string
+	// uploadFrameSize 分帧大小（默认 32 字节兼容既有小文件用例；大文档套件
+	// 调大避免逐帧 WS 往返把上传拖到分钟级——31.5w 大文档检索套件前置）
+	uploadFrameSize int
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -308,7 +311,10 @@ func (s *KBParsePipelineSuite) uploadFile(kbID, fileName string, data []byte) (s
 	uploadID := upload["upload_id"].(string)
 	resolved := upload["resolved_path"].(string)
 
-	const frameSize = 32
+	frameSize := s.uploadFrameSize
+	if frameSize <= 0 {
+		frameSize = 32
+	}
 	for off := 0; off < len(data); off += frameSize {
 		end := off + frameSize
 		if end > len(data) {
