@@ -24,9 +24,9 @@ const logComponentSettle = logger.ComponentAgentCore
 // 2026-12-16 真模型实测加固（deepseek-v4-1-flash 偶发省略 steps 键）：steps 必填
 // 不可省略。同日拍板：JSON 输出约束走 response_format 协议级结构化输出（见
 // NewExtractRuntime），提示词不再承担格式强制（仅保留五键 schema 描述）。
-const extractPrompt = `你是工单问题沉淀助手。请从下面的案例正文中抽取以下五项。五个键都必须存在，不可省略：
-{"symptom_brief":"表象摘要：精简规范化表述（用于库内去重比对，≤30字）","root_cause_brief":"根因摘要：精简规范化根因类别名（结论未含根因时留空串）","component":"归属组件（正文可判时填，否则空串）","steps":["排查检查点1-3条：怎么确认/排除该根因，每条一句话，必填不可省略——即使正文未明示根因，也给验证或排除步骤"],"triples":[{"subject":"表象","predicate":"归类","object":"根因"},{"subject":"根因","predicate":"方案","object":"方案摘要"},{"subject":"根因","predicate":"影响","object":"组件"}]}
-谓词仅允许：归类/方案/影响。表象摘要与根因摘要用规范化短语（同义不同措辞应取通用说法）。
+const extractPrompt = `你是工单问题沉淀助手。请从下面的案例正文中抽取以下六项。六个键都必须存在，不可省略：
+{"symptom_brief":"表象摘要：精简规范化表述（用于库内去重比对，≤30字）","root_cause_brief":"根因摘要：精简规范化根因类别名（结论未含根因时留空串）","component":"归属组件（正文可判时填，否则空串）","steps":["排查检查点1-3条：怎么确认/排除该根因，每条一句话，必填不可省略——即使正文未明示根因，也给验证或排除步骤"],"questions":["面向检索的自然语言问题2-3条：用户会用什么说法查到这个案例（口语化同义问法，不含案例原文照抄）"],"triples":[{"subject":"表象","predicate":"归类","object":"根因"},{"subject":"根因","predicate":"方案","object":"方案摘要"},{"subject":"根因","predicate":"影响","object":"组件"}]}
+谓词仅允许：归类/方案/影响。表象摘要与根因摘要用规范化短语（同义不同措辞应取通用说法）。 questions 按 WeKnora generate_questions 口径（D-31.5y-1：案例链自有扩展）。
 
 案例正文：
 `
@@ -45,6 +45,9 @@ type ExtractOut struct {
 	Steps []string
 	// Triples 三元组边（metadata 由 archive 层补 case_doc_id/hit_count/类型枚举）
 	Triples []common.Triple
+	// Questions 检索问题 2-3 条（31.5y 问题提取——gq 台账/向量行素材；
+	// 降级路径由 SymptomBrief 确定性派生）
+	Questions []string
 }
 
 // ExtractRuntime 抽取运行时（invoke 缝形态与 GuidanceRuntime 同款：真实 *llm.Model
@@ -127,12 +130,14 @@ func parseExtractOut(modelOutput string) (*ExtractOut, error) {
 		"root_cause_brief": llmjson.FieldString,
 		"component":        llmjson.FieldString,
 		"steps":            llmjson.FieldList,
+		"questions":        llmjson.FieldList,
 	})
 	out := &ExtractOut{
 		SymptomBrief:   strings.TrimSpace(repaired["symptom_brief"].(string)),
 		RootCauseBrief: strings.TrimSpace(repaired["root_cause_brief"].(string)),
 		Component:      strings.TrimSpace(repaired["component"].(string)),
 		Steps:          toStringSlice(repaired["steps"]),
+		Questions:      toStringSlice(repaired["questions"]),
 	}
 	// triples：数组逐条取 subject/predicate/object（宽松解析，坏条目跳过）
 	if arr, ok := m["triples"].([]any); ok {
@@ -158,6 +163,7 @@ func parseExtractOut(modelOutput string) (*ExtractOut, error) {
 	logger.Info(logComponentSettle).
 		Int("raw_len", len(modelOutput)).
 		Int("steps_count", len(out.Steps)).
+		Int("questions_count", len(out.Questions)).
 		Int("triples_count", len(out.Triples)).
 		Str("symptom_brief", out.SymptomBrief).
 		Str("root_cause_brief", out.RootCauseBrief).

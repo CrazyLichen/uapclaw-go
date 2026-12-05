@@ -65,6 +65,8 @@ type KBSearchNode struct {
 	rewrite QueryRewriteFunc
 	// history scope 形态：true=HistoryKBSearchNode / false=BusinessKBSearchNode
 	history bool
+	// polish 结论润色运行时（31.5y；nil = 既有确定性 proposal 路径零行为变更）
+	polish *PolishRuntime
 	// component 卡片组件名（挂起卡 component 字段）
 	component string
 }
@@ -82,6 +84,9 @@ func NewBusinessKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 	guidanceRt *guidance.GuidanceRuntime, rewrite QueryRewriteFunc) *KBSearchNode {
 	return newKBSearchNode(cfg, deps, guidanceRt, rewrite, false, "business_kbsearch")
 }
+
+// SetPolish 注入结论润色运行时（31.5y 装配缝；nil = 确定性路径）
+func (n *KBSearchNode) SetPolish(pr *PolishRuntime) { n.polish = pr }
 
 // Execute 节点执行体（对齐 IntentNode 挂起/恢复语义：sess.InteractWithResult
 // 首调 PanicGraphInterrupt 挂起，恢复后返回应答 → MergeGuidanceAnswers 归并 →
@@ -136,7 +141,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				}
 				steps := collectRootSteps(loop.LastRes)[subRoots[0]]
 				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
-				_, out, err := n.submitTreeConclusion(sess, st, loop, loop.LastRes,
+				_, out, err := n.submitTreeConclusion(ctx, sess, st, loop, loop.LastRes,
 					nil, nil, n.scope(), subRoots[0], strings.Join(steps, "；"))
 				return out, err
 			}
@@ -163,7 +168,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				}
 				steps := collectRootSteps(loop.LastRes)[subRoots[0]]
 				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
-				_, out, err := n.submitTreeConclusion(sess, st, loop, loop.LastRes,
+				_, out, err := n.submitTreeConclusion(ctx, sess, st, loop, loop.LastRes,
 					nil, nil, n.scope(), subRoots[0], strings.Join(steps, "；"))
 				return out, err
 			}
@@ -193,7 +198,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				}
 				steps := collectRootSteps(loop.LastRes)[subRoots[0]]
 				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
-				_, out, err := n.submitTreeConclusion(sess, st, loop, loop.LastRes,
+				_, out, err := n.submitTreeConclusion(ctx, sess, st, loop, loop.LastRes,
 					nil, nil, n.scope(), subRoots[0], strings.Join(steps, "；"))
 				return out, err
 			}
@@ -268,7 +273,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			// ConfirmNode Presented 防重播兜底外发重复（同 key 静默、新 key 外发）。
 			topDoc := topDocID(res)
 			loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
-			proposal, citations := n.buildProposal(res)
+			proposal, citations := n.buildProposal(ctx, res)
 			// 结论入状态链（31.8 决议 14：DiagnosisConclusion 结构化载体——
 			// RootCause 取候选聚合 top1；Troubleshooting 31.5b 判定树细化，
 			// 案例排查段暂并入 Solution 全文）：
@@ -479,9 +484,15 @@ func collectHitDocIDs(res []common.RetrievalResult) []string {
 }
 
 // buildProposal 方案文本 + 引用分节：top 结果整段文本（无 LLM 无 delta）+ 参考来源
-func (n *KBSearchNode) buildProposal(res []common.RetrievalResult) (string, string) {
+func (n *KBSearchNode) buildProposal(ctx context.Context, res []common.RetrievalResult) (string, string) {
 	top := ""
-	if len(res) > 0 {
+	// 31.5y：润色运行时可用 → 多案例合并润色（位置编号+缓存；失败降级 top1 原文）
+	if n.polish != nil {
+		if merged, ok := n.polish.Merge(ctx, res); ok {
+			top = merged
+		}
+	}
+	if top == "" && len(res) > 0 {
 		top = res[0].Text
 	}
 	var hist, biz []common.RetrievalResult
@@ -587,7 +598,7 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 	tree := n.judgeTree(ctx, st, loop, res, cands)
 	switch tree.Action {
 	case TreeConfirmRoot:
-		return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs, scope,
+		return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs, scope,
 			tree.RootCause, strings.Join(tree.Steps, "；"))
 	case TreeProbeSteps:
 		// 2026-12-16 用户定稿：单表象多根因（含单根因同步骤）**不发排查卡**
@@ -595,7 +606,7 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 		// 升级由"无新结果"驱动（SentRootCauses 过滤后 roots 空 → JudgeTree
 		// upgrade）。未解决 back 回来（Phase 已由 confirm 清回）重检索 +
 		// 重写，SentRootCauses（语义=已出过结论的根因）过滤推进下一个。
-		return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs, scope,
+		return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs, scope,
 			tree.RootCause, strings.Join(tree.Steps, "；"))
 	case TreeSelectSymptom:
 		// 表象选择卡受 round 限制（用户定稿：confirm 循环不受限，表象卡受限
@@ -632,13 +643,13 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 				out, err := n.exitAction(sess, st, loop, scope)
 				return true, out, err
 			case len(subRoots) == 1:
-				return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
+				return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs,
 					scope, subRoots[0], strings.Join(collectRootSteps(res)[subRoots[0]], "；"))
 			default:
 				// 锁定表象后仍多根因：Top1 直答（用户定稿——单表象多根因与
 				// 单根因同一步骤，统一走 confirm 确认；不发散查卡）
 				steps := collectRootSteps(res)[subRoots[0]]
-				return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
+				return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs,
 					scope, subRoots[0], strings.Join(steps, "；"))
 			}
 		}
@@ -666,7 +677,7 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 			default:
 				steps := collectRootSteps(res)[subRoots[0]]
 				loop.SentRootCauses = append(loop.SentRootCauses, subRoots[0])
-				return n.submitTreeConclusion(sess, st, loop, res, cands, hitDocs,
+				return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs,
 					scope, subRoots[0], strings.Join(steps, "；"))
 			}
 		}
@@ -713,7 +724,7 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 
 // submitTreeConclusion 判定树 confirm 出口（同库去重 + Conclusion 结构化 +
 // proposal/citations 兼容键——business ActConfirm 同语义）
-func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
+func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.NodeSessionFacade,
 	st *diagstate.DiagnosisState, loop *kbsearchLoopState,
 	res []common.RetrievalResult, cands []diagstate.RootCauseCandidate,
 	hitDocs []string, scope diagstate.DiagnosisScope, rc, trouble string,
@@ -750,7 +761,7 @@ func (n *KBSearchNode) submitTreeConclusion(sess *session.NodeSessionFacade,
 		out, err := n.exitAction(sess, st, loop, scope)
 		return true, out, err
 	}
-	proposal, citations := n.buildProposal(resForRoot)
+	proposal, citations := n.buildProposal(ctx, resForRoot)
 	topDoc := topDocID(resForRoot)
 	if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
 		logger.Info(logComponentNode).

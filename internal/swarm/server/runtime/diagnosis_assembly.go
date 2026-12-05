@@ -185,10 +185,23 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	// 构造校验——factory indexer 惰性 per-call extra，见 AttachWriterComponents 注记）
 	wkb.AttachWriterComponents(nil, idx)
 
-	// 31.5x：案例文本归档闭包（kbadmin 同步入口——台账行/父子切分/富化键集
-	// 统一继承；绑定历史库 KBID）
-	archiveFn := func(ctx context.Context, docID string, doc reranker.Document) error {
-		return kbDomain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, doc)
+	// 31.5x/31.5y：案例文本归档闭包（kbadmin 同步入口——台账行/父子切分/
+	// 富化键集统一继承；绑定历史库 KBID；返回父块 ID 供问题提取关联）+
+	// 检索问题两步落库闭包（QuestionsJSON + gq 向量行）
+	archiveFn := func(ctx context.Context, docID string, caseDoc reranker.Document,
+		extraDocs []reranker.Document) (string, error) {
+		parentIDs, _, aerr := kbDomain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, caseDoc, extraDocs)
+		if aerr != nil {
+			return "", aerr
+		}
+		parentID := ""
+		if len(parentIDs) > 0 {
+			parentID = parentIDs[0]
+		}
+		return parentID, nil
+	}
+	archiveQuestionsFn := func(ctx context.Context, docID, chunkID, docName string, questions []string) error {
+		return kbDomain.ArchiveCaseQuestions(ctx, kbadmin.SystemHistoryKBID, chunkID, docID, docName, questions)
 	}
 
 	lookup := func(ctx context.Context, filter map[string]string) ([]common.Triple, error) {
@@ -227,6 +240,7 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	return &settle.Deps{
 		KB:                wkb,
 		Archive:           archiveFn,
+		ArchiveQuestions:  archiveQuestionsFn,
 		Lookup:            lookup,
 		SymptomNeighbor:   symptomN,
 		RootCauseNeighbor: rootCauseN,

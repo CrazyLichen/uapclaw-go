@@ -3,6 +3,7 @@ package settle
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,9 +25,14 @@ type Deps struct {
 	// （indexManager/embedModel 注入保留，chunker 注入删除）
 	KB *knowledgebase.GraphKnowledgeBase
 	// Archive 案例文本归档执行（31.5x：kbadmin.Domain.ArchiveCaseDoc 闭包绑定
-	// 历史库 KBID——案例文本统一走 kbadmin pipeline 台账/父子切分/富化键集）；
+	// 历史库 KBID——案例文本统一走 kbadmin pipeline 台账/父子切分/富化键集；
+	// 31.5y：extraDocs=图片附件 caption 形态文档，返回父块 ID 供问题关联）；
 	// nil = 装配缺位 → 案例文档跳过（边照常落库，缺位语义与 deps/KB nil 同构）
-	Archive func(ctx context.Context, docID string, doc reranker.Document) error
+	Archive func(ctx context.Context, docID string, caseDoc reranker.Document,
+		extraDocs []reranker.Document) (parentChunkID string, err error)
+	// ArchiveQuestions 案例检索问题两步落库（31.5y：QuestionsJSON 追加 + gq
+	// 向量行——kbadmin.Domain.ArchiveCaseQuestions 闭包）；nil 跳过
+	ArchiveQuestions func(ctx context.Context, docID, chunkID, docName string, questions []string) error
 	// Lookup 边级字段查询（装配层闭包：caption embedding+过滤+端点等值校验）
 	Lookup EdgeLookup
 	// SymptomNeighbor 表象实体近邻（归类边 subject 侧比对）
@@ -164,6 +170,14 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		dr = &DedupResult{ToInsert: dedupIn.Triples}
 	}
 
+	// ⑤b 附件拆分（31.5y）：图片附件 → caption 形态文档（pipeline 图片链
+	// 自动生效：isImageSourceDoc 单块保护 + image_path 台账自由键）；其余附件
+	// 进 caseText 附件清单段（可追溯）。D-31.5y-2：caption 文本 = 文件名+表象行
+	// （settle 侧无 vision 装配）
+	caseDocs, attachSection := attachmentDocs(st)
+	if attachSection != "" {
+		caseText += "\n\n" + attachSection
+	}
 	// ⑤案例文档（chunks collection）+ 边（triples collection）双写。
 	// 31.5x：案例文本统一走 kbadmin 同步归档入口（台账行 + 父子切分 + 富化
 	// 键集继承——旧 AddDocuments 旧链退役，规则 8）；Archive 缺位 → 案例文档
@@ -179,12 +193,28 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		"discriminative":   dedupIn.Steps,
 		"source_scope":     string(st.Conclusion.SourceScope),
 	}}
+	parentChunkID := ""
 	if d.Archive == nil {
 		logger.Warn(logComponentSettle).
 			Str("case_doc_id", caseDocID).
 			Msg("settle archive: case doc sink not injected (assembly missing), skip case doc")
-	} else if err := d.Archive(ctx, caseDocID, caseDoc); err != nil {
-		return fmt.Errorf("settle archive: archive case doc: %w", err)
+	} else {
+		parentID, aerr := d.Archive(ctx, caseDocID, caseDoc, caseDocs)
+		if aerr != nil {
+			return fmt.Errorf("settle archive: archive case doc: %w", aerr)
+		}
+		parentChunkID = parentID
+	}
+	// ⑤c 检索问题落库（31.5y：QuestionsJSON 追加 + gq 向量行，关联父块；
+	// Archive 缺位（无父块）或问题空 → 跳过）
+	if d.ArchiveQuestions != nil && parentChunkID != "" && len(dedupIn.Questions) > 0 {
+		if qerr := d.ArchiveQuestions(ctx, caseDocID, parentChunkID, fmt.Sprint(caseDoc.Metadata["title"]), dedupIn.Questions); qerr != nil {
+			// 问题落库失败降级：案例照常归档（Warn 带上下文——边/tail 不受影响）
+			logger.Warn(logComponentSettle).Err(qerr).
+				Str("case_doc_id", caseDocID).
+				Str("parent_chunk_id", parentChunkID).
+				Msg("settle questions archive failed, case archived without gq")
+		}
 	}
 	// 新边：metadata 全套（doc_id=case_doc_id——DeleteDocuments 级联删边）
 	inserts := make([]common.Triple, 0, len(dr.ToInsert))
@@ -254,13 +284,18 @@ func deriveSteps(c diagstate.DiagnosisConclusion) []string {
 	return out
 }
 
-// degradeExtractOut 抽取降级形态：以状态内确定性字段合成（无 LLM 也能归一/落边——
+// degradeExtractOut 抽取降级形态：以状态内确定性字段合成（无 LLM 也能归一/落边/出问题素材——
 // 边端点用原始表象/根因，归一近邻查询仍可聚合）
 func degradeExtractOut(st *diagstate.DiagnosisState) *ExtractOut {
 	out := &ExtractOut{
 		SymptomBrief:   st.Features.Symptom,
 		RootCauseBrief: st.Conclusion.RootCause,
 		Component:      st.Features.Component,
+	}
+	// 31.5y：降级路径问题确定性兜底（抽取失败/无 LLM 时 gq 素材不落空——
+	// 表象短句本身就是天然检索问法）
+	if sb := out.SymptomBrief; sb != "" {
+		out.Questions = []string{sb + " 如何排查处理"}
 	}
 	if st.Conclusion.RootCause != "" && st.Conclusion.Solution != "" {
 		out.Triples = append(out.Triples, edgeTriple(st.Features.Symptom, "归类", st.Conclusion.RootCause))
@@ -334,4 +369,46 @@ func cloneTriple(tr common.Triple) common.Triple {
 		c.Metadata[k] = v
 	}
 	return c
+}
+
+// attachmentDocs 输入附件拆分（31.5y）：image 附件 → caption 形态文档
+// （source_type=image_caption + image_path——kbadmin pipeline 图片链自动生效；
+// D-31.5y-2：caption 文本 = 文件名+表象行，settle 侧无 vision 装配）；
+// 其余附件（document）返回清单段文本（caseText 可追溯）。图片不可读（落盘
+// 文件缺失）降级跳过单条。
+func attachmentDocs(st *diagstate.DiagnosisState) (docs []reranker.Document, listSection string) {
+	var docLines []string
+	for _, a := range st.Input.Attachments {
+		switch a.Kind {
+		case "image":
+			data, err := os.ReadFile(a.Path)
+			if err != nil {
+				logger.Warn(logComponentSettle).Err(err).
+					Str("path", a.Path).
+					Msg("settle attachment image unreadable, skip")
+				continue
+			}
+			_ = data
+			caption := a.Filename
+			if sb := st.Features.Symptom; sb != "" {
+				caption += "：" + sb
+			}
+			docs = append(docs, reranker.Document{
+				ID:   uuid.NewString(),
+				Text: caption,
+				Metadata: map[string]any{
+					"source_type": "image_caption",
+					"image_path":  a.Path,
+					"title":       a.Filename,
+					"mime_type":   a.MimeType,
+				},
+			})
+		default:
+			docLines = append(docLines, "- "+a.Kind+"："+a.Filename)
+		}
+	}
+	if len(docLines) > 0 {
+		listSection = "附件清单：\n" + strings.Join(docLines, "\n")
+	}
+	return docs, listSection
 }
