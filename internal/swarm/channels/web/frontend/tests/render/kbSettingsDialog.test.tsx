@@ -59,8 +59,8 @@ describe('KBSettingsDialog 渲染', () => {
     fireEvent.click(screen.getByTestId('kb-settings-reparse-confirm'));
     expect(onSetConfig).toHaveBeenCalledTimes(1);
     const cfg = JSON.parse(onSetConfig.mock.calls[0][0] as string);
-    // 块参数从原 config_json 原样保留（不再编辑）
-    expect(cfg.chunker).toEqual({ type: 'legacy', chunk_size: 500, chunk_overlap: 50 });
+    // 块参数从原 config_json 原样保留（不再编辑；31.5w 父子字段随提取默认值回写）
+    expect(cfg.chunker).toEqual({ type: 'legacy', chunk_size: 500, chunk_overlap: 50, enable_parent_child: false, parent_chunk_size: 4096 });
     expect(cfg.embedding.model).toBe('m1');
   });
 

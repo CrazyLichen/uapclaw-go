@@ -64,11 +64,15 @@ export function searchKnowledgeList(list: KBListItem[], query: string): KBListIt
     kb.name.toLowerCase().includes(q) || kb.description.toLowerCase().includes(q));
 }
 
-// WizardChunkerConfig 第②步 chunker 配置（对齐后端 ChunkerConfig）
+// WizardChunkerConfig 第②步 chunker 配置（对齐后端 ChunkerConfig；
+// 31.5w 增父子分块三字段——enable_parent_child/parent_chunk_size，child 尺寸
+// 复用 chunk_size，对齐 WeKnora chunking 语义）
 export interface WizardChunkerConfig {
   type: string;
   chunk_size: number;
   chunk_overlap: number;
+  enable_parent_child?: boolean;
+  parent_chunk_size?: number;
 }
 
 // WizardEmbeddingConfig embedding 端点配置（对齐后端 EmbeddingEndpointConfig）

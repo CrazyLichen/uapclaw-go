@@ -35,6 +35,9 @@ const (
 	// 保留默认。三项均可配置，用于控制不同检索方式的过滤强度）
 	defaultKeywordThreshold = 0.3
 	defaultRerankThreshold  = 0.3
+	// defaultRerankTopK rerank 后返回条数（31.5w 对齐 WeKnora
+	// types/retrieval_config.go RerankTopK default:10）
+	defaultRerankTopK = 10
 	// 默认图像描述语言集（31.5m 对齐 WeKnora description_language 四枚举）
 	captionLanguageChinese = "chinese"
 	captionLanguageEnglish = "english"
@@ -126,6 +129,9 @@ type RetrievalRuntime struct {
 	UseGeneratedQuestions bool
 	// EnableQueryExpansion 查询扩展兜底开关（31.5z 对齐 WeKnora
 	// enable_query_expansion 默认 true——低召回时本地变体仅关键词路兜底）
+	// RerankTopK rerank 后返回条数（31.5w 对齐 WeKnora rerank_top_k；
+	// D-31.5w-1：代码默认 10）
+	RerankTopK int
 	EnableQueryExpansion bool
 }
 
@@ -140,6 +146,7 @@ func resolvedRetrievalDefaults() RetrievalRuntime {
 		IndexType:             defaultRetrievalIndexType,
 		UseGeneratedQuestions: true,
 		EnableQueryExpansion:  true, // WeKnora config.yaml enable_query_expansion: true
+		RerankTopK:            defaultRerankTopK, // D-31.5w-1：对齐 WeKnora RetrievalConfig default:10
 	}
 }
 

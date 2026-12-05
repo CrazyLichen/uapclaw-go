@@ -31,7 +31,7 @@
 //	├── task_progress.go # kb.task.progress/subscribe 通信面（Domain 方法）
 //	├── doc_upload.go    # DocService 上传分帧编排（发起/收尾挂点/取消/反向下载）
 //	├── chunk_service.go # 分块管理编排（30.6a：乐观锁/回滚/启停/删除/回查/试切）
-//	├── search_service.go # SearchService 检索测试编排（30.6b 真实现）
+//	├── search_service.go # SearchService 检索测试编排（30.6b；31.5w 编排下沉后仅测试面富化）
 //	├── regenerate.go     # 补做链：摘要重生成/单chunk问题生成（30.6c，复用 enhance 链）
 //	├── upload_store.go  # 上传槽位表（TTL 清理/上限判定/sha256 收尾）
 //	└── handle_kb.go     # HandleKBRequest 分发入口 + Domain 装配

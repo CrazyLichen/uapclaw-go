@@ -169,28 +169,6 @@ func TestMergeImageEvidence(t *testing.T) {
 	}
 }
 
-// TestDedupeHits 基础去重（31.5n：WeKnora Step2/8 对齐——同 chunk_id/同文本
-// 保留首个；rerank 无配置也执行）。
-func TestDedupeHits(t *testing.T) {
-	hits := []SearchHit{
-		{Text: "正文A", Metadata: map[string]any{"chunk_id": "c1"}},
-		{Text: "正文A", Metadata: map[string]any{"chunk_id": "c2"}},  // 同文本
-		{Text: "正文B", Metadata: map[string]any{"chunk_id": "c1"}},  // 同 ID
-		{Text: "正文C", Metadata: map[string]any{"chunk_id": "c3"}},
-		{Text: "怎么申请退款", Source: "generated_question", Metadata: map[string]any{"chunk_id": "c1"}}, // gq 视图不去重
-	}
-	got := dedupeHits(hits)
-	if len(got) != 3 {
-		t.Fatalf("去重后应 3 条（gq 视图独立），实际 %d", len(got))
-	}
-	if got[0].Text != "正文A" || got[1].Text != "正文C" {
-		t.Fatalf("应保留首个: %+v", got)
-	}
-	if got[2].Source != "generated_question" {
-		t.Fatalf("gq 视图应保留: %+v", got[2])
-	}
-}
-
 // TestAttachImageHostParents 宿主精确关联（31.5n：WeKnora payload.ChunkID
 // 对齐——caption 按页号匹配宿主正文 chunk，kb_host_chunk_id 写 metadata）。
 func TestAttachImageHostParents(t *testing.T) {

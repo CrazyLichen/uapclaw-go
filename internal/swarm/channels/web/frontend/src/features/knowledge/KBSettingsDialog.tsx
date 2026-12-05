@@ -118,6 +118,21 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
               <span className="text-xs text-text-secondary">{t(`knowledge.chunkerStrategyHint.${chunker.type}`, '')}</span>
             </label>
             {/* 31.5c 反馈②：块大小/块重叠不再在库配置暴露（默认 512/80，文档级编辑时展示） */}
+            {/* 31.5w：父子分块开关 + 父块大小（child=chunk_size，对齐 WeKnora chunking） */}
+            <label className="flex items-center gap-2" data-testid="kb-settings-parent-child">
+              <input type="checkbox" checked={chunker.enable_parent_child === true}
+                onChange={(e) => setChunker({ ...chunker, enable_parent_child: e.target.checked })} />
+              <span className="text-xs text-text-secondary">{t('knowledge.parentChildToggle')}</span>
+            </label>
+            {chunker.enable_parent_child && (
+              <label className="flex flex-col gap-1">
+                <span className="text-xs text-text-secondary">{t('knowledge.parentChunkSize')}</span>
+                <input type="number" min={1} className="rounded border px-2 py-1"
+                  data-testid="kb-settings-parent-size"
+                  value={chunker.parent_chunk_size ?? 4096}
+                  onChange={(e) => setChunker({ ...chunker, parent_chunk_size: Number(e.target.value) })} />
+              </label>
+            )}
             {chunkerError && <span className="text-xs text-red-500" data-testid="kb-settings-chunker-error">{t(`knowledge.settingsError.${chunkerError}`, chunkerError)}</span>}
             <button type="button" className="self-start rounded border px-2 py-0.5 text-xs" data-testid="kb-settings-chunker-save" onClick={saveChunker}>
               {t('knowledge.save')}

@@ -67,6 +67,13 @@ type RetrievalConfig struct {
 	TopK int
 	// ScoreThreshold 分数阈值，nil 表示不限制
 	ScoreThreshold *float64
+	// RerankTopK rerank 后最大返回条数（31.5w 对齐 WeKnora
+	// types/retrieval_config.go RerankTopK，default:10；0 = 不截断）
+	RerankTopK int
+	// EnableQueryExpansion 查询扩展兜底开关（31.5w 编排下沉：首轮召回不足
+	// 时变体走关键词路补召回，对齐 WeKnora runQueryExpansion；代码默认关闭，
+	// 调用方按 resolvedRetrievalDefaults 开启）
+	EnableQueryExpansion bool
 	// SparseScoreThreshold 混合检索关键词腿融合前阈值（31.5i WeKnora
 	// keyword_threshold 对齐；Go 私有扩展，Python RetrievalConfig 无对应字段
 	// ——spec 30.3 §12 偏差登记）

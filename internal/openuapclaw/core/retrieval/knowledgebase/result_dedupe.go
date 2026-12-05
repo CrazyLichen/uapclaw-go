@@ -1,43 +1,85 @@
-package kbadmin
+package knowledgebase
 
-// partial_overlap.go 跨库近重复合并（31.5t 对齐 WeKnora
-// chat_pipeline/search.go removePartialOverlaps——ID/签名去重之后运行）。
+// result_dedupe.go 检索结果去重与近重复合并（31.5w 从 kbadmin 迁入检索编排层
+// ——编排下沉后 SimpleKB/GraphKB 共用）：
+//   - DedupeResults 基础去重（WeKnora merge 插件 removeDuplicateResults 语义
+//     ——ID + 内容签名，保首个；rerank 是否配置均执行）
+//   - MergePartialOverlaps 跨库近重复合并（31.5t 对齐 WeKnora
+//     chat_pipeline/search.go removePartialOverlaps——去重之后运行）
 
 import (
 	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
 
-// 常量（逐条对齐 WK：search.go:247-254）
+// ──────────────────────────── 常量 ────────────────────────────
+
+// 近重复合并常量（逐条对齐 WK：search.go:247-254）
 const (
-	overlapThreshold    = 0.85  // token 重叠系数阈值
-	maxOverlapSizeRatio = 3     // 两侧 token 数比例上限（防父块包含子块误删）
+	overlapThreshold    = 0.85 // token 重叠系数阈值
+	maxOverlapSizeRatio = 3    // 两侧 token 数比例上限（防父块包含子块误删）
 	// maxShorterOnlyFraction 短文本独有 token 占比上限——远低于重叠系数允许
 	// 的 0.15 残差，公共样板文本（页眉/免责声明）无法藏住各自的要求/数字/结论
 	maxShorterOnlyFraction = 0.02
 )
 
-// removePartialOverlaps 跨库近重复合并（WK 逐条对齐）：输入必须已按 ID/签名
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// DedupeResults 基础去重（WeKnora removeDuplicateResults 语义）：按命中实体
+// chunk_id + 文本签名保留首个。30.4 差异：生成问题命中（metadata kind=
+// generated_question）以独立视图参与去重（idKey 带 |gq 后缀）——同原文块的
+// gq 命中与正文命中不互斥。
+func DedupeResults(results []common.RetrievalResult) []common.RetrievalResult {
+	seenID := map[string]bool{}
+	seenText := map[string]bool{}
+	out := make([]common.RetrievalResult, 0, len(results))
+	for _, r := range results {
+		id := resultMetaString(r.Metadata, "chunk_id")
+		idKey := id
+		if resultMetaString(r.Metadata, "kind") == "generated_question" {
+			idKey = id + "|gq"
+		}
+		key := strings.TrimSpace(r.Text)
+		if idKey != "" && seenID[idKey] {
+			continue
+		}
+		if key != "" && seenText[key] {
+			continue
+		}
+		if idKey != "" {
+			seenID[idKey] = true
+		}
+		if key != "" {
+			seenText[key] = true
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// MergePartialOverlaps 跨库近重复合并（WK 逐条对齐）：输入必须已按 ID/签名
 // 去重。每对中分数低者是被删候选（同分时长文本胜）。两个删除条件满足其一：
 // ①归一化后短文本是长文本的字面子串；②token 重叠系数 ≥0.85 且短文本独有
 // token 占比 ≤0.02 且两侧 token 数比 ≤3。
-func removePartialOverlaps(hits []SearchHit) []SearchHit {
-	if len(hits) <= 1 {
-		return hits
+func MergePartialOverlaps(results []common.RetrievalResult) []common.RetrievalResult {
+	if len(results) <= 1 {
+		return results
 	}
 	type entry struct {
-		norm   string
-		hit    SearchHit
-		tokens map[string]struct{}
+		norm    string
+		result  common.RetrievalResult
+		tokens  map[string]struct{}
 	}
 	tokensOf := func(e *entry) map[string]struct{} {
 		if e.tokens == nil {
-			e.tokens = tokenizeSimple(e.hit.Text)
+			e.tokens = tokenizeSimple(e.result.Text)
 		}
 		return e.tokens
 	}
-	entries := make([]entry, 0, len(hits))
-	for _, h := range hits {
-		entries = append(entries, entry{norm: normalizeContent(h.Text), hit: h})
+	entries := make([]entry, 0, len(results))
+	for _, r := range results {
+		entries = append(entries, entry{norm: normalizeContent(r.Text), result: r})
 	}
 
 	removed := make(map[int]bool)
@@ -70,23 +112,25 @@ func removePartialOverlaps(hits []SearchHit) []SearchHit {
 			}
 			// 删除候选：分数低者；同分时删短保长（WK 同语义）
 			victim := shortIdx
-			if entries[shortIdx].hit.Score > entries[longIdx].hit.Score {
+			if entries[shortIdx].result.Score > entries[longIdx].result.Score {
 				victim = longIdx
 			}
 			removed[victim] = true
 		}
 	}
 	if len(removed) == 0 {
-		return hits
+		return results
 	}
-	out := make([]SearchHit, 0, len(hits)-len(removed))
+	out := make([]common.RetrievalResult, 0, len(results)-len(removed))
 	for i, e := range entries {
 		if !removed[i] {
-			out = append(out, e.hit)
+			out = append(out, e.result)
 		}
 	}
 	return out
 }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // normalizeContent 归一化（WK NormalizeContent 同款——小写+连续空白折叠）
 func normalizeContent(s string) string {

@@ -215,10 +215,24 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 	if err != nil {
 		return nil, err
 	}
-	// 31.5c：图路径出口同样先父块回捞（回落路径经内嵌 SimpleKB 出口自然覆盖）
-	// → 31.5a rerank 精排（父文本打分）
-	res = applyParentStage(ctx, g.parentProvider, res)
-	return applyRerankStage(ctx, g.config.Rerank, query, res), nil
+	// 31.5c：图路径出口与回落路径统一编排（31.5w：search → expansion merge →
+	// dedupe → rerank → parent expansion → filter top_k 对齐 WeKnora chat
+	// pipeline；原 31.5c parent→rerank 顺序与 31.5o 口径相反，随编排统一修正）
+	res = enrichStage(ctx, g.enrichProvider, res)
+	pipeline := &RetrievePipeline{
+		Rerank:      g.config.Rerank,
+		Parent:      g.parentProvider,
+		KeywordOnly: g,
+	}
+	return RunRetrievePipeline(ctx, pipeline, query, retrievalConfig, res), nil
+}
+
+// RetrieveKeywordOnly 仅关键词检索（31.5w：查询扩展变体检索能力——
+// GraphKB 与 SimpleKB 同语义，sparse 检索器直接建在共享向量库上；不做
+// enrich/rerank/父块回捞——扩展结果由编排层与主检索结果合并后统一处理）
+func (g *GraphKnowledgeBase) RetrieveKeywordOnly(ctx context.Context, query string, topK int, threshold *float64) ([]common.RetrievalResult, error) {
+	sr := retriever.NewSparseRetriever(g.vectorStore)
+	return sr.Retrieve(ctx, query, topK, threshold, retriever.RetrievalModeSparse)
 }
 
 // DeleteDocuments 删除文档（chunk 索引必删；use_graph 时另删 triple 索引）。

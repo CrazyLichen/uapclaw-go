@@ -5834,6 +5834,8 @@
     "chunkerType": "Chunker type",
     "chunkerSize": "Chunk size",
     "chunkerOverlap": "Chunk overlap",
+    "parentChildToggle": "Enable parent-child chunking (match on children, answer with parents)",
+    "parentChunkSize": "Parent chunk size",
     "reparseWarning": "Changing chunking params triggers a full-library reparse; all documents will be re-parsed and re-indexed.",
     "reparseConfirm": "Confirm & reparse",
     "settingsError": {
@@ -5843,7 +5845,8 @@
       "OVERLAP_INVALID": "Chunk overlap must be an integer >= 0 and < chunk size",
       "CONFIG_INVALID": "Failed to parse config",
       "URL_REQUIRED": "URL is required",
-      "URL_INVALID": "Enter a valid http(s) URL"
+      "URL_INVALID": "Enter a valid http(s) URL",
+      "PARENT_SIZE_INVALID": "Parent chunk size must be a positive integer >= chunk size"
     },
     "docCreateNew": "New",
     "importUrl": "Import URL",

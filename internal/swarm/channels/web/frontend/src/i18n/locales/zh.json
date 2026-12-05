@@ -5831,6 +5831,8 @@
     "chunkerType": "分块类型",
     "chunkerSize": "分块大小",
     "chunkerOverlap": "重叠大小",
+    "parentChildToggle": "启用父子分块（子块检索、父块回答）",
+    "parentChunkSize": "父块大小",
     "reparseWarning": "分块参数变更将触发全库重解析，所有文档会重新解析并重建索引。",
     "reparseConfirm": "确认并重解析",
     "settingsError": {
@@ -5840,7 +5842,8 @@
       "OVERLAP_INVALID": "重叠大小必须为不小于 0 且小于分块大小的整数",
       "CONFIG_INVALID": "配置解析失败",
       "URL_REQUIRED": "请输入网页地址",
-      "URL_INVALID": "请输入合法的 http(s) 网页地址"
+      "URL_INVALID": "请输入合法的 http(s) 网页地址",
+      "PARENT_SIZE_INVALID": "父块大小必须为正整数且不小于分块大小"
     },
     "docCreateNew": "新建",
     "importUrl": "导入网页",

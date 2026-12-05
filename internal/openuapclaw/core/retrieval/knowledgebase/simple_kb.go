@@ -160,10 +160,15 @@ func (s *SimpleKnowledgeBase) Retrieve(ctx context.Context, query string, config
 	// 同语义）。31.5c 的"父文本打分"口径废止（qa 链理解误判，spec §19）
 	// 31.5r：命中富化在 rerank 前（对齐 WeKnora enrich→rerank 顺序——
 	// rerank passage 的正文/标题/面包屑取台账富化结果）
-	// 31.5z：管线顺序对齐 WeKnora chat pipeline——Retrieve 收敛为
-	// RetrieveRaw + rerank + 父块回捞（扩展合并由上层编排插在 rerank 前）
+	// 31.5w：管线顺序对齐 WeKnora chat pipeline——召回+富化后统一走
+	// RunRetrievePipeline（扩展合并去重 → rerank → 父块回捞 → FilterTopK）
 	res = enrichStage(ctx, s.enrichProvider, res)
-	return s.finishRetrieve(ctx, query, res), nil
+	pipeline := &RetrievePipeline{
+		Rerank:      s.config.Rerank,
+		Parent:      s.parentProvider,
+		KeywordOnly: s,
+	}
+	return RunRetrievePipeline(ctx, pipeline, query, retrievalConfig, res), nil
 }
 
 // RetrieveRaw 原始检索（31.5z 对齐 WeKnora chat pipeline 顺序——检索层只到
@@ -186,22 +191,6 @@ func (s *SimpleKnowledgeBase) RetrieveRaw(ctx context.Context, query string, con
 		return nil, err
 	}
 	return enrichStage(ctx, s.enrichProvider, res), nil
-}
-
-// finishRetrieve rerank + 父块回捞收尾（31.5z 编排拆分共用半区）
-func (s *SimpleKnowledgeBase) finishRetrieve(ctx context.Context, query string, res []common.RetrievalResult) []common.RetrievalResult {
-	res = applyRerankStage(ctx, s.config.Rerank, query, res)
-	return applyParentStage(ctx, s.parentProvider, res)
-}
-
-// RerankEndpoint rerank 端点访问器（31.5z——上层扩展编排统一 rerank 用）。
-func (s *SimpleKnowledgeBase) RerankEndpoint() *common.RerankEndpoint {
-	return s.config.Rerank
-}
-
-// ParentProvider 父块回捞提供者访问器（31.5z——上层统一编排用）。
-func (s *SimpleKnowledgeBase) ParentProvider() ParentContentProvider {
-	return s.parentProvider
 }
 
 // RetrieveKeywordOnly 仅关键词检索（31.5z 对齐 WeKnora query_expansion——

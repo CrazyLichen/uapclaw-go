@@ -1,7 +1,8 @@
-package kbadmin
+package knowledgebase
 
 // query_expansion.go 查询扩展兜底（31.5z 对齐 WeKnora
-// chat_pipeline/query_expansion.go 一比一）：首轮召回不足时生成查询变体
+// chat_pipeline/query_expansion.go 一比一；31.5w 从 kbadmin 迁入检索编排层
+// ——编排下沉后 SimpleKB/GraphKB 共用）。首轮召回不足时生成查询变体
 // （本地无 LLM——停用词剔除/引号短语/分隔符切分/疑问词剔除，≤5 个），
 // 变体仅走关键词路检索（向量腿关闭——变体嵌入与原 query 几乎相同无增益），
 // 阈值放宽 ×0.8，结果并入主检索统一去重。

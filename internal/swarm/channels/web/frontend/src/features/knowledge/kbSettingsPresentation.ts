@@ -3,8 +3,12 @@
 import type { WizardChunkerConfig } from './knowledgePresentation';
 
 // DEFAULT_CHUNKER 与 CreateKBWizard 默认值一致（auto/512/80；对齐 WeKnora chunking 包默认，
-// type=auto 文档画像自适应，后端 WeknoraStrategy 合法集 auto/heading/heuristic/recursive/legacy）
-export const DEFAULT_CHUNKER: WizardChunkerConfig = { type: 'auto', chunk_size: 512, chunk_overlap: 80 };
+// type=auto 文档画像自适应，后端 WeknoraStrategy 合法集 auto/heading/heuristic/recursive/legacy；
+// 31.5w：父子分块默认关、父块 4096 对齐 WeKnora default）
+export const DEFAULT_CHUNKER: WizardChunkerConfig = {
+  type: 'auto', chunk_size: 512, chunk_overlap: 80,
+  enable_parent_child: false, parent_chunk_size: 4096,
+};
 
 // extractChunker 从 config_json 提取分块参数（坏 JSON/缺段/字段不合法回退默认值）
 export function extractChunker(configJson: string): WizardChunkerConfig {
@@ -15,6 +19,9 @@ export function extractChunker(configJson: string): WizardChunkerConfig {
       type: typeof ch.type === 'string' && ch.type ? ch.type : DEFAULT_CHUNKER.type,
       chunk_size: Number.isFinite(ch.chunk_size) && (ch.chunk_size ?? 0) > 0 ? ch.chunk_size! : DEFAULT_CHUNKER.chunk_size,
       chunk_overlap: Number.isFinite(ch.chunk_overlap) && (ch.chunk_overlap ?? 0) >= 0 ? ch.chunk_overlap! : DEFAULT_CHUNKER.chunk_overlap,
+      enable_parent_child: ch.enable_parent_child === true,
+      parent_chunk_size: Number.isFinite(ch.parent_chunk_size) && (ch.parent_chunk_size ?? 0) > 0
+        ? ch.parent_chunk_size! : DEFAULT_CHUNKER.parent_chunk_size,
     };
   } catch {
     return { ...DEFAULT_CHUNKER };
@@ -44,14 +51,21 @@ export function validateBasic(p: { name: string; folder_path: string }): string 
   return '';
 }
 
-// validateChunker 分块参数校验（尺寸正整数；overlap 非负且小于尺寸）
+// validateChunker 分块参数校验（尺寸正整数；overlap 非负且小于尺寸；
+// 31.5w：父子开启时 parent_chunk_size 正整数且 ≥ chunk_size）
 export function validateChunker(c: WizardChunkerConfig): string {
   if (!Number.isInteger(c.chunk_size) || c.chunk_size <= 0) return 'SIZE_INVALID';
   if (!Number.isInteger(c.chunk_overlap) || c.chunk_overlap < 0 || c.chunk_overlap >= c.chunk_size) return 'OVERLAP_INVALID';
+  if (c.enable_parent_child) {
+    if (!Number.isInteger(c.parent_chunk_size) || (c.parent_chunk_size ?? 0) <= 0) return 'PARENT_SIZE_INVALID';
+    if ((c.parent_chunk_size ?? 0) < c.chunk_size) return 'PARENT_SIZE_INVALID';
+  }
   return '';
 }
 
-// needsReparseHint 判断分块参数是否变更（变更需全库重解析确认提示，spec §3.1）
+// needsReparseHint 判断分块参数是否变更（变更需全库重解析确认提示，spec §3.1；
+// 31.5w：父子三字段变更同样触发）
 export function needsReparseHint(a: WizardChunkerConfig, b: WizardChunkerConfig): boolean {
-  return a.type !== b.type || a.chunk_size !== b.chunk_size || a.chunk_overlap !== b.chunk_overlap;
+  return a.type !== b.type || a.chunk_size !== b.chunk_size || a.chunk_overlap !== b.chunk_overlap
+    || a.enable_parent_child !== b.enable_parent_child || a.parent_chunk_size !== b.parent_chunk_size;
 }

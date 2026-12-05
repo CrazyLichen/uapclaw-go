@@ -1,6 +1,6 @@
-package kbadmin
+package knowledgebase
 
-// query_expansion_test.go 查询扩展变体生成单测（31.5z）。
+// query_expansion_test.go 查询扩展变体生成单测（31.5z；31.5w 随编排层迁入）。
 
 import (
 	"strings"
