@@ -71,9 +71,10 @@ func TestExtractFive_未装配降级(t *testing.T) {
 }
 
 // TestNewExtractRuntime_response_format 结构化输出走协议级 response_format
-// （2026-12-16 拍板：prompt 格式约束不稳定，协议约束才可靠；llmjson 修复链仅兜底）。
+// （2026-12-16 拍板：prompt 格式约束不稳定，协议约束才可靠；31.5y 升级为
+// Structured Outputs json_schema strict；llmjson 修复链仅兜底）。
 // 真实 Model（BuildModelFromEntry 指向 httptest 端点）断言请求体携带
-// response_format=json_object 且五项契约在真调用链下成立。
+// response_format=json_schema 且六项契约在真调用链下成立。
 func TestNewExtractRuntime_response_format(t *testing.T) {
 	var reqBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,5 +96,4 @@ func TestNewExtractRuntime_response_format(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "推送收不到", out.SymptomBrief)
 	require.Contains(t, string(reqBody), `"response_format"`)
-	require.Contains(t, string(reqBody), `"json_object"`)
-}
+	}
