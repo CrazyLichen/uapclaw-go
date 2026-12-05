@@ -7,13 +7,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/stream_actor"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	sessionconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/config"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/stream_actor"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/tracer"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
@@ -33,10 +33,10 @@ func (f *settleInnerSession) Tracer() *tracer.Tracer    { return nil }
 func (f *settleInnerSession) StreamWriterManager() *stream.StreamWriterManager {
 	return nil
 }
-func (f *settleInnerSession) SessionID() string                              { return f.id }
-func (f *settleInnerSession) Checkpointer() interfaces.Checkpointer          { return nil }
-func (f *settleInnerSession) ActorManager() *stream_actor.ActorManager       { return nil }
-func (f *settleInnerSession) Close() error                                   { return nil }
+func (f *settleInnerSession) SessionID() string                        { return f.id }
+func (f *settleInnerSession) Checkpointer() interfaces.Checkpointer    { return nil }
+func (f *settleInnerSession) ActorManager() *stream_actor.ActorManager { return nil }
+func (f *settleInnerSession) Close() error                             { return nil }
 
 // newSettleTestSession 真实 NodeSessionFacade（kbsearch newTestSession 同款管线）
 func newSettleTestSession(t *testing.T, nodeID string) *session.NodeSessionFacade {
@@ -103,7 +103,7 @@ func TestSettleNode_Execute_HitCountPath(t *testing.T) {
 	existingEdge := edgeTriple("推送收不到", "归类", "证书过期")
 	existingEdge.Metadata = map[string]any{"case_doc_id": "case_001", "hit_count": 3}
 	n := NewSettleNodeComponent(&Deps{KB: kb,
-		Lookup: stubLookup(map[string][]common.Triple{"case_001": {existingEdge}}),
+		Lookup:          stubLookup(map[string][]common.Triple{"case_001": {existingEdge}}),
 		SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor()})
 	out, err := n.Execute(context.Background(),
 		map[string]any{"diagnosis_state": stubState(diagstate.ScopeHistory, []string{"case_001"})},

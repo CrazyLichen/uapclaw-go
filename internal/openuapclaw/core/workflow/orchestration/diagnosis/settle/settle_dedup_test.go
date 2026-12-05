@@ -59,7 +59,7 @@ func TestDedupEdges_全等命中加一(t *testing.T) {
 	lookup := lookupStub(existing)
 	res, err := DedupEdges(context.Background(), []common.Triple{
 		edge("推送收不到", "归类", "证书过期"), // 命中
-		edge("证书过期", "方案", "更换证书"),   // 新边
+		edge("证书过期", "方案", "更换证书"),  // 新边
 	}, lookup)
 	require.NoError(t, err)
 	require.Len(t, res.ToBump, 1)

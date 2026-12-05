@@ -153,13 +153,17 @@ func TestConfirmNode_恢复LLM兜底(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ActionOutBack, outs["action"])
 	assert.Equal(t, "business", outs["back_source"])
-	assert.Equal(t, "还是不行，高频报错", outs["feedback"])
 	st := outs["diagnosis_state"].(*diagstate.DiagnosisState)
-	assert.Equal(t, "还是不行，高频报错", outs["feedback"])
-	// 31.8 决议 14：判定迁私有态；补充文本并入共享 Extras（kbsearch 退回重入消费）
+	// 31.8 决议 14：判定迁私有态；补充文本并入共享 Extras（kbsearch 退回重入
+	// / agent 增量 query 消费）——不新增 outputs 字段（feedback 已删，31.6）
 	cst := readConfirmStateForTest(t, resume)
 	assert.Equal(t, diagstate.ConfirmUnresolvedSupplement, cst.Answer)
 	assert.Contains(t, st.Features.Extras, "还是不行，高频报错")
+	// 用户原话入 History（user/confirm——agent 增量 query 载体）
+	last := st.History[len(st.History)-1]
+	assert.Equal(t, "user", last.Role)
+	assert.Equal(t, "confirm", last.Stage)
+	assert.Equal(t, "还是不行，高频报错", last.Text)
 }
 
 // readConfirmStateForTest 读 confirm 私有 comp state（先 CommitCmp，同 kbsearch 助手）

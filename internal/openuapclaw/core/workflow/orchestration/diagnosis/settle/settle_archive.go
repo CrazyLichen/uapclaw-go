@@ -2,7 +2,6 @@ package settle
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -102,7 +101,10 @@ func bumpCitationEdges(ctx context.Context, d *Deps, st *diagstate.DiagnosisStat
 			copy := cloneTriple(tr)
 			annotateEdge(&copy, docID)
 			copy.Metadata["hit_count"] = 1 // 新副本按单次命中计数；聚合求和=原值+1
-			if err := appendEdgeChunk(ctx, d.KB, copy); err != nil {
+			// 31.5x 对齐（S1/S2 回归修复）：边副本落库走 AddTripleIndex——
+			// appendEdgeChunk/AddDocuments 在 31.5x 退役 chunker 注入后必然
+			// 报 "chunker is required"（bump=0，与 archiveNewCase.ToBump 同款形态）
+			if err := d.KB.AddTripleIndex(ctx, []common.Triple{copy}); err != nil {
 				logger.Warn(logComponentSettle).Err(err).
 					Str("case_doc_id", docID).
 					Msg("settle bump copy failed, skip")
@@ -267,28 +269,6 @@ func degradeExtractOut(st *diagstate.DiagnosisState) *ExtractOut {
 		out.Triples = append(out.Triples, edgeTriple(st.Conclusion.RootCause, "影响", st.Features.Component))
 	}
 	return out
-}
-
-// appendEdgeChunk 命中路径 bump 副本的 chunk 形态写入（与新增路径①同构）
-func appendEdgeChunk(ctx context.Context, kb *knowledgebase.GraphKnowledgeBase,
-	tr common.Triple) error {
-	tj, _ := json.Marshal([]string{tr.Subject, tr.Predicate, tr.Object})
-	docID, _ := tr.Metadata["doc_id"].(string)
-	_, err := kb.AddDocuments(ctx, []reranker.Document{{
-		ID:   uuid.NewString(),
-		Text: tr.Subject + " " + tr.Predicate + " " + tr.Object,
-		Metadata: map[string]any{
-			"doc_id":      docID,
-			"chunk_id":    uuid.NewString(),
-			"triple":      string(tj),
-			"subject":     tr.Subject,
-			"predicate":   tr.Predicate,
-			"object":      tr.Object,
-			"case_doc_id": tr.Metadata["case_doc_id"],
-			"hit_count":   tr.Metadata["hit_count"],
-		},
-	}})
-	return err
 }
 
 // edgeTriple 边快捷构造（Metadata 非 nil 契约）

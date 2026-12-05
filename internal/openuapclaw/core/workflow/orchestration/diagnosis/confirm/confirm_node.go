@@ -145,10 +145,11 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	if kind == diagstate.ConfirmAnswered {
 		return map[string]any{"action": ActionOutSettle, "diagnosis_state": st}, nil
 	}
+	// 用户原话已入 History（user/confirm）+ Extras（31.8 决议载体）——
+	// 下游（kbsearch 重入归并 / agent 增量 query）从状态链取，不新增字段
 	return map[string]any{
 		"action":          ActionOutBack,
 		"back_source":     string(src),
-		"feedback":        userInput, // 未解决补充文本 → kbsearch 重入归并
 		"diagnosis_state": st,
 	}, nil
 }

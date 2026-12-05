@@ -175,7 +175,7 @@ func TestArchive_AgentPath_NewCase(t *testing.T) {
 		archivedDoc = &doc
 		return nil
 	}, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
-		Extract: stubExtractRT(),
+		Extract:  stubExtractRT(),
 		EvolveFn: func(ctx context.Context, st *diagstate.DiagnosisState) { evolved = true },
 		Now:      func() time.Time { return time.Unix(1700000000, 0) }}
 	st := stubState(diagstate.ScopeAgent, nil)

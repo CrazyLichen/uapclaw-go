@@ -114,16 +114,16 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 			Msg("diagnosis agent context seed failed")
 		return n.failOutput(st, sess, fmt.Errorf("context seed: %w", err))
 	}
-	// 轮输入（用户拍板：agent 对象每轮重建、历史从 state.History 播种恢复；
-	// 用户反馈增量继续以 query 承载——confirm 未解决退回时 AgentInputs 透传
-	// feedback，裸文本直发=用户原话，不包诊断指引 JSON）
+	// 轮输入（用户拍板：agent 对象每轮重建、历史从 state.History 播种恢复）；
+	// 用户反馈增量=History 末尾 user/confirm 事件（confirm 已把用户原话写入
+	// History+Extras——决议载体，不新增字段），裸文本直发=用户原话
 	var inputsMap map[string]any
-	if feedback, _ := inputs["feedback"].(string); feedback != "" {
-		inputsMap = map[string]any{"query": feedback}
+	if ev, ok := lastUserEvent(st); ok {
+		inputsMap = map[string]any{"query": ev.Text}
 		logger.Info(logComponentAgent).
 			Str("component", ComponentMarker).
-			Int("feedback_len", len(feedback)).
-			Msg("diagnosis agent resumed with user feedback")
+			Int("feedback_len", len(ev.Text)).
+			Msg("diagnosis agent resumed with user supplement")
 	} else {
 		inputsMap = n.deps.BuildInputs(ctx, st)
 	}
@@ -306,6 +306,17 @@ func (n *AgentNode) loadState(inputs map[string]any,
 // saveState 写 comp state（Serialize 纯数据 map——挂起恢复 JSON 往返纪律）。
 func (n *AgentNode) saveState(sess *session.NodeSessionFacade, st *diagstate.DiagnosisState) {
 	sess.UpdateState(map[string]any{diagstate.StateKey(): st.Serialize()})
+}
+
+// lastUserEvent 取 History 末尾最近一条 user 事件（confirm 未解决退回的补充
+// 原话——增量 query 载体；无 user 事件（首轮）返回 false 走 BuildInputs）。
+func lastUserEvent(st *diagstate.DiagnosisState) (diagstate.HistoryEvent, bool) {
+	for i := len(st.History) - 1; i >= 0; i-- {
+		if st.History[i].Role == "user" {
+			return st.History[i], true
+		}
+	}
+	return diagstate.HistoryEvent{}, false
 }
 
 // agentSessionID 稳定会话键（problem_id 优先；缺省回退默认——同图同会话）。
