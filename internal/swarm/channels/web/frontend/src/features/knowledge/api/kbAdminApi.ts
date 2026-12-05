@@ -154,10 +154,10 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       const res = await client.request<{ tasks: KBTaskItem[] }>('kb.task.progress', p);
       return res.tasks ?? [];
     },
-    // searchTest kb.search.test → 命中数组（相似度 + 召回来源徽标字段）
-    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean; rerank?: { base_url: string; model: string; api_key: string } }): Promise<KBSearchHit[]> {
-      const res = await client.request<{ hits: KBSearchHit[] }>('kb.search.test', p);
-      return res.hits ?? [];
+    // searchTest kb.search.test → 检索命中 + 可选 LLM 答案（with_answer，同步一次返回）
+    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean; rerank?: { base_url: string; model: string; api_key: string }; rerank_enabled?: boolean; with_answer?: boolean }): Promise<KBSearchTestResult> {
+      const res = await client.request<KBSearchTestResult>('kb.search.test', p);
+      return { hits: res.hits ?? [], answer: res.answer, answer_refs: res.answer_refs };
     },
     // listChunks kb.chunk.list → 分页分块（含 locators_json 正文定位）
     async listChunks(p: { kb_id: string; doc_id: string; offset: number; limit: number }): Promise<{ chunks: KBChunkItem[]; total: number }> {
@@ -362,9 +362,25 @@ export interface KBSearchHit {
   vector_score?: number;
   // 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
   sparse_score?: number;
+  // 图检索截断原因（31.5v；graph 路径命中带出）
+  graph_truncations?: string[];
   kb_ids?: string[];
   metadata?: Record<string, unknown>;
   enabled?: boolean;
+}
+
+// KBSearchAnswerRef kb.search.test 答案引用条目（对齐 SearchAnswerRef）
+export interface KBSearchAnswerRef {
+  ref: number;
+  chunk_id: string;
+  doc_id: string;
+}
+
+// KBSearchTestResult kb.search.test 响应（对齐 SearchTestResult；answer/answer_refs 仅 with_answer 时存在）
+export interface KBSearchTestResult {
+  hits: KBSearchHit[];
+  answer?: string;
+  answer_refs?: KBSearchAnswerRef[];
 }
 
 // kbAdminApi 页面默认单例

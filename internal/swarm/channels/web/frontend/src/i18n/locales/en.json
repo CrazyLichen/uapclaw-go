@@ -5965,6 +5965,13 @@
     "uploadImageHint": "Embedded images are auto-described by whitelisted vision models (gpt-4o / qwen-vl family); descriptions are inlined at their position with <image_caption> tags and participate in retrieval.",
     "uploadPreviewBinary": "Binary formats do not support text preview chunking; inspect chunks after parsing",
     "hitExpand": "Expand",
-    "hitCollapse": "Collapse"
+    "hitCollapse": "Collapse",
+    "searchMatches": "\"{{query}}\" matched {{count}} chunk(s)",
+    "searchAnswerTitle": "Answer",
+    "searchWithAnswer": "Generate answer",
+    "searchNoHitsHint": "This may be no match, OR the knowledge base is not fully indexed yet — check the document parse status and retry.",
+    "triStateDefault": "Follow default",
+    "triStateOn": "On",
+    "triStateOff": "Off"
   }
 }
