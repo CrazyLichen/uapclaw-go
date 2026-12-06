@@ -39,6 +39,7 @@ func TestInit_默认实例首次初始化(t *testing.T) {
 	ws := filepath.Join(tmpDir, "workspace")
 	assertFileExists(t, filepath.Join(ws, "config", "config.yaml"))
 	assertFileExists(t, filepath.Join(ws, "config", ".env"))
+	assertFileExists(t, filepath.Join(ws, "config", "diagnosis_workflow.yaml"))
 	assertDirExists(t, filepath.Join(ws, "agent", ".checkpoint"))
 	assertDirExists(t, filepath.Join(ws, "agent", ".logs"))
 	assertDirExists(t, filepath.Join(ws, "agent", "sessions"))
@@ -940,6 +941,9 @@ func setupTestResources(t *testing.T, resDir string) {
 
 	// config.yaml 文件生成
 	_ = os.WriteFile(filepath.Join(resDir, "config.yaml"), []byte("server:\n  host: localhost\n"), 0o644)
+
+	// diagnosis_workflow.yaml 模板生成（诊断工作流配置种子）
+	_ = os.WriteFile(filepath.Join(resDir, "diagnosis_workflow.yaml"), []byte("guidance_rounds_limit: 3\n"), 0o644)
 
 	// .env.template 文件生成
 	_ = os.WriteFile(filepath.Join(resDir, ".env.template"), []byte("API_KEY=sk-test\n"), 0o644)

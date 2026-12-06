@@ -195,11 +195,12 @@ func Init(opt InitOption) (*InitResult, error) {
 //  1. 确保根目录存在
 //  2. 复制 config.yaml → <workspace>/config/config.yaml
 //  3. 复制 .env.template → <workspace>/config/.env
-//  4. 创建 agent/.checkpoint + agent/.logs 目录
-//  5. 复制 agent/workspace/ 模板
-//  6. 复制多语言文件
-//  7. 创建 agent/sessions 目录
-//  8. 设置 preferred_language 到 config
+//  4. 复制 diagnosis_workflow.yaml → <workspace>/config/diagnosis_workflow.yaml
+//  5. 创建 agent/.checkpoint + agent/.logs 目录
+//  6. 复制 agent/workspace/ 模板
+//  7. 复制多语言文件
+//  8. 创建 agent/sessions 目录
+//  9. 设置 preferred_language 到 config
 func Prepare(opt InitOption) (*CopyDiffResult, error) {
 	workspaceDir := opt.WorkspaceDir
 	if workspaceDir == "" {
@@ -234,6 +235,16 @@ func Prepare(opt InitOption) (*CopyDiffResult, error) {
 	if opt.Overwrite || !fileExists(configDest) {
 		if err := copyFileWithDiff(configSrc, configDest, &cumulativeDiff); err != nil {
 			return nil, fmt.Errorf("复制 config.yaml 失败: %w", err)
+		}
+	}
+
+	// 复制 diagnosis_workflow.yaml（诊断工作流配置；缺文件跳过不阻塞——
+	// 诊断运行时对缺省已有默认值回退，模板仅为冷启动提供组件清单底稿）
+	diagWfSrc := filepath.Join(resDir, "diagnosis_workflow.yaml")
+	diagWfDest := filepath.Join(configDestDir, "diagnosis_workflow.yaml")
+	if fileExists(diagWfSrc) && (opt.Overwrite || !fileExists(diagWfDest)) {
+		if err := copyFileWithDiff(diagWfSrc, diagWfDest, &cumulativeDiff); err != nil {
+			return nil, fmt.Errorf("复制 diagnosis_workflow.yaml 失败: %w", err)
 		}
 	}
 
