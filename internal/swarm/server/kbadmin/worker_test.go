@@ -459,6 +459,45 @@ func TestRunOne_取消不进enhance(t *testing.T) {
 	}
 }
 
+// TestRunOne_失败回收中间产物 31.5v 修复②：主链失败（embedding 端点不可用，
+// chunkStep 已成功写台账）→ 任务 failed 且 chunk 台账行被回滚清空——失败路径
+// 与取消路径同回收半写入残留（doc 行保留 failed 态供列表展示）
+func TestRunOne_失败回收中间产物(t *testing.T) {
+	store, factory, _ := newTestWorkerEnv(t)
+	_ = store.KB().Create(&KBInfo{ID: "kb-1", Type: "document",
+		ConfigJSON: `{"embedding":{"provider":"openai","model_name":"m","base_url":"http://127.0.0.1:1","api_key":"k"}}`,
+		CreatedAt:  1, UpdatedAt: 1})
+	if err := factory.CreateCollection(context.Background(), "kb-1", ""); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "a.txt")
+	// 文本足够长触发切分出多块——chunkStep 先写台账，随后 embedStep 失败
+	_ = os.WriteFile(fp, []byte(strings.Repeat("第一段解析测试内容，足够长以触发切分行为。\n\n", 30)), 0o644)
+	svc := NewDocService(store, nil)
+	w := NewParseWorker(store, factory, 2)
+	w.SetSink(NewProgressSink(store))
+	svc.SetEnqueue(w.Enqueue)
+	task, doc, err := svc.SubmitParseTask("kb-1", "a.txt", fp, 10, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Start()
+	t.Cleanup(w.Stop)
+	waitTaskStatus(t, store, task.ID, "failed", 15*time.Second)
+	metas, merr := store.Chunk().ListByDoc(doc.ID)
+	if merr != nil {
+		t.Fatal(merr)
+	}
+	if len(metas) != 0 {
+		t.Fatalf("失败路径应回滚 chunk 台账行，残留 %d 条", len(metas))
+	}
+	gotDoc, _ := store.Doc().Get(doc.ID)
+	if gotDoc.ParseStatus != "failed" || gotDoc.ErrorMsg == "" {
+		t.Fatalf("doc 行应保留 failed 态与错误信息: %s/%s", gotDoc.ParseStatus, gotDoc.ErrorMsg)
+	}
+}
+
 // TestWorker_Reparse关闭开关清理问句向量 30.4 stale 清理（spec §7，WK #3867 规避）
 func TestWorker_Reparse关闭开关清理问句向量(t *testing.T) {
 	store, factory, embedURL := newTestWorkerEnv(t)
