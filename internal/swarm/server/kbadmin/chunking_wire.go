@@ -9,6 +9,7 @@ package kbadmin
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -114,10 +115,23 @@ func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([
 		logChunkerDiagnostics(doc, diag, splitterCfg)
 		lastDiag = diag
 		nSubs := len(subs)
+		// 31.5v 修复①：切分器自带源区间直取——Chunk.Start/End 是切分输入文本
+		// （= docText）的 rune 偏移，各 tier 与内容同源维护；全文 rune→字节偏移
+		// 表一次构建，逐块 O(1) 换算，替代原先逐块的全文子串回找（重复文本/
+		// 游标推进的错位风险一并消除）。校验不过（合成/改写内容）回落 ChunkRange。
+		runes := []rune(docText)
+		byteOffsets := make([]int, len(runes)+1)
+		for i, r := range runes {
+			byteOffsets[i+1] = byteOffsets[i] + utf8.RuneLen(r)
+		}
 		for i, c := range subs {
 			cursor := 0
 			var locs []sourceloc.SourceLocator
-			if start, end, ok := ChunkRange(docText, c.Content, &cursor); ok {
+			start, end, ok := splitterByteRange(byteOffsets, runes, c)
+			if !ok {
+				start, end, ok = ChunkRange(docText, c.Content, &cursor)
+			}
+			if ok {
 				locs = MapChunkLocators(docText, start, end, sm)
 				if sm != nil && sm.CharRange {
 					locs = append(locs, MapCharRangeLocator(start, end, c.Content))
@@ -280,6 +294,21 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// splitterByteRange 切分器自带源区间直取（31.5v 修复①）：Chunk.Start/End 为
+// 切分输入文本的 rune 偏移。校验 runes[start:end] == Content 通过后按预构建的
+// rune→字节偏移表换算字节区间返回（MapChunkLocators/MapCharRangeLocator 消费
+// 字节偏移）；合成内容（表格头注入/预算裁剪改写）校验不过返回 false，由调用方
+// 回落 ChunkRange 子串定位。
+func splitterByteRange(byteOffsets []int, runes []rune, c chunking.Chunk) (int, int, bool) {
+	if c.Start < 0 || c.End <= c.Start || c.End > len(runes) {
+		return 0, 0, false
+	}
+	if string(runes[c.Start:c.End]) != c.Content {
+		return 0, 0, false
+	}
+	return byteOffsets[c.Start], byteOffsets[c.End], true
+}
 
 // newWeknoraChunk 构造 TextChunk（ID 新生成；locator 由调用方可选提供）。
 func newWeknoraChunk(text string, doc reranker.Document, chunkIndex, totalChunks int, locators ...sourceloc.SourceLocator) common.TextChunk {

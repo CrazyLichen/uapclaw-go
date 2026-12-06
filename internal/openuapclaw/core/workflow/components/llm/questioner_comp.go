@@ -1168,18 +1168,21 @@ func (h *questionerDirectReplyHandler) invokeLLMAndParseResult(ctx context.Conte
 	return nil
 }
 
-// getLatestHumanFeedback 反馈重放（Python :713-716 一比一：循环 response_num+1 次
-// interact——恢复后重放已收集反馈、最后一轮取新反馈；尾 increment。InteractWithResult
-// 首次无待用输入时 PanicGraphInterrupt 向上传播 ≙ Python raise GraphInterrupt）
+// getLatestHumanFeedback 取最新用户反馈（Python :713-716 循环 response_num+1 次
+// interact 的重放语义在 Go 引擎下不成立——Go 引擎恢复投递的交互队列只携带本轮
+// 新应答一条，旧反馈已由 comp state 与对话上下文承载；循环会在第二次迭代因
+// 队列无待用输入 PanicGraphInterrupt 二次挂起，ResponseNum 永不递增、超限分支
+// 不可达（TestQuestioner_超限报错 集成实证 2026-12-06）。Go 侧单次消费本轮新
+// 应答后尾 increment，语义等价。
+// [已知偏差登记] Python replayer 重放历史 vs Go 引擎单条投递——回收条件：上游
+// 修改交互重放契约时跟随。
 func (h *questionerDirectReplyHandler) getLatestHumanFeedback(ctx context.Context,
 	sess *session.NodeSessionFacade) error {
-	for i := 0; i < h.state.ResponseNum+1; i++ {
-		res, err := sess.InteractWithResult(ctx, h.state.Question) // keep the last question
-		if err != nil {
-			return err
-		}
-		h.query = res
+	res, err := sess.InteractWithResult(ctx, h.state.Question) // keep the last question
+	if err != nil {
+		return err
 	}
+	h.query = res
 	h.incrementStateOfResponseNum()
 	return nil
 }

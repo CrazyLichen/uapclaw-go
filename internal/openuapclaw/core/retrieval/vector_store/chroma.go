@@ -1038,11 +1038,15 @@ func (s *ChromaVectorStore) getCollection(ctx context.Context) (chromav2.Collect
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	collection, err := s.client.GetCollection(ctx, s.collectionName)
+	collection, err := s.client.GetOrCreateCollection(context.Background(), s.collectionName,
+		append(
+			buildChromaHNSWCreateOptions(s.distanceMetric, s.constructConfig, s.searchConfig),
+			chromav2.WithEmbeddingFunctionCreate(embeddings.NewConsistentHashEmbeddingFunction()),
+		)...)
 	if err != nil {
 		return nil, exception.BuildError(
 			exception.StatusRetrievalVectorStoreProviderInvalid,
-			exception.WithParam("error_msg", fmt.Sprintf("获取 ChromaDB 集合失败: %s", err)),
+			exception.WithParam("error_msg", fmt.Sprintf("创建/获取 ChromaDB 集合失败: %s", err)),
 			exception.WithCause(err),
 		)
 	}

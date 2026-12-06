@@ -8,6 +8,7 @@ package kbadmin
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -27,9 +28,9 @@ func resolveVisionLLM(override *DocImageCaptionOverride) *llm.Model {
 		return nil
 	}
 	// Python: from jiuwenswarm.common.config import get_default_models
-	entries := config.GetDefaultModels(nil)
+	entries := filterUsableModelEntries(config.GetDefaultModels(nil))
 	if len(entries) == 0 {
-		logger.Warn(logComponent).Msg("no default models configured, image caption disabled")
+		logger.Warn(logComponent).Msg("no usable default models, image caption disabled")
 		return nil
 	}
 
@@ -130,9 +131,14 @@ func assembleModelClient(mcc map[string]any) *llm.Model {
 // 返回 (nil, "") 表示装配失败：enhance 三子项软降级 failed（spec §5）。
 // 第二返回值为命中路径日志锚点：alias / model_name / fallback / none。
 func resolveEnhanceLLM(enhanceModel string) (*llm.Model, string) {
-	entries := config.GetDefaultModels(nil)
+	// 31.5v 修复③：先过滤占位/空条目再选型——出厂模板 models.defaults 常带
+	// ${API_BASE} 类占位符（env 未注入解析为空或沿用 example.com 示例值），
+	// 原逻辑直接选中装配出打占位域名的客户端（HTTP 405 Example Domain 类
+	// 故障）。web UI 配置的真实条目与占位条目同存于 models.defaults，过滤后
+	// pickModelEntry 自然选中真实条目（与主对话模型同源），消除双真相源错位。
+	entries := filterUsableModelEntries(config.GetDefaultModels(nil))
 	if len(entries) == 0 {
-		logger.Warn(logComponent).Msg("no default models configured, kb enhance disabled")
+		logger.Warn(logComponent).Msg("no usable default models (placeholder/empty entries), kb enhance disabled")
 		return nil, "none"
 	}
 	entry := pickModelEntry(entries, enhanceModel)
@@ -162,4 +168,33 @@ func resolveEnhanceLLM(enhanceModel string) (*llm.Model, string) {
 	logger.Info(logComponent).Str("model_name", modelName).Str("match", match).
 		Msg("kb enhance LLM resolved")
 	return m, match
+}
+
+// filterUsableModelEntries 过滤不可用模型条目（31.5v 修复③）：model_client_config
+// 缺失、api_base/model_name 为空或仍含未解析占位符（${VAR}）的条目跳过并记
+// Warn——这类条目装配出的客户端会把请求打到占位域名（example.com 类 405）或
+// 空端点。过滤后剩余真实条目交 pickModelEntry 三级匹配。
+func filterUsableModelEntries(entries []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		mcc, _ := e["model_client_config"].(map[string]any)
+		base, _ := mcc["api_base"].(string)
+		name, _ := mcc["model_name"].(string)
+		if !isUnresolvedModelValue(base) && !isUnresolvedModelValue(name) {
+			out = append(out, e)
+			continue
+		}
+		logger.Warn(logComponent).
+			Str("model_name", name).
+			Str("api_base", base).
+			Msg("skip unusable default model entry (placeholder/empty api_base or model_name)")
+	}
+	return out
+}
+
+// isUnresolvedModelValue 模型配置值是否为空/未解析占位符（${VAR} 形式——
+// env 未注入时 ResolveEnvVars 替换为空串，残留字面量视为未解析）。
+func isUnresolvedModelValue(v string) bool {
+	t := strings.TrimSpace(v)
+	return t == "" || strings.Contains(t, "${")
 }

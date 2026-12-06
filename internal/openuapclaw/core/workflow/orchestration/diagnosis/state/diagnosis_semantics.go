@@ -101,31 +101,6 @@ const (
 
 // ──────────────────────────── 导出函数（31.4 改写触发段） ────────────────────────────
 
-// ShouldRewrite 改写触发判别（CRAG 式结果侧规则，纯函数零副作用，spec 31.4 §4.1；
-// 31.8 修订：闩锁改由 kbsearch comp state 承载，本函数收 latched 入参——31.5b
-// 将随判定树重构精化改写范围为"表象+补充特征"核心段）：
-func ShouldRewrite(st *DiagnosisState, latched bool, dir DiagnosisDirection, limit int, mode RewriteMode) bool {
-	if st == nil || dir == DirectionSingle {
-		return false
-	}
-	if mode == RewriteModeOff {
-		return false
-	}
-	if mode == RewriteModeOn {
-		return true
-	}
-	if latched {
-		return true
-	}
-	hasSupplement := len(st.Features.Extras) > 0
-	switch dir {
-	case DirectionNone:
-		return hasSupplement
-	case DirectionMulti:
-		return hasSupplement && st.GuidanceRounds >= limit-1
-	}
-	return false
-}
-
-// LatchRewrite 已删除（31.8 规则 8：闩锁迁移 kbsearch comp state loop_state.RewriteLatched，
-// 由节点直写；不留兼容壳）
+// LatchRewrite / ShouldRewrite 已删除（2026-12-06 用户拍板 4：改写只保留两个
+// 触发点——kbsearch 节点首轮检索前与 confirm 重入；无命中/多向超限不再改写
+// 重查，ShouldRewrite 与 RewriteLatched 闩锁随之无调用方，规则 8 同改动删除）

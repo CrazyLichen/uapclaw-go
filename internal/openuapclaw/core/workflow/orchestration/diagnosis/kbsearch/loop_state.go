@@ -22,8 +22,6 @@ type kbsearchLoopState struct {
 	// RewrittenCore 改写后核心段（A1 拆字段：改写只触"表象+补充特征"，固定段
 	// 每次从 MachineFindings 现拼；仅改写触发后非空——31.5b 精化改写范围）
 	RewrittenCore string `json:"rewritten_core,omitempty"`
-	// RewriteLatched 改写闩锁（防"改写→单向→再评估→再改写"抖动）
-	RewriteLatched bool `json:"rewrite_latched,omitempty"`
 	// RecallCandidates 本轮召回候选（节点内挂起恢复循环消费，不跨节点）
 	RecallCandidates []diagstate.RootCauseCandidate `json:"recall_candidates,omitempty"`
 	// ProposedByScope 已提出方案的 doc_id 分桶（confirm 退回重入去重记忆）
@@ -112,11 +110,18 @@ func composeQuery(st *diagstate.DiagnosisState, loop *kbsearchLoopState) string 
 		add(diagstate.SectionSymptom + st.Features.Symptom)
 		add(diagstate.SectionExtras + strings.Join(st.Features.Extras, " "))
 	}
-	// 固定段：机器池事实（永不改写）
+	// 固定段：机器池事实（永不改写；空段不拼接——2026-12-06 用户拍板 2：
+	// 值为空时不再产出"错误码："这类空标签段）
 	if st != nil {
-		add(diagstate.SectionErrorCodes + strings.Join(st.MachineFindings.ErrorCodes, " "))
-		add(diagstate.SectionStack + strings.Join(st.MachineFindings.StackSnippets, " "))
-		add(diagstate.SectionUIState + st.MachineFindings.UIState)
+		if len(st.MachineFindings.ErrorCodes) > 0 {
+			add(diagstate.SectionErrorCodes + strings.Join(st.MachineFindings.ErrorCodes, " "))
+		}
+		if len(st.MachineFindings.StackSnippets) > 0 {
+			add(diagstate.SectionStack + strings.Join(st.MachineFindings.StackSnippets, " "))
+		}
+		if strings.TrimSpace(st.MachineFindings.UIState) != "" {
+			add(diagstate.SectionUIState + st.MachineFindings.UIState)
+		}
 	}
 	return strings.Join(parts, "\n")
 }

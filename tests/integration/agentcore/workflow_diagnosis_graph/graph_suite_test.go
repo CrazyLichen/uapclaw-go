@@ -180,7 +180,7 @@ func (s *GraphSuite) newCase(seeds []common.TextChunk) (*workflow.Workflow, *ses
 			BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
 				return map[string]any{"query": ""}
 			},
-		})
+		}, nil) // polishRt nil 降级确定性路径（31.5y 装配缝）
 	s.Require().NoError(err)
 	return w, session.NewSession(session.WithEnvs(map[string]any{})), hkb, bkb
 }
@@ -428,7 +428,7 @@ func (s *GraphSuite) TestI1_漏斗2聚合清单与描述向量预计算_真实�
 			BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
 				return map[string]any{"query": ""}
 			},
-		})
+		}, nil) // polishRt nil 降级确定性路径（31.5y 装配缝）
 	s.Require().NoError(err)
 
 	sess := session.NewSession(session.WithEnvs(map[string]any{}))

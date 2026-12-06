@@ -11,6 +11,10 @@ import (
 // historyScoreThreshold 历史工单库 score 阈值（31.5 拍板 11：默认 0.8，随实施调参）
 const historyScoreThreshold = 0.8
 
+// businessScoreThreshold 业务知识库 score 阈值（2026-12-06 用户拍板 1：向量腿
+// 0.5；rerank 精排阈值闸门 0.3 在 kb 编排层 RerankEndpoint.Threshold 承担）
+const businessScoreThreshold = 0.5
+
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // HitCountProvider 历史库 hit_count 读取（kbadmin 台账回查；实现于节点装配层，
@@ -38,20 +42,20 @@ func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, top
 		TopK:     topK,
 		UseGraph: boolPtr(true), // 系统两库 use_graph=true（拍板 6）
 	}
-	// 历史库阈值双层（31.5 E3e）：①hybrid 模式经 StoreOption 作用于向量腿融合
-	// 前过滤（余弦相似度有绝对语义；rerank 失败降级时它是唯一的相关性过滤）；
-	// ②rerank 成功后按 metadata.rerank_score 编排层过滤（rerank 未校准概率语义）
+	// score 阈值双层（31.5 E3e，2026-12-06 扩展 business）：①hybrid 模式经
+	// StoreOption 作用于向量腿融合前过滤（余弦相似度有绝对语义；rerank 失败
+	// 降级时它是唯一的相关性过滤）；②rerank 成功后按 metadata.rerank_score
+	// 编排层过滤（rerank 未校准概率语义）。history=0.8 / business=0.5。
+	th := businessScoreThreshold
 	if deps.History {
-		th := historyScoreThreshold
-		cfg.ScoreThreshold = &th
+		th = historyScoreThreshold
 	}
+	cfg.ScoreThreshold = &th
 	res, err := deps.KB.Retrieve(ctx, query, cfg)
 	if err != nil {
 		return nil, err
 	}
-	if deps.History {
-		res = filterByScoreThreshold(res, historyScoreThreshold)
-	}
+	res = filterByScoreThreshold(res, th)
 	if deps.History && deps.Hits != nil && len(res) > 0 {
 		docIDs := make([]string, 0, len(res))
 		for _, r := range res {

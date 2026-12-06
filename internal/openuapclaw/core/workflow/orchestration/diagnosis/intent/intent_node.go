@@ -131,10 +131,14 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 }
 
 // cardQuestionText 卡面首个 question 文本（31.6：History 卡事件取文案用；
-// 形态异常返回空串——AppendHistory 空文本不产出）。
+// 形态异常返回空串——AppendHistory 空文本不产出）。plain 降级卡（空清单）无
+// questions，回退 message 字段（buildIntentCard plain 分支同源）。
 func cardQuestionText(card map[string]any) string {
 	qs, _ := card["questions"].([]any)
 	if len(qs) == 0 {
+		if m, ok := card["message"].(string); ok {
+			return m
+		}
 		return ""
 	}
 	qm, _ := qs[0].(map[string]any)
@@ -304,7 +308,17 @@ func ExtractUserAnswer(ans any) []string {
 // 漏斗③ hint 拼进组件项 question 文案。
 // options 契约（interrupt/helpers.go:273-291）：[{label, description}] map 形态，
 // 字符串选项会被 converter 丢弃——D-c 修复（2026-11-30）。
+// 组件清单为空（无静态配置且库内聚合无果）时降级 plain ask_user（tool_name=
+// ask_user + message，converter buildPlainAskUserQuestion 分支）：前端纯自由
+// 输入框——结构化空 options 卡连 Other 也会被 converter 吞掉，点选无从谈起。
 func buildIntentCard(ctx context.Context, st *diagstate.DiagnosisState, comps []diagstate.ComponentConfig, funnel *FunnelRuntime) map[string]any {
+	if strings.TrimSpace(st.Features.Component) == "" && len(comps) == 0 {
+		return map[string]any{
+			"component": "intent",
+			"tool_name": "ask_user",
+			"message":   "请描述出现问题的组件：",
+		}
+	}
 	questions := []map[string]any{}
 	if strings.TrimSpace(st.Features.Component) == "" {
 		question := "请选择出现问题的组件（可选 Other 手动填写）："

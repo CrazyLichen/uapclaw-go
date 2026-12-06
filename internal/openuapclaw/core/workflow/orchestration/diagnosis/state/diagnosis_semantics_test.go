@@ -63,57 +63,8 @@ func TestIsReady(t *testing.T) {
 	}
 }
 
-// TestShouldRewrite 改写触发规则矩阵（spec 31.4 §4.1；31.8 修订：闩锁入参化——
-// 迁 kbsearch comp state；判据=数据量 Extras 非空，rounds 只做总闸不兼职判据）
-func TestShouldRewrite(t *testing.T) {
-	ready := func(extras []string, rounds int) *DiagnosisState {
-		return &DiagnosisState{
-			Features:       DiagnosisFeatures{Symptom: "s", Component: "c", Extras: extras},
-			GuidanceRounds: rounds,
-		}
-	}
-	limit := 2
-
-	// 单向：永不触发
-	if ShouldRewrite(ready(nil, 0), false, DirectionSingle, limit, RewriteModeAuto) {
-		t.Fatal("单向不应改写")
-	}
-	// 无命中 + Extras 空 → skip（纯原始输入无料可融）
-	if ShouldRewrite(ready(nil, 0), false, DirectionNone, limit, RewriteModeAuto) {
-		t.Fatal("无命中+无补充不应改写")
-	}
-	// 无命中 + Extras 非空 → 触发
-	if !ShouldRewrite(ready([]string{"偶发"}, 0), false, DirectionNone, limit, RewriteModeAuto) {
-		t.Fatal("无命中+有补充应改写")
-	}
-	// 无命中 + rounds>0 但 Extras 空 → 仍 skip（数据量判据，非过程量）
-	if ShouldRewrite(ready(nil, 2), false, DirectionNone, limit, RewriteModeAuto) {
-		t.Fatal("rounds>0 但 Extras 空不应改写")
-	}
-	// 多向收敛不动（rounds ≥ 上限-1）→ 触发
-	if !ShouldRewrite(ready([]string{"偶发"}, 1), false, DirectionMulti, limit, RewriteModeAuto) {
-		t.Fatal("收敛不动应改写")
-	}
-	// 多向但 rounds 未到 → 不触发（还在引导环内）
-	if ShouldRewrite(ready([]string{"偶发"}, 0), false, DirectionMulti, limit, RewriteModeAuto) {
-		t.Fatal("引导未到上限不应改写")
-	}
-	// 闩锁已置 → 除单向恒触发
-	if !ShouldRewrite(ready(nil, 0), true, DirectionNone, limit, RewriteModeAuto) {
-		t.Fatal("闩锁置位应恒改写")
-	}
-	// off 全禁 / on 全开（除单向）
-	if ShouldRewrite(ready([]string{"偶发"}, 1), false, DirectionNone, limit, RewriteModeOff) {
-		t.Fatal("off 全禁")
-	}
-	if !ShouldRewrite(ready(nil, 0), false, DirectionNone, limit, RewriteModeOn) {
-		t.Fatal("on 全开")
-	}
-	// nil state 防御
-	if ShouldRewrite(nil, false, DirectionNone, limit, RewriteModeAuto) {
-		t.Fatal("nil state 不应触发")
-	}
-}
+// TestShouldRewrite 已删除（2026-12-06 用户拍板 4：ShouldRewrite 无命中改写
+// 判别随无命中改写路径一并退役，见 diagnosis_semantics.go 删除登记）
 
 // TestLoadWorkflowConfigRewriteMode 配置加载：query_rewrite 键与默认值
 func TestLoadWorkflowConfigRewriteMode(t *testing.T) {

@@ -305,6 +305,23 @@ func TestIntentNode_BuildIntentCard(t *testing.T) {
 	if len(card2["questions"].([]map[string]any)) != 0 {
 		t.Fatal("全就绪不应产卡")
 	}
+	// 组件清单为空（无静态配置且库内聚合无果）→ plain 降级卡：
+	// tool_name=ask_user + message，无 questions——converter 走
+	// buildPlainAskUserQuestion 自由文本分支（空 options 结构化卡连 Other
+	// 也会被 converter 吞掉，前端无输入入口）
+	cardEmpty := buildIntentCard(ctx, st, nil, nil)
+	if _, has := cardEmpty["questions"]; has {
+		t.Fatalf("空清单应降级 plain 卡（无 questions）: %v", cardEmpty)
+	}
+	if cardEmpty["tool_name"] != "ask_user" {
+		t.Fatalf("plain 卡 tool_name=ask_user（converter 判别式）: %v", cardEmpty)
+	}
+	if msg, _ := cardEmpty["message"].(string); msg == "" {
+		t.Fatalf("plain 卡应携带问题文案: %v", cardEmpty)
+	}
+	if cardQuestionText(cardEmpty) == "" {
+		t.Fatal("plain 卡 History 文案应回退 message")
+	}
 }
 
 // TestExtractUserAnswer 双形态：点卡 map（answers dict，含 __free_text__ 与多选）

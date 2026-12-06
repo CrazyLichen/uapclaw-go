@@ -71,3 +71,36 @@ func TestResolveEnhanceLLM_软降级形状(t *testing.T) {
 		t.Fatalf("nil 客户端必须伴随降级锚点")
 	}
 }
+
+// TestFilterUsableModelEntries_占位与空条目跳过 31.5v 修复③：${VAR} 占位、
+// 空值、mcc 缺失的条目过滤；真实条目保留——出厂模板占位条目不再装配成打
+// example.com 类占位域名的客户端
+func TestFilterUsableModelEntries_占位与空条目跳过(t *testing.T) {
+	realEntry := func(name string) map[string]any {
+		return map[string]any{"model_client_config": map[string]any{
+			"model_name": name, "api_base": "https://api.real.example/v1",
+		}}
+	}
+	entries := []map[string]any{
+		{"model_client_config": map[string]any{"model_name": "${MODEL_NAME}", "api_base": "${API_BASE}"}},
+		{"model_client_config": map[string]any{"model_name": "", "api_base": "https://x"}},
+		{"model_client_config": map[string]any{"model_name": "m", "api_base": ""}},
+		{"alias": "no-mcc"},
+		realEntry("real-model"),
+	}
+	got := filterUsableModelEntries(entries)
+	if len(got) != 1 {
+		t.Fatalf("应仅保留真实条目: %d 条", len(got))
+	}
+	mcc := got[0]["model_client_config"].(map[string]any)
+	if mcc["model_name"] != "real-model" {
+		t.Fatalf("真实条目被误滤: %v", mcc)
+	}
+	// 空格填充的占位值同样拦截
+	entries2 := []map[string]any{{"model_client_config": map[string]any{
+		"model_name": "m", "api_base": "  ${API_BASE}  ",
+	}}}
+	if got2 := filterUsableModelEntries(entries2); len(got2) != 0 {
+		t.Fatalf("空白包裹的占位值应过滤")
+	}
+}

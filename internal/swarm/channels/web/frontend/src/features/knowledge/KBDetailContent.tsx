@@ -13,7 +13,7 @@ import {
 import type { FilePreviewTreeNode } from '../../components/ui';
 import { DocContentPanel, canPreviewOf } from './DocContentPanel';
 import { kbAdminApi } from './api/kbAdminApi';
-import type { KBDocItem, KBTaskItem } from './api/kbAdminApi';
+import type { KBDocItem, KBTaskItem, GlobalDefaults } from './api/kbAdminApi';
 import type { KBListItem } from './knowledgePresentation';
 import { DocUploadFlow } from './DocUploadFlow';
 import { DocCreateMenu } from './DocCreateMenu';
@@ -21,26 +21,38 @@ import { SearchTestPanel } from './SearchTestPanel';
 import { activeTasksOf } from './docListPresentation';
 import { revokeDocBlobUrl } from './docDownload';
 
-// KBConfigView config_json 展示视图（缺段回退"未配置"）
+// KBConfigView config_json 展示视图（缺段回退"未配置"；embedding 缺项回显全局默认）
 interface KBConfigView {
   embedModel: string;
   embedUrl: string;
   chunkerType: string;
+  // followGlobal embedding 有回显全局默认的缺项（展示"跟随全局"标记用）
+  followGlobal: boolean;
 }
 
-// parseKBConfig 解析 config_json 为展示行（坏 JSON/缺段逐项回退）
-function parseKBConfig(configJson: string): KBConfigView {
+// parseKBConfig 解析 config_json 为展示行（坏 JSON/缺段逐项回退）。
+// embedding 缺项回显全局默认（31.5a 拍板 9：KB embedding 留空=跟随全局，
+// 装配侧 buildEmbedModel 已回落 config.yaml embed 段——展示层对齐该语义，
+// 空值直显"未配置"曾让用户误判为解析会失败）
+function parseKBConfig(configJson: string, globalDefaults?: GlobalDefaults): KBConfigView {
   const none = '';
   let c: { embedding?: { model?: string; model_name?: string; base_url?: string }; chunker?: { type?: string } } = {};
   try {
     const parsed = JSON.parse(configJson);
     if (parsed && typeof parsed === 'object') c = parsed;
   } catch { /* 坏 JSON → 全部回退"未配置" */ }
+  // 库内留空 → 全局默认回显 + 跟随标记；全局也没有 → 保持空（"未配置"）
+  const embedModelSelf = c.embedding?.model ?? c.embedding?.model_name ?? none;
+  const embedUrlSelf = c.embedding?.base_url ?? none;
+  const followGlobal = !embedModelSelf || !embedUrlSelf;
+  const gModel = globalDefaults?.embed.model ?? '';
+  const gUrl = globalDefaults?.embed.base_url ?? '';
   return {
-    embedModel: c.embedding?.model ?? c.embedding?.model_name ?? none,
-    embedUrl: c.embedding?.base_url ?? none,
+    embedModel: embedModelSelf || gModel,
+    embedUrl: embedUrlSelf || gUrl,
     // 31.5c 反馈①：切分策略中文展示（legacy 口径统一为 text）
     chunkerType: c.chunker?.type ? tStrategy(c.chunker.type) : none,
+    followGlobal: followGlobal && !!(gModel || gUrl),
   };
 }
 
@@ -150,10 +162,17 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
   const [deleteDocError, setDeleteDocError] = useState('');
   // 解析进度：活动任务快照（kb.task 事件流实时刷新；31.5b 反馈——待解析/无进度不可感知）
   const [tasks, setTasks] = useState<KBTaskItem[]>([]);
+  // 全局 embed 默认（详情配置回显：库内留空=跟随全局，31.5a 拍板 9 展示层对齐）
+  const [globalDefaults, setGlobalDefaults] = useState<GlobalDefaults | undefined>(undefined);
 
   const reload = useCallback(async () => {
     setDocsLoading(true);
     try {
+      // 全局默认单独取（失败不拖垮文档列表主链——回显兜底非关键路径）
+      let defaults: GlobalDefaults | undefined;
+      try {
+        defaults = await kbAdminApi.getGlobalDefaults();
+      } catch { /* 全局默认拉取失败 → 空值回退"未配置" */ }
       const [detail, list, progress] = await Promise.all([
         kbAdminApi.getKB(kbId),
         kbAdminApi.listDocs(kbId),
@@ -162,6 +181,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
       setKb(detail);
       setDocs(list);
       setTasks(progress);
+      setGlobalDefaults(defaults);
       setError('');
       // 31.5m-ui：上传任务「查看」跳转定位（加载完成后选中文档）
       if (initialDocId && list.some((d) => d.id === initialDocId)) {
@@ -201,6 +221,14 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
     void tick();
     return () => { stopped = true; if (timer !== undefined) window.clearTimeout(timer); };
   }, [kbId]);
+
+  // 挂载加载（31.5 收编回归修复）：库详情/文档列表初载——收编摘除 kb.task.event
+  // 推送面时把挂载拉取一并丢失，刷新进入页面 kb.doc.list 不再发出，左侧文件树
+  // 恒空（任务轮询独立存活 → "任务在、文档无"假象）。reload 依赖 kbId/initialDocId，
+  // 切库/定位跳转自动重拉。
+  useEffect(() => {
+    void reload();
+  }, [reload]);
 
   // 30.9a：URL 导入 / 手写 Markdown（失败保留错误码供 DocCreateMenu 提示）
   const handleImportUrl = useCallback(async (url: string) => {
@@ -272,7 +300,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
         : msg);
     }
   }, [deleteDocConfirm, selectedDocId, reload]);
-  const cfg = parseKBConfig(kb?.config_json ?? '');
+  const cfg = parseKBConfig(kb?.config_json ?? '', globalDefaults);
 
   return (
     // 对齐技能详情骨架：根 flex 列（不滚动）+ 顶层 detail-back（返回/图标/间距同专家）+ detail-body 自滚动
@@ -314,7 +342,8 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
         {/* 基础配置：embedding/切分/检索参数（对齐专家"基本信息"分区位置） */}
         <DetailSection title={t('knowledge.detailConfigTitle')} testId="kb-detail-config">
           <div className="flex flex-col gap-1.5">
-            <ConfigRow label={t('knowledge.configEmbedding')} value={cfg.embedModel} noneLabel={t('knowledge.configNone')} />
+            {/* 31.5a 拍板 9 展示层对齐：库内 embedding 留空=跟随全局——回显全局默认并带标记 */}
+            <ConfigRow label={t('knowledge.configEmbedding')} value={cfg.embedModel + (cfg.followGlobal ? '（跟随全局）' : '')} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configEmbeddingUrl')} value={cfg.embedUrl} noneLabel={t('knowledge.configNone')} />
             <ConfigRow label={t('knowledge.configChunker')} value={cfg.chunkerType} noneLabel={t('knowledge.configNone')} />
             {/* 31.5c 反馈②：块大小/块重叠不再在库配置展示（默认 512/80，文档级编辑时展示） */}

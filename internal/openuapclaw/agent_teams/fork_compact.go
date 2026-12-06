@@ -56,7 +56,7 @@ const compactionMaxTokens = 4096
 // Python: compact_context (fork_compact.py:36-95)
 func CompactContext(ctx context.Context, deepAgent *harness.DeepAgent, splitAt int, sessionID string, direction string) {
 	// Python: msgs = deep_agent.get_current_context(session_id=session_id)
-	msgs, err := deepAgent.GetCurrentContext(ctx, sessionID, "default_context_id")
+	msgs, err := deepAgent.GetCurrentContext(ctx, sessionID, "default_context")
 	if err != nil {
 		logger.Warn(logComponent).
 			Err(err).
@@ -141,7 +141,7 @@ func compactInto(ctx context.Context, msgs []llmschema.BaseMessage, readErr erro
 			// Python: session_id or "default_session_id"
 			resolvedSession = "default_session_id"
 		}
-		context := engine.GetContext("default_context_id", resolvedSession)
+		context := engine.GetContext("default_context", resolvedSession)
 		if context != nil {
 			// Python: context.set_messages(compacted)——全量替换（含历史）
 			context.SetMessages(compacted, true)

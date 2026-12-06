@@ -228,6 +228,10 @@ func (w *ParseWorker) runOne(taskID string) {
 			w.syncDocStatus(doc.ID, "cancelled", "")
 			return
 		}
+		// 31.5v 修复②：失败路径同取消路径回收中间产物——半写入的向量 chunks/
+		// triple 残留会让预览与检索出现幽灵数据；doc 行保留 parse_status=failed
+		// + error_msg 供列表展示失败原因与重试（rollbackDoc 只清 chunks 层）
+		w.rollbackDoc(job, ctx)
 		w.finishTask(task, "failed", err.Error())
 		w.syncDocStatus(doc.ID, "failed", err.Error())
 		return
@@ -298,14 +302,22 @@ func (w *ParseWorker) syncDocStatus(docID, status, errMsg string) {
 	_ = w.store.Doc().Update(doc)
 }
 
-// rollbackDoc 取消回滚：向量库按 docID 删本任务 chunks → 台账 chunk 行删除
-// （固定顺序：向量库先行，spec §3；向量库删除失败仅记日志不阻断——终态仍落 cancelled）
+// rollbackDoc 取消/失败回滚：向量库按 docID 删本任务 chunks（graph 库连带
+// triple 索引）→ 台账 chunk 行删除（固定顺序：向量库先行，spec §3；向量库
+// 删除失败仅记日志不阻断——终态仍落 cancelled/failed）
 func (w *ParseWorker) rollbackDoc(job *ParseJob, ctx context.Context) {
 	idx, err := w.factory.CreateIndexer(ctx, job.KBID)
 	if err == nil {
 		if _, derr := idx.DeleteIndex(ctx, job.DocID, "kb_"+job.KBID+"_chunks"); derr != nil {
 			logger.Error(logComponent).Str("doc_id", job.DocID).Err(derr).
 				Msg("rollback vector index failed")
+		}
+		// 31.5v 修复②：graph 库失败/取消时 triple 索引半写入一并回收
+		if job.KBType == "graph" {
+			if _, derr := idx.DeleteIndex(ctx, job.DocID, "kb_"+job.KBID+"_triples"); derr != nil {
+				logger.Error(logComponent).Str("doc_id", job.DocID).Err(derr).
+					Msg("rollback triple index failed")
+			}
 		}
 		// 索引器为工厂缓存单实例，不在此 Close
 	} else {

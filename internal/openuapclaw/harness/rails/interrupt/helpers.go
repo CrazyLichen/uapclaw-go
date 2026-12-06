@@ -271,9 +271,10 @@ func buildMultiQuestions(questionsData []any) []map[string]any {
 		}
 
 		rawOptions, _ := qMap["options"].([]any)
-		var options []map[string]any
+		// 空 options 恒输出 []（非 null）：nil 切片 JSON 序列化为 null，前端判空
+		// 逻辑分叉（2026-12-06 实证 intent 空组件清单时 options:null）。
+		options := []map[string]any{}
 		if len(rawOptions) > 0 {
-			options = make([]map[string]any, 0, len(rawOptions)+1)
 			for _, opt := range rawOptions {
 				optMap, ok := opt.(map[string]any)
 				if !ok {

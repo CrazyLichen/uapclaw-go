@@ -613,6 +613,12 @@ func (g *GraphRetriever) fetchTriples(ctx context.Context, chunks []common.Retri
 			Msg("[graph] Cannot fetch triples: missing client or collection_name")
 		return nil, nil
 	}
+	// ChromaBleveStore（chroma+Bleve 组合存储）解包到 chroma 向量半边——
+	// 组合类型不参与下方具体类型断言分发（default 分支会把 chroma 域整库
+	// 降级为"Unsupported client type"，图谱扩展在 chroma 业务库下成死路）
+	if bs, ok := store.(*vector_store.ChromaBleveStore); ok {
+		store = bs.Inner()
+	}
 
 	// store 具体类型断言分发（Python isinstance(client, MilvusClient)/
 	// _is_chroma_client 的 store 层等价物，spec §3.6）
@@ -694,6 +700,11 @@ func (g *GraphRetriever) fetchChunks(ctx context.Context, triples []common.Retri
 		logger.Warn(logComponent).
 			Msg("[graph] Cannot fetch chunks: missing client or collection_name")
 		return nil, nil
+	}
+	// ChromaBleveStore 解包到 chroma 向量半边（fetchTriples 同款——组合类型
+	// 落入 fetchChunk default 分支会把逐 chunk 回捞整批打空）
+	if bs, ok := store.(*vector_store.ChromaBleveStore); ok {
+		store = bs.Inner()
 	}
 
 	// 逐 chunk_id 并发 fetch（Python gather 全启动 + fetchChunk 内部吞错
