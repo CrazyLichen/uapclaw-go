@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -345,9 +346,11 @@ func rewriteWithHistory(t *testing.T, query, supplement string) string {
 	mc, err := diagstate.NewHistoryModelContext("real_rewrite", "real_rewrite_session", msgs)
 	require.NoError(t, err)
 	model := realLLMModel(t)
+	// 31.6b：诊断模板迁 diagnosis/prompts——经统一 loader 注入文本
 	qr, err := query_rewriter.NewQueryRewriter(realRewriterModelConfig(), mc,
 		query_rewriter.WithModelClientOption(model),
-		query_rewriter.WithRewriteTemplate("diagnosis_completion"))
+		query_rewriter.WithRewriteTemplateText(
+			diagprompts.MustLoad("diagnosis_completion_zh.md")))
 	require.NoError(t, err)
 	out, err := qr.Rewrite(context.Background(), query)
 	require.NoError(t, err)
