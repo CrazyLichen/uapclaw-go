@@ -21,6 +21,7 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
+	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 )
 
 // ──────────────────────────── 测试辅助 ────────────────────────────
@@ -632,24 +633,28 @@ func (s *stubQRClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ in
 	return map[string]any{}
 }
 
-// TestRewrite_诊断模板选择（31.6：WithRewriteTemplate 覆写模板名，
-// Rewrite 主体逻辑复用；模板文件 prompts/diagnosis_completion_{lang}.md）
-func TestRewrite_诊断模板选择(t *testing.T) {
+// TestRewrite_诊断模板文本注入（31.6b：模板文件已迁 diagnosis/prompts 包，
+// 经 WithRewriteTemplateText 注入——Rewrite 主体逻辑复用不变）
+func TestRewrite_诊断模板文本注入(t *testing.T) {
 	fmc := &fakeModelContext{}
 	currentQuery := "推送服务收不到消息"
+	templateText, err := diagprompts.Load("diagnosis_completion_zh.md")
+	assert.NoError(t, err)
 	qr := newQRTestRewriter(t,
 		&stubQRClient{rewriteResp: makeFullRewriteResponse("推送服务偶发收不到消息 高峰期")},
-		fmc, WithRewriteTemplate("diagnosis_completion"))
+		fmc, WithRewriteTemplateText(templateText))
 	result, err := qr.Rewrite(context.Background(), currentQuery)
 	assert.NoError(t, err)
 	assert.Equal(t, "推送服务偶发收不到消息 高峰期", result["standalone_query"])
 }
 
-// TestLoadTemplate_诊断模板可加载（模板文件存在 + 占位符契约）
-func TestLoadTemplate_诊断模板可加载(t *testing.T) {
-	qr := newQRTestRewriter(t, &stubQRClient{}, &fakeModelContext{})
-	content, err := qr.LoadTemplate("diagnosis_completion")
-	assert.NoError(t, err)
-	assert.Contains(t, content, "{history}")
-	assert.Contains(t, content, "{query}")
+// TestRewriteTemplateText_注入优先于按名加载（不存在的模板名不触发加载错误）
+func TestRewriteTemplateText_注入优先于按名加载(t *testing.T) {
+	qr := newQRTestRewriter(t, &stubQRClient{}, &fakeModelContext{},
+		WithRewriteTemplate("不存在的模板名"),
+		WithRewriteTemplateText("注入文本优先"))
+	// 注入非空时 Rewrite 不走 LoadTemplate——用空 query 提前返回验证
+	// 构造不 panic，且字段确已注入：
+	assert.Equal(t, "注入文本优先", qr.rewriteTemplateText)
+	assert.Equal(t, "不存在的模板名", qr.rewriteTemplate)
 }

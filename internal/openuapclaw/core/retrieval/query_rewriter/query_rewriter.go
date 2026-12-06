@@ -38,6 +38,9 @@ type QueryRewriter struct {
 	// rewriteTemplate 改写模板名（默认 "intention_completion"；31.6 诊断域
 	// 注入 "diagnosis_completion"，spec 2026-12-05 §4.4）
 	rewriteTemplate string
+	// rewriteTemplateText 显式注入的改写模板文本（31.6b：诊断域模板已迁
+	// diagnosis/prompts 包——注入文本优先于 LoadTemplate 按名加载）
+	rewriteTemplateText string
 	// llm 内部 LLM 客户端
 	llm *llm.Model
 	// jsonOutputParser 解析兜底器
@@ -88,6 +91,12 @@ func WithPromptLang(lang string) QueryRewriterOption {
 // 31.6 诊断域注入 "diagnosis_completion"——Rewrite 主体逻辑零改动）。
 func WithRewriteTemplate(name string) QueryRewriterOption {
 	return func(q *QueryRewriter) { q.rewriteTemplate = name }
+}
+
+// WithRewriteTemplateText 显式注入改写模板文本（优先于模板名加载）。
+// 31.6b：诊断域模板迁移后经 diagnosis/prompts loader 加载注入。
+func WithRewriteTemplateText(text string) QueryRewriterOption {
+	return func(q *QueryRewriter) { q.rewriteTemplateText = text }
 }
 
 // WithModelClientOption 注入外部 Model（测试通道；传入则跳过内部构造）。
@@ -339,10 +348,14 @@ func (q *QueryRewriter) Rewrite(ctx context.Context, query string) (map[string]a
 			exception.WithParam("error_msg", "query must be a non-empty string"),
 		)
 	}
-	// Python L444: load_template（31.6：模板名可覆写——诊断域 diagnosis_completion）
-	promptTemplate, err := q.LoadTemplate(q.rewriteTemplate)
-	if err != nil {
-		return nil, err
+	// Python L444: load_template（31.6：模板名可覆写；31.6b：显式文本注入优先）
+	promptTemplate := q.rewriteTemplateText
+	if promptTemplate == "" {
+		loaded, err := q.LoadTemplate(q.rewriteTemplate)
+		if err != nil {
+			return nil, err
+		}
+		promptTemplate = loaded
 	}
 
 	// Python L447: 全量历史判断是否触发压缩
