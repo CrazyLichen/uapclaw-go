@@ -11,11 +11,12 @@ import (
 // 24.3 +26：personal_context → 249；领域三十 30.1 +35：kb.* 方法族 → 284；
 // 30.8 -1：kb.task.subscribe 摘除（偏差登记：提交请求自动登记渠道）→ 286；
 // lifecycle +7：session.archive/unarchive/archived.list、project.sessions.archive/delete_archived、
-// cron.sessions.delete、project.lifecycle（web lifecycle 对齐批）→ 293；+1 session.get_metadata → 294；30.10 +1 kb.global.defaults 补登记（曾漏致 gateway unknown method）→ 295；31.5m-ui +3 kb.tag.list/create/delete → 298）
+// cron.sessions.delete、project.lifecycle（web lifecycle 对齐批）→ 293；+1 session.get_metadata → 294；30.10 +1 kb.global.defaults 补登记（曾漏致 gateway unknown method）→ 295；31.5m-ui +3 kb.tag.list/create/delete → 298；
+// 领域十七 B2 +18：rsi.* 十八方法补登记（E2A→AgentRequest 转换曾报「不合法的 ReqMethod 值」）→ 316）
 func TestAllReqMethods(t *testing.T) {
 	methods := AllReqMethods()
-	if len(methods) != 298 {
-		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 298", len(methods))
+	if len(methods) != 316 {
+		t.Fatalf("AllReqMethods() 返回 %d 个方法，want 316", len(methods))
 	}
 
 	// 验证无重复
@@ -61,6 +62,8 @@ func TestParseReqMethod_合法值(t *testing.T) {
 		{"permissions.tools.get", ReqMethodPermissionsToolsGet},
 		{"schedule.create", ReqMethodScheduleCreate},
 		{"harness.packages.scan", ReqMethodHarnessPackagesScan},
+		{"rsi.task.list", ReqMethodRSITaskList},
+		{"rsi.harness.rollback", ReqMethodRSIHarnessRollback},
 	}
 	for _, tt := range tests {
 		got, err := ParseReqMethod(tt.input)
