@@ -52,6 +52,10 @@ vi.mock('../../src/features/knowledge/api/kbAdminApi', async (importOriginal) =>
       taskProgress: vi.fn(async () => [
         { id: 'task-1', kb_id: 'kb-1', doc_id: 'doc-2', status: 'processing', progress: 75, stage_desc: 'embedding' },
       ]),
+      getGlobalDefaults: vi.fn(async () => ({
+        embed: { api_key: 'k', base_url: 'https://global-embed:8000', model: 'global-bge-large' },
+        rerank: { api_key: '', base_url: '', model: '' },
+      })),
     },
   };
 });
@@ -71,6 +75,10 @@ describe('KBDetailContent 挂载加载回归', () => {
     vi.mocked(kbAdminApi.taskProgress).mockResolvedValue([
       { id: 'task-1', kb_id: 'kb-1', doc_id: 'doc-2', status: 'processing', progress: 75, stage_desc: 'embedding' },
     ] as never);
+    vi.mocked(kbAdminApi.getGlobalDefaults).mockResolvedValue({
+      embed: { api_key: 'k', base_url: 'https://global-embed:8000', model: 'global-bge-large' },
+      rerank: { api_key: '', base_url: '', model: '' },
+    });
   });
 
   it('挂载即拉取 kb.doc.list（回归：31.5 收编丢失挂载加载）', async () => {
@@ -94,5 +102,16 @@ describe('KBDetailContent 挂载加载回归', () => {
     await waitFor(() => {
       expect(screen.getAllByText(/⟳/).length).toBeGreaterThan(0);
     });
+  });
+
+  it('embedding 留空回显全局默认（31.5a 拍板 9 展示层对齐——跟随全局标记）', async () => {
+    // 库 config_json 无 embedding 段 → 详情配置回显 kb.global.defaults 值
+    vi.mocked(kbAdminApi.getKB).mockResolvedValue({ id: 'kb-1', name: '诊断库', type: 'document', config_json: '{}' } as never);
+    render(<KBDetailContent kbId="kb-1" onBack={() => undefined} />);
+    await waitFor(() => {
+      expect(screen.getByText(/global-bge-large（跟随全局）/)).toBeInTheDocument();
+      expect(screen.getByText('https://global-embed:8000')).toBeInTheDocument();
+    });
+    expect(vi.mocked(kbAdminApi.getGlobalDefaults)).toHaveBeenCalled();
   });
 });
