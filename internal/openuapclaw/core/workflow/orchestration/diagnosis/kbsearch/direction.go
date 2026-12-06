@@ -18,11 +18,11 @@ const (
 	ActConfirm ScopeAction = "confirm"
 	// ActGuide 多向未超轮数 → 判别式引导挂起（31.4 纯方法）
 	ActGuide ScopeAction = "guide"
-	// ActRewriteOrUpgrade 无命中非末端 → 节点按 31.4 ShouldRewrite 裁决：改写重查或升级 business
+	// ActRewriteOrUpgrade 无命中非末端 → 直接升级 business（2026-12-06 拍板：改写只在首轮与 confirm 重入触发，无命中不再改写重查）
 	ActRewriteOrUpgrade ScopeAction = "rewrite_or_upgrade"
-	// ActRewriteOrAgent 无命中末端（business/agent 前最后一级）→ 改写重查或放行 AgentNode
+	// ActRewriteOrAgent 无命中末端（business/agent 前最后一级）→ 直接放行 AgentNode
 	ActRewriteOrAgent ScopeAction = "rewrite_or_agent"
-	// ActAgent 多向达改写轮（limit-1，节点侧先改写重查一次）或超限 → 放行 AgentNode
+	// ActAgent 多向超限 → 放行 AgentNode
 	ActAgent ScopeAction = "agent"
 )
 
@@ -32,11 +32,10 @@ const (
 // 拍板：判定收纯函数、KBSearch 节点只做"检索+调判定+产出候选"，条件边消费本结果）。
 //
 // 三分支（31.4 G-31-4-5 数据量判据）：
-//   - 无命中 → 非末端 ActRewriteOrUpgrade / 末端 ActRewriteOrAgent（改写裁决
-//     由节点调 31.4 ShouldRewrite：Extras 非空才改写）
+//   - 无命中 → 非末端 ActRewriteOrUpgrade / 末端 ActRewriteOrAgent（节点直接
+//     scope 出口，无命中不再改写重查——2026-12-06 拍板）
 //   - 单向 → ActConfirm（永不触发改写）
-//   - 多向 → rounds < limit-1 ActGuide；rounds ≥ limit-1 ActAgent
-//     （31.4 §4：仍多向且 rounds≥上限-1 → 节点改写再检索一次，仍多向放行 Agent）
+//   - 多向 → rounds < limit-1 ActGuide；rounds ≥ limit-1 ActAgent（仍多向放行 Agent）
 func JudgeDirection(cands []diagstate.RootCauseCandidate, scope diagstate.DiagnosisScope,
 	rounds, limit int) (diagstate.DiagnosisDirection, ScopeAction) {
 	switch {

@@ -86,6 +86,15 @@ func (ci *ChromaBleveIndexer) BuildIndex(
 		}
 	}
 	// ② TextChunk → 字段 map（chroma 与 Bleve 双写经 store.Add 单咽喉）
+	// 切换共享 store 到本索引的 collection（2026-12-06 缺陷修复：单实例共享后
+	// IndexConfig.IndexName 被忽略——chunk/triple 两次 BuildIndex 全写进构造
+	// 时的 collection，检索腿 collectionScoped 切换后 chunk/triple 命名集合
+	// 双双缺失；旧路径能跑通纯粹因为检索侧同样缺切换、错查本集合碰巧有数据）。
+	// IndexName 空 = chunk 级操作重插语义（SetChunkEnabled 无 IndexName），
+	// 保持当前 collection 不切换
+	if config.IndexName != "" {
+		ci.store.SetCollectionName(config.IndexName)
+	}
 	// 向量字段名从 store 配置取（缺陷修复：原硬编码 "vector" 与
 	// NewDefaultChromaVectorField 的 "embedding" 不一致，向量被 addBatch
 	// 静默跳过——30.6a chunk 级操作真链测试首次暴露）

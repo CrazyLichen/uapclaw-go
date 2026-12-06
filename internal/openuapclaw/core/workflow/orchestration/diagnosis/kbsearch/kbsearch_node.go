@@ -45,10 +45,11 @@ type QueryRewriteFunc func(ctx context.Context, st *diagstate.DiagnosisState, qu
 // KBSearchNode 检索节点（31.5 spec §3 双节点形态：HistoryKBSearchNode /
 // BusinessKBSearchNode 共享同一执行体，差异仅 scope 与无命中终点——
 // 主 spec §3.6"单节点参数化"勘误后的业界对齐形态）。
-// 编排序（spec §3.2 八步，规则 9.3 步骤边界可对应）：①检索（RetrievalAndRank）
-// ②候选确定性聚合（三元组链"表象→根因类别"字段聚合）③判方向（JudgeDirection
-// 纯函数）→ 四分支：单向提交（含引用）/ 多向判别式引导挂起 / 无命中改写重查
-// （31.4 ShouldRewrite+闩锁）/ scope 升级或放行 AgentNode。
+// 编排序（spec §3.2 八步，规则 9.3 步骤边界可对应）：⓪首轮/confirm 重入查询
+// 改写（2026-12-06 拍板：改写只此两触发点，WeKnora rewrite_query 固定第一步
+// 对齐）→ ①检索（RetrievalAndRank）②候选确定性聚合（三元组链"表象→根因类别"
+// 字段聚合）③判方向（JudgeDirection 纯函数）→ 分支：单向提交（含引用）/
+// 多向判别式引导挂起 / 无命中直接 scope 升级或放行 AgentNode。
 type KBSearchNode struct {
 	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法）
 	components.WorkflowComponent
@@ -209,22 +210,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			loop.LastCard, loop.LastCardRoot = nil, ""
 		}
 	}
-	rewritten := false // 改写重查每轮判定最多一次（防闩锁+失败降级的无限循环）
 	scope := n.scope()
-	// 首轮改写前移（2026-12-06 用户拍板：所有检索先走查询改写——WeKnora
-	// pipeline rewrite_query 固定第一步对齐）：节点入口先改写一次再检索，
-	// rewritten 信号与无命中改写共用（防同轮重复改写）；失败降级确定性
-	// 查询照跑（31.4 §4.2 纪律）。confirm 重入入口已改写（上方块）则跳过。
-	if !loop.ProposedDigest && !rewritten &&
-		n.cfg.QueryRewrite != diagstate.RewriteModeOff && n.rewrite != nil {
-		rewritten = true
-		if q, qerr := n.rewrite(ctx, st, composeQuery(st, loop)); qerr == nil && q != "" {
-			loop.RewrittenCore = q
-		} else if qerr != nil {
-			logger.Warn(logComponentNode).Err(qerr).
-				Msg("first-round query rewrite failed, fallback to deterministic query")
-		}
-	}
 	// ⓪confirm 重入感知（31.8 决议 14：不再读 inputs["confirm_feedback"] 传参键——
 	// loop.ProposedDigest 非零 = 本节点已提出过结论 = confirm 未解决退回重跑；
 	// 用户补充文本由 confirm 侧并入 Extras（共享特征池），此处无需重复归并）。
@@ -244,6 +230,18 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			Str("scope", string(scope)).
 			Int("extras_count", len(st.Features.Extras)).
 			Msg("kbsearch confirm reentry detected via loop state")
+	} else {
+		// 首轮改写前移（2026-12-06 用户拍板 4：改写只在两个触发点——本轮首次
+		// 检索与 confirm 重入；WeKnora pipeline rewrite_query 固定第一步对齐）。
+		// 失败降级确定性查询照跑（31.4 §4.2 纪律）。
+		if n.cfg.QueryRewrite != diagstate.RewriteModeOff && n.rewrite != nil {
+			if q, qerr := n.rewrite(ctx, st, composeQuery(st, loop)); qerr == nil && q != "" {
+				loop.RewrittenCore = q
+			} else if qerr != nil {
+				logger.Warn(logComponentNode).Err(qerr).
+					Msg("first-round query rewrite failed, fallback to deterministic query")
+			}
+		}
 	}
 	for {
 		// ①检索 + hit 加权（kb 域编排层已含 rerank 精排与阈值粗筛；查询现拼——
@@ -262,7 +260,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		// 特例，graph 扩展由 KB.Retrieve 编排层 beam search 承担）
 		if n.history {
 			handled, out, terr := n.executeTree(ctx, sess, st, loop, res, cands,
-				hitDocs, scope, &rewritten)
+				hitDocs, scope)
 			if terr != nil {
 				return nil, terr
 			}
@@ -271,11 +269,11 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			}
 			continue // 判定树挂起恢复/归并后重检索
 		}
-		dir, act := JudgeDirection(cands, scope, st.GuidanceRounds, n.cfg.GuidanceRoundsLimit)
+		_, act := JudgeDirection(cands, scope, st.GuidanceRounds, n.cfg.GuidanceRoundsLimit)
 		// 业务库特例：普通文档命中（无三元组根因分歧，cands 空）→ 即确认出口
 		// （主 spec §3.3"业务库命中→wait_confirm"；根因两跳验证是历史库语义）
 		if act == ActRewriteOrAgent && len(res) > 0 && len(cands) == 0 {
-			dir, act = diagstate.DirectionSingle, ActConfirm
+			act = ActConfirm
 		}
 		switch act {
 		case ActConfirm:
@@ -318,29 +316,8 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				"citations":       citations,
 			}, nil
 		case ActRewriteOrUpgrade, ActRewriteOrAgent, ActAgent:
-			// 三出口共用改写前援（31.4 §4；31.8：闩锁/改写产物迁 loop state，
-			// ShouldRewrite 闩锁入参化——固定段永不进改写，决议 12）
-			if !rewritten && diagstate.ShouldRewrite(st, loop.RewriteLatched, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
-				// 改写重查一次（闩锁置位 loop state；失败回落确定性结果照跑）
-				loop.RewriteLatched = true
-				if n.rewrite != nil {
-					if q, qerr := n.rewrite(ctx, st, composeQuery(st, loop)); qerr == nil && q != "" {
-						loop.RewrittenCore = q
-					} else if qerr != nil {
-						logger.Warn(logComponentNode).Err(qerr).
-							Msg("query rewrite failed, fallback to deterministic query")
-					}
-				}
-				rewritten = true
-				n.saveState(sess, st, loop)
-				continue
-			}
-			if !diagstate.ShouldRewrite(st, loop.RewriteLatched, dir, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) && dir == diagstate.DirectionNone {
-				logger.Info(logComponentNode).
-					Str("scope", string(scope)).
-					Str("reason", "no_supplement").
-					Msg("rewrite_skipped")
-			}
+			// 无命中/多向超限直接出口（2026-12-06 用户拍板：改写只在首轮与
+			// confirm 重入触发——无命中不再改写重查；scope 升级由 exitAction 承担）
 			return n.exitAction(sess, st, loop, scope)
 		}
 	}
@@ -608,7 +585,7 @@ func (n *KBSearchNode) judgeTree(ctx context.Context, st *diagstate.DiagnosisSta
 func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessionFacade,
 	st *diagstate.DiagnosisState, loop *kbsearchLoopState, res []common.RetrievalResult,
 	cands []diagstate.RootCauseCandidate, hitDocs []string, scope diagstate.DiagnosisScope,
-	rewritten *bool) (bool, map[string]any, error) {
+) (bool, map[string]any, error) {
 	tree := n.judgeTree(ctx, st, loop, res, cands)
 	switch tree.Action {
 	case TreeConfirmRoot:
@@ -712,23 +689,8 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 			out, err := n.exitAction(sess, st, loop, scope)
 			return true, out, err
 		}
-		// 非穷尽（无命中）：history 原改写前援语义保留（决议 4 重查同结果升级
-		// 由闩锁一次+exit 语义承担）
-		if !*rewritten && diagstate.ShouldRewrite(st, loop.RewriteLatched,
-			diagstate.DirectionNone, n.cfg.GuidanceRoundsLimit, n.cfg.QueryRewrite) {
-			loop.RewriteLatched = true
-			if n.rewrite != nil {
-				if q, qerr := n.rewrite(ctx, st, composeQuery(st, loop)); qerr == nil && q != "" {
-					loop.RewrittenCore = q
-				} else if qerr != nil {
-					logger.Warn(logComponentNode).Err(qerr).
-						Msg("query rewrite failed, fallback to deterministic query")
-				}
-			}
-			*rewritten = true
-			n.saveState(sess, st, loop)
-			return false, nil, nil
-		}
+		// 非穷尽（无命中）直接出口（2026-12-06 用户拍板：改写只在首轮与
+		// confirm 重入触发——无命中不再改写重查）
 		out, err := n.exitAction(sess, st, loop, scope)
 		return true, out, err
 	}

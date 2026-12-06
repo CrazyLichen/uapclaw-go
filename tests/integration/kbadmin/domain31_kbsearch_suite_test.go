@@ -170,8 +170,9 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	s.Require().NoError(err3)
 	s.Require().Equal("upgrade_business", out3["action"], "无新结果升级 business")
 	// 判定树 Exhausted（已发根因过滤后空集）直出升级，不经改写路径
-	// （RewriteLatched 仅在 ShouldRewrite 改写重查分支置位）
-	s.Require().False(readKBSearchITLoop(s.T(), sess).RewriteLatched, "Exhausted 直出不改写不置闩锁")
+	// （2026-12-06 拍板：改写只在首轮+confirm 重入触发；rewrite 未注入 →
+	// RewrittenCore 保持空）
+	s.Require().Equal("", readKBSearchITLoop(s.T(), sess).RewrittenCore, "Exhausted 直出不改写")
 	s.Require().Greater(s.rerankHits, before, "每轮重检索都走 rerank 阶段")
 }
 
@@ -229,7 +230,7 @@ func seedKBSearchITResume(t *testing.T, sess *session.NodeSessionFacade, answer 
 // itLoopStateSnapshot 循环态本地镜像（kbsearchLoopState 非导出——测试侧 JSON 镜像）
 type itLoopStateSnapshot struct {
 	RecallCandidates []diagstate.RootCauseCandidate `json:"recall_candidates"`
-	RewriteLatched   bool                           `json:"rewrite_latched"`
+	RewrittenCore    string                         `json:"rewritten_core"`
 	SentRootCauses   []string                       `json:"sent_root_causes"`
 	ProposedDigest   bool                           `json:"proposed_digest"`
 }
