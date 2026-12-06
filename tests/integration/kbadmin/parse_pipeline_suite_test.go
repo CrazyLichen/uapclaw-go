@@ -182,36 +182,6 @@ completed:
 	s.Require().NotEmpty(chunks, "kb_chunk_meta 应有行")
 }
 
-// TestProgressSubscribe_推送到达 提交解析任务（upload_complete）自动登记渠道，
-// 解析进度经推送帧到达（30.8 偏差：kb.task.subscribe 显式注册已摘除）。
-func (s *KBParsePipelineSuite) TestProgressSubscribe_推送到达() {
-	data := []byte("subscribe push integration payload")
-	uploadID, _ := s.uploadFile("it-parse-kb", "push.txt", data)
-	rid := s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
-	s.env.AwaitUnary(rid)
-
-	// 轮询推送帧直至出现 status=completed（push 帧 payload.kb_task_event）
-	deadline := time.Now().Add(30 * time.Second)
-	found := false
-	for time.Now().Before(deadline) && !found {
-		for _, p := range s.env.Pushes() {
-			payload := testhelpers.PushPayload(p)
-			if ev, ok := payload["kb_task_event"].(map[string]any); ok {
-				if ev["phase"] == "status" && ev["status"] == "completed" {
-					found = true
-				}
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !found {
-		for i, p := range s.env.Pushes() {
-			s.T().Logf("push[%d]: %v", i, p)
-		}
-	}
-	s.Require().True(found, "应收到 status=completed 推送帧")
-}
-
 // TestReparse_新任务行 重解析建新任务并再走全链。
 func (s *KBParsePipelineSuite) TestReparse_新任务行() {
 	data := []byte("reparse integration payload")

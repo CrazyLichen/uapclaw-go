@@ -5977,6 +5977,7 @@
     "locateRenderError": "The source view failed to render. Please close and try again.",
     "searchRunningButton": "Searching…",
     "searchRunning": "Searching knowledge base: \"{{query}}\"",
-    "searchRunningHint": "Answer generation is enabled (LLM generation may take tens of seconds); results will appear automatically."
+    "searchRunningHint": "Answer generation is enabled (LLM generation may take tens of seconds); results will appear automatically.",
+    "searchAnswering": "Search complete, generating answer…"
   }
 }

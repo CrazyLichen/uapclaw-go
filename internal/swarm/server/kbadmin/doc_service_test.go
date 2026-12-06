@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/stretchr/testify/require"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 )
 
 // newDocSvcWithStore 测试助手：内存外真实 SQLite store + DocService + 临时目录

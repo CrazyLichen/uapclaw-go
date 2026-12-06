@@ -78,7 +78,7 @@ export function groupDocsByFolder(docs: KBDocItem[]): DocGroup[] {
     .map(([folder, ds]) => ({ folder, docs: ds }));
 }
 
-// activeTasksOf 按 doc_id 索引活动任务（kbTaskEventStore 快照 → doc 时间线消费）
+// activeTasksOf 按 doc_id 索引活动任务（任务进度轮询快照 → doc 时间线消费）
 export function activeTasksOf(tasks: KBTaskItem[]): Map<string, KBTaskItem> {
   const map = new Map<string, KBTaskItem>();
   for (const t of tasks) {

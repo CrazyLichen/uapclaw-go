@@ -1,7 +1,7 @@
 //go:build integration && llm
 
 // 31.5c 反馈批诊断套件：真实文件（md/html/xlsx）WS 分帧上传 → 解析 → chunk 台账
-// dump → kb.search.test 命中 dump。用于对齐 WeKnora 处理差异排查（html 源码切分/
+// dump → kb.search.stream 命中 dump。用于对齐 WeKnora 处理差异排查（html 源码切分/
 // md 标题检索/xlsx 表格数据检索）。ark coding plan embedding（ARK_CODING_API_KEY）。
 package kbadmin
 
@@ -162,15 +162,13 @@ func (s *KBRealFilesDiagSuite) dumpChunks(kbID string) {
 
 // runSearch 检索并 dump 命中。
 func (s *KBRealFilesDiagSuite) runSearch(kbID, query string) {
-	rid := s.env.Send("kb.search.test", map[string]any{
+	hits, _, errCode, errMsg := s.env.AwaitSearchStream(s.env.Send("kb.search.stream", map[string]any{
 		"kb_id": kbID, "query": query, "top_k": 5, "use_generated_questions": false,
-	}, "", false)
-	resp := s.env.AwaitUnary(rid)
-	if !resp.OK {
-		s.T().Logf("search 失败: %v", resp.Payload)
+	}, "", false))
+	if errMsg != "" {
+		s.T().Logf("search 失败: %s (code=%s)", errMsg, errCode)
 		return
 	}
-	hits, _ := resp.Payload["hits"].([]any)
 	s.T().Logf("==== 检索 %q 命中数=%d", query, len(hits))
 	for i, h := range hits {
 		m, _ := h.(map[string]any)

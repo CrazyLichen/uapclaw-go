@@ -1,7 +1,8 @@
 // KBDetailContent 知识库详情页（30.10 对齐专家详情形态；31.5b 全面对齐技能详情页）：
 // detail-back 返回（返回文案/图标/间距同专家）+ 右侧操作区（新建下拉 / 上传胶囊 / 更多菜单内删除）
 // + DetailSection 库配置 + 双页签（文件预览 / 检索测试，同高双 Tab 对齐技能详情内容详情/文件预览）。
-// 数据加载 + kbTaskEventStore 订阅（实时刷新）+ 断线重连 kb.task.progress 兜底。
+// 数据加载 + 任务进度自适应轮询（31.5 收编：kb.task.event 推送面摘除，
+// 对齐 WK——文档状态刷新为轮询+退避，仅 in-flight 行轮询）。
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
@@ -17,7 +18,6 @@ import type { KBListItem } from './knowledgePresentation';
 import { DocUploadFlow } from './DocUploadFlow';
 import { DocCreateMenu } from './DocCreateMenu';
 import { SearchTestPanel } from './SearchTestPanel';
-import { kbTaskEventStore } from './taskEventStore';
 import { activeTasksOf } from './docListPresentation';
 import { revokeDocBlobUrl } from './docDownload';
 
@@ -161,7 +161,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
       ]);
       setKb(detail);
       setDocs(list);
-      kbTaskEventStore.alignByProgress(progress);
+      setTasks(progress);
       setError('');
       // 31.5m-ui：上传任务「查看」跳转定位（加载完成后选中文档）
       if (initialDocId && list.some((d) => d.id === initialDocId)) {
@@ -174,16 +174,33 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
     }
   }, [kbId, initialDocId]);
 
+  // 任务进度自适应轮询（31.5 收编：对齐 WK KnowledgeBase.vue updateStatus/
+  // pollDelayFor——仅 in-flight 行轮询，1.5s 基准；连续无变化退避 5s；无在途停轮）
   useEffect(() => {
-    kbTaskEventStore.attach();
-    // 任务事件 → 活动任务快照（进度徽标/进度条实时刷新；31.5b 反馈根因修复：
-    // 此前订阅被移除导致解析状态停在上次快照值）
-    const unsub = kbTaskEventStore.notifyOnChange(() => {
-      setTasks(kbTaskEventStore.getTasksForKB(kbId));
-    });
-    void reload();
-    return () => { unsub(); };
-  }, [kbId, reload]);
+    let timer: number | undefined;
+    let stopped = false;
+    let unchanged = 0;
+    let lastSig = '';
+    const tick = async () => {
+      if (stopped) return;
+      let delay: number;
+      try {
+        const progress = await kbAdminApi.taskProgress({ task_ids: [], kb_id: kbId });
+        setTasks(progress);
+        const inflight = progress.some((t) => t.status === 'pending' || t.status === 'processing');
+        const sig = JSON.stringify(progress.map((t) => [t.id, t.status, t.progress]));
+        unchanged = sig === lastSig ? unchanged + 1 : 0;
+        lastSig = sig;
+        delay = inflight ? (unchanged >= 4 ? 5000 : 1500) : 0;
+      } catch {
+        delay = 5000; // 拉取失败退避重试
+      }
+      if (stopped) return;
+      if (delay > 0) timer = window.setTimeout(tick, delay);
+    };
+    void tick();
+    return () => { stopped = true; if (timer !== undefined) window.clearTimeout(timer); };
+  }, [kbId]);
 
   // 30.9a：URL 导入 / 手写 Markdown（失败保留错误码供 DocCreateMenu 提示）
   const handleImportUrl = useCallback(async (url: string) => {

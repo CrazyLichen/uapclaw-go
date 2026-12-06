@@ -2,7 +2,7 @@
 
 // 31.5w 检索编排统一批真实大文档检索套件：/tmp/dual-test 真实文档
 // （big.pdf=arxiv GPT-3 论文 6.5M / attention.pdf=Transformer 论文 2.2M /
-// bightml.html 1.2M）→ 解析 → ark 真 embedding 入库 → kb.search.test 内容
+// bightml.html 1.2M）→ 解析 → ark 真 embedding 入库 → kb.search.stream 内容
 // 派生 query 命中 dump。对齐 12-04 双引擎对拍基建（wk_driver.py 同源文件）。
 // 运行：ARK_CODING_API_KEY=ark-xxx CGO_ENABLED=1 go test \
 //   -tags "sqlite_fts5 test integration llm" ./tests/integration/kbadmin/ \
@@ -82,15 +82,13 @@ func (s *KBBigDocsSuite) uploadBig(kbID, fileName string) {
 // runSearchDump 检索并 dump 命中（score/text 截断）。
 func (s *KBBigDocsSuite) runSearchDump(kbID, query string) {
 	s.T().Helper()
-	rid := s.env.Send("kb.search.test", map[string]any{
+	hits, _, errCode, errMsg := s.env.AwaitSearchStream(s.env.Send("kb.search.stream", map[string]any{
 		"kb_id": kbID, "query": query, "top_k": 5, "use_generated_questions": false,
-	}, "", false)
-	resp := s.env.AwaitUnary(rid)
-	if !resp.OK {
-		s.T().Logf("search 失败: %v", resp.Payload)
+	}, "", false))
+	if errMsg != "" {
+		s.T().Logf("search 失败: %s (code=%s)", errMsg, errCode)
 		return
 	}
-	hits, _ := resp.Payload["hits"].([]any)
 	s.T().Logf("==== 检索 %q 命中数=%d", query, len(hits))
 	for i, h := range hits {
 		m, _ := h.(map[string]any)

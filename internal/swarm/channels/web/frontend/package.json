@@ -205,7 +205,6 @@
     "test:model-presentation": "node --test tests/modelPresentation.test.mjs",
     "test:mcp-app-context": "esbuild src/features/mcpApps/mcpAppContext.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/mcp-app-context/mcpAppContext.mjs && node --test tests/mcpAppContext.test.mjs",
     "test:mcp-app-view": "esbuild src/components/ChatPanel/McpAppView.tsx src/features/mcpApps/mcpAppContext.ts src/services/webClient.ts --bundle --splitting --packages=external --platform=node --format=esm --outdir=node_modules/.cache/mcp-app-view --loader:.css=empty --define:import.meta.env={} && node --test tests/mcpAppView.test.mjs",
-    "test:kb-task-event-store": "esbuild src/features/knowledge/taskEventStore.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/kb-task-event-store/kbTaskEventStore.mjs --define:import.meta.env={} && node --test tests/kbTaskEventStore.test.mjs",
     "test:knowledge-render": "vitest run",
     "test:doc-list-presentation": "esbuild src/features/knowledge/docListPresentation.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/doc-list-presentation/docListPresentation.mjs --define:import.meta.env={} && node --test tests/docListPresentation.test.mjs",
     "test:upload-flow": "esbuild src/features/knowledge/uploadFlow.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/upload-flow/uploadFlow.mjs --define:import.meta.env={} && node --test tests/uploadFlow.test.mjs",

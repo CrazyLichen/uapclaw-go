@@ -6,11 +6,14 @@ import type { KBListItem } from '../knowledgePresentation';
 // WSClientShape webClient.request 的最小结构（注入面）
 interface WSClientShape {
   request<T = unknown>(method: string, params?: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<T>;
+  // on 事件帧监听（kb.search.event 流式消费；返回退订函数）
+  on(event: string, handler: (event: { payload: Record<string, unknown> }) => void): () => void;
 }
 
-// SEARCH_TEST_TIMEOUT_MS 检索测试超时（检索 + rerank + LLM 答案同步一次返回，
-// 远超 webClient 默认 15s——默认值会前端先报超时而后台仍在跑）
-const SEARCH_TEST_TIMEOUT_MS = 180_000;
+// SEARCH_STREAM_TIMEOUT_MS 流式检索请求建立超时（应答只回 search_id，事件经
+// kb.search.event 推送；检索/答案整体时限由后端 searchStreamTimeout 承担）
+const SEARCH_STREAM_TIMEOUT_MS = 30_000;
+
 
 // PreviewResult 试切结果（31.5h：tier/stats 对齐 WeKnora KBChunkingDebug）
 export interface PreviewResult {
@@ -205,10 +208,44 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       const res = await client.request<{ tasks: KBTaskItem[] }>('kb.task.progress', p);
       return res.tasks ?? [];
     },
-    // searchTest kb.search.test → 检索命中 + 可选 LLM 答案（with_answer，同步一次返回）
-    async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean; rerank?: { base_url: string; model: string; api_key: string }; rerank_enabled?: boolean; with_answer?: boolean }): Promise<KBSearchTestResult> {
-      const res = await client.request<KBSearchTestResult>('kb.search.test', p, { timeoutMs: SEARCH_TEST_TIMEOUT_MS });
-      return { hits: res.hits ?? [], answer: res.answer, answer_refs: res.answer_refs };
+    // searchStream kb.search.stream 流式检索（31.5 收编批，替代同步 kb.search.test）：
+    // 请求应答只回 search_id，检索/答案经 kb.search.event 事件帧分阶段推送
+    // （started → hits → answer_delta* → done/error），对齐 WK 聊天流式检索呈现。
+    // 返回退订函数（组件卸载必须调用）。
+    async searchStream(
+      p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean; rerank?: { base_url: string; model: string; api_key: string }; rerank_enabled?: boolean; with_answer?: boolean },
+      onPhase: (phase: 'started' | 'hits' | 'answer_delta' | 'done' | 'error', data: { hits?: KBSearchHit[]; delta?: string; answer?: string; refs?: KBSearchAnswerRef[]; error?: string; errorCode?: string }) => void,
+    ): Promise<() => void> {
+      const searchID = await client.request<{ search_id: string }>('kb.search.stream', p, { timeoutMs: SEARCH_STREAM_TIMEOUT_MS })
+        .then((r) => r?.search_id ?? '');
+      if (!searchID) throw new Error('kb.search.stream 应答缺 search_id');
+      let buffer = '';
+      const unsub = client.on('kb.search.event', (event) => {
+        const ev = event.payload as { search_id?: string; phase?: string; hits?: KBSearchHit[]; delta?: string; answer?: string; refs?: KBSearchAnswerRef[]; error?: string; error_code?: string };
+        if (ev.search_id !== searchID) return;
+        switch (ev.phase) {
+          case 'started':
+            onPhase('started', {});
+            break;
+          case 'hits':
+            buffer = '';
+            onPhase('hits', { hits: ev.hits ?? [] });
+            break;
+          case 'answer_delta':
+            buffer += ev.delta ?? '';
+            onPhase('answer_delta', { delta: ev.delta ?? '' });
+            break;
+          case 'done':
+            onPhase('done', { answer: ev.answer || buffer, refs: ev.refs ?? [] });
+            unsub();
+            break;
+          case 'error':
+            onPhase('error', { error: ev.error, errorCode: ev.error_code });
+            unsub();
+            break;
+        }
+      });
+      return unsub;
     },
     // listChunks kb.chunk.list → 分页分块（含 locators_json 正文定位）
     async listChunks(p: { kb_id: string; doc_id: string; offset: number; limit: number }): Promise<{ chunks: KBChunkItem[]; total: number }> {
@@ -268,7 +305,7 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
       const res = await client.request<{ kb: KBListItem }>('kb.kb.move', { id, folder_path: folderPath });
       return res.kb;
     },
-    // setKBConfig kb.kb.set_config → 全库重解析编排（服务端自动登记推送渠道，进度走 kb.task.event）
+    // setKBConfig kb.kb.set_config → 全库重解析编排（进度走任务进度自适应轮询）
     async setKBConfig(id: string, configJson: string): Promise<{ kb: KBListItem; results: { doc_id: string; ok: boolean; error?: string }[] }> {
       return client.request('kb.kb.set_config', { id, config_json: configJson });
     },
@@ -431,7 +468,8 @@ export interface KBSearchAnswerRef {
   doc_id: string;
 }
 
-// KBSearchTestResult kb.search.test 响应（对齐 SearchTestResult；answer/answer_refs 仅 with_answer 时存在）
+// KBSearchTestResult 检索结果面板快照（对齐 SearchTestResult；由 kb.search.stream
+// 的 hits/done 事件在面板侧聚合而成，answer/answer_refs 仅 with_answer 时存在）
 export interface KBSearchTestResult {
   hits: KBSearchHit[];
   answer?: string;

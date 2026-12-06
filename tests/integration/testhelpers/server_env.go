@@ -43,6 +43,8 @@ type ServerEnv struct {
 	chunks []*schema.AgentResponseChunk
 	// pushes 服务端主动 push 帧
 	pushes []map[string]any
+	// searchEvents kb.search.event 事件缓存（31.5 检索流式）
+	searchEvents []map[string]any
 	// cancel 停止读取协程与 server
 	cancel context.CancelFunc
 	// seq 请求序号（生成唯一 request_id）
@@ -154,6 +156,54 @@ func (e *ServerEnv) AwaitUnary(requestID string) *schema.AgentResponse {
 	return nil
 }
 
+// AwaitSearchStream 等待 kb.search.stream 全链完成（31.5 检索流式）：
+// 先取应答 search_id，再轮询 kb.search.event 缓存直至 done/error。
+// 返回（hits, answer, error_code, error_msg）。
+func (e *ServerEnv) AwaitSearchStream(requestID string) (hits []any, answer string, errCode string, errMsg string) {
+	e.T.Helper()
+	resp := e.AwaitUnary(requestID)
+	if !resp.OK {
+		e.T.Fatalf("kb.search.stream 应答失败: %v", resp.Payload)
+	}
+	searchID, _ := resp.Payload["search_id"].(string)
+	if searchID == "" {
+		e.T.Fatalf("kb.search.stream 应答缺 search_id: %v", resp.Payload)
+	}
+	deadline := time.Now().Add(serverEnvWaitTimeout)
+	for time.Now().Before(deadline) {
+		e.mu.Lock()
+		for _, ev := range e.searchEvents {
+			sid, _ := ev["search_id"].(string)
+			if sid != searchID {
+				continue
+			}
+			phase, _ := ev["phase"].(string)
+			switch phase {
+			case "hits":
+				hits, _ = ev["hits"].([]any)
+			case "answer_delta":
+				d, _ := ev["delta"].(string)
+				answer += d
+			case "done":
+				if a, ok := ev["answer"].(string); ok && a != "" {
+					answer = a
+				}
+				e.mu.Unlock()
+				return hits, answer, "", ""
+			case "error":
+				errMsg, _ = ev["error"].(string)
+				errCode, _ = ev["error_code"].(string)
+				e.mu.Unlock()
+				return hits, answer, errCode, errMsg
+			}
+		}
+		e.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	e.T.Fatalf("等待 kb.search.event done 超时: search_id=%s", searchID)
+	return hits, answer, errCode, errMsg
+}
+
 // AwaitStreamEnd 等待指定请求的流式 chunk 直到 is_complete。
 func (e *ServerEnv) AwaitStreamEnd(requestID string) []*schema.AgentResponseChunk {
 	e.T.Helper()
@@ -258,6 +308,14 @@ func (e *ServerEnv) dispatch(data []byte) {
 		return
 	}
 	if frame["type"] == "event" {
+		// kb.search.event 收集（31.5 检索流式：kb.search.stream 的分阶段事件）
+		if ev, _ := frame["event"].(string); ev == "kb.search.event" {
+			if data, ok := frame["payload"].(map[string]any); ok {
+				e.mu.Lock()
+				e.searchEvents = append(e.searchEvents, data)
+				e.mu.Unlock()
+			}
+		}
 		return
 	}
 	if metadata, ok := frame["metadata"].(map[string]any); ok {

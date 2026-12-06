@@ -71,12 +71,12 @@ func seedSearchCorpus(t *testing.T, svc *SearchService, kbID, chunkID, text stri
 func TestSearchTest_单库检索(t *testing.T) {
 	svc, _ := newSearchSvc(t)
 	seedSearchCorpus(t, svc, "kbs1", "sc1", "退款政策说明", true)
-	res, err := svc.Test(context.Background(), SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3})
+	hits, err := collectRetrieve(t, svc, SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3})
 	require.NoError(t, err)
-	require.NotEmpty(t, res.Hits)
-	require.Equal(t, "hybrid", res.Hits[0].Source)
-	require.True(t, res.Hits[0].Enabled)
-	require.Equal(t, "sc1", res.Hits[0].ChunkID)
+	require.NotEmpty(t, hits)
+	require.Equal(t, "hybrid", hits[0].Source)
+	require.True(t, hits[0].Enabled)
+	require.Equal(t, "sc1", hits[0].ChunkID)
 }
 
 // TestSearchTest_生成问题徽标 gq 条目命中 → source=generated_question，且 chunk 指原文块
@@ -84,12 +84,12 @@ func TestSearchTest_生成问题徽标(t *testing.T) {
 	svc, _ := newSearchSvc(t)
 	seedSearchCorpus(t, svc, "kbs1", "sc1", "退款政策说明", true)
 	seedSearchCorpus(t, svc, "kbs1", "gq1", "怎么申请退款", true)
-	res, err := svc.Test(context.Background(), SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 5})
+	hits, err := collectRetrieve(t, svc, SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 5})
 	require.NoError(t, err)
 	var gqHit *SearchHit
-	for i := range res.Hits {
-		if res.Hits[i].Source == "generated_question" {
-			gqHit = &res.Hits[i]
+	for i := range hits {
+		if hits[i].Source == "generated_question" {
+			gqHit = &hits[i]
 		}
 	}
 	require.NotNil(t, gqHit, "应含生成问题徽标命中")
@@ -102,11 +102,11 @@ func TestSearchTest_生成问题关闭(t *testing.T) {
 	seedSearchCorpus(t, svc, "kbs1", "sc1", "退款政策说明", true)
 	seedSearchCorpus(t, svc, "kbs1", "gq1", "怎么申请退款", true)
 	false_ := false
-	res, err := svc.Test(context.Background(), SearchTestRequest{
+	hits, err := collectRetrieve(t, svc, SearchTestRequest{
 		KBID: "kbs1", Query: "退款", TopK: 5, UseGeneratedQuestions: &false_})
 	require.NoError(t, err)
-	for i := range res.Hits {
-		require.NotEqual(t, "generated_question", res.Hits[i].Source)
+	for i := range hits {
+		require.NotEqual(t, "generated_question", hits[i].Source)
 	}
 }
 
@@ -114,9 +114,9 @@ func TestSearchTest_生成问题关闭(t *testing.T) {
 func TestSearchTest_停用过滤(t *testing.T) {
 	svc, _ := newSearchSvc(t)
 	seedSearchCorpus(t, svc, "kbs1", "sc1", "退款政策说明", false)
-	res, err := svc.Test(context.Background(), SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 5})
+	hits, err := collectRetrieve(t, svc, SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 5})
 	require.NoError(t, err)
-	require.Empty(t, res.Hits)
+	require.Empty(t, hits)
 }
 
 // TestSearchTest_kbIds聚合 双库同文 → 去重合并、KbIDs 并集、分数取大
@@ -124,27 +124,27 @@ func TestSearchTest_kbIds聚合(t *testing.T) {
 	svc, _ := newSearchSvc(t)
 	seedSearchCorpus(t, svc, "kbs1", "sc1", "跨库共享文本块", true)
 	seedSearchCorpus(t, svc, "kbs2", "sc1", "跨库共享文本块", true)
-	res, err := svc.Test(context.Background(), SearchTestRequest{
+	hits, err := collectRetrieve(t, svc, SearchTestRequest{
 		KBID: "kbs1", KBIDs: []string{"kbs1", "kbs2"}, Query: "跨库共享", TopK: 5})
 	require.NoError(t, err)
-	require.Len(t, res.Hits, 1, "同文应去重合并")
-	require.ElementsMatch(t, []string{"kbs1", "kbs2"}, res.Hits[0].KBIDs)
+	require.Len(t, hits, 1, "同文应去重合并")
+	require.ElementsMatch(t, []string{"kbs1", "kbs2"}, hits[0].KBIDs)
 }
 
 // TestSearchTest_软失败 kb_ids 含未建库 id → 不报错
 func TestSearchTest_软失败(t *testing.T) {
 	svc, _ := newSearchSvc(t)
 	seedSearchCorpus(t, svc, "kbs1", "sc1", "退款政策说明", true)
-	res, err := svc.Test(context.Background(), SearchTestRequest{
+	hits, err := collectRetrieve(t, svc, SearchTestRequest{
 		KBID: "kbs1", KBIDs: []string{"kbs1", "kbs_ghost"}, Query: "退款", TopK: 5})
 	require.NoError(t, err)
-	require.NotEmpty(t, res.Hits)
+	require.NotEmpty(t, hits)
 }
 
 // TestSearchTest_KB不存在 主库未登记 → 错误
 func TestSearchTest_KB不存在(t *testing.T) {
 	svc, _ := newSearchSvc(t)
-	_, err := svc.Test(context.Background(), SearchTestRequest{KBID: "nope", Query: "x", TopK: 3})
+	_, err := collectRetrieve(t, svc, SearchTestRequest{KBID: "nope", Query: "x", TopK: 3})
 	require.ErrorIs(t, err, ErrKBNotFound)
 }
 
@@ -185,4 +185,18 @@ func TestAttachImageHostParents(t *testing.T) {
 	if _, ok := chunks[2].Metadata["kb_host_chunk_id"]; ok {
 		t.Fatal("cap2 无宿主（第 9 页无正文 chunk）不应挂")
 	}
+}
+
+// collectRetrieve 流式测试助手：StreamTest 收集事件，按相位返回等价断言数据
+// （原同步 Test 拆分为 retrieve + 流式编排，此处仅消费 hits/error；答案路径
+// 见 search_answer_prompts_test 的 collectStreamAnswer）
+func collectRetrieve(t *testing.T, svc *SearchService, req SearchTestRequest) ([]SearchHit, error) {
+	t.Helper()
+	var hits []SearchHit
+	err := svc.StreamTest(context.Background(), req, "test-sid", func(ev SearchEvent) {
+		if ev.Phase == "hits" {
+			hits = ev.Hits
+		}
+	})
+	return hits, err
 }

@@ -5975,6 +5975,7 @@
     "locateRenderError": "原文视图渲染出错，请关闭后重试。",
     "searchRunningButton": "检索中…",
     "searchRunning": "正在检索知识库：「{{query}}」",
-    "searchRunningHint": "已启用答案生成（LLM 生成可能需要数十秒），结果返回后自动展示。"
+    "searchRunningHint": "已启用答案生成（LLM 生成可能需要数十秒），结果返回后自动展示。",
+    "searchAnswering": "检索完成，正在生成答案…"
   }
 }

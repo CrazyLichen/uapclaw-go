@@ -4,7 +4,7 @@
 // + 点击命中弹 chunk 详情（含 locators 坐标）。
 // 2026-12-05 spec §2：表单收窄——rerank 改单开关（rerank_enabled，显式关闭语义）；
 // 请求级 rerank 三键覆盖输入删除（回落链照旧生效）；topK 默认对齐后端常量 30。
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FilePreviewPanel } from '../../components/ui';
 import { kbAdminApi } from './api/kbAdminApi';
@@ -34,12 +34,16 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [ugqState, setUgqState] = useState<UGQTriState>('default');
   const [rerankState, setRerankState] = useState<RerankTriState>('default');
   const [withAnswer, setWithAnswer] = useState(true);
-  const [result, setResult] = useState<KBSearchTestResult | null>(null);
-  const [loading, setLoading] = useState(false);
+  // 31.5 收编批：kb.search.stream 流式消费（对齐 WK 聊天流式检索呈现——
+  // 检索中 → 命中先上屏 → 答案流式生成）
+  const [hits, setHits] = useState<KBSearchHit[] | null>(null);
+  const [answer, setAnswer] = useState('');
+  const [answerRefs, setAnswerRefs] = useState<KBSearchAnswerRef[]>([]);
+  // phase：idle / searching（检索中）/ answering（命中已上屏，答案生成中）/ done
+  const [phase, setPhase] = useState<'idle' | 'searching' | 'answering' | 'done'>('idle');
   const [error, setError] = useState('');
-  // 检索耗时计时（点击立即有响应——对齐 WK 聊天流式「正在检索知识库...」体验，
-  // 同步 RPC 不能流式分阶段，至少让用户看到在跑 + 跑了多久）
   const [elapsed, setElapsed] = useState(0);
+  const unsubRef = useRef<(() => void) | null>(null);
   const [openChunk, setOpenChunk] = useState<KBChunkItem | null>(null);
   // 31.5d：命中详情弹层标题用来源文件名（KBChunkItem 无 file_name，随命中暂存）
   const [openChunkFileName, setOpenChunkFileName] = useState('');
@@ -50,40 +54,70 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   // 31.5f：命中卡片点击 → 统一原文定位查看器（方案A）；片段详情经查看器头部按钮
   const [locate, setLocate] = useState<{ fileName: string; blobUrl: string; hit: KBSearchHit; docId: string } | null>(null);
 
-  const hits = result?.hits ?? null;
+  const result: KBSearchTestResult | null = useMemo(
+    () => (hits === null ? null : { hits, answer: answer || undefined, answer_refs: answerRefs }),
+    [hits, answer, answerRefs],
+  );
 
-  // 检索中每秒累计耗时（loading true 期间运转）
+  // 检索中每秒累计耗时（loading 期间运转）
   useEffect(() => {
-    if (!loading) { setElapsed(0); return; }
+    if (phase === 'idle' || phase === 'done') { setElapsed(0); return; }
     const started = Date.now();
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
     return () => window.clearInterval(timer);
-  }, [loading]);
+  }, [phase]);
 
-  const handleSearch = useCallback(async () => {
+  // 卸载退订（流未终止时离开页面）
+  useEffect(() => () => { unsubRef.current?.(); }, []);
+
+  const handleSearch = useCallback(() => {
     if (!query.trim()) return;
-    setLoading(true);
+    unsubRef.current?.();
+    setHits(null);
+    setAnswer('');
+    setAnswerRefs([]);
     setError('');
-    try {
-      const threshold = scoreThreshold.trim() === '' ? undefined : Number(scoreThreshold);
-      const res = await kbAdminApi.searchTest({
-        kb_id: kbId,
-        query,
-        top_k: topK,
-        score_threshold: Number.isFinite(threshold) ? threshold : undefined,
-        // 三态开关：default 不下发（跟随后端默认/回落链），显式拨动才传值
-        use_generated_questions: ugqState === 'default' ? undefined : ugqState === 'on',
-        rerank_enabled: rerankState === 'default' ? undefined : rerankState === 'on',
-        with_answer: withAnswer,
-      });
-      setResult(res);
-      setExpandedHits(new Set());
-      setHighlightRef(null);
-    } catch (e) {
+    setPhase('searching');
+    setExpandedHits(new Set());
+    setHighlightRef(null);
+    const threshold = scoreThreshold.trim() === '' ? undefined : Number(scoreThreshold);
+    void kbAdminApi.searchStream({
+      kb_id: kbId,
+      query,
+      top_k: topK,
+      score_threshold: Number.isFinite(threshold) ? threshold : undefined,
+      // 三态开关：default 不下发（跟随后端默认/回落链），显式拨动才传值
+      use_generated_questions: ugqState === 'default' ? undefined : ugqState === 'on',
+      rerank_enabled: rerankState === 'default' ? undefined : rerankState === 'on',
+      with_answer: withAnswer,
+    }, (ph, data) => {
+      switch (ph) {
+        case 'started':
+        case 'hits':
+          if (ph === 'hits') {
+            setHits(data.hits ?? []);
+            setPhase(withAnswer ? 'answering' : 'done');
+          }
+          break;
+        case 'answer_delta':
+          setAnswer((cur) => cur + (data.delta ?? ''));
+          break;
+        case 'done':
+          setAnswer((cur) => data.answer || cur);
+          setAnswerRefs(data.refs ?? []);
+          setHits((cur) => cur ?? []);
+          setPhase('done');
+          break;
+        case 'error':
+          setError(data.error ?? '检索失败');
+          if (data.hits && data.hits.length > 0) setHits(data.hits);
+          setPhase('done');
+          break;
+      }
+    }).then((unsub) => { unsubRef.current = unsub; }).catch((e) => {
       setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
+      setPhase('done');
+    });
   }, [kbId, query, topK, scoreThreshold, ugqState, rerankState, withAnswer]);
 
   // handleRefJump 答案引用徽标 → 滚动并高亮对应 chunk 卡片
@@ -179,16 +213,18 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
             </label>
             <button
               type="button" className="search-panel__run rounded border px-3 py-1 text-sm" data-testid="search-run"
-              disabled={loading} onClick={handleSearch}
+              disabled={phase === 'searching' || phase === 'answering'} onClick={handleSearch}
             >
-              {loading ? t('knowledge.searchRunningButton', { defaultValue: '检索中…' }) : t('knowledge.searchRun')}
+              {phase === 'searching' || phase === 'answering'
+                ? t('knowledge.searchRunningButton', { defaultValue: '检索中…' })
+                : t('knowledge.searchRun')}
             </button>
-            {loading && (
+            {(phase === 'searching' || phase === 'answering') && (
               <div className="search-panel__running text-xs text-text-secondary" data-testid="search-running">
                 <span data-testid="search-running-text">{t('knowledge.searchRunning', { query, defaultValue: '正在检索知识库：「{{query}}」' })}</span>
                 <span className="ml-1 tabular-nums" data-testid="search-running-elapsed">{elapsed}s</span>
-                {withAnswer && (
-                  <div className="mt-1" data-testid="search-running-hint">{t('knowledge.searchRunningHint', { defaultValue: '已启用答案生成（LLM 生成可能需要数十秒），结果返回后自动展示。' })}</div>
+                {phase === 'answering' && (
+                  <div className="mt-1" data-testid="search-answering-hint">{t('knowledge.searchAnswering', { defaultValue: '检索完成，正在生成答案…' })}</div>
                 )}
               </div>
             )}

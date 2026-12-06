@@ -6,15 +6,18 @@
 // swarm/server（E2A 分发）+ swarm/server/kbadmin（SearchService 徽标/过滤/
 // 聚合编排）+ core/retrieval（SimpleKnowledgeBase.Retrieve +
 // RetrieveMultiKBWithSource 聚合真链）。真实链路：WS 拨号 → 双库上传解析 →
-// kb.search.test 单库/kb_ids 聚合/软失败/停用过滤/错误分流。
+// kb.search.stream 流式检索单库/kb_ids 聚合/软失败/停用过滤/错误分流。
 package kbadmin
 
 import (
+	"encoding/json"
+	"os"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -69,6 +72,108 @@ func (s *KBSearchTestSuite) seedKBWithDoc(conn *websocket.Conn, kbID, name, cont
 	return docID
 }
 
+// kbSearchStreamSync 包级流式检索同步封装（31.5 收编批）：kb.search.stream 请求 +
+// kb.search.event 事件收集至 done/error，合成原同步 kb.search.test 的
+// wsFrame 形状（hits/answer/answer_refs 或 OK=false+Code）——套件断言零改动迁移。
+func (s *KBSearchTestSuite) kbSearchStreamSync(conn *websocket.Conn, id string, params map[string]any) *wsFrame {
+	return kbSearchStreamConn(s.Require(), conn, id, params)
+}
+
+// kbSearchStreamConn kbSearchStreamSync 的包级实现（各套件经 Require() 复用）
+func kbSearchStreamConn(r *require.Assertions, conn *websocket.Conn, id string, params map[string]any) *wsFrame {
+	req := map[string]any{"type": "req", "id": id, "method": "kb.search.stream", "params": params}
+	payload, err := json.Marshal(req)
+	r.NoError(err)
+	r.NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
+	r.NoError(conn.WriteMessage(websocket.TextMessage, payload))
+	searchID := ""
+	// 事件缓冲：事件帧可能先于应答帧到达（推送 goroutine 与应答写帧无顺序
+	// 保证），先收集再按 searchID 归类
+	var eventBuf []map[string]any
+	deadline := time.Now().Add(120 * time.Second)
+	_ = conn.SetReadDeadline(deadline)
+	for time.Now().Before(deadline) {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			r.FailNow("WS 读连接失败: " + err.Error())
+		}
+		var envelope map[string]any
+		if jsonErr := json.Unmarshal(raw, &envelope); jsonErr != nil {
+			continue
+		}
+		if os.Getenv("KB_DEBUG_RAW") != "" {
+			fmt.Printf("[dbg-stream-frame] %.300s\n", raw)
+		}
+		if envelope["id"] == id {
+			if t, _ := envelope["type"].(string); t == "res" || t == "response" || t == "" {
+				respPayload, _ := envelope["payload"].(map[string]any)
+				if respPayload != nil {
+					searchID, _ = respPayload["search_id"].(string)
+				}
+				continue
+			}
+		}
+		if ev, _ := envelope["event"].(string); ev == "kb.search.event" {
+			data, _ := envelope["payload"].(map[string]any)
+			if data == nil {
+				continue
+			}
+			eventBuf = append(eventBuf, data)
+			h, a, rf, em, ec, done := drainSearchEvents(eventBuf, searchID)
+			if em != "" || ec != "" {
+				return &wsFrame{OK: false, Error: em, Code: ec,
+					Payload: map[string]any{"error": em, "error_code": ec}}
+			}
+			if done {
+				return &wsFrame{OK: true, Payload: map[string]any{
+					"hits": h, "answer": a, "answer_refs": rf, "search_id": searchID,
+				}}
+			}
+		}
+	}
+	r.FailNow("kb.search.stream 超时未完成")
+	return nil
+}
+
+
+// drainSearchEvents 按流次归集事件缓冲：返回（hits/answer/refs/error/error_code/done）。
+// done = 流次终止；事件帧发布为异步扇出可能乱序（实测 done 可先于 hits 到达），
+// 终止须同时见过 hits 与 done 相位。
+func drainSearchEvents(buf []map[string]any, searchID string) ([]any, string, []any, string, string, bool) {
+	hits := []any{}
+	answer := ""
+	var refs []any
+	errMsg := ""
+	errCode := ""
+	sawDone := false
+	sawHits := false
+	for _, data := range buf {
+		if sid, _ := data["search_id"].(string); sid != searchID {
+			continue
+		}
+		switch phase, _ := data["phase"].(string); phase {
+		case "hits":
+			sawHits = true
+			hits, _ = data["hits"].([]any)
+		case "answer_delta":
+			d, _ := data["delta"].(string)
+			answer += d
+		case "done":
+			sawDone = true
+			if a, ok := data["answer"].(string); ok && a != "" {
+				answer = a
+			}
+			if r, ok := data["refs"].([]any); ok {
+				refs = r
+			}
+		case "error":
+			errMsg, _ = data["error"].(string)
+			errCode, _ = data["error_code"].(string)
+		}
+	}
+	return hits, answer, refs, errMsg, errCode, (sawDone && sawHits) || errCode != ""
+}
+
 // TestSearchTest全链 场景序列（spec 2026-11-29-30.6b §5）：
 // 单库 topK → 双库 kb_ids 聚合（KbIDs 并集+同文去重）→ 软失败 →
 // 生成问题开关/rerank 参数接收 → 停用过滤 → KB_NOT_FOUND。
@@ -84,7 +189,7 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	s.Require().NotEmpty(docB)
 
 	// ① 单库检索：hits 非空 + mode 级徽标 vector + enabled=true
-	resp := s.wsRequest(conn, "req-s1", "kb.search.test", map[string]any{
+	resp := s.kbSearchStreamSync(conn, "req-s1", map[string]any{
 		"kb_id": "it-search-a", "query": "共享文本段落", "top_k": 5,
 	})
 	s.Require().True(resp.OK, "单库检索应成功: %v", resp.Payload)
@@ -95,7 +200,7 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	s.Require().Equal(true, h0["enabled"])
 
 	// ② 双库 kb_ids 聚合：共享文本去重合并 + KbIDs 并集
-	resp = s.wsRequest(conn, "req-s2", "kb.search.test", map[string]any{
+	resp = s.kbSearchStreamSync(conn, "req-s2", map[string]any{
 		"kb_id": "it-search-a", "kb_ids": []string{"it-search-a", "it-search-b"},
 		"query": "共享文本段落", "top_k": 10,
 	})
@@ -111,7 +216,7 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	s.Require().NotNil(unionHit, "共享文本应聚合并携带双库 KbIDs: %v", aggHits)
 
 	// ③ 软失败：kb_ids 含未建库 id → 不报错、其余库照常返回
-	resp = s.wsRequest(conn, "req-s3", "kb.search.test", map[string]any{
+	resp = s.kbSearchStreamSync(conn, "req-s3", map[string]any{
 		"kb_id": "it-search-a", "kb_ids": []string{"it-search-a", "it-search-ghost"},
 		"query": "共享文本段落", "top_k": 5,
 	})
@@ -120,7 +225,7 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 
 	// ④ 生成问题开关 + rerank 请求级覆盖（31.5b：rerank 迁移至检索测试，
 	// 对象三项 = 生效覆盖；端点不可达不影响响应结构——rerank 失败软降级）
-	resp = s.wsRequest(conn, "req-s4", "kb.search.test", map[string]any{
+	resp = s.kbSearchStreamSync(conn, "req-s4", map[string]any{
 		"kb_id": "it-search-a", "query": "共享文本段落", "top_k": 5,
 		"use_generated_questions": false,
 		"rerank": map[string]any{"base_url": "http://127.0.0.1:9", "model": "m", "api_key": "k"},
@@ -141,7 +246,7 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 		"chunk_id": cid, "kb_id": "it-search-a", "revision": int64(rev), "enabled": false,
 	})
 	s.Require().True(up.OK, "启停应成功: %v", up.Payload)
-	resp = s.wsRequest(conn, "req-s5", "kb.search.test", map[string]any{
+	resp = s.kbSearchStreamSync(conn, "req-s5", map[string]any{
 		"kb_id": "it-search-a", "query": "共享文本段落", "top_k": 10,
 	})
 	s.Require().True(resp.OK)
@@ -150,7 +255,7 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	}
 
 	// ⑥ KB_NOT_FOUND：主库不存在
-	resp = s.wsRequest(conn, "req-s6", "kb.search.test", map[string]any{
+	resp = s.kbSearchStreamSync(conn, "req-s6", map[string]any{
 		"kb_id": "it-search-nope", "query": "x", "top_k": 3,
 	})
 	s.Require().False(resp.OK)
@@ -169,7 +274,7 @@ func (s *KBSearchTestSuite) TestSearchTest新参数与新响应形状() {
 	s.seedKBWithDoc(conn, kbID, "rerank-off 库",
 		"rerank 显式关闭场景的集成检索文本段落，需要足够长度确保成为独立分块被向量召回，用于 rerank_enabled=false 的参数接收与新响应形状断言。")
 
-	resp := s.wsRequest(conn, "req-rerank-off", "kb.search.test", map[string]any{
+	resp := s.kbSearchStreamSync(conn, "req-rerank-off", map[string]any{
 		"kb_id": kbID, "query": "rerank 显式关闭", "top_k": 3,
 		"rerank_enabled": false,
 	})

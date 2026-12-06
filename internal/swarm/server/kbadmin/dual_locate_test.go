@@ -114,11 +114,11 @@ func truncStr(s string, n int) string {
 func TestDualLocate_ParentChild真实文档(t *testing.T) {
 	const dir = "/tmp/dual-test"
 	cases := []struct {
-		name               string
-		file               string
-		parentSize         int
-		childSize          int
-		expectAnchor       string // paragraph | text | sheet
+		name         string
+		file         string
+		parentSize   int
+		childSize    int
+		expectAnchor string // paragraph | text | sheet
 	}{
 		// bigdocx.docx 为空文样本（31.5p 实证两侧皆空），不参与验证
 		{"docx_真实富文imgtest", dir + "/imgtest.docx", 4096, 384, "paragraph"},

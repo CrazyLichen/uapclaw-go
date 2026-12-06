@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/stretchr/testify/require"
+	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
 // TestRenderSearchAnswerPrompts_占位符全量渲染 五个占位符均渲染为真实值、无残留
@@ -69,13 +69,13 @@ func TestSearchTest_答案渲染(t *testing.T) {
 	}
 	defer func() { enhanceLLMHook = old }()
 
-	res, err := svc.Test(context.Background(), SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3, WithAnswer: true})
+	hits, answer, refs, err := collectStreamAnswer(t, svc, SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3, WithAnswer: true})
 	require.NoError(t, err)
-	require.NotEmpty(t, res.Hits)
-	require.Equal(t, "根据资料回答", res.Answer)
-	require.Len(t, res.AnswerRefs, len(res.Hits))
-	require.Equal(t, 1, res.AnswerRefs[0].Ref)
-	require.Equal(t, "sc1", res.AnswerRefs[0].ChunkID)
+	require.NotEmpty(t, hits)
+	require.Equal(t, "根据资料回答", answer)
+	require.Len(t, refs, len(hits))
+	require.Equal(t, 1, refs[0].Ref)
+	require.Equal(t, "sc1", refs[0].ChunkID)
 }
 
 // TestSearchTest_答案渲染_零结果不调LLM 0 命中 → answer 为空、不报错
@@ -88,11 +88,11 @@ func TestSearchTest_答案渲染_零结果不调LLM(t *testing.T) {
 	}
 	defer func() { enhanceLLMHook = old }()
 
-	res, err := svc.Test(context.Background(), SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3, WithAnswer: true})
+	hits, answer, refs, err := collectStreamAnswer(t, svc, SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3, WithAnswer: true})
 	require.NoError(t, err)
-	require.Empty(t, res.Hits)
-	require.Empty(t, res.Answer)
-	require.Empty(t, res.AnswerRefs)
+	require.Empty(t, hits)
+	require.Empty(t, answer)
+	require.Empty(t, refs)
 }
 
 // TestSearchTest_答案渲染_LLM未装配 无默认模型 → 显式报错不静默
@@ -103,6 +103,26 @@ func TestSearchTest_答案渲染_LLM未装配(t *testing.T) {
 	enhanceLLMHook = func(string) (*llm.Model, string) { return nil, "none" }
 	defer func() { enhanceLLMHook = old }()
 
-	_, err := svc.Test(context.Background(), SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3, WithAnswer: true})
+	_, _, _, err := collectStreamAnswer(t, svc, SearchTestRequest{KBID: "kbs1", Query: "退款", TopK: 3, WithAnswer: true})
 	require.ErrorContains(t, err, "LLM 未装配")
+}
+
+// collectStreamAnswer 答案流式测试助手：StreamTest 收集 hits 事件 + answer_delta
+// 拼接 + done 携带的 refs（原同步 generateAnswer 断言口径等价迁移）
+func collectStreamAnswer(t *testing.T, svc *SearchService, req SearchTestRequest) ([]SearchHit, string, []SearchAnswerRef, error) {
+	t.Helper()
+	var hits []SearchHit
+	var answer string
+	var refs []SearchAnswerRef
+	err := svc.StreamTest(context.Background(), req, "test-sid", func(ev SearchEvent) {
+		switch ev.Phase {
+		case "hits":
+			hits = ev.Hits
+		case "answer_delta":
+			answer += ev.Delta
+		case "done":
+			refs = ev.Refs
+		}
+	})
+	return hits, answer, refs, err
 }

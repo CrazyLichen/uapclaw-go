@@ -111,7 +111,7 @@ func TestHandleKBRequest_Sealed全锁护栏(t *testing.T) {
 		params map[string]any
 	}{
 		{schema.ReqMethodKBChunkList, map[string]any{"kb_id": id}},
-		{schema.ReqMethodKBSearchTest, map[string]any{"kb_id": id, "query": "q"}},
+		{schema.ReqMethodKBSearchStream, map[string]any{"kb_id": id, "query": "q"}},
 	}
 	for _, c := range allowCases {
 		req := &schema.AgentRequest{ReqMethod: c.method, Params: mustParams(t, c.params)}

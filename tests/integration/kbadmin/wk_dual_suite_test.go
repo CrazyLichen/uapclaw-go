@@ -30,6 +30,9 @@ import (
 // KBSearchWeKnoraDualSuite 真链 E2E + WK 对拍套件（复用 30.6a harness）。
 type KBSearchWeKnoraDualSuite struct {
 	KBSearchTestSuite
+	// dualHits/dualAnswer kb.search.event 收集缓存（search_id → 数据）
+	dualHits   map[string][]any
+	dualAnswer map[string]string
 }
 
 // TestKBSearchWeKnoraDualSuite 套件入口。
@@ -162,7 +165,62 @@ func (s *KBSearchWeKnoraDualSuite) awaitAllDocsCompleted(conn *websocket.Conn, k
 	s.FailNow(fmt.Sprintf("轮询超时：文档未全部完成，剩余 %v", pending))
 }
 
-// TestWeKnoraDataset对拍 全链：4 段真 embedding 入库 → WS kb.search.test
+// wsSearchStream 发 kb.search.stream 并在同一连接收集 kb.search.event 帧
+// 直至 done/error（返回 search_id；帧格式 {"event":"kb.search.event","payload":{...}}）
+func (s *KBSearchWeKnoraDualSuite) wsSearchStream(conn *websocket.Conn, id string, params map[string]any) string {
+	s.dualHits = map[string][]any{}
+	s.dualAnswer = map[string]string{}
+	req := map[string]any{"type": "req", "id": id, "method": "kb.search.stream", "params": params}
+	payload, err := json.Marshal(req)
+	s.Require().NoError(err)
+	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
+	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, payload))
+
+	deadline := time.Now().Add(180 * time.Second)
+	_ = conn.SetReadDeadline(deadline)
+	for time.Now().Before(deadline) {
+		_, raw, err := conn.ReadMessage()
+		if err != nil {
+			s.FailNow("WS 读连接失败: " + err.Error())
+		}
+		var envelope map[string]any
+		if jsonErr := json.Unmarshal(raw, &envelope); jsonErr != nil {
+			continue
+		}
+		// 应答帧：跳过（search_id 从 done 事件取）
+		if envelope["id"] == id {
+			if t, _ := envelope["type"].(string); t == "res" || t == "response" || t == "" {
+				continue
+			}
+		}
+		// 事件帧：按 search_id 归集直至 done/error
+		if ev, _ := envelope["event"].(string); ev == "kb.search.event" {
+			data, _ := envelope["payload"].(map[string]any)
+			if data == nil {
+				continue
+			}
+			sid, _ := data["search_id"].(string)
+			phase, _ := data["phase"].(string)
+			switch phase {
+			case "hits":
+				hl, _ := data["hits"].([]any)
+				s.dualHits[sid] = hl
+			case "answer_delta":
+				d, _ := data["delta"].(string)
+				s.dualAnswer[sid] += d
+			case "done":
+				return sid
+			case "error":
+				msg, _ := data["error"].(string)
+				s.FailNow("检索流式 error 事件: " + msg)
+			}
+		}
+	}
+	// deadline 兜底：超时未收到 done 视为失败（panic 终止本 goroutine，suite 标失败）
+	panic("kb.search.stream 未在超时前收到 done 事件")
+}
+
+// TestWeKnoraDataset对拍 全链：4 段真 embedding 入库 → WS kb.search.stream
 // with_answer → 命中对拍 qrels + 答案对拍 WK 官方参考答案关键词。
 func (s *KBSearchWeKnoraDualSuite) TestWeKnoraDataset对拍() {
 	if strings.TrimSpace(os.Getenv("ARK_CODING_API_KEY")) == "" {
@@ -176,7 +234,8 @@ func (s *KBSearchWeKnoraDualSuite) TestWeKnoraDataset对拍() {
 	kbID := "it-wk-dual-kb"
 	s.seedDualDocs(conn, kbID)
 
-	// WS 入口发检索消息（with_answer=true，同步一次返回）
+	// WS 入口发流式检索（with_answer=true；kb.search.stream 应答回 search_id，
+	// 结果经 kb.search.event 事件帧推送——收集至 done）
 	// KB_DUAL_TOP_K / KB_DUAL_RERANK 可覆盖默认（默认 rerank 走 harness 桩端点）
 	topK := 5
 	if v := os.Getenv("KB_DUAL_TOP_K"); v != "" {
@@ -189,15 +248,13 @@ func (s *KBSearchWeKnoraDualSuite) TestWeKnoraDataset对拍() {
 	if os.Getenv("KB_DUAL_RERANK") == "off" {
 		params["rerank_enabled"] = false
 	}
-	resp := s.wsRequest(conn, "req-dual-search", "kb.search.test", params)
-	s.Require().True(resp.OK, "检索应成功: %v", resp.Payload)
-	raw, _ := json.Marshal(resp.Payload)
-	s.T().Logf("响应: %s", raw)
+	searchID := s.wsSearchStream(conn, "req-dual-search", params)
+	s.Require().NotEmpty(searchID, "应答应携带 search_id")
 
-	hits, _ := resp.Payload["hits"].([]any)
-	s.Require().NotEmpty(hits, "应有命中")
-	answer, _ := resp.Payload["answer"].(string)
-	s.Require().NotEmpty(answer, "with_answer=true 应返回答案")
+	hits := s.dualHits[searchID]
+	answer := s.dualAnswer[searchID]
+	s.Require().NotEmpty(hits, "应收到带命中的 hits 事件")
+	s.Require().NotEmpty(answer, "with_answer=true 应流式收到答案")
 
 	// 对拍 1：命中正文对拍 qrels（4 段全相关 → 命中正文应出自 corpus）
 	corpusJoined := ""
