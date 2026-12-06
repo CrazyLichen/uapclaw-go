@@ -98,12 +98,6 @@ func (s *AgentServer) lazyDiagnosisRunner() *runtime.DiagnosisRunner {
 			diagnosisAssembleErr = &simpleError{"kbadmin 域装配失败"}
 			return
 		}
-		_, err := runtime.AssembleDiagnosisWorkflow(context.Background(),
-			kbDomain, diagstate.LoadWorkflowConfig(workspace.WorkspaceDir()+"/config"))
-		if err != nil {
-			diagnosisAssembleErr = err
-			return
-		}
 		asm, err := runtime.AssembleDiagnosisWorkflow(context.Background(),
 			kbDomain, diagstate.LoadWorkflowConfig(workspace.WorkspaceDir()+"/config"))
 		if err != nil {

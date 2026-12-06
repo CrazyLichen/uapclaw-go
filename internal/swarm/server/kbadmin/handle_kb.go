@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
@@ -148,6 +149,25 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		}
 	}()
 	d.Worker.Start()
+	// 启动期台账登记（进程重启/域重建后 factory 内存登记表为空——建库/改配置
+	// 路径的登记只在当次进程内有效；消费方 CreateKnowledgeBase 查内存表落空
+	// 即 "config 未登记"。此处域启动时统一从台账补登，登记权归属 kbadmin 域，
+	// 消费方不再各自懒登记。CreateCollection 对 chroma get-or-create 幂等，
+	// milvus 登记 store=nil 占位。单库失败只告警不阻断启动——坏库不拖垮域。
+	if kbs, err := store.KB().List(); err != nil {
+		logger.Error(logComponent).Err(err).Msg("kb ledger list failed on domain startup registration")
+	} else {
+		for i := range kbs {
+			if _, ok := kbFactory.Config(kbs[i].ID); ok {
+				continue
+			}
+			if err := kbFactory.CreateCollection(context.Background(), kbs[i].ID, kbs[i].ConfigJSON); err != nil {
+				logger.Error(logComponent).Err(err).
+					Str("kb_id", kbs[i].ID).
+					Msg("kb ledger config registration failed on domain startup")
+			}
+		}
+	}
 	return d, nil
 }
 
