@@ -20,6 +20,7 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	common "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -152,4 +153,58 @@ func (s *DiagnosisAgentRealSuite) TestKReal10_Identity模板真模型生效() {
 		strings.Contains(final, "事实基础")
 	discipline := refusal && mentionsRoot
 	s.Require().True(structured || discipline, "final 未体现 identity 模板（无结构段亦无纪律自洽）: %s", final)
+}
+
+// ──────────────────────────── 重启恢复 ────────────────────────────
+
+// TestKReal11_重启后挂起恢复端到端 31.6b 收口拍板：挂起 → 模拟重启（runner
+// 单例重装 + KB 域重连同 dataDir——kv_store/sqlite/chroma 全持久）→ 点卡
+// 恢复 → 断言 comp state 不丢（组件不重问）→ 全链产出结论。
+// 覆盖链：kbadmin 重启登记兜底（NewDomain 启动期补登）+ 图 comp state 优先
+// 装载 + runner pending 恢复。
+func (s *DiagnosisAgentRealSuite) TestKReal11_重启后挂起恢复端到端() {
+	if os.Getenv("RUN_REAL_LLM_TESTS") != "1" {
+		s.T().Skip("RUN_REAL_LLM_TESTS != 1")
+	}
+	seeds := []common.TextChunk{{
+		ID:    "real-doc-11",
+		Text:  "推送服务高峰期收不到消息，排查发现网关 TLS 证书过期，更换证书并重启推送服务后恢复。排查步骤：检查证书有效期；更换证书；重启服务验证。",
+		DocID: "real-doc-0011",
+		Metadata: map[string]any{
+			"doc_id":     "real-doc-0011",
+			"title":      "推送服务证书过期排查",
+			"root_cause": "TLS证书过期",
+		},
+	}}
+	env := newRealEnv(s.T(), seeds)
+
+	// ── 挂起：首提 → intent 组件卡（确定挂起点）
+	first := env.sendFirst("收不到消息", "消息偶发送达延迟")
+	card := askUser(first)
+	s.Require().NotNil(card, "前置：intent 卡挂起（pending/comp state 已持久化）")
+
+	// ── 模拟重启：域重连（Stop+重装配，同 dataDir）+ runner 单例重装。
+	// kv_store（workflow comp_state/checkpointer）与 chroma 索引全持久。
+	// 对应生产：进程重启 → NewDomain 启动期补登（c5473ba05 兜底链）。
+	server.ResetKBDomainForTest()
+	server.ResetDiagnosisRunnerForTest()
+
+	// ── 恢复：点卡 resume（同 request_id）
+	chunks := env.sendPointCard(card, realIntentQuestion, "推送服务")
+	errC := errorChunkOf(chunks)
+	s.Require().Nil(errC, "重启后恢复链路 chat.error: %v", errC)
+	s.Require().Nil(askUserOf(chunks, realIntentQuestion),
+		"comp state 恢复：组件应答入 History 后 intent 就绪，不得重问组件卡")
+
+	// ── 全链推进：结论产出（confirm 方案段 final；agent 澄清卡双形态同 KReal6）
+	if askUser(chunks) != nil {
+		chunks = env.sendResume(map[string]any{"query": "补充：高峰期网关日志 tls handshake timeout 集中，队列积压超阈值，消费端无报错。请给出根因结论。"})
+		s.Require().Nil(errorChunkOf(chunks), "推进链路 chat.error")
+	}
+	finalsAfter := finals(chunks)
+	s.Require().NotEmpty(finalsAfter, "重启恢复后全链应产出结论 final")
+
+	// ── 终态收敛：confirm 保留字 resolved → settle 归档（挂起清除）
+	final := env.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Require().NotNil(final, "终态收敛应答有响应")
 }
