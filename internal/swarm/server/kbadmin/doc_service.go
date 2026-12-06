@@ -18,6 +18,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/attachments"
 )
@@ -290,7 +292,30 @@ func (s *DocService) Delete(ctx context.Context, docID string) error {
 	if err := s.store.Chunk().DeleteByDoc(docID); err != nil {
 		return err
 	}
-	return s.store.Doc().Delete(docID)
+	if err := s.store.Doc().Delete(docID); err != nil {
+		return err
+	}
+	// 磁盘半边（对齐 WeKnora knowledge_delete.go:626-635——台账行删完后清理
+	// 上传源文件；失败仅 warn 不回滚，"只孤儿存储不孤儿行"防 reparse/重删
+	// 僵尸）。删库链路 30.10 已有同款清理，单文档删除补齐同一半边：
+	// kb_uploads/{upload_id}/ 整目录（含解析 images/ 同级件），路径必须落在
+	// kb_uploads 根内（防 MetaJSON 被改后的路径逃逸）。
+	if doc.MetaJSON != "" {
+		var meta struct {
+			FinalPath string `json:"final_path"`
+		}
+		if json.Unmarshal([]byte(doc.MetaJSON), &meta) == nil && meta.FinalPath != "" {
+			uploadsRoot := filepath.Join(pathutil.WorkspaceDir(), "kb_uploads")
+			cleanDir := filepath.Clean(filepath.Dir(meta.FinalPath))
+			if strings.HasPrefix(cleanDir+string(filepath.Separator), uploadsRoot+string(filepath.Separator)) {
+				if err := os.RemoveAll(cleanDir); err != nil {
+					logger.Warn(logComponent).Str("doc_id", docID).Str("dir", cleanDir).Err(err).
+						Msg("doc upload source dir removal failed")
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // BatchDelete 批量删除：逐条独立执行，单失败不中断，返回逐条结果

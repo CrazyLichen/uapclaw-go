@@ -1,12 +1,18 @@
 package kbadmin
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/stretchr/testify/require"
 )
 
 // newDocSvcWithStore 测试助手：内存外真实 SQLite store + DocService + 临时目录
@@ -146,4 +152,37 @@ func TestImportURL_httptest(t *testing.T) {
 	if _, _, err := svc.ImportURL("kb-iu", "ftp://x/y", dir); err == nil {
 		t.Fatal("ftp 应拒绝")
 	}
+}
+
+// TestDocService_Delete_上传源文件清理 磁盘半边回归（2026-12 实测：界面提示
+// 删除成功但 kb_uploads/{upload_id}/ 目录滞留）。对齐 WeKnora
+// knowledge_delete.go:626-635——台账行删完后清理上传源文件（失败仅日志，
+// 只孤儿存储不孤儿行）；kb_uploads 外路径不清（防逃逸）。
+func TestDocService_Delete_上传源文件清理(t *testing.T) {
+	t.Setenv("UAPCLAW_DATA_DIR", t.TempDir())
+	pathutil.ResetCache()
+	t.Cleanup(pathutil.ResetCache)
+	svc, store, _ := newDocSvcWithStore(t)
+	require.NoError(t, store.KB().Create(&KBInfo{ID: "kb-rm", Name: "n", Type: "document", CreatedAt: 1, UpdatedAt: 1}))
+	now := time.Now().Unix()
+	workspace := pathutil.WorkspaceDir()
+	uploadDir := filepath.Join(workspace, "kb_uploads", "rm-doc-upload-1")
+	require.NoError(t, os.MkdirAll(uploadDir, 0o755))
+	srcFile := filepath.Join(uploadDir, "a.txt")
+	require.NoError(t, os.WriteFile(srcFile, []byte("x"), 0o644))
+	require.NoError(t, store.Doc().Create(&KBDoc{ID: "doc-rm", KBID: "kb-rm", FileName: "a.txt",
+		ParseStatus: "completed", MetaJSON: fmt.Sprintf(`{"final_path":%q}`, srcFile),
+		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}))
+	// kb_uploads 外路径不清（防 MetaJSON 被改后的逃逸）
+	escapeDir := filepath.Join(t.TempDir(), "escape")
+	require.NoError(t, os.MkdirAll(escapeDir, 0o755))
+	require.NoError(t, store.Doc().Create(&KBDoc{ID: "doc-escape", KBID: "kb-rm", FileName: "b.txt",
+		ParseStatus: "completed", MetaJSON: fmt.Sprintf(`{"final_path":%q}`, filepath.Join(escapeDir, "b.txt")),
+		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}))
+
+	require.NoError(t, svc.Delete(context.Background(), "doc-rm"))
+	require.NoDirExists(t, uploadDir, "删除文档后上传源文件目录应清理")
+	_, err := store.Doc().Get("doc-rm")
+	require.Error(t, err, "台账行应删除")
+	require.DirExists(t, escapeDir, "kb_uploads 外路径不应被清理")
 }
