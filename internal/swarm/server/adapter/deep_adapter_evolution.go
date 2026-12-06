@@ -66,7 +66,7 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 	}
 
 	// 获取上下文
-	modelCtx := contextEngine.GetContext("default_context", sessionID)
+	modelCtx := contextEngine.GetContext("default_context_id", sessionID)
 	if modelCtx == nil {
 		return map[string]any{"result": "noop", "stats": nil}, nil
 	}
@@ -75,7 +75,7 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 	rawTotalTokens, _ := d.countFullContextTokens(ctx, sessionID)
 
 	// 执行压缩
-	compactResult, err := contextEngine.CompressContext(ctx, "default_context", session,
+	compactResult, err := contextEngine.CompressContext(ctx, "default_context_id", session,
 		ceinterface.WithCompressSessionID(sessionID),
 		ceinterface.WithReturnState(returnState),
 	)
@@ -98,7 +98,7 @@ func (d *DeepAdapter) CompressContext(ctx context.Context, sessionID string, ses
 	if result == "compressed" {
 		// Python: (L5440-5441): context = context_engine.get_context(session_id=session_id)
 		// 压缩后重新获取 context，确保统计的是压缩后的数据
-		newModelCtx := contextEngine.GetContext("default_context", sessionID)
+		newModelCtx := contextEngine.GetContext("default_context_id", sessionID)
 		if newModelCtx != nil {
 			// Python: (L5443-5445): total_tokens = await self._count_full_context_tokens(context, react_agent, session_id)
 			totalTokens, _ := d.countFullContextTokens(ctx, sessionID)
@@ -625,7 +625,7 @@ func (d *DeepAdapter) getRecentMessages(sessionID string) []llmschema.BaseMessag
 		return nil
 	}
 
-	modelCtx := contextEngine.GetContext("default_context", sessionID)
+	modelCtx := contextEngine.GetContext("default_context_id", sessionID)
 	if modelCtx == nil {
 		return nil
 	}
@@ -728,7 +728,7 @@ func (d *DeepAdapter) countFullContextTokens(ctx context.Context, sessionID stri
 		return 0, nil
 	}
 
-	modelCtx := contextEngine.GetContext("default_context", sessionID)
+	modelCtx := contextEngine.GetContext("default_context_id", sessionID)
 	if modelCtx == nil {
 		return 0, nil
 	}

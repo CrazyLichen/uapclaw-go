@@ -249,7 +249,7 @@ func (a *ReActAgent) ClearContextMessages(ctx context.Context, sess sessioninter
 	}
 	sessionID := sess.GetSessionID()
 	mc := a.contextEngine.GetContext(
-		"default_context", sessionID,
+		"default_context_id", sessionID,
 	)
 	if mc != nil {
 		_ = mc.ClearMessages(ctx, false)
@@ -1536,7 +1536,7 @@ func (a *ReActAgent) handleContextAbort(
 		return false
 	}
 	sessionID := sess.GetSessionID()
-	mc := a.contextEngine.GetContext("default_context", sessionID)
+	mc := a.contextEngine.GetContext("default_context_id", sessionID)
 	if mc != nil {
 		if current, readErr := mc.GetMessages(0, false); readErr == nil && len(current) > 0 {
 			mc.SetMessages(sanitizeAbortedTurnMessages(current, marker), false)

@@ -31,8 +31,9 @@ const (
 	// Python: COOPERATIVE_STOP_TYPE = "cooperative_stop"（snapshot_rail.py L101）
 	cooperativeStopType = "cooperative_stop"
 	// reactContextID 内层 ReAct 循环实际写入的上下文标识。
-	// 注意：不是 DeepAgent.CreateNewContextEngine 使用的 "default_context_id"。
-	reactContextID = "default_context"
+	// 与 DeepAgent.CreateNewContextEngine/react 取用键一致（Python 真相源
+	// 全仓统一 "default_context_id"，2026-12-06 全仓键名统一批）。
+	reactContextID = "default_context_id"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────

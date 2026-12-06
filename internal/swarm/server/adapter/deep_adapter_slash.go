@@ -119,9 +119,9 @@ func (d *DeepAdapter) collectMessagesForEvolve(sessionID string) []map[string]an
 	if contextEngine == nil {
 		return nil
 	}
-	// Go 创建侧 context ID 为 "default_context"（react_helpers.go initContext），
+	// Go 创建侧 context ID 为 "default_context_id"（react_helpers.go initContext），
 	// 非 Python 默认值 "default_context_id"——跟随 Go 创建侧
-	mc := contextEngine.GetContext("default_context", sessionID)
+	mc := contextEngine.GetContext("default_context_id", sessionID)
 	if mc == nil {
 		return nil
 	}

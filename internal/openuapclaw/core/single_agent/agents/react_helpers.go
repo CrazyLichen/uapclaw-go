@@ -75,7 +75,7 @@ func (a *ReActAgent) initContext(ctx context.Context, sess sessioninterfaces.Ses
 	if a.config != nil && len(a.config.ContextProcessors) > 0 {
 		opts = append(opts, ceinterface.WithProcessors(a.config.ContextProcessors))
 	}
-	modelCtx, err := a.contextEngine.CreateContext(ctx, "default_context", sess, opts...)
+	modelCtx, err := a.contextEngine.CreateContext(ctx, "default_context_id", sess, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("创建上下文失败: %w", err)
 	}

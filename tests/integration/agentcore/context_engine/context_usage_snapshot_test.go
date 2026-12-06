@@ -43,7 +43,7 @@ func (s *UsageBaselineSuite) TestContextUsageSnapshot_压缩后回落且四类�
 	engine := context_engine.NewContextEngine(config)
 	sess := newMockSessionFacade("sess-usage")
 
-	mc, err := engine.CreateContext(s.ctx, "default_context", sess)
+	mc, err := engine.CreateContext(s.ctx, "default_context_id", sess)
 	s.Require().NoError(err)
 	s.Require().NotNil(mc)
 
@@ -121,7 +121,7 @@ func (s *UsageBaselineSuite) TestContextUsageSnapshot_换模型后基线失效()
 	config.ContextWindowTokens = 200000
 	engine := context_engine.NewContextEngine(config)
 
-	mc, err := engine.CreateContext(s.ctx, "default_context", newMockSessionFacade("sess-model"))
+	mc, err := engine.CreateContext(s.ctx, "default_context_id", newMockSessionFacade("sess-model"))
 	s.Require().NoError(err)
 
 	assistantMsg := llm_schema.NewAssistantMessage("答复")

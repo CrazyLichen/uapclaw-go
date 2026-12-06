@@ -58,7 +58,7 @@ func countContent(msgs []llmschema.BaseMessage, want string) int {
 func (s *PauseResumeSuite) contextMessages(
 	h *teamharness.NativeHarness, sess *session.Session, withHistory bool,
 ) []llmschema.BaseMessage {
-	mc := h.DeepAgent().ReactAgent().ContextEngine().GetContext("default_context", sess.GetSessionID())
+	mc := h.DeepAgent().ReactAgent().ContextEngine().GetContext("default_context_id", sess.GetSessionID())
 	s.Require().NotNil(mc)
 	msgs, err := mc.GetMessages(0, withHistory)
 	s.Require().NoError(err)
@@ -109,7 +109,7 @@ func (s *PauseResumeSuite) TestI03_立即中止回滚并投递marker() {
 	// 回滚无对象可回（不是行为缺陷，是测试时序）。
 	s.Require().Eventually(func() bool {
 		return h.DeepAgent().ReactAgent().ContextEngine().
-			GetContext("default_context", sess.GetSessionID()) != nil
+			GetContext("default_context_id", sess.GetSessionID()) != nil
 	}, 5*time.Second, 20*time.Millisecond)
 
 	s.Require().NoError(h.Abort(s.Ctx, true))

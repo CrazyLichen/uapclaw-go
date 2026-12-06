@@ -566,7 +566,7 @@ func TestCollectMessagesForEvolve_消息读取(t *testing.T) {
 
 	ctx := t.Context()
 	sess := newEvolveTestSession(t, "collect-read-session")
-	mc, err := reactAgent.ContextEngine().CreateContext(ctx, "default_context", sess)
+	mc, err := reactAgent.ContextEngine().CreateContext(ctx, "default_context_id", sess)
 	if err != nil {
 		t.Fatalf("CreateContext 失败: %v", err)
 	}

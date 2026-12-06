@@ -29,7 +29,7 @@ func newCEAdapter(t *testing.T, sessionID string) (*DeepAdapter, context.Context
 	d.defaultModelName = "test-model"
 
 	sess := newEvolveTestSession(t, sessionID)
-	if _, err := ra.ContextEngine().CreateContext(ctx, "default_context", sess); err != nil {
+	if _, err := ra.ContextEngine().CreateContext(ctx, "default_context_id", sess); err != nil {
 		t.Fatalf("创建会话上下文失败: %v", err)
 	}
 	return d, ctx

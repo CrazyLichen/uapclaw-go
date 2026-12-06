@@ -192,7 +192,7 @@ func (s *SessionMemoryCompressorSuite) newBlockingAgentManager() (*cecontext.Ses
 func (s *SessionMemoryCompressorSuite) newRealModelContext(sess sessioninterfaces.SessionFacade) (iface.ModelContext, error) {
 	config := ceschema.NewContextEngineConfig()
 	engine := context_engine.NewContextEngine(config)
-	return engine.CreateContext(s.ctx, "default_context", sess)
+	return engine.CreateContext(s.ctx, "default_context_id", sess)
 }
 
 // bigMessages 构造越过 TriggerTokens 默认 10000 的消息集
