@@ -5972,6 +5972,7 @@
     "searchNoHitsHint": "This may be no match, OR the knowledge base is not fully indexed yet — check the document parse status and retry.",
     "triStateDefault": "Follow default",
     "triStateOn": "On",
-    "triStateOff": "Off"
+    "triStateOff": "Off",
+    "unsupportedFormat": "Unsupported file format{{ext}}. Supported: docx / pdf / xlsx / pptx / txt / markdown / csv / html / json and common images; for legacy Word (.doc), save as .docx first."
   }
 }

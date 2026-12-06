@@ -196,7 +196,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
     for (const file of Array.from(list)) {
       const ext = fileExt(file.name);
       if (!SUPPORTED_EXTS.includes(ext)) {
-        setError(t('knowledge.unsupportedFormat', { ext: ext || `（${file.name}）` }));
+        setError(t('knowledge.unsupportedFormat', { ext: `「${ext || file.name}」` }));
         continue;
       }
       if (files.some((f) => f.name === file.name && f.size === file.size)) continue;
