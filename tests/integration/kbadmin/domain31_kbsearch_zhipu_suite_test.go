@@ -1,7 +1,7 @@
 //go:build integration && llm
 
 // 领域 31 · 31.5c 反馈⑥真链验证：真实文档上传 → 真实 zhipu 免费 embedding-3
-// 入库 → kb.search.test 真向量检索命中（用户线上反馈"检索不到结果"复现/排除用例）。
+// 入库 → kb.search.stream 真向量检索命中（用户线上反馈"检索不到结果"复现/排除用例）。
 // sqlite provider（干净环境可复现，不依赖 chroma 运行库）+ chroma provider 双变体。
 //
 //	运行：CGO_ENABLED=1 go test -tags "sqlite_fts5 test integration llm" \
@@ -92,7 +92,7 @@ func (s *KBParsePipelineSuite) awaitZhipuStatus(kbID string, timeout time.Durati
 }
 
 // TestZhipu真链_上传后检索命中 sqlite provider 全真链：导入真实文档（含"需求模板"
-// 关键词）→ 解析 completed（真 embedding 入库）→ kb.search.test 命中该关键词。
+// 关键词）→ 解析 completed（真 embedding 入库）→ kb.search.stream 命中该关键词。
 func (s *KBSearchZhipuSuite) TestZhipu真链_sqlite上传后检索命中() {
 	s.ensureVec0ForTestBinary()
 	s.setupZhipuKB("it-zhipu-sqlite-kb", "sqlite")
@@ -162,15 +162,12 @@ func (s *KBParsePipelineSuite) logDocError(docID any) string {
 	return ""
 }
 
-// runSearchHit 发起 kb.search.test 并断言命中且正文含关键词。
+// runSearchHit 发起 kb.search.stream 并断言命中且正文含关键词。
 func (s *KBParsePipelineSuite) runSearchHit(kbID, query string) {
-	rid := s.env.Send("kb.search.test", map[string]any{
+	rawHits, _, errCode, errMsg := s.env.AwaitSearchStream(s.env.Send("kb.search.stream", map[string]any{
 		"kb_id": kbID, "query": query, "top_k": 5, "use_generated_questions": false,
-	}, "", false)
-	resp := s.env.AwaitUnary(rid)
-	s.Require().True(resp.OK, "kb.search.test 应成功: %v", resp.Payload)
-	rawHits, ok := resp.Payload["hits"].([]any)
-	s.Require().True(ok, "hits 应为数组: %v", resp.Payload["hits"])
+	}, "", false))
+	s.Require().Empty(errMsg, "kb.search.stream 应成功: %s (code=%s)", errMsg, errCode)
 	s.Require().NotEmpty(rawHits, "真向量检索应命中（query=%s）", query)
 	s.T().Logf("命中数=%d", len(rawHits))
 	for i, h := range rawHits {

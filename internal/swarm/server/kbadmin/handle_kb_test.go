@@ -139,9 +139,9 @@ func TestHandleKBRequest_ReparseCancelParse(t *testing.T) {
 	require.True(t, resp.OK, "%v", resp.Payload)
 }
 
-// TestHandleKBRequest_TaskProgressFanout kb.task.progress 全量对齐 + 提交渠道
-// 自动登记扇出（30.8 偏差：kb.task.subscribe 显式注册已摘除）
-func TestHandleKBRequest_TaskProgressFanout(t *testing.T) {
+// TestHandleKBRequest_TaskProgress kb.task.progress 全量拉取兜底（推送扇出面
+// 已摘除——31.5 收编：文档列表改前端自适应轮询，kb.task.progress 保留作兜底）
+func TestHandleKBRequest_TaskProgress(t *testing.T) {
 	d := newTestDomain(t)
 	t.Cleanup(d.Stop)
 	_ = d.KB.store.Task().Create(&KBTask{ID: "t1", DocID: "d1", KBID: "kb-1",
@@ -149,54 +149,9 @@ func TestHandleKBRequest_TaskProgressFanout(t *testing.T) {
 	resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r",
 		ReqMethod: schema.ReqMethodKBTaskProgress, Params: []byte(`{"task_ids":["t1"]}`)})
 	require.True(t, resp.OK, "%v", resp.Payload)
-	// kb.* 请求入口统一触达刷新（D-30-8-5）：上面 progress 请求的 ChannelID
-	// 已自动登记；换一个渠道直调等价入口验证扇出可达
-	d.registerTaskChannel("ch-1")
-	// 登记后事件扇出经注入的 push 函数可达（入口 progress 请求的空串渠道
-	// 也已登记，两个渠道各收一条；此处只断言 ch-1 的那条）
-	var got []TaskEvent
-	d.SetPushFunc(func(channelID string, e TaskEvent) {
-		if channelID == "ch-1" {
-			got = append(got, e)
-		}
-	})
-	d.Sink.EmitStatus(&ParseJob{TaskID: "t1", DocID: "d1", KBID: "kb-1"}, "completed", "")
-	require.Len(t, got, 1)
-	require.Equal(t, "t1", got[0].TaskID)
-}
-
-// TestRegisterTaskChannel_触达刷新与TTL清理 D-30-8-5：入口请求刷新 lastSeen；
-// cleanupStaleTaskChannels 剔除超龄渠道，刷新后渠道保留
-func TestRegisterTaskChannel_触达刷新与TTL清理(t *testing.T) {
-	d := newTestDomain(t)
-	t.Cleanup(d.Stop)
-	// kb.* 请求入口统一触达刷新
-	resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r",
-		ReqMethod: schema.ReqMethodKBTaskProgress, Params: []byte(`{}`)})
-	require.True(t, resp.OK)
-	d.subMu.Lock()
-	fresh := d.subscribers[""] // AgentRequest 无 ChannelID → 空串渠道
-	require.Contains(t, d.subscribers, "")
-	d.subMu.Unlock()
-	require.Greater(t, fresh, int64(0))
-
-	// 手工注入两个渠道：一个超龄、一个新鲜
-	d.subMu.Lock()
-	d.subscribers["stale"] = time.Now().Add(-taskChannelTTL - time.Minute).Unix()
-	d.subscribers["live"] = time.Now().Unix()
-	d.subMu.Unlock()
-	d.cleanupStaleTaskChannels(taskChannelTTL)
-	d.subMu.Lock()
-	require.NotContains(t, d.subscribers, "stale")
-	require.Contains(t, d.subscribers, "live")
-	require.Contains(t, d.subscribers, "")
-	d.subMu.Unlock()
-
-	// 剔除后该渠道不再收到扇出
-	var targets []string
-	d.SetPushFunc(func(channelID string, e TaskEvent) { targets = append(targets, channelID) })
-	d.Sink.EmitStatus(&ParseJob{TaskID: "t1", DocID: "d1", KBID: "kb-1"}, "completed", "")
-	require.NotContains(t, targets, "stale")
+	tasks, ok := resp.Payload["tasks"].([]any)
+	require.True(t, ok, "tasks 应为数组: %v", resp.Payload["tasks"])
+	require.Len(t, tasks, 1)
 }
 
 // TestHandleKBRequest_未知方法 测试分发 default 分支
@@ -316,8 +271,9 @@ func TestHandleKBRequest_ChunkNotFound(t *testing.T) {
 	require.Equal(t, ErrCodeChunkNotFound, resp.Payload["error_code"])
 }
 
-// TestHandleKBRequest_SearchTest 30.6b：kb.search.test 分发全链
-func TestHandleKBRequest_SearchTest(t *testing.T) {
+// TestHandleKBRequest_SearchStream 31.5 收编批：kb.search.stream 分发——
+// 应答回 search_id，检索/答案经 kb.search.event 事件推送（emitSearchEvent）
+func TestHandleKBRequest_SearchStream(t *testing.T) {
 	d := newTestDomain(t)
 	t.Cleanup(d.Stop)
 	// 种库 + 语料（真实 chroma collection）
@@ -336,18 +292,38 @@ func TestHandleKBRequest_SearchTest(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	// OK 路径
+	// 流式路径：注入 push 收集事件；应答只回 search_id
+	var events []SearchEvent
+	d.SetPushFunc(func(channelID, eventName string, data any) {
+		if eventName == "kb.search.event" {
+			events = append(events, data.(SearchEvent))
+		}
+	})
 	resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r1",
-		ReqMethod: schema.ReqMethodKBSearchTest,
+		ReqMethod: schema.ReqMethodKBSearchStream,
 		Params:    []byte(`{"kb_id":"kbc","query":"检索测试语料退款","top_k":3}`)})
 	require.True(t, resp.OK, "%v", resp.Payload)
-	hits := resp.Payload["hits"].([]any)
-	require.NotEmpty(t, hits)
+	searchID, _ := resp.Payload["search_id"].(string)
+	require.NotEmpty(t, searchID, "应答应携带 search_id")
+	require.Eventually(t, func() bool {
+		for _, ev := range events {
+			if ev.SearchID == searchID && ev.Phase == "hits" {
+				return len(ev.Hits) > 0
+			}
+		}
+		return false
+	}, 10*time.Second, 50*time.Millisecond, "应收到带命中的 hits 事件")
+	require.Eventually(t, func() bool {
+		for _, ev := range events {
+			if ev.SearchID == searchID && ev.Phase == "done" {
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 50*time.Millisecond, "应收到 done 事件")
 
-	// KB 不存在
-	resp = HandleKBRequest(d, &schema.AgentRequest{RequestID: "r2",
-		ReqMethod: schema.ReqMethodKBSearchTest,
-		Params:    []byte(`{"kb_id":"nope","query":"x","top_k":3}`)})
-	require.False(t, resp.OK)
-	require.Equal(t, ErrCodeKBNotFound, resp.Payload["error_code"])
+	// KB 不存在：事件 error 相位 + 错误上抛……事件异步，直调 StreamTest 验证
+	seedErr := d.Search.StreamTest(context.Background(), SearchTestRequest{KBID: "nope", Query: "x"},
+		"sid-err", func(ev SearchEvent) {})
+	require.Error(t, seedErr)
 }

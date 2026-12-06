@@ -2,7 +2,9 @@ package kbadmin
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"github.com/google/uuid"
@@ -12,9 +14,11 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/extractor"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
@@ -52,9 +56,17 @@ const stallScanThreshold = 10 * time.Minute
 // docDeleteTimeout 文档删除整体超时（31.5m 反馈④；向量库逐块删除挂死保护）
 const docDeleteTimeout = 30 * time.Second
 
-// taskChannelTTL 任务事件推送渠道注册表 TTL（30.8 D-30-8-5：超龄未触达剔除，
-// 与停滞扫描阈值同量级；活跃页面每次 reload 均发 kb.* 请求刷新，无感知）
-const taskChannelTTL = 10 * time.Minute
+// searchStreamTimeout 检索流式整体超时（检索 + rerank + LLM 答案流式）
+const searchStreamTimeout = 5 * time.Minute
+
+// newSearchStreamID 流次标识（crypto/rand 32 位十六进制，同 newUploadID 口径）
+func newSearchStreamID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -72,14 +84,22 @@ type Domain struct {
 	store *Store
 	// Worker 解析执行器（30.2）
 	Worker *ParseWorker
-	// Sink 进度观察者（kb.task 推送源）
+	// Sink 进度观察者（stage/progress 台账 + 停滞扫描；事件半边已摘除）
 	Sink *ProgressSink
-	// subscribers 任务事件推送渠道注册表（channelID → lastSeen Unix 秒；
-	// kb.* 请求入口触达刷新 + 周期扫描清理，30.8 D-30-8-5）
-	subMu       sync.Mutex
-	subscribers map[string]int64
-	// push 推送函数（server 侧注入：事件 → WS 帧写出）
-	push func(channelID string, event TaskEvent)
+	// push 通用事件推送（server 侧注入：事件名 + 载荷 → WS event 帧写出；
+	// kb.search.stream 检索流式消费）
+	push func(channelID, eventName string, data any)
+	// pushMu 保护 push 接线与待发缓冲（接线发生在首个 kb.* 请求应答写帧期，
+	// 流式 goroutine 可能先于接线产生事件——缓冲待接线后冲刷）
+	pushMu      sync.Mutex
+	pendingPush []pendingPushEvent
+}
+
+// pendingPushEvent 接线前缓冲的待发事件
+type pendingPushEvent struct {
+	channelID string
+	eventName string
+	data      any
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -99,12 +119,11 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	docSvc := NewDocService(store, kbFactory)
 	docSvc.SetUploadsRoot(filepath.Join(path.WorkspaceDir(), "kb_uploads"))
 	d := &Domain{
-		KB:          kbSvc,
-		Doc:         docSvc,
-		Chunk:       NewChunkService(store, kbFactory),
-		Search:      NewSearchService(store, kbFactory),
-		store:       store,
-		subscribers: make(map[string]int64),
+		KB:     kbSvc,
+		Doc:    docSvc,
+		Chunk:  NewChunkService(store, kbFactory),
+		Search: NewSearchService(store, kbFactory),
+		store:  store,
 	}
 	// 30.5 上传槽位表：落盘根目录置于 WorkspaceDir()/kb_uploads（既有
 	// isPathWithinUserDirs 边界内，file.upload_chunk 复用协议可直接写）；
@@ -133,9 +152,23 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	}()
 	// 30.2 解析任务链装配：worker 池 + 进度观察者 + 任务提交/取消接线 +
 	// 停滞扫描周期任务（spec §2）
-	d.Sink = NewProgressSink(store, d.fanoutTaskEvent)
+	d.Sink = NewProgressSink(store)
 	d.Worker = NewParseWorker(store, kbFactory, 2)
 	d.Worker.SetSink(d.Sink)
+	// 删库前置：在途解析任务取消接线（KBService.Delete ①）
+	kbSvc.cancelTask = d.Worker.CancelTask
+	// graph 类型 KB 的三元组抽取装配（此前零调用——tripleStep 静默跳过，
+	// 图库入库从不产生 triple 索引）：默认模型装配文本 LLM + WKGraphExtractor
+	//（WeKnora graphBuilder 一比一移植，31.5u 推荐装配）；无可用模型时
+	// 保持 nil——与 UseGraph=false 等价语义，解析不阻塞（软失败对齐 caption）
+	if client, match := resolveEnhanceLLM(""); client != nil {
+		d.Worker.SetTripleExtractor(extractor.NewWKGraphExtractor(client, "Chinese"))
+		logger.Info(logComponent).Str("match", match).
+			Msg("kb graph triple extractor wired (default model)")
+	} else {
+		logger.Warn(logComponent).
+			Msg("no default LLM, graph triple extraction disabled")
+	}
 	d.Doc.SetEnqueue(d.Worker.Enqueue)
 	d.Doc.SetCancelFn(d.Worker.CancelTask)
 	go func() {
@@ -143,11 +176,28 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		defer ticker.Stop()
 		for range ticker.C {
 			d.Sink.ScanStalled(stallScanThreshold)
-			// 渠道注册表周期清理（30.8 D-30-8-5）：超龄未触达的渠道剔除扇出名册
-			d.cleanupStaleTaskChannels(taskChannelTTL)
 		}
 	}()
 	d.Worker.Start()
+	// 启动期台账登记（进程重启/域重建后 factory 内存登记表为空——建库/改配置
+	// 路径的登记只在当次进程内有效；消费方 CreateKnowledgeBase 查内存表落空
+	// 即 "config 未登记"。此处域启动时统一从台账补登，登记权归属 kbadmin 域，
+	// 消费方不再各自懒登记。CreateCollection 对 chroma get-or-create 幂等，
+	// milvus 登记 store=nil 占位。单库失败只告警不阻断启动——坏库不拖垮域。
+	if kbs, err := store.KB().List(); err != nil {
+		logger.Error(logComponent).Err(err).Msg("kb ledger list failed on domain startup registration")
+	} else {
+		for i := range kbs {
+			if _, ok := kbFactory.Config(kbs[i].ID); ok {
+				continue
+			}
+			if err := kbFactory.CreateCollection(context.Background(), kbs[i].ID, kbs[i].ConfigJSON); err != nil {
+				logger.Error(logComponent).Err(err).
+					Str("kb_id", kbs[i].ID).
+					Msg("kb ledger config registration failed on domain startup")
+			}
+		}
+	}
 	return d, nil
 }
 
@@ -159,39 +209,33 @@ func (d *Domain) Stop() {
 	d.KB.CloseIndexers()
 }
 
-// SetPushFunc 注入推送函数（server 侧接线：事件 → WS 帧写出）
-func (d *Domain) SetPushFunc(fn func(channelID string, event TaskEvent)) { d.push = fn }
+// SetPushFunc 注入通用事件推送函数（server 侧接线：事件名 + 载荷 → WS 帧写出）。
+// 接线前缓冲的事件按序冲刷。
+func (d *Domain) SetPushFunc(fn func(channelID, eventName string, data any)) {
+	d.pushMu.Lock()
+	d.push = fn
+	pending := d.pendingPush
+	d.pendingPush = nil
+	d.pushMu.Unlock()
+	for _, p := range pending {
+		fn(p.channelID, p.eventName, p.data)
+	}
+}
 
-// fanoutTaskEvent 事件扇出：逐已登记渠道经 push 发出（渠道由 kb.* 请求入口
-// 触达刷新登记，D-30-8-5；原 kb.task.subscribe 显式注册已摘除）
-func (d *Domain) fanoutTaskEvent(event TaskEvent) {
-	d.subMu.Lock()
-	targets := make([]string, 0, len(d.subscribers)+1)
-	for ch := range d.subscribers {
-		targets = append(targets, ch)
+// emitSearchEvent 检索流式事件推送（kb.search.stream 发起渠道定向）。push 未
+// 接线时缓冲（接线竞态窗口），接线后立即冲刷。
+func (d *Domain) emitSearchEvent(channelID string, ev SearchEvent) {
+	d.pushMu.Lock()
+	if d.push == nil {
+		d.pendingPush = append(d.pendingPush, pendingPushEvent{
+			channelID: channelID, eventName: "kb.search.event", data: ev,
+		})
+		d.pushMu.Unlock()
+		return
 	}
-	d.subMu.Unlock()
-	// 31.5b 反馈：终态事件（status）不可依赖渠道注册表——注册靠 kb.* 请求触达
-	// 保活（TTL 10 分钟），用户停页不动超时被剔除后终态丢失（前端卡在中间态，
-	// 手动刷新才恢复）。终态广播到 "web" 全局渠道（WebChannel 广播给所有连接，
-	// 事件自带 kb_id/task_id 前端自过滤）；中间态保持定向扇出降噪。
-	if event.Phase == "status" {
-		dup := false
-		for _, ch := range targets {
-			if ch == "web" {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			targets = append(targets, "web")
-		}
-	}
-	for _, ch := range targets {
-		if d.push != nil {
-			d.push(ch, event)
-		}
-	}
+	fn := d.push
+	d.pushMu.Unlock()
+	fn(channelID, "kb.search.event", ev)
 }
 
 // IsKBMethod 判定是否 kb.* 方法族
@@ -277,9 +321,6 @@ func guardLockedKB(domain *Domain, request *schema.AgentRequest) (*schema.AgentR
 // 对齐 repositories.HandleProjectRequest 写法：返回 *schema.AgentResponse，
 // 失败经 OK=false + payload.error_code 表达；由 server 侧薄适配写回。
 func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.AgentResponse {
-	// 渠道触达刷新（30.8 D-30-8-5）：任何 kb.* 请求证明该渠道活跃，
-	// 统一在入口刷新 lastSeen + 首次登记（含提交解析任务的请求）
-	domain.registerTaskChannel(request.ChannelID)
 	// 31.5 系统库护栏：readonly/sealed 库写路径拦截（拍板 4/5）
 	if resp, blocked := guardLockedKB(domain, request); blocked {
 		return resp
@@ -647,8 +688,10 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			"tier":   string(diag.SelectedTier),
 			"stats":  previewStats(chunks),
 		})
-	// ── 检索测试面（30.6b 摘除）──
-	case schema.ReqMethodKBSearchTest:
+	// ── 检索测试面（31.5 收编批：同步 kb.search.test 摘除，改流式 kb.search.stream
+	// ——请求应答只回 search_id，检索/答案经 kb.search.event 事件帧分阶段推送，
+	// 对齐 WK 聊天流式检索呈现）──
+	case schema.ReqMethodKBSearchStream:
 		var p struct {
 			KBID                  string        `json:"kb_id"`
 			KBIDs                 []string      `json:"kb_ids"`
@@ -663,25 +706,27 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		if err := parseParams(request, &p); err != nil {
 			return errorResponse(request, err.Error(), ErrCodeKBInvalidParams)
 		}
-		result, err := domain.Search.Test(context.Background(), SearchTestRequest{
-			KBID: p.KBID, KBIDs: p.KBIDs, Query: p.Query, TopK: p.TopK,
-			ScoreThreshold:        p.ScoreThreshold,
-			UseGeneratedQuestions: p.UseGeneratedQuestions,
-			Rerank:                p.Rerank,
-			RerankEnabled:         p.RerankEnabled,
-			WithAnswer:            p.WithAnswer,
-		})
+		searchID, err := newSearchStreamID()
 		if err != nil {
-			if errors.Is(err, ErrKBNotFound) {
-				return errorResponse(request, err.Error(), ErrCodeKBNotFound)
-			}
 			return errorResponse(request, err.Error(), ErrCodeKBInternal)
 		}
-		return okResponse(request, map[string]any{
-			"hits":        mustJSONAny(result.Hits),
-			"answer":      result.Answer,
-			"answer_refs": mustJSONAny(result.AnswerRefs),
-		})
+		// 后台执行：请求应答即时返回，事件经 kb.search.event 分阶段推送（答案
+		// LLM 流式生成可能数十秒；ctx 独立于请求——响应帧写出后请求 ctx 已终结）
+		streamCtx, cancel := context.WithTimeout(context.Background(), searchStreamTimeout)
+		go func() {
+			defer cancel()
+			_ = domain.Search.StreamTest(streamCtx, SearchTestRequest{
+				KBID: p.KBID, KBIDs: p.KBIDs, Query: p.Query, TopK: p.TopK,
+				ScoreThreshold:        p.ScoreThreshold,
+				UseGeneratedQuestions: p.UseGeneratedQuestions,
+				Rerank:                p.Rerank,
+				RerankEnabled:         p.RerankEnabled,
+				WithAnswer:            p.WithAnswer,
+			}, searchID, func(ev SearchEvent) {
+				domain.emitSearchEvent(request.ChannelID, ev)
+			})
+		}()
+		return okResponse(request, map[string]any{"search_id": searchID})
 	// 其余方法族：30.1 只注册不实现（spec D-30-1-2，30.6 各批摘除；
 	// 30.2 已摘除 kb.doc.list/get/reparse/cancel_parse 与 kb.task.progress/subscribe；
 	// 30.6a 已摘除 kb.chunk.list/update/revisions/revert/delete/list_questions

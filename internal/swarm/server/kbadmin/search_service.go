@@ -7,10 +7,14 @@ package kbadmin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 )
@@ -95,6 +99,9 @@ type SearchHit struct {
 	// Legs 条目级命中来源（31.5d hybrid 融合标注 metadata kb_hybrid_legs 透传：
 	// vector / sparse / vector+sparse；非 hybrid 或旧数据为空）
 	Legs string `json:"legs,omitempty"`
+	// GraphExpanded 图扩展标志（graph_kb.go 图路径出口 metadata graph_expanded
+	// 打标；回落 SimpleKB 路径为 false——前端"图扩展"徽标消费）
+	GraphExpanded bool `json:"graph_expanded,omitempty"`
 	// VectorScore 向量腿原始分（余弦相似度；legs 含 vector 时有效）
 	VectorScore float64 `json:"vector_score,omitempty"`
 	// SparseScore 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
@@ -116,7 +123,7 @@ func NewSearchService(store *Store, kbFactory *RetrievalKBFactory) *SearchServic
 
 // Test 检索测试主链（spec §4 编排顺序固定：构造实例 → 检索/聚合 → 生成问题
 // 过滤 → 徽标 → enabled 回查 → [WithAnswer 答案渲染]）
-func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) (*SearchTestResult, error) {
+func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]SearchHit, error) {
 	kbType, err := s.kbType(ctx, req.KBID)
 	if err != nil {
 		return nil, err
@@ -187,7 +194,7 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) (*Searc
 			kbs = append(kbs, kb)
 		}
 		if len(kbs) == 0 {
-			return &SearchTestResult{Hits: []SearchHit{}}, nil
+			return []SearchHit{}, nil
 		}
 		merged, err := knowledgebase.RetrieveMultiKBWithSource(ctx, kbs, req.Query, retrievalCfg, &retrievalCfg.TopK)
 		if err != nil {
@@ -310,6 +317,8 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) (*Searc
 		hit.Legs, _ = sd.metadata["kb_hybrid_legs"].(string)
 		hit.VectorScore, _ = sd.metadata["kb_vector_score"].(float64)
 		hit.SparseScore, _ = sd.metadata["kb_sparse_score"].(float64)
+		// 图扩展标志（graph_kb.go 图路径出口 metadata graph_expanded 打标）
+		hit.GraphExpanded, _ = sd.metadata["graph_expanded"].(bool)
 		if kind == "generated_question" {
 			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）
 		}
@@ -350,25 +359,67 @@ func (s *SearchService) Test(ctx context.Context, req SearchTestRequest) (*Searc
 	// 31.5w：基础去重/近重复合并/查询扩展/rerank/父块回捞/FilterTopK 已全部
 	// 下沉 SimpleKB.Retrieve（编排统一，对齐 WeKnora chat pipeline 顺序），
 	// 检索测试面不再重复编排（原 31.5z 编排段删除——规则 8）
-	hits = mergeImageEvidence(hits)
-	result := &SearchTestResult{Hits: hits}
-	// 2026-12-05 spec §1.2：答案渲染——hits 定稿后取 chunks 走主模型同步一次
-	// 调用；0 结果不调 LLM（对齐 WeKnora CLI 语义：0 结果给诊断提示而非空答案）
-	if req.WithAnswer && len(hits) > 0 {
-		answer, refs, aerr := s.generateAnswer(ctx, req.Query, hits)
-		if aerr != nil {
-			return nil, aerr
-		}
-		result.Answer = answer
-		result.AnswerRefs = refs
-	}
-	return result, nil
+	return hits, nil
 }
 
-// generateAnswer 答案生成（2026-12-05 spec §1.2-§1.4）：hits 拼上下文 →
-// WeKnora default_kb 系统消息 + default_context 用户消息 → 主模型单次调用。
-// prompt 对齐 enhance 链路：enhanceLLMHook("") 回落 is_default 条目。
-func (s *SearchService) generateAnswer(ctx context.Context, query string, hits []SearchHit) (string, []SearchAnswerRef, error) {
+// SearchEvent 检索流式事件（kb.search.stream 载荷，31.5 收编批）：phase =
+// started / hits / answer_delta / done / error。对齐 WK 聊天流式检索呈现
+// （RagPipelineProgress：检索中 → 命中上屏 → 答案流式）——检索测试面板不再
+// 同步阻塞等全量结果。
+type SearchEvent struct {
+	// SearchID 流次标识（发起 RPC 应答下发，前端按此过滤事件）
+	SearchID string `json:"search_id"`
+	// Phase 事件相位
+	Phase string `json:"phase"`
+	// Hits 命中列表（phase=hits 时有值）
+	Hits []SearchHit `json:"hits,omitempty"`
+	// Delta 答案增量文本（phase=answer_delta 时有值）
+	Delta string `json:"delta,omitempty"`
+	// Answer 完整答案（phase=done 时有值，兜底校验用）
+	Answer string `json:"answer,omitempty"`
+	// Refs 引用映射（phase=done 时有值）
+	Refs []SearchAnswerRef `json:"refs,omitempty"`
+	// Error 错误信息（phase=error 时有值）
+	Error string `json:"error,omitempty"`
+	// ErrorCode 业务错误码（phase=error 时有值；KB_NOT_FOUND 等前端分流消费）
+	ErrorCode string `json:"error_code,omitempty"`
+}
+
+// StreamTest 流式检索编排：started → hits（检索定稿一次性上屏）→
+// answer_delta（LLM 流式增量）→ done（完整答案 + 引用映射）/ error。
+// 0 结果不调 LLM（对齐 WeKnora CLI 语义：0 结果给诊断提示而非空答案）。
+func (s *SearchService) StreamTest(ctx context.Context, req SearchTestRequest, searchID string, emit func(SearchEvent)) error {
+	push := func(ev SearchEvent) {
+		ev.SearchID = searchID
+		emit(ev)
+	}
+	push(SearchEvent{Phase: "started"})
+	hits, err := s.retrieve(ctx, req)
+	if err != nil {
+		logger.Error(logComponent).Str("event_type", "KB_SEARCH_ERROR").
+			Str("method", "SearchService.StreamTest").Err(err).
+			Msg("kb search stream retrieve failed")
+		push(SearchEvent{Phase: "error", Error: err.Error(), ErrorCode: searchEventErrCode(err)})
+		return err
+	}
+	push(SearchEvent{Phase: "hits", Hits: hits})
+	if !req.WithAnswer || len(hits) == 0 {
+		push(SearchEvent{Phase: "done"})
+		return nil
+	}
+	answer, refs, aerr := s.streamAnswer(ctx, req.Query, hits, push)
+	if aerr != nil {
+		push(SearchEvent{Phase: "error", Error: aerr.Error(), ErrorCode: searchEventErrCode(aerr), Hits: hits})
+		return aerr
+	}
+	push(SearchEvent{Phase: "done", Answer: answer, Refs: refs, Hits: hits})
+	return nil
+}
+
+// streamAnswer 答案流式生成（2026-12-05 spec §1.2-§1.4 的流式版）：hits 拼
+// 上下文 → WeKnora default_kb 系统消息 + default_context 用户消息 → 主模型
+// Stream 调用逐增量 emit；prompt 对齐 enhance 链路（enhanceLLMHook("") 回落）。
+func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
 	client, _ := enhanceLLMHook("")
 	if client == nil {
 		return "", nil, fmt.Errorf("generate answer: LLM 未装配（config.yaml 无默认模型）")
@@ -377,19 +428,48 @@ func (s *SearchService) generateAnswer(ctx context.Context, query string, hits [
 	if err != nil {
 		return "", nil, err
 	}
-	resp, err := invokeMessages(ctx, client, system, user)
-	if err != nil {
+	chunks, serr := client.Stream(ctx, model_clients.NewMessagesParam(
+		llmschema.NewSystemMessage(system), llmschema.NewUserMessage(user)))
+	if serr != nil {
 		logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
-			Str("method", "SearchService.generateAnswer").
-			Int("hits_count", len(hits)).Bool("with_answer", true).Err(err).
-			Msg("kb search answer generation failed")
-		return "", nil, err
+			Str("method", "SearchService.streamAnswer").
+			Int("hits_count", len(hits)).Bool("with_answer", true).Err(serr).
+			Msg("kb search answer stream open failed")
+		return "", nil, serr
+	}
+	var b strings.Builder
+	for chunk := range chunks {
+		if chunk == nil {
+			continue
+		}
+		if chunk.StreamError != nil {
+			logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
+				Str("method", "SearchService.streamAnswer").
+				Int("hits_count", len(hits)).Bool("with_answer", true).Err(chunk.StreamError).
+				Msg("kb search answer stream failed")
+			return "", nil, chunk.StreamError
+		}
+		if text := chunk.Content.Text(); text != "" {
+			b.WriteString(text)
+			emit(SearchEvent{Phase: "answer_delta", Delta: text})
+		}
 	}
 	refs := make([]SearchAnswerRef, 0, len(hits))
 	for i := range hits {
 		refs = append(refs, SearchAnswerRef{Ref: i + 1, ChunkID: hits[i].ChunkID, DocID: hits[i].DocID})
 	}
-	return resp, refs, nil
+	return b.String(), refs, nil
+}
+
+// searchEventErrCode 检索错误 → 业务码（前端分流消费；同 handle 层同步映射口径）
+func searchEventErrCode(err error) string {
+	if errors.Is(err, ErrKBNotFound) {
+		return ErrCodeKBNotFound
+	}
+	if errors.Is(err, ErrDocNotFound) {
+		return ErrCodeKBNotFound
+	}
+	return ErrCodeKBInternal
 }
 
 // mergeImageEvidence 同 image_path 去重：image_vector 命中被 caption/ocr 命中

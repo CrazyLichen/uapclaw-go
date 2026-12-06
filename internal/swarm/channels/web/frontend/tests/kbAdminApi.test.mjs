@@ -60,7 +60,7 @@ const canned308 = {
   'kb.doc.cancel_upload': { cancelled: true },
   'kb.doc.download': { data_base64: 'AAAA', eof: true, offset: 0 },
   'kb.task.progress': { tasks: [{ id: 't1', status: 'completed' }] },
-  'kb.search.test': { hits: [{ text: 'x', score: 0.9, source: 'vector', doc_id: 'd1', chunk_id: 'c1' }] },
+  'kb.search.stream': { search_id: 'sid-1' },
   'kb.chunk.list': { chunks: [{ id: 'c1', doc_id: 'd1', kb_id: 'k1', text: '正文', revision: 1, enabled: true, locators_json: '[]' }], total: 1 },
   'kb.chunk.update': { chunk: { id: 'c1', revision: 2 } },
   'kb.chunk.revisions': { revisions: [{ id: 'r1', chunk_id: 'c1', revision: 1, content_json: '{"text":"旧"}' }] },
@@ -74,6 +74,10 @@ function fakeClient308(calls) {
     async request(method, params) {
       calls.push({ method, params: params ?? {} });
       return canned308[method] ?? {};
+    },
+    on(event, handler) {
+      calls.push({ event, handler: typeof handler });
+      return () => undefined;
     },
   };
 }
@@ -93,7 +97,7 @@ test('30.8 doc/task/upload/download/search 方法名与参数组装逐一断言'
   await api.cancelUpload('u');
   await api.downloadChunk({ path: 'p', offset: 0, limit: 100 });
   await api.taskProgress({ task_ids: ['t1'], kb_id: 'k1' });
-  await api.searchTest({ kb_id: 'k1', query: 'q', top_k: 5 });
+  await api.searchStream({ kb_id: 'k1', query: 'q', top_k: 5 }, () => {});
   assert.deepEqual(calls, [
     { method: 'kb.doc.list', params: { kb_id: 'k1', status: '' } },
     { method: 'kb.doc.get', params: { id: 'd1' } },
@@ -107,14 +111,14 @@ test('30.8 doc/task/upload/download/search 方法名与参数组装逐一断言'
     { method: 'kb.doc.cancel_upload', params: { upload_id: 'u' } },
     { method: 'kb.doc.download', params: { path: 'p', offset: 0, limit: 100 } },
     { method: 'kb.task.progress', params: { task_ids: ['t1'], kb_id: 'k1' } },
-    { method: 'kb.search.test', params: { kb_id: 'k1', query: 'q', top_k: 5 } },
+    { method: 'kb.search.stream', params: { kb_id: 'k1', query: 'q', top_k: 5 } },
+    { event: 'kb.search.event', handler: 'function' },
   ]);
   assert.equal((await api.listDocs('k1'))[0].id, 'd1');
   assert.equal((await api.batchDeleteDocs(['d1']))[0].ok, true);
   assert.equal((await api.completeUpload('u')).final_path, 'p');
   assert.equal((await api.downloadChunk({ path: 'p', offset: 0, limit: 100 })).eof, true);
   assert.equal((await api.taskProgress({ task_ids: [], kb_id: 'k1' }))[0].status, 'completed');
-  assert.equal((await api.searchTest({ kb_id: 'k1', query: 'q', top_k: 5 }))[0].source, 'vector');
 });
 
 test('30.8 chunk 族方法名与参数组装逐一断言（getChunk 用 list 过滤）', async () => {

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	_ "golang.org/x/image/webp" // webp 解码器副作用注册
 )
 
@@ -559,8 +560,17 @@ func (dm *docxModel) extractImages(paraXML []byte, filename string, paragraphNum
 		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
-			// 坏图炸整篇（对齐 Python Image.open 异常冒泡）
-			return nil, fmt.Errorf("decode image %s: %w", rEmbed, err)
+			// 单图失败跳过不炸整篇（对齐 WeKnora docx_parser.py:443-467——
+			// UnrecognizedImageError → warning "Skipping image" → return None，
+			// Image.open 外层 except Exception 亦 return None；WMF/EMF 等
+			// Go 不支持的格式丢一张图，其余内容照常解析）
+			logger.Warn(logComponent).
+				Str("r_embed", rEmbed).
+				Str("file_name", filename).
+				Int("paragraph_num", paragraphNum).
+				Str("format_error", err.Error()).
+				Msg("unrecognized image format, skipping image")
+			continue
 		}
 		// RGBA/P → RGB：Go 统一转 RGBA 画布（png/jpeg/gif 注册由各包 init 完成）
 		rgb := toRGBImage(img)

@@ -10,6 +10,7 @@ import {
 } from '../../utils/sourceLocate/sourceLocatorDom';
 import { parseSourceLocators, sourceQuoteText } from '../../utils/sourceLocate/sourceLocator';
 import type { KBSourceLocator } from '../../utils/sourceLocate/sourceLocator';
+import { decodeBlobText } from '../../utils/textDecode';
 
 // TextLocateViewProps 入参
 interface TextLocateViewProps {
@@ -38,7 +39,8 @@ export function TextLocateView({ blobUrl, fileName, locators, scope, markdownMod
     let cancelled = false;
     setStatus('loading');
     fetch(blobUrl)
-      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+      .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob(); })
+      .then((blob) => decodeBlobText(blob))
       .then((content) => { if (!cancelled) { setText(content); setStatus('ready'); } })
       .catch(() => { if (!cancelled) setStatus('error'); });
     return () => { cancelled = true; };

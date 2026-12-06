@@ -718,9 +718,10 @@ func isFullPayloadEvent(eventName string) bool {
 		"chat.usage_metadata":       true,
 		"chat.usage_summary":        true,
 		"chat.file":                 true,
-		// kb.task.event（30.8）：kbadmin 解析进度推送，payload 携带 kb_task_event
-		// 透传给前端 taskEventStore（缺失会掉 pure-text 路径剥载荷）
-		"kb.task.event": true,
+		// kb.search.event（31.5 收编批）：kb.search.stream 检索流式事件
+		// （started/hits/answer_delta/done）透传给前端检索测试面板
+		// （原 kb.task.event 推送面已摘除——文档列表改前端自适应轮询）
+		"kb.search.event": true,
 	}
 
 	if fullPayloadEvents[eventName] {

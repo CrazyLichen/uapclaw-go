@@ -116,5 +116,10 @@ func (r *DiagnosisRouter) Select(_ context.Context, _ any) ([]string, error) {
 			Str("target", target).
 			Msg("diagnosis router: unserviced exit (node not assembled yet)")
 	}
+	logger.Info(logger.ComponentAgentCore).
+		Str("src", r.src).
+		Str("action", action).
+		Str("target", target).
+		Msg("diagnosis router: route decided")
 	return []string{target}, nil
 }

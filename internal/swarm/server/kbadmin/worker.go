@@ -282,9 +282,6 @@ func (w *ParseWorker) finishTask(task *KBTask, status, errMsg string) {
 		logger.Error(logComponent).Str("task_id", task.ID).Err(err).
 			Msg("task finish update failed")
 	}
-	if w.sink != nil {
-		w.sink.EmitStatus(&ParseJob{TaskID: task.ID, DocID: task.DocID, KBID: task.KBID}, status, errMsg)
-	}
 }
 
 // syncDocStatus 文档状态跟随任务终态

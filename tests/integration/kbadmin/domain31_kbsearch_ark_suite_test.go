@@ -1,7 +1,7 @@
 //go:build integration && llm
 
 // 领域 31 · 31.5c 反馈⑥真链验证（ark coding plan 变体）：真实文档上传 →
-// 真实 doubao-embedding-vision 入库 → kb.search.test 真向量检索命中。
+// 真实 doubao-embedding-vision 入库 → kb.search.stream 真向量检索命中。
 // Ark Coding Plan 网关（/api/coding/v3）对 embedding 走 OpenAI 兼容协议；
 // 文本档 embedding 模型不支持 coding plan，可用的是 doubao-embedding-vision
 // 系列（2026-12-03 实测）。key 从环境变量 ARK_CODING_API_KEY 读取（未注入即
@@ -65,7 +65,7 @@ func (s *KBSearchArkSuite) setupArkKB(kbID, provider string) {
 }
 
 // TestArk真链_sqlite上传后检索命中 sqlite provider 全真链：导入含关键词文档 →
-// 解析 completed（真 embedding 入库）→ kb.search.test 命中。
+// 解析 completed（真 embedding 入库）→ kb.search.stream 命中。
 func (s *KBSearchArkSuite) TestArk真链_sqlite上传后检索命中() {
 	s.ensureVec0ForTestBinary()
 	s.setupArkKB("it-ark-sqlite-kb", "sqlite")

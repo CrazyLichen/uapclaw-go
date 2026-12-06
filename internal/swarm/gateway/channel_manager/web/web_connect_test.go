@@ -634,9 +634,9 @@ func TestWebChannel_WebSocket连接_带sessionID(t *testing.T) {
 	assert.True(t, resp["ok"].(bool))
 }
 
-// TestWebChannel_Send_kbTaskEvent 30.8：kb.task.event 经 WebChannel.Send 产出
-// {"type":"event","event":"kb.task.event","payload.kb_task_event"} 帧到达 WS 客户端
-// （full-payload 白名单透传；缺失会掉 pure-text 路径剥掉 kb_task_event 载荷）
+// TestWebChannel_Send_kbSearchEvent 31.5 收编批：kb.search.event 经 WebChannel.Send 产出
+// {"type":"event","event":"kb.search.event","payload":{...}} 帧到达 WS 客户端
+// （full-payload 白名单透传；缺失会掉 pure-text 路径剥掉事件载荷）
 func TestWebChannel_Send_kbTaskEvent(t *testing.T) {
 	wc := NewWebChannel(WebChannelConfig{Enabled: true}, nil, nil)
 	RegisterWebHandlers(&WebHandlersBindParams{Channel: wc})
@@ -653,13 +653,10 @@ func TestWebChannel_Send_kbTaskEvent(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = conn.Close() }()
 
-	// 读帧直至收到 kb.task.event（跳过连接握手期可能出现的其他帧）
+	// 读帧直至收到 kb.search.event（跳过连接握手期可能出现的其他帧）
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	msg := schema.NewEventMessage("web", "sess-1", "kb.task.event", map[string]any{
-		"kb_task_event": map[string]any{
-			"task_id": "t1", "doc_id": "d1", "kb_id": "k1",
-			"stage": "parsing", "phase": "started", "timestamp": float64(1),
-		},
+	msg := schema.NewEventMessage("web", "sess-1", "kb.search.event", map[string]any{
+		"search_id": "s1", "phase": "started",
 	})
 	require.NoError(t, wc.Send(context.Background(), msg))
 	var frame map[string]any
@@ -667,15 +664,13 @@ func TestWebChannel_Send_kbTaskEvent(t *testing.T) {
 		_, frameData, err := conn.ReadMessage()
 		require.NoError(t, err)
 		require.NoError(t, json.Unmarshal(frameData, &frame))
-		if frame["type"] == "event" && frame["event"] == "kb.task.event" {
+		if frame["type"] == "event" && frame["event"] == "kb.search.event" {
 			break
 		}
 	}
 	assert.Equal(t, "event", frame["type"])
-	assert.Equal(t, "kb.task.event", frame["event"])
+	assert.Equal(t, "kb.search.event", frame["event"])
 	payload, ok := frame["payload"].(map[string]any)
 	require.True(t, ok, "payload 应为对象: %v", frame)
-	ev, ok := payload["kb_task_event"].(map[string]any)
-	require.True(t, ok, "kb_task_event 载荷应透传不被剥离: %v", payload)
-	assert.Equal(t, "t1", ev["task_id"])
+	require.Equal(t, "s1", payload["search_id"], "事件载荷应透传不被剥离")
 }

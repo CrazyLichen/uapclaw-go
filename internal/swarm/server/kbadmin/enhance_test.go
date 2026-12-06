@@ -39,8 +39,27 @@ func (s *stubEnhanceClient) Invoke(_ context.Context, p model_clients.MessagesPa
 	}
 	return llmschema.NewAssistantMessage(out), nil
 }
-func (s *stubEnhanceClient) Stream(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.StreamOption) (<-chan *llmschema.AssistantMessageChunk, error) {
-	return nil, errors.New("not implemented")
+
+// Stream 流式桩：invokeFn 文本按 rune 分片逐块下发（kb.search.stream 答案流
+// 消费面替身；文本为空则直发 EOF）
+func (s *stubEnhanceClient) Stream(_ context.Context, p model_clients.MessagesParam, _ ...model_clients.StreamOption) (<-chan *llmschema.AssistantMessageChunk, error) {
+	out := make(chan *llmschema.AssistantMessageChunk)
+	text := ""
+	if s.invokeFn != nil {
+		msgs := p.Messages()
+		if len(msgs) > 0 {
+			if outText, err := s.invokeFn(msgs[0].GetContent().Text()); err == nil {
+				text = outText
+			}
+		}
+	}
+	go func() {
+		defer close(out)
+		for _, r := range text {
+			out <- llmschema.NewAssistantMessageChunk(string(r))
+		}
+	}()
+	return out, nil
 }
 func (s *stubEnhanceClient) GenerateImage(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateImageOption) (*llmschema.ImageGenerationResponse, error) {
 	return nil, errors.New("not implemented")

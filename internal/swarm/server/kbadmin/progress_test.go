@@ -19,14 +19,13 @@ func openTestStoreForProgress(t *testing.T) *Store {
 	return store
 }
 
-// TestProgressSink_stage写入台账 阶段起止写入 stages_json + last_activity_at 刷新 + 事件发布
+// TestProgressSink_stage写入台账 阶段起止写入 stages_json + last_activity_at 刷新
 func TestProgressSink_stage写入台账(t *testing.T) {
 	store := openTestStoreForProgress(t)
 	_ = store.KB().Create(&KBInfo{ID: "kb-1", CreatedAt: 1, UpdatedAt: 1})
 	_ = store.Doc().Create(&KBDoc{ID: "d1", KBID: "kb-1", FileName: "a.txt",
 		ParseStatus: "processing", CreatedAt: 1, UpdatedAt: 1})
-	var events []TaskEvent
-	sink := NewProgressSink(store, func(e TaskEvent) { events = append(events, e) })
+	sink := NewProgressSink(store)
 	job := &ParseJob{TaskID: "t1", DocID: "d1", KBID: "kb-1"}
 	sink.OnStageStart(job, "parsing")
 	sink.OnStageEnd(job, "parsing")
@@ -40,16 +39,13 @@ func TestProgressSink_stage写入台账(t *testing.T) {
 	if doc.LastActivityAt == 0 {
 		t.Fatal("last_activity_at 应刷新")
 	}
-	if len(events) != 2 || events[0].TaskID != "t1" || events[0].Phase != "started" {
-		t.Fatalf("事件发布不符: %+v", events)
-	}
 }
 
 // TestProgressSink_阶段失败记录错误信息
 func TestProgressSink_阶段失败记录错误信息(t *testing.T) {
 	store := openTestStoreForProgress(t)
 	_ = store.Doc().Create(&KBDoc{ID: "d1", KBID: "kb-1", ParseStatus: "processing", CreatedAt: 1, UpdatedAt: 1})
-	sink := NewProgressSink(store, nil)
+	sink := NewProgressSink(store)
 	sink.OnStageStart(&ParseJob{TaskID: "t1", DocID: "d1", KBID: "kb-1"}, "embedding")
 	sink.OnStageError(&ParseJob{TaskID: "t1", DocID: "d1", KBID: "kb-1"}, "embedding", errors.New("boom"))
 	doc, _ := store.Doc().Get("d1")
@@ -66,7 +62,7 @@ func TestProgressSink_停滞扫描(t *testing.T) {
 		LastActivityAt: now - 600, StallState: "normal", CreatedAt: now, UpdatedAt: now})
 	_ = store.Doc().Create(&KBDoc{ID: "d2", KBID: "kb-1", ParseStatus: "processing",
 		LastActivityAt: now, StallState: "normal", CreatedAt: now, UpdatedAt: now})
-	sink := NewProgressSink(store, nil)
+	sink := NewProgressSink(store)
 	sink.ScanStalled(300 * time.Second)
 	d1, _ := store.Doc().Get("d1")
 	if d1.StallState != "suspected_stalled" {

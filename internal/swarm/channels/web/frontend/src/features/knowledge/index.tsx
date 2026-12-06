@@ -103,7 +103,7 @@ export function KnowledgePage() {
     }
   }, [reload]);
 
-  // handleSetConfig 分块配置：全库重解析编排（进度走既有 taskEventStore 事件流）
+  // handleSetConfig 分块配置：全库重解析编排（进度走任务进度轮询）
   const handleSetConfig = useCallback(async (kb: KBListItem, configJson: string) => {
     try {
       await kbAdminApi.setKBConfig(kb.id, configJson);

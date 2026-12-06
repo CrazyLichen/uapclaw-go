@@ -84,6 +84,18 @@ func (d *ChunkDAO) DeleteMeta(id string) error {
 
 // DeleteByDoc 按 docID 删除全部 chunk 台账行（重解析前清旧分块：
 // 向量库侧由 embedStep 先删后建对齐，两侧同步防陈旧 chunk 累积）
+// DeleteByKB 删除库下全部分块台账 + 版本历史（删库台账清理；30.10 孤儿行缺陷修复）
+func (d *ChunkDAO) DeleteByKB(kbID string) error {
+	return d.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("chunk_id IN (?)",
+			tx.Model(&KBChunkMeta{}).Select("id").Where("kb_id = ?", kbID),
+		).Delete(&KBChunkRevision{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("kb_id = ?", kbID).Delete(&KBChunkMeta{}).Error
+	})
+}
+
 func (d *ChunkDAO) DeleteByDoc(docID string) error {
 	return d.db.Delete(&KBChunkMeta{}, "doc_id = ?", docID).Error
 }

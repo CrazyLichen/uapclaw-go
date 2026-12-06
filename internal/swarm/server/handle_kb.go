@@ -45,8 +45,8 @@ func (s *AgentServer) HandleKBRequest(_ context.Context, request *schema.AgentRe
 }
 
 // wireKBPushOnce 30.2 kb.task 推送桥（进程一次）：kbadmin 事件 → AgentServer
-// writeResponse 主动推送（响应帧 payload 携带 kb_task_event；requestID 走新生成
-// UUID——推送无对应请求上下文，前端按 payload 语义消费，30.8 接入）
+// writeResponse 主动推送（响应帧 payload 携带 kb_event 信封；requestID 走新生成
+// UUID——推送无对应请求上下文，前端按 payload 语义消费）
 func (s *AgentServer) wireKBPushOnce(domain *kbadmin.Domain) {
 	kbPushWiredMu.Lock()
 	defer kbPushWiredMu.Unlock()
@@ -54,13 +54,13 @@ func (s *AgentServer) wireKBPushOnce(domain *kbadmin.Domain) {
 		return
 	}
 	kbPushWiredDomain = domain
-	domain.SetPushFunc(func(channelID string, event kbadmin.TaskEvent) {
+	domain.SetPushFunc(func(channelID, eventName string, data any) {
 		// 统一推送入口（对齐 SendPush 注释：所有 server_push 场景经此通道；
-		// payload.kb_task_event 为前端消费语义，30.8 接入）
+		// payload.kb_event = {event, data} 信封，gateway 拦截分支转对应 event 帧）
 		_ = s.SendPush(context.Background(), map[string]any{
 			"request_id": uuid.NewString(),
 			"channel_id": channelID,
-			"payload":    map[string]any{"kb_task_event": event},
+			"payload":    map[string]any{"kb_event": map[string]any{"event": eventName, "data": data}},
 		})
 	})
 }

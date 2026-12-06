@@ -710,8 +710,9 @@ const (
 	ReqMethodKBChunkListQuestions ReqMethod = "kb.chunk.list_questions"
 	// ReqMethodKBChunkerPreview 无状态试切
 	ReqMethodKBChunkerPreview ReqMethod = "kb.chunker.preview"
-	// ReqMethodKBSearchTest 检索测试
-	ReqMethodKBSearchTest ReqMethod = "kb.search.test"
+	// ReqMethodKBSearchStream 检索测试流式（31.5 收编批：kb.search.test 摘除，
+	// 请求回 search_id，结果经 kb.search.event 事件帧分阶段推送）
+	ReqMethodKBSearchStream ReqMethod = "kb.search.stream"
 	// ReqMethodKBTaskProgress 任务进度（重连兜底全量对齐）
 	ReqMethodKBTaskProgress ReqMethod = "kb.task.progress"
 	// ReqMethodKBFileUploadChunk KB 上传数据面分帧（30.5；gateway 映射为 file.upload_chunk 协议）
@@ -720,6 +721,47 @@ const (
 	ReqMethodKBFileUploadComplete ReqMethod = "kb.file.upload_complete"
 	// ReqMethodKBDocCancelUpload KB 上传取消/中断清理
 	ReqMethodKBDocCancelUpload ReqMethod = "kb.doc.cancel_upload"
+
+	// ─── RSI 优化平台（领域十七 B2；Python ReqMethod.RSI_*，
+	// app_web_handlers.py:6481-6498 十八方法，业务在 AgentServer
+	// HandleRSIRequest 前缀分发）───
+
+	// ReqMethodRSIDatasetValidate 数据集校验
+	ReqMethodRSIDatasetValidate ReqMethod = "rsi.dataset.validate"
+	// ReqMethodRSITaskCreate 创建任务
+	ReqMethodRSITaskCreate ReqMethod = "rsi.task.create"
+	// ReqMethodRSITaskList 任务列表
+	ReqMethodRSITaskList ReqMethod = "rsi.task.list"
+	// ReqMethodRSITaskGet 任务详情
+	ReqMethodRSITaskGet ReqMethod = "rsi.task.get"
+	// ReqMethodRSITaskDelete 删除任务
+	ReqMethodRSITaskDelete ReqMethod = "rsi.task.delete"
+	// ReqMethodRSITrainingStart 开始训练
+	ReqMethodRSITrainingStart ReqMethod = "rsi.training.start"
+	// ReqMethodRSITrainingPause 暂停训练
+	ReqMethodRSITrainingPause ReqMethod = "rsi.training.pause"
+	// ReqMethodRSITrainingResume 恢复训练
+	ReqMethodRSITrainingResume ReqMethod = "rsi.training.resume"
+	// ReqMethodRSITrainingTerminate 终止训练
+	ReqMethodRSITrainingTerminate ReqMethod = "rsi.training.terminate"
+	// ReqMethodRSIReportGet 报告查询
+	ReqMethodRSIReportGet ReqMethod = "rsi.report.get"
+	// ReqMethodRSIUsageGet 用量查询
+	ReqMethodRSIUsageGet ReqMethod = "rsi.usage.get"
+	// ReqMethodRSIArtifactDownload 产物下载
+	ReqMethodRSIArtifactDownload ReqMethod = "rsi.artifact.download"
+	// ReqMethodRSIArtifactFilesList 产物文件列表
+	ReqMethodRSIArtifactFilesList ReqMethod = "rsi.artifact.files.list"
+	// ReqMethodRSIArtifactFilesGet 产物文件读取
+	ReqMethodRSIArtifactFilesGet ReqMethod = "rsi.artifact.files.get"
+	// ReqMethodRSITreeGet 训练树查询
+	ReqMethodRSITreeGet ReqMethod = "rsi.tree.get"
+	// ReqMethodRSIHarnessInstall 安装 harness
+	ReqMethodRSIHarnessInstall ReqMethod = "rsi.harness.install"
+	// ReqMethodRSIHarnessVersionsList harness 版本列表
+	ReqMethodRSIHarnessVersionsList ReqMethod = "rsi.harness.versions.list"
+	// ReqMethodRSIHarnessRollback harness 回滚
+	ReqMethodRSIHarnessRollback ReqMethod = "rsi.harness.rollback"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -1051,7 +1093,7 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodKBTagDelete,
 		ReqMethodKBChunkListQuestions,
 		ReqMethodKBChunkerPreview,
-		ReqMethodKBSearchTest,
+		ReqMethodKBSearchStream,
 		ReqMethodKBTaskProgress,
 		ReqMethodKBFileUploadChunk,
 		ReqMethodKBFileUploadComplete,
@@ -1064,6 +1106,25 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodCronSessionsDelete,
 		ReqMethodProjectLifecycle,
 		ReqMethodSessionGetMetadata,
+		// RSI 优化平台（领域十七 B2，18 方法）
+		ReqMethodRSIDatasetValidate,
+		ReqMethodRSITaskCreate,
+		ReqMethodRSITaskList,
+		ReqMethodRSITaskGet,
+		ReqMethodRSITaskDelete,
+		ReqMethodRSITrainingStart,
+		ReqMethodRSITrainingPause,
+		ReqMethodRSITrainingResume,
+		ReqMethodRSITrainingTerminate,
+		ReqMethodRSIReportGet,
+		ReqMethodRSIUsageGet,
+		ReqMethodRSIArtifactDownload,
+		ReqMethodRSIArtifactFilesList,
+		ReqMethodRSIArtifactFilesGet,
+		ReqMethodRSITreeGet,
+		ReqMethodRSIHarnessInstall,
+		ReqMethodRSIHarnessVersionsList,
+		ReqMethodRSIHarnessRollback,
 	}
 }
 

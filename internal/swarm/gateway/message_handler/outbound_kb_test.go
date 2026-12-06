@@ -11,22 +11,21 @@ import (
 
 // ──────────────────────────── 非导出函数测试 ────────────────────────────
 
-// kbTaskEventPushWire 构造与 server writeResponse 同款的 kb_task_event 推送 wire
-// （EncodeAgentResponseForWire：payload 携带 kb_task_event，ReqMethod=kb.task.event）
-func kbTaskEventPushWire(requestID, channelID, sessionID string, event map[string]any) map[string]any {
+// kbEventPushWire 构造与 server writeResponse 同款的 kb_event 信封推送 wire
+// （EncodeAgentResponseForWire：payload.kb_event = {event, data}）
+func kbEventPushWire(requestID, channelID, sessionID string, eventName string, data map[string]any) map[string]any {
 	resp := schema.NewAgentResponse(requestID, channelID,
-		schema.WithPayload(map[string]any{"kb_task_event": event}))
+		schema.WithPayload(map[string]any{"kb_event": map[string]any{"event": eventName, "data": data}}))
 	return e2a.EncodeAgentResponseForWire(resp, requestID, 0)
 }
 
-// TestHandleAgentServerPush_kbTaskEvent 30.8：kb_task_event 推送转 kb.task.event event 帧
+// TestHandleAgentServerPush_kbEvent 31.5 收编批：kb_event 信封推送转对应 event 帧
 // （对齐 cron.response 拦截先例；不进机器人消息时间线，EnableStreaming=false）
-func TestHandleAgentServerPush_kbTaskEvent(t *testing.T) {
+func TestHandleAgentServerPush_kbEvent(t *testing.T) {
 	mh := createTestMessageHandlerWithTransport()
 
-	wire := kbTaskEventPushWire("kb-push-1", "web", "sess-1", map[string]any{
-		"task_id": "t1", "doc_id": "d1", "kb_id": "k1",
-		"stage": "parsing", "phase": "started", "timestamp": float64(1),
+	wire := kbEventPushWire("kb-push-1", "web", "sess-1", "kb.search.event", map[string]any{
+		"search_id": "s1", "phase": "hits",
 	})
 	mh.handleAgentServerPush(wire)
 
@@ -38,8 +37,8 @@ func TestHandleAgentServerPush_kbTaskEvent(t *testing.T) {
 	if out.Type != "event" {
 		t.Errorf("type = %q, want event", out.Type)
 	}
-	if out.EventType != "kb.task.event" {
-		t.Errorf("event = %q, want kb.task.event", out.EventType)
+	if out.EventType != "kb.search.event" {
+		t.Errorf("event = %q, want kb.search.event", out.EventType)
 	}
 	if out.ID != "kb-push-1" {
 		t.Errorf("ID = %q, want kb-push-1", out.ID)
@@ -54,21 +53,21 @@ func TestHandleAgentServerPush_kbTaskEvent(t *testing.T) {
 	if out.Timestamp <= 0 {
 		t.Error("timestamp should be set")
 	}
-	if out.Payload["kb_task_event"] == nil {
-		t.Errorf("payload should carry kb_task_event: %v", out.Payload)
+	if out.Payload["search_id"] != "s1" {
+		t.Errorf("payload should carry event data unwrapped: %v", out.Payload)
 	}
 	if _, err := json.Marshal(out); err != nil {
 		t.Errorf("message should marshal: %v", err)
 	}
 }
 
-// TestHandleAgentServerPush_kbTaskEvent_session回退 session_id 缺省走 streamSessions 回退
+// TestHandleAgentServerPush_kbEvent_session回退 session_id 缺省走 streamSessions 回退
 // （无注册则空 session，帧仍按 channelID 发出）
-func TestHandleAgentServerPush_kbTaskEvent_session回退(t *testing.T) {
+func TestHandleAgentServerPush_kbEvent_session回退(t *testing.T) {
 	mh := createTestMessageHandlerWithTransport()
 
-	wire := kbTaskEventPushWire("kb-push-2", "web", "", map[string]any{
-		"task_id": "t2", "phase": "status", "status": "completed",
+	wire := kbEventPushWire("kb-push-2", "web", "", "kb.search.event", map[string]any{
+		"search_id": "s2", "phase": "started",
 	})
 	mh.handleAgentServerPush(wire)
 
@@ -76,7 +75,7 @@ func TestHandleAgentServerPush_kbTaskEvent_session回退(t *testing.T) {
 	if len(msgs) != 1 {
 		t.Fatalf("message count = %d, want 1", len(msgs))
 	}
-	if msgs[0].EventType != "kb.task.event" {
+	if msgs[0].EventType != "kb.search.event" {
 		t.Errorf("event = %q", msgs[0].EventType)
 	}
 }

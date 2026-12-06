@@ -19,9 +19,12 @@ import { ChunkListPanel } from './ChunkListPanel';
 import { DocUploadFlow } from './DocUploadFlow';
 import { PdfPreview } from './PdfPreview';
 import { DocLocateView } from './DocLocateView';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { getDocBlobUrl, revokeDocBlobUrl } from './docDownload';
+import { TextLocateView } from './TextLocateView';
 import { parseSourceLocators } from '../../utils/sourceLocate/sourceLocator';
 import type { KBSourceLocator } from '../../utils/sourceLocate/sourceLocator';
+import { decodeBlobText } from '../../utils/textDecode';
 import { isPreviewableImagePath } from '../../components/ui';
 
 // ENHANCE_ITEMS 增强三态展示项（自 DocDetailContent 平移；31.5d 反馈③）
@@ -94,9 +97,12 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
   const [viewMode, setViewMode] = useState<'preview' | 'merged' | 'chunks'>(canPreview ? 'preview' : 'merged');
   const [blobUrl, setBlobUrl] = useState('');
   const [error, setError] = useState('');
-  // 定位态：原地高亮（可预览格式）或全屏覆盖（不可预览）
-  const [locate, setLocate] = useState<KBSourceLocator[] | null>(null);
+  // 定位态：原地高亮（可预览格式）或全屏覆盖（不可预览）。文本类（md/txt/csv…）
+  // 原地走 TextLocateView（此前只 setLocate 却没人消费——md 点定位回到原文但不
+  // 滚动不高亮，31.5g 反馈修复）；locateChunk 携带分块正文供 quote 兜底匹配
+  const [locateChunk, setLocateChunk] = useState<KBChunkItem | null>(null);
   const [overlayLocate, setOverlayLocate] = useState<KBChunkItem | null>(null);
+  const locate: KBSourceLocator[] = locateChunk ? parseSourceLocators(locateChunk.locators_json) : [];
   // merged 视图数据（全量 chunk 正文拼接）
   const [mergedText, setMergedText] = useState<string | null>(null);
   // 预览文本（text 分支 + 下载/复制消费）
@@ -105,7 +111,7 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
 
   useEffect(() => {
     setViewMode(canPreview ? 'preview' : 'merged');
-    setLocate(null);
+    setLocateChunk(null);
     setOverlayLocate(null);
     setMergedText(null);
   }, [doc.id, canPreview]);
@@ -121,11 +127,13 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
 
   useEffect(() => () => { if (doc.final_path) revokeDocBlobUrl(doc.final_path); }, [doc.final_path]);
 
-  // previewText 文本类取内容（复制/下载消费；二进制留空走 blob 下载）
+  // previewText 文本类取内容（复制/下载消费；二进制留空走 blob 下载）。
+  // 解码走 BOM/UTF-8/GBK 兜底（Windows GBK 文本不再乱码，对齐 WeKnora decodeCSVBlob）
   useEffect(() => {
     if (!blobUrl || !TEXT_PREVIEW_EXTS.includes(docExt(doc.file_name))) { setPreviewText(null); return; }
     let cancelled = false;
-    fetch(blobUrl).then((r) => r.text()).then((text) => { if (!cancelled) setPreviewText(text.includes('\u0000') ? null : text); }).catch(() => undefined);
+    fetch(blobUrl).then((r) => r.blob()).then((blob) => decodeBlobText(blob))
+      .then((text) => { if (!cancelled) setPreviewText(text.includes('\u0000') ? null : text); }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [blobUrl, doc.file_name]);
 
@@ -141,7 +149,7 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
   const handleLocate = useCallback((chunk: KBChunkItem) => {
     const locators = parseSourceLocators(chunk.locators_json);
     if (canPreview && locators.length > 0) {
-      setLocate(locators);
+      setLocateChunk(chunk);
       setViewMode('preview');
       setOverlayLocate(null);
     } else {
@@ -282,8 +290,20 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
           ) : ext === '.xlsx' || ext === '.xlsm' ? (
             <SpreadsheetPreview url={blobUrl} title={doc.file_name} locateSheet={sheetLoc?.sheet} locateRow={sheetLoc?.row_start} />
           ) : ext === '.pdf' ? (
-            <PdfPreview blobUrl={blobUrl} locators={locate ?? []} embedded onClose={() => setLocate(null)} />
+            <PdfPreview blobUrl={blobUrl} locators={locate} embedded onClose={() => setLocateChunk(null)} />
           ) : (
+            locateChunk && TEXT_PREVIEW_EXTS.includes(ext) ? (
+              /* 文本类原地定位（md 渲染 DOM quote 匹配；txt char_range 偏移；csv 行号） */
+              <TextLocateView
+                blobUrl={blobUrl}
+                fileName={doc.file_name}
+                locators={locate}
+                scope={locateChunk.text}
+                markdownMode={ext === '.md' || ext === '.markdown'}
+                csvRowMode={ext === '.csv' || ext === '.tsv'}
+                onClose={() => setLocateChunk(null)}
+              />
+            ) : (
             <FilePreviewContent
               testId="doc-panel-file-preview"
               hideHeader
@@ -305,6 +325,7 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
                 binaryDownload: t('skills.detail.binaryFileDownload'),
               }}
             />
+            )
           )
         )}
         {viewMode === 'preview' && canPreview && !blobUrl && (
@@ -333,13 +354,15 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
       )}
       {/* 不可预览格式的定位兜底：全屏覆盖查看器 */}
       {overlayLocate && (
-        <DocLocateView
-          blobUrl={blobUrl}
-          fileName={doc.file_name}
-          locators={parseSourceLocators(overlayLocate.locators_json)}
-          scope={overlayLocate.text}
-          onClose={() => setOverlayLocate(null)}
-        />
+        <PanelErrorBoundary onClose={() => setOverlayLocate(null)} resetKey={overlayLocate.id}>
+          <DocLocateView
+            blobUrl={blobUrl}
+            fileName={doc.file_name}
+            locators={parseSourceLocators(overlayLocate.locators_json)}
+            scope={overlayLocate.text}
+            onClose={() => setOverlayLocate(null)}
+          />
+        </PanelErrorBoundary>
       )}
     </div>
   );

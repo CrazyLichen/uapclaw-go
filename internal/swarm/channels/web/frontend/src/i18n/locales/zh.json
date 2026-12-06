@@ -5939,6 +5939,7 @@
     "chunkDetailTitle": "片段详情",
     "hitVectorScore": "向量 {{score}}",
     "hitSparseScore": "关键词 {{score}}",
+    "hitGraphExpanded": "图扩展",
     "locateAmbiguous": "命中存在多处相似内容，未自动定位（请人工确认）",
     "locateMissing": "原文中未找到对应内容（文档可能已变更）",
     "locatePartial": "已定位到部分内容",
@@ -5969,6 +5970,12 @@
     "searchNoHitsHint": "可能是无匹配，也可能是知识库尚未索引完成——请检查文档解析状态（parse_status）后再试。",
     "triStateDefault": "跟随默认",
     "triStateOn": "开启",
-    "triStateOff": "关闭"
+    "triStateOff": "关闭",
+    "unsupportedFormat": "暂不支持该文件格式{{ext}}。支持 docx / pdf / xlsx / pptx / txt / markdown / csv / html / json 及常见图片；旧版 Word（.doc）请先另存为 .docx 再上传。",
+    "locateRenderError": "原文视图渲染出错，请关闭后重试。",
+    "searchRunningButton": "检索中…",
+    "searchRunning": "正在检索知识库：「{{query}}」",
+    "searchRunningHint": "已启用答案生成（LLM 生成可能需要数十秒），结果返回后自动展示。",
+    "searchAnswering": "检索完成，正在生成答案…"
   }
 }

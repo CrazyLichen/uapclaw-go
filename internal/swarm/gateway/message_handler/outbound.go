@@ -99,14 +99,21 @@ func (mh *MessageHandler) handleAgentServerPush(wire map[string]any) {
 		}
 	}
 
-	// kb_task_event 拦截（30.8）：kbadmin 解析进度推送转 kb.task.event event 帧
-	// 按 channelID 定向（对齐 cron.response 拦截先例；不进机器人消息时间线）
+	// kb_event 信封拦截（31.5 收编批，替代原 kb_task_event 单事件拦截）：
+	// kbadmin 通用事件推送（kb.search.event 等）转对应 event 帧按 channelID
+	// 定向（对齐 cron.response 拦截先例；不进机器人消息时间线）
 	if chunk.Payload != nil {
-		if _, ok := chunk.Payload["kb_task_event"]; ok {
-			out := schema.NewEventMessage(chunk.ChannelID, sessionID, "kb.task.event", chunk.Payload)
+		if envelope, ok := chunk.Payload["kb_event"].(map[string]any); ok {
+			name, _ := envelope["event"].(string)
+			if name == "" {
+				logger.Warn(logComponent).Msg("kb_event envelope missing event name, dropped")
+				return
+			}
+			data, _ := envelope["data"].(map[string]any)
+			out := schema.NewEventMessage(chunk.ChannelID, sessionID, schema.EventType(name), data)
 			out.ID = rid
 			out.Timestamp = float64(time.Now().UnixNano()) / 1e9
-			// enable_streaming=false：任务事件不开启流式，避免被发送到群聊
+			// enable_streaming=false：kb 事件不开启流式，避免被发送到群聊
 			out.EnableStreaming = false
 			mh.PublishRobotMessages(out)
 			return

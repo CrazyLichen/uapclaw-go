@@ -355,7 +355,7 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 	s.Require().Greater(children, parents, "子块数应多于父块数: %d/%d", children, parents)
 
 	// 检索回捞：命中子块 → 正文为父块内容（窗口 > 子块 chunk_size 200）
-	search := s.wsRequest(conn, "ck-pc-search", "kb.search.test", map[string]any{
+	search := kbSearchStreamConn(s.Require(), conn, "ck-pc-search", map[string]any{
 		"kb_id": "it-ck-pc", "query": "采集器 运维要点", "top_k": 5,
 	})
 	s.Require().True(search.OK, "检索应成功: %v", search.Payload)

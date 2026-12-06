@@ -2,16 +2,14 @@ package kbadmin
 
 import (
 	"errors"
-	"time"
 
 	"gorm.io/gorm"
 )
 
-// kb_task 通信面（30.2 spec §5：progress 拉全量兜底 + 推送扇出）。
-// 30.8 偏差登记：原设计 kb.task.subscribe 前端显式注册推送渠道；实测单用户
-// 全局共享模型下该跳多余（前端从未调用，扇出名册恒空 → 推送链路断裂），
-// 改为 HandleKBRequest 入口统一触达刷新（registerTaskChannel，D-30-8-5），
-// 周期任务清理超龄渠道；kb.task.subscribe 端点按规则 8 摘除。
+// kb_task 通信面（30.2 spec §5：progress 拉全量兜底）。
+// 原 kb.task.event 推送扇出面（渠道注册表 + 触达刷新 + 周期清理）已摘除
+// （31.5 收编：文档列表改前端自适应轮询，WK 对齐——WK 无 WS 推送对应物）；
+// kb.search.stream 的流式事件推送走请求渠道定向（emitSearchEvent），无需名册。
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -34,29 +32,4 @@ func (d *Domain) TaskProgress(taskIDs []string, kbID string) ([]KBTask, error) {
 		return nil, err
 	}
 	return rows, nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// registerTaskChannel 触达刷新渠道登记（幂等；kb.* 请求入口统一调用——
-// lastSeen 刷新 + 首次登记；30.8 D-30-8-5，替代原 kb.task.subscribe 显式注册）
-func (d *Domain) registerTaskChannel(channelID string) {
-	d.subMu.Lock()
-	defer d.subMu.Unlock()
-	if d.subscribers == nil {
-		d.subscribers = make(map[string]int64)
-	}
-	d.subscribers[channelID] = time.Now().Unix()
-}
-
-// cleanupStaleTaskChannels 剔除超龄未触达的渠道（30.8 D-30-8-5；周期任务调用）
-func (d *Domain) cleanupStaleTaskChannels(maxAge time.Duration) {
-	deadline := time.Now().Add(-maxAge).Unix()
-	d.subMu.Lock()
-	defer d.subMu.Unlock()
-	for ch, lastSeen := range d.subscribers {
-		if lastSeen < deadline {
-			delete(d.subscribers, ch)
-		}
-	}
 }

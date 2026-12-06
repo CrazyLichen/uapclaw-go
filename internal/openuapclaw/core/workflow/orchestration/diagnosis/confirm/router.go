@@ -66,31 +66,38 @@ func (r *ConfirmRouter) Select(_ context.Context, _ any) ([]string, error) {
 	}
 	outs, _ := wfState.GetOutputs(NodeID).(map[string]any)
 	action, _ := outs["action"].(string)
+	target, backSource := "", ""
 	switch action {
 	case ActionOutSettle:
-		return []string{NodeSettle}, nil
+		target = NodeSettle
 	case ActionOutBack:
-		backSource, _ := outs["back_source"].(string)
+		backSource, _ = outs["back_source"].(string)
 		switch diagstate.DiagnosisScope(backSource) {
 		case diagstate.ScopeHistory:
-			return []string{NodeKBSearchHistory}, nil
+			target = NodeKBSearchHistory
 		case diagstate.ScopeBusiness:
-			return []string{NodeKBSearchBusiness}, nil
+			target = NodeKBSearchBusiness
 		case diagstate.ScopeAgent:
 			// agent 节点退回（31.6 接回——⤴️31.7 登记项兑现）
-			return []string{NodeAgent}, nil
+			target = NodeAgent
 		default:
 			logger.Warn(logComponentConfirm).
 				Str("back_source", backSource).
 				Msg("confirm router: unknown back source, fall through to settle")
-			return []string{NodeSettle}, nil
+			target = NodeSettle
 		}
 	default:
 		logger.Warn(logComponentConfirm).
 			Str("action", action).
 			Msg("confirm router: unknown action, fall through to settle")
-		return []string{NodeSettle}, nil
+		target = NodeSettle
 	}
+	logger.Info(logComponentConfirm).
+		Str("action", action).
+		Str("back_source", backSource).
+		Str("target", target).
+		Msg("confirm router: route decided")
+	return []string{target}, nil
 }
 
 var _ graph.Router = (*ConfirmRouter)(nil)
