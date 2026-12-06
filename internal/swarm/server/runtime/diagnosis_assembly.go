@@ -357,6 +357,7 @@ func buildAgentDeps(grad *llm.Model) agent.Deps {
 				},
 				DisabledSkills: providers.LoadGlobalDisabledSkills,
 				SessionScope:   "diagnosis",
+				ModelName:      diagModelName(),
 				Workspace:      hworkspace.NewWorkspace(pathutil.AgentWorkspaceDir(), "zh"),
 				// 31.6 KReal4：task loop 模式（tool_call/reasoning 流帧产出面）
 				EnableTaskLoop: true,
@@ -465,4 +466,16 @@ func (c kbPolishCache) GetPolish(ctx context.Context, docID, hash string) (strin
 
 func (c kbPolishCache) PutPolish(ctx context.Context, docID, hash, text string) error {
 	return c.domain.SetCasePolish(ctx, docID, hash, text)
+}
+
+// diagModelName 取 models.defaults 首个可用条目模型名（SkillEvolutionRail
+// 演进信号归因；guidanceModel 同款解析，取不到回落空串由 rail 兜底）。
+func diagModelName() string {
+	for _, entry := range config.GetDefaultModels(nil) {
+		mcc, _ := entry["model_client_config"].(map[string]any)
+		if name, _ := mcc["model_name"].(string); name != "" {
+			return name
+		}
+	}
+	return ""
 }

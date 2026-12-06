@@ -33,6 +33,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
+	evolution "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	rt "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
@@ -193,4 +194,10 @@ func (s *SkillPromptSuite) TestDiagnosisFactorySkillRail() {
 	// 断言 2：skill_index 在能力面；legacy list_skill 不注册
 	s.Require().NotNil(agent.AbilityManager().Get("skill_index"))
 	s.Require().Nil(agent.AbilityManager().Get("list_skill"))
+
+	// 断言 3：SkillEvolutionRail 并挂（31.6b 实施拍板——skill 使用回写演进
+	// 信号链在诊断 agent 上接通；auto_save 默认开）
+	evo := agent.FindRailsByType(reflect.TypeOf(&evolution.SkillEvolutionRail{}))
+	s.Require().Len(evo, 1)
+	s.Require().True(evo[0].(*evolution.SkillEvolutionRail).AutoSave())
 }

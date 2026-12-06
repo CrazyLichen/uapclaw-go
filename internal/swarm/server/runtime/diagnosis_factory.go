@@ -17,12 +17,13 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
+	sysop "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
+	evolution "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	hworkspace "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/workspace"
 	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	teamtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
-	sysop "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/sys_operation"
 )
 
 // DiagnosisAgentParams 诊断场景工厂参数（browser 工厂"用户可覆盖"哲学：
@@ -40,6 +41,8 @@ type DiagnosisAgentParams struct {
 	DisabledSkills func() []string
 	// SessionScope 会话标识（rail/toolkit 增量通知游标隔离键）
 	SessionScope string
+	// ModelName 模型名（SkillEvolutionRail 演进信号归因用；空回落 "gpt-4" 兜底）
+	ModelName string
 	// Workspace 工作空间（诊断恒显式传入——相对路径基准与初始化锚点）
 	Workspace *hworkspace.Workspace
 	// SysOperation 系统操作
@@ -95,6 +98,21 @@ func CreateDiagnosisDeepAgent(ctx context.Context, params DiagnosisAgentParams) 
 		return nil, err
 	}
 	rails = append(rails, rail)
+
+	// 步骤 3.5：SkillEvolutionRail（31.6b 实施拍板补挂——31.6 spec 写
+	// enabled+auto_save，诊断 agent 的 skill 使用回写演进信号；与
+	// skill_retrieval 并挂：本 rail 只挂 EvolutionSignal 观察面，不碰提示词）
+	if params.Model != nil {
+		rails = append(rails, evolution.NewSkillEvolutionRail(
+			params.SkillDirectories,
+			params.Model,
+			params.ModelName,
+			"zh",
+			evolution.WithSignalTrigger(false),
+			evolution.WithAutoSave(true),
+			evolution.WithReviewTrigger(true),
+		))
+	}
 
 	// 步骤 4：skill_index 工具实例（teamtools 共享适配，Task 4 下沉件）
 	toolInstances := teamtools.ToolkitTools(toolkit)
