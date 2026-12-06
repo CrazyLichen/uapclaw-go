@@ -11,6 +11,8 @@
 //	├── milvus.go           # MilvusVectorStore 实现（MilvusClient 接口 + 适配器）
 //	├── sqlite_store.go     # SQLiteVectorStore 实现（Go 私有 provider，spec D-25-7：vec0 + FTS5 bm25）
 //	├── hybrid_legs.go      # hybrid 融合双路标注（31.5d：命中来源 + 各腿原始分 metadata）
+//	├── chroma_bleve.go     # ChromaBleveStore 组合存储（chroma 向量 + Bleve BM25，spec §10）
+//	├── bleve_tokenizer.go  # bleve 词级中文分词器（31.5：gse 对齐 WeKnora ik 词级）
 //	└── store.go            # CreateVectorStore 工厂 + StoreCreateOptions
 //
 // 对应 Python 代码：

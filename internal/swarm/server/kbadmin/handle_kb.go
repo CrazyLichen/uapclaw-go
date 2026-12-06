@@ -698,6 +698,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			Query                 string        `json:"query"`
 			TopK                  int           `json:"top_k"`
 			ScoreThreshold        *float64      `json:"score_threshold"`
+			KeywordThreshold      *float64      `json:"keyword_threshold"` // 关键词腿阈值覆盖（31.5 gse 批）
 			UseGeneratedQuestions *bool         `json:"use_generated_questions"`
 			Rerank                *RerankConfig `json:"rerank,omitempty"` // 请求级覆盖（31.5b：rerank 迁移至检索测试）
 			RerankEnabled         *bool         `json:"rerank_enabled"`   // rerank 显式开关（2026-12-05 spec §1.1：false=显式关闭）
@@ -718,6 +719,7 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 			_ = domain.Search.StreamTest(streamCtx, SearchTestRequest{
 				KBID: p.KBID, KBIDs: p.KBIDs, Query: p.Query, TopK: p.TopK,
 				ScoreThreshold:        p.ScoreThreshold,
+				KeywordThreshold:      p.KeywordThreshold,
 				UseGeneratedQuestions: p.UseGeneratedQuestions,
 				Rerank:                p.Rerank,
 				RerankEnabled:         p.RerankEnabled,

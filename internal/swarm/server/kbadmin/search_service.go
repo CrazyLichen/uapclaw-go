@@ -41,6 +41,10 @@ type SearchTestRequest struct {
 	TopK int
 	// ScoreThreshold 请求级阈值（nil = 走 KB config，仍无则不限制）
 	ScoreThreshold *float64
+	// KeywordThreshold 请求级关键词腿阈值覆盖（31.5 gse 词级分词批：nil =
+	// 代码默认 0.3；原始 BM25 分数量纲随语料 df/块长漂移，检索测试面需要
+	// 可调——与 ScoreThreshold 同款请求级覆盖模式）
+	KeywordThreshold *float64
 	// UseGeneratedQuestions 生成问题召回开关（显式传值临时覆盖 KB config）
 	UseGeneratedQuestions *bool
 	// Rerank 请求级 rerank 覆盖（31.5b 反馈：rerank 从新建向导迁移至检索测试；
@@ -150,8 +154,14 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		TopK: searchTopK(req.TopK),
 		// 31.5i：keyword_threshold → 关键词腿融合前阈值（WeKnora keywords
 		// min_score 对齐——双路各自独立带参召回 → RRF → rerank → 阈值）。
-		// 31.5m：KB 级检索配置摘除，代码默认内化（resolvedRetrievalDefaults）
-		SparseScoreThreshold: ptrFloat64(resolvedRetrievalDefaults().KeywordThreshold),
+		// 31.5m：KB 级检索配置摘除，代码默认内化（resolvedRetrievalDefaults）；
+		// 请求级 KeywordThreshold 显式覆盖（原始 BM25 分数量纲随语料漂移）
+		SparseScoreThreshold: func() *float64 {
+			if req.KeywordThreshold != nil {
+				return req.KeywordThreshold
+			}
+			return ptrFloat64(resolvedRetrievalDefaults().KeywordThreshold)
+		}(),
 		// 31.5w：编排下沉 SimpleKB.Retrieve（扩展合并去重→rerank→父块→
 		// FilterTopK），检索面仅传开关与截断条数
 		EnableQueryExpansion: resolvedRetrievalDefaults().EnableQueryExpansion,

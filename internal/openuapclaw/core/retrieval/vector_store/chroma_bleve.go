@@ -43,8 +43,10 @@ import (
 const (
 	bleveContentField = "content"
 	bleveDocIDField   = "doc_id"
-	// defaultAnalyzer cjk 内置分词器（中英混合；ASCII 词原样、CJK 二元切分）
-	defaultAnalyzer = "cjk"
+	// defaultAnalyzer 词级中文分词器（31.5 对齐 WeKnora ik 词级——cjk bigram
+	// 碎片化稀释 BM25 分数，真实语料下关键词腿被 0.3 阈值系统性清空；
+	// gse 注册于 bleve_tokenizer.go，索引/查询两侧同名）
+	defaultAnalyzer = bleveGseTokenizer
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -97,18 +99,43 @@ func NewChromaBleveStore(config common.VectorStoreConfig, chromaPath, blevePath,
 	}, nil
 }
 
-// openOrCreateBleve 打开或创建 bleve 索引（cjk 分词；content 全文 + doc_id keyword）
+// openOrCreateBleve 打开或创建 bleve 索引（词级 gse 分词；content 全文 + doc_id keyword）
 func openOrCreateBleve(path string) (bleve.Index, error) {
 	if _, statErr := os.Stat(path); statErr == nil {
 		idx, err := bleve.Open(path)
 		if err == nil {
-			return idx, nil
-		}
-		// 目录存在但损坏（异常中断）：清空重建（登记限制 ③ 的兜底雏形）
-		logger.Warn(logComponent).Str("bleve_path", path).Err(err).
-			Msg("bleve index corrupt, rebuilding")
-		if err := os.RemoveAll(path); err != nil {
-			return nil, err
+			// 分词器迁移检测（31.5：cjk bigram → gse 词级）：旧索引 mapping 的
+			// 默认分词器与新查询侧分词器不一致时 term 永不命中（关键词腿静默
+			// 死亡）——清空重建，已有块的稀疏索引需重新解析文档恢复（台账重建
+			// 兜底另批）。Mapping() 不在 Index 接口面，经窄断言取
+			if m, ok := idx.(interface{ Mapping() mapping.IndexMapping }); ok && m != nil {
+				// DefaultAnalyzer 在具体实现上（IndexMappingImpl），窄断言取
+				if impl, ok2 := m.Mapping().(*mapping.IndexMappingImpl); ok2 && impl != nil {
+					if impl.DefaultAnalyzer != defaultAnalyzer {
+						logger.Warn(logComponent).Str("bleve_path", path).
+							Str("old_analyzer", impl.DefaultAnalyzer).
+							Str("new_analyzer", defaultAnalyzer).
+							Msg("bleve analyzer changed (cjk->gse), rebuilding empty index; re-parse documents to restore sparse index")
+						_ = idx.Close()
+						if rmErr := os.RemoveAll(path); rmErr != nil {
+							return nil, rmErr
+						}
+					} else {
+						return idx, nil
+					}
+				} else {
+					return idx, nil
+				}
+			} else {
+				return idx, nil
+			}
+		} else {
+			// 目录存在但损坏（异常中断）：清空重建（登记限制 ③ 的兜底雏形）
+			logger.Warn(logComponent).Str("bleve_path", path).Err(err).
+				Msg("bleve index corrupt, rebuilding")
+			if err := os.RemoveAll(path); err != nil {
+				return nil, err
+			}
 		}
 	}
 	im := mapping.NewIndexMapping()
@@ -260,6 +287,8 @@ func (s *ChromaBleveStore) SparseSearch(ctx context.Context, queryText string, t
 	}
 	matchQ := bleve.NewMatchQuery(queryText)
 	matchQ.SetField(bleveContentField) // 字段均 IncludeInAll=false，必须显式指定查询字段
+	// 查询侧与索引侧同分词器（词级 gse；显式绑定保证 mapping 换名时两侧不漂移）
+	matchQ.Analyzer = defaultAnalyzer
 	req := bleve.NewSearchRequestOptions(matchQ, topK, 0, false)
 	req.Fields = []string{bleveContentField}
 	res, err := s.bleveIndex.SearchInContext(ctx, req)
