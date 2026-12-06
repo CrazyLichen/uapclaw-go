@@ -579,7 +579,12 @@ func (s *ChromaVectorStore) HybridSearch(ctx context.Context, queryText string, 
 	}()
 
 	var resultsList [][]common.RetrievalResult
+	var fusionWeights []float64
 	idMapping := make(map[string]string)
+	// 31.5 加权 RRF（WeKnora fuseWithRRF 对齐：向量 0.7/关键词 0.3）——并发两路
+	// 到达序不定，先按 mode 收集再固定向量在前的顺序追加（对齐 Python
+	// rrf_fusion([results_vector, results_text]) 入参序，权重随之对齐）
+	legResults := make(map[string][]common.RetrievalResult, 2)
 
 	for i := 0; i < 2; i++ {
 		sr := <-resultCh
@@ -610,14 +615,26 @@ func (s *ChromaVectorStore) HybridSearch(ctx context.Context, queryText string, 
 				ChunkID:  chunkID,
 			})
 		}
-		resultsList = append(resultsList, retrievalResults)
+		legResults[sr.mode] = retrievalResults
+	}
+	for _, leg := range []struct {
+		mode   string
+		weight float64
+	}{
+		{"vector", wkVectorWeight},
+		{"text", wkKeywordWeight},
+	} {
+		if res, ok := legResults[leg.mode]; ok && len(res) > 0 {
+			resultsList = append(resultsList, res)
+			fusionWeights = append(fusionWeights, leg.weight)
+		}
 	}
 
 	if len(resultsList) == 0 {
 		return nil, nil
 	}
 
-	fusedRetrievalResults := utils.RRFFusion(resultsList, 60)
+	fusedRetrievalResults := utils.RRFFusionWeighted(resultsList, 60, fusionWeights)
 
 	var fusedResults []common.SearchResult
 	for i, rr := range fusedRetrievalResults {

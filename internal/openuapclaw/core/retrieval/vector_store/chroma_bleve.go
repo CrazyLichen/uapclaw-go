@@ -20,8 +20,8 @@ package vector_store
 import (
 	"context"
 	"encoding/json"
-	chromav2 "github.com/amikos-tech/chroma-go/pkg/api/v2"
 	"fmt"
+	chromav2 "github.com/amikos-tech/chroma-go/pkg/api/v2"
 	"os"
 	"sync"
 
@@ -371,9 +371,10 @@ func (s *ChromaBleveStore) HybridSearch(ctx context.Context, queryText string, q
 		}
 		return out
 	}
-	fused := utils.RRFFusion([][]common.RetrievalResult{
+	// 31.5：加权 RRF（WeKnora fuseWithRRF 对齐——向量 0.7/关键词 0.3 + maxRRF 归一）
+	fused := utils.RRFFusionWeighted([][]common.RetrievalResult{
 		toRetrieval(vectorResults), toRetrieval(sparseResults),
-	}, 60)
+	}, 60, []float64{wkVectorWeight, wkKeywordWeight})
 	if len(fused) > topK {
 		fused = fused[:topK]
 	}

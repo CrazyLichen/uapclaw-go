@@ -27,14 +27,14 @@ const (
 	// defaultRetrievalIndexType 默认检索模式（30.6c 拍板：hybrid=向量+bm25，
 	// chroma_bleve/sqlite 组合存储均真支持，为通用文本库当前最优默认）
 	defaultRetrievalIndexType = "hybrid"
-	// defaultRetrievalTopK 默认召回量（31.5h 对齐 WeKnora embedding_top_k=30：
-	// 大召回粗筛 + rerank 精排兜底，替代小召回高阈值）
-	defaultRetrievalTopK = 30
-	// 默认三层阈值（31.5h→31.5i 用户拍板口径：向量路只 topK 不设阈值——
-	// BM25/余弦粗筛误杀风险归零；keyword_threshold 0.3 / rerank_threshold 0.3
-	// 保留默认。三项均可配置，用于控制不同检索方式的过滤强度）
+	// defaultRetrievalTopK 默认召回量（对齐 WeKnora types/retrieval_config.go
+	// DefaultRetrievalTopK=50：embedding_top_k 出厂默认 50）
+	defaultRetrievalTopK = 50
+	// 默认三层阈值（向量路只 topK 不设阈值——WeKnora vector_threshold 出厂
+	// 0.15 近似不设；keyword_threshold 0.3 对齐 WeKnora；rerank_threshold
+	// 0.2 对齐 WeKnora RetrievalConfig default:0.2）
 	defaultKeywordThreshold = 0.3
-	defaultRerankThreshold  = 0.3
+	defaultRerankThreshold  = 0.2
 	// defaultRerankTopK rerank 后返回条数（31.5w 对齐 WeKnora
 	// types/retrieval_config.go RerankTopK default:10）
 	defaultRerankTopK = 10

@@ -21,6 +21,12 @@ const (
 	MetaVectorScore = "kb_vector_score"
 	// MetaSparseScore 关键词腿原始分（-bm25 归一，越大越相关；未命中时不写）
 	MetaSparseScore = "kb_sparse_score"
+
+	// wkVectorWeight / wkKeywordWeight 加权 RRF 腿权重（31.5 对齐 WeKnora
+	// RRFVectorWeight/RRFKeywordWeight 默认 0.7/0.3）——四个 store 的
+	// HybridSearch 融合出口共用（utils.RRFFusionWeighted）
+	wkVectorWeight  = 0.7
+	wkKeywordWeight = 0.3
 )
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
