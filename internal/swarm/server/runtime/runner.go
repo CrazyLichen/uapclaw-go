@@ -5,7 +5,7 @@ import (
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
+	gsession "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	sessionstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
@@ -93,7 +93,7 @@ func (r *DiagnosisRunner) SessionFor(sessionID string) interfaces.SessionFacade 
 	if f, ok := r.sessions[sessionID]; ok {
 		return f
 	}
-	f := session.NewSession(session.WithSessionID(sessionID))
+	f := gsession.NewSession(gsession.WithSessionID(sessionID))
 	r.sessions[sessionID] = f
 	return f
 }
@@ -575,11 +575,15 @@ func mapInteractionChunk(payload any) *emittedEvent {
 
 // saveDiagnosisPending 保存诊断挂起态到 session state（react 桥
 // saveInterruptionState 一比一：sess.UpdateState 写专用键）。
+// 恢复专项 v3（KReal11 实锚）：UpdateState 只进内存 SessionState——runner
+// 重置/进程重启即丢；此处追加 InterruptAgentExecute 触发 agentStorage.Save
+// 把 SessionState 快照落持久 checkpointer（挂起保存点语义，hooks 现成）。
 func (r *DiagnosisRunner) saveDiagnosisPending(sess interfaces.SessionFacade, p *diagstate.DiagnosisPendingState) {
 	if sess == nil || p == nil {
 		return
 	}
 	sess.UpdateState(map[string]any{diagstate.DiagnosisPendingKey: p})
+	r.persistSessionCheckpoint(context.Background(), sess, "save pending")
 }
 
 // loadDiagnosisPending 加载挂起态；类型断言失败走 JSON marshal/unmarshal 重建
@@ -591,7 +595,15 @@ func (r *DiagnosisRunner) loadDiagnosisPending(sess interfaces.SessionFacade) *d
 	}
 	val, _ := sess.GetState(sessionstate.StringKey(diagstate.DiagnosisPendingKey))
 	if val == nil {
-		return nil
+		// 恢复专项 v3：内存 SessionState 无值（runner 重置/进程重启后新 facade）
+		// → PreAgentExecute 触发 agentStorage.Recover 从持久 checkpointer 回灌
+		// SessionState 快照，再读一次（回灌失败保持 nil 走"没有进行中的诊断"）
+		if r.recoverSessionCheckpoint(context.Background(), sess, "load pending") {
+			val, _ = sess.GetState(sessionstate.StringKey(diagstate.DiagnosisPendingKey))
+		}
+		if val == nil {
+			return nil
+		}
 	}
 	if p, ok := val.(*diagstate.DiagnosisPendingState); ok {
 		return p
@@ -605,4 +617,41 @@ func (r *DiagnosisRunner) clearDiagnosisPending(sess interfaces.SessionFacade) {
 		return
 	}
 	sess.UpdateState(map[string]any{diagstate.DiagnosisPendingKey: nil})
+	// 恢复专项 v3：终态清挂起后同步快照（nil pending 覆盖 kv 中旧值——
+	// 防止重启后读到已终态会话的陈旧挂起态）
+	r.persistSessionCheckpoint(context.Background(), sess, "clear pending")
+}
+
+// persistSessionCheckpoint 触发会话检查点落盘（facade 生命周期方法
+// CommitInterrupt——"中断态落检查点"现成面，经 inner Checkpointer 走
+// agentStorage.Save：SessionState 全量快照落持久 checkpointer）。
+// 非 *session.Session（测试替身 facade）→ 跳过（pending 仍留内存，行为同旧）。
+func (r *DiagnosisRunner) persistSessionCheckpoint(ctx context.Context, sess interfaces.SessionFacade, reason string) {
+	ss, ok := sess.(*gsession.Session)
+	if !ok {
+		return
+	}
+	if err := ss.CommitInterrupt(ctx); err != nil {
+		logger.Error(logComponentRunner).Err(err).
+			Str("reason", reason).
+			Str("event_type", "CHECKPOINT_SAVE_ERROR").
+			Msg("session checkpoint persist failed")
+	}
+}
+
+// recoverSessionCheckpoint 触发会话检查点恢复回灌（facade 生命周期方法
+// PreRun——幂等；经 PreAgentExecute 走 agentStorage.Recover：持久
+// checkpointer 的 SessionState 快照回灌内存 facade）。返回是否触发。
+func (r *DiagnosisRunner) recoverSessionCheckpoint(ctx context.Context, sess interfaces.SessionFacade, reason string) bool {
+	ss, ok := sess.(*gsession.Session)
+	if !ok {
+		return false
+	}
+	if err := ss.PreRun(ctx); err != nil {
+		logger.Warn(logComponentRunner).Err(err).
+			Str("reason", reason).
+			Msg("session checkpoint recover failed")
+		return false
+	}
+	return true
 }

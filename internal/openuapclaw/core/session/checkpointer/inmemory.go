@@ -402,13 +402,16 @@ func (cp *InMemoryCheckpointer) InterruptAgentExecute(ctx context.Context, sessi
 	agentID := GetAgentID(session)
 	sessionID := session.SessionID()
 
-	cp.mu.RLock()
+	// 恢复专项（31.6b）：store 不存在时容忍创建（对齐 PreAgentExecute 语义
+	// ——中断保存应自足，不依赖调用方先跑过 PreRun 建store；诊断 runner 的
+	// facade 从未 PreRun，此前在此报"Agent 存储未找到"致挂起快照静默丢失）
+	cp.mu.Lock()
 	agentStore := cp.agentStores[sessionID]
-	cp.mu.RUnlock()
-
 	if agentStore == nil {
-		return fmt.Errorf("检查点器中断 Agent 错误: agent=%s, 原因=Agent 存储未找到", agentID)
+		agentStore = newAgentStorage()
+		cp.agentStores[sessionID] = agentStore
 	}
+	cp.mu.Unlock()
 
 	logger.Info(logComponent).
 		Str("action", "interrupt_agent_execute").

@@ -215,7 +215,9 @@ func TestInMemoryCheckpointer_InterruptAgentExecute(t *testing.T) {
 	}
 }
 
-// TestInMemoryCheckpointer_InterruptAgentExecute_无Store 测试中断时无 store 返回错误
+// TestInMemoryCheckpointer_InterruptAgentExecute_无Store 中断时 store 不存在
+// → 容忍创建后保存成功（恢复专项 31.6b：中断保存应自足，不依赖先 PreRun 建
+// store——诊断 runner 的 facade 从未 PreRun，旧报错致挂起快照静默丢失）
 func TestInMemoryCheckpointer_InterruptAgentExecute_无Store(t *testing.T) {
 	cp := NewInMemoryCheckpointer()
 	session := &testAgentSession{
@@ -226,9 +228,12 @@ func TestInMemoryCheckpointer_InterruptAgentExecute_无Store(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	err := cp.InterruptAgentExecute(ctx, session)
-	if err == nil {
-		t.Error("无 store 时应返回错误")
+	if err := cp.InterruptAgentExecute(ctx, session); err != nil {
+		t.Fatalf("无 store 时应容忍创建并保存成功：%v", err)
+	}
+	// 快照可恢复（往返自洽）
+	if err := cp.PreAgentExecute(ctx, session, nil); err != nil {
+		t.Fatalf("恢复回灌失败：%v", err)
 	}
 }
 
