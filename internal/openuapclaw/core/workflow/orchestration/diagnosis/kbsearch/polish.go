@@ -19,27 +19,15 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 )
 
 const logComponentPolish = logger.ComponentAgentCore
 
 // ──────────────────────────── 常量 ────────────────────────────
-
-// polishPrompt 单案例润色提示词（D-31.5y-1：诊断输出自有提示词；单案例
-// 粒度——合并编号由代码层生成，LLM 不产出引用标记）。
-// 2026-12-05 业界对齐升级（incident-response/runbook 提示词共性）：
-// 忠实原文不发明事实 + 固定三段结构（根因→关键动作→验证）+ 不确定性显式
-// （"疑似"标记而非自信断言）+ 动作具体可执行 + 硬长度约束。
-const polishPrompt = `你是工单排查助手。基于下面的历史案例，输出一条简明排查建议，供现场人员直接执行。
-
-要求：
-1. 忠于案例原文：只使用案例中出现的事实，不得补充案例外的原因或步骤；案例未覆盖的点直接省略。
-2. 结构固定三段，用分号连接不换行：根因 → 关键动作 → 验证方式。案例缺验证方式时省略该段；根因不明确时写"疑似<最可能根因>"，不要断言。
-3. 动作必须具体可执行：指明检查对象与操作方式，不写"检查配置"这类空泛指令。
-4. 总长不超过 100 字；不输出编号、引用标记、前后缀说明或客套语。
-
-历史案例：
-`
+// polishPrompt 单案例润色提示词（31.6b 迁 diagnosis/prompts 模板包 polish_zh.md
+// ——文本逐字不变；D-31.5y-1 诊断输出自有提示词。原文含尾部"历史案例："拼接锚）。
+var polishPrompt = diagprompts.MustLoad("polish_zh.md")
 
 // ──────────────────────────── 结构体 ────────────────────────────
 

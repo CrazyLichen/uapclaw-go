@@ -6,7 +6,8 @@ import (
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
-// cardFixture 判别卡（ClampQuestions 同款产出形态）
+// cardFixture 判别卡（ask_user 卡载荷形态——31.4 判别卡生成链已退役，
+// 本 fixture 仅供 MergeGuidanceAnswers 归并语义测试）
 func cardFixture() []map[string]any {
 	return []map[string]any{{
 		"question": "是偶发还是必现？",
