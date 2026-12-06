@@ -54,3 +54,8 @@ func (d *TaskDAO) ListByDoc(docID string) ([]KBTask, error) {
 
 // Update 更新任务
 func (d *TaskDAO) Update(task *KBTask) error { return d.db.Save(task).Error }
+
+// DeleteByKB 删除库下全部任务行（删库台账清理；30.10 孤儿行缺陷修复）
+func (d *TaskDAO) DeleteByKB(kbID string) error {
+	return d.db.Where("kb_id = ?", kbID).Delete(&KBTask{}).Error
+}

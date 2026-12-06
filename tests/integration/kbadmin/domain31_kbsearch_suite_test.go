@@ -13,11 +13,11 @@ package kbadmin
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/pregel"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/stream_actor"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
@@ -30,7 +30,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/tracer"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	kbadmin "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 )
@@ -120,80 +119,59 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	s.Require().Greater(len(res), 0, "真实检索应有命中")
 	s.Require().Greater(s.rerankHits, before, "rerank 阶段应真实触发")
 
-	// ④ HistoryKBSearchNode 真实会话管线（自然中断流程：引擎重放到 Interact
-	// 同一调用点同步取应答，零节点级挂起状态）：首轮双根因挂起 → 恢复归并 →
-	// 仍多向二轮挂起 → 恢复归并 → 改写轮 → 仍多向降级 business（裁决②B）+ 闩锁
-	cfgIT := diagstate.LoadWorkflowConfig("")
-	cfgIT.GuidanceRoundsLimit = 4 // 3 轮引导余量（恢复2轮 rounds=2 < limit-1=3 → 二轮先引导，达轮后改写出口）
-	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
-		return `{"questions":[{"question":"偶发还是必现？","options":[{"label":"偶发","value":"偶发"},{"label":"必现","value":"必现"}],"multi_select":false,"header":"频率"}]}`, nil
-	})
-	node := kbsearch.NewHistoryKBSearchNode(cfgIT,
-		kbsearch.RetrievalDeps{KB: gkb, History: true}, g, nil)
+	// HistoryKBSearchNode 装配（guidance/rewrite 不注入 = 确定性路径；31.6 定稿
+	// 语义下判别卡通道退役，节点内引导运行时不再参与多向分支）
+	node := kbsearch.NewHistoryKBSearchNode(diagstate.LoadWorkflowConfig(""),
+		kbsearch.RetrievalDeps{KB: gkb, History: true}, nil, nil)
 
+	// ④ HistoryKBSearchNode 真实会话管线（31.6 定稿语义：单表象多根因不发排查卡——
+	// Top1 直接出结论走 confirm；back 重入 SentRootCauses 过滤推进下一 Top1；
+	// 全部发完无新结果 → 升级 business + 改写闩锁。原多轮判别卡轮数编排已随
+	// ActGuide 退役通道删除（29353ffb8 规则 8），本段按定稿语义重写）
 	st := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"}}
 	sess := newKBSearchITSession(s.T(), "it-kbsearch-h")
-	func() {
-		defer func() { _ = recover() }() // 首调判别卡挂起（真实 GraphInterrupt）
-		_, _ = node.Execute(context.Background(), map[string]any{"diagnosis_state": st}, sess)
-	}()
-	saved := readKBSearchITState(s.T(), sess)
-	s.Require().Equal(1, saved.GuidanceRounds, "挂起路径轮数保留")
-	savedLoop := readKBSearchITLoop(s.T(), sess)
-	s.Require().Len(savedLoop.RecallCandidates, 2, "双根因候选")
 
-	// 第一次恢复：应答（预置在恢复 facade）→ Interact 同一调用点同步消费归并
-	// → 重检索仍多向 → 二轮判别卡挂起
-	sess2 := newResumeKBSearchITSession(s.T(), sess)
-	seedKBSearchITResume(s.T(), sess2, map[string]any{
-		"answers": map[string]any{"偶发还是必现？": "偶发"}})
-	var execErr2 error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				_, isInterrupt := r.(*pregel.GraphInterrupt)
-				s.Require().True(isInterrupt, "第二次挂起也应为 GraphInterrupt: %v", r)
-			}
-		}()
-		_, execErr2 = node.Execute(context.Background(), map[string]any{"diagnosis_state": saved}, sess2)
-	}()
-	s.Require().NoError(execErr2, "二轮挂起经 panic 传播不应携带 error")
-	saved2 := readKBSearchITState(s.T(), sess)
-	s.Require().Equal(2, saved2.GuidanceRounds, "二轮挂起轮数保留")
-	s.Require().Contains(saved2.Features.Extras, "偶发", "第一轮应答已归并")
+	// 首轮：双根因多向 → Top1（证书过期）直答 confirm（正常返回不挂起——
+	// 真实会话管线零节点级挂起状态，与 kbsearch 单测同款语义）
+	out, err := node.Execute(context.Background(), map[string]any{"diagnosis_state": st}, sess)
+	s.Require().NoError(err)
+	s.Require().Equal("confirm", out["action"], "多向应 Top1 直答 confirm")
+	outSt := out["diagnosis_state"].(*diagstate.DiagnosisState)
+	s.Require().Equal("证书过期", outSt.Conclusion.RootCause, "Top1 直答")
+	s.Require().Equal(diagstate.PhaseRetrieved, outSt.Phase, "提交后 Phase 清回")
+	// 真实检索的候选聚合进循环态（双根因候选）
+	loop1 := readKBSearchITLoop(s.T(), sess)
+	s.Require().Len(loop1.RecallCandidates, 2, "双根因候选")
+	s.Require().Equal([]string{"证书过期"}, loop1.SentRootCauses, "发卡游标推进")
+	s.Require().True(loop1.ProposedDigest, "方案已入状态链")
 
-	// 第二次恢复：应答（必现）归并 → 仍多向 → 第三轮判别卡挂起（limit=4 覆盖
-	// 多轮引导；第三轮挂起与二轮同构，不再单独断言）
-	sess3 := newResumeKBSearchITSession(s.T(), sess)
-	seedKBSearchITResume(s.T(), sess3, map[string]any{
-		"answers": map[string]any{"偶发还是必现？": "必现"}})
-	var execErr3 error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				_, isInterrupt := r.(*pregel.GraphInterrupt)
-				s.Require().True(isInterrupt, "第三次挂起也应为 GraphInterrupt: %v", r)
-			}
-		}()
-		_, execErr3 = node.Execute(context.Background(), map[string]any{"diagnosis_state": saved2}, sess3)
-	}()
-	s.Require().NoError(execErr3, "三轮挂起经 panic 传播不应携带 error")
-	saved3 := readKBSearchITState(s.T(), sess)
-	s.Require().Equal(3, saved3.GuidanceRounds, "三轮挂起轮数保留")
-	s.Require().Contains(saved3.Features.Extras, "必现", "第二轮应答已归并")
-
-	// 第三次恢复：应答归并 → rounds=3 达改写轮 → 改写（无注入=确定性回落）
-	// 重检索仍多向 → 降级 business（裁决②B）+ 闩锁置位
-	sess4 := newResumeKBSearchITSession(s.T(), sess)
-	seedKBSearchITResume(s.T(), sess4, map[string]any{
-		"answers": map[string]any{"偶发还是必现？": "偶发"}})
-	out2, err2 := node.Execute(context.Background(), map[string]any{"diagnosis_state": saved3}, sess4)
+	// back 重入（confirm 未解决退回：Extras 并入共享态、Phase 已清回）→
+	// 真实重检索（rerank 真触发）→ SentRootCauses 过滤 → 下一 Top1（下游限流）
+	st2 := &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务",
+			Extras: []string{"换了证书还是不行"}},
+		Phase: diagstate.PhaseRetrieved}
+	loopKeep := readKBSearchITLoop(s.T(), sess)
+	loopKeep.ProposedDigest = true
+	out2, err2 := node.Execute(context.Background(), map[string]any{"diagnosis_state": st2}, sess)
 	s.Require().NoError(err2)
-	s.Require().Equal("upgrade_business", out2["action"])
-	outSt := out2["diagnosis_state"].(*diagstate.DiagnosisState)
-	s.Require().True(readKBSearchITLoop(s.T(), sess).RewriteLatched, "改写触发闩锁置位")
-	s.Require().Contains(outSt.Features.Extras, "必现", "第二轮应答已归并")
+	s.Require().Equal("confirm", out2["action"], "过滤后推进下一 Top1")
+	out2St := out2["diagnosis_state"].(*diagstate.DiagnosisState)
+	s.Require().Equal("下游限流", out2St.Conclusion.RootCause, "SentRootCauses 过滤推进")
+	s.Require().Contains(strings.Join(readKBSearchITLoop(s.T(), sess).SentRootCauses, ","), "下游限流")
+
+	// 第三轮：两个根因均已出过结论 → 无新结果 → 升级 business（裁决②B）+ 闩锁
+	st3 := &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务",
+			Extras: []string{"扩容后仍然丢消息"}},
+		Phase: diagstate.PhaseRetrieved}
+	out3, err3 := node.Execute(context.Background(), map[string]any{"diagnosis_state": st3}, sess)
+	s.Require().NoError(err3)
+	s.Require().Equal("upgrade_business", out3["action"], "无新结果升级 business")
+	// 判定树 Exhausted（已发根因过滤后空集）直出升级，不经改写路径
+	// （RewriteLatched 仅在 ShouldRewrite 改写重查分支置位）
+	s.Require().False(readKBSearchITLoop(s.T(), sess).RewriteLatched, "Exhausted 直出不改写不置闩锁")
 	s.Require().Greater(s.rerankHits, before, "每轮重检索都走 rerank 阶段")
 }
 
@@ -252,6 +230,8 @@ func seedKBSearchITResume(t *testing.T, sess *session.NodeSessionFacade, answer 
 type itLoopStateSnapshot struct {
 	RecallCandidates []diagstate.RootCauseCandidate `json:"recall_candidates"`
 	RewriteLatched   bool                           `json:"rewrite_latched"`
+	SentRootCauses   []string                       `json:"sent_root_causes"`
+	ProposedDigest   bool                           `json:"proposed_digest"`
 }
 
 // readKBSearchITLoop 节点私有循环态读回（31.8：候选/闩锁迁入）

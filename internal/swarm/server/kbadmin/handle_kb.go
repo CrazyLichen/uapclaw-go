@@ -155,6 +155,8 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	d.Sink = NewProgressSink(store)
 	d.Worker = NewParseWorker(store, kbFactory, 2)
 	d.Worker.SetSink(d.Sink)
+	// 删库前置：在途解析任务取消接线（KBService.Delete ①）
+	kbSvc.cancelTask = d.Worker.CancelTask
 	// graph 类型 KB 的三元组抽取装配（此前零调用——tripleStep 静默跳过，
 	// 图库入库从不产生 triple 索引）：默认模型装配文本 LLM + WKGraphExtractor
 	//（WeKnora graphBuilder 一比一移植，31.5u 推荐装配）；无可用模型时

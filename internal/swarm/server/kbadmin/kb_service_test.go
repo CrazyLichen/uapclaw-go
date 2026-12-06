@@ -380,9 +380,26 @@ func TestKBService_Delete_落盘目录与上传源文件清理(t *testing.T) {
 	require.NoError(t, st.Doc().Create(&KBDoc{ID: "doc-escape", KBID: "kb-rm", FileName: "b.txt",
 		ParseStatus: "completed", MetaJSON: fmt.Sprintf(`{"final_path":%q}`, filepath.Join(escapeDir, "b.txt")),
 		LastActivityAt: now, CreatedAt: now, UpdatedAt: now}))
+	// ③ 台账预置（chunk meta + revision + task 行；30.10 孤儿行缺陷修复回归）
+	require.NoError(t, st.Chunk().CreateMeta(&KBChunkMeta{ID: "ck-rm", DocID: "doc-rm", KBID: "kb-rm", Enabled: true, Revision: 1}))
+	require.NoError(t, st.Chunk().CreateRevision(&KBChunkRevision{ID: "rev-1", ChunkID: "ck-rm", Revision: 1, ContentJSON: "{}", CreatedAt: now}))
+	require.NoError(t, st.Task().Create(&KBTask{ID: "task-rm", DocID: "doc-rm", KBID: "kb-rm",
+		Status: "completed", CreatedAt: now}))
+	cancelled := []string{}
+	svc.cancelTask = func(taskID string) bool { cancelled = append(cancelled, taskID); return true }
 
 	require.NoError(t, svc.Delete(context.Background(), "kb-rm"))
 	require.NoDirExists(t, colDir, "删库后 collection 目录应清理")
 	require.NoDirExists(t, uploadDir, "删库后上传源文件目录应清理")
 	require.DirExists(t, escapeDir, "kb_uploads 外路径不应被清理")
+	// ④ 台账行全清（孤儿行缺陷回归：task/chunk/revision/doc 四表）
+	_, docErr := st.Doc().Get("doc-rm")
+	require.Error(t, docErr, "doc 行应删除")
+	_, ckErr := st.Chunk().GetMeta("ck-rm")
+	require.Error(t, ckErr, "chunk meta 行应删除")
+	_, revErr := st.Chunk().GetRevision("ck-rm", 1)
+	require.Error(t, revErr, "chunk revision 行应删除")
+	_, taskErr := st.Task().Get("task-rm")
+	require.Error(t, taskErr, "task 行应删除")
+	require.Empty(t, cancelled, "completed 任务不在途不应触发取消")
 }

@@ -49,6 +49,9 @@ type KBService struct {
 	// kbFactory collection 生命周期接线（具体类型直调，用户拍板：禁止为
 	// 未发生的未来需求预留窄接口）
 	kbFactory *RetrievalKBFactory
+	// cancelTask 取消在途解析任务（删库前置；Domain 组装期注入 worker.CancelTask）
+	cancelTask func(taskID string) bool
+	// store_ 访问任务 DAO（store.Task 直访；与 docService 同款拍板）
 }
 
 // RetrievalKBFactory collection/indexer 生命周期接线（spec §9 provider 分派）：
@@ -625,32 +628,61 @@ func (s *KBService) Delete(ctx context.Context, id string) error {
 	if err := s.checkMultiReferences(id); err != nil {
 		return err
 	}
-	// 30.10 残留修复：删库同时清理上传源文件（kb_uploads/{upload_id}/{file}）。
-	// 文件路径登记在 doc.MetaJSON.final_path（KBDoc 无独立列），先取后删；
-	// 路径必须落在 kb_uploads 根内（防 MetaJSON 被改后的路径逃逸）。
-	if docs, err := s.store.Doc().ListByKB(id); err == nil {
-		uploadsRoot := filepath.Join(pathutil.WorkspaceDir(), "kb_uploads")
-		for _, d := range docs {
-			var meta struct {
-				FinalPath string `json:"final_path"`
-			}
-			if json.Unmarshal([]byte(d.MetaJSON), &meta) != nil || meta.FinalPath == "" {
-				continue
-			}
-			dir := filepath.Dir(meta.FinalPath)
-			cleanDir := filepath.Clean(dir)
-			if !strings.HasPrefix(cleanDir+string(filepath.Separator), uploadsRoot+string(filepath.Separator)) {
-				continue
-			}
-			if err := os.RemoveAll(cleanDir); err != nil {
-				logger.Warn(logComponent).Str("kb_id", id).Str("dir", cleanDir).Err(err).
-					Msg("kb upload source dir removal failed")
+	// 取文档清单（上传目录清理要先用；MetaJSON.final_path 在 KBDoc 无独立列）
+	docs, err := s.store.Doc().ListByKB(id)
+	if err != nil {
+		return err
+	}
+	// ① 取消在途解析任务（worker 继续解析会写孤儿分块；pending 无执行体直接取消）
+	for i := range docs {
+		tasks, terr := s.store.Task().ListByDoc(docs[i].ID)
+		if terr != nil {
+			continue
+		}
+		for j := range tasks {
+			if tasks[j].Status == "pending" || tasks[j].Status == "processing" {
+				if s.cancelTask != nil {
+					_ = s.cancelTask(tasks[j].ID)
+				}
 			}
 		}
 	}
+	// ② 向量 collection 整删（collection 内含全部分块向量，无需逐块删）
 	if err := s.kbFactory.DeleteCollection(ctx, id); err != nil {
 		return err
 	}
+	// ③ 台账清理（对齐 WeKnora knowledge_delete.go「行先删→文件后删」防僵尸：
+	// 文件先删但行还在会破坏 reparse/重删，issue #2192 同款教训）——
+	// 30.10 孤儿行缺陷修复：原实现漏了 task/chunk/doc 三张表
+	if err := s.store.Task().DeleteByKB(id); err != nil {
+		return err
+	}
+	if err := s.store.Chunk().DeleteByKB(id); err != nil {
+		return err
+	}
+	if err := s.store.Doc().DeleteByKB(id); err != nil {
+		return err
+	}
+	// ④ 上传源文件清理（kb_uploads/{upload_id}/{file}）；路径必须落在
+	// kb_uploads 根内（防 MetaJSON 被改后的路径逃逸）
+	uploadsRoot := filepath.Join(pathutil.WorkspaceDir(), "kb_uploads")
+	for i := range docs {
+		var meta struct {
+			FinalPath string `json:"final_path"`
+		}
+		if json.Unmarshal([]byte(docs[i].MetaJSON), &meta) != nil || meta.FinalPath == "" {
+			continue
+		}
+		cleanDir := filepath.Clean(filepath.Dir(meta.FinalPath))
+		if !strings.HasPrefix(cleanDir+string(filepath.Separator), uploadsRoot+string(filepath.Separator)) {
+			continue
+		}
+		if err := os.RemoveAll(cleanDir); err != nil {
+			logger.Warn(logComponent).Str("kb_id", id).Str("dir", cleanDir).Err(err).
+				Msg("kb upload source dir removal failed")
+		}
+	}
+	// ⑤ kb 行收尾
 	return s.store.KB().Delete(id)
 }
 

@@ -74,6 +74,11 @@ func (d *DocDAO) Update(doc *KBDoc) error { return d.db.Save(doc).Error }
 // Delete 按 ID 删除
 func (d *DocDAO) Delete(id string) error { return d.db.Delete(&KBDoc{}, "id = ?", id).Error }
 
+// DeleteByKB 删除库下全部文档行（删库台账清理；30.10 孤儿行缺陷修复）
+func (d *DocDAO) DeleteByKB(kbID string) error {
+	return d.db.Where("kb_id = ?", kbID).Delete(&KBDoc{}).Error
+}
+
 // EnsureArchived 归档案例文档行补建（31.5x：settle 走 kbadmin pipeline 前置——
 // enrich 富化 FileName 与 doc 删除级联依赖 kb_doc 行；已存在跳过，幂等）。
 func (d *DocDAO) EnsureArchived(id, kbID, title string, _ int) error {
