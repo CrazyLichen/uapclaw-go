@@ -725,12 +725,39 @@ func (s *DiagnosisAgentRealSuite) TestKReal6_History三分支消费验证() {
 		finalsBefore = finals(afterCard)
 		require.NotEmpty(s.T(), finalsBefore, "Top1 直答应产出结论 final")
 	}
-	feedback := d.sendResume(map[string]any{"query": "还是收不到，按证书方案处理后高峰期仍复现"})
+	// 反馈带充分新线索（队列积压+位移停滞）——引导真模型直出结论而非澄清
+	//（2026-12-06 实测：线索不足时 deepseek 按 identity 纪律自发 ask_user 要
+	// 材料——合理行为，Extras 消费证据；两形态断言见下）
+	feedback := d.sendResume(map[string]any{"query": "还是收不到。已按证书方案更换证书并重启服务，高峰期仍复现。监控显示高峰期发送队列积压深度持续超阈值，消费端位移停滞不前进。"})
 	errC = errorChunkOf(feedback)
 	require.Nil(s.T(), errC, "反馈重入链路 chat.error: %v", errC)
 	finalsAfter := finals(feedback)
+	// 31.6b 探针：反馈轮帧序列（confirm 重入链定位）
+	etypes := make([]string, 0, len(feedback))
+	for _, c := range feedback {
+		if c == nil || c.Payload == nil {
+			continue
+		}
+		et, _ := c.Payload["event_type"].(string)
+		etypes = append(etypes, et)
+	}
+	s.T().Logf("分支② 帧序列=%v", etypes)
 	s.T().Logf("分支② 反馈前 final=%v 反馈后 final=%v", finalsBefore, finalsAfter)
-	require.NotNil(s.T(), askUser(feedback), "反馈后应再挂 confirm 卡（重入产出新结论）")
+	// 分支②双形态断言（2026-12-06 真模型实证）：
+	// ①kbsearch/agent 直出结论 → confirm 方案段 final（confirm 卡拦截不外发）
+	// ②agent 按 identity 纪律自发 ask_user 澄清卡（引用反馈要素=Extras 消费
+	//   证据；request_id 为 LLM tool call id 形态）
+	conclusive := len(finalsAfter) > 0
+	clarify := askUser(feedback) != nil
+	require.True(s.T(), conclusive || clarify, "反馈重入应产出新结论或澄清卡（History/Extras 消费链）")
+	if clarify {
+		s.T().Logf("分支② 走 agent 澄清卡形态，文本应答推进")
+		feedback = d.sendResume(map[string]any{"query": "补充：高峰期网关日志显示 tls handshake timeout 集中在 10:00-10:05，队列积压峰值 5000+，消费端无报错。请给出根因结论。"})
+		errC2 := errorChunkOf(feedback)
+		require.Nil(s.T(), errC2, "澄清应答推进链路 chat.error: %v", errC2)
+		finalsAfter = finals(feedback)
+		require.NotEmpty(s.T(), finalsAfter, "澄清应答后应产出结论 final（confirm 方案段流出）")
+	}
 
 	// 分支③：resolved → settle 终态（History 全事件面落定，pending 清除）
 	_ = d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
