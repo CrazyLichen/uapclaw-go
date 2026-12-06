@@ -101,7 +101,7 @@ func (s *ForkCheckpointSuite) TestForkCheckpoint_IT1_Checkpoint工具全链() {
 	// snapshot_length 回调（对齐 agent_configurator.py:1230-1240 装配语义）：
 	// 惰性读 DeepAgent 当前上下文长度
 	memberBackend.SetSnapshotLengthFn(func() int {
-		got, err := da.GetCurrentContext(ctx, sessID, "default_context_id")
+		got, err := da.GetCurrentContext(ctx, sessID, "default_context")
 		if err != nil {
 			return 0
 		}
@@ -178,7 +178,7 @@ func (s *ForkCheckpointSuite) TestForkCheckpoint_IT2_ForkBefore截断继承() {
 	decoded := forkCtx.ToForkMessages()
 	dstSess, err := target.CreateNewContextEngine(ctx, "", decoded)
 	s.Require().NoError(err)
-	got, err := target.GetCurrentContext(ctx, dstSess, "default_context_id")
+	got, err := target.GetCurrentContext(ctx, dstSess, "default_context")
 	s.Require().NoError(err)
 	s.Require().Len(got, len(decoded))
 }
