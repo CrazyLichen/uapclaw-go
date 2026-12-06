@@ -723,6 +723,9 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 	_ = alpha
 
 	var resultsList [][]retrievalcommon.RetrievalResult
+	// 31.5 加权 RRF（WeKnora fuseWithRRF 对齐：向量 0.7/关键词 0.3）——权重与
+	// resultsList 同序追加（腿空集跳过时权重同步跳过）
+	var fusionWeights []float64
 	idMapping := make(map[string]string)
 
 	// 31.5d：融合前保存两路腿原始结果（annotateHybridLegs 消费，双相似度展示）
@@ -746,6 +749,7 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 			if len(vecResults) > 0 {
 				vecLegs = vecResults
 				resultsList = append(resultsList, s.toRetrievalResults(vecResults, idMapping))
+				fusionWeights = append(fusionWeights, wkVectorWeight)
 			}
 		}
 	}
@@ -768,6 +772,7 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 		if len(textResults) > 0 {
 			sparseLegs = textResults
 			resultsList = append(resultsList, s.toRetrievalResults(textResults, idMapping))
+			fusionWeights = append(fusionWeights, wkKeywordWeight)
 		}
 	}
 
@@ -775,7 +780,7 @@ func (s *SQLiteVectorStore) hybridSearchLocked(ctx context.Context, queryText st
 		return nil, nil
 	}
 
-	fused := utils.RRFFusion(resultsList, 60)
+	fused := utils.RRFFusionWeighted(resultsList, 60, fusionWeights)
 	var fusedResults []retrievalcommon.SearchResult
 	for i, rr := range fused {
 		if i >= topK {

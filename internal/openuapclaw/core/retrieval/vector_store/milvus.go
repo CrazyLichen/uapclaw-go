@@ -1107,6 +1107,7 @@ func (s *MilvusVectorStore) hybridSearchFallback(ctx context.Context, queryText 
 	type searchOut struct {
 		results []common.SearchResult
 		err     error
+		mode    string // 31.5 加权 RRF：腿标识（vector/text）——并发到达序不定，按 mode 定位权重
 	}
 	outCh := make(chan searchOut, 2)
 
@@ -1114,19 +1115,24 @@ func (s *MilvusVectorStore) hybridSearchFallback(ctx context.Context, queryText 
 		if queryVector != nil {
 			// 对齐 Python: self.search(query_vector, top_k, None)
 			results, err := s.Search(ctx, queryVector, topK, nil)
-			outCh <- searchOut{results: results, err: err}
+			outCh <- searchOut{results: results, err: err, mode: "vector"}
 		} else {
 			// 对齐 Python: asyncio.sleep(0, result=[]) → 空结果
-			outCh <- searchOut{}
+			outCh <- searchOut{mode: "vector"}
 		}
 	}()
 	go func() {
 		// 对齐 Python: self.sparse_search(query_text, top_k, None)
 		results, err := s.SparseSearch(ctx, queryText, topK, nil)
-		outCh <- searchOut{results: results, err: err}
+		outCh <- searchOut{results: results, err: err, mode: "text"}
 	}()
 
 	var resultsList [][]common.RetrievalResult
+	var fusionWeights []float64
+	// 31.5 加权 RRF（WeKnora fuseWithRRF 对齐：向量 0.7/关键词 0.3）——并发两路
+	// 到达序不定，先按 mode 收集再固定向量在前的顺序追加（对齐 Python
+	// rrf_fusion([results_vector, results_text]) 入参序，权重随之对齐）
+	legResults := make(map[string][]common.RetrievalResult, 2)
 	// idMapping text → ID 映射，供融合后回填（Go RRFFusion 入参无 ID 字段的必要补偿，
 	// 模式对齐 chroma.go hybridSearch 与 Python chroma_store.hybrid_search 的 id_mapping）
 	idMapping := make(map[string]string)
@@ -1168,15 +1174,28 @@ func (s *MilvusVectorStore) hybridSearchFallback(ctx context.Context, queryText 
 				ChunkID:  chunkID,
 			})
 		}
-		resultsList = append(resultsList, retrievalResults)
+		legResults[out.mode] = retrievalResults
+	}
+	for _, leg := range []struct {
+		mode   string
+		weight float64
+	}{
+		{"vector", wkVectorWeight},
+		{"text", wkKeywordWeight},
+	} {
+		if res, ok := legResults[leg.mode]; ok && len(res) > 0 {
+			resultsList = append(resultsList, res)
+			fusionWeights = append(fusionWeights, leg.weight)
+		}
 	}
 
 	if len(resultsList) == 0 {
 		return nil, nil
 	}
 
-	// 对齐 Python: fused_results = rrf_fusion([results_vector, results_text], k=60)
-	fusedRetrievalResults := utils.RRFFusion(resultsList, 60)
+	// 31.5：加权 RRF（WeKnora fuseWithRRF 对齐——向量 0.7/关键词 0.3 + maxRRF 归一；
+	// Python 原始 rrf_fusion 无权重，偏差登记 spec「已知偏差」）
+	fusedRetrievalResults := utils.RRFFusionWeighted(resultsList, 60, fusionWeights)
 
 	// 对齐 Python: return fused_results[:top_k]
 	var fusedResults []common.SearchResult
