@@ -3,11 +3,14 @@ package agent
 // AgentNode 诊断兜底节点（31.6）：harness DeepAgent 完整装配，结论流式透传。
 // spec: docs/superpowers/specs/2026-12-05-domain31-31.6-agent-node-design.md §2/§3。
 //
-// 31.6 KReal4 终版形态（用户拍板 2026-12-05）：**每轮重建实例 + 全量重播种**
-//（contextPool 是实例内存态，对话唯一事实源=state.History——重建后从 History
-// 重播种语义等价，无缓存生命周期/租约/守卫链复杂度；实例复用形态曾实证与
-// checkpointer 交互引发 graph suite 挂死，已回退）。task loop 流式形态
-//（EnableTaskLoop=true + Stream）承载 tool_call/reasoning 帧产出面。
+// 31.6 KReal4 形态（用户拍板 2026-12-05）：每轮重建实例 + 全量重播种。
+// **恢复专项 v4（用户拍板 2026-12-06）改会话级续聊**：同 sessionID 跨轮复用
+// DeepAgent 实例（上下文 engine 按 sessionID 存实例内跨 Stream 保留；反馈作为
+// user query 续聊，聊天同款），每轮新建 agentSess（emitter 一次性通道——上一
+// 轮 CloseStream 后旧 agentSess 不可重写）。graph suite I3 挂死与实例复用无关
+// 已定案（回退后基线同挂，根因=基座 DeepCopyMap 递归，基座专项已修，suite
+// 3.5s 全绿）。task loop 流式形态（EnableTaskLoop=true + Stream）承载
+// tool_call/reasoning 帧产出面。
 //
 // 对应 Python 代码：无（Go 侧 31.6 新增域件）。
 
@@ -15,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
@@ -60,11 +65,27 @@ type Deps struct {
 	BuildInputs func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any
 }
 
+// agentSessionEntry 续聊会话缓存条目（恢复专项 v4：同诊断 sessionID 跨轮
+// 复用 DeepAgent 实例，反馈作为 user query 续聊，免每轮重建+整轮重放）。
+type agentSessionEntry struct {
+	deepAgent *harness.DeepAgent
+	// lastActive 最后活跃时间（TTL 惰性清理——诊断会话终态无显式回调，
+	// 过期条目 Stop 释放 task loop goroutine）
+	lastActive time.Time
+}
+
+// agentSessionTTL 续聊缓存存活窗口（诊断单轮交互分钟级；超时视为会话放弃）
+const agentSessionTTL = 30 * time.Minute
+
 // AgentNode 诊断兜底节点。
 type AgentNode struct {
 	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法——8.20 拍板⚠️）
 	components.WorkflowComponent
 	deps Deps
+	// sessMu 会话缓存锁（单会话图内串行，跨会话并发防护）
+	sessMu sync.Mutex
+	// sessions 续聊缓存（键=agentSessionID；命中=续聊，未命中=首次建会话）
+	sessions map[string]*agentSessionEntry
 }
 
 // NewAgentNode 构造。
@@ -91,30 +112,35 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 	// ①装载（inputs 优先，comp state 兜底——kbsearch loadOrCreateState 同款）
 	st := n.loadState(inputs, sess)
 
-	// ②DeepAgent 构造 + 上下文播种
-	deepAgent, err := n.deps.BuildAgent(ctx)
-	if err != nil {
-		logger.Error(logComponentAgent).Err(err).
-			Str("component", ComponentMarker).
-			Msg("diagnosis agent build failed")
-		return n.failOutput(st, sess, fmt.Errorf("agent build: %w", err))
-	}
-	// 先显式初始化（CreateNewContextEngine 依赖 reactAgent 就绪——
-	// Stream 内部 ensureInitialized 是惰性的，播种必须前置）
-	ctx, initErr := deepAgent.EnsureInitialized(ctx)
-	if initErr != nil {
-		logger.Error(logComponentAgent).Err(initErr).
-			Str("component", ComponentMarker).
-			Msg("diagnosis agent init failed")
-		return n.failOutput(st, sess, fmt.Errorf("agent init: %w", initErr))
-	}
+	// ②DeepAgent 获取：续聊缓存命中 → 复用实例（跳过重建/初始化/播种——
+	// 上下文 engine 按 sessionID 存实例内跨 Stream 保留）；未命中 → 首次建会话
 	sessionID := agentSessionID(st)
-	if _, err := deepAgent.CreateNewContextEngine(ctx, sessionID,
-		diagstate.HistoryToMessages(st.History)); err != nil {
-		logger.Error(logComponentAgent).Err(err).
-			Str("component", ComponentMarker).
-			Msg("diagnosis agent context seed failed")
-		return n.failOutput(st, sess, fmt.Errorf("context seed: %w", err))
+	deepAgent, resumed := n.acquireSession(ctx, sessionID)
+	if !resumed {
+		var err error
+		deepAgent, err = n.deps.BuildAgent(ctx)
+		if err != nil {
+			logger.Error(logComponentAgent).Err(err).
+				Str("component", ComponentMarker).
+				Msg("diagnosis agent build failed")
+			return n.failOutput(st, sess, fmt.Errorf("agent build: %w", err))
+		}
+		// 先显式初始化（CreateNewContextEngine 依赖 reactAgent 就绪——
+		// Stream 内部 ensureInitialized 是惰性的，播种必须前置）
+		ctx, initErr := deepAgent.EnsureInitialized(ctx)
+		if initErr != nil {
+			logger.Error(logComponentAgent).Err(initErr).
+				Str("component", ComponentMarker).
+				Msg("diagnosis agent init failed")
+			return n.failOutput(st, sess, fmt.Errorf("agent init: %w", initErr))
+		}
+		if _, err := deepAgent.CreateNewContextEngine(ctx, sessionID,
+			diagstate.HistoryToMessages(st.History)); err != nil {
+			logger.Error(logComponentAgent).Err(err).
+				Str("component", ComponentMarker).
+				Msg("diagnosis agent context seed failed")
+			return n.failOutput(st, sess, fmt.Errorf("context seed: %w", err))
+		}
 	}
 	// 轮输入（用户拍板：agent 对象每轮重建、历史从 state.History 播种恢复）；
 	// 用户反馈增量=History 末尾 user/confirm 事件（confirm 已把用户原话写入
@@ -136,6 +162,8 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 	// 31.6 KReal4 修订：task loop 模式（与聊天模式同构——tool_call/reasoning
 	// 流帧仅 task loop 产出；单轮模式整条 core 无 tool 帧生产者）；session 显式
 	// 传入（prepareSingleRoundSession 对 task loop 返回 nil——调用方持有语义）
+	// 每轮新建 agentSess：emitter 一次性通道（上一轮 CloseStream 后旧通道
+	// closed 不可重写——复用会空流；实例复用点=context engine/runtime state）
 	agentSess := gsession.NewSession(gsession.WithSessionID(sessionID))
 	ch, err := deepAgent.Stream(ctx, inputsMap, agentinterfaces.WithSession(agentSess))
 	if err != nil {
@@ -145,8 +173,8 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 		return n.failOutput(st, sess, fmt.Errorf("agent stream: %w", err))
 	}
 	proposal, toolCalls, streamErr := n.consumeStream(ctx, sess, ch, st)
-	// task loop 首轮完成后 channel 保持开启（等下一轮输入）——结论已捕获即收口
-	_ = deepAgent.Stop(context.Background())
+	// 恢复专项 v4：续聊保留实例不 Stop（聊天同款；TTL 惰性清理负责释放）
+	n.rememberSession(sessionID, deepAgent)
 
 	// ④收口（result_type=error answer 帧 → 失败出口；凡出口经确认）
 	if streamErr != nil {
@@ -384,4 +412,42 @@ func agentToolResultSummary(payload map[string]any) string {
 		return "tool_result[" + name + "]: " + resultText
 	}
 	return "tool_result: " + resultText
+}
+
+// acquireSession 续聊缓存获取：命中返回实例（resumed=true，调用方跳过重建/
+// 播种，agentSess 由 Execute 每轮新建）；顺带惰性清理过期条目（TTL）。
+func (n *AgentNode) acquireSession(ctx context.Context, sessionID string) (*harness.DeepAgent, bool) {
+	n.sessMu.Lock()
+	defer n.sessMu.Unlock()
+	if n.sessions == nil {
+		n.sessions = map[string]*agentSessionEntry{}
+	}
+	for sid, e := range n.sessions {
+		if time.Since(e.lastActive) > agentSessionTTL {
+			_ = e.deepAgent.Stop(context.Background())
+			delete(n.sessions, sid)
+		}
+	}
+	if e, ok := n.sessions[sessionID]; ok {
+		e.lastActive = time.Now()
+		return e.deepAgent, true
+	}
+	return nil, false
+}
+
+// rememberSession 写回/刷新续聊缓存（首次建会话后调用）。
+func (n *AgentNode) rememberSession(sessionID string, deepAgent *harness.DeepAgent) {
+	n.sessMu.Lock()
+	defer n.sessMu.Unlock()
+	if n.sessions == nil {
+		n.sessions = map[string]*agentSessionEntry{}
+	}
+	if e, ok := n.sessions[sessionID]; ok {
+		e.lastActive = time.Now()
+		return
+	}
+	n.sessions[sessionID] = &agentSessionEntry{
+		deepAgent:  deepAgent,
+		lastActive: time.Now(),
+	}
 }

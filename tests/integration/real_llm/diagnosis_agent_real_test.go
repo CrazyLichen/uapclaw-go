@@ -856,10 +856,22 @@ func (s *DiagnosisAgentRealSuite) TestKReal8_无命中升级business_agent出口
 	// 首提 → intent 卡 → 点卡
 	first := d.sendFirst("推送服务收不到消息", "消息偶发送达延迟，高峰期更明显")
 	card := askUser(first)
-	require.NotNil(s.T(), card, "首提应挂 intent 卡（缺组件）")
-	afterCard := d.sendPointCard(card, realIntentQuestion, "推送服务")
+	var afterCard []*schema.AgentResponseChunk
+	if card == nil {
+		// 真模型 intent 判定波动：信息足够时直答就绪（无卡直推形态，
+		// 2026-12-07 实测）——后续链路两形态共用
+		s.T().Logf("KReal8 首提无 intent 卡（intent 直答就绪形态），直接推进")
+		afterCard = first
+	} else {
+		afterCard = d.sendPointCard(card, realIntentQuestion, "推送服务")
+	}
 	errC := errorChunkOf(afterCard)
-	require.Nil(s.T(), errC, "点卡后链路 chat.error: %v", errC)
+	require.Nil(s.T(), errC, "首提/点卡后链路 chat.error: %v", errC)
+	s.runKReal8Tail(d, afterCard)
+}
+
+// runKReal8Tail 升级链与收敛驱动（两形态共用尾段）。
+func (s *DiagnosisAgentRealSuite) runKReal8Tail(d *realEnv, afterCard []*schema.AgentResponseChunk) {
 
 	// 无命中升级链：history 改写重查→升级 business（空库）→ agent 真模型
 	// （tool 循环可见）→ agent 结论 final → 后续卡（agent 补充问卡或 confirm
@@ -895,6 +907,6 @@ func (s *DiagnosisAgentRealSuite) TestKReal8_无命中升级business_agent出口
 	}
 	// resolved → settle 归档 → pending 清除
 	_ = d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
-	errC = errorChunkOf(d.sendFirst("收尾探测", "收尾探测描述"))
-	assert.Nil(s.T(), errC, "settle 终态后 pending 清除")
+	tailErr := errorChunkOf(d.sendFirst("收尾探测", "收尾探测描述"))
+	assert.Nil(s.T(), tailErr, "settle 终态后 pending 清除")
 }
