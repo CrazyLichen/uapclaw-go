@@ -11,6 +11,7 @@ import { kbAdminApi } from './api/kbAdminApi';
 import type { KBChunkItem, KBSearchAnswerRef, KBSearchHit, KBSearchTestResult } from './api/kbAdminApi';
 import { ChunkDetailModal } from './ChunkDetailModal';
 import { DocLocateView } from './DocLocateView';
+import { PanelErrorBoundary } from './PanelErrorBoundary';
 import { parseLocators, describeLocators } from './locatorsPresentation';
 import { getDocBlobUrl } from './docDownload';
 
@@ -92,12 +93,13 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
     setOpenChunkFileName(hit.file_name ?? '');
     try {
       const doc = await kbAdminApi.getDoc(hit.doc_id);
-      const url = await getDocBlobUrl(doc.final_path ?? '');
+      // final_path 缺失回退 file_name（对齐 DocContentPanel；空路径会拉到异常 blob → 乱码/白屏）
+      const url = await getDocBlobUrl(doc.final_path || doc.file_name);
       setLocate({ fileName: doc.file_name, blobUrl: url, hit, docId: hit.doc_id });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [kbId]);
+  }, []);
 
   // handleOpenChunkFromViewer 定位查看器「片段详情」入口（kb.chunk.list 全量过滤）
   const handleOpenChunkFromViewer = useCallback(async (hit: KBSearchHit) => {
@@ -289,22 +291,26 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
         }
       />
       {locate && (
-        <DocLocateView
-          blobUrl={locate.blobUrl}
-          fileName={locate.fileName}
-          locators={parseLocators(locate.hit.locators)}
-          scope={locate.hit.text}
-          sentence={query}
-          onOpenDetail={() => void handleOpenChunkFromViewer(locate.hit)}
-          onClose={() => setLocate(null)}
-        />
+        <PanelErrorBoundary onClose={() => setLocate(null)} resetKey={`${locate.docId}-${locate.hit.chunk_id}`}>
+          <DocLocateView
+            blobUrl={locate.blobUrl}
+            fileName={locate.fileName}
+            locators={parseLocators(locate.hit.locators)}
+            scope={locate.hit.text}
+            sentence={query}
+            onOpenDetail={() => void handleOpenChunkFromViewer(locate.hit)}
+            onClose={() => setLocate(null)}
+          />
+        </PanelErrorBoundary>
       )}
       {openChunk && (
-        <ChunkDetailModal
-          chunk={openChunk}
-          title={openChunkFileName ? `${t('knowledge.chunkDetailTitle')} · ${openChunkFileName}` : undefined}
-          onClose={() => setOpenChunk(null)}
-        />
+        <PanelErrorBoundary onClose={() => setOpenChunk(null)} resetKey={openChunk.id}>
+          <ChunkDetailModal
+            chunk={openChunk}
+            title={openChunkFileName ? `${t('knowledge.chunkDetailTitle')} · ${openChunkFileName}` : undefined}
+            onClose={() => setOpenChunk(null)}
+          />
+        </PanelErrorBoundary>
       )}
     </>
   );

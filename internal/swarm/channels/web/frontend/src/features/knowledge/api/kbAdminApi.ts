@@ -5,8 +5,12 @@ import type { KBListItem } from '../knowledgePresentation';
 
 // WSClientShape webClient.request 的最小结构（注入面）
 interface WSClientShape {
-  request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
+  request<T = unknown>(method: string, params?: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<T>;
 }
+
+// SEARCH_TEST_TIMEOUT_MS 检索测试超时（检索 + rerank + LLM 答案同步一次返回，
+// 远超 webClient 默认 15s——默认值会前端先报超时而后台仍在跑）
+const SEARCH_TEST_TIMEOUT_MS = 180_000;
 
 // PreviewResult 试切结果（31.5h：tier/stats 对齐 WeKnora KBChunkingDebug）
 export interface PreviewResult {
@@ -203,7 +207,7 @@ export function createKBAdminApi(client: WSClientShape = webClient) {
     },
     // searchTest kb.search.test → 检索命中 + 可选 LLM 答案（with_answer，同步一次返回）
     async searchTest(p: { kb_id?: string; kb_ids?: string[]; query: string; top_k: number; score_threshold?: number; use_generated_questions?: boolean; rerank?: { base_url: string; model: string; api_key: string }; rerank_enabled?: boolean; with_answer?: boolean }): Promise<KBSearchTestResult> {
-      const res = await client.request<KBSearchTestResult>('kb.search.test', p);
+      const res = await client.request<KBSearchTestResult>('kb.search.test', p, { timeoutMs: SEARCH_TEST_TIMEOUT_MS });
       return { hits: res.hits ?? [], answer: res.answer, answer_refs: res.answer_refs };
     },
     // listChunks kb.chunk.list → 分页分块（含 locators_json 正文定位）
