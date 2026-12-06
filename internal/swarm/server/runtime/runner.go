@@ -126,7 +126,15 @@ func (r *DiagnosisRunner) ConsumeWorkflowOutput(out *workflowbase.WorkflowOutput
 func (r *DiagnosisRunner) HandleSend(ctx context.Context, requestID, channelID, sessionID string,
 	sess interfaces.SessionFacade, params map[string]any) error {
 	pending := r.loadDiagnosisPending(sess)
-	switch diagstate.ClassifySendInput(params) {
+	kind := diagstate.ClassifySendInput(params)
+	logger.Info(logComponentRunner).
+		Str("session_id", sessionID).
+		Str("request_id", requestID).
+		Bool("pending_exists", pending != nil).
+		Str("pending_component", pendingComponentID(pending)).
+		Str("kind", sendKindName(kind)).
+		Msg("diagnosis runner: chat.send classified")
+	switch kind {
 	case diagstate.SendKindFirstSubmit:
 		if pending != nil {
 			return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "已有进行中的诊断，请先回应挂起卡片或补充特征")
@@ -143,6 +151,29 @@ func (r *DiagnosisRunner) HandleSend(ctx context.Context, requestID, channelID, 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// pendingComponentID 挂起组件 ID 提取（nil 安全）。
+func pendingComponentID(p *diagstate.DiagnosisPendingState) string {
+	if p == nil {
+		return ""
+	}
+	return p.ComponentID
+}
+
+// sendKindName send 输入形态枚举 → 日志可读名（int 枚举无 String 方法，
+// 日志面显式映射）。
+func sendKindName(k diagstate.SendInputKind) string {
+	switch k {
+	case diagstate.SendKindFirstSubmit:
+		return "first_submit"
+	case diagstate.SendKindAnswers:
+		return "answers"
+	case diagstate.SendKindFreeText:
+		return "free_text"
+	default:
+		return "empty"
+	}
+}
 
 // emitOnly 只下行一条提示/错误帧（不 Invoke、不动 pending）。
 func (r *DiagnosisRunner) emitOnly(_ context.Context, requestID, channelID, sessionID, eventType, message string) error {

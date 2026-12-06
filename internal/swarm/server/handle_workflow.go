@@ -49,6 +49,11 @@ func isWorkflowModeChatSend(request *schema.AgentRequest) bool {
 // AppendHistoryRecord——workflow 不是对话链路，事件由 runner 主动追加历史）；
 // coordinator 不经（workflow 图执行不进 coordinator 账本）。
 func (s *AgentServer) HandleWorkflowChatSend(ctx context.Context, request *schema.AgentRequest) {
+	logger.Info(logComponentWorkflowDispatch).
+		Str("request_id", request.RequestID).
+		Str("session_id", derefSessionID(request.SessionID)).
+		Str("channel_id", request.ChannelID).
+		Msg("diagnosis workflow dispatch hit: chat.send on workflow-mode session")
 	runner := s.lazyDiagnosisRunner()
 	if runner == nil {
 		s.writeErrorResponse(request.RequestID, request.ChannelID,
@@ -151,6 +156,14 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// derefSessionID *string 会话 ID 安全解引用（nil → 空串）。
+func derefSessionID(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // simpleError 简单 error 实现。

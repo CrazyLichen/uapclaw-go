@@ -72,6 +72,13 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 	if err != nil {
 		return nil, err
 	}
+	logger.Info(logComponent).
+		Str("session_id", sess.GetSessionID()).
+		Str("node_id", sess.GetComponentID()).
+		Bool("fresh", fresh).
+		Str("problem_id", pi.ProblemID).
+		Int("guidance_rounds", st.GuidanceRounds).
+		Msg("intent node entered")
 	// ②特征归集（首跑一次，挂起恢复不重跑视觉抽取）：Symptom 已在装载时合成；
 	// 本步做附件预处理（仅图片；document 只取元信息进查询合成，不解析）
 	if fresh {
@@ -100,13 +107,26 @@ func (n *IntentNode) Execute(ctx context.Context, inputs map[string]any, sess *s
 		card := buildIntentCard(ctx, st, n.componentList(), n.funnel)
 		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "intent", Text: cardQuestionText(card)})
 		n.saveState(sess, st)
+		logger.Info(logComponent).
+			Str("session_id", sess.GetSessionID()).
+			Int("round", st.GuidanceRounds+1).
+			Int("limit", n.cfg.GuidanceRoundsLimit).
+			Str("question", cardQuestionText(card)).
+			Msg("intent node suspend: features not ready, emit clarify card")
 		ans, err := sess.InteractWithResult(ctx, card)
 		if err != nil {
 			return nil, err
 		}
 		st.GuidanceRounds--
 		// 恢复归并：点卡应答与裸聊天文本收敛同一入口（节点不感知入口差异）
-		MergeUserInput(ctx, st, ExtractUserAnswer(ans), n.componentList(), n.funnel)
+		answers := ExtractUserAnswer(ans)
+		MergeUserInput(ctx, st, answers, n.componentList(), n.funnel)
+		logger.Info(logComponent).
+			Str("session_id", sess.GetSessionID()).
+			Int("answers", len(answers)).
+			Str("component", st.Features.Component).
+			Int("extras", len(st.Features.Extras)).
+			Msg("intent node resumed: user answer merged")
 	}
 }
 

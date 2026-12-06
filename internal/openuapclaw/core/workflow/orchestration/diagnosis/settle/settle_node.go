@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
@@ -46,10 +47,21 @@ func NewSettleNodeComponent(deps *Deps) *SettleNode {
 func (n *SettleNode) Execute(ctx context.Context, inputs map[string]any,
 	sess *session.NodeSessionFacade) (map[string]any, error) {
 	st := loadSettleState(sess, inputs)
+	logger.Info(logComponentSettle).
+		Str("session_id", sess.GetSessionID()).
+		Str("node_id", sess.GetComponentID()).
+		Str("source_scope", string(st.Conclusion.SourceScope)).
+		Int("citations", len(st.Conclusion.Citations)).
+		Int("guidance_rounds", st.GuidanceRounds).
+		Msg("settle node entered: archive diagnosis case")
 	if err := Archive(ctx, n.deps, st); err != nil {
 		return nil, err
 	}
 	saveSettleState(sess, st)
+	logger.Info(logComponentSettle).
+		Str("session_id", sess.GetSessionID()).
+		Str("source_scope", string(st.Conclusion.SourceScope)).
+		Msg("settle node finished: diagnosis case archived")
 	return map[string]any{"action": ActionOutSettleDone, "diagnosis_state": st}, nil
 }
 
