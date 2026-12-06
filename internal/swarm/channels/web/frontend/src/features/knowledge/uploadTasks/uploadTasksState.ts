@@ -203,6 +203,8 @@ export interface UploadQueueDeps {
   queryStatus: (kbId: string, docIds: string[]) => Promise<Array<{ id: string; parse_status?: string; error_message?: string }> | null>;
   /** 传输结束回调（批次列表刷新节流由调用方承担） */
   onTransferEnd?: (kbId: string, end: { uploaded: boolean; settled: boolean }) => void;
+  /** 异步变异通知（传输启动/进度/收尾、轮询回写）——store 据此失效快照并通知订阅者 */
+  notify?: () => void;
   timers?: Timers;
 }
 
@@ -236,6 +238,7 @@ export function createUploadQueue(items: UploadItem[], batches: UploadBatch[], d
     const payload = payloads.get(item.id);
     if (!batch || !payload) {
       item.transfer = 'failed';
+      deps.notify?.();
       return;
     }
     const startedIn = generation;
@@ -244,11 +247,15 @@ export function createUploadQueue(items: UploadItem[], batches: UploadBatch[], d
     item.transfer = 'uploading';
     item.loaded = 0;
     item.error = undefined;
+    deps.notify?.();
 
     let result: unknown;
     try {
       result = await deps.upload(batch, payload, (ratio) => {
-        if (item.transfer === 'uploading') item.loaded = Math.min(item.size, Math.round(ratio * item.size));
+        if (item.transfer === 'uploading') {
+          item.loaded = Math.min(item.size, Math.round(ratio * item.size));
+          deps.notify?.();
+        }
       }, controller.signal);
     } catch (error) {
       result = error;
@@ -285,6 +292,7 @@ export function createUploadQueue(items: UploadItem[], batches: UploadBatch[], d
         item.error = outcome.message;
       }
     }
+    deps.notify?.();
     deps.onTransferEnd?.(batch.kbId, { uploaded: item.transfer === 'uploaded', settled: !isBusy(batch.kbId) });
     pump();
   };
@@ -388,11 +396,13 @@ export function createUploadQueue(items: UploadItem[], batches: UploadBatch[], d
           const misses = (missingPolls.get(item.id) ?? 0) + 1;
           missingPolls.set(item.id, misses);
           if (misses >= MISSING_POLLS_BEFORE_DELETED) item.parseStatus = 'deleted';
+          deps.notify?.();
           continue;
         }
         missingPolls.delete(item.id);
         item.parseStatus = row.parse_status;
         item.parseError = row.error_message || undefined;
+        deps.notify?.();
       }
     };
     let next = 0;
@@ -446,6 +456,16 @@ export class UploadTasksState {
   private collapsed = false;
   private listeners = new Set<() => void>();
   private queue: ReturnType<typeof createUploadQueue>;
+  // 快照缓存：useSyncExternalStore 的 getSnapshot 必须在两次变更之间返回同一
+  // 引用（React 用 Object.is 对比），否则每次 render 都判为"store 又变了"→
+  // 无限重渲染 → React error #185。emit 时置空重建。
+  private cachedSnapshot: {
+    items: UploadItem[];
+    batches: UploadBatch[];
+    visible: boolean;
+    collapsed: boolean;
+    summary: UploadSummary;
+  } | null = null;
 
   constructor(deps?: Partial<Pick<UploadQueueDeps, 'upload' | 'queryStatus' | 'timers'>>) {
     this.queue = createUploadQueue(this.items, this.batches, {
@@ -453,8 +473,7 @@ export class UploadTasksState {
       pollIntervalMs: POLL_INTERVAL_MS,
       pollChunkSize: POLL_CHUNK_SIZE,
       pollConcurrency: POLL_CONCURRENCY,
-      upload: deps?.upload ?? (async (batch, payload, onProgress) => {
-        await uploadFile(batch.kbId, payload.file, {
+      upload: deps?.upload ?? (async (batch, payload, onProgress) => {        await uploadFile(batch.kbId, payload.file, {
           onProgress: (p) => onProgress(p.total > 0 ? p.sent / p.total : 0),
         }, kbAdminApi, batch.processConfig, {
           folder_path: batch.targetFolder || undefined,
@@ -479,11 +498,13 @@ export class UploadTasksState {
         }
       }),
       timers: deps?.timers,
+      notify: () => this.emit(),
     });
   }
 
   // snapshot 面板渲染快照（items/batches 拷贝出快照引用——queue 持有原始
-  // 数组原地变异，WK 同构；React useSyncExternalStore 需新对象触发重渲染）
+  // 数组原地变异，WK 同构；变更时 emit 通知 + 失效缓存，下次 snapshot()
+  // 重建新对象触发重渲染；两次变更之间必须返回同一缓存引用）
   snapshot(): {
     items: UploadItem[];
     batches: UploadBatch[];
@@ -491,13 +512,16 @@ export class UploadTasksState {
     collapsed: boolean;
     summary: UploadSummary;
   } {
-    return {
-      items: [...this.items],
-      batches: [...this.batches],
-      visible: this.visible,
-      collapsed: this.collapsed,
-      summary: summarizeItems(this.items),
-    };
+    if (!this.cachedSnapshot) {
+      this.cachedSnapshot = {
+        items: [...this.items],
+        batches: [...this.batches],
+        visible: this.visible,
+        collapsed: this.collapsed,
+        summary: summarizeItems(this.items),
+      };
+    }
+    return this.cachedSnapshot;
   }
 
   subscribe(l: () => void): () => void {
@@ -506,8 +530,9 @@ export class UploadTasksState {
   }
 
   private emit(): void {
-    // queue 原地变异 items/batches（WK reactive 同构）——此处只通知，
-    // 拷贝发生在 snapshot()（重赋值会让 queue 持有的数组与 store 脱钩）
+    // queue 原地变异 items/batches（WK reactive 同构）——通知前先失效快照
+    // 缓存（拷贝发生在 snapshot()，重赋值会让 queue 持有的数组与 store 脱钩）
+    this.cachedSnapshot = null;
     this.listeners.forEach((l) => l());
   }
 
@@ -563,7 +588,7 @@ async function resolveDocIdByName(kbId: string, fileName: string): Promise<strin
   return undefined;
 }
 
-export function createUploadTasksState(deps?: Partial<Pick<UploadQueueDeps, 'upload' | 'queryStatus' | 'timers'>>): UploadTasksState {
+export function createUploadTasksState(deps?: Partial<Pick<UploadQueueDeps, 'upload' | 'queryStatus' | 'timers' | 'notify'>>): UploadTasksState {
   return new UploadTasksState(deps);
 }
 

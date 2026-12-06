@@ -111,3 +111,40 @@ test('summarizeItems 汇总与堆叠条（WK summarizeItems 1:1）', () => {
   assert.equal(s.bar.duplicate, 1 / denom);
   assert.equal(s.stage, 'uploading'); // 有在传行 → uploading（WK 同语义）
 });
+
+// ──────────────────────────── React #185 修复回归 ────────────────────────────
+
+test('snapshot 引用稳定性：两次变更之间 getSnapshot 必须返回同一引用（useSyncExternalStore 契约，修 React #185）', () => {
+  const s = makeStore();
+  const a = snap(s);
+  const b = snap(s);
+  assert.equal(a, b, '无变更时 snapshot 必须命中缓存，禁止每次调用新建对象');
+  s.enqueue({ kbId: 'kb-t', kbName: '库', uploads: [{ file: fakeFile('a.txt') }] });
+  const c = snap(s);
+  assert.notEqual(c, a, '变更后 snapshot 必须重建新对象以触发重渲染');
+  assert.equal(snap(s), c, '变更后同样保持引用稳定');
+  s.dismiss();
+  assert.notEqual(snap(s), c);
+});
+
+test('notify 接线：enqueue/传输启动/进度/轮询回写必须 emit（订阅者收到变更通知）', async () => {
+  let notified = 0;
+  let resolveUpload;
+  const s = createUploadTasksState({
+    upload: () => new Promise((resolve) => { resolveUpload = resolve; }),
+    queryStatus: async (_kbId, docIds) => docIds.map((id) => ({ id, parse_status: 'processing' })),
+    timers: { setTimer: (fn) => { const h = setTimeout(fn, 5); return h; }, clearTimer: (h) => clearTimeout(h) },
+  });
+  s.subscribe(() => { notified++; });
+  const before = notified;
+  s.enqueue({ kbId: 'kb-t', kbName: '库', uploads: [{ file: fakeFile('ok.txt') }] });
+  for (let i = 0; i < 50 && notified <= before; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(notified > before, 'enqueue 后传输启动必须 emit');
+  const afterStart = notified;
+  resolveUpload({ success: true, data: { id: 'doc-n', parse_status: 'pending' } });
+  for (let i = 0; i < 50 && notified <= afterStart; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(notified > afterStart, '传输收尾必须 emit');
+  for (let i = 0; i < 50 && itemPhase(snap(s).items[0]) !== 'parsing'; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(itemPhase(snap(s).items[0]), 'parsing', '收尾后轮询回写 parseStatus');
+  s.dismiss();
+});
