@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"context"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
 	skillruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
 )
@@ -642,6 +644,77 @@ func (t *SkillRetrievalToolkit) CurrentIndexRecords() ([]discovery.SkillRecord, 
 // SkillIndex 经与 Tool 相同的结构化目录实现执行。
 func (t *SkillRetrievalToolkit) SkillIndex(arguments map[string]any) (discovery.SkillDCICommandResult, error) {
 	return t.indexToolkit.SkillIndex(arguments)
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// ToolkitTools toolkit 的 skill_index 工具实例列表（ToolEntry→tool.Tool 适配）。
+// 31.6b 从 swarm/providers BuildSkillRetrieval 收编为共享件——成员运行时与
+// 诊断场景工厂（harness.CreateDiagnosisDeepAgent）两处消费同一适配。
+// Python get_tools 返回的即 Tool 列表，Go 侧为载体转换。
+func ToolkitTools(tk *SkillRetrievalToolkit) []tool.Tool {
+	if tk == nil {
+		return nil
+	}
+	entries := tk.GetTools()
+	tools := make([]tool.Tool, 0, len(entries))
+	for _, entry := range entries {
+		tools = append(tools, &skillIndexTool{card: skillIndexCard(entry), entry: entry})
+	}
+	return tools
+}
+
+// skillIndexCard ToolEntry → 工具卡片。
+func skillIndexCard(entry discovery.ToolEntry) *tool.ToolCard {
+	return tool.NewToolCardWithID(
+		entry.ToolID,
+		entry.Name,
+		toStringField(entry.Card["description"]),
+		nil,
+		entry.Card,
+	)
+}
+
+// skillIndexTool skill_index 工具载体（ToolRetrievalToolkit toolSearchTool 同款）。
+type skillIndexTool struct {
+	card  *tool.ToolCard
+	entry discovery.ToolEntry
+}
+
+// Card 工具卡片。
+func (s *skillIndexTool) Card() *tool.ToolCard { return s.card }
+
+// Invoke 一次性执行 skill_index。
+func (s *skillIndexTool) Invoke(_ context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
+	result, err := s.entry.Invoke(inputs)
+	if err != nil {
+		return map[string]any{"success": false, "error": err.Error()}, nil
+	}
+	return map[string]any{
+		"success": true,
+		// 模型可见文本键（toolSearchTool 同契约）
+		"__mapped_content": result.ModelContent,
+		// 结构化诊断（SkillDCICommandResult.detailed_output 透传）
+		"detailed_output": result.DetailedOutput,
+	}, nil
+}
+
+// Stream 不支持流式。
+func (s *skillIndexTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
+	return nil, tool.ErrStreamNotSupported
+}
+
+// GetCallTimeout 沿用默认外层预算。
+func (s *skillIndexTool) GetCallTimeout(_ map[string]any, defaultTimeout float64) float64 {
+	return defaultTimeout
+}
+
+// toStringField 卡片字段安全取字符串。
+func toStringField(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
 }
 
 // GetTools 工具暴露列表。

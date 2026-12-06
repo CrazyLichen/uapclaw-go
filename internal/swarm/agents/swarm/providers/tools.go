@@ -1,7 +1,6 @@
 package providers
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -336,67 +335,7 @@ func BuildSkillRetrieval(params map[string]any, view *buildctx.SwarmBuildContext
 	if toolkit == nil {
 		return nil
 	}
-	entries := toolkit.GetTools()
-	tools := make([]tool.Tool, 0, len(entries))
-	for _, entry := range entries {
-		tools = append(tools, newSkillIndexTool(entry))
-	}
-	return filterWhitelist(tools)
-}
-
-// newSkillIndexTool discovery.ToolEntry → foundation tool.Tool 适配
-// （Go 侧载体转换；Python get_tools 返回的即 Tool 列表）。
-func newSkillIndexTool(entry discovery16.ToolEntry) tool.Tool {
-	card := tool.NewToolCardWithID(
-		entry.ToolID,
-		entry.Name,
-		toStringField(entry.Card["description"]),
-		nil,
-		entry.Card,
-	)
-	return &skillIndexTool{card: card, entry: entry}
-}
-
-// skillIndexTool skill_index 工具载体（ToolRetrievalToolkit toolSearchTool 同款）。
-type skillIndexTool struct {
-	card  *tool.ToolCard
-	entry discovery16.ToolEntry
-}
-
-// Card 工具卡片。
-func (s *skillIndexTool) Card() *tool.ToolCard { return s.card }
-
-// Invoke 一次性执行 skill_index。
-func (s *skillIndexTool) Invoke(_ context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
-	result, err := s.entry.Invoke(inputs)
-	if err != nil {
-		return map[string]any{"success": false, "error": err.Error()}, nil
-	}
-	return map[string]any{
-		"success": true,
-		// 模型可见文本键（toolSearchTool 同契约）
-		"__mapped_content": result.ModelContent,
-		// 结构化诊断（SkillDCICommandResult.detailed_output 透传）
-		"detailed_output": result.DetailedOutput,
-	}, nil
-}
-
-// Stream 不支持流式。
-func (s *skillIndexTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
-	return nil, tool.ErrStreamNotSupported
-}
-
-// GetCallTimeout 沿用默认外层预算。
-func (s *skillIndexTool) GetCallTimeout(_ map[string]any, defaultTimeout float64) float64 {
-	return defaultTimeout
-}
-
-// toStringField 卡片字段安全取字符串。
-func toStringField(v any) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return ""
+	return filterWhitelist(teamtools.ToolkitTools(toolkit))
 }
 
 // BuildUserTodos 白名单过滤后的用户 todo 工具。
