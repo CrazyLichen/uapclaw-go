@@ -2,9 +2,11 @@ package parser
 
 import (
 	"bytes"
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -158,7 +160,7 @@ func TestDocxTableMerge(t *testing.T) {
 
 // TestDocxExtractImages 测试图片提取链：a:blip → r:embed → media 字节 → RGBA → PNG 落盘。
 // 对齐 Python _extract_images_from_paragraph：命名 images/{filename}__para_{n}__img_{i}.png；
-// 坏图（无法解码）炸整篇（error 向上传播，非局部吞掉）。
+// 坏图（无法解码）跳过不炸（对齐 WK UnrecognizedImageError → return None）。
 func TestDocxExtractImages(t *testing.T) {
 	dm, err := loadDocxModel("testdata/fixture_word.docx")
 	if err != nil {
@@ -206,12 +208,12 @@ func TestDocxExtractImages(t *testing.T) {
 	}
 }
 
-// TestDocxExtractImages_坏图炸整篇 测试坏图错误传播（无局部 try 语义）。
-// 两分支对齐 Python：
-//   - r:embed 指向不存在的 part → related_parts.get 返回 None → if image_part
-//     跳过（不炸、不产出）
-//   - media 字节存在但无法解码 → Image.open 抛异常 → error 冒泡炸整篇
-func TestDocxExtractImages_坏图炸整篇(t *testing.T) {
+// TestDocxExtractImages_坏图跳过 测试坏图跳过语义（对齐 WeKnora docx_parser.py
+// 443-467：UnrecognizedImageError → warning → return None，单图失败不炸整篇）。
+// 分支：
+//   - r:embed 指向不存在的 part → related_parts.get 返回 None → 跳过（不炸、不产出）
+//   - media 字节存在但无法解码（如 WMF/EMF）→ warning 跳过该图，其余图照常提取
+func TestDocxExtractImages_坏图跳过(t *testing.T) {
 	dm, err := loadDocxModel("testdata/fixture_word.docx")
 	if err != nil {
 		t.Fatalf("loadDocxModel: %v", err)
@@ -226,14 +228,47 @@ func TestDocxExtractImages_坏图炸整篇(t *testing.T) {
 		t.Errorf("不存在的 media part 不产出图片, got %d", len(images))
 	}
 
-	// ② 坏图字节：error 向上传播（对齐 Python Image.open 异常冒泡）
+	// ② 坏图字节：warning 跳过该图（对齐 WK UnrecognizedImageError 分支），不炸整篇
 	bad := &docxModel{
 		rels:   map[string]string{"rIdBad": "media/bad.png"},
 		files:  map[string][]byte{"word/media/bad.png": []byte("not an image")},
 		docDir: "word",
 	}
-	_, err = bad.extractImages(fakeXML, "x.docx", 0, t.TempDir())
-	if err == nil {
-		t.Fatal("坏图字节应向上传播 error（对齐 Python 无局部 try，Image.open 失败炸整篇）")
+	images, err = bad.extractImages(fakeXML, "x.docx", 0, t.TempDir())
+	if err != nil {
+		t.Fatalf("坏图字节应跳过而非炸整篇（对齐 WK 单图 return None 语义）: %v", err)
+	}
+	if len(images) != 0 {
+		t.Errorf("坏图不产出图片, got %d", len(images))
+	}
+
+	// ③ 坏图与好图共存：好图照常提取（仅丢坏的那张）
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	mixed := &docxModel{
+		rels: map[string]string{
+			"rIdBad":  "media/bad.png",
+			"rIdGood": "media/good.png",
+		},
+		files: map[string][]byte{
+			"word/media/bad.png":  []byte("not an image"),
+			"word/media/good.png": buf.Bytes(),
+		},
+		docDir: "word",
+	}
+	mixedXML := []byte(`<w:p xmlns:w="` + docxMainNS + `" xmlns:r="` + docxRelNS + `" xmlns:a="` + docxDrawingNS + `">` +
+		`<w:r><w:drawing><a:blip r:embed="rIdBad"/></w:drawing></w:r>` +
+		`<w:r><w:drawing><a:blip r:embed="rIdGood"/></w:drawing></w:r></w:p>`)
+	images, err = mixed.extractImages(mixedXML, "x.docx", 0, t.TempDir())
+	if err != nil {
+		t.Fatalf("坏好图混排不应炸: %v", err)
+	}
+	if len(images) != 1 {
+		t.Fatalf("坏图跳过后应产出 1 张好图, got %d", len(images))
+	}
+	if !strings.Contains(images[0], "img_0.png") {
+		t.Errorf("好图命名应接续 img_0（跳过不占号）, got %q", images[0])
 	}
 }
