@@ -101,8 +101,9 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 		return nil, fmt.Errorf("诊断装配: 业务库实例非 GraphKnowledgeBase（%T）", bkbI)
 	}
 
-	// 步③：判别引导运行时（models.defaults 首个可用条目；缺条目降级禁用——
-	// GenerateQuestions 恒 error，调用方走兜底卡，与 NewGuidanceRuntime(nil) 语义一致）
+	// 步③：表象判别运行时（31.6b 刷新：guidance 包现仅承载 MatchSymptom——
+	// 31.4 判别卡链路已随 31.5b 判定树退役并删除；缺条目降级禁用，
+	// MatchSymptom 恒 error → kbsearch 走不匹配重查分支）
 	grad, err := guidanceModel()
 	if err != nil {
 		logger.Warn(logComponentDiagnosisAssembly).Err(err).

@@ -29,25 +29,10 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
-	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
-
-// guidancePrompt 判别式引导生成提示词（独立模板逐字管理，spec 31.4 §2.2）。
-// 输出 schema 与 ask_user 卡载荷同构（interrupt helpers buildMultiQuestions
-// 同款字段）——渲染给工单系统的就是 LLM 生成的内容，中间不允许会丢信息的转换层。
-const guidancePrompt = `你是运维故障诊断助手。检索结果命中多个根因方向，需要生成判别式澄清问题帮助用户区分。只输出 JSON，不要输出其他内容。
-输入给出：候选根因分布（类别/历史命中次数/区分性特征）、用户表象与组件、已有特征。
-要求：
-- 最多 4 个问题（questions 数组）
-- 每个问题可带 options（label/value），无合适选项时 options 留空数组（用户自由输入）
-- 问题应从各根因方向的区分性特征反推（如"偶发还是必现？""日志有无 X 关键字？"），带命中次数提示
-输出 schema：{"questions": [{"question": "...", "options": [{"label": "...", "value": "..."}], "multi_select": false, "header": "..."}]}`
-
-// guidanceMaxQuestions 判别卡问题上限（spec §2.2 钳制）
-const guidanceMaxQuestions = 4
-
 // logComponent 日志组件标识（诊断域统一 ComponentAgentCore）
 const logComponent = logger.ComponentAgentCore
 
@@ -55,7 +40,7 @@ const logComponent = logger.ComponentAgentCore
 
 // GuidanceRuntime 判别问题生成运行时（31.5 KBSearchNode 装配注入）。模型取
 // config.yaml models.defaults（决议 G-31-4-3：节点内自取、不加 override 键）；
-// invoke 缝 nil = 未装配 → GenerateQuestions 恒 error（调用方走兜底卡）。
+// invoke 缝 nil = 未装配 → MatchSymptom 恒 error（kbsearch 走不匹配重查分支）。
 type GuidanceRuntime struct {
 	// invoke LLM 调用缝（构造期注入；真实 *llm.Model 由装配侧包一层传入，
 	// intent 子包 FunnelRuntime.HintInvoker 同款先例——替身只允许落在注入缝上）
@@ -65,7 +50,7 @@ type GuidanceRuntime struct {
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewGuidanceRuntime 装配构造（models.defaults 客户端；vision_extractor 同款形态：
-// 文本消息一次 Invoke）。model nil = 未装配（GenerateQuestions 恒 error）。
+// 文本消息一次 Invoke）。model nil = 未装配（MatchSymptom 恒 error）。
 func NewGuidanceRuntime(model *llm.Model) *GuidanceRuntime {
 	if model == nil {
 		logger.Warn(logComponent).Msg("guidance runtime disabled: models.defaults not available")
@@ -73,42 +58,11 @@ func NewGuidanceRuntime(model *llm.Model) *GuidanceRuntime {
 	}
 	return &GuidanceRuntime{invoke: func(ctx context.Context, prompt string) (string, error) {
 		msg := llmschema.NewUserMessage(prompt)
-		// 31.5y 审计收口（拍板升级）：questions 为 JSON 输出 → Structured
-		// Outputs（json_schema strict——schema 级约束比 json_object 更稳定）；
-		// llmjson 修复链保留兜底
-		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg),
-			model_clients.WithStructuredJSON("guidance_questions", map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"questions": map[string]any{
-						"type": "array",
-						"items": map[string]any{
-							"type": "object",
-							"properties": map[string]any{
-								"question":    map[string]any{"type": "string"},
-								"multi_select": map[string]any{"type": "boolean"},
-								"header":      map[string]any{"type": "string"},
-								"options": map[string]any{
-									"type": "array",
-									"items": map[string]any{
-										"type": "object",
-										"properties": map[string]any{
-											"label": map[string]any{"type": "string"},
-											"value": map[string]any{"type": "string"},
-										},
-										"required": []string{"label", "value"},
-										"additionalProperties": false,
-									},
-								},
-							},
-							"required": []string{"question", "options", "multi_select", "header"},
-							"additionalProperties": false,
-						},
-					},
-				},
-				"required":             []string{"questions"},
-				"additionalProperties": false,
-			}))
+		// 31.6b 修订：invoke 为共用缝——历史绑定的 questions StructuredJSON
+		// schema 属已删 GenerateQuestions 死链路，且会强制 MatchSymptom 输出
+		// 变形（表象自由文本判别恒失败），回归纯文本 Invoke；match_symptom
+		// 解析走 parseMatchSymptom 宽松容错。
+		resp, err := model.Invoke(ctx, model_clients.NewMessagesParam(msg))
 		if err != nil {
 			return "", err
 		}
@@ -124,85 +78,7 @@ func NewGuidanceRuntimeWithInvoke(fn func(ctx context.Context, prompt string) (s
 	return &GuidanceRuntime{invoke: fn}
 }
 
-// RenderCandidatesPrompt 强类型候选渲染为分节自然语言（禁 JSON 倾倒——原始 JSON
-// 对 LLM 是噪音；业界语义路由"utterance 工程"：分节话术 + 明确输出 schema 说明）。
-func RenderCandidatesPrompt(cands []diagstate.RootCauseCandidate, symptom, component string, extras []string) string {
-	var b strings.Builder
-	b.WriteString(guidancePrompt)
-	b.WriteString("\n\n候选根因分布（按历史案例聚类）：\n")
-	for i, c := range cands {
-		fmt.Fprintf(&b, "%d. %s", i+1, c.RootCause)
-		if c.HitCount > 0 {
-			fmt.Fprintf(&b, " —— 命中 %d 次", c.HitCount)
-		}
-		if len(c.Discriminative) > 0 {
-			fmt.Fprintf(&b, "；区分性特征：%s", strings.Join(c.Discriminative, " / "))
-		}
-		b.WriteByte('\n')
-	}
-	if symptom != "" {
-		fmt.Fprintf(&b, "\n表象：%s\n", symptom)
-	}
-	if component != "" {
-		fmt.Fprintf(&b, "组件：%s\n", component)
-	}
-	if len(extras) > 0 {
-		fmt.Fprintf(&b, "已有特征：%s\n", strings.Join(extras, "；"))
-	}
-	return b.String()
-}
-
-// ClampQuestions 薄校验钳制：≤4 问、空 question 剔除、无 label option 剔除；
-// 无 options 合法（自由补充问）。产出即 ask_user 卡载荷字段形态（导出供 31.5
-// KBSearchNode 消费侧复用同一钳制）。
-func ClampQuestions(raw []any) []map[string]any {
-	qs := make([]map[string]any, 0, len(raw))
-	for _, q := range raw {
-		qm, ok := q.(map[string]any)
-		if !ok {
-			continue
-		}
-		question := strings.TrimSpace(asString(qm["question"]))
-		if question == "" {
-			continue
-		}
-		var opts []map[string]any
-		if rawOpts, ok := qm["options"].([]any); ok {
-			for _, o := range rawOpts {
-				om, ok := o.(map[string]any)
-				if !ok {
-					continue
-				}
-				label := strings.TrimSpace(asString(om["label"]))
-				if label == "" {
-					continue
-				}
-				opts = append(opts, map[string]any{"label": label, "value": asString(om["value"])})
-			}
-		}
-		qs = append(qs, map[string]any{
-			"question":     question,
-			"options":      opts,
-			"multi_select": asBool(qm["multi_select"]),
-			"header":       asString(qm["header"]),
-		})
-		if len(qs) >= guidanceMaxQuestions {
-			break
-		}
-	}
-	return qs
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// rootCauseDigest 根因分布摘要（结构化日志字段；候选歪/提示词歪的事后区分依据）
-func rootCauseDigest(cands []diagstate.RootCauseCandidate) string {
-	parts := make([]string, 0, len(cands))
-	for _, c := range cands {
-		parts = append(parts, fmt.Sprintf("%s×%d", c.RootCause, c.HitCount))
-	}
-	return strings.Join(parts, ", ")
-}
 
 // asString 值转字符串（nil 安全；转换语义委托公共 llmjson.ForceString——
 // 对齐 Python _force_string，不子包私抄转换逻辑；nil→"" 是卡载荷契约，
@@ -223,24 +99,10 @@ func asBool(v any) bool {
 // lowConfidenceThreshold LLM 判别低置信兜底阈值（与 confirm.classify 同语义）
 const lowConfidenceThreshold = 0.6
 
-// matchSymptomPrompt 表象认同判别提示词（业界分类最佳实践：任务 + 互斥候选
-// 定义 + 严格 JSON 输出 + 无匹配语义）。
-const matchSymptomPrompt = `你是售后工单诊断系统的表象确认器。系统此前向用户列出了若干候选问题表象，用户用自由文本做出了回应。请判断用户的回应是否认同其中某一个表象：
-
-候选表象：
-%s
-
-用户回应：%s
-
-判断规则：
-- 用户明确表示其中一个表象符合他的情况（如"就是推送收不到"、"对，消息发不出去"）→ 匹配该表象
-- 用户否认全部候选、或描述了列表之外的新表象 → 不匹配
-- 用户只是在补充背景信息、没有表态 → 不匹配
-
-输出要求：只输出一个 JSON 对象，不要输出任何其他内容，格式：
-{"matched": "匹配的表象原文，不匹配则为空串", "confidence": 0.0到1.0的数字}
-
-判断拿不准时降低 confidence（低于 0.6 系统会按不匹配处理，宁可保守）。`
+// matchSymptomPrompt 表象认同判别提示词（31.6b 迁 diagnosis/prompts 模板包
+// match_symptom_zh.md——文本逐字不变；业界分类最佳实践：任务 + 互斥候选定义
+// + 严格 JSON 输出 + 无匹配语义。含 %s 占位与"用户回应："拼接锚，调用侧拼接不变）。
+var matchSymptomPrompt = diagprompts.MustLoad("match_symptom_zh.md")
 
 // MatchSymptom LLM 判别用户自由文本是否认同某候选表象（用户定稿 3：多表象
 // 卡自由文本先 LLM 确认同意与否——同意→锁定该表象缩小根因范围；不同意→
