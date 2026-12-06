@@ -230,10 +230,20 @@ func TestAgentNode_consumeStream_answer帧优先(t *testing.T) {
 	ch <- stream.OutputSchema{Type: "answer", Payload: map[string]any{
 		"output": "answer 结论", "result_type": "answer"}}
 	close(ch)
-	proposal, toolCalls, streamErr := n.consumeStream(context.Background(), newAgentTestSession(t), ch)
+	st := &diagstate.DiagnosisState{}
+	proposal, toolCalls, streamErr := n.consumeStream(context.Background(), newAgentTestSession(t), ch, st)
 	require.NoError(t, streamErr)
 	assert.Equal(t, "answer 结论", proposal, "answer 帧捕获")
 	assert.Equal(t, 1, toolCalls)
+	// 31.6b：tool 证据入 History（agent_tool 事件）——恢复重放免重取只读工具
+	toolEvents := make([]string, 0, len(st.History))
+	for _, ev := range st.History {
+		if ev.Stage == "agent_tool" {
+			toolEvents = append(toolEvents, ev.Text)
+		}
+	}
+	require.Len(t, toolEvents, 1, "tool_call 一条入 History: %v", toolEvents)
+	assert.Contains(t, toolEvents[0], "read_file")
 }
 
 // TestAgentNode_consumeStream_error帧 result_type=error answer 帧 → 失败 error。
@@ -243,7 +253,7 @@ func TestAgentNode_consumeStream_error帧(t *testing.T) {
 	ch <- stream.OutputSchema{Type: "answer", Payload: map[string]any{
 		"output": "[123003] boom", "result_type": "error"}}
 	close(ch)
-	_, _, err := n.consumeStream(context.Background(), newAgentTestSession(t), ch)
+	_, _, err := n.consumeStream(context.Background(), newAgentTestSession(t), ch, &diagstate.DiagnosisState{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "boom")
 }

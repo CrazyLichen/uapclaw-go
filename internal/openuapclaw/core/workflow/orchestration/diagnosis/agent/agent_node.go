@@ -17,6 +17,7 @@ import (
 	"fmt"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	gsession "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
@@ -26,6 +27,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	"strings"
 )
 
 const logComponentAgent = logger.ComponentAgentCore
@@ -142,7 +144,7 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 			Msg("diagnosis agent stream start failed")
 		return n.failOutput(st, sess, fmt.Errorf("agent stream: %w", err))
 	}
-	proposal, toolCalls, streamErr := n.consumeStream(ctx, sess, ch)
+	proposal, toolCalls, streamErr := n.consumeStream(ctx, sess, ch, st)
 	// task loop 首轮完成后 channel 保持开启（等下一轮输入）——结论已捕获即收口
 	_ = deepAgent.Stop(context.Background())
 
@@ -182,7 +184,7 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 //	捕获：answer 帧（result_type=answer）直接取 output；llm_output 攒段回落
 //	  （deep_agent.go resultFromStreamChunk 同款语义——单轮模式无显式 answer 帧）。
 func (n *AgentNode) consumeStream(ctx context.Context, sess *session.NodeSessionFacade,
-	ch <-chan stream.Schema) (string, int, error) {
+	ch <-chan stream.Schema, st *diagstate.DiagnosisState) (string, int, error) {
 	proposal := ""
 	var outputParts []string
 	toolCalls := 0
@@ -222,6 +224,23 @@ func (n *AgentNode) consumeStream(ctx context.Context, sess *session.NodeSession
 			}
 		case "tool_call":
 			toolCalls++
+			// 31.6b：工具调用证据入 History（恢复重放时模型可见上次工具
+			// 轨迹——对齐聊天 History 忠实重放原则；Stage=agent_tool）
+			if name := agentToolName(payload); name != "" {
+				st.AppendHistory(diagstate.HistoryEvent{
+					Role: "assistant", Stage: "agent_tool",
+					Text: "tool_call: " + name,
+				})
+			}
+		case "tool_result":
+			// 31.6b：工具结果摘要入 History（截断防膨胀——恢复重放免重取
+			// 只读工具；full 结果由透传帧承载）
+			if summary := agentToolResultSummary(payload); summary != "" {
+				st.AppendHistory(diagstate.HistoryEvent{
+					Role: "assistant", Stage: "agent_tool",
+					Text: summary,
+				})
+			}
 		}
 		// answer 帧捕获不透传（段出口统一 confirm——防同文双发 final）
 		if os.Type == "answer" {
@@ -325,4 +344,44 @@ func agentSessionID(st *diagstate.DiagnosisState) string {
 		return "diag_agent_" + st.Input.ProblemID
 	}
 	return "diag_agent_default"
+}
+
+// agentToolName 从 tool_call 帧提取工具名（payload["tool_call"]["name"]，runner
+// stream_utils 同款子对象形态；缺失回落空串不入 History）。
+func agentToolName(payload map[string]any) string {
+	info, _ := payload["tool_call"].(map[string]any)
+	if info == nil {
+		info = payload
+	}
+	name, _ := info["name"].(string)
+	return strings.TrimSpace(name)
+}
+
+// agentToolResultMaxLen 工具结果摘要上限（History 防膨胀——恢复重放只需
+// 证据线索，full 结果由透传帧承载）
+const agentToolResultMaxLen = 300
+
+// agentToolResultSummary tool_result 帧摘要（工具名+结果截断；runner
+// stream_utils tool_result 分支同款取子对象与 result 键——键缺失回落整体）。
+func agentToolResultSummary(payload map[string]any) string {
+	info, _ := payload["tool_result"].(map[string]any)
+	if info == nil {
+		info = payload
+	}
+	name, _ := info["tool_name"].(string)
+	var resultText string
+	if raw, ok := info["result"]; ok {
+		resultText = commonutils.PyText(raw)
+	} else {
+		resultText = commonutils.PyText(info)
+	}
+	resultText = strings.TrimSpace(resultText)
+	if len([]rune(resultText)) > agentToolResultMaxLen {
+		runes := []rune(resultText)
+		resultText = string(runes[:agentToolResultMaxLen]) + "…(截断)"
+	}
+	if name != "" {
+		return "tool_result[" + name + "]: " + resultText
+	}
+	return "tool_result: " + resultText
 }
