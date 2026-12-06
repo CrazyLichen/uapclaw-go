@@ -14,9 +14,11 @@
 package diagnosis_runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,6 +142,28 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 	// 31.6：stream:true 请求（AgentNode DeepAgent 流式）→ SSE delta 帧——
 	// 同一替身双形态，Invoke（guidance/confirm 分类）走 JSON、Stream 走 SSE
 	guidanceSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 31.5y polish 挂进真实装配后与 guidance 共用同一模型条目——按提示词
+		// 指纹分流：润色请求（"工单排查助手"）忠实回显案例原文（=忠实润色的
+		// 确定性等价，J7 结论断言依赖预置语料透传）；其余恒返判别卡 JSON
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body)) // 回填供后续 Stream 解码
+		// 指纹=首条消息以润色提示词开头（agent 兜底提示词正文也含"工单排查助手"
+		// 字样，不能整包 Contains——S4 实证 agent 流式请求被误判为润色）
+		isPolish := strings.HasPrefix(string(body), `{"messages":[{"content":"你是工单排查助手`)
+		if isPolish {
+			const marker = "历史案例：\n"
+			caseText := string(body)
+			if idx := strings.LastIndex(caseText, marker); idx >= 0 {
+				caseText = caseText[idx+len(marker):]
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{
+					{"message": map[string]any{"role": "assistant", "content": strings.TrimSpace(caseText)}},
+				},
+			})
+			return
+		}
 		var req struct {
 			Stream bool `json:"stream"`
 		}

@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	configpkg "github.com/uapclaw/uapclaw-go/internal/common/config"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	rsi "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/singleharness"
 	svcRsi "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rsi"
@@ -79,6 +80,11 @@ func (s *CancelNoResidueSuite) TestCancelNoResidueSuite_服务域全链() {
 	if err := os.MkdirAll(filepath.Join(dataDir, "config"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// getResolvedPaths 进程级 sync.Once 缓存：Setenv 后必须显式重置，m1 注册
+	// 才会被 GetDefaultModels 读到；测毕还原防污染（2026-12-06 定性，同 rsi 包
+	// agentserver_realchain 修复）
+	pathutil.ResetCache()
+	t.Cleanup(pathutil.ResetCache)
 	// models.defaults 注册 m1（materializer model_refs 解析；真引擎走
 	// 慢 fake LLM 端点制造取消窗口）。
 	if err := os.WriteFile(filepath.Join(dataDir, "config", "config.yaml"), []byte(
