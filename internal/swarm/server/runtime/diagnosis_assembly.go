@@ -315,9 +315,12 @@ func buildDiagnosisRewrite(grad *llm.Model) kbsearch.QueryRewriteFunc {
 				Msg("diagnosis rewrite model context build failed")
 			return "", err
 		}
+		// 31.6b：诊断模板已迁 diagnosis/prompts 包——经统一 loader 注入文本
+		//（旧按名加载 prompts/diagnosis_completion 已随迁移删除，规则 8）
 		qr, err := query_rewriter.NewQueryRewriter(diagRewriterModelConfig(), mc,
 			query_rewriter.WithModelClientOption(grad),
-			query_rewriter.WithRewriteTemplate("diagnosis_completion"))
+			query_rewriter.WithRewriteTemplateText(
+				diagprompts.MustLoad("diagnosis_completion_zh.md")))
 		if err != nil {
 			return "", err
 		}
