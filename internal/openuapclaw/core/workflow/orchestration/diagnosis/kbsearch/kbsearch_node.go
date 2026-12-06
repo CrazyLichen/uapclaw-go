@@ -211,6 +211,20 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	}
 	rewritten := false // 改写重查每轮判定最多一次（防闩锁+失败降级的无限循环）
 	scope := n.scope()
+	// 首轮改写前移（2026-12-06 用户拍板：所有检索先走查询改写——WeKnora
+	// pipeline rewrite_query 固定第一步对齐）：节点入口先改写一次再检索，
+	// rewritten 信号与无命中改写共用（防同轮重复改写）；失败降级确定性
+	// 查询照跑（31.4 §4.2 纪律）。confirm 重入入口已改写（上方块）则跳过。
+	if !loop.ProposedDigest && !rewritten &&
+		n.cfg.QueryRewrite != diagstate.RewriteModeOff && n.rewrite != nil {
+		rewritten = true
+		if q, qerr := n.rewrite(ctx, st, composeQuery(st, loop)); qerr == nil && q != "" {
+			loop.RewrittenCore = q
+		} else if qerr != nil {
+			logger.Warn(logComponentNode).Err(qerr).
+				Msg("first-round query rewrite failed, fallback to deterministic query")
+		}
+	}
 	// ⓪confirm 重入感知（31.8 决议 14：不再读 inputs["confirm_feedback"] 传参键——
 	// loop.ProposedDigest 非零 = 本节点已提出过结论 = confirm 未解决退回重跑；
 	// 用户补充文本由 confirm 侧并入 Extras（共享特征池），此处无需重复归并）。

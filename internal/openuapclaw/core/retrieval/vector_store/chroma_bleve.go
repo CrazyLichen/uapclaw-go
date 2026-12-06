@@ -162,6 +162,12 @@ func openOrCreateBleve(path string) (bleve.Index, error) {
 // CollectionName 返回 collection 名
 func (s *ChromaBleveStore) CollectionName() string { return s.inner.CollectionName() }
 
+// SetCollectionName 设置集合并失效集合缓存（透传 chroma 向量半边）。
+// GraphRetriever 动态腿的 collectionScopedRetriever 依赖本方法在 chunk/
+// triple 两腿间切 collection（kb_x_chunks / kb_x_triples）——缺失会让
+// chroma 域图谱扩展的 seed triple 查询落到 chunk collection（潜伏缺陷修复）。
+func (s *ChromaBleveStore) SetCollectionName(name string) { s.inner.SetCollectionName(name) }
+
 // DatabaseName 返回数据库名
 func (s *ChromaBleveStore) DatabaseName() string { return s.inner.DatabaseName() }
 

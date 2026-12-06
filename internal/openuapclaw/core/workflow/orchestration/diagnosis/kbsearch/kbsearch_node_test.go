@@ -309,9 +309,11 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	require.NotEqual(t, "confirm", out3["action"], "无新结果应升级")
 }
 
-// TestHistoryKBSearchNode_无命中改写升级 Extras 非空 → 改写重查一次 → 仍无命中升级
-func TestHistoryKBSearchNode_无命中改写升级(t *testing.T) {
-	r := &stubRetriever{responses: [][]common.RetrievalResult{{}, {}}}
+// TestHistoryKBSearchNode_首轮改写检索_仍无命中升级 首轮检索先改写（2026-12-06
+// 用户拍板：所有检索先走查询改写，WeKnora rewrite_query 固定第一步对齐）→
+// 改写产物即首轮检索查询 → 仍无命中升级（同轮不重复改写）
+func TestHistoryKBSearchNode_首轮改写检索_仍无命中升级(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{}}}
 	rewriteCalled := 0
 	n := newTestNode(t, true, r, func(ctx context.Context, st *diagstate.DiagnosisState, q string) (string, error) {
 		rewriteCalled++
@@ -323,25 +325,29 @@ func TestHistoryKBSearchNode_无命中改写升级(t *testing.T) {
 	out, err := n.Execute(context.Background(), stateInput(st), sess)
 	require.NoError(t, err)
 	require.Equal(t, "upgrade_business", out["action"])
-	require.Equal(t, 1, rewriteCalled)                              // 改写恰好一次
-	require.Equal(t, 2, len(r.queries))                             // 原查询 + 改写查询各检索一次
+	require.Equal(t, 1, rewriteCalled) // 首轮改写恰好一次，无命中不再重复改写
+	require.Equal(t, 1, len(r.queries))
+	require.Contains(t, r.queries[0], "改写", "首轮检索查询=改写产物")
 	require.Contains(t, readLoopState(t, sess).RewrittenCore, "改写") // 改写产物入 loop state
-	require.True(t, readLoopState(t, sess).RewriteLatched)
 }
 
-// TestHistoryKBSearchNode_无命中无补充直接升级 Extras 空 → skip 改写（no_supplement）直接升级
-func TestHistoryKBSearchNode_无命中无补充直接升级(t *testing.T) {
+// TestHistoryKBSearchNode_首轮改写失败降级 首轮改写失败 → 确定性查询照跑（31.4
+// §4.2 失败降级纪律），检索仍发生一次
+func TestHistoryKBSearchNode_首轮改写失败降级(t *testing.T) {
 	r := &stubRetriever{responses: [][]common.RetrievalResult{{}}}
 	rewriteCalled := 0
 	n := newTestNode(t, true, r, func(ctx context.Context, st *diagstate.DiagnosisState, q string) (string, error) {
 		rewriteCalled++
-		return q, nil
+		return "", errors.New("rewrite unavailable")
 	})
-	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息"}}
+	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{
+		Symptom: "收不到消息", Extras: []string{"偶发"}}}
 	out, err := n.Execute(context.Background(), stateInput(st), newTestSession(t, "kbsearch_h"))
 	require.NoError(t, err)
 	require.Equal(t, "upgrade_business", out["action"])
-	require.Equal(t, 0, rewriteCalled) // 无补充不改写
+	require.Equal(t, 1, rewriteCalled)
+	require.Equal(t, 1, len(r.queries))
+	require.Contains(t, r.queries[0], "表象", "降级走确定性查询（标签段合成）")
 }
 
 // TestBusinessKBSearchNode_无果放行Agent business 无命中+无补充 → action=agent

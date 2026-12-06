@@ -207,3 +207,18 @@ func TestChromaBleveStore_SparseSearch_中文分词排序(t *testing.T) {
 	assert.Contains(t, ids, "c2")
 	assert.NotContains(t, ids, "c3", "无关中文文档不得命中")
 }
+
+// TestChromaBleveStore_SetCollectionName透传 collection 切换必须到达 chroma
+// 向量半边——GraphRetriever 动态腿的 collectionScopedRetriever 依赖本方法在
+// chunk/triple 两腿（kb_x_chunks / kb_x_triples）间切 collection；组合层缺失
+// 转发曾使 chroma 域图谱扩展 seed triple 查询落错 collection（潜伏缺陷修复）
+func TestChromaBleveStore_SetCollectionName透传(t *testing.T) {
+	store := newTestChromaBleveStore(t, "kb_legs_chunks")
+	require.Equal(t, "kb_legs_chunks", store.CollectionName())
+	require.Equal(t, "kb_legs_chunks", store.Inner().CollectionName())
+
+	store.SetCollectionName("kb_legs_triples")
+	require.Equal(t, "kb_legs_triples", store.CollectionName())
+	require.Equal(t, "kb_legs_triples", store.Inner().CollectionName(),
+		"切换必须到达 chroma 向量半边（collection 缓存同步失效）")
+}
