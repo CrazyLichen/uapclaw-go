@@ -93,7 +93,7 @@ func ForkContextFromMessages(msgs []llmschema.BaseMessage, checkpoint *int, keep
 //
 // Python: ForkContext.from_agent (fork.py:52-117)
 func ForkContextFromAgent(ctx context.Context, source *harness.DeepAgent, sessionID string, checkpoint *int, keep string) (*ForkContext, error) {
-	msgs, err := source.GetCurrentContext(ctx, sessionID, "default_context")
+	msgs, err := source.GetCurrentContext(ctx, sessionID, "default_context_id")
 	if err != nil {
 		// Python: except Exception → cls._read_persisted_messages(agent)（fork.py:57-64）
 		if persisted := readPersistedMessages(source); persisted != nil {
@@ -127,7 +127,7 @@ func readPersistedMessages(source *harness.DeepAgent) []llmschema.BaseMessage {
 	if !ok {
 		return nil
 	}
-	ctxState, ok := statesMap["default_context"].(map[string]any)
+	ctxState, ok := statesMap["default_context_id"].(map[string]any)
 	if !ok {
 		return nil
 	}

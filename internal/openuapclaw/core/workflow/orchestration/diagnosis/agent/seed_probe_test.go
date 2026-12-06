@@ -3,7 +3,7 @@ package agent
 // 播种探针（KReal4 真模型缺陷诊断沉淀为回归用例）：
 // CreateNewContextEngine 播种 History 与首条 query（BuildUserPrompt 产物形态）
 // 是否都出现在 Stream 首轮模型消息里。2026-12-05 实证缺陷：react 取用键
-// "default_context" vs 播种键 "default_context_id" 不一致 → 播种静默失效
+// "default_context_id" vs 播种键 "default_context_id" 不一致 → 播种静默失效
 // （deep_agent.go 已修，本用例钉住哨兵）。
 
 import (

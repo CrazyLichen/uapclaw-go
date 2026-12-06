@@ -794,7 +794,11 @@ func ModelsReplaceAll(ctx context.Context, params map[string]any, cryptoProv cry
 		return nil, err
 	}
 	// Python: update_default_models_in_config（SetRoundTrip 保注释写回）
-	if err := ReplaceModelsDefaults(candidate["models"]); err != nil {
+	// 写回 defaults 列表（ApplyModelsDefaultsFromSaveAll 同款）——传整个 models
+	// map 会在 models.defaults 路径写出 defaults 双重嵌套（2026-12-06 定性：
+	// d4248fb82 修 save_all 时漏了 replace_all 本体，集成 TestWriteModelTokens_
+	// RoundTrip YAML 实证 models.defaults.defaults）
+	if err := ReplaceModelsDefaults(newModels); err != nil {
 		return nil, &ConfigPanelInternalError{Message: "failed to update models.defaults"}
 	}
 	// Python: _apply_models_change(changed_keys=["models.defaults"], force=True)

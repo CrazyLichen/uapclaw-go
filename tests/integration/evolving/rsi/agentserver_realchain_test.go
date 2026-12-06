@@ -23,6 +23,7 @@ import (
 	"time"
 
 	configpkg "github.com/uapclaw/uapclaw-go/internal/common/config"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	coreRSI "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi"
 	harnessrsi "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi"
 	harnessconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/config"
@@ -123,6 +124,12 @@ func (s *Chain3RealEngineSuite) TestChain3RealEngineSuite_端到端() {
 	dataDir := t.TempDir()
 	t.Setenv("UAPCLAW_DATA_DIR", dataDir)
 	os.MkdirAll(filepath.Join(dataDir, "config"), 0o755)
+	// getResolvedPaths 进程级 sync.Once 缓存：同包先行套件已把路径冻结到真实
+	// HOME（测试注释"首次解析在本次调用内完成"的前提不成立）——Setenv 后必须
+	// 显式重置，config.yaml（m1 注册）才会被 GetDefaultModels 读到；测毕还原
+	// 防污染后续套件（2026-12-06 定性：MODEL_NOT_FOUND m1 根因）
+	pathutil.ResetCache()
+	t.Cleanup(pathutil.ResetCache)
 	// models.defaults 注册 m1（材料化阶段的 model_refs 解析与角色 YAML 落盘；
 	// 真引擎侧 evaluator 已注入 fake，模型不会被真实调用）。
 	os.WriteFile(filepath.Join(dataDir, "config", "config.yaml"), []byte(

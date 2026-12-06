@@ -492,6 +492,13 @@ func ResetPersistentCheckpointer() {
 	persistentCheckpointerLock.Lock()
 	defer persistentCheckpointerLock.Unlock()
 	persistentCheckpointerReady = false
+	// 仅清就绪标记不够：factory 的 defaultCheckpointer 仍指向旧目录的实例，
+	// 其 SQLite 文件随 TempDir 清理删除后 gorm 空重建，而 DbBasedKVStore 的
+	// tableCreated 标志已置位跳过建表 → 后续会话 PreRun 报
+	// "no such table: kv_store"（adapter 包内套件顺序实证 2026-12-06）。
+	// 置 nil 回落到 in_memory 兜底（factory GetCheckpointer 优先级 4），
+	// 下次 EnsurePersistentCheckpointer 按新目录重建。
+	checkpointer.SetDefaultCheckpointer(nil)
 }
 
 // SetSkillManager 设置技能管理器。

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	agentschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
@@ -37,6 +38,15 @@ func TestPlanControllerStateSuite(t *testing.T) {
 
 // TestEnsureState 显式进入 plan 后状态落到承接该会话的 Session 上。
 func (s *PlanControllerStateSuite) TestEnsureState() {
+	// 目录隔离（2026-12-06 定性）：本套件不经 AdapterTestEnv，DB 落在真机
+	// ~/.uapclaw——前序套件（AdapterTestEnv 各自 TempDir）重置过的全局检查点器
+	// 与真机 DB 的耦合产生顺序依赖（单跑绿/整包 "no such table: kv_store"）。
+	// 自建数据目录 + 重置检查点器单例，使 DB/迁移在新目录自洽重建。
+	dataDir := s.T().TempDir()
+	s.T().Setenv("UAPCLAW_DATA_DIR", dataDir)
+	pathutil.ResetCache()
+	adapter.ResetPersistentCheckpointer()
+	s.T().Cleanup(pathutil.ResetCache)
 	d := adapter.NewDeepAdapter()
 	controller := swruntime.NewPlanModeController()
 
