@@ -101,7 +101,12 @@ func (p *PolishRuntime) Merge(ctx context.Context, res []common.RetrievalResult)
 		seen[docID] = true
 		header, _ := r.Metadata["title"].(string)
 		if header == "" {
-			header = docID[:8]
+			// 31.6b 越界修复（既有遗留，memory 登记）：短 docID 防越界
+			if len(docID) > 8 {
+				header = docID[:8]
+			} else {
+				header = docID
+			}
 		}
 		items = append(items, item{docID: docID, text: r.Text, header: header})
 	}
