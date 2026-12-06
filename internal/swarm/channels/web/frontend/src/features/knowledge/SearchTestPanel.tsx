@@ -271,6 +271,15 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                           {t(`knowledge.hitSource.${legsBadge}`, { defaultValue: legsBadge })}
                         </span>
                       )}
+                      {/* 图扩展标志（graph_kb.go 图路径出口；回落 SimpleKB 不显示） */}
+                      {hit.graph_expanded && (
+                        <span
+                          className="search-hit__graph rounded bg-purple-100 px-1.5 py-0.5 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                          data-testid={`search-hit-graph-${i}`}
+                        >
+                          {t('knowledge.hitGraphExpanded', { defaultValue: '图扩展' })}
+                        </span>
+                      )}
                       {hit.file_name && (
                         <span className="rounded bg-secondary px-1.5 py-0.5 text-text-secondary" data-testid={`search-hit-doc-${i}`}>
                           {hit.file_name}

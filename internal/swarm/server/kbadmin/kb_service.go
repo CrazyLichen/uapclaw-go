@@ -305,6 +305,10 @@ func (f *RetrievalKBFactory) createKnowledgeBase(kbID, kbType string,
 	kbCfg := common.KnowledgeBaseConfig{
 		KBID:      kbID,
 		IndexType: resolveKBIndexType(resolvedRetrievalDefaults().IndexType),
+		// graph 类型 KB 启用图检索（31.5m 摘除检索配置段后 use_graph 不再从
+		// config_json 解析——此前这里漏设导致 GraphKB 永远回落 SimpleKB，
+		// 图扩展与三元组召回静默死亡；图库读侧以 kbType 为准）
+		UseGraph:     kbType == "graph",
 		ChunkSize:    cfg.Chunker.ChunkSize,
 		ChunkOverlap: cfg.Chunker.ChunkOverlap,
 	}

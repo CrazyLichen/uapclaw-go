@@ -5939,6 +5939,7 @@
     "chunkDetailTitle": "片段详情",
     "hitVectorScore": "向量 {{score}}",
     "hitSparseScore": "关键词 {{score}}",
+    "hitGraphExpanded": "图扩展",
     "locateAmbiguous": "命中存在多处相似内容，未自动定位（请人工确认）",
     "locateMissing": "原文中未找到对应内容（文档可能已变更）",
     "locatePartial": "已定位到部分内容",

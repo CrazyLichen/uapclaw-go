@@ -411,6 +411,8 @@ export interface KBSearchHit {
   source: string;
   // 31.5d：条目级命中来源（hybrid 融合标注 kb_hybrid_legs：vector/sparse/vector+sparse；空=模式级）
   legs?: string;
+  // 图扩展标志（graph_kb.go 图路径出口 metadata graph_expanded；回落路径缺省）
+  graph_expanded?: boolean;
   // 向量腿原始分（余弦相似度；legs 含 vector 时有效）
   vector_score?: number;
   // 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
