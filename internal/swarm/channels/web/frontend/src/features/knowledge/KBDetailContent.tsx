@@ -202,6 +202,14 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
     return () => { stopped = true; if (timer !== undefined) window.clearTimeout(timer); };
   }, [kbId]);
 
+  // 挂载加载（31.5 收编回归修复）：库详情/文档列表初载——收编摘除 kb.task.event
+  // 推送面时把挂载拉取一并丢失，刷新进入页面 kb.doc.list 不再发出，左侧文件树
+  // 恒空（任务轮询独立存活 → "任务在、文档无"假象）。reload 依赖 kbId/initialDocId，
+  // 切库/定位跳转自动重拉。
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
   // 30.9a：URL 导入 / 手写 Markdown（失败保留错误码供 DocCreateMenu 提示）
   const handleImportUrl = useCallback(async (url: string) => {
     try {
