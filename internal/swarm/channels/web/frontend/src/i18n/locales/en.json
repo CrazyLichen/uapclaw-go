@@ -5974,6 +5974,9 @@
     "triStateOn": "On",
     "triStateOff": "Off",
     "unsupportedFormat": "Unsupported file format{{ext}}. Supported: docx / pdf / xlsx / pptx / txt / markdown / csv / html / json and common images; for legacy Word (.doc), save as .docx first.",
-    "locateRenderError": "The source view failed to render. Please close and try again."
+    "locateRenderError": "The source view failed to render. Please close and try again.",
+    "searchRunningButton": "Searching…",
+    "searchRunning": "Searching knowledge base: \"{{query}}\"",
+    "searchRunningHint": "Answer generation is enabled (LLM generation may take tens of seconds); results will appear automatically."
   }
 }

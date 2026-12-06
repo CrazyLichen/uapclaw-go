@@ -4,7 +4,7 @@
 // + 点击命中弹 chunk 详情（含 locators 坐标）。
 // 2026-12-05 spec §2：表单收窄——rerank 改单开关（rerank_enabled，显式关闭语义）；
 // 请求级 rerank 三键覆盖输入删除（回落链照旧生效）；topK 默认对齐后端常量 30。
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FilePreviewPanel } from '../../components/ui';
 import { kbAdminApi } from './api/kbAdminApi';
@@ -37,6 +37,9 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [result, setResult] = useState<KBSearchTestResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  // 检索耗时计时（点击立即有响应——对齐 WK 聊天流式「正在检索知识库...」体验，
+  // 同步 RPC 不能流式分阶段，至少让用户看到在跑 + 跑了多久）
+  const [elapsed, setElapsed] = useState(0);
   const [openChunk, setOpenChunk] = useState<KBChunkItem | null>(null);
   // 31.5d：命中详情弹层标题用来源文件名（KBChunkItem 无 file_name，随命中暂存）
   const [openChunkFileName, setOpenChunkFileName] = useState('');
@@ -48,6 +51,14 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [locate, setLocate] = useState<{ fileName: string; blobUrl: string; hit: KBSearchHit; docId: string } | null>(null);
 
   const hits = result?.hits ?? null;
+
+  // 检索中每秒累计耗时（loading true 期间运转）
+  useEffect(() => {
+    if (!loading) { setElapsed(0); return; }
+    const started = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [loading]);
 
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
@@ -170,8 +181,17 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
               type="button" className="search-panel__run rounded border px-3 py-1 text-sm" data-testid="search-run"
               disabled={loading} onClick={handleSearch}
             >
-              {t('knowledge.searchRun')}
+              {loading ? t('knowledge.searchRunningButton', { defaultValue: '检索中…' }) : t('knowledge.searchRun')}
             </button>
+            {loading && (
+              <div className="search-panel__running text-xs text-text-secondary" data-testid="search-running">
+                <span data-testid="search-running-text">{t('knowledge.searchRunning', { query, defaultValue: '正在检索知识库：「{{query}}」' })}</span>
+                <span className="ml-1 tabular-nums" data-testid="search-running-elapsed">{elapsed}s</span>
+                {withAnswer && (
+                  <div className="mt-1" data-testid="search-running-hint">{t('knowledge.searchRunningHint', { defaultValue: '已启用答案生成（LLM 生成可能需要数十秒），结果返回后自动展示。' })}</div>
+                )}
+              </div>
+            )}
             {error && <span className="search-panel__error text-xs text-red-500" data-testid="search-error">{error}</span>}
           </div>
         }
