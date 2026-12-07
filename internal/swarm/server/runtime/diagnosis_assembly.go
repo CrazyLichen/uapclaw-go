@@ -18,6 +18,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
+	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
@@ -339,7 +340,10 @@ func buildDiagnosisRewrite(grad *llm.Model) kbsearch.QueryRewriteFunc {
 		}
 		qr, err := query_rewriter.NewQueryRewriter(diagRewriterModelConfig(), mc,
 			query_rewriter.WithModelClientOption(grad),
-			query_rewriter.WithRewriteTemplate("diagnosis_completion"))
+			// 31.6b：模板已迁 diagnosis/prompts 包，query_rewriter 内置 FS 无此文件
+			// ——按迁移后目录 embed 加载文本注入（LoadTemplate 按名加载必 155603）
+			query_rewriter.WithRewriteTemplateText(
+				diagprompts.MustLoad("diagnosis_completion_zh.md")))
 		if err != nil {
 			return "", err
 		}
