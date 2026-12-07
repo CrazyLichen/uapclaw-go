@@ -34,7 +34,7 @@ const (
 // BBox 页面矩形 [x0, y0, x1, y1]，PDF points（左上原点，y 向下）
 type BBox [4]float64
 
-// PageWord 页内单词：文本 + 词框 + 全文字符区间（parser 组装期计算）
+// PageWord 页内单词：文本 + 词框 + 全文区间（parser 组装期计算）
 type PageWord struct {
 	// Text 单词文本
 	Text string
@@ -42,9 +42,11 @@ type PageWord struct {
 	BBox BBox
 	// Line 词所属行号（gomupdf Word.Line，行级合并分组用）
 	Line int
-	// CharStart/CharEnd 词在全文中的字符区间（半开）
-	CharStart int
-	CharEnd   int
+	// ByteStart/ByteEnd 词在全文中的字节区间（半开）——仅后端内部与 chunk
+	// 字节区间求交用，不出 sidecar；31.5w-fix⑤ 命名澄清：与 SourceLocator
+	// 的 CharStart（码点，跨前端契约）区分
+	ByteStart int
+	ByteEnd   int
 }
 
 // PageImage 页内展示图片：placement bbox + 提取字节
@@ -83,9 +85,11 @@ type SlideMap struct {
 	Slide int
 	// Text 该页拼装文本
 	Text string
-	// CharStart/CharEnd 该页在拼装全文中的字符区间（半开；chunk 区间求交用）
-	CharStart int
-	CharEnd   int
+	// ByteStart/ByteEnd 该页在拼装全文中的字节区间（半开；仅后端内部与 chunk
+	// 字节区间求交用——31.5w-fix⑤ 命名澄清，与 SourceLocator.CharStart 码点
+	// 契约区分）
+	ByteStart int
+	ByteEnd   int
 }
 
 // SourceMaps 解析产物 sidecar 载体（Document.SourceMaps 字段类型）。
@@ -112,7 +116,8 @@ type SourceLocator struct {
 	LineBBoxes []BBox `json:"line_bboxes,omitempty"`
 	// Paragraph docx 段落号
 	Paragraph int `json:"paragraph,omitempty"`
-	// CharStart/CharEnd txt/md 全文字符区间（半开）
+	// CharStart/CharEnd txt/md 全文**码点**区间（半开）——前端 rangeForOffsets
+	// 按 code point 消费的跨端契约（31.5w-fix⑤：此前误发字节偏移，CJK 错位）
 	CharStart int `json:"char_start,omitempty"`
 	CharEnd   int `json:"char_end,omitempty"`
 	// Slide pptx 幻灯片序号（1 起；31.5f 对齐 WeKnora slide 锚）

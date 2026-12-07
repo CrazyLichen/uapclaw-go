@@ -375,8 +375,8 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner, 
 		slideMaps = append(slideMaps, sourceloc.SlideMap{
 			Slide:     sf.n,
 			Text:      content[s.start:s.end],
-			CharStart: s.start,
-			CharEnd:   s.end,
+			ByteStart: s.start,
+			ByteEnd:   s.end,
 		})
 	}
 	logger.Info(logComponent).

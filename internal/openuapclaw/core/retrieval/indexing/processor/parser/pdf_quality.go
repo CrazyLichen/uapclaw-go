@@ -372,8 +372,6 @@ func medianOf(vals []float64) float64 {
 
 // ──────────────────────────── XY-cut 分栏（:846-944） ────────────────────────────
 
-
-
 // findSplit 全高干净间隙扫掠（_find_split :846-862）
 func findSplit(iv []spanInterval, minGap float64) (float64, bool) {
 	sorted := append([]spanInterval{}, iv...)
@@ -405,7 +403,6 @@ func lineHeights(lines []qline) []float64 {
 
 // filterReadingColumns artifact 列剔除（_filter_reading_columns :920-944 简化
 // 保真：artifact/竖排水印剔除 + 全噪音保底最宽列；numeric table_pair 特例
-
 
 // ──────────────────────────── 标题提升（:1164-1198） ────────────────────────────
 
@@ -764,9 +761,9 @@ func recomputeWordOffsets(words []sourceloc.PageWord, text string) []sourceloc.P
 		}
 		if cursor < len(text) {
 			if rel := strings.Index(text[cursor:], w.Text); rel >= 0 {
-				w.CharStart = cursor + rel
-				w.CharEnd = w.CharStart + len(w.Text)
-				cursor = w.CharEnd
+				w.ByteStart = cursor + rel
+				w.ByteEnd = w.ByteStart + len(w.Text)
+				cursor = w.ByteEnd
 				out = append(out, w)
 				continue
 			}
@@ -792,8 +789,8 @@ func recomputeWordOffsets(words []sourceloc.PageWord, text string) []sourceloc.P
 		if bestStart < 0 {
 			continue
 		}
-		w.CharStart = bestStart
-		w.CharEnd = bestStart + len(w.Text)
+		w.ByteStart = bestStart
+		w.ByteEnd = bestStart + len(w.Text)
 		out = append(out, w)
 	}
 	return out

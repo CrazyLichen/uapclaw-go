@@ -168,7 +168,7 @@ func TestReorderWords(t *testing.T) {
 		t.Fatalf("词应随行序重排: %+v", got)
 	}
 	got = recomputeWordOffsets(got, "第一行甲乙\n第二行丙丁")
-	if got[0].CharStart != 0 || got[1].CharStart != len("第一行甲乙")+1 {
+	if got[0].ByteStart != 0 || got[1].ByteStart != len("第一行甲乙")+1 {
 		t.Fatalf("offset 重算不符: %+v", got)
 	}
 }

@@ -153,8 +153,8 @@ func TestSplitDocParentChild_多父块子块页锚正确(t *testing.T) {
 			w := fmt.Sprintf("page%dline%d lorem ipsum dolor sit amet", page, line)
 			words = append(words, sourceloc.PageWord{
 				BBox:      sourceloc.BBox{0, float64(line * 12), 200, float64(line*12 + 10)},
-				CharStart: pos,
-				CharEnd:   pos + len(w),
+				ByteStart: pos,
+				ByteEnd:   pos + len(w),
 			})
 			text += w + "\n"
 			pos += len(w) + 1

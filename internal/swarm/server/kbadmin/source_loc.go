@@ -104,7 +104,7 @@ func mapPDFLocators(docText string, start, end int, pageMaps []sourceloc.PageMap
 		// 词求交
 		var hit []sourceloc.PageWord
 		for _, w := range pm.Words {
-			if w.CharStart < end && w.CharEnd > start {
+			if w.ByteStart < end && w.ByteEnd > start {
 				hit = append(hit, w)
 			}
 		}
@@ -133,7 +133,7 @@ func mapParagraphLocators(docText string, start, end int, paraMaps []sourceloc.P
 		// （chunk 是全文子串；段落文本也是全文子串——两者相交即命中）
 		if chunksOverlap(docText, start, end, pm.Text) {
 			out = append(out, sourceloc.SourceLocator{
-				Type:      sourceloc.LocatorTypeParagraph,
+				Type: sourceloc.LocatorTypeParagraph,
 				// WeKnora block 号 1 基（前端 blocks[paragraph-1] 索引渲染块）；
 				// word_parser paragraphNum 0 基，出口 +1 对齐
 				Paragraph: pm.Paragraph + 1,
@@ -150,7 +150,7 @@ func mapSlideLocators(docText string, start, end int, slideMaps []sourceloc.Slid
 	var out []sourceloc.SourceLocator
 	quote := quoteOf(docText, start, end)
 	for _, sm := range slideMaps {
-		if sm.CharStart < end && sm.CharEnd > start {
+		if sm.ByteStart < end && sm.ByteEnd > start {
 			out = append(out, sourceloc.SourceLocator{
 				Type:  sourceloc.LocatorTypeSlide,
 				Slide: sm.Slide,

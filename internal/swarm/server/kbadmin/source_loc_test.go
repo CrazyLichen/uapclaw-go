@@ -14,9 +14,9 @@ func TestMapChunkLocators_pdf行级合并(t *testing.T) {
 	pageText := "Alpha Bravo\nCharlie"
 	pm := sourceloc.PageMap{PageNo: 1, PageText: pageText,
 		Words: []sourceloc.PageWord{
-			{Text: "Alpha", BBox: sourceloc.BBox{10, 100, 60, 112}, CharStart: 0, CharEnd: 5},
-			{Text: "Bravo", BBox: sourceloc.BBox{70, 100, 120, 112}, CharStart: 6, CharEnd: 11},
-			{Text: "Charlie", BBox: sourceloc.BBox{10, 120, 70, 132}, CharStart: 12, CharEnd: 19},
+			{Text: "Alpha", BBox: sourceloc.BBox{10, 100, 60, 112}, ByteStart: 0, ByteEnd: 5},
+			{Text: "Bravo", BBox: sourceloc.BBox{70, 100, 120, 112}, ByteStart: 6, ByteEnd: 11},
+			{Text: "Charlie", BBox: sourceloc.BBox{10, 120, 70, 132}, ByteStart: 12, ByteEnd: 19},
 		}}
 	docText := pageText
 	start := strings.Index(docText, "Alpha")
@@ -39,9 +39,9 @@ func TestMapChunkLocators_pdf行级合并(t *testing.T) {
 func TestMapChunkLocators_跨行保留(t *testing.T) {
 	pm := sourceloc.PageMap{PageNo: 2, PageText: "Alpha Bravo\nCharlie",
 		Words: []sourceloc.PageWord{
-			{Text: "Alpha", BBox: sourceloc.BBox{10, 100, 60, 112}, CharStart: 0, CharEnd: 5},
-			{Text: "Bravo", BBox: sourceloc.BBox{70, 100, 120, 112}, CharStart: 6, CharEnd: 11},
-			{Text: "Charlie", BBox: sourceloc.BBox{10, 120, 70, 132}, CharStart: 12, CharEnd: 19},
+			{Text: "Alpha", BBox: sourceloc.BBox{10, 100, 60, 112}, ByteStart: 0, ByteEnd: 5},
+			{Text: "Bravo", BBox: sourceloc.BBox{70, 100, 120, 112}, ByteStart: 6, ByteEnd: 11},
+			{Text: "Charlie", BBox: sourceloc.BBox{10, 120, 70, 132}, ByteStart: 12, ByteEnd: 19},
 		}}
 	locs := MapChunkLocators(pm.PageText, 0, len(pm.PageText), &sourceloc.SourceMaps{Pages: []sourceloc.PageMap{pm}})
 	if len(locs) != 1 {
@@ -122,8 +122,8 @@ func TestMapChunkLocators_slide(t *testing.T) {
 	// 全文：页1 "标题A\n正文A"（0-9），空行，页2 "标题B"（11-14）
 	docText := "标题A\n正文A\n\n标题B"
 	slides := []sourceloc.SlideMap{
-		{Slide: 1, Text: "标题A\n正文A", CharStart: 0, CharEnd: 9},
-		{Slide: 2, Text: "标题B", CharStart: 11, CharEnd: 14},
+		{Slide: 1, Text: "标题A\n正文A", ByteStart: 0, ByteEnd: 9},
+		{Slide: 2, Text: "标题B", ByteStart: 11, ByteEnd: 14},
 	}
 	locs := MapChunkLocators(docText, 0, 9, &sourceloc.SourceMaps{Slides: slides})
 	if len(locs) != 1 || locs[0].Type != sourceloc.LocatorTypeSlide || locs[0].Slide != 1 {

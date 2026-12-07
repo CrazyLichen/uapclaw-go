@@ -385,13 +385,13 @@ func TestPDFParser_Parse_sidecar词区间(t *testing.T) {
 	}
 	for _, pm := range maps {
 		for _, w := range pm.Words {
-			if w.CharStart < 0 || w.CharEnd <= w.CharStart {
+			if w.ByteStart < 0 || w.ByteEnd <= w.ByteStart {
 				t.Fatalf("词区间非法: %+v", w)
 			}
-			if w.CharEnd > len(text) {
+			if w.ByteEnd > len(text) {
 				t.Fatalf("词区间越界: %+v", w)
 			}
-			if got := text[w.CharStart:w.CharEnd]; got != w.Text {
+			if got := text[w.ByteStart:w.ByteEnd]; got != w.Text {
 				t.Fatalf("词区间切片 %q != 词文本 %q", got, w.Text)
 			}
 			// 词框合法性
@@ -465,6 +465,7 @@ func TestPDFParser_注册(t *testing.T) {
 		t.Error("工厂应产出 *PDFParser")
 	}
 }
+
 // TestPDFParser_扫描页OCR 31.5k：无文字层页（纯图片页）→ 渲染 PNG → 视觉模型
 // OCR → <image_ocr> 标签入全文；有文字层页不受影响。模型名 qwen-vl 系进白名单。
 func TestPDFParser_扫描页OCR(t *testing.T) {

@@ -178,11 +178,11 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 		for i := range pageWords {
 			if pd.QualityText != "" {
 				// 31.5m：质量词已在页内重算（页相对）→ 加页偏移
-				pageWords[i].CharStart = pageStart + pageWords[i].CharStart
-				pageWords[i].CharEnd = pageStart + pageWords[i].CharEnd
+				pageWords[i].ByteStart = pageStart + pageWords[i].ByteStart
+				pageWords[i].ByteEnd = pageStart + pageWords[i].ByteEnd
 			} else {
-				pageWords[i].CharStart = pageStart + wordRel[i]
-				pageWords[i].CharEnd = pageWords[i].CharStart + len(pageWords[i].Text)
+				pageWords[i].ByteStart = pageStart + wordRel[i]
+				pageWords[i].ByteEnd = pageWords[i].ByteStart + len(pageWords[i].Text)
 			}
 		}
 		pm.Words = pageWords
