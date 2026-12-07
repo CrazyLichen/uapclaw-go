@@ -2,7 +2,9 @@ package kbsearch
 
 import (
 	"context"
+	"strconv"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 )
@@ -54,6 +56,10 @@ func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, top
 	if err != nil {
 		return nil, err
 	}
+	// 诊断日志（2026-12-07 no-final-hit 排查）：送检 query 与过滤前 top 分数
+	// ——判分口径=rerank_score 优先，帮助定位"测试界面能查到、工作流滤空"
+	// 差异源于 query 形态还是分数本身
+	logRetrievalDebug(query, res, th)
 	res = filterByScoreThreshold(res, th)
 	if deps.History && deps.Hits != nil && len(res) > 0 {
 		docIDs := make([]string, 0, len(res))
@@ -71,6 +77,30 @@ func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, top
 
 // boolPtr 检索配置布尔指针助手
 func boolPtr(v bool) *bool { return &v }
+
+// logRetrievalDebug 阈值过滤前的检索快照日志：送检 query、召回条数、
+// top3 条目的向量分与 rerank 分（未设/未跑的键不输出字段）。
+// 用于对齐检索测试界面同 query 分数，定位 no-final-hit 差异来源。
+func logRetrievalDebug(query string, res []common.RetrievalResult, threshold float64) {
+	ev := logger.Info(logComponentNode).
+		Str("event_type", "KBSEARCH_RETRIEVAL_DEBUG").
+		Str("query", query).
+		Int("recall_count", len(res)).
+		Float64("threshold", threshold)
+	top := 3
+	if len(res) < top {
+		top = len(res)
+	}
+	for i := 0; i < top; i++ {
+		prefix := "top" + strconv.Itoa(i+1)
+		ev = ev.Str(prefix+"_doc_id", res[i].DocID).
+			Float64(prefix+"_score", res[i].Score)
+		if rs, ok := res[i].Metadata["rerank_score"].(float64); ok {
+			ev = ev.Float64(prefix+"_rerank_score", rs)
+		}
+	}
+	ev.Msg("kbsearch retrieval snapshot before threshold filter")
+}
 
 // filterByScoreThreshold 编排层阈值粗筛（rerank 分数优先，未走 rerank 时回落
 // 原始 Score；31.5 拍板 11）
