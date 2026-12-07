@@ -7,6 +7,7 @@ package knowledgebase
 import (
 	"context"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
 
@@ -57,9 +58,25 @@ func enrichStage(ctx context.Context, p ChunkEnrichProvider, results []common.Re
 		ids = append(ids, id)
 	}
 	if len(ids) == 0 {
+		logger.Info(logComponent).Int("results", len(results)).
+			Msg("enrich skipped: no chunk ids in results")
 		return results
 	}
 	enriched := p.EnrichChunks(ctx, ids)
+	// 诊断日志（2026-12-07 引用键排查）：召回 ID 数 vs 台账命中数——
+	// matched=0 说明向量行主键与台账行 ID 错位或台账缺行
+	matched := 0
+	for _, e := range enriched {
+		if e.Found {
+			matched++
+		}
+	}
+	logger.Info(logComponent).
+		Str("event_type", "ENRICH_DEBUG").
+		Int("results", len(results)).
+		Int("ids", len(ids)).
+		Int("matched", matched).
+		Msg("enrich lookup snapshot")
 	out := make([]common.RetrievalResult, 0, len(results))
 	for i := range results {
 		id := results[i].ChunkID
