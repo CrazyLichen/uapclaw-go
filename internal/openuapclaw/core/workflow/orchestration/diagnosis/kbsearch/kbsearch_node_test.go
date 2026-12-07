@@ -2,7 +2,6 @@ package kbsearch
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -118,13 +117,13 @@ func (s *stubRetriever) RetrieveSearchResults(ctx context.Context, query string,
 }
 func (s *stubRetriever) Close() error { return nil }
 
-// tripleResult 三元组 chunk 检索结果（metadata.triple 契约：graph_kb.go:427）
+// tripleResult 案例 chunk 检索结果（2026-12-07 改源：判定树根因集走结果行
+// metadata root_cause(_brief)/title——原 metadata.triple JSON 形态随 TripleProbe
+// 退役；object 参数语义=根因类别文本）
 func tripleResult(docID, subject, predicate, object string, text string) common.RetrievalResult {
-	tr := common.Triple{Subject: subject, Predicate: predicate, Object: object,
-		Metadata: map[string]any{"doc_id": docID, "chunk_id": "c-" + docID}}
-	tj, _ := json.Marshal(tr)
 	return common.RetrievalResult{Text: text, Score: 0.9, DocID: docID,
-		Metadata: map[string]any{"triple": string(tj)}}
+		Metadata: map[string]any{"root_cause": object, "title": subject,
+			"hit_count": 1, "doc_id": docID, "chunk_id": "c-" + docID}}
 }
 
 // newTestGraphKB 真实 GraphKnowledgeBase（stub 检索引擎注入——SetGraphRetriever
@@ -374,19 +373,19 @@ func TestBusinessKBSearchNode_命中含业务引用(t *testing.T) {
 	require.Contains(t, out["citations"], "[业务文档 推送服务手册] 3.2 重连机制")
 }
 
-// TestAggregateCandidates_归类谓词 主 spec §5.3 合法边表谓词"归类"（表象→根因类别）
-// 必须命中聚合——SettleNode 沉淀构造的标准谓词形态
-func TestAggregateCandidates_归类谓词(t *testing.T) {
+// TestAggregateCandidates_根因键聚合 候选聚合按结果行根因键（root_cause/
+// root_cause_brief 双形态）聚合，无根因键的行不产候选——2026-12-07 改源后契约
+func TestAggregateCandidates_根因键聚合(t *testing.T) {
 	res := []common.RetrievalResult{
 		tripleResult("d1", "收不到消息", "归类", "证书过期", "方案：更换证书"),
-		tripleResult("d2", "收不到消息", "影响", "证书过期", "组件关系"),
+		{Text: "普通文档", Score: 0.8, DocID: "d2", Metadata: map[string]any{}},
 	}
 	cands := AggregateCandidates(res)
-	require.Equal(t, []string{"证书过期"}, candidateRoots(cands), "归类命中、影响不产候选")
+	require.Equal(t, []string{"证书过期"}, rootValues(cands), "带根因键命中、无键行不产候选")
 }
 
-// candidateRoots 候选根因值列表（断言助手）
-func candidateRoots(cands []diagstate.RootCauseCandidate) []string {
+// rootValues 候选根因值列表（断言助手）
+func rootValues(cands []diagstate.RootCauseCandidate) []string {
 	out := make([]string, 0, len(cands))
 	for _, c := range cands {
 		out = append(out, c.RootCause)

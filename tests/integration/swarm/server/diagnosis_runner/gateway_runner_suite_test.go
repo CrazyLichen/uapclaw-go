@@ -62,19 +62,23 @@ func TestGatewayRunnerSuite(t *testing.T) {
 
 // runtimeCaller 薄封装（测试文件定位仓库根）。
 
-// tripleChunk 带根因三元组的单条 chunk（31.9 套件同款形态）。
+// tripleChunk 带根因的单条案例 chunk。双键并存：root_cause/title 供判定树
+// 结果行匹配（2026-12-07 改源契约）；triple JSON 供 AddDocuments triples 分支
+// 物化种子边行（settle bump 依赖既有边——物料链，非判定树数据源）。
 func tripleChunk(id, docID, symptom, rootCause, plan string) common.TextChunk {
-	tr := map[string]any{"subject": symptom, "predicate": "根因", "object": rootCause,
+	tr := map[string]any{"subject": symptom, "predicate": "归类", "object": rootCause,
 		"metadata": map[string]any{"doc_id": docID, "chunk_id": id}}
 	tj, _ := json.Marshal(tr)
 	return common.TextChunk{ID: id, Text: fmt.Sprintf("历史工单 %s：%s。根因：%s。方案：%s。", docID, symptom, rootCause, plan),
-		DocID: docID, Metadata: map[string]any{"doc_id": docID, "chunk_id": id, "triple": string(tj), "hit_count": 3}}
+		DocID: docID, Metadata: map[string]any{"doc_id": docID, "chunk_id": id, "hit_count": 3,
+			"title": symptom, "root_cause": rootCause, "plan": plan, "triple": string(tj)}}
 }
 
-// discrimChunk 平铺排查检查点变体（31.5b 判定树种子：metadata 携带
-// root_cause/discriminative 平铺——collectRootSteps 素材源）。
+// discrimChunk 平铺排查检查点变体（判定树种子：metadata 携带
+// root_cause/discriminative 平铺——collectRootSteps 素材源；triple JSON 供
+// AddDocuments 物化种子边行，物料链同 tripleChunk）。
 func discrimChunk(id, docID, title, symptom, rootCause, plan string, steps []string) common.TextChunk {
-	tr := map[string]any{"subject": symptom, "predicate": "根因", "object": rootCause,
+	tr := map[string]any{"subject": symptom, "predicate": "归类", "object": rootCause,
 		"metadata": map[string]any{"doc_id": docID, "chunk_id": id}}
 	tj, _ := json.Marshal(tr)
 	stepStr := strings.Join(steps, "；")

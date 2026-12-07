@@ -61,8 +61,6 @@ type KBSearchNode struct {
 	// guidance 判别式引导运行时（nil = 引导能力不可用，多向按超限路径兜底；
 	// 31.5b 决议 3：判定树接管后降级为排查步骤素材缺失时的兜底卡）
 	guidance *guidance.GuidanceRuntime
-	// probe TripleProbe 三入口探测（31.5b 决议 2；nil 安全——Probe 恒空回落聚合）
-	probe *TripleProbe
 	// rewrite 查询改写执行（nil=不可用）
 	rewrite QueryRewriteFunc
 	// history scope 形态：true=HistoryKBSearchNode / false=BusinessKBSearchNode
@@ -348,8 +346,7 @@ func newKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 		cfg = diagstate.LoadWorkflowConfig("")
 	}
 	n := &KBSearchNode{cfg: cfg, deps: deps, guidance: guidanceRt,
-		rewrite: rewrite, history: history, component: component,
-		probe: NewTripleProbe(deps)}
+		rewrite: rewrite, history: history, component: component}
 	n.InvokeFn = func(ctx context.Context, inputs map[string]any, sess *session.NodeSessionFacade,
 		_ iface.ModelContext) (map[string]any, error) {
 		return n.Execute(ctx, inputs, sess)
@@ -424,25 +421,17 @@ func (n *KBSearchNode) saveState(sess *session.NodeSessionFacade, st *diagstate.
 	saveLoopState(sess, loop)
 }
 
-// aggregateCandidates 候选聚合：三元组 chunk（metadata.triple）predicate 含
-// "根因/root" → Object 为根因类别，同 Object 聚合并累计 hit_count；普通 chunk
-// 不产候选（仅计 hit 文档）。检索侧确定性聚合，无聚类算法（31.4 §2.1 决议）。
+// aggregateCandidates 候选聚合：结果行 metadata 根因键（root_cause/root_cause_brief
+// ——settle 归档案例行配对写入）→ 根因类别，同根因聚合并累计 hit_count；无根因键
+// 的行（业务库普通文档/无元数据行）不产候选。检索侧确定性聚合，无聚类算法
+// （31.4 §2.1 决议）。2026-12-07 改源：原 metadata.triple JSON 路径依赖 triples
+// collection 行键——正文块行上不存在（beam 扩展只把边行当锚换回正文块），恒空
+// 死路径，随 TripleProbe 退役一并切到结果行 brief。
 func aggregateCandidates(res []common.RetrievalResult) []diagstate.RootCauseCandidate {
 	order := []string{}
 	byRC := map[string]*diagstate.RootCauseCandidate{}
 	for _, r := range res {
-		tripleJSON, _ := r.Metadata["triple"].(string)
-		if tripleJSON == "" {
-			continue
-		}
-		var tr common.Triple
-		if err := json.Unmarshal([]byte(tripleJSON), &tr); err != nil {
-			continue
-		}
-		if !isRootCausePredicate(tr.Predicate) {
-			continue
-		}
-		rc := tr.Object
+		rc := metaRootCause(r.Metadata)
 		if rc == "" {
 			continue
 		}
@@ -461,13 +450,6 @@ func aggregateCandidates(res []common.RetrievalResult) []diagstate.RootCauseCand
 		out = append(out, *byRC[k])
 	}
 	return out
-}
-
-// isRootCausePredicate 根因谓词判定（确定性规则，对齐主 spec §5.3 谓词合法边表：
-// "归类"=表象→根因类别（SettleNode 沉淀构造的标准谓词）；兼容"根因/root_cause"
-// 自由文本变体——业务库 LLM OpenIE 抽取不产固定谓词，历史库以"归类"为准）
-func isRootCausePredicate(predicate string) bool {
-	return predicate == "归类" || containsAny(predicate, "根因", "root_cause")
 }
 
 // collectHitDocIDs 命中文档 id 汇集（去重保序；SettleNode 消费）
@@ -576,20 +558,31 @@ func diagStr(v any) string { s, _ := v.(string); return s }
 
 // ──────────────────────────── 判定树执行段（31.5b，追加） ────────────────────────────
 
-// judgeTree 构造判定树输入并判定（TripleProbe 接线——决议 2；候选聚合回落）。
+// judgeTree 构造判定树输入并判定（2026-12-07 定稿：根因集/表象集全部来自
+// 结果行 metadata——root_cause(_brief)/title/symptom_brief；TripleProbe 直查
+// triples collection 与 triple JSON 聚合随改源退役，brief 只做判定与匹配键，
+// 结论正文由润色运行时按 chunk 正文 LLM 生成）。
 func (n *KBSearchNode) judgeTree(ctx context.Context, st *diagstate.DiagnosisState,
 	loop *kbsearchLoopState, res []common.RetrievalResult,
 	cands []diagstate.RootCauseCandidate) TreeOut {
 	titles := candidateTitles(res)
-	probe := n.probe.Probe(ctx, st, titles)
 	return JudgeTree(TreeInput{
-		Roots:        mergeRoots(probe, cands),
+		Roots:        candidateRoots(cands),
 		RootSteps:    collectRootSteps(res),
 		Symptoms:     SortSymptoms(titles),
 		SentRoots:    loop.SentRootCauses,
 		SentSymptoms: loop.SentSymptoms,
 		HasResults:   len(res) > 0,
 	})
+}
+
+// candidateRoots 候选根因有序集（聚合序=检索相似度序，去重）
+func candidateRoots(cands []diagstate.RootCauseCandidate) []string {
+	out := make([]string, 0, len(cands))
+	for _, c := range cands {
+		out = append(out, c.RootCause)
+	}
+	return out
 }
 
 // executeTree 判定树执行段（31.5b 决议 1/3/4/7；返回 handled=true 表示已产出
@@ -719,24 +712,14 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 ) (bool, map[string]any, error) {
 	// 按 rc 过滤案例（2026-12-16 定稿语义：Top1 直答的 proposal/topDoc 必须取
 	// 该根因的案例——全量 res 的 top1 可能是已提过的其他根因案例，dedup 会
-	// 误判"无新结论"提前升级；SentRootCauses 过滤推进的正是根因维度）
+	// 误判"无新结论"提前升级；SentRootCauses 过滤推进的正是根因维度）。
+	// 2026-12-07 同源匹配：rc 与行键同源于结果行 root_cause(_brief)——原
+	// object/triple.object 等值路径依赖 triples collection 行键，正文块上
+	// 不存在（settle 正文行只有 root_cause_brief 简写），随 TripleProbe 退役删除。
 	var resForRoot []common.RetrievalResult
 	if rc != "" {
 		for _, r := range res {
-			ocr := metaRootCause(r.Metadata)
-			obj := fmt.Sprint(r.Metadata["object"])
-			matched := ocr == rc || obj == rc
-			if !matched {
-				// triple JSON 兜底（tripleChunk 场景 object 在嵌套 JSON 串内；
-				// fmt.Sprint 类型无关——checkpoint 往返后键值可能退化非 string）
-				if tjv, tok := r.Metadata["triple"]; tok {
-					var tr map[string]any
-					if json.Unmarshal([]byte(fmt.Sprint(tjv)), &tr) == nil {
-						matched = fmt.Sprint(tr["object"]) == rc
-					}
-				}
-			}
-			if matched {
+			if metaRootCause(r.Metadata) == rc {
 				resForRoot = append(resForRoot, r)
 			}
 		}
@@ -892,34 +875,13 @@ func candidateTitles(res []common.RetrievalResult) []string {
 	return out
 }
 
-// mergeRoots 根因集合合并（probe 验证根因优先 → 未验证候选 → 聚合回落，去重保序）
-func mergeRoots(probe TripleProbeResult, cands []diagstate.RootCauseCandidate) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(probe.RootCauses)+len(cands))
-	add := func(rc string) {
-		if rc != "" && !seen[rc] {
-			seen[rc] = true
-			out = append(out, rc)
-		}
-	}
-	for _, rc := range probe.RootCauses {
-		add(rc)
-	}
-	for _, rc := range probe.CandidateRootCauses {
-		add(rc)
-	}
-	for _, c := range cands {
-		add(c.RootCause)
-	}
-	return out
-}
-
 // collectRootSteps 根因 → 排查检查点聚合（候选案例 metadata.discriminative；
-// sqlite store 内存 []string / JSON 往返 []any 双形态——类型无关取值）
+// sqlite store 内存 []string / JSON 往返 []any 双形态——类型无关取值。
+// 根因键双形态 root_cause/root_cause_brief——与判定树根因集同源）
 func collectRootSteps(res []common.RetrievalResult) map[string][]string {
 	out := map[string][]string{}
 	for _, r := range res {
-		rc, _ := r.Metadata["root_cause"].(string)
+		rc := metaRootCause(r.Metadata)
 		if rc == "" {
 			continue
 		}
