@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
 
@@ -52,11 +53,32 @@ func NormalizeEntity(ctx context.Context, name string, neighbor EntityNeighbor) 
 	}
 	hits, err := neighbor(ctx, name, 1)
 	if err != nil || len(hits) == 0 {
+		// 归一命中率观测（阈值调优数据面）：query_name + miss 原因
+		logger.Warn(logComponentSettle).
+			Str("event_type", "ENTITY_NORMALIZE_MISS").
+			Str("query_name", name).
+			Bool("neighbor_error", err != nil).
+			Msg("entity normalize miss: no neighbor")
 		return name // 降级：归一失败不影响归档主链
 	}
 	if hits[0].Score >= entityMergeThreshold && hits[0].Name != "" {
+		logger.Info(logComponentSettle).
+			Str("event_type", "ENTITY_NORMALIZE_MERGE").
+			Str("query_name", name).
+			Str("hit_name", hits[0].Name).
+			Float64("score", hits[0].Score).
+			Float64("threshold", entityMergeThreshold).
+			Msg("entity normalize merged to existing entity")
 		return hits[0].Name
 	}
+	// 近邻有值但低于阈值：漏并观测（平行实体堆积主通道——线上数据调阈值）
+	logger.Info(logComponentSettle).
+		Str("event_type", "ENTITY_NORMALIZE_BELOW_THRESHOLD").
+		Str("query_name", name).
+		Str("hit_name", hits[0].Name).
+		Float64("score", hits[0].Score).
+		Float64("threshold", entityMergeThreshold).
+		Msg("entity normalize below threshold, new entity")
 	return name
 }
 
