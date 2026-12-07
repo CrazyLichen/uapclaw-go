@@ -126,7 +126,7 @@ func (s *SettleArchiveSuite) TestArchive_问题提取与图片全链() {
 		"steps":["查证书有效期"],"questions":["推送收不到如何排查","证书过期怎么解决"],
 		"triples":[{"subject":"推送收不到","predicate":"归类","object":"证书过期"}]}`
 	st := &diagstate.DiagnosisState{
-		Features: diagstate.DiagnosisFeatures{Symptom: "推送收不到", Component: "推送服务"},
+		Features: diagstate.DiagnosisFeatures{Symptom: "推送收不到"},
 		Input: diagstate.ProblemInput{
 			Title: "推送收不到", Description: "高峰期必现", ProblemID: "T-123",
 			Attachments: []diagstate.ProblemAttachment{{
@@ -228,19 +228,19 @@ func (s *SettleArchiveSuite) TestPolish_缓存重放幂等() {
 		Text:     "表象：推送收不到；根因：证书过期；方案：更换证书并轮换",
 		Metadata: map[string]any{"title": "证书工单"},
 	}}
-	merged1, ok1 := s.polishRT.Merge(context.Background(), res)
+	merged1, ok1 := s.polishRT.Merge(context.Background(), res, "推送收不到")
 	require.True(s.T(), ok1)
 	assert.Contains(s.T(), merged1, "[证书工单]")
 	callsAfterFirst := len(s.polishLog)
 
-	merged2, ok2 := s.polishRT.Merge(context.Background(), res)
+	merged2, ok2 := s.polishRT.Merge(context.Background(), res, "推送收不到")
 	require.True(s.T(), ok2)
 	assert.Equal(s.T(), merged1, merged2, "同案例同文本缓存命中——结果一致")
 	assert.Equal(s.T(), callsAfterFirst, len(s.polishLog), "缓存命中零新增 LLM 调用")
 
 	// 文本变更 → hash 失效 → 重新润色
 	res[0].Text += "（补充：轮换后重启服务）"
-	_, ok3 := s.polishRT.Merge(context.Background(), res)
+	_, ok3 := s.polishRT.Merge(context.Background(), res, "推送收不到")
 	require.True(s.T(), ok3)
 	assert.Greater(s.T(), len(s.polishLog), callsAfterFirst, "hash 变化触发重新润色")
 }

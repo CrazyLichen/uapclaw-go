@@ -129,7 +129,7 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	// 全部发完无新结果 → 升级 business + 改写闩锁。原多轮判别卡轮数编排已随
 	// ActGuide 退役通道删除（29353ffb8 规则 8），本段按定稿语义重写）
 	st := &diagstate.DiagnosisState{
-		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"}}
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息"}}
 	sess := newKBSearchITSession(s.T(), "it-kbsearch-h")
 
 	// 首轮：双根因多向 → Top1（证书过期）直答 confirm（正常返回不挂起——
@@ -149,7 +149,7 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	// back 重入（confirm 未解决退回：Extras 并入共享态、Phase 已清回）→
 	// 真实重检索（rerank 真触发）→ SentRootCauses 过滤 → 下一 Top1（下游限流）
 	st2 := &diagstate.DiagnosisState{
-		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务",
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息",
 			Extras: []string{"换了证书还是不行"}},
 		Phase: diagstate.PhaseRetrieved}
 	loopKeep := readKBSearchITLoop(s.T(), sess)
@@ -163,7 +163,7 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 
 	// 第三轮：两个根因均已出过结论 → 无新结果 → 升级 business（裁决②B）+ 闩锁
 	st3 := &diagstate.DiagnosisState{
-		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务",
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息",
 			Extras: []string{"扩容后仍然丢消息"}},
 		Phase: diagstate.PhaseRetrieved}
 	out3, err3 := node.Execute(context.Background(), map[string]any{"diagnosis_state": st3}, sess)
