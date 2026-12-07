@@ -106,6 +106,10 @@ type SearchHit struct {
 	// GraphExpanded 图扩展标志（graph_retriever_impl.go GraphExpansion 扩展
 	// 打标；回落 SimpleKB 路径为 false——前端"图扩展"徽标消费）
 	GraphExpanded bool `json:"graph_expanded,omitempty"`
+	// GraphSourceTriples 命中三元组溯源（graph_retriever_impl.go
+	// stampSourceTriples 打标：经三元组扩回的 chunk 挂其锚定三元组摘要
+	// {kind,subject,predicate,object}——前端"命中三元组"展示消费）
+	GraphSourceTriples []map[string]any `json:"graph_source_triples,omitempty"`
 	// VectorScore 向量腿原始分（余弦相似度；legs 含 vector 时有效）
 	VectorScore float64 `json:"vector_score,omitempty"`
 	// SparseScore 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
@@ -328,8 +332,21 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		hit.VectorScore, _ = sd.metadata["kb_vector_score"].(float64)
 		hit.SparseScore, _ = sd.metadata["kb_sparse_score"].(float64)
 		// 图扩展标志（graph_retriever_impl.go GraphExpansion 扩展真实发生路径
-	// metadata graph_expanded 打标）
+		// metadata graph_expanded 打标）
 		hit.GraphExpanded, _ = sd.metadata["graph_expanded"].(bool)
+		// 命中三元组溯源（stampSourceTriples：经三元组扩回的 chunk 挂
+		// graph_source_triples——元素形态 {kind,subject,predicate,object}；
+		// 兼容 []any（跨 JSON 往返）与 []map[string]any 两种形态）
+		switch tv := sd.metadata["graph_source_triples"].(type) {
+		case []map[string]any:
+			hit.GraphSourceTriples = tv
+		case []any:
+			for _, item := range tv {
+				if m, ok := item.(map[string]any); ok {
+					hit.GraphSourceTriples = append(hit.GraphSourceTriples, m)
+				}
+			}
+		}
 		if kind == "generated_question" {
 			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）
 		}

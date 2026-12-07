@@ -450,6 +450,8 @@ export interface KBSearchHit {
   legs?: string;
   // 图扩展标志（graph_retriever_impl.go GraphExpansion 扩展真实发生路径打标；回落路径缺省）
   graph_expanded?: boolean;
+  // 命中三元组溯源（stampSourceTriples：经三元组扩回的 chunk 挂其锚定三元组摘要）
+  graph_source_triples?: { kind?: string; subject?: string; predicate?: string; object?: string }[];
   // 向量腿原始分（余弦相似度；legs 含 vector 时有效）
   vector_score?: number;
   // 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）

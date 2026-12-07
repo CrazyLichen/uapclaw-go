@@ -964,6 +964,13 @@ func TestGraphRetriever_GraphExpansion全链RRF融合(t *testing.T) {
 	for _, r := range results {
 		assert.True(t, r.Metadata["graph_expanded"].(bool))
 	}
+	// 三元组溯源：扩回 chunk 挂其锚定三元组摘要（kind/subject/predicate/object）
+	srcTriples, ok := results[0].Metadata["graph_source_triples"].([]map[string]any)
+	require.True(t, ok, "扩回 chunk 应挂 graph_source_triples")
+	require.Len(t, srcTriples, 1) // RRF 融合胜出行锚定单条 triple（cid-b 行）
+	// 原始命中半区不经 stamp（非扩回路径），无溯源
+	_, hasTriples := results[1].Metadata["graph_source_triples"]
+	assert.False(t, hasTriples)
 }
 
 // TestGraphRetriever_GraphExpansion取topk RRF 融合后 topk 截断

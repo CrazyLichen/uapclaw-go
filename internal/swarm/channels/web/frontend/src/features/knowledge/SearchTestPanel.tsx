@@ -307,13 +307,26 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                           {t(`knowledge.hitSource.${legsBadge}`, { defaultValue: legsBadge })}
                         </span>
                       )}
-                      {/* 图扩展标志（graph_kb.go 图路径出口；回落 SimpleKB 不显示） */}
+                      {/* 图扩展标志（GraphExpansion 扩展真实发生路径；回落 SimpleKB 不显示） */}
                       {hit.graph_expanded && (
                         <span
                           className="search-hit__graph rounded bg-purple-100 px-1.5 py-0.5 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
                           data-testid={`search-hit-graph-${i}`}
                         >
                           {t('knowledge.hitGraphExpanded', { defaultValue: '图扩展' })}
+                        </span>
+                      )}
+                      {/* 命中三元组溯源（stampSourceTriples：经三元组扩回的 chunk 挂其锚定三元组） */}
+                      {hit.graph_source_triples && hit.graph_source_triples.length > 0 && (
+                        <span
+                          className="search-hit__triples text-text-secondary"
+                          data-testid={`search-hit-triples-${i}`}
+                          title={hit.graph_source_triples.map((tr) => `${tr.subject ?? ''} ${tr.predicate ?? ''} ${tr.object ?? ''}`).join('；')}
+                        >
+                          {t('knowledge.hitSourceTriples', {
+                            defaultValue: '三元组: {{summary}}',
+                            summary: hit.graph_source_triples.map((tr) => `${tr.subject ?? ''} ${tr.predicate ?? ''} ${tr.object ?? ''}`).join('；'),
+                          })}
                         </span>
                       )}
                       {hit.file_name && (

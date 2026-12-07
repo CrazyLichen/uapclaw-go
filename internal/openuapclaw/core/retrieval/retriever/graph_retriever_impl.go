@@ -393,6 +393,9 @@ func (g *GraphRetriever) GraphExpansion(ctx context.Context, query string, chunk
 
 	var fused []common.RetrievalResult
 	if len(newChunks) > 0 {
+		// 三元组溯源：扩回 chunk 按其来源三元组挂 metadata graph_source_triples
+		// （检索测试面板展示命中的三元组关系；一个 chunk 可被多条三元组锚定）
+		stampSourceTriples(newChunks, expandedTriples)
 		fused = utils.RRFFusion([][]common.RetrievalResult{newChunks, chunks}, 60)
 		// graph_expansion 标志（检索测试面板"图扩展"徽标）：仅 beam 扩展
 		// 真实发生（newChunks 非空并参与融合）时打标；beam search 降级/无
@@ -577,7 +580,54 @@ func (g *GraphRetriever) fetchSeedTriples(ctx context.Context, query string, mod
 }
 
 // markTruncation 截断原因标记（31.5v 对齐 WeKnora truncation_reasons——
-// metadata 数组去重追加）
+// stampSourceTriples 扩回 chunk 挂三元组溯源（检索测试面板"命中三元组"
+// 展示消费）：expandedTriples 按 metadata chunk_id 分组，命中 chunk 的
+// metadata graph_source_triples 追加其锚定三元组的摘要
+// {kind,subject,predicate,object}。chunk 自带行（融合的原 chunks 半区）
+// 不打——只有经三元组扩回的命中才有溯源。
+func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []common.RetrievalResult) {
+	if len(chunks) == 0 || len(expandedTriples) == 0 {
+		return
+	}
+	byChunk := make(map[string][]map[string]any)
+	for _, t := range expandedTriples {
+		if t.ChunkID == "" {
+			continue
+		}
+		kind, _ := t.Metadata["kind"].(string)
+		subject, _ := t.Metadata["title"].(string)
+		predicate, _ := t.Metadata["type"].(string)
+		object, _ := t.Metadata["description"].(string)
+		if kind == "relationship" {
+			subject, _ = t.Metadata["source"].(string)
+			predicate, _ = t.Metadata["description"].(string)
+			if strength, ok := t.Metadata["strength"].(float64); ok {
+				predicate = fmt.Sprintf("strength %d", int(strength))
+			}
+			object, _ = t.Metadata["target"].(string)
+		}
+		byChunk[t.ChunkID] = append(byChunk[t.ChunkID], map[string]any{
+			"kind": kind, "subject": subject, "predicate": predicate, "object": object,
+		})
+	}
+	for i := range chunks {
+		cid := chunks[i].ChunkID
+		if cid == "" {
+			cid, _ = chunks[i].Metadata["chunk_id"].(string)
+		}
+		tri, ok := byChunk[cid]
+		if !ok {
+			continue
+		}
+		if chunks[i].Metadata == nil {
+			chunks[i].Metadata = map[string]any{}
+		}
+		chunks[i].Metadata["graph_source_triples"] = tri
+	}
+}
+
+// markTruncation 截断原因标记（31.5v 对齐 WeKnora truncation_reasons——
+// metadata 数组去重追加）。
 func markTruncation(meta map[string]any, reason string) {
 	if meta == nil {
 		return
