@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
@@ -45,15 +46,24 @@ func isWorkflowModeChatSend(request *schema.AgentRequest) bool {
 }
 
 // HandleWorkflowChatSend 诊断工作流 chat.send 分流入口（envelope 层，31.10）：
-// 跳过普通对话链路（BuildInputs / 云端记忆钩子 / adapter 构造 / 普通
-// AppendHistoryRecord——workflow 不是对话链路，事件由 runner 主动追加历史）；
-// coordinator 不经（workflow 图执行不进 coordinator 账本）。
+// 跳过普通对话链路（BuildInputs / 云端记忆钩子 / adapter 构造——workflow 不是
+// 对话链路，assistant 事件由 runner 白名单追加历史）；coordinator 不经
+// （workflow 图执行不进 coordinator 账本）。
+// 用户消息仍按普通对话机制落盘（AppendHistoryRecord role=user，2026-12 会话
+// 勘误）：此前整体摘除导致 AutoTitle 不触发（侧边栏"未命名对话"）且点击会话
+// 看不到自己提的问题。
 func (s *AgentServer) HandleWorkflowChatSend(ctx context.Context, request *schema.AgentRequest) {
 	logger.Info(logComponentWorkflowDispatch).
 		Str("request_id", request.RequestID).
 		Str("session_id", derefSessionID(request.SessionID)).
 		Str("channel_id", request.ChannelID).
 		Msg("diagnosis workflow dispatch hit: chat.send on workflow-mode session")
+	// 用户消息按普通对话机制落盘（对齐 runtime/interface.go:338 常规对话落史：
+	// 取 params.query，role=user，mode=诊断模式）——落盘联动触发 AutoTitle，
+	// 且 history.get 回放时用户可见自己提的问题
+	session.AppendHistoryRecord(*request.SessionID, request.RequestID, request.ChannelID,
+		"user", workflowUserQuery(request), float64(time.Now().UnixMilli())/1000,
+		"", nil, request.Metadata, "agent.workflow.diagnosis")
 	runner := s.lazyDiagnosisRunner()
 	if runner == nil {
 		s.writeErrorResponse(request.RequestID, request.ChannelID,
@@ -156,6 +166,19 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// workflowUserQuery 从 chat.send params 提取用户消息文本（对齐
+// runtime/interface.go extractQuery：读 params.query；缺省空串）。
+func workflowUserQuery(request *schema.AgentRequest) string {
+	var params map[string]any
+	if len(request.Params) > 0 {
+		if err := json.Unmarshal(request.Params, &params); err != nil {
+			return ""
+		}
+	}
+	q, _ := params["query"].(string)
+	return q
 }
 
 // derefSessionID *string 会话 ID 安全解引用（nil → 空串）。

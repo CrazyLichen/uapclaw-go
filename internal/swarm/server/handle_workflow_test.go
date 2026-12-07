@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,7 +75,8 @@ func TestIsWorkflowModeChatSend(t *testing.T) {
 }
 
 // TestHandleWorkflowChatSend_分流不进普通对话链 workflow mode chat.send 经 runner
-// 执行：系统库就绪（装配期 upsert）+ 交互卡下行 + 无普通对话历史残留。
+// 执行：系统库就绪（装配期 upsert）+ 交互卡下行；用户消息按普通机制落盘
+// （role=user + AutoTitle 联动），runner 白名单外的 assistant 帧不落。
 func TestHandleWorkflowChatSend_分流不进普通对话链(t *testing.T) {
 	setupWorkflowDispatchConfig(t)
 	ResetKBDomainForTest()
@@ -102,6 +104,25 @@ func TestHandleWorkflowChatSend_分流不进普通对话链(t *testing.T) {
 	require.NotNil(t, d)
 	_, err := d.KB.Get(kbadmin.SystemHistoryKBID)
 	require.NoError(t, err, "诊断装配应已驱动系统库创建")
+
+	// 用户消息按普通机制落盘：等异步 history worker 刷盘后读 history.json
+	time.Sleep(300 * time.Millisecond)
+	hist, err := session.ReadHistoryRecords(sid)
+	require.NoError(t, err)
+	var userRec map[string]any
+	for _, item := range hist {
+		if item["role"] == "user" && item["content"] == "发送后无响应" {
+			userRec = item
+		}
+	}
+	require.NotNil(t, userRec, "用户消息应落 history.json（role=user, content=query）")
+	assert.Equal(t, "agent.workflow.diagnosis", userRec["mode"], "user 记录携带诊断模式")
+
+	// AutoTitle 联动：会话标题应从首条用户消息自动生成
+	meta := session.ReadSessionMetadata(session.GetSessionsDir(), sid)
+	require.NotNil(t, meta)
+	assert.Equal(t, session.AutoTitle("发送后无响应"), meta["title"],
+		"AutoTitle 应随 user 记录落盘联动触发（不再未命名）")
 
 	// 空载荷 send → 提示帧不 panic
 	req2 := &schema.AgentRequest{RequestID: "req-wf-2", ChannelID: "web", SessionID: &sid,
