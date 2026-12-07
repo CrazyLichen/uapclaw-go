@@ -475,8 +475,8 @@ func collectHitDocIDs(res []common.RetrievalResult) []string {
 	return out
 }
 
-// buildProposal 方案文本 + 引用分节：命中逐条润色（query 拼接——界面 QA 渲染
-// 同形态，润色失败降级原文）+ 参考来源（代码层渲染，文档名形态）
+// buildProposal 方案文本 + 引用分节：命中逐条润色（query 经 {question} 槽注入
+// ——覆盖版 QA 提示词消费；失败降级原文）+ 参考来源（代码层渲染，文档名形态）
 func (n *KBSearchNode) buildProposal(ctx context.Context, res []common.RetrievalResult,
 	query string) (string, string) {
 	top := ""

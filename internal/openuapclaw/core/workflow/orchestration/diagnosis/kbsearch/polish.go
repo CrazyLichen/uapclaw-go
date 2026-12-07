@@ -1,11 +1,12 @@
 package kbsearch
 
-// polish.go 命中文档问答润色（31.5y）：多条命中逐条按"用户问题+案例文本"润色
-// 为界面 QA 同风格作答（提示词外置 prompts/polish_zh.md，workspace 覆盖目录
-// 同名替换）；合并编号与引用由代码层生成映射（不存在集合外引用）。单案例润色
-// 结果按 `doc_id + sha256(question+案例文本)` 缓存（重放幂等——同问题同案例不
-// 重复 LLM）。LLM 不可用/降级失败 → 回落原文整段文本（既有确定性路径零行为
-// 变更）。Solution 字段承载，不新增结论字段。
+// polish.go 历史案例结论润色（31.5y）：多条案例合并润色为带 [n] 位置编号的
+// 排查建议（编号头部优先 doc_name/title 文档名形态）；提示词外置
+// prompts/polish_zh.md（workspace 覆盖目录同名替换），query 经 {question} 槽
+// 注入——内置默认为排查建议模板（不含槽位，行为与 31.5y 原版一致），QA 验证
+// 版提示词经覆盖目录替换启用（query 自动随槽拼接）。单案例润色结果按
+// `doc_id + sha256(question+案例文本)` 缓存（重放幂等）。LLM 不可用/降级失败
+// → 回落原文整段文本。Solution 字段承载，不新增结论字段。
 // 对应 Python 代码：无（诊断沉淀输出侧新增能力，上游无对应物）。
 
 import (
@@ -28,7 +29,8 @@ const logComponentPolish = logger.ComponentAgentCore
 // ──────────────────────────── 常量 ────────────────────────────
 
 // polishTemplate 外置润色提示词模板名（prompts 包 workspace 覆盖优先加载，
-// embed 兜底；{question} 问题槽调用期拼接，界面 QA 渲染同形态）。
+// embed 兜底；{question} 问题槽调用期拼接——覆盖版 QA 提示词用，内置排查
+// 建议模板无槽位时 query 不拼接、行为同 31.5y 原版）。
 const polishTemplate = "polish_zh.md"
 
 // questionSlot 模板问题槽占位符
@@ -183,7 +185,8 @@ func (p *PolishRuntime) polishOne(ctx context.Context, docID, text, query string
 
 // renderPolishPrompt 润色提示词渲染（每次调用 Load——workspace 覆盖文件修改
 // 无需重启即生效，验证友好；读失败回落 embed 由 loader 承担）。
-// {question} 问题槽 + 尾部拼接案例文本（模板以"知识库文档："锚结尾）。
+// {question} 问题槽替换（内置排查建议模板无此槽则原样返回）+ 尾部拼接案例
+// 文本（原版以"历史案例："、QA 版以"知识库文档："锚结尾）。
 func renderPolishPrompt(query string) string {
 	tpl, err := diagprompts.Load(polishTemplate)
 	if err != nil || strings.TrimSpace(tpl) == "" {
@@ -196,18 +199,17 @@ func renderPolishPrompt(query string) string {
 	return strings.ReplaceAll(tpl, questionSlot, query)
 }
 
-// builtinPolishPrompt embed 加载失败的兜底提示词（与 polish_zh.md 逐字一致）
-const builtinPolishPrompt = `你是工单智能问答助手。请根据下面的知识库文档内容，准确回答用户的问题。
+// builtinPolishPrompt embed 加载失败的兜底提示词（与 polish_zh.md 逐字一致；
+// QA 验证版提示词不进内置默认——经 workspace 覆盖目录 polish_zh.md 替换验证）
+const builtinPolishPrompt = `你是工单排查助手。基于下面的历史案例，输出一条简明排查建议，供现场人员直接执行。
 
 要求：
-1. 只依据文档内容作答：文档中没有的信息不得编造；文档未覆盖的点明确说明"文档未提及"。
-2. 回答结构固定三段，用分号连接不换行：结论 → 依据（用"文档指出/文档写明"引出原文关键句）→ 补充说明（文档没有就省略）。
-3. 语言简明，总长不超过 200 字；不输出编号、引用标记、前后缀说明或客套语。
-4. 若文档内容与问题无关，直接输出"知识库中未找到与该问题相关的信息"。
+1. 忠于案例原文：只使用案例中出现的事实，不得补充案例外的原因或步骤；案例未覆盖的点直接省略。
+2. 结构固定三段，用分号连接不换行：根因 → 关键动作 → 验证方式。案例缺验证方式时省略该段；根因不明确时写"疑似<最可能根因>"，不要断言。
+3. 动作必须具体可执行：指明检查对象与操作方式，不写"检查配置"这类空泛指令。
+4. 总长不超过 100 字；不输出编号、引用标记、前后缀说明或客套语。
 
-用户问题：{question}
-
-知识库文档：
+历史案例：
 `
 
 // polishHash 内容指纹（sha256 前 16 字节 hex——与 embedFingerprint 同款形态）

@@ -9,7 +9,7 @@
 //	├── doc.go                 # 包文档
 //	├── embed.go               # embed.FS 模板嵌入
 //	├── loader.go              # Load/MustLoad：workspace 覆盖优先 + embed 兜底
-//	├── polish_zh.md                 # kbsearch 结论润色（{question} 问题槽，界面 QA 同形态）
+//	├── polish_zh.md                 # kbsearch 结论润色（排查建议默认；QA 验证版经覆盖目录替换，{question} 槽注入 query）
 //	├── classify_zh.md               # confirm 应答三态分类
 //	├── match_symptom_zh.md          # guidance 表象认同判别（{symptoms}/{response} 槽）
 //	├── vision_extract_zh.md         # 截图现象抽取（intent）
