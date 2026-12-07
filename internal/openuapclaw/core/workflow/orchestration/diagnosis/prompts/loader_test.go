@@ -13,7 +13,7 @@ func TestLoad_嵌入兜底(t *testing.T) {
 		name    string
 		mustHas []string
 	}{
-		{"polish_zh.md", []string{"工单排查助手", "历史案例"}},
+		{"polish_zh.md", []string{"{question}", "工单排查助手", "历史案例"}},
 		{"classify_zh.md", []string{"confirmed", "用户回应"}},
 		{"match_symptom_zh.md", []string{"{symptoms}", "{response}", "matched"}},
 		{"diagnosis_completion_zh.md", []string{"standalone_query", "改写"}},
