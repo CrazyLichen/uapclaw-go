@@ -835,6 +835,33 @@ func TestGraphRetriever_fetchChunkChroma空结果(t *testing.T) {
 	assert.Empty(t, newChunks)
 }
 
+// TestGraphRetriever_fetchTriplesChroma链
+// TestGraphRetriever_共享store直查回切collection fetchTriples/fetchChunks
+// 直查路径（绕过 scoped 包装的 Retrieve 绑定）必须显式恢复本腿 collection——
+// 否则 fetchChunks 以 triple collection 按 chunk_id 过滤，三元组行被当正文
+// chunk 召回（2026-12-07 实测："strength7 运维人员…" 三元组文本出现在命中）。
+func TestGraphRetriever_共享store直查回切collection(t *testing.T) {
+	store := &fakeGraphStore{}
+	gr := NewGraphRetriever(WithGraphVectorStore(store), WithGraphEmbedModel(&fakeBeamEmbedModel{}),
+		WithGraphChunkCollection("kb_1_chunks"), WithGraphTripleCollection("kb_1_triples"))
+
+	chunks := []common.RetrievalResult{
+		{ChunkID: "c0", Metadata: map[string]any{"chunk_id": "c0"}},
+	}
+	// 模拟 chunk 腿 Retrieve 已把共享 store 切到 chunk collection
+	store.SetCollectionName("kb_1_chunks")
+	_, _ = gr.fetchTriples(context.Background(), chunks, RetrievalModeSparse)
+	assert.Equal(t, "kb_1_triples", store.lastName, "fetchTriples 直查前必须切回 triple collection")
+
+	// 模拟 seed/beam triple 腿 Retrieve 已把共享 store 切到 triple collection
+	store.SetCollectionName("kb_1_triples")
+	triples := []common.RetrievalResult{
+		makeTripleWithChunkID("A relates B", `["A","relates","B"]`, "c0", 0.9),
+	}
+	_, _ = gr.fetchChunks(context.Background(), triples, RetrievalModeSparse)
+	assert.Equal(t, "kb_1_chunks", store.lastName, "fetchChunks 直查前必须切回 chunk collection")
+}
+
 // TestGraphRetriever_fetchTriplesChroma链 InString 过滤 → Get → 三元组
 // 归一化（fetchTriples Chroma 分支 dispatch，原 spec §8-14 盲区主体）
 func TestGraphRetriever_fetchTriplesChroma链(t *testing.T) {

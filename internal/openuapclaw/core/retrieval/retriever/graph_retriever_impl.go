@@ -622,6 +622,15 @@ func (g *GraphRetriever) fetchTriples(ctx context.Context, chunks []common.Retri
 			Msg("[graph] Cannot fetch triples: missing client or collection_name")
 		return nil, nil
 	}
+	// 共享 store 场景（动态腿经 collectionScopedRetriever 包装）显式切回
+	// triple collection——collection 名是共享可变态，前序 chunk 腿的
+	// Retrieve 已把它切走；下方 queryByFilter 直查不走 scoped 包装的
+	// Retrieve 绑定，必须显式恢复（2026-12-07 实测：不恢复则 triple 直查
+	// 落到 chunk collection，fetchChunks 再以 triple 名查询 → 三元组行被
+	// 当作正文 chunk 召回）
+	if sc, ok := tripleRetriever.(*collectionScopedRetriever); ok {
+		sc.store.SetCollectionName(sc.name)
+	}
 	// ChromaBleveStore（chroma+Bleve 组合存储）解包到 chroma 向量半边——
 	// 组合类型不参与下方具体类型断言分发（default 分支会把 chroma 域整库
 	// 降级为"Unsupported client type"，图谱扩展在 chroma 业务库下成死路）
@@ -709,6 +718,13 @@ func (g *GraphRetriever) fetchChunks(ctx context.Context, triples []common.Retri
 		logger.Warn(logComponent).
 			Msg("[graph] Cannot fetch chunks: missing client or collection_name")
 		return nil, nil
+	}
+	// 共享 store 场景显式切回 chunk collection（fetchTriples 同款——seed
+	// triple 检索/beam 扩展已把共享 store 切到 triple collection，不恢复则
+	// fetchChunk 按 chunk_id 过滤查的是 triple 表 → 三元组行文本被当正文
+	// chunk 召回，2026-12-07 实测）
+	if sc, ok := chunkRetriever.(*collectionScopedRetriever); ok {
+		sc.store.SetCollectionName(sc.name)
 	}
 	// ChromaBleveStore 解包到 chroma 向量半边（fetchTriples 同款——组合类型
 	// 落入 fetchChunk default 分支会把逐 chunk 回捞整批打空）
