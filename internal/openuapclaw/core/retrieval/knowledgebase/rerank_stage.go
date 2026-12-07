@@ -15,7 +15,8 @@ import (
 // 挂点 = SimpleKB.Retrieve 出口与 GraphKB.Retrieve 图路径出口（retrieveViaSimpleKB 回落
 // 路径经内嵌 SimpleKB 出口自然覆盖，单一 hook 点不重复触发）。
 // 降级纪律：端点未配齐 → 原样返回；构造/调用失败 → 融合序原样返回 + Warn（不阻塞检索，
-// 对齐 QueryRewriter 降级纪律）。出口分数保真：rerank 分只决定排序，不改写 Score。
+// 对齐 QueryRewriter 降级纪律）。出口分数：rerank 分回写 Score（WeKnora
+// scored.Score = r.Score 对齐），原融合分落 metadata base_score。
 func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query string,
 	results []common.RetrievalResult) []common.RetrievalResult {
 	if !ep.Enabled() || len(results) == 0 {
@@ -46,13 +47,19 @@ func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query stri
 	// 31.5o：分数按 **passage 文本** 键一致使用（打分/排序/阈值三处同键；
 	// passage ≠ 原文时用 r.Text 查分会全零——集成实证）
 	for i := range results {
-		// rerank 分数落 metadata（rerank_score）：下游阈值粗筛消费（31.5 编排层
-		// 粗筛语义——GraphRetriever score_threshold 仅 vector 模式支持，hybrid
-		// 模式须由编排层过滤，实测 155201）
 		if results[i].Metadata == nil {
 			results[i].Metadata = map[string]any{}
 		}
+		// 融合分落 metadata base_score（WeKnora base_score 同名语义）
+		results[i].Metadata["base_score"] = results[i].Score
+		// rerank 分数落 metadata（rerank_score）：下游阈值粗筛消费（31.5 编排层
+		// 粗筛语义——GraphRetriever score_threshold 仅 vector 模式支持，hybrid
+		// 模式须由编排层过滤，实测 155201）
 		results[i].Metadata["rerank_score"] = scores[passages[i]]
+		// rerank 分回写 Score（WeKnora knowledgebase_search_rerank.go:222
+		// scored.Score = r.Score 对齐）——此前只排序不改写，FilterTopKStage
+		// 按 Score 确定性重排会把 rerank 序打回融合序（2026-12-07 实证）
+		results[i].Score = scores[passages[i]]
 	}
 	sort.SliceStable(results, func(i, j int) bool {
 		return scores[passages[i]] > scores[passages[j]]
