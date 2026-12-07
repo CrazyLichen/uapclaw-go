@@ -2,6 +2,8 @@ package kbsearch
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strconv"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -98,8 +100,26 @@ func logRetrievalDebug(query string, res []common.RetrievalResult, threshold flo
 		if rs, ok := res[i].Metadata["rerank_score"].(float64); ok {
 			ev = ev.Float64(prefix+"_rerank_score", rs)
 		}
+		// 根因匹配三键实际值（submitTreeConclusion 过滤消费键——对账用）
+		ev = ev.Str(prefix+"_root_cause_brief", metaKeysStr(res[i].Metadata, "root_cause", "root_cause_brief")).
+			Str(prefix+"_object", metaKeysStr(res[i].Metadata, "object")).
+			Str(prefix+"_triple_object", tripleObjectOf(res[i].Metadata))
 	}
 	ev.Msg("kbsearch retrieval snapshot before threshold filter")
+}
+
+// tripleObjectOf 结果 metadata 内嵌 triple JSON 的 object 侧（非 JSON/无键空串）
+func tripleObjectOf(m map[string]any) string {
+	tjv, ok := m["triple"]
+	if !ok {
+		return ""
+	}
+	var tr map[string]any
+	if json.Unmarshal([]byte(fmt.Sprint(tjv)), &tr) != nil {
+		return ""
+	}
+	s, _ := tr["object"].(string)
+	return s
 }
 
 // filterByScoreThreshold 编排层阈值粗筛（rerank 分数优先，未走 rerank 时回落

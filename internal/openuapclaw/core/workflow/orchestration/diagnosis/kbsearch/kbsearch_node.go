@@ -753,10 +753,19 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 		return true, out, err
 	}
 	if len(resForRoot) == 0 && rc != "" {
-		logger.Info(logComponentNode).
+		// 诊断日志（2026-12-07 no-final-hit 排查）：逐条打出匹配三键实际值
+		// 与判定树根因 rc 对账——定位是文本漂移（brief vs 归一实体）还是
+		// 三键缺失（结果行本身不带三元组元数据）
+		ev := logger.Info(logComponentNode).
 			Str("root_cause", rc).
-			Int("total", len(res)).
-			Msg("kbsearch submit: no cases matched root, upgrade")
+			Int("total", len(res))
+		for i, r := range res {
+			ev = ev.Str(fmt.Sprintf("item%d_doc_id", i), r.DocID).
+				Str(fmt.Sprintf("item%d_root_cause_brief", i), metaRootCause(r.Metadata)).
+				Str(fmt.Sprintf("item%d_object", i), fmt.Sprint(r.Metadata["object"])).
+				Str(fmt.Sprintf("item%d_triple_object", i), tripleObjectOf(r.Metadata))
+		}
+		ev.Msg("kbsearch submit: no cases matched root, upgrade")
 		out, err := n.exitAction(sess, st, loop, scope)
 		return true, out, err
 	}
