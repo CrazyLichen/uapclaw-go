@@ -4,6 +4,7 @@ package kbsearch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -248,6 +249,14 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		// 31.8 决议 12：核心段=RewrittenCore 或 Symptom+Extras，固定段现拼）
 		res, rerr := RetrievalAndRank(ctx, n.deps, composeQuery(st, loop), retrieveTopK)
 		if rerr != nil {
+			// 取消定位（2026-12-07）：节点 ctx 由工作流引擎/会话生命周期承载，
+			// 运行期 Canceled 需区分来源（WS 断开/中断/重入顶替）
+			if errors.Is(rerr, context.Canceled) {
+				logger.Warn(logComponentNode).
+					Str("event_type", "KBSEARCH_RETRIEVAL_CANCELED").
+					Str("scope", string(n.scope())).
+					Msg("kbsearch retrieval ctx canceled mid-run")
+			}
 			return nil, rerr
 		}
 		// ②候选确定性聚合（三元组链字段聚合，无聚类算法；31.8：迁 loop state）。
@@ -713,7 +722,8 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 	// 误判"无新结论"提前升级；SentRootCauses 过滤推进的正是根因维度）
 	var resForRoot []common.RetrievalResult
 	if rc != "" {
-		for _, r := range res {			ocr := metaRootCause(r.Metadata)
+		for _, r := range res {
+			ocr := metaRootCause(r.Metadata)
 			obj := fmt.Sprint(r.Metadata["object"])
 			matched := ocr == rc || obj == rc
 			if !matched {

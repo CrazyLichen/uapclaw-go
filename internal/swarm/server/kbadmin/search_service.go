@@ -422,8 +422,19 @@ func (s *SearchService) StreamTest(ctx context.Context, req SearchTestRequest, s
 		emit(ev)
 	}
 	push(SearchEvent{Phase: "started"})
+	start := time.Now()
 	hits, err := s.retrieve(ctx, req)
 	if err != nil {
+		// 取消定位（2026-12-07）：streamCtx 独立于请求（Background+5min），运行期
+		// Canceled 必有外部取消源——区分超时/取消并记录耗时，定位检索测试面板
+		// 触发的 embedding context canceled 归属
+		if errors.Is(err, context.Canceled) {
+			logger.Error(logComponent).Str("event_type", "KB_SEARCH_CANCELED").
+				Str("method", "SearchService.StreamTest").
+				Int64("elapsed_ms", time.Since(start).Milliseconds()).
+				Str("ctx_err", fmt.Sprint(ctx.Err())).
+				Msg("search stream ctx canceled mid-retrieval (external cancel source)")
+		}
 		logger.Error(logComponent).Str("event_type", "KB_SEARCH_ERROR").
 			Str("method", "SearchService.StreamTest").Err(err).
 			Msg("kb search stream retrieve failed")

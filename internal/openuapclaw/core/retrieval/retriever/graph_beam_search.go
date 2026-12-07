@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 
 	"golang.org/x/sync/errgroup"
@@ -294,7 +295,18 @@ func (s *TripleBeamSearch) searchCandidates(ctx context.Context, beam *common.Tr
 	tripleStr, ok := tripleData.(string)
 	if !ok || tripleStr == "" {
 		// Python L176-179：metadata.get("triple") None → warn 返回空
-		logger.Warn(logComponent).Msg("beam has no triple metadata")
+		// 取消定位（2026-12-07）：带出 doc_id 与 metadata 键集——种子应全来自
+		// triple 索引，缺键行说明 metadata 键集继承有缺口（generated_question
+		// 行/enrich 阶段漏装等）
+		keys := make([]string, 0, len(tail.Metadata))
+		for k := range tail.Metadata {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		logger.Warn(logComponent).
+			Str("doc_id", tail.DocID).
+			Strs("metadata_keys", keys).
+			Msg("beam has no triple metadata")
 		return nil, nil
 	}
 	var parsed []any
