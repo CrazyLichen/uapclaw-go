@@ -161,12 +161,18 @@ func (r *HybridRetriever) Retrieve(ctx context.Context, query string, topK int, 
 		if mode == RetrievalModeVector && scoreThreshold != nil && result.Score < *scoreThreshold {
 			continue
 		}
+		// ChunkID 主键缺失回落 metadata["chunk_id"]（2026-12-07 实证：部分
+		// 环境行主键为空致 enrich 回灌/父子回捞静默失效——vector 腿同款口径）
+		chunkID := result.ID
+		if chunkID == "" {
+			chunkID = metadataString(result.Metadata, "chunk_id")
+		}
 		retrievalResults = append(retrievalResults, common.RetrievalResult{
 			Text:     result.Text,
 			Score:    result.Score,
 			Metadata: result.Metadata,
 			DocID:    metadataString(result.Metadata, "doc_id"),
-			ChunkID:  result.ID, // Hybrid 从主键取（Python 三作者不一致，spec 决策 7 延续）
+			ChunkID:  chunkID,
 		})
 	}
 	return retrievalResults, nil

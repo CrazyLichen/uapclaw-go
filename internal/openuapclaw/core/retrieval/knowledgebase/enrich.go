@@ -51,9 +51,21 @@ func enrichStage(ctx context.Context, p ChunkEnrichProvider, results []common.Re
 	}
 	ids := make([]string, 0, len(results))
 	for i := range results {
+		// ChunkID 空时回落 metadata["chunk_id"]/metadata["id"]（与 parent_stage
+		// 回落口径一致——部分腿/旧数据行主键字段缺失，2026-12-07 实证 7 行
+		// ChunkID 全空致 enrich 回灌静默失效）
 		id := results[i].ChunkID
 		if id == "" {
+			id = resultMetaString(results[i].Metadata, "chunk_id")
+		}
+		if id == "" {
+			id = resultMetaString(results[i].Metadata, "id")
+		}
+		if id == "" {
 			continue
+		}
+		if results[i].ChunkID == "" {
+			results[i].ChunkID = id
 		}
 		ids = append(ids, id)
 	}
