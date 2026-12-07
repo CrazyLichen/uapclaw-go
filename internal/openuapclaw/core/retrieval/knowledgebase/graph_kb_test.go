@@ -337,8 +337,10 @@ func TestGraphKB_Retrieve_图路径(t *testing.T) {
 	// graph_expansion 显式传递（false 但指针非 nil，对齐 Python 传 bool）
 	require.NotNil(t, fake.gotOpts.GraphExpansion)
 	assert.False(t, *fake.gotOpts.GraphExpansion)
-	// graph_expanded 标志：图路径出口逐条打标（检索测试面板"图扩展"徽标消费）
-	assert.True(t, results[0].Metadata["graph_expanded"].(bool))
+	// graph_expanded 标志已移入 GraphExpansion 扩展真实发生路径
+	// （beam search 降级回落原 chunks 不打标），KB 层不再统一打标
+	_, flagged := results[0].Metadata["graph_expanded"]
+	assert.False(t, flagged)
 }
 
 // TestGraphKB_Retrieve_懒创建注入indexType 不注入时真实构造 GraphRetriever

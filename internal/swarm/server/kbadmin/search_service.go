@@ -103,7 +103,7 @@ type SearchHit struct {
 	// Legs 条目级命中来源（31.5d hybrid 融合标注 metadata kb_hybrid_legs 透传：
 	// vector / sparse / vector+sparse；非 hybrid 或旧数据为空）
 	Legs string `json:"legs,omitempty"`
-	// GraphExpanded 图扩展标志（graph_kb.go 图路径出口 metadata graph_expanded
+	// GraphExpanded 图扩展标志（graph_retriever_impl.go GraphExpansion 扩展
 	// 打标；回落 SimpleKB 路径为 false——前端"图扩展"徽标消费）
 	GraphExpanded bool `json:"graph_expanded,omitempty"`
 	// VectorScore 向量腿原始分（余弦相似度；legs 含 vector 时有效）
@@ -327,7 +327,8 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		hit.Legs, _ = sd.metadata["kb_hybrid_legs"].(string)
 		hit.VectorScore, _ = sd.metadata["kb_vector_score"].(float64)
 		hit.SparseScore, _ = sd.metadata["kb_sparse_score"].(float64)
-		// 图扩展标志（graph_kb.go 图路径出口 metadata graph_expanded 打标）
+		// 图扩展标志（graph_retriever_impl.go GraphExpansion 扩展真实发生路径
+	// metadata graph_expanded 打标）
 		hit.GraphExpanded, _ = sd.metadata["graph_expanded"].(bool)
 		if kind == "generated_question" {
 			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）

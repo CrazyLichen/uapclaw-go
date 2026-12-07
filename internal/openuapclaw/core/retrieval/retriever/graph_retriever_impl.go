@@ -394,6 +394,15 @@ func (g *GraphRetriever) GraphExpansion(ctx context.Context, query string, chunk
 	var fused []common.RetrievalResult
 	if len(newChunks) > 0 {
 		fused = utils.RRFFusion([][]common.RetrievalResult{newChunks, chunks}, 60)
+		// graph_expansion 标志（检索测试面板"图扩展"徽标）：仅 beam 扩展
+		// 真实发生（newChunks 非空并参与融合）时打标；beam search 降级/无
+		// triples 回落原 chunks 的路径不打——否则所有命中都带徽标
+		for i := range fused {
+			if fused[i].Metadata == nil {
+				fused[i].Metadata = map[string]any{}
+			}
+			fused[i].Metadata["graph_expanded"] = true
+		}
 	} else {
 		fused = chunks
 	}

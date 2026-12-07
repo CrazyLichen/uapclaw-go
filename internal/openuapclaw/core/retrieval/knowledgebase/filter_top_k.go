@@ -24,7 +24,11 @@ func FilterTopKStage(cfg *common.RetrievalConfig, results []common.RetrievalResu
 	before := len(results)
 	results = CollapseParentSlots(results)
 	SortResultsDeterministically(results)
-	results = results[:cfg.RerankTopK]
+	// 折叠后槽位数可能小于 RerankTopK（同父块多子块命中折叠成一槽），
+	// 不能直接切片——越界 panic（2026-12-07 实测）
+	if len(results) > cfg.RerankTopK {
+		results = results[:cfg.RerankTopK]
+	}
 	logger.Info(logComponent).
 		Int("stage_filter_top_k_before", before).
 		Int("stage_filter_top_k_after", len(results)).

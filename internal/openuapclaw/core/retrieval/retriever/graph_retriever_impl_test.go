@@ -317,6 +317,9 @@ func TestGraphRetriever_beam失败降级(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results, 1) // 降级返回原 chunks[:1]
 	assert.Equal(t, "c1", results[0].Text)
+	// 降级路径不打 graph_expanded 标志（扩展未真实发生）
+	_, flagged := results[0].Metadata["graph_expanded"]
+	assert.False(t, flagged)
 }
 
 // TestGraphRetriever_GraphHops透传 retrieve 的 graph_hops → beam maxLength
@@ -911,6 +914,10 @@ func TestGraphRetriever_GraphExpansion全链RRF融合(t *testing.T) {
 	assert.Equal(t, "orig", results[1].Text)
 	assert.InDelta(t, 1.0/61+1.0/62, results[0].Score, 1e-9)
 	assert.InDelta(t, 1.0/61, results[1].Score, 1e-9)
+	// graph_expanded 标志：扩展真实发生（newChunks>0 参与融合）→ 全量打标
+	for _, r := range results {
+		assert.True(t, r.Metadata["graph_expanded"].(bool))
+	}
 }
 
 // TestGraphRetriever_GraphExpansion取topk RRF 融合后 topk 截断

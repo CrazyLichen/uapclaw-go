@@ -490,8 +490,10 @@ func (s *AgentServer) SendPush(ctx context.Context, msg map[string]any) error {
 			Msg("SendPush response_kind wire sent")
 	} else {
 		// Python: logger.info("send_push 已发送(E2A wire): channel_id=%s", ...)
+		// 增量回答期间逐 chunk 推送，Info 级刷屏（2026-12-07 用户反馈），
+		// 降为 Debug（Python info → Go Debug 偏差，spec 已知偏差登记）
 		channelID, _ := msg["channel_id"].(string)
-		logger.Info(logComponent).
+		logger.Debug(logComponent).
 			Str("channel_id", channelID).
 			Msg("SendPush sent (E2A wire)")
 	}

@@ -448,7 +448,7 @@ export interface KBSearchHit {
   source: string;
   // 31.5d：条目级命中来源（hybrid 融合标注 kb_hybrid_legs：vector/sparse/vector+sparse；空=模式级）
   legs?: string;
-  // 图扩展标志（graph_kb.go 图路径出口 metadata graph_expanded；回落路径缺省）
+  // 图扩展标志（graph_retriever_impl.go GraphExpansion 扩展真实发生路径打标；回落路径缺省）
   graph_expanded?: boolean;
   // 向量腿原始分（余弦相似度；legs 含 vector 时有效）
   vector_score?: number;

@@ -215,14 +215,6 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 	if err != nil {
 		return nil, err
 	}
-	// graph_expansion 标志（检索测试面板展示"图扩展"徽标；仅图路径打标，
-	// 回落路径不带——与 graph_truncation_reasons 同款 metadata 透传机制）
-	for i := range res {
-		if res[i].Metadata == nil {
-			res[i].Metadata = map[string]any{}
-		}
-		res[i].Metadata["graph_expanded"] = true
-	}
 	// 31.5c：图路径出口与回落路径统一编排（31.5w：search → expansion merge →
 	// dedupe → rerank → parent expansion → filter top_k 对齐 WeKnora chat
 	// pipeline；原 31.5c parent→rerank 顺序与 31.5o 口径相反，随编排统一修正）

@@ -3,6 +3,7 @@ package knowledgebase
 // result_dedupe_test.go 基础去重/近重复合并单测（31.5t/31.5n；31.5w 随编排层迁入）。
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -129,6 +130,23 @@ func TestFilterTopKStage_零值不截断(t *testing.T) {
 	got := FilterTopKStage(&common.RetrievalConfig{}, results)
 	if len(got) != 3 {
 		t.Fatalf("RerankTopK=0 不截断: %d", len(got))
+	}
+}
+
+// TestFilterTopKStage_折叠后槽位小于TopK 折叠使槽位数小于 RerankTopK 时
+// 不得越界切片（2026-12-07 panic 回归：6 命中同父折叠 1 槽 < TopK=10）。
+func TestFilterTopKStage_折叠后槽位小于TopK(t *testing.T) {
+	results := make([]common.RetrievalResult, 0, 12)
+	for i := 0; i < 12; i++ {
+		results = append(results, common.RetrievalResult{
+			ChunkID: fmt.Sprintf("c%d", i), DocID: "d1", Score: 0.9 - float64(i)*0.01,
+			Text: "同父文本", Metadata: map[string]any{"parent_chunk_id": "p1"},
+		})
+	}
+	cfg := &common.RetrievalConfig{RerankTopK: 10}
+	got := FilterTopKStage(cfg, results)
+	if len(got) != 1 {
+		t.Fatalf("折叠后应剩 1 槽: %d", len(got))
 	}
 }
 
