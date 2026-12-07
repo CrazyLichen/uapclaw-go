@@ -87,9 +87,16 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	// Conclusion.CitationsText 结构化承载，此处渲染期拼接；文档名/工单号形态
 	// 由 RenderCitations 代码层保证，LLM 无集合外引用）
 	citationText := st.Conclusion.CitationsText
-	answer := solution
+	// 2026-12-07 用户定稿：工单面结构化三节——问题根因/解决方案/参考来源。
+	// Solution（润色一行）保留原文；根因节 kbsearch 路径有 brief、agent 路径
+	// 未产根因（空时节省略）；来源节 CitationsText 空时整节省略。
+	answer := ""
+	if rc := st.Conclusion.RootCause; rc != "" {
+		answer += "问题根因：" + rc + "\n\n"
+	}
+	answer += "解决方案：" + solution
 	if citationText != "" {
-		answer = solution + "\n\n" + citationText
+		answer += "\n\n" + citationText
 	}
 	src := st.Conclusion.SourceScope
 	if src == "" {

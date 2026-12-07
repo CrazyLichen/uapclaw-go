@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -33,4 +34,19 @@ func TestRenderCitations(t *testing.T) {
 func TestRenderCitations_空候选(t *testing.T) {
 	require.Empty(t, RenderCitations(nil, nil))
 	require.Empty(t, RenderCitations([]common.RetrievalResult{{DocID: "x"}}, nil)) // 无 metadata 也无编号 → 无可渲染行
+}
+
+// TestRenderCitations_富化键回落 富化双键名回落（2026-12-07）：历史 problem_id
+// 兜底 ticket_no（settle 案例台账自由键）、业务 file_name 兜底 doc_name
+// （chunkMetaEnrichProvider 键）——键名对齐前两路恒空实证。
+func TestRenderCitations_富化键回落(t *testing.T) {
+	hist := []common.RetrievalResult{
+		{DocID: "d1", Metadata: map[string]any{"problem_id": "PB-001", "title": "需求模板字段标签错误"}},
+	}
+	biz := []common.RetrievalResult{
+		{DocID: "d2", Metadata: map[string]any{"file_name": "运维手册.pdf"}},
+	}
+	out := RenderCitations(hist, biz)
+	assert.Contains(t, out, "[历史工单 PB-001] 需求模板字段标签错误")
+	assert.Contains(t, out, "[业务文档 运维手册.pdf]")
 }

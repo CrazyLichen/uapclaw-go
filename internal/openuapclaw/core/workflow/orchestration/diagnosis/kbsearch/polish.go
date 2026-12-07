@@ -111,6 +111,10 @@ func (p *PolishRuntime) Merge(ctx context.Context, res []common.RetrievalResult,
 		// ——J3 集成种子 doc-m1 实证，2026-12-06 修）
 		header, _ := r.Metadata["doc_name"].(string)
 		if header == "" {
+			// file_name：chunkMetaEnrichProvider 富化键（与 doc_name 同源双键名）
+			header, _ = r.Metadata["file_name"].(string)
+		}
+		if header == "" {
 			header, _ = r.Metadata["title"].(string)
 		}
 		if header == "" {
