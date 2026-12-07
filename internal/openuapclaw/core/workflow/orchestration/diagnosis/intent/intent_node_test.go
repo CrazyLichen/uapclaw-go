@@ -164,9 +164,10 @@ func TestIntentNode_VisionFeatureCollection(t *testing.T) {
 	}
 }
 
-// TestIntentNode_History首问与附件 31.6：fresh 装载即写入首问/附件 History 事件
-// （忠实重放——AgentNode/改写器对话史必须携带；KReal4 真模型实证缺失缺陷回归锚）。
-func TestIntentNode_History首问与附件(t *testing.T) {
+// TestIntentNode_History不含首问 2026-12-07 用户拍板：History 只放处理记录，
+// intent 不再写入首问/附件事件——首问由 AgentNode 首轮 content 承载（聊天
+// 模式 content=用户 query 同构），附件 path 由 files JSON 承载。
+func TestIntentNode_History不含首问(t *testing.T) {
 	node := newTestIntentNode(t)
 	sess := newIntentTestSession(t)
 	if _, err := node.Execute(context.Background(), testProblemInput(), sess); err != nil {
@@ -174,13 +175,11 @@ func TestIntentNode_History首问与附件(t *testing.T) {
 	}
 	commitNodeState(t, sess)
 	st := readNodeState(t, sess)
-	if len(st.History) == 0 {
-		t.Fatalf("首问 History 事件缺失: %+v", st.History)
+	if len(st.History) != 0 {
+		t.Fatalf("intent 不应写 History（History 只放处理记录）: %+v", st.History)
 	}
-	if st.History[0].Role != "user" || st.History[0].Stage != "intent" {
-		t.Fatalf("首问事件形态: %+v", st.History[0])
-	}
-	if !strings.Contains(st.History[0].Text, "收不到消息") {
-		t.Fatalf("首问原文: %q", st.History[0].Text)
+	// 首问仍随状态链携带（AgentNode content 消费）
+	if !strings.Contains(st.Features.Symptom, "收不到消息") {
+		t.Fatalf("Symptom 应含首问原文: %q", st.Features.Symptom)
 	}
 }

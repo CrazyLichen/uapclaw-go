@@ -134,18 +134,12 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diag
 		Features: diagstate.DiagnosisFeatures{
 			Symptom: diagstate.NormalizeText(pi.Title) + " " + diagstate.NormalizeText(pi.Description),
 		},
-		// 31.8：原始输入随状态链携带（settle 归档 metadata 消费）
-		Input: *pi,
+	// 31.8：原始输入随状态链携带（settle 归档 metadata 消费）
+	Input: *pi,
 	}
-	// 31.6：首问与附件引用入 History（忠实重放——AgentNode/改写器的对话史
-	// 必须携带首问原文与附件路径，KReal4 真模型实证缺失导致模型"看不到
-	// 首问/日志路径"）
-	st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "intent",
-		Text: st.Features.Symptom})
-	for _, a := range pi.Attachments {
-		st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "intent",
-			Text: fmt.Sprintf("附件[%s] %s：%s", a.Kind, a.Filename, a.Path)})
-	}
+	// 2026-12-07 用户拍板：History 只放处理记录（agent 结论/tool_call/tool_result/
+	// user 反馈），首问/附件引用不再入 History——首问由 AgentNode 首轮 content
+	// 承载（聊天模式 content=用户 query 同构），附件 path 由 files JSON 承载。
 	return st, true, nil
 }
 

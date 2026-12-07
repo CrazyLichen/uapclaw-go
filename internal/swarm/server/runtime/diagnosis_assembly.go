@@ -393,15 +393,17 @@ func buildAgentDeps(grad *llm.Model) agent.Deps {
 }
 
 // diagnosisAgentPrompt 诊断场景系统提示词（spec 31.6 §3：cfg.SystemPrompt
-// 替换 identity 节；逐字管理惯例——文本在 skill 专项讨论前为本占位版本，
-// spec §10-1 待专项定稿）。
+// 替换 identity 节）。2026-12-07 用户拍板：工具指引不进 SystemPrompt——
+// read_file 指引下沉到 user query content（聊天模式同构：SystemPrompt 只述职责）。
 func diagnosisAgentPrompt() string {
 	return "你是问题定位工作流的诊断助手。职责：基于问题上下文与附件日志，" +
-		"给出根因分析与排查结论。结论一次性完整输出；文档附件请使用 read_file 工具按 path 读取原文。"
+		"给出根因分析与排查结论。结论一次性完整输出。"
 }
 
 // buildAgentInputs 首轮 inputs 装配（BuildUserPrompt 原函数复用，与聊天模式
-// 逐字节同构——spec 31.6 §3）。
+// 逐字节同构——spec 31.6 §3；2026-12-07 用户拍板修订：content=用户原始问题
+// 描述（st.Input），History 不承担首问承载职责；附件指引仅在有附件时追加
+// （聊天模式改写纪律：无附件 query 原样）。
 func buildAgentInputs(st *diagstate.DiagnosisState) map[string]any {
 	in := st.Input
 	files := map[string]any{}
@@ -425,7 +427,7 @@ func buildAgentInputs(st *diagstate.DiagnosisState) map[string]any {
 		files["uploaded_documents"] = docs
 	}
 	query := BuildUserPrompt(
-		diagnosisAgentInstruction(len(docs), len(imgs)),
+		diagnosisAgentInstruction(in, len(docs), len(imgs)),
 		files, "diagnosis", "zh", nil,
 		map[string]any{"problem_id": in.ProblemID})
 	inputs := map[string]any{"query": query}
@@ -435,10 +437,22 @@ func buildAgentInputs(st *diagstate.DiagnosisState) map[string]any {
 	return inputs
 }
 
-// diagnosisAgentInstruction 首条消息指引文本（附件形态分叉）。
-func diagnosisAgentInstruction(docCount, imgCount int) string {
+// diagnosisAgentInstruction 首条消息 content 装配（2026-12-07 用户拍板）：
+// 基底=用户原始问题描述（title + description 原文，聊天模式 content=用户
+// query 同构）；附件指引按形态分叉追加——有文档才追加 read_file 指引、
+// 有截图才追加多模态提示，无附件 content 即原始问题原文。
+func diagnosisAgentInstruction(in diagstate.ProblemInput, docCount, imgCount int) string {
 	var b strings.Builder
-	b.WriteString("请基于以上诊断上下文给出排查结论，一次性完整输出。")
+	b.WriteString(in.Title)
+	if desc := strings.TrimSpace(in.Description); desc != "" {
+		b.WriteString("\n")
+		b.WriteString(desc)
+	}
+	if docCount > 0 || imgCount > 0 {
+		b.WriteString("\n请基于以上问题描述与附件给出排查结论，一次性完整输出。")
+	} else {
+		b.WriteString("\n请基于以上问题描述给出排查结论，一次性完整输出。")
+	}
 	if docCount > 0 {
 		b.WriteString("文档附件请用 read_file 工具按 path 读取原文后再下结论。")
 	}
