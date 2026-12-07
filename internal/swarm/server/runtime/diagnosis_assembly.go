@@ -248,19 +248,41 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 		SymptomNeighbor:   symptomN,
 		RootCauseNeighbor: rootCauseN,
 		Extract:           settle.NewExtractRuntime(grad),
+		EntityUpsert: func(ctx context.Context, kind, name string) error {
+			return wkb.UpsertEntities(ctx, kind, name)
+		},
 	}, nil
 }
 
 // sideNeighbor 归类边单侧实体近邻闭包（side=subject 表象 / object 根因）
 func sideNeighbor(wkb *knowledgebase.GraphKnowledgeBase, side string) settle.EntityNeighbor {
 	return func(ctx context.Context, text string, topK int) ([]settle.ScoredEntity, error) {
-		res, err := wkb.SearchTriples(ctx, text, topK, map[string]any{"predicate": "归类"})
+		// 归档增强：实体池优先（实体名单独嵌入，比对维度=实体 vs 实体——
+		// 旧整条边 caption 比对被根因文本稀释，表象同根因不同时归一系统性失效）
+		kind := side
+		if side == "subject" {
+			kind = "symptom"
+		} else if side == "object" {
+			kind = "root_cause"
+		}
+		res, err := wkb.SearchEntities(ctx, text, topK, kind)
 		if err != nil {
-			return nil, err
+			// 实体池查询失败降级旧路：整条边 caption 比对（行为兼容）
+			res, err = wkb.SearchTriples(ctx, text, topK, map[string]any{"predicate": "归类"})
+			if err != nil {
+				return nil, err
+			}
+			out := make([]settle.ScoredEntity, 0, len(res))
+			for _, r := range res {
+				if name, _ := r.Metadata[side].(string); name != "" {
+					out = append(out, settle.ScoredEntity{Name: name, Score: r.Score})
+				}
+			}
+			return out, nil
 		}
 		out := make([]settle.ScoredEntity, 0, len(res))
 		for _, r := range res {
-			if name, _ := r.Metadata[side].(string); name != "" {
+			if name, _ := r.Metadata["name"].(string); name != "" {
 				out = append(out, settle.ScoredEntity{Name: name, Score: r.Score})
 			}
 		}

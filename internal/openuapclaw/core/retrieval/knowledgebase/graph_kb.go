@@ -518,6 +518,53 @@ func (g *GraphKnowledgeBase) SearchTriples(ctx context.Context, queryText string
 	return g.vectorStore.Search(ctx, vec, topK, expr)
 }
 
+// SearchEntities 实体池语义查询（归档增强：实体归一专用——实体名单独嵌入，
+// 消除整条边 caption 对单实体比对的维度稀释；与 triples 同库，metadata
+// entity_kind 区分侧别）。kind 空 = 不过滤侧别。
+func (g *GraphKnowledgeBase) SearchEntities(ctx context.Context, queryText string,
+	topK int, kind string) ([]common.SearchResult, error) {
+	if g.embedModel == nil || g.vectorStore == nil {
+		return nil, exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("search_entities requires embed_model and vector_store"))
+	}
+	vec, err := g.embedModel.EmbedQuery(ctx, queryText)
+	if err != nil {
+		return nil, err
+	}
+	var expr query.QueryExpr
+	if kind != "" {
+		expr = query.EqMap(map[string]any{"entity_kind": kind})
+	} else {
+		expr = query.EqMap(map[string]any{"entity_kind_exists": "true"})
+	}
+	return g.vectorStore.Search(ctx, vec, topK, expr)
+}
+
+// UpsertEntities 实体池写入（幂等：ID=entity:{kind}:{name}——同名实体重复
+// 归档覆盖不重复插；text=实体名单独嵌入，归一比对维度=实体 vs 实体）。
+func (g *GraphKnowledgeBase) UpsertEntities(ctx context.Context, kind, name string) error {
+	if g.embedModel == nil || g.vectorStore == nil {
+		return exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("upsert_entities requires embed_model and vector_store"))
+	}
+	if name == "" || kind == "" {
+		return nil
+	}
+	vec, err := g.embedModel.EmbedQuery(ctx, name)
+	if err != nil {
+		return err
+	}
+	// chroma 契约：自定义 metadata 必须嵌在行 "metadata" 键下（addBatch 只
+	// 读取 node[metadataField]——顶层自定义键会被静默丢弃）
+	row := map[string]any{
+		"id":        "entity:" + kind + ":" + name,
+		"content":   name,
+		"embedding": vec,
+		"metadata":  map[string]any{"entity_kind": kind, "name": name},
+	}
+	return g.vectorStore.Add(ctx, []map[string]any{row})
+}
+
 func TriplesToTextChunks(triples []common.Triple) []common.TextChunk {
 	chunks := make([]common.TextChunk, 0, len(triples))
 	for i, t := range triples {

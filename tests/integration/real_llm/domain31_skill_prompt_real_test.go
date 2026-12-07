@@ -13,6 +13,7 @@
 package real_llm
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -236,4 +237,60 @@ func (s *DiagnosisAgentRealSuite) TestKReal11_重启后挂起恢复端到端() {
 	} else {
 		s.T().Logf("KReal11 confirm resolved 收敛响应正常")
 	}
+}
+
+// ──────────────────────────── 实体池归一聚合 ────────────────────────────
+
+// TestKReal12_实体池归一聚合 归档增强全链验证（WS→gateway→诊断 workflow→
+// settle 归档→实体池）：同一表象两次归档（不同措辞描述），断言实体池归一
+// 复用（第二单不新增平行实体——实体 vs 实体比对维度，非整条边 caption）。
+func (s *DiagnosisAgentRealSuite) TestKReal12_实体池归一聚合() {
+	if os.Getenv("RUN_REAL_LLM_TESTS") != "1" {
+		s.T().Skip("RUN_REAL_LLM_TESTS != 1")
+	}
+	env := newRealEnv(s.T(), nil)
+	kb := realHistoryKB(s.T(), env)
+
+	// 单据推进 helper：首提→intent 卡（或直答）→点卡→推进循环→resolved
+	runOneTicket := func(title, desc string) {
+		first := env.sendFirst(title, desc)
+		card := askUser(first)
+		var afterCard []*schema.AgentResponseChunk
+		if card != nil {
+			afterCard = env.sendPointCard(card, realIntentQuestion, "推送服务")
+		} else {
+			afterCard = first
+		}
+		s.Require().Nil(errorChunkOf(afterCard), "首提/点卡 chat.error")
+		for i := 0; i < 3; i++ {
+			if askUser(afterCard) == nil {
+				break
+			}
+			afterCard = env.sendResume(map[string]any{"query": "补充：高峰期网关日志 tls handshake timeout 集中，发送队列积压超阈值，消费端无报错。请给出根因结论。"})
+			s.Require().Nil(errorChunkOf(afterCard), "推进 chat.error")
+		}
+		_ = env.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	}
+
+	// 第一单：归档后实体池应有表象实体
+	runOneTicket("推送收不到排查一", "推送服务收不到消息，高峰期明显，请排查")
+	// 归档证据探针：settle 边落库（区分"没走到归档"vs"实体池写入断"）
+	edges := archivedEdges(s.T(), kb, "推送服务收不到消息", "")
+	s.T().Logf("KReal12 第一单归档边数=%d", len(edges))
+	symHit1, err := kb.SearchEntities(context.Background(), "推送服务收不到消息", 5, "symptom")
+	s.Require().NoError(err)
+	s.Require().NotEmpty(symHit1, "第一单归档后实体池应有表象实体（KReal12 前置）")
+	firstName, _ := symHit1[0].Metadata["name"].(string)
+	s.Require().NotEmpty(firstName, "实体条目应有 name")
+	s.T().Logf("第一单表象实体=%q score=%.3f", firstName, symHit1[0].Score)
+
+	// 第二单：同表象不同措辞 → 归一应复用第一单实体（不新增平行实体）
+	runOneTicket("推送收不到排查二", "消息丢失无法接收，高峰时段必现，请排查根因")
+	symHit2, err := kb.SearchEntities(context.Background(), "消息丢失无法接收", 5, "symptom")
+	s.Require().NoError(err)
+	s.Require().NotEmpty(symHit2, "第二单归档后实体池应有表象实体")
+	secondName, _ := symHit2[0].Metadata["name"].(string)
+	s.T().Logf("第二单表象实体=%q score=%.3f", secondName, symHit2[0].Score)
+	s.Require().Equal(firstName, secondName,
+		"同表象不同措辞应归一复用同一实体（实体池聚合）——got %q vs %q", secondName, firstName)
 }

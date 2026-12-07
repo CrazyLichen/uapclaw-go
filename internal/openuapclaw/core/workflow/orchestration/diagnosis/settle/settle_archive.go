@@ -41,6 +41,10 @@ type Deps struct {
 	RootCauseNeighbor EntityNeighbor
 	// Extract 摘要五项抽取运行时（nil = 未装配 → 降级归档路径）
 	Extract *ExtractRuntime
+	// EntityUpsert 实体池写入（归档增强：实体名单独嵌入入 entities 池，
+	// 归一比对维度=实体 vs 实体——消除整条边 caption 对单实体比对的稀释；
+	// nil 跳过——实体池不写则归一近邻永远空，行为退回旧形态）
+	EntityUpsert func(ctx context.Context, kind, name string) error
 	// EvolveFn 演进信号注入（handleEvolutionFromSignals 桥接；nil 跳过）
 	EvolveFn func(ctx context.Context, st *diagstate.DiagnosisState)
 	// Now settled_at 时钟（测试注入；nil 用 time.Now）
@@ -230,6 +234,24 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 				Str("case_doc_id", caseDocID).
 				Int("edge_count", len(inserts)).
 				Msg("settle triples build failed, case archived without edges")
+		}
+	}
+	// 归档增强：归一后实体入实体池（归一比对维度修正——ToInsert 新边端点
+	// 才入池；ToBump 命中说明实体已在池）。失败降级：归档主链不受影响
+	if d.EntityUpsert != nil {
+		for _, up := range []struct{ kind, name string }{
+			{"symptom", dr.Symptom},
+			{"root_cause", dr.RootCause},
+		} {
+			if up.name == "" {
+				continue
+			}
+			if err := d.EntityUpsert(ctx, up.kind, up.name); err != nil {
+				logger.Warn(logComponentSettle).Err(err).
+					Str("case_doc_id", caseDocID).
+					Str("entity_kind", up.kind).
+					Msg("settle entity upsert failed, pool entry skipped")
+			}
 		}
 	}
 	// bump 边（append-only 副本，偏差 5）
