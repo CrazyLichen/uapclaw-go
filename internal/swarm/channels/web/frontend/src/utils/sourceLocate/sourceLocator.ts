@@ -210,9 +210,13 @@ export function validSourceBoxes(boxes: unknown): boxes is number[][] {
     b[0]! < b[2]! && b[1]! < b[3]!);
 }
 
-// sourceQuoteText 来源文本：剥离 Markdown 链接目的地与 HTML 呈现标签
+// sourceQuoteText 来源文本：剥离 Markdown 呈现语法（链接目的地/HTML 标签/
+// 围栏语言标记）。围栏行（```json / ~~~ts 等）的语言标记在渲染 DOM 中不出现
+// ——chunk 正文含代码块时 quote 归一化残留 lang token 致整段匹配断裂
+// （31.5w-fix⑤ 实测：md 代码块 chunk 定位恒 miss）。
 export function sourceQuoteText(content: string): string {
-  return String(content || '').replace(/!\[[^\]\n]*\]\([^\n)]*\)/g, ' ')
+  return String(content || '').replace(/^[ \t]*(```+|~~~+)[a-zA-Z0-9_+#.-]*[ \t]*$/gm, ' ')
+    .replace(/!\[[^\]\n]*\]\([^\n)]*\)/g, ' ')
     .replace(/\[([^\]\n]+)\]\([^\n)]*\)/g, '$1')
     .replace(/<\/?[a-zA-Z][^>\n]*>/g, ' ')
     .replace(/&(#x[\da-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (raw, entity: string) => {

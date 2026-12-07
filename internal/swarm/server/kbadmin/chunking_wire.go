@@ -98,7 +98,9 @@ func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([
 			if start, end, ok := ChunkRange(docText, docText, &cursor); ok {
 				locs = MapChunkLocators(docText, start, end, sm)
 				if sm != nil && sm.CharRange {
-					locs = append(locs, MapCharRangeLocator(start, end, docText))
+					// 31.5w-fix⑤：char_range 锚 = 码点偏移（字节直发 CJK 错位）
+					locs = append(locs, MapCharRangeLocator(
+						byteToCodePoint(docText, start), byteToCodePoint(docText, end), docText))
 				}
 			}
 			// 31.5f：Excel 行/列 chunk 合成 sheet 定位（metadata → sheet+row 锚）
@@ -134,7 +136,11 @@ func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([
 			if ok {
 				locs = MapChunkLocators(docText, start, end, sm)
 				if sm != nil && sm.CharRange {
-					locs = append(locs, MapCharRangeLocator(start, end, c.Content))
+					// 31.5w-fix⑤：char_range 锚语义 = 码点偏移（前端 rangeForOffsets
+					// 按 code point 切）——内部区间为字节偏移，落锚前换算为码点；
+					// 字节直发时 CJK 文本前端高亮错位（纯 ASCII 巧合一致）
+					locs = append(locs, MapCharRangeLocator(
+						runeIndexOfByte(byteOffsets, start), runeIndexOfByte(byteOffsets, end), c.Content))
 				}
 			} else if sm != nil {
 				logger.Warn(logComponent).Msg("chunk_locator_miss (weknora split)")
@@ -220,7 +226,9 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 			if start, end, ok := ChunkRange(doc.Text, doc.Text, &cursor); ok {
 				locs = MapChunkLocators(doc.Text, start, end, doc.SourceMaps)
 				if doc.SourceMaps != nil && doc.SourceMaps.CharRange {
-					locs = append(locs, MapCharRangeLocator(start, end, doc.Text))
+					// 31.5w-fix⑤：char_range 锚 = 码点偏移（字节直发 CJK 错位）
+					locs = append(locs, MapCharRangeLocator(
+						byteToCodePoint(doc.Text, start), byteToCodePoint(doc.Text, end), doc.Text))
 				}
 			}
 			if sheetLoc, ok := SynthesizeSheetLocator(doc.Metadata); ok {
@@ -281,7 +289,10 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 			if ok {
 				locs = MapChunkLocators(docText, start, end, sm)
 				if sm != nil && sm.CharRange {
-					locs = append(locs, MapCharRangeLocator(start, end, cc.Content))
+					// 31.5w-fix⑤：char_range 锚 = 码点偏移（同非父子路径——字节
+					// 直发时 CJK 文本前端高亮错位）
+					locs = append(locs, MapCharRangeLocator(
+						byteToCodePoint(docText, start), byteToCodePoint(docText, end), cc.Content))
 				}
 			} else if sm != nil {
 				logger.Warn(logComponent).Str("doc_id", docIDOf(doc)).Msg("chunk_locator_miss (child)")
@@ -294,6 +305,33 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// byteToCodePoint 字节偏移 → 码点偏移（char_range 锚对外语义 = 码点，前端
+// rangeForOffsets 按 code point 消费；31.5w-fix⑤）
+func byteToCodePoint(docText string, b int) int {
+	if b <= 0 {
+		return 0
+	}
+	if b >= len(docText) {
+		b = len(docText)
+	}
+	return utf8.RuneCountInString(docText[:b])
+}
+
+// runeIndexOfByte 预构建 rune→字节偏移表中反查码点下标（字节值升序二分；
+// 31.5w-fix⑤）
+func runeIndexOfByte(byteOffsets []int, b int) int {
+	lo, hi := 0, len(byteOffsets)-1
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if byteOffsets[mid] <= b {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return lo
+}
 
 // splitterByteRange 切分器自带源区间直取（31.5v 修复①）：Chunk.Start/End 为
 // 切分输入文本的 rune 偏移。校验 runes[start:end] == Content 通过后按预构建的
