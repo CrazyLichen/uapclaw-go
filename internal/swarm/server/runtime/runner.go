@@ -115,12 +115,17 @@ func (r *DiagnosisRunner) ConsumeWorkflowOutput(out *workflowbase.WorkflowOutput
 
 // HandleSend chat.send 分流入口（envelope 层 Task 5 接线调用）。
 //
-//	首提（title 非空）：pending 活跃 → 单活跃提示帧；否则 ProblemInput 平铺
-//	  Invoke → chunk 流翻译下行 → 挂起态 Save。
-//	点卡（answers）：pending 缺失 → "没有进行中的诊断"提示；否则 UserInputs
+// [2026-12-16 方案A 拍板] pending 优先语义：pending（session state 的
+// DiagnosisPendingKey）是"是否已有进行中诊断"的唯一真相源，载荷形态不再参与
+// 单活跃判定——前端表单回填 title 不可靠，曾把自由文本误判成首提被拦截。
+//
+//	answers：pending 缺失 → "没有进行中的诊断"提示；否则 UserInputs
 //	  绑定组件恢复（buildInteractiveInput 同构）→ Invoke → 下行 → 终态 Clear。
-//	裸文本（query）：pending 缺失 → 提示；否则 RawInputs 形态恢复（特征并入
-//	  由图内归并，31.4 引导归并语义）。
+//	title/query（任意组合）：pending 存在 → 一律按特征恢复续跑（恢复文本
+//	  query 优先、空则回落 title）；pending 缺失且 title 非空 → 首提
+//	  ProblemInput 平铺 Invoke → chunk 流翻译下行 → 挂起态 Save；pending
+//	  缺失且仅 query → "没有进行中的诊断"提示。
+//	全空 → 载荷为空提示。
 //
 // Python 对应物：AgentWebSocketServer._handle_message 诊断分支（域 31 新增）。
 func (r *DiagnosisRunner) HandleSend(ctx context.Context, requestID, channelID, sessionID string,
@@ -135,16 +140,20 @@ func (r *DiagnosisRunner) HandleSend(ctx context.Context, requestID, channelID, 
 		Str("kind", sendKindName(kind)).
 		Msg("diagnosis runner: chat.send classified")
 	switch kind {
-	case diagstate.SendKindFirstSubmit:
-		if pending != nil {
-			return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "已有进行中的诊断，请先回应挂起卡片或补充特征")
-		}
-		return r.invokeFirst(ctx, requestID, channelID, sessionID, sess, params)
-	case diagstate.SendKindAnswers, diagstate.SendKindFreeText:
+	case diagstate.SendKindAnswers:
 		if pending == nil {
 			return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "没有进行中的诊断，请重新提交问题（title + 描述）")
 		}
 		return r.invokeResume(ctx, requestID, channelID, sessionID, sess, pending, params)
+	case diagstate.SendKindFirstSubmit, diagstate.SendKindFreeText:
+		if pending != nil {
+			// 方案A pending 优先：带 title 的载荷同样并入特征恢复，不再拦截
+			return r.invokeResume(ctx, requestID, channelID, sessionID, sess, pending, params)
+		}
+		if kind == diagstate.SendKindFreeText {
+			return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "没有进行中的诊断，请重新提交问题（title + 描述）")
+		}
+		return r.invokeFirst(ctx, requestID, channelID, sessionID, sess, params)
 	default:
 		return r.emitOnly(ctx, requestID, channelID, sessionID, "chat.error", "chat.send 载荷为空，无法识别意图")
 	}
@@ -270,7 +279,8 @@ func (r *DiagnosisRunner) invokeResume(ctx context.Context, requestID, channelID
 //	  buildInteractiveInputFromAnswers（build_inputs.go，chat.resume 同款编排）
 //	  → ii.Update(交互ID, {"answers": {...}} 归一化) 节点信箱绑定——信箱键=
 //	  卡面交互 ID（转换链 request_id=InteractionOutput.ID=节点 executable ID）。
-//	裸文本：pending.ComponentID 非空（诊断模式必能寻址）→ UserInputs 绑定
+//	裸文本：恢复文本 query 优先、空则回落 title（方案A）；pending.ComponentID
+//	  非空（诊断模式必能寻址）→ UserInputs 绑定
 //	  （react 同款 componentIDs 非空分支：ii.Update(compID, text)——队列元素
 //	  string，intent ExtractUserAnswer string 分支 / guidance MergeGuidanceAnswers
 //	  string 分支（mergeFreeText→Extras）均可消费）；ComponentID 缺失才回落
@@ -307,16 +317,21 @@ func (r *DiagnosisRunner) buildInteractiveInput(params map[string]any,
 		// 31.9 I2 同款）
 		return interaction.NewInteractiveInput(map[string]any{"answers": params["answers"]})
 	default:
-		// 裸文本：pending 可寻址 → UserInputs 绑定（react 同款）；不可寻址 →
-		// RawInputs 全局回落
+		// 裸文本：恢复文本 query 优先，空则回落 title（方案A：pending 活跃时
+		// title+query 同现/仅 title 的载荷并入特征恢复）。pending 可寻址 →
+		// UserInputs 绑定（react 同款）；不可寻址 → RawInputs 全局回落
+		text := diagStrOf(params["query"])
+		if text == "" {
+			text = diagStrOf(params["title"])
+		}
 		if pending != nil && pending.ComponentID != "" {
 			ii, err := interaction.NewInteractiveInput()
 			if err != nil {
 				return nil, err
 			}
-			return ii, ii.Update(pending.ComponentID, diagStrOf(params["query"]))
+			return ii, ii.Update(pending.ComponentID, text)
 		}
-		return interaction.NewInteractiveInput(diagStrOf(params["query"]))
+		return interaction.NewInteractiveInput(text)
 	}
 }
 

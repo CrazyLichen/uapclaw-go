@@ -32,7 +32,8 @@
 //	diagnosis/settle/          # SettleNode 沉淀节点（表驱动落库/抽取/归一去重；见其 doc.go）
 //
 // 后续归属：31.6 AgentNode 节点子包（实施时入图，装配处注释占位解除）；
-// 31.10 runner 信箱层（归属判定/单活跃实例复用 interrupt.MatchAnswers）。
+// 31.10 runner 信箱层（send 输入形态判定 ClassifySendInput / pending 优先
+// 恢复寻址复用 interrupt.MatchAnswers）。
 //
 // 对应设计文档：docs/superpowers/specs/2026-11-26-ticket-workflow-design.md
 // 本批 spec：docs/superpowers/specs/2026-12-01-domain31-31.9-graph-assembly-design.md

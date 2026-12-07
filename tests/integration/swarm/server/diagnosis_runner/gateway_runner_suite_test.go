@@ -396,9 +396,9 @@ func (s *GatewayRunnerSuite) TestJ1_intent卡点卡恢复_单向命中终态() {
 	s.NotEmpty(chunkTexts(chunks), "命中方案段外发（ConfirmNode 代理）")
 	s.Nil(askUserChunk(chunks), "confirm 卡不推送工单（拦截）")
 
-	// 挂起期单活跃拦截
-	errC := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
-	s.NotNil(errC, "confirm 挂起期首提应被单活跃拦截")
+	// [2026-12-16 方案A] 挂起期带 title 的载荷并入特征恢复，不再拦截
+	resumed := d.sendFirst("另一个问题", "另一单描述")
+	s.Nil(errorChunk(resumed), "pending 优先：不再拦截: %v", errorChunk(resumed))
 
 	// 保留字回调 → 终态 → pending 清除（再次首提不被拦截）
 	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
@@ -492,7 +492,7 @@ func (s *GatewayRunnerSuite) TestJ3_点卡恢复_续跑至终态() {
 	s.Require().NotNil(chunks, "恢复应有产出")
 	s.Nil(errorChunk(chunks), "确认解决不应报错: %v", errorChunk(chunks))
 
-	// pending 清除合法性：再次首提不被单活跃拦截（无"已有进行中的诊断"错误）
+	// pending 清除合法性：再次首提正常走首提链（方案A 后不存在单活跃拦截）
 	chunks2 := d.sendFirst("另一个问题", "另一单描述")
 	s.Nil(errorChunk(chunks2), "终态后 pending 应已清除")
 }
@@ -517,8 +517,9 @@ func (s *GatewayRunnerSuite) TestJ4_裸文本恢复_双分支() {
 	s.NotNil(chunks, "恢复应有产出")
 }
 
-// TestJ5_单活跃与首提校验 pending 活跃时首提 → 单活跃提示；缺 title → 校验错误。
-func (s *GatewayRunnerSuite) TestJ5_单活跃与首提校验() {
+// TestJ5_pending优先与首提校验 [2026-12-16 方案A] pending 活跃时带 title 的
+// 载荷并入特征恢复（不拦截）；无挂起缺 title → 首提校验错误。
+func (s *GatewayRunnerSuite) TestJ5_pending优先与首提校验() {
 	seeds := []common.TextChunk{
 		tripleChunk("c-1", "doc-m1", "收不到消息", "证书过期", "更换证书"),
 		tripleChunk("c-2", "doc-m2", "收不到消息", "路由配置错误", "修正路由表"),
@@ -526,7 +527,7 @@ func (s *GatewayRunnerSuite) TestJ5_单活跃与首提校验() {
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
 	// 首提校验失败（title 缺失）——须在无 pending 时测（有 pending 时
-	// query 走裸文本恢复分支，不进首提校验）
+	// 同载荷走特征恢复分支，不进首提校验）
 	errC2 := errorChunk(d.sendFirst("", "只有描述没标题"))
 	s.Require().NotNil(errC2)
 	s.Contains(errC2["message"], "title")
@@ -535,10 +536,10 @@ func (s *GatewayRunnerSuite) TestJ5_单活跃与首提校验() {
 	s.Require().NotNil(first)
 	s.NotEmpty(chunkTexts(first), "单向命中方案段外发（挂起在 confirm，pending 活跃）")
 
-	// 单活跃
-	errC := errorChunk(d.sendFirst("再来一单", "x"))
-	s.Require().NotNil(errC)
-	s.Contains(errC["message"], "已有进行中的诊断")
+	// pending 优先：带 title 的载荷并入特征恢复，产出续跑段而非拦截错误
+	chunks := d.sendFirst("再来一单", "x")
+	s.Nil(errorChunk(chunks), "pending 活跃时不再拦截: %v", errorChunk(chunks))
+	s.NotEmpty(chunkTexts(chunks), "恢复续跑应有产出")
 }
 
 // TestJ6_断线重弹_历史增量重放 挂起后重连读历史 → 最新 ask_user 记录可重弹卡
@@ -568,9 +569,9 @@ func (s *GatewayRunnerSuite) TestJ6_断线重弹_历史增量重放() {
 	s.Require().NotNil(lastFinal, "应存在可重放的方案段 final 记录")
 	s.NotNil(lastFinal["id"], "记录自带 id（幂等重放）")
 	s.NotNil(lastFinal["timestamp"], "记录自带时间戳（幂等重放）")
-	// pending 活跃证明（重连后原流程仍处挂起）
-	errC := errorChunk(d.sendFirst("再来一单", "x"))
-	s.NotNil(errC, "重连后单活跃拦截应触发（pending 活跃）")
+	// pending 活跃证明（重连后原流程仍处挂起；方案A：并入特征恢复而非拦截）
+	resumed := d.sendFirst("再来一单", "x")
+	s.Nil(errorChunk(resumed), "pending 活跃：并入特征恢复而非拦截: %v", errorChunk(resumed))
 }
 
 // TestJ7_business升级命中_链路断言 history 无命中种子 → scope 升级 business
@@ -602,8 +603,9 @@ func (s *GatewayRunnerSuite) TestJ7_business升级命中_方案段出口() {
 
 	// 挂起期 pending 活跃（旧断言"终态后 pending 应已清除"不成立——产出与
 	// 确认分离，流程停在 confirm 等待表态）
-	errC := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
-	s.NotNil(errC, "confirm 挂起期首提应被单活跃拦截")
+	// [2026-12-16 方案A] 挂起期带 title 的载荷并入特征恢复，不再拦截
+	resumed := d.sendFirst("另一个问题", "另一单描述")
+	s.Nil(errorChunk(resumed), "pending 优先：不再拦截: %v", errorChunk(resumed))
 
 	// 保留字回调 → 终态（零重复 final）
 	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})

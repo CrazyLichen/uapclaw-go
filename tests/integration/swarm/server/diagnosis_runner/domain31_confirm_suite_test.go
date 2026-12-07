@@ -62,9 +62,9 @@ func (s *GatewayConfirmSuite) TestJ7_1_ConfirmResolvedCallback() {
 	// ② 拦截合法性：无 ask_user 卡外发（工单模式 confirm 拦截，spec §3）
 	s.Nil(askUserChunk(chunks), "diagnosis_confirm 帧应被拦截不外发")
 
-	// ③ 单活跃：pending 活跃期新首提被拦
-	errC := errorChunk(d.sendFirst("另一个问题", "另一单描述"))
-	s.NotNil(errC, "pending 活跃期首提应报单活跃")
+	// ③ [2026-12-16 方案A] pending 优先：带 title 的载荷并入特征恢复，不再拦截
+	supp := d.sendFirst("另一个问题", "另一单描述")
+	s.Require().NotNil(supp, "挂起期载荷并入特征恢复而非单活跃拦截")
 
 	// ④ 关单回调：answers={"confirm":"resolved"} → 终态（零重复 final、无 error）
 	resumed := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})

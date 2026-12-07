@@ -106,9 +106,12 @@ func TestHandleSend_首提(t *testing.T) {
 	assert.Equal(t, "intent_node", p.ComponentID)
 }
 
-// TestHandleSend_单活跃 pending 活跃时收到首提类输入 → 提示帧，不 Invoke。
-func TestHandleSend_单活跃(t *testing.T) {
-	ff := &fakeWorkflowFactory{outputs: []*workflowbase.WorkflowOutput{pendingOut("r-1")}}
+// TestHandleSend_pending优先 [2026-12-16 方案A] pending 活跃时带 title 的载荷
+// 不再拦截，一律并入特征恢复：query 优先、空则回落 title。
+func TestHandleSend_pending优先(t *testing.T) {
+	ff := &fakeWorkflowFactory{outputs: []*workflowbase.WorkflowOutput{
+		pendingOut("r-1"), pendingOut("r-2"), pendingOut("r-3"),
+	}}
 	r := &DiagnosisRunner{assemble: func() (WorkflowInvoker, error) { return wfOf(ff), nil }}
 	sess := newRunnerTestSession()
 	sink := &recordingSink{}
@@ -118,13 +121,21 @@ func TestHandleSend_单活跃(t *testing.T) {
 		map[string]any{"title": "新问题", "query": "d"}))
 	require.Equal(t, 1, ff.calls)
 
-	// 再发首提 → 单活跃提示，Invoke 次数不变
+	// 带 title 的首提形态载荷 → 并入特征恢复（query 优先），Invoke 次数递增
 	require.NoError(t, r.HandleSend(context.Background(), "req2", "ch", "sess-1", sess,
 		map[string]any{"title": "再来一单", "query": "x"}))
-	assert.Equal(t, 1, ff.calls, "单活跃：不再 Invoke")
-	last := sink.events[len(sink.events)-1]
-	assert.Equal(t, "chat.error", last["event_type"])
-	assert.Contains(t, fmt.Sprint(last["message"]), "已有进行中的诊断")
+	require.Equal(t, 2, ff.calls, "pending 优先：不再拦截，恢复续跑")
+	ii, ok := ff.lastIn.(*interaction.InteractiveInput)
+	require.True(t, ok)
+	assert.Equal(t, "x", ii.UserInputs["intent_node"])
+
+	// 仅 title 无 query → 恢复文本回落 title
+	require.NoError(t, r.HandleSend(context.Background(), "req3", "ch", "sess-1", sess,
+		map[string]any{"title": "只带标题"}))
+	require.Equal(t, 3, ff.calls)
+	ii, ok = ff.lastIn.(*interaction.InteractiveInput)
+	require.True(t, ok)
+	assert.Equal(t, "只带标题", ii.UserInputs["intent_node"])
 }
 
 // TestHandleSend_点卡恢复 answers 命中 pending → UserInputs 绑定组件恢复 →
