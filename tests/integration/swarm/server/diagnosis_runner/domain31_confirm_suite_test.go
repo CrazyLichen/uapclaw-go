@@ -47,9 +47,7 @@ func (s *GatewayConfirmSuite) TestJ7_1_ConfirmResolvedCallback() {
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
 	// 前置：intent 卡 → 点卡 → 检索命中 → confirm 挂起
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	chunks := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	for i, c := range chunks {
 		if c != nil {
 			s.T().Logf("DBGJ71 chunk[%d] payload=%v", i, c.Payload)
@@ -95,9 +93,7 @@ func (s *GatewayConfirmSuite) TestJ7_2_ConfirmUnresolvedReentryDedup() {
 	d := newDiagnosisEnv(s.T(), historySeeds, businessSeeds)
 
 	// 前置：intent 卡 → 点卡 → history 命中 → confirm 挂起
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	chunks := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	texts := chunkTexts(chunks)
 	s.Require().Len(texts, 1, "前置：history 方案段")
 	s.Require().Nil(askUserChunk(chunks), "前置：confirm 挂起拦截")
@@ -132,9 +128,7 @@ func (s *GatewayConfirmSuite) TestJ7_3_AgentPlaceholderBoundary() {
 	d := newDiagnosisEnv(s.T(), nil, businessSeeds)
 
 	// 前置：intent 卡 → 点卡 → history 无命中（无种子）→ 升级 business → 命中
-	first := d.sendFirst("网关 5xx", "网关高峰期大量 5xx")
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "消息服务")
+	chunks := d.sendFirst("网关 5xx", "网关高峰期大量 5xx")
 	s.Require().NotNil(chunkTexts(chunks), "前置：business 命中方案段")
 	s.Require().Nil(askUserChunk(chunks), "前置：confirm 挂起拦截")
 
@@ -154,9 +148,7 @@ func (s *GatewayConfirmSuite) TestJ7_4_PendingHistoryTrail() {
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first))
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	chunks := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	s.Require().Len(chunkTexts(chunks), 1)
 
 	// 历史落盘合法性：final 段入 history.json；confirm 卡不落盘（拦截帧不入
@@ -174,7 +166,9 @@ func (s *GatewayConfirmSuite) TestJ7_4_PendingHistoryTrail() {
 		}
 	}
 	s.Require().GreaterOrEqual(finalCount, 1, "结论段落历史（断线重放源）")
-	s.Equal(1, cardCount, "仅 intent 卡落历史——confirm 卡被拦截不入 emit 白名单")
+	// 2026-12-06 收窄：intent 卡退役——ask_user 卡 0 落盘（confirm 卡拦截
+	// 不入 emit 白名单；guidance 表象卡未触发）
+	s.Equal(0, cardCount, "无 ask_user 卡落盘（intent 卡退役 + confirm 卡拦截）")
 }
 
 // finalJoinTexts 全部 final 段拼接（重播差异断言用）。
