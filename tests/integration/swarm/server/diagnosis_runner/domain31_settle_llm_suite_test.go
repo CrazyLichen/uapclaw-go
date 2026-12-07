@@ -262,20 +262,13 @@ func settleGraphKBFromDomain(t *testing.T, dom *kbadmin.Domain) *knowledgebaseGr
 	return kb.(*knowledgebaseGraphKB)
 }
 
-// runEnvResolved 标准轮（J harness 形态）
+// runEnvResolved 标准轮（J harness 形态；2026-12-06 收窄：首提直达方案段+
+// confirm 挂起，component 形参保留调用面兼容）
 func runEnvResolved(t *testing.T, d *diagnosisEnv, title, desc, component string) {
 	t.Helper()
-	first := d.env.Send(string(schema.ReqMethodChatSend),
+	_ = component
+	rid := d.env.Send(string(schema.ReqMethodChatSend),
 		map[string]any{"title": title, "query": desc}, d.sess, true)
-	firstChunks := d.env.AwaitStreamEnd(first)
-	card := askUserChunk(firstChunks)
-	require.NotNil(t, card, "intent 卡挂起")
-	rid := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
-		"answers": []any{map[string]any{
-			"question": intentCardQuestion, "selected_options": []any{component},
-		}},
-		"source": "ask_user_interrupt", "request_id": card["request_id"],
-	}, d.sess, true)
 	hitChunks := d.env.AwaitStreamEnd(rid)
 	require.NotEmpty(t, chunkTexts(hitChunks), "命中方案段外发")
 	final := d.env.Send(string(schema.ReqMethodChatSend), map[string]any{
@@ -413,10 +406,7 @@ func TestWSLLMFullChainSuite(t *testing.T) {
 		tripleChunk("c-h1", "doc-fh1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
 	}
 	dA := newLLMEnv(t, historySeedsA, nil)
-	firstA := dA.sendFirst("收不到消息", "发送消息后无任何响应")
-	cardA := askUserChunk(firstA)
-	require.NotNil(t, cardA, "A：intent 卡挂起")
-	planChunks := dA.sendPointCard(cardA, intentCardQuestion, "推送服务")
+	planChunks := dA.sendFirst("收不到消息", "发送消息后无任何响应")
 	require.NotEmpty(t, chunkTexts(planChunks), "A：方案段外发")
 	// 自然语言认可（非保留字——真 LLM 分类 confirmed → settle）
 	resolvedA := dA.sendResume(map[string]any{"query": "搞定了，推送恢复正常了，谢谢"})
@@ -454,10 +444,7 @@ func TestWSLLMFullChain_B(t *testing.T) {
 	//（不受 round 限制）——自然语言未解决（真 LLM 分类 unresolved）→ back
 	// 重入 SentRootCauses 过滤推进下一 Top1 → 全部发完无新结果 → 耗尽
 	// upgrade → agent 缺位 → 边界 settle ──
-	firstB := d.sendFirst("收不到消息", "发送后无响应")
-	cardB := askUserChunk(firstB)
-	require.NotNil(t, cardB, "B：intent 卡挂起")
-	plan1 := d.sendPointCard(cardB, intentCardQuestion, "推送服务")
+	plan1 := d.sendFirst("收不到消息", "发送后无响应")
 	require.Contains(t, strings.Join(chunkTexts(plan1), ""), "更换 TLS 证书", "B：Top1（证书过期）直答")
 	require.Nil(t, askUserChunk(plan1), "B：confirm 卡拦截不外发（工单模式 UI 契约）")
 	// 自然语言未解决（真 LLM 分类 unresolved_supplement）→ back → 过滤推进
@@ -486,10 +473,7 @@ func TestWSLLMFullChain_C(t *testing.T) {
 			[]string{"核对网关推送地址配置"}),
 	}
 	dC := newLLMEnv(t, historySeedsC, businessSeedsC)
-	firstC := dC.sendFirst("收不到消息", "发送消息后无任何响应")
-	cardC := askUserChunk(firstC)
-	require.NotNil(t, cardC, "C：intent 卡挂起")
-	planC := dC.sendPointCard(cardC, intentCardQuestion, "推送服务")
+	planC := dC.sendFirst("收不到消息", "发送消息后无任何响应")
 	require.NotEmpty(t, chunkTexts(planC), "C：history 方案段")
 	reC := dC.sendResume(map[string]any{"query": "还是不行，重启后依然复现"})
 	require.NotEmpty(t, chunkTexts(reC), "C：裸文本恢复后新结论外发")
@@ -557,11 +541,9 @@ func TestWSLLMFullChain_D(t *testing.T) {
 	d := newLLMEnv(t, historySeeds, businessSeeds)
 	kb := settleGraphKBFromDomain(t, d.kbDomain)
 
-	// ① intent 卡 → 点卡 → 多表象 → 表象选择卡挂起
+	// ① 首提直达判定树表象卡（2026-12-06 收窄：无 intent 卡）
 	first := d.sendFirst("推送异常", "推送链路有问题")
-	require.NotNil(t, askUserChunk(first), "D：intent 卡挂起")
-	afterIntent := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
-	symCard := askUserChunk(afterIntent)
+	symCard := askUserChunk(first)
 	require.NotNil(t, symCard, "D：多表象 → 表象选择卡挂起")
 
 	// ② 自由文本回复 → guidance.MatchSymptom 真实 LLM 判别 → 锁定"推送收不到"

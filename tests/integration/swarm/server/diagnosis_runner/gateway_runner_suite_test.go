@@ -137,10 +137,13 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 	}))
 	t.Cleanup(rerankSrv.Close)
 
-	// guidance LLM 端点（协议边界替身：OpenAI 兼容 /chat/completions 返回
-	// 固定判别问题 JSON；问题内容可预测 → J2 逐字段断言）。
+	// guidance LLM 端点（协议边界替身：OpenAI 兼容 /chat/completions）。
 	// 31.6：stream:true 请求（AgentNode DeepAgent 流式）→ SSE delta 帧——
-	// 同一替身双形态，Invoke（guidance/confirm 分类）走 JSON、Stream 走 SSE
+	// 同一替身双形态，Invoke（guidance/confirm 分类）走 JSON、Stream 走 SSE。
+	// 2026-12-06 桩分化：润色提示词（polishPrompt"工单排查助手"标记）→ 回显
+	// 提示词内案例文本（内容断言种子关键词命中；31.5y 润色接入后回显
+	// guidanceJSON 会污染方案段——J1b/J7 基线破坏根因）；其余 → 固定判别
+	// 问题 JSON（J2 逐字段断言预期）。
 	guidanceSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// 31.5y polish 挂进真实装配后与 guidance 共用同一模型条目——按提示词
 		// 指纹分流：润色请求（"工单排查助手"）忠实回显案例原文（=忠实润色的
@@ -165,15 +168,36 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 			return
 		}
 		var req struct {
-			Stream bool `json:"stream"`
+			Stream   bool `json:"stream"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		userText := ""
+		for _, m := range req.Messages {
+			if m.Role == "user" {
+				if s, ok := m.Content.(string); ok {
+					userText = s
+				}
+			}
+		}
+		content := guidanceJSON
+		// 前缀判别（润色提示词固定开头）：只回显"历史案例："之后的案例正文——
+		// 整段回显会把提示词样例文本带进案例正文，settle 抽取桩误判后回显
+		// 抽取模板 → 占位三元组入库（S1b 实证）
+		if strings.HasPrefix(userText, "你是工单排查助手") {
+			if idx := strings.Index(userText, "历史案例："); idx >= 0 {
+				content = strings.TrimSpace(userText[idx+len("历史案例："):])
+			}
+		}
 		if req.Stream {
 			w.Header().Set("Content-Type", "text/event-stream")
 			fl := w.(http.Flusher)
 			payload, _ := json.Marshal(map[string]any{
 				"choices": []map[string]any{
-					{"delta": map[string]any{"role": "assistant", "content": guidanceJSON}},
+					{"delta": map[string]any{"role": "assistant", "content": content}},
 				},
 			})
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
@@ -184,7 +208,7 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{
-				{"message": map[string]any{"role": "assistant", "content": guidanceJSON}},
+				{"message": map[string]any{"role": "assistant", "content": content}},
 			},
 		})
 	}))
@@ -234,15 +258,8 @@ models:
       is_default: true
 `, dataDir, embedSrv.URL, rerankSrv.URL, guidanceSrv.URL)
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
-	// 诊断工作流配置（31.9 套件同源：轮数上限 3 + 组件清单漏斗①别名面）
-	wfYaml := `guidance_rounds_limit: 3
-components:
-  - name: 推送服务
-    aliases: [push]
-    description: 消息推送下发链路
-  - name: 消息服务
-    description: 即时消息收发
-`
+	// 诊断工作流配置（2026-12-06 收窄：组件清单段退役，仅轮数上限）
+	wfYaml := "guidance_rounds_limit: 3\n"
 	require.NoError(t, os.WriteFile(filepath.Join(cfgDir, "diagnosis_workflow.yaml"), []byte(wfYaml), 0o644))
 	t.Setenv(pathutil.EnvDataDir, dataDir)
 	pathutil.ResetCache()
@@ -361,9 +378,6 @@ func errorChunk(chunks []*schema.AgentResponseChunk) map[string]any {
 	return nil
 }
 
-// intentCardQuestion intent 卡组件选择问题文本（漏斗①卡面键）。
-const intentCardQuestion = "请选择出现问题的组件（可选 Other 手动填写）："
-
 // ──────────────────────────── 用例 ────────────────────────────
 
 // TestJ1_intent卡点卡恢复_单向命中_final段合法性 真实引擎全链：首提缺组件
@@ -375,15 +389,10 @@ func (s *GatewayRunnerSuite) TestJ1_intent卡点卡恢复_单向命中终态() {
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	// 首提：缺组件 → intent 卡挂起
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first), "缺组件应挂起 intent 卡")
-
-	// 点卡恢复：选组件 → 真实检索单向命中 → confirm 挂起（[31.7 接回改写]
-	// 旧语义"confirm 出口直达终态"不成立——产出与确认分离，流程停在 confirm
-	// 等待表态，pending 活跃）
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
-	s.Require().NotNil(chunks, "恢复应有产出")
+	// 首提（2026-12-06 收窄：intent 不再问组件）→ 真实检索单向命中 → 方案段
+	// final + confirm 挂起（产出与确认分离，pending 活跃）
+	chunks := d.sendFirst("收不到消息", "发送消息后无任何响应")
+	s.Require().NotNil(chunks, "首提应有产出")
 	s.NotEmpty(chunkTexts(chunks), "命中方案段外发（ConfirmNode 代理）")
 	s.Nil(askUserChunk(chunks), "confirm 卡不推送工单（拦截）")
 
@@ -409,10 +418,7 @@ func (s *GatewayRunnerSuite) TestJ1b_单向命中方案final段断言() {
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	chunks := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	texts := chunkTexts(chunks)
 	s.Require().NotEmpty(texts, "命中方案应有 chat.final 段（节点自提交流）")
 
@@ -448,26 +454,23 @@ func (s *GatewayRunnerSuite) TestJ2_多向引导挂起_askuser卡逐项断言() 
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	chunks := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	// Top1（证书过期）直答：方案段 + confirm 确认卡
 	s.NotEmpty(chunkTexts(chunks), "Top1 结论段外发")
 	s.Contains(strings.Join(chunkTexts(chunks), ""), "更换证书", "Top1 根因方案")
 	// confirm 卡被工单模式拦截不外发（31.7 UI 契约：方案段先行，用户直接回响应）
 	s.Nil(askUserChunk(chunks), "confirm 卡拦截不外发")
 
-	// 卡入历史（断线重放依据：拦截发生在翻译层，挂起帧已落 session 历史）
+	// 方案段落历史（断线重放依据：chat.final 白名单；confirm 卡拦截不落盘）
 	records, err := session.ReadHistoryRecords(d.sess)
 	s.Require().NoError(err)
 	found := false
 	for _, rec := range records {
-		if et, _ := rec["event_type"].(string); et == "chat.ask_user_question" {
+		if et, _ := rec["event_type"].(string); et == "chat.final" {
 			found = true
-			s.NotNil(rec["questions"], "卡面 questions 必须落历史（重弹依据）")
 		}
 	}
-	s.True(found, "ask_user 卡应落历史")
+	s.True(found, "chat.final 方案段应落历史")
 }
 
 // TestJ3_点卡恢复_续跑至终态（2026-12-16 定稿语义）：Top1 直答 → confirm 卡
@@ -480,9 +483,7 @@ func (s *GatewayRunnerSuite) TestJ3_点卡恢复_续跑至终态() {
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	first := d.sendFirst("收不到消息", "发送后无响应")
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	planChunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	planChunks := d.sendFirst("收不到消息", "发送后无响应")
 	s.NotEmpty(chunkTexts(planChunks), "Top1 结论段外发")
 	s.Nil(askUserChunk(planChunks), "confirm 卡拦截不外发")
 
@@ -509,9 +510,10 @@ func (s *GatewayRunnerSuite) TestJ4_裸文本恢复_双分支() {
 	s.Require().NotNil(errC)
 	s.Contains(errC["message"], "没有进行中的诊断")
 
-	// intent 卡挂起后裸文本 → 就绪归并（组件并入）→ 真实检索产出
-	s.Require().NotNil(askUserChunk(d.sendFirst("收不到消息", "发送后无响应")))
-	chunks := d.sendResume(map[string]any{"query": "推送服务 偶发"})
+	// confirm 挂起后裸文本 → 确认补充（classifier nil 兜底 unresolved_supplement）
+	// → 退回源节点重检索 → 真实检索产出
+	d.sendFirst("收不到消息", "发送后无响应")
+	chunks := d.sendResume(map[string]any{"query": "还是不行，重启后依然收不到"})
 	s.NotNil(chunks, "恢复应有产出")
 }
 
@@ -529,8 +531,9 @@ func (s *GatewayRunnerSuite) TestJ5_单活跃与首提校验() {
 	s.Require().NotNil(errC2)
 	s.Contains(errC2["message"], "title")
 
-	firstCard := askUserChunk(d.sendFirst("收不到消息", "发送后无响应"))
-	s.Require().NotNil(firstCard)
+	first := d.sendFirst("收不到消息", "发送后无响应")
+	s.Require().NotNil(first)
+	s.NotEmpty(chunkTexts(first), "单向命中方案段外发（挂起在 confirm，pending 活跃）")
 
 	// 单活跃
 	errC := errorChunk(d.sendFirst("再来一单", "x"))
@@ -547,22 +550,27 @@ func (s *GatewayRunnerSuite) TestJ6_断线重弹_历史增量重放() {
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	s.Require().NotNil(askUserChunk(d.sendFirst("收不到消息", "发送后无响应")))
+	first := d.sendFirst("收不到消息", "发送后无响应")
+	s.Require().NotEmpty(chunkTexts(first), "单向命中方案段外发")
 
-	// 断线重连兜底：history.get 增量（倒序含最新未配对 ask_user 卡）
+	// 断线重连兜底：history.get 增量（挂起证据=方案段 final 记录 + confirm
+	// pending 活跃；2026-12-06 收窄后 confirm 卡拦截不外发不落历史，
+	// 重放源=方案段 final——31.10 E7 白名单语义不变）
 	records, err := session.ReadHistoryRecords(d.sess)
 	s.Require().NoError(err)
 	s.Require().NotEmpty(records)
-	var lastAskUser map[string]any
+	var lastFinal map[string]any
 	for _, rec := range records {
-		if et, _ := rec["event_type"].(string); et == "chat.ask_user_question" {
-			lastAskUser = rec
+		if et, _ := rec["event_type"].(string); et == "chat.final" {
+			lastFinal = rec
 		}
 	}
-	s.Require().NotNil(lastAskUser, "应存在可重弹的挂起卡记录")
-	s.NotNil(lastAskUser["id"], "记录自带 id（幂等重放）")
-	s.NotNil(lastAskUser["timestamp"], "记录自带时间戳（幂等重放）")
-	assert.NotNil(s.T(), lastAskUser["questions"], "重弹依据 questions 在记录中")
+	s.Require().NotNil(lastFinal, "应存在可重放的方案段 final 记录")
+	s.NotNil(lastFinal["id"], "记录自带 id（幂等重放）")
+	s.NotNil(lastFinal["timestamp"], "记录自带时间戳（幂等重放）")
+	// pending 活跃证明（重连后原流程仍处挂起）
+	errC := errorChunk(d.sendFirst("再来一单", "x"))
+	s.NotNil(errC, "重连后单活跃拦截应触发（pending 活跃）")
 }
 
 // TestJ7_business升级命中_链路断言 history 无命中种子 → scope 升级 business
@@ -583,10 +591,7 @@ func (s *GatewayRunnerSuite) TestJ7_business升级命中_方案段出口() {
 	}
 	d := newDiagnosisEnv(s.T(), historySeeds, businessSeeds)
 
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	chunks := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	texts := chunkTexts(chunks)
 	s.Require().NotEmpty(texts, "business 命中方案应有 chat.final 段（ConfirmNode WriteStream 代理）")
 

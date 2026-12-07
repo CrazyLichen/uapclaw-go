@@ -66,9 +66,7 @@ func deltaTexts(chunks []*schema.AgentResponseChunk) []string {
 func (s *AgentNodeSuite) runToAgentConfirm(title, desc string) (*diagnosisEnv, []*schema.AgentResponseChunk) {
 	var historySeeds, businessSeeds []common.TextChunk
 	d := newDiagnosisEnv(s.T(), historySeeds, businessSeeds)
-	first := d.sendFirst(title, desc)
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	chunks := d.sendFirst(title, desc)
 	s.Require().NotEmpty(chunkTexts(chunks), "双库无果 → agent 兜底结论应经 answer 帧出 final")
 	return d, chunks
 }

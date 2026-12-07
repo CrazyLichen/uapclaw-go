@@ -29,7 +29,6 @@ import (
 	diagnosis "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/intent"
 	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/workflowbase"
@@ -132,13 +131,9 @@ models:
 	s.T().Setenv("UAPCLAW_DATA_DIR", s.dataDir)
 	pathutil.ResetCache()
 
-	// 诊断工作流配置（静态组件清单——漏斗①别名面）
+	// 诊断工作流配置（2026-12-06 收窄：组件清单段退役）
 	s.cfg = diagstate.LoadWorkflowConfig("")
 	s.cfg.GuidanceRoundsLimit = 3
-	s.cfg.Components = []diagstate.ComponentConfig{
-		{Name: "推送服务", Aliases: []string{"push"}, Description: "消息推送下发链路"},
-		{Name: "消息服务", Description: "即时消息收发"},
-	}
 }
 
 // newCase 独立 KB 域 + 种子 + 全图装配 + 会话（用例间零泄漏）。
@@ -170,7 +165,7 @@ func (s *GraphSuite) newCase(seeds []common.TextChunk) (*workflow.Workflow, *ses
 	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 		return `{"questions":[{"question":"偶发还是必现？","options":[{"label":"偶发","value":"偶发"},{"label":"必现","value":"必现"}],"multi_select":false,"header":"频率"}]}`, nil
 	})
-	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg, nil,
+	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
 		g, nil, nil, nil, &agent.Deps{
@@ -251,55 +246,43 @@ func singleHitSeeds() []common.TextChunk {
 	}
 }
 
-// TestI2_intent卡点卡恢复_单向命中确认出口 单三元组种子 → 点卡（map 形态）
-// 恢复 → 就绪 → history 真实检索单向命中 → ActConfirm 缺位直达 settle 终组件
-// （边界出口）→ Completed。
-func (s *GraphSuite) TestI2_intent卡点卡恢复_单向命中确认出口() {
+// TestI2_单向命中确认出口（2026-12-06 收窄勘误：intent 卡退役——原"intent 卡
+// 点卡恢复"前置删除）单三元组种子 → 首跑直达 history 真实检索单向命中 →
+// ConfirmNode 挂起 → 保留字回调 → SettleNode 归档 → Completed。
+func (s *GraphSuite) TestI2_单向命中确认出口() {
 	w, sess, _, _ := s.newCase(singleHitSeeds())
 
-	// 首跑：缺组件 → INPUT_REQUIRED，挂起帧寻址 intent
-	out := s.invokeFirst(w, sess)
-	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State)
-	io := s.interactionFrame(out)
-	s.Equal("intent", io.ID, "挂起帧应寻址 intent 节点")
-
-	// 卡契约：组件选项为合并清单（含推送服务；漏斗①别名面）
-	card, ok := io.Value.(map[string]any)
-	s.Require().True(ok)
-	s.Contains(fmt.Sprintf("%v", card), "推送服务")
-
-	// 点卡恢复 → 检索真链（rerank 计数递增）→ 单向命中 → ConfirmNode 挂起
-	// [31.7/31.8 接回更新：确认与产出分离——产出段经 WriteStream 代理，卡不外发]
+	// 首跑：intent 直通（无挂起）→ 检索真链（rerank 计数递增）→ 单向命中 →
+	// ConfirmNode 挂起 [31.7/31.8 接回更新：确认与产出分离——产出段经
+	// WriteStream 代理，卡不外发]
 	before := s.rerankHits
-	out2 := s.resume(w, sess, map[string]any{
-		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务"},
-	})
-	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "单向命中应挂起 confirm 卡")
+	out := s.invokeFirst(w, sess)
+	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State, "单向命中应挂起 confirm 卡")
 	s.Greater(s.rerankHits, before, "history 检索应真实触发 rerank 阶段")
+	io := s.interactionFrame(out)
+	s.Equal("confirm", io.ID, "挂起帧应寻址 confirm 节点")
+
+	// 保留字回调 → SettleNode 归档 → 终态
+	out2 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out2.State, "确认解决经 SettleNode 归档后终态")
+}
+
+// TestI3_裸文本未解决退回再确认（2026-12-06 收窄勘误：intent 裸文本 Extras
+// 归并随组件判定退役；string 形态恢复语义由 confirm 未解决退回承载）→
+// 单向命中 confirm 挂起 → 未解决裸文本 → 退回重检索 → resolved 终态。
+func (s *GraphSuite) TestI3_裸文本未解决退回再确认() {
+	w, sess, _, _ := s.newCase(singleHitSeeds())
+
+	out := s.invokeFirst(w, sess)
+	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State, "单向命中应挂起 confirm 卡")
+
+	// 裸文本未解决 → confirm 退回 kbsearch 重检索 → 再挂 confirm 卡
+	out2 := s.resume(w, sess, "高峰期才出现")
+	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "未解决文本应退回再挂 confirm 卡")
+
 	// 保留字回调 → SettleNode 归档 → 终态
 	out3 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
 	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State, "确认解决经 SettleNode 归档后终态")
-}
-
-// TestI3_intent卡裸文本恢复_Extras并入再就绪 string 形态恢复（文本直答）→
-// 漏斗①未命中进 Extras → 再挂起 → 点卡就绪 → 单向命中 → 确认出口。
-func (s *GraphSuite) TestI3_intent卡裸文本恢复_Extras并入再就绪() {
-	w, sess, _, _ := s.newCase(singleHitSeeds())
-
-	out := s.invokeFirst(w, sess)
-	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State)
-
-	// 裸文本恢复：漏斗①不命中 → Extras 并入 → 轮数+1 → 再挂起
-	out2 := s.resume(w, sess, "高峰期才出现")
-	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "文本直答未命中组件应再挂起")
-
-	// 点卡恢复 → 就绪 → 检索 → [31.7/31.8 接回更新] ConfirmNode 挂起 → 确认 → 终态
-	out3 := s.resume(w, sess, map[string]any{
-		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "push"},
-	})
-	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out3.State, "别名 push 命中后应挂起 confirm 卡")
-	out4 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
-	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out4.State, "确认解决经 SettleNode 归档后终态")
 }
 
 // ──────────────────────────── I4/I7：多向判别引导多轮挂起恢复 → agent 出口 ────────────────────────────
@@ -315,14 +298,9 @@ func (s *GraphSuite) TestI4_I7_多向判别引导_多轮挂起恢复至agent出�
 		tripleChunk("c-2", "doc-it-2", "收不到消息", "下游限流", "高峰期限流扩容推送网关"),
 	})
 
-	// 首跑 → intent 卡挂起
-	out := s.invokeFirst(w, sess)
-	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State)
-
-	// 点卡就绪 → history 双根因同表象 → Top1 直出结论 → confirm 卡挂起
-	out2 := s.resume(w, sess, map[string]any{
-		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务"},
-	})
+	// 首跑（intent 直通，2026-12-06 收窄）→ history 双根因同表象 → Top1 直出
+	// 结论 → confirm 卡挂起
+	out2 := s.invokeFirst(w, sess)
 	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "Top1 直出结论应挂 confirm 卡")
 	io2 := s.interactionFrame(out2)
 	s.Equal("confirm", io2.ID, "挂起帧应寻址 confirm")
@@ -354,15 +332,10 @@ func (s *GraphSuite) TestI5_I6_I9_chunk无三元组_升级business_agent出口()
 		chunkOnly("c-x", "doc-x", "历史工单 T-X：收不到消息，处理记录：重启推送服务后恢复。"),
 	})
 
-	// 首跑挂起 → 点卡恢复
-	out := s.invokeFirst(w, sess)
-	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State)
+	// 首跑直达（intent 直通，2026-12-06 收窄）：空根因防御升级 → business
+	// 空库 → agent 失败出口 → confirm 卡挂起
 	before := s.rerankHits
-	out2 := s.resume(w, sess, map[string]any{
-		"answers": map[string]any{"请选择出现问题的组件（可选 Other 手动填写）：": "推送服务"},
-	})
-
-	// 空根因防御升级 → business 空库 → agent 失败出口 → confirm 卡挂起
+	out2 := s.invokeFirst(w, sess)
 	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State)
 	s.Greater(s.rerankHits, before, "history 检索应真实触发 rerank 阶段")
 	io2 := s.interactionFrame(out2)
@@ -382,71 +355,11 @@ func (s *GraphSuite) TestI8_断线重弹占位() {
 
 // ──────────────────────────── I1：漏斗②聚合清单 + 描述向量预计算（31.3 回填①） ────────────────────────────
 
-// TestI1_漏斗2聚合清单与描述向量预计算_真实链 FunnelRuntime 注入：合并清单
-// （静态 + 库内聚合计入"通知渠道"）+ 原型向量经真实 embedding 端点预计算 +
-// 漏斗③ HintInvoker 脚本桩（LLM 边界替身）→ 裸文本恢复"消息推送失败"经
-// ②近邻+③交叉验证采信 → 就绪 → 检索确认出口。
+// TestI1_漏斗2聚合清单与描述向量预计算_真实链 —— 2026-12-06 用户拍板组件
+// 判定整体收窄（intent 不做组件判定、kbsearch 不按组件过滤），FunnelRuntime/
+// 漏斗②③/库内聚合随语义退役，本用例整体退役（规则 13.3：显式登记非默默跳过）。
 func (s *GraphSuite) TestI1_漏斗2聚合清单与描述向量预计算_真实链() {
-	w0, _, hkb, bkb := s.newCase([]common.TextChunk{
-		tripleChunk("c-1", "doc-it-1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),
-	})
-	_ = w0
-
-	// 漏斗运行时：合并清单（静态 + 库内聚合计入项）+ 原型向量真实预计算
-	emb := rembedding.NewOpenAIEmbedding(rembedding.EmbeddingConfig{
-		ModelName: "test-embed", BaseURL: s.embedURL, APIKey: "k"})
-	comps := append([]diagstate.ComponentConfig{}, s.cfg.Components...)
-	comps = append(comps, diagstate.ComponentConfig{Name: "通知渠道", Description: "通知消息下发渠道"})
-	vecs := map[string][][]float64{}
-	for _, c := range comps {
-		v, err := emb.EmbedDocuments(context.Background(), []string{c.Description})
-		s.Require().NoError(err, "描述向量预计算应走真实 embedding 端点")
-		vecs[c.Name] = v
-	}
-	s.Require().NotEmpty(vecs["通知渠道"][0], "预计算向量非空")
-	funnel := &intent.FunnelRuntime{
-		Components: comps,
-		Vecs:       vecs,
-		Embedder:   emb,
-		HintInvoker: func(symptom string) (string, bool) {
-			// 漏斗③ LLM 边界替身：与 ② 近邻一致（全等向量平序 top1=推送服务）
-			// → 交叉采信；"通知渠道"（库内聚合计入项）已实证于卡 options
-			return "推送服务", true
-		},
-	}
-
-	g := guidance.NewGuidanceRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
-		return `{"questions":[{"question":"偶发还是必现？","options":[{"label":"偶发","value":"偶发"},{"label":"必现","value":"必现"}],"multi_select":false,"header":"频率"}]}`, nil
-	})
-	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg, funnel,
-		kbsearch.RetrievalDeps{KB: hkb, History: true},
-		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, nil, nil, &agent.Deps{
-			BuildAgent: func(ctx context.Context) (*harness.DeepAgent, error) {
-				return nil, errors.New("agent node not exercised in this suite")
-			},
-			BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
-				return map[string]any{"query": ""}
-			},
-		}, nil) // polishRt nil 降级确定性路径（31.5y 装配缝）
-	s.Require().NoError(err)
-
-	sess := session.NewSession(session.WithEnvs(map[string]any{}))
-	out := s.invokeFirst(w, sess)
-	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State)
-	s.Contains(fmt.Sprintf("%v", s.interactionFrame(out).Value), "通知渠道",
-		"合并清单应含库内聚合计入项（漏斗②清单+向量预计算面）")
-
-	// 裸文本恢复：漏斗①未命中 → ②近邻+③交叉一致 → 采信 → 就绪
-	// （卡 options 断言聚合清单：见首跑卡帧含"通知渠道"——库内聚合计入项）
-	// [31.7/31.8 接回更新] 就绪 → 检索命中 → ConfirmNode 挂起（确认与产出分离）→
-	// 保留字回调 → SettleNode 真实归档 → 终态
-	out2 := s.resume(w, sess, "消息推送失败")
-	s.Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State,
-		"②③交叉采信就绪后检索命中应挂起 confirm 卡")
-	out3 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
-	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State,
-		"确认解决应经 SettleNode 归档后终态")
+	s.T().Skipf("⤴️退役登记：组件漏斗 2026-12-06 收窄退役（31.3 spec 勘误），聚合清单/embedding 预计算实证面随语义删除")
 }
 
 // TestI10_mode分流面契约 诊断模式分流前置面（31.10 envelope 层消费契约，

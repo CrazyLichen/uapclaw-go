@@ -49,13 +49,12 @@ func settleCaseTexts(s *GatewayRunnerSuite, kb *knowledgebase.GraphKnowledgeBase
 	return res
 }
 
-// runToResolved 标准轮：首提 → intent 卡 → 点卡组件 → 命中方案段 → 确认解决。
-// 返回各阶段产出（断言用）。
+// runToResolved 标准轮（2026-12-06 收窄）：首提直达命中方案段（confirm 挂起）
+// → 确认解决。component 形参保留调用面兼容（不再参与驱动）。
 func runToResolved(s *GatewayRunnerSuite, d *diagnosisEnv, title, desc, component string) {
 	s.T().Helper()
-	first := d.sendFirst(title, desc)
-	s.Require().NotNil(askUserChunk(first), "前置：intent 卡挂起")
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, component)
+	_ = component
+	chunks := d.sendFirst(title, desc)
 	s.Require().NotEmpty(chunkTexts(chunks), "前置：命中方案段外发（ConfirmNode 代理）")
 	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
 	s.Require().NotNil(final)
@@ -178,11 +177,9 @@ func (s *GatewayRunnerSuite) TestS3_agent缺位_空结论不沉淀() {
 	kb := settleGraphKB(s, d)
 	baseline := len(settleEdges(s, kb, "收不到消息", 20))
 
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first))
-	// 点卡后链路：history 0 命中 → business 0 命中 → agent 缺位 → settle 空结论
-	// 跳过 → 直达终态（无 pending——无需 confirm resume）
-	d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	// 首提直达链路（2026-12-06 收窄：无 intent 卡）：history 0 命中 → business
+	// 0 命中 → agent 缺位 → settle 空结论跳过 → 直达终态（无 pending）
+	d.sendFirst("收不到消息", "发送消息后无任何响应")
 
 	after := settleEdges(s, kb, "收不到消息", 20)
 	s.Equal(baseline, len(after), "空结论零归档写入")
@@ -197,9 +194,8 @@ func (s *GatewayRunnerSuite) TestS4_confirm未解决_退回不沉淀() {
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 	kb := settleGraphKB(s, d)
 
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first))
-	d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	// 首提 → 命中方案段 + confirm 挂起（2026-12-06 收窄：无 intent 卡）
+	d.sendFirst("收不到消息", "发送消息后无任何响应")
 
 	// 未解决回复（裸文本）→ 三层判定 unresolved_supplement → 退回 → 去重下行
 	// → agent 缺位 → 空结论跳过
@@ -266,10 +262,8 @@ func (s *GatewayRunnerSuite) TestS5_guidance挂起恢复_同表象异根因并�
 	s.True(docIDs["doc-it-1"], "种子案例①（证书过期）可召回")
 	s.True(docIDs["doc-it-2"], "种子案例②（下游限流）可召回——同表象异根因并存")
 
-	// ②全链：intent 卡 → 点卡 → Top1（证书过期）直答 → confirm 卡
-	first := d.sendFirst("收不到消息", "发送消息后无任何响应")
-	s.Require().NotNil(askUserChunk(first), "intent 卡挂起")
-	plan1 := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	// ②全链：首提直达 Top1（证书过期）直答 → confirm 卡（2026-12-06 收窄）
+	plan1 := d.sendFirst("收不到消息", "发送消息后无任何响应")
 	s.Contains(strings.Join(chunkTexts(plan1), ""), "更换 TLS 证书", "Top1 直答（证书过期）")
 	s.Nil(askUserChunk(plan1), "confirm 卡拦截不外发")
 
@@ -301,10 +295,8 @@ func (s *GatewayRunnerSuite) TestS6_排查步骤卡挂起恢复_单表象多根�
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	first := d.sendFirst("收不到消息", "发送后无响应")
-	s.Require().NotNil(askUserChunk(first), "intent 卡挂起")
-	// Top1（证书过期）直答：方案段 + confirm 卡
-	plan1 := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	// 首提直达 Top1（证书过期）直答：方案段 + confirm 卡（2026-12-06 收窄）
+	plan1 := d.sendFirst("收不到消息", "发送后无响应")
 	s.Contains(strings.Join(chunkTexts(plan1), ""), "更换 TLS 证书", "Top1 直答（证书过期）")
 	s.Nil(askUserChunk(plan1), "confirm 卡拦截不外发")
 	// 未解决（echo 套件 classifier nil → 兜底 unresolved）→ back 重入 → 下一
@@ -330,9 +322,8 @@ func (s *GatewayRunnerSuite) TestS7_表象选择卡_点卡锁定根因() {
 	}
 	d := newDiagnosisEnv(s.T(), seeds, nil)
 
-	first := d.sendFirst("推送异常", "推送链路有问题")
-	s.Require().NotNil(askUserChunk(first), "intent 卡挂起")
-	chunks := d.sendPointCard(askUserChunk(first), intentCardQuestion, "推送服务")
+	// 首提直达判定树表象卡（2026-12-06 收窄：无 intent 卡）
+	chunks := d.sendFirst("推送异常", "推送链路有问题")
 	symCard := askUserChunk(chunks)
 	s.Require().NotNil(symCard, "多表象多根因 → 表象选择卡挂起")
 	qs, _ := symCard["questions"].([]any)
