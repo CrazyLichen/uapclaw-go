@@ -1,15 +1,7 @@
 # 诊断工作流配置（workspace 初始化时由 Prepare 复制到 <workspace>/config/，
 # 与 config.yaml 同款：文件已存在则不覆盖，用户可自行修改）。
-# 缺文件/缺段时按默认值运行（轮数 3 / 阈值 0.80 / 余量 0.10 / 空组件清单）。
+# 缺文件/缺段时按默认值运行（引导轮数上限 2）。
 #
-# components 组件清单是 intent 卡点选项的冷启动来源（库内聚合并集会叠加；
-# 两处皆空时 intent 卡降级为自由文本问法）。aliases 用于漏斗①别名精确匹配。
+# 2026-12-06 收窄勘误：组件清单/漏斗阈值段退役（组件判定整体收窄——intent
+# 只接收数据、kbsearch 不按组件过滤；组件概念仅剩 settle LLM 抽取的归档键）。
 guidance_rounds_limit: 3
-components: []
-# 组件清单示例（按需替换）：
-# components:
-#   - name: 推送服务
-#     aliases: [push]
-#     description: 消息推送下发链路
-#   - name: 消息服务
-#     description: 即时消息收发

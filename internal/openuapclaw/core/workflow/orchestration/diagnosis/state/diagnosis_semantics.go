@@ -77,11 +77,11 @@ func BuildQueryText(st *DiagnosisState) string {
 	return strings.Join(parts, "\n")
 }
 
-// IsReady 就绪判定（零生成式，spec §3 第 5 条）：表象+组件均非空即就绪。
-// 现状下 title/description 必填（ProblemInput.Validate）使 Symptom 恒非空，
-// 实际差异点只有组件；判定按通用两条件实现，不为"表象恒非空"写死假设。
+// IsReady 就绪判定（零生成式，spec §3 第 5 条）：表象非空即就绪。
+// 2026-12-06 收窄勘误：组件归属判定退役（用户拍板——intent 只接收数据，
+// Symptom 由必填 title/description 合成恒非空），判定退化为表象非空。
 func IsReady(st *DiagnosisState) bool {
-	return st != nil && strings.TrimSpace(st.Features.Symptom) != "" && strings.TrimSpace(st.Features.Component) != ""
+	return st != nil && strings.TrimSpace(st.Features.Symptom) != ""
 }
 
 // ──────────────────────────── 枚举（追加段） ────────────────────────────

@@ -11,9 +11,8 @@ import (
 func TestDiagnosisState_SerializeRoundtrip(t *testing.T) {
 	in := &DiagnosisState{
 		Features: DiagnosisFeatures{
-			Symptom:   "推送收不到",
-			Component: "push",
-			Extras:    []string{"高峰期必现"},
+			Symptom: "推送收不到",
+			Extras:  []string{"高峰期必现"},
 		},
 		GuidanceRounds: 1,
 		History:        []HistoryEvent{{Role: "assistant", Stage: "kb_history", Text: "未命中"}},
@@ -103,7 +102,7 @@ func TestMachineFindingsCarriedBySerialize(t *testing.T) {
 // 后 RecallCandidates/RewriteLatched 迁 kbsearch comp state，State 只留轮数）。
 func TestDiagnosisState_SerializeGuidanceFields(t *testing.T) {
 	st := &DiagnosisState{
-		Features:       DiagnosisFeatures{Symptom: "收不到消息", Component: "推送服务"},
+		Features:       DiagnosisFeatures{Symptom: "收不到消息"},
 		GuidanceRounds: 1,
 	}
 	got := FromMap(st.Serialize())
@@ -134,7 +133,7 @@ func TestConclusionOverwrite(t *testing.T) {
 // 删除字段序列化键归零断言（spec 31.8 §3.2）。
 func TestSlimmedStateJSONRoundtrip(t *testing.T) {
 	st := &DiagnosisState{
-		Features:        DiagnosisFeatures{Symptom: "s", Component: "c", Extras: []string{"e1"}},
+		Features:        DiagnosisFeatures{Symptom: "s", Extras: []string{"e1"}},
 		MachineFindings: MachineFindings{ErrorCodes: []string{"E1"}},
 		GuidanceRounds:  1,
 		History:         []HistoryEvent{{Role: "user", Text: "t1"}},

@@ -27,7 +27,7 @@ import (
 // { business | confirm }；kbsearch_business →（条件边）{ agent | confirm }；
 // agent →（固定单边）confirm；confirm →（条件边）{ settle | 退回源节点（环）}；
 // settle 终组件。
-func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRuntime,
+func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig,
 	historyDeps, businessDeps kbsearch.RetrievalDeps, guidanceRt *guidance.GuidanceRuntime,
 	rewrite kbsearch.QueryRewriteFunc, settleDeps *settle.Deps,
 	classifier *confirm.IntentClassifier, agentDeps *agent.Deps,
@@ -47,7 +47,7 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig, funnel *intent.FunnelRu
 	// 恢复 Invoke 走 InteractiveInput 分支不重写 DEFAULT 键，重放稳定）
 	w.SetStartComp("start", flow.NewStart(), nil, nil, nil)
 	w.AddWorkflowComp(NodeIntent,
-		intent.NewIntentNodeComponent(cfg, nil, funnel),
+		intent.NewIntentNodeComponent(cfg, nil),
 		nil, map[string]any{
 			"title":       "${title}",
 			"description": "${description}",

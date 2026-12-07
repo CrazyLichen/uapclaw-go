@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
-	providers "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/providers"
-	"path/filepath"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -18,6 +15,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/query_rewriter"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
@@ -27,7 +25,9 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	harness "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
+	hconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
 	hworkspace "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/workspace"
+	commrails "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 	sysop_builder "github.com/uapclaw/uapclaw-go/internal/swarm/server/sysop_builder"
@@ -101,9 +101,8 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 		return nil, fmt.Errorf("诊断装配: 业务库实例非 GraphKnowledgeBase（%T）", bkbI)
 	}
 
-	// 步③：表象判别运行时（31.6b 刷新：guidance 包现仅承载 MatchSymptom——
-	// 31.4 判别卡链路已随 31.5b 判定树退役并删除；缺条目降级禁用，
-	// MatchSymptom 恒 error → kbsearch 走不匹配重查分支）
+	// 步③：判别引导运行时（models.defaults 首个可用条目；缺条目降级禁用——
+	// GenerateQuestions 恒 error，调用方走兜底卡，与 NewGuidanceRuntime(nil) 语义一致）
 	grad, err := guidanceModel()
 	if err != nil {
 		logger.Warn(logComponentDiagnosisAssembly).Err(err).
@@ -138,11 +137,11 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 	// BuildUserPrompt 原函数复用（文档附件元数据 + 多模态图片）
 	agentD := buildAgentDeps(grad)
 
-	// 步④：成图（funnel 漏斗运行时 ⤴️31.12 真模型批；当前 nil 合法）
+	// 步④：成图（组件漏斗已退役——2026-12-06 用户拍板，intent 收窄为数据接收）
 	// 31.5y：结论润色运行时（guidance 同款模型条目 + kbadmin 案例台账缓存——
 	// doc_id+sha256 重放幂等）；model nil 降级确定性路径
 	polishRt := kbsearch.NewPolishRuntime(grad, kbPolishCache{domain: kbDomain})
-	w, err := diagnosis.NewDiagnosisWorkflow(cfg, nil,
+	w, err := diagnosis.NewDiagnosisWorkflow(cfg,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
 		g, rewriteFn, sdeps, classifier, &agentD, polishRt)
@@ -251,6 +250,7 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	}, nil
 }
 
+
 // sideNeighbor 归类边单侧实体近邻闭包（side=subject 表象 / object 根因）
 func sideNeighbor(wkb *knowledgebase.GraphKnowledgeBase, side string) settle.EntityNeighbor {
 	return func(ctx context.Context, text string, topK int) ([]settle.ScoredEntity, error) {
@@ -315,12 +315,9 @@ func buildDiagnosisRewrite(grad *llm.Model) kbsearch.QueryRewriteFunc {
 				Msg("diagnosis rewrite model context build failed")
 			return "", err
 		}
-		// 31.6b：诊断模板已迁 diagnosis/prompts 包——经统一 loader 注入文本
-		//（旧按名加载 prompts/diagnosis_completion 已随迁移删除，规则 8）
 		qr, err := query_rewriter.NewQueryRewriter(diagRewriterModelConfig(), mc,
 			query_rewriter.WithModelClientOption(grad),
-			query_rewriter.WithRewriteTemplateText(
-				diagprompts.MustLoad("diagnosis_completion_zh.md")))
+			query_rewriter.WithRewriteTemplate("diagnosis_completion"))
 		if err != nil {
 			return "", err
 		}
@@ -345,24 +342,21 @@ func buildAgentDeps(grad *llm.Model) agent.Deps {
 			if grad == nil {
 				return nil, fmt.Errorf("diagnosis agent: model unavailable (models.defaults empty)")
 			}
-			// 31.6b：装配收拢进诊断场景工厂（skill 检索面 rail+toolkit+工具实例）；
-			// 身份提示词经诊断模板包加载（workspace 覆盖优先，§4.2 定稿）；
-			// 禁用名单与聊天同源（providers.LoadGlobalDisabledSkills——界面启停
-			// 对诊断 skill 生效）；sysop 透传/显式 workspace 语义不变（注释见工厂）
-			return CreateDiagnosisDeepAgent(ctx, DiagnosisAgentParams{
-				SystemPrompt: diagprompts.MustLoad("diagnosis_identity_zh.md"),
+			return harness.CreateDeepAgent(ctx, hconfig.CreateDeepAgentParams{
+				SystemPrompt: diagnosisAgentPrompt(),
 				Model:        grad,
-				SkillDirectories: []string{
-					filepath.Join(pathutil.AgentWorkspaceDir(), "skills", "diagxxx"),
-				},
-				DisabledSkills: providers.LoadGlobalDisabledSkills,
-				SessionScope:   "diagnosis",
-				ModelName:      diagModelName(),
+				// 31.6 回填（用户拍板）：显式 workspace（聊天模式同款
+				// AgentWorkspaceDir）——相对路径基准与工作区初始化锚点
 				Workspace:      hworkspace.NewWorkspace(pathutil.AgentWorkspaceDir(), "zh"),
-				// 31.6 KReal4：task loop 模式（tool_call/reasoning 流帧产出面）
-				EnableTaskLoop: true,
-				// [2026-12-05 用户裁决：对齐聊天透传] 聊天同款 LOCAL 卡——工厂
-				// 默认 restrict 曾把 uploads 拒在沙箱外（透传裁决注释见 31.6）
+				EnableTaskLoop: true, // 31.6 KReal4：task loop 模式（tool_call/reasoning 流帧产出面；单轮模式无 tool 帧）
+				Rails: []interfaces.AgentRail{
+					commrails.NewJiuClawStreamEventRail(), // 流事件发射（tool_call/tool_result/usage——聊天模式同款）
+				},
+				// [2026-12-05 用户裁决：对齐聊天透传] SysOperation 显式注入聊天
+				// 同款 LOCAL 卡（LocalWorkConfig 零值 restrict_to_sandbox=false）——
+				// 工厂默认 restrict=true 曾把 uploads（agent/sessions/...，兄弟
+				// 目录）拒在沙箱外，逼出物化/History 改写补偿链；透传后附件原
+				// 路径（History 忠实重放）直接可读，两条补偿链退役
 				SysOperation: sysop_builder.CreateSysOperationFromCard(sysop_builder.CreateLocalSysOpCard()),
 			})
 		},
@@ -370,6 +364,14 @@ func buildAgentDeps(grad *llm.Model) agent.Deps {
 			return buildAgentInputs(st)
 		},
 	}
+}
+
+// diagnosisAgentPrompt 诊断场景系统提示词（spec 31.6 §3：cfg.SystemPrompt
+// 替换 identity 节；逐字管理惯例——文本在 skill 专项讨论前为本占位版本，
+// spec §10-1 待专项定稿）。
+func diagnosisAgentPrompt() string {
+	return "你是问题定位工作流的诊断助手。职责：基于问题上下文与附件日志，" +
+		"给出根因分析与排查结论。结论一次性完整输出；文档附件请使用 read_file 工具按 path 读取原文。"
 }
 
 // buildAgentInputs 首轮 inputs 装配（BuildUserPrompt 原函数复用，与聊天模式
@@ -466,16 +468,4 @@ func (c kbPolishCache) GetPolish(ctx context.Context, docID, hash string) (strin
 
 func (c kbPolishCache) PutPolish(ctx context.Context, docID, hash, text string) error {
 	return c.domain.SetCasePolish(ctx, docID, hash, text)
-}
-
-// diagModelName 取 models.defaults 首个可用条目模型名（SkillEvolutionRail
-// 演进信号归因；guidanceModel 同款解析，取不到回落空串由 rail 兜底）。
-func diagModelName() string {
-	for _, entry := range config.GetDefaultModels(nil) {
-		mcc, _ := entry["model_client_config"].(map[string]any)
-		if name, _ := mcc["model_name"].(string); name != "" {
-			return name
-		}
-	}
-	return ""
 }
