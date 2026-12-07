@@ -571,6 +571,13 @@ func (g *GraphRetriever) fetchSeedTriples(ctx context.Context, query string, mod
 	if err != nil {
 		return nil, err
 	}
+	// 种子直查 Info（对齐锚定路 "Fetching triples from chunk index" 日志粒度
+	// ——检索链路诊断时两路命中数对称可见）
+	logger.Info(logComponent).
+		Int("seeds", len(seeds)).
+		Int("limit", graphSeedProbeLimit).
+		Str("mode", string(mode)).
+		Msg("[graph] Fetching seed triples from triple index")
 	if len(seeds) > graphSeedProbeLimit {
 		for i := range seeds {
 			markTruncation(seeds[i].Metadata, "candidate_seeds")

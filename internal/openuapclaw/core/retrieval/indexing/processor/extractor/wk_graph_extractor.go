@@ -72,6 +72,9 @@ type WKGraphExtractor struct {
 	entityMap        map[string]*WKEntity
 	relationshipMap  map[string]*WKRelationship
 	mu               sync.Mutex
+	// jobMu 抽取任务串行闸（worker 级共享实例——Extract 按次重置合并态后
+	// 必须串行化整程，防止并发任务的实体/关系写交错）
+	jobMu sync.Mutex
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -99,6 +102,18 @@ func (w *WKGraphExtractor) Extract(ctx context.Context, chunks []common.TextChun
 			exception.StatusRetrievalKbTripleExtractionProcessError,
 			exception.WithParam("error_msg", "llm client is nil"))
 	}
+	// 方案 A（2026-12-07 拍板）：抽取态按次重建 + 整程串行。worker 级共享
+	// 实例原先 entityMap/relationshipMap 跨任务累积——跨 KB 实体污染（ChunkIDs
+	// 指到别的库的 chunk）、重解析重复膨胀、并发任务写交错；整程持 jobMu +
+	// 入口清空恢复 graphBuilder per-request 语义（跨文档合并语义由检索侧
+	// 种子直查路承担，见 spec §27）
+	w.jobMu.Lock()
+	defer w.jobMu.Unlock()
+	w.mu.Lock()
+	w.entityMapByTitle = map[string]*WKEntity{}
+	w.entityMap = map[string]*WKEntity{}
+	w.relationshipMap = map[string]*WKRelationship{}
+	w.mu.Unlock()
 	// ① 实体抽取：逐 chunk 并发（graph.go BuildGraph 实体段；errgroup limit 4）
 	type entResult struct {
 		idx  int
