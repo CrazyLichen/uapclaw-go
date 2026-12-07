@@ -114,4 +114,23 @@ describe('KBDetailContent 挂载加载回归', () => {
     });
     expect(vi.mocked(kbAdminApi.getGlobalDefaults)).toHaveBeenCalled();
   });
+
+  it('任务引用的文档不在列表 → 上传落地补拉 reload（31.5w-fix④ as-files-land）', async () => {
+    // 文档行尚未落库（上传弹窗 onUploaded 即刻 reload 的竞态形态）：
+    // 列表只有 doc-1，任务轮询先看到 doc-3 的任务 → 应触发二次 listDocs
+    vi.mocked(kbAdminApi.listDocs).mockResolvedValue([
+      { id: 'doc-1', kb_id: 'kb-1', file_name: '已有文档.docx', parse_status: 'completed', created_at: 1, updated_at: 1 },
+    ] as never);
+    vi.mocked(kbAdminApi.taskProgress).mockResolvedValue([
+      { id: 'task-9', kb_id: 'kb-1', doc_id: 'doc-3', status: 'processing', progress: 10, stage_desc: 'parsing' },
+    ] as never);
+    render(<KBDetailContent kbId="kb-1" onBack={() => undefined} />);
+    await waitFor(() => {
+      // 初载 1 次 + 任务发现新文档补拉 ≥1 次
+      expect(vi.mocked(kbAdminApi.listDocs).mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+    await waitFor(() => {
+      expect(screen.getByText('已有文档.docx')).toBeInTheDocument();
+    });
+  });
 });

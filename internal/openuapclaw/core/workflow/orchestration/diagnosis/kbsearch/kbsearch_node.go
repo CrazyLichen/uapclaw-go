@@ -250,9 +250,9 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		if rerr != nil {
 			return nil, rerr
 		}
-		// ②候选确定性聚合（三元组链字段聚合，无聚类算法；31.8：迁 loop state）+
-		// 组件后过滤排序（31.5b 决议 5：一次检索，匹配者排前，空集降级全量）
-		res = FavorComponent(res, st.Features.Component)
+		// ②候选确定性聚合（三元组链字段聚合，无聚类算法；31.8：迁 loop state）。
+		// 2026-12-06 收窄：组件后过滤排序（31.5b 决议 5 FavorComponent）退役——
+		// 检索与排序均不感知组件
 		cands := AggregateCandidates(res)
 		loop.RecallCandidates = cands
 		hitDocs := collectHitDocIDs(res)

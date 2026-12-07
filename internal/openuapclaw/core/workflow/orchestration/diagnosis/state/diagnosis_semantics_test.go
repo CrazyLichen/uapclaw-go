@@ -23,7 +23,7 @@ func TestNormalizeText(t *testing.T) {
 // 附件元信息段删除（图片内容已入机器池章节）
 func TestBuildQueryText(t *testing.T) {
 	st := &DiagnosisState{
-		Features: DiagnosisFeatures{Symptom: "标题 内容", Component: "推送服务", Extras: []string{"高峰期出现"}},
+		Features: DiagnosisFeatures{Symptom: "标题 内容", Extras: []string{"高峰期出现"}},
 		MachineFindings: MachineFindings{
 			ErrorCodes: []string{"500", "502"}, StackSnippets: []string{"db.getConnection"}, UIState: "红色告警",
 		},
@@ -44,22 +44,16 @@ func TestBuildQueryText(t *testing.T) {
 	}
 }
 
-// TestIsReady 零 LLM 就绪判定：Symptom+Component 均非空（按通用两条件实现）
+// TestIsReady 零 LLM 就绪判定：表象非空即就绪（2026-12-06 组件判定收窄退役）
 func TestIsReady(t *testing.T) {
-	if !IsReady(&DiagnosisState{Features: DiagnosisFeatures{Symptom: "s", Component: "c"}}) {
-		t.Fatal("全齐应就绪")
-	}
-	if IsReady(&DiagnosisState{Features: DiagnosisFeatures{Symptom: "s"}}) {
-		t.Fatal("缺组件不应就绪")
-	}
-	if IsReady(&DiagnosisState{Features: DiagnosisFeatures{Component: "c"}}) {
-		t.Fatal("缺表象不应就绪")
+	if !IsReady(&DiagnosisState{Features: DiagnosisFeatures{Symptom: "s"}}) {
+		t.Fatal("有表象应就绪")
 	}
 	if IsReady(&DiagnosisState{}) {
 		t.Fatal("全缺不应就绪")
 	}
 	if IsReady(nil) {
-		t.Fatal("nil 不应就绪")
+		t.Fatal("nil state 不应就绪")
 	}
 }
 

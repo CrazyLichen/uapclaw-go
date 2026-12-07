@@ -3,7 +3,7 @@
 // + DetailSection 库配置 + 双页签（文件预览 / 检索测试，同高双 Tab 对齐技能详情内容详情/文件预览）。
 // 数据加载 + 任务进度自适应轮询（31.5 收编：kb.task.event 推送面摘除，
 // 对齐 WK——文档状态刷新为轮询+退避，仅 in-flight 行轮询）。
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import BackIcon from '../../assets/work-mode/arrow-left.svg?react';
@@ -164,6 +164,10 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
   const [tasks, setTasks] = useState<KBTaskItem[]>([]);
   // 全局 embed 默认（详情配置回显：库内留空=跟随全局，31.5a 拍板 9 展示层对齐）
   const [globalDefaults, setGlobalDefaults] = useState<GlobalDefaults | undefined>(undefined);
+  // docsRef：任务轮询里对比任务引用的文档是否已进列表（上传弹窗 onUploaded 即刻
+  // reload 时文档行尚未异步落库——任务先于列表行出现，需行就位后补拉一次）
+  const docsRef = useRef<KBDocItem[]>([]);
+  docsRef.current = docs;
 
   const reload = useCallback(async () => {
     setDocsLoading(true);
@@ -207,6 +211,12 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
       try {
         const progress = await kbAdminApi.taskProgress({ task_ids: [], kb_id: kbId });
         setTasks(progress);
+        // 上传落地补拉（对齐 WK as-files-land 语义）：任务引用的文档不在当前
+        // 列表 → 文档行刚异步落库，reload 一次让文件树出现该行
+        const known = new Set(docsRef.current.map((d) => d.id));
+        if (progress.some((t) => t.doc_id && !known.has(t.doc_id))) {
+          void reload();
+        }
         const inflight = progress.some((t) => t.status === 'pending' || t.status === 'processing');
         const sig = JSON.stringify(progress.map((t) => [t.id, t.status, t.progress]));
         unchanged = sig === lastSig ? unchanged + 1 : 0;
@@ -220,7 +230,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
     };
     void tick();
     return () => { stopped = true; if (timer !== undefined) window.clearTimeout(timer); };
-  }, [kbId]);
+  }, [kbId, reload]);
 
   // 挂载加载（31.5 收编回归修复）：库详情/文档列表初载——收编摘除 kb.task.event
   // 推送面时把挂载拉取一并丢失，刷新进入页面 kb.doc.list 不再发出，左侧文件树

@@ -188,7 +188,7 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 	// 跳过并 Warn（边照常落库，缺位语义同构）
 	caseDoc := reranker.Document{ID: caseDocID, Text: caseText, Metadata: map[string]any{
 		"problem_id":       st.Input.ProblemID,
-		"component":        firstNonEmpty(dedupIn.Component, st.Features.Component),
+		"component":        dedupIn.Component,
 		"title":            st.Input.Title,
 		"hit_count":        1,
 		"settled_at":       nowUnix(d),
@@ -307,12 +307,12 @@ func deriveSteps(c diagstate.DiagnosisConclusion) []string {
 }
 
 // degradeExtractOut 抽取降级形态：以状态内确定性字段合成（无 LLM 也能归一/落边/出问题素材——
-// 边端点用原始表象/根因，归一近邻查询仍可聚合）
+// 边端点用原始表象/根因，归一近邻查询仍可聚合）。组件键 2026-12-06 收窄后
+// 仅 LLM 抽取路径可产（降级路径无来源，Component 恒空）。
 func degradeExtractOut(st *diagstate.DiagnosisState) *ExtractOut {
 	out := &ExtractOut{
 		SymptomBrief:   st.Features.Symptom,
 		RootCauseBrief: st.Conclusion.RootCause,
-		Component:      st.Features.Component,
 	}
 	// 31.5y：降级路径问题确定性兜底（抽取失败/无 LLM 时 gq 素材不落空——
 	// 表象短句本身就是天然检索问法）
@@ -321,9 +321,6 @@ func degradeExtractOut(st *diagstate.DiagnosisState) *ExtractOut {
 	}
 	if st.Conclusion.RootCause != "" && st.Conclusion.Solution != "" {
 		out.Triples = append(out.Triples, edgeTriple(st.Features.Symptom, "归类", st.Conclusion.RootCause))
-	}
-	if st.Conclusion.RootCause != "" && st.Features.Component != "" {
-		out.Triples = append(out.Triples, edgeTriple(st.Conclusion.RootCause, "影响", st.Features.Component))
 	}
 	return out
 }

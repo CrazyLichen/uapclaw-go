@@ -2,7 +2,6 @@ package kbsearch
 
 import (
 	"context"
-	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
@@ -87,26 +86,4 @@ func filterByScoreThreshold(res []common.RetrievalResult, threshold float64) []c
 		}
 	}
 	return out
-}
-
-// FavorComponent 组件后过滤排序（31.5b 决议 5：检索不带组件过滤——一次检索，
-// 节点内排序：组件匹配者稳定排前，其余保序随后；组件匹配后过滤空集 → 直接用
-// 全量候选继续判方向（降级零成本，无第二次检索）。组件为空 → 原样返回。
-func FavorComponent(res []common.RetrievalResult, component string) []common.RetrievalResult {
-	if strings.TrimSpace(component) == "" {
-		return res
-	}
-	matched := make([]common.RetrievalResult, 0, len(res))
-	rest := make([]common.RetrievalResult, 0, len(res))
-	for _, r := range res {
-		if comp, _ := r.Metadata["component"].(string); comp == component {
-			matched = append(matched, r)
-		} else {
-			rest = append(rest, r)
-		}
-	}
-	if len(matched) == 0 {
-		return res // 降级：全量候选
-	}
-	return append(matched, rest...)
 }
