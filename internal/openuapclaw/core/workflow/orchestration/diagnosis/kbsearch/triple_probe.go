@@ -57,9 +57,10 @@ func NewTripleProbeWithSearch(fn TripleProbeSearcher) *TripleProbe {
 
 // Probe 三入口探测（31.5b 决议 2；判定树消费——probe 不可用回落候选聚合）：
 // ①表象叙述句向量查归类边（主入口，SearchTriples 内部 embedQuery）；
-// ②组件 metadata 过滤查影响边（确定性，predicate=影响 && object=组件名）；
-// ③召回案例 title 兜底（逐案例向量查归类边）。三入口根因集合并集后经影响边
-// 验证收敛；历史库专用（business 无三元组语义——调用方 scope 守卫）。
+// ②召回案例 title 兜底（逐案例向量查归类边）。两入口根因集合并集为候选根因
+// （31.5b 原入口②"影响边确定性验证"依赖 Features.Component，2026-12-06 组件
+// 判定收窄退役后无来源，随改删除——集合全量走候选，收敛交判定树/候选聚合）；
+// 历史库专用（business 无三元组语义——调用方 scope 守卫）。
 func (p *TripleProbe) Probe(ctx context.Context, st *diagstate.DiagnosisState,
 	candidateTitles []string) TripleProbeResult {
 	out := TripleProbeResult{}
@@ -67,20 +68,7 @@ func (p *TripleProbe) Probe(ctx context.Context, st *diagstate.DiagnosisState,
 		return out
 	}
 	seen := map[string]bool{}
-	// 入口②：影响边确定性验证（组件精确匹配；零 embedding 成本）
-	verified := map[string]bool{}
-	if st.Features.Component != "" {
-		edges, err := p.search(ctx, st.Features.Component, probeTopK,
-			map[string]any{"predicate": "影响", "object": st.Features.Component})
-		if err == nil {
-			for _, e := range edges {
-				if rc, _ := e.Metadata["subject"].(string); rc != "" {
-					verified[rc] = true
-				}
-			}
-		}
-	}
-	// 入口①③：表象叙述句与召回案例 title 查归类边（subject=表象 → object=根因）
+	// 入口①②：表象叙述句与召回案例 title 查归类边（subject=表象 → object=根因）
 	addClassified := func(query string) {
 		edges, err := p.search(ctx, query, probeTopK, map[string]any{"predicate": "归类"})
 		if err != nil {
@@ -101,11 +89,7 @@ func (p *TripleProbe) Probe(ctx context.Context, st *diagstate.DiagnosisState,
 		}
 	}
 	for rc := range seen {
-		if verified[rc] {
-			out.RootCauses = append(out.RootCauses, rc)
-		} else {
-			out.CandidateRootCauses = append(out.CandidateRootCauses, rc)
-		}
+		out.CandidateRootCauses = append(out.CandidateRootCauses, rc)
 	}
 	return out
 }

@@ -96,7 +96,7 @@ func newArchiveKB(t *testing.T) (*knowledgebase.GraphKnowledgeBase, *settleIndex
 // stubState 归档输入态（history 命中 / agent 新案例）
 func stubState(scope diagstate.DiagnosisScope, citations []string) *diagstate.DiagnosisState {
 	return &diagstate.DiagnosisState{
-		Features: diagstate.DiagnosisFeatures{Symptom: "推送收不到", Component: "推送服务"},
+		Features: diagstate.DiagnosisFeatures{Symptom: "推送收不到"},
 		Input: diagstate.ProblemInput{
 			Title: "推送收不到", Description: "高峰期必现", ProblemID: "T-123",
 		},

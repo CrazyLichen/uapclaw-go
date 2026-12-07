@@ -20,58 +20,36 @@ func probeEdge(subject, predicate, object string) common.SearchResult {
 			"object": object, "case_doc_id": "case-" + subject}}
 }
 
-// TestTripleProbe_三入口_影响边验证（决议 2）：入口①表象归类边 + 入口②影响边
-// 验证收敛——验证过的进 RootCauses，未验证的进 CandidateRootCauses。
-func TestTripleProbe_三入口_影响边验证(t *testing.T) {
+// TestTripleProbe_两入口_候选聚合（决议 2 收窄勘误 2026-12-06）：入口①表象归类边
+// + 入口②召回案例 title 兜底——集合全量进 CandidateRootCauses（原"影响边确定性
+// 验证"依赖 Features.Component，组件判定收窄退役后无来源，随改删除）。
+func TestTripleProbe_两入口_候选聚合(t *testing.T) {
 	var calls []map[string]any
 	p := NewTripleProbeWithSearch(func(ctx context.Context, query string, topK int,
 		filters map[string]any) ([]common.SearchResult, error) {
 		calls = append(calls, filters)
-		switch {
-		case filters != nil && filters["predicate"] == "影响":
-			// 入口②：证书过期/下游限流 均影响推送服务
-			return []common.SearchResult{
-				probeEdge("证书过期", "影响", "推送服务"),
-				probeEdge("下游限流", "影响", "推送服务"),
-			}, nil
-		default:
-			// 入口①③：归类边（表象 → 两根因，同症多因拓扑）
-			return []common.SearchResult{
-				probeEdge("收不到消息", "归类", "证书过期"),
-				probeEdge("收不到消息", "归类", "下游限流"),
-			}, nil
-		}
+		// 归类边（表象 → 两根因，同症多因拓扑）
+		return []common.SearchResult{
+			probeEdge("收不到消息", "归类", "证书过期"),
+			probeEdge("收不到消息", "归类", "下游限流"),
+		}, nil
 	})
 	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{
-		Symptom: "收不到消息", Component: "推送服务"}}
+		Symptom: "收不到消息"}}
 	out := p.Probe(context.Background(), st, []string{"收不到消息"})
-	require.Len(t, out.RootCauses, 2)
-	assert.Contains(t, out.RootCauses, "证书过期")
-	assert.Contains(t, out.RootCauses, "下游限流")
-	// 入口②确有发起（predicate=影响 过滤）
-	foundInfluence := false
+	require.Len(t, out.CandidateRootCauses, 2)
+	require.Empty(t, out.RootCauses, "组件判定退役后无影响边验证，集合全量走候选")
+	assert.Contains(t, out.CandidateRootCauses, "证书过期")
+	assert.Contains(t, out.CandidateRootCauses, "下游限流")
+	// 两入口确有发起（predicate=归类 过滤）且无影响边探测（组件概念退役）
+	require.NotEmpty(t, calls)
 	for _, f := range calls {
-		if f != nil && f["predicate"] == "影响" {
-			foundInfluence = true
+		if f != nil {
+			assert.Equal(t, "归类", f["predicate"])
+			_, hasObject := f["object"]
+			assert.False(t, hasObject, "不应再按 object=组件 发起影响边探测")
 		}
 	}
-	assert.True(t, foundInfluence, "影响边确定性入口必须发起")
-}
-
-// TestTripleProbe_影响边未验证_候选拓扑（归类边有、影响边空 → Candidate 区）
-func TestTripleProbe_影响边未验证_候选拓扑(t *testing.T) {
-	p := NewTripleProbeWithSearch(func(ctx context.Context, query string, topK int,
-		filters map[string]any) ([]common.SearchResult, error) {
-		if filters != nil && filters["predicate"] == "影响" {
-			return nil, nil
-		}
-		return []common.SearchResult{probeEdge("收不到消息", "归类", "证书过期")}, nil
-	})
-	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{
-		Symptom: "收不到消息", Component: "推送服务"}}
-	out := p.Probe(context.Background(), st, nil)
-	require.Empty(t, out.RootCauses)
-	require.Contains(t, out.CandidateRootCauses, "证书过期")
 }
 
 // TestTripleProbe_缝故障_恒空（判定树回落候选聚合；零 panic）

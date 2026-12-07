@@ -45,11 +45,11 @@ const (
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // DiagnosisFeatures 累积结构化特征（键值，非向量）。
+// 2026-12-06 用户拍板：Component 字段退役（intent 组件判定整体收窄）——组件
+// 概念在链上只剩 settle 的 LLM 抽取（settle_extract，归档 metadata component 键）。
 type DiagnosisFeatures struct {
 	// Symptom 表象（title+description 合成）
 	Symptom string `json:"symptom"`
-	// Component 组件归属
-	Component string `json:"component"`
 	// Extras 增强特征（频率/时间模式/报错口头描述等）
 	Extras []string `json:"extras,omitempty"`
 }
