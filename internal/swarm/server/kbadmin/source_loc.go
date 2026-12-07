@@ -132,12 +132,18 @@ func mapParagraphLocators(docText string, start, end int, paraMaps []sourceloc.P
 		// 段落锚判定：chunk 文本与段落文本互含或相交
 		// （chunk 是全文子串；段落文本也是全文子串——两者相交即命中）
 		if chunksOverlap(docText, start, end, pm.Text) {
+			// Quoteless（表格块）：md 表格文本与 docx-preview DOM 不匹配，
+			// quote 复核必落空——锚不带 quote，前端 wholeBlockRange 整块高亮
+			quote := ""
+			if !pm.Quoteless {
+				quote = pm.Text
+			}
 			out = append(out, sourceloc.SourceLocator{
 				Type: sourceloc.LocatorTypeParagraph,
 				// WeKnora block 号 1 基（前端 blocks[paragraph-1] 索引渲染块）；
 				// word_parser paragraphNum 0 基，出口 +1 对齐
 				Paragraph: pm.Paragraph + 1,
-				Quote:     pm.Text,
+				Quote:     quote,
 			})
 		}
 	}

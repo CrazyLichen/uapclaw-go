@@ -3964,3 +3964,40 @@ func TestHandleSkillsUninstall_正常name(t *testing.T) {
 		t.Fatal("目录应被删除")
 	}
 }
+
+// TestScanLocalSkills_嵌套目录 验证 skills/<group>/<skill>/SKILL.md 嵌套结构可被发现
+func TestScanLocalSkills_嵌套目录(t *testing.T) {
+	tmpDir := t.TempDir()
+	sm := NewSkillManager(tmpDir)
+
+	// skills/ia/xxx/skill.md 嵌套结构
+	nestedDir := filepath.Join(sm.skillsDir, "ia", "xxx")
+	os.MkdirAll(nestedDir, 0o755)
+	os.WriteFile(filepath.Join(nestedDir, "skill.md"), []byte("---\nname: nested-skill\ndescription: 嵌套技能\n---\n\n# Nested\n"), 0o644)
+
+	// 嵌套下划线目录应跳过
+	hiddenDir := filepath.Join(sm.skillsDir, "ia", "_hidden")
+	os.MkdirAll(hiddenDir, 0o755)
+	os.WriteFile(filepath.Join(hiddenDir, "SKILL.md"), []byte("---\nname: hidden-skill\n---\n"), 0o644)
+
+	skills := sm.scanLocalSkills()
+	names := map[string]bool{}
+	for _, s := range skills {
+		names[toString(s["name"])] = true
+	}
+	if !names["nested-skill"] {
+		t.Errorf("嵌套技能应被扫描到，实际: %v", names)
+	}
+	if names["hidden-skill"] {
+		t.Error("下划线目录内的技能应被跳过")
+	}
+
+	// skills.get 详情也应可查（findSkillInDir 递归）
+	meta, err := sm.findSkillInDir(sm.skillsDir, "nested-skill", "")
+	if err != nil {
+		t.Fatalf("嵌套技能详情查询失败: %v", err)
+	}
+	if toString(meta["name"]) != "nested-skill" {
+		t.Errorf("详情 name = %q, want nested-skill", toString(meta["name"]))
+	}
+}

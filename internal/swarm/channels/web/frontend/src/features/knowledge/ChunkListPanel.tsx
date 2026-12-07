@@ -10,7 +10,7 @@ import type { KBChunkItem, KBGeneratedQuestion } from './api/kbAdminApi';
 import { ChunkRevisionPanel } from './ChunkRevisionPanel';
 import { DocLocateView } from './DocLocateView';
 import { getDocBlobUrl } from './docDownload';
-import { chunkTypes, filterByType, paginate, isRevisionConflict, latestRevisionFromError } from './chunkListPresentation';
+import { chunkTypes, filterByType, paginate, isRevisionConflict, latestRevisionFromError, chunkTypeLabel } from './chunkListPresentation';
 import { parseLocators, describeLocators } from './locatorsPresentation';
 import { CHUNK_PAGE_SIZE } from './chunkListPresentation';
 import { Pagination } from '../../components/common/Pagination';
@@ -24,11 +24,11 @@ interface ChunkListPanelProps {
   onLocate?: (chunk: KBChunkItem) => void;
 }
 
-// tChunkType 分块类型 → 中文标签（chunk_type 恒 text/image_ocr/image_caption，与
-// 切分策略 auto 无关——切分策略是库/文档级配置，不落到单块类型上）
+// tChunkType 分块类型 → 中文标签（映射在 chunkListPresentation.chunkTypeLabel，
+// 全枚举 text/parent_text/image_ocr/image_caption/generated_question/summary；
+// 切分策略是库/文档级配置，不落到单块类型上）
 function tChunkType(v: string): string {
-  const labels: Record<string, string> = { text: '文本', image_ocr: '图片 OCR', image_caption: '图片描述' };
-  return labels[v] ?? v;
+  return chunkTypeLabel(v);
 }
 
 export function ChunkListPanel({ kbId, docId, onLocate }: ChunkListPanelProps) {

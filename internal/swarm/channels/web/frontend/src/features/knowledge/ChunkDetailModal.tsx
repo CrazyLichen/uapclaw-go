@@ -4,11 +4,11 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KBChunkItem } from './api/kbAdminApi';
 import { parseLocators, describeLocators } from './locatorsPresentation';
+import { chunkTypeLabel } from './chunkListPresentation';
 
-// tChunkTypeLabel 分块类型 → 中文标签（与 ChunkListPanel 同口径）
+// tChunkTypeLabel 分块类型 → 中文标签（与 ChunkListPanel 同口径，走共享 chunkTypeLabel）
 function tChunkTypeLabel(v: string): string {
-  const labels: Record<string, string> = { text: '文本', image_ocr: '图片 OCR', image_caption: '图片描述' };
-  return labels[v] ?? v;
+  return chunkTypeLabel(v);
 }
 
 // ChunkDetailModalProps 弹层入参

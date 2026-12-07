@@ -4,6 +4,21 @@ import type { KBChunkItem } from './api/kbAdminApi';
 // CHUNK_PAGE_SIZE 分页大小
 export const CHUNK_PAGE_SIZE = 20;
 
+// chunkTypeLabel 分块类型 → 中文标签（chunk_type 全枚举对齐 kbadmin models.go：
+// text / parent_text / image_ocr / image_caption / generated_question / summary；
+// 未知值原样返回。ChunkListPanel / ChunkDetailModal 同口径共用）
+export function chunkTypeLabel(v: string): string {
+  const labels: Record<string, string> = {
+    text: '文本',
+    parent_text: '父文本',
+    image_ocr: '图片 OCR',
+    image_caption: '图片描述',
+    generated_question: '生成问题',
+    summary: '摘要',
+  };
+  return labels[v] ?? v;
+}
+
 // chunkTypes 提取去重类型列表（保持首见序）
 export function chunkTypes(chunks: KBChunkItem[]): string[] {
   const seen = new Set<string>();

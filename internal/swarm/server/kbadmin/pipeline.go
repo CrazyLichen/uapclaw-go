@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 
 	"time"
@@ -316,22 +315,27 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	// 31.5l：image 子 chunk 文本为空（captioner 禁用态 + 无多模态 embedder）
 	// 时不进文本嵌入索引——空文本必被 embedding 层拒绝（155000），台账保留
 	// （kb.chunk.list 可见 image 空块，批 B 多模态模型接入后重解析激活）
+	// 2026-12-08 实测修复：正文空/全空白 chunk 由「整文档报错」改为「跳过 + 告警」——
+	// 真实文档（POI docx 空段落、arXiv 论文纯图页）必然产生空白块，硬失败会让
+	// 整文档无法入库（155000/Failed to build chunk index），与 image 块跳过先例同语义
 	embeddable := make([]common.TextChunk, 0, len(job.chunks))
 	skippedEmpty := 0
+	skippedEmptyText := 0
 	for _, c := range job.chunks {
-		if c.Text == "" {
-			if isImageSourceChunk(c.Metadata) {
-				skippedEmpty++
-				continue
+		if strings.TrimSpace(c.Text) == "" {
+			skippedEmpty++
+			if !isImageSourceChunk(c.Metadata) {
+				skippedEmptyText++
 			}
-			return fmt.Errorf("retrieval embedding_input is invalid: 正文块出现空文本（chunk_id=%s）", c.ID)
+			continue
 		}
 		embeddable = append(embeddable, c)
 	}
 	if skippedEmpty > 0 {
 		logger.Warn(logComponent).Str("doc_id", job.DocID).
-			Int("skipped_empty_image_chunks", skippedEmpty).
-			Msg("empty image caption/ocr chunks skipped from embedding (no captioner/multimodal)")
+			Int("skipped_empty_chunks", skippedEmpty).
+			Int("skipped_empty_text_chunks", skippedEmptyText).
+			Msg("empty chunks skipped from embedding (blank paragraphs/figure-only pages)")
 	}
 	// 31.5n：image_vector chunk 合成（WeKnora AsImageEmbedder 对齐）——
 	// **仅当 embedding 模型支持图片输入**才建（无多模态 → 不建，非降级）；

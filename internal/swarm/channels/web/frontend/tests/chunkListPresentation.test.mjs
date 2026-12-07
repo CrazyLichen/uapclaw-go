@@ -31,3 +31,14 @@ test('isRevisionConflict / latestRevisionFromError', () => {
   assert.equal(latestRevisionFromError({ payload: { latest_revision: 7 } }), 7);
   assert.equal(latestRevisionFromError({}), null);
 });
+
+test('chunkTypeLabel 全枚举中文标签（未知值原样）', async () => {
+  const { chunkTypeLabel } = await import('../node_modules/.cache/chunk-list-presentation/chunkListPresentation.mjs');
+  assert.equal(chunkTypeLabel('text'), '文本');
+  assert.equal(chunkTypeLabel('parent_text'), '父文本');
+  assert.equal(chunkTypeLabel('image_ocr'), '图片 OCR');
+  assert.equal(chunkTypeLabel('image_caption'), '图片描述');
+  assert.equal(chunkTypeLabel('generated_question'), '生成问题');
+  assert.equal(chunkTypeLabel('summary'), '摘要');
+  assert.equal(chunkTypeLabel('future_type'), 'future_type');
+});

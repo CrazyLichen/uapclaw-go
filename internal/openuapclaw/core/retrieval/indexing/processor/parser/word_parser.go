@@ -119,11 +119,14 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 			return "", nil, nil, err
 		}
 		content = append(content, lines...)
-		// 30.3：段落映射（para 块非空文本入 sidecar；表格块无段落锚不收集）
-		if blk.kind == "para" && len(lines) > 0 {
+		// 30.3：段落映射（非空文本入 sidecar）。2026-12-08 表格定位修复：
+		// 表格块同样入映射（Quoteless=true）——此前表格块无锚，真实合同类
+		// 文档（大半内容是表格）绝大多数 chunk 不可定位（实测 1734 块仅 190 有锚）
+		if (blk.kind == "para" || blk.kind == "table") && len(lines) > 0 {
 			paraMaps = append(paraMaps, sourceloc.ParagraphMap{
 				Paragraph: paragraphNum,
 				Text:      strings.Join(lines, "\n"),
+				Quoteless: blk.kind == "table",
 			})
 		}
 	}

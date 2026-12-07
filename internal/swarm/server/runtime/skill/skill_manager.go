@@ -2882,19 +2882,9 @@ func (sm *SkillManager) resolveSkillSource(skillName string) string {
 // Python: SkillManager._scan_local_skills()
 func (sm *SkillManager) scanLocalSkills() []map[string]any {
 	var skills []map[string]any
-	entries, err := os.ReadDir(sm.skillsDir)
-	if err != nil {
-		return skills
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "_") || !entry.IsDir() {
-			continue
-		}
-		childPath := filepath.Join(sm.skillsDir, entry.Name())
-		mdPath := sm.tryFindSkillFile(childPath)
-		if mdPath == "" {
-			continue
-		}
+	// 递归收集（支持嵌套目录 skills/<group>/<skill>/SKILL.md；对齐 locateSkillDir 的
+	// rglob 递归语义——Python _scan_local_skills 亦按 rglob("SKILL.md") 收集）
+	for _, mdPath := range collectSkillMDPaths(sm.skillsDir) {
 		meta := sm.parseSkillMD(mdPath)
 		if meta != nil {
 			name := toString(meta["name"])
@@ -2906,6 +2896,35 @@ func (sm *SkillManager) scanLocalSkills() []map[string]any {
 		}
 	}
 	return skills
+}
+
+// collectSkillMDPaths 递归收集目录树下所有技能定义文件路径（SKILL.md/skill.md/Skill.md）。
+// 跳过 `_` 前缀目录（marketplace/state 等）与隐藏目录；已命中技能文件的目录不再下钻
+// （技能内部资源目录不含嵌套技能）。
+func collectSkillMDPaths(root string) []string {
+	var out []string
+	if !dirExists(root) {
+		return out
+	}
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if path != root && (strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		lower := strings.ToLower(d.Name())
+		if lower == "skill.md" {
+			out = append(out, path)
+			return filepath.SkipDir
+		}
+		return nil
+	})
+	return out
 }
 
 // scanBuiltinSkills 扫描内置技能目录
@@ -3063,50 +3082,41 @@ func (sm *SkillManager) parseSkillMD(path string) map[string]any {
 
 // findSkillInDir 在指定目录下查找技能详情
 func (sm *SkillManager) findSkillInDir(dir, name, marketplaceName string) (map[string]any, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, fmt.Errorf("未找到 skill: %s", name)
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "_") || !entry.IsDir() {
-			continue
-		}
-		childPath := filepath.Join(dir, entry.Name())
-		mdPath := sm.tryFindSkillFile(childPath)
-		if mdPath == "" {
-			continue
-		}
+	// 递归收集（与 scanLocalSkills 同口径，支持嵌套目录）
+	for _, mdPath := range collectSkillMDPaths(dir) {
 		meta := sm.parseSkillMD(mdPath)
-		if meta != nil && toString(meta["name"]) == name {
-			// 字段转换以符合前端期望
-			if body, ok := meta["body"]; ok {
-				meta["content"] = body
-				delete(meta, "body")
-			}
-			if p, ok := meta["path"]; ok {
-				meta["file_path"] = p
-				delete(meta, "path")
-			}
-			if marketplaceName != "" {
-				meta["source"] = marketplaceName
-				meta["marketplace"] = marketplaceName
-				meta["is_builtin"] = false
-				meta["is_builtin_source"] = false
-			} else {
-				source := sm.resolveSkillSource(name)
-				meta["source"] = source
-				// Python: 根据 source 判断 is_builtin/is_builtin_source
-				isBuiltin := source == "builtin"
-				meta["is_builtin"] = isBuiltin
-				meta["is_builtin_source"] = isBuiltin
-			}
-			meta["has_evolutions"] = fileExists(filepath.Join(childPath, evolutionFilename))
-			enabled := GetSkillEnabled(sm.state, name)
-			meta["enabled"] = enabled
-			// Python: payload["config"] = {"enabled": enabled}
-			meta["config"] = map[string]any{"enabled": enabled}
-			return meta, nil
+		if meta == nil || toString(meta["name"]) != name {
+			continue
 		}
+		childPath := filepath.Dir(mdPath)
+		// 字段转换以符合前端期望
+		if body, ok := meta["body"]; ok {
+			meta["content"] = body
+			delete(meta, "body")
+		}
+		if p, ok := meta["path"]; ok {
+			meta["file_path"] = p
+			delete(meta, "path")
+		}
+		if marketplaceName != "" {
+			meta["source"] = marketplaceName
+			meta["marketplace"] = marketplaceName
+			meta["is_builtin"] = false
+			meta["is_builtin_source"] = false
+		} else {
+			source := sm.resolveSkillSource(name)
+			meta["source"] = source
+			// Python: 根据 source 判断 is_builtin/is_builtin_source
+			isBuiltin := source == "builtin"
+			meta["is_builtin"] = isBuiltin
+			meta["is_builtin_source"] = isBuiltin
+		}
+		meta["has_evolutions"] = fileExists(filepath.Join(childPath, evolutionFilename))
+		enabled := GetSkillEnabled(sm.state, name)
+		meta["enabled"] = enabled
+		// Python: payload["config"] = {"enabled": enabled}
+		meta["config"] = map[string]any{"enabled": enabled}
+		return meta, nil
 	}
 	return nil, fmt.Errorf("未找到 skill: %s", name)
 }

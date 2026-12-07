@@ -77,6 +77,10 @@ type ParagraphMap struct {
 	Paragraph int
 	// Text 段落拼装文本（含 caption 追加段）
 	Text string
+	// Quoteless 无 quote 锚（2026-12-08 表格块定位修复）：表格块的 Text 是
+	// markdown 渲染文本（| a | b | 形态），与 docx-preview DOM 文本不匹配，
+	// quote 复核必然落空——锚不带 quote，前端走 wholeBlockRange 整块高亮
+	Quoteless bool
 }
 
 // SlideMap pptx 幻灯片映射 sidecar 元素（31.5f 新增：slide 序号 + 全文区间）
