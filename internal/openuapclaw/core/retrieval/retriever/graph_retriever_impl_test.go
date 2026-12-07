@@ -166,6 +166,25 @@ func TestGraphRetriever_动态创建(t *testing.T) {
 	assert.Equal(t, "t", store.lastName)    // tripleCollection 注入
 }
 
+// TestGraphRetriever_包装层EmbedModel穿透 collectionScopedRetriever 包装不得
+// 吞掉 EmbedModelProvider——beam search 经该断言取嵌入模型（2026-12-07 实测
+// 155202 "embed_model is required for beam search" 假缺模型：embed 配置齐全
+// 却被包装层能力断言吞掉）。
+func TestGraphRetriever_包装层EmbedModel穿透(t *testing.T) {
+	store := &fakeGraphStore{}
+	gr := NewGraphRetriever(WithGraphVectorStore(store),
+		WithGraphEmbedModel(&fakeBeamEmbedModel{batchSize: 32}),
+		WithGraphChunkCollection("c"), WithGraphTripleCollection("t"))
+	tr, err := gr.GetRetrieverForMode(RetrievalModeHybrid, false)
+	require.NoError(t, err)
+	sc, isScoped := tr.(*collectionScopedRetriever)
+	require.True(t, isScoped, "共享 store 动态腿必经包装")
+	ep, ok := tr.(EmbedModelProvider)
+	require.True(t, ok, "包装层必须透传 EmbedModelProvider")
+	assert.NotNil(t, ep.EmbedModel())
+	assert.NotNil(t, sc.inner)
+}
+
 // TestGraphRetriever_graphExpansion空chunks（test_graph_expansion_empty_chunks）
 func TestGraphRetriever_graphExpansion空chunks(t *testing.T) {
 	gr := NewGraphRetriever(WithGraphChunkRetriever(&fakeGraphChunkRetriever{}))

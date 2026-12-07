@@ -832,6 +832,15 @@ func (c *collectionScopedRetriever) IndexType() string {
 	return ""
 }
 
+// EmbedModel EmbedModelProvider 透传（beam search 经 EmbedModelProvider 断言
+// 取嵌入模型——能力面必须穿透包装层，否则 embed 配置齐全仍报 155202）
+func (c *collectionScopedRetriever) EmbedModel() embedding.BaseEmbedding {
+	if ep, ok := c.inner.(EmbedModelProvider); ok {
+		return ep.EmbedModel()
+	}
+	return nil
+}
+
 // VectorStore VectorStoreAccessor 透传（fetchTriples/fetchChunks 经此取底层
 // store 做 chunk_id 回链查询——能力面必须穿透包装层）
 func (c *collectionScopedRetriever) VectorStore() vector_store.VectorStore {
