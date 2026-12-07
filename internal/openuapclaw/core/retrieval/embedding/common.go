@@ -5,8 +5,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"math/rand"
 	"net/http"
 	"os"
 	"strings"
@@ -384,6 +386,9 @@ func defaultIsRetryable(err error) bool {
 }
 
 // retryWithBackoffGeneric 通用重试 + 指数退避（带自定义可重试判断）。
+// 限频类错误（429）走加强退避：基数 2s + 随机抖动去同步并发批次、额外 +2 次
+// 重试额度——真实限频端点（火山方舟 coding plan lite 实测）100ms 级 3 次连打
+// 必失败，且并发批次在退避后同时重试会再次雪崩（2026-12-07 真链实测）。
 func retryWithBackoffGeneric(
 	ctx context.Context,
 	maxRetries int,
@@ -391,7 +396,15 @@ func retryWithBackoffGeneric(
 	isRetryable func(error) bool,
 ) ([][]float64, error) {
 	var lastErr error
-	for attempt := 0; attempt < maxRetries; attempt++ {
+	rateLimitSeen := false
+	// 额外重试额度（限频退避需要更长时间窗口）
+	const rateLimitExtraRetries = 2
+	attempt := 0
+	for ; attempt < maxRetries+rateLimitExtraRetries; attempt++ {
+		// 非限频错误不享受额外额度（额度耗尽即止，不空耗一次调用）
+		if !rateLimitSeen && attempt >= maxRetries {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -404,12 +417,24 @@ func retryWithBackoffGeneric(
 		}
 		lastErr = err
 
+		// 上下文已取消（请求中止/超时/上层降级回落）：重试与告警均无意义，
+		// 直接返回——此前取消后仍 WARN+retry 造成日志噪音（2026-12-07 检索
+		// 链实测：beam search 降级回落触发 embedding 的 context canceled
+		// WARN ×N）。注释只记录，不替代对齐裁决：Go 侧重试链为私有实现
+		// （Python tenacity 语义对齐面），取消短路属防御修正非结构漂移。
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return nil, err
+		}
+
 		// 检查是否可重试
 		if !isRetryable(err) {
 			return nil, err
 		}
+		if isRateLimitError(err) {
+			rateLimitSeen = true
+		}
 
-		if attempt < maxRetries-1 {
+		if attempt < maxRetries+rateLimitExtraRetries-1 {
 			logger.Warn(logComponent).
 				Str("event_type", "embedding_retry").
 				Int("attempt", attempt+1).
@@ -419,7 +444,14 @@ func retryWithBackoffGeneric(
 				Msg("embedding request failed, preparing to retry")
 
 			// 指数退避：100ms, 200ms, 400ms...
+			// 限频类错误基数提到 2s 并加随机抖动（Python sync_request_with_retry
+			// 的 random()*wait*backoff 同款去同步语义，api_requests.py L55-58——
+			// Go 侧仅限频错误拉长基数与额度，非限频错误保持原 100ms 基数）。
 			backoff := time.Duration(math.Pow(2, float64(attempt))) * 100 * time.Millisecond
+			if rateLimitSeen {
+				backoff = time.Duration(math.Pow(2, float64(math.Min(float64(attempt), 4)))) * 2 * time.Second
+			}
+			backoff += time.Duration(rand.Int63n(int64(backoff) / 2))
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -430,9 +462,21 @@ func retryWithBackoffGeneric(
 
 	return nil, exception.BuildError(
 		exception.StatusRetrievalEmbeddingRequestCallFailed,
-		exception.WithParam("error_msg", fmt.Sprintf("重试 %d 次后仍失败: %s", maxRetries, lastErr)),
+		exception.WithParam("error_msg", fmt.Sprintf("重试 %d 次后仍失败: %s", attempt, lastErr)),
 		exception.WithCause(lastErr),
 	)
+}
+
+// isRateLimitError 限频类错误判定（HTTP 429 / 火山方舟 AccountRateLimitExceeded
+// / OpenAI 兼容端点 TooManyRequests）。
+func isRateLimitError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "429") ||
+		strings.Contains(msg, "AccountRateLimitExceeded") ||
+		strings.Contains(msg, "TooManyRequests")
 }
 
 // createTLSConfigWithCert 使用自定义证书创建 TLS 配置。

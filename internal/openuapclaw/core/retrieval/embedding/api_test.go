@@ -455,7 +455,9 @@ func TestAPIEmbedding_429可重试(t *testing.T) {
 
 	_, err := client.EmbedQuery(context.Background(), "hello")
 	assert.Error(t, err)
-	assert.Equal(t, 3, callCount, "HTTP 429 应可重试")
+	// 429 走限频加强退避：max_retries=3 + 限频额外 2 次 = 5 次调用
+	// （2026-12-07 火山方舟 lite 实测 3 次全撞，见 common.go 注释）
+	assert.Equal(t, 5, callCount, "HTTP 429 应走限频加强重试（3+2 次）")
 }
 
 // TestAPIEmbedding_DimensionWithContext 验证 DimensionWithContext 正常工作

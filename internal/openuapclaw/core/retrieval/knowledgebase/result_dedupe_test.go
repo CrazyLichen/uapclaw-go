@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
 
@@ -161,4 +163,45 @@ func TestSortResultsDeterministically(t *testing.T) {
 	if results[0].DocID != "d0" || results[1].ChunkID != "c1" || results[2].ChunkID != "c2" {
 		t.Fatalf("确定性排序结果不符: %+v", results)
 	}
+}
+
+// TestMergePartialOverlaps_图扩展标记继承 被合并删除的低分行带图扩展徽标/溯源时，
+// 保留行必须继承（2026-12-07 用户确认语义：合并不丢召回来源信息）。
+func TestMergePartialOverlaps_图扩展标记继承(t *testing.T) {
+	long := common.RetrievalResult{
+		Text: "进纸电机绕组短路会导致连续卡纸，同时可能伴随搓纸轮停转", Score: 0.9,
+		Metadata: map[string]any{"chunk_id": "c1"},
+	}
+	short := common.RetrievalResult{
+		Text: "进纸电机绕组短路会导致连续卡纸", Score: 0.5,
+		Metadata: map[string]any{"chunk_id": "c2", "graph_expanded": true,
+			"graph_source_triples": []map[string]any{{"subject": "短路", "predicate": "导致", "object": "卡纸"}}},
+	}
+	out := MergePartialOverlaps([]common.RetrievalResult{long, short})
+	require.Len(t, out, 1, "近重复合并保留高分长文本")
+	assert.Equal(t, "c1", out[0].Metadata["chunk_id"])
+	assert.Equal(t, true, out[0].Metadata["graph_expanded"], "徽标应从被删行继承")
+	tris, ok := out[0].Metadata["graph_source_triples"].([]map[string]any)
+	require.True(t, ok, "溯源三元组应继承")
+	assert.Equal(t, "短路", tris[0]["subject"])
+}
+
+// TestCollapseParentSlots_图扩展标记继承 同父块槽折叠时代表行必须继承组内
+// 图扩展标记（代表取最高分行，未必是图扩展行）。
+func TestCollapseParentSlots_图扩展标记继承(t *testing.T) {
+	results := []common.RetrievalResult{
+		{Text: "高分正文行", Score: 0.9, ChunkID: "child-a",
+			Metadata: map[string]any{"chunk_id": "child-a", "parent_chunk_id": "p1"}},
+		{Text: "低分图扩展行", Score: 0.5, ChunkID: "child-b",
+			Metadata: map[string]any{"chunk_id": "child-b", "parent_chunk_id": "p1",
+				"graph_expanded":       true,
+				"graph_source_triples": []map[string]any{{"subject": "激光器", "predicate": "导致", "object": "全白"}}}},
+	}
+	out := CollapseParentSlots(results)
+	require.Len(t, out, 1, "同父块折叠为一槽")
+	assert.Equal(t, "高分正文行", out[0].Text, "代表取最高分行")
+	assert.Equal(t, true, out[0].Metadata["graph_expanded"], "代表应继承组内图扩展徽标")
+	tris, ok := out[0].Metadata["graph_source_triples"].([]map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "激光器", tris[0]["subject"])
 }

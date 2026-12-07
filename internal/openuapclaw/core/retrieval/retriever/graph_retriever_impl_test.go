@@ -960,10 +960,11 @@ func TestGraphRetriever_GraphExpansion全链RRF融合(t *testing.T) {
 	assert.Equal(t, "orig", results[1].Text)
 	assert.InDelta(t, 1.0/61+1.0/62, results[0].Score, 1e-9)
 	assert.InDelta(t, 1.0/61, results[1].Score, 1e-9)
-	// graph_expanded 标志：扩展真实发生（newChunks>0 参与融合）→ 全量打标
-	for _, r := range results {
-		assert.True(t, r.Metadata["graph_expanded"].(bool))
-	}
+	// graph_expanded 徽标：仅被三元组捞回的 chunk 打标（2026-12-07 用户裁决
+	// ——原实现融合后对全体行打标，正文向量/稀疏命中不应沾徽标）
+	assert.True(t, results[0].Metadata["graph_expanded"].(bool), "扩回 chunk 应带徽标")
+	_, origFlagged := results[1].Metadata["graph_expanded"]
+	assert.False(t, origFlagged, "原始命中不应带图扩展徽标")
 	// 三元组溯源：扩回 chunk 挂其锚定三元组摘要（kind/subject/predicate/object）
 	srcTriples, ok := results[0].Metadata["graph_source_triples"].([]map[string]any)
 	require.True(t, ok, "扩回 chunk 应挂 graph_source_triples")

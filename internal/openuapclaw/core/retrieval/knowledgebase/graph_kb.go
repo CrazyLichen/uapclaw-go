@@ -37,6 +37,12 @@ type GraphKnowledgeBase struct {
 	tripleRetriever retriever.Retriever
 	// graphRetriever 图检索器（nil = 待懒创建）
 	graphRetriever retriever.Retriever
+	// entityStore 实体池独立 collection 存储（kb_{id}_entities）——实体行与
+	// 三元组行物理隔离（2026-12-07：同库混行曾致 beam search 候选解析炸链
+	// 降级，见 purgeLegacyEntityRows 注释）。nil = 实体池读写不可用（报错）。
+	entityStore vector_store.VectorStore
+	// purgeOnce 遗留实体行清理的一次性闸（每实例一次）
+	purgeOnce sync.Once
 	// graphMu 懒创建并发保护；读路径同样持锁（13.27 §13-1 先例）
 	graphMu sync.Mutex
 }
@@ -80,6 +86,13 @@ func (g *GraphKnowledgeBase) SetGraphRetriever(r retriever.Retriever) {
 	g.graphMu.Lock()
 	defer g.graphMu.Unlock()
 	g.graphRetriever = r
+}
+
+// SetEntityStore 注入实体池独立 collection 存储（kb_{id}_entities）。
+// 工厂构造期调用（AttachWriterComponents 先例：GraphKB 特有字段不走基座
+// option 面）。nil 合法（milvus 等未装配 provider）——实体池读写显式报错。
+func (g *GraphKnowledgeBase) SetEntityStore(vs vector_store.VectorStore) {
+	g.entityStore = vs
 }
 
 // AddDocuments 添加文档（写 chunk 索引；use_graph 时另写 triple 索引）。
@@ -404,12 +417,12 @@ func (g *GraphKnowledgeBase) ensureGraphRetriever() (retriever.Retriever, error)
 	// {collection}_chunks，腿 collection 须为 kb_x / kb_x_triples；chroma
 	// collection 名 == 索引名维持原命名）。此前统一用 chroma 命名，sqlite
 	// 双腿动态切换后检索全空——13.28 潜伏缺陷，31.5 真实检索首次暴露。
-	chunkCollection := "kb_" + g.config.KBID + "_chunks"
-	tripleCollection := "kb_" + g.config.KBID + "_triples"
-	if _, isSQLite := g.vectorStore.(*vector_store.SQLiteVectorStore); isSQLite {
-		chunkCollection = "kb_" + g.config.KBID
-		tripleCollection = "kb_" + g.config.KBID + "_triples"
-	}
+	chunkCollection := g.chunkCollectionName()
+	tripleCollection := g.tripleCollectionName()
+	// 遗留实体行清理（一次性）：实体行曾与三元组/正文行混写同 collection，
+	// beam search 候选解析遇实体行（无 triple 元数据）必炸链降级——独立
+	// entity collection 落地后历史行仍留在旧 collection，检索前清掉
+	g.purgeOnce.Do(func() { g.purgeLegacyEntityRows(context.Background()) })
 	gret := retriever.NewGraphRetriever(
 		retriever.WithGraphChunkRetriever(g.chunkRetriever),
 		retriever.WithGraphTripleRetriever(g.tripleRetriever),
@@ -427,6 +440,170 @@ func (g *GraphKnowledgeBase) ensureGraphRetriever() (retriever.Retriever, error)
 	gret.SetIndexType(string(g.config.IndexType))
 	g.graphRetriever = gret
 	return gret, nil
+}
+
+// chunkCollectionName chunk 腿 collection 命名（sqlite 表名 = {collection}_chunks
+// 须为 kb_x；chroma collection 名 == 索引名 kb_x_chunks——31.5 分派语义）。
+func (g *GraphKnowledgeBase) chunkCollectionName() string {
+	if _, isSQLite := g.vectorStore.(*vector_store.SQLiteVectorStore); isSQLite {
+		return "kb_" + g.config.KBID
+	}
+	return "kb_" + g.config.KBID + "_chunks"
+}
+
+// tripleCollectionName triple 腿 collection 命名（各 provider 同名 kb_x_triples）。
+func (g *GraphKnowledgeBase) tripleCollectionName() string {
+	return "kb_" + g.config.KBID + "_triples"
+}
+
+// EntityCollectionName 实体池独立 collection 命名（工厂构造 entity store
+// 与 GraphKB 内部注释共用单一事实源）。
+func EntityCollectionName(kbID string) string {
+	return "kb_" + kbID + "_entities"
+}
+
+// collectionNameSwitcher 可变 collection 绑定的 store（retriever 包
+// collectionNameSetter 同款窄接口；VectorStore 接口面无此方法，测试 fake
+// 不必实现）。
+type collectionNameSwitcher interface {
+	CollectionName() string
+	SetCollectionName(name string)
+}
+
+// purgeLegacyEntityRows 清理历史混写的实体行（一次性，软失败：清理失败仅
+// Warn 不阻断——检索侧 beam search 对缺 triple 元数据的种子行走防御路径，
+// 仅候选路径炸链；清理不可用时行为退化到修复前，不新增故障面）。
+// 扫描范围：实体行可能落到的全部历史 collection——正文 chunk collection
+// （chroma 有 kb_x / kb_x_chunks 两种历史命名）与 triple collection。
+// entityStore 已指向独立 collection，不在扫描范围。
+func (g *GraphKnowledgeBase) purgeLegacyEntityRows(ctx context.Context) {
+	store := g.vectorStore
+	if store == nil {
+		return
+	}
+	var scanNames []string
+	switch store.(type) {
+	case *vector_store.SQLiteVectorStore:
+		scanNames = []string{"kb_" + g.config.KBID, g.tripleCollectionName()}
+	default:
+		scanNames = []string{"kb_" + g.config.KBID, "kb_" + g.config.KBID + "_chunks", g.tripleCollectionName()}
+	}
+	purged := 0
+	for _, name := range scanNames {
+		exists, err := store.TableExists(ctx, name)
+		if err != nil || !exists {
+			continue
+		}
+		if !g.purgeCollectionLegacyEntities(ctx, store, name) {
+			continue
+		}
+		purged++
+	}
+	if purged > 0 {
+		logger.Info(logComponent).Str("kb_id", g.config.KBID).
+			Int("collections", purged).
+			Msg("[graph] purged legacy entity rows from chunk/triple collections")
+	}
+}
+
+// purgeCollectionLegacyEntities 清理单个 collection 内的历史实体行。
+// 枚举与删除必须在同一 collection 绑定下完成（store 的 collectionName 是
+// 可变态，sqlite/chroma 的 Delete 均按当前绑定落库）。返回是否发生删除。
+func (g *GraphKnowledgeBase) purgeCollectionLegacyEntities(ctx context.Context,
+	store vector_store.VectorStore, name string) bool {
+	switch s := store.(type) {
+	case *vector_store.ChromaBleveStore:
+		inner := s.Inner()
+		cur := inner.CollectionName()
+		inner.SetCollectionName(name)
+		ids, err := inner.IDsByMetadataKey(ctx, "entity_kind")
+		if err != nil {
+			inner.SetCollectionName(cur)
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] chroma legacy entity scan failed")
+			return false
+		}
+		if len(ids) == 0 {
+			inner.SetCollectionName(cur)
+			return false
+		}
+		// 内层保持目标绑定（inner.Delete 按当前绑定落库），外层 Delete 连带
+		// 清 bleve 倒排半边（chroma-only 删除会留倒排残影）
+		_, delErr := s.Delete(ctx, ids, nil)
+		inner.SetCollectionName(cur)
+		if delErr != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(delErr).
+				Msg("[graph] legacy entity rows delete failed")
+			return false
+		}
+		return true
+	case *vector_store.ChromaVectorStore:
+		cur := s.CollectionName()
+		s.SetCollectionName(name)
+		defer s.SetCollectionName(cur)
+		ids, err := s.IDsByMetadataKey(ctx, "entity_kind")
+		if err != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] chroma legacy entity scan failed")
+			return false
+		}
+		if len(ids) == 0 {
+			return false
+		}
+		if _, err := s.Delete(ctx, ids, nil); err != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] legacy entity rows delete failed")
+			return false
+		}
+		return true
+	case *vector_store.SQLiteVectorStore:
+		cur := s.CollectionName()
+		s.SetCollectionName(name)
+		defer s.SetCollectionName(cur)
+		ids, err := s.IDsByMetadataKey(ctx, "entity_kind")
+		if err != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] sqlite legacy entity scan failed")
+			return false
+		}
+		if len(ids) == 0 {
+			return false
+		}
+		if _, err := s.Delete(ctx, ids, nil); err != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] legacy entity rows delete failed")
+			return false
+		}
+		return true
+	default:
+		// milvus 等未装配 provider（factory 侧 store 为 nil，检索测试不支持）
+		logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+			Str("collection", name).
+			Msg("[graph] legacy entity purge unsupported for provider, skipped")
+		return false
+	}
+}
+
+// chromaLegacyEntityIDs chroma 半边实体行枚举（切至目标 collection 扫描后恢复）。
+func (g *GraphKnowledgeBase) chromaLegacyEntityIDs(ctx context.Context,
+	vs *vector_store.ChromaVectorStore, name string) []string {
+	cur := vs.CollectionName()
+	vs.SetCollectionName(name)
+	defer vs.SetCollectionName(cur)
+	ids, err := vs.IDsByMetadataKey(ctx, "entity_kind")
+	if err != nil {
+		logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+			Str("collection", name).Err(err).
+			Msg("[graph] chroma legacy entity scan failed")
+		return nil
+	}
+	return ids
 }
 
 // retrieveViaSimpleKB 回落路径：现构造 SimpleKB 委托（Python 每次新建、不缓存）。
@@ -493,6 +670,9 @@ func (g *GraphKnowledgeBase) AddTripleIndex(ctx context.Context, triples []commo
 // SearchTriples triples collection caption 语义查询（31.8 settle 归一/查边消费
 // 单点：装配层 Lookup/Neighbor 闭包经本方法查询——embed+过滤，不需要独立检索器）。
 // filters 为 metadata 标量等值条件（query.EqMap 折叠），nil 表示无过滤。
+// 显式绑定 triple collection：共享 store 的 collection 绑定是可变态（前序
+// 图检索路径会切走绑定，2026-12-07 fetchTriples 显式恢复同一问题域），
+// 查询前切至 triple collection、结束后恢复。
 func (g *GraphKnowledgeBase) SearchTriples(ctx context.Context, queryText string,
 	topK int, filters map[string]any) ([]common.SearchResult, error) {
 	if g.embedModel == nil || g.vectorStore == nil {
@@ -507,17 +687,26 @@ func (g *GraphKnowledgeBase) SearchTriples(ctx context.Context, queryText string
 	if len(filters) > 0 {
 		expr = query.EqMap(filters)
 	}
+	// collectionNameSetter 断言（retriever.GetRetrieverForMode 同款，接口面
+	// 无此方法——spec §8-9）：可变绑定 store 才切 triple collection，结束后
+	// 恢复原绑定；不可变绑定（测试 fake 等）原样查询
+	if sw, ok := g.vectorStore.(collectionNameSwitcher); ok {
+		cur := sw.CollectionName()
+		sw.SetCollectionName(g.tripleCollectionName())
+		defer sw.SetCollectionName(cur)
+	}
 	return g.vectorStore.Search(ctx, vec, topK, expr)
 }
 
 // SearchEntities 实体池语义查询（归档增强：实体归一专用——实体名单独嵌入，
-// 消除整条边 caption 对单实体比对的维度稀释；与 triples 同库，metadata
-// entity_kind 区分侧别）。kind 空 = 不过滤侧别。
+// 消除整条边 caption 对单实体比对的维度稀释）。实体行走独立 collection
+// （kb_{id}_entities，与三元组行物理隔离），kind 空 = 不过滤侧别
+// （独立 collection 内全是实体行，不再需要 entity_kind_exists 存在性 hack）。
 func (g *GraphKnowledgeBase) SearchEntities(ctx context.Context, queryText string,
 	topK int, kind string) ([]common.SearchResult, error) {
-	if g.embedModel == nil || g.vectorStore == nil {
+	if g.embedModel == nil || g.entityStore == nil {
 		return nil, exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
-			exception.WithMsg("search_entities requires embed_model and vector_store"))
+			exception.WithMsg("search_entities requires embed_model and entity_store"))
 	}
 	vec, err := g.embedModel.EmbedQuery(ctx, queryText)
 	if err != nil {
@@ -526,22 +715,22 @@ func (g *GraphKnowledgeBase) SearchEntities(ctx context.Context, queryText strin
 	var expr query.QueryExpr
 	if kind != "" {
 		expr = query.EqMap(map[string]any{"entity_kind": kind})
-	} else {
-		expr = query.EqMap(map[string]any{"entity_kind_exists": "true"})
 	}
-	return g.vectorStore.Search(ctx, vec, topK, expr)
+	return g.entityStore.Search(ctx, vec, topK, expr)
 }
 
 // UpsertEntities 实体池写入（幂等：ID=entity:{kind}:{name}——同名实体重复
 // 归档覆盖不重复插；text=实体名单独嵌入，归一比对维度=实体 vs 实体）。
+// 写入独立 entity collection（首写触发一次遗留实体行清理，兜住历史混行）。
 func (g *GraphKnowledgeBase) UpsertEntities(ctx context.Context, kind, name string) error {
-	if g.embedModel == nil || g.vectorStore == nil {
+	if g.embedModel == nil || g.entityStore == nil {
 		return exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
-			exception.WithMsg("upsert_entities requires embed_model and vector_store"))
+			exception.WithMsg("upsert_entities requires embed_model and entity_store"))
 	}
 	if name == "" || kind == "" {
 		return nil
 	}
+	g.purgeOnce.Do(func() { g.purgeLegacyEntityRows(context.Background()) })
 	vec, err := g.embedModel.EmbedQuery(ctx, name)
 	if err != nil {
 		return err
@@ -554,7 +743,7 @@ func (g *GraphKnowledgeBase) UpsertEntities(ctx context.Context, kind, name stri
 		"embedding": vec,
 		"metadata":  map[string]any{"entity_kind": kind, "name": name},
 	}
-	return g.vectorStore.Add(ctx, []map[string]any{row})
+	return g.entityStore.Add(ctx, []map[string]any{row})
 }
 
 func TriplesToTextChunks(triples []common.Triple) []common.TextChunk {

@@ -310,15 +310,31 @@ func (s *ChromaBleveStore) SparseSearch(ctx context.Context, queryText string, t
 	// 31.8 真链实证修复：bleve 半边只存 content（spec §10），原始 chunk metadata
 	//（doc_id/chunk_id/triple 等）必须按 hit.ID 回查 chroma 补全——sparse-only
 	// 命中时 metadata 缺失会断聚合/沉淀引用链（echo 固定向量下向量腿恒中被掩盖）。
+	// 2026-12-07 补充：bleve 索引按 KB 共享（多 collection 共用一个倒排），
+	// 动态腿切换 collection 后稀疏命中会混入其它 collection 的行（图谱 beam
+	// 候选混入正文 chunk → triple 元数据缺失炸链）。按回查命中过滤：当前
+	// collection 查不到的 id 属跨 collection 污染行，丢弃。
 	metaByID := s.hydrateMetadataByID(ctx, res.Hits)
 	results := make([]common.SearchResult, 0, len(res.Hits))
+	dropped := 0
 	for _, hit := range res.Hits {
+		if _, found := metaByID[hit.ID]; !found {
+			dropped++
+			continue
+		}
 		results = append(results, common.SearchResult{
 			ID:       hit.ID,
 			Text:     bleveStoredText(hit),
 			Score:    hit.Score,
 			Metadata: metaByID[hit.ID],
 		})
+	}
+	if dropped > 0 {
+		logger.Warn(logComponent).
+			Str("method", "SparseSearch").
+			Str("collection", s.CollectionName()).
+			Int("dropped", dropped).
+			Msg("bleve sparse hits dropped as cross-collection contamination (not found in current chroma collection)")
 	}
 	return results, nil
 }

@@ -396,16 +396,16 @@ func (g *GraphRetriever) GraphExpansion(ctx context.Context, query string, chunk
 		// 三元组溯源：扩回 chunk 按其来源三元组挂 metadata graph_source_triples
 		// （检索测试面板展示命中的三元组关系；一个 chunk 可被多条三元组锚定）
 		stampSourceTriples(newChunks, expandedTriples)
-		fused = utils.RRFFusion([][]common.RetrievalResult{newChunks, chunks}, 60)
-		// graph_expansion 标志（检索测试面板"图扩展"徽标）：仅 beam 扩展
-		// 真实发生（newChunks 非空并参与融合）时打标；beam search 降级/无
-		// triples 回落原 chunks 的路径不打——否则所有命中都带徽标
-		for i := range fused {
-			if fused[i].Metadata == nil {
-				fused[i].Metadata = map[string]any{}
+		// graph_expanded 徽标（检索测试面板"图扩展"）：仅【被三元组捞回的
+		// chunk】打标——融合前行级打在 newChunks 上，正文向量/稀疏命中不沾
+		// 徽标（2026-12-07 用户裁决：原实现融合后对全体行打标，语义失真）
+		for i := range newChunks {
+			if newChunks[i].Metadata == nil {
+				newChunks[i].Metadata = map[string]any{}
 			}
-			fused[i].Metadata["graph_expanded"] = true
+			newChunks[i].Metadata["graph_expanded"] = true
 		}
+		fused = utils.RRFFusion([][]common.RetrievalResult{newChunks, chunks}, 60)
 	} else {
 		fused = chunks
 	}
@@ -598,7 +598,14 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 	}
 	byChunk := make(map[string][]map[string]any)
 	for _, t := range expandedTriples {
-		if t.ChunkID == "" {
+		// 锚点键与 fetchChunks 同口径：优先 metadata.chunk_id（三元组建库
+		// 时写入的源子 chunk id）；行 ChunkID 在 hybrid 模式=chroma 行主键，
+		// 与 chunk 侧键对不上会导致溯源三元组恒空（2026-12-07 实测修复）
+		anchor := t.ChunkID
+		if mcid, ok := t.Metadata["chunk_id"].(string); ok && mcid != "" {
+			anchor = mcid
+		}
+		if anchor == "" {
 			continue
 		}
 		kind, _ := t.Metadata["kind"].(string)
@@ -613,7 +620,7 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 			}
 			object, _ = t.Metadata["target"].(string)
 		}
-		byChunk[t.ChunkID] = append(byChunk[t.ChunkID], map[string]any{
+		byChunk[anchor] = append(byChunk[anchor], map[string]any{
 			"kind": kind, "subject": subject, "predicate": predicate, "object": object,
 		})
 	}
@@ -749,10 +756,21 @@ func (g *GraphRetriever) fetchTriples(ctx context.Context, chunks []common.Retri
 
 // fetchChunks 按 chunk_id 正查 chunk（Python _fetch_chunks L682-781）。
 func (g *GraphRetriever) fetchChunks(ctx context.Context, triples []common.RetrievalResult, mode RetrievalMode) ([]common.RetrievalResult, error) {
+	// 三元组→源 chunk 锚定取 metadata.chunk_id（三元组建库时写的就是源子
+	// chunk id，graph_knowledge_base.py L155 同款；父块 id 只在 rerank 后
+	// FilterTopK 父块槽折叠阶段才涉及）。2026-12-07 实测修复：hybrid 模式
+	// 检索行 ChunkID=chroma 行主键（uuid，spec 决策 7），不是源 chunk id——
+	// 直接用它锚定必然查空（additional_chunks=0，图扩展徽标永不生效）。
+	// Python 上游 hybrid 同款取错（hybrid_retriever.py L126 result.id），
+	// 经用户确认按 metadata 语义修正，偏差登记 spec 已知偏差。
 	chunkIDSet := make(map[string]struct{})
 	for _, node := range triples {
-		if node.ChunkID != "" {
-			chunkIDSet[node.ChunkID] = struct{}{}
+		cid := node.ChunkID
+		if mcid, ok := node.Metadata["chunk_id"].(string); ok && mcid != "" {
+			cid = mcid
+		}
+		if cid != "" {
+			chunkIDSet[cid] = struct{}{}
 		}
 	}
 	if len(chunkIDSet) == 0 {

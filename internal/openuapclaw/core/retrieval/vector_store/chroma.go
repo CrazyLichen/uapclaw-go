@@ -484,8 +484,33 @@ func (s *ChromaVectorStore) Search(ctx context.Context, queryVector []float64, t
 	if err != nil {
 		return nil, err
 	}
-
+	topK = clampChromaNResults(ctx, collection, topK)
 	queryEmb := embeddings.NewEmbeddingFromFloat64(queryVector)
+	var lastErr error
+	for k := topK; k >= 1; k /= 2 {
+		var result chromav2.QueryResult
+		result, lastErr = s.execChromaQuery(ctx, collection, func(topK int) []chromav2.QueryOption {
+			return s.buildQueryOpts(queryEmb, topK, filters)
+		}, k)
+		if lastErr == nil {
+			return s.chromaResultToSearchResults(result, "vector"), nil
+		}
+		if !isChromaProjectionDecodeErr(lastErr) {
+			logger.Error(logComponent).
+				Str("event_type", "SEARCH_ERROR").
+				Str("method", "Search").
+				Err(lastErr).
+				Msg("vector search failed")
+			return nil, lastErr
+		}
+		// 投影解码失败（shim 大响应缺陷）：n_results 减半重试
+	}
+	return nil, lastErr
+}
+
+// buildQueryOpts 组装向量 Query 选项（Search 减半重试共用）。
+func (s *ChromaVectorStore) buildQueryOpts(queryEmb embeddings.Embedding, topK int,
+	filters query.QueryExpr) []chromav2.QueryOption {
 	queryOpts := []chromav2.QueryOption{
 		chromav2.WithQueryEmbeddings(queryEmb),
 		chromav2.WithNResults(topK),
@@ -499,18 +524,23 @@ func (s *ChromaVectorStore) Search(ctx context.Context, queryVector []float64, t
 			queryOpts = append(queryOpts, chromav2.WithWhereDocument(wdf))
 		}
 	}
+	return queryOpts
+}
 
-	result, err := collection.Query(ctx, queryOpts...)
-	if err != nil {
-		logger.Error(logComponent).
-			Str("event_type", "SEARCH_ERROR").
-			Str("method", "Search").
-			Err(err).
-			Msg("vector search failed")
-		return nil, err
+// execChromaQuery 以指定 n_results 执行 Query（topK 由闭包逐次收敛）。
+func (s *ChromaVectorStore) execChromaQuery(ctx context.Context,
+	collection chromav2.Collection, build func(int) []chromav2.QueryOption, topK int) (chromav2.QueryResult, error) {
+	return collection.Query(ctx, build(topK)...)
+}
+
+// isChromaProjectionDecodeErr 是否为 shim 大响应投影解码失败
+// （"failed to decode get records response"——n_results 超过 shim 单次
+// 响应承载上限时 rust 侧返回空/截断 JSON）。
+func isChromaProjectionDecodeErr(err error) bool {
+	if err == nil {
+		return false
 	}
-
-	return s.chromaResultToSearchResults(result, "vector"), nil
+	return strings.Contains(err.Error(), "failed to decode get records response")
 }
 
 // SparseSearch 稀疏搜索（文本匹配）。
@@ -521,34 +551,45 @@ func (s *ChromaVectorStore) SparseSearch(ctx context.Context, queryText string, 
 	if err != nil {
 		return nil, err
 	}
+	topK = clampChromaNResults(ctx, collection, topK)
 
-	queryOpts := []chromav2.QueryOption{
-		chromav2.WithQueryTexts(queryText),
-		chromav2.WithNResults(topK),
-		chromav2.WithInclude(chromav2.IncludeDocuments, chromav2.IncludeMetadatas, chromav2.IncludeDistances),
-	}
-	if wf, wdf := s.buildChromaFilterPair(filters); wf != nil || wdf != nil {
-		if wf != nil {
-			queryOpts = append(queryOpts, chromav2.WithWhere(wf))
+	var lastErr error
+	for k := topK; k >= 1; k /= 2 {
+		queryOpts := []chromav2.QueryOption{
+			chromav2.WithQueryTexts(queryText),
+			chromav2.WithNResults(k),
+			chromav2.WithInclude(chromav2.IncludeDocuments, chromav2.IncludeMetadatas, chromav2.IncludeDistances),
 		}
-		if wdf != nil {
-			queryOpts = append(queryOpts, chromav2.WithWhereDocument(wdf))
+		if wf, wdf := s.buildChromaFilterPair(filters); wf != nil || wdf != nil {
+			if wf != nil {
+				queryOpts = append(queryOpts, chromav2.WithWhere(wf))
+			}
+			if wdf != nil {
+				queryOpts = append(queryOpts, chromav2.WithWhereDocument(wdf))
+			}
 		}
+		var result chromav2.QueryResult
+		result, lastErr = collection.Query(ctx, queryOpts...)
+		if lastErr == nil {
+			return s.chromaResultToSearchResults(result, "sparse"), nil
+		}
+		if !isChromaProjectionDecodeErr(lastErr) {
+			break
+		}
+		// 投影解码失败（shim 大响应缺陷）：n_results 减半重试
 	}
-
-	result, err := collection.Query(ctx, queryOpts...)
-	if err != nil {
+	if lastErr != nil {
 		// 对齐 Python: except: logger.warning(...); return []
 		// T-22: 对齐 Python 删除自加的截断，直接输出完整 query_text
 		logger.Warn(logComponent).
 			Str("method", "SparseSearch").
 			Str("query_text", queryText).
-			Err(err).
+			Err(lastErr).
 			Msg("text search failed")
 		return nil, nil
 	}
 
-	return s.chromaResultToSearchResults(result, "sparse"), nil
+	return nil, nil
 }
 
 // HybridSearch 混合搜索（向量+文本 RRF 融合）。
@@ -729,6 +770,43 @@ func (s *ChromaVectorStore) TableExists(ctx context.Context, tableName string) (
 	return false, nil
 }
 
+// IDsByMetadataKey 按 metadata 键存在性列出全部 id（分页 Get 全量扫描，
+// 键存在性判定在 Go 侧完成——不信任存储层 $ne 对缺键行的匹配语义）。
+// 图谱实体行遗留清理消费：实体行带 entity_kind 键、三元组行不带。
+func (s *ChromaVectorStore) IDsByMetadataKey(ctx context.Context, key string) ([]string, error) {
+	collection, err := s.getCollection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	const pageSize = 1000
+	for offset := 0; ; offset += pageSize {
+		res, err := collection.Get(ctx,
+			chromav2.WithLimit(pageSize),
+			chromav2.WithOffset(offset),
+			chromav2.WithInclude(chromav2.IncludeMetadatas))
+		if err != nil {
+			logger.Error(logComponent).Str("event_type", "GET_ERROR").
+				Str("collection", s.CollectionName()).Str("key", key).Err(err).
+				Msg("chroma get by metadata key failed")
+			return nil, err
+		}
+		ids := res.GetIDs()
+		mds := res.GetMetadatas()
+		for i := range mds {
+			if mds[i] == nil {
+				continue
+			}
+			if _, ok := mds[i].GetRaw(key); ok && i < len(ids) {
+				out = append(out, string(ids[i]))
+			}
+		}
+		if len(ids) < pageSize {
+			return out, nil
+		}
+	}
+}
+
 // DeleteTable 删除集合。
 func (s *ChromaVectorStore) DeleteTable(ctx context.Context, tableName string) error {
 	return s.client.DeleteCollection(ctx, tableName)
@@ -760,6 +838,24 @@ func (s *ChromaVectorStore) SetCollectionName(name string) {
 	defer s.mu.Unlock()
 	s.collectionName = name
 	s.collection = nil
+}
+
+// clampChromaNResults n_results 钳制到集合实际行数。
+// chroma shim 缺陷（2026-12-07 实测定位）：n_results > 集合行数时 rust 侧
+// 返回空响应体，Query 解码报 "failed to decode get records response:
+// unexpected end of JSON input"——图谱种子直查固定 limit=100（WeKnora
+// GraphSearchMaxSeeds 对齐）在小集合上必现。Python chroma server 对
+// n>count 原生容忍（多要只会拿到全部行），钳制后行为等价；shim 修复后可回收。
+// Count 失败不钳制（保守放行，不新增故障面）。
+func clampChromaNResults(ctx context.Context, collection chromav2.Collection, topK int) int {
+	if topK <= 0 {
+		return topK
+	}
+	n, err := collection.Count(ctx)
+	if err != nil || n <= 0 || topK <= n {
+		return topK
+	}
+	return n
 }
 
 // buildChromaFilterPair M-27: 将 QueryExpr 转换为 Chroma where/where_document 过滤对。

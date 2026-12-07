@@ -3,6 +3,7 @@ package embedding
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -312,14 +313,18 @@ func (o *OpenAIEmbedding) callAPI(ctx context.Context, texts []string) ([][]floa
 
 		resp, err := o.client.Embeddings.New(ctx, params, extraOpts...)
 		if err != nil {
-			logger.Warn(logComponent).
-				Str("event_type", "embedding_request_failed").
-				Str("model_provider", "openai").
-				Str("model_name", o.config.ModelName).
-				Int("attempt", attempt+1).
-				Int("max_retries", o.maxRetries).
-				Err(err).
-				Msg("OpenAI embedding request failed")
+			// 上下文取消（请求中止/上层降级）不打告警——重试链已短路，此处
+			// WARN 属噪音（2026-12-07 检索链实测）
+			if !errors.Is(err, context.Canceled) {
+				logger.Warn(logComponent).
+					Str("event_type", "embedding_request_failed").
+					Str("model_provider", "openai").
+					Str("model_name", o.config.ModelName).
+					Int("attempt", attempt+1).
+					Int("max_retries", o.maxRetries).
+					Err(err).
+					Msg("OpenAI embedding request failed")
+			}
 			return nil, err
 		}
 

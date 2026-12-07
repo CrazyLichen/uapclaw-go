@@ -155,6 +155,18 @@ func TestRetryWithBackoff_上下文取消(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// TestRetryWithBackoff_取消错误短路 fn 返回 context.Canceled 时不重试、
+// 直接原样返回（2026-12-07：取消后仍 WARN+retry 造成日志噪音修复）。
+func TestRetryWithBackoff_取消错误短路(t *testing.T) {
+	callCount := 0
+	_, err := RetryWithBackoff(context.Background(), 3, func(attempt int) ([][]float64, error) {
+		callCount++
+		return nil, context.Canceled
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, callCount, "取消错误不应重试")
+}
+
 func TestExecuteWithConcurrency(t *testing.T) {
 	tasks := []EmbeddingTask{
 		func() ([][]float64, error) { return [][]float64{{1.0}}, nil },
@@ -255,4 +267,30 @@ func TestNewEmbeddingHTTPClient_自定义证书路径加载失败(t *testing.T) 
 	client := NewEmbeddingHTTPClient("https://api.openai.com")
 	assert.NotNil(t, client)
 	// 加载失败时应回退到默认 TLS 配置（无自定义 Transport）
+}
+
+// TestRetryWithBackoff_限频退避 429 类错误退避基数 1s（真实限频端点 100ms
+// 级连打 3 次全撞墙——2026-12-07 火山方舟 coding plan lite 真链实测）。
+func TestRetryWithBackoff_限频退避(t *testing.T) {
+	callCount := 0
+	start := time.Now()
+	_, err := RetryWithBackoff(context.Background(), 3, func(attempt int) ([][]float64, error) {
+		callCount++
+		if attempt < 2 {
+			return nil, errors.New("HTTP 429: AccountRateLimitExceeded")
+		}
+		return [][]float64{{0.1}}, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 3, callCount)
+	// 两次限频退避 1s+2s=3s；普通 100ms 基数下总耗时 <0.5s
+	assert.Greater(t, time.Since(start), 2*time.Second, "限频错误应走 1s 基数退避")
+}
+
+// TestIsRateLimitError 限频错误判定。
+func TestIsRateLimitError(t *testing.T) {
+	assert.True(t, isRateLimitError(errors.New("HTTP 429: TooManyRequests")))
+	assert.True(t, isRateLimitError(errors.New(`{"code":"AccountRateLimitExceeded"}`)))
+	assert.False(t, isRateLimitError(errors.New("HTTP 500: InternalError")))
+	assert.False(t, isRateLimitError(nil))
 }

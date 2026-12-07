@@ -343,9 +343,62 @@ func (f *RetrievalKBFactory) createKnowledgeBase(kbID, kbType string,
 	}
 	opts = append(opts, extra...)
 	if kbType == "graph" {
-		return knowledgebase.NewGraphKnowledgeBase(kbCfg, nil, nil, opts...)
+		kb, err := knowledgebase.NewGraphKnowledgeBase(kbCfg, nil, nil, opts...)
+		if err != nil {
+			return nil, err
+		}
+		// 实体池独立 collection 存储（kb_{id}_entities）：实体行与三元组行
+		// 物理隔离（2026-12-07 beam search 候选炸链修复）。构造失败软降级
+		// （Warn + 不注入）——实体池读写将显式报错，不阻断 KB 主链。
+		// 调用方已持 f.mu，直接内联构造（非重入锁）
+		entityStore, err := f.buildEntityStoreLocked(kbID, cfg, store)
+		if err != nil {
+			logger.Warn(logComponent).Str("kb_id", kbID).Err(err).
+				Msg("kb entity store creation failed, entity pool disabled")
+		} else if entityStore != nil {
+			kb.SetEntityStore(entityStore)
+		}
+		return kb, nil
 	}
 	return knowledgebase.NewSimpleKnowledgeBase(kbCfg, nil, opts...)
+}
+
+// buildEntityStoreLocked 构造实体池独立 collection 存储（调用方须已持 f.mu）。
+// 按 KB config provider 分派：chroma 复用既有 store 的 chroma client（同
+// 进程同路径二次创建 embedded System 曾挂死——共享 client 走 WithChromaClientOption，
+// 实体池只走向量检索，不需要 Bleve 倒排半边）；sqlite 复用同一 db 文件、
+// 独立表前缀；milvus 未装配返回 nil。
+func (f *RetrievalKBFactory) buildEntityStoreLocked(kbID string, cfg KBConfig, mainStore vs.VectorStore) (vs.VectorStore, error) {
+	vsConfig := common.VectorStoreConfig{
+		CollectionName: knowledgebase.EntityCollectionName(kbID),
+		DatabaseName:   "kb_" + kbID,
+	}
+	switch cfg.Store.Provider {
+	case "", "chroma":
+		// 复用主 store 的 chroma client（ChromaBleveStore 解包到向量半边）
+		inner := mainStore
+		if bs, ok := mainStore.(*vs.ChromaBleveStore); ok {
+			inner = bs.Inner()
+		}
+		cv, ok := inner.(*vs.ChromaVectorStore)
+		if !ok || cv == nil || cv.Client() == nil {
+			return nil, fmt.Errorf("kb %s chroma 主 store 未装配，实体池 store 无 client 可复用", kbID)
+		}
+		vsConfig.StoreProvider = common.StoreTypeChroma
+		return vs.NewChromaVectorStore(vsConfig,
+			filepath.Join(f.dataDir, kbID, "chroma"),
+			"content", vector_fields.NewDefaultChromaVectorField(),
+			"sparse_vector", "metadata", "document_id",
+			vs.WithChromaClientOption(cv.Client()))
+	case "sqlite":
+		vsConfig.StoreProvider = common.StoreTypeSqlite
+		return vs.NewSQLiteVectorStore(vsConfig, filepath.Join(f.dataDir, kbID, "kbvector.db"),
+			"content", "vector", "sparse_vector", "metadata", "document_id")
+	default:
+		// milvus collection 由 Indexer 侧建表，检索测试未支持（既有口径），
+		// 实体池同样不装配
+		return nil, nil
+	}
 }
 
 // CreateIndexer 为已建 collection 构造 indexer（chunk/triple 索引共用；按 KB

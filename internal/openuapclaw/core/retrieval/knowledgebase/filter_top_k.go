@@ -56,6 +56,8 @@ func CollapseParentSlots(results []common.RetrievalResult) []common.RetrievalRes
 		score        float64
 		childIDs     []string
 		imageSources []*common.RetrievalResult
+		// bestMetadata 组内图扩展标记聚合（任一成员带徽标/溯源 → 代表继承）
+		bestMetadata *common.RetrievalResult
 	}
 
 	order := make([]string, 0, len(results))
@@ -82,6 +84,10 @@ func CollapseParentSlots(results []common.RetrievalResult) []common.RetrievalRes
 		if isImageEvidence(result) {
 			group.imageSources = append(group.imageSources, result)
 		}
+		// 图扩展标记继承（2026-12-07 用户确认语义）：组内任一成员带
+		// graph_expanded/graph_source_triples 时，槽代表必须继承——折叠只
+		// 是呈现合并，不应丢召回来源信息（代表取最高分行，未必是图扩展行）
+		group.bestMetadata = inheritGraphMarkers(group.bestMetadata, result)
 		group.childIDs = append(group.childIDs, result.ChunkID)
 		if group.best == nil || result.Score > group.best.Score {
 			group.best = result
@@ -96,6 +102,9 @@ func CollapseParentSlots(results []common.RetrievalResult) []common.RetrievalRes
 			continue
 		}
 		chosen.Score = group.score
+		if group.bestMetadata != nil {
+			inheritGraphMarkers(chosen, group.bestMetadata)
+		}
 		// 槽代表可能是文本命中。匹配图片证据挂回原 chunk 的存储身份
 		for _, source := range group.imageSources {
 			if source != chosen {

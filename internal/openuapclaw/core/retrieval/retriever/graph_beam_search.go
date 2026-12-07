@@ -383,6 +383,15 @@ func (s *TripleBeamSearch) resolveCandidateMode() RetrievalMode {
 	return RetrievalMode(mode)
 }
 
+// metaKeys 诊断辅助：metadata 键列表（parseCandidateTriple 错误上下文）。
+func metaKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
 // parseCandidateTriple 候选 triple 元数据裸解析（无防御，错误冒泡）。
 func parseCandidateTriple(x common.RetrievalResult) ([]any, error) {
 	if x.Metadata == nil {
@@ -390,7 +399,7 @@ func parseCandidateTriple(x common.RetrievalResult) ([]any, error) {
 	}
 	raw, ok := x.Metadata["triple"].(string)
 	if !ok {
-		return nil, fmt.Errorf("json: cannot unmarshal non-string triple metadata")
+		return nil, fmt.Errorf("json: cannot unmarshal non-string triple metadata (type=%T keys=%v text=%.60s)", x.Metadata["triple"], metaKeys(x.Metadata), x.Text)
 	}
 	var parsed []any
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {

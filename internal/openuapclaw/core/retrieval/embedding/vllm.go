@@ -2,6 +2,7 @@ package embedding
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/openai/openai-go"
@@ -125,13 +126,16 @@ func (v *VLLMEmbedding) callWithMessages(ctx context.Context, messages []map[str
 			option.WithJSONSet("messages", messages),
 		)
 		if err != nil {
-			logger.Warn(logComponent).
-				Str("event_type", "embedding_request_failed").
-				Str("model_provider", "vllm").
-				Int("attempt", attempt+1).
-				Int("max_retries", v.openAI.maxRetries).
-				Err(err).
-				Msg("vLLM embedding request failed")
+			// 上下文取消不打告警——重试链已短路，此处 WARN 属噪音
+			if !errors.Is(err, context.Canceled) {
+				logger.Warn(logComponent).
+					Str("event_type", "embedding_request_failed").
+					Str("model_provider", "vllm").
+					Int("attempt", attempt+1).
+					Int("max_retries", v.openAI.maxRetries).
+					Err(err).
+					Msg("vLLM embedding request failed")
+			}
 			return nil, err
 		}
 

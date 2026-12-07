@@ -1,6 +1,7 @@
 package vector_store
 
 import (
+	"errors"
 	"testing"
 
 	chromav2 "github.com/amikos-tech/chroma-go/pkg/api/v2"
@@ -448,4 +449,12 @@ func TestBuildChromaHNSWCreateOptions_resizeFactor整型(t *testing.T) {
 func TestBuildChromaHNSWCreateOptions_缺省仅space(t *testing.T) {
 	opts := buildChromaHNSWCreateOptions("cosine", map[string]any{}, map[string]any{})
 	assert.Len(t, opts, 1)
+}
+
+// TestIsChromaProjectionDecodeErr shim 大响应投影解码失败判定。
+func TestIsChromaProjectionDecodeErr(t *testing.T) {
+	assert.True(t, isChromaProjectionDecodeErr(errors.New(
+		"error loading query projections: failed to decode get records response: unexpected end of JSON input")))
+	assert.False(t, isChromaProjectionDecodeErr(errors.New("connection refused")))
+	assert.False(t, isChromaProjectionDecodeErr(nil))
 }
