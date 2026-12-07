@@ -624,6 +624,8 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 			"kind": kind, "subject": subject, "predicate": predicate, "object": object,
 		})
 	}
+	stamped := 0
+	unmatched := make([]string, 0)
 	for i := range chunks {
 		cid := chunks[i].ChunkID
 		if cid == "" {
@@ -631,12 +633,26 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 		}
 		tri, ok := byChunk[cid]
 		if !ok {
+			unmatched = append(unmatched, cid)
 			continue
 		}
+		stamped++
 		if chunks[i].Metadata == nil {
 			chunks[i].Metadata = map[string]any{}
 		}
 		chunks[i].Metadata["graph_source_triples"] = tri
+	}
+	if len(unmatched) > 0 {
+		// 定位日志（不该为空）：锚定回捞行必然来自这些三元组的 chunk_id，
+		// 配不上=锚点键两侧口径漂移（行主键 vs metadata.chunk_id）——现场
+		// 排查锚点（同款先例：ENRICH_DEBUG）
+		logger.Info(logComponent).
+			Str("event_type", "GRAPH_STAMP_DEBUG").
+			Int("expanded_triples", len(expandedTriples)).
+			Int("chunks", len(chunks)).
+			Int("stamped", stamped).
+			Strs("unmatched_chunk_ids", unmatched).
+			Msg("[graph] source-triple stamping missed rows (anchor key mismatch?)")
 	}
 }
 
@@ -835,10 +851,27 @@ func (g *GraphRetriever) fetchChunks(ctx context.Context, triples []common.Retri
 	}
 
 	var chunks []common.RetrievalResult
-	for _, r := range results {
+	missed := make([]string, 0)
+	for i, r := range results {
 		if r != nil {
 			chunks = append(chunks, *r)
+		} else {
+			missed = append(missed, chunkIDs[i])
 		}
+	}
+	if len(missed) > 0 {
+		// 定位日志（不该查空）：chunk collection 按 chunk_id 直查常态必有行，
+		// 查空=行 id 与台账错位 / collection 绑定漂移 / shim 异常——现场排查锚点
+		collName := ""
+		if cn, ok := store.(interface{ CollectionName() string }); ok {
+			collName = cn.CollectionName()
+		}
+		logger.Info(logComponent).
+			Str("event_type", "GRAPH_ANCHOR_DEBUG").
+			Str("collection", collName).
+			Int("requested", len(chunkIDs)).
+			Strs("missed_chunk_ids", missed).
+			Msg("[graph] chunk anchoring missed rows (not found by chunk_id)")
 	}
 	return chunks, nil
 }

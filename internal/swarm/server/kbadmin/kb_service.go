@@ -953,5 +953,30 @@ func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string)
 			Metadata:      freeMeta,
 		}
 	}
+	if missed := diffIDs(ids, out); len(missed) > 0 {
+		// 定位日志（不该为空）：按 chunk_id 查台账常态必有行（向量行主键
+		// 即台账 id）；查空=行 id 与台账错位/台账缺行（对齐 enrichStage 的
+		// ENRICH_DEBUG，双端对账）
+		logger.Info(logComponent).
+			Str("event_type", "ENRICH_MISS_DEBUG").
+			Int("requested", len(ids)).
+			Int("found", len(out)).
+			Strs("missed_chunk_ids", missed).
+			Msg("enrich ledger lookup missed rows (chunk_id not in ledger)")
+	}
 	return out
+}
+
+// diffIDs 返回 ids 中未出现在 out 键集里的部分（上限 20 条防刷屏）。
+func diffIDs(ids []string, out map[string]knowledgebase.ChunkEnrich) []string {
+	missed := make([]string, 0)
+	for _, id := range ids {
+		if _, ok := out[id]; !ok {
+			missed = append(missed, id)
+			if len(missed) >= 20 {
+				break
+			}
+		}
+	}
+	return missed
 }
