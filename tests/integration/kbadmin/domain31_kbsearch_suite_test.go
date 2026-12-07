@@ -278,14 +278,18 @@ func readKBSearchITState(t *testing.T, sess *session.NodeSessionFacade) *diagsta
 
 // tripleChunksForIT 集成三元组 chunk 集：双根因方向同组件；chunk 与 triple 同批
 // 写入（chunk 索引供混合召回、triple 索引供 beam search 图扩展；metadata 契约
-// graph_kb.go:427 + hit_count 业务加权输入）
+// graph_kb.go:427 + hit_count 业务加权输入）。title/root_cause 双键必需——
+// 判定树改源后根因/表象集只读结果行 metadata（kbsearch_node.go metaSymptom/
+// metaRootCause 双形态，单测 tripleResult 同款契约；triple JSON 键随
+// TripleProbe 退役不再被消费）
 func tripleChunksForIT(embedURL string) []common.TextChunk {
 	mk := func(id, docID, subject, predicate, object, text string) common.TextChunk {
 		tr := map[string]any{"subject": subject, "predicate": predicate, "object": object,
 			"metadata": map[string]any{"doc_id": docID, "chunk_id": id}}
 		tj, _ := json.Marshal(tr)
 		return common.TextChunk{ID: id, Text: text, DocID: docID,
-			Metadata: map[string]any{"doc_id": docID, "chunk_id": id, "triple": string(tj), "hit_count": 3}}
+			Metadata: map[string]any{"doc_id": docID, "chunk_id": id, "triple": string(tj),
+				"title": subject, "root_cause": object, "hit_count": 3}}
 	}
 	return []common.TextChunk{
 		mk("c-1", "doc-it-1", "收不到消息", "根因", "证书过期", "历史工单 T-1001：收不到消息。根因：证书过期。方案：更换 TLS 证书并重启推送服务。"),
