@@ -13,10 +13,14 @@ func TestLoad_嵌入兜底(t *testing.T) {
 		name    string
 		mustHas []string
 	}{
-		{"diagnosis_identity_zh.md", []string{"# 角色", "# 工作方法", "# 输出要求", "根因假设"}},
-		{"diagnosis_completion_zh.md", []string{"query"}},
+		{"polish_zh.md", []string{"{question}", "知识库文档"}},
+		{"classify_zh.md", []string{"confirmed", "用户回应"}},
+		{"match_symptom_zh.md", []string{"{symptoms}", "{response}", "matched"}},
+		{"diagnosis_completion_zh.md", []string{"standalone_query", "改写"}},
+		{"diagnosis_identity_zh.md", []string{"# 角色", "# 工作方法", "# 输出要求"}},
 		{"vision_extract_zh.md", []string{"error_code", "JSON"}},
 		{"settle_extract_zh.md", []string{"symptom_brief", "案例正文"}},
+		{"match_symptom_zh.md", []string{"{symptoms}", "{response}", "matched"}},
 	}
 	for _, tc := range cases {
 		text, err := Load(tc.name)
@@ -47,10 +51,10 @@ func TestLoad_覆盖优先(t *testing.T) {
 		t.Fatalf("overrideDirRoot 解析错误: %s", got)
 	}
 	marker := "# 覆盖版本标记"
-	if err := os.WriteFile(filepath.Join(overridePath, "diagnosis_identity_zh.md"), []byte(marker), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(overridePath, "polish_zh.md"), []byte(marker), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	data, ok := loadFrom(overridePath, "diagnosis_identity_zh.md")
+	data, ok := loadFrom(overridePath, "polish_zh.md")
 	if !ok || data != marker {
 		t.Fatalf("覆盖读取失败: ok=%v text=%q", ok, data)
 	}
@@ -62,7 +66,7 @@ func TestLoad_覆盖缺失回落(t *testing.T) {
 	if got := overrideDirRoot(dir); got != "" {
 		t.Fatalf("不存在目录应返回空串: %s", got)
 	}
-	if _, ok := loadFrom("", "diagnosis_identity_zh.md"); ok {
+	if _, ok := loadFrom("", "polish_zh.md"); ok {
 		t.Fatal("空目录应回落 embed")
 	}
 	overridePath := filepath.Join(dir, "agent", "workspace", "prompts", "diagnosis")

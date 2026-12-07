@@ -285,7 +285,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			// ConfirmNode Presented 防重播兜底外发重复（同 key 静默、新 key 外发）。
 			topDoc := topDocID(res)
 			loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
-			proposal, citations := n.buildProposal(ctx, res)
+			proposal, citations := n.buildProposal(ctx, res, composeQuery(st, loop))
 			// 结论入状态链（31.8 决议 14：DiagnosisConclusion 结构化载体——
 			// RootCause 取候选聚合 top1；Troubleshooting 31.5b 判定树细化，
 			// 案例排查段暂并入 Solution 全文）：
@@ -294,10 +294,11 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				rc = cands[0].RootCause
 			}
 			st.Conclusion = diagstate.DiagnosisConclusion{
-				RootCause:   rc,
-				Solution:    proposal,
-				Citations:   hitDocs,
-				SourceScope: scope,
+				RootCause:     rc,
+				Solution:      proposal,
+				Citations:     hitDocs,
+				CitationsText: citations,
+				SourceScope:   scope,
 			}
 			loop.ProposedDigest = true
 			// 31.6：方案提交即用户可见（confirm 代理呈现）→ assistant History 事件
@@ -474,12 +475,14 @@ func collectHitDocIDs(res []common.RetrievalResult) []string {
 	return out
 }
 
-// buildProposal 方案文本 + 引用分节：top 结果整段文本（无 LLM 无 delta）+ 参考来源
-func (n *KBSearchNode) buildProposal(ctx context.Context, res []common.RetrievalResult) (string, string) {
+// buildProposal 方案文本 + 引用分节：命中逐条润色（query 拼接——界面 QA 渲染
+// 同形态，润色失败降级原文）+ 参考来源（代码层渲染，文档名形态）
+func (n *KBSearchNode) buildProposal(ctx context.Context, res []common.RetrievalResult,
+	query string) (string, string) {
 	top := ""
 	// 31.5y：润色运行时可用 → 多案例合并润色（位置编号+缓存；失败降级 top1 原文）
 	if n.polish != nil {
-		if merged, ok := n.polish.Merge(ctx, res); ok {
+		if merged, ok := n.polish.Merge(ctx, res, query); ok {
 			top = merged
 		}
 	}
@@ -747,7 +750,7 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 		out, err := n.exitAction(sess, st, loop, scope)
 		return true, out, err
 	}
-	proposal, citations := n.buildProposal(ctx, resForRoot)
+	proposal, citations := n.buildProposal(ctx, resForRoot, composeQuery(st, loop))
 	topDoc := topDocID(resForRoot)
 	if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
 		logger.Info(logComponentNode).
@@ -775,6 +778,7 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 		Troubleshooting: trouble,
 		Solution:        proposal,
 		Citations:       hitDocs,
+		CitationsText:   citations,
 		SourceScope:     scope,
 	}
 	loop.ProposedDigest = true

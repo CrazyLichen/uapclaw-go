@@ -106,6 +106,9 @@ type DiagnosisConclusion struct {
 	Solution string `json:"solution,omitempty"`
 	// Citations 来源引用（知识库 doc_id+标题 / agent 工具溯源）
 	Citations []string `json:"citations,omitempty"`
+	// CitationsText 参考来源渲染文本（RenderCitations 产出——文档名/工单号+标题
+	// 形态；confirm 外发 answer 帧时拼接到 Solution 尾部，工单系统溯源展示）
+	CitationsText string `json:"citations_text,omitempty"`
 	// SourceScope 产出来源 scope（回退路由键；settle 表驱动查表键之一）
 	SourceScope DiagnosisScope `json:"source_scope,omitempty"`
 }

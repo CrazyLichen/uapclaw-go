@@ -83,6 +83,14 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	if solution == "" {
 		solution = diagStr(inputs["proposal"])
 	}
+	// 参考来源统一拼接（31.5y 勘误：引用文本不进 Solution——kbsearch 侧经
+	// Conclusion.CitationsText 结构化承载，此处渲染期拼接；文档名/工单号形态
+	// 由 RenderCitations 代码层保证，LLM 无集合外引用）
+	citationText := st.Conclusion.CitationsText
+	answer := solution
+	if citationText != "" {
+		answer = solution + "\n\n" + citationText
+	}
 	src := st.Conclusion.SourceScope
 	if src == "" {
 		src = diagstate.DiagnosisScope(diagStr(inputs["proposal_source"]))
@@ -98,7 +106,7 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 			Type:  "answer",
 			Index: 0,
 			Payload: map[string]any{
-				"output":      solution,
+				"output":      answer,
 				"result_type": "answer",
 				"chunked":     false,
 			},
@@ -106,7 +114,7 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 			return nil, err
 		}
 		// 31.6：呈现的方案文本用户可见 → assistant History 事件（忠实重放）
-		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "confirm", Text: solution})
+		st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "confirm", Text: answer})
 		cstate.Presented = true
 		cstate.PresentedKey = presentationKey(solution, src)
 		saveConfirmState(sess, cstate) // 呈现标记入私有 comp state（挂起 commitCMP 前落盘）

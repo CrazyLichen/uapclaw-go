@@ -17,11 +17,15 @@ import (
 
 const logComponentSettle = logger.ComponentAgentCore
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
 
-// extractPrompt 摘要六项抽取提示词（31.6b：迁 diagnosis/prompts 模板包
-// settle_extract_zh.md——文本逐字不变；spec 31.8 决议 6：一次 LLM 调用六项
-// 输出。2026-12-16 真模型实测加固与 response_format 拍板注释随文本迁档）。
+// extractPrompt 摘要五项抽取提示词（spec 31.8 决议 6：一次 LLM 调用五项输出；
+// 31.6b 迁 diagnosis/prompts 模板包 settle_extract_zh.md——workspace 覆盖目录
+// 同名替换，embed 兜底；triples 由模型按结论内容自行取舍——business 无根因时
+// 可能只产方案/影响边，决议 3"产出边由内容决定"。
+// 2026-12-16 真模型实测加固（deepseek-v4-1-flash 偶发省略 steps 键）：steps 必填
+// 不可省略。同日拍板：JSON 输出约束走 response_format 协议级结构化输出（见
+// NewExtractRuntime），提示词不再承担格式强制（仅保留五键 schema 描述））。
 var extractPrompt = diagprompts.MustLoad("settle_extract_zh.md")
 
 // ──────────────────────────── 结构体 ────────────────────────────

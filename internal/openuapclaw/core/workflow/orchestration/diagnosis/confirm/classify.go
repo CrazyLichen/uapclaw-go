@@ -55,8 +55,8 @@ type IntentClassifier struct {
 }
 
 // classifyPrompt confirm 应答三态分类提示词（31.6b 迁 diagnosis/prompts 模板包
-// classify_zh.md——文本逐字不变；few-shot 与低置信策略随文本迁档。原文含尾部
-// "用户回应："拼接锚）。
+// classify_zh.md——workspace 覆盖目录同名替换，embed 兜底；业界分类最佳实践：
+// 角色 + 互斥标签定义 + few-shot + 严格 JSON 输出 + 低置信策略）。
 var classifyPrompt = diagprompts.MustLoad("classify_zh.md")
 
 // classifyRequest / classifyResponse 结构化 schema（spec 31.7 §6 三态）

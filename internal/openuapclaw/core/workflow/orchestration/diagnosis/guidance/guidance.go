@@ -29,6 +29,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
@@ -221,24 +222,11 @@ func asBool(v any) bool {
 // lowConfidenceThreshold LLM 判别低置信兜底阈值（与 confirm.classify 同语义）
 const lowConfidenceThreshold = 0.6
 
-// matchSymptomPrompt 表象认同判别提示词（业界分类最佳实践：任务 + 互斥候选
-// 定义 + 严格 JSON 输出 + 无匹配语义）。
-const matchSymptomPrompt = `你是售后工单诊断系统的表象确认器。系统此前向用户列出了若干候选问题表象，用户用自由文本做出了回应。请判断用户的回应是否认同其中某一个表象：
-
-候选表象：
-%s
-
-用户回应：%s
-
-判断规则：
-- 用户明确表示其中一个表象符合他的情况（如"就是推送收不到"、"对，消息发不出去"）→ 匹配该表象
-- 用户否认全部候选、或描述了列表之外的新表象 → 不匹配
-- 用户只是在补充背景信息、没有表态 → 不匹配
-
-输出要求：只输出一个 JSON 对象，不要输出任何其他内容，格式：
-{"matched": "匹配的表象原文，不匹配则为空串", "confidence": 0.0到1.0的数字}
-
-判断拿不准时降低 confidence（低于 0.6 系统会按不匹配处理，宁可保守）。`
+// matchSymptomPrompt 表象认同判别提示词（31.6b 迁 diagnosis/prompts 模板包
+// match_symptom_zh.md——workspace 覆盖目录同名替换，embed 兜底；业界分类最佳
+// 实践：任务 + 互斥候选定义 + 严格 JSON 输出 + 无匹配语义；{symptoms}/{response}
+// 调用期拼接）。
+var matchSymptomPrompt = diagprompts.MustLoad("match_symptom_zh.md")
 
 // MatchSymptom LLM 判别用户自由文本是否认同某候选表象（用户定稿 3：多表象
 // 卡自由文本先 LLM 确认同意与否——同意→锁定该表象缩小根因范围；不同意→
@@ -247,12 +235,18 @@ func (g *GuidanceRuntime) MatchSymptom(ctx context.Context, symptoms []string, t
 	if g == nil || g.invoke == nil {
 		return "", fmt.Errorf("guidance runtime not configured")
 	}
-	resp, err := g.invoke(ctx, fmt.Sprintf(matchSymptomPrompt,
-		strings.Join(symptoms, "\n"), text))
+	resp, err := g.invoke(ctx, renderMatchSymptom(symptoms, text))
 	if err != nil {
 		return "", err
 	}
 	return parseMatchSymptom(resp)
+}
+
+// renderMatchSymptom 判别提示词渲染（{symptoms}/{response} 槽调用期拼接）。
+func renderMatchSymptom(symptoms []string, text string) string {
+	return strings.ReplaceAll(
+		strings.ReplaceAll(matchSymptomPrompt, "{symptoms}", strings.Join(symptoms, "\n")),
+		"{response}", text)
 }
 
 // parseMatchSymptom 判别结果解析（LLM 输出 JSON 容错：剥离围栏/前后噪音）。

@@ -2,10 +2,7 @@ package prompts
 
 import "embed"
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// templatesFS 编译时嵌入的诊断域提示词模板。
-// query_rewriter embed.go 同款形态（go:embed 确保二进制自带模板）。
+// templatesFS 内置模板（embed 兜底保证存在；workspace 覆盖目录同名文件优先）。
 //
 //go:embed *.md
 var templatesFS embed.FS

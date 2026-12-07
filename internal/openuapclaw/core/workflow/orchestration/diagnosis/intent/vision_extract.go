@@ -5,6 +5,7 @@ package intent
 import (
 	"context"
 	"encoding/base64"
+	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"os"
 
@@ -13,14 +14,13 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
-	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
 
-// visionExtractPrompt 视觉现象特征抽取提示词（31.6b：迁 diagnosis/prompts
-// 模板包 vision_extract_zh.md——文本逐字不变，spec 31.3 §3；业界实践：固定
-// JSON 要素 schema 输出，识别不到返回空值不硬凑）。
+// visionExtractPrompt 视觉现象特征抽取提示词（31.6b 迁 diagnosis/prompts 模板包
+// vision_extract_zh.md——workspace 覆盖目录同名替换，embed 兜底；spec 31.3 §3；
+// 业界实践：固定 JSON 要素 schema 输出，识别不到返回空值不硬凑）。
 var visionExtractPrompt = diagprompts.MustLoad("vision_extract_zh.md")
 
 // VisionJSONSchema 视觉抽取输出 schema（llmjson.SchemaRepair 校正依据）

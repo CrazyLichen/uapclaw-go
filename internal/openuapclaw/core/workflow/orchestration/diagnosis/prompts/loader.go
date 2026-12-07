@@ -20,7 +20,7 @@ const (
 
 // Load 返回模板文本：workspace 覆盖目录同名文件优先，embed 兜底。
 // 覆盖文件不存在/读失败 → 静默回落 embed（覆盖是可选机制，spec 31.6b §6 不 fail）。
-// name 形如 "diagnosis_identity_zh.md"（含后缀，含 _zh 语言段）。
+// name 形如 "polish_zh.md"（含后缀，含 _zh 语言段）。
 func Load(name string) (string, error) {
 	if data, ok := loadFrom(resolveOverrideDir(), name); ok {
 		return data, nil
