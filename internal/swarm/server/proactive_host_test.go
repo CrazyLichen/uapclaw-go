@@ -16,7 +16,7 @@ import (
 // 这是 S-01 修复的回归守卫：曾出现"引擎写完但零生产调用"，proactive.tick
 // 永远返回 not initialized。
 func TestInitProactiveEngine_装配后(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	if s.proactiveEngine != nil {
 		t.Fatal("初始不应有引擎")
 	}
@@ -30,7 +30,7 @@ func TestInitProactiveEngine_装配后(t *testing.T) {
 
 // TestInitProactiveEngine_启用开关 配置 enabled 生效到引擎。
 func TestInitProactiveEngine_启用开关(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	s.initProactiveEngine(context.Background())
 	if s.proactiveEngine == nil {
 		t.Skip("test server 无 config，跳过")
@@ -66,7 +66,7 @@ func TestProactiveHost_GetAgentNoWait(t *testing.T) {
 		t.Error("server 为 nil 时应返回 nil")
 	}
 
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	host2 := &proactiveHost{server: s}
 	if got := host2.GetAgentNoWait("不存在渠道", "agent", "", ""); got != nil {
 		t.Error("无 agent 时应返回 nil（不自动创建）")
@@ -81,7 +81,7 @@ func TestProactiveHost_SendPush(t *testing.T) {
 	}
 
 	// 正常 server（无 transport）时 SendPush 吞异常返回 nil（对齐 Python）
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	host2 := &proactiveHost{server: s}
 	if err := host2.SendPush(context.Background(), map[string]any{"request_id": "r", "payload": map[string]any{}}); err != nil {
 		t.Logf("SendPush 返回: %v（无 transport 时 Python 也静默）", err)
@@ -95,7 +95,7 @@ func TestProactiveHost_IsSessionExecuting(t *testing.T) {
 		t.Error("server 为 nil 时应返回 false")
 	}
 
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	h := &proactiveHost{server: s}
 	if h.IsSessionExecuting("sess-1") {
 		t.Error("未登记流任务时应返回 false")
@@ -120,7 +120,7 @@ func TestProactiveHost_IsSessionExecuting(t *testing.T) {
 //
 // Python: agent_ws_server.py:3472 source == "proactive_recommendation" → return
 func TestTryRecordImplicitFeedback_跳过proactive来源(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	sessionID := "if-skip-sess"
 	params := map[string]any{
 		"query":  "这是系统指令",
@@ -137,7 +137,7 @@ func TestTryRecordImplicitFeedback_跳过proactive来源(t *testing.T) {
 
 // TestTryRecordImplicitFeedback_无session跳过 session_id 缺失时直接返回。
 func TestTryRecordImplicitFeedback_无session(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	raw, _ := json.Marshal(map[string]any{"query": "你好"})
 	req := &schema.AgentRequest{RequestID: "req-1", ChannelID: "web", Params: raw}
 
@@ -148,7 +148,7 @@ func TestTryRecordImplicitFeedback_无session(t *testing.T) {
 //
 // Python: query = _request_query_text(request) → 非 str 返回 "" → return
 func TestTryRecordImplicitFeedback_无query(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	sessionID := "if-noquery-sess"
 	raw, _ := json.Marshal(map[string]any{"query": 123})
 	req := &schema.AgentRequest{
@@ -160,7 +160,7 @@ func TestTryRecordImplicitFeedback_无query(t *testing.T) {
 
 // TestTryRecordImplicitFeedback_panic被捕获 params 非法时不崩溃主 chat 流。
 func TestTryRecordImplicitFeedback_不panic(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	sessionID := "if-panic-sess"
 	req := &schema.AgentRequest{
 		RequestID: "req-1", ChannelID: "web", SessionID: &sessionID,

@@ -22,7 +22,7 @@ import (
 
 // TestHandleExtensionsList 验证 extensions.list 返回空列表。
 func TestHandleExtensionsList(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodExtensionsList, json.RawMessage(`{}`))
 
 	resp, err := s.handleExtensionsList(context.Background(), req)
@@ -36,7 +36,7 @@ func TestHandleExtensionsList(t *testing.T) {
 
 // TestHandleHooksList 验证 hooks.list 返回 events、disable_all_hooks、source。
 func TestHandleHooksList(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHooksList, json.RawMessage(`{}`))
 
 	resp, err := s.handleHooksList(context.Background(), req)
@@ -56,7 +56,7 @@ func TestHandleHooksList(t *testing.T) {
 
 // TestHandleExtensionsImport 验证 extensions.import 返回 ok=true。
 func TestHandleExtensionsImport(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodExtensionsImport, json.RawMessage(`{}`))
 
 	resp, err := s.handleExtensionsImport(context.Background(), req)

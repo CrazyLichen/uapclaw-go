@@ -23,7 +23,7 @@ import (
 
 // TestHandleInitialize 验证 initialize 返回 capabilities 和 protocol_version。
 func TestHandleInitialize(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodInitialize, json.RawMessage(`{}`))
 
 	resp, err := s.handleInitialize(context.Background(), req)
@@ -44,7 +44,7 @@ func TestHandleInitialize(t *testing.T) {
 // TestHandleACPToolResponse 验证 acp.tool_response 完成未知 ID 时回 ignored。
 // Python L4684-4694: complete 失败 → accepted=false + ignored=true + reason。
 func TestHandleACPToolResponse(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	mgr := swarmtools.GetAcpOutputManager()
 	mgr.ResetState()
 	t.Cleanup(mgr.ResetState)
@@ -71,7 +71,7 @@ func TestHandleACPToolResponse(t *testing.T) {
 
 // TestHandleACPToolResponse_完成pending 验证完成 pending 请求回 accepted=true。
 func TestHandleACPToolResponse_完成pending(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	mgr := swarmtools.GetAcpOutputManager()
 	mgr.ResetState()
 	t.Cleanup(mgr.ResetState)
@@ -110,7 +110,7 @@ func TestHandleACPToolResponse_完成pending(t *testing.T) {
 
 // TestHandleACPToolResponse_非dict响应 验证 response 非 dict 归空后仍走 complete。
 func TestHandleACPToolResponse_非dict响应(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	mgr := swarmtools.GetAcpOutputManager()
 	mgr.ResetState()
 	t.Cleanup(mgr.ResetState)
@@ -129,7 +129,7 @@ func TestHandleACPToolResponse_非dict响应(t *testing.T) {
 
 // TestHandleACPToolResponse_空params 验证空 params 不 panic。
 func TestHandleACPToolResponse_空params(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-4", "web", schema.ReqMethodACPToolResponse, json.RawMessage(`{}`))
 	resp, err := s.handleACPToolResponse(context.Background(), req)
 	if err != nil {

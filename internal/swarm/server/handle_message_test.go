@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/extensions"
@@ -28,8 +30,39 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// newTestServer 创建测试用 AgentServer（含 AgentManager + mock Agent 工厂）。
-func newTestServer() (*AgentServer, *transport.ChannelTransport) {
+// isolateTestDataDir 测试数据目录隔离：UAPCLAW_DATA_DIR 指向独立临时目录并
+// 重置路径缓存。根因：bbolt（bleve 底层 KV）flock Timeout=0 无限等待——共享
+// 机器上常驻 uapclaw 应用进程持有真实工作区 ~/.uapclaw/kbadmin/**/root.bolt
+// 写锁，未隔离的测试在 Start()/getKBDomain 装配 kbadmin 域时打开同一批 bolt
+// 文件即永久挂死（TestAgentServer_ConsumeEnvelope/TestHandleMessage_KB* 等）。
+// 注意 Setenv 后必须 ResetCache，否则 WorkspaceDir 缓存仍指旧路径（潜伏坑）。
+func isolateTestDataDir(t *testing.T) {
+	t.Helper()
+	// 用例/helper 已显式隔离（SetupTestSessionsDir 等先 Setenv 再建 server）
+	// 时不覆盖——尊重其自备的目录与缓存顺序
+	if os.Getenv(pathutil.EnvDataDir) != "" {
+		return
+	}
+	dataDir, err := os.MkdirTemp("", "server-test-data-*")
+	if err != nil {
+		t.Fatalf("创建临时数据目录失败: %v", err)
+	}
+	// UAPCLAW_HOME 一并隔离：ConfigDir 是 HOME 基路径（~/.uapclaw/config），
+	// 不隔离会让测试读到真实机器配置（模型目录等）——结果随机器状态翻转
+	t.Setenv(pathutil.EnvHome, dataDir)
+	t.Setenv(pathutil.EnvDataDir, dataDir)
+	pathutil.ResetCache()
+	t.Cleanup(func() {
+		pathutil.ResetCache()
+		_ = os.RemoveAll(dataDir)
+	})
+}
+
+// newTestServer 创建测试用 AgentServer（含 AgentManager + mock Agent 工厂）；
+// 附带测试数据目录隔离（bleve/bbolt flock 竞争根因修复，见 isolateTestDataDir）。
+func newTestServer(t *testing.T) (*AgentServer, *transport.ChannelTransport) {
+	// 数据目录隔离必须在 config.New 之前——config 解析可能首次触发路径缓存
+	isolateTestDataDir(t)
 	cfg, _ := config.New("")
 	transport := transport.NewChannelTransportWithBuffer(16, 128)
 	server := NewAgentServer(cfg, transport)
@@ -58,7 +91,7 @@ func makeTestEnvelope(method string, isStream bool) *e2a.E2AEnvelope {
 
 // TestHandleMessage_UnknownMethod_Unary 验证未命中 switch + IsStream=false → 走 handleUnary。
 func TestHandleMessage_UnknownMethod_Unary(t *testing.T) {
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -95,7 +128,7 @@ func TestHandleMessage_UnknownMethod_Unary(t *testing.T) {
 
 // TestHandleMessage_UnknownMethod_Stream 验证未命中 switch + IsStream=true → 走 handleStream。
 func TestHandleMessage_UnknownMethod_Stream(t *testing.T) {
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -128,7 +161,7 @@ func TestHandleMessage_UnknownMethod_Stream(t *testing.T) {
 
 // TestHandleMessage_SessionList 验证命中 switch → handleSessionList。
 func TestHandleMessage_SessionList(t *testing.T) {
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -163,7 +196,7 @@ func TestHandleMessage_SessionList(t *testing.T) {
 
 // TestHandleMessage_ChatCancel 验证 chat.interrupt → handleCancel。
 func TestHandleMessage_ChatCancel(t *testing.T) {
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -197,7 +230,7 @@ func TestHandleMessage_ChatCancel(t *testing.T) {
 
 // TestWriteErrorResponse 验证错误响应写入 RecvCh。
 func TestWriteErrorResponse(t *testing.T) {
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 
 	recvCh, err := transport.Recv()
 	if err != nil {
@@ -224,7 +257,7 @@ func TestWriteErrorResponse(t *testing.T) {
 // TestInjectACPCapabilities 验证 ACP 通道注入 acp_client_capabilities。
 // Python agent_ws_server.py L803-810: setdefault("acp_client_capabilities", ...)。
 func TestInjectACPCapabilities(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	request := schema.NewAgentRequest("req-1", "acp", schema.ReqMethodInitialize, json.RawMessage(`{}`))
 	envelope := e2a.NewE2AEnvelope()
 	envelope.Params = map[string]any{
@@ -251,7 +284,7 @@ func TestInjectACPCapabilities(t *testing.T) {
 
 // TestInjectACPCapabilities_setdefault不覆盖 已有 acp_client_capabilities 时不覆盖。
 func TestInjectACPCapabilities_setdefault不覆盖(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	request := schema.NewAgentRequest("req-1", "acp", schema.ReqMethodChatSend, json.RawMessage(`{}`))
 	request.Metadata = map[string]any{
 		"acp_client_capabilities": map[string]any{"tools": "preset"},
@@ -271,7 +304,7 @@ func TestInjectACPCapabilities_setdefault不覆盖(t *testing.T) {
 
 // TestInjectACPCapabilities_无params回退manager params 无能力时回退 GetClientCapabilities。
 func TestInjectACPCapabilities_无params回退manager(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	// manager 记录能力
 	if _, err := s.agentManager.Initialize(context.Background(), "acp", map[string]any{
 		"client_capabilities": map[string]any{"fs": true},
@@ -296,7 +329,7 @@ func TestInjectACPCapabilities_无params回退manager(t *testing.T) {
 
 // TestInjectACPCapabilities_无来源不注入 params 与 manager 均无能力。
 func TestInjectACPCapabilities_无来源不注入(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	request := schema.NewAgentRequest("req-1", "acp", schema.ReqMethodChatSend, json.RawMessage(`{}`))
 	envelope := e2a.NewE2AEnvelope()
 
@@ -325,7 +358,7 @@ func TestHandleMessage_BeforeChatHookParams回写(t *testing.T) {
 		return nil
 	}, 100)
 
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -375,7 +408,7 @@ func TestHandleMessage_BeforeChatHook_非聊天方法不触发(t *testing.T) {
 		return nil
 	}, 100)
 
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -412,7 +445,7 @@ func TestHandleMessage_BeforeChatHook_Params非对象清洗(t *testing.T) {
 		return nil
 	}, 100)
 
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -454,7 +487,7 @@ func TestHandleMessage_BeforeChatHook_Params非对象清洗(t *testing.T) {
 // （对齐 Python agent_ws_server.py:2611-2612 `if response.agent_ref is None:
 // response.agent_ref = request.agent_ref` 全局语义；V2 设计 §6.3）。
 func TestHandleMessage_AgentRef回带(t *testing.T) {
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

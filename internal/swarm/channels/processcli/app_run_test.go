@@ -2,11 +2,40 @@ package processcli
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 )
+
+// isolateEmptyDataDir 测试数据目录隔离到空临时目录：本包若干用例断言
+// 「空 Runtime 启动失败」——若不隔离，机器上有真实 ~/.uapclaw 工作区时
+// Run 会成功启动，断言随机器状态翻转（非确定性假红）。同时避免与常驻
+// 应用进程争抢真实工作区的 bleve bolt 文件锁（flock 无超时，会挂死）。
+func isolateEmptyDataDir(t *testing.T) {
+	t.Helper()
+	homeDir, err := os.MkdirTemp("", "processcli-test-home-*")
+	if err != nil {
+		t.Fatalf("创建临时主目录失败: %v", err)
+	}
+	dataDir, err := os.MkdirTemp("", "processcli-test-*")
+	if err != nil {
+		t.Fatalf("创建临时数据目录失败: %v", err)
+	}
+	// UAPCLAW_HOME 隔离 ConfigDir（~/.uapclaw/config 是 HOME 基路径）：
+	// 只隔离 UAPCLAW_DATA_DIR 挡不住真实机器配置——本机 ~/.uapclaw/config
+	// 配有可用模型时，空 Runtime 反而能真实调 LLM，断言随机器状态翻转
+	t.Setenv(pathutil.EnvHome, homeDir)
+	t.Setenv(pathutil.EnvDataDir, dataDir)
+	pathutil.ResetCache()
+	t.Cleanup(func() {
+		pathutil.ResetCache()
+		_ = os.RemoveAll(homeDir)
+		_ = os.RemoveAll(dataDir)
+	})
+}
 
 // ──────────────────────────── Run 主流程 ────────────────────────────
 
@@ -36,6 +65,7 @@ func TestRun_未支持操作报错(t *testing.T) {
 // TestRun_json输出结构 json 模式最终产出一份完整文档。
 // Python: app.py:884-922 renderer.finish
 func TestRun_json输出结构(t *testing.T) {
+	isolateEmptyDataDir(t)
 	var out, errOut strings.Builder
 	args := &AppArgs{
 		Prompt: "hi", Mode: "agent.code.normal", WorkMode: "code",
@@ -86,6 +116,7 @@ func TestRun_jsonl输出逐行(t *testing.T) {
 // 上游口径是「同时看 event_type」——见 events.py:127-133
 // TERMINAL_ERROR_EVENT_TYPES，Go 侧对应 runtime.TerminalErrorEventTypes。
 func TestRun_chat错误事件(t *testing.T) {
+	isolateEmptyDataDir(t)
 	var out, errOut strings.Builder
 	args := &AppArgs{
 		Prompt: "hi", Mode: "agent.code.normal", WorkMode: "code",
@@ -189,6 +220,7 @@ func TestCleanupClient_空会话跳过清理(t *testing.T) {
 
 // TestConsume_空流转失败 无 client 运行时 consume 不得 panic。
 func TestConsume_空流转失败(t *testing.T) {
+	isolateEmptyDataDir(t)
 	client := NewInProcessRuntimeClient(nil)
 	renderer := NewEventRenderer(OutputJSON, &strings.Builder{}, &strings.Builder{},
 		false, false, false)

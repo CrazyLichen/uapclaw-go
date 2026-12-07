@@ -2,8 +2,34 @@ package processcli
 
 import (
 	"io"
+	"os"
 	"testing"
+
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 )
+
+// TestMain 进程级测试隔离。
+//
+// 根因：deep_adapter 构造时 dotenv.Load(workspace.EnvFile())（HOME 基的
+// ~/.uapclaw/config/.env）以 override 方式 os.Setenv 注入进程环境且不撤销
+// （internal/common/dotenv）。共享机器上存在真实 ~/.uapclaw（含 API key），
+// 包内任何一个先触达 adapter 构造的测试都会把真实 key 注入后续所有测试的
+// 进程环境——「空 Runtime 启动失败」类断言随机器状态翻转（真调 LLM 得到
+// chat.delta/exit=0）。UAPCLAW_HOME 指向空临时目录从源头断掉真实 .env 读取
+// （ConfigDir 未初始化回退 ResourcesDir，其中 config.yaml 只有 ${API_KEY}
+// 占位，替换后不可用 → 失败路径确定性成立）。
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "processcli-test-home-*")
+	if err != nil {
+		os.Exit(1)
+	}
+	_ = os.Setenv(pathutil.EnvHome, home)
+	pathutil.ResetCache()
+	code := m.Run()
+	pathutil.ResetCache()
+	_ = os.RemoveAll(home)
+	os.Exit(code)
+}
 
 // TestTranslateArgError_五条规则 逐条对齐 main.py:84-120。
 func TestTranslateArgError_五条规则(t *testing.T) {

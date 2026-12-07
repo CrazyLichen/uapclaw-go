@@ -22,7 +22,7 @@ import (
 
 // TestHandleCommandStatus 验证 command.status 返回诊断信息。
 func TestHandleCommandStatus(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodCommandStatus, json.RawMessage(`{}`))
 
 	resp, err := s.handleCommandStatus(context.Background(), req)
@@ -46,7 +46,7 @@ func TestHandleCommandStatus(t *testing.T) {
 // TestHandleCommandCompact 验证 command.compact 返回正常响应。
 // 连接 adapter 后，未初始化的 DeepAdapter 返回 {result: "noop"}。
 func TestHandleCommandCompact(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodCommandCompact, json.RawMessage(`{}`))
 
 	resp, err := s.handleCommandCompact(context.Background(), req)
@@ -64,7 +64,7 @@ func TestHandleCommandCompact(t *testing.T) {
 // TestHandleCommandContext 验证 command.context 返回正常响应。
 // 连接 adapter 后，未初始化的 DeepAdapter 返回 nil, nil，payload 为 nil。
 func TestHandleCommandContext(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodCommandContext, json.RawMessage(`{}`))
 
 	resp, err := s.handleCommandContext(context.Background(), req)
@@ -79,7 +79,7 @@ func TestHandleCommandContext(t *testing.T) {
 // TestHandleCommandRecap 验证 command.recap 返回正常响应。
 // 连接 adapter 后，未初始化的 DeepAdapter 返回 {status: "no_turn"}。
 func TestHandleCommandRecap(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodCommandRecap, json.RawMessage(`{}`))
 
 	resp, err := s.handleCommandRecap(context.Background(), req)
@@ -99,7 +99,7 @@ func TestHandleCommandRecap(t *testing.T) {
 // ok=True + {"current":..., "available":["default-model"]}，原来的 stub 冒烟
 // 断言 payload.ok==true 编码的是 stub 行为，已按 Python 改写。
 func TestHandleCommandModel(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodCommandModel,
 		json.RawMessage(`{"action": "get", "model": "qwen-max"}`))
 
@@ -117,7 +117,7 @@ func TestHandleCommandModel(t *testing.T) {
 
 // TestHandleCommandSandbox 验证 command.sandbox 返回 NOT_IMPLEMENTED。
 func TestHandleCommandSandbox(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodCommandSandbox, json.RawMessage(`{}`))
 
 	resp, err := s.handleCommandSandbox(context.Background(), req)
@@ -131,7 +131,7 @@ func TestHandleCommandSandbox(t *testing.T) {
 
 // TestHandleCommandAddDir 验证 command.add_dir 返回 ok=true。
 func TestHandleCommandAddDir(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodCommandAddDir,
 		json.RawMessage(`{"dir": "/tmp/test"}`))
 

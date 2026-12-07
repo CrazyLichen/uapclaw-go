@@ -22,7 +22,7 @@ import (
 
 // TestHandleConfigCacheClear 验证 config.cache_clear 返回 ok=true。
 func TestHandleConfigCacheClear(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodConfigCacheClear, json.RawMessage(`{}`))
 
 	resp, err := s.handleConfigCacheClear(context.Background(), req)
@@ -36,7 +36,7 @@ func TestHandleConfigCacheClear(t *testing.T) {
 
 // TestHandleAgentReloadConfig 验证 agent.reload_config 正常返回。
 func TestHandleAgentReloadConfig(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodAgentReloadConfig, json.RawMessage(`{}`))
 
 	resp, err := s.handleAgentReloadConfig(context.Background(), req)
@@ -53,7 +53,7 @@ func TestHandleAgentReloadConfig(t *testing.T) {
 
 // TestHandleAgentReloadConfig_带参数 验证 agent.reload_config 带配置参数。
 func TestHandleAgentReloadConfig_带参数(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	params := json.RawMessage(`{"config": {"models": {}}, "env": {"MODEL_PROVIDER": "openai"}}`)
 	req := schema.NewAgentRequest("req-2", "web", schema.ReqMethodAgentReloadConfig, params)
 
@@ -69,7 +69,7 @@ func TestHandleAgentReloadConfig_带参数(t *testing.T) {
 // TestHandleConfigPanelRequest_MoaStatusFallback 验证 config.moa_status 走
 // Python except 兜底形 {"configured": false}（moa_runtime 缺口 ⤵️ 登记见 27.4 行）。
 func TestHandleConfigPanelRequest_MoaStatusFallback(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-moa", "web", schema.ReqMethodConfigMoaStatus, json.RawMessage(`{}`))
 
 	resp, err := s.handleConfigPanelRequest(context.Background(), req)
@@ -87,7 +87,7 @@ func TestHandleConfigPanelRequest_MoaStatusFallback(t *testing.T) {
 // TestHandleConfigPanelRequest_ZenEntriesAndWarm 验证 zen 两方法（Python
 // config_adapter.py:191-210）：entries 回 {"models": [...]}，warm 回 {"ok": true}。
 func TestHandleConfigPanelRequest_ZenEntriesAndWarm(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 
 	req := schema.NewAgentRequest("req-zen1", "web", schema.ReqMethodModelsZenEntries, json.RawMessage(`{}`))
 	resp, err := s.handleConfigPanelRequest(context.Background(), req)
@@ -117,7 +117,7 @@ func TestHandleConfigPanelRequest_ZenEntriesAndWarm(t *testing.T) {
 // TestHandleConfigPanelRequest_ConfigGet 常规读链：无 config.yaml 环境下回面板
 // 默认值；未知方法回 BAD_REQUEST（Python: config_service.py:579 尾部）。
 func TestHandleConfigPanelRequest_ConfigGet(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-cg", "web", schema.ReqMethodConfigGet, json.RawMessage(`{}`))
 	resp, err := s.handleConfigPanelRequest(context.Background(), req)
 	if err != nil {
@@ -136,7 +136,7 @@ func TestHandleConfigPanelRequest_ConfigGet(t *testing.T) {
 // TestHandleConfigPanelRequest_未知方法BAD_REQUEST 验证 unsupported 分支
 // （locale.set_conf 写链 Task5 接线前未注册 → BAD_REQUEST）。
 func TestHandleConfigPanelRequest_未知方法BAD_REQUEST(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-bad", "web", schema.ReqMethodPathSet, json.RawMessage(`{}`))
 	resp, err := s.handleConfigPanelRequest(context.Background(), req)
 	if err != nil {

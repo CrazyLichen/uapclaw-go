@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 )
@@ -46,6 +47,10 @@ func setupWorkflowDispatchConfig(t *testing.T) {
 		embedSrv.URL + "\n  embed_model: test-embed\nmodels:\n  defaults: []\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dataDir, "config", "config.yaml"), []byte(yaml), 0o644))
 	t.Setenv("UAPCLAW_DATA_DIR", dataDir)
+	// Setenv 后必须重置路径缓存，否则 WorkspaceDir() 仍返回缓存旧路径
+	// （曾指向共享 ~/.uapclaw——常驻应用持 bleve bolt 锁时装配永久挂死）
+	pathutil.ResetCache()
+	t.Cleanup(pathutil.ResetCache)
 }
 
 // TestIsWorkflowModeChatSend 分流判据表驱动：mode 命中/未命中/无会话/非 chat.send。

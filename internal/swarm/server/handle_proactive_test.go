@@ -15,7 +15,7 @@ import (
 // TestHandleProactiveTick_引擎未初始化 未注入引擎时返回 error，不 panic。
 // Python: handlers/ops.py:61-67
 func TestHandleProactiveTick_引擎未初始化(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodProactiveTick, json.RawMessage(`{}`))
 
 	resp, err := s.handleProactiveTick(context.Background(), req)
@@ -37,7 +37,7 @@ func TestHandleProactiveTick_引擎未初始化(t *testing.T) {
 // TestHandleProactiveTick_未启用 disabled 引擎返回 no_recommendation。
 // Python: handlers/ops.py:73-82
 func TestHandleProactiveTick_未启用(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	s.SetProactiveEngine(recommendation.NewProactiveEngine(map[string]any{"enabled": false}))
 
 	req := schema.NewAgentRequest("req-2", "web", schema.ReqMethodProactiveTick, json.RawMessage(`{}`))
@@ -60,7 +60,7 @@ func TestHandleProactiveTick_未启用(t *testing.T) {
 
 // TestHandleProactiveTick_带target_channel 透传 target_channel。
 func TestHandleProactiveTick_带target_channel(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	s.SetProactiveEngine(recommendation.NewProactiveEngine(map[string]any{"enabled": false}))
 
 	req := schema.NewAgentRequest("req-3", "web", schema.ReqMethodProactiveTick,
@@ -76,7 +76,7 @@ func TestHandleProactiveTick_带target_channel(t *testing.T) {
 
 // TestHandleProactiveTick_参数非法 params 不是合法 JSON 时返回 error。
 func TestHandleProactiveTick_参数非法(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	s.SetProactiveEngine(recommendation.NewProactiveEngine(map[string]any{"enabled": true}))
 
 	req := schema.NewAgentRequest("req-4", "web", schema.ReqMethodProactiveTick, json.RawMessage(`{不是json`))
@@ -95,7 +95,7 @@ func TestHandleProactiveTick_参数非法(t *testing.T) {
 
 // TestHandleProactiveTick_无params params 缺失按空 map 处理。
 func TestHandleProactiveTick_无params(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	s.SetProactiveEngine(recommendation.NewProactiveEngine(map[string]any{"enabled": false}))
 
 	req := schema.NewAgentRequest("req-5", "web", schema.ReqMethodProactiveTick, nil)
@@ -113,7 +113,7 @@ func TestHandleProactiveTick_无params(t *testing.T) {
 // TestHandleProactiveFeedback_缺rec_id rec_id 缺失时返回 Invalid params。
 // Python: handlers/ops.py:103-116
 func TestHandleProactiveFeedback_缺rec_id(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodProactiveFeedback,
 		json.RawMessage(`{"feedback_type":"explicit_like"}`))
 
@@ -136,7 +136,7 @@ func TestHandleProactiveFeedback_缺rec_id(t *testing.T) {
 
 // TestHandleProactiveFeedback_非法feedback_type 只接受 explicit_like/explicit_dislike。
 func TestHandleProactiveFeedback_非法类型(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	for _, feedbackType := range []string{"implicit", "like", "", "explicit"} {
 		req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodProactiveFeedback,
 			json.RawMessage(`{"rec_id":"rec_1","feedback_type":"`+feedbackType+`"}`))
@@ -153,7 +153,7 @@ func TestHandleProactiveFeedback_非法类型(t *testing.T) {
 // TestHandleProactiveFeedback_正常 合法参数返回 feedback_recorded。
 // Python: handlers/ops.py:126-135
 func TestHandleProactiveFeedback_正常(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodProactiveFeedback,
 		json.RawMessage(`{"rec_id":"rec_abc","feedback_type":"explicit_like","rec_type":"skill_recommend","rec_target":"翻译技能"}`))
 
@@ -176,7 +176,7 @@ func TestHandleProactiveFeedback_正常(t *testing.T) {
 // TestHandleProactiveFeedback_proactive前缀回退 rec_type 缺失时回退 proactive_type。
 // Python: handlers/ops.py:100-101
 func TestHandleProactiveFeedback_proactive前缀回退(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodProactiveFeedback,
 		json.RawMessage(`{"rec_id":"rec_x","feedback_type":"explicit_dislike","proactive_type":"task_reminder","proactive_target":"整理报表"}`))
 
@@ -191,7 +191,7 @@ func TestHandleProactiveFeedback_proactive前缀回退(t *testing.T) {
 
 // TestHandleProactiveFeedback_参数非法 params 不是合法 JSON。
 func TestHandleProactiveFeedback_参数非法(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodProactiveFeedback,
 		json.RawMessage(`{坏json`))
 

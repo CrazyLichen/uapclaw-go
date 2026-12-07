@@ -41,7 +41,7 @@ func setupTestSessionsDir(t *testing.T) (sessionsDir string, s *AgentServer, cle
 	path.ResetCache()
 	session.ClearAllSessionMetadataCache()
 
-	server, _ := newTestServer()
+	server, _ := newTestServer(t)
 	cleanup = func() {
 		session.FlushMetadataQueue(5.0)
 		session.FlushHistoryQueue(5.0)
@@ -355,7 +355,7 @@ func TestHandleSessionDelete_空SessionID空白字符(t *testing.T) {
 
 // TestHandleSessionRewind_缺少参数 验证 session.rewind 缺少参数时返回错误。
 func TestHandleSessionRewind_缺少参数(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionRewind, nil)
 
 	_, err := s.handleSessionRewind(context.Background(), req)
@@ -403,7 +403,7 @@ func TestHandleSessionRewind_正常回退(t *testing.T) {
 
 // TestHandleSessionRewindAndRestore_缺少参数 验证 session.rewind_and_restore 缺少参数时返回错误。
 func TestHandleSessionRewindAndRestore_缺少参数(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionRewindAndRestore, nil)
 
 	_, err := s.handleSessionRewindAndRestore(context.Background(), req)
@@ -414,7 +414,7 @@ func TestHandleSessionRewindAndRestore_缺少参数(t *testing.T) {
 
 // TestHandleSessionRewindContext_缺少参数 验证 session.rewind_context 缺少参数时返回错误。
 func TestHandleSessionRewindContext_缺少参数(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionRewindContext, nil)
 
 	_, err := s.handleSessionRewindContext(context.Background(), req)
@@ -425,7 +425,7 @@ func TestHandleSessionRewindContext_缺少参数(t *testing.T) {
 
 // TestHandleSessionFork_缺少参数 验证 session.fork 缺少参数时返回错误。
 func TestHandleSessionFork_缺少参数(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionFork, nil)
 
 	_, err := s.handleSessionFork(context.Background(), req)
@@ -436,7 +436,7 @@ func TestHandleSessionFork_缺少参数(t *testing.T) {
 
 // TestHandleHistoryListTurns_缺少参数 验证 history.list_turns 缺少参数时返回错误。
 func TestHandleHistoryListTurns_缺少参数(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryListTurns, nil)
 
 	_, err := s.handleHistoryListTurns(context.Background(), req)
@@ -474,7 +474,7 @@ func TestHandleHistoryListTurns_正常(t *testing.T) {
 
 // TestHandleSessionRestoreFiles_缺少参数 验证 session.restore_files 缺少参数时返回错误。
 func TestHandleSessionRestoreFiles_缺少参数(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodSessionRestoreFiles, nil)
 
 	_, err := s.handleSessionRestoreFiles(context.Background(), req)

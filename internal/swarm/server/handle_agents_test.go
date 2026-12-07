@@ -55,7 +55,7 @@ func newAgentsTestServer(t *testing.T) *AgentServer {
 		t.Fatalf("创建配置实例失败: %v", err)
 	}
 
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	s.config = cfg
 	s.agentConfigService = runtime.NewAgentConfigService(tmpDir)
 	s.agentManager = runtime.NewAgentManager()
@@ -91,7 +91,7 @@ func assertAgentsApplied(t *testing.T, resp *schema.AgentResponse, want bool) {
 
 // TestHandleAgentsList 验证 agents.list 返回空列表。
 func TestHandleAgentsList(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodAgentsList, json.RawMessage(`{}`))
 
 	resp, err := s.handleAgentsList(context.Background(), req)
@@ -105,7 +105,7 @@ func TestHandleAgentsList(t *testing.T) {
 
 // TestHandleAgentsGet 验证 agents.get 返回 NOT_FOUND。
 func TestHandleAgentsGet(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodAgentsGet, json.RawMessage(`{}`))
 
 	resp, err := s.handleAgentsGet(context.Background(), req)
@@ -119,7 +119,7 @@ func TestHandleAgentsGet(t *testing.T) {
 
 // TestHandleAgentsCreate 验证 agents.create 返回 NOT_IMPLEMENTED。
 func TestHandleAgentsCreate(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodAgentsCreate, json.RawMessage(`{}`))
 
 	resp, err := s.handleAgentsCreate(context.Background(), req)
@@ -133,7 +133,7 @@ func TestHandleAgentsCreate(t *testing.T) {
 
 // TestHandleAgentsToolsList 验证 agents.tools_list 返回空列表。
 func TestHandleAgentsToolsList(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodAgentsToolsList, json.RawMessage(`{}`))
 
 	resp, err := s.handleAgentsToolsList(context.Background(), req)

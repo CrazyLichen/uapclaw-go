@@ -22,7 +22,7 @@ import (
 
 // TestHandleBrowserStart 验证 browser.start 返回 NOT_IMPLEMENTED。
 func TestHandleBrowserStart(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodBrowserStart, json.RawMessage(`{}`))
 
 	resp, err := s.handleBrowserStart(context.Background(), req)
@@ -36,7 +36,7 @@ func TestHandleBrowserStart(t *testing.T) {
 
 // TestHandleBrowserRuntimeRestart 验证 browser.runtime_restart 返回 NOT_IMPLEMENTED。
 func TestHandleBrowserRuntimeRestart(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodBrowserRuntimeRestart, json.RawMessage(`{}`))
 
 	resp, err := s.handleBrowserRuntimeRestart(context.Background(), req)

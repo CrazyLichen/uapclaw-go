@@ -39,7 +39,7 @@ func TestHistoryGetStreamCursor_全字段帧(t *testing.T) {
 		{"role": "user", "content": "m1"},
 		{"role": "user", "content": "m2"},
 	})
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet,
 		json.RawMessage(`{"session_id":"cur_his","cursor":null,"limit":1}`))
@@ -98,7 +98,7 @@ func TestHistoryGetStreamCursor_全字段帧(t *testing.T) {
 
 // TestHistoryGetStreamCursor_非法游标 畸形游标 → status:error + INVALID_HISTORY_CURSOR。
 func TestHistoryGetStreamCursor_非法游标(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet,
 		json.RawMessage(`{"session_id":"cur_his","cursor":"%%%bad%%%","limit":10}`))
 	req.IsStream = true

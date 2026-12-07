@@ -35,6 +35,8 @@ func TestNewAgentServer(t *testing.T) {
 
 // TestAgentServer_Start_发送ConnectionAck 测试启动后 recvCh 收到 connection.ack 事件帧 JSON。
 func TestAgentServer_Start_发送ConnectionAck(t *testing.T) {
+	// 数据目录隔离：Start() 装配 kbadmin 域，防 bleve bolt 锁竞争（见 isolateTestDataDir）
+	isolateTestDataDir(t)
 	cfg, _ := config.New("")
 	transport := transport.NewChannelTransport()
 	s := NewAgentServer(cfg, transport)
@@ -80,6 +82,8 @@ func TestAgentServer_Start_发送ConnectionAck(t *testing.T) {
 
 // TestAgentServer_Stop 测试启动后 Stop 不报错。
 func TestAgentServer_Stop(t *testing.T) {
+	// 数据目录隔离：Start() 装配 kbadmin 域，防 bleve bolt 锁竞争（见 isolateTestDataDir）
+	isolateTestDataDir(t)
 	s := newTestAgentServer()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -165,6 +169,9 @@ func TestAgentServer_StreamTaskTracking(t *testing.T) {
 
 // TestAgentServer_ConsumeEnvelope 测试消费循环能处理信封并写入响应。
 func TestAgentServer_ConsumeEnvelope(t *testing.T) {
+	// 数据目录隔离：Start() 会装配 kbadmin 域，未隔离会打开共享工作区
+	// ~/.uapclaw 的 bleve bolt 文件——常驻应用进程持锁时 flock 无限等待
+	isolateTestDataDir(t)
 	cfg, _ := config.New("")
 	transport := transport.NewChannelTransport()
 	s := NewAgentServer(cfg, transport)

@@ -18,6 +18,11 @@ func usePanelConfigDir(t *testing.T, yamlContent string) {
 	home := t.TempDir()
 	pathutil.SetUserHome(home)
 	t.Cleanup(func() { pathutil.SetUserHome("") })
+	// 数据目录显式指向同一临时 .uapclaw（env 先设，isolateTestDataDir 守卫跳过）：
+	// 否则 newTestServer 的隔离把 WorkspaceDir 挪走，config.yaml 丢失
+	t.Setenv(pathutil.EnvDataDir, filepath.Join(home, ".uapclaw"))
+	pathutil.ResetCache()
+	t.Cleanup(pathutil.ResetCache)
 	configDir := filepath.Join(home, ".uapclaw", "config")
 	if err := os.MkdirAll(configDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -45,7 +50,7 @@ models:
         temperature: 0.7
       is_default: true
 `)
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-ml", "web", schema.ReqMethodModelsList, json.RawMessage(`{}`))
 	resp, err := s.handleConfigPanelRequest(context.Background(), req)
 	if err != nil {
@@ -79,7 +84,7 @@ models:
 
 // TestHandleModelsValidate_ParamChecks 验证必填与 provider 校验文案逐字（Python :693-716）。
 func TestHandleModelsValidate_ParamChecks(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-mv", "web", schema.ReqMethodModelsValidate,
 		json.RawMessage(`{"api_base":"http://x","model":"m1","model_provider":"OpenAI"}`))
 	resp, err := s.handleConfigPanelRequest(context.Background(), req)
@@ -106,7 +111,7 @@ func TestHandleModelsValidate_ParamChecks(t *testing.T) {
 // TestHandleModelsReplaceAll_NewEntry 新条目整体替换（Python :911）。
 func TestHandleModelsReplaceAll_NewEntry(t *testing.T) {
 	usePanelConfigDir(t, "{}")
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-mr", "web", schema.ReqMethodModelsReplaceAll,
 		json.RawMessage(`{"models":[{"model_name":"m-new","api_base":"http://y","api_key":"sk-9","model_provider":"OpenAI"}]}`))
 	resp, err := s.handleConfigPanelRequest(context.Background(), req)
@@ -127,7 +132,7 @@ func TestHandleModelsReplaceAll_NewEntry(t *testing.T) {
 // TestHandleModelsReplaceAll_Validation 缺 api_key / 非法 provider 报 400（Python :539/:542）。
 func TestHandleModelsReplaceAll_Validation(t *testing.T) {
 	usePanelConfigDir(t, "{}")
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-mr2", "web", schema.ReqMethodModelsReplaceAll,
 		json.RawMessage(`{"models":[{"model_name":"m","api_base":"http://y","model_provider":"OpenAI"}]}`))
 	resp, _ := s.handleConfigPanelRequest(context.Background(), req)
@@ -152,7 +157,7 @@ models:
         client_provider: ${MODEL_PROVIDER}
       is_default: true
 `)
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-mr3", "web", schema.ReqMethodModelsReplaceAll,
 		json.RawMessage(`{"models":[{"model_id":"mid-1","model_name":"qwen-max","api_base":"http://x","api_key":"${API_KEY}","model_provider":"OpenAI","origin_index":0,"is_default":true}]}`))
 	resp, err := s.handleConfigPanelRequest(context.Background(), req)

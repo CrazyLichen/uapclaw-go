@@ -66,7 +66,7 @@ func (s *stubChatAgent) PlanStateAccessor() swruntime.PlanStateAccessor { return
 
 // TestHandleUnaryImpl_走runtime并发帧 验证非流式入口经 AgentRuntime 输出响应帧。
 func TestHandleUnaryImpl_走runtime并发帧(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	agent := &stubChatAgent{}
 	s.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{
 		Prepare: func(_ context.Context, _ *schema.AgentRequest, _ string, _ map[string]any, _ string) (string, string, swruntime.ChatAgentPort, error) {
@@ -86,7 +86,7 @@ func TestHandleUnaryImpl_走runtime并发帧(t *testing.T) {
 
 // TestHandleStreamImpl_逐帧带sequence 验证流式帧的 sequence 递增与结束帧。
 func TestHandleStreamImpl_逐帧带sequence(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	agent := &stubChatAgent{chunks: []*schema.AgentResponseChunk{
 		{Payload: map[string]any{"event_type": "chat.delta", "content": "a"}},
 		{Payload: map[string]any{"event_type": "chat.final"}, IsComplete: true},
@@ -113,7 +113,7 @@ func TestHandleStreamImpl_逐帧带sequence(t *testing.T) {
 
 // TestSendRuntimeEvent_控制事件走push 验证 plan_mode_exited 走 push 帧而非流帧。
 func TestSendRuntimeEvent_控制事件走push(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	ev := &swruntime.RuntimeEvent{
 		RequestID: "req-ctrl", ChannelID: "web", SessionID: "sess-ctrl",
 		Payload: map[string]any{"event_type": swruntime.PlanModeExitedEvent, "mode": "agent.work.normal"},
@@ -127,7 +127,7 @@ func TestSendRuntimeEvent_控制事件走push(t *testing.T) {
 
 // TestHandleCancel_无agent返回interrupt_result 验证取消链路的兜底响应。
 func TestHandleCancel_无agent返回interrupt_result(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	sid := "sess-cancel-unit"
 	req := &schema.AgentRequest{
 		RequestID: "req-cancel-unit", ChannelID: "web", SessionID: &sid,
@@ -174,7 +174,7 @@ func TestHandleUnaryImpl_特殊方法分流(t *testing.T) {
 	}
 	for _, method := range methods {
 		t.Run(string(method), func(t *testing.T) {
-			s, tr := newTestServer()
+			s, tr := newTestServer(t)
 			req := &schema.AgentRequest{
 				RequestID: "req-special", ChannelID: "web",
 				ReqMethod: method, Params: json.RawMessage(`{}`),
@@ -188,7 +188,7 @@ func TestHandleUnaryImpl_特殊方法分流(t *testing.T) {
 
 // TestSendKeepalive_写出心跳帧 验证心跳帧编码与发送。
 func TestSendKeepalive_写出心跳帧(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	s.sendKeepalive("req-keepalive", "web", map[string]any{"id": "agent-x"})
 
 	frame := readFrame(t, tr)
@@ -303,7 +303,7 @@ func TestHandleUnaryImpl_特殊方法错误写错误帧(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s, tr := newTestServer()
+			s, tr := newTestServer(t)
 			req := &schema.AgentRequest{
 				RequestID: "req-special-err", ChannelID: "web",
 				ReqMethod: tc.method, Params: json.RawMessage(tc.params),
@@ -327,7 +327,7 @@ func TestHandleUnaryImpl_特殊方法错误写错误帧(t *testing.T) {
 
 // TestHandleUnaryImpl_空负载事件跳过 事件 payload 为空时不下发响应帧。
 func TestHandleUnaryImpl_空负载事件跳过(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	s.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{
 		Prepare: func(_ context.Context, _ *schema.AgentRequest, _ string, _ map[string]any, _ string) (string, string, swruntime.ChatAgentPort, error) {
 			return "agent", "", &nilPayloadAgent{}, nil
@@ -341,7 +341,7 @@ func TestHandleUnaryImpl_空负载事件跳过(t *testing.T) {
 
 // TestHandleUnaryImpl_发送失败不阻断 传输已关闭时 unary 仍正常返回（不 panic）。
 func TestHandleUnaryImpl_发送失败不阻断(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	s.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{
 		Prepare: func(_ context.Context, _ *schema.AgentRequest, _ string, _ map[string]any, _ string) (string, string, swruntime.ChatAgentPort, error) {
 			return "agent", "", &stubChatAgent{}, nil
@@ -355,7 +355,7 @@ func TestHandleUnaryImpl_发送失败不阻断(t *testing.T) {
 
 // TestHandleStreamImpl_发送失败停止流 chunk 发送失败时立即停止消费。
 func TestHandleStreamImpl_发送失败停止流(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	ch := make(chan *schema.AgentResponseChunk, 3)
 	ch <- &schema.AgentResponseChunk{Payload: map[string]any{"event_type": "chat.delta", "content": "1"}}
 	ch <- &schema.AgentResponseChunk{Payload: map[string]any{"event_type": "chat.delta", "content": "2"}}
@@ -376,7 +376,7 @@ func TestHandleStreamImpl_发送失败停止流(t *testing.T) {
 
 // TestHandleStreamImpl_流错误写错误帧 流式执行出错时回写 AGENT_STREAM_ERROR。
 func TestHandleStreamImpl_流错误写错误帧(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	s.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{
 		Prepare: func(_ context.Context, _ *schema.AgentRequest, _ string, _ map[string]any, _ string) (string, string, swruntime.ChatAgentPort, error) {
 			return "agent", "", &errStreamAgent{}, nil
@@ -450,7 +450,7 @@ func (b *blockingStreamAgent) PlanStateAccessor() swruntime.PlanStateAccessor { 
 
 // TestHandleStreamImpl_空闲发心跳 流空闲超过心跳间隔时下发 keepalive 帧。
 func TestHandleStreamImpl_空闲发心跳(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	agent := &blockingStreamAgent{release: make(chan struct{})}
 	s.streamKeepaliveInterval = 10 * time.Millisecond
 	s.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{
@@ -477,7 +477,7 @@ func TestHandleStreamImpl_空闲发心跳(t *testing.T) {
 
 // TestHandleCancel_取消链路报错 agent 处理失败时回写错误响应。
 func TestHandleCancel_取消链路报错(t *testing.T) {
-	s, tr := newTestServer()
+	s, tr := newTestServer(t)
 	// 预创建 agent：取消链路会命中既有实例并驱动它处理取消请求
 	_, err := s.agentManager.GetChatAgent(context.Background(), "web", "agent", "", "", nil, "")
 	require.NoError(t, err)
@@ -501,7 +501,7 @@ func TestHandleCancel_取消链路报错(t *testing.T) {
 // TestHandleUnaryImpl_会话方法正常分流 session.create / session.fork 成功时写出正常响应帧。
 func TestHandleUnaryImpl_会话方法正常分流(t *testing.T) {
 	t.Run("session.create", func(t *testing.T) {
-		s, tr := newTestServer()
+		s, tr := newTestServer(t)
 		req := &schema.AgentRequest{
 			RequestID: "req-create-ok", ChannelID: "web", ReqMethod: schema.ReqMethodSessionCreate,
 			Params: json.RawMessage(`{"create_token":"tok","mode":"agent","work_mode":"work"}`),
@@ -537,7 +537,7 @@ func TestHandleUnaryImpl_会话方法正常分流(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		s, tr := newTestServer()
+		s, tr := newTestServer(t)
 		req := &schema.AgentRequest{
 			RequestID: "req-fork-ok", ChannelID: "web", ReqMethod: schema.ReqMethodSessionFork,
 			Params: params,

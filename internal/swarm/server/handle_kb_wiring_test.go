@@ -13,7 +13,7 @@ import (
 
 // TestHandleMessage_KBPrefixBranch 验证 kb.* 前缀分支进入 kbadmin 域并写回响应。
 func TestHandleMessage_KBPrefixBranch(t *testing.T) {
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -40,7 +40,7 @@ func TestHandleMessage_KBPrefixBranch(t *testing.T) {
 // TestHandleMessage_KBNotImplemented 验证未实现方法经前缀分支返回 KB_NOT_IMPLEMENTED
 // （30.5 已实现 kb.doc.upload，本用例改用 doc 族剩余未实现方法承载）。
 func TestHandleMessage_KBNotImplemented(t *testing.T) {
-	s, transport := newTestServer()
+	s, transport := newTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

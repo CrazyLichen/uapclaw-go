@@ -22,7 +22,7 @@ import (
 
 // TestHandlePermissionsConfig_ToolsGet 验证 permissions.tools.get 返回空列表。
 func TestHandlePermissionsConfig_ToolsGet(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodPermissionsToolsGet, json.RawMessage(`{}`))
 
 	resp, err := s.handlePermissionsConfig(context.Background(), req)
@@ -36,7 +36,7 @@ func TestHandlePermissionsConfig_ToolsGet(t *testing.T) {
 
 // TestHandlePermissionsConfig_RulesGet 验证 permissions.rules.get 返回空列表。
 func TestHandlePermissionsConfig_RulesGet(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodPermissionsRulesGet, json.RawMessage(`{}`))
 
 	resp, err := s.handlePermissionsConfig(context.Background(), req)
@@ -50,7 +50,7 @@ func TestHandlePermissionsConfig_RulesGet(t *testing.T) {
 
 // TestHandlePermissionsConfig_ApprovalOverridesGet 验证 permissions.approval_overrides.get 返回空列表。
 func TestHandlePermissionsConfig_ApprovalOverridesGet(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodPermissionsApprovalOverridesGet, json.RawMessage(`{}`))
 
 	resp, err := s.handlePermissionsConfig(context.Background(), req)
@@ -65,7 +65,7 @@ func TestHandlePermissionsConfig_ApprovalOverridesGet(t *testing.T) {
 
 // TestHandlePermissionsConfig_ToolsSet_缺少tools 验证 permissions.tools.set 缺少 tools 参数时返回错误。
 func TestHandlePermissionsConfig_ToolsSet_缺少tools(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodPermissionsToolsSet, json.RawMessage(`{}`))
 
 	resp, err := s.handlePermissionsConfig(context.Background(), req)

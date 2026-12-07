@@ -22,7 +22,7 @@ func setupMetadataTest(t *testing.T) (*AgentServer, string) {
 	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
 	pathutil.ResetCache()
 	session.ClearAllSessionMetadataCache()
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	t.Cleanup(func() {
 		session.FlushMetadataQueue(5.0)
 		session.ClearAllSessionMetadataCache()

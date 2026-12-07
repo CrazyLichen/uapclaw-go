@@ -94,7 +94,7 @@ func TestIsRestorableHistoryRecord(t *testing.T) {
 
 // TestHandleHistoryGet_无SessionID 验证 history.get 无 session_id 时返回空历史。
 func TestHandleHistoryGet_无SessionID(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet, json.RawMessage(`{}`))
 
 	resp, err := s.handleHistoryGet(context.Background(), req)
@@ -113,7 +113,7 @@ func TestHandleHistoryGet_无SessionID(t *testing.T) {
 
 // TestHandleHistoryGet_不存在的Session 验证 history.get 不存在的 session 返回空。
 func TestHandleHistoryGet_不存在的Session(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet,
 		json.RawMessage(`{"session_id": "nonexistent-session"}`))
 
@@ -250,7 +250,7 @@ func TestHandleHistoryGet_分页(t *testing.T) {
 
 // TestHandleHistoryGetStream_基本 验证流式版本返回正确 chunk 序列。
 func TestHandleHistoryGetStream_基本(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 
 	// 无 session_id，应返回错误 chunk
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet, json.RawMessage(`{}`))
@@ -278,7 +278,7 @@ func TestHandleHistoryGetStream_基本(t *testing.T) {
 // 渲染成红色错误。这里刻意断言字面英文而非 historyNotFoundError 常量，
 // 确保「常量被改名/改值」同样会被测出来。
 func TestHandleHistoryGetStream_错误文案是英文协议串(t *testing.T) {
-	s, _ := newTestServer()
+	s, _ := newTestServer(t)
 
 	req := schema.NewAgentRequest("req-1", "web", schema.ReqMethodHistoryGet,
 		json.RawMessage(`{"session_id":"sess_not_exist","page_idx":1}`))
