@@ -109,16 +109,25 @@ chroma-shim-linux:
 		|| { echo "libchroma_shim.so 下载失败（离线机器请手动下载 $(CHROMA_SHIM_URL_LINUX) 解出 libchroma_shim.so 放入 $(CHROMA_SHIM_CACHE)）"; exit 1; }
 	@test -f $(CHROMA_SHIM_CACHE)/libchroma_shim.so && echo "chroma 运行库就绪：$(CHROMA_SHIM_CACHE)/libchroma_shim.so"
 
+# 0.5.23（31.5g 反馈）：linux release 静态链接——Ubuntu 系统包带 .a 的 15 库
+# whole-archive 全静态（用户机器缺 libgumbo 等非标准动态库启动失败），
+# harfbuzz/graphite2 无静态版动态保留 + app-local 附带（rpath $ORIGIN）
+LINUX_STATIC_LIBS = -Wl,-Bstatic -Wl,--whole-archive -lfreetype -lpng16 -lz -ljpeg -lbz2 -ljbig2dec -lopenjp2 -lgumbo -lmujs -lbrotlienc -lbrotlidec -lbrotlicommon -lglib-2.0 -lpcre2-8 -Wl,--no-whole-archive -Wl,-Bdynamic -lharfbuzz -lgraphite2 -Wl,--allow-multiple-definition -Wl,-rpath,\$$ORIGIN/third_party/so
+
 release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux vcredist-dlls
 	@echo "打包 uapclaw $(VERSION)（linux-amd64 / windows-amd64）..."
 	rm -rf $(DIST_DIR)
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/sqlite-vec/linux-amd64
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/sqlite-vec/windows-amd64
-	# 31.5b：linux release 链接显式补 mupdf 依赖库（freetype/zlib/jbig2dec/openjp2/
-	# gumbo/jpeg/harfbuzz/mujs——系统 libmupdf.a 半静态，cgo 链接顺序下必须显式追加）
-	CGO_ENABLED=1 CGO_LDFLAGS_ALLOW=".*" CGO_LDFLAGS="-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs" $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
+	# 31.5b：linux release 链接显式补 mupdf 依赖库。0.5.23（31.5g 反馈）改版：
+	# 能用静态库的用静态库（用户机器缺 libgumbo 等非标准动态库启动失败）——
+	# Ubuntu 系统包带 .a 的 15 库全静态（-Wl,-Bstatic 段），只有 harfbuzz/graphite2
+	# 无静态版保持动态并随包附带（third_party/so + rpath $ORIGIN app-local 加载）
+	# --start-group 包住静态段：cgo 把 LDFLAGS 置于对象前，静态 .a 不回扫
+	# mupdf.a 的未决符号（deflate/crc32 实证），组内循环解析消除顺序依赖
+	CGO_ENABLED=1 CGO_LDFLAGS_ALLOW=".*" $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS) -extldflags '$(LINUX_STATIC_LIBS)'" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw ./cmd/uapclaw/
-	CGO_ENABLED=1 CGO_LDFLAGS_ALLOW=".*" CGO_LDFLAGS="-lfreetype -lz -ljbig2dec -lopenjp2 -lgumbo -ljpeg -lharfbuzz -lmujs" $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS)" \
+	CGO_ENABLED=1 CGO_LDFLAGS_ALLOW=".*" $(GOBUILD) -tags sqlite_fts5 -trimpath -ldflags "$(RELEASE_LDFLAGS) -extldflags '$(LINUX_STATIC_LIBS)'" \
 		-o $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw-process ./cmd/uapclaw-process/
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WIN_CC) \
 		CGO_CFLAGS="$(MUPDF_WIN64_CFLAGS)" CGO_LDFLAGS="$(MUPDF_WIN64_LDFLAGS)" \
@@ -136,6 +145,11 @@ release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux vcredist-dlls
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/sqlite-vec/windows-amd64/
 	# chroma 运行库按 third_party 归集布局（31.5b 反馈：与 sqlite-vec 同款
 	# third_party/<组件>/<平台>/ 目录约定；EnsureChromaRuntimeLib 候选目录覆盖）
+	# 0.5.23：harfbuzz/graphite2 无静态版——app-local 附带（rpath $ORIGIN 已指向本目录）
+	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/so
+	ldd $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw | awk '$$1 ~ /^lib/ && $$1 !~ /^lib(c|m|pthread|dl|resolv)/ && $$2 == "=>" {print $$3}' | while read src; do \
+		cp -n $$src $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/so/ 2>/dev/null; \
+	done
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/third_party/chroma/linux-amd64
 	mkdir -p $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/third_party/chroma/windows-amd64
 	cp $(CHROMA_SHIM_CACHE)/libchroma_shim.so \
