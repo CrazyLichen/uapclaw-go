@@ -622,7 +622,7 @@ func (s *GatewayRunnerSuite) TestJ7_business升级命中_方案段出口() {
 
 var _ = assert.Nil // 断言助手引用保持
 // TestS1_WS全链确认解决_命中bump 主轮（history 命中路径）：确认解决 → hit_count
-// 路径 bump——断言①bump 副本真实落库（chunks collection，flat 端点+case_doc_id
+// 路径 bump——断言①bump 副本真实落库（chunks collection，flat 端点+doc_id
 // 指回种子案例+hit_count=1 单次计数）；②零新案例（零判重语义——正文不重复归档）。
 func (s *GatewayRunnerSuite) TestS1_WS全链确认解决_命中bump() {
 	seeds := []common.TextChunk{
@@ -633,14 +633,14 @@ func (s *GatewayRunnerSuite) TestS1_WS全链确认解决_命中bump() {
 
 	runToResolved(s, d, "收不到消息", "发送消息后无任何响应", "推送服务")
 
-	// 断言①：bump 副本（chunks collection 真实写入，flat 端点/谓词 + case_doc_id）
+	// 断言①：bump 副本（chunks collection 真实写入，flat 端点/谓词 + doc_id）
 	edges := settleEdges(s, kb, "收不到消息 证书过期", 20)
 	foundBump := false
 	for _, e := range edges {
 		subj, _ := e.Metadata["subject"].(string)
 		obj, _ := e.Metadata["object"].(string)
 		if strings.Contains(subj, "收不到消息") && obj == "证书过期" {
-			s.Equal("doc-it-1", e.Metadata["case_doc_id"], "bump 副本指回种子案例")
+			s.Equal("doc-it-1", e.Metadata["doc_id"], "bump 副本指回种子案例")
 			if metaInt(e.Metadata, "hit_count") == 1 {
 				foundBump = true
 			}
@@ -691,7 +691,7 @@ func (s *GatewayRunnerSuite) TestS1b_WS全链_business命中_新案例归档() {
 
 // TestS2_再命中轮_hitCount聚合 同表象二次工单（新会话）→ history 命中 → 确认
 // → bump 副本落库（聚合语义=hit_count+1，偏差 5 append-only）——断言同 (s,p,o)
-// 出现两条边记录、新副本 case_doc_id 指向新案例且 hit_count=1。
+// 出现两条边记录、新副本 doc_id 指向新案例且 hit_count=1。
 func (s *GatewayRunnerSuite) TestS2_再命中轮_hitCount聚合() {
 	seeds := []common.TextChunk{
 		tripleChunk("c-1", "doc-it-1", "收不到消息", "证书过期", "更换 TLS 证书并重启推送服务"),

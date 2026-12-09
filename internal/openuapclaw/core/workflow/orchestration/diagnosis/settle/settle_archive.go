@@ -26,10 +26,12 @@ type Deps struct {
 	KB *knowledgebase.GraphKnowledgeBase
 	// Archive 案例文本归档执行（31.5x：kbadmin.Domain.ArchiveCaseDoc 闭包绑定
 	// 历史库 KBID——案例文本统一走 kbadmin pipeline 台账/父子切分/富化键集；
-	// 31.5y：extraDocs=图片附件 caption 形态文档，返回父块 ID 供问题关联）；
+	// 31.5y：extraDocs=图片附件 caption 形态文档；2026-12-17 修复：返回双 ID
+	// ——parentChunkID 父块（问题提取关联）/anchorChunkID 首子块（边 chunk_id
+	// 锚定，与 KB tripleStep"边锚源子块"契约统一——父块不进索引锚不中）；
 	// nil = 装配缺位 → 案例文档跳过（边照常落库，缺位语义与 deps/KB nil 同构）
 	Archive func(ctx context.Context, docID string, caseDoc reranker.Document,
-		extraDocs []reranker.Document) (parentChunkID string, err error)
+		extraDocs []reranker.Document) (parentChunkID, anchorChunkID string, err error)
 	// ArchiveQuestions 案例检索问题两步落库（31.5y：QuestionsJSON 追加 + gq
 	// 向量行——kbadmin.Domain.ArchiveCaseQuestions 闭包）；nil 跳过
 	ArchiveQuestions func(ctx context.Context, docID, chunkID, docName string, questions []string) error
@@ -103,20 +105,22 @@ func bumpCitationEdges(ctx context.Context, d *Deps, st *diagstate.DiagnosisStat
 		edges, err := d.Lookup(ctx, map[string]string{"doc_id": docID})
 		if err != nil {
 			logger.Warn(logComponentSettle).Err(err).
-				Str("case_doc_id", docID).
+				Str("case_doc", docID).
 				Msg("settle bump: citation edge lookup failed, skip")
 			continue
 		}
 		for _, tr := range edges {
 			copy := cloneTriple(tr)
-			annotateEdge(&copy, docID)
+			// 命中回查副本：doc_id=被引用案例（级联归位）；chunk_id 保留原边
+			// 锚（annotateEdge 第三参空=不覆写——该案例的边本就锚它自己的子块）
+			annotateEdge(&copy, docID, "")
 			copy.Metadata["hit_count"] = 1 // 新副本按单次命中计数；聚合求和=原值+1
 			// 31.5x 对齐（S1/S2 回归修复）：边副本落库走 AddTripleIndex——
 			// appendEdgeChunk/AddDocuments 在 31.5x 退役 chunker 注入后必然
 			// 报 "chunker is required"（bump=0，与 archiveNewCase.ToBump 同款形态）
 			if err := d.KB.AddTripleIndex(ctx, []common.Triple{copy}); err != nil {
 				logger.Warn(logComponentSettle).Err(err).
-					Str("case_doc_id", docID).
+					Str("case_doc", docID).
 					Msg("settle bump copy failed, skip")
 				continue
 			}
@@ -143,7 +147,7 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		ext, err = d.Extract.ExtractFive(ctx, caseText, st.Conclusion)
 		if err != nil {
 			logger.Warn(logComponentSettle).Err(err).
-				Str("case_doc_id", caseDocID).
+				Str("case_doc", caseDocID).
 				Msg("settle extract failed, degrade to no-brief archive")
 			ext = nil
 		}
@@ -166,7 +170,7 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		dr, err = NormalizeAndDedup(ctx, dedupIn, d.SymptomNeighbor, d.RootCauseNeighbor, d.Lookup)
 		if err != nil {
 			logger.Warn(logComponentSettle).Err(err).
-				Str("case_doc_id", caseDocID).
+				Str("case_doc", caseDocID).
 				Msg("settle dedup failed, degrade to direct insert")
 			dr = &DedupResult{ToInsert: dedupIn.Triples}
 		}
@@ -197,17 +201,25 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		"discriminative":   dedupIn.Steps,
 		"source_scope":     string(st.Conclusion.SourceScope),
 	}}
-	parentChunkID := ""
+	parentChunkID, anchorChunkID := "", ""
 	if d.Archive == nil {
 		logger.Warn(logComponentSettle).
-			Str("case_doc_id", caseDocID).
+			Str("case_doc", caseDocID).
 			Msg("settle archive: case doc sink not injected (assembly missing), skip case doc")
 	} else {
-		parentID, aerr := d.Archive(ctx, caseDocID, caseDoc, caseDocs)
+		parentID, anchorID, aerr := d.Archive(ctx, caseDocID, caseDoc, caseDocs)
 		if aerr != nil {
 			return fmt.Errorf("settle archive: archive case doc: %w", aerr)
 		}
-		parentChunkID = parentID
+		parentChunkID, anchorChunkID = parentID, anchorID
+	}
+	// 边锚定保底（2026-12-17 修复：锚=首子块；切分产物空等异常形态回退
+	// caseDocID 并 Warn——锚不中但边不丢，级联删由 doc_id 承担）
+	if anchorChunkID == "" {
+		logger.Warn(logComponentSettle).
+			Str("case_doc", caseDocID).
+			Msg("settle archive: anchor chunk id empty, edge falls back to case doc id")
+		anchorChunkID = caseDocID
 	}
 	// ⑤c 检索问题落库（31.5y：QuestionsJSON 追加 + gq 向量行，关联父块；
 	// Archive 缺位（无父块）或问题空 → 跳过）
@@ -215,23 +227,24 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		if qerr := d.ArchiveQuestions(ctx, caseDocID, parentChunkID, fmt.Sprint(caseDoc.Metadata["title"]), dedupIn.Questions); qerr != nil {
 			// 问题落库失败降级：案例照常归档（Warn 带上下文——边/tail 不受影响）
 			logger.Warn(logComponentSettle).Err(qerr).
-				Str("case_doc_id", caseDocID).
+				Str("case_doc", caseDocID).
 				Str("parent_chunk_id", parentChunkID).
 				Msg("settle questions archive failed, case archived without gq")
 		}
 	}
-	// 新边：metadata 全套（doc_id=case_doc_id——DeleteDocuments 级联删边）
+	// 新边：metadata 全套（doc_id=案例 doc id——DeleteDocuments 级联删边；
+	// chunk_id=首子块——图扩锚定，2026-12-17 修复）
 	inserts := make([]common.Triple, 0, len(dr.ToInsert))
 	for _, tr := range dr.ToInsert {
 		copy := cloneTriple(tr)
-		annotateEdge(&copy, caseDocID)
+		annotateEdge(&copy, caseDocID, anchorChunkID)
 		inserts = append(inserts, copy)
 	}
 	if len(inserts) > 0 {
 		if err := d.KB.AddTripleIndex(ctx, inserts); err != nil {
 			// triples 落库失败降级：案例照常归档（spec §5.4），Warn 带上下文
 			logger.Warn(logComponentSettle).Err(err).
-				Str("case_doc_id", caseDocID).
+				Str("case_doc", caseDocID).
 				Int("edge_count", len(inserts)).
 				Msg("settle triples build failed, case archived without edges")
 		}
@@ -248,21 +261,22 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 			}
 			if err := d.EntityUpsert(ctx, up.kind, up.name); err != nil {
 				logger.Warn(logComponentSettle).Err(err).
-					Str("case_doc_id", caseDocID).
+					Str("case_doc", caseDocID).
 					Str("entity_kind", up.kind).
 					Msg("settle entity upsert failed, pool entry skipped")
 			}
 		}
 	}
-	// bump 边（append-only 副本，偏差 5）
+	// bump 边（append-only 副本，偏差 5）：doc_id 覆写为新案例（级联归新案例），
+	// chunk_id 锚新案例首子块（与 inserts 同语义——副本记录"新案例再次证实"）
 	bumped := 0
 	for _, tr := range dr.ToBump {
 		copy := cloneTriple(tr)
-		annotateEdge(&copy, caseDocID)
+		annotateEdge(&copy, caseDocID, anchorChunkID)
 		copy.Metadata["hit_count"] = 1 // 新副本按单次命中计数；聚合求和=原值+1
 		if err := d.KB.AddTripleIndex(ctx, []common.Triple{copy}); err != nil {
 			logger.Warn(logComponentSettle).Err(err).
-				Str("case_doc_id", caseDocID).
+				Str("case_doc", caseDocID).
 				Msg("settle bump copy failed, skip")
 			continue
 		}
@@ -274,7 +288,7 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		d.EvolveFn(ctx, st)
 	}
 	logger.Info(logComponentSettle).
-		Str("case_doc_id", caseDocID).
+		Str("case_doc", caseDocID).
 		Int("edges_new", len(inserts)).
 		Int("edges_bump", bumped).
 		Bool("degraded", ext == nil).
@@ -330,16 +344,20 @@ func edgeTriple(s, p, o string) common.Triple {
 	return common.Triple{Subject: s, Predicate: p, Object: o, Metadata: map[string]any{}}
 }
 
-// annotateEdge 边 metadata 全套（spec §6：doc_id/case_doc_id/hit_count/类型枚举/
-// problem_id；doc_id=case_doc_id——DeleteDocuments(docID) 级联删边）
-func annotateEdge(tr *common.Triple, caseDocID string) {
+// annotateEdge 边 metadata 全套（spec §6：doc_id/hit_count/类型枚举/problem_id；
+// doc_id=案例 doc id——DeleteDocuments(docID) 级联删边。2026-12-17 修复：
+// ①chunk_id=anchorChunkID（首子块——图扩锚定契约，与 KB tripleStep 边锚源
+// 子块统一；anchorChunkID 空=命中回查副本场景，保留原边 chunk_id 不覆写）；
+// ②case_doc_id 别名键退役（与 doc_id 全等，Lookup 过滤统一走 doc_id——规则 8）
+func annotateEdge(tr *common.Triple, caseDocID, anchorChunkID string) {
 	if tr.Metadata == nil {
 		tr.Metadata = map[string]any{}
 	}
 	tr.Metadata["doc_id"] = caseDocID
-	tr.Metadata["case_doc_id"] = caseDocID
 	tr.Metadata["hit_count"] = 1
-	tr.Metadata["chunk_id"] = caseDocID
+	if anchorChunkID != "" {
+		tr.Metadata["chunk_id"] = anchorChunkID
+	}
 	// 平铺端点/谓词字段（Lookup 字段过滤键依赖——向量 store metadata 过滤消费）
 	tr.Metadata["subject"] = tr.Subject
 	tr.Metadata["predicate"] = tr.Predicate

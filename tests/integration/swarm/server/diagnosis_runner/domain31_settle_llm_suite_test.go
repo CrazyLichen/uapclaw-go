@@ -223,7 +223,7 @@ func TestSettleLLMSuite(t *testing.T) {
 		subj, _ := e.Metadata["subject"].(string)
 		obj, _ := e.Metadata["object"].(string)
 		if strings.Contains(subj, "收不到消息") && obj == "证书过期" &&
-			metaInt(e.Metadata, "hit_count") == 1 && e.Metadata["case_doc_id"] == "doc-it-1" {
+			metaInt(e.Metadata, "hit_count") == 1 && e.Metadata["doc_id"] == "doc-it-1" {
 			foundBump = true
 		}
 	}
@@ -349,12 +349,12 @@ func TestSettleLLMRealEmbedSuite(t *testing.T) {
 		subj, _ := e.Metadata["subject"].(string)
 		obj, _ := e.Metadata["object"].(string)
 		if obj == "证书过期" && metaInt(e.Metadata, "hit_count") >= 1 &&
-			e.Metadata["case_doc_id"] == "doc-real-1" {
+			e.Metadata["doc_id"] == "doc-real-1" {
 			found = true
 		}
 		_ = subj
 	}
-	require.True(t, found, "真实嵌入+真模型全链 bump 副本落库（case_doc_id 指回种子案例）")
+	require.True(t, found, "真实嵌入+真模型全链 bump 副本落库（doc_id 指回种子案例）")
 }
 
 // TestConfirmLLMClassifySuite confirm 应答三态分类真实 LLM 判定（31.5b 真实

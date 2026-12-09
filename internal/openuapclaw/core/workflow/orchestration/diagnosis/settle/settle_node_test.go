@@ -101,7 +101,7 @@ func TestSettleNode_Execute_AgentPath(t *testing.T) {
 func TestSettleNode_Execute_HitCountPath(t *testing.T) {
 	kb, idx := newArchiveKB(t)
 	existingEdge := edgeTriple("推送收不到", "归类", "证书过期")
-	existingEdge.Metadata = map[string]any{"case_doc_id": "case_001", "hit_count": 3}
+	existingEdge.Metadata = map[string]any{"doc_id": "case_001", "hit_count": 3}
 	n := NewSettleNodeComponent(&Deps{KB: kb,
 		Lookup:          stubLookup(map[string][]common.Triple{"case_001": {existingEdge}}),
 		SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor()})

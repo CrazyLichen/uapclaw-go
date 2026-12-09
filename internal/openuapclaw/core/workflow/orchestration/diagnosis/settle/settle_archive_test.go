@@ -107,7 +107,7 @@ func stubState(scope diagstate.DiagnosisScope, citations []string) *diagstate.Di
 	}
 }
 
-// stubLookup 按 case_doc_id 返回既有边（key=case_doc_id）
+// stubLookup 按 doc_id 返回既有边（key=doc_id）
 func stubLookup(byCase map[string][]common.Triple) EdgeLookup {
 	return func(ctx context.Context, filter map[string]string) ([]common.Triple, error) {
 		return byCase[filter["doc_id"]], nil
@@ -152,15 +152,15 @@ func failExtractRT() *ExtractRuntime {
 func TestArchive_HitCountPath(t *testing.T) {
 	kb, idx := newArchiveKB(t)
 	existingEdge := edgeTriple("推送收不到", "归类", "证书过期")
-	existingEdge.Metadata = map[string]any{"case_doc_id": "case_001", "hit_count": 3}
+	existingEdge.Metadata = map[string]any{"doc_id": "case_001", "hit_count": 3}
 	d := &Deps{KB: kb, Lookup: stubLookup(map[string][]common.Triple{"case_001": {existingEdge}}),
 		SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor()}
 	st := stubState(diagstate.ScopeHistory, []string{"case_001"})
 	require.NoError(t, Archive(context.Background(), d, st))
-	// bump 副本：hit_count=1 新副本 + case_doc_id=case_001（聚合=3+1）
+	// bump 副本：hit_count=1 新副本 + doc_id=case_001（聚合=3+1）
 	require.Len(t, idx.calls, 1)
 	assert.Equal(t, 1, idx.calls[0].Metadata["hit_count"])
-	assert.Equal(t, "case_001", idx.calls[0].Metadata["case_doc_id"])
+	assert.Equal(t, "case_001", idx.calls[0].Metadata["doc_id"])
 	assert.Equal(t, "归类", idx.calls[0].Metadata["predicate"])
 }
 
@@ -171,9 +171,9 @@ func TestArchive_AgentPath_NewCase(t *testing.T) {
 	evolved := false
 	// 31.5x：案例文档走 Archive 闭包（kbadmin 同步入口测试替身——捕获 doc 断言）
 	var archivedDoc *reranker.Document
-	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, caseDoc reranker.Document, extraDocs []reranker.Document) (string, error) {
+	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, caseDoc reranker.Document, extraDocs []reranker.Document) (string, string, error) {
 		archivedDoc = &caseDoc
-		return "parent-x", nil
+		return "parent-x", "child-x", nil
 	}, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract:  stubExtractRT(),
 		EvolveFn: func(ctx context.Context, st *diagstate.DiagnosisState) { evolved = true },
@@ -194,7 +194,8 @@ func TestArchive_AgentPath_NewCase(t *testing.T) {
 	require.GreaterOrEqual(t, len(idx.calls), 2, "边2条")
 	edgeChunks := idx.calls
 	for _, ec := range edgeChunks {
-		assert.Equal(t, ec.DocID, ec.Metadata["case_doc_id"], "doc_id=case_doc_id 级联删边契约")
+		assert.Equal(t, ec.DocID, ec.Metadata["doc_id"], "doc_id=案例 doc 级联删边契约")
+		assert.Equal(t, "child-x", ec.Metadata["chunk_id"], "边锚首子块——图扩锚定契约")
 		assert.Equal(t, 1, ec.Metadata["hit_count"])
 	}
 }
@@ -204,10 +205,10 @@ func TestArchive_AgentPath_NewCase(t *testing.T) {
 func TestArchive_BusinessPath_无根因降级(t *testing.T) {
 	kb, _ := newArchiveKB(t)
 	archived := 0
-	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, caseDoc reranker.Document, extraDocs []reranker.Document) (string, error) {
+	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, caseDoc reranker.Document, extraDocs []reranker.Document) (string, string, error) {
 		archived++
-		return "parent-x", nil
-		}, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
+		return "parent-x", "child-x", nil
+	}, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: NewExtractRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 			return `{"symptom_brief":"推送断连","root_cause_brief":"","component":"推送服务",
 				"steps":[],"triples":[]}`, nil
@@ -223,9 +224,9 @@ func TestArchive_BusinessPath_无根因降级(t *testing.T) {
 func TestArchive_抽取失败降级(t *testing.T) {
 	kb, _ := newArchiveKB(t)
 	var archivedDoc *reranker.Document
-	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, caseDoc reranker.Document, extraDocs []reranker.Document) (string, error) {
+	d := &Deps{KB: kb, Archive: func(ctx context.Context, docID string, caseDoc reranker.Document, extraDocs []reranker.Document) (string, string, error) {
 		archivedDoc = &caseDoc
-		return "parent-x", nil
+		return "parent-x", "child-x", nil
 	}, Lookup: stubLookupEmpty(), SymptomNeighbor: stubNeighbor(), RootCauseNeighbor: stubNeighbor(),
 		Extract: failExtractRT()}
 	st := stubState(diagstate.ScopeAgent, nil)

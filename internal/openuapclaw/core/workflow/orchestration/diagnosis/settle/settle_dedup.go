@@ -37,9 +37,9 @@ type DedupResult struct {
 	Symptom string
 	// RootCause 归一后根因实体名（business 无根因时为空）
 	RootCause string
-	// ToBump 全等命中既有边（hit_count+1 + case_doc_id 追加）
+	// ToBump 全等命中既有边（hit_count+1 + doc_id 追加副本）
 	ToBump []common.Triple
-	// ToInsert 新边（metadata 由 archive 层补 case_doc_id/hit_count/类型枚举）
+	// ToInsert 新边（metadata 由 archive 层补 doc_id/hit_count/类型枚举）
 	ToInsert []common.Triple
 }
 

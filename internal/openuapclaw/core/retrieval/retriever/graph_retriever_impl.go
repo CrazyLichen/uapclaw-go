@@ -623,6 +623,23 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 			}
 			object, _ = t.Metadata["target"].(string)
 		}
+		// settle 边形态回落（2026-12-17：settle annotateEdge 平铺
+		// subject/predicate/object——WK title/type/description 键全空导致
+		// 溯源摘要恒空串；kind 空 + title 空判定为 settle 形态回落读取）
+		if subject == "" && predicate == "" && object == "" {
+			if s, ok := t.Metadata["subject"].(string); ok {
+				subject = s
+			}
+			if p, ok := t.Metadata["predicate"].(string); ok {
+				predicate = p
+			}
+			if o, ok := t.Metadata["object"].(string); ok {
+				object = o
+			}
+			if kind == "" {
+				kind = "settle_edge"
+			}
+		}
 		byChunk[anchor] = append(byChunk[anchor], map[string]any{
 			"kind": kind, "subject": subject, "predicate": predicate, "object": object,
 		})

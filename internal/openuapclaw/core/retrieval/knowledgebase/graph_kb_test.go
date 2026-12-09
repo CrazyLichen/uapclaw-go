@@ -854,7 +854,7 @@ func TestGraphKB_AddTripleIndex_落边(t *testing.T) {
 
 	tris := []common.Triple{{
 		Subject: "推送收不到", Predicate: "归类", Object: "证书过期",
-		Metadata: map[string]any{"case_doc_id": "case_001", "hit_count": 1},
+		Metadata: map[string]any{"doc_id": "case_001", "hit_count": 1},
 	}}
 	require.NoError(t, kb.AddTripleIndex(context.Background(), tris))
 	require.Len(t, im.calls, 1)

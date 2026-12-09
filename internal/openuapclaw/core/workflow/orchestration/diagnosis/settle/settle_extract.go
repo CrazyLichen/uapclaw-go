@@ -40,7 +40,7 @@ type ExtractOut struct {
 	Component string
 	// Steps 排查检查点 1-3 条（metadata.discriminative，31.5b 判定树素材）
 	Steps []string
-	// Triples 三元组边（metadata 由 archive 层补 case_doc_id/hit_count/类型枚举）
+	// Triples 三元组边（metadata 由 archive 层补 doc_id/hit_count/类型枚举）
 	Triples []common.Triple
 	// Questions 检索问题 2-3 条（31.5y 问题提取——gq 台账/向量行素材；
 	// 降级路径由 SymptomBrief 确定性派生）

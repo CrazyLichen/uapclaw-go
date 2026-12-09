@@ -18,11 +18,11 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
-	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
+	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	harness "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
@@ -162,7 +162,7 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 
 // buildSettleDeps settle 归档依赖构造（31.8 §5.4）：
 //   - 写入实例=工厂 graph 实例（系统库装配不注入 extractor——决议 10 勘误前提）；
-//   - Lookup：边级字段查询闭包（filter 有 case_doc_id → 按案例回查全部边；
+//   - Lookup：边级字段查询闭包（filter 有 doc_id → 按案例回查全部边；
 //     有端点三元组 → caption 语义查询+端点等值校验）；
 //   - SymptomNeighbor/RootCauseNeighbor：归类边 subject/object 侧实体近邻；
 //   - Extract：models.defaults 条目运行时（nil 降级纪律）。
@@ -189,26 +189,31 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	wkb.AttachWriterComponents(nil, idx)
 
 	// 31.5x/31.5y：案例文本归档闭包（kbadmin 同步入口——台账行/父子切分/
-	// 富化键集统一继承；绑定历史库 KBID；返回父块 ID 供问题提取关联）+
-	// 检索问题两步落库闭包（QuestionsJSON + gq 向量行）
+	// 富化键集统一继承；绑定历史库 KBID；2026-12-17 修复：返回双 ID——父块
+	// 供问题提取关联、首子块供边 chunk_id 锚定（父块不进索引，边锚父块
+	// 必然锚不中——现网"history 无法命中"根因））+ 检索问题两步落库闭包
+	// （QuestionsJSON + gq 向量行）
 	archiveFn := func(ctx context.Context, docID string, caseDoc reranker.Document,
-		extraDocs []reranker.Document) (string, error) {
-		parentIDs, _, aerr := kbDomain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, caseDoc, extraDocs)
+		extraDocs []reranker.Document) (string, string, error) {
+		parentIDs, childIDs, aerr := kbDomain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, caseDoc, extraDocs)
 		if aerr != nil {
-			return "", aerr
+			return "", "", aerr
 		}
-		parentID := ""
+		parentID, anchorID := "", ""
 		if len(parentIDs) > 0 {
 			parentID = parentIDs[0]
 		}
-		return parentID, nil
+		if len(childIDs) > 0 {
+			anchorID = childIDs[0]
+		}
+		return parentID, anchorID, nil
 	}
 	archiveQuestionsFn := func(ctx context.Context, docID, chunkID, docName string, questions []string) error {
 		return kbDomain.ArchiveCaseQuestions(ctx, kbadmin.SystemHistoryKBID, chunkID, docID, docName, questions)
 	}
 
 	lookup := func(ctx context.Context, filter map[string]string) ([]common.Triple, error) {
-		// 查询文本：端点 caption 优先（语义查询主路）；case_doc_id 回查场景
+		// 查询文本：端点 caption 优先（语义查询主路）；doc_id 回查场景
 		// 过滤已限定结果集，查询向量取中性词（topK 覆盖案例全部边）
 		q := filter["subject"] + " " + filter["predicate"] + " " + filter["object"]
 		if q == "  " {
@@ -253,7 +258,6 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 		},
 	}, nil
 }
-
 
 // sideNeighbor 归类边单侧实体近邻闭包（side=subject 表象 / object 根因）
 func sideNeighbor(wkb *knowledgebase.GraphKnowledgeBase, side string) settle.EntityNeighbor {
