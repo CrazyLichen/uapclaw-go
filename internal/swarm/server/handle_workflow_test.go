@@ -91,6 +91,12 @@ func TestHandleWorkflowChatSend_分流不进普通对话链(t *testing.T) {
 	sid := "wf-dispatch-sess"
 	mode := "agent.workflow.diagnosis"
 	session.UpdateSessionMetadata(session.SessionMetadataUpdate{SessionID: sid, Mode: &mode})
+	// UpdateSessionMetadata 异步写盘：等 metadata.json 落盘后再触发分流，
+	// 否则 SyncSessionRequestMetadata 读盘 nil 走兜底新建（生产路径元数据
+	// 建会话时同步落盘，无此窗口）
+	require.Eventually(t, func() bool {
+		return session.ReadSessionMetadata(session.GetSessionsDir(), sid) != nil
+	}, 3*time.Second, 20*time.Millisecond, "setup 元数据应落盘")
 
 	// 真实 AgentServer 最小形态（writeChunk/sendToGateway 经 test transport；
 	// 既有 server 测试同款构造助手，若无需则用空 AgentServer——下行经 writeChunk
@@ -100,6 +106,7 @@ func TestHandleWorkflowChatSend_分流不进普通对话链(t *testing.T) {
 		RequestID: "req-wf-1", ChannelID: "web", SessionID: &sid,
 		ReqMethod: schema.ReqMethodChatSend,
 		Params:    []byte(`{"title":"收不到消息","query":"发送后无响应"}`),
+		Metadata:  map[string]any{"user_id": "iwo-user"},
 		IsStream:  true,
 	}
 	s.HandleWorkflowChatSend(context.Background(), req)
@@ -110,8 +117,9 @@ func TestHandleWorkflowChatSend_分流不进普通对话链(t *testing.T) {
 	_, err := d.KB.Get(kbadmin.SystemHistoryKBID)
 	require.NoError(t, err, "诊断装配应已驱动系统库创建")
 
-	// 用户消息按普通机制落盘：等异步 history worker 刷盘后读 history.json
-	time.Sleep(300 * time.Millisecond)
+	// 用户消息按普通机制落盘：等异步 history/metadata worker 刷盘后读 history.json
+	require.True(t, session.FlushHistoryQueue(5), "history 队列应刷盘")
+	require.True(t, session.FlushMetadataQueue(5), "metadata 队列应刷盘")
 	hist, err := session.ReadHistoryRecords(sid)
 	require.NoError(t, err)
 	var userRec map[string]any
@@ -128,6 +136,16 @@ func TestHandleWorkflowChatSend_分流不进普通对话链(t *testing.T) {
 	require.NotNil(t, meta)
 	assert.Equal(t, session.AutoTitle("发送后无响应"), meta["title"],
 		"AutoTitle 应随 user 记录落盘联动触发（不再未命名）")
+
+	// 请求级元数据同步（2026-12 勘误二）：channel_id 首次锁定 + chat 轮次
+	// 时间戳刷新——否则被侧栏 project.get_sessions 的 channel_id!="web"
+	// 硬过滤排除（任务列表看不到诊断会话）
+	assert.Equal(t, "web", meta["channel_id"], "channel_id 应随分流同步首次锁定")
+	assert.Equal(t, "iwo-user", meta["user_id"], "user_id 应随分流同步首次锁定")
+	_, hasLastUserMsgAt := meta["last_user_message_at"]
+	assert.True(t, hasLastUserMsgAt, "last_user_message_at 应随 chat 轮次刷新")
+	assert.GreaterOrEqual(t, meta["last_message_at"], meta["created_at"],
+		"IsChatTurn 应刷新 last_message_at")
 
 	// 空载荷 send → 提示帧不 panic
 	req2 := &schema.AgentRequest{RequestID: "req-wf-2", ChannelID: "web", SessionID: &sid,

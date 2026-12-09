@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,12 +53,24 @@ func isWorkflowModeChatSend(request *schema.AgentRequest) bool {
 // 用户消息仍按普通对话机制落盘（AppendHistoryRecord role=user，2026-12 会话
 // 勘误）：此前整体摘除导致 AutoTitle 不触发（侧边栏"未命名对话"）且点击会话
 // 看不到自己提的问题。
+// 请求级元数据同步同样保留（2026-12 会话勘误二）：普通 chat.send 链路经
+// SyncChatRequestMetadata 首次锁定 channel_id/user_id/work_mode/project_* 并
+// 刷新 last_user_message_at/last_message_at——分流曾整段跳过，导致会话顶层
+// channel_id 为空串，被侧栏 project.get_sessions 的 channel_id!="web" 硬过滤
+// 排除（任务列表看不到诊断会话/标题显示未命名）。
 func (s *AgentServer) HandleWorkflowChatSend(ctx context.Context, request *schema.AgentRequest) {
 	logger.Info(logComponentWorkflowDispatch).
 		Str("request_id", request.RequestID).
 		Str("session_id", derefSessionID(request.SessionID)).
 		Str("channel_id", request.ChannelID).
 		Msg("diagnosis workflow dispatch hit: chat.send on workflow-mode session")
+	var params map[string]any
+	if len(request.Params) > 0 {
+		_ = json.Unmarshal(request.Params, &params)
+	}
+	// 请求级元数据同步（对齐普通链路 runtime/request.go admit 段语义）：
+	// channel_id/user_id/work_mode/project_* 首次锁定 + chat 轮次刷新时间戳
+	workflowSyncRequestMetadata(request, params)
 	// 用户消息按普通对话机制落盘（对齐 runtime/interface.go:338 常规对话落史：
 	// 取 params.query，role=user，mode=诊断模式）——落盘联动触发 AutoTitle，
 	// 且 history.get 回放时用户可见自己提的问题
@@ -69,10 +82,6 @@ func (s *AgentServer) HandleWorkflowChatSend(ctx context.Context, request *schem
 		s.writeErrorResponse(request.RequestID, request.ChannelID,
 			"诊断工作流装配失败: "+errText(diagnosisAssembleErr), "DIAGNOSIS_ASSEMBLY_FAILED")
 		return
-	}
-	var params map[string]any
-	if len(request.Params) > 0 {
-		_ = json.Unmarshal(request.Params, &params)
 	}
 	if params == nil {
 		params = map[string]any{}
@@ -179,6 +188,35 @@ func workflowUserQuery(request *schema.AgentRequest) string {
 	}
 	q, _ := params["query"].(string)
 	return q
+}
+
+// workflowSyncRequestMetadata workflow 分流的请求级元数据同步（普通链路
+// runtime.SyncChatRequestMetadata 的字段语义子集；分流在 envelope 层短路，
+// 不经 runtime admit 段，故在此等位补齐）：
+//   - channel_id / user_id / work_mode / project_id / project_dir / cron_id：
+//     首次锁定（SyncSessionRequestMetadata 内部只在磁盘值为空时写入）
+//   - last_user_message_at：覆盖式刷新 + IsChatTurn 刷新 last_message_at
+//   - mode 不传（会话 mode 建会话时已锁定为 workflow 族，不覆盖）
+func workflowSyncRequestMetadata(request *schema.AgentRequest, params map[string]any) {
+	if request == nil || request.SessionID == nil {
+		return
+	}
+	str := func(key string) string {
+		v, _ := params[key].(string)
+		return strings.TrimSpace(v)
+	}
+	now := float64(time.Now().UnixMilli()) / 1000
+	session.SyncSessionRequestMetadata(session.SessionRequestMetadataSync{
+		SessionID:         *request.SessionID,
+		ChannelID:         request.ChannelID,
+		UserID:            requestUserID(request),
+		WorkMode:          str("work_mode"),
+		ProjectDir:        str("project_dir"),
+		ProjectID:         str("project_id"),
+		CronID:            str("cron_id"),
+		LastUserMessageAt: &now,
+		IsChatTurn:        true,
+	})
 }
 
 // derefSessionID *string 会话 ID 安全解引用（nil → 空串）。

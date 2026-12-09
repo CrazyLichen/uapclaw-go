@@ -260,14 +260,23 @@ func AppendHistoryRecord(sessionID, requestID, channelID, role, content string,
 		if roleNorm != "user" {
 			userContent = ""
 		}
-		UpdateSessionMetadata(SessionMetadataUpdate{
+		// ChannelID/Mode 仅在非空时覆盖：runner assistant 事件落史可能缺
+		// channel_id（空串）——无条件覆盖会把分流同步/普通链路已首次锁定的
+		// channel_id/mode 抹回空串，导致会话被侧栏 project.get_sessions 的
+		// channel_id!="web" 硬过滤排除（任务列表看不到诊断会话）。
+		linkage := SessionMetadataUpdate{
 			SessionID:             sid,
-			ChannelID:             PtrStr(cid),
 			IncrementMessageCount: true,
 			UserContent:           PtrStr(userContent),
 			ChannelMetadata:       channelMetadata,
-			Mode:                  PtrStr(mode),
-		})
+		}
+		if cid != "" {
+			linkage.ChannelID = PtrStr(cid)
+		}
+		if mode != "" {
+			linkage.Mode = PtrStr(mode)
+		}
+		UpdateSessionMetadata(linkage)
 		if roleNorm == "user" {
 			SetSessionDeliveryContext(sid, PtrStr(cid), PtrStr(rid), channelMetadata)
 		}
