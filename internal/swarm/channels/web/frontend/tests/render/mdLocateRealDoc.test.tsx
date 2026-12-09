@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { readFileSync, existsSync } from 'node:fs';
 import { MarkdownRenderer } from '../../src/components/MarkdownRenderer/MarkdownRenderer';
-import { findTextRange } from '../../src/utils/sourceLocate/sourceLocatorDom';
+import { findTextRange, findPartialTextRange } from '../../src/utils/sourceLocate/sourceLocatorDom';
 import { parseSourceLocators, sourceQuoteText } from '../../src/utils/sourceLocate/sourceLocator';
 
 afterEach(cleanup);
@@ -23,8 +23,9 @@ describe('md 真实链路定位（真实切分产物 × 渲染 DOM 匹配）', (
 
   it('渲染全文 DOM 后每个 chunk 的 quote 链可唯一命中', async () => {
     const { container } = render(<MarkdownRenderer content={mdText} />);
+    // fixture 无关等待：任一标题渲染完成即可（fixture 内容可替换）
     await waitFor(() => {
-      expect(container.textContent).toContain('常见问题');
+      expect(container.querySelector('h1,h2')).toBeTruthy();
     });
     const misses: string[] = [];
     for (const c of chunks) {
@@ -34,6 +35,10 @@ describe('md 真实链路定位（真实切分产物 × 渲染 DOM 匹配）', (
       for (const q of quotes) {
         if (findTextRange(container, q)) { hit = true; break; }
       }
+      // 第三级兜底（TextLocateView.applyHighlight 同款）：行级最长连续命中段
+      // ——chunk 携带渲染 DOM 不存在的形态差异（HTML 标签字面化、表头重复）时
+      // 整段归一化断裂，partial 兜底取最长连续命中行段
+      if (!hit) hit = !!findPartialTextRange(container, c.text);
       if (!hit) misses.push(c.text.slice(0, 80));
     }
     expect(misses, `未命中 chunk:\n${misses.join('\n---\n')}`).toHaveLength(0);

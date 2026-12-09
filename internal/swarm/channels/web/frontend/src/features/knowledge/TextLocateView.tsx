@@ -25,10 +25,13 @@ interface TextLocateViewProps {
   markdownMode?: boolean;
   // csvRowMode csv/tsv：sheet 行号锚 → 行高亮（row_index 1 起，表头第 1 行）
   csvRowMode?: boolean;
+  // embedded 内嵌于 DocLocateView：宿主头部已有文件名与关闭按钮，
+  // 自带工具栏（文件名行 + 关闭）不再渲染，否则出现两个「关闭」
+  embedded?: boolean;
   onClose: () => void;
 }
 
-export function TextLocateView({ blobUrl, fileName, locators, scope, markdownMode, csvRowMode, onClose }: TextLocateViewProps) {
+export function TextLocateView({ blobUrl, fileName, locators, scope, markdownMode, csvRowMode, embedded, onClose }: TextLocateViewProps) {
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
@@ -124,14 +127,22 @@ export function TextLocateView({ blobUrl, fileName, locators, scope, markdownMod
 
   return (
     <div className="text-locate flex min-h-0 flex-1 flex-col" data-testid="text-locate">
-      <div className="text-locate__bar flex items-center gap-2 bg-white px-3 py-1.5 text-xs dark:bg-gray-900">
-        <span className="truncate font-medium" data-testid="text-locate-title">{fileName}</span>
-        {locateMissed && <span className="rounded bg-orange-100 px-1.5 py-0.5 text-orange-700" data-testid="text-locate-missed">{t('knowledge.locateMissing')}</span>}
-        <button type="button" className="ml-auto rounded border px-2 py-0.5" data-testid="text-locate-close" onClick={onClose}>
-          {t('knowledge.close')}
-        </button>
-      </div>
-      <div ref={containerRef} className="text-locate__body min-h-0 flex-1 overflow-auto p-4" data-testid="text-locate-body">
+      {/* 自带工具栏仅在独立使用（DocContentPanel）时渲染；内嵌时宿主头部已有关闭 */}
+      {!embedded && (
+        <div className="text-locate__bar flex items-center gap-2 bg-white px-3 py-1.5 text-xs dark:bg-gray-900">
+          <span className="truncate font-medium" data-testid="text-locate-title">{fileName}</span>
+          {locateMissed && <span className="rounded bg-orange-100 px-1.5 py-0.5 text-orange-700" data-testid="text-locate-missed">{t('knowledge.locateMissing')}</span>}
+          <button type="button" className="ml-auto rounded border px-2 py-0.5" data-testid="text-locate-close" onClick={onClose}>
+            {t('knowledge.close')}
+          </button>
+        </div>
+      )}
+      <div ref={containerRef} className="text-locate__body relative min-h-0 flex-1 overflow-auto p-4" data-testid="text-locate-body">
+        {embedded && locateMissed && (
+          <div className="absolute right-4 top-2 z-10 rounded bg-orange-100 px-1.5 py-0.5 text-xs text-orange-700" data-testid="text-locate-missed">
+            {t('knowledge.locateMissing')}
+          </div>
+        )}
         {status === 'loading' && <div className="text-sm text-text-secondary">{t('common.loading')}</div>}
         {status === 'error' && <div className="text-sm text-red-500">{t('agentManagement.files.readError')}</div>}
         {status === 'ready' && (markdownMode
