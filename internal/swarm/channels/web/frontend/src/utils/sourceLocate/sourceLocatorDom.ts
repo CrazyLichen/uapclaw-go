@@ -1,7 +1,7 @@
 // sourceLocatorDom.ts DOM 划词高亮（31.5f 一比一移植 WeKnora frontend/src/utils/sourceLocatorDom.ts）：
 // CSS Custom Highlight API 优先（不触碰文档），降级 <mark> 包装；buildTextIndex/
 // findTextRange/rangeForOffsets/scrollRectIntoContainer 供文本/docx 视图消费。
-import { findInText, findTextMatches } from './sourceLocator'
+import { findInText, findTextMatches, normalizeForMatch } from './sourceLocator'
 
 /** Name of the CSS custom highlight used for cited text. */
 export const SOURCE_HIGHLIGHT_NAME = 'source-locate'
@@ -60,6 +60,32 @@ export function findTextRange(root: Node, quote: string, index = buildTextIndex(
   const hit = findInText(index.text, quote)
   if (!hit) return null
   return rangeAt(root, hit, index)
+}
+
+/**
+ * Range covering the longest contiguous run of `quote`'s lines that matches
+ * the rendered text, or null. Whole-quote matching breaks when a chunk carries
+ * renderer-absent lines (chunker-repeated table headers): the best contiguous
+ * line run still highlights the substantive body instead of reporting a miss.
+ * Requires a run of at least 2 lines so a single repeated header row can never
+ * highlight by itself.
+ */
+export function findPartialTextRange(root: Node, quote: string, index = buildTextIndex(root)): Range | null {
+  const lines = String(quote || '')
+    .split(/\r\n|\n|\r/)
+    .map((l) => l.trim())
+    .filter((l) => normalizeForMatch(l).length >= 2)
+  let best: { start: number; end: number; lines: number } | null = null
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 2; j <= lines.length; j++) {
+      const joined = lines.slice(i, j).join('\n')
+      const matches = findTextMatches(index.text, joined)
+      if (matches.length !== 1) break
+      if (!best || j - i > best.lines) best = { ...matches[0]!, lines: j - i }
+    }
+  }
+  if (!best) return null
+  return rangeAt(root, best, index)
 }
 
 export function findTextRanges(root: Node, quote: string): Range[] {

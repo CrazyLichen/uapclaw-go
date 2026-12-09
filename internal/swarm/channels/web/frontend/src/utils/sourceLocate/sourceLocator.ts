@@ -214,8 +214,13 @@ export function validSourceBoxes(boxes: unknown): boxes is number[][] {
 // 围栏语言标记）。围栏行（```json / ~~~ts 等）的语言标记在渲染 DOM 中不出现
 // ——chunk 正文含代码块时 quote 归一化残留 lang token 致整段匹配断裂
 // （31.5w-fix⑤ 实测：md 代码块 chunk 定位恒 miss）。
+// 行首有序列表 marker（"1. " / "2、 "）同样剥离：渲染 DOM 中 <ol> 序号是
+// CSS marker 不产出文本节点，quote 残留的 "1""2" 数字会让归一化整段断裂
+// （md 渲染 DOM 匹配实测：文档流转说明块定位恒 miss）。标题行内的编号
+// （"### 2.4 需求范围"）行首是 # 不是数字，不受影响。
 export function sourceQuoteText(content: string): string {
   return String(content || '').replace(/^[ \t]*(```+|~~~+)[a-zA-Z0-9_+#.-]*[ \t]*$/gm, ' ')
+    .replace(/^[ \t]*\d{1,3}[.、)）][ \t]*/gm, ' ')
     .replace(/!\[[^\]\n]*\]\([^\n)]*\)/g, ' ')
     .replace(/\[([^\]\n]+)\]\([^\n)]*\)/g, '$1')
     .replace(/<\/?[a-zA-Z][^>\n]*>/g, ' ')

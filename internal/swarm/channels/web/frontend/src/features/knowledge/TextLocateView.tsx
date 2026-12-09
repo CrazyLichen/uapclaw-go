@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer/MarkdownRenderer';
 import {
-  findTextRange, highlightRanges, rangeForOffsets, scrollRectIntoContainer,
+  findPartialTextRange, findTextRange, highlightRanges, rangeForOffsets, scrollRectIntoContainer,
 } from '../../utils/sourceLocate/sourceLocatorDom';
 import { parseSourceLocators, sourceQuoteText } from '../../utils/sourceLocate/sourceLocator';
 import type { KBSourceLocator } from '../../utils/sourceLocate/sourceLocator';
@@ -68,6 +68,11 @@ export function TextLocateView({ blobUrl, fileName, locators, scope, markdownMod
       for (const q of quotes) {
         range = findTextRange(root, q);
         if (range) break;
+      }
+      // 按行部分命中兜底：分块携带渲染 DOM 不存在的行（切分器跨块重复表头
+      // 行）时整段归一化匹配断裂——取最长连续命中行段高亮，优于直接报 miss
+      if (!range && markdownMode && scope) {
+        range = findPartialTextRange(root, scope);
       }
     }
     if (!range) { setLocateMissed(true); return; }
