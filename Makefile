@@ -105,10 +105,16 @@ chroma-shim-win64:
 # 要求 GLIBC_2.39（Ubuntu 24.04 构建环境），openEuler 24.03（glibc 2.38）等老
 # glibc 发行版 dlopen 直接失败。自构建产物（rust:1.88-bookworm 容器，
 # glibc≤2.34 + GLIBCXX≤3.4.29）优先；上游下载仅作 fallback（产物缺失时）。
+# 0.5.24：shim 产物持久化入仓（third_party/chroma-shim/linux-amd64，用户裁决
+# "库保存下来下次打包就用这个不能丢"）——优先级：仓库跟踪产物 > 缓存
+# selfbuilt > 上游下载（fallback；上游产物 GLIBC_2.39 老发行版不可用）
 chroma-shim-linux:
-	@if [ -f $(CHROMA_SHIM_CACHE)/selfbuilt/libchroma_shim.so ]; then \
+	@if [ -f third_party/chroma-shim/linux-amd64/libchroma_shim.so ]; then \
+		cp third_party/chroma-shim/linux-amd64/libchroma_shim.so $(CHROMA_SHIM_CACHE)/libchroma_shim.so \
+		&& echo "chroma shim 使用入仓产物（GLIBC≤2.34，兼容 openEuler/Debian12/Ubuntu22.04+）"; \
+	elif [ -f $(CHROMA_SHIM_CACHE)/selfbuilt/libchroma_shim.so ]; then \
 		cp $(CHROMA_SHIM_CACHE)/selfbuilt/libchroma_shim.so $(CHROMA_SHIM_CACHE)/libchroma_shim.so \
-		&& echo "chroma shim 使用自构建产物（GLIBC≤2.34，兼容 openEuler/Debian12/Ubuntu22.04+）"; \
+		&& echo "chroma shim 使用缓存自构建产物（建议提交入仓 third_party/chroma-shim/）"; \
 	fi
 	@test -f $(CHROMA_SHIM_CACHE)/libchroma_shim.so || { mkdir -p $(CHROMA_SHIM_CACHE) \
 		&& curl -fsSL $(CHROMA_SHIM_URL_LINUX) -o $(CHROMA_SHIM_CACHE)/chroma-shim-linux.tar.gz \
