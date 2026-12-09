@@ -10,6 +10,7 @@ import {
 } from '../../utils/sourceLocate/sourceLocatorDom';
 import { parseSourceLocators, sourceQuoteText } from '../../utils/sourceLocate/sourceLocator';
 import type { KBSourceLocator } from '../../utils/sourceLocate/sourceLocator';
+import { codePointCount, csvRecordSpans, leadingTrimCodePoints } from '../../utils/sourceLocate/textOffsets';
 import { decodeBlobText } from '../../utils/textDecode';
 
 // TextLocateViewProps 入参
@@ -56,10 +57,18 @@ export function TextLocateView({ blobUrl, fileName, locators, scope, markdownMod
     const parsed = parseSourceLocators(locators);
     let range: Range | null = null;
     if (!markdownMode) {
-      // 纯文本：char_start/char_end 即渲染文本偏移（单文本节点精确对齐）
+      // 纯文本：char_start/char_end 即渲染文本偏移（单文本节点精确对齐）。
+      // 后端偏移基准 = TrimSpace 后全文（txt_md_parser），行首空白需等量
+      // 补偿；区间超出当前文本（文档已变更）报 miss 而非钳到文末误高亮
       const cr = parsed.find((l) => l.type === 'char_range' && typeof l.char_start === 'number');
       if (cr) {
-        range = rangeForOffsets(root, cr.char_start!, cr.char_end ?? cr.char_start! + 1);
+        const delta = leadingTrimCodePoints(text);
+        const total = codePointCount(text);
+        const start = cr.char_start! + delta;
+        const end = (cr.char_end ?? cr.char_start! + 1) + delta;
+        if (start >= 0 && end <= total) {
+          range = rangeForOffsets(root, start, end);
+        }
       }
     }
     if (!range) {
@@ -79,21 +88,22 @@ export function TextLocateView({ blobUrl, fileName, locators, scope, markdownMod
     cleanupRef.current = highlightRanges([range]);
     const rect = range.getBoundingClientRect();
     if (rect) scrollRectIntoContainer(root, rect);
-  }, [locators, scope, markdownMode]);
+  }, [locators, scope, markdownMode, text]);
 
-  // csv 行模式：sheet 行号 → 第 N 行高亮（row_index 1 起含表头；行 = 文本行）
+  // csv 行模式：sheet 行号 → 第 N 条记录高亮。行号语义 = 后端 ExcelParser
+  // row_index（1 起含表头；Go csv.Reader 记录序——空行跳过、引号内换行
+  // 算单条记录），须按记录切分而非物理行 split（否则空行/多行字段全错位）
   const applyCsvRow = useCallback(() => {
     const root = containerRef.current;
     if (!root) return;
     const parsed = parseSourceLocators(locators);
     const sheetLoc = parsed.find((l) => l.type === 'sheet' && (l.row_start ?? 0) > 0);
     if (!sheetLoc) { setLocateMissed(true); return; }
-    // 行号 → 文本行偏移（第 row_start 行，1 起）
-    const lines = text.split('\n');
-    const lineNo = Math.min(Math.max(1, sheetLoc.row_start!), lines.length);
-    let start = 0;
-    for (let i = 0; i < lineNo - 1; i++) start += lines[i]!.length + 1;
-    const range = rangeForOffsets(root, start, start + lines[lineNo - 1]!.length);
+    const spans = csvRecordSpans(text);
+    const idx = Math.min(Math.max(1, sheetLoc.row_start!), spans.length) - 1;
+    const span = spans[idx];
+    if (!span) { setLocateMissed(true); return; }
+    const range = rangeForOffsets(root, span.start, span.start + span.length);
     if (!range) { setLocateMissed(true); return; }
     cleanupRef.current?.();
     cleanupRef.current = highlightRanges([range]);
