@@ -116,10 +116,13 @@ func (r *ExtractRuntime) ExtractFive(ctx context.Context, caseText string,
 	if r == nil || r.invoke == nil {
 		return nil, fmt.Errorf("extract runtime disabled")
 	}
-	prompt := extractPrompt + caseText +
-		"\n\n结论（根因/排查方法/解决步骤供抽取参照）：\n根因：" + conclusion.RootCause +
-		"\n排查方法：" + conclusion.Troubleshooting +
-		"\n解决步骤：" + conclusion.Solution
+	// 结论参照段：仅拼非空字段（2026-12-17 修复——裸"根因："空标签误导模型
+	// 输出空 root_cause_brief；根因信号本就在 Solution 渲染文本的"根因"段
+	// 里，参照段重复空标签反而压制提取。模板侧同步放开"从正文归纳根因"）
+	prompt := extractPrompt + caseText + "\n\n结论（根因/排查方法/解决步骤供抽取参照）：\n" +
+		conclusionRef("根因：", conclusion.RootCause) +
+		conclusionRef("排查方法：", conclusion.Troubleshooting) +
+		conclusionRef("解决步骤：", conclusion.Solution)
 	out, err := r.invoke(ctx, prompt)
 	if err != nil {
 		logger.Error(logComponentSettle).Err(err).
@@ -140,6 +143,14 @@ func (r *ExtractRuntime) ExtractFive(ctx context.Context, caseText string,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// conclusionRef 参照段单行组装（值为空跳过——不产裸标签行，BuildCaseText.add 同语义）
+func conclusionRef(label, value string) string {
+	if t := strings.TrimSpace(value); t != "" {
+		return label + t + "\n"
+	}
+	return ""
+}
 
 // parseExtractOut LLM 输出 → 五项结构（llmjson 修复链；triples 逐条校验谓词白名单）
 func parseExtractOut(modelOutput string) (*ExtractOut, error) {

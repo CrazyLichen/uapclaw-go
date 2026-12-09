@@ -221,12 +221,6 @@ export function validSourceBoxes(boxes: unknown): boxes is number[][] {
 export function sourceQuoteText(content: string): string {
   return String(content || '').replace(/^[ \t]*(```+|~~~+)[a-zA-Z0-9_+#.-]*[ \t]*$/gm, ' ')
     .replace(/^[ \t]*\d{1,3}[.、)）][ \t]*/gm, ' ')
-    // markdown 引用块标记行首剥离：归一化对 `>…≤≥≠` 数值符号无条件保留
-    // （WeKnora 原版口径），chunk 原文携带 "> **说明**" 引用标记时该字符
-    // 在 quote 侧存活、渲染 DOM 无 `>`（blockquote 语法不产出文本）→
-    // 归一化整段断裂（需求模板真文件实测 chunk 0 恒 miss）。
-    // 仅行首剥离（行中 `a >= b` 不受影响），替换为空白对齐其余行规则。
-    .replace(/^[ \t]*>{1,3}[ \t]?/gm, ' ')
     .replace(/!\[[^\]\n]*\]\([^\n)]*\)/g, ' ')
     .replace(/\[([^\]\n]+)\]\([^\n)]*\)/g, '$1')
     .replace(/<\/?[a-zA-Z][^>\n]*>/g, ' ')

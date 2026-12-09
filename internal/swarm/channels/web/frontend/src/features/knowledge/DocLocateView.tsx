@@ -40,14 +40,8 @@ function docExt(name: string): string {
   return dot >= 0 ? name.slice(dot).toLowerCase() : '';
 }
 
-// locateKindOf 扩展名 → 查看器形态。
-// 双扩展名（.md.txt/.markdown.txt = markdown 内容存成 .txt，Windows 记事本
-// 强加后缀的常见产物）识别为 markdown：按纯文本 <pre> 渲染会裸露表格管道符
-// 与标题井号（用户实测「整个内容是乱的」）；markdown 渲染后 quote 归一化
-// 匹配 + findPartialTextRange 兜底照常生效。
+// locateKindOf 扩展名 → 查看器形态
 function locateKindOf(name: string): LocateKind {
-  const lower = name.toLowerCase();
-  if (lower.endsWith('.md.txt') || lower.endsWith('.markdown.txt')) return 'markdown';
   const ext = docExt(name);
   if (ext === '.pdf') return 'pdf';
   if (ext === '.docx') return 'docx';
@@ -117,7 +111,6 @@ export function DocLocateView({ blobUrl, fileName, locators, scope, sentence, on
             scope={scope || quotes[0]}
             markdownMode={kind === 'markdown'}
             csvRowMode={kind === 'csv'}
-            embedded
             onClose={onClose}
           />
         )}
