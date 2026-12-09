@@ -76,10 +76,9 @@ func JudgeTree(in TreeInput) TreeOut {
 		return TreeOut{Action: TreeConfirmRoot, RootCause: in.Roots[0],
 			Steps: in.RootSteps[in.Roots[0]]}
 	case len(in.Roots) == 0:
-		// 空根因命中：历史库 sealed 护栏下生产仅 settle 归档写入（案例恒带
-		// 三元组），此形态=异常态（settle 抽取降级产物等）——树层保持
-		// TreeConfirmRoot 形态交 submitTreeConclusion 防御出口（Warn+升级，
-		// 用户裁决 2026-12-05：不直发空结论）
+		// 空根因命中（2026-12-17 拍板：无根因案例兼容直答——统一走 LLM
+		// 渲染正文，结论不带根因段）：树层保持 TreeConfirmRoot 形态交
+		// submitTreeConclusion 兼容出口（全量命中直发，过滤去重照常）
 		return TreeOut{Action: TreeConfirmRoot}
 	}
 	// 多根因：SentRoots 只约束发卡循环（下一张卡发给未处理过的根因；

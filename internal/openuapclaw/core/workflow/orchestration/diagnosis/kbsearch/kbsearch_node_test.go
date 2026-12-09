@@ -502,3 +502,28 @@ func TestKBSearchNode_FirstRunNoDedupGate(t *testing.T) {
 	require.Equal(t, "confirm", out["action"])
 	require.Contains(t, readLoopState(t, sess).ProposedByScope["history"], "d1") // 首跑即登记
 }
+
+// TestKBSearchNode_无根因案例直答（2026-12-17 拍板）：无根因键命中行（无根因
+// 案例归档形态）不再降级升级——统一走 LLM 渲染正文直答（结论 RootCause 空），
+// 过滤去重照常（topDoc 登记桶）。
+func TestKBSearchNode_无根因案例直答(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		{Text: "无根因案例正文：排查步骤说明", Score: 0.92, DocID: "d-nrc",
+			Metadata: map[string]any{"doc_id": "d-nrc", "title": "无根因案例"}},
+	}}}
+	n := newTestNode(t, true, r, nil)
+	st := &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息"},
+		Conclusion: diagstate.DiagnosisConclusion{SourceScope: diagstate.ScopeHistory},
+	}
+	sess := newTestSession(t, "kbsearch_h")
+	out, err := n.Execute(context.Background(), stateInput(st), sess)
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"], "无根因命中应直答渲染（不降级升级）")
+	proposal, _ := out["proposal"].(string)
+	require.Contains(t, proposal, "无根因案例正文", "proposal=渲染/降级原文")
+	conc := readState(t, sess).Conclusion
+	assert.Empty(t, conc.RootCause, "无根因案例结论不带根因段")
+	loop := readLoopState(t, sess)
+	require.Contains(t, loop.ProposedByScope["history"], "d-nrc", "去重桶照常登记")
+}

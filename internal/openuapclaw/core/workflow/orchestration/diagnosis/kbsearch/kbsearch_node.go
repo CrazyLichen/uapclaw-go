@@ -716,6 +716,9 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 	// 2026-12-07 同源匹配：rc 与行键同源于结果行 root_cause(_brief)——原
 	// object/triple.object 等值路径依赖 triples collection 行键，正文块上
 	// 不存在（settle 正文行只有 root_cause_brief 简写），随 TripleProbe 退役删除。
+	// 案例集：rc 非空按根因过滤（2026-12-16 定稿：Top1 直答的 proposal/topDoc
+	// 必须取该根因的案例）；rc 空（无根因案例，2026-12-17 拍板兼容）→ 全量
+	// 命中直答——统一走 LLM 渲染正文，结论不带根因段，过滤去重照常
 	var resForRoot []common.RetrievalResult
 	if rc != "" {
 		for _, r := range res {
@@ -723,15 +726,16 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 				resForRoot = append(resForRoot, r)
 			}
 		}
+	} else {
+		resForRoot = res
 	}
-	// 防御（用户裁决 2026-12-05）：历史库 sealed 护栏下生产仅 settle 归档写入，
-	// 案例恒带三元组——空根因命中（settle 抽取降级产物等异常态）不走直发，
-	// 记日志后走升级出口交业务库/agent 兜底
-	if rc == "" {
-		logger.Warn(logComponentNode).
+	// 空根因命中兼容（用户裁决 2026-12-17）：无根因案例（business 路径归档
+	// /settle 抽取降级产物）不再降级升级——统一渲染直答；守卫前置（空命中
+	// 依旧出口，交业务库/agent 兜底）
+	if rc == "" && len(res) == 0 {
+		logger.Info(logComponentNode).
 			Str("scope", string(scope)).
-			Int("hits", len(res)).
-			Msg("kbsearch submit: empty root cause hit (history KB should only contain settle-archived cases with triples), degrade to upgrade")
+			Msg("kbsearch submit: empty hit with no root cause, exit to upgrade")
 		out, err := n.exitAction(sess, st, loop, scope)
 		return true, out, err
 	}
