@@ -101,7 +101,15 @@ chroma-shim-win64:
 	@test -f $(CHROMA_SHIM_CACHE)/chroma_shim.dll && echo "chroma 运行库就绪：$(CHROMA_SHIM_CACHE)/chroma_shim.dll"
 
 # 下载 chroma linux 运行库到缓存（30.9c：linux release 同样附带 libchroma_shim.so）
+# 0.5.24（31.5g 反馈）：chroma shim glibc 兼容性根治——上游 amikos 预编译产物
+# 要求 GLIBC_2.39（Ubuntu 24.04 构建环境），openEuler 24.03（glibc 2.38）等老
+# glibc 发行版 dlopen 直接失败。自构建产物（rust:1.88-bookworm 容器，
+# glibc≤2.34 + GLIBCXX≤3.4.29）优先；上游下载仅作 fallback（产物缺失时）。
 chroma-shim-linux:
+	@if [ -f $(CHROMA_SHIM_CACHE)/selfbuilt/libchroma_shim.so ]; then \
+		cp $(CHROMA_SHIM_CACHE)/selfbuilt/libchroma_shim.so $(CHROMA_SHIM_CACHE)/libchroma_shim.so \
+		&& echo "chroma shim 使用自构建产物（GLIBC≤2.34，兼容 openEuler/Debian12/Ubuntu22.04+）"; \
+	fi
 	@test -f $(CHROMA_SHIM_CACHE)/libchroma_shim.so || { mkdir -p $(CHROMA_SHIM_CACHE) \
 		&& curl -fsSL $(CHROMA_SHIM_URL_LINUX) -o $(CHROMA_SHIM_CACHE)/chroma-shim-linux.tar.gz \
 		&& tar -xzf $(CHROMA_SHIM_CACHE)/chroma-shim-linux.tar.gz -C $(CHROMA_SHIM_CACHE) \
@@ -162,6 +170,12 @@ release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux vcredist-dlls
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
 	cp packaging/release/README.md packaging/release/start.sh $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/
 	cp packaging/release/README.md packaging/release/start.bat $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
+	# 0.5.24：linux 二进制优先用容器构建产物（glibc≤2.35 兼容老发行版；
+	# scripts/container-build-linux.sh 预产，缺失则用宿主构建版）
+	if [ -f build/container-build/uapclaw ]; then \
+		cp build/container-build/uapclaw build/container-build/uapclaw-process $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/ \
+		&& strip --strip-all $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw-process; \
+	fi
 	chmod +x $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw \
 		$(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/start.sh
 	tar -C $(RELEASE_STAGE) -czf $(DIST_DIR)/uapclaw-$(VERSION)-linux-amd64.tar.gz uapclaw-$(VERSION)-linux-amd64
