@@ -405,6 +405,9 @@ func (g *GraphRetriever) GraphExpansion(ctx context.Context, query string, chunk
 			}
 			newChunks[i].Metadata["graph_expanded"] = true
 		}
+		// hybrid 双路标注继承（2026-12-10：扩回行与种子行文本撞键时保住
+		// 条目级命中来源与双路原始分，徽标 [向量/关键词/混合]+[图扩展] 并存）
+		inheritHybridLegMarkers(newChunks, chunks)
 		fused = utils.RRFFusion([][]common.RetrievalResult{newChunks, chunks}, 60)
 	} else {
 		fused = chunks
@@ -653,6 +656,59 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 			Int("stamped", stamped).
 			Strs("unmatched_chunk_ids", unmatched).
 			Msg("[graph] source-triple stamping missed rows (anchor key mismatch?)")
+	}
+}
+
+// inheritHybridLegMarkers hybrid 双路标注继承（2026-12-10 检索测试徽标修复）：
+// 图扩回 chunk 由 fetchChunks 按 ID 重捞，metadata 为 chroma 重建形态（无
+// kb_hybrid_legs/kb_vector_score/kb_sparse_score）；RRFFusion 按 Text 键首见
+// 胜出且 newChunks 在前——扩回行与种子行文本相同时会整体覆盖种子行的条目级
+// 命中标注，检索测试徽标退化为模式级"混合"、双路原始分丢失。融合前按 Text
+// 键把种子行的命中标注三键并入扩回行（legs=命中来源、graph_expanded=图召回
+// 路径，两维正交并存——2026-12-10 用户拍板语义；键取值与
+// vector_store.hybrid_legs.go 的 Meta 常量一致，字符串字面量避免包依赖环）。
+func inheritHybridLegMarkers(newChunks, seedChunks []common.RetrievalResult) {
+	if len(newChunks) == 0 || len(seedChunks) == 0 {
+		return
+	}
+	legsBy := make(map[string]map[string]any)
+	for _, r := range seedChunks {
+		if r.Metadata == nil {
+			continue
+		}
+		if _, ok := r.Metadata["kb_hybrid_legs"]; !ok {
+			continue
+		}
+		m := make(map[string]any, 3)
+		for _, k := range []string{"kb_hybrid_legs", "kb_vector_score", "kb_sparse_score"} {
+			if v, ok := r.Metadata[k]; ok {
+				m[k] = v
+			}
+		}
+		legsBy[strings.TrimSpace(r.Text)] = m
+	}
+	if len(legsBy) == 0 {
+		return
+	}
+	inherited := 0
+	for i := range newChunks {
+		src, ok := legsBy[strings.TrimSpace(newChunks[i].Text)]
+		if !ok {
+			continue
+		}
+		inherited++
+		if newChunks[i].Metadata == nil {
+			newChunks[i].Metadata = map[string]any{}
+		}
+		for k, v := range src {
+			newChunks[i].Metadata[k] = v
+		}
+	}
+	if inherited > 0 {
+		logger.Info(logComponent).
+			Int("new_chunks", len(newChunks)).
+			Int("inherited", inherited).
+			Msg("[graph] hybrid leg markers inherited from seed chunks into expanded chunks")
 	}
 }
 

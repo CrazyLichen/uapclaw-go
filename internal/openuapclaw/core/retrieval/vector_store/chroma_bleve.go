@@ -12,7 +12,8 @@
 //   - 删除：Bleve 先删（可重建侧）→ chroma 后删；Bleve 失败上抛不动 chroma
 //
 // 已知限制（spec §10 登记）：
-//   - Bleve 半边不支持 chroma QueryExpr filter（现状 sparse 调用方传 nil，非 nil Warn 忽略）
+//   - Bleve 半边不支持 chroma QueryExpr filter（现状 sparse 调用方传 nil，非 nil Warn 忽略；
+//     2026-12-10 方案 B 后 collection 维度经 bleve 原生 ConjunctionQuery 过滤，不属此限制）
 //   - 去重语义由编排层「先删后建」保证（kbadmin 全链唯一调用形态）
 //   - Bleve 异常中断后的索引重建兜底 ⤵️（启动检测 chroma 有数据/Bleve 空时从台账重建）
 package vector_store
@@ -43,6 +44,13 @@ import (
 const (
 	bleveContentField = "content"
 	bleveDocIDField   = "doc_id"
+	// bleveCollectionField collection 逻辑分区字段（2026-12-10 方案 B）：一份
+	// 倒排按 KB 共享（与向量侧"一个 KB 一个 chroma client、collection 为逻辑
+	// 分区"同构），写入时打标所属 collection，查询/删除经 ConjunctionQuery
+	// 在搜索引擎层过滤——对齐 WeKnora ES 共享 index + chunk_type filter 形态。
+	// 替代 2026-12-07 的「事后回查 chroma 丢污染行」补丁（该补丁连同其
+	// topK 截断前污染行挤占、BM25 全库混算无过滤的问题一并废除）
+	bleveCollectionField = "collection"
 	// defaultAnalyzer 词级中文分词器（31.5 对齐 WeKnora ik 词级——cjk bigram
 	// 碎片化稀释 BM25 分数，真实语料下关键词腿被 0.3 阈值系统性清空；
 	// gse 注册于 bleve_tokenizer.go，索引/查询两侧同名）
@@ -99,23 +107,33 @@ func NewChromaBleveStore(config common.VectorStoreConfig, chromaPath, blevePath,
 	}, nil
 }
 
-// openOrCreateBleve 打开或创建 bleve 索引（词级 gse 分词；content 全文 + doc_id keyword）
+// openOrCreateBleve 打开或创建 bleve 索引（词级 gse 分词；content 全文 + doc_id
+// keyword + collection keyword 逻辑分区字段）
 func openOrCreateBleve(path string) (bleve.Index, error) {
 	if _, statErr := os.Stat(path); statErr == nil {
 		idx, err := bleve.Open(path)
 		if err == nil {
-			// 分词器迁移检测（31.5：cjk bigram → gse 词级）：旧索引 mapping 的
-			// 默认分词器与新查询侧分词器不一致时 term 永不命中（关键词腿静默
-			// 死亡）——清空重建，已有块的稀疏索引需重新解析文档恢复（台账重建
-			// 兜底另批）。Mapping() 不在 Index 接口面，经窄断言取
+			// mapping 迁移检测：①分词器 cjk bigram → gse 词级（31.5）；②collection
+			// 分区字段缺失（2026-12-10 方案 B）。任一不满足时 term/过滤永不生效
+			//（关键词腿静默死亡/跨 collection 混查）——清空重建，已有块的稀疏索引
+			// 需重新解析文档恢复（台账重建兜底另批）。Mapping() 不在 Index 接口面，
+			// 经窄断言取
 			if m, ok := idx.(interface{ Mapping() mapping.IndexMapping }); ok && m != nil {
-				// DefaultAnalyzer 在具体实现上（IndexMappingImpl），窄断言取
+				// DefaultAnalyzer/DefaultMapping 在具体实现上（IndexMappingImpl），窄断言取
 				if impl, ok2 := m.Mapping().(*mapping.IndexMappingImpl); ok2 && impl != nil {
-					if impl.DefaultAnalyzer != defaultAnalyzer {
+					hasCollectionField := false
+					for _, fm := range impl.DefaultMapping.Fields {
+						if fm != nil && fm.Name == bleveCollectionField {
+							hasCollectionField = true
+							break
+						}
+					}
+					if impl.DefaultAnalyzer != defaultAnalyzer || !hasCollectionField {
 						logger.Warn(logComponent).Str("bleve_path", path).
 							Str("old_analyzer", impl.DefaultAnalyzer).
 							Str("new_analyzer", defaultAnalyzer).
-							Msg("bleve analyzer changed (cjk->gse), rebuilding empty index; re-parse documents to restore sparse index")
+							Bool("has_collection_field", hasCollectionField).
+							Msg("bleve mapping outdated (analyzer or collection field), rebuilding empty index; re-parse documents to restore sparse index")
 						_ = idx.Close()
 						if rmErr := os.RemoveAll(path); rmErr != nil {
 							return nil, rmErr
@@ -150,8 +168,15 @@ func openOrCreateBleve(path string) (bleve.Index, error) {
 	// DeleteByDocID 的 term query 打不中（潜伏缺陷，问句向量清理暴露）。
 	// keyword 分析器保证 doc_id 原样成词
 	docIDFieldMapping.Analyzer = "keyword"
+	// 2026-12-10 方案 B：collection 逻辑分区字段——keyword 整值可查，写入打标、
+	// 查询/删除 ConjunctionQuery 过滤（对齐向量侧 collection 分区语义）
+	collectionFieldMapping := bleve.NewTextFieldMapping()
+	collectionFieldMapping.Store = false
+	collectionFieldMapping.IncludeInAll = false
+	collectionFieldMapping.Analyzer = "keyword"
 	docMapping.AddFieldMappingsAt(bleveContentField, contentField)
 	docMapping.AddFieldMappingsAt(bleveDocIDField, docIDFieldMapping)
+	docMapping.AddFieldMappingsAt(bleveCollectionField, collectionFieldMapping)
 	im.DefaultMapping = docMapping
 	im.DefaultAnalyzer = defaultAnalyzer
 	return bleve.NewUsing(path, im, bleve.Config.DefaultIndexType, bleve.Config.DefaultKVStore, nil)
@@ -213,15 +238,18 @@ func (s *ChromaBleveStore) Add(ctx context.Context, data []map[string]any, opts 
 		}
 		text, _ := node[s.textField].(string)
 		docID, _ := node[s.docIDField].(string)
+		// collection 打标取 chroma 半边当前绑定（BuildIndex 切 collection 后
+		// Add，构造期字段可能是旧绑定）——方案 B 逻辑分区的事实源
 		doc := map[string]any{
-			bleveContentField: text,
-			bleveDocIDField:   docID,
+			bleveContentField:    text,
+			bleveDocIDField:      docID,
+			bleveCollectionField: s.inner.CollectionName(),
 		}
 		// 失败仅在 Batch 提交时统一上报，此处忽略
 		_ = batch.Index(id, doc)
 	}
 	if err := s.bleveIndex.Batch(batch); err != nil {
-		logger.Error(logComponent).Str("collection", s.collectionName).Err(err).
+		logger.Error(logComponent).Str("collection", s.inner.CollectionName()).Err(err).
 			Msg("bleve batch index failed (chroma already written)")
 		return fmt.Errorf("bleve 索引写入失败: %w", err)
 	}
@@ -243,12 +271,19 @@ func (s *ChromaBleveStore) Delete(ctx context.Context, ids []string, filterExpr 
 }
 
 // DeleteByDocID 按文档 ID 删除该文档全部分块（扩展方法，非接口面；
-// 重解析「先删后建」消费）：Bleve 按 doc_id 字段查询收集 id 删 → chroma 按 filter 删
+// 重解析「先删后建」消费）：Bleve 按 doc_id + collection 双 term 查询收集 id 删
+// → chroma 按 filter 删。
+// 2026-12-10 方案 B 收紧：三元组行与正文行共享 doc_id（TriplesToTextChunks
+// 透传原文块 doc_id），全局 doc_id term 删除会把三元组 collection 中同文档的
+// 稀疏行一并误删（chroma 半边只删当前绑定 collection，双存储失配）——限定
+// 当前绑定 collection（DeleteIndex 已先切 collection，见 chroma_bleve_indexer）
 func (s *ChromaBleveStore) DeleteByDocID(ctx context.Context, docID string) (bool, error) {
-	// ① Bleve 半边：doc_id term 查询收集 chunk id
-	mq := bleve.NewTermQuery(docID)
-	mq.SetField(bleveDocIDField)
-	req := bleve.NewSearchRequestOptions(mq, 1<<16, 0, false)
+	// ① Bleve 半边：doc_id + collection 双 term 查询收集 chunk id
+	docQ := bleve.NewTermQuery(docID)
+	docQ.SetField(bleveDocIDField)
+	collectionQ := bleve.NewTermQuery(s.inner.CollectionName())
+	collectionQ.SetField(bleveCollectionField)
+	req := bleve.NewSearchRequestOptions(bleve.NewConjunctionQuery(docQ, collectionQ), 1<<16, 0, false)
 	// 只要 hit.ID（chunk id），不取 stored 字段
 	res, err := s.bleveIndex.SearchInContext(ctx, req)
 	if err != nil {
@@ -295,7 +330,12 @@ func (s *ChromaBleveStore) SparseSearch(ctx context.Context, queryText string, t
 	matchQ.SetField(bleveContentField) // 字段均 IncludeInAll=false，必须显式指定查询字段
 	// 查询侧与索引侧同分词器（词级 gse；显式绑定保证 mapping 换名时两侧不漂移）
 	matchQ.Analyzer = defaultAnalyzer
-	req := bleve.NewSearchRequestOptions(matchQ, topK, 0, false)
+	// 2026-12-10 方案 B：collection 逻辑分区过滤（搜索引擎层 ConjunctionQuery，
+	// 对齐 WeKnora ES 共享 index + filter 形态）——三元组/正文两腿共享一份倒排，
+	// 查询限定当前绑定 collection，替代旧「事后回查丢污染行」补丁
+	collectionQ := bleve.NewTermQuery(s.inner.CollectionName())
+	collectionQ.SetField(bleveCollectionField)
+	req := bleve.NewSearchRequestOptions(bleve.NewConjunctionQuery(matchQ, collectionQ), topK, 0, false)
 	req.Fields = []string{bleveContentField}
 	res, err := s.bleveIndex.SearchInContext(ctx, req)
 	if err != nil {
@@ -310,10 +350,9 @@ func (s *ChromaBleveStore) SparseSearch(ctx context.Context, queryText string, t
 	// 31.8 真链实证修复：bleve 半边只存 content（spec §10），原始 chunk metadata
 	//（doc_id/chunk_id/triple 等）必须按 hit.ID 回查 chroma 补全——sparse-only
 	// 命中时 metadata 缺失会断聚合/沉淀引用链（echo 固定向量下向量腿恒中被掩盖）。
-	// 2026-12-07 补充：bleve 索引按 KB 共享（多 collection 共用一个倒排），
-	// 动态腿切换 collection 后稀疏命中会混入其它 collection 的行（图谱 beam
-	// 候选混入正文 chunk → triple 元数据缺失炸链）。按回查命中过滤：当前
-	// collection 查不到的 id 属跨 collection 污染行，丢弃。
+	// 2026-12-10 方案 B 后查询已按 collection 分区过滤，回查未命中的行只剩
+	// bleve/chroma 双写不一致（异常中断残留）——防御性丢弃（此类行缺 metadata
+	// 会断下游 beam search 的 triple 键链，2026-12-07 实证），Warn 可观测
 	metaByID := s.hydrateMetadataByID(ctx, res.Hits)
 	results := make([]common.SearchResult, 0, len(res.Hits))
 	dropped := 0
@@ -332,9 +371,9 @@ func (s *ChromaBleveStore) SparseSearch(ctx context.Context, queryText string, t
 	if dropped > 0 {
 		logger.Warn(logComponent).
 			Str("method", "SparseSearch").
-			Str("collection", s.CollectionName()).
+			Str("collection", s.inner.CollectionName()).
 			Int("dropped", dropped).
-			Msg("bleve sparse hits dropped as cross-collection contamination (not found in current chroma collection)")
+			Msg("bleve sparse hits dropped (not found in chroma collection; bleve/chroma desync residual)")
 	}
 	return results, nil
 }

@@ -1161,3 +1161,46 @@ func TestGraphRetriever_GraphExpansion链fetch失败(t *testing.T) {
 	// → warn 返回空 newChunks → fused = chunks（非错误路径）
 	require.NoError(t, err)
 }
+
+// TestInheritHybridLegMarkers hybrid 双路标注继承（2026-12-10）：扩回行与种子行
+// 文本撞键时，种子行的 kb_hybrid_legs/双路原始分并入扩回行——检索测试徽标
+// [命中来源]+[图扩展] 并存，不得被 chroma 重建 metadata 整体覆盖回模式级。
+func TestInheritHybridLegMarkers(t *testing.T) {
+	newChunks := []common.RetrievalResult{
+		{Text: "撞键正文", Metadata: map[string]any{"chunk_id": "c1", "graph_expanded": true}},
+		{Text: "纯扩回正文", Metadata: nil},
+	}
+	seedChunks := []common.RetrievalResult{
+		{Text: "撞键正文", Score: 0.03, Metadata: map[string]any{
+			"kb_hybrid_legs": "vector+sparse", "kb_vector_score": 0.87, "kb_sparse_score": 2.4,
+		}},
+		{Text: "不相关的种子行", Metadata: map[string]any{"kb_hybrid_legs": "vector"}},
+	}
+
+	inheritHybridLegMarkers(newChunks, seedChunks)
+
+	// 撞键行：三键并入，既有键不覆盖
+	m := newChunks[0].Metadata
+	assert.Equal(t, "vector+sparse", m["kb_hybrid_legs"])
+	assert.Equal(t, 0.87, m["kb_vector_score"])
+	assert.Equal(t, 2.4, m["kb_sparse_score"])
+	assert.Equal(t, "c1", m["chunk_id"], "扩回行既有键不得被种子行覆盖")
+	assert.Equal(t, true, m["graph_expanded"])
+
+	// 纯扩回行（种子行无同文本）：metadata 保持 nil，不凭空建 map
+	assert.Nil(t, newChunks[1].Metadata)
+}
+
+// TestInheritHybridLegMarkers_种子行无标注 空标注/空入参防御：无标注种子行
+// 与空切片均不动作。
+func TestInheritHybridLegMarkers_种子行无标注(t *testing.T) {
+	newChunks := []common.RetrievalResult{{Text: "x"}}
+	// 种子行无 kb_hybrid_legs → 不注入
+	inheritHybridLegMarkers(newChunks, []common.RetrievalResult{
+		{Text: "x", Metadata: map[string]any{"chunk_id": "c9"}},
+	})
+	assert.Nil(t, newChunks[0].Metadata)
+	// 空切片防御
+	inheritHybridLegMarkers(nil, []common.RetrievalResult{{Text: "x", Metadata: map[string]any{"kb_hybrid_legs": "vector"}}})
+	inheritHybridLegMarkers(newChunks, nil)
+}

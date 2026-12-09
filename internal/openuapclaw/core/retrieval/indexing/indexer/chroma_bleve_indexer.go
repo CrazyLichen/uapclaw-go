@@ -150,8 +150,15 @@ func (ci *ChromaBleveIndexer) UpdateIndex(
 	return ci.BuildIndex(ctx, chunks, config, embedModel, opts...)
 }
 
-// DeleteIndex 按 docID 删除该文档全部分块（经 store.DeleteByDocID 双删）
+// DeleteIndex 按 docID 删除该文档全部分块（经 store.DeleteByDocID 双删）。
+// 2026-12-10 方案 B：bleve 半边按 doc_id+collection 过滤，删除前必须切到
+// indexName 对应 collection（此前 indexName 被忽略——chunk 删除期间三元组
+// collection 同文档的稀疏行会被全局 doc_id 误删；indexName 空 = chunk 级操作
+// 语义，保持当前 collection 不切换，与 BuildIndex 口径一致）
 func (ci *ChromaBleveIndexer) DeleteIndex(ctx context.Context, docID string, indexName string) (bool, error) {
+	if indexName != "" {
+		ci.store.SetCollectionName(indexName)
+	}
 	return ci.store.DeleteByDocID(ctx, docID)
 }
 

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/blevesearch/bleve/v2"
+	"github.com/blevesearch/bleve/v2/mapping"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -221,4 +223,114 @@ func TestChromaBleveStore_SetCollectionName透传(t *testing.T) {
 	require.Equal(t, "kb_legs_triples", store.CollectionName())
 	require.Equal(t, "kb_legs_triples", store.Inner().CollectionName(),
 		"切换必须到达 chroma 向量半边（collection 缓存同步失效）")
+}
+
+// TestChromaBleveStore_SparseSearch_Collection分区隔离 方案 B 核心：一份倒排按
+// collection 字段逻辑分区——三元组 collection 的稀疏检索不得混入正文行，反之
+// 亦然（2026-12-10 替代「事后回查丢污染行」补丁，ConjunctionQuery 搜索引擎层过滤）。
+func TestChromaBleveStore_SparseSearch_Collection分区隔离(t *testing.T) {
+	store := newTestChromaBleveStore(t, "kb_part_chunks")
+	ctx := context.Background()
+	vec := []float64{0.1, 0.2, 0.3, 0.4}
+	// 正文 collection：含查询词的强命中行
+	require.NoError(t, store.Add(ctx, []map[string]any{
+		bleveNode("chunk-1", "d1", "apple banana cherry", vec),
+	}))
+	// 切到三元组 collection 写入（BuildIndex 切 collection 后 Add 的真实形态）
+	store.SetCollectionName("kb_part_triples")
+	require.NoError(t, store.Add(ctx, []map[string]any{
+		bleveNode("triple-1", "d1", "banana telescope ocean", vec),
+	}))
+
+	// 三元组 collection 检索：只回三元组行，正文强命中行不得混入
+	results, err := store.SparseSearch(ctx, "apple banana", 5, nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1, "三元组 collection 只应命中本 collection 行")
+	assert.Equal(t, "triple-1", results[0].ID)
+	assert.NotEmpty(t, results[0].Metadata, "命中行必须回查到 chroma metadata")
+
+	// 切回正文 collection 检索：只回正文行
+	store.SetCollectionName("kb_part_chunks")
+	results, err = store.SparseSearch(ctx, "apple banana", 5, nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1, "正文 collection 只应命中本 collection 行")
+	assert.Equal(t, "chunk-1", results[0].ID)
+}
+
+// TestChromaBleveStore_DeleteByDocID_Collection限定 方案 B 删除链收紧：三元组行
+// 与正文行共享 doc_id（TriplesToTextChunks 透传原文块 doc_id），DeleteByDocID
+// 只删当前绑定 collection 的行，另一 collection 同文档行不受影响。
+func TestChromaBleveStore_DeleteByDocID_Collection限定(t *testing.T) {
+	store := newTestChromaBleveStore(t, "kb_del_chunks")
+	ctx := context.Background()
+	vec := []float64{0.2, 0.1, 0.3, 0.4}
+	require.NoError(t, store.Add(ctx, []map[string]any{
+		bleveNode("chunk-1", "shared-doc", "alpha rocket launch", vec),
+	}))
+	store.SetCollectionName("kb_del_triples")
+	require.NoError(t, store.Add(ctx, []map[string]any{
+		bleveNode("triple-1", "shared-doc", "alpha beta gamma", vec),
+	}))
+
+	// 在三元组 collection 上按 doc 删除：只删三元组行
+	deleted, err := store.DeleteByDocID(ctx, "shared-doc")
+	require.NoError(t, err)
+	assert.True(t, deleted, "三元组 collection 应有删除发生")
+
+	results, err := store.SparseSearch(ctx, "alpha", 5, nil)
+	require.NoError(t, err)
+	assert.Empty(t, results, "三元组行应已删除")
+
+	// 正文 collection 的同文档行不受影响
+	store.SetCollectionName("kb_del_chunks")
+	results, err = store.SparseSearch(ctx, "alpha", 5, nil)
+	require.NoError(t, err)
+	require.Len(t, results, 1, "正文同文档行不得被三元组删除波及")
+	assert.Equal(t, "chunk-1", results[0].ID)
+}
+
+// TestChromaBleveStore_Mapping迁移重建 mapping 版本检测：旧索引缺 collection
+// 分区字段时（方案 B 前建库）必须清空重建——否则 collection 过滤永不生效，
+// 跨 collection 混查回归（对齐分词器迁移检测同款机制）。
+func TestChromaBleveStore_Mapping迁移重建(t *testing.T) {
+	dir := t.TempDir()
+	blevePath := filepath.Join(dir, "bleve")
+
+	// 手工构造旧版 mapping（content + doc_id，无 collection 字段）并写入一行
+	oldMapping := mapping.NewIndexMapping()
+	oldDocMapping := mapping.NewDocumentMapping()
+	contentField := bleve.NewTextFieldMapping()
+	contentField.Store = true
+	contentField.IncludeInAll = false
+	docIDField := bleve.NewTextFieldMapping()
+	docIDField.Analyzer = "keyword"
+	docIDField.IncludeInAll = false
+	oldDocMapping.AddFieldMappingsAt("content", contentField)
+	oldDocMapping.AddFieldMappingsAt("doc_id", docIDField)
+	oldMapping.DefaultMapping = oldDocMapping
+	oldMapping.DefaultAnalyzer = defaultAnalyzer
+	oldIdx, err := bleve.NewUsing(blevePath, oldMapping, bleve.Config.DefaultIndexType, bleve.Config.DefaultKVStore, nil)
+	require.NoError(t, err)
+	b := oldIdx.NewBatch()
+	_ = b.Index("legacy-1", map[string]any{"content": "legacy apple pie", "doc_id": "d1"})
+	require.NoError(t, oldIdx.Batch(b))
+	require.NoError(t, oldIdx.Close())
+
+	// 用新 mapping 打开：检测到缺 collection 字段 → 清空重建（旧行被清）
+	store, err := NewChromaBleveStore(
+		common.VectorStoreConfig{
+			StoreProvider:  common.StoreTypeChroma,
+			CollectionName: "kb_migrate",
+			DistanceMetric: common.DistanceMetricCosine,
+			DatabaseName:   "kb_migrate",
+		},
+		filepath.Join(dir, "chroma"), blevePath,
+		"content", vector_fields.NewDefaultChromaVectorField(),
+		"sparse_vector", "metadata", "document_id")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	results, err := store.SparseSearch(context.Background(), "apple", 5, nil)
+	require.NoError(t, err)
+	assert.Empty(t, results, "旧 mapping 索引应被重建清空（重新解析文档后恢复）")
 }
