@@ -59,7 +59,7 @@ func TestResolveRerankEnabled(t *testing.T) {
 // 内化为代码常量；旧 config_json 残留 retrieval 键由 unmarshal 容错忽略）。
 func TestResolvedRetrievalDefaults_代码默认(t *testing.T) {
 	d := resolvedRetrievalDefaults()
-	if d.TopK != 50 || d.KeywordThreshold != 0.3 || d.RerankThreshold != 0.2 ||
+	if d.TopK != 50 || d.VectorThreshold != 0.15 || d.KeywordThreshold != 0.3 || d.RerankThreshold != 0.2 ||
 		d.IndexType != "hybrid" || !d.UseGeneratedQuestions {
 		t.Fatalf("检索代码默认不符: %+v", d)
 	}

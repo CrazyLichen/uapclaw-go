@@ -306,6 +306,33 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			return nil, rerr
 		}
 		loop.LastRes = res // 31.7b 决议 8：检索结果快照（无新增快道/重放缓存来源）
+		// ②business 已输出文档过滤（2026-12-18 用户拍板：business 整体渲染覆盖
+		// 全部命中，confirm 未解决退回重检索时，已输出 doc_id 全量作为二次查询
+		// 输出过滤条件——全被过滤=无新结果 → 直接升级 agent；history 不适用，
+		// 由判定树 SentRootCauses 语义承担）
+		if !n.history {
+			if proposed := loop.ProposedByScope[string(scope)]; len(proposed) > 0 {
+				filtered := make([]common.RetrievalResult, 0, len(res))
+				for _, r := range res {
+					if !containsDocID(proposed, r.DocID) {
+						filtered = append(filtered, r)
+					}
+				}
+				if len(filtered) == 0 {
+					logger.Info(logComponentNode).
+						Str("scope", string(scope)).
+						Strs("proposed_docs", proposed).
+						Msg("kbsearch business: all hits already proposed, upgrade")
+					return n.exitAction(sess, st, loop, scope)
+				}
+				res = filtered
+				loop.LastRes = res
+				logger.Info(logComponentNode).
+					Str("scope", string(scope)).
+					Int("after_filter", len(filtered)).
+					Msg("kbsearch business: proposed docs filtered from results")
+			}
+		}
 		// ②候选确定性聚合（三元组链字段聚合，无聚类算法；31.8：迁 loop state）。
 		// 2026-12-06 收窄：组件后过滤排序（31.5b 决议 5 FavorComponent）退役——
 		// 检索与排序均不感知组件
@@ -333,24 +360,16 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		}
 		switch act {
 		case ActConfirm:
-			// 提交（business 域无自身去重——"已提出转升级"语义由上游 history 层
-			// 承担（31.7 §5.2 升级判定在 history dedup 出口）；business 是升级
-			// 终点库，提交必须幂等：ConfirmNode 挂起触发引擎全图重放时本节点
-			// 二次执行（J7_2 探针实证 business judge ×2），dedup 会把刚提交的
-			// 结论误判"无新结论"→agent 缺位→settle→方案段丢失。
+			// 提交（business 是升级终点库，提交必须幂等：ConfirmNode 挂起触发
+			// 引擎全图重放时本节点二次执行（J7_2 探针实证 business judge ×2），
+			// 重放由缓存放案快道接管；真重入重复命中由检索后"已输出过滤"承担
+			// ——2026-12-18 用户拍板，旧 topDoc 单点去重随之退役）。
 			// ConfirmNode Presented 防重播兜底外发重复（同 key 静默、新 key 外发）。
-			topDoc := topDocID(res)
-			// 31.7b 决议 9：business 恢复 docID 去重（重放已由缓存放案快道
-			// 接管——不再经过本分支，J7_2 误伤前提消失；真重入重复命中同 doc
-			// → 升级 agent 兜底，堵死残余循环）
-			if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
-				logger.Info(logComponentNode).
-					Str("scope", string(scope)).
-					Str("top_doc", topDoc).
-					Msg("kbsearch business reentry: top1 already proposed, no new conclusion")
-				return n.exitAction(sess, st, loop, scope)
+			// 2026-12-18 用户拍板：business 整体渲染覆盖全部命中——已输出登记
+			// 按命中全量（confirm 未解决退回重检索时作为二次查询输出过滤条件）。
+			for _, id := range hitDocs {
+				loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), id)
 			}
-			loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
 			// 结论入状态链（31.8 决议 14：DiagnosisConclusion 结构化载体——
 			// RootCause 取候选聚合 top1；Troubleshooting 31.5b 判定树细化，
 			// 案例排查段暂并入 Solution 全文）：

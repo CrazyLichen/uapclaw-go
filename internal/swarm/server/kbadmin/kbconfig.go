@@ -30,9 +30,10 @@ const (
 	// defaultRetrievalTopK 默认召回量（对齐 WeKnora types/retrieval_config.go
 	// DefaultRetrievalTopK=50：embedding_top_k 出厂默认 50）
 	defaultRetrievalTopK = 50
-	// 默认三层阈值（向量路只 topK 不设阈值——WeKnora vector_threshold 出厂
-	// 0.15 近似不设；keyword_threshold 0.3 对齐 WeKnora；rerank_threshold
-	// 0.2 对齐 WeKnora RetrievalConfig default:0.2）
+	// 默认四层阈值（2026-12-18 用户拍板：向量路默认 0.15 对齐 WeKnora
+	// vector_threshold 出厂默认——此前"只 topK 不设阈值"退役；keyword_threshold
+	// 0.3 对齐 WeKnora；rerank_threshold 0.2 对齐 WeKnora RetrievalConfig default:0.2）
+	defaultVectorThreshold  = 0.15
 	defaultKeywordThreshold = 0.3
 	defaultRerankThreshold  = 0.2
 	// defaultRerankTopK rerank 后返回条数（31.5w 对齐 WeKnora
@@ -119,6 +120,9 @@ func ResolveRerankEnabled(r RerankConfig) bool {
 type RetrievalRuntime struct {
 	// TopK 检索默认条数（对齐 WeKnora embedding_top_k）
 	TopK int
+	// VectorThreshold 向量腿融合前余弦阈值（WeKnora vector_threshold 对齐，
+	// 2026-12-18 用户拍板默认 0.15；请求级 ScoreThreshold 显式覆盖）
+	VectorThreshold float64
 	// KeywordThreshold 关键词腿阈值（-bm25 归一分，WeKnora 对齐）
 	KeywordThreshold float64
 	// RerankThreshold rerank 精排阈值（rerank 启用时生效）
@@ -136,11 +140,12 @@ type RetrievalRuntime struct {
 }
 
 // resolvedRetrievalDefaults 检索默认值（31.5m：原 KB config retrieval 段
-// 内化为代码常量；31.5h/31.5i 拍板口径原样保留——向量路只 topK 不设阈值，
-// 靠 rerank 精排兜底）
+// 内化为代码常量；31.5h/31.5i 拍板口径保留——向量路默认阈值 0.15 对齐 WK，
+// 2026-12-18 用户拍板）
 func resolvedRetrievalDefaults() RetrievalRuntime {
 	return RetrievalRuntime{
 		TopK:                  defaultRetrievalTopK,
+		VectorThreshold:       defaultVectorThreshold,
 		KeywordThreshold:      defaultKeywordThreshold,
 		RerankThreshold:       defaultRerankThreshold,
 		IndexType:             defaultRetrievalIndexType,

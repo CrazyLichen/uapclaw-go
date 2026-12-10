@@ -489,6 +489,36 @@ func TestKBSearchNode_ConfirmReentry_BusinessDowngrade(t *testing.T) {
 	require.Equal(t, "agent", out["action"])
 }
 
+// TestKBSearchNode_Business已输出过滤_部分命中（2026-12-18 用户拍板）：business
+// 整体渲染覆盖全部命中——confirm 未解决退回重检索时已输出 doc_id 作为二次查询
+// 输出过滤条件；部分新命中 → 只基于新命中出结论并全量登记已输出。
+func TestKBSearchNode_Business已输出过滤_部分命中(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		{Text: "旧文档正文", Score: 0.9, DocID: "d-b1",
+			Metadata: map[string]any{"doc_id": "d-b1", "doc_name": "旧手册"}},
+		{Text: "新文档正文：检查证书有效期并更换", Score: 0.85, DocID: "d-b2",
+			Metadata: map[string]any{"doc_id": "d-b2", "doc_name": "新手册"}},
+	}}}
+	n := newTestNode(t, false, r, nil)
+	st := &diagstate.DiagnosisState{
+		Features:   diagstate.DiagnosisFeatures{Symptom: "网关 5xx", Extras: []string{"还不行，报新错误"}},
+		Conclusion: diagstate.DiagnosisConclusion{Solution: "旧方案", SourceScope: diagstate.ScopeBusiness},
+		Phase:      diagstate.PhaseBackKb, // confirm 退回重入标记（Extras 指纹已变 → 走正常流）
+	}
+	sess := newTestSession(t, "kbsearch_bp")
+	seedLoopState(t, sess, &kbsearchLoopState{
+		ProposedDigest:  true,
+		ProposedByScope: map[string][]string{"business": {"d-b1"}},
+	})
+	out, err := n.Execute(context.Background(), stateInput(st), sess)
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	loop := readLoopState(t, sess)
+	require.Contains(t, loop.ProposedByScope["business"], "d-b2", "新命中登记已输出")
+	require.Contains(t, loop.ProposedByScope["business"], "d-b1", "旧命中保持登记")
+	require.NotContains(t, out["proposal"], "旧文档正文", "结论只基于过滤后的新命中")
+}
+
 // TestKBSearchNode_FirstRunNoDedupGate 首跑保底：无已提记录、集合为空
 // → 命中照常提交（去重闸门不拦首跑——spec 31.7 §5.1 保底一次执行）。
 func TestKBSearchNode_FirstRunNoDedupGate(t *testing.T) {

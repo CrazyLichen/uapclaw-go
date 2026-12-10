@@ -172,9 +172,12 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		RerankTopK:           resolvedRetrievalDefaults().RerankTopK,
 	}
 	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；
-	// 31.5m：无请求级阈值 → nil（向量路只 topK 不设阈值——31.5i 拍板口径）
+	// 2026-12-18 用户拍板：无请求级阈值 → 编排层默认 0.15 对齐 WeKnora
+	// vector_threshold（此前"只 topK 不设阈值"退役）
 	if req.ScoreThreshold != nil {
 		retrievalCfg.ScoreThreshold = req.ScoreThreshold
+	} else {
+		retrievalCfg.ScoreThreshold = ptrFloat64(resolvedRetrievalDefaults().VectorThreshold)
 	}
 
 	type hitSeed struct {
