@@ -132,12 +132,13 @@ func (s *GatewayConfirmSuite) TestJ7_3_AgentPlaceholderBoundary() {
 	s.Require().NotNil(chunkTexts(chunks), "前置：business 命中方案段")
 	s.Require().Nil(askUserChunk(chunks), "前置：confirm 挂起拦截")
 
-	// 未解决 → 退回 business → top1 已提出（去重）→ 下行 agent（缺位）→
-	// 边界出口直达 settle 终态（无新 final、无 error）
+	// 未解决 → 退回 business → top1 已提出（31.7b 决议 9：business 恢复 docID
+	// 去重）→ 下行 agent（31.6 真节点）→ agent 结论出口经 confirm 呈现——
+	// 不再是"同结论静默重挂"旧循环形态（spec 31.7b §1）
 	resumed := d.sendResume(map[string]any{"query": "调整了阈值还是 5xx"})
 	s.Require().NotNil(resumed, "重入应有产出")
-	s.Empty(chunkTexts(resumed), "agent 缺位边界出口不外发文本")
-	s.Nil(errorChunk(resumed), "缺位出口按缺位语义静默终态（宁降级不误路由）")
+	s.NotEmpty(chunkTexts(resumed), "agent 结论经 confirm 呈现（新结论下行）")
+	s.Nil(askUserChunk(resumed), "agent 结论后 confirm 挂起（拦截）")
 }
 
 // TestJ7_4_PendingHistoryTrail 挂起态与历史落盘一致性（J-7 补增量依据）：
