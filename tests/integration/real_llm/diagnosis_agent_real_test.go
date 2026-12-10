@@ -707,16 +707,25 @@ func (s *DiagnosisAgentRealSuite) TestKReal6_History三分支消费验证() {
 	}
 	d := newRealEnv(s.T(), seeds)
 
-	// ── 分支①②：首提 → 点卡（归一 label 入 History）→ Top1 结论 → confirm 卡
-	// → 裸文本未解决反馈（user/confirm 事件入 History → 重检索）
+	// ── 分支①②：首提（intent 纯接收直答下行——2026-12-18 用户拍板组件判定
+	// 退役，不再中断挂卡）→ 点卡（兼容形态，模型偶发 ask）或直出 Top1 结论
+	// → confirm 挂起 → 裸文本未解决反馈（user/confirm 事件入 History → 重检索）
 	first := d.sendFirst("收不到消息", "消息偶发送达延迟")
-	card := askUser(first)
-	require.NotNil(s.T(), card, "首提应挂 intent 卡（缺组件）")
-	afterCard := d.sendPointCard(card, realIntentQuestion, "推送服务")
+	var afterCard []*schema.AgentResponseChunk
+	if card := askUser(first); card != nil {
+		// 兼容形态：模型偶发挂组件卡 → 点卡应答（归一 label 入 History）
+		afterCard = d.sendPointCard(card, realIntentQuestion, "推送服务")
+		errC := errorChunkOf(afterCard)
+		require.Nil(s.T(), errC, "点卡后链路 chat.error: %v", errC)
+		require.Nil(s.T(), askUserOf(afterCard, realIntentQuestion),
+			"分支①：组件应答入 History 后 intent 就绪，不得重问组件卡")
+	} else {
+		// 新契约形态：intent 直答下行，首提直出结论段（History 忠实重放）
+		s.T().Logf("分支① intent 直答下行（无组件卡），首提 finals=%d", len(finals(first)))
+		afterCard = first
+	}
 	errC := errorChunkOf(afterCard)
-	require.Nil(s.T(), errC, "点卡后链路 chat.error: %v", errC)
-	require.Nil(s.T(), askUserOf(afterCard, realIntentQuestion),
-		"分支①：组件应答入 History 后 intent 就绪，不得重问组件卡")
+	require.Nil(s.T(), errC, "首提链路 chat.error: %v", errC)
 
 	// 分支②：裸文本未解决反馈 → confirm 重入（composeQuery 并入 Extras →
 	// 重检索）→ 新结论 final（History 播种下 query 携带历史要素）

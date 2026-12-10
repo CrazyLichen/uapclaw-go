@@ -179,10 +179,20 @@ func (s *DiagnosisAgentRealSuite) TestKReal11_重启后挂起恢复端到端() {
 	}}
 	env := newRealEnv(s.T(), seeds)
 
-	// ── 挂起：首提 → intent 组件卡（确定挂起点）
+	// ── 挂起：首提 → intent 直答下行（2026-12-18 用户拍板：intent 纯接收不
+	// 中断）→ kbsearch 整体渲染结论 final + confirm pending 活跃（工单模式卡
+	// 拦截不外发——挂起态经 runner pending/comp state 持久化）
 	first := env.sendFirst("收不到消息", "消息偶发送达延迟")
-	card := askUser(first)
-	s.Require().NotNil(card, "前置：intent 卡挂起（pending/comp state 已持久化）")
+	errC := errorChunkOf(first)
+	s.Require().Nil(errC, "前置：首提链路 chat.error: %v", errC)
+	firstFinals := finals(first)
+	s.Require().NotEmpty(firstFinals, "前置：首提应产出结论 final（kbsearch 渲染直答或 agent 出口，confirm pending 挂起）")
+	// 渲染格式断言仅在 kbsearch 命中路径成立；agent 出口为自由文本（已知契约）
+	if firstFinals[0] == "" || strings.Contains(firstFinals[0], "##排查方案") {
+		s.T().Logf("前置：kbsearch 命中路径（渲染格式结论）")
+	} else {
+		s.T().Logf("前置：kbsearch 未命中 → agent 出口（自由文本结论）")
+	}
 
 	// ── 模拟重启：域重连（Stop+重装配，同 dataDir）+ runner 单例重装。
 	// kv_store（workflow comp_state/checkpointer）与 chroma 索引全持久。
@@ -190,12 +200,11 @@ func (s *DiagnosisAgentRealSuite) TestKReal11_重启后挂起恢复端到端() {
 	server.ResetKBDomainForTest()
 	server.ResetDiagnosisRunnerForTest()
 
-	// ── 恢复：点卡 resume（同 request_id）
-	chunks := env.sendPointCard(card, realIntentQuestion, "推送服务")
-	errC := errorChunkOf(chunks)
+	// ── 恢复：裸文本未解决反馈 resume（confirm pending 恢复——点卡形态随
+	// intent 卡退役废弃）
+	chunks := env.sendResume(map[string]any{"query": "补充：高峰期网关日志 tls handshake timeout 集中在 10:00-10:05，发送队列积压峰值 5000+，消费端位移停滞无报错。请据此给出根因结论。"})
+	errC = errorChunkOf(chunks)
 	s.Require().Nil(errC, "重启后恢复链路 chat.error: %v", errC)
-	s.Require().Nil(askUserOf(chunks, realIntentQuestion),
-		"comp state 恢复：组件应答入 History 后 intent 就绪，不得重问组件卡")
 
 	// 帧序列探针（恢复后流内容定位）
 	etypes11 := make([]string, 0, len(chunks))
