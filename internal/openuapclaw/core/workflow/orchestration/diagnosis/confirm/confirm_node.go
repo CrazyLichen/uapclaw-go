@@ -83,21 +83,11 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	if solution == "" {
 		solution = diagStr(inputs["proposal"])
 	}
-	// 参考来源统一拼接（31.5y 勘误：引用文本不进 Solution——kbsearch 侧经
-	// Conclusion.CitationsText 结构化承载，此处渲染期拼接；文档名/工单号形态
-	// 由 RenderCitations 代码层保证，LLM 无集合外引用）
-	citationText := st.Conclusion.CitationsText
-	// 2026-12-07 用户定稿：工单面结构化三节——问题根因/解决方案/参考来源。
-	// Solution（润色一行）保留原文；根因节 kbsearch 路径有 brief、agent 路径
-	// 未产根因（空时节省略）；来源节 CitationsText 空时整节省略。
-	answer := ""
-	if rc := st.Conclusion.RootCause; rc != "" {
-		answer += "问题根因：" + rc + "\n\n"
-	}
-	answer += "解决方案：" + solution
-	if citationText != "" {
-		answer += "\n\n" + citationText
-	}
+	// 参考来源由 kbsearch 侧 Conclusion.CitationsText 结构化承载（31.5y）；
+	// 2026-12-18 用户定稿：Solution 已是固定格式全文（##问题根因/##排查方案，
+	// 来源内嵌根因行）——呈现直接透传，不再平铺拼装"问题根因：/解决方案："，
+	// 尾部参考来源分节不再拼接（CitationsText 仍随状态链供 settle 消费）。
+	answer := solution
 	src := st.Conclusion.SourceScope
 	if src == "" {
 		src = diagstate.DiagnosisScope(diagStr(inputs["proposal_source"]))

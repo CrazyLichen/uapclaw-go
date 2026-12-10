@@ -159,15 +159,30 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 		// 字样，不能整包 Contains——S4 实证 agent 流式请求被误判为润色）
 		isPolish := strings.HasPrefix(string(body), `{"messages":[{"content":"你是工单排查助手`)
 		if isPolish {
-			const marker = "历史案例：\n"
-			caseText := string(body)
-			if idx := strings.LastIndex(caseText, marker); idx >= 0 {
-				caseText = caseText[idx+len(marker):]
+			// 解码取 messages[0].content（body 是 JSON 转义文本，不能裸切）
+			var preq struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
 			}
+			_ = json.Unmarshal(body, &preq)
+			caseText := ""
+			if len(preq.Messages) > 0 {
+				if idx := strings.LastIndex(preq.Messages[0].Content, "历史案例："); idx >= 0 {
+					caseText = preq.Messages[0].Content[idx+len("历史案例："):]
+				}
+			}
+			// 2026-12-18 结构化润色契约：桩返回 JSON 载体（案例原文透传 steps——
+			// J 系内容断言依赖预置语料关键词命中）
+			payload, _ := json.Marshal(map[string]any{
+				"root_cause": "疑似" + strings.TrimSpace(caseText),
+				"steps":      []string{strings.TrimSpace(caseText)},
+			})
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []map[string]any{
-					{"message": map[string]any{"role": "assistant", "content": strings.TrimSpace(caseText)}},
+					{"message": map[string]any{"role": "assistant", "content": string(payload)}},
 				},
 			})
 			return
@@ -189,12 +204,16 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 			}
 		}
 		content := guidanceJSON
-		// 前缀判别（润色提示词固定开头）：只回显"历史案例："之后的案例正文——
-		// 整段回显会把提示词样例文本带进案例正文，settle 抽取桩误判后回显
-		// 抽取模板 → 占位三元组入库（S1b 实证）
+		// 前缀判别（润色提示词固定开头）：回显"历史案例："之后的案例正文为
+		// JSON steps（结构化润色契约，与上方 Invoke 分支同语义）
 		if strings.HasPrefix(userText, "你是工单排查助手") {
 			if idx := strings.Index(userText, "历史案例："); idx >= 0 {
-				content = strings.TrimSpace(userText[idx+len("历史案例："):])
+				caseText := strings.TrimSpace(userText[idx+len("历史案例："):])
+				payload, _ := json.Marshal(map[string]any{
+					"root_cause": "疑似" + caseText,
+					"steps":      []string{caseText},
+				})
+				content = string(payload)
 			}
 		}
 		if req.Stream {

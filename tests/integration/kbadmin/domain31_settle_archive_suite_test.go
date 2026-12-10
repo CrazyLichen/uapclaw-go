@@ -108,10 +108,11 @@ func (s *SettleArchiveSuite) SetupSuite() {
 	require.True(s.T(), ok2)
 	s.hkb = hkb
 
-	// 润色运行时（invoke 记录调用——缓存重放断言零新增调用）
+	// 润色运行时（invoke 记录调用——缓存重放断言零新增调用；2026-12-18 结构化
+	// 契约：桩返回 JSON 载体）
 	s.polishRT = kbsearch.NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 		s.polishLog = append(s.polishLog, prompt)
-		return "检查证书有效期并轮换", nil
+		return `{"root_cause": "证书过期", "steps": ["检查证书有效期并轮换"]}`, nil
 	}, settlePolishCache{domain: domain})
 }
 
@@ -228,19 +229,21 @@ func (s *SettleArchiveSuite) TestPolish_缓存重放幂等() {
 		Text:     "表象：推送收不到；根因：证书过期；方案：更换证书并轮换",
 		Metadata: map[string]any{"title": "证书工单"},
 	}}
-	merged1, ok1 := s.polishRT.Merge(context.Background(), res, "推送收不到")
+	cases1, ok1 := s.polishRT.Merge(context.Background(), res, "推送收不到", true)
 	require.True(s.T(), ok1)
-	assert.Contains(s.T(), merged1, "[证书工单]")
+	require.Len(s.T(), cases1, 1)
+	assert.Contains(s.T(), cases1[0].SourceLabel, "证书工单")
+	assert.Equal(s.T(), "证书过期", cases1[0].RootCause)
 	callsAfterFirst := len(s.polishLog)
 
-	merged2, ok2 := s.polishRT.Merge(context.Background(), res, "推送收不到")
+	cases2, ok2 := s.polishRT.Merge(context.Background(), res, "推送收不到", true)
 	require.True(s.T(), ok2)
-	assert.Equal(s.T(), merged1, merged2, "同案例同文本缓存命中——结果一致")
+	assert.Equal(s.T(), cases1, cases2, "同案例同文本缓存命中——结果一致")
 	assert.Equal(s.T(), callsAfterFirst, len(s.polishLog), "缓存命中零新增 LLM 调用")
 
 	// 文本变更 → hash 失效 → 重新润色
 	res[0].Text += "（补充：轮换后重启服务）"
-	_, ok3 := s.polishRT.Merge(context.Background(), res, "推送收不到")
+	_, ok3 := s.polishRT.Merge(context.Background(), res, "推送收不到", true)
 	require.True(s.T(), ok3)
 	assert.Greater(s.T(), len(s.polishLog), callsAfterFirst, "hash 变化触发重新润色")
 }

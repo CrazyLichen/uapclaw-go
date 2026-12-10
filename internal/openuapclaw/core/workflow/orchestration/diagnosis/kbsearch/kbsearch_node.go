@@ -351,7 +351,6 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				return n.exitAction(sess, st, loop, scope)
 			}
 			loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
-			proposal, citations := n.buildProposal(ctx, res, composeQuery(st, loop))
 			// 结论入状态链（31.8 决议 14：DiagnosisConclusion 结构化载体——
 			// RootCause 取候选聚合 top1；Troubleshooting 31.5b 判定树细化，
 			// 案例排查段暂并入 Solution 全文）：
@@ -359,6 +358,9 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			if len(cands) > 0 {
 				rc = cands[0].RootCause
 			}
+			// 2026-12-18 用户定稿：结论全文为固定格式（##问题根因/##排查方案），
+			// 结构化 rc 只参与 history 分类，呈现根因行优先用 rc、缺省润色概括
+			proposal, citations := n.buildProposal(ctx, res, composeQuery(st, loop), rc)
 			st.Conclusion = diagstate.DiagnosisConclusion{
 				RootCause:     rc,
 				Solution:      proposal,
@@ -559,27 +561,86 @@ func collectHitDocIDs(res []common.RetrievalResult) []string {
 	return out
 }
 
-// buildProposal 方案文本 + 引用分节：命中逐条润色（query 经 {question} 槽注入
-// ——覆盖版 QA 提示词消费；失败降级原文）+ 参考来源（代码层渲染，文档名形态）
+// buildProposal 方案文本（固定格式）+ 引用分节（2026-12-18 用户定稿）：润色
+// 结构化产出（query 经 {question} 槽注入）代码层组装为
+//
+//	##问题根因
+//	- 根据{来源标签}来看，可能是{根因概括}
+//	##排查方案
+//	- 1. {动作}
+//
+// history 与 business 统一该格式；structuredRC（候选聚合 top1，仅 history
+// 非空）优先作根因描述，缺省用润色概括/确定性降级。润色不可用或整体失败 →
+// 确定性拼装兜底——任何情况下不回落检索原文全文。引用分节仍由
+// RenderCitations 代码层渲染（状态链/settle 消费，呈现侧不再拼接）。
 func (n *KBSearchNode) buildProposal(ctx context.Context, res []common.RetrievalResult,
-	query string) (string, string) {
-	top := ""
-	// 31.5y：润色运行时可用 → 多案例合并润色（位置编号+缓存；失败降级 top1 原文）
-	if n.polish != nil {
-		if merged, ok := n.polish.Merge(ctx, res, query); ok {
-			top = merged
-		}
-	}
-	if top == "" && len(res) > 0 {
-		top = res[0].Text
-	}
+	query string, structuredRC string) (string, string) {
+	cases := n.polishCases(ctx, res, query)
 	var hist, biz []common.RetrievalResult
 	if n.history {
 		hist = res
 	} else {
 		biz = res
 	}
-	return top, RenderCitations(hist, biz)
+	return assembleProposal(cases, structuredRC), RenderCitations(hist, biz)
+}
+
+// polishCases 结构化案例产出：润色运行时可用 → Merge；不可用/整体失败 →
+// 确定性降级逐案例拼装（来源标签+metadata 根因摘要/首句+分句要点）
+func (n *KBSearchNode) polishCases(ctx context.Context, res []common.RetrievalResult,
+	query string) []PolishedCase {
+	if n.polish != nil {
+		if cases, ok := n.polish.Merge(ctx, res, query, n.history); ok {
+			return cases
+		}
+	}
+	out := make([]PolishedCase, 0, len(res))
+	seen := map[string]bool{}
+	for _, r := range res {
+		docID := r.DocID
+		if docID == "" {
+			docID, _ = r.Metadata["doc_id"].(string)
+		}
+		if docID == "" || seen[docID] {
+			continue
+		}
+		seen[docID] = true
+		out = append(out, PolishedCase{
+			SourceLabel: sourceLabel(r, docID, n.history),
+			RootCause:   fallbackRootCause(r),
+			Steps:       fallbackSteps(r.Text),
+		})
+	}
+	return out
+}
+
+// assembleProposal 固定格式组装（根因节逐案例一行；排查方案全案例连续编号）
+func assembleProposal(cases []PolishedCase, structuredRC string) string {
+	if len(cases) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("##问题根因\n")
+	for i, c := range cases {
+		rc := c.RootCause
+		if i == 0 && structuredRC != "" {
+			// 结构化根因（候选聚合，仅 history）优先——呈现与分类同源
+			rc = structuredRC
+		}
+		if rc == "" {
+			rc = "疑似案例要点未覆盖"
+		}
+		fmt.Fprintf(&b, "- 根据%s来看，可能是%s\n", c.SourceLabel, rc)
+	}
+	b.WriteString("##排查方案\n")
+	n := 0
+	for _, c := range cases {
+		for _, step := range c.Steps {
+			n++
+			fmt.Fprintf(&b, "- %d. %s\n", n, step)
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // exitAction scope 升级/放行动作出口：history → upgrade_business；business → agent
@@ -849,7 +910,7 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 		out, err := n.exitAction(sess, st, loop, scope)
 		return true, out, err
 	}
-	proposal, citations := n.buildProposal(ctx, resForRoot, composeQuery(st, loop))
+	proposal, citations := n.buildProposal(ctx, resForRoot, composeQuery(st, loop), rc)
 	topDoc := topDocID(resForRoot)
 	if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
 		logger.Info(logComponentNode).
