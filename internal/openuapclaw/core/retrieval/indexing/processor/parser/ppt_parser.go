@@ -11,6 +11,14 @@ package parser
 //     标签按形状文档序内联（WeKnora image-first 同语义；WMF/EMF 等不可直读
 //     格式跳过并记日志——栅格化依赖 ImageMagick 不引入）。
 //
+// 2026-12-10 装饰图过滤（WeKnora pdf_parser EMBED_* 启发式对齐）：PPT 背景/
+// 页眉 logo/小图标生出的 caption chunk 无检索价值，视觉 LLM 调用前先用免费
+// 结构信号筛除——①显示面积占幻灯片比例 < pptEmbedMinAreaRatio；②像素宽高
+// 任一 < pptEmbedMinPixels；③同一媒体字节 hash 出现在 ≥ pptEmbedRepeatPageFrac
+// 比例的幻灯片（ceil、下限 2 页）= 跨页复用的模板装饰资产；④单文档保留上限
+// pptEmbedMaxImages；⑤同页同 hash 去重。幻灯片背景（p:bg/blipFill）不是
+// p:pic 形状，遍历天然不触达。
+//
 // PPTX（OOXML）结构：zip → ppt/slides/slide{N}.xml（幻灯片顺序按数字排序）→
 // p:cSld/p:spTree 下 p:sp（形状）/p:graphicFrame（表格）/p:pic（图片）按文档
 // 序混排 → rels（ppt/slides/_rels/slideN.xml.rels）解析 r:embed → ppt/media/*。
@@ -21,9 +29,15 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/xml"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -72,13 +86,42 @@ type graphicFrameXML struct {
 	} `xml:"tbl"`
 }
 
-// picXML p:pic 子集（图片；r:embed 指向 rels 中的媒体条目）。
+// picXML p:pic 子集（图片；r:embed 指向 rels 中的媒体条目；spPr/xfrm/ext
+// 提供显示尺寸 EMU——装饰图面积比过滤消费）。
 type picXML struct {
 	BlipFill struct {
 		Blip struct {
 			Embed string `xml:"embed,attr"`
 		} `xml:"blip"`
 	} `xml:"blipFill"`
+	SpPr struct {
+		Xfrm struct {
+			Ext struct {
+				Cx int `xml:"cx,attr"`
+				Cy int `xml:"cy,attr"`
+			} `xml:"ext"`
+		} `xml:"xfrm"`
+	} `xml:"spPr"`
+}
+
+// presXML ppt/presentation.xml 子集（sldSz 幻灯片画布尺寸 EMU——面积比分母）。
+type presXML struct {
+	SldSz struct {
+		Cx int `xml:"cx,attr"`
+		Cy int `xml:"cy,attr"`
+	} `xml:"sldSz"`
+}
+
+// picPlacement 单个图片实例的过滤判定输入（对应 WeKnora _select_embedded_images
+// 的 meta dict：page/width/height/area_ratio/hash）。
+type picPlacement struct {
+	slideN    int
+	mediaPath string
+	hash      string
+	pixelW    int
+	pixelH    int
+	areaRatio float64 // 显示面积 / 幻灯片面积；画布或 xfrm 缺失时 0（不过滤）
+	data      []byte  // 媒体字节（收集期读入，过滤后复用归档，避免二次 IO）
 }
 
 // paraXML a:p 段落子集。
@@ -98,6 +141,22 @@ var _ Parser = (*PptParser)(nil)
 
 // slideFileRe 幻灯片文件名（ppt/slides/slide{N}.xml）
 var slideFileRe = regexp.MustCompile(`^ppt/slides/slide(\d+)\.xml$`)
+
+// ──────────────────────────── 常量 ────────────────────────────
+
+// 装饰图过滤阈值（WeKnora docreader/parser/pdf_parser.py EMBED_* 默认值对齐；
+// 本仓不加 env 开关，值即对齐基准）。
+const (
+	// pptEmbedMinPixels 像素宽高任一低于此值视为装饰（图标/分隔线）
+	pptEmbedMinPixels = 80
+	// pptEmbedMinAreaRatio 显示面积占幻灯片画布比例低于此值视为装饰
+	pptEmbedMinAreaRatio = 0.01
+	// pptEmbedRepeatPageFrac 同一媒体出现在 ≥ 该比例的幻灯片（ceil、下限 2 页）
+	// 视为跨页复用的模板资产（背景/页眉 logo）
+	pptEmbedRepeatPageFrac = 0.5
+	// pptEmbedMaxImages 单文档保留图片上限
+	pptEmbedMaxImages = 50
+)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -179,7 +238,19 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner, 
 	// 媒体条目按名索引（p:pic r:embed 解引用）
 	mediaByName := map[string]*zip.File{}
 	relsBySlide := map[string]slideRels{}
+	// 幻灯片画布尺寸 EMU（面积比过滤分母；缺失时面积过滤跳过）
+	var slideW, slideH int
 	for _, f := range zr.File {
+		if f.Name == "ppt/presentation.xml" {
+			raw, perr := readZipFile(f)
+			if perr == nil {
+				var pres presXML
+				if uerr := xml.Unmarshal(raw, &pres); uerr == nil {
+					slideW, slideH = pres.SldSz.Cx, pres.SldSz.Cy
+				}
+			}
+			continue
+		}
 		if strings.HasPrefix(f.Name, "ppt/media/") {
 			mediaByName[f.Name] = f
 		}
@@ -222,6 +293,9 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner, 
 	// pendingCaptions 行下标 → 归档图片路径（描述二阶段回填，保持文档序）
 	captionPaths := make([]string, 0)
 	captionSlideNo := make([]int, 0)
+	// picCandidates 图片实例清单（先收集后过滤：装饰图判定需要跨页复用
+	// 统计，归档与 caption 延后到过滤后按文档序执行）
+	picCandidates := make([]picPlacement, 0)
 
 	for _, sf := range slideFiles {
 		if len(lines) > 0 {
@@ -318,21 +392,47 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner, 
 				if mf == nil {
 					continue
 				}
+				// 收集判定元数据（hash/像素/面积比），归档延后到过滤后按文档序
+				place := picPlacement{slideN: sf.n, mediaPath: mediaPath}
 				data, derr := readZipFile(mf)
 				if derr != nil {
 					logger.Warn(logComponent).Str("media", mediaPath).Err(derr).Msg("slide media read failed")
 					continue
 				}
-				archivePath, aerr := archiveSlideImage(baseDir, baseName, sf.n, len(captionPaths), mf.Name, data)
-				if aerr != nil {
-					logger.Warn(logComponent).Str("media", mediaPath).Err(aerr).Msg("slide media archive failed")
-					continue
+				place.data = data
+				place.hash = fmt.Sprintf("%x", md5.Sum(data))
+				if cfg, _, cerr := image.DecodeConfig(bytes.NewReader(data)); cerr == nil {
+					place.pixelW, place.pixelH = cfg.Width, cfg.Height
+				} // 解码失败（WMF/EMF 等）→ 0，像素过滤跳过
+				if slideW > 0 && slideH > 0 && pic.SpPr.Xfrm.Ext.Cx > 0 && pic.SpPr.Xfrm.Ext.Cy > 0 {
+					place.areaRatio = float64(pic.SpPr.Xfrm.Ext.Cx*pic.SpPr.Xfrm.Ext.Cy) / float64(slideW*slideH)
 				}
-				// 31.5l：占位行机制废止——caption 收集为独立条目
-				captionPaths = append(captionPaths, archivePath)
-				captionSlideNo = append(captionSlideNo, sf.n)
+				picCandidates = append(picCandidates, place)
 			}
 		}
+	}
+
+	// 2026-12-10 装饰图过滤（WeKnora _select_embedded_images 对齐）：尺寸/
+	// 面积/跨页复用三闸 + 同页同图去重 + 数量上限，仅保留内容图参与归档
+	// 与视觉描述
+	keptIdx := selectPptImages(picCandidates, len(slideFiles))
+	for _, idx := range keptIdx {
+		place := picCandidates[idx]
+		archivePath, aerr := archiveSlideImage(baseDir, baseName, place.slideN, len(captionPaths), place.mediaPath, place.data)
+		if aerr != nil {
+			logger.Warn(logComponent).Str("media", place.mediaPath).Err(aerr).Msg("slide media archive failed")
+			continue
+		}
+		// 31.5l：占位行机制废止——caption 收集为独立条目
+		captionPaths = append(captionPaths, archivePath)
+		captionSlideNo = append(captionSlideNo, place.slideN)
+	}
+	if dropped := len(picCandidates) - len(keptIdx); dropped > 0 {
+		logger.Info(logComponent).
+			Int("candidates", len(picCandidates)).
+			Int("kept", len(keptIdx)).
+			Int("dropped", dropped).
+			Msg("pptx decorative images filtered")
 	}
 
 	// 31.5l：caption 独立化——批量生成后收集为 image 文档条目（不进正文行）
@@ -388,6 +488,64 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner, 
 
 // slideRelsRe 幻灯片 rels 文件名（ppt/slides/_rels/slideN.xml.rels）
 var slideRelsRe = regexp.MustCompile(`^ppt/slides/_rels/(slide\d+\.xml)\.rels$`)
+
+// selectPptImages 图片保留判定（WeKnora pdf_parser._select_embedded_images
+// 步骤对齐：跨页复用封禁 → 逐实例面积/像素/封禁/同页同图四闸 → 数量上限）。
+// 返回保留实例在 meta 中的下标（文档序）。areaRatio/pixelW/H 为 0 表示信息
+// 缺失，对应闸门跳过（不误杀）。
+func selectPptImages(meta []picPlacement, numSlides int) []int {
+	// 跨页复用统计：hash → 出现过的幻灯片集合
+	hashPages := map[string]map[int]struct{}{}
+	for _, m := range meta {
+		if hashPages[m.hash] == nil {
+			hashPages[m.hash] = map[int]struct{}{}
+		}
+		hashPages[m.hash][m.slideN] = struct{}{}
+	}
+	// 复用阈值 = ceil(frac × 页数) 且下限 2（WeKnora Decimal ROUND_CEILING 语义
+	// ——比例是最低份额，向下取整会把恰好少于配置页数的图误判为复用）
+	repeatThreshold := 2
+	if numSlides > 0 {
+		repeatThreshold = int(math.Ceil(pptEmbedRepeatPageFrac * float64(numSlides)))
+		if repeatThreshold < 2 {
+			repeatThreshold = 2
+		}
+	}
+	banned := map[string]struct{}{}
+	for h, pages := range hashPages {
+		if len(pages) >= repeatThreshold {
+			banned[h] = struct{}{}
+		}
+	}
+
+	kept := make([]int, 0, len(meta))
+	type seenKey struct {
+		slide int
+		hash  string
+	}
+	seen := map[seenKey]struct{}{} // 同页同图去重
+	for idx, m := range meta {
+		if m.areaRatio > 0 && m.areaRatio < pptEmbedMinAreaRatio {
+			continue
+		}
+		if m.pixelW > 0 && m.pixelH > 0 && (m.pixelW < pptEmbedMinPixels || m.pixelH < pptEmbedMinPixels) {
+			continue
+		}
+		if _, isBanned := banned[m.hash]; isBanned {
+			continue
+		}
+		key := seenKey{slide: m.slideN, hash: m.hash}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		kept = append(kept, idx)
+		if len(kept) >= pptEmbedMaxImages {
+			break
+		}
+	}
+	return kept
+}
 
 // readSlideRels 解析 rels XML（r:embed → Target；media 相对路径归一为 zip 根）
 func readSlideRels(f *zip.File) (slideRels, error) {
