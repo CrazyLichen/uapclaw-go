@@ -318,12 +318,31 @@ func (e *ServerEnv) dispatch(data []byte) {
 		}
 		return
 	}
-	if metadata, ok := frame["metadata"].(map[string]any); ok {
-		if isPush, _ := metadata[e2a.E2AWireServerPushKey].(bool); isPush {
-			e.mu.Lock()
-			e.pushes = append(e.pushes, frame)
-			e.mu.Unlock()
-			return
+	// kb_event 信封解包（2026-12-10 根因修复）：AgentServer SendPush 的
+	// kb_event 推送经 E2A 编码为 body.delta.kb_event custom delta 帧
+	//（delta_kind=custom，is_stream=false）——此前 dispatch 不识别该形态，
+	// kb.search.event 永不入 searchEvents，检索流式断言恒超时。真实 gateway
+	// 会解信封转 event 帧，此处对齐。
+	if body, ok := frame["body"].(map[string]any); ok {
+		if delta, ok := body["delta"].(map[string]any); ok {
+			if env2, ok := delta["kb_event"].(map[string]any); ok {
+				evName, _ := env2["event"].(string)
+				data, _ := env2["data"].(map[string]any)
+				if evName == "kb.search.event" && data != nil {
+					e.mu.Lock()
+					e.searchEvents = append(e.searchEvents, data)
+					e.mu.Unlock()
+					return
+				}
+			}
+		}
+		if metadata, ok := frame["metadata"].(map[string]any); ok {
+			if isPush, _ := metadata[e2a.E2AWireServerPushKey].(bool); isPush {
+				e.mu.Lock()
+				e.pushes = append(e.pushes, frame)
+				e.mu.Unlock()
+				return
+			}
 		}
 	}
 	if isStream, _ := frame["is_stream"].(bool); isStream {

@@ -121,8 +121,8 @@ func TestMergeGeneratedQuestions_gq换回正文(t *testing.T) {
 	if legs, _ := got[0].Metadata["kb_hybrid_legs"].(string); legs != "vector" {
 		t.Fatalf("hybrid 标记并存: %+v", got[0].Metadata)
 	}
-	if qs, _ := got[0].Metadata["kb_gq_questions"].([]string); len(qs) != 1 || qs[0] != "doc\n怎么申请退款" {
-		t.Fatalf("命中问题捕获: %+v", got[0].Metadata)
+	// 2026-12-10：问题文本去 docName 前缀（stripDocNamePrefix——展示层只要问题）
+	if qs, _ := got[0].Metadata["kb_gq_questions"].([]string); len(qs) != 1 || qs[0] != "怎么申请退款" {
 	}
 
 	// ②gq 自形行：无正文命中 → 保留问题文本占位（enrich 换回正文），

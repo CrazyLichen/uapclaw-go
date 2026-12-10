@@ -9,6 +9,7 @@ package knowledgebase
 
 import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"strings"
 )
 
 // mergeGeneratedQuestions gq 归并：
@@ -84,7 +85,7 @@ func mergeGeneratedQuestions(results []common.RetrievalResult, useGQ bool) []com
 		if r.Score > g.score {
 			g.score = r.Score
 		}
-		g.questions = append(g.questions, r.Text)
+		g.questions = append(g.questions, stripDocNamePrefix(r.Text))
 	}
 	// gq 组并入：有同 chunk 正文命中 → 并入既有行；否则由首条 gq 行自形
 	// （Text=问题文本占位，enrichStage 按 chunk_id 回查台账换回正文）
@@ -109,9 +110,16 @@ func mergeGeneratedQuestions(results []common.RetrievalResult, useGQ bool) []com
 	return out
 }
 
-// isGQRow 生成问题行判定（向量行 metadata kind 键，enhance.go questionEntry 写入）
+// isGQRow 生成问题行判定。chroma 入库 NormalizeVectorMetadata 固定键集会丢
+// kind——可靠标记=source_id 形如 "<chunkID>-gqN"（questionEntry 写入，≠正文行
+// 的 source_id==chunk_id）；kind 键存在时（sqlite 原始 metadata 形态）同样识别。
 func isGQRow(r common.RetrievalResult) bool {
-	return resultMetaString(r.Metadata, "kind") == "generated_question"
+	if resultMetaString(r.Metadata, "kind") == "generated_question" {
+		return true
+	}
+	sid := resultMetaString(r.Metadata, "source_id")
+	cid := resultMetaString(r.Metadata, "chunk_id")
+	return sid != "" && cid != "" && sid != cid && strings.HasPrefix(sid, cid+"-gq")
 }
 
 // rowChunkID 行主键（ChunkID 缺失回落 metadata 键——enrichStage 同款口径）
@@ -123,6 +131,15 @@ func rowChunkID(r common.RetrievalResult) string {
 		return id
 	}
 	return resultMetaString(r.Metadata, "id")
+}
+
+// stripDocNamePrefix 去掉 gq 行文本的标题前缀（questionEntry：docName+"\n"+question
+// ——展示层只要问题本身）
+func stripDocNamePrefix(text string) string {
+	if i := strings.IndexByte(text, '\n'); i >= 0 {
+		return text[i+1:]
+	}
+	return text
 }
 
 // setGQMarkers 问题增强标记写入（nil map 防御）

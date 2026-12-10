@@ -89,7 +89,11 @@ func RunRetrievePipeline(ctx context.Context, p *RetrievePipeline, query string,
 		nBeforeRerank = len(res)
 		res = applyRerankStage(ctx, p.Rerank, query, res)
 		nBeforeParent = len(res)
-		res = applyParentStage(ctx, p.Parent, res)
+		// 2026-12-10：ParentExpansion=false 跳过父块展开——检索测试面呈现
+		// 子块正文（父块仅参与 chat 渲染链，默认 nil/true 不变）
+		if cfg == nil || cfg.ParentExpansion == nil || *cfg.ParentExpansion {
+			res = applyParentStage(ctx, p.Parent, res)
+		}
 	}
 	nAfterParent := len(res)
 	final := FilterTopKStage(cfg, res)
