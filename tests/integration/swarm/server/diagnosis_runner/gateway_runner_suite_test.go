@@ -174,11 +174,11 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 				}
 			}
 			// 2026-12-18 整体渲染契约：桩返回固定格式 Markdown（来源标签取自
-			// 提示词"来源："行；案例原文透传——J 系内容断言依赖预置语料命中）
+			// 提示词"来源标签："行；案例原文透传——J 系内容断言依赖预置语料命中）
 			label := ""
 			for _, ln := range strings.Split(preq.Messages[0].Content, "\n") {
-				if strings.HasPrefix(ln, "来源：") {
-					label = strings.TrimSpace(strings.TrimPrefix(ln, "来源："))
+				if strings.HasPrefix(ln, "来源标签：") {
+					label = strings.TrimSpace(strings.TrimPrefix(ln, "来源标签："))
 					break
 				}
 			}
@@ -216,8 +216,8 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 				caseText := strings.TrimSpace(userText[idx+len("历史案例："):])
 				label := ""
 				for _, ln := range strings.Split(userText, "\n") {
-					if strings.HasPrefix(ln, "来源：") {
-						label = strings.TrimSpace(strings.TrimPrefix(ln, "来源："))
+					if strings.HasPrefix(ln, "来源标签：") {
+						label = strings.TrimSpace(strings.TrimPrefix(ln, "来源标签："))
 						break
 					}
 				}

@@ -202,7 +202,7 @@ func renderCaseBlocks(items []renderItem, structuredRC string) string {
 		fmt.Fprintf(&b, "根因参考（优先采用，不得改写为其他结论）：%s\n\n", structuredRC)
 	}
 	for i, it := range items {
-		fmt.Fprintf(&b, "【案例%d】\n来源：%s\n案例文本：\n%s\n\n", i+1, it.label, it.text)
+		fmt.Fprintf(&b, "【案例%d】\n来源标签：%s\n案例文本：\n%s\n\n", i+1, it.label, it.text)
 	}
 	return b.String()
 }
@@ -349,7 +349,7 @@ const builtinPolishPrompt = `你是工单排查助手。基于下面的知识库
 - 2. <可执行排查动作>
 
 要求：
-1. "根据……来看"中的来源标签必须原样使用输入给出的"来源：xxx"标注，不得改写、遗漏或新增案例外引用。
+1. 根因行"根据……来看"中的来源标签必须原样使用输入给出的"来源标签："行冒号后的内容（如 历史问题《标题(问题ID)》），不得改写、遗漏、加"来源："等前缀或新增案例外引用。
 2. 忠于案例原文：只使用案例中出现的事实，不得补充案例外的原因或步骤；案例中与用户问题无关的内容省略，案例未覆盖的点直接省略。
 3. 排查动作必须具体可执行：指明检查对象与操作方式，不写"检查配置"这类空泛指令；最多 3 条，每条不超过 50 字。
 4. 业务文档类案例（无故障语义）按文档中与用户问题最相关的内容概括，并以"疑似"开头。

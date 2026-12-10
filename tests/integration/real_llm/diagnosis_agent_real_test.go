@@ -37,6 +37,7 @@ import (
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/query_rewriter"
+	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
@@ -909,4 +910,45 @@ func (s *DiagnosisAgentRealSuite) runKReal8Tail(d *realEnv, afterCard []*schema.
 	_ = d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
 	tailErr := errorChunkOf(d.sendFirst("收尾探测", "收尾探测描述"))
 	assert.Nil(s.T(), tailErr, "settle 终态后 pending 清除")
+}
+
+// TestKReal13_结论整体渲染真模型（2026-12-18 整体渲染定稿）：真实 LLM 渲染
+// history/business 结论固定格式（##问题根因/##排查方案）。纯 chat 能力（不依赖
+// 嵌入——嵌入配额不可用时本用例仍可运行），直接驱动 PolishRuntime.Render。
+func (s *DiagnosisAgentRealSuite) TestKReal13_结论整体渲染真模型() {
+	// chat 端点连通性探针（网络不可达 Skip——真模型套件惯例）
+	_, chatErr := http.Post(chatAPIBase()+"/chat/completions", "application/json",
+		strings.NewReader(`{}`))
+	if chatErr != nil {
+		s.T().Skipf("LLM 端点不可达（网络），跳过: %v", chatErr)
+	}
+	clientCfg, err := llmschema.NewModelClientConfig("openai", chatAPIKey(),
+		chatAPIBase()+"/chat/completions", llmschema.WithVerifySSL(false))
+	require.NoError(s.T(), err)
+	model, err := llm.NewModel(clientCfg, &llmschema.ModelRequestConfig{ModelName: chatModel()})
+	require.NoError(s.T(), err)
+	rt := kbsearch.NewPolishRuntime(model, nil)
+
+	// history：单案例（Top1 直答语义）+ 结构化根因参考注入
+	histRes := []common.RetrievalResult{{DocID: "doc-h1",
+		Text: "故障现象：推送收不到。根因：TLS 证书过期。方案：更换证书并重启推送服务。",
+		Metadata: map[string]any{"title": "收不到消息", "problem_id": "T-1001"}}}
+	out, ok := rt.Render(context.Background(), histRes, "推送收不到怎么办", true, "TLS 证书过期")
+	require.True(s.T(), ok, "history 渲染应成功（两败降级=失败）")
+	s.T().Logf("history 渲染:\n%s", out)
+	assert.Contains(s.T(), out, "##问题根因")
+	assert.Contains(s.T(), out, "##排查方案")
+	assert.Contains(s.T(), out, "历史问题《收不到消息(T-1001)》", "来源标签原样引用（标题-问题ID）")
+	assert.Contains(s.T(), out, "证书过期", "根因参考被采用")
+
+	// business：业务文档（无故障语义）→ 疑似根因 + 来源标签
+	bizRes := []common.RetrievalResult{{DocID: "doc-b1",
+		Text: "3. 需求使用人员\n版本信息：运维人员/民警等。文档流转说明：本文档输出：需求分析专家完成需求澄清后输出，输入到方案设计专家，作为详细设计文档的输入。",
+		Metadata: map[string]any{"doc_name": "需求定义模板.md"}}}
+	bout, ok := rt.Render(context.Background(), bizRes, "需求使用人员有哪些", false, "")
+	require.True(s.T(), ok, "business 渲染应成功")
+	s.T().Logf("business 渲染:\n%s", bout)
+	assert.Contains(s.T(), bout, "##问题根因")
+	assert.Contains(s.T(), bout, "##排查方案")
+	assert.Contains(s.T(), bout, "业务文档《需求定义模板.md》", "business 来源标签原样引用")
 }

@@ -27,7 +27,7 @@ func TestRender_整体渲染与缓存(t *testing.T) {
 	rt := NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 		calls++
 		assert.Contains(t, prompt, "工单排查助手")
-		assert.Contains(t, prompt, "来源：历史问题《收不到消息(T-1001)》")
+		assert.Contains(t, prompt, "来源标签：历史问题《收不到消息(T-1001)》")
 		return renderOK, nil
 	}, newMemPolishCache())
 	res := []common.RetrievalResult{{
@@ -49,7 +49,7 @@ func TestRender_整体渲染与缓存(t *testing.T) {
 func TestRender_History一次一个案例(t *testing.T) {
 	var historyPrompt, bizPrompt string
 	rt := NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
-		if strings.Contains(prompt, "来源：历史问题") {
+		if strings.Contains(prompt, "来源标签：历史问题") {
 			historyPrompt = prompt
 		} else {
 			bizPrompt = prompt
