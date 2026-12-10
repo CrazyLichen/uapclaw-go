@@ -561,39 +561,39 @@ func collectHitDocIDs(res []common.RetrievalResult) []string {
 	return out
 }
 
-// buildProposal 方案文本（固定格式）+ 引用分节（2026-12-18 用户定稿）：润色
-// 结构化产出（query 经 {question} 槽注入）代码层组装为
-//
-//	##问题根因
-//	- 根据{来源标签}来看，可能是{根因概括}
-//	##排查方案
-//	- 1. {动作}
-//
-// history 与 business 统一该格式；structuredRC（候选聚合 top1，仅 history
-// 非空）优先作根因描述，缺省用润色概括/确定性降级。润色不可用或整体失败 →
-// 确定性拼装兜底——任何情况下不回落检索原文全文。引用分节仍由
-// RenderCitations 代码层渲染（状态链/settle 消费，呈现侧不再拼接）。
+// buildProposal 方案文本（固定格式）+ 引用分节（2026-12-18 用户定稿二改）：
+// history/business 统一由 LLM **整体一次渲染**最终格式（##问题根因/##排查方案，
+// 来源标签代码注入、LLM 原样引用；history 只喂 Top1 案例一次渲染一个案例，
+// business 喂全部命中）。渲染失败重试一次，仍失败 → 确定性拼装兜底
+// （polishCases+assembleProposal）——任何情况下不回落检索原文全文。
+// structuredRC（候选聚合 top1，仅 history 非空）作为根因参考注入提示词，保证
+// 呈现根因与分类链同源。引用分节仍由 RenderCitations 代码层渲染（状态链/settle
+// 消费，呈现侧不再拼接）。
 func (n *KBSearchNode) buildProposal(ctx context.Context, res []common.RetrievalResult,
 	query string, structuredRC string) (string, string) {
-	cases := n.polishCases(ctx, res, query)
+	proposal := ""
+	if n.polish != nil {
+		if rendered, ok := n.polish.Render(ctx, res, query, n.history, structuredRC); ok {
+			proposal = rendered
+		}
+	}
+	if proposal == "" {
+		// LLM 渲染不可用/两败：确定性拼装兜底
+		proposal = assembleProposal(n.polishCases(ctx, res, query), structuredRC)
+	}
 	var hist, biz []common.RetrievalResult
 	if n.history {
 		hist = res
 	} else {
 		biz = res
 	}
-	return assembleProposal(cases, structuredRC), RenderCitations(hist, biz)
+	return proposal, RenderCitations(hist, biz)
 }
 
-// polishCases 结构化案例产出：润色运行时可用 → Merge；不可用/整体失败 →
-// 确定性降级逐案例拼装（来源标签+metadata 根因摘要/首句+分句要点）
+// polishCases 确定性降级案例产出（LLM 渲染两败兜底路径——来源标签+metadata
+// 根因摘要/首句+分句要点）
 func (n *KBSearchNode) polishCases(ctx context.Context, res []common.RetrievalResult,
 	query string) []PolishedCase {
-	if n.polish != nil {
-		if cases, ok := n.polish.Merge(ctx, res, query, n.history); ok {
-			return cases
-		}
-	}
 	out := make([]PolishedCase, 0, len(res))
 	seen := map[string]bool{}
 	for _, r := range res {
@@ -681,16 +681,6 @@ func topDocID(res []common.RetrievalResult) string {
 }
 
 // containsDocID 分桶集合查重（nil/空集安全）
-// containsStr 字符串包含判定（出结论判重消费）
-func containsStr(items []string, s string) bool {
-	for _, it := range items {
-		if it == s {
-			return true
-		}
-	}
-	return false
-}
-
 func containsDocID(ids []string, id string) bool {
 	if id == "" {
 		return false
@@ -757,27 +747,17 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 ) (bool, map[string]any, error) {
 	tree := n.judgeTree(ctx, st, loop, res, cands)
 	switch tree.Action {
-	case TreeConfirmRoot, TreeProbeSteps:
-		// 出结论统一判重（2026-12-10 用户拍板：无论单/多根因，准备给出结论时
-		// 都先判该根因是否已发过——已发过跳到下一个未发根因，全部发完升级）。
-		// 覆盖 JudgeTree 单根因分支"确认不受发卡游标约束"的旧豁免：confirm
-		// 重入且唯一候选根因已出过结论时，重复提交同一结论改为升级 business
-		//（"查不到新根因=没有了"语义，与查询改写提炼新表象的检索闭环一致）。
-		next := tree.RootCause
-		if next != "" && containsStr(loop.SentRootCauses, next) {
-			unsent := filterUnsent(candidateRoots(cands), loop.SentRootCauses)
-			if len(unsent) == 0 {
-				logger.Info(logComponentNode).
-					Str("scope", string(scope)).
-					Strs("sent_roots", loop.SentRootCauses).
-					Msg("kbsearch submit: all candidate roots already sent, upgrade")
-				out, err := n.exitAction(sess, st, loop, scope)
-				return true, out, err
-			}
-			next = unsent[0]
-		}
+	case TreeConfirmRoot:
 		return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs, scope,
-			next, strings.Join(tree.Steps, "；"))
+			tree.RootCause, strings.Join(tree.Steps, "；"))
+	case TreeProbeSteps:
+		// 2026-12-16 用户定稿：单表象多根因（含单根因同步骤）**不发排查卡**
+		// ——Top1 根因直接出结论走 confirm；confirm 循环不受 round 限制，
+		// 升级由"无新结果"驱动（SentRootCauses 过滤后 roots 空 → JudgeTree
+		// upgrade）。未解决 back 回来（Phase 已由 confirm 清回）重检索 +
+		// 重写，SentRootCauses（语义=已出过结论的根因）过滤推进下一个。
+		return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs, scope,
+			tree.RootCause, strings.Join(tree.Steps, "；"))
 	case TreeSelectSymptom:
 		// 表象选择卡受 round 限制（用户定稿：confirm 循环不受限，表象卡受限
 		// 达上限直接升级）；守卫判据=已发过的表象数（SentSymptoms 累积）

@@ -173,12 +173,17 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 					caseText = preq.Messages[0].Content[idx+len("历史案例："):]
 				}
 			}
-			// 2026-12-18 结构化润色契约：桩返回 JSON 载体（案例原文透传 steps——
-			// J 系内容断言依赖预置语料关键词命中）
-			payload, _ := json.Marshal(map[string]any{
-				"root_cause": "疑似" + strings.TrimSpace(caseText),
-				"steps":      []string{strings.TrimSpace(caseText)},
-			})
+			// 2026-12-18 整体渲染契约：桩返回固定格式 Markdown（来源标签取自
+			// 提示词"来源："行；案例原文透传——J 系内容断言依赖预置语料命中）
+			label := ""
+			for _, ln := range strings.Split(preq.Messages[0].Content, "\n") {
+				if strings.HasPrefix(ln, "来源：") {
+					label = strings.TrimSpace(strings.TrimPrefix(ln, "来源："))
+					break
+				}
+			}
+			payload := "##问题根因\n- 根据" + label + "来看，可能是疑似" + strings.TrimSpace(caseText) +
+				"\n##排查方案\n- 1. " + strings.TrimSpace(caseText)
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []map[string]any{
@@ -205,15 +210,19 @@ func newDiagnosisEnv(t *testing.T, historySeeds, businessSeeds []common.TextChun
 		}
 		content := guidanceJSON
 		// 前缀判别（润色提示词固定开头）：回显"历史案例："之后的案例正文为
-		// JSON steps（结构化润色契约，与上方 Invoke 分支同语义）
+		// 固定格式 Markdown（整体渲染契约，与上方 Invoke 分支同语义）
 		if strings.HasPrefix(userText, "你是工单排查助手") {
 			if idx := strings.Index(userText, "历史案例："); idx >= 0 {
 				caseText := strings.TrimSpace(userText[idx+len("历史案例："):])
-				payload, _ := json.Marshal(map[string]any{
-					"root_cause": "疑似" + caseText,
-					"steps":      []string{caseText},
-				})
-				content = string(payload)
+				label := ""
+				for _, ln := range strings.Split(userText, "\n") {
+					if strings.HasPrefix(ln, "来源：") {
+						label = strings.TrimSpace(strings.TrimPrefix(ln, "来源："))
+						break
+					}
+				}
+				content = "##问题根因\n- 根据" + label + "来看，可能是疑似" + caseText +
+					"\n##排查方案\n- 1. " + caseText
 			}
 		}
 		if req.Stream {

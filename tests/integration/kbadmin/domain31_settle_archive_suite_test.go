@@ -27,11 +27,11 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	kbadmin "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 
+	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
-	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -108,11 +108,11 @@ func (s *SettleArchiveSuite) SetupSuite() {
 	require.True(s.T(), ok2)
 	s.hkb = hkb
 
-	// 润色运行时（invoke 记录调用——缓存重放断言零新增调用；2026-12-18 结构化
-	// 契约：桩返回 JSON 载体）
+	// 渲染运行时（invoke 记录调用——缓存重放断言零新增调用；2026-12-18 整体
+	// 渲染契约：桩返回固定格式 Markdown）
 	s.polishRT = kbsearch.NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 		s.polishLog = append(s.polishLog, prompt)
-		return `{"root_cause": "证书过期", "steps": ["检查证书有效期并轮换"]}`, nil
+		return "##问题根因\n- 根据《证书工单》来看，可能是证书过期\n##排查方案\n- 1. 检查证书有效期并轮换", nil
 	}, settlePolishCache{domain: domain})
 }
 
@@ -142,17 +142,12 @@ func (s *SettleArchiveSuite) TestArchive_问题提取与图片全链() {
 	deps := &settle.Deps{
 		KB: s.wkb,
 		Archive: func(ctx context.Context, docID string, caseDoc reranker.Document,
-			extraDocs []reranker.Document) (string, string, error) {
-			// 2026-12-17 生产侧双 ID 契约：父块供问题提取关联、首子块供边 chunk_id 锚定
-			parentIDs, childIDs, err := s.domain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, caseDoc, extraDocs)
-			parentID, anchorID := "", ""
-			if len(parentIDs) > 0 {
-				parentID = parentIDs[0]
+			extraDocs []reranker.Document) (string, error) {
+			parentIDs, _, err := s.domain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, caseDoc, extraDocs)
+			if err != nil || len(parentIDs) == 0 {
+				return "", err
 			}
-			if len(childIDs) > 0 {
-				anchorID = childIDs[0]
-			}
-			return parentID, anchorID, err
+			return parentIDs[0], nil
 		},
 		ArchiveQuestions: func(ctx context.Context, docID, chunkID, docName string, questions []string) error {
 			return s.domain.ArchiveCaseQuestions(ctx, kbadmin.SystemHistoryKBID, chunkID, docID, docName, questions)
@@ -234,21 +229,20 @@ func (s *SettleArchiveSuite) TestPolish_缓存重放幂等() {
 		Text:     "表象：推送收不到；根因：证书过期；方案：更换证书并轮换",
 		Metadata: map[string]any{"title": "证书工单"},
 	}}
-	cases1, ok1 := s.polishRT.Merge(context.Background(), res, "推送收不到", true)
+	rendered1, ok1 := s.polishRT.Render(context.Background(), res, "推送收不到", true, "")
 	require.True(s.T(), ok1)
-	require.Len(s.T(), cases1, 1)
-	assert.Contains(s.T(), cases1[0].SourceLabel, "证书工单")
-	assert.Equal(s.T(), "证书过期", cases1[0].RootCause)
+	assert.Contains(s.T(), rendered1, "证书工单")
+	assert.Contains(s.T(), rendered1, "证书过期")
 	callsAfterFirst := len(s.polishLog)
 
-	cases2, ok2 := s.polishRT.Merge(context.Background(), res, "推送收不到", true)
+	rendered2, ok2 := s.polishRT.Render(context.Background(), res, "推送收不到", true, "")
 	require.True(s.T(), ok2)
-	assert.Equal(s.T(), cases1, cases2, "同案例同文本缓存命中——结果一致")
+	assert.Equal(s.T(), rendered1, rendered2, "同案例同文本缓存命中——结果一致")
 	assert.Equal(s.T(), callsAfterFirst, len(s.polishLog), "缓存命中零新增 LLM 调用")
 
-	// 文本变更 → hash 失效 → 重新润色
+	// 文本变更 → hash 失效 → 重新渲染
 	res[0].Text += "（补充：轮换后重启服务）"
-	_, ok3 := s.polishRT.Merge(context.Background(), res, "推送收不到", true)
+	_, ok3 := s.polishRT.Render(context.Background(), res, "推送收不到", true, "")
 	require.True(s.T(), ok3)
 	assert.Greater(s.T(), len(s.polishLog), callsAfterFirst, "hash 变化触发重新润色")
 }

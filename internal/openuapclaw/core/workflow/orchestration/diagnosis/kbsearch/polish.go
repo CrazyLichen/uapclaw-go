@@ -1,18 +1,18 @@
 package kbsearch
 
-// polish.go 历史案例结论润色（31.5y）：query 经 {question} 槽注入 + 多条案例
-// 结构化润色（LLM 输出 JSON：root_cause + steps[]；2026-12-18 用户定稿——kbsearch
-// 结论统一代码层组装为 "##问题根因/##排查方案" 固定格式，润色只负责内容提炼，
-// 失败降级为确定性分句拼装，任何情况下不再回落检索原文全文）。
-// 单案例润色结果按 `doc_id + sha256(question+案例文本)` 缓存（重放幂等）。
-// Solution 字段承载组装后的全文，结构化根因字段仍由 kbsearch_node 候选聚合承担。
+// polish.go 知识库结论整体渲染（31.5y → 2026-12-18 用户定稿二改）：kbsearch
+// 结论不再由代码拼装，history/business 统一由 LLM **整体一次渲染**为固定格式
+// （##问题根因/##排查方案，来源标签由代码注入提示词、LLM 原样引用）。
+// history 一次渲染一个案例（Top1 直答语义，2026-12-16 定稿）；business 一次
+// 渲染全部命中。渲染结果按 `top_doc_id + sha256(query+标签+案例文本+根因参考)`
+// 缓存。LLM 两败（重试一次）→ 确定性拼装兜底（buildProposal 侧 polishCases +
+// assembleProposal），任何情况下不回落检索原文全文。
 // 对应 Python 代码：无（诊断沉淀输出侧新增能力，上游无对应物）。
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -28,9 +28,8 @@ const logComponentPolish = logger.ComponentAgentCore
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// polishTemplate 外置润色提示词模板名（prompts 包 workspace 覆盖优先加载，
-// embed 兜底；{question} 问题槽调用期注入实际查询——内置默认含槽位，
-// 覆盖版提示词同样可用该槽）。
+// polishTemplate 外置渲染提示词模板名（prompts 包 workspace 覆盖优先加载，
+// embed 兜底；{question} 问题槽调用期注入实际查询）。
 const polishTemplate = "polish_zh.md"
 
 // questionSlot 模板问题槽占位符
@@ -38,23 +37,24 @@ const questionSlot = "{question}"
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// PolishedCase 单案例结构化润色结果（buildProposal 组装固定格式的原料）。
+// renderItem 渲染输入单案例（标签+文本）
+type renderItem struct {
+	docID string
+	label string
+	text  string
+}
+
+// PolishedCase 单案例确定性降级素材（LLM 渲染失败时 assembleProposal 的原料）。
 type PolishedCase struct {
 	// SourceLabel 来源标签（history: 历史问题《标题(问题ID)》/ business: 业务文档《文档名》）
 	SourceLabel string
-	// RootCause 根因概括（LLM 产出；确定性降级时由 metadata brief/要点句承载）
+	// RootCause 根因概括（metadata brief/要点句承载）
 	RootCause string
 	// Steps 排查动作列表（≤3 条）
 	Steps []string
 }
 
-// polishedPayload LLM JSON 输出载体
-type polishedPayload struct {
-	RootCause string   `json:"root_cause"`
-	Steps     []string `json:"steps"`
-}
-
-// CasePolishCache 润色缓存（doc_id+hash 键；实现=kbadmin 案例台账 metadata_json
+// CasePolishCache 渲染缓存（doc_id+hash 键；实现=kbadmin 案例台账 metadata_json
 // 自由键——31.5x enrich 自由键通道自动回灌检索面）
 type CasePolishCache interface {
 	// GetPolish 缓存读取（hash 匹配才返回——文本变更自动失效）
@@ -63,12 +63,12 @@ type CasePolishCache interface {
 	PutPolish(ctx context.Context, docID, hash, text string) error
 }
 
-// PolishRuntime 润色运行时（invoke 缝形态与 ExtractRuntime 同款；nil invoke =
-// 不可用 → buildProposal 走确定性拼装路径）
+// PolishRuntime 结论渲染运行时（invoke 缝形态与 ExtractRuntime 同款；nil invoke
+// = 不可用 → buildProposal 走确定性拼装路径）
 type PolishRuntime struct {
-	// invoke LLM 调用缝（单案例粒度）
+	// invoke LLM 调用缝（整体渲染粒度）
 	invoke func(ctx context.Context, prompt string) (string, error)
-	// cache 润色缓存（nil = 不缓存——每次重算）
+	// cache 渲染缓存（nil = 不缓存——每次重算）
 	cache CasePolishCache
 }
 
@@ -99,15 +99,18 @@ func NewPolishRuntimeWithInvoke(fn func(ctx context.Context, prompt string) (str
 	return &PolishRuntime{invoke: fn, cache: cache}
 }
 
-// Merge 多案例结构化润色主入口：逐案例按"用户问题+案例文本"润色为 JSON
-// （缓存优先，解析失败重试一次）→ 返回带来源标签的结构化结果。任一案例润色
-// 两败 → 该案例确定性降级（分句要点，不回落原文全文）；输入空 → ok=false。
-func (p *PolishRuntime) Merge(ctx context.Context, res []common.RetrievalResult,
-	query string, history bool) ([]PolishedCase, bool) {
+// Render 整体渲染主入口（2026-12-18 用户定稿二改）：一次 LLM 调用把命中案例
+// 渲染为最终固定格式全文。history 只喂 Top1 案例（一次一个案例）；business 喂
+// 全部命中。缓存键 = top_doc_id + sha256(query+根因参考+标签+案例文本)。
+// 格式校验（两分节标题+来源引导齐备）失败重试一次；两败返回 ok=false（调用方
+// 确定性拼装兜底）。
+func (p *PolishRuntime) Render(ctx context.Context, res []common.RetrievalResult,
+	query string, history bool, structuredRC string) (string, bool) {
 	if p == nil || len(res) == 0 {
-		return nil, false
+		return "", false
 	}
-	out := make([]PolishedCase, 0, len(res))
+	// 案例集：history Top1 单案例；business 全命中（doc_id 去重保序）
+	items := make([]renderItem, 0, len(res))
 	seen := map[string]bool{}
 	for _, r := range res {
 		docID := r.DocID
@@ -115,33 +118,103 @@ func (p *PolishRuntime) Merge(ctx context.Context, res []common.RetrievalResult,
 			docID, _ = r.Metadata["doc_id"].(string)
 		}
 		if docID == "" || seen[docID] {
-			continue // 无主键/重复案例跳过（编号必须稳定映射 doc_id）
+			continue
 		}
 		seen[docID] = true
-		pc := PolishedCase{SourceLabel: sourceLabel(r, docID, history)}
-		if payload, cached := p.polishOne(ctx, docID, r.Text, query); payload != nil {
-			pc.RootCause = strings.TrimSpace(payload.RootCause)
-			pc.Steps = cleanSteps(payload.Steps)
-			if cached {
-				logger.Debug(logComponentPolish).Str("doc_id", docID).Msg("polish cache hit")
-			}
-		} else {
-			// 润色两败：确定性降级（分句要点）——绝不回落原文全文
-			pc.RootCause = fallbackRootCause(r)
-			pc.Steps = fallbackSteps(r.Text)
-			logger.Warn(logComponentPolish).
-				Str("doc_id", docID).
-				Msg("polish degraded to deterministic fallback")
+		items = append(items, renderItem{docID: docID, label: sourceLabel(r, docID, history), text: r.Text})
+		if history {
+			break // Top1 直答语义：history 一次渲染一个案例
 		}
-		out = append(out, pc)
 	}
-	if len(out) == 0 {
-		return nil, false
+	if len(items) == 0 {
+		return "", false
+	}
+
+	topID := items[0].docID
+	hash := polishHash(query + "\x00" + structuredRC + "\x00" + renderFingerprint(items))
+	if p.cache != nil {
+		if v, hit := p.cache.GetPolish(ctx, topID, hash); hit && validRender(v) {
+			return v, true
+		}
+	}
+	if p.invoke == nil {
+		return "", false
+	}
+
+	prompt := renderPolishPrompt(query) + renderCaseBlocks(items, structuredRC)
+	var out string
+	for attempt := 0; attempt < 2; attempt++ {
+		resp, err := p.invoke(ctx, prompt)
+		if err != nil {
+			logger.Warn(logComponentPolish).Err(err).
+				Str("event_type", "LLM_CALL_ERROR").
+				Str("method", "PolishRender").
+				Int("attempt", attempt).
+				Str("top_doc", topID).
+				Msg("polish render invoke failed")
+			continue
+		}
+		if validRender(resp) {
+			out = strings.TrimSpace(resp)
+			break
+		}
+		logger.Warn(logComponentPolish).
+			Int("attempt", attempt).
+			Str("top_doc", topID).
+			Msg("polish render output missing required sections, retry")
+	}
+	if out == "" {
+		return "", false
+	}
+	if p.cache != nil {
+		if perr := p.cache.PutPolish(ctx, topID, hash, out); perr != nil {
+			logger.Warn(logComponentPolish).Err(perr).
+				Str("doc_id", topID).
+				Msg("polish cache put failed, skip")
+		}
 	}
 	logger.Info(logComponentPolish).
-		Int("cases", len(out)).
-		Msg("polish merged (structured)")
+		Str("top_doc", topID).
+		Int("cases", len(items)).
+		Msg("polish rendered (whole-proposal)")
 	return out, true
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// renderFingerprint 渲染指纹素材（标签+文本拼接——query/根因参考另行入键）
+func renderFingerprint(items []renderItem) string {
+	var b strings.Builder
+	for _, it := range items {
+		b.WriteString(it.label)
+		b.WriteString("\x00")
+		b.WriteString(it.text)
+		b.WriteString("\x00")
+	}
+	return b.String()
+}
+
+// renderCaseBlocks 案例块拼接（每案例带"来源："标签行——LLM 渲染根因行时
+// 原样引用；history 结构化根因作为参考提示注入）
+func renderCaseBlocks(items []renderItem, structuredRC string) string {
+	var b strings.Builder
+	if structuredRC != "" {
+		fmt.Fprintf(&b, "根因参考（优先采用，不得改写为其他结论）：%s\n\n", structuredRC)
+	}
+	for i, it := range items {
+		fmt.Fprintf(&b, "【案例%d】\n来源：%s\n案例文本：\n%s\n\n", i+1, it.label, it.text)
+	}
+	return b.String()
+}
+
+// validRender 渲染结果格式校验（两分节标题齐备且根因行含"根据"来源引导）
+func validRender(out string) bool {
+	s := strings.TrimSpace(out)
+	if s == "" {
+		return false
+	}
+	return strings.Contains(s, "##问题根因") && strings.Contains(s, "##排查方案") &&
+		strings.Contains(s, "根据")
 }
 
 // sourceLabel 来源标签组装（history: 历史问题《title(problem_id)》；
@@ -186,106 +259,6 @@ func sourceLabel(r common.RetrievalResult, docID string, history bool) string {
 		}
 	}
 	return fmt.Sprintf("业务文档《%s》", name)
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// polishOne 单案例结构化润色（缓存优先；hash=用户问题+案例文本 sha256——润色
-// 输出依赖问题，query 变更自动失效）。LLM 输出 JSON 解析失败重试一次；两败
-// 返回 nil（调用方确定性降级）。旧版自由文本缓存解析失败按未命中处理。
-func (p *PolishRuntime) polishOne(ctx context.Context, docID, text, query string) (*polishedPayload, bool) {
-	hash := polishHash(query + "\x00" + text)
-	if p.cache != nil {
-		if v, hit := p.cache.GetPolish(ctx, docID, hash); hit && v != "" {
-			if payload := parsePolished(v); payload != nil {
-				return payload, true
-			}
-		}
-	}
-	if p.invoke == nil {
-		return nil, false
-	}
-	prompt := renderPolishPrompt(query) + text
-	for attempt := 0; attempt < 2; attempt++ {
-		out, err := p.invoke(ctx, prompt)
-		if err != nil {
-			logger.Warn(logComponentPolish).Err(err).
-				Str("event_type", "LLM_CALL_ERROR").
-				Str("method", "PolishOne").
-				Int("attempt", attempt).
-				Str("doc_id", docID).
-				Msg("polish invoke failed")
-			continue
-		}
-		if payload := parsePolished(out); payload != nil {
-			if p.cache != nil {
-				if raw, merr := json.Marshal(payload); merr == nil {
-					if perr := p.cache.PutPolish(ctx, docID, hash, string(raw)); perr != nil {
-						logger.Warn(logComponentPolish).Err(perr).
-							Str("doc_id", docID).
-							Msg("polish cache put failed, skip")
-					}
-				}
-			}
-			return payload, false
-		}
-		logger.Warn(logComponentPolish).
-			Int("attempt", attempt).
-			Str("doc_id", docID).
-			Msg("polish output not valid JSON, retry")
-	}
-	return nil, false
-}
-
-// parsePolished LLM 输出 → JSON 载体（容错 ```json 围栏与前后杂文——提取首个
-// { 到最后一个 } 平衡段；root_cause 与 steps 全空视为无效）
-func parsePolished(out string) *polishedPayload {
-	s := strings.TrimSpace(out)
-	if s == "" {
-		return nil
-	}
-	// 剥 ```json 围栏（模型常见包裹形态）
-	if strings.HasPrefix(s, "```") {
-		s = strings.TrimPrefix(s, "```json")
-		s = strings.TrimPrefix(s, "```")
-		if i := strings.LastIndex(s, "```"); i >= 0 {
-			s = s[:i]
-		}
-		s = strings.TrimSpace(s)
-	}
-	if !strings.HasPrefix(s, "{") {
-		// 提取首个 { 到最后一个 } 的平衡段（前后杂文容错）
-		l := strings.Index(s, "{")
-		r := strings.LastIndex(s, "}")
-		if l < 0 || r <= l {
-			return nil
-		}
-		s = s[l : r+1]
-	}
-	var p polishedPayload
-	if err := json.Unmarshal([]byte(s), &p); err != nil {
-		return nil
-	}
-	if strings.TrimSpace(p.RootCause) == "" && len(cleanSteps(p.Steps)) == 0 {
-		return nil
-	}
-	return &p
-}
-
-// cleanSteps 步骤清洗（去空/去首尾空白/截断 120 字防御超长）
-func cleanSteps(steps []string) []string {
-	out := make([]string, 0, len(steps))
-	for _, s := range steps {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
-		}
-		if len(s) > 120 {
-			s = s[:120]
-		}
-		out = append(out, s)
-	}
-	return out
 }
 
 // fallbackRootCause 确定性降级根因（metadata 根因摘要优先，缺省取案例首句加
@@ -348,10 +321,9 @@ func truncateRunes(s string, n int) string {
 	return string(rs[:n]) + "…"
 }
 
-// renderPolishPrompt 润色提示词渲染（每次调用 Load——workspace 覆盖文件修改
+// renderPolishPrompt 渲染提示词装载（每次调用 Load——workspace 覆盖文件修改
 // 无需重启即生效，验证友好；读失败回落 embed 由 loader 承担）。
-// {question} 问题槽替换（内置排查建议模板无此槽则原样返回）+ 尾部拼接案例
-// 文本。
+// {question} 问题槽替换 + 尾部拼接案例块（renderCaseBlocks）。
 func renderPolishPrompt(query string) string {
 	tpl, err := diagprompts.Load(polishTemplate)
 	if err != nil || strings.TrimSpace(tpl) == "" {
@@ -365,17 +337,22 @@ func renderPolishPrompt(query string) string {
 }
 
 // builtinPolishPrompt embed 加载失败的兜底提示词（与 polish_zh.md 逐字一致）
-const builtinPolishPrompt = `你是工单排查助手。基于下面的历史案例，结合用户问题提炼排查要点，供现场人员直接执行。
+const builtinPolishPrompt = `你是工单排查助手。基于下面的知识库案例，结合用户问题渲染一版排查结论，供现场人员直接执行。
 
 用户问题：{question}
 
-只输出一个 JSON 对象，不要输出任何其他内容（不要编号、引用标记、前后缀说明或客套语）：
-{"root_cause": "<一句概括根因；根因不明确时以'疑似'开头，不要断言>", "steps": ["<可执行排查动作1>", "<可执行排查动作2>"]}
+只输出如下固定格式的 Markdown，不要输出任何其他内容（不要编号、引用标记、前后缀说明或客套语）：
+##问题根因
+- 根据{来源标签}来看，可能是<一句概括根因；根因不明确时以"疑似"开头，不要断言>
+##排查方案
+- 1. <可执行排查动作>
+- 2. <可执行排查动作>
 
 要求：
-1. 忠于案例原文：只使用案例中出现的事实，不得补充案例外的原因或步骤；案例中与用户问题无关的内容省略，案例未覆盖的点直接省略。
-2. 根因概括自案例"根因→排查步骤→解决方案"链条；业务文档类案例（无故障语义）按文档中与用户问题最相关的内容概括，并以"疑似"开头。
-3. 动作必须具体可执行：指明检查对象与操作方式，不写"检查配置"这类空泛指令；steps 最多 3 条，每条不超过 50 字。
+1. "根据……来看"中的来源标签必须原样使用输入给出的"来源：xxx"标注，不得改写、遗漏或新增案例外引用。
+2. 忠于案例原文：只使用案例中出现的事实，不得补充案例外的原因或步骤；案例中与用户问题无关的内容省略，案例未覆盖的点直接省略。
+3. 排查动作必须具体可执行：指明检查对象与操作方式，不写"检查配置"这类空泛指令；最多 3 条，每条不超过 50 字。
+4. 业务文档类案例（无故障语义）按文档中与用户问题最相关的内容概括，并以"疑似"开头。
 
 历史案例：
 `

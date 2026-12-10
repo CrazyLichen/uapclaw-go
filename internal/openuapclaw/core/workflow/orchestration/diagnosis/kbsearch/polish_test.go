@@ -1,8 +1,8 @@
 package kbsearch
 
-// polish_test.go 结构化润色与固定格式组装单测（2026-12-18 用户定稿：kbsearch
-// 结论统一 "##问题根因/##排查方案" 格式；润色 LLM 输出 JSON，两败确定性降级，
-// 任何情况下不回落原文全文）。
+// polish_test.go 整体渲染与固定格式单测（2026-12-18 用户定稿二改：kbsearch 结论
+// 由 LLM 整体一次渲染为 "##问题根因/##排查方案" 固定格式（history 一次一个案例
+// /business 全命中）；渲染两败确定性降级，任何情况下不回落原文全文）。
 
 import (
 	"context"
@@ -15,82 +15,142 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
 
-// ──────────────────────────── 结构化润色 ────────────────────────────
+// renderOK 合法渲染输出样例
+const renderOK = "##问题根因\n- 根据历史问题《收不到消息(T-1001)》来看，可能是证书过期\n##排查方案\n- 1. 检查证书有效期\n- 2. 更换证书"
 
-// TestParsePolished JSON 解析（裸 JSON / 围栏包裹 / 前后杂文 / 全空无效）
-func TestParsePolished(t *testing.T) {
-	p := parsePolished(`{"root_cause": "证书过期", "steps": ["检查证书有效期", "更换证书"]}`)
-	require.NotNil(t, p)
-	assert.Equal(t, "证书过期", p.RootCause)
-	assert.Len(t, p.Steps, 2)
+// ──────────────────────────── 整体渲染 ────────────────────────────
 
-	// ```json 围栏
-	p = parsePolished("```json\n{\"root_cause\": \"疑似限流\", \"steps\": [\"查网关日志\"]}\n```")
-	require.NotNil(t, p)
-	assert.Equal(t, "疑似限流", p.RootCause)
-
-	// 前后杂文
-	p = parsePolished("好的，以下是结果：\n{\"root_cause\": \"x\", \"steps\": [\"y\"]}\n完毕")
-	require.NotNil(t, p)
-
-	// 全空无效
-	assert.Nil(t, parsePolished(`{"root_cause": "", "steps": []}`))
-	assert.Nil(t, parsePolished("不是 JSON"))
-	assert.Nil(t, parsePolished(""))
-}
-
-// TestMerge_结构化润色与缓存 LLM 返回 JSON → 结构化结果 + 缓存写入；
-// 二次调用缓存命中（invoke 计数不再增长）
-func TestMerge_结构化润色与缓存(t *testing.T) {
+// TestRender_整体渲染与缓存 LLM 返回固定格式 → 透传 + 缓存写入；二次调用缓存
+// 命中（invoke 计数零增长）
+func TestRender_整体渲染与缓存(t *testing.T) {
 	calls := 0
 	rt := NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 		calls++
-		return `{"root_cause": "证书过期", "steps": ["检查证书", "更换证书"]}`, nil
+		assert.Contains(t, prompt, "工单排查助手")
+		assert.Contains(t, prompt, "来源：历史问题《收不到消息(T-1001)》")
+		return renderOK, nil
 	}, newMemPolishCache())
 	res := []common.RetrievalResult{{
 		DocID: "d1", Text: "案例文本",
 		Metadata: map[string]any{"title": "收不到消息", "problem_id": "T-1001"},
 	}}
-	cases, ok := rt.Merge(context.Background(), res, "推送收不到", true)
+	out, ok := rt.Render(context.Background(), res, "推送收不到", true, "")
 	require.True(t, ok)
-	require.Len(t, cases, 1)
-	assert.Equal(t, "历史问题《收不到消息(T-1001)》", cases[0].SourceLabel)
-	assert.Equal(t, "证书过期", cases[0].RootCause)
-	assert.Equal(t, []string{"检查证书", "更换证书"}, cases[0].Steps)
+	assert.Equal(t, renderOK, out)
 	n := calls
-	_, ok = rt.Merge(context.Background(), res, "推送收不到", true)
-	require.True(t, ok)
+	out2, ok2 := rt.Render(context.Background(), res, "推送收不到", true, "")
+	require.True(t, ok2)
+	assert.Equal(t, out, out2)
 	assert.Equal(t, n, calls, "二次应走缓存")
 }
 
-// TestMerge_两败确定性降级 LLM 恒失败 → 分句要点兜底，不回落原文全文
-func TestMerge_两败确定性降级(t *testing.T) {
+// TestRender_History一次一个案例 history 喂两条命中 → 提示词只含 Top1 案例块；
+// business 喂全部命中
+func TestRender_History一次一个案例(t *testing.T) {
+	var historyPrompt, bizPrompt string
+	rt := NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
+		if strings.Contains(prompt, "来源：历史问题") {
+			historyPrompt = prompt
+		} else {
+			bizPrompt = prompt
+		}
+		return renderOK, nil
+	}, nil)
+	res := []common.RetrievalResult{
+		{DocID: "d1", Text: "案例一", Metadata: map[string]any{"title": "收不到消息", "problem_id": "T-1001"}},
+		{DocID: "d2", Text: "案例二", Metadata: map[string]any{"title": "推送失败", "problem_id": "T-1002"}},
+	}
+	_, ok := rt.Render(context.Background(), res, "q", true, "")
+	require.True(t, ok)
+	assert.Contains(t, historyPrompt, "【案例1】")
+	assert.NotContains(t, historyPrompt, "【案例2】", "history 一次渲染一个案例")
+
+	bizRes := []common.RetrievalResult{
+		{DocID: "d1", Text: "案例一", Metadata: map[string]any{"doc_name": "运维手册"}},
+		{DocID: "d2", Text: "案例二", Metadata: map[string]any{"doc_name": "部署指南"}},
+	}
+	_, ok = rt.Render(context.Background(), bizRes, "q", false, "")
+	require.True(t, ok)
+	assert.Contains(t, bizPrompt, "【案例1】")
+	assert.Contains(t, bizPrompt, "【案例2】", "business 渲染全部命中")
+	assert.Contains(t, bizPrompt, "业务文档《运维手册》")
+}
+
+// TestRender_根因参考注入 history 结构化根因作为提示注入（呈现与分类同源）
+func TestRender_根因参考注入(t *testing.T) {
+	var seen string
+	rt := NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
+		seen = prompt
+		return renderOK, nil
+	}, nil)
+	res := []common.RetrievalResult{{DocID: "d1", Text: "x", Metadata: map[string]any{"title": "t", "problem_id": "P1"}}}
+	_, ok := rt.Render(context.Background(), res, "q", true, "TLS 证书过期")
+	require.True(t, ok)
+	assert.Contains(t, seen, "根因参考（优先采用，不得改写为其他结论）：TLS 证书过期")
+}
+
+// TestRender_格式校验失败重试 首次缺分节 → 重试；二次合法 → 成功；恒不合法
+// → 两败 ok=false（走确定性拼装兜底）
+func TestRender_格式校验失败重试(t *testing.T) {
+	calls := 0
+	rt := NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
+		calls++
+		if calls == 1 {
+			return "随意一段没有分节的文本", nil
+		}
+		return renderOK, nil
+	}, nil)
+	res := []common.RetrievalResult{{DocID: "d1", Text: "x", Metadata: map[string]any{"doc_name": "m"}}}
+	out, ok := rt.Render(context.Background(), res, "q", false, "")
+	require.True(t, ok)
+	assert.Equal(t, renderOK, out)
+	require.Equal(t, 2, calls)
+
+	rt2 := NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
+		return "依旧没有分节", nil
+	}, nil)
+	_, ok = rt2.Render(context.Background(), res, "q", false, "")
+	assert.False(t, ok, "两败应降级")
+}
+
+// TestRender_LLM不可用 invoke 报错两败 → ok=false
+func TestRender_LLM不可用(t *testing.T) {
 	rt := NewPolishRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 		return "", errors.New("llm down")
 	}, nil)
-	res := []common.RetrievalResult{{
-		DocID: "d1",
-		Text:  "根因是证书过期。第一步检查有效期；第二步更换证书！第三步重启网关",
-		Metadata: map[string]any{"root_cause_brief": "证书过期"},
-	}}
-	cases, ok := rt.Merge(context.Background(), res, "q", false)
-	require.True(t, ok)
-	require.Len(t, cases, 1)
-	assert.Equal(t, "证书过期", cases[0].RootCause)
-	require.NotEmpty(t, cases[0].Steps)
-	for _, s := range cases[0].Steps {
-		assert.NotContains(t, s, "\n")
-	}
-	// 降级步骤为分句要点而非整段原文
-	assert.LessOrEqual(t, len(cases[0].Steps), 3)
+	res := []common.RetrievalResult{{DocID: "d1", Text: "x"}}
+	_, ok := rt.Render(context.Background(), res, "q", true, "")
+	assert.False(t, ok)
 }
 
-// TestMerge_NilRuntime nil 运行时 → ok=false（buildProposal 走确定性路径）
-func TestMerge_NilRuntime(t *testing.T) {
+// TestRender_NilRuntime nil 运行时 → ok=false（buildProposal 走确定性路径）
+func TestRender_NilRuntime(t *testing.T) {
 	var rt *PolishRuntime
-	_, ok := rt.Merge(context.Background(),
-		[]common.RetrievalResult{{DocID: "d1", Text: "x"}}, "q", true)
+	_, ok := rt.Render(context.Background(),
+		[]common.RetrievalResult{{DocID: "d1", Text: "x"}}, "q", true, "")
 	assert.False(t, ok)
+}
+
+// ──────────────────────────── 确定性兜底素材 ────────────────────────────
+
+// TestFallbackRootCause_摘要优先 metadata root_cause_brief 优先于首句
+func TestFallbackRootCause_摘要优先(t *testing.T) {
+	r := common.RetrievalResult{Text: "根因是证书过期。其余内容",
+		Metadata: map[string]any{"root_cause_brief": "证书过期"}}
+	assert.Equal(t, "证书过期", fallbackRootCause(r))
+
+	r2 := common.RetrievalResult{Text: "根因是证书过期。第二步"}
+	assert.Equal(t, "疑似根因是证书过期", fallbackRootCause(r2))
+
+	assert.Equal(t, "疑似案例要点未覆盖", fallbackRootCause(common.RetrievalResult{}))
+}
+
+// TestFallbackSteps_分句要点 分句取前 3 条；空文本给查看原文指引
+func TestFallbackSteps_分句要点(t *testing.T) {
+	steps := fallbackSteps("第一步查日志。第二步查配置；第三步重启！第四步复核")
+	assert.Len(t, steps, 3)
+	assert.Equal(t, "第一步查日志", steps[0])
+	assert.Contains(t, fallbackSteps("")[0], "查看案例原文")
 }
 
 // ──────────────────────────── 来源标签 ────────────────────────────
@@ -112,9 +172,9 @@ func TestSourceLabel(t *testing.T) {
 	assert.Equal(t, "业务文档《d3》", sourceLabel(common.RetrievalResult{DocID: "d3"}, "d3", false))
 }
 
-// ──────────────────────────── 固定格式组装 ────────────────────────────
+// ──────────────────────────── 固定格式兜底组装 ────────────────────────────
 
-// TestAssembleProposal 固定格式：结构化根因优先 + 来源内嵌 + 连续编号
+// TestAssembleProposal 固定格式兜底：结构化根因优先 + 来源内嵌 + 连续编号
 func TestAssembleProposal(t *testing.T) {
 	cases := []PolishedCase{
 		{SourceLabel: "历史问题《收不到消息(T-1001)》", RootCause: "润色概括", Steps: []string{"查日志"}},
@@ -128,11 +188,11 @@ func TestAssembleProposal(t *testing.T) {
 	assert.Contains(t, out, "- 1. 查日志")
 	assert.Contains(t, out, "- 2. 查配置")
 	assert.Contains(t, out, "- 3. 重连")
-	// 结构化根因只覆盖首行（后续行用润色概括——第二行已断言"配置错误"）
+	// 结构化根因只覆盖首行（后续行用兜底概括——第二行已断言"配置错误"）
 	assert.Equal(t, strings.Index(out, "##排查方案"), strings.LastIndex(out, "##排查方案"), "排查方案节唯一")
 }
 
-// TestAssembleProposal_空结构化根因 history 无候选聚合时回落润色概括
+// TestAssembleProposal_空结构化根因 无候选聚合时回落案例概括
 func TestAssembleProposal_空结构化根因(t *testing.T) {
 	out := assembleProposal([]PolishedCase{
 		{SourceLabel: "业务文档《运维手册》", RootCause: "疑似参数配置不当", Steps: []string{"核对参数"}},
