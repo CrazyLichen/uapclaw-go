@@ -12,9 +12,30 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	fembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 )
+
+// newArchiveDomainCfg 指定 config_json 的测试域构造（统一问题生成用例消费）。
+func newArchiveDomainCfg(t *testing.T, cfg string) (*Domain, *Store) {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := OpenStore(filepath.Join(dir, "kbadmin.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	factory := NewRetrievalKBFactory(filepath.Join(dir, "collections"))
+	require.NoError(t, factory.CreateCollection(context.Background(), "hist1", cfg))
+	require.NoError(t, store.KB().Create(&KBInfo{ID: "hist1", Name: "历史库", Type: "document", ConfigJSON: cfg}))
+	svc, err := NewKBService(store, factory)
+	require.NoError(t, err)
+	origChunk, origKB := chunkEmbedFactory, kbEmbedFactory
+	chunkEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
+	kbEmbedFactory = func(KBConfig) (fembedding.BaseEmbedding, error) { return &fakeSvcEmbed{}, nil }
+	t.Cleanup(func() { chunkEmbedFactory, kbEmbedFactory = origChunk, origKB })
+	search := &SearchService{store: store, kbFactory: factory}
+	return &Domain{KB: svc, Search: search}, store
+}
 
 // newFullArchiveDomain 构造测试域（graph 类型系统库形态：父子切分 config）。
 func newFullArchiveDomain(t *testing.T) (*Domain, *Store) {
@@ -84,40 +105,54 @@ func TestArchiveCaseDoc_全链(t *testing.T) {
 	assert.Equal(t, drow.CreatedAt, drow2.CreatedAt, "kb_doc 行不重建")
 }
 
-// TestArchiveCaseQuestions_两步落库 QuestionsJSON 追加（幂等去重）+ gq 向量行。
-func TestArchiveCaseQuestions_两步落库(t *testing.T) {
-	d, store := newFullArchiveDomain(t)
-	doc := reranker.Document{ID: "case_002", Text: strings.Repeat("案例正文，触发切分。", 200), Metadata: map[string]any{
-		"title": "证书工单", "root_cause_brief": "证书过期",
-	}}
-	parents, _, aerr := d.ArchiveCaseDoc(context.Background(), "hist1", "case_002", doc, nil)
-	require.NoError(t, aerr)
-	require.Len(t, parents, 1)
-	parentID := parents[0]
+// TestArchiveCaseDoc_统一问题生成 归档链增强问题生成（2026-12-10 统一流程）：
+// 库级 enhance 开 → 单次调用产出问题落锚点子块 QuestionsJSON；enhance 关 /
+// LLM 未装配 → 软跳过不阻断归档。
+func TestArchiveCaseDoc_统一问题生成(t *testing.T) {
+	origLLM, origInvoke := enhanceLLMHook, invokeTextHook
+	t.Cleanup(func() { enhanceLLMHook, invokeTextHook = origLLM, origInvoke })
+	enhanceLLMHook = func(string) (*llm.Model, string) { return &llm.Model{}, "test" }
+	invokeTextHook = func(ctx context.Context, client *llm.Model, prompt string) (string, error) {
+		return "推送收不到如何排查？\n证书过期怎么处理？", nil
+	}
 
-	require.NoError(t, d.ArchiveCaseQuestions(context.Background(), "hist1", parentID, "case_002", "证书工单",
-		[]string{"推送收不到如何排查", "证书过期怎么处理"}))
-	meta, err := store.Chunk().GetMeta(parentID)
+	// ①enhance 开：问题落锚点子块台账行
+	d, store := newArchiveDomainCfg(t, `{"chunker":{"type":"text","chunk_size":512,"chunk_overlap":50,
+		"enable_parent_child":true,"parent_chunk_size":4096},"enhance":{"enabled":true,"question_count":3}}`)
+	doc := reranker.Document{ID: "case_gq1", Text: strings.Repeat("案例正文，触发切分。", 200),
+		Metadata: map[string]any{"title": "证书工单"}}
+	parents, childs, aerr := d.ArchiveCaseDoc(context.Background(), "hist1", "case_gq1", doc, nil)
+	require.NoError(t, aerr)
+	require.NotEmpty(t, childs, "父子切分应有子块")
+	anchorID := childs[0] // 锚定首子块（拍板语义）
+	meta, err := store.Chunk().GetMeta(anchorID)
 	require.NoError(t, err)
 	assert.Contains(t, meta.QuestionsJSON, "推送收不到如何排查")
+	assert.Contains(t, meta.QuestionsJSON, "证书过期怎么处理")
+	_ = parents
 
-	// 幂等：同串重复追加不翻倍
-	require.NoError(t, d.ArchiveCaseQuestions(context.Background(), "hist1", parentID, "case_002", "证书工单",
-		[]string{"推送收不到如何排查"}))
-	meta2, err := store.Chunk().GetMeta(parentID)
+	// ②enhance 关：软跳过，归档照常
+	d2, store2 := newArchiveDomainCfg(t, `{"chunker":{"type":"text","chunk_size":512,"chunk_overlap":50,
+		"enable_parent_child":true,"parent_chunk_size":4096}}`)
+	doc2 := reranker.Document{ID: "case_gq2", Text: strings.Repeat("案例正文，触发切分。", 200),
+		Metadata: map[string]any{"title": "限流工单"}}
+	_, childs2, aerr2 := d2.ArchiveCaseDoc(context.Background(), "hist1", "case_gq2", doc2, nil)
+	require.NoError(t, aerr2)
+	m2, err := store2.Chunk().GetMeta(childs2[0])
 	require.NoError(t, err)
-	assert.NotContains(t, meta2.QuestionsJSON, "推送收不到如何排查\",\"推送收不到如何排查", "同串追加应去重")
+	assert.Empty(t, m2.QuestionsJSON, "enhance 关 → 不生成问题")
 
-	// 短案例（无父子）：childIDs 回退——问题关联子块
-	short := reranker.Document{ID: "case_003", Text: "表象：推送收不到", Metadata: map[string]any{"title": "短案例"}}
-	_, childs, aerr := d.ArchiveCaseDoc(context.Background(), "hist1", "case_003", short, nil)
-	require.NoError(t, aerr)
-	require.Len(t, childs, 1)
-	require.NoError(t, d.ArchiveCaseQuestions(context.Background(), "hist1", childs[0], "case_003", "短案例",
-		[]string{"推送收不到怎么解决"}))
-	m3, err := store.Chunk().GetMeta(childs[0])
+	// ③LLM 未装配：软跳过
+	enhanceLLMHook = func(string) (*llm.Model, string) { return nil, "" }
+	d3, store3 := newArchiveDomainCfg(t, `{"chunker":{"type":"text","chunk_size":512,"chunk_overlap":50,
+		"enable_parent_child":true,"parent_chunk_size":4096},"enhance":{"enabled":true,"question_count":3}}`)
+	doc3 := reranker.Document{ID: "case_gq3", Text: strings.Repeat("案例正文，触发切分。", 200),
+		Metadata: map[string]any{"title": "降级工单"}}
+	_, childs3, aerr3 := d3.ArchiveCaseDoc(context.Background(), "hist1", "case_gq3", doc3, nil)
+	require.NoError(t, aerr3)
+	m3, err := store3.Chunk().GetMeta(childs3[0])
 	require.NoError(t, err)
-	assert.Contains(t, m3.QuestionsJSON, "推送收不到怎么解决")
+	assert.Empty(t, m3.QuestionsJSON, "LLM 未装配 → 软跳过不生成")
 }
 
 // metasOf 台账行数辅助

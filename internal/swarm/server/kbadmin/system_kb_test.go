@@ -38,6 +38,12 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 	require.Equal(t, "auto", cBiz.Chunker.Type) // 31.5b：业务库切分策略 auto
 	require.Equal(t, 500, cBiz.Chunker.ChunkSize)
 	require.Equal(t, 50, cBiz.Chunker.ChunkOverlap)
+	// 2026-12-10 用户拍板：业务库开父子分块（父块缺省 4096 对齐 WeKnora）
+	require.True(t, cBiz.Chunker.EnableParentChild)
+	require.Equal(t, 4096, cBiz.Chunker.ParentChunkSize)
+	// 2026-12-10 恢复库级增强：两系统库 enhance 开、问题数 3
+	require.True(t, cBiz.Enhance.Enabled)
+	require.Equal(t, 3, cBiz.Enhance.QuestionCount)
 
 	cHist := ParseKBConfig(hist.ConfigJSON)
 	// 31.5x：历史库父子切分定稿——子块 512/50，父块 4096（原 4000/0 整单不切
@@ -46,6 +52,9 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 	require.Equal(t, 50, cHist.Chunker.ChunkOverlap)
 	require.True(t, cHist.Chunker.EnableParentChild)
 	require.Equal(t, 4096, cHist.Chunker.ParentChunkSize)
+	// 2026-12-10 恢复库级增强：历史库归档统一走 enhance 问题生成
+	require.True(t, cHist.Enhance.Enabled)
+	require.Equal(t, 3, cHist.Enhance.QuestionCount)
 }
 
 // TestUpsertSystemKBs_幂等指纹一致 已存在且 embedding 指纹一致 → 跳过（不重建）

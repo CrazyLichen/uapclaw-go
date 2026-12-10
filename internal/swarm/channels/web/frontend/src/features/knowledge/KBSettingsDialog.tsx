@@ -5,7 +5,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { KBListItem, WizardChunkerConfig } from './knowledgePresentation';
-import { extractChunker, buildKBConfigJSON, validateBasic, validateChunker, needsReparseHint, CHUNKER_STRATEGY_OPTIONS } from './kbSettingsPresentation';
+import { extractChunker, buildKBConfigJSON, extractEnhance, buildKBConfigEnhanceJSON, validateBasic, validateChunker, validateEnhance, needsReparseHint, CHUNKER_STRATEGY_OPTIONS, type KBEnhanceConfig } from './kbSettingsPresentation';
 
 // KBSettingsDialogProps 弹窗入参（父组件负责调 API 与刷新）
 interface KBSettingsDialogProps {
@@ -35,6 +35,11 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
   const [chunker, setChunker] = useState<WizardChunkerConfig>(initialChunker);
   const [chunkerError, setChunkerError] = useState('');
   const [confirmReparse, setConfirmReparse] = useState(false);
+  // 库级增强（2026-12-10 恢复）：问题生成开关/模型/问题数——独立保存不走
+  // 重解析确认（增强是解析后处理，改配置不触发全库重建）
+  const initialEnhance = useMemo(() => extractEnhance(kb.config_json), [kb.config_json]);
+  const [enhance, setEnhance] = useState<KBEnhanceConfig>(initialEnhance);
+  const [enhanceError, setEnhanceError] = useState('');
 
   // saveBasic 保存基本信息（校验失败显示错误不派发）
   const saveBasic = () => {
@@ -50,6 +55,14 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
     if (err) return;
     if (needsReparseHint(initialChunker, chunker)) { setConfirmReparse(true); return; }
     onSetConfig(buildKBConfigJSON(kb.config_json, chunker));
+  };
+
+  // saveEnhance 保存增强配置（独立派发，无重解析确认）
+  const saveEnhance = () => {
+    const err = validateEnhance(enhance);
+    setEnhanceError(err);
+    if (err) return;
+    onSetConfig(buildKBConfigEnhanceJSON(kb.config_json, enhance));
   };
 
   // confirmReparseAndSubmit 确认后派发
@@ -137,6 +150,36 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
             <button type="button" className="self-start rounded border px-2 py-0.5 text-xs" data-testid="kb-settings-chunker-save" onClick={saveChunker}>
               {t('knowledge.save')}
             </button>
+            {/* 库级 AI 增强（问题生成）——2026-12-10 恢复库级配置；独立保存 */}
+            <div className="mt-2 flex flex-col gap-2 border-t pt-2" data-testid="kb-settings-enhance">
+              <span className="text-xs font-medium">{t('knowledge.enhanceSection')}</span>
+              <label className="flex items-center gap-2">
+                <input type="checkbox" data-testid="kb-settings-enhance-enabled"
+                  checked={enhance.enabled}
+                  onChange={(e) => setEnhance({ ...enhance, enabled: e.target.checked })} />
+                <span className="text-xs text-text-secondary">{t('knowledge.enhanceToggle')}</span>
+              </label>
+              {enhance.enabled && (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs text-text-secondary">{t('knowledge.enhanceModel')}</span>
+                    <input className="rounded border px-2 py-1" data-testid="kb-settings-enhance-model"
+                      value={enhance.model}
+                      onChange={(e) => setEnhance({ ...enhance, model: e.target.value })} />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs text-text-secondary">{t('knowledge.enhanceQuestionCount')}</span>
+                    <input type="number" min={1} max={10} className="rounded border px-2 py-1" data-testid="kb-settings-enhance-count"
+                      value={enhance.question_count}
+                      onChange={(e) => setEnhance({ ...enhance, question_count: Number(e.target.value) })} />
+                  </label>
+                </>
+              )}
+              {enhanceError && <span className="text-xs text-red-500" data-testid="kb-settings-enhance-error">{t(`knowledge.settingsError.${enhanceError}`, enhanceError)}</span>}
+              <button type="button" className="self-start rounded border px-2 py-0.5 text-xs" data-testid="kb-settings-enhance-save" onClick={saveEnhance}>
+                {t('knowledge.save')}
+              </button>
+            </div>
           </div>
         )}
 

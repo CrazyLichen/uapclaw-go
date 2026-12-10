@@ -27,14 +27,11 @@ type Deps struct {
 	// Archive 案例文本归档执行（31.5x：kbadmin.Domain.ArchiveCaseDoc 闭包绑定
 	// 历史库 KBID——案例文本统一走 kbadmin pipeline 台账/父子切分/富化键集；
 	// 31.5y：extraDocs=图片附件 caption 形态文档；2026-12-17 修复：返回双 ID
-	// ——parentChunkID 父块（问题提取关联）/anchorChunkID 首子块（边 chunk_id
+	// ——2026-12-10 收窄：仅需 anchorChunkID 首子块（边 chunk_id
 	// 锚定，与 KB tripleStep"边锚源子块"契约统一——父块不进索引锚不中）；
 	// nil = 装配缺位 → 案例文档跳过（边照常落库，缺位语义与 deps/KB nil 同构）
 	Archive func(ctx context.Context, docID string, caseDoc reranker.Document,
 		extraDocs []reranker.Document) (parentChunkID, anchorChunkID string, err error)
-	// ArchiveQuestions 案例检索问题两步落库（31.5y：QuestionsJSON 追加 + gq
-	// 向量行——kbadmin.Domain.ArchiveCaseQuestions 闭包）；nil 跳过
-	ArchiveQuestions func(ctx context.Context, docID, chunkID, docName string, questions []string) error
 	// Lookup 边级字段查询（装配层闭包：caption embedding+过滤+端点等值校验）
 	Lookup EdgeLookup
 	// SymptomNeighbor 表象实体近邻（归类边 subject 侧比对）
@@ -201,7 +198,7 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		"discriminative":   dedupIn.Steps,
 		"source_scope":     string(st.Conclusion.SourceScope),
 	}}
-	parentChunkID, anchorChunkID := "", ""
+	anchorChunkID := ""
 	if d.Archive == nil {
 		logger.Warn(logComponentSettle).
 			Str("case_doc", caseDocID).
@@ -211,7 +208,7 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 		if aerr != nil {
 			return fmt.Errorf("settle archive: archive case doc: %w", aerr)
 		}
-		parentChunkID, anchorChunkID = parentID, anchorID
+		_, anchorChunkID = parentID, anchorID
 	}
 	// 边锚定保底（2026-12-17 修复：锚=首子块；切分产物空等异常形态回退
 	// caseDocID 并 Warn——锚不中但边不丢，级联删由 doc_id 承担）
@@ -221,17 +218,9 @@ func archiveNewCase(ctx context.Context, d *Deps, st *diagstate.DiagnosisState,
 			Msg("settle archive: anchor chunk id empty, edge falls back to case doc id")
 		anchorChunkID = caseDocID
 	}
-	// ⑤c 检索问题落库（31.5y：QuestionsJSON 追加 + gq 向量行，关联父块；
-	// Archive 缺位（无父块）或问题空 → 跳过）
-	if d.ArchiveQuestions != nil && parentChunkID != "" && len(dedupIn.Questions) > 0 {
-		if qerr := d.ArchiveQuestions(ctx, caseDocID, parentChunkID, fmt.Sprint(caseDoc.Metadata["title"]), dedupIn.Questions); qerr != nil {
-			// 问题落库失败降级：案例照常归档（Warn 带上下文——边/tail 不受影响）
-			logger.Warn(logComponentSettle).Err(qerr).
-				Str("case_doc", caseDocID).
-				Str("parent_chunk_id", parentChunkID).
-				Msg("settle questions archive failed, case archived without gq")
-		}
-	}
+	// （⑤c 检索问题落库退役 2026-12-10：历史库 gq 统一由 ArchiveCaseDoc
+	// 归档链 archiveCaseQuestions 生成——一次 LLM 调用锚首子块，替代 settle
+	// 抽取顺带产出）
 	// 新边：metadata 全套（doc_id=案例 doc id——DeleteDocuments 级联删边；
 	// chunk_id=首子块——图扩锚定，2026-12-17 修复）
 	inserts := make([]common.Triple, 0, len(dr.ToInsert))
@@ -328,11 +317,8 @@ func degradeExtractOut(st *diagstate.DiagnosisState) *ExtractOut {
 		SymptomBrief:   st.Features.Symptom,
 		RootCauseBrief: st.Conclusion.RootCause,
 	}
-	// 31.5y：降级路径问题确定性兜底（抽取失败/无 LLM 时 gq 素材不落空——
-	// 表象短句本身就是天然检索问法）
-	if sb := out.SymptomBrief; sb != "" {
-		out.Questions = []string{sb + " 如何排查处理"}
-	}
+	// （2026-12-10 退役：降级路径问题兜底随 questions 字段移除——历史库 gq
+	// 统一由 kbadmin 归档链 archiveCaseQuestions 生成）
 	if st.Conclusion.RootCause != "" && st.Conclusion.Solution != "" {
 		out.Triples = append(out.Triples, edgeTriple(st.Features.Symptom, "归类", st.Conclusion.RootCause))
 	}

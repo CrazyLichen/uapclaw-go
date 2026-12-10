@@ -264,9 +264,11 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
               )}
               {(hits ?? []).map((hit, i) => {
                 const locators = describeLocators(parseLocators(hit.locators));
-                // 31.5d：条目级命中来源（legs 精确 > 生成问题 > 模式级 source 兜底；未知值不渲染徽标）
-                const LEGS_KEYS = ['vector', 'sparse', 'hybrid', 'vector+sparse', 'generated_question'] as const;
-                const legsBadge = (hit.legs ?? (hit.source === 'generated_question' ? 'generated_question' : hit.source)) as typeof LEGS_KEYS[number] | '';
+                // 31.5d：条目级命中来源（legs 精确 > 模式级 source 兜底；未知值不渲染徽标。
+                // 2026-12-10：generated_question 独立徽标退役——gq 换回正文，
+                // 问题增强走独立 gq_hit 徽标，与腿/图扩展并存）
+                const LEGS_KEYS = ['vector', 'sparse', 'hybrid', 'vector+sparse'] as const;
+                const legsBadge = (hit.legs ?? hit.source) as typeof LEGS_KEYS[number] | '';
                 const legsKnown = LEGS_KEYS.includes(legsBadge as typeof LEGS_KEYS[number]);
                 return (
                   <button
@@ -326,6 +328,28 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                           {t('knowledge.hitSourceTriples', {
                             defaultValue: '三元组: {{summary}}',
                             summary: hit.graph_source_triples.map((tr) => `${tr.subject ?? ''} ${tr.predicate ?? ''} ${tr.object ?? ''}`).join('；'),
+                          })}
+                        </span>
+                      )}
+                      {/* 问题增强标志（gq 行换回正文命中；与腿/图扩展并存） */}
+                      {hit.gq_hit && (
+                        <span
+                          className="search-hit__gq rounded bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900 dark:text-amber-300"
+                          data-testid={`search-hit-gq-${i}`}
+                        >
+                          {t('knowledge.hitGQ', { defaultValue: '问题增强' })}
+                        </span>
+                      )}
+                      {/* 命中生成问题列表（gq 行换回正文时捕获；与三元组行分开展示） */}
+                      {hit.questions && hit.questions.length > 0 && (
+                        <span
+                          className="search-hit__gq-questions text-text-secondary"
+                          data-testid={`search-hit-gq-questions-${i}`}
+                          title={hit.questions.join('；')}
+                        >
+                          {t('knowledge.hitQuestions', {
+                            defaultValue: '问题增强: {{summary}}',
+                            summary: hit.questions.join('；'),
                           })}
                         </span>
                       )}

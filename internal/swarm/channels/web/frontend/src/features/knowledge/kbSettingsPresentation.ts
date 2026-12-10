@@ -44,6 +44,51 @@ export function buildKBConfigJSON(configJson: string, chunker: WizardChunkerConf
 // legacy 前端展示为 text——两者同为定长递归切分语义，用户口径统一叫 text）
 export const CHUNKER_STRATEGY_OPTIONS = ['auto', 'heading', 'heuristic', 'recursive', 'legacy'] as const;
 
+// KBEnhanceConfig 库级 AI 增强（问题生成）配置（2026-12-10 恢复库级解析；
+// 库级不支持自定义指令——doc 级保留）
+export interface KBEnhanceConfig {
+  enabled: boolean;
+  model: string;
+  question_count: number;
+}
+
+// DEFAULT_ENHANCE 默认增强配置（与后端 EnhanceConfig 缺省口径一致：关/3 问）
+export const DEFAULT_ENHANCE: KBEnhanceConfig = { enabled: false, model: '', question_count: 3 };
+
+// extractEnhance 从 config_json 提取增强配置（坏 JSON/缺段回退默认）
+export function extractEnhance(configJson: string): KBEnhanceConfig {
+  try {
+    const c = JSON.parse(configJson) as { enhance?: Partial<KBEnhanceConfig> };
+    const e = (typeof c === 'object' && c !== null ? c.enhance : undefined) ?? {};
+    return {
+      enabled: e.enabled === true,
+      model: typeof e.model === 'string' ? e.model : '',
+      question_count: Number.isFinite(e.question_count) && (e.question_count ?? 0) > 0
+        ? e.question_count! : DEFAULT_ENHANCE.question_count,
+    };
+  } catch {
+    return { ...DEFAULT_ENHANCE };
+  }
+}
+
+// buildKBConfigEnhanceJSON 只替换 enhance 段其余配置原样保留（坏 JSON 抛 CONFIG_INVALID）
+export function buildKBConfigEnhanceJSON(configJson: string, enhance: KBEnhanceConfig): string {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(configJson) as Record<string, unknown>;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('bad');
+  } catch {
+    throw new Error('CONFIG_INVALID');
+  }
+  return JSON.stringify({ ...parsed, enhance });
+}
+
+// validateEnhance 增强参数校验（问题数 1-10）
+export function validateEnhance(e: KBEnhanceConfig): string {
+  if (!Number.isInteger(e.question_count) || e.question_count <= 0 || e.question_count > 10) return 'QUESTION_COUNT_INVALID';
+  return '';
+}
+
 // validateBasic 基本信息校验（名称必填；folder_path 不得首尾斜杠/连续斜杠）
 export function validateBasic(p: { name: string; folder_path: string }): string {
   if (!p.name.trim()) return 'NAME_REQUIRED';

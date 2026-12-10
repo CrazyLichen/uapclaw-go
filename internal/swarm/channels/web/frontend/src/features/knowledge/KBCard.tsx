@@ -10,6 +10,7 @@ import { PageCard } from '../../components/ui';
 import '../../components/ConnectorMarket/ConnectorMarket.css';
 import { useAdaptiveTooltip } from '../../hooks/useAdaptiveTooltip';
 import type { KBListItem } from './knowledgePresentation';
+import { extractChunker, extractEnhance } from './kbSettingsPresentation';
 
 // KBCardProps 卡片入参（statistics 由父级从 kb.kb.statistics 聚合传入）
 interface KBCardProps {
@@ -28,6 +29,10 @@ export function KBCard({ kb, docCount, chunkCount, onOpen, onTogglePin, onEdit }
   // 系统库（readonly）：置顶/编辑被后端拒绝（readonlyKBDenySet），前端禁用
   const locked = kb.readonly;
   const typeLabel = kb.type === 'graph' ? t('knowledge.typeGraph') : t('knowledge.typeDocument');
+  // 增强配置回显（2026-12-10 用户拍板：卡片展示父子分块/问题生成状态）
+  const chips: string[] = [];
+  if (extractChunker(kb.config_json).enable_parent_child) chips.push(t('knowledge.cardParentChild'));
+  if (extractEnhance(kb.config_json).enabled) chips.push(t('knowledge.cardEnhance'));
   return (
     <PageCard
       testId={`kb-card-${kb.id}`}
@@ -36,7 +41,7 @@ export function KBCard({ kb, docCount, chunkCount, onOpen, onTogglePin, onEdit }
       onClick={() => onOpen(kb.id)}
       avatar={{ name: kb.name, testId: `kb-avatar-${kb.id}` }}
       title={kb.name}
-      label={[typeLabel, `${docCount} ${t('knowledge.docsUnit')}`, `${chunkCount} ${t('knowledge.chunksUnit')}`]}
+      label={[typeLabel, ...chips, `${docCount} ${t('knowledge.docsUnit')}`, `${chunkCount} ${t('knowledge.chunksUnit')}`]}
       description={kb.description || undefined}
       actionSlot={
         <div className="flex items-center gap-1 page-card-actions-hover" data-testid={`kb-actions-${kb.id}`}>

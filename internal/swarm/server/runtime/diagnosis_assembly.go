@@ -203,9 +203,8 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 		}
 		return parentID, anchorID, nil
 	}
-	archiveQuestionsFn := func(ctx context.Context, docID, chunkID, docName string, questions []string) error {
-		return kbDomain.ArchiveCaseQuestions(ctx, kbadmin.SystemHistoryKBID, chunkID, docID, docName, questions)
-	}
+	// （archiveQuestionsFn 退役 2026-12-10：历史库 gq 统一由 ArchiveCaseDoc
+	// 归档链 archiveCaseQuestions 生成——问题不再经 settle 抽取产出）
 
 	lookup := func(ctx context.Context, filter map[string]string) ([]common.Triple, error) {
 		// 查询文本：端点 caption 优先（语义查询主路）；doc_id 回查场景
@@ -243,7 +242,6 @@ func buildSettleDeps(ctx context.Context, kbDomain *kbadmin.Domain,
 	return &settle.Deps{
 		KB:                wkb,
 		Archive:           archiveFn,
-		ArchiveQuestions:  archiveQuestionsFn,
 		Lookup:            lookup,
 		SymptomNeighbor:   symptomN,
 		RootCauseNeighbor: rootCauseN,

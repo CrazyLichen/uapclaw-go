@@ -68,8 +68,11 @@ func (d *Domain) ArchiveCaseDoc(ctx context.Context, kbID, docID string,
 		DocID:   docID,
 		KBType:  kb,
 		Config:  cfg,
-		Enhance: EnhanceConfig{}, // 案例不走 enhance（语义由 settle 抽取运行时承担，D-31.5x-1）
+		Enhance: cfg.Enhance, // 2026-12-10 统一增强流程：案例问题生成消费库级配置
 		docs:    docs,
+	}
+	if title != "" {
+		job.docName = title // gq 行文本拼标题前缀（questionEntry 语义）
 	}
 	env := &pipelineEnv{store: d.Search.store, kbFactory: d.KB.Factory(), embedModel: embedModel}
 	// 同步执行 chunkStep + embedStep（pipelinePlans 不取——graph 库 triple 步
@@ -102,6 +105,13 @@ func (d *Domain) ArchiveCaseDoc(ctx context.Context, kbID, docID string,
 	if len(parentIDs) == 0 && len(childIDs) > 0 {
 		parentIDs = childIDs[:1]
 	}
+	// 案例问题生成（2026-12-10 用户拍板：统一走增强流程，替代 settle 抽取
+	// 顺带产出）——一次 LLM 调用覆盖全案例正文，问题向量行锚首子块
+	//（与原 settle anchorID 语义一致；锚父块会破坏 RRF 合并/rerank/父块槽位
+	// 折叠，论证见 2026-12-10 对话）。软失败：问题生成失败不阻断归档主链
+	if cfg.Enhance.Enabled && len(childIDs) > 0 {
+		d.archiveCaseQuestions(ctx, env, job, cfg, title, caseDoc.Text, childIDs[0])
+	}
 	logger.Info(logComponent).
 		Str("kb_id", kbID).Str("doc_id", docID).
 		Int("chunk_count", len(job.chunks)).
@@ -110,80 +120,50 @@ func (d *Domain) ArchiveCaseDoc(ctx context.Context, kbID, docID string,
 	return parentIDs, childIDs, nil
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// ArchiveCaseQuestions 案例检索问题两步落库（31.5y）：①问题串追加正文/父块
-// 台账行 QuestionsJSON（enrich 富化/rerank passage 消费；regenerate.go:88-92
-// 同款 UpdateMeta 追加）②gq 向量行 buildQuestionIndex（chunkID-gqN，
-// chunk_id 指向关联 chunk——裁决：整单提取的问题关联父块）。
-// 无独立 gq 台账行（gq 是纯向量行，问题串挂正文 chunk 行——用户拍板口径）。
-func (d *Domain) ArchiveCaseQuestions(ctx context.Context, kbID, chunkID,
-	docID, docName string, questions []string) error {
-	if chunkID == "" || len(questions) == 0 {
-		return nil
+// archiveCaseQuestions 案例问题生成（统一增强流程）：单次 LLM 调用对案例
+// 全文产出问题列表 → QuestionsJSON 落锚点子块台账行 + gq 向量行逐条落
+// buildQuestionIndex（enhance.go 同款写入器）。LLM 未装配/调用失败软降级
+// （Warn + 不阻断归档；对齐 enhanceQuestions 子项独立成败纪律）。
+func (d *Domain) archiveCaseQuestions(ctx context.Context, env *pipelineEnv, job *ParseJob,
+	cfg KBConfig, docName, caseText, anchorChunkID string) {
+	client, match := enhanceLLMHook(cfg.Enhance.Model)
+	if client == nil {
+		logger.Warn(logComponent).
+			Str("model", cfg.Enhance.Model).
+			Msg("archive_case_questions: enhance LLM 未装配，问题生成跳过")
+		return
 	}
-	// ①台账半边：QuestionsJSON 追加（幂等——同串不重复落）
-	meta, gerr := d.Search.store.Chunk().GetMeta(chunkID)
-	if gerr != nil {
-		return fmt.Errorf("archive_case_questions: chunk 行回查失败: %w", gerr)
+	qc := cfg.Enhance.QuestionCount
+	if qc <= 0 {
+		qc = defaultQuestionCount
 	}
-	existing, _ := jsonUnmarshalStrings(meta.QuestionsJSON)
-	merged := append(existing, questions...) //nolint:gocritic // append 复用既有切片语义安全（existing 来自新解析）
-	meta.QuestionsJSON = mustJSONString(dedupeStrings(merged))
-	if uerr := d.Search.store.Chunk().UpdateMeta(meta); uerr != nil {
-		return fmt.Errorf("archive_case_questions: QuestionsJSON 写入失败: %w", uerr)
+	if qc > defaultQuestionCountMax {
+		qc = defaultQuestionCountMax
 	}
-	// ②向量半边：gq 向量行（buildQuestionIndex 复用——enhance 链同款）
-	cfgGot, regOK := d.KB.Factory().Config(kbID)
-	if !regOK {
-		info, gerr := d.Search.store.KB().Get(kbID)
-		if gerr != nil {
-			return fmt.Errorf("archive_case_questions: kb config 回查失败: %w", gerr)
-		}
-		cfgGot = ParseKBConfig(info.ConfigJSON)
+	prompt := RenderQuestionsPrompt(qc, "中文", docName, caseText, "", "")
+	resp, err := invokeTextHook(ctx, client, prompt)
+	if err != nil {
+		logger.Warn(logComponent).Str("doc_id", job.DocID).Err(err).
+			Msg("archive_case_questions: question generation failed")
+		return
 	}
-	embedModel, embErr := kbEmbedFactory(cfgGot)
-	if embErr != nil {
-		return fmt.Errorf("archive_case_questions: embedding 装配失败: %w", embErr)
-	}
-	env := &pipelineEnv{store: d.Search.store, kbFactory: d.KB.Factory(), embedModel: embedModel}
-	job := &ParseJob{DocID: docID, KBID: kbID, docName: docName, Config: cfgGot}
-	for seq, q := range questions {
-		if qerr := buildQuestionIndex(ctx, env, job, chunkID, q, seq+1); qerr != nil {
-			return fmt.Errorf("archive_case_questions: gq 向量行写入失败: %w", qerr)
+	qs := splitQuestionLines(resp, qc)
+	writeChunkQuestions(env, anchorChunkID, qs)
+	for seq, q := range qs {
+		if berr := buildQuestionIndex(ctx, env, job, anchorChunkID, q, seq+1); berr != nil {
+			logger.Warn(logComponent).Str("doc_id", job.DocID).
+				Str("chunk_id", anchorChunkID).Str("question", q).Int("seq", seq+1).
+				Err(berr).
+				Msg("archive_case_questions: gq vector row build failed")
 		}
 	}
 	logger.Info(logComponent).
-		Str("kb_id", kbID).Str("doc_id", docID).Str("chunk_id", chunkID).
-		Int("questions", len(questions)).
+		Str("doc_id", job.DocID).Str("chunk_id", anchorChunkID).
+		Int("questions", len(qs)).Str("match", match).
 		Msg("archive_case_questions completed")
-	return nil
 }
 
-// dedupeStrings 保序去重（QuestionsJSON 追加幂等辅助）
-func dedupeStrings(in []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if s != "" && !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// jsonUnmarshalStrings QuestionsJSON 列安全解析（坏 JSON/空 → nil）
-func jsonUnmarshalStrings(raw string) ([]string, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	var out []string
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
+// ──────────────────────────── 导出函数 ────────────────────────────
 
 // GetCasePolish 案例润色缓存读取（31.5y：案例首个台账行 metadata_json 自由键
 // polish/polish_hash——hash 匹配才有效，文本变更自动失效）。

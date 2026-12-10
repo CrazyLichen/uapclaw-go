@@ -28,22 +28,15 @@ const (
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // DedupeResults 基础去重（WeKnora removeDuplicateResults 语义）：按命中实体
-// chunk_id + 文本签名保留首个。30.4 差异：生成问题命中（gq 纯向量行）以独立
-// 视图参与去重——gq 行与原文块共享 chunk_id（都指原文），idKey 优先取
-// source_id（gq=自身向量行 ID，对齐 WK IsGeneratedQuestionSource 判定），
-// source_id 缺省回退 chunk_id（+gq kind 后缀视图）。
+// chunk_id + 文本签名保留首个。（2026-12-10：gq 独立视图退役——gq 行在
+// mergeGeneratedQuestions 已归并为正文行，source_id/kind 特判随之删除；
+// source_id 残留键不再有写入方）
 func DedupeResults(results []common.RetrievalResult) []common.RetrievalResult {
 	seenID := map[string]bool{}
 	seenText := map[string]bool{}
 	out := make([]common.RetrievalResult, 0, len(results))
 	for _, r := range results {
-		id := resultMetaString(r.Metadata, "chunk_id")
-		idKey := id
-		if sid := resultMetaString(r.Metadata, "source_id"); sid != "" && sid != id {
-			idKey = sid // gq 行（source_id=chunkID-gqN）与原文块视图独立
-		} else if resultMetaString(r.Metadata, "kind") == "generated_question" {
-			idKey = id + "|gq" // 30.4 台账形态 kind 视图（向量行无 kind 时兜底）
-		}
+		idKey := resultMetaString(r.Metadata, "chunk_id")
 		key := strings.TrimSpace(r.Text)
 		if idKey != "" && seenID[idKey] {
 			continue

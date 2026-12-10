@@ -15,6 +15,7 @@
 //	├── kb_helpers.go    # 包级复用：默认检索配置 / mode 推导 / database_name 取值 / agentic 包装（13.28）
 //	├── passage.go       # rerank passage 构造（标题+面包屑+清洗正文，31.5o）
 //	├── enrich.go        # 命中富化阶段（31.5r 对齐 WeKnora 台账批量回查）
+//	├── gq_merge.go      # 生成问题命中归并（2026-12-10：gq 换回正文 + 多源合并）
 //	├── rerank_stage.go  # rerank 阶段（31.5a/31.5o）
 //	├── parent_stage.go  # 父块回捞阶段（31.5c，rerank 之后——31.5o）
 //	├── query_expansion.go # 查询扩展变体生成（31.5z 对齐 WeKnora；31.5w 迁入）

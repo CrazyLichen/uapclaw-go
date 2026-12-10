@@ -458,6 +458,11 @@ export interface KBSearchHit {
   sparse_score?: number;
   // 图检索截断原因（31.5v；graph 路径命中带出）
   graph_truncations?: string[];
+  // 问题增强命中（2026-12-10：gq 已在编排层换回正文——命中原因=问题增强，
+  // 与向量/关键词腿徽标/图扩展并存）
+  gq_hit?: boolean;
+  // 命中的生成问题列表（gq 行换回正文时捕获的问题文本）
+  questions?: string[];
   kb_ids?: string[];
   metadata?: Record<string, unknown>;
   enabled?: boolean;

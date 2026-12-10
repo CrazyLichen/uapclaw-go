@@ -64,14 +64,15 @@ func validateCaptionLanguage(lang string) error {
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // KBConfig kb_info.config_json 的解析结果（kbadmin 编排消费面）。
-// 31.5m 反馈⑥：检索参数与 AI 增强从库配置摘除——检索走「请求级 → 代码
-// 默认」（resolvedRetrievalDefaults），增强随文档级解析覆盖下发
-// （DocParseOverride.Enhance）；旧 config_json 中残留 retrieval/enhance 键
-// 由 struct unmarshal 容错忽略。
+// 31.5m 反馈⑥曾将检索参数与 AI 增强从库配置摘除（检索走「请求级 → 代码
+// 默认」resolvedRetrievalDefaults）；2026-12-10 用户拍板恢复库级 AI 增强
+// （问题生成）解析——两级合并语义：文档级覆盖存在时整体覆盖库级，否则
+// 回落库级，都未配置 = 关闭。检索参数保持摘除态不恢复；旧 config_json 中
+// 残留 retrieval 键由 struct unmarshal 容错忽略。
 type KBConfig struct {
 	// MaxFileMB 单文件上限（MB），D-30-5-1 回填消费点
 	MaxFileMB int `json:"max_file_mb"`
-	// Chunker 切分配置
+	// Chunker 切分配置（含父子分块 enable_parent_child——库级既有能力）
 	Chunker ChunkerConfig `json:"chunker"`
 	// Embedding 向量化配置，D-30-1-4 回填消费点
 	Embedding EmbeddingEndpointConfig `json:"embedding"`
@@ -79,6 +80,9 @@ type KBConfig struct {
 	Store StoreConfig `json:"store"`
 	// Rerank 重排序 per-KB 配置（31.5a 拍板 8：per-KB 显式 > 全局默认 > 未配置不启用）
 	Rerank RerankConfig `json:"rerank"`
+	// Enhance AI 增强（问题生成）库级配置（2026-12-10 恢复；文档级
+	// DocParseOverride.Enhance 整体覆盖；都不存在 = 关闭）
+	Enhance EnhanceConfig `json:"enhance"`
 }
 
 // RerankConfig per-KB rerank 配置（与 EmbeddingEndpointConfig 同构；空段回落全局默认）
@@ -156,8 +160,9 @@ func resolvedRetrievalDefaults() RetrievalRuntime {
 }
 
 // EnhanceConfig AI 增强（extracting 后处理）运行时配置（30.4）。
-// 31.5m：不再从库 config_json 解析——随文档级覆盖（DocEnhanceOverride）
-// 下发，未配置默认关闭；Model 留空回落 is_default 条目。
+// 2026-12-10 恢复库级解析（KBConfig.Enhance）——文档级 DocParseOverride.Enhance
+// 整体覆盖库级，都未配置默认关闭；Model 留空回落 is_default 条目。
+// 库级不支持 CustomInstructions（用户拍板：doc 级保留）。
 type EnhanceConfig struct {
 	// Model enhance 用模型（config.yaml models.defaults 条目的 alias 或 model_name；
 	// 留空/未命中回落 is_default 条目——spec §5 三级匹配）
@@ -281,9 +286,16 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	if raw == "" {
 		return applyGlobalFallback(cfg, o)
 	}
-	var parsed KBConfig
+	var parsed struct {
+		KBConfig
+		// Enhance 指针形态区分「段缺失」与「显式 false」（2026-12-10 库级增强恢复）
+		Enhance *EnhanceConfig `json:"enhance"`
+	}
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		return applyGlobalFallback(cfg, o)
+	}
+	if parsed.Enhance != nil {
+		cfg.Enhance = *parsed.Enhance
 	}
 	if parsed.MaxFileMB > 0 {
 		cfg.MaxFileMB = parsed.MaxFileMB

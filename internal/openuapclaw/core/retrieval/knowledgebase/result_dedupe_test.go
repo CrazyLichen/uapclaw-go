@@ -78,24 +78,83 @@ func TestTokenizeSimple_中文单字(t *testing.T) {
 }
 
 // TestDedupeResults 基础去重（31.5n：WeKnora Step2/8 对齐——同 chunk_id/同文本
-// 保留首个；gq 视图独立）。
+// 保留首个。2026-12-10：gq 独立视图退役——gq 行在 mergeGeneratedQuestions
+// 归并为正文行后进本函数，同 chunk_id 的 gq 残留行照常按 ID/签名去重）。
 func TestDedupeResults(t *testing.T) {
 	results := []common.RetrievalResult{
 		{Text: "正文A", Metadata: map[string]any{"chunk_id": "c1"}},
 		{Text: "正文A", Metadata: map[string]any{"chunk_id": "c2"}}, // 同文本
 		{Text: "正文B", Metadata: map[string]any{"chunk_id": "c1"}}, // 同 ID
 		{Text: "正文C", Metadata: map[string]any{"chunk_id": "c3"}},
-		{Text: "怎么申请退款", Metadata: map[string]any{"chunk_id": "c1", "kind": "generated_question"}}, // gq 视图不去重
 	}
 	got := DedupeResults(results)
-	if len(got) != 3 {
-		t.Fatalf("去重后应 3 条（gq 视图独立），实际 %d", len(got))
+	if len(got) != 2 {
+		t.Fatalf("去重后应 2 条，实际 %d", len(got))
 	}
 	if got[0].Text != "正文A" || got[1].Text != "正文C" {
 		t.Fatalf("应保留首个: %+v", got)
 	}
-	if kind, _ := got[2].Metadata["kind"].(string); kind != "generated_question" {
-		t.Fatalf("gq 视图应保留: %+v", got[2])
+}
+
+// TestMergeGeneratedQuestions_gq换回正文 gq 归并（2026-12-10）：同 chunk 的
+// gq 行与正文行合并单行、Score 取 max、问题串捕获；useGQ=false 过滤；
+// gq 自形行保留 doc_id 等元数据。
+func TestMergeGeneratedQuestions_gq换回正文(t *testing.T) {
+	true_ := true
+	// ①同 chunk 合并：gq 行 + hybrid 正文行 → 单行双标记
+	in := []common.RetrievalResult{
+		{ChunkID: "c1", DocID: "d1", Score: 0.9, Text: "正文A",
+			Metadata: map[string]any{"kb_hybrid_legs": "vector", "kb_vector_score": 0.9}},
+		{ChunkID: "c1-gq1", DocID: "d1", Score: 0.95, Text: "doc\n怎么申请退款",
+			Metadata: map[string]any{"kind": "generated_question", "chunk_id": "c1", "doc_id": "d1"}},
+	}
+	got := mergeGeneratedQuestions(in, true_)
+	if len(got) != 1 {
+		t.Fatalf("同 chunk 应合并单行，实际 %d", len(got))
+	}
+	if got[0].Score != 0.95 || got[0].Text != "正文A" {
+		t.Fatalf("Score 取 max、Text 保留正文: %+v", got[0])
+	}
+	if gq, _ := got[0].Metadata["kb_gq_hit"].(bool); !gq {
+		t.Fatalf("应带问题增强标记: %+v", got[0].Metadata)
+	}
+	if legs, _ := got[0].Metadata["kb_hybrid_legs"].(string); legs != "vector" {
+		t.Fatalf("hybrid 标记并存: %+v", got[0].Metadata)
+	}
+	if qs, _ := got[0].Metadata["kb_gq_questions"].([]string); len(qs) != 1 || qs[0] != "doc\n怎么申请退款" {
+		t.Fatalf("命中问题捕获: %+v", got[0].Metadata)
+	}
+
+	// ②gq 自形行：无正文命中 → 保留问题文本占位（enrich 换回正文），
+	// kind 键移除、doc_id 保留
+	in2 := []common.RetrievalResult{
+		{ChunkID: "c1-gq1", DocID: "d1", Score: 0.8, Text: "怎么申请退款",
+			Metadata: map[string]any{"kind": "generated_question", "chunk_id": "c1", "doc_id": "d1"}},
+	}
+	got2 := mergeGeneratedQuestions(in2, true_)
+	if len(got2) != 1 {
+		t.Fatalf("gq 自形应单行，实际 %d", len(got2))
+	}
+	if got2[0].ChunkID != "c1" || got2[0].Text != "怎么申请退款" || got2[0].DocID != "d1" {
+		t.Fatalf("自形行字段: %+v", got2[0])
+	}
+	if _, ok := got2[0].Metadata["kind"]; ok {
+		t.Fatalf("kind 键应移除: %+v", got2[0].Metadata)
+	}
+
+	// ③useGQ=false：gq 行过滤，正文行保留（独立输入——用例①会原地写标记）
+	in3 := []common.RetrievalResult{
+		{ChunkID: "c1", DocID: "d1", Score: 0.9, Text: "正文A",
+			Metadata: map[string]any{"kb_hybrid_legs": "vector"}},
+		{ChunkID: "c1-gq1", DocID: "d1", Score: 0.95, Text: "doc\n怎么申请退款",
+			Metadata: map[string]any{"kind": "generated_question", "chunk_id": "c1"}},
+	}
+	got3 := mergeGeneratedQuestions(in3, false)
+	if len(got3) != 1 || got3[0].Text != "正文A" {
+		t.Fatalf("关闭开关应过滤 gq 行: %+v", got3)
+	}
+	if _, ok := got3[0].Metadata["kb_gq_hit"]; ok {
+		t.Fatalf("过滤路径不应带 gq 标记: %+v", got3[0].Metadata)
 	}
 }
 

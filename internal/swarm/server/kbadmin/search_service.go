@@ -97,6 +97,11 @@ type SearchHit struct {
 	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级；
 	// 31.5d：hybrid 模式下 legs 非空时以条目级 legs 为准）
 	Source string `json:"source"`
+	// GQHit 问题增强命中（2026-12-10：gq 已在编排层换回正文——命中原因
+	// =问题增强，区别于向量/关键词腿徽标）
+	GQHit bool `json:"gq_hit,omitempty"`
+	// Questions 命中的生成问题列表（gq 行换回正文时捕获的问题文本）
+	Questions []string `json:"questions,omitempty"`
 	// GraphTruncations 图检索截断原因（31.5v 对齐 WeKnora truncation_reasons
 	// ——graph 路径上限裁剪时记录，调用方据此判断结果完整性）
 	GraphTruncations []string `json:"graph_truncations,omitempty"`
@@ -136,6 +141,14 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 	if err != nil {
 		return nil, err
 	}
+	// ── 生成问题开关 ──
+	// 31.5m：代码默认 true，请求级临时覆盖；2026-12-10 下传编排层
+	// （gq 归并/过滤统一在 SimpleKB.Retrieve 处理）
+	useGQ := resolvedRetrievalDefaults().UseGeneratedQuestions
+	if req.UseGeneratedQuestions != nil {
+		useGQ = *req.UseGeneratedQuestions // 请求级临时覆盖（spec §4）
+	}
+
 	// 31.5b 修复：config 登记是进程内存态（建库/改配置时登记），服务重启/域重建后
 	// 直接检索测试 → factory 未登记 → "kb %s config 未登记"。此处从台账 config_json
 	// 懒登记（CreateCollection 对 chroma get-or-create 幂等，重复调用安全）
@@ -170,6 +183,9 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		// FilterTopK），检索面仅传开关与截断条数
 		EnableQueryExpansion: resolvedRetrievalDefaults().EnableQueryExpansion,
 		RerankTopK:           resolvedRetrievalDefaults().RerankTopK,
+		// 2026-12-10：useGQ 下传编排层（gq 归并/过滤在 SimpleKB.Retrieve 内
+		// 统一处理，service 层不再特判）
+		UseGeneratedQuestions: func() *bool { b := useGQ; return &b }(),
 	}
 	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；
 	// 2026-12-18 用户拍板：无请求级阈值 → 编排层默认 0.15 对齐 WeKnora
@@ -296,13 +312,6 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		}
 	}
 
-	// ── 生成问题开关 ──
-	// 31.5m：KB 级开关摘除，代码默认 true，请求级临时覆盖
-	useGQ := resolvedRetrievalDefaults().UseGeneratedQuestions
-	if req.UseGeneratedQuestions != nil {
-		useGQ = *req.UseGeneratedQuestions // 请求级临时覆盖（spec §4）
-	}
-
 	// ── 徽标 + 批量回查富化（31.5r 对齐 WeKnora
 	// processSearchResultsAtRevisions：命中仅带主键/分数 → 台账批量回查补
 	// 富字段 Text=Content/Locators/Enabled/ContextHeader）──
@@ -321,10 +330,6 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 	hits := make([]SearchHit, 0, len(seeds))
 	for i := range seeds {
 		sd := &seeds[i]
-		kind, _ := sd.metadata["kind"].(string)
-		if kind == "generated_question" && !useGQ {
-			continue
-		}
 		hit := SearchHit{
 			Text: sd.text, Score: sd.score, DocID: sd.docID, ChunkID: sd.chunkID,
 			KBIDs: sd.kbIDs, Metadata: sd.metadata, Enabled: true,
@@ -350,8 +355,13 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 				}
 			}
 		}
-		if kind == "generated_question" {
-			hit.Source = "generated_question" // 逐条精确（spec 偏差 1 例外半边）
+		// 2026-12-10：问题增强标记透传（gq 已在编排层换回正文，
+		// kind/generated_question 独立徽标退役——gq_hit 标记 + questions 列表）
+		if gqhit, _ := sd.metadata["kb_gq_hit"].(bool); gqhit {
+			hit.GQHit = true
+			if qs, _ := sd.metadata["kb_gq_questions"].([]string); len(qs) > 0 {
+				hit.Questions = qs
+			}
 		}
 		hit.GraphTruncations = truncReasons
 		if sd.chunkID != "" {

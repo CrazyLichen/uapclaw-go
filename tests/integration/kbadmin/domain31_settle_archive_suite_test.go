@@ -1,10 +1,10 @@
 //go:build integration
 
 // domain31_settle_archive_suite_test.go 31.5y 全链集成：settle.Archive（问题
-// 提取六项/图片附件拆分）→ kbadmin.ArchiveCaseDoc（父子切分台账 + 向量索引）
-// → ArchiveCaseQuestions（QuestionsJSON + gq 向量行）→ GraphKB.Retrieve 检索
-// 验证（gq 命中）→ PolishRuntime 缓存重放幂等。真实 SQLite 台账 + httptest
-// embedding（真 OpenAI 兼容客户端）；LLM 走注入缝替身（边界替身纪律）。
+// 提取/图片附件拆分）→ kbadmin.ArchiveCaseDoc（父子切分台账 + 向量索引 +
+// 2026-12-10 统一增强问题生成，gq 锚首子块）→ GraphKB.Retrieve 检索验证
+// （gq 命中换回正文）→ PolishRuntime 缓存重放幂等。真实 SQLite 台账 +
+// httptest embedding（真 OpenAI 兼容客户端）；LLM 走注入缝替身（边界替身纪律）。
 package kbadmin
 
 import (
@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	kbadmin "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 
@@ -81,7 +82,14 @@ func (s *SettleArchiveSuite) SetupSuite() {
 	}))
 	s.T().Cleanup(embedSrv.Close)
 
-	cfgJSON := fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":%q,"api_key":"k"},"store":{"provider":"sqlite"},"chunker":{"type":"text","chunk_size":512,"chunk_overlap":50,"enable_parent_child":true,"parent_chunk_size":4096}}`, embedSrv.URL)
+	cfgJSON := fmt.Sprintf(`{"embedding":{"provider":"openai","model_name":"m","base_url":%q,"api_key":"k"},"store":{"provider":"sqlite"},"chunker":{"type":"text","chunk_size":512,"chunk_overlap":50,"enable_parent_child":true,"parent_chunk_size":4096},"enhance":{"enabled":true,"question_count":3}}`, embedSrv.URL)
+	// 统一问题生成替身（2026-12-10：LLM 装配/调用双注入缝——归档链消费）
+	restore := kbadmin.SetEnhanceHooksForTest(
+		func(string) (*llm.Model, string) { return &llm.Model{}, "test" },
+		func(ctx context.Context, client *llm.Model, prompt string) (string, error) {
+			return "推送收不到如何排查？\n证书过期怎么解决？", nil
+		})
+	s.T().Cleanup(restore)
 	factory := kbadmin.NewRetrievalKBFactory(filepath.Join(dir, "collections"))
 	require.NoError(s.T(), factory.CreateCollection(context.Background(), kbadmin.SystemHistoryKBID, cfgJSON))
 	require.NoError(s.T(), store.KB().Create(&kbadmin.KBInfo{ID: kbadmin.SystemHistoryKBID, Name: "历史库", Type: "graph", ConfigJSON: cfgJSON}))
@@ -124,7 +132,7 @@ func (s *SettleArchiveSuite) TestArchive_问题提取与图片全链() {
 	require.NoError(s.T(), os.WriteFile(imgPath, []byte("fake-png"), 0o644))
 
 	extractJSON := `{"symptom_brief":"推送收不到","root_cause_brief":"证书过期","component":"推送服务",
-		"steps":["查证书有效期"],"questions":["推送收不到如何排查","证书过期怎么解决"],
+		"steps":["查证书有效期"],
 		"triples":[{"subject":"推送收不到","predicate":"归类","object":"证书过期"}]}`
 	st := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{Symptom: "推送收不到"},
@@ -149,9 +157,6 @@ func (s *SettleArchiveSuite) TestArchive_问题提取与图片全链() {
 			}
 			return parentIDs[0], nil
 		},
-		ArchiveQuestions: func(ctx context.Context, docID, chunkID, docName string, questions []string) error {
-			return s.domain.ArchiveCaseQuestions(ctx, kbadmin.SystemHistoryKBID, chunkID, docID, docName, questions)
-		},
 		Extract: settle.NewExtractRuntimeWithInvoke(func(ctx context.Context, prompt string) (string, error) {
 			return extractJSON, nil
 		}),
@@ -171,21 +176,24 @@ func (s *SettleArchiveSuite) TestArchive_问题提取与图片全链() {
 	require.NotEmpty(s.T(), caseDocID, "案例 doc 行 FileName=title")
 	metas, err := s.store.Chunk().ListByDoc(caseDocID)
 	require.NoError(s.T(), err)
-	imgRows, gqParent := 0, ""
-	if len(metas) > 0 {
-		gqParent = metas[0].ID // 关联锚=ArchiveCaseDoc 返回的首选（父子父块或短案例首子块回退）
-	}
+	imgRows := 0
+	gqAnchor := "" // 2026-12-10 统一增强：gq 锚首子块（首个非 parent_text 行）
 	for _, m := range metas {
 		if strings.Contains(m.MetadataJSON, "image_path") {
 			imgRows++
 		}
+		if m.ChunkType != "parent_text" && gqAnchor == "" {
+			gqAnchor = m.ID
+		}
 	}
 	require.Equal(s.T(), 1, imgRows, "图片 caption 单块行（归属案例 doc）")
 
-	// ②gq：父块行 QuestionsJSON（问题串台账形态）
-	pmeta, err := s.store.Chunk().GetMeta(gqParent)
+	// ②gq：锚点子块行 QuestionsJSON（统一增强生成，锚首子块）
+	require.NotEmpty(s.T(), gqAnchor, "案例应有子块（gq 锚点）")
+	ameta, err := s.store.Chunk().GetMeta(gqAnchor)
 	require.NoError(s.T(), err)
-	assert.Contains(s.T(), pmeta.QuestionsJSON, "推送收不到如何排查")
+	assert.Contains(s.T(), ameta.QuestionsJSON, "推送收不到如何排查")
+	assert.Contains(s.T(), ameta.QuestionsJSON, "证书过期怎么解决")
 
 }
 

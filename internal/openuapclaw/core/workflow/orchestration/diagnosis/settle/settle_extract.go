@@ -42,9 +42,6 @@ type ExtractOut struct {
 	Steps []string
 	// Triples 三元组边（metadata 由 archive 层补 doc_id/hit_count/类型枚举）
 	Triples []common.Triple
-	// Questions 检索问题 2-3 条（31.5y 问题提取——gq 台账/向量行素材；
-	// 降级路径由 SymptomBrief 确定性派生）
-	Questions []string
 }
 
 // ExtractRuntime 抽取运行时（invoke 缝形态与 GuidanceRuntime 同款：真实 *llm.Model
@@ -75,7 +72,6 @@ func NewExtractRuntime(model *llm.Model) *ExtractRuntime {
 					"root_cause_brief": map[string]any{"type": "string"},
 					"component":        map[string]any{"type": "string"},
 					"steps":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-					"questions":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 					"triples": map[string]any{
 						"type": "array",
 						"items": map[string]any{
@@ -90,7 +86,7 @@ func NewExtractRuntime(model *llm.Model) *ExtractRuntime {
 						},
 					},
 				},
-				"required":             []string{"symptom_brief", "root_cause_brief", "component", "steps", "questions", "triples"},
+				"required":             []string{"symptom_brief", "root_cause_brief", "component", "steps", "triples"},
 				"additionalProperties": false,
 			}))
 		if err != nil {
@@ -163,14 +159,12 @@ func parseExtractOut(modelOutput string) (*ExtractOut, error) {
 		"root_cause_brief": llmjson.FieldString,
 		"component":        llmjson.FieldString,
 		"steps":            llmjson.FieldList,
-		"questions":        llmjson.FieldList,
 	})
 	out := &ExtractOut{
 		SymptomBrief:   strings.TrimSpace(repaired["symptom_brief"].(string)),
 		RootCauseBrief: strings.TrimSpace(repaired["root_cause_brief"].(string)),
 		Component:      strings.TrimSpace(repaired["component"].(string)),
 		Steps:          toStringSlice(repaired["steps"]),
-		Questions:      toStringSlice(repaired["questions"]),
 	}
 	// triples：数组逐条取 subject/predicate/object（宽松解析，坏条目跳过）
 	if arr, ok := m["triples"].([]any); ok {
@@ -196,7 +190,6 @@ func parseExtractOut(modelOutput string) (*ExtractOut, error) {
 	logger.Info(logComponentSettle).
 		Int("raw_len", len(modelOutput)).
 		Int("steps_count", len(out.Steps)).
-		Int("questions_count", len(out.Questions)).
 		Int("triples_count", len(out.Triples)).
 		Str("symptom_brief", out.SymptomBrief).
 		Str("root_cause_brief", out.RootCauseBrief).

@@ -174,10 +174,18 @@ func (w *ParseWorker) runOne(taskID string) {
 	if meta.Chunker != nil {
 		job.Config.Chunker = *meta.Chunker
 	}
-	// 31.5m：增强运行时配置——KB 级摘除，仅由文档级覆盖（meta.Enhance）驱动，
-	// 未下发默认关闭；Model 留空回落 is_default 条目
-	enhanceCfg := EnhanceConfig{Enabled: false, QuestionCount: defaultQuestionCount}
+	// 增强运行时配置两级合并（2026-12-10 用户拍板①：文档级覆盖存在时整体
+	// 覆盖库级，否则回落 KBConfig.Enhance，都未配置默认关闭；Model 留空回落
+	// is_default 条目）。上传表单默认值由前端从库配置预填——提交即完整配置。
+	enhanceCfg := job.Config.Enhance
+	if enhanceCfg.QuestionCount <= 0 {
+		enhanceCfg.QuestionCount = defaultQuestionCount
+	}
+	if enhanceCfg.QuestionCount > defaultQuestionCountMax {
+		enhanceCfg.QuestionCount = defaultQuestionCountMax
+	}
 	if meta.Enhance != nil {
+		enhanceCfg = EnhanceConfig{Enabled: false, QuestionCount: defaultQuestionCount}
 		enhanceCfg.Enabled = meta.Enhance.Enabled
 		enhanceCfg.SummaryEnabled = meta.Enhance.SummaryEnabled
 		if meta.Enhance.Model != "" {
@@ -190,6 +198,9 @@ func (w *ParseWorker) runOne(taskID string) {
 			}
 		}
 		job.enhanceInstructions = meta.Enhance.CustomInstructions
+	} else if job.Config.Enhance.Enabled && enhanceCfg.Model == "" {
+		// 库级生效且未配模型 → 清空 doc 级残留指令（库级不支持 CustomInstructions）
+		job.enhanceInstructions = ""
 	}
 	job.Enhance = enhanceCfg
 	// 31.5m：文档级图像描述覆盖（nil = 自动；Enabled=false 显式关闭 captioner）

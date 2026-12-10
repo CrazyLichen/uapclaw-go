@@ -158,15 +158,21 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 	// 回退——sqlite 增补理由"chroma 需外部服务"不成立，chroma 本地嵌入式）
 	cfg := map[string]any{
 		// 31.5b：业务库切分策略 auto（WeKnora 文档画像自适应：标题/启发式/递归
-		// Tier 链——word 标题/md 结构文档走 heading 感知切分）
+		// Tier 链——word 标题/md 结构文档走 heading 感知切分）。2026-12-10 用户
+		// 拍板：业务库开父子分块（parent_chunk_size 省略 → 默认 4096 对齐 WeKnora）
 		"chunker": map[string]any{
 			"type": "auto", "chunk_size": 500, "chunk_overlap": 50,
+			"enable_parent_child": true, "parent_chunk_size": 4096,
 		},
 		"embedding": map[string]any{},
 		"rerank":    map[string]any{},
-		// 31.5m：retrieval/enhance 段从库配置摘除——检索走请求级+代码默认，
-		// 增强随文档级覆盖下发（历史工单库 enhance 开/0.8 向量阈值语义随之
-		// 失效，属 31.5m 反馈⑥「KB 级检索与增强配置删除」裁决的连带影响）
+		// 2026-12-10 恢复库级增强（用户拍板）：两系统库走库级问题生成——
+		// 业务库上传文档经解析管线 enhance 阶段生成；历史库案例归档统一走
+		// 同款问题生成（一次 LLM 调用锚首子块，见 archive.go enhance 段）。
+		// Model 留空回落 models.defaults is_default 条目
+		"enhance": map[string]any{
+			"enabled": true, "question_count": 3,
+		},
 	}
 	if spec.History {
 		// 历史工单库切分定稿（31.5x）：父子分块——子块 512 精确匹配、父块

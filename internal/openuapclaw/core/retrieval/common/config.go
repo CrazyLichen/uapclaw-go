@@ -82,6 +82,9 @@ type RetrievalConfig struct {
 	UseGraph *bool
 	// Agentic 是否使用 Agentic 检索
 	Agentic bool
+	// UseGeneratedQuestions 生成问题召回开关（2026-12-10 gq 换回正文语义：
+	// nil/true=gq 命中归并为正文行；false=旧行为直接过滤 gq 行）
+	UseGeneratedQuestions *bool
 	// GraphExpansion 是否启用图扩展
 	GraphExpansion bool
 	// Filters 元数据过滤条件

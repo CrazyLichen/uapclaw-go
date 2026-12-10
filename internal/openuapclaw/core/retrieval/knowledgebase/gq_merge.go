@@ -1,0 +1,135 @@
+package knowledgebase
+
+// gq_merge.go 生成问题命中归并（2026-12-10 用户拍板：gq 命中换回子块正文
+// 参与打分/rerank——对齐三元组扩回正文的做法，替代 gq 独立行形态）。
+// 归并在 enrichStage 之前执行（gq 行 Text 仍为问题文本，问题串在此捕获；
+// 换回正文由既有 enrichStage 按 chunk_id 回查台账完成）。多源合并语义：
+// 同一 chunk 同时被 gq 与 hybrid 命中 → 合并为一行，Score 取 max，
+// 来源标记并存（kb_hybrid_legs/kb_vector_score 与 kb_gq_hit/kb_gq_questions）。
+
+import (
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+)
+
+// mergeGeneratedQuestions gq 归并：
+//   - useGQ=false：旧行为——gq 行直接过滤（use_generated_questions 请求级
+//     三态开关的关闭半边）
+//   - useGQ=true：gq 行按 chunk_id 分组 → 与同 chunk 的非 gq 行合并（Score
+//     取 max、metadata 键并集、问题串记入 kb_gq_questions/kb_gq_hit）；
+//     无同 chunk 正文命中时由 gq 行自形（Text 保留问题文本，enrichStage
+//     按 chunk_id 回查台账换成正文）
+func mergeGeneratedQuestions(results []common.RetrievalResult, useGQ bool) []common.RetrievalResult {
+	// 快路径：无 gq 行原样返回（绝大多数检索不涉及）
+	hasGQ := false
+	for i := range results {
+		if isGQRow(results[i]) {
+			hasGQ = true
+			break
+		}
+	}
+	if !hasGQ {
+		return results
+	}
+	type gqGroup struct {
+		base      common.RetrievalResult // 首条 gq 行（doc_id/kb_id 等键保留）
+		questions []string
+		score     float64
+	}
+	gqByID := map[string]*gqGroup{}
+	byID := map[string]int{} // chunkID → out 下标
+	out := make([]common.RetrievalResult, 0, len(results))
+	appendRow := func(r common.RetrievalResult) {
+		id := rowChunkID(r)
+		if idx, ok := byID[id]; ok {
+			// 同 chunk 重复命中：Score 取 max，metadata 键并集（已有键优先）
+			if r.Score > out[idx].Score {
+				out[idx].Score = r.Score
+			}
+			if out[idx].DocID == "" {
+				out[idx].DocID = r.DocID
+			}
+			for k, v := range r.Metadata {
+				if _, exists := out[idx].Metadata[k]; !exists {
+					out[idx].Metadata[k] = v
+				}
+			}
+			return
+		}
+		byID[id] = len(out)
+		out = append(out, r)
+	}
+	for i := range results {
+		r := results[i]
+		if !isGQRow(r) {
+			appendRow(r)
+			continue
+		}
+		if !useGQ {
+			continue // 旧行为：gq 行过滤
+		}
+		// gq 行锚定以 metadata chunk_id 优先（行自身 ChunkID=gq 向量行 ID
+		// cN-gqN，非原文块主键——与 appendRow 的普通行口径相反）
+		id := resultMetaString(r.Metadata, "chunk_id")
+		if id == "" {
+			id = rowChunkID(r)
+		}
+		if id == "" {
+			continue // 无锚定行丢弃（异常形态）
+		}
+		g, ok := gqByID[id]
+		if !ok {
+			g = &gqGroup{base: r, score: r.Score}
+			gqByID[id] = g
+		}
+		if r.Score > g.score {
+			g.score = r.Score
+		}
+		g.questions = append(g.questions, r.Text)
+	}
+	// gq 组并入：有同 chunk 正文命中 → 并入既有行；否则由首条 gq 行自形
+	// （Text=问题文本占位，enrichStage 按 chunk_id 回查台账换回正文）
+	for id, g := range gqByID {
+		if idx, ok := byID[id]; ok {
+			if g.score > out[idx].Score {
+				out[idx].Score = g.score
+			}
+			setGQMarkers(out[idx].Metadata, g.questions)
+			continue
+		}
+		row := g.base
+		if row.Metadata != nil {
+			delete(row.Metadata, "kind") // kind 标记由 kb_gq_hit 取代
+		}
+		row.ChunkID = id
+		row.Score = g.score
+		setGQMarkers(row.Metadata, g.questions)
+		byID[id] = len(out)
+		out = append(out, row)
+	}
+	return out
+}
+
+// isGQRow 生成问题行判定（向量行 metadata kind 键，enhance.go questionEntry 写入）
+func isGQRow(r common.RetrievalResult) bool {
+	return resultMetaString(r.Metadata, "kind") == "generated_question"
+}
+
+// rowChunkID 行主键（ChunkID 缺失回落 metadata 键——enrichStage 同款口径）
+func rowChunkID(r common.RetrievalResult) string {
+	if r.ChunkID != "" {
+		return r.ChunkID
+	}
+	if id := resultMetaString(r.Metadata, "chunk_id"); id != "" {
+		return id
+	}
+	return resultMetaString(r.Metadata, "id")
+}
+
+// setGQMarkers 问题增强标记写入（nil map 防御）
+func setGQMarkers(m map[string]any, questions []string) {
+	if m == nil {
+		return
+	}
+	m["kb_gq_hit"] = true
+	m["kb_gq_questions"] = questions
+}

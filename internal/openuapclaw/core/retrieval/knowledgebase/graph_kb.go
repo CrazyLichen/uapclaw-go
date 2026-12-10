@@ -231,6 +231,10 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 	// 31.5c：图路径出口与回落路径统一编排（31.5w：search → expansion merge →
 	// dedupe → rerank → parent expansion → filter top_k 对齐 WeKnora chat
 	// pipeline；原 31.5c parent→rerank 顺序与 31.5o 口径相反，随编排统一修正）
+	// 2026-12-10：gq 归并与回落路径同语义（换回正文/多源合并；问题文本捕获
+	// 在富化前）
+	useGQ := retrievalConfig.UseGeneratedQuestions == nil || *retrievalConfig.UseGeneratedQuestions
+	res = mergeGeneratedQuestions(res, useGQ)
 	res = enrichStage(ctx, g.enrichProvider, res)
 	pipeline := &RetrievePipeline{
 		Rerank:      g.config.Rerank,

@@ -79,7 +79,8 @@ func TestSearchTest_单库检索(t *testing.T) {
 	require.Equal(t, "sc1", hits[0].ChunkID)
 }
 
-// TestSearchTest_生成问题徽标 gq 条目命中 → source=generated_question，且 chunk 指原文块
+// TestSearchTest_生成问题徽标 gq 命中换回正文（2026-12-10）：命中行为
+// gq_hit=true + questions 列表，chunk 指原文块；与正文命中同 chunk 合并
 func TestSearchTest_生成问题徽标(t *testing.T) {
 	svc, _ := newSearchSvc(t)
 	seedSearchCorpus(t, svc, "kbs1", "sc1", "退款政策说明", true)
@@ -88,12 +89,16 @@ func TestSearchTest_生成问题徽标(t *testing.T) {
 	require.NoError(t, err)
 	var gqHit *SearchHit
 	for i := range hits {
-		if hits[i].Source == "generated_question" {
+		if hits[i].GQHit {
 			gqHit = &hits[i]
 		}
 	}
-	require.NotNil(t, gqHit, "应含生成问题徽标命中")
-	require.Equal(t, "sc1", gqHit.ChunkID, "gq 条目 chunk_id 指原文块")
+	require.NotNil(t, gqHit, "应含问题增强标记命中")
+	require.Equal(t, "sc1", gqHit.ChunkID, "gq 命中换回原文块")
+	require.NotEmpty(t, gqHit.Questions, "命中问题列表透传")
+	for i := range hits {
+		require.NotEqual(t, "generated_question", hits[i].Source, "gq 独立徽标退役")
+	}
 }
 
 // TestSearchTest_生成问题关闭 请求显式关 → 无 gq 命中

@@ -548,8 +548,9 @@ func TestWorker_Reparse关闭开关清理问句向量(t *testing.T) {
 		t.Fatal("首轮解析应产出问句向量")
 	}
 
-	// 关闭生成问题开关（31.5m：per-doc 覆盖摘除——改写 doc.MetaJSON 模拟关闭）
-	// → reparse → 问句向量应清零（正文 chunk 条目不受影响）
+	// 关闭生成问题开关（2026-12-10 两级合并：文档级显式 Enabled=false 整体
+	// 覆盖库级 enabled=true → reparse → 问句向量应清零，正文 chunk 条目不受
+	// 影响；同时验证 DeleteIndex stale 清理——删除旧 gq 行不再重生）
 	gotDoc0, err := store.Doc().Get(doc.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -558,7 +559,7 @@ func TestWorker_Reparse关闭开关清理问句向量(t *testing.T) {
 	if err := json.Unmarshal([]byte(gotDoc0.MetaJSON), &metaMap); err != nil {
 		t.Fatal(err)
 	}
-	delete(metaMap, "enhance")
+	metaMap["enhance"] = map[string]any{"enabled": false, "question_count": 3}
 	metaBytes, _ := json.Marshal(metaMap)
 	gotDoc0.MetaJSON = string(metaBytes)
 	if err := store.Doc().Update(gotDoc0); err != nil {

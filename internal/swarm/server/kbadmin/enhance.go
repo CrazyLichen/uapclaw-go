@@ -299,6 +299,20 @@ func writeEnhanceResult(env *pipelineEnv, job *ParseJob,
 // enhanceLLMHook LLM 装配注入钩子（单测替换装配面；生产恒为 resolveEnhanceLLM）
 var enhanceLLMHook = resolveEnhanceLLM
 
+// invokeTextHook 文本调用注入钩子（单测替换调用面；生产恒为 invokeText）
+var invokeTextHook = invokeText
+
+// SetEnhanceHooksForTest 集成测试注入口（跨包集成套件无法直改包级钩子变量；
+// 返回还原函数供 Cleanup 恢复——仅测试装配，生产代码禁用）
+func SetEnhanceHooksForTest(
+	llmHook func(enhanceModel string) (*llm.Model, string),
+	invoke func(ctx context.Context, client *llm.Model, prompt string) (string, error),
+) (restore func()) {
+	origLLM, origInvoke := enhanceLLMHook, invokeTextHook
+	enhanceLLMHook, invokeTextHook = llmHook, invoke
+	return func() { enhanceLLMHook, invokeTextHook = origLLM, origInvoke }
+}
+
 // buildQuestionIndex 单条问题向量条目（对齐 WK IndexInfo：Content=问题、
 // SourceID=chunkID-gqID、ChunkID 指原文——spec §6-4）。同 collection 不新建；
 // DocID 随条目入库（document_id 字段），重解析 embedStep 的 DeleteIndex(docID)

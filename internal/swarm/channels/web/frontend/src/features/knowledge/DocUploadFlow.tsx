@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Plus, X } from 'lucide-react';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBTagItem, PreviewResult } from './api/kbAdminApi';
-import { CHUNKER_STRATEGY_OPTIONS } from './kbSettingsPresentation';
+import { CHUNKER_STRATEGY_OPTIONS, extractEnhance } from './kbSettingsPresentation';
 import { kbUploadTasks } from './uploadTasks/uploadTasksState';
 
 // SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 handle_kb 报错清单；前端选择时即校验）
@@ -142,6 +142,8 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
   const [summaryEnabled, setSummaryEnabled] = useState(true);
   // 问题生成区（WeKnora question 区）
   const [questionEnabled, setQuestionEnabled] = useState(false);
+  // 2026-12-10 两级合并：上传表单默认值从所属库 enhance 配置预填——提交即
+  // 完整文档级配置（整体覆盖库级，无字段歧义）
   const [enhanceModel, setEnhanceModel] = useState('');
   const [enhanceCount, setEnhanceCount] = useState(3);
   const [enhanceInstructions, setEnhanceInstructions] = useState('');
@@ -185,6 +187,22 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
         setFolders([...dirSet].sort());
       })
       .finally(() => { if (!cancelled) setTagsLoading(false); });
+    return () => { cancelled = true; };
+  }, [kbId]);
+
+  // 库级 enhance 预填（2026-12-10 两级合并语义：表单默认=库级配置，用户
+  // 修改后提交即整体覆盖）
+  useEffect(() => {
+    let cancelled = false;
+    kbAdminApi.getKB(kbId).then((kb) => {
+      if (cancelled) return;
+      const e = extractEnhance(kb.config_json);
+      if (e.enabled) {
+        setQuestionEnabled(true);
+        if (e.model) setEnhanceModel(e.model);
+        setEnhanceCount(e.question_count);
+      }
+    }).catch(() => { /* 配置读取失败保持默认 */ });
     return () => { cancelled = true; };
   }, [kbId]);
 
