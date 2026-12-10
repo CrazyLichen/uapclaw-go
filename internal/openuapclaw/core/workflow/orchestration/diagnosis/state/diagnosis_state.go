@@ -92,6 +92,10 @@ const (
 	PhaseRetrieved DiagnosisPhase = ""
 	// PhaseCardPending 排查/引导卡挂起中（用户未应答——重放跳过检索/LLM）
 	PhaseCardPending DiagnosisPhase = "card_pending"
+	// PhaseBackKb confirm 未解决退回 kbsearch 重入中（spec 31.7b 决议 4：
+	// 重入标记——kbsearch 按此分流缓存快道/重检索，消费后清回 PhaseRetrieved；
+	// 兼具清 card_pending 防快道劫持语义）
+	PhaseBackKb DiagnosisPhase = "back_kb"
 )
 
 // DiagnosisConclusion 结构化定位结论（spec 31.8 §3.1：kbsearch history/business

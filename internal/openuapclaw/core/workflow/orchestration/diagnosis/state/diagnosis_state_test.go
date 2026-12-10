@@ -158,3 +158,16 @@ func TestSlimmedStateJSONRoundtrip(t *testing.T) {
 		}
 	}
 }
+
+// TestPhaseBackKb_枚举值 钉死 back_kb 取值与 JSON 往返保真（confirm back 重入
+// 标记；spec 31.7b 决议 4）
+func TestPhaseBackKb_枚举值(t *testing.T) {
+	if PhaseBackKb != DiagnosisPhase("back_kb") {
+		t.Fatalf("PhaseBackKb = %q, want back_kb", PhaseBackKb)
+	}
+	st := &DiagnosisState{Phase: PhaseBackKb}
+	back := FromMap(st.Serialize())
+	if back == nil || back.Phase != PhaseBackKb {
+		t.Fatalf("roundtrip Phase = %q, want back_kb", back.Phase)
+	}
+}
