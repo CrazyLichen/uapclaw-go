@@ -98,7 +98,9 @@ export function DocLocateView({ blobUrl, fileName, locators, scope, sentence, on
           {t('knowledge.close')}
         </button>
       </div>
-      <div className="doc-locate__body min-h-0 flex-1 bg-white dark:bg-gray-900">
+      {/* flex flex-col：内嵌 TextLocateView 根节点靠 flex-1/min-h-0 收敛高度（父级为块级时
+          flex-1 失效 → 内容自然高度撑爆弹层且无处滚动），约束后滚动由子级 overflow-auto 承担 */}
+      <div className="doc-locate__body flex min-h-0 flex-1 flex-col bg-white dark:bg-gray-900">
         {kind === 'docx' && (
           <DocxPreview url={blobUrl} title={fileName} locateQuotes={quotes} locateLocators={parsed} />
         )}
