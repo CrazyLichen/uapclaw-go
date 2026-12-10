@@ -62,6 +62,10 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig,
 		historyNode,
 		nil, map[string]any{
 			"diagnosis_state": "${" + NodeIntent + ".diagnosis_state}",
+			// 31.7b：confirm 退回重入态显式映射（confirm 未完成时为空——
+			// kbsearch loadOrCreateState 按 PhaseBackKb 优先消费；intent 的
+			// diagnosis_state 是首轮快照，confirm 并入的 Extras 不经此不可达）
+			"confirm_state": "${" + NodeConfirm + ".diagnosis_state}",
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	businessNode := kbsearch.NewBusinessKBSearchNode(cfg, businessDeps, guidanceRt, rewrite)
 	businessNode.SetPolish(polishRt)
@@ -69,6 +73,7 @@ func NewDiagnosisWorkflow(cfg *diagstate.WorkflowConfig,
 		businessNode,
 		nil, map[string]any{
 			"diagnosis_state": "${" + NodeKBSearchHistory + ".diagnosis_state}",
+			"confirm_state":   "${" + NodeConfirm + ".diagnosis_state}",
 		}, nil, nil, nil, nil, 0, -1.0, nil, nil)
 	// ConfirmNode 真节点（31.7 接回）：inputsSchema 走 transformer 轨统一取数
 	//（ConfirmInputs 深度序探测，非 dict 多键轨——spec 31.7 §2.1 偏差 D-1）；

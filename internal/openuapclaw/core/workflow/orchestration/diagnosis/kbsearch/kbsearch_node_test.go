@@ -557,9 +557,11 @@ func TestKBSearchExecute_重放缓存放案(t *testing.T) {
 	})
 	sess := newTestSession(t, "kbsearch_h")
 	seedLoopState(t, sess, &kbsearchLoopState{
-		ProposedDigest:        true,
-		LastProposalProposal:  "缓存方案全文",
-		LastProposalCitations: "来源文本",
+		ProposedDigest: true,
+		LastConclusion: diagstate.DiagnosisConclusion{
+			Solution:      "缓存方案全文",
+			CitationsText: "来源文本",
+		},
 	})
 	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息"}}
 	out, err := n.Execute(context.Background(), stateInput(st), sess)

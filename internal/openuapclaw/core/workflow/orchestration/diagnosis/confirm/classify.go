@@ -97,6 +97,12 @@ func ClassifyUserInput(ctx context.Context, cls *IntentClassifier, text string) 
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// NewIntentClassifierFromEndpoint 外部分类服务构造（HTTP endpoint 形态；测试
+// httptest 边界注入——规则 3.3 允许的外部协议端 mock）。
+func NewIntentClassifierFromEndpoint(endpoint string) *IntentClassifier {
+	return &IntentClassifier{endpoint: endpoint}
+}
+
 // NewIntentClassifierFromModel 真实模型构造（models.defaults 客户端；三态分类
 // 提示词见 classifyPrompt——业界分类最佳实践形态）。model nil 返回 nil（装配侧
 // 降级兜底，与 NewGuidanceRuntime 同语义）。

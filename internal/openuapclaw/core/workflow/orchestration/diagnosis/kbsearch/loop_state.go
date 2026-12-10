@@ -44,10 +44,10 @@ type kbsearchLoopState struct {
 	// ExtrasDigest 提案时刻的 Extras 指纹（spec 31.7b 决议 5：confirm 重入比对——
 	// 未变=无新增补充走缓存快道；已变=真补充走重检索）
 	ExtrasDigest string `json:"extras_digest,omitempty"`
-	// LastProposal 已提交放案缓存（spec 31.7b 决议 6：重放快道幂等重提交——
-	// 零检索零改写零 LLM；两处提案点登记）
-	LastProposalProposal  string `json:"last_proposal_proposal,omitempty"`
-	LastProposalCitations string `json:"last_proposal_citations,omitempty"`
+	// LastConclusion 已提交结论缓存（spec 31.7b 决议 6：重放快道幂等重提交——
+	// 零检索零改写零 LLM；两处提案点登记；重放出口须整结论复原，confirm/
+	// settle 以 Conclusion 为消费载体）
+	LastConclusion diagstate.DiagnosisConclusion `json:"last_conclusion,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────

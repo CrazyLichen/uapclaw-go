@@ -28,6 +28,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow"
 	diagnosis "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/confirm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/guidance"
 	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
@@ -50,6 +51,9 @@ type GraphSuite struct {
 	dataDir    string
 	origWd     string
 	cfg        *diagstate.WorkflowConfig
+	// classifierOverride 分类端点覆写（31.7b：纯否定零检索用例注入 supplement=""
+	// 桩；nil = 既有用例降级兜底路径）
+	classifierOverride *confirm.IntentClassifier
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -168,7 +172,7 @@ func (s *GraphSuite) newCase(seeds []common.TextChunk) (*workflow.Workflow, *ses
 	w, err := diagnosis.NewDiagnosisWorkflow(s.cfg,
 		kbsearch.RetrievalDeps{KB: hkb, History: true},
 		kbsearch.RetrievalDeps{KB: bkb},
-		g, nil, nil, nil, &agent.Deps{
+		g, nil, nil, s.classifierOverride, &agent.Deps{
 			BuildAgent: func(ctx context.Context) (*harness.DeepAgent, error) {
 				return nil, errors.New("agent node not exercised in this suite")
 			},
@@ -281,6 +285,34 @@ func (s *GraphSuite) TestI3_裸文本未解决退回再确认() {
 	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "未解决文本应退回再挂 confirm 卡")
 
 	// 保留字回调 → SettleNode 归档 → 终态
+	out3 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
+	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State, "确认解决经 SettleNode 归档后终态")
+}
+
+// TestI3b_纯否定退回零检索（spec 31.7b 决议 2/7）：纯否定（无补充信息）confirm
+// 退回后 Extras 指纹未变 → kbsearch 缓存推进零检索（rerank 计数不增）——
+// 堵死"否定结论→同结论反复提交"循环。
+func (s *GraphSuite) TestI3b_纯否定退回零检索() {
+	// 31.7b 契约走真实分类链：stub 恒判 unresolved_supplement + supplement=""
+	//（纯否定无新信息——Extras 不并入 → 指纹未变 → 缓存推进）
+	claSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"intent": "unresolved_supplement", "confidence": 0.95, "supplement": ""})
+	}))
+	defer claSrv.Close()
+	s.classifierOverride = confirm.NewIntentClassifierFromEndpoint(claSrv.URL)
+	w, sess, _, _ := s.newCase(singleHitSeeds())
+
+	out := s.invokeFirst(w, sess)
+	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out.State, "单向命中应挂起 confirm 卡")
+	before := s.rerankHits
+
+	// 纯否定（无新信息）→ confirm 退回 → 指纹未变缓存推进（升级 business→
+	// agent 失败告知出口）→ 再挂 confirm 卡；全程零 history 重检索
+	out2 := s.resume(w, sess, "结论不对")
+	s.Require().Equal(workflowbase.WorkflowExecutionStateInputRequired, out2.State, "纯否定应退回再挂 confirm 卡")
+	s.Equal(before, s.rerankHits, "指纹未变不得重检索（缓存推进）")
+
 	out3 := s.resume(w, sess, map[string]any{"answers": map[string]any{"confirm": "resolved"}})
 	s.Equal(workflowbase.WorkflowExecutionStateCompleted, out3.State, "确认解决经 SettleNode 归档后终态")
 }

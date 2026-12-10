@@ -224,15 +224,18 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	if back {
 		st.Phase = diagstate.PhaseRetrieved
 	}
-	if loop.ProposedDigest && !back && !cardConsumed && loop.LastProposalProposal != "" {
+	if loop.ProposedDigest && !back && !cardConsumed && loop.LastConclusion.Solution != "" {
+		// 结论复原（confirm/settle 以 Conclusion 为消费载体——重放入口的 st
+		// 是上游陈旧快照，不带本轮结论）
+		st.Conclusion = loop.LastConclusion
 		logger.Info(logComponentNode).
 			Str("scope", string(scope)).
 			Msg("kbsearch replay: proposed digest cached, resubmit without retrieval/rewrite")
 		return map[string]any{
 			"action":          ActionOutConfirm,
 			"diagnosis_state": st,
-			"proposal":        loop.LastProposalProposal,
-			"citations":       loop.LastProposalCitations,
+			"proposal":        st.Conclusion.Solution,
+			"citations":       st.Conclusion.CitationsText,
 		}, nil
 	}
 	if back && extrasDigest(st) == loop.ExtrasDigest {
@@ -366,7 +369,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			loop.ProposedDigest = true
 			// 31.7b 决议 5/6：提案缓存登记（重放缓道/指纹比对来源）
 			loop.ExtrasDigest = extrasDigest(st)
-			loop.LastProposalProposal, loop.LastProposalCitations = proposal, citations
+			loop.LastConclusion = st.Conclusion
 			// 31.6：方案提交即用户可见（confirm 代理呈现）→ assistant History 事件
 			st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "kb_" + string(scope), Text: proposal})
 			n.saveState(sess, st, loop)
@@ -421,6 +424,30 @@ func (n *KBSearchNode) scope() diagstate.DiagnosisScope {
 	return diagstate.ScopeBusiness
 }
 
+// loadConfirmReentryState confirm 退回重入态装载（spec 31.7b）：inputs["confirm_state"]
+// 经 JSON 往返还原，仅 PhaseBackKb 形态返回（其余 nil——走上游 diagnosis_state 轨）。
+func loadConfirmReentryState(inputs map[string]any) *diagstate.DiagnosisState {
+	raw, ok := inputs["confirm_state"]
+	if !ok || raw == nil {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	st := &diagstate.DiagnosisState{}
+	if err := json.Unmarshal(data, st); err != nil {
+		logger.Warn(logComponentNode).
+			Err(err).
+			Msg("kbsearch load confirm reentry state: shape mismatch")
+		return nil
+	}
+	if st.Phase != diagstate.PhaseBackKb {
+		return nil
+	}
+	return st
+}
+
 // loadState 节点状态装载：inputs["diagnosis_state"]（图编排 ${src.diagnosis_state}
 // 映射透传）经 JSON 往返还原；缺失 → nil（loadOrCreateState 回落空状态）
 func loadState(inputs map[string]any) *diagstate.DiagnosisState {
@@ -453,6 +480,13 @@ func (n *KBSearchNode) loadOrCreateState(sess *session.NodeSessionFacade,
 	inputs map[string]any) *diagstate.DiagnosisState {
 	if ws, ok := sess.InnerNodeSession().State().(state.WorkflowState); ok {
 		ws.CommitCmp()
+	}
+	// 31.7b：confirm 退回重入态优先（confirm_state=confirm 节点 outputs 显式
+	// 映射——携带并入的 Extras 与 PhaseBackKb 标记；上游 intent/history 的
+	// diagnosis_state 是首轮快照，confirm 并入的补充不经此不可达）。仅
+	// PhaseBackKb 形态消费（confirm 未完成的重放此键为空，不受影响）。
+	if cst := loadConfirmReentryState(inputs); cst != nil {
+		return cst
 	}
 	// inputs 优先（2026-12-16 对齐 confirm loadState 的 J7_2 语义）：back 重入
 	// 时 inputs 携带 confirm 清回的 Phase=Retrieved——comp state 里是挂起时刻
@@ -849,7 +883,7 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 	loop.ProposedDigest = true
 	// 31.7b 决议 5/6：提案缓存登记（重放缓道/指纹比对来源）
 	loop.ExtrasDigest = extrasDigest(st)
-	loop.LastProposalProposal, loop.LastProposalCitations = proposal, citations
+	loop.LastConclusion = st.Conclusion
 	// 31.6：方案提交即用户可见（confirm 代理呈现）→ assistant History 事件
 	st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "kb_" + string(scope), Text: proposal})
 	n.saveState(sess, st, loop)
