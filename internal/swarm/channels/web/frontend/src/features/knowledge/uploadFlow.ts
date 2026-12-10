@@ -2,15 +2,10 @@
 // 确认信息组装 → sha256 → 64KB 分帧顺序上传 → completeUpload → 失败 cancelUpload 清理。
 import { kbAdminApi } from './api/kbAdminApi';
 import type { DocParseOverrideLike, UploadMeta } from './api/kbAdminApi';
+import { sha256Hex } from '../../utils/sha256';
 
 // UPLOAD_FRAME_SIZE 分帧大小（64KB/帧）
 export const UPLOAD_FRAME_SIZE = 64 * 1024;
-
-// sha256Hex 计算 SHA-256 hex 摘要（crypto.subtle，浏览器与 Node 18+ 均可用）
-export async function sha256Hex(data: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
 
 // arrayBufferToBase64 ArrayBuffer → base64（分帧内联编码）
 export function arrayBufferToBase64(buf: ArrayBuffer): string {

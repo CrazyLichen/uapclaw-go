@@ -20,6 +20,7 @@ import { DocCreateMenu } from './DocCreateMenu';
 import { SearchTestPanel } from './SearchTestPanel';
 import { activeTasksOf } from './docListPresentation';
 import { revokeDocBlobUrl } from './docDownload';
+import { kbUploadTasks } from './uploadTasks/uploadTasksState';
 
 // KBConfigView config_json 展示视图（缺段回退"未配置"；embedding 缺项回显全局默认）
 interface KBConfigView {
@@ -239,6 +240,29 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  // 上传任务队列回写刷新：全局上传队列里本库文档落地（transfer=uploaded）或解析
+  // 终态变化时补拉列表——不依赖 kb.task 记录是否先行出现（任务记录缺失/延迟时
+  // 上方的任务轮询补拉不会触发，表现为"传完但列表不出行，重进才有"）
+  useEffect(() => {
+    const seen = new Set<string>();
+    return kbUploadTasks.subscribe(() => {
+      const { items, batches } = kbUploadTasks.snapshot();
+      let need = false;
+      for (const item of items) {
+        if (batches.find((b) => b.id === item.batchId)?.kbId !== kbId) continue;
+        if (item.transfer === 'uploaded') {
+          const key = `u-${item.id}`;
+          if (!seen.has(key)) { seen.add(key); need = true; }
+        }
+        if (item.parseStatus && ['completed', 'failed', 'cancelled', 'deleted'].includes(item.parseStatus)) {
+          const key = `p-${item.id}-${item.parseStatus}`;
+          if (!seen.has(key)) { seen.add(key); need = true; }
+        }
+      }
+      if (need) void reload();
+    });
+  }, [kbId, reload]);
 
   // 30.9a：URL 导入 / 手写 Markdown（失败保留错误码供 DocCreateMenu 提示）
   const handleImportUrl = useCallback(async (url: string) => {

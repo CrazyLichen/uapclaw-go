@@ -59,6 +59,27 @@ function DocGlyph() {
   );
 }
 
+// friendlyReason 把链路异常的英文原始报错映射为中文提示（未命中的原样透传）
+function friendlyReason(reason: string): string {
+  const r = reason.toLowerCase();
+  if (r.includes('crypto') || r.includes('subtle') || (r.includes('undefined') && r.includes('digest'))) {
+    return '浏览器环境不支持哈希计算，请改用 localhost 或 HTTPS 访问';
+  }
+  if (r.includes('ws_not_ready') || r.includes('ws_disconnected') || r.includes('websocket')) {
+    return '连接已断开，请稍后重试';
+  }
+  if (r.includes('request_timeout') || r.includes('timeout')) {
+    return '请求超时，请重试';
+  }
+  if (r.includes('failed to fetch') || r.includes('networkerror') || r.includes('network')) {
+    return '网络异常，请检查与服务端的连接';
+  }
+  if (r.includes('doc_duplicate') || r.includes('duplicate')) {
+    return '文件已存在（重复上传）';
+  }
+  return reason;
+}
+
 // rowMeta 行内相位文案（WK UploadTaskRow meta computed 1:1）
 function rowMeta(t: (k: string, o?: { defaultValue?: string }) => string, item: UploadItem): string {
   const phase = itemPhase(item);
@@ -67,12 +88,16 @@ function rowMeta(t: (k: string, o?: { defaultValue?: string }) => string, item: 
     case 'waiting': return `${t('uploadTasks.phaseWaiting', { defaultValue: '等待中' })} · ${bytes(item.size)}`;
     case 'uploading': return `${bytes(item.loaded)} / ${bytes(item.size)}`;
     case 'saving': return t('uploadTasks.phaseSaving', { defaultValue: '保存中' });
-    case 'parsing': return t('uploadTasks.phaseParsing', { defaultValue: '解析中' });
+    case 'parsing': {
+      const label = t('uploadTasks.phaseParsing', { defaultValue: '解析中' });
+      // 解析进度随轮询回写（kb.task.progress），未知时保持纯状态文案
+      return item.parseProgress != null ? `${label} · ${Math.min(100, Math.max(0, Math.round(item.parseProgress)))}%` : label;
+    }
     case 'ready': return t('uploadTasks.phaseReady', { defaultValue: '已就绪' });
     case 'failed': {
       const label = item.transfer === 'failed' ? t('uploadTasks.phaseUploadFailed', { defaultValue: '上传失败' }) : t('uploadTasks.phaseParseFailed', { defaultValue: '解析失败' });
       const reason = item.transfer === 'failed' ? item.error : item.parseError;
-      return reason ? `${label} · ${reason}` : label;
+      return reason ? `${label} · ${friendlyReason(reason)}` : label;
     }
     case 'duplicate': return t('uploadTasks.phaseDuplicate', { defaultValue: '重复文件' });
     case 'cancelled': return item.parseStatus === 'deleted' ? t('uploadTasks.phaseDeleted', { defaultValue: '已删除' }) : t('uploadTasks.phaseCancelled', { defaultValue: '已取消' });
@@ -122,7 +147,7 @@ function TaskRow({ item, onCancel, onRetry, onOpen }: {
           <span className="truncate text-[13px]" title={item.relativePath || item.name}>{item.name}</span>
           {folder && <span className="shrink-0 text-[11px] text-text-secondary">{folder}</span>}
         </span>
-        <span className="block truncate text-[11px] text-text-secondary" title={phase === 'failed' ? meta : undefined}>{meta}</span>
+        <span className="block truncate text-[11px] text-text-secondary" title={meta}>{meta}</span>
       </span>
       <span className="flex shrink-0 items-center gap-1 text-[14px]">
         <span aria-hidden="true" className={phase === 'ready' ? 'text-green-500' : phase === 'failed' ? 'text-red-500' : phase === 'duplicate' ? 'text-amber-500' : 'text-text-secondary'}>
@@ -169,6 +194,22 @@ export function UploadTasksPanel({ onOpenDoc }: { onOpenDoc?: (kbId: string, doc
   const isUploading = s.waiting + s.uploading > 0;
   const parseDone = parseSettled(items);
   const parseTotal = s.uploading + s.parsing + s.ready;
+  // 解析加权进度：有 kb.task.progress 回写时按进度均值驱动进度环，
+  // 无进度数据时回退 已完成数/总数
+  const parseProgressRing = useMemo(() => {
+    if (parseTotal === 0) return 0;
+    let sum = parseDone * 100; // 终态行按满进度计
+    let known = parseDone;
+    for (const item of items) {
+      if (itemPhase(item) === 'parsing' && item.parseProgress != null) {
+        sum += Math.min(100, Math.max(0, item.parseProgress));
+        known++;
+      }
+    }
+    if (known === 0) return parseDone / parseTotal;
+    // 已知进度的行占未完成集合 → 均值归一化到整体
+    return (sum / 100) / parseTotal;
+  }, [items, parseDone, parseTotal]);
 
   const headline = useMemo(() => {
     if (s.stage === 'uploading') return String(t('uploadTasks.titleUploading', { defaultValue: `正在上传 ${s.transferSettled}/${s.transferTotal}` }));
@@ -185,11 +226,11 @@ export function UploadTasksPanel({ onOpenDoc }: { onOpenDoc?: (kbId: string, doc
 
   const badge = useMemo(() => {
     if (s.stage === 'uploading') return { tone: 'brand', icon: <ArrowUp size={14} />, ring: s.totalBytes > 0 ? s.loadedBytes / s.totalBytes : 0 };
-    if (s.stage === 'parsing') return { tone: 'brand', icon: <FileSearch size={14} />, ring: parseTotal > 0 ? parseDone / parseTotal : 0 };
+    if (s.stage === 'parsing') return { tone: 'brand', icon: <FileSearch size={14} />, ring: parseProgressRing };
     if (s.ready === 0 && s.failed + s.duplicate === 0) return { tone: 'neutral', icon: <CloseGlyph size={14} />, ring: null };
     if (issueCount > 0) return { tone: 'warning', icon: <ErrorGlyph size={14} />, ring: null };
     return { tone: 'success', icon: <Check size={14} />, ring: null };
-  }, [s, parseDone, parseTotal, issueCount]);
+  }, [s, parseProgressRing]);
 
   const legend = [
     { key: 'ready', label: t('uploadTasks.legend.ready', { defaultValue: '已就绪' }), count: s.ready },

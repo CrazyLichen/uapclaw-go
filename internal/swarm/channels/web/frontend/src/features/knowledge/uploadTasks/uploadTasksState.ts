@@ -29,6 +29,9 @@ export interface UploadItem {
   docId?: string;
   /** 后端 parse_status；'deleted' = 行已消失 */
   parseStatus?: string;
+  /** 后端解析进度百分比（0-100，kb.task.progress；缺省=未知） */
+  parseProgress?: number;
+  /** 解析失败原因 */
   parseError?: string;
 }
 
@@ -199,8 +202,8 @@ export interface UploadQueueDeps {
   /** 单轮轮询在途请求上限（每请求占一连接） */
   pollConcurrency: number;
   upload: (batch: UploadBatch, payload: UploadPayload, onProgress: (ratio: number) => void, signal: AbortSignal) => Promise<unknown>;
-  /** 行状态查询：ids 当前 parse_status（null = 请求失败） */
-  queryStatus: (kbId: string, docIds: string[]) => Promise<Array<{ id: string; parse_status?: string; error_message?: string }> | null>;
+  /** 行状态查询：ids 当前 parse_status + 解析进度（null = 请求失败） */
+  queryStatus: (kbId: string, docIds: string[]) => Promise<Array<{ id: string; parse_status?: string; progress?: number; error_message?: string }> | null>;
   /** 传输结束回调（批次列表刷新节流由调用方承担） */
   onTransferEnd?: (kbId: string, end: { uploaded: boolean; settled: boolean }) => void;
   /** 异步变异通知（传输启动/进度/收尾、轮询回写）——store 据此失效快照并通知订阅者 */
@@ -401,6 +404,7 @@ export function createUploadQueue(items: UploadItem[], batches: UploadBatch[], d
         }
         missingPolls.delete(item.id);
         item.parseStatus = row.parse_status;
+        item.parseProgress = row.progress;
         item.parseError = row.error_message || undefined;
         deps.notify?.();
       }
@@ -486,11 +490,17 @@ export class UploadTasksState {
       queryStatus: deps?.queryStatus ?? (async (kbId, docIds) => {
         try {
           const docs = await kbAdminApi.listDocs(kbId);
+          // 解析进度随行回写（面板进度环数据源）：kb.task.progress 按 doc_id 映射
+          let progressByDoc = new Map<string, number>();
+          try {
+            const tasks = await kbAdminApi.taskProgress({ task_ids: [], kb_id: kbId });
+            progressByDoc = new Map(tasks.filter((t) => t.doc_id).map((t) => [t.doc_id, t.progress]));
+          } catch { /* 进度缺失不阻塞状态回写 */ }
           const byId = new Map(docs.map((d) => [d.id, d]));
-          const rows: Array<{ id: string; parse_status?: string; error_message?: string }> = [];
+          const rows: Array<{ id: string; parse_status?: string; progress?: number; error_message?: string }> = [];
           for (const id of docIds) {
             const d = byId.get(id);
-            if (d) rows.push({ id, parse_status: d.parse_status as string | undefined, error_message: d.error_msg || undefined });
+            if (d) rows.push({ id, parse_status: d.parse_status as string | undefined, progress: progressByDoc.get(id), error_message: d.error_msg || undefined });
           }
           return rows;
         } catch {
