@@ -82,7 +82,7 @@ func TestAssembleDiagnosisWorkflow_系统库先行(t *testing.T) {
 	// 系统库就绪断言（真实 DAO 回查，非仅无错）
 	hist, err := d.KB.Get(kbadmin.SystemHistoryKBID)
 	require.NoError(t, err)
-	assert.Equal(t, "graph", hist.Type)
+	assert.Equal(t, "document", hist.Type)
 	assert.True(t, hist.Sealed)
 	biz, err := d.KB.Get(kbadmin.SystemBusinessKBID)
 	require.NoError(t, err)

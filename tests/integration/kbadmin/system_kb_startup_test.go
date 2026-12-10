@@ -64,7 +64,7 @@ func (s *SystemKBStartupSuite) TestStartAutoCreateAndIdempotent() {
 	// 业务库：graph + pinned + readonly（非 sealed）
 	biz, err := store.KB().Get(kbadminserver.SystemBusinessKBID)
 	require.NoError(t, err, "启动后业务系统库应存在")
-	require.Equal(t, "graph", biz.Type)
+	require.Equal(t, "document", biz.Type)
 	require.True(t, biz.Pinned)
 	require.True(t, biz.Readonly)
 	require.False(t, biz.Sealed)
@@ -72,7 +72,7 @@ func (s *SystemKBStartupSuite) TestStartAutoCreateAndIdempotent() {
 	// 历史工单库：graph + pinned + readonly + sealed（SettleNode 唯一写方全锁）
 	hist, err := store.KB().Get(kbadminserver.SystemHistoryKBID)
 	require.NoError(t, err, "启动后历史工单系统库应存在")
-	require.Equal(t, "graph", hist.Type)
+	require.Equal(t, "document", hist.Type)
 	require.True(t, hist.Pinned)
 	require.True(t, hist.Readonly)
 	require.True(t, hist.Sealed)

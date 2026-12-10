@@ -27,11 +27,11 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	kbadmin "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 
-	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
-	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
+	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/settle"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -142,12 +142,17 @@ func (s *SettleArchiveSuite) TestArchive_问题提取与图片全链() {
 	deps := &settle.Deps{
 		KB: s.wkb,
 		Archive: func(ctx context.Context, docID string, caseDoc reranker.Document,
-			extraDocs []reranker.Document) (string, error) {
-			parentIDs, _, err := s.domain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, caseDoc, extraDocs)
-			if err != nil || len(parentIDs) == 0 {
-				return "", err
+			extraDocs []reranker.Document) (string, string, error) {
+			// 2026-12-17 生产侧双 ID 契约：父块供问题提取关联、首子块供边 chunk_id 锚定
+			parentIDs, childIDs, err := s.domain.ArchiveCaseDoc(ctx, kbadmin.SystemHistoryKBID, docID, caseDoc, extraDocs)
+			parentID, anchorID := "", ""
+			if len(parentIDs) > 0 {
+				parentID = parentIDs[0]
 			}
-			return parentIDs[0], nil
+			if len(childIDs) > 0 {
+				anchorID = childIDs[0]
+			}
+			return parentID, anchorID, err
 		},
 		ArchiveQuestions: func(ctx context.Context, docID, chunkID, docName string, questions []string) error {
 			return s.domain.ArchiveCaseQuestions(ctx, kbadmin.SystemHistoryKBID, chunkID, docID, docName, questions)

@@ -26,8 +26,9 @@ type HitCountProvider func(docIDs []string) map[string]int
 
 // RetrievalDeps 检索装配依赖（节点构造期注入具体类型，拍板 14 域边界）
 type RetrievalDeps struct {
-	// KB 检索门面（GraphKB：混合召回 + beam search 图扩展 + RRF + rerank 均在其编排层）
-	KB *knowledgebase.GraphKnowledgeBase
+	// KB 检索门面（2026-12-10 系统库转 document：读侧=SimpleKB 纯文本
+	// hybrid+rerank，无图扩展；settle 三元组写读链经专用 graph 写入实例不受影响）
+	KB knowledgebase.KnowledgeBase
 	// History scope=history：score 阈值 0.8 + hit_count 业务加权；business：两者皆无
 	History bool
 	// Hits hit_count 读取（History=true 时必注入；nil 不加权）
@@ -36,14 +37,15 @@ type RetrievalDeps struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// RetrievalAndRank 检索装配助手（双节点共享）：GraphKB 检索（kb 域编排层已含
+// RetrievalAndRank 检索装配助手（双节点共享）：KB 检索（kb 域编排层已含
 // rerank 精排与阈值粗筛）→ hit_count 业务加权（诊断域，仅历史库）→ 按加权降序。
 // 主 spec §3.6 流程的节点侧编排；候选产出后交 JudgeDirection 三分支。
+// 2026-12-10 系统库转 document（用户拍板）：检索面纯文本 hybrid+rerank，
+// 原拍板 6 use_graph=true 随库类型 document 失效（SimpleKB 忽略 UseGraph）。
 func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, topK int,
 ) ([]common.RetrievalResult, error) {
 	cfg := &common.RetrievalConfig{
-		TopK:     topK,
-		UseGraph: boolPtr(true), // 系统两库 use_graph=true（拍板 6）
+		TopK: topK,
 	}
 	// score 阈值双层（31.5 E3e，2026-12-06 扩展 business）：①hybrid 模式经
 	// StoreOption 作用于向量腿融合前过滤（余弦相似度有绝对语义；rerank 失败
@@ -76,9 +78,6 @@ func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, top
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// boolPtr 检索配置布尔指针助手
-func boolPtr(v bool) *bool { return &v }
 
 // logRetrievalDebug 阈值过滤前的检索快照日志：送检 query、召回条数、
 // top3 条目的向量分与 rerank 分（未设/未跑的键不输出字段）。

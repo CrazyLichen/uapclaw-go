@@ -21,7 +21,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/graph/stream_actor"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/config"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
@@ -29,13 +28,10 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/tracer"
-	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	kbsearch "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
+	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	kbadmin "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 )
-
-// kbGraphKB GraphKB 具体类型别名（factory 返回接口，节点依赖收具体类型）
-type kbGraphKB = knowledgebase.GraphKnowledgeBase
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -109,10 +105,11 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	cfgGot, regOK := d.KB.Factory().Config("sys-diagnosis-history")
 	s.T().Logf("DBG factory registered=%v store? cfg=%+v", regOK, cfgGot.Store)
 
-	// ③ 真实 GraphKB + 真实 GraphRetriever 检索 + rerank 真触发断言
-	kb, err := d.KB.Factory().CreateKnowledgeBase(context.Background(), "sys-diagnosis-history", "graph")
+	// ③ 真实 KB 检索 + rerank 真触发断言（2026-12-10 系统库转 document：
+	// 读侧=SimpleKB 纯文本 hybrid+rerank，图扩展层随库类型退役）
+	kb, err := d.KB.Factory().CreateKnowledgeBase(context.Background(), "sys-diagnosis-history", "document")
 	s.Require().NoError(err)
-	gkb := kb.(*kbGraphKB)
+	gkb := kb
 	before := s.rerankHits
 	res, err := gkb.Retrieve(context.Background(), "收不到消息", &common.RetrievalConfig{TopK: 5})
 	s.Require().NoError(err)
@@ -151,7 +148,7 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	st2 := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息",
 			Extras: []string{"换了证书还是不行"}},
-		Phase: diagstate.PhaseRetrieved}
+		Phase: diagstate.PhaseBackKb}
 	loopKeep := readKBSearchITLoop(s.T(), sess)
 	loopKeep.ProposedDigest = true
 	out2, err2 := node.Execute(context.Background(), map[string]any{"diagnosis_state": st2}, sess)
@@ -165,7 +162,7 @@ func (s *Domain31KBSearchSuite) TestKBSearchNode真实链诊断节点串接() {
 	st3 := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息",
 			Extras: []string{"扩容后仍然丢消息"}},
-		Phase: diagstate.PhaseRetrieved}
+		Phase: diagstate.PhaseBackKb}
 	out3, err3 := node.Execute(context.Background(), map[string]any{"diagnosis_state": st3}, sess)
 	s.Require().NoError(err3)
 	s.Require().Equal("upgrade_business", out3["action"], "无新结果升级 business")

@@ -90,7 +90,11 @@ func (d *Domain) upsertOneSystemKB(ctx context.Context, spec systemKBSpec, ge co
 // createSystemKB 首次创建：固定参数 config_json + Pinned/Readonly/Sealed 标记
 func (d *Domain) createSystemKB(ctx context.Context, spec systemKBSpec) error {
 	cfgJSON := systemKBConfigJSON(spec)
-	kb, err := d.KB.Create(ctx, spec.ID, spec.Name, "graph", cfgJSON, "")
+	// 库类型 document（2026-12-10 用户拍板）：检索面走 SimpleKB 纯文本
+	// （hybrid+rerank，无图扩展）——FAQ/业务知识问答场景图扩展无增益且引入
+	// 噪声；settle 三元组沉淀链不受影响（写侧经 CreateKnowledgeBaseForSettle
+	// 显式 graph 构造，不读库行类型，Lookup/实体去重/边 hit_count 照常）
+	kb, err := d.KB.Create(ctx, spec.ID, spec.Name, "document", cfgJSON, "")
 	if err != nil {
 		return err
 	}

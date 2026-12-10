@@ -77,30 +77,25 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 	}
 
 	// 步②：系统库实例 → 检索 deps（history 库 sealed 全锁唯一写方为 SettleNode；
-	// 读侧实例经工厂构造返回接口，deps 收具体类型 *GraphKnowledgeBase——
-	// 31.9 集成套件 newCase 同款断言；graph 类型必为 GraphKnowledgeBase，断言失败即装配错）
-	hkbI, err := kbDomain.KB.Factory().CreateKnowledgeBase(ctx, kbadmin.SystemHistoryKBID, "graph")
+	// 2026-12-10 系统库转 document（用户拍板）：读侧=SimpleKB 纯文本
+	// hybrid+rerank，无图扩展；settle 三元组写读链经 buildSettleDeps 专用
+	// graph 写入实例不受影响）
+	hkbI, err := kbDomain.KB.Factory().CreateKnowledgeBase(ctx, kbadmin.SystemHistoryKBID, "document")
 	if err != nil {
 		logger.Error(logComponentDiagnosisAssembly).Err(err).
 			Str("kb_id", kbadmin.SystemHistoryKBID).
 			Msg("diagnosis history kb instance build failed")
 		return nil, fmt.Errorf("诊断装配: 历史库实例构造失败: %w", err)
 	}
-	bkbI, err := kbDomain.KB.Factory().CreateKnowledgeBase(ctx, kbadmin.SystemBusinessKBID, "graph")
+	bkbI, err := kbDomain.KB.Factory().CreateKnowledgeBase(ctx, kbadmin.SystemBusinessKBID, "document")
 	if err != nil {
 		logger.Error(logComponentDiagnosisAssembly).Err(err).
 			Str("kb_id", kbadmin.SystemBusinessKBID).
 			Msg("diagnosis business kb instance build failed")
 		return nil, fmt.Errorf("诊断装配: 业务库实例构造失败: %w", err)
 	}
-	hkb, ok := hkbI.(*knowledgebase.GraphKnowledgeBase)
-	if !ok {
-		return nil, fmt.Errorf("诊断装配: 历史库实例非 GraphKnowledgeBase（%T）", hkbI)
-	}
-	bkb, ok := bkbI.(*knowledgebase.GraphKnowledgeBase)
-	if !ok {
-		return nil, fmt.Errorf("诊断装配: 业务库实例非 GraphKnowledgeBase（%T）", bkbI)
-	}
+	hkb := hkbI
+	bkb := bkbI
 
 	// 步③：判别引导运行时（models.defaults 首个可用条目；缺条目降级禁用——
 	// GenerateQuestions 恒 error，调用方走兜底卡，与 NewGuidanceRuntime(nil) 语义一致）

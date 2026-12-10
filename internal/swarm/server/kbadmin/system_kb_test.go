@@ -24,8 +24,8 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 		readonly, sealed, pinned bool
 		typ                      string
 	}{
-		{biz, true, false, true, "graph"},
-		{hist, true, true, true, "graph"},
+		{biz, true, false, true, "document"},
+		{hist, true, true, true, "document"},
 	} {
 		require.Equal(t, tc.typ, tc.kb.Type)
 		require.True(t, tc.kb.Pinned)

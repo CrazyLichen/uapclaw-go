@@ -681,6 +681,16 @@ func topDocID(res []common.RetrievalResult) string {
 }
 
 // containsDocID 分桶集合查重（nil/空集安全）
+// containsStr 字符串包含判定（出结论判重消费）
+func containsStr(items []string, s string) bool {
+	for _, it := range items {
+		if it == s {
+			return true
+		}
+	}
+	return false
+}
+
 func containsDocID(ids []string, id string) bool {
 	if id == "" {
 		return false
@@ -747,17 +757,27 @@ func (n *KBSearchNode) executeTree(ctx context.Context, sess *session.NodeSessio
 ) (bool, map[string]any, error) {
 	tree := n.judgeTree(ctx, st, loop, res, cands)
 	switch tree.Action {
-	case TreeConfirmRoot:
+	case TreeConfirmRoot, TreeProbeSteps:
+		// 出结论统一判重（2026-12-10 用户拍板：无论单/多根因，准备给出结论时
+		// 都先判该根因是否已发过——已发过跳到下一个未发根因，全部发完升级）。
+		// 覆盖 JudgeTree 单根因分支"确认不受发卡游标约束"的旧豁免：confirm
+		// 重入且唯一候选根因已出过结论时，重复提交同一结论改为升级 business
+		//（"查不到新根因=没有了"语义，与查询改写提炼新表象的检索闭环一致）。
+		next := tree.RootCause
+		if next != "" && containsStr(loop.SentRootCauses, next) {
+			unsent := filterUnsent(candidateRoots(cands), loop.SentRootCauses)
+			if len(unsent) == 0 {
+				logger.Info(logComponentNode).
+					Str("scope", string(scope)).
+					Strs("sent_roots", loop.SentRootCauses).
+					Msg("kbsearch submit: all candidate roots already sent, upgrade")
+				out, err := n.exitAction(sess, st, loop, scope)
+				return true, out, err
+			}
+			next = unsent[0]
+		}
 		return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs, scope,
-			tree.RootCause, strings.Join(tree.Steps, "；"))
-	case TreeProbeSteps:
-		// 2026-12-16 用户定稿：单表象多根因（含单根因同步骤）**不发排查卡**
-		// ——Top1 根因直接出结论走 confirm；confirm 循环不受 round 限制，
-		// 升级由"无新结果"驱动（SentRootCauses 过滤后 roots 空 → JudgeTree
-		// upgrade）。未解决 back 回来（Phase 已由 confirm 清回）重检索 +
-		// 重写，SentRootCauses（语义=已出过结论的根因）过滤推进下一个。
-		return n.submitTreeConclusion(ctx, sess, st, loop, res, cands, hitDocs, scope,
-			tree.RootCause, strings.Join(tree.Steps, "；"))
+			next, strings.Join(tree.Steps, "；"))
 	case TreeSelectSymptom:
 		// 表象选择卡受 round 限制（用户定稿：confirm 循环不受限，表象卡受限
 		// 达上限直接升级）；守卫判据=已发过的表象数（SentSymptoms 累积）
