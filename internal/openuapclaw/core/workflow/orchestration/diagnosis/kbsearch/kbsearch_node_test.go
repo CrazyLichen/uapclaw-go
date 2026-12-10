@@ -514,7 +514,7 @@ func TestKBSearchNode_无根因案例直答(t *testing.T) {
 	}}}
 	n := newTestNode(t, true, r, nil)
 	st := &diagstate.DiagnosisState{
-		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息"},
+		Features:   diagstate.DiagnosisFeatures{Symptom: "收不到消息"},
 		Conclusion: diagstate.DiagnosisConclusion{SourceScope: diagstate.ScopeHistory},
 	}
 	sess := newTestSession(t, "kbsearch_h")
@@ -584,9 +584,9 @@ func TestKBSearchExecute_无新增缓存推进(t *testing.T) {
 			Phase:    diagstate.PhaseBackKb,
 		}
 		seedLoopState(t, sess, &kbsearchLoopState{
-			ProposedDigest: true,
-			ExtrasDigest:   extrasDigest(st), // 指纹相同=无新增补充
-			SentRootCauses: []string{"证书过期"},
+			ProposedDigest:  true,
+			ExtrasDigest:    extrasDigest(st), // 指纹相同=无新增补充
+			SentRootCauses:  []string{"证书过期"},
 			ProposedByScope: map[string][]string{"history": {"d1"}},
 			LastRes: []common.RetrievalResult{
 				tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换证书"),
