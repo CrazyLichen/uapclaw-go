@@ -25,7 +25,8 @@ type ImageCaptioner struct {
 	// llmClient 可选 LLM 客户端（nil = 禁用态：仅归档不 caption）。
 	llmClient *llm.Model
 	// language 描述语言（31.5m-ui：WeKnora vlm_config.description_language
-	// 对齐；空 = 默认英文 prompt）
+	// 对齐；空 = 默认中文输出——2026-12-10 用户拍板改默认，显式 english 保持
+	// 英文 prompt 不加尾缀）
 	language string
 }
 
@@ -90,8 +91,9 @@ func NewImageCaptioner(llmClient *llm.Model, language ...string) *ImageCaptioner
 	return c
 }
 
-// captionLanguageSuffix 描述语言指令尾缀（语言枚举 → 英文名注入 prompt；
-// 空/未知语言返回空串——保持默认英文输出）。
+// captionLanguageSuffix 描述语言指令尾缀（语言枚举 → 英文名注入 prompt）。
+// 空/未知语言 = 默认中文（2026-12-10 用户拍板：caption 全英文不可用，缺省
+// 即中文；显式 english 走英文 prompt 不加尾缀）。
 func captionLanguageSuffix(lang string) string {
 	names := map[string]string{
 		"chinese": "Simplified Chinese",
@@ -99,10 +101,14 @@ func captionLanguageSuffix(lang string) string {
 		"korean":  "Korean",
 		"russian": "Russian",
 	}
-	if name, ok := names[lang]; ok && lang != "english" {
-		return "\nRespond in " + name + "."
+	name, ok := names[lang]
+	if !ok || lang == "" {
+		name = "Simplified Chinese" // 缺省中文
 	}
-	return ""
+	if name == "English" {
+		return "" // 英文 prompt 本体即英文，无需尾缀
+	}
+	return "\nRespond in " + name + "."
 }
 
 // CpImage 复制图片到源文件同级 images/ 子目录并返回目标路径（31.5l 归档迁移

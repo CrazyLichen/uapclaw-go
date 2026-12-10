@@ -150,7 +150,12 @@ func (s *TripleBeamSearch) BeamSearch(ctx context.Context, query string, triples
 	candEmbeddings := embeddings[:len(embeddings)-1]
 
 	scores := cosineScores(queryEmbedding, candEmbeddings)
-	topkIdx, topkScores := topkIndices(scores, s.numBeams)
+	// 等值 tie-break 键 = 三元组文本（内容键确定性，消除建库序偏差——2026-12-10 业界修复）
+	tripleKeys := make([]string, len(triples))
+	for i, x := range triples {
+		tripleKeys[i] = x.Text
+	}
+	topkIdx, topkScores := topkIndices(scores, s.numBeams, tripleKeys)
 	beams := make([]*common.TripleBeam, 0, len(topkIdx))
 	for i, idx := range topkIdx {
 		beams = append(beams, common.NewTripleBeam([]common.RetrievalResult{triples[idx]}, topkScores[i]))
@@ -250,7 +255,8 @@ func (s *TripleBeamSearch) expandBeams(ctx context.Context, beams []*common.Trip
 	}
 	nextScores := cosineScores(queryEmbedding, embeddings)
 
-	topkIdx, _ := topkIndices(nextScores, s.numBeams)
+	// 等值 tie-break 键 = 候选路径文本（内容键确定性，同上）
+	topkIdx, _ := topkIndices(nextScores, s.numBeams, texts)
 
 	newBeams := make([]*common.TripleBeam, 0, len(topkIdx))
 	seenBeamTexts := make(map[string]struct{})

@@ -38,7 +38,7 @@ func TestCosineScores_空候选(t *testing.T) {
 
 // TestTopkIndices_基本 对齐 argpartition+argsort 降序
 func TestTopkIndices_基本(t *testing.T) {
-	idx, scores := topkIndices([]float64{0.1, 0.9, 0.5, 0.7}, 2)
+	idx, scores := topkIndices([]float64{0.1, 0.9, 0.5, 0.7}, 2, []string{"a", "b", "c", "d"})
 	assert.Equal(t, []int{1, 3}, idx)
 	assert.InDelta(t, 0.9, scores[0], 1e-9)
 	assert.InDelta(t, 0.7, scores[1], 1e-9)
@@ -46,31 +46,38 @@ func TestTopkIndices_基本(t *testing.T) {
 
 // TestTopkIndices_k超出N 对齐 k=min(k, N)
 func TestTopkIndices_k超出N(t *testing.T) {
-	idx, scores := topkIndices([]float64{0.3, 0.1}, 5)
+	idx, scores := topkIndices([]float64{0.3, 0.1}, 5, []string{"a", "b"})
 	assert.Len(t, idx, 2)
 	assert.InDelta(t, 0.3, scores[0], 1e-9)
 }
 
 // TestTopkIndices_k非正 对齐 k<=0 → ([], [])
 func TestTopkIndices_k非正(t *testing.T) {
-	idx, scores := topkIndices([]float64{0.3, 0.1}, 0)
+	idx, scores := topkIndices([]float64{0.3, 0.1}, 0, []string{"a", "b"})
 	assert.Empty(t, idx)
 	assert.Empty(t, scores)
-	idx, _ = topkIndices([]float64{0.3}, -1)
+	idx, _ = topkIndices([]float64{0.3}, -1, []string{"a"})
 	assert.Empty(t, idx)
 }
 
 // TestTopkIndices_空输入
 func TestTopkIndices_空输入(t *testing.T) {
-	idx, scores := topkIndices(nil, 3)
+	idx, scores := topkIndices(nil, 3, nil)
 	assert.Empty(t, idx)
 	assert.Empty(t, scores)
 }
 
-// TestTopkIndices_等值非稳定 与 Python argpartition 同构（顺序无保证）
-func TestTopkIndices_等值(t *testing.T) {
-	idx, scores := topkIndices([]float64{0.5, 0.5, 0.5}, 2)
-	assert.Len(t, idx, 2)
+// TestTopkIndices_等值按键tiebreak 业界修复（2026-12-10 用户拍板，偏离 Python
+// argpartition 非稳定语义）：等值按内容键升序，消除建库序偏差
+func TestTopkIndices_等值按键tiebreak(t *testing.T) {
+	idx, scores := topkIndices([]float64{0.5, 0.5, 0.5}, 2, []string{"c", "a", "b"})
+	assert.Equal(t, []int{1, 2}, idx) // 键升序：a(idx1) < b(idx2)
 	assert.InDelta(t, 0.5, scores[0], 1e-9)
 	assert.InDelta(t, 0.5, scores[1], 1e-9)
+}
+
+// TestTopkIndices_等值无keys 索引升序确定性兜底
+func TestTopkIndices_等值无keys(t *testing.T) {
+	idx, _ := topkIndices([]float64{0.5, 0.5, 0.5}, 2, nil)
+	assert.Equal(t, []int{0, 1}, idx)
 }

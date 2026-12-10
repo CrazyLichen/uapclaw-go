@@ -136,7 +136,7 @@ func parseStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		visionClient = resolveVisionLLM(job.CaptionOverride)
 	}
 	// 31.5m-ui：描述语言注入缝回收（WithCaptionLanguage → prompt 尾缀；
-	// 空 = 默认英文）
+	// 空 = 默认中文输出，2026-12-10 拍板——parser 层 captionLanguageSuffix 兜底）
 	opts := []parser.ParseOption{parser.WithLLMClient(visionClient)}
 	if job.CaptionOverride != nil && job.CaptionOverride.Language != "" {
 		opts = append(opts, parser.WithCaptionLanguage(job.CaptionOverride.Language))

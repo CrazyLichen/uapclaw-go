@@ -52,7 +52,7 @@ type ParseOptions struct {
 	// LLMClient 可选 LLM 客户端（Python llm_client），13.15 Captioner 消费。
 	LLMClient *llm.Model
 	// CaptionLanguage 图像描述语言（31.5m-ui：WeKnora vlm_config
-	// description_language 注入缝回收——空 = 默认英文 prompt）
+	// description_language 注入缝回收——空 = 默认中文输出，2026-12-10 拍板）
 	CaptionLanguage string
 	// Extra 额外参数（Python **kwargs），13.11 AutoFileParser 消费 file_name 等。
 	Extra map[string]any

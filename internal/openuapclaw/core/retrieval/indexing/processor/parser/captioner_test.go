@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -340,4 +342,41 @@ func (s *stubCaptionClient) SupportsKVCacheAffinity() bool { return false }
 // BuildKVCacheAffinityInvokeKwargs 测试替身：返回空亲和参数。
 func (s *stubCaptionClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any {
 	return map[string]any{}
+}
+
+// TestCaptionLanguageSuffix_默认中文 缺省/未知语言 → 中文尾缀（2026-12-10
+// 用户拍板：caption 全英文不可用，缺省即中文）
+func TestCaptionLanguageSuffix_默认中文(t *testing.T) {
+	assert.Contains(t, captionLanguageSuffix(""), "Simplified Chinese")
+	assert.Contains(t, captionLanguageSuffix("unknown"), "Simplified Chinese")
+	assert.Contains(t, captionLanguageSuffix("chinese"), "Simplified Chinese")
+}
+
+// TestCaptionLanguageSuffix_显式english 显式 english → 英文 prompt 本体无尾缀
+func TestCaptionLanguageSuffix_显式english(t *testing.T) {
+	assert.Equal(t, "", captionLanguageSuffix("english"))
+}
+
+// TestCaptionLanguageSuffix_其他语言 korean/russian 各自尾缀
+func TestCaptionLanguageSuffix_其他语言(t *testing.T) {
+	assert.Contains(t, captionLanguageSuffix("korean"), "Korean")
+	assert.Contains(t, captionLanguageSuffix("russian"), "Russian")
+}
+
+// TestCaptionImages_默认语言注入中文尾缀 全链验证：未配 language 时 prompt
+// 带中文指令（消费方 = llmCall 拼接点）
+func TestCaptionImages_默认语言注入中文尾缀(t *testing.T) {
+	var gotPrompt string
+	model := newCaptionModel(t, nil, func(_ context.Context, messages model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
+		gotPrompt = messages.Messages()[0].GetContent().Parts()[0].Text
+		return llmschema.NewAssistantMessage("测试描述"), nil
+	})
+	c := NewImageCaptioner(model)
+	src := filepath.Join(t.TempDir(), "a.png")
+	if err := os.WriteFile(src, []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	captions := c.CaptionImages(t.Context(), []string{src})
+	assert.Equal(t, []string{"测试描述"}, captions)
+	assert.Contains(t, gotPrompt, "Simplified Chinese")
 }

@@ -42,9 +42,13 @@ func RunRetrievePipeline(ctx context.Context, p *RetrievePipeline, query string,
 	if cfg == nil {
 		cfg = defaultRetrievalConfig()
 	}
+	// 阶段计数（31.5w-诊断：管线各阶段过滤量结构化日志——现场排查"召回几个、
+	// 哪一步过滤了几个"的单一锚点，event_type=RETRIEVAL_PIPELINE）
+	n0 := len(res)
 	// ① 查询扩展兜底（WeKnora runQueryExpansion 语义：首轮召回不足且开关
 	// 开启时，变体仅走关键词路检索，阈值放宽 ×0.8；结果并入统一去重。
 	// 此刻全链为 chunk 本体文本，父块未回捞，partial overlap 对撞不可能）
+	nExpansion := 0
 	if p != nil && p.KeywordOnly != nil && cfg.EnableQueryExpansion &&
 		len(res) < max(1, cfg.TopK) {
 		expTopK := cfg.TopK * 2
@@ -68,17 +72,40 @@ func RunRetrievePipeline(ctx context.Context, p *RetrievePipeline, query string,
 				}
 				r.Metadata["expansion"] = true
 				res = append(res, r)
+				nExpansion++
 			}
 		}
 	}
 	// ②③ 合并去重（WeKnora merge 插件 Step2/Step8 + removePartialOverlaps）
+	nBeforeDedupe := len(res)
 	res = DedupeResults(res)
+	nDedupeRemoved := nBeforeDedupe - len(res)
+	nBeforeMerge := len(res)
 	res = MergePartialOverlaps(res)
+	nPartialMerged := nBeforeMerge - len(res)
 	// ④⑤ rerank → 父块回捞（31.5o：打分对象=chunk 本体，父块扩展其后）
+	nBeforeRerank, nBeforeParent := 0, 0
 	if p != nil {
+		nBeforeRerank = len(res)
 		res = applyRerankStage(ctx, p.Rerank, query, res)
+		nBeforeParent = len(res)
 		res = applyParentStage(ctx, p.Parent, res)
 	}
-	// ⑥ FilterTopK（父块槽折叠 + 确定性排序 + RerankTopK 截断）
-	return FilterTopKStage(cfg, res)
+	nAfterParent := len(res)
+	final := FilterTopKStage(cfg, res)
+	// 阶段计数汇总（一条结构化日志带全链漏斗：raw → 扩展 → 去重 → 近重复合并
+	// → rerank → 父块回捞 → 截断；现场按 event_type=RETRIEVAL_PIPELINE 过滤）
+	logger.Info(logComponent).
+		Str("event_type", "RETRIEVAL_PIPELINE").
+		Str("query", query).
+		Int("raw_recall", n0).
+		Int("expansion_added", nExpansion).
+		Int("dedupe_removed", nDedupeRemoved).
+		Int("partial_merged", nPartialMerged).
+		Int("rerank_in", nBeforeRerank).
+		Int("rerank_out", nBeforeParent).
+		Int("parent_out", nAfterParent).
+		Int("final", len(final)).
+		Msg("retrieval pipeline stage counts")
+	return final
 }

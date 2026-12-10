@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
@@ -118,6 +119,25 @@ func (r *HybridRetriever) Retrieve(ctx context.Context, query string, topK int, 
 		if err != nil {
 			return nil, err
 		}
+		// 双腿召回计数（检索诊断：向量腿/关键词腿各命中几行、融合后几行——
+		// 配合 kb_hybrid_legs 条目标注；event_type=HYBRID_RETRIEVAL 过滤）
+		vecLeg, sparseLeg := 0, 0
+		for _, sr := range searchResults {
+			if _, ok := sr.Metadata["kb_vector_score"]; ok {
+				vecLeg++
+			}
+			if _, ok := sr.Metadata["kb_sparse_score"]; ok {
+				sparseLeg++
+			}
+		}
+		logger.Info(logComponent).
+			Str("event_type", "HYBRID_RETRIEVAL").
+			Str("query", query).
+			Int("vector_leg_hits", vecLeg).
+			Int("sparse_leg_hits", sparseLeg).
+			Int("fused", len(searchResults)).
+			Int("topk", topK).
+			Msg("[hybrid] leg recall counts")
 	case RetrievalModeVector:
 		// 纯向量检索：embed 必需
 		if r.embedModel == nil {

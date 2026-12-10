@@ -32,9 +32,13 @@ func cosineScores(queryVec []float64, candVecs [][]float64) []float64 {
 }
 
 // topkIndices 返回分数最高的前 k 个（索引+分数），降序。
-// 对齐 Python _topk：k=min(k,N)；k<=0 返回空。argpartition 的选择集+
-// 降序语义用全排序实现（等值非稳定与 Python 同构，spec §8-4）。
-func topkIndices(scores []float64, k int) ([]int, []float64) {
+// k=min(k,N)；k<=0 返回空。全排序实现（argpartition 选择集+降序语义）。
+// 等值 tie-break（2026-12-10 业界修复，用户拍板偏离 Python argpartition
+// 非稳定语义——原实现等分时胜者取决于建库序，实测"图扩展恒召回最后入库
+// 块"的病态根因之一）：先按 keys[i] 内容键升序，键也相等时按索引升序
+// （sort.SliceStable 保序）——同请求可复现、建库顺序不再影响胜者。
+// keys 为 nil 或长度不符时退化为纯分数排序+索引升序（确定性兜底）。
+func topkIndices(scores []float64, k int, keys []string) ([]int, []float64) {
 	k = min(k, len(scores))
 	if k <= 0 {
 		return nil, nil
@@ -43,7 +47,17 @@ func topkIndices(scores []float64, k int) ([]int, []float64) {
 	for i := range idx {
 		idx[i] = i
 	}
-	sort.Slice(idx, func(a, b int) bool { return scores[idx[a]] > scores[idx[b]] })
+	keyed := len(keys) == len(scores)
+	sort.SliceStable(idx, func(a, b int) bool {
+		ia, ib := idx[a], idx[b]
+		if scores[ia] != scores[ib] {
+			return scores[ia] > scores[ib]
+		}
+		if keyed && keys[ia] != keys[ib] {
+			return keys[ia] < keys[ib]
+		}
+		return ia < ib
+	})
 	idx = idx[:k]
 	out := make([]float64, k)
 	for i, v := range idx {
