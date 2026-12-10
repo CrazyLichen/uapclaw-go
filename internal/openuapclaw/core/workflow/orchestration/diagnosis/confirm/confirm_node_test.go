@@ -241,8 +241,61 @@ func TestConfirmNode_恢复形态解包(t *testing.T) {
 // 请求错误/超时边界——端点不可达）
 func TestClassifyUserInput_端点不可达(t *testing.T) {
 	cls := &IntentClassifier{endpoint: "http://127.0.0.1:1/nope"}
-	got, via := ClassifyUserInput(context.Background(), cls, "x")
+	got, via, _ := ClassifyUserInput(context.Background(), cls, "x")
 	assert.Equal(t, diagstate.ConfirmUnresolvedSupplement, got)
 	assert.Equal(t, viaFallback, via)
 	_ = errors.Is // 占位引用保持 errors import（集成期由真实错误分类替换）
+}
+
+// newClassifySupplementStubServer 分类端点桩带 supplement 字段（31.7b D1）
+func newClassifySupplementStubServer(t *testing.T, intent string, conf float64, supplement string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"intent": intent, "confidence": conf, "supplement": supplement})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestConfirmNode_LLM有补充进Extras supplement 非空 → Extras 收提炼后的补充
+// 而非整句原话；原话仍入 History（spec 31.7b 决议 2/3）。
+func TestConfirmNode_LLM有补充进Extras(t *testing.T) {
+	srv := newClassifySupplementStubServer(t, "unresolved_supplement", 0.9, "日志里出现了空指针")
+	n := NewConfirmNode(nil, &IntentClassifier{endpoint: srv.URL})
+	sess := newTestSession(t, NodeID)
+	require.Panics(t, func() {
+		_, _ = n.Execute(context.Background(), confirmInputs("方案A全文", "history"), sess)
+	})
+	resume := newResumeFacade(t, sess)
+	seedResumeInput(t, resume, "不对，日志里出现了空指针")
+	outs, err := n.Execute(context.Background(), confirmInputs("方案A全文", "history"), resume)
+	require.NoError(t, err)
+	assert.Equal(t, ActionOutBack, outs["action"])
+	st := outs["diagnosis_state"].(*diagstate.DiagnosisState)
+	assert.Equal(t, []string{"日志里出现了空指针"}, st.Features.Extras)
+	assert.Equal(t, diagstate.PhaseBackKb, st.Phase)
+	last := st.History[len(st.History)-1]
+	assert.Equal(t, "user", last.Role)
+	assert.Equal(t, "confirm", last.Stage)
+	assert.Equal(t, "不对，日志里出现了空指针", last.Text)
+}
+
+// TestConfirmNode_LLM纯否定不进Extras supplement 空串 → Extras 不增长；
+// Phase 仍置 back_kb（spec 31.7b 决议 2）。
+func TestConfirmNode_LLM纯否定不进Extras(t *testing.T) {
+	srv := newClassifySupplementStubServer(t, "unresolved_supplement", 0.9, "")
+	n := NewConfirmNode(nil, &IntentClassifier{endpoint: srv.URL})
+	sess := newTestSession(t, NodeID)
+	require.Panics(t, func() {
+		_, _ = n.Execute(context.Background(), confirmInputs("方案A全文", "history"), sess)
+	})
+	resume := newResumeFacade(t, sess)
+	seedResumeInput(t, resume, "结论不对")
+	outs, err := n.Execute(context.Background(), confirmInputs("方案A全文", "history"), resume)
+	require.NoError(t, err)
+	assert.Equal(t, ActionOutBack, outs["action"])
+	st := outs["diagnosis_state"].(*diagstate.DiagnosisState)
+	assert.Empty(t, st.Features.Extras)
+	assert.Equal(t, diagstate.PhaseBackKb, st.Phase)
 }

@@ -379,11 +379,11 @@ func TestConfirmLLMClassifySuite(t *testing.T) {
 
 	ctx := context.Background()
 	// ①认可语义 → confirmed（保留字之外的天然语言变体，走真实 LLM）
-	kind, via := confirm.ClassifyUserInput(ctx, cls, "搞定了，推送恢复正常了，谢谢")
+	kind, via, _ := confirm.ClassifyUserInput(ctx, cls, "搞定了，推送恢复正常了，谢谢")
 	require.Equal(t, confirm.ViaLLM(), via, "真实 LLM 途径")
 	require.Equal(t, diagstate.ConfirmAnswered, kind, "认可语义判定")
 	// ②未解决语义 → unresolved_supplement（J7_2 同款输入）
-	kind2, via2 := confirm.ClassifyUserInput(ctx, cls, "还是不行，重启后依然复现，报 502")
+	kind2, via2, _ := confirm.ClassifyUserInput(ctx, cls, "还是不行，重启后依然复现，报 502")
 	require.Equal(t, confirm.ViaLLM(), via2)
 	require.Equal(t, diagstate.ConfirmUnresolvedSupplement, kind2, "未解决语义判定")
 }

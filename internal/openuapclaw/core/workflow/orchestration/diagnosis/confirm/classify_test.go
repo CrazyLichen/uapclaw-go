@@ -12,11 +12,11 @@ import (
 
 // TestClassify_保留字直判 零 LLM 路径：classifier 传 nil 也必须直判。
 func TestClassify_保留字直判(t *testing.T) {
-	got, via := ClassifyUserInput(context.Background(), nil, ReservedResolved)
+	got, via, _ := ClassifyUserInput(context.Background(), nil, ReservedResolved)
 	if got != diagstate.ConfirmAnswered || via != viaReserved {
 		t.Fatalf("resolved: got=%s via=%s", got, via)
 	}
-	got, via = ClassifyUserInput(context.Background(), nil, ReservedUnresolved)
+	got, via, _ = ClassifyUserInput(context.Background(), nil, ReservedUnresolved)
 	if got != diagstate.ConfirmUnresolvedSupplement || via != viaReserved {
 		t.Fatalf("unresolved: got=%s via=%s", got, via)
 	}
@@ -38,7 +38,7 @@ func TestClassify_LLM三态(t *testing.T) {
 				})
 			}))
 			defer srv.Close()
-			got, via := ClassifyUserInput(context.Background(), &IntentClassifier{endpoint: srv.URL}, "还是不行，报错码 E-401")
+			got, via, _ := ClassifyUserInput(context.Background(), &IntentClassifier{endpoint: srv.URL}, "还是不行，报错码 E-401")
 			if got != want || via != viaLLM {
 				t.Fatalf("got=%s via=%s want=%s", got, via, want)
 			}
@@ -74,10 +74,29 @@ func TestClassify_兜底(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			got, via := ClassifyUserInput(context.Background(), c, "随便一句")
+			got, via, _ := ClassifyUserInput(context.Background(), c, "随便一句")
 			if got != diagstate.ConfirmUnresolvedSupplement || via != viaFallback {
 				t.Fatalf("%s: got=%s via=%s", name, got, via)
 			}
 		})
+	}
+}
+
+// TestParseClassify_补充信息抽取 supplement 字段随判定返回（spec 31.7b 决议 1/2）
+func TestParseClassify_补充信息抽取(t *testing.T) {
+	kind, sup, err := parseClassifyWithSupplement(
+		`{"intent":"unresolved_supplement","confidence":0.9,"reason":"r","supplement":"重启后报502"}`)
+	if err != nil || kind != diagstate.ConfirmUnresolvedSupplement || sup != "重启后报502" {
+		t.Fatalf("kind=%v sup=%q err=%v", kind, sup, err)
+	}
+	kind, sup, err = parseClassifyWithSupplement(
+		`{"intent":"unresolved_supplement","confidence":0.9,"reason":"r","supplement":""}`)
+	if err != nil || kind != diagstate.ConfirmUnresolvedSupplement || sup != "" {
+		t.Fatalf("kind=%v sup=%q err=%v", kind, sup, err)
+	}
+	kind, sup, err = parseClassifyWithSupplement(
+		`{"intent":"confirmed","confidence":0.95,"reason":"r"}`)
+	if err != nil || kind != diagstate.ConfirmAnswered || sup != "" {
+		t.Fatalf("kind=%v sup=%q err=%v", kind, sup, err)
 	}
 }

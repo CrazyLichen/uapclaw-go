@@ -68,27 +68,31 @@ type classifyResponse struct {
 	Intent     string  `json:"intent"`
 	Confidence float64 `json:"confidence"`
 	Reason     string  `json:"reason"`
+	// Supplement 用户补充的新信息（spec 31.7b 决议 1：纯否定/无新信息为空串；
+	// 旧 endpoint 形态缺失时零值 "" 兼容）
+	Supplement string `json:"supplement,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // ClassifyUserInput 三层判定入口（顺序固定：①保留字 ②LLM ③兜底）。
-// 返回 (判定, 途径)；途径供日志审计。
-func ClassifyUserInput(ctx context.Context, cls *IntentClassifier, text string) (diagstate.ConfirmAnswerKind, string) {
+// 返回 (判定, 途径, 补充信息)；supplement 仅 LLM 途径携带（保留字/兜底为空串），
+// 供 confirm 侧按"有补充才进 Extras"消费（spec 31.7b 决议 2）。
+func ClassifyUserInput(ctx context.Context, cls *IntentClassifier, text string) (diagstate.ConfirmAnswerKind, string, string) {
 	switch text {
 	case ReservedResolved:
-		return diagstate.ConfirmAnswered, viaReserved
+		return diagstate.ConfirmAnswered, viaReserved, ""
 	case ReservedUnresolved:
-		return diagstate.ConfirmUnresolvedSupplement, viaReserved
+		return diagstate.ConfirmUnresolvedSupplement, viaReserved, ""
 	}
 	if cls != nil {
-		if kind, err := cls.classify(ctx, text); err == nil && kind != "" {
-			return kind, viaLLM
+		if kind, sup, err := cls.classify(ctx, text); err == nil && kind != "" {
+			return kind, viaLLM, sup
 		} else if err != nil {
 			logger.Warn(logComponentConfirm).Err(err).Msg("confirm classify failed, fallback")
 		}
 	}
-	return diagstate.ConfirmUnresolvedSupplement, viaFallback
+	return diagstate.ConfirmUnresolvedSupplement, viaFallback, ""
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -114,6 +118,9 @@ func NewIntentClassifierFromModel(model *llm.Model) *IntentClassifier {
 					},
 					"confidence": map[string]any{"type": "number"},
 					"reason":     map[string]any{"type": "string"},
+					// 31.7b 决议 1：补充信息抽取（纯否定/无新信息为空串；
+					// 可缺省兼容模型漏填）
+					"supplement": map[string]any{"type": "string"},
 				},
 				"required":             []string{"intent", "confidence", "reason"},
 				"additionalProperties": false,
@@ -131,42 +138,49 @@ func NewIntentClassifierFromModel(model *llm.Model) *IntentClassifier {
 // classify LLM 单次调用（超时/畸形/低置信/未知枚举 → error → 调用方兜底）。
 // 双后端：invoke 缝（真实模型直调——classifyPrompt 完整提示词）优先，
 // endpoint HTTP 形态（既有测试/外部分类服务）回退。
-func (c *IntentClassifier) classify(ctx context.Context, text string) (diagstate.ConfirmAnswerKind, error) {
+func (c *IntentClassifier) classify(ctx context.Context, text string) (diagstate.ConfirmAnswerKind, string, error) {
 	cctx, cancel := context.WithTimeout(ctx, classifyTimeout)
 	defer cancel()
 	var raw string
 	if c.invoke != nil {
 		r, err := c.invoke(cctx, classifyPrompt+text)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		raw = r
 	} else {
 		body, _ := json.Marshal(classifyRequest{Text: text})
 		req, err := http.NewRequestWithContext(cctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
-			return "", fmt.Errorf("classify endpoint status %d", resp.StatusCode)
+			return "", "", fmt.Errorf("classify endpoint status %d", resp.StatusCode)
 		}
 		var cr classifyResponse
 		if err := json.NewDecoder(resp.Body).Decode(&cr); err != nil {
-			return "", err
+			return "", "", err
 		}
 		crJSON, _ := json.Marshal(cr)
 		raw = string(crJSON)
 	}
-	return parseClassify(raw)
+	return parseClassifyWithSupplement(raw)
 }
 
-// parseClassify 分类结果解析（LLM 输出 JSON 容错：剥离 markdown 围栏/前后噪音）
+// parseClassify 分类结果解析（兼容旧签名——单参形态委托三值解析）
 func parseClassify(raw string) (diagstate.ConfirmAnswerKind, error) {
+	kind, _, err := parseClassifyWithSupplement(raw)
+	return kind, err
+}
+
+// parseClassifyWithSupplement 分类结果解析（LLM 输出 JSON 容错：剥离 markdown
+// 围栏/前后噪音；supplement 字段缺失时零值空串）
+func parseClassifyWithSupplement(raw string) (diagstate.ConfirmAnswerKind, string, error) {
 	raw = strings.TrimSpace(raw)
 	raw = strings.TrimPrefix(raw, "```json")
 	raw = strings.TrimPrefix(raw, "```")
@@ -179,19 +193,19 @@ func parseClassify(raw string) (diagstate.ConfirmAnswerKind, error) {
 	}
 	var cr classifyResponse
 	if err := json.Unmarshal([]byte(raw), &cr); err != nil {
-		return "", fmt.Errorf("classify output not JSON: %w", err)
+		return "", "", fmt.Errorf("classify output not JSON: %w", err)
 	}
 	if cr.Confidence < lowConfidenceThreshold {
-		return "", fmt.Errorf("low confidence %.2f < %.2f", cr.Confidence, lowConfidenceThreshold)
+		return "", "", fmt.Errorf("low confidence %.2f < %.2f", cr.Confidence, lowConfidenceThreshold)
 	}
 	switch cr.Intent {
 	case "confirmed":
-		return diagstate.ConfirmAnswered, nil
+		return diagstate.ConfirmAnswered, cr.Supplement, nil
 	case "unresolved_supplement":
-		return diagstate.ConfirmUnresolvedSupplement, nil
+		return diagstate.ConfirmUnresolvedSupplement, cr.Supplement, nil
 	case "supplement_only":
-		return diagstate.ConfirmSupplementOnly, nil
+		return diagstate.ConfirmSupplementOnly, cr.Supplement, nil
 	default:
-		return "", fmt.Errorf("unknown intent %q", cr.Intent)
+		return "", "", fmt.Errorf("unknown intent %q", cr.Intent)
 	}
 }

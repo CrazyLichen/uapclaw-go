@@ -138,18 +138,25 @@ func (n *ConfirmNode) Execute(ctx context.Context, inputs map[string]any,
 	// ④三层判定（恢复路径；31.8 决议 14：判定结果迁 confirm 私有 comp state——
 	// 路由由本节点 outputs.action 自决，不写共享 state）
 	userInput := extractUserInput(ans)
-	kind, via := ClassifyUserInput(ctx, n.classifier, userInput)
+	kind, via, supplement := ClassifyUserInput(ctx, n.classifier, userInput)
 	cstate.Answer = kind
 	saveConfirmState(sess, cstate)
 	// 31.6：用户应答（原话）→ user History 事件；kind/via 内部判定走日志字段
 	st.AppendHistory(diagstate.HistoryEvent{Role: "user", Stage: "confirm", Text: userInput})
 	if kind != diagstate.ConfirmAnswered && userInput != "" {
-		// 未解决/纯补充：用户文本并入共享 Extras（31.8 决议——kbsearch 退回重入
-		// 经 loop.ProposedDigest 感知后重检索，补充特征由 Extras 携带）
-		st.Features.Extras = append(st.Features.Extras, userInput)
-		// Phase 清回（2026-12-16 Phase 快道配套）：kbsearch 发卡时置
-		// card_pending，back 重入若不清，快道会误命中劫持 confirm 的恢复循环
-		st.Phase = diagstate.PhaseRetrieved
+		// 31.7b 决议 2：Extras 只收"新信息"——LLM 途径收 supplement（纯否定
+		// 空串不进，杜绝"结论不对"污染检索查询）；保留字途径无补充不进；
+		// fallback 途径（无分类器）无抽取能力维持整句并入（spec 已知偏差）。
+		extra := supplement
+		if via == viaFallback {
+			extra = userInput
+		}
+		if extra != "" {
+			st.Features.Extras = append(st.Features.Extras, extra)
+		}
+		// 31.7b 决议 4：Phase 置 back_kb（kbsearch 重入分流标记；兼具清
+		// card_pending 防快道劫持——替代原 PhaseRetrieved 置位）
+		st.Phase = diagstate.PhaseBackKb
 	}
 	logger.Info(logComponentConfirm).
 		Str("answer", string(kind)).
