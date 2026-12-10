@@ -527,3 +527,18 @@ func TestKBSearchNode_无根因案例直答(t *testing.T) {
 	loop := readLoopState(t, sess)
 	require.Contains(t, loop.ProposedByScope["history"], "d-nrc", "去重桶照常登记")
 }
+
+// TestExtrasDigest_指纹 指纹拼接与空集语义（spec 31.7b 决议 5）
+func TestExtrasDigest_指纹(t *testing.T) {
+	st := &diagstate.DiagnosisState{}
+	st.Features.Extras = []string{"日志空指针", "双机部署"}
+	if extrasDigest(st) != "日志空指针\x1f双机部署" {
+		t.Fatalf("extrasDigest = %q", extrasDigest(st))
+	}
+	if extrasDigest(&diagstate.DiagnosisState{}) != "" {
+		t.Fatal("empty extras digest should be empty")
+	}
+	if extrasDigest(nil) != "" {
+		t.Fatal("nil state digest should be empty")
+	}
+}

@@ -41,6 +41,13 @@ type kbsearchLoopState struct {
 	// LastRes 表象卡挂起时的检索结果快照（锁定表象后从快照取该表象根因集
 	// 走单表象流程——重放/恢复跳过检索）
 	LastRes []common.RetrievalResult `json:"last_res,omitempty"`
+	// ExtrasDigest 提案时刻的 Extras 指纹（spec 31.7b 决议 5：confirm 重入比对——
+	// 未变=无新增补充走缓存快道；已变=真补充走重检索）
+	ExtrasDigest string `json:"extras_digest,omitempty"`
+	// LastProposal 已提交放案缓存（spec 31.7b 决议 6：重放快道幂等重提交——
+	// 零检索零改写零 LLM；两处提案点登记）
+	LastProposalProposal  string `json:"last_proposal_proposal,omitempty"`
+	LastProposalCitations string `json:"last_proposal_citations,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -91,6 +98,15 @@ func loadLoopState(sess *session.NodeSessionFacade) *kbsearchLoopState {
 // GetState 经 state.StringKey 寻址——saveState 既有惯例同款）
 func saveLoopState(sess *session.NodeSessionFacade, l *kbsearchLoopState) {
 	sess.UpdateState(map[string]any{loopStateKey: l.Serialize()})
+}
+
+// extrasDigest Extras 指纹（spec 31.7b 决议 5：单分隔符拼接——判"有无新增"
+// 足够，不需要哈希）
+func extrasDigest(st *diagstate.DiagnosisState) string {
+	if st == nil {
+		return ""
+	}
+	return strings.Join(st.Features.Extras, "\x1f")
 }
 
 // composeQuery 现拼检索查询（31.8 决议 12/13：State 不携带查询，节点按章节
