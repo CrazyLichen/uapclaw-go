@@ -104,7 +104,9 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 	// 排查/引导卡挂起中（用户未应答的引擎重放）：跳过检索与 LLM 生成，
 	// 直接用 loop.LastCard 快照幂等重挂。消费语义由读后清保证（新实例载入
 	// 即清 state，不会重复消费）；有应答 → 消费后清 Phase 落入主流程
-	// （归并 Extras → 真重检索一次不省）。
+	// （归并 Extras → 真重检索一次不省）。本轮消费标记 cardConsumed 区分
+	// "快道消费后继续主流程"与"重放重入"（31.7b 决议 10）。
+	cardConsumed := false
 	if st.Phase == diagstate.PhaseCardPending && loop.LastCard != nil {
 		logger.Info(logComponentNode).
 			Str("scope", string(n.scope())).
@@ -114,6 +116,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		if err != nil {
 			return nil, err // 重放无应答 → 幂等再挂起
 		}
+		cardConsumed = true // 31.7b 决议 10：本轮已消费卡，不触发重放缓道
 		// 有应答 → 清 Phase。消费语义按卡类型分流（用户定稿）：LastCardRoot
 		// 空 = 表象选择卡（kbsearch 唯一自发中断）——点卡锁定表象走单表象
 		// 流程；自由文本先 LLM 判别同意与否，不同意进 Extras 重查过滤循环。
@@ -210,6 +213,48 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 		}
 	}
 	scope := n.scope()
+	// 31.7b 三路分流（决议 6/7）：back 重入标记优先于重放判定——
+	// ①重放（ProposedDigest 且非重入且本轮未消费卡）：缓存放案幂等重提交，
+	//   零检索零改写零 LLM；顺带消除 history 重放 topDoc 去重误升级隐患
+	//   （J7_2 business 撤去重规避的同源问题）。放案缓存缺失（旧态）降级正常流。
+	// ②back 重入（PhaseBackKb）：清回 Phase；Extras 指纹未变（confirm 未产
+	//   补充）→ 缓存继续：history 用 LastRes 跑判定树（SentRootCauses 过滤
+	//   推进/升级）、business 直达 agent 出口；指纹已变 → 走既有改写+重检索。
+	back := st.Phase == diagstate.PhaseBackKb
+	if back {
+		st.Phase = diagstate.PhaseRetrieved
+	}
+	if loop.ProposedDigest && !back && !cardConsumed && loop.LastProposalProposal != "" {
+		logger.Info(logComponentNode).
+			Str("scope", string(scope)).
+			Msg("kbsearch replay: proposed digest cached, resubmit without retrieval/rewrite")
+		return map[string]any{
+			"action":          ActionOutConfirm,
+			"diagnosis_state": st,
+			"proposal":        loop.LastProposalProposal,
+			"citations":       loop.LastProposalCitations,
+		}, nil
+	}
+	if back && extrasDigest(st) == loop.ExtrasDigest {
+		logger.Info(logComponentNode).
+			Str("scope", string(scope)).
+			Msg("kbsearch back reentry: extras unchanged, continue from cached results")
+		if !n.history {
+			return n.exitAction(sess, st, loop, scope)
+		}
+		cands := AggregateCandidates(loop.LastRes)
+		loop.RecallCandidates = cands
+		handled, out, terr := n.executeTree(ctx, sess, st, loop, loop.LastRes, cands,
+			collectHitDocIDs(loop.LastRes), scope)
+		if terr != nil {
+			return nil, terr
+		}
+		if handled {
+			return out, nil
+		}
+		// 判定树要求重检索（表象卡自由文本不同意归并 Extras）——此时 Extras
+		// 已增长，指纹必然变化，落入下方正常流
+	}
 	// ⓪confirm 重入感知（31.8 决议 14：不再读 inputs["confirm_feedback"] 传参键——
 	// loop.ProposedDigest 非零 = 本节点已提出过结论 = confirm 未解决退回重跑；
 	// 用户补充文本由 confirm 侧并入 Extras（共享特征池），此处无需重复归并）。
@@ -257,6 +302,7 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			}
 			return nil, rerr
 		}
+		loop.LastRes = res // 31.7b 决议 8：检索结果快照（无新增快道/重放缓存来源）
 		// ②候选确定性聚合（三元组链字段聚合，无聚类算法；31.8：迁 loop state）。
 		// 2026-12-06 收窄：组件后过滤排序（31.5b 决议 5 FavorComponent）退役——
 		// 检索与排序均不感知组件
@@ -291,6 +337,16 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 			// 结论误判"无新结论"→agent 缺位→settle→方案段丢失。
 			// ConfirmNode Presented 防重播兜底外发重复（同 key 静默、新 key 外发）。
 			topDoc := topDocID(res)
+			// 31.7b 决议 9：business 恢复 docID 去重（重放已由缓存放案快道
+			// 接管——不再经过本分支，J7_2 误伤前提消失；真重入重复命中同 doc
+			// → 升级 agent 兜底，堵死残余循环）
+			if containsDocID(loop.ProposedByScope[string(scope)], topDoc) {
+				logger.Info(logComponentNode).
+					Str("scope", string(scope)).
+					Str("top_doc", topDoc).
+					Msg("kbsearch business reentry: top1 already proposed, no new conclusion")
+				return n.exitAction(sess, st, loop, scope)
+			}
 			loop.ProposedByScope = appendProposedDocID(loop.ProposedByScope, string(scope), topDoc)
 			proposal, citations := n.buildProposal(ctx, res, composeQuery(st, loop))
 			// 结论入状态链（31.8 决议 14：DiagnosisConclusion 结构化载体——
@@ -308,6 +364,9 @@ func (n *KBSearchNode) Execute(ctx context.Context, inputs map[string]any,
 				SourceScope:   scope,
 			}
 			loop.ProposedDigest = true
+			// 31.7b 决议 5/6：提案缓存登记（重放缓道/指纹比对来源）
+			loop.ExtrasDigest = extrasDigest(st)
+			loop.LastProposalProposal, loop.LastProposalCitations = proposal, citations
 			// 31.6：方案提交即用户可见（confirm 代理呈现）→ assistant History 事件
 			st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "kb_" + string(scope), Text: proposal})
 			n.saveState(sess, st, loop)
@@ -788,6 +847,9 @@ func (n *KBSearchNode) submitTreeConclusion(ctx context.Context, sess *session.N
 		SourceScope:     scope,
 	}
 	loop.ProposedDigest = true
+	// 31.7b 决议 5/6：提案缓存登记（重放缓道/指纹比对来源）
+	loop.ExtrasDigest = extrasDigest(st)
+	loop.LastProposalProposal, loop.LastProposalCitations = proposal, citations
 	// 31.6：方案提交即用户可见（confirm 代理呈现）→ assistant History 事件
 	st.AppendHistory(diagstate.HistoryEvent{Role: "assistant", Stage: "kb_" + string(scope), Text: proposal})
 	n.saveState(sess, st, loop)

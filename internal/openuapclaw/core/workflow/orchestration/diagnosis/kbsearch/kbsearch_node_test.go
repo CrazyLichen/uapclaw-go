@@ -286,7 +286,7 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	// Phase 已清回）→ 重检索 → SentRootCauses 过滤 → 下一 Top1（下游限流）
 	st2 := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Extras: []string{"还是不行"}},
-		Phase:    diagstate.PhaseRetrieved,
+		Phase:    diagstate.PhaseBackKb, // 31.7b：confirm 退回重入标记
 	}
 	loop2 := readLoopState(t, sess)
 	loop2.ProposedDigest = true
@@ -301,7 +301,7 @@ func TestHistoryKBSearchNode_多向挂起恢复(t *testing.T) {
 	// 第三轮：无新结果（全部根因已提出，stub 弹尽空响应）→ 无新 → 升级
 	st3 := &diagstate.DiagnosisState{
 		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Extras: []string{"还是不行2"}},
-		Phase:    diagstate.PhaseRetrieved,
+		Phase:    diagstate.PhaseBackKb, // 31.7b：confirm 退回重入标记
 	}
 	out3, err := n.Execute(context.Background(), stateInput(st3), sess)
 	require.NoError(t, err)
@@ -420,6 +420,7 @@ func TestKBSearchNode_ConfirmReentry_NewConclusion(t *testing.T) {
 		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息",
 			Extras: []string{"补充：高峰期必现，错误码 E-401"}}, // confirm 已并入
 		Conclusion: diagstate.DiagnosisConclusion{Solution: "旧方案", SourceScope: diagstate.ScopeHistory},
+		Phase:      diagstate.PhaseBackKb, // 31.7b：confirm 退回重入标记
 	}
 	sess := newTestSession(t, "kbsearch_h")
 	seedLoopState(t, sess, &kbsearchLoopState{
@@ -447,6 +448,7 @@ func TestKBSearchNode_ConfirmReentry_DedupDowngrade(t *testing.T) {
 	st := &diagstate.DiagnosisState{
 		Features:   diagstate.DiagnosisFeatures{Symptom: "收不到消息", Extras: []string{"还是不行"}},
 		Conclusion: diagstate.DiagnosisConclusion{Solution: "旧方案", SourceScope: diagstate.ScopeHistory},
+		Phase:      diagstate.PhaseBackKb, // 31.7b：confirm 退回重入标记
 	}
 	sess := newTestSession(t, "kbsearch_h")
 	seedLoopState(t, sess, &kbsearchLoopState{
@@ -469,6 +471,7 @@ func TestKBSearchNode_ConfirmReentry_BusinessDowngrade(t *testing.T) {
 	st := &diagstate.DiagnosisState{
 		Features:   diagstate.DiagnosisFeatures{Symptom: "网关 5xx", Extras: []string{"还不行"}},
 		Conclusion: diagstate.DiagnosisConclusion{Solution: "旧方案", SourceScope: diagstate.ScopeBusiness},
+		Phase:      diagstate.PhaseBackKb, // 31.7b：confirm 退回重入标记
 	}
 	sess := newTestSession(t, "kbsearch_b")
 	seedLoopState(t, sess, &kbsearchLoopState{
@@ -480,12 +483,10 @@ func TestKBSearchNode_ConfirmReentry_BusinessDowngrade(t *testing.T) {
 	})
 	out, err := n.Execute(context.Background(), stateInput(st), sess)
 	require.NoError(t, err)
-	// 31.5b 契约更新（J7_2 实证）：business 域去自 dedup——提交幂等支撑
-	// ConfirmNode 挂起引擎全图重放（二次执行不得把刚提交结论误判"无新结论"
-	// →agent 缺位→方案段丢失）；"已提出转升级"语义由上游 history 层 dedup
-	// 承担。business 重入照常重新提交（ConfirmNode Presented 防重播兜底）。
-	require.Equal(t, "confirm", out["action"])
-	require.Equal(t, "业务库方案", out["proposal"])
+	// 31.7b 决议 9：business 恢复 docID 去重——重放已由缓存放案快道接管
+	// （不再经过检索/提交分支，J7_2 误伤前提消失），真重入重复命中同 doc
+	// → 升级 agent 兜底，堵死"否定结论→同结论反复提交"残余循环。
+	require.Equal(t, "agent", out["action"])
 }
 
 // TestKBSearchNode_FirstRunNoDedupGate 首跑保底：无已提记录、集合为空
@@ -541,4 +542,108 @@ func TestExtrasDigest_指纹(t *testing.T) {
 	if extrasDigest(nil) != "" {
 		t.Fatal("nil state digest should be empty")
 	}
+}
+
+// TestKBSearchExecute_重放缓存放案 spec 31.7b 决议 6：ProposedDigest 且非重入
+// 且本轮未消费卡 → 缓存放案幂等重提交，零检索零改写零 LLM。
+func TestKBSearchExecute_重放缓存放案(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换证书"),
+	}}}
+	rewriteCalled := 0
+	n := newTestNode(t, true, r, func(ctx context.Context, st *diagstate.DiagnosisState, q string) (string, error) {
+		rewriteCalled++
+		return q, nil
+	})
+	sess := newTestSession(t, "kbsearch_h")
+	seedLoopState(t, sess, &kbsearchLoopState{
+		ProposedDigest:        true,
+		LastProposalProposal:  "缓存方案全文",
+		LastProposalCitations: "来源文本",
+	})
+	st := &diagstate.DiagnosisState{Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息"}}
+	out, err := n.Execute(context.Background(), stateInput(st), sess)
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	require.Equal(t, "缓存方案全文", out["proposal"])
+	require.Equal(t, "来源文本", out["citations"])
+	require.Empty(t, r.queries, "重放零检索")
+	require.Equal(t, 0, rewriteCalled, "重放零改写")
+}
+
+// TestKBSearchExecute_无新增缓存推进 spec 31.7b 决议 7：back 重入且 Extras
+// 指纹未变 → 缓存继续——history 用 LastRes 跑判定树推进下一根因；business
+// 直达 agent。均零检索零改写。
+func TestKBSearchExecute_无新增缓存推进(t *testing.T) {
+	t.Run("history_过滤推进下一根因", func(t *testing.T) {
+		r := &stubRetriever{}
+		n := newTestNode(t, true, r, nil)
+		sess := newTestSession(t, "kbsearch_h")
+		st := &diagstate.DiagnosisState{
+			Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息", Extras: []string{"还是不行"}},
+			Phase:    diagstate.PhaseBackKb,
+		}
+		seedLoopState(t, sess, &kbsearchLoopState{
+			ProposedDigest: true,
+			ExtrasDigest:   extrasDigest(st), // 指纹相同=无新增补充
+			SentRootCauses: []string{"证书过期"},
+			ProposedByScope: map[string][]string{"history": {"d1"}},
+			LastRes: []common.RetrievalResult{
+				tripleResult("d1", "收不到消息", "根因", "证书过期", "方案：更换证书"),
+				tripleResult("d2", "收不到消息", "根因", "下游限流", "方案：扩容限流阈值"),
+			},
+		})
+		out, err := n.Execute(context.Background(), stateInput(st), sess)
+		require.NoError(t, err)
+		require.Equal(t, "confirm", out["action"], "SentRootCauses 过滤推进下一根因")
+		require.Contains(t, out["proposal"], "扩容限流阈值")
+		require.Empty(t, r.queries, "缓存推进零检索")
+	})
+	t.Run("business_直达agent", func(t *testing.T) {
+		r := &stubRetriever{}
+		n := newTestNode(t, false, r, nil)
+		sess := newTestSession(t, "kbsearch_b")
+		st := &diagstate.DiagnosisState{
+			Features: diagstate.DiagnosisFeatures{Symptom: "网关 5xx", Extras: []string{"还不行"}},
+			Phase:    diagstate.PhaseBackKb,
+		}
+		seedLoopState(t, sess, &kbsearchLoopState{
+			ProposedDigest: true,
+			ExtrasDigest:   extrasDigest(st),
+		})
+		out, err := n.Execute(context.Background(), stateInput(st), sess)
+		require.NoError(t, err)
+		require.Equal(t, "agent", out["action"])
+		require.Empty(t, r.queries, "缓存推进零检索")
+	})
+}
+
+// TestKBSearchExecute_真补充重检索 spec 31.7b 决议 7：back 重入且 Extras 指纹
+// 已变（confirm 产出 supplement 并入）→ 正常改写+重检索。
+func TestKBSearchExecute_真补充重检索(t *testing.T) {
+	r := &stubRetriever{responses: [][]common.RetrievalResult{{
+		tripleResult("d-new", "收不到消息", "根因", "下游限流", "方案：扩容限流阈值"),
+	}}}
+	rewriteCalled := 0
+	n := newTestNode(t, true, r, func(ctx context.Context, st *diagstate.DiagnosisState, q string) (string, error) {
+		rewriteCalled++
+		return q + "（改写）", nil
+	})
+	sess := newTestSession(t, "kbsearch_h")
+	st := &diagstate.DiagnosisState{
+		Features: diagstate.DiagnosisFeatures{Symptom: "收不到消息",
+			Extras: []string{"还不行", "高峰期必现，错误码 E-401"}}, // 新补充并入
+		Phase: diagstate.PhaseBackKb,
+	}
+	seedLoopState(t, sess, &kbsearchLoopState{
+		ProposedDigest: true,
+		ExtrasDigest:   "还不行", // 旧指纹——新增后不同
+	})
+	out, err := n.Execute(context.Background(), stateInput(st), sess)
+	require.NoError(t, err)
+	require.Equal(t, "confirm", out["action"])
+	require.Equal(t, 1, rewriteCalled, "真补充触发改写")
+	require.Equal(t, 1, len(r.queries), "真补充触发重检索")
+	loop := readLoopState(t, sess)
+	require.Equal(t, extrasDigest(st), loop.ExtrasDigest, "新指纹登记")
 }
