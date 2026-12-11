@@ -85,9 +85,10 @@ type RetrievalConfig struct {
 	// UseGeneratedQuestions 生成问题召回开关（2026-12-10 gq 换回正文语义：
 	// nil/true=gq 命中归并为正文行；false=旧行为直接过滤 gq 行）
 	UseGeneratedQuestions *bool
-	// ParentExpansion 父块回捞展开开关（2026-12-10：nil/true=默认展开——命中
-	// 正文替换为父块全文供 LLM 渲染；false=保持子块正文——检索测试面呈现，
-	// 父块仅参与渲染链不经检索面出口）
+	// ParentExpansion 父块回捞展开开关（nil/true=默认展开——命中正文替换为
+	// 父块全文供 LLM 渲染，原子块正文保留 metadata["child_text"] 供检索面
+	// 呈现子块；false=保持子块正文不回捞。2026-12-18 用户拍板二改：检索测试
+	// 面同样走父块渲染（WithAnswer），不再关闭展开）
 	ParentExpansion *bool
 	// GraphExpansion 是否启用图扩展
 	GraphExpansion bool

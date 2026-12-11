@@ -46,10 +46,14 @@ func applyParentStage(ctx context.Context, p ParentContentProvider,
 	for i := range results {
 		id := results[i].ChunkID
 		if pc, ok := parents[id]; ok && pc.Content != "" {
-			results[i].Text = pc.Content
 			if results[i].Metadata == nil {
 				results[i].Metadata = map[string]any{}
 			}
+			// 2026-12-18 用户拍板：原子块正文保留进 metadata["child_text"]——
+			// 检索面呈现子块（界面特殊处理读此键），Text=父块正文供 LLM 渲染
+			//（含检索测试面 WithAnswer 答案渲染——渲染上下文一律父块）
+			results[i].Metadata["child_text"] = results[i].Text
+			results[i].Text = pc.Content
 			results[i].Metadata["parent_chunk_id"] = pc.ParentChunkID
 		}
 	}

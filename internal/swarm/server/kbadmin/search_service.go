@@ -186,9 +186,10 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		// 2026-12-10：useGQ 下传编排层（gq 归并/过滤在 SimpleKB.Retrieve 内
 		// 统一处理，service 层不再特判）
 		UseGeneratedQuestions: func() *bool { b := useGQ; return &b }(),
-		// 2026-12-10：检索测试面关闭父块展开——命中呈现子块正文（用户拍板：
-		// 父块仅参与 chat 渲染链，不进检索面出口）
-		ParentExpansion: func() *bool { b := false; return &b }(),
+		// 2026-12-18 用户拍板（二改）：检索测试面也有 WithAnswer LLM 渲染——
+		// rerank 后一律回父块正文（渲染上下文完整）；界面呈现子块走 metadata
+		// child_text（呈现层特殊处理），不再关闭父块展开
+		ParentExpansion: nil,
 	}
 	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；
 	// 2026-12-18 用户拍板：无请求级阈值 → 编排层默认 0.15 对齐 WeKnora
