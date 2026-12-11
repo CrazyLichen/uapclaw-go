@@ -354,7 +354,8 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 	s.Require().Greater(parents, 0, "应存在父块")
 	s.Require().Greater(children, parents, "子块数应多于父块数: %d/%d", children, parents)
 
-	// 检索回捞：命中子块 → 正文为父块内容（窗口 > 子块 chunk_size 200）
+	// 检索面呈现：命中子块正文（2026-12-18 用户定稿——检索面/界面展示子块，
+	// 父块仅在 chat LLM 渲染链回捞；编排层 ParentExpansion=false）
 	search := kbSearchStreamConn(s.Require(), conn, "ck-pc-search", map[string]any{
 		"kb_id": "it-ck-pc", "query": "采集器 运维要点", "top_k": 5,
 	})
@@ -363,11 +364,11 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 	s.Require().NotEmpty(hits)
 	first := hits[0].(map[string]any)
 	text, _ := first["text"].(string)
-	s.Require().Greater(len([]rune(text)), 200, "命中正文应为父块内容（>子块窗口 200）: len=%d", len([]rune(text)))
+	s.Require().LessOrEqual(len([]rune(text)), 240, "命中正文应为子块窗口（检索面呈现子块）: len=%d", len([]rune(text)))
 	meta, _ := first["metadata"].(map[string]any)
 	s.Require().NotNil(meta)
-	_, hasParent := meta["parent_chunk_id"]
-	s.Require().True(hasParent, "命中 metadata 应携带 parent_chunk_id: %v", meta)
+	// ParentExpansion=false：跳过父块回捞阶段（正文不换父、metadata 不打标
+	// parent_chunk_id——父块仅 chat LLM 渲染链回捞，2026-12-18 用户定稿）
 
 	// rerank 输入=父文本（31.5c：回捞下沉检索接口，rerank 移至回捞之后——
 	// WeKnora qa 链语义；rerank 桩记录 documents 文本长度）。存在父块输入即
