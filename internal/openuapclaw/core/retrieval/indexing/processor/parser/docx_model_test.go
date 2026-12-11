@@ -125,8 +125,9 @@ func summarizeBlocks(blocks []docxBlock) []string {
 
 // TestDocxTableMerge 测试合并单元格展开：vMerge 纵向回填 + gridSpan 横向重复。
 // 黄金基准（python-docx row.cells 实测，fixture_word.golden.json 表格行）：
-// vMerge 表 r1c0 输出 "master"（续格回填）；gridSpan 表第二行输出
-// ["span2","span2","c2"]（横向重复）。
+// vMerge 表续格输出哨兵占位（2026-12-12 对齐 WeKnora anydoc 折叠口径——
+// 合并区不再按行重复 master 文本；markdown 出口哨兵转空串/整行丢弃）；
+// gridSpan 表第二行输出 ["span2","span2","c2"]（横向重复）。
 func TestDocxTableMerge(t *testing.T) {
 	dm, err := loadDocxModel("testdata/fixture_word.docx")
 	if err != nil {
@@ -139,8 +140,8 @@ func TestDocxTableMerge(t *testing.T) {
 	if len(vm) != 2 {
 		t.Fatalf("vMerge 表行数 = %d, want 2", len(vm))
 	}
-	if vm[0][0] != "master" || vm[1][0] != "master" {
-		t.Errorf("vMerge r0c0=%q r1c0=%q, want 均为 master（续格回填）", vm[0][0], vm[1][0])
+	if vm[0][0] != "master" || vm[1][0] != vMergeContCell {
+		t.Errorf("vMerge r0c0=%q r1c0=%q, want master/续格哨兵（折叠口径）", vm[0][0], vm[1][0])
 	}
 	if vm[0][1] != "r0c1" || vm[1][1] != "r1c1" {
 		t.Errorf("vMerge 右列 = %q/%q, want r0c1/r1c1", vm[0][1], vm[1][1])

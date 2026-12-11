@@ -300,8 +300,18 @@ func tableToMarkdown(rows [][]string) string {
 	if len(rows) == 0 {
 		return ""
 	}
+	// esc cell 文本转 GFM 单元格：多段落（\n 分隔）→ "<br>" join（2026-12-12
+	// 对齐 WeKnora anydoc/markitdown 口径——合并单元格竖排内容单行化，表格
+	// 行数收敛）；段内空白折叠 + "|" 转义同前。
 	esc := func(c string) string {
-		return strings.ReplaceAll(wsCollapse.ReplaceAllString(strings.TrimSpace(c), " "), "|", "\\|")
+		if c == vMergeContCell {
+			return ""
+		}
+		segs := strings.Split(c, "\n")
+		for i, seg := range segs {
+			segs[i] = strings.ReplaceAll(wsCollapse.ReplaceAllString(strings.TrimSpace(seg), " "), "|", "\\|")
+		}
+		return strings.Join(segs, "<br>")
 	}
 	var lines []string
 	head := make([]string, len(rows[0]))

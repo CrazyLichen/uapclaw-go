@@ -1,39 +1,19 @@
 {
   "xlsx": [
     {
-      "id": "base_s0_r2",
-      "text": "Name: alice, Column 2: x, Age: 30",
+      "id": "base_s0",
+      "text": "## Data\n\n| Name |  | Age |\n| --- | --- | --- |\n| alice | x | 30 |\n| bob |  |  |\n| 3.5 | 1000000000000000 | True |\n|  |  |  |",
       "metadata": {
         "sheet_name": "Data",
-        "row_index": 2,
-        "source_type": "row"
+        "source_type": "sheet"
       }
     },
     {
-      "id": "base_s0_r3",
-      "text": "Name: bob",
-      "metadata": {
-        "sheet_name": "Data",
-        "row_index": 3,
-        "source_type": "row"
-      }
-    },
-    {
-      "id": "base_s0_r4",
-      "text": "Name: 3.5, Column 2: 1000000000000000, Age: True",
-      "metadata": {
-        "sheet_name": "Data",
-        "row_index": 4,
-        "source_type": "row"
-      }
-    },
-    {
-      "id": "base_s1_r2",
-      "text": "f1: 0.3, f2: tail",
+      "id": "base_s1",
+      "text": "## Calc\n\n| f1 | f2 |\n| --- | --- |\n| 0.3 | tail |",
       "metadata": {
         "sheet_name": "Calc",
-        "row_index": 2,
-        "source_type": "row"
+        "source_type": "sheet"
       }
     }
   ],

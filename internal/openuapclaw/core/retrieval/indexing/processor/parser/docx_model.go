@@ -455,6 +455,10 @@ func (dm *docxModel) styleUI(styleID string) string {
 	return internal
 }
 
+// vMergeContCell vMerge 续格占位哨兵（parseTableBlock 行内标记，
+// tr 收尾/表尾清洗，不进入最终 markdown）。
+const vMergeContCell = "\x00VM"
+
 // parseTableBlock 消费一个 w:tbl 元素到结束，产出网格展开的表格块。
 // 对齐 python-docx Table.rows → row.cells 语义：
 //   - gridSpan：cell 横向重复 N 次（同内容）
@@ -470,8 +474,6 @@ func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) d
 	var curRow []string
 	// 列位置跟踪（gridSpan 展开后）
 	curCol := 0
-	// 每列最近的 vMerge master 文本（展开后列号 → 文本）
-	masterText := map[int]string{}
 
 	depth := 1
 	// cell 级状态
@@ -491,15 +493,20 @@ func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) d
 			span = 1
 		}
 		if hasVMerge && vMergeVal != "restart" {
-			// 续格：回填本列最近 master 文本（无 master 时空串）
-			text = masterText[curCol]
-			span = 1 // 续格自身无 gridSpan 语义（Python row.cells 续格占 1 列）
-		} else if hasVMerge {
-			// master：span 覆盖的每列都记录（供下方续格按展开后列号回填——
-			// python-docx 续格按网格列对齐，master 若带 gridSpan 其覆盖列都需登记）
+			// vMerge 续格：占位哨兵（2026-12-12 对齐 WeKnora anydoc 口径——
+			// 合并区域折叠为一格，不再按行重复 master 文本；整行全续格时
+			// 由 tr 收尾整行丢弃）。python-docx「续格读出即 master 文本」
+			// 的重复语义不移植（已登记偏差，回收条件=上游改口径）。
 			for i := 0; i < span; i++ {
-				masterText[curCol+i] = text
+				curRow = append(curRow, vMergeContCell)
 			}
+			curCol += span
+			inCell = false
+			cellText.Reset()
+			gridSpan = 0
+			vMergeVal = ""
+			hasVMerge = false
+			return
 		}
 		for i := 0; i < span; i++ {
 			curRow = append(curRow, text)
@@ -577,7 +584,17 @@ func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) d
 				endCell()
 			case "tr":
 				if curRow != nil {
-					rows = append(rows, curRow)
+					// 整行全为 vMerge 续格占位 → 整行丢弃（合并区折叠）
+					allCont := true
+					for _, c := range curRow {
+						if c != vMergeContCell {
+							allCont = false
+							break
+						}
+					}
+					if !allCont {
+						rows = append(rows, curRow)
+					}
 					curRow = nil
 				}
 			case "tbl":

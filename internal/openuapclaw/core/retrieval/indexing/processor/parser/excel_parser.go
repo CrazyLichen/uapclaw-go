@@ -134,8 +134,14 @@ func (p *ExcelParser) Parse(ctx context.Context, doc string, opts ...ParseOption
 				exception.WithCause(err),
 			)
 		}
+		// 方案 A（2026-12-12 用户拍板）：xlsx sheet→GFM 表格文档，对齐
+		// WeKnora anydoc/markitdown 口径（sheet→md 大表再按块大小切，表头
+		// 行前置、≤块大小整表原子段）。此前行文档（Python ExcelParser 行
+		// 检索语义）在大表上块数爆炸（真实 3.7MB 工作簿 701 块 avg 56，
+		// WK 同文件 193 块 avg 360）且块无表格上下文。已登记 spec 已知
+		// 偏差（回收条件=上游改口径）；csv/tsv 仍走 Python 对齐的行文档。
 		for si, sheet := range sheets {
-			documents = append(documents, rowsToDocuments(sheet.rows, sheet.name, baseID, si, includeHeader)...)
+			documents = append(documents, sheetTableDocument(sheet.rows, sheet.name, baseID, si)...)
 		}
 	}
 
@@ -143,7 +149,7 @@ func (p *ExcelParser) Parse(ctx context.Context, doc string, opts ...ParseOption
 	logger.Info(logComponent).
 		Str("doc", doc).
 		Int("documents", len(documents)).
-		Msg("parsed documents (rows + columns)")
+		Msg("parsed documents")
 	return documents, nil
 }
 
@@ -241,6 +247,35 @@ func rowsToDocuments(rows [][]cellValue, sheetName, baseID string, sheetIndex in
 	// 被列块膨胀到 2765 万字，spec §22）。SynthesizeSheetLocator 的 column
 	// 分支与 chunking_wire 谓词保留读取兼容（存量索引）。
 	return docs
+}
+
+// sheetTableDocument 方案 A：sheet→GFM 表格文档（每 sheet 一个 Document，
+// 文本 = "## {sheet 名}" + 空行 + md 表格；chunker 侧 ≤块大小整表原子段/
+// 大表行切+表头前置复用既有机制）。2026-12-12 对齐 WeKnora anydoc 产物形态。
+func sheetTableDocument(rows [][]cellValue, sheetName, baseID string, sheetIndex int) []reranker.Document {
+	if len(rows) == 0 {
+		return nil
+	}
+	grid := make([][]string, len(rows))
+	for i, r := range rows {
+		row := make([]string, len(r))
+		for j, c := range r {
+			row[j] = cellStr(c)
+		}
+		grid[i] = row
+	}
+	md := tableToMarkdown(grid)
+	if strings.TrimSpace(md) == "" {
+		return nil
+	}
+	return []reranker.Document{{
+		ID:   fmt.Sprintf("%s_s%d", baseID, sheetIndex),
+		Text: "## " + sheetName + "\n\n" + strings.TrimRight(md, "\n"),
+		Metadata: map[string]any{
+			"sheet_name":  sheetName,
+			"source_type": "sheet",
+		},
+	}}
 }
 
 // loadDelimitedRows 对齐 Python _load_delimited_rows。
