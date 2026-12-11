@@ -471,6 +471,13 @@ func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) d
 						}
 					}
 				}
+			case "p":
+				// cell 内新段落：python-docx Cell.text = "\n".join(段落文本)——
+				// 多段落 cell 逐段换行分隔（此前无分隔连写，URI 模板与真实
+				// URI 粘连成一段，WeKnora/openjiuwen 双侧均为换行语义）
+				if inCell && cellText.Len() > 0 {
+					cellText.WriteString("\n")
+				}
 			case "vMerge":
 				hasVMerge = true
 				for _, a := range te.Attr {

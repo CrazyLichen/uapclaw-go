@@ -3,6 +3,7 @@ package parser
 import (
 	"context"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -31,6 +32,9 @@ type WordParser struct {
 
 // 编译期断言 WordParser 实现 Parser
 var _ Parser = (*WordParser)(nil)
+
+// wsCollapse cell 文本空白折叠（对齐 WeKnora _gfm_cell_text 的 \s+→' '）
+var wsCollapse = regexp.MustCompile(`\s+`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -219,12 +223,16 @@ func paragraphToMarkdown(text, styleName string) string {
 // tableToMarkdown 对齐 Python _table_to_markdown。
 // 首行表头 + "---" 分隔 + cell strip + "\|" 转义 + 尾空行。
 // Python: word_parser.py _table_to_markdown
+// cell 内多段落换行折叠为单空格——对齐 WeKnora docx_parser._gfm_cell_text
+// 的 \s+→' ' 语义（openjiuwen 原实现保留裸 \n 会折断 md 表格行，31.5 系列
+// KB 质量对齐目标为 WeKnora；已知偏差：esc 出口折叠空白，Python 符号
+// word_parser.py:25）。
 func tableToMarkdown(rows [][]string) string {
 	if len(rows) == 0 {
 		return ""
 	}
 	esc := func(c string) string {
-		return strings.ReplaceAll(strings.TrimSpace(c), "|", "\\|")
+		return strings.ReplaceAll(wsCollapse.ReplaceAllString(strings.TrimSpace(c), " "), "|", "\\|")
 	}
 	var lines []string
 	head := make([]string, len(rows[0]))
