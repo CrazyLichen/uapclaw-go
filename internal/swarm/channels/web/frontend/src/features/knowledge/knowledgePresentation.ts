@@ -64,6 +64,16 @@ export function searchKnowledgeList(list: KBListItem[], query: string): KBListIt
     kb.name.toLowerCase().includes(q) || kb.description.toLowerCase().includes(q));
 }
 
+// mergedDocMarkdown 合并视图正文组装：chunk 正文以空行拼接后，把单个换行转
+// markdown 硬换行（"  \n"）。根因修复（2026-12-18）：settle 沉淀正文各节之间
+// 是单 \n（BuildCaseText strings.Join "\n"），MarkdownRenderer 按 markdown
+// 语义把软换行折叠为空格——文件预览合并视图里"表象：…方案：…"全挤一行。
+// 空行段落边界（\n\n）与既有硬换行（行尾空格+\n）不重复处理；\r\n 先归一。
+export function mergedDocMarkdown(chunkTexts: string[]): string {
+  const joined = chunkTexts.join('\n\n');
+  return joined.replace(/\r\n?/g, '\n').replace(/(?<!\n)(?<!  )\n(?!\n)/g, '  \n');
+}
+
 // WizardChunkerConfig 第②步 chunker 配置（对齐后端 ChunkerConfig；
 // 31.5w 增父子分块三字段——enable_parent_child/parent_chunk_size，child 尺寸
 // 复用 chunk_size，对齐 WeKnora chunking 语义）

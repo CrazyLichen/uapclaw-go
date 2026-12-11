@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   filterKnowledgeList, filterKnowledgeByType, sortKnowledgeList, searchKnowledgeList,
-  buildKBConfigJSON, validateWizardStep,
+  buildKBConfigJSON, validateWizardStep, mergedDocMarkdown,
 } from '../node_modules/.cache/knowledge-presentation/knowledgePresentation.mjs';
 
 const FIXTURES = [
@@ -60,4 +60,18 @@ test('validateWizardStep 三步校验', () => {
   assert.deepEqual(validateWizardStep(2, { chunker: { chunk_size: 500, chunk_overlap: 600 } }), ['overlap_le_size']);
   // 31.5m：step3 校验保留（检索分区已摘除，向后兼容）
   assert.deepEqual(validateWizardStep(3, { retrieval: { top_k: 0 } }), ['top_k_positive']);
+});
+
+test('mergedDocMarkdown 单换行转硬换行（2026-12-18 settle 预览挤行根因修复）', () => {
+  // settle 沉淀正文形态：各节之间单 \n——merged 视图不得折叠成一行
+  const caseText = '表象：需求使用人员有哪些\n方案：##问题根因\n根据文档核对';
+  const md = mergedDocMarkdown([caseText]);
+  assert.equal(md, '表象：需求使用人员有哪些  \n方案：##问题根因  \n根据文档核对', '单换行→行尾双空格硬换行');
+  // chunk 之间空行段落边界保持（不追加多余尾随空格）
+  const multi = mergedDocMarkdown(['表象：A\n补充特征：B', '方案：C']);
+  assert.equal(multi, '表象：A  \n补充特征：B\n\n方案：C');
+  // 既有硬换行（行尾已带双空格）不重复处理；\r\n 归一
+  assert.equal(mergedDocMarkdown(['A  \nB']), 'A  \nB', '已含硬换行不改写');
+  assert.equal(mergedDocMarkdown(['A\r\nB\rC']), 'A  \nB  \nC', 'CRLF/CR 归一为 LF 后再转硬换行');
+  assert.equal(mergedDocMarkdown([]), '', '空 chunk 列表=空串');
 });
