@@ -133,6 +133,14 @@ func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([
 			if !ok {
 				start, end, ok = ChunkRange(docText, c.Content, &cursor)
 			}
+			if !ok {
+				// 2026-12-12：heading 切分器对超预算表格行做行级裁剪后
+				// Content 不再是全文连续子串（如表格头保留+中部行裁剪），
+				// 整段子串搜索必失败 → 全部 locator 丢失（实测 79/156 块）。
+				// 回退首行/尾行定位：跨度覆盖 chunk 实际覆盖的原文区间
+				// （对齐 WeKnora Locators 区间求交语义，超集锚无害）。
+				start, end, ok = LocateChunkSpan(docText, c.Content, &cursor)
+			}
 			if ok {
 				locs = MapChunkLocators(docText, start, end, sm)
 				if sm != nil && sm.CharRange {

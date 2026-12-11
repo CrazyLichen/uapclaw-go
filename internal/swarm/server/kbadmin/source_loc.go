@@ -120,16 +120,45 @@ func mapPDFLocators(docText string, start, end int, pageMaps []sourceloc.PageMap
 	return out
 }
 
-// mapParagraphLocators docx 锚：段落文本与 chunk 文本相交 → paragraph 锚。
-// Quote=段落文本（WeKnora 语义：前端按块复核 quote 落在段落 DOM 内，
-// 整块 chunk 文本跨段落时无法做块级复核）。
+// mapParagraphLocators docx 锚：块字节区间与 chunk 全文区间求交 → paragraph 锚。
+// 对齐 WeKnora sourceloc.Index.Locators（2026-12-12）：所有与 chunk 相交的
+// 源块都出锚（此前双向包含判定在"chunk 跨多个段落（表格片段+相邻文字）"
+// 场景全部落空，真实接口规范文档实测 75/153 块无定位）。
+// Quote=相交文本（WeKnora 语义：前端按块复核 quote 落在段落 DOM 内）；
+// Quoteless（表格块）不带 quote，前端 wholeBlockRange 整块高亮。
+// 无字节区间的 sidecar（测试构造/旧产物）回落双向包含判定。
 func mapParagraphLocators(docText string, start, end int, paraMaps []sourceloc.ParagraphMap) []sourceloc.SourceLocator {
 	var out []sourceloc.SourceLocator
 	for _, pm := range paraMaps {
 		if pm.Text == "" {
 			continue
 		}
-		// 段落锚判定：chunk 文本与段落文本互含或相交
+		if pm.ByteStart >= 0 && pm.ByteEnd > pm.ByteStart {
+			// 区间求交（WeKnora Locators 语义）
+			lo, hi := pm.ByteStart, pm.ByteEnd
+			if lo < start {
+				lo = start
+			}
+			if hi > end {
+				hi = end
+			}
+			if hi <= lo {
+				continue
+			}
+			quote := ""
+			if !pm.Quoteless {
+				quote = docText[lo:hi]
+			}
+			out = append(out, sourceloc.SourceLocator{
+				Type: sourceloc.LocatorTypeParagraph,
+				// WeKnora block 号 1 基（前端 blocks[paragraph-1] 索引渲染块）；
+				// word_parser paragraphNum 0 基，出口 +1 对齐
+				Paragraph: pm.Paragraph + 1,
+				Quote:     quote,
+			})
+			continue
+		}
+		// 段落锚判定（回落路径）：chunk 文本与段落文本互含或相交
 		// （chunk 是全文子串；段落文本也是全文子串——两者相交即命中）
 		if chunksOverlap(docText, start, end, pm.Text) {
 			// Quoteless（表格块）：md 表格文本与 docx-preview DOM 不匹配，
@@ -367,4 +396,55 @@ func hostParentID(hostChunkID string, chunks []common.TextChunk, parentIDs []str
 		}
 	}
 	return ""
+}
+
+// LocateChunkSpan 首行/尾行跨度定位（2026-12-12）：heading 切分器对超预算
+// 表格做行级裁剪后 chunk 内容非全文连续子串（整段 ChunkRange 搜索失败）。
+// 取 chunk 首个非空行与最后一个非空行在全文中的位置，跨度 [首行起, 尾行止]
+// 覆盖 chunk 实际覆盖的原文区间（中间可能含被裁剪掉的行——locator 消费端
+// 区间求交语义下超集锚无害，对齐 WeKnora sourceloc.Locators）。
+// 全文单调前向游标推进（游标不回退，与 ChunkRange 同纪律）。
+func LocateChunkSpan(docText, content string, cursor *int) (int, int, bool) {
+	lines := strings.Split(content, "\n")
+	first, last := "", ""
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" {
+			continue
+		}
+		if first == "" {
+			first = t
+		}
+		last = t
+	}
+	if first == "" {
+		return 0, 0, false
+	}
+	lo := *cursor
+	if lo < 0 {
+		lo = 0
+	}
+	if lo >= len(docText) {
+		return 0, 0, false
+	}
+	i1 := strings.Index(docText[lo:], first)
+	if i1 < 0 {
+		return 0, 0, false
+	}
+	s := lo + i1
+	// 尾行从首行之后找（同 chunk 内尾行必在首行后方；LastIndex 取最后
+	// 一次出现——重复行（表格头复用）取最靠后者，跨度不至于倒挂）
+	i2 := strings.LastIndex(docText[s:], last)
+	if i2 < 0 {
+		return 0, 0, false
+	}
+	e := s + i2 + len(last)
+	if e > len(docText) {
+		e = len(docText)
+	}
+	if e <= s {
+		return 0, 0, false
+	}
+	*cursor = e
+	return s, e, true
 }

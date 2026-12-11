@@ -165,7 +165,27 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 	for len(kept) > 0 && kept[len(kept)-1] == "" {
 		kept = kept[:len(kept)-1]
 	}
-	return strings.Join(kept, "\n"), paraMaps, imageItems, nil
+	final := strings.Join(kept, "\n")
+	// 回填各块的最终文本字节区间（对齐 WeKnora sourceloc：块按文档序在
+	// 最终文本中单调出现，游标前向定位即精确区间；区间求交见 kbadmin
+	// mapParagraphLocators）。定位失败置 -1（消费端回落包含判定）。
+	cursor := 0
+	for i := range paraMaps {
+		if paraMaps[i].Text == "" {
+			continue
+		}
+		paraMaps[i].ByteStart = -1
+		paraMaps[i].ByteEnd = -1
+		idx := strings.Index(final[cursor:], paraMaps[i].Text)
+		if idx < 0 {
+			continue
+		}
+		s := cursor + idx
+		paraMaps[i].ByteStart = s
+		paraMaps[i].ByteEnd = s + len(paraMaps[i].Text)
+		cursor = paraMaps[i].ByteEnd
+	}
+	return final, paraMaps, imageItems, nil
 }
 
 // parseWordBlock 对齐 Python _parse_block：段落 → markdown；表格 → markdown。

@@ -81,6 +81,12 @@ type ParagraphMap struct {
 	// markdown 渲染文本（| a | b | 形态），与 docx-preview DOM 文本不匹配，
 	// quote 复核必然落空——锚不带 quote，前端走 wholeBlockRange 整块高亮
 	Quoteless bool
+	// ByteStart/ByteEnd 该块文本在最终 markdown 中的字节区间（半开；-1 =
+	// 未回填）。2026-12-12 对齐 WeKnora sourceloc.Index.Locators 区间求交
+	// 语义：chunk 与块区间相交即出锚（此前双向包含判定在"chunk 跨多个
+	// 段落（表格片段+相邻文字）"场景全部落空，实测 75/153 块无定位）
+	ByteStart int
+	ByteEnd   int
 }
 
 // SlideMap pptx 幻灯片映射 sidecar 元素（31.5f 新增：slide 序号 + 全文区间）
