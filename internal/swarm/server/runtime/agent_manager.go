@@ -579,7 +579,7 @@ func (am *AgentManager) ReloadAgentsConfig(ctx context.Context, configPayload ma
 			// Python: L327-330: await agent.reload_agent_config(config_base=config, env_overrides=env)
 			// 将 map[string]string 转为 map[string]any 以匹配 adapter 接口签名
 			envAny := stringMapToAny(envOverrides)
-			if err := entry.agent.ReloadAgentConfig(configPayload, envAny); err != nil {
+			if err := entry.agent.ReloadAgentConfig(configPayload, envAny, opts.TargetSessionID, opts.ReloadScopes); err != nil {
 				// Python: agent_manager.py:327-330 直接 await，异常向外传播并中断后续 agent。
 				logger.Warn(logComponent).
 					Err(err).

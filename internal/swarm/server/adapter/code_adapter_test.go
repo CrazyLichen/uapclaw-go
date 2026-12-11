@@ -167,7 +167,7 @@ func TestCodeAdapter_ProcessMessageStreamImpl_未初始化(t *testing.T) {
 // 根的 instance 为空时不报错也不惰建（上游 _reload_agent_config :13623-13630）。
 func TestCodeAdapter_ReloadAgentConfig_根无instance不报错(t *testing.T) {
 	c := NewCodeAdapter()
-	if err := c.ReloadAgentConfig(t.Context(), nil, nil); err != nil {
+	if err := c.ReloadAgentConfig(t.Context(), nil, nil, "", nil); err != nil {
 		t.Errorf("根的 instance 为空时不应报错，实际 %v", err)
 	}
 	if c.deep.instance != nil {
@@ -179,7 +179,7 @@ func TestCodeAdapter_ReloadAgentConfig_根无instance不报错(t *testing.T) {
 func TestCodeAdapter_ReloadAgentConfig_child无instance报错(t *testing.T) {
 	c := NewCodeAdapter()
 	c.deep.MarkAsSessionScoped("s1")
-	if err := c.ReloadAgentConfig(t.Context(), nil, nil); err == nil {
+	if err := c.ReloadAgentConfig(t.Context(), nil, nil, "", nil); err == nil {
 		t.Error("child 的 instance 为 nil 时应返回错误")
 	}
 }

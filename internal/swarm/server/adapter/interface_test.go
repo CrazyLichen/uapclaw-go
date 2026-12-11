@@ -31,7 +31,7 @@ func (s *stubAdapter) ConfigureProcessCliRun(context.Context, *int, []any) error
 // TakeProcessCliRunOptions 空实现。
 func (s *stubAdapter) TakeProcessCliRunOptions() *ProcessCliRunOptions { return nil }
 
-func (s *stubAdapter) ReloadAgentConfig(_ context.Context, _ map[string]any, _ map[string]any) error {
+func (s *stubAdapter) ReloadAgentConfig(_ context.Context, _ map[string]any, _ map[string]any, _ string, _ []string) error {
 	return nil
 }
 

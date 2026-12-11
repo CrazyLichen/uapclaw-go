@@ -93,7 +93,7 @@ func (s *DeepAdapterReloadSuite) TestReloadAgentConfig_重载后read_file仍可�
 	s.Require().NoError(os.WriteFile(wsFile, []byte("hello-after-reload"), 0o644))
 
 	// 热重载：等价于 Web 设置页保存配置 → gateway 发 agent.reload_config
-	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil))
+	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil, "", nil))
 
 	// 断言 1：重载后的 deepConfig 仍带 workspace / sys_operation
 	cfg := inst.DeepConfig()

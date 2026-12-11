@@ -18,6 +18,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
@@ -93,6 +94,56 @@ type sessionAdapterCache struct {
 	guards map[string]*sessionAdapterGuard
 	// lastUsed 会话标识 → 最后使用时刻
 	lastUsed map[string]time.Time
+	// reload 标脏懒重载状态（Python :2129-2135 的五个实例字段收拢于此）
+	reload sessionReloadState
+}
+
+// sessionAdapterReloadFailure 单会话懒重载失败台账条目。
+// Python: _session_adapter_reload_failures[sid] = (version, monotonic, permission_delta)。
+type sessionAdapterReloadFailure struct {
+	// version 失败时对应的配置版本
+	version int
+	// failedAt 失败时刻（monotonic 语义）
+	failedAt time.Time
+	// permissionDelta 失败时是否伴随权限配置增量（A5 回填前恒 false）
+	permissionDelta bool
+}
+
+// configFileStamp 磁盘配置文件身份戳。
+// Python: _current_config_file_stamp（:11806-11814）→ (st_mtime_ns, st_size)。
+type configFileStamp struct {
+	// mtimeNs 文件修改时间（纳秒）
+	mtimeNs int64
+	// size 文件字节数
+	size int64
+}
+
+// sessionReloadState 标脏懒重载状态。仅根 adapter 语义有意义；
+// child 的 sessionAdapters 恒空，相关方法自然空转（Python 同构）。
+type sessionReloadState struct {
+	// mu 保护以下全部字段（Python 为 asyncio 单线程，Go 需显式互斥）
+	mu sync.Mutex
+	// configVersion 全局配置版本计数（每次标脏 +1）
+	// Python: _session_adapter_config_version
+	configVersion int
+	// versions 各会话已应用的配置版本
+	// Python: _session_adapter_versions
+	versions map[string]int
+	// reloadFailures 各会话懒重载失败台账（重试抑制用）
+	// Python: _session_adapter_reload_failures
+	reloadFailures map[string]sessionAdapterReloadFailure
+	// pendingConfigBase 待重载配置快照（nil=无待重载）
+	// Python: _pending_session_reload_config_base
+	pendingConfigBase map[string]any
+	// pendingConfigStamp 待重载对应的磁盘配置文件身份戳
+	// Python: _pending_session_reload_config_stamp
+	pendingConfigStamp *configFileStamp
+	// pendingEnvOverrides 待重载环境变量增量
+	// Python: _pending_session_reload_env_overrides
+	pendingEnvOverrides map[string]any
+	// pendingScopes 待重载作用域（nil=全量）
+	// Python: _pending_session_reload_scopes
+	pendingScopes map[string]struct{}
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -104,6 +155,9 @@ const (
 	// sessionAdapterEvictBatchSize 单次淘汰批次上限
 	// Python: SESSION_ADAPTER_EVICT_BATCH_SIZE（:1883）
 	sessionAdapterEvictBatchSize = 3
+	// sessionAdapterReloadRetryInterval 懒重载失败后的重试抑制窗口
+	// Python: SESSION_ADAPTER_RELOAD_RETRY_INTERVAL_SEC = 30.0（:1884）
+	sessionAdapterReloadRetryInterval = 30 * time.Second
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -114,6 +168,10 @@ func newSessionAdapterCache() *sessionAdapterCache {
 		entries:  map[string]AgentAdapter{},
 		guards:   map[string]*sessionAdapterGuard{},
 		lastUsed: map[string]time.Time{},
+		reload: sessionReloadState{
+			versions:       map[string]int{},
+			reloadFailures: map[string]sessionAdapterReloadFailure{},
+		},
 	}
 }
 
@@ -266,6 +324,8 @@ func (d *DeepAdapter) getOrCreateSessionAdapter(
 	// ⤵️ R-6 的 mark_session_mcp_reconcile_started 与
 	//    _reload_session_adapter_if_stale 依赖 MCP/热重载链路，随 R-6/R-5 回填。
 	if existing != nil {
+		// Python: :4241-4246 命中复用前先做请求边界懒重载（落后全局配置版本才执行）
+		d.reloadSessionAdapterIfStale(ctx, sid, existing, opts.HostExternalInput, false)
 		d.touchSessionAdapter(sid)
 		if opts.ReserveActivity {
 			d.registerSessionAgentTask(sid, opts.RequestID)
@@ -313,6 +373,10 @@ func (d *DeepAdapter) getOrCreateSessionAdapter(
 	// 步骤 10-11: 入缓存并 touch
 	// Python: :4260 self._session_adapters[sid] = adapter / :4419 touch
 	d.sessionAdapters.remember(sid, child)
+	// Python: :4356-4361 新建 child 也用模板配置，接受输入前先应用待重载的
+	// 全局配置（freshly_built=True）。restoring_permission 分支（Python :4404）
+	// ⤴️ A5：依赖权限隔离恢复链，Go 侧未实施，留位回填。
+	d.reloadSessionAdapterIfStale(ctx, sid, child, opts.HostExternalInput, true)
 	d.touchSessionAdapter(sid)
 
 	// 步骤 12: 登记在飞任务
@@ -641,6 +705,12 @@ func (c *sessionAdapterCache) drop(sid string, removeLock bool, removeRuntimeSta
 	delete(c.lastUsed, sid)
 	c.mu.Unlock()
 
+	// Python: :3351-3352 懒重载状态同步清理（版本 + 失败台账）
+	c.reload.mu.Lock()
+	delete(c.reload.versions, sid)
+	delete(c.reload.reloadFailures, sid)
+	c.reload.mu.Unlock()
+
 	if !removeRuntimeState {
 		return
 	}
@@ -673,6 +743,18 @@ func (c *sessionAdapterCache) sessionIDs() []string {
 	out := make([]string, 0, len(c.entries))
 	for sid := range c.entries {
 		out = append(out, sid)
+	}
+	return out
+}
+
+// snapshotEntries 当前缓存的（会话标识 → 子适配器）快照。
+// Python: list(self._session_adapters.items())。
+func (c *sessionAdapterCache) snapshotEntries() map[string]AgentAdapter {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make(map[string]AgentAdapter, len(c.entries))
+	for sid, adapter := range c.entries {
+		out[sid] = adapter
 	}
 	return out
 }
@@ -964,35 +1046,323 @@ func (d *DeepAdapter) applyReloadConfigSnapshot(configBase map[string]any, envOv
 	return nil
 }
 
-// fanOutReloadToSessionAdapters 把配置重载级联到所有 live 子适配器。
-// Python: _fan_out_reload_to_session_adapters（:13461-13504）
+// sessionAdapterReloadEntry iterSessionAdaptersForReload 的返回条目。
+type sessionAdapterReloadEntry struct {
+	sid     string
+	adapter AgentAdapter
+}
+
+// fanOutReloadToSessionAdapters 把配置重载级联到 live 子适配器。
+// Python: _fan_out_reload_to_session_adapters（:13461-13536）
 //
 // child 上调用为 no-op（它不持有子适配器）。
 //
-// 差异说明：上游在"无 target_sid"时走 _mark_session_adapters_stale_for_reload
-// （打脏标记，请求边界再懒重载）。Go 侧该脏标记属于 R-7 重建判据，尚未实现；
-// 本批改为**立即逐个重载**，语义上比"标脏后懒重载"更早生效、不会漏，
-// 代价是热重载时多跑几次 child 重载。R-7 落地后再切回延迟语义。
+// 语义（1:1 对齐上游）：
+//   - 无 target_sid：search 域立即刷新小工具面（含在跑会话），模型/agent 全量
+//     重载保持懒（标脏，请求边界再执行）；其余场景全部标脏。
+//   - 有 target_sid：仅对该会话做守卫锁内串行单点重载。
 func (d *DeepAdapter) fanOutReloadToSessionAdapters(
 	ctx context.Context,
 	configBase map[string]any,
 	envOverrides map[string]any,
+	targetSessionID string,
+	reloadScopes []string,
 ) {
 	if d.isSessionScoped {
 		return
 	}
-	for _, sid := range d.sessionAdapters.sessionIDs() {
-		child := d.getCachedSessionAdapter(sid)
-		if child == nil {
-			continue
+	// Python: :13480-13485 无 target 且（空 scopes 或含 search）→ 立即刷新
+	// 小工具面（refresh_paid_search_tool_for_runtime）；全量 agent/model 重载
+	// 仍留给请求边界懒执行。
+	targetSid := strings.TrimSpace(targetSessionID)
+	if targetSid == "" {
+		if len(reloadScopes) == 0 || containsScope(reloadScopes, "search") {
+			for _, entry := range d.iterSessionAdaptersForReload("") {
+				if ps, ok := entry.adapter.(interface{ syncPaidSearchToolForRuntime() }); ok {
+					ps.syncPaidSearchToolForRuntime()
+				}
+			}
 		}
-		if err := child.ReloadAgentConfig(ctx, configBase, envOverrides); err != nil {
-			logger.Warn(logComponent).
-				Err(err).
-				Str("session_id", sid).
-				Msg("session adapter reload failed; continue with others")
+		// Python: :13490-13491 smart_targets = self._coordinates_smart_permission_lifecycle(...)
+		//         :13492-13494 target 为空时恒 mark_all_stale
+		// ⤴️ A5：_coordinates_smart_permission_lifecycle 依赖权限隔离状态机，
+		//    Go 侧未实施；target 为空时 Python 分支 mark_all_stale 恒真，跳过。
+		d.markSessionAdaptersStaleForReload(configBase, envOverrides, reloadScopes)
+		return
+	}
+	// Python: :13492-13494 有 target 时：
+	//   mark_all_stale = smart_targets and (permission_delta or scopes=={"permissions"})
+	// ⤴️ A5：smart_targets / permission_delta 均依赖权限隔离状态机，Go 侧未实施
+	//    ⇒ smart_targets 恒 False ⇒ mark_all_stale 恒 False，直接走单点重载。
+	d.reloadTargetSessionAdapter(ctx, configBase, envOverrides, targetSid, reloadScopes)
+}
+
+// iterSessionAdaptersForReload 枚举参与重载的 live 子适配器。
+// Python: _iter_session_adapters_for_reload（:3304-3314）。
+// target 为空 → 全部；非空 → 仅该会话（缺失返回空）。
+func (d *DeepAdapter) iterSessionAdaptersForReload(targetSessionID string) []sessionAdapterReloadEntry {
+	targetSid := strings.TrimSpace(targetSessionID)
+	if targetSid == "" {
+		entries := d.sessionAdapters.snapshotEntries()
+		out := make([]sessionAdapterReloadEntry, 0, len(entries))
+		for sid, adapter := range entries {
+			out = append(out, sessionAdapterReloadEntry{sid: sid, adapter: adapter})
+		}
+		return out
+	}
+	sid := sessionAdapterKey(&targetSid)
+	if adapter := d.sessionAdapters.get(sid); adapter != nil {
+		return []sessionAdapterReloadEntry{{sid: sid, adapter: adapter}}
+	}
+	return nil
+}
+
+// currentConfigFileStamp 读取磁盘配置文件身份戳（mtime 纳秒 + 字节数）。
+// Python: _current_config_file_stamp（:11806-11814）——OSError → None。
+func currentConfigFileStamp() *configFileStamp {
+	info, err := os.Stat(pathutil.ConfigFile())
+	if err != nil {
+		return nil
+	}
+	return &configFileStamp{mtimeNs: info.ModTime().UnixNano(), size: info.Size()}
+}
+
+// markSessionAdaptersStaleForReload 把所有 live 子适配器标记为待懒重载。
+// Python: _mark_session_adapters_stale_for_reload（:3365-3413）。
+func (d *DeepAdapter) markSessionAdaptersStaleForReload(
+	configBase map[string]any,
+	envOverrides map[string]any,
+	reloadScopes []string,
+) {
+	st := &d.sessionAdapters.reload
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	// Python: :3369-3389 permission_notification 分支——遍历 child 判定
+	// _uses_smart_permission_lifecycle / _is_permission_only_reload，把已跟上
+	// 版本的纯权限会话直接对齐新版本，避免旧权限更新被"误认为已应用"。
+	// ⤴️ A5：两个判定助手依赖权限隔离状态机，Go 侧未实施 ⇒ permission_only_children
+	//    恒空，此分支整体留位回填（Python :3370-3389）。
+	// Python: :3395 版本 +1
+	st.configVersion++
+	// Python: :3396-3403 快照待重载载荷（deepcopy 语义）
+	st.pendingConfigBase = copyAnyMap(configBase)
+	st.pendingConfigStamp = currentConfigFileStamp()
+	st.pendingEnvOverrides = copyAnyMap(envOverrides)
+	if len(reloadScopes) > 0 {
+		scopes := make(map[string]struct{}, len(reloadScopes))
+		for _, s := range reloadScopes {
+			scopes[s] = struct{}{}
+		}
+		st.pendingScopes = scopes
+	} else {
+		st.pendingScopes = nil
+	}
+	// Python: :3404-3405 for sid in permission_only_children: versions[sid]=configVersion
+	// ⤴️ A5：permission_only_children 恒空（见上），留位回填。
+	// Python: :3406-3412 日志
+	if len(d.sessionAdapters.snapshotEntries()) > 0 {
+		logger.Info(logComponent).
+			Int("count", len(d.sessionAdapters.snapshotEntries())).
+			Int("version", st.configVersion).
+			Msg("[JiuWenSwarmDeepAdapter] marked N session adapters stale for lazy reload")
+	}
+}
+
+// reloadSessionAdapterIfStale 请求边界检查：该 child 落后于全局配置版本才重载。
+// Python: _reload_session_adapter_if_stale（:3414-3507）。
+// freshlyBuilt：新建 child 场景（Python :4357/:4404 传 True）。
+func (d *DeepAdapter) reloadSessionAdapterIfStale(
+	ctx context.Context,
+	sessionID string,
+	adapter AgentAdapter,
+	hostExternalInput bool,
+	freshlyBuilt bool,
+) {
+	st := &d.sessionAdapters.reload
+	// Python: :3422 current_version = self._session_adapter_config_version
+	st.mu.Lock()
+	currentVersion := st.configVersion
+	// Python: :3423-3426 external harness binding → 版本对齐 + 清台账 + return
+	if externalBindingOfChild(adapter) != nil {
+		st.versions[sessionID] = currentVersion
+		delete(st.reloadFailures, sessionID)
+		st.mu.Unlock()
+		return
+	}
+	// Python: :3427-3428 版本未落后 → return
+	if st.versions[sessionID] >= currentVersion {
+		st.mu.Unlock()
+		return
+	}
+	// Python: :3429-3436 取待重载快照；freshly_built 时经 _permissions_from_newer_disk
+	// 保留磁盘上的较新 permissions 段（⤴️ A5 留位，Go 侧恒用原快照）。
+	configBase := st.pendingConfigBase
+	pendingEnv := st.pendingEnvOverrides
+	pendingScopes := st.pendingScopes
+	st.mu.Unlock()
+	if configBase != nil && freshlyBuilt {
+		// ⤴️ A5：_permissions_from_newer_disk（Python :11816-11840）依赖磁盘
+		//    permissions 段比对，Go 侧未实施，留位回填；当前恒用原快照。
+		_ = configBase
+	}
+	if configBase == nil {
+		// Python: :3431-3434 非法快照 → 版本对齐 + 清台账 + return
+		st.mu.Lock()
+		st.versions[sessionID] = currentVersion
+		delete(st.reloadFailures, sessionID)
+		st.mu.Unlock()
+		return
+	}
+	// Python: :3437-3445 权限增量探测 + smart lifecycle 判定
+	// permission_delta = adapter._has_permission_config_delta(config_base)
+	// smart_lifecycle = adapter._uses_smart_permission_lifecycle(config_base)
+	// ⤴️ A5：两助手未实施 ⇒ permission_delta 恒 false、smart_lifecycle 恒 false。
+	// Python: :3446-3450 smart_lifecycle 且非宿主外部输入 → return（⤴️ A5 恒不触发）
+	// Python: :3451-3469 失败台账重试抑制
+	st.mu.Lock()
+	failed, hasFailed := st.reloadFailures[sessionID]
+	st.mu.Unlock()
+	if hasFailed && failed.version == currentVersion &&
+		time.Since(failed.failedAt) < sessionAdapterReloadRetryInterval {
+		logger.Debug(logComponent).
+			Str("session_id", sessionID).
+			Int("version", currentVersion).
+			Msg("[JiuWenSwarmDeepAdapter] lazy session adapter reload retry suppressed")
+		// Python: :3462-3466 smart_lifecycle → raise（⤴️ A5 恒不触发）；否则 return
+		return
+	}
+	// Python: :3470-3480 _should_defer_permission_reload 推迟判定
+	// ⤴️ A5：助手未实施 ⇒ 恒不推迟；Python 的 defer 日志与
+	//    permission_session_busy:retry_after_settlement 分支一并留位回填。
+	// Python: :3481-3486 执行懒重载
+	err := adapter.ReloadAgentConfig(ctx, configBase, pendingEnv, sessionID, scopesSetToSlice(pendingScopes))
+	if err != nil {
+		// Python: :3487-3489 asyncio.CancelledError → smart 生命周期驱逐后原样上抛。
+		// Go 语义：ctx 取消视同取消（⤴️ A5 驱逐分支留位），不记失败台账。
+		if ctx.Err() != nil {
+			return
+		}
+		// Python: :3490-3501 非取消异常 → smart 生命周期驱逐+上抛（⤴️ A5 留位）；
+		// 普通会话记失败台账后 return（下轮请求重试）。
+		logger.Warn(logComponent).
+			Err(err).
+			Str("session_id", sessionID).
+			Msg("[JiuWenSwarmDeepAdapter] lazy session adapter reload failed")
+		st.mu.Lock()
+		st.reloadFailures[sessionID] = sessionAdapterReloadFailure{
+			version:  currentVersion,
+			failedAt: time.Now(),
+		}
+		st.mu.Unlock()
+		return
+	}
+	// Python: :3502-3503 成功 → 版本对齐 + 清台账
+	st.mu.Lock()
+	st.versions[sessionID] = currentVersion
+	delete(st.reloadFailures, sessionID)
+	st.mu.Unlock()
+}
+
+// reloadTargetSessionAdapter 守卫锁内串行重载单个缓存的 child。
+// Python: _reload_target_session_adapter（:3533-3585）。
+func (d *DeepAdapter) reloadTargetSessionAdapter(
+	ctx context.Context,
+	configBase map[string]any,
+	envOverrides map[string]any,
+	targetSessionID string,
+	reloadScopes []string,
+) {
+	// Python: :3539 session_id = self._session_adapter_key(target_session_id)
+	sessionID := sessionAdapterKey(&targetSessionID)
+	// Python: :3540-3541 取该会话的锁并加锁（与请求准入串行）
+	guard := d.sessionAdapters.guardFor(sessionID)
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	// Python: :3542-3545 缓存未命中 → return
+	adapter := d.sessionAdapters.get(sessionID)
+	if adapter == nil {
+		return
+	}
+	// Python: :3546-3554 external harness binding → 版本对齐 + 清台账 + return
+	if externalBindingOfChild(adapter) != nil {
+		st := &d.sessionAdapters.reload
+		st.mu.Lock()
+		st.versions[sessionID] = st.configVersion
+		delete(st.reloadFailures, sessionID)
+		st.mu.Unlock()
+		return
+	}
+	// Python: :3555-3560 _should_defer_permission_reload → raise
+	// ⤴️ A5：助手未实施，恒不推迟，留位回填。
+	// Python: :3561-3567 执行重载
+	err := adapter.ReloadAgentConfig(ctx, configBase, envOverrides, targetSessionID, reloadScopes)
+	if err != nil {
+		// Python: :3568-3582 异常分类——smart lifecycle / 权限隔离 → 驱逐+上抛
+		//（⤴️ A5 留位）；permission_reload_deferred_manual_pending → 原样上抛
+		//（⤴️ A5 留位）；其余 warn 后吞掉（对齐 :3583-3585 的 logger.warning）。
+		// Go 侧普通会话按 Python 非权限分支语义仅告警不传播。
+		logger.Warn(logComponent).
+			Err(err).
+			Str("session_id", sessionID).
+			Msg("session adapter reload failed; continue with others")
+	}
+}
+
+// scopesSetToSlice 把作用域集合转回切片（nil → nil）。
+func scopesSetToSlice(scopes map[string]struct{}) []string {
+	if scopes == nil {
+		return nil
+	}
+	out := make([]string, 0, len(scopes))
+	for s := range scopes {
+		out = append(out, s)
+	}
+	return out
+}
+
+// containsScope 判断切片中是否含某作用域。
+func containsScope(scopes []string, scope string) bool {
+	for _, s := range scopes {
+		if s == scope {
+			return true
 		}
 	}
+	return false
+}
+
+// copyAnyMap map[string]any 深拷贝（对齐 Python copy.deepcopy 的载荷快照语义）。
+func copyAnyMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		switch tv := v.(type) {
+		case map[string]any:
+			dst[k] = copyAnyMap(tv)
+		case []any:
+			dst[k] = copyAnySlice(tv)
+		default:
+			dst[k] = v
+		}
+	}
+	return dst
+}
+
+// copyAnySlice []any 深拷贝（copyAnyMap 的切片分支）。
+func copyAnySlice(src []any) []any {
+	dst := make([]any, len(src))
+	for i, v := range src {
+		switch tv := v.(type) {
+		case map[string]any:
+			dst[i] = copyAnyMap(tv)
+		case []any:
+			dst[i] = copyAnySlice(tv)
+		default:
+			dst[i] = v
+		}
+	}
+	return dst
 }
 
 // EnsureLiveSessionInstance 确保该会话的子适配器已启动，返回其 DeepAgent。

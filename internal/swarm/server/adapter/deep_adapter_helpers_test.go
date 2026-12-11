@@ -1239,7 +1239,7 @@ func TestBuildMcpServerConfig(t *testing.T) {
 //	it has nothing of its own to reconfigure"）。
 func TestDeepAdapter_ReloadAgentConfig_根无instance不报错(t *testing.T) {
 	d := NewDeepAdapter()
-	if err := d.ReloadAgentConfig(t.Context(), nil, nil); err != nil {
+	if err := d.ReloadAgentConfig(t.Context(), nil, nil, "", nil); err != nil {
 		t.Errorf("根的 instance 为空时不应报错，实际 %v", err)
 	}
 	if d.instance != nil {
@@ -1252,7 +1252,7 @@ func TestDeepAdapter_ReloadAgentConfig_根无instance不报错(t *testing.T) {
 func TestDeepAdapter_ReloadAgentConfig_child无instance报错(t *testing.T) {
 	d := NewDeepAdapter()
 	d.MarkAsSessionScoped("s1")
-	if err := d.ReloadAgentConfig(t.Context(), nil, nil); err == nil {
+	if err := d.ReloadAgentConfig(t.Context(), nil, nil, "", nil); err == nil {
 		t.Error("child 的 instance 为 nil 时应返回错误")
 	}
 }

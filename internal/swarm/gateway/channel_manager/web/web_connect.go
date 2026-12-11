@@ -290,62 +290,75 @@ func (wc *WebChannel) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 		//   ② handler-before-callback（chat.send）→ 先回 ack 再转发
 		//   ③ 回调转发（_on_message_cb，否则 bus.publish_user_messages）
 		//   ④ 本地 handler / unknown method
-		wc.methodsMu.RLock()
-		handler, hasHandler := wc.methodHandlers[method]
-		localOnly := wc.localOnlyMethods[method]
-		wc.methodsMu.RUnlock()
-
-		// ① local_only：不转发，直接本地处理
-		if localOnly {
-			if !hasHandler {
-				wc.writeError(conn, reqID, "unknown method: "+method, WsErrMethodNotFound)
-				continue
-			}
-			collector := &frameCollector{}
-			wc.invokeMethodHandler(collector, handler, method, reqID, params, sid)
-			writeCollectedFrames(conn, collector, method)
-			continue
-		}
-
-		collector := &frameCollector{}
-		handlerAlreadyCalled := false
-
-		// ② handler-before-callback：先执行 handler 并立即写出，再转发
-		if handlerBeforeCallbackMethods[method] && hasHandler {
-			called := wc.invokeMethodHandler(collector, handler, method, reqID, params, sid)
-			writeCollectedFrames(conn, collector, method)
-			if !called {
-				// Python: if not handler_already_called: return
-				continue
-			}
-			handlerAlreadyCalled = true
-		}
-
-		// ③ 第一层：构建 user_message 并通过 onMessageCb（normAndForward）转发
-		handledByCallback := false
-		if wc.onMessageCb != nil {
-			userMessage := BuildUserMessage(reqID, method, params, sid, query)
-			handledByCallback = wc.onMessageCb(userMessage)
-		} else if wc.channelMgr != nil {
-			// fallback: 对齐 Python self.bus.publish_user_messages
-			userMessage := BuildUserMessage(reqID, method, params, sid, query)
-			wc.channelMgr.DeliverToMessageHandler(userMessage)
-		}
-
-		// Python: if handled_by_callback: return / if handler_already_called: return
-		if handledByCallback || handlerAlreadyCalled {
-			continue
-		}
-
-		// ④ 第二层：本地 method handler（handler 自己写帧，对齐上游 send_response/send_event），
-		// 用收集器接住再统一写出，天然支持多帧方法。
-		if hasHandler {
-			wc.invokeMethodHandler(collector, handler, method, reqID, params, sid)
-			writeCollectedFrames(conn, collector, method)
-			continue
-		}
-		wc.writeError(conn, reqID, "unknown method: "+method, WsErrMethodNotFound)
+		//
+		// 并发分发（卡死修复）：Python 的 handler 是 asyncio 协程，在 await 处
+		// 交出事件循环，同连接其它请求照常处理；Go 若在读循环内联执行 handler，
+		// 一条慢 RPC（如 models.upsert 触发重载链）即阻塞整个连接——表现为界面
+		// 卡死、后台接口无响应。改为每帧一个 goroutine，读循环只负责读帧；
+		// 所有写出统一经 wswrite 串行化，无新增竞态。
+		go wc.dispatchConnMessage(conn, method, reqID, params, sid, query)
 	}
+}
+
+// dispatchConnMessage 单帧分发（原读循环内联体，continue 语义改为 return）。
+// Python: _handle_raw_message 的两层分发体（:2180-2231）。
+func (wc *WebChannel) dispatchConnMessage(conn *websocket.Conn, method, reqID string,
+	params map[string]any, sid string, query map[string][]string) {
+	wc.methodsMu.RLock()
+	handler, hasHandler := wc.methodHandlers[method]
+	localOnly := wc.localOnlyMethods[method]
+	wc.methodsMu.RUnlock()
+
+	// ① local_only：不转发，直接本地处理
+	if localOnly {
+		if !hasHandler {
+			wc.writeError(conn, reqID, "unknown method: "+method, WsErrMethodNotFound)
+			return
+		}
+		collector := &frameCollector{}
+		wc.invokeMethodHandler(collector, handler, method, reqID, params, sid)
+		writeCollectedFrames(conn, collector, method)
+		return
+	}
+
+	collector := &frameCollector{}
+	handlerAlreadyCalled := false
+
+	// ② handler-before-callback：先执行 handler 并立即写出，再转发
+	if handlerBeforeCallbackMethods[method] && hasHandler {
+		called := wc.invokeMethodHandler(collector, handler, method, reqID, params, sid)
+		writeCollectedFrames(conn, collector, method)
+		if !called {
+			// Python: if not handler_already_called: return
+			return
+		}
+		handlerAlreadyCalled = true
+	}
+
+	// ③ 第一层：构建 user_message 并通过 onMessageCb（normAndForward）转发
+	handledByCallback := false
+	if wc.onMessageCb != nil {
+		userMessage := BuildUserMessage(reqID, method, params, sid, query)
+		handledByCallback = wc.onMessageCb(userMessage)
+	} else if wc.channelMgr != nil {
+		// fallback: 对齐 Python self.bus.publish_user_messages
+		userMessage := BuildUserMessage(reqID, method, params, sid, query)
+		wc.channelMgr.DeliverToMessageHandler(userMessage)
+	}
+
+	// Python: if handled_by_callback: return / if handler_already_called: return
+	if handledByCallback || handlerAlreadyCalled {
+		return
+	}
+
+	// ④ 第二层：本地 method handler（handler 自己写帧，对齐上游 send_response/send_event），
+	// 用收集器接住再统一写出，天然支持多帧方法。
+	if hasHandler {
+		wc.invokeMethodHandler(collector, handler, method, reqID, params, sid)
+		writeCollectedFrames(conn, collector, method)
+		return
+	}
+	wc.writeError(conn, reqID, "unknown method: "+method, WsErrMethodNotFound)
 }
 
 // OnConnect 注册连接建立钩子。

@@ -75,6 +75,14 @@ func TestWarmImageModalityCache_ExplicitConfigSkip(t *testing.T) {
 // 探测结论未知 → False（Python: :193-194 verdict None → available=False）。
 func TestWarmImageModalityCache_ReportStatus(t *testing.T) {
 	modalityprobe.ResetImageSupportCache()
+	// 锁定 env 回退输入：GetDefaultModels 在 defaults 为空时会走
+	// buildEnvFallbackModelEntry（读 API_KEY/API_BASE/MODEL_NAME 等环境变量），
+	// 套件里先前的测试（如诊断装配建真实 agent）会留下这些变量，使"空列表"
+	// 用例意外拿到一个可探测条目 → 探测未知 → False（套件顺序实证 2026-12-24）。
+	// 本测语义是"函数输入决定输出"，env 输入必须清零。
+	for _, k := range []string{"API_KEY", "API_BASE", "MODEL_NAME", "MODEL_PROVIDER", "CUSTOM_HEADERS", "MODEL_ALIAS"} {
+		t.Setenv(k, "")
+	}
 
 	// 空模型列表：无可探测对象，不算失败
 	cfg := map[string]any{"models": map[string]any{"defaults": []any{}}}

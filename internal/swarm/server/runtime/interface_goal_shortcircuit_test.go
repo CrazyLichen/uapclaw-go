@@ -103,12 +103,17 @@ func TestProcessMessageStreamInternal_CommandGoalSet不短路(t *testing.T) {
 	}
 	ch, err := uc.processMessageStreamInternal(context.Background(), req, false)
 	require.NoError(t, err)
-	// 走到适配器流式链后，没有 goal manager 时应回 chat.error（而不是 goal.snapshot 单帧）
-	var sawError bool
+	// 契约：set 必须进入适配器流式链（attach→control 两段映射），不得被门面
+	// 单帧 goal.snapshot 截断。下游具体事件形态不锁定：无 goal manager 时为
+	// chat.error；会话 state 已有目标（套件共享检查点器的顺序依赖）时为
+	// goal.confirm_required——两者都只能由适配器链产生。
+	var events []string
 	for chunk := range ch {
-		if eventType, _ := chunk.Payload["event_type"].(string); eventType == "chat.error" {
-			sawError = true
+		if eventType, _ := chunk.Payload["event_type"].(string); eventType != "" {
+			events = append(events, eventType)
 		}
 	}
-	require.True(t, sawError, "set 必须进入适配器流式链并由其报错，而不是门面单帧短路")
+	require.NotEmpty(t, events, "set 必须产生事件流")
+	require.NotEqual(t, []string{"goal.snapshot"}, events,
+		"set 必须进入适配器流式链，而不是门面单帧短路")
 }

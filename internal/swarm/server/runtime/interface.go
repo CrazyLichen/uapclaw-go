@@ -828,8 +828,10 @@ func (uc *UapClawSwarm) CreateInstance(opts ...CreateInstanceOption) error {
 }
 
 // ReloadAgentConfig 重载 Agent 配置。
-// Python: JiuWenClaw.reload_agent_config(config_base, env_overrides)
-func (uc *UapClawSwarm) ReloadAgentConfig(configBase map[string]any, envOverrides map[string]any) error {
+// Python: JiuWenClaw.reload_agent_config(config_base, env_overrides,
+// target_session_id, reload_scopes)
+func (uc *UapClawSwarm) ReloadAgentConfig(configBase map[string]any, envOverrides map[string]any,
+	targetSessionID string, reloadScopes []string) error {
 	uc.adapterMu.Lock()
 	a := uc.adapter
 	uc.adapterMu.Unlock()
@@ -840,7 +842,7 @@ func (uc *UapClawSwarm) ReloadAgentConfig(configBase map[string]any, envOverride
 	if dreamer, ok := a.(adapter.DreamingController); ok {
 		_ = dreamer.TryStopDreaming(uc.appCtx)
 	}
-	if err := a.ReloadAgentConfig(context.Background(), configBase, envOverrides); err != nil {
+	if err := a.ReloadAgentConfig(context.Background(), configBase, envOverrides, targetSessionID, reloadScopes); err != nil {
 		return err
 	}
 	// 重启 dreaming（对齐 Python: interface.py:340-343）

@@ -1099,7 +1099,25 @@ func (d *DeepAdapter) CreateInstance(ctx context.Context, configMap map[string]a
 //	   对应 Python: subagents=subagents, enable_task_loop=..., max_iterations=...)
 //	Python: 12. self._registered_mcp_server_ids.clear()
 //	Python: 13. await self._register_mcp_servers_from_config(config_base, tag)
-func (d *DeepAdapter) ReloadAgentConfig(ctx context.Context, configBase map[string]any, envOverrides map[string]any) error {
+//	@targetSessionID 可选的目标 session id；传入时仅级联热更新该 session adapter。
+//	@reloadScopes 可选的精确配置作用域。
+func (d *DeepAdapter) ReloadAgentConfig(ctx context.Context, configBase map[string]any, envOverrides map[string]any,
+	targetSessionID string, reloadScopes []string) error {
+	// Python: :13577-13583 会话级 adapter 且目标会话非自身 → 跳过
+	// Python: :13584-13585 external harness binding → 直接返回
+	if d.isSessionScoped {
+		target := strings.TrimSpace(targetSessionID)
+		if target != "" && sessionAdapterKey(&target) != sessionAdapterKey(&d.parentSessionID) {
+			logger.Debug(logComponent).
+				Str("target", target).
+				Msg("[JiuWenSwarmDeepAdapter] skip scoped reload for unrelated session")
+			return nil
+		}
+	}
+	if d.externalHarnessBinding != nil {
+		return nil
+	}
+	targetSessionID = strings.TrimSpace(targetSessionID)
 	// 步骤 0: 根无 instance 的分支
 	// Python: _reload_agent_config :13623-13631
 	//
@@ -1121,7 +1139,7 @@ func (d *DeepAdapter) ReloadAgentConfig(ctx context.Context, configBase map[stri
 		}
 		// ⤵️ _cancel_skill_retrieval_build_after_reload：依赖 skill retrieval
 		//    构建缓存，随 R-5（tool_retrieval 开关）回填。
-		d.fanOutReloadToSessionAdapters(ctx, configBase, envOverrides)
+		d.fanOutReloadToSessionAdapters(ctx, configBase, envOverrides, targetSessionID, reloadScopes)
 		logger.Info(logComponent).
 			Msg("config hot-reloaded (root instance not built; snapshot refreshed and session adapters cascaded)")
 		return nil
@@ -1251,6 +1269,14 @@ func (d *DeepAdapter) ReloadAgentConfig(ctx context.Context, configBase map[stri
 
 	// Python: self._sync_active_evolution_review_agent_after_reload()（:13721，configure 后恢复审查子 agent）
 	d.syncActiveEvolutionReviewAgentAfterReload(ctx)
+
+	// Python: :13704-13710 重载完成后级联 session adapters（标脏懒重载 /
+	// target 单点重载）。此前 Go 主路径漏掉了这一步，root instance 已建时
+	// live child 永远拿不到新配置（model/MCP/技能跟随失效）。
+	d.fanOutReloadToSessionAdapters(ctx, configBase, envOverrides, targetSessionID, reloadScopes)
+
+	// Python: :13715-13727 memory rail 主动刷新（⤵️ memory rail 指纹检测链，随
+	// 对应章节回填；Go 侧 _handle_memory_rail_by_config 尚无对应物）
 	logger.Info(logComponent).Msg("DeepAdapter ReloadAgentConfig config hot-reloaded")
 	return nil
 }

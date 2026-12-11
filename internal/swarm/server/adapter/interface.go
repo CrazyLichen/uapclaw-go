@@ -35,7 +35,8 @@ type AgentAdapter interface {
 	// ReloadAgentConfig 热重载配置，不重启进程。
 	// configBase: 完整配置快照，若提供则不再读 config.yaml。
 	// envOverrides: 环境变量覆盖，仅覆盖请求中存在的键。
-	ReloadAgentConfig(ctx context.Context, configBase map[string]any, envOverrides map[string]any) error
+	ReloadAgentConfig(ctx context.Context, configBase map[string]any, envOverrides map[string]any,
+		targetSessionID string, reloadScopes []string) error
 
 	// ProcessMessageImpl 执行非流式请求，返回完整响应。
 	// inputs: 预构建的输入字典，含 conversation_id/query/channel 等。

@@ -10,6 +10,8 @@ package server_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	teamharness "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
@@ -29,6 +32,9 @@ import (
 type TeamPauseChainSuite struct {
 	isuite.BaseIntegrationSuite
 	env *testhelpers.ServerEnv
+	// prevDataDir/prevDataDirSet SetupSuite 设置 UAPCLAW_DATA_DIR 前的原值
+	prevDataDir    string
+	prevDataDirSet bool
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -39,8 +45,45 @@ func TestTeamPauseChainSuite(t *testing.T) {
 }
 
 // SetupSuite 启动进程内 AgentServer。
+// 模型配置注入确定性死端点（127.0.0.1:1，连接即刻拒绝）：套件只断言
+// "chat.send 流式经 coordinator 接线后必有终态帧"这一确定性契约，不需要
+// 真实模型。默认 config（CI 无模型、本机环境各异）会让模型层走
+// provider 默认端点真实出网，连接悬挂至 stream_first_chunk_timeout
+// （300s）→ 180s AwaitStreamEnd 必超时（环境差异实证 2026-12-24）。
 func (s *TeamPauseChainSuite) SetupSuite() {
 	s.BaseIntegrationSuite.SetupSuite()
+	// 数据根指向临时目录并预置 config/config.yaml（dirExists 判定初始化态，
+	// ConfigDir 才会指向用户目录而非 resources 回退），使 adapter 自建的
+	// get_config()（DeepAdapter.CreateInstance configBase=nil 路径）也读到
+	// 死端点模型——config 注入必须走全局路径而非 ServerEnv 单点。
+	dataDir := s.T().TempDir()
+	cfgDir := filepath.Join(dataDir, "config")
+	s.Require().NoError(os.MkdirAll(cfgDir, 0o755))
+	modelCfg := `models:
+  defaults:
+    - model_id: mdl_it_dead_endpoint
+      is_default: true
+      model_client_config:
+        api_base: http://127.0.0.1:1
+        api_key: integration-test-only
+        model_name: mock-model
+        client_provider: openai_compatible
+        timeout: 5
+        stream_first_chunk_timeout: 5
+        stream_idle_timeout: 5
+`
+	s.Require().NoError(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(modelCfg), 0o600))
+	s.prevDataDir, s.prevDataDirSet = os.LookupEnv(pathutil.EnvDataDir)
+	s.Require().NoError(os.Setenv(pathutil.EnvDataDir, dataDir))
+	pathutil.ResetCache()
+	s.T().Cleanup(func() {
+		if s.prevDataDirSet {
+			_ = os.Setenv(pathutil.EnvDataDir, s.prevDataDir)
+		} else {
+			_ = os.Unsetenv(pathutil.EnvDataDir)
+		}
+		pathutil.ResetCache()
+	})
 	cfg, err := config.New("")
 	s.Require().NoError(err)
 	s.env = testhelpers.NewServerEnv(s.T(), cfg, nil)

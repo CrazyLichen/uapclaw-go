@@ -132,7 +132,7 @@ func (s *RailRegistrationSuite) TestHotReload_EvolutionRailInPlace() {
 	s.False(before.SignalTrigger(), "初始 auto_scan 应为 false")
 
 	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, true))
-	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil))
+	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil, "", nil))
 
 	found = d.Instance().FindRailsByType(reflect.TypeOf(&coreevolution.SkillEvolutionRail{}))
 	s.Require().Len(found, 1)
@@ -159,7 +159,7 @@ func (s *RailRegistrationSuite) TestHotReload_PreservesStatefulRails() {
 	s.Require().Len(planBefore, 1, "TaskPlanningRail 应已注册")
 
 	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, false))
-	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil))
+	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil, "", nil))
 
 	planAfter := d.Instance().FindRailsByType(reflect.TypeOf(&rails.TaskPlanningRail{}))
 	s.Require().Len(planAfter, 1)
@@ -183,7 +183,7 @@ func (s *RailRegistrationSuite) TestSkillCreate_DisabledThenHotEnabled() {
 		"skill_evolution=false 不应注册 SkillCreateRail")
 
 	s.env.WriteConfigYAML(s.T(), evolutionExtra(true, true))
-	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil))
+	s.Require().NoError(d.ReloadAgentConfig(s.Ctx, nil, nil, "", nil))
 
 	inputs := map[string]any{"query": "你好", "mode": "agent.work.plan"}
 	req := schema.NewAgentRequest("req-plan", "itest-channel", schema.ReqMethodChatSend,
