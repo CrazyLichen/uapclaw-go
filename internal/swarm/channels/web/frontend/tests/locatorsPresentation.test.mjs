@@ -16,7 +16,7 @@ test('parseLocators 容错解析（空/坏 JSON/非数组）', () => {
 
 test('describeLocator 三类定位描述（pdf 页 / docx 段 / txt 区间）', () => {
   assert.equal(describeLocator({ type: 'text', page_no: 3 }), '第 3 页');
-  assert.equal(describeLocator({ type: 'paragraph', paragraph: 7 }), '第 7 段');
+  assert.equal(describeLocator({ type: 'docx', block: 7 }), '第 7 块');
   assert.equal(describeLocator({ type: 'char_range', char_start: 10, char_end: 20 }), '字符 [10, 20)');
   assert.equal(describeLocator({ type: 'text' }), '');
 });
@@ -25,10 +25,10 @@ test('describeLocators 去重聚合', () => {
   const locs = [
     { type: 'text', page_no: 3 },
     { type: 'text', page_no: 3 },
-    { type: 'paragraph', paragraph: 7 },
+    { type: 'docx', block: 7 },
     { type: 'text' },
   ];
-  assert.equal(describeLocators(locs), '第 3 页、第 7 段');
+  assert.equal(describeLocators(locs), '第 3 页、第 7 块');
   assert.equal(describeLocators([{ type: 'text' }]), '');
 });
 

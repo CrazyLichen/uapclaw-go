@@ -82,21 +82,46 @@ func TestSynthesizeImageLocator(t *testing.T) {
 	}
 }
 
-// TestMapChunkLocators_paragraph docx 段落锚。
+// TestMapChunkLocators_paragraph docx 块锚（区间求交 + mapping exact）。
 func TestMapChunkLocators_paragraph(t *testing.T) {
 	// 全文 = "段落一文本\n段落二文本"；chunk 命中段落一
 	docText := "段落一文本\n段落二文本"
 	paraMaps := []sourceloc.ParagraphMap{
-		{Paragraph: 3, Text: "段落一文本"},
-		{Paragraph: 7, Text: "段落二文本"},
+		{Paragraph: 3, ByteStart: 0, ByteEnd: len("段落一文本"), Text: "段落一文本"},
+		{Paragraph: 7, ByteStart: len("段落一文本") + 1, ByteEnd: len(docText), Text: "段落二文本"},
 	}
 	locs := MapChunkLocators(docText, 0, len("段落一文本"), &sourceloc.SourceMaps{Paragraphs: paraMaps})
-	if len(locs) != 1 || locs[0].Type != sourceloc.LocatorTypeParagraph ||
-		locs[0].Paragraph != 4 { // 0 基段落号 3 → 锚 1 基
+	if len(locs) != 1 || locs[0].Type != sourceloc.LocatorTypeDocx ||
+		locs[0].Block != 4 { // 0 基段落号 3 → 锚 1 基
 		t.Fatalf("paragraph 锚不符: %+v", locs)
+	}
+	if locs[0].Mapping != "exact" || locs[0].Partial {
+		t.Fatalf("mapping/partial 不符: %+v", locs[0])
 	}
 	if locs[0].Quote != "段落一文本" {
 		t.Fatalf("Quote 不符: %q", locs[0].Quote)
+	}
+}
+
+// TestMapChunkLocators_partial 覆盖间隙含正文 → partial 整组打标
+// （对齐 WeKnora Index.Locators partial 语义）。
+func TestMapChunkLocators_partial(t *testing.T) {
+	docText := "段落一文本\n未映射段落\n段落三文本"
+	paraMaps := []sourceloc.ParagraphMap{
+		{Paragraph: 0, ByteStart: 0, ByteEnd: len("段落一文本"), Text: "段落一文本"},
+		{Paragraph: 2, ByteStart: len("段落一文本未映射段落") + 2, ByteEnd: len(docText), Text: "段落三文本"},
+	}
+	locs := MapChunkLocators(docText, 0, len(docText), &sourceloc.SourceMaps{Paragraphs: paraMaps})
+	if len(locs) != 2 {
+		t.Fatalf("应产出 2 锚: %+v", locs)
+	}
+	for _, l := range locs {
+		if !l.Partial {
+			t.Fatalf("存在未覆盖正文应整组 partial: %+v", locs)
+		}
+		if l.Mapping != "exact" {
+			t.Fatalf("mapping 应为 exact: %+v", l)
+		}
 	}
 }
 

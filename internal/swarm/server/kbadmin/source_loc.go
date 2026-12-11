@@ -120,63 +120,69 @@ func mapPDFLocators(docText string, start, end int, pageMaps []sourceloc.PageMap
 	return out
 }
 
-// mapParagraphLocators docx 锚：块字节区间与 chunk 全文区间求交 → paragraph 锚。
+// mapParagraphLocators docx 锚：块字节区间与 chunk 全文区间求交 → docx 块锚。
 // 对齐 WeKnora sourceloc.Index.Locators（2026-12-12）：所有与 chunk 相交的
 // 源块都出锚（此前双向包含判定在"chunk 跨多个段落（表格片段+相邻文字）"
 // 场景全部落空，真实接口规范文档实测 75/153 块无定位）。
+// 对齐字段（不做历史库兼容）：type="docx"、block（1 基）、mapping="exact"
+// （字节区间已精确回填）、partial（chunk 范围存在未覆盖文本时整组打标）。
 // Quote=相交文本（WeKnora 语义：前端按块复核 quote 落在段落 DOM 内）；
 // Quoteless（表格块）不带 quote，前端 wholeBlockRange 整块高亮。
-// 无字节区间的 sidecar（测试构造/旧产物）回落双向包含判定。
 func mapParagraphLocators(docText string, start, end int, paraMaps []sourceloc.ParagraphMap) []sourceloc.SourceLocator {
 	var out []sourceloc.SourceLocator
+	covered := start // 已被源块覆盖到的位置（区间求交推进）
+	partial := false // 覆盖间隙/尾部存在正文文本 → chunk 未被源块完全映射
 	for _, pm := range paraMaps {
-		if pm.Text == "" {
+		if pm.Text == "" || pm.ByteStart < 0 || pm.ByteEnd <= pm.ByteStart {
 			continue
 		}
-		if pm.ByteStart >= 0 && pm.ByteEnd > pm.ByteStart {
-			// 区间求交（WeKnora Locators 语义）
-			lo, hi := pm.ByteStart, pm.ByteEnd
-			if lo < start {
-				lo = start
-			}
-			if hi > end {
-				hi = end
-			}
-			if hi <= lo {
-				continue
-			}
-			quote := ""
-			if !pm.Quoteless {
-				quote = capQuoteRunes(docText[lo:hi], sourceLocatorQuoteMax)
-			}
-			out = append(out, sourceloc.SourceLocator{
-				Type: sourceloc.LocatorTypeParagraph,
-				// WeKnora block 号 1 基（前端 blocks[paragraph-1] 索引渲染块）；
-				// word_parser paragraphNum 0 基，出口 +1 对齐
-				Paragraph: pm.Paragraph + 1,
-				Quote:     quote,
-			})
+		// 区间求交（WeKnora Locators 语义）
+		lo, hi := pm.ByteStart, pm.ByteEnd
+		if lo < start {
+			lo = start
+		}
+		if hi > end {
+			hi = end
+		}
+		if hi <= lo {
 			continue
 		}
-		// 段落锚判定（回落路径）：chunk 文本与段落文本互含或相交
-		// （chunk 是全文子串；段落文本也是全文子串——两者相交即命中）
-		if chunksOverlap(docText, start, end, pm.Text) {
-			// Quoteless（表格块）：md 表格文本与 docx-preview DOM 不匹配，
-			// quote 复核必落空——锚不带 quote，前端 wholeBlockRange 整块高亮
-			quote := ""
-			if !pm.Quoteless {
-				quote = pm.Text
-			}
-			out = append(out, sourceloc.SourceLocator{
-				Type: sourceloc.LocatorTypeParagraph,
-				// WeKnora block 号 1 基（前端 blocks[paragraph-1] 索引渲染块）；
-				// word_parser paragraphNum 0 基，出口 +1 对齐
-				Paragraph: pm.Paragraph + 1,
-				Quote:     quote,
-			})
+		if lo > covered && hasMeaningfulText(docText[min(covered, len(docText)):min(lo, len(docText))]) {
+			partial = true // 覆盖间隙含正文文本
+		}
+		if hi > covered {
+			covered = hi
+		}
+		quote := ""
+		if !pm.Quoteless {
+			quote = capQuoteRunes(docText[lo:hi], sourceLocatorQuoteMax)
+		}
+		out = append(out, sourceloc.SourceLocator{
+			Type:    sourceloc.LocatorTypeDocx,
+			Mapping: "exact",
+			// WeKnora block 号 1 基（前端 blocks[block-1] 索引渲染块）；
+			// word_parser paragraphNum 0 基，出口 +1 对齐
+			Block: pm.Paragraph + 1,
+			Quote: quote,
+		})
+	}
+	// partial：覆盖间隙或 chunk 尾部存在未被源块覆盖的正文文本
+	// （对齐 WeKnora Index.Locators：covered < end 且非空白 → 全组打标）
+	if hasMeaningfulText(docText[min(covered, len(docText)):min(end, len(docText))]) {
+		partial = true
+	}
+	if partial {
+		for i := range out {
+			out[i].Partial = true
 		}
 	}
 	return out
+}
+
+// hasMeaningfulText 文本含非空白字符（WeKnora normalizeMarkdown 判空对齐的
+// 简化版：仅用于 partial 判定，不参与定位）
+func hasMeaningfulText(s string) bool {
+	return strings.TrimSpace(s) != ""
 }
 
 // mapSlideLocators pptx 锚：slide 全文区间与 chunk 区间相交 → slide 锚
@@ -194,27 +200,6 @@ func mapSlideLocators(docText string, start, end int, slideMaps []sourceloc.Slid
 		}
 	}
 	return out
-}
-
-// chunksOverlap 判定全文区间 [start,end) 与段落文本（全文子串）是否相交。
-// 前向单遍定位段落文本首个出现位置（全文按段落顺序拼装，游标不回退），
-// 找不到视为不命中（preprocessor 改写文本的防御路径）。
-func chunksOverlap(docText string, start, end int, paraText string) bool {
-	// 区间内直接查找（段落文本必为全文子串；chunk 覆盖段落任一字符即相交）
-	lo := start
-	if lo < 0 {
-		lo = 0
-	}
-	if lo >= len(docText) || lo >= end {
-		return false
-	}
-	window := docText[lo:end]
-	if idx := strings.Index(window, paraText); idx >= 0 {
-		return true
-	}
-	// 段落比 chunk 长时反向：段落起点在 chunk 前但尾部落入 chunk——
-	// 用 chunk 文本反向查段落（chunk 为子串场景）
-	return strings.Contains(paraText, docText[start:min(end, len(docText))])
 }
 
 // mergeLines 行级合并：同页词按（行号优先、bbox y0 相差 ≤ 容差）分组，
@@ -333,7 +318,7 @@ func isImageSourceChunk(metadata map[string]any) bool {
 
 // attachImageHostParents image 子 chunk 宿主精确关联（31.5n，WeKnora
 // payload.ChunkID 语义对齐）：按宿主正文 chunk 的定位锚匹配——pdf 页号
-// （LocatorTypePage）/docx 段落号（LocatorTypeParagraph）/pptx slide
+// （LocatorTypePage）/docx 块号（LocatorTypeDocx）/pptx slide
 // （LocatorTypeSlide）与 image 子文档 metadata page_no/para_no 对上即宿主；
 // image_vector 之上不存在（合成在 embedStep）。宿主 ID 写 metadata
 // kb_host_chunk_id。
@@ -368,10 +353,10 @@ func chunkAnchorsMatch(c common.TextChunk, pageNo, paraNo int) bool {
 			if pageNo > 0 && loc.PageNo == pageNo {
 				return true
 			}
-		case sourceloc.LocatorTypeParagraph:
-			// paragraph 锚 1 基（mapParagraphLocators 出口 +1）；metadata
+		case sourceloc.LocatorTypeDocx:
+			// docx 块锚 1 基（mapParagraphLocators 出口 +1）；metadata
 			// para_no 为 word_parser 0 基段落号 → 锚-1 对齐
-			if paraNo > 0 && loc.Paragraph == paraNo+1 {
+			if paraNo > 0 && loc.Block == paraNo+1 {
 				return true
 			}
 		case sourceloc.LocatorTypeSlide:

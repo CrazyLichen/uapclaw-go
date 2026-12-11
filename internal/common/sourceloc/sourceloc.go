@@ -19,8 +19,9 @@ const (
 	LocatorTypeText = "text"
 	// LocatorTypeImage 图片锚（caption 块宿主：pdf=图片 placement bbox）
 	LocatorTypeImage = "image"
-	// LocatorTypeParagraph docx 段落号锚
-	LocatorTypeParagraph = "paragraph"
+	// LocatorTypeDocx docx 正文块号锚（2026-12-12 对齐 WeKnora
+	// SourceLocatorDocx："docx"；旧值 "paragraph" 摘除，不做历史库兼容）
+	LocatorTypeDocx = "docx"
 	// LocatorTypeCharRange 字符区间锚（txt/md）
 	LocatorTypeCharRange = "char_range"
 	// LocatorTypeSlide pptx 幻灯片页锚（31.5f：对齐 WeKnora SourceLocatorSlide）
@@ -120,12 +121,20 @@ type SourceMaps struct {
 type SourceLocator struct {
 	// Type 定位类型（LocatorType* 常量）
 	Type string `json:"type"`
+	// Mapping 对齐质量标志（对齐 WeKnora mapping："exact"=块文本经归一化
+	// 对齐在最终文本中精确放置，前端可放心做 quote 块内收窄复核；空=legacy
+	// 未精确对齐，前端退 quote 兜底路径）
+	Mapping string `json:"mapping,omitempty"`
+	// Partial chunk 范围存在未被任何源块覆盖的文本时整组锚打 true
+	// （对齐 WeKnora Index.Locators partial 语义；前端展示"非精确"定位）
+	Partial bool `json:"partial,omitempty"`
 	// PageNo pdf 页号（1 起），其余类型 0
 	PageNo int `json:"page_no,omitempty"`
 	// LineBBoxes pdf 锚：行级合并矩形
 	LineBBoxes []BBox `json:"line_bboxes,omitempty"`
-	// Paragraph docx 段落号
-	Paragraph int `json:"paragraph,omitempty"`
+	// Block docx 正文块号（1 起，正文级段落+表格序——对齐 WeKnora
+	// SourceLocatorDocx 的 block 字段；2026-12-12 前为 paragraph）
+	Block int `json:"block,omitempty"`
 	// CharStart/CharEnd txt/md 全文**码点**区间（半开）——前端 rangeForOffsets
 	// 按 code point 消费的跨端契约（31.5w-fix⑤：此前误发字节偏移，CJK 错位）
 	CharStart int `json:"char_start,omitempty"`

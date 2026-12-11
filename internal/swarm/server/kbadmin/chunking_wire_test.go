@@ -62,16 +62,16 @@ func TestSplitterByteRange_合成内容回落(t *testing.T) {
 }
 
 // TestSplitDocTextWithDiagnostics_docx段落锚偏移直取 docx sidecar 全链：
-// 切分出的每个块都换算出与切分器偏移一致的字节区间，段落锚（LocatorTypeParagraph）
+// 切分出的每个块都换算出与切分器偏移一致的字节区间，段落锚（LocatorTypeDocx）
 // 全覆盖——chunk_locator_miss 不再出现于原文连续块
 func TestSplitDocTextWithDiagnostics_docx段落锚偏移直取(t *testing.T) {
 	docText := "第一段介绍知识库功能。\n\n第二段描述检索流程。\n\n第三段说明上传约束。"
 	doc := reranker.Document{
 		Text: docText,
 		SourceMaps: &sourceloc.SourceMaps{Paragraphs: []sourceloc.ParagraphMap{
-			{Paragraph: 1, Text: "第一段介绍知识库功能。"},
-			{Paragraph: 2, Text: "第二段描述检索流程。"},
-			{Paragraph: 3, Text: "第三段说明上传约束。"},
+			{Paragraph: 0, ByteStart: 0, ByteEnd: len("第一段介绍知识库功能。"), Text: "第一段介绍知识库功能。"},
+			{Paragraph: 1, ByteStart: len("第一段介绍知识库功能。") + 2, ByteEnd: len("第一段介绍知识库功能。") + 2 + len("第二段描述检索流程。"), Text: "第二段描述检索流程。"},
+			{Paragraph: 2, ByteStart: len("第一段介绍知识库功能。第二段描述检索流程。") + 4, ByteEnd: len(docText), Text: "第三段说明上传约束。"},
 		}},
 	}
 	chunks, _ := SplitDocTextWithDiagnostics([]reranker.Document{doc},
@@ -88,7 +88,7 @@ func TestSplitDocTextWithDiagnostics_docx段落锚偏移直取(t *testing.T) {
 		}
 		var hasPara bool
 		for _, l := range c.SourceLocators {
-			if l.Type == sourceloc.LocatorTypeParagraph {
+			if l.Type == sourceloc.LocatorTypeDocx {
 				hasPara = true
 			}
 		}

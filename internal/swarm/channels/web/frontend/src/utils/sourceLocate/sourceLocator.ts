@@ -1,7 +1,8 @@
 // sourceLocator.ts 原文定位匹配核心（31.5f 一比一移植 WeKnora
 // frontend/src/utils/sourceLocator.ts，适配本仓 locator schema：
 // pdf 锚为 page_no + line_bboxes（PDF points），txt/md 为 char_start/end，
-// docx 为 paragraph，pptx 为 slide，xlsx/csv 为 sheet + row_start/row_end）。
+// docx 为 block（2026-12-12 对齐 WeKnora SourceLocatorDocx：type "docx" +
+// block 字段 + mapping/partial），pptx 为 slide，xlsx/csv 为 sheet + row_start/row_end）。
 //
 // 归一化口径与 WeKnora 后端对齐器一致：保留字母/数字/数值符号，NFKC 折叠
 // 大小写与全半角——Markdown 语法、空白与标点差异不破坏匹配。
@@ -11,7 +12,9 @@ export interface KBSourceLocator {
   type: string;
   page_no?: number;
   line_bboxes?: number[][]; // [x0, y0, x1, y1] PDF points（左上原点，y 向下）
-  paragraph?: number;
+  block?: number;
+  mapping?: string;
+  partial?: boolean;
   char_start?: number;
   char_end?: number;
   slide?: number;

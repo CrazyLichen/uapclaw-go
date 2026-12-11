@@ -1,14 +1,17 @@
 // locatorsPresentation.ts chunk 原文定位纯逻辑（30.8 spec §3.6/§4.3）。
 // 解析 kb_chunk_meta.locators_json（30.3 sourceloc.SourceLocator json tag 对齐）+ 描述文案。
-// 对齐 internal/common/sourceloc/sourceloc.go：Type（text/image/paragraph/char_range）/
-// PageNo/LineBBoxes/Paragraph/CharStart/CharEnd/Quote。
+// 对齐 internal/common/sourceloc/sourceloc.go：Type（text/image/docx/char_range）/
+// PageNo/LineBBoxes/Block/Mapping/Partial/CharStart/CharEnd/Quote（2026-12-12
+// 对齐 WeKnora SourceLocatorDocx：type "docx" + block 字段 + mapping/partial）。
 
 // KBSourceLocator 单条定位（对齐 SourceLocator json tag）
 export interface KBSourceLocator {
   type: string;
   page_no?: number;
   line_bboxes?: number[][]; // [x0, y0, x1, y1] PDF points（左上原点，y 向下）
-  paragraph?: number;
+  block?: number;
+  mapping?: string;
+  partial?: boolean;
   char_start?: number;
   char_end?: number;
   slide?: number;
@@ -40,7 +43,7 @@ export function describeLocator(loc: KBSourceLocator): string {
       : `${sheet}第 ${loc.row_start} 行`;
   }
   if (loc.page_no && loc.page_no > 0) return `第 ${loc.page_no} 页`;
-  if (loc.paragraph && loc.paragraph > 0) return `第 ${loc.paragraph} 段`;
+  if (loc.block && loc.block > 0) return `第 ${loc.block} 块`;
   if (typeof loc.char_start === 'number' && typeof loc.char_end === 'number') {
     return `字符 [${loc.char_start}, ${loc.char_end})`;
   }

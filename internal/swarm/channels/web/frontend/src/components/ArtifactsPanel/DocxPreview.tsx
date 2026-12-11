@@ -118,13 +118,15 @@ export function DocxPreview({ url, title, locateQuotes, locateLocators }: {
     if (!body || state !== 'ready') return;
     locateCleanupRef.current?.();
     locateCleanupRef.current = null;
+    // 对齐 WeKnora locateDocx：只消费 mapping==='exact' 的块锚（未精确
+    // 对齐的锚退 quote 兜底路径）
     const paraLocs = (locateLocators ?? []).filter(l =>
-      l.type === 'paragraph' && Number.isSafeInteger(l.paragraph) && (l.paragraph ?? 0) >= 1);
+      l.type === 'docx' && l.mapping === 'exact' && Number.isSafeInteger(l.block) && (l.block ?? 0) >= 1);
     if (paraLocs.length) {
       const blocks = docxBlockElements(body);
       const ranges: Range[] = [];
       for (const loc of paraLocs) {
-        const el = blocks[(loc.paragraph ?? 1) - 1];
+        const el = blocks[(loc.block ?? 1) - 1];
         const quote = sourceQuoteText(loc.quote || '');
         // 2026-12-12：quote 落空回退整块高亮（对齐 WeKnora locateDocx 的
         // missed→partial 语义：块号锚仍有效时至少整块定位，不因 quote 复核

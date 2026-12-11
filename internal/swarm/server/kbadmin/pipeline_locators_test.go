@@ -254,7 +254,7 @@ func TestMarshalLocators(t *testing.T) {
 		t.Fatalf("空 locators 应空串，实际 %q", got)
 	}
 	got := marshalLocators([]sourceloc.SourceLocator{
-		{Type: sourceloc.LocatorTypeParagraph, Paragraph: 3, Quote: "q"},
+		{Type: sourceloc.LocatorTypeDocx, Block: 3, Quote: "q"},
 	})
 	if got == "" {
 		t.Fatal("非空 locators 应序列化")

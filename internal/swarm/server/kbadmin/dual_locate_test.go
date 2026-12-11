@@ -70,12 +70,15 @@ func (s childLocStat) verify(t *testing.T, kind string) {
 	}
 	for _, l := range s.locs {
 		switch l.Type {
-		case sourceloc.LocatorTypeParagraph:
-			if l.Paragraph < 1 {
-				t.Fatalf("[%s] 子块 %d paragraph 锚非法: %+v", kind, s.index, l)
+		case sourceloc.LocatorTypeDocx:
+			if l.Block < 1 {
+				t.Fatalf("[%s] 子块 %d docx 块锚非法: %+v", kind, s.index, l)
+			}
+			if l.Mapping != "exact" {
+				t.Fatalf("[%s] 子块 %d docx 锚 mapping 应为 exact: %+v", kind, s.index, l)
 			}
 			if l.Quote == "" || !strings.Contains(s.docText, l.Quote) {
-				t.Fatalf("[%s] 子块 %d paragraph quote 不在全文中: %q", kind, s.index, truncStr(l.Quote, 60))
+				t.Fatalf("[%s] 子块 %d docx 锚 quote 不在全文中: %q", kind, s.index, truncStr(l.Quote, 60))
 			}
 		case sourceloc.LocatorTypeText:
 			if l.PageNo < 1 || len(l.LineBBoxes) == 0 {
@@ -118,11 +121,11 @@ func TestDualLocate_ParentChild真实文档(t *testing.T) {
 		file         string
 		parentSize   int
 		childSize    int
-		expectAnchor string // paragraph | text | sheet
+		expectAnchor string // docx | text | sheet
 	}{
 		// bigdocx.docx 为空文样本（31.5p 实证两侧皆空），不参与验证
-		{"docx_真实富文imgtest", dir + "/imgtest.docx", 4096, 384, "paragraph"},
-		{"docx_真实富文sample", dir + "/sample.docx", 4096, 384, "paragraph"},
+		{"docx_真实富文imgtest", dir + "/imgtest.docx", 4096, 384, "docx"},
+		{"docx_真实富文sample", dir + "/sample.docx", 4096, 384, "docx"},
 		{"xlsx_POI真实表格", dir + "/bigxlsx.xlsx", 4096, 384, "sheet"},
 		{"pdf_arXiv_attention", dir + "/attention.pdf", 4096, 384, "text"},
 		{"pdf_GPT3大文档", dir + "/big.pdf", 4096, 384, "text"},
@@ -156,7 +159,7 @@ func TestDualLocate_ParentChild真实文档(t *testing.T) {
 }
 
 // TestDualLocate_前端联动样本落盘 为前端真渲染测试产出真实 docx 定位样本
-// （imgtest.docx 首个 paragraph 子块的 locators_json → /tmp/dual-test/）。
+// （imgtest.docx 首个 docx 块锚子块的 locators_json → /tmp/dual-test/）。
 func TestDualLocate_前端联动样本落盘(t *testing.T) {
 	job := &ParseJob{
 		TaskID: "dual-ui", DocID: "dual-ui", KBID: "dual-kb", KBType: "document",
@@ -176,7 +179,7 @@ func TestDualLocate_前端联动样本落盘(t *testing.T) {
 	for _, c := range children {
 		hasPara := false
 		for _, l := range c.SourceLocators {
-			if l.Type == sourceloc.LocatorTypeParagraph {
+			if l.Type == sourceloc.LocatorTypeDocx {
 				hasPara = true
 			}
 		}
