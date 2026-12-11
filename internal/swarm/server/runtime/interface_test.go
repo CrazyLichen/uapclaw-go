@@ -74,8 +74,10 @@ func (f *fakeAdapter) CreateInstance(_ context.Context, _ map[string]any, _, _ s
 	f.instanceCreated = true
 	return f.createErr
 }
-func (f *fakeAdapter) ReloadAgentConfig(_ context.Context, _, _ map[string]any) error { return nil }
-func (f *fakeAdapter) ConfigureProcessCliRun(context.Context, *int, []any) error      { return nil }
+func (f *fakeAdapter) ReloadAgentConfig(_ context.Context, _, _ map[string]any, _ string, _ []string) error {
+	return nil
+}
+func (f *fakeAdapter) ConfigureProcessCliRun(context.Context, *int, []any) error { return nil }
 func (f *fakeAdapter) TakeProcessCliRunOptions() *adapter.ProcessCliRunOptions {
 	return nil
 }
@@ -381,14 +383,14 @@ func TestUapClaw_ReloadAgentConfig(t *testing.T) {
 	fa := newFakeAdapter()
 	uc.adapter = fa
 
-	err := uc.ReloadAgentConfig(map[string]any{}, nil)
+	err := uc.ReloadAgentConfig(map[string]any{}, nil, "", nil)
 	require.NoError(t, err)
 }
 
 func TestUapClaw_ReloadAgentConfig_无Adapter(t *testing.T) {
 	uc := NewUapClaw()
 	// adapter 为 nil 时不报错
-	err := uc.ReloadAgentConfig(map[string]any{}, nil)
+	err := uc.ReloadAgentConfig(map[string]any{}, nil, "", nil)
 	require.NoError(t, err)
 }
 

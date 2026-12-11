@@ -452,8 +452,9 @@ func (c *CodeAdapter) CreateInstance(ctx context.Context, config map[string]any,
 //
 // Python 通过覆写 _get_current_agent_rails() 将 CodeAgentRail 纳入热重载范围。
 // Go 使用组合模式，无法覆写 getter，因此在 ReloadAgentConfig 中额外调用 CodeAgentRail.Reload。
-func (c *CodeAdapter) ReloadAgentConfig(ctx context.Context, configBase map[string]any, envOverrides map[string]any) error {
-	if err := c.deep.ReloadAgentConfig(ctx, configBase, envOverrides); err != nil {
+func (c *CodeAdapter) ReloadAgentConfig(ctx context.Context, configBase map[string]any, envOverrides map[string]any,
+	targetSessionID string, reloadScopes []string) error {
+	if err := c.deep.ReloadAgentConfig(ctx, configBase, envOverrides, targetSessionID, reloadScopes); err != nil {
 		return err
 	}
 
@@ -469,6 +470,12 @@ func (c *CodeAdapter) ReloadAgentConfig(ctx context.Context, configBase map[stri
 	}
 
 	return nil
+}
+
+// syncPaidSearchToolForRuntime 委托内嵌 DeepAdapter（Python 基类方法，Code 子类继承）。
+// fanOutReloadToSessionAdapters 的 search 域小工具面刷新经此命中 code 会话 child。
+func (c *CodeAdapter) syncPaidSearchToolForRuntime() {
+	c.deep.syncPaidSearchToolForRuntime()
 }
 
 // ProcessMessageImpl 委托 DeepAdapter。

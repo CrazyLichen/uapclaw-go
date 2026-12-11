@@ -1040,6 +1040,11 @@ func sortedKeys(m map[string]string) []string {
 // configForwardToAgent 配置面板 RPC 转发（Python: app_web_handlers.py:5582
 // _register_config_proxy：Gateway 只做代理，真相源在 AgentServer 侧
 // control/configpanel；转发失败或未就绪回 INTERNAL_ERROR）。
+// configForwardTimeout config/permission/session proxy 经 E2A 转发 AgentServer
+// 的同步等待上限。Python 侧 await 可被事件循环交叠，无超时也不阻塞连接；
+// Go 读循环串行，必须设上限防单条 RPC 卡死整个 WS 连接。
+const configForwardTimeout = 60 * time.Second
+
 func configForwardToAgent(wc *WebChannel, ac *routing.AgentClient, method string) methodHandler {
 	return func(ws wsSender, reqID string, params map[string]any, sessionID string) {
 		if ac == nil || !ac.ServerReady() {
@@ -1053,7 +1058,12 @@ func configForwardToAgent(wc *WebChannel, ac *routing.AgentClient, method string
 			e2a.WithFieldReqMethod(method),
 			e2a.WithFieldParams(params),
 		)
-		resp, err := ac.SendRequest(context.Background(), env)
+		// 卡死修复：Python 的 await 在 asyncio 事件循环内可交叠，不会拖死同连接的
+		// 其它请求；Go 读循环单 goroutine 串行，转发必须带超时兜底，否则
+		// AgentServer 侧 handler 卡住即整个连接死（界面卡死/Ctrl+C 失效）。
+		fwdCtx, fwdCancel := context.WithTimeout(context.Background(), configForwardTimeout)
+		resp, err := ac.SendRequest(fwdCtx, env)
+		fwdCancel()
 		if err != nil {
 			logger.Error(logComponent).Err(err).Str("method", method).Msg("config forward failed")
 			wc.sendResponse(ws, reqID, false, nil, err.Error(), WsErrInternalError)
@@ -1092,7 +1102,12 @@ func permissionsForwardToAgent(wc *WebChannel, ac *routing.AgentClient, method s
 				e2a.WithFieldReqMethod(method),
 				e2a.WithFieldParams(params),
 			)
-			resp, err := ac.SendRequest(context.Background(), env)
+			// 卡死修复：Python 的 await 在 asyncio 事件循环内可交叠，不会拖死同连接的
+			// 其它请求；Go 读循环单 goroutine 串行，转发必须带超时兜底，否则
+			// AgentServer 侧 handler 卡住即整个连接死（界面卡死/Ctrl+C 失效）。
+			fwdCtx, fwdCancel := context.WithTimeout(context.Background(), configForwardTimeout)
+			resp, err := ac.SendRequest(fwdCtx, env)
+			fwdCancel()
 			if err != nil {
 				logger.Error(logComponent).Err(err).Str("method", method).Msg("permission RPC forwarding to AgentServer failed")
 				// 转发失败，回退到本地 dispatch
@@ -3122,7 +3137,12 @@ func sessionProxyForward(wc *WebChannel, ac *routing.AgentClient, method string)
 			e2a.WithFieldReqMethod(method),
 			e2a.WithFieldParams(params),
 		)
-		resp, err := ac.SendRequest(context.Background(), env)
+		// 卡死修复：Python 的 await 在 asyncio 事件循环内可交叠，不会拖死同连接的
+		// 其它请求；Go 读循环单 goroutine 串行，转发必须带超时兜底，否则
+		// AgentServer 侧 handler 卡住即整个连接死（界面卡死/Ctrl+C 失效）。
+		fwdCtx, fwdCancel := context.WithTimeout(context.Background(), configForwardTimeout)
+		resp, err := ac.SendRequest(fwdCtx, env)
+		fwdCancel()
 		if err != nil {
 			logger.Error(logComponent).
 				Err(err).

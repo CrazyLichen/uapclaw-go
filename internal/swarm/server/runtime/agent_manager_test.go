@@ -578,7 +578,7 @@ type fakeReloadAdapter struct {
 }
 
 // ReloadAgentConfig 返回预设错误。
-func (f *fakeReloadAdapter) ReloadAgentConfig(context.Context, map[string]any, map[string]any) error {
+func (f *fakeReloadAdapter) ReloadAgentConfig(context.Context, map[string]any, map[string]any, string, []string) error {
 	return f.err
 }
 
