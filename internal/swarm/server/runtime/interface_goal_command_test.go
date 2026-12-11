@@ -16,6 +16,7 @@ import (
 // 注：start_interaction 接线后（Task 9），会话级 child 会自动启动交互循环，
 // 因此 goal_manager_not_started 只出现在真正未初始化的路径上。
 func TestProcessGoalCommand_无目标返回控制响应(t *testing.T) {
+	isolateDataDir(t)
 	uc := NewUapClaw()
 	params, _ := json.Marshal(map[string]any{"action": "get", "mode": "agent"})
 	sid := "sess-goal-cmd"
@@ -37,6 +38,7 @@ func TestProcessGoalCommand_无目标返回控制响应(t *testing.T) {
 // TestProcessGoalCommandStream_非setresume单帧 流式 get 只回一帧即结束。
 // Python: interface.py:4175-4235
 func TestProcessGoalCommandStream_非setresume单帧(t *testing.T) {
+	isolateDataDir(t)
 	uc := NewUapClaw()
 	params, _ := json.Marshal(map[string]any{"action": "pause", "mode": "agent"})
 	sid := "sess-goal-cmd-stream"

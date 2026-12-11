@@ -231,6 +231,13 @@ func (e *ServerEnv) AwaitStreamEnd(requestID string) []*schema.AgentResponseChun
 		e.mu.Unlock()
 		time.Sleep(10 * time.Millisecond)
 	}
+	e.T.Logf("DEBUG 流式超时: request_id=%s 已收帧=%d 帧摘要=%+v", requestID, len(e.chunks), func() []map[string]any {
+		summary := make([]map[string]any, 0, len(e.chunks))
+		for _, c := range e.chunks {
+			summary = append(summary, map[string]any{"rid": c.RequestID, "ev": c.Payload["event_type"], "done": c.IsComplete, "err": c.Payload["error"]})
+		}
+		return summary
+	}())
 	e.T.Fatalf("等待流式结束超时: request_id=%s", requestID)
 	return nil
 }
