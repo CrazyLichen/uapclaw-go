@@ -91,4 +91,17 @@ describe('ChunkListPanel WeKnora 卡片形态', () => {
       expect.objectContaining({ chunk_id: 'c1', text: '改后正文', revision: 1 }),
     ));
   });
+
+  it('sealed（历史工单库）隐藏编辑/启停/删除/生成问题按钮，问题面板查看保留（2026-12-11 用户拍板）', async () => {
+    render(<ChunkListPanel kbId="k1" docId="d1" sealed />);
+    await waitFor(() => expect(screen.getByTestId('chunk-questions-c1')).toBeInTheDocument());
+    expect(screen.queryByTestId('chunk-edit-c1')).toBeNull();
+    expect(screen.queryByTestId('chunk-toggle-c1')).toBeNull();
+    expect(screen.queryByTestId('chunk-delete-c1')).toBeNull();
+    // 问题面板可展开（只读查看），但手动生成按钮隐藏
+    fireEvent.click(screen.getByTestId('chunk-questions-c1'));
+    await waitFor(() => expect(screen.getByTestId('chunk-questions-panel-c1')).toBeInTheDocument());
+    expect(screen.queryByTestId('chunk-generate-questions-c1')).toBeNull();
+    expect(screen.getByTestId('chunk-locate-c1')).toBeInTheDocument();
+  });
 });

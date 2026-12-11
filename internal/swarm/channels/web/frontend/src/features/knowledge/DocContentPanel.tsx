@@ -62,6 +62,9 @@ interface DocContentPanelProps {
   onChanged?: () => void;
   // onDeleteDoc 删除入口上抛（确认弹框由父级持有）
   onDeleteDoc?: (doc: KBDocItem) => void;
+  // sealed 封存库（历史工单库）：文档写被后端拒绝（sealedKBDenySet），
+  // 不允许的操作直接隐藏按钮（2026-12-11 用户拍板）；下载/预览只读操作保留
+  sealed?: boolean;
 }
 
 // statusBadge 解析状态徽标（⟳ N% / ✓ / ✕，对齐树徽标口径）
@@ -90,7 +93,7 @@ function safeTags(tagsJson: string): string {
   }
 }
 
-export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: DocContentPanelProps) {
+export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc, sealed }: DocContentPanelProps) {
   const { t } = useTranslation();
   const canPreview = canPreviewOf(doc.file_name);
   // WeKnora：可预览默认 preview，否则 merged（音频同款兜底语义）
@@ -213,16 +216,21 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
           <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-panel-download" onClick={() => void handleDownload()}>
             {t('knowledge.docDownload')}
           </button>
-          <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-panel-reparse" onClick={() => void handleReparse()}>
-            {t('knowledge.reparse')}
-          </button>
-          <button type="button" className="rounded border px-2 py-0.5 text-xs" disabled={regenerating} data-testid="doc-panel-regenerate-summary" onClick={() => void handleRegenerateSummary()}>
-            {t('knowledge.regenerateSummary', { defaultValue: '重新生成摘要' })}
-          </button>
-          {onDeleteDoc && (
-            <button type="button" className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-600" data-testid="doc-panel-delete" onClick={() => onDeleteDoc(doc)}>
-              {t('knowledge.docDelete', { defaultValue: '删除文档' })}
-            </button>
+          {/* sealed（历史工单库）文档写被后端拒绝（sealedKBDenySet），不允许的操作直接隐藏 */}
+          {!sealed && (
+            <>
+              <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid="doc-panel-reparse" onClick={() => void handleReparse()}>
+                {t('knowledge.reparse')}
+              </button>
+              <button type="button" className="rounded border px-2 py-0.5 text-xs" disabled={regenerating} data-testid="doc-panel-regenerate-summary" onClick={() => void handleRegenerateSummary()}>
+                {t('knowledge.regenerateSummary', { defaultValue: '重新生成摘要' })}
+              </button>
+              {onDeleteDoc && (
+                <button type="button" className="rounded border border-red-300 px-2 py-0.5 text-xs text-red-600" data-testid="doc-panel-delete" onClick={() => onDeleteDoc(doc)}>
+                  {t('knowledge.docDelete', { defaultValue: '删除文档' })}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -339,7 +347,7 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc }: Doc
           </div>
         )}
         {viewMode === 'chunks' && (
-          <ChunkListPanel kbId={kbId} docId={doc.id} onLocate={handleLocate} />
+          <ChunkListPanel kbId={kbId} docId={doc.id} onLocate={handleLocate} sealed={sealed} />
         )}
       </div>
       {/* 重解析确认弹窗（31.5m-ui：WeKnora mode=reparse 同形态） */}

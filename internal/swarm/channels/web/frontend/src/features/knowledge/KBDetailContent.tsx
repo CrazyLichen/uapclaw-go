@@ -367,8 +367,12 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
                 </button>
               )}
               {/* 上传/新建合并为单按钮（31.5b 反馈①）：新建下拉同款主色胶囊，按钮名「上传」，
-                  下拉项 = 上传（弹层）/ 导入网页 / 手写 Markdown */}
-              <DocCreateMenu kbId={kbId} label={t('knowledge.upload')} onUpload={() => setUploadOpen(true)} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
+                  下拉项 = 上传（弹层）/ 导入网页 / 手写 Markdown。
+                  sealed（历史工单库）文档写被后端拒绝（sealedKBDenySet），直接隐藏；
+                  readonly（系统库）只锁库级写，库内上传保留 */}
+              {!kb?.sealed && (
+                <DocCreateMenu kbId={kbId} label={t('knowledge.upload')} onUpload={() => setUploadOpen(true)} onImported={reload} onImportUrl={handleImportUrl} onImportManual={handleImportManual} error={importError} />
+              )}
             </div>
           }
         />
@@ -433,6 +437,7 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
                     kbId={kbId}
                     doc={selectedDoc}
                     task={selectedTask}
+                    sealed={kb?.sealed ?? false}
                     onChanged={() => void reload()}
                     onDeleteDoc={setDeleteDocConfirm}
                   />

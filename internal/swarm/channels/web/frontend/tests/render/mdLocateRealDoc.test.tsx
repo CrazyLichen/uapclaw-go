@@ -16,12 +16,15 @@ interface DumpChunk { index: number; text: string; locators: unknown }
 
 describe('md 真实链路定位（真实切分产物 × 渲染 DOM 匹配）', () => {
   const path = '/tmp/locate-test/md_chunks.json';
-  if (!existsSync(path)) return;
+  // 两个 fixture 必须齐备（此前只查 chunks.json，sample.md 缺失时 describe 体直接炸 ENOENT）；
+  // 缺件时 skipIf 跳过——describe 体无条件执行，readFileSync 必须带守卫，空 suite 也判红
+  const mdPath = '/tmp/locate-test/sample.md';
+  const hasFixture = existsSync(path) && existsSync(mdPath);
 
-  const chunks: DumpChunk[] = JSON.parse(readFileSync(path, 'utf-8'));
-  const mdText = readFileSync('/tmp/locate-test/sample.md', 'utf-8');
+  const chunks: DumpChunk[] = hasFixture ? JSON.parse(readFileSync(path, 'utf-8')) : [];
+  const mdText = hasFixture ? readFileSync(mdPath, 'utf-8') : '';
 
-  it('渲染全文 DOM 后每个 chunk 的 quote 链可唯一命中', async () => {
+  it.skipIf(!hasFixture)('渲染全文 DOM 后每个 chunk 的 quote 链可唯一命中', async () => {
     const { container } = render(<MarkdownRenderer content={mdText} />);
     // fixture 无关等待：任一标题渲染完成即可（fixture 内容可替换）
     await waitFor(() => {

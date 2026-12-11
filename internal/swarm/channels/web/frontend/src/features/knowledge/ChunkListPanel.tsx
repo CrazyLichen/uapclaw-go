@@ -22,6 +22,9 @@ interface ChunkListPanelProps {
   // onLocate 定位上抛（31.5g：DocContentPanel 接管后切预览视图原地高亮；
   // 未传时保留内置 DocLocateView 全屏覆盖兜底）
   onLocate?: (chunk: KBChunkItem) => void;
+  // sealed 封存库（历史工单库）：分块写被后端拒绝（sealedKBDenySet），
+  // 不允许的操作直接隐藏按钮（2026-12-11 用户拍板）；浏览/定位/问题列表查看保留
+  sealed?: boolean;
 }
 
 // tChunkType 分块类型 → 中文标签（映射在 chunkListPresentation.chunkTypeLabel，
@@ -31,7 +34,7 @@ function tChunkType(v: string): string {
   return chunkTypeLabel(v);
 }
 
-export function ChunkListPanel({ kbId, docId, onLocate }: ChunkListPanelProps) {
+export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanelProps) {
   const { t } = useTranslation();
   const [chunks, setChunks] = useState<KBChunkItem[] | null>(null);
   const [total, setTotal] = useState(0);
@@ -217,9 +220,13 @@ export function ChunkListPanel({ kbId, docId, onLocate }: ChunkListPanelProps) {
                   {c.enabled ? t('knowledge.chunkEnabled') : t('knowledge.chunkDisabled')}
                 </span>
                 <div className="kb-chunk-card__actions ml-auto flex items-center gap-0.5">
-                  <button type="button" className="kb-icon-btn" data-testid={`chunk-edit-${c.id}`} title={t('knowledge.chunkEditAction')} onClick={() => startEdit(c)}>
-                    <Pencil size={14} strokeWidth={1.5} aria-hidden="true" />
-                  </button>
+                  {/* sealed（历史工单库）分块写被后端拒绝（sealedKBDenySet），写操作直接隐藏；
+                      问题/历史面板保留只读查看（列表拉取），面板内的写按钮单独隐藏 */}
+                  {!sealed && (
+                    <button type="button" className="kb-icon-btn" data-testid={`chunk-edit-${c.id}`} title={t('knowledge.chunkEditAction')} onClick={() => startEdit(c)}>
+                      <Pencil size={14} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  )}
                   <button type="button" className="kb-icon-btn" data-testid={`chunk-questions-${c.id}`} title={t('knowledge.generatedQuestions')} onClick={() => toggleQuestions(c)}>
                     <HelpCircle size={14} strokeWidth={1.5} aria-hidden="true" />
                   </button>
@@ -229,17 +236,21 @@ export function ChunkListPanel({ kbId, docId, onLocate }: ChunkListPanelProps) {
                   <button type="button" className="kb-icon-btn" data-testid={`chunk-locate-${c.id}`} title={t('knowledge.chunkLocate')} onClick={() => void locate(c)}>
                     <Crosshair size={14} strokeWidth={1.5} aria-hidden="true" />
                   </button>
-                  <button
-                    type="button" className="kb-icon-btn"
-                    data-testid={`chunk-toggle-${c.id}`}
-                    title={c.enabled ? t('knowledge.chunkDisableTip') : t('knowledge.chunkEnableTip')}
-                    onClick={() => void toggleEnabled(c)}
-                  >
-                    <Power size={14} strokeWidth={1.5} aria-hidden="true" className={c.enabled ? 'text-green-600' : ''} />
-                  </button>
-                  <button type="button" className="kb-icon-btn text-red-500" data-testid={`chunk-delete-${c.id}`} title={t('knowledge.chunkDelete')} onClick={() => setDeleteChunkId(c.id)}>
-                    <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
-                  </button>
+                  {!sealed && (
+                    <>
+                      <button
+                        type="button" className="kb-icon-btn"
+                        data-testid={`chunk-toggle-${c.id}`}
+                        title={c.enabled ? t('knowledge.chunkDisableTip') : t('knowledge.chunkEnableTip')}
+                        onClick={() => void toggleEnabled(c)}
+                      >
+                        <Power size={14} strokeWidth={1.5} aria-hidden="true" className={c.enabled ? 'text-green-600' : ''} />
+                      </button>
+                      <button type="button" className="kb-icon-btn text-red-500" data-testid={`chunk-delete-${c.id}`} title={t('knowledge.chunkDelete')} onClick={() => setDeleteChunkId(c.id)}>
+                        <Trash2 size={14} strokeWidth={1.5} aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
               {/* 卡片体：正文全量展示（编辑态切行内 textarea） */}
@@ -293,9 +304,12 @@ export function ChunkListPanel({ kbId, docId, onLocate }: ChunkListPanelProps) {
                   <div className="mb-1 flex items-center gap-2 text-xs text-text-secondary">
                     <span>{t('knowledge.generatedQuestions')}</span>
                     {questions && <span>({questions.length})</span>}
-                    <button type="button" className="ml-auto rounded border px-2 py-0.5 text-xs" disabled={generating} data-testid={`chunk-generate-questions-${c.id}`} onClick={() => void regenerateQuestions(c)}>
-                      {generating ? t('knowledge.generatingQuestions') : t('knowledge.generateQuestions')}
-                    </button>
+                    {/* sealed 封存库隐藏手动生成问题（kb.chunk.generate_questions 被拒），列表查看保留 */}
+                    {!sealed && (
+                      <button type="button" className="ml-auto rounded border px-2 py-0.5 text-xs" disabled={generating} data-testid={`chunk-generate-questions-${c.id}`} onClick={() => void regenerateQuestions(c)}>
+                        {generating ? t('knowledge.generatingQuestions') : t('knowledge.generateQuestions')}
+                      </button>
+                    )}
                   </div>
                   {questions === null ? (
                     <div className="text-xs text-text-secondary">{t('common.loading')}</div>
@@ -313,6 +327,7 @@ export function ChunkListPanel({ kbId, docId, onLocate }: ChunkListPanelProps) {
                 <div className="border-t px-3 py-2" data-testid={`chunk-history-${c.id}`}>
                   <ChunkRevisionPanel
                     chunk={c}
+                    sealed={sealed}
                     onReverted={(updated) => {
                       setChunks((cur) => (cur ?? []).map((x) => (x.id === updated.id ? updated : x)));
                       setHistoryChunkId(null);

@@ -10,6 +10,8 @@ import type { RevisionDiffSpan } from './chunkRevisionPresentation';
 // ChunkRevisionPanelProps 版本面板入参
 interface ChunkRevisionPanelProps {
   chunk: KBChunkItem;
+  // sealed 封存库（历史工单库）：kb.chunk.revert 被后端拒绝，回滚按钮直接隐藏（对照查看保留）
+  sealed?: boolean;
   // onReverted 回滚成功回调（父层刷新）
   onReverted: (chunk: KBChunkItem) => void;
 }
@@ -31,7 +33,7 @@ function DiffSpans({ spans }: { spans: RevisionDiffSpan[] }) {
   );
 }
 
-export function ChunkRevisionPanel({ chunk, onReverted }: ChunkRevisionPanelProps) {
+export function ChunkRevisionPanel({ chunk, sealed, onReverted }: ChunkRevisionPanelProps) {
   const { t } = useTranslation();
   const [revisions, setRevisions] = useState<KBChunkRevision[] | null>(null);
   const [selectedRev, setSelectedRev] = useState<number | null>(null);
@@ -86,13 +88,16 @@ export function ChunkRevisionPanel({ chunk, onReverted }: ChunkRevisionPanelProp
       </div>
       {error && <span className="text-xs text-red-500" data-testid="chunk-rev-error">{error}</span>}
       <DiffSpans spans={spans} />
-      <button
-        type="button" className="self-start rounded border px-2 py-0.5 text-xs"
-        data-testid="chunk-rev-revert" disabled={reverting || prev.revision === pair[1].revision}
-        onClick={() => void handleRevert()}
-      >
-        {t('knowledge.revertTo', { revision: prev.revision })}
-      </button>
+      {/* sealed 封存库不允许回滚（kb.chunk.revert 被拒），对照查看保留 */}
+      {!sealed && (
+        <button
+          type="button" className="self-start rounded border px-2 py-0.5 text-xs"
+          data-testid="chunk-rev-revert" disabled={reverting || prev.revision === pair[1].revision}
+          onClick={() => void handleRevert()}
+        >
+          {t('knowledge.revertTo', { revision: prev.revision })}
+        </button>
+      )}
     </div>
   );
 }

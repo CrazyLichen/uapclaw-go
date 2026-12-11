@@ -15,12 +15,15 @@ interface DumpChunk { index: number; text: string; locators: unknown }
 
 describe('text 模式真实链路定位（真实切分产物 × <pre> 原文 DOM 匹配）', () => {
   const path = '/tmp/locate-test/md_chunks.json';
-  if (!existsSync(path)) return;
+  // 两个 fixture 必须齐备（此前只查 chunks.json，sample.md 缺失时 describe 体直接炸 ENOENT）；
+  // 缺件时 skipIf 跳过——describe 体无条件执行，readFileSync 必须带守卫，空 suite 也判红
+  const rawPath = '/tmp/locate-test/sample.md';
+  const hasFixture = existsSync(path) && existsSync(rawPath);
 
-  const chunks: DumpChunk[] = JSON.parse(readFileSync(path, 'utf-8'));
-  const rawText = readFileSync('/tmp/locate-test/sample.md', 'utf-8');
+  const chunks: DumpChunk[] = hasFixture ? JSON.parse(readFileSync(path, 'utf-8')) : [];
+  const rawText = hasFixture ? readFileSync(rawPath, 'utf-8') : '';
 
-  it('渲染全文 <pre> 后每个 chunk 经 char_range/quote 链可命中', () => {
+  it.skipIf(!hasFixture)('渲染全文 <pre> 后每个 chunk 经 char_range/quote 链可命中', () => {
     const { container } = render(
       <div ref={undefined}>
         <div data-testid="body">

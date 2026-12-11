@@ -1,7 +1,8 @@
 // KBCard 知识库卡片（30.10 对齐专家卡片：PageCard 统一骨架 + label chips（类型/统计）+
 // 悬浮图标操作（置顶）+ 胶囊文字按钮（编辑，对齐专家卡片"安装"按钮形态，复用
 // connector-market-card-install 样式类）；点击进详情。
-// 31.5 系统库（readonly）：置顶/编辑禁用；删除入口只在详情页（卡片不重复提供）
+// 31.5 系统库（readonly）：置顶/编辑被后端拒绝（readonlyKBDenySet）；2026-12-11 用户拍板
+// 不允许的操作直接隐藏按钮（不再置灰占位）。删除入口只在详情页（readonly 同样隐藏）
 import { Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { PageCard } from '../../components/ui';
@@ -26,7 +27,7 @@ interface KBCardProps {
 export function KBCard({ kb, docCount, chunkCount, onOpen, onTogglePin, onEdit }: KBCardProps) {
   const { t } = useTranslation();
   const pinTip = useAdaptiveTooltip({ placement: 'top' });
-  // 系统库（readonly）：置顶/编辑被后端拒绝（readonlyKBDenySet），前端禁用
+  // 系统库（readonly）：置顶/编辑被后端拒绝（readonlyKBDenySet），直接隐藏按钮
   const locked = kb.readonly;
   const typeLabel = kb.type === 'graph' ? t('knowledge.typeGraph') : t('knowledge.typeDocument');
   // 增强配置回显（2026-12-10 用户拍板：卡片展示父子分块/问题生成状态）
@@ -44,32 +45,33 @@ export function KBCard({ kb, docCount, chunkCount, onOpen, onTogglePin, onEdit }
       label={[typeLabel, ...chips, `${docCount} ${t('knowledge.docsUnit')}`, `${chunkCount} ${t('knowledge.chunksUnit')}`]}
       description={kb.description || undefined}
       actionSlot={
-        <div className="flex items-center gap-1 page-card-actions-hover" data-testid={`kb-actions-${kb.id}`}>
-          <button
-            type="button"
-            className="page-card-action"
-            aria-label={kb.pinned ? 'unpin' : 'pin'}
-            data-tooltip={kb.pinned ? t('knowledge.unpin') : t('knowledge.pin')}
-            data-testid={`kb-pin-${kb.id}`}
-            disabled={locked}
-            onClick={(e) => { e.stopPropagation(); if (!locked) onTogglePin(kb.id, !kb.pinned); }}
-            {...pinTip.handlers}
-          >
-            <Star size={16} className={kb.pinned ? 'text-yellow-500' : 'text-text-meta'} />
-          </button>
-          {/* 编辑：对齐专家卡片"安装"胶囊按钮形态（悬浮浮现，同款样式类） */}
-          <button
-            type="button"
-            className="connector-market-card-install"
-            aria-label="edit"
-            data-tooltip={t('knowledge.kbEdit')}
-            data-testid={`kb-edit-${kb.id}`}
-            disabled={locked}
-            onClick={(e) => { e.stopPropagation(); if (!locked) onEdit(kb.id); }}
-          >
-            {t('knowledge.kbEdit')}
-          </button>
-        </div>
+        // readonly（系统库）不允许的操作直接隐藏（2026-12-11 用户拍板），不保留禁用占位
+        !locked && (
+          <div className="flex items-center gap-1 page-card-actions-hover" data-testid={`kb-actions-${kb.id}`}>
+            <button
+              type="button"
+              className="page-card-action"
+              aria-label={kb.pinned ? 'unpin' : 'pin'}
+              data-tooltip={kb.pinned ? t('knowledge.unpin') : t('knowledge.pin')}
+              data-testid={`kb-pin-${kb.id}`}
+              onClick={(e) => { e.stopPropagation(); onTogglePin(kb.id, !kb.pinned); }}
+              {...pinTip.handlers}
+            >
+              <Star size={16} className={kb.pinned ? 'text-yellow-500' : 'text-text-meta'} />
+            </button>
+            {/* 编辑：对齐专家卡片"安装"胶囊按钮形态（悬浮浮现，同款样式类） */}
+            <button
+              type="button"
+              className="connector-market-card-install"
+              aria-label="edit"
+              data-tooltip={t('knowledge.kbEdit')}
+              data-testid={`kb-edit-${kb.id}`}
+              onClick={(e) => { e.stopPropagation(); onEdit(kb.id); }}
+            >
+              {t('knowledge.kbEdit')}
+            </button>
+          </div>
+        )
       }
     />
   );

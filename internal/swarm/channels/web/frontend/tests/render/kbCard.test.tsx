@@ -1,5 +1,6 @@
 // kbCard.test.tsx KBCard 渲染测试（悬浮操作：置顶/编辑派发/stopPropagation；
-// 系统库 readonly 禁用置顶/编辑；卡片不提供删除入口）
+// 系统库 readonly 直接隐藏置顶/编辑按钮（2026-12-11 用户拍板：不允许的操作隐藏而非禁用）；
+// 卡片不提供删除入口）
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { KBCard } from '../../src/features/knowledge/KBCard';
@@ -34,16 +35,12 @@ describe('KBCard 卡片操作', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it('系统库（readonly）置顶/编辑按钮禁用且回调不触发', () => {
+  it('系统库（readonly）置顶/编辑按钮直接隐藏', () => {
     const onEdit = vi.fn();
     const onTogglePin = vi.fn();
     render(<KBCard kb={{ ...kb, readonly: true }} docCount={1} chunkCount={2} onOpen={vi.fn()} onTogglePin={onTogglePin} onEdit={onEdit} />);
-    const pin = screen.getByTestId('kb-pin-k1') as HTMLButtonElement;
-    const edit = screen.getByTestId('kb-edit-k1') as HTMLButtonElement;
-    expect(pin.disabled).toBe(true);
-    expect(edit.disabled).toBe(true);
-    fireEvent.click(pin);
-    fireEvent.click(edit);
+    expect(screen.queryByTestId('kb-pin-k1')).toBeNull();
+    expect(screen.queryByTestId('kb-edit-k1')).toBeNull();
     expect(onTogglePin).not.toHaveBeenCalled();
     expect(onEdit).not.toHaveBeenCalled();
   });

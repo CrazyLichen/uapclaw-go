@@ -26,6 +26,7 @@ vi.mock('../../src/features/knowledge/api/kbAdminApi', () => ({
     ], total: 2 })),
     listTags: vi.fn(async () => []),
     listDocs: vi.fn(async () => []),
+    getKB: vi.fn(async () => ({ id: 'k1', name: '库', config_json: '{}' })),
     reparseDoc: vi.fn(async () => ({})),
     regenerateSummary: vi.fn(async () => ({})),
     listQuestions: vi.fn(async () => []),
@@ -104,5 +105,13 @@ describe('DocContentPanel 三视图', () => {
     const task = { id: 't1', doc_id: 'd1', kb_id: 'k1', status: 'processing', progress: 42, stage_desc: '', cancel_reason: '', created_at: 0 } as KBTaskItem;
     render(<DocContentPanel kbId="k1" doc={makeDoc({ parse_status: 'processing' })} task={task} />);
     expect(screen.getByTestId('doc-panel-status')).toHaveTextContent('⟳ 42%');
+  });
+
+  it('sealed（历史工单库）隐藏重解析/摘要/删除按钮，下载保留（2026-12-11 用户拍板）', () => {
+    render(<DocContentPanel kbId="k1" doc={makeDoc()} sealed onDeleteDoc={vi.fn()} />);
+    expect(screen.getByTestId('doc-panel-download')).toBeInTheDocument();
+    expect(screen.queryByTestId('doc-panel-reparse')).toBeNull();
+    expect(screen.queryByTestId('doc-panel-regenerate-summary')).toBeNull();
+    expect(screen.queryByTestId('doc-panel-delete')).toBeNull();
   });
 });
