@@ -64,14 +64,21 @@ describe('DocContentPanel 三视图', () => {
     expect(screen.getByTestId('doc-panel-view-merged')).toHaveClass('bg-blue-500');
   });
 
-  it('元信息区渲染摘要/标签/增强三态（带项目名徽标）', () => {
-    render(<DocContentPanel kbId="k1" doc={makeDoc()} />);
+  it('元信息区渲染摘要/标签 + 处理配置开关（三态废弃改配置展示，2026-12-11 拍板）', () => {
+    render(<DocContentPanel kbId="k1" doc={makeDoc()} kbConfigJson='{"enhance":{"enabled":true,"question_count":3},"chunker":{"enable_parent_child":true}}' kbType="graph" />);
     expect(screen.getByTestId('doc-panel-summary')).toHaveTextContent('文档摘要内容');
     expect(screen.getByTestId('doc-panel-tags')).toHaveTextContent('标签A');
-    const enhance = screen.getByTestId('doc-panel-enhance-states');
-    expect(enhance).toHaveTextContent('摘要');
-    expect(enhance).toHaveTextContent('标签');
-    expect(enhance).toHaveTextContent('问题生成');
+    // 配置开关：gq 开（enhance.enabled+question_count）/三元组开（graph 库）/父子分块开
+    expect(screen.getByTestId('doc-flag-gq')).toHaveTextContent('✓');
+    expect(screen.getByTestId('doc-flag-triple')).toHaveTextContent('✓');
+    expect(screen.getByTestId('doc-flag-parent-child')).toHaveTextContent('✓');
+  });
+
+  it('配置开关关闭态展示（默认 config 关闭三项）', () => {
+    render(<DocContentPanel kbId="k1" doc={makeDoc()} />);
+    expect(screen.getByTestId('doc-flag-gq')).toHaveTextContent('—');
+    expect(screen.getByTestId('doc-flag-triple')).toHaveTextContent('—');
+    expect(screen.getByTestId('doc-flag-parent-child')).toHaveTextContent('—');
   });
 
   it('切到分块视图内联 ChunkListPanel（WeKnora 查看分块同位）；定位上抛切回预览', async () => {

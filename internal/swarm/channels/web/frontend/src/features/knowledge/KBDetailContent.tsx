@@ -438,6 +438,8 @@ export function KBDetailContent({ kbId, kb: initialKB, onBack, initialDocId }: K
                     doc={selectedDoc}
                     task={selectedTask}
                     sealed={kb?.sealed ?? false}
+                    kbConfigJson={kb?.config_json}
+                    kbType={kb?.type}
                     onChanged={() => void reload()}
                     onDeleteDoc={setDeleteDocConfirm}
                   />

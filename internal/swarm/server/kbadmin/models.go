@@ -116,6 +116,11 @@ type KBChunkMeta struct {
 	LocatorsJSON string `gorm:"type:text" json:"locators_json"`
 	// QuestionsJSON 生成问题列表及 embedding 存储状态（30.4 回填）
 	QuestionsJSON string `gorm:"type:text" json:"questions_json"`
+	// StepsJSON 分块已完成处理步骤键集（2026-12-11 用户拍板：只标成功不标失败，
+	// 单块失败不影响整体）——JSON 数组，键域：embed=已向量化 / gq=问题生成成功 /
+	// triple=图抽取产出三元组。写入点：embedStep 批量成功后 / enhanceQuestions
+	// 单块成功后 / tripleStep 按三元组 chunk_id 归集
+	StepsJSON string `gorm:"type:text" json:"steps_json"`
 	// ChunkIndex 文档内序号（31.5j 现场乱序修复：分块列表/合并视图按此排序；
 	// 旧行 0 值 tie 落 rowid 序——重解析后归位）
 	ChunkIndex int `gorm:"not null;default:0" json:"chunk_index"`

@@ -26,13 +26,18 @@ import { parseSourceLocators } from '../../utils/sourceLocate/sourceLocator';
 import type { KBSourceLocator } from '../../utils/sourceLocate/sourceLocator';
 import { decodeBlobText } from '../../utils/textDecode';
 import { isPreviewableImagePath } from '../../components/ui';
+import { extractChunker, extractEnhance } from './kbSettingsPresentation';
 
-// ENHANCE_ITEMS 增强三态展示项（自 DocDetailContent 平移；31.5d 反馈③）
-const ENHANCE_ITEMS: { key: 'summary_state' | 'tags_state' | 'questions_state'; label: string }[] = [
-  { key: 'summary_state', label: '摘要' },
-  { key: 'tags_state', label: '标签' },
-  { key: 'questions_state', label: '问题生成' },
-];
+// docConfigFlags 配置开关展示项（2026-12-11 用户拍板：文档级三态废弃，改为
+// 展示该文档所在库的 gq/三元组/父子分块开关状态）——从 config_json + kb 类型推导
+function docConfigFlags(configJson: string | undefined, kbType: string | undefined): { labelKey: string; testId: string; on: boolean }[] {
+  const enhance = extractEnhance(configJson ?? '{}');
+  return [
+    { labelKey: 'knowledge.docFlagGq', testId: 'doc-flag-gq', on: enhance.enabled && enhance.question_count > 0 },
+    { labelKey: 'knowledge.docFlagTriple', testId: 'doc-flag-triple', on: kbType === 'graph' },
+    { labelKey: 'knowledge.cardParentChild', testId: 'doc-flag-parent-child', on: extractChunker(configJson ?? '{}').enable_parent_child === true },
+  ];
+}
 
 // TEXT_PREVIEW_EXTS 文本类扩展名（预览分发器 text 分支；html 走 iframe 由
 // FilePreviewContent 承担）
@@ -65,6 +70,10 @@ interface DocContentPanelProps {
   // sealed 封存库（历史工单库）：文档写被后端拒绝（sealedKBDenySet），
   // 不允许的操作直接隐藏按钮（2026-12-11 用户拍板）；下载/预览只读操作保留
   sealed?: boolean;
+  // kbConfigJson 所在库 config_json（配置开关展示：gq/父子分块推导）
+  kbConfigJson?: string;
+  // kbType 所在库类型（graph = 三元组提取开启）
+  kbType?: string;
 }
 
 // statusBadge 解析状态徽标（⟳ N% / ✓ / ✕，对齐树徽标口径）
@@ -93,7 +102,7 @@ function safeTags(tagsJson: string): string {
   }
 }
 
-export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc, sealed }: DocContentPanelProps) {
+export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc, sealed, kbConfigJson, kbType }: DocContentPanelProps) {
   const { t } = useTranslation();
   const canPreview = canPreviewOf(doc.file_name);
   // WeKnora：可预览默认 preview，否则 merged（音频同款兜底语义）
@@ -241,22 +250,23 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc, seale
         <span data-testid="doc-panel-summary">{doc.summary || '—'}</span>
         <span className="text-text-secondary">{t('knowledge.docTags')}</span>
         <span data-testid="doc-panel-tags">{safeTags(doc.tags_json)}</span>
-        <span className="text-text-secondary">{t('knowledge.enhanceStates')}</span>
-        <span className="flex flex-wrap gap-1.5" data-testid="doc-panel-enhance-states">
-          {ENHANCE_ITEMS.map((item) => (
+        {/* 处理配置开关（2026-12-11 用户拍板：原摘要/标签/问题生成三态改为
+            该文档所在库的 gq/三元组/父子分块开关展示；三态成败不再展示——
+            chunk 级成功步骤见分块列表 steps_json 徽标） */}
+        <span className="text-text-secondary">{t('knowledge.docConfigFlags')}</span>
+        <span className="flex flex-wrap gap-1.5" data-testid="doc-panel-config-flags">
+          {docConfigFlags(kbConfigJson, kbType).map((flag) => (
             <span
-              key={item.key}
+              key={flag.testId}
               className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 ${
-                doc[item.key] === 'succeeded'
+                flag.on
                   ? 'border-green-200 bg-green-50 text-green-700'
-                  : doc[item.key] === 'failed'
-                    ? 'border-red-200 bg-red-50 text-red-600'
-                    : 'border-gray-200 bg-gray-50 text-text-secondary'
+                  : 'border-gray-200 bg-gray-50 text-text-secondary'
               }`}
-              data-testid={`doc-panel-${item.key}`}
+              data-testid={flag.testId}
             >
-              <span className="font-medium">{item.label}</span>
-              <span aria-hidden="true">{doc[item.key] === 'succeeded' ? '✓' : doc[item.key] === 'failed' ? '✕' : '—'}</span>
+              <span className="font-medium">{t(flag.labelKey)}</span>
+              <span aria-hidden="true">{flag.on ? '✓' : '—'}</span>
             </span>
           ))}
         </span>

@@ -133,6 +133,8 @@ func enhanceQuestions(ctx context.Context, client *llm.Model, job *ParseJob, env
 		}
 		qs := splitQuestionLines(resp, job.Enhance.QuestionCount)
 		writeChunkQuestions(env, ch.ID, qs)
+		// 步骤标记：该 chunk 问题生成成功（失败 chunk 记空不标记——2026-12-11 拍板）
+		markChunkStep(env, ch.ID, "gq")
 		for seq, q := range qs {
 			if berr := buildQuestionIndex(ctx, env, job, ch.ID, q, seq+1); berr != nil {
 				logger.Error(logComponent).Str("chunk_id", ch.ID).Err(berr).
@@ -250,6 +252,36 @@ func fallbackSummary(job *ParseJob) string {
 		text = text[:enhanceSummaryTruncate]
 	}
 	return text
+}
+
+// markChunkStep 分块成功步骤标记（steps_json 并集追加；只标成功不标失败，
+// 2026-12-11 用户拍板）。读改写失败仅 Warn 不阻断主链——步骤标记属展示性数据
+func markChunkStep(env *pipelineEnv, chunkID, step string) {
+	meta, err := env.store.Chunk().GetMeta(chunkID)
+	if err != nil {
+		logger.Warn(logComponent).Str("chunk_id", chunkID).Err(err).
+			Msg("kb chunk step mark read meta failed")
+		return
+	}
+	var steps []string
+	if meta.StepsJSON != "" {
+		_ = json.Unmarshal([]byte(meta.StepsJSON), &steps)
+	}
+	for _, s := range steps {
+		if s == step {
+			return
+		}
+	}
+	steps = append(steps, step)
+	data, err := json.Marshal(steps)
+	if err != nil {
+		return
+	}
+	meta.StepsJSON = string(data)
+	if err := env.store.Chunk().UpdateMeta(meta); err != nil {
+		logger.Warn(logComponent).Str("chunk_id", chunkID).Err(err).
+			Msg("kb chunk step mark write failed")
+	}
 }
 
 // writeChunkQuestions 单 chunk 问题列表落 QuestionsJSON（qs 空/序列化失败落 "[]"）
@@ -446,5 +478,8 @@ func createSummaryChunk(ctx context.Context, env *pipelineEnv, job *ParseJob, su
 	if !success {
 		return fmt.Errorf("summary chunk index build failed")
 	}
+	// 摘要块晚于 embedStep 创建但同样入向量索引——补 embed 步骤标记
+	// （steps_json 只标成功，2026-12-11 用户拍板）
+	markChunkStep(env, id, "embed")
 	return nil
 }

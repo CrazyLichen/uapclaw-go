@@ -416,6 +416,8 @@ export interface KBChunkItem {
   content_hash: string;
   locators_json: string;
   questions_json: string;
+  // steps_json 已完成处理步骤键集（embed/gq/triple；只标成功不标失败）
+  steps_json?: string;
   text: string;
   [k: string]: unknown;
 }

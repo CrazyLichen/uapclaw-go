@@ -374,6 +374,11 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	if !success {
 		return errors.New("Failed to build chunk index")
 	}
+	// 步骤标记：入索引的 chunk 记 embed（跳过的空白块不标——2026-12-11 用户拍板，
+	// steps_json 只标成功）
+	for _, c := range embeddable {
+		markChunkStep(env, c.ID, "embed")
+	}
 	return nil
 }
 
@@ -396,6 +401,18 @@ func tripleStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 	triples, err := env.tripleExtractor.Extract(ctx, job.chunks)
 	if err != nil {
 		return err
+	}
+	// 步骤标记：三元组按 (元素, chunk) 对展开（metadata.chunk_id），归集出
+	// 成功产出三元组的 chunk 记 triple（无产出/抽取失败 chunk 不标——
+	// 2026-12-11 用户拍板 steps_json 只标成功，单块失败不影响整体 completed 语义）
+	tripleChunkIDs := make(map[string]bool)
+	for _, tr := range triples {
+		if cid, _ := tr.Metadata["chunk_id"].(string); cid != "" {
+			tripleChunkIDs[cid] = true
+		}
+	}
+	for cid := range tripleChunkIDs {
+		markChunkStep(env, cid, "triple")
 	}
 	if len(triples) > 0 {
 		tripleConfig := common.IndexConfig{

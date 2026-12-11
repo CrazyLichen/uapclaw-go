@@ -84,6 +84,10 @@ func TestWorker_全链完成(t *testing.T) {
 		if !ch.Enabled || ch.Revision != 1 {
 			t.Fatalf("chunk 台账默认字段不符: %+v", ch)
 		}
+		// 步骤标记（2026-12-11 用户拍板）：全链成功后非空正文块应记 embed
+		if strings.TrimSpace(ch.Content) != "" && !strings.Contains(ch.StepsJSON, "embed") {
+			t.Fatalf("非空正文块 steps_json 应含 embed: %+v", ch)
+		}
 	}
 }
 

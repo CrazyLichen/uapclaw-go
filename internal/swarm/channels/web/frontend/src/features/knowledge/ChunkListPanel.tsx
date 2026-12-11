@@ -34,6 +34,25 @@ function tChunkType(v: string): string {
   return chunkTypeLabel(v);
 }
 
+// chunkSteps 分块已完成步骤键集（steps_json 容错解析；空/坏 JSON 返回空数组）
+function chunkSteps(stepsJson: string | undefined): string[] {
+  if (!stepsJson) return [];
+  try {
+    const arr = JSON.parse(stepsJson) as unknown;
+    return Array.isArray(arr) ? (arr.filter((s) => typeof s === 'string') as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+// STEP_BADGES 步骤键 → 展示徽标（2026-12-11 用户拍板：查看分块可见每块已完成
+// 哪些处理步骤——只标成功不标失败；未标记 = 该步骤未完成或失败）
+const STEP_BADGES: { key: string; labelKey: string; testId: string }[] = [
+  { key: 'embed', labelKey: 'knowledge.chunkStepEmbed', testId: 'chunk-step-embed' },
+  { key: 'gq', labelKey: 'knowledge.chunkStepGq', testId: 'chunk-step-gq' },
+  { key: 'triple', labelKey: 'knowledge.chunkStepTriple', testId: 'chunk-step-triple' },
+];
+
 export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanelProps) {
   const { t } = useTranslation();
   const [chunks, setChunks] = useState<KBChunkItem[] | null>(null);
@@ -219,6 +238,14 @@ export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanel
                 <span className={c.enabled ? 'text-green-600' : 'text-orange-500'}>
                   {c.enabled ? t('knowledge.chunkEnabled') : t('knowledge.chunkDisabled')}
                 </span>
+                {/* 步骤徽标（只标成功：embed/gq/triple；未标记=未完成或失败） */}
+                <div className="flex items-center gap-1" data-testid={`chunk-steps-${c.id}`}>
+                  {STEP_BADGES.filter((b) => chunkSteps(c.steps_json).includes(b.key)).map((b) => (
+                    <span key={b.key} className="rounded bg-green-50 px-1.5 py-0.5 text-green-700 dark:bg-green-900" data-testid={`${b.testId}-${c.id}`}>
+                      ✓ {t(b.labelKey)}
+                    </span>
+                  ))}
+                </div>
                 <div className="kb-chunk-card__actions ml-auto flex items-center gap-0.5">
                   {/* sealed（历史工单库）分块写被后端拒绝（sealedKBDenySet），写操作直接隐藏；
                       问题/历史面板保留只读查看（列表拉取），面板内的写按钮单独隐藏 */}

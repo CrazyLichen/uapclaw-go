@@ -104,4 +104,17 @@ describe('ChunkListPanel WeKnora 卡片形态', () => {
     expect(screen.queryByTestId('chunk-generate-questions-c1')).toBeNull();
     expect(screen.getByTestId('chunk-locate-c1')).toBeInTheDocument();
   });
+
+  it('步骤徽标：steps_json 命中的键渲染 ✓（未标记的步骤不展示，2026-12-11 拍板只标成功）', async () => {
+    const { kbAdminApi } = await import('../../src/features/knowledge/api/kbAdminApi');
+    vi.mocked(kbAdminApi.listChunks).mockResolvedValue({
+      chunks: [makeChunk({ steps_json: '["embed","gq"]' })],
+      total: 1,
+    });
+    render(<ChunkListPanel kbId="k1" docId="d1" />);
+    await waitFor(() => expect(screen.getByTestId('chunk-steps-c1')).toBeInTheDocument());
+    expect(screen.getByTestId('chunk-step-embed-c1')).toHaveTextContent('chunkStepEmbed');
+    expect(screen.getByTestId('chunk-step-gq-c1')).toHaveTextContent('chunkStepGq');
+    expect(screen.queryByTestId('chunk-step-triple-c1')).toBeNull();
+  });
 });
