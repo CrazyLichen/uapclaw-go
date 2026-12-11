@@ -33,6 +33,10 @@ type docxModel struct {
 	docBytes []byte
 	// styles styleId → w:name（styles.xml 的 w:style 表）
 	styles map[string]string
+	// styleOutline styleId → outlineLvl（styles.xml 的 w:outlineLvl；未定义不入表）
+	styleOutline map[string]int
+	// styleBased styleId → basedOn styleId（样式继承链）
+	styleBased map[string]string
 	// rels rId → target（word/_rels/document.xml.rels 的关系表）
 	rels map[string]string
 	// files zip 全部部件（图片按 rels target 查字节）
@@ -56,6 +60,8 @@ type docxBlock struct {
 	rows [][]string
 	// paraXML 段落原始 XML 字节（图片提取用，EncodeToken 重建）
 	paraXML []byte
+	// outlineLvl 段落自身 w:outlineLvl（pPr 直属；无 = -1）
+	outlineLvl int
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -107,9 +113,11 @@ func loadDocxModel(filePath string) (*docxModel, error) {
 	defer func() { _ = zr.Close() }()
 
 	dm := &docxModel{
-		styles: map[string]string{},
-		rels:   map[string]string{},
-		files:  map[string][]byte{},
+		styles:       map[string]string{},
+		styleOutline: map[string]int{},
+		styleBased:   map[string]string{},
+		rels:         map[string]string{},
+		files:        map[string][]byte{},
 	}
 
 	// 全量解包到内存（fixture 级文档 KB 量级；python-docx 也是惰性但读侧等效）
@@ -189,16 +197,28 @@ func (dm *docxModel) parseRels(data []byte) error {
 	}
 }
 
-// parseStyles 解析 styles.xml 的 w:style → styleId/w:name 表。
+// parseStyles 解析 styles.xml 的 w:style → styleId/w:name 表，
+// 附带 outlineLvl 与 basedOn 继承表（标题提升用）。
 func (dm *docxModel) parseStyles(data []byte) error {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	var inStyle bool
-	var styleID, styleName string
+	var styleID, styleName, basedOn string
+	var outline int
+	hasOutline := false
 	flush := func() {
-		if inStyle && styleID != "" && styleName != "" {
-			dm.styles[styleID] = styleName
+		if inStyle && styleID != "" {
+			if styleName != "" {
+				dm.styles[styleID] = styleName
+			}
+			if hasOutline {
+				dm.styleOutline[styleID] = outline
+			}
+			if basedOn != "" {
+				dm.styleBased[styleID] = basedOn
+			}
 		}
-		inStyle, styleID, styleName = false, "", ""
+		inStyle, styleID, styleName, basedOn = false, "", "", ""
+		outline, hasOutline = 0, false
 	}
 	for {
 		tok, err := dec.Token()
@@ -228,6 +248,25 @@ func (dm *docxModel) parseStyles(data []byte) error {
 						}
 					}
 				}
+			case "basedOn":
+				if inStyle {
+					for _, a := range elem.Attr {
+						if a.Name.Local == "val" {
+							basedOn = a.Value
+						}
+					}
+				}
+			case "outlineLvl":
+				if inStyle {
+					for _, a := range elem.Attr {
+						if a.Name.Local == "val" {
+							if n, err := strconv.Atoi(a.Value); err == nil {
+								outline = n
+								hasOutline = true
+							}
+						}
+					}
+				}
 			}
 		case xml.EndElement:
 			if elem.Name.Local == "style" {
@@ -235,6 +274,26 @@ func (dm *docxModel) parseStyles(data []byte) error {
 			}
 		}
 	}
+}
+
+// styleOutlineLvl 解析段落的大纲级别：pPr 直属 outlineLvl 优先，否则沿
+// 样式 basedOn 继承链找（WPS/Word 自定义标题样式的承载点）。无 = -1。
+func (dm *docxModel) styleOutlineLvl(blk docxBlock) int {
+	if blk.outlineLvl >= 0 {
+		return blk.outlineLvl
+	}
+	styleID := blk.styleID
+	for hop := 0; styleID != "" && hop < 8; hop++ {
+		if lvl, ok := dm.styleOutline[styleID]; ok {
+			return lvl
+		}
+		next, ok := dm.styleBased[styleID]
+		if !ok {
+			return -1
+		}
+		styleID = next
+	}
+	return -1
 }
 
 // styleName 返回 styleId 对应的原始 w:name（BabelFish 输入侧）。
@@ -315,7 +374,7 @@ func (dm *docxModel) parseBlocks() []docxBlock {
 // styleID 提取（w:pStyle）、paraXML 重建（EncodeToken 重建原始字节，
 // 保证图片提取时能对 paraXML 再跑一次独立 xml.Decoder 找 a:blip）。
 func (dm *docxModel) parseParagraphBlock(dec *xml.Decoder, start xml.StartElement) docxBlock {
-	blk := docxBlock{kind: "para"}
+	blk := docxBlock{kind: "para", outlineLvl: -1}
 	var buf bytes.Buffer
 	enc := xml.NewEncoder(&buf)
 	_ = enc.EncodeToken(start)
@@ -335,6 +394,15 @@ func (dm *docxModel) parseParagraphBlock(dec *xml.Decoder, start xml.StartElemen
 				for _, a := range te.Attr {
 					if a.Name.Local == "val" {
 						blk.styleID = a.Value
+					}
+				}
+			case "outlineLvl":
+				// 段落直属大纲级别（WPS/Word 自定义标题样式的承载点）
+				for _, a := range te.Attr {
+					if a.Name.Local == "val" {
+						if n, err := strconv.Atoi(a.Value); err == nil {
+							blk.outlineLvl = n
+						}
 					}
 				}
 			case "t":

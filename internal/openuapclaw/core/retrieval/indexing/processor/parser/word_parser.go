@@ -122,11 +122,22 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 		if err != nil {
 			return "", nil, nil, err
 		}
+		if len(lines) == 0 {
+			continue
+		}
+		// 表格块前后保留空行分隔（WeKnora docx 解析的块间空行语义）：
+		// 此前表格与相邻文字直接粘连，切分器在 512 上限处只能切进表格行——
+		// 真实接口规范文档实测每张"URI/请求示例/返回示例"小表被劈成两块，
+		// 召回任何一侧都只有半张表。空行让切分边界落在表格之外。
+		if blk.kind == "table" && len(content) > 0 {
+			content = append(content, "")
+		}
 		content = append(content, lines...)
+		// 表格块尾部空行由 tableToMarkdown 自带（末尾 "" 行），不再重复追加
 		// 30.3：段落映射（非空文本入 sidecar）。2026-12-08 表格定位修复：
 		// 表格块同样入映射（Quoteless=true）——此前表格块无锚，真实合同类
 		// 文档（大半内容是表格）绝大多数 chunk 不可定位（实测 1734 块仅 190 有锚）
-		if (blk.kind == "para" || blk.kind == "table") && len(lines) > 0 {
+		if blk.kind == "para" || blk.kind == "table" {
 			paraMaps = append(paraMaps, sourceloc.ParagraphMap{
 				Paragraph: paragraphNum,
 				Text:      strings.Join(lines, "\n"),
@@ -135,11 +146,24 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 		}
 	}
 	// 对齐 Python: result = "\n".join([line for line in content if line.strip()])
+	// 偏差（对齐 WeKnora 块间空行语义）：Python 的全量 strip 过滤会把表格
+	// 自带的分隔空行一并滤掉（word_parser.py:_parse）；Go 改为仅丢弃空白行
+	// 中的纯空格行、保留作为块分隔的 "" 标记行，并在收尾折叠连续空行。
 	var kept []string
+	prevBlank := false
 	for _, line := range content {
-		if strings.TrimSpace(line) != "" {
-			kept = append(kept, line)
+		if strings.TrimSpace(line) == "" {
+			if !prevBlank && len(kept) > 0 {
+				kept = append(kept, "")
+			}
+			prevBlank = true
+			continue
 		}
+		kept = append(kept, line)
+		prevBlank = false
+	}
+	for len(kept) > 0 && kept[len(kept)-1] == "" {
+		kept = kept[:len(kept)-1]
 	}
 	return strings.Join(kept, "\n"), paraMaps, imageItems, nil
 }
@@ -151,7 +175,7 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 func parseWordBlock(ctx context.Context, dm *docxModel, blk docxBlock, paragraphNum int, filename, baseDir string, captioner *ImageCaptioner, items *[]imageDocItem) ([]string, error) {
 	if blk.kind == "para" {
 		var paraText []string
-		if md := paragraphToMarkdown(blk.text, blk.styleUI); md != "" {
+		if md := paragraphToMarkdown(blk.text, blk.styleUI, dm.styleOutlineLvl(blk)); md != "" {
 			paraText = append(paraText, md)
 		}
 		// 图片提取（坏图炸整篇：error 向上传播）
@@ -183,39 +207,52 @@ func parseWordBlock(ctx context.Context, dm *docxModel, blk docxBlock, paragraph
 	}
 	if blk.kind == "table" {
 		if md := tableToMarkdown(blk.rows); md != "" {
-			return []string{md}, nil
+			// 去掉 tableToMarkdown 自带的尾部空行——块尾分隔空行由
+			// parseWordDocx 的表格块统一追加（避免与块间空行叠加出双空行）
+			return []string{strings.TrimRight(md, "\n")}, nil
 		}
 	}
 	return nil, nil
 }
 
-// paragraphToMarkdown 对齐 Python _paragraph_to_markdown。
+// paragraphToMarkdown 段落 → markdown（标题样式提升 + 大纲级别提升）。
 // Title → "#"、Heading N → N+1 个 "#"（1≤N≤9）；解析失败 Error 日志回落原文
 // （对齐 except (IndexError, ValueError) 分支）。
-// Python: word_parser.py _paragraph_to_markdown
-func paragraphToMarkdown(text, styleName string) string {
+// Python: word_parser.py _paragraph_to_markdown（Title/Heading N 样式名提升）。
+// 偏差（对齐 WeKnora anydoc 引擎的标题语义，已登记）：outlineLvl 大纲级别
+// 同样提升为标题（WPS/Word 自定义标题样式不走 Heading 名，只带
+// w:outlineLvl——附录章标题 outlineLvl=1 → "##"，实测 WeKnora 服务同文档
+// 输出一致）；Python 真相源无此分支。
+func paragraphToMarkdown(text, styleName string, outlineLvl int) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return ""
 	}
-	if styleName == "" {
+	if styleName == "" && outlineLvl < 0 {
 		return text
 	}
-	styleName = strings.TrimSpace(styleName)
-	if styleName == "Title" {
-		return "# " + text
-	}
-	if strings.HasPrefix(styleName, "Heading ") {
-		parts := strings.Fields(styleName)
-		if len(parts) >= 2 {
-			if level, err := strconv.Atoi(parts[1]); err == nil && level >= 1 && level <= 9 {
-				return strings.Repeat("#", level+1) + " " + text
-			}
+	if styleName != "" {
+		styleName = strings.TrimSpace(styleName)
+		if styleName == "Title" {
+			return "# " + text
 		}
-		// 对齐 Python: logger.error("Error while parsing docx paragraph with style %s: %r", ...)
-		logger.Error(logComponent).
-			Str("style_name", styleName).
-			Msg("error while parsing docx paragraph style level")
+		if strings.HasPrefix(styleName, "Heading ") {
+			parts := strings.Fields(styleName)
+			if len(parts) >= 2 {
+				if level, err := strconv.Atoi(parts[1]); err == nil && level >= 1 && level <= 9 {
+					return strings.Repeat("#", level+1) + " " + text
+				}
+			}
+			// 对齐 Python: logger.error("Error while parsing docx paragraph with style %s: %r", ...)
+			logger.Error(logComponent).
+				Str("style_name", styleName).
+				Msg("error while parsing docx paragraph style level")
+		}
+	}
+	// 大纲级别提升：outlineLvl 0 → h1（附录章标题 outlineLvl=1 → "##"，与
+	// WeKnora anydoc 服务端对该文档的实测输出一致）
+	if outlineLvl >= 0 && outlineLvl <= 8 {
+		return strings.Repeat("#", outlineLvl+1) + " " + text
 	}
 	return text
 }
