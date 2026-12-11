@@ -47,7 +47,8 @@ func TestPptParser_fixture(t *testing.T) {
 	}
 }
 
-// TestPptParser_表格与图片占位 31.5h：graphicFrame→md 表、图片占位行（无
+// TestPptParser_表格与图片占位 31.5h：graphicFrame→md 表（2026-12-12 对齐
+// python-pptx/Office 真实嵌套：a:tbl 在 graphic>graphicData 三层之下）、图片占位行（无
 // 视觉模型时占位行移除；有 captioner 时 <image_caption> 标签内联）。
 // 最小 OOXML zip 构造（31.5d 建立的手工 fixture 套路）。
 func TestPptParser_表格与图片占位(t *testing.T) {
@@ -59,12 +60,12 @@ func TestPptParser_表格与图片占位(t *testing.T) {
  <p:cSld><p:spTree>
   <p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
    <p:txBody><a:p><a:r><a:t>季度汇总</a:t></a:r></a:p></p:txBody></p:sp>
-  <p:graphicFrame><a:tbl>
+  <p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl>
    <a:tr><a:tc><a:txBody><a:p><a:r><a:t>项目</a:t></a:r></a:p></a:txBody></a:tc>
         <a:tc><a:txBody><a:p><a:r><a:t>金额</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
    <a:tr><a:tc><a:txBody><a:p><a:r><a:t>差旅</a:t></a:r></a:p></a:txBody></a:tc>
         <a:tc><a:txBody><a:p><a:r><a:t>1,000</a:t></a:r></a:p></a:txBody></a:tc></a:tr>
-  </a:tbl></p:graphicFrame>
+  </a:tbl></a:graphicData></a:graphic></p:graphicFrame>
   <p:pic><p:blipFill><a:blip r:embed="rId2"
     xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></p:blipFill></p:pic>
  </p:spTree></p:cSld></p:sld>`

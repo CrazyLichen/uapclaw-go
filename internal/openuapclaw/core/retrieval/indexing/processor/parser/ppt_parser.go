@@ -74,6 +74,9 @@ type shapeXML struct {
 
 // graphicFrameXML p:graphicFrame 子集（表格；合并单元格 gridSpan/vMerge 拍平
 // ——对齐 WeKnora markitdown 转换粒度）。
+// 2026-12-12 真实文件缺陷修复：a:tbl 位于 graphicFrame > a:graphic >
+// a:graphicData 三层之下（python-pptx/Office 真实产物），此前 xml:"tbl"
+// 只匹配直接子元素 → 真实 pptx 表格全部静默丢失（fixture 无表格未暴露）。
 type graphicFrameXML struct {
 	Tbl struct {
 		Tr []struct {
@@ -83,7 +86,7 @@ type graphicFrameXML struct {
 				} `xml:"txBody"`
 			} `xml:"tc"`
 		} `xml:"tr"`
-	} `xml:"tbl"`
+	} `xml:"graphic>graphicData>tbl"`
 }
 
 // picXML p:pic 子集（图片；r:embed 指向 rels 中的媒体条目；spPr/xfrm/ext
