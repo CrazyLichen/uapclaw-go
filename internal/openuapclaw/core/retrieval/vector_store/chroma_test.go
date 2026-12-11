@@ -314,10 +314,12 @@ func TestChromaResultToSearchResults_L2归一化(t *testing.T) {
 	results := s.chromaResultToSearchResults(result, "vector")
 
 	require.Len(t, results, 1)
-	// S-19: 归一化得分 0.75（修复前传 0 会得到 0 或 NaN）
+	// S-19: 归一化得分 0.75（修复前传 0 会得到 0 或 NaN）；raw 分走 Annot 载体
 	assert.InDelta(t, 0.75, results[0].Score, 1e-9)
-	assert.InDelta(t, 0.75, results[0].Metadata["raw_score_scaled"], 1e-9)
-	assert.InDelta(t, 1.0, results[0].Metadata["raw_score"], 1e-9)
+	require.NotNil(t, results[0].Annot)
+	assert.InDelta(t, 0.75, *results[0].Annot.RawScoreScaled, 1e-9)
+	assert.InDelta(t, 1.0, *results[0].Annot.RawScore, 1e-9)
+	assert.NotContains(t, results[0].Metadata, "raw_score")
 }
 
 // TestChromaResultToSearchResults_L2零距离 S-19 边界：raw=0 → 1.0（完美匹配）

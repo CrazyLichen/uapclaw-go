@@ -596,7 +596,9 @@ func TestMilvusVectorStore_Search_L2分数(t *testing.T) {
 	// L2: convert_l2_squared(0.5)（foundation utils 默认 maxDist）
 	expected := vector.ConvertL2Squared(0.5, 4.0)
 	assert.InDelta(t, expected, results[0].Score, 1e-6)
-	assert.InDelta(t, 0.5, results[0].Metadata["raw_score"].(float64), 1e-6) // 对齐 Python: raw_score 写入 metadata
+	require.NotNil(t, results[0].Annot, "raw_score 走 Annot 载体")
+	assert.InDelta(t, 0.5, *results[0].Annot.RawScore, 1e-6)
+	assert.NotContains(t, results[0].Metadata, "raw_score")
 }
 
 // TestMilvusVectorStore_Search_COSINE分数 对齐 Python: convert_cosine_similarity
@@ -611,7 +613,8 @@ func TestMilvusVectorStore_Search_COSINE分数(t *testing.T) {
 	require.Len(t, results, 1)
 	expected := vector.ConvertCosineSimilarity(0.8)
 	assert.InDelta(t, expected, results[0].Score, 1e-6)
-	assert.InDelta(t, expected, results[0].Metadata["raw_score_scaled"].(float64), 1e-6)
+	require.NotNil(t, results[0].Annot)
+	assert.InDelta(t, expected, *results[0].Annot.RawScoreScaled, 1e-6)
 }
 
 // TestMilvusVectorStore_Search_IP分数 对齐 Python: convert_ip_similarity
@@ -736,7 +739,8 @@ func TestMilvusVectorStore_milvusResultToSearchResults(t *testing.T) {
 	require.Len(t, results, 2)
 	assert.Equal(t, "d1", results[0].Metadata["doc_id"])
 	assert.Equal(t, "c1", results[0].Metadata["chunk_id"]) // 对齐 Python: chunk_id 写入 metadata
-	assert.InDelta(t, 0.9, results[0].Metadata["raw_score"].(float64), 1e-6)
+	require.NotNil(t, results[0].Annot)
+	assert.InDelta(t, 0.9, *results[0].Annot.RawScore, 1e-6)
 }
 
 // TestMilvusVectorStore_milvusResultToSearchResults_metadata字符串 对齐 Python: metadata 为 str 时 json.loads

@@ -67,10 +67,8 @@ func RunRetrievePipeline(ctx context.Context, p *RetrievePipeline, query string,
 			}
 			for i := range xres {
 				r := xres[i]
-				if r.Metadata == nil {
-					r.Metadata = map[string]any{}
-				}
-				r.Metadata["expansion"] = true
+				// 扩展召回标记走 Annot 载体（metadata 只承载存储态）
+				r.EnsureAnnot().Expansion = true
 				res = append(res, r)
 				nExpansion++
 			}

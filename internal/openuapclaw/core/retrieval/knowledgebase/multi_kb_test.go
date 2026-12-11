@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -122,10 +121,10 @@ func TestRetrieveMultiKB_Limit真值链(t *testing.T) {
 // TestRetrieveMultiKBWithSource_聚合 对齐 test_retrieve_multi_kb_with_source。
 func TestRetrieveMultiKBWithSource_聚合(t *testing.T) {
 	kb1 := &fakeKB{kbID: "kb1", results: []common.RetrievalResult{
-		{Text: "Result 1", Score: 0.9, Metadata: map[string]any{"raw_score": 0.9, "raw_score_scaled": 0.9}},
+		{Text: "Result 1", Score: 0.9, Annot: &common.RetrievalAnnotations{RawScore: fp(0.9), RawScoreScaled: fp(0.9)}},
 	}}
 	kb2 := &fakeKB{kbID: "kb2", results: []common.RetrievalResult{
-		{Text: "Result 1", Score: 0.95, Metadata: map[string]any{"raw_score": 0.95, "raw_score_scaled": 0.95}},
+		{Text: "Result 1", Score: 0.95, Annot: &common.RetrievalAnnotations{RawScore: fp(0.95), RawScoreScaled: fp(0.95)}},
 	}}
 	topK := 5
 	results, err := RetrieveMultiKBWithSource(context.Background(), []KnowledgeBase{kb1, kb2}, "test query", nil, &topK)
@@ -154,13 +153,14 @@ func TestRetrieveMultiKBWithSource_空列表(t *testing.T) {
 //	结果：score=max(.9,.95,.5)=.95；raw=max(.1,.95,.2)=.95；scaled=max(.9,.95,.5)=.95
 func TestRetrieveMultiKBWithSource_RawScore语义(t *testing.T) {
 	kb1 := &fakeKB{kbID: "kb1", results: []common.RetrievalResult{
-		{Text: "t", Score: 0.9, Metadata: map[string]any{"raw_score": 0.1, "keep": "first"}},
+		{Text: "t", Score: 0.9, Metadata: map[string]any{"keep": "first"},
+			Annot: &common.RetrievalAnnotations{RawScore: fp(0.1)}},
 	}}
 	kb2 := &fakeKB{kbID: "kb2", results: []common.RetrievalResult{
-		{Text: "t", Score: 0.95}, // 无 metadata → raw_score 回落 score
+		{Text: "t", Score: 0.95}, // 无 Annot → raw_score 回落 score
 	}}
 	kb3 := &fakeKB{kbID: "kb3", results: []common.RetrievalResult{
-		{Text: "t", Score: 0.5, Metadata: map[string]any{"raw_score": 0.2}},
+		{Text: "t", Score: 0.5, Annot: &common.RetrievalAnnotations{RawScore: fp(0.2)}},
 	}}
 	results, err := RetrieveMultiKBWithSource(context.Background(), []KnowledgeBase{kb1, kb2, kb3}, "q", nil, nil)
 	require.NoError(t, err)
@@ -176,10 +176,10 @@ func TestRetrieveMultiKBWithSource_RawScore语义(t *testing.T) {
 // TestRetrieveMultiKBWithSource_RawScore首见胜出 原始分只在更高时覆盖。
 func TestRetrieveMultiKBWithSource_RawScore首见胜出(t *testing.T) {
 	kb1 := &fakeKB{kbID: "kb1", results: []common.RetrievalResult{
-		{Text: "t", Score: 0.4, Metadata: map[string]any{"raw_score": 0.99, "raw_score_scaled": 0.99}},
+		{Text: "t", Score: 0.4, Annot: &common.RetrievalAnnotations{RawScore: fp(0.99), RawScoreScaled: fp(0.99)}},
 	}}
 	kb2 := &fakeKB{kbID: "kb2", results: []common.RetrievalResult{
-		{Text: "t", Score: 0.8, Metadata: map[string]any{"raw_score": 0.1, "raw_score_scaled": 0.1}},
+		{Text: "t", Score: 0.8, Annot: &common.RetrievalAnnotations{RawScore: fp(0.1), RawScoreScaled: fp(0.1)}},
 	}}
 	results, err := RetrieveMultiKBWithSource(context.Background(), []KnowledgeBase{kb1, kb2}, "q", nil, nil)
 	require.NoError(t, err)
@@ -272,49 +272,24 @@ func TestRetrieveMultiKB_失败日志区分链路(t *testing.T) {
 	assert.Contains(t, logged, "bad_kb")
 }
 
-// TestRetrieveMultiKBWithSource_元数据非数值报错 对齐 Python：raw_score 为
-// 非数值时 max() 抛 TypeError 中断整条聚合；Go 以 155509 返回错误而非静默跳过。
-func TestRetrieveMultiKBWithSource_元数据非数值报错(t *testing.T) {
-	cases := []struct {
-		name string
-		meta map[string]any
-	}{
-		{"raw_score为字符串", map[string]any{"raw_score": "0.9"}},
-		{"raw_score_scaled为字符串", map[string]any{"raw_score_scaled": "high"}},
-		// bool 属 Python max() 接受的数值族（True → 1），故不再计入非法用例
-		{"raw_score为数组", map[string]any{"raw_score": []any{1.0}}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			kb := &fakeKB{kbID: "kb1", results: []common.RetrievalResult{
-				{Text: "t", Score: 0.9, Metadata: tc.meta},
-			}}
-			_, err := RetrieveMultiKBWithSource(context.Background(), []KnowledgeBase{kb}, "q", nil, nil)
-			require.Error(t, err)
-			var be *exception.BaseError
-			require.True(t, errors.As(err, &be))
-			assert.Equal(t, 155509, be.Code())
-		})
-	}
-}
-
-// TestRetrieveMultiKBWithSource_元数据nil值不报错 键存在但值为 nil 时
-// Python `is not None` 判假 → 不参与取最大且不报错。
-func TestRetrieveMultiKBWithSource_元数据nil值不报错(t *testing.T) {
+// TestRetrieveMultiKBWithSource_无Annot回落score carrier 化（2026-12-18）后
+// raw_score 走 typed Annot——原 pyMetaFloat 的 metadata 类型错误中断类（字符串/
+// 数组/nil 值用例，对齐 Python max() TypeError）随强类型消亡；此处只保留
+// "未换算（Annot 缺失）→ 回落本条 score" 的保底语义。
+func TestRetrieveMultiKBWithSource_无Annot回落score(t *testing.T) {
 	kb := &fakeKB{kbID: "kb1", results: []common.RetrievalResult{
-		{Text: "t", Score: 0.7, Metadata: map[string]any{"raw_score": nil, "raw_score_scaled": nil}},
+		{Text: "t", Score: 0.7},
 	}}
 	results, err := RetrieveMultiKBWithSource(context.Background(), []KnowledgeBase{kb}, "q", nil, nil)
 	require.NoError(t, err)
 	require.Len(t, results, 1)
-	// 不参与取最大 → 装填零值
-	assert.Equal(t, 0.0, results[0].RawScore)
-	assert.Equal(t, 0.0, results[0].RawScoreScaled)
+	assert.Equal(t, 0.7, results[0].RawScore)
+	assert.Equal(t, 0.7, results[0].RawScoreScaled)
 	assert.Equal(t, 0.7, results[0].Score)
 }
 
 // TestRetrieveMultiKB_元数据非数值不影响 RetrieveMultiKB 文本版不读
-// metadata，因此坏元数据不会让它失败（对齐 Python 只读 r.text / r.score）。
+// Annot/raw_score，坏元数据不会让它失败（对齐 Python 只读 r.text / r.score）。
 func TestRetrieveMultiKB_元数据非数值不影响(t *testing.T) {
 	kb := &fakeKB{kbID: "kb1", results: []common.RetrievalResult{
 		{Text: "t", Score: 0.9, Metadata: map[string]any{"raw_score": "bad"}},
@@ -322,29 +297,5 @@ func TestRetrieveMultiKB_元数据非数值不影响(t *testing.T) {
 	assert.Equal(t, []string{"t"}, RetrieveMultiKB(context.Background(), []KnowledgeBase{kb}, "q", nil, nil))
 }
 
-// TestRetrieveMultiKBWithSource_整数与布尔分值可聚合 回归（T-13）：Python max()
-// 接受 int/bool，Go 旧实现只认 float64 → 自定义 store 写整数分值时整条多库聚合
-// 以 155509 中断。
-func TestRetrieveMultiKBWithSource_整数与布尔分值可聚合(t *testing.T) {
-	cases := []struct {
-		name     string
-		rawValue any
-		want     float64
-	}{
-		{"int 分值", 3, 3.0},
-		{"int64 分值", int64(4), 4.0},
-		{"bool true", true, 1.0},
-		{"bool false", false, 0.0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			kb := &fakeKB{kbID: "kb1", results: []common.RetrievalResult{
-				{Text: "t", Score: 0.9, Metadata: map[string]any{"raw_score": tc.rawValue}},
-			}}
-			results, err := RetrieveMultiKBWithSource(context.Background(), []KnowledgeBase{kb}, "q", nil, nil)
-			require.NoError(t, err)
-			require.Len(t, results, 1)
-			assert.Equal(t, tc.want, results[0].RawScore)
-		})
-	}
-}
+// fp 测试辅助：float64 → *float64（Annot.RawScore 装填）
+func fp(v float64) *float64 { return &v }

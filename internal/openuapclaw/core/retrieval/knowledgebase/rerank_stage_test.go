@@ -55,13 +55,16 @@ func TestApplyRerankStage_重排序(t *testing.T) {
 		t.Fatalf("重排序失败: got [%s, %s]", out[0].Text, out[1].Text)
 	}
 	// 断言2：rerank 分回写 Score（WeKnora scored.Score = r.Score 对齐），
-	// 原融合分落 metadata base_score——否则 FilterTopKStage 按 Score 重排
+	// 原融合分落 Annot.BaseScore——否则 FilterTopKStage 按 Score 重排
 	// 会把 rerank 序打回融合序
 	if out[0].Score != 0.95 || out[1].Score != 0.30 {
 		t.Fatalf("出口分数应为 rerank 分: got %v/%v", out[0].Score, out[1].Score)
 	}
-	if out[0].Metadata["base_score"] != 0.5 || out[1].Metadata["base_score"] != 0.9 {
-		t.Fatalf("base_score 应保留原融合分: %+v", out)
+	if out[0].Annot == nil || out[0].Annot.BaseScore != 0.5 || out[1].Annot.BaseScore != 0.9 {
+		t.Fatalf("base_score 应保留原融合分（Annot 载体）: %+v", out)
+	}
+	if _, ok := out[0].Metadata["base_score"]; ok {
+		t.Fatalf("base_score 不得写入 metadata: %+v", out[0].Metadata)
 	}
 }
 

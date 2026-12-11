@@ -119,6 +119,14 @@ type SearchHit struct {
 	VectorScore float64 `json:"vector_score,omitempty"`
 	// SparseScore 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
 	SparseScore float64 `json:"sparse_score,omitempty"`
+	// BaseScore rerank 前融合分（rerank_stage Annot 保真；未走 rerank 时为 0）
+	BaseScore float64 `json:"base_score,omitempty"`
+	// Expansion 查询扩展变体召回标记（编排层 Annot 打标）
+	Expansion bool `json:"expansion,omitempty"`
+	// RawScore 源库原始分（chroma/milvus 度量换算保真；未换算为 0）
+	RawScore float64 `json:"raw_score,omitempty"`
+	// RawScoreScaled 缩放到 [0,1] 的源库原始分（未换算为 0）
+	RawScoreScaled float64 `json:"raw_score_scaled,omitempty"`
 	// KBIDs 多库聚合时的来源库并集（单库为空）
 	KBIDs []string `json:"kb_ids,omitempty"`
 	// Metadata 向量条目元数据透传
@@ -265,6 +273,9 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		merged = kept
 		for i := range merged {
 			m := merged[i]
+			// 过桥键回收（flat 行与 merged 行共享同一 metadata map，不删会随
+			// wire 泄漏给前端）
+			delete(m.Metadata, "__mkb_idx")
 			seed := hitSeed{text: m.Text, score: m.Score, metadata: m.Metadata, kbIDs: m.KbIDs, annot: m.Annot, sourceKB: req.KBID}
 			seed.docID = metaStr(m.Metadata, "doc_id")
 			if seed.docID == "" {
@@ -349,6 +360,14 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 			hit.SparseScore = sd.annot.SparseScore
 			hit.GraphExpanded = sd.annot.GraphExpanded
 			hit.GraphSourceTriples = append(hit.GraphSourceTriples, sd.annot.GraphSourceTriples...)
+			hit.BaseScore = sd.annot.BaseScore
+			hit.Expansion = sd.annot.Expansion
+			if sd.annot.RawScore != nil {
+				hit.RawScore = *sd.annot.RawScore
+			}
+			if sd.annot.RawScoreScaled != nil {
+				hit.RawScoreScaled = *sd.annot.RawScoreScaled
+			}
 		}
 		// 2026-12-10：问题增强标记透传（gq 已在编排层换回正文，Annot 载体
 		// GQHit/GQQuestions——检索测试面板徽标 + 命中问题列表消费）

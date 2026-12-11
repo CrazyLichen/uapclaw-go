@@ -95,7 +95,7 @@ func (s *KBBm25GseWSSuite) TestGatewayWS_词级分词双路召回() {
 		doubleHit["chunk_id"], doubleHit["sparse_score"], doubleHit["score"])
 	// 2026-12-18：检索期标注只走 wire 顶层字段，metadata 存储态不得回带 kb_* 标注键
 	meta, _ := doubleHit["metadata"].(map[string]any)
-	for _, banned := range []string{"kb_hybrid_legs", "kb_vector_score", "kb_sparse_score", "kb_gq_hit", "kb_gq_questions", "graph_expanded", "graph_source_triples"} {
+	for _, banned := range []string{"kb_hybrid_legs", "kb_vector_score", "kb_sparse_score", "kb_gq_hit", "kb_gq_questions", "graph_expanded", "graph_source_triples", "base_score", "expansion", "raw_score", "raw_score_scaled", "__mkb_idx"} {
 		if _, ok := meta[banned]; ok {
 			s.T().Fatalf("metadata 不应携带检索期标注键 %s（应只走顶层字段）", banned)
 		}

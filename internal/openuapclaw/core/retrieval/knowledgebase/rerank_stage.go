@@ -47,14 +47,15 @@ func applyRerankStage(ctx context.Context, ep *common.RerankEndpoint, query stri
 	// 31.5o：分数按 **passage 文本** 键一致使用（打分/排序/阈值三处同键；
 	// passage ≠ 原文时用 r.Text 查分会全零——集成实证）
 	for i := range results {
-		if results[i].Metadata == nil {
-			results[i].Metadata = map[string]any{}
-		}
-		// 融合分落 metadata base_score（WeKnora base_score 同名语义）
-		results[i].Metadata["base_score"] = results[i].Score
+		// 融合分落 Annot.BaseScore（WeKnora base_score 同名语义；2026-12-18
+		// 起检索期标注走 carrier，metadata 只承载 chunk 存储态）
+		results[i].EnsureAnnot().BaseScore = results[i].Score
 		// rerank 分数落 metadata（rerank_score）：下游阈值粗筛消费（31.5 编排层
 		// 粗筛语义——GraphRetriever score_threshold 仅 vector 模式支持，hybrid
 		// 模式须由编排层过滤，实测 155201）
+		if results[i].Metadata == nil {
+			results[i].Metadata = map[string]any{}
+		}
 		results[i].Metadata["rerank_score"] = scores[passages[i]]
 		// rerank 分回写 Score（WeKnora knowledgebase_search_rerank.go:222
 		// scored.Score = r.Score 对齐）——此前只排序不改写，FilterTopKStage

@@ -1172,6 +1172,7 @@ func (s *MilvusVectorStore) hybridSearchFallback(ctx context.Context, queryText 
 				Metadata: metadata,
 				DocID:    docID,
 				ChunkID:  chunkID,
+				Annot:    sr.Annot,
 			})
 		}
 		legResults[out.mode] = retrievalResults
@@ -1220,6 +1221,7 @@ func (s *MilvusVectorStore) hybridSearchFallback(ctx context.Context, queryText 
 			Text:     rr.Text,
 			Score:    rr.Score,
 			Metadata: fusedMetadata,
+			Annot:    rr.Annot,
 		})
 	}
 	return fusedResults, nil
@@ -1343,12 +1345,19 @@ func (s *MilvusVectorStore) milvusResultToSearchResults(rs milvusclient.ResultSe
 			finalScore = *rawScoreVal
 		}
 
-		// 对齐 Python: metadata.setdefault("raw_score", raw_score_val)
-		if rawScoreVal != nil {
-			metadata["raw_score"] = *rawScoreVal
-		}
-		if rawScoreScaled != nil {
-			metadata["raw_score_scaled"] = *rawScoreScaled
+		// raw_score/raw_score_scaled 走 Annot 载体（2026-12-18 检索期标注
+		// carrier 化——原对齐 Python metadata.setdefault 行为迁出 metadata）
+		var resultAnnot *common.RetrievalAnnotations
+		if rawScoreVal != nil || rawScoreScaled != nil {
+			resultAnnot = &common.RetrievalAnnotations{}
+			if rawScoreVal != nil {
+				v := *rawScoreVal
+				resultAnnot.RawScore = &v
+			}
+			if rawScoreScaled != nil {
+				v := *rawScoreScaled
+				resultAnnot.RawScoreScaled = &v
+			}
 		}
 
 		searchResults = append(searchResults, common.SearchResult{
@@ -1356,6 +1365,7 @@ func (s *MilvusVectorStore) milvusResultToSearchResults(rs milvusclient.ResultSe
 			Text:     text,
 			Score:    finalScore,
 			Metadata: metadata,
+			Annot:    resultAnnot,
 		})
 	}
 	return searchResults

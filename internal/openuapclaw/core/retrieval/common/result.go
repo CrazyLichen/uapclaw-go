@@ -50,6 +50,14 @@ type RetrievalAnnotations struct {
 	GraphSourceTriples []GraphTriple
 	// TruncationReasons 图检索截断原因（去重追加）
 	TruncationReasons []string
+	// BaseScore rerank 前融合分（rerank_stage 写；rerank 分回写 Score 前保真）
+	BaseScore float64
+	// Expansion 查询扩展变体召回（RunRetrievePipeline ①阶段打标）
+	Expansion bool
+	// RawScore 源库原始分（chroma/milvus 度量换算保真；nil=未换算）
+	RawScore *float64
+	// RawScoreScaled 缩放到 [0,1] 的原始分（nil=未换算）
+	RawScoreScaled *float64
 }
 
 // RetrievalResult 检索结果数据模型。
@@ -101,6 +109,20 @@ func (r *RetrievalResult) MergeAnnot(src *RetrievalAnnotations) {
 	}
 	if src.GraphExpanded {
 		a.GraphExpanded = true
+	}
+	if src.Expansion {
+		a.Expansion = true
+	}
+	if src.BaseScore != 0 {
+		a.BaseScore = src.BaseScore
+	}
+	if src.RawScore != nil && (a.RawScore == nil || *src.RawScore > *a.RawScore) {
+		v := *src.RawScore
+		a.RawScore = &v
+	}
+	if src.RawScoreScaled != nil && (a.RawScoreScaled == nil || *src.RawScoreScaled > *a.RawScoreScaled) {
+		v := *src.RawScoreScaled
+		a.RawScoreScaled = &v
 	}
 	if len(src.GraphSourceTriples) > 0 {
 		seen := map[string]bool{}

@@ -2,11 +2,9 @@ package knowledgebase
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"sync"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
@@ -97,19 +95,30 @@ func RetrieveMultiKBWithSource(ctx context.Context, kbs []KnowledgeBase,
 	for i := range kbs {
 		kbID := kbs[i].Config().KBID
 		for _, r := range allResults[i] {
-			// 元数据可能是 nil，先兜底成空 map；再解析原始分字段，类型不对就整条中止。
+			// 元数据可能是 nil，先兜底成空 map。
 			meta := r.Metadata
 			if meta == nil {
 				meta = map[string]any{}
 			}
 			score := r.Score
-			rawScore, hasRaw, err := pyMetaFloat(meta, "raw_score", score)
-			if err != nil {
-				return nil, err
+			// 原始分读 Annot 载体（2026-12-18 carrier 化——pyMetaFloat 的
+			// metadata 类型错误中断类随载体强类型消亡；nil=源库未换算不参与取最大，
+			// 缺失回落本条 score，语义与 Python meta.get(key, score) 对齐）
+			var rawScore, rawScaled float64
+			hasRaw, hasScaled := false, false
+			if r.Annot != nil {
+				if r.Annot.RawScore != nil {
+					rawScore, hasRaw = *r.Annot.RawScore, true
+				}
+				if r.Annot.RawScoreScaled != nil {
+					rawScaled, hasScaled = *r.Annot.RawScoreScaled, true
+				}
 			}
-			rawScaled, hasScaled, err := pyMetaFloat(meta, "raw_score_scaled", score)
-			if err != nil {
-				return nil, err
+			if !hasRaw {
+				rawScore, hasRaw = score, true
+			}
+			if !hasScaled {
+				rawScaled, hasScaled = score, true
 			}
 
 			// 首次遇到这段文本就新建聚合项；再次遇到则把分数和原始分按最大值合并。
@@ -257,45 +266,4 @@ func pyTake(items []string, limit int) []string {
 		return items[:limit]
 	}
 	return items
-}
-
-// pyMetaFloat 读取元数据中的浮点字段，缺失时回落本条 score。
-// 对齐 Python `meta.get(key, score)` 与其后的 `if raw_score is not None`：
-//   - 键缺失 → 回落 score，且参与取最大（true）
-//   - 键存在但值为 None → 不参与取最大（false），装填时为 0
-//   - 键存在且为数值族（float32/float64/int/int32/int64/bool）→ 参与取最大（true）
-//   - 键存在但为 string/数组/对象等真非数值 → Python 的 max() 抛 TypeError
-//     中断整条聚合，Go 同样返回 155509（不静默跳过）
-func pyMetaFloat(meta map[string]any, key string, fallback float64) (float64, bool, error) {
-	v, ok := meta[key]
-	if !ok {
-		return fallback, true, nil
-	}
-	if v == nil {
-		return 0, false, nil
-	}
-	// 对齐 Python max() 接受的数值族：int/bool 同样可参与比较（bool 视作 1/0）。
-	// 只把 string/数组/对象等真非数值形态判为非法，避免自定义 store 写入整数分值时
-	// 整条多库聚合被中断。
-	switch n := v.(type) {
-	case float64:
-		return n, true, nil
-	case float32:
-		return float64(n), true, nil
-	case int:
-		return float64(n), true, nil
-	case int32:
-		return float64(n), true, nil
-	case int64:
-		return float64(n), true, nil
-	case bool:
-		if n {
-			return 1, true, nil
-		}
-		return 0, true, nil
-	}
-	return 0, false, exception.BuildError(
-		exception.StatusRetrievalKbMetadataTypeInvalid,
-		exception.WithMsg(fmt.Sprintf("metadata %q must be a number, got %T", key, v)),
-	)
 }

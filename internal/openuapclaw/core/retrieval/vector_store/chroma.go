@@ -654,6 +654,7 @@ func (s *ChromaVectorStore) HybridSearch(ctx context.Context, queryText string, 
 				Metadata: metadata,
 				DocID:    docID,
 				ChunkID:  chunkID,
+				Annot:    searchRes.Annot,
 			})
 		}
 		legResults[sr.mode] = retrievalResults
@@ -705,6 +706,7 @@ func (s *ChromaVectorStore) HybridSearch(ctx context.Context, queryText string, 
 			Text:     rr.Text,
 			Score:    rr.Score,
 			Metadata: metadata,
+			Annot:    rr.Annot,
 		})
 	}
 
@@ -1225,6 +1227,7 @@ func (s *ChromaVectorStore) chromaResultToSearchResults(result chromav2.QueryRes
 			v := float64(distGroups[0][idx])
 			rawScoreVal = &v
 		}
+		var resultAnnot *common.RetrievalAnnotations
 
 		var finalScore float64
 		var rawScoreScaled *float64
@@ -1261,11 +1264,19 @@ func (s *ChromaVectorStore) chromaResultToSearchResults(result chromav2.QueryRes
 			}
 		}
 
-		if rawScoreVal != nil {
-			metadata["raw_score"] = *rawScoreVal
-		}
-		if rawScoreScaled != nil {
-			metadata["raw_score_scaled"] = *rawScoreScaled
+		// raw_score/raw_score_scaled 走 Annot 载体（2026-12-18 检索期标注
+		// carrier 化——原对齐 Python metadata.setdefault 行为迁出 metadata）
+		if rawScoreVal != nil || rawScoreScaled != nil {
+			annot := &common.RetrievalAnnotations{}
+			if rawScoreVal != nil {
+				v := *rawScoreVal
+				annot.RawScore = &v
+			}
+			if rawScoreScaled != nil {
+				v := *rawScoreScaled
+				annot.RawScoreScaled = &v
+			}
+			resultAnnot = annot
 		}
 
 		searchResults = append(searchResults, common.SearchResult{
@@ -1273,6 +1284,7 @@ func (s *ChromaVectorStore) chromaResultToSearchResults(result chromav2.QueryRes
 			Text:     text,
 			Score:    finalScore,
 			Metadata: metadata,
+			Annot:    resultAnnot,
 		})
 	}
 
