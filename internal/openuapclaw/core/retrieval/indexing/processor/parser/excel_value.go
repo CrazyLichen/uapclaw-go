@@ -163,6 +163,7 @@ func excelSheetRows(filePath string) ([]excelSheet, error) {
 //   - master 为文本时强制字符串语义（Python cell.data_type="s"，防止 "=1+2"、
 //     "#N/A" 等字面量被二次解释）——Go cellValue 侧经 excelCellValue 已按
 //     字面量还原，master 覆盖后类型随 master
+//
 // 百分比物化（Python _materialize_percentage_cells，env DOCREADER_XLSX_PERCENT_AS_TEXT
 // 默认关）不移植；xlsx_repair.py 三修复为 openpyxl 专属严格性（excelize 宽容）
 // ——spec §17 登记。

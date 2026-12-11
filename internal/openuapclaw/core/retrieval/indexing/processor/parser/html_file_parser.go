@@ -14,9 +14,9 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/markusmobius/go-trafilatura"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/dlclark/regexp2"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 )
 
@@ -339,8 +339,8 @@ func htmlList(sel *goquery.Selection, tag string, depth int) string {
 			}
 			indent := strings.Repeat("  ", depth)
 			liClone := s.Clone()
-				liClone.Find("ul,ol").Remove()
-				text := htmlInline(liClone)
+			liClone.Find("ul,ol").Remove()
+			text := htmlInline(liClone)
 			nested := ""
 			s.Children().Each(func(_ int, c *goquery.Selection) {
 				cn := strings.ToLower(goquery.NodeName(c))

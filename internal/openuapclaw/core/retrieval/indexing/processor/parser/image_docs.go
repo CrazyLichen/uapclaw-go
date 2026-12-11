@@ -10,7 +10,6 @@ package parser
 import (
 	"fmt"
 
-
 	"github.com/uapclaw/uapclaw-go/internal/common/sourceloc"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 )
@@ -72,4 +71,3 @@ func imageBBoxOf(img sourceloc.PageImage) *sourceloc.BBox {
 	b := img.BBox
 	return &b
 }
-
