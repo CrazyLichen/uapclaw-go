@@ -249,6 +249,14 @@ func (f *RetrievalKBFactory) Config(kbID string) (KBConfig, bool) {
 	return cfg, ok
 }
 
+// GraphStrategy 读取库级图扩展策略（config_json retrieval 段 graph_strategy；
+// 未登记/未配置回落空串 = beam 默认，兼容存量）。
+func (f *RetrievalKBFactory) GraphStrategy(kbID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.configs[kbID].GraphStrategy
+}
+
 // CreateKnowledgeBase 构造检索用 KB 实例（30.6b spec §2；读侧组件取 factory
 // 缓存单例，与 CreateIndexer 同源——不新建装配路径）。kbType 由调用方从
 // kb_info 行传入（factory 不读台账，保持单一职责）。
@@ -357,6 +365,22 @@ func (f *RetrievalKBFactory) createKnowledgeBase(kbID, kbType string,
 				Msg("kb entity store creation failed, entity pool disabled")
 		} else if entityStore != nil {
 			kb.SetEntityStore(entityStore)
+		}
+		// 关系独立 collection 存储（kb_{id}_relations）：LightRAG 复刻
+		// OneHop 策略读侧入口（2026-12-11 spec §二/§三）。构造失败软降级同款
+		relationStore, err := f.buildEntityStoreLocked(kbID, cfg, store)
+		if err != nil {
+			logger.Warn(logComponent).Str("kb_id", kbID).Err(err).
+				Msg("kb relation store creation failed, one-hop strategy disabled")
+		} else if relationStore != nil {
+			vsConfigName := knowledgebase.RelationCollectionName(kbID)
+			if sw, ok := relationStore.(interface {
+				CollectionName() string
+				SetCollectionName(string)
+			}); ok {
+				sw.SetCollectionName(vsConfigName)
+			}
+			kb.SetRelationStore(relationStore)
 		}
 		return kb, nil
 	}

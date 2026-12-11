@@ -17,6 +17,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/utils"
@@ -41,6 +42,12 @@ type GraphRetriever struct {
 	chunkCollection string
 	// tripleCollection 三元组集合名
 	tripleCollection string
+	// entityStore 实体独立 collection 存储（OneHop 策略入口；nil = 策略不可用）
+	entityStore vector_store.VectorStore
+	// relationStore 关系独立 collection 存储（OneHop 策略入口；nil = 策略不可用）
+	relationStore vector_store.VectorStore
+	// llm 关键词抽取 LLM 客户端（OneHop 策略消费；nil = query 全文直查降级）
+	llm model_clients.BaseModelClient
 	// indexType 索引类型（"" = Python None；上层 GraphKB 注入）
 	indexType string
 }
@@ -92,6 +99,21 @@ func WithGraphChunkCollection(name string) GraphRetrieverOption {
 // WithGraphTripleCollection 设置三元组集合名。
 func WithGraphTripleCollection(name string) GraphRetrieverOption {
 	return func(g *GraphRetriever) { g.tripleCollection = name }
+}
+
+// WithGraphEntityStore 设置实体独立 collection 存储（OneHop 策略入口）。
+func WithGraphEntityStore(s vector_store.VectorStore) GraphRetrieverOption {
+	return func(g *GraphRetriever) { g.entityStore = s }
+}
+
+// WithGraphRelationStore 设置关系独立 collection 存储（OneHop 策略入口）。
+func WithGraphRelationStore(s vector_store.VectorStore) GraphRetrieverOption {
+	return func(g *GraphRetriever) { g.relationStore = s }
+}
+
+// WithGraphLLMClient 设置关键词抽取 LLM 客户端（OneHop 策略消费）。
+func WithGraphLLMClient(c model_clients.BaseModelClient) GraphRetrieverOption {
+	return func(g *GraphRetriever) { g.llm = c }
 }
 
 // NewGraphRetriever 创建图检索器。
@@ -252,8 +274,18 @@ func (g *GraphRetriever) Retrieve(ctx context.Context, query string, topK int, s
 			Msg("[graph] seed triple query failed, fallback to chunk-anchored path")
 		seedTriples = nil
 	}
+	// 图扩展内核按配置策略分发（graph_strategy：beam=现状 / one_hop=LightRAG
+	// 复刻，2026-12-11 spec；未知名字在工厂内报错不静默回退）
+	strategyName := ""
+	if options.GraphStrategy != nil {
+		strategyName = *options.GraphStrategy
+	}
+	strategy, serr := NewGraphSearchStrategy(strategyName, g)
+	if serr != nil {
+		return nil, serr
+	}
 	// Python graph_expansion(max_length=graph_hops) kwargs 透传
-	return g.GraphExpansion(ctx, query, chunkResults, seedTriples, &topK, mode, append(opts, WithRetrieveGraphHops(graphHops))...)
+	return strategy.Expand(ctx, query, chunkResults, seedTriples, &topK, mode, append(opts, WithRetrieveGraphHops(graphHops))...)
 }
 
 // GraphExpansion 图扩展。

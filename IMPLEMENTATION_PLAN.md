@@ -1596,3 +1596,4 @@ go test -cover -tags=!integration,!llm,!e2e ./...
 **验证点**：工单 WS 建会话→附件落盘→首提挂起→结构化应答→命中方案整段 chat.final→确认卡→确认解决→历史库沉淀+演进信号全链可用；断线重连 history.get 补增量重弹卡；聊天模式 diagnose_problem 同链可用。
 
 **实施顺序**（自底向前）：31.1 地基 → 31.2 判定纯函数 → 31.3-31.8 六节点逐个（每节点独立提交独立绿）→ 31.9 图装配 → 31.10 诊断 runner → 31.11 聊天接入 → 31.12 测试收口。
+> 2026-12-11：13.28 图检索策略工厂完成（LightRAG 一比一复刻扩展策略）：GraphSearchStrategy 接口 + 工厂（graph_strategy=beam 现状 / one_hop=LightRAG kg_query 检索链复刻）+ OneHopStrategy 全链（keywords_extraction 提示词逐字复制 + 实体/关系向量命中 + 邻边近似 + WEIGHT/VECTOR chunk 双选择法逐字移植 + RRF 融合）+ 索引侧 KV Profiling 行落库（kb_{id}_entities 增强行 + kb_{id}_relations 新 collection，compute_mdhash_id 对齐）+ 配置全链（RetrievalConfig.GraphStrategy → kbadmin graph_strategy → GraphKB 透传，kbsearch 节点零改动）。覆盖率 89.3%；偏差 8 项登记 spec §五。设计：docs/superpowers/specs/2026-12-11-lightrag-onehop-graph-strategy-design.md（LightRAG 真相源 /home/opensource/LightRAG）

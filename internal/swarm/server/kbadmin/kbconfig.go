@@ -83,6 +83,10 @@ type KBConfig struct {
 	// Enhance AI 增强（问题生成）库级配置（2026-12-10 恢复；文档级
 	// DocParseOverride.Enhance 整体覆盖；都不存在 = 关闭）
 	Enhance EnhanceConfig `json:"enhance"`
+	// GraphStrategy 图扩展策略（graph 类型库检索段 graph_strategy 键：
+	// "beam"=默认 / "one_hop"=LightRAG 复刻；2026-12-11 spec §三。
+	// 31.5m 摘除检索配置段后此处是唯一的库级图检索配置入口）
+	GraphStrategy string `json:"graph_strategy"`
 }
 
 // RerankConfig per-KB rerank 配置（与 EmbeddingEndpointConfig 同构；空段回落全局默认）

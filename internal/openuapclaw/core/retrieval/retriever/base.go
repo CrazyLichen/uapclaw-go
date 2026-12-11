@@ -83,6 +83,10 @@ type RetrieveOptions struct {
 	// 属"写了不消费"的死参数字面复刻（13.19 计划行承诺，13.27 spec §8-14）。
 	// 非指针：map 零值 nil 即"未设置"，与 Python Optional[Dict] 同义。
 	Filters map[string]any
+	// GraphStrategy 图扩展策略名（graph_strategy：beam=13.23 现状默认 /
+	// one_hop=LightRAG 复刻，2026-12-11 spec）。指针类型区分"未设"与空串；
+	// nil 或空串回落 beam（存量库兼容）。仅 GraphRetriever.Retrieve 消费。
+	GraphStrategy *string
 }
 
 // RetrieveOption RetrieveOptions 的函数选项。
@@ -129,6 +133,12 @@ func WithRetrieveGraphExpansion(v bool) RetrieveOption {
 // 均不消费（死参数字面复刻，见 RetrieveOptions.Filters 注释）。
 func WithRetrieveFilters(filters map[string]any) RetrieveOption {
 	return func(o *RetrieveOptions) { o.Filters = filters }
+}
+
+// WithRetrieveGraphStrategy 设置图扩展策略名的 RetrieveOption
+// （beam / one_hop；空串回落 beam）。
+func WithRetrieveGraphStrategy(v string) RetrieveOption {
+	return func(o *RetrieveOptions) { o.GraphStrategy = &v }
 }
 
 // WithSparseScoreThreshold 设置关键词腿融合前阈值（31.5i WeKnora

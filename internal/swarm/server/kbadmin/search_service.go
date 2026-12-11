@@ -198,6 +198,9 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		// rerank 后一律回父块正文（渲染上下文完整）；界面呈现子块走 metadata
 		// child_text（呈现层特殊处理），不再关闭父块展开
 		ParentExpansion: nil,
+		// graph_strategy 库级配置（config_json retrieval 段；beam 默认/空串
+		// 兼容存量——kbconfig.go KBConfig.GraphStrategy）
+		GraphStrategy: s.kbFactory.GraphStrategy(req.KBID),
 	}
 	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；
 	// 2026-12-18 用户拍板：无请求级阈值 → 编排层默认 0.15 对齐 WeKnora

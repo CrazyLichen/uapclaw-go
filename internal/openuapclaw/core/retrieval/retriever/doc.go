@@ -13,7 +13,7 @@
 //
 //	retriever/
 //	├── doc.go                 # 包文档
-//	├── base.go                # Retriever 接口 + RetrievalMode + RetrieveOptions（13.21 平铺 Alpha + 13.23 三潜伏字段 + 13.25 GraphExpansion）
+//	├── base.go                # Retriever 接口 + RetrievalMode + RetrieveOptions（13.21 平铺 Alpha + 13.23 三潜伏字段 + 13.25 GraphExpansion + graph_strategy 选项）
 //	├── capability.go          # 能力接口五件套（13.23，hasattr/getattr 同构）
 //	├── vector_retriever.go    # VectorRetriever 向量检索器
 //	├── sparse_retriever.go    # SparseRetriever 稀疏检索器（BM25）
@@ -21,7 +21,10 @@
 //	├── graph_numeric.go       # 余弦打分 + topk（13.23，gonum Norm）
 //	├── graph_beam_search.go   # TripleBeamSearch beam search（13.23 图扩展核心算法）
 //	├── graph_fetch.go         # Milvus/Chroma 过滤查询 fetch 层（13.23）
-//	├── graph_retriever_impl.go # GraphRetriever 图检索器（13.23 主链）
+//	├── graph_retriever_impl.go # GraphRetriever 图检索器（13.23 主链；扩展内核按 graph_strategy 分发）
+//	├── graph_strategy.go      # GraphSearchStrategy 策略工厂（2026-12-11 LightRAG 复刻 spec：beam=现状/one_hop=LightRAG）
+//	├── graph_one_hop.go       # OneHopStrategy（LightRAG kg_query 检索链一比一复刻）
+//	├── graph_one_hop_prompts.go # keywords_extraction 提示词逐字复制
 //	└── agentic_retriever.go   # AgenticRetriever 多跳 agentic 检索器（13.25，GeAR 策略）
 //
 // 对应 Python 代码：

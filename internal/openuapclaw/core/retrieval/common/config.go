@@ -92,6 +92,11 @@ type RetrievalConfig struct {
 	ParentExpansion *bool
 	// GraphExpansion 是否启用图扩展
 	GraphExpansion bool
+	// GraphStrategy 图扩展策略名（2026-12-11 LightRAG 复刻 spec §三：
+	// "beam"=13.23 现状默认（空串同）/"one_hop"=LightRAG 一跳扩展复刻；
+	// 未知值在 retriever 工厂内报错不静默回退）。kbadmin config_json
+	// retrieval 段 graph_strategy 键透传
+	GraphStrategy string
 	// Filters 元数据过滤条件
 	Filters map[string]any
 }
