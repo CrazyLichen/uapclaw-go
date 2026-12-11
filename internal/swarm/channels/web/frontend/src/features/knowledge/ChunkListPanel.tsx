@@ -59,6 +59,9 @@ export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanel
   const [total, setTotal] = useState(0);
   const [typeFilter, setTypeFilter] = useState('');
   const [offset, setOffset] = useState(0);
+  // pageSize 每页条数（2026-12-18 反馈①：此前 CHUNK_PAGE_SIZE 写死、
+  // onPageSizeChange 空实现——下拉切换 20/50/10 无效）
+  const [pageSize, setPageSize] = useState(CHUNK_PAGE_SIZE);
   const [error, setError] = useState('');
   // 行内编辑态（单卡片：editingChunkId 命中即展开 textarea）
   const [editingChunkId, setEditingChunkId] = useState<string | null>(null);
@@ -89,8 +92,16 @@ export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanel
   useEffect(() => { void reload(); }, [reload]);
 
   const visible = useMemo(() => filterByType(chunks ?? [], typeFilter), [chunks, typeFilter]);
-  const page = useMemo(() => paginate(visible, offset), [visible, offset]);
+  const page = useMemo(() => paginate(visible, offset, pageSize), [visible, offset, pageSize]);
   const types = useMemo(() => chunkTypes(chunks ?? []), [chunks]);
+
+  // 2026-12-18 反馈②：过滤/删除使结果缩水时把当前页钳回有效范围——
+  // 此前 offset 不重置不钳制，非首页点类型过滤切到空区间恒「无结果」
+  useEffect(() => {
+    const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
+    const curPage = Math.floor(offset / pageSize) + 1;
+    if (curPage > totalPages) setOffset((totalPages - 1) * pageSize);
+  }, [visible.length, pageSize, offset]);
 
   // saveEdit 行内保存（乐观锁 revision；冲突提示并按 latest 重拉刷新卡片）
   const saveEdit = useCallback(async (chunk: KBChunkItem) => {
@@ -200,7 +211,7 @@ export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanel
         <button
           key="" type="button"
           className={`rounded px-2 py-0.5 ${typeFilter === '' ? 'bg-blue-500 text-white' : 'border'}`}
-          data-testid="chunk-type-all" onClick={() => setTypeFilter('')}
+          data-testid="chunk-type-all" onClick={() => { setTypeFilter(''); setOffset(0); }}
         >
           {t('knowledge.docStatus.all')}
         </button>
@@ -208,7 +219,7 @@ export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanel
           <button
             key={ty} type="button"
             className={`rounded px-2 py-0.5 ${typeFilter === ty ? 'bg-blue-500 text-white' : 'border'}`}
-            data-testid={`chunk-type-${ty}`} onClick={() => setTypeFilter(ty)}
+            data-testid={`chunk-type-${ty}`} onClick={() => { setTypeFilter(ty); setOffset(0); }}
           >
             {tChunkType(ty)}
           </button>
@@ -369,12 +380,12 @@ export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanel
       </div>
       <Pagination
         className="chunk-list__pager border-t px-4 py-1.5 text-xs"
-        page={Math.floor(offset / CHUNK_PAGE_SIZE) + 1}
-        totalPages={Math.max(1, Math.ceil(visible.length / CHUNK_PAGE_SIZE))}
+        page={Math.floor(offset / pageSize) + 1}
+        totalPages={Math.max(1, Math.ceil(visible.length / pageSize))}
         total={visible.length}
-        pageSize={CHUNK_PAGE_SIZE}
-        onPageChange={(p) => setOffset((p - 1) * CHUNK_PAGE_SIZE)}
-        onPageSizeChange={() => undefined}
+        pageSize={pageSize}
+        onPageChange={(p) => setOffset((p - 1) * pageSize)}
+        onPageSizeChange={(n) => { setPageSize(n); setOffset(0); }}
       />
       {locateDoc && (
         <DocLocateView
