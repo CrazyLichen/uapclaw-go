@@ -48,6 +48,7 @@ import (
 	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
+	modelcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
 	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
@@ -3472,17 +3473,32 @@ func (d *DeepAdapter) setAppliedModel(model *llm.Model) {
 }
 
 // resolveModelForRequest 根据请求中的 model_name 参数查找对应模型。
-// Python: JiuWenClawDeepAdapter._resolve_model_for_request() (line 1595-1612)
+// Python: interface_deep.py _resolve_model_for_request()（:8753 起）+
+// _requested_model_name() 个人版分支（:8612-8668）。
 //
 // 支持两种格式：
 //   - 纯 model_name：查找 is_default=true 的条目
 //   - {model_name}#{index}：查找指定索引的条目
+//
+// Python 个人版分支的步骤顺序：①params["model_selection"]（挂账 ⤴️）
+// ②会话级 model_selection store ③legacy model_name / 会话存储名。
+// 企业版分支（_enterprise_requested_model_name :8576-8601）挂账不实现。
 func (d *DeepAdapter) resolveModelForRequest(req *schema.AgentRequest) *llm.Model {
 	params := parseParams(req.Params)
 	requested := ""
 	if v, ok := params["model_name"]; ok {
 		if s, ok := v.(string); ok {
 			requested = strings.TrimSpace(s)
+		}
+	}
+	// Python 个人版分支：会话级选择 store 优先于 legacy model_name
+	// （interface_deep.py:8629-8646，"Stable explicit/session selections
+	// win over legacy display names"）。
+	if req.SessionID != nil {
+		if sessionID := strings.TrimSpace(*req.SessionID); sessionID != "" {
+			if model := d.resolveSessionSelectionModel(sessionID); model != nil {
+				return model
+			}
 		}
 	}
 	if requested == "" {
@@ -3505,7 +3521,85 @@ func (d *DeepAdapter) resolveModelForRequest(req *schema.AgentRequest) *llm.Mode
 	return model
 }
 
-// applyModelToReactAgent 将解析后的模型应用到 ReActAgent 并同步 adapter 模型字段。
+// resolveSessionSelectionModel 消费会话级模型选择（session.selection.set 落盘的
+// model_selection），返回对应模型实例；无选择或不可解析时返回 nil（调用方
+// 继续走 legacy model_name / 默认模型回退）。
+// Python: interface_deep.py:8629-8646 _requested_model_name 个人版分支的
+// get_session_model_selection 段。
+//
+// 已知偏差（挂账 ⤴️，2026-12-26 裁决：稳定 ID 路由与请求级 model_selection
+// 解析本批不实现）：
+//  1. Python 命中后返回稳定引用 "model:<id>[:<route_id>]" 并交
+//     _resolve_stable_model（:8788 起）按内容指纹缓存构建模型，配置编辑免
+//     重启生效；Go 稳定 ID 路由未实现，本方法改为经 ModelCatalog 按
+//     model_id 定位 model_name 后查既有模型缓存，配置热编辑不随本路径生效。
+//  2. model_group 引用与 route_id 路由挂账，命中时降级回退并告警日志。
+//  3. 选中模型已删除时 Python 走 ModelSelectionResolver.choose 当前默认；
+//     Go 回退 adapter 当前默认模型快照（d.model）。
+func (d *DeepAdapter) resolveSessionSelectionModel(sessionID string) *llm.Model {
+	selection, err := modelcommon.GetSessionModelSelection(sessionID)
+	if err != nil {
+		// Python: except ValueError → logger.warning("invalid session id
+		// while resolving model selection: %r")
+		logger.Warn(logComponent).
+			Str("session_id", sessionID).
+			Err(err).
+			Msg("invalid session id while resolving model selection")
+		return nil
+	}
+	if selection == nil {
+		// Python: selection is None → 继续后续回退步骤
+		return nil
+	}
+	catalog := modelcommon.NewModelCatalog(d.configBaseSnapshot())
+	if !catalog.HasSelection(selection) {
+		// Python: logger.info("session %s selects deleted %s %s; using
+		// current default", ...)
+		logger.Info(logComponent).
+			Str("session_id", sessionID).
+			Str("selection_type", selection.Type).
+			Str("selection_id", selection.ID).
+			Msg("session selects deleted model; using current default")
+		return d.modelSnapshot()
+	}
+	// 偏差 2：model_group 路由挂账，降级回退。
+	if selection.Type != "model" {
+		logger.Warn(logComponent).
+			Str("session_id", sessionID).
+			Str("selection_type", selection.Type).
+			Str("selection_id", selection.ID).
+			Msg("model_group selection routing not implemented yet; falling back")
+		return nil
+	}
+	hit, ok := catalog.Snapshot.ByID[selection.ID]
+	if !ok {
+		return nil
+	}
+	mcc, _ := hit.Entry["model_client_config"].(map[string]any)
+	modelName, _ := mcc["model_name"].(string)
+	alias, _ := hit.Entry["alias"].(string)
+	// 偏差 1：经 model_name 查既有缓存（buildModelCacheFromDefaults 的
+	// {model_name}#{index} / 纯名 / 别名三形态 key）。
+	_, cache, nameToKeys := d.modelsSnapshot()
+	for _, candidate := range []string{modelName, alias} {
+		if candidate == "" {
+			continue
+		}
+		if m, ok := cache[candidate]; ok {
+			return m
+		}
+		if keys, ok := nameToKeys[candidate]; ok && len(keys) > 0 {
+			if m, ok := cache[keys[0]]; ok {
+				return m
+			}
+		}
+	}
+	logger.Warn(logComponent).
+		Str("session_id", sessionID).
+		Str("model_name", modelName).
+		Msg("session model selection not found in adapter model cache; falling back")
+	return nil
+}
 // Python: JiuWenClawDeepAdapter._apply_model_to_react_agent(resolved_model)
 // （非流式/流式/team 三条路径共用的模型应用逻辑，抽出消重）
 func (d *DeepAdapter) applyModelToReactAgent(resolvedModel *llm.Model) {
