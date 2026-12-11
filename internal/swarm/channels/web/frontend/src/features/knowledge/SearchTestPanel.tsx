@@ -264,11 +264,14 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
               )}
               {(hits ?? []).map((hit, i) => {
                 const locators = describeLocators(parseLocators(hit.locators));
-                // 31.5d：条目级命中来源（legs 精确 > 模式级 source 兜底；未知值不渲染徽标。
-                // 2026-12-10：generated_question 独立徽标退役——gq 换回正文，
-                // 问题增强走独立 gq_hit 徽标，与腿/图扩展并存）
-                const LEGS_KEYS = ['vector', 'sparse', 'hybrid', 'vector+sparse'] as const;
-                const legsBadge = (hit.legs ?? hit.source) as typeof LEGS_KEYS[number] | '';
+                // 2026-12-18：rerank 后命中正文=父块（LLM 渲染上下文）；界面呈现
+                // 子块走 metadata.child_text（呈现层特殊处理，缺省回落 hit.text）
+                const childText = typeof (hit.metadata as Record<string, unknown> | undefined)?.child_text === 'string'
+                  ? (hit.metadata as Record<string, string>).child_text
+                  : undefined;
+                // 31.5d：条目级命中来源（legs 精确 > 生成问题 > 模式级 source 兜底；未知值不渲染徽标）
+                const LEGS_KEYS = ['vector', 'sparse', 'hybrid', 'vector+sparse', 'generated_question'] as const;
+                const legsBadge = (hit.legs ?? (hit.source === 'generated_question' ? 'generated_question' : hit.source)) as typeof LEGS_KEYS[number] | '';
                 const legsKnown = LEGS_KEYS.includes(legsBadge as typeof LEGS_KEYS[number]);
                 return (
                   <button
@@ -331,28 +334,6 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                           })}
                         </span>
                       )}
-                      {/* 问题增强标志（gq 行换回正文命中；与腿/图扩展并存） */}
-                      {hit.gq_hit && (
-                        <span
-                          className="search-hit__gq rounded bg-amber-100 px-1.5 py-0.5 text-amber-700 dark:bg-amber-900 dark:text-amber-300"
-                          data-testid={`search-hit-gq-${i}`}
-                        >
-                          {t('knowledge.hitGQ', { defaultValue: '问题增强' })}
-                        </span>
-                      )}
-                      {/* 命中生成问题列表（gq 行换回正文时捕获；与三元组行分开展示） */}
-                      {hit.questions && hit.questions.length > 0 && (
-                        <span
-                          className="search-hit__gq-questions text-text-secondary"
-                          data-testid={`search-hit-gq-questions-${i}`}
-                          title={hit.questions.join('；')}
-                        >
-                          {t('knowledge.hitQuestions', {
-                            defaultValue: '问题增强: {{summary}}',
-                            summary: hit.questions.join('；'),
-                          })}
-                        </span>
-                      )}
                       {hit.file_name && (
                         <span className="rounded bg-secondary px-1.5 py-0.5 text-text-secondary" data-testid={`search-hit-doc-${i}`}>
                           {hit.file_name}
@@ -362,7 +343,8 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                         <span className="text-text-secondary" data-testid={`search-hit-locators-${i}`}>{locators}</span>
                       )}
                     </div>
-                    <div className={expandedHits.has(i) ? 'search-hit__text whitespace-pre-wrap text-sm' : 'search-hit__text line-clamp-3 text-sm'}>{hit.text}</div>
+                    {/* 正文：默认命中子块（呈现契约）；展开切换父块全文（渲染上下文） */}
+                    <div className={expandedHits.has(i) ? 'search-hit__text whitespace-pre-wrap text-sm' : 'search-hit__text line-clamp-3 text-sm'}>{expandedHits.has(i) ? hit.text : (childText ?? hit.text)}</div>
                     {/* 31.5h：显式双入口（WeKnora 引文即点即定位对齐）+ 正文展开切换 */}
                     <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid={`search-hit-locate-${i}`} onClick={() => void handleOpenLocate(hit)}>
@@ -372,7 +354,7 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                         {t('knowledge.chunkDetailTitle')}
                       </button>
                       <button type="button" className="ml-auto text-xs text-text-secondary" data-testid={`search-hit-expand-${i}`} onClick={() => setExpandedHits((cur) => { const n = new Set(cur); if (n.has(i)) { n.delete(i); } else { n.add(i); } return n; })}>
-                        {expandedHits.has(i) ? t('knowledge.hitCollapse', { defaultValue: '收起' }) : t('knowledge.hitExpand', { defaultValue: '展开全文' })}
+                        {expandedHits.has(i) ? t('knowledge.hitCollapse', { defaultValue: '收起' }) : (childText ? t('knowledge.hitExpandParent', { defaultValue: '展开父块全文' }) : t('knowledge.hitExpand', { defaultValue: '展开全文' }))}
                       </button>
                     </div>
                   </button>
@@ -398,7 +380,9 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
             blobUrl={locate.blobUrl}
             fileName={locate.fileName}
             locators={parseLocators(locate.hit.locators)}
-            scope={locate.hit.text}
+            scope={typeof (locate.hit.metadata as Record<string, unknown> | undefined)?.child_text === 'string'
+              ? (locate.hit.metadata as Record<string, string>).child_text
+              : locate.hit.text}
             sentence={query}
             onOpenDetail={() => void handleOpenChunkFromViewer(locate.hit)}
             onClose={() => setLocate(null)}
