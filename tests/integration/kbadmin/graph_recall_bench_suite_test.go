@@ -29,33 +29,38 @@ const (
 	lightRAGDocsDir = "/home/opensource/LightRAG/docs"
 	// benchTopK 检索 top_k
 	benchTopK = 10
+	// benchCorpusCap 语料收敛上限（ark 免费档限速：429 AccountRateLimitExceeded
+	// 实测，26 篇连发必触；收敛到 15 篇 + 文档间步调）
+	benchCorpusCap = 8
+	// benchUploadPace 文档间上传步调（限速窗内匀速）
+	benchUploadPace = 20 * time.Second
 )
 
 // benchQuerySet 实测查询集（单跳/多跳/条件混合；golden=期望命中文档名子串，
 // 标注依据语料文档标题——doc 级 Recall 判定口径）。
 var benchQuerySet = []struct {
 	Query  string
-	Golden []string // 任一命中即 doc 命中
+	Golden []string // 任一命中即 doc 命中（标注依据语料文档主题）
 }{
-	{Query: "文件处理管道如何解析文档并切分文本块", Golden: []string{"FileProcessingPipeline"}},
-	{Query: "API 服务器如何启动和配置端口", Golden: []string{"LightRAG-API-Server"}},
-	{Query: "Docker 部署需要哪些环境变量", Golden: []string{"DockerDeployment"}},
-	{Query: "配置存储的设计契约是什么", Golden: []string{"ConfigurationStorage"}},
-	{Query: "文件快照如何持久化和恢复", Golden: []string{"FileBackedSnapshot"}},
-	{Query: "管道并发是怎么约束的", Golden: []string{"PipelineConcurrency"}},
-	{Query: "PDF 解析的预算如何控制", Golden: []string{"PdfExtractionBudget"}},
-	{Query: "PostgreSQL 向量过滤搜索怎么用", Golden: []string{"PgVectorFilteredSearch"}},
-	{Query: "图谱的单写者约束是什么", Golden: []string{"NetworkXSingleWriter"}},
-	{Query: "向量空间的来源追溯怎么做", Golden: []string{"VectorSpaceProvenance"}},
-	{Query: "上传文档后解析失败的恢复流程是什么", Golden: []string{"PurgeRecovery", "FileProcessingPipeline"}},
-	{Query: "内容哈希在去重时如何选择持有者", Golden: []string{"ContentHashHolderSelection"}},
+	{Query: "如何在 Apple container 上运行 LightRAG 存储栈", Golden: []string{"AppleContainerSetup"}},
+	{Query: "查询和文档使用不同嵌入模型怎么配置", Golden: []string{"AsymmetricEmbedding"}},
+	{Query: "CLI 客户端怎么传 API key 认证", Golden: []string{"ClientCLI"}},
+	{Query: "WebUI 前端如何构建", Golden: []string{"FrontendBuildGuide"}},
+	{Query: "交互式配置向导怎么启动", Golden: []string{"InteractiveSetup"}},
+	{Query: "MCP 服务器怎么安装到 Claude Desktop", Golden: []string{"MCPServer"}},
+	{Query: "Milvus 索引参数通过什么方式配置", Golden: []string{"MilvusConfigurationGuide"}},
+	{Query: "离线环境怎么部署 LightRAG", Golden: []string{"OfflineDeployment"}},
+	{Query: "离线部署时镜像已经预配置了什么", Golden: []string{"OfflineDeployment", "DockerDeployment"}},
+	{Query: "MCP 服务器安装时会带上哪些额外依赖", Golden: []string{"MCPServer"}},
 }
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// GraphRecallBenchSuite 三库召回对比套件。
+// GraphRecallBenchSuite 三库召回对比套件（挂 enhance e2e ark 基座——真实
+// config.yaml models.defaults 提供 chat LLM，graph 库三元组抽取依赖它；
+// KBParsePipelineSuite 基座无 models.defaults，graph 库抽取静默跳过）。
 type GraphRecallBenchSuite struct {
-	KBParsePipelineSuite
+	KBEnhanceE2EArkSuite
 }
 
 // benchResult 单库实测结果。
@@ -98,19 +103,37 @@ func (s *GraphRecallBenchSuite) loadBenchCorpus() map[string][]byte {
 	if len(corpus) < 10 {
 		t.Skipf("语料文档不足（%d 篇），跳过实测", len(corpus))
 	}
+	// 语料收敛：仅取 ≤40KB 中小文档（大文档单篇 chunk 数即触发 ark 账号级
+	// RPM 限速——FileProcessingPipeline 160KB 实测 429）+ 上限 N + 按名排序
+	const maxDocBytes = 20 << 10
+	names := make([]string, 0, len(corpus))
+	for name := range corpus {
+		if len(corpus[name]) > maxDocBytes {
+			delete(corpus, name)
+		}
+	}
+	for name := range corpus {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	if len(corpus) > benchCorpusCap {
+		capped := make(map[string][]byte, benchCorpusCap)
+		for _, name := range names[:benchCorpusCap] {
+			capped[name] = corpus[name]
+		}
+		corpus = capped
+	}
 	return corpus
 }
 
 // setupBenchKB 建库（kind=document 简单库 / kind=graph 图库 + graph_strategy）。
 func (s *GraphRecallBenchSuite) setupBenchKB(kbID, kind, strategy string) {
-	embJSON, ok := arkEmbedCfgEmbedding()
-	if !ok {
+	if _, ok := arkKey(); !ok {
 		s.T().Skip("ARK_CODING_API_KEY 未注入，跳过实测")
 	}
-	s.ensureVec0ForTestBinary()
 	cfgJSON := fmt.Sprintf(
-		`{"embedding":%s,"store":{"provider":"sqlite"},"graph_strategy":%q,"retrieval":{"index_type":"hybrid","use_generated_questions":false}}`,
-		embJSON, strategy)
+		`{"graph_strategy":%q,"chunker":{"chunk_size":2048,"chunk_overlap":100},"retrieval":{"index_type":"hybrid","use_generated_questions":false}}`,
+		strategy)
 	rid := s.env.Send("kb.kb.create", map[string]any{
 		"id": kbID, "name": "召回实测-" + kbID, "type": kind, "config_json": cfgJSON,
 	}, "", false)
@@ -133,21 +156,48 @@ func (s *GraphRecallBenchSuite) uploadBenchCorpus(kbID string, corpus map[string
 			s.T().Logf("%s: upload_complete 失败: %v", name, resp.Payload)
 			continue
 		}
-		task := s.awaitZhipuStatus(kbID, 300*time.Second)
+		task := s.awaitE2EStatus(kbID, 300*time.Second)
 		if task == nil || task["status"] != "completed" {
 			msg := s.logDocError(task["doc_id"])
-			if isQuotaErr(msg) {
-				s.T().Skipf("ark 配额不可用，跳过实测: %s", msg)
+			if isQuotaErr(msg) || strings.Contains(msg, "429") {
+				// 限速：等一个窗口后重试一次（batch_reparse 建新任务行）
+				s.T().Logf("%s: 限速/配额，等待 65s 重试", name)
+				time.Sleep(65 * time.Second)
+				rid2 := s.env.Send("kb.doc.batch_reparse", map[string]any{
+					"ids": []any{task["doc_id"]},
+				}, "", false)
+				resp2 := s.env.AwaitUnary(rid2)
+				if resp2.OK {
+					task = s.awaitE2EStatus(kbID, 300*time.Second)
+				}
 			}
-			s.T().Logf("%s: 解析未完成 status=%v msg=%s", name, task["status"], msg)
+			if task == nil || task["status"] != "completed" {
+				if msg2 := s.logDocError(task["doc_id"]); isQuotaErr(msg2) || strings.Contains(msg2, "429") {
+					s.T().Skipf("ark 配额不可用，跳过实测: %s", msg2)
+				}
+				s.T().Logf("%s: 解析未完成 status=%v msg=%s", name, task["status"], s.logDocError(task["doc_id"]))
+			}
 		}
+		time.Sleep(benchUploadPace)
 	}
 }
 
-// runBenchQueries 跑查询集并统计指标。
-func (s *GraphRecallBenchSuite) runBenchQueries(kbID string) benchResult {
+// runBenchQueries 跑查询集并统计指标（golden 不在语料中的查询跳过——
+// 语料按尺寸收敛后部分文档可能缺席）。
+func (s *GraphRecallBenchSuite) runBenchQueries(kbID string, corpus map[string][]byte) benchResult {
 	result := benchResult{name: kbID}
 	for _, qc := range benchQuerySet {
+		inCorpus := false
+		for name := range corpus {
+			for _, g := range qc.Golden {
+				if strings.Contains(name, g) {
+					inCorpus = true
+				}
+			}
+		}
+		if !inCorpus {
+			continue
+		}
 		start := time.Now()
 		hits, _, errCode, errMsg := s.env.AwaitSearchStream(s.env.Send("kb.search.stream", map[string]any{
 			"kb_id": kbID, "query": qc.Query, "top_k": benchTopK, "use_generated_questions": false,
@@ -189,9 +239,9 @@ func (s *GraphRecallBenchSuite) runBenchQueries(kbID string) benchResult {
 }
 
 // logBenchReport 汇总对比表。
-func (s *GraphRecallBenchSuite) logBenchReport(results []benchResult) {
-	s.T().Logf("====== 图检索召回实测对比（语料=%s, 查询=%d 条, top_k=%d）======",
-		lightRAGDocsDir, len(benchQuerySet), benchTopK)
+func (s *GraphRecallBenchSuite) logBenchReport(results []benchResult, corpusCount int) {
+	s.T().Logf("====== 图检索召回实测对比（语料=%s %d 篇, top_k=%d）======",
+		lightRAGDocsDir, corpusCount, benchTopK)
 	for _, r := range results {
 		if r.queries == 0 {
 			continue
@@ -202,26 +252,28 @@ func (s *GraphRecallBenchSuite) logBenchReport(results []benchResult) {
 	}
 }
 
-// Test三库召回对比_hybrid_vs_graphBeam_vs_graphOnehop 主用例：三库同语料同查询集。
-func (s *GraphRecallBenchSuite) Test三库召回对比_hybrid_vs_graphBeam_vs_graphOnehop() {
+// runBenchLib 单库实测（语料载入 + 建库 + 上传 + 查询 + 报告；三库拆三
+// 用例分次运行——单次 go test 须在 10 分钟工具超时内完成）。
+func (s *GraphRecallBenchSuite) runBenchLib(kbID, kind, strategy string) {
 	corpus := s.loadBenchCorpus()
-	s.T().Logf("语料文档数=%d", len(corpus))
+	s.T().Logf("语料文档数=%d 库=%s kind=%s strategy=%s", len(corpus), kbID, kind, strategy)
+	s.setupBenchKB(kbID, kind, strategy)
+	s.uploadBenchCorpus(kbID, corpus)
+	r := s.runBenchQueries(kbID, corpus)
+	s.logBenchReport([]benchResult{r}, len(corpus))
+}
 
-	type lib struct {
-		kbID     string
-		kind     string
-		strategy string
-	}
-	libs := []lib{
-		{"it-bench-hybrid", "document", ""},
-		{"it-bench-graph-beam", "graph", "beam"},
-		{"it-bench-graph-onehop", "graph", "one_hop"},
-	}
-	results := make([]benchResult, 0, len(libs))
-	for _, l := range libs {
-		s.setupBenchKB(l.kbID, l.kind, l.strategy)
-		s.uploadBenchCorpus(l.kbID, corpus)
-		results = append(results, s.runBenchQueries(l.kbID))
-	}
-	s.logBenchReport(results)
+// TestBench召回_hybrid business 现状基线。
+func (s *GraphRecallBenchSuite) TestBench召回_hybrid() {
+	s.runBenchLib("it-bench-hybrid", "document", "")
+}
+
+// TestBench召回_graphBeam 13.23 beam search 现状。
+func (s *GraphRecallBenchSuite) TestBench召回_graphBeam() {
+	s.runBenchLib("it-bench-graph-beam", "graph", "beam")
+}
+
+// TestBench召回_graphOnehop LightRAG OneHop 复刻策略。
+func (s *GraphRecallBenchSuite) TestBench召回_graphOnehop() {
+	s.runBenchLib("it-bench-graph-onehop", "graph", "one_hop")
 }
