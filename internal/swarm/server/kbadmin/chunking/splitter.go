@@ -298,8 +298,8 @@ func SplitText(text string, cfg SplitterConfig) []Chunk {
 		chunkSize = tokenBudget
 	}
 
-	// Step 1: Find protected spans
-	protected := protectedSpans(text)
+	// Step 1: Find protected spans；相邻表格行合并为整表原子段（≤chunkSize）
+	protected := mergeFittingTableSpans(text, protectedSpans(text), chunkSize)
 
 	// Step 2: Split non-protected regions by separators, keep protected as atomic units.
 	// chunkSize is forwarded so splitBySeparators can recursively apply lower-priority
@@ -943,4 +943,47 @@ func ExtractImageRefs(text string) []ImageRef {
 		})
 	}
 	return refs
+}
+
+// mergeFittingTableSpans 把相邻表格行保护段合并为整表原子段（2026-12-12）。
+// 背景：表格逐行保护下，pack 在块大小上限处可落在行间隙——「表头留在上一
+// 块、表体进下一块」的半张表（真实接口规范文档召回对拍实证：接口示例表的
+// URI/表头行与请求/返回示例行分属两块，召回只有半张）。WeKnora 服务端的
+// 等效行为由 anydoc 输出形态保证（每张小表整体单行，节边界即断点）；合并
+// ≤chunkSize 的连续表格行为原子段后，切分边界只能落在表格之外，召回形态
+// 对齐。仅合并以 "|" 开头、换行分隔的连续行段且整表 ≤maxLen；超限大表保持
+// 逐行保护（行级切分 + 表头前置），不做部分合并、不产生超限原子段。
+func mergeFittingTableSpans(text string, spans []span, maxLen int) []span {
+	if len(spans) < 2 || maxLen <= 0 {
+		return spans
+	}
+	var out []span
+	i := 0
+	for i < len(spans) {
+		cur := spans[i]
+		if text[cur.start] != '|' {
+			out = append(out, cur)
+			i++
+			continue
+		}
+		j := i
+		for j+1 < len(spans) &&
+			text[spans[j+1].start] == '|' &&
+			spans[j+1].start-spans[j].end <= 1 { // 仅换行分隔的连续行
+			j++
+		}
+		// 整段连续表格行（从行首起）≤maxLen → 合并为一个原子段；
+		// 超限 → 整段保持逐行（防止后缀子段被合并改变既有切分边界）
+		if j > i && spans[j].end-cur.start <= maxLen {
+			cur.end = spans[j].end
+			out = append(out, cur)
+			i = j + 1
+			continue
+		}
+		for k := i; k <= j; k++ {
+			out = append(out, spans[k])
+		}
+		i = j + 1
+	}
+	return out
 }

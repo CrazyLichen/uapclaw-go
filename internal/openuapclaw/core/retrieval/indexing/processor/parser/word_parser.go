@@ -132,7 +132,19 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 		if blk.kind == "table" && len(content) > 0 {
 			content = append(content, "")
 		}
+		// 2026-12-12：标题块前后同样补空行——WeKnora anydoc 的 markdown
+		// 所有块间均以空行分隔（join "\n\n"），标题行与正文粘连时 heading
+		// 切分层的子切分（SplitText "\n\n" 递归 pack）在 512 上限处只能
+		// 回退到表格行间隙，接口示例表仍被切进（真实文档实测 chunk 与
+		// 下一节标题、表头同块）。空行让节边界成为子切分首选断点。
+		isHeading := len(lines) > 0 && strings.HasPrefix(lines[0], "#")
+		if isHeading && len(content) > 0 {
+			content = append(content, "")
+		}
 		content = append(content, lines...)
+		if blk.kind == "table" || isHeading {
+			content = append(content, "")
+		}
 		// 表格块尾部空行由 tableToMarkdown 自带（末尾 "" 行），不再重复追加
 		// 30.3：段落映射（非空文本入 sidecar）。2026-12-08 表格定位修复：
 		// 表格块同样入映射（Quoteless=true）——此前表格块无锚，真实合同类

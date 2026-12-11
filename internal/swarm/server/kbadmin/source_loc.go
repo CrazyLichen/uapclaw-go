@@ -147,7 +147,7 @@ func mapParagraphLocators(docText string, start, end int, paraMaps []sourceloc.P
 			}
 			quote := ""
 			if !pm.Quoteless {
-				quote = docText[lo:hi]
+				quote = capQuoteRunes(docText[lo:hi], sourceLocatorQuoteMax)
 			}
 			out = append(out, sourceloc.SourceLocator{
 				Type: sourceloc.LocatorTypeParagraph,
@@ -447,4 +447,18 @@ func LocateChunkSpan(docText, content string, cursor *int) (int, int, bool) {
 	}
 	*cursor = e
 	return s, e, true
+}
+
+// sourceLocatorQuoteMax quote 展示截断上限——对齐 WeKnora
+// types.SourceLocatorQuoteMax=300（capRunes：码点截断，非字节）。
+const sourceLocatorQuoteMax = 300
+
+// capQuoteRunes 按码点截断 quote（对齐 WeKnora capRunes；字节切片直发会
+// 在 CJK 多字节中间截断产生非法 UTF-8）。
+func capQuoteRunes(q string, max int) string {
+	r := []rune(q)
+	if len(r) <= max {
+		return q
+	}
+	return string(r[:max])
 }

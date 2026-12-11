@@ -126,9 +126,15 @@ export function DocxPreview({ url, title, locateQuotes, locateLocators }: {
       for (const loc of paraLocs) {
         const el = blocks[(loc.paragraph ?? 1) - 1];
         const quote = sourceQuoteText(loc.quote || '');
-        const region = quote
+        // 2026-12-12：quote 落空回退整块高亮（对齐 WeKnora locateDocx 的
+        // missed→partial 语义：块号锚仍有效时至少整块定位，不因 quote 复核
+        // 失败而丢失高亮）。区间求交 locator 的 quote 可能是跨块切片（含
+        // markdown 表格文本，与 docx-preview DOM 不匹配），块级与全局复核
+        // 都会落空——此时整块兜底是唯一可用定位。
+        let region = quote
           ? (el ? findTextRange(el, quote) : null) || findTextRange(body, quote)
-          : (el ? wholeBlockRange(el) : null);
+          : null;
+        if (!region && el) region = wholeBlockRange(el);
         if (region) ranges.push(region);
       }
       if (ranges.length) {
