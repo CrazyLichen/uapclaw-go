@@ -400,10 +400,7 @@ func (g *GraphRetriever) GraphExpansion(ctx context.Context, query string, chunk
 		// chunk】打标——融合前行级打在 newChunks 上，正文向量/稀疏命中不沾
 		// 徽标（2026-12-07 用户裁决：原实现融合后对全体行打标，语义失真）
 		for i := range newChunks {
-			if newChunks[i].Metadata == nil {
-				newChunks[i].Metadata = map[string]any{}
-			}
-			newChunks[i].Metadata["graph_expanded"] = true
+			newChunks[i].EnsureAnnot().GraphExpanded = true
 		}
 		// hybrid 双路标注继承（2026-12-10：扩回行与种子行文本撞键时保住
 		// 条目级命中来源与双路原始分，徽标 [向量/关键词/混合]+[图扩展] 并存）
@@ -416,7 +413,7 @@ func (g *GraphRetriever) GraphExpansion(ctx context.Context, query string, chunk
 	// 调用方据此判断结果完整性）
 	if topk != nil && *topk > 0 && len(fused) > *topk {
 		for i := range fused {
-			markTruncation(fused[i].Metadata, "max_chunks")
+			markTruncation(&fused[i], "max_chunks")
 		}
 	}
 	return truncateResults(fused, topk), nil
@@ -583,7 +580,7 @@ func (g *GraphRetriever) fetchSeedTriples(ctx context.Context, query string, mod
 		Msg("[graph] Fetching seed triples from triple index")
 	if len(seeds) > graphSeedProbeLimit {
 		for i := range seeds {
-			markTruncation(seeds[i].Metadata, "candidate_seeds")
+			markTruncation(&seeds[i], "candidate_seeds")
 		}
 	}
 	return seeds, nil
@@ -592,14 +589,14 @@ func (g *GraphRetriever) fetchSeedTriples(ctx context.Context, query string, mod
 // markTruncation 截断原因标记（31.5v 对齐 WeKnora truncation_reasons——
 // stampSourceTriples 扩回 chunk 挂三元组溯源（检索测试面板"命中三元组"
 // 展示消费）：expandedTriples 按 metadata chunk_id 分组，命中 chunk 的
-// metadata graph_source_triples 追加其锚定三元组的摘要
+// Annot.GraphSourceTriples 追加其锚定三元组的摘要
 // {kind,subject,predicate,object}。chunk 自带行（融合的原 chunks 半区）
 // 不打——只有经三元组扩回的命中才有溯源。
 func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []common.RetrievalResult) {
 	if len(chunks) == 0 || len(expandedTriples) == 0 {
 		return
 	}
-	byChunk := make(map[string][]map[string]any)
+	byChunk := make(map[string][]common.GraphTriple)
 	for _, t := range expandedTriples {
 		// 锚点键与 fetchChunks 同口径：优先 metadata.chunk_id（三元组建库
 		// 时写入的源子 chunk id）；行 ChunkID 在 hybrid 模式=chroma 行主键，
@@ -640,8 +637,8 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 				kind = "settle_edge"
 			}
 		}
-		byChunk[anchor] = append(byChunk[anchor], map[string]any{
-			"kind": kind, "subject": subject, "predicate": predicate, "object": object,
+		byChunk[anchor] = append(byChunk[anchor], common.GraphTriple{
+			Kind: kind, Subject: subject, Predicate: predicate, Object: object,
 		})
 	}
 	stamped := 0
@@ -657,10 +654,8 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 			continue
 		}
 		stamped++
-		if chunks[i].Metadata == nil {
-			chunks[i].Metadata = map[string]any{}
-		}
-		chunks[i].Metadata["graph_source_triples"] = tri
+		chunks[i].EnsureAnnot().GraphSourceTriples = append(
+			chunks[i].EnsureAnnot().GraphSourceTriples, tri...)
 	}
 	if len(unmatched) > 0 {
 		// 定位日志（不该为空）：锚定回捞行必然来自这些三元组的 chunk_id，
@@ -677,32 +672,22 @@ func stampSourceTriples(chunks []common.RetrievalResult, expandedTriples []commo
 }
 
 // inheritHybridLegMarkers hybrid 双路标注继承（2026-12-10 检索测试徽标修复）：
-// 图扩回 chunk 由 fetchChunks 按 ID 重捞，metadata 为 chroma 重建形态（无
-// kb_hybrid_legs/kb_vector_score/kb_sparse_score）；RRFFusion 按 Text 键首见
-// 胜出且 newChunks 在前——扩回行与种子行文本相同时会整体覆盖种子行的条目级
-// 命中标注，检索测试徽标退化为模式级"混合"、双路原始分丢失。融合前按 Text
-// 键把种子行的命中标注三键并入扩回行（legs=命中来源、graph_expanded=图召回
-// 路径，两维正交并存——2026-12-10 用户拍板语义；键取值与
-// vector_store.hybrid_legs.go 的 Meta 常量一致，字符串字面量避免包依赖环）。
+// 图扩回 chunk 由 fetchChunks 按 ID 重捞，Annot 为空（无 legs/双路原始分）；
+// RRFFusion 按 Text 键首见胜出且 newChunks 在前——扩回行与种子行文本相同时
+// 会整体覆盖种子行的条目级命中标注，检索测试徽标退化为模式级"混合"、双路
+// 原始分丢失。融合前按 Text 键把种子行的 Annot 并入扩回行（legs=命中来源、
+// GraphExpanded=图召回路径，两维正交并存——2026-12-10 用户拍板语义）。
 func inheritHybridLegMarkers(newChunks, seedChunks []common.RetrievalResult) {
 	if len(newChunks) == 0 || len(seedChunks) == 0 {
 		return
 	}
-	legsBy := make(map[string]map[string]any)
-	for _, r := range seedChunks {
-		if r.Metadata == nil {
+	legsBy := make(map[string]*common.RetrievalAnnotations)
+	for i := range seedChunks {
+		r := &seedChunks[i]
+		if r.Annot == nil || r.Annot.Legs == "" {
 			continue
 		}
-		if _, ok := r.Metadata["kb_hybrid_legs"]; !ok {
-			continue
-		}
-		m := make(map[string]any, 3)
-		for _, k := range []string{"kb_hybrid_legs", "kb_vector_score", "kb_sparse_score"} {
-			if v, ok := r.Metadata[k]; ok {
-				m[k] = v
-			}
-		}
-		legsBy[strings.TrimSpace(r.Text)] = m
+		legsBy[strings.TrimSpace(r.Text)] = r.Annot
 	}
 	if len(legsBy) == 0 {
 		return
@@ -714,12 +699,7 @@ func inheritHybridLegMarkers(newChunks, seedChunks []common.RetrievalResult) {
 			continue
 		}
 		inherited++
-		if newChunks[i].Metadata == nil {
-			newChunks[i].Metadata = map[string]any{}
-		}
-		for k, v := range src {
-			newChunks[i].Metadata[k] = v
-		}
+		newChunks[i].MergeAnnot(src)
 	}
 	if inherited > 0 {
 		logger.Info(logComponent).
@@ -730,18 +710,18 @@ func inheritHybridLegMarkers(newChunks, seedChunks []common.RetrievalResult) {
 }
 
 // markTruncation 截断原因标记（31.5v 对齐 WeKnora truncation_reasons——
-// metadata 数组去重追加）。
-func markTruncation(meta map[string]any, reason string) {
-	if meta == nil {
+// Annot 数组去重追加）。
+func markTruncation(r *common.RetrievalResult, reason string) {
+	if r == nil {
 		return
 	}
-	raw, _ := meta["graph_truncation_reasons"].([]string)
-	for _, r := range raw {
-		if r == reason {
+	a := r.EnsureAnnot()
+	for _, have := range a.TruncationReasons {
+		if have == reason {
 			return
 		}
 	}
-	meta["graph_truncation_reasons"] = append(raw, reason)
+	a.TruncationReasons = append(a.TruncationReasons, reason)
 }
 
 // fetchTriples 按 chunk_id 反查三元组（Python _fetch_triples L598-680）。

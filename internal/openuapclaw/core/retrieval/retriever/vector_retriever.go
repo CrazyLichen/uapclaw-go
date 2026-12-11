@@ -95,6 +95,7 @@ func (r *VectorRetriever) Retrieve(ctx context.Context, query string, topK int, 
 			Metadata: result.Metadata,
 			DocID:    metadataString(result.Metadata, "doc_id"),
 			ChunkID:  metadataString(result.Metadata, "chunk_id"), // Vector 从 metadata 取（spec 决策 7）
+			Annot:    result.Annot,
 		})
 	}
 	return retrievalResults, nil

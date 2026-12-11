@@ -120,13 +120,16 @@ func (r *HybridRetriever) Retrieve(ctx context.Context, query string, topK int, 
 			return nil, err
 		}
 		// 双腿召回计数（检索诊断：向量腿/关键词腿各命中几行、融合后几行——
-		// 配合 kb_hybrid_legs 条目标注；event_type=HYBRID_RETRIEVAL 过滤）
+		// 配合 Annot 条目标注；event_type=HYBRID_RETRIEVAL 过滤）
 		vecLeg, sparseLeg := 0, 0
 		for _, sr := range searchResults {
-			if _, ok := sr.Metadata["kb_vector_score"]; ok {
+			if sr.Annot == nil {
+				continue
+			}
+			if sr.Annot.Legs == "vector" || sr.Annot.Legs == "vector+sparse" {
 				vecLeg++
 			}
-			if _, ok := sr.Metadata["kb_sparse_score"]; ok {
+			if sr.Annot.Legs == "sparse" || sr.Annot.Legs == "vector+sparse" {
 				sparseLeg++
 			}
 		}
@@ -193,6 +196,7 @@ func (r *HybridRetriever) Retrieve(ctx context.Context, query string, topK int, 
 			Metadata: result.Metadata,
 			DocID:    metadataString(result.Metadata, "doc_id"),
 			ChunkID:  chunkID,
+			Annot:    result.Annot,
 		})
 	}
 	return retrievalResults, nil

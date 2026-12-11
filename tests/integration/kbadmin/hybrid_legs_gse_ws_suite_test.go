@@ -93,6 +93,13 @@ func (s *KBBm25GseWSSuite) TestGatewayWS_词级分词双路召回() {
 	s.Require().True(sparseScoreFound, "双命中条目应携带 BM25 腿原始分")
 	s.T().Logf("双命中样例: chunk=%v sparse_score=%v score=%v",
 		doubleHit["chunk_id"], doubleHit["sparse_score"], doubleHit["score"])
+	// 2026-12-18：检索期标注只走 wire 顶层字段，metadata 存储态不得回带 kb_* 标注键
+	meta, _ := doubleHit["metadata"].(map[string]any)
+	for _, banned := range []string{"kb_hybrid_legs", "kb_vector_score", "kb_sparse_score", "kb_gq_hit", "kb_gq_questions", "graph_expanded", "graph_source_triples"} {
+		if _, ok := meta[banned]; ok {
+			s.T().Fatalf("metadata 不应携带检索期标注键 %s（应只走顶层字段）", banned)
+		}
+	}
 }
 
 // TestGatewayWS_词级分词_英文整词不碎片化 英文查询不因分词器碎片化误命中无关块。

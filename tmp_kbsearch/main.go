@@ -16,13 +16,13 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
-	vf "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/vector_fields"
-	kparser "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/parser"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
-	vs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
+	vf "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/vector_fields"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/indexer"
+	kparser "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/indexing/processor/parser"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
+	vs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 	kbadmin "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 )
 
@@ -168,7 +168,7 @@ func main() {
 			}
 			fmt.Printf("-- query=%q top%d:\n", q, len(res))
 			for i, r := range res {
-				ge, _ := r.Metadata["graph_expanded"].(bool)
+				ge := r.Annot != nil && r.Annot.GraphExpanded
 				mark := ""
 				if ge {
 					mark = " [图扩展]"

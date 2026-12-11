@@ -45,6 +45,8 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
   const [elapsed, setElapsed] = useState(0);
   const unsubRef = useRef<(() => void) | null>(null);
   const [openChunk, setOpenChunk] = useState<KBChunkItem | null>(null);
+  // openChunkGQ 命中详情透传的 gq 徽标/命中问题（检索测试面 gq_hit 展示）
+  const [openChunkGQ, setOpenChunkGQ] = useState<{ gqHit: boolean; questions?: string[] } | null>(null);
   // 31.5d：命中详情弹层标题用来源文件名（KBChunkItem 无 file_name，随命中暂存）
   const [openChunkFileName, setOpenChunkFileName] = useState('');
   // 31.5h：命中正文展开态
@@ -151,7 +153,10 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
     if (!hit.doc_id || !hit.chunk_id) return;
     try {
       const chunk = await kbAdminApi.getChunk(kbId, hit.doc_id, hit.chunk_id);
-      if (chunk) setOpenChunk(chunk);
+      if (chunk) {
+        setOpenChunk(chunk);
+        setOpenChunkGQ({ gqHit: hit.gq_hit === true, questions: hit.questions });
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -312,6 +317,15 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                           {t(`knowledge.hitSource.${legsBadge}`, { defaultValue: legsBadge })}
                         </span>
                       )}
+                      {/* 2026-12-18：问题增强命中徽标（gq_hit 与 legs 两维正交并存，与徽标叠加展示） */}
+                      {hit.gq_hit && (
+                        <span
+                          className="search-hit__gq rounded bg-purple-100 px-1.5 py-0.5 text-purple-700 dark:bg-purple-900 dark:text-purple-300"
+                          data-testid={`search-hit-gq-${i}`}
+                        >
+                          {t('knowledge.hitGQ', { defaultValue: '生成问题命中' })}
+                        </span>
+                      )}
                       {/* 图扩展标志（GraphExpansion 扩展真实发生路径；回落 SimpleKB 不显示） */}
                       {hit.graph_expanded && (
                         <span
@@ -343,6 +357,14 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                         <span className="text-text-secondary" data-testid={`search-hit-locators-${i}`}>{locators}</span>
                       )}
                     </div>
+                    {/* 命中生成问题列表（gq_hit 时展示本次命中的问题） */}
+                    {hit.gq_hit && hit.questions && hit.questions.length > 0 && (
+                      <ul className="search-hit__questions list-disc pl-4 text-xs text-text-secondary" data-testid={`search-hit-questions-${i}`}>
+                        {hit.questions.map((q) => (
+                          <li key={q}>{q}</li>
+                        ))}
+                      </ul>
+                    )}
                     {/* 正文：默认命中子块（呈现契约）；展开切换父块全文（渲染上下文） */}
                     <div className={expandedHits.has(i) ? 'search-hit__text whitespace-pre-wrap text-sm' : 'search-hit__text line-clamp-3 text-sm'}>{expandedHits.has(i) ? hit.text : (childText ?? hit.text)}</div>
                     {/* 31.5h：显式双入口（WeKnora 引文即点即定位对齐）+ 正文展开切换 */}
@@ -390,11 +412,13 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
         </PanelErrorBoundary>
       )}
       {openChunk && (
-        <PanelErrorBoundary onClose={() => setOpenChunk(null)} resetKey={openChunk.id}>
+        <PanelErrorBoundary onClose={() => { setOpenChunk(null); setOpenChunkGQ(null); }} resetKey={openChunk.id}>
           <ChunkDetailModal
             chunk={openChunk}
             title={openChunkFileName ? `${t('knowledge.chunkDetailTitle')} · ${openChunkFileName}` : undefined}
-            onClose={() => setOpenChunk(null)}
+            gqHit={openChunkGQ?.gqHit}
+            questions={openChunkGQ?.questions}
+            onClose={() => { setOpenChunk(null); setOpenChunkGQ(null); }}
           />
         </PanelErrorBoundary>
       )}

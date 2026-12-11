@@ -67,6 +67,7 @@ func (r *SparseRetriever) Retrieve(ctx context.Context, query string, topK int, 
 			Metadata: result.Metadata,
 			DocID:    metadataString(result.Metadata, "doc_id"),
 			ChunkID:  result.ID, // Sparse 从主键取（spec 决策 7）
+			Annot:    result.Annot,
 		})
 	}
 	return retrievalResults, nil

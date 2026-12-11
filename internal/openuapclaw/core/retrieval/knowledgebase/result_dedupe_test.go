@@ -101,10 +101,10 @@ func TestDedupeResults(t *testing.T) {
 // gq 自形行保留 doc_id 等元数据。
 func TestMergeGeneratedQuestions_gq换回正文(t *testing.T) {
 	true_ := true
-	// ①同 chunk 合并：gq 行 + hybrid 正文行 → 单行双标记
+	// ①同 chunk 合并：gq 行 + hybrid 正文行 → 单行双标记（Annot 正交并存）
 	in := []common.RetrievalResult{
 		{ChunkID: "c1", DocID: "d1", Score: 0.9, Text: "正文A",
-			Metadata: map[string]any{"kb_hybrid_legs": "vector", "kb_vector_score": 0.9}},
+			Annot: &common.RetrievalAnnotations{Legs: "vector", VectorScore: 0.9}},
 		{ChunkID: "c1-gq1", DocID: "d1", Score: 0.95, Text: "doc\n怎么申请退款",
 			Metadata: map[string]any{"kind": "generated_question", "chunk_id": "c1", "doc_id": "d1"}},
 	}
@@ -115,14 +115,15 @@ func TestMergeGeneratedQuestions_gq换回正文(t *testing.T) {
 	if got[0].Score != 0.95 || got[0].Text != "正文A" {
 		t.Fatalf("Score 取 max、Text 保留正文: %+v", got[0])
 	}
-	if gq, _ := got[0].Metadata["kb_gq_hit"].(bool); !gq {
-		t.Fatalf("应带问题增强标记: %+v", got[0].Metadata)
+	if got[0].Annot == nil || !got[0].Annot.GQHit {
+		t.Fatalf("应带问题增强标记: %+v", got[0].Annot)
 	}
-	if legs, _ := got[0].Metadata["kb_hybrid_legs"].(string); legs != "vector" {
-		t.Fatalf("hybrid 标记并存: %+v", got[0].Metadata)
+	if got[0].Annot.Legs != "vector" {
+		t.Fatalf("hybrid 标记并存: %+v", got[0].Annot)
 	}
 	// 2026-12-10：问题文本去 docName 前缀（stripDocNamePrefix——展示层只要问题）
-	if qs, _ := got[0].Metadata["kb_gq_questions"].([]string); len(qs) != 1 || qs[0] != "怎么申请退款" {
+	if qs := got[0].Annot.GQQuestions; len(qs) != 1 || qs[0] != "怎么申请退款" {
+		t.Fatalf("问题串捕获: %+v", got[0].Annot.GQQuestions)
 	}
 
 	// ②gq 自形行：无正文命中 → 保留问题文本占位（enrich 换回正文），
@@ -145,7 +146,7 @@ func TestMergeGeneratedQuestions_gq换回正文(t *testing.T) {
 	// ③useGQ=false：gq 行过滤，正文行保留（独立输入——用例①会原地写标记）
 	in3 := []common.RetrievalResult{
 		{ChunkID: "c1", DocID: "d1", Score: 0.9, Text: "正文A",
-			Metadata: map[string]any{"kb_hybrid_legs": "vector"}},
+			Annot: &common.RetrievalAnnotations{Legs: "vector"}},
 		{ChunkID: "c1-gq1", DocID: "d1", Score: 0.95, Text: "doc\n怎么申请退款",
 			Metadata: map[string]any{"kind": "generated_question", "chunk_id": "c1"}},
 	}
@@ -153,8 +154,8 @@ func TestMergeGeneratedQuestions_gq换回正文(t *testing.T) {
 	if len(got3) != 1 || got3[0].Text != "正文A" {
 		t.Fatalf("关闭开关应过滤 gq 行: %+v", got3)
 	}
-	if _, ok := got3[0].Metadata["kb_gq_hit"]; ok {
-		t.Fatalf("过滤路径不应带 gq 标记: %+v", got3[0].Metadata)
+	if got3[0].Annot != nil && got3[0].Annot.GQHit {
+		t.Fatalf("过滤路径不应带 gq 标记: %+v", got3[0].Annot)
 	}
 }
 
@@ -233,16 +234,17 @@ func TestMergePartialOverlaps_图扩展标记继承(t *testing.T) {
 	}
 	short := common.RetrievalResult{
 		Text: "进纸电机绕组短路会导致连续卡纸", Score: 0.5,
-		Metadata: map[string]any{"chunk_id": "c2", "graph_expanded": true,
-			"graph_source_triples": []map[string]any{{"subject": "短路", "predicate": "导致", "object": "卡纸"}}},
+		Metadata: map[string]any{"chunk_id": "c2"},
+		Annot: &common.RetrievalAnnotations{GraphExpanded: true,
+			GraphSourceTriples: []common.GraphTriple{{Subject: "短路", Predicate: "导致", Object: "卡纸"}}},
 	}
 	out := MergePartialOverlaps([]common.RetrievalResult{long, short})
 	require.Len(t, out, 1, "近重复合并保留高分长文本")
 	assert.Equal(t, "c1", out[0].Metadata["chunk_id"])
-	assert.Equal(t, true, out[0].Metadata["graph_expanded"], "徽标应从被删行继承")
-	tris, ok := out[0].Metadata["graph_source_triples"].([]map[string]any)
-	require.True(t, ok, "溯源三元组应继承")
-	assert.Equal(t, "短路", tris[0]["subject"])
+	require.NotNil(t, out[0].Annot, "徽标应从被删行继承")
+	assert.Equal(t, true, out[0].Annot.GraphExpanded)
+	require.Len(t, out[0].Annot.GraphSourceTriples, 1, "溯源三元组应继承")
+	assert.Equal(t, "短路", out[0].Annot.GraphSourceTriples[0].Subject)
 }
 
 // TestCollapseParentSlots_图扩展标记继承 同父块槽折叠时代表行必须继承组内
@@ -252,15 +254,15 @@ func TestCollapseParentSlots_图扩展标记继承(t *testing.T) {
 		{Text: "高分正文行", Score: 0.9, ChunkID: "child-a",
 			Metadata: map[string]any{"chunk_id": "child-a", "parent_chunk_id": "p1"}},
 		{Text: "低分图扩展行", Score: 0.5, ChunkID: "child-b",
-			Metadata: map[string]any{"chunk_id": "child-b", "parent_chunk_id": "p1",
-				"graph_expanded":       true,
-				"graph_source_triples": []map[string]any{{"subject": "激光器", "predicate": "导致", "object": "全白"}}}},
+			Metadata: map[string]any{"chunk_id": "child-b", "parent_chunk_id": "p1"},
+			Annot: &common.RetrievalAnnotations{GraphExpanded: true,
+				GraphSourceTriples: []common.GraphTriple{{Subject: "激光器", Predicate: "导致", Object: "全白"}}}},
 	}
 	out := CollapseParentSlots(results)
 	require.Len(t, out, 1, "同父块折叠为一槽")
 	assert.Equal(t, "高分正文行", out[0].Text, "代表取最高分行")
-	assert.Equal(t, true, out[0].Metadata["graph_expanded"], "代表应继承组内图扩展徽标")
-	tris, ok := out[0].Metadata["graph_source_triples"].([]map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "激光器", tris[0]["subject"])
+	require.NotNil(t, out[0].Annot, "代表应继承组内图扩展徽标")
+	assert.Equal(t, true, out[0].Annot.GraphExpanded)
+	require.Len(t, out[0].Annot.GraphSourceTriples, 1)
+	assert.Equal(t, "激光器", out[0].Annot.GraphSourceTriples[0].Subject)
 }

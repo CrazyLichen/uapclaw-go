@@ -337,8 +337,7 @@ func TestGraphRetriever_beam失败降级(t *testing.T) {
 	require.Len(t, results, 1) // 降级返回原 chunks[:1]
 	assert.Equal(t, "c1", results[0].Text)
 	// 降级路径不打 graph_expanded 标志（扩展未真实发生）
-	_, flagged := results[0].Metadata["graph_expanded"]
-	assert.False(t, flagged)
+	assert.Nil(t, results[0].Annot)
 }
 
 // TestGraphRetriever_GraphHops透传 retrieve 的 graph_hops → beam maxLength
@@ -962,16 +961,18 @@ func TestGraphRetriever_GraphExpansion全链RRF融合(t *testing.T) {
 	assert.InDelta(t, 1.0/61, results[1].Score, 1e-9)
 	// graph_expanded 徽标：仅被三元组捞回的 chunk 打标（2026-12-07 用户裁决
 	// ——原实现融合后对全体行打标，正文向量/稀疏命中不应沾徽标）
-	assert.True(t, results[0].Metadata["graph_expanded"].(bool), "扩回 chunk 应带徽标")
-	_, origFlagged := results[1].Metadata["graph_expanded"]
-	assert.False(t, origFlagged, "原始命中不应带图扩展徽标")
+	require.NotNil(t, results[0].Annot, "扩回 chunk 应带标注载体")
+	assert.True(t, results[0].Annot.GraphExpanded, "扩回 chunk 应带徽标")
+	if results[1].Annot != nil {
+		assert.False(t, results[1].Annot.GraphExpanded, "原始命中不应带图扩展徽标")
+	}
 	// 三元组溯源：扩回 chunk 挂其锚定三元组摘要（kind/subject/predicate/object）
-	srcTriples, ok := results[0].Metadata["graph_source_triples"].([]map[string]any)
-	require.True(t, ok, "扩回 chunk 应挂 graph_source_triples")
-	require.Len(t, srcTriples, 1) // RRF 融合胜出行锚定单条 triple（cid-b 行）
+	require.NotNil(t, results[0].Annot.GraphSourceTriples, "扩回 chunk 应挂溯源三元组")
+	require.Len(t, results[0].Annot.GraphSourceTriples, 1) // RRF 融合胜出行锚定单条 triple（cid-b 行）
 	// 原始命中半区不经 stamp（非扩回路径），无溯源
-	_, hasTriples := results[1].Metadata["graph_source_triples"]
-	assert.False(t, hasTriples)
+	if results[1].Annot != nil {
+		assert.Empty(t, results[1].Annot.GraphSourceTriples)
+	}
 }
 
 // TestGraphRetriever_GraphExpansion取topk RRF 融合后 topk 截断
@@ -1163,44 +1164,44 @@ func TestGraphRetriever_GraphExpansion链fetch失败(t *testing.T) {
 }
 
 // TestInheritHybridLegMarkers hybrid 双路标注继承（2026-12-10）：扩回行与种子行
-// 文本撞键时，种子行的 kb_hybrid_legs/双路原始分并入扩回行——检索测试徽标
-// [命中来源]+[图扩展] 并存，不得被 chroma 重建 metadata 整体覆盖回模式级。
+// 文本撞键时，种子行的 Annot（legs/双路原始分）并入扩回行——检索测试徽标
+// [命中来源]+[图扩展] 并存，不得被扩回重建行整体覆盖回模式级。
 func TestInheritHybridLegMarkers(t *testing.T) {
 	newChunks := []common.RetrievalResult{
-		{Text: "撞键正文", Metadata: map[string]any{"chunk_id": "c1", "graph_expanded": true}},
+		{Text: "撞键正文", Metadata: map[string]any{"chunk_id": "c1"}},
 		{Text: "纯扩回正文", Metadata: nil},
 	}
 	seedChunks := []common.RetrievalResult{
-		{Text: "撞键正文", Score: 0.03, Metadata: map[string]any{
-			"kb_hybrid_legs": "vector+sparse", "kb_vector_score": 0.87, "kb_sparse_score": 2.4,
+		{Text: "撞键正文", Score: 0.03, Annot: &common.RetrievalAnnotations{
+			Legs: "vector+sparse", VectorScore: 0.87, SparseScore: 2.4,
 		}},
-		{Text: "不相关的种子行", Metadata: map[string]any{"kb_hybrid_legs": "vector"}},
+		{Text: "不相关的种子行", Annot: &common.RetrievalAnnotations{Legs: "vector"}},
 	}
 
 	inheritHybridLegMarkers(newChunks, seedChunks)
 
-	// 撞键行：三键并入，既有键不覆盖
-	m := newChunks[0].Metadata
-	assert.Equal(t, "vector+sparse", m["kb_hybrid_legs"])
-	assert.Equal(t, 0.87, m["kb_vector_score"])
-	assert.Equal(t, 2.4, m["kb_sparse_score"])
-	assert.Equal(t, "c1", m["chunk_id"], "扩回行既有键不得被种子行覆盖")
-	assert.Equal(t, true, m["graph_expanded"])
+	// 撞键行：legs/双路分并入，既有 metadata 存储键不受影响
+	a := newChunks[0].Annot
+	require.NotNil(t, a)
+	assert.Equal(t, "vector+sparse", a.Legs)
+	assert.Equal(t, 0.87, a.VectorScore)
+	assert.Equal(t, 2.4, a.SparseScore)
+	assert.Equal(t, "c1", newChunks[0].Metadata["chunk_id"], "存储 metadata 不被触碰")
 
-	// 纯扩回行（种子行无同文本）：metadata 保持 nil，不凭空建 map
-	assert.Nil(t, newChunks[1].Metadata)
+	// 纯扩回行（种子行无同文本）：Annot 保持 nil
+	assert.Nil(t, newChunks[1].Annot)
 }
 
 // TestInheritHybridLegMarkers_种子行无标注 空标注/空入参防御：无标注种子行
 // 与空切片均不动作。
 func TestInheritHybridLegMarkers_种子行无标注(t *testing.T) {
 	newChunks := []common.RetrievalResult{{Text: "x"}}
-	// 种子行无 kb_hybrid_legs → 不注入
+	// 种子行无 legs → 不注入
 	inheritHybridLegMarkers(newChunks, []common.RetrievalResult{
 		{Text: "x", Metadata: map[string]any{"chunk_id": "c9"}},
 	})
-	assert.Nil(t, newChunks[0].Metadata)
+	assert.Nil(t, newChunks[0].Annot)
 	// 空切片防御
-	inheritHybridLegMarkers(nil, []common.RetrievalResult{{Text: "x", Metadata: map[string]any{"kb_hybrid_legs": "vector"}}})
+	inheritHybridLegMarkers(nil, []common.RetrievalResult{{Text: "x", Annot: &common.RetrievalAnnotations{Legs: "vector"}}})
 	inheritHybridLegMarkers(newChunks, nil)
 }

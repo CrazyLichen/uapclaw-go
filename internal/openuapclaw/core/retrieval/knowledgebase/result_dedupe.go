@@ -8,7 +8,6 @@ package knowledgebase
 //     chat_pipeline/search.go removePartialOverlaps——去重之后运行）
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -229,8 +228,8 @@ func isPunctRune(r rune) bool {
 	return strings.ContainsRune(`,.;:!?'"()[]{}<>「」『』【】、。，；：！？—…·～@#$%^&*+=|\/_`, r)
 }
 
-// inheritGraphMarkers 图扩展标记继承（合并/折叠场景）：src 带 graph_expanded
-// 徽标或 graph_source_triples 溯源时并入 dst——同 chunk 多路命中合并、近重
+// inheritGraphMarkers 图扩展标记继承（合并/折叠场景）：src 带 GraphExpanded
+// 徽标或 GraphSourceTriples 溯源时并入 dst——同 chunk 多路命中合并、近重
 // 复删除、同父块槽折叠都只保留一行代表，图扩展召回来源信息不能被合并吃掉
 // （2026-12-07 用户确认语义）。dst 与 src 可为同一行（幂等）。
 func inheritGraphMarkers(dst, src *common.RetrievalResult) *common.RetrievalResult {
@@ -241,31 +240,11 @@ func inheritGraphMarkers(dst, src *common.RetrievalResult) *common.RetrievalResu
 	if src == nil || dst == src {
 		return dst
 	}
-	if v, ok := src.Metadata["graph_expanded"].(bool); ok && v {
-		if dst.Metadata == nil {
-			dst.Metadata = map[string]any{}
-		}
-		dst.Metadata["graph_expanded"] = true
+	if src.Annot != nil && (src.Annot.GraphExpanded || len(src.Annot.GraphSourceTriples) > 0) {
+		dst.MergeAnnot(&common.RetrievalAnnotations{
+			GraphExpanded:      src.Annot.GraphExpanded,
+			GraphSourceTriples: src.Annot.GraphSourceTriples,
+		})
 	}
-	srcTriples, hasSrc := src.Metadata["graph_source_triples"].([]map[string]any)
-	if !hasSrc || len(srcTriples) == 0 {
-		return dst
-	}
-	if dst.Metadata == nil {
-		dst.Metadata = map[string]any{}
-	}
-	dstTriples, _ := dst.Metadata["graph_source_triples"].([]map[string]any)
-	seen := map[string]bool{}
-	for _, t := range dstTriples {
-		seen[fmt.Sprintf("%v|%v|%v", t["subject"], t["predicate"], t["object"])] = true
-	}
-	for _, t := range srcTriples {
-		k := fmt.Sprintf("%v|%v|%v", t["subject"], t["predicate"], t["object"])
-		if !seen[k] {
-			dstTriples = append(dstTriples, t)
-			seen[k] = true
-		}
-	}
-	dst.Metadata["graph_source_triples"] = dstTriples
 	return dst
 }

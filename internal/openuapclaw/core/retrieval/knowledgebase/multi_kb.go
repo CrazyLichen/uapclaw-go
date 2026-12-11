@@ -27,6 +27,8 @@ type multiKBEntry struct {
 	kbIDs map[string]struct{}
 	// metadata 首个命中结果的元数据
 	metadata map[string]any
+	// annot 首见行检索期标注（后续行按 MergeAnnot 语义并入）
+	annot *common.RetrievalAnnotations
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -117,6 +119,7 @@ func RetrieveMultiKBWithSource(ctx context.Context, kbs []KnowledgeBase,
 					score:    score,
 					kbIDs:    make(map[string]struct{}),
 					metadata: meta,
+					annot:    r.Annot,
 				}
 				if hasRaw {
 					v := rawScore
@@ -147,6 +150,15 @@ func RetrieveMultiKBWithSource(ctx context.Context, kbs []KnowledgeBase,
 			}
 			// 无论新旧，都把当前知识库计入来源集合（set 自动去重）。
 			entry.kbIDs[kbID] = struct{}{}
+			// 检索期标注：首见行携带，后续行并入（图标记/gq 并集语义）
+			if r.Annot != nil {
+				if entry.annot == nil {
+					entry.annot = r.Annot
+				} else {
+					holder := common.RetrievalResult{Annot: entry.annot}
+					holder.MergeAnnot(r.Annot)
+				}
+			}
 		}
 	}
 
@@ -173,6 +185,7 @@ func RetrieveMultiKBWithSource(ctx context.Context, kbs []KnowledgeBase,
 			Score:    e.score,
 			KbIDs:    kbIDs,
 			Metadata: e.metadata,
+			Annot:    e.annot,
 		}
 		if e.rawScore != nil {
 			item.RawScore = *e.rawScore

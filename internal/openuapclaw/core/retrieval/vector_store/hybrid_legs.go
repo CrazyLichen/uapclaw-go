@@ -2,8 +2,9 @@ package vector_store
 
 // hybrid_legs.go hybrid 融合双路标注（31.5d 检索测试双相似度展示）：
 // RRFFusion 融合分只有排序语义，条目级"来自向量/关键词哪一路"与各路原始分
-// 此前不可得（kbadmin spec 偏差 1）。本文件在两个 store 的融合出口统一补写
-// metadata 标注，kbadmin SearchService 透传给前端展示。
+// 此前不可得（kbadmin spec 偏差 1）。本文件在融合出口统一补写 Annot 检索期
+// 标注载体（2026-12-18 起 metadata 不再承载检索期标注），kbadmin SearchService
+// 从 carrier 映射到 wire 顶层字段。
 
 import (
 	"fmt"
@@ -15,13 +16,6 @@ import (
 // ──────────────────────────── 常量 ────────────────────────────
 
 const (
-	// MetaHybridLegs 命中来源标注键："vector" / "sparse" / "vector+sparse"
-	MetaHybridLegs = "kb_hybrid_legs"
-	// MetaVectorScore 向量腿原始分（余弦相似度；未命中向量腿时不写）
-	MetaVectorScore = "kb_vector_score"
-	// MetaSparseScore 关键词腿原始分（-bm25 归一，越大越相关；未命中时不写）
-	MetaSparseScore = "kb_sparse_score"
-
 	// wkVectorWeight / wkKeywordWeight 加权 RRF 腿权重（31.5 对齐 WeKnora
 	// RRFVectorWeight/RRFKeywordWeight 默认 0.7/0.3）——四个 store 的
 	// HybridSearch 融合出口共用（utils.RRFFusionWeighted）
@@ -56,8 +50,8 @@ func legScoreMap(legs []retrievalcommon.SearchResult) map[string]float64 {
 	return m
 }
 
-// annotateHybridLegs 融合结果逐条补写双路标注（metadata 拷贝后写，避免与
-// 腿结果共享同一 map 造成跨条目污染）。
+// annotateHybridLegs 融合结果逐条补写双路标注（Annot 载体新建写入，不触碰
+// metadata——存储态与检索态分离）。
 func annotateHybridLegs(fused []retrievalcommon.SearchResult, vecLegs, sparseLegs []retrievalcommon.SearchResult) []retrievalcommon.SearchResult {
 	vecScores := legScoreMap(vecLegs)
 	sparseScores := legScoreMap(sparseLegs)
@@ -68,25 +62,22 @@ func annotateHybridLegs(fused []retrievalcommon.SearchResult, vecLegs, sparseLeg
 		if !hitVec && !hitSparse {
 			continue
 		}
-		metadata := make(map[string]any, len(fused[i].Metadata)+3)
-		for k, v := range fused[i].Metadata {
-			metadata[k] = v
-		}
+		annot := &retrievalcommon.RetrievalAnnotations{}
 		switch {
 		case hitVec && hitSparse:
-			metadata[MetaHybridLegs] = "vector+sparse"
+			annot.Legs = "vector+sparse"
 		case hitVec:
-			metadata[MetaHybridLegs] = "vector"
+			annot.Legs = "vector"
 		default:
-			metadata[MetaHybridLegs] = "sparse"
+			annot.Legs = "sparse"
 		}
 		if hitVec {
-			metadata[MetaVectorScore] = vecScores[key]
+			annot.VectorScore = vecScores[key]
 		}
 		if hitSparse {
-			metadata[MetaSparseScore] = sparseScores[key]
+			annot.SparseScore = sparseScores[key]
 		}
-		fused[i].Metadata = metadata
+		fused[i].Annot = annot
 	}
 	return fused
 }

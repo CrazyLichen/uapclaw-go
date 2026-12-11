@@ -24,24 +24,28 @@ func TestAnnotateHybridLegs(t *testing.T) {
 	}
 	got := annotateHybridLegs(fused, vecLegs, sparseLegs)
 
-	if v := got[0].Metadata[MetaHybridLegs]; v != "vector+sparse" {
-		t.Fatalf("c1 legs = %v, want vector+sparse", v)
+	if got[0].Annot == nil || got[0].Annot.Legs != "vector+sparse" {
+		t.Fatalf("c1 legs = %v, want vector+sparse", got[0].Annot)
 	}
-	if got[0].Metadata[MetaVectorScore].(float64) != 0.91 || got[0].Metadata[MetaSparseScore].(float64) != 12.4 {
-		t.Fatalf("c1 leg scores = %v/%v", got[0].Metadata[MetaVectorScore], got[0].Metadata[MetaSparseScore])
+	if got[0].Annot.VectorScore != 0.91 || got[0].Annot.SparseScore != 12.4 {
+		t.Fatalf("c1 leg scores = %v/%v", got[0].Annot.VectorScore, got[0].Annot.SparseScore)
 	}
-	if v := got[1].Metadata[MetaHybridLegs]; v != "vector" {
-		t.Fatalf("c2 legs = %v, want vector", v)
+	if got[1].Annot == nil || got[1].Annot.Legs != "vector" {
+		t.Fatalf("c2 legs = %v, want vector", got[1].Annot)
 	}
-	if v := got[2].Metadata[MetaHybridLegs]; v != "sparse" {
-		t.Fatalf("c3 legs = %v, want sparse", v)
+	if got[2].Annot == nil || got[2].Annot.Legs != "sparse" {
+		t.Fatalf("c3 legs = %v, want sparse", got[2].Annot)
 	}
-	if _, ok := got[3].Metadata[MetaHybridLegs]; ok {
+	if got[3].Annot != nil {
 		t.Fatalf("c4 不应带标注（两路均未命中）")
 	}
-	// metadata 拷贝语义：腿结果原 map 不被污染
-	if _, ok := vecLegs[0].Metadata[MetaHybridLegs]; vecLegs[0].Metadata != nil && ok {
-		t.Fatalf("向量腿原 map 被污染")
+	// 载体新建语义：腿结果原行不被污染
+	if vecLegs[0].Annot != nil {
+		t.Fatalf("向量腿原行被污染")
+	}
+	// metadata 存储态不被触碰
+	if _, ok := got[0].Metadata["kb_hybrid_legs"]; ok {
+		t.Fatalf("检索期标注不得写入 metadata（存储/检索态分离）")
 	}
 }
 
@@ -50,7 +54,7 @@ func TestAnnotateHybridLegs_文本键兜底(t *testing.T) {
 	vecLegs := []retrievalcommon.SearchResult{{ID: "c1", Text: "同文本", Score: 0.7}}
 	fused := []retrievalcommon.SearchResult{{Text: "同文本", Score: 0.03}}
 	got := annotateHybridLegs(fused, vecLegs, nil)
-	if v := got[0].Metadata[MetaHybridLegs]; v != "vector" {
-		t.Fatalf("legs = %v, want vector（文本哈希兜底）", v)
+	if got[0].Annot == nil || got[0].Annot.Legs != "vector" {
+		t.Fatalf("legs = %v, want vector（文本哈希兜底）", got[0].Annot)
 	}
 }

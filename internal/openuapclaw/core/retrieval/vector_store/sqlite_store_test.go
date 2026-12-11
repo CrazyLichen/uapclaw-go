@@ -386,6 +386,7 @@ func TestSQLiteStore_HybridSearch_关键词腿阈值(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, results2, 2, "BM25 腿全滤后向量腿独立供结果（两文档余弦同为 1）")
 	for _, r := range results2 {
-		assert.Equal(t, "vector", r.Metadata["kb_hybrid_legs"], "结果应仅含向量腿")
+		require.NotNil(t, r.Annot, "结果应带检索期标注载体")
+		assert.Equal(t, "vector", r.Annot.Legs, "结果应仅含向量腿")
 	}
 }

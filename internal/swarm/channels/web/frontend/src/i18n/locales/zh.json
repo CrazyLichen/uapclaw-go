@@ -5950,6 +5950,7 @@
     "chunkDetailTitle": "片段详情",
     "hitVectorScore": "向量 {{score}}",
     "hitSparseScore": "关键词 {{score}}",
+    "hitSourceTriples": "三元组: {{summary}}",
     "hitGraphExpanded": "图扩展",
     "hitGQ": "问题增强",
     "hitQuestions": "问题增强: {{summary}}",

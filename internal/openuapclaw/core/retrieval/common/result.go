@@ -11,8 +11,45 @@ type SearchResult struct {
 	Text string `json:"text"`
 	// Score 相关性分数
 	Score float64 `json:"score"`
-	// Metadata 元数据
+	// Metadata 元数据（chunk 存储态；检索期标注一律走 Annot，严禁写入）
 	Metadata map[string]any `json:"metadata"`
+	// Annot 检索期标注（nil=无标注；hybrid 双路腿标注等，wire 顶层字段唯一来源）
+	Annot *RetrievalAnnotations `json:"-"`
+}
+
+// GraphTriple 命中三元组溯源摘要（graph_retriever stampSourceTriples 写入）。
+type GraphTriple struct {
+	// Kind 三元组形态（relationship / settle_edge 等）
+	Kind string `json:"kind"`
+	// Subject 主语
+	Subject string `json:"subject"`
+	// Predicate 谓语
+	Predicate string `json:"predicate"`
+	// Object 宾语
+	Object string `json:"object"`
+}
+
+// RetrievalAnnotations 检索期标注（typed carrier）：检索过程中产生的、
+// 仅对本次检索有意义的标注（命中来源/双路原始分/生成问题命中/图扩展标记）。
+// 严禁写入 Metadata——Metadata 只承载 chunk 存储态，wire 出口只从本载体
+// 映射到 SearchHit 顶层字段（2026-12-18 用户拍板：不再"打标再剥离"）。
+type RetrievalAnnotations struct {
+	// Legs hybrid 条目级命中来源："vector" / "sparse" / "vector+sparse"
+	Legs string
+	// VectorScore 向量腿原始分（余弦相似度；legs 含 vector 时有效）
+	VectorScore float64
+	// SparseScore 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
+	SparseScore float64
+	// GQHit 生成问题命中（gq_merge 归并打标）
+	GQHit bool
+	// GQQuestions 本次命中的生成问题列表
+	GQQuestions []string
+	// GraphExpanded 图扩展召回（仅被三元组捞回的 chunk 打标）
+	GraphExpanded bool
+	// GraphSourceTriples 锚定三元组溯源摘要（多条去重并集）
+	GraphSourceTriples []GraphTriple
+	// TruncationReasons 图检索截断原因（去重追加）
+	TruncationReasons []string
 }
 
 // RetrievalResult 检索结果数据模型。
@@ -28,6 +65,66 @@ type RetrievalResult struct {
 	DocID string `json:"doc_id,omitempty"`
 	// ChunkID 分块 ID
 	ChunkID string `json:"chunk_id,omitempty"`
+	// Annot 检索期标注（nil=无标注；编排各阶段透传/合并）
+	Annot *RetrievalAnnotations `json:"-"`
+}
+
+// EnsureAnnot 返回行的标注载体（nil 时初始化并挂回）。
+func (r *RetrievalResult) EnsureAnnot() *RetrievalAnnotations {
+	if r.Annot == nil {
+		r.Annot = &RetrievalAnnotations{}
+	}
+	return r.Annot
+}
+
+// MergeAnnot 把 src 的标注并入 dst（nil 安全；并集/取或语义——与旧
+// metadata 键并集同语义）。dst 与 src 可为同一行（幂等）。
+func (r *RetrievalResult) MergeAnnot(src *RetrievalAnnotations) {
+	if src == nil {
+		return
+	}
+	a := r.EnsureAnnot()
+	if a.Legs == "" {
+		a.Legs = src.Legs
+	}
+	if a.VectorScore == 0 {
+		a.VectorScore = src.VectorScore
+	}
+	if a.SparseScore == 0 {
+		a.SparseScore = src.SparseScore
+	}
+	if src.GQHit {
+		a.GQHit = true
+		for _, q := range src.GQQuestions {
+			a.GQQuestions = append(a.GQQuestions, q)
+		}
+	}
+	if src.GraphExpanded {
+		a.GraphExpanded = true
+	}
+	if len(src.GraphSourceTriples) > 0 {
+		seen := map[string]bool{}
+		for _, t := range a.GraphSourceTriples {
+			seen[t.Subject+"|"+t.Predicate+"|"+t.Object] = true
+		}
+		for _, t := range src.GraphSourceTriples {
+			if !seen[t.Subject+"|"+t.Predicate+"|"+t.Object] {
+				a.GraphSourceTriples = append(a.GraphSourceTriples, t)
+			}
+		}
+	}
+	for _, reason := range src.TruncationReasons {
+		dup := false
+		for _, have := range a.TruncationReasons {
+			if have == reason {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			a.TruncationReasons = append(a.TruncationReasons, reason)
+		}
+	}
 }
 
 // MultiKBRetrievalResult 多知识库聚合检索结果数据模型。
@@ -51,4 +148,6 @@ type MultiKBRetrievalResult struct {
 	KbIDs []string `json:"kb_ids"`
 	// Metadata 元数据（同上无 omitempty）
 	Metadata map[string]any `json:"metadata"`
+	// Annot 检索期标注（首见行携带；跨库合并按 MergeAnnot 语义并入）
+	Annot *RetrievalAnnotations `json:"-"`
 }

@@ -1002,6 +1002,7 @@ func (s *SQLiteVectorStore) toRetrievalResults(results []retrievalcommon.SearchR
 			Metadata: metadata,
 			DocID:    docID,
 			ChunkID:  chunkID,
+			Annot:    r.Annot,
 		})
 	}
 	return out

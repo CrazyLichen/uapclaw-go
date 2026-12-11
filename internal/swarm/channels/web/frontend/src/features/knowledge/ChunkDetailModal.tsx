@@ -19,9 +19,13 @@ interface ChunkDetailModalProps {
   onClose: () => void;
   // actions 操作插槽
   actions?: ReactNode;
+  // gqHit 问题增强命中徽标（检索测试命中透传；true 时正文上方显示徽标）
+  gqHit?: boolean;
+  // questions 本次命中的生成问题列表（gqHit 时渲染「命中问题」区）
+  questions?: string[];
 }
 
-export function ChunkDetailModal({ chunk, title, onClose, actions }: ChunkDetailModalProps) {
+export function ChunkDetailModal({ chunk, title, onClose, actions, gqHit, questions }: ChunkDetailModalProps) {
   const { t } = useTranslation();
   const locators = parseLocators(chunk.locators_json);
   const locatorText = describeLocators(locators);
@@ -46,6 +50,21 @@ export function ChunkDetailModal({ chunk, title, onClose, actions }: ChunkDetail
             {t('knowledge.close')}
           </button>
         </div>
+        {/* 命中生成问题区（检索测试 gq 命中透传）：正文上方列问题列表 */}
+        {gqHit && (
+          <div className="chunk-modal__gq rounded border p-2 text-sm" data-testid="chunk-modal-gq">
+            <span className="rounded bg-purple-100 px-1.5 py-0.5 text-xs text-purple-700 dark:bg-purple-900 dark:text-purple-300">
+              {t('knowledge.hitGQ', { defaultValue: '生成问题命中' })}
+            </span>
+            {questions && questions.length > 0 && (
+              <ul className="mt-1 list-disc pl-4 text-xs text-text-secondary">
+                {questions.map((q) => (
+                  <li key={q}>{q}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         <div className="chunk-modal__text max-h-[50vh] overflow-y-auto whitespace-pre-wrap text-sm" data-testid="chunk-modal-text">
           {chunk.text}
         </div>

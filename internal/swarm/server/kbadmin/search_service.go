@@ -114,7 +114,7 @@ type SearchHit struct {
 	// GraphSourceTriples 命中三元组溯源（graph_retriever_impl.go
 	// stampSourceTriples 打标：经三元组扩回的 chunk 挂其锚定三元组摘要
 	// {kind,subject,predicate,object}——前端"命中三元组"展示消费）
-	GraphSourceTriples []map[string]any `json:"graph_source_triples,omitempty"`
+	GraphSourceTriples []common.GraphTriple `json:"graph_source_triples,omitempty"`
 	// VectorScore 向量腿原始分（余弦相似度；legs 含 vector 时有效）
 	VectorScore float64 `json:"vector_score,omitempty"`
 	// SparseScore 关键词腿原始分（-bm25 归一；legs 含 sparse 时有效）
@@ -207,7 +207,8 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		chunkID  string
 		metadata map[string]any
 		kbIDs    []string
-		sourceKB string // 徽标判定的库（单库=主库；多库=首见来源）
+		annot    *common.RetrievalAnnotations // 检索期标注（legs/gq/graph）
+		sourceKB string                       // 徽标判定的库（单库=主库；多库=首见来源）
 	}
 	var seeds []hitSeed
 
@@ -264,7 +265,7 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		merged = kept
 		for i := range merged {
 			m := merged[i]
-			seed := hitSeed{text: m.Text, score: m.Score, metadata: m.Metadata, kbIDs: m.KbIDs, sourceKB: req.KBID}
+			seed := hitSeed{text: m.Text, score: m.Score, metadata: m.Metadata, kbIDs: m.KbIDs, annot: m.Annot, sourceKB: req.KBID}
 			seed.docID = metaStr(m.Metadata, "doc_id")
 			if seed.docID == "" {
 				seed.docID = metaStr(m.Metadata, "document_id") // 13.x MergeChunkMetadata 键名（31.5c 反馈：file_name 恒空根因）
@@ -297,21 +298,22 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 				docID = metaStr(r.Metadata, "document_id") // 13.x MergeChunkMetadata 键名（31.5c 反馈：file_name 恒空根因）
 			}
 			seeds = append(seeds, hitSeed{text: r.Text, score: r.Score, docID: docID,
-				chunkID: chunkID, metadata: r.Metadata, sourceKB: req.KBID})
+				chunkID: chunkID, metadata: r.Metadata, annot: r.Annot, sourceKB: req.KBID})
 		}
 	}
 
 	// 31.5v：图检索截断原因透传（payload meta——对齐 WeKnora
-	// truncation_reasons；仅图路径命中带 metadata 键）
+	// truncation_reasons；仅图路径命中带 Annot 标注）
 	truncReasons := []string{}
 	seenReason := map[string]bool{}
 	for i := range seeds {
-		if raw, ok := seeds[i].metadata["graph_truncation_reasons"].([]string); ok {
-			for _, r := range raw {
-				if !seenReason[r] {
-					seenReason[r] = true
-					truncReasons = append(truncReasons, r)
-				}
+		if seeds[i].annot == nil {
+			continue
+		}
+		for _, r := range seeds[i].annot.TruncationReasons {
+			if !seenReason[r] {
+				seenReason[r] = true
+				truncReasons = append(truncReasons, r)
 			}
 		}
 	}
@@ -339,33 +341,20 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 			KBIDs: sd.kbIDs, Metadata: sd.metadata, Enabled: true,
 			Source: indexTypeBadge(mainIndexType),
 		}
-		// 31.5d：hybrid 条目级命中来源 + 双路原始分（spec 偏差 1 的回收半边）
-		hit.Legs, _ = sd.metadata["kb_hybrid_legs"].(string)
-		hit.VectorScore, _ = sd.metadata["kb_vector_score"].(float64)
-		hit.SparseScore, _ = sd.metadata["kb_sparse_score"].(float64)
-		// 图扩展标志（graph_retriever_impl.go GraphExpansion 扩展真实发生路径
-		// metadata graph_expanded 打标）
-		hit.GraphExpanded, _ = sd.metadata["graph_expanded"].(bool)
-		// 命中三元组溯源（stampSourceTriples：经三元组扩回的 chunk 挂
-		// graph_source_triples——元素形态 {kind,subject,predicate,object}；
-		// 兼容 []any（跨 JSON 往返）与 []map[string]any 两种形态）
-		switch tv := sd.metadata["graph_source_triples"].(type) {
-		case []map[string]any:
-			hit.GraphSourceTriples = tv
-		case []any:
-			for _, item := range tv {
-				if m, ok := item.(map[string]any); ok {
-					hit.GraphSourceTriples = append(hit.GraphSourceTriples, m)
-				}
-			}
+		// 31.5d：hybrid 条目级命中来源 + 双路原始分（Annot 载体，2026-12-18 起
+		// metadata 不再承载检索期标注）
+		if sd.annot != nil {
+			hit.Legs = sd.annot.Legs
+			hit.VectorScore = sd.annot.VectorScore
+			hit.SparseScore = sd.annot.SparseScore
+			hit.GraphExpanded = sd.annot.GraphExpanded
+			hit.GraphSourceTriples = append(hit.GraphSourceTriples, sd.annot.GraphSourceTriples...)
 		}
-		// 2026-12-10：问题增强标记透传（gq 已在编排层换回正文，
-		// kind/generated_question 独立徽标退役——gq_hit 标记 + questions 列表）
-		if gqhit, _ := sd.metadata["kb_gq_hit"].(bool); gqhit {
+		// 2026-12-10：问题增强标记透传（gq 已在编排层换回正文，Annot 载体
+		// GQHit/GQQuestions——检索测试面板徽标 + 命中问题列表消费）
+		if sd.annot != nil && sd.annot.GQHit {
 			hit.GQHit = true
-			if qs, _ := sd.metadata["kb_gq_questions"].([]string); len(qs) > 0 {
-				hit.Questions = qs
-			}
+			hit.Questions = sd.annot.GQQuestions
 		}
 		hit.GraphTruncations = truncReasons
 		if sd.chunkID != "" {
