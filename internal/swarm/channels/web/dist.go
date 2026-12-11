@@ -144,11 +144,13 @@ func embeddedDistSource() DistSource {
 	return DistSource{FS: sub, Embedded: true}
 }
 
-// isPlaceholderDist 判断 dist 是否为未构建的占位页（仓库内提交的那份）。
+// isPlaceholderDist 判断 dist 是否为未构建状态（仓库内只提交 .gitkeep 的那形态）：
+// index.html 缺失 = 未构建（占位）；或 index.html 含占位特征串（历史占位页形态）。
 func isPlaceholderDist(distFS fs.FS) bool {
 	data, err := fs.ReadFile(distFS, "index.html")
 	if err != nil {
-		return false
+		// 无 index.html：dist 产物不入库后的未构建形态（只有 .gitkeep）
+		return true
 	}
 	return strings.Contains(string(data), placeholderMarker)
 }

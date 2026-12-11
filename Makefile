@@ -35,7 +35,7 @@ build:
 # 构建前端产物（对齐 Python `npm run build`，产物经 go:embed 进二进制）
 #
 # 独立目标而非 build 的依赖：build 保持快速，需要带真前端的二进制时先跑本目标。
-# dist/ 只有占位 index.html 时二进制里的前端是空壳（仅提示"前端构建产物未部署"），
+# dist/ 产物不入库（仅 .gitkeep），未构建的二进制里前端是空壳（仅 Warn 提示），
 # CI 在 go build 之前串本目标，因此发布产物自带前端。
 web-build:
 	@command -v npm >/dev/null 2>&1 || { echo "缺少 npm，请先安装 Node.js（建议 20+）"; exit 1; }

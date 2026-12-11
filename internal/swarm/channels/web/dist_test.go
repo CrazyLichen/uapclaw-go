@@ -136,8 +136,8 @@ func TestIsPlaceholderDist(t *testing.T) {
 	}
 
 	empty := t.TempDir()
-	if isPlaceholderDist(os.DirFS(empty)) {
-		t.Error("无 index.html 时应判定为 false")
+	if !isPlaceholderDist(os.DirFS(empty)) {
+		t.Error("无 index.html（未构建形态）应判定为 true")
 	}
 }
 

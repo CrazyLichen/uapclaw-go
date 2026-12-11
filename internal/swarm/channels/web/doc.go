@@ -11,7 +11,7 @@
 //     对齐 Python SystemExit）；
 //  2. 用户数据根 <WorkspaceDir>/channels/web/frontend/dist（存在即用，装好后可
 //     直接替换前端而无需重编译）；
-//  3. 编译期内嵌的 frontend/dist（go:embed，Go 独有兜底；未构建时是占位页）。
+//  3. 编译期内嵌的 frontend/dist（go:embed，Go 独有兜底；产物不入库，未构建时为空壳并 Warn）。
 //
 // 文件目录：
 //
