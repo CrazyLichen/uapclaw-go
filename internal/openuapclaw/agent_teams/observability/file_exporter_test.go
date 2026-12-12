@@ -101,9 +101,8 @@ func TestTraceFileExporter_防御跳过未结束span(t *testing.T) {
 	assert.Len(t, entries, 1)
 }
 
-// TestTraceFileExporter_Shutdown与ForceFlush no-op 语义。
-func TestTraceFileExporter_Shutdown与ForceFlush(t *testing.T) {
+// TestTraceFileExporter_Shutdown no-op 语义。
+func TestTraceFileExporter_Shutdown(t *testing.T) {
 	exporter := NewTraceFileExporter(t.TempDir(), 7)
-	assert.NoError(t, exporter.ForceFlush(t.Context()))
 	assert.NoError(t, exporter.Shutdown(t.Context()))
 }

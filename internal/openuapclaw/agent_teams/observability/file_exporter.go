@@ -88,11 +88,8 @@ func (e *TraceFileExporter) ExportSpans(ctx context.Context, spans []sdktrace.Re
 	return nil // Python SpanExportResult.SUCCESS 语义
 }
 
-// ForceFlush no-op：export() 直写盘，无缓冲需要冲刷。
-// Python: file_exporter.py:force_flush
-func (e *TraceFileExporter) ForceFlush(ctx context.Context) error { return nil }
-
 // Shutdown no-op：无缓冲；最后一次 export() 已落盘。
+// 偏差：otel-go SpanExporter 无 ForceFlush 面（Python force_flush no-op 同为直写盘语义，无行为差异）。
 // Python: file_exporter.py:shutdown
 func (e *TraceFileExporter) Shutdown(ctx context.Context) error { return nil }
 
