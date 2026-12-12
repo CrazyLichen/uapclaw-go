@@ -109,7 +109,7 @@ func TestDeleteCustomMcp_彻底删除与保护(t *testing.T) {
 	reg := newTestRegistry(t)
 	_, err := reg.RegisterCustomMcp("m7", map[string]any{"transport": "stdio", "command": "true"})
 	require.NoError(t, err)
-	_, _ = reg.ConnectMcp("m7")      // connecting（handler 装配前状态）
+	_, _ = reg.ConnectMcp("m7")                        // connecting（handler 装配前状态）
 	require.NoError(t, SetMcpState("m7", "connected")) // 模拟 handler 翻态
 	resp, err := reg.DeleteCustomMcp("m7")
 	require.NoError(t, err)

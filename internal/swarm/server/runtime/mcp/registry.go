@@ -113,15 +113,15 @@ func (r *Registry) ListMarketplaceMcps(mcpFilter string) []map[string]any {
 			}
 			stateVal := strings.TrimSpace(strOfAny(rec["state"]))
 			out = append(out, map[string]any{
-				"name":              name,
-				"display_name":      name,
-				"description":       "User-defined custom MCP server",
-				"category":          "custom",
-				"integration_type":  itype,
-				"connection_state":  connectionStateOf(stateVal),
+				"name":               name,
+				"display_name":       name,
+				"description":        "User-defined custom MCP server",
+				"category":           "custom",
+				"integration_type":   itype,
+				"connection_state":   connectionStateOf(stateVal),
 				"has_bundled_skills": false,
-				"icon":              nil,
-				"source":            "customize",
+				"icon":               nil,
+				"source":             "customize",
 			})
 			seenNames[name] = true
 		}
@@ -150,26 +150,26 @@ func (r *Registry) GetMcp(name string) map[string]any {
 	stateVal := strings.TrimSpace(strOfAny(rec["state"]))
 	// 回显连接字段供前端编辑对话框预填（镜像 record_to_mcp_entry 字段集）。
 	detail := map[string]any{
-		"name":              target,
-		"display_name":      target,
-		"category":          "custom",
-		"integration_type":  itype,
-		"connection_state":  connectionStateOf(stateVal),
+		"name":               target,
+		"display_name":       target,
+		"category":           "custom",
+		"integration_type":   itype,
+		"connection_state":   connectionStateOf(stateVal),
 		"has_bundled_skills": false,
-		"icon":              nil,
-		"source":            "customize",
-		"description":       "User-defined custom MCP server",
-		"examples":          []any{},
-		"mcp_spec":          nil,
-		"cli_spec_present":  false,
-		"bundled_skills":    []any{},
-		"skills":            []any{},
-		"tools":             r.GetMcpTools(target),
-		"transport":         orDefaultStr(rec["transport"], "streamable-http"),
-		"args":              orDefaultList(rec["args"]),
-		"env":               orDefaultMap(rec["env"]),
-		"headers":           orDefaultMap(rec["headers"]),
-		"timeout_s":         rec["timeout_s"],
+		"icon":               nil,
+		"source":             "customize",
+		"description":        "User-defined custom MCP server",
+		"examples":           []any{},
+		"mcp_spec":           nil,
+		"cli_spec_present":   false,
+		"bundled_skills":     []any{},
+		"skills":             []any{},
+		"tools":              r.GetMcpTools(target),
+		"transport":          orDefaultStr(rec["transport"], "streamable-http"),
+		"args":               orDefaultList(rec["args"]),
+		"env":                orDefaultMap(rec["env"]),
+		"headers":            orDefaultMap(rec["headers"]),
+		"timeout_s":          rec["timeout_s"],
 	}
 	if v, ok := rec["command"]; ok {
 		detail["command"] = v
