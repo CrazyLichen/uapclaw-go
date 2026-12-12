@@ -22,6 +22,9 @@
 //	├── callback_handler.go  # OtelCallbackHandler
 //	├── monitor_handler.go   # OtelTeamMonitorHandler
 //	├── demand.go            # 全局 trajectory span processor 单例面（15.16c）
+//	├── otlp_codec.go        # 单 span OTLP JSON 编码（枚举整数化 + hex id，22.2）
+//	├── file_exporter.go     # 按天 JSONL 文件导出器与惰性保留清理（22.2）
+//	├── exporters/           # exporter 侧投影适配器（transforming/langfuse，22.2）
 //	└── setup.go             # 生命周期管理 + EventListenerRegistrar 接口
 //
 // 对应 Python 代码：openjiuwen/agent_teams/observability/

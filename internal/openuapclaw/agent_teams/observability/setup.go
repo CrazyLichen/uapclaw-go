@@ -19,6 +19,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/messager"
+	exporters "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/exporters"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 )
 
@@ -389,7 +390,7 @@ func wireCallbackHandlers(handler *OtelCallbackHandler) {
 }
 
 // buildExporter 构建 span 导出器。
-// Python: _build_exporter(config)
+// Python: _build_exporter(config) / runtime.py:build_span_exporter（五分支闭集）
 func buildExporter(config *ObservabilityConfig, override sdktrace.SpanExporter) (sdktrace.SpanExporter, error) {
 	if override != nil {
 		return override, nil
@@ -398,11 +399,33 @@ func buildExporter(config *ObservabilityConfig, override sdktrace.SpanExporter) 
 	case "console":
 		// Python: ConsoleSpanExporter()
 		return stdouttrace.New(stdouttrace.WithWriter(os.Stdout))
+	case "file":
+		// Python: file exporter 是 Langfuse 的文件 WAL（runtime.py:410）——
+		// 经同一投影包裹 TraceFileExporter，落盘行与 langfuse exporter 实发 payload 一致。
+		adapterCfg := &exporters.LangfuseExporterConfig{
+			IngestionVersion:       config.LangfuseIngestionVersion,
+			LegacyPromptProjection: config.LangfuseLegacyPromptProjection,
+		}
+		return exporters.NewTransformingSpanExporter(
+			NewTraceFileExporter(config.TracesDir, config.FileRetentionDays),
+			exporters.ProjectLangfuseSpanTransform(adapterCfg),
+		), nil
+	case "langfuse":
+		// Python: build_langfuse_span_exporter——投影 + OTLP HTTP + auth 头
+		hostPort, urlPath, insecure := ParseOTLPEndpoint(config.Endpoint)
+		return exporters.BuildLangfuseSpanExporter(context.Background(),
+			exporters.LangfuseExporterParams{
+				PublicKey:              config.LangfusePublicKey,
+				SecretKey:              config.LangfuseSecretKey,
+				IngestionVersion:       config.LangfuseIngestionVersion,
+				LegacyPromptProjection: config.LangfuseLegacyPromptProjection,
+			},
+			hostPort, urlPath, insecure)
 	case "otlp_grpc":
 		// Python: OTLPSpanExporter(endpoint=config.endpoint, insecure=True)
 		// S-25: 默认 endpoint 带 scheme（http://host:port），而 grpc exporter 只接受
 		// host:port，必须剥离 scheme 与路径；insecure 保持与 Python 一致恒为 true。
-		hostPort, _, _ := parseOTLPEndpoint(config.Endpoint)
+		hostPort, _, _ := ParseOTLPEndpoint(config.Endpoint)
 		return otlptracegrpc.New(
 			context.Background(),
 			otlptracegrpc.WithEndpoint(hostPort),
@@ -413,7 +436,7 @@ func buildExporter(config *ObservabilityConfig, override sdktrace.SpanExporter) 
 		// S-25: v1.20 的 otlptracehttp 无 WithEndpointURL，WithEndpoint 又只接受 host:port，
 		// 传入带 scheme 的完整 URL 会拼出 http://http://host:port/v1/traces（非法）。
 		// 故手工拆分 scheme / host:port / path，语义与 Python 的完整 URL 一致。
-		hostPort, urlPath, insecure := parseOTLPEndpoint(config.Endpoint)
+		hostPort, urlPath, insecure := ParseOTLPEndpoint(config.Endpoint)
 		opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(hostPort)}
 		if urlPath != "" && urlPath != "/" {
 			opts = append(opts, otlptracehttp.WithURLPath(urlPath))
@@ -432,11 +455,11 @@ func isConsoleExporter(config *ObservabilityConfig) bool {
 	return config.Exporter == "console"
 }
 
-// parseOTLPEndpoint 将 endpoint 拆为 host:port / URL 路径 / 是否明文。
+// ParseOTLPEndpoint 将 endpoint 拆为 host:port / URL 路径 / 是否明文。
 // 背景：默认配置是 "http://localhost:4317"（完整 URL，对齐 Python），
 // 而 Go 的 otlp exporter（v1.20）WithEndpoint 只接受 host:port。
 // 无 scheme 时按明文处理（对齐 Python grpc 分支的 insecure=True 默认）。
-func parseOTLPEndpoint(endpoint string) (hostPort, urlPath string, insecure bool) {
+func ParseOTLPEndpoint(endpoint string) (hostPort, urlPath string, insecure bool) {
 	raw := strings.TrimSpace(endpoint)
 	insecure = true
 	if idx := strings.Index(raw, "://"); idx >= 0 {
