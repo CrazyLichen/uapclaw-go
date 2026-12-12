@@ -24,6 +24,13 @@ tests/integration/cmd
 # 已用「注入 manager=nil 回归」验证该用例确实能抓到该缺陷。
 tests/integration/swarm/processcli
 
+# 真跨进程 + 真 WS：uapclaw 二进制构建 + `uapclaw app` 完整进程（Gateway+AgentServer
+# 同进程）+ gorilla WebSocket 客户端连 /ws（req/res/event 帧契约），进程与网络边界
+# 即集成边界。黑盒测试不 import internal 包（导入即破坏黑盒性质）；集成价值在于
+# 会话模型选择读路径只在真进程装配链下可见（config.yaml 真实加载 + WS 分发 +
+# adapter 每轮解析），断言证据=假 OpenAI SSE 端点收到的请求 model 字段。
+tests/integration/swarm/webprocesse2e
+
 # GitHub 远程技能：被测边界为外部 GitHub API（Trees/Contents），跨度天然为
 # agentcore/single_agent 单子系统；用例由 RUN_GITHUB_TEST=1 守卫，CI 注入令牌与 tree ref
 tests/integration/external/github
