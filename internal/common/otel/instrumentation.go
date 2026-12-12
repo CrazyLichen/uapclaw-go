@@ -58,6 +58,8 @@ func EnsureGlobalHTTPInstrumentation(providerFactory func() *sdktrace.TracerProv
 	if !ensureSDKProvider(providerFactory) {
 		return false
 	}
+	// Python otel 默认 W3C 传播器；Go 默认 noop，须显式设置 traceparent 才能注入/提取
+	ensureW3CPropagator()
 	instrumented = true
 	logger.Info(logComponent).Msg("otel: 全局 HTTP 埋点已启用")
 	return true
