@@ -7,10 +7,10 @@ package parser
 import (
 	"bytes"
 	"fmt"
+	xdraw "golang.org/x/image/draw"
 	"image"
 	"image/draw"
 	imagepng "image/png"
-	xdraw "golang.org/x/image/draw"
 	"path/filepath"
 
 	"github.com/srijanmukherjee/gomupdf"
@@ -135,7 +135,7 @@ func renderTextlessPages(path string, pageIdxs []int, pages []pdfPageData) error
 		if !ok {
 			continue
 		}
-			pngBytes, rerr := epage.PNG(experimental.DPI(200))
+		pngBytes, rerr := epage.PNG(experimental.DPI(200))
 		if rerr != nil {
 			continue // 单页失败软失败
 		}

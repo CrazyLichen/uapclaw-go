@@ -3600,6 +3600,7 @@ func (d *DeepAdapter) resolveSessionSelectionModel(sessionID string) *llm.Model 
 		Msg("session model selection not found in adapter model cache; falling back")
 	return nil
 }
+
 // Python: JiuWenClawDeepAdapter._apply_model_to_react_agent(resolved_model)
 // （非流式/流式/team 三条路径共用的模型应用逻辑，抽出消重）
 func (d *DeepAdapter) applyModelToReactAgent(resolvedModel *llm.Model) {

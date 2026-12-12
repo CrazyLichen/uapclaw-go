@@ -134,8 +134,8 @@ func (n *IntentNode) loadOrCreateState(sess *session.NodeSessionFacade, pi *diag
 		Features: diagstate.DiagnosisFeatures{
 			Symptom: diagstate.NormalizeText(pi.Title) + " " + diagstate.NormalizeText(pi.Description),
 		},
-	// 31.8：原始输入随状态链携带（settle 归档 metadata 消费）
-	Input: *pi,
+		// 31.8：原始输入随状态链携带（settle 归档 metadata 消费）
+		Input: *pi,
 	}
 	// 2026-12-07 用户拍板：History 只放处理记录（agent 结论/tool_call/tool_result/
 	// user 反馈），首问/附件引用不再入 History——首问由 AgentNode 首轮 content

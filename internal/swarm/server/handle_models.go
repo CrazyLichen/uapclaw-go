@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"io"
 	"net/http"
 	"strings"
@@ -24,7 +25,8 @@ import (
 
 // fetchModelsHTTPClient vendors.fetch_models 的远端拉取客户端。
 // Python: app_web_handlers.py httpx.get(endpoint, headers=hdrs, timeout=12.0)。
-var fetchModelsHTTPClient = &http.Client{Timeout: 12 * time.Second}
+var fetchModelsHTTPClient = &http.Client{
+	Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 12 * time.Second}
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -219,7 +220,8 @@ func (p *OpenAICompatibleEmbeddingProvider) EmbedDocuments(ctx context.Context, 
 
 	// 对齐 Python: client = self._get_client()（httpx.AsyncClient(timeout=60.0) 惰性创建）
 	if p.client == nil {
-		p.client = &http.Client{Timeout: 60 * time.Second}
+		p.client = &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 60 * time.Second}
 	}
 
 	reqBody := map[string]any{

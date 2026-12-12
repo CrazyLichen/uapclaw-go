@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rails/permissions/rootcontext"
@@ -722,7 +723,8 @@ func isKeylessBackend(backend string) bool {
 
 // newVideoGenClient 构建带超时的 HTTP 客户端（verify 走 getRequestsVerify）。
 func newVideoGenClient(timeoutSeconds int) *http.Client {
-	client := &http.Client{Timeout: time.Duration(timeoutSeconds) * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: time.Duration(timeoutSeconds) * time.Second}
 	if !getRequestsVerify() {
 		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	}

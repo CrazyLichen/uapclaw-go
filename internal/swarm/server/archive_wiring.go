@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session/archive"
-	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 )
 
 // flusherFunc 把包级刷盘函数适配为 archive.WriterFlusher。
@@ -126,7 +126,7 @@ func (a *archiveMailboxAdapter) OnTargetDeleted(ctx context.Context, sessionID s
 
 // StopSessionForLifecycle 实现 archive.SessionStopper：按代次停止会话执行。
 // Python: runtime.stop_session_for_lifecycle；Go 等价 quiesceSessionForDelete
-//（偏差：generation 由 quiesce 内部解析、stopRunner 恒停，见 spec）。
+// （偏差：generation 由 quiesce 内部解析、stopRunner 恒停，见 spec）。
 func (a *archiveStopperAdapter) StopSessionForLifecycle(
 	ctx context.Context, channelID, sessionID string, generation *int, stopRunner bool,
 ) error {

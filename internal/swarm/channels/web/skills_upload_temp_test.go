@@ -59,7 +59,7 @@ func TestSkillsUploadTempHTTP_非multipart拒绝(t *testing.T) {
 func TestSkillsUploadTempHTTP_非法文件名(t *testing.T) {
 	// 注：Go mime/multipart 解析器已将 "../evil.zip" 清洗为 "evil.zip"，
 	// 守卫保留作为纵深防御；此处断言解析器未清洗的保留名/分隔符场景。
-		for _, name := range []string{"a\\b.zip", "CON.zip", "x:y.zip"} {
+	for _, name := range []string{"a\\b.zip", "CON.zip", "x:y.zip"} {
 		ct, body := buildMultipartFileBody(t, name, []byte("z"))
 		status, payload := skillsUploadTempHTTP(ct, body)
 		if status != 400 || payload["code"] != skillErrUnsafePath {

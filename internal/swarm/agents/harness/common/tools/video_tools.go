@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 )
@@ -248,7 +249,8 @@ func glmVideoUnderstandingSync(req VideoUnderstandingRequest) string {
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("User-Agent", userAgent)
 	httpReq.Header.Set("Authorization", "Bearer "+apiKey)
-	client := &http.Client{Timeout: time.Duration(req.TimeoutSeconds) * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: time.Duration(req.TimeoutSeconds) * time.Second}
 	if !getRequestsVerify() {
 		// Python: verify=False → 跳过 TLS 校验
 		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}

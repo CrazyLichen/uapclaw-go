@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	intellirouter "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter"
 	intelliroutercore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter/core"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter/provider"
@@ -88,7 +89,8 @@ func NewBaseRouter(deployments []*intelliroutercore.Deployment, numRetries int, 
 		timeout = DefaultTimeout
 	}
 	if httpClient == nil {
-		httpClient = &http.Client{}
+		httpClient = &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport)}
 	}
 	r := &BaseRouter{
 		Deployments:  deployments,

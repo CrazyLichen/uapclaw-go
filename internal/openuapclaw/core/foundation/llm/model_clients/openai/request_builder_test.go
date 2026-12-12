@@ -12,8 +12,8 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
-	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
 // ──────────────────────────── AdjustParamsForOpenAI 测试 ────────────────────────────

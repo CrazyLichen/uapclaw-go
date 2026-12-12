@@ -86,9 +86,9 @@ func NewGuidanceRuntime(model *llm.Model) *GuidanceRuntime {
 						"items": map[string]any{
 							"type": "object",
 							"properties": map[string]any{
-								"question":    map[string]any{"type": "string"},
+								"question":     map[string]any{"type": "string"},
 								"multi_select": map[string]any{"type": "boolean"},
-								"header":      map[string]any{"type": "string"},
+								"header":       map[string]any{"type": "string"},
 								"options": map[string]any{
 									"type": "array",
 									"items": map[string]any{
@@ -97,12 +97,12 @@ func NewGuidanceRuntime(model *llm.Model) *GuidanceRuntime {
 											"label": map[string]any{"type": "string"},
 											"value": map[string]any{"type": "string"},
 										},
-										"required": []string{"label", "value"},
+										"required":             []string{"label", "value"},
 										"additionalProperties": false,
 									},
 								},
 							},
-							"required": []string{"question", "options", "multi_select", "header"},
+							"required":             []string{"question", "options", "multi_select", "header"},
 							"additionalProperties": false,
 						},
 					},

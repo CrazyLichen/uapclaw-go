@@ -9,6 +9,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	reranker "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/utils"
@@ -92,8 +93,9 @@ func NewStandardReranker(config reranker.RerankerConfig, opts ...StandardReranke
 
 	r := &StandardReranker{
 		RerankerBase: base,
-		httpClient:   &http.Client{Timeout: time.Duration(config.Timeout) * time.Second},
-		endPoint:     standardEndPoint,
+		httpClient: &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: time.Duration(config.Timeout) * time.Second},
+		endPoint: standardEndPoint,
 	}
 
 	// 如果 APIBase 被截断了，更新 config

@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 )
 
@@ -247,7 +248,7 @@ func downloadHTML(ctx context.Context, url string, timeout time.Duration, userAg
 		default: // verifyDefault / nil：零配置走系统 CA（对齐 verify=True）
 		}
 		client = &http.Client{
-			Transport: transport,
+			Transport: otelcommon.WrapTransport(transport),
 			Timeout:   timeout,
 		}
 	}

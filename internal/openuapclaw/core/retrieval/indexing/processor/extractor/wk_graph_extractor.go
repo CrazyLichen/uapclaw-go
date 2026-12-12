@@ -17,11 +17,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
-	"github.com/uapclaw/uapclaw-go/internal/common/exception"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
 
@@ -35,8 +35,8 @@ const (
 	// wkDefaultRelationBatchSize 关系抽取分批大小（graph.go:44）
 	wkDefaultRelationBatchSize = 5
 	// wkMaxConcurrentEntity/Relation 并发上限（graph.go:38/41）
-	wkMaxConcurrentEntity    = 4
-	wkMaxConcurrentRelation  = 4
+	wkMaxConcurrentEntity   = 4
+	wkMaxConcurrentRelation = 4
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -141,8 +141,8 @@ func (w *WKGraphExtractor) Extract(ctx context.Context, chunks []common.TextChun
 
 	// ② 关系抽取：分批（relationChunkSize=5）并发（graph.go 关系段）
 	type relBatch struct {
-		chunks      []common.TextChunk
-		entities    []*WKEntity
+		chunks   []common.TextChunk
+		entities []*WKEntity
 	}
 	var batches []relBatch
 	for start := 0; start < len(chunks); start += wkDefaultRelationBatchSize {

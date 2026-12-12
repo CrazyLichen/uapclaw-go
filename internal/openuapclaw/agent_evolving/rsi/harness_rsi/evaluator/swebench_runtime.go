@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/evaluator/evalerrors"
 	judger "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/evaluator/judger"
@@ -660,7 +661,7 @@ func swebenchDownloadDependencyManifest(rawURL string) ([]byte, error) {
 			transport.Proxy = http.ProxyURL(proxyURL)
 		}
 	}
-	client := &http.Client{Timeout: 60 * time.Second, Transport: transport}
+	client := &http.Client{Timeout: 60 * time.Second, Transport: otelcommon.WrapTransport(transport)}
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
 		resp, err := client.Get(rawURL)

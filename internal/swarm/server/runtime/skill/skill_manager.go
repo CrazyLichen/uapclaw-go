@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	mcpstate "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/mcp"
@@ -1233,7 +1234,8 @@ func (sm *SkillManager) HandleSkillsClawhubSearch(ctx context.Context, params ma
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return map[string]any{"success": false, "detail": "网络请求失败: " + err.Error(), "detail_key": "skills.clawhub.errors.searchFailed"}, nil
@@ -1309,7 +1311,8 @@ func (sm *SkillManager) HandleSkillsClawhubDownload(ctx context.Context, params 
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 
-	client := &http.Client{Timeout: 120 * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 120 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return map[string]any{"success": false, "detail": "网络请求失败: " + err.Error()}, nil
@@ -1972,7 +1975,8 @@ func (sm *SkillManager) HandleSkillsTeamSkillsHubPublish(ctx context.Context, pa
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	client := &http.Client{Timeout: 120 * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 120 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return map[string]any{"success": false, "detail": "上传失败: " + err.Error()}, nil
@@ -2046,7 +2050,8 @@ func (sm *SkillManager) HandleSkillsTeamSkillsHubDelete(ctx context.Context, par
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 
-	client := &http.Client{Timeout: 60 * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 60 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return map[string]any{"success": false, "detail": "删除失败: " + err.Error()}, nil
@@ -3432,7 +3437,8 @@ func (sm *SkillManager) teamSkillsHubHTTPGet(ctx context.Context, path string, p
 		return nil, fmt.Errorf("构建请求失败: %w", err)
 	}
 
-	client := &http.Client{Timeout: time.Duration(timeout) * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: time.Duration(timeout) * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("网络请求失败: %w", err)
@@ -3552,7 +3558,8 @@ func (sm *SkillManager) downloadZipAndVerify(ctx context.Context, downloadURL, c
 		return nil, fmt.Errorf("构建请求失败: %w", err)
 	}
 
-	client := &http.Client{Timeout: 120 * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 120 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("下载失败: %w", err)

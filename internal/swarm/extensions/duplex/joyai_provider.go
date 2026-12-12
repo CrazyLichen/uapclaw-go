@@ -18,6 +18,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 
 	"github.com/uapclaw/uapclaw-go/internal/swarm/extensions/duplex/tasks"
 )
@@ -272,7 +273,8 @@ func JoyAIRequestCompletion(frameDataURL, prompt, joyaiSessionID string, maxToke
 	if apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	resp, err := (&http.Client{Timeout: 45 * time.Second}).Do(req)
+	resp, err := (&http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 45 * time.Second}).Do(req)
 	if err != nil {
 		logger.Error(logComponent).Err(err).Str("provider", "joyai").Msg("JoyAI 请求失败")
 		panicOrError(err)
@@ -719,7 +721,8 @@ func joyaiASRSession(asrURL string, setup map[string]any, pcm []byte) (string, b
 // doJSONRequest 执行请求并解析 JSON 响应体。
 // Python 侧无对应实现：Python 由 openai SDK/httpx 承担，Go 需通用请求助手。
 func doJSONRequest(req *http.Request, stage string) map[string]any {
-	resp, err := (&http.Client{Timeout: 45 * time.Second}).Do(req)
+	resp, err := (&http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 45 * time.Second}).Do(req)
 	if err != nil {
 		logger.Error(logComponent).Err(err).Str("stage", stage).Msg("请求失败")
 		panicOrError(err)

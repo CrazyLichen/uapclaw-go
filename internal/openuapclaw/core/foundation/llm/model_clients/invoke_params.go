@@ -547,7 +547,7 @@ func (p *StreamParams) ToStreamParams() *InvokeParams {
 // WithStructuredJSON 构造 OpenAI Structured Outputs（json_schema，strict=true）
 // ——比 json_object 更稳定：schema 级字段/类型/枚举约束由 API 强制，而非提示词
 // 约定。不支持的后端可能 400 或静默忽略——调用方须保留 llmjson 修复链兜底
-//（parse 失败路径已有）与降级纪律（invoke 错误路径已有）。
+// （parse 失败路径已有）与降级纪律（invoke 错误路径已有）。
 func WithStructuredJSON(name string, schema map[string]any) InvokeOption {
 	return WithResponseFormat(map[string]any{
 		"type": "json_schema",

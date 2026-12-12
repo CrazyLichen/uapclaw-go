@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/utils/providererror"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
@@ -280,7 +281,7 @@ func (t *Transport) getHTTPClient() (*http.Client, error) {
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}
 	t.httpClient = &http.Client{
-		Transport: transport,
+		Transport: otelcommon.WrapTransport(transport),
 		// Python: httpx.Timeout(max(5.0, timeout_seconds))
 		Timeout: time.Duration(maxSeconds(t.timeoutSeconds)) * time.Second,
 	}

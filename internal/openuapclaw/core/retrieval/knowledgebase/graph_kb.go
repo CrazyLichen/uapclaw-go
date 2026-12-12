@@ -825,18 +825,18 @@ func metaString(meta map[string]any, key string) string {
 // graphEntityAgg 单实体的跨三元组聚合态（LightRAG merge_nodes_and_edges
 // 单次调用内聚合；跨调用合并语义偏差见 spec §五-4/§五-7）。
 type graphEntityAgg struct {
-	name        string
-	entityType  string
+	name         string
+	entityType   string
 	descriptions []string // 出现序去重
-	sourceIds   []string // 出现序去重
+	sourceIds    []string // 出现序去重
 }
 
 // graphRelationAgg 单关系的跨三元组聚合态。
 type graphRelationAgg struct {
-	src, tgt    string
-	keywords    []string // 谓词出现序去重（LightRAG keywords 契约）
+	src, tgt     string
+	keywords     []string // 谓词出现序去重（LightRAG keywords 契约）
 	descriptions []string
-	sourceIds   []string
+	sourceIds    []string
 }
 
 // upsertGraphEntityRelationRows LightRAG merge_nodes_and_edges 的写侧对应物：

@@ -17,6 +17,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/schema"
 	schemautils "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/common/utils/schemautils"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
@@ -452,10 +453,10 @@ func (r *RestfulApi) doRequest(
 	// 创建 HTTP 客户端（支持代理 + SSL，禁止自动重定向）
 	client := &http.Client{
 		Timeout: time.Duration(timeout * float64(time.Second)),
-		Transport: &http.Transport{
+		Transport: otelcommon.WrapTransport(&http.Transport{
 			Proxy:           http.ProxyFromEnvironment,
 			TLSClientConfig: tlsConfig,
-		},
+		}),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

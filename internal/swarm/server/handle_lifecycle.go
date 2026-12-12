@@ -21,14 +21,14 @@ import (
 // Python: agent_ws_server.py:6110-6116——比 Gateway 注册面多
 // cron.sessions.delete 与 project.lifecycle（watch 数据源）。
 var lifecycleMethods = map[string]bool{
-	"session.archive":                     true,
-	"session.unarchive":                   true,
-	"session.archived.list":               true,
-	"session.delete":                      true,
-	"project.sessions.archive":            true,
-	"project.sessions.delete_archived":    true,
-	"cron.sessions.delete":                true,
-	"project.lifecycle":                   true,
+	"session.archive":                  true,
+	"session.unarchive":                true,
+	"session.archived.list":            true,
+	"session.delete":                   true,
+	"project.sessions.archive":         true,
+	"project.sessions.delete_archived": true,
+	"cron.sessions.delete":             true,
+	"project.lifecycle":                true,
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────

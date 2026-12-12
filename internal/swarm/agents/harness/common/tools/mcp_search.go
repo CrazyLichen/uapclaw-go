@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 )
 
@@ -284,7 +285,7 @@ func newFreeSearchHTTPClient(verify bool, proxyURL string) *http.Client {
 	} else {
 		transport.Proxy = http.ProxyFromEnvironment
 	}
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: otelcommon.WrapTransport(transport)}
 }
 
 // httpDo 执行 HTTP 请求。
@@ -304,7 +305,7 @@ func httpDo(method, rawURL string, body io.Reader, headers map[string]string, ti
 			transport.Proxy = http.ProxyFromEnvironment
 		}
 		client := &http.Client{
-			Transport: transport,
+			Transport: otelcommon.WrapTransport(transport),
 			Timeout:   time.Duration(timeoutSeconds) * time.Second,
 		}
 		req, err := http.NewRequestWithContext(contextWithTimeout(timeoutSeconds), strings.ToUpper(method), rawURL, body)

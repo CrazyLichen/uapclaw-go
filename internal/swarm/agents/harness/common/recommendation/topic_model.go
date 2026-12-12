@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -753,7 +754,8 @@ type defaultArkChatClient struct {
 // NewDefaultChatClientFactory 默认客户端工厂（max_retries=0：不发重试）。
 func NewDefaultChatClientFactory() ChatClientFactory {
 	return func(apiKey, baseURL string) (ChatClient, error) {
-		return &defaultArkChatClient{apiKey: apiKey, baseURL: baseURL, hc: &http.Client{}}, nil
+		return &defaultArkChatClient{apiKey: apiKey, baseURL: baseURL, hc: &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport)}}, nil
 	}
 }
 

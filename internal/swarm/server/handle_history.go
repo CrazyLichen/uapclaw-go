@@ -33,22 +33,22 @@ const (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-	var (
-		// restorableAssistantEventTypes 可恢复的助手事件类型集合，对齐 Python _HISTORY_RESTORABLE_ASSISTANT_EVENT_TYPES
-		restorableAssistantEventTypes = map[string]bool{
-			"chat.final":               true,
-			"chat.tool_call":           true,
-			"chat.tool_result":         true,
-			"chat.usage_summary":       true,
-			"chat.file":                true,
-			"team.message":             true,
-			"context.compact_boundary": true,
-			"context.compact_summary":  true,
-			// 31.10 诊断模式：挂起卡入历史恢复面（主 spec §4.2③——history.get
-			// 为断线重连兜底，AskUserQuestionPayload 前端已有渲染且历史恢复可重弹）
-			"chat.ask_user_question": true,
-		}
-	)
+var (
+	// restorableAssistantEventTypes 可恢复的助手事件类型集合，对齐 Python _HISTORY_RESTORABLE_ASSISTANT_EVENT_TYPES
+	restorableAssistantEventTypes = map[string]bool{
+		"chat.final":               true,
+		"chat.tool_call":           true,
+		"chat.tool_result":         true,
+		"chat.usage_summary":       true,
+		"chat.file":                true,
+		"team.message":             true,
+		"context.compact_boundary": true,
+		"context.compact_summary":  true,
+		// 31.10 诊断模式：挂起卡入历史恢复面（主 spec §4.2③——history.get
+		// 为断线重连兜底，AskUserQuestionPayload 前端已有渲染且历史恢复可重弹）
+		"chat.ask_user_question": true,
+	}
+)
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
@@ -192,11 +192,11 @@ func (s *AgentServer) handleHistoryGet(_ context.Context, request *schema.AgentR
 func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.AgentRequest) ([]*schema.AgentResponseChunk, error) {
 	// 1. 解析 params
 	var params struct {
-		SessionID  string  `json:"session_id"`
-		PageIdx    int     `json:"page_idx"`
+		SessionID  string          `json:"session_id"`
+		PageIdx    int             `json:"page_idx"`
 		Cursor     json.RawMessage `json:"cursor"`
-		Limit      int     `json:"limit"`
-		SubagentID string  `json:"subagent_id"`
+		Limit      int             `json:"limit"`
+		SubagentID string          `json:"subagent_id"`
 	}
 	if request.Params != nil {
 		if err := json.Unmarshal(request.Params, &params); err != nil {
@@ -256,16 +256,16 @@ func (s *AgentServer) handleHistoryGetStream(_ context.Context, request *schema.
 	for _, item := range messages {
 		chunk := schema.NewAgentResponseChunk(request.RequestID, request.ChannelID,
 			map[string]any{
-				"event_type":  "history.message",
-				"message":     item,
-				"session_id":  params.SessionID,
-				"subagent_id": params.SubagentID,
-				"total_pages": totalPages,
-				"page_idx":    pageIdx,
-				"cursor":      nil,
-				"next_cursor": nil,
-				"has_more":    false,
-				"snapshot_id": nil,
+				"event_type":   "history.message",
+				"message":      item,
+				"session_id":   params.SessionID,
+				"subagent_id":  params.SubagentID,
+				"total_pages":  totalPages,
+				"page_idx":     pageIdx,
+				"cursor":       nil,
+				"next_cursor":  nil,
+				"has_more":     false,
+				"snapshot_id":  nil,
 				"snapshot_end": 0,
 			},
 			schema.WithChunkIsComplete(false),
