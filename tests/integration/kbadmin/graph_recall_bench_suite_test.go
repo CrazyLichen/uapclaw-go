@@ -19,7 +19,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
+	kbadminserver "github.com/uapclaw/uapclaw-go/internal/swarm/server"
+	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -74,6 +82,55 @@ type benchResult struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+
+
+// SetupSuite 固定持久工作区（跨 go test 调用累积进度——graph 库 triple
+// 阶段分钟级/文档，单次工具调用跑不完全量；复制 enhance 基座装配仅换
+// dataDir 为固定路径）。
+func (s *GraphRecallBenchSuite) SetupSuite() {
+	key, ok := arkKey()
+	if !ok {
+		s.T().Skip("ARK_CODING_API_KEY 未注入，跳过实测")
+	}
+	s.dataDir = "/tmp/uapclaw-graph-bench"
+	_ = os.MkdirAll(s.dataDir, 0o755)
+	cfgDir := filepath.Join(s.dataDir, "config")
+	_ = os.MkdirAll(cfgDir, 0o755)
+	yaml := fmt.Sprintf(`workspace:
+  path: %s
+embed:
+  embed_api_key: %s
+  embed_base_url: %s
+  embed_model: %s
+models:
+  defaults:
+    - model_client_config:
+        model_name: %s
+        client_provider: OpenAI
+        api_key: %s
+        api_base: %s
+        verify_ssl: false
+        timeout: 180
+        stream_first_chunk_timeout: 150
+        stream_idle_timeout: 90
+      is_default: true
+`, s.dataDir, key, arkCodingBase, arkEmbedModel,
+		arkChatModel, key, arkCodingBase)
+	require.NoError(s.T(), os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
+	s.T().Setenv(pathutil.EnvDataDir, s.dataDir)
+	s.T().Setenv("UAPCLAW_NO_BROWSER", "1")
+	if _, err := workspace.Prepare(workspace.InitOption{}); err != nil {
+		s.T().Logf("workspace.Prepare（已初始化可忽略）: %v", err)
+	}
+	pathutil.ResetCache()
+	s.T().Cleanup(func() { pathutil.ResetCache() })
+	kbadminserver.ResetKBDomainForTest()
+	s.T().Cleanup(func() { kbadminserver.ResetKBDomainForTest() })
+	cfg, err := config.New("")
+	require.NoError(s.T(), err)
+	require.NoError(s.T(), logger.Setup(logger.WithConfig(cfg), logger.WithLogLevel("debug"), logger.WithOutputDir(s.dataDir+"/logs")))
+	s.env = testhelpers.NewServerEnv(s.T(), cfg, nil)
+}
 
 // TestGraphRecallBenchSuite 套件入口。
 func TestGraphRecallBenchSuite(t *testing.T) {
@@ -138,17 +195,45 @@ func (s *GraphRecallBenchSuite) setupBenchKB(kbID, kind, strategy string) {
 		"id": kbID, "name": "召回实测-" + kbID, "type": kind, "config_json": cfgJSON,
 	}, "", false)
 	resp := s.env.AwaitUnary(rid)
+	if !resp.OK && strings.Contains(fmt.Sprint(resp.Payload), "UNIQUE constraint failed") {
+		// 断点续跑：库已存在（持久工作区），幂等通过
+		s.T().Logf("%s: 库已存在，续跑（strategy=%s）", kbID, strategy)
+		return
+	}
 	s.Require().True(resp.OK, "create(%s,%s) 应成功: %v", kind, strategy, resp.Payload)
 }
 
-// uploadBenchCorpus 上传语料并等终态（逐文档，失败文档记日志继续）。
+// uploadBenchCorpus 断点续跑：已完成文档跳过；failed 先 batch_reparse；
+// 429 等一个窗口重试。跨调用累积——每次 go test 只消化增量。
 func (s *GraphRecallBenchSuite) uploadBenchCorpus(kbID string, corpus map[string][]byte) {
 	names := make([]string, 0, len(corpus))
 	for name := range corpus {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// 已有文档状态（kb.doc.list：断点续跑依据）
+	docStatus := s.docStatusByName(kbID)
 	for _, name := range names {
+		if st, ok := docStatus[name]; ok && st == "completed" {
+			s.T().Logf("%s: 已完成，跳过（断点续跑）", name)
+			continue
+		}
+		if docID, ok := docStatus[name]; ok && s.isDocFailed(kbID, docID) {
+			s.T().Logf("%s: failed，等待 65s 后 reparse", name)
+			time.Sleep(65 * time.Second)
+			rid := s.env.Send("kb.doc.batch_reparse", map[string]any{"ids": []any{docID}}, "", false)
+			resp := s.env.AwaitUnary(rid)
+			if resp.OK {
+				task := s.awaitE2EStatus(kbID, 300*time.Second)
+				if task != nil && task["status"] == "completed" {
+					time.Sleep(benchUploadPace)
+					continue
+				}
+			}
+			s.T().Logf("%s: reparse 后仍未完成，跳过本轮", name)
+			time.Sleep(benchUploadPace)
+			continue
+		}
 		uploadID, _ := s.uploadFile(kbID, name, corpus[name])
 		rid := s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
 		resp := s.env.AwaitUnary(rid)
@@ -160,21 +245,15 @@ func (s *GraphRecallBenchSuite) uploadBenchCorpus(kbID string, corpus map[string
 		if task == nil || task["status"] != "completed" {
 			msg := s.logDocError(task["doc_id"])
 			if isQuotaErr(msg) || strings.Contains(msg, "429") {
-				// 限速：等一个窗口后重试一次（batch_reparse 建新任务行）
 				s.T().Logf("%s: 限速/配额，等待 65s 重试", name)
 				time.Sleep(65 * time.Second)
-				rid2 := s.env.Send("kb.doc.batch_reparse", map[string]any{
-					"ids": []any{task["doc_id"]},
-				}, "", false)
+				rid2 := s.env.Send("kb.doc.batch_reparse", map[string]any{"ids": []any{task["doc_id"]}}, "", false)
 				resp2 := s.env.AwaitUnary(rid2)
 				if resp2.OK {
 					task = s.awaitE2EStatus(kbID, 300*time.Second)
 				}
 			}
 			if task == nil || task["status"] != "completed" {
-				if msg2 := s.logDocError(task["doc_id"]); isQuotaErr(msg2) || strings.Contains(msg2, "429") {
-					s.T().Skipf("ark 配额不可用，跳过实测: %s", msg2)
-				}
 				s.T().Logf("%s: 解析未完成 status=%v msg=%s", name, task["status"], s.logDocError(task["doc_id"]))
 			}
 		}
@@ -182,11 +261,58 @@ func (s *GraphRecallBenchSuite) uploadBenchCorpus(kbID string, corpus map[string
 	}
 }
 
+// docStatusByName 文档名 → doc_id（kb.doc.list）。
+func (s *GraphRecallBenchSuite) docStatusByName(kbID string) map[string]string {
+	out := make(map[string]string)
+	rid := s.env.Send("kb.doc.list", map[string]any{"kb_id": kbID}, "", false)
+	resp := s.env.AwaitUnary(rid)
+	if !resp.OK {
+		return out
+	}
+	if docs, ok := resp.Payload["docs"].([]any); ok {
+		for _, d := range docs {
+			m, _ := d.(map[string]any)
+			name, _ := m["file_name"].(string)
+			id, _ := m["id"].(string)
+			if name != "" && id != "" {
+				out[name] = id
+			}
+		}
+	}
+	return out
+}
+
+// isDocFailed 文档台账状态是否 failed。
+func (s *GraphRecallBenchSuite) isDocFailed(kbID, docID string) bool {
+	rid := s.env.Send("kb.doc.get", map[string]any{"id": docID}, "", false)
+	resp := s.env.AwaitUnary(rid)
+	if !resp.OK {
+		return false
+	}
+	if doc, ok := resp.Payload["doc"].(map[string]any); ok {
+		st, _ := doc["status"].(string)
+		return st == "failed"
+	}
+	return false
+}
+
 // runBenchQueries 跑查询集并统计指标（golden 不在语料中的查询跳过——
 // 语料按尺寸收敛后部分文档可能缺席）。
 func (s *GraphRecallBenchSuite) runBenchQueries(kbID string, corpus map[string][]byte) benchResult {
 	result := benchResult{name: kbID}
-	for _, qc := range benchQuerySet {
+	// BENCH_QUERY_SKIP/BENCH_QUERY_LIMIT：分段跑查询集（关键词 LLM 每条 ~50s，
+	// 10 条一次跑不进单次工具调用窗口）
+	skip, limit := 0, len(benchQuerySet)
+	if v := os.Getenv("BENCH_QUERY_SKIP"); v != "" {
+		fmt.Sscanf(v, "%d", &skip)
+	}
+	if v := os.Getenv("BENCH_QUERY_LIMIT"); v != "" {
+		fmt.Sscanf(v, "%d", &limit)
+	}
+	for i, qc := range benchQuerySet {
+		if i < skip || i >= skip+limit {
+			continue
+		}
 		inCorpus := false
 		for name := range corpus {
 			for _, g := range qc.Golden {
