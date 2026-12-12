@@ -65,7 +65,7 @@ export function ChunkDetailModal({ chunk, title, onClose, actions, gqHit, questi
             )}
           </div>
         )}
-        <div className="chunk-modal__text max-h-[50vh] overflow-y-auto whitespace-pre-wrap text-sm" data-testid="chunk-modal-text">
+        <div className="chunk-modal__text max-h-[50vh] overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-sm" data-testid="chunk-modal-text">
           {chunk.text}
         </div>
         {locatorText && (

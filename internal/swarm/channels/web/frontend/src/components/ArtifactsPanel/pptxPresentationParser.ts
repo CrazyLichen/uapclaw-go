@@ -28,7 +28,15 @@ type ThemeFont = {
   complexScript?: string;
   supplemental: Map<string, string>;
 };
-type Theme = { colors: Map<string, string>; majorFont: ThemeFont; minorFont: ThemeFont };
+type Theme = {
+  colors: Map<string, string>;
+  // colorMap 槽位别名映射（clrMap 的 bg1/tx1/bg2/tx2 → dk1/lt1/dk2/lt2；深色主题靠它换向）
+  colorMap: Map<string, string>;
+  // backgroundFills 主题背景填充样式表（bgFillStyleLst 子节点，供 bgRef 按 idx 取用；phClr 占位）
+  backgroundFills: XmlNode[];
+  majorFont: ThemeFont;
+  minorFont: ThemeFont;
+};
 type Part = { path: string; xml: XmlNode; rels: Map<string, Relationship> };
 type SlidePart = { part: Part };
 type Transform = { scaleX: number; scaleY: number; offsetX: number; offsetY: number };
@@ -138,6 +146,8 @@ export async function parsePresentation(buffer: ArrayBuffer): Promise<Presentati
     if (themeCache.has(path)) return themeCache.get(path)!;
     const xml = await readXml(path);
     const theme = xml ? parseTheme(xml) : emptyTheme();
+    // 母版级 clrMap 覆盖主题级槽位映射（深色主题在母版上换向 bg1/tx1）
+    if (master?.xml) applyClrMap(child(master.xml, 'clrMap') as XmlNode | undefined, theme);
     themeCache.set(path, theme);
     return theme;
   };
@@ -310,9 +320,25 @@ function readSlideSize(xml: XmlNode): { width: number; height: number } {
 function emptyTheme(): Theme {
   return {
     colors: new Map(),
+    colorMap: new Map([
+      ['bg1', 'lt1'],
+      ['tx1', 'dk1'],
+      ['bg2', 'lt2'],
+      ['tx2', 'dk2'],
+    ]),
+    backgroundFills: [],
     majorFont: { supplemental: new Map() },
     minorFont: { supplemental: new Map() },
   };
+}
+
+// applyClrMap 把 clrMap 节点的槽位别名映射写进主题（仅 bg1/tx1/bg2/tx2 四个可换向键）
+function applyClrMap(node: XmlNode | undefined, theme: Theme): void {
+  if (!node) return;
+  (['bg1', 'tx1', 'bg2', 'tx2'] as const).forEach(key => {
+    const value = attr(node, key);
+    if (value) theme.colorMap.set(key, value);
+  });
 }
 
 function parseTheme(xml: XmlNode): Theme {
@@ -322,6 +348,12 @@ function parseTheme(xml: XmlNode): Theme {
     const color = resolveColor(item, theme);
     if (color) theme.colors.set(localName(item.name), color);
   });
+  applyClrMap(descendants(xml, 'clrMap')[0], theme);
+  // 收集主题背景填充样式表：bgRef idx=1001 起，按序取用；子节点保留原 XML 供占位色替换
+  const backgroundFillList = descendants(xml, 'bgFillStyleLst')[0];
+  if (backgroundFillList) {
+    theme.backgroundFills = backgroundFillList.children.filter(item => ['solidFill', 'gradFill'].includes(localName(item.name)));
+  }
   const major = descendants(xml, 'majorFont')[0];
   const minor = descendants(xml, 'minorFont')[0];
   theme.majorFont = parseThemeFont(major);
@@ -742,21 +774,35 @@ function readBounds(properties: XmlNode | undefined, transform: Transform): Pres
 
 function parseBackground(xml: XmlNode, theme: Theme): PresentationFill {
   const background = descendants(xml, 'bg')[0];
+  if (!background) return EMPTY_FILL;
+  // bgRef 背景引用主题 bgFillStyleLst：idx=1001 起按序取用，phClr 用 bgRef 自带颜色替换；
+  // 主题无对应条目时退化为 bgRef 颜色的纯色填充（2026-12-26 深色主题背景渲染修复）
+  const bgRef = direct<XmlNode | undefined>(child(background, 'bgRef'));
+  if (bgRef) {
+    const placeholderColor = resolveColor(bgRef, theme);
+    const index = (attrNumber(bgRef, 'idx') ?? 1001) - 1001;
+    const fillNode = theme.backgroundFills[Math.max(0, Math.min(theme.backgroundFills.length - 1, index))];
+    if (fillNode) {
+      const fill = parseFill(fillNode, theme, placeholderColor);
+      if (fill.kind !== 'none') return fill;
+    }
+    return placeholderColor ? { kind: 'solid', color: placeholderColor } : EMPTY_FILL;
+  }
   const properties = direct<XmlNode | undefined>(child(background, 'bgPr'));
   return parseFill(properties ?? background, theme);
 }
 
-function parseFill(node: XmlNode | undefined, theme: Theme): PresentationFill {
+function parseFill(node: XmlNode | undefined, theme: Theme, placeholderColor?: string): PresentationFill {
   if (!node) return EMPTY_FILL;
   const solid = direct<XmlNode | undefined>(child(node, 'solidFill'));
   if (solid) {
-    const color = resolveColor(solid, theme);
+    const color = resolveColor(solid, theme, placeholderColor);
     return color ? { kind: 'solid', color, transparency: resolveTransparency(solid) } : EMPTY_FILL;
   }
   const gradient = direct<XmlNode | undefined>(child(node, 'gradFill'));
   if (gradient) {
     const stops = descendants(gradient, 'gs').map(stop => {
-      const color = resolveColor(stop, theme) ?? '#000000';
+      const color = resolveColor(stop, theme, placeholderColor) ?? '#000000';
       return { offset: (attrNumber(stop, 'pos') ?? 0) / 100_000, color, transparency: resolveTransparency(stop) };
     });
     if (stops.length > 0) {
@@ -780,7 +826,7 @@ function parseStroke(node: XmlNode | undefined, theme: Theme): PresentationStrok
   };
 }
 
-function resolveColor(node: XmlNode | undefined, theme: Theme): PresentationColor | undefined {
+function resolveColor(node: XmlNode | undefined, theme: Theme, placeholderColor?: string): PresentationColor | undefined {
   if (!node) return undefined;
   const colorNode = findColorNode(node);
   if (!colorNode) return undefined;
@@ -789,9 +835,12 @@ function resolveColor(node: XmlNode | undefined, theme: Theme): PresentationColo
     case 'srgbClr':
       color = attr(colorNode, 'val');
       break;
-    case 'schemeClr':
-      color = theme.colors.get(attr(colorNode, 'val') ?? '');
+    case 'schemeClr': {
+      // 槽位别名先过 clrMap 映射；phClr 是主题填充样式占位符，用引用处的实际颜色替换
+      const schemeKey = attr(colorNode, 'val') ?? '';
+      color = schemeKey === 'phClr' ? placeholderColor : theme.colors.get(theme.colorMap.get(schemeKey) ?? schemeKey);
       break;
+    }
     case 'sysClr':
       color = attr(colorNode, 'lastClr') ?? attr(colorNode, 'val');
       break;

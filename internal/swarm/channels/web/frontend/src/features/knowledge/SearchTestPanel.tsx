@@ -366,7 +366,7 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
                       </ul>
                     )}
                     {/* 正文：默认命中子块（呈现契约）；展开切换父块全文（渲染上下文） */}
-                    <div className={expandedHits.has(i) ? 'search-hit__text whitespace-pre-wrap text-sm' : 'search-hit__text line-clamp-3 text-sm'}>{expandedHits.has(i) ? hit.text : (childText ?? hit.text)}</div>
+                    <div className={expandedHits.has(i) ? 'search-hit__text whitespace-pre-wrap [overflow-wrap:anywhere] text-sm' : 'search-hit__text line-clamp-3 text-sm'}>{expandedHits.has(i) ? hit.text : (childText ?? hit.text)}</div>
                     {/* 31.5h：显式双入口（WeKnora 引文即点即定位对齐）+ 正文展开切换 */}
                     <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="rounded border px-2 py-0.5 text-xs" data-testid={`search-hit-locate-${i}`} onClick={() => void handleOpenLocate(hit)}>

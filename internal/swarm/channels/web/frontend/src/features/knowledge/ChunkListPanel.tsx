@@ -313,7 +313,7 @@ export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanel
                   </div>
                 </div>
               ) : (
-                <div className="kb-chunk-card__text whitespace-pre-wrap px-3 pb-2 text-sm" data-testid={`chunk-text-${c.id}`}>{c.text}</div>
+                <div className="kb-chunk-card__text whitespace-pre-wrap [overflow-wrap:anywhere] px-3 pb-2 text-sm" data-testid={`chunk-text-${c.id}`}>{c.text}</div>
               )}
               {/* 卡片脚：定位描述 + 非 PDF 定位提示 */}
               {(locatorText || locateHintChunkId === c.id) && (

@@ -309,3 +309,37 @@ test('keeps unsupported objects out of the slide canvas and reports the page in 
   assert.equal(presentation.slides[0].nodes.length, 1);
   assert.equal(presentation.slides[0].nodes[0].name, 'Visible');
 });
+
+test('resolves dark theme backgrounds and text colors via clrMap and bgRef', async () => {
+  // 深色主题：母版 clrMap 换向（bg1→dk1 / tx1→lt1），母版背景用 bgRef 引用主题 bgFillStyleLst，
+  // 文字色用 schemeClr tx1——此前解析器不识别 bgRef 与槽位别名，深色页画成白底黑字
+  const archive = presentationArchive(
+    [
+      `<p:sld xmlns:p="p" xmlns:a="a"><p:cSld name="Dark"><p:spTree>
+      <p:nvGrpSpPr/><p:grpSpPr/>
+      <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="914400"/></a:xfrm><a:prstGeom prst="rect"/></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:rPr><a:t>Dark slide</a:t></a:r></a:p></p:txBody></p:sp>
+    </p:spTree></p:cSld></p:sld>`,
+    ],
+    {
+      'ppt/slides/_rels/slide1.xml.rels':
+        '<Relationships xmlns="r"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>',
+      'ppt/slideLayouts/slideLayout1.xml': '<p:sldLayout xmlns:p="p"><p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>',
+      'ppt/slideLayouts/_rels/slideLayout1.xml.rels':
+        '<Relationships xmlns="r"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>',
+      'ppt/slideMasters/slideMaster1.xml':
+        '<p:sldMaster xmlns:p="p" xmlns:a="a"><p:clrMap bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2"/><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree><p:nvGrpSpPr/><p:grpSpPr/></p:spTree></p:cSld></p:sldMaster>',
+      'ppt/slideMasters/_rels/slideMaster1.xml.rels':
+        '<Relationships xmlns="r"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/></Relationships>',
+      'ppt/theme/theme1.xml':
+        '<a:theme xmlns:a="a"><a:themeElements><a:clrScheme name="Dark"><a:dk1><a:srgbClr val="101010"/></a:dk1><a:lt1><a:srgbClr val="F5F5F5"/></a:lt1><a:accent1><a:srgbClr val="4F81BD"/></a:accent1></a:clrScheme><a:fontScheme name="Dark"><a:majorFont><a:latin typeface="Aptos Display"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Aptos"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Dark"><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>',
+    },
+  );
+  const presentation = await parsePresentation(await archive.generateAsync({ type: 'arraybuffer' }));
+  // 就绪页没有 status 字段（仅 invalid/incomplete 标注）
+  assert.equal(presentation.slides[0].status, undefined);
+  assert.equal(presentation.slides[0].nodes.length, 1);
+  // 背景 = bgRef(1001) → bgFillStyleLst[0] solidFill phClr ← bg1 ← clrMap → dk1
+  assert.deepEqual(presentation.slides[0].background, { kind: 'solid', color: '#101010' });
+  // 文字色 = tx1 ← clrMap → lt1（run 级颜色挂在 paragraphs[0].runs[0]）
+  assert.equal(presentation.slides[0].nodes[0].text.paragraphs[0].runs[0].color, '#F5F5F5');
+});

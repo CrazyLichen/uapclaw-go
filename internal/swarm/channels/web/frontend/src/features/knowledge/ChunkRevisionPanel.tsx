@@ -19,7 +19,7 @@ interface ChunkRevisionPanelProps {
 // DiffSpans 渲染对照片段
 function DiffSpans({ spans }: { spans: RevisionDiffSpan[] }) {
   return (
-    <div className="chunk-rev__diff whitespace-pre-wrap text-xs" data-testid="chunk-rev-diff">
+    <div className="chunk-rev__diff whitespace-pre-wrap [overflow-wrap:anywhere] text-xs" data-testid="chunk-rev-diff">
       {spans.map((s, i) =>
         s.added ? (
           <ins key={i} className="bg-green-100 text-green-800 no-underline dark:bg-green-900">{s.value}</ins>
