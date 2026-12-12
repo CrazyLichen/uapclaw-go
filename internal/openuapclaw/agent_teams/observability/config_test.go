@@ -58,3 +58,22 @@ func TestObservabilityConfig_GlobalInstrumentEnable默认关闭(t *testing.T) {
 		t.Error("默认配置必须为 false")
 	}
 }
+
+func TestDefaultObservabilityConfig_FileLangfuseDefaults(t *testing.T) {
+	cfg := DefaultObservabilityConfig()
+	if cfg.LangfuseIngestionVersion != 4 {
+		t.Errorf("期望 LangfuseIngestionVersion=4，实际 %d", cfg.LangfuseIngestionVersion)
+	}
+	if cfg.LangfuseLegacyPromptProjection {
+		t.Error("期望 LangfuseLegacyPromptProjection=false")
+	}
+	if cfg.LangfusePublicKey != "" || cfg.LangfuseSecretKey != "" {
+		t.Errorf("期望 Langfuse 双 key 默认为空，实际 %q/%q", cfg.LangfusePublicKey, cfg.LangfuseSecretKey)
+	}
+	if cfg.TracesDir != "./traces" {
+		t.Errorf("期望 TracesDir=./traces，实际 %s", cfg.TracesDir)
+	}
+	if cfg.FileRetentionDays != 7 {
+		t.Errorf("期望 FileRetentionDays=7，实际 %d", cfg.FileRetentionDays)
+	}
+}
