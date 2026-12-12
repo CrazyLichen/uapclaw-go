@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -63,6 +64,36 @@ var benchQuerySet = []struct {
 	{Query: "MCP 服务器安装时会带上哪些额外依赖", Golden: []string{"MCPServer"}},
 }
 
+// opsQuerySet 企业产品运维部署文档多跳/条件查询集（k8s 真实运维文档
+// 语料，BENCH_QUERYSET=ops 消费——单跳事实集测不出图策略差异，本集
+// 侧重跨文档关联与条件链路）。
+var opsQuerySet = []struct {
+	Query  string
+	Golden []string
+}{
+	{Query: "kubeadm 升级控制平面之前必须先检查什么", Golden: []string{"kubeadm-upgrade"}},
+	{Query: "控制平面升级后证书还没换会出什么问题", Golden: []string{"kubeadm-certs", "kubeadm-upgrade"}},
+	{Query: "控制平面节点之间通信依赖哪些证书", Golden: []string{"control-plane-node-communication", "kubeadm-certs"}},
+	{Query: "StatefulSet 排障时要先看哪个字段", Golden: []string{"debug-statefulset"}},
+	{Query: "Pod 重建失败要先确认哪个事件字段", Golden: []string{"determine-reason-pod-failure"}},
+	{Query: "动态供给存储类由什么字段决定", Golden: []string{"dynamic-provisioning"}},
+	{Query: "证书轮换失败时怎么手动签发", Golden: []string{"kubeadm-certs", "certificates"}},
+	{Query: "升级集群和备份证书的先后顺序怎么安排", Golden: []string{"kubeadm-upgrade", "kubeadm-certs"}},
+	{Query: "声明式网络策略怎么下发生效", Golden: []string{"declare-network-policy"}},
+	{Query: "排障 Pod 失败原因时要和哪些事件对照", Golden: []string{"determine-reason-pod-failure", "debug-statefulset"}},
+}
+
+// benchQuerySetFor 按 BENCH_QUERYSET 返回查询集（lightrag 默认 / ops 运维多跳）。
+func benchQuerySetFor(name string) []struct {
+	Query  string
+	Golden []string
+} {
+	if name == "ops" {
+		return opsQuerySet
+	}
+	return benchQuerySet
+}
+
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // GraphRecallBenchSuite 三库召回对比套件（挂 enhance e2e ark 基座——真实
@@ -96,8 +127,8 @@ func (s *GraphRecallBenchSuite) SetupSuite() {
 	_ = os.MkdirAll(s.dataDir, 0o755)
 	cfgDir := filepath.Join(s.dataDir, "config")
 	_ = os.MkdirAll(cfgDir, 0o755)
-	// chat = 智谱免费档 glm-4.5-flash（抽取/关键词零成本）；embedding = ark
-	// coding（doubao-embedding-vision，限速需步调）——embed 段落 config.yaml
+	// chat = ark doubao-seed-2-1-lite（智谱免费档账号级 RPM 过低实测 51 连 429，
+	// 抽取批量不可用）；embedding = ark coding（doubao-embedding-vision，限速需步调）
 	embJSON, embOK := arkEmbedCfgEmbedding()
 	if !embOK {
 		s.T().Skip("ARK_CODING_API_KEY 未注入，跳过实测")
@@ -111,11 +142,11 @@ embed:
 models:
   defaults:
     - model_client_config:
-        model_name: glm-4.5-flash
+        model_name: doubao-seed-2-1-lite-260915
         client_provider: OpenAI
-        api_key: 248437165669436c974ec48bb225ea46.1TijBhebTLsPkzuc
-        api_base: https://open.bigmodel.cn/api/paas/v4
-        verify_ssl: true
+        api_key: %s
+        api_base: %s
+        verify_ssl: false
         timeout: 180
         stream_first_chunk_timeout: 150
         stream_idle_timeout: 90
@@ -123,7 +154,9 @@ models:
 `, s.dataDir,
 		extractJSONField(embJSON, "api_key"),
 		extractJSONField(embJSON, "base_url"),
-		extractJSONField(embJSON, "model_name"))
+		extractJSONField(embJSON, "model_name"),
+		extractJSONField(embJSON, "api_key"),
+		extractJSONField(embJSON, "base_url"))
 	require.NoError(s.T(), os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
 	s.T().Setenv(pathutil.EnvDataDir, s.dataDir)
 	s.T().Setenv("UAPCLAW_NO_BROWSER", "1")
@@ -150,7 +183,11 @@ func TestGraphRecallBenchSuite(t *testing.T) {
 // loadBenchCorpus 读语料（存在性检查，缺失 Skip——语料在仓库外）。
 func (s *GraphRecallBenchSuite) loadBenchCorpus() map[string][]byte {
 	t := s.T()
-	entries, err := os.ReadDir(lightRAGDocsDir)
+	docsDir := os.Getenv("BENCH_DOCS_DIR")
+	if docsDir == "" {
+		docsDir = lightRAGDocsDir
+	}
+	entries, err := os.ReadDir(docsDir)
 	if err != nil {
 		t.Skipf("LightRAG 语料不可读，跳过实测: %v", err)
 	}
@@ -159,7 +196,7 @@ func (s *GraphRecallBenchSuite) loadBenchCorpus() map[string][]byte {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") || strings.Contains(e.Name(), "-zh") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(lightRAGDocsDir, e.Name()))
+		data, err := os.ReadFile(filepath.Join(docsDir, e.Name()))
 		if err != nil || len(data) < 500 {
 			continue
 		}
@@ -170,10 +207,15 @@ func (s *GraphRecallBenchSuite) loadBenchCorpus() map[string][]byte {
 	}
 	// 语料收敛：仅取 ≤40KB 中小文档（大文档单篇 chunk 数即触发 ark 账号级
 	// RPM 限速——FileProcessingPipeline 160KB 实测 429）+ 上限 N + 按名排序
-	const maxDocBytes = 20 << 10
+	maxDocBytes := int64(20 << 10)
+	if v := os.Getenv("BENCH_MAX_DOC_BYTES"); v != "" {
+		if n, _ := strconv.Atoi(v); n > 0 {
+			maxDocBytes = int64(n)
+		}
+	}
 	names := make([]string, 0, len(corpus))
 	for name := range corpus {
-		if len(corpus[name]) > maxDocBytes {
+		if int64(len(corpus[name])) > maxDocBytes {
 			delete(corpus, name)
 		}
 	}
@@ -317,7 +359,8 @@ func (s *GraphRecallBenchSuite) runBenchQueries(kbID string, corpus map[string][
 	if v := os.Getenv("BENCH_QUERY_LIMIT"); v != "" {
 		fmt.Sscanf(v, "%d", &limit)
 	}
-	for i, qc := range benchQuerySet {
+	querySet := benchQuerySetFor(os.Getenv("BENCH_QUERYSET"))
+	for i, qc := range querySet {
 		if i < skip || i >= skip+limit {
 			continue
 		}
@@ -399,6 +442,7 @@ func extractJSONField(cfgJSON, field string) string {
 // runBenchLib 单库实测（语料载入 + 建库 + 上传 + 查询 + 报告；三库拆三
 // 用例分次运行——单次 go test 须在 10 分钟工具超时内完成）。
 func (s *GraphRecallBenchSuite) runBenchLib(kbID, kind, strategy string) {
+	_ = os.Getenv("BENCH_QUERYSET")
 	corpus := s.loadBenchCorpus()
 	s.T().Logf("语料文档数=%d 库=%s kind=%s strategy=%s", len(corpus), kbID, kind, strategy)
 	s.setupBenchKB(kbID, kind, strategy)
@@ -412,16 +456,25 @@ func (s *GraphRecallBenchSuite) runBenchLib(kbID, kind, strategy string) {
 }
 
 // TestBench召回_hybrid business 现状基线。
+func benchKBPrefixed(suffix string) string {
+	prefix := os.Getenv("BENCH_KB_PREFIX")
+	if prefix == "" {
+		prefix = "it-bench"
+	}
+	return prefix + suffix
+}
+
+// TestBench召回_hybrid business 现状基线。
 func (s *GraphRecallBenchSuite) TestBench召回_hybrid() {
-	s.runBenchLib("it-bench-hybrid", "document", "")
+	s.runBenchLib(benchKBPrefixed("-hybrid"), "document", "")
 }
 
 // TestBench召回_graphBeam 13.23 beam search 现状。
 func (s *GraphRecallBenchSuite) TestBench召回_graphBeam() {
-	s.runBenchLib("it-bench-graph-beam", "graph", "beam")
+	s.runBenchLib(benchKBPrefixed("-graph-beam"), "graph", "beam")
 }
 
 // TestBench召回_graphOnehop LightRAG OneHop 复刻策略。
 func (s *GraphRecallBenchSuite) TestBench召回_graphOnehop() {
-	s.runBenchLib("it-bench-graph-onehop", "graph", "one_hop")
+	s.runBenchLib(benchKBPrefixed("-graph-onehop"), "graph", "one_hop")
 }
