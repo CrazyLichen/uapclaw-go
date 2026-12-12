@@ -377,17 +377,20 @@ func extractStringSliceParam(params map[string]any, key string) []string {
 	if !ok {
 		return nil
 	}
-	slice, ok := val.([]any)
-	if !ok {
-		return nil
-	}
-	result := make([]string, 0, len(slice))
-	for _, item := range slice {
-		if s, ok := item.(string); ok {
-			result = append(result, s)
+	switch slice := val.(type) {
+	case []any:
+		result := make([]string, 0, len(slice))
+		for _, item := range slice {
+			if s, ok := item.(string); ok {
+				result = append(result, s)
+			}
 		}
+		return result
+	case []string:
+		// 双形态兼容：BuildMCPServerConfig 产物/JSON 解码分别是 []string/[]any
+		return slice
 	}
-	return result
+	return nil
 }
 
 // extractEnvSlice 从 Params 中提取环境变量切片。

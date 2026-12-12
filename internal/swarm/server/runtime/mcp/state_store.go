@@ -169,8 +169,8 @@ func ConnectedMcpSkillDirs() []map[string]string {
 }
 
 // SaveState 原子写 state.json（无 BOM、排序键保证 diff 稳定）。
-// Python: _save（:107-119）。写侧 upsert/remove/set_state ⤵️10.3.31g；
-// 本原语导出供写侧章节与测试复用。
+// Python: _save（:107-119）。写侧 upsert/remove/set_state 已随 2026-12-12
+// 自定义 MCP 连接器批补齐（原缺口 10.3.31g 销账）。
 func SaveState(state map[string]any) {
 	root := McpRoot()
 	if err := os.MkdirAll(root, 0o755); err != nil {

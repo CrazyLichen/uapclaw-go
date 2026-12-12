@@ -114,6 +114,7 @@ func sharedMcpRegistry() *mcpruntime.Registry {
 	}
 	mcpruntime.RegisterRegistryToCommon(reg)
 	mcpruntime.RegisterCredentialToCommon(reg.Credentials)
+	mcpruntime.RegisterToCommon()
 	return reg
 }
 
@@ -303,6 +304,7 @@ func (s *AgentServer) probeMcpLiveConnection(ctx context.Context, name string, e
 	}
 	config := mcpconfig.BuildMCPServerConfig(entry, opts)
 	if config == nil {
+		fmt.Println("[mcp-probe-debug] build config nil, entry:", entry)
 		return false
 	}
 	client, err := mcpclient.NewMcpClient(config)

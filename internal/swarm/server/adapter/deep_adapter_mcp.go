@@ -262,7 +262,14 @@ func (d *DeepAdapter) RegisterMcpByName(ctx context.Context, name string) error 
 			appliedAny = true
 			continue
 		}
-		cfg := d.buildMcpServerConfig(entry)
+		// Python _build_mcp_server_config 消费 get_mcp_server_config 的 raw 条目
+		// （mcp_config.py:129-226）——Go 侧对应 mcpconfig.BuildMCPServerConfig
+		// （占位符经凭证 resolver 运行期解析）；d.buildMcpServerConfig 消费的是
+		// instance config 的已构建形态，两者输入形状不同，勿混用。
+		cfg := mcpconfig.BuildMCPServerConfig(entry, mcpconfig.MCPServerConfigOptions{
+			ServerIDScope:      func() string { v, _ := entry["server_id_scope"].(string); return v }(),
+			CredentialResolver: mcpconfig.BuildMcpCredentialResolver(name),
+		})
 		if cfg == nil {
 			logger.Warn(logComponent).Str("name", name).
 				Msg("[JiuWenSwarmDeepAdapter] register_mcp_by_name: invalid entry")
@@ -276,6 +283,10 @@ func (d *DeepAdapter) RegisterMcpByName(ctx context.Context, name string) error 
 			}
 			continue
 		}
+		// Python: adapter.register_mcp_server 内部更新 _registered_mcp_servers；
+		// Go 的 map 维护在调用方（registerMcpServersFromConfig 同款），此处补记。
+		d.registeredMCPServerIDs[cfg.ServerID] = true
+		d.registeredMCPServers[cfg.ServerID] = cfg
 		appliedAny = true
 	}
 	if !appliedAny {
@@ -452,3 +463,19 @@ func maskSensitiveText(s string) string {
 
 // sortStrings 原地排序。
 func sortStrings(s []string) { sort.Strings(s) }
+
+// SetSessionChildForTest 注入一个 live 会话子适配器（集成缝；mcp 连接器
+// 套件用替身承载 ResourceMgr 真连接）。
+func (d *DeepAdapter) SetSessionChildForTest(child AgentAdapter) {
+	d.sessionAdapters.remember("itest-session", child)
+}
+
+// RegisteredMcpServerIDForTest 按 server_name 查已注册 server_id（集成缝）。
+func (d *DeepAdapter) RegisteredMcpServerIDForTest(name string) string {
+	for id, cfg := range d.registeredMCPServers {
+		if strings.TrimSpace(cfg.ServerName) == name {
+			return id
+		}
+	}
+	return ""
+}
