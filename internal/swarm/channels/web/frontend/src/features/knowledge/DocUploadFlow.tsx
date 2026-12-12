@@ -6,7 +6,8 @@
 // separators/token_limit/languages/父子分块；multimodal 含视觉模型/描述语言）。
 // 确认 → 逐文件入全局上传任务队列（含目的地/标签随帧下发），弹窗即关。
 // reparse 模式：文件清单替换为源文档面板，确认走 kb.doc.reparse 带覆盖。
-// 字号对齐 WK token：--app-text-xs=11/sm=12/md=13/base=14/xl=16px。
+// 字号对齐技能卡片正文（用户指定）：PageCard body 12px / line-height 22px，
+// 弹窗正文统一 12px，容器继承 leading-[22px]；窗口放大到 1200px。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -16,11 +17,12 @@ import type { KBTagItem, PreviewResult } from './api/kbAdminApi';
 import { CHUNKER_STRATEGY_OPTIONS, extractEnhance } from './kbSettingsPresentation';
 import { kbUploadTasks } from './uploadTasks/uploadTasksState';
 
-// SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 handle_kb 报错清单；前端选择时即校验）
-const SUPPORTED_EXTS = ['.csv', '.docx', '.pptx', '.gif', '.htm', '.html', '.jfif', '.jpeg', '.jpg', '.json', '.markdown', '.md', '.pdf', '.png', '.tsv', '.txt', '.webp', '.xlsx'];
+// SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 parser registry 报错清单；前端选择时即校验；
+// .doc/.xls 经 docling 纯 Go 解析桥支持，见 parser/docling_parser.go）
+const SUPPORTED_EXTS = ['.csv', '.doc', '.docx', '.pptx', '.gif', '.htm', '.html', '.jfif', '.jpeg', '.jpg', '.json', '.markdown', '.md', '.pdf', '.png', '.tsv', '.txt', '.webp', '.xlsx', '.xls'];
 
 // BINARY_EXTS 二进制格式（text() 解码必乱码——试切预览给出中文提示而非乱码）
-const BINARY_EXTS = ['.pdf', '.docx', '.pptx', '.xlsx', '.gif', '.png', '.jpeg', '.jpg', '.jfif', '.webp'];
+const BINARY_EXTS = ['.pdf', '.doc', '.docx', '.pptx', '.xlsx', '.xls', '.gif', '.png', '.jpeg', '.jpg', '.jfif', '.webp'];
 
 // PREVIEW_SOURCE_LIMIT 预览取样上限（64KB）
 const PREVIEW_SOURCE_LIMIT = 64 * 1024;
@@ -392,7 +394,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
       onMouseDown={(e) => { if (e.target === e.currentTarget) handleCancel(); }}
     >
       <section
-        className="agent-management-upload-dialog flex w-[1040px] max-w-[94vw] flex-col"
+        className="agent-management-upload-dialog flex w-[1200px] max-w-[94vw] flex-col leading-[22px]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="kb-upload-title"
@@ -411,13 +413,13 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
         {/* 三栏：文件清单 / 配置导航 / 配置面板（WeKnora upload-confirm-container 同构） */}
         <div className="flex min-h-0 flex-1 gap-4">
           {/* 左栏：文件清单 */}
-          <div className="flex w-[280px] shrink-0 flex-col gap-2 border-r pr-3" data-testid="doc-upload-files-panel">
+          <div className="flex w-[320px] shrink-0 flex-col gap-2 border-r pr-3" data-testid="doc-upload-files-panel">
             <div className="flex items-center gap-2">
               <span className="text-[13px] font-medium">{t('knowledge.upload')}</span>
-              {mode === 'file' && total > 0 && <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px]" data-testid="doc-upload-count">{total}</span>}
+              {mode === 'file' && total > 0 && <span className="rounded bg-secondary px-1.5 py-0.5 text-[12px]" data-testid="doc-upload-count">{total}</span>}
               {mode === 'file' && (
                 <div className="relative ml-auto" ref={addOpenRef}>
-                  <button type="button" className="rounded border px-1.5 py-0.5 text-[11px]" data-testid="doc-upload-add-btn" onClick={() => { setAddOpen((v) => !v); setUrlOpen(false); }}>
+                  <button type="button" className="rounded border px-1.5 py-0.5 text-[12px]" data-testid="doc-upload-add-btn" onClick={() => { setAddOpen((v) => !v); setUrlOpen(false); }}>
                     <Plus size={12} className="inline" aria-hidden="true" />
                   </button>
                   {addOpen && !urlOpen && (
@@ -435,7 +437,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                   )}
                   {addOpen && urlOpen && (
                     <div className="absolute right-0 z-10 mt-1 w-56 rounded-md border bg-white p-2 text-[12px] shadow-md dark:bg-gray-900" data-testid="doc-upload-url-pane">
-                      <input className="w-full rounded border px-2 py-1 text-[11px]" autoFocus placeholder="https://…" value={urlValue}
+                      <input className="w-full rounded border px-2 py-1 text-[12px]" autoFocus placeholder="https://…" value={urlValue}
                         onChange={(e) => setUrlValue(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter') void handleImportUrl(); }} />
                       <div className="mt-2 flex justify-end gap-1">
@@ -456,7 +458,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
               <div className="relative" data-testid="doc-upload-destination">
                 <button
                   type="button"
-                  className="flex w-full items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px]"
+                  className="flex w-full items-center gap-1 rounded-md border px-2.5 py-1.5 text-[12px]"
                   aria-expanded={destPickerOpen}
                   data-testid="doc-upload-destination-btn"
                   onClick={() => setDestPickerOpen((v) => !v)}
@@ -475,7 +477,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                         {f}
                       </button>
                     ))}
-                    {folders.length === 0 && <div className="px-2 py-1 text-[11px] text-text-secondary">{t('knowledge.uploadDestEmpty', { defaultValue: '暂无子文件夹（跟随上传路径自动建立）' })}</div>}
+                    {folders.length === 0 && <div className="px-2 py-1 text-[12px] text-text-secondary">{t('knowledge.uploadDestEmpty', { defaultValue: '暂无子文件夹（跟随上传路径自动建立）' })}</div>}
                   </div>
                 )}
               </div>
@@ -483,12 +485,12 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
             {mode === 'reparse' ? (
               <div className="rounded-md border px-2.5 py-2 text-[12px]" data-testid="doc-upload-reparse-source">
                 <div className="truncate font-medium" title={reparseDoc!.fileName}>{reparseDoc!.fileName}</div>
-                <div className="mt-1 text-[11px] text-text-secondary">{t('knowledge.uploadReparseHint', { defaultValue: '确认后将按下方配置重新解析该文档' })}</div>
+                <div className="mt-1 text-[12px] text-text-secondary">{t('knowledge.uploadReparseHint', { defaultValue: '确认后将按下方配置重新解析该文档' })}</div>
               </div>
             ) : (
               <div className="min-h-0 flex-1 overflow-y-auto" data-testid="doc-upload-file-list">
                 {files.length === 0 ? (
-                  <div className="flex h-24 items-center justify-center text-[11px] text-text-secondary">{t('knowledge.uploadNoItems', { defaultValue: '暂无文件' })}</div>
+                  <div className="flex h-24 items-center justify-center text-[12px] text-text-secondary">{t('knowledge.uploadNoItems', { defaultValue: '暂无文件' })}</div>
                 ) : (
                   <ul className="flex flex-col gap-1">
                     {files.map((f, i) => {
@@ -497,7 +499,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                         <li key={`${f.name}-${i}`} className="flex items-center gap-2 rounded border px-2 py-1.5 text-[12px]" data-testid={`doc-upload-file-${i}`}>
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-medium" title={f.name}>{f.name}</div>
-                            <div className="text-[11px] text-text-secondary">
+                            <div className="text-[12px] text-text-secondary">
                               {relDir && <><span className="truncate" title={relDir}>{relDir}</span><span className="mx-0.5">·</span></>}
                               {formatSize(f.size)}
                             </div>
@@ -512,12 +514,12 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                 )}
               </div>
             )}
-            {error && <p className="max-h-24 overflow-y-auto break-all text-[11px] text-red-500" data-testid="doc-upload-error">{error}</p>}
+            {error && <p className="max-h-24 overflow-y-auto break-all text-[12px] text-red-500" data-testid="doc-upload-error">{error}</p>}
           </div>
 
           {/* 中栏：配置分区导航（WeKnora settings-nav 同款） */}
-          <nav className="flex w-[150px] shrink-0 flex-col gap-1 border-r pr-3" aria-label={t('knowledge.uploadConfigNav', { defaultValue: '解析配置' })} data-testid="doc-upload-nav">
-            <span className="mb-1 text-[11px] font-medium text-text-secondary">{t('knowledge.uploadConfigNav', { defaultValue: '解析配置' })}</span>
+          <nav className="flex w-[170px] shrink-0 flex-col gap-1 border-r pr-3" aria-label={t('knowledge.uploadConfigNav', { defaultValue: '解析配置' })} data-testid="doc-upload-nav">
+            <span className="mb-1 text-[12px] font-medium text-text-secondary">{t('knowledge.uploadConfigNav', { defaultValue: '解析配置' })}</span>
             {navItems.map((item) => (
               <button
                 key={item.key}
@@ -527,7 +529,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                 onClick={() => setSection(item.key)}
               >
                 <span>{item.label}</span>
-                <span className="text-[11px] text-text-secondary">{item.status}</span>
+                <span className="text-[12px] text-text-secondary">{item.status}</span>
               </button>
             ))}
           </nav>
@@ -555,11 +557,11 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                       </button>
                     );
                   })}
-                  {tagsLoading && <span className="text-[11px] text-text-secondary">{t('common.loading')}</span>}
+                  {tagsLoading && <span className="text-[12px] text-text-secondary">{t('common.loading')}</span>}
                   {!tagsLoading && tags.length === 0 && !tagsLoadFailed && (
-                    <span className="text-[11px] text-text-secondary">{t('knowledge.uploadTagsEmpty', { defaultValue: '标签库为空，可在下方新建' })}</span>
+                    <span className="text-[12px] text-text-secondary">{t('knowledge.uploadTagsEmpty', { defaultValue: '标签库为空，可在下方新建' })}</span>
                   )}
-                  {tagsLoadFailed && <span className="text-[11px] text-red-500">{t('knowledge.uploadTagsLoadFailed', { defaultValue: '标签加载失败，请重试' })}</span>}
+                  {tagsLoadFailed && <span className="text-[12px] text-red-500">{t('knowledge.uploadTagsLoadFailed', { defaultValue: '标签加载失败，请重试' })}</span>}
                 </div>
                 <div className="flex items-center gap-1.5">
                   <input
@@ -590,13 +592,13 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                         <option key={s} value={s}>{t(`knowledge.chunkerStrategy.${s}`, s)}</option>
                       ))}
                     </select>
-                    <span className="text-[11px] text-text-secondary">{t(`knowledge.chunkerStrategyHint.${strategy}`, '')}</span>
+                    <span className="text-[12px] text-text-secondary">{t(`knowledge.chunkerStrategyHint.${strategy}`, '')}</span>
                   </label>
                   <label className="flex flex-col gap-1 text-[12px]">
                     {t('knowledge.wizard.chunkSizeLabel')}
                     <input className="rounded border px-2 py-1 text-[12px]" type="number" min={1} data-testid="doc-upload-chunk-size"
                       value={chunkSize} onChange={(e) => setChunkSize(Number(e.target.value) || 512)} />
-                    <span className="text-[11px] text-text-secondary">{t('knowledge.uploadChunkSizeHint', { defaultValue: 'auto 下仍生效' })}</span>
+                    <span className="text-[12px] text-text-secondary">{t('knowledge.uploadChunkSizeHint', { defaultValue: 'auto 下仍生效' })}</span>
                   </label>
                   <label className="flex flex-col gap-1 text-[12px]">
                     {t('knowledge.wizard.chunkOverlapLabel')}
@@ -615,7 +617,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                           <button
                             key={opt.value}
                             type="button"
-                            className={`rounded border px-1.5 py-0.5 text-[11px] ${selected ? 'border-[var(--color-action-primary)] bg-[var(--color-action-primary)] text-white' : 'hover:bg-secondary'}`}
+                            className={`rounded border px-1.5 py-0.5 text-[12px] ${selected ? 'border-[var(--color-action-primary)] bg-[var(--color-action-primary)] text-white' : 'hover:bg-secondary'}`}
                             data-testid={`doc-upload-sep-${encodeURIComponent(opt.value)}`}
                             onClick={() => setSeparators((cur) => selected ? cur.filter((x) => x !== opt.value) : [...cur, opt.value])}
                           >
@@ -629,7 +631,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                     <span className="w-24 shrink-0">{t('knowledge.uploadTokenLimit', { defaultValue: 'Token 上限' })}</span>
                     <input className="w-28 rounded border px-2 py-1 text-[12px]" type="number" min={0} data-testid="doc-upload-token-limit"
                       value={tokenLimit} onChange={(e) => setTokenLimit(Math.max(0, Number(e.target.value) || 0))} />
-                    <span className="text-[11px] text-text-secondary">{t('knowledge.uploadTokenLimitHint', { defaultValue: '0 = 不启用；超限时块大小按 token 预算收缩' })}</span>
+                    <span className="text-[12px] text-text-secondary">{t('knowledge.uploadTokenLimitHint', { defaultValue: '0 = 不启用；超限时块大小按 token 预算收缩' })}</span>
                   </div>
                   <div className="flex items-start gap-2">
                     <span className="w-24 shrink-0 pt-1">{t('knowledge.uploadLanguages', { defaultValue: '切分语言' })}</span>
@@ -640,7 +642,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                           <button
                             key={opt.value}
                             type="button"
-                            className={`rounded border px-2 py-0.5 text-[11px] ${selected ? 'border-[var(--color-action-primary)] bg-[var(--color-action-primary)] text-white' : 'hover:bg-secondary'}`}
+                            className={`rounded border px-2 py-0.5 text-[12px] ${selected ? 'border-[var(--color-action-primary)] bg-[var(--color-action-primary)] text-white' : 'hover:bg-secondary'}`}
                             data-testid={`doc-upload-lang-${opt.value}`}
                             onClick={() => setLanguages((cur) => selected ? cur.filter((x) => x !== opt.value) : [...cur, opt.value])}
                           >
@@ -663,7 +665,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                   </div>
                 </div>
                 {/* 示例一键填充（KBChunkingDebug sample-presets 对齐） */}
-                <div className="flex items-center gap-1.5 text-[11px]">
+                <div className="flex items-center gap-1.5 text-[12px]">
                   <span className="text-text-secondary">{t('knowledge.uploadSampleLabel', { defaultValue: '示例' })}</span>
                   {PREVIEW_SAMPLES.map((s) => (
                     <button key={s.id} type="button" className="rounded border px-2 py-0.5" data-testid={`doc-upload-sample-${s.id}`}
@@ -673,10 +675,10 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                   ))}
                   {pendingBinary && <span className="ml-auto text-text-secondary">{t('knowledge.uploadPreviewBinary', { defaultValue: 'Excel/PDF 等二进制格式暂不支持上传前试切，入库解析后可在分块列表查看实际切分效果' })}</span>}
                 </div>
-                {previewError && <span className="text-[11px] text-red-500" data-testid="doc-upload-preview-error">{previewError}</span>}
+                {previewError && <span className="text-[12px] text-red-500" data-testid="doc-upload-preview-error">{previewError}</span>}
                 {/* 统计条 + tier 标签（WeKnora chunk-stats/profile 对齐） */}
                 {preview && (
-                  <div className="flex items-center gap-2 rounded border px-2.5 py-1.5 text-[11px]" data-testid="doc-upload-preview-stats">
+                  <div className="flex items-center gap-2 rounded border px-2.5 py-1.5 text-[12px]" data-testid="doc-upload-preview-stats">
                     <span className="rounded bg-blue-100 px-1.5 py-0.5 text-blue-700 dark:bg-blue-900 dark:text-blue-200" data-testid="doc-upload-preview-tier">
                       {preview.tier || 'auto'}
                     </span>
@@ -698,7 +700,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                       <div key={c.id || i} className="mb-1.5 rounded border" data-testid={`doc-upload-preview-chunk-${i}`}>
                         <button
                           type="button"
-                          className="flex w-full items-center gap-2 px-2.5 py-1.5 text-[11px] text-left"
+                          className="flex w-full items-center gap-2 px-2.5 py-1.5 text-[12px] text-left"
                           onClick={() => setExpanded((cur) => { const n = new Set(cur); if (n.has(i)) { n.delete(i); } else { n.add(i); } return n; })}
                         >
                           <span className="rounded bg-blue-100 px-1 text-[10px] text-blue-700 dark:bg-blue-900 dark:text-blue-200">#{i + 1}</span>
@@ -707,7 +709,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                           <ChevronDown size={12} className={`ml-auto transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
                         </button>
                         {open && (
-                          <pre className="whitespace-pre-wrap break-all border-t px-2.5 py-1.5 text-[11px]">{c.text}</pre>
+                          <pre className="whitespace-pre-wrap break-all border-t px-2.5 py-1.5 text-[12px]">{c.text}</pre>
                         )}
                       </div>
                     );
@@ -743,7 +745,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                           <option key={o.value} value={o.value}>{o.label}</option>
                         ))}
                       </select>
-                      <span className="text-[11px] text-text-secondary">{t('knowledge.uploadCaptionLanguageHint', { defaultValue: '图片描述的输出语言' })}</span>
+                      <span className="text-[12px] text-text-secondary">{t('knowledge.uploadCaptionLanguageHint', { defaultValue: '图片描述的输出语言' })}</span>
                     </label>
                   </>
                 )}
@@ -761,7 +763,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                   {t('knowledge.uploadSummaryEnabled', { defaultValue: '生成文档摘要与标签' })}
                 </label>
                 {!summaryEnabled && (
-                  <p className="text-[11px] text-text-secondary">{t('knowledge.uploadSummaryOffHint', { defaultValue: '关闭后仅执行下方问题生成（如已开启），文档无摘要展示。' })}</p>
+                  <p className="text-[12px] text-text-secondary">{t('knowledge.uploadSummaryOffHint', { defaultValue: '关闭后仅执行下方问题生成（如已开启），文档无摘要展示。' })}</p>
                 )}
               </div>
             )}
@@ -788,7 +790,7 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
                       {t('knowledge.wizard.enhanceQuestionCountLabel')}
                       <input className="rounded border px-2 py-1 text-[12px]" data-testid="doc-upload-enhance-count" type="number" min={1} max={10}
                         value={enhanceCount} onChange={(e) => setEnhanceCount(Number(e.target.value) || 3)} />
-                      <span className="text-[11px] text-text-secondary">{t('knowledge.wizard.enhanceQuestionCountHint')}</span>
+                      <span className="text-[12px] text-text-secondary">{t('knowledge.wizard.enhanceQuestionCountHint')}</span>
                     </label>
                     <label className="flex flex-col gap-1 text-[12px]">
                       {t('knowledge.uploadEnhanceInstructions', { defaultValue: '自定义指令' })}

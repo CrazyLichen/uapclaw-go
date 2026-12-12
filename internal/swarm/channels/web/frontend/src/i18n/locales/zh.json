@@ -5985,7 +5985,7 @@
     "triStateDefault": "跟随默认",
     "triStateOn": "开启",
     "triStateOff": "关闭",
-    "unsupportedFormat": "暂不支持该文件格式{{ext}}。支持 docx / pdf / xlsx / pptx / txt / markdown / csv / html / json 及常见图片；旧版 Word（.doc）请先另存为 .docx 再上传。",
+    "unsupportedFormat": "暂不支持该文件格式{{ext}}。支持 docx / doc / pdf / xlsx / xls / pptx / txt / markdown / csv / html / json 及常见图片。",
     "locateRenderError": "原文视图渲染出错，请关闭后重试。",
     "searchRunningButton": "检索中…",
     "searchRunning": "正在检索知识库：「{{query}}」",

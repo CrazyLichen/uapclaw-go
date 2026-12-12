@@ -43,6 +43,7 @@
 //	├── word_parser.go   # WordParser：DOCX markdown 转换（13.13）+ 段落映射 sidecar（30.3）
 //	├── excel_value.go   # cellValue 密封 sum type + cellStr/utils.PyFloatStr + excelize adapter（openpyxl 类型语义还原）（13.13）
 //	├── excel_parser.go  # ExcelParser：行/列 Document 产出 + CSV/TSV（13.13）
+//	├── docling_parser.go # LegacyParser：.doc/.xls 老格式纯 Go 解析桥（docling 库，单体约束）
 //	├── html_file_parser.go  # HTMLFileParser：本地 HTML 主内容/标题/文本净化共享工具链（13.14）
 //	├── web_page_parser.go   # WebPageParser：网页 URL 下载解析 + verify 密封 sum type + URL 正则（13.14）
 //	├── wechat_article_parser.go # WeChatArticleParser：微信公众号 js_content 正文抽取（13.14）

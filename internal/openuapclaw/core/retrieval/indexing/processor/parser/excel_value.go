@@ -149,7 +149,9 @@ func excelSheetRows(filePath string) ([]excelSheet, error) {
 		}
 		// 31.5m 批 2：合并单元格值回填（WeKnora xlsx_merge.py
 		// fill_merged_cells_xlsx 一比一——unmerge 后逐格赋 master 值）
-		applyMergeFill(f, sheet, rows)
+		// excelize 2.11 起 Rows() 迭代器裁尾空行——回填扩行必须回传
+		// 新 slice 头（2.9.1 时行数本就覆盖合并矩形，掩盖了局部 append 不外传的缝）
+		rows = applyMergeFill(f, sheet, rows)
 		sheets = append(sheets, excelSheet{name: sheet, rows: rows})
 	}
 	return sheets, nil
@@ -167,10 +169,11 @@ func excelSheetRows(filePath string) ([]excelSheet, error) {
 // 百分比物化（Python _materialize_percentage_cells，env DOCREADER_XLSX_PERCENT_AS_TEXT
 // 默认关）不移植；xlsx_repair.py 三修复为 openpyxl 专属严格性（excelize 宽容）
 // ——spec §17 登记。
-func applyMergeFill(f *excelize.File, sheet string, rows [][]cellValue) {
+// 返回扩行后的行网格（excelize 2.11 裁尾空行后，合并矩形可能超出已读行数）。
+func applyMergeFill(f *excelize.File, sheet string, rows [][]cellValue) [][]cellValue {
 	merges, err := f.GetMergeCells(sheet)
 	if err != nil || len(merges) == 0 {
-		return
+		return rows
 	}
 	// 对齐 openpyxl：unmerge 后覆盖格成为真实 cell → max_column 扩到合并矩形
 	// 右下（WeKnora xlsx_merge 同效果）；行宽不足先补 cellNone
@@ -206,6 +209,7 @@ func applyMergeFill(f *excelize.File, sheet string, rows [][]cellValue) {
 			}
 		}
 	}
+	return rows
 }
 
 // readSheetRows 读单 sheet 为类型化行（满宽 pad）。

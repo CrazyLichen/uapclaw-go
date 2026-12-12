@@ -5982,7 +5982,7 @@
     "triStateDefault": "Follow default",
     "triStateOn": "On",
     "triStateOff": "Off",
-    "unsupportedFormat": "Unsupported file format{{ext}}. Supported: docx / pdf / xlsx / pptx / txt / markdown / csv / html / json and common images; for legacy Word (.doc), save as .docx first.",
+    "unsupportedFormat": "Unsupported file format{{ext}}. Supported: docx / doc / pdf / xlsx / xls / pptx / txt / markdown / csv / html / json and common images.",
     "locateRenderError": "The source view failed to render. Please close and try again.",
     "searchRunningButton": "Searching…",
     "searchRunning": "Searching knowledge base: \"{{query}}\"",
