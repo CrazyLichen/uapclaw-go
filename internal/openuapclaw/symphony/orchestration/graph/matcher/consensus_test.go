@@ -4,7 +4,7 @@ package matcher
 import (
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph/models"
+	models "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph"
 )
 
 // consensusMatch 构造测试判决
