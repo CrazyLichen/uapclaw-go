@@ -11,6 +11,7 @@ import (
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	symphony "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
@@ -68,7 +69,7 @@ func TestRealModelBuildSmoke(t *testing.T) {
 	svc, err := orchestration.NewOrchestrationService(orchestration.ServiceParams{
 		GraphArtifactRoot:  root,
 		CapabilityProvider: nil,
-		Model:              model,
+		Model:              symphony.NewCoreModelSymphonyLLM(model),
 		Config:             config,
 		FingerprintService: &llmSmokeFingerprintService{},
 	})

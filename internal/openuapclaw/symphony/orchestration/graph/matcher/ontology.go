@@ -14,7 +14,6 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	models "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph"
-	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	orchmodel "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/model"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
@@ -83,8 +82,8 @@ type OntologyMatcher struct {
 	// progress 进度回调
 	progress   MatchProgress
 	progressMu sync.Mutex
-	// model 语义模型（对齐 Python ontology.py model: Model 具体类型）
-	model *corellm.Model
+	// model 模型
+	model interfaces.SymphonyLLM
 	// modelResponseObserver 观察者
 	modelResponseObserver interfaces.ModelResponseObserver
 	// Diagnostics 匹配诊断
@@ -96,7 +95,7 @@ type OntologyMatcher struct {
 }
 
 // NewOntologyMatcher 构造（对齐 ontology.py:63 __init__，步骤顺序不变）。
-func NewOntologyMatcher(model *corellm.Model, params MatcherParams) (*OntologyMatcher, error) {
+func NewOntologyMatcher(model interfaces.SymphonyLLM, params MatcherParams) (*OntologyMatcher, error) {
 	matcher := &OntologyMatcher{
 		batchSize:             params.BatchSize,
 		maxWorkers:            params.MaxWorkers,
