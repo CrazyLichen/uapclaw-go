@@ -15,7 +15,9 @@ import (
 
 	awscfg "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go/middleware"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -250,6 +252,15 @@ func CreateS3Client(ctx context.Context, payloadSigningEnabled *bool, addressing
 		return nil, err
 	}
 	clientOpts := []func(*s3.Options){func(o *s3.Options) { o.UsePathStyle = addressingStyle == "path" }}
+	// D-16-1-g 回收（16.3）：payload 签名开关关闭时注入 unsigned-payload 中间件
+	// （等价 Python create_s3_client 的 payload_signing_enabled=False 语义）。
+	if !*payloadSigningEnabled {
+		clientOpts = append(clientOpts, func(o *s3.Options) {
+			o.APIOptions = append(o.APIOptions, func(stack *middleware.Stack) error {
+				return v4.SwapComputePayloadSHA256ForUnsignedPayloadMiddleware(stack)
+			})
+		})
+	}
 	if endpoint != "" {
 		clientOpts = append(clientOpts, func(o *s3.Options) { o.BaseEndpoint = &endpoint })
 	}
