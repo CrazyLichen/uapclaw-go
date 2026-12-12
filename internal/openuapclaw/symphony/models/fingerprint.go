@@ -379,3 +379,8 @@ func timeParseUTC(value string) (interface{}, error) {
 	}
 	return t, nil
 }
+
+// Validate 公开校验入口（供 extractor 等消费方在构造后显式校验；内部走同一 validate）
+func (f *CapabilityFingerprint) Validate() error {
+	return f.validate()
+}
