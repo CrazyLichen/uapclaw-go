@@ -19,7 +19,9 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
@@ -38,22 +40,60 @@ func TestBuildPipelineSuite(t *testing.T) {
 // compactOK 合法 compact 判决
 const compactOK = `{"matches":[{"id":"c1","direction":"forward","confidence":0.9,"reason":"same"}]}`
 
-// scriptedLLM 可脚本化 LLM（协议端 mock 边界）
-type scriptedLLM struct {
+// scriptedClient 可脚本化响应的假客户端（协议端 mock 边界；16.3 审查拍板：
+// matcher 持 core Model 具体类型，fake 落在 client 边界）
+type scriptedClient struct {
 	mu        sync.Mutex
 	responses []string
 	calls     int
 }
 
-func (f *scriptedLLM) Invoke(_ context.Context, _ interfaces.SymphonyMessages, _ *interfaces.InvokeOptions) (any, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	index := f.calls
-	f.calls++
-	if index >= len(f.responses) {
-		return map[string]any{"content": `{"matches":[]}`}, nil
+func (c *scriptedClient) Invoke(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	index := c.calls
+	c.calls++
+	content := `{"matches":[]}`
+	if index < len(c.responses) {
+		content = c.responses[index]
 	}
-	return map[string]any{"content": f.responses[index]}, nil
+	return llmschema.NewAssistantMessage(content), nil
+}
+
+func (c *scriptedClient) Stream(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.StreamOption) (<-chan *llmschema.AssistantMessageChunk, error) {
+	return nil, nil
+}
+
+func (c *scriptedClient) GenerateImage(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateImageOption) (*llmschema.ImageGenerationResponse, error) {
+	return nil, nil
+}
+
+func (c *scriptedClient) GenerateSpeech(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateSpeechOption) (*llmschema.AudioGenerationResponse, error) {
+	return nil, nil
+}
+
+func (c *scriptedClient) GenerateVideo(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateVideoOption) (*llmschema.VideoGenerationResponse, error) {
+	return nil, nil
+}
+
+func (c *scriptedClient) Release(_ context.Context, _ ...model_clients.ReleaseOption) (bool, error) {
+	return false, nil
+}
+
+func (c *scriptedClient) SupportsKVCacheRelease() bool  { return false }
+func (c *scriptedClient) SupportsKVCacheAffinity() bool { return false }
+func (c *scriptedClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any {
+	return nil
+}
+
+// scriptedModelFromClient 由给定客户端构造 core Model
+func scriptedModelFromClient(client *scriptedClient) *corellm.Model {
+	model, err := corellm.NewModel(&llmschema.ModelClientConfig{ClientID: "it", ClientProvider: "llm_OpenAI", Timeout: 10},
+		&llmschema.ModelRequestConfig{ModelName: "test-model"}, corellm.WithClient(client))
+	if err != nil {
+		panic(err)
+	}
+	return model
 }
 
 // fingerprintArtifact 指纹工件真身视图
@@ -92,14 +132,14 @@ func testFingerprint() []*fingerprint.Fingerprint {
 }
 
 // newService 构造真实装配服务（真实 store/管线/缓存/共识；fake 仅 LLM 协议端）
-func (s *BuildPipelineSuite) newService(root string) (*orchestration.OrchestrationService, *scriptedLLM) {
+func (s *BuildPipelineSuite) newService(root string) (*orchestration.OrchestrationService, *scriptedClient) {
 	config, err := orchestration.DefaultOrchestrationConfig()
 	s.Require().NoError(err)
-	llm := &scriptedLLM{responses: []string{compactOK, compactOK}}
+	llm := &scriptedClient{responses: []string{compactOK, compactOK}}
 	service, err := orchestration.NewOrchestrationService(orchestration.ServiceParams{
 		GraphArtifactRoot:  root,
 		CapabilityProvider: nil,
-		Model:              llm,
+		Model:              scriptedModelFromClient(llm),
 		Config:             config,
 		FingerprintService: &fingerprintService{fps: testFingerprint()},
 	})
@@ -160,12 +200,12 @@ func (s *BuildPipelineSuite) TestCacheIncrementalReuse() {
 	root := s.T().TempDir()
 	config, err := orchestration.DefaultOrchestrationConfig()
 	s.Require().NoError(err)
-	llm := &scriptedLLM{responses: []string{compactOK, compactOK, compactOK, compactOK}}
+	llm := &scriptedClient{responses: []string{compactOK, compactOK, compactOK, compactOK}}
 	fpsSource := &fingerprintService{fps: testFingerprint()}
 	svc, err := orchestration.NewOrchestrationService(orchestration.ServiceParams{
 		GraphArtifactRoot:  root,
 		CapabilityProvider: nil,
-		Model:              llm,
+		Model:              scriptedModelFromClient(llm),
 		Config:             config,
 		FingerprintService: fpsSource,
 	})

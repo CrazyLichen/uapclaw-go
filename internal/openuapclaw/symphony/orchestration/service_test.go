@@ -7,18 +7,46 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 )
 
 // ──────────────────────────── 测试替身（仅缝面，真实链见集成套件） ────────────────────────────
 
-// fakeServiceLLM 可脚本化 LLM
-type fakeServiceLLM struct{ content string }
+// scriptedServiceClient 可脚本化响应的假客户端（BaseModelClient 全实现）
+type scriptedServiceClient struct{ content string }
 
-func (f *fakeServiceLLM) Invoke(_ context.Context, _ interfaces.SymphonyMessages, _ *interfaces.InvokeOptions) (any, error) {
-	return map[string]any{"content": f.content}, nil
+func (c *scriptedServiceClient) Invoke(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.InvokeOption) (*llmschema.AssistantMessage, error) {
+	return llmschema.NewAssistantMessage(c.content), nil
+}
+
+func (c *scriptedServiceClient) Stream(_ context.Context, _ model_clients.MessagesParam, _ ...model_clients.StreamOption) (<-chan *llmschema.AssistantMessageChunk, error) {
+	return nil, nil
+}
+
+func (c *scriptedServiceClient) GenerateImage(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateImageOption) (*llmschema.ImageGenerationResponse, error) {
+	return nil, nil
+}
+
+func (c *scriptedServiceClient) GenerateSpeech(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateSpeechOption) (*llmschema.AudioGenerationResponse, error) {
+	return nil, nil
+}
+
+func (c *scriptedServiceClient) GenerateVideo(_ context.Context, _ []*llmschema.UserMessage, _ ...model_clients.GenerateVideoOption) (*llmschema.VideoGenerationResponse, error) {
+	return nil, nil
+}
+
+func (c *scriptedServiceClient) Release(_ context.Context, _ ...model_clients.ReleaseOption) (bool, error) {
+	return false, nil
+}
+
+func (c *scriptedServiceClient) SupportsKVCacheRelease() bool  { return false }
+func (c *scriptedServiceClient) SupportsKVCacheAffinity() bool { return false }
+func (c *scriptedServiceClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any {
+	return nil
 }
 
 // fakeFingerprintArtifact 指纹工件替身
@@ -34,6 +62,16 @@ type fakeFingerprintService struct{ fps []*fingerprint.Fingerprint }
 
 func (s *fakeFingerprintService) Build(_ context.Context, _ bool) (FingerprintArtifactLike, error) {
 	return &fakeFingerprintArtifact{fps: s.fps}, nil
+}
+
+// mustServiceModel 由假客户端构造 core Model
+func mustServiceModel(content string) *corellm.Model {
+	model, err := corellm.NewModel(&llmschema.ModelClientConfig{ClientID: "test", ClientProvider: "llm_OpenAI", Timeout: 10},
+		&llmschema.ModelRequestConfig{ModelName: "test-model"}, corellm.WithClient(&scriptedServiceClient{content: content}))
+	if err != nil {
+		panic(err)
+	}
+	return model
 }
 
 // testServiceFingerprint 双技能测试指纹
@@ -52,7 +90,7 @@ func newTestService(t *testing.T, forceCache bool) (*OrchestrationService, strin
 	service, err := NewOrchestrationService(ServiceParams{
 		GraphArtifactRoot:  root,
 		CapabilityProvider: nil,
-		Model:              &fakeServiceLLM{content: `{"matches":[{"id":"c1","direction":"forward","confidence":0.9}]}`},
+		Model: mustServiceModel(`{"matches":[{"id":"c1","direction":"forward","confidence":0.9}]}`),
 		Config:             config,
 		FingerprintService: &fakeFingerprintService{fps: testServiceFingerprints()},
 	})

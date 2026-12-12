@@ -2,7 +2,7 @@
 // （对齐 openjiuwen/symphony/interfaces/，135 行）。
 //
 // CapabilityProvider 供 16.11 工具暴露三模式上报能力清单；SkillGraphUpdater
-// 供 16.2/16.9 在技能资产变更后原子发布；SymphonyLLM 供 16.3/16.5/16.9 的
+// 供 16.2/16.9 在技能资产变更后原子发布；SymphonyLLM 供 16.5/16.9 的（16.3 审查拍板：matcher 直持 core Model 具体类型，对齐 Python ontology.py；本 Protocol 首消费方待 16.5）
 // LLM 阶段注入（core Model 适配器 ⤵️首个真消费批，spec 2026-12-24-16.1 §4）。
 //
 // 文件目录：
