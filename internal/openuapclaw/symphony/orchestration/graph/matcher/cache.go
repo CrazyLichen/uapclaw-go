@@ -17,8 +17,8 @@ import (
 	"github.com/gofrs/flock"
 
 	models "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -327,13 +327,13 @@ func MatcherWindowSize(matcher *OntologyMatcher) int {
 	return batchSize * maxWorkers
 }
 
-// Chunked 切批（对齐 cache.py:246 chunked）。
-func Chunked(values []*models.RelationCandidate, size int) [][]*models.RelationCandidate {
+// Chunked 切批（对齐 cache.py:246 chunked；Python list 泛型 → Go 泛型）。
+func ChunkedGeneric[T any](values []T, size int) [][]T {
 	chunkSize := size
 	if chunkSize < 1 {
 		chunkSize = 1
 	}
-	var chunks [][]*models.RelationCandidate
+	var chunks [][]T
 	for index := 0; index < len(values); index += chunkSize {
 		stop := index + chunkSize
 		if stop > len(values) {
@@ -343,6 +343,13 @@ func Chunked(values []*models.RelationCandidate, size int) [][]*models.RelationC
 	}
 	return chunks
 }
+
+// Chunked 切批（候选特化，保留 Python 签名对应）。
+func Chunked(values []*models.RelationCandidate, size int) [][]*models.RelationCandidate {
+	return ChunkedGeneric(values, size)
+}
+
+
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
@@ -583,4 +590,3 @@ func toAnySliceMaps(values []map[string]any) []any {
 	}
 	return result
 }
-

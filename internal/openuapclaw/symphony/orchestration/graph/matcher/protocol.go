@@ -43,7 +43,7 @@ useful; do not repeat request data or invent Skills, ports or relations.
 // BuildMatchRequest 构造匹配请求（对齐 protocol.py:22 build_match_request）。
 func BuildMatchRequest(registry *models.SkillRegistry, candidates []*models.RelationCandidate, reverseSkillOrder bool) map[string]any {
 	type indexedCandidate struct {
-		id       string
+		id        string
 		candidate *models.RelationCandidate
 	}
 	indexed := make([]indexedCandidate, 0, len(candidates))
