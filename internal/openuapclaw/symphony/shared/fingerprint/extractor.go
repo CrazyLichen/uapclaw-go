@@ -383,7 +383,7 @@ func (e *CapabilityFingerprintExtractor) invokeLLM(descriptor *models.Capability
 	response, err := e.llm.Invoke(context.Background(), interfaces.ListMessages(
 		interfaces.SymphonyMessage{"role": "system", "content": extractionSystemPrompt},
 		interfaces.SymphonyMessage{"role": "user", "content": string(contextJSON)},
-	), &temperature, maxTokens, e.settings.LLMTimeout)
+	), &interfaces.InvokeOptions{Temperature: &temperature, MaxTokens: maxTokens, Timeout: e.settings.LLMTimeout})
 	if err != nil {
 		return nil, err
 	}

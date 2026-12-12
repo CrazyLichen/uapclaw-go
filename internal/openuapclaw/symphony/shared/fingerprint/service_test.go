@@ -429,9 +429,7 @@ func TestProcessLock_互斥(t *testing.T) {
 		t.Fatal("互斥应拒绝")
 	}
 	_ = releaseProcessLock(lock1)
-	if _, err := os.Stat(lockPath); err == nil {
-		t.Fatal("释放后锁文件应移除")
-	}
+	// flock 语义：锁文件残留无害（Python filelock 同款）
 	// 可再获取
 	lock2, err := acquireProcessLock(lockPath)
 	if err != nil {

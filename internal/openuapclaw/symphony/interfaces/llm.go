@@ -29,11 +29,21 @@ func ListMessages(items ...SymphonyMessage) SymphonyMessages {
 // Python 可返回 Awaitable，Go 同步形态，偏差 D-16-1-d）
 type ModelResponseObserver func(response any, stage string, operation string) error
 
+// InvokeOptions 调用选项（对齐 llm.py:18 invoke 的 **kwargs 实际使用全集；偏差 D-16-1-j：
+// Python **kwargs → Go struct 显式化，后续增参不动接口签名，用户拍板）。
+type InvokeOptions struct {
+	// Temperature 采样温度（None→nil；Python 0.0 默认由调用方传入）
+	Temperature *float64
+	// MaxTokens 最大生成 token（None→nil）
+	MaxTokens *float64
+	// Timeout 超时秒（None→nil）
+	Timeout *float64
+}
+
 // SymphonyLLM 文本返回型 LLM 最小边界（对齐 llm.py:18 Protocol）。
 // 签名刻意为 core foundation/llm.Model.Invoke 的子集；返回 any 对齐 Python object
 // 双形态（dict 或 assistant-message 对象；消费侧实证见 fingerprint/extractor）。
 type SymphonyLLM interface {
 	// Invoke 调用模型并返回文本或 assistant-message 对象
-	Invoke(ctx context.Context, messages SymphonyMessages,
-		temperature, maxTokens, timeout *float64) (any, error)
+	Invoke(ctx context.Context, messages SymphonyMessages, options *InvokeOptions) (any, error)
 }

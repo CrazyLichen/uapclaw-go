@@ -20,7 +20,7 @@ type fakeLLM struct {
 
 // Invoke 实现 SymphonyLLM
 func (f *fakeLLM) Invoke(_ context.Context, messages interfaces.SymphonyMessages,
-	temperature, maxTokens, timeout *float64) (any, error) {
+	options *interfaces.InvokeOptions) (any, error) {
 	f.invokeCall = true
 	// 记录用户消息文本（结构校验用）
 	if !messages.IsText {
