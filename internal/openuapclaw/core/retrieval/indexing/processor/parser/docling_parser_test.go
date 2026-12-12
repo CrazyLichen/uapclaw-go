@@ -120,3 +120,54 @@ func TestLegacyParserRegistry_init(t *testing.T) {
 		}
 	}
 }
+
+// TestLegacyHeadingLevel 编号/罗马数字/法律关键词/全大写/Title Case 五类信号
+// 与反例（表格行/冒号字段行/句读结尾/列表行/纯虚词行）。
+func TestLegacyHeadingLevel(t *testing.T) {
+	cases := []struct {
+		line string
+		lvl  int
+		ok   bool
+	}{
+		{"1. Scope of Agreement", 2, true},
+		{"3.2 Buy Back Provisions", 3, true},
+		{"12) Nominations", 2, true},
+		{"IV. Delivery Terms", 2, true},
+		{"Section 4.1 Payment", 2, true},
+		{"Article VII Termination", 2, true},
+		{"DRAFT", 2, true},
+		{"Nominating and Scheduling Service", 2, true},
+		{"Take and Delivery Obligations", 2, true},
+		{"Buyer: Lakeland Electric", 0, false}, // 冒号字段行
+		{"This is a sentence.", 0, false},      // 句读结尾
+		{"| cell | table |", 0, false},         // 表格行
+		{"- list item", 0, false},              // 列表行
+		{"already ## heading", 0, false},       // 既有标题
+		{"and of the", 0, false},               // 纯虚词 Title Case 排除
+		{"a very long line that just runs on and on without any heading signal at all here so it should be rejected by the length gate for sure", 0, false}, // >80 rune
+	}
+	for _, c := range cases {
+		lvl, ok := legacyHeadingLevel(c.line)
+		if ok != c.ok || (ok && lvl != c.lvl) {
+			t.Errorf("legacyHeadingLevel(%q) = (%d,%v), want (%d,%v)", c.line, lvl, ok, c.lvl, c.ok)
+		}
+	}
+}
+
+// TestPromoteLegacyHeadings 整体提升：标题行加 #，其余原样保留。
+func TestPromoteLegacyHeadings(t *testing.T) {
+	in := "DRAFT\n\nProposal\n\nBuyer: Lakeland Electric\n\n1. Scope of Agreement\n\n| a | b |\n"
+	out := promoteLegacyHeadings(in)
+	if !strings.Contains(out, "## DRAFT") {
+		t.Errorf("缺提升标题: %q", out)
+	}
+	if !strings.Contains(out, "## 1. Scope of Agreement") {
+		t.Errorf("缺编号提升: %q", out)
+	}
+	if !strings.Contains(out, "\nBuyer: Lakeland Electric\n") {
+		t.Errorf("字段行不应被改: %q", out)
+	}
+	if !strings.Contains(out, "| a | b |") {
+		t.Errorf("表格行不应被改: %q", out)
+	}
+}
