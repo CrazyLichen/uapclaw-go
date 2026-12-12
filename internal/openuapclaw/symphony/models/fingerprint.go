@@ -20,18 +20,6 @@ type CapabilityFingerprint struct {
 	StaticData map[string]any `json:"static_data,omitempty"`
 	// SemanticProfile 语义画像（默认空）
 	SemanticProfile *SemanticProfile `json:"semantic_profile,omitempty"`
-	// Inputs 输入槽列表（继承覆盖：同名 JSON 字段）
-	Inputs []CapabilityIO `json:"inputs,omitempty"`
-	// Outputs 输出槽列表
-	Outputs []CapabilityIO `json:"outputs,omitempty"`
-	// Classification 分类
-	Classification string `json:"classification,omitempty"`
-	// Tags 标签（去重保序）
-	Tags []string `json:"tags,omitempty"`
-	// ContentHash 内容哈希
-	ContentHash string `json:"content_hash,omitempty"`
-	// SemanticContent 语义原文（exclude=True）
-	SemanticContent string `json:"-"`
 	// Quality 聚合质量结果（None→nil）
 	Quality *QualityResult `json:"quality,omitempty"`
 	// Failures 失败列表
@@ -61,17 +49,29 @@ func NewCapabilityFingerprint(descriptor *CapabilityDescriptor, version string, 
 	semanticProfile *SemanticProfile, inputs, outputs []CapabilityIO, classification string, tags []string,
 	contentHash, semanticContent string, quality *QualityResult, failures []FailureReason,
 	evidence []EvidenceRef, suggestions []ImprovementSuggestion) (*CapabilityFingerprint, error) {
+	if inputs != nil {
+		descriptor.Inputs = inputs
+	}
+	if outputs != nil {
+		descriptor.Outputs = outputs
+	}
+	if classification != "" {
+		descriptor.Classification = classification
+	}
+	if tags != nil {
+		descriptor.Tags = tags
+	}
+	if contentHash != "" {
+		descriptor.ContentHash = contentHash
+	}
+	if semanticContent != "" {
+		descriptor.SemanticContent = semanticContent
+	}
 	f := &CapabilityFingerprint{
 		CapabilityDescriptor: descriptor,
 		Version:              version,
 		StaticData:           staticData,
 		SemanticProfile:      semanticProfile,
-		Inputs:               inputs,
-		Outputs:              outputs,
-		Classification:       classification,
-		Tags:                 tags,
-		ContentHash:          contentHash,
-		SemanticContent:      semanticContent,
 		Quality:              quality,
 		Failures:             failures,
 		Evidence:             evidence,
@@ -93,10 +93,42 @@ func (f *CapabilityFingerprint) UnmarshalJSON(data []byte) error {
 	return f.validate()
 }
 
-// MarshalJSON 序列化：嵌入面展平（capability_id 等基础字段平铺，对齐 Python 继承的 JSON 形态）
+// MarshalJSON 序列化：手动展平（嵌入类型实现 Unmarshaler 后 encoding/json 不自动展平，
+// 故以 map 构造对齐 Python 继承的平铺 JSON 形态）
 func (f CapabilityFingerprint) MarshalJSON() ([]byte, error) {
-	type plain CapabilityFingerprint
-	return json.Marshal((*plain)(&f))
+	out := map[string]any{}
+	if f.CapabilityDescriptor != nil {
+		descData, err := json.Marshal(f.CapabilityDescriptor)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(descData, &out); err != nil {
+			return nil, err
+		}
+	}
+	// 自有字段覆盖/追加（对齐 Python 子类字段平铺）
+	if f.Version != "" {
+		out["version"] = f.Version
+	}
+	if f.StaticData != nil {
+		out["static_data"] = f.StaticData
+	}
+	if f.SemanticProfile != nil {
+		out["semantic_profile"] = f.SemanticProfile
+	}
+	if f.Quality != nil {
+		out["quality"] = f.Quality
+	}
+	if len(f.Failures) > 0 {
+		out["failures"] = f.Failures
+	}
+	if len(f.Evidence) > 0 {
+		out["evidence"] = f.Evidence
+	}
+	if len(f.Suggestions) > 0 {
+		out["suggestions"] = f.Suggestions
+	}
+	return json.Marshal(out)
 }
 
 // ID 兼容身份（对齐 fingerprint.py:78 id property）
@@ -166,48 +198,27 @@ func (a *FingerprintArtifact) UnmarshalJSON(data []byte) error {
 
 // MarshalJSON 序列化：fingerprints 各项排除 version/static_data（对齐 _serialize_public_fingerprints）
 func (a FingerprintArtifact) MarshalJSON() ([]byte, error) {
-	type fingerprintPublic struct {
-		CapabilityDescriptor *CapabilityDescriptor
-		SemanticProfile      *SemanticProfile        `json:"semantic_profile,omitempty"`
-		Inputs               []CapabilityIO          `json:"inputs,omitempty"`
-		Outputs              []CapabilityIO          `json:"outputs,omitempty"`
-		Classification       string                  `json:"classification,omitempty"`
-		Tags                 []string                `json:"tags,omitempty"`
-		ContentHash          string                  `json:"content_hash,omitempty"`
-		SemanticContent      string                  `json:"-"`
-		Quality              *QualityResult          `json:"quality,omitempty"`
-		Failures             []FailureReason         `json:"failures,omitempty"`
-		Evidence             []EvidenceRef           `json:"evidence,omitempty"`
-		Suggestions          []ImprovementSuggestion `json:"suggestions,omitempty"`
-	}
-	type artifactPublic struct {
-		SchemaVersion  string              `json:"schema_version"`
-		GeneratedAt    string              `json:"generated_at"`
-		SourceSnapshot *SourceSnapshot     `json:"source_snapshot"`
-		Fingerprints   []fingerprintPublic `json:"fingerprints"`
-	}
-	out := artifactPublic{
-		SchemaVersion:  a.SchemaVersion,
-		GeneratedAt:    a.GeneratedAt,
-		SourceSnapshot: a.SourceSnapshot,
-		Fingerprints:   make([]fingerprintPublic, 0, len(a.Fingerprints)),
-	}
+	fingerprints := make([]map[string]any, 0, len(a.Fingerprints))
 	for i := range a.Fingerprints {
-		item := a.Fingerprints[i]
-		out.Fingerprints = append(out.Fingerprints, fingerprintPublic{
-			CapabilityDescriptor: item.CapabilityDescriptor,
-			SemanticProfile:      item.SemanticProfile,
-			Inputs:               item.Inputs,
-			Outputs:              item.Outputs,
-			Classification:       item.Classification,
-			Tags:                 item.Tags,
-			ContentHash:          item.ContentHash,
-			SemanticContent:      item.SemanticContent,
-			Quality:              item.Quality,
-			Failures:             item.Failures,
-			Evidence:             item.Evidence,
-			Suggestions:          item.Suggestions,
-		})
+		itemData, err := json.Marshal(a.Fingerprints[i])
+		if err != nil {
+			return nil, err
+		}
+		var item map[string]any
+		if err := json.Unmarshal(itemData, &item); err != nil {
+			return nil, err
+		}
+		delete(item, "version")
+		delete(item, "static_data")
+		fingerprints = append(fingerprints, item)
+	}
+	out := map[string]any{
+		"schema_version": a.SchemaVersion,
+		"generated_at":   a.GeneratedAt,
+		"fingerprints":   fingerprints,
+	}
+	if a.SourceSnapshot != nil {
+		out["source_snapshot"] = a.SourceSnapshot
 	}
 	return json.Marshal(out)
 }
@@ -238,13 +249,7 @@ func (f *CapabilityFingerprint) validate() error {
 			return err
 		}
 	}
-	for i := range f.Tags {
-		var tagErr error
-		if f.Tags[i], tagErr = ValidateNonEmptyString(fmt.Sprintf("tags[%d]", i), f.Tags[i]); tagErr != nil {
-			return tagErr
-		}
-	}
-	f.Tags = dedupeStrings(f.Tags)
+	f.CapabilityDescriptor.Tags = dedupeStrings(f.CapabilityDescriptor.Tags)
 	// 对齐 _validate_quality_identity：quality 身份必须与指纹一致
 	if f.Quality != nil {
 		if err := f.Quality.validate(); err != nil {
