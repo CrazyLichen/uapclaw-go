@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 	security "github.com/uapclaw/uapclaw-go/internal/common/security"
@@ -568,7 +569,8 @@ func (e *HTTPRequestExecutable) MakeRequest(params map[string]any) (map[string]a
 			transport.Proxy = http.ProxyURL(pu)
 		}
 		client := &http.Client{
-			Transport: transport,
+			// 22.1 出站埋点：transport 经 otel 收敛工厂包装（traceparent 传播）
+			Transport: otelcommon.WrapTransport(transport),
 			Timeout:   time.Duration(timeoutSeconds * float64(time.Second)),
 			// allow_redirects=False（:288；follow_redirect 死字段不生效，spec §4）
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
