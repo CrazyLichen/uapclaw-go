@@ -38,14 +38,18 @@ interface MarketplacePageProps {
   myKind: MarketKind;
   onMyKindChange: (kind: MarketKind) => void;
   onOpenConnectorDetail: (name: string) => void;
-  onOpenPluginDetail: (id: string) => void;
+  /** b-skip-1：插件族 UI 摘除后不再由 index.tsx 传入。 */
+  onOpenPluginDetail?: (id: string) => void;
   /** "会话使用"点击——跳新会话并顺带打开这个扩展的会话内启用开关，跟详情页顶部"使用"按钮
    * 是同一条 onUseExtension 通道（见 ConnectorMarket/index.tsx），这里需要知道点的是卡片列表
    * 里的哪一个，所以带上 kind/id。 */
   onUse: (payload: { kind: 'plugin' | 'mcp'; id: string }) => void;
-  onCreateManual: () => void;
-  onCreateWithSkill: () => void;
-  onCreateWithUpload: () => void;
+  /** b-skip-1：插件族 UI 摘除后不再由 index.tsx 传入。 */
+  onCreateManual?: () => void;
+  /** b-skip-1：插件族 UI 摘除后不再由 index.tsx 传入。 */
+  onCreateWithSkill?: () => void;
+  /** b-skip-1：插件族 UI 摘除后不再由 index.tsx 传入。 */
+  onCreateWithUpload?: () => void;
   onRegisterCustomMcp: () => void;
 }
 
@@ -480,7 +484,9 @@ export function MarketplacePage({
               value={topTab}
               onChange={onTopTabChange}
               items={[
-                ...(['plugin', 'mcp', 'my'] as const).map((tab) => ({
+                // 2026-12-12 裁决（spec b-skip-1/b-inst-1）：Go 侧无 Hub 与预置包，
+                // "插件广场"/"MCP广场"页签隐藏，只留"我的扩展"（myKind 钉在 mcp）。
+                ...(['my'] as const).map((tab) => ({
                   value: tab,
                   label: t(tab === 'my' ? 'connectorMarket.tabs.my' : `connectorMarket.tabs.${tab}Market`),
                 })),
@@ -526,21 +532,21 @@ export function MarketplacePage({
                           label={t('connectorMarket.create.manual')}
                           onClick={() => {
                             setCreateMenuOpen(false);
-                            onCreateManual();
+                            onCreateManual?.();
                           }}
                         />
                         <MenuItem
                           label={t('connectorMarket.create.withSkill')}
                           onClick={() => {
                             setCreateMenuOpen(false);
-                            onCreateWithSkill();
+                            onCreateWithSkill?.();
                           }}
                         />
                         <MenuItem
                           label={t('connectorMarket.create.withUpload')}
                           onClick={() => {
                             setCreateMenuOpen(false);
-                            onCreateWithUpload();
+                            onCreateWithUpload?.();
                           }}
                         />
                       </>
@@ -640,8 +646,8 @@ export function MarketplacePage({
                     state={pluginInstallingIds[pkg.id] ? 'connecting' : pluginInstalled ? 'connected' : 'idle'}
                     busyKind="install"
                     actionDisabled={!!pluginInstallingIds[pkg.id]}
-                    onOpenDetail={() => onOpenPluginDetail(pkg.id)}
-                    onUse={() => pluginConnected ? onUse({ kind: 'plugin', id: pkg.runtimePackageName }) : onOpenPluginDetail(pkg.id)}
+                    onOpenDetail={() => onOpenPluginDetail?.(pkg.id)}
+                    onUse={() => pluginConnected ? onUse({ kind: 'plugin', id: pkg.runtimePackageName }) : onOpenPluginDetail?.(pkg.id)}
                     // 触发条件要跟着卡片态走，不能只看 installed——"已安装但 MCP 未连接"这个
                     // 组合下 derivePluginCardState 也会算出 'idle'（见该函数注释），"+"按钮同样
                     // 要能点（点击后重新触发安装，对应按钮矩阵"已安装+未连接：+号"这一格）。
@@ -687,8 +693,8 @@ export function MarketplacePage({
                     busyKind="install"
                     actionDisabled={!!pluginInstallingIds[pkg.id]}
                     canOpenDetail
-                    onOpenDetail={() => onOpenPluginDetail(pkg.id)}
-                    onUse={() => pluginConnected ? onUse({ kind: 'plugin', id: pkg.runtimePackageName }) : onOpenPluginDetail(pkg.id)}
+                    onOpenDetail={() => onOpenPluginDetail?.(pkg.id)}
+                    onUse={() => pluginConnected ? onUse({ kind: 'plugin', id: pkg.runtimePackageName }) : onOpenPluginDetail?.(pkg.id)}
                     // 同款修正：不能只看 installed，见上面"我的插件"卡片同名 prop 的注释。
                     onQuickAdd={() => {
                       if (derivePluginCardState(pluginInstalled, pluginConnected) !== 'connected')
