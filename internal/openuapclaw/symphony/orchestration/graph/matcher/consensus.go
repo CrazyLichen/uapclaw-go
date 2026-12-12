@@ -6,7 +6,7 @@ package matcher
 import (
 	"sort"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph/models"
+	models "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph"
 )
 
 // consensusMatchKey 四元组键（source,target,relation,candidateID）
