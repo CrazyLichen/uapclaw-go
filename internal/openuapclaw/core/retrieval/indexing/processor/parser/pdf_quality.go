@@ -428,13 +428,14 @@ func promoteHeadings(lines []qline) {
 		if endsWithSentencePunct(l.text) {
 			continue
 		}
-		switch {
-		case r >= pdfHeadingRatioH1:
+		// 2026-12-12 对齐 WeKnora anydoc PDF 形态（heading_tail 双侧审计：
+		// WK pdf 672 块仅 3 个标题行、heading_tail=0；我们 64 个标题行导致
+		// heading 切分层启用、块尾标题切断 13+4）。仅保留 H1 级提升（论文
+		// 主标题），H2/H3 中标题不再提升为 md 标题（正文字号接近时误判率
+		// 高且改变切分层口径）。偏离 Python :1175-1185 的 H2/H3 提升分支
+		// （已登记偏差，回收条件=上游对齐 anydoc 口径）。
+		if r >= pdfHeadingRatioH1 {
 			l.heading = 1
-		case r >= pdfHeadingRatioH2:
-			l.heading = 2
-		case r >= pdfHeadingRatioH3:
-			l.heading = 3
 		}
 		if l.heading > 0 {
 			promoted++

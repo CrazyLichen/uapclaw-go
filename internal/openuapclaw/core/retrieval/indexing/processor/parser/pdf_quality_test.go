@@ -20,8 +20,10 @@ func qspan(x, y, size float64, text string) gomupdf.Span {
 	}
 }
 
-// TestQualityHeadings_三档提升 字号 24/20/17 vs 中位 12 → #/##/###（阈值
-// 2.0/1.6/1.35；_segments_to_markdown 对齐）。
+// TestQualityHeadings_三档提升 字号 24/20/17 vs 中位 12 → 仅 24pt 提 H1
+// （2026-12-12 对齐 WeKnora anydoc PDF 形态：H2/H3 不再提升——真实论文
+// 实测 WK pdf 672 块仅 3 标题行、heading_tail=0，我们 64 标题行曾致切分
+// 层误启+块尾标题切断）。H2/H3 提升分支偏差登记见 promoteHeadings。
 func TestQualityHeadings_三档提升(t *testing.T) {
 	spans := []gomupdf.Span{
 		qspan(0, 0, 24, "第一章 总体说明"),
@@ -40,7 +42,8 @@ func TestQualityHeadings_三档提升(t *testing.T) {
 			got += strings.Repeat("#", l.heading) + " " + l.text + "\n"
 		}
 	}
-	for _, want := range []string{"# 第一章 总体说明", "## 背景介绍与目标综述", "### 小节标题甲乙丙丁"} {
+	for _, want := range []string{"# 第一章 总体说明"} {
+		// 20/17pt 行不再提级（正文形态保留，对齐 anydoc PDF 口径）
 		if !strings.Contains(got, want) {
 			t.Fatalf("缺 %q；提级结果:\n%s", want, got)
 		}

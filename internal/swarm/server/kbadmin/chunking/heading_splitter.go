@@ -29,6 +29,17 @@ type headingBoundary struct {
 // profile may be nil; we compute one on demand. When the strategy resolver
 // already ran the profiler (auto strategy), the same profile is threaded
 // through here so we don't re-scan the entire document.
+// lastLineOf 取文本最后一个非空行（块尾标题判定用）。
+func lastLineOf(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if t := strings.TrimSpace(lines[i]); t != "" {
+			return lines[i]
+		}
+	}
+	return ""
+}
+
 func splitByHeadingsImpl(text string, cfg SplitterConfig, profile *DocProfile) []Chunk {
 	if text == "" {
 		return nil
@@ -105,6 +116,29 @@ func splitByHeadingsImpl(text string, cfg SplitterConfig, profile *DocProfile) [
 		// long section aren't collapsed to the section-level header.
 		subBreadcrumbs := sectionBreadcrumbs(sectionRunes, primaryLevel, sectionStart)
 		subChunks := SplitText(sectionContent, cfg)
+		// 2026-12-12 块尾标题切断修复（真实文档双侧审计：块尾=标题行、正文
+		// 被推入下一块——pack 溢出点落在标题行后）。块尾行是标题时把该标题
+		// 行移交给下一 sub-chunk 开头（offset 同步平移），标题永远与其正文
+		// 同块。对齐方向：WK 同现象 5 处、我们收敛至 0（检索形态优于 WK）。
+		for i := 0; i < len(subChunks); i++ {
+			if i+1 >= len(subChunks) {
+				break // 末块尾部标题无后继可移交（文档末尾标题属正常）
+			}
+			t := strings.TrimRight(subChunks[i].Content, "\n")
+			if !strings.HasPrefix(lastLineOf(t), "#") {
+				continue
+			}
+			// 标题行 = 尾行整行（含行首缩进）；Start/End 平移交接
+			li := strings.LastIndex(subChunks[i].Content, lastLineOf(t))
+			if li < 0 {
+				continue
+			}
+			headLine := subChunks[i].Content[li:]
+			subChunks[i].Content = subChunks[i].Content[:li]
+			subChunks[i].End = subChunks[i].Start + li
+			subChunks[i+1].Content = headLine + subChunks[i+1].Content
+			subChunks[i+1].Start = subChunks[i].End
+		}
 		for _, sub := range subChunks {
 			out = append(out, Chunk{
 				Content:       sub.Content,
