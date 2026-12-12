@@ -354,7 +354,7 @@ func (m *OntologyMatcher) resolve(
 // IdentityMetadata 稳定身份元数据（对齐 ontology.py:259 identity_metadata）。
 func (m *OntologyMatcher) IdentityMetadata() (map[string]any, error) {
 	metadata := map[string]any{}
-	for key, value := range orchmodel.ModelIdentity(nil) {
+	for key, value := range orchmodel.ModelIdentity(m.model) {
 		metadata[key] = value
 	}
 	metadata["matcher_version"] = MatcherVersion
