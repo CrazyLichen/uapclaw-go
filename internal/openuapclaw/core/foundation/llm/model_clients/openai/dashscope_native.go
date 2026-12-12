@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -223,7 +224,7 @@ func CallDashScopeAPI(
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	// 6. 共享 Transport（C-A/C-14 收敛）
-	client := &http.Client{Transport: model_clients.GetSharedTransport(authMode, apiKey, apiBase, verifySSL, sslCert)}
+	client := &http.Client{Transport: otelcommon.WrapTransport(model_clients.GetSharedTransport(authMode, apiKey, apiBase, verifySSL, sslCert))}
 
 	// 7. 发送请求（对齐 Python: DashScope 多模态 API 使用 logger，非回调）
 	logger.Info(logComponent).

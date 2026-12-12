@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -47,7 +48,7 @@ func dashscopePost(ctx context.Context, apiBase, apiKey string, params map[strin
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
-	client := &http.Client{Timeout: 300 * time.Second}
+	client := otelcommon.NewHTTPClient(300 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

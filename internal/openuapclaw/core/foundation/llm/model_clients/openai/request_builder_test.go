@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 )
 
 // ──────────────────────────── AdjustParamsForOpenAI 测试 ────────────────────────────
@@ -295,5 +298,23 @@ func TestBuildHTTPRequest_默认走APIKey模式(t *testing.T) {
 	}
 	if got := req.Header.Get("Authorization"); got != "Bearer k" {
 		t.Errorf("Authorization = %q want %q", got, "Bearer k")
+	}
+}
+
+// TestRequestBuilder_埋点就绪时Transport被包装 验证 22.1：出站 client 的 Transport
+// 经 otelcommon.WrapTransport 包装（构造断言；传播行为已由 internal/common/otel 单测覆盖）
+func TestRequestBuilder_埋点就绪时Transport被包装(t *testing.T) {
+	otelcommon.ResetGlobalHTTPInstrumentationForTests()
+	t.Cleanup(func() { otelcommon.ResetGlobalHTTPInstrumentationForTests() })
+
+	raw := model_clients.GetSharedTransport(llmschema.AuthModeBearer, "k", "http://example.com", true, "")
+	client := &http.Client{Transport: otelcommon.WrapTransport(raw)}
+	if client.Transport == raw {
+		t.Fatal("埋点就绪后 Transport 应被包装")
+	}
+	otelcommon.ResetGlobalHTTPInstrumentationForTests()
+	client2 := &http.Client{Transport: otelcommon.WrapTransport(raw)}
+	if client2.Transport != raw {
+		t.Fatal("埋点未就绪时 Transport 应原样透传")
 	}
 }

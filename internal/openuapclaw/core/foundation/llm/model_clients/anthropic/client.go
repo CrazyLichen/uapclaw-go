@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/headers_helper"
@@ -351,10 +352,10 @@ func (c *AnthropicModelClient) doMessagesRequest(ctx context.Context, params map
 			req.Header.Set(k, v)
 		}
 	}
-	client := &http.Client{Transport: model_clients.GetSharedTransport(
+	client := &http.Client{Transport: otelcommon.WrapTransport(model_clients.GetSharedTransport(
 		c.ClientConfig.AuthMode, c.ClientConfig.APIKey,
 		NormalizeAnthropicBaseURL(c.ClientConfig.APIBase),
-		c.ClientConfig.VerifySSL, c.ClientConfig.SSLCert)}
+		c.ClientConfig.VerifySSL, c.ClientConfig.SSLCert))}
 	return client.Do(req)
 }
 
