@@ -10,9 +10,10 @@
 // prewarm（web/adapter 章节，未迁），且深度耦合 httpx/mcp SDK/Runner.resource_mgr；
 // 常量 _HTTP_MCP_TRANSPORTS / _PREWARM_* 仅被探测半区消费，随之不落。
 //
-// get_mcp_servers 合并段偏差（D-15.16-e7）：Python extract_enabled_mcp_server_entries
+// get_mcp_servers 合并段（原偏差 D-15.16-e7，已随 2026-12-12 自定义 MCP
+// 连接器批补齐销账，见文件尾 GetMCPServers）：Python extract_enabled_mcp_server_entries
 // 的权威源是 get_mcp_servers()（config.yaml ∪ mcp/state.json，state.json 为
-// marketplace 动态连接记录）；该合并逻辑 Go 侧未迁（缺口已登记 10.3.31g，见
+// marketplace 动态连接记录）；原缺口已登记 10.3.31g，见
 // recommendation/calendar_source.go 注释）。本批走 Python 的 fallback 分支
 // 语义：直接读调用方传入的 config 快照的 mcp.servers。
 
@@ -101,8 +102,9 @@ func BuildMcpCredentialResolver(name string) func(string) string {
 }
 
 // ExtractEnabledMCPServerEntries 返回合并源中已启用的 MCP server 条目。
-// get_mcp_servers 合并段未迁（D-15.16-e7），恒走 Python fallback 分支：读
-// config_base 的 mcp.servers。enabled 缺省 true；非 dict 条目剔除。
+// Python fallback 分支形态（全量 get_mcp_servers 合并见文件尾 GetMCPServers，
+// D-15.16-e7 已销账）：读 config_base 的 mcp.servers。enabled 缺省 true；
+// 非 dict 条目剔除。
 // Python: extract_enabled_mcp_server_entries (mcp_config.py:77-107)
 func ExtractEnabledMCPServerEntries(configBase map[string]any) []map[string]any {
 	var servers []any
@@ -200,23 +202,31 @@ func BuildMCPServerConfig(entry map[string]any, opts MCPServerConfigOptions) *mc
 		if resolved := resolvePreservedCLIPath(command, false); resolved != "" {
 			command = resolved
 		}
-		args := []string{}
+		rawArgsList := []string{}
 		if rawArgs, ok := entry["args"].([]any); ok {
 			// 占位符经 credential_resolver 解析（同 env）：ssh-mcp-server 等
 			// stdio MCP 以 --host ${SSH_HOST} 传参，spawn 进程拿到的是字面
 			// argv（无 shell 展开），必须在这里替换。
 			// Python: mcp_config.py:174-182
-			args = make([]string, 0, len(rawArgs))
+			rawArgsList = make([]string, 0, len(rawArgs))
 			for _, item := range rawArgs {
-				args = append(args, resolvePreservedCLIPath(resolveString(config.String(item), opts.CredentialResolver), false))
+				rawArgsList = append(rawArgsList, resolvePreservedCLIPath(resolveString(config.String(item), opts.CredentialResolver), false))
 			}
 		}
 		// args 缺省 []，裸命令（无 args）也能干净 spawn。
 		if opts.ResolveNodeLauncher {
 			// Python: resolve_node_package_runner(command, args)
-			command, args = ResolveNodePackageRunner(command, args)
+			var launcherArgs []string
+			command, launcherArgs = ResolveNodePackageRunner(command, rawArgsList)
+			rawArgsList = launcherArgs
 		}
-		params := map[string]any{"command": command, "args": args}
+		// args 用 []any（JSON 自然形态）——stdio 客户端 extractStringSliceParam
+		// 只识别 []any；[]string 会被静默丢弃导致裸命令 spawn（无参 REPL 挂起）。
+		anyArgs := make([]any, len(rawArgsList))
+		for i, a := range rawArgsList {
+			anyArgs[i] = a
+		}
+		params := map[string]any{"command": command, "args": anyArgs}
 		if cwd, ok := entry["cwd"].(string); ok && strings.TrimSpace(cwd) != "" {
 			// Python: resolve_preserved_cli_path(cwd.strip(), directory=True)
 			params["cwd"] = ResolvePreservedCLIDir(strings.TrimSpace(cwd))

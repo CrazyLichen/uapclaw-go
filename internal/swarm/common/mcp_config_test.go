@@ -167,7 +167,7 @@ func TestBuildMCPServerConfig(t *testing.T) {
 		assert.Equal(t, "stdio://ssh-mcp", cfg.ServerPath)
 		params := cfg.Params
 		assert.Equal(t, "python", params["command"])
-		assert.Equal(t, []string{"--host", "1.2.3.4"}, params["args"])
+		assert.Equal(t, []any{"--host", "1.2.3.4"}, params["args"]) // []any：stdio 客户端 extractStringSliceParam 识别形态
 		assert.Equal(t, "/tmp/ws", params["cwd"])
 		assert.Equal(t, map[string]any{"TOKEN": "${SSH_TOKEN}"}, params["env"]) // 缺失保持字面量
 		assert.Equal(t, 30, params["timeout_s"])
