@@ -62,6 +62,17 @@ func DecodeStrict(data []byte, target any) error {
 	return json.Unmarshal(data, target)
 }
 
+// asMap 脱敏结果安全断言：nil 输入返回 nil，其余断言 map[string]any
+func asMap(value any) map[string]any {
+	if value == nil {
+		return nil
+	}
+	if m, ok := value.(map[string]any); ok {
+		return m
+	}
+	return nil
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // trimSpace 去除首尾空白（对齐 strip_whitespace）
