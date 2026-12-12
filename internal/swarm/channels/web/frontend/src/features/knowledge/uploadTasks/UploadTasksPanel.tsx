@@ -74,8 +74,21 @@ function friendlyReason(reason: string): string {
   if (r.includes('failed to fetch') || r.includes('networkerror') || r.includes('network')) {
     return '网络异常，请检查与服务端的连接';
   }
-  if (r.includes('doc_duplicate') || r.includes('duplicate')) {
+  if (r.includes('doc_duplicate') || r.includes('doc duplicate') || r.includes('duplicate')) {
     return '文件已存在（重复上传）';
+  }
+  if (r.includes('kb not found') || r.includes('kb_not_found')) {
+    return '知识库不存在或已被删除';
+  }
+  if (r.includes('enhance failed subtasks')) {
+    return '解析完成，但摘要/标签/问题生成部分失败（可在文档详情重试）';
+  }
+  if (r.includes('cancel') || r.includes('aborted')) {
+    return '已取消';
+  }
+  // 兜底：后端原始串不含中文（内部错误码/英文栈）时加前缀，避免面板裸出英文
+  if (!/\p{Script=Han}/u.test(reason)) {
+    return `服务端提示：${reason}`;
   }
   return reason;
 }
