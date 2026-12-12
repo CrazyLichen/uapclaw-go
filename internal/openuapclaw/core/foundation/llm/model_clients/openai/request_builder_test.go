@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -305,9 +307,14 @@ func TestBuildHTTPRequest_默认走APIKey模式(t *testing.T) {
 // 经 otelcommon.WrapTransport 包装（构造断言；传播行为已由 internal/common/otel 单测覆盖）
 func TestRequestBuilder_埋点就绪时Transport被包装(t *testing.T) {
 	otelcommon.ResetGlobalHTTPInstrumentationForTests()
+	if !otelcommon.EnsureGlobalHTTPInstrumentation(func() *sdktrace.TracerProvider {
+		return sdktrace.NewTracerProvider()
+	}) {
+		t.Fatal("预置 provider 失败")
+	}
 	t.Cleanup(func() { otelcommon.ResetGlobalHTTPInstrumentationForTests() })
 
-	raw := model_clients.GetSharedTransport(llmschema.AuthModeBearer, "k", "http://example.com", true, "")
+	raw := model_clients.GetSharedTransport(llmschema.AuthModeAPIKey, "k", "http://example.com", true, "")
 	client := &http.Client{Transport: otelcommon.WrapTransport(raw)}
 	if client.Transport == raw {
 		t.Fatal("埋点就绪后 Transport 应被包装")
