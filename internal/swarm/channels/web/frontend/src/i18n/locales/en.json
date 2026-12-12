@@ -5942,7 +5942,7 @@
     "chunkDisableTip": "Disabling excludes this chunk from retrieval (content kept)",
     "chunkEnableTip": "Re-enable to include this chunk in retrieval",
     "chunkDeleteConfirm": "Delete this chunk? Its vector index will be removed too.",
-    "locateUnsupported": "No page locators for this chunk (only PDF supports locate)",
+    "locateUnsupported": "No locators for this chunk (e.g. summary chunks); source locate is unavailable",
     "noGeneratedQuestions": "No generated questions",
     "generatingQuestions": "Generating…",
     "chunkDetailTitle": "Segment detail",

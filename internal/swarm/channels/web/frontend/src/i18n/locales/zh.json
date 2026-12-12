@@ -5944,7 +5944,7 @@
     "chunkDisableTip": "停用后该分块不参与检索召回（内容保留）",
     "chunkEnableTip": "启用后恢复参与检索召回",
     "chunkDeleteConfirm": "确认删除该分块？将同时删除其向量索引。",
-    "locateUnsupported": "该分块无页码定位信息（仅 PDF 支持跳转原文）",
+    "locateUnsupported": "该分块无定位锚点（如摘要类分块），暂不支持跳转原文",
     "noGeneratedQuestions": "暂无生成问题",
     "generatingQuestions": "生成中…",
     "chunkDetailTitle": "片段详情",

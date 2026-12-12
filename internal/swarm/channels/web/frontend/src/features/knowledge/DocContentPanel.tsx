@@ -201,7 +201,9 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc, seale
     return { path: doc.file_name, content: previewText, downloadUrl: blobUrl };
   }, [viewMode, canPreview, doc.file_name, previewText, blobUrl]);
 
-  const locateSlide = locate?.find((l) => l.type === 'slide')?.slide;
+  // pptx 跳页锚：正文块 slide 锚 + 图片块 page_no 锚（image_caption/ocr 的
+  // page_no 存的就是 slide 序号，2026-12-26 反馈④：图片块此前不跳页恒第一页）
+  const locateSlide = locate?.find((l) => l.type === 'slide')?.slide ?? locate?.find((l) => l.type === 'image')?.page_no;
   const sheetLoc = locate?.find((l) => l.type === 'sheet');
   const locateQuotes = locate?.map((l) => l.quote || '').filter(Boolean);
   const ext = docExt(doc.file_name);
@@ -357,9 +359,11 @@ export function DocContentPanel({ kbId, doc, task, onChanged, onDeleteDoc, seale
               : <MarkdownRenderer content={mergedText} />}
           </div>
         )}
-        {viewMode === 'chunks' && (
-          <ChunkListPanel kbId={kbId} docId={doc.id} onLocate={handleLocate} sealed={sealed} />
-        )}
+        {/* 查看分块：常驻挂载、非激活时 hidden（2026-12-26 反馈⑥：切预览定位
+            后回到分块列表不再丢分页/滚动位置）；key=doc.id 换文档重置 */}
+        <div className={viewMode === 'chunks' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'} data-testid="doc-panel-chunks-host">
+          <ChunkListPanel key={doc.id} kbId={kbId} docId={doc.id} onLocate={handleLocate} sealed={sealed} />
+        </div>
       </div>
       {/* 重解析确认弹窗（31.5m-ui：WeKnora mode=reparse 同形态） */}
       {reparseOpen && (
