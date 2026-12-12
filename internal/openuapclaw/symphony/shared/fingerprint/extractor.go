@@ -119,7 +119,10 @@ func (e *CapabilityFingerprintExtractor) ExtractMany(descriptors []*models.Capab
 			end = len(descriptors)
 		}
 		batch := descriptors[start:end]
-		// 并发受 max_concurrency 约束，结果按批内顺序收集
+		// 并发受 max_concurrency 约束，结果按批内顺序收集。
+		// 回调串行化：Python 侧为单线程 asyncio，cancelled/onComplete 天然串行；
+		// Go 并发 goroutine 下对回调加锁，保证调用方拿到与 Python 相同的串行语义。
+		var cbMu sync.Mutex
 		batchResults := make([]*ExtractionOutcome, len(batch))
 		var wg sync.WaitGroup
 		sem := make(chan struct{}, maxConcurrency)
@@ -131,7 +134,9 @@ func (e *CapabilityFingerprintExtractor) ExtractMany(descriptors []*models.Capab
 				defer func() { <-sem }()
 				outcome := e.extractOne(desc, nameVocabulary)
 				if onComplete != nil {
+					cbMu.Lock()
 					onComplete(outcome)
+					cbMu.Unlock()
 				}
 				batchResults[idx] = outcome
 			}(i, descriptor)

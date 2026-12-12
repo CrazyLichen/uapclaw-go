@@ -72,7 +72,9 @@ func newLifecycleStubServer(t *testing.T) (*lifecycleStubServer, *routing.AgentC
 			var payload map[string]any
 			if method == "project.lifecycle" {
 				stub.polls++
-				payload = map[string]any{"events": stub.events}
+				// 深拷贝事件表：payload 在锁外经 json.Marshal 读，测试 goroutine
+				// 会并发改 events[0]["payload"]，直接引用会触发 race。
+				payload = map[string]any{"events": deepCopyEvents(stub.events)}
 			} else {
 				payload = stub.payloads[method]
 			}
@@ -99,6 +101,27 @@ func (s *lifecycleStubServer) setEvents(events []map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.events = events
+}
+
+// deepCopyEvents 深拷贝事件表（payload map 一并复制），供锁外序列化。
+func deepCopyEvents(events []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(events))
+	for _, ev := range events {
+		cp := make(map[string]any, len(ev))
+		for k, v := range ev {
+			if pm, ok := v.(map[string]any); ok {
+				pcp := make(map[string]any, len(pm))
+				for pk, pv := range pm {
+					pcp[pk] = pv
+				}
+				cp[k] = pcp
+			} else {
+				cp[k] = v
+			}
+		}
+		out = append(out, cp)
+	}
+	return out
 }
 
 // setPayload 设置 method 响应 payload。

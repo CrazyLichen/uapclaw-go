@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -30,7 +31,7 @@ func main() {
 	if perr != nil {
 		panic(perr)
 	}
-	docs, err := parser.Parse(nil, in)
+	docs, err := parser.Parse(context.TODO(), in)
 	if err != nil {
 		panic(err)
 	}

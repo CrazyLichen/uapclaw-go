@@ -2,6 +2,7 @@ package kbadmin
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -292,11 +293,15 @@ func TestHandleKBRequest_SearchStream(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	// 流式路径：注入 push 收集事件；应答只回 search_id
+	// 流式路径：注入 push 收集事件；应答只回 search_id。
+	// push 回调在检索 goroutine 上执行，与 Eventually 轮询并发，须加锁。
+	var eventsMu sync.Mutex
 	var events []SearchEvent
 	d.SetPushFunc(func(channelID, eventName string, data any) {
 		if eventName == "kb.search.event" {
+			eventsMu.Lock()
 			events = append(events, data.(SearchEvent))
+			eventsMu.Unlock()
 		}
 	})
 	resp := HandleKBRequest(d, &schema.AgentRequest{RequestID: "r1",
@@ -306,6 +311,8 @@ func TestHandleKBRequest_SearchStream(t *testing.T) {
 	searchID, _ := resp.Payload["search_id"].(string)
 	require.NotEmpty(t, searchID, "应答应携带 search_id")
 	require.Eventually(t, func() bool {
+		eventsMu.Lock()
+		defer eventsMu.Unlock()
 		for _, ev := range events {
 			if ev.SearchID == searchID && ev.Phase == "hits" {
 				return len(ev.Hits) > 0

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -363,7 +364,7 @@ func parsedSourceText(docsDir, name string) string {
 	if err != nil {
 		return ""
 	}
-	docs, err := parser.Parse(nil, filepath.Join(docsDir, name))
+	docs, err := parser.Parse(context.TODO(), filepath.Join(docsDir, name))
 	if err != nil {
 		return ""
 	}

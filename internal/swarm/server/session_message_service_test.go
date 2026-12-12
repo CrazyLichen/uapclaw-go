@@ -404,13 +404,15 @@ func (s *SessionMessageServiceSuite) TestWorker_Unknown不自动降级() {
 
 // TestWorker_TaskAdmissionBeginEnd task 道准入 begin/end 配对（矩阵 #11）。
 func (s *SessionMessageServiceSuite) TestWorker_TaskAdmissionBeginEnd() {
-	out, err := s.svc.SendMessage(context.Background(), s.source(), "sess-B", "task-msg", "follow_up")
+	_, err := s.svc.SendMessage(context.Background(), s.source(), "sess-B", "task-msg", "follow_up")
 	s.Require().NoError(err)
-	msgID := out["message_id"].(string)
+	// Delivered 状态先于准入 end 落账（异步），不能在状态达成后立即断言；
+	// 改为等 begin/end 配对齐再断言（CI 高负载下曾出现 ended 尚未登记）。
 	waitCond(s.T(), 5*time.Second, func() bool {
-		rec, _ := s.store.Get(msgID)
-		return rec != nil && rec.Status == StatusDelivered
-	}, "task 投递完成")
+		s.admit.mu.Lock()
+		defer s.admit.mu.Unlock()
+		return len(s.admit.begun) == 1 && len(s.admit.ended) == 1
+	}, "task 准入 begin/end 配对完成")
 	s.admit.mu.Lock()
 	defer s.admit.mu.Unlock()
 	s.Len(s.admit.begun, 1)
