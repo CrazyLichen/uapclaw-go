@@ -17,6 +17,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	cm "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
@@ -457,7 +458,9 @@ func (ch *A2AChannel) Start(_ context.Context) (err error) {
 	}
 
 	srv := &http.Server{
-		Handler:           ch.newMux(),
+		// 22.1 入站埋点：埋点就绪时提取 traceparent 续调用方 trace（偏差 D-2/D-5 修正：
+		// Go 侧 A2A 入站通道有真实监听面，对齐 Python a2a_server.py FastAPI 埋点）
+		Handler:           otelcommon.HTTPHandler(ch.newMux(), "a2a-channel"),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	addr := fmt.Sprintf("%s:%d", ch.cfg.Host, ch.cfg.Port)

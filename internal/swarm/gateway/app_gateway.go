@@ -16,6 +16,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
 	webapp "github.com/uapclaw/uapclaw-go/internal/swarm/channels/web"
@@ -352,6 +353,13 @@ func (s *AppGatewayServer) ListenErr() <-chan error {
 	return s.gwServer.ListenErr()
 }
 
+// RequestHandler 返回 HTTP 面处理链：埋点就绪时经 otelhttp 提取 traceparent
+// 续调用方 trace（22.1，偏差 D-2），未就绪时直通。Start 与测试共用此构造。
+// Python: build_http_app 的 FastAPI 入站埋点（agent_http_routes.py:105）。
+func (s *AppGatewayServer) RequestHandler() http.Handler {
+	return otelcommon.HTTPHandler(s.router, "gateway")
+}
+
 // Start 启动 Gateway 服务器。
 // 注册 WebChannel、启动 MessageHandler 转发循环、启动 HTTP 服务器。
 func (s *AppGatewayServer) Start(ctx context.Context) error {
@@ -521,7 +529,7 @@ func (s *AppGatewayServer) Start(ctx context.Context) error {
 		return fmt.Errorf("绑定 HTTP 监听地址 %s 失败: %w", addr, err)
 	}
 	s.httpServer = &http.Server{
-		Handler: s.router,
+		Handler: s.RequestHandler(),
 	}
 
 	logger.Info(logComponent).
