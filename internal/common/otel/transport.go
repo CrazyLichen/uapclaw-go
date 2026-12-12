@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	autoprop "go.opentelemetry.io/contrib/propagators/autoprop"
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -57,11 +57,10 @@ func HTTPHandler(h http.Handler, operation string) http.Handler {
 	})
 }
 
-// ensureW3CPropagator 设置全局传播器为 W3C TraceContext + Baggage。
-// Python opentelemetry 默认即 W3C；Go otel 默认为 noop，须显式设置才能
-// 提取/注入 traceparent（spec §4.1 对齐语义的 Go 前置）。
+// ensureW3CPropagator 设置全局传播器，对齐 Python opentelemetry 库默认语义。
+// Python: 库出厂默认 tracecontext,baggage 组合；Go otel 默认 noop 须显式设置。
+// autoprop 行为一比一对齐 Python：读 OTEL_PROPAGATORS env 选择传播器组合，
+// env 未设时回落 tracecontext,baggage（与 Python 库默认一致）。
 func ensureW3CPropagator() {
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{}, propagation.Baggage{},
-	))
+	otel.SetTextMapPropagator(autoprop.NewTextMapPropagator())
 }
