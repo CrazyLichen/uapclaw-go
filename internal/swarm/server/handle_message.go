@@ -296,6 +296,15 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		resp, err = s.handleCommandModel(ctx, request)
 	case schema.ReqMethodCommandMCP:
 		resp, err = s.handleCommandMCP(ctx, request)
+	case schema.ReqMethodMcpList,
+		schema.ReqMethodMcpShow,
+		schema.ReqMethodMcpConnect,
+		schema.ReqMethodMcpCancelConnect,
+		schema.ReqMethodMcpDisconnect,
+		schema.ReqMethodMcpRegisterCustom,
+		schema.ReqMethodMcpDeleteCustom,
+		schema.ReqMethodMcpSaveCredentials:
+		resp, err = s.HandleMcpRequest(ctx, request)
 	case schema.ReqMethodCommandSandbox:
 		resp, err = s.handleCommandSandbox(ctx, request)
 	case schema.ReqMethodCommandResume:
