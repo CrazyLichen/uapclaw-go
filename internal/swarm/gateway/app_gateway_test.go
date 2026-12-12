@@ -13,7 +13,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/go-chi/chi/v5"
+	"go.opentelemetry.io/otel/trace"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	cm "github.com/uapclaw/uapclaw-go/internal/swarm/gateway/channel_manager"
@@ -464,4 +468,37 @@ func TestNewAppGatewayServer_Nil配置(t *testing.T) {
 	require.NotNil(t, gs)
 	assert.NotNil(t, gs.router, "空配置也应完成路由装配")
 	require.NoError(t, gs.Stop())
+}
+
+// TestRequestHandler_未启用时直通 验证 22.1 入站包装未就绪时透传 router
+func TestRequestHandler_未启用时直通(t *testing.T) {
+	otelcommon.ResetGlobalHTTPInstrumentationForTests()
+	s := &AppGatewayServer{router: chi.NewRouter()}
+	s.router.Get("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	rec := httptest.NewRecorder()
+	s.RequestHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ping", nil))
+	require.Equal(t, http.StatusOK, rec.Code, "未启用时须直通 router")
+}
+
+// TestRequestHandler_启用后入站续trace 验证埋点就绪后入站提取 traceparent（偏差 D-2）
+func TestRequestHandler_启用后入站续trace(t *testing.T) {
+	otelcommon.ResetGlobalHTTPInstrumentationForTests()
+	t.Cleanup(func() { otelcommon.ResetGlobalHTTPInstrumentationForTests() })
+	s := &AppGatewayServer{router: chi.NewRouter()}
+	var gotTraceID string
+	s.router.Get("/ping", func(_ http.ResponseWriter, r *http.Request) {
+		gotTraceID = trace.SpanContextFromContext(r.Context()).TraceID().String()
+	})
+	if !otelcommon.EnsureGlobalHTTPInstrumentation(func() *sdktrace.TracerProvider {
+		return sdktrace.NewTracerProvider()
+	}) {
+		t.Fatal("预置 provider 失败")
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	req.Header.Set("traceparent", "00-44444444444444444444444444444444-2222222222222222-01")
+	s.RequestHandler().ServeHTTP(rec, req)
+	require.Equal(t, "44444444444444444444444444444444", gotTraceID, "入站未续调用方 trace")
 }
