@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 )
 
@@ -201,4 +202,51 @@ func TestShutdownObservability_只注销自己的回调(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "其他 namespace 的回调不应被误删")
+}
+
+// TestInitObservability_开关开启时埋点就绪 验证 22.1 接线：provider 设定后 ensure 置位
+func TestInitObservability_开关开启时埋点就绪(t *testing.T) {
+	t.Setenv(otelcommon.EnvFlag, "")
+	otelcommon.ResetGlobalHTTPInstrumentationForTests()
+	t.Cleanup(func() {
+		otelcommon.ResetGlobalHTTPInstrumentationForTests()
+		ShutdownObservability()
+	})
+
+	cfg := DefaultObservabilityConfig()
+	cfg.Exporter = "console"
+	cfg.GlobalInstrumentEnable = true
+	require.NoError(t, InitObservability(cfg))
+	require.True(t, otelcommon.Instrumented(), "开关开启且 provider 就绪后埋点应置位")
+}
+
+// TestInitObservability_开关关闭时埋点不置位 验证默认关闭零影响
+func TestInitObservability_开关关闭时埋点不置位(t *testing.T) {
+	t.Setenv(otelcommon.EnvFlag, "")
+	otelcommon.ResetGlobalHTTPInstrumentationForTests()
+	t.Cleanup(func() {
+		otelcommon.ResetGlobalHTTPInstrumentationForTests()
+		ShutdownObservability()
+	})
+
+	cfg := DefaultObservabilityConfig()
+	cfg.Exporter = "console"
+	require.NoError(t, InitObservability(cfg))
+	require.False(t, otelcommon.Instrumented(), "开关关闭时埋点不应置位")
+}
+
+// TestInitObservability_env覆盖开启 验证 env 优先级（config false + env on）
+func TestInitObservability_env覆盖开启(t *testing.T) {
+	otelcommon.ResetGlobalHTTPInstrumentationForTests()
+	t.Setenv(otelcommon.EnvFlag, "on")
+	t.Cleanup(func() {
+		otelcommon.ResetGlobalHTTPInstrumentationForTests()
+		ShutdownObservability()
+	})
+
+	cfg := DefaultObservabilityConfig()
+	cfg.Exporter = "console"
+	cfg.GlobalInstrumentEnable = false
+	require.NoError(t, InitObservability(cfg))
+	require.True(t, otelcommon.Instrumented(), "env=on 应覆盖 config=false 置位")
 }

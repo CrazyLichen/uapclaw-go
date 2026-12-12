@@ -48,3 +48,13 @@ func TestObservabilityConfig_自定义值(t *testing.T) {
 		t.Error("期望 RedactPrompts=true")
 	}
 }
+
+func TestObservabilityConfig_GlobalInstrumentEnable默认关闭(t *testing.T) {
+	cfg := &ObservabilityConfig{}
+	if cfg.GlobalInstrumentEnable {
+		t.Error("默认值必须为 false（对齐 config.py:89）")
+	}
+	if DefaultObservabilityConfig().GlobalInstrumentEnable {
+		t.Error("默认配置必须为 false")
+	}
+}
