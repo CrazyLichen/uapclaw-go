@@ -1,0 +1,245 @@
+// service.go 单元测试：配置助手、候选解析、版本号、构建短路/全量/单飞/取消。
+package orchestration
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
+)
+
+// ──────────────────────────── 测试替身（仅缝面，真实链见集成套件） ────────────────────────────
+
+// fakeServiceLLM 可脚本化 LLM
+type fakeServiceLLM struct{ content string }
+
+func (f *fakeServiceLLM) Invoke(_ context.Context, _ interfaces.SymphonyMessages, _ *interfaces.InvokeOptions) (any, error) {
+	return map[string]any{"content": f.content}, nil
+}
+
+// fakeFingerprintArtifact 指纹工件替身
+type fakeFingerprintArtifact struct{ fps []*fingerprint.Fingerprint }
+
+func (a *fakeFingerprintArtifact) Fingerprints() ([]*fingerprint.Fingerprint, []*models.CapabilityFingerprint) {
+	return a.fps, nil
+}
+func (a *fakeFingerprintArtifact) SourceSnapshot() *models.SourceSnapshot { return nil }
+
+// fakeFingerprintService 恒返回同一批指纹
+type fakeFingerprintService struct{ fps []*fingerprint.Fingerprint }
+
+func (s *fakeFingerprintService) Build(_ context.Context, _ bool) (FingerprintArtifactLike, error) {
+	return &fakeFingerprintArtifact{fps: s.fps}, nil
+}
+
+// testServiceFingerprint 双技能测试指纹
+func testServiceFingerprints() []*fingerprint.Fingerprint {
+	return []*fingerprint.Fingerprint{
+		{Type: "skill", ID: "a", Name: "A", Outputs: []fingerprint.ArtifactSpec{{Name: "report", Type: "text"}}},
+		{Type: "skill", ID: "b", Name: "B", Inputs: []fingerprint.ParameterSpec{{Name: "report", Type: "text"}}},
+	}
+}
+
+// newTestService 构造测试服务（真实 store，fake LLM/指纹服务）
+func newTestService(t *testing.T, forceCache bool) (*OrchestrationService, string) {
+	t.Helper()
+	root := t.TempDir()
+	config, _ := DefaultOrchestrationConfig()
+	service, err := NewOrchestrationService(ServiceParams{
+		GraphArtifactRoot:  root,
+		CapabilityProvider: nil,
+		Model:              &fakeServiceLLM{content: `{"matches":[{"id":"c1","direction":"forward","confidence":0.9}]}`},
+		Config:             config,
+		FingerprintService: &fakeFingerprintService{fps: testServiceFingerprints()},
+	})
+	if err != nil {
+		t.Fatalf("构造失败: %v", err)
+	}
+	_ = forceCache
+	return service, root
+}
+
+// ──────────────────────────── 配置助手 ────────────────────────────
+
+// TestPositiveGraphInt 正整数校验边界
+func TestPositiveGraphInt(t *testing.T) {
+	if value, err := positiveGraphInt(map[string]any{}, "batch_size", 12); err != nil || value != 12 {
+		t.Errorf("缺省应 12: %v %v", value, err)
+	}
+	if _, err := positiveGraphInt(map[string]any{"batch_size": true}, "batch_size", 12); err == nil {
+		t.Error("bool 应报 TypeError 等价错误")
+	}
+	if _, err := positiveGraphInt(map[string]any{"batch_size": 0}, "batch_size", 12); err == nil {
+		t.Error("0 应报错")
+	}
+}
+
+// TestGraphBool 布尔校验
+func TestGraphBool(t *testing.T) {
+	if value, err := graphBool(map[string]any{}, "require_consensus", true); err != nil || !value {
+		t.Errorf("缺省应 true: %v %v", value, err)
+	}
+	if _, err := graphBool(map[string]any{"require_consensus": "yes"}, "require_consensus", true); err == nil {
+		t.Error("字符串应报错")
+	}
+}
+
+// TestGraphWorkers 双键取值
+func TestGraphWorkers(t *testing.T) {
+	if value, _ := graphWorkers(map[string]any{"workers": 4}); value != 4 {
+		t.Errorf("workers 键应生效: %v", value)
+	}
+	if value, _ := graphWorkers(map[string]any{"max_workers": 2, "workers": 4}); value != 2 {
+		t.Errorf("max_workers 键应优先: %v", value)
+	}
+}
+
+// TestNormalizedGraphConfig 六键归一
+func TestNormalizedGraphConfig(t *testing.T) {
+	normalized, err := normalizedGraphConfig(map[string]any{})
+	if err != nil {
+		t.Fatalf("默认归一失败: %v", err)
+	}
+	for _, key := range []string{"batch_size", "max_workers", "require_consensus",
+		"max_candidates_per_skill_relation", "max_port_mappings_per_candidate", "max_exact_io_pair_fanout"} {
+		if _, ok := normalized[key]; !ok {
+			t.Errorf("缺键 %s: %v", key, normalized)
+		}
+	}
+}
+
+// ──────────────────────────── 候选解析与版本号 ────────────────────────────
+
+// TestInputCandidateSummary 四态 fallback_reason
+func TestInputCandidateSummary(t *testing.T) {
+	capabilities := []map[string]any{{"id": "a", "name": "Alpha"}}
+	_, summary := inputCandidateSummary(nil, capabilities)
+	if summary["fallback_reason"] != "candidate_ids not provided" {
+		t.Errorf("nil 态不符: %v", summary)
+	}
+	_, summary = inputCandidateSummary([]string{}, capabilities)
+	if summary["fallback_reason"] != "candidate_ids is empty" {
+		t.Errorf("空态不符: %v", summary)
+	}
+	_, summary = inputCandidateSummary([]string{"ghost"}, capabilities)
+	if summary["fallback_reason"] != "candidate_ids did not match current graph" {
+		t.Errorf("不匹配态不符: %v", summary)
+	}
+	selected, summary := inputCandidateSummary([]string{"a", "Alpha"}, capabilities)
+	if len(selected) != 1 || selected[0] != "a" {
+		t.Errorf("id 与唯一同名应归并为 a: %v", selected)
+	}
+	if summary["used"] != true {
+		t.Errorf("used 应 true: %v", summary)
+	}
+}
+
+// TestVersionID 版本号格式
+func TestVersionID(t *testing.T) {
+	version, err := versionID("2026-12-12T08:00:00.123456+00:00", map[string]any{"k": 1})
+	if err != nil {
+		t.Fatalf("versionID 失败: %v", err)
+	}
+	if !filepath.HasPrefix(version, "20261212T080000") && !startsWith(version, "20261212T08") {
+		t.Errorf("时间戳格式不符: %v", version)
+	}
+	if len(version) < 20 {
+		t.Errorf("应含哈希后缀: %v", version)
+	}
+}
+
+func startsWith(s, prefix string) bool {
+	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
+}
+
+// ──────────────────────────── 构建行为 ────────────────────────────
+
+// TestBuild_ModelMissing 无模型报错
+func TestBuild_ModelMissing(t *testing.T) {
+	root := t.TempDir()
+	config, _ := DefaultOrchestrationConfig()
+	service, err := NewOrchestrationService(ServiceParams{
+		GraphArtifactRoot:  root,
+		CapabilityProvider: nil,
+		Config:             config,
+		FingerprintService: &fakeFingerprintService{fps: testServiceFingerprints()},
+	})
+	if err != nil {
+		t.Fatalf("构造失败: %v", err)
+	}
+	_, err = service.Build(context.Background(), true, nil, nil, nil)
+	if err == nil || err.Error() != "Graph build requires a model for internal ontology matching." {
+		t.Errorf("应报模型缺失: %v", err)
+	}
+}
+
+// TestBuild_ForcePublish force 全量构建发布
+func TestBuild_ForcePublish(t *testing.T) {
+	service, root := newTestService(t, true)
+	result, err := service.Build(context.Background(), true, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("Build 失败: %v", err)
+	}
+	if result.Version == "" || result.GeneratedAt == "" {
+		t.Errorf("发布结果缺字段: %v", result)
+	}
+	if _, err := os.Stat(filepath.Join(root, "current.json")); err != nil {
+		t.Errorf("current.json 指针应存在: %v", err)
+	}
+}
+
+// TestBuild_SnapshotShortCircuit 非 force 且快照一致 → 直接返回现版本
+func TestBuild_SnapshotShortCircuit(t *testing.T) {
+	service, _ := newTestService(t, false)
+	first, err := service.Build(context.Background(), true, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("首次构建失败: %v", err)
+	}
+	second, err := service.Build(context.Background(), false, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("二次构建失败: %v", err)
+	}
+	if second.Version != first.Version {
+		t.Errorf("快照未变应短路返回同版本: %v vs %v", second.Version, first.Version)
+	}
+}
+
+// TestBuild_SingleFlight 单飞互斥
+func TestBuild_SingleFlight(t *testing.T) {
+	service, _ := newTestService(t, false)
+	service.buildMu.Lock()
+	service.building = true
+	service.buildMu.Unlock()
+	_, err := service.Build(context.Background(), false, nil, nil, nil)
+	if err == nil || err.Error() != "A Symphony graph build is already running." {
+		t.Errorf("应报单飞冲突: %v", err)
+	}
+	service.buildMu.Lock()
+	service.building = false
+	service.buildMu.Unlock()
+}
+
+// TestCancelBuild 取消空闲构建返回状态
+func TestCancelBuild(t *testing.T) {
+	service, _ := newTestService(t, false)
+	status, err := service.CancelBuild(context.Background())
+	if err != nil {
+		t.Fatalf("CancelBuild 失败: %v", err)
+	}
+	if status == nil {
+		t.Fatal("应返回状态")
+	}
+}
+
+// TestPlanForwardStub plan 保持 D-16-2-c 转发
+func TestPlanForwardStub(t *testing.T) {
+	service, _ := newTestService(t, false)
+	_, err := service.Plan(context.Background(), "q", nil, "cn", nil, nil, "", "", "", "", nil, nil)
+	if err == nil || err.Error() != "OrchestrationService.plan is not implemented until 16.6 (D-16-2-c)." {
+		t.Errorf("plan 应为转发桩: %v", err)
+	}
+}

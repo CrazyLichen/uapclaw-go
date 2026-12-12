@@ -579,6 +579,11 @@ func SanitizeMatcherMetadata(metadata map[string]any) map[string]any {
 	return shared.SanitizeMetadata(metadata)
 }
 
+// GraphConfigPublic 图配置访问（service.go 构建载荷用）。
+func (m *OntologyMatcher) GraphConfigPublic() map[string]any {
+	return m.graphConfig
+}
+
 // ResolverThresholds 阈值访问（对齐 Python resolver.thresholds 属性；
 // 命名加前缀避开同名 Go 方法与字段冲突）。
 func (m *OntologyMatcher) ResolverThresholds() map[string]float64 {

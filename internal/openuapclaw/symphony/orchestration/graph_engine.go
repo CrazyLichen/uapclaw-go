@@ -17,9 +17,10 @@ const logComponent = logger.ComponentAgentCore
 type ProgressCallback func(OrchestrationProgress) any
 
 // OrchestrationService 门面消费的编排服务能力面（对齐 Python OrchestrationService 被
+// OrchestrationServiceAPI（Go 命名必要偏差：Python 同名类为真身，16.3 落地；接口为门面消费面）
 // SymphonyGraphEngine 调用的六个方法；真身实现 service.py：build/apply_skill_graph_mutation
 // 属 16.3 构建批、plan 属 16.6 编排批——偏差 D-16-2-c）
-type OrchestrationService interface {
+type OrchestrationServiceAPI interface {
 	// Status 工件状态（对齐 service.py:115）
 	Status(expectedSnapshot map[string]any, building bool) (*GraphArtifactStatus, error)
 	// Read 读取当前或指定版本图谱（对齐 service.py:126）
@@ -37,7 +38,7 @@ type OrchestrationService interface {
 // SymphonyGraphEngine 暴露图谱生命周期操作并保持服务内聚的统一门面。
 // 对齐 graph_engine.py:27
 type SymphonyGraphEngine struct {
-	orchestrationService OrchestrationService
+	orchestrationService OrchestrationServiceAPI
 	// dynamicGraphEnabled 动态图开关（对齐 orchestration_service.config.dynamic_graph_enabled；
 	// 观测层 16.10 未落地，True 分支为降级桩路径，偏差 D-16-2-b）
 	dynamicGraphEnabled bool
@@ -47,7 +48,7 @@ type SymphonyGraphEngine struct {
 
 // NewSymphonyGraphEngine 构造门面（对齐 graph_engine.py:35 __init__；
 // observation service 为降级桩，GraphObservationService(graph_artifact_root) ⤴️16.10）
-func NewSymphonyGraphEngine(orchestrationService OrchestrationService, dynamicGraphEnabled bool) *SymphonyGraphEngine {
+func NewSymphonyGraphEngine(orchestrationService OrchestrationServiceAPI, dynamicGraphEnabled bool) *SymphonyGraphEngine {
 	return &SymphonyGraphEngine{
 		orchestrationService: orchestrationService,
 		dynamicGraphEnabled:  dynamicGraphEnabled,

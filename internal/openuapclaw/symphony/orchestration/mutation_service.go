@@ -23,8 +23,8 @@ type MatcherFactory func(ctx context.Context, capabilities []*fingerprint.Finger
 
 // Matcher 本体匹配器被协调器消费的最小能力面（对齐 OntologyMatcher.identity_metadata()）
 type Matcher interface {
-	// IdentityMetadata 匹配器身份元数据
-	IdentityMetadata() map[string]any
+	// IdentityMetadata 匹配器身份元数据（16.3 加宽：错误随签名返回）
+	IdentityMetadata() (map[string]any, error)
 }
 
 // SnapshotFactory 构建快照工厂（对齐 mutation_service.py:44 SnapshotFactory）
@@ -224,7 +224,11 @@ func (c *GraphMutationCoordinator) prepareState(ctx context.Context, request *Mu
 	if err != nil {
 		return nil, err
 	}
-	buildSnapshot, err := c.snapshotFactory(ctx, capabilities, matcher.IdentityMetadata(), snapshot)
+	matcherIdentity, err := matcher.IdentityMetadata()
+	if err != nil {
+		return nil, err
+	}
+	buildSnapshot, err := c.snapshotFactory(ctx, capabilities, matcherIdentity, snapshot)
 	if err != nil {
 		return nil, err
 	}
