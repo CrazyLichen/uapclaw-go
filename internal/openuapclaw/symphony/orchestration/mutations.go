@@ -173,24 +173,19 @@ func (j *MutationJournal) validateDigest(storedDigest any, requestedDigest strin
 // 偏差 D-16-2-a：Python awaitable 探测在 Go 无对应物，全部折叠为同步接口。
 func LoadInventory(provider any, requireAtomic bool, currentVersion string) ([]*fingerprint.Fingerprint, *models.SourceSnapshot, []*models.CapabilityFingerprint, error) {
 	var providerSnapshot *models.SourceSnapshot
-	var rawCapabilities any
+	var rawCapabilities []*fingerprint.Fingerprint
 	if atomicProvider, ok := provider.(AtomicInventoryProvider); ok {
-		rawSnapshot, rawCaps, err := atomicProvider.InventorySnapshot()
+		snapshot, caps, err := atomicProvider.InventorySnapshot()
 		if err != nil {
 			return nil, nil, nil, raiseError(exception.StatusComponentSymphonyBuildRuntimeError,
 				fmt.Sprintf("capability provider failed (%T)", err), nil, exception.WithCause(err))
 		}
-		if rawSnapshot == nil || rawCaps == nil {
+		if snapshot == nil || caps == nil {
 			return nil, nil, nil, raiseError(exception.StatusComponentSymphonyInventoryInvalid,
 				"inventory_snapshot must return a two-item tuple", nil)
 		}
-		snapshot, err := sourceSnapshotFromValue(rawSnapshot)
-		if err != nil {
-			return nil, nil, nil, raiseError(exception.StatusComponentSymphonyInventoryInvalid,
-				"provider returned an invalid source snapshot", nil, exception.WithCause(err))
-		}
 		providerSnapshot = snapshot
-		rawCapabilities = rawCaps
+		rawCapabilities = caps
 	} else if requireAtomic {
 		return nil, nil, nil, raiseError(exception.StatusComponentSymphonyBuildStateInvalid,
 			"batch graph mutation requires AtomicCapabilityProvider.inventory_snapshot()",
@@ -697,26 +692,57 @@ func CanonicalJSON(value any) string {
 
 // ──────────────────────────── 注入缝 ────────────────────────────
 
-// AtomicInventoryProvider 原子库存提供方（对齐 provider.inventory_snapshot）
+// AtomicInventoryProvider 原子库存提供方（对齐 provider.inventory_snapshot）。
+// D-16-2-i 收窄（16.3 拍板兑现）：真身（指纹工件）落地后，any 返回收窄为具体
+// 类型——类型错误从运行时 coercion 提前到编译期。
 type AtomicInventoryProvider interface {
-	// InventorySnapshot 返回 (rawSnapshot, rawCapabilities, err) 两元组
-	InventorySnapshot() (any, any, error)
+	// InventorySnapshot 返回 (snapshot, capabilities, err)
+	InventorySnapshot() (*models.SourceSnapshot, []*fingerprint.Fingerprint, error)
 }
 
-// CapabilitiesProvider 兼容路径能力加载（对齐 provider.capabilities）
+// CapabilitiesProvider 兼容路径能力加载（对齐 provider.capabilities；D-16-2-i 收窄）
 type CapabilitiesProvider interface {
-	Capabilities() (any, error)
+	Capabilities() ([]*fingerprint.Fingerprint, error)
 }
 
-// SnapshotProvider 兼容路径快照加载（对齐 provider.source_snapshot）
+// SnapshotProvider 兼容路径快照加载（对齐 provider.source_snapshot；D-16-2-i 收窄）
 type SnapshotProvider interface {
-	SourceSnapshot() (any, error)
+	SourceSnapshot() (*models.SourceSnapshot, error)
 }
 
 // PrepareArtifactHook 预发布钩子（对齐 mutation_service.py:46 PrepareArtifactHook）
 type PrepareArtifactHook func(versionDir string) error
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// coerceValueInventory 值形态库存 coerce（[]any 或 func() ([]any, error) → 类型化列表；
+// 对齐 Python Sequence/Callable 分支的 model_validate 语义）
+func coerceValueInventory(provider any) ([]*fingerprint.Fingerprint, *models.SourceSnapshot, error) {
+	var raw []any
+	switch p := provider.(type) {
+	case []any:
+		raw = p
+	case func() ([]any, error):
+		items, err := p()
+		if err != nil {
+			return nil, nil, providerFailed(err)
+		}
+		raw = items
+	default:
+		return nil, nil, raiseError(exception.StatusComponentSymphonyInventoryInvalid,
+			"provider returned an invalid capability inventory", nil)
+	}
+	capabilities := make([]*fingerprint.Fingerprint, 0, len(raw))
+	for _, item := range raw {
+		fp, err := fingerprint.CoerceFingerprint(item)
+		if err != nil {
+			return nil, nil, raiseError(exception.StatusComponentSymphonyInventoryInvalid,
+				"provider returned an invalid capability inventory", nil, exception.WithCause(err))
+		}
+		capabilities = append(capabilities, fp)
+	}
+	return capabilities, nil, nil
+}
 
 // raiseMutationError raiseMutationError 的内部实现（对齐 mutations.py:684 主体）
 func raiseMutationError(mutationCode, reason, currentVersion string, affectedIDs []string, details map[string]any, cause error, status string) error {
@@ -749,10 +775,11 @@ func raiseMutationError(mutationCode, reason, currentVersion string, affectedIDs
 }
 
 // loadCompatibleInventory 兼容路径库存加载（对齐 mutations.py:706）
-func loadCompatibleInventory(provider any) (any, *models.SourceSnapshot, error) {
+func loadCompatibleInventory(provider any) ([]*fingerprint.Fingerprint, *models.SourceSnapshot, error) {
 	capabilitiesProvider, hasCapabilities := provider.(CapabilitiesProvider)
 	if !hasCapabilities {
-		return provider, nil, nil
+		// 值形态（对齐 Python Sequence/Callable 分支）：就地 coerce 为类型化列表
+		return coerceValueInventory(provider)
 	}
 	snapshotProvider, hasSnapshot := provider.(SnapshotProvider)
 	var snapshotBefore *models.SourceSnapshot
@@ -761,13 +788,7 @@ func loadCompatibleInventory(provider any) (any, *models.SourceSnapshot, error) 
 		if err != nil {
 			return nil, nil, providerFailed(err)
 		}
-		if raw != nil {
-			s, err := sourceSnapshotFromValue(raw)
-			if err != nil {
-				return nil, nil, err
-			}
-			snapshotBefore = s
-		}
+		snapshotBefore = raw
 	}
 	rawCaps, err := capabilitiesProvider.Capabilities()
 	if err != nil {
@@ -782,13 +803,7 @@ func loadCompatibleInventory(provider any) (any, *models.SourceSnapshot, error) 
 		if err != nil {
 			return nil, nil, providerFailed(err)
 		}
-		if raw != nil {
-			s, err := sourceSnapshotFromValue(raw)
-			if err != nil {
-				return nil, nil, err
-			}
-			snapshotAfter = s
-		}
+		snapshotAfter = raw
 	} else {
 		snapshotAfter = snapshotBefore
 	}
@@ -803,14 +818,13 @@ func loadCompatibleInventory(provider any) (any, *models.SourceSnapshot, error) 
 }
 
 // normalizeInventory 归一化库存（对齐 mutations.py:739）
-func normalizeInventory(rawCapabilities any, providerSnapshot *models.SourceSnapshot, requireAtomic bool) ([]*fingerprint.Fingerprint, *models.SourceSnapshot, []*models.CapabilityFingerprint, error) {
-	rawItems, ok := rawCapabilities.([]any)
-	if !ok {
-		return nil, nil, nil, raiseError(exception.StatusComponentSymphonyInventoryInvalid,
-			"provider returned an invalid capability inventory", nil)
+func normalizeInventory(rawCapabilities []*fingerprint.Fingerprint, providerSnapshot *models.SourceSnapshot, requireAtomic bool) ([]*fingerprint.Fingerprint, *models.SourceSnapshot, []*models.CapabilityFingerprint, error) {
+	rawItems := make([]any, 0, len(rawCapabilities))
+	for _, item := range rawCapabilities {
+		rawItems = append(rawItems, item)
 	}
-	capabilities := make([]*fingerprint.Fingerprint, 0, len(rawItems))
-	for _, item := range rawItems {
+	capabilities := make([]*fingerprint.Fingerprint, 0, len(rawCapabilities))
+	for _, item := range rawCapabilities {
 		fp, err := fingerprint.CoerceFingerprint(item)
 		if err != nil {
 			return nil, nil, nil, raiseError(exception.StatusComponentSymphonyInventoryInvalid,

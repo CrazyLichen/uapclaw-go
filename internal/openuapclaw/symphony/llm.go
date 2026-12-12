@@ -28,6 +28,12 @@ func NewCoreModelSymphonyLLM(model *corellm.Model) *CoreModelSymphonyLLM {
 	return &CoreModelSymphonyLLM{model: model}
 }
 
+// CoreModel 暴露内包的 core Model（orchmodel.ModelIdentity duck-typing 消费；
+// 对齐 Python model_identity(self.model) 直接访问对象属性的能力）。
+func (a *CoreModelSymphonyLLM) CoreModel() *corellm.Model {
+	return a.model
+}
+
 // Invoke 委托 core Model.Invoke（对齐 llm.py Protocol：messages 双形态 + options）。
 func (a *CoreModelSymphonyLLM) Invoke(ctx context.Context, messages interfaces.SymphonyMessages, options *interfaces.InvokeOptions) (any, error) {
 	var params model_clients.MessagesParam

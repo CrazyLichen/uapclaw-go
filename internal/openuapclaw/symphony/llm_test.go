@@ -9,6 +9,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	matcherpkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph/matcher"
 )
 
 // recordingClient 记录调用参数的假客户端
@@ -116,5 +117,30 @@ func TestCoreModelSymphonyLLM_列表消息(t *testing.T) {
 	), nil)
 	if err != nil {
 		t.Fatalf("Invoke 失败: %v", err)
+	}
+}
+
+// TestOntologyMatcherIdentity_含模型身份 F1 回归：适配器形态下模型身份应进签名
+func TestOntologyMatcherIdentity_含模型身份(t *testing.T) {
+	client := &recordingClient{}
+	model, err := corellm.NewModel(&schema.ModelClientConfig{ClientID: "test", ClientProvider: "llm_OpenAI", Timeout: 10},
+		&schema.ModelRequestConfig{ModelName: "gpt-x"}, corellm.WithClient(client))
+	if err != nil {
+		t.Fatalf("构造失败: %v", err)
+	}
+	adapter := NewCoreModelSymphonyLLM(model)
+	matcher, err := matcherpkg.NewOntologyMatcher(adapter, matcherpkg.MatcherParams{RequireConsensus: false})
+	if err != nil {
+		t.Fatalf("matcher 构造失败: %v", err)
+	}
+	identity, err := matcher.IdentityMetadata()
+	if err != nil {
+		t.Fatalf("身份失败: %v", err)
+	}
+	if identity["model"] != "gpt-x" {
+		t.Errorf("模型名应进身份（F1 回归）: %v", identity["model"])
+	}
+	if identity["backend"] != "llm_OpenAI" {
+		t.Errorf("backend 应进身份: %v", identity["backend"])
 	}
 }

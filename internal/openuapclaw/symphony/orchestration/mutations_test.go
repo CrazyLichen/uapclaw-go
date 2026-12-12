@@ -330,9 +330,10 @@ func TestFingerprintContentHash_兜底(t *testing.T) {
 
 // TestLoadInventory_原子路径与快照计数校验
 func TestLoadInventory_原子路径与快照计数校验(t *testing.T) {
+	snap1 := &models.SourceSnapshot{SnapshotID: "snap1", ContentHash: "ch", CapabilityCount: intPtr(1)}
 	fakeProvider := &fakeAtomicProvider{
-		snapshot: map[string]any{"snapshot_id": "snap1", "content_hash": "ch", "capability_count": 1},
-		caps:     []any{map[string]any{"capability_id": "s1", "capability_type": "skill", "content_hash": "h1", "name": "Skill One"}},
+		snapshot: snap1,
+		caps:     []*fingerprint.Fingerprint{{Type: "skill", ID: "s1", Name: "Skill One", ContentHash: "h1"}},
 	}
 	caps, snap, canonical, err := LoadInventory(fakeProvider, false, "v1")
 	if err != nil {
@@ -342,7 +343,7 @@ func TestLoadInventory_原子路径与快照计数校验(t *testing.T) {
 		t.Fatalf("caps=%d snap=%v canonical=%d", len(caps), snap, len(canonical))
 	}
 	// capability_count 不符
-	fakeProvider.count = intPtr(2)
+	fakeProvider.count = 2
 	_, _, _, err = LoadInventory(fakeProvider, false, "v1")
 	if err == nil {
 		t.Fatal("capability_count 不符应拒绝")
@@ -354,9 +355,9 @@ func TestLoadInventory_原子路径与快照计数校验(t *testing.T) {
 
 // TestLoadInventory_兼容路径快照漂移拒绝
 func TestLoadInventory_兼容路径快照漂移拒绝(t *testing.T) {
-	p := &fakeCompatibleProvider{snapshotSeq: []map[string]any{
-		{"snapshot_id": "s1", "content_hash": "ch"},
-		{"snapshot_id": "s2", "content_hash": "ch"},
+	p := &fakeCompatibleProvider{snapshotSeq: []*models.SourceSnapshot{
+		{SnapshotID: "s1", ContentHash: "ch"},
+		{SnapshotID: "s2", ContentHash: "ch"},
 	}}
 	_, _, _, err := LoadInventory(p, false, "v1")
 	if err == nil {
@@ -429,35 +430,32 @@ func strPtr(v string) *string { return &v }
 
 // fakeAtomicProvider 原子库存假实现
 type fakeAtomicProvider struct {
-	snapshot map[string]any
-	caps     []any
-	count    *int
+	snapshot *models.SourceSnapshot
+	caps     []*fingerprint.Fingerprint
+	count    int
 }
 
-func (f *fakeAtomicProvider) InventorySnapshot() (any, any, error) {
+func (f *fakeAtomicProvider) InventorySnapshot() (*models.SourceSnapshot, []*fingerprint.Fingerprint, error) {
 	snap := f.snapshot
-	if f.count != nil {
-		copied := map[string]any{}
-		for k, v := range f.snapshot {
-			copied[k] = v
-		}
-		copied["capability_count"] = *f.count
-		snap = copied
+	if f.count > 0 {
+		copied := *f.snapshot
+		copied.CapabilityCount = &f.count
+		snap = &copied
 	}
 	return snap, f.caps, nil
 }
 
 // fakeCompatibleProvider 兼容路径假实现（快照序列）
 type fakeCompatibleProvider struct {
-	snapshotSeq []map[string]any
+	snapshotSeq []*models.SourceSnapshot
 	calls       int
 }
 
-func (f *fakeCompatibleProvider) Capabilities() (any, error) {
-	return []any{}, nil
+func (f *fakeCompatibleProvider) Capabilities() ([]*fingerprint.Fingerprint, error) {
+	return []*fingerprint.Fingerprint{}, nil
 }
 
-func (f *fakeCompatibleProvider) SourceSnapshot() (any, error) {
+func (f *fakeCompatibleProvider) SourceSnapshot() (*models.SourceSnapshot, error) {
 	idx := f.calls
 	if idx >= len(f.snapshotSeq) {
 		idx = len(f.snapshotSeq) - 1

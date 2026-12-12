@@ -34,8 +34,8 @@ type ServiceParams struct {
 	GraphArtifactRoot string
 	// CapabilityProvider 能力提供方（对齐 CapabilityProvider | Sequence | Callable 联合）
 	CapabilityProvider any
-	// Model 语义模型（nil 时构建/计划报错）
-	Model any
+	// Model 语义模型（nil 时构建/计划报错；对齐 Python Model | None）
+	Model interfaces.SymphonyLLM
 	// ModelResponseObserver 响应观察者
 	ModelResponseObserver interfacesModelResponseObserver
 	// Config 编排配置
@@ -121,11 +121,7 @@ func NewOrchestrationService(params ServiceParams) (*OrchestrationService, error
 	store := NewGraphArtifactStore(params.GraphArtifactRoot)
 	var model symphonyLLM
 	if params.Model != nil {
-		adapter, ok := params.Model.(symphonyLLM)
-		if !ok {
-			return nil, fmt.Errorf("model must implement the SymphonyLLM interface")
-		}
-		model = adapter
+		model = params.Model
 	}
 	return &OrchestrationService{
 		graphArtifactRoot:     params.GraphArtifactRoot,

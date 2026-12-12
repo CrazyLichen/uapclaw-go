@@ -83,12 +83,20 @@ func InvokeJSON(
 }
 
 // ModelIdentity 稳定模型身份字段（无凭据/易变 ID；对齐 model.py:66 model_identity）。
-func ModelIdentity(model *corellm.Model) map[string]any {
+// 参数对齐 Python duck-typing（getattr(model, "model_config")）：接受 *corellm.Model
+// 本体，或暴露 CoreModel() 能力接口的适配器包装（16.3 审查修复 F1：适配器形态
+// 此前传 nil 导致模型身份缺失、换模型不失效缓存）。
+func ModelIdentity(model any) map[string]any {
 	var requestConfig *schema.ModelRequestConfig
 	var clientConfig *schema.ModelClientConfig
-	if model != nil {
-		requestConfig = model.ModelConfig
-		clientConfig = model.ClientConfig
+	switch typed := model.(type) {
+	case *corellm.Model:
+		if typed != nil {
+			requestConfig = typed.ModelConfig
+			clientConfig = typed.ClientConfig
+		}
+	case interface{ CoreModel() *corellm.Model }:
+		return ModelIdentity(typed.CoreModel())
 	}
 	requestIdentity := shared.SanitizeMetadata(configDictRequest(requestConfig))
 	clientValues := configDictClient(clientConfig)
