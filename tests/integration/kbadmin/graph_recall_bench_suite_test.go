@@ -311,6 +311,25 @@ func (s *GraphRecallBenchSuite) uploadBenchCorpus(kbID string, corpus map[string
 	}
 }
 
+// purgeFailedDocs 删除 failed 状态文档行（阻断域启动自动重跑烧配额）。
+func (s *GraphRecallBenchSuite) purgeFailedDocs(kbID string) {
+	rid := s.env.Send("kb.doc.list", map[string]any{"kb_id": kbID}, "", false)
+	resp := s.env.AwaitUnary(rid)
+	if !resp.OK {
+		return
+	}
+	docs, _ := resp.Payload["docs"].([]any)
+	for _, d := range docs {
+		m, _ := d.(map[string]any)
+		if st, _ := m["status"].(string); st == "failed" {
+			id, _ := m["id"].(string)
+			drid := s.env.Send("kb.doc.delete", map[string]any{"id": id}, "", false)
+			dresp := s.env.AwaitUnary(drid)
+			s.T().Logf("purge failed doc %s (%s): ok=%v", m["file_name"], id, dresp.OK)
+		}
+	}
+}
+
 // docStatusByName 文档名 → doc_id（kb.doc.list）。
 func (s *GraphRecallBenchSuite) docStatusByName(kbID string) map[string]string {
 	out := make(map[string]string)
@@ -449,6 +468,9 @@ func (s *GraphRecallBenchSuite) runBenchLib(kbID, kind, strategy string) {
 	if os.Getenv("BENCH_SKIP_UPLOAD") == "" {
 		s.uploadBenchCorpus(kbID, corpus)
 	} else {
+		// 纯查询模式：清除 failed 文档行——否则域启动自动重跑 failed 文档
+		// （triple 抽取分钟级）会吞掉整个查询窗口（实测教训）
+		s.purgeFailedDocs(kbID)
 		s.T().Logf("BENCH_SKIP_UPLOAD=1，纯查询模式（库数据沿用既有索引）")
 	}
 	r := s.runBenchQueries(kbID, corpus)
