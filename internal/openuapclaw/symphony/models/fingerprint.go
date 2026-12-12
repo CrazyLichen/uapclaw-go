@@ -90,6 +90,27 @@ func (f *CapabilityFingerprint) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*f = CapabilityFingerprint(a)
+	// 嵌入 Unmarshaler 独占解码：外层自有字段需二次提取
+	type outerFields struct {
+		Version         string                  `json:"version"`
+		StaticData      map[string]any          `json:"static_data"`
+		SemanticProfile *SemanticProfile        `json:"semantic_profile"`
+		Quality         *QualityResult          `json:"quality"`
+		Failures        []FailureReason         `json:"failures"`
+		Evidence        []EvidenceRef           `json:"evidence"`
+		Suggestions     []ImprovementSuggestion `json:"suggestions"`
+	}
+	var outer outerFields
+	if err := json.Unmarshal(data, &outer); err != nil {
+		return err
+	}
+	f.Version = outer.Version
+	f.StaticData = outer.StaticData
+	f.SemanticProfile = outer.SemanticProfile
+	f.Quality = outer.Quality
+	f.Failures = outer.Failures
+	f.Evidence = outer.Evidence
+	f.Suggestions = outer.Suggestions
 	return f.validate()
 }
 

@@ -33,4 +33,16 @@ var (
 	StatusComponentSymphonyLLMCallFailed = NewStatusCode(
 		"COMPONENT_SYMPHONY_LLM_CALL_FAILED", 119006,
 		"component symphony llm call failed, reason: {reason}")
+	// StatusComponentSymphonyBuildStateInvalid 指纹构建状态非法
+	StatusComponentSymphonyBuildStateInvalid = NewStatusCode(
+		"COMPONENT_SYMPHONY_BUILD_STATE_INVALID", 119010,
+		"component symphony build state is invalid, reason: {reason}")
+	// StatusComponentSymphonyBuildRuntimeError 指纹构建运行时错误
+	StatusComponentSymphonyBuildRuntimeError = NewStatusCode(
+		"COMPONENT_SYMPHONY_BUILD_RUNTIME_ERROR", 119011,
+		"component symphony build runtime error, reason: {reason}")
+	// StatusComponentSymphonyBuildInterrupted 指纹构建被取消
+	StatusComponentSymphonyBuildInterrupted = NewStatusCode(
+		"COMPONENT_SYMPHONY_BUILD_INTERRUPTED", 119012,
+		"component symphony build interrupted, reason: {reason}")
 )
