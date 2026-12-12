@@ -378,7 +378,9 @@ func (McpStateProvider) Remove(name string) map[string]any { return RemoveMcpRec
 func (McpStateProvider) SetState(name, state string) error { return SetMcpState(name, state) }
 
 // SetEnabled 翻转 TUI enabled 标志（set_mcp_enabled）。
-func (McpStateProvider) SetEnabled(name string, enabled bool) error { return SetMcpEnabled(name, enabled) }
+func (McpStateProvider) SetEnabled(name string, enabled bool) error {
+	return SetMcpEnabled(name, enabled)
+}
 
 // Entry 记录转 mcp.servers 形状（record_to_mcp_entry）。
 func (McpStateProvider) Entry(name string, record map[string]any) map[string]any {
