@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph"
@@ -34,8 +35,8 @@ type ServiceParams struct {
 	GraphArtifactRoot string
 	// CapabilityProvider 能力提供方（对齐 CapabilityProvider | Sequence | Callable 联合）
 	CapabilityProvider any
-	// Model 语义模型（nil 时构建/计划报错；对齐 Python Model | None）
-	Model interfaces.SymphonyLLM
+	// Model 语义模型（nil 时构建/计划报错；对齐 Python model: Model 具体类型）
+	Model *corellm.Model
 	// ModelResponseObserver 响应观察者
 	ModelResponseObserver interfacesModelResponseObserver
 	// Config 编排配置
@@ -67,8 +68,8 @@ type FingerprintArtifactLike interface {
 // interfacesModelResponseObserver 观察者别名
 type interfacesModelResponseObserver = interfaces.ModelResponseObserver
 
-// symphonyLLM 语义模型最小消费面（真身 = symphony.CoreModelSymphonyLLM 适配器）。
-type symphonyLLM = interfaces.SymphonyLLM
+// symphonyLLM 语义模型（对齐 Python Model 具体类型；适配器已取消——16.3 审查拍板）
+type symphonyLLM = corellm.Model
 
 // OrchestrationService 能力图谱生命周期与在线计划真身（对齐 service.py:56 OrchestrationService）。
 type OrchestrationService struct {
@@ -77,7 +78,7 @@ type OrchestrationService struct {
 	// capabilityProvider 能力提供方
 	capabilityProvider any
 	// model 语义模型
-	model symphonyLLM
+	model *symphonyLLM
 	// modelResponseObserver 观察者
 	modelResponseObserver interfacesModelResponseObserver
 	// config 编排配置
@@ -119,7 +120,7 @@ func NewOrchestrationService(params ServiceParams) (*OrchestrationService, error
 		graphConfig = map[string]any{}
 	}
 	store := NewGraphArtifactStore(params.GraphArtifactRoot)
-	var model symphonyLLM
+	var model *symphonyLLM
 	if params.Model != nil {
 		model = params.Model
 	}

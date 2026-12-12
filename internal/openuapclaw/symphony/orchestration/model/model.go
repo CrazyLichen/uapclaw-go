@@ -18,6 +18,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/reasoning"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
@@ -53,10 +54,11 @@ func ModelUsageFromCtx(ctx context.Context) (string, string) {
 	return defaultModelUsageContext()
 }
 
-// InvokeJSON 调用模型并返回修复后的 JSON 文本（对齐 model.py:31 invoke_json）。
+// InvokeJSON 调用模型并返回修复后的 JSON 文本（对齐 model.py:31 invoke_json；
+// model 收 core 具体类型，对齐 Python model: Model——16.3 审查拍板：取消适配器）。
 func InvokeJSON(
 	ctx context.Context,
-	model interfaces.SymphonyLLM,
+	model *corellm.Model,
 	systemPrompt, userContent string,
 	timeout *float64,
 	errorContext string,
@@ -64,10 +66,14 @@ func InvokeJSON(
 ) (string, error) {
 	// disabled_thinking_fallback_scope 作用域包裹调用（对齐 with disabled_thinking_fallback_scope()）
 	ctx = reasoning.WithDisabledThinkingFallback(ctx)
-	response, err := model.Invoke(ctx, interfaces.ListMessages(
-		map[string]any{"role": "system", "content": systemPrompt},
-		map[string]any{"role": "user", "content": userContent},
-	), &interfaces.InvokeOptions{Timeout: timeout})
+	invokeOpts := []model_clients.InvokeOption{}
+	if timeout != nil {
+		invokeOpts = append(invokeOpts, model_clients.WithInvokeTimeout(*timeout))
+	}
+	response, err := model.Invoke(ctx, model_clients.NewDictsMessagesParam([]map[string]any{
+		{"role": "system", "content": systemPrompt},
+		{"role": "user", "content": userContent},
+	}), invokeOpts...)
 	if err != nil {
 		return "", fmt.Errorf("%s request failed: %w", errorContext, err)
 	}
@@ -169,6 +175,12 @@ func extractTextContent(response any) string {
 		content := message.GetContentString()
 		if content != "" {
 			return trimSpace(content)
+		}
+	}
+	// core assistant-message 形态（对齐 getattr(response, "content")）
+	if message, ok := response.(*schema.AssistantMessage); ok {
+		if message.Content.IsText() {
+			return trimSpace(message.Content.Text())
 		}
 	}
 	// dict 形态（对齐 isinstance(response, Mapping) 分支）
