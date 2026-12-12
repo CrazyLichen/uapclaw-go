@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"time"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -135,6 +137,31 @@ func openBrowser(url string) {
 		return
 	}
 	_ = c.Wait()
+}
+
+// waitForAppURL 等待界面地址真正可访问（HTTP GET 探测）后才返回 true。
+// 兜底防御：正常路径下 AppGatewayServer.Start 已同步完成 bind（对齐 Python
+// ThreadingHTTPServer 构造即监听），此处理论上立即成功；探测失败重试至多
+// timeout，超时仍返回 false（不阻断开浏览器，仅记 Warn），与 openBrowser
+// 失败静默语义一致。
+func waitForAppURL(url string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	client := &http.Client{Timeout: 2 * time.Second}
+	for {
+		resp, err := client.Get(url)
+		if err == nil {
+			_ = resp.Body.Close()
+			return true
+		}
+		if time.Now().After(deadline) {
+			logger.Warn(logComponentGateway).
+				Err(err).
+				Str("url", url).
+				Msg("app URL probe timed out, opening browser anyway")
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 // newRootCmd 创建根命令
@@ -351,7 +378,11 @@ func runAppCmd(cmd *cobra.Command, _ []string) error {
 	appURL := buildAppURL(gs.Addr())
 	printAppBanner(appURL)
 	if shouldOpenBrowser(cmd) {
-		go openBrowser(appURL)
+		// 界面地址就绪后再开浏览器（兜底探测，见 waitForAppURL）
+		go func() {
+			waitForAppURL(appURL, 10*time.Second)
+			openBrowser(appURL)
+		}()
 	}
 
 	// 等待退出信号

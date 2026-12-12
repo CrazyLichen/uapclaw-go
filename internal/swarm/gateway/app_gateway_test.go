@@ -168,6 +168,50 @@ func TestAppGatewayServer_StartStop(t *testing.T) {
 	assert.NoError(t, err)
 }
 
+// TestAppGatewayServer_Start_返回即监听就绪 Start 返回时监听器必须已同步
+// bind 完成（对齐 Python ThreadingHTTPServer 构造即 listen）：返回后立即
+// dial 端口应成功，浏览器/客户端打开即可连，不存在"猜启动"窗口。
+func TestAppGatewayServer_Start_返回即监听就绪(t *testing.T) {
+	gs := newTestAppGatewayServer(t)
+
+	err := gs.Start(context.Background())
+	require.NoError(t, err)
+	defer func() { _ = gs.Stop() }()
+
+	addr := gs.Addr()
+	require.NotEmpty(t, addr)
+	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+	require.NoError(t, err, "Start 返回后监听地址应立即可连接")
+	_ = conn.Close()
+}
+
+// TestAppGatewayServer_Start_端口占用返回错误 bind 失败必须同步上抛，
+// 不允许静默吞掉端口冲突（对齐 Python SystemExit）。
+func TestAppGatewayServer_Start_端口占用返回错误(t *testing.T) {
+	// 先起一个 server 占住端口（helper 内部经 t.Setenv 选空闲端口并在构造时固化）
+	gs1 := newTestAppGatewayServer(t)
+	require.NoError(t, gs1.Start(context.Background()))
+	defer func() { _ = gs1.Stop() }()
+
+	host, port, err := net.SplitHostPort(gs1.Addr())
+	require.NoError(t, err)
+	_ = os.Setenv("UAPCLAW_WEB_HOST", host)
+	_ = os.Setenv("UAPCLAW_WEB_PORT", port)
+	defer func() {
+		_ = os.Unsetenv("UAPCLAW_WEB_HOST")
+		_ = os.Unsetenv("UAPCLAW_WEB_PORT")
+	}()
+
+	// 第二个 server 构造时读同一端口（defaultPort 读 env），Start 时 bind 冲突
+	cfg, cfgErr := config.New("")
+	require.NoError(t, cfgErr)
+	gs2, mkErr := NewAppGatewayServer(cfg, routing.NewAgentClient(transport.NewChannelTransport()))
+	require.NoError(t, mkErr)
+
+	startErr := gs2.Start(context.Background())
+	assert.Error(t, startErr)
+}
+
 func TestAppGatewayServer_OnConfigSaved(t *testing.T) {
 	gs := newTestAppGatewayServer(t)
 	callback := gs.OnConfigSaved()

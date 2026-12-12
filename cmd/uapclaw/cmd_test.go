@@ -1,11 +1,43 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+// TestWaitForAppURL_可达即返回 测试 URL 可访问时探测立即成功
+func TestWaitForAppURL_可达即返回(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	start := time.Now()
+	if !waitForAppURL(server.URL, 5*time.Second) {
+		t.Fatal("可达 URL 探测应返回 true")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("可达 URL 探测应立即成功，实际耗时 %v", elapsed)
+	}
+}
+
+// TestWaitForAppURL_不可达超时返回false 测试探测超时不阻断（返回 false）
+func TestWaitForAppURL_不可达超时返回false(t *testing.T) {
+	// 选取一个大概率无监听的地址（保留端口段不会绑定）
+	url := "http://127.0.0.1:1"
+	start := time.Now()
+	if waitForAppURL(url, 300*time.Millisecond) {
+		t.Fatal("不可达 URL 探测应返回 false")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("超时探测应在 timeout 后快速返回，实际耗时 %v", elapsed)
+	}
+}
 
 // TestBuildAppURL_监听地址转访问地址 测试通配地址替换与端口拼接
 func TestBuildAppURL_监听地址转访问地址(t *testing.T) {

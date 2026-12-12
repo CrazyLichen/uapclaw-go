@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -506,9 +507,20 @@ func (s *AppGatewayServer) Start(ctx context.Context) error {
 	}
 
 	// 启动 HTTP 服务器
+	// 对齐 Python app_web.py:2729：ThreadingHTTPServer 构造即同步 bind+listen，
+	// 监听就绪先于任何"已启动"提示，不存在"猜启动"窗口（原实现 goroutine 内
+	// ListenAndServe + 固定 100ms 等待，Windows 冷启动 bind 慢时浏览器先到、
+	// 页面拒绝连接数秒——本修复改为先同步 net.Listen 再异步 Serve）。
 	addr := s.webChannel.Addr()
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		logger.Error(logComponent).
+			Err(err).
+			Str("addr", addr).
+			Msg("failed to bind AppGatewayServer HTTP listener")
+		return fmt.Errorf("绑定 HTTP 监听地址 %s 失败: %w", addr, err)
+	}
 	s.httpServer = &http.Server{
-		Addr:    addr,
 		Handler: s.router,
 	}
 
@@ -516,28 +528,19 @@ func (s *AppGatewayServer) Start(ctx context.Context) error {
 		Str("addr", addr).
 		Msg("AppGatewayServer HTTP starting")
 
-	// 在 goroutine 中启动 HTTP 服务
+	// 监听已就绪，Serve 在 goroutine 中运行；Stop 经 Shutdown 关闭
 	errCh := make(chan error, 1)
 	go func() {
-		if err := s.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := s.httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}
 		close(errCh)
 	}()
 
-	// 等待启动结果或上下文取消
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(100 * time.Millisecond):
-		// HTTP 服务器已启动（无立即错误）
-		logger.Info(logComponent).
-			Str("addr", addr).
-			Msg("AppGatewayServer started")
-		return nil
-	}
+	logger.Info(logComponent).
+		Str("addr", addr).
+		Msg("AppGatewayServer started")
+	return nil
 }
 
 // GetGatewayServer 返回多路由 WS 服务器（装配前为 nil）。
