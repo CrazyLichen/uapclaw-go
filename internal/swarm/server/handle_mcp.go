@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"sort"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -12,6 +14,7 @@ import (
 	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
 	mcpconfig "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	runtime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
 	mcpruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/mcp"
 )
 
@@ -521,4 +524,100 @@ func asMcpRegistryError(err error, target **mcpruntime.McpRegistryError) bool {
 		return true
 	}
 	return false
+}
+
+// ──────────────────────────── live 联动钩子装配 ────────────────────────────
+
+// wireMcpAgentHooks 装配 mcp handler 的 live 联动钩子（经 AgentManager 首个
+// live adapter 转发；Python: services.agent_manager.apply_mcp_change 等转发）。
+// Python: interface.py:5824 apply_mcp_change / :5933 sync_mcp_credentials /
+// :5950 clear_mcp_credentials / :5969 refresh_skill_rails。
+func wireMcpAgentHooks(am *runtime.AgentManager) {
+	if am == nil {
+		return
+	}
+	SetMcpAgentHooks(McpAgentHooks{
+		ApplyMcpChange: func(name, action string) error {
+			target := resolveMcpTarget(am)
+			if target == nil {
+				return fmt.Errorf("no live adapter for apply_mcp_change('%s', '%s')", name, action)
+			}
+			if action == "remove" {
+				return target.UnregisterMcpByName(context.Background(), name)
+			}
+			return target.RegisterMcpByName(context.Background(), name)
+		},
+		ClearMcpCredentials: func(name string) {
+			// Python: _clear_mcp_credentials_environment（interface_deep.py:5393-5401）
+			// os.environ 是进程全局的，任一 live agent 清理即覆盖全进程。
+			for _, k := range mcpEnvKeys(name) {
+				_ = os.Unsetenv(k)
+			}
+		},
+		SyncMcpCredentials: func() {
+			// Python: _sync_mcp_credentials_environment（:5322-5391）
+			// skill 脚本经 BashTool 继承 os.environ，token 环境变量须进程级可见。
+			syncMcpCredentialsEnvironment()
+		},
+		RefreshSkillRails: func() {
+			if target := resolveMcpTarget(am); target != nil {
+				_ = target.RefreshSkillRails(context.Background())
+			}
+		},
+	})
+}
+
+// mcpReconcileHookTarget live 联动钩子的目标能力面。
+type mcpReconcileHookTarget interface {
+	RegisterMcpByName(ctx context.Context, name string) error
+	UnregisterMcpByName(ctx context.Context, name string) error
+	RefreshSkillRails(ctx context.Context) error
+}
+
+// resolveMcpTarget 首个 live adapter 的能力面（未初始化/无实例返回 nil——
+// 对齐 Python self._adapter is None 分支的容错语义）。
+func resolveMcpTarget(am *runtime.AgentManager) mcpReconcileHookTarget {
+	if a := am.RootAdapterSnapshot(); a != nil {
+		if t, ok := a.(mcpReconcileHookTarget); ok {
+			return t
+		}
+	}
+	return nil
+}
+
+// mcpEnvKeys 某 MCP 拥有的 token 环境键：CredentialStore 键 + schema 必填键
+// （覆盖 disconnect 时存储值已清但环境变量仍滞留的场景）。
+// Python: _mcp_env_keys（interface_deep.py:5371-5391）；schema 必填键段随
+// token-schema（b-skip-1）不迁，仅凭证存储键。
+func mcpEnvKeys(name string) []string {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return []string{}
+	}
+	store := mcpruntime.NewCredentialStore(workspace.WorkspaceDir())
+	keys := []string{}
+	for k := range store.GetAll(n) {
+		if k != "" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// syncMcpCredentialsEnvironment 把已连接 MCP 的 token 注入 os.environ。
+// 幂等：每次写当前已连接集合的全量 token。Python: _sync_mcp_credentials_environment。
+func syncMcpCredentialsEnvironment() {
+	store := mcpruntime.NewCredentialStore(workspace.WorkspaceDir())
+	for _, rec := range mcpruntime.ListConnectedMcps() {
+		n := strings.TrimSpace(strAny(rec["name"]))
+		if n == "" {
+			continue
+		}
+		for key, value := range store.GetAll(n) {
+			if key != "" {
+				_ = os.Setenv(key, value)
+			}
+		}
+	}
 }

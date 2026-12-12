@@ -28,7 +28,10 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
+	"gopkg.in/yaml.v3"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -363,4 +366,115 @@ func safeIDPart(value string, defaultPart string) string {
 		return defaultPart
 	}
 	return normalized
+}
+
+// ──────────────────────────── get_mcp_servers 合并段（D-15.16-e7 销账） ────────────────────────────
+
+// McpStateMergeReader mcp_state 能力域合并消费面（state_store 注册的 facade）。
+type McpStateMergeReader interface {
+	Connected() []map[string]any
+	Entry(name string, record map[string]any) map[string]any
+}
+
+// McpRegistryStaleChecker mcp_registry 能力域陈旧记录判定面。
+type McpRegistryStaleChecker interface {
+	IsStaleMarketplaceRecord(name string, record map[string]any) bool
+}
+
+// ConfigYamlMCPServers 只读 config.yaml 的 mcp.servers（TUI/command.mcp 手配）。
+// Python: get_config_yaml_mcp_servers（common/config.py:3121-3127）。
+func ConfigYamlMCPServers() []map[string]any {
+	raw, err := os.ReadFile(workspace.ConfigFile())
+	if err != nil {
+		return []map[string]any{}
+	}
+	var data map[string]any
+	if err := yaml.Unmarshal(raw, &data); err != nil {
+		logger.Warn(logger.ComponentCommon).Err(err).
+			Msg("[mcp.config] failed to read config.yaml")
+		return []map[string]any{}
+	}
+	mcpCfg, _ := data["mcp"].(map[string]any)
+	if mcpCfg == nil {
+		return []map[string]any{}
+	}
+	servers, _ := mcpCfg["servers"].([]any)
+	out := []map[string]any{}
+	for _, item := range servers {
+		if e, ok := item.(map[string]any); ok {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// GetMCPServers 合并 config.yaml mcp.servers（command.mcp/TUI 手填）+
+// mcp/state.json（连接器）。两套事实源永久并存（非迁移期重叠）。
+// 合并序：state.json 按名去重优先（state wins）。
+// Python: get_mcp_servers（common/config.py:3078-3118）。
+// 本函数补齐即销 D-15.16-e7（get_mcp_servers 合并段未迁）挂账。
+func GetMCPServers() []map[string]any {
+	// A. config.yaml — 手填 MCP（raw, no env resolve）（:3088-3095）。
+	serversYaml := ConfigYamlMCPServers()
+
+	// B. mcp/state.json — 已连接 MCP（state==connected）（:3097-3112）。
+	stateMcps := []map[string]any{}
+	stateProvider, err := Provider("mcp_state")
+	if err == nil {
+		if reader, ok := stateProvider.(McpStateMergeReader); ok {
+			var checker McpRegistryStaleChecker
+			if regProvider, regErr := Provider("mcp_registry"); regErr == nil {
+				checker, _ = regProvider.(McpRegistryStaleChecker)
+			}
+			for _, rec := range reader.Connected() {
+				name, _ := rec["name"].(string)
+				name = strings.TrimSpace(name)
+				if name == "" {
+					continue
+				}
+				if checker != nil && checker.IsStaleMarketplaceRecord(name, rec) {
+					continue
+				}
+				if entry := reader.Entry(name, rec); entry != nil {
+					// skill-only MCPs return None
+					stateMcps = append(stateMcps, entry)
+				}
+			}
+		}
+	} else {
+		logger.Debug(logger.ComponentCommon).Err(err).
+			Msg("[mcp.config] failed to merge mcp state.json")
+	}
+
+	// Merge: state.json wins on name conflict (dedup by name, state first)（:3114-3117）。
+	stateNames := map[string]bool{}
+	for _, s := range stateMcps {
+		if n, ok := s["name"].(string); ok {
+			stateNames[n] = true
+		}
+	}
+	merged := []map[string]any{}
+	for _, s := range serversYaml {
+		if n, ok := s["name"].(string); ok && stateNames[n] {
+			continue
+		}
+		merged = append(merged, s)
+	}
+	merged = append(merged, stateMcps...)
+	return merged
+}
+
+// GetMCPServerConfig 按名称读取单个 mcp server 配置（原始结构）。
+// Python: get_mcp_server_config（common/config.py:3181-3191）。
+func GetMCPServerConfig(name string) map[string]any {
+	target := strings.TrimSpace(name)
+	if target == "" {
+		return nil
+	}
+	for _, item := range GetMCPServers() {
+		if n, ok := item["name"].(string); ok && strings.TrimSpace(n) == target {
+			return item
+		}
+	}
+	return nil
 }

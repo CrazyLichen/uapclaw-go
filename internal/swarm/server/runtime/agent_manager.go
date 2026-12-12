@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	buildctx "github.com/uapclaw/uapclaw-go/internal/swarm/agents/swarm/buildctx"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1184,4 +1185,25 @@ func (am *AgentManager) SetHeartbeatService(service buildctx.HeartbeatJobService
 	for _, agent := range snapshot {
 		agent.SetHeartbeatService(service)
 	}
+}
+
+// RootAdapterSnapshot 首个 live Agent 实例的 adapter 快照（Python
+// agent_manager._adapter 的等价访问器，mcp 连接器 live 联动钩子消费）。
+// 偏差 R-6-go-2：Go 无进程级根 adapter（agents 按 channel 分桶）；
+// os.environ 是进程全局的，任一 live 实例的凭证同步/按名装卸覆盖全进程
+// （Python interface.py:5940 注释同义）。回收条件：Go 装配进程级根 adapter 时切换。
+func (am *AgentManager) RootAdapterSnapshot() adapter.AgentAdapter {
+	am.mu.RLock()
+	defer am.mu.RUnlock()
+	for _, byKey := range am.agents {
+		for _, entry := range byKey {
+			if entry == nil || entry.agent == nil {
+				continue
+			}
+			if a := entry.agent.adapterSnapshot(); a != nil {
+				return a
+			}
+		}
+	}
+	return nil
 }
