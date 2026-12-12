@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/messager"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 )
@@ -193,6 +194,12 @@ func InitObservability(config *ObservabilityConfig, opts ...ObservabilityOption)
 
 	// Python: 尝试设置全局 TracerProvider
 	otel.SetTracerProvider(tp)
+
+	// HTTP 埋点（traceparent 传播）须在全局 provider 设定之后：工厂在构造期
+	// 绑定进程全局 provider。Python: runtime.py:195 resolve + ensure。
+	if otelcommon.ResolveGlobalInstrumentFlag(config.GlobalInstrumentEnable) {
+		otelcommon.EnsureGlobalHTTPInstrumentation(nil)
+	}
 
 	// Python: _callback_handler = OtelCallbackHandler(config, tracer=...)
 	callbackHandler = NewOtelCallbackHandler(config, tp.Tracer(callbackTracerName))

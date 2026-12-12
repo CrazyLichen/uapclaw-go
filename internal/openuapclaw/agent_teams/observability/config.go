@@ -23,6 +23,9 @@ type ObservabilityConfig struct {
 	AttributeValueMaxLength int
 	// ExportTimeoutMs Span 导出器关闭超时
 	ExportTimeoutMs int
+	// GlobalInstrumentEnable 进程级 OTel HTTP 埋点开关（traceparent 传播）。
+	// Python: extensions/observability/config.py:89 global_instrument_enable（默认 false）
+	GlobalInstrumentEnable bool
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
