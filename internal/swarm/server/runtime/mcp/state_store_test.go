@@ -8,12 +8,24 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	upath "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 )
 
-func setState(t *testing.T, payload map[string]any) string {
+// isolateWorkspace 每测试隔离工作区：ResetCache + UAPCLAW_HOME
+// （WorkspaceDir 有 sync.Once 缓存，不重置会跨测试污染）。
+func isolateWorkspace(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("UAPCLAW_HOME", dir)
+	upath.ResetCache()
+	t.Cleanup(upath.ResetCache)
+	return dir
+}
+
+func setState(t *testing.T, payload map[string]any) string {
+	t.Helper()
+	dir := isolateWorkspace(t)
+	_ = dir
 	// workspace.WorkspaceDir 依赖 UAPCLAW_HOME 派生
 	data, err := json.Marshal(payload)
 	require.NoError(t, err)
@@ -40,7 +52,7 @@ func sampleState() map[string]any {
 
 // TestLoadState_默认键与缺失文件
 func TestLoadState_默认键与缺失文件(t *testing.T) {
-	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	isolateWorkspace(t)
 	state := ReadMcpState()
 	assert.Equal(t, 1, state["version"])
 	assert.NotNil(t, state["mcp"])
@@ -49,8 +61,7 @@ func TestLoadState_默认键与缺失文件(t *testing.T) {
 
 // TestLoadState_BOM容忍与损坏回落
 func TestLoadState_BOM容忍与损坏回落(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("UAPCLAW_HOME", home)
+	isolateWorkspace(t)
 	p := StatePath()
 	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
 	// BOM 前缀（PowerShell Set-Content 旧工具形态）
@@ -93,8 +104,7 @@ func TestListTuiEnabledMcps_enabled开关(t *testing.T) {
 
 // TestConnectedMcpSkillDirs_磁盘存在才返回
 func TestConnectedMcpSkillDirs_磁盘存在才返回(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("UAPCLAW_HOME", home)
+	isolateWorkspace(t)
 	setState(t, sampleState())
 	// 只给 mcp-a 建捆绑目录
 	require.NoError(t, os.MkdirAll(filepath.Join(McpRoot(), "skills", "mcp-a"), 0o755))
@@ -114,7 +124,7 @@ func TestConnectedMcpSkillDirs_磁盘存在才返回(t *testing.T) {
 
 // TestSaveState_原子写与读回
 func TestSaveState_原子写与读回(t *testing.T) {
-	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	isolateWorkspace(t)
 	SaveState(map[string]any{"version": 1, "mcp": map[string]any{
 		"w1": map[string]any{"state": "connected"},
 	}, "mounts": map[string]any{}})
@@ -129,7 +139,7 @@ func TestSaveState_原子写与读回(t *testing.T) {
 // ───────────────────────── 写侧（upsert/remove/set_state/record_to_mcp_entry/set_enabled） ─────────────────────────
 
 func TestUpsertMcpRecord_首插默认enabledFalse(t *testing.T) {
-	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	isolateWorkspace(t)
 	rec, err := UpsertMcpRecord("my-mcp", map[string]any{
 		"transport": "stdio", "command": "/bin/true",
 	}, UpsertOptions{State: "registered"})
@@ -140,7 +150,7 @@ func TestUpsertMcpRecord_首插默认enabledFalse(t *testing.T) {
 }
 
 func TestUpsertMcpRecord_更新保留enabled除非显式传入(t *testing.T) {
-	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	isolateWorkspace(t)
 	_, err := UpsertMcpRecord("m", map[string]any{"transport": "stdio", "command": "x"}, UpsertOptions{})
 	require.NoError(t, err)
 	_, err = UpsertMcpRecord("m", map[string]any{"command": "y"}, UpsertOptions{State: "connected"})
@@ -152,13 +162,13 @@ func TestUpsertMcpRecord_更新保留enabled除非显式传入(t *testing.T) {
 }
 
 func TestUpsertMcpRecord_空名报错(t *testing.T) {
-	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	isolateWorkspace(t)
 	_, err := UpsertMcpRecord("  ", map[string]any{}, UpsertOptions{})
 	require.Error(t, err)
 }
 
 func TestRemoveMcpRecord_返回被删记录(t *testing.T) {
-	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	isolateWorkspace(t)
 	setState(t, sampleState())
 	removed := RemoveMcpRecord("mcp-a")
 	require.NotNil(t, removed)
@@ -168,7 +178,7 @@ func TestRemoveMcpRecord_返回被删记录(t *testing.T) {
 }
 
 func TestSetMcpState_翻转与缺失报错(t *testing.T) {
-	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	isolateWorkspace(t)
 	setState(t, sampleState())
 	require.NoError(t, SetMcpState("mcp-c", "connected"))
 	require.Equal(t, "connected", GetMcpRecord("mcp-c")["state"])
@@ -177,7 +187,7 @@ func TestSetMcpState_翻转与缺失报错(t *testing.T) {
 }
 
 func TestSetMcpEnabled_翻转保持连接态(t *testing.T) {
-	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	isolateWorkspace(t)
 	setState(t, sampleState())
 	require.NoError(t, SetMcpEnabled("mcp-a", true))
 	require.Equal(t, true, GetMcpRecord("mcp-a")["enabled"])
