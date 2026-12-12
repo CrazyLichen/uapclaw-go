@@ -1133,7 +1133,7 @@ func loadPackagedVocabulary() (*FPDataTypeVocabulary, error) {
 // vocabularyConfigError 配置错误（对齐 _raise_vocabulary_config_error）
 func vocabularyConfigError(cause error) error {
 	opts := []exception.ErrorOption{exception.WithParam("reason",
-		fmt.Sprintf("invalid packaged data type vocabulary 'data_types.yaml'"))}
+		"invalid packaged data type vocabulary 'data_types.yaml'")}
 	if cause != nil {
 		opts = append(opts, exception.WithCause(cause))
 	}

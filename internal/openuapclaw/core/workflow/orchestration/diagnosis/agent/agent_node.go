@@ -25,7 +25,6 @@ import (
 	commonutils "github.com/uapclaw/uapclaw-go/internal/common/utils"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
-	gsession "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
@@ -164,7 +163,7 @@ func (n *AgentNode) Execute(ctx context.Context, inputs map[string]any,
 	// 传入（prepareSingleRoundSession 对 task loop 返回 nil——调用方持有语义）
 	// 每轮新建 agentSess：emitter 一次性通道（上一轮 CloseStream 后旧通道
 	// closed 不可重写——复用会空流；实例复用点=context engine/runtime state）
-	agentSess := gsession.NewSession(gsession.WithSessionID(sessionID))
+	agentSess := session.NewSession(session.WithSessionID(sessionID))
 	ch, err := deepAgent.Stream(ctx, inputsMap, agentinterfaces.WithSession(agentSess))
 	if err != nil {
 		logger.Error(logComponentAgent).Err(err).

@@ -11,7 +11,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/agent"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/kbsearch"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
-	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 )
 
@@ -29,7 +28,7 @@ func agentTestDeps() *agent.Deps {
 		BuildAgent: func(ctx context.Context) (*harness.DeepAgent, error) {
 			return nil, errors.New("agent node not exercised")
 		},
-		BuildInputs: func(ctx context.Context, st *diagstate.DiagnosisState) map[string]any {
+		BuildInputs: func(ctx context.Context, st *state.DiagnosisState) map[string]any {
 			return map[string]any{"query": ""}
 		},
 	}

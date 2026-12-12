@@ -167,9 +167,7 @@ func (s *Service) DeleteCronSessions(ctx context.Context, cronID, channelID stri
 		return nil, err
 	}
 	entries := make([]cronSessionEntry, 0)
-	for _, e := range s.cronSessionEntries(cronID) {
-		entries = append(entries, e)
-	}
+	entries = append(entries, s.cronSessionEntries(cronID)...)
 	order := make(map[string]int, len(entries))
 	byProject := map[string][]cronSessionEntry{}
 	var projectLookup *lifecycle.ProjectLookup

@@ -548,10 +548,10 @@ func normalizeMatch(
 			}
 			supportingFields = completeSupportingFieldsFromPortMappings(supportingFields, requestedPortMappings)
 		} else if len(sourceOutputs) > 0 && len(targetInputs) > 0 {
-			if !(setsIntersect(sourceOutputs, evidenceOutputs) && setsIntersect(targetInputs, evidenceInputs)) {
+			if !setsIntersect(sourceOutputs, evidenceOutputs) || !setsIntersect(targetInputs, evidenceInputs) {
 				errors = append(errors, "supporting_fields do not match candidate evidence")
 			}
-		} else if !((len(evidenceOutputs) > 0 && len(evidenceInputs) > 0) || len(evidencePortMappings) > 0) {
+		} else if (len(evidenceOutputs) == 0 || len(evidenceInputs) == 0) && len(evidencePortMappings) == 0 {
 			errors = append(errors, "can_feed has no supported output/input pair")
 		}
 	}

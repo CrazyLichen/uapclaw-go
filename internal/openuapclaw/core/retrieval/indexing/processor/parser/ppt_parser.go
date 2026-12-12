@@ -341,10 +341,10 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner, 
 					if text == "" {
 						continue
 					}
-					switch {
-					case phType == "title" || phType == "ctrtitle":
+					switch phType {
+					case "title", "ctrtitle":
 						addLine("# " + text)
-					case phType == "sectitle":
+					case "sectitle":
 						addLine("## " + text)
 					default:
 						if para.PPr.Lvl > 0 {

@@ -72,7 +72,7 @@ func (s *AgentServer) HandleLifecycleRequest(request *schema.AgentRequest) (*sch
 			Msg("lifecycle operation failed")
 		ok, payload = false, map[string]any{"code": "INTERNAL_ERROR", "error": genericErr.Error()}
 	}
-	if okOverride == false {
+	if !okOverride {
 		ok = false
 	}
 	resp := schema.NewAgentResponse(request.RequestID, request.ChannelID,

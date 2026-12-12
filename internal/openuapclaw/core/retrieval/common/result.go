@@ -103,9 +103,7 @@ func (r *RetrievalResult) MergeAnnot(src *RetrievalAnnotations) {
 	}
 	if src.GQHit {
 		a.GQHit = true
-		for _, q := range src.GQQuestions {
-			a.GQQuestions = append(a.GQQuestions, q)
-		}
+		a.GQQuestions = append(a.GQQuestions, src.GQQuestions...)
 	}
 	if src.GraphExpanded {
 		a.GraphExpanded = true

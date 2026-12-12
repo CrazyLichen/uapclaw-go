@@ -20,12 +20,12 @@ import (
 const (
 	// logComponentLifecycle 日志组件（web 包已有 logComponent 则复用；此处独立命名防冲突）
 	logComponentLifecycle = logger.ComponentChannel
-	// lifecycleForwardTimeoutSeconds lifecycle 转发超时。
+	// lifecycleForwardTimeout lifecycle 转发超时。
 	// Python: lifecycle_handlers.py:28 timeout_seconds=120
-	lifecycleForwardTimeoutSeconds = 120 * time.Second
-	// lifecycleWatchIntervalSeconds watch 轮询间隔。
+	lifecycleForwardTimeout = 120 * time.Second
+	// lifecycleWatchInterval watch 轮询间隔。
 	// Python: lifecycle_handlers.py watch 循环 2s
-	lifecycleWatchIntervalSeconds = 2 * time.Second
+	lifecycleWatchInterval = 2 * time.Second
 )
 
 // lifecycleMethods WS 注册的 lifecycle 方法集合。
@@ -136,7 +136,7 @@ func (r *lifecycleHandlerRegistry) call(
 	if ac == nil || !ac.ServerReady() {
 		return false, map[string]any{"code": "INTERNAL_ERROR", "error": "AgentServer not ready"}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), lifecycleForwardTimeoutSeconds)
+	ctx, cancel := context.WithTimeout(context.Background(), lifecycleForwardTimeout)
 	defer cancel()
 	env := e2a.E2AFromAgentFields(reqID,
 		e2a.WithFieldSessionID(sessionID),
@@ -318,7 +318,7 @@ func (r *lifecycleHandlerRegistry) watch(done chan struct{}) {
 	}
 	revisions := map[revisionKey]int{}
 	first := true
-	ticker := time.NewTicker(lifecycleWatchIntervalSeconds)
+	ticker := time.NewTicker(lifecycleWatchInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -446,7 +446,7 @@ func completedSessionIDs(payload map[string]any) []string {
 		}
 		accepted, hasAccepted := item["accepted"].(bool)
 		finalizing, hasFinalizing := item["finalizing"].(bool)
-		if hasAccepted && accepted && (!hasFinalizing || finalizing != false) {
+		if hasAccepted && accepted && (!hasFinalizing || finalizing) {
 			// Python: accepted 且 finalizing is not False → 尚未真正收尾
 			continue
 		}

@@ -2406,7 +2406,7 @@ func (sm *SkillManager) HandleSkillsImportUpload(ctx context.Context, params map
 	if err != nil {
 		return skillUploadFailure(skillErrInvalidPkg, "创建导入临时目录失败: "+err.Error())
 	}
-	defer os.RemoveAll(tmpDir)
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 
 	if err := extractZIP(abs, tmpDir); err != nil {
 		return skillUploadFailure(skillErrInvalidPkg, "解压上传包失败: "+err.Error())

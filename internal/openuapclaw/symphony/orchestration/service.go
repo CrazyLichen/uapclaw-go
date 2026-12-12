@@ -454,11 +454,9 @@ func (s *OrchestrationService) matcherIdentity() (map[string]any, error) {
 				buildIdentity, _ := sourceSnapshot["symphony_graph_build"].(map[string]any)
 				if buildIdentity != nil {
 					storedIdentity, _ := buildIdentity["matcher"].(map[string]any)
-					if storedIdentity != nil {
-						for key, value := range storedIdentity {
-							if _, exists := identity[key]; !exists {
-								identity[key] = value
-							}
+					for key, value := range storedIdentity {
+						if _, exists := identity[key]; !exists {
+							identity[key] = value
 						}
 					}
 				}
@@ -686,9 +684,7 @@ func (s *OrchestrationService) buildDone() bool {
 
 // resolveProgressCallback 进度回调二选一（对齐 service.py:594 _resolve_progress_callback）。
 func resolveProgressCallback(progress, progressCallback ProgressCallback) ProgressCallback {
-	if progress != nil && progressCallback != nil && progressReflectSame(progress, progressCallback) {
-		// Python 互斥校验省略（Go 无法比较函数值等价性；同传两非 nil 回调取 progress）
-	}
+	// Python 互斥校验省略（Go 无法比较函数值等价性；同传两非 nil 回调取 progress）
 	if progress != nil {
 		return progress
 	}
@@ -897,7 +893,7 @@ func (d *buildProgressDispatcher) run() {
 			if !ok || queued.item == nil {
 				return
 			}
-			d.deliverSync(queued.item)
+			_ = d.deliverSync(queued.item)
 			if queued.completion != nil {
 				queued.completion <- nil
 			}

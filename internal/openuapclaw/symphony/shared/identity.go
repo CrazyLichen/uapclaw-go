@@ -273,7 +273,7 @@ func NormalizeEndpoint(value string) string {
 		hostname = "[" + hostname + "]"
 	}
 	port := parsed.Port()
-	if port != "" && !((scheme == "https" && port == "443") || (scheme == "http" && port == "80")) {
+	if port != "" && (scheme != "https" || port != "443") && (scheme != "http" || port != "80") {
 		hostname = hostname + ":" + port
 	}
 	query := ""

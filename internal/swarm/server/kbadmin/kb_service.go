@@ -541,11 +541,9 @@ func (f *RetrievalKBFactory) DeleteCollection(ctx context.Context, kbID string) 
 			return fmt.Errorf("删除 kb collection 失败: %w", err)
 		}
 		_ = store.Close()
-	} else {
-		// milvus provider 无本地 store 登记（collection 由 milvus 服务端管理），
-		// 本地 DeleteTable 不适用；未登记（域重建后删除）同样无本地 store——
-		// 目录清理照常执行（幂等）
 	}
+	// milvus provider（及未登记——域重建后删除）无本地 store，本地 DeleteTable
+	// 不适用；目录清理照常执行（幂等）
 	if f.dataDir != "" {
 		if err := os.RemoveAll(filepath.Join(f.dataDir, kbID)); err != nil {
 			logger.Warn(logComponent).Str("kb_id", kbID).Err(err).

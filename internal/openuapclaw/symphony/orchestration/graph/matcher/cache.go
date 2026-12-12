@@ -117,7 +117,7 @@ type CachedLookup struct {
 // LoadMany 批量查缓存（对齐 cache.py:59 load_many，步骤顺序不变）。
 func (c *RelationMatchCache) LoadMany(candidates []*models.RelationCandidate) []CachedLookup {
 	c.lock.Lock()
-	c.processLock.Lock()
+	c.processLock.Lock() //nolint:errcheck // 互斥锁 Lock 恒返回 nil
 	loaded, _ := c.loadLocked()
 	merged := mergeRecords(loaded, c.pending)
 	c.records = merged
@@ -127,7 +127,7 @@ func (c *RelationMatchCache) LoadMany(candidates []*models.RelationCandidate) []
 		matches, diagnostics, ok := decodeRecord(record)
 		records[i] = CachedLookup{Matches: matches, Diagnostics: diagnostics, Found: ok}
 	}
-	c.processLock.Unlock()
+	c.processLock.Unlock() //nolint:errcheck // 互斥锁 Unlock 恒返回 nil
 	c.lock.Unlock()
 	return records
 }
@@ -161,8 +161,8 @@ func (c *RelationMatchCache) Store(candidate *models.RelationCandidate, matches 
 func (c *RelationMatchCache) Flush() error {
 	c.lock.Lock()
 	defer c.lock.Unlock()
-	c.processLock.Lock()
-	defer c.processLock.Unlock()
+	c.processLock.Lock() //nolint:errcheck // 互斥锁 Lock 恒返回 nil
+	defer func() { _ = c.processLock.Unlock() }()
 	if len(c.pending) == 0 {
 		return nil
 	}

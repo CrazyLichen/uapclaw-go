@@ -132,7 +132,7 @@ func readNextEventFrame(t *testing.T, conn *websocket.Conn, timeout time.Duratio
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		frame := readFrame(t, conn, deadline.Sub(time.Now()))
+		frame := readFrame(t, conn, time.Until(deadline))
 		if frame["type"] == "event" {
 			name, _ := frame["event"].(string)
 			return frame, name

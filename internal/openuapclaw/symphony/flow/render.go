@@ -304,7 +304,7 @@ func skillpackChain(structure map[string]any) ([]string, []map[string]string, er
 	}
 	nodes, _ := structure["nodes"].(map[string]any)
 	rawEdges, isList := structure["edges"].([]any)
-	if nodes == nil || len(nodes) < 2 || !isList {
+	if len(nodes) < 2 || !isList {
 		return nil, nil, &SkillPackNotInstallableError{"recipe is not a Skill chain"}
 	}
 	memberIDs := map[string]struct{}{}

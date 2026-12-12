@@ -6,6 +6,7 @@ package skill
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -43,7 +44,7 @@ func TestSkillsImportUpload_导入zip成功(t *testing.T) {
 	tmpDir := t.TempDir()
 	sm := NewSkillManager(tmpDir)
 	zipPath := writeSkillZip(t, tmpDir, "demo.zip", "demo-skill")
-	result, err := sm.HandleSkillsImportUpload(nil, map[string]any{"path": zipPath, "overwrite": false})
+	result, err := sm.HandleSkillsImportUpload(context.TODO(), map[string]any{"path": zipPath, "overwrite": false})
 	if err != nil {
 		t.Fatalf("err=%v result=%v", err, result)
 	}
@@ -67,7 +68,7 @@ func TestSkillsImportUpload_仅接受zip(t *testing.T) {
 		if err := os.WriteFile(path, []byte("data"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		result, _ := sm.HandleSkillsImportUpload(nil, map[string]any{"path": path})
+		result, _ := sm.HandleSkillsImportUpload(context.TODO(), map[string]any{"path": path})
 		if result["success"] != false || result["code"] != skillErrInvalidPkg {
 			t.Fatalf("name=%s result=%v", name, result)
 		}
@@ -78,15 +79,15 @@ func TestSkillsImportUpload_同名冲突(t *testing.T) {
 	tmpDir := t.TempDir()
 	sm := NewSkillManager(tmpDir)
 	zipPath := writeSkillZip(t, tmpDir, "demo.zip", "demo-skill")
-	if _, err := sm.HandleSkillsImportUpload(nil, map[string]any{"path": zipPath, "overwrite": false}); err != nil {
+	if _, err := sm.HandleSkillsImportUpload(context.TODO(), map[string]any{"path": zipPath, "overwrite": false}); err != nil {
 		t.Fatal(err)
 	}
-	result, _ := sm.HandleSkillsImportUpload(nil, map[string]any{"path": zipPath, "overwrite": false})
+	result, _ := sm.HandleSkillsImportUpload(context.TODO(), map[string]any{"path": zipPath, "overwrite": false})
 	if result["success"] != false || result["code"] != skillErrAlreadyExists {
 		t.Fatalf("result=%v", result)
 	}
 	// overwrite=true 覆盖成功
-	result, _ = sm.HandleSkillsImportUpload(nil, map[string]any{"path": zipPath, "overwrite": true})
+	result, _ = sm.HandleSkillsImportUpload(context.TODO(), map[string]any{"path": zipPath, "overwrite": true})
 	if result["success"] != true {
 		t.Fatalf("overwrite result=%v", result)
 	}
@@ -94,11 +95,11 @@ func TestSkillsImportUpload_同名冲突(t *testing.T) {
 
 func TestSkillsImportUpload_路径缺失或不存在(t *testing.T) {
 	sm := NewSkillManager(t.TempDir())
-	result, _ := sm.HandleSkillsImportUpload(nil, map[string]any{})
+	result, _ := sm.HandleSkillsImportUpload(context.TODO(), map[string]any{})
 	if result["code"] != skillErrInvalidPkg {
 		t.Fatalf("empty path result=%v", result)
 	}
-	result, _ = sm.HandleSkillsImportUpload(nil, map[string]any{"path": "/no/such/file.zip"})
+	result, _ = sm.HandleSkillsImportUpload(context.TODO(), map[string]any{"path": "/no/such/file.zip"})
 	if result["code"] != skillErrInvalidPkg {
 		t.Fatalf("missing path result=%v", result)
 	}

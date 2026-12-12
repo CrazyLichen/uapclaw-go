@@ -442,9 +442,9 @@ func (s *SkillFolderScanner) hashSafeAssets(skillRoot, scanRoot, expectedEntrypo
 			for {
 				n, rerr := file.Read(buf)
 				if n > 0 {
-					digest.Write(buf[:n])
+					_, _ = digest.Write(buf[:n])
 					if isEntrypoint {
-						entrypointDigest.h.Write(buf[:n])
+						_, _ = entrypointDigest.h.Write(buf[:n])
 					}
 					bytesRead += int64(n)
 				}
@@ -601,7 +601,7 @@ func (s *SkillFolderScanner) collectSafeAssetPaths(skillRoot, scanRoot string, b
 	}
 	sort.Slice(assets, func(i, j int) bool {
 		a, b := assets[i].path, assets[j].path
-		if strings.ToLower(a) != strings.ToLower(b) {
+		if !strings.EqualFold(a, b) {
 			return strings.ToLower(a) < strings.ToLower(b)
 		}
 		return a < b
@@ -677,7 +677,7 @@ func (s *SkillFolderScanner) discoverEntrypoints(root string, budget *scanBudget
 	}
 	sort.Slice(entrypoints, func(i, j int) bool {
 		a, b := relativeDisplay(entrypoints[i], root), relativeDisplay(entrypoints[j], root)
-		if strings.ToLower(a) != strings.ToLower(b) {
+		if !strings.EqualFold(a, b) {
 			return strings.ToLower(a) < strings.ToLower(b)
 		}
 		return a < b

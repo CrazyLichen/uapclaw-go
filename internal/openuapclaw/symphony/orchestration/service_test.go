@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
@@ -182,7 +183,7 @@ func TestVersionID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("versionID 失败: %v", err)
 	}
-	if !filepath.HasPrefix(version, "20261212T080000") && !startsWith(version, "20261212T08") {
+	if !strings.HasPrefix(version, "20261212T080000") && !startsWith(version, "20261212T08") {
 		t.Errorf("时间戳格式不符: %v", version)
 	}
 	if len(version) < 20 {

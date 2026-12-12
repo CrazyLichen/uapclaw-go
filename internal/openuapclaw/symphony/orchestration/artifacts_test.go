@@ -216,7 +216,9 @@ func TestGraphArtifactStore_validateSchema(t *testing.T) {
 
 // TestFilterDisabledGraphArtifacts_lookup联动裁剪
 func TestFilterDisabledGraphArtifacts_lookup联动裁剪(t *testing.T) {
-	arts, err := LoadGraphArtifacts("", "")
+	var arts *GraphArtifacts
+	var err error
+	_, err = LoadGraphArtifacts("", "")
 	if err == nil {
 		t.Fatal("空根应报错")
 	}

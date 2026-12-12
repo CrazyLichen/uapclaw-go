@@ -103,7 +103,7 @@ func (e *TraceFileExporter) appendLines(filePath string, lines []string) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	var builder strings.Builder
 	for _, line := range lines {
 		builder.WriteString(line)

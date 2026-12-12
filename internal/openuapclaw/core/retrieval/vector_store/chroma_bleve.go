@@ -398,8 +398,8 @@ func (s *ChromaBleveStore) hydrateMetadataByID(ctx context.Context,
 	for _, hit := range hits {
 		ids = append(ids, chromav2.DocumentID(hit.ID))
 	}
-	gr, err := collection.Get(ctx, chromav2.WithIDsGet(ids...),
-		chromav2.WithIncludeGet(chromav2.IncludeMetadatas))
+	gr, err := collection.Get(ctx, chromav2.WithIDs(ids...),
+		chromav2.WithInclude(chromav2.IncludeMetadatas))
 	if err != nil {
 		logger.Warn(logComponent).
 			Str("method", "SparseSearch").

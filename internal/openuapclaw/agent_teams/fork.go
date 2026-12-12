@@ -162,11 +162,9 @@ func NormalizeForkMessageValues(messages []any) []llmschema.BaseMessage {
 		case map[string]any:
 			// Python: decode_message(message)（fork.py:165-168）——
 			// 畸形持久化消息整体退化返回 nil
-			decoded := vcs.DecodeMessage(m)
-			if decoded == nil {
-				return nil
-			}
-			normalized = append(normalized, decoded)
+			// Python: decode_message 畸形消息返回 None → 整体退化 nil（fork.py:165-168）。
+			// Go 的 vcs.DecodeMessage 全路径返回具体消息（不可达 nil），无退化分支。
+			normalized = append(normalized, vcs.DecodeMessage(m))
 		default:
 			// Python: else: return None（fork.py:169-171）
 			return nil

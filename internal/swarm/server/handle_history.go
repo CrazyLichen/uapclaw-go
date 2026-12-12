@@ -391,9 +391,8 @@ func getConversationHistoryCursor(
 	}
 	normalizedSubagent := strings.TrimSpace(subagentID)
 	cursorGiven := true
-	if strings.TrimSpace(cursor) == "" {
-		// 空串视作首页（Python :8599-8600 同语义；ReadHistoryCursorPage 内部再兜底）
-	}
+	// 空串视作首页（Python :8599-8600 同语义；ReadHistoryCursorPage 内部再兜底）
+	_ = strings.TrimSpace(cursor)
 	page, err := session.ReadHistoryCursorPage(
 		sessionID, cursor, cursorGiven, limit, isRestorableHistoryRecord, normalizedSubagent)
 	if err != nil {

@@ -330,8 +330,8 @@ func htmlList(sel *goquery.Selection, tag string, depth int) string {
 	idx := 0
 	sel.Contents().Each(func(_ int, s *goquery.Selection) {
 		name := strings.ToLower(goquery.NodeName(s))
-		switch {
-		case name == "li":
+		switch name {
+		case "li":
 			idx++
 			marker := "- "
 			if ordered {
@@ -351,7 +351,7 @@ func htmlList(sel *goquery.Selection, tag string, depth int) string {
 				}
 			})
 			b.WriteString(indent + marker + text + nested + "\n")
-		case name == "ul" || name == "ol":
+		case "ul", "ol":
 			if n := htmlList(s, name, depth+1); n != "" {
 				b.WriteString(n + "\n")
 			}

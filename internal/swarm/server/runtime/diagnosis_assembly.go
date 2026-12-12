@@ -258,9 +258,10 @@ func sideNeighbor(wkb *knowledgebase.GraphKnowledgeBase, side string) settle.Ent
 		// 归档增强：实体池优先（实体名单独嵌入，比对维度=实体 vs 实体——
 		// 旧整条边 caption 比对被根因文本稀释，表象同根因不同时归一系统性失效）
 		kind := side
-		if side == "subject" {
+		switch side {
+		case "subject":
 			kind = "symptom"
-		} else if side == "object" {
+		case "object":
 			kind = "root_cause"
 		}
 		res, err := wkb.SearchEntities(ctx, text, topK, kind)
