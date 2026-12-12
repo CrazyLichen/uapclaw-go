@@ -2,6 +2,7 @@ package observability
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/exporters"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 )
 
@@ -163,7 +165,7 @@ func TestParseOTLPEndpoint(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			hostPort, urlPath, insecure := parseOTLPEndpoint(c.in)
+			hostPort, urlPath, insecure := ParseOTLPEndpoint(c.in)
 			assert.Equal(t, c.wantHostPort, hostPort)
 			assert.Equal(t, c.wantPath, urlPath)
 			assert.Equal(t, c.wantInsecure, insecure)
@@ -249,4 +251,56 @@ func TestInitObservability_env覆盖开启(t *testing.T) {
 	cfg.GlobalInstrumentEnable = false
 	require.NoError(t, InitObservability(cfg))
 	require.True(t, otelcommon.Instrumented(), "env=on 应覆盖 config=false 置位")
+}
+
+// TestBuildExporter_File 返回投影包裹的文件导出器（22.2）。
+func TestBuildExporter_File(t *testing.T) {
+	dir := t.TempDir()
+	cfg := DefaultObservabilityConfig()
+	cfg.Exporter = "file"
+	cfg.TracesDir = dir
+	cfg.FileRetentionDays = 1
+
+	exporter, err := buildExporter(cfg, nil)
+	if err != nil {
+		t.Fatalf("build file exporter 失败: %v", err)
+	}
+	wrapper, ok := exporter.(*exporters.TransformingSpanExporter)
+	if !ok {
+		t.Fatalf("期望 *exporters.TransformingSpanExporter，实际 %T", exporter)
+	}
+	inner, ok := wrapper.Exporter().(*TraceFileExporter)
+	if !ok {
+		t.Fatalf("期望内层 *TraceFileExporter，实际 %T", wrapper.Exporter())
+	}
+	if _, statErr := os.Stat(dir); statErr != nil {
+		t.Fatalf("traces_dir 未创建: %v", statErr)
+	}
+	_ = inner
+}
+
+// TestBuildExporter_Langfuse 返回投影包裹的 OTLP HTTP 导出器（22.2）。
+func TestBuildExporter_Langfuse(t *testing.T) {
+	cfg := DefaultObservabilityConfig()
+	cfg.Exporter = "langfuse"
+	cfg.Endpoint = "http://localhost:4318/api/public/otel/v1/traces"
+	cfg.LangfusePublicKey = "pk"
+	cfg.LangfuseSecretKey = "sk"
+
+	exporter, err := buildExporter(cfg, nil)
+	if err != nil {
+		t.Fatalf("build langfuse exporter 失败: %v", err)
+	}
+	if _, ok := exporter.(*exporters.TransformingSpanExporter); !ok {
+		t.Fatalf("期望 *exporters.TransformingSpanExporter，实际 %T", exporter)
+	}
+}
+
+// TestBuildExporter_不支持类型 报错文案保持既有语义。
+func TestBuildExporter_不支持类型(t *testing.T) {
+	cfg := DefaultObservabilityConfig()
+	cfg.Exporter = "unknown"
+	if _, err := buildExporter(cfg, nil); err == nil {
+		t.Fatal("期望报错")
+	}
 }

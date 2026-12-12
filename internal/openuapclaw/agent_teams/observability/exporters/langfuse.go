@@ -120,10 +120,8 @@ func BuildLangfuseAuthHeaders(publicKey, secretKey string, ingestionVersion int)
 }
 
 // LangfuseExporterParams langfuse 发运 exporter 的全部构造参数
-// （父包 setup.go 组装；exporters 包不反向 import 父包）。
+// （endpoint 解析后的三值由父包 ParseOTLPEndpoint 传入；exporters 包不反向 import 父包）。
 type LangfuseExporterParams struct {
-	// Endpoint Langfuse OTLP HTTP 路由（.../api/public/otel/v1/traces 语义）
-	Endpoint string
 	// PublicKey/SecretKey Basic auth 双 key
 	PublicKey string
 	SecretKey string
