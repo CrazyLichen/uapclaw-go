@@ -125,3 +125,79 @@ func TestSaveState_原子写与读回(t *testing.T) {
 	_, err := os.Stat(StatePath() + ".tmp")
 	assert.True(t, os.IsNotExist(err))
 }
+
+// ───────────────────────── 写侧（upsert/remove/set_state/record_to_mcp_entry/set_enabled） ─────────────────────────
+
+func TestUpsertMcpRecord_首插默认enabledFalse(t *testing.T) {
+	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	rec, err := UpsertMcpRecord("my-mcp", map[string]any{
+		"transport": "stdio", "command": "/bin/true",
+	}, UpsertOptions{State: "registered"})
+	require.NoError(t, err)
+	require.Equal(t, false, rec["enabled"])
+	require.Equal(t, "registered", rec["state"])
+	require.Equal(t, "registered", GetMcpRecord("my-mcp")["state"])
+}
+
+func TestUpsertMcpRecord_更新保留enabled除非显式传入(t *testing.T) {
+	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	_, err := UpsertMcpRecord("m", map[string]any{"transport": "stdio", "command": "x"}, UpsertOptions{})
+	require.NoError(t, err)
+	_, err = UpsertMcpRecord("m", map[string]any{"command": "y"}, UpsertOptions{State: "connected"})
+	require.NoError(t, err)
+	require.Equal(t, false, GetMcpRecord("m")["enabled"]) // 保留
+	_, err = UpsertMcpRecord("m", map[string]any{}, UpsertOptions{State: "connected", Enabled: ptrBool(true)})
+	require.NoError(t, err)
+	require.Equal(t, true, GetMcpRecord("m")["enabled"])
+}
+
+func TestUpsertMcpRecord_空名报错(t *testing.T) {
+	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	_, err := UpsertMcpRecord("  ", map[string]any{}, UpsertOptions{})
+	require.Error(t, err)
+}
+
+func TestRemoveMcpRecord_返回被删记录(t *testing.T) {
+	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	setState(t, sampleState())
+	removed := RemoveMcpRecord("mcp-a")
+	require.NotNil(t, removed)
+	require.Nil(t, GetMcpRecord("mcp-a"))
+	require.Nil(t, RemoveMcpRecord("absent"))
+	require.Nil(t, RemoveMcpRecord(""))
+}
+
+func TestSetMcpState_翻转与缺失报错(t *testing.T) {
+	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	setState(t, sampleState())
+	require.NoError(t, SetMcpState("mcp-c", "connected"))
+	require.Equal(t, "connected", GetMcpRecord("mcp-c")["state"])
+	require.Error(t, SetMcpState("absent", "connected"))
+	require.Error(t, SetMcpState("", "connected"))
+}
+
+func TestSetMcpEnabled_翻转保持连接态(t *testing.T) {
+	t.Setenv("UAPCLAW_HOME", t.TempDir())
+	setState(t, sampleState())
+	require.NoError(t, SetMcpEnabled("mcp-a", true))
+	require.Equal(t, true, GetMcpRecord("mcp-a")["enabled"])
+	require.Equal(t, "connected", GetMcpRecord("mcp-a")["state"])
+	require.Error(t, SetMcpEnabled("absent", true))
+}
+
+func TestRecordToMcpEntry_无host返回nil_有host携带字段(t *testing.T) {
+	require.Nil(t, RecordToMcpEntry("s", map[string]any{"skills": []any{"a"}}))
+	entry := RecordToMcpEntry("s", map[string]any{
+		"transport": "streamable-http", "url": "http://x", "headers": map[string]any{"A": "b"},
+		"timeout_s": 600, "server_id_scope": "mcp:s", "enabled": true, "command": nil,
+	})
+	require.NotNil(t, entry)
+	require.Equal(t, "streamable-http", entry["transport"])
+	require.Equal(t, "http://x", entry["url"])
+	require.Equal(t, "mcp:s", entry["server_id_scope"])
+	require.Equal(t, true, entry["enabled"])
+	_, hasCommand := entry["command"] // None 字段不携带
+	require.False(t, hasCommand)
+}
+
+func ptrBool(v bool) *bool { return &v }

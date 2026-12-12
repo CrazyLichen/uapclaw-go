@@ -1,11 +1,12 @@
-// Package mcp 内 state_store——MCP 连接状态存储读取侧。
-// 对齐 Python state_store.py 读取侧全量（:1-250）+ _save 原语（:107-119）；
-// 写侧 upsert_mcp_record/remove_mcp_record/set_mcp_state/mounts 消费方是
-// MCP 连接章节 ⤵️（缺口 10.3.31g，本批未迁）。
+// Package mcp 内 state_store——MCP 连接状态存储读写全量。
+// 对齐 Python state_store.py 全量（:1-425）；_register_common_provider 以
+// RegisterToCommon（mcp_state 能力域）等价落地。2026-12-12 自定义 MCP 连接器
+// 批补齐写侧，原缺口 10.3.31g 销账。
 package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/common"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -36,7 +38,24 @@ const (
 // "尚未连接"，下次 reload 重试即修正）。Python _lock 等价。
 var stateMu sync.RWMutex
 
+// mcpStateRegisterOnce mcp_state 域一次性注册（Python: _register_common_provider
+// :432-442 import 即注册；Go 侧按 team_binding_store 惯例在首次取用点注册，
+// 消费方经 common.Provider("mcp_state") 断言方法集）。
+var mcpStateRegisterOnce sync.Once
+
 // ──────────────────────────── 结构体 ────────────────────────────
+
+// UpsertOptions UpsertMcpRecord 的可选参数（Python 关键字参数展开）。
+type UpsertOptions struct {
+	// State 连接态，缺省 "connected"（Python state 参数默认值）。
+	State string
+	// IntegrationType 集成类型，nil 不触碰既有值。
+	IntegrationType *string
+	// Skills 捆绑技能名单，nil 不触碰既有值。
+	Skills []string
+	// Enabled TUI/全局默认开关，nil 不触碰既有值。
+	Enabled *bool
+}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
@@ -179,6 +198,205 @@ func SaveState(state map[string]any) {
 			Str("path", p).
 			Msg("[mcp.state] failed to write")
 	}
+}
+
+// UpsertMcpRecord 插入或更新一条 MCP 记录。entry 是 build_config_entry 结果
+// （或自定义 MCP dict），其 transport/url/headers/command/args/env 字段原样存储
+// （占位符保留给 CredentialStore 解析）。
+// Python: upsert_mcp_record（state_store.py:272-319）。首插 enabled 默认 False
+// （仅 TUI 读；web 忽略），更新时除非显式传入否则保留原值。
+func UpsertMcpRecord(name string, entry map[string]any, opts UpsertOptions) (map[string]any, error) {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return nil, errors.New("mcp name is required")
+	}
+	state := opts.State
+	if state == "" {
+		state = "connected"
+	}
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	st := loadState()
+	cons, _ := st["mcp"].(map[string]any)
+	if cons == nil {
+		cons = map[string]any{}
+		st["mcp"] = cons
+	}
+	prior, hasPrior := cons[n]
+	var record map[string]any
+	if m, ok := prior.(map[string]any); ok && hasPrior {
+		record = make(map[string]any, len(m)+8)
+		for k, v := range m {
+			record[k] = v
+		}
+	} else {
+		record = map[string]any{}
+	}
+	// 首插默认 enabled=False；后续 upsert 除非显式传入否则保留。
+	if _, ok := record["enabled"]; !ok && !hasPrior {
+		record["enabled"] = false
+	}
+	// 合并 entry 的连接字段（占位符原样保留）。
+	for _, k := range []string{"transport", "url", "headers", "command", "args", "env",
+		"timeout_s", "server_id_scope"} {
+		if v, ok := entry[k]; ok {
+			record[k] = v
+		}
+	}
+	record["state"] = state
+	if opts.IntegrationType != nil {
+		record["integration_type"] = *opts.IntegrationType
+	}
+	if opts.Skills != nil {
+		record["skills"] = append([]string{}, opts.Skills...)
+	}
+	if opts.Enabled != nil {
+		record["enabled"] = *opts.Enabled
+	}
+	cons[n] = record
+	SaveState(st)
+	out := make(map[string]any, len(record))
+	for k, v := range record {
+		out[k] = v
+	}
+	return out, nil
+}
+
+// RemoveMcpRecord 删除一条 MCP 记录，返回被删记录或 nil。
+// Python: remove_mcp_record（:322-333）。
+func RemoveMcpRecord(name string) map[string]any {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return nil
+	}
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	st := loadState()
+	cons, _ := st["mcp"].(map[string]any)
+	removed, ok := cons[n]
+	if !ok {
+		return nil
+	}
+	delete(cons, n)
+	SaveState(st)
+	rec, _ := removed.(map[string]any)
+	return rec
+}
+
+// SetMcpState 翻转 MCP 的连接态（如 registered → connected）。
+// connect_mcp 对定义已落在 state.json 的自定义 MCP 只翻态，定义字段不动。
+// Python: set_mcp_state（:336-353）。缺失报 KeyError 等价 error。
+func SetMcpState(name, state string) error {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return errors.New("mcp name is required")
+	}
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	st := loadState()
+	cons, _ := st["mcp"].(map[string]any)
+	rec, ok := cons[n].(map[string]any)
+	if !ok {
+		return errors.New("mcp '" + n + "' not found in state")
+	}
+	rec["state"] = strings.TrimSpace(state)
+	SaveState(st)
+	return nil
+}
+
+// RecordToMcpEntry 把 state.json 的 MCP 记录转成 mcp.servers 形状的 dict。
+// 与 build_config_entry 产物同形，get_mcp_servers 据此把 state.json MCP 并入
+// config.yaml 同一列表。skill-only MCP（无 transport/url/command）返回 nil——
+// 没有 MCP server 可注册，不得进合并列表。Python: record_to_mcp_entry（:356-388）。
+func RecordToMcpEntry(name string, record map[string]any) map[string]any {
+	n := strings.TrimSpace(name)
+	hasMcpHost := strOfAny(record["transport"]) != "" ||
+		strOfAny(record["url"]) != "" ||
+		strOfAny(record["command"]) != ""
+	if !hasMcpHost {
+		return nil
+	}
+	entry := map[string]any{"name": n}
+	transport := strOfAny(record["transport"])
+	if transport == "" {
+		transport = "streamable-http"
+	}
+	entry["transport"] = transport
+	for _, k := range []string{"url", "headers", "command", "args", "env",
+		"timeout_s", "server_id_scope"} {
+		if v, ok := record[k]; ok && v != nil {
+			entry[k] = v
+		}
+	}
+	// enabled 是 TUI 专用；原样携带（缺省旧记录在读侧按 False 处理）。
+	if _, ok := record["enabled"]; ok {
+		entry["enabled"] = record["enabled"] == true
+	}
+	return entry
+}
+
+// SetMcpEnabled 翻转 MCP 的 TUI/全局默认 enabled 标志（连接态不变）。
+// 仅 TUI 读 enabled；web 按 chat.send 的 mcp 字段加载。Python: set_mcp_enabled（:391-408）。
+func SetMcpEnabled(name string, enabled bool) error {
+	n := strings.TrimSpace(name)
+	if n == "" {
+		return errors.New("mcp name is required")
+	}
+	stateMu.Lock()
+	defer stateMu.Unlock()
+	st := loadState()
+	cons, _ := st["mcp"].(map[string]any)
+	rec, ok := cons[n].(map[string]any)
+	if !ok {
+		return errors.New("mcp '" + n + "' not found in state")
+	}
+	rec["enabled"] = enabled
+	SaveState(st)
+	return nil
+}
+
+// McpStateProvider mcp_state 能力域 facade——把本包模块级函数收敛成一个
+// 结构体注册给 common 注入点（Python 注册的是模块本体；Go 按方法集断言惯例
+// 落成结构体）。Python: state_store.py __all__ 全量。
+type McpStateProvider struct{}
+
+// ReadState 读 state.json（read_mcp_state）。
+func (McpStateProvider) ReadState() map[string]any { return ReadMcpState() }
+
+// Record 取单条记录（get_mcp_record）。
+func (McpStateProvider) Record(name string) map[string]any { return GetMcpRecord(name) }
+
+// Upsert 插入或更新记录（upsert_mcp_record）。
+func (p McpStateProvider) Upsert(name string, entry map[string]any, opts UpsertOptions) (map[string]any, error) {
+	return UpsertMcpRecord(name, entry, opts)
+}
+
+// Remove 删除记录（remove_mcp_record）。
+func (McpStateProvider) Remove(name string) map[string]any { return RemoveMcpRecord(name) }
+
+// SetState 翻转连接态（set_mcp_state）。
+func (McpStateProvider) SetState(name, state string) error { return SetMcpState(name, state) }
+
+// SetEnabled 翻转 TUI enabled 标志（set_mcp_enabled）。
+func (McpStateProvider) SetEnabled(name string, enabled bool) error { return SetMcpEnabled(name, enabled) }
+
+// Entry 记录转 mcp.servers 形状（record_to_mcp_entry）。
+func (McpStateProvider) Entry(name string, record map[string]any) map[string]any {
+	return RecordToMcpEntry(name, record)
+}
+
+// Connected 存活 MCP 全集（list_connected_mcps）。
+func (McpStateProvider) Connected() []map[string]any { return ListConnectedMcps() }
+
+// Registered 自定义 MCP 全集（list_registered_mcps）。
+func (McpStateProvider) Registered() []map[string]any { return ListRegisteredMcps() }
+
+// RegisterToCommon 注册 mcp_state 能力域（幂等）。
+// Python: _register_common_provider（:432-442）。
+func RegisterToCommon() {
+	mcpStateRegisterOnce.Do(func() {
+		common.Register("mcp_state", McpStateProvider{})
+	})
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
