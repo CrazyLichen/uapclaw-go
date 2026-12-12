@@ -257,6 +257,14 @@ func (f *RetrievalKBFactory) GraphStrategy(kbID string) string {
 	return f.configs[kbID].GraphStrategy
 }
 
+// GraphKeywordExtraction 读取库级关键词抽取开关（config_json
+// graph_keyword_extraction；未登记回落 false = 嵌入直查默认）。
+func (f *RetrievalKBFactory) GraphKeywordExtraction(kbID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.configs[kbID].GraphKeywordExtraction
+}
+
 // CreateKnowledgeBase 构造检索用 KB 实例（30.6b spec §2；读侧组件取 factory
 // 缓存单例，与 CreateIndexer 同源——不新建装配路径）。kbType 由调用方从
 // kb_info 行传入（factory 不读台账，保持单一职责）。

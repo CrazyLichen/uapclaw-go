@@ -60,8 +60,8 @@ func NewGraphSearchStrategy(name string, g *GraphRetriever) (GraphSearchStrategy
 
 1. **图存储**：LightRAG NetworkXStorage/内存图 + 节点度数 → Go 用实体/关系向量 collection + 关系行过滤查询近似度数。回收条件：KB 规模超十万级三元组、邻边查询延迟超标时引入专用图存储。
 2. **边排序**：LightRAG get_ranked_edges_batch 按（全图度数 rank, weight）→ Go 按邻边行数（局部度数）+ weight。同回收条件。
-3. **关键词抽取降级**：LLM 缺失/失败时 query 全文直查实体/关系库（LightRAG 无此路径）。
-4. **实体描述聚合**：拼接去重，非 LLM 摘要（LightRAG _summarize_descriptions）；回收条件=聚合描述过长稀释嵌入时升级。
+3. **关键词抽取开关（2026-12-12 拍板升级）**：`graph_keyword_extraction`（默认 **false**）——运维实测 LLM 抽取单查询 1.5~110s 长尾在线不可接受，嵌入直查（query 全文嵌入实体/关系库）成为默认；true 时走 keywords_extraction LLM 抽取（LightRAG 原路径）。LLM 缺失/失败时同样回落 query 全文直查。
+4. **实体描述聚合**（2026-12-12 回收）：聚合条数 < DEFAULT_FORCE_LLM_SUMMARY_ON_MERGE（8）拼接去重；达阈值且 llmClient 可用走 LLM 摘要（summarize_entity_descriptions 提示词逐字复制，graph_summarize_prompts.go）——对齐 LightRAG _summarize_descriptions 短列表退出分支。
 5. **产物形态**：LightRAG 产出拼接文本上下文（_build_context_str）→ Go 产出 RetrievalResult 列表（现有 RRF/rerank/parent 编排消费），上下文拼装仍由诊断链 settle/polish 承担。
 6. **chunk 选择配额**：`max_related_chunks` 默认对齐 LightRAG DEFAULT_RELATED_CHUNK_NUMBER（5）。
 7. **跨调用合并**：LightRAG merge 先读既有节点/边再并集合并 → Go 单调用内聚合、跨调用覆盖（增量重建语义）；回收条件=增量索引常态化后补读-改-写合并。

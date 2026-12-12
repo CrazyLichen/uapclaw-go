@@ -117,11 +117,11 @@ func (f *oneHopLLM) lastPrompt() string {
 // TestGraphStrategy_工厂分发 空串回落 beam / one_hop 构造 / 未知名报错。
 func TestGraphStrategy_工厂分发(t *testing.T) {
 	g := NewGraphRetriever()
-	beam, err := NewGraphSearchStrategy("", g)
+	beam, err := NewGraphSearchStrategy("", g, false)
 	require.NoError(t, err)
 	assert.Equal(t, GraphStrategyBeam, beam.Name())
 
-	oneHop, err := NewGraphSearchStrategy(GraphStrategyOneHop, g)
+	oneHop, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false)
 	require.NoError(t, err)
 	assert.Equal(t, GraphStrategyOneHop, oneHop.Name())
 	oh, ok := oneHop.(*OneHopStrategy)
@@ -129,16 +129,34 @@ func TestGraphStrategy_工厂分发(t *testing.T) {
 	assert.Equal(t, chunkPickMethodVector, oh.chunkPickMethod)
 	assert.Equal(t, defaultRelatedChunkNumber, oh.maxRelatedChunks)
 
-	_, err = NewGraphSearchStrategy("ppr", g)
+	_, err = NewGraphSearchStrategy("ppr", g, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Unsupported graph_strategy")
+}
+
+// TestGraphStrategy_关键词开关 keywordExtraction 开关控制 OneHop LLM 注入
+// （false=嵌入直查默认——llm 不注入即使 g.llm 有值；true=keywords_extraction）。
+func TestGraphStrategy_关键词开关(t *testing.T) {
+	g := NewGraphRetriever(WithGraphLLMClient(&oneHopLLM{}))
+
+	off, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false)
+	require.NoError(t, err)
+	ohOff, ok := off.(*OneHopStrategy)
+	require.True(t, ok)
+	assert.Nil(t, ohOff.llm, "开关关闭时不得注入 LLM（嵌入直查默认）")
+
+	on, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, true)
+	require.NoError(t, err)
+	ohOn, ok := on.(*OneHopStrategy)
+	require.True(t, ok)
+	assert.NotNil(t, ohOn.llm, "开关打开时注入 g.llm")
 }
 
 // TestGraphStrategy_BeamExpand委托 beam 策略展开走 GraphExpansion 现路径
 // （空 chunks + 非 sparse 模式 → 原样 nil；行为与工厂引入前一致）。
 func TestGraphStrategy_BeamExpand委托(t *testing.T) {
 	g := NewGraphRetriever()
-	beam, err := NewGraphSearchStrategy(GraphStrategyBeam, g)
+	beam, err := NewGraphSearchStrategy(GraphStrategyBeam, g, false)
 	require.NoError(t, err)
 	res, err := beam.Expand(context.Background(), "q", nil, nil, nil, RetrievalModeVector)
 	require.NoError(t, err)
@@ -148,7 +166,7 @@ func TestGraphStrategy_BeamExpand委托(t *testing.T) {
 // TestOneHopStrategy_前置件缺失降级beam 实体/关系库未装配 → 降级 beam 路径。
 func TestOneHopStrategy_前置件缺失降级beam(t *testing.T) {
 	g := NewGraphRetriever(WithGraphEmbedModel(oneHopEmbed{}))
-	strategy, err := NewGraphSearchStrategy(GraphStrategyOneHop, g)
+	strategy, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false)
 	require.NoError(t, err)
 	res, err := strategy.Expand(context.Background(), "q", nil, nil, nil, RetrievalModeVector)
 	require.NoError(t, err)
@@ -199,7 +217,9 @@ func newOneHopFixture(t *testing.T, llmPayload string) (*OneHopStrategy, *oneHop
 		WithGraphLLMClient(llm),
 		WithGraphChunkRetriever(&scopedFakeChunkRetriever{store: chunkStore}),
 	)
-	strategy, err := NewGraphSearchStrategy(GraphStrategyOneHop, g)
+	// 主链 fixture 显式开关键词抽取（验证 LLM 路径；嵌入直查路径由
+	// TestOneHopStrategy_前置件缺失降级beam/主链降级用例覆盖）
+	strategy, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, true)
 	require.NoError(t, err)
 	return strategy.(*OneHopStrategy), entityStore, relationStore, llm
 }

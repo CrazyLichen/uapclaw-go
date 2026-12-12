@@ -66,7 +66,11 @@ type OneHopStrategy struct {
 
 // NewGraphSearchStrategy 按配置名构造图检索扩展策略。
 // 空串回落 beam（存量库兼容）；未知名字报错不静默回退（spec §三）。
-func NewGraphSearchStrategy(name string, g *GraphRetriever) (GraphSearchStrategy, error) {
+// keywordExtraction：OneHop 关键词抽取 LLM 开关（2026-12-12 拍板：默认
+// false=嵌入直查——LLM 抽取单查询 1.5~110s 长尾在线不可接受，实测运维
+// 语料嵌入直查召回无损失；true=keywords_extraction LLM 抽取，spec §五-3
+// 降级路径升级为默认）。
+func NewGraphSearchStrategy(name string, g *GraphRetriever, keywordExtraction bool) (GraphSearchStrategy, error) {
 	if name == "" {
 		name = GraphStrategyBeam
 	}
@@ -74,12 +78,15 @@ func NewGraphSearchStrategy(name string, g *GraphRetriever) (GraphSearchStrategy
 	case GraphStrategyBeam:
 		return &BeamSearchStrategy{g: g}, nil
 	case GraphStrategyOneHop:
-		return &OneHopStrategy{
+		oh := &OneHopStrategy{
 			g:                g,
-			llm:              g.llm,
 			chunkPickMethod:  defaultKGChunkPickMethod,
 			maxRelatedChunks: defaultRelatedChunkNumber,
-		}, nil
+		}
+		if keywordExtraction {
+			oh.llm = g.llm
+		}
+		return oh, nil
 	default:
 		return nil, exception.BuildError(
 			exception.StatusRetrievalRetrieverIndexTypeNotSupport,

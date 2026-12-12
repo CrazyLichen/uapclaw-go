@@ -87,6 +87,9 @@ type KBConfig struct {
 	// "beam"=默认 / "one_hop"=LightRAG 复刻；2026-12-11 spec §三。
 	// 31.5m 摘除检索配置段后此处是唯一的库级图检索配置入口）
 	GraphStrategy string `json:"graph_strategy"`
+	// GraphKeywordExtraction OneHop 关键词抽取 LLM 开关（2026-12-12 拍板：
+	// 默认 false=嵌入直查；config_json graph_keyword_extraction 键）
+	GraphKeywordExtraction bool `json:"graph_keyword_extraction"`
 }
 
 // RerankConfig per-KB rerank 配置（与 EmbeddingEndpointConfig 同构；空段回落全局默认）

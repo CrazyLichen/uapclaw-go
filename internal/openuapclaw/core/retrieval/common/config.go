@@ -97,6 +97,10 @@ type RetrievalConfig struct {
 	// 未知值在 retriever 工厂内报错不静默回退）。kbadmin config_json
 	// retrieval 段 graph_strategy 键透传
 	GraphStrategy string
+	// GraphKeywordExtraction OneHop 关键词抽取 LLM 开关（2026-12-12 拍板：
+	// 默认 false=查询原文嵌入直查；config_json graph_keyword_extraction 键
+	// 透传；仅 one_hop 策略消费）
+	GraphKeywordExtraction bool
 	// Filters 元数据过滤条件
 	Filters map[string]any
 }

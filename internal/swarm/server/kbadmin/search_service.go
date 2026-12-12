@@ -201,6 +201,9 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 		// graph_strategy 库级配置（config_json retrieval 段；beam 默认/空串
 		// 兼容存量——kbconfig.go KBConfig.GraphStrategy）
 		GraphStrategy: s.kbFactory.GraphStrategy(req.KBID),
+		// graph_keyword_extraction 库级开关（默认 false=嵌入直查——2026-12-12
+		// 拍板：LLM 抽取长尾在线不可接受）
+		GraphKeywordExtraction: s.kbFactory.GraphKeywordExtraction(req.KBID),
 	}
 	// 31.5h：请求级阈值覆盖向量腿（hybrid 余弦阈值语义，31.5 E3e）；
 	// 2026-12-18 用户拍板：无请求级阈值 → 编排层默认 0.15 对齐 WeKnora

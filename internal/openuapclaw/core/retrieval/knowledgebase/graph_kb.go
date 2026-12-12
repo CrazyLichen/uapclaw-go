@@ -7,6 +7,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -14,6 +15,8 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/query"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -242,7 +245,8 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 		retriever.WithSparseScoreThresholdOf(retrievalConfig.SparseScoreThreshold),
 		retriever.WithRetrieveFilters(retrievalConfig.Filters),
 		retriever.WithRetrieveGraphExpansion(retrievalConfig.GraphExpansion),
-		retriever.WithRetrieveGraphStrategy(retrievalConfig.GraphStrategy))
+		retriever.WithRetrieveGraphStrategy(retrievalConfig.GraphStrategy),
+		retriever.WithRetrieveGraphKeywordExtraction(retrievalConfig.GraphKeywordExtraction))
 	if err != nil {
 		return nil, err
 	}
@@ -906,10 +910,7 @@ func (g *GraphKnowledgeBase) upsertGraphEntityRelationRows(ctx context.Context, 
 	if g.entityStore != nil {
 		rows := make([]map[string]any, 0, len(entities))
 		for _, ea := range entities {
-			description := strings.Join(ea.descriptions, "\n")
-			if description == "" {
-				description = ea.name
-			}
+			description := g.mergeDescriptions("entity", ea.name, ea.descriptions)
 			content := ea.name + "\n" + description
 			vec, err := g.embedModel.EmbedQuery(ctx, content)
 			if err != nil {
@@ -940,7 +941,7 @@ func (g *GraphKnowledgeBase) upsertGraphEntityRelationRows(ctx context.Context, 
 		rows := make([]map[string]any, 0, len(relations))
 		for _, ra := range relations {
 			keywords := strings.Join(ra.keywords, graphFieldSepKnowledge)
-			description := strings.Join(ra.descriptions, "\n")
+			description := g.mergeDescriptions("relationship", ra.src+"-"+ra.tgt, ra.descriptions)
 			content := keywords + "\t" + ra.src + "\n" + ra.tgt + "\n" + description
 			vec, err := g.embedModel.EmbedQuery(ctx, content)
 			if err != nil {
@@ -973,6 +974,58 @@ func (g *GraphKnowledgeBase) upsertGraphEntityRelationRows(ctx context.Context, 
 		Int("relations", len(relations)).
 		Msg("Upserted entity/relation profiling rows")
 	return nil
+}
+
+// mergeDescriptions 聚合描述合并（LightRAG _summarize_descriptions 短列表
+// 退出分支对应物）：条数 < defaultForceLLMSummaryOnMerge 时拼接去重返回
+// （无 LLM 调用）；达阈值且 llmClient 可用时走 LLM 摘要（spec §五-4 回收：
+// 2026-12-12 补齐 _summarize_descriptions 等价物）；LLM 失败回落拼接）。
+// descriptionType: "entity" / "relationship"（提示词槽位）。
+func (g *GraphKnowledgeBase) mergeDescriptions(descriptionType, name string, descriptions []string) string {
+	if len(descriptions) == 0 {
+		return name
+	}
+	if len(descriptions) < defaultForceLLMSummaryOnMerge || g.BaseKnowledgeBase == nil || g.llmClient == nil {
+		joined := strings.Join(descriptions, "\n")
+		if joined == "" {
+			return name
+		}
+		return joined
+	}
+	// LightRAG _summarize_descriptions 的 JSON 行渲染形态（每条一行 JSON）
+	lines := make([]string, 0, len(descriptions))
+	for _, desc := range descriptions {
+		b, err := json.Marshal(map[string]string{"description": desc})
+		if err != nil {
+			continue
+		}
+		lines = append(lines, string(b))
+	}
+	prompt := strings.NewReplacer(
+		"{summary_length}", fmt.Sprintf("%d", defaultSummaryMaxTokens),
+		"{language}", defaultSummaryLanguage,
+		"{description_type}", descriptionType,
+		"{description_name}", name,
+		"{description_list}", strings.Join(lines, "\n"),
+	).Replace(summarizeDescriptionsPrompt)
+	resp, err := g.llmClient.Invoke(context.Background(),
+		model_clients.NewMessagesParam(llmschema.NewUserMessage(prompt)),
+		model_clients.WithInvokeTemperature(0.0))
+	if err != nil || resp == nil {
+		logger.Warn(logComponent).Err(err).
+			Str("description_type", descriptionType).Str("name", name).
+			Msg("description summarize LLM failed, fallback to joined descriptions")
+		return strings.Join(descriptions, "\n")
+	}
+	summary := strings.TrimSpace(resp.Content.Text())
+	if summary == "" {
+		return strings.Join(descriptions, "\n")
+	}
+	logger.Info(logComponent).
+		Str("description_type", descriptionType).Str("name", name).
+		Int("description_count", len(descriptions)).
+		Msg("Merged descriptions via LLM summary")
+	return summary
 }
 
 // computeVdbID LightRAG compute_mdhash_id 对应物：prefix + md5hex(content)

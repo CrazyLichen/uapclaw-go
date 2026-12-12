@@ -26,7 +26,9 @@
 //	├── multi_kb.go      # 跨知识库聚合检索两函数（13.27）
 //	└── graph_kb.go      # GraphKnowledgeBase 图增强实现（13.28，双索引写入 + 图路径检索；
 //	                     # 31.8 增 AddTripleIndex 显式落边 / SearchTriples caption 语义
-//	                     # 查询 / AttachWriterComponents 写入组件后置注入）
+//	                     # 查询 / AttachWriterComponents 写入组件后置注入；2026-12-12 增
+//	                     # mergeDescriptions 描述聚合 LLM 摘要 + 实体/关系 KV Profiling 行）
+//	├── graph_summarize_prompts.go # summarize_entity_descriptions 提示词逐字复制
 //
 // SimpleKnowledgeBase（13.27）实现 5 抽象方法，是检索查询管线在会话侧的
 // 总入口；multi_kb.go 提供跨知识库聚合检索。

@@ -87,6 +87,11 @@ type RetrieveOptions struct {
 	// one_hop=LightRAG 复刻，2026-12-11 spec）。指针类型区分"未设"与空串；
 	// nil 或空串回落 beam（存量库兼容）。仅 GraphRetriever.Retrieve 消费。
 	GraphStrategy *string
+	// GraphKeywordExtraction OneHop 关键词抽取 LLM 开关（2026-12-12 拍板：
+	// 默认 false=查询原文嵌入直查——LLM 抽取单查询 1.5~110s 长尾在线不可
+	// 接受；true=keywords_extraction LLM 抽取。指针类型区分"未设"与显式
+	// false；仅 OneHopStrategy 消费）
+	GraphKeywordExtraction *bool
 }
 
 // RetrieveOption RetrieveOptions 的函数选项。
@@ -139,6 +144,12 @@ func WithRetrieveFilters(filters map[string]any) RetrieveOption {
 // （beam / one_hop；空串回落 beam）。
 func WithRetrieveGraphStrategy(v string) RetrieveOption {
 	return func(o *RetrieveOptions) { o.GraphStrategy = &v }
+}
+
+// WithRetrieveGraphKeywordExtraction 设置 OneHop 关键词抽取 LLM 开关的
+// RetrieveOption（默认 false=嵌入直查）。
+func WithRetrieveGraphKeywordExtraction(v bool) RetrieveOption {
+	return func(o *RetrieveOptions) { o.GraphKeywordExtraction = &v }
 }
 
 // WithSparseScoreThreshold 设置关键词腿融合前阈值（31.5i WeKnora
