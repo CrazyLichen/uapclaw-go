@@ -11,6 +11,7 @@ import (
 	mcpclient "github.com/mark3labs/mcp-go/client"
 	mcptransport "github.com/mark3labs/mcp-go/client/transport"
 	mcp "github.com/mark3labs/mcp-go/mcp"
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/auth"
@@ -133,9 +134,10 @@ func (c *SseClient) Connect(ctx context.Context, opts ...types.ConnectOption) er
 	if tlsConfig != nil {
 		// 有 TLS 配置，构建自定义 HTTP 客户端
 		httpClient := &http.Client{
-			Transport: &http.Transport{
+			// 22.1 出站埋点：transport 经 otel 收敛工厂包装（traceparent 传播）
+			Transport: otelcommon.WrapTransport(&http.Transport{
 				TLSClientConfig: tlsConfig,
-			},
+			}),
 		}
 		if hasTimeout {
 			// 同时有超时，设置到 HTTP 客户端

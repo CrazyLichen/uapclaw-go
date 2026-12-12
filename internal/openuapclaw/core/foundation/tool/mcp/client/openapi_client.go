@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/schema"
@@ -141,9 +142,10 @@ func (c *OpenApiClient) Connect(_ context.Context, _ ...types.ConnectOption) err
 	// 创建 HTTP 客户端（默认 60s 超时 + 环境代理 + 禁止自动重定向）
 	c.httpClient = &http.Client{
 		Timeout: 60 * time.Second,
-		Transport: &http.Transport{
+		// 22.1 出站埋点：transport 经 otel 收敛工厂包装（traceparent 传播）
+		Transport: otelcommon.WrapTransport(&http.Transport{
 			Proxy: http.ProxyFromEnvironment,
-		},
+		}),
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

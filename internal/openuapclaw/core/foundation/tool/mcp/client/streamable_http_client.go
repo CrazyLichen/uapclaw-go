@@ -11,6 +11,7 @@ import (
 	mcpclient "github.com/mark3labs/mcp-go/client"
 	mcptransport "github.com/mark3labs/mcp-go/client/transport"
 	mcpcore "github.com/mark3labs/mcp-go/mcp"
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/auth"
@@ -120,9 +121,10 @@ func (c *StreamableHttpClient) Connect(ctx context.Context, opts ...types.Connec
 	// 如果有 TLS 配置，构建自定义 HTTP 客户端
 	if tlsConfig != nil {
 		transportOpts = append(transportOpts, mcptransport.WithHTTPBasicClient(&http.Client{
-			Transport: &http.Transport{
+			// 22.1 出站埋点：transport 经 otel 收敛工厂包装（traceparent 传播）
+			Transport: otelcommon.WrapTransport(&http.Transport{
 				TLSClientConfig: tlsConfig,
-			},
+			}),
 		}))
 	}
 
