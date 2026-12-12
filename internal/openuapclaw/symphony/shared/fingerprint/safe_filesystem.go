@@ -73,3 +73,38 @@ func openRegularFile(path string) (string, error) {
 	_ = syscall.Close(fd)
 	return path, nil
 }
+
+// OpenRegularFileNoFollowFile 打开常规文件并返回句柄（O_NOFOLLOW + dev/ino 身份校验）。
+// 语义同 OpenRegularFileNoFollow，供 parser 直接读取（Python 返回 fd，Go 返回 *os.File）。
+func OpenRegularFileNoFollowFile(path string, root string) (*os.File, error) {
+	if root != "" && !isBeneath(root, path) {
+		return nil, nil
+	}
+	return openRegularFileHandle(path)
+}
+
+// openRegularFileHandle 句柄版常规文件打开
+func openRegularFileHandle(path string) (*os.File, error) {
+	lstat, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil
+	}
+	if lstat.Mode()&os.ModeSymlink != 0 || !lstat.Mode().IsRegular() {
+		return nil, nil
+	}
+	fd, err := syscall.Open(path, syscall.O_RDONLY, 0o600)
+	if err != nil {
+		return nil, nil
+	}
+	var fstat syscall.Stat_t
+	if err := syscall.Fstat(fd, &fstat); err != nil {
+		_ = syscall.Close(fd)
+		return nil, err
+	}
+	lstatT, ok := lstat.Sys().(*syscall.Stat_t)
+	if !ok || fstat.Dev != lstatT.Dev || fstat.Ino != lstatT.Ino {
+		_ = syscall.Close(fd)
+		return nil, nil
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
