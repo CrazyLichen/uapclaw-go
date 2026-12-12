@@ -1135,6 +1135,21 @@ func (d *DeepAdapter) ReloadAgentConfig(ctx context.Context, configBase map[stri
 		if d.isSessionScoped {
 			return fmt.Errorf("DeepAdapter 未初始化，请先调用 CreateInstance()")
 		}
+		// Python: config_base is None → get_config()。快照与 fanout 必须拿到
+		// 同一份解析后的配置：若把原始 nil 直接传给 fanout，markStale 会把
+		// nil 快照进 pendingConfigBase，请求边界的懒重载将被"非法快照"
+		// 分支静默跳过（live 会话永远拿不到新配置——hot_reload 回归根因）。
+		if configBase == nil {
+			cfg, err := config.New("", config.WithNormalize(config.NormalizeConfig))
+			if err != nil {
+				return fmt.Errorf("创建配置管理器失败: %w", err)
+			}
+			loaded, err := cfg.Load()
+			if err != nil {
+				return fmt.Errorf("加载配置失败: %w", err)
+			}
+			configBase = loaded
+		}
 		if err := d.applyReloadConfigSnapshot(configBase, envOverrides); err != nil {
 			return err
 		}

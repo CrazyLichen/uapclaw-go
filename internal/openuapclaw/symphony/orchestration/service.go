@@ -130,7 +130,7 @@ func NewOrchestrationService(params ServiceParams) (*OrchestrationService, error
 		model:                 model,
 		modelResponseObserver: params.ModelResponseObserver,
 		config:                config,
-		staticSourceSnapshot: params.SourceSnapshot,
+		staticSourceSnapshot:  params.SourceSnapshot,
 		graphConfig:           graphConfig,
 		prepareArtifact:       params.PrepareArtifact,
 		fingerprintService:    params.FingerprintService,
@@ -404,7 +404,7 @@ func (s *OrchestrationService) mergeBuildIdentity(snapshot, matcherIdentity map[
 	}
 	merged := copyStringMap(snapshot)
 	merged["symphony_graph_build"] = map[string]any{
-		"matcher":             matcherIdentity,
+		"matcher":              matcherIdentity,
 		"candidate_generation": candidateGeneration,
 	}
 	return SanitizeMatcherMetadataPublic(merged), nil
@@ -434,17 +434,17 @@ func (s *OrchestrationService) matcherIdentity() (map[string]any, error) {
 			return nil, err
 		}
 		identity := map[string]any{
-			"matcher_version":            matcher.MatcherVersion,
-			"prompt_version":             matcher.DefaultPromptVersion,
-			"match_schema_version":       matcher.MatchSchemaVersion,
+			"matcher_version":             matcher.MatcherVersion,
+			"prompt_version":              matcher.DefaultPromptVersion,
+			"match_schema_version":        matcher.MatchSchemaVersion,
 			"cache_record_schema_version": matcher.CacheRecordSchema,
 			"cache_index_schema_version":  matcher.CacheIndexSchema,
-			"graph_config":               normalized,
-			"batch_size":                 batchSize,
-			"max_workers":                maxWorkers,
-			"require_consensus":          requireConsensus,
-			"consensus_runs":             consensusRuns,
-			"thresholds":                 map[string]any{"can_feed": s.config.MinEdgeConfidence},
+			"graph_config":                normalized,
+			"batch_size":                  batchSize,
+			"max_workers":                 maxWorkers,
+			"require_consensus":           requireConsensus,
+			"consensus_runs":              consensusRuns,
+			"thresholds":                  map[string]any{"can_feed": s.config.MinEdgeConfidence},
 		}
 		// 从已发布工件合并存储身份（对齐 try: self._store.read() except FileNotFoundError）
 		existing, readErr := s.store.Read("")
@@ -826,9 +826,9 @@ func normalizedGraphConfig(config map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	return map[string]any{
-		"batch_size":                       batchSize,
-		"max_workers":                      maxWorkers,
-		"require_consensus":                requireConsensus,
+		"batch_size":                        batchSize,
+		"max_workers":                       maxWorkers,
+		"require_consensus":                 requireConsensus,
 		"max_candidates_per_skill_relation": maxCandidates,
 		"max_port_mappings_per_candidate":   maxPortMappings,
 		"max_exact_io_pair_fanout":          maxFanout,
@@ -1035,7 +1035,6 @@ func (d *buildProgressDispatcher) deliverSync(item OrchestrationProgress) error 
 	return nil
 }
 
-
 // ──────────────────────────── 附加助手 ────────────────────────────
 
 // shortCircuitResult 快短路结果哨兵（Build 内部控制流用）。
@@ -1205,4 +1204,3 @@ func sourceSnapshotToDict(snapshot *models.SourceSnapshot) map[string]any {
 	}
 	return result
 }
-

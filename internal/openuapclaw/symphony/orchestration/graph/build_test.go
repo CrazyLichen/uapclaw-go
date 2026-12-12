@@ -38,8 +38,8 @@ func TestBuildPipeline_RegistryIsolation(t *testing.T) {
 		{Type: "plugin", ID: "bad-type"}, // 类型不支持
 		{Type: "skill", ID: ""},          // 缺 id
 		{Type: "skill", ID: "dup", Outputs: []fingerprint.ArtifactSpec{{Name: "x", Type: "text"}}}, // 重复（第一个先入册）
-		{Type: "skill", ID: "dup"},       //
-		fp("good"),                       // 无 outputs → warning
+		{Type: "skill", ID: "dup"}, //
+		fp("good"),                 // 无 outputs → warning
 	}
 	pipeline := NewGraphBuildPipeline(&stubResolver{}, nil)
 	result, err := pipeline.Build(context.Background(), fingerprints, nil)

@@ -4,9 +4,10 @@
 // （big.pdf=arxiv GPT-3 论文 6.5M / attention.pdf=Transformer 论文 2.2M /
 // bightml.html 1.2M）→ 解析 → ark 真 embedding 入库 → kb.search.stream 内容
 // 派生 query 命中 dump。对齐 12-04 双引擎对拍基建（wk_driver.py 同源文件）。
-// 运行：ARK_CODING_API_KEY=ark-xxx CGO_ENABLED=1 go test \
-//   -tags "sqlite_fts5 test integration llm" ./tests/integration/kbadmin/ \
-//   -run TestKBBigDocsSuite -v
+//
+//	运行：ARK_CODING_API_KEY=ark-xxx CGO_ENABLED=1 go test \
+//	  -tags "sqlite_fts5 test integration llm" ./tests/integration/kbadmin/ \
+//	  -run TestKBBigDocsSuite -v
 package kbadmin
 
 import (

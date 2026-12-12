@@ -1,10 +1,11 @@
 // chroma-probe 分模式探针：把 Upsert 的数据维度拆开逐项验证——
 // 定位"读 NULL"崩在哪个序列化分支（文本/向量/元数据/文档ID组合）。
 // 用法：chroma-probe.exe <持久化目录> <mode>
-//   mode = emb     仅向量（无文本）
-//   mode = text    仅文本（无向量，consistent_hash EF 纯 SHA256）
-//   mode = meta    向量 + 元数据
-//   mode = docid   向量 + UUID 文档 ID
+//
+//	mode = emb     仅向量（无文本）
+//	mode = text    仅文本（无向量，consistent_hash EF 纯 SHA256）
+//	mode = meta    向量 + 元数据
+//	mode = docid   向量 + UUID 文档 ID
 package main
 
 import (

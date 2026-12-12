@@ -11,8 +11,8 @@ package kbadmin
 
 import (
 	"encoding/json"
-	"os"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -135,7 +135,6 @@ func kbSearchStreamConn(r *require.Assertions, conn *websocket.Conn, id string, 
 	return nil
 }
 
-
 // drainSearchEvents 按流次归集事件缓冲：返回（hits/answer/refs/error/error_code/done）。
 // done = 流次终止；事件帧发布为异步扇出可能乱序（实测 done 可先于 hits 到达），
 // 终止须同时见过 hits 与 done 相位。
@@ -228,7 +227,7 @@ func (s *KBSearchTestSuite) TestSearchTest全链() {
 	resp = s.kbSearchStreamSync(conn, "req-s4", map[string]any{
 		"kb_id": "it-search-a", "query": "共享文本段落", "top_k": 5,
 		"use_generated_questions": false,
-		"rerank": map[string]any{"base_url": "http://127.0.0.1:9", "model": "m", "api_key": "k"},
+		"rerank":                  map[string]any{"base_url": "http://127.0.0.1:9", "model": "m", "api_key": "k"},
 	})
 	s.Require().True(resp.OK, "开关/rerank 参数应被接收: %v", resp.Payload)
 

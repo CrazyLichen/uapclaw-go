@@ -310,7 +310,7 @@ func repoRoot(t *testing.T) string {
 // TestWS_切模型后新轮使用选择模型 全链端到端：
 // ①默认会话聊天 → 假端点收到 m1；
 // ②session.selection.set 切到 mdl_m2 → 同会话再聊 → 假端点收到 m2
-//（缺陷复现形态：修复前恒为 m1）；
+// （缺陷复现形态：修复前恒为 m1）；
 // ③无选择的新会话聊天 → 仍 m1（store 不串会话）。
 func (s *ModelSelectionWSSuite) TestWS_切模型后新轮使用选择模型() {
 	s.writeModelConfig()

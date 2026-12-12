@@ -105,6 +105,19 @@ func TestKBUploadForward_成功登记upload_id(t *testing.T) {
 	wc := newTestChannel()
 	wc.kbUploadAC = ac
 
+	// 先删历史残留（固定 id 落在真实默认库；上次运行未清理时 kb.kb.create 会
+	// 撞 UNIQUE constraint），并挂 t.Cleanup 保证本次运行结束不留库。
+	deleteKB := func() {
+		denv := e2a.E2AFromAgentFields("req-kb-delete",
+			e2a.WithFieldChannelID(wc.ChannelID()),
+			e2a.WithFieldReqMethod("kb.kb.delete"),
+			e2a.WithFieldParams(map[string]any{"id": "it-track-kb"}),
+		)
+		_, _ = ac.SendRequest(ctx, denv)
+	}
+	deleteKB()
+	t.Cleanup(deleteKB)
+
 	// 建宿主 KB
 	env := e2a.E2AFromAgentFields("req-kb-create",
 		e2a.WithFieldChannelID(wc.ChannelID()),

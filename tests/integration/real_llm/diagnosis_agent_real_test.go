@@ -940,7 +940,7 @@ func (s *DiagnosisAgentRealSuite) TestKReal13_结论整体渲染真模型() {
 
 	// history：单案例（Top1 直答语义）+ 结构化根因参考注入
 	histRes := []common.RetrievalResult{{DocID: "doc-h1",
-		Text: "故障现象：推送收不到。根因：TLS 证书过期。方案：更换证书并重启推送服务。",
+		Text:     "故障现象：推送收不到。根因：TLS 证书过期。方案：更换证书并重启推送服务。",
 		Metadata: map[string]any{"title": "收不到消息", "problem_id": "T-1001"}}}
 	out, ok := rt.Render(context.Background(), histRes, "推送收不到怎么办", true, "TLS 证书过期")
 	require.True(s.T(), ok, "history 渲染应成功（两败降级=失败）")
@@ -952,7 +952,7 @@ func (s *DiagnosisAgentRealSuite) TestKReal13_结论整体渲染真模型() {
 
 	// business：业务文档（无故障语义）→ 疑似根因 + 来源标签
 	bizRes := []common.RetrievalResult{{DocID: "doc-b1",
-		Text: "3. 需求使用人员\n版本信息：运维人员/民警等。文档流转说明：本文档输出：需求分析专家完成需求澄清后输出，输入到方案设计专家，作为详细设计文档的输入。",
+		Text:     "3. 需求使用人员\n版本信息：运维人员/民警等。文档流转说明：本文档输出：需求分析专家完成需求澄清后输出，输入到方案设计专家，作为详细设计文档的输入。",
 		Metadata: map[string]any{"doc_name": "需求定义模板.md"}}}
 	bout, ok := rt.Render(context.Background(), bizRes, "需求使用人员有哪些", false, "")
 	require.True(s.T(), ok, "business 渲染应成功")

@@ -23,8 +23,8 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -74,7 +74,7 @@ func (s *AgentNodeSuite) runToAgentConfirm(title, desc string) (*diagnosisEnv, [
 // ──────────────────────────── 用例 ────────────────────────────
 
 // TestK1_Agent兜底全链 双库无果 → AgentNode 真实 DeepAgent 流式结论
-//（delta+final，content=LLM 响应原文）→ confirm 挂起（卡拦截）→ 保留字终态。
+// （delta+final，content=LLM 响应原文）→ confirm 挂起（卡拦截）→ 保留字终态。
 func (s *AgentNodeSuite) TestK1_Agent兜底全链() {
 	d, chunks := s.runToAgentConfirm("收不到消息", "发送消息后无任何响应")
 

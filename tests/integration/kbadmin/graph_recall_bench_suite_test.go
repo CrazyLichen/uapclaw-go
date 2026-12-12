@@ -4,9 +4,11 @@
 // （/home/opensource/LightRAG/docs）三库对比——hybrid（business 现状）vs
 // graph-beam（13.23 现状）vs graph-onehop（LightRAG 复刻策略）。
 // 指标：doc 级命中 / Recall@5、chunk 级 Recall@5、MRR、延迟。
-// 运行：ARK_CODING_API_KEY=ark-xxx CGO_ENABLED=1 go test \
-//   -tags "sqlite_fts5 test integration llm" ./tests/integration/kbadmin/ \
-//   -run TestGraphRecallBenchSuite -v
+//
+//	运行：ARK_CODING_API_KEY=ark-xxx CGO_ENABLED=1 go test \
+//	  -tags "sqlite_fts5 test integration llm" ./tests/integration/kbadmin/ \
+//	  -run TestGraphRecallBenchSuite -v
+//
 // 三库真链耗时显著（embedding 全量语料），配额不足按套件惯例 Skip。
 package kbadmin
 
@@ -14,9 +16,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strconv"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -114,7 +116,6 @@ type benchResult struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 
 // SetupSuite 固定持久工作区（跨 go test 调用累积进度——graph 库 triple
 // 阶段分钟级/文档，单次工具调用跑不完全量；复制 enhance 基座装配仅换

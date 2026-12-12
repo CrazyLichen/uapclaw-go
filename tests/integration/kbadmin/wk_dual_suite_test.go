@@ -6,9 +6,10 @@
 // with_answer=true）→ deepseek-v4.1-flash 真答案渲染 → 命中与答案对拍
 // WK 官方 qrels/参考答案。
 //
-// 运行：ARK_CODING_API_KEY=ark-xxx CGO_ENABLED=1 go test \
-//   -tags "sqlite_fts5 test integration" ./tests/integration/kbadmin/ \
-//   -run TestKBSearchWeKnoraDualSuite -v
+//	运行：ARK_CODING_API_KEY=ark-xxx CGO_ENABLED=1 go test \
+//	  -tags "sqlite_fts5 test integration" ./tests/integration/kbadmin/ \
+//	  -run TestKBSearchWeKnoraDualSuite -v
+//
 // key 未注入 → Skip（与 ark 套件同口径）。
 package kbadmin
 
@@ -283,4 +284,3 @@ func (s *KBSearchWeKnoraDualSuite) TestWeKnoraDataset对拍() {
 	s.T().Logf("WK参考答案: %s\nGO答案: %s\n关键词命中 %d/5", dualBenchmark.answer, answer, kHit)
 	s.Require().GreaterOrEqual(kHit, 3, "答案应覆盖 WK 参考答案关键词至少 3/5")
 }
-

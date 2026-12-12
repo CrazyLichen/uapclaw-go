@@ -241,14 +241,13 @@ func TestDispatch_回调已处理时短路handler(t *testing.T) {
 
 	recorder := &trailRecorder{}
 	wrapWithTrail(wc, "test.shortcircuit", recorder, "handler")
-	first := true
-	wc.OnMessage(func(*schema.Message) bool {
+	// 每帧分发走独立 goroutine（web_connect.go 并发分发），两帧的回调执行顺序
+	// 不再确定：不能用跨帧共享的 first 标志区分，必须按 method 判定短路，
+	// 保证 test.shortcircuit 恒被回调处理、no.such.method 恒未被处理。
+	wc.OnMessage(func(m *schema.Message) bool {
 		recorder.add("callback")
-		if first {
-			first = false
-			return true
-		}
-		return false
+		method, _ := m.Metadata["method"].(string)
+		return method == "test.shortcircuit"
 	})
 
 	conn := startDispatchTestServer(t, wc)

@@ -12,7 +12,9 @@ import (
 // fakeMatcher 匹配器替身（缝：MatcherFactory）
 type fakeMatcher struct{}
 
-func (f *fakeMatcher) IdentityMetadata() (map[string]any, error) { return map[string]any{"model": "fake"}, nil }
+func (f *fakeMatcher) IdentityMetadata() (map[string]any, error) {
+	return map[string]any{"model": "fake"}, nil
+}
 
 // fakeBuilder GraphPayloadBuilder 替身（缝 1：GraphBuildFn）
 type fakeBuilder struct {

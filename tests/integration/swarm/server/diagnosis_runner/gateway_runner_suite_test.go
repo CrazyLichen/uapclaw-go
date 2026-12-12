@@ -35,8 +35,8 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	rembedding "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/embedding"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
@@ -801,6 +801,7 @@ func (s *GatewayRunnerSuite) TestS4_confirm未解决_退回不沉淀() {
 	// 种子正文不含章节标签（历史工单叙述形态）——archived>0 即发生了归档
 	s.Equal(0, archived, "未解决路径零归档（abandon 语义）；种子基线=%d", len(after)-archived)
 }
+
 // TestS5_guidance挂起恢复_同表象异根因并存（31.8 spec 决议 9 + 2026-12-16 覆盖
 // 缺口补验）：种子两案例同表象异根因（同症多因建模）→ 全链走到 kbsearch 多向 →
 // guidance 判别卡挂起（第二个中断点）→ 点卡恢复 → 重检索继续执行不报错。
@@ -905,6 +906,7 @@ func (s *GatewayRunnerSuite) TestS7_表象选择卡_点卡锁定根因() {
 	final := d.sendResume(map[string]any{"answers": map[string]any{"confirm": "resolved"}})
 	s.Nil(errorChunk(final), "确认解决不应报错: %v", errorChunk(final))
 }
+
 // settleGraphKB 取 settle 写入侧同款 graph 实例（factory 产出，断言沉淀可见性）
 func settleGraphKB(s *GatewayRunnerSuite, d *diagnosisEnv) *knowledgebase.GraphKnowledgeBase {
 	s.T().Helper()
@@ -943,6 +945,7 @@ func runToResolved(s *GatewayRunnerSuite, d *diagnosisEnv, title, desc, componen
 	s.Require().NotNil(final)
 	s.Nil(errorChunk(final), "确认解决路径不应报错: %v", errorChunk(final))
 }
+
 // metaInt metadata 数值字段读取（chroma 往返 int/float64 双形态兼容）
 func metaInt(m map[string]any, key string) int64 {
 	switch v := m[key].(type) {

@@ -90,7 +90,7 @@ func newTestService(t *testing.T, forceCache bool) (*OrchestrationService, strin
 	service, err := NewOrchestrationService(ServiceParams{
 		GraphArtifactRoot:  root,
 		CapabilityProvider: nil,
-		Model: mustServiceModel(`{"matches":[{"id":"c1","direction":"forward","confidence":0.9}]}`),
+		Model:              mustServiceModel(`{"matches":[{"id":"c1","direction":"forward","confidence":0.9}]}`),
 		Config:             config,
 		FingerprintService: &fakeFingerprintService{fps: testServiceFingerprints()},
 	})
