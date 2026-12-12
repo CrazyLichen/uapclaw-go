@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	intelliroutercore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter/core"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter/observability"
@@ -126,7 +127,7 @@ func newHTTPClient(verifySSL bool) *http.Client {
 	if !verifySSL {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} // nolint:gosec
 	}
-	return &http.Client{Transport: transport}
+	return &http.Client{Transport: otelcommon.WrapTransport(transport)}
 }
 
 // ptrStr 指针字符串取值（nil → ""）。

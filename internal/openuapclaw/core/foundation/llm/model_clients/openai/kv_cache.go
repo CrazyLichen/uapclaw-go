@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"time"
 
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -81,7 +82,7 @@ func (c *OpenAIModelClient) Release(
 	req.Header.Set("Authorization", "Bearer "+c.ClientConfig.APIKey)
 
 	// 3. 共享 Transport（C-A/C-14 收敛）
-	client := &http.Client{Transport: model_clients.GetSharedTransport(c.ClientConfig.AuthMode, c.ClientConfig.APIKey, c.ClientConfig.APIBase, c.ClientConfig.VerifySSL, c.ClientConfig.SSLCert)}
+	client := &http.Client{Transport: otelcommon.WrapTransport(model_clients.GetSharedTransport(c.ClientConfig.AuthMode, c.ClientConfig.APIKey, c.ClientConfig.APIBase, c.ClientConfig.VerifySSL, c.ClientConfig.SSLCert))}
 
 	// 4. 发送请求（对齐 Python: release 使用 llm_logger，非回调）
 	logger.Info(logComponent).

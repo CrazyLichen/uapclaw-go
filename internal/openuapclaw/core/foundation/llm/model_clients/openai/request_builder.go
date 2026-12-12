@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
@@ -152,7 +153,7 @@ func BuildHTTPRequestWithAuth(
 
 	// 共享 Transport 池（C-14）：按安全形态分桶复用连接。
 	// Client 是每请求新建的轻对象——共享的是 Transport，因此 Client.Timeout 只作用于本请求。
-	client := &http.Client{Transport: model_clients.GetSharedTransport(authMode, apiKey, NormalizeAPIBase(apiBase), verifySSL, sslCert)}
+	client := &http.Client{Transport: otelcommon.WrapTransport(model_clients.GetSharedTransport(authMode, apiKey, NormalizeAPIBase(apiBase), verifySSL, sslCert))}
 	if !streaming {
 		client.Timeout = time.Duration(effectiveTimeout * float64(time.Second))
 	}
