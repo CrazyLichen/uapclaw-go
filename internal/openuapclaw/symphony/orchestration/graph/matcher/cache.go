@@ -349,8 +349,6 @@ func Chunked(values []*models.RelationCandidate, size int) [][]*models.RelationC
 	return ChunkedGeneric(values, size)
 }
 
-
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // decodeRecord 记录解码（对齐 cache.py:115）。

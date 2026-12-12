@@ -92,7 +92,7 @@ func TestCandidateGenerator_子类型连接(t *testing.T) {
 // TestCandidateGenerator_自连接排除 自身不生成候选
 func TestCandidateGenerator_自连接排除(t *testing.T) {
 	skill := fingerprint.FingerprintLike{
-		ID: "a",
+		ID:      "a",
 		Outputs: []fingerprint.ArtifactSpec{{Name: "report", Type: "text"}},
 		Inputs:  []fingerprint.ParameterSpec{{Name: "report", Type: "text"}},
 	}

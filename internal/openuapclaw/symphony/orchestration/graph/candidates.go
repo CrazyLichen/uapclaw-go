@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 )
 
 // logComponent 候选生成日志组件

@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	models "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
+	models "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/graph"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 )
 
