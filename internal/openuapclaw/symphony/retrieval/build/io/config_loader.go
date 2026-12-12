@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	symshared "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,7 +20,7 @@ func ReadConfigText(source string, description string) (string, error) {
 	if rawSource == "" {
 		return "", fmt.Errorf("%s path is empty", description)
 	}
-	if IsS3URI(rawSource) {
+	if symshared.IsS3URI(rawSource) {
 		return "", ErrS3NotImplemented
 	}
 	expanded := rawSource

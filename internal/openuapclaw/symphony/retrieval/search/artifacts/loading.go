@@ -5,13 +5,13 @@ package artifacts
 import (
 	"encoding/json"
 	"fmt"
+	symshared "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/io"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
 	"gopkg.in/yaml.v3"
 )
@@ -102,7 +102,7 @@ func LoadRetrieverIndex(indexDir string) (*LoadedRetrieverIndex, error) {
 // 对齐 Python _materialize_index_dir（loading.py:58-62）。
 func materializeIndexDir(indexDir string) (string, error) {
 	raw := strings.TrimSpace(indexDir)
-	if io.IsS3URI(raw) {
+	if symshared.IsS3URI(raw) {
 		return "", fmt.Errorf("s3 index dir not implemented in Go (deviation D-16-4-1): %s", raw)
 	}
 	abs, err := filepath.Abs(indexDir)

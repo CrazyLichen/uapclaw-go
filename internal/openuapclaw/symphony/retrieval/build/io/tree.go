@@ -13,12 +13,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// IsS3URI S3 URI 判定（对齐 Python shared/storage.is_s3_uri 的调用面语义：
-// s3:// 前缀即判定；物化与读取分支未实现，见 D-16-4-1）。
-func IsS3URI(value string) bool {
-	return strings.HasPrefix(strings.TrimSpace(value), "s3://")
-}
-
 // WriteTreePreset 写 tree_index.yaml（节点排序后逐字段输出）。
 // 对齐 Python write_tree_preset（tree.py:13-39）：仅 cid/type 必输出，
 // description/select_when/dont_select_when/source_description/worker_id 非空才输出。

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	symshared "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ func IsHTTPURI(value string) bool {
 func IsPassthroughItemURI(value string) bool {
 	raw := strings.TrimSpace(value)
 	lower := strings.ToLower(raw)
-	return IsS3URI(raw) || IsHTTPURI(raw) || strings.HasPrefix(lower, "jsonl://")
+	return symshared.IsS3URI(raw) || IsHTTPURI(raw) || strings.HasPrefix(lower, "jsonl://")
 }
 
 // ErrS3NotImplemented S3 分支未实现（偏差 D-16-4-1）
@@ -40,7 +41,7 @@ func LoadItemsJSONLText(itemJSONLPath string) (string, error) {
 	if rawPath == "" {
 		return "", nil
 	}
-	if IsS3URI(rawPath) {
+	if symshared.IsS3URI(rawPath) {
 		return "", ErrS3NotImplemented
 	}
 	if IsHTTPURI(rawPath) {
