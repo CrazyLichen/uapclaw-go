@@ -1,13 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useConnectorStore, CONNECTOR_ERROR_TOAST_ID } from '../../stores/connectorStore';
-import { usePluginPackageStore } from '../../stores/pluginPackageStore';
 import { MarketplacePage, type TopTab, type MarketKind } from './MarketplacePage';
-import { PluginDetailPage } from './PluginDetailPage';
 import { McpDetailPage } from './McpDetailPage';
-import { CreatePluginPage } from './CreatePluginPage';
 import { RegisterMcpPage } from './RegisterMcpPage';
-import { UploadFileCreateModal } from './UploadFileCreateModal';
 import { Toast } from './Toast';
 import { toast } from '../ui/Toast/toastStore';
 import { equipmentListFilter } from '../../features/equipmentMarketplace';
@@ -26,9 +22,7 @@ export function requestManageView(myKind: MarketKind) {
 
 type View =
   | { name: 'market' }
-  | { name: 'plugin-detail'; id: string; fromMy: boolean }
   | { name: 'mcp-detail'; connectorName: string }
-  | { name: 'create-manual' }
   // editName 有值＝从 McpDetailPage 的"编辑"按钮进来，RegisterMcpPage 据此切到编辑态（name 只读+
   // 回填表单）；不传就是原有的"注册自定义MCP"新建流程，见该文件 editName prop 注释。
   | { name: 'register-mcp'; editName?: string };
@@ -74,24 +68,22 @@ interface ConnectorMarketPanelProps {
 
 export function ConnectorMarketPanel({
   onUseExample,
-  onUsePluginExample,
   onUseExtension,
-  onCreateViaChat,
 }: ConnectorMarketPanelProps = {}) {
+  // 2026-12-12 裁决（b-skip-1）：插件族 UI 摘除，onUsePluginExample/onCreateViaChat
+  // 由 App.tsx 继续传入但不再消费（props 保留以不动调用方）。
   const { t } = useTranslation();
   const [view, setView] = useState<View>({ name: 'market' });
-  const [topTab, setTopTab] = useState<TopTab>(() => (pendingManageView ? 'my' : 'plugin'));
+  const [topTab, setTopTab] = useState<TopTab>(() => 'my');
+  // 2026-12-12 裁决（b-skip-1）：插件族不迁，myKind 钉在 'mcp'；
+  // pendingManageView 只用于一次性握手后的导航落点。
   const [myKind, setMyKind] = useState<MarketKind>(() => {
-    const kind = pendingManageView?.myKind ?? 'plugin';
+    const kind = pendingManageView?.myKind === 'mcp' ? 'mcp' : 'mcp';
     pendingManageView = null;
     return kind;
   });
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const loadConnectorList = useConnectorStore((s) => s.loadList);
-  const loadPluginList = usePluginPackageStore((s) => s.loadList);
-  const importPluginLocal = usePluginPackageStore((s) => s.importLocal);
 
   // 2026-08-11：connectorStore/pluginPackageStore 的所有 action（connect/disconnect/enable/
   // disable/registerCustom/deleteConnector/saveCredentialsAndConnect/waitAuth，插件那边同理）
@@ -108,12 +100,6 @@ export function ConnectorMarketPanel({
   const clearConnectorSuccess = useConnectorStore((s) => s.clearSuccess);
   const connectorNotice = useConnectorStore((s) => s.noticeMessage);
   const clearConnectorNotice = useConnectorStore((s) => s.clearNotice);
-  const pluginError = usePluginPackageStore((s) => s.error);
-  const clearPluginError = usePluginPackageStore((s) => s.clearError);
-  const pluginNotice = usePluginPackageStore((s) => s.noticeMessage);
-  const clearPluginNotice = usePluginPackageStore((s) => s.clearNotice);
-  const pluginSuccess = usePluginPackageStore((s) => s.successMessage);
-  const clearPluginSuccess = usePluginPackageStore((s) => s.clearSuccess);
   const [successToast, setSuccessToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -132,14 +118,6 @@ export function ConnectorMarketPanel({
     }
   }, [connectorError, clearConnectorError]);
 
-  useEffect(() => {
-    if (pluginError) {
-      // 插件错误与连接器错误共用同一 id：页内任意操作失败都替换上一条，不叠两条。
-      toast.open({ id: CONNECTOR_ERROR_TOAST_ID, content: pluginError, variant: 'error', duration: 5 });
-      clearPluginError();
-    }
-  }, [pluginError, clearPluginError]);
-
   // 成功反馈订阅：registerCustom 等后台 RPC 跑完成功后 set successMessage，这里翻译成文案
   // 弹绿色 Toast——用户已确认（2026-08-10）成功要弹。和 error 订阅对称，successMessage 存的是
   // i18n key（store 在后台 .then 里没法拿 t()，只能存 key 让带 t 的组件翻译）。
@@ -157,31 +135,6 @@ export function ConnectorMarketPanel({
     }
   }, [connectorNotice, clearConnectorNotice]);
 
-  // 插件版同款——install() 落盘成功后 set 的 i18n key，覆盖卡片网格快速安装 + 详情页安装按钮
-  // 两个入口（2026-08-21 用户明确要求两处都要有提示）。
-  useEffect(() => {
-    if (pluginSuccess) {
-      setSuccessToast(t(pluginSuccess));
-      clearPluginSuccess();
-    }
-  }, [pluginSuccess, clearPluginSuccess, t]);
-
-  // plugin_packages.uninstall 的 notice 是后端直接下发的原文提示（不是 i18n key，跟 error 一样
-  // 原样透传，不经过 t()），复用同一个绿色 Toast 展示——语义上是"卸载成功但有件事要提醒"，不是
-  // 失败，用 success 变体。
-  useEffect(() => {
-    if (pluginNotice) {
-      setSuccessToast(pluginNotice);
-      clearPluginNotice();
-    }
-  }, [pluginNotice, clearPluginNotice]);
-
-  // 插件和 MCP 各自独立拉取：当前在插件页就只拉插件列表，在 MCP 页就只拉 MCP 列表，不像
-  // 之前那样挂载时无脑把两份列表都拉一遍——两边数据量都可能不小，没必要为了看不见的那一页
-  // 多打一次请求。activeKind 是"当前实际展示的是哪种列表"：topTab 直接是 'plugin'/'mcp' 时
-  // 就是它本身，topTab 是 'my'（我的扩展）时看 myKind 子筛选。
-  const activeKind: MarketKind = topTab === 'my' ? myKind : topTab;
-
   // 进入市场或切换插件/连接器范围时，直接请求当前列表。
   useEffect(() => {
     if (view.name !== 'market') return;
@@ -190,13 +143,9 @@ export function ConnectorMarketPanel({
     // 固定传 undefined 拿混合列表，靠 MarketplacePage.tsx 前端按 pkg.source 二次过滤，用户反馈
     // "为什么不直接用后端 filter 分开"，两边现在都是"具体拉哪个由 topTab 决定"，不是固定一次调用
     // 能覆盖两个 tab 的。
-    const scope = topTab === 'my' ? 'mine' : 'catalog';
-    if (activeKind === 'mcp') {
-      void loadConnectorList(equipmentListFilter('mcp', scope));
-    } else {
-      void loadPluginList(equipmentListFilter('plugin', scope));
-    }
-  }, [activeKind, topTab, view.name, loadConnectorList, loadPluginList]);
+    // b-skip-1：插件列表拉取随插件族裁剪，只拉 MCP。
+    void loadConnectorList(equipmentListFilter('mcp', 'mine'));
+  }, [topTab, view.name, loadConnectorList]);
 
   // "会话使用"按钮目前没有真实目的地——真正的会话内使用入口是 ChatPanel 输入框的"+"面板
   // （backend-requests.md 需求11/12），不在这次连接器市场的范围内，点击先给个明确提示，
@@ -212,40 +161,8 @@ export function ConnectorMarketPanel({
           myKind={myKind}
           onMyKindChange={setMyKind}
           onOpenConnectorDetail={(name) => setView({ name: 'mcp-detail', connectorName: name })}
-          onOpenPluginDetail={(id) => setView({ name: 'plugin-detail', id, fromMy: topTab === 'my' })}
           onUse={onUseExtension ?? handleUseNotWired}
-          onCreateManual={() => setView({ name: 'create-manual' })}
-          // 2026-08-25：onCreateViaChat 改为跳新会话并预填"帮我创建一个xxx插件，擅长xxx"提示词，
-          // 同时把 plugin-creator 作为技能 chip 自动选中（App.tsx 派发 jiuwen:new-conversation，
-          // 跟 SkillPanel.handleCreateViaChat 的"通过聊天创建技能"是同一条链路，见该文件
-          // handleCreateViaChat 注释）——2026-08-20 那版"不带预填、直接跳空白新会话"的决定已被
-          // 本次需求取代。不传这个 prop（理论上不会发生，App.tsx 恒传）才退化成提示未接入，跟
-          // onUse/handleUseNotWired 同款可选 prop 兜底处理。
-          onCreateWithSkill={onCreateViaChat ?? (() => window.alert(t('connectorMarket.create.withSkillNotWired')))}
-          onCreateWithUpload={() => {
-            setUploadError(null);
-            setUploadModalOpen(true);
-          }}
           onRegisterCustomMcp={() => setView({ name: 'register-mcp' })}
-        />
-      )}
-
-      {view.name === 'plugin-detail' && (
-        <PluginDetailPage
-          id={view.id}
-          fromMy={view.fromMy}
-          onBack={() => setView({ name: 'market' })}
-          onDeleted={() => {
-            setTopTab('my');
-            setMyKind('plugin');
-            setView({ name: 'market' });
-          }}
-          onUse={
-            onUseExtension
-              ? (runtimePackageName) => onUseExtension({ kind: 'plugin', id: runtimePackageName })
-              : handleUseNotWired
-          }
-          onUseExample={onUsePluginExample}
         />
       )}
 
@@ -270,10 +187,6 @@ export function ConnectorMarketPanel({
         />
       )}
 
-      {view.name === 'create-manual' && (
-        <CreatePluginPage onBack={() => setView({ name: 'market' })} onCreated={() => setView({ name: 'market' })} />
-      )}
-
       {view.name === 'register-mcp' && (
         <RegisterMcpPage
           editName={view.editName}
@@ -295,30 +208,6 @@ export function ConnectorMarketPanel({
             setTopTab('my');
             setMyKind('mcp');
             setView({ name: 'market' });
-          }}
-        />
-      )}
-
-      {uploadModalOpen && (
-        <UploadFileCreateModal
-          error={uploadError}
-          onCancel={() => {
-            setUploadModalOpen(false);
-            setUploadError(null);
-          }}
-          onConfirm={async (filePath) => {
-            // 截图接口里的 session_id 用户明确要求先不带（2026-08-20），见 pluginPackagesApi.ts
-            // importLocal 注释。失败在弹窗内展示映射后的中文，与专家上传对齐；不走 store.error
-            // Toast，避免和弹窗重复、也避免 Toast 一闪而过用户只看到英文原文。
-            setUploadError(null);
-            const result = await importPluginLocal({ path: filePath });
-            if (result.ok) {
-              setUploadModalOpen(false);
-              setUploadError(null);
-              setSuccessToast(t('connectorMarket.upload.importSuccess'));
-              return;
-            }
-            setUploadError(result.error);
           }}
         />
       )}
