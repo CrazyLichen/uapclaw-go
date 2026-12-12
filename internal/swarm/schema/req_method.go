@@ -282,6 +282,26 @@ const (
 	// ReqMethodPluginPackagesUninstall 卸载插件（Python PLUGIN_PACKAGES_UNINSTALL）
 	ReqMethodPluginPackagesUninstall ReqMethod = "plugin_packages.uninstall"
 
+	// ─── MCP 连接器（Python MCP_*，handlers/mcp_hub.py；install/uninstall/
+	// wait_auth/oauth.start 不注册，spec 偏差 b-skip-1）───
+
+	// ReqMethodMcpList 连接器摘要列表（Python MCP_LIST = "mcp.list"）
+	ReqMethodMcpList ReqMethod = "mcp.list"
+	// ReqMethodMcpShow 单个 MCP 详情（Python MCP_SHOW = "mcp.show"）
+	ReqMethodMcpShow ReqMethod = "mcp.show"
+	// ReqMethodMcpConnect 连接 MCP（Python MCP_CONNECT = "mcp.connect"）
+	ReqMethodMcpConnect ReqMethod = "mcp.connect"
+	// ReqMethodMcpCancelConnect 中止在途连接（Python MCP_CANCEL_CONNECT）
+	ReqMethodMcpCancelConnect ReqMethod = "mcp.cancel_connect"
+	// ReqMethodMcpDisconnect 断开 MCP（Python MCP_DISCONNECT = "mcp.disconnect"）
+	ReqMethodMcpDisconnect ReqMethod = "mcp.disconnect"
+	// ReqMethodMcpRegisterCustom 注册自定义 MCP（Python MCP_REGISTER_CUSTOM）
+	ReqMethodMcpRegisterCustom ReqMethod = "mcp.register_custom"
+	// ReqMethodMcpDeleteCustom 彻底删除自定义 MCP（Python MCP_DELETE_CUSTOM）
+	ReqMethodMcpDeleteCustom ReqMethod = "mcp.delete_custom"
+	// ReqMethodMcpSaveCredentials 保存凭证（Python MCP_SAVE_CREDENTIALS）
+	ReqMethodMcpSaveCredentials ReqMethod = "mcp.save_credentials"
+
 	// ─── 历史 ───
 
 	// ReqMethodHistoryGet 获取历史
@@ -1058,6 +1078,15 @@ func AllReqMethods() []ReqMethod {
 		ReqMethodAgentGroupsUninstall,
 		ReqMethodPluginPackagesInstall,
 		ReqMethodPluginPackagesUninstall,
+		// MCP 连接器（Python MCP_* 自定义子集，b-skip-1 不含 install 族）
+		ReqMethodMcpList,
+		ReqMethodMcpShow,
+		ReqMethodMcpConnect,
+		ReqMethodMcpCancelConnect,
+		ReqMethodMcpDisconnect,
+		ReqMethodMcpRegisterCustom,
+		ReqMethodMcpDeleteCustom,
+		ReqMethodMcpSaveCredentials,
 		// 知识库管理面（领域三十 30.1）
 		// ReqMethodKBGlobalDefaults 全局 embed/rerank 默认（31.5a：gateway kb.* 注册
 		// 遍历本清单，漏登记会导致 web WS 分发 unknown method——2026-12 实锤后补）
