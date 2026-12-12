@@ -208,3 +208,12 @@ tests/integration/agentcore/workflow_run
 tests/integration/agentcore/workflow_vertex
 # foundation/llm_client 深测：LLM 客户端包装行为（2 子系统边缘，同上 C 类）
 tests/integration/agentcore/foundation/llm_client
+
+# ── C. 单模块深度测试 ────────────────────────────────────────
+
+# symphony 16.3 构建管线深测：链路真实跨 orchestration/graph/matcher/artifacts/
+# fingerprint 五个 symphony 子包 + core LLM 协议端（fake 仅落 client 边界），
+# 但按二级子系统归类只落在 openuapclaw/symphony（549 行）与 openuapclaw/core
+# （198 行）两棵树——symphony 自洽域天然无法凑满 3 个二级子系统；覆盖量真实
+# 显著，C 类过渡保留
+tests/integration/symphony/orchestration
