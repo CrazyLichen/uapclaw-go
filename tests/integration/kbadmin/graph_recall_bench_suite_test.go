@@ -11,6 +11,7 @@
 package kbadmin
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -88,14 +89,19 @@ type benchResult struct {
 // 阶段分钟级/文档，单次工具调用跑不完全量；复制 enhance 基座装配仅换
 // dataDir 为固定路径）。
 func (s *GraphRecallBenchSuite) SetupSuite() {
-	key, ok := arkKey()
-	if !ok {
+	if _, ok := arkKey(); !ok {
 		s.T().Skip("ARK_CODING_API_KEY 未注入，跳过实测")
 	}
 	s.dataDir = "/tmp/uapclaw-graph-bench"
 	_ = os.MkdirAll(s.dataDir, 0o755)
 	cfgDir := filepath.Join(s.dataDir, "config")
 	_ = os.MkdirAll(cfgDir, 0o755)
+	// chat = 智谱免费档 glm-4.5-flash（抽取/关键词零成本）；embedding = ark
+	// coding（doubao-embedding-vision，限速需步调）——embed 段落 config.yaml
+	embJSON, embOK := arkEmbedCfgEmbedding()
+	if !embOK {
+		s.T().Skip("ARK_CODING_API_KEY 未注入，跳过实测")
+	}
 	yaml := fmt.Sprintf(`workspace:
   path: %s
 embed:
@@ -105,17 +111,19 @@ embed:
 models:
   defaults:
     - model_client_config:
-        model_name: %s
+        model_name: glm-4.5-flash
         client_provider: OpenAI
-        api_key: %s
-        api_base: %s
-        verify_ssl: false
+        api_key: 248437165669436c974ec48bb225ea46.1TijBhebTLsPkzuc
+        api_base: https://open.bigmodel.cn/api/paas/v4
+        verify_ssl: true
         timeout: 180
         stream_first_chunk_timeout: 150
         stream_idle_timeout: 90
       is_default: true
-`, s.dataDir, key, arkCodingBase, arkEmbedModel,
-		arkChatModel, key, arkCodingBase)
+`, s.dataDir,
+		extractJSONField(embJSON, "api_key"),
+		extractJSONField(embJSON, "base_url"),
+		extractJSONField(embJSON, "model_name"))
 	require.NoError(s.T(), os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
 	s.T().Setenv(pathutil.EnvDataDir, s.dataDir)
 	s.T().Setenv("UAPCLAW_NO_BROWSER", "1")
@@ -378,13 +386,27 @@ func (s *GraphRecallBenchSuite) logBenchReport(results []benchResult, corpusCoun
 	}
 }
 
+// extractJSONField 从 embedding config JSON 提字段（SetupSuite 拼 config.yaml 用）。
+func extractJSONField(cfgJSON, field string) string {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(cfgJSON), &m); err != nil {
+		return ""
+	}
+	v, _ := m[field].(string)
+	return v
+}
+
 // runBenchLib 单库实测（语料载入 + 建库 + 上传 + 查询 + 报告；三库拆三
 // 用例分次运行——单次 go test 须在 10 分钟工具超时内完成）。
 func (s *GraphRecallBenchSuite) runBenchLib(kbID, kind, strategy string) {
 	corpus := s.loadBenchCorpus()
 	s.T().Logf("语料文档数=%d 库=%s kind=%s strategy=%s", len(corpus), kbID, kind, strategy)
 	s.setupBenchKB(kbID, kind, strategy)
-	s.uploadBenchCorpus(kbID, corpus)
+	if os.Getenv("BENCH_SKIP_UPLOAD") == "" {
+		s.uploadBenchCorpus(kbID, corpus)
+	} else {
+		s.T().Logf("BENCH_SKIP_UPLOAD=1，纯查询模式（库数据沿用既有索引）")
+	}
 	r := s.runBenchQueries(kbID, corpus)
 	s.logBenchReport([]benchResult{r}, len(corpus))
 }
