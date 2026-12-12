@@ -18,7 +18,8 @@ func newMcpTestServer(t *testing.T) *AgentServer {
 	t.Setenv("UAPCLAW_HOME", t.TempDir())
 	upath.ResetCache()
 	t.Cleanup(upath.ResetCache)
-	// fake live 联动钩子（R-6 真实现接线前的成功路径替身）
+	s := newTestAgentServer()
+	// fake live 联动钩子（真实钩子由 NewAgentServer 装配；替身覆盖走成功路径）
 	SetMcpAgentHooks(McpAgentHooks{
 		ApplyMcpChange:      func(name, action string) error { return nil },
 		ClearMcpCredentials: func(name string) {},
@@ -26,7 +27,7 @@ func newMcpTestServer(t *testing.T) *AgentServer {
 		RefreshSkillRails:   func() {},
 	})
 	t.Cleanup(func() { mcpAgentHooks = McpAgentHooks{} })
-	return newTestAgentServer()
+	return s
 }
 
 func mcpReq(t *testing.T, s *AgentServer, method schema.ReqMethod, params map[string]any) *schema.AgentResponse {

@@ -151,6 +151,8 @@ func NewAgentServer(cfg *config.Config, transport transport.AgentTransport) *Age
 	}
 	// 控制事件走 push 通道（对齐 Python _send_runtime_event 的 plan_mode_exited 分支）
 	server.planController = swruntime.NewPlanModeController()
+	// mcp 连接器 live 联动钩子（Python services.agent_manager 转发语义，R-6 回填）
+	wireMcpAgentHooks(agentManager)
 	// 账本由 Runtime 构造期自建（Python: `session_coordinator or RuntimeSessionCoordinator()`），
 	// server 不再自己 new 一份——那是 P4 之前"两本账"的根源。
 	server.agentRuntime = swruntime.NewAgentRuntime(swruntime.AgentRuntimeDeps{

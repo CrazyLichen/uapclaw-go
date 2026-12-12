@@ -669,3 +669,9 @@ func numericField(v any) (int, bool) {
 	}
 	return 0, false
 }
+
+// IsStaleMarketplaceRecord 导出陈旧记录判定（common get_mcp_servers 合并段
+// 经 mcp_registry 能力域消费）。Python: is_stale_marketplace_record。
+func (r *Registry) IsStaleMarketplaceRecord(name string, record map[string]any) bool {
+	return isStaleMarketplaceRecord(name, record)
+}
