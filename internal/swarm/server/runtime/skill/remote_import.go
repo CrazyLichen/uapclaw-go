@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -158,7 +159,8 @@ func downloadArchive(ctx context.Context, downloadURL, destDir string) (string, 
 		return "", fmt.Errorf("构建请求失败: %w", err)
 	}
 
-	client := &http.Client{Timeout: remoteDownloadTimeout * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: remoteDownloadTimeout * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("网络请求失败: %w", err)

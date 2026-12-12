@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 )
 
 const logComponent = logger.ComponentAgentServer
@@ -81,7 +82,8 @@ var (
 	// zenModelsReadyCallbacks 免费模型就绪回调（Python: :126）
 	zenModelsReadyCallbacks []func()
 	// zenHTTPClient 拉取用的 HTTP 客户端（超时 10s；测试可替换 BaseURL）
-	zenHTTPClient = &http.Client{Timeout: zenFetchTimeout}
+	zenHTTPClient = &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: zenFetchTimeout}
 	// zenModelsDevURL / zenModelsURL 可在测试中改指 httptest 服务
 	zenModelsDevURL = ModelsDevURL
 	zenModelsURL    = ZenModelsURL

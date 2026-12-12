@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -140,7 +141,8 @@ func SynthesizeSpeech(text string, useJoyaiVoice bool) ([]byte, string, string) 
 	if apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	client := &http.Client{Timeout: 45 * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 45 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		logger.Error(logComponent).Err(err).Str("stage", "tts").Str("endpoint", endpoint).Msg("TTS 请求失败")

@@ -7,11 +7,11 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/agent"
+	runteampool "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/runtime"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/skills"
-	runteampool "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/runtime"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────

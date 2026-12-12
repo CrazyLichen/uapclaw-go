@@ -108,7 +108,7 @@ func (p *ImageParser) Parse(ctx context.Context, doc string, opts ...ParseOption
 // Python: image_parser.py ImageParser._parse
 func (p *ImageParser) ParseContent(ctx context.Context, doc string, llmClient *llm.Model) (string, error) {
 	// 单图文件路径无 ParseOptions 通道（Python _parse 契约固定签名）——默认语言
-captioner := NewImageCaptioner(llmClient)
+	captioner := NewImageCaptioner(llmClient)
 	captions := captioner.CaptionImages(ctx, []string{doc})
 
 	// 对齐 Python: "\n".join([caption for caption in captions if caption]) if captions else None

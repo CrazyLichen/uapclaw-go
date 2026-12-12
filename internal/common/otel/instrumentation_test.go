@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	"go.opentelemetry.io/otel"
-	nooptrace "go.opentelemetry.io/otel/trace/noop"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	nooptrace "go.opentelemetry.io/otel/trace/noop"
 )
 
 // resetForTest 重置锁存与 env，保证用例隔离

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	intelliroutercore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter/core"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter/observability"

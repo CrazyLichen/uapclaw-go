@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"io"
 	"net/http"
 	"net/url"
@@ -260,7 +261,8 @@ func (c *EtcdJsonClient) httpClient() *http.Client {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.client == nil {
-		c.client = &http.Client{Timeout: c.timeout}
+		c.client = &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: c.timeout}
 	}
 	return c.client
 }
@@ -374,7 +376,8 @@ func (c *EtcdJsonClient) streamWatch(
 	request.Header.Set("Content-Type", "application/json")
 
 	// watch 是长连接：不复用带 Timeout 的客户端，避免被单次请求超时打断
-	streamClient := &http.Client{}
+	streamClient := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport)}
 	response, err := streamClient.Do(request)
 	if err != nil {
 		return err

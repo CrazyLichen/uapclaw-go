@@ -114,12 +114,12 @@ func WithModelClientOption(m *llm.Model) QueryRewriterOption {
 // Python: query_rewriter.py QueryRewriter.__init__
 func NewQueryRewriter(cfg *llmschema.ModelConfig, ctx ceinterface.ModelContext, opts ...QueryRewriterOption) (*QueryRewriter, error) {
 	q := &QueryRewriter{
-		modelConfig:   cfg,
-		compressRange: defaultCompressRange,
+		modelConfig:     cfg,
+		compressRange:   defaultCompressRange,
 		sessionCtx:      ctx,
 		promptLang:      defaultPromptLang,
 		rewriteTemplate: "intention_completion",
-		templateCache: map[promptCacheKey]string{},
+		templateCache:   map[promptCacheKey]string{},
 		compressOutputSchema: map[string]llmjson.SchemaFieldType{
 			"theme":   llmjson.FieldList,
 			"summary": llmjson.FieldString,

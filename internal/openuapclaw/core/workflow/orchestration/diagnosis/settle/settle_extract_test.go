@@ -96,4 +96,4 @@ func TestNewExtractRuntime_response_format(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "推送收不到", out.SymptomBrief)
 	require.Contains(t, string(reqBody), `"response_format"`)
-	}
+}

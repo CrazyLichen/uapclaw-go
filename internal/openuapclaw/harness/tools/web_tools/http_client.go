@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"io"
 	"net/http"
 	"net/url"
@@ -70,7 +71,7 @@ func httpRequest(method, reqURL string, opts ...RequestOption) (*httpResponse, e
 	}
 
 	client := &http.Client{
-		Transport: transport,
+		Transport: otelcommon.WrapTransport(transport),
 		Timeout:   time.Duration(cfg.timeoutSeconds) * time.Second,
 	}
 
@@ -103,7 +104,7 @@ func httpRequest(method, reqURL string, opts ...RequestOption) (*httpResponse, e
 				transport2.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 			}
 			client2 := &http.Client{
-				Transport: transport2,
+				Transport: otelcommon.WrapTransport(transport2),
 				Timeout:   time.Duration(cfg.timeoutSeconds) * time.Second,
 			}
 			req2, err2 := http.NewRequestWithContext(context.Background(), strings.ToUpper(method), reqURL, bodyReader)

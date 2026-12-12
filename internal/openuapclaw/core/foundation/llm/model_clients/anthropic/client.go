@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/headers_helper"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmreasoning "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/reasoning"

@@ -7,8 +7,8 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"fmt"
+	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session/lifecycle"
@@ -23,8 +23,8 @@ import (
 // GET_METADATA 非会话域控制面 method（:215 分派 + guard 会话存活校验）。
 func (s *AgentServer) handleSessionGetMetadata(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
 	var params struct {
-		SessionID      string `json:"session_id"`
-		EnableWriteback *bool `json:"enable_writeback"`
+		SessionID       string `json:"session_id"`
+		EnableWriteback *bool  `json:"enable_writeback"`
 	}
 	if request.Params != nil {
 		if err := json.Unmarshal(request.Params, &params); err != nil {

@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -390,7 +391,8 @@ func topicHTTPGet(urlText string, timeoutSeconds int, followRedirects bool) (*fe
 	if err != nil {
 		return nil, err
 	}
-	client := &http.Client{}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport)}
 	if !followRedirects {
 		client.CheckRedirect = func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse

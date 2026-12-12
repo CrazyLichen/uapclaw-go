@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"io"
 	"net/http"
 	"net/url"
@@ -53,7 +54,8 @@ func newVikingClient(endpoint, apiKey, account, user, agent string) *vikingClien
 		user:     user,
 		agent:    agent,
 		httpClient: &http.Client{
-			Timeout: vikingHTTPTimeout,
+			Transport: otelcommon.WrapTransport(http.DefaultTransport),
+			Timeout:   vikingHTTPTimeout,
 		},
 	}
 }

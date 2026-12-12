@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	intelliroutercore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter/core"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/intellirouter/provider"
 )
@@ -94,7 +95,8 @@ func NewSDKHealthChecker(deployments []*intelliroutercore.Deployment, state *int
 		checkMaxTokens = DefaultCheckMaxTokens // ← py:46 default
 	}
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: time.Duration(checkTimeout * float64(time.Second))}
+		httpClient = &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: time.Duration(checkTimeout * float64(time.Second))}
 	}
 	return &SDKHealthChecker{
 		Deployments:    deployments,

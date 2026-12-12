@@ -12,15 +12,15 @@ import (
 
 // 向量 metadata 固定键（对齐 WK payload 列名）
 const (
-	VectorKeySourceID       = "source_id"        // 索引行 ID（gq 行=chunkID-gqN，WK 同构）
-	VectorKeySourceType     = "source_type"      // int 枚举（对齐 WK ChunkSourceType）
-	VectorKeyChunkID        = "chunk_id"         // 原 chunk 主键
-	VectorKeyKnowledgeID    = "knowledge_id"     // 旧键 doc_id 改名
-	VectorKeyKnowledgeBase  = "knowledge_base_id" // 旧键 kb_id 改名
-	VectorKeyTagID          = "tag_id"
-	VectorKeyLanguage       = "language"
-	VectorKeyIsEnabled      = "is_enabled"
-	VectorKeyIsRecommended  = "is_recommended"
+	VectorKeySourceID      = "source_id"         // 索引行 ID（gq 行=chunkID-gqN，WK 同构）
+	VectorKeySourceType    = "source_type"       // int 枚举（对齐 WK ChunkSourceType）
+	VectorKeyChunkID       = "chunk_id"          // 原 chunk 主键
+	VectorKeyKnowledgeID   = "knowledge_id"      // 旧键 doc_id 改名
+	VectorKeyKnowledgeBase = "knowledge_base_id" // 旧键 kb_id 改名
+	VectorKeyTagID         = "tag_id"
+	VectorKeyLanguage      = "language"
+	VectorKeyIsEnabled     = "is_enabled"
+	VectorKeyIsRecommended = "is_recommended"
 )
 
 // WK ChunkSourceType int 枚举（types/embedding.go:7-15）：Chunk=0/Passage=1/

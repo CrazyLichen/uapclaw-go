@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"io"
 	"net/http"
 	"strings"
@@ -119,7 +120,8 @@ func newAgentArtsClient(baseURL, apiKey string) *agentartsClient {
 		baseURL: baseURL,
 		apiKey:  apiKey,
 		httpClient: &http.Client{
-			Timeout: agentartsHTTPTimeout,
+			Transport: otelcommon.WrapTransport(http.DefaultTransport),
+			Timeout:   agentartsHTTPTimeout,
 		},
 	}
 }

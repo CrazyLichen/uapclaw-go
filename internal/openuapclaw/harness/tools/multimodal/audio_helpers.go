@@ -21,6 +21,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 )
 
@@ -205,7 +206,8 @@ func InvokeACRMetadata(
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
@@ -302,7 +304,8 @@ func downloadAudioToTemp(
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: timeout}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, audioURL, nil)
 	if err != nil {

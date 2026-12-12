@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -136,7 +137,8 @@ func NewRemoteSkillUtil(sysOperationID string) *RemoteSkillUtil {
 	return &RemoteSkillUtil{
 		sysOperationID: sysOperationID,
 		fsProvider:     &osFsProvider{},
-		httpClient:     &http.Client{Timeout: githubRequestTimeout},
+		httpClient: &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: githubRequestTimeout},
 	}
 }
 
@@ -145,7 +147,8 @@ func NewRemoteSkillUtilWithProvider(sysOperationID string, provider FsProvider) 
 	return &RemoteSkillUtil{
 		sysOperationID: sysOperationID,
 		fsProvider:     provider,
-		httpClient:     &http.Client{Timeout: githubRequestTimeout},
+		httpClient: &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: githubRequestTimeout},
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"io"
 	"net/http"
 	"strings"
@@ -91,7 +92,8 @@ func newMem0HTTPClient(apiKey string, baseURL string) *mem0HTTPClient {
 		apiKey:  apiKey,
 		baseURL: baseURL,
 		httpClient: &http.Client{
-			Timeout: mem0HTTPTimeout,
+			Transport: otelcommon.WrapTransport(http.DefaultTransport),
+			Timeout:   mem0HTTPTimeout,
 		},
 	}
 }

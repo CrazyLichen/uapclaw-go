@@ -12,6 +12,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	iface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor"
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -371,7 +372,8 @@ func fetchOpenRouterContextWindows(timeoutSeconds float64) map[string]int {
 	if timeout <= 0 {
 		timeout = 3
 	}
-	client := &http.Client{Timeout: time.Duration(timeout * float64(time.Second))}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: time.Duration(timeout * float64(time.Second))}
 	resp, err := client.Get(openRouterModelsURL)
 	if err != nil {
 		logger.Warn(logComponent).Err(err).

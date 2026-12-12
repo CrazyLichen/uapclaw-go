@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -67,7 +68,8 @@ func NewGitHubReleasesSource(owner, repo string, opts ...GitHubSourceOption) *Gi
 		repo:    repo,
 		apiURL:  fmt.Sprintf(githubAPIURL, owner, repo),
 		timeout: defaultGitHubTimeout,
-		client:  &http.Client{Timeout: defaultGitHubTimeout},
+		client: &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: defaultGitHubTimeout},
 	}
 	for _, opt := range opts {
 		opt(s)

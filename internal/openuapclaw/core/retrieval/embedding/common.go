@@ -17,6 +17,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/embedding"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
@@ -313,7 +314,8 @@ func NewEmbeddingHTTPClient(apiURL string, timeout ...time.Duration) *http.Clien
 	isHTTPS := strings.HasPrefix(apiURL, "https://")
 
 	if !isHTTPS {
-		return &http.Client{Timeout: reqTimeout}
+		return &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: reqTimeout}
 	}
 
 	// 检查是否跳过验证
@@ -321,9 +323,9 @@ func NewEmbeddingHTTPClient(apiURL string, timeout ...time.Duration) *http.Clien
 	if verifySwitch == "false" {
 		return &http.Client{
 			Timeout: reqTimeout,
-			Transport: &http.Transport{
+			Transport: otelcommon.WrapTransport(&http.Transport{
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-			},
+			}),
 		}
 	}
 
@@ -336,17 +338,19 @@ func NewEmbeddingHTTPClient(apiURL string, timeout ...time.Duration) *http.Clien
 				Str("cert_path", certPath).
 				Err(err).
 				Msg("failed to load SSL certificate, using default TLS config")
-			return &http.Client{Timeout: reqTimeout}
+			return &http.Client{
+				Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: reqTimeout}
 		}
 		return &http.Client{
 			Timeout: reqTimeout,
-			Transport: &http.Transport{
+			Transport: otelcommon.WrapTransport(&http.Transport{
 				TLSClientConfig: tlsCfg,
-			},
+			}),
 		}
 	}
 
-	return &http.Client{Timeout: reqTimeout}
+	return &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: reqTimeout}
 }
 
 // ResolveBatchSize 解析批大小，尊重调用方传入值但不超过 maxBatchSize。

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	webfiledownload "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/common/attachmentsafety"
@@ -461,7 +462,8 @@ func importURLFile(item map[string]any, overwrite bool) (map[string]any, error) 
 	if !overwrite {
 		target = attachments.UniqueUploadPath(target)
 	}
-	client := &http.Client{Timeout: 60 * time.Second}
+	client := &http.Client{
+		Transport: otelcommon.WrapTransport(http.DefaultTransport), Timeout: 60 * time.Second}
 	req, err := http.NewRequest(http.MethodGet, fileURL, nil)
 	if err != nil {
 		return nil, err

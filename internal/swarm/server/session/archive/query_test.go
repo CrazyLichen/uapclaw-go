@@ -143,7 +143,7 @@ func TestDeleteCronSessions_等待finalizer收敛(t *testing.T) {
 }
 
 // runtimeStubWithDirRemoval 在 stubRuntime 上补物理删除语义
-//（Python runtime.delete_session 含目录删除）。
+// （Python runtime.delete_session 含目录删除）。
 type runtimeStubWithDirRemoval struct {
 	inner *stubRuntime
 }
