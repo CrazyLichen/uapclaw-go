@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
 )
 
 // llm_runtime.go 对齐 llm_runtime.py（294 行）：模型限额、重试、缓存观测与
@@ -407,4 +409,41 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// PrintCacheStats 缓存统计输出（对齐 print_cache_stats：观测开关关闭直返；
+// 六项指标按 dict 序渲染）。
+func (r *TreeLLMRuntime) PrintCacheStats() {
+	builder := r.builder
+	settings := builder.settings
+	state := builder.state
+	if !settings.CacheObservability {
+		return
+	}
+	knownTotal := state.CacheHits + state.CacheMisses
+	observedHitRate := 0.0
+	if knownTotal > 0 {
+		observedHitRate = float64(state.CacheHits) / float64(knownTotal) * 100.0
+	}
+	lowerBoundHitRate := 0.0
+	if state.LLMCalls > 0 {
+		lowerBoundHitRate = float64(state.CacheHits) / float64(state.LLMCalls) * 100.0
+	}
+	type metricEntry struct {
+		label string
+		value string
+	}
+	metrics := []metricEntry{
+		{"LLM calls", pyStr(state.LLMCalls)},
+		{"Retry calls", pyStr(state.RetryCalls)},
+		{"Cache hits/misses/unknown", fmt.Sprintf("%d/%d/%d", state.CacheHits, state.CacheMisses, state.CacheUnknown)},
+		{"Observed hit rate (known only)", fmt.Sprintf("%.1f%%", observedHitRate)},
+		{"Estimated hit rate lower bound", fmt.Sprintf("%.1f%%", lowerBoundHitRate)},
+		{"Unique prompt fingerprints", pyStr(len(state.PromptFingerprints))},
+	}
+	lines := make([]string, 0, len(metrics))
+	for _, m := range metrics {
+		lines = append(lines, fmt.Sprintf("%s: %s", m.label, m.value))
+	}
+	console.Print(shared.NewRichPanel(pyJoin("\n", lines)))
 }
