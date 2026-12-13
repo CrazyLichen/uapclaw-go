@@ -334,3 +334,32 @@ func TestChromaBleveStore_Mapping迁移重建(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, results, "旧 mapping 索引应被重建清空（重新解析文档后恢复）")
 }
+
+// TestOpenOrCreateBleve_重启不误清 迁移校验回归（2026-12-13 修复）：字段名在
+// Fields map key 上而 FieldMapping.Name 恒空串——此前误比 fm.Name 导致每次
+// 跨进程 open 误判 outdated 清空索引。修复后：写入→关闭→重新 open→数据保留。
+func TestOpenOrCreateBleve_重启不误清(t *testing.T) {
+	dir := t.TempDir()
+	blevePath := filepath.Join(dir, "bleve")
+
+	idx, err := openOrCreateBleve(blevePath)
+	require.NoError(t, err)
+	// 写入一条文档后关闭（模拟首个进程生命周期）
+	require.NoError(t, idx.Index("chunk-1", map[string]any{
+		"content": "熔断触发阈值说明", "doc_id": "doc-1",
+	}))
+	require.NoError(t, idx.Close())
+
+	// 第二次 open：不得误判 outdated 清空（修复前此处 RemoveAll）
+	idx2, err := openOrCreateBleve(blevePath)
+	require.NoError(t, err)
+	defer func() { _ = idx2.Close() }()
+
+	// 数据必须保留（重建空索引则查不到）
+	query := bleve.NewTermQuery("熔断")
+	query.SetField("content") // content 字段 IncludeInAll=false，必须显式指字段
+	req := bleve.NewSearchRequestOptions(query, 10, 0, false)
+	res, err := idx2.Search(req)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, res.Total, "重启后稀疏索引数据必须保留（不被误清）")
+}
