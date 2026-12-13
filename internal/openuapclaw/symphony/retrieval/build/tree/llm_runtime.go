@@ -108,7 +108,7 @@ func (r *TreeLLMRuntime) NormalizePromptForFingerprint(prompt string) string {
 	normalized = strings.ReplaceAll(normalized, "\r", "\n")
 	var lines []string
 	for _, line := range strings.Split(normalized, "\n") {
-		lines = append(lines, strings.TrimRight(line, " \t\x0b\x0c\r "))
+		lines = append(lines, strings.TrimRight(line, " \t\v\f\r"))
 	}
 	return trimSpacePy(strings.Join(lines, "\n"))
 }

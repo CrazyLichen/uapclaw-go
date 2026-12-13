@@ -82,17 +82,25 @@ func NewBaseScanner(itemType, itemsDir, displayItemsDir string) BaseScanner {
 	return BaseScanner{ItemType: itemType, ItemsDir: itemsDir, DisplayItemsDir: displayItemsDir}
 }
 
+// titleFirst 首字母大写（替代已弃用的 strings.Title，单词条目语义等价）。
+func titleFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
 // Scan 扫描目录产出条目列表（对齐 scan：目录缺失告警返回空；子目录排序过滤
 // 隐藏项；进度分支=降级桩 no-op 等价于 _scan_simple；按 name 小写排序）。
 func (b *BaseScanner) Scan(showProgress bool) []*ScannedItem {
 	var items []*ScannedItem
 	if _, err := os.Stat(b.ItemsDir); err != nil {
-		console.Print(fmt.Sprintf("[red]%ss directory not found: %s[/red]", strings.Title(b.ItemType), b.ItemsDir))
+		console.Print(fmt.Sprintf("[red]%ss directory not found: %s[/red]", titleFirst(b.ItemType), b.ItemsDir))
 		return items
 	}
 	entries, err := os.ReadDir(b.ItemsDir)
 	if err != nil {
-		console.Print(fmt.Sprintf("[red]%ss directory not found: %s[/red]", strings.Title(b.ItemType), b.ItemsDir))
+		console.Print(fmt.Sprintf("[red]%ss directory not found: %s[/red]", titleFirst(b.ItemType), b.ItemsDir))
 		return items
 	}
 	var subdirs []string

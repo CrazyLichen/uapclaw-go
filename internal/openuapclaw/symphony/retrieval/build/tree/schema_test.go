@@ -258,7 +258,7 @@ func TestSearchModels拷贝语义(t *testing.T) {
 		t.Fatal("steps 应保留")
 	}
 	// nil steps → Python list(None or []) = []
-	if r2 := NewMultiLevelSearchResult("q", nil, nil); r2.Steps != nil && len(r2.Steps) != 0 {
+	if r2 := NewMultiLevelSearchResult("q", nil, nil); len(r2.Steps) != 0 {
 		t.Fatal("nil steps 应为空序列")
 	}
 }

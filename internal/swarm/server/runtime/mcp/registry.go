@@ -455,7 +455,7 @@ func (r *Registry) SaveMcpCredentials(name string, tokens map[string]any) (map[s
 	if n == "" {
 		return nil, errors.New("mcp name is required")
 	}
-	if tokens == nil || len(tokens) == 0 {
+	if len(tokens) == 0 {
 		return nil, errors.New("tokens (non-empty dict) is required")
 	}
 	savedKeys := []string{}

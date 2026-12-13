@@ -141,7 +141,7 @@ func (c *openaiClient) ChatCompletion(ctx context.Context, req *ChatRequest) (*C
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }() // 静读场景关闭失败无需上抛
 	raw, err := io.ReadAll(bufio.NewReader(resp.Body))
 	if err != nil {
 		return nil, err
