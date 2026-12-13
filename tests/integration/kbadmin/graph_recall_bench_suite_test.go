@@ -435,9 +435,11 @@ func (s *GraphRecallBenchSuite) runBenchQueries(kbID string, corpus map[string][
 		chunkHit := false
 		if qc.All {
 			matched := make(map[string]struct{}, len(qc.Golden))
+			hitFiles := make([]string, 0, len(hits))
 			for i, h := range hits {
 				m, _ := h.(map[string]any)
 				fileName := fmt.Sprint(m["file_name"])
+				hitFiles = append(hitFiles, fileName)
 				for _, g := range qc.Golden {
 					if _, done := matched[g]; !done && strings.Contains(fileName, g) {
 						matched[g] = struct{}{}
@@ -447,6 +449,7 @@ func (s *GraphRecallBenchSuite) runBenchQueries(kbID string, corpus map[string][
 					}
 				}
 			}
+			s.T().Logf("[files] len=%d %v", len(hits), hitFiles)
 			if len(matched) == len(qc.Golden) {
 				chunkHit = true
 			}
@@ -468,7 +471,15 @@ func (s *GraphRecallBenchSuite) runBenchQueries(kbID string, corpus map[string][
 				}
 			}
 		}
-		if rank > 0 {
+		// All 模式：doc 命中=全部 golden 命中（chunkHit）；MRR 取全部命中时
+		// 的首个命中排名。非 All：rank>0 即命中。此前 All 模式误用 rank>0
+		// 计 docHits（任一 golden 命中即计）——跨文档口径失真（2026-12-13 修正）
+		if qc.All {
+			if chunkHit {
+				result.docHits++
+				result.mrrSum += 1.0 / float64(rank)
+			}
+		} else if rank > 0 {
 			result.docHits++
 			result.mrrSum += 1.0 / float64(rank)
 		}
