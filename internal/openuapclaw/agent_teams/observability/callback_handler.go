@@ -1814,13 +1814,12 @@ func redactSystemPromptFn(config *ObservabilityConfig) func(string) string {
 	return func(text string) string { return RedactSystemPrompt(text, config) }
 }
 
-// marshalJSONString JSON 序列化（ensure_ascii=False 语义：Go 默认不转义非 ASCII）。
-// Python: json.dumps(value, ensure_ascii=False, default=str)
+// marshalJSONString JSON 序列化，字节级对齐 Python json.dumps(value,
+// ensure_ascii=False) 默认分隔符（", "/": "）。属性值是下游 prompt-diff/
+// 哈希的输入（Langfuse projection、路由占位符回填），必须与 Python 字节
+// 相等——紧凑形会让同内容属性哈希不一致（23.5 前科）。
 func marshalJSONString(value any) string {
-	// Python: json.dumps(value, ensure_ascii=False)——< > & 不转义为 \u00XX，
-	// 路由占位符 <routed-model/> 才能以原文进属性并被 fill_routed_model 匹配
-	//（15.24a 集成实证：json.Marshal 的 HTML 转义让占位符匹配恒失败）。
-	data, err := utils.MarshalNoEscape(value)
+	data, err := utils.MarshalNoEscapeSpaced(value)
 	if err != nil {
 		return fmt.Sprintf("%v", value)
 	}
