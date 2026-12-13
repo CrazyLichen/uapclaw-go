@@ -35,8 +35,26 @@ const enhanceSummaryLimit = 8000
 // enhanceSummaryTruncate 降级摘要截断长度（首 chunk）
 const enhanceSummaryTruncate = 512
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// enhanceLLMHook LLM 装配注入钩子（单测替换装配面；生产恒为 resolveEnhanceLLM）
+var enhanceLLMHook = resolveEnhanceLLM
 
+// invokeTextHook 文本调用注入钩子（单测替换调用面；生产恒为 invokeText）
+var invokeTextHook = invokeText
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// SetEnhanceHooksForTest 集成测试注入口（跨包集成套件无法直改包级钩子变量；
+// 返回还原函数供 Cleanup 恢复——仅测试装配，生产代码禁用）
+func SetEnhanceHooksForTest(
+	llmHook func(enhanceModel string) (*llm.Model, string),
+	invoke func(ctx context.Context, client *llm.Model, prompt string) (string, error),
+) (restore func()) {
+	origLLM, origInvoke := enhanceLLMHook, invokeTextHook
+	enhanceLLMHook, invokeTextHook = llmHook, invoke
+	return func() { enhanceLLMHook, invokeTextHook = origLLM, origInvoke }
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // runEnhance enhance 后处理入口：装配 LLM → 三子项顺序执行 → kb_doc 终写。
 // 调用方（worker.runOne）在 runPipeline 成功后调用；本函数不返回 error——
 // 子项失败已降级落库，任务终态由调用方照常置 completed（spec §3）。
@@ -90,8 +108,6 @@ func runEnhance(ctx context.Context, job *ParseJob, env *pipelineEnv) {
 		}
 	}
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // enhanceSummaryAndTags 文档级单调用：chunks 拼接近原文（超限截断记日志）→
 // WK summary prompt → 严格 JSON {summary, topics} → 摘要串 + TagsJSON
@@ -326,23 +342,6 @@ func writeEnhanceResult(env *pipelineEnv, job *ParseJob,
 		Str("summary_state", summaryState).Str("tags_state", tagsState).
 		Str("questions_state", questionsState).Str("match", match).
 		Msg("kb enhance finished")
-}
-
-// enhanceLLMHook LLM 装配注入钩子（单测替换装配面；生产恒为 resolveEnhanceLLM）
-var enhanceLLMHook = resolveEnhanceLLM
-
-// invokeTextHook 文本调用注入钩子（单测替换调用面；生产恒为 invokeText）
-var invokeTextHook = invokeText
-
-// SetEnhanceHooksForTest 集成测试注入口（跨包集成套件无法直改包级钩子变量；
-// 返回还原函数供 Cleanup 恢复——仅测试装配，生产代码禁用）
-func SetEnhanceHooksForTest(
-	llmHook func(enhanceModel string) (*llm.Model, string),
-	invoke func(ctx context.Context, client *llm.Model, prompt string) (string, error),
-) (restore func()) {
-	origLLM, origInvoke := enhanceLLMHook, invokeTextHook
-	enhanceLLMHook, invokeTextHook = llmHook, invoke
-	return func() { enhanceLLMHook, invokeTextHook = origLLM, origInvoke }
 }
 
 // buildQuestionIndex 单条问题向量条目（对齐 WK IndexInfo：Content=问题、

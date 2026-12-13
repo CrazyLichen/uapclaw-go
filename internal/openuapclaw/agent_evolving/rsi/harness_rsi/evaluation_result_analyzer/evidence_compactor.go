@@ -25,6 +25,7 @@ const (
 	maxToolSequence = 80
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 各正则逐字对齐 Python 模块级常量。
 var (
 	// Python: _MUTATING_TOOL_PATTERN
@@ -58,14 +59,7 @@ var criticalEvidenceStopwords = map[string]bool{
 	"timeline": true, "timelines": true, "with": true,
 }
 
-// compactionMarkerFn 生成省略标记（Python format 模板）。
-// Python: evidence_compactor.py:83-85 _COMPACTION_MARKER
-func compactionMarkerFn(omitted int) string {
-	return fmt.Sprintf("[ANALYZER_EVIDENCE_COMPACTION: omitted %d source chars; this marker was not observed by the task agent]", omitted)
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // PublicTaskContractSnapshot 保留公开任务与工具契约、剔除评分器内部件。
 // Python: evidence_compactor.py:88-115 public_task_contract_snapshot
 func PublicTaskContractSnapshot(task map[string]any) map[string]any {
@@ -544,6 +538,11 @@ func ExtractCriticalEvidenceSpans(value any, terms []string, maxSpans, maxTotalC
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// compactionMarkerFn 生成省略标记（Python format 模板）。
+// Python: evidence_compactor.py:83-85 _COMPACTION_MARKER
+func compactionMarkerFn(omitted int) string {
+	return fmt.Sprintf("[ANALYZER_EVIDENCE_COMPACTION: omitted %d source chars; this marker was not observed by the task agent]", omitted)
+}
 
 // compactTrialEvaluation 保留每 trial 评分器证据、缺失不视为零。
 // Python: evidence_compactor.py:251-299 _compact_trial_evaluation
@@ -1901,8 +1900,6 @@ func readMapping(path string) map[string]any {
 	}
 	return map[string]any{}
 }
-
-// ──────────────────────────── 通用助手 ────────────────────────────
 
 // isEqualEmpty 等价 Python value in ("", {}, [])。
 func isEqualEmpty(value any) bool {

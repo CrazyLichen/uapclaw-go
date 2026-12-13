@@ -39,8 +39,71 @@ type Workflow struct {
 	isStreaming bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// innerSessionProvider 子会话 inner 提取（Python getattr(session, "_inner")）。
+type innerSessionProvider interface {
+	Inner() any
+}
 
+// workflowTracerSession tracer.WorkflowNodeSession 适配器。
+type workflowTracerSession struct {
+	ws         sessioninterfaces.InnerSession
+	workflowID string
+}
+
+func (t *workflowTracerSession) Tracer() *tracer.Tracer { return t.ws.Tracer() }
+func (t *workflowTracerSession) ExecutableID() string   { return t.workflowID }
+func (t *workflowTracerSession) ParentID() string       { return "" }
+func (t *workflowTracerSession) WorkflowID() string     { return t.workflowID }
+func (t *workflowTracerSession) NodeID() string         { return t.workflowID }
+func (t *workflowTracerSession) NodeType() string       { return "workflow" }
+func (t *workflowTracerSession) State() state.SessionState {
+	return t.ws.State()
+}
+func (t *workflowTracerSession) Config() config.SessionConfig {
+	return t.ws.Config()
+}
+
+// actorSessionAdapter stream_actor.ActorSession 适配器（门面 → 流调度会话面）。
+type actorSessionAdapter struct{ ws *session.WorkflowSession }
+
+func (a *actorSessionAdapter) GetEnvFloat(key string) (float64, bool) {
+	if a.ws == nil || a.ws.Config() == nil {
+		return 0, false
+	}
+	v := a.ws.Config().GetEnv(key)
+	if f, ok := v.(float64); ok {
+		return f, true
+	}
+	return 0, false
+}
+
+func (a *actorSessionAdapter) GetWorkflowStateValue(key string) any {
+	if a.ws == nil || a.ws.State() == nil {
+		return nil
+	}
+	if wfs, ok := a.ws.State().(state.WorkflowState); ok {
+		return wfs.GetWorkflowState(state.StringKey(key))
+	}
+	return nil
+}
+
+func (a *actorSessionAdapter) UpdateAndCommitWorkflowState(data map[string]any) {
+	if a.ws == nil || a.ws.State() == nil {
+		return
+	}
+	if wfs, ok := a.ws.State().(state.WorkflowState); ok {
+		wfs.UpdateAndCommitWorkflowState(data)
+	}
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期兜底：确认 components 面引用（防误删）
+var _ components.ComponentComposable = (components.ComponentComposable)(nil)
+
+// os 引用兜底（Draw 空分支复刻不触发 env 读取，保留 import 面给 NewBaseWorkflow）
+var _ = os.Getenv
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewWorkflow 构造（Python workflow.py:106-118 __init__ + :73-95 _WorkflowMeta）。
 // card nil 兜底 WorkflowCard(id=uuid4().hex)；kwargs 经选项透传。
 // 元类装饰等价：invoke/stream 的 before/transform_io/after 链由方法体内
@@ -673,8 +736,7 @@ func (w *Workflow) taskGroupScope(ctx context.Context, fn func(ctx context.Conte
 	return fn(ctx)
 }
 
-// ──────────────────────────── 小助手 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // innerToInnerSession 能力断言：inner 提供者 → InnerSession。
 func innerToInnerSession(p sessioninterfaces.InnerSession) sessioninterfaces.InnerSession { return p }
 
@@ -812,11 +874,6 @@ func sessTraceID(sess sessioninterfaces.SessionFacade) string {
 	return ""
 }
 
-// innerSessionProvider 子会话 inner 提取（Python getattr(session, "_inner")）。
-type innerSessionProvider interface {
-	Inner() any
-}
-
 func sessInner(sess sessioninterfaces.SessionFacade) sessioninterfaces.InnerSession {
 	if p, ok := sess.(interface {
 		InnerNodeSession() sessioninterfaces.InnerSession
@@ -843,58 +900,6 @@ func (w *Workflow) tracerSession(ws sessioninterfaces.InnerSession) tracer.Workf
 	return &workflowTracerSession{ws: ws, workflowID: w.card.ID}
 }
 
-// workflowTracerSession tracer.WorkflowNodeSession 适配器。
-type workflowTracerSession struct {
-	ws         sessioninterfaces.InnerSession
-	workflowID string
-}
-
-func (t *workflowTracerSession) Tracer() *tracer.Tracer { return t.ws.Tracer() }
-func (t *workflowTracerSession) ExecutableID() string   { return t.workflowID }
-func (t *workflowTracerSession) ParentID() string       { return "" }
-func (t *workflowTracerSession) WorkflowID() string     { return t.workflowID }
-func (t *workflowTracerSession) NodeID() string         { return t.workflowID }
-func (t *workflowTracerSession) NodeType() string       { return "workflow" }
-func (t *workflowTracerSession) State() state.SessionState {
-	return t.ws.State()
-}
-func (t *workflowTracerSession) Config() config.SessionConfig {
-	return t.ws.Config()
-}
-
-// actorSessionAdapter stream_actor.ActorSession 适配器（门面 → 流调度会话面）。
-type actorSessionAdapter struct{ ws *session.WorkflowSession }
-
-func (a *actorSessionAdapter) GetEnvFloat(key string) (float64, bool) {
-	if a.ws == nil || a.ws.Config() == nil {
-		return 0, false
-	}
-	v := a.ws.Config().GetEnv(key)
-	if f, ok := v.(float64); ok {
-		return f, true
-	}
-	return 0, false
-}
-
-func (a *actorSessionAdapter) GetWorkflowStateValue(key string) any {
-	if a.ws == nil || a.ws.State() == nil {
-		return nil
-	}
-	if wfs, ok := a.ws.State().(state.WorkflowState); ok {
-		return wfs.GetWorkflowState(state.StringKey(key))
-	}
-	return nil
-}
-
-func (a *actorSessionAdapter) UpdateAndCommitWorkflowState(data map[string]any) {
-	if a.ws == nil || a.ws.State() == nil {
-		return
-	}
-	if wfs, ok := a.ws.State().(state.WorkflowState); ok {
-		wfs.UpdateAndCommitWorkflowState(data)
-	}
-}
-
 // 日志助手（规则 3：Msg 英文化、结构化字段、logComponent 组件标识）。
 func logWorkflowStart(op string, card *WorkflowCard, inputs any) {
 	loggerDebug(op+" start", card, map[string]any{"inputs": fmt.Sprintf("%v", inputs)})
@@ -907,9 +912,3 @@ func logWorkflowEnd(op string, card *WorkflowCard, sessionID string) {
 func logWorkflowError(op string, card *WorkflowCard, err error, sessionID string) {
 	loggerErrorFields(op+" failed", card, map[string]any{"session_id": sessionID}, err)
 }
-
-// 编译期兜底：确认 components 面引用（防误删）
-var _ components.ComponentComposable = (components.ComponentComposable)(nil)
-
-// os 引用兜底（Draw 空分支复刻不触发 env 读取，保留 import 面给 NewBaseWorkflow）
-var _ = os.Getenv

@@ -18,6 +18,10 @@ import (
 // selectionKey 游标选择键。Python: cursor_selection.py:13 _SELECTION_KEY
 const selectionKey = "_selection"
 
+// failureExampleLimit 失败示例上限。Python: cursor_selection.py:17 _FAILURE_EXAMPLE_LIMIT
+const failureExampleLimit = 20
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // receiptFields 收据字段集。Python: cursor_selection.py:14 _RECEIPT_FIELDS
 var receiptFields = []string{"resource_lane", "stable_id", "revision_id", "candidate_time"}
 
@@ -27,388 +31,7 @@ var failureFields = []string{"token", "item_ref", "code", "message", "failed_at"
 // failureTokenPattern 失败令牌形态。Python: cursor_selection.py:16 _FAILURE_TOKEN
 var failureTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{32}$`)
 
-// failureExampleLimit 失败示例上限。Python: cursor_selection.py:17 _FAILURE_EXAMPLE_LIMIT
-const failureExampleLimit = 20
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// deepCopyAny 深拷贝（Python deepcopy 等价：JSON 往返）。
-func deepCopyAny(value any) any {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return value
-	}
-	var decoded any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		return value
-	}
-	return decoded
-}
-
-// deepCopyMap map 深拷贝。
-func deepCopyMap(value map[string]any) map[string]any {
-	copied, _ := deepCopyAny(value).(map[string]any)
-	if copied == nil {
-		return map[string]any{}
-	}
-	return copied
-}
-
-// normalizedTime 候选时间归一（RFC 3339 → UTC Z）。
-// Python: cursor_selection.py:20 _normalized_time
-func normalizedTime(value any) (string, error) {
-	text, ok := value.(string)
-	if !ok || strings.TrimSpace(text) == "" {
-		return "", fmt.Errorf("candidate_time must be a non-empty RFC 3339 string")
-	}
-	parsed, err := time.Parse(time.RFC3339Nano, strings.Replace(text, "Z", "+00:00", 1))
-	if err != nil {
-		return "", fmt.Errorf("candidate_time must be RFC 3339")
-	}
-	return parsed.UTC().Format("2006-01-02T15:04:05.000000Z"), nil
-}
-
-// candidateCopy 候选深拷贝 + 必填字段校验。
-// Python: cursor_selection.py:32 _candidate_copy
-func candidateCopy(value any) (map[string]any, error) {
-	typed, ok := value.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("candidate must be an object")
-	}
-	candidate := deepCopyMap(typed)
-	for _, fieldName := range []string{"resource_lane", "stable_id", "revision_id", "locator"} {
-		fieldValue, isString := candidate[fieldName].(string)
-		if !isString || strings.TrimSpace(fieldValue) == "" {
-			return nil, fmt.Errorf("candidate %s must be a non-empty string", fieldName)
-		}
-	}
-	normalized, err := normalizedTime(candidate["candidate_time"])
-	if err != nil {
-		return nil, err
-	}
-	candidate["candidate_time"] = normalized
-	return candidate, nil
-}
-
-// receiptFromCandidate 收据字段提取。
-// Python: cursor_selection.py:44 _receipt
-func receiptFromCandidate(candidate map[string]any) map[string]string {
-	result := map[string]string{}
-	for _, fieldName := range receiptFields {
-		result[fieldName] = fmt.Sprintf("%v", candidate[fieldName])
-	}
-	return result
-}
-
-// versionKey (lane, stable_id, revision_id) 三元键。
-// Python: cursor_selection.py:48 _version_key
-func versionKey(candidate map[string]any) [3]string {
-	return [3]string{
-		fmt.Sprintf("%v", candidate["resource_lane"]),
-		fmt.Sprintf("%v", candidate["stable_id"]),
-		fmt.Sprintf("%v", candidate["revision_id"]),
-	}
-}
-
-// resourceKey (lane, stable_id) 资源键。
-// Python: cursor_selection.py:56 _resource_key
-func resourceKey(candidate map[string]any) [2]string {
-	return [2]string{
-		fmt.Sprintf("%v", candidate["resource_lane"]),
-		fmt.Sprintf("%v", candidate["stable_id"]),
-	}
-}
-
-// digestTokenPart 摘要令牌片段（sha256 前 12 字节）。
-// Python: cursor_selection.py:60 _digest_token_part
-func digestTokenPart(values ...string) []byte {
-	payload := strings.Join(values, "\x00")
-	digest := sha256.Sum256([]byte(payload))
-	return digest[:12]
-}
-
-// failureToken 失败令牌（urlsafe base64 无填充）。
-// Python: cursor_selection.py:65 _failure_token
-func failureToken(candidate map[string]any) string {
-	key := versionKey(candidate)
-	payload := append(digestTokenPart(key[0], key[1]), digestTokenPart(key[2])...)
-	return base64.RawURLEncoding.EncodeToString(payload)
-}
-
-// failureResourcePrefix 失败资源前缀。
-// Python: cursor_selection.py:71 _failure_resource_prefix
-func failureResourcePrefix(candidate map[string]any) string {
-	key := resourceKey(candidate)
-	return base64.RawURLEncoding.EncodeToString(digestTokenPart(key[0], key[1]))
-}
-
-// tokensAsAnyList 令牌列表双形态兼容（[]string / []any）。
-func tokensAsAnyList(value any) []any {
-	if value == nil {
-		return []any{}
-	}
-	switch typed := value.(type) {
-	case []string:
-		result := make([]any, 0, len(typed))
-		for _, token := range typed {
-			result = append(result, token)
-		}
-		return result
-	case []any:
-		if typed == nil {
-			return []any{}
-		}
-		return typed
-	default:
-		return nil
-	}
-}
-
-// examplesAsAnyList 示例列表双形态兼容（[]map[string]any / []any）。
-func examplesAsAnyList(value any) []any {
-	if value == nil {
-		return []any{}
-	}
-	switch typed := value.(type) {
-	case []map[string]any:
-		_ = typed
-		result := make([]any, 0, len(typed))
-		for _, example := range typed {
-			result = append(result, example)
-		}
-		return result
-	case []any:
-		if typed == nil {
-			return []any{}
-		}
-		return typed
-	default:
-		return nil
-	}
-}
-
-// failedSelectionCopy 失败选择副本（含形态校验）。
-// Python: cursor_selection.py:76 _failed_selection_copy
-func failedSelectionCopy(value any) (map[string]any, error) {
-	if value == nil {
-		return map[string]any{"version": 1, "tokens": []string{}, "examples": []any{}}, nil
-	}
-	typed, ok := value.(map[string]any)
-	if !ok || len(typed) != 3 {
-		return nil, fmt.Errorf("cursor failed selection has an invalid shape")
-	}
-	for _, required := range []string{"version", "tokens", "examples"} {
-		if _, present := typed[required]; !present {
-			return nil, fmt.Errorf("cursor failed selection has an invalid shape")
-		}
-	}
-	versionOK := false
-	switch versionValue := typed["version"].(type) {
-	case int:
-		versionOK = versionValue == 1
-	case int64:
-		versionOK = versionValue == 1
-	case float64:
-		versionOK = versionValue == 1
-	}
-	if !versionOK {
-		return nil, fmt.Errorf("cursor failed selection has an unsupported version")
-	}
-	rawTokens := tokensAsAnyList(typed["tokens"])
-	rawExamples := examplesAsAnyList(typed["examples"])
-	if rawTokens == nil || rawExamples == nil {
-		return nil, fmt.Errorf("cursor failed selection tokens and examples must be lists")
-	}
-	var tokens []string
-	tokenSet := map[string]struct{}{}
-	for _, rawToken := range rawTokens {
-		token, isString := rawToken.(string)
-		if !isString || !failureTokenPattern.MatchString(token) {
-			return nil, fmt.Errorf("cursor contains an invalid failure token")
-		}
-		tokens = append(tokens, token)
-		tokenSet[token] = struct{}{}
-	}
-	if len(tokens) != len(tokenSet) {
-		return nil, fmt.Errorf("cursor contains duplicate failure tokens")
-	}
-	if len(rawExamples) > failureExampleLimit {
-		return nil, fmt.Errorf("cursor contains too many failure examples")
-	}
-	var examples []any
-	for _, rawExample := range rawExamples {
-		exampleTyped, isMapping := rawExample.(map[string]any)
-		if !isMapping || len(exampleTyped) != len(failureFields) {
-			return nil, fmt.Errorf("cursor contains an invalid failure example")
-		}
-		for _, fieldName := range failureFields {
-			if _, present := exampleTyped[fieldName]; !present {
-				return nil, fmt.Errorf("cursor contains an invalid failure example")
-			}
-		}
-		example := deepCopyMap(exampleTyped)
-		token, tokenIsString := example["token"].(string)
-		if !tokenIsString {
-			return nil, fmt.Errorf("cursor failure example does not match a token")
-		}
-		if _, known := tokenSet[token]; !known {
-			return nil, fmt.Errorf("cursor failure example does not match a token")
-		}
-		codeIsNumber := false
-		switch code := example["code"].(type) {
-		case int, int64, float64:
-			codeIsNumber = true
-			_ = code
-		}
-		if !codeIsNumber {
-			return nil, fmt.Errorf("cursor failure code must be an integer")
-		}
-		for _, fieldName := range []string{"item_ref", "message"} {
-			fieldValue, isString := example[fieldName].(string)
-			if !isString || strings.TrimSpace(fieldValue) == "" || len(fieldValue) > 256 {
-				return nil, fmt.Errorf("cursor failure %s must be a bounded non-empty string", fieldName)
-			}
-		}
-		normalized, err := normalizedTime(example["failed_at"])
-		if err != nil {
-			return nil, err
-		}
-		example["failed_at"] = normalized
-		examples = append(examples, example)
-	}
-	sort.Strings(tokens)
-	return map[string]any{"version": 1, "tokens": tokens, "examples": examples}, nil
-}
-
-// selectionCopy 游标选择副本（含缺省构造）。
-// Python: cursor_selection.py:117 _selection_copy
-func selectionCopy(cursor map[string]any) (map[string]any, error) {
-	var raw any
-	if cursor != nil {
-		raw = cursor[selectionKey]
-	}
-	if raw == nil {
-		return map[string]any{
-			"completed":           []map[string]string{},
-			"latest_seen_time":    nil,
-			"earliest_considered": nil,
-			"failed":              map[string]any{"version": 1, "tokens": []string{}, "examples": []any{}},
-		}, nil
-	}
-	typed, ok := raw.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("cursor _selection must be an object")
-	}
-	allowed := map[string]struct{}{"completed": {}, "latest_seen_time": {}, "earliest_considered": {}, "failed": {}}
-	for key := range typed {
-		if _, known := allowed[key]; !known {
-			return nil, fmt.Errorf("cursor _selection contains unknown fields")
-		}
-	}
-	var rawCompleted []any
-	switch completedTyped := typed["completed"].(type) {
-	case []any:
-		rawCompleted = completedTyped
-	case []map[string]any:
-		rawCompleted = make([]any, 0, len(completedTyped))
-		for _, item := range completedTyped {
-			rawCompleted = append(rawCompleted, item)
-		}
-	case []map[string]string:
-		rawCompleted = make([]any, 0, len(completedTyped))
-		for _, item := range completedTyped {
-			rawCompleted = append(rawCompleted, item)
-		}
-	default:
-		if typed["completed"] != nil {
-			return nil, fmt.Errorf("cursor completed receipts must be a list")
-		}
-		rawCompleted = []any{}
-	}
-	var completed []map[string]string
-	for _, rawReceipt := range rawCompleted {
-		receiptTyped, isMapping := rawReceipt.(map[string]any)
-		if !isMapping || len(receiptTyped) != len(receiptFields) {
-			return nil, fmt.Errorf("cursor contains an invalid completed receipt")
-		}
-		for _, fieldName := range receiptFields {
-			if _, present := receiptTyped[fieldName]; !present {
-				return nil, fmt.Errorf("cursor contains an invalid completed receipt")
-			}
-		}
-		candidateValue := map[string]any{}
-		for key, value := range receiptTyped {
-			candidateValue[key] = value
-		}
-		candidateValue["locator"] = "cursor://receipt"
-		candidate, copyErr := candidateCopy(candidateValue)
-		if copyErr != nil {
-			return nil, copyErr
-		}
-		completed = append(completed, receiptFromCandidate(candidate))
-	}
-	latest := typed["latest_seen_time"]
-	earliest := typed["earliest_considered"]
-	var latestNormalized any
-	if latest != nil {
-		normalized, err := normalizedTime(latest)
-		if err != nil {
-			return nil, err
-		}
-		latestNormalized = normalized
-	}
-	var earliestNormalized any
-	if earliest != nil {
-		normalized, err := normalizedTime(earliest)
-		if err != nil {
-			return nil, err
-		}
-		earliestNormalized = normalized
-	}
-	failed, failedErr := failedSelectionCopy(typed["failed"])
-	if failedErr != nil {
-		return nil, failedErr
-	}
-	return map[string]any{
-		"completed":           completed,
-		"latest_seen_time":    latestNormalized,
-		"earliest_considered": earliestNormalized,
-		"failed":              failed,
-	}, nil
-}
-
-// timeSortValue 时间排序值（Python toordinal 微秒法）。
-// Python: cursor_selection.py:149 _time_sort_value
-// timeSortValue any 版时间排序值。
-func timeSortValue(value any) (int, error) {
-	return timeSortValueText(fmt.Sprintf("%v", value))
-}
-
-// timeSortValueText 字符串版时间排序值。
-func timeSortValueText(value string) (int, error) {
-	normalized, err := normalizedTime(value)
-	if err != nil {
-		return 0, err
-	}
-	parsed, parseErr := time.Parse("2006-01-02T15:04:05.000000Z07:00", strings.Replace(normalized, "Z", "+00:00", 1))
-	if parseErr != nil {
-		return 0, parseErr
-	}
-	return parsed.Year()*10000*86400000000 + int(parsed.YearDay())*86400000000 +
-		parsed.Hour()*3600000000 + parsed.Minute()*60000000 +
-		parsed.Second()*1000000 + parsed.Nanosecond()/1000, nil
-}
-
-// encodedSize 紧凑 JSON 字节数。
-// Python: cursor_selection.py:166 _encoded_size
-func encodedSize(value any) (int, error) {
-	encoded, err := marshalCompactSorted(value)
-	if err != nil {
-		return 0, fmt.Errorf("cursor must be JSON serializable")
-	}
-	return len(encoded), nil
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RecordCompletedCandidates 返回带离散成功版本收据的游标副本。
 // Python: cursor_selection.py:278 record_completed_candidates
 func RecordCompletedCandidates(cursor map[string]any, completed []map[string]any) (map[string]any, error) {
@@ -842,4 +465,382 @@ func CompactCursor(cursor map[string]any, hardLimitBytes int, targetBytes int) (
 		return nil, fmt.Errorf("cursor cannot be compacted below the hard limit")
 	}
 	return compacted, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// deepCopyAny 深拷贝（Python deepcopy 等价：JSON 往返）。
+func deepCopyAny(value any) any {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return value
+	}
+	var decoded any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return value
+	}
+	return decoded
+}
+
+// deepCopyMap map 深拷贝。
+func deepCopyMap(value map[string]any) map[string]any {
+	copied, _ := deepCopyAny(value).(map[string]any)
+	if copied == nil {
+		return map[string]any{}
+	}
+	return copied
+}
+
+// normalizedTime 候选时间归一（RFC 3339 → UTC Z）。
+// Python: cursor_selection.py:20 _normalized_time
+func normalizedTime(value any) (string, error) {
+	text, ok := value.(string)
+	if !ok || strings.TrimSpace(text) == "" {
+		return "", fmt.Errorf("candidate_time must be a non-empty RFC 3339 string")
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, strings.Replace(text, "Z", "+00:00", 1))
+	if err != nil {
+		return "", fmt.Errorf("candidate_time must be RFC 3339")
+	}
+	return parsed.UTC().Format("2006-01-02T15:04:05.000000Z"), nil
+}
+
+// candidateCopy 候选深拷贝 + 必填字段校验。
+// Python: cursor_selection.py:32 _candidate_copy
+func candidateCopy(value any) (map[string]any, error) {
+	typed, ok := value.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("candidate must be an object")
+	}
+	candidate := deepCopyMap(typed)
+	for _, fieldName := range []string{"resource_lane", "stable_id", "revision_id", "locator"} {
+		fieldValue, isString := candidate[fieldName].(string)
+		if !isString || strings.TrimSpace(fieldValue) == "" {
+			return nil, fmt.Errorf("candidate %s must be a non-empty string", fieldName)
+		}
+	}
+	normalized, err := normalizedTime(candidate["candidate_time"])
+	if err != nil {
+		return nil, err
+	}
+	candidate["candidate_time"] = normalized
+	return candidate, nil
+}
+
+// receiptFromCandidate 收据字段提取。
+// Python: cursor_selection.py:44 _receipt
+func receiptFromCandidate(candidate map[string]any) map[string]string {
+	result := map[string]string{}
+	for _, fieldName := range receiptFields {
+		result[fieldName] = fmt.Sprintf("%v", candidate[fieldName])
+	}
+	return result
+}
+
+// versionKey (lane, stable_id, revision_id) 三元键。
+// Python: cursor_selection.py:48 _version_key
+func versionKey(candidate map[string]any) [3]string {
+	return [3]string{
+		fmt.Sprintf("%v", candidate["resource_lane"]),
+		fmt.Sprintf("%v", candidate["stable_id"]),
+		fmt.Sprintf("%v", candidate["revision_id"]),
+	}
+}
+
+// resourceKey (lane, stable_id) 资源键。
+// Python: cursor_selection.py:56 _resource_key
+func resourceKey(candidate map[string]any) [2]string {
+	return [2]string{
+		fmt.Sprintf("%v", candidate["resource_lane"]),
+		fmt.Sprintf("%v", candidate["stable_id"]),
+	}
+}
+
+// digestTokenPart 摘要令牌片段（sha256 前 12 字节）。
+// Python: cursor_selection.py:60 _digest_token_part
+func digestTokenPart(values ...string) []byte {
+	payload := strings.Join(values, "\x00")
+	digest := sha256.Sum256([]byte(payload))
+	return digest[:12]
+}
+
+// failureToken 失败令牌（urlsafe base64 无填充）。
+// Python: cursor_selection.py:65 _failure_token
+func failureToken(candidate map[string]any) string {
+	key := versionKey(candidate)
+	payload := append(digestTokenPart(key[0], key[1]), digestTokenPart(key[2])...)
+	return base64.RawURLEncoding.EncodeToString(payload)
+}
+
+// failureResourcePrefix 失败资源前缀。
+// Python: cursor_selection.py:71 _failure_resource_prefix
+func failureResourcePrefix(candidate map[string]any) string {
+	key := resourceKey(candidate)
+	return base64.RawURLEncoding.EncodeToString(digestTokenPart(key[0], key[1]))
+}
+
+// tokensAsAnyList 令牌列表双形态兼容（[]string / []any）。
+func tokensAsAnyList(value any) []any {
+	if value == nil {
+		return []any{}
+	}
+	switch typed := value.(type) {
+	case []string:
+		result := make([]any, 0, len(typed))
+		for _, token := range typed {
+			result = append(result, token)
+		}
+		return result
+	case []any:
+		if typed == nil {
+			return []any{}
+		}
+		return typed
+	default:
+		return nil
+	}
+}
+
+// examplesAsAnyList 示例列表双形态兼容（[]map[string]any / []any）。
+func examplesAsAnyList(value any) []any {
+	if value == nil {
+		return []any{}
+	}
+	switch typed := value.(type) {
+	case []map[string]any:
+		_ = typed
+		result := make([]any, 0, len(typed))
+		for _, example := range typed {
+			result = append(result, example)
+		}
+		return result
+	case []any:
+		if typed == nil {
+			return []any{}
+		}
+		return typed
+	default:
+		return nil
+	}
+}
+
+// failedSelectionCopy 失败选择副本（含形态校验）。
+// Python: cursor_selection.py:76 _failed_selection_copy
+func failedSelectionCopy(value any) (map[string]any, error) {
+	if value == nil {
+		return map[string]any{"version": 1, "tokens": []string{}, "examples": []any{}}, nil
+	}
+	typed, ok := value.(map[string]any)
+	if !ok || len(typed) != 3 {
+		return nil, fmt.Errorf("cursor failed selection has an invalid shape")
+	}
+	for _, required := range []string{"version", "tokens", "examples"} {
+		if _, present := typed[required]; !present {
+			return nil, fmt.Errorf("cursor failed selection has an invalid shape")
+		}
+	}
+	versionOK := false
+	switch versionValue := typed["version"].(type) {
+	case int:
+		versionOK = versionValue == 1
+	case int64:
+		versionOK = versionValue == 1
+	case float64:
+		versionOK = versionValue == 1
+	}
+	if !versionOK {
+		return nil, fmt.Errorf("cursor failed selection has an unsupported version")
+	}
+	rawTokens := tokensAsAnyList(typed["tokens"])
+	rawExamples := examplesAsAnyList(typed["examples"])
+	if rawTokens == nil || rawExamples == nil {
+		return nil, fmt.Errorf("cursor failed selection tokens and examples must be lists")
+	}
+	var tokens []string
+	tokenSet := map[string]struct{}{}
+	for _, rawToken := range rawTokens {
+		token, isString := rawToken.(string)
+		if !isString || !failureTokenPattern.MatchString(token) {
+			return nil, fmt.Errorf("cursor contains an invalid failure token")
+		}
+		tokens = append(tokens, token)
+		tokenSet[token] = struct{}{}
+	}
+	if len(tokens) != len(tokenSet) {
+		return nil, fmt.Errorf("cursor contains duplicate failure tokens")
+	}
+	if len(rawExamples) > failureExampleLimit {
+		return nil, fmt.Errorf("cursor contains too many failure examples")
+	}
+	var examples []any
+	for _, rawExample := range rawExamples {
+		exampleTyped, isMapping := rawExample.(map[string]any)
+		if !isMapping || len(exampleTyped) != len(failureFields) {
+			return nil, fmt.Errorf("cursor contains an invalid failure example")
+		}
+		for _, fieldName := range failureFields {
+			if _, present := exampleTyped[fieldName]; !present {
+				return nil, fmt.Errorf("cursor contains an invalid failure example")
+			}
+		}
+		example := deepCopyMap(exampleTyped)
+		token, tokenIsString := example["token"].(string)
+		if !tokenIsString {
+			return nil, fmt.Errorf("cursor failure example does not match a token")
+		}
+		if _, known := tokenSet[token]; !known {
+			return nil, fmt.Errorf("cursor failure example does not match a token")
+		}
+		codeIsNumber := false
+		switch code := example["code"].(type) {
+		case int, int64, float64:
+			codeIsNumber = true
+			_ = code
+		}
+		if !codeIsNumber {
+			return nil, fmt.Errorf("cursor failure code must be an integer")
+		}
+		for _, fieldName := range []string{"item_ref", "message"} {
+			fieldValue, isString := example[fieldName].(string)
+			if !isString || strings.TrimSpace(fieldValue) == "" || len(fieldValue) > 256 {
+				return nil, fmt.Errorf("cursor failure %s must be a bounded non-empty string", fieldName)
+			}
+		}
+		normalized, err := normalizedTime(example["failed_at"])
+		if err != nil {
+			return nil, err
+		}
+		example["failed_at"] = normalized
+		examples = append(examples, example)
+	}
+	sort.Strings(tokens)
+	return map[string]any{"version": 1, "tokens": tokens, "examples": examples}, nil
+}
+
+// selectionCopy 游标选择副本（含缺省构造）。
+// Python: cursor_selection.py:117 _selection_copy
+func selectionCopy(cursor map[string]any) (map[string]any, error) {
+	var raw any
+	if cursor != nil {
+		raw = cursor[selectionKey]
+	}
+	if raw == nil {
+		return map[string]any{
+			"completed":           []map[string]string{},
+			"latest_seen_time":    nil,
+			"earliest_considered": nil,
+			"failed":              map[string]any{"version": 1, "tokens": []string{}, "examples": []any{}},
+		}, nil
+	}
+	typed, ok := raw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("cursor _selection must be an object")
+	}
+	allowed := map[string]struct{}{"completed": {}, "latest_seen_time": {}, "earliest_considered": {}, "failed": {}}
+	for key := range typed {
+		if _, known := allowed[key]; !known {
+			return nil, fmt.Errorf("cursor _selection contains unknown fields")
+		}
+	}
+	var rawCompleted []any
+	switch completedTyped := typed["completed"].(type) {
+	case []any:
+		rawCompleted = completedTyped
+	case []map[string]any:
+		rawCompleted = make([]any, 0, len(completedTyped))
+		for _, item := range completedTyped {
+			rawCompleted = append(rawCompleted, item)
+		}
+	case []map[string]string:
+		rawCompleted = make([]any, 0, len(completedTyped))
+		for _, item := range completedTyped {
+			rawCompleted = append(rawCompleted, item)
+		}
+	default:
+		if typed["completed"] != nil {
+			return nil, fmt.Errorf("cursor completed receipts must be a list")
+		}
+		rawCompleted = []any{}
+	}
+	var completed []map[string]string
+	for _, rawReceipt := range rawCompleted {
+		receiptTyped, isMapping := rawReceipt.(map[string]any)
+		if !isMapping || len(receiptTyped) != len(receiptFields) {
+			return nil, fmt.Errorf("cursor contains an invalid completed receipt")
+		}
+		for _, fieldName := range receiptFields {
+			if _, present := receiptTyped[fieldName]; !present {
+				return nil, fmt.Errorf("cursor contains an invalid completed receipt")
+			}
+		}
+		candidateValue := map[string]any{}
+		for key, value := range receiptTyped {
+			candidateValue[key] = value
+		}
+		candidateValue["locator"] = "cursor://receipt"
+		candidate, copyErr := candidateCopy(candidateValue)
+		if copyErr != nil {
+			return nil, copyErr
+		}
+		completed = append(completed, receiptFromCandidate(candidate))
+	}
+	latest := typed["latest_seen_time"]
+	earliest := typed["earliest_considered"]
+	var latestNormalized any
+	if latest != nil {
+		normalized, err := normalizedTime(latest)
+		if err != nil {
+			return nil, err
+		}
+		latestNormalized = normalized
+	}
+	var earliestNormalized any
+	if earliest != nil {
+		normalized, err := normalizedTime(earliest)
+		if err != nil {
+			return nil, err
+		}
+		earliestNormalized = normalized
+	}
+	failed, failedErr := failedSelectionCopy(typed["failed"])
+	if failedErr != nil {
+		return nil, failedErr
+	}
+	return map[string]any{
+		"completed":           completed,
+		"latest_seen_time":    latestNormalized,
+		"earliest_considered": earliestNormalized,
+		"failed":              failed,
+	}, nil
+}
+
+// timeSortValue 时间排序值（Python toordinal 微秒法）。
+// Python: cursor_selection.py:149 _time_sort_value
+// timeSortValue any 版时间排序值。
+func timeSortValue(value any) (int, error) {
+	return timeSortValueText(fmt.Sprintf("%v", value))
+}
+
+// timeSortValueText 字符串版时间排序值。
+func timeSortValueText(value string) (int, error) {
+	normalized, err := normalizedTime(value)
+	if err != nil {
+		return 0, err
+	}
+	parsed, parseErr := time.Parse("2006-01-02T15:04:05.000000Z07:00", strings.Replace(normalized, "Z", "+00:00", 1))
+	if parseErr != nil {
+		return 0, parseErr
+	}
+	return parsed.Year()*10000*86400000000 + int(parsed.YearDay())*86400000000 +
+		parsed.Hour()*3600000000 + parsed.Minute()*60000000 +
+		parsed.Second()*1000000 + parsed.Nanosecond()/1000, nil
+}
+
+// encodedSize 紧凑 JSON 字节数。
+// Python: cursor_selection.py:166 _encoded_size
+func encodedSize(value any) (int, error) {
+	encoded, err := marshalCompactSorted(value)
+	if err != nil {
+		return 0, fmt.Errorf("cursor must be JSON serializable")
+	}
+	return len(encoded), nil
 }

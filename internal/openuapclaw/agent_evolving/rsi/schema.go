@@ -10,9 +10,166 @@ import "encoding/json"
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
+// RsiTaskCreateRequest harness 与 artifact 场景共享的公开任务创建请求。
+// Python: RsiTaskCreateRequest
+type RsiTaskCreateRequest struct {
+	scenario                RsiScenario
+	artifactType            *ArtifactType
+	name                    string
+	artifactPath            *string
+	optimizationInstruction *string
+	datasetFile             *string
+	searchWidth             *int
+	modelRefs               map[string]string
+	maxIterations           int
+	webProxy                *string
+}
+
+// RsiTaskEnvelope AgentServer 为单个 RSI 任务持有的身份与配置。
+// Python: RsiTaskEnvelope
+type RsiTaskEnvelope struct {
+	taskID       string
+	runDir       string
+	artifactType *ArtifactType
+	config       *RsiTaskCreateRequest
+}
+
+// ArtifactValidationResult 提供方专属的输入校验结果。
+// Python: ArtifactValidationResult
+type ArtifactValidationResult struct {
+	valid  bool
+	errors []map[string]string
+}
+
+// RsiUsageTokens 提供方 token 计数器；nil 表示该计数器未被上报（不得估算）。
+// Python: RsiUsageTokens
+type RsiUsageTokens struct {
+	input    *int
+	output   *int
+	cacheHit *int
+}
+
+// RsiUsage 模型与优化引擎的累计用量。
+// Python: RsiUsage
+type RsiUsage struct {
+	tokens       *RsiUsageTokens
+	costEstimate *float64
+	callCount    int
+}
+
+// RsiModelCall 一次已完成的模型请求（不含提示词与凭据）。
+// Python: RsiModelCall；status 默认 "succeeded"（空串入参时取默认）。
+type RsiModelCall struct {
+	model      string
+	callCount  int
+	tokens     *RsiUsageTokens
+	status     ModelCallStatus
+	durationMs *int
+}
+
+// RsiChange 单个树节点所代表变更的意图级摘要。
+// Python: RsiChange
+type RsiChange struct {
+	group     string
+	operation string
+	function  *string
+	target    *string
+	summary   string
+}
+
+// RsiTreeNode 树查询与节点事件共用的节点投影。
+// Python: RsiTreeNode
+type RsiTreeNode struct {
+	nodeID             string
+	iteration          int
+	parentID           *string
+	nodeType           string
+	adopted            bool
+	score              *float64
+	summary            *string
+	snapshotArtifactID *string
+	reason             *string
+	failureClass       *string
+	changes            []RsiChange
+	extra              map[string]any
+}
+
+// TreeResponse 完整持久化 RSI 树（含根与全部分支）。
+// Python: TreeResponse
+type TreeResponse struct {
+	nodes     []RsiTreeNode
+	depth     int
+	iteration int
+}
+
+// EngineResult 执行控制操作的结果。
+// Python: EngineResult
+type EngineResult struct {
+	taskID       string
+	status       RsiStatus
+	finalNodeID  *string
+	errorCode    *string
+	errorMessage *string
+}
+
+// EngineState 单个 RSI 引擎任务的持久化当前状态。
+// Python: EngineState
+type EngineState struct {
+	taskID          string
+	status          RsiStatus
+	iteration       int
+	totalIterations int
+	bestNodeID      *string
+	score           *float64
+	baseline        *float64
+	usage           *RsiUsage
+	updatedAt       string
+	errorCode       *string
+	errorMessage    *string
+}
+
+// ArtifactRef 提供方侧可下载的任务或节点 artifact 引用。
+// Python: ArtifactRef
+type ArtifactRef struct {
+	artifactID  string
+	nodeID      *string
+	name        string
+	kind        string
+	path        string
+	sha256      *string
+	downloadURL *string
+}
+
+// EngineReport 当前或最终报告与任务的完整 artifact 索引。
+// Python: EngineReport。best_score/baseline/score_details 为 paper 提供方
+// 兼容字段：把当前最优与初始基线暴露给 AgentServer 以便在任务/报告响应中
+// 渲染相同分数；默认值保持旧的 program 提供方与持久化报告兼容。
+type EngineReport struct {
+	taskID        string
+	status        RsiStatus
+	bestNodeID    *string
+	usage         *RsiUsage
+	artifactIndex []ArtifactRef
+	summary       *string
+	bestScore     *float64
+	baseline      *float64
+	scoreDetails  map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // ArtifactType artifact 种类。Python: Literal["program", "paper"]
 type ArtifactType string
 
+// RsiScenario RSI 场景。Python: Literal["harness", "artifact"]
+type RsiScenario string
+
+// RsiStatus RSI 任务状态。Python: Literal[七态]
+type RsiStatus string
+
+// ModelCallStatus 一次模型调用的状态。Python: Literal["succeeded", "failed", "incomplete"]
+type ModelCallStatus string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// ArtifactTypeProgram 程序类 artifact
 	ArtifactTypeProgram ArtifactType = "program"
@@ -20,18 +177,12 @@ const (
 	ArtifactTypePaper ArtifactType = "paper"
 )
 
-// RsiScenario RSI 场景。Python: Literal["harness", "artifact"]
-type RsiScenario string
-
 const (
 	// RsiScenarioHarness harness 演进场景
 	RsiScenarioHarness RsiScenario = "harness"
 	// RsiScenarioArtifact artifact 优化场景
 	RsiScenarioArtifact RsiScenario = "artifact"
 )
-
-// RsiStatus RSI 任务状态。Python: Literal[七态]
-type RsiStatus string
 
 const (
 	// RsiStatusCreated 已创建
@@ -50,9 +201,6 @@ const (
 	RsiStatusTerminated RsiStatus = "terminated"
 )
 
-// ModelCallStatus 一次模型调用的状态。Python: Literal["succeeded", "failed", "incomplete"]
-type ModelCallStatus string
-
 const (
 	// ModelCallStatusSucceeded 成功
 	ModelCallStatusSucceeded ModelCallStatus = "succeeded"
@@ -62,8 +210,7 @@ const (
 	ModelCallStatusIncomplete ModelCallStatus = "incomplete"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // validRsiStatuses 状态合法性表（枚举成员集合对齐 Python Literal）
 var validRsiStatuses = map[RsiStatus]bool{
 	RsiStatusCreated:    true,
@@ -75,23 +222,7 @@ var validRsiStatuses = map[RsiStatus]bool{
 	RsiStatusTerminated: true,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// RsiTaskCreateRequest harness 与 artifact 场景共享的公开任务创建请求。
-// Python: RsiTaskCreateRequest
-type RsiTaskCreateRequest struct {
-	scenario                RsiScenario
-	artifactType            *ArtifactType
-	name                    string
-	artifactPath            *string
-	optimizationInstruction *string
-	datasetFile             *string
-	searchWidth             *int
-	modelRefs               map[string]string
-	maxIterations           int
-	webProxy                *string
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRsiTaskCreateRequest 构造任务创建请求。
 func NewRsiTaskCreateRequest(
 	scenario RsiScenario,
@@ -149,15 +280,6 @@ func (r *RsiTaskCreateRequest) MaxIterations() int { return r.maxIterations }
 // WebProxy 网络代理（可为 nil）。
 func (r *RsiTaskCreateRequest) WebProxy() *string { return r.webProxy }
 
-// RsiTaskEnvelope AgentServer 为单个 RSI 任务持有的身份与配置。
-// Python: RsiTaskEnvelope
-type RsiTaskEnvelope struct {
-	taskID       string
-	runDir       string
-	artifactType *ArtifactType
-	config       *RsiTaskCreateRequest
-}
-
 // NewRsiTaskEnvelope 构造任务信封。
 func NewRsiTaskEnvelope(taskID, runDir string, artifactType *ArtifactType, config *RsiTaskCreateRequest) *RsiTaskEnvelope {
 	return &RsiTaskEnvelope{taskID: taskID, runDir: runDir, artifactType: artifactType, config: config}
@@ -175,13 +297,6 @@ func (e *RsiTaskEnvelope) ArtifactType() *ArtifactType { return e.artifactType }
 // Config 创建请求配置。
 func (e *RsiTaskEnvelope) Config() *RsiTaskCreateRequest { return e.config }
 
-// ArtifactValidationResult 提供方专属的输入校验结果。
-// Python: ArtifactValidationResult
-type ArtifactValidationResult struct {
-	valid  bool
-	errors []map[string]string
-}
-
 // NewArtifactValidationResult 构造校验结果。
 func NewArtifactValidationResult(valid bool, errors []map[string]string) *ArtifactValidationResult {
 	return &ArtifactValidationResult{valid: valid, errors: errors}
@@ -192,14 +307,6 @@ func (v *ArtifactValidationResult) Valid() bool { return v.valid }
 
 // Errors 错误列表。
 func (v *ArtifactValidationResult) Errors() []map[string]string { return v.errors }
-
-// RsiUsageTokens 提供方 token 计数器；nil 表示该计数器未被上报（不得估算）。
-// Python: RsiUsageTokens
-type RsiUsageTokens struct {
-	input    *int
-	output   *int
-	cacheHit *int
-}
 
 // NewRsiUsageTokens 构造 token 计数器。
 func NewRsiUsageTokens(input, output, cacheHit *int) *RsiUsageTokens {
@@ -224,14 +331,6 @@ func (t *RsiUsageTokens) MarshalJSON() ([]byte, error) {
 	}{t.input, t.output, t.cacheHit})
 }
 
-// RsiUsage 模型与优化引擎的累计用量。
-// Python: RsiUsage
-type RsiUsage struct {
-	tokens       *RsiUsageTokens
-	costEstimate *float64
-	callCount    int
-}
-
 // NewRsiUsage 构造累计用量。
 func NewRsiUsage(tokens *RsiUsageTokens, costEstimate *float64, callCount int) *RsiUsage {
 	return &RsiUsage{tokens: tokens, costEstimate: costEstimate, callCount: callCount}
@@ -253,16 +352,6 @@ func (u *RsiUsage) MarshalJSON() ([]byte, error) {
 		CostEstimate *float64        `json:"cost_estimate"`
 		CallCount    int             `json:"call_count"`
 	}{u.tokens, u.costEstimate, u.callCount})
-}
-
-// RsiModelCall 一次已完成的模型请求（不含提示词与凭据）。
-// Python: RsiModelCall；status 默认 "succeeded"（空串入参时取默认）。
-type RsiModelCall struct {
-	model      string
-	callCount  int
-	tokens     *RsiUsageTokens
-	status     ModelCallStatus
-	durationMs *int
 }
 
 // NewRsiModelCall 构造模型调用记录；status 为空串时取 Python 默认值 succeeded。
@@ -299,16 +388,6 @@ func (m *RsiModelCall) MarshalJSON() ([]byte, error) {
 	}{m.model, m.callCount, m.tokens, m.status, m.durationMs})
 }
 
-// RsiChange 单个树节点所代表变更的意图级摘要。
-// Python: RsiChange
-type RsiChange struct {
-	group     string
-	operation string
-	function  *string
-	target    *string
-	summary   string
-}
-
 // NewRsiChange 构造变更摘要。
 func NewRsiChange(group, operation string, function, target *string, summary string) *RsiChange {
 	return &RsiChange{group: group, operation: operation, function: function, target: target, summary: summary}
@@ -328,23 +407,6 @@ func (c *RsiChange) Target() *string { return c.target }
 
 // Summary 摘要。
 func (c *RsiChange) Summary() string { return c.summary }
-
-// RsiTreeNode 树查询与节点事件共用的节点投影。
-// Python: RsiTreeNode
-type RsiTreeNode struct {
-	nodeID             string
-	iteration          int
-	parentID           *string
-	nodeType           string
-	adopted            bool
-	score              *float64
-	summary            *string
-	snapshotArtifactID *string
-	reason             *string
-	failureClass       *string
-	changes            []RsiChange
-	extra              map[string]any
-}
 
 // NewRsiTreeNode 构造树节点投影。
 func NewRsiTreeNode(
@@ -413,14 +475,6 @@ func (n *RsiTreeNode) Changes() []RsiChange { return n.changes }
 // Extra 附加信息。
 func (n *RsiTreeNode) Extra() map[string]any { return n.extra }
 
-// TreeResponse 完整持久化 RSI 树（含根与全部分支）。
-// Python: TreeResponse
-type TreeResponse struct {
-	nodes     []RsiTreeNode
-	depth     int
-	iteration int
-}
-
 // NewTreeResponse 构造树响应。
 func NewTreeResponse(nodes []RsiTreeNode, depth, iteration int) *TreeResponse {
 	return &TreeResponse{nodes: nodes, depth: depth, iteration: iteration}
@@ -434,16 +488,6 @@ func (t *TreeResponse) Depth() int { return t.depth }
 
 // Iteration 当前迭代代号。
 func (t *TreeResponse) Iteration() int { return t.iteration }
-
-// EngineResult 执行控制操作的结果。
-// Python: EngineResult
-type EngineResult struct {
-	taskID       string
-	status       RsiStatus
-	finalNodeID  *string
-	errorCode    *string
-	errorMessage *string
-}
 
 // NewEngineResult 构造执行控制结果。
 func NewEngineResult(taskID string, status RsiStatus, finalNodeID, errorCode, errorMessage *string) *EngineResult {
@@ -464,22 +508,6 @@ func (r *EngineResult) ErrorCode() *string { return r.errorCode }
 
 // ErrorMessage 错误消息（可为 nil）。
 func (r *EngineResult) ErrorMessage() *string { return r.errorMessage }
-
-// EngineState 单个 RSI 引擎任务的持久化当前状态。
-// Python: EngineState
-type EngineState struct {
-	taskID          string
-	status          RsiStatus
-	iteration       int
-	totalIterations int
-	bestNodeID      *string
-	score           *float64
-	baseline        *float64
-	usage           *RsiUsage
-	updatedAt       string
-	errorCode       *string
-	errorMessage    *string
-}
 
 // NewEngineState 构造引擎状态。
 func NewEngineState(
@@ -540,18 +568,6 @@ func (s *EngineState) ErrorCode() *string { return s.errorCode }
 // ErrorMessage 错误消息（可为 nil）。
 func (s *EngineState) ErrorMessage() *string { return s.errorMessage }
 
-// ArtifactRef 提供方侧可下载的任务或节点 artifact 引用。
-// Python: ArtifactRef
-type ArtifactRef struct {
-	artifactID  string
-	nodeID      *string
-	name        string
-	kind        string
-	path        string
-	sha256      *string
-	downloadURL *string
-}
-
 // NewArtifactRef 构造 artifact 引用。
 func NewArtifactRef(artifactID string, nodeID *string, name, kind, path string, sha256, downloadURL *string) *ArtifactRef {
 	return &ArtifactRef{artifactID: artifactID, nodeID: nodeID, name: name, kind: kind, path: path, sha256: sha256, downloadURL: downloadURL}
@@ -577,22 +593,6 @@ func (a *ArtifactRef) Sha256() *string { return a.sha256 }
 
 // DownloadURL 下载地址（可为 nil）。
 func (a *ArtifactRef) DownloadURL() *string { return a.downloadURL }
-
-// EngineReport 当前或最终报告与任务的完整 artifact 索引。
-// Python: EngineReport。best_score/baseline/score_details 为 paper 提供方
-// 兼容字段：把当前最优与初始基线暴露给 AgentServer 以便在任务/报告响应中
-// 渲染相同分数；默认值保持旧的 program 提供方与持久化报告兼容。
-type EngineReport struct {
-	taskID        string
-	status        RsiStatus
-	bestNodeID    *string
-	usage         *RsiUsage
-	artifactIndex []ArtifactRef
-	summary       *string
-	bestScore     *float64
-	baseline      *float64
-	scoreDetails  map[string]any
-}
 
 // NewEngineReport 构造引擎报告。
 func NewEngineReport(

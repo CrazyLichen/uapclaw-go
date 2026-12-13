@@ -9,19 +9,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
-// logComponent 组件日志
-const cacheLogComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// cacheFilename 缓存文件名（对齐 cache.py:19）
-const cacheFilename = ".fingerprint-cache.json"
-
-// cacheSchemaVersion 缓存 schema 版本（对齐 cache.py:20）
-const cacheSchemaVersion = "4"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // FingerprintCacheSnapshot 单一配置签名下的已校验私有缓存状态（对齐 cache.py:24）
 type FingerprintCacheSnapshot struct {
 	// Entries 能力标识→缓存条目
@@ -36,8 +23,17 @@ type FingerprintCache struct {
 	path string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件日志
+const cacheLogComponent = logger.ComponentAgentCore
 
+// cacheFilename 缓存文件名（对齐 cache.py:19）
+const cacheFilename = ".fingerprint-cache.json"
+
+// cacheSchemaVersion 缓存 schema 版本（对齐 cache.py:20）
+const cacheSchemaVersion = "4"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewFingerprintCache 构造（对齐 cache.py:37 __init__）
 func NewFingerprintCache(artifactRoot string) *FingerprintCache {
 	return &FingerprintCache{path: filepath.Join(artifactRoot, cacheFilename)}
@@ -105,7 +101,6 @@ func (c *FingerprintCache) Publish(settingsSignature string, entries map[string]
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // emptyCacheSnapshot 空快照（对齐 FingerprintCacheSnapshot() 默认）
 func emptyCacheSnapshot() *FingerprintCacheSnapshot {
 	return &FingerprintCacheSnapshot{

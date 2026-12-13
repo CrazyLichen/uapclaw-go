@@ -16,6 +16,19 @@ import (
 	"strings"
 )
 
+// inlineRewrite WeKnora: image_resolver.go inlineRewrite
+type inlineRewrite struct {
+	start int
+	end   int
+	value string
+}
+
+type markdownCodeLiteralRange struct {
+	start int
+	end   int
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // reLinkedImage matches the nested [![alt](img_url)](link_url) pattern where
 // an image is wrapped inside a Markdown link. We unwrap it to just ![alt](img_url)
 // so that downstream image-processing regexes only have to handle the flat form.
@@ -26,6 +39,16 @@ var reLinkedImage = regexp.MustCompile(
 		`\([^()\s]*(?:\([^)]*\)[^()\s]*)*\)`, // (link_url) — captured but discarded
 )
 
+// WeKnora: image_resolver.go markdownATXHeading
+var markdownATXHeading = regexp.MustCompile(`^#{1,6}(?:[ \t]|$)`)
+
+// WeKnora: image_resolver.go markdownListItemPrefix
+var markdownListItemPrefix = regexp.MustCompile(`^(?:[-*+]|[0-9]+[.)])[ \t]`)
+
+// WeKnora: image_resolver.go htmlCodeLiteralPattern
+var htmlCodeLiteralPattern = regexp.MustCompile(`(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // UnwrapLinkedImages replaces all [![alt](img_url)](link_url) occurrences in
 // the markdown with just ![alt](img_url), stripping the outer link wrapper.
 // This should be called before any image-extraction regex so that only the
@@ -49,13 +72,7 @@ func UnwrapLinkedImages(markdown string) string {
 	return applyInlineRewrites(markdown, rewrites)
 }
 
-// inlineRewrite WeKnora: image_resolver.go inlineRewrite
-type inlineRewrite struct {
-	start int
-	end   int
-	value string
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // The regex match offsets refer to the original Markdown. Build the output
 // in one pass instead of copying the entire document on each substitution.
 // WeKnora: image_resolver.go applyInlineRewrites
@@ -78,14 +95,6 @@ func applyInlineRewrites(markdown string, edits []inlineRewrite) string {
 	return b.String()
 }
 
-// ──────────────────────────── 代码字面量区间 ────────────────────────────
-// WeKnora: image_resolver.go L1035-L1290（逐字迁移）
-
-type markdownCodeLiteralRange struct {
-	start int
-	end   int
-}
-
 // withoutMarkdownCodeLiterals masks fenced and inline code while preserving
 // byte offsets. The image resolver uses the same ranges before replacing a
 // match, so documentation snippets cannot be either uploaded or rejected.
@@ -105,15 +114,6 @@ func withoutMarkdownCodeLiterals(markdown string) string {
 	}
 	return string(masked)
 }
-
-// WeKnora: image_resolver.go markdownATXHeading
-var markdownATXHeading = regexp.MustCompile(`^#{1,6}(?:[ \t]|$)`)
-
-// WeKnora: image_resolver.go markdownListItemPrefix
-var markdownListItemPrefix = regexp.MustCompile(`^(?:[-*+]|[0-9]+[.)])[ \t]`)
-
-// WeKnora: image_resolver.go htmlCodeLiteralPattern
-var htmlCodeLiteralPattern = regexp.MustCompile(`(?is)<pre\b[^>]*>.*?</pre\s*>|<code\b[^>]*>.*?</code\s*>`)
 
 // WeKnora: image_resolver.go indentedCodeLiteralRanges
 func indentedCodeLiteralRanges(markdown string, blocks []markdownCodeLiteralRange) []markdownCodeLiteralRange {

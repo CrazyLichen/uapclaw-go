@@ -1,6 +1,3 @@
-// Package detectors 团队级乒乓检测（25.1g）。
-//
-// 对应 Python：openjiuwen/agent_teams/reliability/detectors/pingpong.py
 package detectors
 
 import (

@@ -79,9 +79,6 @@ type setupInfraConfig struct {
 	onMemberStarted func(ctx context.Context, memberName string) error
 }
 
-// SetupInfraOption SetupInfra 的可选参数。
-type SetupInfraOption func(*setupInfraConfig)
-
 // setupTeamBackendConfig SetupTeamBackend 可选参数配置
 type setupTeamBackendConfig struct {
 	// db 数据库实例（可选，默认使用 getSharedDB）
@@ -99,11 +96,42 @@ type setupTeamBackendConfig struct {
 	onMemberStarted func(ctx context.Context, memberName string) error
 }
 
+// worktreeLifecycleProvider AgentConfigurator → worktree.LifecycleProvider 适配器
+// （D-25.7-i：TeamBackend() 返回 *tools.TeamBackend 结构性满足 TeamBackendAccess）。
+type worktreeLifecycleProvider struct {
+	c *AgentConfigurator
+}
+
+func (w worktreeLifecycleProvider) TeamBackend() agentworktree.TeamBackendAccess {
+	return w.c.TeamBackend()
+}
+func (w worktreeLifecycleProvider) TeamName() string              { return w.c.TeamName() }
+func (w worktreeLifecycleProvider) Spec() *atschema.TeamAgentSpec { return w.c.Spec() }
+func (w worktreeLifecycleProvider) WorktreeManager() *worktree.WorktreeManager {
+	return w.c.WorktreeManager()
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// SetupInfraOption SetupInfra 的可选参数。
+type SetupInfraOption func(*setupInfraConfig)
+
 // SetupTeamBackendOption SetupTeamBackend 的可选参数。
 type SetupTeamBackendOption func(*setupTeamBackendConfig)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// teamWorktreeBashDenyPatterns 团队管理的 worktree shell 拒绝模式：
+// 禁成员手工执行 git worktree 生命周期子命令（worktree 是 leader 托管受管资产，
+// 手工 add 产生台账外"野生"worktree、绕过 repo_lock、remove/prune 可删别的成员
+// 的 live checkout）。不禁 list/普通 git 操作。
+// Python: agent_configurator.py _TEAM_WORKTREE_BASH_DENY_PATTERNS (:85-88)，正则逐字保留
+var teamWorktreeBashDenyPatterns = []string{
+	`\bgit(?:\s+(?:-[A-Za-z](?:\s+\S+)?|--[^\s;&|]+(?:=\S+)?))*\s+worktree\s+` +
+		`(?:add|remove|prune|move|repair|lock|unlock)\b`,
+}
 
+var _ agentworktree.LifecycleProvider = worktreeLifecycleProvider{}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAgentConfigurator 创建新的 AgentConfigurator 实例。
 // Python: AgentConfigurator.__init__(card)
 func NewAgentConfigurator(card *agentschema.AgentCard) *AgentConfigurator {
@@ -962,6 +990,19 @@ func (c *AgentConfigurator) SetMemoryManager(v *memory.TeamMemoryManager) {
 	c.resources.MemoryManager = v
 }
 
+// resolveTeamMode 解析团队模式。
+// Python: _resolve_team_mode(spec)
+//
+// 如果 spec.TeamMode 已设置则直接返回；
+// 否则检查非人类预定义成员，存在时返回 "hybrid"，否则 "default"。
+// ResolveTeamModeExported 解析团队模式（spawn 注入缝用）。
+// Python: _resolve_team_mode(spec)（模块级函数，external_cli_spawn 经
+// lazy import 引用）；Go 侧 spawn 经 deps 缝引用本导出包装。
+func ResolveTeamModeExported(spec atschema.TeamAgentSpec) string {
+	return resolveTeamMode(spec)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // resolveDispatchMode 解析本团队的调度模式。
 //
 // 空串与未知值一律回落 "autonomous"（上游默认值）。
@@ -1108,20 +1149,6 @@ func (c *AgentConfigurator) TeamName() string {
 	return c.blueprint.Ctx.TeamSpec.TeamName
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// resolveTeamMode 解析团队模式。
-// Python: _resolve_team_mode(spec)
-//
-// 如果 spec.TeamMode 已设置则直接返回；
-// 否则检查非人类预定义成员，存在时返回 "hybrid"，否则 "default"。
-// ResolveTeamModeExported 解析团队模式（spawn 注入缝用）。
-// Python: _resolve_team_mode(spec)（模块级函数，external_cli_spawn 经
-// lazy import 引用）；Go 侧 spawn 经 deps 缝引用本导出包装。
-func ResolveTeamModeExported(spec atschema.TeamAgentSpec) string {
-	return resolveTeamMode(spec)
-}
-
 func resolveTeamMode(spec atschema.TeamAgentSpec) string {
 	if spec.TeamMode != "" {
 		return spec.TeamMode
@@ -1132,18 +1159,6 @@ func resolveTeamMode(spec atschema.TeamAgentSpec) string {
 		}
 	}
 	return "default"
-}
-
-// ──────────────────────────── 团队 worktree shell guard（25.7 T5） ────────────────────────────
-
-// teamWorktreeBashDenyPatterns 团队管理的 worktree shell 拒绝模式：
-// 禁成员手工执行 git worktree 生命周期子命令（worktree 是 leader 托管受管资产，
-// 手工 add 产生台账外"野生"worktree、绕过 repo_lock、remove/prune 可删别的成员
-// 的 live checkout）。不禁 list/普通 git 操作。
-// Python: agent_configurator.py _TEAM_WORKTREE_BASH_DENY_PATTERNS (:85-88)，正则逐字保留
-var teamWorktreeBashDenyPatterns = []string{
-	`\bgit(?:\s+(?:-[A-Za-z](?:\s+\S+)?|--[^\s;&|]+(?:=\S+)?))*\s+worktree\s+` +
-		`(?:add|remove|prune|move|repair|lock|unlock)\b`,
 }
 
 // applyTeamWorktreeShellGuard 把团队管理的 worktree shell guard 合并进 rails。
@@ -1259,20 +1274,3 @@ func compileTeamWorktreeDenyPatterns() {
 func (c *AgentConfigurator) validateMemberWorktreeIsolation(ctx context.Context, memberName string) error {
 	return agentworktree.ValidateMemberWorktreeIsolation(ctx, c.Spec(), c.TeamName(), memberName)
 }
-
-// worktreeLifecycleProvider AgentConfigurator → worktree.LifecycleProvider 适配器
-// （D-25.7-i：TeamBackend() 返回 *tools.TeamBackend 结构性满足 TeamBackendAccess）。
-type worktreeLifecycleProvider struct {
-	c *AgentConfigurator
-}
-
-func (w worktreeLifecycleProvider) TeamBackend() agentworktree.TeamBackendAccess {
-	return w.c.TeamBackend()
-}
-func (w worktreeLifecycleProvider) TeamName() string              { return w.c.TeamName() }
-func (w worktreeLifecycleProvider) Spec() *atschema.TeamAgentSpec { return w.c.Spec() }
-func (w worktreeLifecycleProvider) WorktreeManager() *worktree.WorktreeManager {
-	return w.c.WorktreeManager()
-}
-
-var _ agentworktree.LifecycleProvider = worktreeLifecycleProvider{}

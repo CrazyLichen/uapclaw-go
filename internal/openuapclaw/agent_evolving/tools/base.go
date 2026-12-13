@@ -1,18 +1,3 @@
-// Package tools 提供 agent 演进工具面（主 agent 六工具 + 审查子 agent 五只读工具）。
-//
-// Python 真相源：openjiuwen/agent_evolving/tools/{base,skill,review}.py。
-// 公共行为（BaseEvolutionTool）承载 ToolOutput 转换、失败渲染与
-// __mapped_content 注入（Go 侧 render_for_llm 等价通道，先例 D-15.16-b8）。
-//
-// 文件目录：
-//
-//	tools/
-//	├── doc.go    # 包文档
-//	├── base.go   # BaseEvolutionTool 公共行为
-//	├── skill.go  # 主 agent 六工具（create_main_evolution_tools）
-//	└── review.go # 审查子 agent 五只读工具（create_evolution_review_tools）
-//
-// 对应 Python 代码：openjiuwen/agent_evolving/tools/
 package tools
 
 import (
@@ -24,12 +9,6 @@ import (
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
-
-// MappedContentKey 模型可见文本注入键（render_for_llm 等价通道）。
-// 复用 agent_teams/tools 的既有约定键；此处仅引用同名常量语义。
-const MappedContentKey = "__mapped_content"
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // BaseEvolutionTool 演进工具公共行为（嵌入到各具体工具）。
 // Python: BaseEvolutionTool (tools/base.py:14-49)。
@@ -52,6 +31,12 @@ type BaseEvolutionTool struct {
 // Card 返回工具配置卡（tool.Tool 接口实现）。
 func (t *BaseEvolutionTool) Card() *tool.ToolCard { return t.card }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// MappedContentKey 模型可见文本注入键（render_for_llm 等价通道）。
+// 复用 agent_teams/tools 的既有约定键；此处仅引用同名常量语义。
+const MappedContentKey = "__mapped_content"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // InputsDict 将入参归一为 map（非 dict 入参返回空 map）。
 // Python: inputs_dict (tools/base.py:26-27)。
 func InputsDict(inputs any) map[string]any {
@@ -109,7 +94,6 @@ func InjectMappedContent(result map[string]any, output harnessTools.ToolOutput) 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // joinErrors 分号连接错误列表。
 // Python: "; ".join(str(error) for error in errors) (tools/base.py:34)。
 func joinErrors(parts []string) string {

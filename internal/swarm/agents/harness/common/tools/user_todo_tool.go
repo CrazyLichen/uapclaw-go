@@ -24,14 +24,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// TodoStatus 待办状态枚举。
-// Python: user_todo_tool.TodoStatus(str, Enum)
-type TodoStatus string
-
-// TodoPriority 待办优先级枚举。
-// Python: user_todo_tool.TodoPriority(str, Enum)
-type TodoPriority string
-
 // TodoItem 用户待办事项。
 // Python: user_todo_tool.TodoItem dataclass
 type TodoItem struct {
@@ -58,7 +50,15 @@ type TodoItem struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// TodoStatus 待办状态枚举。
+// Python: user_todo_tool.TodoStatus(str, Enum)
+type TodoStatus string
 
+// TodoPriority 待办优先级枚举。
+// Python: user_todo_tool.TodoPriority(str, Enum)
+type TodoPriority string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// TodoStatusPending 待处理
 	TodoStatusPending TodoStatus = "pending"
@@ -79,8 +79,6 @@ const (
 	TodoPriorityLow TodoPriority = "low"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// userTodosToolName 工具名。
 	userTodosToolName = "user_todos"
@@ -92,7 +90,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// globalWorkspaceDir 全局 workspace 目录（Python _global_workspace_dir 默认 "."）。
 	globalWorkspaceDir = "."
@@ -102,8 +99,12 @@ var (
 	userTodoSanitizeRe = regexp.MustCompile(`[^a-zA-Z0-9_\-]`)
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// todosFileLocks 进程内 per-path 互斥表（读-改-写串行化）。
+// Python 侧读改写之间没有 await，单事件循环下不会交错；Go 的 goroutine 真并行
+// （网关并发会话 / cron / 团队子代理都命中同一 <channel>.md），必须显式加锁。
+var todosFileLocks sync.Map // map[string]*sync.Mutex
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SetGlobalWorkspaceDir 设置全局 workspace 目录。
 // Python: set_global_workspace_dir()
 func SetGlobalWorkspaceDir(dir string) {
@@ -131,7 +132,6 @@ func NewUserTodosTool() tool.Tool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // getTodosDir 待办目录路径。
 // Python: _get_todos_dir() → workspace/memory/user_todos
 func getTodosDir() string {
@@ -351,11 +351,6 @@ func writeTodosFile(filePath string, todos []*TodoItem) error {
 	}
 	return nil
 }
-
-// todosFileLocks 进程内 per-path 互斥表（读-改-写串行化）。
-// Python 侧读改写之间没有 await，单事件循环下不会交错；Go 的 goroutine 真并行
-// （网关并发会话 / cron / 团队子代理都命中同一 <channel>.md），必须显式加锁。
-var todosFileLocks sync.Map // map[string]*sync.Mutex
 
 // lockTodosFile 获取文件级互斥，返回解锁函数。
 func lockTodosFile(filePath string) func() {

@@ -19,27 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// DefaultDepthQuiescenceSeconds 深度静默期（topic_collector.py:78）
-	DefaultDepthQuiescenceSeconds = 24 * 60 * 60
-	// DefaultLabelHorizonSeconds 标注视界（:79）
-	DefaultLabelHorizonSeconds = 7 * 24 * 60 * 60
-	// DefaultMaxBoundEvents 绑定事件页上限（:80）
-	DefaultMaxBoundEvents = 2048
-	// DefaultMaxExposures 曝光页上限（:81）
-	DefaultMaxExposures = 2048
-	// DefaultMaxSessions 会话上限（:82）
-	DefaultMaxSessions = 10000
-	// LocalUserID 本地用户 ID（:83）
-	LocalUserID = "local"
-	// FeatureSnapshotVersion 预标注特征快照版本（:84）
-	FeatureSnapshotVersion = "topic-starter-v6-prelabel-feature-v1"
-	// TrainingExclusionSchemaVersion 训练排除 schema 版本（:85）
-	TrainingExclusionSchemaVersion = "topic-starter-v6-training-exclusion-v1"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // OutcomeCollectionReport 一次收集的报告（topic_collector.py:100-116）。
 type OutcomeCollectionReport struct {
 	BoundSessionsScanned                         int
@@ -72,66 +51,6 @@ type TrainingExclusionRecord struct {
 	ExposureID          string  `json:"exposure_id"`
 	CreatedAt           float64 `json:"created_at"`
 	SchemaVersion       string  `json:"schema_version"`
-}
-
-// NewTrainingExclusionRecord 构造并校验（对齐 __post_init__ :134-159）。
-func NewTrainingExclusionRecord(exclusionID, trainingDomain, sourceArtifactID, reason,
-	userStateSnapshotID, contextScope, manifestID, exposureID string, createdAt float64) (*TrainingExclusionRecord, error) {
-	record := &TrainingExclusionRecord{
-		ExclusionID: exclusionID, TrainingDomain: trainingDomain,
-		SourceArtifactID: sourceArtifactID, Reason: reason,
-		UserStateSnapshotID: userStateSnapshotID, ContextScope: contextScope,
-		ManifestID: manifestID, ExposureID: exposureID,
-		CreatedAt: createdAt, SchemaVersion: TrainingExclusionSchemaVersion,
-	}
-	if _, ok := map[string]bool{"rid": true, "pa_active": true, "pa_passive": true}[trainingDomain]; !ok {
-		return nil, fmt.Errorf("training exclusion contract failed")
-	}
-	for _, value := range []string{exclusionID, sourceArtifactID, reason,
-		userStateSnapshotID, manifestID, exposureID} {
-		if strings.TrimSpace(value) == "" {
-			return nil, fmt.Errorf("training exclusion contract failed")
-		}
-	}
-	if record.SchemaVersion != TrainingExclusionSchemaVersion ||
-		!finiteTimestamp(createdAt) || createdAt < 0 {
-		return nil, fmt.Errorf("training exclusion contract failed")
-	}
-	if _, err := ProjectIDForScope(contextScope); err != nil {
-		return nil, fmt.Errorf("training exclusion contract failed")
-	}
-	return record, nil
-}
-
-// ArtifactID 产物 ID（:161-163）。
-func (r *TrainingExclusionRecord) ArtifactID() string { return r.ExclusionID }
-
-// AsPayload 载荷（:165-177）。
-func (r *TrainingExclusionRecord) AsPayload() map[string]any {
-	return map[string]any{
-		"exclusion_id": r.ExclusionID, "training_domain": r.TrainingDomain,
-		"source_artifact_id": r.SourceArtifactID, "reason": r.Reason,
-		"user_state_snapshot_id": r.UserStateSnapshotID,
-		"context_scope":          r.ContextScope, "manifest_id": r.ManifestID,
-		"exposure_id": r.ExposureID, "created_at": r.CreatedAt,
-		"schema_version": r.SchemaVersion,
-	}
-}
-
-// TrainingExclusionRecordFromPayload 严格回读（:179-194）。
-func TrainingExclusionRecordFromPayload(payload any) (*TrainingExclusionRecord, error) {
-	root, ok := payload.(map[string]any)
-	if !ok || !mapKeysEqual(root, []string{"exclusion_id", "training_domain",
-		"source_artifact_id", "reason", "user_state_snapshot_id", "context_scope",
-		"manifest_id", "exposure_id", "created_at", "schema_version"}) {
-		return nil, fmt.Errorf("training exclusion contract failed")
-	}
-	return NewTrainingExclusionRecord(
-		pyStr(root["exclusion_id"]), pyStr(root["training_domain"]),
-		pyStr(root["source_artifact_id"]), pyStr(root["reason"]),
-		pyStr(root["user_state_snapshot_id"]), pyStr(root["context_scope"]),
-		pyStr(root["manifest_id"]), pyStr(root["exposure_id"]),
-		toFloatOr(root["created_at"], -1))
 }
 
 // ridCorpusMaterialization RID 语料物化结果（topic_collector.py:197-203）。
@@ -208,6 +127,91 @@ func (p *CompletedSessionProjection) Equal(other *SessionCompletionBoundary) boo
 		return false
 	}
 	return anyEqual(p.Boundary.AsPayload(), other.AsPayload())
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// DefaultDepthQuiescenceSeconds 深度静默期（topic_collector.py:78）
+	DefaultDepthQuiescenceSeconds = 24 * 60 * 60
+	// DefaultLabelHorizonSeconds 标注视界（:79）
+	DefaultLabelHorizonSeconds = 7 * 24 * 60 * 60
+	// DefaultMaxBoundEvents 绑定事件页上限（:80）
+	DefaultMaxBoundEvents = 2048
+	// DefaultMaxExposures 曝光页上限（:81）
+	DefaultMaxExposures = 2048
+	// DefaultMaxSessions 会话上限（:82）
+	DefaultMaxSessions = 10000
+	// LocalUserID 本地用户 ID（:83）
+	LocalUserID = "local"
+	// FeatureSnapshotVersion 预标注特征快照版本（:84）
+	FeatureSnapshotVersion = "topic-starter-v6-prelabel-feature-v1"
+	// TrainingExclusionSchemaVersion 训练排除 schema 版本（:85）
+	TrainingExclusionSchemaVersion = "topic-starter-v6-training-exclusion-v1"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// coveredSessionItemFields 覆盖条目字段（:476-481）。
+var coveredSessionItemFields = []string{"session_id", "session_summary_id", "input_origin", "assistance_origin"}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewTrainingExclusionRecord 构造并校验（对齐 __post_init__ :134-159）。
+func NewTrainingExclusionRecord(exclusionID, trainingDomain, sourceArtifactID, reason,
+	userStateSnapshotID, contextScope, manifestID, exposureID string, createdAt float64) (*TrainingExclusionRecord, error) {
+	record := &TrainingExclusionRecord{
+		ExclusionID: exclusionID, TrainingDomain: trainingDomain,
+		SourceArtifactID: sourceArtifactID, Reason: reason,
+		UserStateSnapshotID: userStateSnapshotID, ContextScope: contextScope,
+		ManifestID: manifestID, ExposureID: exposureID,
+		CreatedAt: createdAt, SchemaVersion: TrainingExclusionSchemaVersion,
+	}
+	if _, ok := map[string]bool{"rid": true, "pa_active": true, "pa_passive": true}[trainingDomain]; !ok {
+		return nil, fmt.Errorf("training exclusion contract failed")
+	}
+	for _, value := range []string{exclusionID, sourceArtifactID, reason,
+		userStateSnapshotID, manifestID, exposureID} {
+		if strings.TrimSpace(value) == "" {
+			return nil, fmt.Errorf("training exclusion contract failed")
+		}
+	}
+	if record.SchemaVersion != TrainingExclusionSchemaVersion ||
+		!finiteTimestamp(createdAt) || createdAt < 0 {
+		return nil, fmt.Errorf("training exclusion contract failed")
+	}
+	if _, err := ProjectIDForScope(contextScope); err != nil {
+		return nil, fmt.Errorf("training exclusion contract failed")
+	}
+	return record, nil
+}
+
+// ArtifactID 产物 ID（:161-163）。
+func (r *TrainingExclusionRecord) ArtifactID() string { return r.ExclusionID }
+
+// AsPayload 载荷（:165-177）。
+func (r *TrainingExclusionRecord) AsPayload() map[string]any {
+	return map[string]any{
+		"exclusion_id": r.ExclusionID, "training_domain": r.TrainingDomain,
+		"source_artifact_id": r.SourceArtifactID, "reason": r.Reason,
+		"user_state_snapshot_id": r.UserStateSnapshotID,
+		"context_scope":          r.ContextScope, "manifest_id": r.ManifestID,
+		"exposure_id": r.ExposureID, "created_at": r.CreatedAt,
+		"schema_version": r.SchemaVersion,
+	}
+}
+
+// TrainingExclusionRecordFromPayload 严格回读（:179-194）。
+func TrainingExclusionRecordFromPayload(payload any) (*TrainingExclusionRecord, error) {
+	root, ok := payload.(map[string]any)
+	if !ok || !mapKeysEqual(root, []string{"exclusion_id", "training_domain",
+		"source_artifact_id", "reason", "user_state_snapshot_id", "context_scope",
+		"manifest_id", "exposure_id", "created_at", "schema_version"}) {
+		return nil, fmt.Errorf("training exclusion contract failed")
+	}
+	return NewTrainingExclusionRecord(
+		pyStr(root["exclusion_id"]), pyStr(root["training_domain"]),
+		pyStr(root["source_artifact_id"]), pyStr(root["reason"]),
+		pyStr(root["user_state_snapshot_id"]), pyStr(root["context_scope"]),
+		pyStr(root["manifest_id"]), pyStr(root["exposure_id"]),
+		toFloatOr(root["created_at"], -1))
 }
 
 // NewTopicStarterOutcomeCollector 构造（对齐 __init__ :710-768）。
@@ -304,7 +308,6 @@ func (c *TopicStarterOutcomeCollector) matchSummaryPair(earlier, later *SessionS
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // collectorTimestamp 时间戳安全读取（:236-240）。
 func collectorTimestamp(value any) *float64 {
 	switch v := value.(type) {
@@ -580,9 +583,6 @@ func summaryCoverageTimes(store *TopicStarterStore, pageSize int) map[string]flo
 	}
 	return times
 }
-
-// coveredSessionItemFields 覆盖条目字段（:476-481）。
-var coveredSessionItemFields = []string{"session_id", "session_summary_id", "input_origin", "assistance_origin"}
 
 // isCoveredSessionItem 覆盖条目形状恰如写出才可信（:484-512）。
 func isCoveredSessionItem(item any) bool {

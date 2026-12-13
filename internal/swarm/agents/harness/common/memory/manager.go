@@ -114,8 +114,53 @@ type SessionDeltaState struct {
 	PendingMessages int
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// hybridEntry 混合合并中间结构（对齐 Python _vector_score/_text_score 临时字段）
+type hybridEntry struct {
+	result      *MemorySearchResult
+	vectorScore float64
+	textScore   float64
+}
 
+// embedQueryWithTimeout 带超时的查询嵌入。对齐 Python _embed_query_with_timeout（manager.py L1070-1083）：
+// 60s 超时；超时 warn 返回 nil；错误 error 返回 nil
+func (m *MemoryIndexManager) embedQueryWithTimeout(ctx context.Context, query string) []float64 {
+	timeoutCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+
+	vec, err := m.provider.EmbedQuery(timeoutCtx, query)
+	if err != nil {
+		if timeoutCtx.Err() == context.DeadlineExceeded {
+			// 对齐 Python: logger.warning("Embedding query timed out")
+			logger.Warn(logComponent).Msg("Embedding query timed out")
+			return nil
+		}
+		// 对齐 Python: logger.error(f"Embedding query failed: {e}")
+		logger.Error(logComponent).Err(err).Msg("Embedding query failed")
+		return nil
+	}
+	return vec
+}
+
+// writeMeta 写元数据。对齐 Python _write_meta（manager.py L1119-1125）
+func (m *MemoryIndexManager) writeMeta(meta map[string]any) error {
+	data, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	_, err = m.db.Exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", metaKey, string(data))
+	return err
+}
+
+// cacheEntryCount 缓存条目数。对齐 Python _get_cache_entry_count（manager.py L1173-1179）：异常返回 0
+func (m *MemoryIndexManager) cacheEntryCount() int {
+	var count int
+	if err := m.db.QueryRow(fmt.Sprintf("SELECT COUNT(*) FROM %s", embeddingCacheTable)).Scan(&count); err != nil {
+		return 0
+	}
+	return count
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// metaKey 元数据键。对齐 Python META_KEY
 	metaKey = "memory_index_meta_v1"
@@ -136,7 +181,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // indexCache 管理器缓存。对齐 Python INDEX_CACHE（manager.py L34）
 var indexCache sync.Map
 
@@ -144,7 +188,6 @@ var indexCache sync.Map
 var sessionFilePattern = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})\.md$`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // GetMemoryManager 获取或创建记忆管理器。
 // 对齐 Python get_memory_manager（manager.py L1217-1224）：
 // settings 为 nil 时用 create_memory_settings 构造；走 INDEX_CACHE 幂等
@@ -437,7 +480,6 @@ func (m *MemoryIndexManager) Close() error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // getOrCreateManager 幂等获取。对齐 Python MemoryIndexManager.get（manager.py L103-127）：
 // INDEX_CACHE 命中且未 closed 直返；否则新建 → initialize → 回填缓存
 func getOrCreateManager(ctx context.Context, agentID, workspaceDir string, settings *MemorySettings) (*MemoryIndexManager, error) {
@@ -1728,52 +1770,6 @@ func mergeHybridResults(vectorResults, keywordResults []MemorySearchResult, vect
 		return results[i].Score > results[j].Score
 	})
 	return results
-}
-
-// hybridEntry 混合合并中间结构（对齐 Python _vector_score/_text_score 临时字段）
-type hybridEntry struct {
-	result      *MemorySearchResult
-	vectorScore float64
-	textScore   float64
-}
-
-// embedQueryWithTimeout 带超时的查询嵌入。对齐 Python _embed_query_with_timeout（manager.py L1070-1083）：
-// 60s 超时；超时 warn 返回 nil；错误 error 返回 nil
-func (m *MemoryIndexManager) embedQueryWithTimeout(ctx context.Context, query string) []float64 {
-	timeoutCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-
-	vec, err := m.provider.EmbedQuery(timeoutCtx, query)
-	if err != nil {
-		if timeoutCtx.Err() == context.DeadlineExceeded {
-			// 对齐 Python: logger.warning("Embedding query timed out")
-			logger.Warn(logComponent).Msg("Embedding query timed out")
-			return nil
-		}
-		// 对齐 Python: logger.error(f"Embedding query failed: {e}")
-		logger.Error(logComponent).Err(err).Msg("Embedding query failed")
-		return nil
-	}
-	return vec
-}
-
-// writeMeta 写元数据。对齐 Python _write_meta（manager.py L1119-1125）
-func (m *MemoryIndexManager) writeMeta(meta map[string]any) error {
-	data, err := json.Marshal(meta)
-	if err != nil {
-		return err
-	}
-	_, err = m.db.Exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", metaKey, string(data))
-	return err
-}
-
-// cacheEntryCount 缓存条目数。对齐 Python _get_cache_entry_count（manager.py L1173-1179）：异常返回 0
-func (m *MemoryIndexManager) cacheEntryCount() int {
-	var count int
-	if err := m.db.QueryRow(fmt.Sprintf("SELECT COUNT(*) FROM %s", embeddingCacheTable)).Scan(&count); err != nil {
-		return 0
-	}
-	return count
 }
 
 // containsSource 检查 sources 是否包含指定来源

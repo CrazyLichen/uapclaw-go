@@ -23,25 +23,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// CacheRecordSchema 关系判决记录 schema 版本（对齐 cache.py:17）
-const CacheRecordSchema = "Symphony-relation-match-cache-v1"
-
-// CacheIndexSchema 缓存索引 schema 版本（对齐 cache.py:18）
-const CacheIndexSchema = "Symphony-relation-match-cache-index-v1"
-
-// cacheFileLockTimeout 文件锁等待超时（对齐 FileLock(timeout=30)）
-const cacheFileLockTimeout = 30 * time.Second
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// pathLocksGuard 路径锁表守卫（对齐 cache.py:19 _PATH_LOCKS_GUARD）
-var pathLocksGuard sync.Mutex
-
-// pathLocks 每路径进程内锁（对齐 cache.py:20 _PATH_LOCKS）
-var pathLocks = map[string]*sync.RWMutex{}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RelationCacheStats 缓存统计（对齐 cache.py:23）。
 type RelationCacheStats struct {
 	// ReusedCount 复用判决数
@@ -68,40 +49,6 @@ type RelationMatchCache struct {
 	records map[string]map[string]any
 	// pending 未落盘记录
 	pending map[string]map[string]any
-}
-
-// NewRelationMatchCache 构造（对齐 cache.py:38 __init__，步骤顺序不变）。
-func NewRelationMatchCache(path string, matcherSignature map[string]any, fingerprints []fingerprint.FingerprintLike) (*RelationMatchCache, error) {
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	cache := &RelationMatchCache{
-		path:              absPath,
-		lock:              pathLock(absPath),
-		processLock:       flock.New(absPath + ".lock"),
-		matcherSignature:  shared.SanitizeMetadata(copyStringMap(matcherSignature)),
-		fingerprintHashes: map[string]string{},
-		records:           map[string]map[string]any{},
-		pending:           map[string]map[string]any{},
-	}
-	for _, item := range fingerprints {
-		digest, err := stableSHA256(item.GraphIdentityDict())
-		if err != nil {
-			return nil, err
-		}
-		cache.fingerprintHashes[item.ID] = digest
-	}
-	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
-		return nil, err
-	}
-	return cache, nil
-}
-
-// Load 单候选查缓存（对齐 cache.py:56 load）。
-func (c *RelationMatchCache) Load(candidate *models.RelationCandidate) ([]*models.LLMMatch, []models.GraphDiagnostic, bool) {
-	results := c.LoadMany([]*models.RelationCandidate{candidate})
-	return results[0].Matches, results[0].Diagnostics, results[0].Found
 }
 
 // CachedLookup 单候选查缓存结果封装。
@@ -224,7 +171,57 @@ func (c *RelationMatchCache) loadLocked() (map[string]map[string]any, error) {
 	return records, nil
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// CacheRecordSchema 关系判决记录 schema 版本（对齐 cache.py:17）
+const CacheRecordSchema = "Symphony-relation-match-cache-v1"
+
+// CacheIndexSchema 缓存索引 schema 版本（对齐 cache.py:18）
+const CacheIndexSchema = "Symphony-relation-match-cache-index-v1"
+
+// cacheFileLockTimeout 文件锁等待超时（对齐 FileLock(timeout=30)）
+const cacheFileLockTimeout = 30 * time.Second
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// pathLocksGuard 路径锁表守卫（对齐 cache.py:19 _PATH_LOCKS_GUARD）
+var pathLocksGuard sync.Mutex
+
+// pathLocks 每路径进程内锁（对齐 cache.py:20 _PATH_LOCKS）
+var pathLocks = map[string]*sync.RWMutex{}
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// NewRelationMatchCache 构造（对齐 cache.py:38 __init__，步骤顺序不变）。
+func NewRelationMatchCache(path string, matcherSignature map[string]any, fingerprints []fingerprint.FingerprintLike) (*RelationMatchCache, error) {
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	cache := &RelationMatchCache{
+		path:              absPath,
+		lock:              pathLock(absPath),
+		processLock:       flock.New(absPath + ".lock"),
+		matcherSignature:  shared.SanitizeMetadata(copyStringMap(matcherSignature)),
+		fingerprintHashes: map[string]string{},
+		records:           map[string]map[string]any{},
+		pending:           map[string]map[string]any{},
+	}
+	for _, item := range fingerprints {
+		digest, err := stableSHA256(item.GraphIdentityDict())
+		if err != nil {
+			return nil, err
+		}
+		cache.fingerprintHashes[item.ID] = digest
+	}
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		return nil, err
+	}
+	return cache, nil
+}
+
+// Load 单候选查缓存（对齐 cache.py:56 load）。
+func (c *RelationMatchCache) Load(candidate *models.RelationCandidate) ([]*models.LLMMatch, []models.GraphDiagnostic, bool) {
+	results := c.LoadMany([]*models.RelationCandidate{candidate})
+	return results[0].Matches, results[0].Diagnostics, results[0].Found
+}
 
 // DecodeRecord 记录解码（对齐 cache.py:115 _decode_record）。
 func DecodeRecord(record map[string]any) ([]*models.LLMMatch, []models.GraphDiagnostic, bool) {
@@ -350,7 +347,6 @@ func Chunked(values []*models.RelationCandidate, size int) [][]*models.RelationC
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // decodeRecord 记录解码（对齐 cache.py:115）。
 func decodeRecord(record map[string]any) ([]*models.LLMMatch, []models.GraphDiagnostic, bool) {
 	if record == nil {

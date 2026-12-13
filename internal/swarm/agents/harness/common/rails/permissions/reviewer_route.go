@@ -41,7 +41,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// AllowableReviewerOutcomes 审查器允许的输出结局。
 	//
@@ -117,7 +116,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ReviewerRoute 返回一次已完成策略评估调用的唯一 Host 路由。
 //
 // Python: reviewer_route(facts, *, policy_level, guard_result, workspace_root,
@@ -273,8 +271,14 @@ func FileDeliveryManualReason(
 	return ""
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ResolvePathStrictFalse 展开 ~ 并取绝对路径（供子包复用）。
+//
+// Python: Path(raw).expanduser().resolve(strict=False)
+func ResolvePathStrictFalse(raw string) (string, error) {
+	return resolveUserPathStrictFalse(raw)
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // structuralManualReason 返回结构性人工原因，空串表示无。
 //
 // Python: _structural_manual_reason(facts)
@@ -424,13 +428,6 @@ func percentDecode(text string) (string, error) {
 
 // resolvePathStrictFalseWithHome 展开 ~ 并取绝对路径（Path.expanduser().resolve(strict=False)）。
 func resolvePathStrictFalseWithHome(raw string) (string, error) {
-	return resolveUserPathStrictFalse(raw)
-}
-
-// ResolvePathStrictFalse 展开 ~ 并取绝对路径（供子包复用）。
-//
-// Python: Path(raw).expanduser().resolve(strict=False)
-func ResolvePathStrictFalse(raw string) (string, error) {
 	return resolveUserPathStrictFalse(raw)
 }
 

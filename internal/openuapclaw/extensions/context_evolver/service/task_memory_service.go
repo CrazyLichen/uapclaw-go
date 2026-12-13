@@ -94,9 +94,6 @@ type AddMemoryRequest struct {
 	Label *string
 }
 
-// TaskMemoryServiceOption 构造选项函数。对齐 Python TaskMemoryService 的可选参数风格。
-type TaskMemoryServiceOption func(*taskMemoryServiceConfig)
-
 // taskMemoryServiceConfig 内部配置结构，不导出。
 // 对齐 Python TaskMemoryService.__init__ 中所有参数均为可选，走 config.get() 兜底。
 type taskMemoryServiceConfig struct {
@@ -158,8 +155,11 @@ type TaskMemoryService struct {
 	persistenceHelper *cepersistence.MemoryPersistenceHelper
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// TaskMemoryServiceOption 构造选项函数。对齐 Python TaskMemoryService 的可选参数风格。
+type TaskMemoryServiceOption func(*taskMemoryServiceConfig)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // algoNameMap 算法名规范化映射。对齐 Python normalize_algo_name。
 var algoNameMap = map[string]string{
 	"RB":            "ReasoningBank",
@@ -171,7 +171,6 @@ var algoNameMap = map[string]string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTaskMemoryService 创建任务记忆服务。
 // 对齐 Python TaskMemoryService() 无参创建风格，所有参数从 ceconfig 读取。
 // 通过 Functional Options 覆盖默认值。
@@ -618,7 +617,6 @@ func NormalizeAlgoName(algo string) (string, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newTaskMemoryServiceWithServices 内部构造逻辑，被 NewTaskMemoryService 共用。
 func newTaskMemoryServiceWithServices(
 	sc *cecontext.ServiceContext,

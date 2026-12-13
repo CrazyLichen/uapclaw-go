@@ -24,19 +24,6 @@ import (
 	diagprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/prompts"
 )
 
-const logComponentPolish = logger.ComponentAgentCore
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// polishTemplate 外置渲染提示词模板名（prompts 包 workspace 覆盖优先加载，
-// embed 兜底；{question} 问题槽调用期注入实际查询）。
-const polishTemplate = "polish_zh.md"
-
-// questionSlot 模板问题槽占位符
-const questionSlot = "{question}"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // renderItem 渲染输入单案例（标签+文本）
 type renderItem struct {
 	docID string
@@ -72,8 +59,38 @@ type PolishRuntime struct {
 	cache CasePolishCache
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentPolish = logger.ComponentAgentCore
 
+// polishTemplate 外置渲染提示词模板名（prompts 包 workspace 覆盖优先加载，
+// embed 兜底；{question} 问题槽调用期注入实际查询）。
+const polishTemplate = "polish_zh.md"
+
+// questionSlot 模板问题槽占位符
+const questionSlot = "{question}"
+
+// builtinPolishPrompt embed 加载失败的兜底提示词（与 polish_zh.md 逐字一致）
+const builtinPolishPrompt = `你是工单排查助手。基于下面的知识库案例，结合用户问题渲染一版排查结论，供现场人员直接执行。
+
+用户问题：{question}
+
+只输出如下固定格式的 Markdown，不要输出任何其他内容（不要编号、引用标记、前后缀说明或客套语）：
+##问题根因
+- 根据{来源标签}来看，可能是<一句概括根因；根因不明确时以"疑似"开头，不要断言>
+##排查方案
+- 1. <可执行排查动作>
+- 2. <可执行排查动作>
+
+要求：
+1. 根因行"根据……来看"中的来源标签必须原样使用输入给出的"来源标签："行冒号后的内容（如 历史问题《标题(问题ID)》），不得改写、遗漏、加"来源："等前缀或新增案例外引用。
+2. 忠于案例原文：只使用案例中出现的事实，不得补充案例外的原因或步骤；案例中与用户问题无关的内容省略，案例未覆盖的点直接省略。
+3. 排查动作必须具体可执行：指明检查对象与操作方式，不写"检查配置"这类空泛指令；最多 3 条，每条不超过 50 字。
+4. 业务文档类案例（无故障语义）按文档中与用户问题最相关的内容概括，并以"疑似"开头。
+
+历史案例：
+`
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewPolishRuntime 装配构造（guidance/extract 同款 Invoke 形态）。
 func NewPolishRuntime(model *llm.Model, cache CasePolishCache) *PolishRuntime {
 	if model == nil {
@@ -181,7 +198,6 @@ func (p *PolishRuntime) Render(ctx context.Context, res []common.RetrievalResult
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // renderFingerprint 渲染指纹素材（标签+文本拼接——query/根因参考另行入键）
 func renderFingerprint(items []renderItem) string {
 	var b strings.Builder
@@ -335,27 +351,6 @@ func renderPolishPrompt(query string) string {
 	}
 	return strings.ReplaceAll(tpl, questionSlot, query)
 }
-
-// builtinPolishPrompt embed 加载失败的兜底提示词（与 polish_zh.md 逐字一致）
-const builtinPolishPrompt = `你是工单排查助手。基于下面的知识库案例，结合用户问题渲染一版排查结论，供现场人员直接执行。
-
-用户问题：{question}
-
-只输出如下固定格式的 Markdown，不要输出任何其他内容（不要编号、引用标记、前后缀说明或客套语）：
-##问题根因
-- 根据{来源标签}来看，可能是<一句概括根因；根因不明确时以"疑似"开头，不要断言>
-##排查方案
-- 1. <可执行排查动作>
-- 2. <可执行排查动作>
-
-要求：
-1. 根因行"根据……来看"中的来源标签必须原样使用输入给出的"来源标签："行冒号后的内容（如 历史问题《标题(问题ID)》），不得改写、遗漏、加"来源："等前缀或新增案例外引用。
-2. 忠于案例原文：只使用案例中出现的事实，不得补充案例外的原因或步骤；案例中与用户问题无关的内容省略，案例未覆盖的点直接省略。
-3. 排查动作必须具体可执行：指明检查对象与操作方式，不写"检查配置"这类空泛指令；最多 3 条，每条不超过 50 字。
-4. 业务文档类案例（无故障语义）按文档中与用户问题最相关的内容概括，并以"疑似"开头。
-
-历史案例：
-`
 
 // polishHash 内容指纹（sha256 前 16 字节 hex——与 embedFingerprint 同款形态）
 func polishHash(text string) string {

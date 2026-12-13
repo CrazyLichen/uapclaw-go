@@ -23,73 +23,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// trajectoryListDefaultLimit trajectory 索引默认页大小。
-	// Python: _TRAJECTORY_LIST_DEFAULT_LIMIT (review.py:41)。
-	trajectoryListDefaultLimit = 25
-	// trajectoryListMaxLimit trajectory 索引最大页大小。
-	// Python: _TRAJECTORY_LIST_MAX_LIMIT (review.py:42)。
-	trajectoryListMaxLimit = 50
-	// trajectoryReadMaxRefs 单次读取 trajectory ref 上限。
-	// Python: _TRAJECTORY_READ_MAX_REFS (review.py:43)。
-	trajectoryReadMaxRefs = 8
-	// reviewTextPreviewChars 预览截断。
-	// Python: _REVIEW_TEXT_PREVIEW_CHARS (review.py:44)。
-	reviewTextPreviewChars = 240
-	// reviewDetailTextChars 详情截断。
-	// Python: _REVIEW_DETAIL_TEXT_CHARS (review.py:45)。
-	reviewDetailTextChars = 1200
-	// reviewArgTextChars 参数截断。
-	// Python: _REVIEW_ARG_TEXT_CHARS (review.py:46)。
-	reviewArgTextChars = 800
-	// reviewLLMMessageTextChars LLM 消息截断。
-	// Python: _REVIEW_LLM_MESSAGE_TEXT_CHARS (review.py:47)。
-	reviewLLMMessageTextChars = 500
-	// reviewLLMMessageLimit LLM 消息保留条数。
-	// Python: _REVIEW_LLM_MESSAGE_LIMIT (review.py:48)。
-	reviewLLMMessageLimit = 3
-
-	// atPlanApproved 计划审批属性键（Go semconv 缺失，字面量对齐 Python 值）。
-	// Python: semconv.AT_PLAN_APPROVED。
-	atPlanApproved = "agentteam.plan.approved"
-	// atPlanSubmittedBy 计划提交者属性键。
-	// Python: semconv.AT_PLAN_SUBMITTED_BY。
-	atPlanSubmittedBy = "agentteam.plan.submitted_by"
-)
-
-// contextAttributeKeys 语境属性键白名单（27 键，顺序对齐 Python）。
-// Python: _CONTEXT_ATTRIBUTE_KEYS (review.py:50-77)。
-var contextAttributeKeys = []string{
-	obs.GenAIConversationID,
-	trajectory.TeamID,
-	obs.ATTeamName,
-	obs.ATTeamDisplayName,
-	obs.ATTeamLeader,
-	obs.ATAgentID,
-	obs.GenAIAgentName,
-	obs.ATAgentRole,
-	obs.OJSpanInput,
-	obs.OJSpanOutput,
-	obs.ATMemberName,
-	obs.ATMemberStatusOld,
-	obs.ATMemberStatusNew,
-	obs.ATMemberRestartReason,
-	obs.ATMemberRestartCount,
-	obs.ATMemberShutdownForce,
-	obs.ATMessageID,
-	obs.ATMessageFrom,
-	obs.ATMessageTo,
-	obs.ATMessageBroadcast,
-	obs.ATTaskID,
-	obs.ATTaskStatus,
-	obs.ATTaskAssignee,
-	atPlanApproved,
-	atPlanSubmittedBy,
-	obs.ATEventType,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EvolutionReviewToolsDeps CreateEvolutionReviewTools 组装依赖。
 // Python: create_evolution_review_tools (review.py:103-143) 的关键字参数。
 type EvolutionReviewToolsDeps struct {
@@ -145,8 +78,80 @@ type reviewReadTrajectorySpansTool struct {
 	evolutionReviewTool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// spanRefEntry 索引条目（ref → span）。
+type spanRefEntry struct {
+	ref  string
+	span map[string]any
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// trajectoryListDefaultLimit trajectory 索引默认页大小。
+	// Python: _TRAJECTORY_LIST_DEFAULT_LIMIT (review.py:41)。
+	trajectoryListDefaultLimit = 25
+	// trajectoryListMaxLimit trajectory 索引最大页大小。
+	// Python: _TRAJECTORY_LIST_MAX_LIMIT (review.py:42)。
+	trajectoryListMaxLimit = 50
+	// trajectoryReadMaxRefs 单次读取 trajectory ref 上限。
+	// Python: _TRAJECTORY_READ_MAX_REFS (review.py:43)。
+	trajectoryReadMaxRefs = 8
+	// reviewTextPreviewChars 预览截断。
+	// Python: _REVIEW_TEXT_PREVIEW_CHARS (review.py:44)。
+	reviewTextPreviewChars = 240
+	// reviewDetailTextChars 详情截断。
+	// Python: _REVIEW_DETAIL_TEXT_CHARS (review.py:45)。
+	reviewDetailTextChars = 1200
+	// reviewArgTextChars 参数截断。
+	// Python: _REVIEW_ARG_TEXT_CHARS (review.py:46)。
+	reviewArgTextChars = 800
+	// reviewLLMMessageTextChars LLM 消息截断。
+	// Python: _REVIEW_LLM_MESSAGE_TEXT_CHARS (review.py:47)。
+	reviewLLMMessageTextChars = 500
+	// reviewLLMMessageLimit LLM 消息保留条数。
+	// Python: _REVIEW_LLM_MESSAGE_LIMIT (review.py:48)。
+	reviewLLMMessageLimit = 3
+
+	// atPlanApproved 计划审批属性键（Go semconv 缺失，字面量对齐 Python 值）。
+	// Python: semconv.AT_PLAN_APPROVED。
+	atPlanApproved = "agentteam.plan.approved"
+	// atPlanSubmittedBy 计划提交者属性键。
+	// Python: semconv.AT_PLAN_SUBMITTED_BY。
+	atPlanSubmittedBy = "agentteam.plan.submitted_by"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// contextAttributeKeys 语境属性键白名单（27 键，顺序对齐 Python）。
+// Python: _CONTEXT_ATTRIBUTE_KEYS (review.py:50-77)。
+var contextAttributeKeys = []string{
+	obs.GenAIConversationID,
+	trajectory.TeamID,
+	obs.ATTeamName,
+	obs.ATTeamDisplayName,
+	obs.ATTeamLeader,
+	obs.ATAgentID,
+	obs.GenAIAgentName,
+	obs.ATAgentRole,
+	obs.OJSpanInput,
+	obs.OJSpanOutput,
+	obs.ATMemberName,
+	obs.ATMemberStatusOld,
+	obs.ATMemberStatusNew,
+	obs.ATMemberRestartReason,
+	obs.ATMemberRestartCount,
+	obs.ATMemberShutdownForce,
+	obs.ATMessageID,
+	obs.ATMessageFrom,
+	obs.ATMessageTo,
+	obs.ATMessageBroadcast,
+	obs.ATTaskID,
+	obs.ATTaskStatus,
+	obs.ATTaskAssignee,
+	atPlanApproved,
+	atPlanSubmittedBy,
+	obs.ATEventType,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CreateEvolutionReviewTools 创建审查子代理的五只读工具。
 // Python: create_evolution_review_tools (review.py:103-143)。
 func CreateEvolutionReviewTools(deps EvolutionReviewToolsDeps) ([]tool.Tool, error) {
@@ -473,8 +478,12 @@ func (t *reviewReadTrajectorySpansTool) Invoke(ctx context.Context, inputs map[s
 	return map[string]any{"success": true, "data": map[string]any{"items": items}}, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// EvolutionTextOf 双语文案选择（prompts_tool 的别名，review.py:80-82 _text）。
+func EvolutionTextOf(language, cn, en string) string {
+	return promptsTool.EvolutionText(language, cn, en)
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildReviewToolCard 构建受限审查工具卡（id 带 agent_id 后缀）。
 // Python: _EvolutionReviewTool.__init__/_tool_id (review.py:158-175)。
 func buildReviewToolCard(name, toolID, language, agentID string, inputParams map[string]any) (*tool.ToolCard, error) {
@@ -497,11 +506,6 @@ func newShortID() string {
 	b := make([]byte, 4)
 	_, _ = crand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-// EvolutionTextOf 双语文案选择（prompts_tool 的别名，review.py:80-82 _text）。
-func EvolutionTextOf(language, cn, en string) string {
-	return promptsTool.EvolutionText(language, cn, en)
 }
 
 // submitInputParams 提交结论工具入参 schema。
@@ -743,12 +747,6 @@ func (t *evolutionReviewTool) queryServiceForRef(ref string) (*experience.Experi
 // Python: _session_id (review.py:196-202)。
 func reviewSessionID(args map[string]any, opts []tool.ToolOption) string {
 	return sessionIDFromOpts(args, opts)
-}
-
-// spanRefEntry 索引条目（ref → span）。
-type spanRefEntry struct {
-	ref  string
-	span map[string]any
 }
 
 // spanRef 生成 span 引用。

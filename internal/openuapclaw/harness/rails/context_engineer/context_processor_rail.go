@@ -52,13 +52,17 @@ type ContextProcessorRail struct {
 	recallEnabled bool
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// runtimeConfigApplier 上下文引擎的可选能力：接收热重载后的配置与处理器实例。
+type runtimeConfigApplier interface {
+	// ApplyRuntimeConfig 暂存新的引擎配置与处理器规格
+	ApplyRuntimeConfig(config ceschema.ContextEngineConfig, specs []ceiface.ProcessorSpec)
+}
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // ContextProcessorRailOption ContextProcessorRail 构造选项函数
 type ContextProcessorRailOption func(*ContextProcessorRail)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// contextProcessorRailPriority ContextProcessorRail 优先级
 	// Python: ContextProcessorRail.priority = 85
@@ -80,7 +84,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // allPresetProcessorTypes preset 覆盖的全部处理器类型集合。
 // 用于区分"preset 内建类型"与"用户自定义处理器"：前者受 mode 激活集过滤，
 // 后者始终保留。
@@ -93,7 +96,6 @@ var allPresetProcessorTypes = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewContextProcessorRail 创建 ContextProcessorRail 实例。
 // Python: ContextProcessorRail(processors=..., preset=True, session_memory=...)
 func NewContextProcessorRail(opts ...ContextProcessorRailOption) *ContextProcessorRail {
@@ -569,6 +571,7 @@ func (r *ContextProcessorRail) maybeScheduleSessionMemoryUpdate(
 	r.sessionMemoryMgr.MaybeScheduleUpdate(ctx, sess, mc, workspaceDir)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // pushRuntimeConfig 把热重载后的引擎配置与处理器规格推给上下文引擎。
 // 引擎不可用（非 ReActAgent 形态 / 引擎未实现可选能力）时静默跳过并打 Debug，
 // 不影响 rail 初始化本身。
@@ -600,12 +603,6 @@ func resolveContextEngine(agent sainterfaces.BaseAgent) ceiface.ContextEngine {
 		return provider.ContextEngine()
 	}
 	return nil
-}
-
-// runtimeConfigApplier 上下文引擎的可选能力：接收热重载后的配置与处理器实例。
-type runtimeConfigApplier interface {
-	// ApplyRuntimeConfig 暂存新的引擎配置与处理器规格
-	ApplyRuntimeConfig(config ceschema.ContextEngineConfig, specs []ceiface.ProcessorSpec)
 }
 
 // getReactAgentConfig 从 BaseAgent 获取 ReActAgentConfig。

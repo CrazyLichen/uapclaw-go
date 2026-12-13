@@ -19,6 +19,7 @@ const (
 	LangMixed   = "mixed"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // charsPerToken holds approximate chars/token ratios per language.
 // Numbers err on the conservative side so estimates over-shoot a little.
 var charsPerToken = map[string]float64{
@@ -28,6 +29,7 @@ var charsPerToken = map[string]float64{
 	LangMixed:   3.0,
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ApproxTokenCount returns a conservative token estimate for s in the given
 // language. An empty or unknown lang falls back to "mixed".
 func ApproxTokenCount(s string, lang string) int {
@@ -96,6 +98,22 @@ func DetectLanguage(s string) string {
 	return LangEnglish
 }
 
+// CharsForTokenLimit converts a token limit into an approximate character
+// budget for a given language. Used to size chunks so they fit within an
+// embedding model's max-token window with a small safety margin.
+func CharsForTokenLimit(tokens int, lang string) int {
+	if tokens <= 0 {
+		return 0
+	}
+	ratio, ok := charsPerToken[lang]
+	if !ok {
+		ratio = charsPerToken[LangMixed]
+	}
+	// 0.9 safety factor so we under-shoot the model limit instead of overshooting.
+	return int(float64(tokens) * ratio * 0.9)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 func isGermanUmlaut(r rune) bool {
 	switch r {
 	case 'ä', 'ö', 'ü', 'Ä', 'Ö', 'Ü', 'ß':
@@ -141,19 +159,4 @@ func containsLower(haystack, needle string) bool {
 		}
 	}
 	return false
-}
-
-// CharsForTokenLimit converts a token limit into an approximate character
-// budget for a given language. Used to size chunks so they fit within an
-// embedding model's max-token window with a small safety margin.
-func CharsForTokenLimit(tokens int, lang string) int {
-	if tokens <= 0 {
-		return 0
-	}
-	ratio, ok := charsPerToken[lang]
-	if !ok {
-		ratio = charsPerToken[LangMixed]
-	}
-	// 0.9 safety factor so we under-shoot the model limit instead of overshooting.
-	return int(float64(tokens) * ratio * 0.9)
 }

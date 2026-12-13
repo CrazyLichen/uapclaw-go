@@ -19,15 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// repairProtectedRuntimeNames 修复范围豁免的运行时文件名。
-// Python: verification.py:1149-1150 _enforce_repair_scope runtime_names。
-var repairProtectedRuntimeNames = map[string]bool{
-	"AGENT.md": true, "SOUL.md": true, "IDENTITY.md": true,
-	"USER.md": true, "HEARTBEAT.md": true,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // HarnessRepairAgent 修复失败静态检查的 DeepAgent 适配器。
 // Python: verification.py:1164-1323 HarnessRepairAgent。
 type HarnessRepairAgent struct {
@@ -39,6 +30,28 @@ type HarnessRepairAgent struct {
 	runtimeIterationHardLimit int
 }
 
+// HarnessChangeVerifier 验证并按需修复候选 Expert Harness 变更。
+// Python: verification.py:1325-1662 HarnessChangeVerifier。
+type HarnessChangeVerifier struct {
+	// repairAgent 注入的修复 agent（nil 则按模型引用构造）
+	repairAgent *HarnessRepairAgent
+	// outputRepair 输出修复配置
+	outputRepair *harnessrsi.OutputRepairConfig
+	// runtimeIterationHardLimit 迭代硬上限
+	runtimeIterationHardLimit int
+	// agentSkillsDirs agent 技能目录
+	agentSkillsDirs []string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// repairProtectedRuntimeNames 修复范围豁免的运行时文件名。
+// Python: verification.py:1149-1150 _enforce_repair_scope runtime_names。
+var repairProtectedRuntimeNames = map[string]bool{
+	"AGENT.md": true, "SOUL.md": true, "IDENTITY.md": true,
+	"USER.md": true, "HEARTBEAT.md": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewHarnessRepairAgent 构造修复 agent。
 // Python: verification.py:1167-1173 __init__。
 func NewHarnessRepairAgent(modelConfigRef string, agentSkillsDirs []string, runtimeIterationHardLimit int) *HarnessRepairAgent {
@@ -216,19 +229,6 @@ limits you hit. The verifier will rerun deterministic checks to decide success.
 `, role, failedSummary, RegistryGuidance, filesText, failedFileContext, strings.Join(hostRootLines, "\n"))
 }
 
-// HarnessChangeVerifier 验证并按需修复候选 Expert Harness 变更。
-// Python: verification.py:1325-1662 HarnessChangeVerifier。
-type HarnessChangeVerifier struct {
-	// repairAgent 注入的修复 agent（nil 则按模型引用构造）
-	repairAgent *HarnessRepairAgent
-	// outputRepair 输出修复配置
-	outputRepair *harnessrsi.OutputRepairConfig
-	// runtimeIterationHardLimit 迭代硬上限
-	runtimeIterationHardLimit int
-	// agentSkillsDirs agent 技能目录
-	agentSkillsDirs []string
-}
-
 // NewHarnessChangeVerifier 构造验证器。
 // Python: verification.py:1328-1338 __init__。
 func NewHarnessChangeVerifier(repairAgent *HarnessRepairAgent, agentSkillsDirs []string, outputRepair *harnessrsi.OutputRepairConfig, runtimeIterationHardLimit int) *HarnessChangeVerifier {
@@ -404,6 +404,7 @@ func (v *HarnessChangeVerifier) Verify(plan *MemberOptimizationPlan, worktreesDi
 	return result, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // writeVerificationResult 落盘验证结果（JSON indent=2）。
 // Python: verification.py:1462-1477 _write_verification_result。
 func writeVerificationResult(output string, result *MemberVerificationResult) error {
@@ -701,8 +702,6 @@ func (v *HarnessChangeVerifier) Repair(verificationResult *MemberVerificationRes
 	}
 	return fixResult, nil
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // writeFixResult 落盘修复结果。
 // Python: verification.py:1661-1664 _write_fix_result。

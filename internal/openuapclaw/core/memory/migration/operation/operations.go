@@ -104,10 +104,6 @@ type UpdateEmbeddingDimensionOperation struct {
 	BatchSize int
 }
 
-// UpdateKVCallable KV 更新回调函数类型。
-// Python: UpdateKVCallable = Callable[[BaseKVStore], Awaitable[None]]
-type UpdateKVCallable func(ctx context.Context, kvStore kv.BaseKVStore) error
-
 // UpdateKVOperation KV 更新操作。
 // Python: openjiuwen/core/memory/migration/operation/operations.py (UpdateKVOperation)
 type UpdateKVOperation struct {
@@ -115,10 +111,6 @@ type UpdateKVOperation struct {
 	// UpdateFunc 执行 KV 更新的回调函数
 	UpdateFunc UpdateKVCallable
 }
-
-// MessageUpdateCallable 消息更新回调函数类型。
-// Python: MessageUpdateCallable = Callable[[BaseMessageStore], Awaitable[None]]
-type MessageUpdateCallable func(ctx context.Context, store db.BaseMessageStore) error
 
 // UpdateMessageOperation 消息更新操作。
 // Python: openjiuwen/core/memory/migration/operation/operations.py (UpdateMessageOperation)
@@ -193,6 +185,16 @@ func (op *UpdateEmbeddingDimensionOperation) TypeName() string {
 	return "UpdateEmbeddingDimensionOperation"
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// UpdateKVCallable KV 更新回调函数类型。
+// Python: UpdateKVCallable = Callable[[BaseKVStore], Awaitable[None]]
+type UpdateKVCallable func(ctx context.Context, kvStore kv.BaseKVStore) error
+
+// MessageUpdateCallable 消息更新回调函数类型。
+// Python: MessageUpdateCallable = Callable[[BaseMessageStore], Awaitable[None]]
+type MessageUpdateCallable func(ctx context.Context, store db.BaseMessageStore) error
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewUpdateEmbeddingDimensionOperation 创建更新嵌入维度操作，BatchSize 默认 1000 对齐 Python。
 // Python: UpdateEmbeddingDimensionOperation(batch_size=1000)
 func NewUpdateEmbeddingDimensionOperation(schemaVersion int, dataType, fieldName string, newDimension int) *UpdateEmbeddingDimensionOperation {

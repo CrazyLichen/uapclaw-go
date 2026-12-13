@@ -30,15 +30,11 @@ type ProfileCache struct {
 	dir string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // sourceFingerprintFn 源码指纹函数（测试可注入替身）。
 var sourceFingerprintFn = sourceFingerprint
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewProfileCache 构造缓存（dir 为空返回 nil 表示禁用）。
 func NewProfileCache(dir string) *ProfileCache {
 	if dir == "" {
@@ -82,6 +78,52 @@ func CacheKey(fingerprint, tags, coverPkgs, runFilter, testDir string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// ChangedIntegrationDirs 判定本次改动过的集成测试目录。
+// 来源：`git diff --name-only <base>...HEAD`（已提交改动）+
+// `git status --porcelain`（工作区改动与新增文件），路径收敛到
+// tests/integration 下的目录级集合（键为去掉 tests/integration/ 前缀的
+// 测试根相对路径，与 DirAudit.Dir 同一命名空间）。git 不可用时返回 nil。
+func ChangedIntegrationDirs(root, base string) map[string]bool {
+	paths, err := gitChangedPaths(root, base)
+	if err != nil {
+		return nil
+	}
+	const prefix = "tests/integration/"
+	dirs := make(map[string]bool)
+	for _, p := range paths {
+		clean := filepath.ToSlash(p)
+		if !strings.HasPrefix(clean, prefix) {
+			continue
+		}
+		dirs[strings.TrimPrefix(filepath.Dir(clean), prefix)] = true
+	}
+	return dirs
+}
+
+// DirChanged 判断灰区目录是否在改动集合内（目录本身或其子路径命中）。
+// 双方统一归一化为去掉 tests/integration/ 前缀的测试根相对路径。
+func DirChanged(changed map[string]bool, dir string) bool {
+	norm := strings.TrimPrefix(filepath.ToSlash(dir), "tests/integration/")
+	if changed[norm] {
+		return true
+	}
+	prefix := norm + "/"
+	for d := range changed {
+		if strings.HasPrefix(d, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// path 缓存档案路径。
+func (c *ProfileCache) path(key string) string {
+	return filepath.Join(c.dir, key+".out")
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // sourceFingerprint 对 root 下 internal/ 与 tests/ 的全部 .go 文件做内容指纹。
 // 按相对路径排序逐个哈希（路径 + 内容），任一文件增删改都会改变指纹。
 func sourceFingerprint(root string) (string, error) {
@@ -132,51 +174,6 @@ func sourceFingerprint(root string) (string, error) {
 		h.Write(e.data)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// ChangedIntegrationDirs 判定本次改动过的集成测试目录。
-// 来源：`git diff --name-only <base>...HEAD`（已提交改动）+
-// `git status --porcelain`（工作区改动与新增文件），路径收敛到
-// tests/integration 下的目录级集合（键为去掉 tests/integration/ 前缀的
-// 测试根相对路径，与 DirAudit.Dir 同一命名空间）。git 不可用时返回 nil。
-func ChangedIntegrationDirs(root, base string) map[string]bool {
-	paths, err := gitChangedPaths(root, base)
-	if err != nil {
-		return nil
-	}
-	const prefix = "tests/integration/"
-	dirs := make(map[string]bool)
-	for _, p := range paths {
-		clean := filepath.ToSlash(p)
-		if !strings.HasPrefix(clean, prefix) {
-			continue
-		}
-		dirs[strings.TrimPrefix(filepath.Dir(clean), prefix)] = true
-	}
-	return dirs
-}
-
-// DirChanged 判断灰区目录是否在改动集合内（目录本身或其子路径命中）。
-// 双方统一归一化为去掉 tests/integration/ 前缀的测试根相对路径。
-func DirChanged(changed map[string]bool, dir string) bool {
-	norm := strings.TrimPrefix(filepath.ToSlash(dir), "tests/integration/")
-	if changed[norm] {
-		return true
-	}
-	prefix := norm + "/"
-	for d := range changed {
-		if strings.HasPrefix(d, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// path 缓存档案路径。
-func (c *ProfileCache) path(key string) string {
-	return filepath.Join(c.dir, key+".out")
 }
 
 // gitChangedPaths 收集 base...HEAD 的已提交改动路径与工作区改动路径。

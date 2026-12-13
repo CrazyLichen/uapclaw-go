@@ -14,45 +14,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// SkillCreationSignalPromptEligible 达到提示阈值，可建议创建技能
-	// Python: SKILL_CREATION_SIGNAL_PROMPT_ELIGIBLE
-	SkillCreationSignalPromptEligible = "prompt_eligible"
-	// SkillCreationSignalSkillToolCover 窗口内已使用 skill_tool
-	// Python: SKILL_CREATION_SIGNAL_SKILL_TOOL_COVER
-	SkillCreationSignalSkillToolCover = "skill_tool_cover"
-	// FirstPromptToolIterationThreshold 首次提示：有效工具调用迭代阈值
-	// Python: FIRST_PROMPT_TOOL_ITERATION_THRESHOLD
-	FirstPromptToolIterationThreshold = 6
-	// FirstPromptToolCallThreshold 首次提示：有效工具调用次数阈值
-	// Python: FIRST_PROMPT_TOOL_CALL_THRESHOLD
-	FirstPromptToolCallThreshold = 10
-	// RepromptToolIterationThreshold 重复提示：迭代增量阈值
-	// Python: REPROMPT_TOOL_ITERATION_THRESHOLD
-	RepromptToolIterationThreshold = 2
-	// RepromptToolCallThreshold 重复提示：调用次数增量阈值
-	// Python: REPROMPT_TOOL_CALL_THRESHOLD
-	RepromptToolCallThreshold = 4
-)
-
-// excludedSkillCreationToolNames 排除的工具名（非任务执行类）。
-// Python: _EXCLUDED_TOOL_NAMES
-var excludedSkillCreationToolNames = map[string]struct{}{
-	"ask_user": {}, "skill_tool": {}, "prepare_skill_evolution": {},
-	"evolve_review_task": {}, "evolve_skill_experiences": {},
-	"spawn_member": {}, "spawn_teammate": {}, "spawn_human_agent": {},
-	"spawn_bridge_agent": {}, "spawn_external_cli": {},
-	"send_message": {}, "view_task": {},
-}
-
-// excludedToolKeywords 排除的工具名关键词。
-// Python: _EXCLUDED_TOOL_KEYWORDS
-var excludedToolKeywords = []string{
-	"follow_up", "followup", "heartbeat", "cron", "background",
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SkillCreationWindowMetrics 检测技能创建跟进信号用的窗口指标。
 // Python: SkillCreationWindowMetrics dataclass。
 type SkillCreationWindowMetrics struct {
@@ -80,8 +41,6 @@ type SkillCreationSignal struct {
 	// Reason 检出原因
 	Reason string
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // SkillCreationSignalDetector 从轨迹工具窗口检测技能创建信号。
 // Python: SkillCreationSignalDetector。
@@ -198,6 +157,46 @@ func (SkillCreationSignalDetector) Detect(traj *trajectory.Trajectory, rawToolCa
 	return nil
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// SkillCreationSignalPromptEligible 达到提示阈值，可建议创建技能
+	// Python: SKILL_CREATION_SIGNAL_PROMPT_ELIGIBLE
+	SkillCreationSignalPromptEligible = "prompt_eligible"
+	// SkillCreationSignalSkillToolCover 窗口内已使用 skill_tool
+	// Python: SKILL_CREATION_SIGNAL_SKILL_TOOL_COVER
+	SkillCreationSignalSkillToolCover = "skill_tool_cover"
+	// FirstPromptToolIterationThreshold 首次提示：有效工具调用迭代阈值
+	// Python: FIRST_PROMPT_TOOL_ITERATION_THRESHOLD
+	FirstPromptToolIterationThreshold = 6
+	// FirstPromptToolCallThreshold 首次提示：有效工具调用次数阈值
+	// Python: FIRST_PROMPT_TOOL_CALL_THRESHOLD
+	FirstPromptToolCallThreshold = 10
+	// RepromptToolIterationThreshold 重复提示：迭代增量阈值
+	// Python: REPROMPT_TOOL_ITERATION_THRESHOLD
+	RepromptToolIterationThreshold = 2
+	// RepromptToolCallThreshold 重复提示：调用次数增量阈值
+	// Python: REPROMPT_TOOL_CALL_THRESHOLD
+	RepromptToolCallThreshold = 4
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// excludedSkillCreationToolNames 排除的工具名（非任务执行类）。
+// Python: _EXCLUDED_TOOL_NAMES
+var excludedSkillCreationToolNames = map[string]struct{}{
+	"ask_user": {}, "skill_tool": {}, "prepare_skill_evolution": {},
+	"evolve_review_task": {}, "evolve_skill_experiences": {},
+	"spawn_member": {}, "spawn_teammate": {}, "spawn_human_agent": {},
+	"spawn_bridge_agent": {}, "spawn_external_cli": {},
+	"send_message": {}, "view_task": {},
+}
+
+// excludedToolKeywords 排除的工具名关键词。
+// Python: _EXCLUDED_TOOL_KEYWORDS
+var excludedToolKeywords = []string{
+	"follow_up", "followup", "heartbeat", "cron", "background",
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NormalizeToolName 命名空间工具名归一为基础名。
 // Python: normalize_tool_name。
 func NormalizeToolName(toolName string) string {
@@ -245,7 +244,6 @@ func CountToolCallingIterations(traj *trajectory.Trajectory) int {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // countNewEffectiveToolCallingIterations 统计窗口内新增的有效工具调用迭代。
 // Python: _count_new_effective_tool_calling_iterations。
 func countNewEffectiveToolCallingIterations(traj *trajectory.Trajectory, effectiveCallIDsAfterWatermark map[string]struct{}, newToolSpans []map[string]any) int {

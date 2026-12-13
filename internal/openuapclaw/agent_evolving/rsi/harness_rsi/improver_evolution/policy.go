@@ -27,17 +27,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// POLICY_SCHEMA_VERSION 策略文档 schema 版本（Python POLICY_SCHEMA_VERSION）。
-const POLICY_SCHEMA_VERSION = 1
-
-// STATIC_RANKING_POLICY 静态优先级打分策略名。
-const STATIC_RANKING_POLICY = "static_priority_v1"
-
-// RANKING_FEATURES 打分特征集合。
-var RANKING_FEATURES = map[string]bool{"executable": true, "coverage": true, "atomicity": true, "duplicate": true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // FrozenDict 递归不可变映射（Python FrozenDict；偏差 D-d1：Go 无 Mapping 协议，
 // 以有序键表 + 只读查找表实现，构造时递归冻结值并按键排序）。
 type FrozenDict struct {
@@ -51,6 +40,55 @@ type frozenPair struct {
 	value any
 }
 
+// VersionedImproverPolicy Harness improver 使用的策略可序列化快照（Python VersionedImproverPolicy）。
+// 偏差 D-d1：Python dataclass(frozen=True) 的 __post_init__ 校验在 Go 侧由构造函数承担。
+type VersionedImproverPolicy struct {
+	// VersionID 版本标识
+	VersionID string
+	// ParentVersionID 父版本标识（可为空）
+	ParentVersionID *string
+	// TrainingLedgerDigest 训练账本摘要
+	TrainingLedgerDigest string
+	// RankingPolicy 打分策略名
+	RankingPolicy string
+	// RankingWeights 打分权重
+	RankingWeights *FrozenDict
+	// GenerationDirectives 生成指令
+	GenerationDirectives *FrozenDict
+	// BudgetPolicy 预算策略
+	BudgetPolicy *FrozenDict
+	// EvidenceRefs 证据引用（构造时去空格、去重、排序）
+	EvidenceRefs []string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// POLICY_SCHEMA_VERSION 策略文档 schema 版本（Python POLICY_SCHEMA_VERSION）。
+const POLICY_SCHEMA_VERSION = 1
+
+// STATIC_RANKING_POLICY 静态优先级打分策略名。
+const STATIC_RANKING_POLICY = "static_priority_v1"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// RANKING_FEATURES 打分特征集合。
+var RANKING_FEATURES = map[string]bool{"executable": true, "coverage": true, "atomicity": true, "duplicate": true}
+
+var (
+	// defaultRankingWeights 默认打分权重（Python _DEFAULT_RANKING_WEIGHTS）。
+	defaultRankingWeights = mustFrozenDict(map[string]any{
+		"executable": 100.0,
+		"coverage":   20.0,
+		"atomicity":  5.0,
+		"duplicate":  -30.0,
+	})
+	// defaultGenerationDirectives 默认生成指令（空映射，Python _DEFAULT_GENERATION_DIRECTIVES）。
+	defaultGenerationDirectives = mustFrozenDict(nil)
+	// defaultBudgetPolicy 默认预算策略（Python _DEFAULT_BUDGET_POLICY）。
+	defaultBudgetPolicy = mustFrozenDict(map[string]any{"top_m": 1, "min_pattern_support": 2})
+	// emptyLedgerDigest 空账本摘要（Python _EMPTY_LEDGER_DIGEST）。
+	emptyLedgerDigest = "sha256:" + sha256Hex([]byte("[]"))
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewFrozenDict 构造冻结映射（Python __init__）。
 // value 为 nil 时等价空映射；非映射输入在 Go 侧由类型系统排除，仅保留键校验语义。
 func NewFrozenDict(value map[string]any) (*FrozenDict, error) {
@@ -101,47 +139,6 @@ func (f *FrozenDict) Keys() []string {
 
 // Len 键数量（Python __len__）。
 func (f *FrozenDict) Len() int { return len(f.items) }
-
-// VersionedImproverPolicy Harness improver 使用的策略可序列化快照（Python VersionedImproverPolicy）。
-// 偏差 D-d1：Python dataclass(frozen=True) 的 __post_init__ 校验在 Go 侧由构造函数承担。
-type VersionedImproverPolicy struct {
-	// VersionID 版本标识
-	VersionID string
-	// ParentVersionID 父版本标识（可为空）
-	ParentVersionID *string
-	// TrainingLedgerDigest 训练账本摘要
-	TrainingLedgerDigest string
-	// RankingPolicy 打分策略名
-	RankingPolicy string
-	// RankingWeights 打分权重
-	RankingWeights *FrozenDict
-	// GenerationDirectives 生成指令
-	GenerationDirectives *FrozenDict
-	// BudgetPolicy 预算策略
-	BudgetPolicy *FrozenDict
-	// EvidenceRefs 证据引用（构造时去空格、去重、排序）
-	EvidenceRefs []string
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-var (
-	// defaultRankingWeights 默认打分权重（Python _DEFAULT_RANKING_WEIGHTS）。
-	defaultRankingWeights = mustFrozenDict(map[string]any{
-		"executable": 100.0,
-		"coverage":   20.0,
-		"atomicity":  5.0,
-		"duplicate":  -30.0,
-	})
-	// defaultGenerationDirectives 默认生成指令（空映射，Python _DEFAULT_GENERATION_DIRECTIVES）。
-	defaultGenerationDirectives = mustFrozenDict(nil)
-	// defaultBudgetPolicy 默认预算策略（Python _DEFAULT_BUDGET_POLICY）。
-	defaultBudgetPolicy = mustFrozenDict(map[string]any{"top_m": 1, "min_pattern_support": 2})
-	// emptyLedgerDigest 空账本摘要（Python _EMPTY_LEDGER_DIGEST）。
-	emptyLedgerDigest = "sha256:" + sha256Hex([]byte("[]"))
-)
-
-// ──────────────────────────── 全局变量 ────────────────────────────
 
 // NewVersionedImproverPolicy 构造并校验策略（Python __init__ + __post_init__）。
 func NewVersionedImproverPolicy(
@@ -265,30 +262,6 @@ func VersionedImproverPolicyFromDict(value any) (*VersionedImproverPolicy, error
 		frozenField(mapping, "budget_policy"),
 		refs,
 	)
-}
-
-// anySliceToStrings 序列字段提取：兼容 []any 与 []string。
-func anySliceToStrings(raw any) ([]string, error) {
-	switch v := raw.(type) {
-	case []any:
-		refs := make([]string, 0, len(v))
-		for _, ref := range v {
-			s, ok := ref.(string)
-			if !ok {
-				return nil, fmt.Errorf("evidence_refs must be a sequence")
-			}
-			refs = append(refs, s)
-		}
-		return refs, nil
-	case []string:
-		return v, nil
-	}
-	return nil, fmt.Errorf("evidence_refs must be a sequence")
-}
-
-// CanonicalDigest 完整序列化策略的稳定摘要（Python canonical_digest property）。
-func (p *VersionedImproverPolicy) CanonicalDigest() string {
-	return CanonicalPolicyDigest(p)
 }
 
 // DefaultImproverPolicy 返回等价 static_priority_v1 的不可变 I0 策略（Python default_improver_policy）。
@@ -545,6 +518,29 @@ func ProposePolicyUpdate(parent *VersionedImproverPolicy, feedbackAnalysis map[s
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// anySliceToStrings 序列字段提取：兼容 []any 与 []string。
+func anySliceToStrings(raw any) ([]string, error) {
+	switch v := raw.(type) {
+	case []any:
+		refs := make([]string, 0, len(v))
+		for _, ref := range v {
+			s, ok := ref.(string)
+			if !ok {
+				return nil, fmt.Errorf("evidence_refs must be a sequence")
+			}
+			refs = append(refs, s)
+		}
+		return refs, nil
+	case []string:
+		return v, nil
+	}
+	return nil, fmt.Errorf("evidence_refs must be a sequence")
+}
+
+// CanonicalDigest 完整序列化策略的稳定摘要（Python canonical_digest property）。
+func (p *VersionedImproverPolicy) CanonicalDigest() string {
+	return CanonicalPolicyDigest(p)
+}
 
 // applyRecommendedChange 应用推荐改动生成子候选（Python _apply_recommended_change）。
 func applyRecommendedChange(

@@ -18,16 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// AgentQueryTimeout AgentServer unary 请求超时。
-// 对齐 task_adapter.py:26 AGENT_QUERY_TIMEOUT=20。
-const AgentQueryTimeout = 20 * time.Second
-
-// EventSendTimeout 事件推送超时。
-// 对齐 task_adapter.py:27 EVENT_SEND_TIMEOUT=2。
-const EventSendTimeout = 2 * time.Second
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // AgentRequestTimeoutError AgentServer unary 请求超时。
 // 对齐 task_adapter.py:28-31 AgentRequestTimeoutError。
 type AgentRequestTimeoutError struct{}
@@ -44,8 +34,51 @@ type AgentTaskExecutor struct {
 	logEvent  func(map[string]any)
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// VideoSearchManager 仅传输与 provider 投影；任务状态全部归 TaskService。
+// 对齐 task_adapter.py:308-333 VideoSearchManager。
+type VideoSearchManager struct {
+	channel    DuplexChannel
+	logEvent   func(map[string]any)
+	qwenActive func() bool
+	client     AgentClient
+	normalize  func(map[string]any, string) error
 
+	path        string
+	authorize   func(ws any, scope string) (string, string, error)
+	concurrency int
+
+	mu            sync.Mutex
+	service       *tasks.TaskService
+	subscribers   map[string]any // key: owner|session|wsToken
+	approvalCards map[string]string
+	executor      *AgentTaskExecutor
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// AgentQueryTimeout AgentServer unary 请求超时。
+// 对齐 task_adapter.py:26 AGENT_QUERY_TIMEOUT=20。
+const AgentQueryTimeout = 20 * time.Second
+
+// EventSendTimeout 事件推送超时。
+// 对齐 task_adapter.py:27 EVENT_SEND_TIMEOUT=2。
+const EventSendTimeout = 2 * time.Second
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ConnectionUserID 取连接用户 ID（网关注入的鸭子类型 → 窄取法）。
+// Python 侧无对应实现：Python 引 WebChannel.connection_user_id，Go 由网关桥接注入。
+var ConnectionUserID = func(ws any) string {
+	type userIDCarrier interface{ ConnectionUserID() string }
+	if c, ok := ws.(userIDCarrier); ok {
+		return c.ConnectionUserID()
+	}
+	return ""
+}
+
+var _ = sync.Mutex{}
+
+var _ = sort.Strings
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAgentTaskExecutor 构造执行器。
 // 对齐 task_adapter.py:137-143 __init__。
 func NewAgentTaskExecutor(client AgentClient, store *tasks.TaskStore, normalize func(map[string]any, string) error, logEvent func(map[string]any)) (*AgentTaskExecutor, error) {
@@ -368,123 +401,6 @@ func TaskIdentity(ws any, scope string) (string, string, error) {
 	}
 	return owner, scope, nil
 }
-
-// ConnectionUserID 取连接用户 ID（网关注入的鸭子类型 → 窄取法）。
-// Python 侧无对应实现：Python 引 WebChannel.connection_user_id，Go 由网关桥接注入。
-var ConnectionUserID = func(ws any) string {
-	type userIDCarrier interface{ ConnectionUserID() string }
-	if c, ok := ws.(userIDCarrier); ok {
-		return c.ConnectionUserID()
-	}
-	return ""
-}
-
-// answerPairsOf 构造答案对（对齐 :216-247 answer_input 的 answers 投影）。
-func answerPairsOf(task map[string]any) []any {
-	answers := toAnySlice(toMap(task["interaction"])["answers"])
-	pairs := []any{}
-	for _, a := range answers {
-		am := toMap(a)
-		pair := map[string]any{"question": am["question"], "custom_input": am["answer"]}
-		if selected, ok := am["selected_options"].([]any); ok {
-			pair["selected_options"] = selected
-		}
-		if cardID, ok := am["card_id"].(string); ok && cardID != "" {
-			pair["card_id"] = cardID
-		}
-		pairs = append(pairs, pair)
-	}
-	return pairs
-}
-
-// orEmptyOwner 空 owner 回空串（nil 保持 nil 语义由 store 校验）。
-func orEmptyOwner(value any) string {
-	return toString(value)
-}
-
-// orChainStr any 链取第一个非空字符串。
-func orChainStr(values ...any) string {
-	for _, v := range values {
-		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-// containsAny 判断列表包含（any 深比较按 JSON 编码）。
-func containsAny(list []any, target any) bool {
-	encoded, _ := json.Marshal(target)
-	for _, item := range list {
-		data, _ := json.Marshal(item)
-		if string(data) == string(encoded) {
-			return true
-		}
-	}
-	return false
-}
-
-var _ = sync.Mutex{}
-var _ = sort.Strings
-
-// ──────────────────────────── 通用辅助（任务适配） ────────────────────────────
-
-// toMap any → map（nil 安全）。
-// Python 侧无对应实现：鸭子类型取法的显式化。
-func toMap(value any) map[string]any {
-	m, _ := value.(map[string]any)
-	return m
-}
-
-// toAnySlice any → []any。
-func toAnySlice(value any) []any {
-	list, _ := value.([]any)
-	return list
-}
-
-// toStringSlice any → []string。
-func toStringSlice(value any) []string {
-	list, _ := value.([]any)
-	out := make([]string, 0, len(list))
-	for _, item := range list {
-		out = append(out, toString(item))
-	}
-	return out
-}
-
-// containsString 判定包含。
-func containsString(list []string, target string) bool {
-	for _, item := range list {
-		if item == target {
-			return true
-		}
-	}
-	return false
-}
-
-// ──────────────────────────── 结构体（VideoSearchManager） ────────────────────────────
-
-// VideoSearchManager 仅传输与 provider 投影；任务状态全部归 TaskService。
-// 对齐 task_adapter.py:308-333 VideoSearchManager。
-type VideoSearchManager struct {
-	channel    DuplexChannel
-	logEvent   func(map[string]any)
-	qwenActive func() bool
-	client     AgentClient
-	normalize  func(map[string]any, string) error
-
-	path        string
-	authorize   func(ws any, scope string) (string, string, error)
-	concurrency int
-
-	mu            sync.Mutex
-	service       *tasks.TaskService
-	subscribers   map[string]any // key: owner|session|wsToken
-	approvalCards map[string]string
-	executor      *AgentTaskExecutor
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewVideoSearchManager 构造管理器。
 // 对齐 task_adapter.py:315-332 __init__。
@@ -1314,6 +1230,83 @@ func (m *VideoSearchManager) Close() error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// answerPairsOf 构造答案对（对齐 :216-247 answer_input 的 answers 投影）。
+func answerPairsOf(task map[string]any) []any {
+	answers := toAnySlice(toMap(task["interaction"])["answers"])
+	pairs := []any{}
+	for _, a := range answers {
+		am := toMap(a)
+		pair := map[string]any{"question": am["question"], "custom_input": am["answer"]}
+		if selected, ok := am["selected_options"].([]any); ok {
+			pair["selected_options"] = selected
+		}
+		if cardID, ok := am["card_id"].(string); ok && cardID != "" {
+			pair["card_id"] = cardID
+		}
+		pairs = append(pairs, pair)
+	}
+	return pairs
+}
+
+// orEmptyOwner 空 owner 回空串（nil 保持 nil 语义由 store 校验）。
+func orEmptyOwner(value any) string {
+	return toString(value)
+}
+
+// orChainStr any 链取第一个非空字符串。
+func orChainStr(values ...any) string {
+	for _, v := range values {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// containsAny 判断列表包含（any 深比较按 JSON 编码）。
+func containsAny(list []any, target any) bool {
+	encoded, _ := json.Marshal(target)
+	for _, item := range list {
+		data, _ := json.Marshal(item)
+		if string(data) == string(encoded) {
+			return true
+		}
+	}
+	return false
+}
+
+// toMap any → map（nil 安全）。
+// Python 侧无对应实现：鸭子类型取法的显式化。
+func toMap(value any) map[string]any {
+	m, _ := value.(map[string]any)
+	return m
+}
+
+// toAnySlice any → []any。
+func toAnySlice(value any) []any {
+	list, _ := value.([]any)
+	return list
+}
+
+// toStringSlice any → []string。
+func toStringSlice(value any) []string {
+	list, _ := value.([]any)
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		out = append(out, toString(item))
+	}
+	return out
+}
+
+// containsString 判定包含。
+func containsString(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
 
 // scopeKey 订阅者复合键。
 // 对齐 task_adapter.py:351-352 key=(owner,session,id(ws))。

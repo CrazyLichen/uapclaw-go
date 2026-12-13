@@ -25,6 +25,7 @@ const (
 	fragmentsDirname = "fragments"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// slotPattern {{slot}} 占位符。Python: _SLOT_PATTERN (:72)
 	slotPattern = regexp.MustCompile(`\{\{(\w+)\}\}`)
@@ -33,16 +34,16 @@ var (
 	blankRunPattern = regexp.MustCompile(`\n(?:[ \t]*\n){2,}`)
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // descIndexOnce 索引构建一次。
 var (
 	descIndexOnce    sync.Once
 	descIndexPerLang = map[string]map[string]string{}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// guardUnused 防御 fmt 未用（RenderDesc 错误信息留待告警语义回填）。
+var _ = fmt.Sprintf
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RenderDesc 渲染工具 _desc：slot 填充 + omit 塌缩。
 // omit 集合内的槽塌缩为空字符串，其片段文件永不读取；槽外占位符必须全部
 // 可解析。omit 后空白行游程收缩，使被省略的槽不留痕迹（段级槽独占一行、
@@ -94,7 +95,6 @@ func SlotsOf(content string) []string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // descIndexOf 语言根下全部 md 的平铺索引（desc_key → embed 路径）。
 // fragments/ 目录跳过——槽名是独立命名空间。
 // Python: _desc_index (locales/__init__.py:81-108)
@@ -149,6 +149,3 @@ func loadFragment(slot, lang string) string {
 func loadToolDescWithOmit(tool, lang string, omit map[string]bool) string {
 	return RenderDesc(tool, atschema.Language(lang), omit)
 }
-
-// guardUnused 防御 fmt 未用（RenderDesc 错误信息留待告警语义回填）。
-var _ = fmt.Sprintf

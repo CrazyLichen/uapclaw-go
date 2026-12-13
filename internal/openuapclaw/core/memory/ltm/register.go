@@ -18,9 +18,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// RegisterStoreOption RegisterStore 的可选参数。
-type RegisterStoreOption func(*registerStoreParams)
-
 // registerStoreParams RegisterStore 的全部参数。
 type registerStoreParams struct {
 	kvStore        kv.BaseKVStore
@@ -145,6 +142,11 @@ func (m *LongTermMemory) RegisterStore(
 	return nil
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// RegisterStoreOption RegisterStore 的可选参数。
+type RegisterStoreOption func(*registerStoreParams)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WithVectorStore 设置向量存储。
 func WithVectorStore(store vector.BaseVectorStore) RegisterStoreOption {
 	return func(p *registerStoreParams) { p.vectorStore = store }
@@ -227,7 +229,6 @@ func MigrateBetweenIndices(ctx context.Context, sourceIndex, targetIndex storein
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 func init() {
 	// S-14: 设置默认支持记忆类型，打破 migration → mem_model 的循环依赖
 	migration.DefaultSupportMemoryTypes = mem_model.AllSupportMemoryTypeValues

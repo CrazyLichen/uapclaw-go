@@ -13,6 +13,31 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
+// TierRejection records why a tier was rejected by the validator and the
+// chain advanced to the next tier. Surfaced by SplitWithDiagnostics for
+// the debug/preview endpoint.
+type TierRejection struct {
+	Tier   StrategyTier `json:"tier"`
+	Reason string       `json:"reason"`
+}
+
+// Diagnostics captures which tier produced the returned chunks plus the
+// chain that was attempted, any rejected tiers along the way, and the
+// document profile that drove tier selection.
+//
+// Useful for surfacing in a debug UI; not produced by the normal Split
+// path. The JSON shape is part of the public preview-endpoint API — keep
+// field names stable.
+type Diagnostics struct {
+	SelectedTier StrategyTier    `json:"selected_tier"`
+	TierChain    []StrategyTier  `json:"tier_chain"`
+	Rejected     []TierRejection `json:"rejected"`
+	// Profile is set when the auto strategy resolved the chain via the
+	// document profiler. nil when an explicit Strategy bypassed profiling.
+	Profile *DocProfile `json:"profile,omitempty"`
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // Strategy values for SplitterConfig.Strategy.
 const (
 	StrategyAuto      = "auto"
@@ -22,6 +47,20 @@ const (
 	StrategyLegacy    = "legacy"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// splitByHeadings is overridden by heading_splitter.go. The default no-op
+// fallback ignores the profile (profile may be nil; the override computes
+// one on demand when so).
+var splitByHeadings = func(text string, cfg SplitterConfig, _ *DocProfile) []Chunk {
+	return SplitText(text, cfg)
+}
+
+// splitByHeuristics is overridden by heuristic_splitter.go. profile may be nil.
+var splitByHeuristics = func(text string, cfg SplitterConfig, _ *DocProfile) []Chunk {
+	return SplitText(text, cfg)
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // Split chunks text using the strategy configured in cfg. When cfg.Strategy
 // is empty or "auto" the document profiler picks the tier. The function
 // always returns a non-nil result: on tier failure the chain falls through
@@ -58,30 +97,6 @@ func Split(text string, cfg SplitterConfig) []Chunk {
 		return lastOut
 	}
 	return SplitText(text, cfg)
-}
-
-// TierRejection records why a tier was rejected by the validator and the
-// chain advanced to the next tier. Surfaced by SplitWithDiagnostics for
-// the debug/preview endpoint.
-type TierRejection struct {
-	Tier   StrategyTier `json:"tier"`
-	Reason string       `json:"reason"`
-}
-
-// Diagnostics captures which tier produced the returned chunks plus the
-// chain that was attempted, any rejected tiers along the way, and the
-// document profile that drove tier selection.
-//
-// Useful for surfacing in a debug UI; not produced by the normal Split
-// path. The JSON shape is part of the public preview-endpoint API — keep
-// field names stable.
-type Diagnostics struct {
-	SelectedTier StrategyTier    `json:"selected_tier"`
-	TierChain    []StrategyTier  `json:"tier_chain"`
-	Rejected     []TierRejection `json:"rejected"`
-	// Profile is set when the auto strategy resolved the chain via the
-	// document profiler. nil when an explicit Strategy bypassed profiling.
-	Profile *DocProfile `json:"profile,omitempty"`
 }
 
 // SplitWithDiagnostics is the same as Split but also returns the
@@ -152,6 +167,59 @@ func SplitParentChildWithDiagnostics(text string, parentCfg, childCfg SplitterCo
 	return splitParentChild(text, parentCfg, childCfg, true)
 }
 
+// NormalizeSplitterConfig applies the same base splitter defaults used by
+// knowledge ingestion before parent-child derivation or single-pass splitting.
+func NormalizeSplitterConfig(cfg SplitterConfig) SplitterConfig {
+	cfg = defaultChunkSizeAndOverlap(cfg)
+	if len(cfg.Separators) == 0 {
+		cfg.Separators = []string{"\n\n", "\n", "。"}
+	}
+	return cfg
+}
+
+// NormalizeLineEndings canonicalizes text before chunking. Browser textareas
+// normalize pasted CRLF text to LF, while uploaded files preserve their
+// original line endings; without this, the same document produces different
+// character counts and chunk boundaries.
+func NormalizeLineEndings(text string) string {
+	if !strings.Contains(text, "\r") {
+		return text
+	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	return strings.ReplaceAll(text, "\r", "\n")
+}
+
+// DeriveParentChildConfigs produces the exact parent and child splitter
+// configurations used by knowledge ingestion. Keeping this here lets preview
+// and ingestion remain in lockstep as the parent-child defaults evolve.
+// Languages are copied to both levels so parent and child splitters use the same boundary rules.
+// TokenLimit is copied only to children because parents keep the configured context window.
+func DeriveParentChildConfigs(base SplitterConfig, parentSize, childSize int) (parent, child SplitterConfig) {
+	if parentSize <= 0 {
+		parentSize = 4096
+	}
+	if childSize <= 0 {
+		childSize = 384
+	}
+	parent = SplitterConfig{
+		ChunkSize:    parentSize,
+		ChunkOverlap: base.ChunkOverlap,
+		Separators:   base.Separators,
+		Strategy:     base.Strategy,
+		Languages:    base.Languages,
+	}
+	child = SplitterConfig{
+		ChunkSize:    childSize,
+		ChunkOverlap: childSize / 5,
+		Separators:   base.Separators,
+		Strategy:     base.Strategy,
+		TokenLimit:   base.TokenLimit,
+		Languages:    base.Languages,
+	}
+	return
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 func splitParentChild(text string, parentCfg, childCfg SplitterConfig, withDiagnostics bool) (ParentChildResult, *Diagnostics) {
 	parentCfg = ensureDefaults(parentCfg)
 	childCfg = ensureDefaults(childCfg)
@@ -211,58 +279,6 @@ func defaultChunkSizeAndOverlap(cfg SplitterConfig) SplitterConfig {
 		cfg.ChunkOverlap = DefaultChunkOverlap
 	}
 	return cfg
-}
-
-// NormalizeSplitterConfig applies the same base splitter defaults used by
-// knowledge ingestion before parent-child derivation or single-pass splitting.
-func NormalizeSplitterConfig(cfg SplitterConfig) SplitterConfig {
-	cfg = defaultChunkSizeAndOverlap(cfg)
-	if len(cfg.Separators) == 0 {
-		cfg.Separators = []string{"\n\n", "\n", "。"}
-	}
-	return cfg
-}
-
-// NormalizeLineEndings canonicalizes text before chunking. Browser textareas
-// normalize pasted CRLF text to LF, while uploaded files preserve their
-// original line endings; without this, the same document produces different
-// character counts and chunk boundaries.
-func NormalizeLineEndings(text string) string {
-	if !strings.Contains(text, "\r") {
-		return text
-	}
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	return strings.ReplaceAll(text, "\r", "\n")
-}
-
-// DeriveParentChildConfigs produces the exact parent and child splitter
-// configurations used by knowledge ingestion. Keeping this here lets preview
-// and ingestion remain in lockstep as the parent-child defaults evolve.
-// Languages are copied to both levels so parent and child splitters use the same boundary rules.
-// TokenLimit is copied only to children because parents keep the configured context window.
-func DeriveParentChildConfigs(base SplitterConfig, parentSize, childSize int) (parent, child SplitterConfig) {
-	if parentSize <= 0 {
-		parentSize = 4096
-	}
-	if childSize <= 0 {
-		childSize = 384
-	}
-	parent = SplitterConfig{
-		ChunkSize:    parentSize,
-		ChunkOverlap: base.ChunkOverlap,
-		Separators:   base.Separators,
-		Strategy:     base.Strategy,
-		Languages:    base.Languages,
-	}
-	child = SplitterConfig{
-		ChunkSize:    childSize,
-		ChunkOverlap: childSize / 5,
-		Separators:   base.Separators,
-		Strategy:     base.Strategy,
-		TokenLimit:   base.TokenLimit,
-		Languages:    base.Languages,
-	}
-	return
 }
 
 // mergeBreadcrumbs combines the parent and child heading breadcrumbs into a
@@ -361,16 +377,4 @@ func ensureDefaults(cfg SplitterConfig) SplitterConfig {
 		cfg.ChunkOverlap = cfg.ChunkSize / 2
 	}
 	return cfg
-}
-
-// splitByHeadings is overridden by heading_splitter.go. The default no-op
-// fallback ignores the profile (profile may be nil; the override computes
-// one on demand when so).
-var splitByHeadings = func(text string, cfg SplitterConfig, _ *DocProfile) []Chunk {
-	return SplitText(text, cfg)
-}
-
-// splitByHeuristics is overridden by heuristic_splitter.go. profile may be nil.
-var splitByHeuristics = func(text string, cfg SplitterConfig, _ *DocProfile) []Chunk {
-	return SplitText(text, cfg)
 }

@@ -18,11 +18,7 @@ import (
 // regexpRegexp 别名形态。
 type regexpRegexp = regexp.Regexp
 
-// regexpMustCompile 编译。
-func regexpMustCompile(pattern string) *regexpRegexp { return regexp.MustCompile(pattern) }
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 // MaxFrozenDocumentChars 冻结文档正文字符上限（topic_pipeline.py:206）。
 const MaxFrozenDocumentChars = 8000
 
@@ -921,7 +917,12 @@ func (p *TopicPipeline) GroundPlans(plans []map[string]any,
 	return result, nil
 }
 
+// ExtractorAuditProviderID 提取器审计厂商 ID。
+const ExtractorAuditProviderID = "ark"
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// regexpMustCompile 编译。
+func regexpMustCompile(pattern string) *regexpRegexp { return regexp.MustCompile(pattern) }
 
 // regexpEscape 正则元字符转义（re.escape）。
 func regexpEscape(value string) string {
@@ -963,6 +964,3 @@ func invokeV6ArkEvidenceSelectorTopic(ctx context.Context,
 	}
 	return payloadMapOrEmpty(response), nil
 }
-
-// ExtractorAuditProviderID 提取器审计厂商 ID。
-const ExtractorAuditProviderID = "ark"

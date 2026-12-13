@@ -37,8 +37,6 @@ type SessionDeleteParticipant interface {
 	DeleteCommitted(ctx context.Context, target SessionLifecycleTarget) error
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionDescriptor 传输无关的持久会话身份与路由元数据。
 // Python: runtime/session_lifecycle.py SessionDescriptor
 type SessionDescriptor struct {
@@ -141,21 +139,21 @@ type RuntimeParticipantRegistry struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // SessionKind 生命周期参与者使用的稳定业务种类。
 // Python: runtime/session_lifecycle.py SessionKind
 type SessionKind string
 
+// SessionInputIntentDisposition 输入意图的处置结果。
+// Python: runtime/session_lifecycle.py SessionInputIntentDisposition
+type SessionInputIntentDisposition string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// SessionKindAgent 单 agent 会话
 	SessionKindAgent SessionKind = "agent"
 	// SessionKindTeam 团队会话
 	SessionKindTeam SessionKind = "team"
 )
-
-// SessionInputIntentDisposition 输入意图的处置结果。
-// Python: runtime/session_lifecycle.py SessionInputIntentDisposition
-type SessionInputIntentDisposition string
 
 const (
 	// SessionInputIntentDispositionScheduled 已安排
@@ -165,7 +163,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewRuntimeParticipantRegistry 创建空的参与者登记表。
 // Python: RuntimeParticipantRegistry.__init__
 func NewRuntimeParticipantRegistry() *RuntimeParticipantRegistry {

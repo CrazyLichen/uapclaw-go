@@ -96,7 +96,6 @@ type CronRunState struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// CronJobDefaultMode 创建/更新/运行时未指定模式的默认值
 	// Python: models.py:117 CRON_JOB_DEFAULT_MODE
@@ -134,7 +133,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // CronJobModes 合法的定时任务执行模式集合。
 // Python: models.py:82-115 CRON_JOB_MODES
 var CronJobModes = map[string]struct{}{
@@ -167,7 +165,6 @@ var validTargetChannels = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // FeishuEnterpriseAppID 从 feishu_enterprise:<app_id> 形态取 app_id。
 // Python: models.py:33-39 _feishu_enterprise_app_id
 //
@@ -348,94 +345,6 @@ func CronJobMetadata() map[string]any {
 		"name_max_length":        CronJobNameMaxLength,
 		"description_max_length": CronJobDescriptionMaxLength,
 	}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// sortStrings 简单插入排序，避免为内部小集合引入 sort 依赖语义差异。
-func sortStrings(values []string) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j] < values[j-1]; j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
-}
-
-// ToDict 序列化为 map（E2A payload 兼容）。
-// Python: models.py:397-448 CronJob.to_dict
-//
-// 输出策略逐条对齐：session_id/chat_type/mode/delete_after_run/timeout_seconds/
-// last_session_id/model_name/model_selection/mcp/app_id/credential_ref/next_run_at
-// 仅在非空时输出；project_id/work_mode/group_id/bot_id/user_id 始终输出。
-func (j *CronJob) ToDict() map[string]any {
-	enabled := j.Enabled
-	expired := j.Expired
-	out := map[string]any{
-		"id":                  j.ID,
-		"name":                j.Name,
-		"enabled":             enabled,
-		"expired":             expired,
-		"cron_expr":           j.CronExpr,
-		"timezone":            j.Timezone,
-		"wake_offset_seconds": j.WakeOffsetSeconds,
-		"description":         j.Description,
-		"targets":             j.Targets,
-		"created_at":          j.CreatedAt,
-		"updated_at":          j.UpdatedAt,
-	}
-	// Python:411-412 session_id 非空才输出
-	if j.SessionID != nil && *j.SessionID != "" {
-		out["session_id"] = *j.SessionID
-	}
-	if j.ChatType != nil && *j.ChatType != "" {
-		out["chat_type"] = *j.ChatType
-	}
-	if j.Mode != "" {
-		out["mode"] = j.Mode
-	}
-	if j.DeleteAfterRun {
-		out["delete_after_run"] = true
-	}
-	if j.TimeoutSeconds != nil {
-		out["timeout_seconds"] = *j.TimeoutSeconds
-	}
-	// Python:425-426 project_id / work_mode 始终输出
-	out["project_id"] = j.ProjectID
-	workMode := j.WorkMode
-	if workMode == "" {
-		workMode = DefaultWebWorkMode
-	}
-	out["work_mode"] = workMode
-	if j.LastSessionID != nil && *j.LastSessionID != "" {
-		out["last_session_id"] = *j.LastSessionID
-	}
-	if j.ModelName != nil && *j.ModelName != "" {
-		out["model_name"] = *j.ModelName
-	}
-	if len(j.ModelSelection) > 0 {
-		selection := make(map[string]string, len(j.ModelSelection))
-		for key, value := range j.ModelSelection {
-			selection[key] = value
-		}
-		out["model_selection"] = selection
-	}
-	if len(j.Mcp) > 0 {
-		out["mcp"] = append([]string{}, j.Mcp...)
-	}
-	if j.AppID != "" {
-		out["app_id"] = j.AppID
-	}
-	// Python:440-442 三租户字段始终输出（空串也输出）
-	out["group_id"] = NormalizeTenantID(j.GroupID)
-	out["bot_id"] = NormalizeTenantID(j.BotID)
-	out["user_id"] = NormalizeTenantID(j.UserID)
-	if j.CredentialRef != "" {
-		out["credential_ref"] = j.CredentialRef
-	}
-	if j.NextRunAt != nil {
-		out["next_run_at"] = *j.NextRunAt
-	}
-	return out
 }
 
 // CronJobFromDict 从 map 反序列化 CronJob（严格校验）。
@@ -645,6 +554,91 @@ func CronTargetFromDict(data map[string]any) (*CronTarget, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// sortStrings 简单插入排序，避免为内部小集合引入 sort 依赖语义差异。
+func sortStrings(values []string) {
+	for i := 1; i < len(values); i++ {
+		for j := i; j > 0 && values[j] < values[j-1]; j-- {
+			values[j], values[j-1] = values[j-1], values[j]
+		}
+	}
+}
+
+// ToDict 序列化为 map（E2A payload 兼容）。
+// Python: models.py:397-448 CronJob.to_dict
+//
+// 输出策略逐条对齐：session_id/chat_type/mode/delete_after_run/timeout_seconds/
+// last_session_id/model_name/model_selection/mcp/app_id/credential_ref/next_run_at
+// 仅在非空时输出；project_id/work_mode/group_id/bot_id/user_id 始终输出。
+func (j *CronJob) ToDict() map[string]any {
+	enabled := j.Enabled
+	expired := j.Expired
+	out := map[string]any{
+		"id":                  j.ID,
+		"name":                j.Name,
+		"enabled":             enabled,
+		"expired":             expired,
+		"cron_expr":           j.CronExpr,
+		"timezone":            j.Timezone,
+		"wake_offset_seconds": j.WakeOffsetSeconds,
+		"description":         j.Description,
+		"targets":             j.Targets,
+		"created_at":          j.CreatedAt,
+		"updated_at":          j.UpdatedAt,
+	}
+	// Python:411-412 session_id 非空才输出
+	if j.SessionID != nil && *j.SessionID != "" {
+		out["session_id"] = *j.SessionID
+	}
+	if j.ChatType != nil && *j.ChatType != "" {
+		out["chat_type"] = *j.ChatType
+	}
+	if j.Mode != "" {
+		out["mode"] = j.Mode
+	}
+	if j.DeleteAfterRun {
+		out["delete_after_run"] = true
+	}
+	if j.TimeoutSeconds != nil {
+		out["timeout_seconds"] = *j.TimeoutSeconds
+	}
+	// Python:425-426 project_id / work_mode 始终输出
+	out["project_id"] = j.ProjectID
+	workMode := j.WorkMode
+	if workMode == "" {
+		workMode = DefaultWebWorkMode
+	}
+	out["work_mode"] = workMode
+	if j.LastSessionID != nil && *j.LastSessionID != "" {
+		out["last_session_id"] = *j.LastSessionID
+	}
+	if j.ModelName != nil && *j.ModelName != "" {
+		out["model_name"] = *j.ModelName
+	}
+	if len(j.ModelSelection) > 0 {
+		selection := make(map[string]string, len(j.ModelSelection))
+		for key, value := range j.ModelSelection {
+			selection[key] = value
+		}
+		out["model_selection"] = selection
+	}
+	if len(j.Mcp) > 0 {
+		out["mcp"] = append([]string{}, j.Mcp...)
+	}
+	if j.AppID != "" {
+		out["app_id"] = j.AppID
+	}
+	// Python:440-442 三租户字段始终输出（空串也输出）
+	out["group_id"] = NormalizeTenantID(j.GroupID)
+	out["bot_id"] = NormalizeTenantID(j.BotID)
+	out["user_id"] = NormalizeTenantID(j.UserID)
+	if j.CredentialRef != "" {
+		out["credential_ref"] = j.CredentialRef
+	}
+	if j.NextRunAt != nil {
+		out["next_run_at"] = *j.NextRunAt
+	}
+	return out
+}
 
 // stringField 取字符串字段，非字符串返回空串。
 func stringField(value any) string {

@@ -15,6 +15,93 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// parsedDate 解析结果。
+type parsedDate struct {
+	utc   time.Time
+	hasTZ bool
+}
+
+// locationUTC 是否带时区信息。
+func (p parsedDate) locationUTC() bool { return p.hasTZ }
+
+// V6SourceMessage 单条来源消息（topic_pipeline.py:2480-2501）。
+type V6SourceMessage struct {
+	// EventID 事件 ID
+	EventID string
+	// SessionID 会话 ID
+	SessionID string
+	// Ordinal 记录序号
+	Ordinal int
+	// Content 正文
+	Content string
+	// ObservedAt 观察时间
+	ObservedAt float64
+	// InputOrigin 输入来源
+	InputOrigin string
+	// AssistanceOrigin 协助来源
+	AssistanceOrigin string
+	// IntentCluster 兴趣簇
+	IntentCluster string
+	// ActionType 行为类型
+	ActionType string
+	// ProjectID 项目 ID（可空）
+	ProjectID any
+	// RequestID 请求 ID（可空）
+	RequestID string
+	// AssistantAnswer 助手回答（可空）
+	AssistantAnswer any
+}
+
+// Natural 自然行为判定（:2494-2501）。
+func (m *V6SourceMessage) Natural() bool {
+	return m.InputOrigin == "manual_free_text" && m.AssistanceOrigin == "none"
+}
+
+// V6ContextSnapshot 一次生成的冻结上下文（topic_pipeline.py:2502-2522）。
+type V6ContextSnapshot struct {
+	// State 冻结的 v4 状态
+	State map[string]any
+	// ContextScope 上下文范围
+	ContextScope string
+	// ProjectID 项目 ID（可空）
+	ProjectID any
+	// Messages 来源消息
+	Messages []*V6SourceMessage
+	// DeltaEventIds 增量事件 ID
+	DeltaEventIDs []string
+	// ShortIntentState 短意图状态（topic_short_intent.py ShortIntentState）
+	ShortIntentState *ShortIntentState
+	// InputSnapshotId 输入快照 ID
+	InputSnapshotID string
+	// ProfileProjection 画像投影
+	ProfileProjection map[string]any
+	// LongTermProfileInterests 长期画像兴趣
+	LongTermProfileInterests []*LongTermProfileInterestInput
+	// CompletedSessionPrefixes 完结前缀（⤴️31d 会话域投影）
+	CompletedSessionPrefixes []*CompletedSessionProjection
+	// StateMaintenanceReceipt 状态维护小票（可空）
+	StateMaintenanceReceipt map[string]any
+	// PendingShortIntentTriggerLineage 未消费的短意图触发血缘；生产快照在
+	// 触发被消费后显式用空表（可空，nil 表示注入快照保留状态血缘）
+	PendingShortIntentTriggerLineage []map[string]any
+	// OtherScopeDiscussionCoverage 另一 scope 的只读去标识讨论覆盖
+	OtherScopeDiscussionCoverage []map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// PipelineStageInvoker / PipelineStageInvokerFactory / WebSearchFn /
+// WebSearchProviderFactory / PipelineContextLoader / PipelineRecordsLoader
+// 类型别名（topic_pipeline.py:406-412；StageInvokerFunc 已在 topic_generation）。
+type (
+	PipelineStageInvoker        = StageInvokerFunc
+	PipelineStageInvokerFactory = func(config *ArkBackgroundConfig) *ArkStageInvoker
+	WebSearchFn                 = func(ctx context.Context, query string, maxResults, timeoutSeconds int) (string, []map[string]string, error)
+	WebSearchProviderFactory    = func(config *ArkBackgroundConfig) WebSearchFn
+	PipelineContextLoader       = func(scope string) *V6ContextSnapshot
+	PipelineRecordsLoader       = func() map[string][]map[string]any
+)
+
+// ──────────────────────────── 常量 ────────────────────────────
 // GlobalInterestPromptVersion 阶段提示词版本（topic_pipeline.py:189-198）
 const GlobalInterestPromptVersion = "topic-starter-v6-global-interest-v25"
 
@@ -67,7 +154,6 @@ const pipelineStageSchemasJSON = `{"rid_interest_distiller":{"additionalProperti
 const slotDecisionItemSchemasJSON = `{"v6_global_interest_generator":{"additionalProperties":false,"properties":{"blocked_by":{"minLength":1,"type":"string"},"decision":{"enum":["write","skip"],"type":"string"},"direction":{"type":"string"},"intent":{"type":"string"},"interest_summary_id":{"minLength":1,"type":"string"},"new_angle":{"minLength":1,"type":"string"},"positions_left":{"minimum":0,"type":"integer"},"slot_id":{"minLength":1,"type":"string"},"title":{"type":"string"}},"required":["slot_id","interest_summary_id","positions_left","direction","blocked_by","new_angle","decision","intent","title"],"type":"object"},"v6_project_continuation_generator":{"additionalProperties":false,"properties":{"blocked_by":{"minLength":1,"type":"string"},"decision":{"enum":["write","skip"],"type":"string"},"intent":{"type":"string"},"interest_summary_id":{"minLength":1,"type":"string"},"nearest_covered":{"minLength":1,"type":"string"},"nearest_dismissed":{"minLength":1,"type":"string"},"nearest_offered":{"minLength":1,"type":"string"},"new_angle":{"minLength":1,"type":"string"},"slot_id":{"minLength":1,"type":"string"},"source_event_id":{"type":"string"},"title":{"type":"string"}},"required":["slot_id","interest_summary_id","blocked_by","new_angle","nearest_covered","nearest_offered","nearest_dismissed","decision","intent","title","source_event_id"],"type":"object"}}`
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // V6StageResponseSchemas 各阶段响应 schema（运行时还原）
 var V6StageResponseSchemas = func() map[string]map[string]any {
 	result := map[string]map[string]any{}
@@ -104,8 +190,28 @@ var V6BehaviorMappingSystemPrompt = "你是 Topic Starter v6 的行为分类器�
 	"literal_focus_span must be null for every item。\n" +
 	"taxonomy(" + taxonomyVersion + "): " + taxonomyTagsJSON
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// V6TagSchema 标签 schema（topic_pipeline.py:537-545；taxonomy 枚举运行时注入）
+var V6TagSchema = func() map[string]any {
+	var tags map[string]any
+	if err := json.Unmarshal([]byte(taxonomyTagsJSON), &tags); err != nil {
+		panic(err)
+	}
+	enums := make([]any, 0, len(tags))
+	keys := make([]string, 0, len(tags))
+	for key := range tags {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		enums = append(enums, key)
+	}
+	return map[string]any{"anyOf": []any{
+		map[string]any{"type": "string", "enum": enums},
+		map[string]any{"type": "string", "pattern": "^provisional:[a-z0-9][a-z0-9-]{0,63}$"},
+	}}
+}()
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // V6ResponseSchema 阶段响应 schema 分发（topic_pipeline.py:944-990）
 // _v6_response_schema；slot 决策阶段按槽位数固定 min/max，效用阶段按候选
 // 数收紧并枚举 candidate_id。
@@ -168,179 +274,6 @@ func V6ResponseSchema(stage, payload string) (map[string]any, error) {
 	}
 	return nil, nil
 }
-
-// V6TagSchema 标签 schema（topic_pipeline.py:537-545；taxonomy 枚举运行时注入）
-var V6TagSchema = func() map[string]any {
-	var tags map[string]any
-	if err := json.Unmarshal([]byte(taxonomyTagsJSON), &tags); err != nil {
-		panic(err)
-	}
-	enums := make([]any, 0, len(tags))
-	keys := make([]string, 0, len(tags))
-	for key := range tags {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
-		enums = append(enums, key)
-	}
-	return map[string]any{"anyOf": []any{
-		map[string]any{"type": "string", "enum": enums},
-		map[string]any{"type": "string", "pattern": "^provisional:[a-z0-9][a-z0-9-]{0,63}$"},
-	}}
-}()
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// strictArrayResponseSchema 收紧数组响应 schema（:455-464）
-func strictArrayResponseSchema(fieldName string, itemProperties map[string]any,
-	minItems int, maxItems *int) map[string]any {
-	arraySchema := map[string]any{
-		"type":     "array",
-		"items":    strictObjectSchema(itemProperties),
-		"minItems": minItems,
-	}
-	if maxItems != nil {
-		arraySchema["maxItems"] = *maxItems
-	}
-	return strictObjectSchema(map[string]any{fieldName: arraySchema})
-}
-
-// strictArrayResponseFromSchema 收紧数组响应 schema（既有 schema 形态入参）
-func strictArrayResponseFromSchema(fieldName string, itemProperties map[string]any,
-	minItems int, maxItems *int) map[string]any {
-	return strictArrayResponseSchema(fieldName, itemProperties, minItems, maxItems)
-}
-
-// strictObjectSchema 收紧对象 schema（:451-454）
-func strictObjectSchema(properties map[string]any) map[string]any {
-	keys := make([]string, 0, len(properties))
-	for key := range properties {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	required := make([]any, 0, len(keys))
-	for _, key := range keys {
-		required = append(required, key)
-	}
-	return map[string]any{
-		"type":                 "object",
-		"properties":           properties,
-		"required":             required,
-		"additionalProperties": false,
-	}
-}
-
-// deepCopyJSON 经 JSON 往返深拷贝（对齐 copy.deepcopy 的数据面）
-func deepCopyJSON(value map[string]any) map[string]any {
-	raw, _ := json.Marshal(value)
-	decoded := map[string]any{}
-	_ = json.Unmarshal(raw, &decoded)
-	return decoded
-}
-
-// ──────────────────────────── ⤴️ 31c A 段收尾：日期/血缘/类型（topic_pipeline.py:331-450/:901-1031） ────────────────────────────
-
-// isoPublishedAtOrNone 只保留证据契约可回放的显式发布元数据
-// （topic_pipeline.py:331-347）。
-func isoPublishedAtOrNone(value any) string {
-	text := strings.TrimSpace(pyStr(value))
-	if text == "" {
-		return ""
-	}
-	normalized := strings.Replace(text, "Z", "+00:00", 1)
-	parsed, err := parseISODate(normalized)
-	if err != nil {
-		return ""
-	}
-	// 无时区的时间点按发布者本地钟表；当 UTC 读会偏移数小时，不可用作发布元数据
-	if !parsed.locationUTC() && (strings.Contains(text, "T") || strings.Contains(text, ":")) {
-		return ""
-	}
-	return text
-}
-
-// unambiguousSearchPublishedAtOrNone 只归一化绝对、无歧义的结构化搜索日期
-// （topic_pipeline.py:348-386）。
-func unambiguousSearchPublishedAtOrNone(value any) string {
-	text := strings.TrimSpace(pyStr(value))
-	if text == "" {
-		return ""
-	}
-	normalized := strings.Replace(text, "Z", "+00:00", 1)
-	parsed, err := parseISODate(normalized)
-	if err == nil {
-		hasTime := strings.Contains(text, "T") || strings.Contains(text, ":")
-		if hasTime && !parsed.locationUTC() {
-			return ""
-		}
-		// ISO：无时区按 UTC 归位，有时区转 UTC；文本不变地原样返回
-		return text
-	}
-	// 结构化日期格式族
-	for _, layout := range []string{"January 02, 2006", "Jan 02, 2006", "2006年01月02日"} {
-		if t, err := timeParseLayout(text, layout); err == nil {
-			return t
-		}
-	}
-	return ""
-}
-
-// parseISODate ISO 解析（Z 归一后）。
-func parseISODate(text string) (parsedDate, error) {
-	layouts := []string{
-		"2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05.999999999Z07:00",
-		"2006-01-02", "2006-01-02T15:04:05", "2006-01-02T15:04",
-	}
-	for _, layout := range layouts {
-		if t, err := time.Parse(layout, text); err == nil {
-			return parsedDate{utc: t.UTC(), hasTZ: hasTZOffset(layout) || tzInText(text)}, nil
-		}
-	}
-	return parsedDate{}, fmt.Errorf("not iso: %s", text)
-}
-
-// hasTZOffset 布局是否带时区占位。
-func hasTZOffset(layout string) bool {
-	return strings.Contains(layout, "Z07:00")
-}
-
-// tzInText 文本是否显式带时区。
-func tzInText(text string) bool {
-	return strings.HasSuffix(text, "Z") || strings.Contains(text, "+") ||
-		strings.Contains(text, "-10:00") || strings.Contains(text, "+08:00") ||
-		(len(text) > 5 && (text[len(text)-6] == '+') && text[len(text)-3] == ':')
-}
-
-// parsedDate 解析结果。
-type parsedDate struct {
-	utc   time.Time
-	hasTZ bool
-}
-
-// locationUTC 是否带时区信息。
-func (p parsedDate) locationUTC() bool { return p.hasTZ }
-
-// timeParseLayout 结构化日期解析（匹配返回 ISO 格式化 UTC 串）。
-func timeParseLayout(text, layout string) (string, error) {
-	t, err := time.Parse(layout, text)
-	if err != nil {
-		return "", err
-	}
-	return t.UTC().Format("2006-01-02T15:04:05Z07:00"), nil
-}
-
-// PipelineStageInvoker / PipelineStageInvokerFactory / WebSearchFn /
-// WebSearchProviderFactory / PipelineContextLoader / PipelineRecordsLoader
-// 类型别名（topic_pipeline.py:406-412；StageInvokerFunc 已在 topic_generation）。
-type (
-	PipelineStageInvoker        = StageInvokerFunc
-	PipelineStageInvokerFactory = func(config *ArkBackgroundConfig) *ArkStageInvoker
-	WebSearchFn                 = func(ctx context.Context, query string, maxResults, timeoutSeconds int) (string, []map[string]string, error)
-	WebSearchProviderFactory    = func(config *ArkBackgroundConfig) WebSearchFn
-	PipelineContextLoader       = func(scope string) *V6ContextSnapshot
-	PipelineRecordsLoader       = func() map[string][]map[string]any
-)
 
 // UtilityBinding 效用组件绑定（topic_pipeline.py:415-419）。
 // Python 返回必非 nil（构造参数恒合法）；Go 构造 error 时回 nil 由调用方 fail-closed。
@@ -580,68 +513,130 @@ func V6PromptVersion(stage string) string {
 	return versions[stage]
 }
 
-// ──────────────────────────── ⤴️ 31c B 段前置：V6 数据类型（topic_pipeline.py:2480-2522） ────────────────────────────
-
-// V6SourceMessage 单条来源消息（topic_pipeline.py:2480-2501）。
-type V6SourceMessage struct {
-	// EventID 事件 ID
-	EventID string
-	// SessionID 会话 ID
-	SessionID string
-	// Ordinal 记录序号
-	Ordinal int
-	// Content 正文
-	Content string
-	// ObservedAt 观察时间
-	ObservedAt float64
-	// InputOrigin 输入来源
-	InputOrigin string
-	// AssistanceOrigin 协助来源
-	AssistanceOrigin string
-	// IntentCluster 兴趣簇
-	IntentCluster string
-	// ActionType 行为类型
-	ActionType string
-	// ProjectID 项目 ID（可空）
-	ProjectID any
-	// RequestID 请求 ID（可空）
-	RequestID string
-	// AssistantAnswer 助手回答（可空）
-	AssistantAnswer any
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// strictArrayResponseSchema 收紧数组响应 schema（:455-464）
+func strictArrayResponseSchema(fieldName string, itemProperties map[string]any,
+	minItems int, maxItems *int) map[string]any {
+	arraySchema := map[string]any{
+		"type":     "array",
+		"items":    strictObjectSchema(itemProperties),
+		"minItems": minItems,
+	}
+	if maxItems != nil {
+		arraySchema["maxItems"] = *maxItems
+	}
+	return strictObjectSchema(map[string]any{fieldName: arraySchema})
 }
 
-// Natural 自然行为判定（:2494-2501）。
-func (m *V6SourceMessage) Natural() bool {
-	return m.InputOrigin == "manual_free_text" && m.AssistanceOrigin == "none"
+// strictArrayResponseFromSchema 收紧数组响应 schema（既有 schema 形态入参）
+func strictArrayResponseFromSchema(fieldName string, itemProperties map[string]any,
+	minItems int, maxItems *int) map[string]any {
+	return strictArrayResponseSchema(fieldName, itemProperties, minItems, maxItems)
 }
 
-// V6ContextSnapshot 一次生成的冻结上下文（topic_pipeline.py:2502-2522）。
-type V6ContextSnapshot struct {
-	// State 冻结的 v4 状态
-	State map[string]any
-	// ContextScope 上下文范围
-	ContextScope string
-	// ProjectID 项目 ID（可空）
-	ProjectID any
-	// Messages 来源消息
-	Messages []*V6SourceMessage
-	// DeltaEventIds 增量事件 ID
-	DeltaEventIDs []string
-	// ShortIntentState 短意图状态（topic_short_intent.py ShortIntentState）
-	ShortIntentState *ShortIntentState
-	// InputSnapshotId 输入快照 ID
-	InputSnapshotID string
-	// ProfileProjection 画像投影
-	ProfileProjection map[string]any
-	// LongTermProfileInterests 长期画像兴趣
-	LongTermProfileInterests []*LongTermProfileInterestInput
-	// CompletedSessionPrefixes 完结前缀（⤴️31d 会话域投影）
-	CompletedSessionPrefixes []*CompletedSessionProjection
-	// StateMaintenanceReceipt 状态维护小票（可空）
-	StateMaintenanceReceipt map[string]any
-	// PendingShortIntentTriggerLineage 未消费的短意图触发血缘；生产快照在
-	// 触发被消费后显式用空表（可空，nil 表示注入快照保留状态血缘）
-	PendingShortIntentTriggerLineage []map[string]any
-	// OtherScopeDiscussionCoverage 另一 scope 的只读去标识讨论覆盖
-	OtherScopeDiscussionCoverage []map[string]any
+// strictObjectSchema 收紧对象 schema（:451-454）
+func strictObjectSchema(properties map[string]any) map[string]any {
+	keys := make([]string, 0, len(properties))
+	for key := range properties {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	required := make([]any, 0, len(keys))
+	for _, key := range keys {
+		required = append(required, key)
+	}
+	return map[string]any{
+		"type":                 "object",
+		"properties":           properties,
+		"required":             required,
+		"additionalProperties": false,
+	}
+}
+
+// deepCopyJSON 经 JSON 往返深拷贝（对齐 copy.deepcopy 的数据面）
+func deepCopyJSON(value map[string]any) map[string]any {
+	raw, _ := json.Marshal(value)
+	decoded := map[string]any{}
+	_ = json.Unmarshal(raw, &decoded)
+	return decoded
+}
+
+// isoPublishedAtOrNone 只保留证据契约可回放的显式发布元数据
+// （topic_pipeline.py:331-347）。
+func isoPublishedAtOrNone(value any) string {
+	text := strings.TrimSpace(pyStr(value))
+	if text == "" {
+		return ""
+	}
+	normalized := strings.Replace(text, "Z", "+00:00", 1)
+	parsed, err := parseISODate(normalized)
+	if err != nil {
+		return ""
+	}
+	// 无时区的时间点按发布者本地钟表；当 UTC 读会偏移数小时，不可用作发布元数据
+	if !parsed.locationUTC() && (strings.Contains(text, "T") || strings.Contains(text, ":")) {
+		return ""
+	}
+	return text
+}
+
+// unambiguousSearchPublishedAtOrNone 只归一化绝对、无歧义的结构化搜索日期
+// （topic_pipeline.py:348-386）。
+func unambiguousSearchPublishedAtOrNone(value any) string {
+	text := strings.TrimSpace(pyStr(value))
+	if text == "" {
+		return ""
+	}
+	normalized := strings.Replace(text, "Z", "+00:00", 1)
+	parsed, err := parseISODate(normalized)
+	if err == nil {
+		hasTime := strings.Contains(text, "T") || strings.Contains(text, ":")
+		if hasTime && !parsed.locationUTC() {
+			return ""
+		}
+		// ISO：无时区按 UTC 归位，有时区转 UTC；文本不变地原样返回
+		return text
+	}
+	// 结构化日期格式族
+	for _, layout := range []string{"January 02, 2006", "Jan 02, 2006", "2006年01月02日"} {
+		if t, err := timeParseLayout(text, layout); err == nil {
+			return t
+		}
+	}
+	return ""
+}
+
+// parseISODate ISO 解析（Z 归一后）。
+func parseISODate(text string) (parsedDate, error) {
+	layouts := []string{
+		"2006-01-02T15:04:05Z07:00", "2006-01-02T15:04:05.999999999Z07:00",
+		"2006-01-02", "2006-01-02T15:04:05", "2006-01-02T15:04",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, text); err == nil {
+			return parsedDate{utc: t.UTC(), hasTZ: hasTZOffset(layout) || tzInText(text)}, nil
+		}
+	}
+	return parsedDate{}, fmt.Errorf("not iso: %s", text)
+}
+
+// hasTZOffset 布局是否带时区占位。
+func hasTZOffset(layout string) bool {
+	return strings.Contains(layout, "Z07:00")
+}
+
+// tzInText 文本是否显式带时区。
+func tzInText(text string) bool {
+	return strings.HasSuffix(text, "Z") || strings.Contains(text, "+") ||
+		strings.Contains(text, "-10:00") || strings.Contains(text, "+08:00") ||
+		(len(text) > 5 && (text[len(text)-6] == '+') && text[len(text)-3] == ':')
+}
+
+// timeParseLayout 结构化日期解析（匹配返回 ISO 格式化 UTC 串）。
+func timeParseLayout(text, layout string) (string, error) {
+	t, err := time.Parse(layout, text)
+	if err != nil {
+		return "", err
+	}
+	return t.UTC().Format("2006-01-02T15:04:05Z07:00"), nil
 }

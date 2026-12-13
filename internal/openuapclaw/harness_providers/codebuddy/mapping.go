@@ -9,12 +9,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// providerName ProviderEvent 的 provider 命名空间。
-// Python 无对应物（偏差 D-15.22-a）；dsh 同位常量形态参考 mapping.py:37。
-const providerName = "codebuddy"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MappedCodebuddyEvent 一个规约后的 payload 加信封级 provider 关联。
 // Python 无对应物；形态对齐 dsh mapping.py:54-61 MappedDshEvent。
 type MappedCodebuddyEvent struct {
@@ -59,6 +53,12 @@ type CodebuddyTurnAccumulator struct {
 	costMicros int64
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// providerName ProviderEvent 的 provider 命名空间。
+// Python 无对应物（偏差 D-15.22-a）；dsh 同位常量形态参考 mapping.py:37。
+const providerName = "codebuddy"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewCodebuddyTurnAccumulator 构造 accumulator。
 func NewCodebuddyTurnAccumulator(turnID, rootSessionID string) *CodebuddyTurnAccumulator {
 	return &CodebuddyTurnAccumulator{
@@ -223,6 +223,7 @@ func (a *CodebuddyTurnAccumulator) finalOutput(frame WireFrame) any {
 	return a.lastTextOutput
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // metaTurnUsageTotal 从 _meta 提取 codebuddy.ai/turnUsage.total。
 func metaTurnUsageTotal(meta map[string]any) map[string]any {
 	if meta == nil {

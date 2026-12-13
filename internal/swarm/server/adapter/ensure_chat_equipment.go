@@ -22,10 +22,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/equipment"
 )
 
-// skipExtensionModes 跳过装备装配的模式（对齐 Python _SKIP_EXTENSION_MODES；
-// team.* 模式由 schema.IsTeamMode 统一判定，此处仅保留 auto_harness 单例）。
-var skipExtensionModes = map[string]bool{"auto_harness": true}
-
 // loadedTemplateEntry 当前挂载的本地专家模板三元组。
 // 对齐 Python: _loaded_agent_template (name, record, version)（interface_deep.py:2248）。
 type loadedTemplateEntry struct {
@@ -34,6 +30,12 @@ type loadedTemplateEntry struct {
 	Version string
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// skipExtensionModes 跳过装备装配的模式（对齐 Python _SKIP_EXTENSION_MODES；
+// team.* 模式由 schema.IsTeamMode 统一判定，此处仅保留 auto_harness 单例）。
+var skipExtensionModes = map[string]bool{"auto_harness": true}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // jsonUnmarshalParams 把 chat.send params（json.RawMessage）还原为 map。
 func jsonUnmarshalParams(raw json.RawMessage, out *map[string]any) error {
 	return json.Unmarshal(raw, out)

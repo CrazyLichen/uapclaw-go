@@ -13,28 +13,6 @@ package sourceloc
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// SourceLocator 类型常量（对齐 WeKnora types.SourceLocator 语义子集）
-const (
-	// LocatorTypeText pdf 文本锚（页码+行级 bbox）
-	LocatorTypeText = "text"
-	// LocatorTypeImage 图片锚（caption 块宿主：pdf=图片 placement bbox）
-	LocatorTypeImage = "image"
-	// LocatorTypeDocx docx 正文块号锚（2026-12-12 对齐 WeKnora
-	// SourceLocatorDocx："docx"；旧值 "paragraph" 摘除，不做历史库兼容）
-	LocatorTypeDocx = "docx"
-	// LocatorTypeCharRange 字符区间锚（txt/md）
-	LocatorTypeCharRange = "char_range"
-	// LocatorTypeSlide pptx 幻灯片页锚（31.5f：对齐 WeKnora SourceLocatorSlide）
-	LocatorTypeSlide = "slide"
-	// LocatorTypeSheet xlsx/csv 工作表行区间锚（31.5f：对齐 WeKnora SourceLocatorSheet）
-	LocatorTypeSheet = "sheet"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// BBox 页面矩形 [x0, y0, x1, y1]，PDF points（左上原点，y 向下）
-type BBox [4]float64
-
 // PageWord 页内单词：文本 + 词框 + 全文区间（parser 组装期计算）
 type PageWord struct {
 	// Text 单词文本
@@ -149,3 +127,25 @@ type SourceLocator struct {
 	// Quote 引用原文（WeKnora 同款：前端高亮时页内定位句子）
 	Quote string `json:"quote,omitempty"`
 }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// BBox 页面矩形 [x0, y0, x1, y1]，PDF points（左上原点，y 向下）
+type BBox [4]float64
+
+// ──────────────────────────── 常量 ────────────────────────────
+// SourceLocator 类型常量（对齐 WeKnora types.SourceLocator 语义子集）
+const (
+	// LocatorTypeText pdf 文本锚（页码+行级 bbox）
+	LocatorTypeText = "text"
+	// LocatorTypeImage 图片锚（caption 块宿主：pdf=图片 placement bbox）
+	LocatorTypeImage = "image"
+	// LocatorTypeDocx docx 正文块号锚（2026-12-12 对齐 WeKnora
+	// SourceLocatorDocx："docx"；旧值 "paragraph" 摘除，不做历史库兼容）
+	LocatorTypeDocx = "docx"
+	// LocatorTypeCharRange 字符区间锚（txt/md）
+	LocatorTypeCharRange = "char_range"
+	// LocatorTypeSlide pptx 幻灯片页锚（31.5f：对齐 WeKnora SourceLocatorSlide）
+	LocatorTypeSlide = "slide"
+	// LocatorTypeSheet xlsx/csv 工作表行区间锚（31.5f：对齐 WeKnora SourceLocatorSheet）
+	LocatorTypeSheet = "sheet"
+)

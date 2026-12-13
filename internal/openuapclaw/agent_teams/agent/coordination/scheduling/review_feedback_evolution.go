@@ -31,24 +31,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// SkillCreationEvents 事件组名。
-	// Python: SKILL_CREATION_EVENTS (review_feedback_evolution.py L32)。
-	SkillCreationEvents = "skill_creation"
-
-	// maxAggregatedFeedbackChars 汇总反馈截断上限。
-	maxAggregatedFeedbackChars = 12000
-)
-
-// safeMemberNamePattern 安全成员名。
-// Python: _SAFE_MEMBER_NAME (review_feedback_evolution.py L34)。
-var safeMemberNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// TeamReviewRailProvider 协调器的 rail 提供者（窄接口，*evolution.TeamSkillEvolutionRail 满足）。
-type TeamReviewRailProvider func() TeamEvolutionRailLike
-
 // TeamEvolutionRailLike 协调器消费的团队 rail 面。
 type TeamEvolutionRailLike interface {
 	// ReviewStore 演进存储（证据面）。
@@ -66,9 +48,6 @@ type TeamEvolutionRailLike interface {
 	// RailDrainApprovalEvents 排干待审批事件。
 	RailDrainApprovalEvents() []map[string]any
 }
-
-// checkpointingStore 别名（证据面直接用具体存储类型）。
-type checkpointingStore = checkpointing.EvolutionStore
 
 // TaskFeedbackObservation 保留到终态聚合的一条任务反馈观察。
 // Python: TaskFeedbackObservation (review_feedback_evolution.py L44-54)。
@@ -113,8 +92,36 @@ type ReviewFeedbackEvolutionCoordinator struct {
 	newSkillPatternCursor int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// modelLLMFace llm.Model → signal.ReviewFeedbackLLM 适配器。
+type modelLLMFace struct{ model *llm.Model }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// TeamReviewRailProvider 协调器的 rail 提供者（窄接口，*evolution.TeamSkillEvolutionRail 满足）。
+type TeamReviewRailProvider func() TeamEvolutionRailLike
+
+// checkpointingStore 别名（证据面直接用具体存储类型）。
+type checkpointingStore = checkpointing.EvolutionStore
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// SkillCreationEvents 事件组名。
+	// Python: SKILL_CREATION_EVENTS (review_feedback_evolution.py L32)。
+	SkillCreationEvents = "skill_creation"
+
+	// maxAggregatedFeedbackChars 汇总反馈截断上限。
+	maxAggregatedFeedbackChars = 12000
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// safeMemberNamePattern 安全成员名。
+// Python: _SAFE_MEMBER_NAME (review_feedback_evolution.py L34)。
+var safeMemberNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// nonWordPattern 非单词字符（Unicode 感知——Python \w 含 Unicode 字母/数字，
+// Go RE2 的 \w 仅 ASCII，需显式补 \p{L}\p{N}）。
+var nonWordPattern = regexp.MustCompile(`[^\w\p{L}\p{N}]+`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewReviewFeedbackEvolutionCoordinator 构造协调器。
 // Python: __init__ (review_feedback_evolution.py L78-103)。
 func NewReviewFeedbackEvolutionCoordinator(sessionID, teamID string, railProvider TeamReviewRailProvider, enabled bool, minConfidence float64) *ReviewFeedbackEvolutionCoordinator {
@@ -384,6 +391,7 @@ func (c *ReviewFeedbackEvolutionCoordinator) confidenceThreshold() float64 {
 	return c.minConfidence
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // taskObjectiveOf payload 任务目标（title+content）。
 // Python: _task_objective。
 func taskObjectiveOf(payload map[string]any) string {
@@ -551,13 +559,6 @@ func int64OfAny(value any) int64 {
 		return 0
 	}
 }
-
-// nonWordPattern 非单词字符（Unicode 感知——Python \w 含 Unicode 字母/数字，
-// Go RE2 的 \w 仅 ASCII，需显式补 \p{L}\p{N}）。
-var nonWordPattern = regexp.MustCompile(`[^\w\p{L}\p{N}]+`)
-
-// modelLLMFace llm.Model → signal.ReviewFeedbackLLM 适配器。
-type modelLLMFace struct{ model *llm.Model }
 
 func newModelLLMFace(model *llm.Model) signal.ReviewFeedbackLLM { return &modelLLMFace{model: model} }
 

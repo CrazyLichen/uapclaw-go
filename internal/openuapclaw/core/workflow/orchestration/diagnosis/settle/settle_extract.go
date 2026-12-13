@@ -15,21 +15,6 @@ import (
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
-const logComponentSettle = logger.ComponentAgentCore
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// extractPrompt 摘要五项抽取提示词（spec 31.8 决议 6：一次 LLM 调用五项输出；
-// 31.6b 迁 diagnosis/prompts 模板包 settle_extract_zh.md——workspace 覆盖目录
-// 同名替换，embed 兜底；triples 由模型按结论内容自行取舍——business 无根因时
-// 可能只产方案/影响边，决议 3"产出边由内容决定"。
-// 2026-12-16 真模型实测加固（deepseek-v4-1-flash 偶发省略 steps 键）：steps 必填
-// 不可省略。同日拍板：JSON 输出约束走 response_format 协议级结构化输出（见
-// NewExtractRuntime），提示词不再承担格式强制（仅保留五键 schema 描述））。
-var extractPrompt = diagprompts.MustLoad("settle_extract_zh.md")
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ExtractOut 摘要五项抽取输出（spec 31.8 决议 6）。
 type ExtractOut struct {
 	// SymptomBrief 表象摘要（判重聚合、metadata、实体归一比对介质——决议 8）
@@ -51,8 +36,20 @@ type ExtractRuntime struct {
 	invoke func(ctx context.Context, prompt string) (string, error)
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentSettle = logger.ComponentAgentCore
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// extractPrompt 摘要五项抽取提示词（spec 31.8 决议 6：一次 LLM 调用五项输出；
+// 31.6b 迁 diagnosis/prompts 模板包 settle_extract_zh.md——workspace 覆盖目录
+// 同名替换，embed 兜底；triples 由模型按结论内容自行取舍——business 无根因时
+// 可能只产方案/影响边，决议 3"产出边由内容决定"。
+// 2026-12-16 真模型实测加固（deepseek-v4-1-flash 偶发省略 steps 键）：steps 必填
+// 不可省略。同日拍板：JSON 输出约束走 response_format 协议级结构化输出（见
+// NewExtractRuntime），提示词不再承担格式强制（仅保留五键 schema 描述））。
+var extractPrompt = diagprompts.MustLoad("settle_extract_zh.md")
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewExtractRuntime 装配构造（文本消息一次 Invoke，guidance 同款形态）。
 // 2026-12-16 拍板：结构化抽取走 response_format（OpenAI json_object——协议级
 // 约束，不依赖提示词格式要求——prompt 约束不稳定）；llmjson 修复链保留作兜底。
@@ -139,7 +136,6 @@ func (r *ExtractRuntime) ExtractFive(ctx context.Context, caseText string,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // conclusionRef 参照段单行组装（值为空跳过——不产裸标签行，BuildCaseText.add 同语义）
 func conclusionRef(label, value string) string {
 	if t := strings.TrimSpace(value); t != "" {

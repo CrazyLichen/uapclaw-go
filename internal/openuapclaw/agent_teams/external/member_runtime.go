@@ -40,45 +40,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 团队 MCP server 的逻辑名（cli_agent/__init__.py:24）。
-// Python: TEAM_MCP_SERVER_NAME
-const TeamMCPServerName = "openuapclaw-team"
-
-const (
-	// harness 私有事件主题 + 命名空间（member_runtime.py:88-90）。
-	// Python: _EVENT_STATE/_EVENT_ROUND/_EVENT_NAMESPACE
-	eventStateTopicMR = "harness.state"
-	eventRoundTopicMR = "harness.round"
-	eventNamespaceMR  = "external_harness_runtime"
-
-	// 成员会话状态键与子键（member_runtime.py:91-93）。
-	// Python: _EXTERNAL_RUNTIME_STATE_KEY/_EXTERNAL_BACKEND_KEY/_EXTERNAL_CHECKPOINT_KEY
-	externalRuntimeStateKey = "external_runtime"
-	externalBackendKey      = "backend"
-	externalCheckpointKey   = "checkpoint"
-
-	// 携带成员实际运行模型的 provider 事件（member_runtime.py:100-101）：
-	// Codex harness 经 session/model_changed 宣告线程模型，Claude CLI 在每条
-	// system/init 消息里报告其服务的模型。
-	// Python: _MODEL_CHANGED_EVENT/_SYSTEM_INIT_EVENT
-	modelChangedEvent = "session/model_changed"
-	systemInitEvent   = "system/init"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ContextFactory 由团队会话解析 HarnessContext 的工厂（Python 上下文可以是
-// 现成 HarnessContext 或工厂；Go 统一为工厂，现成上下文由调用方包一层）。
-//
-// Python: ContextFactory (member_runtime.py:103)
-type ContextFactory func(teamSession any) (*harness_protocol.HarnessContext, error)
-
-// PromoteFallbackModel 持久化 provider 认证回退的晋升回调；返回 true 表示
-// 回退已获批准。
-//
-// Python: PromoteFallbackModel (member_runtime.py:107)
-type PromoteFallbackModel func(ctx context.Context) (bool, error)
-
 // memberSessionCommitter 成员会话的 commit 面（SessionFacade 未含 Commit；
 // Python member_session.commit 的 Go 等价由具体会话类型提供）。
 type memberSessionCommitter interface {
@@ -109,41 +70,6 @@ type MemberSessionCheckpointSink struct {
 	memberSession sessioninterfaces.SessionFacade
 	// backend 拥有 checkpoint 的后端名
 	backend string
-}
-
-// NewMemberSessionCheckpointSink 绑定成员会话与后端名。
-// Python: _MemberSessionCheckpointSink.__init__ (member_runtime.py:127)
-func NewMemberSessionCheckpointSink(memberSession sessioninterfaces.SessionFacade, backend string) *MemberSessionCheckpointSink {
-	return &MemberSessionCheckpointSink{memberSession: memberSession, backend: backend}
-}
-
-// Save 把 checkpoint 写进成员会话状态并提交。
-// reason 与 expectedStorageRevision 在 Python 侧同样被显式忽略（:138）。
-//
-// Python: _MemberSessionCheckpointSink.save (member_runtime.py:131)
-func (s *MemberSessionCheckpointSink) Save(
-	checkpoint *harness_protocol.HarnessCheckpoint,
-	reason harness_protocol.CheckpointReason,
-	expectedStorageRevision string,
-) (harness_protocol.CheckpointSaveReceipt, error) {
-	_ = reason
-	_ = expectedStorageRevision
-	s.memberSession.UpdateState(map[string]any{
-		externalRuntimeStateKey: map[string]any{
-			externalBackendKey:    s.backend,
-			externalCheckpointKey: CheckpointToDict(checkpoint),
-		},
-	})
-	if committer, ok := s.memberSession.(memberSessionCommitter); ok {
-		if err := committer.Commit(context.Background()); err != nil {
-			return harness_protocol.CheckpointSaveReceipt{}, err
-		}
-	}
-	return harness_protocol.CheckpointSaveReceipt{
-		CheckpointID:    checkpoint.CheckpointID,
-		Sequence:        checkpoint.Sequence,
-		StorageRevision: checkpoint.CheckpointID,
-	}, nil
 }
 
 // ExternalHarnessMemberRuntimeOptions 构造选项（Python __init__ 关键字参数）。
@@ -248,6 +174,81 @@ type ExternalHarnessMemberRuntime struct {
 	outputsOnce sync.Once
 	outputsCh   chan stream.OutputSchema
 	outputsStop chan struct{}
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ContextFactory 由团队会话解析 HarnessContext 的工厂（Python 上下文可以是
+// 现成 HarnessContext 或工厂；Go 统一为工厂，现成上下文由调用方包一层）。
+//
+// Python: ContextFactory (member_runtime.py:103)
+type ContextFactory func(teamSession any) (*harness_protocol.HarnessContext, error)
+
+// PromoteFallbackModel 持久化 provider 认证回退的晋升回调；返回 true 表示
+// 回退已获批准。
+//
+// Python: PromoteFallbackModel (member_runtime.py:107)
+type PromoteFallbackModel func(ctx context.Context) (bool, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 团队 MCP server 的逻辑名（cli_agent/__init__.py:24）。
+// Python: TEAM_MCP_SERVER_NAME
+const TeamMCPServerName = "openuapclaw-team"
+
+const (
+	// harness 私有事件主题 + 命名空间（member_runtime.py:88-90）。
+	// Python: _EVENT_STATE/_EVENT_ROUND/_EVENT_NAMESPACE
+	eventStateTopicMR = "harness.state"
+	eventRoundTopicMR = "harness.round"
+	eventNamespaceMR  = "external_harness_runtime"
+
+	// 成员会话状态键与子键（member_runtime.py:91-93）。
+	// Python: _EXTERNAL_RUNTIME_STATE_KEY/_EXTERNAL_BACKEND_KEY/_EXTERNAL_CHECKPOINT_KEY
+	externalRuntimeStateKey = "external_runtime"
+	externalBackendKey      = "backend"
+	externalCheckpointKey   = "checkpoint"
+
+	// 携带成员实际运行模型的 provider 事件（member_runtime.py:100-101）：
+	// Codex harness 经 session/model_changed 宣告线程模型，Claude CLI 在每条
+	// system/init 消息里报告其服务的模型。
+	// Python: _MODEL_CHANGED_EVENT/_SYSTEM_INIT_EVENT
+	modelChangedEvent = "session/model_changed"
+	systemInitEvent   = "system/init"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewMemberSessionCheckpointSink 绑定成员会话与后端名。
+// Python: _MemberSessionCheckpointSink.__init__ (member_runtime.py:127)
+func NewMemberSessionCheckpointSink(memberSession sessioninterfaces.SessionFacade, backend string) *MemberSessionCheckpointSink {
+	return &MemberSessionCheckpointSink{memberSession: memberSession, backend: backend}
+}
+
+// Save 把 checkpoint 写进成员会话状态并提交。
+// reason 与 expectedStorageRevision 在 Python 侧同样被显式忽略（:138）。
+//
+// Python: _MemberSessionCheckpointSink.save (member_runtime.py:131)
+func (s *MemberSessionCheckpointSink) Save(
+	checkpoint *harness_protocol.HarnessCheckpoint,
+	reason harness_protocol.CheckpointReason,
+	expectedStorageRevision string,
+) (harness_protocol.CheckpointSaveReceipt, error) {
+	_ = reason
+	_ = expectedStorageRevision
+	s.memberSession.UpdateState(map[string]any{
+		externalRuntimeStateKey: map[string]any{
+			externalBackendKey:    s.backend,
+			externalCheckpointKey: CheckpointToDict(checkpoint),
+		},
+	})
+	if committer, ok := s.memberSession.(memberSessionCommitter); ok {
+		if err := committer.Commit(context.Background()); err != nil {
+			return harness_protocol.CheckpointSaveReceipt{}, err
+		}
+	}
+	return harness_protocol.CheckpointSaveReceipt{
+		CheckpointID:    checkpoint.CheckpointID,
+		Sequence:        checkpoint.Sequence,
+		StorageRevision: checkpoint.CheckpointID,
+	}, nil
 }
 
 // NewExternalHarnessMemberRuntime 构造 runtime 并组装 HarnessIOAdapter。
@@ -1139,8 +1140,7 @@ func (r *ExternalHarnessMemberRuntime) Workspace() any { return nil }
 // Python: sys_operation property (member_runtime.py:1022)
 func (r *ExternalHarnessMemberRuntime) SysOperation() any { return nil }
 
-// ──────────────────────────── 非导出函数（纯助手） ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // memberRoundKind 把协议轮次事件种类映射到团队轮次词汇。
 // Python: _member_round_kind (member_runtime.py:1039)
 func memberRoundKind(kind harness_protocol.TurnEventKind) string {

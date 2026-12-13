@@ -32,15 +32,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// logComponent RSI evaluator 日志组件。
-const logComponent = logger.ComponentAgentCore
-
-// pipefailPrefix bash 管道失败前缀。
-// Python: runtime_adapters.py:99 "set -o pipefail;"
-const pipefailPrefix = "set -o pipefail;"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RSIBashToolDecorator 保序 bash 工具装饰器：管道中保留生产者失败。
 // Python: runtime_adapters.py:86-102 RSIBashTool（仅覆写 invoke；pipefail=false
 // 时行为与基类 BashTool 完全一致）。
@@ -51,6 +42,89 @@ type RSIBashToolDecorator struct {
 	pipefail bool
 }
 
+// RSISysOperationRail 以 RSI 评估策略挂载上游系统操作工具。
+// Python: runtime_adapters.py:105-167 RSISysOperationRail（继承 SysOperationRail，
+// 覆写 init；Go 经基类扩展点 shellOnly/allowShell/bashDecorator 表达覆写差异）。
+type RSISysOperationRail struct {
+	rails.SysOperationRail
+}
+
+// RSITrajectoryRail 保持采集质量对评估证据消费方可见的轨迹轨道。
+// Python: runtime_adapters.py:46-84 RSITrajectoryRail(TrajectoryRail)——
+// capture_issues 采集 + model/tool 调用计数。Go 侧基座计数与 issues 经
+// CaptureIssueObserver 可选接口回调，本轨道以 ext 包装实现观察
+// （与 EvolutionRail ext 设计同源偏差，Python 为方法覆写）。
+// 生产消费方：per-case 归档轨迹进诊断库（25.2b 登记），供 17.4b1 读件层读证据。
+type RSITrajectoryRail struct {
+	*evolution.TrajectoryRail
+	// issuesMu 采集质量问题集合锁
+	issuesMu sync.Mutex
+	// captureIssues 采集质量问题码集合（Python self.capture_issues set[str]）
+	captureIssues map[string]struct{}
+	// modelCallCount 模型调用计数（Python self.model_call_count）
+	modelCallCount int
+	// toolCallCount 工具调用计数（Python self.tool_call_count）
+	toolCallCount int
+}
+
+// rsiTrajectoryExt RSITrajectoryRail 的 ext 包装：issues 观察 + 计数，
+// 其余委托 TrajectoryRail 自带的归档包装。
+type rsiTrajectoryExt struct {
+	inner evolution.EvolutionExtension
+	rail  *RSITrajectoryRail
+}
+
+// RSISkillUseRail 把上游 SkillUseRail 适配到 RSI 的度量交付协议。
+// Python: runtime_adapters.py:170-446 RSISkillUseRail(SkillUseRail)——
+// 任务启动路由触发 + skill_tool SKILL.md 载入的活动技能附件协议。
+// 偏差登记：Python 为子类覆写；Go Final 回调映射下经 GetCallbacks 覆盖注册
+// 本轨道的 BeforeInvoke/AfterInvoke/AfterToolCall（与 AgentModeRail 同款）。
+type RSISkillUseRail struct {
+	*skillsrail.SkillUseRail
+	// triggerAtTaskStart 任务启动即触发技能路由（Python self.trigger_at_task_start）
+	triggerAtTaskStart bool
+	// runtimeSkillTool 运行时技能工具（Python self._runtime_skill_tool）
+	runtimeSkillTool *skilltools.SkillTool
+	// evidenceMu 证据字段锁
+	evidenceMu sync.Mutex
+	// taskTriggerEvidence 任务触发证据（Python self._task_trigger_evidence）
+	taskTriggerEvidence map[string]any
+	// taskSkillLoads 任务内技能载入记录（Python self._task_skill_loads）
+	taskSkillLoads []map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// AgentInvokeFunc 单次 agent 调用的注入缝（绑定 agent/session 后的 Runner 调用）。
+// 偏差登记：Python run_agent_with_empty_response_recovery(agent, inputs, *, session)
+// 内部直接调 Runner.run_agent；Go Runner.RunAgent 签名含 AgentRef/SessionRef/
+// modelCtx/envs，闭包注入以对齐调用方装配（17.6b case_backend 接线）。
+type AgentInvokeFunc func(ctx context.Context, inputs map[string]any) (map[string]any, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent RSI evaluator 日志组件。
+const logComponent = logger.ComponentAgentCore
+
+// pipefailPrefix bash 管道失败前缀。
+// Python: runtime_adapters.py:99 "set -o pipefail;"
+const pipefailPrefix = "set -o pipefail;"
+
+const (
+	// activeSkillSection 活动技能附件节名（Python: _ACTIVE_SKILL_SECTION）。
+	activeSkillSection = "rsi.active_skill"
+	// activeSkillSectionsKey ctx.extra 内跟踪的活动节键（Python: "_rsi_active_skill_sections"）。
+	activeSkillSectionsKey = "_rsi_active_skill_sections"
+	// activeSkillSource 附件来源（Python add_section source="rsi.skill_delivery"）。
+	activeSkillSource = "rsi.skill_delivery"
+	// activeSkillPriority 附件优先级（Python add_section priority=35）。
+	activeSkillPriority = 35
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var _ evolution.EvolutionExtension = (*rsiTrajectoryExt)(nil)
+
+var _ evolution.CaptureIssueObserver = (*rsiTrajectoryExt)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRSIBashToolDecorator 包装基类 bash 工具。
 // Python: runtime_adapters.py:89-91 RSIBashTool.__init__
 func NewRSIBashToolDecorator(wrapped tool.Tool, pipefail bool) *RSIBashToolDecorator {
@@ -98,15 +172,6 @@ func (d *RSIBashToolDecorator) Invoke(ctx context.Context, inputs map[string]any
 	return d.Wrapped.Invoke(ctx, adapted, opts...)
 }
 
-// RSISysOperationRail 以 RSI 评估策略挂载上游系统操作工具。
-// Python: runtime_adapters.py:105-167 RSISysOperationRail（继承 SysOperationRail，
-// 覆写 init；Go 经基类扩展点 shellOnly/allowShell/bashDecorator 表达覆写差异）。
-type RSISysOperationRail struct {
-	rails.SysOperationRail
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewRSISysOperationRail 创建 RSI 系统操作护栏。
 // Python: runtime_adapters.py:108-119 RSISysOperationRail.__init__
 // （shell_only/bash_pipefail/allow_shell 为 RSI 专属；其余 kwargs 透传基类）。
@@ -123,36 +188,6 @@ func NewRSISysOperationRail(shellOnly, bashPipefail, allowShell bool, baseOpts .
 	opts = append(opts, baseOpts...)
 	return &RSISysOperationRail{SysOperationRail: *rails.NewSysOperationRail(opts...)}
 }
-
-// ──────────────────────────── RSITrajectoryRail（17.6a / 25.2b 兑现） ────────────────────────────
-
-// RSITrajectoryRail 保持采集质量对评估证据消费方可见的轨迹轨道。
-// Python: runtime_adapters.py:46-84 RSITrajectoryRail(TrajectoryRail)——
-// capture_issues 采集 + model/tool 调用计数。Go 侧基座计数与 issues 经
-// CaptureIssueObserver 可选接口回调，本轨道以 ext 包装实现观察
-// （与 EvolutionRail ext 设计同源偏差，Python 为方法覆写）。
-// 生产消费方：per-case 归档轨迹进诊断库（25.2b 登记），供 17.4b1 读件层读证据。
-type RSITrajectoryRail struct {
-	*evolution.TrajectoryRail
-	// issuesMu 采集质量问题集合锁
-	issuesMu sync.Mutex
-	// captureIssues 采集质量问题码集合（Python self.capture_issues set[str]）
-	captureIssues map[string]struct{}
-	// modelCallCount 模型调用计数（Python self.model_call_count）
-	modelCallCount int
-	// toolCallCount 工具调用计数（Python self.tool_call_count）
-	toolCallCount int
-}
-
-// rsiTrajectoryExt RSITrajectoryRail 的 ext 包装：issues 观察 + 计数，
-// 其余委托 TrajectoryRail 自带的归档包装。
-type rsiTrajectoryExt struct {
-	inner evolution.EvolutionExtension
-	rail  *RSITrajectoryRail
-}
-
-var _ evolution.EvolutionExtension = (*rsiTrajectoryExt)(nil)
-var _ evolution.CaptureIssueObserver = (*rsiTrajectoryExt)(nil)
 
 // NewRSITrajectoryRail 创建 RSI 轨迹轨道。
 // Python: runtime_adapters.py:50-62 __init__（trajectory_span_processor/
@@ -256,14 +291,6 @@ func (r *RSITrajectoryRail) ToolCallCount() int {
 	return r.toolCallCount
 }
 
-// ──────────────────────────── 空响应恢复（17.6a） ────────────────────────────
-
-// AgentInvokeFunc 单次 agent 调用的注入缝（绑定 agent/session 后的 Runner 调用）。
-// 偏差登记：Python run_agent_with_empty_response_recovery(agent, inputs, *, session)
-// 内部直接调 Runner.run_agent；Go Runner.RunAgent 签名含 AgentRef/SessionRef/
-// modelCtx/envs，闭包注入以对齐调用方装配（17.6b case_backend 接线）。
-type AgentInvokeFunc func(ctx context.Context, inputs map[string]any) (map[string]any, error)
-
 // RunAgentWithEmptyResponseRecovery 无可行动输出时重跑一次 RSI 评估 invoke。
 // Python: runtime_adapters.py:447-470 run_agent_with_empty_response_recovery。
 func RunAgentWithEmptyResponseRecovery(ctx context.Context, invoke AgentInvokeFunc,
@@ -281,74 +308,6 @@ func RunAgentWithEmptyResponseRecovery(ctx context.Context, invoke AgentInvokeFu
 			"Do not restart the analysis. Apply the smallest justified workspace " +
 			"edit now, then run the acceptance probe."),
 	})
-}
-
-// responseText 递归抽取响应文本（Python: runtime_adapters.py:473-487
-// _response_text——output/content/response/result 四键递归，dict 无命中键时
-// JSON 序列化，None→空串）。
-func responseText(value any) string {
-	switch v := value.(type) {
-	case nil:
-		return ""
-	case string:
-		return v
-	case map[string]any:
-		if v == nil {
-			// Python None 等价物（类型化 nil map 不落入 dict 键循环）。
-			return ""
-		}
-		recognized := false
-		for _, key := range []string{"output", "content", "response", "result"} {
-			if inner, exists := v[key]; exists {
-				recognized = true
-				if text := responseText(inner); text != "" {
-					return text
-				}
-			}
-		}
-		if !recognized {
-			raw, err := json.Marshal(v)
-			if err != nil {
-				return fmt.Sprint(v)
-			}
-			return string(raw)
-		}
-		return ""
-	default:
-		return fmt.Sprint(v)
-	}
-}
-
-// ──────────────────────────── RSISkillUseRail（17.6a） ────────────────────────────
-
-const (
-	// activeSkillSection 活动技能附件节名（Python: _ACTIVE_SKILL_SECTION）。
-	activeSkillSection = "rsi.active_skill"
-	// activeSkillSectionsKey ctx.extra 内跟踪的活动节键（Python: "_rsi_active_skill_sections"）。
-	activeSkillSectionsKey = "_rsi_active_skill_sections"
-	// activeSkillSource 附件来源（Python add_section source="rsi.skill_delivery"）。
-	activeSkillSource = "rsi.skill_delivery"
-	// activeSkillPriority 附件优先级（Python add_section priority=35）。
-	activeSkillPriority = 35
-)
-
-// RSISkillUseRail 把上游 SkillUseRail 适配到 RSI 的度量交付协议。
-// Python: runtime_adapters.py:170-446 RSISkillUseRail(SkillUseRail)——
-// 任务启动路由触发 + skill_tool SKILL.md 载入的活动技能附件协议。
-// 偏差登记：Python 为子类覆写；Go Final 回调映射下经 GetCallbacks 覆盖注册
-// 本轨道的 BeforeInvoke/AfterInvoke/AfterToolCall（与 AgentModeRail 同款）。
-type RSISkillUseRail struct {
-	*skillsrail.SkillUseRail
-	// triggerAtTaskStart 任务启动即触发技能路由（Python self.trigger_at_task_start）
-	triggerAtTaskStart bool
-	// runtimeSkillTool 运行时技能工具（Python self._runtime_skill_tool）
-	runtimeSkillTool *skilltools.SkillTool
-	// evidenceMu 证据字段锁
-	evidenceMu sync.Mutex
-	// taskTriggerEvidence 任务触发证据（Python self._task_trigger_evidence）
-	taskTriggerEvidence map[string]any
-	// taskSkillLoads 任务内技能载入记录（Python self._task_skill_loads）
-	taskSkillLoads []map[string]any
 }
 
 // NewRSISkillUseRail 创建 RSI 技能使用护栏。
@@ -701,7 +660,42 @@ func (r *RSISkillUseRail) clearActiveSkillAttachment(cbc *agentinterfaces.AgentC
 	}
 }
 
-// ──────────────────────────── 非导出助手（Python 静态方法） ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// responseText 递归抽取响应文本（Python: runtime_adapters.py:473-487
+// _response_text——output/content/response/result 四键递归，dict 无命中键时
+// JSON 序列化，None→空串）。
+func responseText(value any) string {
+	switch v := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return v
+	case map[string]any:
+		if v == nil {
+			// Python None 等价物（类型化 nil map 不落入 dict 键循环）。
+			return ""
+		}
+		recognized := false
+		for _, key := range []string{"output", "content", "response", "result"} {
+			if inner, exists := v[key]; exists {
+				recognized = true
+				if text := responseText(inner); text != "" {
+					return text
+				}
+			}
+		}
+		if !recognized {
+			raw, err := json.Marshal(v)
+			if err != nil {
+				return fmt.Sprint(v)
+			}
+			return string(raw)
+		}
+		return ""
+	default:
+		return fmt.Sprint(v)
+	}
+}
 
 // taskQuery 任务查询规范化（Python: runtime_adapters.py:380-388 _task_query——
 // dict 时 JSON 序列化 sort_keys）。

@@ -16,6 +16,35 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// ShowAgentTemplate 模板详情卡；缺失/损坏返回 nil。
+// Python: show_agent_template (:2752-2769) + _build_show_card (:830-881)。
+func ShowAgentTemplate(name string) map[string]any {
+	pkgDir, source, ok := resolveShowPackageDir(name, "agent_template")
+	if !ok {
+		return nil
+	}
+	market := marketplaceIndex(ReadAgentTemplateMarketplaceEntries())
+	return buildShowCard(pkgDir, "agent_template", market[filepath.Base(pkgDir)], source)
+}
+
+// ShowAgentGroup 分组详情卡；缺失/损坏返回 nil（列表同等严格）。
+// Python: show_agent_group (:2667-2693) + _build_agent_group_card(include_details=True)
+// + disabledRuntimes 附加段。
+func ShowAgentGroup(name string) map[string]any {
+	pkgDir, source, ok := resolveShowPackageDir(name, "agent_group")
+	if !ok {
+		return nil
+	}
+	market := marketplaceIndex(ReadAgentGroupMarketplaceEntries())
+	card, err := BuildAgentGroupCard(pkgDir, source, market[filepath.Base(pkgDir)], experts.LoadAgentGroupPackageBundle, true)
+	if err != nil {
+		return nil
+	}
+	card["disabledRuntimes"] = disabledAgentGroupRuntimes(pkgDir)
+	return card
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // resolveShowPackageDir show 解析顺序 local → built_in → resources；冲突报错。
 // Python: _resolve_show_package_dir (:973-1010)。非法名（reject 失败）返回 nil。
 func resolveShowPackageDir(name, kindLabel string) (string, string, bool) {
@@ -278,36 +307,6 @@ func readAgentTemplatePersona(pkgDir string) string {
 	return string(data)
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// ShowAgentTemplate 模板详情卡；缺失/损坏返回 nil。
-// Python: show_agent_template (:2752-2769) + _build_show_card (:830-881)。
-func ShowAgentTemplate(name string) map[string]any {
-	pkgDir, source, ok := resolveShowPackageDir(name, "agent_template")
-	if !ok {
-		return nil
-	}
-	market := marketplaceIndex(ReadAgentTemplateMarketplaceEntries())
-	return buildShowCard(pkgDir, "agent_template", market[filepath.Base(pkgDir)], source)
-}
-
-// ShowAgentGroup 分组详情卡；缺失/损坏返回 nil（列表同等严格）。
-// Python: show_agent_group (:2667-2693) + _build_agent_group_card(include_details=True)
-// + disabledRuntimes 附加段。
-func ShowAgentGroup(name string) map[string]any {
-	pkgDir, source, ok := resolveShowPackageDir(name, "agent_group")
-	if !ok {
-		return nil
-	}
-	market := marketplaceIndex(ReadAgentGroupMarketplaceEntries())
-	card, err := BuildAgentGroupCard(pkgDir, source, market[filepath.Base(pkgDir)], experts.LoadAgentGroupPackageBundle, true)
-	if err != nil {
-		return nil
-	}
-	card["disabledRuntimes"] = disabledAgentGroupRuntimes(pkgDir)
-	return card
-}
-
 // loadGroupBundle show 卡的 bundle 装载（Python load_agent_group_package_bundle）。
 func loadGroupBundle(pkgDir string) (*experts.LoadedAgentGroupPackage, error) {
 	return experts.LoadAgentGroupPackageBundle(pkgDir)
@@ -335,8 +334,6 @@ func disabledAgentGroupRuntimes(pkgDir string) []string {
 	}
 	return disabled
 }
-
-// ──────────────────────────── buildShowCard ────────────────────────────
 
 // buildShowCard 详情卡（无 components；skills/tools/rails/mcps 投影）。
 // Python: _build_show_card (:830-881)。
@@ -398,8 +395,6 @@ func buildShowCard(pkgDir, packageType string, marketplace map[string]any, sourc
 	}
 	return card
 }
-
-// ──────────────────────────── 非导出助手 ────────────────────────────
 
 // readPackageManifestForShow show 卡读 manifest（nil 透传）。
 func readPackageManifestForShow(pkgDir string) map[string]any {

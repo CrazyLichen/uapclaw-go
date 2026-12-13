@@ -15,6 +15,17 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ConfirmNode 统一确认节点（spec 31.7 §2 四步执行体；零路由逻辑——路由归
+// NewConfirmRouter 条件边）。产出与确认分离（决议 10）：方案段由上游产出、本
+// 节点只发卡；重放不重播长文。
+type ConfirmNode struct {
+	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法）
+	components.WorkflowComponent
+	// classifier LLM 三态分类客户端（nil = 未配置 → 恒兜底 unresolved_supplement）
+	classifier *IntentClassifier
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// ActionOutSettle 确认解决 → settle（条件边出口动作）
 	ActionOutSettle = "settle"
@@ -27,20 +38,7 @@ const (
 	confirmQuestion = "问题解决了吗？（确认解决请回复 resolved；未解决请直接描述现状）"
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ConfirmNode 统一确认节点（spec 31.7 §2 四步执行体；零路由逻辑——路由归
-// NewConfirmRouter 条件边）。产出与确认分离（决议 10）：方案段由上游产出、本
-// 节点只发卡；重放不重播长文。
-type ConfirmNode struct {
-	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法）
-	components.WorkflowComponent
-	// classifier LLM 三态分类客户端（nil = 未配置 → 恒兜底 unresolved_supplement）
-	classifier *IntentClassifier
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewConfirmNode 构造（classifier 装配侧注入，nil 降级纪律与 VisionExtractor
 // 同款；真实模型接线 ⤴️31.12）
 func NewConfirmNode(cfg *diagstate.WorkflowConfig, classifier *IntentClassifier) *ConfirmNode {
@@ -203,6 +201,7 @@ func (n *ConfirmNode) loadState(sess *session.NodeSessionFacade,
 	return st
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // extractUserInput 恢复应答 → string（形态解包：{"answers": ...} 包装 / 裸 string
 // / 裸 map——kbsearch 恢复解包同款纪律；集成 J-2/J-3 钉死形态）
 func extractUserInput(ans any) string {

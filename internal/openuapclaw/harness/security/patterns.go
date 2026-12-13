@@ -66,7 +66,6 @@ type approvalOverrideSignature struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// wildcardChars 限制性字符类：仅允许命令参数和路径常见字符，
 	// 排除 ; | & ` < > $ 等 shell 元字符防注入。
@@ -75,7 +74,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // 全局 PathMatcher 实例，供 tiered_policy 使用
 // Python: _TIERED_PATH_MATCHER = PathMatcher() (tiered_policy.py L26)
 var tieredPathMatcher = &PathMatcher{pm: PatternMatcher{}}
@@ -105,7 +103,6 @@ var pathApprovalKeys = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // MatchWildcard 通配符匹配。
 //
 // - * → 限制性字符类*（排除 shell 元字符，防命令拼接）
@@ -597,8 +594,121 @@ func (pm *CommandMatcher) MatchCommandAny(patterns []string, command string) boo
 	return false
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// MergeFileGuardAccessAllows 按 (path, action) 写入 file_guard.paths。
+//
+// 这是 HITL「总是允许」的主路径：read 访问只放开 read 轴，write 访问放开
+// read+write（Write⇒Read 蕴含），exec 访问放开 read+exec。避免 read 场景
+// 顺带把 write 也放开。
+//
+// Python: merge_file_guard_access_allows(permissions, accesses) (persist_rule_merge.py L331-351)
+func MergeFileGuardAccessAllows(permissions map[string]any, accesses []PathAction) (map[string]any, bool) {
+	if len(accesses) == 0 {
+		return utils.DeepCopyMap(permissions), false
+	}
+	perms := utils.DeepCopyMap(permissions)
+	wrote := false
+	for _, acc := range accesses {
+		if strings.TrimSpace(acc.Path) == "" {
+			continue
+		}
+		pathNorm := strings.TrimSuffix(strings.ReplaceAll(acc.Path, `\`, "/"), "/")
+		if pathNorm == "" {
+			continue
+		}
+		read, write, execP := axesForFileGuardAction(acc.Action)
+		var did bool
+		perms, did = MergeFileGuardPathRule(perms, pathNorm, read, write, execP, "prefix")
+		wrote = wrote || did
+	}
+	return perms, wrote
+}
 
+// MergeFileGuardPathRule 合并一条 file_guard.paths 规则。
+//
+// 同 path 已存在时按轴「仅向 allow 抬升」，不降级已有 allow/deny；
+// 已存在且结果无变化时返回 (perms, false)。
+//
+// Python: merge_file_guard_path_rule(permissions, path, *, read, write, exec_, match) (persist_rule_merge.py L259-329)
+func MergeFileGuardPathRule(perms map[string]any, pathNorm, read, write, execP, match string) (map[string]any, bool) {
+	if pathNorm == "" {
+		return utils.DeepCopyMap(perms), false
+	}
+	out := utils.DeepCopyMap(perms)
+
+	fg, ok := out["file_guard"].(map[string]any)
+	if !ok {
+		fg = map[string]any{}
+		out["file_guard"] = fg
+	}
+	fg["enabled"] = true
+	paths, ok := fg["paths"].([]any)
+	if !ok {
+		paths = []any{}
+		fg["paths"] = paths
+	}
+
+	for i, item := range paths {
+		existing, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		existingPath, _ := existing["path"].(string)
+		if strings.TrimSuffix(strings.ReplaceAll(existingPath, `\`, "/"), "/") != pathNorm {
+			continue
+		}
+		mergedRead := escalateAxisTowardAllow(existing["read"], read)
+		mergedWrite := escalateAxisTowardAllow(existing["write"], write)
+		mergedExec := escalateAxisTowardAllow(existing["exec"], execP)
+		// Python: existing.get("match", "prefix") or match
+		mergedMatch := "prefix"
+		if m, ok := existing["match"].(string); ok && m != "" {
+			mergedMatch = m
+		} else if match != "" {
+			mergedMatch = match
+		}
+		unchanged := existing["read"] == mergedRead &&
+			existing["write"] == mergedWrite &&
+			existing["exec"] == mergedExec &&
+			stringValue(existing["match"], "prefix") == mergedMatch
+		if unchanged {
+			return out, false
+		}
+		merged := shallowCopyAnyMap(existing)
+		merged["path"] = pathNorm
+		merged["read"] = mergedRead
+		merged["write"] = mergedWrite
+		merged["exec"] = mergedExec
+		merged["match"] = mergedMatch
+		paths[i] = merged
+		// Python 的 spread 会保留 existing 的其他键（如 id / layer）
+		fg["paths"] = paths
+		logger.Info(logComponent).
+			Str("path", pathNorm).
+			Str("read", mergedRead).
+			Str("write", mergedWrite).
+			Str("exec", mergedExec).
+			Msg("permission.merge.file_guard")
+		return out, true
+	}
+
+	paths = append(paths, map[string]any{
+		"path":  pathNorm,
+		"read":  read,
+		"write": write,
+		"exec":  execP,
+		"match": match,
+	})
+	fg["paths"] = paths
+	logger.Info(logComponent).
+		Str("path", pathNorm).
+		Str("read", read).
+		Str("write", write).
+		Str("exec", execP).
+		Msg("permission.merge.file_guard")
+	return out, true
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // resolveDefaultConfigPath 返回默认的 agent 配置文件路径。
 // Python: CONFIG_YAML_PATH = get_config_file()
 func resolveDefaultConfigPath() string {
@@ -878,37 +988,6 @@ func prepareForEvaluation(permissions map[string]any) map[string]any {
 	return toolguard.InlinePackageCommandRules(permissions)
 }
 
-// ──────────────────────────── FileGuard 路径白名单合并 ────────────────────────────
-
-// MergeFileGuardAccessAllows 按 (path, action) 写入 file_guard.paths。
-//
-// 这是 HITL「总是允许」的主路径：read 访问只放开 read 轴，write 访问放开
-// read+write（Write⇒Read 蕴含），exec 访问放开 read+exec。避免 read 场景
-// 顺带把 write 也放开。
-//
-// Python: merge_file_guard_access_allows(permissions, accesses) (persist_rule_merge.py L331-351)
-func MergeFileGuardAccessAllows(permissions map[string]any, accesses []PathAction) (map[string]any, bool) {
-	if len(accesses) == 0 {
-		return utils.DeepCopyMap(permissions), false
-	}
-	perms := utils.DeepCopyMap(permissions)
-	wrote := false
-	for _, acc := range accesses {
-		if strings.TrimSpace(acc.Path) == "" {
-			continue
-		}
-		pathNorm := strings.TrimSuffix(strings.ReplaceAll(acc.Path, `\`, "/"), "/")
-		if pathNorm == "" {
-			continue
-		}
-		read, write, execP := axesForFileGuardAction(acc.Action)
-		var did bool
-		perms, did = MergeFileGuardPathRule(perms, pathNorm, read, write, execP, "prefix")
-		wrote = wrote || did
-	}
-	return perms, wrote
-}
-
 // axesForFileGuardAction HITL「总是允许」按当时的 path action 落盘，
 // 避免 read 场景顺带写开放 write。
 //
@@ -942,91 +1021,6 @@ func escalateAxisTowardAllow(old any, newLevel string) string {
 		}
 	}
 	return newLevel
-}
-
-// MergeFileGuardPathRule 合并一条 file_guard.paths 规则。
-//
-// 同 path 已存在时按轴「仅向 allow 抬升」，不降级已有 allow/deny；
-// 已存在且结果无变化时返回 (perms, false)。
-//
-// Python: merge_file_guard_path_rule(permissions, path, *, read, write, exec_, match) (persist_rule_merge.py L259-329)
-func MergeFileGuardPathRule(perms map[string]any, pathNorm, read, write, execP, match string) (map[string]any, bool) {
-	if pathNorm == "" {
-		return utils.DeepCopyMap(perms), false
-	}
-	out := utils.DeepCopyMap(perms)
-
-	fg, ok := out["file_guard"].(map[string]any)
-	if !ok {
-		fg = map[string]any{}
-		out["file_guard"] = fg
-	}
-	fg["enabled"] = true
-	paths, ok := fg["paths"].([]any)
-	if !ok {
-		paths = []any{}
-		fg["paths"] = paths
-	}
-
-	for i, item := range paths {
-		existing, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		existingPath, _ := existing["path"].(string)
-		if strings.TrimSuffix(strings.ReplaceAll(existingPath, `\`, "/"), "/") != pathNorm {
-			continue
-		}
-		mergedRead := escalateAxisTowardAllow(existing["read"], read)
-		mergedWrite := escalateAxisTowardAllow(existing["write"], write)
-		mergedExec := escalateAxisTowardAllow(existing["exec"], execP)
-		// Python: existing.get("match", "prefix") or match
-		mergedMatch := "prefix"
-		if m, ok := existing["match"].(string); ok && m != "" {
-			mergedMatch = m
-		} else if match != "" {
-			mergedMatch = match
-		}
-		unchanged := existing["read"] == mergedRead &&
-			existing["write"] == mergedWrite &&
-			existing["exec"] == mergedExec &&
-			stringValue(existing["match"], "prefix") == mergedMatch
-		if unchanged {
-			return out, false
-		}
-		merged := shallowCopyAnyMap(existing)
-		merged["path"] = pathNorm
-		merged["read"] = mergedRead
-		merged["write"] = mergedWrite
-		merged["exec"] = mergedExec
-		merged["match"] = mergedMatch
-		paths[i] = merged
-		// Python 的 spread 会保留 existing 的其他键（如 id / layer）
-		fg["paths"] = paths
-		logger.Info(logComponent).
-			Str("path", pathNorm).
-			Str("read", mergedRead).
-			Str("write", mergedWrite).
-			Str("exec", mergedExec).
-			Msg("permission.merge.file_guard")
-		return out, true
-	}
-
-	paths = append(paths, map[string]any{
-		"path":  pathNorm,
-		"read":  read,
-		"write": write,
-		"exec":  execP,
-		"match": match,
-	})
-	fg["paths"] = paths
-	logger.Info(logComponent).
-		Str("path", pathNorm).
-		Str("read", read).
-		Str("write", write).
-		Str("exec", execP).
-		Msg("permission.merge.file_guard")
-	return out, true
 }
 
 // stringValue 取字符串值，非字符串或空串用默认值。

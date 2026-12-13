@@ -20,15 +20,6 @@ import (
 // 27-A B2 回收 D-27.8-7。Python: gateway/channel_manager/web/container_file_http.py
 // （serve_verified_download :483-524 + serve_file_chunks :527+ + /download 路由 :838）。
 
-// verifiedDownloadChunkMaxBytes 单块上限（对齐 server 侧 verifiedDownloadChunkMaxBytes）。
-const verifiedDownloadChunkMaxBytes = 2 * 1024 * 1024
-
-// VerifiedAssetTokenKind verified-asset 令牌 kind（导出供 channels/web 分流判断）。
-// Python: container_file_http.py _VERIFIED_ASSET_TOKEN_KIND = "verified_asset_v1"。
-const VerifiedAssetTokenKind = "verified_asset_v1"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // fileAPIError 下载链 API 错误（对齐 Python _error_json）。
 type fileAPIError struct {
 	// error 错误描述
@@ -53,8 +44,19 @@ type verifiedChunkResult struct {
 	eof bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// verifiedDownloadChunkMaxBytes 单块上限（对齐 server 侧 verifiedDownloadChunkMaxBytes）。
+const verifiedDownloadChunkMaxBytes = 2 * 1024 * 1024
 
+// VerifiedAssetTokenKind verified-asset 令牌 kind（导出供 channels/web 分流判断）。
+// Python: container_file_http.py _VERIFIED_ASSET_TOKEN_KIND = "verified_asset_v1"。
+const VerifiedAssetTokenKind = "verified_asset_v1"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// verifiedChunkFetcher 分块读取缝：默认走 E2A；单测可覆盖为直取 server/adapter。
+var verifiedChunkFetcher = fetchVerifiedChunkViaE2A
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ServeVerifiedDownload 流式回传已签名 sealed 资产（经 E2A 请求 AgentServer 分块读取）。
 // Python: container_file_http.py:483-524 serve_verified_download（fetch_agent_unary）。
 func ServeVerifiedDownload(w http.ResponseWriter, r *http.Request, ac *routing.AgentClient, uid, token string, tokenPayload map[string]any) {
@@ -71,7 +73,6 @@ func ServeVerifiedDownload(w http.ResponseWriter, r *http.Request, ac *routing.A
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // writeFileAPIError JSON 错误响应（Python container_file_http.py _error_json 形状）。
 func writeFileAPIError(w http.ResponseWriter, apiErr *fileAPIError) {
 	status := apiErr.Status
@@ -83,9 +84,6 @@ func writeFileAPIError(w http.ResponseWriter, apiErr *fileAPIError) {
 	body := map[string]any{"error": apiErr.Error, "code": apiErr.Code}
 	_ = json.NewEncoder(w).Encode(body)
 }
-
-// verifiedChunkFetcher 分块读取缝：默认走 E2A；单测可覆盖为直取 server/adapter。
-var verifiedChunkFetcher = fetchVerifiedChunkViaE2A
 
 // fetchVerifiedChunk 读 sealed-asset 有界分块并校验回读。
 // Python: container_file_http.py:497-525 _verified_chunk → fetch_agent_unary

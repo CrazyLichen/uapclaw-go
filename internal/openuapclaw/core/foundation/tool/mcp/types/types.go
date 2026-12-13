@@ -78,15 +78,6 @@ type McpToolCard struct {
 	ServerID string
 }
 
-// ConnectOption 连接选项函数。
-type ConnectOption func(*ConnectOptions)
-
-// McpServerConfigOption 配置选项函数。
-type McpServerConfigOption func(*McpServerConfig)
-
-// McpToolCardOption MCP 工具卡片选项函数。
-type McpToolCardOption func(*McpToolCard)
-
 // MCPToolResult 携带多模态数据或失败状态的 MCP 工具结果。
 // 放在 types 包而非 mcp 实现包：调度层（ability）与 agent 层（agents）都要
 // 消费它，依赖纯类型包可避免两个上层直接依赖 mcp 实现包（层次渗透）。
@@ -102,18 +93,25 @@ type MCPToolResult struct {
 	Err string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ConnectOption 连接选项函数。
+type ConnectOption func(*ConnectOptions)
 
+// McpServerConfigOption 配置选项函数。
+type McpServerConfigOption func(*McpServerConfig)
+
+// McpToolCardOption MCP 工具卡片选项函数。
+type McpToolCardOption func(*McpToolCard)
+
+// ──────────────────────────── 常量 ────────────────────────────
 // NoTimeout 不设超时，与 Python NO_TIMEOUT = -1 对齐。
 const NoTimeout = -1
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // _ 编译时验证 McpToolCard 满足 CardInterface 接口
 var _ schema.CardInterface = (*McpToolCard)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithRetryTimes 设置重试次数。
 func WithRetryTimes(n int) ConnectOption {
 	return func(o *ConnectOptions) { o.RetryTimes = n }

@@ -39,17 +39,15 @@ type skillReadEntry struct {
 	skillName string
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // ConvDetectorOption ConversationSignalDetector 构造选项函数。
 type ConvDetectorOption func(*ConversationSignalDetector)
-
-// ──────────────────────────── 枚举 ────────────────────────────
 
 // SignalDetector 向后兼容别名。
 // Python: SignalDetector = ConversationSignalDetector
 type SignalDetector = ConversationSignalDetector
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent from_conv 包日志组件常量
 const logComponent = logger.ComponentAgentCore
 
@@ -90,7 +88,6 @@ const userFeedbackSkilllessPromptEN = "Determine whether the following user mess
 	`Output JSON: {{"is_feedback": true/false, "excerpt": "str"}}` + "\n"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // failureKeywords 匹配执行失败关键词（中英文）。
 // Python: _FAILURE_KEYWORDS
 // 注意：Python 使用 (?!...) 负向前瞻排除 "error = None"，
@@ -172,7 +169,6 @@ var execContentKeys = []string{
 var errorEqualsNoneOnlyStart = regexp.MustCompile(`(?i)^\s*=\s*None`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewConversationSignalDetector 创建 ConversationSignalDetector 实例。
 // Python: ConversationSignalDetector(existing_skills)
 func NewConversationSignalDetector(opts ...ConvDetectorOption) *ConversationSignalDetector {
@@ -477,6 +473,18 @@ func (d *ConversationSignalDetector) skilllessPatternFallback(text string) []*Ev
 	return []*EvolutionSignal{d.makeUserFeedbackSignal(text, "")}
 }
 
+// MatchFailureKeywords 检查 content 是否包含失败关键词。
+// 导出此函数供 sharing 包的 ShareStager 使用，
+// 因为 Go 无法跨包访问非导出变量 failureKeywords。
+// Python: openjiuwen/agent_evolving/signal/from_conv._FAILURE_KEYWORDS.search(content)
+func MatchFailureKeywords(content string) bool {
+	return failureKeywords.MatchString(content)
+}
+
+// GetToolCallsOf 导出消息 tool_calls 读取（rails 调试/消费面）。
+func GetToolCallsOf(m map[string]any) []map[string]any { return getToolCalls(m) }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // boolOfAny 归一 is_feedback 布尔（bool 原生 / 字符串 "true"）。
 func boolOfAny(v any) bool {
 	switch value := v.(type) {
@@ -498,16 +506,6 @@ func (d *ConversationSignalDetector) ConvertTrajectoryToMessages(traj *trajector
 	}
 	return messages
 }
-
-// MatchFailureKeywords 检查 content 是否包含失败关键词。
-// 导出此函数供 sharing 包的 ShareStager 使用，
-// 因为 Go 无法跨包访问非导出变量 failureKeywords。
-// Python: openjiuwen/agent_evolving/signal/from_conv._FAILURE_KEYWORDS.search(content)
-func MatchFailureKeywords(content string) bool {
-	return failureKeywords.MatchString(content)
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // findFailureKeywordIndex 返回内容中失败关键词的位置。
 // Python: _FAILURE_KEYWORDS 中 error(?!\s*=\s*None) 的负向前瞻语义：
@@ -918,6 +916,3 @@ func toolCallArgumentsOf(tc map[string]any) string {
 	}
 	return ""
 }
-
-// GetToolCallsOf 导出消息 tool_calls 读取（rails 调试/消费面）。
-func GetToolCallsOf(m map[string]any) []map[string]any { return getToolCalls(m) }

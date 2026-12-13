@@ -15,31 +15,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// AdapterVersion 适配器版本。
-// Python 无对应物；dsh 同位常量形态参考 harness.py:36。
-const AdapterVersion = "0.1.0"
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// codebuddyCard CodebuddyHarness 的能力卡。
-// capabilities = {MCP_TOOLS, GRACEFUL_ABORT, ENDPOINT_MODELS}。
-var codebuddyCard = func() harnessprotocol.HarnessCard {
-	card, err := harnessprotocol.NewHarnessCardWithOptions("codebuddy", AdapterVersion,
-		harnessprotocol.CardOptions{
-			Capabilities: map[harnessprotocol.HarnessCapability]bool{
-				harnessprotocol.HarnessCapabilityMcpTools:       true,
-				harnessprotocol.HarnessCapabilityGracefulAbort:  true,
-				harnessprotocol.HarnessCapabilityEndpointModels: true,
-			},
-		})
-	if err != nil {
-		panic(fmt.Sprintf("codebuddy card 构造失败: %v", err))
-	}
-	return card
-}()
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CodebuddyHarness 把一个 CodeBuddy Code CLI 子进程适配到协议 v1。
 // Python 无对应物（偏差 D-15.22-a）；形态对齐 dsh/harness.py。
 type CodebuddyHarness struct {
@@ -57,8 +32,33 @@ type CodebuddyHarness struct {
 	resumeSessionID string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// AdapterVersion 适配器版本。
+// Python 无对应物；dsh 同位常量形态参考 harness.py:36。
+const AdapterVersion = "0.1.0"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// codebuddyCard CodebuddyHarness 的能力卡。
+// capabilities = {MCP_TOOLS, GRACEFUL_ABORT, ENDPOINT_MODELS}。
+var codebuddyCard = func() harnessprotocol.HarnessCard {
+	card, err := harnessprotocol.NewHarnessCardWithOptions("codebuddy", AdapterVersion,
+		harnessprotocol.CardOptions{
+			Capabilities: map[harnessprotocol.HarnessCapability]bool{
+				harnessprotocol.HarnessCapabilityMcpTools:       true,
+				harnessprotocol.HarnessCapabilityGracefulAbort:  true,
+				harnessprotocol.HarnessCapabilityEndpointModels: true,
+			},
+		})
+	if err != nil {
+		panic(fmt.Sprintf("codebuddy card 构造失败: %v", err))
+	}
+	return card
+}()
+
+// 编译期兜底：CodebuddyHarness 必须满足完整协议面。
+var _ harnessprotocol.HarnessProtocol = (*CodebuddyHarness)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewCodebuddyHarness 构造未启动的适配器（默认子进程传输）。
 func NewCodebuddyHarness(config CodebuddyConfig) (*CodebuddyHarness, error) {
 	return NewCodebuddyHarnessWithFactory(config, nil)
@@ -431,6 +431,7 @@ func (h *CodebuddyHarness) publishSessionCheckpoint(ctx context.Context) {
 		harnessprotocol.CheckpointReasonTurnCompleted, "1")
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // derefString 空安全字符串解引用（dsh provider.go 同位助手）。
 func derefString(value *string) string {
 	if value == nil {
@@ -499,6 +500,3 @@ func mcpConfigPayload(servers []harnessprotocol.McpServerConfig) string {
 	}
 	return string(payload)
 }
-
-// 编译期兜底：CodebuddyHarness 必须满足完整协议面。
-var _ harnessprotocol.HarnessProtocol = (*CodebuddyHarness)(nil)

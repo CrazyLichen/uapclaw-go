@@ -9,17 +9,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// InputsKey 顶层调用信封中业务输入的键（Python base.py:7 INPUTS_KEY = "inputs"）。
-	// 打包只发生在跨图/跨组件边界（workflow.py:527/600/633、vertex.py:137/156），
-	// 节点到节点内部传递不重新打包。
-	InputsKey = "inputs"
-	// ConfigKey 顶层调用信封中执行配置的键（Python base.py:7 CONFIG_KEY = "config"）
-	ConfigKey = "config"
-)
-
-// ──────────────────────────── 接口 ────────────────────────────
-
 // ExecutableGraph 可执行图契约，对齐 Python base.py:12-30 ExecutableGraph(Executable[I,O])。
 // 在 Executable 之上追加：Invoke 信封拆分（Python invoke，base.py:13-14）、
 // 默认 pass 的 Stream/Collect/Transform/Interrupt（偏差 D5，与父类抛 NotImplementedError
@@ -57,8 +46,17 @@ type ExecutableGraph[I, O any] interface {
 	Invoke_(ctx context.Context, inputs I, sess session.InnerSession, config *pregel.PregelConfig) (O, error)
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// InputsKey 顶层调用信封中业务输入的键（Python base.py:7 INPUTS_KEY = "inputs"）。
+	// 打包只发生在跨图/跨组件边界（workflow.py:527/600/633、vertex.py:137/156），
+	// 节点到节点内部传递不重新打包。
+	InputsKey = "inputs"
+	// ConfigKey 顶层调用信封中执行配置的键（Python base.py:7 CONFIG_KEY = "config"）
+	ConfigKey = "config"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // DefaultGraphInvoke Python invoke 的默认实现（base.py:13-14）：拆信封 {inputs:..., config:...}
 // → 转发 Invoke_。对齐 .get 宽容取值——config 缺失传 nil 不报错
 // （业务输入缺失=硬错误是消费方 loop_comp.py:171 的语义，留 8.20 复刻，本节不做）。

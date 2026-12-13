@@ -31,14 +31,6 @@ type UsageAccumulator struct {
 	TotalCost float64
 }
 
-// InteractionConverterFunc 交互转换函数，用于自定义 __interaction__ 类型 chunk 的解析逻辑。
-// Python: 不同 adapter 对 interaction payload 的转换方式不同，
-// 通过此函数参数实现多态，避免 utils 包依赖具体 adapter。
-// 入参固定为已桥接的 interactions 列表（元素已由 PayloadToMap 收敛为 map），
-// 对齐 Python `convert_interactions_to_ask_user_question(state_outputs: list)`；
-// 用具体类型而不是 any，把「传单个对象/非列表」从运行时静默失败变成编译期错误。
-type InteractionConverterFunc func(interactions []map[string]any) map[string]any
-
 // payloadSeenKey 递归遍历的循环检测键。
 // T-04：只用指针地址会让「同一底层数组的两个不同子切片」撞键（slice 的 Pointer()
 // 返回首元素地址），加长度后二者可区分；map/pointer 的长度位固定为 0。
@@ -61,8 +53,16 @@ type ParseStreamChunkOption struct {
 	Stage string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// InteractionConverterFunc 交互转换函数，用于自定义 __interaction__ 类型 chunk 的解析逻辑。
+// Python: 不同 adapter 对 interaction payload 的转换方式不同，
+// 通过此函数参数实现多态，避免 utils 包依赖具体 adapter。
+// 入参固定为已桥接的 interactions 列表（元素已由 PayloadToMap 收敛为 map），
+// 对齐 Python `convert_interactions_to_ask_user_question(state_outputs: list)`；
+// 用具体类型而不是 any，把「传单个对象/非列表」从运行时静默失败变成编译期错误。
+type InteractionConverterFunc func(interactions []map[string]any) map[string]any
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ParseStreamChunk 解析流式 chunk。
 // Python: interface_deep._parse_stream_chunk(chunk, _has_streamed_content, _stage)
 // 对应 Python 源码：interface_deep.py L4982-5276
@@ -750,7 +750,6 @@ func FindInteractionPayload(obj any, opts ...FindOption) any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // serializeChunkRecursive 递归序列化嵌套 dict/list（对齐 Python: _serialize_chunk_recursive）。
 // Python: stream_utils._serialize_chunk_recursive(v) — 对 dict/list 递归调用 _serialize_value
 func serializeChunkRecursive(v any) any {

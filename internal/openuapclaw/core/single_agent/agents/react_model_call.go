@@ -26,6 +26,13 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+const (
+	// imageInputScanMaxDepth 错误值/内容形状递归扫描的深度上限
+	// Python: _IMAGE_INPUT_SCAN_MAX_DEPTH = 8 (react_agent.py L114)
+	imageInputScanMaxDepth = 8
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // streamDrainTimeout 流异常路径排空内层通道的最长等待（同 llm 包，兜底用）。
 var streamDrainTimeout = 2 * time.Second
 
@@ -307,6 +314,37 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 	return aiMsg, nil
 }
 
+// imageInputUnsupportedCodes provider 拒图的结构化错误码（与上游逐一对应）。
+// Python: _IMAGE_INPUT_UNSUPPORTED_ERROR_CODES (react_agent.py L131-138)
+var imageInputUnsupportedCodes = []string{
+	"invalid_image_input",
+	"image_input_unsupported",
+	"unsupported_content_type",
+	"unsupported_image",
+	"unsupported_image_input",
+	"unsupported_message_content_type",
+}
+
+// imageInputUnsupportedPatterns provider 拒图的文案片段（与上游逐一对应）。
+// Python: _IMAGE_INPUT_UNSUPPORTED_ERROR_PATTERNS (react_agent.py L139-153)
+var imageInputUnsupportedPatterns = []string{
+	"no endpoints found that support image input",
+	"does not accept images",
+	"does not support image",
+	"doesn't accept images",
+	"doesn't support image",
+	"do not support image",
+	"image input is not supported",
+	"image input not supported",
+	"image_url is not supported",
+	"images are not supported",
+	"multimodal input is not supported",
+	"not support image input",
+	"unsupported image",
+	"vision is not supported",
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // raiseForModelResponseError 把 provider 错误响应与"输出上限命中且无答案"转成异常。
 // 两段判定（顺序不可颠倒；命中第一段即返回）：
 //  1. finish_reason ∈ {length, max_tokens} 且既无正文也无 tool_calls —— 推理模型把
@@ -629,42 +667,6 @@ func logLLMResponse(aiMsg *llmschema.AssistantMessage) {
 				Msg("[LLM]   tool_call arguments are not valid JSON")
 		}
 	}
-}
-
-const (
-	// imageInputScanMaxDepth 错误值/内容形状递归扫描的深度上限
-	// Python: _IMAGE_INPUT_SCAN_MAX_DEPTH = 8 (react_agent.py L114)
-	imageInputScanMaxDepth = 8
-)
-
-// imageInputUnsupportedCodes provider 拒图的结构化错误码（与上游逐一对应）。
-// Python: _IMAGE_INPUT_UNSUPPORTED_ERROR_CODES (react_agent.py L131-138)
-var imageInputUnsupportedCodes = []string{
-	"invalid_image_input",
-	"image_input_unsupported",
-	"unsupported_content_type",
-	"unsupported_image",
-	"unsupported_image_input",
-	"unsupported_message_content_type",
-}
-
-// imageInputUnsupportedPatterns provider 拒图的文案片段（与上游逐一对应）。
-// Python: _IMAGE_INPUT_UNSUPPORTED_ERROR_PATTERNS (react_agent.py L139-153)
-var imageInputUnsupportedPatterns = []string{
-	"no endpoints found that support image input",
-	"does not accept images",
-	"does not support image",
-	"doesn't accept images",
-	"doesn't support image",
-	"do not support image",
-	"image input is not supported",
-	"image input not supported",
-	"image_url is not supported",
-	"images are not supported",
-	"multimodal input is not supported",
-	"not support image input",
-	"unsupported image",
-	"vision is not supported",
 }
 
 // iterExceptionErrorValues 递归展开一个值，产出所有可参与匹配的字符串。

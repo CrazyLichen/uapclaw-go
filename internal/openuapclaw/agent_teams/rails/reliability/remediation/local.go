@@ -13,19 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// noSteerKinds 模型组裁决类别：模型不可用或路由器已切换，自纠偏无益。
-//
-// Python: local.py _NO_STEER_KINDS。
-var noSteerKinds = map[core.AnomalyKind]bool{
-	core.AnomalyKindModelUnavailable: true,
-	core.AnomalyKindModelRouteNotice: true,
-}
-
-// logComponent 日志组件标识。
-const logComponent = logger.ComponentTeam
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // LocalAutoRemediator 可逆的进程内自纠偏，受重启强度限流。
 //
 // Python: local.py LocalAutoRemediator。驻留成员进程，由 rail 驱动；策略对
@@ -47,8 +34,20 @@ type LocalAutoRemediator struct {
 	steerText func(kind core.AnomalyKind, summary string) string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 日志组件标识。
+const logComponent = logger.ComponentTeam
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// noSteerKinds 模型组裁决类别：模型不可用或路由器已切换，自纠偏无益。
+//
+// Python: local.py _NO_STEER_KINDS。
+var noSteerKinds = map[core.AnomalyKind]bool{
+	core.AnomalyKindModelUnavailable: true,
+	core.AnomalyKindModelRouteNotice: true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewLocalAutoRemediator 创建本地自动纠偏器。
 //
 // Python: local.py LocalAutoRemediator.__init__（intensity=5, period=60s）。
@@ -106,8 +105,6 @@ func (r *LocalAutoRemediator) Reset() {
 	r.window.Reset()
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // defaultSteerText 默认纠偏文案（i18n 未接线时的兜底；对齐
 // reliability.steer_self_correct 模板形状）。导出为 DefaultSteerText：
 // standalone 纠偏器（rsi runtime_reliability）的 super() 语义需要它。
@@ -117,6 +114,7 @@ func DefaultSteerText(kind core.AnomalyKind, summary string) string {
 	return msg
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // defaultSteerText 包内别名（保持既有调用点不变）。
 func defaultSteerText(kind core.AnomalyKind, summary string) string {
 	return DefaultSteerText(kind, summary)

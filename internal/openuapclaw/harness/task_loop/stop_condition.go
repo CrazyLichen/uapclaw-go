@@ -114,7 +114,6 @@ type NoProgressAnswerEvaluator struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewMaxRoundsEvaluator 创建最大轮次评估器。
 // maxRounds 为 0 或负数时，ShouldStop 立即返回 true（即"立即停止"）。
 // Python: MaxRoundsEvaluator
@@ -332,47 +331,6 @@ func (e *CustomPredicateEvaluator) LoadState(_ map[string]any) {}
 // Reset 无状态评估器，无操作。
 func (e *CustomPredicateEvaluator) Reset() {}
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// toBool 安全转换 any 到 bool。
-func toBool(v any) bool {
-	if v == nil {
-		return false
-	}
-	if b, ok := v.(bool); ok {
-		return b
-	}
-	return false
-}
-
-// toStr 安全转换 any 到 string。
-func toStr(v any) string {
-	if v == nil {
-		return ""
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return fmt.Sprintf("%v", v)
-}
-
-// toInt 安全转换 any 到 int。
-func toInt(v any) int {
-	if v == nil {
-		return 0
-	}
-	switch n := v.(type) {
-	case int:
-		return n
-	case int64:
-		return int(n)
-	case float64:
-		return int(n)
-	default:
-		return 0
-	}
-}
-
 // NewNoProgressAnswerEvaluator 创建无进展停止评估器。
 // Python: NoProgressAnswerEvaluator.__init__
 func NewNoProgressAnswerEvaluator(maxConsecutiveEmptyAnswers, minAnswerChars int) *NoProgressAnswerEvaluator {
@@ -434,3 +392,43 @@ func (e *NoProgressAnswerEvaluator) LoadState(data map[string]any) {
 
 // Reset 重置连续计数。
 func (e *NoProgressAnswerEvaluator) Reset() { e.consecutiveEmptyAnswers = 0 }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// toBool 安全转换 any 到 bool。
+func toBool(v any) bool {
+	if v == nil {
+		return false
+	}
+	if b, ok := v.(bool); ok {
+		return b
+	}
+	return false
+}
+
+// toStr 安全转换 any 到 string。
+func toStr(v any) string {
+	if v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprintf("%v", v)
+}
+
+// toInt 安全转换 any 到 int。
+func toInt(v any) int {
+	if v == nil {
+		return 0
+	}
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
+}

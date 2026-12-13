@@ -109,47 +109,6 @@ func ConvertMessageSchemas(messages []map[string]any, allowMidConversationSystem
 	return systemBlocks, kept
 }
 
-// partitionSystemMessages 把 system turn 拆成顶层 blocks 与留守项。
-// 留守是这一步的全部意义：折叠进顶层 system 会把它提到整个对话之前，
-// 其后的每个缓存 turn 全部重算——长 agent 运行中一条追加指令就是一次全量
-// 缓存重写。留在原位的消息保住缓存前缀。
-// Python: anthropic_model_client.py:388-421 _partition_system_messages
-func partitionSystemMessages(converted []map[string]any, allowMidConversationSystem bool) ([]map[string]any, []map[string]any) {
-	systemBlocks := make([]map[string]any, 0)
-	kept := make([]map[string]any, 0, len(converted))
-	for index, message := range converted {
-		if role := strArg(message, "role"); role != "system" {
-			kept = append(kept, message)
-			continue
-		}
-		if allowMidConversationSystem && inlineSystemIsPlaceable(converted, index) {
-			kept = append(kept, message)
-			continue
-		}
-		systemBlocks = append(systemBlocks, ContentToBlocks(message["content"])...)
-	}
-	return systemBlocks, kept
-}
-
-// inlineSystemIsPlaceable 报告 system 消息是否可以留在原地。
-// API 只接受 user turn 之后、且是末条或后邻 assistant 的 system；
-// messages[0] 永远不行——那正是 leading system prompt 该去顶层参数的原因。
-// 邻居读分区前列表是刻意的：与另一条 system 相邻时按邻居判定、双双回退，
-// 而不是各自假设对方会被移走。
-// Python: anthropic_model_client.py:366-384 _inline_system_is_placeable
-func inlineSystemIsPlaceable(converted []map[string]any, index int) bool {
-	if index == 0 {
-		return false
-	}
-	if strArg(converted[index-1], "role") != "user" {
-		return false
-	}
-	if index == len(converted)-1 {
-		return true
-	}
-	return strArg(converted[index+1], "role") == "assistant"
-}
-
 // ApplyStaticCacheBreakpoints 给 tools 尾挂 ephemeral、system blocks 挂 5m。
 // Python: anthropic_model_client.py:542-549 _apply_static_cache_breakpoints
 func ApplyStaticCacheBreakpoints(systemBlocks []map[string]any, tools []map[string]any) {
@@ -220,6 +179,46 @@ func ApplyMessagesCacheBreakpoint(anthropicMessages []map[string]any, excludeTai
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// partitionSystemMessages 把 system turn 拆成顶层 blocks 与留守项。
+// 留守是这一步的全部意义：折叠进顶层 system 会把它提到整个对话之前，
+// 其后的每个缓存 turn 全部重算——长 agent 运行中一条追加指令就是一次全量
+// 缓存重写。留在原位的消息保住缓存前缀。
+// Python: anthropic_model_client.py:388-421 _partition_system_messages
+func partitionSystemMessages(converted []map[string]any, allowMidConversationSystem bool) ([]map[string]any, []map[string]any) {
+	systemBlocks := make([]map[string]any, 0)
+	kept := make([]map[string]any, 0, len(converted))
+	for index, message := range converted {
+		if role := strArg(message, "role"); role != "system" {
+			kept = append(kept, message)
+			continue
+		}
+		if allowMidConversationSystem && inlineSystemIsPlaceable(converted, index) {
+			kept = append(kept, message)
+			continue
+		}
+		systemBlocks = append(systemBlocks, ContentToBlocks(message["content"])...)
+	}
+	return systemBlocks, kept
+}
+
+// inlineSystemIsPlaceable 报告 system 消息是否可以留在原地。
+// API 只接受 user turn 之后、且是末条或后邻 assistant 的 system；
+// messages[0] 永远不行——那正是 leading system prompt 该去顶层参数的原因。
+// 邻居读分区前列表是刻意的：与另一条 system 相邻时按邻居判定、双双回退，
+// 而不是各自假设对方会被移走。
+// Python: anthropic_model_client.py:366-384 _inline_system_is_placeable
+func inlineSystemIsPlaceable(converted []map[string]any, index int) bool {
+	if index == 0 {
+		return false
+	}
+	if strArg(converted[index-1], "role") != "user" {
+		return false
+	}
+	if index == len(converted)-1 {
+		return true
+	}
+	return strArg(converted[index+1], "role") == "assistant"
+}
 
 // toolUseInput 归一 tool_use input：字符串 JSON 解析（失败 → _raw_arguments），
 // 非字符串原样。Python: anthropic_model_client.py:508-518。

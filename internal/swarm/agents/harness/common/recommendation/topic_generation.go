@@ -15,6 +15,60 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// RankedInterest I2 排序结果（Python dataclass :113-117）
+type RankedInterest struct {
+	// InterestSummaryId 兴趣摘要 ID
+	InterestSummaryID string
+	// Rank 1 起连续秩
+	Rank int
+	// APIScoreNullable 仅观测用的可空分数
+	APIScoreNullable *float64
+}
+
+// AsPayload 对齐 Python asdict(RankedInterest)（I4 payload 中使用）
+func (r RankedInterest) AsPayload() map[string]any {
+	return map[string]any{
+		"interest_summary_id": r.InterestSummaryID,
+		"rank":                r.Rank,
+		"api_score_nullable":  nullableFloatValue(r.APIScoreNullable),
+	}
+}
+
+// OrderedSelection I5 选择结果（Python dataclass :120-124）
+type OrderedSelection struct {
+	// CandidateId 候选 ID
+	CandidateID string
+	// SelectorRank 1 起连续选择秩
+	SelectorRank int
+	// APIScoreNullable 仅观测用的可空分数
+	APIScoreNullable *float64
+}
+
+// ArkInterestRankingAdapter I2 专属提示词适配器（Python :123-133）
+type ArkInterestRankingAdapter struct {
+	invokeStage StageInvokerFunc
+}
+
+// ArkCandidateGenerationAdapter I4 专属提示词适配器（Python :135-145）
+type ArkCandidateGenerationAdapter struct {
+	invokeStage StageInvokerFunc
+}
+
+// ArkSlateSelectionAdapter I5 专属提示词适配器（Python :147-157）
+type ArkSlateSelectionAdapter struct {
+	invokeStage StageInvokerFunc
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ApiAdapter I2/I4/I5 共用的可替换 API 适配器函数类型
+// （Python: ApiAdapter = Callable[[dict], Awaitable[Any]] :108；Go 侧携带 ctx））
+type ApiAdapter = func(ctx context.Context, payload map[string]any) (any, error)
+
+// StageInvokerFunc 阶段调用函数签名（Python: StageInvoker :109；
+// Go 侧携带 ctx 以传递 attempt id——31c providerInvocationContext 同款映射）
+type StageInvokerFunc = func(ctx context.Context, stage, systemPrompt, payload string) (any, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
 // I2PromptVersion I2 兴趣排序阶段提示词版本（topic_generation.py:13）
 const I2PromptVersion = "topic-starter-v5-i2-rank-v1"
 
@@ -70,6 +124,7 @@ const i5SystemPrompt = "You are the independent Topic Starter I5 grounded-slate 
 	"return titles, intents, evidence, queries, candidate content, explanations, or\n" +
 	"extra fields.\n"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 暖/冷启动槽位计数（topic_generation.py:61-72）
 var warmLaneCounts = map[string]int{
 	"personalized-intent":   8,
@@ -103,50 +158,7 @@ var freshnessClasses = map[string]struct{}{
 	"current_event": {}, "recent_development": {}, "evergreen_corpus": {},
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ApiAdapter I2/I4/I5 共用的可替换 API 适配器函数类型
-// （Python: ApiAdapter = Callable[[dict], Awaitable[Any]] :108；Go 侧携带 ctx））
-type ApiAdapter = func(ctx context.Context, payload map[string]any) (any, error)
-
-// StageInvokerFunc 阶段调用函数签名（Python: StageInvoker :109；
-// Go 侧携带 ctx 以传递 attempt id——31c providerInvocationContext 同款映射）
-type StageInvokerFunc = func(ctx context.Context, stage, systemPrompt, payload string) (any, error)
-
-// RankedInterest I2 排序结果（Python dataclass :113-117）
-type RankedInterest struct {
-	// InterestSummaryId 兴趣摘要 ID
-	InterestSummaryID string
-	// Rank 1 起连续秩
-	Rank int
-	// APIScoreNullable 仅观测用的可空分数
-	APIScoreNullable *float64
-}
-
-// AsPayload 对齐 Python asdict(RankedInterest)（I4 payload 中使用）
-func (r RankedInterest) AsPayload() map[string]any {
-	return map[string]any{
-		"interest_summary_id": r.InterestSummaryID,
-		"rank":                r.Rank,
-		"api_score_nullable":  nullableFloatValue(r.APIScoreNullable),
-	}
-}
-
-// OrderedSelection I5 选择结果（Python dataclass :120-124）
-type OrderedSelection struct {
-	// CandidateId 候选 ID
-	CandidateID string
-	// SelectorRank 1 起连续选择秩
-	SelectorRank int
-	// APIScoreNullable 仅观测用的可空分数
-	APIScoreNullable *float64
-}
-
-// ArkInterestRankingAdapter I2 专属提示词适配器（Python :123-133）
-type ArkInterestRankingAdapter struct {
-	invokeStage StageInvokerFunc
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewArkInterestRankingAdapter 构造（Python __init__ :125-127）
 func NewArkInterestRankingAdapter(invokeStage StageInvokerFunc) *ArkInterestRankingAdapter {
 	return &ArkInterestRankingAdapter{invokeStage: invokeStage}
@@ -155,11 +167,6 @@ func NewArkInterestRankingAdapter(invokeStage StageInvokerFunc) *ArkInterestRank
 // Invoke 调用 interest_ranker 阶段（Python __call__ :128-133）
 func (a *ArkInterestRankingAdapter) Invoke(ctx context.Context, payload map[string]any) (any, error) {
 	return a.invokeStage(ctx, "interest_ranker", i2SystemPrompt, marshalCompactPayload(payload))
-}
-
-// ArkCandidateGenerationAdapter I4 专属提示词适配器（Python :135-145）
-type ArkCandidateGenerationAdapter struct {
-	invokeStage StageInvokerFunc
 }
 
 // NewArkCandidateGenerationAdapter 构造（Python __init__ :137-139）
@@ -172,11 +179,6 @@ func (a *ArkCandidateGenerationAdapter) Invoke(ctx context.Context, payload map[
 	return a.invokeStage(ctx, "starter_candidate_generator", i4SystemPrompt, marshalCompactPayload(payload))
 }
 
-// ArkSlateSelectionAdapter I5 专属提示词适配器（Python :147-157）
-type ArkSlateSelectionAdapter struct {
-	invokeStage StageInvokerFunc
-}
-
 // NewArkSlateSelectionAdapter 构造（Python __init__ :149-151）
 func NewArkSlateSelectionAdapter(invokeStage StageInvokerFunc) *ArkSlateSelectionAdapter {
 	return &ArkSlateSelectionAdapter{invokeStage: invokeStage}
@@ -186,48 +188,6 @@ func NewArkSlateSelectionAdapter(invokeStage StageInvokerFunc) *ArkSlateSelectio
 func (a *ArkSlateSelectionAdapter) Invoke(ctx context.Context, payload map[string]any) (any, error) {
 	return a.invokeStage(ctx, "starter_slate_selector", i5SystemPrompt, marshalCompactPayload(payload))
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// marshalCompactPayload 对齐 Python json.dumps(payload, ensure_ascii=False)
-func marshalCompactPayload(payload map[string]any) string {
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return "null"
-	}
-	return string(data)
-}
-
-// plainInt 见 prompt_suggestion.go:340（全包共用判定，此处不重复定义）。
-
-// finiteNullableScore 对齐 Python _finite_nullable_score（:159-165）
-func finiteNullableScore(value any) (bool, *float64) {
-	if value == nil {
-		return true, nil
-	}
-	switch v := value.(type) {
-	case int:
-		return true, floatPtr(float64(v))
-	case float64:
-		if math.IsInf(v, 0) || math.IsNaN(v) {
-			return false, nil
-		}
-		return true, floatPtr(v)
-	default:
-		return false, nil
-	}
-}
-
-func floatPtr(v float64) *float64 { return &v }
-
-func nullableFloatValue(p *float64) any {
-	if p == nil {
-		return nil
-	}
-	return *p
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // RankInterestSummaries I2：把全部冻结兴趣经可替换 API 适配器排序
 // （Python rank_interest_summaries :168-231，步骤顺序逐条对应）
@@ -573,6 +533,41 @@ func SelectStarterSlate(ctx context.Context, groundedCandidates []map[string]any
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// marshalCompactPayload 对齐 Python json.dumps(payload, ensure_ascii=False)
+func marshalCompactPayload(payload map[string]any) string {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return "null"
+	}
+	return string(data)
+}
+
+// finiteNullableScore 对齐 Python _finite_nullable_score（:159-165）
+func finiteNullableScore(value any) (bool, *float64) {
+	if value == nil {
+		return true, nil
+	}
+	switch v := value.(type) {
+	case int:
+		return true, floatPtr(float64(v))
+	case float64:
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return false, nil
+		}
+		return true, floatPtr(v)
+	default:
+		return false, nil
+	}
+}
+
+func floatPtr(v float64) *float64 { return &v }
+
+func nullableFloatValue(p *float64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
 
 // validCandidateShape 对齐 Python _valid_candidate_shape（:234-273）
 func validCandidateShape(candidate map[string]any) bool {
@@ -783,9 +778,6 @@ func anyValue(value any, coldStart bool) any {
 	}
 	return value
 }
-
-// ──────────────────────────── 通用小助手 ────────────────────────────
-// （Python 侧无对应实现：仅承载 map/any 的 Go 侧形态转换）
 
 func mapsToAny(maps []map[string]any) []any {
 	if maps == nil {

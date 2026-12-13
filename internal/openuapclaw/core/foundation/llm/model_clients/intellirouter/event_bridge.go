@@ -11,22 +11,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 事件桥订阅集合与路由元数据字段白名单
-// （Python: intelli_router_model_client.py:342-353）。
-var (
-	// selectedEvents 最终路由选定事件（Python: _SELECTED_EVENTS）
-	selectedEvents = map[string]struct{}{"request_succeeded": {}, "stream_route_selected": {}}
-	// failedEvents 路由耗尽事件（Python: _FAILED_EVENTS）
-	failedEvents = map[string]struct{}{"all_deployments_exhausted": {}}
-	// routeMetadataFields 路由元数据字段白名单（Python: _ROUTE_METADATA_FIELDS）
-	routeMetadataFields = []string{
-		"model_group_id", "route_id", "model_id", "model_name", "routed_model",
-		"provider", "attempt", "fallback_reason", "ttft",
-	}
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CoreRoutingEventBridge 把 intelli_router 路由事件桥接进 openjiuwen 回调。
 // Python: intelli_router_model_client.py:338-432 _CoreRoutingEventBridge
 type CoreRoutingEventBridge struct{}
@@ -61,8 +45,22 @@ func (b *CoreRoutingEventBridge) HandleEvent(event observability.RoutingEvent) {
 	})
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 事件桥订阅集合与路由元数据字段白名单
+// （Python: intelli_router_model_client.py:342-353）。
+var (
+	// selectedEvents 最终路由选定事件（Python: _SELECTED_EVENTS）
+	selectedEvents = map[string]struct{}{"request_succeeded": {}, "stream_route_selected": {}}
+	// failedEvents 路由耗尽事件（Python: _FAILED_EVENTS）
+	failedEvents = map[string]struct{}{"all_deployments_exhausted": {}}
+	// routeMetadataFields 路由元数据字段白名单（Python: _ROUTE_METADATA_FIELDS）
+	routeMetadataFields = []string{
+		"model_group_id", "route_id", "model_id", "model_name", "routed_model",
+		"provider", "attempt", "fallback_reason", "ttft",
+	}
+)
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // logRouteFailover 记录路由器尝试下一个候选前失败的路由。
 // Python: :383-404 _log_route_failover（字段逐条对齐）。
 func logRouteFailover(event observability.RoutingEvent) {

@@ -11,11 +11,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// failureReasonLimit 失败原因截断上限（Python _FAILURE_REASON_LIMIT）。
-const failureReasonLimit = 500
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RsiError RSI 服务域统一错误：携带对外错误码（web §3.5）。
 type RsiError struct {
 	// Code 对外错误码（如 BAD_REQUEST / TASK_NOT_FOUND）。
@@ -37,6 +32,11 @@ func (e *RsiError) Is(target error) bool {
 	return ok && te.Code == e.Code
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// failureReasonLimit 失败原因截断上限（Python _FAILURE_REASON_LIMIT）。
+const failureReasonLimit = 500
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 错误哨兵（错误码逐字对齐 Python 各异常类构造）。
 var (
 	// ErrBadRequest 对齐 Python RsiBadRequest。
@@ -83,7 +83,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewRsiError 构造指定码与文案的 RSI 错误。
 func NewRsiError(code, message string, detail any) *RsiError {
 	return &RsiError{Code: code, Message: message, Detail: detail}
@@ -161,7 +160,6 @@ func FailureReason(value any, fallback ...string) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // failureReasonFromMapping 对齐 Python dict 分支键序。
 func failureReasonFromMapping(m map[string]any, fallback string) string {
 	if structured := firstErrorMessage(m["errors"]); structured != "" {

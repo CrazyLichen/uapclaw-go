@@ -12,11 +12,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/condition"
 )
 
-// WORKFLOW_DRAWABLE 工作流可绘制开关 env 键（Python branch_router.py:16 同名常量）
-const WORKFLOW_DRAWABLE = "WORKFLOW_DRAWABLE"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // Branch 单条分支：条件 + 目标列表（Python branch_router.py:19-38 Branch）。
 type Branch struct {
 	// BranchID 分支标识（Python branch_id，可空）
@@ -27,6 +22,27 @@ type Branch struct {
 	condition condition.Condition
 }
 
+// BranchRouter 分支路由器（Python branch_router.py:41-112）。
+// 实现 pregel.Router：dispatch 阶段同步评估（spec §1 链路②）；
+// session 走实例字段捕获（8.5 D2 惯例：Dispatch 的 state 形参恒 nil 不读）。
+type BranchRouter struct {
+	branches    []*Branch
+	session     session.InnerSession
+	reportTrace bool
+	// drawableBranchRouter drawable 投影（Python branch_router.py:47-49
+	// _drawable_branch_router；D-19-1 已回填：env 开启时构造期创建）
+	drawableBranchRouter *visualization.DrawableBranchRouter
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// WORKFLOW_DRAWABLE 工作流可绘制开关 env 键（Python branch_router.py:16 同名常量）
+const WORKFLOW_DRAWABLE = "WORKFLOW_DRAWABLE"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期断言：实现 visualization 分支目标投影接口（drawable.py:115-118 消费面）
+var _ visualization.DrawableBranchTargetsSource = (*BranchRouter)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewBranch 构造分支（Python __init__ 三态归一：Condition 实例 / str→ExpressionCondition /
 // Callable→FuncCondition；其余 ValueError，add_branch 捕获转 COMPONENT_BRANCH_PARAM_INVALID）。
 func NewBranch(cond any, target []string, branchID string) (*Branch, error) {
@@ -59,21 +75,6 @@ func (b *Branch) Evaluate(ctx context.Context, sess session.InnerSession) (bool,
 func (b *Branch) TraceInfo(sess session.InnerSession) any {
 	return b.condition.TraceInfo(sess)
 }
-
-// BranchRouter 分支路由器（Python branch_router.py:41-112）。
-// 实现 pregel.Router：dispatch 阶段同步评估（spec §1 链路②）；
-// session 走实例字段捕获（8.5 D2 惯例：Dispatch 的 state 形参恒 nil 不读）。
-type BranchRouter struct {
-	branches    []*Branch
-	session     session.InnerSession
-	reportTrace bool
-	// drawableBranchRouter drawable 投影（Python branch_router.py:47-49
-	// _drawable_branch_router；D-19-1 已回填：env 开启时构造期创建）
-	drawableBranchRouter *visualization.DrawableBranchRouter
-}
-
-// 编译期断言：实现 visualization 分支目标投影接口（drawable.py:115-118 消费面）
-var _ visualization.DrawableBranchTargetsSource = (*BranchRouter)(nil)
 
 // NewBranchRouter 构造路由器（Python __init__(report_trace=False)；
 // branch_router.py:48-49：env 开启时创建 DrawableBranchRouter(targets=[], datas=[])）
@@ -206,7 +207,6 @@ func (r *BranchRouter) Select(_ context.Context, _ any) ([]string, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // errBranchConditionType 条件类型不符（Python ValueError 逐字复刻，add_branch 转译）。
 func errBranchConditionType() error {
 	return exception.BuildError(exception.StatusComponentBranchParamInvalid,

@@ -15,15 +15,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 )
 
-// teamSkillKinds 团队技能 kind 闭集。
-// Python: team_skill_create_rail.py 模块级常量。
-var teamSkillKinds = map[string]bool{"team-skill": true, "swarm-skill": true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// TeamSkillCreateRailOption 构造选项函数。
-type TeamSkillCreateRailOption func(*TeamSkillCreateRail)
-
 // loopController LoopController 接口子集。
 type loopController interface {
 	EnqueueFollowUp(prompt string)
@@ -62,8 +53,11 @@ type TeamSkillCreateRail struct {
 	pendingExternalProposals map[string]*PendingSkillCreationProposal
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// TeamSkillCreateRailOption 构造选项函数。
+type TeamSkillCreateRailOption func(*TeamSkillCreateRail)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// teamSkillCreatePriority 团队技能创建轨道优先级
 	// 对齐 Python: TeamSkillCreateRail.priority = 85
@@ -98,12 +92,14 @@ const followUpPromptEN = "**Important: You MUST confirm with the user first. Do 
 	"   Save the new skill to: {skills_dir}"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
+// teamSkillKinds 团队技能 kind 闭集。
+// Python: team_skill_create_rail.py 模块级常量。
+var teamSkillKinds = map[string]bool{"team-skill": true, "swarm-skill": true}
 
 // _ 编译时验证 TeamSkillCreateRail 满足 evolution.EvolutionExtension 接口
 var _ evolution.EvolutionExtension = (*TeamSkillCreateRail)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTeamSkillCreateRail 创建团队技能创建护栏实例。
 // 对齐 Python: TeamSkillCreateRail(skills_dir, language="cn", auto_trigger=True, min_team_members_for_create=2)
 func NewTeamSkillCreateRail(
@@ -390,6 +386,7 @@ func (r *TeamSkillCreateRail) knownTeamSkillNames() map[string]bool {
 	return names
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // containsTeamSkillKind 检查 SKILL.md 内容是否包含团队技能 kind。
 // 对齐 Python: frontmatter = parse_top_level_frontmatter(content); frontmatter.get("kind") in _TEAM_SKILL_KINDS
 func containsTeamSkillKind(content string) bool {

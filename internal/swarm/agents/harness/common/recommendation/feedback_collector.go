@@ -30,7 +30,6 @@ type RecMeta struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// feedbackBufferCapacity 反馈缓冲容量上限（FIFO 截断）
 	// Python: feedback_collector.py:133 if len(state.feedback_buffer) > 20
@@ -40,8 +39,11 @@ const (
 	feedbackTypeImplicit = "implicit"
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// errUnparsableTickAt tick_at 无法解析为数值。
+var errUnparsableTickAt = errors.New("cannot parse tick_at as float")
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RecordExplicitFeedback 记录显式反馈（赞/踩按钮）。
 // Python: feedback_collector.py:141 record_explicit_feedback
 func RecordExplicitFeedback(recID, feedbackType string, meta *RecMeta) {
@@ -191,7 +193,6 @@ func FindLatestRecommendation(sessionID string, maxAgeSeconds float64) map[strin
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isExplicitFeedback 是否显式反馈（赞/踩）。
 func isExplicitFeedback(feedbackType string) bool {
 	return feedbackType == "explicit_like" || feedbackType == "explicit_dislike"
@@ -228,6 +229,3 @@ func parseTickAt(value any) (float64, error) {
 		return 0, errUnparsableTickAt
 	}
 }
-
-// errUnparsableTickAt tick_at 无法解析为数值。
-var errUnparsableTickAt = errors.New("cannot parse tick_at as float")

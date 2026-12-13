@@ -21,6 +21,19 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// PermissionLayers 三层权限快照（Global / User / Session / 合成后的 effective）。
+type PermissionLayers struct {
+	// Global 全局层
+	Global map[string]any
+	// User 用户层
+	User map[string]any
+	// Session 会话层
+	Session map[string]any
+	// Effective 合成后的生效配置
+	Effective map[string]any
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// toolLevelAllow allow 级别
 	toolLevelAllow = "allow"
@@ -39,7 +52,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// toolLevels 合法工具级别集合
 	toolLevels = map[string]struct{}{toolLevelAllow: {}, toolLevelAsk: {}, toolLevelDeny: {}}
@@ -72,22 +84,7 @@ var (
 	storageLockMu sync.Mutex
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// PermissionLayers 三层权限快照（Global / User / Session / 合成后的 effective）。
-type PermissionLayers struct {
-	// Global 全局层
-	Global map[string]any
-	// User 用户层
-	User map[string]any
-	// Session 会话层
-	Session map[string]any
-	// Effective 合成后的生效配置
-	Effective map[string]any
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // PermissionStorageLock 按 Global → User → Session 顺序加协作锁，返回释放函数。
 //
 // 顺序固定避免死锁；不可重入（同一 goroutine 重复调用会自锁）。
@@ -456,8 +453,95 @@ func UpdateUserPermissions(mutator func(map[string]any) map[string]any) bool {
 	return dumpYAMLDict(UserPermissionsPath(), updated)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// UpdateUserToolLevel 设置用户层某个工具的级别。
+//
+// 四步（对齐 Python update_user_tool_level）：
+//  1. 参数校验（工具名非空、级别合法）
+//  2. 在共享锁内改用户层：把工具放进唯一一个列表（allow/ask/deny）
+//  3. 级别为 ask 时撤销已记忆的允许：用户层与所有会话层的 allow_tools，
+//     以及命名了该工具的 approval_overrides（路径规则保留不动）
+//  4. 落盘并重新合成生效配置，返回 effective_level
+//
+// 返回 nil 表示失败（锁超时、写盘失败等）。
+//
+// Python: update_user_tool_level(tool_name, level)
+func UpdateUserToolLevel(toolName, level string) map[string]any {
+	name := strings.TrimSpace(toolName)
+	lv := strings.ToLower(strings.TrimSpace(level))
+	if name == "" {
+		return nil
+	}
+	if _, valid := toolLevels[lv]; !valid {
+		return nil
+	}
 
+	revoked := map[string]int{
+		"user_allow":         0,
+		"session_allow":      0,
+		"approval_overrides": 0,
+	}
+
+	release, err := PermissionStorageLock("")
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("permissions.layers.user_tool_update_lock_failed")
+		return nil
+	}
+	user := LoadUserPermissions()
+	if setUserToolLevel(user, name, lv) {
+		revoked["user_allow"] = 1
+	}
+	if lv == toolLevelAsk {
+		revoked["approval_overrides"] += stripToolOverrides(user, name)
+		for _, sid := range ListSavedSessionIDs() {
+			// 已持 PermissionStorageLock，这里只加会话文件锁，不能再次进
+			// permissionStorageLockWithTimeout（storageLockMu 不可重入）。
+			sessionRelease, lockErr := lockSessionFileOnly(sid, defaultLockTimeout)
+			if lockErr != nil {
+				release()
+				logger.Warn(logComponent).Str("session", sid).Err(lockErr).
+					Msg("permissions.layers.session_lock_failed")
+				return nil
+			}
+			session := LoadSessionPermissions(sid)
+			removed := stripToolOverrides(session, name)
+			dropped := dropSessionAllow(session, name)
+			revoked["approval_overrides"] += removed
+			if dropped {
+				revoked["session_allow"] = 1
+			}
+			if dropped || removed > 0 {
+				path, _ := SessionPermissionsPath(sid)
+				if !dumpYAMLDict(path, session) {
+					sessionRelease()
+					release()
+					return nil
+				}
+			}
+			sessionRelease()
+		}
+	}
+	if !SaveUserPermissionsLocked(user) {
+		release()
+		return nil
+	}
+	savedUser := user
+	globalPermissions := LoadGlobalPermissions()
+	release()
+
+	effective := ComposeHostEffectivePermissions(globalPermissions, savedUser, map[string]any{}, "", false)
+	effectiveLevel := ""
+	if tools := mapOf(effective["tools"]); tools != nil {
+		effectiveLevel = stringOf(tools[name])
+	}
+	return map[string]any{
+		"tool":            name,
+		"level":           lv,
+		"effective_level": effectiveLevel,
+		"revoked":         revoked,
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // lockSessionFileOnly 只加一个会话文件的锁，**不触碰 storageLockMu**。
 //
 // 供已持有 PermissionStorageLock（即已持 storageLockMu）的调用方使用。
@@ -1141,96 +1225,6 @@ func readGlobalConfig() map[string]any {
 		return map[string]any{}
 	}
 	return cfg
-}
-
-// ──────────────────────────── 用户层工具级别更新 ────────────────────────────
-
-// UpdateUserToolLevel 设置用户层某个工具的级别。
-//
-// 四步（对齐 Python update_user_tool_level）：
-//  1. 参数校验（工具名非空、级别合法）
-//  2. 在共享锁内改用户层：把工具放进唯一一个列表（allow/ask/deny）
-//  3. 级别为 ask 时撤销已记忆的允许：用户层与所有会话层的 allow_tools，
-//     以及命名了该工具的 approval_overrides（路径规则保留不动）
-//  4. 落盘并重新合成生效配置，返回 effective_level
-//
-// 返回 nil 表示失败（锁超时、写盘失败等）。
-//
-// Python: update_user_tool_level(tool_name, level)
-func UpdateUserToolLevel(toolName, level string) map[string]any {
-	name := strings.TrimSpace(toolName)
-	lv := strings.ToLower(strings.TrimSpace(level))
-	if name == "" {
-		return nil
-	}
-	if _, valid := toolLevels[lv]; !valid {
-		return nil
-	}
-
-	revoked := map[string]int{
-		"user_allow":         0,
-		"session_allow":      0,
-		"approval_overrides": 0,
-	}
-
-	release, err := PermissionStorageLock("")
-	if err != nil {
-		logger.Warn(logComponent).Err(err).Msg("permissions.layers.user_tool_update_lock_failed")
-		return nil
-	}
-	user := LoadUserPermissions()
-	if setUserToolLevel(user, name, lv) {
-		revoked["user_allow"] = 1
-	}
-	if lv == toolLevelAsk {
-		revoked["approval_overrides"] += stripToolOverrides(user, name)
-		for _, sid := range ListSavedSessionIDs() {
-			// 已持 PermissionStorageLock，这里只加会话文件锁，不能再次进
-			// permissionStorageLockWithTimeout（storageLockMu 不可重入）。
-			sessionRelease, lockErr := lockSessionFileOnly(sid, defaultLockTimeout)
-			if lockErr != nil {
-				release()
-				logger.Warn(logComponent).Str("session", sid).Err(lockErr).
-					Msg("permissions.layers.session_lock_failed")
-				return nil
-			}
-			session := LoadSessionPermissions(sid)
-			removed := stripToolOverrides(session, name)
-			dropped := dropSessionAllow(session, name)
-			revoked["approval_overrides"] += removed
-			if dropped {
-				revoked["session_allow"] = 1
-			}
-			if dropped || removed > 0 {
-				path, _ := SessionPermissionsPath(sid)
-				if !dumpYAMLDict(path, session) {
-					sessionRelease()
-					release()
-					return nil
-				}
-			}
-			sessionRelease()
-		}
-	}
-	if !SaveUserPermissionsLocked(user) {
-		release()
-		return nil
-	}
-	savedUser := user
-	globalPermissions := LoadGlobalPermissions()
-	release()
-
-	effective := ComposeHostEffectivePermissions(globalPermissions, savedUser, map[string]any{}, "", false)
-	effectiveLevel := ""
-	if tools := mapOf(effective["tools"]); tools != nil {
-		effectiveLevel = stringOf(tools[name])
-	}
-	return map[string]any{
-		"tool":            name,
-		"level":           lv,
-		"effective_level": effectiveLevel,
-		"revoked":         revoked,
-	}
 }
 
 // setUserToolLevel 把工具放进唯一一个用户层列表。返回是否移除了 allow 项。

@@ -26,6 +26,41 @@ type MetaValidationThresholds struct {
 	maxInfrastructureFailureRateIncrease             float64
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// _MODES 校验模式合法取值
+var _MODES = map[string]bool{"offline_rerank": true, "live_generation": true}
+
+// _FROZEN_FIELDS 冻结字段清单（顺序照抄 Python L18-29）
+var _FROZEN_FIELDS = []string{
+	"base_harness_id",
+	"failure_evidence_id",
+	"base_model_id",
+	"k",
+	"top_m",
+	"token_budget",
+	"tool_budget",
+	"runtime_budget",
+	"verifier_id",
+	"protocol_id",
+}
+
+// _OFFLINE_METRICS offline_rerank 模式必需指标
+var _OFFLINE_METRICS = []string{"top_m_gain", "selection_regret"}
+
+// _LIVE_METRICS live_generation 模式必需指标
+var _LIVE_METRICS = []string{
+	"best_of_k_gain",
+	"top_m_gain",
+	"selection_regret",
+	"final_harness_gain_per_budget",
+	"regression_failure_rate",
+	"infrastructure_failure_rate",
+}
+
+// _RATE_METRICS 越低越好的比率指标集合
+var _RATE_METRICS = map[string]bool{"regression_failure_rate": true, "infrastructure_failure_rate": true}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewMetaValidationThresholds 构造并执行全部校验（对应 Python __post_init__ L58-69）。
 // 入参顺序照抄 dataclass 字段序：min_unseen_checkpoints、top_m_gain 容差、
 // min_selection_regret_improvement、best_of_k_gain 容差、final_harness_gain_per_budget 容差、
@@ -135,45 +170,123 @@ func (t *MetaValidationThresholds) AsDict() map[string]any {
 	}
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// PairedMetaValidate 在成对 unseen checkpoint 上比较基线 Improver I_t 与候选 Improver
+// （对应 Python paired_meta_validate L72-208，步骤逐条对应）。
+// D-e1-2：thresholds 为 *MetaValidationThresholds（nil=默认），不保留 Mapping 动态形态。
+func PairedMetaValidate(
+	baselineResults []map[string]any,
+	candidateResults []map[string]any,
+	mode string,
+	thresholds *MetaValidationThresholds,
+	metaTrainCheckpointIDs []string,
+) map[string]any {
+	resolvedThresholds := resolveThresholds(thresholds)
+	report := emptyReport(mode, resolvedThresholds)
 
-// ──────────────────────────── 常量 ────────────────────────────
+	if !_MODES[mode] {
+		return reject(report, "invalid_mode", map[string]any{"mode": mode})
+	}
 
-// _MODES 校验模式合法取值
-var _MODES = map[string]bool{"offline_rerank": true, "live_generation": true}
+	baselineByID, baselineIssues := indexResults(baselineResults, "baseline")
+	candidateByID, candidateIssues := indexResults(candidateResults, "candidate")
+	baselineIdentity, baselineIdentityIssues := improverIdentity(baselineResults, "baseline")
+	candidateIdentity, candidateIdentityIssues := improverIdentity(candidateResults, "candidate")
+	report["baseline_improver"] = map[string]any{"version_id": baselineIdentity["version_id"], "policy_digest": baselineIdentity["policy_digest"]}
+	report["candidate_improver"] = map[string]any{"version_id": candidateIdentity["version_id"], "policy_digest": candidateIdentity["policy_digest"]}
+	issues := make([]map[string]any, 0)
+	issues = append(issues, baselineIssues...)
+	issues = append(issues, candidateIssues...)
+	issues = append(issues, baselineIdentityIssues...)
+	issues = append(issues, candidateIdentityIssues...)
+	if len(baselineResults) == 0 || len(candidateResults) == 0 {
+		issues = append(issues, map[string]any{"code": "empty_checkpoint_results"})
+	}
 
-// _FROZEN_FIELDS 冻结字段清单（顺序照抄 Python L18-29）
-var _FROZEN_FIELDS = []string{
-	"base_harness_id",
-	"failure_evidence_id",
-	"base_model_id",
-	"k",
-	"top_m",
-	"token_budget",
-	"tool_budget",
-	"runtime_budget",
-	"verifier_id",
-	"protocol_id",
+	// 对应 Python policy_digest 双侧非空且相等
+	if baselineIdentity["policy_digest"] != "" && candidateIdentity["policy_digest"] != "" &&
+		baselineIdentity["policy_digest"] == candidateIdentity["policy_digest"] {
+		issues = append(issues, map[string]any{"code": "identical_improver_policy_digest"})
+	}
+
+	baselineIDs := sortedSetKeys(mapKeySet(baselineByID))
+	candidateIDs := sortedSetKeys(mapKeySet(candidateByID))
+	if !stringSliceSetEqual(baselineIDs, candidateIDs) {
+		issues = append(issues, map[string]any{
+			"code":           "checkpoint_set_mismatch",
+			"baseline_only":  sortedSetKeys(difference(mapKeySet(baselineByID), mapKeySet(candidateByID))),
+			"candidate_only": sortedSetKeys(difference(mapKeySet(candidateByID), mapKeySet(baselineByID))),
+		})
+	}
+
+	trainIDs := map[string]bool{}
+	for _, id := range metaTrainCheckpointIDs {
+		trimmed := strings.TrimSpace(id)
+		if trimmed != "" {
+			trainIDs[trimmed] = true
+		}
+	}
+	intersection := sortedSetKeys(intersect(mapKeySet(baselineByID), mapKeySet(candidateByID)))
+	for _, checkpointID := range intersection {
+		issues = append(issues, pairIssues(checkpointID, baselineByID[checkpointID], candidateByID[checkpointID], trainIDs)...)
+	}
+
+	if len(issues) > 0 {
+		report["validation"].(map[string]any)["issues"] = issues
+		report["validation"].(map[string]any)["reason_codes"] = reasonCodes(issues)
+		report["validation"].(map[string]any)["checkpoint_count"] = len(intersection)
+		report["promotion"].(map[string]any)["reason_codes"] = append([]string{}, reasonCodes(issues)...)
+		return report
+	}
+
+	// 对应 Python required_metrics 选择 L150
+	requiredMetricsList := _OFFLINE_METRICS
+	if mode == "live_generation" {
+		requiredMetricsList = _LIVE_METRICS
+	}
+	checkpointReports := make([]map[string]any, 0)
+	metricIssues := make([]map[string]any, 0)
+	for _, checkpointID := range sortedSetKeys(mapKeySet(baselineByID)) {
+		baseline := baselineByID[checkpointID]
+		candidate := candidateByID[checkpointID]
+		baselineMetrics, baselineMetricIssues := requiredMetrics(checkpointID, baseline, "baseline", requiredMetricsList)
+		candidateMetrics, candidateMetricIssues := requiredMetrics(checkpointID, candidate, "candidate", requiredMetricsList)
+		metricIssues = append(metricIssues, baselineMetricIssues...)
+		metricIssues = append(metricIssues, candidateMetricIssues...)
+		if len(baselineMetricIssues) > 0 || len(candidateMetricIssues) > 0 {
+			continue
+		}
+		checkpointReports = append(checkpointReports,
+			checkpointReport(checkpointID, baseline, baselineMetrics, candidateMetrics, requiredMetricsList))
+	}
+
+	report["validation"] = map[string]any{
+		"status":                  "accepted",
+		"checkpoint_count":        len(mapKeySet(baselineByID)),
+		"unseen_checkpoint_count": len(mapKeySet(baselineByID)),
+		"reason_codes":            []string{},
+		"issues":                  []map[string]any{},
+	}
+	report["checkpoint_ids"] = sortedSetKeys(mapKeySet(baselineByID))
+	report["required_metrics"] = append([]string{}, requiredMetricsList...)
+
+	if len(metricIssues) > 0 {
+		report["validation"].(map[string]any)["metrics_status"] = "incomplete"
+		report["validation"].(map[string]any)["issues"] = metricIssues
+		report["validation"].(map[string]any)["reason_codes"] = reasonCodes(metricIssues)
+		report["promotion"].(map[string]any)["reason_codes"] = append([]string{}, reasonCodes(metricIssues)...)
+		return report
+	}
+
+	report["validation"].(map[string]any)["metrics_status"] = "complete"
+	report["checkpoints"] = checkpointReports
+	report["macro_averages"] = macroAverages(checkpointReports, requiredMetricsList)
+	report["promotion"] = promotionDecision(mode,
+		anyToTypedMacroAverages(report["macro_averages"]),
+		len(checkpointReports), resolvedThresholds)
+	return report
 }
-
-// _OFFLINE_METRICS offline_rerank 模式必需指标
-var _OFFLINE_METRICS = []string{"top_m_gain", "selection_regret"}
-
-// _LIVE_METRICS live_generation 模式必需指标
-var _LIVE_METRICS = []string{
-	"best_of_k_gain",
-	"top_m_gain",
-	"selection_regret",
-	"final_harness_gain_per_budget",
-	"regression_failure_rate",
-	"infrastructure_failure_rate",
-}
-
-// _RATE_METRICS 越低越好的比率指标集合
-var _RATE_METRICS = map[string]bool{"regression_failure_rate": true, "infrastructure_failure_rate": true}
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // indexResults 按 checkpoint_id 建索引并收集问题（对应 Python _index_results L258-278）
 func indexResults(results []map[string]any, side string) (map[string]map[string]any, []map[string]any) {
 	indexed := map[string]map[string]any{}
@@ -396,122 +509,6 @@ func reasonCodes(issues []map[string]any) []string {
 		}
 	}
 	return out
-}
-
-// PairedMetaValidate 在成对 unseen checkpoint 上比较基线 Improver I_t 与候选 Improver
-// （对应 Python paired_meta_validate L72-208，步骤逐条对应）。
-// D-e1-2：thresholds 为 *MetaValidationThresholds（nil=默认），不保留 Mapping 动态形态。
-func PairedMetaValidate(
-	baselineResults []map[string]any,
-	candidateResults []map[string]any,
-	mode string,
-	thresholds *MetaValidationThresholds,
-	metaTrainCheckpointIDs []string,
-) map[string]any {
-	resolvedThresholds := resolveThresholds(thresholds)
-	report := emptyReport(mode, resolvedThresholds)
-
-	if !_MODES[mode] {
-		return reject(report, "invalid_mode", map[string]any{"mode": mode})
-	}
-
-	baselineByID, baselineIssues := indexResults(baselineResults, "baseline")
-	candidateByID, candidateIssues := indexResults(candidateResults, "candidate")
-	baselineIdentity, baselineIdentityIssues := improverIdentity(baselineResults, "baseline")
-	candidateIdentity, candidateIdentityIssues := improverIdentity(candidateResults, "candidate")
-	report["baseline_improver"] = map[string]any{"version_id": baselineIdentity["version_id"], "policy_digest": baselineIdentity["policy_digest"]}
-	report["candidate_improver"] = map[string]any{"version_id": candidateIdentity["version_id"], "policy_digest": candidateIdentity["policy_digest"]}
-	issues := make([]map[string]any, 0)
-	issues = append(issues, baselineIssues...)
-	issues = append(issues, candidateIssues...)
-	issues = append(issues, baselineIdentityIssues...)
-	issues = append(issues, candidateIdentityIssues...)
-	if len(baselineResults) == 0 || len(candidateResults) == 0 {
-		issues = append(issues, map[string]any{"code": "empty_checkpoint_results"})
-	}
-
-	// 对应 Python policy_digest 双侧非空且相等
-	if baselineIdentity["policy_digest"] != "" && candidateIdentity["policy_digest"] != "" &&
-		baselineIdentity["policy_digest"] == candidateIdentity["policy_digest"] {
-		issues = append(issues, map[string]any{"code": "identical_improver_policy_digest"})
-	}
-
-	baselineIDs := sortedSetKeys(mapKeySet(baselineByID))
-	candidateIDs := sortedSetKeys(mapKeySet(candidateByID))
-	if !stringSliceSetEqual(baselineIDs, candidateIDs) {
-		issues = append(issues, map[string]any{
-			"code":           "checkpoint_set_mismatch",
-			"baseline_only":  sortedSetKeys(difference(mapKeySet(baselineByID), mapKeySet(candidateByID))),
-			"candidate_only": sortedSetKeys(difference(mapKeySet(candidateByID), mapKeySet(baselineByID))),
-		})
-	}
-
-	trainIDs := map[string]bool{}
-	for _, id := range metaTrainCheckpointIDs {
-		trimmed := strings.TrimSpace(id)
-		if trimmed != "" {
-			trainIDs[trimmed] = true
-		}
-	}
-	intersection := sortedSetKeys(intersect(mapKeySet(baselineByID), mapKeySet(candidateByID)))
-	for _, checkpointID := range intersection {
-		issues = append(issues, pairIssues(checkpointID, baselineByID[checkpointID], candidateByID[checkpointID], trainIDs)...)
-	}
-
-	if len(issues) > 0 {
-		report["validation"].(map[string]any)["issues"] = issues
-		report["validation"].(map[string]any)["reason_codes"] = reasonCodes(issues)
-		report["validation"].(map[string]any)["checkpoint_count"] = len(intersection)
-		report["promotion"].(map[string]any)["reason_codes"] = append([]string{}, reasonCodes(issues)...)
-		return report
-	}
-
-	// 对应 Python required_metrics 选择 L150
-	requiredMetricsList := _OFFLINE_METRICS
-	if mode == "live_generation" {
-		requiredMetricsList = _LIVE_METRICS
-	}
-	checkpointReports := make([]map[string]any, 0)
-	metricIssues := make([]map[string]any, 0)
-	for _, checkpointID := range sortedSetKeys(mapKeySet(baselineByID)) {
-		baseline := baselineByID[checkpointID]
-		candidate := candidateByID[checkpointID]
-		baselineMetrics, baselineMetricIssues := requiredMetrics(checkpointID, baseline, "baseline", requiredMetricsList)
-		candidateMetrics, candidateMetricIssues := requiredMetrics(checkpointID, candidate, "candidate", requiredMetricsList)
-		metricIssues = append(metricIssues, baselineMetricIssues...)
-		metricIssues = append(metricIssues, candidateMetricIssues...)
-		if len(baselineMetricIssues) > 0 || len(candidateMetricIssues) > 0 {
-			continue
-		}
-		checkpointReports = append(checkpointReports,
-			checkpointReport(checkpointID, baseline, baselineMetrics, candidateMetrics, requiredMetricsList))
-	}
-
-	report["validation"] = map[string]any{
-		"status":                  "accepted",
-		"checkpoint_count":        len(mapKeySet(baselineByID)),
-		"unseen_checkpoint_count": len(mapKeySet(baselineByID)),
-		"reason_codes":            []string{},
-		"issues":                  []map[string]any{},
-	}
-	report["checkpoint_ids"] = sortedSetKeys(mapKeySet(baselineByID))
-	report["required_metrics"] = append([]string{}, requiredMetricsList...)
-
-	if len(metricIssues) > 0 {
-		report["validation"].(map[string]any)["metrics_status"] = "incomplete"
-		report["validation"].(map[string]any)["issues"] = metricIssues
-		report["validation"].(map[string]any)["reason_codes"] = reasonCodes(metricIssues)
-		report["promotion"].(map[string]any)["reason_codes"] = append([]string{}, reasonCodes(metricIssues)...)
-		return report
-	}
-
-	report["validation"].(map[string]any)["metrics_status"] = "complete"
-	report["checkpoints"] = checkpointReports
-	report["macro_averages"] = macroAverages(checkpointReports, requiredMetricsList)
-	report["promotion"] = promotionDecision(mode,
-		anyToTypedMacroAverages(report["macro_averages"]),
-		len(checkpointReports), resolvedThresholds)
-	return report
 }
 
 // resolveThresholds 阈值解析（对应 Python _thresholds L211-220 收窄为 nil→默认，D-e1-2）

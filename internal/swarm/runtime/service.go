@@ -22,20 +22,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// PrepareChatTurnFunc 选 agent 并返回 (mode, subMode, agent)，测试可注入。
-// agentDefinition / agentDefinitionFingerprint 来自 _agent_execution，
-// 供 manager 建声明式 agent（name/instructions/tools/skills）。
-// Python: service.py:1279-1283
-//
-//	prepare_kwargs.update(agent_definition=..., agent_definition_fingerprint=...)
-type PrepareChatTurnFunc func(
-	ctx context.Context,
-	req *schema.AgentRequest,
-	channelID string,
-	agentDefinition map[string]any,
-	agentDefinitionFingerprint string,
-) (mode, subMode string, agent ChatAgentPort, err error)
-
 // streamOptions Stream/Invoke 的可选参数。
 // Python: stream(request, *, trigger_hook, on_control_event, background,
 // on_agent_ready, _agent_execution)
@@ -48,9 +34,6 @@ type streamOptions struct {
 	// Python: _agent_execution: RuntimeAgentExecution | None
 	agentExecution *RuntimeAgentExecution
 }
-
-// StreamOption Stream/Invoke 的可选参数函数。
-type StreamOption func(*streamOptions)
 
 // goalActivityChecker 协作方（AgentManager）的 goal 活跃判定能力。
 // Python: service.py:545-548 `checker = getattr(manager, "has_active_goal", None)`
@@ -86,27 +69,6 @@ type AgentRuntimeDeps struct {
 	// Python: service.py:706-714 resolve_model_capability / :777-782
 	ResolveModelCapability func(model string) (RuntimeModelDescriptor, error)
 }
-
-// ErrProvisionerUnavailable 会话开通器未注入。
-// Python: 无对应（__init__ 必造 provisioner）；Go 注入式装配的防御性错误。
-var ErrProvisionerUnavailable = errors.New("session provisioner is not configured")
-
-// SessionCoordinatorPort 协调器能力接口别名（定义在 runtime/session 包）。
-//
-// 搬到 runtime/session 的原因：它描述的是协调器自身的能力边界，与
-// RuntimeSessionCoordinator 同包；server 侧需要它时只 import runtime/session，
-// 不必为一个接口 import 整个 runtime（P-7 前置）。
-type SessionCoordinatorPort = sessionpkg.CoordinatorPort
-
-// ErrCoordinatorUnavailable 协调器未注入（定义在 runtime/session 包）。
-var ErrCoordinatorUnavailable = sessionpkg.ErrCoordinatorUnavailable
-
-// ErrModelCatalogUnavailable 模型目录未装配
-//
-// 上游 resolve_model_capability 恒可用（AgentRuntime 自持模型列表）；Go 侧由
-// 注入提供。**未装配时必须报错而不是静默跳过校验**：否则"配置了不存在的模型"
-// 会被放行到下游，变成运行期才暴露的失败，且错误信息指向不到配置问题。
-var ErrModelCatalogUnavailable = errors.New("model catalog is not available")
 
 // sessionRuntimeCleaner 可清理会话内存运行时的 manager 能力。
 // Python: server/runtime/agent_manager.py:863 cleanup_session_runtime
@@ -185,739 +147,6 @@ type agentExecutionOwnerKey struct {
 	// SessionID 去空白会话标识（空则不建键）
 	SessionID string
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// WithOnAgentReady 设置 agent 就绪回调（首次模型调用前触发）。
-// Python: stream(request, on_agent_ready=fn)
-//
-// 偏差 D-8：Python 传 child adapter 对象（Any），Go 传 DeepAgentInterface。
-// 理由：configure_process_cli_run 的实质只用到 react_agent 与 ability_manager，
-// 二者 DeepAgentInterface 都有。
-func WithOnAgentReady(fn func(ctx context.Context, agent harnessinterfaces.DeepAgentInterface) error) StreamOption {
-	return func(o *streamOptions) { o.onAgentReady = fn }
-}
-
-// WithAgentExecution 携带声明式 agent 执行体。
-// Python: stream(request, _agent_execution=execution)
-func WithAgentExecution(exec *RuntimeAgentExecution) StreamOption {
-	return func(o *streamOptions) { o.agentExecution = exec }
-}
-
-// NewAgentRuntime 创建运行时。
-// Python: AgentRuntime.__init__
-func NewAgentRuntime(deps AgentRuntimeDeps) *AgentRuntime {
-	controller := deps.PlanController
-	if controller == nil {
-		controller = NewPlanModeController()
-	}
-	// Python:414 self._session_coordinator = session_coordinator or RuntimeSessionCoordinator()
-	//
-	// 账本归属 Runtime：外部给就用，不给就自己造一本。这是"全局只有一本账"的
-	// 前提——任何创建 Runtime 的路径都自带账本，不需要调用方再配一次。
-	coordinator := deps.Coordinator
-	if coordinator == nil {
-		coordinator = sessionpkg.NewRuntimeSessionCoordinator(sessionpkg.DefaultCoordinatorOptions())
-	}
-	// manager 归属：外部给就用，不给就自建。
-	// Python: plane.py:155 `SingleTenantStrategy(agent_manager or AgentManager())`
-	// —— 上游 AgentRuntime() 无参调用时正是在这里 new 出 AgentManager，因此
-	// process_cli/client.py:80 的 `AgentRuntime()` 一行即可用。
-	// Go 侧能这样写依赖两点：server/runtime 已不 import swarm/runtime（无环），
-	// 且 AgentManager 实现 AgentManagerPort（接口定义在本包）。
-	manager := deps.Manager
-	if manager == nil {
-		manager = srvruntime.NewAgentManager()
-	}
-	return &AgentRuntime{
-		manager:                manager,
-		planController:         controller,
-		onControlEvent:         deps.OnControlEvent,
-		prepare:                deps.Prepare,
-		agentExecutionOwners:   make(map[agentExecutionOwnerKey]*RuntimeAgentExecution),
-		coordinator:            coordinator,
-		resetPlanSession:       deps.ResetPlanSession,
-		iterManagers:           deps.IterManagers,
-		resolveModelCapability: deps.ResolveModelCapability,
-	}
-}
-
-// CleanupSession 释放一个 Runtime 会话占用的内存资源。
-// Python: service.py:3024-3071 cleanup_session（keyword-only 参数）
-//
-// 四步顺序不得调整（短路顺序即语义边界）：
-//  1. 若协调器仍持有该会话 → 关闭执行；超时则报错
-//  2. 逐 manager 清会话运行时（request 非 nil 用该 request 解析的 manager，
-//     否则扫 host 事件可达的池；单条失败只告警，spec D-2）
-//  3. 解绑 owner（无论前面成败，Python:3066）
-//  4. resetPlanState 为真时重置 plan（Python:3070）
-//
-// resetPlanState=false 支撑事务式 session.delete：Runtime 工作先排空，
-// plan 状态保留到下游删除步骤全部提交后才重置，以便回滚。
-func (r *AgentRuntime) CleanupSession(
-	ctx context.Context, channelID, sessionID string, resetPlanState bool,
-) (bool, error) {
-	// Python:3037 if self._closed: raise RuntimeStateError
-	r.mu.Lock()
-	closed := r.closed
-	r.mu.Unlock()
-	if closed {
-		return false, errors.New("runtime is already closed")
-	}
-
-	// Python:3052-3057 第 1 步：协调器仍持有该会话则关闭执行
-	if r.ownsSession(sessionID) {
-		result, err := r.coordinator.CloseSession(sessionID, nil, nil)
-		if err != nil {
-			return false, err
-		}
-		// Python:3056-3057 if result.timed_out: raise SessionCloseTimeoutError
-		if len(result.TimedOut) > 0 {
-			return false, &sessionCloseTimeoutError{
-				SessionID: sessionID, TimedOut: result.TimedOut,
-			}
-		}
-	}
-
-	// Python:3058-3064 第 2 步：确定要清理的 manager 集合
-	managers := r.managersForCleanup()
-	cleaned := false
-	for _, manager := range managers {
-		cleaner, ok := manager.(sessionRuntimeCleaner)
-		if !ok {
-			continue
-		}
-		result, err := cleaner.CleanupSessionRuntime(ctx, channelID, sessionID)
-		if err != nil {
-			// 上游是聚合后统一 raise；Go 侧只告警（spec D-2）：
-			// 删除事务其余步骤不该因一次清理失败整体回滚。
-			logger.Warn(logComponent).Err(err).
-				Str("channel_id", channelID).Str("session_id", sessionID).
-				Msg("session runtime cleanup failed")
-			continue
-		}
-		cleaned = result || cleaned
-	}
-
-	// Python:3066-3069 第 3 步：无条件解绑 owner（★R-4 清端）
-	r.forgetAgentExecutionOwner(channelID, sessionID)
-
-	// Python:3070-3071 第 4 步：按需重置 plan
-	if resetPlanState && r.resetPlanSession != nil {
-		r.resetPlanSession(sessionID)
-	}
-	return cleaned, nil
-}
-
-// PlanController 返回运行时持有的计划模式控制器。// Python: AgentRuntime.plan_controller
-func (r *AgentRuntime) PlanController() *PlanModeController { return r.planController }
-
-// Start 幂等启动（不接管 Runner/checkpointer 生命周期）。
-// Python: AgentRuntime.start（service.py:655）
-func (r *AgentRuntime) Start() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closed {
-		return errors.New("agent runtime is closed")
-	}
-	if r.started {
-		logger.Warn(logComponent).Msg("agent runtime already started")
-		return nil
-	}
-	r.started = true
-	return nil
-}
-
-// Close 幂等关闭。
-// Python: AgentRuntime.close（service.py:3442-3470）
-func (r *AgentRuntime) Close() error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.closed = true
-	r.started = false
-
-	// Python:3545-3546 asyncio.Lock 下 _agent_execution_owners.clear()
-	// 关闭时整表清空，避免声明式定义跨 Runtime 生命周期残留。
-	r.agentExecutionOwnerMu.Lock()
-	clear(r.agentExecutionOwners)
-	r.agentExecutionOwnerMu.Unlock()
-	return nil
-}
-
-// NormalizeRequest 归一化请求（保证 Params 是合法 JSON map）。
-// Python: AgentRuntime.normalize_request（service.py:3790）
-func NormalizeRequest(req *schema.AgentRequest) *schema.AgentRequest {
-	if req == nil {
-		return &schema.AgentRequest{}
-	}
-	writeRequestParams(req, parseRequestParams(req))
-	return req
-}
-
-// Invoke 执行非流式 chat turn。
-// Python: AgentRuntime.invoke → _invoke_started（service.py:1694/1786）
-func (r *AgentRuntime) Invoke(ctx context.Context, req *schema.AgentRequest, opts ...StreamOption) ([]*RuntimeEvent, error) {
-	// Python: service.py:1707 await self.start()（幂等）
-	if err := r.Start(); err != nil {
-		return nil, err
-	}
-	// Python: service.py:1712 _agent_execution 一路下传到 prepare_chat_turn，
-	// 再拆成 agent_definition + agent_definition_fingerprint（:1279-1283）
-	agentDefinition, agentDefinitionFingerprint, defErr := splitAgentExecution(opts)
-	if defErr != nil {
-		return nil, defErr
-	}
-	req = NormalizeRequest(req)
-	// 会话补充输入的准入段（同 Stream）。
-	if r.isSessionInputRequest(req) {
-		if err := r.validateSessionInputRequest(req); err != nil {
-			return nil, err
-		}
-	}
-	_, subMode, agent, err := r.prepareTurn(ctx, req, agentDefinition, agentDefinitionFingerprint)
-	if err != nil {
-		return nil, err
-	}
-	// 执行前：同步 plan 状态（Python: service.py:1860 `if not readonly_goal_get`）
-	if r.shouldSyncPlanState(req) {
-		r.ensurePlanState(ctx, req, subMode, agent)
-	}
-
-	// Python: service.py:1873 if uses_session_runtime(request): execute_message else: process_message
-	var resp *schema.AgentResponse
-	var execErr error
-	if UsesSessionRuntime(req, false) {
-		resp, execErr = agent.ExecuteMessage(ctx, req)
-	} else {
-		resp, execErr = agent.ProcessMessage(ctx, req)
-	}
-
-	// 执行后检查工具触发的 plan 退出（对齐 Python check_post_process_exit）
-	if r.shouldCheckPlanExit(req) {
-		r.checkPlanExit(ctx, req, subMode, agent)
-	}
-	if execErr != nil {
-		return nil, execErr
-	}
-	// Python :1885 await self._mark_pending_interaction(event)——事件集合命中
-	// 即登记挂起（automated turns 让路的账本源）
-	event := FromAgentResponse(resp)
-	r.markPendingInteractionIfInteractionEvent(event)
-	return []*RuntimeEvent{event}, nil
-}
-
-// Stream 执行流式 chat turn；onEvent 返回 false 时停止消费。
-// Python: AgentRuntime.stream → _stream_started（service.py:2183/2482）
-func (r *AgentRuntime) Stream(
-	ctx context.Context,
-	req *schema.AgentRequest,
-	onEvent func(*RuntimeEvent) bool,
-	opts ...StreamOption,
-) error {
-	// Python: service.py:2194 await self.start()（幂等）
-	if err := r.Start(); err != nil {
-		return err
-	}
-	// Python: service.py:2371 _agent_execution 下传；:1279-1283 拆成 definition + fingerprint
-	agentDefinition, agentDefinitionFingerprint, defErr := splitAgentExecution(opts)
-	if defErr != nil {
-		return defErr
-	}
-	req = NormalizeRequest(req)
-	// 会话补充输入的准入段（Python: service.py:2232-2249）。
-	// 必须在 prepareTurn 之前：跨会话消息在 plan/goal 活跃时要被拒收排队，
-	// 不能先建 agent 再拒。
-	if r.isSessionInputRequest(req) {
-		if err := r.validateSessionInputRequest(req); err != nil {
-			return err
-		}
-	}
-	_, subMode, agent, err := r.prepareTurn(ctx, req, agentDefinition, agentDefinitionFingerprint)
-	if err != nil {
-		return err
-	}
-	// 执行前：同步 plan 状态（Python: service.py:1860 `if not readonly_goal_get`）
-	if r.shouldSyncPlanState(req) {
-		r.ensurePlanState(ctx, req, subMode, agent)
-	}
-	// agent 就绪回调：plan 同步之后、启动 stream 之前。
-	// Python: service.py:2587-2590 —— `if on_agent_ready is not None: await on_agent_ready(agent)`
-	// 位置不得前移（上游在 ensure_state 之后）也不得后移（必须在 process_message_stream 之前）。
-	if readyErr := applyStreamOptions(opts).notifyAgentReady(ctx, agent); readyErr != nil {
-		if r.shouldCheckPlanExit(req) {
-			r.checkPlanExit(ctx, req, subMode, agent)
-		}
-		return readyErr
-	}
-
-	var ch <-chan *schema.AgentResponseChunk
-	var streamErr error
-	if UsesSessionRuntime(req, false) {
-		ch, streamErr = agent.ExecuteMessageStream(ctx, req)
-	} else {
-		ch, streamErr = agent.ProcessMessageStream(ctx, req)
-	}
-	if streamErr != nil {
-		if r.shouldCheckPlanExit(req) {
-			r.checkPlanExit(ctx, req, subMode, agent)
-		}
-		return streamErr
-	}
-	for chunk := range ch {
-		event := FromAgentResponseChunk(chunk)
-		// Python :2531 async def mark_interaction —— 事件集合命中即登记挂起
-		r.markPendingInteractionIfInteractionEvent(event)
-		if onEvent != nil && !onEvent(event) {
-			break
-		}
-	}
-	// 流收尾：team 系工作种类移除持久响应等待者（Python :2465-2477 generator
-	// finally：work_kind ∈ {TEAM_REQUEST, TEAM_CONTROL, TEAM_BACKGROUND} →
-	// _remove_team_response_waiter(cause=CONSUMER_CLOSED)）
-	if wk := SessionWorkKind(req, false); wk != nil && (*wk == sessionpkg.SessionWorkKindTeamRequest ||
-		*wk == sessionpkg.SessionWorkKindTeamControl || *wk == sessionpkg.SessionWorkKindTeamBackground) {
-		r.removeTeamResponseWaiter(req, sessionpkg.ExecutionCancelCauseConsumerClosed)
-	}
-	// 流结束：退出事件在 channel 关闭前发出（对齐 Python generator finally 里的 yield）
-	if r.shouldCheckPlanExit(req) {
-		r.checkPlanExit(ctx, req, subMode, agent)
-	}
-	return nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// notifyAgentReady 触发 agent 就绪回调；未设置时返回 nil。
-//
-// Python: service.py:2587-2590
-//
-//	if on_agent_ready is not None:
-//	    ready_result = on_agent_ready(agent)
-//	    if inspect.isawaitable(ready_result):
-//	        await ready_result
-//
-// 上游用 inspect.isawaitable 兼容同步/异步回调；Go 回调签名自带 ctx 且返回 error，
-// 天然是同步阻塞语义，无需再分辨可等待性。
-func (o *streamOptions) notifyAgentReady(
-	ctx context.Context, agent ChatAgentPort,
-) error {
-	if o == nil || o.onAgentReady == nil {
-		return nil
-	}
-	// DeepAgentInterface 由门面实现自身满足；agent 是 ChatAgentPort 窄接口，
-	// 其实现（UapClawSwarm）同时满足 DeepAgentInterface（D-8 的收窄依据）。
-	// 上游 on_agent_ready 的实参恒为门面（agent_manager.py:2060 返回 JiuWenSwarm，
-	// service.py:2588 原样传入），Go 收窄为 DeepAgentInterface（D-8）后门面必然满足。
-	// 不满足只可能是测试替身或装配错误：记 Warn 并跳过，不阻断主流程
-	//（上游也不会因回调参数类型问题中断 chat turn）。
-	deepAgent, ok := agent.(harnessinterfaces.DeepAgentInterface)
-	if !ok {
-		logger.Warn(logComponent).
-			Str("agent_type", fmt.Sprintf("%T", agent)).
-			Msg("on_agent_ready: agent does not implement DeepAgentInterface, skipped")
-		return nil
-	}
-	return o.onAgentReady(ctx, deepAgent)
-}
-
-// applyStreamOptions 折叠可选参数；nil option 跳过。
-func applyStreamOptions(opts []StreamOption) *streamOptions {
-	o := &streamOptions{}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(o)
-		}
-	}
-	return o
-}
-
-// splitAgentExecution 把 _agent_execution 拆成 (definition dict, fingerprint)。
-// Python: service.py:1279-1283
-//
-//	prepare_kwargs.update(
-//	    agent_definition=agent_execution.definition.to_dict(),
-//	    agent_definition_fingerprint=agent_execution.fingerprint,
-//	)
-//
-// 无 execution 时返回 (nil, "", nil)，普通聊天路径不受影响。
-func splitAgentExecution(opts []StreamOption) (map[string]any, string, error) {
-	exec := applyStreamOptions(opts).agentExecution
-	if exec == nil {
-		return nil, "", nil
-	}
-	// Python: agent_execution.definition.to_dict()
-	definition := RuntimeAgentDefinitionToDict(exec.Definition)
-	// Python: agent_execution.fingerprint
-	fingerprint, err := RuntimeAgentExecutionFingerprint(exec)
-	if err != nil {
-		return nil, "", err
-	}
-	return definition, fingerprint, nil
-}
-
-// prepareTurn 选 agent（对齐 _prepare_chat_turn + prepare_chat_turn）。
-func (r *AgentRuntime) prepareTurn(
-	ctx context.Context,
-	req *schema.AgentRequest,
-	agentDefinition map[string]any,
-	agentDefinitionFingerprint string,
-) (mode, subMode string, agent ChatAgentPort, err error) {
-	if r.prepare != nil {
-		return r.prepare(ctx, req, req.ChannelID, agentDefinition, agentDefinitionFingerprint)
-	}
-	if r.manager == nil {
-		return "", "", nil, errors.New("agent runtime manager is nil")
-	}
-	// Python: service.py:1848 `"sync_metadata": not readonly_goal_get` —— 只读的
-	// command.goal get 不得兜底新建 session metadata（否则一次状态查询就凭空写出
-	// metadata.json）。
-	return PrepareChatTurn(ctx, r.manager, req, req.ChannelID,
-		!isReadonlyGoalGetRequest(req), agentDefinition, agentDefinitionFingerprint)
-}
-
-// isSessionInputRequest 是否为会话补充输入请求。
-// Python: service.py:3852 _is_session_input_request
-//
-// 三个条件缺一不可：chat 轮方法、params 里能解析出 input_mode（或遗留别名
-// runtime_mode）、且不是 interrupt 恢复载荷。
-func (r *AgentRuntime) isSessionInputRequest(req *schema.AgentRequest) bool {
-	if req == nil || !isChatTurnMethod(req.ReqMethod) {
-		return false
-	}
-	params := parseRequestParams(req)
-	return ResolveSessionInputMode(params) != nil && !IsInterruptResumeRequest(params)
-}
-
-// teamSessionMessageID 跨会话消息的 message_id（非 dict 或缺 id 返回空串）。
-// Python: service.py:3938 _team_session_message_id
-func teamSessionMessageID(params map[string]any) string {
-	message, ok := params[sessionMessageInternalKey].(map[string]any)
-	if !ok {
-		return ""
-	}
-	id, _ := message["message_id"].(string)
-	return strings.TrimSpace(id)
-}
-
-// sessionMessageRequiresQueue 跨会话消息是否必须排队。
-// Python: service.py:513-518 session_message_requires_queue
-//
-// plan 活跃或 goal 活跃时都不得打断当前工作：goal 是会话级持久目标，
-// 被跨会话消息打断会让生产者死掉、该会话后端冻结。
-func (r *AgentRuntime) sessionMessageRequiresQueue(sessionID string) bool {
-	if r.planController != nil {
-		if _, ok := r.planController.ActiveSessions()[sessionID]; ok {
-			return true
-		}
-	}
-	return r.sessionMessageGoalBusy(sessionID)
-}
-
-// sessionMessageGoalBusy 会话是否持有活跃 goal。
-// Python: service.py:532-549 _session_message_goal_busy
-//
-// [Go 偏差] 上游前半段遍历 session_coordinator 的执行快照，筛
-// GOAL_STREAM/GOAL_ATTACH 且未终止的执行；Go 侧没有该快照结构，只保留
-// manager.HasActiveGoal 这一路——它按 adapter 的 GoalRecord 判定，已覆盖
-// 「goal 记录仍 ACTIVE」的情形。回收条件：session coordinator 落地后补齐。
-func (r *AgentRuntime) sessionMessageGoalBusy(sessionID string) bool {
-	checker, ok := r.manager.(goalActivityChecker)
-	if !ok {
-		return false
-	}
-	return checker.HasActiveGoal("", sessionID)
-}
-
-// requireCrossSessionInputAdmission 跨会话补充输入的准入校验。
-// Python: service.py:520-530 _require_cross_session_input_admission
-func (r *AgentRuntime) requireCrossSessionInputAdmission(req *schema.AgentRequest) error {
-	params := parseRequestParams(req)
-	if !isSessionMessageParams(params) {
-		return nil
-	}
-	mode, _ := params["mode"].(string)
-	if schema.IsPlanMode(mode) || r.sessionMessageRequiresQueue(requestSessionID(req)) {
-		return &SessionInputQueueRequiredError{
-			Message: "cross-session messages must queue while a plan or goal is active",
-		}
-	}
-	return nil
-}
-
-// validateSessionInputRequest 会话补充输入的准入段。
-// Python: service.py:2232-2249（_stream_under_tenant 的 session input 分支）
-//
-// [Go 偏差] 上游还有两项此处未复刻：
-//   - background 投递必须走前台（Go 的 Stream/Invoke 无 background 形参）
-//   - 会话归属与关闭态校验（Go 无 session_coordinator 快照）
-//
-// 回收条件同上：session coordinator 落地后补齐。
-func (r *AgentRuntime) validateSessionInputRequest(req *schema.AgentRequest) error {
-	params := parseRequestParams(req)
-	// 团队会话消息走团队链路，不做单 agent 会话输入校验
-	if requestTargetsTeam(req, params) && teamSessionMessageID(params) != "" {
-		return nil
-	}
-	if err := ValidateSessionInput(params); err != nil {
-		return err
-	}
-	if err := r.requireCrossSessionInputAdmission(req); err != nil {
-		return err
-	}
-	if requestSessionID(req) == "" || !isSingleAgentSessionMode(params) {
-		return errors.New("session input requires a supported single-agent Session")
-	}
-	return nil
-}
-
-// requestSessionID 取请求的会话标识（空串表示未指定）。
-func requestSessionID(req *schema.AgentRequest) string {
-	if req == nil || req.SessionID == nil {
-		return ""
-	}
-	return strings.TrimSpace(*req.SessionID)
-}
-
-// isReadonlyGoalGetRequest 是否为只读的持续目标状态查询。
-// Python: service.py:4321 _is_readonly_goal_get_request
-//
-// 只有 command.goal 且 action=get（含 action 缺省）为真。这类请求仍需真实执行
-// （可能从 checkpointer / Session state 读出已有 GoalRecord），但三个副作用必须
-// 关掉：不写 session metadata、不同步 plan 状态、不检查 plan 退出。
-func isReadonlyGoalGetRequest(req *schema.AgentRequest) bool {
-	if req == nil || req.ReqMethod != schema.ReqMethodCommandGoal {
-		return false
-	}
-	// Python: str(params.get("action") or "get").strip().lower() == "get"
-	action := strings.ToLower(strings.TrimSpace(stringParam(parseRequestParams(req), "action")))
-	if action == "" {
-		action = "get"
-	}
-	return action == "get"
-}
-
-// shouldSyncPlanState 本轮执行前是否同步 plan 状态。
-// Python: service.py:1860 `if not readonly_goal_get:` → ensure_state
-//
-// 上游此处只判 not readonly_goal_get；is_team / resume / should_sync 三个条件
-// 都在 EnsureState 内部（plan.py:196-204），Go 侧同样由控制器负责，不在此重复。
-func (r *AgentRuntime) shouldSyncPlanState(req *schema.AgentRequest) bool {
-	if req == nil || r.planController == nil {
-		return false
-	}
-	return !isReadonlyGoalGetRequest(req)
-}
-
-// shouldCheckPlanExit 本轮结束后是否检查工具触发的 plan 退出。
-// Python: service.py:1908 `if agent is not None and not stateless and not readonly_goal_get:`
-//
-// 上游该处的 agent is not None 在 Go 恒成立（agent 来自 prepareTurn）；stateless
-// 方法在门面层已被 handleSkillsRequest / handleSkillDevRequest 拦下，到不了
-// Runtime。session_id / is_team / is_plan 三个条件在 CheckPostProcessExit 内部
-// （plan.go），不在此重复。
-func (r *AgentRuntime) shouldCheckPlanExit(req *schema.AgentRequest) bool {
-	if req == nil || r.planController == nil {
-		return false
-	}
-	return !isReadonlyGoalGetRequest(req)
-}
-
-// ensurePlanState 同步本轮 plan 状态，回写 query/mode 并下发进入事件。
-// Python: PlanModeController.ensure_state（service.py:1861）——上游直接改写
-// request.params，Go 由控制器返回结果后在此回写，保证 BuildInputs 之前生效。
-func (r *AgentRuntime) ensurePlanState(ctx context.Context, req *schema.AgentRequest, subMode string, agent ChatAgentPort) {
-	res, err := r.planController.EnsureState(ctx, planRequestOf(req, subMode), agent.PlanStateAccessor())
-	if err != nil {
-		logger.Warn(logComponent).Err(err).Msg("ensure plan state failed")
-		return
-	}
-	ApplyPlanResult(req, res)
-	r.emitControlEvents(req, res.Events)
-}
-
-// checkPlanExit 检测工具触发的 plan 退出并下发事件。
-// Python: PlanModeController.check_post_process_exit（service.py:1911）——
-// 首步把 canonical mode 回写 params，再判定是否退出。
-func (r *AgentRuntime) checkPlanExit(ctx context.Context, req *schema.AgentRequest, subMode string, agent ChatAgentPort) {
-	ApplyCanonicalMode(req)
-	events, err := r.planController.CheckPostProcessExit(ctx, planRequestOf(req, subMode), agent.PlanStateAccessor())
-	if err != nil {
-		logger.Error(logComponent).Err(err).Msg("check plan post process failed")
-		return
-	}
-	r.emitControlEvents(req, events)
-}
-
-// emitControlEvents 把控制事件交给回调；无回调时记 Debug。
-// Python: AgentRuntime._emit_control_events（service.py:4405，handler=None 分支）
-func (r *AgentRuntime) emitControlEvents(req *schema.AgentRequest, events []ControlEvent) {
-	for _, ce := range events {
-		ev := Control(req, map[string]any{"event_type": ce.EventType, "mode": ce.Mode})
-		if r.onControlEvent != nil {
-			r.onControlEvent(ev)
-			continue
-		}
-		logger.Debug(logComponent).
-			Str("event_type", ce.EventType).
-			Str("mode", ce.Mode).
-			Msg("control event without handler")
-	}
-}
-
-// planRequestOf 把请求投影为控制器入参。
-func planRequestOf(req *schema.AgentRequest, subMode string) PlanRequest {
-	params := parseRequestParams(req)
-	resolved := ResolveRequestRuntimeModeFromRequest(req)
-	sid := ""
-	if req != nil && req.SessionID != nil {
-		sid = *req.SessionID
-	}
-	query, _ := params["query"].(string)
-	entry, _ := params[PlanEntrySourceKey].(string)
-	prev, _ := params[PreviousSessionModeKey].(string)
-	reqMethod := ""
-	if req != nil {
-		reqMethod = req.ReqMethod.String()
-	}
-	return PlanRequest{
-		SessionID:           sid,
-		Mode:                resolved.CanonicalMode,
-		SubMode:             subMode,
-		ReqMethod:           reqMethod,
-		EntrySource:         entry,
-		IsInterruptResume:   params["resume"] == true,
-		PreviousSessionMode: prev,
-		Query:               query,
-	}
-}
-
-// ──────────────────────────── owner 表（R-4） ────────────────────────────
-
-// agentExecutionOwnerKeyOf 计算 owner 表键；session 为空时 ok=false。
-// Python: service.py:1584-1591 _agent_execution_owner_key（staticmethod）
-//
-// 与上游逐条一致：
-//   - session_id = str(request.session_id or "").strip()；空则返回 None
-//   - channel_id = str(request.channel_id or "default").strip().lower() or "default"
-func (r *AgentRuntime) agentExecutionOwnerKeyOf(req *schema.AgentRequest) (agentExecutionOwnerKey, bool) {
-	sessionID := ""
-	if req != nil && req.SessionID != nil {
-		sessionID = strings.TrimSpace(*req.SessionID)
-	}
-	if sessionID == "" {
-		return agentExecutionOwnerKey{}, false
-	}
-	channelID := ""
-	if req != nil {
-		channelID = strings.ToLower(strings.TrimSpace(req.ChannelID))
-	}
-	if channelID == "" {
-		channelID = "default"
-	}
-	return agentExecutionOwnerKey{ChannelID: channelID, SessionID: sessionID}, true
-}
-
-// claimAgentExecutionOwner 把一个声明式 root Agent 钉到一个活跃会话上。
-// Python: service.py:1593-1618 _claim_agent_execution_owner
-//
-// 语义：已有条目且指纹不同 → SESSION_CONFLICT；指纹相同 → 幂等返回；
-// 无条目 → 写入。
-func (r *AgentRuntime) claimAgentExecutionOwner(
-	req *schema.AgentRequest, execution *RuntimeAgentExecution,
-) error {
-	// Python:1598-1600 无键直接返回
-	key, ok := r.agentExecutionOwnerKeyOf(req)
-	if !ok {
-		return nil
-	}
-	if execution == nil {
-		return nil
-	}
-	fingerprint, err := RuntimeAgentExecutionFingerprint(execution)
-	if err != nil {
-		return err
-	}
-
-	// Python:1607 async with self._agent_execution_owner_lock
-	r.agentExecutionOwnerMu.Lock()
-	defer r.agentExecutionOwnerMu.Unlock()
-
-	// Python:1608-1609 current = self._agent_execution_owners.get(key)
-	current, exists := r.agentExecutionOwners[key]
-	if exists {
-		currentFingerprint, err := RuntimeAgentExecutionFingerprint(current)
-		if err != nil {
-			return err
-		}
-		// Python:1609-1615 指纹不同 → SESSION_CONFLICT（field="agent"）
-		if currentFingerprint != fingerprint {
-			return &agentDefinitionError{
-				sentinel: ErrAgentExecutionSessionConflict,
-				field:    strPtr("agent"),
-				message: "session is already bound to another Agent definition in this " +
-					"Runtime lifecycle",
-			}
-		}
-		// Python:1616-1617 指纹相同 → 幂等返回
-		return nil
-	}
-	// Python:1618 self._agent_execution_owners[key] = execution
-	r.agentExecutionOwners[key] = execution
-	return nil
-}
-
-// agentExecutionOwner 查 owner 表；无条目返回 nil。
-// Python: service.py:1620-1625 _agent_execution_owner
-func (r *AgentRuntime) agentExecutionOwner(req *schema.AgentRequest) *RuntimeAgentExecution {
-	key, ok := r.agentExecutionOwnerKeyOf(req)
-	if !ok {
-		return nil
-	}
-	r.agentExecutionOwnerMu.Lock()
-	defer r.agentExecutionOwnerMu.Unlock()
-	return r.agentExecutionOwners[key]
-}
-
-// forgetAgentExecutionOwner 解绑某会话的 owner。
-// Python: service.py:1627-1640 _forget_agent_execution_owner（keyword-only 参数）
-//
-// 注意：上游此方法**独立构造键**（不复用 _agent_execution_owner_key），
-// 键为 (归一化 channel_id, 去空白 session_id)，session 为空则直接返回。
-func (r *AgentRuntime) forgetAgentExecutionOwner(channelID, sessionID string) {
-	// Python:1635-1638 key 构造
-	channel := strings.ToLower(strings.TrimSpace(channelID))
-	if channel == "" {
-		channel = "default"
-	}
-	session := strings.TrimSpace(sessionID)
-	// Python:1638-1639 if not key[1]: return
-	if session == "" {
-		return
-	}
-	r.agentExecutionOwnerMu.Lock()
-	defer r.agentExecutionOwnerMu.Unlock()
-	// Python:1640 self._agent_execution_owners.pop(key, None)
-	delete(r.agentExecutionOwners, agentExecutionOwnerKey{ChannelID: channel, SessionID: session})
-}
-
-// hasAgentExecutionOwner 判断某会话是否已有 owner（测试与门面只读探针用）。
-// Python: service.py:1620-1625 的等价只读查询
-func (r *AgentRuntime) hasAgentExecutionOwner(channelID, sessionID string) bool {
-	channel := strings.ToLower(strings.TrimSpace(channelID))
-	if channel == "" {
-		channel = "default"
-	}
-	session := strings.TrimSpace(sessionID)
-	if session == "" {
-		return false
-	}
-	r.agentExecutionOwnerMu.Lock()
-	defer r.agentExecutionOwnerMu.Unlock()
-	_, exists := r.agentExecutionOwners[agentExecutionOwnerKey{ChannelID: channel, SessionID: session}]
-	return exists
-}
-
-// ──────────────────────────── 清理辅助 ────────────────────────────
 
 // sessionCloseTimeoutError 协调器关闭会话超时。
 // Python: service.py:3056-3057 raise SessionCloseTimeoutError(session_id, result.timed_out)
@@ -1323,267 +552,6 @@ func (r *AgentRuntime) sessionSnapshot(sessionID string) *sessionpkg.RuntimeSess
 	return r.coordinator.SnapshotSession(sessionID)
 }
 
-// requestSessionIDValue 取请求会话标识（去空白）。
-// Python: service.py:1588 str(request.session_id or "").strip()
-func requestSessionIDValue(req *schema.AgentRequest) string {
-	if req == nil || req.SessionID == nil {
-		return ""
-	}
-	return strings.TrimSpace(*req.SessionID)
-}
-
-// requestChannelValue 取请求渠道标识。
-// Python: request.channel_id or "default"
-func requestChannelValue(req *schema.AgentRequest) string {
-	if req == nil {
-		return "default"
-	}
-	return req.ChannelID
-}
-
-// normalizedChannelOrDefault 归一化渠道，空则 default。
-// Python: str(x or "default").strip().lower() or "default"
-func normalizedChannelOrDefault(channelID string) string {
-	normalized := strings.ToLower(strings.TrimSpace(channelID))
-	if normalized == "" {
-		return "default"
-	}
-	return normalized
-}
-
-// ──────────────────────────── 定义校验与请求绑定 ────────────────────────────
-
-// validateAgentDefinition 校验一份自定义 root-Agent 定义。
-// Python: service.py:691-714 validate_agent_definition
-func (r *AgentRuntime) validateAgentDefinition(
-	definition any, mode string,
-) (*RuntimeAgentExecution, error) {
-	// Python:706 execution = prepare_agent_execution(definition, mode=mode)
-	execution, err := PrepareAgentExecution(definition, mode)
-	if err != nil {
-		return nil, err
-	}
-	// Python:707-714 配置了 model 则校验其存在性
-	if execution.Definition.Model != nil && *execution.Definition.Model != "" {
-		// 未装配解析器 → 报错（fail-closed）。此处不能静默放行：校验点仍在，
-		// 但门必须真的关（见 ErrModelCatalogUnavailable 注释）。
-		if r.resolveModelCapability == nil {
-			return nil, ErrModelCatalogUnavailable
-		}
-		if _, err := r.resolveModelCapability(*execution.Definition.Model); err != nil {
-			return nil, &agentDefinitionError{
-				sentinel: ErrAgentDefinitionModelNotFound,
-				field:    strPtr("model"),
-				message:  "configured Agent model was not found",
-			}
-		}
-	}
-	return execution, nil
-}
-
-// bindAgentExecutionRequest 把已校验的定义绑到请求副本上。
-// Python: service.py:1551-1582 _bind_agent_execution_request
-//
-// 步骤：req_method 必须是 chat.send → params 必须是对象 → 写 mode/work_mode →
-// 定义带 model 且请求未显式给 model_name 时补齐 selection_key。
-func (r *AgentRuntime) bindAgentExecutionRequest(
-	req *schema.AgentRequest, execution *RuntimeAgentExecution,
-) (*schema.AgentRequest, error) {
-	// Python:1556-1562 只接受 chat.send
-	if req == nil || req.ReqMethod != schema.ReqMethodChatSend {
-		return nil, &agentDefinitionError{
-			sentinel: ErrAgentDefinitionInvalidRequest,
-			field:    strPtr("request"),
-			message:  "custom Agent execution requires a chat.send request",
-		}
-	}
-	// Python:1563-1568 params 必须是对象
-	//
-	// 注意：包内 parseRequestParams 对非对象输入会退回空 map 而不报错，
-	// 因此这里必须显式判定"是 JSON 对象"，否则会把数组/标量静默当成对象。
-	params, ok := requestParamsAsObject(req)
-	if !ok {
-		return nil, &agentDefinitionError{
-			sentinel: ErrAgentDefinitionInvalidRequest,
-			field:    strPtr("request.params"),
-			message:  "custom Agent execution requires object request params",
-		}
-	}
-
-	// Python:1571-1576 写 canonical mode 与 work_mode
-	params["mode"] = execution.Mode
-	if strings.HasPrefix(execution.Mode, "agent.code.") {
-		params["work_mode"] = "code"
-	} else {
-		params["work_mode"] = "work"
-	}
-
-	// Python:1577-1581 未显式给 model_name 时用定义里的模型
-	if execution.Definition.Model != nil && *execution.Definition.Model != "" {
-		existing, _ := params["model_name"].(string)
-		if strings.TrimSpace(existing) == "" {
-			// 同 validateAgentDefinition：未装配解析器即报错，不静默丢弃 selection_key。
-			if r.resolveModelCapability == nil {
-				return nil, ErrModelCatalogUnavailable
-			}
-			descriptor, err := r.resolveModelCapability(*execution.Definition.Model)
-			if err != nil {
-				return nil, &agentDefinitionError{
-					sentinel: ErrAgentDefinitionModelNotFound,
-					field:    strPtr("model"),
-					message:  "configured Agent model was not found",
-				}
-			}
-			params["model_name"] = descriptor.SelectionKey
-		}
-	}
-
-	writeRequestParams(req, params)
-	return req, nil
-}
-
-// requestParamsAsObject 把请求 params 解析为 JSON 对象；非对象返回 ok=false。
-// Python: service.py:1554 isinstance(request.params, dict)
-//
-// 与包内 parseRequestParams 的差别：后者对数组/标量/坏 JSON 一律退回空 map，
-// 用于宽松读取；本函数用于上游明确要求"必须是对象"的判定点。
-func requestParamsAsObject(req *schema.AgentRequest) (map[string]any, bool) {
-	if req == nil || len(req.Params) == 0 {
-		// 上游：params 缺省在 AgentRequest 上是 None → 不是 dict
-		return nil, false
-	}
-	params := map[string]any{}
-	if err := json.Unmarshal(req.Params, &params); err != nil {
-		return nil, false
-	}
-	return params, true
-}
-
-// getSessionForAdmission 准入阶段的会话目录查询（可替换以便测试注入）。
-// Python: service.py:1600-1608 self.get_session(SessionGetInput(...))
-//
-// 上游此步直接调用公开的 get_session；Go 侧抽出变量是为了让准入链路
-// 的单元测试不必依赖真实会话目录（生产实现就是 GetSession）。
-var getSessionForAdmission = GetSession
-
-// ──────────────────────────── 目录门面方法 ────────────────────────────
-
-// ListModelCapabilities 返回配置的模型目录与当前生效选择。
-// Python: service.py:718-775 list_model_capabilities
-//
-// ⤵️ **待回填（模型路由子系统）**：上游此方法的 entries 来自
-// `get_default_models()`，且中间有一道"用 build_model_from_entry 验证条目
-// 可执行、剔除不可执行者"的过滤步骤（service.py:733-758）。该验证函数目前在
-// Go 侧只存在于 DeepAdapter 的未导出方法上（deep_adapter.go:2583），而
-// server/adapter 包已反向依赖 swarm/runtime，runtime 不能 import 它。
-//
-// 本批按用户决策登记待回填，**不保留空桩注入链**（规则 8）：此前有个
-// `IterModelEntries func() []any` 注入点，生产零装配且类型被擦成 any，
-// 属于"看着有线其实没接"。等模型路由子系统落地时，按真实类型重建：
-// 入口应是 config.GetDefaultModels(cfg) 得到的 []map[string]any 经
-// buildModelFromEntry 过滤后的结果。
-//
-// 当前返回空目录（未配置模型的上游等价态）；ResolveModelCapability 因此
-// 必然解析失败，这是诚实的失败而非假成功。
-func (r *AgentRuntime) ListModelCapabilities(currentSelection string) ModelCatalogResult {
-	if err := r.requireStarted(); err != nil {
-		return ModelCatalogResult{Models: []RuntimeModelDescriptor{}}
-	}
-	return ModelCatalogResult{Models: []RuntimeModelDescriptor{}}
-}
-
-// ResolveModelCapability 解析一个模型引用为描述符。
-// Python: service.py:777-782 resolve_model_capability
-func (r *AgentRuntime) ResolveModelCapability(requested string) (RuntimeModelDescriptor, error) {
-	if err := r.requireStarted(); err != nil {
-		return RuntimeModelDescriptor{}, err
-	}
-	catalog := r.ListModelCapabilities("")
-	return ResolveModelSelection(catalog, requested)
-}
-
-// ListModeCapabilities 返回受支持的单 Agent 模式目录。
-// Python: service.py:784-789 list_mode_capabilities
-func (r *AgentRuntime) ListModeCapabilities() ModeCatalogResult {
-	return ListModeCapabilities()
-}
-
-// ResolveModeCapability 解析一个模式。
-// Python: service.py:791-796 resolve_mode_capability
-func (r *AgentRuntime) ResolveModeCapability(requested any) (RuntimeModeDescriptor, error) {
-	return ResolveModeCapability(requested)
-}
-
-// GetSession 读取一个拥有的单 Agent 会话。
-// Python: service.py:798-803 get_session
-func (r *AgentRuntime) GetSession(request SessionGetInput) (*SessionSummary, error) {
-	if err := r.requireStarted(); err != nil {
-		return nil, err
-	}
-	return GetSession(request)
-}
-
-// ListSessions 读取一页拥有的会话。
-// Python: service.py:805-810 list_sessions
-func (r *AgentRuntime) ListSessions(request SessionListInput) (SessionListResult, error) {
-	if err := r.requireStarted(); err != nil {
-		return SessionListResult{}, err
-	}
-	return ListSessions(request, false, false)
-}
-
-// DescribeSession 返回持久化会话的路由事实，不暴露存储内部细节。
-// Python: service.py:917-955 describe_session
-//
-// 传输无关的查找口：本地 Runtime 客户端据此校验显式续聊目标，
-// 无需 import 存储助手，也不必走 AgentServer 的 session.list handler。
-func (r *AgentRuntime) DescribeSession(sessionID string) (*sessionpkg.SessionDescriptor, error) {
-	// 1. Python: self._require_started()
-	if err := r.requireStarted(); err != nil {
-		return nil, err
-	}
-	// 2. Python: target = str(session_id or "").strip(); if not target: return None
-	target := strings.TrimSpace(sessionID)
-	if target == "" {
-		return nil, nil
-	}
-	// 3. Python: resolve_session_dir(target, sessions_root=get_agent_sessions_dir())
-	sessionDir, exists, err := common.ResolveSessionDir(target, session.GetSessionsDir())
-	// 4. Python: if session_dir is None or not session_dir.is_dir(): return None
-	//    注：ResolveSessionDir 的 bool 表示「目录存在」，第二值 false 即回退 None
-	if err != nil || !exists || sessionDir == "" {
-		return nil, nil
-	}
-	if info, statErr := os.Stat(sessionDir); statErr != nil || !info.IsDir() {
-		return nil, nil
-	}
-	// 5. Python: metadata = get_session_metadata(target, cache_bust=True, enable_writeback=False)
-	//    Go 的 GetSessionMetadata 是纯读路径，等价 enable_writeback=False（已有偏差登记）
-	metadata := session.GetSessionMetadata(target)
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	// 6. Python: SessionDescriptor 七字段，全部 strip()，work_mode 额外 lower()
-	return &sessionpkg.SessionDescriptor{
-		SessionID:  target,
-		ChannelID:  strings.TrimSpace(metadataString(metadata, "channel_id")),
-		Mode:       strings.TrimSpace(metadataString(metadata, "mode")),
-		WorkMode:   strings.ToLower(strings.TrimSpace(metadataString(metadata, "work_mode"))),
-		ProjectID:  strings.TrimSpace(metadataString(metadata, "project_id")),
-		ProjectDir: strings.TrimSpace(metadataString(metadata, "project_dir")),
-		UserID:     strings.TrimSpace(metadataString(metadata, "user_id")),
-	}, nil
-}
-
-// metadataString 安全取 metadata 里的字符串字段。
-// Python: str(metadata.get(key) or "").strip() 的前半段（strip 由调用方做）
-func metadataString(metadata map[string]any, key string) string {
-	if v, ok := metadata[key].(string); ok {
-		return v
-	}
-	return ""
-}
-
 // sessionCreator AgentManager 的建会话能力（Python manager.create_session）。
 // Python: jiuwenswarm/server/runtime/agent_manager.py AgentManager.create_session
 type sessionCreator interface {
@@ -1828,6 +796,582 @@ func (r *AgentRuntime) registerCommittedSession(result any) error {
 	return nil
 }
 
+// interactionPendingClearer 交互 pending 清理窄缝（已废弃，占位注释见 clearPendingInteraction）。
+// Python: admission_controller.clear_interaction_pending（:573-578 duck-typing
+// 调用，可缺席）；Go 无该域，字段 nil 时跳过（缺口登记 spec 附录 A）。
+type interactionPendingClearer interface {
+	ClearInteractionPending(sessionID string, requestID *string) error
+}
+
+// clearPendingInteraction 清理挂起交互（requestID=nil 清全会话）。
+// Python: service.py:570-579 _clear_pending_interaction → admission.clear_interaction_pending
+func (r *AgentRuntime) clearPendingInteraction(sessionID string, requestID *string) {
+	r.pendingInteractionsMu.Lock()
+	defer r.pendingInteractionsMu.Unlock()
+	if requestID == nil {
+		delete(r.pendingInteractions, sessionID)
+		return
+	}
+	if ids := r.pendingInteractions[sessionID]; ids != nil {
+		delete(ids, *requestID)
+		if len(ids) == 0 {
+			delete(r.pendingInteractions, sessionID)
+		}
+	}
+}
+
+// markPendingInteraction 登记挂起交互（USER_INTERACTION_EVENTS 命中时调用）。
+// Python: service.py:551-565 _mark_pending_interaction → admission.mark_interaction_pending
+// —— "Keep automated turns out while a tool interrupt awaits its answer"：
+// 心跳/跨会话邮箱自动轮在会话有未答交互时让路。
+func (r *AgentRuntime) markPendingInteraction(sessionID, requestID string) {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return
+	}
+	if r.pendingInteractions == nil {
+		r.pendingInteractions = make(map[string]map[string]struct{})
+	}
+	r.pendingInteractionsMu.Lock()
+	defer r.pendingInteractionsMu.Unlock()
+	if r.pendingInteractions[sessionID] == nil {
+		r.pendingInteractions[sessionID] = make(map[string]struct{})
+	}
+	r.pendingInteractions[sessionID][requestID] = struct{}{}
+}
+
+// pendingInteractionIDs 会话当前挂起的全部交互标识（只读副本）。
+// Python: service.py:581-584 _pending_interaction_ids
+func (r *AgentRuntime) pendingInteractionIDs(sessionID string) map[string]struct{} {
+	r.pendingInteractionsMu.Lock()
+	defer r.pendingInteractionsMu.Unlock()
+	out := make(map[string]struct{}, len(r.pendingInteractions[sessionID]))
+	for id := range r.pendingInteractions[sessionID] {
+		out[id] = struct{}{}
+	}
+	return out
+}
+
+// HasPendingInteraction 会话是否有未答交互（admission blocked 探针的并集项）。
+// Python: execution.py:134-136 has_pending_interaction
+func (r *AgentRuntime) HasPendingInteraction(sessionID string) bool {
+	r.pendingInteractionsMu.Lock()
+	defer r.pendingInteractionsMu.Unlock()
+	return len(r.pendingInteractions[sessionID]) > 0
+}
+
+// markPendingInteractionIfInteractionEvent USER_INTERACTION_EVENTS 命中时
+// 登记挂起（Python _mark_pending_interaction 的事件过滤一比一：
+// chat.ask_user_question / chat.client_tool_request）。
+func (r *AgentRuntime) markPendingInteractionIfInteractionEvent(event *RuntimeEvent) {
+	if event == nil {
+		return
+	}
+	eventType, _ := event.Payload["event_type"].(string)
+	if eventType != "chat.ask_user_question" && eventType != "chat.client_tool_request" {
+		return
+	}
+	requestID, _ := event.Payload["request_id"].(string)
+	r.markPendingInteraction(sessionIDOrSession(strings.TrimSpace(event.SessionID)), requestID)
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// PrepareChatTurnFunc 选 agent 并返回 (mode, subMode, agent)，测试可注入。
+// agentDefinition / agentDefinitionFingerprint 来自 _agent_execution，
+// 供 manager 建声明式 agent（name/instructions/tools/skills）。
+// Python: service.py:1279-1283
+//
+//	prepare_kwargs.update(agent_definition=..., agent_definition_fingerprint=...)
+type PrepareChatTurnFunc func(
+	ctx context.Context,
+	req *schema.AgentRequest,
+	channelID string,
+	agentDefinition map[string]any,
+	agentDefinitionFingerprint string,
+) (mode, subMode string, agent ChatAgentPort, err error)
+
+// StreamOption Stream/Invoke 的可选参数函数。
+type StreamOption func(*streamOptions)
+
+// SessionCoordinatorPort 协调器能力接口别名（定义在 runtime/session 包）。
+//
+// 搬到 runtime/session 的原因：它描述的是协调器自身的能力边界，与
+// RuntimeSessionCoordinator 同包；server 侧需要它时只 import runtime/session，
+// 不必为一个接口 import 整个 runtime（P-7 前置）。
+type SessionCoordinatorPort = sessionpkg.CoordinatorPort
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrProvisionerUnavailable 会话开通器未注入。
+// Python: 无对应（__init__ 必造 provisioner）；Go 注入式装配的防御性错误。
+var ErrProvisionerUnavailable = errors.New("session provisioner is not configured")
+
+// ErrCoordinatorUnavailable 协调器未注入（定义在 runtime/session 包）。
+var ErrCoordinatorUnavailable = sessionpkg.ErrCoordinatorUnavailable
+
+// ErrModelCatalogUnavailable 模型目录未装配
+//
+// 上游 resolve_model_capability 恒可用（AgentRuntime 自持模型列表）；Go 侧由
+// 注入提供。**未装配时必须报错而不是静默跳过校验**：否则"配置了不存在的模型"
+// 会被放行到下游，变成运行期才暴露的失败，且错误信息指向不到配置问题。
+var ErrModelCatalogUnavailable = errors.New("model catalog is not available")
+
+// getSessionForAdmission 准入阶段的会话目录查询（可替换以便测试注入）。
+// Python: service.py:1600-1608 self.get_session(SessionGetInput(...))
+//
+// 上游此步直接调用公开的 get_session；Go 侧抽出变量是为了让准入链路
+// 的单元测试不必依赖真实会话目录（生产实现就是 GetSession）。
+var getSessionForAdmission = GetSession
+
+// ──────────────────────────── 目录门面方法 ────────────────────────────
+
+// ListModelCapabilities 返回配置的模型目录与当前生效选择。
+// Python: service.py:718-775 list_model_capabilities
+//
+// ⤵️ **待回填（模型路由子系统）**：上游此方法的 entries 来自
+// `get_default_models()`，且中间有一道"用 build_model_from_entry 验证条目
+// 可执行、剔除不可执行者"的过滤步骤（service.py:733-758）。该验证函数目前在
+// Go 侧只存在于 DeepAdapter 的未导出方法上（deep_adapter.go:2583），而
+// server/adapter 包已反向依赖 swarm/runtime，runtime 不能 import 它。
+//
+// 本批按用户决策登记待回填，**不保留空桩注入链**（规则 8）：此前有个
+// `IterModelEntries func() []any` 注入点，生产零装配且类型被擦成 any，
+// 属于"看着有线其实没接"。等模型路由子系统落地时，按真实类型重建：
+// 入口应是 config.GetDefaultModels(cfg) 得到的 []map[string]any 经
+// buildModelFromEntry 过滤后的结果。
+//
+// 当前返回空目录（未配置模型的上游等价态）；ResolveModelCapability 因此
+// 必然解析失败，这是诚实的失败而非假成功。
+func (r *AgentRuntime) ListModelCapabilities(currentSelection string) ModelCatalogResult {
+	if err := r.requireStarted(); err != nil {
+		return ModelCatalogResult{Models: []RuntimeModelDescriptor{}}
+	}
+	return ModelCatalogResult{Models: []RuntimeModelDescriptor{}}
+}
+
+// ResolveModelCapability 解析一个模型引用为描述符。
+// Python: service.py:777-782 resolve_model_capability
+func (r *AgentRuntime) ResolveModelCapability(requested string) (RuntimeModelDescriptor, error) {
+	if err := r.requireStarted(); err != nil {
+		return RuntimeModelDescriptor{}, err
+	}
+	catalog := r.ListModelCapabilities("")
+	return ResolveModelSelection(catalog, requested)
+}
+
+// ListModeCapabilities 返回受支持的单 Agent 模式目录。
+// Python: service.py:784-789 list_mode_capabilities
+func (r *AgentRuntime) ListModeCapabilities() ModeCatalogResult {
+	return ListModeCapabilities()
+}
+
+// ResolveModeCapability 解析一个模式。
+// Python: service.py:791-796 resolve_mode_capability
+func (r *AgentRuntime) ResolveModeCapability(requested any) (RuntimeModeDescriptor, error) {
+	return ResolveModeCapability(requested)
+}
+
+// GetSession 读取一个拥有的单 Agent 会话。
+// Python: service.py:798-803 get_session
+func (r *AgentRuntime) GetSession(request SessionGetInput) (*SessionSummary, error) {
+	if err := r.requireStarted(); err != nil {
+		return nil, err
+	}
+	return GetSession(request)
+}
+
+// ListSessions 读取一页拥有的会话。
+// Python: service.py:805-810 list_sessions
+func (r *AgentRuntime) ListSessions(request SessionListInput) (SessionListResult, error) {
+	if err := r.requireStarted(); err != nil {
+		return SessionListResult{}, err
+	}
+	return ListSessions(request, false, false)
+}
+
+// DescribeSession 返回持久化会话的路由事实，不暴露存储内部细节。
+// Python: service.py:917-955 describe_session
+//
+// 传输无关的查找口：本地 Runtime 客户端据此校验显式续聊目标，
+// 无需 import 存储助手，也不必走 AgentServer 的 session.list handler。
+func (r *AgentRuntime) DescribeSession(sessionID string) (*sessionpkg.SessionDescriptor, error) {
+	// 1. Python: self._require_started()
+	if err := r.requireStarted(); err != nil {
+		return nil, err
+	}
+	// 2. Python: target = str(session_id or "").strip(); if not target: return None
+	target := strings.TrimSpace(sessionID)
+	if target == "" {
+		return nil, nil
+	}
+	// 3. Python: resolve_session_dir(target, sessions_root=get_agent_sessions_dir())
+	sessionDir, exists, err := common.ResolveSessionDir(target, session.GetSessionsDir())
+	// 4. Python: if session_dir is None or not session_dir.is_dir(): return None
+	//    注：ResolveSessionDir 的 bool 表示「目录存在」，第二值 false 即回退 None
+	if err != nil || !exists || sessionDir == "" {
+		return nil, nil
+	}
+	if info, statErr := os.Stat(sessionDir); statErr != nil || !info.IsDir() {
+		return nil, nil
+	}
+	// 5. Python: metadata = get_session_metadata(target, cache_bust=True, enable_writeback=False)
+	//    Go 的 GetSessionMetadata 是纯读路径，等价 enable_writeback=False（已有偏差登记）
+	metadata := session.GetSessionMetadata(target)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	// 6. Python: SessionDescriptor 七字段，全部 strip()，work_mode 额外 lower()
+	return &sessionpkg.SessionDescriptor{
+		SessionID:  target,
+		ChannelID:  strings.TrimSpace(metadataString(metadata, "channel_id")),
+		Mode:       strings.TrimSpace(metadataString(metadata, "mode")),
+		WorkMode:   strings.ToLower(strings.TrimSpace(metadataString(metadata, "work_mode"))),
+		ProjectID:  strings.TrimSpace(metadataString(metadata, "project_id")),
+		ProjectDir: strings.TrimSpace(metadataString(metadata, "project_dir")),
+		UserID:     strings.TrimSpace(metadataString(metadata, "user_id")),
+	}, nil
+}
+
+// userInteractionEvents 要求用户回答的事件集合。
+// Python: USER_INTERACTION_EVENTS (interaction.py:26)。
+var userInteractionEvents = map[string]bool{
+	"chat.ask_user_question":       true,
+	"chat.client_tool_request":     true,
+	"harness.activate_interaction": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// WithOnAgentReady 设置 agent 就绪回调（首次模型调用前触发）。
+// Python: stream(request, on_agent_ready=fn)
+//
+// 偏差 D-8：Python 传 child adapter 对象（Any），Go 传 DeepAgentInterface。
+// 理由：configure_process_cli_run 的实质只用到 react_agent 与 ability_manager，
+// 二者 DeepAgentInterface 都有。
+func WithOnAgentReady(fn func(ctx context.Context, agent harnessinterfaces.DeepAgentInterface) error) StreamOption {
+	return func(o *streamOptions) { o.onAgentReady = fn }
+}
+
+// WithAgentExecution 携带声明式 agent 执行体。
+// Python: stream(request, _agent_execution=execution)
+func WithAgentExecution(exec *RuntimeAgentExecution) StreamOption {
+	return func(o *streamOptions) { o.agentExecution = exec }
+}
+
+// NewAgentRuntime 创建运行时。
+// Python: AgentRuntime.__init__
+func NewAgentRuntime(deps AgentRuntimeDeps) *AgentRuntime {
+	controller := deps.PlanController
+	if controller == nil {
+		controller = NewPlanModeController()
+	}
+	// Python:414 self._session_coordinator = session_coordinator or RuntimeSessionCoordinator()
+	//
+	// 账本归属 Runtime：外部给就用，不给就自己造一本。这是"全局只有一本账"的
+	// 前提——任何创建 Runtime 的路径都自带账本，不需要调用方再配一次。
+	coordinator := deps.Coordinator
+	if coordinator == nil {
+		coordinator = sessionpkg.NewRuntimeSessionCoordinator(sessionpkg.DefaultCoordinatorOptions())
+	}
+	// manager 归属：外部给就用，不给就自建。
+	// Python: plane.py:155 `SingleTenantStrategy(agent_manager or AgentManager())`
+	// —— 上游 AgentRuntime() 无参调用时正是在这里 new 出 AgentManager，因此
+	// process_cli/client.py:80 的 `AgentRuntime()` 一行即可用。
+	// Go 侧能这样写依赖两点：server/runtime 已不 import swarm/runtime（无环），
+	// 且 AgentManager 实现 AgentManagerPort（接口定义在本包）。
+	manager := deps.Manager
+	if manager == nil {
+		manager = srvruntime.NewAgentManager()
+	}
+	return &AgentRuntime{
+		manager:                manager,
+		planController:         controller,
+		onControlEvent:         deps.OnControlEvent,
+		prepare:                deps.Prepare,
+		agentExecutionOwners:   make(map[agentExecutionOwnerKey]*RuntimeAgentExecution),
+		coordinator:            coordinator,
+		resetPlanSession:       deps.ResetPlanSession,
+		iterManagers:           deps.IterManagers,
+		resolveModelCapability: deps.ResolveModelCapability,
+	}
+}
+
+// CleanupSession 释放一个 Runtime 会话占用的内存资源。
+// Python: service.py:3024-3071 cleanup_session（keyword-only 参数）
+//
+// 四步顺序不得调整（短路顺序即语义边界）：
+//  1. 若协调器仍持有该会话 → 关闭执行；超时则报错
+//  2. 逐 manager 清会话运行时（request 非 nil 用该 request 解析的 manager，
+//     否则扫 host 事件可达的池；单条失败只告警，spec D-2）
+//  3. 解绑 owner（无论前面成败，Python:3066）
+//  4. resetPlanState 为真时重置 plan（Python:3070）
+//
+// resetPlanState=false 支撑事务式 session.delete：Runtime 工作先排空，
+// plan 状态保留到下游删除步骤全部提交后才重置，以便回滚。
+func (r *AgentRuntime) CleanupSession(
+	ctx context.Context, channelID, sessionID string, resetPlanState bool,
+) (bool, error) {
+	// Python:3037 if self._closed: raise RuntimeStateError
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
+		return false, errors.New("runtime is already closed")
+	}
+
+	// Python:3052-3057 第 1 步：协调器仍持有该会话则关闭执行
+	if r.ownsSession(sessionID) {
+		result, err := r.coordinator.CloseSession(sessionID, nil, nil)
+		if err != nil {
+			return false, err
+		}
+		// Python:3056-3057 if result.timed_out: raise SessionCloseTimeoutError
+		if len(result.TimedOut) > 0 {
+			return false, &sessionCloseTimeoutError{
+				SessionID: sessionID, TimedOut: result.TimedOut,
+			}
+		}
+	}
+
+	// Python:3058-3064 第 2 步：确定要清理的 manager 集合
+	managers := r.managersForCleanup()
+	cleaned := false
+	for _, manager := range managers {
+		cleaner, ok := manager.(sessionRuntimeCleaner)
+		if !ok {
+			continue
+		}
+		result, err := cleaner.CleanupSessionRuntime(ctx, channelID, sessionID)
+		if err != nil {
+			// 上游是聚合后统一 raise；Go 侧只告警（spec D-2）：
+			// 删除事务其余步骤不该因一次清理失败整体回滚。
+			logger.Warn(logComponent).Err(err).
+				Str("channel_id", channelID).Str("session_id", sessionID).
+				Msg("session runtime cleanup failed")
+			continue
+		}
+		cleaned = result || cleaned
+	}
+
+	// Python:3066-3069 第 3 步：无条件解绑 owner（★R-4 清端）
+	r.forgetAgentExecutionOwner(channelID, sessionID)
+
+	// Python:3070-3071 第 4 步：按需重置 plan
+	if resetPlanState && r.resetPlanSession != nil {
+		r.resetPlanSession(sessionID)
+	}
+	return cleaned, nil
+}
+
+// PlanController 返回运行时持有的计划模式控制器。// Python: AgentRuntime.plan_controller
+func (r *AgentRuntime) PlanController() *PlanModeController { return r.planController }
+
+// Start 幂等启动（不接管 Runner/checkpointer 生命周期）。
+// Python: AgentRuntime.start（service.py:655）
+func (r *AgentRuntime) Start() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return errors.New("agent runtime is closed")
+	}
+	if r.started {
+		logger.Warn(logComponent).Msg("agent runtime already started")
+		return nil
+	}
+	r.started = true
+	return nil
+}
+
+// Close 幂等关闭。
+// Python: AgentRuntime.close（service.py:3442-3470）
+func (r *AgentRuntime) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.closed = true
+	r.started = false
+
+	// Python:3545-3546 asyncio.Lock 下 _agent_execution_owners.clear()
+	// 关闭时整表清空，避免声明式定义跨 Runtime 生命周期残留。
+	r.agentExecutionOwnerMu.Lock()
+	clear(r.agentExecutionOwners)
+	r.agentExecutionOwnerMu.Unlock()
+	return nil
+}
+
+// NormalizeRequest 归一化请求（保证 Params 是合法 JSON map）。
+// Python: AgentRuntime.normalize_request（service.py:3790）
+func NormalizeRequest(req *schema.AgentRequest) *schema.AgentRequest {
+	if req == nil {
+		return &schema.AgentRequest{}
+	}
+	writeRequestParams(req, parseRequestParams(req))
+	return req
+}
+
+// Invoke 执行非流式 chat turn。
+// Python: AgentRuntime.invoke → _invoke_started（service.py:1694/1786）
+func (r *AgentRuntime) Invoke(ctx context.Context, req *schema.AgentRequest, opts ...StreamOption) ([]*RuntimeEvent, error) {
+	// Python: service.py:1707 await self.start()（幂等）
+	if err := r.Start(); err != nil {
+		return nil, err
+	}
+	// Python: service.py:1712 _agent_execution 一路下传到 prepare_chat_turn，
+	// 再拆成 agent_definition + agent_definition_fingerprint（:1279-1283）
+	agentDefinition, agentDefinitionFingerprint, defErr := splitAgentExecution(opts)
+	if defErr != nil {
+		return nil, defErr
+	}
+	req = NormalizeRequest(req)
+	// 会话补充输入的准入段（同 Stream）。
+	if r.isSessionInputRequest(req) {
+		if err := r.validateSessionInputRequest(req); err != nil {
+			return nil, err
+		}
+	}
+	_, subMode, agent, err := r.prepareTurn(ctx, req, agentDefinition, agentDefinitionFingerprint)
+	if err != nil {
+		return nil, err
+	}
+	// 执行前：同步 plan 状态（Python: service.py:1860 `if not readonly_goal_get`）
+	if r.shouldSyncPlanState(req) {
+		r.ensurePlanState(ctx, req, subMode, agent)
+	}
+
+	// Python: service.py:1873 if uses_session_runtime(request): execute_message else: process_message
+	var resp *schema.AgentResponse
+	var execErr error
+	if UsesSessionRuntime(req, false) {
+		resp, execErr = agent.ExecuteMessage(ctx, req)
+	} else {
+		resp, execErr = agent.ProcessMessage(ctx, req)
+	}
+
+	// 执行后检查工具触发的 plan 退出（对齐 Python check_post_process_exit）
+	if r.shouldCheckPlanExit(req) {
+		r.checkPlanExit(ctx, req, subMode, agent)
+	}
+	if execErr != nil {
+		return nil, execErr
+	}
+	// Python :1885 await self._mark_pending_interaction(event)——事件集合命中
+	// 即登记挂起（automated turns 让路的账本源）
+	event := FromAgentResponse(resp)
+	r.markPendingInteractionIfInteractionEvent(event)
+	return []*RuntimeEvent{event}, nil
+}
+
+// Stream 执行流式 chat turn；onEvent 返回 false 时停止消费。
+// Python: AgentRuntime.stream → _stream_started（service.py:2183/2482）
+func (r *AgentRuntime) Stream(
+	ctx context.Context,
+	req *schema.AgentRequest,
+	onEvent func(*RuntimeEvent) bool,
+	opts ...StreamOption,
+) error {
+	// Python: service.py:2194 await self.start()（幂等）
+	if err := r.Start(); err != nil {
+		return err
+	}
+	// Python: service.py:2371 _agent_execution 下传；:1279-1283 拆成 definition + fingerprint
+	agentDefinition, agentDefinitionFingerprint, defErr := splitAgentExecution(opts)
+	if defErr != nil {
+		return defErr
+	}
+	req = NormalizeRequest(req)
+	// 会话补充输入的准入段（Python: service.py:2232-2249）。
+	// 必须在 prepareTurn 之前：跨会话消息在 plan/goal 活跃时要被拒收排队，
+	// 不能先建 agent 再拒。
+	if r.isSessionInputRequest(req) {
+		if err := r.validateSessionInputRequest(req); err != nil {
+			return err
+		}
+	}
+	_, subMode, agent, err := r.prepareTurn(ctx, req, agentDefinition, agentDefinitionFingerprint)
+	if err != nil {
+		return err
+	}
+	// 执行前：同步 plan 状态（Python: service.py:1860 `if not readonly_goal_get`）
+	if r.shouldSyncPlanState(req) {
+		r.ensurePlanState(ctx, req, subMode, agent)
+	}
+	// agent 就绪回调：plan 同步之后、启动 stream 之前。
+	// Python: service.py:2587-2590 —— `if on_agent_ready is not None: await on_agent_ready(agent)`
+	// 位置不得前移（上游在 ensure_state 之后）也不得后移（必须在 process_message_stream 之前）。
+	if readyErr := applyStreamOptions(opts).notifyAgentReady(ctx, agent); readyErr != nil {
+		if r.shouldCheckPlanExit(req) {
+			r.checkPlanExit(ctx, req, subMode, agent)
+		}
+		return readyErr
+	}
+
+	var ch <-chan *schema.AgentResponseChunk
+	var streamErr error
+	if UsesSessionRuntime(req, false) {
+		ch, streamErr = agent.ExecuteMessageStream(ctx, req)
+	} else {
+		ch, streamErr = agent.ProcessMessageStream(ctx, req)
+	}
+	if streamErr != nil {
+		if r.shouldCheckPlanExit(req) {
+			r.checkPlanExit(ctx, req, subMode, agent)
+		}
+		return streamErr
+	}
+	for chunk := range ch {
+		event := FromAgentResponseChunk(chunk)
+		// Python :2531 async def mark_interaction —— 事件集合命中即登记挂起
+		r.markPendingInteractionIfInteractionEvent(event)
+		if onEvent != nil && !onEvent(event) {
+			break
+		}
+	}
+	// 流收尾：team 系工作种类移除持久响应等待者（Python :2465-2477 generator
+	// finally：work_kind ∈ {TEAM_REQUEST, TEAM_CONTROL, TEAM_BACKGROUND} →
+	// _remove_team_response_waiter(cause=CONSUMER_CLOSED)）
+	if wk := SessionWorkKind(req, false); wk != nil && (*wk == sessionpkg.SessionWorkKindTeamRequest ||
+		*wk == sessionpkg.SessionWorkKindTeamControl || *wk == sessionpkg.SessionWorkKindTeamBackground) {
+		r.removeTeamResponseWaiter(req, sessionpkg.ExecutionCancelCauseConsumerClosed)
+	}
+	// 流结束：退出事件在 channel 关闭前发出（对齐 Python generator finally 里的 yield）
+	if r.shouldCheckPlanExit(req) {
+		r.checkPlanExit(ctx, req, subMode, agent)
+	}
+	return nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// notifyAgentReady 触发 agent 就绪回调；未设置时返回 nil。
+//
+// Python: service.py:2587-2590
+//
+//	if on_agent_ready is not None:
+//	    ready_result = on_agent_ready(agent)
+//	    if inspect.isawaitable(ready_result):
+//	        await ready_result
+//
+// 上游用 inspect.isawaitable 兼容同步/异步回调；Go 回调签名自带 ctx 且返回 error，
+// 天然是同步阻塞语义，无需再分辨可等待性。
+func (o *streamOptions) notifyAgentReady(
+	ctx context.Context, agent ChatAgentPort,
+) error {
+	if o == nil || o.onAgentReady == nil {
+		return nil
+	}
+	// DeepAgentInterface 由门面实现自身满足；agent 是 ChatAgentPort 窄接口，
+	// 其实现（UapClawSwarm）同时满足 DeepAgentInterface（D-8 的收窄依据）。
+	// 上游 on_agent_ready 的实参恒为门面（agent_manager.py:2060 返回 JiuWenSwarm，
+	// service.py:2588 原样传入），Go 收窄为 DeepAgentInterface（D-8）后门面必然满足。
+	// 不满足只可能是测试替身或装配错误：记 Warn 并跳过，不阻断主流程
+	//（上游也不会因回调参数类型问题中断 chat turn）。
+	deepAgent, ok := agent.(harnessinterfaces.DeepAgentInterface)
+	if !ok {
+		logger.Warn(logComponent).
+			Str("agent_type", fmt.Sprintf("%T", agent)).
+			Msg("on_agent_ready: agent does not implement DeepAgentInterface, skipped")
+		return nil
+	}
+	return o.onAgentReady(ctx, deepAgent)
+}
+
 // CommittedSessionIdentity 从提交结果里取 (sessionID, channelID, mode, workMode)。
 // Python: service.py:1163-1172
 //
@@ -2028,6 +1572,549 @@ func (r *AgentRuntime) removeTeamResponseWaiter(req *schema.AgentRequest, cause 
 		context.Background(), lcCtx, string(cause))
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// applyStreamOptions 折叠可选参数；nil option 跳过。
+func applyStreamOptions(opts []StreamOption) *streamOptions {
+	o := &streamOptions{}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(o)
+		}
+	}
+	return o
+}
+
+// splitAgentExecution 把 _agent_execution 拆成 (definition dict, fingerprint)。
+// Python: service.py:1279-1283
+//
+//	prepare_kwargs.update(
+//	    agent_definition=agent_execution.definition.to_dict(),
+//	    agent_definition_fingerprint=agent_execution.fingerprint,
+//	)
+//
+// 无 execution 时返回 (nil, "", nil)，普通聊天路径不受影响。
+func splitAgentExecution(opts []StreamOption) (map[string]any, string, error) {
+	exec := applyStreamOptions(opts).agentExecution
+	if exec == nil {
+		return nil, "", nil
+	}
+	// Python: agent_execution.definition.to_dict()
+	definition := RuntimeAgentDefinitionToDict(exec.Definition)
+	// Python: agent_execution.fingerprint
+	fingerprint, err := RuntimeAgentExecutionFingerprint(exec)
+	if err != nil {
+		return nil, "", err
+	}
+	return definition, fingerprint, nil
+}
+
+// prepareTurn 选 agent（对齐 _prepare_chat_turn + prepare_chat_turn）。
+func (r *AgentRuntime) prepareTurn(
+	ctx context.Context,
+	req *schema.AgentRequest,
+	agentDefinition map[string]any,
+	agentDefinitionFingerprint string,
+) (mode, subMode string, agent ChatAgentPort, err error) {
+	if r.prepare != nil {
+		return r.prepare(ctx, req, req.ChannelID, agentDefinition, agentDefinitionFingerprint)
+	}
+	if r.manager == nil {
+		return "", "", nil, errors.New("agent runtime manager is nil")
+	}
+	// Python: service.py:1848 `"sync_metadata": not readonly_goal_get` —— 只读的
+	// command.goal get 不得兜底新建 session metadata（否则一次状态查询就凭空写出
+	// metadata.json）。
+	return PrepareChatTurn(ctx, r.manager, req, req.ChannelID,
+		!isReadonlyGoalGetRequest(req), agentDefinition, agentDefinitionFingerprint)
+}
+
+// isSessionInputRequest 是否为会话补充输入请求。
+// Python: service.py:3852 _is_session_input_request
+//
+// 三个条件缺一不可：chat 轮方法、params 里能解析出 input_mode（或遗留别名
+// runtime_mode）、且不是 interrupt 恢复载荷。
+func (r *AgentRuntime) isSessionInputRequest(req *schema.AgentRequest) bool {
+	if req == nil || !isChatTurnMethod(req.ReqMethod) {
+		return false
+	}
+	params := parseRequestParams(req)
+	return ResolveSessionInputMode(params) != nil && !IsInterruptResumeRequest(params)
+}
+
+// teamSessionMessageID 跨会话消息的 message_id（非 dict 或缺 id 返回空串）。
+// Python: service.py:3938 _team_session_message_id
+func teamSessionMessageID(params map[string]any) string {
+	message, ok := params[sessionMessageInternalKey].(map[string]any)
+	if !ok {
+		return ""
+	}
+	id, _ := message["message_id"].(string)
+	return strings.TrimSpace(id)
+}
+
+// sessionMessageRequiresQueue 跨会话消息是否必须排队。
+// Python: service.py:513-518 session_message_requires_queue
+//
+// plan 活跃或 goal 活跃时都不得打断当前工作：goal 是会话级持久目标，
+// 被跨会话消息打断会让生产者死掉、该会话后端冻结。
+func (r *AgentRuntime) sessionMessageRequiresQueue(sessionID string) bool {
+	if r.planController != nil {
+		if _, ok := r.planController.ActiveSessions()[sessionID]; ok {
+			return true
+		}
+	}
+	return r.sessionMessageGoalBusy(sessionID)
+}
+
+// sessionMessageGoalBusy 会话是否持有活跃 goal。
+// Python: service.py:532-549 _session_message_goal_busy
+//
+// [Go 偏差] 上游前半段遍历 session_coordinator 的执行快照，筛
+// GOAL_STREAM/GOAL_ATTACH 且未终止的执行；Go 侧没有该快照结构，只保留
+// manager.HasActiveGoal 这一路——它按 adapter 的 GoalRecord 判定，已覆盖
+// 「goal 记录仍 ACTIVE」的情形。回收条件：session coordinator 落地后补齐。
+func (r *AgentRuntime) sessionMessageGoalBusy(sessionID string) bool {
+	checker, ok := r.manager.(goalActivityChecker)
+	if !ok {
+		return false
+	}
+	return checker.HasActiveGoal("", sessionID)
+}
+
+// requireCrossSessionInputAdmission 跨会话补充输入的准入校验。
+// Python: service.py:520-530 _require_cross_session_input_admission
+func (r *AgentRuntime) requireCrossSessionInputAdmission(req *schema.AgentRequest) error {
+	params := parseRequestParams(req)
+	if !isSessionMessageParams(params) {
+		return nil
+	}
+	mode, _ := params["mode"].(string)
+	if schema.IsPlanMode(mode) || r.sessionMessageRequiresQueue(requestSessionID(req)) {
+		return &SessionInputQueueRequiredError{
+			Message: "cross-session messages must queue while a plan or goal is active",
+		}
+	}
+	return nil
+}
+
+// validateSessionInputRequest 会话补充输入的准入段。
+// Python: service.py:2232-2249（_stream_under_tenant 的 session input 分支）
+//
+// [Go 偏差] 上游还有两项此处未复刻：
+//   - background 投递必须走前台（Go 的 Stream/Invoke 无 background 形参）
+//   - 会话归属与关闭态校验（Go 无 session_coordinator 快照）
+//
+// 回收条件同上：session coordinator 落地后补齐。
+func (r *AgentRuntime) validateSessionInputRequest(req *schema.AgentRequest) error {
+	params := parseRequestParams(req)
+	// 团队会话消息走团队链路，不做单 agent 会话输入校验
+	if requestTargetsTeam(req, params) && teamSessionMessageID(params) != "" {
+		return nil
+	}
+	if err := ValidateSessionInput(params); err != nil {
+		return err
+	}
+	if err := r.requireCrossSessionInputAdmission(req); err != nil {
+		return err
+	}
+	if requestSessionID(req) == "" || !isSingleAgentSessionMode(params) {
+		return errors.New("session input requires a supported single-agent Session")
+	}
+	return nil
+}
+
+// requestSessionID 取请求的会话标识（空串表示未指定）。
+func requestSessionID(req *schema.AgentRequest) string {
+	if req == nil || req.SessionID == nil {
+		return ""
+	}
+	return strings.TrimSpace(*req.SessionID)
+}
+
+// isReadonlyGoalGetRequest 是否为只读的持续目标状态查询。
+// Python: service.py:4321 _is_readonly_goal_get_request
+//
+// 只有 command.goal 且 action=get（含 action 缺省）为真。这类请求仍需真实执行
+// （可能从 checkpointer / Session state 读出已有 GoalRecord），但三个副作用必须
+// 关掉：不写 session metadata、不同步 plan 状态、不检查 plan 退出。
+func isReadonlyGoalGetRequest(req *schema.AgentRequest) bool {
+	if req == nil || req.ReqMethod != schema.ReqMethodCommandGoal {
+		return false
+	}
+	// Python: str(params.get("action") or "get").strip().lower() == "get"
+	action := strings.ToLower(strings.TrimSpace(stringParam(parseRequestParams(req), "action")))
+	if action == "" {
+		action = "get"
+	}
+	return action == "get"
+}
+
+// shouldSyncPlanState 本轮执行前是否同步 plan 状态。
+// Python: service.py:1860 `if not readonly_goal_get:` → ensure_state
+//
+// 上游此处只判 not readonly_goal_get；is_team / resume / should_sync 三个条件
+// 都在 EnsureState 内部（plan.py:196-204），Go 侧同样由控制器负责，不在此重复。
+func (r *AgentRuntime) shouldSyncPlanState(req *schema.AgentRequest) bool {
+	if req == nil || r.planController == nil {
+		return false
+	}
+	return !isReadonlyGoalGetRequest(req)
+}
+
+// shouldCheckPlanExit 本轮结束后是否检查工具触发的 plan 退出。
+// Python: service.py:1908 `if agent is not None and not stateless and not readonly_goal_get:`
+//
+// 上游该处的 agent is not None 在 Go 恒成立（agent 来自 prepareTurn）；stateless
+// 方法在门面层已被 handleSkillsRequest / handleSkillDevRequest 拦下，到不了
+// Runtime。session_id / is_team / is_plan 三个条件在 CheckPostProcessExit 内部
+// （plan.go），不在此重复。
+func (r *AgentRuntime) shouldCheckPlanExit(req *schema.AgentRequest) bool {
+	if req == nil || r.planController == nil {
+		return false
+	}
+	return !isReadonlyGoalGetRequest(req)
+}
+
+// ensurePlanState 同步本轮 plan 状态，回写 query/mode 并下发进入事件。
+// Python: PlanModeController.ensure_state（service.py:1861）——上游直接改写
+// request.params，Go 由控制器返回结果后在此回写，保证 BuildInputs 之前生效。
+func (r *AgentRuntime) ensurePlanState(ctx context.Context, req *schema.AgentRequest, subMode string, agent ChatAgentPort) {
+	res, err := r.planController.EnsureState(ctx, planRequestOf(req, subMode), agent.PlanStateAccessor())
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("ensure plan state failed")
+		return
+	}
+	ApplyPlanResult(req, res)
+	r.emitControlEvents(req, res.Events)
+}
+
+// checkPlanExit 检测工具触发的 plan 退出并下发事件。
+// Python: PlanModeController.check_post_process_exit（service.py:1911）——
+// 首步把 canonical mode 回写 params，再判定是否退出。
+func (r *AgentRuntime) checkPlanExit(ctx context.Context, req *schema.AgentRequest, subMode string, agent ChatAgentPort) {
+	ApplyCanonicalMode(req)
+	events, err := r.planController.CheckPostProcessExit(ctx, planRequestOf(req, subMode), agent.PlanStateAccessor())
+	if err != nil {
+		logger.Error(logComponent).Err(err).Msg("check plan post process failed")
+		return
+	}
+	r.emitControlEvents(req, events)
+}
+
+// emitControlEvents 把控制事件交给回调；无回调时记 Debug。
+// Python: AgentRuntime._emit_control_events（service.py:4405，handler=None 分支）
+func (r *AgentRuntime) emitControlEvents(req *schema.AgentRequest, events []ControlEvent) {
+	for _, ce := range events {
+		ev := Control(req, map[string]any{"event_type": ce.EventType, "mode": ce.Mode})
+		if r.onControlEvent != nil {
+			r.onControlEvent(ev)
+			continue
+		}
+		logger.Debug(logComponent).
+			Str("event_type", ce.EventType).
+			Str("mode", ce.Mode).
+			Msg("control event without handler")
+	}
+}
+
+// planRequestOf 把请求投影为控制器入参。
+func planRequestOf(req *schema.AgentRequest, subMode string) PlanRequest {
+	params := parseRequestParams(req)
+	resolved := ResolveRequestRuntimeModeFromRequest(req)
+	sid := ""
+	if req != nil && req.SessionID != nil {
+		sid = *req.SessionID
+	}
+	query, _ := params["query"].(string)
+	entry, _ := params[PlanEntrySourceKey].(string)
+	prev, _ := params[PreviousSessionModeKey].(string)
+	reqMethod := ""
+	if req != nil {
+		reqMethod = req.ReqMethod.String()
+	}
+	return PlanRequest{
+		SessionID:           sid,
+		Mode:                resolved.CanonicalMode,
+		SubMode:             subMode,
+		ReqMethod:           reqMethod,
+		EntrySource:         entry,
+		IsInterruptResume:   params["resume"] == true,
+		PreviousSessionMode: prev,
+		Query:               query,
+	}
+}
+
+// ──────────────────────────── owner 表（R-4） ────────────────────────────
+
+// agentExecutionOwnerKeyOf 计算 owner 表键；session 为空时 ok=false。
+// Python: service.py:1584-1591 _agent_execution_owner_key（staticmethod）
+//
+// 与上游逐条一致：
+//   - session_id = str(request.session_id or "").strip()；空则返回 None
+//   - channel_id = str(request.channel_id or "default").strip().lower() or "default"
+func (r *AgentRuntime) agentExecutionOwnerKeyOf(req *schema.AgentRequest) (agentExecutionOwnerKey, bool) {
+	sessionID := ""
+	if req != nil && req.SessionID != nil {
+		sessionID = strings.TrimSpace(*req.SessionID)
+	}
+	if sessionID == "" {
+		return agentExecutionOwnerKey{}, false
+	}
+	channelID := ""
+	if req != nil {
+		channelID = strings.ToLower(strings.TrimSpace(req.ChannelID))
+	}
+	if channelID == "" {
+		channelID = "default"
+	}
+	return agentExecutionOwnerKey{ChannelID: channelID, SessionID: sessionID}, true
+}
+
+// claimAgentExecutionOwner 把一个声明式 root Agent 钉到一个活跃会话上。
+// Python: service.py:1593-1618 _claim_agent_execution_owner
+//
+// 语义：已有条目且指纹不同 → SESSION_CONFLICT；指纹相同 → 幂等返回；
+// 无条目 → 写入。
+func (r *AgentRuntime) claimAgentExecutionOwner(
+	req *schema.AgentRequest, execution *RuntimeAgentExecution,
+) error {
+	// Python:1598-1600 无键直接返回
+	key, ok := r.agentExecutionOwnerKeyOf(req)
+	if !ok {
+		return nil
+	}
+	if execution == nil {
+		return nil
+	}
+	fingerprint, err := RuntimeAgentExecutionFingerprint(execution)
+	if err != nil {
+		return err
+	}
+
+	// Python:1607 async with self._agent_execution_owner_lock
+	r.agentExecutionOwnerMu.Lock()
+	defer r.agentExecutionOwnerMu.Unlock()
+
+	// Python:1608-1609 current = self._agent_execution_owners.get(key)
+	current, exists := r.agentExecutionOwners[key]
+	if exists {
+		currentFingerprint, err := RuntimeAgentExecutionFingerprint(current)
+		if err != nil {
+			return err
+		}
+		// Python:1609-1615 指纹不同 → SESSION_CONFLICT（field="agent"）
+		if currentFingerprint != fingerprint {
+			return &agentDefinitionError{
+				sentinel: ErrAgentExecutionSessionConflict,
+				field:    strPtr("agent"),
+				message: "session is already bound to another Agent definition in this " +
+					"Runtime lifecycle",
+			}
+		}
+		// Python:1616-1617 指纹相同 → 幂等返回
+		return nil
+	}
+	// Python:1618 self._agent_execution_owners[key] = execution
+	r.agentExecutionOwners[key] = execution
+	return nil
+}
+
+// agentExecutionOwner 查 owner 表；无条目返回 nil。
+// Python: service.py:1620-1625 _agent_execution_owner
+func (r *AgentRuntime) agentExecutionOwner(req *schema.AgentRequest) *RuntimeAgentExecution {
+	key, ok := r.agentExecutionOwnerKeyOf(req)
+	if !ok {
+		return nil
+	}
+	r.agentExecutionOwnerMu.Lock()
+	defer r.agentExecutionOwnerMu.Unlock()
+	return r.agentExecutionOwners[key]
+}
+
+// forgetAgentExecutionOwner 解绑某会话的 owner。
+// Python: service.py:1627-1640 _forget_agent_execution_owner（keyword-only 参数）
+//
+// 注意：上游此方法**独立构造键**（不复用 _agent_execution_owner_key），
+// 键为 (归一化 channel_id, 去空白 session_id)，session 为空则直接返回。
+func (r *AgentRuntime) forgetAgentExecutionOwner(channelID, sessionID string) {
+	// Python:1635-1638 key 构造
+	channel := strings.ToLower(strings.TrimSpace(channelID))
+	if channel == "" {
+		channel = "default"
+	}
+	session := strings.TrimSpace(sessionID)
+	// Python:1638-1639 if not key[1]: return
+	if session == "" {
+		return
+	}
+	r.agentExecutionOwnerMu.Lock()
+	defer r.agentExecutionOwnerMu.Unlock()
+	// Python:1640 self._agent_execution_owners.pop(key, None)
+	delete(r.agentExecutionOwners, agentExecutionOwnerKey{ChannelID: channel, SessionID: session})
+}
+
+// hasAgentExecutionOwner 判断某会话是否已有 owner（测试与门面只读探针用）。
+// Python: service.py:1620-1625 的等价只读查询
+func (r *AgentRuntime) hasAgentExecutionOwner(channelID, sessionID string) bool {
+	channel := strings.ToLower(strings.TrimSpace(channelID))
+	if channel == "" {
+		channel = "default"
+	}
+	session := strings.TrimSpace(sessionID)
+	if session == "" {
+		return false
+	}
+	r.agentExecutionOwnerMu.Lock()
+	defer r.agentExecutionOwnerMu.Unlock()
+	_, exists := r.agentExecutionOwners[agentExecutionOwnerKey{ChannelID: channel, SessionID: session}]
+	return exists
+}
+
+// requestSessionIDValue 取请求会话标识（去空白）。
+// Python: service.py:1588 str(request.session_id or "").strip()
+func requestSessionIDValue(req *schema.AgentRequest) string {
+	if req == nil || req.SessionID == nil {
+		return ""
+	}
+	return strings.TrimSpace(*req.SessionID)
+}
+
+// requestChannelValue 取请求渠道标识。
+// Python: request.channel_id or "default"
+func requestChannelValue(req *schema.AgentRequest) string {
+	if req == nil {
+		return "default"
+	}
+	return req.ChannelID
+}
+
+// normalizedChannelOrDefault 归一化渠道，空则 default。
+// Python: str(x or "default").strip().lower() or "default"
+func normalizedChannelOrDefault(channelID string) string {
+	normalized := strings.ToLower(strings.TrimSpace(channelID))
+	if normalized == "" {
+		return "default"
+	}
+	return normalized
+}
+
+// ──────────────────────────── 定义校验与请求绑定 ────────────────────────────
+
+// validateAgentDefinition 校验一份自定义 root-Agent 定义。
+// Python: service.py:691-714 validate_agent_definition
+func (r *AgentRuntime) validateAgentDefinition(
+	definition any, mode string,
+) (*RuntimeAgentExecution, error) {
+	// Python:706 execution = prepare_agent_execution(definition, mode=mode)
+	execution, err := PrepareAgentExecution(definition, mode)
+	if err != nil {
+		return nil, err
+	}
+	// Python:707-714 配置了 model 则校验其存在性
+	if execution.Definition.Model != nil && *execution.Definition.Model != "" {
+		// 未装配解析器 → 报错（fail-closed）。此处不能静默放行：校验点仍在，
+		// 但门必须真的关（见 ErrModelCatalogUnavailable 注释）。
+		if r.resolveModelCapability == nil {
+			return nil, ErrModelCatalogUnavailable
+		}
+		if _, err := r.resolveModelCapability(*execution.Definition.Model); err != nil {
+			return nil, &agentDefinitionError{
+				sentinel: ErrAgentDefinitionModelNotFound,
+				field:    strPtr("model"),
+				message:  "configured Agent model was not found",
+			}
+		}
+	}
+	return execution, nil
+}
+
+// bindAgentExecutionRequest 把已校验的定义绑到请求副本上。
+// Python: service.py:1551-1582 _bind_agent_execution_request
+//
+// 步骤：req_method 必须是 chat.send → params 必须是对象 → 写 mode/work_mode →
+// 定义带 model 且请求未显式给 model_name 时补齐 selection_key。
+func (r *AgentRuntime) bindAgentExecutionRequest(
+	req *schema.AgentRequest, execution *RuntimeAgentExecution,
+) (*schema.AgentRequest, error) {
+	// Python:1556-1562 只接受 chat.send
+	if req == nil || req.ReqMethod != schema.ReqMethodChatSend {
+		return nil, &agentDefinitionError{
+			sentinel: ErrAgentDefinitionInvalidRequest,
+			field:    strPtr("request"),
+			message:  "custom Agent execution requires a chat.send request",
+		}
+	}
+	// Python:1563-1568 params 必须是对象
+	//
+	// 注意：包内 parseRequestParams 对非对象输入会退回空 map 而不报错，
+	// 因此这里必须显式判定"是 JSON 对象"，否则会把数组/标量静默当成对象。
+	params, ok := requestParamsAsObject(req)
+	if !ok {
+		return nil, &agentDefinitionError{
+			sentinel: ErrAgentDefinitionInvalidRequest,
+			field:    strPtr("request.params"),
+			message:  "custom Agent execution requires object request params",
+		}
+	}
+
+	// Python:1571-1576 写 canonical mode 与 work_mode
+	params["mode"] = execution.Mode
+	if strings.HasPrefix(execution.Mode, "agent.code.") {
+		params["work_mode"] = "code"
+	} else {
+		params["work_mode"] = "work"
+	}
+
+	// Python:1577-1581 未显式给 model_name 时用定义里的模型
+	if execution.Definition.Model != nil && *execution.Definition.Model != "" {
+		existing, _ := params["model_name"].(string)
+		if strings.TrimSpace(existing) == "" {
+			// 同 validateAgentDefinition：未装配解析器即报错，不静默丢弃 selection_key。
+			if r.resolveModelCapability == nil {
+				return nil, ErrModelCatalogUnavailable
+			}
+			descriptor, err := r.resolveModelCapability(*execution.Definition.Model)
+			if err != nil {
+				return nil, &agentDefinitionError{
+					sentinel: ErrAgentDefinitionModelNotFound,
+					field:    strPtr("model"),
+					message:  "configured Agent model was not found",
+				}
+			}
+			params["model_name"] = descriptor.SelectionKey
+		}
+	}
+
+	writeRequestParams(req, params)
+	return req, nil
+}
+
+// requestParamsAsObject 把请求 params 解析为 JSON 对象；非对象返回 ok=false。
+// Python: service.py:1554 isinstance(request.params, dict)
+//
+// 与包内 parseRequestParams 的差别：后者对数组/标量/坏 JSON 一律退回空 map，
+// 用于宽松读取；本函数用于上游明确要求"必须是对象"的判定点。
+func requestParamsAsObject(req *schema.AgentRequest) (map[string]any, bool) {
+	if req == nil || len(req.Params) == 0 {
+		// 上游：params 缺省在 AgentRequest 上是 None → 不是 dict
+		return nil, false
+	}
+	params := map[string]any{}
+	if err := json.Unmarshal(req.Params, &params); err != nil {
+		return nil, false
+	}
+	return params, true
+}
+
+// metadataString 安全取 metadata 里的字符串字段。
+// Python: str(metadata.get(key) or "").strip() 的前半段（strip 由调用方做）
+func metadataString(metadata map[string]any, key string) string {
+	if v, ok := metadata[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
 // sessionIDOr 取会话 ID（空回退默认值）。
 // Python: request.session_id or "default"
 func sessionIDOr(req *schema.AgentRequest, fallback string) string {
@@ -2035,85 +2122,6 @@ func sessionIDOr(req *schema.AgentRequest, fallback string) string {
 		return fallback
 	}
 	return strings.TrimSpace(*req.SessionID)
-}
-
-// interactionPendingClearer 交互 pending 清理窄缝（已废弃，占位注释见 clearPendingInteraction）。
-// Python: admission_controller.clear_interaction_pending（:573-578 duck-typing
-// 调用，可缺席）；Go 无该域，字段 nil 时跳过（缺口登记 spec 附录 A）。
-type interactionPendingClearer interface {
-	ClearInteractionPending(sessionID string, requestID *string) error
-}
-
-// clearPendingInteraction 清理挂起交互（requestID=nil 清全会话）。
-// Python: service.py:570-579 _clear_pending_interaction → admission.clear_interaction_pending
-func (r *AgentRuntime) clearPendingInteraction(sessionID string, requestID *string) {
-	r.pendingInteractionsMu.Lock()
-	defer r.pendingInteractionsMu.Unlock()
-	if requestID == nil {
-		delete(r.pendingInteractions, sessionID)
-		return
-	}
-	if ids := r.pendingInteractions[sessionID]; ids != nil {
-		delete(ids, *requestID)
-		if len(ids) == 0 {
-			delete(r.pendingInteractions, sessionID)
-		}
-	}
-}
-
-// markPendingInteraction 登记挂起交互（USER_INTERACTION_EVENTS 命中时调用）。
-// Python: service.py:551-565 _mark_pending_interaction → admission.mark_interaction_pending
-// —— "Keep automated turns out while a tool interrupt awaits its answer"：
-// 心跳/跨会话邮箱自动轮在会话有未答交互时让路。
-func (r *AgentRuntime) markPendingInteraction(sessionID, requestID string) {
-	requestID = strings.TrimSpace(requestID)
-	if requestID == "" {
-		return
-	}
-	if r.pendingInteractions == nil {
-		r.pendingInteractions = make(map[string]map[string]struct{})
-	}
-	r.pendingInteractionsMu.Lock()
-	defer r.pendingInteractionsMu.Unlock()
-	if r.pendingInteractions[sessionID] == nil {
-		r.pendingInteractions[sessionID] = make(map[string]struct{})
-	}
-	r.pendingInteractions[sessionID][requestID] = struct{}{}
-}
-
-// pendingInteractionIDs 会话当前挂起的全部交互标识（只读副本）。
-// Python: service.py:581-584 _pending_interaction_ids
-func (r *AgentRuntime) pendingInteractionIDs(sessionID string) map[string]struct{} {
-	r.pendingInteractionsMu.Lock()
-	defer r.pendingInteractionsMu.Unlock()
-	out := make(map[string]struct{}, len(r.pendingInteractions[sessionID]))
-	for id := range r.pendingInteractions[sessionID] {
-		out[id] = struct{}{}
-	}
-	return out
-}
-
-// HasPendingInteraction 会话是否有未答交互（admission blocked 探针的并集项）。
-// Python: execution.py:134-136 has_pending_interaction
-func (r *AgentRuntime) HasPendingInteraction(sessionID string) bool {
-	r.pendingInteractionsMu.Lock()
-	defer r.pendingInteractionsMu.Unlock()
-	return len(r.pendingInteractions[sessionID]) > 0
-}
-
-// markPendingInteractionIfInteractionEvent USER_INTERACTION_EVENTS 命中时
-// 登记挂起（Python _mark_pending_interaction 的事件过滤一比一：
-// chat.ask_user_question / chat.client_tool_request）。
-func (r *AgentRuntime) markPendingInteractionIfInteractionEvent(event *RuntimeEvent) {
-	if event == nil {
-		return
-	}
-	eventType, _ := event.Payload["event_type"].(string)
-	if eventType != "chat.ask_user_question" && eventType != "chat.client_tool_request" {
-		return
-	}
-	requestID, _ := event.Payload["request_id"].(string)
-	r.markPendingInteraction(sessionIDOrSession(strings.TrimSpace(event.SessionID)), requestID)
 }
 
 // sessionIDOrSession 空会话回退 "default"（Python: event.session_id or "default"）。
@@ -2614,14 +2622,6 @@ func teamControlIDOf(request *schema.AgentRequest, params map[string]any) string
 		return requestID
 	}
 	return ""
-}
-
-// userInteractionEvents 要求用户回答的事件集合。
-// Python: USER_INTERACTION_EVENTS (interaction.py:26)。
-var userInteractionEvents = map[string]bool{
-	"chat.ask_user_question":       true,
-	"chat.client_tool_request":     true,
-	"harness.activate_interaction": true,
 }
 
 // interactionIDsOfChunk 从流元素提取交互标识（ask_user 类挂起标记用）。

@@ -1,6 +1,3 @@
-// Package detectors 模型调用（含流式）错误检测（25.1g）。
-//
-// 对应 Python：openjiuwen/agent_teams/reliability/detectors/model_error.py
 package detectors
 
 import (
@@ -12,28 +9,6 @@ import (
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
-
-// 模型组客户端附加到错误上的 route_case 取值。
-//
-// Python: model_error.py 顶部常量（源自
-// core/foundation/llm/routing/intelli_router_errors.py）。
-const (
-	routeCaseSwitchable      = "switchable"
-	routeCaseRequestRejected = "exhausted_request_rejected"
-	// reasonStreamInterrupted 值得通告 leader 的切换原因之一（瞬态切换不是）
-	reasonStreamInterrupted = "stream_interrupted"
-)
-
-// noticeReasons 值得通告 leader 的切换原因集合。
-//
-// Python: model_error.py _NOTICE_REASONS = {"deterministic", stream_interrupted}。
-var noticeReasons = map[string]bool{"deterministic": true, reasonStreamInterrupted: true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// TextRenderer i18n 文案渲染缝：按 dotted key + 命名参数渲染本地化字符串。
-// factory 装配时接线 reliability.* 键组（Task 10）；未设置时用英文兜底。
-type TextRenderer func(key string, kwargs map[string]any) string
 
 // ModelStreamErrorDetector 检测频繁或连续的模型调用错误。
 //
@@ -55,8 +30,30 @@ type ModelStreamErrorDetector struct {
 	t TextRenderer
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// TextRenderer i18n 文案渲染缝：按 dotted key + 命名参数渲染本地化字符串。
+// factory 装配时接线 reliability.* 键组（Task 10）；未设置时用英文兜底。
+type TextRenderer func(key string, kwargs map[string]any) string
 
+// ──────────────────────────── 常量 ────────────────────────────
+// 模型组客户端附加到错误上的 route_case 取值。
+//
+// Python: model_error.py 顶部常量（源自
+// core/foundation/llm/routing/intelli_router_errors.py）。
+const (
+	routeCaseSwitchable      = "switchable"
+	routeCaseRequestRejected = "exhausted_request_rejected"
+	// reasonStreamInterrupted 值得通告 leader 的切换原因之一（瞬态切换不是）
+	reasonStreamInterrupted = "stream_interrupted"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// noticeReasons 值得通告 leader 的切换原因集合。
+//
+// Python: model_error.py _NOTICE_REASONS = {"deterministic", stream_interrupted}。
+var noticeReasons = map[string]bool{"deterministic": true, reasonStreamInterrupted: true}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewModelStreamErrorDetector 构造模型错误检测器。
 //
 // Python: model_error.py ModelStreamErrorDetector.__init__（默认 120s/3/2）。
@@ -212,8 +209,7 @@ func (d *ModelStreamErrorDetector) notice(signal *core.Signal, verdict map[strin
 	}
 }
 
-// ──────────────────────────── 包级助手（model_error.py 模块级函数） ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // modelLabel 把 failures/usable 条目渲染为 "#N name (provider, endpoint)"。
 //
 // Python: model_error.py _model_label。没有模型名的 deployment 仍是组内一员；
@@ -282,8 +278,6 @@ func reasonText(t TextRenderer, failure map[string]any) string {
 		return t("reliability.reason_failed", nil)
 	}
 }
-
-// ──────────────────────────── 通用小助手 ────────────────────────────
 
 // truthy 对齐 Python 真值判断（None/0/""/false 均 falsy）。
 func truthy(v any) bool {

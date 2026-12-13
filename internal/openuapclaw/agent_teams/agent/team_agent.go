@@ -126,8 +126,852 @@ type TeamAgent struct {
 	namedCheckpoints map[string]metadata.CheckpointRecord
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// memberRuntimeAccessor 把外部成员 MemberRuntime 适配成 kernel 的
+// HarnessAccessor 面。Start/Stop/State 直转；rail/记忆/paused-query 钩子
+// no-op（外部 CLI 成员的 DeepAgent rails 不适用）。
+type memberRuntimeAccessor struct {
+	runtime MemberRuntime
+}
 
+// RegisterMemberTools no-op（外部成员无本地 rail 工具面）。
+func (a *memberRuntimeAccessor) RegisterMemberTools(*memory.TeamMemoryManager) {}
+
+// InjectMemberMemory no-op（外部成员无记忆注入）。
+func (a *memberRuntimeAccessor) InjectMemberMemory(context.Context, *memory.TeamMemoryManager, string) error {
+	return nil
+}
+
+// Model no-op 返回 nil（外部成员无本地模型对象）。
+func (a *memberRuntimeAccessor) Model() *llm.Model { return nil }
+
+// Start 转发 MemberRuntime.Start(teamSession)。
+// Python: ExternalCliRuntime.start(team_session=session)。
+func (a *memberRuntimeAccessor) Start(_ context.Context, teamSession any) error {
+	return a.runtime.Start(teamSession)
+}
+
+// Stop 转发 MemberRuntime.Stop()。
+func (a *memberRuntimeAccessor) Stop(context.Context) error {
+	a.runtime.Stop()
+	return nil
+}
+
+// PausedQuery 外部成员无暂停轮（Python ExternalCliRuntime 无 paused_query）。
+func (a *memberRuntimeAccessor) PausedQuery() (string, bool) { return "", false }
+
+// State 转发生命周期相位。
+func (a *memberRuntimeAccessor) State() harnessprotocol.HarnessState { return a.runtime.State() }
+
+// Dispose 转发 Stop（外部成员无进程级资源回收面）。
+func (a *memberRuntimeAccessor) Dispose(context.Context) error {
+	a.runtime.Stop()
+	return nil
+}
+
+// SubscribeTransport 订阅团队传输主题。
+// 满足 types.TransportAccessor 接口。
+// 修复 S-10: 对齐 Python subscribe_transport 完整实现 (kernel.py:330-356)
+//
+// 步骤：
+// 1. 注册 direct_message_handler（将点对点消息推入 eventBus）
+// 2. 遍历 TeamTopic 订阅（team/task/message），使用 self-filter 回调
+// 3. self-filter: 先触发 event_listeners，然后跳过自己发出的事件，非自身事件推入 eventBus
+func (a *TeamAgent) SubscribeTransport(ctx context.Context, teamName string) error {
+	if a.configurator == nil {
+		return nil
+	}
+	mgr := a.configurator.Messager()
+	if mgr == nil {
+		return nil
+	}
+	if teamName == "" {
+		return nil
+	}
+	sessionID := agentteams.GetSessionID(ctx)
+
+	// 对齐 Python: messager.register_direct_message_handler(self._event_bus.enqueue)
+	if a.coordination != nil && a.coordination.EventBus() != nil {
+		bus := a.coordination.EventBus()
+		dmHandler := func(ctx context.Context, msg *atevents.EventMessage) error {
+			bus.Enqueue(types.CoordinationEvent{Transport: msg})
+			return nil
+		}
+		_ = mgr.RegisterDirectMessageHandler(ctx, dmHandler)
+	}
+
+	// 对齐 Python: for topic in TeamTopic:
+	//   topic_str = topic.build(session_id, team_name)
+	//   await messager.subscribe(topic_str, _filter_self)
+	//   self._subscribed_topics.append(topic_str)
+	localMemberName := a.MemberName()
+	for _, topic := range atevents.AllTeamTopics {
+		topicID := topic.Build(sessionID, teamName)
+		// 对齐 Python: _filter_self 回调
+		handler := func(ctx context.Context, event *atevents.EventMessage) error {
+			// Python: for listener in host.state.event_listeners: await listener(event)
+			for _, handle := range a.state.EventListeners {
+				if handle != nil && handle.Handler() != nil {
+					_ = handle.Handler()(ctx, event)
+				}
+			}
+			// Python: if local_member_name and event.sender_id == local_member_name: return
+			if localMemberName != "" && event.SenderID == localMemberName {
+				// F_62: 调度器必须观察到 leader 进程自己执行的板面变更
+				//（create_task、settle）。协调层不得重处理 echo，被丢弃的事件
+				// 降级为同一总线循环上的裸「板面已变」扫描提示。
+				// Python: kernel.py L646-658
+				if a.coordination != nil && a.coordination.EventBus() != nil {
+					if sched := a.coordination.Scheduler(); sched != nil && sched.IsActive() &&
+						len(event.EventType) >= 5 && event.EventType[:5] == "task_" {
+						a.coordination.EventBus().Enqueue(types.CoordinationEvent{Inner: &types.InnerEventMessage{
+							EventType: types.InnerEventTypeSchedulerScan,
+						}})
+					}
+				}
+				return nil
+			}
+			// Python: await self._event_bus.enqueue(event)
+			if a.coordination != nil && a.coordination.EventBus() != nil {
+				a.coordination.EventBus().Enqueue(types.CoordinationEvent{Transport: event})
+			}
+			return nil
+		}
+		_ = mgr.Subscribe(ctx, topicID, handler)
+		// 跟踪已订阅的主题
+		if a.coordination != nil {
+			a.coordination.AddSubscribedTopic(topicID)
+		}
+	}
+	return nil
+}
+
+// UnsubscribeTransport 取消订阅。
+// 满足 types.TransportAccessor 接口。
+// 修复 S-11: 对齐 Python unsubscribe_transport 完整实现
+//
+// 步骤：
+// 1. 取消注册 direct_message_handler
+// 2. 逐个取消订阅所有已订阅的 topics
+// 3. 清空 subscribedTopics
+// 4. 传递 ctx 而非 context.Background()
+func (a *TeamAgent) UnsubscribeTransport(ctx context.Context) error {
+	if a.configurator == nil {
+		return nil
+	}
+	mgr := a.configurator.Messager()
+	if mgr == nil {
+		return nil
+	}
+	// 对齐 Python: messager.unregister_direct_message_handler()
+	_ = mgr.UnregisterDirectMessageHandler(ctx)
+
+	// 对齐 Python: for topic in self._subscribed_topics: await messager.unsubscribe(topic)
+	if a.coordination != nil {
+		for _, topicID := range a.coordination.SubscribedTopics() {
+			_ = mgr.Unsubscribe(ctx, topicID)
+		}
+		// 对齐 Python: self._subscribed_topics.clear()
+		a.coordination.ClearSubscribedTopics()
+	}
+	return nil
+}
+
+// PublishTeamEvent 发布团队事件到 TEAM 主题。
+// 满足 types.TransportAccessor 接口。
+// 对齐 Python: messager.publish(TeamTopic.TEAM.build(session_id, team_name), EventMessage.from_event(event))
+func (a *TeamAgent) PublishTeamEvent(ctx context.Context, eventType string, payload map[string]any) error {
+	if a.configurator == nil {
+		return nil
+	}
+	mgr := a.configurator.Messager()
+	if mgr == nil {
+		return nil
+	}
+	teamName := a.TeamName()
+	if teamName == "" {
+		return nil
+	}
+	// 对齐 Python: TeamTopic.TEAM.build(get_session_id(), team_name)
+	sessionID := agentteams.GetSessionID(ctx)
+	topicID := atevents.TeamTopicTeam.Build(sessionID, teamName)
+	// 对齐 Python: EventMessage.from_event(TeamStandbyEvent(team_name=team_name))
+	em := &atevents.EventMessage{
+		EventType: eventType,
+		Payload:   payload,
+	}
+	return mgr.Publish(ctx, topicID, em)
+}
+
+// DrainAgentTask 等待当前 agent round 完成。
+// 满足 types.LifecycleAccessor 接口。
+// 对齐 Python: drain_agent_task()
+func (a *TeamAgent) DrainAgentTask(ctx context.Context) {
+	if a.streamController != nil {
+		_ = a.streamController.DrainAgentTask(ctx)
+	}
+}
+
+// MarkLiveTeammates 标记所有活跃成员为指定状态。
+// 满足 types.LifecycleAccessor 接口。
+// 对齐 Python: _mark_live_teammates(status) (kernel.py:232-276)
+//
+// 仅标记 spawned_handles 中存在的成员，跳过 leader 自身、UNSTARTED 和 SHUTDOWN 成员。
+func (a *TeamAgent) MarkLiveTeammates(ctx context.Context, status string) error {
+	backend := a.TeamBackend()
+	if backend == nil {
+		return nil
+	}
+	members, err := backend.ListMembers(ctx)
+	if err != nil {
+		return err
+	}
+	// 修复 S-08: 对齐 Python 过滤逻辑
+	// Python: spawned = set(host.spawn_manager.spawned_handles.keys())
+	spawnedNames := make(map[string]bool)
+	for _, name := range a.SpawnedHandleNames() {
+		spawnedNames[name] = true
+	}
+	leaderName := a.MemberName()
+	for _, m := range members {
+		// Python: if member.member_name == leader: continue
+		if m.MemberName == leaderName {
+			continue
+		}
+		// Python: if member.member_name not in spawned: continue
+		if !spawnedNames[m.MemberName] {
+			continue
+		}
+		// Python: if current in {MemberStatus.UNSTARTED, MemberStatus.SHUTDOWN}: continue
+		current := atschema.MemberStatus(m.Status)
+		if current == atschema.MemberStatusUnstarted || current == atschema.MemberStatusShutdown {
+			continue
+		}
+		backend.DB().Member().UpdateMemberStatus(ctx, m.MemberName, backend.TeamName(), status)
+	}
+	return nil
+}
+
+// CloseStream 关闭流（向 streamQueue 写 nil sentinel 结束读取循环）。
+// 满足 types.LifecycleAccessor 接口。
+// 对齐 Python: _close_stream → coordination.close_stream → stream_controller.close_stream
+// （put_nowait(None)，非阻塞写 nil sentinel）。
+// 注意：不得 close(channel)——forwardOutputs 可能仍在该 channel 上 send，
+// close 与 send 并发会 panic/race；正确语义是写 nil sentinel 让读取方退出。
+func (a *TeamAgent) CloseStream() {
+	if a.streamController != nil {
+		a.streamController.CloseStream()
+	}
+}
+
+// SetMemberID 设置成员 ID 上下文。
+// 满足 types.LifecycleAccessor 接口。
+// 对齐 Python: set_member_id(member_name) — Python 用 ContextVar，Go 用 context.WithValue
+func (a *TeamAgent) SetMemberID(ctx context.Context, name string) context.Context {
+	memberName := name
+	if memberName == "" {
+		memberName = a.MemberName()
+	}
+	logger.Debug(logComponent).Str("member_name", memberName).Msg("SetMemberID")
+	return sessionctx.WithMemberID(ctx, memberName)
+}
+
+// CancelRecoveryTasks 取消所有恢复任务。
+// 满足 types.LifecycleAccessor 接口。
+// 对齐 Python: host.spawn_manager.cancel_recovery_tasks()
+func (a *TeamAgent) CancelRecoveryTasks() {
+	if a.spawnManager != nil {
+		a.spawnManager.CancelRecoveryTasks()
+	}
+}
+
+// ShutdownAllHandles 关闭所有已生成的句柄。
+// 满足 types.LifecycleAccessor 接口。
+// 对齐 Python: host.spawn_manager.shutdown_all_handles()
+func (a *TeamAgent) ShutdownAllHandles(ctx context.Context) {
+	if a.spawnManager != nil {
+		a.spawnManager.ShutdownAllHandles(ctx)
+	}
+}
+
+// SpawnedHandleNames 返回已生成的句柄成员名集合。
+// 满足 types.LifecycleAccessor 接口。
+// 对齐 Python: host.spawn_manager.spawned_handles.keys()
+func (a *TeamAgent) SpawnedHandleNames() []string {
+	if a.spawnManager == nil {
+		return nil
+	}
+	return a.spawnManager.SpawnedHandleNames()
+}
+
+// SpecAny 返回 TeamAgentSpec（any 类型）。
+// 满足 types.BlueprintAccessor 接口。
+// 与 Spec() *atschema.TeamAgentSpec 签名不同，避免冲突。
+func (a *TeamAgent) SpecAny() any {
+	return a.Spec()
+}
+
+// DispatcherBlueprint 返回 Dispatcher 使用的 blueprint。
+// M-02: 对齐 Python kernel.setup() 从 self._host.blueprint 取值。
+// 未 configure 或 blueprint 未就绪时返回 true-nil 接口（而非 typed-nil），
+// 否则 Setup 的 `bp == nil` 守卫会被绕过。
+func (a *TeamAgent) DispatcherBlueprint() types.DispatcherBlueprint {
+	if a.configurator == nil {
+		return nil
+	}
+	bp := a.configurator.Blueprint()
+	if bp == nil {
+		return nil
+	}
+	return bp
+}
+
+// DispatcherInfra 返回 Dispatcher 使用的 infra。
+// M-02: 对齐 Python kernel.setup() 从 self._host.infra 取值（同样规避 typed-nil）。
+func (a *TeamAgent) DispatcherInfra() types.DispatcherInfra {
+	if a.configurator == nil {
+		return nil
+	}
+	inf := a.configurator.Infra()
+	if inf == nil {
+		return nil
+	}
+	return inf
+}
+
+// isTaskBoardSettled 团队任务板是否没有开放任务（team-idle 判定的后半）。
+// 成员停了只说明「此刻」没人动——交接中的团队同样满足。每条任务都终态（完成
+// 或取消）或板面为空，才让安静意味着「没有东西可动」。
+// 一条聚合 COUNT，不是全量任务加载——它在每个撑过去抖窗口的 idle 边上跑。
+// 无 backend 的成员没有板，其板平凡静止；数据库错误答 False——只是把标记
+// 扣住，而不是宣告本进程无法确认的空闲。
+// Python: TeamAgent.is_task_board_settled（team_agent.py L1283-1307）
+func (a *TeamAgent) isTaskBoardSettled(ctx context.Context) (bool, error) {
+	backend := a.TeamBackend()
+	if backend == nil {
+		return true, nil
+	}
+	_, nonTerminal, err := backend.DB().Task().CountTasksTerminality(ctx, backend.TeamName())
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Str("member_name", a.MemberName()).
+			Msg("failed to probe the task board for team idleness")
+		return false, nil
+	}
+	return nonTerminal == 0, nil
+}
+
+// SeedMemberRegistry 每轮启动前从团队数据库重建 leader 的活动视图基线。
+// 冷启动、resume、recover 都从数据库实际持有的状态开始，而不是上一轮内存里
+// 留下的。未 build 的团队或没有成员行的团队种出空名册——普通状态而非错误，
+// leader 自己无论如何保留在名册里。
+// Python: TeamAgent.seed_member_registry（team_agent.py L1309-1334）
+func (a *TeamAgent) SeedMemberRegistry(ctx context.Context) {
+	registry := a.state.MemberRegistry
+	backend := a.TeamBackend()
+	if registry == nil || backend == nil {
+		return
+	}
+	rows, err := backend.DB().Member().GetTeamMembers(ctx, backend.TeamName(), "")
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Str("member_name", a.MemberName()).
+			Msg("failed to seed member activity registry")
+		return
+	}
+	seeded := make(map[string]atschema.MemberStatus, len(rows))
+	for _, row := range rows {
+		if status, ok := atschema.ParseMemberStatus(row.Status); ok {
+			seeded[row.MemberName] = status
+		}
+	}
+	registry.Seed(seeded)
+}
+
+// IdleSeconds 本成员连续 idle 的秒数；未 idle 返回 nil。
+// Python: TeamAgent.idle_seconds（team_agent.py L505-517）
+func (a *TeamAgent) IdleSeconds() *float64 {
+	if a.state.IdleSince.IsZero() {
+		return nil
+	}
+	secs := time.Since(a.state.IdleSince).Seconds()
+	return &secs
+}
+
+// RefreshIdleBaseline 重置 idle 时钟基线，使 pause 窗口不被计为 idle。
+// 团队 pause 时已经 idle 的成员，其 idle_since 打点在单调时钟跨越整个 pause
+// 窗口期间保持不动——而它没有挂起的轮可续，永远不会重进 IDLE 重新打点。
+// 不重置基线的话，resume 后第一次轮询会看到一段凭空捏造的超长 idle。
+// busy 成员持有零值，不动；冷启动也是零值，天然 no-op。
+// Python: TeamAgent.refresh_idle_baseline（team_agent.py L522-535）
+func (a *TeamAgent) RefreshIdleBaseline() {
+	if !a.state.IdleSince.IsZero() {
+		a.state.IdleSince = time.Now()
+	}
+}
+
+// ──────────────────────────── 25.5 fork 半区：命名 checkpoint 索引 ────────────────────────────
+
+// SetCheckpoint 存命名 checkpoint：名字团队全局唯一，重名返回既有记录
+// （nil=成功）。leader 侧把全量映射镜像进 bound team session 的 per-team
+// 命名空间以扛进程重启——持久化随运行循环的 post_run 落盘（无显式 flush），
+// 对齐 allocator / lifecycle / pending_resume 语义。
+// 返回 map 形态（与 storeCheckpointFn 回调签名一致）：nil 成功；冲突返回
+// {count, description, created_by}。
+// Python: set_checkpoint (team_agent.py:1774-1797)
+func (a *TeamAgent) SetCheckpoint(name string, count int, description, createdBy string) map[string]any {
+	a.namedCheckpointsMu.Lock()
+	defer a.namedCheckpointsMu.Unlock()
+	if a.namedCheckpoints == nil {
+		a.namedCheckpoints = make(map[string]metadata.CheckpointRecord)
+	}
+	if existing, ok := a.namedCheckpoints[name]; ok {
+		return map[string]any{
+			"count":       existing.Count,
+			"description": existing.Description,
+			"created_by":  existing.CreatedBy,
+		}
+	}
+	a.namedCheckpoints[name] = metadata.CheckpointRecord{
+		Count:       count,
+		Description: description,
+		CreatedBy:   createdBy,
+	}
+	if a.Role() == atschema.TeamRoleLeader {
+		a.mergeCheckpointsIntoSession()
+	}
+	return nil
+}
+
+// mergeCheckpointsIntoSession 把当前索引表全量镜像进 bound team session 的
+// per-team 命名空间（TEAM_CHECKPOINTS_KEY）。走 persistTeamDbState 同款通道。
+// Python: _merge_checkpoints_into_session (team_agent.py:1799-1813)
+func (a *TeamAgent) mergeCheckpointsIntoSession() {
+	teamSession := a.sessionManager.TeamSession()
+	teamName := a.TeamName()
+	if teamSession == nil || teamName == "" {
+		return
+	}
+	snapshot := a.checkpointsSnapshot()
+	metadata.MergeTeamCheckpoints(teamSession, teamName, snapshot)
+}
+
+// checkpointsSnapshot 返回索引表的只读快照（RLock 拷贝）。
+// 作为 TeamBackend.listCheckpointFn 回调注入（Python: set_checkpoint_list_fn）。
+func (a *TeamAgent) checkpointsSnapshot() map[string]metadata.CheckpointRecord {
+	a.namedCheckpointsMu.RLock()
+	defer a.namedCheckpointsMu.RUnlock()
+	out := make(map[string]metadata.CheckpointRecord, len(a.namedCheckpoints))
+	for name, rec := range a.namedCheckpoints {
+		out[name] = rec
+	}
+	return out
+}
+
+// checkpointNamesSnapshot 返回索引表名字快照（通知 leader 时列 available 用）。
+func (a *TeamAgent) checkpointNamesSnapshot() []string {
+	snapshot := a.checkpointsSnapshot()
+	names := make([]string, 0, len(snapshot))
+	for name := range snapshot {
+		names = append(names, name)
+	}
+	return names
+}
+
+// setCheckpointsFrom 整表覆盖索引表（冷恢复还原 / share 用）。
+// Python: set_checkpoints_from (team_agent.py:1815-1822)
+func (a *TeamAgent) setCheckpointsFrom(source map[string]metadata.CheckpointRecord) {
+	a.namedCheckpointsMu.Lock()
+	defer a.namedCheckpointsMu.Unlock()
+	a.namedCheckpoints = make(map[string]metadata.CheckpointRecord, len(source))
+	for name, rec := range source {
+		a.namedCheckpoints[name] = rec
+	}
+}
+
+// ShareCheckpointsWith 把 leader 的索引表共享给另一个 TeamAgent（in-process
+// 队友复用同一份权威映射）。
+// Python: share_checkpoints_with (team_agent.py:1699-1701)
+func (a *TeamAgent) ShareCheckpointsWith(other *TeamAgent) {
+	if other == nil {
+		return
+	}
+	other.setCheckpointsFrom(a.checkpointsSnapshot())
+}
+
+// onTeammateCreated 队友创建回调。
+// Python: TeamAgent._on_teammate_created(teammate_id)（team_agent.py:1480-1662）
+//
+// 步骤顺序对齐 Python：先解析 fork 上下文（含五模式分派），再
+// build_context_from_db，fork 命中时回填 ctx.fork_source（身份块转换公告），
+// 最后 spawn。Go 的 SpawnTeammate 以 forkFrom 形参承载 Python 的 fork_from=。
+func (a *TeamAgent) onTeammateCreated(ctx context.Context, teammateID string) error {
+	// ── Resolve fork context ──（Python: team_agent.py:1484-1491）
+	var forkInfo *tools.ForkInfo
+	if backend := a.TeamBackend(); backend != nil {
+		forkInfo = backend.ConsumeForkOnSpawn(teammateID)
+		logger.Debug(logComponent).
+			Str("member", teammateID).
+			Any("fork_info", forkInfo).
+			Str("checkpoints", strings.Join(a.checkpointNamesSnapshot(), ",")).
+			Str("spawned_handles", strings.Join(a.spawnManager.SpawnedHandleNames(), ",")).
+			Msg("[fork] onTeammateCreated")
+	}
+
+	// Python: team_agent.py:1492-1622——五模式分派构造 ForkContext
+	var forkCtx *agentteams.ForkContext
+	if forkInfo != nil {
+		forkFrom := a.resolveForkSource(ctx, forkInfo.Source)
+		forkCtx = a.buildForkContext(ctx, teammateID, forkInfo, forkFrom)
+	}
+
+	runtimeCtx, err := a.spawnManager.BuildContextFromDB(ctx, teammateID)
+	if err != nil || runtimeCtx.MemberName == "" {
+		return err
+	}
+	// Python: team_agent.py:1627-1636——记录继承来源，供身份块转换公告
+	//（TeamContextTracker 渲染 <identity-conversion>）。空 fork 上下文
+	//（抓取没拿到消息）意味着什么都没继承，不记公告。
+	if forkCtx != nil && !forkCtx.IsEmpty() {
+		source := forkInfo.Source
+		if source == "" {
+			source = a.MemberName()
+		}
+		runtimeCtx.ForkSource = source
+	}
+	teammate, _ := a.TeamBackend().GetMember(ctx, teammateID)
+	prompt := ""
+	if teammate != nil {
+		prompt = teammate.Prompt
+	}
+	return a.SpawnTeammate(ctx, runtimeCtx, prompt, a.SessionID(ctx), nil, forkCtx)
+}
+
+// buildForkContext 按 fork_info 构造继承上下文（五模式分派）。
+// forkFrom 抓取闭包由调用方（onTeammateCreated → resolveForkSource）解析传入
+// （生产闭包内部走根包 ForkContextFromAgent，Python from_agent 一比一）；
+// 整段异常兜底：warning + nil（无继承继续 spawn）——fork 抓取失败绝不阻塞 spawn。
+// Python: team_agent.py:1494-1622
+func (a *TeamAgent) buildForkContext(ctx context.Context, teammateID string, forkInfo *tools.ForkInfo, forkFrom func(ckpt *int, keep string) (*agentteams.ForkContext, error)) *agentteams.ForkContext {
+	logger.Debug(logComponent).
+		Str("source", forkInfo.Source).
+		Bool("fork_from_resolved", forkFrom != nil).
+		Msg("[fork] resolve_fork_source")
+	if forkFrom == nil {
+		return nil
+	}
+	// Python: fork_ctx = ForkContext.from_agent(native)（:1549）——try 内存上下文
+	// → except 回落持久化（fork.py:57-64，ForkContextFromAgent 内联）→ 兜底
+	// 也无果重抛（fork.py:65）。Go 以 error 向上返回；本函数按 Python 外层
+	// except 收敛（team_agent.py:1618-1622）：warning + 无继承继续 spawn。
+	// 抓取失败即整段收敛——后续分派不再执行（fork_ctx=None 语义）。
+	forkFromSafe := func(ckpt *int, keep string) (*agentteams.ForkContext, bool) {
+		forkCtx, err := forkFrom(ckpt, keep)
+		if err != nil {
+			logger.Warn(logComponent).
+				Str("member", teammateID).
+				Err(err).
+				Msg("[fork] fork capture failed; spawning without inherited context")
+			return nil, false
+		}
+		return forkCtx, true
+	}
+
+	forkValue := forkInfo.Fork
+	// Python: is_named = isinstance(fork_value, str) and fork_value not in ("true", "false")（:1506）
+	forkStr, isStr := forkValue.(string)
+	isNamed := isStr && forkStr != "true" && forkStr != "false"
+	// Python: 默认 mode——live→full；named→before（:1508-1509）
+	forkMode := forkInfo.ForkMode
+	if forkMode == "" {
+		if isNamed {
+			forkMode = "before"
+		} else {
+			forkMode = "full"
+		}
+	}
+
+	// 命名 checkpoint 索引查找
+	var ckptRecord *metadata.CheckpointRecord
+	var ckptIdx *int
+	if isNamed {
+		snapshot := a.checkpointsSnapshot()
+		if rec, ok := snapshot[forkStr]; ok {
+			r := rec
+			ckptRecord = &r
+			idx := rec.Count
+			ckptIdx = &idx
+		}
+	}
+
+	// Python: mode 是否消费下标（:1514-1518）
+	modeUsesCkpt := forkMode == "before" || forkMode == "after" ||
+		forkMode == "keep_before_compact_after" || forkMode == "keep_after_compact_before"
+
+	// Python: creator/fork_source 不匹配（:1519-1545）——下标只对创建者的上下文
+	// 有意义，错源时清空下标降级 full 并通知 leader。
+	sourceName := forkInfo.Source
+	if sourceName == "" {
+		sourceName = a.MemberName()
+	}
+	if isNamed && modeUsesCkpt && ckptRecord != nil {
+		creator := ckptRecord.CreatedBy
+		if creator != "" && creator != sourceName {
+			logger.Warn(logComponent).
+				Str("checkpoint", forkStr).
+				Str("creator", creator).
+				Str("fork_source", sourceName).
+				Msg("[fork] checkpoint created by another member; falling back to full context")
+			ckptIdx = nil
+			detail, _ := agentteams.T("checkpoint.fork_source_mismatch",
+				map[string]any{"creator": creator, "source": sourceName})
+			a.notifyForkNameNotFound(ctx, teammateID, forkStr, detail)
+		}
+	}
+
+	// Python: fork_ctx = ForkContext.from_agent(native)（:1549）——模式分支前
+	// 先全量抓取；compact 模式靠 compact_split 让 split 下标对齐注入上下文。
+	forkCtx, ok := forkFromSafe(nil, "before")
+	if !ok {
+		return nil
+	}
+
+	if !isNamed {
+		// live fork：唯一有意义的 mode 是 full
+		if forkMode != "full" {
+			logger.Warn(logComponent).
+				Str("fork_mode", forkMode).
+				Str("member", teammateID).
+				Msg("[fork] fork_mode ignored for live fork; using full context")
+		}
+	} else if forkMode == "full" {
+		// named + full：忽略下标（Python :1568-1570 pass）
+	} else if ckptIdx == nil {
+		if ckptRecord == nil {
+			// 未知名：warning + 通知 + full 兜底（creator 不匹配也已通知过）
+			logger.Warn(logComponent).
+				Str("checkpoint", forkStr).
+				Str("member", teammateID).
+				Msg("[fork] checkpoint not found; falling back to full context")
+			a.notifyForkNameNotFound(ctx, teammateID, forkStr, "")
+		}
+	} else {
+		// Python: :1571-1596
+		switch forkMode {
+		case "before":
+			retryCtx, retryOk := forkFromSafe(ckptIdx, "before")
+			if !retryOk {
+				return nil
+			}
+			forkCtx = retryCtx
+		case "after":
+			retryCtx, retryOk := forkFromSafe(ckptIdx, "after")
+			if !retryOk {
+				return nil
+			}
+			forkCtx = retryCtx
+		case "keep_before_compact_after":
+			// Python: fork_ctx.compact_split=ckpt_idx; compact_direction="after"
+			forkCtx.CompactSplit = ckptIdx
+			forkCtx.CompactDirection = "after"
+		case "keep_after_compact_before":
+			forkCtx.CompactSplit = ckptIdx
+		default:
+			logger.Warn(logComponent).
+				Str("fork_mode", forkMode).
+				Str("member", teammateID).
+				Msg("[fork] unknown fork_mode; using full context")
+		}
+	}
+
+	kind := "live fork"
+	if forkCtx.CompactSplit != nil {
+		kind = "compacted fork"
+	} else if isNamed && forkMode != "full" {
+		kind = "checkpoint fork"
+	}
+	logger.Info(logComponent).
+		Str("kind", kind).
+		Str("member", teammateID).
+		Int("msgs", len(forkCtx.Messages)).
+		Msg("[fork] context inheritance resolved")
+	return forkCtx
+}
+
+// ForkDeep 返回本成员内层 DeepAgent（SpawnableAgent.ForkDeep 实现）。
+// 非 in-process / harness 未装配返回 nil。
+func (a *TeamAgent) ForkDeep() *agentcoreharness.DeepAgent {
+	h := a.Harness()
+	if h == nil || h.Native() == nil {
+		return nil
+	}
+	return h.Native().DeepAgent()
+}
+
+// resolveForkSource 返回源成员的抓取闭包（内部走根包 ForkContextFromAgent，
+// Python from_agent 一比一含持久化兜底）；nil=无法解析（跳过继承）。
+//   - source 为空/等于自己 → 本 agent（leader 视角）
+//   - spawned_handles[source] 命中 → 队友（断言 *TeamAgent）
+//   - 未命中/非 in-process（外部 CLI）→ warning + nil，继承整体跳过
+//
+// Python: _resolve_fork_native (team_agent.py:1644-1661)
+func (a *TeamAgent) resolveForkSource(ctx context.Context, sourceName string) func(ckpt *int, keep string) (*agentteams.ForkContext, error) {
+	deep := func(source *agentcoreharness.DeepAgent) func(ckpt *int, keep string) (*agentteams.ForkContext, error) {
+		return func(ckpt *int, keep string) (*agentteams.ForkContext, error) {
+			return agentteams.ForkContextFromAgent(ctx, source, "", ckpt, keep)
+		}
+	}
+	if sourceName == "" || sourceName == a.MemberName() {
+		if d := a.ForkDeep(); d != nil {
+			return deep(d)
+		}
+		logger.Warn(logComponent).
+			Str("fork_source", sourceName).
+			Str("leader", a.MemberName()).
+			Msg("[fork] source harness not ready; fork inheritance will be SKIPPED")
+		return nil
+	}
+	handleAny := a.spawnManager.SpawnedHandles()[sourceName]
+	handle, ok := handleAny.(*spawnpkg.InProcessSpawnHandle)
+	if !ok {
+		logger.Warn(logComponent).
+			Str("fork_source", sourceName).
+			Str("leader", a.MemberName()).
+			Str("spawned", strings.Join(a.spawnManager.SpawnedHandleNames(), ",")).
+			Msg("[fork] fork source not found or not in-process; fork inheritance will be SKIPPED")
+		return nil
+	}
+	ta, isTA := handle.AgentRef().(*TeamAgent)
+	if !isTA {
+		logger.Warn(logComponent).
+			Str("fork_source", sourceName).
+			Str("leader", a.MemberName()).
+			Str("spawned", strings.Join(a.spawnManager.SpawnedHandleNames(), ",")).
+			Msg("[fork] fork source not found or not in-process; fork inheritance will be SKIPPED")
+		return nil
+	}
+	if d := ta.ForkDeep(); d != nil {
+		return deep(d)
+	}
+	logger.Warn(logComponent).
+		Str("fork_source", sourceName).
+		Str("leader", a.MemberName()).
+		Str("spawned", strings.Join(a.spawnManager.SpawnedHandleNames(), ",")).
+		Msg("[fork] fork source harness not ready; fork inheritance will be SKIPPED")
+	return nil
+}
+
+// notifyForkNameNotFound 把错误的 fork checkpoint 名告知 leader。
+// spawn 照常以全量兜底继续，但 leader 被告知请求了哪个名字、实际有哪些名字
+// ——命名错配（未知名或 creator 与 fork_source 不匹配）不再静默。
+// best-effort：发送失败 warning，绝不阻塞 spawn。
+// Python: _notify_fork_name_not_found (team_agent.py:1664-1683)
+func (a *TeamAgent) notifyForkNameNotFound(ctx context.Context, member, forkName, detail string) {
+	available := strings.Join(a.checkpointNamesSnapshot(), ", ")
+	if available == "" {
+		available = "（无）"
+	}
+	content, err := agentteams.T("checkpoint.fork_not_found", map[string]any{
+		"fork":      forkName,
+		"member":    member,
+		"available": available,
+		"detail":    detail,
+	})
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Msg("[checkpoint] fork_not_found 文案渲染失败")
+		return
+	}
+	mgr := a.MessageManager()
+	if mgr == nil {
+		return
+	}
+	if _, err := mgr.SendMessage(ctx, content, a.MemberName(), ""); err != nil {
+		logger.Warn(logComponent).
+			Str("checkpoint", forkName).
+			Err(err).
+			Msg("[fork] failed to notify leader about missing checkpoint")
+	}
+}
+
+// markTeamCleaned 团队清理回调。
+// Python: TeamAgent._mark_team_cleaned()
+func (a *TeamAgent) markTeamCleaned(ctx context.Context) error {
+	a.persistTeamDbState(ctx, "cleaned")
+	a.state.TeamCleaned = true
+	return nil
+}
+
+// markTeamBuilt 团队构建回调。
+// Python: TeamAgent._mark_team_built()
+func (a *TeamAgent) markTeamBuilt(ctx context.Context) error {
+	a.persistTeamDbState(ctx, "created")
+	// F_62: build_team 物化团队后武装调度器——任何 teammate spawn 或任务创建
+	// 之前就活（对齐提示词承诺的「框架会启动承担者」）。无调度器时 no-op。
+	// Python: on_team_built 钩子 → CoordinationKernel.notify_team_built（kernel.py L314-326）
+	if a.coordination != nil {
+		a.coordination.NotifyTeamBuilt(ctx)
+	}
+	return nil
+}
+
+// persistTeamDbState 持久化团队 DB 生命周期状态到当前检查点。
+// Python: TeamAgent._persist_team_db_state(db_state)
+func (a *TeamAgent) persistTeamDbState(ctx context.Context, dbState string) {
+	// M-29: TeamSession 已是具体类型 *session.AgentTeamSession（实现 SessionFacade 且自带 FlushCheckpoint），无需断言
+	teamSession := a.sessionManager.TeamSession()
+	teamName := a.TeamName()
+	if teamSession == nil || teamName == "" {
+		return
+	}
+	// Python: metadata.MergeTeamDBState(session, team_name, db_state)
+	metadata.MergeTeamDBState(teamSession, teamName, dbState)
+	_ = teamSession.FlushCheckpoint(ctx)
+}
+
+// removeSelfFromPool 从运行时池中移除自身。
+// Python: TeamAgent._remove_self_from_pool()
+func (a *TeamAgent) removeSelfFromPool(ctx context.Context, sessionID string) {
+	teamName := a.TeamName()
+	if teamName == "" || sessionID == "" {
+		return
+	}
+	// 通过 runner 获取 PoolAccessor 接口（registry.PoolAccessor 类型，无需断言）
+	mgr := runner.GetTeamRuntimeManager()
+	if mgr == nil {
+		return
+	}
+	pool := mgr.PoolReader()
+	if pool == nil {
+		return
+	}
+	// 检查 session ID 匹配后移除
+	if pool.GetSessionIDForTeam(teamName) != sessionID {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Warn(logComponent).
+				Str("team_name", teamName).
+				Any("panic", r).
+				Msg("removeSelfFromPool panic recovered")
+		}
+	}()
+	pool.RemoveTeam(teamName)
+}
+
+// TaskEventTracker 返回本成员的任务通知器。
+func (a *TeamAgent) TaskEventTracker() tracker.TaskEventTracker {
+	return a.taskEventTracker
+}
+
+// SetTaskEventTracker 设置任务通知器（装配期由 configurator 调用）。
+//
+// 同时写到 configurator 的资源区，供 rail 构造时借用。
+func (a *TeamAgent) SetTaskEventTracker(t tracker.TaskEventTracker) {
+	a.taskEventTracker = t
+	if a.configurator != nil {
+		a.configurator.SetTaskEventTracker(t)
+	}
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 编译期检查：确保具体类型直接满足窄接口（无需适配器）
 var (
 	_ types.SessionController   = (*SessionManager)(nil)
@@ -137,7 +981,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // TeamMemberExecutionSubject 构建一次 Team 成员执行的轨迹归属主体。
 //
 // 每个以成员名执行的主体（长驻成员、swarmflow worker 与头像）共用它，
@@ -1414,6 +2257,7 @@ func RecoverFromSession(ctx context.Context, session any, teamName string, runti
 	return agent, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // teamAgentSpecFromAny 从 any（struct 直传或 map 桥接）解析 TeamAgentSpec。
 // S-26: 跨进程/checkpoint 路径拿到的是 map[string]any（model_dump 等价物），
 // 原直接断言 atschema.TeamAgentSpec 恒失败。
@@ -1831,849 +2675,4 @@ func (a *TeamAgent) HarnessAccessor() types.HarnessAccessor {
 		return h
 	}
 	return nil
-}
-
-// memberRuntimeAccessor 把外部成员 MemberRuntime 适配成 kernel 的
-// HarnessAccessor 面。Start/Stop/State 直转；rail/记忆/paused-query 钩子
-// no-op（外部 CLI 成员的 DeepAgent rails 不适用）。
-type memberRuntimeAccessor struct {
-	runtime MemberRuntime
-}
-
-// RegisterMemberTools no-op（外部成员无本地 rail 工具面）。
-func (a *memberRuntimeAccessor) RegisterMemberTools(*memory.TeamMemoryManager) {}
-
-// InjectMemberMemory no-op（外部成员无记忆注入）。
-func (a *memberRuntimeAccessor) InjectMemberMemory(context.Context, *memory.TeamMemoryManager, string) error {
-	return nil
-}
-
-// Model no-op 返回 nil（外部成员无本地模型对象）。
-func (a *memberRuntimeAccessor) Model() *llm.Model { return nil }
-
-// Start 转发 MemberRuntime.Start(teamSession)。
-// Python: ExternalCliRuntime.start(team_session=session)。
-func (a *memberRuntimeAccessor) Start(_ context.Context, teamSession any) error {
-	return a.runtime.Start(teamSession)
-}
-
-// Stop 转发 MemberRuntime.Stop()。
-func (a *memberRuntimeAccessor) Stop(context.Context) error {
-	a.runtime.Stop()
-	return nil
-}
-
-// PausedQuery 外部成员无暂停轮（Python ExternalCliRuntime 无 paused_query）。
-func (a *memberRuntimeAccessor) PausedQuery() (string, bool) { return "", false }
-
-// State 转发生命周期相位。
-func (a *memberRuntimeAccessor) State() harnessprotocol.HarnessState { return a.runtime.State() }
-
-// Dispose 转发 Stop（外部成员无进程级资源回收面）。
-func (a *memberRuntimeAccessor) Dispose(context.Context) error {
-	a.runtime.Stop()
-	return nil
-}
-
-// SubscribeTransport 订阅团队传输主题。
-// 满足 types.TransportAccessor 接口。
-// 修复 S-10: 对齐 Python subscribe_transport 完整实现 (kernel.py:330-356)
-//
-// 步骤：
-// 1. 注册 direct_message_handler（将点对点消息推入 eventBus）
-// 2. 遍历 TeamTopic 订阅（team/task/message），使用 self-filter 回调
-// 3. self-filter: 先触发 event_listeners，然后跳过自己发出的事件，非自身事件推入 eventBus
-func (a *TeamAgent) SubscribeTransport(ctx context.Context, teamName string) error {
-	if a.configurator == nil {
-		return nil
-	}
-	mgr := a.configurator.Messager()
-	if mgr == nil {
-		return nil
-	}
-	if teamName == "" {
-		return nil
-	}
-	sessionID := agentteams.GetSessionID(ctx)
-
-	// 对齐 Python: messager.register_direct_message_handler(self._event_bus.enqueue)
-	if a.coordination != nil && a.coordination.EventBus() != nil {
-		bus := a.coordination.EventBus()
-		dmHandler := func(ctx context.Context, msg *atevents.EventMessage) error {
-			bus.Enqueue(types.CoordinationEvent{Transport: msg})
-			return nil
-		}
-		_ = mgr.RegisterDirectMessageHandler(ctx, dmHandler)
-	}
-
-	// 对齐 Python: for topic in TeamTopic:
-	//   topic_str = topic.build(session_id, team_name)
-	//   await messager.subscribe(topic_str, _filter_self)
-	//   self._subscribed_topics.append(topic_str)
-	localMemberName := a.MemberName()
-	for _, topic := range atevents.AllTeamTopics {
-		topicID := topic.Build(sessionID, teamName)
-		// 对齐 Python: _filter_self 回调
-		handler := func(ctx context.Context, event *atevents.EventMessage) error {
-			// Python: for listener in host.state.event_listeners: await listener(event)
-			for _, handle := range a.state.EventListeners {
-				if handle != nil && handle.Handler() != nil {
-					_ = handle.Handler()(ctx, event)
-				}
-			}
-			// Python: if local_member_name and event.sender_id == local_member_name: return
-			if localMemberName != "" && event.SenderID == localMemberName {
-				// F_62: 调度器必须观察到 leader 进程自己执行的板面变更
-				//（create_task、settle）。协调层不得重处理 echo，被丢弃的事件
-				// 降级为同一总线循环上的裸「板面已变」扫描提示。
-				// Python: kernel.py L646-658
-				if a.coordination != nil && a.coordination.EventBus() != nil {
-					if sched := a.coordination.Scheduler(); sched != nil && sched.IsActive() &&
-						len(event.EventType) >= 5 && event.EventType[:5] == "task_" {
-						a.coordination.EventBus().Enqueue(types.CoordinationEvent{Inner: &types.InnerEventMessage{
-							EventType: types.InnerEventTypeSchedulerScan,
-						}})
-					}
-				}
-				return nil
-			}
-			// Python: await self._event_bus.enqueue(event)
-			if a.coordination != nil && a.coordination.EventBus() != nil {
-				a.coordination.EventBus().Enqueue(types.CoordinationEvent{Transport: event})
-			}
-			return nil
-		}
-		_ = mgr.Subscribe(ctx, topicID, handler)
-		// 跟踪已订阅的主题
-		if a.coordination != nil {
-			a.coordination.AddSubscribedTopic(topicID)
-		}
-	}
-	return nil
-}
-
-// UnsubscribeTransport 取消订阅。
-// 满足 types.TransportAccessor 接口。
-// 修复 S-11: 对齐 Python unsubscribe_transport 完整实现
-//
-// 步骤：
-// 1. 取消注册 direct_message_handler
-// 2. 逐个取消订阅所有已订阅的 topics
-// 3. 清空 subscribedTopics
-// 4. 传递 ctx 而非 context.Background()
-func (a *TeamAgent) UnsubscribeTransport(ctx context.Context) error {
-	if a.configurator == nil {
-		return nil
-	}
-	mgr := a.configurator.Messager()
-	if mgr == nil {
-		return nil
-	}
-	// 对齐 Python: messager.unregister_direct_message_handler()
-	_ = mgr.UnregisterDirectMessageHandler(ctx)
-
-	// 对齐 Python: for topic in self._subscribed_topics: await messager.unsubscribe(topic)
-	if a.coordination != nil {
-		for _, topicID := range a.coordination.SubscribedTopics() {
-			_ = mgr.Unsubscribe(ctx, topicID)
-		}
-		// 对齐 Python: self._subscribed_topics.clear()
-		a.coordination.ClearSubscribedTopics()
-	}
-	return nil
-}
-
-// PublishTeamEvent 发布团队事件到 TEAM 主题。
-// 满足 types.TransportAccessor 接口。
-// 对齐 Python: messager.publish(TeamTopic.TEAM.build(session_id, team_name), EventMessage.from_event(event))
-func (a *TeamAgent) PublishTeamEvent(ctx context.Context, eventType string, payload map[string]any) error {
-	if a.configurator == nil {
-		return nil
-	}
-	mgr := a.configurator.Messager()
-	if mgr == nil {
-		return nil
-	}
-	teamName := a.TeamName()
-	if teamName == "" {
-		return nil
-	}
-	// 对齐 Python: TeamTopic.TEAM.build(get_session_id(), team_name)
-	sessionID := agentteams.GetSessionID(ctx)
-	topicID := atevents.TeamTopicTeam.Build(sessionID, teamName)
-	// 对齐 Python: EventMessage.from_event(TeamStandbyEvent(team_name=team_name))
-	em := &atevents.EventMessage{
-		EventType: eventType,
-		Payload:   payload,
-	}
-	return mgr.Publish(ctx, topicID, em)
-}
-
-// DrainAgentTask 等待当前 agent round 完成。
-// 满足 types.LifecycleAccessor 接口。
-// 对齐 Python: drain_agent_task()
-func (a *TeamAgent) DrainAgentTask(ctx context.Context) {
-	if a.streamController != nil {
-		_ = a.streamController.DrainAgentTask(ctx)
-	}
-}
-
-// MarkLiveTeammates 标记所有活跃成员为指定状态。
-// 满足 types.LifecycleAccessor 接口。
-// 对齐 Python: _mark_live_teammates(status) (kernel.py:232-276)
-//
-// 仅标记 spawned_handles 中存在的成员，跳过 leader 自身、UNSTARTED 和 SHUTDOWN 成员。
-func (a *TeamAgent) MarkLiveTeammates(ctx context.Context, status string) error {
-	backend := a.TeamBackend()
-	if backend == nil {
-		return nil
-	}
-	members, err := backend.ListMembers(ctx)
-	if err != nil {
-		return err
-	}
-	// 修复 S-08: 对齐 Python 过滤逻辑
-	// Python: spawned = set(host.spawn_manager.spawned_handles.keys())
-	spawnedNames := make(map[string]bool)
-	for _, name := range a.SpawnedHandleNames() {
-		spawnedNames[name] = true
-	}
-	leaderName := a.MemberName()
-	for _, m := range members {
-		// Python: if member.member_name == leader: continue
-		if m.MemberName == leaderName {
-			continue
-		}
-		// Python: if member.member_name not in spawned: continue
-		if !spawnedNames[m.MemberName] {
-			continue
-		}
-		// Python: if current in {MemberStatus.UNSTARTED, MemberStatus.SHUTDOWN}: continue
-		current := atschema.MemberStatus(m.Status)
-		if current == atschema.MemberStatusUnstarted || current == atschema.MemberStatusShutdown {
-			continue
-		}
-		backend.DB().Member().UpdateMemberStatus(ctx, m.MemberName, backend.TeamName(), status)
-	}
-	return nil
-}
-
-// CloseStream 关闭流（向 streamQueue 写 nil sentinel 结束读取循环）。
-// 满足 types.LifecycleAccessor 接口。
-// 对齐 Python: _close_stream → coordination.close_stream → stream_controller.close_stream
-// （put_nowait(None)，非阻塞写 nil sentinel）。
-// 注意：不得 close(channel)——forwardOutputs 可能仍在该 channel 上 send，
-// close 与 send 并发会 panic/race；正确语义是写 nil sentinel 让读取方退出。
-func (a *TeamAgent) CloseStream() {
-	if a.streamController != nil {
-		a.streamController.CloseStream()
-	}
-}
-
-// SetMemberID 设置成员 ID 上下文。
-// 满足 types.LifecycleAccessor 接口。
-// 对齐 Python: set_member_id(member_name) — Python 用 ContextVar，Go 用 context.WithValue
-func (a *TeamAgent) SetMemberID(ctx context.Context, name string) context.Context {
-	memberName := name
-	if memberName == "" {
-		memberName = a.MemberName()
-	}
-	logger.Debug(logComponent).Str("member_name", memberName).Msg("SetMemberID")
-	return sessionctx.WithMemberID(ctx, memberName)
-}
-
-// CancelRecoveryTasks 取消所有恢复任务。
-// 满足 types.LifecycleAccessor 接口。
-// 对齐 Python: host.spawn_manager.cancel_recovery_tasks()
-func (a *TeamAgent) CancelRecoveryTasks() {
-	if a.spawnManager != nil {
-		a.spawnManager.CancelRecoveryTasks()
-	}
-}
-
-// ShutdownAllHandles 关闭所有已生成的句柄。
-// 满足 types.LifecycleAccessor 接口。
-// 对齐 Python: host.spawn_manager.shutdown_all_handles()
-func (a *TeamAgent) ShutdownAllHandles(ctx context.Context) {
-	if a.spawnManager != nil {
-		a.spawnManager.ShutdownAllHandles(ctx)
-	}
-}
-
-// SpawnedHandleNames 返回已生成的句柄成员名集合。
-// 满足 types.LifecycleAccessor 接口。
-// 对齐 Python: host.spawn_manager.spawned_handles.keys()
-func (a *TeamAgent) SpawnedHandleNames() []string {
-	if a.spawnManager == nil {
-		return nil
-	}
-	return a.spawnManager.SpawnedHandleNames()
-}
-
-// SpecAny 返回 TeamAgentSpec（any 类型）。
-// 满足 types.BlueprintAccessor 接口。
-// 与 Spec() *atschema.TeamAgentSpec 签名不同，避免冲突。
-func (a *TeamAgent) SpecAny() any {
-	return a.Spec()
-}
-
-// DispatcherBlueprint 返回 Dispatcher 使用的 blueprint。
-// M-02: 对齐 Python kernel.setup() 从 self._host.blueprint 取值。
-// 未 configure 或 blueprint 未就绪时返回 true-nil 接口（而非 typed-nil），
-// 否则 Setup 的 `bp == nil` 守卫会被绕过。
-func (a *TeamAgent) DispatcherBlueprint() types.DispatcherBlueprint {
-	if a.configurator == nil {
-		return nil
-	}
-	bp := a.configurator.Blueprint()
-	if bp == nil {
-		return nil
-	}
-	return bp
-}
-
-// DispatcherInfra 返回 Dispatcher 使用的 infra。
-// M-02: 对齐 Python kernel.setup() 从 self._host.infra 取值（同样规避 typed-nil）。
-func (a *TeamAgent) DispatcherInfra() types.DispatcherInfra {
-	if a.configurator == nil {
-		return nil
-	}
-	inf := a.configurator.Infra()
-	if inf == nil {
-		return nil
-	}
-	return inf
-}
-
-// isTaskBoardSettled 团队任务板是否没有开放任务（team-idle 判定的后半）。
-// 成员停了只说明「此刻」没人动——交接中的团队同样满足。每条任务都终态（完成
-// 或取消）或板面为空，才让安静意味着「没有东西可动」。
-// 一条聚合 COUNT，不是全量任务加载——它在每个撑过去抖窗口的 idle 边上跑。
-// 无 backend 的成员没有板，其板平凡静止；数据库错误答 False——只是把标记
-// 扣住，而不是宣告本进程无法确认的空闲。
-// Python: TeamAgent.is_task_board_settled（team_agent.py L1283-1307）
-func (a *TeamAgent) isTaskBoardSettled(ctx context.Context) (bool, error) {
-	backend := a.TeamBackend()
-	if backend == nil {
-		return true, nil
-	}
-	_, nonTerminal, err := backend.DB().Task().CountTasksTerminality(ctx, backend.TeamName())
-	if err != nil {
-		logger.Warn(logComponent).Err(err).Str("member_name", a.MemberName()).
-			Msg("failed to probe the task board for team idleness")
-		return false, nil
-	}
-	return nonTerminal == 0, nil
-}
-
-// SeedMemberRegistry 每轮启动前从团队数据库重建 leader 的活动视图基线。
-// 冷启动、resume、recover 都从数据库实际持有的状态开始，而不是上一轮内存里
-// 留下的。未 build 的团队或没有成员行的团队种出空名册——普通状态而非错误，
-// leader 自己无论如何保留在名册里。
-// Python: TeamAgent.seed_member_registry（team_agent.py L1309-1334）
-func (a *TeamAgent) SeedMemberRegistry(ctx context.Context) {
-	registry := a.state.MemberRegistry
-	backend := a.TeamBackend()
-	if registry == nil || backend == nil {
-		return
-	}
-	rows, err := backend.DB().Member().GetTeamMembers(ctx, backend.TeamName(), "")
-	if err != nil {
-		logger.Warn(logComponent).Err(err).Str("member_name", a.MemberName()).
-			Msg("failed to seed member activity registry")
-		return
-	}
-	seeded := make(map[string]atschema.MemberStatus, len(rows))
-	for _, row := range rows {
-		if status, ok := atschema.ParseMemberStatus(row.Status); ok {
-			seeded[row.MemberName] = status
-		}
-	}
-	registry.Seed(seeded)
-}
-
-// IdleSeconds 本成员连续 idle 的秒数；未 idle 返回 nil。
-// Python: TeamAgent.idle_seconds（team_agent.py L505-517）
-func (a *TeamAgent) IdleSeconds() *float64 {
-	if a.state.IdleSince.IsZero() {
-		return nil
-	}
-	secs := time.Since(a.state.IdleSince).Seconds()
-	return &secs
-}
-
-// RefreshIdleBaseline 重置 idle 时钟基线，使 pause 窗口不被计为 idle。
-// 团队 pause 时已经 idle 的成员，其 idle_since 打点在单调时钟跨越整个 pause
-// 窗口期间保持不动——而它没有挂起的轮可续，永远不会重进 IDLE 重新打点。
-// 不重置基线的话，resume 后第一次轮询会看到一段凭空捏造的超长 idle。
-// busy 成员持有零值，不动；冷启动也是零值，天然 no-op。
-// Python: TeamAgent.refresh_idle_baseline（team_agent.py L522-535）
-func (a *TeamAgent) RefreshIdleBaseline() {
-	if !a.state.IdleSince.IsZero() {
-		a.state.IdleSince = time.Now()
-	}
-}
-
-// ──────────────────────────── 25.5 fork 半区：命名 checkpoint 索引 ────────────────────────────
-
-// SetCheckpoint 存命名 checkpoint：名字团队全局唯一，重名返回既有记录
-// （nil=成功）。leader 侧把全量映射镜像进 bound team session 的 per-team
-// 命名空间以扛进程重启——持久化随运行循环的 post_run 落盘（无显式 flush），
-// 对齐 allocator / lifecycle / pending_resume 语义。
-// 返回 map 形态（与 storeCheckpointFn 回调签名一致）：nil 成功；冲突返回
-// {count, description, created_by}。
-// Python: set_checkpoint (team_agent.py:1774-1797)
-func (a *TeamAgent) SetCheckpoint(name string, count int, description, createdBy string) map[string]any {
-	a.namedCheckpointsMu.Lock()
-	defer a.namedCheckpointsMu.Unlock()
-	if a.namedCheckpoints == nil {
-		a.namedCheckpoints = make(map[string]metadata.CheckpointRecord)
-	}
-	if existing, ok := a.namedCheckpoints[name]; ok {
-		return map[string]any{
-			"count":       existing.Count,
-			"description": existing.Description,
-			"created_by":  existing.CreatedBy,
-		}
-	}
-	a.namedCheckpoints[name] = metadata.CheckpointRecord{
-		Count:       count,
-		Description: description,
-		CreatedBy:   createdBy,
-	}
-	if a.Role() == atschema.TeamRoleLeader {
-		a.mergeCheckpointsIntoSession()
-	}
-	return nil
-}
-
-// mergeCheckpointsIntoSession 把当前索引表全量镜像进 bound team session 的
-// per-team 命名空间（TEAM_CHECKPOINTS_KEY）。走 persistTeamDbState 同款通道。
-// Python: _merge_checkpoints_into_session (team_agent.py:1799-1813)
-func (a *TeamAgent) mergeCheckpointsIntoSession() {
-	teamSession := a.sessionManager.TeamSession()
-	teamName := a.TeamName()
-	if teamSession == nil || teamName == "" {
-		return
-	}
-	snapshot := a.checkpointsSnapshot()
-	metadata.MergeTeamCheckpoints(teamSession, teamName, snapshot)
-}
-
-// checkpointsSnapshot 返回索引表的只读快照（RLock 拷贝）。
-// 作为 TeamBackend.listCheckpointFn 回调注入（Python: set_checkpoint_list_fn）。
-func (a *TeamAgent) checkpointsSnapshot() map[string]metadata.CheckpointRecord {
-	a.namedCheckpointsMu.RLock()
-	defer a.namedCheckpointsMu.RUnlock()
-	out := make(map[string]metadata.CheckpointRecord, len(a.namedCheckpoints))
-	for name, rec := range a.namedCheckpoints {
-		out[name] = rec
-	}
-	return out
-}
-
-// checkpointNamesSnapshot 返回索引表名字快照（通知 leader 时列 available 用）。
-func (a *TeamAgent) checkpointNamesSnapshot() []string {
-	snapshot := a.checkpointsSnapshot()
-	names := make([]string, 0, len(snapshot))
-	for name := range snapshot {
-		names = append(names, name)
-	}
-	return names
-}
-
-// setCheckpointsFrom 整表覆盖索引表（冷恢复还原 / share 用）。
-// Python: set_checkpoints_from (team_agent.py:1815-1822)
-func (a *TeamAgent) setCheckpointsFrom(source map[string]metadata.CheckpointRecord) {
-	a.namedCheckpointsMu.Lock()
-	defer a.namedCheckpointsMu.Unlock()
-	a.namedCheckpoints = make(map[string]metadata.CheckpointRecord, len(source))
-	for name, rec := range source {
-		a.namedCheckpoints[name] = rec
-	}
-}
-
-// ShareCheckpointsWith 把 leader 的索引表共享给另一个 TeamAgent（in-process
-// 队友复用同一份权威映射）。
-// Python: share_checkpoints_with (team_agent.py:1699-1701)
-func (a *TeamAgent) ShareCheckpointsWith(other *TeamAgent) {
-	if other == nil {
-		return
-	}
-	other.setCheckpointsFrom(a.checkpointsSnapshot())
-}
-
-// onTeammateCreated 队友创建回调。
-// Python: TeamAgent._on_teammate_created(teammate_id)（team_agent.py:1480-1662）
-//
-// 步骤顺序对齐 Python：先解析 fork 上下文（含五模式分派），再
-// build_context_from_db，fork 命中时回填 ctx.fork_source（身份块转换公告），
-// 最后 spawn。Go 的 SpawnTeammate 以 forkFrom 形参承载 Python 的 fork_from=。
-func (a *TeamAgent) onTeammateCreated(ctx context.Context, teammateID string) error {
-	// ── Resolve fork context ──（Python: team_agent.py:1484-1491）
-	var forkInfo *tools.ForkInfo
-	if backend := a.TeamBackend(); backend != nil {
-		forkInfo = backend.ConsumeForkOnSpawn(teammateID)
-		logger.Debug(logComponent).
-			Str("member", teammateID).
-			Any("fork_info", forkInfo).
-			Str("checkpoints", strings.Join(a.checkpointNamesSnapshot(), ",")).
-			Str("spawned_handles", strings.Join(a.spawnManager.SpawnedHandleNames(), ",")).
-			Msg("[fork] onTeammateCreated")
-	}
-
-	// Python: team_agent.py:1492-1622——五模式分派构造 ForkContext
-	var forkCtx *agentteams.ForkContext
-	if forkInfo != nil {
-		forkFrom := a.resolveForkSource(ctx, forkInfo.Source)
-		forkCtx = a.buildForkContext(ctx, teammateID, forkInfo, forkFrom)
-	}
-
-	runtimeCtx, err := a.spawnManager.BuildContextFromDB(ctx, teammateID)
-	if err != nil || runtimeCtx.MemberName == "" {
-		return err
-	}
-	// Python: team_agent.py:1627-1636——记录继承来源，供身份块转换公告
-	//（TeamContextTracker 渲染 <identity-conversion>）。空 fork 上下文
-	//（抓取没拿到消息）意味着什么都没继承，不记公告。
-	if forkCtx != nil && !forkCtx.IsEmpty() {
-		source := forkInfo.Source
-		if source == "" {
-			source = a.MemberName()
-		}
-		runtimeCtx.ForkSource = source
-	}
-	teammate, _ := a.TeamBackend().GetMember(ctx, teammateID)
-	prompt := ""
-	if teammate != nil {
-		prompt = teammate.Prompt
-	}
-	return a.SpawnTeammate(ctx, runtimeCtx, prompt, a.SessionID(ctx), nil, forkCtx)
-}
-
-// buildForkContext 按 fork_info 构造继承上下文（五模式分派）。
-// forkFrom 抓取闭包由调用方（onTeammateCreated → resolveForkSource）解析传入
-// （生产闭包内部走根包 ForkContextFromAgent，Python from_agent 一比一）；
-// 整段异常兜底：warning + nil（无继承继续 spawn）——fork 抓取失败绝不阻塞 spawn。
-// Python: team_agent.py:1494-1622
-func (a *TeamAgent) buildForkContext(ctx context.Context, teammateID string, forkInfo *tools.ForkInfo, forkFrom func(ckpt *int, keep string) (*agentteams.ForkContext, error)) *agentteams.ForkContext {
-	logger.Debug(logComponent).
-		Str("source", forkInfo.Source).
-		Bool("fork_from_resolved", forkFrom != nil).
-		Msg("[fork] resolve_fork_source")
-	if forkFrom == nil {
-		return nil
-	}
-	// Python: fork_ctx = ForkContext.from_agent(native)（:1549）——try 内存上下文
-	// → except 回落持久化（fork.py:57-64，ForkContextFromAgent 内联）→ 兜底
-	// 也无果重抛（fork.py:65）。Go 以 error 向上返回；本函数按 Python 外层
-	// except 收敛（team_agent.py:1618-1622）：warning + 无继承继续 spawn。
-	// 抓取失败即整段收敛——后续分派不再执行（fork_ctx=None 语义）。
-	forkFromSafe := func(ckpt *int, keep string) (*agentteams.ForkContext, bool) {
-		forkCtx, err := forkFrom(ckpt, keep)
-		if err != nil {
-			logger.Warn(logComponent).
-				Str("member", teammateID).
-				Err(err).
-				Msg("[fork] fork capture failed; spawning without inherited context")
-			return nil, false
-		}
-		return forkCtx, true
-	}
-
-	forkValue := forkInfo.Fork
-	// Python: is_named = isinstance(fork_value, str) and fork_value not in ("true", "false")（:1506）
-	forkStr, isStr := forkValue.(string)
-	isNamed := isStr && forkStr != "true" && forkStr != "false"
-	// Python: 默认 mode——live→full；named→before（:1508-1509）
-	forkMode := forkInfo.ForkMode
-	if forkMode == "" {
-		if isNamed {
-			forkMode = "before"
-		} else {
-			forkMode = "full"
-		}
-	}
-
-	// 命名 checkpoint 索引查找
-	var ckptRecord *metadata.CheckpointRecord
-	var ckptIdx *int
-	if isNamed {
-		snapshot := a.checkpointsSnapshot()
-		if rec, ok := snapshot[forkStr]; ok {
-			r := rec
-			ckptRecord = &r
-			idx := rec.Count
-			ckptIdx = &idx
-		}
-	}
-
-	// Python: mode 是否消费下标（:1514-1518）
-	modeUsesCkpt := forkMode == "before" || forkMode == "after" ||
-		forkMode == "keep_before_compact_after" || forkMode == "keep_after_compact_before"
-
-	// Python: creator/fork_source 不匹配（:1519-1545）——下标只对创建者的上下文
-	// 有意义，错源时清空下标降级 full 并通知 leader。
-	sourceName := forkInfo.Source
-	if sourceName == "" {
-		sourceName = a.MemberName()
-	}
-	if isNamed && modeUsesCkpt && ckptRecord != nil {
-		creator := ckptRecord.CreatedBy
-		if creator != "" && creator != sourceName {
-			logger.Warn(logComponent).
-				Str("checkpoint", forkStr).
-				Str("creator", creator).
-				Str("fork_source", sourceName).
-				Msg("[fork] checkpoint created by another member; falling back to full context")
-			ckptIdx = nil
-			detail, _ := agentteams.T("checkpoint.fork_source_mismatch",
-				map[string]any{"creator": creator, "source": sourceName})
-			a.notifyForkNameNotFound(ctx, teammateID, forkStr, detail)
-		}
-	}
-
-	// Python: fork_ctx = ForkContext.from_agent(native)（:1549）——模式分支前
-	// 先全量抓取；compact 模式靠 compact_split 让 split 下标对齐注入上下文。
-	forkCtx, ok := forkFromSafe(nil, "before")
-	if !ok {
-		return nil
-	}
-
-	if !isNamed {
-		// live fork：唯一有意义的 mode 是 full
-		if forkMode != "full" {
-			logger.Warn(logComponent).
-				Str("fork_mode", forkMode).
-				Str("member", teammateID).
-				Msg("[fork] fork_mode ignored for live fork; using full context")
-		}
-	} else if forkMode == "full" {
-		// named + full：忽略下标（Python :1568-1570 pass）
-	} else if ckptIdx == nil {
-		if ckptRecord == nil {
-			// 未知名：warning + 通知 + full 兜底（creator 不匹配也已通知过）
-			logger.Warn(logComponent).
-				Str("checkpoint", forkStr).
-				Str("member", teammateID).
-				Msg("[fork] checkpoint not found; falling back to full context")
-			a.notifyForkNameNotFound(ctx, teammateID, forkStr, "")
-		}
-	} else {
-		// Python: :1571-1596
-		switch forkMode {
-		case "before":
-			retryCtx, retryOk := forkFromSafe(ckptIdx, "before")
-			if !retryOk {
-				return nil
-			}
-			forkCtx = retryCtx
-		case "after":
-			retryCtx, retryOk := forkFromSafe(ckptIdx, "after")
-			if !retryOk {
-				return nil
-			}
-			forkCtx = retryCtx
-		case "keep_before_compact_after":
-			// Python: fork_ctx.compact_split=ckpt_idx; compact_direction="after"
-			forkCtx.CompactSplit = ckptIdx
-			forkCtx.CompactDirection = "after"
-		case "keep_after_compact_before":
-			forkCtx.CompactSplit = ckptIdx
-		default:
-			logger.Warn(logComponent).
-				Str("fork_mode", forkMode).
-				Str("member", teammateID).
-				Msg("[fork] unknown fork_mode; using full context")
-		}
-	}
-
-	kind := "live fork"
-	if forkCtx.CompactSplit != nil {
-		kind = "compacted fork"
-	} else if isNamed && forkMode != "full" {
-		kind = "checkpoint fork"
-	}
-	logger.Info(logComponent).
-		Str("kind", kind).
-		Str("member", teammateID).
-		Int("msgs", len(forkCtx.Messages)).
-		Msg("[fork] context inheritance resolved")
-	return forkCtx
-}
-
-// ForkDeep 返回本成员内层 DeepAgent（SpawnableAgent.ForkDeep 实现）。
-// 非 in-process / harness 未装配返回 nil。
-func (a *TeamAgent) ForkDeep() *agentcoreharness.DeepAgent {
-	h := a.Harness()
-	if h == nil || h.Native() == nil {
-		return nil
-	}
-	return h.Native().DeepAgent()
-}
-
-// resolveForkSource 返回源成员的抓取闭包（内部走根包 ForkContextFromAgent，
-// Python from_agent 一比一含持久化兜底）；nil=无法解析（跳过继承）。
-//   - source 为空/等于自己 → 本 agent（leader 视角）
-//   - spawned_handles[source] 命中 → 队友（断言 *TeamAgent）
-//   - 未命中/非 in-process（外部 CLI）→ warning + nil，继承整体跳过
-//
-// Python: _resolve_fork_native (team_agent.py:1644-1661)
-func (a *TeamAgent) resolveForkSource(ctx context.Context, sourceName string) func(ckpt *int, keep string) (*agentteams.ForkContext, error) {
-	deep := func(source *agentcoreharness.DeepAgent) func(ckpt *int, keep string) (*agentteams.ForkContext, error) {
-		return func(ckpt *int, keep string) (*agentteams.ForkContext, error) {
-			return agentteams.ForkContextFromAgent(ctx, source, "", ckpt, keep)
-		}
-	}
-	if sourceName == "" || sourceName == a.MemberName() {
-		if d := a.ForkDeep(); d != nil {
-			return deep(d)
-		}
-		logger.Warn(logComponent).
-			Str("fork_source", sourceName).
-			Str("leader", a.MemberName()).
-			Msg("[fork] source harness not ready; fork inheritance will be SKIPPED")
-		return nil
-	}
-	handleAny := a.spawnManager.SpawnedHandles()[sourceName]
-	handle, ok := handleAny.(*spawnpkg.InProcessSpawnHandle)
-	if !ok {
-		logger.Warn(logComponent).
-			Str("fork_source", sourceName).
-			Str("leader", a.MemberName()).
-			Str("spawned", strings.Join(a.spawnManager.SpawnedHandleNames(), ",")).
-			Msg("[fork] fork source not found or not in-process; fork inheritance will be SKIPPED")
-		return nil
-	}
-	ta, isTA := handle.AgentRef().(*TeamAgent)
-	if !isTA {
-		logger.Warn(logComponent).
-			Str("fork_source", sourceName).
-			Str("leader", a.MemberName()).
-			Str("spawned", strings.Join(a.spawnManager.SpawnedHandleNames(), ",")).
-			Msg("[fork] fork source not found or not in-process; fork inheritance will be SKIPPED")
-		return nil
-	}
-	if d := ta.ForkDeep(); d != nil {
-		return deep(d)
-	}
-	logger.Warn(logComponent).
-		Str("fork_source", sourceName).
-		Str("leader", a.MemberName()).
-		Str("spawned", strings.Join(a.spawnManager.SpawnedHandleNames(), ",")).
-		Msg("[fork] fork source harness not ready; fork inheritance will be SKIPPED")
-	return nil
-}
-
-// notifyForkNameNotFound 把错误的 fork checkpoint 名告知 leader。
-// spawn 照常以全量兜底继续，但 leader 被告知请求了哪个名字、实际有哪些名字
-// ——命名错配（未知名或 creator 与 fork_source 不匹配）不再静默。
-// best-effort：发送失败 warning，绝不阻塞 spawn。
-// Python: _notify_fork_name_not_found (team_agent.py:1664-1683)
-func (a *TeamAgent) notifyForkNameNotFound(ctx context.Context, member, forkName, detail string) {
-	available := strings.Join(a.checkpointNamesSnapshot(), ", ")
-	if available == "" {
-		available = "（无）"
-	}
-	content, err := agentteams.T("checkpoint.fork_not_found", map[string]any{
-		"fork":      forkName,
-		"member":    member,
-		"available": available,
-		"detail":    detail,
-	})
-	if err != nil {
-		logger.Warn(logComponent).Err(err).Msg("[checkpoint] fork_not_found 文案渲染失败")
-		return
-	}
-	mgr := a.MessageManager()
-	if mgr == nil {
-		return
-	}
-	if _, err := mgr.SendMessage(ctx, content, a.MemberName(), ""); err != nil {
-		logger.Warn(logComponent).
-			Str("checkpoint", forkName).
-			Err(err).
-			Msg("[fork] failed to notify leader about missing checkpoint")
-	}
-}
-
-// markTeamCleaned 团队清理回调。
-// Python: TeamAgent._mark_team_cleaned()
-func (a *TeamAgent) markTeamCleaned(ctx context.Context) error {
-	a.persistTeamDbState(ctx, "cleaned")
-	a.state.TeamCleaned = true
-	return nil
-}
-
-// markTeamBuilt 团队构建回调。
-// Python: TeamAgent._mark_team_built()
-func (a *TeamAgent) markTeamBuilt(ctx context.Context) error {
-	a.persistTeamDbState(ctx, "created")
-	// F_62: build_team 物化团队后武装调度器——任何 teammate spawn 或任务创建
-	// 之前就活（对齐提示词承诺的「框架会启动承担者」）。无调度器时 no-op。
-	// Python: on_team_built 钩子 → CoordinationKernel.notify_team_built（kernel.py L314-326）
-	if a.coordination != nil {
-		a.coordination.NotifyTeamBuilt(ctx)
-	}
-	return nil
-}
-
-// persistTeamDbState 持久化团队 DB 生命周期状态到当前检查点。
-// Python: TeamAgent._persist_team_db_state(db_state)
-func (a *TeamAgent) persistTeamDbState(ctx context.Context, dbState string) {
-	// M-29: TeamSession 已是具体类型 *session.AgentTeamSession（实现 SessionFacade 且自带 FlushCheckpoint），无需断言
-	teamSession := a.sessionManager.TeamSession()
-	teamName := a.TeamName()
-	if teamSession == nil || teamName == "" {
-		return
-	}
-	// Python: metadata.MergeTeamDBState(session, team_name, db_state)
-	metadata.MergeTeamDBState(teamSession, teamName, dbState)
-	_ = teamSession.FlushCheckpoint(ctx)
-}
-
-// removeSelfFromPool 从运行时池中移除自身。
-// Python: TeamAgent._remove_self_from_pool()
-func (a *TeamAgent) removeSelfFromPool(ctx context.Context, sessionID string) {
-	teamName := a.TeamName()
-	if teamName == "" || sessionID == "" {
-		return
-	}
-	// 通过 runner 获取 PoolAccessor 接口（registry.PoolAccessor 类型，无需断言）
-	mgr := runner.GetTeamRuntimeManager()
-	if mgr == nil {
-		return
-	}
-	pool := mgr.PoolReader()
-	if pool == nil {
-		return
-	}
-	// 检查 session ID 匹配后移除
-	if pool.GetSessionIDForTeam(teamName) != sessionID {
-		return
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Warn(logComponent).
-				Str("team_name", teamName).
-				Any("panic", r).
-				Msg("removeSelfFromPool panic recovered")
-		}
-	}()
-	pool.RemoveTeam(teamName)
-}
-
-// TaskEventTracker 返回本成员的任务通知器。
-func (a *TeamAgent) TaskEventTracker() tracker.TaskEventTracker {
-	return a.taskEventTracker
-}
-
-// SetTaskEventTracker 设置任务通知器（装配期由 configurator 调用）。
-//
-// 同时写到 configurator 的资源区，供 rail 构造时借用。
-func (a *TeamAgent) SetTaskEventTracker(t tracker.TaskEventTracker) {
-	a.taskEventTracker = t
-	if a.configurator != nil {
-		a.configurator.SetTaskEventTracker(t)
-	}
 }

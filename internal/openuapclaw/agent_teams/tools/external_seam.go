@@ -17,6 +17,19 @@ import (
 
 // ──────────────────────────── 缝变量 ────────────────────────────
 
+// ExternalSeams 注入集。
+type ExternalSeams struct {
+	CLIAgentForProvider              func(provider string) string
+	ExternalCliAgentSpecFromTemplate func(template *hschema.AgentTemplateSpec) (*atschema.ExternalCliAgentSpec, error)
+	MergeExternalCliConfig           func(declared, templateConfig *atschema.ExternalCliAgentSpec) (*atschema.ExternalCliAgentSpec, error)
+	ModelApiProtocol                 func(provider string) string
+	ProviderFilterForCLI             func(cliAgent string) func(string) bool
+	TakesAuthFallback                func(cliAgent string) bool
+	IsKnownBackend                   func(name string) bool
+	AvailableBackends                func() []string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// seamCLIAgentForProvider runtime provider → CLI kind。
 	// Python: cli_agent_for_provider (external/manifest.py)
@@ -51,8 +64,7 @@ var (
 	seamAvailableBackends func() []string
 )
 
-// ──────────────────────────── 注入点（external 包 init 调用） ────────────────────────────
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SetExternalSeams 注入外部 CLI 翻译面（external 包 init 调用一次）。
 func SetExternalSeams(seams ExternalSeams) {
 	seamCLIAgentForProvider = seams.CLIAgentForProvider
@@ -63,18 +75,6 @@ func SetExternalSeams(seams ExternalSeams) {
 	seamTakesAuthFallback = seams.TakesAuthFallback
 	seamIsKnownBackend = seams.IsKnownBackend
 	seamAvailableBackends = seams.AvailableBackends
-}
-
-// ExternalSeams 注入集。
-type ExternalSeams struct {
-	CLIAgentForProvider              func(provider string) string
-	ExternalCliAgentSpecFromTemplate func(template *hschema.AgentTemplateSpec) (*atschema.ExternalCliAgentSpec, error)
-	MergeExternalCliConfig           func(declared, templateConfig *atschema.ExternalCliAgentSpec) (*atschema.ExternalCliAgentSpec, error)
-	ModelApiProtocol                 func(provider string) string
-	ProviderFilterForCLI             func(cliAgent string) func(string) bool
-	TakesAuthFallback                func(cliAgent string) bool
-	IsKnownBackend                   func(name string) bool
-	AvailableBackends                func() []string
 }
 
 // SeamIsKnownBackend is_known_backend 缝取值（team_backend SpawnExternalCLI 消费）。

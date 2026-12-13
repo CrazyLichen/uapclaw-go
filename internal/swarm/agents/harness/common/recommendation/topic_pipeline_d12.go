@@ -13,11 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// RIDAbstentionReceiptVersion RID 放弃小票版本（topic_pipeline.py:184）。
-const RIDAbstentionReceiptVersion = "topic-starter-v6-rid-abstention-v1"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // newsOutcome 新闻匹配结果（对齐 Future[tuple] 形态）。
 type newsOutcome struct {
 	plan   map[string]any
@@ -484,8 +479,11 @@ func (p *TopicPipeline) GenerateFromSummaries(snapshot *V6ContextSnapshot,
 		sortedLaneKeys(lanes.TimedOutSet()), lanes.FailedMap())
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// RIDAbstentionReceiptVersion RID 放弃小票版本（topic_pipeline.py:184）。
+const RIDAbstentionReceiptVersion = "topic-starter-v6-rid-abstention-v1"
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newsDoneChannel newsDone 的完成信号形态（channel 关闭即完成）。
 func newsDoneChannel(invocation *generationInvocation) <-chan struct{} {
 	wrapped := make(chan struct{})

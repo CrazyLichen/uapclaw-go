@@ -7,20 +7,6 @@ import "fmt"
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// DefaultFlowEnabled 经验沉淀开关默认值
-const DefaultFlowEnabled = true
-
-// DefaultFlowMinSuccesses 判级所需最少成功次数默认值
-const DefaultFlowMinSuccesses = 1
-
-// DefaultFlowMinPackSuccessRate 能力包判级成功率阈值默认值
-const DefaultFlowMinPackSuccessRate = 0.8
-
-// DefaultFlowMaxNarrativeExamples 叙述示例数上限默认值
-const DefaultFlowMaxNarrativeExamples = 5
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // OrchestrationConfig 能力编排运行时配置（对齐 config.py:13 OrchestrationConfig）。
 type OrchestrationConfig struct {
 	// Mode 编排模式：fast 或 beam
@@ -35,6 +21,37 @@ type OrchestrationConfig struct {
 	DynamicGraphEnabled bool
 }
 
+// SymphonyFlowConfig 经验沉淀与能力包运行参数（对齐 config.py:40 SymphonyFlowConfig）。
+//
+// 分组与判级只看 pack 级统计（min_successes / min_pack_success_rate）：
+// 分组签名 = 轨迹自身的全部成功边，确定性且不随全局统计漂移，不再需要
+// 边级资格阈值（min_edge_support / min_edge_success_rate）与 candidate
+// 中间态（candidate 判级没有独立消费方）。
+type SymphonyFlowConfig struct {
+	// Enabled 经验沉淀开关
+	Enabled bool
+	// MinSuccesses 判级所需最少成功次数
+	MinSuccesses int
+	// MinPackSuccessRate 能力包判级成功率阈值
+	MinPackSuccessRate float64
+	// MaxNarrativeExamples 叙述示例数上限
+	MaxNarrativeExamples int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// DefaultFlowEnabled 经验沉淀开关默认值
+const DefaultFlowEnabled = true
+
+// DefaultFlowMinSuccesses 判级所需最少成功次数默认值
+const DefaultFlowMinSuccesses = 1
+
+// DefaultFlowMinPackSuccessRate 能力包判级成功率阈值默认值
+const DefaultFlowMinPackSuccessRate = 0.8
+
+// DefaultFlowMaxNarrativeExamples 叙述示例数上限默认值
+const DefaultFlowMaxNarrativeExamples = 5
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewOrchestrationConfig 构造并校验（对齐 __post_init__）。
 func NewOrchestrationConfig(mode string, topK, maxDepth int, minEdgeConfidence float64, dynamicGraphEnabled bool) (*OrchestrationConfig, error) {
 	config := &OrchestrationConfig{
@@ -78,23 +95,6 @@ func (c *OrchestrationConfig) ToDict() map[string]any {
 		"min_edge_confidence":   c.MinEdgeConfidence,
 		"dynamic_graph_enabled": c.DynamicGraphEnabled,
 	}
-}
-
-// SymphonyFlowConfig 经验沉淀与能力包运行参数（对齐 config.py:40 SymphonyFlowConfig）。
-//
-// 分组与判级只看 pack 级统计（min_successes / min_pack_success_rate）：
-// 分组签名 = 轨迹自身的全部成功边，确定性且不随全局统计漂移，不再需要
-// 边级资格阈值（min_edge_support / min_edge_success_rate）与 candidate
-// 中间态（candidate 判级没有独立消费方）。
-type SymphonyFlowConfig struct {
-	// Enabled 经验沉淀开关
-	Enabled bool
-	// MinSuccesses 判级所需最少成功次数
-	MinSuccesses int
-	// MinPackSuccessRate 能力包判级成功率阈值
-	MinPackSuccessRate float64
-	// MaxNarrativeExamples 叙述示例数上限
-	MaxNarrativeExamples int
 }
 
 // NewSymphonyFlowConfig 构造并校验（对齐 __post_init__）。

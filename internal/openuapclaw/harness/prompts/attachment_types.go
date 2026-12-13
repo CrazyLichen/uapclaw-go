@@ -35,9 +35,6 @@ type Attachment struct {
 	ContentSHA256 string
 }
 
-// AttachmentOption Attachment 写入选项。
-type AttachmentOption func(*Attachment)
-
 // AttachmentFilter 查询/删除过滤器，零值字段表示不参与过滤。
 type AttachmentFilter struct {
 	// SessionID 限定会话
@@ -53,11 +50,14 @@ type AttachmentFilter struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// AttachmentOption Attachment 写入选项。
+type AttachmentOption func(*Attachment)
 
 // AttachmentKind 动态提示词片段类型。
 // Python: PromptAttachmentKind
 type AttachmentKind string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// AttachmentGeneric 通用片段
 	AttachmentGeneric AttachmentKind = "generic"
@@ -80,8 +80,6 @@ const (
 	// AttachmentWorkspaceDelta 工作区变更片段
 	AttachmentWorkspaceDelta AttachmentKind = "workspace_delta"
 )
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 const (
 	// DefaultAttachmentPriority 默认优先级
@@ -116,7 +114,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithAttachmentPriority 设置优先级。
 func WithAttachmentPriority(p int) AttachmentOption {
 	return func(a *Attachment) { a.Priority = p }
@@ -149,7 +146,6 @@ func WithAttachmentExpiresAt(t string) AttachmentOption {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validateAttachment 写入前校验。
 func validateAttachment(a *Attachment) error {
 	if a.SessionID == "" {

@@ -47,8 +47,13 @@ type PlanArgs struct {
 	EffortHint string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// poolSource 模型池读取面（*tools.TeamBackend 满足；窄接口避免包依赖）。
+// Python: team_backend.get_model_pool()（鸭子式，:96）
+type poolSource interface {
+	GetModelPool() []models.ModelPoolEntry
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // PlanExternalModel 校验并解析一次第三方调用的模型选项。
 // Python: plan_external_model (external_model.py:35-95)
 //
@@ -90,13 +95,6 @@ func PlanExternalModel(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// poolSource 模型池读取面（*tools.TeamBackend 满足；窄接口避免包依赖）。
-// Python: team_backend.get_model_pool()（鸭子式，:96）
-type poolSource interface {
-	GetModelPool() []models.ModelPoolEntry
-}
-
 // resolvePoolModel 按该 CLI 的协议过滤器在团队模型池解析 model_hint。
 // Python: _resolve_pool_model (external_model.py:97-131)
 func resolvePoolModel(

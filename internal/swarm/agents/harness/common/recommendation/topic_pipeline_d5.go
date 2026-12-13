@@ -27,31 +27,6 @@ import (
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 )
 
-// GetAllSessionsMetadataForPipeline 会话元数据读取（topic_pipeline.py 多处
-// get_all_sessions_metadata(limit=1_000_000, offset=0)）。
-func GetAllSessionsMetadataForPipeline() ([]map[string]any, int) {
-	return swarmsession.GetAllSessionsMetadata(1_000_000, 0)
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// PreparedSummaryLimit 预备摘要的会话数上限（topic_pipeline.py:231）
-const PreparedSummaryLimit = 8
-
-// SummaryBatchConcurrency 摘要批并发上限（:253）
-const SummaryBatchConcurrency = 3
-
-// RIDReservedOutputTokens RID 预留输出 token（:261）
-const RIDReservedOutputTokens = 2048
-
-// RIDNothingToJudge RID 无可判输入的降级原因（:188）
-const RIDNothingToJudge = "no_rid_input"
-
-// TokenSafetyFactor token 估算安全系数（topic_history.py:63）
-const TokenSafetyFactor = 1.25
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ContextCountingUnverified token 计数不可信（topic_history.py:549-551 语义）。
 type ContextCountingUnverified struct {
 	// Reason 底层错误
@@ -75,6 +50,37 @@ type StagePreflight struct {
 // :553-588 StageTokenCounter）。计数函数经构造注入（⤴️31d tiktoken 等价）。
 type StageTokenCounter struct {
 	count func(text string) int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// PreparedSummaryLimit 预备摘要的会话数上限（topic_pipeline.py:231）
+const PreparedSummaryLimit = 8
+
+// SummaryBatchConcurrency 摘要批并发上限（:253）
+const SummaryBatchConcurrency = 3
+
+// RIDReservedOutputTokens RID 预留输出 token（:261）
+const RIDReservedOutputTokens = 2048
+
+// RIDNothingToJudge RID 无可判输入的降级原因（:188）
+const RIDNothingToJudge = "no_rid_input"
+
+// TokenSafetyFactor token 估算安全系数（topic_history.py:63）
+const TokenSafetyFactor = 1.25
+
+// logComponent 摘要链路日志组件。
+const logComponentD5 = logger.ComponentAgentCore
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var _ = context.Background
+
+var _ = utils.MarshalNoEscape
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// GetAllSessionsMetadataForPipeline 会话元数据读取（topic_pipeline.py 多处
+// get_all_sessions_metadata(limit=1_000_000, offset=0)）。
+func GetAllSessionsMetadataForPipeline() ([]map[string]any, int) {
+	return swarmsession.GetAllSessionsMetadata(1_000_000, 0)
 }
 
 // NewStageTokenCounter 以注入的计数函数构造；nil 返回计数不可信错误。
@@ -746,8 +752,40 @@ func (p *TopicPipeline) PersistSessionSummaryBatch(summaryBatch *sessionSummaryB
 	return nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// SessionSummaryArtifactFromMetadata 由摘要文本与元数据构造工件
+// （对齐 :5651-5654 SessionSummaryArtifact(summary_text=..., **metadata)）。
+func SessionSummaryArtifactFromMetadata(summaryText string,
+	metadata map[string]any) (*SessionSummaryArtifact, error) {
+	var sourceEventIDs []string
+	sourceEventIDs = append(sourceEventIDs, pyListStrings(metadata["source_event_ids"])...)
+	var sourceLocators []*SessionSourceLocator
+	for _, raw := range pyListMaps(metadata["source_locators"]) {
+		sourceLocators = append(sourceLocators, &SessionSourceLocator{
+			SessionID: pyStr(raw["session_id"]),
+			Ordinal:   pyIntOf(raw["ordinal"]),
+			EventID:   pyStr(raw["event_id"]),
+		})
+	}
+	boundary, _ := metadata["completion_boundary"].(*SessionCompletionBoundary)
+	return NewSessionSummaryArtifact(
+		pyStr(metadata["session_summary_id"]), pyStr(metadata["session_id"]),
+		pyStr(metadata["context_scope"]), summaryText,
+		pyStr(metadata["input_origin"]), pyStr(metadata["assistance_origin"]),
+		sourceEventIDs, sourceLocators, boundary,
+		toFloatOr(metadata["completed_at"], 0),
+		pyStr(metadata["summary_provider_id"]),
+		pyStr(metadata["summary_provider_version"]),
+		pyStr(metadata["summary_config_version"]))
+}
 
+// RecordProviderValidationTopic 接口形态的校验记录（对齐 :5729-5733）。
+func RecordProviderValidationTopic(invoker TopicStageInvoker, response any, outcome string) {
+	if invoker != nil {
+		invoker.RecordValidation(response, outcome)
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // summaryLags 最新摘要早于边界或缺其中一轮（对齐 :2991-2996 _summary_lags）。
 func summaryLags(latest map[string]any, completedAt float64, turnIDs map[string]bool) bool {
 	completed := toFloatOr(latest["completed_at"], 0)
@@ -804,32 +842,6 @@ func summaryMetadataDrift(cached *SessionSummaryArtifact, metadata map[string]an
 	return false
 }
 
-// SessionSummaryArtifactFromMetadata 由摘要文本与元数据构造工件
-// （对齐 :5651-5654 SessionSummaryArtifact(summary_text=..., **metadata)）。
-func SessionSummaryArtifactFromMetadata(summaryText string,
-	metadata map[string]any) (*SessionSummaryArtifact, error) {
-	var sourceEventIDs []string
-	sourceEventIDs = append(sourceEventIDs, pyListStrings(metadata["source_event_ids"])...)
-	var sourceLocators []*SessionSourceLocator
-	for _, raw := range pyListMaps(metadata["source_locators"]) {
-		sourceLocators = append(sourceLocators, &SessionSourceLocator{
-			SessionID: pyStr(raw["session_id"]),
-			Ordinal:   pyIntOf(raw["ordinal"]),
-			EventID:   pyStr(raw["event_id"]),
-		})
-	}
-	boundary, _ := metadata["completion_boundary"].(*SessionCompletionBoundary)
-	return NewSessionSummaryArtifact(
-		pyStr(metadata["session_summary_id"]), pyStr(metadata["session_id"]),
-		pyStr(metadata["context_scope"]), summaryText,
-		pyStr(metadata["input_origin"]), pyStr(metadata["assistance_origin"]),
-		sourceEventIDs, sourceLocators, boundary,
-		toFloatOr(metadata["completed_at"], 0),
-		pyStr(metadata["summary_provider_id"]),
-		pyStr(metadata["summary_provider_version"]),
-		pyStr(metadata["summary_config_version"]))
-}
-
 // sortedCompactJSON json.dumps(..., ensure_ascii=False, separators=(",",":"),
 // sort_keys=True) 等价：键排序紧凑序列化。
 func sortedCompactJSON(value map[string]any) string {
@@ -860,16 +872,6 @@ func sortKeysDeep(value any) any {
 	return value
 }
 
-// RecordProviderValidationTopic 接口形态的校验记录（对齐 :5729-5733）。
-func RecordProviderValidationTopic(invoker TopicStageInvoker, response any, outcome string) {
-	if invoker != nil {
-		invoker.RecordValidation(response, outcome)
-	}
-}
-
-// logComponent 摘要链路日志组件。
-const logComponentD5 = logger.ComponentAgentCore
-
 // loggerWarn 组件级 Warn 快捷（摘要链路的上游日志）。
 func loggerWarn(message string) {
 	logger.Warn(logComponentD5).Msg(message)
@@ -877,6 +879,3 @@ func loggerWarn(message string) {
 
 // nilValue JSON null 等价。
 func nilValue() any { return nil }
-
-var _ = context.Background
-var _ = utils.MarshalNoEscape

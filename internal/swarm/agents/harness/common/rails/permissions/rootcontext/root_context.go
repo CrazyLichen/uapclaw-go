@@ -1,11 +1,3 @@
-// 单次权限决策的紧凑 root-only 权威上下文。
-// 本文件定义"用户到底想干什么"这一背景的结构化载体：意图轮次（RootIntentTurn）、
-// 决策上下文（RootDecisionContext）、以及从宿主消息里提取用户原文的辅助函数。
-// 该上下文有两个用途：
-//  1. 冻结在权限卡里，用户回答后随卡解冻，保证 rail 看到的是"用户看到那张卡时"的背景；
-//  2. 投影成意图视图交给审查模型，作为判断"这个操作是否违反用户意图"的依据。
-//
-// 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/permissions/root_context.py（528 行）
 package rootcontext
 
 import (
@@ -95,8 +87,7 @@ type OriginalUserIntentEvidence struct {
 // rootContextKey 决策上下文的 context key
 type rootContextKey struct{}
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
+// ──────────────────────────── 常量 ────────────────────────────
 // RootIntentTurnKind 意图轮次类型取值。
 // Python: class RootIntentTurnKind
 const (
@@ -116,8 +107,6 @@ const (
 	// UserIntentSourceHostUserMessage 来自宿主转发的用户消息
 	UserIntentSourceHostUserMessage = HostUserMessageSource
 )
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 const (
 	// RootContextKey 决策上下文在 extra 中的键名。
@@ -175,7 +164,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // rootIntentTurnKinds 合法的意图轮次类型集合。
 // Python: _TURN_KINDS
 var rootIntentTurnKinds = map[string]struct{}{
@@ -210,7 +198,6 @@ var requiredEnvelopeKeys = []string{
 var optionalEnvelopeKeys = []string{"skills_to_use", "trusted_dirs", "timezone"}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewRootAskUserOption 构造并校验一个反问选项。
 // Python: RootAskUserOption(...) 的 __post_init__
 func NewRootAskUserOption(label, description, preview string) (RootAskUserOption, error) {
@@ -940,8 +927,6 @@ func BuildRootIntentProjection(
 	return RootIntentProjection{Turns: selected, AutoReviewBlockReason: block}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // StrictString 取映射里的字符串字段，缺失或非字符串均返回错误。
 // StrictString 从 map 取非空字符串（原 permissions 包内助手，随 root_context 迁出后导出）。
 func StrictString(value map[string]any, key string) (string, error) {
@@ -954,16 +939,6 @@ func StrictString(value map[string]any, key string) (string, error) {
 		return "", fmt.Errorf("invalid %s", key)
 	}
 	return text, nil
-}
-
-// firstErr 返回第一个非 nil 错误。
-func firstErr(errs ...error) error {
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // CopyMap 浅拷贝映射，nil 返回空映射。
@@ -1004,6 +979,17 @@ func ContainsString(items []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// firstErr 返回第一个非 nil 错误。
+func firstErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // envelopeString 取信封里的字符串字段，非字符串返回空串。

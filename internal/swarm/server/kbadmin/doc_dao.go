@@ -9,18 +9,16 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ErrDocNotFound 文档不存在
-var ErrDocNotFound = errors.New("doc not found")
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DocDAO kb_doc 表数据访问
 type DocDAO struct {
 	db *gorm.DB
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrDocNotFound 文档不存在
+var ErrDocNotFound = errors.New("doc not found")
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDocDAO 构造 DocDAO
 func NewDocDAO(db *gorm.DB) *DocDAO { return &DocDAO{db: db} }
 

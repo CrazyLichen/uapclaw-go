@@ -21,6 +21,265 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// 确保依赖可见（filepath 用于备份路径构造的编译期校验）。
+var _ = filepath.Join
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// UpsertModelResource 新增/更新 defaults 模型条目，返回保存后的条目。
+// Python: config.py:2002-2032 upsert_model_resource。
+// 步骤：①归一 ②reasoning_level 归一校验 ③补 model_id ④写锁内合并或追加
+// ⑤is_default 互斥 ⑥候选校验。
+// EnsureModelBusinessIDs 导出包装（Python _ensure_model_business_ids；27.4 replace_all 消费）。
+func EnsureModelBusinessIDs(models map[string]any) bool { return ensureModelBusinessIDs(models) }
+
+// NormalizeLegacyModelNulls 导出包装（Python _normalize_legacy_model_nulls）。
+func NormalizeLegacyModelNulls(models map[string]any) { normalizeLegacyModelNulls(models) }
+
+// RecoverExistingModelFields 导出包装（Python _recover_existing_model_fields）。
+func RecoverExistingModelFields(models map[string]any) bool {
+	return recoverExistingModelFields(models)
+}
+
+func UpsertModelResource(cfg *config.Config, entry map[string]any) (map[string]any, error) {
+	saved, err := normalizeModelEntry(entry)
+	if err != nil {
+		return nil, err
+	}
+	// Python: :2003-2012 reasoning_level 归一校验（非法非空值报错）
+	if mco, ok := saved["model_config_obj"].(map[string]any); ok {
+		if raw, exists := mco["reasoning_level"]; exists {
+			rawStr := asString(raw)
+			level := NormalizeReasoningLevel(rawStr)
+			if raw != nil && strings.TrimSpace(rawStr) != "" && level == "" {
+				return nil, fmt.Errorf("Invalid reasoning_level")
+			}
+			// Python: DoubleQuotedScalarString 为 YAML 写出格式；Go 侧存字符串值
+			if level != "" {
+				mco["reasoning_level"] = level
+			} else {
+				mco["reasoning_level"] = ""
+			}
+		}
+	}
+	// Python: :2013 saved.setdefault("model_id", _new_business_id("mdl"))
+	if strings.TrimSpace(asString(saved["model_id"])) == "" {
+		saved["model_id"] = newBusinessID("mdl")
+	}
+	entryIsDefault := entry != nil && entry["is_default"] == true
+
+	data, err := cfg.Load()
+	if err != nil {
+		return nil, err
+	}
+	candidate, err := modelsForWrite(cfg, data)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireEditableModel(candidate, asString(saved["model_id"])); err != nil {
+		return nil, err
+	}
+	defaults, _ := candidate["defaults"].([]any)
+	found := false
+	for index, item := range defaults {
+		current, ok := item.(map[string]any)
+		if !ok || asString(current["model_id"]) != asString(saved["model_id"]) {
+			continue
+		}
+		// Python: :2020-2023 命中既有条目：保护密钥 → 合并 → 替换
+		protectModelKey(saved, current)
+		saved = mergeModelUpdate(current, saved)
+		defaults[index] = saved
+		found = true
+		break
+	}
+	if !found {
+		// Python: :2024-2026 else 分支：保护密钥后追加
+		protectModelKey(saved, map[string]any{})
+		defaults = append(defaults, saved)
+	}
+	if entryIsDefault {
+		// Python: :2027-2029 is_default 互斥
+		for _, item := range defaults {
+			if current, ok := item.(map[string]any); ok {
+				current["is_default"] = asString(current["model_id"]) == asString(saved["model_id"])
+			}
+		}
+	}
+	candidate["defaults"] = defaults
+	if err := validateModelCandidate(candidate); err != nil {
+		return nil, err
+	}
+	data["models"] = candidate
+	if err := cfg.Save(data); err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+
+// UpsertModelGroupResource 新增/更新模型组，返回保存后的组。
+// Python: config.py:2034-2085 upsert_model_group_resource。
+// 步骤：①拷贝与缺省 ID ②routing 只保留三超时键 ③路由缺省 route_id
+// ④写锁内替换或追加 ⑤is_default 互斥 ⑥候选校验 ⑦enabled 组须有 enabled 路由。
+func UpsertModelGroupResource(cfg *config.Config, group map[string]any) (map[string]any, error) {
+	if group == nil {
+		return nil, NewModelSelectionError(ModelGroupInvalid, "group must be an object", nil)
+	}
+	saved := deepCopyMap(group)
+	// Python: :2036 saved.setdefault("model_group_id", _new_business_id("mgp"))
+	if strings.TrimSpace(asString(saved["model_group_id"])) == "" {
+		saved["model_group_id"] = newBusinessID("mgp")
+	}
+	// Python: :2037-2045 routing 保留逐组超时；旧路由策略在模型池模式保持不活跃
+	routing, _ := saved["routing"].(map[string]any)
+	delete(saved, "routing")
+	if routing != nil {
+		timeouts := map[string]any{}
+		for _, key := range []string{"timeout_seconds", "stream_first_chunk_timeout", "stream_idle_timeout"} {
+			if v, exists := routing[key]; exists {
+				timeouts[key] = v
+			}
+		}
+		if len(timeouts) > 0 {
+			saved["routing"] = timeouts
+		}
+	}
+	// Python: :2046-2049 路由缺省 route_id
+	routes, _ := saved["routes"].([]any)
+	for _, r := range routes {
+		if route, ok := r.(map[string]any); ok {
+			if strings.TrimSpace(asString(route["route_id"])) == "" {
+				route["route_id"] = newBusinessID("rte")
+			}
+		}
+	}
+
+	data, err := cfg.Load()
+	if err != nil {
+		return nil, err
+	}
+	candidate, err := modelsForWrite(cfg, data)
+	if err != nil {
+		return nil, err
+	}
+	groups, _ := candidate["groups"].([]any)
+	found := false
+	for index, item := range groups {
+		if current, ok := item.(map[string]any); ok && asString(current["model_group_id"]) == asString(saved["model_group_id"]) {
+			// Python: :2062-2063 命中替换
+			groups[index] = saved
+			found = true
+			break
+		}
+	}
+	if !found {
+		groups = append(groups, saved)
+	}
+	// Python: :2066-2070 is_default 互斥
+	if saved["is_default"] == true {
+		for _, item := range groups {
+			if current, ok := item.(map[string]any); ok {
+				current["is_default"] = asString(current["model_group_id"]) == asString(saved["model_group_id"])
+			}
+		}
+	}
+	candidate["groups"] = groups
+	if err := validateModelCandidate(candidate); err != nil {
+		return nil, err
+	}
+	// Python: :2071-2073 enabled 组必须含 enabled 路由
+	if saved["enabled"] != false {
+		hasEnabled := false
+		for _, r := range routes {
+			if route, ok := r.(map[string]any); ok && route["enabled"] != false {
+				hasEnabled = true
+				break
+			}
+		}
+		if !hasEnabled {
+			return nil, NewModelSelectionError(ModelGroupInvalid, "enabled model group must contain an enabled route", nil)
+		}
+	}
+	data["models"] = candidate
+	if err := cfg.Save(data); err != nil {
+		return nil, err
+	}
+	return saved, nil
+}
+
+// DeleteModelResource 删除模型或模型组，返回是否删除。
+// Python: config.py:1174-1222 delete_model_resource。
+// 模型删除时联动清理指向该模型的路由，空组移除（#5477，防 UI 出现裸 mgp_/mdl_ ID）。
+func DeleteModelResource(cfg *config.Config, resourceType string, resourceID string) (bool, error) {
+	key := "defaults"
+	idKey := "model_id"
+	if resourceType == "model_group" {
+		key = "groups"
+		idKey = "model_group_id"
+	}
+	data, err := cfg.Load()
+	if err != nil {
+		return false, err
+	}
+	candidate, err := modelsForWrite(cfg, data)
+	if err != nil {
+		return false, err
+	}
+	if resourceType == "model" {
+		if err := requireEditableModel(candidate, resourceID); err != nil {
+			return false, err
+		}
+	}
+	entries, _ := candidate[key].([]any)
+	filtered := make([]any, 0, len(entries))
+	for _, item := range entries {
+		if entry, ok := item.(map[string]any); ok && asString(entry[idKey]) != resourceID {
+			filtered = append(filtered, item)
+		}
+	}
+	if len(filtered) == len(entries) {
+		// Python: :1189-1190 未命中返回 False（不写入）
+		return false, nil
+	}
+	if resourceType == "model" {
+		// Python: :1191-1205 丢弃仍指向该模型的路由；无路由的组移除
+		nextGroups := []any{}
+		rawGroups, _ := candidate["groups"].([]any)
+		for _, item := range rawGroups {
+			group, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			nextRoutes := []any{}
+			rawRoutes, _ := group["routes"].([]any)
+			for _, r := range rawRoutes {
+				if route, ok := r.(map[string]any); ok {
+					if asString(route["model_id"]) == resourceID {
+						continue
+					}
+					nextRoutes = append(nextRoutes, route)
+				}
+			}
+			if len(nextRoutes) == 0 {
+				continue
+			}
+			nextGroup := deepCopyMap(group)
+			nextGroup["routes"] = nextRoutes
+			nextGroups = append(nextGroups, nextGroup)
+		}
+		candidate["groups"] = nextGroups
+	}
+	candidate[key] = filtered
+	if err := validateModelCandidate(candidate); err != nil {
+		return false, err
+	}
+	data["models"] = candidate
+	if err := cfg.Save(data); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newBusinessID 生成带前缀的业务 ID。
 // Python: config.py:1103 _new_business_id —— f"{prefix}_{uuid4().hex}"。
 func newBusinessID(prefix string) string {
@@ -362,262 +621,3 @@ func asString2(v any) string {
 	}
 	return fmt.Sprintf("%v", v)
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// UpsertModelResource 新增/更新 defaults 模型条目，返回保存后的条目。
-// Python: config.py:2002-2032 upsert_model_resource。
-// 步骤：①归一 ②reasoning_level 归一校验 ③补 model_id ④写锁内合并或追加
-// ⑤is_default 互斥 ⑥候选校验。
-// EnsureModelBusinessIDs 导出包装（Python _ensure_model_business_ids；27.4 replace_all 消费）。
-func EnsureModelBusinessIDs(models map[string]any) bool { return ensureModelBusinessIDs(models) }
-
-// NormalizeLegacyModelNulls 导出包装（Python _normalize_legacy_model_nulls）。
-func NormalizeLegacyModelNulls(models map[string]any) { normalizeLegacyModelNulls(models) }
-
-// RecoverExistingModelFields 导出包装（Python _recover_existing_model_fields）。
-func RecoverExistingModelFields(models map[string]any) bool {
-	return recoverExistingModelFields(models)
-}
-
-func UpsertModelResource(cfg *config.Config, entry map[string]any) (map[string]any, error) {
-	saved, err := normalizeModelEntry(entry)
-	if err != nil {
-		return nil, err
-	}
-	// Python: :2003-2012 reasoning_level 归一校验（非法非空值报错）
-	if mco, ok := saved["model_config_obj"].(map[string]any); ok {
-		if raw, exists := mco["reasoning_level"]; exists {
-			rawStr := asString(raw)
-			level := NormalizeReasoningLevel(rawStr)
-			if raw != nil && strings.TrimSpace(rawStr) != "" && level == "" {
-				return nil, fmt.Errorf("Invalid reasoning_level")
-			}
-			// Python: DoubleQuotedScalarString 为 YAML 写出格式；Go 侧存字符串值
-			if level != "" {
-				mco["reasoning_level"] = level
-			} else {
-				mco["reasoning_level"] = ""
-			}
-		}
-	}
-	// Python: :2013 saved.setdefault("model_id", _new_business_id("mdl"))
-	if strings.TrimSpace(asString(saved["model_id"])) == "" {
-		saved["model_id"] = newBusinessID("mdl")
-	}
-	entryIsDefault := entry != nil && entry["is_default"] == true
-
-	data, err := cfg.Load()
-	if err != nil {
-		return nil, err
-	}
-	candidate, err := modelsForWrite(cfg, data)
-	if err != nil {
-		return nil, err
-	}
-	if err := requireEditableModel(candidate, asString(saved["model_id"])); err != nil {
-		return nil, err
-	}
-	defaults, _ := candidate["defaults"].([]any)
-	found := false
-	for index, item := range defaults {
-		current, ok := item.(map[string]any)
-		if !ok || asString(current["model_id"]) != asString(saved["model_id"]) {
-			continue
-		}
-		// Python: :2020-2023 命中既有条目：保护密钥 → 合并 → 替换
-		protectModelKey(saved, current)
-		saved = mergeModelUpdate(current, saved)
-		defaults[index] = saved
-		found = true
-		break
-	}
-	if !found {
-		// Python: :2024-2026 else 分支：保护密钥后追加
-		protectModelKey(saved, map[string]any{})
-		defaults = append(defaults, saved)
-	}
-	if entryIsDefault {
-		// Python: :2027-2029 is_default 互斥
-		for _, item := range defaults {
-			if current, ok := item.(map[string]any); ok {
-				current["is_default"] = asString(current["model_id"]) == asString(saved["model_id"])
-			}
-		}
-	}
-	candidate["defaults"] = defaults
-	if err := validateModelCandidate(candidate); err != nil {
-		return nil, err
-	}
-	data["models"] = candidate
-	if err := cfg.Save(data); err != nil {
-		return nil, err
-	}
-	return saved, nil
-}
-
-// UpsertModelGroupResource 新增/更新模型组，返回保存后的组。
-// Python: config.py:2034-2085 upsert_model_group_resource。
-// 步骤：①拷贝与缺省 ID ②routing 只保留三超时键 ③路由缺省 route_id
-// ④写锁内替换或追加 ⑤is_default 互斥 ⑥候选校验 ⑦enabled 组须有 enabled 路由。
-func UpsertModelGroupResource(cfg *config.Config, group map[string]any) (map[string]any, error) {
-	if group == nil {
-		return nil, NewModelSelectionError(ModelGroupInvalid, "group must be an object", nil)
-	}
-	saved := deepCopyMap(group)
-	// Python: :2036 saved.setdefault("model_group_id", _new_business_id("mgp"))
-	if strings.TrimSpace(asString(saved["model_group_id"])) == "" {
-		saved["model_group_id"] = newBusinessID("mgp")
-	}
-	// Python: :2037-2045 routing 保留逐组超时；旧路由策略在模型池模式保持不活跃
-	routing, _ := saved["routing"].(map[string]any)
-	delete(saved, "routing")
-	if routing != nil {
-		timeouts := map[string]any{}
-		for _, key := range []string{"timeout_seconds", "stream_first_chunk_timeout", "stream_idle_timeout"} {
-			if v, exists := routing[key]; exists {
-				timeouts[key] = v
-			}
-		}
-		if len(timeouts) > 0 {
-			saved["routing"] = timeouts
-		}
-	}
-	// Python: :2046-2049 路由缺省 route_id
-	routes, _ := saved["routes"].([]any)
-	for _, r := range routes {
-		if route, ok := r.(map[string]any); ok {
-			if strings.TrimSpace(asString(route["route_id"])) == "" {
-				route["route_id"] = newBusinessID("rte")
-			}
-		}
-	}
-
-	data, err := cfg.Load()
-	if err != nil {
-		return nil, err
-	}
-	candidate, err := modelsForWrite(cfg, data)
-	if err != nil {
-		return nil, err
-	}
-	groups, _ := candidate["groups"].([]any)
-	found := false
-	for index, item := range groups {
-		if current, ok := item.(map[string]any); ok && asString(current["model_group_id"]) == asString(saved["model_group_id"]) {
-			// Python: :2062-2063 命中替换
-			groups[index] = saved
-			found = true
-			break
-		}
-	}
-	if !found {
-		groups = append(groups, saved)
-	}
-	// Python: :2066-2070 is_default 互斥
-	if saved["is_default"] == true {
-		for _, item := range groups {
-			if current, ok := item.(map[string]any); ok {
-				current["is_default"] = asString(current["model_group_id"]) == asString(saved["model_group_id"])
-			}
-		}
-	}
-	candidate["groups"] = groups
-	if err := validateModelCandidate(candidate); err != nil {
-		return nil, err
-	}
-	// Python: :2071-2073 enabled 组必须含 enabled 路由
-	if saved["enabled"] != false {
-		hasEnabled := false
-		for _, r := range routes {
-			if route, ok := r.(map[string]any); ok && route["enabled"] != false {
-				hasEnabled = true
-				break
-			}
-		}
-		if !hasEnabled {
-			return nil, NewModelSelectionError(ModelGroupInvalid, "enabled model group must contain an enabled route", nil)
-		}
-	}
-	data["models"] = candidate
-	if err := cfg.Save(data); err != nil {
-		return nil, err
-	}
-	return saved, nil
-}
-
-// DeleteModelResource 删除模型或模型组，返回是否删除。
-// Python: config.py:1174-1222 delete_model_resource。
-// 模型删除时联动清理指向该模型的路由，空组移除（#5477，防 UI 出现裸 mgp_/mdl_ ID）。
-func DeleteModelResource(cfg *config.Config, resourceType string, resourceID string) (bool, error) {
-	key := "defaults"
-	idKey := "model_id"
-	if resourceType == "model_group" {
-		key = "groups"
-		idKey = "model_group_id"
-	}
-	data, err := cfg.Load()
-	if err != nil {
-		return false, err
-	}
-	candidate, err := modelsForWrite(cfg, data)
-	if err != nil {
-		return false, err
-	}
-	if resourceType == "model" {
-		if err := requireEditableModel(candidate, resourceID); err != nil {
-			return false, err
-		}
-	}
-	entries, _ := candidate[key].([]any)
-	filtered := make([]any, 0, len(entries))
-	for _, item := range entries {
-		if entry, ok := item.(map[string]any); ok && asString(entry[idKey]) != resourceID {
-			filtered = append(filtered, item)
-		}
-	}
-	if len(filtered) == len(entries) {
-		// Python: :1189-1190 未命中返回 False（不写入）
-		return false, nil
-	}
-	if resourceType == "model" {
-		// Python: :1191-1205 丢弃仍指向该模型的路由；无路由的组移除
-		nextGroups := []any{}
-		rawGroups, _ := candidate["groups"].([]any)
-		for _, item := range rawGroups {
-			group, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			nextRoutes := []any{}
-			rawRoutes, _ := group["routes"].([]any)
-			for _, r := range rawRoutes {
-				if route, ok := r.(map[string]any); ok {
-					if asString(route["model_id"]) == resourceID {
-						continue
-					}
-					nextRoutes = append(nextRoutes, route)
-				}
-			}
-			if len(nextRoutes) == 0 {
-				continue
-			}
-			nextGroup := deepCopyMap(group)
-			nextGroup["routes"] = nextRoutes
-			nextGroups = append(nextGroups, nextGroup)
-		}
-		candidate["groups"] = nextGroups
-	}
-	candidate[key] = filtered
-	if err := validateModelCandidate(candidate); err != nil {
-		return false, err
-	}
-	data["models"] = candidate
-	if err := cfg.Save(data); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// 确保依赖可见（filepath 用于备份路径构造的编译期校验）。
-var _ = filepath.Join

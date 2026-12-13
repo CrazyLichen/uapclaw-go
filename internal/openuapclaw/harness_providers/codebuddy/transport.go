@@ -84,9 +84,6 @@ type TransportOptions struct {
 	InactivityTimeout time.Duration
 }
 
-// TransportFactory 传输缝工厂；nil 缝走默认子进程实现。
-type TransportFactory func(options TransportOptions) (Transport, error)
-
 // pipeTransport Transport 的管道测试实现（真子进程实现共用读帧循环）。
 type pipeTransport struct {
 	// stdin CLI stdin 写端
@@ -103,127 +100,6 @@ type pipeTransport struct {
 	closed bool
 	// stderr 诊断尾巴（pipe 实现恒空）
 	stderrTail string
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewProcessTransport 启动 CLI 子进程并返回 stdio 双工传输。
-// stderr 尾读、双超时手法对齐 15.13 externalcli/transport（裁决 5：不 import
-// externalcli——agent_teams 包反向引用成环）。
-func NewProcessTransport(options TransportOptions) (Transport, error) {
-	cmd := exec.Command(options.CliPath, options.Args...)
-	if options.Cwd != "" {
-		cmd.Dir = options.Cwd
-	}
-	if len(options.Env) > 0 {
-		cmd.Env = envSlice(options.Env)
-	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	stderrBuffer := &syncBuffer{}
-	cmd.Stderr = stderrBuffer
-	transport := &processTransport{
-		cmd:          cmd,
-		stdin:        stdin,
-		stderrBuffer: stderrBuffer,
-		inactivity:   options.InactivityTimeout,
-		turnTimeout:  options.TurnTimeout,
-		waitOnce:     sync.Once{},
-		exited:       make(chan struct{}),
-		lines:        make(chan string, 16),
-	}
-	// stdout 走 exec 托管 writer（按行拆分投递 lines），而非 StdoutPipe+自泵
-	// 协程——后者违反 os/exec 契约「Wait 前必须读完管道」：CI 高负载下泵
-	// 协程未读尽内核缓冲，Wait 已撞关 stdout 读端，已写入的帧整段丢失
-	// （CI 实证 toolUse 帧事件偶发为空）。exec 的拷贝协程保证 Wait 返回前
-	// 读尽，wait() 在 Wait 之后才关 exited，行数据零丢失。
-	cmd.Stdout = &lineWriter{lines: transport.lines}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start codebuddy CLI: %w", err)
-	}
-	go transport.wait()
-	return transport, nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// parseFrame 解码一行 JSONL 为线帧。
-func parseFrame(line json.RawMessage) (WireFrame, error) {
-	var frame WireFrame
-	if err := json.Unmarshal(line, &frame); err != nil {
-		return WireFrame{}, fmt.Errorf("codebuddy frame decode failed: %w", err)
-	}
-	return frame, nil
-}
-
-// newPipeTransport 测试用管道传输。
-func newPipeTransport(stdin io.WriteCloser, stdout *bufio.Reader) *pipeTransport {
-	return &pipeTransport{stdin: stdin, stdout: stdout}
-}
-
-// SendFrame 向 stdin 写一帧。
-func (t *pipeTransport) SendFrame(frame map[string]any) error {
-	t.writeMu.Lock()
-	defer t.writeMu.Unlock()
-	if t.closed {
-		return fmt.Errorf("codebuddy transport closed")
-	}
-	encoded, err := json.Marshal(frame)
-	if err != nil {
-		return err
-	}
-	if _, err := t.stdin.Write(append(encoded, '\n')); err != nil {
-		return err
-	}
-	return nil
-}
-
-// ReadFrame 读一帧：inactivity 超时或 stdin EOF/ctx 取消报错。
-// 与 processTransport 共用超时语义（单轮 turnTimeout 由 harness 层承载，
-// 传输层只管单帧 inactivity 与 ctx）。
-func (t *pipeTransport) ReadFrame(ctx context.Context) (WireFrame, error) {
-	type result struct {
-		line string
-		err  error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		line, err := t.stdout.ReadString('\n')
-		ch <- result{line: line, err: err}
-	}()
-	var timer *time.Timer
-	var timeout <-chan time.Time
-	if t.inactivity > 0 {
-		timer = time.NewTimer(t.inactivity)
-		defer timer.Stop()
-		timeout = timer.C
-	}
-	select {
-	case res := <-ch:
-		if res.err != nil {
-			return WireFrame{}, fmt.Errorf("codebuddy stdout closed: %w", res.err)
-		}
-		return parseFrame(json.RawMessage(res.line))
-	case <-timeout:
-		return WireFrame{}, fmt.Errorf("codebuddy inactivity timeout after %s", t.inactivity)
-	case <-ctx.Done():
-		return WireFrame{}, ctx.Err()
-	}
-}
-
-// StderrTail 管道实现无子进程 stderr。
-func (t *pipeTransport) StderrTail() string { return t.stderrTail }
-
-// Close 关闭 stdin 写端（幂等）。
-func (t *pipeTransport) Close() error {
-	var err error
-	t.closeOnce.Do(func() {
-		t.closed = true
-		err = t.stdin.Close()
-	})
-	return err
 }
 
 // processTransport 默认子进程传输实现。
@@ -378,28 +254,6 @@ func (t *processTransport) Close() error {
 	return err
 }
 
-// envSlice 环境映射转 os.Environ 形态（附加在进程默认环境之后）。
-func envSlice(env map[string]string) []string {
-	environ := stdlibEnviron()
-	for key, value := range env {
-		environ = append(environ, key+"="+value)
-	}
-	return environ
-}
-
-// tailString 取字符串尾部（stderr 尾读，对齐 15.13 手法）。
-func tailString(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	return s[len(s)-limit:]
-}
-
-// stdlibEnviron 返回当前进程环境。
-func stdlibEnviron() []string { return os.Environ() }
-
-// ──────────────────────────── 辅助类型 ────────────────────────────
-
 // syncBuffer 并发安全字节缓冲（子进程 stderr 收集）。
 type syncBuffer struct {
 	mu  sync.Mutex
@@ -420,3 +274,146 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return string(b.buf)
 }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// TransportFactory 传输缝工厂；nil 缝走默认子进程实现。
+type TransportFactory func(options TransportOptions) (Transport, error)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewProcessTransport 启动 CLI 子进程并返回 stdio 双工传输。
+// stderr 尾读、双超时手法对齐 15.13 externalcli/transport（裁决 5：不 import
+// externalcli——agent_teams 包反向引用成环）。
+func NewProcessTransport(options TransportOptions) (Transport, error) {
+	cmd := exec.Command(options.CliPath, options.Args...)
+	if options.Cwd != "" {
+		cmd.Dir = options.Cwd
+	}
+	if len(options.Env) > 0 {
+		cmd.Env = envSlice(options.Env)
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stderrBuffer := &syncBuffer{}
+	cmd.Stderr = stderrBuffer
+	transport := &processTransport{
+		cmd:          cmd,
+		stdin:        stdin,
+		stderrBuffer: stderrBuffer,
+		inactivity:   options.InactivityTimeout,
+		turnTimeout:  options.TurnTimeout,
+		waitOnce:     sync.Once{},
+		exited:       make(chan struct{}),
+		lines:        make(chan string, 16),
+	}
+	// stdout 走 exec 托管 writer（按行拆分投递 lines），而非 StdoutPipe+自泵
+	// 协程——后者违反 os/exec 契约「Wait 前必须读完管道」：CI 高负载下泵
+	// 协程未读尽内核缓冲，Wait 已撞关 stdout 读端，已写入的帧整段丢失
+	// （CI 实证 toolUse 帧事件偶发为空）。exec 的拷贝协程保证 Wait 返回前
+	// 读尽，wait() 在 Wait 之后才关 exited，行数据零丢失。
+	cmd.Stdout = &lineWriter{lines: transport.lines}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start codebuddy CLI: %w", err)
+	}
+	go transport.wait()
+	return transport, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// parseFrame 解码一行 JSONL 为线帧。
+func parseFrame(line json.RawMessage) (WireFrame, error) {
+	var frame WireFrame
+	if err := json.Unmarshal(line, &frame); err != nil {
+		return WireFrame{}, fmt.Errorf("codebuddy frame decode failed: %w", err)
+	}
+	return frame, nil
+}
+
+// newPipeTransport 测试用管道传输。
+func newPipeTransport(stdin io.WriteCloser, stdout *bufio.Reader) *pipeTransport {
+	return &pipeTransport{stdin: stdin, stdout: stdout}
+}
+
+// SendFrame 向 stdin 写一帧。
+func (t *pipeTransport) SendFrame(frame map[string]any) error {
+	t.writeMu.Lock()
+	defer t.writeMu.Unlock()
+	if t.closed {
+		return fmt.Errorf("codebuddy transport closed")
+	}
+	encoded, err := json.Marshal(frame)
+	if err != nil {
+		return err
+	}
+	if _, err := t.stdin.Write(append(encoded, '\n')); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ReadFrame 读一帧：inactivity 超时或 stdin EOF/ctx 取消报错。
+// 与 processTransport 共用超时语义（单轮 turnTimeout 由 harness 层承载，
+// 传输层只管单帧 inactivity 与 ctx）。
+func (t *pipeTransport) ReadFrame(ctx context.Context) (WireFrame, error) {
+	type result struct {
+		line string
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		line, err := t.stdout.ReadString('\n')
+		ch <- result{line: line, err: err}
+	}()
+	var timer *time.Timer
+	var timeout <-chan time.Time
+	if t.inactivity > 0 {
+		timer = time.NewTimer(t.inactivity)
+		defer timer.Stop()
+		timeout = timer.C
+	}
+	select {
+	case res := <-ch:
+		if res.err != nil {
+			return WireFrame{}, fmt.Errorf("codebuddy stdout closed: %w", res.err)
+		}
+		return parseFrame(json.RawMessage(res.line))
+	case <-timeout:
+		return WireFrame{}, fmt.Errorf("codebuddy inactivity timeout after %s", t.inactivity)
+	case <-ctx.Done():
+		return WireFrame{}, ctx.Err()
+	}
+}
+
+// StderrTail 管道实现无子进程 stderr。
+func (t *pipeTransport) StderrTail() string { return t.stderrTail }
+
+// Close 关闭 stdin 写端（幂等）。
+func (t *pipeTransport) Close() error {
+	var err error
+	t.closeOnce.Do(func() {
+		t.closed = true
+		err = t.stdin.Close()
+	})
+	return err
+}
+
+// envSlice 环境映射转 os.Environ 形态（附加在进程默认环境之后）。
+func envSlice(env map[string]string) []string {
+	environ := stdlibEnviron()
+	for key, value := range env {
+		environ = append(environ, key+"="+value)
+	}
+	return environ
+}
+
+// tailString 取字符串尾部（stderr 尾读，对齐 15.13 手法）。
+func tailString(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	return s[len(s)-limit:]
+}
+
+// stdlibEnviron 返回当前进程环境。
+func stdlibEnviron() []string { return os.Environ() }

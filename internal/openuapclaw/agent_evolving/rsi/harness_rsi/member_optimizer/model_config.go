@@ -35,8 +35,7 @@ type BuildDeepAgentFromModelConfigResult struct {
 	Workspace *workspace.Workspace
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // envVarRE 匹配 ${VAR} 形式的环境变量占位符。
 // Python: model_config.py:16 _ENV_VAR_RE
 var envVarRE = regexp.MustCompile(`\$\{(\w+)}`)
@@ -49,7 +48,6 @@ var rsiReasoningKeys = []string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithRSIReasoningPolicy 使 RSI 无视模型选择的前端设置、一律禁用推理。
 // Python: model_config.py:19-47 with_rsi_reasoning_policy
 func WithRSIReasoningPolicy(configData map[string]any) map[string]any {
@@ -300,8 +298,41 @@ func WithoutInnerSDKRetries(configData map[string]any) map[string]any {
 	return data
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ValidateTeamModelConfig 校验构建 TeamModelConfig（导出包装）。
+// Python: agent_runtime.py:105 TeamModelConfig.model_validate(without_inner_sdk_retries(model_data))——
+// 17.4b2 诊断 agent 运行时消费；内部实现即 validateTeamModelConfig。
+func ValidateTeamModelConfig(modelData map[string]any) (hschema.TeamModelConfig, error) {
+	return validateTeamModelConfig(modelData)
+}
 
+// ValidateClientConfigJSON JSON 解码校验客户端配置（Python ModelClientConfig.model_validate 等价）。
+// agents/factory.go 经 JSON 往返消费。
+func ValidateClientConfigJSON(data map[string]any) (*llmschema.ModelClientConfig, error) {
+	cfg := &llmschema.ModelClientConfig{}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// ValidateRequestConfigJSON JSON 解码校验请求配置（Python ModelRequestConfig.model_validate 等价）。
+func ValidateRequestConfigJSON(data map[string]any) (*llmschema.ModelRequestConfig, error) {
+	cfg := &llmschema.ModelRequestConfig{}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // deepCopyAny 复刻 Python copy.deepcopy 对 JSON 兼容值的深拷贝语义。
 func deepCopyAny(value any) any {
 	switch v := value.(type) {
@@ -388,38 +419,4 @@ func validateTeamModelConfig(modelData map[string]any) (hschema.TeamModelConfig,
 		return config, err
 	}
 	return config, nil
-}
-
-// ValidateTeamModelConfig 校验构建 TeamModelConfig（导出包装）。
-// Python: agent_runtime.py:105 TeamModelConfig.model_validate(without_inner_sdk_retries(model_data))——
-// 17.4b2 诊断 agent 运行时消费；内部实现即 validateTeamModelConfig。
-func ValidateTeamModelConfig(modelData map[string]any) (hschema.TeamModelConfig, error) {
-	return validateTeamModelConfig(modelData)
-}
-
-// ValidateClientConfigJSON JSON 解码校验客户端配置（Python ModelClientConfig.model_validate 等价）。
-// agents/factory.go 经 JSON 往返消费。
-func ValidateClientConfigJSON(data map[string]any) (*llmschema.ModelClientConfig, error) {
-	cfg := &llmschema.ModelClientConfig{}
-	raw, err := json.Marshal(data)
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(raw, cfg); err != nil {
-		return nil, err
-	}
-	return cfg, nil
-}
-
-// ValidateRequestConfigJSON JSON 解码校验请求配置（Python ModelRequestConfig.model_validate 等价）。
-func ValidateRequestConfigJSON(data map[string]any) (*llmschema.ModelRequestConfig, error) {
-	cfg := &llmschema.ModelRequestConfig{}
-	raw, err := json.Marshal(data)
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(raw, cfg); err != nil {
-		return nil, err
-	}
-	return cfg, nil
 }

@@ -4,19 +4,6 @@ import "fmt"
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// mappedGroup 表驱动路由的 catalog 分组。
-// Python: mapped.py SETTINGS_ROUTES / WORKSPACE_ROUTES 二组。
-type mappedGroup string
-
-const (
-	// mappedGroupSettings settings 组（config/a2a/models/locale/cron/im.hosting）。
-	mappedGroupSettings mappedGroup = "settings"
-	// mappedGroupWorkspace workspace 组（permissions/session 生命周期/projects/skills/harness/文件）。
-	mappedGroupWorkspace mappedGroup = "workspace"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // webHTTPMappedRoute 一条表驱动 Web HTTP 路由（HTTP verb+path → WebChannel method）。
 // Python: http_routes/mapped.py:16-41 WebHttpMappedRoute（frozen dataclass）。
 // 校验收敛在 newWebHTTPMappedRoute（对齐 __post_init__）。
@@ -47,8 +34,32 @@ type webHTTPMappedRoute struct {
 	group mappedGroup
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// catalogRow 一条 catalog 对照行。
+type catalogRow struct {
+	HTTPMethod string `json:"http_method"`
+	Path       string `json:"path"`
+	RPCMethod  string `json:"rpc_method"`
+	Group      string `json:"group"`
+	Tag        string `json:"tag,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	Note       string `json:"note,omitempty"`
+	BindParam  *bool  `json:"bind_session_param,omitempty"`
+}
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// mappedGroup 表驱动路由的 catalog 分组。
+// Python: mapped.py SETTINGS_ROUTES / WORKSPACE_ROUTES 二组。
+type mappedGroup string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// mappedGroupSettings settings 组（config/a2a/models/locale/cron/im.hosting）。
+	mappedGroupSettings mappedGroup = "settings"
+	// mappedGroupWorkspace workspace 组（permissions/session 生命周期/projects/skills/harness/文件）。
+	mappedGroupWorkspace mappedGroup = "workspace"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // mappedRoutes 全量表驱动路由，行序对齐 Python MAPPED_ROUTES = SETTINGS + WORKSPACE。
 // Python: mapped.py:849-852（由 mapped.py 机器对拍生成，130 行）。
 var mappedRoutes = buildMappedRoutes()
@@ -71,7 +82,6 @@ var coreRouteCatalog = [][4]string{
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // buildMappedRoutes 构造并校验全量表（构造期 fail-fast，对齐模块加载时
 // validate_mapped_routes()，mapped.py:965）。
 func buildMappedRoutes() []webHTTPMappedRoute {
@@ -273,18 +283,6 @@ func splitPath(path string) []string {
 		}
 	}
 	return parts
-}
-
-// catalogRow 一条 catalog 对照行。
-type catalogRow struct {
-	HTTPMethod string `json:"http_method"`
-	Path       string `json:"path"`
-	RPCMethod  string `json:"rpc_method"`
-	Group      string `json:"group"`
-	Tag        string `json:"tag,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-	Note       string `json:"note,omitempty"`
-	BindParam  *bool  `json:"bind_session_param,omitempty"`
 }
 
 // catalogEntries 生成 GET /api/v1/catalog 的机器可读对照表（含 CORE 行与

@@ -16,11 +16,6 @@ type IndexOptions struct {
 	Extra map[string]any
 }
 
-// IndexOption Indexer 方法的可选参数。
-type IndexOption func(*IndexOptions)
-
-// ──────────────────────────── 接口 ────────────────────────────
-
 // Indexer 文档索引抽象接口。
 // 负责将 TextChunk 写入向量数据库，支持六种操作：
 // BuildIndex（新建）、UpdateIndex（更新）、DeleteIndex（删除）、
@@ -50,15 +45,17 @@ type Indexer interface {
 	Close() error
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// IndexOption Indexer 方法的可选参数。
+type IndexOption func(*IndexOptions)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// logComponent 日志组件
 	logComponent = logger.ComponentAgentCore
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewIndexOptions 从可变参数构建 IndexOptions。
 func NewIndexOptions(opts ...IndexOption) *IndexOptions {
 	o := &IndexOptions{}

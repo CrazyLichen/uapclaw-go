@@ -43,12 +43,12 @@ type EvolutionStatusUpdate struct {
 	Message string
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // WarnMissingRequestIDFunc 缺少 request_id 时的警告回调。
 // Python: group_evolution_approvals 的 warn_missing_request_id 参数
 type WarnMissingRequestIDFunc func(sessionID string)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// TeamEvolutionIdleSleepSec watcher 空闲轮询间隔
 	TeamEvolutionIdleSleepSec = 1.0
@@ -73,8 +73,11 @@ const (
 	TeamEvolutionHiddenStage = "hidden"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// userFacingGenerationText 内部工具链错误链归一后的用户面文案。
+// Python: _user_facing_generation_error()（evolution_helpers.py:323）。
+const userFacingGenerationText = "LLM 服务调用失败，请检查模型配置或稍后重试"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// TeamEvolutionNoopMarkers 通用 noop 标记
 	TeamEvolutionNoopMarkers = []string{
@@ -145,8 +148,56 @@ var (
 	}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// internalGenerationErrorMarkers 归一判定的内部错误链标记。
+// Python: internal_markers（evolution_helpers.py:315-322）。
+var internalGenerationErrorMarkers = []string{
+	"toolchain",
+	"tool_call",
+	"invoke_failed",
+	"execution error",
+	"optimizer",
+}
 
+// RegularEvolutionSlashWarningPhrases 个人版 slash 结果 warning 短语集。
+// Python: REGULAR_EVOLUTION_SLASH_WARNING_PHRASES（evolution_helpers.py:125-128）。
+var RegularEvolutionSlashWarningPhrases = []string{
+	"未生成可保存经验",
+	"未发现明确的演进信号",
+}
+
+// TeamEvolutionSlashWarningPhrases 团队版 slash 结果 warning 短语集。
+// Python: TEAM_EVOLUTION_SLASH_WARNING_PHRASES（evolution_helpers.py:129-132）。
+var TeamEvolutionSlashWarningPhrases = []string{
+	"未生成可保存经验",
+	"未生成新的团队技能演进经验",
+}
+
+// evolutionSlashCommands slash 命令名表（去斜杠）。
+// Python: _EVOLUTION_SLASH_COMMANDS（evolution_helpers.py:133-138）。
+var evolutionSlashCommands = []string{
+	"evolve_simplify",
+	"evolve_rebuild",
+	"evolve_rollback",
+	"evolve_list",
+}
+
+// EvolutionAcceptLabels 审批“接受”选项标签集（前端标签与内部 option 归一小写比对）。
+// Python: EVOLUTION_ACCEPT_LABELS（evolution_helpers.py:115-123）。
+var EvolutionAcceptLabels = []string{
+	"accept",
+	"接收",
+	"接受",
+	"allow_once",
+	"allow_always",
+	"本次允许",
+	"总是允许",
+}
+
+// EvolutionExecuteLabels 执行类标签集。
+// Python: EVOLUTION_EXECUTE_LABELS（evolution_helpers.py:124）。
+var EvolutionExecuteLabels = []string{"execute", "执行"}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // EventPayloadDict 提取事件 payload 为 map。
 // Python: event_payload_dict()（evolution_helpers.py L99-104）——
 // 读 evt.payload 属性（OutputSchema 对象）或 dict 直返。
@@ -589,68 +640,6 @@ func ToFloat64(v any) (float64, bool) {
 	}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// noopStageFromMessage 从消息内容推断 noop 阶段。
-// Python: _noop_stage_from_message()
-func noopStageFromMessage(messageLower string) *string {
-	if containsAnyMarker(messageLower, TeamEvolutionNoSkillMarkers) {
-		result := TeamEvolutionNoopNoSkillStage
-		return &result
-	}
-	if containsAnyMarker(messageLower, TeamEvolutionNoSignalMarkers) {
-		result := TeamEvolutionNoopNoSignalStage
-		return &result
-	}
-	if strings.Contains(messageLower, "no evolution records generated") {
-		result := TeamEvolutionNoopNoRecordsStage
-		return &result
-	}
-	if containsAnyMarker(messageLower, TeamEvolutionNoopMarkers) {
-		result := TeamEvolutionNoopStage
-		return &result
-	}
-	return nil
-}
-
-// containsAnyMarker 检查消息是否包含任一标记。
-func containsAnyMarker(messageLower string, markers []string) bool {
-	for _, marker := range markers {
-		if strings.Contains(messageLower, marker) {
-			return true
-		}
-	}
-	return false
-}
-
-// cloneMap 浅拷贝 map（替代被移除的 maps.Clone，避免引入 maps 包依赖）。
-func cloneMap(m map[string]any) map[string]any {
-	if m == nil {
-		return nil
-	}
-	result := make(map[string]any, len(m))
-	for k, v := range m {
-		result[k] = v
-	}
-	return result
-}
-
-// ──────────────────────────── 15.24d Task2：SDK 状态映射 ────────────────────────────
-
-// userFacingGenerationText 内部工具链错误链归一后的用户面文案。
-// Python: _user_facing_generation_error()（evolution_helpers.py:323）。
-const userFacingGenerationText = "LLM 服务调用失败，请检查模型配置或稍后重试"
-
-// internalGenerationErrorMarkers 归一判定的内部错误链标记。
-// Python: internal_markers（evolution_helpers.py:315-322）。
-var internalGenerationErrorMarkers = []string{
-	"toolchain",
-	"tool_call",
-	"invoke_failed",
-	"execution error",
-	"optimizer",
-}
-
 // UserFacingGenerationError 隐藏底层工具链错误链，归一为用户面文案。
 // Python: _user_facing_generation_error()（evolution_helpers.py:312-324）。
 func UserFacingGenerationError(message string) string {
@@ -718,31 +707,6 @@ func EvolutionStatusResponse(evolveResult map[string]any, generationFailedOutput
 	return nil
 }
 
-// ──────────────────────────── 15.24d Task3：slash 结果前端注记 ────────────────────────────
-
-// RegularEvolutionSlashWarningPhrases 个人版 slash 结果 warning 短语集。
-// Python: REGULAR_EVOLUTION_SLASH_WARNING_PHRASES（evolution_helpers.py:125-128）。
-var RegularEvolutionSlashWarningPhrases = []string{
-	"未生成可保存经验",
-	"未发现明确的演进信号",
-}
-
-// TeamEvolutionSlashWarningPhrases 团队版 slash 结果 warning 短语集。
-// Python: TEAM_EVOLUTION_SLASH_WARNING_PHRASES（evolution_helpers.py:129-132）。
-var TeamEvolutionSlashWarningPhrases = []string{
-	"未生成可保存经验",
-	"未生成新的团队技能演进经验",
-}
-
-// evolutionSlashCommands slash 命令名表（去斜杠）。
-// Python: _EVOLUTION_SLASH_COMMANDS（evolution_helpers.py:133-138）。
-var evolutionSlashCommands = []string{
-	"evolve_simplify",
-	"evolve_rebuild",
-	"evolve_rollback",
-	"evolve_list",
-}
-
 // EvolutionSlashDisplayLevel 返回演进 slash 结果的前端显示级别。
 // Python: evolution_slash_display_level()（evolution_helpers.py:327-338）。
 func EvolutionSlashDisplayLevel(resultType, content string, warningPhrases []string) string {
@@ -793,24 +757,6 @@ func EvolutionSlashResult(command string, result map[string]any, warningPhrases 
 	return annotated
 }
 
-// ──────────────────────────── 15.24d Task4：审批索引→record_id 映射 ────────────────────────────
-
-// EvolutionAcceptLabels 审批“接受”选项标签集（前端标签与内部 option 归一小写比对）。
-// Python: EVOLUTION_ACCEPT_LABELS（evolution_helpers.py:115-123）。
-var EvolutionAcceptLabels = []string{
-	"accept",
-	"接收",
-	"接受",
-	"allow_once",
-	"allow_always",
-	"本次允许",
-	"总是允许",
-}
-
-// EvolutionExecuteLabels 执行类标签集。
-// Python: EVOLUTION_EXECUTE_LABELS（evolution_helpers.py:124）。
-var EvolutionExecuteLabels = []string{"execute", "执行"}
-
 // AnswerSelectsOption 判定单条应答是否选中任一标签（大小写/空白归一）。
 // Python: answer_selects_option()（evolution_helpers.py:402-412）。
 func AnswerSelectsOption(selectedOptions []string, labels []string) bool {
@@ -859,4 +805,49 @@ func ApprovedRecordIDsFromAnswers(selectedOptions [][]string, labels []string, r
 		return false, []string{}, recordIDsByIndex != nil
 	}
 	return accepted, approvedIDs, recordIDsByIndex != nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// noopStageFromMessage 从消息内容推断 noop 阶段。
+// Python: _noop_stage_from_message()
+func noopStageFromMessage(messageLower string) *string {
+	if containsAnyMarker(messageLower, TeamEvolutionNoSkillMarkers) {
+		result := TeamEvolutionNoopNoSkillStage
+		return &result
+	}
+	if containsAnyMarker(messageLower, TeamEvolutionNoSignalMarkers) {
+		result := TeamEvolutionNoopNoSignalStage
+		return &result
+	}
+	if strings.Contains(messageLower, "no evolution records generated") {
+		result := TeamEvolutionNoopNoRecordsStage
+		return &result
+	}
+	if containsAnyMarker(messageLower, TeamEvolutionNoopMarkers) {
+		result := TeamEvolutionNoopStage
+		return &result
+	}
+	return nil
+}
+
+// containsAnyMarker 检查消息是否包含任一标记。
+func containsAnyMarker(messageLower string, markers []string) bool {
+	for _, marker := range markers {
+		if strings.Contains(messageLower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// cloneMap 浅拷贝 map（替代被移除的 maps.Clone，避免引入 maps 包依赖）。
+func cloneMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	result := make(map[string]any, len(m))
+	for k, v := range m {
+		result[k] = v
+	}
+	return result
 }

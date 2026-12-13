@@ -1,7 +1,3 @@
-// Package provider provider 适配器。← intelli_router/provider/ 包
-//
-// 每个 provider（OpenAI / Anthropic 等）实现适配器接口，intelli_router
-// 在 HTTP 请求层插入 adapter 完成格式转换。
 package provider
 
 import (
@@ -113,8 +109,21 @@ func (it *StreamEventIter) Next() (map[string]any, bool, error) {
 	return nil, false, nil
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ToolCallInput 从 assistant.tool_calls 解析出的 (id, name, input_dict)。
+type ToolCallInput struct {
+	ID    string
+	Name  string
+	Input map[string]any
+}
 
+// ToolSpec 从 OpenAI tools 解析出的 (name, description, parameters)。
+type ToolSpec struct {
+	Name        string
+	Description string
+	Parameters  map[string]any
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // anthropicStopReasonMap Anthropic 系（Anthropic / Bedrock Converse）通用
 // stop_reason → OpenAI finish_reason 映射。Bedrock 多出的 content_filtered
 // 键对纯 Anthropic 无害（查表只命中存在的键）。← py:25-33
@@ -130,7 +139,6 @@ var anthropicStopReasonMap = map[string]string{
 var toolCallFuncFields = []string{"name", "arguments"}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewStreamEventIter 创建 SSE 事件迭代器（BaseProviderAdapter.IterStreamEvents
 // 的默认实现）。← py:143 iter_stream_events
 func NewStreamEventIter(body io.Reader, deploymentID string) (*StreamEventIter, error) {
@@ -247,13 +255,6 @@ func ExtractSystemMessages(messages []map[string]any) ([]map[string]any, []map[s
 	return system, nonSystem
 }
 
-// ToolCallInput 从 assistant.tool_calls 解析出的 (id, name, input_dict)。
-type ToolCallInput struct {
-	ID    string
-	Name  string
-	Input map[string]any
-}
-
 // IterToolCallInputs 从 OpenAI assistant.tool_calls 中解析出条目列表。
 // ← py:186 _iter_tool_call_inputs
 //
@@ -288,13 +289,6 @@ func IterToolCallInputs(toolCalls []any) []ToolCallInput {
 		result = append(result, ToolCallInput{ID: id, Name: name, Input: argsInput})
 	}
 	return result
-}
-
-// ToolSpec 从 OpenAI tools 解析出的 (name, description, parameters)。
-type ToolSpec struct {
-	Name        string
-	Description string
-	Parameters  map[string]any
 }
 
 // IterToolSpecs 从 OpenAI tools 中解析出规格列表。

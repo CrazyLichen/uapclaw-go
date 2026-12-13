@@ -13,6 +13,13 @@ import (
 	"strings"
 )
 
+// ErrS3NotImplemented S3 分支未实现（偏差 D-16-4-1）
+var ErrS3NotImplemented = errors.New("s3 item source not implemented in Go (deviation D-16-4-1); use local path")
+
+// ErrHTTPNotImplemented HTTP 分支未实现（discovery 未消费，偏差登记同 D-16-4-1 缝）
+var ErrHTTPNotImplemented = errors.New("http item source not implemented in Go (deviation D-16-4-1)")
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // IsHTTPURI http(s) URI 判定（对齐 items_jsonl.py:15-19）
 func IsHTTPURI(value string) bool {
 	v := strings.TrimSpace(value)
@@ -27,12 +34,6 @@ func IsPassthroughItemURI(value string) bool {
 	lower := strings.ToLower(raw)
 	return symshared.IsS3URI(raw) || IsHTTPURI(raw) || strings.HasPrefix(lower, "jsonl://")
 }
-
-// ErrS3NotImplemented S3 分支未实现（偏差 D-16-4-1）
-var ErrS3NotImplemented = errors.New("s3 item source not implemented in Go (deviation D-16-4-1); use local path")
-
-// ErrHTTPNotImplemented HTTP 分支未实现（discovery 未消费，偏差登记同 D-16-4-1 缝）
-var ErrHTTPNotImplemented = errors.New("http item source not implemented in Go (deviation D-16-4-1)")
 
 // LoadItemsJSONLText 读 items JSONL 文本（本地分支；S3/HTTP 返回登记错误）。
 // 对齐 Python load_items_jsonl_text（items_jsonl.py:33-45）。
@@ -163,6 +164,7 @@ func ParseJSONLScannedItems(jsonlContent string) (map[string]map[string]any, []s
 	return scanned, orderedPaths
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isSpaceByte JSON 空白字节判定
 func isSpaceByte(b byte) bool {
 	switch b {

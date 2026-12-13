@@ -26,6 +26,10 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// 编译期引用守卫（models 别名面在装配处被引用）。
+var _ = models.TeamModelConfig{}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WireExternalCliSpawn 注入外部 CLI spawn 依赖（GetTeamRuntimeManager 首次
 // 创建时触发，与 SetRunTeamMemberFunc 同点接线）。
 func WireExternalCliSpawn() {
@@ -48,7 +52,6 @@ func WireExternalCliSpawn() {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // buildMemberSystemPrompt 构建外部 CLI 成员的系统提示词：复用 in-process
 // 成员的 team rail sections（同批 section，同法组装），排除不适用的
 // DeepAgent rails（safety/workspace/memory……）。
@@ -330,6 +333,3 @@ func runExternalMemberTask(ctx context.Context, teammate spawn.ExternalCliTeamAg
 	}
 	return RunTeamMember(ctx, ta, inputs, sessionID)
 }
-
-// 编译期引用守卫（models 别名面在装配处被引用）。
-var _ = models.TeamModelConfig{}

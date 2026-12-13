@@ -20,8 +20,16 @@ func OpenRegularFileNoFollow(path string, root string) (string, error) {
 	return openRegularFile(path)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// OpenRegularFileNoFollowFile 打开常规文件并返回句柄（O_NOFOLLOW + dev/ino 身份校验）。
+// 语义同 OpenRegularFileNoFollow，供 parser 直接读取（Python 返回 fd，Go 返回 *os.File）。
+func OpenRegularFileNoFollowFile(path string, root string) (*os.File, error) {
+	if root != "" && !isBeneath(root, path) {
+		return nil, nil
+	}
+	return openRegularFileHandle(path)
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isBeneath 判断 path 是否位于 root 之下（对齐 _is_beneath：相对化 + 非空 parts）
 func isBeneath(root, path string) bool {
 	rootAbs, err := filepath.Abs(root)
@@ -72,15 +80,6 @@ func openRegularFile(path string) (string, error) {
 	// 校验句柄即关；调用方按返回路径重新读取（Python 返回 fd 由上层读）
 	_ = syscall.Close(fd)
 	return path, nil
-}
-
-// OpenRegularFileNoFollowFile 打开常规文件并返回句柄（O_NOFOLLOW + dev/ino 身份校验）。
-// 语义同 OpenRegularFileNoFollow，供 parser 直接读取（Python 返回 fd，Go 返回 *os.File）。
-func OpenRegularFileNoFollowFile(path string, root string) (*os.File, error) {
-	if root != "" && !isBeneath(root, path) {
-		return nil, nil
-	}
-	return openRegularFileHandle(path)
 }
 
 // openRegularFileHandle 句柄版常规文件打开

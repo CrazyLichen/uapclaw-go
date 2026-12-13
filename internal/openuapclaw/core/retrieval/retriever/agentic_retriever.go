@@ -42,14 +42,11 @@ type AgenticRetriever struct {
 	maxIter int
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // AgenticRetrieverOption 构造选项。
 type AgenticRetrieverOption func(*AgenticRetriever)
 
-// 编译期断言：AgenticRetriever 满足 Retriever 接口。
-var _ Retriever = (*AgenticRetriever)(nil)
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 // readPrompt 读步骤提示词（Python _READ_PROMPT 逐字节复制，md5
 // baf019b8d8627cfaf88b60a29a673c74）。占位符 {docs}/{query}/{facts}
 // 经 strings.NewReplacer 填充（13.17 buildPrompt 先例）。
@@ -140,8 +137,11 @@ Knowledge triples:
 Response (JSON only, no additional text):
 `
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期断言：AgenticRetriever 满足 Retriever 接口。
+var _ Retriever = (*AgenticRetriever)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAgenticRetriever 创建多跳 agentic 检索器。
 // 对齐 Python __init__（L129-161）：retriever/llm_client 必填（None→
 // 155208/155209，error_msg 逐字符）；max_iter 非法（非正整数）Warn
@@ -670,6 +670,7 @@ func (a *AgenticRetriever) rewrite(ctx context.Context, query, triplesStr string
 	return nextQuestion
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // pyTupleRepr Python tuple repr：('s', 'p', 'o')——单引号+逗号空格。
 // str(fact) 进 facts 串（提示词注入），字面复刻 Python repr 形态。
 func pyTupleRepr(f common.TripleFact) string {

@@ -9,14 +9,6 @@ package rsi
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// eventKindByFamily 合法 family → kind 集合（对齐 Python _EVENT_KIND_BY_FAMILY）。
-var eventKindByFamily = map[string]map[string]bool{
-	"progress": {"metric": true, "usage": true},
-	"node":     {"created": true, "stage": true},
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EngineEvent 公共信封 + 规范化载荷。
 type EngineEvent struct {
 	// Family 事件族（progress / node）。
@@ -61,8 +53,14 @@ func (e EngineEvent) ToDict() map[string]any {
 	}
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// eventKindByFamily 合法 family → kind 集合（对齐 Python _EVENT_KIND_BY_FAMILY）。
+var eventKindByFamily = map[string]map[string]bool{
+	"progress": {"metric": true, "usage": true},
+	"node":     {"created": true, "stage": true},
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ParseEngineEvent 把引擎侧事件 dict 规范化为 EngineEvent。
 // 兼容两种形态（对齐 Python parse_engine_event）：
 //  1. 引擎未来事件化：信封字段在顶层，载荷内联或 payload；
@@ -109,7 +107,6 @@ func ParseEngineEvent(raw map[string]any, defaultTaskID string) *EngineEvent {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // engineEventFromDict 规范化信封还原（对齐 Python EngineEvent.from_dict）。
 func engineEventFromDict(data map[string]any) *EngineEvent {
 	event := &EngineEvent{

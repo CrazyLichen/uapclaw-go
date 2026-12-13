@@ -72,11 +72,11 @@ type ToolRetrievalPromptRail struct {
 	attachmentManager *prompts.Manager
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // McpServerGroupAlias 兼容别名（供外部类型引用）。
 type McpServerGroupAlias = swarmtools.McpServerGroup
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// railPriority 优先级（Python: priority = 80）
 	railPriority = 80
@@ -108,9 +108,6 @@ const (
 	// nestedToolCallKey 嵌套工具调用标记（复刻 9.11a 契约）
 	nestedToolCallKey = "_nested_tool_call"
 )
-
-// baselineMetaOrder 广告数组基线槽位序：search 先于执行（Python: _BASELINE_META_ORDER）。
-var baselineMetaOrder = []string{toolSearchToolName, toolCallToolName}
 
 // disclosureIntroZh 中文披露导语（Python: _DISCLOSURE_INTRO_CN 逐字节）。
 const disclosureIntroZh = "当前启用了渐进式工具加载。工具分为两类：\n" +
@@ -183,8 +180,11 @@ const disclosureIntroEn = "Progressive tool loading is enabled. Tools fall into 
 	"\"deferred tool catalogue update\" attachment, with new tool names " +
 	"listed directly — call get_schema on them directly."
 
-// ──────────────────────────── 构造 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// baselineMetaOrder 广告数组基线槽位序：search 先于执行（Python: _BASELINE_META_ORDER）。
+var baselineMetaOrder = []string{toolSearchToolName, toolCallToolName}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewToolRetrievalPromptRail 构造 rail。Python: __init__（:154-176）。
 func NewToolRetrievalPromptRail(
 	toolkit *swarmtools.ToolRetrievalToolkit,
@@ -615,6 +615,7 @@ func (r *ToolRetrievalPromptRail) renderConnectorLines(english bool, language st
 	return lines, shown
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // coveredByCategories 收集快照分类覆盖的工具名。
 func coveredByCategories(snapshot *swarmtools.ToolCatalogueSnapshot) map[string]struct{} {
 	covered := map[string]struct{}{}
@@ -1054,8 +1055,6 @@ func (r *ToolRetrievalPromptRail) hasAttachmentHistory(w *prompts.ContextWriter,
 	return w.Manager().HasHistorySnapshot(modelCtx, w.SessionID())
 }
 
-// ──────────────────────────── 状态/文本助手 ────────────────────────────
-
 // catalogStateOfSession 读取会话目录状态。
 func catalogStateOfSession(sess sessioninterfaces.SessionFacade) map[string]any {
 	raw, err := sess.GetState(sessionStateKey(catalogStateKey))
@@ -1156,8 +1155,6 @@ func compactDescription(description string) string {
 	}
 	return strings.TrimRight(string(runes[:maxEntryDescChars-1]), " \t\n") + "…"
 }
-
-// ──────────────────────────── 非导出助手（上下文/管理器访问） ────────────────
 
 // abilityManagerOfAgent 从 agent 取能力管理器（nil 安全）。
 func abilityManagerOfAgent(agent agentinterfaces.BaseAgent) agentinterfaces.AbilityManagerInterface {

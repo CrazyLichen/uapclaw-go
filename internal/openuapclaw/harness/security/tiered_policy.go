@@ -51,8 +51,14 @@ type paramRuleHit struct {
 	Label string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// quotedSpanEntry 一个引号区间及其原文。
+type quotedSpanEntry struct {
+	start int
+	end   int
+	text  string
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// mr 模块名前缀
 	// Python: _MR = "tiered_policy" (tiered_policy.py L49)
@@ -63,8 +69,18 @@ const (
 	approvalOverridesPrefix = mr + ":approval_overrides"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// categoryShell shell 语义类别的名字。内置规则用 `tools: [shell]` 写法，
+// 需展开为具体 shell 工具集合后匹配。
+//
+// Python: _CATEGORY_SHELL (tool_categories.py)
+const categoryShell = "shell"
 
+// maxShellRegexDepth 引号内递归匹配的最大深度。
+//
+// Python: _MAX_SHELL_REGEX_DEPTH = 4
+const maxShellRegexDepth = 4
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // shellOperatorsRE Shell 操作符正则：检测命令链/注入元字符。
 //
 // 如果命令匹配 allow 模式但同时包含这些操作符，权限从 ALLOW → ASK 作为安全网。
@@ -89,12 +105,6 @@ var shellTools = map[string]bool{
 	"bash": true, "mcp_exec_command": true, "create_terminal": true,
 	"powershell": true, "core.powershell": true,
 }
-
-// categoryShell shell 语义类别的名字。内置规则用 `tools: [shell]` 写法，
-// 需展开为具体 shell 工具集合后匹配。
-//
-// Python: _CATEGORY_SHELL (tool_categories.py)
-const categoryShell = "shell"
 
 // pathTools 路径工具集合
 // Python: _PATH_TOOLS (tiered_policy.py L32-38)
@@ -124,64 +134,6 @@ var WritePathTools = map[string]bool{
 // ShellTools 导出 shell 工具集合，供 fileguard / netguard 子包判断工具类别。
 var ShellTools = shellTools
 
-// IterPathStrings 遍历一次调用里所有像路径的字符串参数。
-//
-// Python: _iter_path_strings(tool_name, tool_args)
-func IterPathStrings(toolName string, toolArgs map[string]any) []string {
-	return iterPathStrings(toolName, toolArgs)
-}
-
-// CommandText 取工具参数里的命令行文本（command 优先，其次 cmd）。
-//
-// Python: _command_text(tool_args)
-func CommandText(toolArgs map[string]any) string {
-	return commandText(toolArgs)
-}
-
-// WithShellCommand 替换 toolArgs 中的 command/cmd 为给定命令文本。
-//
-// Python: _with_shell_command(tool_args, command)
-func WithShellCommand(toolArgs map[string]any, command string) map[string]any {
-	return withShellCommand(toolArgs, command)
-}
-
-// iterPathStrings 遍历工具参数中的路径字符串。
-//
-// 顺序说明：Python 的 dict 保插入序，Go 的 map 无序，因此抽取顺序可能
-// 与 Python 不同。file_guard 的 reason 取首个命中路径，跨工具参数多路径
-// 场景下文案可能与 Python 不一致（判定结果本身不受影响）。
-//
-// Python: _iter_path_strings(tool_name, tool_args) (tool_policy.py L369-377)
-func iterPathStrings(toolName string, toolArgs map[string]any) []string {
-	var out []string
-	for k, v := range toolArgs {
-		s, ok := v.(string)
-		if !ok || strings.TrimSpace(s) == "" {
-			continue
-		}
-		if toolArgValueLooksLikePath(k, s) {
-			out = append(out, strings.TrimSpace(s))
-		}
-	}
-	return out
-}
-
-// toolArgValueLooksLikePath 判断参数值是否纳入路径类 pattern 匹配。
-//
-// Python: _tool_arg_value_looks_like_path(arg_key, value) (tool_policy.py L360-367)
-func toolArgValueLooksLikePath(argKey, value string) bool {
-	if pathArgKeys[argKey] {
-		return true
-	}
-	if strings.Contains(value, "/") || strings.Contains(value, `\`) {
-		return true
-	}
-	if len(value) > 1 && value[1] == ':' {
-		return true
-	}
-	return false
-}
-
 // networkTools 网络工具集合
 // Python: _NETWORK_TOOLS (tiered_policy.py L39)
 var networkTools = map[string]bool{
@@ -209,7 +161,73 @@ var builtinRulesCache struct {
 // builtinRulesCacheMu 保护 builtinRulesCache 的并发访问
 var builtinRulesCacheMu sync.Mutex
 
+// shellQuotedSpanRe 匹配完整的一对单/双引号（含转义）。
+//
+// Python: _SHELL_QUOTED_SPAN_RE
+var shellQuotedSpanRe = regexp2.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`, 0)
+
+// shellEvalPrefixRe 判定引号前是否为「求值载荷」前缀（shell -c / python -c / ssh 远程）。
+//
+// Python: _SHELL_EVAL_PREFIX_RE / _CODE_EVAL_PREFIX_RE / _REMOTE_PAYLOAD_PREFIX_RE
+// 三条正则在 Go 侧合并为一条等价集合（见 9.90b Task 3b 的偏差登记）。
+var shellEvalPrefixRe = regexp2.MustCompile(
+	`(?ix)(?:^|(?<=[;&|()]))\s*`+
+		`(?:`+
+		`(?:sudo|doas|pkexec|timeout|su|env|command|nice|nohup|xargs|time)(?:\s+\S+)*\s+`+
+		`|ssh(?:\.exe)?(?:\s+\S+)*\s+`+
+		`|docker(?:\.exe)?\s+(?:exec|run)(?:\s+\S+)*\s+`+
+		`)*`+
+		`(?:[^\s;&|()]*[\\/])?`+
+		`(?:bash|sh|zsh|dash|ash|fish|pwsh|powershell|cmd|python(?:3|w)?|py|ruby|perl)(?:\.exe)?`+
+		`(?:\s+-{1,2}[A-Za-z][A-Za-z-]*)*`+
+		`\s+-[A-Za-z]*[ce][A-Za-z]*\s+$`, 0)
+
+// substDollarRe 匹配 $(...) 命令替换。
+//
+// Python: _SUBST_DOLLAR_RE
+var substDollarRe = regexp2.MustCompile(`\$\((.*)\)`, regexp2.Singleline)
+
+// substBacktickRe 匹配 `...` 命令替换。
+//
+// Python: _SUBST_BACKTICK_RE
+var substBacktickRe = regexp2.MustCompile("`([^`]*)`", 0)
+
+// interpreterSinkNames 管道末段若为这些解释器，视为远程载荷注入。
+//
+// Python: _INTERPRETER_SINK_NAMES
+var interpreterSinkNames = map[string]struct{}{
+	"bash": {}, "sh": {}, "zsh": {}, "dash": {}, "ash": {}, "fish": {},
+	"python": {}, "python3": {}, "pythonw": {}, "py": {},
+	"node": {}, "nodejs": {},
+	"ruby": {}, "perl": {},
+	"pwsh": {}, "powershell": {},
+	"cmd":               {},
+	"iex":               {},
+	"invoke-expression": {},
+	"invoke-command":    {},
+}
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// IterPathStrings 遍历一次调用里所有像路径的字符串参数。
+//
+// Python: _iter_path_strings(tool_name, tool_args)
+func IterPathStrings(toolName string, toolArgs map[string]any) []string {
+	return iterPathStrings(toolName, toolArgs)
+}
+
+// CommandText 取工具参数里的命令行文本（command 优先，其次 cmd）。
+//
+// Python: _command_text(tool_args)
+func CommandText(toolArgs map[string]any) string {
+	return commandText(toolArgs)
+}
+
+// WithShellCommand 替换 toolArgs 中的 command/cmd 为给定命令文本。
+//
+// Python: _with_shell_command(tool_args, command)
+func WithShellCommand(toolArgs map[string]any, command string) map[string]any {
+	return withShellCommand(toolArgs, command)
+}
 
 // EvaluateTieredPolicy 返回 (最终权限, matched_rule 摘要)。
 //
@@ -437,29 +455,6 @@ func MatchedRuleUsesApprovalOverride(matchedRule string) bool {
 	return strings.HasPrefix(matchedRule, approvalOverridesPrefix)
 }
 
-// ruleTargetsTool 判定规则是否作用于该工具。
-//
-// 两条路径（对齐 Python _rule_targets_tool）：
-//  1. 工具名直接出现在 rules[].tools 里
-//  2. rules[].tools 含类别名 "shell"，且该工具属 shell 工具集合
-//
-// 第 2 条是内置规则的用法：builtin_rules.yaml 里写的是 `tools: [shell]`，
-// 并非具体工具名，需要按语义类别展开。
-//
-// Python: _rule_targets_tool(tool_name, r_tools, permission_config) (tool_policy.py L148-158)
-func ruleTargetsTool(toolName string, rTools []string) bool {
-	trimmed := make([]string, 0, len(rTools))
-	for _, t := range rTools {
-		if v := strings.TrimSpace(t); v != "" {
-			trimmed = append(trimmed, v)
-		}
-	}
-	if containsString(trimmed, toolName) {
-		return true
-	}
-	return containsString(trimmed, categoryShell) && shellTools[toolName]
-}
-
 // RuleToolsCategoryConsistent 检查规则中 tools 是否同类。
 //
 // Python: rule_tools_category_consistent(tools) (tiered_policy.py L151-160)
@@ -560,6 +555,65 @@ func TieredPolicyRuleMatches(toolName string, pattern string, toolArgs map[strin
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// iterPathStrings 遍历工具参数中的路径字符串。
+//
+// 顺序说明：Python 的 dict 保插入序，Go 的 map 无序，因此抽取顺序可能
+// 与 Python 不同。file_guard 的 reason 取首个命中路径，跨工具参数多路径
+// 场景下文案可能与 Python 不一致（判定结果本身不受影响）。
+//
+// Python: _iter_path_strings(tool_name, tool_args) (tool_policy.py L369-377)
+func iterPathStrings(toolName string, toolArgs map[string]any) []string {
+	var out []string
+	for k, v := range toolArgs {
+		s, ok := v.(string)
+		if !ok || strings.TrimSpace(s) == "" {
+			continue
+		}
+		if toolArgValueLooksLikePath(k, s) {
+			out = append(out, strings.TrimSpace(s))
+		}
+	}
+	return out
+}
+
+// toolArgValueLooksLikePath 判断参数值是否纳入路径类 pattern 匹配。
+//
+// Python: _tool_arg_value_looks_like_path(arg_key, value) (tool_policy.py L360-367)
+func toolArgValueLooksLikePath(argKey, value string) bool {
+	if pathArgKeys[argKey] {
+		return true
+	}
+	if strings.Contains(value, "/") || strings.Contains(value, `\`) {
+		return true
+	}
+	if len(value) > 1 && value[1] == ':' {
+		return true
+	}
+	return false
+}
+
+// ruleTargetsTool 判定规则是否作用于该工具。
+//
+// 两条路径（对齐 Python _rule_targets_tool）：
+//  1. 工具名直接出现在 rules[].tools 里
+//  2. rules[].tools 含类别名 "shell"，且该工具属 shell 工具集合
+//
+// 第 2 条是内置规则的用法：builtin_rules.yaml 里写的是 `tools: [shell]`，
+// 并非具体工具名，需要按语义类别展开。
+//
+// Python: _rule_targets_tool(tool_name, r_tools, permission_config) (tool_policy.py L148-158)
+func ruleTargetsTool(toolName string, rTools []string) bool {
+	trimmed := make([]string, 0, len(rTools))
+	for _, t := range rTools {
+		if v := strings.TrimSpace(t); v != "" {
+			trimmed = append(trimmed, v)
+		}
+	}
+	if containsString(trimmed, toolName) {
+		return true
+	}
+	return containsString(trimmed, categoryShell) && shellTools[toolName]
+}
 
 // splitByBuiltinLayer 把规则列表按 layer=="builtin" 切成内置与用户两份。
 //
@@ -712,49 +766,6 @@ func compiledShellRegexes(expr, flags string) []*regexp2.Regexp {
 			Msg("permission.tiered_policy.invalid_shell_regex")
 	}
 	return out
-}
-
-// maxShellRegexDepth 引号内递归匹配的最大深度。
-//
-// Python: _MAX_SHELL_REGEX_DEPTH = 4
-const maxShellRegexDepth = 4
-
-// shellQuotedSpanRe 匹配完整的一对单/双引号（含转义）。
-//
-// Python: _SHELL_QUOTED_SPAN_RE
-var shellQuotedSpanRe = regexp2.MustCompile(`"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'`, 0)
-
-// shellEvalPrefixRe 判定引号前是否为「求值载荷」前缀（shell -c / python -c / ssh 远程）。
-//
-// Python: _SHELL_EVAL_PREFIX_RE / _CODE_EVAL_PREFIX_RE / _REMOTE_PAYLOAD_PREFIX_RE
-// 三条正则在 Go 侧合并为一条等价集合（见 9.90b Task 3b 的偏差登记）。
-var shellEvalPrefixRe = regexp2.MustCompile(
-	`(?ix)(?:^|(?<=[;&|()]))\s*`+
-		`(?:`+
-		`(?:sudo|doas|pkexec|timeout|su|env|command|nice|nohup|xargs|time)(?:\s+\S+)*\s+`+
-		`|ssh(?:\.exe)?(?:\s+\S+)*\s+`+
-		`|docker(?:\.exe)?\s+(?:exec|run)(?:\s+\S+)*\s+`+
-		`)*`+
-		`(?:[^\s;&|()]*[\\/])?`+
-		`(?:bash|sh|zsh|dash|ash|fish|pwsh|powershell|cmd|python(?:3|w)?|py|ruby|perl)(?:\.exe)?`+
-		`(?:\s+-{1,2}[A-Za-z][A-Za-z-]*)*`+
-		`\s+-[A-Za-z]*[ce][A-Za-z]*\s+$`, 0)
-
-// substDollarRe 匹配 $(...) 命令替换。
-//
-// Python: _SUBST_DOLLAR_RE
-var substDollarRe = regexp2.MustCompile(`\$\((.*)\)`, regexp2.Singleline)
-
-// substBacktickRe 匹配 `...` 命令替换。
-//
-// Python: _SUBST_BACKTICK_RE
-var substBacktickRe = regexp2.MustCompile("`([^`]*)`", 0)
-
-// quotedSpanEntry 一个引号区间及其原文。
-type quotedSpanEntry struct {
-	start int
-	end   int
-	text  string
 }
 
 // spanEntries 返回命令里所有引号区间（含原文）。
@@ -1143,21 +1154,6 @@ func shellAstFloorFor(shellParse *ShellAstParseResult, unknownStructure bool) (P
 	}
 
 	return PermissionLevelAllow, "" // 无 floor
-}
-
-// interpreterSinkNames 管道末段若为这些解释器，视为远程载荷注入。
-//
-// Python: _INTERPRETER_SINK_NAMES
-var interpreterSinkNames = map[string]struct{}{
-	"bash": {}, "sh": {}, "zsh": {}, "dash": {}, "ash": {}, "fish": {},
-	"python": {}, "python3": {}, "pythonw": {}, "py": {},
-	"node": {}, "nodejs": {},
-	"ruby": {}, "perl": {},
-	"pwsh": {}, "powershell": {},
-	"cmd":               {},
-	"iex":               {},
-	"invoke-expression": {},
-	"invoke-command":    {},
 }
 
 // readShellGuard 读取 shell_guard 的两个宿主开关，非 dict 时都默认 true。

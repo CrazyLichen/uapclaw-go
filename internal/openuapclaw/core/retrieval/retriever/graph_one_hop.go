@@ -39,28 +39,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// graphFieldSep LightRAG GRAPH_FIELD_SEP（constants.py L59，source_id
-	// 多 chunk 锚点分隔符）
-	graphFieldSep = "<SEP>"
-	// defaultRelatedChunkNumber LightRAG DEFAULT_RELATED_CHUNK_NUMBER（constants.py L73）
-	defaultRelatedChunkNumber = 5
-	// defaultKGChunkPickMethod LightRAG DEFAULT_KG_CHUNK_PICK_METHOD（constants.py L74）
-	defaultKGChunkPickMethod = "VECTOR"
-	// chunkPickMethodVector / chunkPickMethodWeight LightRAG 两种 chunk 选择法
-	chunkPickMethodVector = "VECTOR"
-	chunkPickMethodWeight = "WEIGHT"
-	// oneHopRelationLimit 关系库邻边查询单实体上限（_relation_candidate_limit
-	// 的 store 无 rank 能力替代——每实体取关系库语义检索 top 条，spec §五-2）
-	oneHopRelationLimit = 30
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// keywordExtractor 关键词抽取 LLM 依赖（窄接口：retriever 作为使用方依赖
-// 协作方能力，规则 10 允许的依赖倒置方向）。
-type keywordExtractor = model_clients.BaseModelClient
-
 // rowGetter 按 id 批量取行（SQLiteVectorStore.Get 等价能力；VECTOR 选择法
 // 取 chunk 向量 / chunk 文本经此，chroma/milvus 无此能力走降级路径）。
 type rowGetter interface {
@@ -221,6 +199,29 @@ func (s *OneHopStrategy) keywordsForQuery(ctx context.Context, query string) (hl
 	return h, l
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// keywordExtractor 关键词抽取 LLM 依赖（窄接口：retriever 作为使用方依赖
+// 协作方能力，规则 10 允许的依赖倒置方向）。
+type keywordExtractor = model_clients.BaseModelClient
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// graphFieldSep LightRAG GRAPH_FIELD_SEP（constants.py L59，source_id
+	// 多 chunk 锚点分隔符）
+	graphFieldSep = "<SEP>"
+	// defaultRelatedChunkNumber LightRAG DEFAULT_RELATED_CHUNK_NUMBER（constants.py L73）
+	defaultRelatedChunkNumber = 5
+	// defaultKGChunkPickMethod LightRAG DEFAULT_KG_CHUNK_PICK_METHOD（constants.py L74）
+	defaultKGChunkPickMethod = "VECTOR"
+	// chunkPickMethodVector / chunkPickMethodWeight LightRAG 两种 chunk 选择法
+	chunkPickMethodVector = "VECTOR"
+	chunkPickMethodWeight = "WEIGHT"
+	// oneHopRelationLimit 关系库邻边查询单实体上限（_relation_candidate_limit
+	// 的 store 无 rank 能力替代——每实体取关系库语义检索 top 条，spec §五-2）
+	oneHopRelationLimit = 30
+)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // parseKeywordsPayload _parse_keywords_payload 的 Go 侧：容错提取首个 JSON
 // 对象并解析两键（数组内非 string 元素收窄丢弃——pydantic ValidationError
 // 的 Go 收窄等价，spec §五登记同 §13.25 §8-7 先例）。
@@ -376,8 +377,6 @@ func (s *OneHopStrategy) searchRelationsByText(ctx context.Context, text string,
 	}
 	return edges
 }
-
-// ──────────────────────────── 非导出函数（chunk 选择） ────────────────────────────
 
 // groupsFromEntities 实体 → chunk 分组（_find_related_text_unit_from_entities
 // Step 1；source_id 切分 GRAPH_FIELD_SEP）。
@@ -607,8 +606,6 @@ func (s *OneHopStrategy) fetchChunkRows(ctx context.Context, chunkIDs []string) 
 	}
 	return results, nil
 }
-
-// ──────────────────────────── 非导出函数（工具） ────────────────────────────
 
 // anySliceToStrings JSON 数组元素收窄 string（pydantic ValidationError 的
 // Go 收窄等价）。

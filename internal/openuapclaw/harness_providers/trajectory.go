@@ -29,39 +29,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_protocol"
 )
 
-// llmschemaOriginKey / llmschemaOriginExternal 消息来源元数据简写
-// Python: core/foundation/llm/schema/message.py:11,13
-func llmschemaOriginKey() string      { return llmschema.OpenjiuwenMessageOriginMetadata }
-func llmschemaOriginExternal() string { return llmschema.OpenjiuwenMessageOriginExternalUser }
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// TracerName 本模块 tracer 名。Python: trajectory.py:115
-	TracerName = "openjiuwen.harness_providers.trajectory"
-	// toolItemType 工具 item 类别。Python: trajectory.py:116
-	toolItemType = "tool"
-	// assistantRequestPurpose 助手请求用途。Python: trajectory.py:117
-	assistantRequestPurpose = "assistant"
-)
-
-// requestParameterAttributes provider 可能陈述的采样参数 → GenAI 属性映射。
-// Python: trajectory.py:119-130
-var requestParameterAttributes = map[string]string{
-	"temperature":       observability.GenAIRequestTemperature,
-	"top_p":             observability.GenAIRequestTopP,
-	"top_k":             observability.GenAIRequestTopK,
-	"max_tokens":        observability.GenAIRequestMaxTokens,
-	"seed":              observability.GenAIRequestSeed,
-	"choice_count":      observability.GenAIRequestChoiceCount,
-	"presence_penalty":  observability.GenAIRequestPresencePenalty,
-	"frequency_penalty": observability.GenAIRequestFrequencyPenalty,
-	"reasoning_level":   observability.GenAIRequestReasoningLevel,
-	"stream":            observability.GenAIRequestStream,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // turnRecord 一次被记录轮次的打开 span 与请求身份。
 // Python: trajectory.py:135-143 _TurnRecord
 type turnRecord struct {
@@ -110,8 +77,33 @@ type identityValue struct {
 	turnNumber *int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// TracerName 本模块 tracer 名。Python: trajectory.py:115
+	TracerName = "openjiuwen.harness_providers.trajectory"
+	// toolItemType 工具 item 类别。Python: trajectory.py:116
+	toolItemType = "tool"
+	// assistantRequestPurpose 助手请求用途。Python: trajectory.py:117
+	assistantRequestPurpose = "assistant"
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// requestParameterAttributes provider 可能陈述的采样参数 → GenAI 属性映射。
+// Python: trajectory.py:119-130
+var requestParameterAttributes = map[string]string{
+	"temperature":       observability.GenAIRequestTemperature,
+	"top_p":             observability.GenAIRequestTopP,
+	"top_k":             observability.GenAIRequestTopK,
+	"max_tokens":        observability.GenAIRequestMaxTokens,
+	"seed":              observability.GenAIRequestSeed,
+	"choice_count":      observability.GenAIRequestChoiceCount,
+	"presence_penalty":  observability.GenAIRequestPresencePenalty,
+	"frequency_penalty": observability.GenAIRequestFrequencyPenalty,
+	"reasoning_level":   observability.GenAIRequestReasoningLevel,
+	"stream":            observability.GenAIRequestStream,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewHarnessTrajectoryRecorder 构造 recorder。
 // Python: trajectory.py:163-193 __init__（ValueError → Go error，偏差 D-15.11-h）
 func NewHarnessTrajectoryRecorder(
@@ -640,6 +632,13 @@ func (r *HarnessTrajectoryRecorder) requestMessages(event *harness_protocol.Mode
 	}
 	return messages
 }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// llmschemaOriginKey / llmschemaOriginExternal 消息来源元数据简写
+// Python: core/foundation/llm/schema/message.py:11,13
+func llmschemaOriginKey() string { return llmschema.OpenjiuwenMessageOriginMetadata }
+
+func llmschemaOriginExternal() string { return llmschema.OpenjiuwenMessageOriginExternalUser }
 
 // markHostInput 标记携带该宿主输入的最后一条 user 消息。
 // Python: trajectory.py:679-692 _mark_host_input

@@ -26,119 +26,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-var (
-	// supportedKindEnum subject kind 可选值。
-	// Python: _SUPPORTED_KIND_ENUM (evolution.py:27)。
-	supportedKindEnum = []string{"skill", "swarm-skill"}
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// EvolutionText 按 language 选择 cn/en 文案。
-// Python: _text (evolution.py:19-20)。
-func EvolutionText(language string, cn string, en string) string {
-	if language == "en" {
-		return en
-	}
-	return cn
-}
-
-// sortedTargetValues target 可选值（派生自 schema，防漂移）。
-// Python: _TARGET_VALUES = list(EVOLUTION_TARGET_VALUES) (evolution.py:15)。
-func sortedTargetValues() []string {
-	return append([]string{}, schema.EvolutionTargetValues...)
-}
-
-// sortedSectionValues 排序后的 section 可选值（派生自 schema，防漂移）。
-// Python: _SECTION_VALUES = sorted(VALID_SECTIONS) (evolution.py:14)。
-func sortedSectionValues() []string { return SortedValidSections() }
-
-// SortedValidSections 返回排序后的 section 全集（测试对拍用）。
-// Python: sorted(VALID_SECTIONS)。
-func SortedValidSections() []string {
-	keys := make([]string, 0, len(schema.ValidSections))
-	for k := range schema.ValidSections {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-// BuildEvolutionSubjectSchema 构建演进 subject 的 JSON schema。
-// Python: build_evolution_subject_schema / _subject_schema (evolution.py:30-57)。
-func BuildEvolutionSubjectSchema(language string) map[string]any {
-	kindDescription := EvolutionText(language,
-		"演进对象类型。可选值：skill（常规技能）、swarm-skill（多智能体团队技能）。",
-		"Evolution subject kind. Allowed values: skill, swarm-skill.")
-	nameDescription := EvolutionText(language, "演进对象名称。", "Evolution subject name.")
-	return map[string]any{
-		"type":        "object",
-		"description": EvolutionText(language, "演进目标对象。", "Evolution target object."),
-		"properties": map[string]any{
-			"kind": map[string]any{
-				"type":        "string",
-				"enum":        append([]string{}, supportedKindEnum...),
-				"description": kindDescription,
-			},
-			"name": map[string]any{
-				"type":        "string",
-				"description": nameDescription,
-			},
-		},
-		"required": []string{"kind", "name"},
-	}
-}
-
-// GetEvolutionToolDescription 查询演进工具描述。
-// Python: get_evolution_tool_description (evolution.py:395-400)。
-func GetEvolutionToolDescription(name string, language string) (string, error) {
-	provider, ok := harnessprompts.GetToolProvider(name)
-	if !ok {
-		return "", fmt.Errorf("Evolution tool '%s' not registered", name)
-	}
-	return provider.GetDescription(language), nil
-}
-
-// GetEvolutionToolInputParams 查询演进工具入参 schema。
-// Python: get_evolution_tool_input_params (evolution.py:403-408)。
-func GetEvolutionToolInputParams(name string, language string) (map[string]any, error) {
-	provider, ok := harnessprompts.GetToolProvider(name)
-	if !ok {
-		return nil, fmt.Errorf("Evolution tool '%s' not registered", name)
-	}
-	return provider.GetInputParams(language), nil
-}
-
-// BuildEvolutionToolCard 由演进自有元数据构建工具卡。
-// Python: build_evolution_tool_card (evolution.py:411-425)——
-// agent_id 非空拼后缀，否则随机 8 位 hex（BuildToolCard 内同规则）。
-func BuildEvolutionToolCard(name string, toolID string, language string, agentID string) (*tool.ToolCard, error) {
-	return harnessprompts.BuildToolCard(name, toolID, language, nil, agentID)
-}
-
-// registerEvolutionProviders 注册六个演进工具元数据提供者。
-// Python: _PROVIDERS/_REGISTRY (evolution.py:384-392)——注册进 harness 全局注册表。
-func registerEvolutionProviders() {
-	harnessprompts.RegisterToolProvider(&PrepareSkillEvolutionReviewMetadataProvider{})
-	harnessprompts.RegisterToolProvider(&EvolveReviewTaskMetadataProvider{})
-	harnessprompts.RegisterToolProvider(&ListSkillExperiencesMetadataProvider{})
-	harnessprompts.RegisterToolProvider(&ReadSkillExperiencesMetadataProvider{})
-	harnessprompts.RegisterToolProvider(&EvolveSkillExperiencesMetadataProvider{})
-	harnessprompts.RegisterToolProvider(&SimplifySkillExperiencesMetadataProvider{})
-}
-
-func init() {
-	registerEvolutionProviders()
-}
-
-// joinValues 逗号连接取值列表。
-// Python: _values (evolution.py:23-24)。
-func joinValues(values []string) string {
-	return strings.Join(values, ", ")
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PrepareSkillEvolutionReviewMetadataProvider 准备演进审查的元数据。
 // Python: PrepareSkillEvolutionReviewMetadataProvider (evolution.py:60-101)。
 type PrepareSkillEvolutionReviewMetadataProvider struct{}
@@ -426,4 +313,116 @@ func (p *SimplifySkillExperiencesMetadataProvider) GetInputParams(language strin
 		},
 		"required": []string{"subject", "actions"},
 	}
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// supportedKindEnum subject kind 可选值。
+	// Python: _SUPPORTED_KIND_ENUM (evolution.py:27)。
+	supportedKindEnum = []string{"skill", "swarm-skill"}
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// EvolutionText 按 language 选择 cn/en 文案。
+// Python: _text (evolution.py:19-20)。
+func EvolutionText(language string, cn string, en string) string {
+	if language == "en" {
+		return en
+	}
+	return cn
+}
+
+// SortedValidSections 返回排序后的 section 全集（测试对拍用）。
+// Python: sorted(VALID_SECTIONS)。
+func SortedValidSections() []string {
+	keys := make([]string, 0, len(schema.ValidSections))
+	for k := range schema.ValidSections {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// BuildEvolutionSubjectSchema 构建演进 subject 的 JSON schema。
+// Python: build_evolution_subject_schema / _subject_schema (evolution.py:30-57)。
+func BuildEvolutionSubjectSchema(language string) map[string]any {
+	kindDescription := EvolutionText(language,
+		"演进对象类型。可选值：skill（常规技能）、swarm-skill（多智能体团队技能）。",
+		"Evolution subject kind. Allowed values: skill, swarm-skill.")
+	nameDescription := EvolutionText(language, "演进对象名称。", "Evolution subject name.")
+	return map[string]any{
+		"type":        "object",
+		"description": EvolutionText(language, "演进目标对象。", "Evolution target object."),
+		"properties": map[string]any{
+			"kind": map[string]any{
+				"type":        "string",
+				"enum":        append([]string{}, supportedKindEnum...),
+				"description": kindDescription,
+			},
+			"name": map[string]any{
+				"type":        "string",
+				"description": nameDescription,
+			},
+		},
+		"required": []string{"kind", "name"},
+	}
+}
+
+// GetEvolutionToolDescription 查询演进工具描述。
+// Python: get_evolution_tool_description (evolution.py:395-400)。
+func GetEvolutionToolDescription(name string, language string) (string, error) {
+	provider, ok := harnessprompts.GetToolProvider(name)
+	if !ok {
+		return "", fmt.Errorf("Evolution tool '%s' not registered", name)
+	}
+	return provider.GetDescription(language), nil
+}
+
+// GetEvolutionToolInputParams 查询演进工具入参 schema。
+// Python: get_evolution_tool_input_params (evolution.py:403-408)。
+func GetEvolutionToolInputParams(name string, language string) (map[string]any, error) {
+	provider, ok := harnessprompts.GetToolProvider(name)
+	if !ok {
+		return nil, fmt.Errorf("Evolution tool '%s' not registered", name)
+	}
+	return provider.GetInputParams(language), nil
+}
+
+// BuildEvolutionToolCard 由演进自有元数据构建工具卡。
+// Python: build_evolution_tool_card (evolution.py:411-425)——
+// agent_id 非空拼后缀，否则随机 8 位 hex（BuildToolCard 内同规则）。
+func BuildEvolutionToolCard(name string, toolID string, language string, agentID string) (*tool.ToolCard, error) {
+	return harnessprompts.BuildToolCard(name, toolID, language, nil, agentID)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// sortedTargetValues target 可选值（派生自 schema，防漂移）。
+// Python: _TARGET_VALUES = list(EVOLUTION_TARGET_VALUES) (evolution.py:15)。
+func sortedTargetValues() []string {
+	return append([]string{}, schema.EvolutionTargetValues...)
+}
+
+// sortedSectionValues 排序后的 section 可选值（派生自 schema，防漂移）。
+// Python: _SECTION_VALUES = sorted(VALID_SECTIONS) (evolution.py:14)。
+func sortedSectionValues() []string { return SortedValidSections() }
+
+// registerEvolutionProviders 注册六个演进工具元数据提供者。
+// Python: _PROVIDERS/_REGISTRY (evolution.py:384-392)——注册进 harness 全局注册表。
+func registerEvolutionProviders() {
+	harnessprompts.RegisterToolProvider(&PrepareSkillEvolutionReviewMetadataProvider{})
+	harnessprompts.RegisterToolProvider(&EvolveReviewTaskMetadataProvider{})
+	harnessprompts.RegisterToolProvider(&ListSkillExperiencesMetadataProvider{})
+	harnessprompts.RegisterToolProvider(&ReadSkillExperiencesMetadataProvider{})
+	harnessprompts.RegisterToolProvider(&EvolveSkillExperiencesMetadataProvider{})
+	harnessprompts.RegisterToolProvider(&SimplifySkillExperiencesMetadataProvider{})
+}
+
+func init() {
+	registerEvolutionProviders()
+}
+
+// joinValues 逗号连接取值列表。
+// Python: _values (evolution.py:23-24)。
+func joinValues(values []string) string {
+	return strings.Join(values, ", ")
 }

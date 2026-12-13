@@ -108,8 +108,33 @@ const (
 		"Do not create a new todo for each file written or each verification command."
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// codeTodoItemProperties todo 条目字段定义（逐字复刻上游 _CODE_TODO_ITEM_PROPERTIES_EN）。
+var codeTodoItemProperties = map[string]any{
+	"id": map[string]any{
+		"type":        "string",
+		"description": "Short semantic task id (e.g. 'backend', 'frontend', 'verify'). Unique within the session.",
+	},
+	"content": map[string]any{
+		"type":        "string",
+		"description": "Brief outcome-based title (phase or deliverable, not a filename).",
+	},
+	"activeForm": map[string]any{
+		"type":        "string",
+		"description": "Present-tense spinner label; keep short.",
+	},
+	"description": map[string]any{
+		"type":        "string",
+		"description": "What this phase achieves; one or two sentences. May mention multiple files.",
+	},
+	"status": map[string]any{
+		"type":        "string",
+		"description": "Task status.",
+		"enum":        []any{"pending", "in_progress", "completed", "cancelled"},
+	},
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CodeTodoCardBuilder 构建 code 模式的 todo 工具卡片。
 // name 取 todo_create/todo_list/todo_get/todo_modify；未知 name 返回 nil，
 // 调用方回落注册表默认文案。
@@ -132,7 +157,6 @@ func CodeTodoCardBuilder(name, toolID, language, agentID string) *tool.ToolCard 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // codeTodoPrompt 返回指定工具的 code 模式描述与 JSON schema。
 // Python: CODE_TODO_TOOL_PROMPTS[name]
 func codeTodoPrompt(name string) (string, map[string]any) {
@@ -230,31 +254,4 @@ func codeTodoPrompt(name string) (string, map[string]any) {
 	default:
 		return "", nil
 	}
-}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// codeTodoItemProperties todo 条目字段定义（逐字复刻上游 _CODE_TODO_ITEM_PROPERTIES_EN）。
-var codeTodoItemProperties = map[string]any{
-	"id": map[string]any{
-		"type":        "string",
-		"description": "Short semantic task id (e.g. 'backend', 'frontend', 'verify'). Unique within the session.",
-	},
-	"content": map[string]any{
-		"type":        "string",
-		"description": "Brief outcome-based title (phase or deliverable, not a filename).",
-	},
-	"activeForm": map[string]any{
-		"type":        "string",
-		"description": "Present-tense spinner label; keep short.",
-	},
-	"description": map[string]any{
-		"type":        "string",
-		"description": "What this phase achieves; one or two sentences. May mention multiple files.",
-	},
-	"status": map[string]any{
-		"type":        "string",
-		"description": "Task status.",
-		"enum":        []any{"pending", "in_progress", "completed", "cancelled"},
-	},
 }

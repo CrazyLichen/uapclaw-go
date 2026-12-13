@@ -145,118 +145,6 @@ type ToolCallInterruptRequest struct {
 	Index int `json:"index"`
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// InterruptKind 中断类型的已知取值。
-// kind 告诉宿主如何呈现一个中断、答案应是什么形状。取值是普通字符串
-// （而非封闭枚举），以便第三方 rail 声明自己的类型；空串表示抛出方未声明。
-// Python: class InterruptKind
-const (
-	// InterruptKindUndeclared 抛出方未声明类型
-	InterruptKindUndeclared = ""
-	// InterruptKindPermission 权限审批
-	InterruptKindPermission = "permission"
-	// InterruptKindConfirm 确认
-	InterruptKindConfirm = "confirm"
-	// InterruptKindAskUser 向用户反问
-	InterruptKindAskUser = "ask_user"
-	// InterruptKindSkillEvolutionApproval 技能演化审批
-	InterruptKindSkillEvolutionApproval = "skill_evolution_approval"
-	// InterruptKindTeamToolApproval 团队工具审批
-	InterruptKindTeamToolApproval = "team_tool_approval"
-	// InterruptKindClientTool 客户端工具调用
-	InterruptKindClientTool = "client_tool"
-)
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// ClientToolInterruptOwner 能力管理器为客户端工具抛出的中断的 owner 键。
-// Python: CLIENT_TOOL_INTERRUPT_OWNER = "openjiuwen.client_tool"
-const ClientToolInterruptOwner = "openjiuwen.client_tool"
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// InterruptKindOf 返回中断类型，未声明时返回空串。
-// 字段存在之前持久化的技能演化审批数据把 kind 只存在 metadata["interrupt_kind"]
-// 里，此处兼容该历史形态。
-// Python: interrupt_kind_of(request)
-func InterruptKindOf(request *InterruptRequest) string {
-	if request == nil {
-		return InterruptKindUndeclared
-	}
-	if request.InterruptKind != "" {
-		return request.InterruptKind
-	}
-	if request.Metadata != nil {
-		if kind, ok := request.Metadata["interrupt_kind"].(string); ok {
-			return kind
-		}
-	}
-	return InterruptKindUndeclared
-}
-
-// NewToolCallInterruptRequest 从 InterruptRequester 和 ToolCall 创建 ToolCallInterruptRequest。
-// Python: ToolCallInterruptRequest.from_tool_call(request, tool_call)
-// request 参数接受 InterruptRequester 接口，支持传入子类（如 AskUserRequest），
-// 子类扩展字段通过接口多态保留在 Request 字段中。
-func NewToolCallInterruptRequest(request InterruptRequester, toolCall *llmschema.ToolCall) *ToolCallInterruptRequest {
-	return &ToolCallInterruptRequest{
-		Request:    request,
-		ToolName:   toolCall.Name,
-		ToolCallID: toolCall.ID,
-		ToolArgs:   toolCall.Arguments,
-		Index:      toolCall.Index,
-	}
-}
-
-// NewInterruptID 生成一个全局唯一的中断 ID。
-// Python: new_interrupt_id() -> f"intr_{uuid.uuid4().hex}"
-func NewInterruptID() string {
-	return "intr_" + uuid.NewString()
-}
-
-// IssueInterruptID 给挂在 toolCallID 上的中断就地分配 ID。
-// 中断处理器对每个从暂停调用收集到的中断调用它。unanswered 把每个调用映射到
-// 「本次恢复在该调用上留下的未答中断」的 (owner, interrupt_id)：
-// 若同一 owner 的上一轮中断仍未答，则新中断沿用那个 id——这样宿主分批回答
-// 并行调用时手里的 id 一直有效，即使 rail 这次问的是不同的问题；
-// 其余中断一律分配新 id。
-// Python: issue_interrupt_id(request, tool_call_id, unanswered)
-func IssueInterruptID(
-	request *InterruptRequest,
-	toolCallID string,
-	unanswered map[string]AnswerOwnerAndID,
-) {
-	if request == nil {
-		return
-	}
-	previous, ok := unanswered[toolCallID]
-	if ok && previous.Owner == request.InterruptOwner {
-		request.InterruptID = previous.InterruptID
-		return
-	}
-	request.InterruptID = NewInterruptID()
-}
-
-// IssueInterruptRequesterID 对任意 InterruptRequester 实现就地发号。
-// Python: issue_interrupt_id(request, tool_call_id, unanswered)（handler.py）——
-// 任意子类经基类属性多态发号；Go 经接口方法等价实现。
-func IssueInterruptRequesterID(
-	request InterruptRequester,
-	toolCallID string,
-	unanswered map[string]AnswerOwnerAndID,
-) {
-	if request == nil {
-		return
-	}
-	previous, ok := unanswered[toolCallID]
-	if ok && previous.Owner == request.GetInterruptOwner() {
-		request.SetInterruptID(previous.InterruptID)
-		return
-	}
-	request.SetInterruptID(NewInterruptID())
-}
-
 // AnswerOwnerAndID 上一轮未答中断的归属信息。
 // Python: _Unanswered 的 value 形态 Tuple[str, str]（owner, interrupt_id）
 type AnswerOwnerAndID struct {
@@ -390,4 +278,112 @@ func (r *ToolCallInterruptRequest) SetInterruptOwner(owner string) {
 	if r.Request != nil {
 		r.Request.SetInterruptOwner(owner)
 	}
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// InterruptKind 中断类型的已知取值。
+// kind 告诉宿主如何呈现一个中断、答案应是什么形状。取值是普通字符串
+// （而非封闭枚举），以便第三方 rail 声明自己的类型；空串表示抛出方未声明。
+// Python: class InterruptKind
+const (
+	// InterruptKindUndeclared 抛出方未声明类型
+	InterruptKindUndeclared = ""
+	// InterruptKindPermission 权限审批
+	InterruptKindPermission = "permission"
+	// InterruptKindConfirm 确认
+	InterruptKindConfirm = "confirm"
+	// InterruptKindAskUser 向用户反问
+	InterruptKindAskUser = "ask_user"
+	// InterruptKindSkillEvolutionApproval 技能演化审批
+	InterruptKindSkillEvolutionApproval = "skill_evolution_approval"
+	// InterruptKindTeamToolApproval 团队工具审批
+	InterruptKindTeamToolApproval = "team_tool_approval"
+	// InterruptKindClientTool 客户端工具调用
+	InterruptKindClientTool = "client_tool"
+)
+
+// ClientToolInterruptOwner 能力管理器为客户端工具抛出的中断的 owner 键。
+// Python: CLIENT_TOOL_INTERRUPT_OWNER = "openjiuwen.client_tool"
+const ClientToolInterruptOwner = "openjiuwen.client_tool"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// InterruptKindOf 返回中断类型，未声明时返回空串。
+// 字段存在之前持久化的技能演化审批数据把 kind 只存在 metadata["interrupt_kind"]
+// 里，此处兼容该历史形态。
+// Python: interrupt_kind_of(request)
+func InterruptKindOf(request *InterruptRequest) string {
+	if request == nil {
+		return InterruptKindUndeclared
+	}
+	if request.InterruptKind != "" {
+		return request.InterruptKind
+	}
+	if request.Metadata != nil {
+		if kind, ok := request.Metadata["interrupt_kind"].(string); ok {
+			return kind
+		}
+	}
+	return InterruptKindUndeclared
+}
+
+// NewToolCallInterruptRequest 从 InterruptRequester 和 ToolCall 创建 ToolCallInterruptRequest。
+// Python: ToolCallInterruptRequest.from_tool_call(request, tool_call)
+// request 参数接受 InterruptRequester 接口，支持传入子类（如 AskUserRequest），
+// 子类扩展字段通过接口多态保留在 Request 字段中。
+func NewToolCallInterruptRequest(request InterruptRequester, toolCall *llmschema.ToolCall) *ToolCallInterruptRequest {
+	return &ToolCallInterruptRequest{
+		Request:    request,
+		ToolName:   toolCall.Name,
+		ToolCallID: toolCall.ID,
+		ToolArgs:   toolCall.Arguments,
+		Index:      toolCall.Index,
+	}
+}
+
+// NewInterruptID 生成一个全局唯一的中断 ID。
+// Python: new_interrupt_id() -> f"intr_{uuid.uuid4().hex}"
+func NewInterruptID() string {
+	return "intr_" + uuid.NewString()
+}
+
+// IssueInterruptID 给挂在 toolCallID 上的中断就地分配 ID。
+// 中断处理器对每个从暂停调用收集到的中断调用它。unanswered 把每个调用映射到
+// 「本次恢复在该调用上留下的未答中断」的 (owner, interrupt_id)：
+// 若同一 owner 的上一轮中断仍未答，则新中断沿用那个 id——这样宿主分批回答
+// 并行调用时手里的 id 一直有效，即使 rail 这次问的是不同的问题；
+// 其余中断一律分配新 id。
+// Python: issue_interrupt_id(request, tool_call_id, unanswered)
+func IssueInterruptID(
+	request *InterruptRequest,
+	toolCallID string,
+	unanswered map[string]AnswerOwnerAndID,
+) {
+	if request == nil {
+		return
+	}
+	previous, ok := unanswered[toolCallID]
+	if ok && previous.Owner == request.InterruptOwner {
+		request.InterruptID = previous.InterruptID
+		return
+	}
+	request.InterruptID = NewInterruptID()
+}
+
+// IssueInterruptRequesterID 对任意 InterruptRequester 实现就地发号。
+// Python: issue_interrupt_id(request, tool_call_id, unanswered)（handler.py）——
+// 任意子类经基类属性多态发号；Go 经接口方法等价实现。
+func IssueInterruptRequesterID(
+	request InterruptRequester,
+	toolCallID string,
+	unanswered map[string]AnswerOwnerAndID,
+) {
+	if request == nil {
+		return
+	}
+	previous, ok := unanswered[toolCallID]
+	if ok && previous.Owner == request.GetInterruptOwner() {
+		request.SetInterruptID(previous.InterruptID)
+		return
+	}
+	request.SetInterruptID(NewInterruptID())
 }

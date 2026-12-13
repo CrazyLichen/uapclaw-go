@@ -26,9 +26,6 @@ type requestConfig struct {
 	body string
 }
 
-// RequestOption 请求选项函数
-type RequestOption func(*requestConfig)
-
 // httpResponse HTTP 响应封装
 type httpResponse struct {
 	// statusCode HTTP 状态码
@@ -45,8 +42,11 @@ type httpResponse struct {
 	finalURL string
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// RequestOption 请求选项函数
+type RequestOption func(*requestConfig)
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // httpRequest 统一 HTTP 请求，支持代理、重试、SSL 跳过验证
 // Python: _http_request() (web_tools.py L181-200)
 func httpRequest(method, reqURL string, opts ...RequestOption) (*httpResponse, error) {

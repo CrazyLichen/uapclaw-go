@@ -24,12 +24,24 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ModelsValidateLLMError 探活失败（Python HTTP 语义 LLM_ERROR）。
+type ModelsValidateLLMError struct{ Message string }
+
+// Error 实现 error 接口。
+func (e *ModelsValidateLLMError) Error() string { return e.Message }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// probeInvoke 探活单次尝试（Python: :750-776 max_tokens=3 失败回退 16 的单步）。
+type probeInvoker func(ctx context.Context, maxTokens int) error
+
+// ──────────────────────────── 常量 ────────────────────────────
 // DefaultContextWindowTokens 默认上下文窗口（Python: context_window.py:11）。
 const DefaultContextWindowTokens = 256 * 1024
 
 // MaxContextWindowTokens 上限（Python: context_window.py:12）。
 const MaxContextWindowTokens = int64(1)<<53 - 1
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // contextWindowPattern 数量 + 可选单位（Python: context_window.py:13-16）。
 var contextWindowPattern = regexp.MustCompile(`(?i)^([0-9]+(?:\.[0-9]+)?)\s*(tokens?|k(?:i?b)?|m(?:i?b)?)?$`)
 
@@ -45,8 +57,13 @@ var contextWindowUnitMultipliers = map[string]float64{
 	"mib":    1024 * 1024,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// envVarPlaceholderPattern env 占位符（Python _ENV_VAR_PLACEHOLDER_RE）。
+var envVarPlaceholderPattern = regexp.MustCompile(`^\$\{[^}]*\}`)
 
+// errEmptyModelResponse 空响应（Python "模型返回空响应"）。
+var errEmptyModelResponse = fmt.Errorf("模型返回空响应")
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ReasoningLevelDisplay 存储的 reasoning_level 规范化为展示串
 // （Python: models_handlers.py:110 reasoning_level_display）。
 // 旧 YAML 裸 on/off 会被 YAML 1.1 解析成布尔——映射回字符串，
@@ -108,47 +125,6 @@ func ParsePositiveInt(value any) int {
 		return int(result)
 	}
 	return 0
-}
-
-// parsePositiveIntOr 便捷：解析失败回 fallback。
-func parsePositiveIntOr(value any, fallback int) int {
-	if n := ParsePositiveInt(value); n > 0 {
-		return n
-	}
-	return fallback
-}
-
-// ──────────────────────────── replace_all 装配（Python models_handlers.py:497-660） ────────────────────────────
-
-// normalizeProviderValue provider 名归一（Python :130 normalize_provider_value）。
-func normalizeProviderValue(value string) string {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return ""
-	}
-	// Python: 尝试按 ProviderType 枚举名/值归一；未知值原样返回
-	for _, p := range AvailableModelProviders() {
-		if strings.EqualFold(trimmed, p) {
-			return p
-		}
-	}
-	return trimmed
-}
-
-// isOpenAIAccountProvider OAuth 账号 provider（Python :584 注释：OpenAIAccount
-// 用 core OAuth token store，不携带用户输入的 api_key）。
-func isOpenAIAccountProvider(provider string) bool {
-	return provider == "OpenAIAccount"
-}
-
-// effectiveEndpointProfile 端点方言推断（Python effective_endpoint_profile；
-// 前端未传时按 api_base host 推断已知自建网关方言）。缺口 ⤵️：host 推断表
-// 随 vendor 域回填，本批透传显式值、未传回空串。
-func effectiveEndpointProfile(apiBase string, explicit any) string {
-	if s, ok := explicit.(string); ok && strings.TrimSpace(s) != "" {
-		return strings.TrimSpace(s)
-	}
-	return ""
 }
 
 // buildModelsDefaultsFromFrontend 解析/校验/合成 models.defaults 新值
@@ -283,6 +259,223 @@ func BuildModelsDefaultsFromFrontend(rawModels any, cryptoProv crypto.CryptoProv
 	}
 	resolvedDefaults := config.GetDefaultModels(rawCfg)
 	return inferIsDefault(mergeModelsForReplaceAll(parsed, rawDefaults, resolvedDefaults, cryptoProv)), nil
+}
+
+// ReplaceModelsDefaults 写回 models.defaults（Python update_default_models_in_config；
+// SetRoundTrip 保注释路径）。
+func ReplaceModelsDefaults(modelsMap any) error {
+	cfgMgr, err := config.New("")
+	if err != nil {
+		return fmt.Errorf("创建配置管理器失败: %w", err)
+	}
+	if _, err := cfgMgr.Load(); err != nil {
+		return fmt.Errorf("加载配置失败: %w", err)
+	}
+	if err := cfgMgr.SetRoundTrip("models.defaults", modelsMap); err != nil {
+		return fmt.Errorf("写入 models.defaults 失败: %w", err)
+	}
+	return nil
+}
+
+// isLoginModel 登录模型判定（23.4d 偏差 E-4 接缝：source 标记）。
+// isLoginModelUsagePlaceholder（Python model_catalog.py:152 is_login_model；E-4 接缝）。
+func IsLoginModel(entry map[string]any) bool {
+	source, _ := entry["source"].(string)
+	return strings.Contains(source, "login")
+}
+
+// ModelsListPayload models.list payload（Python: models_handlers.py:803
+// models_list_handler：{models, model_groups, active_model}）。
+func ModelsListPayload(cfg map[string]any) map[string]any {
+	rows := modelsListRows(cfg)
+	activeModel := ""
+	if len(rows) > 0 {
+		activeModel = orString(rows[0]["model_name"])
+	}
+	catalog := common.NewModelCatalog(cfg)
+	return map[string]any{
+		"models":       rows,
+		"model_groups": catalog.ListPublicGroups(),
+		"active_model": activeModel,
+	}
+}
+
+// ModelsValidate 探活草稿模型（Python: config_validate_model_handler :667）。
+// 返回 payload；入参非法回 *ConfigPanelBadRequest，探活失败回 *ModelsValidateLLMError。
+func ModelsValidate(ctx context.Context, params map[string]any) (map[string]any, error) {
+	infimum, supremum := 3, 16
+	apiBase := strings.TrimSpace(orString(params["api_base"]))
+	apiKey := strings.TrimSpace(orString(params["api_key"]))
+	model := strings.TrimSpace(orString(params["model"]))
+	modelProvider := strings.TrimSpace(orString(params["model_provider"]))
+	needsAPIKey := modelProvider != "OpenAIAccount"
+	if apiBase == "" || model == "" || modelProvider == "" || (needsAPIKey && apiKey == "") {
+		return nil, &ConfigPanelBadRequest{
+			Message: "api_base, model, model_provider, and api_key for non-OAuth providers are required",
+		}
+	}
+	if !IsAvailableProvider(modelProvider) {
+		return nil, &ConfigPanelBadRequest{
+			Message: fmt.Sprintf("Model provider must be one of: %v", AvailableModelProviders()),
+		}
+	}
+	apiBase = strings.TrimRight(apiBase, "/")
+	verifySSL := false
+	if v, ok := params["verify_ssl"].(bool); ok {
+		verifySSL = v
+	}
+	// Python: build_probe_model_client_config（models_handlers.py:289-330）——
+	// 探测预算（client_id / timeout / max_retries）最后固定，不被表单草稿污染
+	clientConfig := &llmSchema.ModelClientConfig{
+		ClientID:       "config-validate",
+		ClientProvider: modelProvider,
+		APIKey:         apiKey,
+		APIBase:        apiBase,
+		Timeout:        25.0,
+		MaxRetries:     0,
+		VerifySSL:      verifySSL,
+	}
+	invoke := func(ctx context.Context, maxTokens int) error {
+		modelConfig := llmSchema.NewModelRequestConfig()
+		modelConfig.ModelName = model
+		modelConfig.MaxTokens = &maxTokens
+		zero := 0.0
+		modelConfig.Temperature = &zero
+		modelInst, err := llm.NewModel(clientConfig, modelConfig)
+		if err != nil {
+			return err
+		}
+		messages := model_clients.NewMessagesParam(llmSchema.NewUserMessage("Hi"))
+		resp, err := modelInst.Invoke(ctx, messages)
+		if err != nil {
+			return err
+		}
+		if resp == nil || resp.Content.Text() == "" {
+			return errEmptyModelResponse
+		}
+		return nil
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var lastErr error
+	for _, bound := range []int{infimum, supremum} {
+		lastErr = invoke(probeCtx, bound)
+		if lastErr == nil {
+			return map[string]any{"ok": true, "model_provider": modelProvider}, nil
+		}
+	}
+	return nil, &ModelsValidateLLMError{Message: lastErr.Error()}
+}
+
+// ApplyModelsDefaultsFromSaveAll config.save_all 携带 models 列表时的整体替换段
+// （复用 ModelsReplaceAll 的 build + 四连归一/校验 + SetRoundTrip 写回，但不触发
+// reload——reload 由 handle_config 的 changeSet 统一级联，scope 经 YAMLUpdated
+// 追加 "models.defaults" 推导为 model）。
+func ApplyModelsDefaultsFromSaveAll(ctx context.Context, params map[string]any, cryptoProv crypto.CryptoProvider) error {
+	newModels, err := BuildModelsDefaultsFromFrontend(params["models"], cryptoProv)
+	if err != nil {
+		return err
+	}
+	candidate := ReadRawConfig()
+	modelsMap, _ := candidate["models"].(map[string]any)
+	if modelsMap == nil {
+		modelsMap = map[string]any{}
+	}
+	modelsMap["defaults"] = newModels
+	candidate["models"] = modelsMap
+	common.RecoverExistingModelFields(candidate)
+	common.NormalizeLegacyModelNulls(candidate)
+	common.EnsureModelBusinessIDs(candidate)
+	if err := common.RaiseIfInvalid(candidate); err != nil {
+		return err
+	}
+	if err := ReplaceModelsDefaults(newModels); err != nil {
+		return &ConfigPanelInternalError{Message: "failed to update models.defaults"}
+	}
+	return nil
+}
+
+// ModelsReplaceAll 整体替换 models.defaults（Python: models_replace_all_handler
+// :911：build → 四连归一/校验 → SetRoundTrip 写回 → reload（models.defaults →
+// model scope，force）。reload 回调由调用方注入（server 侧 AgentManager 直调，
+// 对齐 Python _apply_models_change 的 on_config_saved/agent_client 双态）。
+func ModelsReplaceAll(ctx context.Context, params map[string]any, cryptoProv crypto.CryptoProvider, reload func() error) (map[string]any, error) {
+	newModels, err := BuildModelsDefaultsFromFrontend(params["models"], cryptoProv)
+	if err != nil {
+		return nil, err
+	}
+	// Python: candidate 合成 + 四连归一/校验（:925-930）
+	candidate := ReadRawConfig()
+	modelsMap, _ := candidate["models"].(map[string]any)
+	if modelsMap == nil {
+		modelsMap = map[string]any{}
+	}
+	modelsMap["defaults"] = newModels
+	candidate["models"] = modelsMap
+	common.RecoverExistingModelFields(candidate)
+	common.NormalizeLegacyModelNulls(candidate)
+	common.EnsureModelBusinessIDs(candidate)
+	if err := common.RaiseIfInvalid(candidate); err != nil {
+		return nil, err
+	}
+	// Python: update_default_models_in_config（SetRoundTrip 保注释写回）
+	// 写回 defaults 列表（ApplyModelsDefaultsFromSaveAll 同款）——传整个 models
+	// map 会在 models.defaults 路径写出 defaults 双重嵌套（2026-12-06 定性：
+	// d4248fb82 修 save_all 时漏了 replace_all 本体，集成 TestWriteModelTokens_
+	// RoundTrip YAML 实证 models.defaults.defaults）
+	if err := ReplaceModelsDefaults(newModels); err != nil {
+		return nil, &ConfigPanelInternalError{Message: "failed to update models.defaults"}
+	}
+	// Python: _apply_models_change(changed_keys=["models.defaults"], force=True)
+	if reload != nil {
+		if err := reload(); err != nil {
+			logger.Warn(logComponentConfigPanel).Err(err).Msg("models.replace_all reload failed")
+		}
+	}
+	return map[string]any{
+		"count":                   len(newModels),
+		"applied_without_restart": true,
+	}, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// parsePositiveIntOr 便捷：解析失败回 fallback。
+func parsePositiveIntOr(value any, fallback int) int {
+	if n := ParsePositiveInt(value); n > 0 {
+		return n
+	}
+	return fallback
+}
+
+// normalizeProviderValue provider 名归一（Python :130 normalize_provider_value）。
+func normalizeProviderValue(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return ""
+	}
+	// Python: 尝试按 ProviderType 枚举名/值归一；未知值原样返回
+	for _, p := range AvailableModelProviders() {
+		if strings.EqualFold(trimmed, p) {
+			return p
+		}
+	}
+	return trimmed
+}
+
+// isOpenAIAccountProvider OAuth 账号 provider（Python :584 注释：OpenAIAccount
+// 用 core OAuth token store，不携带用户输入的 api_key）。
+func isOpenAIAccountProvider(provider string) bool {
+	return provider == "OpenAIAccount"
+}
+
+// effectiveEndpointProfile 端点方言推断（Python effective_endpoint_profile；
+// 前端未传时按 api_base host 推断已知自建网关方言）。缺口 ⤵️：host 推断表
+// 随 vendor 域回填，本批透传显式值、未传回空串。
+func effectiveEndpointProfile(apiBase string, explicit any) string {
+	if s, ok := explicit.(string); ok && strings.TrimSpace(s) != "" {
+		return strings.TrimSpace(s)
+	}
+	return ""
 }
 
 // mergeModelsForReplaceAll 前端草稿与持久化 YAML 合并（Python :337
@@ -462,27 +655,6 @@ func keyExists(m map[string]any, key string) bool {
 	return ok
 }
 
-// ReplaceModelsDefaults 写回 models.defaults（Python update_default_models_in_config；
-// SetRoundTrip 保注释路径）。
-func ReplaceModelsDefaults(modelsMap any) error {
-	cfgMgr, err := config.New("")
-	if err != nil {
-		return fmt.Errorf("创建配置管理器失败: %w", err)
-	}
-	if _, err := cfgMgr.Load(); err != nil {
-		return fmt.Errorf("加载配置失败: %w", err)
-	}
-	if err := cfgMgr.SetRoundTrip("models.defaults", modelsMap); err != nil {
-		return fmt.Errorf("写入 models.defaults 失败: %w", err)
-	}
-	return nil
-}
-
-// ──────────────────────────── 非导出助手（Python models_handlers.py 顶部工具） ────────────────────────────
-
-// envVarPlaceholderPattern env 占位符（Python _ENV_VAR_PLACEHOLDER_RE）。
-var envVarPlaceholderPattern = regexp.MustCompile(`^\$\{[^}]*\}`)
-
 // isEnvVarPlaceholder 占位符判定。
 func isEnvVarPlaceholder(value any) bool {
 	s, ok := value.(string)
@@ -514,13 +686,6 @@ func valuesMatch(parsedVal, resolvedVal any) bool {
 		rs = fmt.Sprintf("%v", resolvedVal)
 	}
 	return ps == rs
-}
-
-// isLoginModel 登录模型判定（23.4d 偏差 E-4 接缝：source 标记）。
-// isLoginModelUsagePlaceholder（Python model_catalog.py:152 is_login_model；E-4 接缝）。
-func IsLoginModel(entry map[string]any) bool {
-	source, _ := entry["source"].(string)
-	return strings.Contains(source, "login")
 }
 
 // orString any→string（nil 回空）。
@@ -571,8 +736,6 @@ func deepCopyAny(v any) any {
 	}
 	return v
 }
-
-// ──────────────────────────── 三方法主处理器（Python models_handlers.py:667/:803/:911） ────────────────────────────
 
 // modelsListRows 序列化 defaults + zen 追加（Python: models_list_handler :815-878）。
 func modelsListRows(cfg map[string]any) []map[string]any {
@@ -645,170 +808,4 @@ func modelsListRows(cfg map[string]any) []map[string]any {
 		existing[name] = true
 	}
 	return result
-}
-
-// ModelsListPayload models.list payload（Python: models_handlers.py:803
-// models_list_handler：{models, model_groups, active_model}）。
-func ModelsListPayload(cfg map[string]any) map[string]any {
-	rows := modelsListRows(cfg)
-	activeModel := ""
-	if len(rows) > 0 {
-		activeModel = orString(rows[0]["model_name"])
-	}
-	catalog := common.NewModelCatalog(cfg)
-	return map[string]any{
-		"models":       rows,
-		"model_groups": catalog.ListPublicGroups(),
-		"active_model": activeModel,
-	}
-}
-
-// probeInvoke 探活单次尝试（Python: :750-776 max_tokens=3 失败回退 16 的单步）。
-type probeInvoker func(ctx context.Context, maxTokens int) error
-
-// ModelsValidate 探活草稿模型（Python: config_validate_model_handler :667）。
-// 返回 payload；入参非法回 *ConfigPanelBadRequest，探活失败回 *ModelsValidateLLMError。
-func ModelsValidate(ctx context.Context, params map[string]any) (map[string]any, error) {
-	infimum, supremum := 3, 16
-	apiBase := strings.TrimSpace(orString(params["api_base"]))
-	apiKey := strings.TrimSpace(orString(params["api_key"]))
-	model := strings.TrimSpace(orString(params["model"]))
-	modelProvider := strings.TrimSpace(orString(params["model_provider"]))
-	needsAPIKey := modelProvider != "OpenAIAccount"
-	if apiBase == "" || model == "" || modelProvider == "" || (needsAPIKey && apiKey == "") {
-		return nil, &ConfigPanelBadRequest{
-			Message: "api_base, model, model_provider, and api_key for non-OAuth providers are required",
-		}
-	}
-	if !IsAvailableProvider(modelProvider) {
-		return nil, &ConfigPanelBadRequest{
-			Message: fmt.Sprintf("Model provider must be one of: %v", AvailableModelProviders()),
-		}
-	}
-	apiBase = strings.TrimRight(apiBase, "/")
-	verifySSL := false
-	if v, ok := params["verify_ssl"].(bool); ok {
-		verifySSL = v
-	}
-	// Python: build_probe_model_client_config（models_handlers.py:289-330）——
-	// 探测预算（client_id / timeout / max_retries）最后固定，不被表单草稿污染
-	clientConfig := &llmSchema.ModelClientConfig{
-		ClientID:       "config-validate",
-		ClientProvider: modelProvider,
-		APIKey:         apiKey,
-		APIBase:        apiBase,
-		Timeout:        25.0,
-		MaxRetries:     0,
-		VerifySSL:      verifySSL,
-	}
-	invoke := func(ctx context.Context, maxTokens int) error {
-		modelConfig := llmSchema.NewModelRequestConfig()
-		modelConfig.ModelName = model
-		modelConfig.MaxTokens = &maxTokens
-		zero := 0.0
-		modelConfig.Temperature = &zero
-		modelInst, err := llm.NewModel(clientConfig, modelConfig)
-		if err != nil {
-			return err
-		}
-		messages := model_clients.NewMessagesParam(llmSchema.NewUserMessage("Hi"))
-		resp, err := modelInst.Invoke(ctx, messages)
-		if err != nil {
-			return err
-		}
-		if resp == nil || resp.Content.Text() == "" {
-			return errEmptyModelResponse
-		}
-		return nil
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	var lastErr error
-	for _, bound := range []int{infimum, supremum} {
-		lastErr = invoke(probeCtx, bound)
-		if lastErr == nil {
-			return map[string]any{"ok": true, "model_provider": modelProvider}, nil
-		}
-	}
-	return nil, &ModelsValidateLLMError{Message: lastErr.Error()}
-}
-
-// errEmptyModelResponse 空响应（Python "模型返回空响应"）。
-var errEmptyModelResponse = fmt.Errorf("模型返回空响应")
-
-// ModelsValidateLLMError 探活失败（Python HTTP 语义 LLM_ERROR）。
-type ModelsValidateLLMError struct{ Message string }
-
-// Error 实现 error 接口。
-func (e *ModelsValidateLLMError) Error() string { return e.Message }
-
-// ApplyModelsDefaultsFromSaveAll config.save_all 携带 models 列表时的整体替换段
-// （复用 ModelsReplaceAll 的 build + 四连归一/校验 + SetRoundTrip 写回，但不触发
-// reload——reload 由 handle_config 的 changeSet 统一级联，scope 经 YAMLUpdated
-// 追加 "models.defaults" 推导为 model）。
-func ApplyModelsDefaultsFromSaveAll(ctx context.Context, params map[string]any, cryptoProv crypto.CryptoProvider) error {
-	newModels, err := BuildModelsDefaultsFromFrontend(params["models"], cryptoProv)
-	if err != nil {
-		return err
-	}
-	candidate := ReadRawConfig()
-	modelsMap, _ := candidate["models"].(map[string]any)
-	if modelsMap == nil {
-		modelsMap = map[string]any{}
-	}
-	modelsMap["defaults"] = newModels
-	candidate["models"] = modelsMap
-	common.RecoverExistingModelFields(candidate)
-	common.NormalizeLegacyModelNulls(candidate)
-	common.EnsureModelBusinessIDs(candidate)
-	if err := common.RaiseIfInvalid(candidate); err != nil {
-		return err
-	}
-	if err := ReplaceModelsDefaults(newModels); err != nil {
-		return &ConfigPanelInternalError{Message: "failed to update models.defaults"}
-	}
-	return nil
-}
-
-// ModelsReplaceAll 整体替换 models.defaults（Python: models_replace_all_handler
-// :911：build → 四连归一/校验 → SetRoundTrip 写回 → reload（models.defaults →
-// model scope，force）。reload 回调由调用方注入（server 侧 AgentManager 直调，
-// 对齐 Python _apply_models_change 的 on_config_saved/agent_client 双态）。
-func ModelsReplaceAll(ctx context.Context, params map[string]any, cryptoProv crypto.CryptoProvider, reload func() error) (map[string]any, error) {
-	newModels, err := BuildModelsDefaultsFromFrontend(params["models"], cryptoProv)
-	if err != nil {
-		return nil, err
-	}
-	// Python: candidate 合成 + 四连归一/校验（:925-930）
-	candidate := ReadRawConfig()
-	modelsMap, _ := candidate["models"].(map[string]any)
-	if modelsMap == nil {
-		modelsMap = map[string]any{}
-	}
-	modelsMap["defaults"] = newModels
-	candidate["models"] = modelsMap
-	common.RecoverExistingModelFields(candidate)
-	common.NormalizeLegacyModelNulls(candidate)
-	common.EnsureModelBusinessIDs(candidate)
-	if err := common.RaiseIfInvalid(candidate); err != nil {
-		return nil, err
-	}
-	// Python: update_default_models_in_config（SetRoundTrip 保注释写回）
-	// 写回 defaults 列表（ApplyModelsDefaultsFromSaveAll 同款）——传整个 models
-	// map 会在 models.defaults 路径写出 defaults 双重嵌套（2026-12-06 定性：
-	// d4248fb82 修 save_all 时漏了 replace_all 本体，集成 TestWriteModelTokens_
-	// RoundTrip YAML 实证 models.defaults.defaults）
-	if err := ReplaceModelsDefaults(newModels); err != nil {
-		return nil, &ConfigPanelInternalError{Message: "failed to update models.defaults"}
-	}
-	// Python: _apply_models_change(changed_keys=["models.defaults"], force=True)
-	if reload != nil {
-		if err := reload(); err != nil {
-			logger.Warn(logComponentConfigPanel).Err(err).Msg("models.replace_all reload failed")
-		}
-	}
-	return map[string]any{
-		"count":                   len(newModels),
-		"applied_without_restart": true,
-	}, nil
 }

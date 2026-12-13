@@ -30,14 +30,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 )
 
-// logComponent 组件级日志常量。
-const logComponent = logger.ComponentAgentCore
-
-// clientName 注册名（Python: :441 __client_name__ = "intelli_router"）。
-const clientName = "intelli_router"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // IntelliRouterModelClient 包装 ReliableRouter 的模型客户端。
 // Python: intelli_router_model_client.py:434-460 IntelliRouterModelClient
 type IntelliRouterModelClient struct {
@@ -51,8 +43,40 @@ type IntelliRouterModelClient struct {
 	routerKey string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// reliableRouterView routing.RouterView 实现。
+type reliableRouterView struct {
+	r *llmrouter.ReliableRouter
+}
 
+func (v *reliableRouterView) Deployments() []*intelliroutercore.Deployment { return v.r.Deployments }
+func (v *reliableRouterView) ModelGroupID() string                         { return derefStr(v.r.ModelGroupID) }
+func (v *reliableRouterView) PinnedRouteTag() string {
+	if v.r.Strategy == nil {
+		return ""
+	}
+	if tf, ok := v.r.Strategy.(*strategy.TagFiltered); ok {
+		return derefStr(tf.FallbackTag)
+	}
+	return ""
+}
+func (v *reliableRouterView) State() *intelliroutercore.LocalRouterState { return v.r.State }
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件级日志常量。
+const logComponent = logger.ComponentAgentCore
+
+// clientName 注册名（Python: :441 __client_name__ = "intelli_router"）。
+const clientName = "intelli_router"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// generationSupport 生成能力支持表。
+// Python: intelli_router_model_client.py:219-222 _GENERATION_SUPPORT
+// （dashscope 支持 image/speech/video；其余 provider 均不支持）。
+var generationSupport = map[string]map[string]struct{}{
+	"dashscope": {"image": {}, "speech": {}, "video": {}},
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewIntelliRouterModelClient 创建客户端。
 // Python: intelli_router_model_client.py:443-459 __init__
 func NewIntelliRouterModelClient(
@@ -348,6 +372,7 @@ func (c *IntelliRouterModelClient) toOwAssistantMessage(msg *intelliroutertypes.
 	return out, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // toOwChunk intelli_router chunk → openjiuwen chunk（静态方法口径）。
 // Python: intelli_router_model_client.py:963-988 _to_ow_chunk
 func toOwChunk(chunk intelliroutertypes.AssistantMessageChunk) *llmschema.AssistantMessageChunk {
@@ -514,31 +539,6 @@ func routerViewOf(r *llmrouter.ReliableRouter) routing.RouterView {
 	return &reliableRouterView{r: r}
 }
 
-// reliableRouterView routing.RouterView 实现。
-type reliableRouterView struct {
-	r *llmrouter.ReliableRouter
-}
-
-func (v *reliableRouterView) Deployments() []*intelliroutercore.Deployment { return v.r.Deployments }
-func (v *reliableRouterView) ModelGroupID() string                         { return derefStr(v.r.ModelGroupID) }
-func (v *reliableRouterView) PinnedRouteTag() string {
-	if v.r.Strategy == nil {
-		return ""
-	}
-	if tf, ok := v.r.Strategy.(*strategy.TagFiltered); ok {
-		return derefStr(tf.FallbackTag)
-	}
-	return ""
-}
-func (v *reliableRouterView) State() *intelliroutercore.LocalRouterState { return v.r.State }
-
-// generationSupport 生成能力支持表。
-// Python: intelli_router_model_client.py:219-222 _GENERATION_SUPPORT
-// （dashscope 支持 image/speech/video；其余 provider 均不支持）。
-var generationSupport = map[string]map[string]struct{}{
-	"dashscope": {"image": {}, "speech": {}, "video": {}},
-}
-
 // generationSupports provider 是否支持某生成能力。
 func generationSupports(providerName, kind string) bool {
 	support, ok := generationSupport[providerName]
@@ -550,9 +550,12 @@ func generationSupports(providerName, kind string) bool {
 }
 
 // logWarn/logInfo/logDebug/logError 组件级日志包装。
-func logWarn(msg string)  { logger.Warn(logComponent).Msg(msg) }
-func logInfo(msg string)  { logger.Info(logComponent).Msg(msg) }
+func logWarn(msg string) { logger.Warn(logComponent).Msg(msg) }
+
+func logInfo(msg string) { logger.Info(logComponent).Msg(msg) }
+
 func logDebug(msg string) { logger.Debug(logComponent).Msg(msg) }
+
 func logError(msg string) { logger.Error(logComponent).Msg(msg) }
 
 // urlHost 提取 URL 主机名（非法/无主机时回退原串去协议头）。

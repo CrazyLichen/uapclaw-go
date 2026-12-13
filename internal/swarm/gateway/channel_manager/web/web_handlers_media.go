@@ -27,8 +27,11 @@ const (
 	e2aUploadChunkBytes = 2 * 1024 * 1024
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// gwUploadSeq 上传请求 id 单调计数器。
+var gwUploadSeq uint64
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // mediaPersist 浏览器上传媒体附件落盘（E2A 转发 AgentServer 注入目录 uploads）。
 // 先做 _pre_persist_large_media 大图分流，再经统一薄代理转发
 // WorkspaceFileAdapter.MEDIA_PERSIST。
@@ -185,11 +188,6 @@ func sendUploadChunk(ac *routing.AgentClient, sessionID string, params map[strin
 	return resp.Payload, true
 }
 
-// gwUploadSeq 上传请求 id 单调计数器。
-var gwUploadSeq uint64
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // firstStringOf 依序取第一个非空字符串。
 func firstStringOf(values ...any) string {
 	for _, v := range values {
@@ -199,8 +197,6 @@ func firstStringOf(values ...any) string {
 	}
 	return ""
 }
-
-// ──────────────────────────── 文档域分流与注册 ────────────────────────────
 
 // documentPersist 浏览器上传文档落盘（先做大文档分流再转发）。
 // Python: app_web_handlers.py:5813 register_method("document.persist", _document_persist)。

@@ -49,7 +49,6 @@ type ToolComponent struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultExceptionErrorCode 非 RestfulApi code 整数化失败回退值
 	// （Python DEFAULT_EXCEPTION_ERROR_CODE :19）
@@ -63,42 +62,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-// validateToolInputs 输入校验（Python ToolComponentInput extra='allow' +
-// _validate_inputs :50-59 一比一；pydantic 零字段定义 ≙ 只要求 dict 形状，
-// 偏差 D-21-3——非 map → 102001；map 原样透传）
-func validateToolInputs(inputs any) (map[string]any, error) {
-	m, ok := inputs.(map[string]any)
-	if !ok {
-		return nil, exception.BuildError(
-			exception.StatusComponentToolInputParamError,
-			exception.WithParam("error_msg",
-				fmt.Sprintf("tool_input must be an object, got %T", inputs)),
-		)
-	}
-	return m, nil
-}
-
-// createOutput 信封整形（Python _create_output :87-88 一比一；出键恒驼峰，
-// 偏差 D-21-1：Python model_dump 出蛇形，Go 统一出驼峰）
-func createOutput(response map[string]any) map[string]any {
-	out := map[string]any{
-		errCodeKey:     0,
-		errMessageKey:  "",
-		restfulDataKey: "",
-	}
-	if v, ok := response[errCodeKey]; ok {
-		out[errCodeKey] = v
-	}
-	if v, ok := response[errMessageKey]; ok {
-		out[errMessageKey] = v
-	}
-	if v, ok := response[restfulDataKey]; ok {
-		out[restfulDataKey] = v
-	}
-	return out
-}
-
 // NewToolExecutable 构造执行体（Python __init__ :45-48 一比一：装配 config，
 // tool 为 None）
 func NewToolExecutable(componentConfig *ToolComponentConfig) *ToolExecutable {
@@ -182,6 +145,42 @@ func (e *ToolExecutable) invoke(ctx context.Context, inputs map[string]any, sess
 	}
 	// ⑤ 输出信封
 	return createOutput(response), nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// validateToolInputs 输入校验（Python ToolComponentInput extra='allow' +
+// _validate_inputs :50-59 一比一；pydantic 零字段定义 ≙ 只要求 dict 形状，
+// 偏差 D-21-3——非 map → 102001；map 原样透传）
+func validateToolInputs(inputs any) (map[string]any, error) {
+	m, ok := inputs.(map[string]any)
+	if !ok {
+		return nil, exception.BuildError(
+			exception.StatusComponentToolInputParamError,
+			exception.WithParam("error_msg",
+				fmt.Sprintf("tool_input must be an object, got %T", inputs)),
+		)
+	}
+	return m, nil
+}
+
+// createOutput 信封整形（Python _create_output :87-88 一比一；出键恒驼峰，
+// 偏差 D-21-1：Python model_dump 出蛇形，Go 统一出驼峰）
+func createOutput(response map[string]any) map[string]any {
+	out := map[string]any{
+		errCodeKey:     0,
+		errMessageKey:  "",
+		restfulDataKey: "",
+	}
+	if v, ok := response[errCodeKey]; ok {
+		out[errCodeKey] = v
+	}
+	if v, ok := response[errMessageKey]; ok {
+		out[errMessageKey] = v
+	}
+	if v, ok := response[restfulDataKey]; ok {
+		out[restfulDataKey] = v
+	}
+	return out
 }
 
 // postProcessToolResult 结果整形（Python _post_process_tool_result :90-109

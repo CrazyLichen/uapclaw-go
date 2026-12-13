@@ -16,6 +16,18 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// TerminalPoolWriteResult 整池写入结果（对齐 :4441-4458）。
+type TerminalPoolWriteResult struct {
+	// Written 是否写入
+	Written bool
+	// Reason 拒绝原因（成功为空串）
+	Reason string
+}
+
+// Bool 布尔等价（对齐 __bool__）。
+func (r TerminalPoolWriteResult) Bool() bool { return r.Written }
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // currentSearchLanes 当前在役搜索 lane（topic_product.py:4449-4454）。
 var currentSearchLanes = map[string]bool{
 	OpenjiuwenNativeSearchProviderId + "|" + OpenjiuwenNativeSearchReceiptVersion: true,
@@ -36,7 +48,6 @@ var evidenceReceiptVersions = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // IsColdStartManifest 冷启动 manifest 判定（对齐 :4390-4392）。
 func IsColdStartManifest(manifest any) bool {
 	m, ok := manifest.(map[string]any)
@@ -185,17 +196,6 @@ func ShortDeltaSuccessorRejectionReason(store *TopicStarterStore, manifest map[s
 	}
 	return "manifest_short_delta_visible_novelty_failed"
 }
-
-// TerminalPoolWriteResult 整池写入结果（对齐 :4441-4458）。
-type TerminalPoolWriteResult struct {
-	// Written 是否写入
-	Written bool
-	// Reason 拒绝原因（成功为空串）
-	Reason string
-}
-
-// Bool 布尔等价（对齐 __bool__）。
-func (r TerminalPoolWriteResult) Bool() bool { return r.Written }
 
 // WriteTerminalPool 原子追加一个 1-7 卡全局池或 4 卡项目池
 // （对齐 :4671-4734 write_terminal_pool）。
@@ -887,7 +887,6 @@ func FirstSlotNewsCard(cards []map[string]any, eligibleRevisionIDs map[string]bo
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // unixToISO UNIX 秒 → UTC ISO（对齐 datetime.fromtimestamp(..., tz=utc).isoformat()）。
 func unixToISO(seconds float64) string {
 	return time.Unix(int64(seconds), 0).UTC().Format("2006-01-02T15:04:05Z07:00")

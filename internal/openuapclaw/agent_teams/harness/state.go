@@ -114,26 +114,9 @@ type HarnessInternalState struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
-// harnessprotocol.HarnessState 的生命周期相位定义已收敛到
-// internal/openuapclaw/harness_protocol（单一真源）。
-// 对齐上游 openjiuwen/agent_teams/harness/state.py:18 从
-// harness_protocol.state import HarnessState——同一个类型，不在本包重复定义。
-// 注意：DeepAgent 内部的 InteractionPhase 只有 idle/running/terminated 三态，
-// 暂停是 L2 独有的概念。
-
 // RoundPhase 内层 ReAct 循环在当前轮内的子相位。
 // Python: RoundPhase (state.py L27-39)
 type RoundPhase string
-
-const (
-	// RoundPhaseBoundary 迭代之间：无模型调用、无工具在跑
-	RoundPhaseBoundary RoundPhase = "boundary"
-	// RoundPhaseModel 模型调用中，尚未提交 tool_calls
-	RoundPhaseModel RoundPhase = "model"
-	// RoundPhaseTool 正在执行本轮工具
-	RoundPhaseTool RoundPhase = "tool"
-)
 
 // startMode 本轮启动方式（互斥）。
 // Python: _StartMode (native_harness.py L108-117)
@@ -152,8 +135,17 @@ const (
 	startModeContinuesTurn
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// RoundPhaseBoundary 迭代之间：无模型调用、无工具在跑
+	RoundPhaseBoundary RoundPhase = "boundary"
+	// RoundPhaseModel 模型调用中，尚未提交 tool_calls
+	RoundPhaseModel RoundPhase = "model"
+	// RoundPhaseTool 正在执行本轮工具
+	RoundPhaseTool RoundPhase = "tool"
+)
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newInternalState 创建内部状态，相位初始化为 idle。
 func newInternalState() *HarnessInternalState {
 	st := &HarnessInternalState{queue: make([]InboxMessage, 0, 4)}

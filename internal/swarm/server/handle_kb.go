@@ -65,6 +65,21 @@ func (s *AgentServer) wireKBPushOnce(domain *kbadmin.Domain) {
 	})
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
+// ResetKBDomainForTest 测试用：重置懒装配状态（仅 _test.go 可达语义）。
+// 重置前先停旧域（worker 停止 + chroma client 全量释放）——旧域资源泄漏会让
+// 新旧两个 PersistentClient 同路径并发，锁竞争/读抖动致后续解析 flake
+func ResetKBDomainForTest() {
+	kbWiringMu.Lock()
+	defer kbWiringMu.Unlock()
+	if kbDomainInstance != nil {
+		kbDomainInstance.Stop()
+	}
+	kbDomainInstance = nil
+	kbWiringErr = nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // getKBDomain 懒装配 kb_admin 域（真实 SQLite + 真实 Chroma 本地向量库；
 // 数据目录 = workspace/kbadmin）。装配失败时返回 nil Domain，分发层
 // nil-service 调用会 panic —— 防线上挂死改为装配失败也走错误响应。
@@ -93,17 +108,4 @@ func getKBDomain() *kbadmin.Domain {
 		// 不再隐式建库，此处原内嵌 UpsertSystemKBs 调用按规则 8 同改动删除
 	}
 	return kbDomainInstance
-}
-
-// ResetKBDomainForTest 测试用：重置懒装配状态（仅 _test.go 可达语义）。
-// 重置前先停旧域（worker 停止 + chroma client 全量释放）——旧域资源泄漏会让
-// 新旧两个 PersistentClient 同路径并发，锁竞争/读抖动致后续解析 flake
-func ResetKBDomainForTest() {
-	kbWiringMu.Lock()
-	defer kbWiringMu.Unlock()
-	if kbDomainInstance != nil {
-		kbDomainInstance.Stop()
-	}
-	kbDomainInstance = nil
-	kbWiringErr = nil
 }

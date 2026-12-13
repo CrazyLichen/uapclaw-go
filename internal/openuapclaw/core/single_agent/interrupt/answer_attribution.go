@@ -43,12 +43,12 @@ type MatchedAnswers struct {
 	Unmatched []string
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // CallAnswers 按 call_id → owner 组织的答案表。
 // Python: _CallAnswers = Dict[str, Dict[str, InterruptAnswer]]
 type CallAnswers map[string]map[string]*saschema.InterruptAnswer
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // approvedAnswerKinds 只有这几种中断类型的答案形如 {"approved": ...}。
 // 用 kind 白名单挡住"宿主把 approval 形状的答案发给别的类型"（例如技能演化
 // 审批期望的是 {"action": ...}），避免误开 auto_confirm。
@@ -66,7 +66,6 @@ var approvedAnswerKinds = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // PendingInterrupts 列出会话中断状态里全部待决中断（含子 Agent 内部的）。
 // 非 ToolInterruptionState 一律视为无待决中断。
 // Python: state.pending_interrupts(state)
@@ -132,8 +131,46 @@ func MatchAnswers(userInput *interaction.InteractiveInput, pending []PendingInte
 	return MatchedAnswers{Answers: answers, Unmatched: unmatched}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// FindOwnAnswer 返回本次恢复中该 owner 在指定调用上的答案（无则 nil）。
+// rail 只读自己 owner 那份：答案按 interrupt_owner 路由（与 kind 无关）。
+// Python: core/single_agent/interrupt/ownership.py:53-55
+// InterruptOwnerMixin.find_own_answer(extra, tool_call_id) ——
+// extra[RESUME_INTERRUPT_ANSWERS_KEY][tool_call_id][self.interrupt_owner]
+func FindOwnAnswer(
+	cbc *agentinterfaces.AgentCallbackContext,
+	owner string,
+	toolCallID string,
+) *saschema.InterruptAnswer {
+	raw, ok := cbc.GetExtra(saschema.ResumeInterruptAnswersKey)
+	if !ok {
+		return nil
+	}
+	callAnswers, ok := raw.(CallAnswers)
+	if !ok {
+		return nil
+	}
+	return callAnswers[toolCallID][owner]
+}
 
+// FindCallAnswer 从归属表原始值中按调用与 owner 查答案。
+// CallAnswers 是本包具名类型，跨包断言同名匿名类型必失败，故经导出函数读取。
+func FindCallAnswer(raw any, toolCallID, owner string) *saschema.InterruptAnswer {
+	callAnswers, ok := raw.(CallAnswers)
+	if !ok {
+		return nil
+	}
+	return callAnswers[toolCallID][owner]
+}
+
+// IsCarriedAnswer 该 rail 在此调用上的答案是否来自更早恢复轮。
+// 已被 acted on：再次接受但不重复外部副作用（如写盘持久化）。
+// Python: ownership.py:57-64 is_carried_answer
+func IsCarriedAnswer(cbc *agentinterfaces.AgentCallbackContext, owner, toolCallID string) bool {
+	answer := FindOwnAnswer(cbc, owner, toolCallID)
+	return answer != nil && answer.Carried
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // attributeAnswers 把本次恢复输入翻译成按 interrupt_id 索引、带 owner 的答案。
 // 这是 rail 收到的答案的**唯一翻译点**（rail 侧用 FindOwnAnswer 读取）；
 // 原始输入仍留在 resume user input 键下，供宿主自己的 rail 使用。
@@ -410,45 +447,4 @@ func requestKindOf(request saschema.InterruptRequester) string {
 		return saschema.InterruptKindUndeclared
 	}
 	return saschema.InterruptKindOf(ir)
-}
-
-// ──────────────────────────── owner 路由读取（InterruptOwnerMixin 对应） ────────────────────────────
-
-// FindOwnAnswer 返回本次恢复中该 owner 在指定调用上的答案（无则 nil）。
-// rail 只读自己 owner 那份：答案按 interrupt_owner 路由（与 kind 无关）。
-// Python: core/single_agent/interrupt/ownership.py:53-55
-// InterruptOwnerMixin.find_own_answer(extra, tool_call_id) ——
-// extra[RESUME_INTERRUPT_ANSWERS_KEY][tool_call_id][self.interrupt_owner]
-func FindOwnAnswer(
-	cbc *agentinterfaces.AgentCallbackContext,
-	owner string,
-	toolCallID string,
-) *saschema.InterruptAnswer {
-	raw, ok := cbc.GetExtra(saschema.ResumeInterruptAnswersKey)
-	if !ok {
-		return nil
-	}
-	callAnswers, ok := raw.(CallAnswers)
-	if !ok {
-		return nil
-	}
-	return callAnswers[toolCallID][owner]
-}
-
-// FindCallAnswer 从归属表原始值中按调用与 owner 查答案。
-// CallAnswers 是本包具名类型，跨包断言同名匿名类型必失败，故经导出函数读取。
-func FindCallAnswer(raw any, toolCallID, owner string) *saschema.InterruptAnswer {
-	callAnswers, ok := raw.(CallAnswers)
-	if !ok {
-		return nil
-	}
-	return callAnswers[toolCallID][owner]
-}
-
-// IsCarriedAnswer 该 rail 在此调用上的答案是否来自更早恢复轮。
-// 已被 acted on：再次接受但不重复外部副作用（如写盘持久化）。
-// Python: ownership.py:57-64 is_carried_answer
-func IsCarriedAnswer(cbc *agentinterfaces.AgentCallbackContext, owner, toolCallID string) bool {
-	answer := FindOwnAnswer(cbc, owner, toolCallID)
-	return answer != nil && answer.Carried
 }

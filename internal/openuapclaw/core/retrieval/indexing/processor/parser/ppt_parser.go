@@ -137,16 +137,11 @@ type paraXML struct {
 	Texts []string `xml:"r>t"`
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// 编译期断言 PptParser 实现 Parser
-var _ Parser = (*PptParser)(nil)
-
-// slideFileRe 幻灯片文件名（ppt/slides/slide{N}.xml）
-var slideFileRe = regexp.MustCompile(`^ppt/slides/slide(\d+)\.xml$`)
+// ──────────────────────────── 枚举 ────────────────────────────
+// slideRels 幻灯片 rels 映射（r:embed → zip 内媒体路径）
+type slideRels map[string]string
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // 装饰图过滤阈值（WeKnora docreader/parser/pdf_parser.py EMBED_* 默认值对齐；
 // 本仓不加 env 开关，值即对齐基准）。
 const (
@@ -161,8 +156,17 @@ const (
 	pptEmbedMaxImages = 50
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期断言 PptParser 实现 Parser
+var _ Parser = (*PptParser)(nil)
 
+// slideFileRe 幻灯片文件名（ppt/slides/slide{N}.xml）
+var slideFileRe = regexp.MustCompile(`^ppt/slides/slide(\d+)\.xml$`)
+
+// slideRelsRe 幻灯片 rels 文件名（ppt/slides/_rels/slideN.xml.rels）
+var slideRelsRe = regexp.MustCompile(`^ppt/slides/_rels/(slide\d+\.xml)\.rels$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewPptParser 构造 PptParser。
 func NewPptParser() (*PptParser, error) {
 	p := &PptParser{}
@@ -215,7 +219,6 @@ func (p *PptParser) Parse(ctx context.Context, doc string, opts ...ParseOption) 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // init 注册到 registry（.ppt 旧版二进制格式不支持——明确留白，提示转存 pptx）。
 func init() {
 	RegisterParser([]string{".pptx", ".PPTX"}, func() Parser {
@@ -223,9 +226,6 @@ func init() {
 		return p
 	})
 }
-
-// slideRels 幻灯片 rels 映射（r:embed → zip 内媒体路径）
-type slideRels map[string]string
 
 // parsePptx PPTX 解析主体（非导出，便于单测直接驱动）：
 // zip 展开 → 幻灯片按序号排序 → spTree 按**文档序**提取 p:sp（标题/正文）/
@@ -488,9 +488,6 @@ func parsePptx(ctx context.Context, filePath string, captioner *ImageCaptioner, 
 		Msg("pptx parsing completed")
 	return content, slideMaps, newImageDocuments(hostDocID, imageItems), nil
 }
-
-// slideRelsRe 幻灯片 rels 文件名（ppt/slides/_rels/slideN.xml.rels）
-var slideRelsRe = regexp.MustCompile(`^ppt/slides/_rels/(slide\d+\.xml)\.rels$`)
 
 // selectPptImages 图片保留判定（WeKnora pdf_parser._select_embedded_images
 // 步骤对齐：跨页复用封禁 → 逐实例面积/像素/封禁/同页同图四闸 → 数量上限）。

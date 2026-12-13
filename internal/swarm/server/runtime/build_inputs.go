@@ -175,6 +175,15 @@ func (uc *UapClawSwarm) BuildInputs(request *schema.AgentRequest) (map[string]an
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// clientToolAnswer 一条客户端工具结果，指向它所回答的中断。
+// Python: runtime/client_tools.py ClientToolAnswer
+type clientToolAnswer struct {
+	requestID   string
+	interruptID string
+	result      *tool.ClientToolResult
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildInteractiveInputFromAnswers 从用户答案构建 InteractiveInput。
 // Python: JiuWenSwarm._build_interactive_input_from_answers()（interface.py:2251-2486）
 //
@@ -443,14 +452,6 @@ func buildInteractiveInputFromAnswers(requestID string, answers []any, source st
 		Str("card_id", cardIDs[0]).
 		Msg("[JiuWenSwarm] PermissionRail card InteractiveInput.update")
 	return ii
-}
-
-// clientToolAnswer 一条客户端工具结果，指向它所回答的中断。
-// Python: runtime/client_tools.py ClientToolAnswer
-type clientToolAnswer struct {
-	requestID   string
-	interruptID string
-	result      *tool.ClientToolResult
 }
 
 // clientToolAnswers 提取 client_tool_interrupt 恢复携带的结果。

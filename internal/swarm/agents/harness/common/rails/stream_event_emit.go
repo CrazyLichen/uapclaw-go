@@ -30,8 +30,38 @@ type todoToolLoader interface {
 	LoadTodos(ctx context.Context, sessionID string) ([]hschema.TodoItem, error)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// FormatTodosForFrontend 将 TodoItem 列表格式化为前端兼容格式，对齐 Python: _format_todos_for_frontend
+//
+// 映射内部 TodoStatus 到前端 status 字符串，过滤已取消项。
+// 导出供 adapter 等跨包消费方复用，避免各自复制一份映射逻辑。
+func FormatTodosForFrontend(todosData []hschema.TodoItem) []map[string]any {
+	statusMapping := map[hschema.TodoStatus]string{
+		hschema.TodoStatusPending:    "pending",
+		hschema.TodoStatusInProgress: "in_progress",
+		hschema.TodoStatusCompleted:  "completed",
+	}
 
+	result := make([]map[string]any, 0, len(todosData))
+	for _, item := range todosData {
+		if item.Status == hschema.TodoStatusCancelled {
+			continue
+		}
+		statusStr, ok := statusMapping[item.Status]
+		if !ok {
+			statusStr = item.Status.String()
+		}
+		result = append(result, map[string]any{
+			"id":         item.ID,
+			"content":    item.Content,
+			"activeForm": item.ActiveForm,
+			"status":     statusStr,
+		})
+	}
+	return result
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // emitToolCall 发送 tool_call 事件，对齐 Python: _emit_tool_call
 //
 // 在 before_model_call 钩子中调用，通知前端 Agent 正在发起工具调用。
@@ -233,36 +263,6 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 	}); err != nil {
 		logger.Debug(logComponent).Err(err).Msg("context_usage emit failed")
 	}
-}
-
-// FormatTodosForFrontend 将 TodoItem 列表格式化为前端兼容格式，对齐 Python: _format_todos_for_frontend
-//
-// 映射内部 TodoStatus 到前端 status 字符串，过滤已取消项。
-// 导出供 adapter 等跨包消费方复用，避免各自复制一份映射逻辑。
-func FormatTodosForFrontend(todosData []hschema.TodoItem) []map[string]any {
-	statusMapping := map[hschema.TodoStatus]string{
-		hschema.TodoStatusPending:    "pending",
-		hschema.TodoStatusInProgress: "in_progress",
-		hschema.TodoStatusCompleted:  "completed",
-	}
-
-	result := make([]map[string]any, 0, len(todosData))
-	for _, item := range todosData {
-		if item.Status == hschema.TodoStatusCancelled {
-			continue
-		}
-		statusStr, ok := statusMapping[item.Status]
-		if !ok {
-			statusStr = item.Status.String()
-		}
-		result = append(result, map[string]any{
-			"id":         item.ID,
-			"content":    item.Content,
-			"activeForm": item.ActiveForm,
-			"status":     statusStr,
-		})
-	}
-	return result
 }
 
 // contextUsageSnapshotPayload 把快照转成 map 形态的流载荷。

@@ -58,8 +58,19 @@ type workerCommandOptions struct {
 	SessionID string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// workerRunOptions runWorker 的入参。
+type workerRunOptions struct {
+	// Prompt 本轮指令原文（或会话操作参数）
+	Prompt string
+	// SessionID 当前会话
+	SessionID string
+	// Operation 操作类型
+	Operation string
+	// PromptSession 父进程的读取器（chat 时用于运行中补充输入）
+	PromptSession *prompt.Prompt
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// replLogLineTailBytes 长行截断阈值
 	// Python: repl.py:63 _LOG_LINE_TAIL_BYTES
@@ -81,7 +92,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // truncatedLogMarker 超长行截断标记。
 // Python: repl.py:64 _TRUNCATED_LOG_MARKER
 var truncatedLogMarker = "[...truncated...] "
@@ -90,8 +100,10 @@ var truncatedLogMarker = "[...truncated...] "
 // Python: repl.py:62 _EXIT_COMMANDS
 var exitCommands = map[string]struct{}{"exit": {}, "quit": {}}
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 确保 swruntime 引用有效（app.go 已用，此处保留以防未来清理）。
+var _ = swruntime.RuntimeEvent{}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RunRepl 运行只做 UI 的外壳；每条指令拥有一个全新 worker 进程。
 // Python: repl.py:962-1030 run_repl
 func RunRepl(args *AppArgs) int {
@@ -157,20 +169,12 @@ func RunRepl(args *AppArgs) int {
 	}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// workerRunOptions runWorker 的入参。
-type workerRunOptions struct {
-	// Prompt 本轮指令原文（或会话操作参数）
-	Prompt string
-	// SessionID 当前会话
-	SessionID string
-	// Operation 操作类型
-	Operation string
-	// PromptSession 父进程的读取器（chat 时用于运行中补充输入）
-	PromptSession *prompt.Prompt
+// DeprecateModeForRepl 转发 schema.DeprecateMode（repl 的 mode 归一入口）。
+func DeprecateModeForRepl(mode string) string {
+	return deprecateMode(mode)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // workerCommand 组出 worker 子进程的完整命令。
 // Python: repl.py:106-154 _worker_command
 //
@@ -224,11 +228,6 @@ func workerCommand(args *AppArgs, options workerCommandOptions) ([]string, error
 		command = append(command, "--show-tools")
 	}
 	return command, nil
-}
-
-// DeprecateModeForRepl 转发 schema.DeprecateMode（repl 的 mode 归一入口）。
-func DeprecateModeForRepl(mode string) string {
-	return deprecateMode(mode)
 }
 
 // runWorker fork 一个 worker 并中继其输入输出。
@@ -941,6 +940,3 @@ func processStillRunning(process *os.Process) bool {
 	found, err := os.FindProcess(process.Pid)
 	return err == nil && found != nil
 }
-
-// 确保 swruntime 引用有效（app.go 已用，此处保留以防未来清理）。
-var _ = swruntime.RuntimeEvent{}

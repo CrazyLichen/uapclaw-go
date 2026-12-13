@@ -8,13 +8,15 @@ type EndFrame struct {
 	Source string
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// MessageTransformer 消息变换函数。
+// 偏差 D4：Python session/state/base.py:22 的 Transformer 注解为 Callable[[ReadableStateLike], Any]，
+// 与 stream_actor 运行时用法（transformer(origin_message)）不符，Go 按真实语义定义。
+type MessageTransformer func(map[string]any) map[string]any
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // IsEndFrame 判断帧值是否为结束帧
 func IsEndFrame(v any) bool {
 	_, ok := v.(*EndFrame)
 	return ok
 }
-
-// MessageTransformer 消息变换函数。
-// 偏差 D4：Python session/state/base.py:22 的 Transformer 注解为 Callable[[ReadableStateLike], Any]，
-// 与 stream_actor 运行时用法（transformer(origin_message)）不符，Go 按真实语义定义。
-type MessageTransformer func(map[string]any) map[string]any

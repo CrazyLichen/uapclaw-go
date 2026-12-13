@@ -14,6 +14,24 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// CompressionRecallError 归档无法安全读取时抛出。
+// Python: retriever.py:23 (CompressionRecallError)
+type CompressionRecallError struct {
+	// Msg 错误消息
+	Msg string
+}
+
+// Error 实现 error 接口
+func (e *CompressionRecallError) Error() string { return e.Msg }
+
+// scoredTurn 轮检索的带分记录
+type scoredTurn struct {
+	score float64
+	index int
+	turn  map[string]any
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// TurnTopK 每次召回匹配的轮数上限
 	// Python: retriever.py TURN_TOP_K
@@ -34,27 +52,12 @@ const (
 	DefaultMaxContentTokens = 8000
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // memoryIDRe memory_id 合法形态
 // Python: retriever.py _MEMORY_ID_RE
 var memoryIDRe = regexp.MustCompile(`^[A-Za-z0-9_.:-]+$`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-// CompressionRecallError 归档无法安全读取时抛出。
-// Python: retriever.py:23 (CompressionRecallError)
-type CompressionRecallError struct {
-	// Msg 错误消息
-	Msg string
-}
-
-// Error 实现 error 接口
-func (e *CompressionRecallError) Error() string { return e.Msg }
-
-// newRecallError 构造 CompressionRecallError
-func newRecallError(msg string) *CompressionRecallError {
-	return &CompressionRecallError{Msg: msg}
-}
-
 // RecallCompressedContext 从当前会话的压缩归档按预算召回 chunk。
 // 带 memory_id 时限定单归档检索；不带时检索会话全部归档并按归档内归一化合并
 // （raw BM25 分数依赖语料，跨归档不可直接比较）。
@@ -125,6 +128,10 @@ func RecallCompressedContext(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// newRecallError 构造 CompressionRecallError
+func newRecallError(msg string) *CompressionRecallError {
+	return &CompressionRecallError{Msg: msg}
+}
 
 // listSessionArchives 列出会话的有效归档（按目录名时间戳升序）。
 // Python: retriever.py:80 (_list_session_archives)
@@ -203,13 +210,6 @@ func recallSingleArchive(sessionRoot string, archives []map[string]any, memoryID
 	result["truncated"] = truncated
 	result["returned_tokens"] = returnedTokens
 	return result, nil
-}
-
-// scoredTurn 轮检索的带分记录
-type scoredTurn struct {
-	score float64
-	index int
-	turn  map[string]any
 }
 
 // raiseForRejectedCandidate 报告显式请求的归档被拒的原因（存在时）。
@@ -629,11 +629,6 @@ func readJSONLines(path string) ([]map[string]any, error) {
 	}
 	return records, nil
 }
-
-// 注：Python retriever.py:386 另有一份 _safe_filename_part（与 archive.py 重复的
-// 私有助手）；Go 同包不可重名，统一复用 archive.go 的实现（偏差：结构去重、行为一致）。
-
-// ──────────────────────────── 小工具 ────────────────────────────
 
 // entryScore 宽容读取 score 字段
 func entryScore(entry map[string]any) float64 {

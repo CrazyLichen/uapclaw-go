@@ -22,54 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// ReviewFeedbackSignalType 评审反馈信号类型。
-	ReviewFeedbackSignalType = "review_feedback"
-	// ReviewFeedbackSource 评审反馈信号来源。
-	ReviewFeedbackSource = "scheduler_review_feedback"
-
-	// 截断上限（review_feedback.py L34-38）。
-	maxFeedbackChars     = 4000
-	maxTaskContextChars  = 6000
-	maxTrajectoryChars   = 8000
-	maxSkillContentChars = 6000
-	maxTrajectorySpans   = 20
-)
-
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// ReviewFeedbackAction 一条汇总评审反馈的安全下游处置。
-// Python: ReviewFeedbackAction (review_feedback.py L43-49)。
-type ReviewFeedbackAction string
-
-const (
-	// ReviewFeedbackActionEvolveExistingSkill 演化既有 Skill。
-	ReviewFeedbackActionEvolveExistingSkill ReviewFeedbackAction = "evolve_existing_skill"
-	// ReviewFeedbackActionSuggestNewSkill 建议新建 Skill。
-	ReviewFeedbackActionSuggestNewSkill ReviewFeedbackAction = "suggest_new_skill"
-	// ReviewFeedbackActionRecordTaskFailure 记录任务失败。
-	ReviewFeedbackActionRecordTaskFailure ReviewFeedbackAction = "record_task_failure"
-	// ReviewFeedbackActionSkipUnattributed 未归因跳过。
-	ReviewFeedbackActionSkipUnattributed ReviewFeedbackAction = "skip_unattributed"
-)
-
-// ReviewFeedbackClassification 归因模型请求的语义分类。
-// Python: ReviewFeedbackClassification (review_feedback.py L52-58)。
-type ReviewFeedbackClassification string
-
-const (
-	// ReviewFeedbackClassificationSkillIssue 已有 Skill 缺陷。
-	ReviewFeedbackClassificationSkillIssue ReviewFeedbackClassification = "skill_issue"
-	// ReviewFeedbackClassificationNewSkillPattern 新 Skill 候选模式。
-	ReviewFeedbackClassificationNewSkillPattern ReviewFeedbackClassification = "new_skill_pattern"
-	// ReviewFeedbackClassificationExecutorError 执行者错误。
-	ReviewFeedbackClassificationExecutorError ReviewFeedbackClassification = "executor_error"
-	// ReviewFeedbackClassificationUnattributed 无法归因。
-	ReviewFeedbackClassificationUnattributed ReviewFeedbackClassification = "unattributed"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ReviewFeedbackContext 伴随汇总评审反馈的证据。
 // skill_reads 必须来自具体轨迹证据（如对 <skill>/SKILL.md 的读取）；仅安装
 // Skill 不足以证明它影响了失败任务。repetition_count 与
@@ -130,8 +82,57 @@ type ReviewFeedbackAttributor struct {
 	timeout  time.Duration
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ReviewFeedbackAction 一条汇总评审反馈的安全下游处置。
+// Python: ReviewFeedbackAction (review_feedback.py L43-49)。
+type ReviewFeedbackAction string
 
+// ReviewFeedbackClassification 归因模型请求的语义分类。
+// Python: ReviewFeedbackClassification (review_feedback.py L52-58)。
+type ReviewFeedbackClassification string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// ReviewFeedbackSignalType 评审反馈信号类型。
+	ReviewFeedbackSignalType = "review_feedback"
+	// ReviewFeedbackSource 评审反馈信号来源。
+	ReviewFeedbackSource = "scheduler_review_feedback"
+
+	// 截断上限（review_feedback.py L34-38）。
+	maxFeedbackChars     = 4000
+	maxTaskContextChars  = 6000
+	maxTrajectoryChars   = 8000
+	maxSkillContentChars = 6000
+	maxTrajectorySpans   = 20
+)
+
+const (
+	// ReviewFeedbackActionEvolveExistingSkill 演化既有 Skill。
+	ReviewFeedbackActionEvolveExistingSkill ReviewFeedbackAction = "evolve_existing_skill"
+	// ReviewFeedbackActionSuggestNewSkill 建议新建 Skill。
+	ReviewFeedbackActionSuggestNewSkill ReviewFeedbackAction = "suggest_new_skill"
+	// ReviewFeedbackActionRecordTaskFailure 记录任务失败。
+	ReviewFeedbackActionRecordTaskFailure ReviewFeedbackAction = "record_task_failure"
+	// ReviewFeedbackActionSkipUnattributed 未归因跳过。
+	ReviewFeedbackActionSkipUnattributed ReviewFeedbackAction = "skip_unattributed"
+)
+
+const (
+	// ReviewFeedbackClassificationSkillIssue 已有 Skill 缺陷。
+	ReviewFeedbackClassificationSkillIssue ReviewFeedbackClassification = "skill_issue"
+	// ReviewFeedbackClassificationNewSkillPattern 新 Skill 候选模式。
+	ReviewFeedbackClassificationNewSkillPattern ReviewFeedbackClassification = "new_skill_pattern"
+	// ReviewFeedbackClassificationExecutorError 执行者错误。
+	ReviewFeedbackClassificationExecutorError ReviewFeedbackClassification = "executor_error"
+	// ReviewFeedbackClassificationUnattributed 无法归因。
+	ReviewFeedbackClassificationUnattributed ReviewFeedbackClassification = "unattributed"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// logComponentSignal signal 包日志组件（review_feedback 消费）。
+var logComponentSignal = logger.ComponentCommon
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewReviewFeedbackAttributor 构造归因器。
 // Python: __init__ (review_feedback.py L120-135)。
 func NewReviewFeedbackAttributor(llm ReviewFeedbackLLM, model, language string, timeout time.Duration) (*ReviewFeedbackAttributor, error) {
@@ -367,6 +368,74 @@ func (r *ReviewFeedbackAttributor) enforcePolicy(payload map[string]any, feedbac
 	}
 }
 
+// ExtractSkillReadsFromTrajectory 从轨迹提取 Skill 读取证明。
+// Python: _extract_skill_reads_from_trajectory (review_feedback.py L548-569)。
+func ExtractSkillReadsFromTrajectory(traj *trajectory.Trajectory, knownSkills []string) []string {
+	if traj == nil {
+		return nil
+	}
+	normalized := normalizeSkillReads(knownSkills)
+	var proven []string
+	for _, span := range trajectory.IterSpans(traj) {
+		if trajectory.SpanCategory(span) != "tool" {
+			continue
+		}
+		toolCall := trajectory.ReadToolCall(span)
+		toolName := strings.ToLower(strings.TrimSpace(fmt.Sprint(toolCall["name"])))
+		callArgs := toolCall["input"]
+		argsText := stableText(callArgs)
+		for _, skillName := range normalized {
+			if containsStr(proven, skillName) {
+				continue
+			}
+			if toolCallProvesSkillRead(toolName, callArgs, argsText, skillName) {
+				proven = append(proven, skillName)
+			}
+		}
+	}
+	return proven
+}
+
+// TrajectoryExcerpt 轨迹摘要（末 20 个 span，tool/llm 行）。
+// Python: _trajectory_excerpt (review_feedback.py L614-634)。
+func TrajectoryExcerpt(traj *trajectory.Trajectory) string {
+	if traj == nil {
+		return ""
+	}
+	spans := trajectory.IterSpans(traj)
+	if len(spans) > maxTrajectorySpans {
+		spans = spans[len(spans)-maxTrajectorySpans:]
+	}
+	var lines []string
+	for _, span := range spans {
+		category := trajectory.SpanCategory(span)
+		switch category {
+		case "tool":
+			toolCall := trajectory.ReadToolCall(span)
+			toolName := fmt.Sprint(toolCall["name"])
+			callArgs := truncateStr(stableText(toolCall["input"]), 800)
+			callResult := truncateStr(stableText(toolCall["output"]), 800)
+			lines = append(lines, fmt.Sprintf("[tool] %s args=%s result=%s", toolName, callArgs, callResult))
+		case "llm":
+			_, completions := trajectory.ReadLLMExchange(span)
+			var last any
+			if len(completions) > 0 {
+				last = completions[len(completions)-1]
+			}
+			response := truncateStr(completionTextOf(last), 1000)
+			if response != "" {
+				lines = append(lines, fmt.Sprintf("[assistant] %s", response))
+			}
+		}
+	}
+	joined := strings.Join(lines, "\n")
+	if len(joined) > maxTrajectoryChars {
+		joined = joined[len(joined)-maxTrajectoryChars:]
+	}
+	return joined
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // closedResult 封闭（不可操作）结果。
 // Python: _closed_result (review_feedback.py L346-364)。
 func closedResult(feedback string, classification ReviewFeedbackClassification, reason string, confidence float64) *ReviewFeedbackAttribution {
@@ -469,34 +538,6 @@ func normalizeConfidence(value any) float64 {
 	return confidence
 }
 
-// ExtractSkillReadsFromTrajectory 从轨迹提取 Skill 读取证明。
-// Python: _extract_skill_reads_from_trajectory (review_feedback.py L548-569)。
-func ExtractSkillReadsFromTrajectory(traj *trajectory.Trajectory, knownSkills []string) []string {
-	if traj == nil {
-		return nil
-	}
-	normalized := normalizeSkillReads(knownSkills)
-	var proven []string
-	for _, span := range trajectory.IterSpans(traj) {
-		if trajectory.SpanCategory(span) != "tool" {
-			continue
-		}
-		toolCall := trajectory.ReadToolCall(span)
-		toolName := strings.ToLower(strings.TrimSpace(fmt.Sprint(toolCall["name"])))
-		callArgs := toolCall["input"]
-		argsText := stableText(callArgs)
-		for _, skillName := range normalized {
-			if containsStr(proven, skillName) {
-				continue
-			}
-			if toolCallProvesSkillRead(toolName, callArgs, argsText, skillName) {
-				proven = append(proven, skillName)
-			}
-		}
-	}
-	return proven
-}
-
 // skillReadPathPattern 生成 Skill 路径匹配正则。
 // Python: _tool_call_proves_skill_read 的 path_pattern。
 func skillReadPathPattern(skillName string) *regexp.Regexp {
@@ -557,45 +598,6 @@ func namedSkillValues(value any, parentKey string) []string {
 		}
 	}
 	return names
-}
-
-// TrajectoryExcerpt 轨迹摘要（末 20 个 span，tool/llm 行）。
-// Python: _trajectory_excerpt (review_feedback.py L614-634)。
-func TrajectoryExcerpt(traj *trajectory.Trajectory) string {
-	if traj == nil {
-		return ""
-	}
-	spans := trajectory.IterSpans(traj)
-	if len(spans) > maxTrajectorySpans {
-		spans = spans[len(spans)-maxTrajectorySpans:]
-	}
-	var lines []string
-	for _, span := range spans {
-		category := trajectory.SpanCategory(span)
-		switch category {
-		case "tool":
-			toolCall := trajectory.ReadToolCall(span)
-			toolName := fmt.Sprint(toolCall["name"])
-			callArgs := truncateStr(stableText(toolCall["input"]), 800)
-			callResult := truncateStr(stableText(toolCall["output"]), 800)
-			lines = append(lines, fmt.Sprintf("[tool] %s args=%s result=%s", toolName, callArgs, callResult))
-		case "llm":
-			_, completions := trajectory.ReadLLMExchange(span)
-			var last any
-			if len(completions) > 0 {
-				last = completions[len(completions)-1]
-			}
-			response := truncateStr(completionTextOf(last), 1000)
-			if response != "" {
-				lines = append(lines, fmt.Sprintf("[assistant] %s", response))
-			}
-		}
-	}
-	joined := strings.Join(lines, "\n")
-	if len(joined) > maxTrajectoryChars {
-		joined = joined[len(joined)-maxTrajectoryChars:]
-	}
-	return joined
 }
 
 // completionTextOf 提取完成消息的响应文本（content 列可为字符串或响应字典）。
@@ -680,6 +682,3 @@ func truncateList(list []string, max int) []string {
 	}
 	return out
 }
-
-// logComponentSignal signal 包日志组件（review_feedback 消费）。
-var logComponentSignal = logger.ComponentCommon

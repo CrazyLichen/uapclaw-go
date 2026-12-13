@@ -9,6 +9,16 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// CheckpointRecord 命名 checkpoint 索引记录——只存下标不存消息内容。
+// Python: _named_checkpoints 值形态 {count, description, created_by}
+// （team_agent.py:1790-1794）；镜像到 session state 时的序列化形态。
+type CheckpointRecord struct {
+	Count       int    `json:"count"`
+	Description string `json:"description"`
+	CreatedBy   string `json:"created_by"`
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// TeamsKey session state 中 teams 命名空间的顶层 key
 	// Python: TEAMS_KEY = "teams"
@@ -34,7 +44,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ReadTeamsBucket 读取整个 teams 命名空间，空时返回空 map（不返回 nil）。
 // 对齐 Python 返回 {} 而非 None。
 // Python: read_teams_bucket(session) -> dict[str, dict[str, Any]]
@@ -180,42 +189,6 @@ func RemoveTeamNamespace(sess interfaces.SessionFacade, teamName string) bool {
 	return true
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// readTeamsBucketMutable 读取 teams 命名空间的可变副本。
-// 对齐 Python：read → mutate → write back 模式需要可变副本。
-func readTeamsBucketMutable(sess interfaces.SessionFacade) map[string]any {
-	teamsAny, _ := sess.GetState(state.StringKey(TeamsKey))
-	if teamsAny == nil {
-		return make(map[string]any)
-	}
-	teamsMap, ok := teamsAny.(map[string]any)
-	if !ok {
-		return make(map[string]any)
-	}
-	return copyMap(teamsMap)
-}
-
-// copyMap 浅拷贝 map[string]any。
-func copyMap(m map[string]any) map[string]any {
-	result := make(map[string]any, len(m))
-	for k, v := range m {
-		result[k] = v
-	}
-	return result
-}
-
-// ──────────────────────────── 导出函数（fork 半区）────────────────────────────
-
-// CheckpointRecord 命名 checkpoint 索引记录——只存下标不存消息内容。
-// Python: _named_checkpoints 值形态 {count, description, created_by}
-// （team_agent.py:1790-1794）；镜像到 session state 时的序列化形态。
-type CheckpointRecord struct {
-	Count       int    `json:"count"`
-	Description string `json:"description"`
-	CreatedBy   string `json:"created_by"`
-}
-
 // ReadTeamCheckpoints 读取 per-team 命名空间中的命名 checkpoint 索引；
 // 缺失/形态不符返回不存在。
 // Python: read_team_checkpoints (metadata.py:129-157)
@@ -250,7 +223,29 @@ func MergeTeamCheckpoints(sess interfaces.SessionFacade, teamName string, mappin
 	MergeTeamNamespace(sess, teamName, map[string]any{TeamCheckpointsKey: values})
 }
 
-// ──────────────────────────── 非导出函数（fork 半区）────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// readTeamsBucketMutable 读取 teams 命名空间的可变副本。
+// 对齐 Python：read → mutate → write back 模式需要可变副本。
+func readTeamsBucketMutable(sess interfaces.SessionFacade) map[string]any {
+	teamsAny, _ := sess.GetState(state.StringKey(TeamsKey))
+	if teamsAny == nil {
+		return make(map[string]any)
+	}
+	teamsMap, ok := teamsAny.(map[string]any)
+	if !ok {
+		return make(map[string]any)
+	}
+	return copyMap(teamsMap)
+}
+
+// copyMap 浅拷贝 map[string]any。
+func copyMap(m map[string]any) map[string]any {
+	result := make(map[string]any, len(m))
+	for k, v := range m {
+		result[k] = v
+	}
+	return result
+}
 
 // decodeCheckpointRecord 把 session state 中的记录值（map[string]any）还原为
 // CheckpointRecord：经 json tag 序列化往返（struct json tag 直转，不写独立

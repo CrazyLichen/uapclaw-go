@@ -147,12 +147,153 @@ type agentCreateParamsEntry struct {
 	agentDefinitionFingerprint string
 }
 
+// ReloadOptions 重载范围选项，对齐 Python reload_agents_config 的 4 个 keyword-only 参数。
+// Python: jiuwenswarm/server/runtime/agent_manager.py:1750-1757。
+type ReloadOptions struct {
+	// TargetChannelID 窄化目标渠道（全局域 scopes 时忽略）。
+	TargetChannelID string
+	// TargetSessionID 窄化目标会话。
+	TargetSessionID string
+	// ReloadScopes 变更域；空集=全量。合法域 {model, multimodal, search, team,
+	// permissions, agent_runtime}。Python: agent_ws_server.py:12889 agent_reload_scopes。
+	ReloadScopes []string
+	// PermissionNotification 权限通知模式（走 reload_permissions_config 分支）。
+	PermissionNotification bool
+}
+
+// ReloadAgentsConfig 重载 Agent 配置。
+// Python: AgentManager.reload_agents_config (agent_manager.py L1750-1881)。
+// 使用 reload 锁串行化的语义由调用方保证（Python _reload_lock；
+// Go 侧 ReloadAgentsConfig 经 mu 保护快照与 fan-out）。
+func (am *AgentManager) ReloadAgentsConfig(ctx context.Context, configPayload map[string]any, envOverrides map[string]string, opts ReloadOptions) error {
+	// Python: L1781 scope_set = set(reload_scopes)
+	scopeSet := make(map[string]struct{}, len(opts.ReloadScopes))
+	for _, scope := range opts.ReloadScopes {
+		scopeSet[scope] = struct{}{}
+	}
+	// Python: L1783-1786 search_changed（BOCHA/PERPLEXITY/SERPER/JINA 四 env 前缀检测）
+	searchChanged := false
+	for _, provider := range []string{"BOCHA", "PERPLEXITY", "SERPER", "JINA"} {
+		if _, ok := envOverrides[provider+"_API_KEY"]; ok {
+			searchChanged = true
+			break
+		}
+	}
+	// Python: L1789-1791 model_scope / global_scope（全局域 fan-out 全部 channel）
+	modelScope := containsScope(scopeSet, "model")
+	globalScope := searchChanged || containsScope(scopeSet, "model") ||
+		containsScope(scopeSet, "multimodal") || containsScope(scopeSet, "search")
+	// Python: L310-316: 1. 保存最新 env overrides + 注入 os.environ
+	// Python: L310: self._latest_env_overrides = dict(env) if isinstance(env, dict) else {}
+	am.mu.Lock()
+	if envOverrides != nil {
+		am.latestEnvOverrides = copyStringMap(envOverrides)
+	} else {
+		am.latestEnvOverrides = make(map[string]string)
+	}
+	am.mu.Unlock()
+
+	for key, val := range envOverrides {
+		if val == "" {
+			_ = os.Unsetenv(key)
+		} else {
+			_ = os.Setenv(key, val)
+		}
+	}
+
+	// Python: L318-326: 2. 遍历所有 agent 调用 reload_agent_config
+	// Python: L1815-1823 fingerprint 去重——config+env+target+scopes 未变直接跳过
+	fingerprint := reloadFingerprint(configPayload, envOverrides,
+		opts.TargetChannelID, opts.TargetSessionID, opts.ReloadScopes)
+	am.mu.RLock()
+	unchanged := fingerprint == am.lastReloadFingerprint
+	am.mu.RUnlock()
+	if unchanged {
+		logger.Info(logComponent).
+			Str("target_channel", opts.TargetChannelID).
+			Msg("[AgentManager] reload agent config skipped: unchanged scope/config/env")
+		return nil
+	}
+
+	am.mu.RLock()
+	agentsSnapshot := make(map[string]map[string]*agentEntry)
+	for chKey, chAgents := range am.agents {
+		agentsSnapshot[chKey] = make(map[string]*agentEntry)
+		for ck, entry := range chAgents {
+			agentsSnapshot[chKey][ck] = entry
+		}
+	}
+	am.mu.RUnlock()
+
+	// Python: L1824-1828 fan-out：全局域或无 target 时遍历全部 channel，否则仅 target
+	targetChannel := opts.TargetChannelID
+	if globalScope {
+		targetChannel = ""
+	}
+	for chKey, chAgents := range agentsSnapshot {
+		if targetChannel != "" && chKey != targetChannel {
+			continue
+		}
+		for _, entry := range chAgents {
+			// Python: L327-330: await agent.reload_agent_config(config_base=config, env_overrides=env)
+			// 将 map[string]string 转为 map[string]any 以匹配 adapter 接口签名
+			envAny := stringMapToAny(envOverrides)
+			if err := entry.agent.ReloadAgentConfig(configPayload, envAny, opts.TargetSessionID, opts.ReloadScopes); err != nil {
+				// Python: agent_manager.py:327-330 直接 await，异常向外传播并中断后续 agent。
+				logger.Warn(logComponent).
+					Err(err).
+					Str("channel_id", chKey).
+					Str("cache_key", entry.cacheKey).
+					Msg("[AgentManager] agent reload_agent_config failed")
+				return fmt.Errorf("channel %s cache %s reload agent config failed: %w", chKey, entry.cacheKey, err)
+			}
+		}
+
+		// ⤴️ 10.3.2 Team: 更新 team evolution config（对齐 Python agent_manager.py L331-339）
+		// Python: team_config = config if isinstance(config, dict) else get_config()
+		// Python: await get_team_manager(channel_id).update_evolution_config(team_config)
+		// Python: except Exception → 仅 warning 不中断（吞错语义对齐）。
+		teamConfig := configPayload
+		if teamConfig == nil {
+			// 对齐 Python get_config()：加载默认 config.yaml（失败时降级空配置继续）。
+			// 含 _normalize_config 后处理（2026-10-28 审查接线）
+			if c, cfgErr := config.New("", config.WithNormalize(config.NormalizeConfig)); cfgErr == nil {
+				if loaded, loadErr := c.Load(); loadErr == nil {
+					teamConfig = loaded
+				} else {
+					logger.Warn(logComponent).Err(loadErr).
+						Str("channel_id", chKey).
+						Msg("[AgentManager] team evolution config hot-update: get_config fallback failed")
+				}
+			}
+		}
+		team.GetTeamManager(chKey).UpdateEvolutionConfig(ctx, teamConfig)
+
+		// Python: L340: logger.info(f"channel {channel_id} reload agent config success.")
+		logger.Info(logComponent).
+			Str("channel_id", chKey).
+			Msg("[AgentManager] channel reloaded agent config successfully")
+	}
+
+	// Python: L1871-1875 fingerprint/快照登记
+	am.mu.Lock()
+	am.lastReloadFingerprint = fingerprint
+	am.mu.Unlock()
+
+	// Python: L1877-1881 模型配置变更时，关闭已被删除/改掉凭证的旧 LLM 连接（增量关闭）
+	if modelScope {
+		am.EvictStaleLLMClients(configPayload)
+	}
+
+	return nil
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // AgentFactory 创建 Agent 实例的工厂函数，返回 (*UapClawSwarm, error)。
 // 生产环境使用默认的 NewUapClaw + CreateInstance；测试环境可注入 mock 工厂跳过真实 LLM 初始化。
 type AgentFactory func(config map[string]any, mode, subMode string, agentDefinition map[string]any) (*UapClawSwarm, error)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewAgentManager 创建 AgentManager 实例。
 // Python: AgentManager.__init__()
 func NewAgentManager() *AgentManager {
@@ -417,6 +558,7 @@ func (am *AgentManager) CreateSession(channelID, sessionID string) (string, erro
 	return sessionID, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // randomHex12 12 位随机 hex（对齐 Python uuid.uuid4().hex[:12]）。
 func randomHex12() string {
 	b := make([]byte, 6)
@@ -486,147 +628,6 @@ func (am *AgentManager) ProcessMessageStream(ctx context.Context, request *schem
 	}
 
 	return agent.ProcessMessageStream(ctx, request)
-}
-
-// ReloadOptions 重载范围选项，对齐 Python reload_agents_config 的 4 个 keyword-only 参数。
-// Python: jiuwenswarm/server/runtime/agent_manager.py:1750-1757。
-type ReloadOptions struct {
-	// TargetChannelID 窄化目标渠道（全局域 scopes 时忽略）。
-	TargetChannelID string
-	// TargetSessionID 窄化目标会话。
-	TargetSessionID string
-	// ReloadScopes 变更域；空集=全量。合法域 {model, multimodal, search, team,
-	// permissions, agent_runtime}。Python: agent_ws_server.py:12889 agent_reload_scopes。
-	ReloadScopes []string
-	// PermissionNotification 权限通知模式（走 reload_permissions_config 分支）。
-	PermissionNotification bool
-}
-
-// ReloadAgentsConfig 重载 Agent 配置。
-// Python: AgentManager.reload_agents_config (agent_manager.py L1750-1881)。
-// 使用 reload 锁串行化的语义由调用方保证（Python _reload_lock；
-// Go 侧 ReloadAgentsConfig 经 mu 保护快照与 fan-out）。
-func (am *AgentManager) ReloadAgentsConfig(ctx context.Context, configPayload map[string]any, envOverrides map[string]string, opts ReloadOptions) error {
-	// Python: L1781 scope_set = set(reload_scopes)
-	scopeSet := make(map[string]struct{}, len(opts.ReloadScopes))
-	for _, scope := range opts.ReloadScopes {
-		scopeSet[scope] = struct{}{}
-	}
-	// Python: L1783-1786 search_changed（BOCHA/PERPLEXITY/SERPER/JINA 四 env 前缀检测）
-	searchChanged := false
-	for _, provider := range []string{"BOCHA", "PERPLEXITY", "SERPER", "JINA"} {
-		if _, ok := envOverrides[provider+"_API_KEY"]; ok {
-			searchChanged = true
-			break
-		}
-	}
-	// Python: L1789-1791 model_scope / global_scope（全局域 fan-out 全部 channel）
-	modelScope := containsScope(scopeSet, "model")
-	globalScope := searchChanged || containsScope(scopeSet, "model") ||
-		containsScope(scopeSet, "multimodal") || containsScope(scopeSet, "search")
-	// Python: L310-316: 1. 保存最新 env overrides + 注入 os.environ
-	// Python: L310: self._latest_env_overrides = dict(env) if isinstance(env, dict) else {}
-	am.mu.Lock()
-	if envOverrides != nil {
-		am.latestEnvOverrides = copyStringMap(envOverrides)
-	} else {
-		am.latestEnvOverrides = make(map[string]string)
-	}
-	am.mu.Unlock()
-
-	for key, val := range envOverrides {
-		if val == "" {
-			_ = os.Unsetenv(key)
-		} else {
-			_ = os.Setenv(key, val)
-		}
-	}
-
-	// Python: L318-326: 2. 遍历所有 agent 调用 reload_agent_config
-	// Python: L1815-1823 fingerprint 去重——config+env+target+scopes 未变直接跳过
-	fingerprint := reloadFingerprint(configPayload, envOverrides,
-		opts.TargetChannelID, opts.TargetSessionID, opts.ReloadScopes)
-	am.mu.RLock()
-	unchanged := fingerprint == am.lastReloadFingerprint
-	am.mu.RUnlock()
-	if unchanged {
-		logger.Info(logComponent).
-			Str("target_channel", opts.TargetChannelID).
-			Msg("[AgentManager] reload agent config skipped: unchanged scope/config/env")
-		return nil
-	}
-
-	am.mu.RLock()
-	agentsSnapshot := make(map[string]map[string]*agentEntry)
-	for chKey, chAgents := range am.agents {
-		agentsSnapshot[chKey] = make(map[string]*agentEntry)
-		for ck, entry := range chAgents {
-			agentsSnapshot[chKey][ck] = entry
-		}
-	}
-	am.mu.RUnlock()
-
-	// Python: L1824-1828 fan-out：全局域或无 target 时遍历全部 channel，否则仅 target
-	targetChannel := opts.TargetChannelID
-	if globalScope {
-		targetChannel = ""
-	}
-	for chKey, chAgents := range agentsSnapshot {
-		if targetChannel != "" && chKey != targetChannel {
-			continue
-		}
-		for _, entry := range chAgents {
-			// Python: L327-330: await agent.reload_agent_config(config_base=config, env_overrides=env)
-			// 将 map[string]string 转为 map[string]any 以匹配 adapter 接口签名
-			envAny := stringMapToAny(envOverrides)
-			if err := entry.agent.ReloadAgentConfig(configPayload, envAny, opts.TargetSessionID, opts.ReloadScopes); err != nil {
-				// Python: agent_manager.py:327-330 直接 await，异常向外传播并中断后续 agent。
-				logger.Warn(logComponent).
-					Err(err).
-					Str("channel_id", chKey).
-					Str("cache_key", entry.cacheKey).
-					Msg("[AgentManager] agent reload_agent_config failed")
-				return fmt.Errorf("channel %s cache %s reload agent config failed: %w", chKey, entry.cacheKey, err)
-			}
-		}
-
-		// ⤴️ 10.3.2 Team: 更新 team evolution config（对齐 Python agent_manager.py L331-339）
-		// Python: team_config = config if isinstance(config, dict) else get_config()
-		// Python: await get_team_manager(channel_id).update_evolution_config(team_config)
-		// Python: except Exception → 仅 warning 不中断（吞错语义对齐）。
-		teamConfig := configPayload
-		if teamConfig == nil {
-			// 对齐 Python get_config()：加载默认 config.yaml（失败时降级空配置继续）。
-			// 含 _normalize_config 后处理（2026-10-28 审查接线）
-			if c, cfgErr := config.New("", config.WithNormalize(config.NormalizeConfig)); cfgErr == nil {
-				if loaded, loadErr := c.Load(); loadErr == nil {
-					teamConfig = loaded
-				} else {
-					logger.Warn(logComponent).Err(loadErr).
-						Str("channel_id", chKey).
-						Msg("[AgentManager] team evolution config hot-update: get_config fallback failed")
-				}
-			}
-		}
-		team.GetTeamManager(chKey).UpdateEvolutionConfig(ctx, teamConfig)
-
-		// Python: L340: logger.info(f"channel {channel_id} reload agent config success.")
-		logger.Info(logComponent).
-			Str("channel_id", chKey).
-			Msg("[AgentManager] channel reloaded agent config successfully")
-	}
-
-	// Python: L1871-1875 fingerprint/快照登记
-	am.mu.Lock()
-	am.lastReloadFingerprint = fingerprint
-	am.mu.Unlock()
-
-	// Python: L1877-1881 模型配置变更时，关闭已被删除/改掉凭证的旧 LLM 连接（增量关闭）
-	if modelScope {
-		am.EvictStaleLLMClients(configPayload)
-	}
-
-	return nil
 }
 
 // containsScope 判断 scope 集是否含指定域。
@@ -782,8 +783,6 @@ func (am *AgentManager) Cleanup() error {
 	logger.Info(logComponent).Msg("[AgentManager] all agents cleaned up")
 	return nil
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // defaultAgentFactory 默认 Agent 工厂：NewUapClaw + CreateInstance。
 func defaultAgentFactory(config map[string]any, mode, subMode string, agentDefinition map[string]any) (*UapClawSwarm, error) {

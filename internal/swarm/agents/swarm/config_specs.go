@@ -46,6 +46,7 @@ const (
 // Python: jiuwenswarm/agents/harness/code/prompt/code_prompt_builder.py
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // codeModes 路由到 code adapter、取 code 成员 profile 的模式。
 // Python: _CODE_MODES (config_specs.py:81-88)
 var codeModes = map[string]bool{
@@ -242,8 +243,57 @@ var designLeaderToolNames = []string{
 	manifest.WebPaidSearch,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// railParamBuilders 按 provider 名的属性 params 构建器；无参元素为空。
+// Python: _RAIL_PARAM_BUILDERS (config_specs.py:589-607)
+var railParamBuilders = map[string]func(map[string]any) map[string]any{
+	ContextProcessor:      contextProcessorParams,
+	ModelAnomalyDetection: modelAnomalyDetectionParams,
+	CodeProjectMemory: func(c map[string]any) map[string]any {
+		return map[string]any{"additional_directories": additionalDirectories(c)}
+	},
+	PermissionInterrupt: permissionParams,
+	TeamPermission: func(c map[string]any) map[string]any {
+		return map[string]any{"permissions_config": configSection(c, "permissions")}
+	},
+	TeamPermissionPolicy: func(c map[string]any) map[string]any {
+		return map[string]any{"permissions_config": configSection(c, "permissions")}
+	},
+	CodeCodingMemory: func(c map[string]any) map[string]any {
+		return map[string]any{"embed_config": configSection(c, "embed")}
+	},
+	UserHooks: func(c map[string]any) map[string]any {
+		return map[string]any{"hooks_section": configSection(c, "hooks")}
+	},
+	// Python: registry.CODE_WORKTREE: lambda c: {"enabled": True}
+	// CODE_WORKTREE = core.worktree（openjiuwen WORKTREE，registry.py:149）
+	"core.worktree": func(c map[string]any) map[string]any {
+		return map[string]any{"enabled": true}
+	},
+}
 
+// toolParamBuilders 按工具 provider 名的属性 params 构建器。
+// Python: _TOOL_PARAM_BUILDERS (config_specs.py:623-628)
+var toolParamBuilders = map[string]func(map[string]any) map[string]any{
+	SendFileTool: func(c map[string]any) map[string]any {
+		return map[string]any{"channels_config": configSection(c, "channels")}
+	},
+	CodeExtraTools: func(c map[string]any) map[string]any {
+		return map[string]any{"acp_enabled": acpEnabled(c)}
+	},
+	manifest.Vision: func(c map[string]any) map[string]any {
+		// Python: _vision_tool_params (config_specs.py:610-612)
+		return map[string]any{"vision_model_config": providers.VisionModelConfigParams(c)}
+	},
+	manifest.Audio: func(c map[string]any) map[string]any {
+		// Python: _audio_tool_params (config_specs.py:615-620)
+		return map[string]any{
+			"dedicated":          providers.AudioDedicatedConfigured(c),
+			"audio_model_config": providers.AudioModelConfigParams(c),
+		}
+	},
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildMemberCapabilitySpecs 构建团队成员的 rail/tool 声明。
 // 按 mode 分支：code 模式取 code profile（swarm.code_* rails），其余模式取
 // 聊天团队 profile。member-skill toolkit rail 携带角色选择的技能名，角色追加
@@ -483,7 +533,6 @@ func WithProjectCwd(memberSpec *hschema.DeepAgentSpec, projectDir string) *hsche
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isCodeMode mode 是否路由到 code 成员 profile。
 // Python: _is_code_mode (config_specs.py:253-255)
 func isCodeMode(mode string) bool {
@@ -752,56 +801,6 @@ func memberEvolutionRailParams(configMap map[string]any) map[string]any {
 	return map[string]any{
 		"evolution_model_config": evolutionModelConfig(configMap),
 	}
-}
-
-// railParamBuilders 按 provider 名的属性 params 构建器；无参元素为空。
-// Python: _RAIL_PARAM_BUILDERS (config_specs.py:589-607)
-var railParamBuilders = map[string]func(map[string]any) map[string]any{
-	ContextProcessor:      contextProcessorParams,
-	ModelAnomalyDetection: modelAnomalyDetectionParams,
-	CodeProjectMemory: func(c map[string]any) map[string]any {
-		return map[string]any{"additional_directories": additionalDirectories(c)}
-	},
-	PermissionInterrupt: permissionParams,
-	TeamPermission: func(c map[string]any) map[string]any {
-		return map[string]any{"permissions_config": configSection(c, "permissions")}
-	},
-	TeamPermissionPolicy: func(c map[string]any) map[string]any {
-		return map[string]any{"permissions_config": configSection(c, "permissions")}
-	},
-	CodeCodingMemory: func(c map[string]any) map[string]any {
-		return map[string]any{"embed_config": configSection(c, "embed")}
-	},
-	UserHooks: func(c map[string]any) map[string]any {
-		return map[string]any{"hooks_section": configSection(c, "hooks")}
-	},
-	// Python: registry.CODE_WORKTREE: lambda c: {"enabled": True}
-	// CODE_WORKTREE = core.worktree（openjiuwen WORKTREE，registry.py:149）
-	"core.worktree": func(c map[string]any) map[string]any {
-		return map[string]any{"enabled": true}
-	},
-}
-
-// toolParamBuilders 按工具 provider 名的属性 params 构建器。
-// Python: _TOOL_PARAM_BUILDERS (config_specs.py:623-628)
-var toolParamBuilders = map[string]func(map[string]any) map[string]any{
-	SendFileTool: func(c map[string]any) map[string]any {
-		return map[string]any{"channels_config": configSection(c, "channels")}
-	},
-	CodeExtraTools: func(c map[string]any) map[string]any {
-		return map[string]any{"acp_enabled": acpEnabled(c)}
-	},
-	manifest.Vision: func(c map[string]any) map[string]any {
-		// Python: _vision_tool_params (config_specs.py:610-612)
-		return map[string]any{"vision_model_config": providers.VisionModelConfigParams(c)}
-	},
-	manifest.Audio: func(c map[string]any) map[string]any {
-		// Python: _audio_tool_params (config_specs.py:615-620)
-		return map[string]any{
-			"dedicated":          providers.AudioDedicatedConfigured(c),
-			"audio_model_config": providers.AudioModelConfigParams(c),
-		}
-	},
 }
 
 // railParams 返回烘进 rail *name* 的属性 params（无参为空）。

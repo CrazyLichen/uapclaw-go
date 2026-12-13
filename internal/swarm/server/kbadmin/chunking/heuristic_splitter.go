@@ -15,14 +15,15 @@ import (
 	"unicode/utf8"
 )
 
-func init() {
-	splitByHeuristics = splitByHeuristicsImpl
-}
-
 // boundary marks a candidate split point in the document.
 type boundary struct {
 	runeStart int // rune offset where the next chunk should start
 	priority  int
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+func init() {
+	splitByHeuristics = splitByHeuristicsImpl
 }
 
 // splitByHeuristicsImpl is the Tier-2 implementation. Falls through to the

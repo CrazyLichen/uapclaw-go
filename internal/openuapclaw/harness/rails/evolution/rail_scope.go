@@ -42,8 +42,31 @@ type scopeWindowState struct {
 	consumed map[string]struct{}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ScopeProcessorLike rail 需要的进程级 processor 面（订阅/退订）。
+type ScopeProcessorLike interface {
+	Subscribe(includeCategories []string, traceID string) (*trajectory.SubscriptionHandle, error)
+	Unsubscribe(handle *trajectory.SubscriptionHandle)
+}
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// scopeProcessorLike 内部别名。
+type scopeProcessorLike = ScopeProcessorLike
+
+// InjectScopeTrajectoryForTest 测试注入团队 scope 轨迹（评审反馈证据面）。
+// 迁移期测试支持（span_helpers.go 同款先例，Python 无对应实现）：
+// scopeWindows 仅由真实 AfterInvoke 采集流程填充，评审反馈全链集成测试
+// 需要"成员读 SKILL.md 证据"的轨迹前置，经此面注入以驱动守卫。
+func (r *EvolutionRail) InjectScopeTrajectoryForTest(sessionID, teamID string, traj *trajectory.Trajectory) {
+	key := scopeKeyOf("team", sessionID, "")
+	r.scopeMu.Lock()
+	if r.scopeWindows == nil {
+		r.scopeWindows = map[string]*scopeWindowState{}
+	}
+	r.scopeWindows[key] = &scopeWindowState{trajectory: traj}
+	r.scopeMu.Unlock()
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // scopeKeyOf 窗口键（team/agent 互斥）。
 // Python: evolution_rail.py _scope_key。
 func scopeKeyOf(scope, sessionID, memberID string) string {
@@ -382,27 +405,4 @@ func (r *EvolutionRail) clearScopeWindows() {
 	r.scopeMu.Lock()
 	defer r.scopeMu.Unlock()
 	r.scopeWindows = map[string]*scopeWindowState{}
-}
-
-// ScopeProcessorLike rail 需要的进程级 processor 面（订阅/退订）。
-type ScopeProcessorLike interface {
-	Subscribe(includeCategories []string, traceID string) (*trajectory.SubscriptionHandle, error)
-	Unsubscribe(handle *trajectory.SubscriptionHandle)
-}
-
-// scopeProcessorLike 内部别名。
-type scopeProcessorLike = ScopeProcessorLike
-
-// InjectScopeTrajectoryForTest 测试注入团队 scope 轨迹（评审反馈证据面）。
-// 迁移期测试支持（span_helpers.go 同款先例，Python 无对应实现）：
-// scopeWindows 仅由真实 AfterInvoke 采集流程填充，评审反馈全链集成测试
-// 需要"成员读 SKILL.md 证据"的轨迹前置，经此面注入以驱动守卫。
-func (r *EvolutionRail) InjectScopeTrajectoryForTest(sessionID, teamID string, traj *trajectory.Trajectory) {
-	key := scopeKeyOf("team", sessionID, "")
-	r.scopeMu.Lock()
-	if r.scopeWindows == nil {
-		r.scopeWindows = map[string]*scopeWindowState{}
-	}
-	r.scopeWindows[key] = &scopeWindowState{trajectory: traj}
-	r.scopeMu.Unlock()
 }

@@ -20,8 +20,22 @@ const responsePriority = 60
 // logComponent 日志组件标识
 const logComponent = logger.ComponentAgentCore
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// promptPriorityInput / promptPriorityOutput 优先级。
+// Python: PromptPriority.INPUT = SystemPromptPriority.INPUT = 60；OUTPUT = 65。
+const (
+	// promptPriorityInput input 节优先级（Python PromptPriority.INPUT）
+	promptPriorityInput = 60
+	// promptPriorityOutput output 节优先级（Python PromptPriority.OUTPUT）
+	promptPriorityOutput = 65
+	// promptPriorityA2UI a2ui 节优先级（Python PromptPriority.A2UI = 61）
+	promptPriorityA2UI = 61
+)
 
+// LocalSectionNameA2UI 可选 JiuwenSwarm 节名。
+// Python: LocalSectionName.A2UI = "a2ui"
+const LocalSectionNameA2UI = "a2ui"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildResponseSection 构建响应节（消息格式说明）。
 // Python: _response_prompt(language) (prompt_builder.py L36-105)
 //
@@ -109,58 +123,6 @@ func BuildAgentIdentityPrompt(language string) string {
 	// 步骤 4: 对齐 Python: return builder.build()
 	return builder.Build()
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// readWorkspaceFile 读取工作空间文件内容。
-// Python: _read_file(file_path) (prompt_builder.py L265-281)
-//
-// 当前 BuildAgentIdentityPrompt 未使用此函数，但为与 Python 对齐保留。
-func readWorkspaceFile(filePath string) string {
-	if filePath == "" {
-		return ""
-	}
-	data, err := os.ReadFile(filePath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			// T10.6.1: 添加 Debug 日志（对齐 Python: logger.debug 文件不存在）
-			logger.Debug(logComponent).
-				Str("file_path", filePath).
-				Msg("file does not exist")
-		} else {
-			logger.Error(logComponent).
-				Str("event_type", "read_workspace_file_error").
-				Str("file_path", filePath).
-				Err(err).
-				Msg("failed to read workspace file")
-		}
-		return ""
-	}
-	content := string(data)
-	if content == "" {
-		return ""
-	}
-	// T10.6.2: 添加 TrimSpace（对齐 Python: content.strip()）
-	content = strings.TrimSpace(content)
-	return content
-}
-
-// ──────────────────────────── 导出函数（15.20 ⑩ 对齐段） ────────────────────────────
-
-// promptPriorityInput / promptPriorityOutput 优先级。
-// Python: PromptPriority.INPUT = SystemPromptPriority.INPUT = 60；OUTPUT = 65。
-const (
-	// promptPriorityInput input 节优先级（Python PromptPriority.INPUT）
-	promptPriorityInput = 60
-	// promptPriorityOutput output 节优先级（Python PromptPriority.OUTPUT）
-	promptPriorityOutput = 65
-	// promptPriorityA2UI a2ui 节优先级（Python PromptPriority.A2UI = 61）
-	promptPriorityA2UI = 61
-)
-
-// LocalSectionNameA2UI 可选 JiuwenSwarm 节名。
-// Python: LocalSectionName.A2UI = "a2ui"
-const LocalSectionNameA2UI = "a2ui"
 
 // InputPrompt 构建输入说明节。
 //
@@ -346,4 +308,38 @@ func OutputPrompt(language string, sendFileEnabled bool) saprompt.PromptSection 
 		Content:  map[string]string{language: content},
 		Priority: promptPriorityOutput,
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// readWorkspaceFile 读取工作空间文件内容。
+// Python: _read_file(file_path) (prompt_builder.py L265-281)
+//
+// 当前 BuildAgentIdentityPrompt 未使用此函数，但为与 Python 对齐保留。
+func readWorkspaceFile(filePath string) string {
+	if filePath == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			// T10.6.1: 添加 Debug 日志（对齐 Python: logger.debug 文件不存在）
+			logger.Debug(logComponent).
+				Str("file_path", filePath).
+				Msg("file does not exist")
+		} else {
+			logger.Error(logComponent).
+				Str("event_type", "read_workspace_file_error").
+				Str("file_path", filePath).
+				Err(err).
+				Msg("failed to read workspace file")
+		}
+		return ""
+	}
+	content := string(data)
+	if content == "" {
+		return ""
+	}
+	// T10.6.2: 添加 TrimSpace（对齐 Python: content.strip()）
+	content = strings.TrimSpace(content)
+	return content
 }

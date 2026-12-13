@@ -53,12 +53,12 @@ type TrajectoryIssue struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // TeamSignalType 团队域信号类型枚举。
 // UserRequest 保留为向后兼容别名。
 // Python: TeamSignalType(str, Enum)
 type TeamSignalType string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// TeamSignalTypeUserIntent 用户意图信号
 	TeamSignalTypeUserIntent TeamSignalType = "user_intent"
@@ -67,8 +67,6 @@ const (
 	// TeamSignalTypeTrajectoryIssue 轨迹问题信号
 	TeamSignalTypeTrajectoryIssue TeamSignalType = "trajectory_issue"
 )
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 // teamTrajectoryIssuesKey 轨迹问题在信号 context 中的键名。
 const teamTrajectoryIssuesKey = "trajectory_issues"
@@ -124,7 +122,6 @@ const teamTrajectoryIssuePromptEN = "Analyze the following execution trajectory 
 	"If no issues, output empty array [].\n"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // jsonBlockRE 匹配 JSON 代码块的正则。
 var jsonBlockRE = regexp.MustCompile("(?s)```(?:json)?\\s*\\n(.*?)```")
 
@@ -135,7 +132,6 @@ var keyTools = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTeamSignalDetector 创建 TeamSignalDetector 实例。
 // 必须至少传入一个 LLMInvokePolicy，否则 panic。
 // Python: TeamSignalDetector(llm, model, language, llm_policy, ...)
@@ -303,27 +299,6 @@ func BuildTeamTrajectorySummary(traj *trajectory.Trajectory) string {
 		Msg("[TeamSignal] trajectory summary")
 
 	return summary
-}
-
-// nilIfEmpty 空值归一（"<nil>"/空串 → nil）。
-func nilIfEmpty(value any) any {
-	if value == nil {
-		return nil
-	}
-	if text := fmt.Sprintf("%v", value); text == "" || text == "<nil>" {
-		return nil
-	}
-	return value
-}
-
-// firstNonNil 返回第一个非 nil 值。
-func firstNonNil(values ...any) any {
-	for _, value := range values {
-		if value != nil {
-			return value
-		}
-	}
-	return nil
 }
 
 // MakeTeamUserIntentSignal 构建团队用户意图信号。
@@ -544,6 +519,26 @@ func (d *TeamSignalDetector) DetectTrajectoryIssues(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// nilIfEmpty 空值归一（"<nil>"/空串 → nil）。
+func nilIfEmpty(value any) any {
+	if value == nil {
+		return nil
+	}
+	if text := fmt.Sprintf("%v", value); text == "" || text == "<nil>" {
+		return nil
+	}
+	return value
+}
+
+// firstNonNil 返回第一个非 nil 值。
+func firstNonNil(values ...any) any {
+	for _, value := range values {
+		if value != nil {
+			return value
+		}
+	}
+	return nil
+}
 
 // fixJSONText 对常见 LLM JSON 格式问题做轻量修复。
 // Python: _fix_json_text(text)

@@ -11,19 +11,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/knowledgebase"
 )
 
-// historyScoreThreshold 历史工单库 score 阈值（31.5 拍板 11：默认 0.8，随实施调参）
-const historyScoreThreshold = 0.8
-
-// businessScoreThreshold 业务知识库 score 阈值（2026-12-06 用户拍板 1：向量腿
-// 0.5；rerank 精排阈值闸门 0.3 在 kb 编排层 RerankEndpoint.Threshold 承担）
-const businessScoreThreshold = 0.5
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// HitCountProvider 历史库 hit_count 读取（kbadmin 台账回查；实现于节点装配层，
-// 测试注入 map——纯边界替身，加权逻辑本身为纯函数已单测）
-type HitCountProvider func(docIDs []string) map[string]int
-
 // RetrievalDeps 检索装配依赖（节点构造期注入具体类型，拍板 14 域边界）
 type RetrievalDeps struct {
 	// KB 检索门面（2026-12-10 系统库转 document：读侧=SimpleKB 纯文本
@@ -35,8 +22,20 @@ type RetrievalDeps struct {
 	Hits HitCountProvider
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// HitCountProvider 历史库 hit_count 读取（kbadmin 台账回查；实现于节点装配层，
+// 测试注入 map——纯边界替身，加权逻辑本身为纯函数已单测）
+type HitCountProvider func(docIDs []string) map[string]int
 
+// ──────────────────────────── 常量 ────────────────────────────
+// historyScoreThreshold 历史工单库 score 阈值（31.5 拍板 11：默认 0.8，随实施调参）
+const historyScoreThreshold = 0.8
+
+// businessScoreThreshold 业务知识库 score 阈值（2026-12-06 用户拍板 1：向量腿
+// 0.5；rerank 精排阈值闸门 0.3 在 kb 编排层 RerankEndpoint.Threshold 承担）
+const businessScoreThreshold = 0.5
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RetrievalAndRank 检索装配助手（双节点共享）：KB 检索（kb 域编排层已含
 // rerank 精排与阈值粗筛）→ hit_count 业务加权（诊断域，仅历史库）→ 按加权降序。
 // 主 spec §3.6 流程的节点侧编排；候选产出后交 JudgeDirection 三分支。
@@ -78,7 +77,6 @@ func RetrievalAndRank(ctx context.Context, deps RetrievalDeps, query string, top
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // logRetrievalDebug 阈值过滤前的检索快照日志：送检 query、召回条数、
 // top3 条目的向量分与 rerank 分（未设/未跑的键不输出字段）。
 // 用于对齐检索测试界面同 query 分数，定位 no-final-hit 差异来源。

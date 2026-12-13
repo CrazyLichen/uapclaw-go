@@ -84,8 +84,6 @@ type WebChannel struct {
 	kbUploadAC *routing.AgentClient
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // wsSender 一帧写出的目标。
 // 偏差（规则 9.6）：Python 靠 duck typing 直接把 ws 对象传给 handler（调 ws.send_text）；
 // Go 需要静态类型，故用只含 WriteJSON 的窄接口等价该形参。生产实现是帧收集器，
@@ -95,6 +93,64 @@ type wsSender interface {
 	WriteJSON(v any) error
 }
 
+// frameCollector 收集 handler 写出的帧，供调用方统一写回连接。
+type frameCollector struct {
+	// frames 已收集的帧
+	frames []map[string]any
+}
+
+// WriteJSON 收集一帧（实现 wsSender）。
+func (c *frameCollector) WriteJSON(v any) error {
+	frame, ok := v.(map[string]any)
+	if !ok {
+		return fmt.Errorf("帧必须是 map[string]any，收到 %T", v)
+	}
+	c.frames = append(c.frames, frame)
+	return nil
+}
+
+// registerMethod 注册 req method 处理器。
+// Python: WebChannel.register_method (web_connect.py:371-382)。
+func (wc *WebChannel) registerMethod(method string, handler methodHandler, localOnly bool) {
+	wc.methodsMu.Lock()
+	defer wc.methodsMu.Unlock()
+	wc.methodHandlers[method] = handler
+	if localOnly {
+		wc.localOnlyMethods[method] = true
+	}
+}
+
+// unregisterMethod 移除方法及其 localOnly 标记。
+// Python: WebChannel.unregister_method (web_connect.py:384-387)。
+func (wc *WebChannel) unregisterMethod(method string) {
+	wc.methodsMu.Lock()
+	defer wc.methodsMu.Unlock()
+	delete(wc.methodHandlers, method)
+	delete(wc.localOnlyMethods, method)
+}
+
+// invokeMethodHandler 调用方法处理器，返回 handler 是否已应答。
+// Python: WebChannel._invoke_method_handler (web_connect.py:624-678)：
+// handler 抛异常时记录诊断日志、回 INTERNAL_ERROR 帧并返回 False
+// （调用方据此决定不再转发/不再重复调用）；正常返回 True。
+func (wc *WebChannel) invokeMethodHandler(ws wsSender, handler methodHandler, method, reqID string, params map[string]any, sessionID string) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error(logComponent).
+				Str("method", method).
+				Str("id", reqID).
+				Str("session_id", sessionID).
+				Str("panic", fmt.Sprintf("%v", r)).
+				Msg("WebChannel method handler error")
+			wc.sendResponse(ws, reqID, false, nil, fmt.Sprintf("handler error: %v", r), WsErrInternalError)
+			ok = false
+		}
+	}()
+	handler(ws, reqID, params, sessionID)
+	return true
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // methodHandler RPC 方法处理器签名。
 // Python: app_web_handlers.py handler 签名 `(ws, req_id, params, session_id)`；
 // 响应由 handler 内部经 sendResponse 直接下发（部分方法多帧）。
@@ -105,7 +161,6 @@ type methodHandler func(ws wsSender, reqID string, params map[string]any, sessio
 type ConnectHook func(conn *websocket.Conn) error
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultWebHost 默认监听地址（用户裁决偏离 Python 默认 127.0.0.1）
 	defaultWebHost = "0.0.0.0"
@@ -124,7 +179,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // handlerBeforeCallbackMethods 需在回调转发之前先执行本地 handler 的方法集。
 // Python: _HANDLER_BEFORE_CALLBACK_METHODS = frozenset({ReqMethod.CHAT_SEND.value})
 // （web_connect.py:101）。chat.send 的 ack 必须先于 AgentServer 事件写出。
@@ -133,7 +187,6 @@ var handlerBeforeCallbackMethods = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewWebChannel 创建 Web 通道实例。
 // 初始化方法注册表、WebSocket Upgrader 和连接管理。
 // onMessage 通过 RegisterChannelWithInbound 设置，构造时不注入。
@@ -579,63 +632,27 @@ func (wc *WebChannel) writeError(conn *websocket.Conn, reqID, errMsg, code strin
 	}
 }
 
-// frameCollector 收集 handler 写出的帧，供调用方统一写回连接。
-type frameCollector struct {
-	// frames 已收集的帧
-	frames []map[string]any
-}
+// BuildUserMessage 从 RPC 请求参数构建入站 Message。
+// Python: WebChannel._handle_raw_message 中构建 user_message 的逻辑。
+func BuildUserMessage(reqID, method string, params map[string]any, sessionID string, query map[string][]string) *schema.Message {
+	reqMethod, _ := schema.ParseReqMethod(method)
+	paramsJSON, _ := json.Marshal(params)
 
-// WriteJSON 收集一帧（实现 wsSender）。
-func (c *frameCollector) WriteJSON(v any) error {
-	frame, ok := v.(map[string]any)
-	if !ok {
-		return fmt.Errorf("帧必须是 map[string]any，收到 %T", v)
-	}
-	c.frames = append(c.frames, frame)
-	return nil
-}
-
-// registerMethod 注册 req method 处理器。
-// Python: WebChannel.register_method (web_connect.py:371-382)。
-func (wc *WebChannel) registerMethod(method string, handler methodHandler, localOnly bool) {
-	wc.methodsMu.Lock()
-	defer wc.methodsMu.Unlock()
-	wc.methodHandlers[method] = handler
-	if localOnly {
-		wc.localOnlyMethods[method] = true
+	return &schema.Message{
+		ID:        reqID,
+		Type:      schema.MessageTypeReq,
+		ChannelID: "web",
+		SessionID: sessionID,
+		Params:    paramsJSON,
+		Timestamp: float64(time.Now().UnixMilli()) / 1000.0,
+		OK:        true,
+		ReqMethod: reqMethod,
+		Mode:      parseMode(params["mode"]),
+		Metadata:  map[string]any{"method": method, "query": query},
 	}
 }
 
-// unregisterMethod 移除方法及其 localOnly 标记。
-// Python: WebChannel.unregister_method (web_connect.py:384-387)。
-func (wc *WebChannel) unregisterMethod(method string) {
-	wc.methodsMu.Lock()
-	defer wc.methodsMu.Unlock()
-	delete(wc.methodHandlers, method)
-	delete(wc.localOnlyMethods, method)
-}
-
-// invokeMethodHandler 调用方法处理器，返回 handler 是否已应答。
-// Python: WebChannel._invoke_method_handler (web_connect.py:624-678)：
-// handler 抛异常时记录诊断日志、回 INTERNAL_ERROR 帧并返回 False
-// （调用方据此决定不再转发/不再重复调用）；正常返回 True。
-func (wc *WebChannel) invokeMethodHandler(ws wsSender, handler methodHandler, method, reqID string, params map[string]any, sessionID string) (ok bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Error(logComponent).
-				Str("method", method).
-				Str("id", reqID).
-				Str("session_id", sessionID).
-				Str("panic", fmt.Sprintf("%v", r)).
-				Msg("WebChannel method handler error")
-			wc.sendResponse(ws, reqID, false, nil, fmt.Sprintf("handler error: %v", r), WsErrInternalError)
-			ok = false
-		}
-	}()
-	handler(ws, reqID, params, sessionID)
-	return true
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // writeCollectedFrames 把 handler 写出的帧按序写回连接。
 func writeCollectedFrames(conn *websocket.Conn, collector *frameCollector, method string) {
 	for _, frame := range collector.frames {
@@ -687,8 +704,6 @@ func (wc *WebChannel) clientCount() int {
 	defer wc.clientsMu.RUnlock()
 	return len(wc.clients)
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // determineEventName 确定消息的事件名
 //
@@ -823,28 +838,6 @@ func (wc *WebChannel) broadcastInterruptSideEffect(msg *schema.Message) {
 	}
 	wc.broadcastEvent("chat.processing_status", statusPayload)
 }
-
-// BuildUserMessage 从 RPC 请求参数构建入站 Message。
-// Python: WebChannel._handle_raw_message 中构建 user_message 的逻辑。
-func BuildUserMessage(reqID, method string, params map[string]any, sessionID string, query map[string][]string) *schema.Message {
-	reqMethod, _ := schema.ParseReqMethod(method)
-	paramsJSON, _ := json.Marshal(params)
-
-	return &schema.Message{
-		ID:        reqID,
-		Type:      schema.MessageTypeReq,
-		ChannelID: "web",
-		SessionID: sessionID,
-		Params:    paramsJSON,
-		Timestamp: float64(time.Now().UnixMilli()) / 1000.0,
-		OK:        true,
-		ReqMethod: reqMethod,
-		Mode:      parseMode(params["mode"]),
-		Metadata:  map[string]any{"method": method, "query": query},
-	}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // parseMode 从 params 解析运行模式。
 // Python: WebChannel._parse_mode (web_connect.py:2356-2358)：

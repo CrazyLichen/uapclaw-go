@@ -24,25 +24,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 )
 
-// logComponent 日志组件标识（工作流属 agentcore 面）
-const logComponent = logger.ComponentAgentCore
-
-// compIDPattern 组件 ID 合法形态（Python _workflow.py:503 ^[A-Za-z0-9_-]+$）
-var compIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
-// ConnectionType 连接类型（Python _workflow.py:142-146 ConnectionType 枚举；
-// 仅 collectProblematicEdges 明细拼接消费）。
-type ConnectionType string
-
-const (
-	// ConnectionTypeConnection 常规连接
-	ConnectionTypeConnection ConnectionType = "connection"
-	// ConnectionTypeStreamConnection 流式连接
-	ConnectionTypeStreamConnection = "stream_connection"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // branchRouterLike 条件边登记所需的 BranchRouter 结构面（偏差 D-19-3：
 // workflow→flow 禁止反向导入——flow 经 SubWorkflowComponent 依赖 workflow 成环，
 // Python isinstance(BranchRouter)（_workflow.py:281）以结构等价接口承载，
@@ -75,42 +56,6 @@ type EdgeTopology struct {
 	SourceStreamMap map[string][]string
 	// TargetStreamMap 流边 target -> sources（反向索引）
 	TargetStreamMap map[string][]string
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewBaseWorkflow 构造（Python _workflow.py:149-160；graph/config nil 兜底一比一）。
-func NewBaseWorkflow(cfg *WorkflowConfig, g *graph.PregelGraph) *BaseWorkflow {
-	if g == nil {
-		g = graph.NewPregelGraph()
-	}
-	if cfg == nil {
-		// Python: WorkflowConfig(card=WorkflowCard(id=uuid4().hex))
-		card := NewWorkflowCard()
-		cfg, _ = NewWorkflowConfig(card)
-	}
-	// Python _workflow.py:157-160：WORKFLOW_DRAWABLE=true 时创建 Drawable
-	var drawable *visualization.Drawable
-	if strings.EqualFold(os.Getenv("WORKFLOW_DRAWABLE"), "true") {
-		drawable = visualization.NewDrawable()
-	}
-	return &BaseWorkflow{
-		graph:          g,
-		workflowConfig: cfg,
-		workflowSpec:   cfg.Spec,
-		streamActor:    stream_actor.NewStreamGraph(),
-		session:        session.NewProxySession(),
-		drawable:       drawable,
-	}
-}
-
-// Drawable 返回可视化件（Python `_drawable` property 访问，_workflow.py:326-327；
-// 8.13 D-d 回填件，LoopGroup/SubWorkflow 子图取图消费）
-func (w *BaseWorkflow) Drawable() *visualization.Drawable { return w.drawable }
-
-// Config 返回工作流配置（Python config()）。
-func (w *BaseWorkflow) Config() *WorkflowConfig {
-	return w.workflowConfig
 }
 
 // workflowIDSetter 可设 WorkflowID 的会话（≙ Python isinstance(session, WorkflowSession)
@@ -682,70 +627,59 @@ func (w *BaseWorkflow) completeStreamSourceGroups(topo *EdgeTopology) {
 	w.workflowSpec.StreamSourceGroups = sourceGroups
 }
 
-// abilityName 枚举名（Python ability.name："STREAM"/"TRANSFORM" 等）。
-func abilityName(ab components.ComponentAbility) string {
-	switch ab {
-	case components.ComponentAbilityInvoke:
-		return "INVOKE"
-	case components.ComponentAbilityStream:
-		return "STREAM"
-	case components.ComponentAbilityCollect:
-		return "COLLECT"
-	case components.ComponentAbilityTransform:
-		return "TRANSFORM"
-	default:
-		return fmt.Sprintf("%d", int(ab))
+// ──────────────────────────── 枚举 ────────────────────────────
+// ConnectionType 连接类型（Python _workflow.py:142-146 ConnectionType 枚举；
+// 仅 collectProblematicEdges 明细拼接消费）。
+type ConnectionType string
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 日志组件标识（工作流属 agentcore 面）
+const logComponent = logger.ComponentAgentCore
+
+const (
+	// ConnectionTypeConnection 常规连接
+	ConnectionTypeConnection ConnectionType = "connection"
+	// ConnectionTypeStreamConnection 流式连接
+	ConnectionTypeStreamConnection = "stream_connection"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// compIDPattern 组件 ID 合法形态（Python _workflow.py:503 ^[A-Za-z0-9_-]+$）
+var compIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewBaseWorkflow 构造（Python _workflow.py:149-160；graph/config nil 兜底一比一）。
+func NewBaseWorkflow(cfg *WorkflowConfig, g *graph.PregelGraph) *BaseWorkflow {
+	if g == nil {
+		g = graph.NewPregelGraph()
+	}
+	if cfg == nil {
+		// Python: WorkflowConfig(card=WorkflowCard(id=uuid4().hex))
+		card := NewWorkflowCard()
+		cfg, _ = NewWorkflowConfig(card)
+	}
+	// Python _workflow.py:157-160：WORKFLOW_DRAWABLE=true 时创建 Drawable
+	var drawable *visualization.Drawable
+	if strings.EqualFold(os.Getenv("WORKFLOW_DRAWABLE"), "true") {
+		drawable = visualization.NewDrawable()
+	}
+	return &BaseWorkflow{
+		graph:          g,
+		workflowConfig: cfg,
+		workflowSpec:   cfg.Spec,
+		streamActor:    stream_actor.NewStreamGraph(),
+		session:        session.NewProxySession(),
+		drawable:       drawable,
 	}
 }
 
-// sortedKeys 集合键排序（错误明细用）。
-func sortedKeys(set map[string]struct{}) []string {
-	keys := make([]string, 0, len(set))
-	for k := range set {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
+// Drawable 返回可视化件（Python `_drawable` property 访问，_workflow.py:326-327；
+// 8.13 D-d 回填件，LoopGroup/SubWorkflow 子图取图消费）
+func (w *BaseWorkflow) Drawable() *visualization.Drawable { return w.drawable }
 
-// mapSingleKey 单元素 map 取键。
-func mapSingleKey(m map[string]struct{}) string {
-	for k := range m {
-		return k
-	}
-	return ""
-}
-
-// sourceToTargetMap 源表转目标表（Python _workflow.py:481-490）。
-func sourceToTargetMap(src map[string][]string) map[string][]string {
-	out := map[string][]string{}
-	for source, targets := range src {
-		for _, t := range targets {
-			out[t] = append(out[t], source)
-		}
-	}
-	return out
-}
-
-// flattenDict 递归展平嵌套 dict，键以 "." 连接（Python dict_utils.flatten_dict）。
-func flattenDict(d map[string]any) map[string]any {
-	out := map[string]any{}
-	var walk func(prefix string, m map[string]any)
-	walk = func(prefix string, m map[string]any) {
-		for k, v := range m {
-			key := k
-			if prefix != "" {
-				key = prefix + "." + k
-			}
-			if sub, ok := v.(map[string]any); ok {
-				walk(key, sub)
-			} else {
-				out[key] = v
-			}
-		}
-	}
-	walk("", d)
-	return out
+// Config 返回工作流配置（Python config()）。
+func (w *BaseWorkflow) Config() *WorkflowConfig {
+	return w.workflowConfig
 }
 
 // ExecuteSingleComponent 单组件直调（Python _workflow.py:56-139 模块级函数一比一；
@@ -838,6 +772,73 @@ func ExecuteSingleComponent(ctx context.Context, componentID string, sess sessio
 		return m[componentID], nil
 	}
 	return result, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// abilityName 枚举名（Python ability.name："STREAM"/"TRANSFORM" 等）。
+func abilityName(ab components.ComponentAbility) string {
+	switch ab {
+	case components.ComponentAbilityInvoke:
+		return "INVOKE"
+	case components.ComponentAbilityStream:
+		return "STREAM"
+	case components.ComponentAbilityCollect:
+		return "COLLECT"
+	case components.ComponentAbilityTransform:
+		return "TRANSFORM"
+	default:
+		return fmt.Sprintf("%d", int(ab))
+	}
+}
+
+// sortedKeys 集合键排序（错误明细用）。
+func sortedKeys(set map[string]struct{}) []string {
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// mapSingleKey 单元素 map 取键。
+func mapSingleKey(m map[string]struct{}) string {
+	for k := range m {
+		return k
+	}
+	return ""
+}
+
+// sourceToTargetMap 源表转目标表（Python _workflow.py:481-490）。
+func sourceToTargetMap(src map[string][]string) map[string][]string {
+	out := map[string][]string{}
+	for source, targets := range src {
+		for _, t := range targets {
+			out[t] = append(out[t], source)
+		}
+	}
+	return out
+}
+
+// flattenDict 递归展平嵌套 dict，键以 "." 连接（Python dict_utils.flatten_dict）。
+func flattenDict(d map[string]any) map[string]any {
+	out := map[string]any{}
+	var walk func(prefix string, m map[string]any)
+	walk = func(prefix string, m map[string]any) {
+		for k, v := range m {
+			key := k
+			if prefix != "" {
+				key = prefix + "." + k
+			}
+			if sub, ok := v.(map[string]any); ok {
+				walk(key, sub)
+			} else {
+				out[key] = v
+			}
+		}
+	}
+	walk("", d)
+	return out
 }
 
 // isGraphInvoker 判定可执行体是否为子图调用面（Python :109 hasattr(executable,"graph_invoker")）。

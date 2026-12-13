@@ -4,17 +4,6 @@ import "strings"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// internalSessionPrefixes Gateway 内部会话 ID 前缀（如 dingtalk_19fb...），
-// 不能当作钉钉 staffId 使用。
-// Python: dingtalk_routing.py:13-28 _INTERNAL_SESSION_PREFIXES
-var internalSessionPrefixes = []string{
-	"dingtalk_", "feishu_", "xiaoyi_", "wecom_", "wechat_",
-	"whatsapp_", "telegram_", "discord_", "slack_",
-	"sess_", "cron_", "web_", "tui_", "heartbeat_",
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// dingtalkBindingPrefix 钉钉投递绑定前缀
 	// Python: dingtalk_routing.py:53 "dingtalk::"
@@ -27,8 +16,17 @@ const (
 	dingtalkConversationTypeP2P = "1"
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// internalSessionPrefixes Gateway 内部会话 ID 前缀（如 dingtalk_19fb...），
+// 不能当作钉钉 staffId 使用。
+// Python: dingtalk_routing.py:13-28 _INTERNAL_SESSION_PREFIXES
+var internalSessionPrefixes = []string{
+	"dingtalk_", "feishu_", "xiaoyi_", "wecom_", "wechat_",
+	"whatsapp_", "telegram_", "discord_", "slack_",
+	"sess_", "cron_", "web_", "tui_", "heartbeat_",
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // IsUsableDingtalkStaffID 判断该值能否直接作为钉钉私聊 userIds 使用。
 // Python: dingtalk_routing.py:31-40 is_usable_dingtalk_staff_id
 func IsUsableDingtalkStaffID(value string) bool {

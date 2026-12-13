@@ -36,8 +36,25 @@ const requestEncodingStage = "request_encoding"
 // timeout >= stream_first_chunk_timeout=300，传输层永不先于应用层流超时触发）
 const defaultRequestTimeoutSeconds = 360.0
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// openaiExtraBodyExtensionFields 必须搬进 extra_body 的厂商私有字段。
+//
+// 上游注释：Vendor thinking flags must ride in extra_body; OpenAI SDK rejects them
+// as top-level chat.completions.create kwargs. Go 虽不走 SDK，仍保持同一语义
+// （厂商只从 extra_body 读这些键）。
+//
+// Python: openai_model_client.py:120-131 _OPENAI_EXTRA_BODY_EXTENSION_FIELDS（7 个）
+var openaiExtraBodyExtensionFields = []string{
+	"agent_hint",
+	"cache_salt",
+	"cache_sharing",
+	"return_token_ids",
+	"enable_thinking",
+	"thinking",
+	"chat_template_kwargs",
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // AdjustParamsForOpenAI 对请求参数做 OpenAI 特有调整。
 // 当 api_base 含 "openai.com" 时，temperature 和 top_p 互斥：
 //   - temperature 优先级高于 top_p
@@ -161,23 +178,6 @@ func BuildHTTPRequestWithAuth(
 	return req, client, nil
 }
 
-// openaiExtraBodyExtensionFields 必须搬进 extra_body 的厂商私有字段。
-//
-// 上游注释：Vendor thinking flags must ride in extra_body; OpenAI SDK rejects them
-// as top-level chat.completions.create kwargs. Go 虽不走 SDK，仍保持同一语义
-// （厂商只从 extra_body 读这些键）。
-//
-// Python: openai_model_client.py:120-131 _OPENAI_EXTRA_BODY_EXTENSION_FIELDS（7 个）
-var openaiExtraBodyExtensionFields = []string{
-	"agent_hint",
-	"cache_salt",
-	"cache_sharing",
-	"return_token_ids",
-	"enable_thinking",
-	"thinking",
-	"chat_template_kwargs",
-}
-
 // HandleExtraBody 将 params 中的厂商私有字段移入 extra_body。
 //
 // 上游对 7 个键做统一搬移（循环 _OPENAI_EXTRA_BODY_EXTENSION_FIELDS）：
@@ -259,6 +259,26 @@ func DropOrphanToolCalls(messages []map[string]any) []map[string]any {
 	return repaired
 }
 
+// IsRequestEncodingErr 判是否为请求编码阶段错误（181004 + stage=request_encoding）。
+// 调用方据此原样上抛，不再包装成 MODEL_CALL_FAILED，从而跳过瞬时失败重试。
+// Python: openai_model_client.py:2011/2228
+//
+//	if isinstance(e, ValidationError) and getattr(e, "details", None) == {"stage": "request_encoding"}:
+//	    raise
+func IsRequestEncodingErr(err error) bool {
+	var base *exception.BaseError
+	if !errors.As(err, &base) {
+		return false
+	}
+	if base.Code() != exception.StatusModelInvokeParamError.Code() {
+		return false
+	}
+	details, _ := base.Details().(map[string]any)
+	stage, _ := details["stage"].(string)
+	return stage == requestEncodingStage
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isOrphanToolCall 判定 tool_call 是否既无 id 又无 function.name。
 // 非 map 的条目不算孤儿（保留原样，交给厂商报错更易定位）。
 //
@@ -278,8 +298,6 @@ func isOrphanToolCall(call any) bool {
 	name, _ := fn["name"].(string)
 	return name == ""
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // encodeJSONChecked 序列化请求体并校验 UTF-8，失败抛 181004 MODEL_INVOKE_PARAM_ERROR。
 // 覆盖四类本地请求构建失败（重试无意义的错误，不应被当成瞬时故障重试）：
@@ -346,25 +364,6 @@ func findInvalidUTF8(value any, path string) string {
 		}
 	}
 	return ""
-}
-
-// IsRequestEncodingErr 判是否为请求编码阶段错误（181004 + stage=request_encoding）。
-// 调用方据此原样上抛，不再包装成 MODEL_CALL_FAILED，从而跳过瞬时失败重试。
-// Python: openai_model_client.py:2011/2228
-//
-//	if isinstance(e, ValidationError) and getattr(e, "details", None) == {"stage": "request_encoding"}:
-//	    raise
-func IsRequestEncodingErr(err error) bool {
-	var base *exception.BaseError
-	if !errors.As(err, &base) {
-		return false
-	}
-	if base.Code() != exception.StatusModelInvokeParamError.Code() {
-		return false
-	}
-	details, _ := base.Details().(map[string]any)
-	stage, _ := details["stage"].(string)
-	return stage == requestEncodingStage
 }
 
 // encodeJSON 将 map 编码为 JSON 字节。

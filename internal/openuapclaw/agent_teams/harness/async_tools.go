@@ -80,9 +80,6 @@ type AsyncToolRuntime struct {
 	spillThreshold int
 }
 
-// AsyncToolRuntimeOption runtime 可选配置。
-type AsyncToolRuntimeOption func(*AsyncToolRuntime)
-
 // AsyncToolWorker 子类实现的后台执行体。
 type AsyncToolWorker interface {
 	// RunBackground 在后台执行并返回完整结果
@@ -102,8 +99,11 @@ type AsyncTool struct {
 	worker AsyncToolWorker
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// AsyncToolRuntimeOption runtime 可选配置。
+type AsyncToolRuntimeOption func(*AsyncToolRuntime)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// spillSummaryChars 溢出摘要保留的字符数（按 rune）
 	spillSummaryChars = 1024
@@ -118,7 +118,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewAsyncToolRuntime 创建 runtime。
 // Python: AsyncToolRuntime(inject=...) (async_tools.py:160)
 func NewAsyncToolRuntime(inject func(context.Context, string) error, opts ...AsyncToolRuntimeOption) *AsyncToolRuntime {
@@ -531,6 +530,7 @@ func (rt *AsyncToolRuntime) maybeSpill(taskID string, rec *AsyncToolRecord, text
 	return string(runes) + "\n\n" + notice
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // marshalIndent 美化 JSON（不转义 HTML、不转义非 ASCII）。
 func marshalIndent(v any) (string, error) {
 	var buf bytes.Buffer

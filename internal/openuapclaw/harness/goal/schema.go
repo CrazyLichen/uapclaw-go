@@ -15,18 +15,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// GoalStatus 目标状态。
-// Python: GoalStatus (schema.py L14)
-type GoalStatus string
-
-// GoalAssessmentStatus 一次评估的结论状态。
-// Python: GoalAssessmentStatus (schema.py L21)
-type GoalAssessmentStatus string
-
-// GoalStopStrategy 停止策略。
-// Python: GoalStopStrategy (schema.py L27)
-type GoalStopStrategy string
-
 // GoalAssessment 一次完成度评估的结果。
 // Python: GoalAssessment (schema.py L101)
 type GoalAssessment struct {
@@ -117,7 +105,19 @@ type GoalOperationError struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// GoalStatus 目标状态。
+// Python: GoalStatus (schema.py L14)
+type GoalStatus string
 
+// GoalAssessmentStatus 一次评估的结论状态。
+// Python: GoalAssessmentStatus (schema.py L21)
+type GoalAssessmentStatus string
+
+// GoalStopStrategy 停止策略。
+// Python: GoalStopStrategy (schema.py L27)
+type GoalStopStrategy string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// GoalStatusActive 进行中
 	GoalStatusActive GoalStatus = "active"
@@ -147,8 +147,6 @@ const (
 	GoalStopStrategyHybrid GoalStopStrategy = "hybrid"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// goalTimestampLayout 产出 Python datetime.isoformat() 同形字符串
 	// （UTC 下为 "+00:00"，微秒全零时自动省略小数位）
@@ -158,7 +156,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // utcNow 可替换的 UTC 时钟；包内测试覆盖它来冻结时间。
 // Python: monkeypatch.setattr(goal_schema, "datetime", FrozenDateTime)
 var utcNow = func() time.Time { return time.Now().UTC() }
@@ -176,6 +173,7 @@ func (a *GoalAssessment) ToDict() map[string]any {
 	}
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // FromGoalAssessmentDict 从持久化形态还原；非法状态回退 continue（与 GoalRecord 的严格校验不同）。
 // Python: GoalAssessment.from_dict (schema.py L116)
 func FromGoalAssessmentDict(data map[string]any) *GoalAssessment {
@@ -512,7 +510,6 @@ func (e *GoalOperationError) Error() string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // utcNowISO 返回当前 UTC 时间戳字符串。
 // Python: _utc_now_iso (schema.py L80)
 func utcNowISO() string {

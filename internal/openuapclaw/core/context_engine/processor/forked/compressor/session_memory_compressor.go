@@ -22,20 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// logComponent 日志组件标识
-	logComponent = logger.ComponentAgentCore
-
-	// SessionMemoryBlockOpen 会话记忆块的开启标记
-	// Python: session_memory_compressor.py:27 (SESSION_MEMORY_BLOCK_OPEN)
-	SessionMemoryBlockOpen = "<memory_block_session>"
-	// SessionMemoryBlockClose 会话记忆块的关闭标记
-	// Python: session_memory_compressor.py:28 (SESSION_MEMORY_BLOCK_CLOSE)
-	SessionMemoryBlockClose = "</memory_block_session>"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionMemoryCompressorConfig 会话记忆压缩器配置。
 // Python: session_memory_compressor.py:31 (SessionMemoryCompressorConfig)
 type SessionMemoryCompressorConfig struct {
@@ -55,6 +41,74 @@ type SessionMemoryCompressorConfig struct {
 	ContextDebugDir string `json:"context_debug_dir"`
 }
 
+// SessionMemoryCompressor 把已提交的会话记忆物化为紧凑上下文块。
+// Python: session_memory_compressor.py:41 (SessionMemoryCompressor)
+type SessionMemoryCompressor struct {
+	*forked.ContextProcessor
+	// config 处理器配置
+	config *SessionMemoryCompressorConfig
+}
+
+// archiveCandidate 构建候选的内部载体
+type archiveCandidate struct {
+	memoryContent     string
+	preservedMessages []llm_schema.BaseMessage
+}
+
+// archiveReplacedMessages 把被记忆块替换的消息归档（best-effort，失败不阻断压缩）。
+// gate = 引擎级 CompressionRecallConfig.enabled。
+// Python: session_memory_compressor.py:99 (_archive_replaced_messages)
+func (c *SessionMemoryCompressor) archiveReplacedMessages(
+	ctx context.Context,
+	mc iface.ModelContext,
+	originalMessages []llm_schema.BaseMessage,
+	messagesToCompress []llm_schema.BaseMessage,
+) *recall.CompressionArchive {
+	var recallConfig *ceschema.CompressionRecallConfig
+	if provider, ok := mc.(cecontext.CompressionRecallConfigProvider); ok {
+		recallConfig = provider.CompressionRecallConfig()
+	}
+	if recallConfig == nil || !recallConfig.Enabled {
+		return nil
+	}
+	if len(messagesToCompress) == 0 {
+		return nil
+	}
+	// Python: asyncio.to_thread + except → warning + None（归档失败绝不阻断压缩）
+	archive, err := recall.ArchiveCompressionMessages(
+		mc,
+		c.ProcessorType(),
+		originalMessages,
+		messagesToCompress,
+		nil,
+		recallConfig.ChunkSizeTokens,
+		recallConfig.ChunkOverlapTokens,
+	)
+	if err != nil {
+		logger.Warn(logComponent).
+			Str("event_type", "SESSION_MEMORY_ARCHIVE_FAILED").
+			Str("processor", c.ProcessorType()).
+			Err(err).
+			Msg("compression recall archive failed; continuing without a recall marker")
+		return nil
+	}
+	return archive
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// logComponent 日志组件标识
+	logComponent = logger.ComponentAgentCore
+
+	// SessionMemoryBlockOpen 会话记忆块的开启标记
+	// Python: session_memory_compressor.py:27 (SESSION_MEMORY_BLOCK_OPEN)
+	SessionMemoryBlockOpen = "<memory_block_session>"
+	// SessionMemoryBlockClose 会话记忆块的关闭标记
+	// Python: session_memory_compressor.py:28 (SESSION_MEMORY_BLOCK_CLOSE)
+	SessionMemoryBlockClose = "</memory_block_session>"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSessionMemoryCompressorConfig 创建配置，字段使用 Python 默认值。
 func NewSessionMemoryCompressorConfig() *SessionMemoryCompressorConfig {
 	memoryCfg := cecontext.NewSessionMemoryConfig()
@@ -88,14 +142,6 @@ func (c *SessionMemoryCompressorConfig) SetModelDefaults(model *llm_schema.Model
 // GetModel 返回 Model 字段（本配置无直接 Model 字段，返回 nil）。
 func (c *SessionMemoryCompressorConfig) GetModel() *llm_schema.ModelRequestConfig {
 	return nil
-}
-
-// SessionMemoryCompressor 把已提交的会话记忆物化为紧凑上下文块。
-// Python: session_memory_compressor.py:41 (SessionMemoryCompressor)
-type SessionMemoryCompressor struct {
-	*forked.ContextProcessor
-	// config 处理器配置
-	config *SessionMemoryCompressorConfig
 }
 
 // NewSessionMemoryCompressor 创建压缩器实例。
@@ -190,53 +236,6 @@ func (c *SessionMemoryCompressor) SaveState() map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// archiveCandidate 构建候选的内部载体
-type archiveCandidate struct {
-	memoryContent     string
-	preservedMessages []llm_schema.BaseMessage
-}
-
-// archiveReplacedMessages 把被记忆块替换的消息归档（best-effort，失败不阻断压缩）。
-// gate = 引擎级 CompressionRecallConfig.enabled。
-// Python: session_memory_compressor.py:99 (_archive_replaced_messages)
-func (c *SessionMemoryCompressor) archiveReplacedMessages(
-	ctx context.Context,
-	mc iface.ModelContext,
-	originalMessages []llm_schema.BaseMessage,
-	messagesToCompress []llm_schema.BaseMessage,
-) *recall.CompressionArchive {
-	var recallConfig *ceschema.CompressionRecallConfig
-	if provider, ok := mc.(cecontext.CompressionRecallConfigProvider); ok {
-		recallConfig = provider.CompressionRecallConfig()
-	}
-	if recallConfig == nil || !recallConfig.Enabled {
-		return nil
-	}
-	if len(messagesToCompress) == 0 {
-		return nil
-	}
-	// Python: asyncio.to_thread + except → warning + None（归档失败绝不阻断压缩）
-	archive, err := recall.ArchiveCompressionMessages(
-		mc,
-		c.ProcessorType(),
-		originalMessages,
-		messagesToCompress,
-		nil,
-		recallConfig.ChunkSizeTokens,
-		recallConfig.ChunkOverlapTokens,
-	)
-	if err != nil {
-		logger.Warn(logComponent).
-			Str("event_type", "SESSION_MEMORY_ARCHIVE_FAILED").
-			Str("processor", c.ProcessorType()).
-			Err(err).
-			Msg("compression recall archive failed; continuing without a recall marker")
-		return nil
-	}
-	return archive
-}
-
 // withRecallMarker 在记忆块尾部追加 COMPRESSION_RECALL 标记（close 前优先）。
 // Python: session_memory_compressor.py:142 (_with_recall_marker, @staticmethod)
 func withRecallMarker(content string, memoryID string) string {

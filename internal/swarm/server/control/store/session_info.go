@@ -9,6 +9,11 @@ import (
 	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 )
 
+// sessionsDirOverride 会话目录测试注入点（生产恒走 GetSessionsDir；
+// WorkspaceDir 槽进程级 memoize，测试需要目录可替换的收集口径）。
+var sessionsDirOverride string
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ToSessionInfo 会话元数据 → SessionInfo 投影（排除内部字段，补齐兜底值）。
 // Python: jiuwenswarm/server/runtime/session/session_info.py to_session_info。
 // 与 Web fallback _to_session_info 输出完全一致，保证 session.list 外部接口行为不变。
@@ -43,10 +48,6 @@ func ToSessionInfo(meta map[string]any) map[string]any {
 		"stop_pending":         boolFromAny(meta["stop_pending"]),
 	}
 }
-
-// sessionsDirOverride 会话目录测试注入点（生产恒走 GetSessionsDir；
-// WorkspaceDir 槽进程级 memoize，测试需要目录可替换的收集口径）。
-var sessionsDirOverride string
 
 // CollectAllSessionsMetadata 全量收集会话元数据（不分页）。
 // Python: session_metadata.py collect_all_sessions_metadata（:2367）。
@@ -114,7 +115,6 @@ func LifecycleProjectionForProject(projectID string) (map[string]any, bool) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // numericAny 数值 any（排除 bool）。
 func numericAny(v any) (float64, bool) {
 	switch n := v.(type) {

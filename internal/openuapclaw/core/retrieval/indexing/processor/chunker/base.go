@@ -55,7 +55,6 @@ type BaseChunker struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewBaseChunker 构造 BaseChunker 并执行参数校验。
 // 校验规则（一比一对齐 Python Chunker.__init__）：
 //   - chunkSize <= 0 时返回 155100 RETRIEVAL_INDEXING_CHUNK_SIZE_INVALID
@@ -159,6 +158,14 @@ func (b *BaseChunker) chunkTextOf(text string) ([]string, error) {
 	return nil, fmt.Errorf("BaseChunker used standalone: call SetSelf before ChunkDocuments")
 }
 
+// MergeChunkMetadata 溯源元数据合并导出包装（31.5c：kbadmin WeKnora 切分
+// 接线 SplitDocText/SplitDocParentChild 复用——chunk_id 键是检索 enabled 过滤
+// 与父子回捞的依赖，缺省会静默失效）。函数体一比一转发 mergeChunkMetadata。
+func MergeChunkMetadata(docMeta map[string]any, chunkIndex, totalChunks int, chunkID string) map[string]any {
+	return mergeChunkMetadata(docMeta, chunkIndex, totalChunks, chunkID)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // mergeChunkMetadata 合并溯源元数据：复制 doc.Metadata 后叠加
 // chunk_index/total_chunks/chunk_id 三键。
 // Python: base.py chunk_documents 与 hybrid_chunker.py chunk_documents
@@ -172,11 +179,4 @@ func mergeChunkMetadata(docMeta map[string]any, chunkIndex, totalChunks int, chu
 	meta["total_chunks"] = totalChunks
 	meta["chunk_id"] = chunkID
 	return meta
-}
-
-// MergeChunkMetadata 溯源元数据合并导出包装（31.5c：kbadmin WeKnora 切分
-// 接线 SplitDocText/SplitDocParentChild 复用——chunk_id 键是检索 enabled 过滤
-// 与父子回捞的依赖，缺省会静默失效）。函数体一比一转发 mergeChunkMetadata。
-func MergeChunkMetadata(docMeta map[string]any, chunkIndex, totalChunks int, chunkID string) map[string]any {
-	return mergeChunkMetadata(docMeta, chunkIndex, totalChunks, chunkID)
 }

@@ -19,10 +19,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// JsonObject JSON 对象。
-// Python: model.py:32 JsonObject: TypeAlias = Mapping[str, JsonValue]
-type JsonObject = map[string]any
-
 // AgentSpec 共享 Runtime 中一个 root Agent 的声明式引用。
 // Python: model.py:190-276 AgentSpec
 //
@@ -174,12 +170,60 @@ type OneShotRunResult struct {
 	Usage JsonObject
 }
 
+// OneShotRunResultParams NewOneShotRunResult 的入参。
+type OneShotRunResultParams struct {
+	// SchemaVersion 协议版本
+	SchemaVersion string
+	// Sequence 序号
+	Sequence int
+	// RequestID 请求标识
+	RequestID string
+	// SessionID 会话标识
+	SessionID *string
+	// Status 终态
+	Status string
+	// ExitCode 退出码
+	ExitCode int
+	// Output 完整文本输出
+	Output *string
+	// OutputJSON 结构化输出
+	OutputJSON JsonObject
+	// Error 错误详情
+	Error *RuntimeErrorInfo
+	// Usage 用量快照
+	Usage JsonObject
+}
+
+// OneShotEventParams NewOneShotEvent 的入参。
+type OneShotEventParams struct {
+	// SchemaVersion 协议版本
+	SchemaVersion string
+	// Sequence 序号
+	Sequence int
+	// RequestID 请求标识
+	RequestID string
+	// SessionID 会话标识
+	SessionID *string
+	// EventType 事件类型
+	EventType string
+	// Payload 事件负载
+	Payload JsonObject
+}
+
 // ──────────────────────────── 枚举 ────────────────────────────
+// JsonObject JSON 对象。
+// Python: model.py:32 JsonObject: TypeAlias = Mapping[str, JsonValue]
+type JsonObject = map[string]any
 
 // SingleAgentMode 冻结进首个单 Agent 机器 schema 的规范模式。
 // Python: model.py:38-44 SingleAgentMode(str, Enum)
 type SingleAgentMode string
 
+// RunStatus 一个命令进程的终态。
+// Python: model.py:47-53 RunStatus(str, Enum)
+type RunStatus string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// ModeAgentWorkNormal agent.work.normal
 	ModeAgentWorkNormal SingleAgentMode = "agent.work.normal"
@@ -190,10 +234,6 @@ const (
 	// ModeAgentCodePlan agent.code.plan
 	ModeAgentCodePlan SingleAgentMode = "agent.code.plan"
 )
-
-// RunStatus 一个命令进程的终态。
-// Python: model.py:47-53 RunStatus(str, Enum)
-type RunStatus string
 
 const (
 	// StatusCompleted 成功完成
@@ -207,7 +247,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// agentNamePattern Agent 名合法字符。
 	// Python: model.py:34 _AGENT_NAME = re.compile(r"[A-Za-z0-9_-]{3,50}\Z")
@@ -218,7 +257,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // FreezeJson 校验并冻结一个 JSON 值（拒绝非有限数字、非 string key、循环引用）。
 // Python: model.py:134-172 _freeze_json
 //
@@ -749,30 +787,6 @@ func OneShotRunResultFromDict(value any) (*OneShotRunResult, error) {
 	return res, nil
 }
 
-// OneShotRunResultParams NewOneShotRunResult 的入参。
-type OneShotRunResultParams struct {
-	// SchemaVersion 协议版本
-	SchemaVersion string
-	// Sequence 序号
-	Sequence int
-	// RequestID 请求标识
-	RequestID string
-	// SessionID 会话标识
-	SessionID *string
-	// Status 终态
-	Status string
-	// ExitCode 退出码
-	ExitCode int
-	// Output 完整文本输出
-	Output *string
-	// OutputJSON 结构化输出
-	OutputJSON JsonObject
-	// Error 错误详情
-	Error *RuntimeErrorInfo
-	// Usage 用量快照
-	Usage JsonObject
-}
-
 // NewOneShotRunResult 构造并校验终态结果。
 // Python: OneShotRunResult.__post_init__（model.py:764-814）
 func NewOneShotRunResult(p OneShotRunResultParams) (*OneShotRunResult, error) {
@@ -800,22 +814,6 @@ func NewOneShotRunResult(p OneShotRunResultParams) (*OneShotRunResult, error) {
 		return nil, err
 	}
 	return res, nil
-}
-
-// OneShotEventParams NewOneShotEvent 的入参。
-type OneShotEventParams struct {
-	// SchemaVersion 协议版本
-	SchemaVersion string
-	// Sequence 序号
-	Sequence int
-	// RequestID 请求标识
-	RequestID string
-	// SessionID 会话标识
-	SessionID *string
-	// EventType 事件类型
-	EventType string
-	// Payload 事件负载
-	Payload JsonObject
 }
 
 // NewOneShotEvent 构造并校验一条观测事件。
@@ -1179,6 +1177,16 @@ func (r *OneShotRunResult) validate() error {
 	return nil
 }
 
+// UnmarshalJsonObject 把 JSON 字节解析为 JsonObject（保留数字精度语义）。
+func UnmarshalJsonObject(raw []byte) (JsonObject, error) {
+	var out JsonObject
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // validatePermissions 校验 permissions 对象（只允许 tools，值为 allow/ask/deny）。
 // Python: model.py:426-441
 func validatePermissions(permissions JsonObject) error {
@@ -1587,13 +1595,4 @@ func sortedStrings(values []string) []string {
 		}
 	}
 	return out
-}
-
-// UnmarshalJsonObject 把 JSON 字节解析为 JsonObject（保留数字精度语义）。
-func UnmarshalJsonObject(raw []byte) (JsonObject, error) {
-	var out JsonObject
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, err
-	}
-	return out, nil
 }

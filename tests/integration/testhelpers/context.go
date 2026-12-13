@@ -26,8 +26,11 @@ type MockSessionFacade struct {
 	States map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期校验接口合规
+var _ sessioninterfaces.SessionFacade = (*MockSessionFacade)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewMockSessionFacade 创建最小 SessionFacade。
 func NewMockSessionFacade(sessionID string) *MockSessionFacade {
 	return &MockSessionFacade{SessionID: sessionID, States: map[string]any{}}
@@ -77,9 +80,6 @@ func (m *MockSessionFacade) Interact(_ context.Context, _ any) error { return ni
 func (m *MockSessionFacade) ClearSession(_ context.Context) {
 	m.States = map[string]any{}
 }
-
-// 编译期校验接口合规
-var _ sessioninterfaces.SessionFacade = (*MockSessionFacade)(nil)
 
 // NewTestContext 用真实 ContextEngine 建一个会话上下文。
 //

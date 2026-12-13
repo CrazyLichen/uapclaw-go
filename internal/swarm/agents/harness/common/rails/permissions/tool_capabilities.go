@@ -46,7 +46,6 @@ type ToolCapability struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// ToolCapabilityFactsVersion 能力事实版本
 	//
@@ -67,7 +66,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// shellTools shell 类工具
 	//
@@ -255,43 +253,7 @@ var (
 	staticCanonicalToolNames map[string]struct{}
 )
 
-// init 构建 staticCanonicalToolNames。
-//
-// 构成（对齐 Python _STATIC_CANONICAL_TOOL_NAMES）：24 个集合的并集 +
-// permission_tools 的 4 个别名目标 + xiaoyi_gui_agent。
-func init() {
-	sets := []map[string]struct{}{
-		shellTools, codeTools, pathTools, publicSearchTools, publicWebReadTools,
-		subagentTools, subagentRuntimeControlTools, hostTodoTools, legacyTodoTools,
-		sessionStatusTools, sessionSendTools, sessionMessageManagementTools,
-		internalReadonlyTools, askUserTools, skillReadTools, skillChangeTools,
-		skillDiscoveryTools, externalSendTools, deviceTools, memoryWriteTools,
-		localMemoryReadTools, reviewedMemoryReadTools, fixedBrowserTools,
-		dynamicRepresentativeTools,
-	}
-	total := 5
-	for _, m := range sets {
-		total += len(m)
-	}
-	staticCanonicalToolNames = make(map[string]struct{}, total)
-
-	// Python: set(PERMISSION_TOOL_ALIASES.values()) —— 4 个别名目标
-	for _, target := range []string{
-		"mcp_exec_command", "mcp_fetch_webpage",
-		"mcp_free_search", "mcp_paid_search",
-	} {
-		staticCanonicalToolNames[target] = struct{}{}
-	}
-	for _, m := range sets {
-		for k := range m {
-			staticCanonicalToolNames[k] = struct{}{}
-		}
-	}
-	staticCanonicalToolNames["xiaoyi_gui_agent"] = struct{}{}
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ShellToolNames 返回 shell 类工具名，已排序。
 //
 // Python: shell_tool_names()
@@ -485,6 +447,40 @@ func ClassifyTool(toolName string) ToolCapability {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// init 构建 staticCanonicalToolNames。
+//
+// 构成（对齐 Python _STATIC_CANONICAL_TOOL_NAMES）：24 个集合的并集 +
+// permission_tools 的 4 个别名目标 + xiaoyi_gui_agent。
+func init() {
+	sets := []map[string]struct{}{
+		shellTools, codeTools, pathTools, publicSearchTools, publicWebReadTools,
+		subagentTools, subagentRuntimeControlTools, hostTodoTools, legacyTodoTools,
+		sessionStatusTools, sessionSendTools, sessionMessageManagementTools,
+		internalReadonlyTools, askUserTools, skillReadTools, skillChangeTools,
+		skillDiscoveryTools, externalSendTools, deviceTools, memoryWriteTools,
+		localMemoryReadTools, reviewedMemoryReadTools, fixedBrowserTools,
+		dynamicRepresentativeTools,
+	}
+	total := 5
+	for _, m := range sets {
+		total += len(m)
+	}
+	staticCanonicalToolNames = make(map[string]struct{}, total)
+
+	// Python: set(PERMISSION_TOOL_ALIASES.values()) —— 4 个别名目标
+	for _, target := range []string{
+		"mcp_exec_command", "mcp_fetch_webpage",
+		"mcp_free_search", "mcp_paid_search",
+	} {
+		staticCanonicalToolNames[target] = struct{}{}
+	}
+	for _, m := range sets {
+		for k := range m {
+			staticCanonicalToolNames[k] = struct{}{}
+		}
+	}
+	staticCanonicalToolNames["xiaoyi_gui_agent"] = struct{}{}
+}
 
 // newCapability 组装 ToolCapability。
 //

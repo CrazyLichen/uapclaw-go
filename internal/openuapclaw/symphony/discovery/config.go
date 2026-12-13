@@ -7,34 +7,6 @@ import (
 	"strings"
 )
 
-// SkillIndexToolName skill_index 工具名（对齐 toolkit.py SKILL_INDEX_TOOL_NAME）
-const SkillIndexToolName = "skill_index"
-
-// 默认设置常量（对齐 config.py:11-17）
-const (
-	// DefaultCandidateBudgetRatio 候选预算占比 1%
-	DefaultCandidateBudgetRatio = 0.01
-	// DefaultMaxOutputChars 输出上限
-	DefaultMaxOutputChars = 12000
-	// DefaultMaxResults 默认结果数
-	DefaultMaxResults = 10
-	// DefaultMaxListEntries 列表条目上限
-	DefaultMaxListEntries = 40
-	// DefaultIncrementalNoticeMaxChars 增量通知上限
-	DefaultIncrementalNoticeMaxChars = 4000
-)
-
-// DefaultPromptPreferredSkills 优先技能名单（对齐 config.py:18-22）
-var DefaultPromptPreferredSkills = []string{"skill-creator", "swarmskill-creator", "symphony-assistant"}
-
-// discoverySettingNames 设置白名单（对齐 _DISCOVERY_SETTING_NAMES）
-var discoverySettingNames = map[string]bool{
-	"candidate_budget_ratio": true, "context_window_tokens": true,
-	"max_output_chars": true, "max_results": true, "max_list_entries": true,
-	"incremental_notice_max_chars": true, "use_existing_index": true,
-	"prompt_preferred_skills": true,
-}
-
 // DiscoverySettings 单个 SkillFS 环境的任务无关设置（frozen dataclass → 只读结构体）
 type DiscoverySettings struct {
 	// CandidateBudgetRatio 候选预算占比
@@ -55,6 +27,37 @@ type DiscoverySettings struct {
 	PromptPreferredSkills []string
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// SkillIndexToolName skill_index 工具名（对齐 toolkit.py SKILL_INDEX_TOOL_NAME）
+const SkillIndexToolName = "skill_index"
+
+// 默认设置常量（对齐 config.py:11-17）
+const (
+	// DefaultCandidateBudgetRatio 候选预算占比 1%
+	DefaultCandidateBudgetRatio = 0.01
+	// DefaultMaxOutputChars 输出上限
+	DefaultMaxOutputChars = 12000
+	// DefaultMaxResults 默认结果数
+	DefaultMaxResults = 10
+	// DefaultMaxListEntries 列表条目上限
+	DefaultMaxListEntries = 40
+	// DefaultIncrementalNoticeMaxChars 增量通知上限
+	DefaultIncrementalNoticeMaxChars = 4000
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// DefaultPromptPreferredSkills 优先技能名单（对齐 config.py:18-22）
+var DefaultPromptPreferredSkills = []string{"skill-creator", "swarmskill-creator", "symphony-assistant"}
+
+// discoverySettingNames 设置白名单（对齐 _DISCOVERY_SETTING_NAMES）
+var discoverySettingNames = map[string]bool{
+	"candidate_budget_ratio": true, "context_window_tokens": true,
+	"max_output_chars": true, "max_results": true, "max_list_entries": true,
+	"incremental_notice_max_chars": true, "use_existing_index": true,
+	"prompt_preferred_skills": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // DefaultDiscoverySettings 默认设置
 func DefaultDiscoverySettings() DiscoverySettings {
 	pref := make([]string, len(DefaultPromptPreferredSkills))
@@ -111,6 +114,7 @@ func LoadDiscoverySettings(config map[string]any) DiscoverySettings {
 	return settings
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // contextWindowTokens 上下文窗口三级解析。
 // 对齐 Python _context_window_tokens（config.py:91-112）：显式 raw 值 →
 // model_client 名称 + context_engine fallback → ContextUtils.resolve_context_max

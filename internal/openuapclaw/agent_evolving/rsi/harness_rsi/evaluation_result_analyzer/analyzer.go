@@ -28,6 +28,46 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// diagnosisOutputFormatError 有界 JSON 修复后仍是普通文本（Python _DiagnosisOutputFormatError）
+type diagnosisOutputFormatError struct{ message string }
+
+func (e *diagnosisOutputFormatError) Error() string { return e.message }
+
+// diagnosisContentError 解析出的 JSON 无可用诊断（Python _DiagnosisContentError）
+type diagnosisContentError struct{ message string }
+
+func (e *diagnosisContentError) Error() string { return e.message }
+
+// DiagnosisAgentStrategy 全链路 DeepAgent 策略：拥有读取、提取与诊断。
+// Python: analyzer.py:2558-3145 DiagnosisAgentStrategy。
+// analyze 只接收原始 invocation（Protocol 契约）；全部数据准备
+// （经验检索、CaseReader、SignalExtractor）在类内运行。逐案 DeepAgent 使用
+// 隔离证据与被评估 Harness 声明；原始案例目录不进 agent 工作区。
+// 病历编译是确定性的，不调用第二个模型。
+type DiagnosisAgentStrategy struct {
+	// config 分析器配置
+	config *rsiconfig.EvaluationResultAnalyzerConfig
+	// caseReader 案例读取器
+	caseReader *CaseReader
+	// agentRuntime 诊断 agent 运行时
+	agentRuntime *DiagnosisAgentRuntime
+	// buildAgentFn agent 构建入口（默认 agentRuntime.BuildAgent；测试注入点，
+	// 对齐 Python 测试 monkeypatch strategy._build_agent）
+	buildAgentFn func(ctx context.Context, workspace, systemPrompt, invocationLogDir string) (interfaces.BaseAgent, error)
+	// runAgentFn 运行入口（默认 runAgentWithRepair；测试注入点，对齐 Python
+	// 测试 monkeypatch _run_agent）
+	runAgentFn func(ctx context.Context, agent interfaces.BaseAgent, prompt string, maxRetries int) (string, error)
+}
+
+// EvaluationResultAnalyzer 薄门面：创建输出目录、委托策略、写产物（Python EvaluationResultAnalyzer:3146-3191）
+type EvaluationResultAnalyzer struct {
+	// config 分析器配置
+	config *rsiconfig.EvaluationResultAnalyzerConfig
+	// strategy 分析策略
+	strategy *DiagnosisAgentStrategy
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// textSnippetChars 文本片段预算（Python _TEXT_SNIPPET_CHARS）
 	textSnippetChars = 1200
@@ -51,8 +91,444 @@ const (
 	maxDiagnosesPerCase = 3
 )
 
+// StrategyName 策略名（Python DiagnosisAgentStrategy.name）
+const StrategyName = "diagnosis_agent"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// coordinatorRoleKeys 协调者角色键集（Python _COORDINATOR_ROLE_KEYS，逐字）
+var coordinatorRoleKeys = map[string]bool{
+	"coordinator": true, "lead": true, "leader": true, "team": true,
+	"team_coordinator": true, "team_leader": true,
+}
+
+// timeNow 当前时间（测试注入点；对齐 datetime.now(timezone.utc).astimezone()）
+var timeNow = time.Now
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewDiagnosisAgentStrategy 创建策略。
+// Python: __init__(config)
+func NewDiagnosisAgentStrategy(cfg *rsiconfig.EvaluationResultAnalyzerConfig) *DiagnosisAgentStrategy {
+	applyConfigDefaults(cfg)
+	strategy := &DiagnosisAgentStrategy{
+		config:       cfg,
+		caseReader:   NewCaseReader(),
+		agentRuntime: NewDiagnosisAgentRuntime(cfg),
+	}
+	strategy.buildAgentFn = strategy.agentRuntime.BuildAgent
+	strategy.runAgentFn = runAgentWithRepair
+	return strategy
+}
+
+// AnalyzeForTest 测试注入点：直接驱动逐案诊断管线（绕过文件系统读取）。
+// 对齐 Python 测试对 _per_case_diagnosis 的直接调用面。
+func (s *DiagnosisAgentStrategy) AnalyzeForTest(ctx context.Context, caseInputs []*CaseAnalysisInput, signals *DeterministicSignals) []map[string]any {
+	return s.perCaseDiagnosis(ctx, caseInputs, signals, map[string]any{}, "", nil, "", "", s.outputRootForTest())
+}
+
+// outputRootForTest 临时输出根（测试辅助）。
+func (s *DiagnosisAgentStrategy) outputRootForTest() string {
+	dir, err := os.MkdirTemp("", "ach_analyzer_artifacts_")
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// BuildAnalysisStrategy 工厂：从配置创建策略（Python build_analysis_strategy）。
+// DeepAgent 构建推迟到首次 analyze 调用，model_config_ref 为空时本函数同样成功。
+func BuildAnalysisStrategy(cfg *rsiconfig.EvaluationResultAnalyzerConfig) *DiagnosisAgentStrategy {
+	return NewDiagnosisAgentStrategy(cfg)
+}
+
+// Analyze 从原始 invocation 运行完整分析管线到结构化问题清单。
+// Python: analyze（步骤 1-5 见 doc 注释）
+func (s *DiagnosisAgentStrategy) Analyze(ctx context.Context, invocation harnessrsi.EvaluationResultAnalysisInvocation) (harnessrsi.EvaluationResultAnalysisArtifact, error) {
+	// 步骤 1：检索优化经验（零 LLM）——Go 侧占位（Python 同为空 dict 初始化）
+	retrievedExperience := map[string]any{}
+
+	// 步骤 2：读 eval_ref、summary、逐案输入
+	evalRef, err := s.caseReader.ReadEvalRef(invocation.EvalRefPath)
+	if err != nil {
+		return harnessrsi.EvaluationResultAnalysisArtifact{}, err
+	}
+	summary := s.caseReader.ReadSummary(toStringValue(evalRef["summary_path"]))
+	caseInputs := s.caseReader.ReadCaseInputs(invocation.CaseResultsDir)
+
+	if len(caseInputs) == 0 {
+		return harnessrsi.EvaluationResultAnalysisArtifact{
+			AnalysisID: filepath.Base(invocation.OutputDir),
+			Issues:     []harnessrsi.TeamIssue{},
+			Metadata: map[string]any{
+				"analysis_status":      "empty_case_results",
+				"model_config_ref":     s.config.ModelConfigRef,
+				"retrieved_experience": retrievedExperience,
+			},
+		}, nil
+	}
+
+	// 步骤 3：分发方法感知的 SignalExtractor（零 LLM）
+	evalMethod := summary.EvaluationMethod
+	if evalMethod == "" {
+		evalMethod = "default"
+	}
+	extractor := BuildSignalExtractor(evalMethod)
+	signalsValue := extractor.Extract(summary, caseInputs)
+	signals := &signalsValue
+
+	modelConfigRef := s.config.DiagnosisAgentModelConfigRef
+	if modelConfigRef == "" {
+		modelConfigRef = s.config.ModelConfigRef
+	}
+	if modelConfigRef == "" {
+		return s.partialArtifact(invocation, "model_config_ref must be set", retrievedExperience), nil
+	}
+
+	outputDir, err := filepath.Abs(invocation.OutputDir)
+	if err != nil {
+		return harnessrsi.EvaluationResultAnalysisArtifact{}, err
+	}
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
+		return harnessrsi.EvaluationResultAnalysisArtifact{}, err
+	}
+
+	// 只诊断未通过或不完整（连续分数）的案例
+	var diagnosisCaseInputs []*CaseAnalysisInput
+	for i := range caseInputs {
+		caseInput := &caseInputs[i]
+		if !caseInput.EvaluationPassed {
+			diagnosisCaseInputs = append(diagnosisCaseInputs, caseInput)
+			continue
+		}
+		metadata := caseInput.EvaluationMetadata
+		continuousScore := false
+		if metadata != nil {
+			continuousScore = toStringValue(metadata["score_mode"]) == "continuous"
+		}
+		incomplete := caseInput.Score < 1.0 && (caseInput.EvaluationMethod != "llm_as_judge" || continuousScore)
+		if incomplete {
+			diagnosisCaseInputs = append(diagnosisCaseInputs, caseInput)
+		}
+	}
+
+	// 步骤 4：逐案诊断（带被评估 Harness 与隔离证据）
+	perCaseResults := s.perCaseDiagnosis(
+		ctx, diagnosisCaseInputs, signals, retrievedExperience,
+		invocation.SourceStage, invocation.PriorCandidateFeedback,
+		invocation.EvalRefPath, invocation.HarnessRefsPath, outputDir,
+	)
+	perCaseDiagnosesPath := filepath.Join(outputDir, "per_case_diagnoses.json")
+	if err := writeJSONFile(perCaseDiagnosesPath, map[string]any{"per_case_diagnoses": perCaseResults}); err != nil {
+		return harnessrsi.EvaluationResultAnalysisArtifact{}, err
+	}
+	failedCaseIDs := map[string]bool{}
+	for _, item := range perCaseResults {
+		if b, _ := item["analysis_failed"].(bool); b {
+			failedCaseIDs[toStringValue(item["case_id"])] = true
+		}
+	}
+	partialCases := map[string]bool{}
+	for _, item := range perCaseResults {
+		if repair, ok := item["output_repair"].(map[string]any); ok {
+			if toStringValue(repair["status"]) == "partial" {
+				partialCases[toStringValue(item["case_id"])] = true
+			}
+		}
+	}
+
+	// 步骤 5：编译受支持的诊断为 TeamIssue，不再调用模型
+	issues := aggregateStructuredDiagnoses(perCaseResults, s.config.MaxIssues, s.config.EvidenceLimitPerIssue)
+	analysisStatus := "completed"
+	if len(failedCaseIDs) == len(diagnosisCaseInputs) && len(failedCaseIDs) > 0 {
+		analysisStatus = "failed"
+	} else if len(failedCaseIDs) > 0 || len(partialCases) > 0 {
+		analysisStatus = "partial"
+	}
+	mappedIssues := make([]harnessrsi.TeamIssue, 0, len(issues))
+	for _, issue := range issues {
+		mappedIssues = append(mappedIssues, applyG5Mapping(issue))
+	}
+	if len(mappedIssues) > s.config.MaxIssues {
+		mappedIssues = mappedIssues[:s.config.MaxIssues]
+	}
+	modelRefFinal := s.config.DiagnosisAgentModelConfigRef
+	if modelRefFinal == "" {
+		modelRefFinal = s.config.ModelConfigRef
+	}
+	return harnessrsi.EvaluationResultAnalysisArtifact{
+		AnalysisID: filepath.Base(invocation.OutputDir),
+		Issues:     mappedIssues,
+		Metadata: map[string]any{
+			"analysis_status":         analysisStatus,
+			"strategy":                StrategyName,
+			"model_config_ref":        modelRefFinal,
+			"signals_method":          signals.Method,
+			"per_case_count":          len(caseInputs),
+			"diagnosed_case_count":    len(diagnosisCaseInputs),
+			"diagnosis_count":         len(perCaseResults),
+			"diagnosis_failed_count":  len(failedCaseIDs),
+			"diagnosis_partial_count": len(partialCases),
+			"per_case_diagnoses_path": perCaseDiagnosesPath,
+			"retrieved_experience":    retrievedExperience,
+		},
+	}, nil
+}
+
+// SetTestHooks 注入 agent 构建与运行测试替身（仅测试使用）。
+// 对齐 Python 测试 monkeypatch strategy._build_agent / _run_agent 的注入面；
+// nil 传入恢复默认实现。
+func (s *DiagnosisAgentStrategy) SetTestHooks(
+	buildAgent func(ctx context.Context, workspace, systemPrompt, invocationLogDir string) (interfaces.BaseAgent, error),
+	runAgent func(ctx context.Context, agent interfaces.BaseAgent, prompt string, maxRetries int) (string, error),
+) {
+	if buildAgent != nil {
+		s.buildAgentFn = buildAgent
+	}
+	if runAgent != nil {
+		s.runAgentFn = runAgent
+	}
+}
+
+// PartialArtifact 部分产物兜底（Python _partial_artifact）
+func (s *DiagnosisAgentStrategy) PartialArtifact(invocation harnessrsi.EvaluationResultAnalysisInvocation, reason string, retrievedExperience map[string]any) harnessrsi.EvaluationResultAnalysisArtifact {
+	return harnessrsi.EvaluationResultAnalysisArtifact{
+		AnalysisID: filepath.Base(invocation.OutputDir),
+		Issues:     []harnessrsi.TeamIssue{},
+		Metadata: map[string]any{
+			"analysis_status":      "partial",
+			"strategy":             StrategyName,
+			"failure_reason":       reason,
+			"retrieved_experience": retrievedExperience,
+		},
+	}
+}
+
+// partialArtifact 内部转发（保持私有命名对应 Python）
+func (s *DiagnosisAgentStrategy) partialArtifact(invocation harnessrsi.EvaluationResultAnalysisInvocation, reason string, retrievedExperience map[string]any) harnessrsi.EvaluationResultAnalysisArtifact {
+	return s.PartialArtifact(invocation, reason, retrievedExperience)
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// perCaseDiagnosis 按稳定确定性顺序逐案诊断（Python _per_case_diagnosis）。
+// 每案获得包含有界诊断证据与（可用时）被评估仓库隔离拷贝的临时运行时
+// 工作区；原始评估器案例目录永不暴露。
+func (s *DiagnosisAgentStrategy) perCaseDiagnosis(
+	ctx context.Context,
+	caseInputs []*CaseAnalysisInput,
+	signals *DeterministicSignals,
+	retrievedExperience map[string]any,
+	sourceStage string,
+	priorCandidateFeedback map[string]any,
+	evalRefPath, harnessRefsPath string,
+	outputDir string,
+) []map[string]any {
+	runtimeRoot, err := os.MkdirTemp("", "ach_analyzer_")
+	if err != nil {
+		return []map[string]any{{"analysis_failed": true, "error": err.Error()}}
+	}
+	defer removePath(runtimeRoot)
+	results := []map[string]any{}
+	for _, caseInput := range caseInputs {
+		results = append(results, s.diagnoseOne(
+			ctx, caseInput, signals, retrievedExperience, sourceStage,
+			priorCandidateFeedback, evalRefPath, harnessRefsPath,
+			runtimeRoot, outputDir,
+		)...)
+	}
+	return results
+}
+
+// diagnoseOne 单案诊断（Python _diagnose_one）
+func (s *DiagnosisAgentStrategy) diagnoseOne(
+	ctx context.Context,
+	caseInput *CaseAnalysisInput,
+	signals *DeterministicSignals,
+	retrievedExperience map[string]any,
+	sourceStage string,
+	priorCandidateFeedback map[string]any,
+	evalRefPath, harnessRefsPath string,
+	runtimeRoot, outputDir string,
+) []map[string]any {
+	artifactRoot := outputDir
+	evidenceArchiveBase := filepath.Join(artifactRoot, "diagnosis_attempts")
+	var runtimeDir, attemptDir string
+	var evidenceArchive string
+	var manifestPath string
+	cleanup := func() {}
+	defer func() { cleanup() }()
+
+	// 正常路径体（Python try 块），错误按类型分派
+	result, diagErr := func() ([]map[string]any, error) {
+		runtimeDir, attemptDir = allocateDiagnosisAttempt(runtimeRoot, evidenceArchiveBase, caseInput.CaseID, sourceStage)
+		evidenceArchive = filepath.Join(attemptDir, "evidence")
+		if err := os.MkdirAll(evidenceArchive, 0o755); err != nil {
+			return nil, err
+		}
+		cleanup = func() { removePath(runtimeDir) }
+
+		evidenceSummaryAvailable := prepareDiagnosisEvidence(caseInput, runtimeDir)
+		runtimeEvidenceDir := filepath.Join(runtimeDir, "runtime_evidence")
+		if info, statErr := os.Stat(runtimeEvidenceDir); statErr == nil && info.IsDir() {
+			if err := copyDir(runtimeEvidenceDir, filepath.Join(evidenceArchive, "runtime_evidence")); err != nil {
+				return nil, err
+			}
+		}
+		for _, name := range []string{"evidence_manifest.json", "runtime_log_search.json", "task_clauses.json"} {
+			source := filepath.Join(runtimeDir, name)
+			if isRegularFile(source) {
+				data, _ := os.ReadFile(source)
+				if err := os.WriteFile(filepath.Join(evidenceArchive, name), data, 0o644); err != nil {
+					return nil, err
+				}
+			}
+		}
+		caseFeedback := casePriorCandidateFeedback(priorCandidateFeedback, caseInput.CaseID)
+		var harnessContext map[string]any
+		if evalRefPath != "" {
+			hc, err := PrepareHarnessContext(evalRefPath, harnessRefsPath, runtimeDir)
+			if err != nil {
+				return nil, err
+			}
+			harnessContext = hc
+		}
+		prompt := buildDiagnosisPrompt(
+			caseInput, signals, retrievedExperience, evidenceSummaryAvailable,
+			sourceStage, caseFeedback, harnessContext,
+		)
+		// Python: invocation_log_dir=str(attempt_dir / "logs")
+		agent, err := s.buildAgentFn(ctx, runtimeDir, diagnosisSystemPrompt, filepath.Join(attemptDir, "logs"))
+		if err != nil {
+			return nil, err
+		}
+		validationInventory := buildValidationInventory(caseInput)
+		verifierInventory := buildVerifierInventory(caseInput)
+		raw, err := s.runAgentFn(ctx, agent, prompt, s.config.DiagnosisAgentMaxRetries)
+		if err != nil {
+			return nil, err
+		}
+		invalidOutputs := []string{raw}
+		parsed := extractJSONObject(raw)
+		var diagnoses []map[string]any
+		if parsed != nil {
+			diagnoses = normalizeCaseDiagnoses(parsed, caseFeedback)
+		}
+		if len(diagnoses) == 0 {
+			repairRaw, repairErr := s.runAgentFn(ctx, agent, buildJSONRepairPrompt(prompt, raw), 0)
+			if repairErr != nil {
+				return nil, repairErr
+			}
+			invalidOutputs = append(invalidOutputs, repairRaw)
+			repairParsed := extractJSONObject(repairRaw)
+			if repairParsed != nil {
+				repairDiagnoses := normalizeCaseDiagnoses(repairParsed, caseFeedback)
+				if len(repairDiagnoses) > 0 {
+					raw = repairRaw
+					diagnoses = repairDiagnoses
+				}
+			}
+		}
+		if len(diagnoses) == 0 {
+			return nil, unusableDiagnosisOutputError(caseInput.CaseID, invalidOutputs)
+		}
+		validationConflicts := caseDiagnosesValidationConflicts(
+			diagnoses, validationInventory, verifierInventory, caseInput.Input,
+		)
+		if len(validationConflicts) > 0 {
+			repairRaw, repairErr := s.runAgentFn(ctx, agent, buildEvidenceConflictRepairPrompt(
+				prompt, raw, validationConflicts, validationInventory, verifierInventory,
+			), 0)
+			if repairErr != nil {
+				return nil, repairErr
+			}
+			repairParsed := extractJSONObject(repairRaw)
+			if repairParsed != nil {
+				repairDiagnoses := normalizeCaseDiagnoses(repairParsed, caseFeedback)
+				if len(repairDiagnoses) > 0 {
+					repairedConflicts := caseDiagnosesValidationConflicts(
+						repairDiagnoses, validationInventory, verifierInventory, caseInput.Input,
+					)
+					if len(repairedConflicts) == 0 {
+						diagnoses = repairDiagnoses
+						validationConflicts = nil
+					} else {
+						validationConflicts = repairedConflicts
+					}
+				} else {
+					validationConflicts = append(validationConflicts,
+						"evidence-conflict repair output contained no diagnoses")
+				}
+			} else {
+				validationConflicts = append(validationConflicts,
+					"evidence-conflict repair output did not contain JSON")
+			}
+		}
+		if len(validationConflicts) > 0 {
+			logger.Warn(logger.ComponentAgentCore).
+				Str("case_id", caseInput.CaseID).
+				Str("conflicts", strings.Join(validationConflicts, "; ")).
+				Msg("per-case diagnosis evidence conflict after repair")
+			return []map[string]any{diagnosisEvidenceConflictResult(caseInput, validationConflicts)}, nil
+		}
+		execCtx := ReadExecutionContext(filepath.Dir(caseInput.ResultPath), caseInput.ExecutionMetadata, caseInput.TerminationReason)
+		results := []map[string]any{}
+		for index, diagnosis := range diagnoses {
+			item := map[string]any{
+				"case_id":                         caseInput.CaseID,
+				"diagnosis_index":                 index + 1,
+				"diagnosis_count":                 len(diagnoses),
+				"score":                           caseInput.Score,
+				"evaluation_passed":               caseInput.EvaluationPassed,
+				"evaluation_reason":               caseInput.EvaluationReason,
+				"execution_termination":           execCtx["execution_termination"],
+				"verifier_failure_output_excerpt": toStringValue(verifierInventory["verifier_failure_output_excerpt"]),
+			}
+			for k, v := range diagnosis {
+				item[k] = v
+			}
+			results = append(results, item)
+		}
+		return results, nil
+	}()
+
+	if diagErr != nil {
+		outFormat := &diagnosisOutputFormatError{}
+		contentErr := &diagnosisContentError{}
+		execErr := &DiagnosisAgentExecutionError{}
+		if errors.As(diagErr, &outFormat) || errors.As(diagErr, &contentErr) || errors.As(diagErr, &execErr) ||
+			harnessrsi.IsRetryableModelCallFailure(diagErr) {
+			logger.Warn(logger.ComponentAgentCore).
+				Str("case_id", caseInput.CaseID).
+				Err(diagErr).
+				Msg("per-case diagnosis unavailable")
+			failure := diagnosisUnavailableResult(caseInput, diagErr)
+			failure["failure_layer"] = "evidence"
+			if manifestPath != "" && isRegularFile(manifestPath) {
+				failure["evidence_manifest_path"] = manifestPath
+			} else if evidenceArchive != "" {
+				p := filepath.Join(evidenceArchive, "evidence_manifest.json")
+				if isRegularFile(p) {
+					failure["evidence_manifest_path"] = p
+				}
+			}
+			execCtx := ReadExecutionContext(filepath.Dir(caseInput.ResultPath), caseInput.ExecutionMetadata, caseInput.TerminationReason)
+			failure["execution_termination"] = execCtx["execution_termination"]
+			return []map[string]any{failure}
+		}
+		logger.Error(logger.ComponentAgentCore).
+			Str("case_id", caseInput.CaseID).
+			Err(diagErr).
+			Msg("per-case diagnosis failed")
+		return []map[string]any{{"analysis_failed": true, "error": diagErr.Error(), "case_id": caseInput.CaseID}}
+	}
+	return result
+}
+
+// NewEvaluationResultAnalyzer 创建门面。
+func NewEvaluationResultAnalyzer(cfg *rsiconfig.EvaluationResultAnalyzerConfig) *EvaluationResultAnalyzer {
+	return &EvaluationResultAnalyzer{config: cfg, strategy: BuildAnalysisStrategy(cfg)}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // truncateText 带截断标记的有界文本（Python _truncate_text）
 func truncateText(value any, limit int) string {
 	text := toStringValue(value)
@@ -1337,8 +1813,6 @@ func formatTraceEvent(event map[string]any) string {
 	return strings.Join(parts, " ")
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // mustJSON 紧凑 JSON 序列化（失败回退空串）
 func mustJSON(value any) string {
 	raw, err := json.Marshal(value)
@@ -1495,20 +1969,6 @@ func itemOrEmpty(m map[string]any, key string) any {
 	}
 	return map[string]any{}
 }
-
-// ──────────────────────────── 错误类型（Python analyzer.py:2534/3351 区段） ────────────────────────────
-
-// diagnosisOutputFormatError 有界 JSON 修复后仍是普通文本（Python _DiagnosisOutputFormatError）
-type diagnosisOutputFormatError struct{ message string }
-
-func (e *diagnosisOutputFormatError) Error() string { return e.message }
-
-// diagnosisContentError 解析出的 JSON 无可用诊断（Python _DiagnosisContentError）
-type diagnosisContentError struct{ message string }
-
-func (e *diagnosisContentError) Error() string { return e.message }
-
-// ──────────────────────────── 非导出函数（JSON 提取与分类） ────────────────────────────
 
 // removePath 删除存在的文件或目录（Python _remove_path）
 func removePath(path string) {
@@ -1711,8 +2171,6 @@ func runAgentWithRepair(ctx context.Context, agent interfaces.BaseAgent, prompt 
 	}
 	return RunDeepAgentText(ctx, agent, buildJSONRepairPrompt(prompt, lastRaw), modelCallRetries, "diagnosis agent JSON repair")
 }
-
-// ──────────────────────────── 归一化/聚类/优先级辅助（Python analyzer.py:1054-1470） ────────────────────────────
 
 // normalizeClusterText 聚类文本归一化（Python _normalize_cluster_text）
 func normalizeClusterText(value any) string {
@@ -2058,12 +2516,6 @@ func stringItemsGo(value any) []string {
 		}
 	}
 	return out
-}
-
-// coordinatorRoleKeys 协调者角色键集（Python _COORDINATOR_ROLE_KEYS，逐字）
-var coordinatorRoleKeys = map[string]bool{
-	"coordinator": true, "lead": true, "leader": true, "team": true,
-	"team_coordinator": true, "team_leader": true,
 }
 
 // isTeamCoordinatorRole 判断是否协调者角色（Python is_team_coordinator_role）
@@ -2427,8 +2879,6 @@ func diagnosisEvidenceConflictResult(caseInput *CaseAnalysisInput, conflicts []s
 		"confidence":          "low",
 	}
 }
-
-// ──────────────────────────── 聚合（Python _aggregate_structured_diagnoses 等） ────────────────────────────
 
 // aggregateStructuredDiagnoses 无第二次模型调用的规范化逐案诊断分组（Python _aggregate_structured_diagnoses）
 func aggregateStructuredDiagnoses(perCaseResults []map[string]any, maxIssues, evidenceLimitPerIssue int) []harnessrsi.TeamIssue {
@@ -2843,452 +3293,6 @@ func caseDiagnosesValidationConflicts(diagnoses []map[string]any, inventory, ver
 	return conflicts
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// DiagnosisAgentStrategy 全链路 DeepAgent 策略：拥有读取、提取与诊断。
-// Python: analyzer.py:2558-3145 DiagnosisAgentStrategy。
-// analyze 只接收原始 invocation（Protocol 契约）；全部数据准备
-// （经验检索、CaseReader、SignalExtractor）在类内运行。逐案 DeepAgent 使用
-// 隔离证据与被评估 Harness 声明；原始案例目录不进 agent 工作区。
-// 病历编译是确定性的，不调用第二个模型。
-type DiagnosisAgentStrategy struct {
-	// config 分析器配置
-	config *rsiconfig.EvaluationResultAnalyzerConfig
-	// caseReader 案例读取器
-	caseReader *CaseReader
-	// agentRuntime 诊断 agent 运行时
-	agentRuntime *DiagnosisAgentRuntime
-	// buildAgentFn agent 构建入口（默认 agentRuntime.BuildAgent；测试注入点，
-	// 对齐 Python 测试 monkeypatch strategy._build_agent）
-	buildAgentFn func(ctx context.Context, workspace, systemPrompt, invocationLogDir string) (interfaces.BaseAgent, error)
-	// runAgentFn 运行入口（默认 runAgentWithRepair；测试注入点，对齐 Python
-	// 测试 monkeypatch _run_agent）
-	runAgentFn func(ctx context.Context, agent interfaces.BaseAgent, prompt string, maxRetries int) (string, error)
-}
-
-// StrategyName 策略名（Python DiagnosisAgentStrategy.name）
-const StrategyName = "diagnosis_agent"
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewDiagnosisAgentStrategy 创建策略。
-// Python: __init__(config)
-func NewDiagnosisAgentStrategy(cfg *rsiconfig.EvaluationResultAnalyzerConfig) *DiagnosisAgentStrategy {
-	applyConfigDefaults(cfg)
-	strategy := &DiagnosisAgentStrategy{
-		config:       cfg,
-		caseReader:   NewCaseReader(),
-		agentRuntime: NewDiagnosisAgentRuntime(cfg),
-	}
-	strategy.buildAgentFn = strategy.agentRuntime.BuildAgent
-	strategy.runAgentFn = runAgentWithRepair
-	return strategy
-}
-
-// AnalyzeForTest 测试注入点：直接驱动逐案诊断管线（绕过文件系统读取）。
-// 对齐 Python 测试对 _per_case_diagnosis 的直接调用面。
-func (s *DiagnosisAgentStrategy) AnalyzeForTest(ctx context.Context, caseInputs []*CaseAnalysisInput, signals *DeterministicSignals) []map[string]any {
-	return s.perCaseDiagnosis(ctx, caseInputs, signals, map[string]any{}, "", nil, "", "", s.outputRootForTest())
-}
-
-// outputRootForTest 临时输出根（测试辅助）。
-func (s *DiagnosisAgentStrategy) outputRootForTest() string {
-	dir, err := os.MkdirTemp("", "ach_analyzer_artifacts_")
-	if err != nil {
-		return ""
-	}
-	return dir
-}
-
-// BuildAnalysisStrategy 工厂：从配置创建策略（Python build_analysis_strategy）。
-// DeepAgent 构建推迟到首次 analyze 调用，model_config_ref 为空时本函数同样成功。
-func BuildAnalysisStrategy(cfg *rsiconfig.EvaluationResultAnalyzerConfig) *DiagnosisAgentStrategy {
-	return NewDiagnosisAgentStrategy(cfg)
-}
-
-// Analyze 从原始 invocation 运行完整分析管线到结构化问题清单。
-// Python: analyze（步骤 1-5 见 doc 注释）
-func (s *DiagnosisAgentStrategy) Analyze(ctx context.Context, invocation harnessrsi.EvaluationResultAnalysisInvocation) (harnessrsi.EvaluationResultAnalysisArtifact, error) {
-	// 步骤 1：检索优化经验（零 LLM）——Go 侧占位（Python 同为空 dict 初始化）
-	retrievedExperience := map[string]any{}
-
-	// 步骤 2：读 eval_ref、summary、逐案输入
-	evalRef, err := s.caseReader.ReadEvalRef(invocation.EvalRefPath)
-	if err != nil {
-		return harnessrsi.EvaluationResultAnalysisArtifact{}, err
-	}
-	summary := s.caseReader.ReadSummary(toStringValue(evalRef["summary_path"]))
-	caseInputs := s.caseReader.ReadCaseInputs(invocation.CaseResultsDir)
-
-	if len(caseInputs) == 0 {
-		return harnessrsi.EvaluationResultAnalysisArtifact{
-			AnalysisID: filepath.Base(invocation.OutputDir),
-			Issues:     []harnessrsi.TeamIssue{},
-			Metadata: map[string]any{
-				"analysis_status":      "empty_case_results",
-				"model_config_ref":     s.config.ModelConfigRef,
-				"retrieved_experience": retrievedExperience,
-			},
-		}, nil
-	}
-
-	// 步骤 3：分发方法感知的 SignalExtractor（零 LLM）
-	evalMethod := summary.EvaluationMethod
-	if evalMethod == "" {
-		evalMethod = "default"
-	}
-	extractor := BuildSignalExtractor(evalMethod)
-	signalsValue := extractor.Extract(summary, caseInputs)
-	signals := &signalsValue
-
-	modelConfigRef := s.config.DiagnosisAgentModelConfigRef
-	if modelConfigRef == "" {
-		modelConfigRef = s.config.ModelConfigRef
-	}
-	if modelConfigRef == "" {
-		return s.partialArtifact(invocation, "model_config_ref must be set", retrievedExperience), nil
-	}
-
-	outputDir, err := filepath.Abs(invocation.OutputDir)
-	if err != nil {
-		return harnessrsi.EvaluationResultAnalysisArtifact{}, err
-	}
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return harnessrsi.EvaluationResultAnalysisArtifact{}, err
-	}
-
-	// 只诊断未通过或不完整（连续分数）的案例
-	var diagnosisCaseInputs []*CaseAnalysisInput
-	for i := range caseInputs {
-		caseInput := &caseInputs[i]
-		if !caseInput.EvaluationPassed {
-			diagnosisCaseInputs = append(diagnosisCaseInputs, caseInput)
-			continue
-		}
-		metadata := caseInput.EvaluationMetadata
-		continuousScore := false
-		if metadata != nil {
-			continuousScore = toStringValue(metadata["score_mode"]) == "continuous"
-		}
-		incomplete := caseInput.Score < 1.0 && (caseInput.EvaluationMethod != "llm_as_judge" || continuousScore)
-		if incomplete {
-			diagnosisCaseInputs = append(diagnosisCaseInputs, caseInput)
-		}
-	}
-
-	// 步骤 4：逐案诊断（带被评估 Harness 与隔离证据）
-	perCaseResults := s.perCaseDiagnosis(
-		ctx, diagnosisCaseInputs, signals, retrievedExperience,
-		invocation.SourceStage, invocation.PriorCandidateFeedback,
-		invocation.EvalRefPath, invocation.HarnessRefsPath, outputDir,
-	)
-	perCaseDiagnosesPath := filepath.Join(outputDir, "per_case_diagnoses.json")
-	if err := writeJSONFile(perCaseDiagnosesPath, map[string]any{"per_case_diagnoses": perCaseResults}); err != nil {
-		return harnessrsi.EvaluationResultAnalysisArtifact{}, err
-	}
-	failedCaseIDs := map[string]bool{}
-	for _, item := range perCaseResults {
-		if b, _ := item["analysis_failed"].(bool); b {
-			failedCaseIDs[toStringValue(item["case_id"])] = true
-		}
-	}
-	partialCases := map[string]bool{}
-	for _, item := range perCaseResults {
-		if repair, ok := item["output_repair"].(map[string]any); ok {
-			if toStringValue(repair["status"]) == "partial" {
-				partialCases[toStringValue(item["case_id"])] = true
-			}
-		}
-	}
-
-	// 步骤 5：编译受支持的诊断为 TeamIssue，不再调用模型
-	issues := aggregateStructuredDiagnoses(perCaseResults, s.config.MaxIssues, s.config.EvidenceLimitPerIssue)
-	analysisStatus := "completed"
-	if len(failedCaseIDs) == len(diagnosisCaseInputs) && len(failedCaseIDs) > 0 {
-		analysisStatus = "failed"
-	} else if len(failedCaseIDs) > 0 || len(partialCases) > 0 {
-		analysisStatus = "partial"
-	}
-	mappedIssues := make([]harnessrsi.TeamIssue, 0, len(issues))
-	for _, issue := range issues {
-		mappedIssues = append(mappedIssues, applyG5Mapping(issue))
-	}
-	if len(mappedIssues) > s.config.MaxIssues {
-		mappedIssues = mappedIssues[:s.config.MaxIssues]
-	}
-	modelRefFinal := s.config.DiagnosisAgentModelConfigRef
-	if modelRefFinal == "" {
-		modelRefFinal = s.config.ModelConfigRef
-	}
-	return harnessrsi.EvaluationResultAnalysisArtifact{
-		AnalysisID: filepath.Base(invocation.OutputDir),
-		Issues:     mappedIssues,
-		Metadata: map[string]any{
-			"analysis_status":         analysisStatus,
-			"strategy":                StrategyName,
-			"model_config_ref":        modelRefFinal,
-			"signals_method":          signals.Method,
-			"per_case_count":          len(caseInputs),
-			"diagnosed_case_count":    len(diagnosisCaseInputs),
-			"diagnosis_count":         len(perCaseResults),
-			"diagnosis_failed_count":  len(failedCaseIDs),
-			"diagnosis_partial_count": len(partialCases),
-			"per_case_diagnoses_path": perCaseDiagnosesPath,
-			"retrieved_experience":    retrievedExperience,
-		},
-	}, nil
-}
-
-// SetTestHooks 注入 agent 构建与运行测试替身（仅测试使用）。
-// 对齐 Python 测试 monkeypatch strategy._build_agent / _run_agent 的注入面；
-// nil 传入恢复默认实现。
-func (s *DiagnosisAgentStrategy) SetTestHooks(
-	buildAgent func(ctx context.Context, workspace, systemPrompt, invocationLogDir string) (interfaces.BaseAgent, error),
-	runAgent func(ctx context.Context, agent interfaces.BaseAgent, prompt string, maxRetries int) (string, error),
-) {
-	if buildAgent != nil {
-		s.buildAgentFn = buildAgent
-	}
-	if runAgent != nil {
-		s.runAgentFn = runAgent
-	}
-}
-
-// PartialArtifact 部分产物兜底（Python _partial_artifact）
-func (s *DiagnosisAgentStrategy) PartialArtifact(invocation harnessrsi.EvaluationResultAnalysisInvocation, reason string, retrievedExperience map[string]any) harnessrsi.EvaluationResultAnalysisArtifact {
-	return harnessrsi.EvaluationResultAnalysisArtifact{
-		AnalysisID: filepath.Base(invocation.OutputDir),
-		Issues:     []harnessrsi.TeamIssue{},
-		Metadata: map[string]any{
-			"analysis_status":      "partial",
-			"strategy":             StrategyName,
-			"failure_reason":       reason,
-			"retrieved_experience": retrievedExperience,
-		},
-	}
-}
-
-// partialArtifact 内部转发（保持私有命名对应 Python）
-func (s *DiagnosisAgentStrategy) partialArtifact(invocation harnessrsi.EvaluationResultAnalysisInvocation, reason string, retrievedExperience map[string]any) harnessrsi.EvaluationResultAnalysisArtifact {
-	return s.PartialArtifact(invocation, reason, retrievedExperience)
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// perCaseDiagnosis 按稳定确定性顺序逐案诊断（Python _per_case_diagnosis）。
-// 每案获得包含有界诊断证据与（可用时）被评估仓库隔离拷贝的临时运行时
-// 工作区；原始评估器案例目录永不暴露。
-func (s *DiagnosisAgentStrategy) perCaseDiagnosis(
-	ctx context.Context,
-	caseInputs []*CaseAnalysisInput,
-	signals *DeterministicSignals,
-	retrievedExperience map[string]any,
-	sourceStage string,
-	priorCandidateFeedback map[string]any,
-	evalRefPath, harnessRefsPath string,
-	outputDir string,
-) []map[string]any {
-	runtimeRoot, err := os.MkdirTemp("", "ach_analyzer_")
-	if err != nil {
-		return []map[string]any{{"analysis_failed": true, "error": err.Error()}}
-	}
-	defer removePath(runtimeRoot)
-	results := []map[string]any{}
-	for _, caseInput := range caseInputs {
-		results = append(results, s.diagnoseOne(
-			ctx, caseInput, signals, retrievedExperience, sourceStage,
-			priorCandidateFeedback, evalRefPath, harnessRefsPath,
-			runtimeRoot, outputDir,
-		)...)
-	}
-	return results
-}
-
-// diagnoseOne 单案诊断（Python _diagnose_one）
-func (s *DiagnosisAgentStrategy) diagnoseOne(
-	ctx context.Context,
-	caseInput *CaseAnalysisInput,
-	signals *DeterministicSignals,
-	retrievedExperience map[string]any,
-	sourceStage string,
-	priorCandidateFeedback map[string]any,
-	evalRefPath, harnessRefsPath string,
-	runtimeRoot, outputDir string,
-) []map[string]any {
-	artifactRoot := outputDir
-	evidenceArchiveBase := filepath.Join(artifactRoot, "diagnosis_attempts")
-	var runtimeDir, attemptDir string
-	var evidenceArchive string
-	var manifestPath string
-	cleanup := func() {}
-	defer func() { cleanup() }()
-
-	// 正常路径体（Python try 块），错误按类型分派
-	result, diagErr := func() ([]map[string]any, error) {
-		runtimeDir, attemptDir = allocateDiagnosisAttempt(runtimeRoot, evidenceArchiveBase, caseInput.CaseID, sourceStage)
-		evidenceArchive = filepath.Join(attemptDir, "evidence")
-		if err := os.MkdirAll(evidenceArchive, 0o755); err != nil {
-			return nil, err
-		}
-		cleanup = func() { removePath(runtimeDir) }
-
-		evidenceSummaryAvailable := prepareDiagnosisEvidence(caseInput, runtimeDir)
-		runtimeEvidenceDir := filepath.Join(runtimeDir, "runtime_evidence")
-		if info, statErr := os.Stat(runtimeEvidenceDir); statErr == nil && info.IsDir() {
-			if err := copyDir(runtimeEvidenceDir, filepath.Join(evidenceArchive, "runtime_evidence")); err != nil {
-				return nil, err
-			}
-		}
-		for _, name := range []string{"evidence_manifest.json", "runtime_log_search.json", "task_clauses.json"} {
-			source := filepath.Join(runtimeDir, name)
-			if isRegularFile(source) {
-				data, _ := os.ReadFile(source)
-				if err := os.WriteFile(filepath.Join(evidenceArchive, name), data, 0o644); err != nil {
-					return nil, err
-				}
-			}
-		}
-		caseFeedback := casePriorCandidateFeedback(priorCandidateFeedback, caseInput.CaseID)
-		var harnessContext map[string]any
-		if evalRefPath != "" {
-			hc, err := PrepareHarnessContext(evalRefPath, harnessRefsPath, runtimeDir)
-			if err != nil {
-				return nil, err
-			}
-			harnessContext = hc
-		}
-		prompt := buildDiagnosisPrompt(
-			caseInput, signals, retrievedExperience, evidenceSummaryAvailable,
-			sourceStage, caseFeedback, harnessContext,
-		)
-		// Python: invocation_log_dir=str(attempt_dir / "logs")
-		agent, err := s.buildAgentFn(ctx, runtimeDir, diagnosisSystemPrompt, filepath.Join(attemptDir, "logs"))
-		if err != nil {
-			return nil, err
-		}
-		validationInventory := buildValidationInventory(caseInput)
-		verifierInventory := buildVerifierInventory(caseInput)
-		raw, err := s.runAgentFn(ctx, agent, prompt, s.config.DiagnosisAgentMaxRetries)
-		if err != nil {
-			return nil, err
-		}
-		invalidOutputs := []string{raw}
-		parsed := extractJSONObject(raw)
-		var diagnoses []map[string]any
-		if parsed != nil {
-			diagnoses = normalizeCaseDiagnoses(parsed, caseFeedback)
-		}
-		if len(diagnoses) == 0 {
-			repairRaw, repairErr := s.runAgentFn(ctx, agent, buildJSONRepairPrompt(prompt, raw), 0)
-			if repairErr != nil {
-				return nil, repairErr
-			}
-			invalidOutputs = append(invalidOutputs, repairRaw)
-			repairParsed := extractJSONObject(repairRaw)
-			if repairParsed != nil {
-				repairDiagnoses := normalizeCaseDiagnoses(repairParsed, caseFeedback)
-				if len(repairDiagnoses) > 0 {
-					raw = repairRaw
-					diagnoses = repairDiagnoses
-				}
-			}
-		}
-		if len(diagnoses) == 0 {
-			return nil, unusableDiagnosisOutputError(caseInput.CaseID, invalidOutputs)
-		}
-		validationConflicts := caseDiagnosesValidationConflicts(
-			diagnoses, validationInventory, verifierInventory, caseInput.Input,
-		)
-		if len(validationConflicts) > 0 {
-			repairRaw, repairErr := s.runAgentFn(ctx, agent, buildEvidenceConflictRepairPrompt(
-				prompt, raw, validationConflicts, validationInventory, verifierInventory,
-			), 0)
-			if repairErr != nil {
-				return nil, repairErr
-			}
-			repairParsed := extractJSONObject(repairRaw)
-			if repairParsed != nil {
-				repairDiagnoses := normalizeCaseDiagnoses(repairParsed, caseFeedback)
-				if len(repairDiagnoses) > 0 {
-					repairedConflicts := caseDiagnosesValidationConflicts(
-						repairDiagnoses, validationInventory, verifierInventory, caseInput.Input,
-					)
-					if len(repairedConflicts) == 0 {
-						diagnoses = repairDiagnoses
-						validationConflicts = nil
-					} else {
-						validationConflicts = repairedConflicts
-					}
-				} else {
-					validationConflicts = append(validationConflicts,
-						"evidence-conflict repair output contained no diagnoses")
-				}
-			} else {
-				validationConflicts = append(validationConflicts,
-					"evidence-conflict repair output did not contain JSON")
-			}
-		}
-		if len(validationConflicts) > 0 {
-			logger.Warn(logger.ComponentAgentCore).
-				Str("case_id", caseInput.CaseID).
-				Str("conflicts", strings.Join(validationConflicts, "; ")).
-				Msg("per-case diagnosis evidence conflict after repair")
-			return []map[string]any{diagnosisEvidenceConflictResult(caseInput, validationConflicts)}, nil
-		}
-		execCtx := ReadExecutionContext(filepath.Dir(caseInput.ResultPath), caseInput.ExecutionMetadata, caseInput.TerminationReason)
-		results := []map[string]any{}
-		for index, diagnosis := range diagnoses {
-			item := map[string]any{
-				"case_id":                         caseInput.CaseID,
-				"diagnosis_index":                 index + 1,
-				"diagnosis_count":                 len(diagnoses),
-				"score":                           caseInput.Score,
-				"evaluation_passed":               caseInput.EvaluationPassed,
-				"evaluation_reason":               caseInput.EvaluationReason,
-				"execution_termination":           execCtx["execution_termination"],
-				"verifier_failure_output_excerpt": toStringValue(verifierInventory["verifier_failure_output_excerpt"]),
-			}
-			for k, v := range diagnosis {
-				item[k] = v
-			}
-			results = append(results, item)
-		}
-		return results, nil
-	}()
-
-	if diagErr != nil {
-		outFormat := &diagnosisOutputFormatError{}
-		contentErr := &diagnosisContentError{}
-		execErr := &DiagnosisAgentExecutionError{}
-		if errors.As(diagErr, &outFormat) || errors.As(diagErr, &contentErr) || errors.As(diagErr, &execErr) ||
-			harnessrsi.IsRetryableModelCallFailure(diagErr) {
-			logger.Warn(logger.ComponentAgentCore).
-				Str("case_id", caseInput.CaseID).
-				Err(diagErr).
-				Msg("per-case diagnosis unavailable")
-			failure := diagnosisUnavailableResult(caseInput, diagErr)
-			failure["failure_layer"] = "evidence"
-			if manifestPath != "" && isRegularFile(manifestPath) {
-				failure["evidence_manifest_path"] = manifestPath
-			} else if evidenceArchive != "" {
-				p := filepath.Join(evidenceArchive, "evidence_manifest.json")
-				if isRegularFile(p) {
-					failure["evidence_manifest_path"] = p
-				}
-			}
-			execCtx := ReadExecutionContext(filepath.Dir(caseInput.ResultPath), caseInput.ExecutionMetadata, caseInput.TerminationReason)
-			failure["execution_termination"] = execCtx["execution_termination"]
-			return []map[string]any{failure}
-		}
-		logger.Error(logger.ComponentAgentCore).
-			Str("case_id", caseInput.CaseID).
-			Err(diagErr).
-			Msg("per-case diagnosis failed")
-		return []map[string]any{{"analysis_failed": true, "error": diagErr.Error(), "case_id": caseInput.CaseID}}
-	}
-	return result
-}
-
 // allocateDiagnosisAttempt 预留一次诊断尝试的归档目录（Python _allocate_diagnosis_attempt）
 func allocateDiagnosisAttempt(runtimeRoot, artifactRoot, caseID, sourceStage string) (string, string) {
 	for i := 0; i < 10; i++ {
@@ -3454,21 +3458,6 @@ func writeJSONFile(path string, payload map[string]any) error {
 		return err
 	}
 	return os.WriteFile(path, raw, 0o644)
-}
-
-// ──────────────────────────── 门面（Python EvaluationResultAnalyzer） ────────────────────────────
-
-// EvaluationResultAnalyzer 薄门面：创建输出目录、委托策略、写产物（Python EvaluationResultAnalyzer:3146-3191）
-type EvaluationResultAnalyzer struct {
-	// config 分析器配置
-	config *rsiconfig.EvaluationResultAnalyzerConfig
-	// strategy 分析策略
-	strategy *DiagnosisAgentStrategy
-}
-
-// NewEvaluationResultAnalyzer 创建门面。
-func NewEvaluationResultAnalyzer(cfg *rsiconfig.EvaluationResultAnalyzerConfig) *EvaluationResultAnalyzer {
-	return &EvaluationResultAnalyzer{config: cfg, strategy: BuildAnalysisStrategy(cfg)}
 }
 
 // applyConfigDefaults 归零值回填（Python dataclass 默认 max_issues=20/
@@ -3702,6 +3691,3 @@ func writeYAMLFile(path string, payload map[string]any) error {
 	}
 	return os.WriteFile(path, data, 0o644)
 }
-
-// timeNow 当前时间（测试注入点；对齐 datetime.now(timezone.utc).astimezone()）
-var timeNow = time.Now

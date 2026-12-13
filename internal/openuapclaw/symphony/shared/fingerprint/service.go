@@ -20,11 +20,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 )
 
-// logComponent 组件日志
-const serviceLogComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // QualityEvaluator 质量评估窄依赖（对齐 service.py:48 QualityEvaluationSuite Protocol）。
 // 实现方为 16.9 EvaluationSuite；偏差 D-16-1-i：Python __init__ 的
 // EvaluationSuite.default 兜底 ⤴️16.9（evaluation 包落地后回填构造兜底）。
@@ -48,8 +43,27 @@ type FingerprintService struct {
 	cancelMutex     sync.Mutex
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// processLock 进程锁句柄（对齐 FileLock：flock 语义，进程崩溃由内核自动释放）
+// 偏差修复 D-16-1-k：初版 O_EXCL 锁文件在进程被 kill 后残留锁死后续构建，
+// 审查发现后改 syscall.Flock 对齐 Python filelock 行为（锁文件残留无害）。
+type processLock struct {
+	path string
+	file *os.File
+}
 
+// extractionCacheQuery 抽取缓存查询键（对齐 _ExtractionCacheQuery）
+type extractionCacheQuery struct {
+	contentHash            string
+	descriptorSignature    string
+	normalizationSignature *string
+	ioNameVocabulary       *IONameVocabulary
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件日志
+const serviceLogComponent = logger.ComponentAgentCore
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewFingerprintService 构造（对齐 service.py:71 __init__）。
 // evaluationSuite 为 nil 时评估走错误降级路径（偏差 D-16-1-i）。
 func NewFingerprintService(capabilityProvider interfaces.CapabilityProvider, artifactRoot string,
@@ -485,16 +499,7 @@ func (s *FingerprintService) raiseIfCancelled() error {
 	return nil
 }
 
-// ──────────────────────────── 包级助手 ────────────────────────────
-
-// processLock 进程锁句柄（对齐 FileLock：flock 语义，进程崩溃由内核自动释放）
-// 偏差修复 D-16-1-k：初版 O_EXCL 锁文件在进程被 kill 后残留锁死后续构建，
-// 审查发现后改 syscall.Flock 对齐 Python filelock 行为（锁文件残留无害）。
-type processLock struct {
-	path string
-	file *os.File
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // acquireProcessLock 非阻塞获取进程锁（对齐 FileLock.acquire(timeout=0)：flock LOCK_EX|LOCK_NB）
 func acquireProcessLock(path string) (*processLock, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
@@ -600,14 +605,6 @@ func emitExtractionProgress(callback func(map[string]any), current, total int, c
 		}
 		callback(event)
 	}()
-}
-
-// extractionCacheQuery 抽取缓存查询键（对齐 _ExtractionCacheQuery）
-type extractionCacheQuery struct {
-	contentHash            string
-	descriptorSignature    string
-	normalizationSignature *string
-	ioNameVocabulary       *IONameVocabulary
 }
 
 // cachedExtraction 缓存命中（对齐 _cached_extraction 逐条校验）

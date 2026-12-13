@@ -10,12 +10,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// defaultLanguage persona 渲染默认语言。
-// Python: template_member.py:34 _DEFAULT_LANGUAGE
-const defaultLanguage = "cn"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TemplateMember 一个模板装配成的 Team 成员。
 // Python: template_member.py:99-106 TemplateMember（dataclass frozen，D-2：不可变靠约定）
 type TemplateMember struct {
@@ -25,8 +19,12 @@ type TemplateMember struct {
 	Persona string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// defaultLanguage persona 渲染默认语言。
+// Python: template_member.py:34 _DEFAULT_LANGUAGE
+const defaultLanguage = "cn"
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RenderTemplatePersona 把模板 prompt_sections 渲染拍平成一段人格文本。
 // 段落按 priority 排序；每段以 language 渲染（{{ language }}/{{ workspace }} 加
 // 段自身 render_params），strip 后为空的段落丢弃；其余用空行拼接。
@@ -133,7 +131,6 @@ func ComposeTemplateMember(baseSpec hschema.DeepAgentSpec, template hschema.Agen
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // stableSortSectionsByPriority 按 priority 升序稳定排序（对齐 Python sorted 稳定性）。
 func stableSortSectionsByPriority(sections []hschema.PromptSectionSpec) {
 	for i := 1; i < len(sections); i++ { // 插入排序：稳定

@@ -16,9 +16,6 @@ import (
 	"log"
 )
 
-// PushCallback 推送回调签名（对齐 Python PushCallback）。
-type PushCallback func(taskID string, payload map[string]any) error
-
 // UsageRecorderSink 消费方对 usage 记账的最小依赖面
 // （真身 UsageRecorder 见 usage_recorder.go；接口仅承载消费分派）。
 type UsageRecorderSink interface {
@@ -38,8 +35,6 @@ type ArtifactSink interface {
 	Locate(taskID, artifactID string) (string, bool)
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EventConsumer 单协程消费引擎事件；绑定任务上下文（task_id / push 回调）。
 type EventConsumer struct {
 	taskID          string
@@ -55,6 +50,11 @@ type EventConsumer struct {
 	lastPushedNodeIDs map[string]bool
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// PushCallback 推送回调签名（对齐 Python PushCallback）。
+type PushCallback func(taskID string, payload map[string]any) error
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewEventConsumer 构造消费者（eventJournal 为 nil 时按 tasksRoot 自建，
 // 对齐 Python 构造期缺省）。
 func NewEventConsumer(taskID string, usageRecorder UsageRecorderSink,
@@ -300,6 +300,7 @@ func ConsumeQueue(queue <-chan map[string]any, consumer *EventConsumer, done cha
 	close(done)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // log 事件消费失败日志（对齐 Python logger.exception 分支——单事件失败不终止消费者）。
 func logConsumeFailure(event map[string]any, err any) {
 	log.Printf("[RSI] 事件消费失败: %v err=%v", valueToString(event["event_type"]), err)

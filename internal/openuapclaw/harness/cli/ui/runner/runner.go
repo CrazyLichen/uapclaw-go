@@ -35,7 +35,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RunOnce 执行一次非交互查询。
 // Python: runner.py:36-77 run_once
 //
@@ -79,8 +78,28 @@ func RunOnce(cfg agent.CLIConfig, prompt string, outputFormat string) int {
 	return exitCode
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// PrintError 把 API 错误转成用户友好消息。
+// Python: runner.py:130-150 _print_error
+func PrintError(err error) {
+	message := err.Error()
+	var hint string
+	switch {
+	case containsAny(message, "rate_limit", "429"):
+		hint = "Rate limited. Please try again later."
+	case containsAny(message, "authentication", "401"):
+		hint = "API Key invalid. Check OPENJIUWEN_API_KEY."
+	case containsAny(message, "too long", "context_length"):
+		hint = "Context too long. Use /compact to trim history."
+	case containsAny(message, "timeout"):
+		hint = "Request timed out. Check your network."
+	default:
+		hint = fmt.Sprintf("Error: %s", err)
+	}
+	// Python: Console(stderr=True) + [red]✗ ...[/red]
+	fmt.Fprintf(os.Stderr, "\033[31m✗ %s\033[0m\n", hint)
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // outputText 把流渲染到终端（与 REPL 相同）。
 // Python: runner.py:79-84 _output_text
 func outputText(chunks []stream.OutputSchema) int {
@@ -167,25 +186,4 @@ func containsAny(message string, substrings ...string) bool {
 		}
 	}
 	return false
-}
-
-// PrintError 把 API 错误转成用户友好消息。
-// Python: runner.py:130-150 _print_error
-func PrintError(err error) {
-	message := err.Error()
-	var hint string
-	switch {
-	case containsAny(message, "rate_limit", "429"):
-		hint = "Rate limited. Please try again later."
-	case containsAny(message, "authentication", "401"):
-		hint = "API Key invalid. Check OPENJIUWEN_API_KEY."
-	case containsAny(message, "too long", "context_length"):
-		hint = "Context too long. Use /compact to trim history."
-	case containsAny(message, "timeout"):
-		hint = "Request timed out. Check your network."
-	default:
-		hint = fmt.Sprintf("Error: %s", err)
-	}
-	// Python: Console(stderr=True) + [red]✗ ...[/red]
-	fmt.Fprintf(os.Stderr, "\033[31m✗ %s\033[0m\n", hint)
 }

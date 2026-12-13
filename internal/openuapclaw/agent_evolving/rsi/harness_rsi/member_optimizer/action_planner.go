@@ -19,6 +19,17 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ActionPlanRejectedError 候选方案在反馈预算内无法满足契约。
+// Python: action_planner.py:56-57 ActionPlanRejectedError(RuntimeError)。
+type ActionPlanRejectedError struct {
+	// Msg 错误消息
+	Msg string
+}
+
+// Error 实现 error 接口。
+func (e *ActionPlanRejectedError) Error() string { return e.Msg }
+
+// ──────────────────────────── 常量 ────────────────────────────
 // maxActionsPerIssue 每个问题最多关联的手术数。
 // Python: action_planner.py:53 _MAX_ACTIONS_PER_ISSUE。
 const maxActionsPerIssue = 3
@@ -27,6 +38,7 @@ const maxActionsPerIssue = 3
 // Python: action_planner.py:1196 _INACTIONABLE_MECHANISM。
 const inactionableMechanism = "insufficient_role_evidence"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // roleIdentityScopes identity.md 允许的 surface_scope。
 // Python: action_planner.py:44 _ROLE_IDENTITY_SCOPES。
 var roleIdentityScopes = map[string]bool{"role_identity": true, "duty_boundary": true}
@@ -52,20 +64,7 @@ var soulProceduralTerms = []string{
 	"verification", "verify", "recover",
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ActionPlanRejectedError 候选方案在反馈预算内无法满足契约。
-// Python: action_planner.py:56-57 ActionPlanRejectedError(RuntimeError)。
-type ActionPlanRejectedError struct {
-	// Msg 错误消息
-	Msg string
-}
-
-// Error 实现 error 接口。
-func (e *ActionPlanRejectedError) Error() string { return e.Msg }
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ValidatePlanStructure 拒绝畸形容器（语义校验器之前）。
 // Python: action_planner.py:59-94 _validate_plan_structure。
 func ValidatePlanStructure(planData map[string]any) []string {

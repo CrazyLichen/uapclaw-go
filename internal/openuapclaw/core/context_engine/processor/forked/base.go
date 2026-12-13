@@ -19,17 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// offloadMessageHandle 卸载消息占位符格式（无 path 形态）
-	// Python: forked/base.py:26 (_OFFLOAD_MESSAGE_HANDLE)
-	offloadMessageHandle = "\n[[OFFLOAD: handle=%s, type=%s]]"
-	// offloadMessageHandleWithPath 卸载消息占位符格式（带 path 形态，forked 独有）
-	// Python: forked/base.py:27 (_OFFLOAD_MESSAGE_HANDLE_WITH_PATH)
-	offloadMessageHandleWithPath = "\n[[OFFLOAD: handle=%s, type=%s, path=%s]]"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ModelBindingConfig forked 处理器配置的模型绑定能力面。
 // Python: base.py:226-230 对 config.model / config.model_client 的鸭子类型读写
 // （hasattr/getattr）→ Go 窄接口等价表达（偏差 D-24.2-7，经用户裁决改窄接口）。
@@ -79,6 +68,17 @@ type ContextProcessor struct {
 	model *llm.Model
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// offloadMessageHandle 卸载消息占位符格式（无 path 形态）
+	// Python: forked/base.py:26 (_OFFLOAD_MESSAGE_HANDLE)
+	offloadMessageHandle = "\n[[OFFLOAD: handle=%s, type=%s]]"
+	// offloadMessageHandleWithPath 卸载消息占位符格式（带 path 形态，forked 独有）
+	// Python: forked/base.py:27 (_OFFLOAD_MESSAGE_HANDLE_WITH_PATH)
+	offloadMessageHandleWithPath = "\n[[OFFLOAD: handle=%s, type=%s, path=%s]]"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewContextProcessor 创建基类实例。
 // Python: ContextProcessor.__init__ (base.py:54)
 func NewContextProcessor(config any) *ContextProcessor {
@@ -258,7 +258,6 @@ func APIRound(messages []llm_schema.BaseMessage) bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // generateOffloadPath 的实现体（导出包装见 GenerateOffloadPath）。
 // Python: ContextProcessor._generate_offload_path (base.py:337)
 func generateOffloadPath(workspaceDir string, sessionID string, offloadHandle string) string {

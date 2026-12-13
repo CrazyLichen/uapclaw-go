@@ -19,22 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// schemaVersion 工件 schema 版本（对齐 artifacts.py:19 SCHEMA_VERSION）
-	schemaVersion = "1.0"
-	// supportedSchemaMajor 支持的 schema 主版本（对齐 artifacts.py:20）
-	supportedSchemaMajor = 1
-	// mutationRequestsSchema 变更台账 schema（对齐 artifacts.py:21）
-	mutationRequestsSchema = "Symphony-graph-mutation-requests-v1"
-	// publishLockTimeout 发布锁等待上限，秒（对齐 artifacts.py:43 FileLock(timeout=30)）
-	publishLockTimeout = 30 * time.Second
-)
-
-// versionPattern 工件版本合法字符（对齐 artifacts.py:102 正则）
-var versionPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // GraphArtifacts 迁移规划器消费的内部兼容视图。
 // 对齐 artifacts.py:25
 type GraphArtifacts struct {
@@ -59,8 +43,23 @@ type GraphArtifactStore struct {
 	root string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// schemaVersion 工件 schema 版本（对齐 artifacts.py:19 SCHEMA_VERSION）
+	schemaVersion = "1.0"
+	// supportedSchemaMajor 支持的 schema 主版本（对齐 artifacts.py:20）
+	supportedSchemaMajor = 1
+	// mutationRequestsSchema 变更台账 schema（对齐 artifacts.py:21）
+	mutationRequestsSchema = "Symphony-graph-mutation-requests-v1"
+	// publishLockTimeout 发布锁等待上限，秒（对齐 artifacts.py:43 FileLock(timeout=30)）
+	publishLockTimeout = 30 * time.Second
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// versionPattern 工件版本合法字符（对齐 artifacts.py:102 正则）
+var versionPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewGraphArtifactStore 构造存储（对齐 __init__：发布锁文件 .publish.lock 由方法内 flock 使用）
 func NewGraphArtifactStore(root string) *GraphArtifactStore {
 	return &GraphArtifactStore{root: root}
@@ -508,6 +507,7 @@ func (s *GraphArtifactStore) artifactPath(version string) (string, error) {
 	return path, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // filterLookup 递归裁剪 lookup 中指向 disabled 节点的键与列表项（对齐 artifacts.py:326）
 func filterLookup(value any, disabled map[string]bool) any {
 	switch v := value.(type) {

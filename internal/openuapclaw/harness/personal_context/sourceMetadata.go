@@ -19,6 +19,11 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// maxMetadataBytes 单文件上限 64KiB。
+// Python: source_metadata.py:24 _MAX_METADATA_BYTES
+const maxMetadataBytes = 64 * 1024
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // sourceIDPattern src_<32位hex> 形态。
 // Python: source_metadata.py:11 _SOURCE_ID
 var sourceIDPattern = regexp.MustCompile(`^src_[0-9a-f]{32}$`)
@@ -38,12 +43,7 @@ var metadataFields = []string{
 	"first_seen", "last_seen", "latest_revision", "latest_hash",
 }
 
-// maxMetadataBytes 单文件上限 64KiB。
-// Python: source_metadata.py:24 _MAX_METADATA_BYTES
-const maxMetadataBytes = 64 * 1024
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NormalizeSourceLocator 返回剥离 URL 凭据后的稳定定位符。
 // Python: source_metadata.py:63 normalize_source_locator
 func NormalizeSourceLocator(originalRef string) (string, error) {
@@ -289,7 +289,6 @@ func UpsertSourceMetadata(sourceRoot string, item *RawChangeItem, provider strin
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // sourceMetadataError 构造 CONTEXT_PROACTIVE_FILE_EXECUTION_ERROR。
 // Python: source_metadata.py:37 _source_error
 func sourceMetadataError(message string, cause error) error {

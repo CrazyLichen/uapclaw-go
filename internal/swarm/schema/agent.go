@@ -109,6 +109,7 @@ type AgentResponseChunk struct {
 	AgentRef map[string]any `json:"agent_ref,omitempty"`
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // AgentRequestOption Agent 请求可选配置函数。
 type AgentRequestOption func(*AgentRequest)
 
@@ -118,8 +119,16 @@ type AgentResponseOption func(*AgentResponse)
 // AgentResponseChunkOption Agent 响应片段可选配置函数。
 type AgentResponseChunkOption func(*AgentResponseChunk)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// CrossSessionInternalKey 跨会话消息内部参数键。
+	// [25.6 收尾批] 原在 runtime/request.go（SessionMessageInternalKey）——
+	// adapter 投递链需直接消费而 runtime→server/runtime 成环，故下沉本包
+	// （双方共同依赖的 leaf）；runtime 侧保留别名转发。
+	CrossSessionInternalKey = "_jiuwenswarm_cross_session"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAgentRequest 创建 Agent 请求实例。
 // 自动生成 Timestamp（当前时间），设置 RequestID 和 ChannelID。
 // 工厂函数保证：IsStream=false（零值），EnableMemory=nil（未设置）。
@@ -334,16 +343,6 @@ func (c *AgentResponseChunk) IsTerminal() bool {
 	}
 	return false
 }
-
-// ──────────────────────────── 常量（会话补充输入面共享） ────────────────────────────
-
-const (
-	// CrossSessionInternalKey 跨会话消息内部参数键。
-	// [25.6 收尾批] 原在 runtime/request.go（SessionMessageInternalKey）——
-	// adapter 投递链需直接消费而 runtime→server/runtime 成环，故下沉本包
-	// （双方共同依赖的 leaf）；runtime 侧保留别名转发。
-	CrossSessionInternalKey = "_jiuwenswarm_cross_session"
-)
 
 // ParseRequestParams 解析请求 params（nil/空/坏 JSON → 空表）。
 // [25.6 收尾批] 与 runtime/request.go parseRequestParams 同语义；下沉本包

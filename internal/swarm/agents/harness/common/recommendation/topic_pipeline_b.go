@@ -17,46 +17,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// RestatedOfferedSimilarity 与已提供标题的复述判定阈值（topic_pipeline.py:1173）
-const RestatedOfferedSimilarity = 0.45
-
-// titleSimilarityIgnored 标题相似度忽略的标点/空白/引号（:1174）
-var titleSimilarityIgnored = regexp.MustCompile(`[\s，。？?！!、：:；;“”"'（）()《》「」]`)
-
-// newsFeedURL Bing 新闻端点（topic_news.py:41 ⤴️31c 归位）
-const newsFeedURL = "https://www.bing.com/news/search"
-
-// 来源分类主机集合（topic_pipeline.py:264-330）
-var (
-	originalSourceHosts = map[string]bool{
-		"academic.oup.com": true, "aclanthology.org": true, "arxiv.org": true,
-		"cell.com": true, "dl.acm.org": true, "frontiersin.org": true,
-		"ieeexplore.ieee.org": true, "link.springer.com": true, "mdpi.com": true,
-		"onlinelibrary.wiley.com": true, "openreview.net": true, "plos.org": true,
-		"pnas.org": true, "proceedings.neurips.cc": true, "sciencedirect.com": true,
-	}
-	originalArticlePathHosts = map[string]bool{"nature.com": true}
-	authoritativeSourceHosts = map[string]bool{
-		"ai.meta.com": true, "anthropic.com": true, "huawei.com": true,
-		"microsoft.com": true, "openjiuwen.com": true, "openjiuwen.github.io": true,
-		"openai.com": true, "research.google": true, "sqlite.org": true,
-		"volcengine.com": true, "who.int": true,
-	}
-	reliableReportHosts = map[string]bool{
-		"apnews.com": true, "bbc.com": true, "nature.com": true,
-		"reuters.com": true, "science.org": true, "technologyreview.com": true,
-		"thepaper.cn": true, "xinhuanet.com": true,
-	}
-	stableSourceHosts        = map[string]bool{"britannica.com": true, "wikipedia.org": true}
-	githubNonRepositoryRoots = map[string]bool{
-		"apps": true, "collections": true, "events": true, "features": true,
-		"marketplace": true, "orgs": true, "search": true, "sponsors": true,
-		"topics": true, "trending": true, "users": true,
-	}
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TerminalGenerationRejection 终局生成可拒绝失败（topic_pipeline.py:2546-2549）。
 type TerminalGenerationRejection struct {
 	// Reason 拒绝原因码
@@ -128,8 +88,53 @@ func (w *v6ArkStageInvoker) InvocationReceipts() []map[string]any {
 	return w.base.InvocationReceipts()
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// RestatedOfferedSimilarity 与已提供标题的复述判定阈值（topic_pipeline.py:1173）
+const RestatedOfferedSimilarity = 0.45
 
+// newsFeedURL Bing 新闻端点（topic_news.py:41 ⤴️31c 归位）
+const newsFeedURL = "https://www.bing.com/news/search"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// titleSimilarityIgnored 标题相似度忽略的标点/空白/引号（:1174）
+var titleSimilarityIgnored = regexp.MustCompile(`[\s，。？?！!、：:；;“”"'（）()《》「」]`)
+
+// 来源分类主机集合（topic_pipeline.py:264-330）
+var (
+	originalSourceHosts = map[string]bool{
+		"academic.oup.com": true, "aclanthology.org": true, "arxiv.org": true,
+		"cell.com": true, "dl.acm.org": true, "frontiersin.org": true,
+		"ieeexplore.ieee.org": true, "link.springer.com": true, "mdpi.com": true,
+		"onlinelibrary.wiley.com": true, "openreview.net": true, "plos.org": true,
+		"pnas.org": true, "proceedings.neurips.cc": true, "sciencedirect.com": true,
+	}
+	originalArticlePathHosts = map[string]bool{"nature.com": true}
+	authoritativeSourceHosts = map[string]bool{
+		"ai.meta.com": true, "anthropic.com": true, "huawei.com": true,
+		"microsoft.com": true, "openjiuwen.com": true, "openjiuwen.github.io": true,
+		"openai.com": true, "research.google": true, "sqlite.org": true,
+		"volcengine.com": true, "who.int": true,
+	}
+	reliableReportHosts = map[string]bool{
+		"apnews.com": true, "bbc.com": true, "nature.com": true,
+		"reuters.com": true, "science.org": true, "technologyreview.com": true,
+		"thepaper.cn": true, "xinhuanet.com": true,
+	}
+	stableSourceHosts        = map[string]bool{"britannica.com": true, "wikipedia.org": true}
+	githubNonRepositoryRoots = map[string]bool{
+		"apps": true, "collections": true, "events": true, "features": true,
+		"marketplace": true, "orgs": true, "search": true, "sponsors": true,
+		"topics": true, "trending": true, "users": true,
+	}
+)
+
+// NormalizeNewsQuery 去掉版本号与日期：标题搜索索引的是主题而非版本
+// （topic_news.py:64-72 ⤴️31c 归位）。
+var versionOrDateToken = regexp.MustCompile(`(?i)^(?:v(?:er(?:sion)?)?\.?\s*)?\d+(?:\.\d+)+$` +
+	`|^v?\d+(?:\.\d+)*[a-z]?$` +
+	`|^(?:19|20)\d{2}(?:年|[-/]\d{1,2}(?:[-/]\d{1,2})?)?$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildV6ArkStageInvoker 用严格 JSON Schema 并要求不可变 provider 元数据
 // （topic_pipeline.py:1032-1065）。
 func BuildV6ArkStageInvoker(config *ArkBackgroundConfig, clientFactory ChatClientFactory,
@@ -197,37 +202,6 @@ func OfferedTitlesByInterest(retained []map[string]any) map[string][]string {
 		}
 	}
 	return offered
-}
-
-// bigramJaccard 忽略空白、标点与引号后的二元组 Jaccard。
-func bigramJaccard(title, offered string) float64 {
-	bigrams := func(text string) map[string]bool {
-		text = titleSimilarityIgnored.ReplaceAllString(text, "")
-		runes := []rune(text)
-		result := map[string]bool{}
-		for i := 0; i+1 < len(runes); i++ {
-			result[string(runes[i:i+2])] = true
-		}
-		return result
-	}
-	left, right := bigrams(title), bigrams(offered)
-	union := len(left)
-	for key := range right {
-		if !left[key] {
-			union++
-		}
-	}
-	intersection := 0
-	for key := range right {
-		if left[key] {
-			intersection++
-		}
-	}
-	denom := union
-	if denom < 1 {
-		denom = 1
-	}
-	return float64(intersection) / float64(denom)
 }
 
 // RestatingPlans 标题复述已提供或已否定标题的计划（:1191-1206）。
@@ -359,38 +333,6 @@ func ProfileInterestPlan(candidateID, interestSummaryID, interestSummary, intent
 		"project_source_locators": []any{},
 		"profile_evidence": profileInterestEvidenceBundle(candidateID,
 			interestSummaryID, interestSummary, inputSnapshotID, now),
-	}
-}
-
-// profileInterestEvidenceBundle 将生成的卡绑定到它所写的释放兴趣
-// （topic_pipeline.py:1115-1159）。
-func profileInterestEvidenceBundle(candidateID, interestSummaryID, interestSummary,
-	inputSnapshotID string, now float64) map[string]any {
-	documentRevisionID := fmt.Sprintf("profile-interest:%s", interestSummaryID)
-	contentRunes := []rune(interestSummary)
-	return map[string]any{
-		"candidate_id": candidateID, "fetch_status": "success",
-		"source_url":  fmt.Sprintf("profile://%s", interestSummaryID),
-		"source_kind": "stable", "publisher": "local_profile_interest",
-		"document_revision_id": documentRevisionID,
-		"retrieved_at":         isoFromUnix(now),
-		"snapshot_date":        localDateString(now),
-		"snapshot_version":     fmt.Sprintf("profile-interest:%s", inputSnapshotID),
-		"source_gate_mode":     "profile_interest_exact_summary",
-		"content_boundary": map[string]any{
-			"start": 0, "end": len(contentRunes), "text": interestSummary,
-		},
-		"exact_spans": []any{map[string]any{
-			"candidate_id": candidateID, "document_revision_id": documentRevisionID,
-			"start": 0, "end": len(contentRunes), "exact_text": interestSummary,
-		}},
-		"host_receipt": map[string]any{
-			"receipt_version":      ProfileInterestReceiptVersion,
-			"lane":                 "host_profile_interest_locator",
-			"input_snapshot_id":    inputSnapshotID,
-			"interest_summary_id":  interestSummaryID,
-			"document_revision_id": documentRevisionID,
-		},
 	}
 }
 
@@ -609,12 +551,6 @@ func DefaultV6SourceClassifier(targetURL, _ string) SourceAssessment {
 	return SourceAssessment{Kind: kind, Publisher: publisher}
 }
 
-// NormalizeNewsQuery 去掉版本号与日期：标题搜索索引的是主题而非版本
-// （topic_news.py:64-72 ⤴️31c 归位）。
-var versionOrDateToken = regexp.MustCompile(`(?i)^(?:v(?:er(?:sion)?)?\.?\s*)?\d+(?:\.\d+)+$` +
-	`|^v?\d+(?:\.\d+)*[a-z]?$` +
-	`|^(?:19|20)\d{2}(?:年|[-/]\d{1,2}(?:[-/]\d{1,2})?)?$`)
-
 func NormalizeNewsQuery(query string) string {
 	var tokens []string
 	for _, token := range strings.Fields(query) {
@@ -633,6 +569,70 @@ func NormalizeNewsQuery(query string) string {
 // SearchPageURL 一个 query 的 Bing News 结果页（topic_news.py:82-84 ⤴️31c 归位）。
 func SearchPageURL(query string) string {
 	return fmt.Sprintf("%s?q=%s", newsFeedURL, url.QueryEscape(query))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// bigramJaccard 忽略空白、标点与引号后的二元组 Jaccard。
+func bigramJaccard(title, offered string) float64 {
+	bigrams := func(text string) map[string]bool {
+		text = titleSimilarityIgnored.ReplaceAllString(text, "")
+		runes := []rune(text)
+		result := map[string]bool{}
+		for i := 0; i+1 < len(runes); i++ {
+			result[string(runes[i:i+2])] = true
+		}
+		return result
+	}
+	left, right := bigrams(title), bigrams(offered)
+	union := len(left)
+	for key := range right {
+		if !left[key] {
+			union++
+		}
+	}
+	intersection := 0
+	for key := range right {
+		if left[key] {
+			intersection++
+		}
+	}
+	denom := union
+	if denom < 1 {
+		denom = 1
+	}
+	return float64(intersection) / float64(denom)
+}
+
+// profileInterestEvidenceBundle 将生成的卡绑定到它所写的释放兴趣
+// （topic_pipeline.py:1115-1159）。
+func profileInterestEvidenceBundle(candidateID, interestSummaryID, interestSummary,
+	inputSnapshotID string, now float64) map[string]any {
+	documentRevisionID := fmt.Sprintf("profile-interest:%s", interestSummaryID)
+	contentRunes := []rune(interestSummary)
+	return map[string]any{
+		"candidate_id": candidateID, "fetch_status": "success",
+		"source_url":  fmt.Sprintf("profile://%s", interestSummaryID),
+		"source_kind": "stable", "publisher": "local_profile_interest",
+		"document_revision_id": documentRevisionID,
+		"retrieved_at":         isoFromUnix(now),
+		"snapshot_date":        localDateString(now),
+		"snapshot_version":     fmt.Sprintf("profile-interest:%s", inputSnapshotID),
+		"source_gate_mode":     "profile_interest_exact_summary",
+		"content_boundary": map[string]any{
+			"start": 0, "end": len(contentRunes), "text": interestSummary,
+		},
+		"exact_spans": []any{map[string]any{
+			"candidate_id": candidateID, "document_revision_id": documentRevisionID,
+			"start": 0, "end": len(contentRunes), "exact_text": interestSummary,
+		}},
+		"host_receipt": map[string]any{
+			"receipt_version":      ProfileInterestReceiptVersion,
+			"lane":                 "host_profile_interest_locator",
+			"input_snapshot_id":    inputSnapshotID,
+			"interest_summary_id":  interestSummaryID,
+			"document_revision_id": documentRevisionID,
+		},
+	}
 }
 
 // isoFromUnix UNIX 秒 → UTC ISO 格式。

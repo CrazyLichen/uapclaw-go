@@ -25,6 +25,26 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// HotListEntry 榜单上的一个搜索词及其位置（topic_news.py:260-270）。
+type HotListEntry struct {
+	EntryID    string `json:"entry_id"`
+	ProviderID string `json:"provider_id"`
+	Rank       int    `json:"rank"`
+	Word       string `json:"word"`
+	Summary    any    `json:"summary,omitempty"`
+	ListedAt   any    `json:"listed_at,omitempty"`
+}
+
+// HotListPull 一次成功热榜拉取（topic_news.py:272-278）。
+type HotListPull struct {
+	ReceiptID  string          `json:"receipt_id"`
+	ProviderID string          `json:"provider_id"`
+	ListURL    string          `json:"list_url"`
+	PulledAt   float64         `json:"pulled_at"`
+	Entries    []*HotListEntry `json:"entries"`
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// ProductPolicyID v6 产物/结果面策略 ID（topic_product.py:76；注意与
 	// topic_pool.py:27 的 v5 POLICY_ID 是两个策略面，outcomes 从 product 导入）
@@ -62,6 +82,53 @@ const (
 	HotListPullEventType = "v6_hot_list_pull"
 )
 
+const (
+	// NewsOnlySuccessor 替换前任新闻卡且其余卡原样保留的后继标识（topic_product.py:87）
+	NewsOnlySuccessor = "news_only"
+	// ProjectLocatorReceiptVersion 项目定位小票版本（:82）
+	ProjectLocatorReceiptVersion = "topic-starter-v6-project-locator-v1"
+	// FixedCorpusReceiptVersion 固定语料小票版本（:83）
+	FixedCorpusReceiptVersion = "topic-starter-v6-corpus-entry-v1"
+	// ProfileInterestReceiptVersion 画像兴趣小票版本（:84）
+	ProfileInterestReceiptVersion = "topic-starter-v6-profile-interest-v1"
+	// HotListEntryReceiptVersion 热榜条目小票版本（:85）
+	HotListEntryReceiptVersion = "topic-starter-v6-hot-list-entry-v1"
+	// ComponentInvocationReceiptVersion 组件调用小票版本（:105-107）
+	ComponentInvocationReceiptVersion = "topic-starter-v6-component-invocation-v2"
+	// GroundingDecisionReceiptVersion grounding 决策小票版本（:108）
+	GroundingDecisionReceiptVersion = "topic-starter-v6-grounding-decision-v2"
+	// GroundingEvidenceReceiptVersion grounding 证据小票版本（:109）
+	GroundingEvidenceReceiptVersion = "topic-starter-v6-grounding-evidence-v2"
+	// SessionSummaryCoverageReceiptVersion 摘要覆盖小票版本（:110-112）
+	SessionSummaryCoverageReceiptVersion = "topic-starter-v6-session-summary-coverage-v2"
+	// LegacySessionSummaryCoverageReceiptVersion 旧版覆盖小票版本（:113-115）
+	LegacySessionSummaryCoverageReceiptVersion = "topic-starter-v6-session-summary-coverage-v1"
+	// SessionSummaryMaterializationReceiptVersion 摘要物化小票版本（:116-118）
+	SessionSummaryMaterializationReceiptVersion = "topic-starter-v6-session-summary-materialization-v2"
+	// SessionSummaryCoverageEventType 摘要覆盖事件类型（:119）
+	SessionSummaryCoverageEventType = "session_summary_coverage"
+	// InputRevisionReceiptVersion 输入修订小票版本（:104）
+	InputRevisionReceiptVersion = "topic-starter-v6-input-revision-v1"
+	// ArkReasoningPolicyVersion Ark 推理策略版本（:79）
+	ArkReasoningPolicyVersion = "topic-starter-v6-reasoning-policy-v4"
+	// CardTitleMaxChars 卡标题上限（:132）
+	CardTitleMaxChars = 60
+	// CardPromptMaxChars 卡提示词上限（:133）
+	CardPromptMaxChars = 180
+	// OpenjiuwenNativeSearchFailureReceiptVersion 原生搜索失败小票版本（topic_search.py:28-30）
+	OpenjiuwenNativeSearchFailureReceiptVersion = "topic-starter-v6-openjiuwen-native-free-search-failure-v1"
+	// LegacyOpenjiuwenNativeSearchFailureReceiptVersion 旧版失败小票版本（topic_search.py:38-40）
+	LegacyOpenjiuwenNativeSearchFailureReceiptVersion = "topic-starter-v6-openjiuwen-search-failure-v1"
+)
+
+// GlobalPoolTargetSizeV6 全局池目标规模引用（topic_selection.py:36；Go 侧
+// GlobalPoolTargetSize 已在 topic_selection.go 定义）。
+const GlobalPoolTargetSizeV6 = GLOBAL_POOL_TARGET_SIZE
+
+// ridResultSchemaVersion RID 结果版本（topic_terminal.py:22）。
+const ridResultSchemaVersion = RID_RESULT_SCHEMA_VERSION
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // OpenjiuwenNativeSearchEngines 原生搜索引擎集合（topic_search.py:31-33）。
 var OpenjiuwenNativeSearchEngines = map[string]bool{"duckduckgo": true, "duckduckgo-jina": true, "bing": true}
 
@@ -89,8 +156,147 @@ var productPolicyIDPtr = ProductPolicyID
 // nil/返回 nil 表示会话不可读（对齐 Python metadata 为空时跳过）。
 var ProjectSessionMetadataLoader func(sessionID string) map[string]any
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// NewsSlotAbsentReasons 新闻槽缺席原因五态（topic_product.py:89-97）。
+var NewsSlotAbsentReasons = map[string]bool{
+	"hot_list_unavailable": true, "hot_news_matcher_failed": true,
+	"news_utility_rejected": true, "news_dismissed": true, "optional_lane_timeout": true,
+}
 
+// newsSlotFields 新闻槽字段集（:98-100）。
+var newsSlotFields = []string{"candidate_id", "card_form", "match", "hot_entry_id", "hot_list_pull_receipt_id", "absent_reason"}
+
+// TerminalComponentIds 终局组件 ID 全集（topic_product.py:179-187）。
+var TerminalComponentIds = map[string]bool{
+	"icebreaker_rid": true, "pa_bridge_fixed_retriever": true,
+	"verbatim_web_evidence": true, "interaction_utility_scorer": true,
+	"diversity_scorer": true,
+}
+
+// GlobalProjectComposition / ProjectComposition 池组成配额
+// （topic_product.py:121-130；GlobalPoolTargetSizeV6=7）。
+var (
+	GlobalProjectComposition = map[string]int{
+		"profile_recent_progress": 3, "adjacent_explanation": 2,
+		"broad_timely_practical": 2, ProfileInterestCategory: GlobalPoolTargetSizeV6,
+	}
+	ProjectComposition = map[string]int{
+		"project_continuation": 3, "project_domain_progress": 1,
+	}
+)
+
+// 卡片文案拒绝正则（:134-178，逐字翻译 Go RE2；Python MULTILINE→Go (?m)）。
+var (
+	copyMarkupOrListRE = regexp.MustCompile(`(?m)(?:\r|\n|\t|` + "`" + `|\*\*|__|^\s{0,3}#{1,6}\s|` +
+		`^\s*(?:[-*+]|\d+[.)、])\s+|\[[^\]]+\]\([^)]*\))`)
+	copyLabelRE = regexp.MustCompile(`(?i)^(?:api\s*error|error|错误|异常|标题|title|提示|prompt|` +
+		`建议|suggestion|回答|answer|response)\s*[:：]`)
+	copyNoOpRE        = regexp.MustCompile(`(?i)^(?:done|no[ -]?op|silence|stay silent|staying silent)\W*$`)
+	copyMetaWrappedRE = regexp.MustCompile(`(?s)^(?:\(.*\)|\[.*\])$`)
+	copyErrorRE       = regexp.MustCompile(`(?i)^(?:api\s*error|prompt is too long|request timed out|invalid api key|` +
+		`image was too large|错误|异常|请求超时|提示词过长|无效.*api.*key)\s*[:：]?`)
+	copyMetaRE = regexp.MustCompile(`(?i)^(?:nothing found|no suggestion|nothing to suggest|` +
+		`silence is\b|无可推荐|没有建议|未找到|下面是|以下是)`)
+	copyEvaluativeRE = regexp.MustCompile(`(?i)^(?:(?:thanks|thank you|looks good|sounds good|that works|that worked|` +
+		`that's all|nice|great|perfect|makes sense|awesome|excellent)\b` +
+		`(?:[\s,!.?]*thanks?)?[\s,!.?]*|` +
+		`(?:谢谢|感谢|很好|不错|完美|明白了|有道理|就这样)[！!。.]*)$`)
+	copyAssistantVoiceRE = regexp.MustCompile(`(?i)^(?:let me\b|i'll\b|i've\b|i'm\b|i can\b|i would\b|i think\b|` +
+		`i notice\b|here's\b|here is\b|here are\b|that's\b|this is\b|` +
+		`this will\b|you can\b|you should\b|you could\b|sure,|of course\b|` +
+		`certainly\b|as an ai\b|i am an ai\b|i cannot\b|i can't\b|sorry\b|` +
+		`作为\s*(?:一个\s*)?(?:ai|人工智能)|我是\s*(?:一个\s*)?(?:ai|人工智能)|` +
+		`我来|我可以|我认为|我注意到|我无法|我不能|抱歉|` +
+		`(?:需要|要不要|是否需要)我(?:帮你|帮您|为你|为您))`)
+	// sentenceEndRE 的 [.](?=...) 前瞻 RE2 不支持，以 countSentenceEnds 手写等价
+)
+
+// OpenjiuwenNativeSearchFailureReasonByKind 失败种类 → 失败原因映射
+// （topic_search.py:45-54）。
+var OpenjiuwenNativeSearchFailureReasonByKind = map[string]string{
+	"all_engines_failed": "provider_all_engines_failed", "challenge": "provider_challenge",
+	"http_status": "provider_http_status", "low_relevance": "provider_low_relevance",
+	"timeout": "provider_timeout", "proxy": "provider_proxy",
+	"transport": "provider_transport", "unknown": "provider_unknown",
+}
+
+// nativeSearchFailureReceiptFields 失败小票字段集（topic_product.py:218-227）。
+var nativeSearchFailureReceiptFields = []string{
+	"receipt_version", "provider_id", "host_request_id", "engine", "failure_kind", "http_status",
+}
+
+// copyAssistantVoiceRequestPrefixRE 前瞻分支前缀。
+var copyAssistantVoiceRequestPrefixRE = regexp.MustCompile(`^(?:需要|要不要|是否需要)我(?:提供|给出)`)
+
+// freshnessTriggerFields 新鲜度字段集（topic_product.py:3376-3386）。
+var freshnessTriggerFields = map[string]bool{
+	"input_revision_receipt": true, "negative_preference_version": true,
+	"local_date": true, "document_snapshot_version": true,
+	"profile_semantic_version": true, "short_intent_version": true,
+}
+
+// receiptFields / bindingFields / publicationDateProvenanceFields
+// 字段集（topic_product.py:243-256/:254-262/:434-443）。
+var (
+	receiptFields = []string{"receipt_version", "binding", "input_snapshot_id",
+		"request_id", "score_semantics", "output_status", "fallback_reason"}
+	bindingFields = []string{"component_id", "contract_version", "provider_id",
+		"provider_version", "config_version"}
+	publicationDateProvenanceFields = []string{"source_type", "source_field",
+		"raw_value", "search_provider_id", "search_receipt_id", "search_result_url"}
+)
+
+// ridDecisionFields RID 决策字段集（topic_product.py:537-551）。
+var ridDecisionFields = []string{"interest_summary_id", "source_kind",
+	"source_session_summary_ids", "source_profile_interest_ids",
+	"source_profile_unit_ids", "source_event_ids", "source_locators",
+	"selected", "rank", "resonance_score_nullable", "score_semantics"}
+
+// grounding 字段集（topic_product.py:395-467）。
+var (
+	groundingDecisionFields = []string{"candidate_id", "interest_summary_id",
+		"category", "decision", "terminal_stage", "reason", "external_operations"}
+	groundingExternalOperationFields = []string{"operation", "operation_id", "request_id"}
+	groundingEvidenceFields          = []string{"schema_version", "input_snapshot_id",
+		"context_scope", "document_snapshot", "candidates"}
+	groundingDocumentSnapshotFields = []string{"snapshot_date", "snapshot_version",
+		"document_revision_ids", "documents"}
+	groundingDocumentFields = []string{"document_revision_id", "source_url", "publisher",
+		"source_kind", "published_at", "publication_date_provenance",
+		"fetched_at", "snapshot_date", "snapshot_version"}
+	groundingEvidenceCandidateFields = []string{"candidate_id", "search", "fetches", "extractor"}
+	groundingSearchEvidenceFields    = []string{"operation_id", "request_id", "requested_query", "provider_receipt"}
+	groundingFetchEvidenceFields     = []string{"operation_id", "request_id", "requested_url",
+		"final_url", "http_status_code", "document_revision_id"}
+	groundingExtractorEvidenceFields = []string{"operation_id", "request_id",
+		"input_document_revision_ids", "component_receipt"}
+	groundingAdmissionRejectionReasons = map[string]bool{
+		"provider_low_relevance": true, "provider_timeout": true,
+		"provider_http_status": true, "provider_challenge": true,
+		"provider_proxy": true, "provider_transport": true,
+		"provider_unknown": true, "provider_all_engines_failed": true,
+		"private_query": true, "extraction_failed": true,
+		"insufficient_evidence": true, "no_eligible_document": true,
+	}
+)
+
+// fixedCorpusCategoriesOf 固定语料两类目集合。
+var fixedCorpusCategoriesOf = map[string]bool{fixedCorpusCategoryA: true, fixedCorpusCategoryB: true}
+
+// openjiuwenProviderIDs 原生搜索提供方集合（topic_product.py:228-233）。
+var openjiuwenProviderIDs = map[string]bool{
+	OpenjiuwenNativeSearchProviderID: true, LegacyOpenjiuwenNativeSearchProviderID: true,
+}
+
+// nativeFailureReasons 原生失败原因值集合。
+var nativeFailureReasons = func() map[string]bool {
+	result := map[string]bool{}
+	for _, reason := range OpenjiuwenNativeSearchFailureReasonByKind {
+		result[reason] = true
+	}
+	return result
+}()
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ValidSearchReceipt 校验受支持搜索小票 schema（topic_product.py:811-813 → :715-775）。
 func ValidSearchReceipt(receipt any) bool {
 	root, ok := receipt.(map[string]any)
@@ -149,59 +355,6 @@ func ValidSearchReceipt(receipt any) bool {
 		return arkSearchReceiptFieldsValid(root)
 	}
 	return false
-}
-
-// arkSearchReceiptFieldsValid Ark 小票字段契约（topic_product.py:667-712，检查顺序保持）。
-func arkSearchReceiptFieldsValid(receipt map[string]any) bool {
-	if pyStr(receipt["provider_id"]) != ArkWebSearchProviderID ||
-		pyStr(receipt["response_object"]) != "response" ||
-		pyStr(receipt["response_status"]) != "completed" ||
-		pyStr(receipt["engine"]) != ArkWebSearchProviderID ||
-		!nonEmptyStr(receipt["provider_response_id"]) ||
-		!nonEmptyStr(receipt["actual_model"]) ||
-		!nonEmptyStr(receipt["web_search_call_id"]) {
-		return false
-	}
-	action, ok := receipt["action"].(map[string]any)
-	if !ok || !mapKeysEqual(action, []string{"type", "query"}) ||
-		pyStr(action["type"]) != "search" || !nonEmptyStr(action["query"]) {
-		return false
-	}
-	if pyStr(receipt["requested_query"]) != pyStr(action["query"]) {
-		return false
-	}
-	usage, ok := receipt["usage"].(map[string]any)
-	if !ok {
-		return false
-	}
-	for key := range usage {
-		if !searchUsageFields[key] {
-			return false
-		}
-	}
-	toolUsage, present := usage["tool_usage"]
-	if !present {
-		return false
-	}
-	expected := map[string]any{"web_search": 1}
-	if len(mapAnyOf(toolUsage)) != len(expected) {
-		return false
-	}
-	for key, value := range expected {
-		if !anyEqual(mapAnyOf(toolUsage)[key], value) {
-			return false
-		}
-	}
-	if !plainInt(receipt["result_count"]) || intOf(receipt["result_count"]) <= 0 {
-		return false
-	}
-	return true
-}
-
-// urlHostname 提取主机名（对齐 urlparse(url).hostname：小写、去端口）。
-func urlHostname(parsed *url.URL) string {
-	host := parsed.Hostname()
-	return strings.ToLower(host)
 }
 
 // ValidHTTPURL 合法 http(s) URL（topic_product.py:1878-1882）。
@@ -289,37 +442,6 @@ func CardUsesHostEvidence(card map[string]any) bool {
 	return corpusHostReceipt(card) != nil || hotListHostReceipt(card) != nil
 }
 
-// corpusHostReceipt 固定语料宿主小票（topic_product.py:3531-3540）。
-func corpusHostReceipt(card map[string]any) map[string]any {
-	category := pyStr(card["category"])
-	if category != fixedCorpusCategoryA && category != fixedCorpusCategoryB {
-		return nil
-	}
-	bundle, isMap := card["evidence_bundle"].(map[string]any)
-	if !isMap {
-		return nil
-	}
-	receipt, isMap := bundle["host_receipt"].(map[string]any)
-	if isMap && pyStr(receipt["lane"]) == "host_fixed_corpus_entry" {
-		return receipt
-	}
-	return nil
-}
-
-// hotListHostReceipt 热榜宿主小票（topic_product.py:3616-3626）。
-func hotListHostReceipt(card map[string]any) map[string]any {
-	bundle, isMap := card["evidence_bundle"].(map[string]any)
-	if !isMap {
-		return nil
-	}
-	receipt, isMap := bundle["host_receipt"].(map[string]any)
-	if pyStr(card["category"]) == "profile_recent_progress" && isMap &&
-		pyStr(receipt["lane"]) == "host_hot_list_entry" {
-		return receipt
-	}
-	return nil
-}
-
 // IsColdStartCard 冷启动卡（topic_product.py:4394-4395）。
 func IsColdStartCard(card any) bool {
 	root, ok := card.(map[string]any)
@@ -348,39 +470,6 @@ func MemorySessionsByUnit(state map[string]any) map[string]map[string]bool {
 		result[pyStr(companion["unit_id"])] = sessions
 	}
 	return result
-}
-
-// unitCompanions 自我命名的单元 companion 投影（topic_product.py:5510-5519）。
-func unitCompanions(units []any) []map[string]any {
-	var result []map[string]any
-	for _, unitValue := range units {
-		unit, isMap := unitValue.(map[string]any)
-		if !isMap {
-			continue
-		}
-		companion, isMap := unit["companion"].(map[string]any)
-		if isMap && pyStr(companion["unit_id"]) != "" {
-			result = append(result, companion)
-		}
-	}
-	return result
-}
-
-// weighedInterests RID 结果中被称重兴趣（topic_product.py:5547-5557）。
-func weighedInterests(manifest map[string]any) []map[string]any {
-	ridResult, isMap := manifest["rid_result"].(map[string]any)
-	if !isMap {
-		return nil
-	}
-	var interests []map[string]any
-	for _, field := range []string{"trigger_interests", "rejected_interests"} {
-		for _, item := range anyListOf(ridResult[field]) {
-			if m, isMap := item.(map[string]any); isMap {
-				interests = append(interests, m)
-			}
-		}
-	}
-	return interests
 }
 
 // InterestEvidenceIds 每个兴趣 RID 背后的会话事件
@@ -420,25 +509,6 @@ func InterestSessionIds(manifest map[string]any) map[string]map[string]bool {
 	return result
 }
 
-// HotListEntry 榜单上的一个搜索词及其位置（topic_news.py:260-270）。
-type HotListEntry struct {
-	EntryID    string `json:"entry_id"`
-	ProviderID string `json:"provider_id"`
-	Rank       int    `json:"rank"`
-	Word       string `json:"word"`
-	Summary    any    `json:"summary,omitempty"`
-	ListedAt   any    `json:"listed_at,omitempty"`
-}
-
-// HotListPull 一次成功热榜拉取（topic_news.py:272-278）。
-type HotListPull struct {
-	ReceiptID  string          `json:"receipt_id"`
-	ProviderID string          `json:"provider_id"`
-	ListURL    string          `json:"list_url"`
-	PulledAt   float64         `json:"pulled_at"`
-	Entries    []*HotListEntry `json:"entries"`
-}
-
 // HotEventKey 一个事件无论榜单怎么写词：宽度、大小写、空格与标点搁置
 // （topic_news.py:280-283）。
 func HotEventKey(word string) string {
@@ -472,32 +542,6 @@ func LoadHotListPull(store *TopicStarterStore, receiptID any) (*HotListPull, err
 		return nil, nil
 	}
 	return recordedPull(payload)
-}
-
-// recordedPull 载荷 → 拉取记录（topic_news.py:487-494）。
-func recordedPull(payload map[string]any) (*HotListPull, error) {
-	pull := &HotListPull{
-		ReceiptID:  pyStr(payload["receipt_id"]),
-		ProviderID: pyStr(payload["provider_id"]),
-		ListURL:    pyStr(payload["list_url"]),
-		PulledAt:   toFloatOr(payload["pulled_at"], 0),
-	}
-	for _, entryValue := range anyListOf(payload["entries"]) {
-		entry, isMap := entryValue.(map[string]any)
-		if !isMap {
-			return nil, fmt.Errorf("hot list pull entry contract failed")
-		}
-		// 对齐 HotListEntry(**entry)：键必须恰等（多余键 → TypeError → 上抛）
-		if !mapKeysEqual(entry, []string{"entry_id", "provider_id", "rank", "word", "summary", "listed_at"}) {
-			return nil, fmt.Errorf("hot list pull entry contract failed")
-		}
-		pull.Entries = append(pull.Entries, &HotListEntry{
-			EntryID: pyStr(entry["entry_id"]), ProviderID: pyStr(entry["provider_id"]),
-			Rank: intOf(entry["rank"]), Word: pyStr(entry["word"]),
-			Summary: entry["summary"], ListedAt: entry["listed_at"],
-		})
-	}
-	return pull, nil
 }
 
 // NewsCardEvent 池内新闻卡为之生成的热榜词条事件键
@@ -574,164 +618,6 @@ func FindExactTerminalCard(store *TopicStarterStore, manifestID, cardRevisionID,
 	return card
 }
 
-// manifestContainsRevision 清单成员校验。
-func manifestContainsRevision(manifest map[string]any, cardRevisionID any) bool {
-	for _, revision := range anyListOf(manifest["card_revision_ids"]) {
-		if anyEqual(revision, cardRevisionID) {
-			return true
-		}
-	}
-	return false
-}
-
-// projectSourcesStillBelong 项目卡跟随其可读源会话的当前项目
-// （topic_product.py:5589-5603）。
-func projectSourcesStillBelong(manifest, card map[string]any) bool {
-	if pyStr(card["context_scope"]) == GlobalNewChatScope {
-		return true
-	}
-	sessionIDs := map[string]bool{}
-	for sessionID := range InterestSessionIds(manifest)[pyStr(card["interest_summary_id"])] {
-		sessionIDs[sessionID] = true
-	}
-	for _, locator := range anyListOf(card["source_locators"]) {
-		pair, isList := locator.([]any)
-		if isList && len(pair) > 0 {
-			sessionIDs[pyStr(pair[0])] = true
-		}
-	}
-	for _, locatorValue := range anyListOf(card["project_source_locators"]) {
-		locator, isMap := locatorValue.(map[string]any)
-		if isMap {
-			sessionIDs[pyStr(locator["session_id"])] = true
-		}
-	}
-	for sessionID := range sessionIDs {
-		if ProjectSessionMetadataLoader == nil {
-			// ⤴️31c 接线：过渡期无会话元数据源，跳过（Python metadata 缺失同样跳过）
-			continue
-		}
-		metadata := ProjectSessionMetadataLoader(sessionID)
-		if len(metadata) > 0 && !anyEqual(metadata["project_id"], card["project_id"]) {
-			return false
-		}
-	}
-	return true
-}
-
-// ──────────────────────────── ⤴️ 31c 契约切片（topic_product.py:76-606/:617-652/:767-808/:952-960/:2427-2434/:3276-3392/:4122-4134） ────────────────────────────
-
-const (
-	// NewsOnlySuccessor 替换前任新闻卡且其余卡原样保留的后继标识（topic_product.py:87）
-	NewsOnlySuccessor = "news_only"
-	// ProjectLocatorReceiptVersion 项目定位小票版本（:82）
-	ProjectLocatorReceiptVersion = "topic-starter-v6-project-locator-v1"
-	// FixedCorpusReceiptVersion 固定语料小票版本（:83）
-	FixedCorpusReceiptVersion = "topic-starter-v6-corpus-entry-v1"
-	// ProfileInterestReceiptVersion 画像兴趣小票版本（:84）
-	ProfileInterestReceiptVersion = "topic-starter-v6-profile-interest-v1"
-	// HotListEntryReceiptVersion 热榜条目小票版本（:85）
-	HotListEntryReceiptVersion = "topic-starter-v6-hot-list-entry-v1"
-	// ComponentInvocationReceiptVersion 组件调用小票版本（:105-107）
-	ComponentInvocationReceiptVersion = "topic-starter-v6-component-invocation-v2"
-	// GroundingDecisionReceiptVersion grounding 决策小票版本（:108）
-	GroundingDecisionReceiptVersion = "topic-starter-v6-grounding-decision-v2"
-	// GroundingEvidenceReceiptVersion grounding 证据小票版本（:109）
-	GroundingEvidenceReceiptVersion = "topic-starter-v6-grounding-evidence-v2"
-	// SessionSummaryCoverageReceiptVersion 摘要覆盖小票版本（:110-112）
-	SessionSummaryCoverageReceiptVersion = "topic-starter-v6-session-summary-coverage-v2"
-	// LegacySessionSummaryCoverageReceiptVersion 旧版覆盖小票版本（:113-115）
-	LegacySessionSummaryCoverageReceiptVersion = "topic-starter-v6-session-summary-coverage-v1"
-	// SessionSummaryMaterializationReceiptVersion 摘要物化小票版本（:116-118）
-	SessionSummaryMaterializationReceiptVersion = "topic-starter-v6-session-summary-materialization-v2"
-	// SessionSummaryCoverageEventType 摘要覆盖事件类型（:119）
-	SessionSummaryCoverageEventType = "session_summary_coverage"
-	// InputRevisionReceiptVersion 输入修订小票版本（:104）
-	InputRevisionReceiptVersion = "topic-starter-v6-input-revision-v1"
-	// ArkReasoningPolicyVersion Ark 推理策略版本（:79）
-	ArkReasoningPolicyVersion = "topic-starter-v6-reasoning-policy-v4"
-	// CardTitleMaxChars 卡标题上限（:132）
-	CardTitleMaxChars = 60
-	// CardPromptMaxChars 卡提示词上限（:133）
-	CardPromptMaxChars = 180
-	// OpenjiuwenNativeSearchFailureReceiptVersion 原生搜索失败小票版本（topic_search.py:28-30）
-	OpenjiuwenNativeSearchFailureReceiptVersion = "topic-starter-v6-openjiuwen-native-free-search-failure-v1"
-	// LegacyOpenjiuwenNativeSearchFailureReceiptVersion 旧版失败小票版本（topic_search.py:38-40）
-	LegacyOpenjiuwenNativeSearchFailureReceiptVersion = "topic-starter-v6-openjiuwen-search-failure-v1"
-)
-
-// GlobalPoolTargetSizeV6 全局池目标规模引用（topic_selection.py:36；Go 侧
-// GlobalPoolTargetSize 已在 topic_selection.go 定义）。
-const GlobalPoolTargetSizeV6 = GLOBAL_POOL_TARGET_SIZE
-
-// NewsSlotAbsentReasons 新闻槽缺席原因五态（topic_product.py:89-97）。
-var NewsSlotAbsentReasons = map[string]bool{
-	"hot_list_unavailable": true, "hot_news_matcher_failed": true,
-	"news_utility_rejected": true, "news_dismissed": true, "optional_lane_timeout": true,
-}
-
-// newsSlotFields 新闻槽字段集（:98-100）。
-var newsSlotFields = []string{"candidate_id", "card_form", "match", "hot_entry_id", "hot_list_pull_receipt_id", "absent_reason"}
-
-// TerminalComponentIds 终局组件 ID 全集（topic_product.py:179-187）。
-var TerminalComponentIds = map[string]bool{
-	"icebreaker_rid": true, "pa_bridge_fixed_retriever": true,
-	"verbatim_web_evidence": true, "interaction_utility_scorer": true,
-	"diversity_scorer": true,
-}
-
-// GlobalProjectComposition / ProjectComposition 池组成配额
-// （topic_product.py:121-130；GlobalPoolTargetSizeV6=7）。
-var (
-	GlobalProjectComposition = map[string]int{
-		"profile_recent_progress": 3, "adjacent_explanation": 2,
-		"broad_timely_practical": 2, ProfileInterestCategory: GlobalPoolTargetSizeV6,
-	}
-	ProjectComposition = map[string]int{
-		"project_continuation": 3, "project_domain_progress": 1,
-	}
-)
-
-// 卡片文案拒绝正则（:134-178，逐字翻译 Go RE2；Python MULTILINE→Go (?m)）。
-var (
-	copyMarkupOrListRE = regexp.MustCompile(`(?m)(?:\r|\n|\t|` + "`" + `|\*\*|__|^\s{0,3}#{1,6}\s|` +
-		`^\s*(?:[-*+]|\d+[.)、])\s+|\[[^\]]+\]\([^)]*\))`)
-	copyLabelRE = regexp.MustCompile(`(?i)^(?:api\s*error|error|错误|异常|标题|title|提示|prompt|` +
-		`建议|suggestion|回答|answer|response)\s*[:：]`)
-	copyNoOpRE        = regexp.MustCompile(`(?i)^(?:done|no[ -]?op|silence|stay silent|staying silent)\W*$`)
-	copyMetaWrappedRE = regexp.MustCompile(`(?s)^(?:\(.*\)|\[.*\])$`)
-	copyErrorRE       = regexp.MustCompile(`(?i)^(?:api\s*error|prompt is too long|request timed out|invalid api key|` +
-		`image was too large|错误|异常|请求超时|提示词过长|无效.*api.*key)\s*[:：]?`)
-	copyMetaRE = regexp.MustCompile(`(?i)^(?:nothing found|no suggestion|nothing to suggest|` +
-		`silence is\b|无可推荐|没有建议|未找到|下面是|以下是)`)
-	copyEvaluativeRE = regexp.MustCompile(`(?i)^(?:(?:thanks|thank you|looks good|sounds good|that works|that worked|` +
-		`that's all|nice|great|perfect|makes sense|awesome|excellent)\b` +
-		`(?:[\s,!.?]*thanks?)?[\s,!.?]*|` +
-		`(?:谢谢|感谢|很好|不错|完美|明白了|有道理|就这样)[！!。.]*)$`)
-	copyAssistantVoiceRE = regexp.MustCompile(`(?i)^(?:let me\b|i'll\b|i've\b|i'm\b|i can\b|i would\b|i think\b|` +
-		`i notice\b|here's\b|here is\b|here are\b|that's\b|this is\b|` +
-		`this will\b|you can\b|you should\b|you could\b|sure,|of course\b|` +
-		`certainly\b|as an ai\b|i am an ai\b|i cannot\b|i can't\b|sorry\b|` +
-		`作为\s*(?:一个\s*)?(?:ai|人工智能)|我是\s*(?:一个\s*)?(?:ai|人工智能)|` +
-		`我来|我可以|我认为|我注意到|我无法|我不能|抱歉|` +
-		`(?:需要|要不要|是否需要)我(?:帮你|帮您|为你|为您))`)
-	// sentenceEndRE 的 [.](?=...) 前瞻 RE2 不支持，以 countSentenceEnds 手写等价
-)
-
-// OpenjiuwenNativeSearchFailureReasonByKind 失败种类 → 失败原因映射
-// （topic_search.py:45-54）。
-var OpenjiuwenNativeSearchFailureReasonByKind = map[string]string{
-	"all_engines_failed": "provider_all_engines_failed", "challenge": "provider_challenge",
-	"http_status": "provider_http_status", "low_relevance": "provider_low_relevance",
-	"timeout": "provider_timeout", "proxy": "provider_proxy",
-	"transport": "provider_transport", "unknown": "provider_unknown",
-}
-
-// nativeSearchFailureReceiptFields 失败小票字段集（topic_product.py:218-227）。
-var nativeSearchFailureReceiptFields = []string{
-	"receipt_version", "provider_id", "host_request_id", "engine", "failure_kind", "http_status",
-}
-
 // CardCopyRejectionReason 非产品卡文案的稳定拒绝码
 // （topic_product.py:617-648；分支顺序逐条对应）。
 func CardCopyRejectionReason(value any, maxChars int) string {
@@ -774,71 +660,6 @@ func CardCopyRejectionReason(value any, maxChars int) string {
 		return "multiple_sentences"
 	}
 	return ""
-}
-
-// copyAssistantVoiceRequestPrefixRE 前瞻分支前缀。
-var copyAssistantVoiceRequestPrefixRE = regexp.MustCompile(`^(?:需要|要不要|是否需要)我(?:提供|给出)`)
-
-// copyAssistantVoiceRequested 手写等价：
-// `(?![^？?]*(?:什么|哪些|哪种|多少|复现))[^？?]*(?:步骤|方案|建议|教程)[^？?]*吗?[？?]?$`
-// （前缀后：R 去掉结尾可选项后必须含步骤/方案/建议/教程之一，且不含禁词与问号）。
-func copyAssistantVoiceRequested(text string) bool {
-	loc := copyAssistantVoiceRequestPrefixRE.FindStringIndex(text)
-	if loc == nil {
-		return false
-	}
-	runes := []rune(text[loc[1]:])
-	// 剥结尾 [？?]?
-	if n := len(runes); n > 0 && (runes[n-1] == '？' || runes[n-1] == '?') {
-		runes = runes[:n-1]
-	}
-	// 剥结尾 吗?
-	if n := len(runes); n > 0 && runes[n-1] == '吗' {
-		runes = runes[:n-1]
-	}
-	rest := string(runes)
-	// 主模式 [^？?]* 要求无问号；前瞻要求 [^？?]* 到禁词之间无问号（R 无问号则恒可触发）
-	if strings.ContainsAny(rest, "？？?") {
-		return false
-	}
-	hasKeyword := false
-	for _, keyword := range []string{"步骤", "方案", "建议", "教程"} {
-		if strings.Contains(rest, keyword) {
-			hasKeyword = true
-		}
-	}
-	if !hasKeyword {
-		return false
-	}
-	for _, forbidden := range []string{"什么", "哪些", "哪种", "多少", "复现"} {
-		if strings.Contains(rest, forbidden) {
-			return false
-		}
-	}
-	return true
-}
-
-// countSentenceEnds 句末计数手写等价：`[。！？!?]|[.](?=\s*(?:[A-Z]|$))`
-// （前瞻 RE2 不支持；. 仅在其后为可选空白+大写或文本结尾时计入）。
-func countSentenceEnds(text string) int {
-	runes := []rune(text)
-	count := 0
-	for i, r := range runes {
-		switch r {
-		case '。', '！', '？', '!', '?':
-			count++
-		case '.':
-			rest := runes[i+1:]
-			j := 0
-			for j < len(rest) && unicode.IsSpace(rest[j]) {
-				j++
-			}
-			if j == len(rest) || (rest[j] >= 'A' && rest[j] <= 'Z') {
-				count++
-			}
-		}
-	}
-	return count
 }
 
 // ValidCardCopy 文案合格（:650-652）。
@@ -988,13 +809,6 @@ func BuildV6GenerationTriggerKey(localDate, contextScope string, projectID any,
 	}, nil
 }
 
-// freshnessTriggerFields 新鲜度字段集（topic_product.py:3376-3386）。
-var freshnessTriggerFields = map[string]bool{
-	"input_revision_receipt": true, "negative_preference_version": true,
-	"local_date": true, "document_snapshot_version": true,
-	"profile_semantic_version": true, "short_intent_version": true,
-}
-
 // BuildV6ServingCompatibilityKey 只保留池必须共享的代码与配置身份
 // （topic_product.py:3375-3390）。
 func BuildV6ServingCompatibilityKey(generationTriggerKey map[string]any) map[string]any {
@@ -1021,19 +835,6 @@ func SessionSummaryCoverageTopicID(coverage map[string]any) string {
 		string(raw))
 }
 
-// newsSlot 清单新闻槽（topic_product.py:4122-4124）。
-func newsSlot(manifest any) map[string]any {
-	root, isMap := manifest.(map[string]any)
-	if !isMap {
-		return nil
-	}
-	slot, isMap := root["news_slot"].(map[string]any)
-	if !isMap {
-		return nil
-	}
-	return slot
-}
-
 // NewsLeadCardId 全局池首先展示的新闻卡（topic_product.py:4127-4133）。
 func NewsLeadCardId(manifest any) string {
 	slot := newsSlot(manifest)
@@ -1054,28 +855,6 @@ func NewsOnlyPool(manifest map[string]any, cards []map[string]any) bool {
 	}
 	return pyStr(cards[0]["card_id"]) == leadID
 }
-
-// copyMapAny 一层 map 拷贝。
-func copyMapAny(source map[string]any) map[string]any {
-	result := make(map[string]any, len(source))
-	for key, value := range source {
-		result[key] = value
-	}
-	return result
-}
-
-// ──────────────────────────── ⤴️ 31c 契约切片 B：摘要/grounding 辅助校验（topic_product.py:921-950/:961-1109/:1885-2022/:2412-2425/:3392-3458/:1578-1620） ────────────────────────────
-
-// receiptFields / bindingFields / publicationDateProvenanceFields
-// 字段集（topic_product.py:243-256/:254-262/:434-443）。
-var (
-	receiptFields = []string{"receipt_version", "binding", "input_snapshot_id",
-		"request_id", "score_semantics", "output_status", "fallback_reason"}
-	bindingFields = []string{"component_id", "contract_version", "provider_id",
-		"provider_version", "config_version"}
-	publicationDateProvenanceFields = []string{"source_type", "source_field",
-		"raw_value", "search_provider_id", "search_receipt_id", "search_result_url"}
-)
 
 // UniqueNonEmptyStrings 全部非空且唯一（topic_product.py:2412-2420）。
 func UniqueNonEmptyStrings(value any) bool {
@@ -1651,17 +1430,6 @@ func TerminalStageMatchesOperations(terminalStage string, operationNames []strin
 	return true
 }
 
-// ──────────────────────────── ⤴️ 31c 契约切片 C：RID 系校验器（topic_product.py:1111-1245/:1247-1527/:3053-3067） ────────────────────────────
-
-// ridResultSchemaVersion RID 结果版本（topic_terminal.py:22）。
-const ridResultSchemaVersion = RID_RESULT_SCHEMA_VERSION
-
-// ridDecisionFields RID 决策字段集（topic_product.py:537-551）。
-var ridDecisionFields = []string{"interest_summary_id", "source_kind",
-	"source_session_summary_ids", "source_profile_interest_ids",
-	"source_profile_unit_ids", "source_event_ids", "source_locators",
-	"selected", "rank", "resonance_score_nullable", "score_semantics"}
-
 // RetainedCandidateIds 本池从前任携带的候选（topic_product.py:3053-3067）。
 func RetainedCandidateIds(manifest any) map[string]bool {
 	root, isMap := manifest.(map[string]any)
@@ -1802,735 +1570,6 @@ func ExternalInvocationAuditIndex(manifest map[string]any) map[[3]string]map[str
 		return nil
 	}
 	return index
-}
-
-// ridResultRejectionReason RID 结果校验
-// （topic_product.py:1247-1390 _rid_result_rejection_reason；分支顺序逐条对应）。
-func ridResultRejectionReason(manifest map[string]any, newsOnly bool) string {
-	rawArtifacts, _ := manifest["session_summary_artifacts"].([]any)
-	ridResult, ridIsMap := manifest["rid_result"].(map[string]any)
-	if !ridIsMap {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	if rawArtifacts == nil {
-		if _, isList := manifest["session_summary_artifacts"].([]any); !isList {
-			return "manifest_field_rid_result_contract_failed"
-		}
-	}
-	if !mapKeysEqual(ridResult, []string{"rid_result_version", "context_scope",
-		"activity_group", "threshold_version", "component_receipt",
-		"trigger_interests", "rejected_interests"}) {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	if pyStr(ridResult["rid_result_version"]) != ridResultSchemaVersion {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	if pyStr(ridResult["context_scope"]) != pyStr(manifest["context_scope"]) {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	if pyStr(ridResult["activity_group"]) != "active" && pyStr(ridResult["activity_group"]) != "steady" {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	if !nonEmptyStr(ridResult["threshold_version"]) {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	componentReceipts := mapAnyOf(manifest["component_receipts"])
-	if !anyEqual(ridResult["component_receipt"], componentReceipts["icebreaker_rid"]) {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	triggerInterests, triggerIsList := ridResult["trigger_interests"].([]any)
-	if !triggerIsList {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	if len(triggerInterests) == 0 && !newsOnly {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	rejectedInterests, rejectedIsList := ridResult["rejected_interests"].([]any)
-	if !rejectedIsList {
-		return "manifest_field_rid_result_contract_failed"
-	}
-	var artifacts []*SessionSummaryArtifact
-	for _, item := range rawArtifacts {
-		summary, err := SessionSummaryArtifactFromPayload(item)
-		if err != nil {
-			return "manifest_field_rid_result_contract_failed"
-		}
-		artifacts = append(artifacts, summary)
-	}
-	artifactByID := map[string]*SessionSummaryArtifact{}
-	naturalSummaryIDs := map[string]bool{}
-	for _, artifact := range artifacts {
-		artifactByID[artifact.SessionSummaryID] = artifact
-		if artifact.NaturalRevisitEligible() {
-			naturalSummaryIDs[artifact.SessionSummaryID] = true
-		}
-	}
-	seenIDs := map[string]bool{}
-	consumedNaturalSummaryIDs := map[string]bool{}
-	var selectedRanks []int
-	for _, pair := range []struct {
-		selected bool
-		rawItems []any
-	}{
-		{true, triggerInterests},
-		{false, rejectedInterests},
-	} {
-		for _, rawValue := range pair.rawItems {
-			raw, rawIsMap := rawValue.(map[string]any)
-			if !rawIsMap || !mapKeysEqual(raw, ridDecisionFields) {
-				return "manifest_field_rid_result_contract_failed"
-			}
-			interestID := pyStr(raw["interest_summary_id"])
-			if !nonEmptyStr(raw["interest_summary_id"]) || seenIDs[interestID] {
-				return "manifest_field_rid_result_contract_failed"
-			}
-			sourceKind := pyStr(raw["source_kind"])
-			if sourceKind != "session_summary" && sourceKind != "long_term_profile" {
-				return "manifest_field_rid_result_contract_failed"
-			}
-			if !raw["selected"].(bool) && truthy(raw["selected"]) == pair.selected && raw["selected"] == nil {
-				return "manifest_field_rid_result_contract_failed"
-			}
-			selectedBool, isBool := raw["selected"].(bool)
-			if !isBool || selectedBool != pair.selected {
-				return "manifest_field_rid_result_contract_failed"
-			}
-			if pyStr(raw["score_semantics"]) != "uncalibrated_api_proxy" {
-				return "manifest_field_rid_result_contract_failed"
-			}
-			rank := raw["rank"]
-			if pair.selected {
-				if !plainInt(rank) || intOf(rank) < 1 {
-					return "manifest_field_rid_result_contract_failed"
-				}
-				selectedRanks = append(selectedRanks, intOf(rank))
-			} else if rank != nil {
-				return "manifest_field_rid_result_contract_failed"
-			}
-			if raw["resonance_score_nullable"] != nil {
-				return "manifest_field_rid_result_contract_failed"
-			}
-			for _, field := range []string{"source_session_summary_ids", "source_profile_interest_ids",
-				"source_profile_unit_ids", "source_event_ids", "source_locators"} {
-				if anyListOf(raw[field]) == nil {
-					if _, isList := raw[field].([]any); !isList {
-						return "manifest_field_rid_result_contract_failed"
-					}
-				}
-			}
-			if sourceKind == "session_summary" {
-				artifact, exists := artifactByID[interestID]
-				if !exists || !artifact.NaturalRevisitEligible() {
-					return "manifest_field_rid_result_contract_failed"
-				}
-				if !anyEqual(raw["source_session_summary_ids"], []any{interestID}) {
-					return "manifest_field_rid_result_contract_failed"
-				}
-				if len(anyListOf(raw["source_profile_interest_ids"])) != 0 ||
-					len(anyListOf(raw["source_profile_unit_ids"])) != 0 {
-					return "manifest_field_rid_result_contract_failed"
-				}
-				var eventIDs []any
-				for _, eventID := range artifact.SourceEventIDs {
-					eventIDs = append(eventIDs, eventID)
-				}
-				if !anyEqual(raw["source_event_ids"], eventIDs) {
-					return "manifest_field_rid_result_contract_failed"
-				}
-				var locatorPayloads []any
-				for _, locator := range artifact.SourceLocators {
-					locatorPayloads = append(locatorPayloads, locator.AsPayload())
-				}
-				if !anyEqual(raw["source_locators"], locatorPayloads) {
-					return "manifest_field_rid_result_contract_failed"
-				}
-				consumedNaturalSummaryIDs[interestID] = true
-			} else {
-				if len(anyListOf(raw["source_session_summary_ids"])) != 0 ||
-					len(anyListOf(raw["source_event_ids"])) != 0 ||
-					len(anyListOf(raw["source_locators"])) != 0 {
-					return "manifest_field_rid_result_contract_failed"
-				}
-				if !anyEqual(raw["source_profile_interest_ids"], []any{interestID}) {
-					return "manifest_field_rid_result_contract_failed"
-				}
-				if !UniqueNonEmptyStrings(raw["source_profile_unit_ids"]) {
-					return "manifest_field_rid_result_contract_failed"
-				}
-			}
-			seenIDs[interestID] = true
-		}
-	}
-	// RID 决定每个自然摘要，但全局页不读否定扣留的会话
-	sortedRanks := append([]int{}, selectedRanks...)
-	sort.Ints(sortedRanks)
-	for i, rank := range sortedRanks {
-		if rank != i+1 {
-			return "manifest_field_rid_result_contract_failed"
-		}
-	}
-	if pyStr(manifest["context_scope"]) != GlobalNewChatScope {
-		for id := range naturalSummaryIDs {
-			if !consumedNaturalSummaryIDs[id] {
-				return "manifest_field_rid_result_contract_failed"
-			}
-		}
-	}
-	return ""
-}
-
-// ridInterestSelectionRejectionReason RID 兴趣选择校验
-// （topic_product.py:1392-1527；分支顺序逐条对应）。
-func ridInterestSelectionRejectionReason(manifest map[string]any, cards []map[string]any, persisted bool) string {
-	const reason = "manifest_field_rid_interest_selection_contract_failed"
-	ridResult, ridIsMap := manifest["rid_result"].(map[string]any)
-	if !ridIsMap {
-		return reason
-	}
-	accepted, acceptedIsList := ridResult["trigger_interests"].([]any)
-	if !acceptedIsList || (len(accepted) == 0 && !NewsOnlyPool(manifest, cards)) {
-		return reason
-	}
-	var acceptedIDs []string
-	for _, item := range accepted {
-		if m, isMap := item.(map[string]any); isMap {
-			acceptedIDs = append(acceptedIDs, pyStr(m["interest_summary_id"]))
-		} else {
-			acceptedIDs = append(acceptedIDs, "")
-		}
-	}
-	if len(acceptedIDs) != len(accepted) {
-		return reason
-	}
-	scope := pyStr(manifest["context_scope"])
-	selection, selectionIsMap := manifest["rid_interest_selection"].(map[string]any)
-	if scope != GlobalNewChatScope {
-		if selectionIsMap {
-			return reason
-		}
-		selectedIDs := map[string]bool{}
-		for _, id := range acceptedIDs {
-			selectedIDs[id] = true
-		}
-		for _, card := range cards {
-			if !selectedIDs[pyStr(card["interest_summary_id"])] {
-				return reason
-			}
-		}
-		return ""
-	}
-	expectedFields := []string{"policy", "selected_interest_summary_ids",
-		"original_rid_ranks", "delta_linked_interest_summary_id",
-		"short_trigger_delta_event_ids", "extra_recent_slot_interest_summary_id",
-		"direction_withheld_candidates", "restated_offered_candidates"}
-	// 第四近槽写出前的池继续服役
-	if persisted && selectionIsMap {
-		if _, present := selection["extra_recent_slot_interest_summary_id"]; !present {
-			expectedFields = removeString(expectedFields, "extra_recent_slot_interest_summary_id")
-		}
-		if _, present := selection["direction_withheld_candidates"]; !present {
-			expectedFields = removeString(expectedFields, "direction_withheld_candidates")
-		}
-		if _, present := selection["restated_offered_candidates"]; !present {
-			expectedFields = removeString(expectedFields, "restated_offered_candidates")
-		}
-	}
-	if !selectionIsMap || !mapKeysEqual(selection, expectedFields) {
-		return reason
-	}
-	withheld, withheldIsList := selection["direction_withheld_candidates"].([]any)
-	if !withheldIsList {
-		return reason
-	}
-	for _, item := range withheld {
-		entry, isMap := item.(map[string]any)
-		if !isMap || !mapKeysEqual(entry, []string{"candidate_id", "interest_summary_id", "direction", "title"}) {
-			return reason
-		}
-		for key, value := range entry {
-			if _, isString := value.(string); !isString {
-				return reason
-			}
-			_ = key
-		}
-	}
-	restated, restatedIsList := selection["restated_offered_candidates"].([]any)
-	if !restatedIsList {
-		return reason
-	}
-	for _, item := range restated {
-		entry, isMap := item.(map[string]any)
-		if !isMap || !mapKeysEqual(entry, []string{"candidate_id", "interest_summary_id",
-			"direction", "title", "offered_title", "similarity"}) {
-			return reason
-		}
-		for key, value := range entry {
-			if key == "similarity" {
-				sim, isFloat := value.(float64)
-				if !isFloat || sim < 0.0 || sim > 1.0 {
-					return reason
-				}
-			} else if _, isString := value.(string); !isString {
-				return reason
-			}
-		}
-	}
-	selectedIDs, selectedIsList := selection["selected_interest_summary_ids"].([]any)
-	extraSlotID := selection["extra_recent_slot_interest_summary_id"]
-	if extraSlotID != nil && (!selectedIsList || !anyListContains(selectedIDs, extraSlotID)) {
-		return reason
-	}
-	ranks, ranksIsMap := selection["original_rid_ranks"].(map[string]any)
-	deltaID := selection["delta_linked_interest_summary_id"]
-	shortDeltaIDs, shortDeltaIsList := selection["short_trigger_delta_event_ids"].([]any)
-	// 唯一非空，或显式空表且无接受兴趣
-	if !selectedIsList {
-		return reason
-	}
-	uniqueSelected := true
-	seenSelected := map[string]bool{}
-	for _, id := range selectedIDs {
-		if !nonEmptyStr(id) || seenSelected[pyStr(id)] {
-			uniqueSelected = false
-		}
-		seenSelected[pyStr(id)] = true
-	}
-	if !uniqueSelected && (len(selectedIDs) != 0 || len(accepted) != 0) {
-		return reason
-	}
-	if !ranksIsMap {
-		return reason
-	}
-	if len(ranks) != len(seenSelected) {
-		return reason
-	}
-	for id := range seenSelected {
-		if _, present := ranks[id]; !present {
-			return reason
-		}
-	}
-	for i, id := range acceptedIDs {
-		if seenSelected[pyStr(id)] && !anyEqual(ranks[pyStr(id)], mapAnyOf(accepted[i])["rank"]) {
-			return reason
-		}
-	}
-	for id := range seenSelected {
-		if !acceptedIDContains(acceptedIDs, id) {
-			return reason
-		}
-	}
-	if deltaID != nil && !acceptedIDContains(acceptedIDs, pyStr(deltaID)) {
-		return reason
-	}
-	if !shortDeltaIsList {
-		return reason
-	}
-	for _, eventID := range shortDeltaIDs {
-		if !nonEmptyStr(eventID) {
-			return reason
-		}
-	}
-	seenDelta := map[string]bool{}
-	for _, eventID := range shortDeltaIDs {
-		if seenDelta[pyStr(eventID)] {
-			return reason
-		}
-		seenDelta[pyStr(eventID)] = true
-	}
-	if pyStr(selection["policy"]) != "all_rid_selected_v1" ||
-		!anyEqual(selectedIDs, stringsToAny(acceptedIDs)) {
-		return reason
-	}
-	// 携带卡可以保留本轮被称重但未释放的兴趣
-	retainedIDs := RetainedCandidateIds(manifest)
-	weighedIDs := map[string]bool{}
-	for _, item := range anyListOf(ridResult["rejected_interests"]) {
-		if m, isMap := item.(map[string]any); isMap {
-			weighedIDs[pyStr(m["interest_summary_id"])] = true
-		}
-	}
-	newsLeadID := NewsLeadCardId(manifest)
-	for _, card := range cards {
-		interestID := card["interest_summary_id"]
-		cardID := card["card_id"]
-		if seenSelected[pyStr(interestID)] {
-			continue
-		}
-		if truthy(retainedIDs[pyStr(cardID)]) && weighedIDs[pyStr(interestID)] {
-			continue
-		}
-		if anyEqual(cardID, newsLeadID) &&
-			(interestID == nil || weighedIDs[pyStr(interestID)]) {
-			continue
-		}
-		return reason
-	}
-	return ""
-}
-
-// removeString 移除首个匹配元素。
-func removeString(values []string, target string) []string {
-	result := []string{}
-	for _, value := range values {
-		if value != target {
-			result = append(result, value)
-		}
-	}
-	return result
-}
-
-// anyListContains any 列表包含（anyEqual 深比较）。
-func anyListContains(values []any, target any) bool {
-	for _, value := range values {
-		if anyEqual(value, target) {
-			return true
-		}
-	}
-	return false
-}
-
-// acceptedIDContains 接受 ID 表包含。
-func acceptedIDContains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
-// ──────────────────────────── ⤴️ 31c 契约切片 D：grounding 系校验器（topic_product.py:1621-1876/:2023-2410） ────────────────────────────
-
-// grounding 字段集（topic_product.py:395-467）。
-var (
-	groundingDecisionFields = []string{"candidate_id", "interest_summary_id",
-		"category", "decision", "terminal_stage", "reason", "external_operations"}
-	groundingExternalOperationFields = []string{"operation", "operation_id", "request_id"}
-	groundingEvidenceFields          = []string{"schema_version", "input_snapshot_id",
-		"context_scope", "document_snapshot", "candidates"}
-	groundingDocumentSnapshotFields = []string{"snapshot_date", "snapshot_version",
-		"document_revision_ids", "documents"}
-	groundingDocumentFields = []string{"document_revision_id", "source_url", "publisher",
-		"source_kind", "published_at", "publication_date_provenance",
-		"fetched_at", "snapshot_date", "snapshot_version"}
-	groundingEvidenceCandidateFields = []string{"candidate_id", "search", "fetches", "extractor"}
-	groundingSearchEvidenceFields    = []string{"operation_id", "request_id", "requested_query", "provider_receipt"}
-	groundingFetchEvidenceFields     = []string{"operation_id", "request_id", "requested_url",
-		"final_url", "http_status_code", "document_revision_id"}
-	groundingExtractorEvidenceFields = []string{"operation_id", "request_id",
-		"input_document_revision_ids", "component_receipt"}
-	groundingAdmissionRejectionReasons = map[string]bool{
-		"provider_low_relevance": true, "provider_timeout": true,
-		"provider_http_status": true, "provider_challenge": true,
-		"provider_proxy": true, "provider_transport": true,
-		"provider_unknown": true, "provider_all_engines_failed": true,
-		"private_query": true, "extraction_failed": true,
-		"insufficient_evidence": true, "no_eligible_document": true,
-	}
-)
-
-// hostEvidenceDecision 宿主证据决策判定（topic_product.py:3519-3529）。
-func hostEvidenceDecision(decision map[string]any) bool {
-	category := pyStr(decision["category"])
-	if category == "project_continuation" || category == ProfileInterestCategory {
-		return true
-	}
-	terminalStage := pyStr(decision["terminal_stage"])
-	return (terminalStage == "fixed_corpus" && fixedCorpusCategoriesOf[category]) ||
-		(terminalStage == "hot_list" && category == "profile_recent_progress")
-}
-
-// fixedCorpusCategoriesOf 固定语料两类目集合。
-var fixedCorpusCategoriesOf = map[string]bool{fixedCorpusCategoryA: true, fixedCorpusCategoryB: true}
-
-// searchReceiptRequestId 搜索小票请求 ID（topic_product.py:877-881）。
-func searchReceiptRequestId(receipt map[string]any) string {
-	if pyStr(receipt["provider_id"]) == ArkWebSearchProviderID {
-		return pyStr(receipt["provider_response_id"])
-	}
-	return pyStr(receipt["host_request_id"])
-}
-
-// groundingDecisionRejectionReason grounding 决策小票校验
-// （topic_product.py:1621-1876；分支顺序逐条对应）。
-func groundingDecisionRejectionReason(manifest map[string]any, cards []map[string]any) string {
-	const reason = "manifest_field_grounding_decision_receipt_contract_failed"
-	receipt, isMap := manifest["grounding_decision_receipt"].(map[string]any)
-	if !isMap {
-		return reason
-	}
-	if !mapKeysEqual(receipt, []string{"schema_version", "input_snapshot_id",
-		"context_scope", "decision", "candidate_decisions"}) {
-		return reason
-	}
-	if pyStr(receipt["schema_version"]) != GroundingDecisionReceiptVersion {
-		return reason
-	}
-	if pyStr(receipt["input_snapshot_id"]) != pyStr(manifest["generation_input_snapshot_id"]) {
-		return reason
-	}
-	if pyStr(receipt["context_scope"]) != pyStr(manifest["context_scope"]) {
-		return reason
-	}
-	candidateDecisions, isList := receipt["candidate_decisions"].([]any)
-	if !isList || len(candidateDecisions) == 0 {
-		return reason
-	}
-	auditIndex := ExternalInvocationAuditIndex(manifest)
-	if auditIndex == nil {
-		return "manifest_field_external_invocation_audit_contract_failed"
-	}
-	referencedExternalOperations := map[[3]string]bool{}
-	operationOwner := map[[3]string]string{}
-	decisions := map[string]map[string]any{}
-	admittedCount := 0
-	for _, rawValue := range candidateDecisions {
-		raw, rawIsMap := rawValue.(map[string]any)
-		if !rawIsMap || !mapKeysEqual(raw, groundingDecisionFields) {
-			return reason
-		}
-		candidateID := pyStr(raw["candidate_id"])
-		if !nonEmptyStr(raw["candidate_id"]) || decisions[candidateID] != nil {
-			return reason
-		}
-		if raw["interest_summary_id"] != nil && !nonEmptyStr(raw["interest_summary_id"]) {
-			return reason
-		}
-		if !nonEmptyStr(raw["category"]) {
-			return reason
-		}
-		if pyStr(raw["decision"]) != "admit" && pyStr(raw["decision"]) != "reject" {
-			return reason
-		}
-		if !nonEmptyStr(raw["terminal_stage"]) || !nonEmptyStr(raw["reason"]) {
-			return reason
-		}
-		operations, opsIsList := raw["external_operations"].([]any)
-		if !opsIsList {
-			return reason
-		}
-		var operationKeys [][3]string
-		for _, operationValue := range operations {
-			operation, opIsMap := operationValue.(map[string]any)
-			if !opIsMap || !mapKeysEqual(operation, groundingExternalOperationFields) {
-				return reason
-			}
-			operationName := pyStr(operation["operation"])
-			if operationName != "search" && operationName != "fetch" && operationName != "extractor" {
-				return reason
-			}
-			if !nonEmptyStr(operation["operation_id"]) || !nonEmptyStr(operation["request_id"]) {
-				return reason
-			}
-			key := [3]string{operationName, pyStr(operation["operation_id"]), pyStr(operation["request_id"])}
-			if containsKey(operationKeys, key) || auditIndex[key] == nil {
-				return reason
-			}
-			if !ExternalOperationCoversCandidate(manifest, auditIndex[key], key, candidateID) {
-				return reason
-			}
-			if _, owned := operationOwner[key]; owned && key[0] != "fetch" {
-				return reason
-			}
-			operationKeys = append(operationKeys, key)
-			operationOwner[key] = candidateID
-		}
-		var operationNames []string
-		for _, key := range operationKeys {
-			operationNames = append(operationNames, key[0])
-		}
-		hostDecision := hostEvidenceDecision(raw)
-		terminalStage := pyStr(raw["terminal_stage"])
-		searchCount := 0
-		extractorCount := 0
-		for _, name := range operationNames {
-			if name == "search" {
-				searchCount++
-			}
-			if name == "extractor" {
-				extractorCount++
-			}
-		}
-		chainTailValid := true
-		for _, name := range operationNames[minInt(1, len(operationNames)):] {
-			if name != "fetch" && name != "extractor" {
-				chainTailValid = false
-			}
-		}
-		externalChainInvalid := len(operationNames) == 0 ||
-			operationNames[0] != "search" || searchCount != 1 ||
-			extractorCount > 1 ||
-			(extractorCount == 1 && operationNames[len(operationNames)-1] != "extractor") ||
-			!chainTailValid
-		if hostDecision {
-			// 宿主证据（兴趣/项目/语料/热榜）不做自有检索，因此不带外部操作
-			if len(operationNames) > 0 {
-				return reason
-			}
-		} else if externalChainInvalid {
-			return reason
-		}
-		if !TerminalStageMatchesOperations(terminalStage, operationNames) {
-			return reason
-		}
-		for _, key := range operationKeys {
-			referencedExternalOperations[key] = true
-		}
-		var auditEntries []map[string]any
-		for _, key := range operationKeys {
-			auditEntries = append(auditEntries, auditIndex[key])
-		}
-		validBeforeTerminal := func(entry map[string]any) bool {
-			return pyStr(entry["status"]) == "success" ||
-				(pyStr(entry["operation"]) == "fetch" &&
-					pyStr(entry["status"]) == "failure" &&
-					pyStr(entry["failure_reason"]) == "provider_invocation_failed")
-		}
-		decision := pyStr(raw["decision"])
-		if decision == "admit" {
-			var expectedStage, expectedReason string
-			switch {
-			case pyStr(raw["category"]) == "project_continuation":
-				expectedStage, expectedReason = "project_history", "project_history_exact_locator"
-			case pyStr(raw["category"]) == ProfileInterestCategory:
-				expectedStage, expectedReason = "profile_interest", "profile_interest_exact_summary"
-			case terminalStage == "hot_list":
-				expectedStage, expectedReason = "hot_list", "hot_list_entry"
-			case hostDecision:
-				expectedStage, expectedReason = "fixed_corpus", "fixed_corpus_entry"
-			default:
-				expectedStage, expectedReason = "admission", "admitted"
-			}
-			if terminalStage != expectedStage || pyStr(raw["reason"]) != expectedReason {
-				return reason
-			}
-			hasFetchSuccess := false
-			for _, entry := range auditEntries {
-				if pyStr(entry["operation"]) == "fetch" && pyStr(entry["status"]) == "success" {
-					hasFetchSuccess = true
-				}
-			}
-			failed := !hostDecision && (!hasFetchSuccess ||
-				len(auditEntries) == 0 ||
-				pyStr(auditEntries[len(auditEntries)-1]["operation"]) != "extractor" ||
-				pyStr(auditEntries[len(auditEntries)-1]["status"]) != "success" ||
-				anyEntryInvalid(auditEntries, validBeforeTerminal))
-			if failed {
-				return reason
-			}
-			admittedCount++
-		} else if terminalStage == "search" || terminalStage == "fetch" ||
-			terminalStage == "extraction" || terminalStage == "offset_validation" {
-			expectedOperation := map[string]string{
-				"search": "search", "fetch": "fetch",
-				"extraction": "extractor", "offset_validation": "extractor",
-			}[terminalStage]
-			if len(auditEntries) == 0 {
-				return reason
-			}
-			if pyStr(auditEntries[len(auditEntries)-1]["operation"]) != expectedOperation {
-				return reason
-			}
-			if terminalStage == "fetch" {
-				matchFailure := false
-				for _, entry := range auditEntries {
-					if pyStr(entry["operation"]) == "fetch" && pyStr(entry["status"]) == "failure" &&
-						pyStr(entry["failure_reason"]) == pyStr(raw["reason"]) {
-						matchFailure = true
-					}
-				}
-				if !matchFailure || anyEntryInvalid(auditEntries, validBeforeTerminal) {
-					return reason
-				}
-			} else {
-				invalidPrefix := false
-				for _, entry := range auditEntries[:len(auditEntries)-1] {
-					if !validBeforeTerminal(entry) {
-						invalidPrefix = true
-					}
-				}
-				hasFetchSuccess := false
-				for _, entry := range auditEntries[:len(auditEntries)-1] {
-					if pyStr(entry["operation"]) == "fetch" && pyStr(entry["status"]) == "success" {
-						hasFetchSuccess = true
-					}
-				}
-				failed := terminalStage != "fetch" && (invalidPrefix ||
-					pyStr(auditEntries[len(auditEntries)-1]["status"]) != "failure" ||
-					pyStr(auditEntries[len(auditEntries)-1]["failure_reason"]) != pyStr(raw["reason"]) ||
-					((terminalStage == "extraction" || terminalStage == "offset_validation") && !hasFetchSuccess))
-				if failed {
-					return reason
-				}
-			}
-		} else if terminalStage == "admission" {
-			if anyEntryInvalid(auditEntries, validBeforeTerminal) {
-				return reason
-			}
-			if !groundingAdmissionRejectionReasons[pyStr(raw["reason"])] {
-				return reason
-			}
-			if len(operationNames) > 0 && operationNames[len(operationNames)-1] == "extractor" {
-				lastSuccess := pyStr(auditEntries[len(auditEntries)-1]["status"]) == "success"
-				hasFetchSuccess := false
-				for _, entry := range auditEntries[:len(auditEntries)-1] {
-					if pyStr(entry["operation"]) == "fetch" && pyStr(entry["status"]) == "success" {
-						hasFetchSuccess = true
-					}
-				}
-				if !lastSuccess || !hasFetchSuccess {
-					return reason
-				}
-			}
-		} else {
-			return reason
-		}
-		decisions[candidateID] = raw
-	}
-	if len(referencedExternalOperations) != len(auditIndex) {
-		return reason
-	}
-	expectedDecision := "partial"
-	if admittedCount == len(decisions) {
-		expectedDecision = "admit"
-	} else if admittedCount == 0 {
-		expectedDecision = "abstain"
-	}
-	if pyStr(receipt["decision"]) != expectedDecision {
-		return reason
-	}
-	for _, card := range cards {
-		decision := decisions[pyStr(card["card_id"])]
-		if decision == nil {
-			return reason
-		}
-		if pyStr(decision["decision"]) != "admit" ||
-			pyStr(decision["category"]) != pyStr(card["category"]) ||
-			!anyEqual(decision["interest_summary_id"], card["interest_summary_id"]) {
-			return reason
-		}
-	}
-	return ""
-}
-
-// containsKey 键表包含。
-func containsKey(keys [][3]string, target [3]string) bool {
-	for _, key := range keys {
-		if key == target {
-			return true
-		}
-	}
-	return false
-}
-
-// anyEntryInvalid 任一条目校验失败。
-func anyEntryInvalid(entries []map[string]any, valid func(map[string]any) bool) bool {
-	for _, entry := range entries {
-		if !valid(entry) {
-			return true
-		}
-	}
-	return false
 }
 
 // GroundingEvidenceReceiptRejectionReason grounding 证据小票校验
@@ -2928,42 +1967,6 @@ func GroundingEvidenceReceiptRejectionReason(manifest any, cards []map[string]an
 	return ""
 }
 
-// evidenceCandidateSeen 候选是否重复出现（Python candidate_id in evidence_candidates 守卫）。
-func evidenceCandidateSeen(candidateID string, rawCandidates []any) bool {
-	seen := 0
-	for _, candidateValue := range rawCandidates {
-		candidate, _ := candidateValue.(map[string]any)
-		if candidate != nil && pyStr(candidate["candidate_id"]) == candidateID {
-			seen++
-		}
-	}
-	return seen > 1
-}
-
-// openjiuwenProviderIDs 原生搜索提供方集合（topic_product.py:228-233）。
-var openjiuwenProviderIDs = map[string]bool{
-	OpenjiuwenNativeSearchProviderID: true, LegacyOpenjiuwenNativeSearchProviderID: true,
-}
-
-// nativeFailureReasons 原生失败原因值集合。
-var nativeFailureReasons = func() map[string]bool {
-	result := map[string]bool{}
-	for _, reason := range OpenjiuwenNativeSearchFailureReasonByKind {
-		result[reason] = true
-	}
-	return result
-}()
-
-// stringListContains 字符串表包含。
-func stringListContains(values []string, target string) bool {
-	for _, value := range values {
-		if value == target {
-			return true
-		}
-	}
-	return false
-}
-
 // TerminalLearningLineageRejectionReason 串联宿主 grounding/摘要/RID 生产血缘校验
 // （topic_product.py:1529-1576 terminal_learning_lineage_rejection_reason）。
 func TerminalLearningLineageRejectionReason(manifest any, cards []map[string]any,
@@ -2998,4 +2001,995 @@ func TerminalLearningLineageRejectionReason(manifest any, cards []map[string]any
 		return reason
 	}
 	return ridInterestSelectionRejectionReason(root, cards, allowLegacySummaryCoverage)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// arkSearchReceiptFieldsValid Ark 小票字段契约（topic_product.py:667-712，检查顺序保持）。
+func arkSearchReceiptFieldsValid(receipt map[string]any) bool {
+	if pyStr(receipt["provider_id"]) != ArkWebSearchProviderID ||
+		pyStr(receipt["response_object"]) != "response" ||
+		pyStr(receipt["response_status"]) != "completed" ||
+		pyStr(receipt["engine"]) != ArkWebSearchProviderID ||
+		!nonEmptyStr(receipt["provider_response_id"]) ||
+		!nonEmptyStr(receipt["actual_model"]) ||
+		!nonEmptyStr(receipt["web_search_call_id"]) {
+		return false
+	}
+	action, ok := receipt["action"].(map[string]any)
+	if !ok || !mapKeysEqual(action, []string{"type", "query"}) ||
+		pyStr(action["type"]) != "search" || !nonEmptyStr(action["query"]) {
+		return false
+	}
+	if pyStr(receipt["requested_query"]) != pyStr(action["query"]) {
+		return false
+	}
+	usage, ok := receipt["usage"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for key := range usage {
+		if !searchUsageFields[key] {
+			return false
+		}
+	}
+	toolUsage, present := usage["tool_usage"]
+	if !present {
+		return false
+	}
+	expected := map[string]any{"web_search": 1}
+	if len(mapAnyOf(toolUsage)) != len(expected) {
+		return false
+	}
+	for key, value := range expected {
+		if !anyEqual(mapAnyOf(toolUsage)[key], value) {
+			return false
+		}
+	}
+	if !plainInt(receipt["result_count"]) || intOf(receipt["result_count"]) <= 0 {
+		return false
+	}
+	return true
+}
+
+// urlHostname 提取主机名（对齐 urlparse(url).hostname：小写、去端口）。
+func urlHostname(parsed *url.URL) string {
+	host := parsed.Hostname()
+	return strings.ToLower(host)
+}
+
+// corpusHostReceipt 固定语料宿主小票（topic_product.py:3531-3540）。
+func corpusHostReceipt(card map[string]any) map[string]any {
+	category := pyStr(card["category"])
+	if category != fixedCorpusCategoryA && category != fixedCorpusCategoryB {
+		return nil
+	}
+	bundle, isMap := card["evidence_bundle"].(map[string]any)
+	if !isMap {
+		return nil
+	}
+	receipt, isMap := bundle["host_receipt"].(map[string]any)
+	if isMap && pyStr(receipt["lane"]) == "host_fixed_corpus_entry" {
+		return receipt
+	}
+	return nil
+}
+
+// hotListHostReceipt 热榜宿主小票（topic_product.py:3616-3626）。
+func hotListHostReceipt(card map[string]any) map[string]any {
+	bundle, isMap := card["evidence_bundle"].(map[string]any)
+	if !isMap {
+		return nil
+	}
+	receipt, isMap := bundle["host_receipt"].(map[string]any)
+	if pyStr(card["category"]) == "profile_recent_progress" && isMap &&
+		pyStr(receipt["lane"]) == "host_hot_list_entry" {
+		return receipt
+	}
+	return nil
+}
+
+// unitCompanions 自我命名的单元 companion 投影（topic_product.py:5510-5519）。
+func unitCompanions(units []any) []map[string]any {
+	var result []map[string]any
+	for _, unitValue := range units {
+		unit, isMap := unitValue.(map[string]any)
+		if !isMap {
+			continue
+		}
+		companion, isMap := unit["companion"].(map[string]any)
+		if isMap && pyStr(companion["unit_id"]) != "" {
+			result = append(result, companion)
+		}
+	}
+	return result
+}
+
+// weighedInterests RID 结果中被称重兴趣（topic_product.py:5547-5557）。
+func weighedInterests(manifest map[string]any) []map[string]any {
+	ridResult, isMap := manifest["rid_result"].(map[string]any)
+	if !isMap {
+		return nil
+	}
+	var interests []map[string]any
+	for _, field := range []string{"trigger_interests", "rejected_interests"} {
+		for _, item := range anyListOf(ridResult[field]) {
+			if m, isMap := item.(map[string]any); isMap {
+				interests = append(interests, m)
+			}
+		}
+	}
+	return interests
+}
+
+// recordedPull 载荷 → 拉取记录（topic_news.py:487-494）。
+func recordedPull(payload map[string]any) (*HotListPull, error) {
+	pull := &HotListPull{
+		ReceiptID:  pyStr(payload["receipt_id"]),
+		ProviderID: pyStr(payload["provider_id"]),
+		ListURL:    pyStr(payload["list_url"]),
+		PulledAt:   toFloatOr(payload["pulled_at"], 0),
+	}
+	for _, entryValue := range anyListOf(payload["entries"]) {
+		entry, isMap := entryValue.(map[string]any)
+		if !isMap {
+			return nil, fmt.Errorf("hot list pull entry contract failed")
+		}
+		// 对齐 HotListEntry(**entry)：键必须恰等（多余键 → TypeError → 上抛）
+		if !mapKeysEqual(entry, []string{"entry_id", "provider_id", "rank", "word", "summary", "listed_at"}) {
+			return nil, fmt.Errorf("hot list pull entry contract failed")
+		}
+		pull.Entries = append(pull.Entries, &HotListEntry{
+			EntryID: pyStr(entry["entry_id"]), ProviderID: pyStr(entry["provider_id"]),
+			Rank: intOf(entry["rank"]), Word: pyStr(entry["word"]),
+			Summary: entry["summary"], ListedAt: entry["listed_at"],
+		})
+	}
+	return pull, nil
+}
+
+// manifestContainsRevision 清单成员校验。
+func manifestContainsRevision(manifest map[string]any, cardRevisionID any) bool {
+	for _, revision := range anyListOf(manifest["card_revision_ids"]) {
+		if anyEqual(revision, cardRevisionID) {
+			return true
+		}
+	}
+	return false
+}
+
+// projectSourcesStillBelong 项目卡跟随其可读源会话的当前项目
+// （topic_product.py:5589-5603）。
+func projectSourcesStillBelong(manifest, card map[string]any) bool {
+	if pyStr(card["context_scope"]) == GlobalNewChatScope {
+		return true
+	}
+	sessionIDs := map[string]bool{}
+	for sessionID := range InterestSessionIds(manifest)[pyStr(card["interest_summary_id"])] {
+		sessionIDs[sessionID] = true
+	}
+	for _, locator := range anyListOf(card["source_locators"]) {
+		pair, isList := locator.([]any)
+		if isList && len(pair) > 0 {
+			sessionIDs[pyStr(pair[0])] = true
+		}
+	}
+	for _, locatorValue := range anyListOf(card["project_source_locators"]) {
+		locator, isMap := locatorValue.(map[string]any)
+		if isMap {
+			sessionIDs[pyStr(locator["session_id"])] = true
+		}
+	}
+	for sessionID := range sessionIDs {
+		if ProjectSessionMetadataLoader == nil {
+			// ⤴️31c 接线：过渡期无会话元数据源，跳过（Python metadata 缺失同样跳过）
+			continue
+		}
+		metadata := ProjectSessionMetadataLoader(sessionID)
+		if len(metadata) > 0 && !anyEqual(metadata["project_id"], card["project_id"]) {
+			return false
+		}
+	}
+	return true
+}
+
+// copyAssistantVoiceRequested 手写等价：
+// `(?![^？?]*(?:什么|哪些|哪种|多少|复现))[^？?]*(?:步骤|方案|建议|教程)[^？?]*吗?[？?]?$`
+// （前缀后：R 去掉结尾可选项后必须含步骤/方案/建议/教程之一，且不含禁词与问号）。
+func copyAssistantVoiceRequested(text string) bool {
+	loc := copyAssistantVoiceRequestPrefixRE.FindStringIndex(text)
+	if loc == nil {
+		return false
+	}
+	runes := []rune(text[loc[1]:])
+	// 剥结尾 [？?]?
+	if n := len(runes); n > 0 && (runes[n-1] == '？' || runes[n-1] == '?') {
+		runes = runes[:n-1]
+	}
+	// 剥结尾 吗?
+	if n := len(runes); n > 0 && runes[n-1] == '吗' {
+		runes = runes[:n-1]
+	}
+	rest := string(runes)
+	// 主模式 [^？?]* 要求无问号；前瞻要求 [^？?]* 到禁词之间无问号（R 无问号则恒可触发）
+	if strings.ContainsAny(rest, "？？?") {
+		return false
+	}
+	hasKeyword := false
+	for _, keyword := range []string{"步骤", "方案", "建议", "教程"} {
+		if strings.Contains(rest, keyword) {
+			hasKeyword = true
+		}
+	}
+	if !hasKeyword {
+		return false
+	}
+	for _, forbidden := range []string{"什么", "哪些", "哪种", "多少", "复现"} {
+		if strings.Contains(rest, forbidden) {
+			return false
+		}
+	}
+	return true
+}
+
+// countSentenceEnds 句末计数手写等价：`[。！？!?]|[.](?=\s*(?:[A-Z]|$))`
+// （前瞻 RE2 不支持；. 仅在其后为可选空白+大写或文本结尾时计入）。
+func countSentenceEnds(text string) int {
+	runes := []rune(text)
+	count := 0
+	for i, r := range runes {
+		switch r {
+		case '。', '！', '？', '!', '?':
+			count++
+		case '.':
+			rest := runes[i+1:]
+			j := 0
+			for j < len(rest) && unicode.IsSpace(rest[j]) {
+				j++
+			}
+			if j == len(rest) || (rest[j] >= 'A' && rest[j] <= 'Z') {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+// newsSlot 清单新闻槽（topic_product.py:4122-4124）。
+func newsSlot(manifest any) map[string]any {
+	root, isMap := manifest.(map[string]any)
+	if !isMap {
+		return nil
+	}
+	slot, isMap := root["news_slot"].(map[string]any)
+	if !isMap {
+		return nil
+	}
+	return slot
+}
+
+// copyMapAny 一层 map 拷贝。
+func copyMapAny(source map[string]any) map[string]any {
+	result := make(map[string]any, len(source))
+	for key, value := range source {
+		result[key] = value
+	}
+	return result
+}
+
+// ridResultRejectionReason RID 结果校验
+// （topic_product.py:1247-1390 _rid_result_rejection_reason；分支顺序逐条对应）。
+func ridResultRejectionReason(manifest map[string]any, newsOnly bool) string {
+	rawArtifacts, _ := manifest["session_summary_artifacts"].([]any)
+	ridResult, ridIsMap := manifest["rid_result"].(map[string]any)
+	if !ridIsMap {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	if rawArtifacts == nil {
+		if _, isList := manifest["session_summary_artifacts"].([]any); !isList {
+			return "manifest_field_rid_result_contract_failed"
+		}
+	}
+	if !mapKeysEqual(ridResult, []string{"rid_result_version", "context_scope",
+		"activity_group", "threshold_version", "component_receipt",
+		"trigger_interests", "rejected_interests"}) {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	if pyStr(ridResult["rid_result_version"]) != ridResultSchemaVersion {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	if pyStr(ridResult["context_scope"]) != pyStr(manifest["context_scope"]) {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	if pyStr(ridResult["activity_group"]) != "active" && pyStr(ridResult["activity_group"]) != "steady" {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	if !nonEmptyStr(ridResult["threshold_version"]) {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	componentReceipts := mapAnyOf(manifest["component_receipts"])
+	if !anyEqual(ridResult["component_receipt"], componentReceipts["icebreaker_rid"]) {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	triggerInterests, triggerIsList := ridResult["trigger_interests"].([]any)
+	if !triggerIsList {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	if len(triggerInterests) == 0 && !newsOnly {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	rejectedInterests, rejectedIsList := ridResult["rejected_interests"].([]any)
+	if !rejectedIsList {
+		return "manifest_field_rid_result_contract_failed"
+	}
+	var artifacts []*SessionSummaryArtifact
+	for _, item := range rawArtifacts {
+		summary, err := SessionSummaryArtifactFromPayload(item)
+		if err != nil {
+			return "manifest_field_rid_result_contract_failed"
+		}
+		artifacts = append(artifacts, summary)
+	}
+	artifactByID := map[string]*SessionSummaryArtifact{}
+	naturalSummaryIDs := map[string]bool{}
+	for _, artifact := range artifacts {
+		artifactByID[artifact.SessionSummaryID] = artifact
+		if artifact.NaturalRevisitEligible() {
+			naturalSummaryIDs[artifact.SessionSummaryID] = true
+		}
+	}
+	seenIDs := map[string]bool{}
+	consumedNaturalSummaryIDs := map[string]bool{}
+	var selectedRanks []int
+	for _, pair := range []struct {
+		selected bool
+		rawItems []any
+	}{
+		{true, triggerInterests},
+		{false, rejectedInterests},
+	} {
+		for _, rawValue := range pair.rawItems {
+			raw, rawIsMap := rawValue.(map[string]any)
+			if !rawIsMap || !mapKeysEqual(raw, ridDecisionFields) {
+				return "manifest_field_rid_result_contract_failed"
+			}
+			interestID := pyStr(raw["interest_summary_id"])
+			if !nonEmptyStr(raw["interest_summary_id"]) || seenIDs[interestID] {
+				return "manifest_field_rid_result_contract_failed"
+			}
+			sourceKind := pyStr(raw["source_kind"])
+			if sourceKind != "session_summary" && sourceKind != "long_term_profile" {
+				return "manifest_field_rid_result_contract_failed"
+			}
+			if !raw["selected"].(bool) && truthy(raw["selected"]) == pair.selected && raw["selected"] == nil {
+				return "manifest_field_rid_result_contract_failed"
+			}
+			selectedBool, isBool := raw["selected"].(bool)
+			if !isBool || selectedBool != pair.selected {
+				return "manifest_field_rid_result_contract_failed"
+			}
+			if pyStr(raw["score_semantics"]) != "uncalibrated_api_proxy" {
+				return "manifest_field_rid_result_contract_failed"
+			}
+			rank := raw["rank"]
+			if pair.selected {
+				if !plainInt(rank) || intOf(rank) < 1 {
+					return "manifest_field_rid_result_contract_failed"
+				}
+				selectedRanks = append(selectedRanks, intOf(rank))
+			} else if rank != nil {
+				return "manifest_field_rid_result_contract_failed"
+			}
+			if raw["resonance_score_nullable"] != nil {
+				return "manifest_field_rid_result_contract_failed"
+			}
+			for _, field := range []string{"source_session_summary_ids", "source_profile_interest_ids",
+				"source_profile_unit_ids", "source_event_ids", "source_locators"} {
+				if anyListOf(raw[field]) == nil {
+					if _, isList := raw[field].([]any); !isList {
+						return "manifest_field_rid_result_contract_failed"
+					}
+				}
+			}
+			if sourceKind == "session_summary" {
+				artifact, exists := artifactByID[interestID]
+				if !exists || !artifact.NaturalRevisitEligible() {
+					return "manifest_field_rid_result_contract_failed"
+				}
+				if !anyEqual(raw["source_session_summary_ids"], []any{interestID}) {
+					return "manifest_field_rid_result_contract_failed"
+				}
+				if len(anyListOf(raw["source_profile_interest_ids"])) != 0 ||
+					len(anyListOf(raw["source_profile_unit_ids"])) != 0 {
+					return "manifest_field_rid_result_contract_failed"
+				}
+				var eventIDs []any
+				for _, eventID := range artifact.SourceEventIDs {
+					eventIDs = append(eventIDs, eventID)
+				}
+				if !anyEqual(raw["source_event_ids"], eventIDs) {
+					return "manifest_field_rid_result_contract_failed"
+				}
+				var locatorPayloads []any
+				for _, locator := range artifact.SourceLocators {
+					locatorPayloads = append(locatorPayloads, locator.AsPayload())
+				}
+				if !anyEqual(raw["source_locators"], locatorPayloads) {
+					return "manifest_field_rid_result_contract_failed"
+				}
+				consumedNaturalSummaryIDs[interestID] = true
+			} else {
+				if len(anyListOf(raw["source_session_summary_ids"])) != 0 ||
+					len(anyListOf(raw["source_event_ids"])) != 0 ||
+					len(anyListOf(raw["source_locators"])) != 0 {
+					return "manifest_field_rid_result_contract_failed"
+				}
+				if !anyEqual(raw["source_profile_interest_ids"], []any{interestID}) {
+					return "manifest_field_rid_result_contract_failed"
+				}
+				if !UniqueNonEmptyStrings(raw["source_profile_unit_ids"]) {
+					return "manifest_field_rid_result_contract_failed"
+				}
+			}
+			seenIDs[interestID] = true
+		}
+	}
+	// RID 决定每个自然摘要，但全局页不读否定扣留的会话
+	sortedRanks := append([]int{}, selectedRanks...)
+	sort.Ints(sortedRanks)
+	for i, rank := range sortedRanks {
+		if rank != i+1 {
+			return "manifest_field_rid_result_contract_failed"
+		}
+	}
+	if pyStr(manifest["context_scope"]) != GlobalNewChatScope {
+		for id := range naturalSummaryIDs {
+			if !consumedNaturalSummaryIDs[id] {
+				return "manifest_field_rid_result_contract_failed"
+			}
+		}
+	}
+	return ""
+}
+
+// ridInterestSelectionRejectionReason RID 兴趣选择校验
+// （topic_product.py:1392-1527；分支顺序逐条对应）。
+func ridInterestSelectionRejectionReason(manifest map[string]any, cards []map[string]any, persisted bool) string {
+	const reason = "manifest_field_rid_interest_selection_contract_failed"
+	ridResult, ridIsMap := manifest["rid_result"].(map[string]any)
+	if !ridIsMap {
+		return reason
+	}
+	accepted, acceptedIsList := ridResult["trigger_interests"].([]any)
+	if !acceptedIsList || (len(accepted) == 0 && !NewsOnlyPool(manifest, cards)) {
+		return reason
+	}
+	var acceptedIDs []string
+	for _, item := range accepted {
+		if m, isMap := item.(map[string]any); isMap {
+			acceptedIDs = append(acceptedIDs, pyStr(m["interest_summary_id"]))
+		} else {
+			acceptedIDs = append(acceptedIDs, "")
+		}
+	}
+	if len(acceptedIDs) != len(accepted) {
+		return reason
+	}
+	scope := pyStr(manifest["context_scope"])
+	selection, selectionIsMap := manifest["rid_interest_selection"].(map[string]any)
+	if scope != GlobalNewChatScope {
+		if selectionIsMap {
+			return reason
+		}
+		selectedIDs := map[string]bool{}
+		for _, id := range acceptedIDs {
+			selectedIDs[id] = true
+		}
+		for _, card := range cards {
+			if !selectedIDs[pyStr(card["interest_summary_id"])] {
+				return reason
+			}
+		}
+		return ""
+	}
+	expectedFields := []string{"policy", "selected_interest_summary_ids",
+		"original_rid_ranks", "delta_linked_interest_summary_id",
+		"short_trigger_delta_event_ids", "extra_recent_slot_interest_summary_id",
+		"direction_withheld_candidates", "restated_offered_candidates"}
+	// 第四近槽写出前的池继续服役
+	if persisted && selectionIsMap {
+		if _, present := selection["extra_recent_slot_interest_summary_id"]; !present {
+			expectedFields = removeString(expectedFields, "extra_recent_slot_interest_summary_id")
+		}
+		if _, present := selection["direction_withheld_candidates"]; !present {
+			expectedFields = removeString(expectedFields, "direction_withheld_candidates")
+		}
+		if _, present := selection["restated_offered_candidates"]; !present {
+			expectedFields = removeString(expectedFields, "restated_offered_candidates")
+		}
+	}
+	if !selectionIsMap || !mapKeysEqual(selection, expectedFields) {
+		return reason
+	}
+	withheld, withheldIsList := selection["direction_withheld_candidates"].([]any)
+	if !withheldIsList {
+		return reason
+	}
+	for _, item := range withheld {
+		entry, isMap := item.(map[string]any)
+		if !isMap || !mapKeysEqual(entry, []string{"candidate_id", "interest_summary_id", "direction", "title"}) {
+			return reason
+		}
+		for key, value := range entry {
+			if _, isString := value.(string); !isString {
+				return reason
+			}
+			_ = key
+		}
+	}
+	restated, restatedIsList := selection["restated_offered_candidates"].([]any)
+	if !restatedIsList {
+		return reason
+	}
+	for _, item := range restated {
+		entry, isMap := item.(map[string]any)
+		if !isMap || !mapKeysEqual(entry, []string{"candidate_id", "interest_summary_id",
+			"direction", "title", "offered_title", "similarity"}) {
+			return reason
+		}
+		for key, value := range entry {
+			if key == "similarity" {
+				sim, isFloat := value.(float64)
+				if !isFloat || sim < 0.0 || sim > 1.0 {
+					return reason
+				}
+			} else if _, isString := value.(string); !isString {
+				return reason
+			}
+		}
+	}
+	selectedIDs, selectedIsList := selection["selected_interest_summary_ids"].([]any)
+	extraSlotID := selection["extra_recent_slot_interest_summary_id"]
+	if extraSlotID != nil && (!selectedIsList || !anyListContains(selectedIDs, extraSlotID)) {
+		return reason
+	}
+	ranks, ranksIsMap := selection["original_rid_ranks"].(map[string]any)
+	deltaID := selection["delta_linked_interest_summary_id"]
+	shortDeltaIDs, shortDeltaIsList := selection["short_trigger_delta_event_ids"].([]any)
+	// 唯一非空，或显式空表且无接受兴趣
+	if !selectedIsList {
+		return reason
+	}
+	uniqueSelected := true
+	seenSelected := map[string]bool{}
+	for _, id := range selectedIDs {
+		if !nonEmptyStr(id) || seenSelected[pyStr(id)] {
+			uniqueSelected = false
+		}
+		seenSelected[pyStr(id)] = true
+	}
+	if !uniqueSelected && (len(selectedIDs) != 0 || len(accepted) != 0) {
+		return reason
+	}
+	if !ranksIsMap {
+		return reason
+	}
+	if len(ranks) != len(seenSelected) {
+		return reason
+	}
+	for id := range seenSelected {
+		if _, present := ranks[id]; !present {
+			return reason
+		}
+	}
+	for i, id := range acceptedIDs {
+		if seenSelected[pyStr(id)] && !anyEqual(ranks[pyStr(id)], mapAnyOf(accepted[i])["rank"]) {
+			return reason
+		}
+	}
+	for id := range seenSelected {
+		if !acceptedIDContains(acceptedIDs, id) {
+			return reason
+		}
+	}
+	if deltaID != nil && !acceptedIDContains(acceptedIDs, pyStr(deltaID)) {
+		return reason
+	}
+	if !shortDeltaIsList {
+		return reason
+	}
+	for _, eventID := range shortDeltaIDs {
+		if !nonEmptyStr(eventID) {
+			return reason
+		}
+	}
+	seenDelta := map[string]bool{}
+	for _, eventID := range shortDeltaIDs {
+		if seenDelta[pyStr(eventID)] {
+			return reason
+		}
+		seenDelta[pyStr(eventID)] = true
+	}
+	if pyStr(selection["policy"]) != "all_rid_selected_v1" ||
+		!anyEqual(selectedIDs, stringsToAny(acceptedIDs)) {
+		return reason
+	}
+	// 携带卡可以保留本轮被称重但未释放的兴趣
+	retainedIDs := RetainedCandidateIds(manifest)
+	weighedIDs := map[string]bool{}
+	for _, item := range anyListOf(ridResult["rejected_interests"]) {
+		if m, isMap := item.(map[string]any); isMap {
+			weighedIDs[pyStr(m["interest_summary_id"])] = true
+		}
+	}
+	newsLeadID := NewsLeadCardId(manifest)
+	for _, card := range cards {
+		interestID := card["interest_summary_id"]
+		cardID := card["card_id"]
+		if seenSelected[pyStr(interestID)] {
+			continue
+		}
+		if truthy(retainedIDs[pyStr(cardID)]) && weighedIDs[pyStr(interestID)] {
+			continue
+		}
+		if anyEqual(cardID, newsLeadID) &&
+			(interestID == nil || weighedIDs[pyStr(interestID)]) {
+			continue
+		}
+		return reason
+	}
+	return ""
+}
+
+// removeString 移除首个匹配元素。
+func removeString(values []string, target string) []string {
+	result := []string{}
+	for _, value := range values {
+		if value != target {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+// anyListContains any 列表包含（anyEqual 深比较）。
+func anyListContains(values []any, target any) bool {
+	for _, value := range values {
+		if anyEqual(value, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// acceptedIDContains 接受 ID 表包含。
+func acceptedIDContains(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+// hostEvidenceDecision 宿主证据决策判定（topic_product.py:3519-3529）。
+func hostEvidenceDecision(decision map[string]any) bool {
+	category := pyStr(decision["category"])
+	if category == "project_continuation" || category == ProfileInterestCategory {
+		return true
+	}
+	terminalStage := pyStr(decision["terminal_stage"])
+	return (terminalStage == "fixed_corpus" && fixedCorpusCategoriesOf[category]) ||
+		(terminalStage == "hot_list" && category == "profile_recent_progress")
+}
+
+// searchReceiptRequestId 搜索小票请求 ID（topic_product.py:877-881）。
+func searchReceiptRequestId(receipt map[string]any) string {
+	if pyStr(receipt["provider_id"]) == ArkWebSearchProviderID {
+		return pyStr(receipt["provider_response_id"])
+	}
+	return pyStr(receipt["host_request_id"])
+}
+
+// groundingDecisionRejectionReason grounding 决策小票校验
+// （topic_product.py:1621-1876；分支顺序逐条对应）。
+func groundingDecisionRejectionReason(manifest map[string]any, cards []map[string]any) string {
+	const reason = "manifest_field_grounding_decision_receipt_contract_failed"
+	receipt, isMap := manifest["grounding_decision_receipt"].(map[string]any)
+	if !isMap {
+		return reason
+	}
+	if !mapKeysEqual(receipt, []string{"schema_version", "input_snapshot_id",
+		"context_scope", "decision", "candidate_decisions"}) {
+		return reason
+	}
+	if pyStr(receipt["schema_version"]) != GroundingDecisionReceiptVersion {
+		return reason
+	}
+	if pyStr(receipt["input_snapshot_id"]) != pyStr(manifest["generation_input_snapshot_id"]) {
+		return reason
+	}
+	if pyStr(receipt["context_scope"]) != pyStr(manifest["context_scope"]) {
+		return reason
+	}
+	candidateDecisions, isList := receipt["candidate_decisions"].([]any)
+	if !isList || len(candidateDecisions) == 0 {
+		return reason
+	}
+	auditIndex := ExternalInvocationAuditIndex(manifest)
+	if auditIndex == nil {
+		return "manifest_field_external_invocation_audit_contract_failed"
+	}
+	referencedExternalOperations := map[[3]string]bool{}
+	operationOwner := map[[3]string]string{}
+	decisions := map[string]map[string]any{}
+	admittedCount := 0
+	for _, rawValue := range candidateDecisions {
+		raw, rawIsMap := rawValue.(map[string]any)
+		if !rawIsMap || !mapKeysEqual(raw, groundingDecisionFields) {
+			return reason
+		}
+		candidateID := pyStr(raw["candidate_id"])
+		if !nonEmptyStr(raw["candidate_id"]) || decisions[candidateID] != nil {
+			return reason
+		}
+		if raw["interest_summary_id"] != nil && !nonEmptyStr(raw["interest_summary_id"]) {
+			return reason
+		}
+		if !nonEmptyStr(raw["category"]) {
+			return reason
+		}
+		if pyStr(raw["decision"]) != "admit" && pyStr(raw["decision"]) != "reject" {
+			return reason
+		}
+		if !nonEmptyStr(raw["terminal_stage"]) || !nonEmptyStr(raw["reason"]) {
+			return reason
+		}
+		operations, opsIsList := raw["external_operations"].([]any)
+		if !opsIsList {
+			return reason
+		}
+		var operationKeys [][3]string
+		for _, operationValue := range operations {
+			operation, opIsMap := operationValue.(map[string]any)
+			if !opIsMap || !mapKeysEqual(operation, groundingExternalOperationFields) {
+				return reason
+			}
+			operationName := pyStr(operation["operation"])
+			if operationName != "search" && operationName != "fetch" && operationName != "extractor" {
+				return reason
+			}
+			if !nonEmptyStr(operation["operation_id"]) || !nonEmptyStr(operation["request_id"]) {
+				return reason
+			}
+			key := [3]string{operationName, pyStr(operation["operation_id"]), pyStr(operation["request_id"])}
+			if containsKey(operationKeys, key) || auditIndex[key] == nil {
+				return reason
+			}
+			if !ExternalOperationCoversCandidate(manifest, auditIndex[key], key, candidateID) {
+				return reason
+			}
+			if _, owned := operationOwner[key]; owned && key[0] != "fetch" {
+				return reason
+			}
+			operationKeys = append(operationKeys, key)
+			operationOwner[key] = candidateID
+		}
+		var operationNames []string
+		for _, key := range operationKeys {
+			operationNames = append(operationNames, key[0])
+		}
+		hostDecision := hostEvidenceDecision(raw)
+		terminalStage := pyStr(raw["terminal_stage"])
+		searchCount := 0
+		extractorCount := 0
+		for _, name := range operationNames {
+			if name == "search" {
+				searchCount++
+			}
+			if name == "extractor" {
+				extractorCount++
+			}
+		}
+		chainTailValid := true
+		for _, name := range operationNames[minInt(1, len(operationNames)):] {
+			if name != "fetch" && name != "extractor" {
+				chainTailValid = false
+			}
+		}
+		externalChainInvalid := len(operationNames) == 0 ||
+			operationNames[0] != "search" || searchCount != 1 ||
+			extractorCount > 1 ||
+			(extractorCount == 1 && operationNames[len(operationNames)-1] != "extractor") ||
+			!chainTailValid
+		if hostDecision {
+			// 宿主证据（兴趣/项目/语料/热榜）不做自有检索，因此不带外部操作
+			if len(operationNames) > 0 {
+				return reason
+			}
+		} else if externalChainInvalid {
+			return reason
+		}
+		if !TerminalStageMatchesOperations(terminalStage, operationNames) {
+			return reason
+		}
+		for _, key := range operationKeys {
+			referencedExternalOperations[key] = true
+		}
+		var auditEntries []map[string]any
+		for _, key := range operationKeys {
+			auditEntries = append(auditEntries, auditIndex[key])
+		}
+		validBeforeTerminal := func(entry map[string]any) bool {
+			return pyStr(entry["status"]) == "success" ||
+				(pyStr(entry["operation"]) == "fetch" &&
+					pyStr(entry["status"]) == "failure" &&
+					pyStr(entry["failure_reason"]) == "provider_invocation_failed")
+		}
+		decision := pyStr(raw["decision"])
+		if decision == "admit" {
+			var expectedStage, expectedReason string
+			switch {
+			case pyStr(raw["category"]) == "project_continuation":
+				expectedStage, expectedReason = "project_history", "project_history_exact_locator"
+			case pyStr(raw["category"]) == ProfileInterestCategory:
+				expectedStage, expectedReason = "profile_interest", "profile_interest_exact_summary"
+			case terminalStage == "hot_list":
+				expectedStage, expectedReason = "hot_list", "hot_list_entry"
+			case hostDecision:
+				expectedStage, expectedReason = "fixed_corpus", "fixed_corpus_entry"
+			default:
+				expectedStage, expectedReason = "admission", "admitted"
+			}
+			if terminalStage != expectedStage || pyStr(raw["reason"]) != expectedReason {
+				return reason
+			}
+			hasFetchSuccess := false
+			for _, entry := range auditEntries {
+				if pyStr(entry["operation"]) == "fetch" && pyStr(entry["status"]) == "success" {
+					hasFetchSuccess = true
+				}
+			}
+			failed := !hostDecision && (!hasFetchSuccess ||
+				len(auditEntries) == 0 ||
+				pyStr(auditEntries[len(auditEntries)-1]["operation"]) != "extractor" ||
+				pyStr(auditEntries[len(auditEntries)-1]["status"]) != "success" ||
+				anyEntryInvalid(auditEntries, validBeforeTerminal))
+			if failed {
+				return reason
+			}
+			admittedCount++
+		} else if terminalStage == "search" || terminalStage == "fetch" ||
+			terminalStage == "extraction" || terminalStage == "offset_validation" {
+			expectedOperation := map[string]string{
+				"search": "search", "fetch": "fetch",
+				"extraction": "extractor", "offset_validation": "extractor",
+			}[terminalStage]
+			if len(auditEntries) == 0 {
+				return reason
+			}
+			if pyStr(auditEntries[len(auditEntries)-1]["operation"]) != expectedOperation {
+				return reason
+			}
+			if terminalStage == "fetch" {
+				matchFailure := false
+				for _, entry := range auditEntries {
+					if pyStr(entry["operation"]) == "fetch" && pyStr(entry["status"]) == "failure" &&
+						pyStr(entry["failure_reason"]) == pyStr(raw["reason"]) {
+						matchFailure = true
+					}
+				}
+				if !matchFailure || anyEntryInvalid(auditEntries, validBeforeTerminal) {
+					return reason
+				}
+			} else {
+				invalidPrefix := false
+				for _, entry := range auditEntries[:len(auditEntries)-1] {
+					if !validBeforeTerminal(entry) {
+						invalidPrefix = true
+					}
+				}
+				hasFetchSuccess := false
+				for _, entry := range auditEntries[:len(auditEntries)-1] {
+					if pyStr(entry["operation"]) == "fetch" && pyStr(entry["status"]) == "success" {
+						hasFetchSuccess = true
+					}
+				}
+				failed := terminalStage != "fetch" && (invalidPrefix ||
+					pyStr(auditEntries[len(auditEntries)-1]["status"]) != "failure" ||
+					pyStr(auditEntries[len(auditEntries)-1]["failure_reason"]) != pyStr(raw["reason"]) ||
+					((terminalStage == "extraction" || terminalStage == "offset_validation") && !hasFetchSuccess))
+				if failed {
+					return reason
+				}
+			}
+		} else if terminalStage == "admission" {
+			if anyEntryInvalid(auditEntries, validBeforeTerminal) {
+				return reason
+			}
+			if !groundingAdmissionRejectionReasons[pyStr(raw["reason"])] {
+				return reason
+			}
+			if len(operationNames) > 0 && operationNames[len(operationNames)-1] == "extractor" {
+				lastSuccess := pyStr(auditEntries[len(auditEntries)-1]["status"]) == "success"
+				hasFetchSuccess := false
+				for _, entry := range auditEntries[:len(auditEntries)-1] {
+					if pyStr(entry["operation"]) == "fetch" && pyStr(entry["status"]) == "success" {
+						hasFetchSuccess = true
+					}
+				}
+				if !lastSuccess || !hasFetchSuccess {
+					return reason
+				}
+			}
+		} else {
+			return reason
+		}
+		decisions[candidateID] = raw
+	}
+	if len(referencedExternalOperations) != len(auditIndex) {
+		return reason
+	}
+	expectedDecision := "partial"
+	if admittedCount == len(decisions) {
+		expectedDecision = "admit"
+	} else if admittedCount == 0 {
+		expectedDecision = "abstain"
+	}
+	if pyStr(receipt["decision"]) != expectedDecision {
+		return reason
+	}
+	for _, card := range cards {
+		decision := decisions[pyStr(card["card_id"])]
+		if decision == nil {
+			return reason
+		}
+		if pyStr(decision["decision"]) != "admit" ||
+			pyStr(decision["category"]) != pyStr(card["category"]) ||
+			!anyEqual(decision["interest_summary_id"], card["interest_summary_id"]) {
+			return reason
+		}
+	}
+	return ""
+}
+
+// containsKey 键表包含。
+func containsKey(keys [][3]string, target [3]string) bool {
+	for _, key := range keys {
+		if key == target {
+			return true
+		}
+	}
+	return false
+}
+
+// anyEntryInvalid 任一条目校验失败。
+func anyEntryInvalid(entries []map[string]any, valid func(map[string]any) bool) bool {
+	for _, entry := range entries {
+		if !valid(entry) {
+			return true
+		}
+	}
+	return false
+}
+
+// evidenceCandidateSeen 候选是否重复出现（Python candidate_id in evidence_candidates 守卫）。
+func evidenceCandidateSeen(candidateID string, rawCandidates []any) bool {
+	seen := 0
+	for _, candidateValue := range rawCandidates {
+		candidate, _ := candidateValue.(map[string]any)
+		if candidate != nil && pyStr(candidate["candidate_id"]) == candidateID {
+			seen++
+		}
+	}
+	return seen > 1
+}
+
+// stringListContains 字符串表包含。
+func stringListContains(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }

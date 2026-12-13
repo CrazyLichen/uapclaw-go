@@ -54,120 +54,14 @@ type CronProjectBinding struct {
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // projectsCache 项目注册表进程内缓存（对齐 _CACHE；cache_bust 强制读盘）。
 var projectsCache []map[string]any
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // agentRootOverride Agent 根目录测试注入点（对齐 Python 测试对
 // get_agent_root_dir 的 monkeypatch；生产恒走 workspace.AgentRootDir）。
 var agentRootOverride string
 
-// projectsFile projects.json 路径：Agent 根目录（与 sessions/ 同级）。
-// Python: project_store.py _projects_file（get_agent_root_dir() / "projects.json"）。
-func projectsFile() string {
-	root := agentRootOverride
-	if root == "" {
-		root = workspace.AgentRootDir()
-	}
-	return filepath.Join(root, "projects.json")
-}
-
-// readDiskProjects 文件锁外读取（单进程文件锁语义由调用方保证；文件缺失/损坏返回空表）。
-// Python: project_store.py _read_disk_locked（:197-211）。
-func readDiskProjects(path string) []map[string]any {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return []map[string]any{}
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return []map[string]any{}
-	}
-	items, _ := doc["projects"].([]any)
-	out := []map[string]any{}
-	for _, item := range items {
-		if m, ok := item.(map[string]any); ok {
-			out = append(out, m)
-		}
-	}
-	return out
-}
-
-// writeDiskProjects 原子写回（tmp + rename；Python _write_disk_locked :233-247）。
-func writeDiskProjects(path string, projects []map[string]any) error {
-	data, err := json.MarshalIndent(map[string]any{"projects": projects}, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := strings.TrimSuffix(path, filepath.Ext(path)) + ".json.tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-// loadProjects 读缓存；cacheBust=true 强制读盘（跨进程同步场景）。
-// Python: project_store.py _load_cache（:267-305），含惰性迁移：
-// 缺 work_mode 的老项目推断并写回磁盘，保证磁盘 schema 统一。
-func loadProjects(cacheBust bool) []map[string]any {
-	if !cacheBust && projectsCache != nil {
-		return projectsCache
-	}
-	path := projectsFile()
-	raw := readDiskProjects(path)
-	changed := false
-	for _, p := range raw {
-		existingWm, _ := p["work_mode"].(string)
-		if supportedWorkModes[asciiLower(strings.TrimSpace(existingWm))] {
-			continue
-		}
-		p["work_mode"] = inferLegacyProjectWorkMode(p)
-		changed = true
-	}
-	if changed {
-		if err := writeDiskProjects(path, raw); err != nil {
-			logger.Warn(logger.ComponentAgentServer).Err(err).
-				Msg("Project 惰性迁移写回 projects.json 失败")
-		}
-	}
-	projectsCache = raw
-	return raw
-}
-
-// inferLegacyProjectWorkMode 旧项目记录推断 work_mode：有合法字段用之，否则回退 "work"。
-// Python: work_mode.py infer_legacy_project_work_mode。
-func inferLegacyProjectWorkMode(rawProject map[string]any) string {
-	return NormalizeWorkMode(rawProject["work_mode"], WorkModeWeb)
-}
-
-// projectFromDict dict → Project（对齐 Project.from_dict :150-168）。
-func projectFromDict(d map[string]any) Project {
-	gitRaw, _ := d["git"].(map[string]any)
-	git := map[string]any{}
-	for k, v := range gitRaw {
-		git[k] = v
-	}
-	return Project{
-		ProjectID:  stringFromAny(d["project_id"]),
-		Name:       stringFromAny(d["name"]),
-		ProjectDir: stringFromAny(d["project_dir"]),
-		Pinned:     boolFromAny(d["pinned"]),
-		PinOrder:   intFromAny(d["pin_order"]),
-		Hidden:     boolFromAny(d["hidden"]),
-		CreatedAt:  floatFromAny(d["created_at"]),
-		UpdatedAt:  floatFromAny(d["updated_at"]),
-		WorkMode:   inferLegacyProjectWorkMode(d),
-		Git:        git,
-	}
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ListProjects 列出项目。includeHidden=false（默认）时排除已软删除项目。
 // Python: project_store.py list_projects（:482-492）。
 func ListProjects(includeHidden bool, cacheBust bool) []Project {
@@ -297,6 +191,107 @@ func ResolveCronProjectBinding(projectID, projectDir, workMode any) CronProjectB
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// projectsFile projects.json 路径：Agent 根目录（与 sessions/ 同级）。
+// Python: project_store.py _projects_file（get_agent_root_dir() / "projects.json"）。
+func projectsFile() string {
+	root := agentRootOverride
+	if root == "" {
+		root = workspace.AgentRootDir()
+	}
+	return filepath.Join(root, "projects.json")
+}
+
+// readDiskProjects 文件锁外读取（单进程文件锁语义由调用方保证；文件缺失/损坏返回空表）。
+// Python: project_store.py _read_disk_locked（:197-211）。
+func readDiskProjects(path string) []map[string]any {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return []map[string]any{}
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return []map[string]any{}
+	}
+	items, _ := doc["projects"].([]any)
+	out := []map[string]any{}
+	for _, item := range items {
+		if m, ok := item.(map[string]any); ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// writeDiskProjects 原子写回（tmp + rename；Python _write_disk_locked :233-247）。
+func writeDiskProjects(path string, projects []map[string]any) error {
+	data, err := json.MarshalIndent(map[string]any{"projects": projects}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := strings.TrimSuffix(path, filepath.Ext(path)) + ".json.tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// loadProjects 读缓存；cacheBust=true 强制读盘（跨进程同步场景）。
+// Python: project_store.py _load_cache（:267-305），含惰性迁移：
+// 缺 work_mode 的老项目推断并写回磁盘，保证磁盘 schema 统一。
+func loadProjects(cacheBust bool) []map[string]any {
+	if !cacheBust && projectsCache != nil {
+		return projectsCache
+	}
+	path := projectsFile()
+	raw := readDiskProjects(path)
+	changed := false
+	for _, p := range raw {
+		existingWm, _ := p["work_mode"].(string)
+		if supportedWorkModes[asciiLower(strings.TrimSpace(existingWm))] {
+			continue
+		}
+		p["work_mode"] = inferLegacyProjectWorkMode(p)
+		changed = true
+	}
+	if changed {
+		if err := writeDiskProjects(path, raw); err != nil {
+			logger.Warn(logger.ComponentAgentServer).Err(err).
+				Msg("Project 惰性迁移写回 projects.json 失败")
+		}
+	}
+	projectsCache = raw
+	return raw
+}
+
+// inferLegacyProjectWorkMode 旧项目记录推断 work_mode：有合法字段用之，否则回退 "work"。
+// Python: work_mode.py infer_legacy_project_work_mode。
+func inferLegacyProjectWorkMode(rawProject map[string]any) string {
+	return NormalizeWorkMode(rawProject["work_mode"], WorkModeWeb)
+}
+
+// projectFromDict dict → Project（对齐 Project.from_dict :150-168）。
+func projectFromDict(d map[string]any) Project {
+	gitRaw, _ := d["git"].(map[string]any)
+	git := map[string]any{}
+	for k, v := range gitRaw {
+		git[k] = v
+	}
+	return Project{
+		ProjectID:  stringFromAny(d["project_id"]),
+		Name:       stringFromAny(d["name"]),
+		ProjectDir: stringFromAny(d["project_dir"]),
+		Pinned:     boolFromAny(d["pinned"]),
+		PinOrder:   intFromAny(d["pin_order"]),
+		Hidden:     boolFromAny(d["hidden"]),
+		CreatedAt:  floatFromAny(d["created_at"]),
+		UpdatedAt:  floatFromAny(d["updated_at"]),
+		WorkMode:   inferLegacyProjectWorkMode(d),
+		Git:        git,
+	}
+}
 
 // stringFromAny any → string（nil 安全）。
 func stringFromAny(v any) string {

@@ -33,9 +33,6 @@ type ShellOperation interface {
 	ListTools() []*tool.ToolCard
 }
 
-// ShellOption Shell 操作选项函数
-type ShellOption func(*ShellOptions)
-
 // ShellOptions Shell 操作选项。
 // Python: execute_cmd 签名：command, cwd, timeout, environment, options, shell_type, grace。
 type ShellOptions struct {
@@ -59,12 +56,13 @@ type BaseShellOperation struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// ShellOption Shell 操作选项函数
+type ShellOption func(*ShellOptions)
 
 // ShellType Shell 类型枚举，决定执行命令时使用的解释器。
 type ShellType int
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// ShellTypeAuto 自动检测
 	ShellTypeAuto ShellType = 0
@@ -98,6 +96,7 @@ func (s ShellType) String() string {
 	}
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ParseShellType 把 shell 名称解析为枚举，无法识别时返回 ShellTypeAuto。
 func ParseShellType(s string) ShellType {
 	switch s {

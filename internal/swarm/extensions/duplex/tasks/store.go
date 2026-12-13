@@ -17,12 +17,6 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-// logComponent tasks 包日志组件。
-// Python 侧无对应实现：Python 用模块级 logging.getLogger。
-const logComponent = logger.ComponentCommon
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TaskStore 任务事实与幂等用户操作的 SQLite 记录。
 // 对齐 tasks/store.py:20-114 TaskStore。
 type TaskStore struct {
@@ -30,8 +24,111 @@ type TaskStore struct {
 	Path string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// sqlTxType 事务类型别名（duplex 包引用）。
+type sqlTxType = sql.Tx
 
+// Update 任务变更（跨包/测试使用）。
+func (s *TaskStore) Update(taskID string, change func(map[string]any)) (map[string]any, error) {
+	return s.update(taskID, change)
+}
+
+// ReadDirect 轻量直读（不开写事务；对齐 Python sqlite 直读语义）。
+// Python 侧无对应实现：Python transaction 读与 Go 等价，但 Go _txlock=immediate
+// 使读也取写锁，轮询场景需无锁读避免与派发事务互相饥饿（偏差 O-8 spec 登记）。
+func (s *TaskStore) ReadDirect(taskID string, owner, session any) (map[string]any, error) {
+	db, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	row := db.QueryRow("SELECT owner, session, body FROM managed_tasks WHERE id=?", taskID)
+	var rowOwner, rowSession, body string
+	if err := row.Scan(&rowOwner, &rowSession, &body); err != nil {
+		return nil, errors.New("Task not found in this conversation")
+	}
+	if owner != nil && rowOwner != owner.(string) {
+		return nil, errors.New("Task not found in this conversation")
+	}
+	if session != nil && rowSession != session.(string) {
+		return nil, errors.New("Task not found in this conversation")
+	}
+	var task map[string]any
+	if err := json.Unmarshal([]byte(body), &task); err != nil {
+		return nil, err
+	}
+	return task, nil
+}
+
+// RowsDirect 轻量直读列表（不开写事务；偏差 O-8 同 ReadDirect）。
+func (s *TaskStore) RowsDirect(owner, session any) ([]map[string]any, error) {
+	db, err := s.open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = db.Close() }()
+	var rows *sql.Rows
+	if owner == nil {
+		rows, err = db.Query("SELECT body FROM managed_tasks ORDER BY rowid")
+	} else {
+		rows, err = db.Query(
+			"SELECT body FROM managed_tasks WHERE owner=? AND session=? ORDER BY rowid",
+			owner.(string), session.(string))
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	tasks := []map[string]any{}
+	for rows.Next() {
+		var body string
+		if err := rows.Scan(&body); err != nil {
+			return nil, err
+		}
+		var task map[string]any
+		if err := json.Unmarshal([]byte(body), &task); err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, rows.Err()
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent tasks 包日志组件。
+// Python 侧无对应实现：Python 用模块级 logging.getLogger。
+const logComponent = logger.ComponentCommon
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var _ = fmt.Sprintf
+
+// ──────────────────────────── 导出包装（跨包只读/事务入口） ────────────────────────────
+
+// Transaction 事务入口（task_adapter/bridge 跨包使用）。
+// Python 侧无对应实现：Python 同包直接用 contextmanager。
+func (s *TaskStore) Transaction(fn func(tx *sql.Tx) error) error { return s.transaction(fn) }
+
+// Rows 作用域读取（跨包使用）。
+func (s *TaskStore) Rows(tx *sql.Tx, owner, session any) ([]map[string]any, error) {
+	return txRows(tx, owner, session)
+}
+
+// Read 单任务读取（跨包使用）。
+func (s *TaskStore) Read(taskID string, owner, session any) (map[string]any, error) {
+	return s.read(taskID, owner, session)
+}
+
+// GetInTx 事务内读取（bridge 使用）。
+func (s *TaskStore) GetInTx(tx *sql.Tx, taskID string) (map[string]any, error) {
+	return txGet(tx, taskID, nil, nil)
+}
+
+// ReplayInTx 事务内命令重放（bridge 使用）。
+func (s *TaskStore) ReplayInTx(tx *sql.Tx, owner, session, commandID string, request any) (map[string]any, string, error) {
+	return txReplay(tx, owner, session, commandID, request)
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // TaskDatabase 默认账本路径：<agent 根目录>/voice-agent-tasks.sqlite。
 // 对齐 tasks/store.py:10-13 task_database（get_agent_root_dir → workspace 根目录）。
 func TaskDatabase() string {
@@ -109,6 +206,10 @@ func (s *TaskStore) transaction(fn func(db *sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// TxPut 导出写入口（集成测试与 bridge 使用）。
+func TxPut(db *sql.Tx, task map[string]any) error { return txPut(db, task) }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // txGet 读取单条任务体；owner/session 用于作用域校验。
 // 对齐 tasks/store.py:51-62 get（静态方法 → Go 包内函数）。
 func txGet(db *sql.Tx, taskID string, owner, session any) (map[string]any, error) {
@@ -259,8 +360,6 @@ func (s *TaskStore) update(taskID string, change func(map[string]any)) (map[stri
 	return task, err
 }
 
-// ──────────────────────────── 非导出辅助 ────────────────────────────
-
 // sha256Hex 摘要。
 // Python 侧无对应实现：hashlib 调用等价。
 func sha256Hex(value string) string {
@@ -302,103 +401,3 @@ func mkdirParent(path string) error {
 	}
 	return os.MkdirAll(dir, 0o755)
 }
-
-var _ = fmt.Sprintf
-
-// ──────────────────────────── 导出包装（跨包只读/事务入口） ────────────────────────────
-
-// Transaction 事务入口（task_adapter/bridge 跨包使用）。
-// Python 侧无对应实现：Python 同包直接用 contextmanager。
-func (s *TaskStore) Transaction(fn func(tx *sql.Tx) error) error { return s.transaction(fn) }
-
-// Rows 作用域读取（跨包使用）。
-func (s *TaskStore) Rows(tx *sql.Tx, owner, session any) ([]map[string]any, error) {
-	return txRows(tx, owner, session)
-}
-
-// Read 单任务读取（跨包使用）。
-func (s *TaskStore) Read(taskID string, owner, session any) (map[string]any, error) {
-	return s.read(taskID, owner, session)
-}
-
-// GetInTx 事务内读取（bridge 使用）。
-func (s *TaskStore) GetInTx(tx *sql.Tx, taskID string) (map[string]any, error) {
-	return txGet(tx, taskID, nil, nil)
-}
-
-// ReplayInTx 事务内命令重放（bridge 使用）。
-func (s *TaskStore) ReplayInTx(tx *sql.Tx, owner, session, commandID string, request any) (map[string]any, string, error) {
-	return txReplay(tx, owner, session, commandID, request)
-}
-
-// sqlTxType 事务类型别名（duplex 包引用）。
-type sqlTxType = sql.Tx
-
-// Update 任务变更（跨包/测试使用）。
-func (s *TaskStore) Update(taskID string, change func(map[string]any)) (map[string]any, error) {
-	return s.update(taskID, change)
-}
-
-// ReadDirect 轻量直读（不开写事务；对齐 Python sqlite 直读语义）。
-// Python 侧无对应实现：Python transaction 读与 Go 等价，但 Go _txlock=immediate
-// 使读也取写锁，轮询场景需无锁读避免与派发事务互相饥饿（偏差 O-8 spec 登记）。
-func (s *TaskStore) ReadDirect(taskID string, owner, session any) (map[string]any, error) {
-	db, err := s.open()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = db.Close() }()
-	row := db.QueryRow("SELECT owner, session, body FROM managed_tasks WHERE id=?", taskID)
-	var rowOwner, rowSession, body string
-	if err := row.Scan(&rowOwner, &rowSession, &body); err != nil {
-		return nil, errors.New("Task not found in this conversation")
-	}
-	if owner != nil && rowOwner != owner.(string) {
-		return nil, errors.New("Task not found in this conversation")
-	}
-	if session != nil && rowSession != session.(string) {
-		return nil, errors.New("Task not found in this conversation")
-	}
-	var task map[string]any
-	if err := json.Unmarshal([]byte(body), &task); err != nil {
-		return nil, err
-	}
-	return task, nil
-}
-
-// RowsDirect 轻量直读列表（不开写事务；偏差 O-8 同 ReadDirect）。
-func (s *TaskStore) RowsDirect(owner, session any) ([]map[string]any, error) {
-	db, err := s.open()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = db.Close() }()
-	var rows *sql.Rows
-	if owner == nil {
-		rows, err = db.Query("SELECT body FROM managed_tasks ORDER BY rowid")
-	} else {
-		rows, err = db.Query(
-			"SELECT body FROM managed_tasks WHERE owner=? AND session=? ORDER BY rowid",
-			owner.(string), session.(string))
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	tasks := []map[string]any{}
-	for rows.Next() {
-		var body string
-		if err := rows.Scan(&body); err != nil {
-			return nil, err
-		}
-		var task map[string]any
-		if err := json.Unmarshal([]byte(body), &task); err != nil {
-			return nil, err
-		}
-		tasks = append(tasks, task)
-	}
-	return tasks, rows.Err()
-}
-
-// TxPut 导出写入口（集成测试与 bridge 使用）。
-func TxPut(db *sql.Tx, task map[string]any) error { return txPut(db, task) }

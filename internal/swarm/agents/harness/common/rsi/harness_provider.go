@@ -29,19 +29,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// stateFile 引擎状态文件名。
-	stateFile = "single_harness_state.yaml"
-	// reportFile 引擎报告文件名。
-	reportFile = "single_harness_report.yaml"
-	// providerRunDir 运行目录名。
-	providerRunDir = "run"
-	// defaultConfigPath 缺省编排器配置相对路径。
-	defaultConfigPath = "config/harness_orchestrator.yaml"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // HarnessProvider 生产 Harness 引擎 provider。
 type HarnessProvider struct {
 	tasksRoot string
@@ -64,10 +51,24 @@ type snapshotEntry struct {
 	data  map[string]any
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // HarnessProviderOption provider 构造选项（对齐 Python provider_factory 的
 // harness_provider 可注入语义：调用方注入实例即替换默认构造）。
 type HarnessProviderOption func(*HarnessProvider)
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// stateFile 引擎状态文件名。
+	stateFile = "single_harness_state.yaml"
+	// reportFile 引擎报告文件名。
+	reportFile = "single_harness_report.yaml"
+	// providerRunDir 运行目录名。
+	providerRunDir = "run"
+	// defaultConfigPath 缺省编排器配置相对路径。
+	defaultConfigPath = "config/harness_orchestrator.yaml"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WithOrchestrator 注入预构造编排器（测试缝，优先级最高；Run 优先使用注入值，
 // 不再经 buildConfig 走配置路径构造）。
 func WithOrchestrator(o *singleharness.SingleHarnessIterativeOptimizationOrchestrator) HarnessProviderOption {
@@ -97,8 +98,6 @@ func (p *HarnessProvider) SupportsResume() bool { return true }
 
 // SupportsTerminate 无 terminate hook（worker 以取消 runner 的方式停止）。
 func (p *HarnessProvider) SupportsTerminate() bool { return false }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // EngineValidateInput 引擎 load_cases 真校验（web §5.2 共享入口）。
 func EngineValidateInput(datasetPath *string) map[string]any {
@@ -433,6 +432,7 @@ func (p *HarnessProvider) run(ctx context.Context, request HarnessEngineRequest,
 	return p.resultFromState(request.TaskID)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // taskIDString 提取请求任务 ID（可读性助手）。
 func taskIDString(request HarnessEngineRequest) string { return request.TaskID }
 
@@ -865,8 +865,6 @@ func (p *HarnessProvider) artifactIndex(taskID string, state map[string]any) []*
 	}
 	return refs
 }
-
-// ──────────────────────────── 模块级助手 ────────────────────────────
 
 // validateDatasetPath 归一 + 引擎 load_cases 校验（对齐 engine_validate_input 主体）。
 func validateDatasetPath(path string) ([]map[string]any, error) {

@@ -16,10 +16,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// skillGetter 返回会话可见技能视图；session 为 nil 时由 rail 退化为当前加载集合。
-// Python: get_skills=lambda session=None: rail.get_skills_for_session(session)
-type skillGetter func(sess sessioninterfaces.SessionFacade) []*skillpkg.Skill
-
 // SkillTool 查看特定技能内容的工具。
 // 通过 SysOperation.Fs().ReadFile() 读取技能目录下的指定文件（默认 SKILL.md），
 // 通过 getSkills 回调查找技能。
@@ -38,8 +34,12 @@ type SkillTool struct {
 	enableReadImageMultimodal func() bool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// skillGetter 返回会话可见技能视图；session 为 nil 时由 rail 退化为当前加载集合。
+// Python: get_skills=lambda session=None: rail.get_skills_for_session(session)
+type skillGetter func(sess sessioninterfaces.SessionFacade) []*skillpkg.Skill
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// logComponent 日志组件标识
 	logComponent = logger.ComponentAgentCore
@@ -67,7 +67,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSkillTool 创建 SkillTool 实例。
 // Python: SkillTool.__init__(operation, get_skills, language, agent_id,
 // multimodal_skill_mode, enable_read_image_multimodal) (skill_tool.py:337-361)
@@ -205,6 +204,7 @@ func (t *SkillTool) Invoke(ctx context.Context, inputs map[string]any, opts ...t
 	return map[string]any{"success": true, "data": data}, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // applySkillToolMarkdownImagesHint 剥离旧提示后按媒体类型前置提示（最多一次）。
 // Python: apply_skill_tool_markdown_images_hint (skill_tool.py:68-86)
 func applySkillToolMarkdownImagesHint(body string, enableReadImageMultimodal bool) string {

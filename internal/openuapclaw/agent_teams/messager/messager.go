@@ -9,10 +9,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// MessagerHandler 消息处理回调函数类型。
-// Python: MessagerHandler = Callable[[EventMessage], Awaitable[None]]
-type MessagerHandler func(ctx context.Context, msg *events.EventMessage) error
-
 // EventListenerHandle 事件监听器句柄，用于移除监听器时的身份识别。
 // Go 中函数类型不可直接比较（==），故用递增 ID 实现引用相等语义，
 // 对齐 Python list.remove(handler) 的行为。
@@ -45,8 +41,12 @@ type Messager interface {
 	UnregisterDirectMessageHandler(ctx context.Context) error
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// MessagerHandler 消息处理回调函数类型。
+// Python: MessagerHandler = Callable[[EventMessage], Awaitable[None]]
+type MessagerHandler func(ctx context.Context, msg *events.EventMessage) error
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// eventListenerSeq 全局监听器 ID 序列
 	eventListenerSeq uint64
@@ -63,7 +63,6 @@ func (h *EventListenerHandle) ID() uint64 {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewEventListenerHandle 创建带唯一 ID 的监听器句柄。
 // Go 中函数类型不可直接比较（==），故用递增 ID 实现引用相等语义，
 // 对齐 Python list.remove(handler) 的行为。

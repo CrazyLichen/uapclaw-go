@@ -39,84 +39,43 @@ type TaskBoardHandler struct {
 	BaseCoordinationHandler
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewTaskBoardHandler 创建 TaskBoardHandler 实例。
-// Python: TaskBoardHandler.__init__
-func NewTaskBoardHandler(
-	host types.DispatcherHost,
-	bp types.DispatcherBlueprint,
-	inf types.DispatcherInfra,
-	pollCtrl types.PollController,
-) *TaskBoardHandler {
-	return &TaskBoardHandler{
-		BaseCoordinationHandler: NewBaseCoordinationHandler(host, bp, inf, pollCtrl),
-	}
+// taskSummaryLike TaskSummary 的 TaskLike 适配（leader 看板行）。
+type taskSummaryLike struct {
+	s *tools.TaskSummary
 }
 
-// GetCallbacks 返回 event_key → 回调方法注册表。
-// Python: TaskBoardHandler.EVENT_METHOD_MAP / get_callbacks
-func (h *TaskBoardHandler) GetCallbacks() map[string]types.EventCallbackFunc {
-	return map[string]types.EventCallbackFunc{
-		// F_69 首启一次性板面普查（inner，kernel 入队）。
-		string(types.InnerEventTypeInitialPollTask): h.OnInitialTaskPoll,
-		// 定向所有权变更：steer 受影响成员。
-		events.TeamEventTaskClaimed:   h.OnTaskClaimed,
-		events.TeamEventTaskRevoked:   h.OnTaskRevoked,
-		events.TeamEventTaskCancelled: h.OnTaskCancelled,
-		events.TeamEventTaskUpdated:   h.OnTaskUpdated,
-		// verify 闸（F_59）：提交指向 reviewers，结论指向作者。
-		events.TeamEventTaskSubmittedForReview: h.OnTaskSubmittedForReview,
-		events.TeamEventTaskVerified:           h.OnTaskVerified,
-		events.TeamEventTaskRevisionRequested:  h.OnTaskRevisionRequested,
-		// 看板巡视（nudge idle agent / leader 观察）。
-		events.TeamEventTaskCreated:      h.OnTaskBoardEvent,
-		events.TeamEventTaskPlanRequest:  h.OnTaskBoardEvent,
-		events.TeamEventTaskPlanResponse: h.OnTaskPlanDecision,
-		// scheduled 任务开始执行——leader 观察之；teammate 不被 nudge
-		//（已启动的任务既非 pending 也非可认领，不扩大可认领池）。
-		events.TeamEventTaskStarted:   h.OnTaskBoardEvent,
-		events.TeamEventTaskCompleted: h.OnTaskBoardEvent,
-		events.TeamEventTaskUnblocked: h.OnTaskBoardEvent,
-		events.TeamEventTaskReleased:  h.OnTaskBoardEvent,
-	}
+func (a taskSummaryLike) TaskID() string { return a.s.TaskID }
+func (a taskSummaryLike) Status() string { return a.s.Status }
+func (a taskSummaryLike) Title() string  { return a.s.Title }
+func (a taskSummaryLike) Content() string {
+	// leader 行 with_content=false，正文不被消费；上游 summary 无正文列。
+	return ""
 }
+func (a taskSummaryLike) Assignee() string { return a.s.Assignee }
+func (a taskSummaryLike) UpdatedAtMs() *int64 {
+	// 上游 render_task_line 的 now_ms 由任务行 updated_at 计算；摘要视图未带
+	// 时间戳（list_tasks_with_deps 无该列），nil → FormatTimeContext 兜底。
+	return nil
+}
+
+// taskBaseLike TeamTaskBase 的 TaskLike 适配（teammate 看板行）。
+type taskBaseLike struct {
+	t *database.TeamTaskBase
+}
+
+func (a taskBaseLike) TaskID() string  { return a.t.TaskID }
+func (a taskBaseLike) Status() string  { return a.t.Status }
+func (a taskBaseLike) Title() string   { return a.t.Title }
+func (a taskBaseLike) Content() string { return a.t.Content }
+func (a taskBaseLike) Assignee() string {
+	if a.t.Assignee != nil {
+		return *a.t.Assignee
+	}
+	return ""
+}
+func (a taskBaseLike) UpdatedAtMs() *int64 { return nil }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
-// teammateNudgeEvents 能**扩大**可认领池的看板事件：新 pending 任务出现
-// （TASK_CREATED）、阻塞任务的依赖清空翻回 pending（TASK_UNBLOCKED）、被认领
-// 的任务 reset 回 pending 重进池（TASK_RELEASED）。其他看板迁移都不会新增可
-// 处理的工作——TASK_UPDATED 只编辑既有 pending/blocked 任务的正文，
-// TASK_COMPLETED / TASK_CANCELLED 移除任务，TASK_CLAIMED / plan request 缩小
-// 或预留池。所以 idle teammate 只被这三类唤醒；其余看板事件只会烧掉一轮去重
-// 扫一张没变的可认领集。leader 豁免（OnTaskBoardEvent 分化）：leader 持有板
-// 面级决策权，必须观察每一次迁移。
-// Python: TaskBoardHandler._TEAMMATE_NUDGE_EVENTS (task_board.py L66-78)
-var teammateNudgeEvents = map[string]bool{
-	events.TeamEventTaskCreated:   true,
-	events.TeamEventTaskUnblocked: true,
-	events.TeamEventTaskReleased:  true,
-}
-
-// leaderCompletionEvents 对 leader 意味着「一张任务刚完成」：这类事件的
-// leader nudge 以该任务的完成摘要先行（F_120）。
-// Python: TaskBoardHandler._LEADER_COMPLETION_EVENTS (task_board.py L80-82)
-var leaderCompletionEvents = map[string]bool{
-	events.TeamEventTaskCompleted: true,
-	events.TeamEventTaskVerified:  true,
-}
-
-// leaderQuietEvents 从 leader 视角看只是「进度」的看板事件（F_121），不唤醒：
-// 认领、启动、提交评审、返工请求都不需要 leader 决策。
-// Python: TaskBoardHandler._LEADER_QUIET_EVENTS (task_board.py L92-100)
-var leaderQuietEvents = map[string]bool{
-	events.TeamEventTaskClaimed:            true,
-	events.TeamEventTaskStarted:            true,
-	events.TeamEventTaskSubmittedForReview: true,
-	events.TeamEventTaskRevisionRequested:  true,
-}
-
 // 基类 i18n 键：autonomous 模式下有可认领池，撤回/取消后指引成员回看板找活。
 // scheduled 变体覆写（无池：等下一次指派，见 scheduled_task_board.go）。
 // Python: TaskBoardHandler._REVOKED_FROM_SELF_KEY / _CANCELLED_TO_SELF_KEY
@@ -692,6 +651,83 @@ func (h *TaskBoardHandler) nudgeIdleAgent(ctx context.Context, memberName string
 	}
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// teammateNudgeEvents 能**扩大**可认领池的看板事件：新 pending 任务出现
+// （TASK_CREATED）、阻塞任务的依赖清空翻回 pending（TASK_UNBLOCKED）、被认领
+// 的任务 reset 回 pending 重进池（TASK_RELEASED）。其他看板迁移都不会新增可
+// 处理的工作——TASK_UPDATED 只编辑既有 pending/blocked 任务的正文，
+// TASK_COMPLETED / TASK_CANCELLED 移除任务，TASK_CLAIMED / plan request 缩小
+// 或预留池。所以 idle teammate 只被这三类唤醒；其余看板事件只会烧掉一轮去重
+// 扫一张没变的可认领集。leader 豁免（OnTaskBoardEvent 分化）：leader 持有板
+// 面级决策权，必须观察每一次迁移。
+// Python: TaskBoardHandler._TEAMMATE_NUDGE_EVENTS (task_board.py L66-78)
+var teammateNudgeEvents = map[string]bool{
+	events.TeamEventTaskCreated:   true,
+	events.TeamEventTaskUnblocked: true,
+	events.TeamEventTaskReleased:  true,
+}
+
+// leaderCompletionEvents 对 leader 意味着「一张任务刚完成」：这类事件的
+// leader nudge 以该任务的完成摘要先行（F_120）。
+// Python: TaskBoardHandler._LEADER_COMPLETION_EVENTS (task_board.py L80-82)
+var leaderCompletionEvents = map[string]bool{
+	events.TeamEventTaskCompleted: true,
+	events.TeamEventTaskVerified:  true,
+}
+
+// leaderQuietEvents 从 leader 视角看只是「进度」的看板事件（F_121），不唤醒：
+// 认领、启动、提交评审、返工请求都不需要 leader 决策。
+// Python: TaskBoardHandler._LEADER_QUIET_EVENTS (task_board.py L92-100)
+var leaderQuietEvents = map[string]bool{
+	events.TeamEventTaskClaimed:            true,
+	events.TeamEventTaskStarted:            true,
+	events.TeamEventTaskSubmittedForReview: true,
+	events.TeamEventTaskRevisionRequested:  true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewTaskBoardHandler 创建 TaskBoardHandler 实例。
+// Python: TaskBoardHandler.__init__
+func NewTaskBoardHandler(
+	host types.DispatcherHost,
+	bp types.DispatcherBlueprint,
+	inf types.DispatcherInfra,
+	pollCtrl types.PollController,
+) *TaskBoardHandler {
+	return &TaskBoardHandler{
+		BaseCoordinationHandler: NewBaseCoordinationHandler(host, bp, inf, pollCtrl),
+	}
+}
+
+// GetCallbacks 返回 event_key → 回调方法注册表。
+// Python: TaskBoardHandler.EVENT_METHOD_MAP / get_callbacks
+func (h *TaskBoardHandler) GetCallbacks() map[string]types.EventCallbackFunc {
+	return map[string]types.EventCallbackFunc{
+		// F_69 首启一次性板面普查（inner，kernel 入队）。
+		string(types.InnerEventTypeInitialPollTask): h.OnInitialTaskPoll,
+		// 定向所有权变更：steer 受影响成员。
+		events.TeamEventTaskClaimed:   h.OnTaskClaimed,
+		events.TeamEventTaskRevoked:   h.OnTaskRevoked,
+		events.TeamEventTaskCancelled: h.OnTaskCancelled,
+		events.TeamEventTaskUpdated:   h.OnTaskUpdated,
+		// verify 闸（F_59）：提交指向 reviewers，结论指向作者。
+		events.TeamEventTaskSubmittedForReview: h.OnTaskSubmittedForReview,
+		events.TeamEventTaskVerified:           h.OnTaskVerified,
+		events.TeamEventTaskRevisionRequested:  h.OnTaskRevisionRequested,
+		// 看板巡视（nudge idle agent / leader 观察）。
+		events.TeamEventTaskCreated:      h.OnTaskBoardEvent,
+		events.TeamEventTaskPlanRequest:  h.OnTaskBoardEvent,
+		events.TeamEventTaskPlanResponse: h.OnTaskPlanDecision,
+		// scheduled 任务开始执行——leader 观察之；teammate 不被 nudge
+		//（已启动的任务既非 pending 也非可认领，不扩大可认领池）。
+		events.TeamEventTaskStarted:   h.OnTaskBoardEvent,
+		events.TeamEventTaskCompleted: h.OnTaskBoardEvent,
+		events.TeamEventTaskUnblocked: h.OnTaskBoardEvent,
+		events.TeamEventTaskReleased:  h.OnTaskBoardEvent,
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // justCompletedBlock 为 leader nudge 背后的任务渲染「刚完成」行（F_120）。
 // 一条 headline、带完成摘要的任务行，以及——当还有更多可读（完成备注，或
 // 截断的摘要）——view_task(action='note') 提示。未指名已完成任务时为空。
@@ -770,42 +806,6 @@ func memberInList(reviewers []string, member string) bool {
 	}
 	return false
 }
-
-// taskSummaryLike TaskSummary 的 TaskLike 适配（leader 看板行）。
-type taskSummaryLike struct {
-	s *tools.TaskSummary
-}
-
-func (a taskSummaryLike) TaskID() string { return a.s.TaskID }
-func (a taskSummaryLike) Status() string { return a.s.Status }
-func (a taskSummaryLike) Title() string  { return a.s.Title }
-func (a taskSummaryLike) Content() string {
-	// leader 行 with_content=false，正文不被消费；上游 summary 无正文列。
-	return ""
-}
-func (a taskSummaryLike) Assignee() string { return a.s.Assignee }
-func (a taskSummaryLike) UpdatedAtMs() *int64 {
-	// 上游 render_task_line 的 now_ms 由任务行 updated_at 计算；摘要视图未带
-	// 时间戳（list_tasks_with_deps 无该列），nil → FormatTimeContext 兜底。
-	return nil
-}
-
-// taskBaseLike TeamTaskBase 的 TaskLike 适配（teammate 看板行）。
-type taskBaseLike struct {
-	t *database.TeamTaskBase
-}
-
-func (a taskBaseLike) TaskID() string  { return a.t.TaskID }
-func (a taskBaseLike) Status() string  { return a.t.Status }
-func (a taskBaseLike) Title() string   { return a.t.Title }
-func (a taskBaseLike) Content() string { return a.t.Content }
-func (a taskBaseLike) Assignee() string {
-	if a.t.Assignee != nil {
-		return *a.t.Assignee
-	}
-	return ""
-}
-func (a taskBaseLike) UpdatedAtMs() *int64 { return nil }
 
 // renderTaskAssignedToSelf 渲染任务分配通知内容。
 // 对齐 Python on_task_claimed（task_board.py L81-110）：human-agent 用

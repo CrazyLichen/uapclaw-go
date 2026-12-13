@@ -17,11 +17,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// TaskIDPrefix 任务 ID 前缀（Python TASK_ID_PREFIX）。
-const TaskIDPrefix = "rsi-"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // Tokens §3.4 token 明细。
 type Tokens struct {
 	// Input 输入 token 数。
@@ -331,17 +326,6 @@ func (n RsiTreeNode) ToDict() map[string]any {
 	return payload
 }
 
-// FromTreeNodeDict 对齐 Python RsiTreeNode.from_dict：已知键才收入。
-func FromTreeNodeDict(data map[string]any) RsiTreeNode {
-	node := RsiTreeNode{}
-	payload, err := json.Marshal(data)
-	if err != nil {
-		return node
-	}
-	_ = json.Unmarshal(payload, &node)
-	return node
-}
-
 // RsiArtifactFile RsiArtifactService.locate 出参（内部 v3 §4.5）。
 type RsiArtifactFile struct {
 	// Path 文件路径。
@@ -353,9 +337,21 @@ type RsiArtifactFile struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // TaskStatus 任务状态全集（web §3.3）。
 type TaskStatus string
+
+// Scenario 场景枚举（成员完整保留——规则 9.2.4；本批只消费 HARNESS 轨）。
+type Scenario string
+
+// ArtifactType 产物类型枚举（成员完整保留）。
+type ArtifactType string
+
+// ArtifactKind 产物种类枚举。
+type ArtifactKind string
+
+// ──────────────────────────── 常量 ────────────────────────────
+// TaskIDPrefix 任务 ID 前缀（Python TASK_ID_PREFIX）。
+const TaskIDPrefix = "rsi-"
 
 const (
 	// TaskStatusCreated 已创建。
@@ -374,14 +370,6 @@ const (
 	TaskStatusTerminated TaskStatus = "TERMINATED"
 )
 
-// TerminalSet 终态集合（对齐 Python TaskStatus.terminal()）。
-func TerminalSet() map[TaskStatus]bool {
-	return map[TaskStatus]bool{TaskStatusCompleted: true, TaskStatusFailed: true, TaskStatusTerminated: true}
-}
-
-// Scenario 场景枚举（成员完整保留——规则 9.2.4；本批只消费 HARNESS 轨）。
-type Scenario string
-
 const (
 	// ScenarioHarness HARNESS 场景。
 	ScenarioHarness Scenario = "HARNESS"
@@ -389,18 +377,12 @@ const (
 	ScenarioArtifact Scenario = "ARTIFACT"
 )
 
-// ArtifactType 产物类型枚举（成员完整保留）。
-type ArtifactType string
-
 const (
 	// ArtifactTypePaper PAPER（真身随 17.5）。
 	ArtifactTypePaper ArtifactType = "PAPER"
 	// ArtifactTypeProgram PROGRAM（真身随 17.3）。
 	ArtifactTypeProgram ArtifactType = "PROGRAM"
 )
-
-// ArtifactKind 产物种类枚举。
-type ArtifactKind string
 
 const (
 	// ArtifactKindHarnessPlugin harness 插件包。
@@ -410,6 +392,21 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// FromTreeNodeDict 对齐 Python RsiTreeNode.from_dict：已知键才收入。
+func FromTreeNodeDict(data map[string]any) RsiTreeNode {
+	node := RsiTreeNode{}
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return node
+	}
+	_ = json.Unmarshal(payload, &node)
+	return node
+}
+
+// TerminalSet 终态集合（对齐 Python TaskStatus.terminal()）。
+func TerminalSet() map[TaskStatus]bool {
+	return map[TaskStatus]bool{TaskStatusCompleted: true, TaskStatusFailed: true, TaskStatusTerminated: true}
+}
 
 // GenerateTaskID 生成 “rsi-<uuid8>“ 任务 ID（内部 v3 §4.1）。
 func GenerateTaskID() string {
@@ -422,7 +419,6 @@ func UtcnowISO() string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newUUID8 生成 8 位 hex 随机段（对齐 uuid.uuid4().hex[:8]）。
 func newUUID8() string {
 	var b [4]byte

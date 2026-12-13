@@ -18,16 +18,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// QueuedSessionInput 已绑定活跃轮的补充输入队列条目（别名）。
-// 本体定义在 harness/schema/interaction.go（SDK controller 与 BoundaryGuard
-// 直接消费该条目，Go 包边界要求类型居于两者共同依赖侧；归属偏差 D-25.6-s1）。
-type QueuedSessionInput = hschema.QueuedSessionInput
-
-// NewQueuedSessionInput 构造边界信号就绪的条目（别名转发）。
-func NewQueuedSessionInput(query, requestID string) *QueuedSessionInput {
-	return hschema.NewQueuedSessionInput(query, requestID)
-}
-
 // EnqueueBoundOptions EnqueueBoundSessionInput 的调用参数。
 // Python: enqueue_bound_session_input(instance, target_round, request, sdk_request, *, media_items)
 type EnqueueBoundOptions struct {
@@ -45,6 +35,31 @@ type EnqueueBoundOptions struct {
 	// ExecutionLookup 按 execution_id 查账本（nil 时跳过执行复核；生产由
 	// 门面装配注入——SetSessionInputExecutionLookup）
 	ExecutionLookup func(executionID string) *sessionpkg.SessionExecutionHandle
+}
+
+// SessionInputBoundaryGuard 在记忆等输入观察者之前剔除失败的发布。
+// Python: session_input.py SessionInputBoundaryGuard（priority=1000）
+//
+// Go 偏差 D-25.6-s3：steering 队列元素是 string（Python 是对象 part），
+// 失败条目在入队前已被 fail-fast 拦截（永不入队），本 rail 作为防线
+// 依 Ledger 逐条核验 display 文本对应的条目状态：失败的 part 被剔除，
+// 其余按原顺序放行。
+type SessionInputBoundaryGuard struct {
+	agentinterfaces.BaseRail
+	// ledger 在途条目账本（deliver 链入队时登记，边界收尾后清理）
+	ledger *SessionInputLedger
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// QueuedSessionInput 已绑定活跃轮的补充输入队列条目（别名）。
+// 本体定义在 harness/schema/interaction.go（SDK controller 与 BoundaryGuard
+// 直接消费该条目，Go 包边界要求类型居于两者共同依赖侧；归属偏差 D-25.6-s1）。
+type QueuedSessionInput = hschema.QueuedSessionInput
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewQueuedSessionInput 构造边界信号就绪的条目（别名转发）。
+func NewQueuedSessionInput(query, requestID string) *QueuedSessionInput {
+	return hschema.NewQueuedSessionInput(query, requestID)
 }
 
 // EnqueueBoundSessionInput 同步校验并入队活跃轮的 steering queue。
@@ -136,45 +151,6 @@ func EnqueueBoundSessionInput(opts EnqueueBoundOptions) (*QueuedSessionInput, er
 	return entry, nil
 }
 
-// adapter 不能 import swarm/runtime，常量值逐字对齐 _jiuwenswarm_cross_session）。
-// requestParamsOf 取请求 params（nil 安全；Params 是延迟解析的 RawMessage）。
-// Python: request.params 直接字典访问。
-// [Go 扩展] swarm/runtime 已有 parseRequestParams，但 server/adapter 直接
-// import swarm/runtime 会成环（runtime→server/runtime→adapter），此处内联
-// 同语义实现（nil/空/坏 JSON → 空表）。
-func requestParamsOf(req *schema.AgentRequest) map[string]any {
-	return schema.ParseRequestParams(req)
-}
-
-// requestIDOf 取请求信封 id（nil 安全）。
-func requestIDOf(req *schema.AgentRequest) string {
-	if req == nil {
-		return ""
-	}
-	return req.RequestID
-}
-
-// sessionIDOf 取请求会话标识（nil 安全）。
-func sessionIDOf(req *schema.AgentRequest) string {
-	if req == nil || req.SessionID == nil {
-		return ""
-	}
-	return strings.TrimSpace(*req.SessionID)
-}
-
-// SessionInputBoundaryGuard 在记忆等输入观察者之前剔除失败的发布。
-// Python: session_input.py SessionInputBoundaryGuard（priority=1000）
-//
-// Go 偏差 D-25.6-s3：steering 队列元素是 string（Python 是对象 part），
-// 失败条目在入队前已被 fail-fast 拦截（永不入队），本 rail 作为防线
-// 依 Ledger 逐条核验 display 文本对应的条目状态：失败的 part 被剔除，
-// 其余按原顺序放行。
-type SessionInputBoundaryGuard struct {
-	agentinterfaces.BaseRail
-	// ledger 在途条目账本（deliver 链入队时登记，边界收尾后清理）
-	ledger *SessionInputLedger
-}
-
 // NewSessionInputBoundaryGuard 创建边界守卫（默认优先级 1000）。
 func NewSessionInputBoundaryGuard(ledger *SessionInputLedger) *SessionInputBoundaryGuard {
 	return &SessionInputBoundaryGuard{BaseRail: *agentinterfaces.NewBaseRail(), ledger: ledger}
@@ -213,4 +189,31 @@ func (g *SessionInputBoundaryGuard) GetCallbacks() map[agentinterfaces.AgentCall
 			return g.OnUserMessage(ctx, railCtx.(*agentinterfaces.AgentCallbackContext))
 		},
 	))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// adapter 不能 import swarm/runtime，常量值逐字对齐 _jiuwenswarm_cross_session）。
+// requestParamsOf 取请求 params（nil 安全；Params 是延迟解析的 RawMessage）。
+// Python: request.params 直接字典访问。
+// [Go 扩展] swarm/runtime 已有 parseRequestParams，但 server/adapter 直接
+// import swarm/runtime 会成环（runtime→server/runtime→adapter），此处内联
+// 同语义实现（nil/空/坏 JSON → 空表）。
+func requestParamsOf(req *schema.AgentRequest) map[string]any {
+	return schema.ParseRequestParams(req)
+}
+
+// requestIDOf 取请求信封 id（nil 安全）。
+func requestIDOf(req *schema.AgentRequest) string {
+	if req == nil {
+		return ""
+	}
+	return req.RequestID
+}
+
+// sessionIDOf 取请求会话标识（nil 安全）。
+func sessionIDOf(req *schema.AgentRequest) string {
+	if req == nil || req.SessionID == nil {
+		return ""
+	}
+	return strings.TrimSpace(*req.SessionID)
 }

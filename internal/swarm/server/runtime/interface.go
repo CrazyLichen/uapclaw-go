@@ -31,13 +31,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// agentRuntimeHandle 门面需要的 Runtime 能力（与 AgentRuntimeHandle 同形）。
-//
-// 上游 interface.py 的门面对 Runtime 只用到 coordinator 相关能力（账本登记、
-// 取消、关协调器、活跃判定），没有一处需要 Runtime 的完整方法面。Go 侧用窄接口
-// 代替 *swruntime.AgentRuntime，使本文件不 import swarm/runtime 的具体类型。
-type agentRuntimeHandle = AgentRuntimeHandle
-
 // UapClawSwarm Agent 统一门面。
 // 提供：SDK 适配器路由、统一对外 API、公共编排
 // （session 队列、Skills 路由、heartbeat、流式包装）。
@@ -114,60 +107,6 @@ type createInstanceConfig struct {
 	// agentDefinition 声明式 root-Agent 定义（可为 nil）
 	// Python: interface.py:1764 create_instance(..., agent_definition=...)
 	agentDefinition map[string]any
-}
-
-// CreateInstanceOption CreateInstance 的可选参数。
-type CreateInstanceOption func(*createInstanceConfig)
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// logComponent 日志组件标识
-const logComponent = logger.ComponentAgentServer
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// WithCreateInstanceConfig 设置 CreateInstance 配置。
-func WithCreateInstanceConfig(config map[string]any) CreateInstanceOption {
-	return func(c *createInstanceConfig) { c.config = config }
-}
-
-// WithCreateInstanceMode 设置 CreateInstance 模式。
-func WithCreateInstanceMode(mode string) CreateInstanceOption {
-	return func(c *createInstanceConfig) { c.mode = mode }
-}
-
-// WithCreateInstanceSubMode 设置 CreateInstance 子模式。
-func WithCreateInstanceSubMode(subMode string) CreateInstanceOption {
-	return func(c *createInstanceConfig) { c.subMode = subMode }
-}
-
-// WithCreateInstanceAgentDefinition 设置声明式 root-Agent 定义。
-// Python: interface.py:1786 create_kwargs["agent_definition"] = dict(agent_definition)
-func WithCreateInstanceAgentDefinition(agentDefinition map[string]any) CreateInstanceOption {
-	return func(c *createInstanceConfig) { c.agentDefinition = agentDefinition }
-}
-
-// NewUapClaw 创建 UapClawSwarm 实例。
-// Python: JiuWenClaw.__init__()
-//
-// 账本不再由门面持有：AgentRuntime 构造期自建（Python
-// `session_coordinator or RuntimeSessionCoordinator()`）。门面这里造一个自有
-// Runtime 只是为了让"直接构造门面"的单测也有可用账本；生产路径上
-// AgentManager 会用共享的那本覆盖（SetAgentRuntime）。
-func NewUapClaw() *UapClawSwarm {
-	appCtx, appCancel := context.WithCancel(context.Background())
-	uc := &UapClawSwarm{
-		skillManager:       skill.NewSkillManager(workspace.AgentWorkspaceDir()),
-		agentConfigService: NewAgentConfigService(workspace.WorkspaceDir()),
-		appCtx:             appCtx,
-		appCancel:          appCancel,
-		sessionManager:     session.NewSessionManager(),
-	}
-	// 设备卸载缝注入（extension_package_manager update/delete/uninstall 的
-	// unload-live 联动；Python: interface_deep.py unload_equipment_if_loaded
-	// 经 self._adapter 属性探测）。懒初始化适配器，未启动前 no-op。
-	equipment.SetUnloadLiveAdapter(&uapClawUnloadAdapter{swarm: uc})
-	return uc
 }
 
 // uapClawUnloadAdapter 设备卸载缝的门面实现。
@@ -974,8 +913,67 @@ func (b *agentConfigListerBridge) ListCustomAgents() []*types.AgentDefinition {
 	return b.svc.ListCustomAgents()
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// agentRuntimeHandle 门面需要的 Runtime 能力（与 AgentRuntimeHandle 同形）。
+//
+// 上游 interface.py 的门面对 Runtime 只用到 coordinator 相关能力（账本登记、
+// 取消、关协调器、活跃判定），没有一处需要 Runtime 的完整方法面。Go 侧用窄接口
+// 代替 *swruntime.AgentRuntime，使本文件不 import swarm/runtime 的具体类型。
+type agentRuntimeHandle = AgentRuntimeHandle
 
+// CreateInstanceOption CreateInstance 的可选参数。
+type CreateInstanceOption func(*createInstanceConfig)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 日志组件标识
+const logComponent = logger.ComponentAgentServer
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// WithCreateInstanceConfig 设置 CreateInstance 配置。
+func WithCreateInstanceConfig(config map[string]any) CreateInstanceOption {
+	return func(c *createInstanceConfig) { c.config = config }
+}
+
+// WithCreateInstanceMode 设置 CreateInstance 模式。
+func WithCreateInstanceMode(mode string) CreateInstanceOption {
+	return func(c *createInstanceConfig) { c.mode = mode }
+}
+
+// WithCreateInstanceSubMode 设置 CreateInstance 子模式。
+func WithCreateInstanceSubMode(subMode string) CreateInstanceOption {
+	return func(c *createInstanceConfig) { c.subMode = subMode }
+}
+
+// WithCreateInstanceAgentDefinition 设置声明式 root-Agent 定义。
+// Python: interface.py:1786 create_kwargs["agent_definition"] = dict(agent_definition)
+func WithCreateInstanceAgentDefinition(agentDefinition map[string]any) CreateInstanceOption {
+	return func(c *createInstanceConfig) { c.agentDefinition = agentDefinition }
+}
+
+// NewUapClaw 创建 UapClawSwarm 实例。
+// Python: JiuWenClaw.__init__()
+//
+// 账本不再由门面持有：AgentRuntime 构造期自建（Python
+// `session_coordinator or RuntimeSessionCoordinator()`）。门面这里造一个自有
+// Runtime 只是为了让"直接构造门面"的单测也有可用账本；生产路径上
+// AgentManager 会用共享的那本覆盖（SetAgentRuntime）。
+func NewUapClaw() *UapClawSwarm {
+	appCtx, appCancel := context.WithCancel(context.Background())
+	uc := &UapClawSwarm{
+		skillManager:       skill.NewSkillManager(workspace.AgentWorkspaceDir()),
+		agentConfigService: NewAgentConfigService(workspace.WorkspaceDir()),
+		appCtx:             appCtx,
+		appCancel:          appCancel,
+		sessionManager:     session.NewSessionManager(),
+	}
+	// 设备卸载缝注入（extension_package_manager update/delete/uninstall 的
+	// unload-live 联动；Python: interface_deep.py unload_equipment_if_loaded
+	// 经 self._adapter 属性探测）。懒初始化适配器，未启动前 no-op。
+	equipment.SetUnloadLiveAdapter(&uapClawUnloadAdapter{swarm: uc})
+	return uc
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // defaultCreateInstanceConfig 返回 CreateInstance 默认配置。
 func defaultCreateInstanceConfig() createInstanceConfig {
 	return createInstanceConfig{mode: "agent"}

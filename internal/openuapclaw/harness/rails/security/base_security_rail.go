@@ -81,10 +81,6 @@ type SecurityAlert struct {
 	DisplayMode string
 }
 
-// SecurityCheckFunc 安全检查函数类型。
-// 子类通过设置此函数指针实现虚方法派发，对齐 Python 继承的 run_security_check。
-type SecurityCheckFunc func(ctx context.Context, securityCtx *SecurityCheckContext) (SecurityDecision, error)
-
 // BaseSecurityRail 安全 Rail 抽象基类。
 // 提供统一的安全检查→决策应用流程：
 //   - runAndApply: 从 cbc 构造 SecurityCheckContext → 调用子类 runSecurityCheck → applySecurityDecision
@@ -106,10 +102,13 @@ type BaseSecurityRail struct {
 	securityCheckFn SecurityCheckFunc
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// SecurityCheckFunc 安全检查函数类型。
+// 子类通过设置此函数指针实现虚方法派发，对齐 Python 继承的 run_security_check。
+type SecurityCheckFunc func(ctx context.Context, securityCtx *SecurityCheckContext) (SecurityDecision, error)
+
 // SecurityRailOption BaseSecurityRail 配置选项
 type SecurityRailOption func(*BaseSecurityRail)
-
-// ──────────────────────────── 枚举 ────────────────────────────
 
 // SecurityAlertLevel 告警级别枚举。
 // Python: SecurityAlertLevel(str, Enum) (base_security_rail.py L75-83)
@@ -127,7 +126,6 @@ const (
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent 日志组件标识
 const logComponent = logger.ComponentAgentCore
 
@@ -138,7 +136,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // _ 编译时验证 BaseSecurityRail 满足 AgentRail 接口
 var _ agentinterfaces.AgentRail = (*BaseSecurityRail)(nil)
 
@@ -158,6 +155,7 @@ func (r *BaseSecurityRail) TypeName() string {
 	return "BaseSecurityRail"
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewBaseSecurityRail 创建安全 Rail 基类实例。
 // Python: BaseSecurityRail.__init__(tool_names)
 func NewBaseSecurityRail(opts ...SecurityRailOption) *BaseSecurityRail {
@@ -933,6 +931,7 @@ func (r *BaseSecurityRail) getAutoConfirmConfig(cbc *agentinterfaces.AgentCallba
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isSecurityTruthy 宽松真值判断（对齐 Python bool(val)）。
 // bool → 直接判断；int/int64/float64 → 非0为true；
 // string → 空字符串→false，"false"/"0"/"no"→false，其他非空字符串→true；

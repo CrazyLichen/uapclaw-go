@@ -1,6 +1,3 @@
-// Package detectors 超长输出/思考检测（25.1g）。
-//
-// 对应 Python：openjiuwen/agent_teams/reliability/detectors/output_length.py
 package detectors
 
 import (

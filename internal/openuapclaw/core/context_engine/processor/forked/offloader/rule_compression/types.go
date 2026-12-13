@@ -1,41 +1,6 @@
-// Package rulecompression 提供消息级确定性规则压缩（offloader 的规则压缩半区）。
-//
-// 对应 Python 代码：openjiuwen/core/context_engine/processor/forked/offloader/rule_compression/
-//
-// 文件目录：
-//
-//	rule_compression/
-//	├── doc.go          # 包文档
-//	├── types.go       # ContentType/RuleContext/RuleCompressionResult
-//	├── common.go      # 计数/阈值/文件路径判定/显示前缀剥离
-//	└── query_terms.go # 相关性词项抽取
 package rulecompression
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
-// ContentType 内容类型枚举（BUILD_OUTPUT 复用 LOG 值，一比一）。
-// Python: types.py:12 (ContentType(str, Enum))
-type ContentType string
-
-const (
-	// ContentTypeJSONArray JSON 数组
-	ContentTypeJSONArray ContentType = "JSON_ARRAY"
-	// ContentTypeGitDiff git diff
-	ContentTypeGitDiff ContentType = "GIT_DIFF"
-	// ContentTypeHTML HTML 文档
-	ContentTypeHTML ContentType = "HTML"
-	// ContentTypeSearchResults 搜索结果行
-	ContentTypeSearchResults ContentType = "SEARCH_RESULTS"
-	// ContentTypeLog 日志/构建输出（Python BUILD_OUTPUT 同值 "LOG"）
-	ContentTypeLog ContentType = "LOG"
-	// ContentTypePlainText 纯文本
-	ContentTypePlainText ContentType = "PLAIN_TEXT"
-	// ContentTypeSourceFile 按路径读的源码/标记/配置/文档——永不规则压缩。
-	// Python: types.py:19 (SOURCE_FILE docstring)
-	ContentTypeSourceFile ContentType = "SOURCE_FILE"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // RuleContext 规则压缩上下文（预算与阈值集合）。
 // Python: types.py:25 (RuleContext, @dataclass(frozen=True))
@@ -94,6 +59,46 @@ type RuleContext struct {
 	LogMaxTotalLines int
 }
 
+// RuleCompressionResult 规则压缩结果。
+// Python: types.py:71 (RuleCompressionResult, @dataclass(frozen=True))
+type RuleCompressionResult struct {
+	// Content 压缩后内容
+	Content string
+	// ContentType 内容类型
+	ContentType ContentType
+	// Modified 是否发生修改
+	Modified bool
+	// Lossy 是否有损
+	Lossy bool
+	// Details 压缩明细（可 nil）
+	Details map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ContentType 内容类型枚举（BUILD_OUTPUT 复用 LOG 值，一比一）。
+// Python: types.py:12 (ContentType(str, Enum))
+type ContentType string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// ContentTypeJSONArray JSON 数组
+	ContentTypeJSONArray ContentType = "JSON_ARRAY"
+	// ContentTypeGitDiff git diff
+	ContentTypeGitDiff ContentType = "GIT_DIFF"
+	// ContentTypeHTML HTML 文档
+	ContentTypeHTML ContentType = "HTML"
+	// ContentTypeSearchResults 搜索结果行
+	ContentTypeSearchResults ContentType = "SEARCH_RESULTS"
+	// ContentTypeLog 日志/构建输出（Python BUILD_OUTPUT 同值 "LOG"）
+	ContentTypeLog ContentType = "LOG"
+	// ContentTypePlainText 纯文本
+	ContentTypePlainText ContentType = "PLAIN_TEXT"
+	// ContentTypeSourceFile 按路径读的源码/标记/配置/文档——永不规则压缩。
+	// Python: types.py:19 (SOURCE_FILE docstring)
+	ContentTypeSourceFile ContentType = "SOURCE_FILE"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRuleContext 创建 RuleContext，字段使用 Python dataclass 默认值。
 func NewRuleContext(maxTokens int) *RuleContext {
 	return &RuleContext{
@@ -120,19 +125,4 @@ func NewRuleContext(maxTokens int) *RuleContext {
 		LogStackTraceMaxLines:      20,
 		LogMaxTotalLines:           100,
 	}
-}
-
-// RuleCompressionResult 规则压缩结果。
-// Python: types.py:71 (RuleCompressionResult, @dataclass(frozen=True))
-type RuleCompressionResult struct {
-	// Content 压缩后内容
-	Content string
-	// ContentType 内容类型
-	ContentType ContentType
-	// Modified 是否发生修改
-	Modified bool
-	// Lossy 是否有损
-	Lossy bool
-	// Details 压缩明细（可 nil）
-	Details map[string]any
 }

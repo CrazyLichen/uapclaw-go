@@ -10,6 +10,36 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// persistentEditToolNames 持久编辑工具名集合（Python: _is_persistent_edit_step 内联集合）。
+var persistentEditToolNames = map[string]struct{}{
+	"apply_patch": {}, "code_edit": {}, "create_file": {}, "edit_file": {},
+	"file_edit": {}, "patch_file": {}, "replace_in_file": {},
+	"str_replace_editor": {}, "write_file": {},
+}
+
+// shellLikeToolNames shell 类工具名集合。
+var shellLikeToolNames = map[string]struct{}{
+	"bash": {}, "code": {}, "python": {}, "shell": {}, "shell_command": {},
+}
+
+// mutationPatterns 持久编辑命令模式（Python: _is_persistent_edit_step 的 mutation_patterns）。
+var mutationPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)apply_patch(?:\s|$)`),
+	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)git\s+apply(?:\s|$)`),
+	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)patch(?:\s|$)`),
+	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)(?:sed|perl)\s+[^\n;&|]*-(?:i|pi)\b`),
+	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)(?:cp|mv|rm|touch|truncate)\s+`),
+	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)tee\s+`),
+	// 偏差 D-d6：Python 负向前瞻 (?![&]|/dev/...) Go RE2 不支持——
+	// 改为捕获目标 + redirectMutation 代码过滤（语义等价，见该函数）
+	regexp.MustCompile(`(?i)(?:^|\s)(?:>|>>)\s*(\S+)`),
+	regexp.MustCompile(`(?i)\bopen\s*\([^\n)]*,\s*['"](?:w|a|x|[rwa]b|[rwa]\+)['"]`),
+	regexp.MustCompile(`(?i)\.(?:write_text|write_bytes|touch|unlink|rename|replace)\s*\(`),
+	regexp.MustCompile(`(?i)\bshutil\.(?:copy|copy2|copyfile|move|rmtree)\s*\(`),
+	regexp.MustCompile(`(?i)\.(?:save|to_csv|to_excel|to_json|to_parquet)\s*\(`),
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CollectSuccessfulToolNames 只收集成功完成的 Tool 名。
 // Python: trajectory_usage.py collect_successful_tool_names。
 func CollectSuccessfulToolNames(value any, names map[string]struct{}) {
@@ -161,8 +191,22 @@ func CollectJSONLPreInvestigationSuccessfulSkillUsage(path string, skillNames ma
 	)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// TrajectoryGlobJSONL 列目录下 *.jsonl（Python: trajectory_dir.glob("*.jsonl")）。
+func TrajectoryGlobJSONL(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range entries {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".jsonl" {
+			out = append(out, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return out
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // successfulToolSteps 成功的 Tool 步（Python: _successful_tool_steps 生成器 → 切片）。
 func successfulToolSteps(value any) []map[string]any {
 	result := []map[string]any{}
@@ -298,35 +342,6 @@ func toolStepSucceeded(step map[string]any) bool {
 		}
 	}
 	return true
-}
-
-// persistentEditToolNames 持久编辑工具名集合（Python: _is_persistent_edit_step 内联集合）。
-var persistentEditToolNames = map[string]struct{}{
-	"apply_patch": {}, "code_edit": {}, "create_file": {}, "edit_file": {},
-	"file_edit": {}, "patch_file": {}, "replace_in_file": {},
-	"str_replace_editor": {}, "write_file": {},
-}
-
-// shellLikeToolNames shell 类工具名集合。
-var shellLikeToolNames = map[string]struct{}{
-	"bash": {}, "code": {}, "python": {}, "shell": {}, "shell_command": {},
-}
-
-// mutationPatterns 持久编辑命令模式（Python: _is_persistent_edit_step 的 mutation_patterns）。
-var mutationPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)apply_patch(?:\s|$)`),
-	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)git\s+apply(?:\s|$)`),
-	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)patch(?:\s|$)`),
-	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)(?:sed|perl)\s+[^\n;&|]*-(?:i|pi)\b`),
-	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)(?:cp|mv|rm|touch|truncate)\s+`),
-	regexp.MustCompile(`(?i)(?:^|[;&|]\s*)tee\s+`),
-	// 偏差 D-d6：Python 负向前瞻 (?![&]|/dev/...) Go RE2 不支持——
-	// 改为捕获目标 + redirectMutation 代码过滤（语义等价，见该函数）
-	regexp.MustCompile(`(?i)(?:^|\s)(?:>|>>)\s*(\S+)`),
-	regexp.MustCompile(`(?i)\bopen\s*\([^\n)]*,\s*['"](?:w|a|x|[rwa]b|[rwa]\+)['"]`),
-	regexp.MustCompile(`(?i)\.(?:write_text|write_bytes|touch|unlink|rename|replace)\s*\(`),
-	regexp.MustCompile(`(?i)\bshutil\.(?:copy|copy2|copyfile|move|rmtree)\s*\(`),
-	regexp.MustCompile(`(?i)\.(?:save|to_csv|to_excel|to_json|to_parquet)\s*\(`),
 }
 
 // isPersistentEditStep 是否持久编辑步（Python: _is_persistent_edit_step）。
@@ -479,19 +494,4 @@ func sortStrings(values []string) {
 func trajectoryFileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
-}
-
-// TrajectoryGlobJSONL 列目录下 *.jsonl（Python: trajectory_dir.glob("*.jsonl")）。
-func TrajectoryGlobJSONL(dir string) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, entry := range entries {
-		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".jsonl" {
-			out = append(out, filepath.Join(dir, entry.Name()))
-		}
-	}
-	return out
 }

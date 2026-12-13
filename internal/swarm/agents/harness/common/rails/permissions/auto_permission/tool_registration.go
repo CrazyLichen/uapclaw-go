@@ -41,8 +41,23 @@ var (
 	observedToolTypes   = map[string]reflect.Type{}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// watchedToolNames 需要观察的工具名闭集。
+// 放在 init 之后定义，Go 允许（包级变量初始化早于 init）。
+var watchedToolNames = map[string]struct{}{
+	// 原生路径工具（需实例做路径冻结）
+	"read_file": {}, "write_file": {}, "edit_file": {},
+	"glob": {}, "grep": {}, "list_files": {}, "read_pdf": {},
+	// 只读快速路径
+	toolSearchName: {},
+	// Code 控制路由
+	enterPlanModeTool: {}, exitPlanModeTool: {}, switchModeTool: {},
+	// 会话控制（Go 侧三个 + 上游六个名字全收）
+	"sessions_spawn": {}, "sessions_list": {}, "sessions_cancel": {},
+	"subagent_spawn": {}, "subagent_close": {}, "subagent_list": {},
+	"subagent_resume": {}, "subagent_send_input": {}, "subagent_wait": {},
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ObservedToolTypes 返回已观察到的工具类型表（测试与诊断用，拷贝）。
 func ObservedToolTypes() map[string]reflect.Type {
 	observedToolTypesMu.RLock()
@@ -55,7 +70,6 @@ func ObservedToolTypes() map[string]reflect.Type {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // init 注册工具实例观察者。
 //
 // 只登记本批三个绑定校验关心的工具名，避免无界增长：
@@ -105,20 +119,4 @@ func observeToolInstance(toolName string, instance tool.Tool) {
 			subagentControlToolTypesMu.Unlock()
 		}
 	}
-}
-
-// watchedToolNames 需要观察的工具名闭集。
-// 放在 init 之后定义，Go 允许（包级变量初始化早于 init）。
-var watchedToolNames = map[string]struct{}{
-	// 原生路径工具（需实例做路径冻结）
-	"read_file": {}, "write_file": {}, "edit_file": {},
-	"glob": {}, "grep": {}, "list_files": {}, "read_pdf": {},
-	// 只读快速路径
-	toolSearchName: {},
-	// Code 控制路由
-	enterPlanModeTool: {}, exitPlanModeTool: {}, switchModeTool: {},
-	// 会话控制（Go 侧三个 + 上游六个名字全收）
-	"sessions_spawn": {}, "sessions_list": {}, "sessions_cancel": {},
-	"subagent_spawn": {}, "subagent_close": {}, "subagent_list": {},
-	"subagent_resume": {}, "subagent_send_input": {}, "subagent_wait": {},
 }

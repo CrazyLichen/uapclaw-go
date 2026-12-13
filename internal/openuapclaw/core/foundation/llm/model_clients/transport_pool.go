@@ -16,6 +16,31 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// transportPoolKey Transport 池分桶键（连接身份五元组）。
+// api_key 明文入 key（用户裁决，与 Python connection_key 同构）；
+// 由 String/GoString 脱敏堵住 %v/%+v/%#v 泄漏面。
+type transportPoolKey struct {
+	authMode  llmschema.AuthMode
+	apiKey    string
+	baseURL   string
+	verifySSL bool
+	sslCert   string
+}
+
+// String 脱敏输出：api_key 只显示长度与前 4 位。
+func (k transportPoolKey) String() string {
+	return fmt.Sprintf("transport{auth=%s,key=len:%d/%s...,base=%s,verify=%v,cert=%s}",
+		k.authMode, len(k.apiKey), maskAPIKey(k.apiKey), k.baseURL, k.verifySSL, k.sslCert)
+}
+
+// GoString 同 String，堵住 %#v。
+func (k transportPoolKey) GoString() string { return k.String() }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// SharedTransport 共享池 Transport 的导出别名（集成测试断言实例同一性用）。
+type SharedTransport = http.Transport
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 池参数对齐上游 httpx.Limits（openai_model_client.py:1460-1464）与 keepalive_expiry=60.0（L1457）。
 const (
 	// sharedMaxIdleConns 对齐 max_connections=100
@@ -31,7 +56,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	transportPool   = map[transportPoolKey]*http.Transport{}
 	transportPoolMu sync.Mutex
@@ -40,7 +64,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // GetSharedTransport 获取按五元组分桶的共享 Transport。
 // Python: anthropic_model_client.py:655-673 connection_key
 // (auth_mode, api_key, normalized_base_url, verify_ssl, ssl_cert)——api_key 入桶
@@ -115,36 +138,6 @@ func ResetSharedTransports() {
 	transportPoolMu.Unlock()
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// transportPoolKey Transport 池分桶键（连接身份五元组）。
-// api_key 明文入 key（用户裁决，与 Python connection_key 同构）；
-// 由 String/GoString 脱敏堵住 %v/%+v/%#v 泄漏面。
-type transportPoolKey struct {
-	authMode  llmschema.AuthMode
-	apiKey    string
-	baseURL   string
-	verifySSL bool
-	sslCert   string
-}
-
-// String 脱敏输出：api_key 只显示长度与前 4 位。
-func (k transportPoolKey) String() string {
-	return fmt.Sprintf("transport{auth=%s,key=len:%d/%s...,base=%s,verify=%v,cert=%s}",
-		k.authMode, len(k.apiKey), maskAPIKey(k.apiKey), k.baseURL, k.verifySSL, k.sslCert)
-}
-
-// GoString 同 String，堵住 %#v。
-func (k transportPoolKey) GoString() string { return k.String() }
-
-// maskAPIKey 返回前 4 位（不足 4 位全遮）。
-func maskAPIKey(k string) string {
-	if len(k) <= 4 {
-		return "****"
-	}
-	return k[:4]
-}
-
 // CloseConnections 按 connection_key 精确驱逐池中连接，返回关闭数。
 // Python: anthropic_model_client.py:795-821 aclose_connections（delta 驱逐：
 // 只关匹配身份的连接，在途请求表现为一次正常模型调用失败，可被
@@ -185,5 +178,11 @@ func CloseConnections(configs []*llmschema.ModelClientConfig) int {
 	return closed
 }
 
-// SharedTransport 共享池 Transport 的导出别名（集成测试断言实例同一性用）。
-type SharedTransport = http.Transport
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// maskAPIKey 返回前 4 位（不足 4 位全遮）。
+func maskAPIKey(k string) string {
+	if len(k) <= 4 {
+		return "****"
+	}
+	return k[:4]
+}

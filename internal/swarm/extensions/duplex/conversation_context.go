@@ -8,21 +8,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// HistoryID 双工历史去重元数据键。
-// 对齐 conversation_context.py:13 HISTORY_ID。
-const HistoryID = "duplex_history_id"
-
-// MessageOrigin 常量（openjiuwen 消息来源元数据）。
-// 对齐 conversation_context.py:6-10 的三个 schema 常量。
-const (
-	MessageOriginMetadata        = "origin"
-	MessageOriginExternalUser    = "external_user"
-	MessageSourceKindMetadata    = "source_kind"
-	MessageSourceKindVideoDuplex = "video_duplex"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ConversationRecord 会话历史记录的最小形状。
 // 对齐 conversation_context.py:18-31 conversation_record_id 的读取字段。
 type ConversationRecord struct {
@@ -70,8 +55,24 @@ type DuplexConversationContext interface {
 	SetDuplexHistoryIDs(seen map[string]bool)
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// HistoryID 双工历史去重元数据键。
+// 对齐 conversation_context.py:13 HISTORY_ID。
+const HistoryID = "duplex_history_id"
 
+// MessageOrigin 常量（openjiuwen 消息来源元数据）。
+// 对齐 conversation_context.py:6-10 的三个 schema 常量。
+const (
+	MessageOriginMetadata        = "origin"
+	MessageOriginExternalUser    = "external_user"
+	MessageSourceKindMetadata    = "source_kind"
+	MessageSourceKindVideoDuplex = "video_duplex"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var _ = fmt.Sprintf
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ConversationRecordID 判定可导入的双工记录身份；不可导入返回空串。
 // 对齐 conversation_context.py:18-31 conversation_record_id。
 func ConversationRecordID(record map[string]any) string {
@@ -154,7 +155,6 @@ func SyncConversationContext(ctx context.Context, agent DuplexContextAgent, sess
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // messageTypeFor 消息类型标记。
 // 对齐 conversation_context.py:55 UserMessage/AssistantMessage。
 func messageTypeFor(role string) string {
@@ -175,5 +175,3 @@ func trimSpace(s string) string {
 	}
 	return out
 }
-
-var _ = fmt.Sprintf

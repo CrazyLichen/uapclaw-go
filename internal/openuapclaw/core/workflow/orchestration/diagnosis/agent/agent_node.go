@@ -34,24 +34,6 @@ import (
 	"strings"
 )
 
-const logComponentAgent = logger.ComponentAgentCore
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// NodeID 图装配节点标识（graph_router.go NodeAgent 同值）
-	NodeID = "agent"
-	// ComponentMarker 交互/日志组件标记
-	ComponentMarker = "diagnosis_agent"
-	// ActionOutConfirm 出口动作（kbsearch.ActionOutConfirm 同值——固定单边 confirm）
-	ActionOutConfirm = "confirm"
-	// failureNotice invoke 失败告知文本（凡出口经确认——失败也走 confirm 卡，
-	// 用户可补充重试；spec 31.6 §6）
-	failureNotice = "诊断执行失败（模型调用异常）。请补充更多线索后重试，或联系人工排查。"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // Deps 依赖注入面（生产装配在 server 侧 diagnosis_assembly；测试注入 fake）。
 type Deps struct {
 	// BuildAgent DeepAgent 构造（生产=harness.CreateDeepAgent 完整装配：
@@ -73,9 +55,6 @@ type agentSessionEntry struct {
 	lastActive time.Time
 }
 
-// agentSessionTTL 续聊缓存存活窗口（诊断单轮交互分钟级；超时视为会话放弃）
-const agentSessionTTL = 30 * time.Minute
-
 // AgentNode 诊断兜底节点。
 type AgentNode struct {
 	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法——8.20 拍板⚠️）
@@ -87,6 +66,29 @@ type AgentNode struct {
 	sessions map[string]*agentSessionEntry
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentAgent = logger.ComponentAgentCore
+
+const (
+	// NodeID 图装配节点标识（graph_router.go NodeAgent 同值）
+	NodeID = "agent"
+	// ComponentMarker 交互/日志组件标记
+	ComponentMarker = "diagnosis_agent"
+	// ActionOutConfirm 出口动作（kbsearch.ActionOutConfirm 同值——固定单边 confirm）
+	ActionOutConfirm = "confirm"
+	// failureNotice invoke 失败告知文本（凡出口经确认——失败也走 confirm 卡，
+	// 用户可补充重试；spec 31.6 §6）
+	failureNotice = "诊断执行失败（模型调用异常）。请补充更多线索后重试，或联系人工排查。"
+)
+
+// agentSessionTTL 续聊缓存存活窗口（诊断单轮交互分钟级；超时视为会话放弃）
+const agentSessionTTL = 30 * time.Minute
+
+// agentToolResultMaxLen 工具结果摘要上限（History 防膨胀——恢复重放只需
+// 证据线索，full 结果由透传帧承载）
+const agentToolResultMaxLen = 300
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAgentNode 构造。
 func NewAgentNode(deps Deps) *AgentNode {
 	n := &AgentNode{deps: deps}
@@ -288,6 +290,7 @@ func (n *AgentNode) consumeStream(ctx context.Context, sess *session.NodeSession
 	return proposal, toolCalls, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // joinParts 攒段归并（resultFromStreamChunk 语义：llm_output 段直接拼接）。
 func joinParts(parts []string) string {
 	out := ""
@@ -383,10 +386,6 @@ func agentToolName(payload map[string]any) string {
 	name, _ := info["name"].(string)
 	return strings.TrimSpace(name)
 }
-
-// agentToolResultMaxLen 工具结果摘要上限（History 防膨胀——恢复重放只需
-// 证据线索，full 结果由透传帧承载）
-const agentToolResultMaxLen = 300
 
 // agentToolResultSummary tool_result 帧摘要（工具名+结果截断；runner
 // stream_utils tool_result 分支同款取子对象与 result 键——键缺失回落整体）。

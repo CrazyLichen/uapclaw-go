@@ -8,6 +8,19 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ProcessCliIterationLimitRail 在配置的迭代边界停下，并把原因保留在结果里。
+// Python: jiuwenswarm/runtime/iteration_limit.py ProcessCliIterationLimitRail
+//
+// 内层循环被配置为多跑一轮（configure_process_cli_run 里 max_iterations = limit + 1），
+// 让最后一个被中断的工具能在下一个模型边界报告上限之前恢复；那一轮永远不会调模型。
+// 成功的最终回答与更早的 force_finish 请求保持原结果。
+type ProcessCliIterationLimitRail struct {
+	*agentinterfaces.BaseRail
+	// maxIterations 配置的迭代上限
+	maxIterations int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// processCliIterationLimitAfterPriority AFTER_REACT_ITERATION 上最后执行：
 	// 先看别的 rail 是否已请求 finish，再认领「迭代已完成」。
@@ -21,22 +34,7 @@ const (
 	processCliIterationLimitErrorCode = "MAX_ITERATIONS_REACHED"
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ProcessCliIterationLimitRail 在配置的迭代边界停下，并把原因保留在结果里。
-// Python: jiuwenswarm/runtime/iteration_limit.py ProcessCliIterationLimitRail
-//
-// 内层循环被配置为多跑一轮（configure_process_cli_run 里 max_iterations = limit + 1），
-// 让最后一个被中断的工具能在下一个模型边界报告上限之前恢复；那一轮永远不会调模型。
-// 成功的最终回答与更早的 force_finish 请求保持原结果。
-type ProcessCliIterationLimitRail struct {
-	*agentinterfaces.BaseRail
-	// maxIterations 配置的迭代上限
-	maxIterations int
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewProcessCliIterationLimitRail 构造迭代上限 rail。
 // Python: ProcessCliIterationLimitRail(max_iterations)
 func NewProcessCliIterationLimitRail(maxIterations int) *ProcessCliIterationLimitRail {

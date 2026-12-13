@@ -23,37 +23,6 @@ type SearchMatch struct {
 	Score      float64
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-// 信号正则与打分常量。
-// Python: search_results_compressor.py:22-40
-var (
-	errorSignalRe      = regexp.MustCompile(`(?i)\b(error|failed|failure|traceback|exception|fatal|panic)\b`)
-	warningSignalRe    = regexp.MustCompile(`(?i)\b(warn|warning|deprecated)\b`)
-	importanceSignalRe = regexp.MustCompile(`(?i)\b(todo|fixme|important|critical)\b`)
-)
-
-const (
-	queryContentHitScore     = 0.25
-	queryContentScoreCap     = 0.60
-	queryPathHitScore        = 0.15
-	queryPathScoreCap        = 0.30
-	errorSignalScore         = 0.50
-	warningSignalScore       = 0.35
-	importanceSignalScore    = 0.25
-	maxSearchMatchScore      = 1.0
-	highSignalScoreThreshold = 0.5
-	drivePrefixPattern       = `^[A-Za-z]:[\\/]`
-	markerPattern            = `([:-])(\d+)([:-])`
-)
-
-var (
-	drivePrefixRe = regexp.MustCompile(drivePrefixPattern)
-	markerRe      = regexp.MustCompile(markerPattern)
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SearchResultsCompressor 搜索结果压缩器（文件分组 + 打分截断）。
 // Python: search_results_compressor.py:43 (SearchResultsCompressor)
 type SearchResultsCompressor struct{}
@@ -68,6 +37,70 @@ func (SearchResultsCompressor) Compress(content string, ctx *RuleContext) RuleCo
 	}
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	queryContentHitScore     = 0.25
+	queryContentScoreCap     = 0.60
+	queryPathHitScore        = 0.15
+	queryPathScoreCap        = 0.30
+	errorSignalScore         = 0.50
+	warningSignalScore       = 0.35
+	importanceSignalScore    = 0.25
+	maxSearchMatchScore      = 1.0
+	highSignalScoreThreshold = 0.5
+	drivePrefixPattern       = `^[A-Za-z]:[\\/]`
+	markerPattern            = `([:-])(\d+)([:-])`
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 信号正则与打分常量。
+// Python: search_results_compressor.py:22-40
+var (
+	errorSignalRe      = regexp.MustCompile(`(?i)\b(error|failed|failure|traceback|exception|fatal|panic)\b`)
+	warningSignalRe    = regexp.MustCompile(`(?i)\b(warn|warning|deprecated)\b`)
+	importanceSignalRe = regexp.MustCompile(`(?i)\b(todo|fixme|important|critical)\b`)
+)
+
+var (
+	drivePrefixRe = regexp.MustCompile(drivePrefixPattern)
+	markerRe      = regexp.MustCompile(markerPattern)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// ParseSearchMatch 解析 file:line:content 形态的搜索匹配行。
+// Python: search_results_compressor.py:205 (parse_search_match)
+func ParseSearchMatch(line string, position int) *SearchMatch {
+	normalizedLine := StripDisplayLinePrefixes(line)
+	drivePrefixEnd := 0
+	if drivePrefixRe.MatchString(normalizedLine) {
+		drivePrefixEnd = 2
+	}
+	searchArea := normalizedLine[drivePrefixEnd:]
+	for _, loc := range markerRe.FindAllStringSubmatchIndex(searchArea, -1) {
+		start := drivePrefixEnd + loc[0]
+		end := drivePrefixEnd + loc[1]
+		filePath := normalizedLine[:start]
+		if filePath == "" {
+			continue
+		}
+		lineNumber := 0
+		for _, c := range normalizedLine[start:end] {
+			if c >= '0' && c <= '9' {
+				lineNumber = lineNumber*10 + int(c-'0')
+			}
+		}
+		return &SearchMatch{
+			FilePath:   filePath,
+			LineNumber: lineNumber,
+			Content:    normalizedLine[end:],
+			Original:   normalizedLine,
+			Position:   position,
+		}
+	}
+	return nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // compressSearch 主链路。
 // Python: search_results_compressor.py:54 (_compress)
 func compressSearch(content string, ctx *RuleContext) (string, bool, map[string]any) {
@@ -282,37 +315,4 @@ func sortedByPosition(matches []SearchMatch) []SearchMatch {
 	out := append([]SearchMatch(nil), matches...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Position < out[j].Position })
 	return out
-}
-
-// ParseSearchMatch 解析 file:line:content 形态的搜索匹配行。
-// Python: search_results_compressor.py:205 (parse_search_match)
-func ParseSearchMatch(line string, position int) *SearchMatch {
-	normalizedLine := StripDisplayLinePrefixes(line)
-	drivePrefixEnd := 0
-	if drivePrefixRe.MatchString(normalizedLine) {
-		drivePrefixEnd = 2
-	}
-	searchArea := normalizedLine[drivePrefixEnd:]
-	for _, loc := range markerRe.FindAllStringSubmatchIndex(searchArea, -1) {
-		start := drivePrefixEnd + loc[0]
-		end := drivePrefixEnd + loc[1]
-		filePath := normalizedLine[:start]
-		if filePath == "" {
-			continue
-		}
-		lineNumber := 0
-		for _, c := range normalizedLine[start:end] {
-			if c >= '0' && c <= '9' {
-				lineNumber = lineNumber*10 + int(c-'0')
-			}
-		}
-		return &SearchMatch{
-			FilePath:   filePath,
-			LineNumber: lineNumber,
-			Content:    normalizedLine[end:],
-			Original:   normalizedLine,
-			Position:   position,
-		}
-	}
-	return nil
 }

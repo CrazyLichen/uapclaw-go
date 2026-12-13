@@ -15,30 +15,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// VideoToolChannelID 双工任务专用渠道标识。
-// 对齐 video_search.py:19 VIDEO_TOOL_CHANNEL_ID。
-const VideoToolChannelID = "video_tool"
-
-// imageFilenameSuffixes 图片 MIME → 文件后缀。
-// 对齐 video_search.py:21-25 _IMAGE_FILENAME_SUFFIXES。
-var imageFilenameSuffixes = map[string]string{
-	"image/jpeg": ".jpg",
-	"image/png":  ".png",
-	"image/webp": ".webp",
-}
-
-// 委派上下文与回执限制。
-// 对齐 video_search.py:26-30。
-const (
-	MaxDelegationContextItems    = 6
-	MaxDelegationContextChars    = 8_000
-	MaxDelegationResultChars     = 2_400
-	MaxRealtimeBriefChars        = 180
-	fallbackBriefDerivedMaxChars = 100
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // AgentClient AgentServer 客户端窄接口（依赖倒置允许场景）。
 // 偏差 O-3：Python 鸭子类型 client（send_request/send_request_stream），
 // Go 定义窄接口，由网关路由面注入。
@@ -103,8 +79,48 @@ type CoreAgentOptions struct {
 	ManagedTaskBinding map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// VideoToolChannelID 双工任务专用渠道标识。
+// 对齐 video_search.py:19 VIDEO_TOOL_CHANNEL_ID。
+const VideoToolChannelID = "video_tool"
 
+// 委派上下文与回执限制。
+// 对齐 video_search.py:26-30。
+const (
+	MaxDelegationContextItems    = 6
+	MaxDelegationContextChars    = 8_000
+	MaxDelegationResultChars     = 2_400
+	MaxRealtimeBriefChars        = 180
+	fallbackBriefDerivedMaxChars = 100
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// imageFilenameSuffixes 图片 MIME → 文件后缀。
+// 对齐 video_search.py:21-25 _IMAGE_FILENAME_SUFFIXES。
+var imageFilenameSuffixes = map[string]string{
+	"image/jpeg": ".jpg",
+	"image/png":  ".png",
+	"image/webp": ".webp",
+}
+
+// safeBrief 校验模型生成的口播简报是否安全可用。
+// 对齐 video_search.py:79-92 _safe_brief。
+var unsafeBriefPattern = regexp.MustCompile("(?i)https?://|www\\.|```|`[^`]+`|\\[\\[JIUWEN_")
+
+// failedStatuses 工具失败状态集合。
+// 对齐 video_search.py:297-305 raw_status in 集合。
+var failedStatuses = map[string]bool{
+	"error": true, "failed": true, "failure": true, "timeout": true, "timed_out": true,
+}
+
+// collapseWhitespace 压缩连续空白为单空格。
+// 对齐 re.sub(r"\s+"," ",text)。
+var collapseWhitespace = func() func(string) string {
+	pattern := regexp.MustCompile(`\s+`)
+	return func(s string) string { return pattern.ReplaceAllString(s, " ") }
+}()
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // FullAnswerLanguageRule 可见完整答案的语言规则。
 // 对齐 video_search.py:39-48 full_answer_language_rule。
 func FullAnswerLanguageRule() string {
@@ -496,14 +512,13 @@ func ExecuteCoreAgent(ctx context.Context, client AgentClient, opts CoreAgentOpt
 	}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // BriefMarkers 生成回执协议标记对。
 // 对齐 video_search.py:32-37 _brief_markers。
 func BriefMarkers(nonce string) (string, string) {
 	return fmt.Sprintf("[[JIUWEN_BRIEF_BEGIN:%s]]", nonce), fmt.Sprintf("[[JIUWEN_BRIEF_END:%s]]", nonce)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // resultKind 按工具与文本特征分型结果。
 // 对齐 video_search.py:60-77 _result_kind。
 func resultKind(question, answer string, toolsUsed []string) string {
@@ -520,10 +535,6 @@ func resultKind(question, answer string, toolsUsed []string) string {
 	}
 	return "action"
 }
-
-// safeBrief 校验模型生成的口播简报是否安全可用。
-// 对齐 video_search.py:79-92 _safe_brief。
-var unsafeBriefPattern = regexp.MustCompile("(?i)https?://|www\\.|```|`[^`]+`|\\[\\[JIUWEN_")
 
 func safeBrief(value string) string {
 	brief := strings.TrimSpace(value)
@@ -644,19 +655,6 @@ func frameMediaItem(frameDataURL string) map[string]any {
 		"base64Data": encoded,
 	}
 }
-
-// failedStatuses 工具失败状态集合。
-// 对齐 video_search.py:297-305 raw_status in 集合。
-var failedStatuses = map[string]bool{
-	"error": true, "failed": true, "failure": true, "timeout": true, "timed_out": true,
-}
-
-// collapseWhitespace 压缩连续空白为单空格。
-// 对齐 re.sub(r"\s+"," ",text)。
-var collapseWhitespace = func() func(string) string {
-	pattern := regexp.MustCompile(`\s+`)
-	return func(s string) string { return pattern.ReplaceAllString(s, " ") }
-}()
 
 // normalizedTask 归一化任务文本。
 // 对齐 video_search.py:158-160 _normalized_task。

@@ -91,9 +91,6 @@ type priorityItem struct {
 	work *queuedWork
 }
 
-// priorityQueue heap.Interface 实现。
-type priorityQueue []*priorityItem
-
 // SessionWorkScheduler 每会话一次一项、跨会话并行。
 // Python: work_scheduler.py SessionWorkScheduler
 //
@@ -147,6 +144,11 @@ func (q *priorityQueue) Pop() any {
 	return item
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// priorityQueue heap.Interface 实现。
+type priorityQueue []*priorityItem
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSessionWorkScheduler 创建调度器。
 // Python: SessionWorkScheduler.__init__
 func NewSessionWorkScheduler() *SessionWorkScheduler {
@@ -498,6 +500,7 @@ func (s *SessionWorkScheduler) takeQueuedLocked(sessionID string) []*queuedWork 
 	return out
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // dedupeStrings 字符串切片去重保序。
 func dedupeStrings(in []string) []string {
 	seen := make(map[string]struct{}, len(in))

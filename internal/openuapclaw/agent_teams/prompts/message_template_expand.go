@@ -31,72 +31,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const logComponent = logger.ComponentTeam
-
-const (
-	// SummaryRenderLimit 完成摘要的渲染长度上限（F_119）。存储值永不截断，
-	// 只有轻量渲染位（digest、简报）截断。
-	// Python: SUMMARY_RENDER_LIMIT = 200（message_template.py L124）
-	SummaryRenderLimit = 200
-
-	// RevisionDiffMinChars 正文短于该值时不渲染 revision diff（差异太小，
-	// 直接看全文更清楚）。Python: REVISION_DIFF_MIN_CHARS = 2000（schema/task.py L149）
-	RevisionDiffMinChars = 2000
-
-	// diffContextLines2 revision diff 每个变更区域保留的上下文行数（D9）。
-	// Python: _DIFF_CONTEXT_LINES = 2
-	diffContextLines2 = 2
-
-	// refTask / refMember / nsParam meta.refs 的引用键与 param 命名空间。
-	// Python: _REF_TASK/_REF_MEMBER/_NS_PARAM（message_template.py L56-58）
-	refTask   = "task"
-	refMember = "member"
-	nsParam   = "param"
-)
-
-// placeholderRe {{ns.field}} 占位符（允许花括号内空白）。
-// Python: _PLACEHOLDER_RE（message_template.py L55）
-var placeholderRe = regexp.MustCompile(`\{\{\s*([a-z_]+)\.([a-z_]+)\s*\}\}`)
-
-// blankRunRe 三连以上换行折叠为双换行（可选段省略后留下的空隔）。
-// Python: _BLANK_RUN_RE（message_template.py L56）
-var blankRunRe = regexp.MustCompile(`\n{3,}`)
-
-// nonePhrase 各语言「无」。
-// Python: _NONE_PHRASE（message_template.py L76-77）
-var nonePhrase = map[string]string{"cn": "无", "en": "none"}
-
-// changeNotesHeading / diffHeading F_129 两个 section 的标题。
-// Python: _CHANGE_NOTES_HEADING / _DIFF_HEADING（message_template.py L81-86）
-var changeNotesHeading = map[string]string{
-	"cn": "## 修改说明",
-	"en": "## What changed",
-}
-var diffHeading = map[string]string{
-	"cn": "## 与你上次看到的版本相比（仅作定位，以完整内容为准）",
-	"en": "## Compared with the version you last saw (a locator only — the full content is authoritative)",
-}
-
-// staleMark 子任务陈旧标记。Python: _STALE_MARK（message_template.py L87-88）
-var staleMark = map[string]string{"cn": "需复核", "en": "needs review"}
-
-// upstreamNoteHint 上游简报的收尾提示。
-// Python: _UPSTREAM_NOTE_HINT（message_template.py L90-93）
-var upstreamNoteHint = map[string]string{
-	"cn": "需要某个上游任务的详细完成说明时，用 `view_task(action='note', task_id=...)` 查看。",
-	"en": "For an upstream task's full completion note, call `view_task(action='note', task_id=...)`.",
-}
-
-// taskLinkFields 计算型任务字段（F_118 / D7）。
-// Python: _TASK_LINK_FIELDS（message_template.py L71-72）
-var taskLinkFields = []string{"upstream_brief", "downstream_brief"}
-
-// revisionFields F_129 计算型 section 字段。
-// Python: _REVISION_FIELDS（message_template.py L79-80）
-var revisionFields = []string{"change_notes", "revision_diff", "subtask_brief"}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ExpandedMessage 一条消息行渲染出的投递文本。
 // Python: ExpandedMessage（message_template.py L224-248）
 type ExpandedMessage struct {
@@ -144,8 +78,85 @@ type refUnresolvedError struct{ msg string }
 
 func (e *refUnresolvedError) Error() string { return e.msg }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponent = logger.ComponentTeam
 
+const (
+	// SummaryRenderLimit 完成摘要的渲染长度上限（F_119）。存储值永不截断，
+	// 只有轻量渲染位（digest、简报）截断。
+	// Python: SUMMARY_RENDER_LIMIT = 200（message_template.py L124）
+	SummaryRenderLimit = 200
+
+	// RevisionDiffMinChars 正文短于该值时不渲染 revision diff（差异太小，
+	// 直接看全文更清楚）。Python: REVISION_DIFF_MIN_CHARS = 2000（schema/task.py L149）
+	RevisionDiffMinChars = 2000
+
+	// diffContextLines2 revision diff 每个变更区域保留的上下文行数（D9）。
+	// Python: _DIFF_CONTEXT_LINES = 2
+	diffContextLines2 = 2
+
+	// refTask / refMember / nsParam meta.refs 的引用键与 param 命名空间。
+	// Python: _REF_TASK/_REF_MEMBER/_NS_PARAM（message_template.py L56-58）
+	refTask   = "task"
+	refMember = "member"
+	nsParam   = "param"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// placeholderRe {{ns.field}} 占位符（允许花括号内空白）。
+// Python: _PLACEHOLDER_RE（message_template.py L55）
+var placeholderRe = regexp.MustCompile(`\{\{\s*([a-z_]+)\.([a-z_]+)\s*\}\}`)
+
+// blankRunRe 三连以上换行折叠为双换行（可选段省略后留下的空隔）。
+// Python: _BLANK_RUN_RE（message_template.py L56）
+var blankRunRe = regexp.MustCompile(`\n{3,}`)
+
+// nonePhrase 各语言「无」。
+// Python: _NONE_PHRASE（message_template.py L76-77）
+var nonePhrase = map[string]string{"cn": "无", "en": "none"}
+
+// changeNotesHeading / diffHeading F_129 两个 section 的标题。
+// Python: _CHANGE_NOTES_HEADING / _DIFF_HEADING（message_template.py L81-86）
+var changeNotesHeading = map[string]string{
+	"cn": "## 修改说明",
+	"en": "## What changed",
+}
+
+var diffHeading = map[string]string{
+	"cn": "## 与你上次看到的版本相比（仅作定位，以完整内容为准）",
+	"en": "## Compared with the version you last saw (a locator only — the full content is authoritative)",
+}
+
+// staleMark 子任务陈旧标记。Python: _STALE_MARK（message_template.py L87-88）
+var staleMark = map[string]string{"cn": "需复核", "en": "needs review"}
+
+// upstreamNoteHint 上游简报的收尾提示。
+// Python: _UPSTREAM_NOTE_HINT（message_template.py L90-93）
+var upstreamNoteHint = map[string]string{
+	"cn": "需要某个上游任务的详细完成说明时，用 `view_task(action='note', task_id=...)` 查看。",
+	"en": "For an upstream task's full completion note, call `view_task(action='note', task_id=...)`.",
+}
+
+// taskLinkFields 计算型任务字段（F_118 / D7）。
+// Python: _TASK_LINK_FIELDS（message_template.py L71-72）
+var taskLinkFields = []string{"upstream_brief", "downstream_brief"}
+
+// revisionFields F_129 计算型 section 字段。
+// Python: _REVISION_FIELDS（message_template.py L79-80）
+var revisionFields = []string{"change_notes", "revision_diff", "subtask_brief"}
+
+// taskFieldNames / memberFieldNames 白名单键集合（驱动投影循环）。
+var taskFieldNames = map[string]bool{
+	"task_id": true, "title": true, "content": true, "status": true,
+	"assignee": true, "reviewer": true, "review_round": true,
+	"max_review_rounds": true, "revision": true,
+}
+
+var memberFieldNames = map[string]bool{
+	"member_name": true, "display_name": true, "desc": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ParseMeta 解析 meta 列为模板描述符；无 meta / 坏 JSON / 缺 template 键均返回
 // nil——都意味着「普通消息，content 原样渲染」。
 // Python: parse_meta（message_template.py L252-269）
@@ -459,8 +470,33 @@ func RevisionGetters(dao database.TaskDao, teamName string) (func(context.Contex
 	return snapshot, subtasks
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// TaskReviewers 解析 reviewer JSON 列为 reviewer_id 列表。旧格式（字符串列表）
+// 读取时自动升级为新对象格式。未设置或损坏返回空列表——无 reviewer 集即
+// 「无 verify 门」，完成路径直接 COMPLETED。
+// Python: TeamTaskBase.reviewers()（tools/models.py L195-232）
+func TaskReviewers(task *database.TeamTaskBase) []string {
+	if task.Reviewer == nil || *task.Reviewer == "" {
+		return []string{}
+	}
+	var parsed []map[string]any
+	if err := json.Unmarshal([]byte(*task.Reviewer), &parsed); err != nil {
+		// 旧格式：["name1","name2"]（字符串数组）
+		var legacy []string
+		if err2 := json.Unmarshal([]byte(*task.Reviewer), &legacy); err2 == nil {
+			return legacy
+		}
+		return []string{}
+	}
+	names := make([]string, 0, len(parsed))
+	for _, item := range parsed {
+		if id, ok := item["reviewer_id"].(string); ok && id != "" {
+			names = append(names, id)
+		}
+	}
+	return names
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // truncateWithEllipsis 按 rune 截断并加尾随「…」。
 func truncateWithEllipsis(s string, limit int) string {
 	r := []rune(s)
@@ -603,16 +639,6 @@ func resolveNamespaces(ctx context.Context, meta map[string]any, getters ExpandG
 	return values, task, nil
 }
 
-// taskFieldNames / memberFieldNames 白名单键集合（驱动投影循环）。
-var taskFieldNames = map[string]bool{
-	"task_id": true, "title": true, "content": true, "status": true,
-	"assignee": true, "reviewer": true, "review_round": true,
-	"max_review_rounds": true, "revision": true,
-}
-var memberFieldNames = map[string]bool{
-	"member_name": true, "display_name": true, "desc": true,
-}
-
 // taskBriefs 链接简报（F_118 / D7）：上游行带作者完成摘要（F_119），
 // 完整细节一次 view_task(action='note') 之遥。
 // Python: _task_briefs（message_template.py L203-208 上方的 _task_briefs）
@@ -721,30 +747,4 @@ func toStringValue(v any) string {
 	default:
 		return fmt.Sprintf("%v", t)
 	}
-}
-
-// TaskReviewers 解析 reviewer JSON 列为 reviewer_id 列表。旧格式（字符串列表）
-// 读取时自动升级为新对象格式。未设置或损坏返回空列表——无 reviewer 集即
-// 「无 verify 门」，完成路径直接 COMPLETED。
-// Python: TeamTaskBase.reviewers()（tools/models.py L195-232）
-func TaskReviewers(task *database.TeamTaskBase) []string {
-	if task.Reviewer == nil || *task.Reviewer == "" {
-		return []string{}
-	}
-	var parsed []map[string]any
-	if err := json.Unmarshal([]byte(*task.Reviewer), &parsed); err != nil {
-		// 旧格式：["name1","name2"]（字符串数组）
-		var legacy []string
-		if err2 := json.Unmarshal([]byte(*task.Reviewer), &legacy); err2 == nil {
-			return legacy
-		}
-		return []string{}
-	}
-	names := make([]string, 0, len(parsed))
-	for _, item := range parsed {
-		if id, ok := item["reviewer_id"].(string); ok && id != "" {
-			names = append(names, id)
-		}
-	}
-	return names
 }

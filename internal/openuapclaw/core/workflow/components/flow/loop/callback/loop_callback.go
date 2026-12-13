@@ -1,15 +1,3 @@
-// Package callback 提供循环组件的四阶段回调件（LoopCallback 基类 + Output/
-// IntermediateLoopVar 两个标准实现），全部走 8.10 AtomicNode 原子链写 state。
-//
-// 对应 Python 代码：openjiuwen/core/workflow/components/flow/loop/callback/
-//
-// 文件目录：
-//
-//	callback/
-//	├── doc.go                    # 包文档
-//	├── loop_callback.go          # LoopCallback 基座 + 四阶段常量
-//	├── output.go                 # OutputCallback 轮次结果累积与收割
-//	└── intermediate_loop_var.go  # IntermediateLoopVarCallback 中间变量注入
 package callback
 
 import (
@@ -22,20 +10,6 @@ import (
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
-
-// 四阶段常量（loop_callback.py:11-14 逐字）
-const (
-	// StageFirstLoop 首轮（Python FIRST_LOOP = "first_in_loop"）
-	StageFirstLoop = "first_in_loop"
-	// StageStartRound 每轮开始前（Python START_ROUND = "start_round"）
-	StageStartRound = "start_round"
-	// StageEndRound 每轮结束后（Python END_ROUND = "end_round"）
-	StageEndRound = "end_round"
-	// StageOutLoop 跳出循环（Python OUT_LOOP = "out_loop"）
-	StageOutLoop = "out_loop"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // LoopCallback 循环回调基座（Python loop_callback.py:16 LoopCallback(AtomicNode)
 // 抽象基类 → Go 组合嵌入 AtomicNode；偏差 D3 同款：四阶段抽象方法 → 构造期回调槽，
@@ -52,6 +26,20 @@ type LoopCallback struct {
 	OutLoopFn func(sess session.InnerSession) (any, error)
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// 四阶段常量（loop_callback.py:11-14 逐字）
+const (
+	// StageFirstLoop 首轮（Python FIRST_LOOP = "first_in_loop"）
+	StageFirstLoop = "first_in_loop"
+	// StageStartRound 每轮开始前（Python START_ROUND = "start_round"）
+	StageStartRound = "start_round"
+	// StageEndRound 每轮结束后（Python END_ROUND = "end_round"）
+	StageEndRound = "end_round"
+	// StageOutLoop 跳出循环（Python OUT_LOOP = "out_loop"）
+	StageOutLoop = "out_loop"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewLoopCallback 构造回调基座。四槽任一 nil panic（Python 抽象方法必实现约束）。
 func NewLoopCallback(
 	first func(session.InnerSession) (any, error),
@@ -100,8 +88,7 @@ func NewLoopCallback(
 	return lc
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // schemaKeyOf dict schema → SchemaKey（引用解析面）；nil/空 → 零值 StringKey。
 func schemaKeyOf(m map[string]any) state.StateKey {
 	if len(m) > 0 {

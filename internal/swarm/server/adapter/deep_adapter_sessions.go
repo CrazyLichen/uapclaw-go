@@ -146,8 +146,78 @@ type sessionReloadState struct {
 	pendingScopes map[string]struct{}
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// sessionAdapterReloadEntry iterSessionAdaptersForReload 的返回条目。
+type sessionAdapterReloadEntry struct {
+	sid     string
+	adapter AgentAdapter
+}
 
+// fanOutReloadToSessionAdapters 把配置重载级联到 live 子适配器。
+// Python: _fan_out_reload_to_session_adapters（:13461-13536）
+//
+// child 上调用为 no-op（它不持有子适配器）。
+//
+// 语义（1:1 对齐上游）：
+//   - 无 target_sid：search 域立即刷新小工具面（含在跑会话），模型/agent 全量
+//     重载保持懒（标脏，请求边界再执行）；其余场景全部标脏。
+//   - 有 target_sid：仅对该会话做守卫锁内串行单点重载。
+func (d *DeepAdapter) fanOutReloadToSessionAdapters(
+	ctx context.Context,
+	configBase map[string]any,
+	envOverrides map[string]any,
+	targetSessionID string,
+	reloadScopes []string,
+) {
+	if d.isSessionScoped {
+		return
+	}
+	// Python: :13480-13485 无 target 且（空 scopes 或含 search）→ 立即刷新
+	// 小工具面（refresh_paid_search_tool_for_runtime）；全量 agent/model 重载
+	// 仍留给请求边界懒执行。
+	targetSid := strings.TrimSpace(targetSessionID)
+	if targetSid == "" {
+		if len(reloadScopes) == 0 || containsScope(reloadScopes, "search") {
+			for _, entry := range d.iterSessionAdaptersForReload("") {
+				if ps, ok := entry.adapter.(interface{ syncPaidSearchToolForRuntime() }); ok {
+					ps.syncPaidSearchToolForRuntime()
+				}
+			}
+		}
+		// Python: :13490-13491 smart_targets = self._coordinates_smart_permission_lifecycle(...)
+		//         :13492-13494 target 为空时恒 mark_all_stale
+		// ⤴️ A5：_coordinates_smart_permission_lifecycle 依赖权限隔离状态机，
+		//    Go 侧未实施；target 为空时 Python 分支 mark_all_stale 恒真，跳过。
+		d.markSessionAdaptersStaleForReload(configBase, envOverrides, reloadScopes)
+		return
+	}
+	// Python: :13492-13494 有 target 时：
+	//   mark_all_stale = smart_targets and (permission_delta or scopes=={"permissions"})
+	// ⤴️ A5：smart_targets / permission_delta 均依赖权限隔离状态机，Go 侧未实施
+	//    ⇒ smart_targets 恒 False ⇒ mark_all_stale 恒 False，直接走单点重载。
+	d.reloadTargetSessionAdapter(ctx, configBase, envOverrides, targetSid, reloadScopes)
+}
+
+// iterSessionAdaptersForReload 枚举参与重载的 live 子适配器。
+// Python: _iter_session_adapters_for_reload（:3304-3314）。
+// target 为空 → 全部；非空 → 仅该会话（缺失返回空）。
+func (d *DeepAdapter) iterSessionAdaptersForReload(targetSessionID string) []sessionAdapterReloadEntry {
+	targetSid := strings.TrimSpace(targetSessionID)
+	if targetSid == "" {
+		entries := d.sessionAdapters.snapshotEntries()
+		out := make([]sessionAdapterReloadEntry, 0, len(entries))
+		for sid, adapter := range entries {
+			out = append(out, sessionAdapterReloadEntry{sid: sid, adapter: adapter})
+		}
+		return out
+	}
+	sid := sessionAdapterKey(&targetSid)
+	if adapter := d.sessionAdapters.get(sid); adapter != nil {
+		return []sessionAdapterReloadEntry{{sid: sid, adapter: adapter}}
+	}
+	return nil
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// sessionAdapterIdleTTLSec 子适配器空闲淘汰阈值（秒）
 	// Python: SESSION_ADAPTER_IDLE_TTL_SEC（:1882）
@@ -160,8 +230,7 @@ const (
 	sessionAdapterReloadRetryInterval = 30 * time.Second
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newSessionAdapterCache 创建会话级缓存。
 func newSessionAdapterCache() *sessionAdapterCache {
 	return &sessionAdapterCache{
@@ -174,8 +243,6 @@ func newSessionAdapterCache() *sessionAdapterCache {
 		},
 	}
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // sessionAdapterKey 归一化会话标识，空值回退 "default"。
 // Python: interface_deep.py _session_adapter_key（:2469-2471）
@@ -781,8 +848,6 @@ func (c *sessionAdapterCache) markIdleForTest(sid string, secondsAgo int) {
 	c.lastUsed[sid] = time.Now().Add(-time.Duration(secondsAgo) * time.Second)
 }
 
-// ──────────────────────────── 分流辅助 ────────────────────────────
-
 // isAttachOnlySubscription 请求是否为团队会话的被动订阅。
 // Python: interface_deep.py _is_attach_only_subscription（:355-367）
 //
@@ -1043,77 +1108,6 @@ func (d *DeepAdapter) applyReloadConfigSnapshot(configBase map[string]any, envOv
 	}
 	d.setConfigSnapshots(newCache, configBase)
 	d.refreshMultimodalConfigs(configBase)
-	return nil
-}
-
-// sessionAdapterReloadEntry iterSessionAdaptersForReload 的返回条目。
-type sessionAdapterReloadEntry struct {
-	sid     string
-	adapter AgentAdapter
-}
-
-// fanOutReloadToSessionAdapters 把配置重载级联到 live 子适配器。
-// Python: _fan_out_reload_to_session_adapters（:13461-13536）
-//
-// child 上调用为 no-op（它不持有子适配器）。
-//
-// 语义（1:1 对齐上游）：
-//   - 无 target_sid：search 域立即刷新小工具面（含在跑会话），模型/agent 全量
-//     重载保持懒（标脏，请求边界再执行）；其余场景全部标脏。
-//   - 有 target_sid：仅对该会话做守卫锁内串行单点重载。
-func (d *DeepAdapter) fanOutReloadToSessionAdapters(
-	ctx context.Context,
-	configBase map[string]any,
-	envOverrides map[string]any,
-	targetSessionID string,
-	reloadScopes []string,
-) {
-	if d.isSessionScoped {
-		return
-	}
-	// Python: :13480-13485 无 target 且（空 scopes 或含 search）→ 立即刷新
-	// 小工具面（refresh_paid_search_tool_for_runtime）；全量 agent/model 重载
-	// 仍留给请求边界懒执行。
-	targetSid := strings.TrimSpace(targetSessionID)
-	if targetSid == "" {
-		if len(reloadScopes) == 0 || containsScope(reloadScopes, "search") {
-			for _, entry := range d.iterSessionAdaptersForReload("") {
-				if ps, ok := entry.adapter.(interface{ syncPaidSearchToolForRuntime() }); ok {
-					ps.syncPaidSearchToolForRuntime()
-				}
-			}
-		}
-		// Python: :13490-13491 smart_targets = self._coordinates_smart_permission_lifecycle(...)
-		//         :13492-13494 target 为空时恒 mark_all_stale
-		// ⤴️ A5：_coordinates_smart_permission_lifecycle 依赖权限隔离状态机，
-		//    Go 侧未实施；target 为空时 Python 分支 mark_all_stale 恒真，跳过。
-		d.markSessionAdaptersStaleForReload(configBase, envOverrides, reloadScopes)
-		return
-	}
-	// Python: :13492-13494 有 target 时：
-	//   mark_all_stale = smart_targets and (permission_delta or scopes=={"permissions"})
-	// ⤴️ A5：smart_targets / permission_delta 均依赖权限隔离状态机，Go 侧未实施
-	//    ⇒ smart_targets 恒 False ⇒ mark_all_stale 恒 False，直接走单点重载。
-	d.reloadTargetSessionAdapter(ctx, configBase, envOverrides, targetSid, reloadScopes)
-}
-
-// iterSessionAdaptersForReload 枚举参与重载的 live 子适配器。
-// Python: _iter_session_adapters_for_reload（:3304-3314）。
-// target 为空 → 全部；非空 → 仅该会话（缺失返回空）。
-func (d *DeepAdapter) iterSessionAdaptersForReload(targetSessionID string) []sessionAdapterReloadEntry {
-	targetSid := strings.TrimSpace(targetSessionID)
-	if targetSid == "" {
-		entries := d.sessionAdapters.snapshotEntries()
-		out := make([]sessionAdapterReloadEntry, 0, len(entries))
-		for sid, adapter := range entries {
-			out = append(out, sessionAdapterReloadEntry{sid: sid, adapter: adapter})
-		}
-		return out
-	}
-	sid := sessionAdapterKey(&targetSid)
-	if adapter := d.sessionAdapters.get(sid); adapter != nil {
-		return []sessionAdapterReloadEntry{{sid: sid, adapter: adapter}}
-	}
 	return nil
 }
 

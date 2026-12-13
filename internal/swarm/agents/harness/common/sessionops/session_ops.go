@@ -136,14 +136,16 @@ type FileRestoreError struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// logComponent 日志组件标识
 	logComponent = logger.ComponentChannel
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// forkContextMarkerMetadataKey 分叉溯源标记的 metadata 键。
+// Python: session_ops_service.py _FORK_CONTEXT_MARKER_METADATA_KEY
+const forkContextMarkerMetadataKey = "fork_context_marker"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// nonUserAuthoredTags 非用户 authored 的标签，对齐 Python _NON_USER_AUTHORED_TAGS
 	nonUserAuthoredTags = []string{
@@ -161,7 +163,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ForkSession 分叉会话：复制 history.json + 添加 forked_from 元数据 + 写 metadata。
 // Python: fork_session(*, source_session_id, target_session_id, title, channel_id)
 func ForkSession(params ForkSessionParams) (*ForkSessionResult, error) {
@@ -856,8 +857,50 @@ func CopySessionContext(ctx context.Context, deepAgent *harness.DeepAgent, sourc
 	return true
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// CopySessionContextForceHistory 强制从目标会话已复制的磁盘历史重建消息上下文。
+// Python: session_ops_service.py:2046 copy_session_context(..., force_history=True)
+//
+// 与 CopySessionContext 的差别：不读源会话的内存 context（源可能已被逐出或从未物化），
+// 直接读 target 的 history.jsonl 重建，并加溯源标记。
+func CopySessionContextForceHistory(
+	ctx context.Context, deepAgent *harness.DeepAgent,
+	sourceSessionID, targetSessionID string, sessionsDir string,
+) bool {
+	if deepAgent == nil {
+		logger.Warn(logComponent).Str("source", sourceSessionID).
+			Msg("copy_session_context(force_history): deepAgent is nil")
+		return false
+	}
+	// Python: history_records = load_history_records(target_session_id)
+	records, err := loadForkHistory(sessionsDir, targetSessionID)
+	if err != nil {
+		logger.Warn(logComponent).Err(err).Str("target", targetSessionID).
+			Msg("copy_session_context(force_history): cannot read copied history")
+		return false
+	}
+	// Python: messages, skipped = _build_context_messages_from_history(history_records)
+	messages, skipped := buildContextMessagesFromHistory(records)
+	if len(messages) == 0 {
+		logger.Info(logComponent).Str("source", sourceSessionID).
+			Int("skipped", skipped).
+			Msg("copy_session_context(force_history): no rebuildable messages, skipping")
+		return false
+	}
+	logger.Info(logComponent).Str("target", targetSessionID).
+		Int("messages", len(messages)).Int("skipped", skipped).
+		Msg("copy_session_context(force_history): rebuilt from copied history")
+	// Python: messages = _mark_fork_context(messages, source_session_id)
+	marked := markForkContext(messages, sourceSessionID)
+	// Python: await deep_agent.create_new_context_engine(session_id=target, messages=messages)
+	if _, err := deepAgent.CreateNewContextEngine(ctx, targetSessionID, marked); err != nil {
+		logger.Warn(logComponent).Err(err).Str("target", targetSessionID).
+			Msg("copy_session_context(force_history): failed to seed target context")
+		return false
+	}
+	return true
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // truncRunes 按 rune 数截断字符串。
 // S-19: Python 切片 s[:80] 是字符语义；Go 切片是字节语义，CJK 内容直接
 // 字节截断会产出非法 UTF-8 乱码且预览量级缩小 3 倍，须按 rune 截断。
@@ -996,12 +1039,6 @@ func flushSourceState(deepAgent *harness.DeepAgent, sessionID string) {
 	}
 }
 
-// ──────────────────────────── 分叉溯源标记 ────────────────────────────
-
-// forkContextMarkerMetadataKey 分叉溯源标记的 metadata 键。
-// Python: session_ops_service.py _FORK_CONTEXT_MARKER_METADATA_KEY
-const forkContextMarkerMetadataKey = "fork_context_marker"
-
 // markForkContext 在消息头部加一条模型可见的分叉溯源 SystemMessage，
 // 并剔除已带 marker 的祖先消息，避免重复叠加。
 // Python: session_ops_service.py:174-199 _mark_fork_context
@@ -1033,49 +1070,6 @@ func hasForkMarker(message llmschema.BaseMessage) bool {
 	}
 	source, ok := value.(string)
 	return ok && source != ""
-}
-
-// CopySessionContextForceHistory 强制从目标会话已复制的磁盘历史重建消息上下文。
-// Python: session_ops_service.py:2046 copy_session_context(..., force_history=True)
-//
-// 与 CopySessionContext 的差别：不读源会话的内存 context（源可能已被逐出或从未物化），
-// 直接读 target 的 history.jsonl 重建，并加溯源标记。
-func CopySessionContextForceHistory(
-	ctx context.Context, deepAgent *harness.DeepAgent,
-	sourceSessionID, targetSessionID string, sessionsDir string,
-) bool {
-	if deepAgent == nil {
-		logger.Warn(logComponent).Str("source", sourceSessionID).
-			Msg("copy_session_context(force_history): deepAgent is nil")
-		return false
-	}
-	// Python: history_records = load_history_records(target_session_id)
-	records, err := loadForkHistory(sessionsDir, targetSessionID)
-	if err != nil {
-		logger.Warn(logComponent).Err(err).Str("target", targetSessionID).
-			Msg("copy_session_context(force_history): cannot read copied history")
-		return false
-	}
-	// Python: messages, skipped = _build_context_messages_from_history(history_records)
-	messages, skipped := buildContextMessagesFromHistory(records)
-	if len(messages) == 0 {
-		logger.Info(logComponent).Str("source", sourceSessionID).
-			Int("skipped", skipped).
-			Msg("copy_session_context(force_history): no rebuildable messages, skipping")
-		return false
-	}
-	logger.Info(logComponent).Str("target", targetSessionID).
-		Int("messages", len(messages)).Int("skipped", skipped).
-		Msg("copy_session_context(force_history): rebuilt from copied history")
-	// Python: messages = _mark_fork_context(messages, source_session_id)
-	marked := markForkContext(messages, sourceSessionID)
-	// Python: await deep_agent.create_new_context_engine(session_id=target, messages=messages)
-	if _, err := deepAgent.CreateNewContextEngine(ctx, targetSessionID, marked); err != nil {
-		logger.Warn(logComponent).Err(err).Str("target", targetSessionID).
-			Msg("copy_session_context(force_history): failed to seed target context")
-		return false
-	}
-	return true
 }
 
 // loadForkHistory 读取目标会话的 history.jsonl 记录。

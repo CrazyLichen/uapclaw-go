@@ -23,8 +23,18 @@ type ResolvedPaths struct {
 	Fallback bool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// pathCacheSlot 一个可整体置换的缓存槽：Once 保证只算一次，value 存结果。
+// 注意：once 必须是**值**而非指针 —— 若为指针，重置会把 resolveSlot 换成
+// 新槽，而仍在旧 once.Do 里的调用方会继续持有旧指针，
+// 导致「已判定的新 once + 旧槽的 value」混杂。
+type pathCacheSlot struct {
+	// once 保证只解析一次（重置时整体换新）
+	once sync.Once
+	// value 缓存结果
+	value any
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// EnvHome 自定义用户主目录环境变量。
 	// Python: JIUWENSWARM_HOME
@@ -48,7 +58,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// cacheMu 保护下面三个缓存槽的「指针」与「值」。
 	// 为什么需要：SetUserHome/ResetCache 会在测试 cleanup 里重置缓存，
@@ -66,19 +75,7 @@ var (
 	resolvedSlot = &pathCacheSlot{}
 )
 
-// pathCacheSlot 一个可整体置换的缓存槽：Once 保证只算一次，value 存结果。
-// 注意：once 必须是**值**而非指针 —— 若为指针，重置会把 resolveSlot 换成
-// 新槽，而仍在旧 once.Do 里的调用方会继续持有旧指针，
-// 导致「已判定的新 once + 旧槽的 value」混杂。
-type pathCacheSlot struct {
-	// once 保证只解析一次（重置时整体换新）
-	once sync.Once
-	// value 缓存结果
-	value any
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // UserHomeDir 获取用户主目录。
 // 优先级（与 Python get_user_home() 对齐）：
 //  1. 缓存值（首次调用后缓存）
@@ -277,9 +274,6 @@ func EnvFile() string {
 	return filepath.Join(ConfigDir(), ".env")
 }
 
-// 以下路径辅助函数始终基于 WorkspaceDir() 派生，不受回退影响。
-// Python: 各 get_xxx_dir() 函数
-
 // AgentRootDir 返回 Agent 根目录：WorkspaceDir()/agent
 func AgentRootDir() string {
 	return filepath.Join(WorkspaceDir(), "agent")
@@ -369,7 +363,6 @@ func AgentTeamsHomeDir() string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resetPathCache 原子地重置三个缓存槽；userHome 非空时同时设置主目录。
 // 一起清空 Once 与值：只清值不清 Once 会让下一次调用复用旧值。
 func resetPathCache(userHome string) {

@@ -46,31 +46,6 @@ type SessionMessagingError struct {
 // Error 实现 error 接口。
 func (e *SessionMessagingError) Error() string { return e.Msg }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// SessionMessagingRouteExtraKey 路由经 DeepAgent run.context.extra 载运的键
-	// Python: session_messaging_toolkit.py:77 SESSION_MESSAGING_ROUTE_EXTRA_KEY
-	SessionMessagingRouteExtraKey = "jiuwenswarm.session_messaging_route.v1"
-
-	// sessionMessagingToolsPriority 提示词节优先级
-	// Python: prompt/priority_registry.py:49 SystemPromptPriority.SESSION_TOOLS
-	sessionMessagingToolsPriority = 82
-)
-
-// sessionMessagingToolNames 工具名集合守卫。
-// Python: session_messaging_toolkit.py:79-87 _SESSION_MESSAGING_TOOL_NAMES
-var sessionMessagingToolNames = map[string]struct{}{
-	"session_list":            {},
-	"session_send_message":    {},
-	"session_message_list":    {},
-	"session_message_resolve": {},
-	"session_continue_queued": {},
-	"session_read":            {},
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionMessagingRoute 受信请求级路由来源（并行工具任务继承）。
 // Python: session_messaging_toolkit.py:25-55 SessionMessagingRoute
 type SessionMessagingRoute struct {
@@ -88,6 +63,68 @@ type SessionMessagingRoute struct {
 	HopCount int
 }
 
+// SessionMessagingToolkit 调用时解析请求归属的稳定工具族。
+// Python: session_messaging_toolkit.py:439-443 SessionMessagingToolkit
+type SessionMessagingToolkit struct {
+	// service 服务访问缝（AgentServer 装配后注入；nil=能力不可用）
+	service SessionMessagingServicePort
+}
+
+// SessionMessagingServicePort toolkit 依赖的服务面窄接口
+// （由 server.SessionMessageService 满足；防 tools→server 循环依赖）。
+type SessionMessagingServicePort interface {
+	ListTargets(ctx context.Context, source *SessionMessageSource, query string, limit, offset int) (map[string]any, error)
+	SendMessage(ctx context.Context, source *SessionMessageSource, targetSessionID, message, inputMode string) (map[string]any, error)
+	ListMessages(ctx context.Context, source *SessionMessageSource, targetSessionID string, limit, offset int) (map[string]any, error)
+	ContinueQueued(ctx context.Context, source *SessionMessageSource, targetSessionID string) (map[string]any, error)
+	ReadSession(ctx context.Context, source *SessionMessageSource, targetSessionID, cursor string, limit, maxOutputChars int) (map[string]any, error)
+	ResolveUnknown(ctx context.Context, source *SessionMessageSource, messageID, resolution string) (map[string]any, error)
+	PendingContext(ctx context.Context, source *SessionMessageSource) (map[string]any, error)
+}
+
+// sessionMessagingInvokeTool 调用级上下文感知的 session messaging 工具载体。
+// 实现 CallbackContextAcceptor（Python: accepts_tool_callback_context=True），
+// 执行期从 cbc.extra 读 rail 绑定的 route + tool_call_id 注入 ctx，
+// 等价 Python ContextVar 的 before_tool_call 作用域（spec §5 登记）。
+type sessionMessagingInvokeTool struct {
+	card *tool.ToolCard
+	fn   func(ctx context.Context, inputs map[string]any) (map[string]any, error)
+}
+
+// AcceptsToolCallbackContext 声明需要执行期回调上下文。
+func (t *sessionMessagingInvokeTool) AcceptsToolCallbackContext() bool { return true }
+
+// Card 返回工具卡片。
+func (t *sessionMessagingInvokeTool) Card() *tool.ToolCard { return t.card }
+
+// GetCallTimeout 沿用卡片级默认预算。
+func (t *sessionMessagingInvokeTool) GetCallTimeout(_ map[string]any, defaultTimeout float64) float64 {
+	return defaultTimeout
+}
+
+// Invoke 从调用级 extra 注入路由后执行。
+func (t *sessionMessagingInvokeTool) Invoke(ctx context.Context, inputs map[string]any, opts ...tool.ToolOption) (map[string]any, error) {
+	o := tool.NewToolCallOptions(opts...)
+	if o.CallbackContext != nil {
+		extra := o.CallbackContext.Extra()
+		if raw, ok := extra[sessionMessagingRouteTokenExtraKey].(map[string]any); ok {
+			if route := routeFromWire(raw); route != nil {
+				ctx = context.WithValue(ctx, routeContextKey, route)
+			}
+		}
+		if callID, ok := extra[sessionMessagingToolCallIDExtraKey].(string); ok && callID != "" {
+			ctx = context.WithValue(ctx, toolCallIDContextKey, callID)
+		}
+	}
+	return t.fn(ctx, inputs)
+}
+
+// Stream 不支持流式。
+func (t *sessionMessagingInvokeTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
+	return nil, tool.NewErrStreamNotSupported(t.card.String())
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // context 路由/调用键（ContextVar 等价物）。
 type contextKey int
 
@@ -147,22 +184,30 @@ func (r *SessionMessagingRoute) ToWire() map[string]any {
 	}
 }
 
-// routeFromWire 线缆 → 路由（rail 消费）。
-// Python: session_messaging_toolkit.py:330-353 _route
-func routeFromWire(raw map[string]any) *SessionMessagingRoute {
-	if raw == nil {
-		return nil
-	}
-	return &SessionMessagingRoute{
-		SessionID:       strings.TrimSpace(strAny(raw["session_id"])),
-		RequestID:       strings.TrimSpace(strAny(raw["request_id"])),
-		UserID:          strings.TrimSpace(strAny(raw["user_id"])),
-		ChainID:         strings.TrimSpace(strAny(raw["chain_id"])),
-		ParentMessageID: strings.TrimSpace(strAny(raw["parent_message_id"])),
-		HopCount:        maxInt(0, intOfAny(raw["hop_count"])),
-	}
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// SessionMessagingRouteExtraKey 路由经 DeepAgent run.context.extra 载运的键
+	// Python: session_messaging_toolkit.py:77 SESSION_MESSAGING_ROUTE_EXTRA_KEY
+	SessionMessagingRouteExtraKey = "jiuwenswarm.session_messaging_route.v1"
+
+	// sessionMessagingToolsPriority 提示词节优先级
+	// Python: prompt/priority_registry.py:49 SystemPromptPriority.SESSION_TOOLS
+	sessionMessagingToolsPriority = 82
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// sessionMessagingToolNames 工具名集合守卫。
+// Python: session_messaging_toolkit.py:79-87 _SESSION_MESSAGING_TOOL_NAMES
+var sessionMessagingToolNames = map[string]struct{}{
+	"session_list":            {},
+	"session_send_message":    {},
+	"session_message_list":    {},
+	"session_message_resolve": {},
+	"session_continue_queued": {},
+	"session_read":            {},
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BindSessionMessagingRoute 绑定宿主路由到请求上下文（返回还原函数，对齐 Token）。
 // Python: session_messaging_toolkit.py:105-135 bind_session_messaging_route
 func BindSessionMessagingRoute(ctx context.Context, sessionID, requestID, userID string, crossSession map[string]any) (context.Context, func()) {
@@ -222,25 +267,6 @@ func WithSessionMessagingRoute(inputs map[string]any, route *SessionMessagingRou
 	return updated
 }
 
-// SessionMessagingToolkit 调用时解析请求归属的稳定工具族。
-// Python: session_messaging_toolkit.py:439-443 SessionMessagingToolkit
-type SessionMessagingToolkit struct {
-	// service 服务访问缝（AgentServer 装配后注入；nil=能力不可用）
-	service SessionMessagingServicePort
-}
-
-// SessionMessagingServicePort toolkit 依赖的服务面窄接口
-// （由 server.SessionMessageService 满足；防 tools→server 循环依赖）。
-type SessionMessagingServicePort interface {
-	ListTargets(ctx context.Context, source *SessionMessageSource, query string, limit, offset int) (map[string]any, error)
-	SendMessage(ctx context.Context, source *SessionMessageSource, targetSessionID, message, inputMode string) (map[string]any, error)
-	ListMessages(ctx context.Context, source *SessionMessageSource, targetSessionID string, limit, offset int) (map[string]any, error)
-	ContinueQueued(ctx context.Context, source *SessionMessageSource, targetSessionID string) (map[string]any, error)
-	ReadSession(ctx context.Context, source *SessionMessageSource, targetSessionID, cursor string, limit, maxOutputChars int) (map[string]any, error)
-	ResolveUnknown(ctx context.Context, source *SessionMessageSource, messageID, resolution string) (map[string]any, error)
-	PendingContext(ctx context.Context, source *SessionMessageSource) (map[string]any, error)
-}
-
 // NewSessionMessagingToolkit 创建工具族。
 func NewSessionMessagingToolkit(service SessionMessagingServicePort) *SessionMessagingToolkit {
 	return &SessionMessagingToolkit{service: service}
@@ -264,6 +290,23 @@ func (t *SessionMessagingToolkit) serviceAndRoute(ctx context.Context) (*Session
 		}
 	}
 	return route.SourceForList(), route, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// routeFromWire 线缆 → 路由（rail 消费）。
+// Python: session_messaging_toolkit.py:330-353 _route
+func routeFromWire(raw map[string]any) *SessionMessagingRoute {
+	if raw == nil {
+		return nil
+	}
+	return &SessionMessagingRoute{
+		SessionID:       strings.TrimSpace(strAny(raw["session_id"])),
+		RequestID:       strings.TrimSpace(strAny(raw["request_id"])),
+		UserID:          strings.TrimSpace(strAny(raw["user_id"])),
+		ChainID:         strings.TrimSpace(strAny(raw["chain_id"])),
+		ParentMessageID: strings.TrimSpace(strAny(raw["parent_message_id"])),
+		HopCount:        maxInt(0, intOfAny(raw["hop_count"])),
+	}
 }
 
 // sessionMessagingErrorPayload SessionMessagingError → 工具负载数据。
@@ -459,50 +502,6 @@ func (t *SessionMessagingToolkit) GetTools() []tool.Tool {
 			}),
 	}
 }
-
-// sessionMessagingInvokeTool 调用级上下文感知的 session messaging 工具载体。
-// 实现 CallbackContextAcceptor（Python: accepts_tool_callback_context=True），
-// 执行期从 cbc.extra 读 rail 绑定的 route + tool_call_id 注入 ctx，
-// 等价 Python ContextVar 的 before_tool_call 作用域（spec §5 登记）。
-type sessionMessagingInvokeTool struct {
-	card *tool.ToolCard
-	fn   func(ctx context.Context, inputs map[string]any) (map[string]any, error)
-}
-
-// AcceptsToolCallbackContext 声明需要执行期回调上下文。
-func (t *sessionMessagingInvokeTool) AcceptsToolCallbackContext() bool { return true }
-
-// Card 返回工具卡片。
-func (t *sessionMessagingInvokeTool) Card() *tool.ToolCard { return t.card }
-
-// GetCallTimeout 沿用卡片级默认预算。
-func (t *sessionMessagingInvokeTool) GetCallTimeout(_ map[string]any, defaultTimeout float64) float64 {
-	return defaultTimeout
-}
-
-// Invoke 从调用级 extra 注入路由后执行。
-func (t *sessionMessagingInvokeTool) Invoke(ctx context.Context, inputs map[string]any, opts ...tool.ToolOption) (map[string]any, error) {
-	o := tool.NewToolCallOptions(opts...)
-	if o.CallbackContext != nil {
-		extra := o.CallbackContext.Extra()
-		if raw, ok := extra[sessionMessagingRouteTokenExtraKey].(map[string]any); ok {
-			if route := routeFromWire(raw); route != nil {
-				ctx = context.WithValue(ctx, routeContextKey, route)
-			}
-		}
-		if callID, ok := extra[sessionMessagingToolCallIDExtraKey].(string); ok && callID != "" {
-			ctx = context.WithValue(ctx, toolCallIDContextKey, callID)
-		}
-	}
-	return t.fn(ctx, inputs)
-}
-
-// Stream 不支持流式。
-func (t *sessionMessagingInvokeTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
-	return nil, tool.NewErrStreamNotSupported(t.card.String())
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // strAny any → string。
 func strAny(v any) string {

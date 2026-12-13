@@ -137,80 +137,6 @@ func InferIsDefault(entries []map[string]any) []map[string]any {
 	return result
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// decryptModelEntries 解密模型条目并推断 is_default，返回深拷贝。
-// 对齐 Python: _decrypt_model_entries (L668-694)
-//
-// api_key 解密查全局 crypto provider（10.5.10 ✅ 实装）。
-// 依赖方向说明（修正旧错误注释）：config→crypto 合法无环（crypto 仅依赖
-// exception 为叶子；真正禁止的是 config→swarm/extensions，那条会环）。
-// 解密失败保留原值（对齐 Python try/except pass）。
-// custom_headers 经 ParseCustomHeaders 手动处理。
-// 2026-10-28 审查已将读链接入 WithNormalize(NormalizeConfig)；此处保留
-// 手动解析是因为 GetDefaultModels 亦被无 normalize 的调用链使用（Python
-// 侧 get_default_models 同样独立于 get_config），双保险幂等无冲突。
-func decryptModelEntries(entries []map[string]any) []map[string]any {
-	result := make([]map[string]any, 0, len(entries))
-	provider := crypto.GetCryptoProvider()
-	for _, entry := range entries {
-		copied := utils.DeepCopyMap(entry)
-		if copied == nil {
-			copied = map[string]any{}
-		}
-		if mcc, ok := copied["model_client_config"].(map[string]any); ok {
-			// Python: if mcc.get("api_key") and crypto: mcc["api_key"] = crypto.decrypt(...)
-			// ctx 说明：GetDefaultModels(cfg) 签名对齐 Python 无 ctx，
-			// 此处用 Background；插件 provider 内部有超时兜底
-			if key, ok := mcc["api_key"].(string); ok && key != "" && provider != nil {
-				if dec, decErr := provider.Decrypt(context.Background(), key); decErr == nil {
-					mcc["api_key"] = dec
-				}
-			}
-			if rawHeaders, exists := mcc["custom_headers"]; exists {
-				mcc["custom_headers"] = ParseCustomHeaders(rawHeaders)
-			}
-		}
-		result = append(result, copied)
-	}
-	return InferIsDefault(result)
-}
-
-// buildEnvFallbackModelEntry 从环境变量构造默认模型条目。
-// 对齐 Python: get_default_models 环境变量回退段 (L716-731)
-//
-// 固定值：timeout=1800、verify_ssl=false、temperature=0.95；alias 非空才附加。
-func buildEnvFallbackModelEntry() []map[string]any {
-	entry := map[string]any{
-		"model_client_config": map[string]any{
-			"api_base":        os.Getenv("API_BASE"),
-			"api_key":         os.Getenv("API_KEY"),
-			"model_name":      os.Getenv("MODEL_NAME"),
-			"client_provider": os.Getenv("MODEL_PROVIDER"),
-			"custom_headers":  ParseCustomHeaders(os.Getenv("CUSTOM_HEADERS")),
-			"timeout":         1800,
-			"verify_ssl":      false,
-		},
-		"model_config_obj": map[string]any{"temperature": 0.95},
-	}
-	if alias := os.Getenv("MODEL_ALIAS"); alias != "" {
-		entry["alias"] = alias
-	}
-	return []map[string]any{entry}
-}
-
-// loadDefaultConfigMap 加载默认 config.yaml。
-// 对齐 Python: get_config()
-func loadDefaultConfigMap() (map[string]any, error) {
-	c, err := New("")
-	if err != nil {
-		return nil, err
-	}
-	return c.Load()
-}
-
-// ──────────────────────────── 导出函数（agentos）────────────────────────────
-
 // RecoverModelFields 修复持久化模型条目的类型错乱，返回是否发生非空修复。
 // Python: jiuwenswarm/common/config.py:1643-1669 _recover_model_fields(entry)。
 // 三键一体：model_client_config / model_config_obj / model_detail 的非 dict 值
@@ -304,4 +230,75 @@ func GetAgentosModels(cfg map[string]any) []map[string]any {
 		entries = append(entries, agentosEntry)
 	}
 	return entries
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// decryptModelEntries 解密模型条目并推断 is_default，返回深拷贝。
+// 对齐 Python: _decrypt_model_entries (L668-694)
+//
+// api_key 解密查全局 crypto provider（10.5.10 ✅ 实装）。
+// 依赖方向说明（修正旧错误注释）：config→crypto 合法无环（crypto 仅依赖
+// exception 为叶子；真正禁止的是 config→swarm/extensions，那条会环）。
+// 解密失败保留原值（对齐 Python try/except pass）。
+// custom_headers 经 ParseCustomHeaders 手动处理。
+// 2026-10-28 审查已将读链接入 WithNormalize(NormalizeConfig)；此处保留
+// 手动解析是因为 GetDefaultModels 亦被无 normalize 的调用链使用（Python
+// 侧 get_default_models 同样独立于 get_config），双保险幂等无冲突。
+func decryptModelEntries(entries []map[string]any) []map[string]any {
+	result := make([]map[string]any, 0, len(entries))
+	provider := crypto.GetCryptoProvider()
+	for _, entry := range entries {
+		copied := utils.DeepCopyMap(entry)
+		if copied == nil {
+			copied = map[string]any{}
+		}
+		if mcc, ok := copied["model_client_config"].(map[string]any); ok {
+			// Python: if mcc.get("api_key") and crypto: mcc["api_key"] = crypto.decrypt(...)
+			// ctx 说明：GetDefaultModels(cfg) 签名对齐 Python 无 ctx，
+			// 此处用 Background；插件 provider 内部有超时兜底
+			if key, ok := mcc["api_key"].(string); ok && key != "" && provider != nil {
+				if dec, decErr := provider.Decrypt(context.Background(), key); decErr == nil {
+					mcc["api_key"] = dec
+				}
+			}
+			if rawHeaders, exists := mcc["custom_headers"]; exists {
+				mcc["custom_headers"] = ParseCustomHeaders(rawHeaders)
+			}
+		}
+		result = append(result, copied)
+	}
+	return InferIsDefault(result)
+}
+
+// buildEnvFallbackModelEntry 从环境变量构造默认模型条目。
+// 对齐 Python: get_default_models 环境变量回退段 (L716-731)
+//
+// 固定值：timeout=1800、verify_ssl=false、temperature=0.95；alias 非空才附加。
+func buildEnvFallbackModelEntry() []map[string]any {
+	entry := map[string]any{
+		"model_client_config": map[string]any{
+			"api_base":        os.Getenv("API_BASE"),
+			"api_key":         os.Getenv("API_KEY"),
+			"model_name":      os.Getenv("MODEL_NAME"),
+			"client_provider": os.Getenv("MODEL_PROVIDER"),
+			"custom_headers":  ParseCustomHeaders(os.Getenv("CUSTOM_HEADERS")),
+			"timeout":         1800,
+			"verify_ssl":      false,
+		},
+		"model_config_obj": map[string]any{"temperature": 0.95},
+	}
+	if alias := os.Getenv("MODEL_ALIAS"); alias != "" {
+		entry["alias"] = alias
+	}
+	return []map[string]any{entry}
+}
+
+// loadDefaultConfigMap 加载默认 config.yaml。
+// 对齐 Python: get_config()
+func loadDefaultConfigMap() (map[string]any, error) {
+	c, err := New("")
+	if err != nil {
+		return nil, err
+	}
+	return c.Load()
 }

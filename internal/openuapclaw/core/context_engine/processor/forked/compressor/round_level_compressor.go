@@ -7,6 +7,22 @@ import (
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
+// RoundLevelCompressorConfig 轮级压缩器配置。
+// Python: round_level_compressor.py:28 (RoundLevelCompressorConfig)
+type RoundLevelCompressorConfig struct {
+	*PrefixCompactProcessorConfig
+	// KeepRecentMessages 跨轮保护的尾部消息条数（≥0）
+	// Python: keep_recent_messages: int = Field(default=4, ge=0)
+	KeepRecentMessages int `json:"keep_recent_messages"`
+}
+
+// RoundLevelCompressor 轮级压缩器（跨轮任务连续性检查点）。
+// Python: round_level_compressor.py:38 (RoundLevelCompressor)
+type RoundLevelCompressor struct {
+	*PrefixCompactProcessor
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 常量：轮级压缩器记忆块标记与默认提示词。
 // Python: round_level_compressor.py:19-25
 const (
@@ -20,17 +36,7 @@ const (
 // Python: round_level_compressor.py:25 (DEFAULT_ROUND_COMPRESSION_PROMPT = ROUND_COMPACT_PROMPT)
 const DefaultRoundCompressionPrompt = prompts.RoundCompactPrompt
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// RoundLevelCompressorConfig 轮级压缩器配置。
-// Python: round_level_compressor.py:28 (RoundLevelCompressorConfig)
-type RoundLevelCompressorConfig struct {
-	*PrefixCompactProcessorConfig
-	// KeepRecentMessages 跨轮保护的尾部消息条数（≥0）
-	// Python: keep_recent_messages: int = Field(default=4, ge=0)
-	KeepRecentMessages int `json:"keep_recent_messages"`
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRoundLevelCompressorConfig 创建配置，字段使用 Python 子类默认值。
 func NewRoundLevelCompressorConfig() *RoundLevelCompressorConfig {
 	base := NewPrefixCompactProcessorConfig()
@@ -50,12 +56,6 @@ func (c *RoundLevelCompressorConfig) Validate() error {
 // GetBase 解包基座配置。
 func (c *RoundLevelCompressorConfig) GetBase() *PrefixCompactProcessorConfig {
 	return c.PrefixCompactProcessorConfig
-}
-
-// RoundLevelCompressor 轮级压缩器（跨轮任务连续性检查点）。
-// Python: round_level_compressor.py:38 (RoundLevelCompressor)
-type RoundLevelCompressor struct {
-	*PrefixCompactProcessor
 }
 
 // NewRoundLevelCompressor 创建轮级压缩器。

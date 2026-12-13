@@ -22,15 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// skillErrInvalidPackage 无效包体（对齐 Python ERROR_SKILL_INVALID_PACKAGE）。
-	skillErrInvalidPackage = "SKILL_INVALID_PACKAGE"
-	// skillErrUnsafePath 文件名非法/保留名（对齐 Python ERROR_SKILL_UNSAFE_PATH）。
-	skillErrUnsafePath = "SKILL_UNSAFE_PATH"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // skillUploadField 单个 multipart 字段：带 filename 的为文件，否则为普通文本值。
 type skillUploadField struct {
 	Filename string
@@ -47,8 +38,15 @@ type skillRPCError struct {
 
 func (e *skillRPCError) Error() string { return e.Message }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// skillErrInvalidPackage 无效包体（对齐 Python ERROR_SKILL_INVALID_PACKAGE）。
+	skillErrInvalidPackage = "SKILL_INVALID_PACKAGE"
+	// skillErrUnsafePath 文件名非法/保留名（对齐 Python ERROR_SKILL_UNSAFE_PATH）。
+	skillErrUnsafePath = "SKILL_UNSAFE_PATH"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // HandleSkillsUploadTemp 处理 POST /file-api/skills/upload-temp。
 // 对齐 Python: app_web.py:2196-2210 _handle_skills_upload_temp（读请求体 →
 // handle_skills_upload_temp_http → 写 JSON）。文件须保留到后续 RPC，
@@ -67,7 +65,6 @@ func HandleSkillsUploadTemp(w http.ResponseWriter, r *http.Request) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // skillsUploadTempHTTP 保存上传文件，返回后续 skills.* WebSocket RPC 使用的本地路径。
 // 对齐 Python: skills_multipart_http.py:98-132 handle_skills_upload_temp_http。
 func skillsUploadTempHTTP(contentType string, body []byte) (int, map[string]any) {

@@ -273,8 +273,53 @@ type listMetrics struct {
 	objective                *float64
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// selectionTraceRow hybrid_list_search 的轨迹行（对齐 :907-1066 trace_rows dict 结构）。
+type selectionTraceRow struct {
+	candidateIDs        []string
+	depth               int
+	hardConstraintsPass bool
+	utilityPass         *bool
+	diversityPass       *bool
+	meanUtility         *float64
+	meanDiversity       *float64
+	minimumPairwise     *float64
+	objective           *float64
+	status              string
+	retainedInBeam      bool
+	failureReasons      []string
+}
 
+// selectionAttemptRow 束搜索单次尝试行（对齐 :955 attempts dict 结构）。
+type selectionAttemptRow struct {
+	positions           []int
+	candidateIDs        []string
+	hardConstraintsPass bool
+	utilityPass         *bool
+	diversityPass       *bool
+	meanUtility         *float64
+	meanDiversity       *float64
+	minimumPairwise     *float64
+	objective           *float64
+	failureReasons      []string
+}
+
+// selectionPassingItem 通过项（对齐 :951 feasible 元组 (positions, metrics)）。
+type selectionPassingItem struct {
+	positions []int
+	metrics   listMetrics
+}
+
+// selectionPairKey 成对键（对齐 :459-460 _pair_key）。
+type selectionPairKey struct {
+	left  string
+	right string
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ScoreInvoker 评分器调用形态（对齐 :334）。
+type ScoreInvoker = func(ctx context.Context, payload map[string]any) (any, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// UtilityComponentID 效用评分器组件 ID（对齐 :21）
 	UTILITY_COMPONENT_ID = "interaction_utility_scorer"
@@ -290,8 +335,10 @@ const (
 	GLOBAL_POOL_TARGET_SIZE = 7
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// globalScope 全局范围常量（对齐 :39）。
+const globalScope = "global_new_chat"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // givenConditionSources 卡片固定条件的来源（对齐 :23-29 元组）。
 var givenConditionSources = []string{
 	"user",
@@ -300,9 +347,6 @@ var givenConditionSources = []string{
 	"stated_assumption",
 	"unsupported",
 }
-
-// globalScope 全局范围常量（对齐 :39）。
-const globalScope = "global_new_chat"
 
 // selectionGlobalQuotas 全局配额（对齐 :40-45，偏好语义：只排序不裁剪）。
 var selectionGlobalQuotas = map[string]int{
@@ -319,7 +363,6 @@ var selectionProjectQuotas = map[string]int{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSelectionCandidate 构造并校验（对齐 :88-112 __post_init__）。
 func NewSelectionCandidate(candidateID, contextScope, category string, stableRank int,
 	evidenceEligible, freshnessEligible, negativePreferenceHit bool,
@@ -445,9 +488,6 @@ func (c *ListSearchConstraints) TargetSize() int {
 func (c *ListSearchConstraints) FirstWindowSize() int {
 	return FIRST_SCREEN_CARD_TARGET - c.LeadingCards
 }
-
-// ScoreInvoker 评分器调用形态（对齐 :334）。
-type ScoreInvoker = func(ctx context.Context, payload map[string]any) (any, error)
 
 // ScoreInteractionUtility 调用一个可替换效用评分器并校验精确 ID 覆盖（对齐 :350-377）。
 func ScoreInteractionUtility(userState map[string]any, candidates []*SelectionCandidate,
@@ -975,49 +1015,6 @@ func MineHierarchicalPairs(beamTrace *BoundedBeamTrace) ([]*HierarchicalPreferen
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// selectionTraceRow hybrid_list_search 的轨迹行（对齐 :907-1066 trace_rows dict 结构）。
-type selectionTraceRow struct {
-	candidateIDs        []string
-	depth               int
-	hardConstraintsPass bool
-	utilityPass         *bool
-	diversityPass       *bool
-	meanUtility         *float64
-	meanDiversity       *float64
-	minimumPairwise     *float64
-	objective           *float64
-	status              string
-	retainedInBeam      bool
-	failureReasons      []string
-}
-
-// selectionAttemptRow 束搜索单次尝试行（对齐 :955 attempts dict 结构）。
-type selectionAttemptRow struct {
-	positions           []int
-	candidateIDs        []string
-	hardConstraintsPass bool
-	utilityPass         *bool
-	diversityPass       *bool
-	meanUtility         *float64
-	meanDiversity       *float64
-	minimumPairwise     *float64
-	objective           *float64
-	failureReasons      []string
-}
-
-// selectionPassingItem 通过项（对齐 :951 feasible 元组 (positions, metrics)）。
-type selectionPassingItem struct {
-	positions []int
-	metrics   listMetrics
-}
-
-// selectionPairKey 成对键（对齐 :459-460 _pair_key）。
-type selectionPairKey struct {
-	left  string
-	right string
-}
-
 // pairKey 排序对键。
 func pairKey(left, right string) selectionPairKey {
 	if left < right {

@@ -184,8 +184,11 @@ func (b *TaskExecutionBinding) OutputStream() TaskOutputStream {
 	return b.outputStream
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// settleWG 在途结算上报登记（对齐 execution.py:11 _settlements 集合的等待语义）。
+var settleWG sync.WaitGroup
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BindTaskExecution 绑定一次受管执行（asynccontextmanager 的显式 Bind/Unbind 对；
 // 偏差 O-12：Python async with → Go Bind + 返回的 unbind 闭包 defer 执行）。
 // 对齐 execution.py:48-141 bind_task_execution。
@@ -264,14 +267,6 @@ func BindTaskExecution(requestParams map[string]any, requestID, sessionID, userI
 	return checkpoint, unbind, nil
 }
 
-// hasManagedTaskPrefix 会话 ID 是否为受管核心会话（对齐 session_id.startswith("managed-task-")）。
-func hasManagedTaskPrefix(sessionID string) bool {
-	return len(sessionID) >= len("managed-task-") && sessionID[:len("managed-task-")] == "managed-task-"
-}
-
-// settleWG 在途结算上报登记（对齐 execution.py:11 _settlements 集合的等待语义）。
-var settleWG sync.WaitGroup
-
 // WaitSettlements 等待全部在途结算上报完成（测试与优雅停机用；Python 由
 // add_done_callback 记录失败，Go 以 WaitGroup 提供确定性等待点）。
 func WaitSettlements() { settleWG.Wait() }
@@ -318,6 +313,10 @@ func CloseTaskOutput(rail *VoiceAgentTaskRail, sessionID, expectedRequestID stri
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// hasManagedTaskPrefix 会话 ID 是否为受管核心会话（对齐 session_id.startswith("managed-task-")）。
+func hasManagedTaskPrefix(sessionID string) bool {
+	return len(sessionID) >= len("managed-task-") && sessionID[:len("managed-task-")] == "managed-task-"
+}
 
 // toMap nil 安全 map 归一。
 func toMap(v any) map[string]any {

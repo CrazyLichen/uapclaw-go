@@ -24,6 +24,92 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// PersonalContext 内嵌 personal-context 运行时的 Core 聚合。
+// Python: personal_context.py:397 PersonalContext
+type PersonalContext struct {
+	home  string
+	state string
+
+	stateMu     sync.Mutex
+	stateLockMu sync.Mutex
+
+	activationTaskDone chan struct{}
+	activationTaskErr  error
+	activationStarted  bool
+
+	authorizationTaskDone chan struct{}
+
+	config          *PersonalContextConfig
+	embeddingConfig any
+	lastError       map[string]any
+
+	pipelineQueue     *PipelineQueue
+	pipelineService   *ContextPipelineService
+	pipelineFactory   ContextFetchServiceFactory
+	pipelineEmbedding PipelineEmbedding
+
+	fetchMu                  sync.Mutex
+	fetchTasks               map[string]*fetchSchedulerTask
+	fetchStopEvents          map[string]*stopEvent
+	fetchProviders           map[string]ContextFetchService
+	manualFetchTasks         map[string]*fetchSchedulerTask
+	activeFetchRunTasks      map[string]*fetchSchedulerTask
+	activeFetchRunStopEvents map[string]*stopEvent
+	fetchRunning             map[string]struct{}
+	fetchStates              map[string]string
+	fetchErrors              map[string]string
+	fetchRunProgress         map[string]map[string]any
+	fetchRunHistory          map[string][]map[string]any
+	fetchRunIdentity         map[string]map[string]any
+	fetchRunProfile          map[string]string
+	fetchRunResults          map[string]map[string]any
+	fetchStopPhases          map[string]string
+	invalidatedFetchRuns     map[pipelineRunKey]struct{}
+
+	// embeddingModelName/BaseURL/APIKey Host 持有的内存嵌入配置（停止态可变）。
+	embeddingModelName string
+	embeddingBaseURL   string
+	embeddingAPIKey    string
+
+	// queryExecutor 查询执行器（Python self._query_executor，personal_context.py:446）
+	queryExecutor     *queryExecutor
+	queryExecutorOnce sync.Once
+
+	// providerFactories 工厂注入缝（构造参数）。
+	// ⤴️ 缝1(fetch 工厂缝)：对齐 Python personal_context.py:83 _PROVIDER_TYPES。
+	// 24.3b 回填：装配层注册 9 源工厂后删除本缝，见 spec「已知偏差」D-24.3a-1。
+	providerFactories map[string]ContextFetchServiceFactory
+}
+
+// fetchSchedulerTask 一次 fetch 任务载体（asyncio.Task → goroutine + 完成态）。
+// Python asyncio.Task 可被多个 awaiter 等待；Go 一次性 chan 会被首个读取者
+// 消费（manual 包装 vs StopFetchRun 竞争），改为互斥保护的可广播完成态。
+type fetchSchedulerTask struct {
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	cond    *sync.Cond
+	settled bool
+	result  error
+}
+
+// stopEvent 停止事件（asyncio.Event → channel + flag）。
+type stopEvent struct {
+	mu   sync.Mutex
+	flag bool
+	ch   chan struct{}
+}
+
+// queryExecutor 查询执行器：2-slot 有界并发 + 可关停。
+// Python: personal_context.py:446 _query_executor（ThreadPoolExecutor max_workers=2）。
+// Python 以 run_in_executor 把阻塞磁盘读挪出事件循环；Go 侧 runQuery 在独立
+// goroutine 占 slot 执行，调用方 await 结果 chan（结构对齐 asyncio 用法）。
+type queryExecutor struct {
+	slots chan struct{}
+	done  chan struct{}
+	wg    sync.WaitGroup
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // Core 运行时常量。Python: personal_context.py:71-81
 const (
 	coreQueueCapacity                  = 8
@@ -41,13 +127,727 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // runHistoryHexPattern run_id 十六进制形态。
 // Python: personal_context.py:1979 re.fullmatch(r"[a-f0-9]{32}", ...)
 var runHistoryHexPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// errTimeout 停止终结超时哨兵（Python asyncio.TimeoutError 等价）。
+var errTimeout = fmt.Errorf("fetch stop finalization timed out")
 
+// errStopRequested 停止事件置位后的静默返回哨兵。
+var errStopRequested = fmt.Errorf("stop requested")
+
+// submitBatch 提交一个批次到 pipeline。
+// Python: personal_context.py:2524 _submit_batch
+func (p *PersonalContext) submitBatch(serviceID string, runID string, batch *FetchBatch,
+	enqueued *bool) error {
+	return p.submitPipelineEvent("batch", serviceID, runID, batch, enqueued)
+}
+
+// finishPipelineRun / retainPipelineRun / abortPipelineRun / rollbackPipelineRun 事件提交。
+// Python: personal_context.py:2534-2549
+func (p *PersonalContext) finishPipelineRun(serviceID string, runID string) error {
+	return p.submitPipelineEvent("finish", serviceID, runID, nil, nil)
+}
+
+func (p *PersonalContext) retainPipelineRun(serviceID string, runID string) error {
+	return p.submitPipelineEvent("retain", serviceID, runID, nil, nil)
+}
+
+func (p *PersonalContext) cancelPipelineRun(ctx context.Context, serviceID string, runID string) error {
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		return pipeline.CancelRun(ctx, serviceID, runID)
+	}
+	return nil
+}
+
+func (p *PersonalContext) abortPipelineRun(serviceID string, runID string) error {
+	return p.submitPipelineEvent("abort", serviceID, runID, nil, nil)
+}
+
+func (p *PersonalContext) rollbackPipelineRun(serviceID string, runID string) error {
+	return p.submitPipelineEvent("rollback", serviceID, runID, nil, nil)
+}
+
+// submitPipelineEvent 提交 pipeline 事件并等待完成。
+// Python: personal_context.py:2551 _submit_pipeline_event
+func (p *PersonalContext) submitPipelineEvent(tag string, serviceID string, runID string,
+	payload *FetchBatch, enqueued *bool) error {
+	completion := make(chan error, 1)
+	// typed-nil 陷阱：nil *FetchBatch 直接赋值会让 Payload 接口非 nil。
+	var payloadAny any
+	if payload != nil {
+		payloadAny = payload
+	}
+	item := &PipelineQueueItem{Tag: tag, ServiceID: serviceID, RunID: runID, Payload: payloadAny, Done: completion}
+	p.pipelineQueue.Put(item)
+	if enqueued != nil {
+		*enqueued = true
+	}
+	// Python asyncio.shield(completion)：完成通道由消费者 close/携错。
+	return <-completion
+}
+
+// RemoveFetchCursor 移除一个游标并返回其原始字节（Host 回滚用）。
+// Python: personal_context.py:2572 remove_fetch_cursor
+func (p *PersonalContext) RemoveFetchCursor(serviceID string) ([]byte, error) {
+	safeID, err := safeServiceID(serviceID)
+	if err != nil {
+		return nil, err
+	}
+	segment, segmentErr := ServiceStorageSegment(safeID)
+	if segmentErr != nil {
+		return nil, segmentErr
+	}
+	path := filepath.Join(p.home, "state", "cursors", segment+".json")
+	if err := assertNoSymlinkChain(path); err != nil {
+		return nil, err
+	}
+	handle, openErr := os.Open(path)
+	if openErr != nil {
+		if os.IsNotExist(openErr) {
+			return nil, nil
+		}
+		return nil, fileError("cursor removal failed", openErr)
+	}
+	openedInfo, statErr := handle.Stat()
+	if statErr != nil || openedInfo.Mode()&os.ModeSymlink != 0 || openedInfo.IsDir() {
+		_ = handle.Close()
+		if statErr != nil {
+			return nil, fileError("cursor removal failed", statErr)
+		}
+		return nil, fileError("cursor path is not a file", nil)
+	}
+	payload := make([]byte, 0, coreMaxCursorBytes+1)
+	buffer := make([]byte, 64*1024)
+	for len(payload) <= coreMaxCursorBytes {
+		read, readErr := handle.Read(buffer)
+		payload = append(payload, buffer[:read]...)
+		if readErr != nil {
+			break
+		}
+	}
+	_ = handle.Close()
+	if len(payload) > coreMaxCursorBytes {
+		return nil, fileError("cursor file is too large", nil)
+	}
+	if err := assertNoSymlinkChain(path); err != nil {
+		return nil, err
+	}
+	currentInfo, statErr := os.Lstat(path)
+	if statErr != nil {
+		return nil, fileError("cursor removal failed", statErr)
+	}
+	if currentInfo.Mode()&os.ModeSymlink != 0 || currentInfo.IsDir() {
+		return nil, fileError("cursor path is not a file", nil)
+	}
+	if !os.SameFile(openedInfo, currentInfo) {
+		return nil, fileError("cursor file changed during removal", nil)
+	}
+	if err := os.Remove(path); err != nil {
+		return nil, fileError("cursor removal failed", err)
+	}
+	return payload, nil
+}
+
+// deleteFetchCursorWithoutBackup 无备份删除游标。
+// Python: personal_context.py:2606 _delete_fetch_cursor_without_backup
+func (p *PersonalContext) deleteFetchCursorWithoutBackup(serviceID string) error {
+	safeID, err := safeServiceID(serviceID)
+	if err != nil {
+		return err
+	}
+	segment, segmentErr := ServiceStorageSegment(safeID)
+	if segmentErr != nil {
+		return segmentErr
+	}
+	path := filepath.Join(p.home, "state", "cursors", segment+".json")
+	if err := assertNoSymlinkChain(path); err != nil {
+		return err
+	}
+	initialInfo, statErr := os.Lstat(path)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			return nil
+		}
+		return fileError("cursor deletion failed", statErr)
+	}
+	if initialInfo.Mode()&os.ModeSymlink != 0 || initialInfo.IsDir() {
+		return fileError("cursor path is not a file", nil)
+	}
+	handle, openErr := os.Open(path)
+	if openErr != nil {
+		return fileError("cursor deletion failed", openErr)
+	}
+	openedInfo, statErr := handle.Stat()
+	_ = handle.Close()
+	if statErr != nil {
+		return fileError("cursor deletion failed", statErr)
+	}
+	if openedInfo.Mode()&os.ModeSymlink != 0 || openedInfo.IsDir() {
+		return fileError("cursor path is not a file", nil)
+	}
+	if !os.SameFile(initialInfo, openedInfo) {
+		return fileError("cursor file changed during deletion", nil)
+	}
+	if err := assertNoSymlinkChain(path); err != nil {
+		return err
+	}
+	currentInfo, statErr := os.Lstat(path)
+	if statErr != nil {
+		if os.IsNotExist(statErr) {
+			return nil
+		}
+		return fileError("cursor deletion failed", statErr)
+	}
+	if !os.SameFile(initialInfo, currentInfo) {
+		return fileError("cursor file changed during deletion", nil)
+	}
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fileError("cursor deletion failed", err)
+	}
+	return nil
+}
+
+// RestoreFetchCursor 原子恢复当前 Host 事务移除的游标字节。
+// Python: personal_context.py:2641 restore_fetch_cursor
+func (p *PersonalContext) RestoreFetchCursor(serviceID string, payload []byte) error {
+	safeID, err := safeServiceID(serviceID)
+	if err != nil {
+		return err
+	}
+	if payload == nil {
+		return p.deleteFetchCursorWithoutBackup(safeID)
+	}
+	segment, segmentErr := ServiceStorageSegment(safeID)
+	if segmentErr != nil {
+		return segmentErr
+	}
+	path := filepath.Join(p.home, "state", "cursors", segment+".json")
+	if err := assertNoSymlinkChain(path); err != nil {
+		return err
+	}
+	if len(payload) > coreMaxCursorBytes {
+		return fileError("cursor restore payload is too large", nil)
+	}
+	if info, statErr := os.Lstat(path); statErr == nil && info.IsDir() {
+		return fileError("cursor path is not a file", nil)
+	}
+	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
+		return fileError("cursor restore failed", mkdirErr)
+	}
+	if err := assertNoSymlinkChain(path); err != nil {
+		return err
+	}
+	tempFile, createErr := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".")
+	if createErr != nil {
+		return fileError("cursor restore failed", createErr)
+	}
+	temporary := tempFile.Name()
+	defer func() { _ = os.Remove(temporary) }()
+	if _, writeErr := tempFile.Write(payload); writeErr != nil {
+		_ = tempFile.Close()
+		return fileError("cursor restore failed", writeErr)
+	}
+	if syncErr := tempFile.Sync(); syncErr != nil {
+		_ = tempFile.Close()
+		return fileError("cursor restore failed", syncErr)
+	}
+	if closeErr := tempFile.Close(); closeErr != nil {
+		return fileError("cursor restore failed", closeErr)
+	}
+	if replaceErr := os.Rename(temporary, path); replaceErr != nil {
+		return fileError("cursor restore failed", replaceErr)
+	}
+	return nil
+}
+
+// readCursor 读取一个服务的游标。
+// Python: personal_context.py:2681 _read_cursor
+func (p *PersonalContext) readCursor(serviceID string) map[string]any {
+	config := p.serviceConfig(serviceID)
+	if config == nil {
+		return nil
+	}
+	cursor, err := p.readCursorForConfig(config)
+	if err != nil {
+		return nil
+	}
+	return cursor
+}
+
+// readCursorForConfig 按配置读取游标。
+// Python: personal_context.py:2686 _read_cursor_for_config
+func (p *PersonalContext) readCursorForConfig(config *PersonalContextFetchServiceConfig) (map[string]any, error) {
+	safeID, err := safeServiceID(config.ServiceID)
+	if err != nil {
+		return nil, err
+	}
+	segment, segmentErr := ServiceStorageSegment(safeID)
+	if segmentErr != nil {
+		return nil, segmentErr
+	}
+	path := filepath.Join(p.home, "state", "cursors", segment+".json")
+	if err := assertNoSymlinkChain(path); err != nil {
+		return nil, err
+	}
+	if !pipelinePathExists(path) {
+		return nil, nil
+	}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil {
+		return nil, fileError("cursor file is invalid", readErr)
+	}
+	if len(raw) > coreMaxCursorBytes {
+		return nil, fileError("cursor file is invalid", errTimeout)
+	}
+	var data map[string]any
+	if jsonErr := json.Unmarshal(raw, &data); jsonErr != nil {
+		return nil, fileError("cursor file is invalid", jsonErr)
+	}
+	if data == nil {
+		return nil, fileError("cursor file is invalid", nil)
+	}
+	schemaVersion, _ := data["schema_version"].(float64)
+	if schemaVersion != float64(coreCursorSchemaVersion) {
+		return nil, fileError("cursor schema is unsupported", nil)
+	}
+	if service, _ := data["service_id"].(string); service != safeID {
+		return nil, fileError("cursor service identity does not match configuration", nil)
+	}
+	if provider, _ := data["provider"].(string); provider != config.Provider {
+		return nil, fileError("cursor service identity does not match configuration", nil)
+	}
+	fingerprint, _ := data["source_fingerprint"].(string)
+	expectedFingerprint, fingerprintErr := sourceFingerprint(config)
+	if fingerprintErr != nil {
+		return nil, fingerprintErr
+	}
+	if fingerprint != expectedFingerprint {
+		return nil, nil
+	}
+	cursorValue, present := data["cursor"]
+	if cursorValue == nil || !present {
+		return nil, nil
+	}
+	cursor, isMapping := cursorValue.(map[string]any)
+	if !isMapping {
+		return nil, fileError("cursor payload must be an object or null", nil)
+	}
+	return cursor, nil
+}
+
+// serializeCursor 序列化游标（compact + 身份信封）。
+// Python: personal_context.py:2717 _serialize_cursor
+func (p *PersonalContext) serializeCursor(serviceID string, cursor map[string]any) (map[string]any, []byte, error) {
+	safeID, err := safeServiceID(serviceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	config := p.serviceConfig(safeID)
+	if config == nil {
+		return nil, nil, stateError("unknown fetch service")
+	}
+	var cursorPayload any
+	if cursor != nil {
+		compacted, compactErr := CompactCursor(cursor, 512*1024, 384*1024)
+		if compactErr != nil {
+			return nil, nil, fileError("cursor payload cannot be compacted safely", compactErr)
+		}
+		cursorPayload = compacted
+	}
+	fingerprint, fingerprintErr := sourceFingerprint(config)
+	if fingerprintErr != nil {
+		return nil, nil, fingerprintErr
+	}
+	data := map[string]any{
+		"schema_version":     coreCursorSchemaVersion,
+		"service_id":         safeID,
+		"provider":           config.Provider,
+		"source_fingerprint": fingerprint,
+		"cursor":             cursorPayload,
+		"committed_at":       utcNow(),
+	}
+	encoded, marshalErr := marshalCompactSorted(data)
+	if marshalErr != nil {
+		return nil, nil, fileError("cursor payload is not JSON serializable", marshalErr)
+	}
+	if len(encoded) > coreMaxCursorBytes {
+		return nil, nil, fileError("cursor payload is too large", nil)
+	}
+	if cursorPayload == nil {
+		return nil, encoded, nil
+	}
+	typed, isMapping := cursorPayload.(map[string]any)
+	if !isMapping {
+		return nil, encoded, nil
+	}
+	return typed, encoded, nil
+}
+
+// writeCursor 原子写游标。
+// Python: personal_context.py:2749 _write_cursor
+func (p *PersonalContext) writeCursor(serviceID string, cursor map[string]any) error {
+	safeID, err := safeServiceID(serviceID)
+	if err != nil {
+		return err
+	}
+	_, encoded, serializeErr := p.serializeCursor(safeID, cursor)
+	if serializeErr != nil {
+		return serializeErr
+	}
+	segment, segmentErr := ServiceStorageSegment(safeID)
+	if segmentErr != nil {
+		return segmentErr
+	}
+	path := filepath.Join(p.home, "state", "cursors", segment+".json")
+	if err := assertNoSymlinkChain(path); err != nil {
+		return err
+	}
+	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
+		return fileError("cursor write failed", mkdirErr)
+	}
+	tempFile, createErr := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".")
+	if createErr != nil {
+		return fileError("cursor write failed", createErr)
+	}
+	temporary := tempFile.Name()
+	defer func() { _ = os.Remove(temporary) }()
+	if _, writeErr := tempFile.Write(encoded); writeErr != nil {
+		_ = tempFile.Close()
+		return fileError("cursor write failed", writeErr)
+	}
+	if syncErr := tempFile.Sync(); syncErr != nil {
+		_ = tempFile.Close()
+		return fileError("cursor write failed", syncErr)
+	}
+	if closeErr := tempFile.Close(); closeErr != nil {
+		return fileError("cursor write failed", closeErr)
+	}
+	if replaceErr := os.Rename(temporary, path); replaceErr != nil {
+		return fileError("cursor write failed", replaceErr)
+	}
+	return nil
+}
+
+// serviceConfig 查找服务配置。
+// Python: personal_context.py:2773 _service_config
+func (p *PersonalContext) serviceConfig(serviceID string) *PersonalContextFetchServiceConfig {
+	p.stateLockMu.Lock()
+	config := p.config
+	p.stateLockMu.Unlock()
+	if config == nil {
+		return nil
+	}
+	for index := range config.FetchServices {
+		if config.FetchServices[index].ServiceID == serviceID {
+			return &config.FetchServices[index]
+		}
+	}
+	return nil
+}
+
+// SetEmbeddingConfiguration 停止态设置 Host 持有的内存嵌入配置。
+// Python: personal_context.py:448 _set_embedding_configuration
+// 偏差登记（spec D-24.3a-10）：Go 侧 APIEmbedding provider 构造随 24.3b retrieval
+// 装配批落地；本批仅移植配置存储与状态守卫语义，激活时 embedding 恒 nil
+// （pipeline 走 rules 回落，行为对齐 Python embedding_config=None）。
+func (p *PersonalContext) SetEmbeddingConfiguration(modelName string, baseURL string, apiKey string) error {
+	candidateSet := modelName != "" && baseURL != "" && apiKey != ""
+	p.stateLockMu.Lock()
+	defer p.stateLockMu.Unlock()
+	if p.state == PersonalContextStateStarting || p.state == PersonalContextStateRunning ||
+		p.state == PersonalContextStateStopping {
+		changed := !p.embeddingConfiguredValuesMatch(modelName, baseURL, apiKey)
+		if !changed {
+			return nil
+		}
+		return stateError("embedding configuration can only change while stopped")
+	}
+	if candidateSet {
+		p.embeddingModelName = modelName
+		p.embeddingBaseURL = baseURL
+		p.embeddingAPIKey = apiKey
+	} else {
+		p.embeddingModelName = ""
+		p.embeddingBaseURL = ""
+		p.embeddingAPIKey = ""
+	}
+	return nil
+}
+
+// embeddingConfiguredValuesMatch 已存嵌入配置与候选等值判定。
+func (p *PersonalContext) embeddingConfiguredValuesMatch(modelName string, baseURL string, apiKey string) bool {
+	if modelName == "" || baseURL == "" || apiKey == "" {
+		return p.embeddingModelName == "" && p.embeddingBaseURL == "" && p.embeddingAPIKey == ""
+	}
+	return p.embeddingModelName == modelName && p.embeddingBaseURL == baseURL && p.embeddingAPIKey == apiKey
+}
+
+// AppendFetchServiceConfig 追加一个已校验服务而不重启无关运行工作。
+// Python: personal_context.py:1053 _append_fetch_service_config
+func (p *PersonalContext) AppendFetchServiceConfig(service *PersonalContextFetchServiceConfig) error {
+	if service == nil {
+		return stateError("service must be PersonalContextFetchServiceConfig")
+	}
+	safeID, err := safeServiceID(service.ServiceID)
+	if err != nil {
+		return err
+	}
+	var history []map[string]any
+	historyErr := <-p.RunQuery(func() error {
+		var err error
+		history, err = p.readRunHistory(safeID)
+		return err
+	})
+	if historyErr != nil {
+		return historyErr
+	}
+	var cursor map[string]any
+	cursorErr := <-p.RunQuery(func() error {
+		var err error
+		cursor, err = p.readCursorForConfig(service)
+		return err
+	})
+	if cursorErr != nil {
+		return cursorErr
+	}
+	quarantinedItems, itemErrors := QuarantinedCandidateDiagnostics(cursor)
+	p.stateLockMu.Lock()
+	config := p.config
+	if config == nil {
+		p.stateLockMu.Unlock()
+		return stateError("PersonalContext has not been configured")
+	}
+	for _, item := range config.FetchServices {
+		if item.ServiceID == safeID {
+			p.stateLockMu.Unlock()
+			return stateError("fetch service already exists")
+		}
+	}
+	updated := *config
+	updated.FetchServices = append(append([]PersonalContextFetchServiceConfig{}, config.FetchServices...), *service)
+	p.config = &updated
+	p.fetchStates[safeID] = FetchStateStopped
+	delete(p.fetchErrors, safeID)
+	p.fetchRunProgress[safeID] = FetchRunStatus(safeID, "idle",
+		0, 0, 0, quarantinedItems, itemErrors, quarantinedItems-len(itemErrors),
+		nil, "processing", 0, false)
+	p.fetchRunHistory[safeID] = history
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		pipeline.ReplaceConfiguration(&updated)
+	}
+	shouldStart := updated.CollectionEnabled && p.state == PersonalContextStateRunning && service.Enabled
+	p.stateLockMu.Unlock()
+	if shouldStart {
+		return p.startFetchService(safeID)
+	}
+	return nil
+}
+
+// ReplaceFetchServiceCredentials 替换服务凭据与 provider 实例而不重启工作。
+// Python: personal_context.py:1092 _replace_fetch_service_credentials
+// 凭据半区（credentials 表单）随挂账①延后 24.3b；结构按配置等值语义移植。
+func (p *PersonalContext) ReplaceFetchServiceCredentials(replacements []*PersonalContextFetchServiceConfig) error {
+	if replacements == nil {
+		return stateError("replacements must be fetch service configurations")
+	}
+	replacementByID := map[string]*PersonalContextFetchServiceConfig{}
+	for _, item := range replacements {
+		replacementByID[item.ServiceID] = item
+	}
+	if len(replacementByID) != len(replacements) {
+		return stateError("replacement service IDs must be unique")
+	}
+	p.stateLockMu.Lock()
+	config := p.config
+	if config == nil {
+		p.stateLockMu.Unlock()
+		return stateError("PersonalContext has not been configured")
+	}
+	currentByID := map[string]*PersonalContextFetchServiceConfig{}
+	for index := range config.FetchServices {
+		currentByID[config.FetchServices[index].ServiceID] = &config.FetchServices[index]
+	}
+	for serviceID, replacement := range replacementByID {
+		current, known := currentByID[serviceID]
+		if !known {
+			p.stateLockMu.Unlock()
+			return stateError("unknown fetch service")
+		}
+		withoutCredentials := *current
+		withoutCredentials.Credentials = replacement.Credentials
+		if !serviceConfigsEqual(&withoutCredentials, replacement) {
+			p.stateLockMu.Unlock()
+			return stateError("only fetch service credentials may be replaced")
+		}
+	}
+	replacementProviders := map[string]ContextFetchService{}
+	for serviceID, replacement := range replacementByID {
+		provider, providerErr := p.createFetchProvider(replacement)
+		if providerErr != nil {
+			p.stateLockMu.Unlock()
+			return providerErr
+		}
+		replacementProviders[serviceID] = provider
+	}
+	updated := *config
+	updated.FetchServices = make([]PersonalContextFetchServiceConfig, 0, len(config.FetchServices))
+	for _, item := range config.FetchServices {
+		if replacement, hasReplacement := replacementByID[item.ServiceID]; hasReplacement {
+			updated.FetchServices = append(updated.FetchServices, *replacement)
+		} else {
+			updated.FetchServices = append(updated.FetchServices, item)
+		}
+	}
+	p.fetchMu.Lock()
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		pipeline.ReplaceConfiguration(&updated)
+	}
+	p.config = &updated
+	for serviceID, provider := range replacementProviders {
+		if _, present := p.fetchProviders[serviceID]; present {
+			p.fetchProviders[serviceID] = provider
+		}
+	}
+	p.fetchMu.Unlock()
+	p.stateLockMu.Unlock()
+	return nil
+}
+
+// RemoveFetchServiceConfig 回滚新追加的服务而不重启运行时。
+// Python: personal_context.py:1137 _remove_fetch_service_config
+func (p *PersonalContext) RemoveFetchServiceConfig(serviceID string) error {
+	safeID, err := safeServiceID(serviceID)
+	if err != nil {
+		return err
+	}
+	p.fetchMu.Lock()
+	_, hasScheduled := p.fetchTasks[safeID]
+	_, hasManual := p.manualFetchTasks[safeID]
+	p.fetchMu.Unlock()
+	if hasScheduled || hasManual {
+		if stopErr := p.StopFetchService(context.Background(), safeID, 30*time.Second); stopErr != nil {
+			return stopErr
+		}
+	}
+	p.stateLockMu.Lock()
+	config := p.config
+	if config == nil {
+		p.stateLockMu.Unlock()
+		return stateError("PersonalContext has not been configured")
+	}
+	services := make([]PersonalContextFetchServiceConfig, 0, len(config.FetchServices))
+	for _, item := range config.FetchServices {
+		if item.ServiceID != safeID {
+			services = append(services, item)
+		}
+	}
+	if len(services) == len(config.FetchServices) {
+		p.stateLockMu.Unlock()
+		return nil
+	}
+	updated := *config
+	updated.FetchServices = services
+	p.config = &updated
+	delete(p.fetchStates, safeID)
+	delete(p.fetchErrors, safeID)
+	delete(p.fetchRunProgress, safeID)
+	delete(p.fetchRunHistory, safeID)
+	delete(p.fetchRunIdentity, safeID)
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		pipeline.ReplaceConfiguration(&updated)
+	}
+	p.stateLockMu.Unlock()
+	return nil
+}
+
+// UpdateFetchServiceConfig 更新单个服务的调度字段而不触碰无关服务。
+// Python: personal_context.py:1161 _update_fetch_service_config
+func (p *PersonalContext) UpdateFetchServiceConfig(service *PersonalContextFetchServiceConfig) error {
+	if service == nil {
+		return stateError("service must be PersonalContextFetchServiceConfig")
+	}
+	safeID, err := safeServiceID(service.ServiceID)
+	if err != nil {
+		return err
+	}
+	p.stateLockMu.Lock()
+	config := p.config
+	if config == nil {
+		p.stateLockMu.Unlock()
+		return stateError("PersonalContext has not been configured")
+	}
+	index := -1
+	for candidate, item := range config.FetchServices {
+		if item.ServiceID == safeID {
+			index = candidate
+			break
+		}
+	}
+	if index < 0 {
+		p.stateLockMu.Unlock()
+		return stateError("unknown fetch service")
+	}
+	current := config.FetchServices[index]
+	rescheduled := current
+	rescheduled.IntervalSeconds = service.IntervalSeconds
+	rescheduled.MaxItemsPerRun = service.MaxItemsPerRun
+	rescheduled.Source = service.Source
+	rescheduled.TimeRange = service.TimeRange
+	if !serviceConfigsEqual(&rescheduled, service) {
+		p.stateLockMu.Unlock()
+		return stateError("only fetch service schedule fields may be updated")
+	}
+	sourceChanged := !sourcesEqual(current.Source, service.Source)
+	intervalChanged := current.IntervalSeconds != service.IntervalSeconds
+	services := append([]PersonalContextFetchServiceConfig{}, config.FetchServices...)
+	services[index] = *service
+	updated := *config
+	updated.FetchServices = services
+	var newProvider ContextFetchService
+	if sourceChanged {
+		created, createErr := p.createFetchProvider(service)
+		if createErr != nil {
+			p.stateLockMu.Unlock()
+			return createErr
+		}
+		newProvider = created
+	}
+	p.fetchMu.Lock()
+	pipeline := p.pipelineService
+	if pipeline != nil {
+		pipeline.ReplaceConfiguration(&updated)
+	}
+	p.config = &updated
+	if newProvider != nil {
+		if _, present := p.fetchProviders[safeID]; present {
+			p.fetchProviders[safeID] = newProvider
+		}
+	}
+	_, hasScheduled := p.fetchTasks[safeID]
+	_, running := p.fetchRunning[safeID]
+	shouldRestart := intervalChanged && p.state == PersonalContextStateRunning &&
+		service.Enabled && hasScheduled && !running
+	p.fetchMu.Unlock()
+	p.stateLockMu.Unlock()
+	if shouldRestart {
+		if stopErr := p.StopFetchService(context.Background(), safeID, 30*time.Second); stopErr != nil {
+			return stopErr
+		}
+		return p.startFetchService(safeID)
+	}
+	return nil
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // FetchRunStatus 构造一次 run 的进度快照。
 // Python: personal_context.py:146 _fetch_run_status
 func FetchRunStatus(serviceID string, runState string, totalItems int, completedItems int,
@@ -143,16 +943,6 @@ func TerminalFetchRunStatus(serviceID string, current map[string]any, runState s
 		lastErrorValue, "processing", percent, hasPercent)
 }
 
-// SafeServiceID 服务标识校验（失败上抛状态错误）。
-// Python: personal_context.py:111 _safe_service_id
-func safeServiceID(value string) (string, error) {
-	validated, err := ValidateServiceID(value)
-	if err != nil {
-		return "", stateError(err.Error())
-	}
-	return validated, nil
-}
-
 // RedactText 有界无凭据错误消息。
 // Python: personal_context.py:118 _redact_text
 func RedactText(value any, limit int) string {
@@ -177,28 +967,6 @@ func RedactText(value any, limit int) string {
 	return text
 }
 
-// parseURLSafe 剥离 userinfo 与 query/fragment（保留 host/path）。
-func parseURLSafe(raw string) string {
-	// 简化解析：scheme://[userinfo@]host[:port]/path?query#fragment
-	after := raw
-	if index := strings.Index(after, "://"); index >= 0 {
-		after = after[index+3:]
-	} else {
-		return raw
-	}
-	scheme := raw[:len(raw)-len(after)]
-	authorityAndRest := after
-	rest := ""
-	if index := strings.IndexAny(authorityAndRest, "/?#"); index >= 0 {
-		rest = authorityAndRest[index:]
-		authorityAndRest = authorityAndRest[:index]
-	}
-	if atIndex := strings.LastIndex(authorityAndRest, "@"); atIndex >= 0 {
-		authorityAndRest = authorityAndRest[atIndex+1:]
-	}
-	return scheme + authorityAndRest + rest
-}
-
 // DescribeError 非空脱敏错误描述。
 // Python: personal_context.py:135 _describe_error
 func DescribeError(value any) string {
@@ -214,240 +982,6 @@ func DescribeError(value any) string {
 		return text
 	}
 	return fmt.Sprintf("%T (no message)", value)
-}
-
-// CopyRunCandidates 校验并复制 provider 候选元组。
-// Python: personal_context.py:269 _copy_run_candidates
-func copyRunCandidates(value []map[string]any) ([]map[string]any, error) {
-	if value == nil {
-		return nil, fetchError("provider prepare_run must return a tuple")
-	}
-	requiredFields := []string{"stable_id", "revision_id", "candidate_time", "resource_lane", "locator"}
-	var candidates []map[string]any
-	for _, rawCandidate := range value {
-		candidate := deepCopyMap(rawCandidate)
-		for _, fieldName := range requiredFields {
-			fieldValue, isString := candidate[fieldName].(string)
-			if !isString || strings.TrimSpace(fieldValue) == "" {
-				return nil, fetchError(fmt.Sprintf("provider candidate %s must be a non-empty string", fieldName))
-			}
-		}
-		candidateTimeText, _ := candidate["candidate_time"].(string)
-		parsed, parseErr := time.Parse(time.RFC3339, strings.Replace(candidateTimeText, "Z", "+00:00", 1))
-		if parseErr != nil {
-			return nil, fetchError("provider candidate_time must be RFC 3339")
-		}
-		// Python fromisoformat 无时区 → naive；Go RFC3339 恒有时区，缺省拒绝由
-		// 无 Z/±hh:mm 输入解析失败承担。
-		if parsed.Location() == time.UTC && !strings.HasSuffix(candidateTimeText, "Z") &&
-			!strings.Contains(candidateTimeText, "+") && !strings.Contains(candidateTimeText[len(candidateTimeText)-6:], ":") {
-			return nil, fetchError("provider candidate_time must include a timezone")
-		}
-		candidates = append(candidates, candidate)
-	}
-	return candidates, nil
-}
-
-// sourceFingerprint 来源配置指纹。
-// Python: personal_context.py:298 _source_fingerprint
-func sourceFingerprint(config *PersonalContextFetchServiceConfig) (string, error) {
-	payload := map[string]any{"provider": config.Provider, "source": config.Source}
-	encoded, err := marshalCompactSorted(payload)
-	if err != nil {
-		return "", fileError("source configuration is not JSON serializable", err)
-	}
-	digest := sha256.Sum256(encoded)
-	return hex.EncodeToString(digest[:]), nil
-}
-
-// utcNow UTC ISO 时间（+00:00 → Z）。
-// Python: personal_context.py:318 _utc_now
-func utcNow() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05.000000") + "Z"
-}
-
-// stateError / fileError / fetchError 三类专属错误构造。
-// Python: personal_context.py:99/103/107 _state_error/_file_error/_fetch_error
-func stateError(message string) error {
-	return BuildError(StatusCodeContextProactiveStateInvalid, exception.WithMsg(message))
-}
-
-func fileError(message string, cause error) error {
-	if cause != nil {
-		return BuildError(StatusCodeContextProactiveFileExecutionError,
-			exception.WithMsg(message), exception.WithCause(cause))
-	}
-	return BuildError(StatusCodeContextProactiveFileExecutionError, exception.WithMsg(message))
-}
-
-func fetchError(message string) error {
-	return BuildError(StatusCodeContextProactiveFetchExecutionError, exception.WithMsg(message))
-}
-
-// waitForFetchStop 在共享预算内等待 pipeline 取消与 run 终结。
-// Python: personal_context.py:239 _wait_for_fetch_stop
-func waitForFetchStop(ctx context.Context, task *fetchSchedulerTask,
-	pipelineCancel func(ctx context.Context) error, serviceID string, runID string) error {
-	deadline := time.Now().Add(coreStopFinalizeTimeout)
-	if pipelineCancel != nil {
-		cancelCtx, cancelCancel := context.WithTimeout(ctx, corePipelineCancelGrace)
-		cancelErr := pipelineCancel(cancelCtx)
-		cancelCancel()
-		if cancelErr != nil && ctx.Err() == nil {
-			logger.Warn(logger.ComponentAgentCore).
-				Str("service_id", serviceID).
-				Str("run_id", runID).
-				Float64("grace_seconds", corePipelineCancelGrace.Seconds()).
-				Msg("PersonalContext fetch run pipeline cancellation grace exceeded")
-		}
-	}
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return errTimeout
-	}
-	timer := time.NewTimer(remaining)
-	defer timer.Stop()
-	waitCtx, waitCancel := context.WithCancel(ctx)
-	defer waitCancel()
-	deadlineTimer := time.AfterFunc(remaining, waitCancel)
-	defer deadlineTimer.Stop()
-	_, settled := task.wait(waitCtx)
-	if !settled {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return errTimeout
-	}
-	result, _ := task.wait(context.Background())
-	return result
-}
-
-// errTimeout 停止终结超时哨兵（Python asyncio.TimeoutError 等价）。
-var errTimeout = fmt.Errorf("fetch stop finalization timed out")
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// PersonalContext 内嵌 personal-context 运行时的 Core 聚合。
-// Python: personal_context.py:397 PersonalContext
-type PersonalContext struct {
-	home  string
-	state string
-
-	stateMu     sync.Mutex
-	stateLockMu sync.Mutex
-
-	activationTaskDone chan struct{}
-	activationTaskErr  error
-	activationStarted  bool
-
-	authorizationTaskDone chan struct{}
-
-	config          *PersonalContextConfig
-	embeddingConfig any
-	lastError       map[string]any
-
-	pipelineQueue     *PipelineQueue
-	pipelineService   *ContextPipelineService
-	pipelineFactory   ContextFetchServiceFactory
-	pipelineEmbedding PipelineEmbedding
-
-	fetchMu                  sync.Mutex
-	fetchTasks               map[string]*fetchSchedulerTask
-	fetchStopEvents          map[string]*stopEvent
-	fetchProviders           map[string]ContextFetchService
-	manualFetchTasks         map[string]*fetchSchedulerTask
-	activeFetchRunTasks      map[string]*fetchSchedulerTask
-	activeFetchRunStopEvents map[string]*stopEvent
-	fetchRunning             map[string]struct{}
-	fetchStates              map[string]string
-	fetchErrors              map[string]string
-	fetchRunProgress         map[string]map[string]any
-	fetchRunHistory          map[string][]map[string]any
-	fetchRunIdentity         map[string]map[string]any
-	fetchRunProfile          map[string]string
-	fetchRunResults          map[string]map[string]any
-	fetchStopPhases          map[string]string
-	invalidatedFetchRuns     map[pipelineRunKey]struct{}
-
-	// embeddingModelName/BaseURL/APIKey Host 持有的内存嵌入配置（停止态可变）。
-	embeddingModelName string
-	embeddingBaseURL   string
-	embeddingAPIKey    string
-
-	// queryExecutor 查询执行器（Python self._query_executor，personal_context.py:446）
-	queryExecutor     *queryExecutor
-	queryExecutorOnce sync.Once
-
-	// providerFactories 工厂注入缝（构造参数）。
-	// ⤴️ 缝1(fetch 工厂缝)：对齐 Python personal_context.py:83 _PROVIDER_TYPES。
-	// 24.3b 回填：装配层注册 9 源工厂后删除本缝，见 spec「已知偏差」D-24.3a-1。
-	providerFactories map[string]ContextFetchServiceFactory
-}
-
-// fetchSchedulerTask 一次 fetch 任务载体（asyncio.Task → goroutine + 完成态）。
-// Python asyncio.Task 可被多个 awaiter 等待；Go 一次性 chan 会被首个读取者
-// 消费（manual 包装 vs StopFetchRun 竞争），改为互斥保护的可广播完成态。
-type fetchSchedulerTask struct {
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	cond    *sync.Cond
-	settled bool
-	result  error
-}
-
-// newFetchSchedulerTask 创建未完结任务。
-func newFetchSchedulerTask(cancel context.CancelFunc) *fetchSchedulerTask {
-	task := &fetchSchedulerTask{cancel: cancel}
-	task.cond = sync.NewCond(&task.mu)
-	return task
-}
-
-// finish 登记完成结果并唤醒全部等待者。
-func (t *fetchSchedulerTask) finish(err error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.settled {
-		return
-	}
-	t.settled = true
-	t.result = err
-	t.cond.Broadcast()
-}
-
-// wait 等待完结并返回 (结果, 是否已完结)。ctx 取消时返回 (ctx.Err(), false)。
-func (t *fetchSchedulerTask) wait(ctx context.Context) (error, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for !t.settled {
-		stopped := make(chan struct{})
-		go func() {
-			select {
-			case <-ctx.Done():
-				t.cond.Broadcast()
-			case <-stopped:
-			}
-		}()
-		t.cond.Wait()
-		close(stopped)
-		if err := ctx.Err(); err != nil {
-			return err, false
-		}
-	}
-	return t.result, true
-}
-
-// isSettled 是否已完结。
-func (t *fetchSchedulerTask) isSettled() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.settled
-}
-
-// stopEvent 停止事件（asyncio.Event → channel + flag）。
-type stopEvent struct {
-	mu   sync.Mutex
-	flag bool
-	ch   chan struct{}
 }
 
 // NewStopEvent 创建停止事件。
@@ -595,6 +1129,216 @@ func (p *PersonalContext) SetConfiguration(config *PersonalContextConfig) error 
 	p.lastError = nil
 	p.state = PersonalContextStateConfigured
 	return nil
+}
+
+// StatusForName 按状态名返回 PersonalContext 专属状态码（Host 错误翻译用）。
+// Python: personal_context.py:406 _status_for_name
+func StatusForName(name string) (string, int) {
+	switch name {
+	case "CONTEXT_PROACTIVE_CONFIG_INVALID":
+		return name, StatusCodeContextProactiveConfigInvalid.Code()
+	case "CONTEXT_PROACTIVE_STATE_INVALID":
+		return name, StatusCodeContextProactiveStateInvalid.Code()
+	case "CONTEXT_PROACTIVE_FILE_EXECUTION_ERROR":
+		return name, StatusCodeContextProactiveFileExecutionError.Code()
+	case "CONTEXT_PROACTIVE_FETCH_EXECUTION_ERROR":
+		return name, StatusCodeContextProactiveFetchExecutionError.Code()
+	case "CONTEXT_PROACTIVE_PIPELINE_EXECUTION_ERROR":
+		return name, StatusCodeContextProactivePipelineExecutionError.Code()
+	case "CONTEXT_PROACTIVE_PUBLISH_EXECUTION_ERROR":
+		return name, StatusCodeContextProactivePublishExecutionError.Code()
+	case "CONTEXT_PROACTIVE_RUNTIME_TIMEOUT":
+		return name, StatusCodeContextProactiveRuntimeTimeout.Code()
+	default:
+		return "CONTEXT_PROACTIVE_CONFIG_INVALID", StatusCodeContextProactiveConfigInvalid.Code()
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// SafeServiceID 服务标识校验（失败上抛状态错误）。
+// Python: personal_context.py:111 _safe_service_id
+func safeServiceID(value string) (string, error) {
+	validated, err := ValidateServiceID(value)
+	if err != nil {
+		return "", stateError(err.Error())
+	}
+	return validated, nil
+}
+
+// parseURLSafe 剥离 userinfo 与 query/fragment（保留 host/path）。
+func parseURLSafe(raw string) string {
+	// 简化解析：scheme://[userinfo@]host[:port]/path?query#fragment
+	after := raw
+	if index := strings.Index(after, "://"); index >= 0 {
+		after = after[index+3:]
+	} else {
+		return raw
+	}
+	scheme := raw[:len(raw)-len(after)]
+	authorityAndRest := after
+	rest := ""
+	if index := strings.IndexAny(authorityAndRest, "/?#"); index >= 0 {
+		rest = authorityAndRest[index:]
+		authorityAndRest = authorityAndRest[:index]
+	}
+	if atIndex := strings.LastIndex(authorityAndRest, "@"); atIndex >= 0 {
+		authorityAndRest = authorityAndRest[atIndex+1:]
+	}
+	return scheme + authorityAndRest + rest
+}
+
+// CopyRunCandidates 校验并复制 provider 候选元组。
+// Python: personal_context.py:269 _copy_run_candidates
+func copyRunCandidates(value []map[string]any) ([]map[string]any, error) {
+	if value == nil {
+		return nil, fetchError("provider prepare_run must return a tuple")
+	}
+	requiredFields := []string{"stable_id", "revision_id", "candidate_time", "resource_lane", "locator"}
+	var candidates []map[string]any
+	for _, rawCandidate := range value {
+		candidate := deepCopyMap(rawCandidate)
+		for _, fieldName := range requiredFields {
+			fieldValue, isString := candidate[fieldName].(string)
+			if !isString || strings.TrimSpace(fieldValue) == "" {
+				return nil, fetchError(fmt.Sprintf("provider candidate %s must be a non-empty string", fieldName))
+			}
+		}
+		candidateTimeText, _ := candidate["candidate_time"].(string)
+		parsed, parseErr := time.Parse(time.RFC3339, strings.Replace(candidateTimeText, "Z", "+00:00", 1))
+		if parseErr != nil {
+			return nil, fetchError("provider candidate_time must be RFC 3339")
+		}
+		// Python fromisoformat 无时区 → naive；Go RFC3339 恒有时区，缺省拒绝由
+		// 无 Z/±hh:mm 输入解析失败承担。
+		if parsed.Location() == time.UTC && !strings.HasSuffix(candidateTimeText, "Z") &&
+			!strings.Contains(candidateTimeText, "+") && !strings.Contains(candidateTimeText[len(candidateTimeText)-6:], ":") {
+			return nil, fetchError("provider candidate_time must include a timezone")
+		}
+		candidates = append(candidates, candidate)
+	}
+	return candidates, nil
+}
+
+// sourceFingerprint 来源配置指纹。
+// Python: personal_context.py:298 _source_fingerprint
+func sourceFingerprint(config *PersonalContextFetchServiceConfig) (string, error) {
+	payload := map[string]any{"provider": config.Provider, "source": config.Source}
+	encoded, err := marshalCompactSorted(payload)
+	if err != nil {
+		return "", fileError("source configuration is not JSON serializable", err)
+	}
+	digest := sha256.Sum256(encoded)
+	return hex.EncodeToString(digest[:]), nil
+}
+
+// utcNow UTC ISO 时间（+00:00 → Z）。
+// Python: personal_context.py:318 _utc_now
+func utcNow() string {
+	return time.Now().UTC().Format("2006-01-02T15:04:05.000000") + "Z"
+}
+
+// stateError / fileError / fetchError 三类专属错误构造。
+// Python: personal_context.py:99/103/107 _state_error/_file_error/_fetch_error
+func stateError(message string) error {
+	return BuildError(StatusCodeContextProactiveStateInvalid, exception.WithMsg(message))
+}
+
+func fileError(message string, cause error) error {
+	if cause != nil {
+		return BuildError(StatusCodeContextProactiveFileExecutionError,
+			exception.WithMsg(message), exception.WithCause(cause))
+	}
+	return BuildError(StatusCodeContextProactiveFileExecutionError, exception.WithMsg(message))
+}
+
+func fetchError(message string) error {
+	return BuildError(StatusCodeContextProactiveFetchExecutionError, exception.WithMsg(message))
+}
+
+// waitForFetchStop 在共享预算内等待 pipeline 取消与 run 终结。
+// Python: personal_context.py:239 _wait_for_fetch_stop
+func waitForFetchStop(ctx context.Context, task *fetchSchedulerTask,
+	pipelineCancel func(ctx context.Context) error, serviceID string, runID string) error {
+	deadline := time.Now().Add(coreStopFinalizeTimeout)
+	if pipelineCancel != nil {
+		cancelCtx, cancelCancel := context.WithTimeout(ctx, corePipelineCancelGrace)
+		cancelErr := pipelineCancel(cancelCtx)
+		cancelCancel()
+		if cancelErr != nil && ctx.Err() == nil {
+			logger.Warn(logger.ComponentAgentCore).
+				Str("service_id", serviceID).
+				Str("run_id", runID).
+				Float64("grace_seconds", corePipelineCancelGrace.Seconds()).
+				Msg("PersonalContext fetch run pipeline cancellation grace exceeded")
+		}
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return errTimeout
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	waitCtx, waitCancel := context.WithCancel(ctx)
+	defer waitCancel()
+	deadlineTimer := time.AfterFunc(remaining, waitCancel)
+	defer deadlineTimer.Stop()
+	_, settled := task.wait(waitCtx)
+	if !settled {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errTimeout
+	}
+	result, _ := task.wait(context.Background())
+	return result
+}
+
+// newFetchSchedulerTask 创建未完结任务。
+func newFetchSchedulerTask(cancel context.CancelFunc) *fetchSchedulerTask {
+	task := &fetchSchedulerTask{cancel: cancel}
+	task.cond = sync.NewCond(&task.mu)
+	return task
+}
+
+// finish 登记完成结果并唤醒全部等待者。
+func (t *fetchSchedulerTask) finish(err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.settled {
+		return
+	}
+	t.settled = true
+	t.result = err
+	t.cond.Broadcast()
+}
+
+// wait 等待完结并返回 (结果, 是否已完结)。ctx 取消时返回 (ctx.Err(), false)。
+func (t *fetchSchedulerTask) wait(ctx context.Context) (error, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for !t.settled {
+		stopped := make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				t.cond.Broadcast()
+			case <-stopped:
+			}
+		}()
+		t.cond.Wait()
+		close(stopped)
+		if err := ctx.Err(); err != nil {
+			return err, false
+		}
+	}
+	return t.result, true
+}
+
+// isSettled 是否已完结。
+func (t *fetchSchedulerTask) isSettled() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.settled
 }
 
 // configsEqual 配置等值比较（Python __eq__ 等价：JSON 对拍）。
@@ -2789,719 +3533,6 @@ func (p *PersonalContext) executeFetchOnce(ctx context.Context, serviceID string
 	return context.Canceled
 }
 
-// errStopRequested 停止事件置位后的静默返回哨兵。
-var errStopRequested = fmt.Errorf("stop requested")
-
-// submitBatch 提交一个批次到 pipeline。
-// Python: personal_context.py:2524 _submit_batch
-func (p *PersonalContext) submitBatch(serviceID string, runID string, batch *FetchBatch,
-	enqueued *bool) error {
-	return p.submitPipelineEvent("batch", serviceID, runID, batch, enqueued)
-}
-
-// finishPipelineRun / retainPipelineRun / abortPipelineRun / rollbackPipelineRun 事件提交。
-// Python: personal_context.py:2534-2549
-func (p *PersonalContext) finishPipelineRun(serviceID string, runID string) error {
-	return p.submitPipelineEvent("finish", serviceID, runID, nil, nil)
-}
-
-func (p *PersonalContext) retainPipelineRun(serviceID string, runID string) error {
-	return p.submitPipelineEvent("retain", serviceID, runID, nil, nil)
-}
-
-func (p *PersonalContext) cancelPipelineRun(ctx context.Context, serviceID string, runID string) error {
-	pipeline := p.pipelineService
-	if pipeline != nil {
-		return pipeline.CancelRun(ctx, serviceID, runID)
-	}
-	return nil
-}
-
-func (p *PersonalContext) abortPipelineRun(serviceID string, runID string) error {
-	return p.submitPipelineEvent("abort", serviceID, runID, nil, nil)
-}
-
-func (p *PersonalContext) rollbackPipelineRun(serviceID string, runID string) error {
-	return p.submitPipelineEvent("rollback", serviceID, runID, nil, nil)
-}
-
-// submitPipelineEvent 提交 pipeline 事件并等待完成。
-// Python: personal_context.py:2551 _submit_pipeline_event
-func (p *PersonalContext) submitPipelineEvent(tag string, serviceID string, runID string,
-	payload *FetchBatch, enqueued *bool) error {
-	completion := make(chan error, 1)
-	// typed-nil 陷阱：nil *FetchBatch 直接赋值会让 Payload 接口非 nil。
-	var payloadAny any
-	if payload != nil {
-		payloadAny = payload
-	}
-	item := &PipelineQueueItem{Tag: tag, ServiceID: serviceID, RunID: runID, Payload: payloadAny, Done: completion}
-	p.pipelineQueue.Put(item)
-	if enqueued != nil {
-		*enqueued = true
-	}
-	// Python asyncio.shield(completion)：完成通道由消费者 close/携错。
-	return <-completion
-}
-
-// RemoveFetchCursor 移除一个游标并返回其原始字节（Host 回滚用）。
-// Python: personal_context.py:2572 remove_fetch_cursor
-func (p *PersonalContext) RemoveFetchCursor(serviceID string) ([]byte, error) {
-	safeID, err := safeServiceID(serviceID)
-	if err != nil {
-		return nil, err
-	}
-	segment, segmentErr := ServiceStorageSegment(safeID)
-	if segmentErr != nil {
-		return nil, segmentErr
-	}
-	path := filepath.Join(p.home, "state", "cursors", segment+".json")
-	if err := assertNoSymlinkChain(path); err != nil {
-		return nil, err
-	}
-	handle, openErr := os.Open(path)
-	if openErr != nil {
-		if os.IsNotExist(openErr) {
-			return nil, nil
-		}
-		return nil, fileError("cursor removal failed", openErr)
-	}
-	openedInfo, statErr := handle.Stat()
-	if statErr != nil || openedInfo.Mode()&os.ModeSymlink != 0 || openedInfo.IsDir() {
-		_ = handle.Close()
-		if statErr != nil {
-			return nil, fileError("cursor removal failed", statErr)
-		}
-		return nil, fileError("cursor path is not a file", nil)
-	}
-	payload := make([]byte, 0, coreMaxCursorBytes+1)
-	buffer := make([]byte, 64*1024)
-	for len(payload) <= coreMaxCursorBytes {
-		read, readErr := handle.Read(buffer)
-		payload = append(payload, buffer[:read]...)
-		if readErr != nil {
-			break
-		}
-	}
-	_ = handle.Close()
-	if len(payload) > coreMaxCursorBytes {
-		return nil, fileError("cursor file is too large", nil)
-	}
-	if err := assertNoSymlinkChain(path); err != nil {
-		return nil, err
-	}
-	currentInfo, statErr := os.Lstat(path)
-	if statErr != nil {
-		return nil, fileError("cursor removal failed", statErr)
-	}
-	if currentInfo.Mode()&os.ModeSymlink != 0 || currentInfo.IsDir() {
-		return nil, fileError("cursor path is not a file", nil)
-	}
-	if !os.SameFile(openedInfo, currentInfo) {
-		return nil, fileError("cursor file changed during removal", nil)
-	}
-	if err := os.Remove(path); err != nil {
-		return nil, fileError("cursor removal failed", err)
-	}
-	return payload, nil
-}
-
-// deleteFetchCursorWithoutBackup 无备份删除游标。
-// Python: personal_context.py:2606 _delete_fetch_cursor_without_backup
-func (p *PersonalContext) deleteFetchCursorWithoutBackup(serviceID string) error {
-	safeID, err := safeServiceID(serviceID)
-	if err != nil {
-		return err
-	}
-	segment, segmentErr := ServiceStorageSegment(safeID)
-	if segmentErr != nil {
-		return segmentErr
-	}
-	path := filepath.Join(p.home, "state", "cursors", segment+".json")
-	if err := assertNoSymlinkChain(path); err != nil {
-		return err
-	}
-	initialInfo, statErr := os.Lstat(path)
-	if statErr != nil {
-		if os.IsNotExist(statErr) {
-			return nil
-		}
-		return fileError("cursor deletion failed", statErr)
-	}
-	if initialInfo.Mode()&os.ModeSymlink != 0 || initialInfo.IsDir() {
-		return fileError("cursor path is not a file", nil)
-	}
-	handle, openErr := os.Open(path)
-	if openErr != nil {
-		return fileError("cursor deletion failed", openErr)
-	}
-	openedInfo, statErr := handle.Stat()
-	_ = handle.Close()
-	if statErr != nil {
-		return fileError("cursor deletion failed", statErr)
-	}
-	if openedInfo.Mode()&os.ModeSymlink != 0 || openedInfo.IsDir() {
-		return fileError("cursor path is not a file", nil)
-	}
-	if !os.SameFile(initialInfo, openedInfo) {
-		return fileError("cursor file changed during deletion", nil)
-	}
-	if err := assertNoSymlinkChain(path); err != nil {
-		return err
-	}
-	currentInfo, statErr := os.Lstat(path)
-	if statErr != nil {
-		if os.IsNotExist(statErr) {
-			return nil
-		}
-		return fileError("cursor deletion failed", statErr)
-	}
-	if !os.SameFile(initialInfo, currentInfo) {
-		return fileError("cursor file changed during deletion", nil)
-	}
-	if err := os.Remove(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return fileError("cursor deletion failed", err)
-	}
-	return nil
-}
-
-// RestoreFetchCursor 原子恢复当前 Host 事务移除的游标字节。
-// Python: personal_context.py:2641 restore_fetch_cursor
-func (p *PersonalContext) RestoreFetchCursor(serviceID string, payload []byte) error {
-	safeID, err := safeServiceID(serviceID)
-	if err != nil {
-		return err
-	}
-	if payload == nil {
-		return p.deleteFetchCursorWithoutBackup(safeID)
-	}
-	segment, segmentErr := ServiceStorageSegment(safeID)
-	if segmentErr != nil {
-		return segmentErr
-	}
-	path := filepath.Join(p.home, "state", "cursors", segment+".json")
-	if err := assertNoSymlinkChain(path); err != nil {
-		return err
-	}
-	if len(payload) > coreMaxCursorBytes {
-		return fileError("cursor restore payload is too large", nil)
-	}
-	if info, statErr := os.Lstat(path); statErr == nil && info.IsDir() {
-		return fileError("cursor path is not a file", nil)
-	}
-	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
-		return fileError("cursor restore failed", mkdirErr)
-	}
-	if err := assertNoSymlinkChain(path); err != nil {
-		return err
-	}
-	tempFile, createErr := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".")
-	if createErr != nil {
-		return fileError("cursor restore failed", createErr)
-	}
-	temporary := tempFile.Name()
-	defer func() { _ = os.Remove(temporary) }()
-	if _, writeErr := tempFile.Write(payload); writeErr != nil {
-		_ = tempFile.Close()
-		return fileError("cursor restore failed", writeErr)
-	}
-	if syncErr := tempFile.Sync(); syncErr != nil {
-		_ = tempFile.Close()
-		return fileError("cursor restore failed", syncErr)
-	}
-	if closeErr := tempFile.Close(); closeErr != nil {
-		return fileError("cursor restore failed", closeErr)
-	}
-	if replaceErr := os.Rename(temporary, path); replaceErr != nil {
-		return fileError("cursor restore failed", replaceErr)
-	}
-	return nil
-}
-
-// readCursor 读取一个服务的游标。
-// Python: personal_context.py:2681 _read_cursor
-func (p *PersonalContext) readCursor(serviceID string) map[string]any {
-	config := p.serviceConfig(serviceID)
-	if config == nil {
-		return nil
-	}
-	cursor, err := p.readCursorForConfig(config)
-	if err != nil {
-		return nil
-	}
-	return cursor
-}
-
-// readCursorForConfig 按配置读取游标。
-// Python: personal_context.py:2686 _read_cursor_for_config
-func (p *PersonalContext) readCursorForConfig(config *PersonalContextFetchServiceConfig) (map[string]any, error) {
-	safeID, err := safeServiceID(config.ServiceID)
-	if err != nil {
-		return nil, err
-	}
-	segment, segmentErr := ServiceStorageSegment(safeID)
-	if segmentErr != nil {
-		return nil, segmentErr
-	}
-	path := filepath.Join(p.home, "state", "cursors", segment+".json")
-	if err := assertNoSymlinkChain(path); err != nil {
-		return nil, err
-	}
-	if !pipelinePathExists(path) {
-		return nil, nil
-	}
-	raw, readErr := os.ReadFile(path)
-	if readErr != nil {
-		return nil, fileError("cursor file is invalid", readErr)
-	}
-	if len(raw) > coreMaxCursorBytes {
-		return nil, fileError("cursor file is invalid", errTimeout)
-	}
-	var data map[string]any
-	if jsonErr := json.Unmarshal(raw, &data); jsonErr != nil {
-		return nil, fileError("cursor file is invalid", jsonErr)
-	}
-	if data == nil {
-		return nil, fileError("cursor file is invalid", nil)
-	}
-	schemaVersion, _ := data["schema_version"].(float64)
-	if schemaVersion != float64(coreCursorSchemaVersion) {
-		return nil, fileError("cursor schema is unsupported", nil)
-	}
-	if service, _ := data["service_id"].(string); service != safeID {
-		return nil, fileError("cursor service identity does not match configuration", nil)
-	}
-	if provider, _ := data["provider"].(string); provider != config.Provider {
-		return nil, fileError("cursor service identity does not match configuration", nil)
-	}
-	fingerprint, _ := data["source_fingerprint"].(string)
-	expectedFingerprint, fingerprintErr := sourceFingerprint(config)
-	if fingerprintErr != nil {
-		return nil, fingerprintErr
-	}
-	if fingerprint != expectedFingerprint {
-		return nil, nil
-	}
-	cursorValue, present := data["cursor"]
-	if cursorValue == nil || !present {
-		return nil, nil
-	}
-	cursor, isMapping := cursorValue.(map[string]any)
-	if !isMapping {
-		return nil, fileError("cursor payload must be an object or null", nil)
-	}
-	return cursor, nil
-}
-
-// serializeCursor 序列化游标（compact + 身份信封）。
-// Python: personal_context.py:2717 _serialize_cursor
-func (p *PersonalContext) serializeCursor(serviceID string, cursor map[string]any) (map[string]any, []byte, error) {
-	safeID, err := safeServiceID(serviceID)
-	if err != nil {
-		return nil, nil, err
-	}
-	config := p.serviceConfig(safeID)
-	if config == nil {
-		return nil, nil, stateError("unknown fetch service")
-	}
-	var cursorPayload any
-	if cursor != nil {
-		compacted, compactErr := CompactCursor(cursor, 512*1024, 384*1024)
-		if compactErr != nil {
-			return nil, nil, fileError("cursor payload cannot be compacted safely", compactErr)
-		}
-		cursorPayload = compacted
-	}
-	fingerprint, fingerprintErr := sourceFingerprint(config)
-	if fingerprintErr != nil {
-		return nil, nil, fingerprintErr
-	}
-	data := map[string]any{
-		"schema_version":     coreCursorSchemaVersion,
-		"service_id":         safeID,
-		"provider":           config.Provider,
-		"source_fingerprint": fingerprint,
-		"cursor":             cursorPayload,
-		"committed_at":       utcNow(),
-	}
-	encoded, marshalErr := marshalCompactSorted(data)
-	if marshalErr != nil {
-		return nil, nil, fileError("cursor payload is not JSON serializable", marshalErr)
-	}
-	if len(encoded) > coreMaxCursorBytes {
-		return nil, nil, fileError("cursor payload is too large", nil)
-	}
-	if cursorPayload == nil {
-		return nil, encoded, nil
-	}
-	typed, isMapping := cursorPayload.(map[string]any)
-	if !isMapping {
-		return nil, encoded, nil
-	}
-	return typed, encoded, nil
-}
-
-// writeCursor 原子写游标。
-// Python: personal_context.py:2749 _write_cursor
-func (p *PersonalContext) writeCursor(serviceID string, cursor map[string]any) error {
-	safeID, err := safeServiceID(serviceID)
-	if err != nil {
-		return err
-	}
-	_, encoded, serializeErr := p.serializeCursor(safeID, cursor)
-	if serializeErr != nil {
-		return serializeErr
-	}
-	segment, segmentErr := ServiceStorageSegment(safeID)
-	if segmentErr != nil {
-		return segmentErr
-	}
-	path := filepath.Join(p.home, "state", "cursors", segment+".json")
-	if err := assertNoSymlinkChain(path); err != nil {
-		return err
-	}
-	if mkdirErr := os.MkdirAll(filepath.Dir(path), 0o755); mkdirErr != nil {
-		return fileError("cursor write failed", mkdirErr)
-	}
-	tempFile, createErr := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".")
-	if createErr != nil {
-		return fileError("cursor write failed", createErr)
-	}
-	temporary := tempFile.Name()
-	defer func() { _ = os.Remove(temporary) }()
-	if _, writeErr := tempFile.Write(encoded); writeErr != nil {
-		_ = tempFile.Close()
-		return fileError("cursor write failed", writeErr)
-	}
-	if syncErr := tempFile.Sync(); syncErr != nil {
-		_ = tempFile.Close()
-		return fileError("cursor write failed", syncErr)
-	}
-	if closeErr := tempFile.Close(); closeErr != nil {
-		return fileError("cursor write failed", closeErr)
-	}
-	if replaceErr := os.Rename(temporary, path); replaceErr != nil {
-		return fileError("cursor write failed", replaceErr)
-	}
-	return nil
-}
-
-// serviceConfig 查找服务配置。
-// Python: personal_context.py:2773 _service_config
-func (p *PersonalContext) serviceConfig(serviceID string) *PersonalContextFetchServiceConfig {
-	p.stateLockMu.Lock()
-	config := p.config
-	p.stateLockMu.Unlock()
-	if config == nil {
-		return nil
-	}
-	for index := range config.FetchServices {
-		if config.FetchServices[index].ServiceID == serviceID {
-			return &config.FetchServices[index]
-		}
-	}
-	return nil
-}
-
-// SetEmbeddingConfiguration 停止态设置 Host 持有的内存嵌入配置。
-// Python: personal_context.py:448 _set_embedding_configuration
-// 偏差登记（spec D-24.3a-10）：Go 侧 APIEmbedding provider 构造随 24.3b retrieval
-// 装配批落地；本批仅移植配置存储与状态守卫语义，激活时 embedding 恒 nil
-// （pipeline 走 rules 回落，行为对齐 Python embedding_config=None）。
-func (p *PersonalContext) SetEmbeddingConfiguration(modelName string, baseURL string, apiKey string) error {
-	candidateSet := modelName != "" && baseURL != "" && apiKey != ""
-	p.stateLockMu.Lock()
-	defer p.stateLockMu.Unlock()
-	if p.state == PersonalContextStateStarting || p.state == PersonalContextStateRunning ||
-		p.state == PersonalContextStateStopping {
-		changed := !p.embeddingConfiguredValuesMatch(modelName, baseURL, apiKey)
-		if !changed {
-			return nil
-		}
-		return stateError("embedding configuration can only change while stopped")
-	}
-	if candidateSet {
-		p.embeddingModelName = modelName
-		p.embeddingBaseURL = baseURL
-		p.embeddingAPIKey = apiKey
-	} else {
-		p.embeddingModelName = ""
-		p.embeddingBaseURL = ""
-		p.embeddingAPIKey = ""
-	}
-	return nil
-}
-
-// embeddingConfiguredValuesMatch 已存嵌入配置与候选等值判定。
-func (p *PersonalContext) embeddingConfiguredValuesMatch(modelName string, baseURL string, apiKey string) bool {
-	if modelName == "" || baseURL == "" || apiKey == "" {
-		return p.embeddingModelName == "" && p.embeddingBaseURL == "" && p.embeddingAPIKey == ""
-	}
-	return p.embeddingModelName == modelName && p.embeddingBaseURL == baseURL && p.embeddingAPIKey == apiKey
-}
-
-// AppendFetchServiceConfig 追加一个已校验服务而不重启无关运行工作。
-// Python: personal_context.py:1053 _append_fetch_service_config
-func (p *PersonalContext) AppendFetchServiceConfig(service *PersonalContextFetchServiceConfig) error {
-	if service == nil {
-		return stateError("service must be PersonalContextFetchServiceConfig")
-	}
-	safeID, err := safeServiceID(service.ServiceID)
-	if err != nil {
-		return err
-	}
-	var history []map[string]any
-	historyErr := <-p.RunQuery(func() error {
-		var err error
-		history, err = p.readRunHistory(safeID)
-		return err
-	})
-	if historyErr != nil {
-		return historyErr
-	}
-	var cursor map[string]any
-	cursorErr := <-p.RunQuery(func() error {
-		var err error
-		cursor, err = p.readCursorForConfig(service)
-		return err
-	})
-	if cursorErr != nil {
-		return cursorErr
-	}
-	quarantinedItems, itemErrors := QuarantinedCandidateDiagnostics(cursor)
-	p.stateLockMu.Lock()
-	config := p.config
-	if config == nil {
-		p.stateLockMu.Unlock()
-		return stateError("PersonalContext has not been configured")
-	}
-	for _, item := range config.FetchServices {
-		if item.ServiceID == safeID {
-			p.stateLockMu.Unlock()
-			return stateError("fetch service already exists")
-		}
-	}
-	updated := *config
-	updated.FetchServices = append(append([]PersonalContextFetchServiceConfig{}, config.FetchServices...), *service)
-	p.config = &updated
-	p.fetchStates[safeID] = FetchStateStopped
-	delete(p.fetchErrors, safeID)
-	p.fetchRunProgress[safeID] = FetchRunStatus(safeID, "idle",
-		0, 0, 0, quarantinedItems, itemErrors, quarantinedItems-len(itemErrors),
-		nil, "processing", 0, false)
-	p.fetchRunHistory[safeID] = history
-	pipeline := p.pipelineService
-	if pipeline != nil {
-		pipeline.ReplaceConfiguration(&updated)
-	}
-	shouldStart := updated.CollectionEnabled && p.state == PersonalContextStateRunning && service.Enabled
-	p.stateLockMu.Unlock()
-	if shouldStart {
-		return p.startFetchService(safeID)
-	}
-	return nil
-}
-
-// ReplaceFetchServiceCredentials 替换服务凭据与 provider 实例而不重启工作。
-// Python: personal_context.py:1092 _replace_fetch_service_credentials
-// 凭据半区（credentials 表单）随挂账①延后 24.3b；结构按配置等值语义移植。
-func (p *PersonalContext) ReplaceFetchServiceCredentials(replacements []*PersonalContextFetchServiceConfig) error {
-	if replacements == nil {
-		return stateError("replacements must be fetch service configurations")
-	}
-	replacementByID := map[string]*PersonalContextFetchServiceConfig{}
-	for _, item := range replacements {
-		replacementByID[item.ServiceID] = item
-	}
-	if len(replacementByID) != len(replacements) {
-		return stateError("replacement service IDs must be unique")
-	}
-	p.stateLockMu.Lock()
-	config := p.config
-	if config == nil {
-		p.stateLockMu.Unlock()
-		return stateError("PersonalContext has not been configured")
-	}
-	currentByID := map[string]*PersonalContextFetchServiceConfig{}
-	for index := range config.FetchServices {
-		currentByID[config.FetchServices[index].ServiceID] = &config.FetchServices[index]
-	}
-	for serviceID, replacement := range replacementByID {
-		current, known := currentByID[serviceID]
-		if !known {
-			p.stateLockMu.Unlock()
-			return stateError("unknown fetch service")
-		}
-		withoutCredentials := *current
-		withoutCredentials.Credentials = replacement.Credentials
-		if !serviceConfigsEqual(&withoutCredentials, replacement) {
-			p.stateLockMu.Unlock()
-			return stateError("only fetch service credentials may be replaced")
-		}
-	}
-	replacementProviders := map[string]ContextFetchService{}
-	for serviceID, replacement := range replacementByID {
-		provider, providerErr := p.createFetchProvider(replacement)
-		if providerErr != nil {
-			p.stateLockMu.Unlock()
-			return providerErr
-		}
-		replacementProviders[serviceID] = provider
-	}
-	updated := *config
-	updated.FetchServices = make([]PersonalContextFetchServiceConfig, 0, len(config.FetchServices))
-	for _, item := range config.FetchServices {
-		if replacement, hasReplacement := replacementByID[item.ServiceID]; hasReplacement {
-			updated.FetchServices = append(updated.FetchServices, *replacement)
-		} else {
-			updated.FetchServices = append(updated.FetchServices, item)
-		}
-	}
-	p.fetchMu.Lock()
-	pipeline := p.pipelineService
-	if pipeline != nil {
-		pipeline.ReplaceConfiguration(&updated)
-	}
-	p.config = &updated
-	for serviceID, provider := range replacementProviders {
-		if _, present := p.fetchProviders[serviceID]; present {
-			p.fetchProviders[serviceID] = provider
-		}
-	}
-	p.fetchMu.Unlock()
-	p.stateLockMu.Unlock()
-	return nil
-}
-
-// RemoveFetchServiceConfig 回滚新追加的服务而不重启运行时。
-// Python: personal_context.py:1137 _remove_fetch_service_config
-func (p *PersonalContext) RemoveFetchServiceConfig(serviceID string) error {
-	safeID, err := safeServiceID(serviceID)
-	if err != nil {
-		return err
-	}
-	p.fetchMu.Lock()
-	_, hasScheduled := p.fetchTasks[safeID]
-	_, hasManual := p.manualFetchTasks[safeID]
-	p.fetchMu.Unlock()
-	if hasScheduled || hasManual {
-		if stopErr := p.StopFetchService(context.Background(), safeID, 30*time.Second); stopErr != nil {
-			return stopErr
-		}
-	}
-	p.stateLockMu.Lock()
-	config := p.config
-	if config == nil {
-		p.stateLockMu.Unlock()
-		return stateError("PersonalContext has not been configured")
-	}
-	services := make([]PersonalContextFetchServiceConfig, 0, len(config.FetchServices))
-	for _, item := range config.FetchServices {
-		if item.ServiceID != safeID {
-			services = append(services, item)
-		}
-	}
-	if len(services) == len(config.FetchServices) {
-		p.stateLockMu.Unlock()
-		return nil
-	}
-	updated := *config
-	updated.FetchServices = services
-	p.config = &updated
-	delete(p.fetchStates, safeID)
-	delete(p.fetchErrors, safeID)
-	delete(p.fetchRunProgress, safeID)
-	delete(p.fetchRunHistory, safeID)
-	delete(p.fetchRunIdentity, safeID)
-	pipeline := p.pipelineService
-	if pipeline != nil {
-		pipeline.ReplaceConfiguration(&updated)
-	}
-	p.stateLockMu.Unlock()
-	return nil
-}
-
-// UpdateFetchServiceConfig 更新单个服务的调度字段而不触碰无关服务。
-// Python: personal_context.py:1161 _update_fetch_service_config
-func (p *PersonalContext) UpdateFetchServiceConfig(service *PersonalContextFetchServiceConfig) error {
-	if service == nil {
-		return stateError("service must be PersonalContextFetchServiceConfig")
-	}
-	safeID, err := safeServiceID(service.ServiceID)
-	if err != nil {
-		return err
-	}
-	p.stateLockMu.Lock()
-	config := p.config
-	if config == nil {
-		p.stateLockMu.Unlock()
-		return stateError("PersonalContext has not been configured")
-	}
-	index := -1
-	for candidate, item := range config.FetchServices {
-		if item.ServiceID == safeID {
-			index = candidate
-			break
-		}
-	}
-	if index < 0 {
-		p.stateLockMu.Unlock()
-		return stateError("unknown fetch service")
-	}
-	current := config.FetchServices[index]
-	rescheduled := current
-	rescheduled.IntervalSeconds = service.IntervalSeconds
-	rescheduled.MaxItemsPerRun = service.MaxItemsPerRun
-	rescheduled.Source = service.Source
-	rescheduled.TimeRange = service.TimeRange
-	if !serviceConfigsEqual(&rescheduled, service) {
-		p.stateLockMu.Unlock()
-		return stateError("only fetch service schedule fields may be updated")
-	}
-	sourceChanged := !sourcesEqual(current.Source, service.Source)
-	intervalChanged := current.IntervalSeconds != service.IntervalSeconds
-	services := append([]PersonalContextFetchServiceConfig{}, config.FetchServices...)
-	services[index] = *service
-	updated := *config
-	updated.FetchServices = services
-	var newProvider ContextFetchService
-	if sourceChanged {
-		created, createErr := p.createFetchProvider(service)
-		if createErr != nil {
-			p.stateLockMu.Unlock()
-			return createErr
-		}
-		newProvider = created
-	}
-	p.fetchMu.Lock()
-	pipeline := p.pipelineService
-	if pipeline != nil {
-		pipeline.ReplaceConfiguration(&updated)
-	}
-	p.config = &updated
-	if newProvider != nil {
-		if _, present := p.fetchProviders[safeID]; present {
-			p.fetchProviders[safeID] = newProvider
-		}
-	}
-	_, hasScheduled := p.fetchTasks[safeID]
-	_, running := p.fetchRunning[safeID]
-	shouldRestart := intervalChanged && p.state == PersonalContextStateRunning &&
-		service.Enabled && hasScheduled && !running
-	p.fetchMu.Unlock()
-	p.stateLockMu.Unlock()
-	if shouldRestart {
-		if stopErr := p.StopFetchService(context.Background(), safeID, 30*time.Second); stopErr != nil {
-			return stopErr
-		}
-		return p.startFetchService(safeID)
-	}
-	return nil
-}
-
 // serviceConfigsEqual 服务配置等值（Python model_copy 比较等价）。
 func serviceConfigsEqual(left *PersonalContextFetchServiceConfig, right *PersonalContextFetchServiceConfig) bool {
 	leftJSON, leftErr := json.Marshal(left)
@@ -3524,41 +3555,6 @@ func mustSortJSON(value any) []byte {
 		return []byte("\x00")
 	}
 	return encoded
-}
-
-// StatusForName 按状态名返回 PersonalContext 专属状态码（Host 错误翻译用）。
-// Python: personal_context.py:406 _status_for_name
-func StatusForName(name string) (string, int) {
-	switch name {
-	case "CONTEXT_PROACTIVE_CONFIG_INVALID":
-		return name, StatusCodeContextProactiveConfigInvalid.Code()
-	case "CONTEXT_PROACTIVE_STATE_INVALID":
-		return name, StatusCodeContextProactiveStateInvalid.Code()
-	case "CONTEXT_PROACTIVE_FILE_EXECUTION_ERROR":
-		return name, StatusCodeContextProactiveFileExecutionError.Code()
-	case "CONTEXT_PROACTIVE_FETCH_EXECUTION_ERROR":
-		return name, StatusCodeContextProactiveFetchExecutionError.Code()
-	case "CONTEXT_PROACTIVE_PIPELINE_EXECUTION_ERROR":
-		return name, StatusCodeContextProactivePipelineExecutionError.Code()
-	case "CONTEXT_PROACTIVE_PUBLISH_EXECUTION_ERROR":
-		return name, StatusCodeContextProactivePublishExecutionError.Code()
-	case "CONTEXT_PROACTIVE_RUNTIME_TIMEOUT":
-		return name, StatusCodeContextProactiveRuntimeTimeout.Code()
-	default:
-		return "CONTEXT_PROACTIVE_CONFIG_INVALID", StatusCodeContextProactiveConfigInvalid.Code()
-	}
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// queryExecutor 查询执行器：2-slot 有界并发 + 可关停。
-// Python: personal_context.py:446 _query_executor（ThreadPoolExecutor max_workers=2）。
-// Python 以 run_in_executor 把阻塞磁盘读挪出事件循环；Go 侧 runQuery 在独立
-// goroutine 占 slot 执行，调用方 await 结果 chan（结构对齐 asyncio 用法）。
-type queryExecutor struct {
-	slots chan struct{}
-	done  chan struct{}
-	wg    sync.WaitGroup
 }
 
 // newQueryExecutor 创建查询执行器（max_workers=2）。

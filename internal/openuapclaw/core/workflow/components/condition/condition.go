@@ -38,6 +38,18 @@ type BaseCondition struct {
 	inputSchema any
 }
 
+// FuncCondition 函数条件（Python condition.py:35-44）。
+type FuncCondition struct {
+	BaseCondition
+	fn func() bool
+}
+
+// AlwaysTrue 恒真条件（Python condition.py:47-52）。
+type AlwaysTrue struct {
+	BaseCondition
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewBaseCondition 构造条件基座。invokeImpl 为 nil 时 panic（Python 抽象方法
 // invoke 必须实现，AtomicNode 偏差 D3 同款）。
 func NewBaseCondition(
@@ -94,12 +106,6 @@ func (b *BaseCondition) Call(ctx context.Context, sess session.InnerSession) (bo
 	return flag, nil
 }
 
-// FuncCondition 函数条件（Python condition.py:35-44）。
-type FuncCondition struct {
-	BaseCondition
-	fn func() bool
-}
-
 // NewFuncCondition 构造函数条件。Python invoke 返回裸 bool（非 tuple），
 // 第三返回值恒 nil 不触发 set_outputs。
 func NewFuncCondition(fn func() bool) *FuncCondition {
@@ -122,11 +128,6 @@ func (c *FuncCondition) TraceInfo(_ session.InnerSession) any {
 	return runtimeFuncName(c.fn)
 }
 
-// AlwaysTrue 恒真条件（Python condition.py:47-52）。
-type AlwaysTrue struct {
-	BaseCondition
-}
-
 // NewAlwaysTrue 构造恒真条件。Python invoke 返回裸 bool（非 tuple），
 // 第三返回值恒 nil 不触发 set_outputs。
 func NewAlwaysTrue() *AlwaysTrue {
@@ -147,7 +148,6 @@ func (c *AlwaysTrue) Invoke(_ context.Context, _ map[string]any, _ session.Inner
 func (c *AlwaysTrue) TraceInfo(_ session.InnerSession) any { return "True" }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // runtimeFuncName 函数名提取（Python __name__ 等价面：FuncForPC 取符号路径后
 // 截末段，对齐 Python 简名语义）。
 func runtimeFuncName(fn any) string {

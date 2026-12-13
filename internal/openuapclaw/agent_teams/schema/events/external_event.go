@@ -13,13 +13,6 @@ import "fmt"
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// ExternalTeamEventType team.mq.publish 携带的外部团队事件 wire 类型标记。
-// 协议字符串，不本地化。
-// Python: _EXTERNAL_TEAM_EVENT_TYPE (payload.py:36)
-const ExternalTeamEventType = "team.external_event"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ExternalTeamEvent 经外部交互通道收到的一条标准团队事件。
 // Python: ExternalTeamEvent (interaction/payload.py:128-133)
 type ExternalTeamEvent struct {
@@ -29,8 +22,13 @@ type ExternalTeamEvent struct {
 	Event *EventMessage
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// ExternalTeamEventType team.mq.publish 携带的外部团队事件 wire 类型标记。
+// 协议字符串，不本地化。
+// Python: _EXTERNAL_TEAM_EVENT_TYPE (payload.py:36)
+const ExternalTeamEventType = "team.external_event"
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ExternalTeamEventToWire 返回 team.mq.publish 携带的 JSON-safe 载荷。
 // Python: ExternalTeamEvent.to_wire (payload.py:134-140)
 func ExternalTeamEventToWire(topic TeamTopic, event *EventMessage) (map[string]any, error) {

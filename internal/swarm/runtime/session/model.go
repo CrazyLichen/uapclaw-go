@@ -111,140 +111,6 @@ type SessionExecutionHandle struct {
 	doneOnce sync.Once
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// processStart 进程启动时刻，作为单调时钟基准。
-var processStart = time.Now()
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// Error 实现 error 接口。
-func (e *NoControlTargetError) Error() string { return e.Message }
-
-// Error 实现 error 接口，透传嵌入的父错误说明。
-func (e *AnswerInFlightError) Error() string {
-	if e.NoControlTargetError == nil {
-		return ""
-	}
-	return e.NoControlTargetError.Message
-}
-
-// Unwrap 暴露嵌入的父错误，使 errors.As/Is 能穿透到 NoControlTargetError。
-// Go 的 struct 嵌入不等于 Python 继承：errors.As 靠 Unwrap 链而非字段提升。
-func (e *AnswerInFlightError) Unwrap() error {
-	if e.NoControlTargetError == nil {
-		return nil
-	}
-	return e.NoControlTargetError
-}
-
-// Error 实现 error 接口。
-func (e *SessionExecutionEndedError) Error() string { return e.Message }
-
-// Error 实现 error 接口，文案与上游 f-string 逐字一致。
-func (e *SessionCloseTimeoutError) Error() string {
-	return fmt.Sprintf("session close timed out: session_id=%s executions=%v",
-		e.SessionID, e.ExecutionIDs)
-}
-
-// Set 发出信号（幂等）。
-// Python: asyncio.Event.set()
-func (s *terminalSignal) Set() { s.once.Do(func() { close(s.ch) }) }
-
-// Wait 返回等待用通道。
-func (s *terminalSignal) Wait() <-chan struct{} { return s.ch }
-
-// IsTerminalClosed 信号是否已发出。
-func (s *terminalSignal) IsTerminalClosed() bool {
-	select {
-	case <-s.ch:
-		return true
-	default:
-		return false
-	}
-}
-
-// NewSessionExecutionHandle 构造一个处于 QUEUED 的执行句柄。
-// Python: RuntimeSessionCoordinator._new_execution 内构造
-func NewSessionExecutionHandle(
-	executionID, sessionID, requestID string,
-	generation int,
-	workKind SessionWorkKind,
-	channelID string,
-) *SessionExecutionHandle {
-	return &SessionExecutionHandle{
-		ExecutionID:       executionID,
-		SessionID:         sessionID,
-		RequestID:         requestID,
-		Generation:        generation,
-		WorkKind:          workKind,
-		ChannelID:         channelID,
-		WaitingControlIDs: map[string]struct{}{},
-		State:             SessionExecutionStateQueued,
-		CreatedAt:         monotonicSeconds(),
-		Done:              make(chan struct{}),
-		Terminal:          newTerminalSignal(),
-	}
-}
-
-// MarkDone 由执行方在 defer 的最后一行调用，等价"协程即将退出"。
-// 与 Terminal 的分工见 SessionExecutionHandle 注释：Done 表示收尾完成，
-// Terminal 表示业务终态。
-func (h *SessionExecutionHandle) MarkDone() { h.doneOnce.Do(func() { close(h.Done) }) }
-
-// Snapshot 生成只读快照。
-// ⚠️ 并发契约：本方法读取 handle 的可变字段（State/StartedAt/FinishedAt/
-// WaitingControlIDs 等），**必须在 registry 锁内调用**。锁外调用会与
-// MarkRunning / MarkTerminal 竞争（-race 实测：StartedAt 指针写 vs 读）。
-// 对外暴露的快照入口一律走 SessionExecutionRegistry.SnapshotOf /
-// SnapshotValue / SnapshotsForSession，它们自带锁。
-// Python: SessionExecutionHandle.snapshot()
-func (h *SessionExecutionHandle) Snapshot() SessionExecutionSnapshot {
-	var team *TeamExecutionDetails
-	if h.Team != nil {
-		copied := *h.Team
-		team = &copied
-	}
-	waiting := make(map[string]struct{}, len(h.WaitingControlIDs))
-	for k := range h.WaitingControlIDs {
-		waiting[k] = struct{}{}
-	}
-	return SessionExecutionSnapshot{
-		ExecutionID:           h.ExecutionID,
-		SessionID:             h.SessionID,
-		RequestID:             h.RequestID,
-		Generation:            h.Generation,
-		WorkKind:              h.WorkKind,
-		ChannelID:             h.ChannelID,
-		Team:                  team,
-		ParentExecutionID:     h.ParentExecutionID,
-		RootWorkKind:          h.RootWorkKind,
-		RootRequestID:         h.RootRequestID,
-		WaitingControlIDs:     waiting,
-		State:                 h.State,
-		CreatedAt:             h.CreatedAt,
-		StartedAt:             h.StartedAt,
-		FinishedAt:            h.FinishedAt,
-		Error:                 h.Error,
-		CancellationRequested: h.CancellationRequested,
-	}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// newTerminalSignal 创建未触发信号。
-func newTerminalSignal() terminalSignal {
-	return terminalSignal{ch: make(chan struct{})}
-}
-
-// monotonicSeconds 单调时钟秒值，等价 Python time.monotonic()。
-// Go 的 time.Since(time.Time{}) 不单调，用进程启动时刻作基准。
-func monotonicSeconds() float64 {
-	return float64(time.Since(processStart).Nanoseconds()) / float64(time.Second)
-}
-
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // SessionLifecycleContext 标识一个进程内产品会话的代次。
 // Python: runtime/session/model.py SessionLifecycleContext
 type SessionLifecycleContext struct {
@@ -374,11 +240,31 @@ type CloseSessionResult struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // RuntimeSessionState 会话在 Runtime 内部的临时状态。
 // Python: runtime/session/model.py RuntimeSessionState
 type RuntimeSessionState string
 
+// SessionPersistencePolicy 会话持久化策略。
+// Python: runtime/session/model.py SessionPersistencePolicy（仅一个成员）
+type SessionPersistencePolicy string
+
+// SessionWorkKind 一次执行的业务种类。
+// Python: runtime/session/model.py SessionWorkKind
+type SessionWorkKind string
+
+// SessionExecutionState 单次执行的状态。
+// Python: runtime/session/model.py SessionExecutionState
+type SessionExecutionState string
+
+// ExecutionCancelCause 描述一次执行或会话生命周期为何结束。
+// Python: runtime/session/model.py ExecutionCancelCause
+type ExecutionCancelCause string
+
+// TeamWaiterKind 团队执行持有的响应等待者种类。
+// Python: runtime/session/model.py TeamWaiterKind
+type TeamWaiterKind string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// RuntimeSessionStateReady 会话已注册但无活跃执行
 	RuntimeSessionStateReady RuntimeSessionState = "ready"
@@ -390,18 +276,10 @@ const (
 	RuntimeSessionStateClosed RuntimeSessionState = "closed"
 )
 
-// SessionPersistencePolicy 会话持久化策略。
-// Python: runtime/session/model.py SessionPersistencePolicy（仅一个成员）
-type SessionPersistencePolicy string
-
 const (
 	// SessionPersistencePolicyPersistent 持久化会话
 	SessionPersistencePolicyPersistent SessionPersistencePolicy = "persistent"
 )
-
-// SessionWorkKind 一次执行的业务种类。
-// Python: runtime/session/model.py SessionWorkKind
-type SessionWorkKind string
 
 const (
 	// SessionWorkKindChatUnary 单次（非流式）聊天轮
@@ -430,10 +308,6 @@ const (
 	SessionWorkKindTeamBackground SessionWorkKind = "team_background"
 )
 
-// SessionExecutionState 单次执行的状态。
-// Python: runtime/session/model.py SessionExecutionState
-type SessionExecutionState string
-
 const (
 	// SessionExecutionStateQueued 已登记待执行
 	SessionExecutionStateQueued SessionExecutionState = "queued"
@@ -451,10 +325,6 @@ const (
 	SessionExecutionStateCancelled SessionExecutionState = "cancelled"
 )
 
-// ExecutionCancelCause 描述一次执行或会话生命周期为何结束。
-// Python: runtime/session/model.py ExecutionCancelCause
-type ExecutionCancelCause string
-
 const (
 	// ExecutionCancelCauseConsumerClosed 消费方关闭
 	ExecutionCancelCauseConsumerClosed ExecutionCancelCause = "consumer_closed"
@@ -469,10 +339,6 @@ const (
 	// ExecutionCancelCauseRuntimeClosed Runtime 关闭
 	ExecutionCancelCauseRuntimeClosed ExecutionCancelCause = "runtime_closed"
 )
-
-// TeamWaiterKind 团队执行持有的响应等待者种类。
-// Python: runtime/session/model.py TeamWaiterKind
-type TeamWaiterKind string
 
 const (
 	// TeamWaiterKindNone 非团队等待者
@@ -515,4 +381,135 @@ func (s SessionExecutionState) Terminal() bool {
 		return true
 	}
 	return false
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// processStart 进程启动时刻，作为单调时钟基准。
+var processStart = time.Now()
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// Error 实现 error 接口。
+func (e *NoControlTargetError) Error() string { return e.Message }
+
+// Error 实现 error 接口，透传嵌入的父错误说明。
+func (e *AnswerInFlightError) Error() string {
+	if e.NoControlTargetError == nil {
+		return ""
+	}
+	return e.NoControlTargetError.Message
+}
+
+// Unwrap 暴露嵌入的父错误，使 errors.As/Is 能穿透到 NoControlTargetError。
+// Go 的 struct 嵌入不等于 Python 继承：errors.As 靠 Unwrap 链而非字段提升。
+func (e *AnswerInFlightError) Unwrap() error {
+	if e.NoControlTargetError == nil {
+		return nil
+	}
+	return e.NoControlTargetError
+}
+
+// Error 实现 error 接口。
+func (e *SessionExecutionEndedError) Error() string { return e.Message }
+
+// Error 实现 error 接口，文案与上游 f-string 逐字一致。
+func (e *SessionCloseTimeoutError) Error() string {
+	return fmt.Sprintf("session close timed out: session_id=%s executions=%v",
+		e.SessionID, e.ExecutionIDs)
+}
+
+// Set 发出信号（幂等）。
+// Python: asyncio.Event.set()
+func (s *terminalSignal) Set() { s.once.Do(func() { close(s.ch) }) }
+
+// Wait 返回等待用通道。
+func (s *terminalSignal) Wait() <-chan struct{} { return s.ch }
+
+// IsTerminalClosed 信号是否已发出。
+func (s *terminalSignal) IsTerminalClosed() bool {
+	select {
+	case <-s.ch:
+		return true
+	default:
+		return false
+	}
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewSessionExecutionHandle 构造一个处于 QUEUED 的执行句柄。
+// Python: RuntimeSessionCoordinator._new_execution 内构造
+func NewSessionExecutionHandle(
+	executionID, sessionID, requestID string,
+	generation int,
+	workKind SessionWorkKind,
+	channelID string,
+) *SessionExecutionHandle {
+	return &SessionExecutionHandle{
+		ExecutionID:       executionID,
+		SessionID:         sessionID,
+		RequestID:         requestID,
+		Generation:        generation,
+		WorkKind:          workKind,
+		ChannelID:         channelID,
+		WaitingControlIDs: map[string]struct{}{},
+		State:             SessionExecutionStateQueued,
+		CreatedAt:         monotonicSeconds(),
+		Done:              make(chan struct{}),
+		Terminal:          newTerminalSignal(),
+	}
+}
+
+// MarkDone 由执行方在 defer 的最后一行调用，等价"协程即将退出"。
+// 与 Terminal 的分工见 SessionExecutionHandle 注释：Done 表示收尾完成，
+// Terminal 表示业务终态。
+func (h *SessionExecutionHandle) MarkDone() { h.doneOnce.Do(func() { close(h.Done) }) }
+
+// Snapshot 生成只读快照。
+// ⚠️ 并发契约：本方法读取 handle 的可变字段（State/StartedAt/FinishedAt/
+// WaitingControlIDs 等），**必须在 registry 锁内调用**。锁外调用会与
+// MarkRunning / MarkTerminal 竞争（-race 实测：StartedAt 指针写 vs 读）。
+// 对外暴露的快照入口一律走 SessionExecutionRegistry.SnapshotOf /
+// SnapshotValue / SnapshotsForSession，它们自带锁。
+// Python: SessionExecutionHandle.snapshot()
+func (h *SessionExecutionHandle) Snapshot() SessionExecutionSnapshot {
+	var team *TeamExecutionDetails
+	if h.Team != nil {
+		copied := *h.Team
+		team = &copied
+	}
+	waiting := make(map[string]struct{}, len(h.WaitingControlIDs))
+	for k := range h.WaitingControlIDs {
+		waiting[k] = struct{}{}
+	}
+	return SessionExecutionSnapshot{
+		ExecutionID:           h.ExecutionID,
+		SessionID:             h.SessionID,
+		RequestID:             h.RequestID,
+		Generation:            h.Generation,
+		WorkKind:              h.WorkKind,
+		ChannelID:             h.ChannelID,
+		Team:                  team,
+		ParentExecutionID:     h.ParentExecutionID,
+		RootWorkKind:          h.RootWorkKind,
+		RootRequestID:         h.RootRequestID,
+		WaitingControlIDs:     waiting,
+		State:                 h.State,
+		CreatedAt:             h.CreatedAt,
+		StartedAt:             h.StartedAt,
+		FinishedAt:            h.FinishedAt,
+		Error:                 h.Error,
+		CancellationRequested: h.CancellationRequested,
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// newTerminalSignal 创建未触发信号。
+func newTerminalSignal() terminalSignal {
+	return terminalSignal{ch: make(chan struct{})}
+}
+
+// monotonicSeconds 单调时钟秒值，等价 Python time.monotonic()。
+// Go 的 time.Since(time.Time{}) 不单调，用进程启动时刻作基准。
+func monotonicSeconds() float64 {
+	return float64(time.Since(processStart).Nanoseconds()) / float64(time.Second)
 }

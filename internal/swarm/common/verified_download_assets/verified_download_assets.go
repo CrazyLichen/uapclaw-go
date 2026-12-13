@@ -23,26 +23,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
-const logComponent = logger.ComponentCommon
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// assetStateStaged sidecar 初始态（Python _ASSET_STATE_STAGED L23）
-	assetStateStaged = "staged"
-	// assetStateCommitted push 成功后的交付态（Python _ASSET_STATE_COMMITTED L24）
-	assetStateCommitted = "committed"
-
-	// defaultSweepIntervalSeconds 后台清扫间隔（Python L26）
-	defaultSweepIntervalSeconds = 30.0
-	// defaultOrphanGraceSeconds 孤儿文件宽限（Python L27）
-	defaultOrphanGraceSeconds = 120.0
-	// digestChunkSize 拷贝/摘要分块（Python _DIGEST_CHUNK_SIZE L28）
-	digestChunkSize = 1024 * 1024
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // VerifiedDownloadAsset 单个不可变密封文件（token 可见前 staged）。
 // Python: VerifiedDownloadAsset (verified_download_assets.py L39-47 dataclass)
 type VerifiedDownloadAsset struct {
@@ -91,65 +71,6 @@ type VerifiedDownloadAssetOwner struct {
 	sweeperStarted bool
 	// sweeperDone 清扫 goroutine 退出信号（Close join 对齐）
 	sweeperDone chan struct{}
-}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// sharedOwner 进程级单例（Python _SHARED_VERIFIED_DOWNLOAD_ASSET_OWNER L403）。
-	// 偏差注记：Python 在模块导入时构造，Go 首次调用时惰性构造（env 读取时机差异，
-	// 行为等价：root 均来自 defaultAssetRoot）。
-	sharedOwner     *VerifiedDownloadAssetOwner
-	sharedOwnerOnce sync.Once
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewVerifiedDownloadAssetOwner 构造账本宿主；root 为 symlink 时拒绝。
-// Python: VerifiedDownloadAssetOwner.__init__ (verified_download_assets.py L53-72)
-func NewVerifiedDownloadAssetOwner(root string, opts OwnerOptions) (*VerifiedDownloadAssetOwner, error) {
-	requested := root
-	if requested == "" {
-		requested = defaultAssetRoot()
-	}
-	if isSymlink(requested) {
-		return nil, fmt.Errorf("download_asset_root_invalid")
-	}
-	// Python L65: absolute().resolve(strict=False)
-	absRoot, err := filepath.Abs(requested)
-	if err != nil {
-		return nil, err
-	}
-	if resolved, err := resolveNonStrict(absRoot); err == nil {
-		absRoot = resolved
-	}
-	nowFn := opts.NowFn
-	if nowFn == nil {
-		nowFn = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
-	}
-	sweepInterval := opts.SweepIntervalSeconds
-	if sweepInterval <= 0 {
-		sweepInterval = defaultSweepIntervalSeconds
-	}
-	if sweepInterval < 0.1 {
-		sweepInterval = 0.1
-	}
-	orphanGrace := opts.OrphanGraceSeconds
-	if orphanGrace <= 0 {
-		orphanGrace = defaultOrphanGraceSeconds
-	}
-	if orphanGrace < 1.0 {
-		orphanGrace = 1.0
-	}
-	return &VerifiedDownloadAssetOwner{
-		root:                 absRoot,
-		nowFn:                nowFn,
-		sweepIntervalSeconds: sweepInterval,
-		orphanGraceSeconds:   orphanGrace,
-		startSweeper:         opts.StartSweeper,
-		stopCh:               make(chan struct{}),
-		sweeperDone:          make(chan struct{}),
-	}, nil
 }
 
 // StageOptions Stage 选项（Python stage kwargs L76-79）。
@@ -398,6 +319,80 @@ func (o *VerifiedDownloadAssetOwner) Close() {
 // Root 返回资产根目录（测试与校验用）。
 func (o *VerifiedDownloadAssetOwner) Root() string { return o.root }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponent = logger.ComponentCommon
+
+const (
+	// assetStateStaged sidecar 初始态（Python _ASSET_STATE_STAGED L23）
+	assetStateStaged = "staged"
+	// assetStateCommitted push 成功后的交付态（Python _ASSET_STATE_COMMITTED L24）
+	assetStateCommitted = "committed"
+
+	// defaultSweepIntervalSeconds 后台清扫间隔（Python L26）
+	defaultSweepIntervalSeconds = 30.0
+	// defaultOrphanGraceSeconds 孤儿文件宽限（Python L27）
+	defaultOrphanGraceSeconds = 120.0
+	// digestChunkSize 拷贝/摘要分块（Python _DIGEST_CHUNK_SIZE L28）
+	digestChunkSize = 1024 * 1024
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// sharedOwner 进程级单例（Python _SHARED_VERIFIED_DOWNLOAD_ASSET_OWNER L403）。
+	// 偏差注记：Python 在模块导入时构造，Go 首次调用时惰性构造（env 读取时机差异，
+	// 行为等价：root 均来自 defaultAssetRoot）。
+	sharedOwner     *VerifiedDownloadAssetOwner
+	sharedOwnerOnce sync.Once
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewVerifiedDownloadAssetOwner 构造账本宿主；root 为 symlink 时拒绝。
+// Python: VerifiedDownloadAssetOwner.__init__ (verified_download_assets.py L53-72)
+func NewVerifiedDownloadAssetOwner(root string, opts OwnerOptions) (*VerifiedDownloadAssetOwner, error) {
+	requested := root
+	if requested == "" {
+		requested = defaultAssetRoot()
+	}
+	if isSymlink(requested) {
+		return nil, fmt.Errorf("download_asset_root_invalid")
+	}
+	// Python L65: absolute().resolve(strict=False)
+	absRoot, err := filepath.Abs(requested)
+	if err != nil {
+		return nil, err
+	}
+	if resolved, err := resolveNonStrict(absRoot); err == nil {
+		absRoot = resolved
+	}
+	nowFn := opts.NowFn
+	if nowFn == nil {
+		nowFn = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+	}
+	sweepInterval := opts.SweepIntervalSeconds
+	if sweepInterval <= 0 {
+		sweepInterval = defaultSweepIntervalSeconds
+	}
+	if sweepInterval < 0.1 {
+		sweepInterval = 0.1
+	}
+	orphanGrace := opts.OrphanGraceSeconds
+	if orphanGrace <= 0 {
+		orphanGrace = defaultOrphanGraceSeconds
+	}
+	if orphanGrace < 1.0 {
+		orphanGrace = 1.0
+	}
+	return &VerifiedDownloadAssetOwner{
+		root:                 absRoot,
+		nowFn:                nowFn,
+		sweepIntervalSeconds: sweepInterval,
+		orphanGraceSeconds:   orphanGrace,
+		startSweeper:         opts.StartSweeper,
+		stopCh:               make(chan struct{}),
+		sweeperDone:          make(chan struct{}),
+	}, nil
+}
+
 // GetVerifiedDownloadAssetOwner 返回进程级单例（共享投递根）。
 // Python: get_verified_download_asset_owner (verified_download_assets.py L406-409)
 func GetVerifiedDownloadAssetOwner() *VerifiedDownloadAssetOwner {
@@ -470,6 +465,7 @@ func (o *VerifiedDownloadAssetOwner) sweepLoop() {
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // copyVerifiedSource 密封拷贝源文件并返回 (size, digest)。
 // Python: _copy_verified_source (verified_download_assets.py L257-295)
 // 步骤：①lstat 源（非常规文件/symlink 拒绝）→ ②O_NOFOLLOW 读打开 + fstat 复查 →

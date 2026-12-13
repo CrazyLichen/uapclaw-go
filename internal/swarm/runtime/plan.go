@@ -11,9 +11,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// PlanState plan 状态快照（定义在 schema 包，见 schema/agent_port.go）。
-type PlanState = schema.PlanState
-
 // PlanRequest 控制器需要的请求视图。
 type PlanRequest struct {
 	// SessionID 会话 id
@@ -56,10 +53,6 @@ type PlanStateResult struct {
 	ModeOverride string
 }
 
-// PlanStateAccessor plan 状态读写入口（运行期由调用方传入，对齐上游
-// ensure_state(request, mode, sub_mode, agent) 的 agent 参数）。
-type PlanStateAccessor = schema.PlanStateAccessor
-
 // PlanModeController 计划模式状态机守门人。
 // Python: jiuwenswarm/runtime/plan.py PlanModeController
 type PlanModeController struct {
@@ -73,8 +66,15 @@ type PlanModeController struct {
 	exited map[string]struct{}
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// PlanState plan 状态快照（定义在 schema 包，见 schema/agent_port.go）。
+type PlanState = schema.PlanState
 
+// PlanStateAccessor plan 状态读写入口（运行期由调用方传入，对齐上游
+// ensure_state(request, mode, sub_mode, agent) 的 agent 参数）。
+type PlanStateAccessor = schema.PlanStateAccessor
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// logComponent 日志组件标识
 	logComponent = logger.ComponentGateway
@@ -100,7 +100,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewPlanModeController 创建控制器（不绑定状态存储）。
 // Python: PlanModeController.__init__（无参）
 func NewPlanModeController() *PlanModeController {
@@ -308,7 +307,6 @@ func ApplyCanonicalMode(req *schema.AgentRequest) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isSingleAgentMode 判断是否单 agent 模式（agent 族或 code 族；team 族不参与）。
 func isSingleAgentMode(canonical string) bool {
 	return schema.IsSingleAgentMode(canonical)

@@ -125,47 +125,6 @@ type selectorLike interface {
 	Select(roleAttributionReport *RoleAttributionReport, mechanismAttributionReport *MechanismAttributionReport, opts SelectorOptions) *MemberSelectionReport
 }
 
-// NewMemberOptimizer 构造门面（各阶段 nil 用默认真身）。
-// Python: optimizer.py:123-157 __init__。
-func NewMemberOptimizer(config *MemberOptimizerConfig, roleAttributor *RoleAttributor, mechanismAttributor *MechanismAttributor, memberSelector selectorLike, actionPlanner *MemberActionPlanner, actionExecutor *MemberActionExecutor, verifier *HarnessChangeVerifier) *MemberOptimizer {
-	m := &MemberOptimizer{config: config, actionGroupConfigPaths: append([]string{}, config.ActionGroupConfigs...)}
-	if roleAttributor != nil {
-		m.roleAttributor = roleAttributor
-	} else {
-		m.roleAttributor = NewRoleAttributor(2, config.OutputRepair)
-	}
-	if mechanismAttributor != nil {
-		m.mechanismAttributor = mechanismAttributor
-	} else {
-		m.mechanismAttributor = NewMechanismAttributor(2, config.OutputRepair)
-	}
-	if memberSelector != nil {
-		m.memberSelector = memberSelector
-	} else {
-		m.memberSelector = defaultSelector{}
-	}
-	if actionPlanner != nil {
-		m.actionPlanner = actionPlanner
-	} else {
-		maxAttempts := config.ActionPlanningMaxAttempts
-		m.actionPlanner = NewMemberActionPlanner(nil, config.OutputRepair, &maxAttempts)
-	}
-	if actionExecutor != nil {
-		m.actionExecutor = actionExecutor
-	} else {
-		m.actionExecutor = NewMemberActionExecutor(nil, nil,
-			config.ExecutionConcurrency, config.RoleExecutionConcurrency,
-			config.ActionExecutionConcurrencyPerRole,
-			config.AgentSkillsDirs, config.OutputRepair, config.RuntimeIterationHardLimit)
-	}
-	if verifier != nil {
-		m.verifier = verifier
-	} else {
-		m.verifier = NewHarnessChangeVerifier(nil, config.AgentSkillsDirs, config.OutputRepair, config.RuntimeIterationHardLimit)
-	}
-	return m
-}
-
 // defaultSelector 真身选择器适配（包级函数 SelectMemberTargets）。
 type defaultSelector struct{}
 
@@ -643,8 +602,65 @@ func (m *MemberOptimizer) writeNoopArtifact(evalRefPath, analysisResultPath, har
 	return refPath, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewMemberOptimizer 构造门面（各阶段 nil 用默认真身）。
+// Python: optimizer.py:123-157 __init__。
+func NewMemberOptimizer(config *MemberOptimizerConfig, roleAttributor *RoleAttributor, mechanismAttributor *MechanismAttributor, memberSelector selectorLike, actionPlanner *MemberActionPlanner, actionExecutor *MemberActionExecutor, verifier *HarnessChangeVerifier) *MemberOptimizer {
+	m := &MemberOptimizer{config: config, actionGroupConfigPaths: append([]string{}, config.ActionGroupConfigs...)}
+	if roleAttributor != nil {
+		m.roleAttributor = roleAttributor
+	} else {
+		m.roleAttributor = NewRoleAttributor(2, config.OutputRepair)
+	}
+	if mechanismAttributor != nil {
+		m.mechanismAttributor = mechanismAttributor
+	} else {
+		m.mechanismAttributor = NewMechanismAttributor(2, config.OutputRepair)
+	}
+	if memberSelector != nil {
+		m.memberSelector = memberSelector
+	} else {
+		m.memberSelector = defaultSelector{}
+	}
+	if actionPlanner != nil {
+		m.actionPlanner = actionPlanner
+	} else {
+		maxAttempts := config.ActionPlanningMaxAttempts
+		m.actionPlanner = NewMemberActionPlanner(nil, config.OutputRepair, &maxAttempts)
+	}
+	if actionExecutor != nil {
+		m.actionExecutor = actionExecutor
+	} else {
+		m.actionExecutor = NewMemberActionExecutor(nil, nil,
+			config.ExecutionConcurrency, config.RoleExecutionConcurrency,
+			config.ActionExecutionConcurrencyPerRole,
+			config.AgentSkillsDirs, config.OutputRepair, config.RuntimeIterationHardLimit)
+	}
+	if verifier != nil {
+		m.verifier = verifier
+	} else {
+		m.verifier = NewHarnessChangeVerifier(nil, config.AgentSkillsDirs, config.OutputRepair, config.RuntimeIterationHardLimit)
+	}
+	return m
+}
 
+// WriteDataclassYaml dataclass 值 YAML 落盘。
+// Python: optimizer.py:1041-1048 _write_dataclass_yaml。
+func WriteDataclassYaml(path string, value any) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	data, err := yaml.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // maxActionsLimit 单方案动作上限（single_harness 钳 3）。
 // Python: plan_kwargs["max_actions_per_plan"] = min(limit or 3, 3) if single_harness else limit。
 func maxActionsLimit(limit int, singleHarness bool) int {
@@ -730,22 +746,6 @@ func writeStageError(path, stage string, err error, details map[string]any) erro
 // errorTypeName 错误类型名（Python type(error).__name__ 等价）。
 func errorTypeName(err error) string {
 	return fmt.Sprintf("%T", err)
-}
-
-// WriteDataclassYaml dataclass 值 YAML 落盘。
-// Python: optimizer.py:1041-1048 _write_dataclass_yaml。
-func WriteDataclassYaml(path string, value any) (string, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
-	}
-	data, err := yaml.Marshal(value)
-	if err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(path, data, 0o644); err != nil {
-		return "", err
-	}
-	return path, nil
 }
 
 // updateCandidateManifest 候选清单状态回写。

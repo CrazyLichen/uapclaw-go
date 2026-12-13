@@ -43,8 +43,12 @@ type RuntimeGetter interface {
 	GetRuntime() *team_runtime.TeamRuntime
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// teamCleanupTimeout 团队清理步骤超时：清理必须脱离调用方取消状态执行（否则
+// abort/断连后 PostRun 会立即失败、会话终态不落盘），但也不能无限等待存储。
+const teamCleanupTimeout = 30 * time.Second
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RunTeamAgent TeamAgent 路径（非流式）——统一团队执行入口。
 // Python: Runner.run_agent_team(agent_team, inputs, *, session)（默认分支）
 // S-71(A1): 原路由函数 RunAgentTeam(agentTeam any, base, member) 删除——
@@ -472,7 +476,6 @@ func BuildTeamControlChunk(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // runTeamAgent TeamAgent 路径（非流式）。
 // Python: _TeamRunnerMixin.run_agent_team(agent_team, inputs, *, session)
 // S-71(A1): agentTeam 收窄 *TeamAgentSpec（str 由外层经 ResolveTeamAgentSpec
@@ -753,10 +756,6 @@ func bindInteractTeamSession(ctx context.Context, sessionID string) context.Cont
 	state.SetSessionID(sessionID)
 	return sessionctx.WithSessionState(ctx, state)
 }
-
-// teamCleanupTimeout 团队清理步骤超时：清理必须脱离调用方取消状态执行（否则
-// abort/断连后 PostRun 会立即失败、会话终态不落盘），但也不能无限等待存储。
-const teamCleanupTimeout = 30 * time.Second
 
 // teamCleanupContext 构造清理专用 ctx：脱离父 ctx 的取消信号 + 30s 超时。
 func teamCleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {

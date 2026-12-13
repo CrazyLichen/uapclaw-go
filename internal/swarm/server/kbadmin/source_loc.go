@@ -19,8 +19,11 @@ import (
 // lineMergeTol 行级合并的行判定容差（同页词按 bbox y0 相差 ≤ 2pt 视为同行）
 const lineMergeTol = 2.0
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// sourceLocatorQuoteMax quote 展示截断上限——对齐 WeKnora
+// types.SourceLocatorQuoteMax=300（capRunes：码点截断，非字节）。
+const sourceLocatorQuoteMax = 300
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // MapChunkLocators 计算 chunk 全文区间 [start,end) 的定位（SourceMaps 为
 // 解析产物类型化 sidecar；nil=无定位格式）。
 // 返回可含多类锚（pdf text 锚与 image 锚并存）。
@@ -75,8 +78,84 @@ func MapCharRangeLocator(start, end int, quote string) sourceloc.SourceLocator {
 	}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ChunkRange 查找 text 在 docText 中的游标推进区间（31.5b：kbadmin WeKnora
+// 切分接线 chunking.Split 产块后的原文定位复用；chunkRange 导出包装）。
+func ChunkRange(docText, text string, cursor *int) (int, int, bool) {
+	return chunkRange(docText, text, cursor)
+}
 
+// SynthesizeImageLocator 图片衍生 chunk 定位合成（31.5l：caption/OCR/vector
+// 锚到宿主页 + 宿主图 placement bbox——metadata page_no/image_bbox 消费；
+// pdf 宿主图有 bbox 产 image 锚，pptx/docx 无 bbox 产页/段落级文本锚或不产）
+func SynthesizeImageLocator(metadata map[string]any) (sourceloc.SourceLocator, bool) {
+	st, _ := metadata["source_type"].(string)
+	if st != "image_caption" && st != "image_ocr" && st != "image_vector" {
+		return sourceloc.SourceLocator{}, false
+	}
+	loc := sourceloc.SourceLocator{Type: sourceloc.LocatorTypeImage}
+	if pn, ok := metadata["page_no"].(int); ok && pn > 0 {
+		loc.PageNo = pn
+	}
+	if bb, ok := metadata["image_bbox"].([]float64); ok && len(bb) == 4 {
+		loc.LineBBoxes = []sourceloc.BBox{{bb[0], bb[1], bb[2], bb[3]}}
+	} else if loc.PageNo <= 0 {
+		return sourceloc.SourceLocator{}, false // 无页无 bbox：无锚可合成
+	}
+	return loc, true
+}
+
+// LocateChunkSpan 首行/尾行跨度定位（2026-12-12）：heading 切分器对超预算
+// 表格做行级裁剪后 chunk 内容非全文连续子串（整段 ChunkRange 搜索失败）。
+// 取 chunk 首个非空行与最后一个非空行在全文中的位置，跨度 [首行起, 尾行止]
+// 覆盖 chunk 实际覆盖的原文区间（中间可能含被裁剪掉的行——locator 消费端
+// 区间求交语义下超集锚无害，对齐 WeKnora sourceloc.Locators）。
+// 全文单调前向游标推进（游标不回退，与 ChunkRange 同纪律）。
+func LocateChunkSpan(docText, content string, cursor *int) (int, int, bool) {
+	lines := strings.Split(content, "\n")
+	first, last := "", ""
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if t == "" {
+			continue
+		}
+		if first == "" {
+			first = t
+		}
+		last = t
+	}
+	if first == "" {
+		return 0, 0, false
+	}
+	lo := *cursor
+	if lo < 0 {
+		lo = 0
+	}
+	if lo >= len(docText) {
+		return 0, 0, false
+	}
+	i1 := strings.Index(docText[lo:], first)
+	if i1 < 0 {
+		return 0, 0, false
+	}
+	s := lo + i1
+	// 尾行从首行之后找（同 chunk 内尾行必在首行后方；LastIndex 取最后
+	// 一次出现——重复行（表格头复用）取最靠后者，跨度不至于倒挂）
+	i2 := strings.LastIndex(docText[s:], last)
+	if i2 < 0 {
+		return 0, 0, false
+	}
+	e := s + i2 + len(last)
+	if e > len(docText) {
+		e = len(docText)
+	}
+	if e <= s {
+		return 0, 0, false
+	}
+	*cursor = e
+	return s, e, true
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // chunkRange 前向游标定位 chunk 文本在全文中的区间（重叠段游标进 1 防
 // 同位重复命中）。chunk 非精确子串（token 规整等）返回 ok=false。
 func chunkRange(docText, text string, cursor *int) (int, int, bool) {
@@ -280,32 +359,6 @@ func min(a, b int) int {
 	return b
 }
 
-// ChunkRange 查找 text 在 docText 中的游标推进区间（31.5b：kbadmin WeKnora
-// 切分接线 chunking.Split 产块后的原文定位复用；chunkRange 导出包装）。
-func ChunkRange(docText, text string, cursor *int) (int, int, bool) {
-	return chunkRange(docText, text, cursor)
-}
-
-// SynthesizeImageLocator 图片衍生 chunk 定位合成（31.5l：caption/OCR/vector
-// 锚到宿主页 + 宿主图 placement bbox——metadata page_no/image_bbox 消费；
-// pdf 宿主图有 bbox 产 image 锚，pptx/docx 无 bbox 产页/段落级文本锚或不产）
-func SynthesizeImageLocator(metadata map[string]any) (sourceloc.SourceLocator, bool) {
-	st, _ := metadata["source_type"].(string)
-	if st != "image_caption" && st != "image_ocr" && st != "image_vector" {
-		return sourceloc.SourceLocator{}, false
-	}
-	loc := sourceloc.SourceLocator{Type: sourceloc.LocatorTypeImage}
-	if pn, ok := metadata["page_no"].(int); ok && pn > 0 {
-		loc.PageNo = pn
-	}
-	if bb, ok := metadata["image_bbox"].([]float64); ok && len(bb) == 4 {
-		loc.LineBBoxes = []sourceloc.BBox{{bb[0], bb[1], bb[2], bb[3]}}
-	} else if loc.PageNo <= 0 {
-		return sourceloc.SourceLocator{}, false // 无页无 bbox：无锚可合成
-	}
-	return loc, true
-}
-
 // isImageSourceChunk 图片衍生 chunk 判定（chunking_wire/pipeline 共享谓词）
 func isImageSourceChunk(metadata map[string]any) bool {
 	switch st, _ := metadata["source_type"].(string); st {
@@ -382,61 +435,6 @@ func hostParentID(hostChunkID string, chunks []common.TextChunk, parentIDs []str
 	}
 	return ""
 }
-
-// LocateChunkSpan 首行/尾行跨度定位（2026-12-12）：heading 切分器对超预算
-// 表格做行级裁剪后 chunk 内容非全文连续子串（整段 ChunkRange 搜索失败）。
-// 取 chunk 首个非空行与最后一个非空行在全文中的位置，跨度 [首行起, 尾行止]
-// 覆盖 chunk 实际覆盖的原文区间（中间可能含被裁剪掉的行——locator 消费端
-// 区间求交语义下超集锚无害，对齐 WeKnora sourceloc.Locators）。
-// 全文单调前向游标推进（游标不回退，与 ChunkRange 同纪律）。
-func LocateChunkSpan(docText, content string, cursor *int) (int, int, bool) {
-	lines := strings.Split(content, "\n")
-	first, last := "", ""
-	for _, l := range lines {
-		t := strings.TrimSpace(l)
-		if t == "" {
-			continue
-		}
-		if first == "" {
-			first = t
-		}
-		last = t
-	}
-	if first == "" {
-		return 0, 0, false
-	}
-	lo := *cursor
-	if lo < 0 {
-		lo = 0
-	}
-	if lo >= len(docText) {
-		return 0, 0, false
-	}
-	i1 := strings.Index(docText[lo:], first)
-	if i1 < 0 {
-		return 0, 0, false
-	}
-	s := lo + i1
-	// 尾行从首行之后找（同 chunk 内尾行必在首行后方；LastIndex 取最后
-	// 一次出现——重复行（表格头复用）取最靠后者，跨度不至于倒挂）
-	i2 := strings.LastIndex(docText[s:], last)
-	if i2 < 0 {
-		return 0, 0, false
-	}
-	e := s + i2 + len(last)
-	if e > len(docText) {
-		e = len(docText)
-	}
-	if e <= s {
-		return 0, 0, false
-	}
-	*cursor = e
-	return s, e, true
-}
-
-// sourceLocatorQuoteMax quote 展示截断上限——对齐 WeKnora
-// types.SourceLocatorQuoteMax=300（capRunes：码点截断，非字节）。
-const sourceLocatorQuoteMax = 300
 
 // capQuoteRunes 按码点截断 quote（对齐 WeKnora capRunes；字节切片直发会
 // 在 CJK 多字节中间截断产生非法 UTF-8）。

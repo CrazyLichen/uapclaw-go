@@ -46,8 +46,134 @@ type EvalRef struct {
 	Cases []map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// AnalysisRef analysis_ref.yaml 的解析结果。
+// Python: loader.py:72-99 AnalysisRef（issues 为原始 dict，由调用方转 TeamIssue）。
+type AnalysisRef struct {
+	// Issues 原始问题字典列表
+	Issues []map[string]any
+	// IssuesPath 外部问题清单路径（已解析为绝对路径；未设置为空）
+	IssuesPath string
+	// Metadata 元数据
+	Metadata map[string]any
+	// AnalysisRefPath 解析后的 analysis_ref.yaml 绝对路径（文件缺失时为空）
+	AnalysisRefPath string
+}
 
+// DiagnosisIncomplete 容错旧产物错标"failed diagnosis completed"。
+// Python: loader.py:81-88 diagnosis_incomplete property。
+func (r *AnalysisRef) DiagnosisIncomplete() bool {
+	if r.Metadata == nil {
+		return false
+	}
+	switch status, _ := r.Metadata["analysis_status"].(string); status {
+	case "failed", "unavailable", "partial", "empty_case_results":
+		return true
+	}
+	switch v := r.Metadata["diagnosis_failed_count"].(type) {
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	case int:
+		return v != 0
+	case string:
+		return v != ""
+	}
+	return false
+}
+
+// RequireUsable 不完整诊断且无 issues 时拒绝，避免把失败当成"无问题"。
+// Python: loader.py:90-99 require_usable。
+func (r *AnalysisRef) RequireUsable() error {
+	if r.DiagnosisIncomplete() && len(r.Issues) == 0 {
+		perCase := ""
+		if r.Metadata != nil {
+			perCase, _ = r.Metadata["per_case_diagnoses_path"].(string)
+		}
+		return &AnalysisUnavailableError{
+			Msg: "Analyzer did not complete a usable diagnosis; this is not a no-issues result. " +
+				"The evaluation is preserved. Inspect analysis_ref.yaml and per_case_diagnoses.json " +
+				"before resuming analysis.",
+			AnalysisRefPath:      r.AnalysisRefPath,
+			PerCaseDiagnosesPath: perCase,
+		}
+	}
+	return nil
+}
+
+// AnalysisUnavailableError 不完整诊断不可当作空优化结果。
+// Python: loader.py:101-136 AnalysisUnavailableError(RuntimeError)。
+type AnalysisUnavailableError struct {
+	// Msg 错误消息
+	Msg string
+	// AnalysisRefPath analysis_ref.yaml 路径
+	AnalysisRefPath string
+	// PerCaseDiagnosesPath 逐案诊断文件路径
+	PerCaseDiagnosesPath string
+}
+
+// Error 实现 error 接口。
+func (e *AnalysisUnavailableError) Error() string { return e.Msg }
+
+// Details 保留原始诊断失败信息而不伪造 issue。
+// Python: loader.py:111-136 details。
+func (e *AnalysisUnavailableError) Details() map[string]any {
+	result := map[string]any{
+		"status":                  "unavailable",
+		"error_type":              "AnalysisUnavailableError",
+		"message":                 e.Msg,
+		"analysis_ref_path":       e.AnalysisRefPath,
+		"per_case_diagnoses_path": e.PerCaseDiagnosesPath,
+		"diagnosis_errors":        []map[string]any{},
+	}
+	path := e.PerCaseDiagnosesPath
+	if path != "" && !filepath.IsAbs(path) && e.AnalysisRefPath != "" {
+		path = filepath.Join(filepath.Dir(e.AnalysisRefPath), path)
+	}
+	if path != "" {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			result["evidence_read_error"] = err.Error()
+			return result
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(content, &payload); err != nil {
+			result["evidence_read_error"] = err.Error()
+			return result
+		}
+		rows, _ := payload["per_case_diagnoses"].([]any)
+		fields := []string{"case_id", "diagnosis_status", "root_cause", "error", "output_repair"}
+		diagnosisErrors := []map[string]any{}
+		for _, raw := range rows {
+			row, ok := raw.(map[string]any)
+			if !ok || row["analysis_failed"] != true {
+				continue
+			}
+			filtered := map[string]any{}
+			for _, key := range fields {
+				filtered[key] = row[key]
+			}
+			diagnosisErrors = append(diagnosisErrors, filtered)
+		}
+		result["diagnosis_errors"] = diagnosisErrors
+	}
+	return result
+}
+
+// BoundedEvidenceBundle 单个 TeamIssue 的有界证据包（供归因使用）。
+// Python: loader.py:138-145 BoundedEvidenceBundle。
+type BoundedEvidenceBundle struct {
+	// Issue 原始问题字典
+	Issue map[string]any
+	// CaseResults 案例结果（有界）
+	CaseResults []map[string]any
+	// CaseTraces 案例轨迹（有界）
+	CaseTraces []map[string]any
+	// CandidateRoles 候选角色
+	CandidateRoles []MemberRoleCandidate
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // EvalRefFromDict 从原始 mapping 构建 EvalRef。
 // Python: loader.py:37-68 EvalRef.from_dict
 func EvalRefFromDict(data map[string]any, basePath *string) EvalRef {
@@ -159,8 +285,150 @@ func ResolveCandidateRoles(harnessRefsPath string, evalRef *EvalRef, teamSkillRe
 	return candidates
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// LoadAnalysisRef 载入并解析 analysis_ref.yaml。
+// Python: loader.py:168-210 load_analysis_ref（三级解析：内联 issues → issues_path 文件 → 空）。
+func LoadAnalysisRef(analysisResultPath string) *AnalysisRef {
+	path, err := expandUser(analysisResultPath)
+	if err != nil {
+		return &AnalysisRef{Issues: []map[string]any{}}
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	info, statErr := os.Stat(path)
+	if statErr != nil || info.IsDir() {
+		// Python: return AnalysisRef(issues=[], issues_path=None)
+		return &AnalysisRef{Issues: []map[string]any{}}
+	}
+	data, err := loadYAMLMapping(path)
+	if err != nil {
+		return &AnalysisRef{Issues: []map[string]any{}}
+	}
+	metadata := mapField(data, "metadata")
+	issuesPathStr, _ := data["issues_path"].(string)
 
+	// Python: if isinstance(inline_issues, list) and inline_issues: ...
+	if inlineIssues, ok := data["issues"].([]any); ok && len(inlineIssues) > 0 {
+		return &AnalysisRef{
+			Issues:          anyListToStringMapList(inlineIssues),
+			IssuesPath:      "",
+			Metadata:        metadata,
+			AnalysisRefPath: path,
+		}
+	}
+	_ = issuesPathStr
+	if issuesPathStr != "" {
+		issuesPath, err := expandUser(issuesPathStr)
+		if err == nil {
+			if !filepath.IsAbs(issuesPath) {
+				issuesPath = filepath.Join(filepath.Dir(path), issuesPath)
+			}
+			if info, err := os.Stat(issuesPath); err == nil && !info.IsDir() {
+				if issuesData, err := loadYAMLMapping(issuesPath); err == nil {
+					if rawIssues, ok := issuesData["issues"].([]any); ok && len(rawIssues) > 0 {
+						return &AnalysisRef{
+							Issues:          anyListToStringMapList(rawIssues),
+							IssuesPath:      issuesPath,
+							Metadata:        metadata,
+							AnalysisRefPath: path,
+						}
+					}
+				}
+			}
+		}
+	}
+	return &AnalysisRef{Issues: []map[string]any{}, Metadata: metadata, AnalysisRefPath: path}
+}
+
+// ResolveTeamIssues 把原始问题字典转为 TeamIssue（仅保留 member_harness 目标）。
+// Python: loader.py:213-245 resolve_team_issues。
+func ResolveTeamIssues(analysisRef *AnalysisRef) []harnessschema.TeamIssue {
+	issues := []harnessschema.TeamIssue{}
+	for _, item := range analysisRef.Issues {
+		// Python: if not isinstance(item, dict): continue（LoadAnalysisRef 已保证 dict）
+		rawTarget, _ := item["optimization_target"].(string)
+		optimizationTarget := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawTarget), "-", "_"))
+		if optimizationTarget != "member_harness" {
+			continue
+		}
+		metadata := mapField(item, "metadata")
+		metadata = copyStringAnyMap(metadata)
+		for _, key := range []string{"affected_component", "component", "signals_method"} {
+			if v, exists := item[key]; exists {
+				if _, inMeta := metadata[key]; !inMeta {
+					metadata[key] = v
+				}
+			}
+		}
+		issues = append(issues, harnessschema.TeamIssue{
+			IssueID:            stringField(item, "issue_id", ""),
+			Category:           stringField(item, "category", ""),
+			Severity:           stringField(item, "severity", ""),
+			Summary:            stringField(item, "summary", ""),
+			AffectedCases:      stringSliceField(item, "affected_cases"),
+			Evidence:           evidenceField(item, "evidence"),
+			SuspectedTeamScope: stringField(item, "suspected_team_scope", ""),
+			OptimizationTarget: optimizationTarget,
+			TargetMembers:      stringSliceField(item, "target_members"),
+			Recommendation:     stringField(item, "recommendation", ""),
+			Metadata:           metadata,
+		})
+	}
+	return issues
+}
+
+// LoadCaseEvidence 载入给定案例的有界结果与轨迹证据。
+// Python: loader.py:427-479 load_case_evidence（返回 case_id → {result, trace}）。
+func LoadCaseEvidence(evalRef *EvalRef, caseIDs []string, maxCases int, maxTraceChars int, maxResultChars int) map[string]map[string]map[string]any {
+	if len(caseIDs) == 0 {
+		return map[string]map[string]map[string]any{}
+	}
+	evidence := map[string]map[string]map[string]any{}
+	if maxCases < len(caseIDs) {
+		caseIDs = caseIDs[:maxCases]
+	}
+	for _, caseID := range caseIDs {
+		var caseEntry map[string]any
+		for _, c := range evalRef.Cases {
+			if id, _ := c["case_id"].(string); id == caseID {
+				caseEntry = c
+				break
+			}
+		}
+		resultData := map[string]any{}
+		traceData := map[string]any{}
+		if caseEntry != nil {
+			if resultPath, ok := caseEntry["result_path"].(string); ok && resultPath != "" {
+				p := resolveCaseArtifactPath(resultPath, evalRef.EvalDir)
+				if info, err := os.Stat(p); err == nil && !info.IsDir() {
+					resultData = loadJSONOrYAML(p)
+				}
+			}
+			if tracePath, ok := caseEntry["trace_path"].(string); ok && tracePath != "" {
+				p := resolveCaseArtifactPath(tracePath, evalRef.EvalDir)
+				if info, err := os.Stat(p); err == nil && !info.IsDir() {
+					traceData = loadJSONOrYAML(p)
+				}
+			}
+		}
+		if _, exists := resultData["case_id"]; !exists {
+			resultData["case_id"] = caseID
+		}
+		if _, exists := traceData["case_id"]; !exists {
+			traceData["case_id"] = caseID
+		}
+		resultData["response"] = excerpt(extractResponseText(resultData), maxResultChars)
+		resultData["result"] = excerpt(extractResultText(resultData), maxResultChars)
+		traceData["response"] = excerpt(extractResponseText(traceData), maxTraceChars)
+		if behaviorTrace, ok := traceData["behavior_trace"].(map[string]any); ok {
+			traceData["behavior_trace"] = boundBehaviorTrace(behaviorTrace)
+		}
+		evidence[caseID] = map[string]map[string]any{"result": resultData, "trace": traceData}
+	}
+	return evidence
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // normalizeHarnessRefsPath 归一化 harness refs 路径：空/不存在返回空串。
 // Python: loader.py:247-251 _normalize_harness_refs_path
 func normalizeHarnessRefsPath(harnessRefsPath string) string {
@@ -421,282 +689,6 @@ func joinWithBase(path string, basePath *string) string {
 func dirOf(path string) string {
 	return filepath.Dir(path)
 }
-
-// ───────────────────────── 17.4c1 补齐段 ─────────────────────────
-// 以下对齐 Python loader.py:72-245 与 417-658（AnalysisRef / AnalysisUnavailableError /
-// BoundedEvidenceBundle / load_analysis_ref / resolve_team_issues / load_case_evidence 及助手）。
-
-// AnalysisRef analysis_ref.yaml 的解析结果。
-// Python: loader.py:72-99 AnalysisRef（issues 为原始 dict，由调用方转 TeamIssue）。
-type AnalysisRef struct {
-	// Issues 原始问题字典列表
-	Issues []map[string]any
-	// IssuesPath 外部问题清单路径（已解析为绝对路径；未设置为空）
-	IssuesPath string
-	// Metadata 元数据
-	Metadata map[string]any
-	// AnalysisRefPath 解析后的 analysis_ref.yaml 绝对路径（文件缺失时为空）
-	AnalysisRefPath string
-}
-
-// DiagnosisIncomplete 容错旧产物错标"failed diagnosis completed"。
-// Python: loader.py:81-88 diagnosis_incomplete property。
-func (r *AnalysisRef) DiagnosisIncomplete() bool {
-	if r.Metadata == nil {
-		return false
-	}
-	switch status, _ := r.Metadata["analysis_status"].(string); status {
-	case "failed", "unavailable", "partial", "empty_case_results":
-		return true
-	}
-	switch v := r.Metadata["diagnosis_failed_count"].(type) {
-	case bool:
-		return v
-	case float64:
-		return v != 0
-	case int:
-		return v != 0
-	case string:
-		return v != ""
-	}
-	return false
-}
-
-// RequireUsable 不完整诊断且无 issues 时拒绝，避免把失败当成"无问题"。
-// Python: loader.py:90-99 require_usable。
-func (r *AnalysisRef) RequireUsable() error {
-	if r.DiagnosisIncomplete() && len(r.Issues) == 0 {
-		perCase := ""
-		if r.Metadata != nil {
-			perCase, _ = r.Metadata["per_case_diagnoses_path"].(string)
-		}
-		return &AnalysisUnavailableError{
-			Msg: "Analyzer did not complete a usable diagnosis; this is not a no-issues result. " +
-				"The evaluation is preserved. Inspect analysis_ref.yaml and per_case_diagnoses.json " +
-				"before resuming analysis.",
-			AnalysisRefPath:      r.AnalysisRefPath,
-			PerCaseDiagnosesPath: perCase,
-		}
-	}
-	return nil
-}
-
-// AnalysisUnavailableError 不完整诊断不可当作空优化结果。
-// Python: loader.py:101-136 AnalysisUnavailableError(RuntimeError)。
-type AnalysisUnavailableError struct {
-	// Msg 错误消息
-	Msg string
-	// AnalysisRefPath analysis_ref.yaml 路径
-	AnalysisRefPath string
-	// PerCaseDiagnosesPath 逐案诊断文件路径
-	PerCaseDiagnosesPath string
-}
-
-// Error 实现 error 接口。
-func (e *AnalysisUnavailableError) Error() string { return e.Msg }
-
-// Details 保留原始诊断失败信息而不伪造 issue。
-// Python: loader.py:111-136 details。
-func (e *AnalysisUnavailableError) Details() map[string]any {
-	result := map[string]any{
-		"status":                  "unavailable",
-		"error_type":              "AnalysisUnavailableError",
-		"message":                 e.Msg,
-		"analysis_ref_path":       e.AnalysisRefPath,
-		"per_case_diagnoses_path": e.PerCaseDiagnosesPath,
-		"diagnosis_errors":        []map[string]any{},
-	}
-	path := e.PerCaseDiagnosesPath
-	if path != "" && !filepath.IsAbs(path) && e.AnalysisRefPath != "" {
-		path = filepath.Join(filepath.Dir(e.AnalysisRefPath), path)
-	}
-	if path != "" {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			result["evidence_read_error"] = err.Error()
-			return result
-		}
-		var payload map[string]any
-		if err := json.Unmarshal(content, &payload); err != nil {
-			result["evidence_read_error"] = err.Error()
-			return result
-		}
-		rows, _ := payload["per_case_diagnoses"].([]any)
-		fields := []string{"case_id", "diagnosis_status", "root_cause", "error", "output_repair"}
-		diagnosisErrors := []map[string]any{}
-		for _, raw := range rows {
-			row, ok := raw.(map[string]any)
-			if !ok || row["analysis_failed"] != true {
-				continue
-			}
-			filtered := map[string]any{}
-			for _, key := range fields {
-				filtered[key] = row[key]
-			}
-			diagnosisErrors = append(diagnosisErrors, filtered)
-		}
-		result["diagnosis_errors"] = diagnosisErrors
-	}
-	return result
-}
-
-// BoundedEvidenceBundle 单个 TeamIssue 的有界证据包（供归因使用）。
-// Python: loader.py:138-145 BoundedEvidenceBundle。
-type BoundedEvidenceBundle struct {
-	// Issue 原始问题字典
-	Issue map[string]any
-	// CaseResults 案例结果（有界）
-	CaseResults []map[string]any
-	// CaseTraces 案例轨迹（有界）
-	CaseTraces []map[string]any
-	// CandidateRoles 候选角色
-	CandidateRoles []MemberRoleCandidate
-}
-
-// LoadAnalysisRef 载入并解析 analysis_ref.yaml。
-// Python: loader.py:168-210 load_analysis_ref（三级解析：内联 issues → issues_path 文件 → 空）。
-func LoadAnalysisRef(analysisResultPath string) *AnalysisRef {
-	path, err := expandUser(analysisResultPath)
-	if err != nil {
-		return &AnalysisRef{Issues: []map[string]any{}}
-	}
-	if abs, err := filepath.Abs(path); err == nil {
-		path = abs
-	}
-	info, statErr := os.Stat(path)
-	if statErr != nil || info.IsDir() {
-		// Python: return AnalysisRef(issues=[], issues_path=None)
-		return &AnalysisRef{Issues: []map[string]any{}}
-	}
-	data, err := loadYAMLMapping(path)
-	if err != nil {
-		return &AnalysisRef{Issues: []map[string]any{}}
-	}
-	metadata := mapField(data, "metadata")
-	issuesPathStr, _ := data["issues_path"].(string)
-
-	// Python: if isinstance(inline_issues, list) and inline_issues: ...
-	if inlineIssues, ok := data["issues"].([]any); ok && len(inlineIssues) > 0 {
-		return &AnalysisRef{
-			Issues:          anyListToStringMapList(inlineIssues),
-			IssuesPath:      "",
-			Metadata:        metadata,
-			AnalysisRefPath: path,
-		}
-	}
-	_ = issuesPathStr
-	if issuesPathStr != "" {
-		issuesPath, err := expandUser(issuesPathStr)
-		if err == nil {
-			if !filepath.IsAbs(issuesPath) {
-				issuesPath = filepath.Join(filepath.Dir(path), issuesPath)
-			}
-			if info, err := os.Stat(issuesPath); err == nil && !info.IsDir() {
-				if issuesData, err := loadYAMLMapping(issuesPath); err == nil {
-					if rawIssues, ok := issuesData["issues"].([]any); ok && len(rawIssues) > 0 {
-						return &AnalysisRef{
-							Issues:          anyListToStringMapList(rawIssues),
-							IssuesPath:      issuesPath,
-							Metadata:        metadata,
-							AnalysisRefPath: path,
-						}
-					}
-				}
-			}
-		}
-	}
-	return &AnalysisRef{Issues: []map[string]any{}, Metadata: metadata, AnalysisRefPath: path}
-}
-
-// ResolveTeamIssues 把原始问题字典转为 TeamIssue（仅保留 member_harness 目标）。
-// Python: loader.py:213-245 resolve_team_issues。
-func ResolveTeamIssues(analysisRef *AnalysisRef) []harnessschema.TeamIssue {
-	issues := []harnessschema.TeamIssue{}
-	for _, item := range analysisRef.Issues {
-		// Python: if not isinstance(item, dict): continue（LoadAnalysisRef 已保证 dict）
-		rawTarget, _ := item["optimization_target"].(string)
-		optimizationTarget := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rawTarget), "-", "_"))
-		if optimizationTarget != "member_harness" {
-			continue
-		}
-		metadata := mapField(item, "metadata")
-		metadata = copyStringAnyMap(metadata)
-		for _, key := range []string{"affected_component", "component", "signals_method"} {
-			if v, exists := item[key]; exists {
-				if _, inMeta := metadata[key]; !inMeta {
-					metadata[key] = v
-				}
-			}
-		}
-		issues = append(issues, harnessschema.TeamIssue{
-			IssueID:            stringField(item, "issue_id", ""),
-			Category:           stringField(item, "category", ""),
-			Severity:           stringField(item, "severity", ""),
-			Summary:            stringField(item, "summary", ""),
-			AffectedCases:      stringSliceField(item, "affected_cases"),
-			Evidence:           evidenceField(item, "evidence"),
-			SuspectedTeamScope: stringField(item, "suspected_team_scope", ""),
-			OptimizationTarget: optimizationTarget,
-			TargetMembers:      stringSliceField(item, "target_members"),
-			Recommendation:     stringField(item, "recommendation", ""),
-			Metadata:           metadata,
-		})
-	}
-	return issues
-}
-
-// LoadCaseEvidence 载入给定案例的有界结果与轨迹证据。
-// Python: loader.py:427-479 load_case_evidence（返回 case_id → {result, trace}）。
-func LoadCaseEvidence(evalRef *EvalRef, caseIDs []string, maxCases int, maxTraceChars int, maxResultChars int) map[string]map[string]map[string]any {
-	if len(caseIDs) == 0 {
-		return map[string]map[string]map[string]any{}
-	}
-	evidence := map[string]map[string]map[string]any{}
-	if maxCases < len(caseIDs) {
-		caseIDs = caseIDs[:maxCases]
-	}
-	for _, caseID := range caseIDs {
-		var caseEntry map[string]any
-		for _, c := range evalRef.Cases {
-			if id, _ := c["case_id"].(string); id == caseID {
-				caseEntry = c
-				break
-			}
-		}
-		resultData := map[string]any{}
-		traceData := map[string]any{}
-		if caseEntry != nil {
-			if resultPath, ok := caseEntry["result_path"].(string); ok && resultPath != "" {
-				p := resolveCaseArtifactPath(resultPath, evalRef.EvalDir)
-				if info, err := os.Stat(p); err == nil && !info.IsDir() {
-					resultData = loadJSONOrYAML(p)
-				}
-			}
-			if tracePath, ok := caseEntry["trace_path"].(string); ok && tracePath != "" {
-				p := resolveCaseArtifactPath(tracePath, evalRef.EvalDir)
-				if info, err := os.Stat(p); err == nil && !info.IsDir() {
-					traceData = loadJSONOrYAML(p)
-				}
-			}
-		}
-		if _, exists := resultData["case_id"]; !exists {
-			resultData["case_id"] = caseID
-		}
-		if _, exists := traceData["case_id"]; !exists {
-			traceData["case_id"] = caseID
-		}
-		resultData["response"] = excerpt(extractResponseText(resultData), maxResultChars)
-		resultData["result"] = excerpt(extractResultText(resultData), maxResultChars)
-		traceData["response"] = excerpt(extractResponseText(traceData), maxTraceChars)
-		if behaviorTrace, ok := traceData["behavior_trace"].(map[string]any); ok {
-			traceData["behavior_trace"] = boundBehaviorTrace(behaviorTrace)
-		}
-		evidence[caseID] = map[string]map[string]any{"result": resultData, "trace": traceData}
-	}
-	return evidence
-}
-
-// ───────────────────────── 非导出助手（17.4c1 补齐段） ─────────────────────────
 
 // excerpt 截断文本并在截断时加省略号。Python: loader.py:417-424 _excerpt。
 func excerpt(text string, maxChars int) string {

@@ -89,7 +89,6 @@ type QueryEventsOptions struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// sqliteBusyTimeoutSeconds SQLite 写锁等待秒数（对齐 topic_starter.py:74）。
 	sqliteBusyTimeoutSeconds = 5.0
@@ -111,8 +110,12 @@ const (
 	daySeconds = 24 * 60 * 60
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// insertEventKeyColumns recommendation_event 的写入列顺序。
+const insertEventKeyColumns = `event_key, session_id, slate_id, event_type, topic_id,
+	position, profile_version, policy_id, selection_mode,
+	propensity, propensity_reason, payload_json, created_at`
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// driftWeights 三信号权重（对齐 topic_starter.py:40）。
 	driftWeights = [3]float64{0.4, 0.3, 0.3}
@@ -157,189 +160,7 @@ var (
 	}
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// pythonTruthy 复刻 Python 真值判断（topic_starter.py:486 的 truthy 语义）。
-// nil / 空串 / 零值 / false / 空容器为假，其余为真。
-func pythonTruthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int:
-		return v != 0
-	case int8:
-		return v != 0
-	case int16:
-		return v != 0
-	case int32:
-		return v != 0
-	case int64:
-		return v != 0
-	case uint:
-		return v != 0
-	case uint8:
-		return v != 0
-	case uint16:
-		return v != 0
-	case uint32:
-		return v != 0
-	case uint64:
-		return v != 0
-	case float32:
-		return v != 0
-	case float64:
-		return v != 0
-	case []any:
-		return len(v) > 0
-	case map[string]any:
-		return len(v) > 0
-	default:
-		return true
-	}
-}
-
-// pyStr 复刻 Python 的 `str(x or "")` 语义（topic_starter.py:483/488 等调用点的真实形态）。
-//
-// 上游每个调用点都是 `str(... or "")`：None/空串/0/false 先被 `or ""` 兜成空串，
-// 因此这里必须先判真值再格式化——直接调 utils.PyStr 会把 None 变成 "None"，
-// 导致 event_key_of 主键多出 "None" 段、5 层默认值兜底的 `if == ""` 永不命中。
-//
-// 真值分支委托 utils.PyStr 复用项目既有的 Python str() 实现
-// （浮点按 CPython float_repr 的 [1e-4, 1e16) 定点区间判定），不在此重复维护。
-func pyStr(value any) string {
-	if !pythonTruthy(value) {
-		return ""
-	}
-	return utils.PyStr(value)
-}
-
-// marshalNoEscape 序列化为紧凑 JSON，不转义 HTML 且不追加换行。
-// Python: json.dumps(value, ensure_ascii=False, separators=(",", ":"))
-func marshalNoEscape(value any) ([]byte, error) {
-	var buffer bytes.Buffer
-	encoder := json.NewEncoder(&buffer)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-	out := buffer.Bytes()
-	// Encoder 会追加换行；上游 dumps 不带尾换行
-	if len(out) > 0 && out[len(out)-1] == '\n' {
-		out = out[:len(out)-1]
-	}
-	return out, nil
-}
-
-// round12 四舍五入到 12 位小数（对齐 Python round(x, 12)）。
-func round12(value float64) float64 {
-	return math.Round(value*1e12) / 1e12
-}
-
-// ensureParentDir 创建父目录（对齐 topic_starter.py:183 的 mkdir(parents=True)）。
-func ensureParentDir(path string) error {
-	parent := filepath.Dir(path)
-	if parent == "" || parent == "." {
-		return nil
-	}
-	return os.MkdirAll(parent, 0o755)
-}
-
-// sortedKeys 取 map 键并排序，用于稳定的错误消息。
-func sortedKeys(values map[string]any) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-// sortedStringSet 取字符串集合的元素并排序，用于稳定的错误消息。
-// 对齐 Python 侧 payload_fields 的 set 语义（只有键有意义）。
-func sortedStringSet(values map[string]struct{}) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-// nowSeconds 当前时间的 Unix 秒浮点（对齐 Python time.time()）。
-func nowSeconds() float64 {
-	return float64(time.Now().UnixNano()) / 1e9
-}
-
-// interestDistribution 把标签列表归一化为概率分布。
-// Python: topic_starter.py:113 _distribution（先 strip 再过滤空串）。
-func interestDistribution(labels []string) map[string]float64 {
-	counts := make(map[string]float64)
-	total := 0.0
-	for _, label := range labels {
-		trimmed := strings.TrimSpace(label)
-		if trimmed == "" {
-			continue
-		}
-		counts[trimmed]++
-		total++
-	}
-	if total == 0 {
-		return map[string]float64{}
-	}
-	for label, count := range counts {
-		counts[label] = count / total
-	}
-	return counts
-}
-
-// interestEntropy 计算香农熵（底 2）。
-// Python: topic_starter.py:118 _entropy
-func interestEntropy(distribution map[string]float64) float64 {
-	entropy := 0.0
-	for _, probability := range distribution {
-		if probability <= 0 {
-			continue
-		}
-		entropy -= probability * math.Log2(probability)
-	}
-	return entropy
-}
-
-// jsDivergence 计算两分布的 Jensen-Shannon 散度。
-// Python: topic_starter.py:122 _js_divergence
-func jsDivergence(previous, current map[string]float64) float64 {
-	labels := make(map[string]struct{}, len(previous)+len(current))
-	for label := range previous {
-		labels[label] = struct{}{}
-	}
-	for label := range current {
-		labels[label] = struct{}{}
-	}
-	if len(labels) == 0 {
-		return 0.0
-	}
-	midpoint := make(map[string]float64, len(labels))
-	for label := range labels {
-		midpoint[label] = (previous[label] + current[label]) / 2
-	}
-	kl := func(source map[string]float64) float64 {
-		sum := 0.0
-		for label, probability := range source {
-			if probability > 0 && midpoint[label] > 0 {
-				sum += probability * math.Log2(probability/midpoint[label])
-			}
-		}
-		return sum
-	}
-	return (kl(previous) + kl(current)) / 2
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTopicStarterStore 打开（或创建）事件账本库并确保表结构存在。
 // Python: topic_starter.py:181 __init__
 func NewTopicStarterStore(path string) (*TopicStarterStore, error) {
@@ -1029,10 +850,185 @@ func (s *TopicStarterStore) createTables() error {
 	return nil
 }
 
-// insertEventKeyColumns recommendation_event 的写入列顺序。
-const insertEventKeyColumns = `event_key, session_id, slate_id, event_type, topic_id,
-	position, profile_version, policy_id, selection_mode,
-	propensity, propensity_reason, payload_json, created_at`
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// pythonTruthy 复刻 Python 真值判断（topic_starter.py:486 的 truthy 语义）。
+// nil / 空串 / 零值 / false / 空容器为假，其余为真。
+func pythonTruthy(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return v != ""
+	case int:
+		return v != 0
+	case int8:
+		return v != 0
+	case int16:
+		return v != 0
+	case int32:
+		return v != 0
+	case int64:
+		return v != 0
+	case uint:
+		return v != 0
+	case uint8:
+		return v != 0
+	case uint16:
+		return v != 0
+	case uint32:
+		return v != 0
+	case uint64:
+		return v != 0
+	case float32:
+		return v != 0
+	case float64:
+		return v != 0
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	default:
+		return true
+	}
+}
+
+// pyStr 复刻 Python 的 `str(x or "")` 语义（topic_starter.py:483/488 等调用点的真实形态）。
+//
+// 上游每个调用点都是 `str(... or "")`：None/空串/0/false 先被 `or ""` 兜成空串，
+// 因此这里必须先判真值再格式化——直接调 utils.PyStr 会把 None 变成 "None"，
+// 导致 event_key_of 主键多出 "None" 段、5 层默认值兜底的 `if == ""` 永不命中。
+//
+// 真值分支委托 utils.PyStr 复用项目既有的 Python str() 实现
+// （浮点按 CPython float_repr 的 [1e-4, 1e16) 定点区间判定），不在此重复维护。
+func pyStr(value any) string {
+	if !pythonTruthy(value) {
+		return ""
+	}
+	return utils.PyStr(value)
+}
+
+// marshalNoEscape 序列化为紧凑 JSON，不转义 HTML 且不追加换行。
+// Python: json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+func marshalNoEscape(value any) ([]byte, error) {
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	out := buffer.Bytes()
+	// Encoder 会追加换行；上游 dumps 不带尾换行
+	if len(out) > 0 && out[len(out)-1] == '\n' {
+		out = out[:len(out)-1]
+	}
+	return out, nil
+}
+
+// round12 四舍五入到 12 位小数（对齐 Python round(x, 12)）。
+func round12(value float64) float64 {
+	return math.Round(value*1e12) / 1e12
+}
+
+// ensureParentDir 创建父目录（对齐 topic_starter.py:183 的 mkdir(parents=True)）。
+func ensureParentDir(path string) error {
+	parent := filepath.Dir(path)
+	if parent == "" || parent == "." {
+		return nil
+	}
+	return os.MkdirAll(parent, 0o755)
+}
+
+// sortedKeys 取 map 键并排序，用于稳定的错误消息。
+func sortedKeys(values map[string]any) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// sortedStringSet 取字符串集合的元素并排序，用于稳定的错误消息。
+// 对齐 Python 侧 payload_fields 的 set 语义（只有键有意义）。
+func sortedStringSet(values map[string]struct{}) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// nowSeconds 当前时间的 Unix 秒浮点（对齐 Python time.time()）。
+func nowSeconds() float64 {
+	return float64(time.Now().UnixNano()) / 1e9
+}
+
+// interestDistribution 把标签列表归一化为概率分布。
+// Python: topic_starter.py:113 _distribution（先 strip 再过滤空串）。
+func interestDistribution(labels []string) map[string]float64 {
+	counts := make(map[string]float64)
+	total := 0.0
+	for _, label := range labels {
+		trimmed := strings.TrimSpace(label)
+		if trimmed == "" {
+			continue
+		}
+		counts[trimmed]++
+		total++
+	}
+	if total == 0 {
+		return map[string]float64{}
+	}
+	for label, count := range counts {
+		counts[label] = count / total
+	}
+	return counts
+}
+
+// interestEntropy 计算香农熵（底 2）。
+// Python: topic_starter.py:118 _entropy
+func interestEntropy(distribution map[string]float64) float64 {
+	entropy := 0.0
+	for _, probability := range distribution {
+		if probability <= 0 {
+			continue
+		}
+		entropy -= probability * math.Log2(probability)
+	}
+	return entropy
+}
+
+// jsDivergence 计算两分布的 Jensen-Shannon 散度。
+// Python: topic_starter.py:122 _js_divergence
+func jsDivergence(previous, current map[string]float64) float64 {
+	labels := make(map[string]struct{}, len(previous)+len(current))
+	for label := range previous {
+		labels[label] = struct{}{}
+	}
+	for label := range current {
+		labels[label] = struct{}{}
+	}
+	if len(labels) == 0 {
+		return 0.0
+	}
+	midpoint := make(map[string]float64, len(labels))
+	for label := range labels {
+		midpoint[label] = (previous[label] + current[label]) / 2
+	}
+	kl := func(source map[string]float64) float64 {
+		sum := 0.0
+		for label, probability := range source {
+			if probability > 0 && midpoint[label] > 0 {
+				sum += probability * math.Log2(probability/midpoint[label])
+			}
+		}
+		return sum
+	}
+	return (kl(previous) + kl(current)) / 2
+}
 
 // eventArgs 把事件 map 展开为与 insertEventKeyColumns 对应的 13 个参数。
 // Python: topic_starter.py:501-512 的默认值兜底链。

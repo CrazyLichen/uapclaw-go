@@ -25,17 +25,9 @@ type ChunkerOptions struct {
 	Extra map[string]any
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // ChunkerOption 工厂可选参数函数。
 type ChunkerOption func(*ChunkerOptions)
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// defaultChunkSize 默认分块大小（对齐 Python CharChunker 默认值）
-	defaultChunkSize = 512
-	// defaultChunkOverlap 默认分块重叠
-	defaultChunkOverlap = 50
-)
 
 // ChunkerFactory 分块器工厂签名。返回 error 承载构造校验失败
 // （对齐 Python 工厂内构造抛 ValueError）。
@@ -44,8 +36,15 @@ const (
 // 统一用 fmt.Errorf。
 type ChunkerFactory func(opts ...ChunkerOption) (Chunker, error)
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// defaultChunkSize 默认分块大小（对齐 Python CharChunker 默认值）
+	defaultChunkSize = 512
+	// defaultChunkOverlap 默认分块重叠
+	defaultChunkOverlap = 50
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// chunkerRegistry 名称 → 工厂。并发访问由 registryMu 保护
 	//（Python 无并发问题，Go 包级 map 需要互斥）
@@ -55,7 +54,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewChunkerOptions 构建带默认值的选项并应用可变参数。
 func NewChunkerOptions(opts ...ChunkerOption) *ChunkerOptions {
 	o := &ChunkerOptions{
@@ -143,7 +141,6 @@ func GetChunker(name string, opts ...ChunkerOption) (Chunker, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // init 内置注册。对齐 Python __init__.py 尾部的 register_chunker 调用。
 func init() {
 	// 对齐 Python register_chunker("char", CharChunker)：类作工厂，kwargs 透传构造

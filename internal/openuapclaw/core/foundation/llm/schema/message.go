@@ -100,15 +100,12 @@ type SystemMessage struct {
 	DefaultMessage
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // MessageOption 构造 DefaultMessage 时的可选项，用于注入角色、内容等字段。
 type MessageOption func(*DefaultMessage)
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // RoleType 消息角色枚举，取值与 OpenAI role 字段一一对应。
 type RoleType int
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 const (
 	// RoleTypeSystem 系统消息
@@ -121,14 +118,29 @@ const (
 	RoleTypeTool
 )
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// MetadataKeyMessageSourceKind 消息来源细分（query / steering / empty_response / attachment 等）
 	// Python: OPENJIUWEN_MESSAGE_SOURCE_KIND_METADATA (core/foundation/llm/schema/message.py:12)
 	MetadataKeyMessageSourceKind = "_openjiuwen_message_source_kind"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// 消息来源元数据键与取值。
+// Python: core/foundation/llm/schema/message.py:10-14
+const (
+	// OpenjiuwenMessageProvenanceMetadata 消息来源（附件等）元数据键
+	OpenjiuwenMessageProvenanceMetadata = "_openjiuwen_message_provenance"
+	// OpenjiuwenMessageOriginMetadata 消息来源元数据键
+	OpenjiuwenMessageOriginMetadata = "_openjiuwen_message_origin"
+	// OpenjiuwenMessageSourceKindMetadata 消息来源类别元数据键
+	OpenjiuwenMessageSourceKindMetadata = "_openjiuwen_message_source_kind"
+	// OpenjiuwenMessageOriginExternalUser 外部用户消息
+	OpenjiuwenMessageOriginExternalUser = "external_user"
+	// OpenjiuwenMessageOriginHarnessInternal harness 内部消息
+	OpenjiuwenMessageOriginHarnessInternal = "harness_internal"
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var roleTypeStrings = [...]string{
 	"system",
 	"user",
@@ -191,6 +203,7 @@ func (r *RoleType) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTextContent 构造纯文本消息内容。
 func NewTextContent(text string) MessageContent {
 	return MessageContent{text: text}
@@ -377,27 +390,9 @@ func UnmarshalMessage(data []byte) (BaseMessage, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 func init() {
 	roleTypeMap = make(map[string]RoleType, len(roleTypeStrings))
 	for i, s := range roleTypeStrings {
 		roleTypeMap[s] = RoleType(i)
 	}
 }
-
-// ──────────────────────────── 消息来源元数据常量（⤴️15.11/22.4） ────────────────────────────
-
-// 消息来源元数据键与取值。
-// Python: core/foundation/llm/schema/message.py:10-14
-const (
-	// OpenjiuwenMessageProvenanceMetadata 消息来源（附件等）元数据键
-	OpenjiuwenMessageProvenanceMetadata = "_openjiuwen_message_provenance"
-	// OpenjiuwenMessageOriginMetadata 消息来源元数据键
-	OpenjiuwenMessageOriginMetadata = "_openjiuwen_message_origin"
-	// OpenjiuwenMessageSourceKindMetadata 消息来源类别元数据键
-	OpenjiuwenMessageSourceKindMetadata = "_openjiuwen_message_source_kind"
-	// OpenjiuwenMessageOriginExternalUser 外部用户消息
-	OpenjiuwenMessageOriginExternalUser = "external_user"
-	// OpenjiuwenMessageOriginHarnessInternal harness 内部消息
-	OpenjiuwenMessageOriginHarnessInternal = "harness_internal"
-)

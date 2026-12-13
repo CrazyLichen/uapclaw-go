@@ -24,23 +24,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// V6FetchWaitSeconds 抓取等待上限（topic_pipeline.py:219）。
-const V6FetchWaitSeconds = 8.0
-
-// FetchAuditProviderID 抓取审计厂商 ID（topic_pipeline.py:224）。
-const FetchAuditProviderID = "openjiuwen-web-fetch"
-
-// InjectedSearchAuditProviderIDReplaced 注入搜索小票版本（:7523）。
-const InjectedSearchReceiptVersion = "topic-starter-v6-injected-search-v1"
-
-// privateQueryRE 私密查询特征（:7380-7382）。
-var privateQueryRE = regexp.MustCompile(
-	`[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}` +
-		`|(?:/Users/|/home/|/private/|[A-Za-z]:\\)[^\s]+` +
-		`|\b1[3-9]\d{9}\b`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CandidateEvidence 一个候选的搜索、选行与抓取记录
 // （topic_pipeline.py:7350-7712 _CandidateEvidence）。
 type CandidateEvidence struct {
@@ -77,12 +60,28 @@ type fetchOutcome struct {
 	err  error
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// V6FetchWaitSeconds 抓取等待上限（topic_pipeline.py:219）。
+const V6FetchWaitSeconds = 8.0
+
+// FetchAuditProviderID 抓取审计厂商 ID（topic_pipeline.py:224）。
+const FetchAuditProviderID = "openjiuwen-web-fetch"
+
+// InjectedSearchAuditProviderIDReplaced 注入搜索小票版本（:7523）。
+const InjectedSearchReceiptVersion = "topic-starter-v6-injected-search-v1"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// privateQueryRE 私密查询特征（:7380-7382）。
+var privateQueryRE = regexp.MustCompile(
+	`[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}` +
+		`|(?:/Users/|/home/|/private/|[A-Za-z]:\\)[^\s]+` +
+		`|\b1[3-9]\d{9}\b`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewFetchTasks 构造共享抓取任务表。
 func NewFetchTasks() *FetchTasks {
 	return &FetchTasks{tasks: map[string]*fetchTaskEntry{}}
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // OptionalLaneOf 网页候选来自的可选 lane（topic_pipeline.py:2700-2708）。
 func OptionalLaneOf(plan map[string]any) string {

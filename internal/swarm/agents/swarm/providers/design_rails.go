@@ -25,8 +25,17 @@ const (
 	constDesignerGraphTools       = "swarm.designer_graph_tools"
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RegisterDesignProviders 注册 design_rails 三 rail 与 designer_tools。
+// Python: design_rails.py @harness_element 段（:56-94）+ designer_tools.py（:45-84）。
+func RegisterDesignProviders() {
+	hschema.RegisterRailProvider(constDesignerAuthoring, railProviderAdapter(buildDesignerAuthoringRail))
+	hschema.RegisterRailProvider(constDesignerExecution, railProviderAdapter(buildDesignerExecutionRail))
+	hschema.RegisterRailProvider(constDesignerSurfaceSanitizer, railProviderAdapter(buildDesignerSurfaceSanitizerRail))
+	hschema.RegisterToolProvider(constDesignerGraphTools, toolProviderAdapter(buildDesignerGraphTools))
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildDesignerAuthoringRail designer 授权 rail（无会话跳过）。
 // Python: _build_designer_authoring_rail (design_rails.py:56-65)
 func buildDesignerAuthoringRail(params map[string]any, view *buildctx.SwarmBuildContext) (any, error) {
@@ -73,15 +82,4 @@ func buildDesignerGraphTools(params map[string]any, view *buildctx.SwarmBuildCon
 	_ = sessionID
 	// Python: context 未绑定 graph → raise ValueError；基座 ⤴️25.12
 	return nil
-}
-
-// ──────────────────────────── 导出函数（注册） ────────────────────────────
-
-// RegisterDesignProviders 注册 design_rails 三 rail 与 designer_tools。
-// Python: design_rails.py @harness_element 段（:56-94）+ designer_tools.py（:45-84）。
-func RegisterDesignProviders() {
-	hschema.RegisterRailProvider(constDesignerAuthoring, railProviderAdapter(buildDesignerAuthoringRail))
-	hschema.RegisterRailProvider(constDesignerExecution, railProviderAdapter(buildDesignerExecutionRail))
-	hschema.RegisterRailProvider(constDesignerSurfaceSanitizer, railProviderAdapter(buildDesignerSurfaceSanitizerRail))
-	hschema.RegisterToolProvider(constDesignerGraphTools, toolProviderAdapter(buildDesignerGraphTools))
 }

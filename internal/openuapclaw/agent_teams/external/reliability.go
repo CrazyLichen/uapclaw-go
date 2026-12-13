@@ -36,10 +36,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// UpdateStatusCallback 由 TeamAgent 壳注入的状态更新回调；runtime 不感知 DB 层。
-// Python: UpdateStatusCallback = Callable[[MemberStatus], Awaitable[None]] (reliability.py:51)
-type UpdateStatusCallback func(ctx context.Context, status atschema.MemberStatus) error
-
 // RuntimeReliabilityContext Claude/Codex SDK runtime 的每次启动/每轮可靠性状态。
 //
 // 每次 BeginAttempt 开新尝试：清空待定失败与已定 failure id。一次尝试内：
@@ -85,8 +81,12 @@ type RuntimeReliabilityContext struct {
 	failureID       string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// UpdateStatusCallback 由 TeamAgent 壳注入的状态更新回调；runtime 不感知 DB 层。
+// Python: UpdateStatusCallback = Callable[[MemberStatus], Awaitable[None]] (reliability.py:51)
+type UpdateStatusCallback func(ctx context.Context, status atschema.MemberStatus) error
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRuntimeReliabilityContext 绑定一个成员 runtime 的投递与状态面。
 // Python: __init__ (reliability.py:76)
 func NewRuntimeReliabilityContext(
@@ -405,7 +405,6 @@ func (c *RuntimeReliabilityContext) MarkMemberError() error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // moreSpecific 返回 new 是否比 old 携带更强结构化信号。
 // Python: _more_specific (reliability.py:382)
 func moreSpecific(new, old *atschema.ExternalRuntimeFailureReason) bool {

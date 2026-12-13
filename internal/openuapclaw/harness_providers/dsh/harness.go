@@ -16,43 +16,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// AdapterVersion 适配器版本。
-// Python: harness.py:36 ADAPTER_VERSION
-const AdapterVersion = "0.3.0"
-
-// dshSkillScanDir dsh 的技能发现目录（Python skills.py:19 _SCAN_DIRS["dsh"]）。
-const dshSkillScanDir = ".dsh/skills"
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// dshCard DshHarness 的能力卡（Python: harness.py:48-55 类属性 card）。
-// capabilities = {MCP_TOOLS, ENDPOINT_MODELS}；optional host = {MCP_SERVERS}。
-var dshCard = func() harnessprotocol.HarnessCard {
-	card, err := harnessprotocol.NewHarnessCardWithOptions("deepseek-harness", AdapterVersion,
-		harnessprotocol.CardOptions{
-			Capabilities: map[harnessprotocol.HarnessCapability]bool{
-				harnessprotocol.HarnessCapabilityMcpTools:       true,
-				harnessprotocol.HarnessCapabilityEndpointModels: true,
-			},
-			OptionalHostCapabilities: map[harnessprotocol.HostCapability]bool{
-				harnessprotocol.HostCapabilityMcpServers: true,
-			},
-		})
-	if err != nil {
-		panic(fmt.Sprintf("dsh card 构造失败: %v", err))
-	}
-	return card
-}()
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// SDKFactory Python importlib.import_module("deepseek_harness") + 构造
-// DeepSeekHarness 的 Go 等价缝（harness.py:100+118-120：取 SDK 并按 options
-// 构造句柄）。默认实现包装 theoneLee SDK；测试注入 fake。
-// 偏差 D-dsh-2：Go 侧 SDK 编译期内嵌恒存在，Python 的「缺依赖 → HarnessError」
-// 分支不可达；错误面由 fake 工厂注入覆盖。
-type SDKFactory func(options GoSDKOptions) (DshSDKHarness, error)
-
 // DshSDKHarness SDK 句柄缝（Python: harness.py:118-121 sdk.DeepSeekHarness
 // 的四个调用点中的三个）。
 type DshSDKHarness interface {
@@ -116,8 +79,149 @@ type DshHarness struct {
 	overlay *OverlayResult
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// GoSDKOptions 传给真实 SDK 的选项集（Python _sdk_options 返回 dict 的
+// Go 具名形态；filter-None 由各字段的「空值省略」承担，偏差 D-dsh-5 同款
+// 零值语义）。
+type GoSDKOptions struct {
+	Provider                 string
+	Model                    string
+	ReasoningEffort          string
+	MaxTokens                int
+	Cwd                      string
+	RuntimeCwd               string
+	DshBin                   string
+	DshHome                  string
+	Profile                  string
+	Patches                  []string
+	Env                      map[string]string
+	InitializeTimeoutSeconds float64
+	RequestTimeoutSeconds    float64
+	ShutdownTimeoutSeconds   float64
+	BaseURL                  string
+	APIKey                   string
+	LaunchArgsOverride       []string
+}
 
+// sdkOptions 组装 SDK 选项。
+// Python: harness.py:205-228 _sdk_options（步骤原序）
+func (h *DshHarness) sdkOptions(context *harnessprotocol.HarnessContext) GoSDKOptions {
+	// Python: harness.py:206-207 env = config.env + context.env
+	env := make(map[string]string, len(h.config.Env)+len(context.Env))
+	for key, value := range h.config.Env {
+		env[key] = value
+	}
+	for key, value := range context.Env {
+		env[key] = value
+	}
+	// Python: harness.py:208-209（system_prompt 经显式环境变量注入）
+	if context.SystemPrompt != "" && h.config.SystemPromptEnvVar != "" {
+		env[h.config.SystemPromptEnvVar] = context.SystemPrompt
+	}
+	cwd := derefString(context.Cwd)
+	if cwd == "" {
+		cwd = h.config.Cwd
+	}
+	return GoSDKOptions{
+		Provider:                 h.config.Provider,
+		Model:                    h.config.Model,
+		ReasoningEffort:          h.config.ReasoningEffort,
+		MaxTokens:                h.config.MaxTokens,
+		Cwd:                      cwd,
+		RuntimeCwd:               h.config.RuntimeCwd,
+		DshBin:                   h.config.DshBin,
+		DshHome:                  h.config.DshHome,
+		Profile:                  h.config.Profile,
+		Patches:                  append([]string{}, h.config.Patches...),
+		Env:                      env,
+		InitializeTimeoutSeconds: h.config.InitializeTimeoutSeconds,
+		RequestTimeoutSeconds:    h.config.RequestTimeoutSeconds,
+		ShutdownTimeoutSeconds:   h.config.ShutdownTimeoutSeconds,
+		BaseURL:                  h.config.BaseURL,
+		APIKey:                   h.config.APIKey,
+		LaunchArgsOverride:       h.config.LaunchArgsOverride,
+	}
+}
+
+// handleNotification 单条通知的规约与发射。
+// Python: harness.py:188-203 _handle_notification
+func (h *DshHarness) handleNotification(
+	ctx context.Context,
+	turn *providers.PendingTurn,
+	accumulator *DshTurnAccumulator,
+	notification deepseekharness.Notification,
+) error {
+	mapped, err := accumulator.Consume(notification)
+	if err != nil {
+		return err
+	}
+	for _, event := range mapped {
+		if err := h.emitMapped(ctx, turn, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// emitMapped 单条规约事件的信封组装。
+// Python: harness.py:197-203 _emit_mapped
+func (h *DshHarness) emitMapped(
+	ctx context.Context,
+	turn *providers.PendingTurn,
+	mapped *MappedDshEvent,
+) error {
+	opts := providers.EmitOptions{Turn: turn}
+	if mapped.ItemID != "" {
+		opts.ItemID = mapped.ItemID
+	}
+	if mapped.ProviderSessionID != "" {
+		opts.ProviderSessionID = mapped.ProviderSessionID
+	}
+	return h.base.Emit(ctx, mapped.Payload, opts)
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// SDKFactory Python importlib.import_module("deepseek_harness") + 构造
+// DeepSeekHarness 的 Go 等价缝（harness.py:100+118-120：取 SDK 并按 options
+// 构造句柄）。默认实现包装 theoneLee SDK；测试注入 fake。
+// 偏差 D-dsh-2：Go 侧 SDK 编译期内嵌恒存在，Python 的「缺依赖 → HarnessError」
+// 分支不可达；错误面由 fake 工厂注入覆盖。
+type SDKFactory func(options GoSDKOptions) (DshSDKHarness, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// AdapterVersion 适配器版本。
+// Python: harness.py:36 ADAPTER_VERSION
+const AdapterVersion = "0.3.0"
+
+// dshSkillScanDir dsh 的技能发现目录（Python skills.py:19 _SCAN_DIRS["dsh"]）。
+const dshSkillScanDir = ".dsh/skills"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// dshCard DshHarness 的能力卡（Python: harness.py:48-55 类属性 card）。
+// capabilities = {MCP_TOOLS, ENDPOINT_MODELS}；optional host = {MCP_SERVERS}。
+var dshCard = func() harnessprotocol.HarnessCard {
+	card, err := harnessprotocol.NewHarnessCardWithOptions("deepseek-harness", AdapterVersion,
+		harnessprotocol.CardOptions{
+			Capabilities: map[harnessprotocol.HarnessCapability]bool{
+				harnessprotocol.HarnessCapabilityMcpTools:       true,
+				harnessprotocol.HarnessCapabilityEndpointModels: true,
+			},
+			OptionalHostCapabilities: map[harnessprotocol.HostCapability]bool{
+				harnessprotocol.HostCapabilityMcpServers: true,
+			},
+		})
+	if err != nil {
+		panic(fmt.Sprintf("dsh card 构造失败: %v", err))
+	}
+	return card
+}()
+
+// 编译期断言：包装器满足 SDK 缝接口。
+var (
+	_ DshSDKHarness = (*goSDKHarness)(nil)
+	_ DshSDKSession = (*goSDKSession)(nil)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDshHarness 构造未启动的适配器（Python: harness.py:57-62 __init__）。
 func NewDshHarness(config DshHarnessConfig) (*DshHarness, error) {
 	return NewDshHarnessWithFactory(config, nil)
@@ -422,106 +526,7 @@ func (h *DshHarness) SDKOptions(context *harnessprotocol.HarnessContext) GoSDKOp
 	return h.sdkOptions(context)
 }
 
-// GoSDKOptions 传给真实 SDK 的选项集（Python _sdk_options 返回 dict 的
-// Go 具名形态；filter-None 由各字段的「空值省略」承担，偏差 D-dsh-5 同款
-// 零值语义）。
-type GoSDKOptions struct {
-	Provider                 string
-	Model                    string
-	ReasoningEffort          string
-	MaxTokens                int
-	Cwd                      string
-	RuntimeCwd               string
-	DshBin                   string
-	DshHome                  string
-	Profile                  string
-	Patches                  []string
-	Env                      map[string]string
-	InitializeTimeoutSeconds float64
-	RequestTimeoutSeconds    float64
-	ShutdownTimeoutSeconds   float64
-	BaseURL                  string
-	APIKey                   string
-	LaunchArgsOverride       []string
-}
-
-// sdkOptions 组装 SDK 选项。
-// Python: harness.py:205-228 _sdk_options（步骤原序）
-func (h *DshHarness) sdkOptions(context *harnessprotocol.HarnessContext) GoSDKOptions {
-	// Python: harness.py:206-207 env = config.env + context.env
-	env := make(map[string]string, len(h.config.Env)+len(context.Env))
-	for key, value := range h.config.Env {
-		env[key] = value
-	}
-	for key, value := range context.Env {
-		env[key] = value
-	}
-	// Python: harness.py:208-209（system_prompt 经显式环境变量注入）
-	if context.SystemPrompt != "" && h.config.SystemPromptEnvVar != "" {
-		env[h.config.SystemPromptEnvVar] = context.SystemPrompt
-	}
-	cwd := derefString(context.Cwd)
-	if cwd == "" {
-		cwd = h.config.Cwd
-	}
-	return GoSDKOptions{
-		Provider:                 h.config.Provider,
-		Model:                    h.config.Model,
-		ReasoningEffort:          h.config.ReasoningEffort,
-		MaxTokens:                h.config.MaxTokens,
-		Cwd:                      cwd,
-		RuntimeCwd:               h.config.RuntimeCwd,
-		DshBin:                   h.config.DshBin,
-		DshHome:                  h.config.DshHome,
-		Profile:                  h.config.Profile,
-		Patches:                  append([]string{}, h.config.Patches...),
-		Env:                      env,
-		InitializeTimeoutSeconds: h.config.InitializeTimeoutSeconds,
-		RequestTimeoutSeconds:    h.config.RequestTimeoutSeconds,
-		ShutdownTimeoutSeconds:   h.config.ShutdownTimeoutSeconds,
-		BaseURL:                  h.config.BaseURL,
-		APIKey:                   h.config.APIKey,
-		LaunchArgsOverride:       h.config.LaunchArgsOverride,
-	}
-}
-
-// handleNotification 单条通知的规约与发射。
-// Python: harness.py:188-203 _handle_notification
-func (h *DshHarness) handleNotification(
-	ctx context.Context,
-	turn *providers.PendingTurn,
-	accumulator *DshTurnAccumulator,
-	notification deepseekharness.Notification,
-) error {
-	mapped, err := accumulator.Consume(notification)
-	if err != nil {
-		return err
-	}
-	for _, event := range mapped {
-		if err := h.emitMapped(ctx, turn, event); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// emitMapped 单条规约事件的信封组装。
-// Python: harness.py:197-203 _emit_mapped
-func (h *DshHarness) emitMapped(
-	ctx context.Context,
-	turn *providers.PendingTurn,
-	mapped *MappedDshEvent,
-) error {
-	opts := providers.EmitOptions{Turn: turn}
-	if mapped.ItemID != "" {
-		opts.ItemID = mapped.ItemID
-	}
-	if mapped.ProviderSessionID != "" {
-		opts.ProviderSessionID = mapped.ProviderSessionID
-	}
-	return h.base.Emit(ctx, mapped.Payload, opts)
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // toDshInput 宿主输入 → DSH 输入形态。
 // Python: harness.py:247-253 _to_dsh_input
 func toDshInput(content harnessprotocol.HarnessInput) any {
@@ -576,9 +581,3 @@ func defaultSDKFactory(options GoSDKOptions) (DshSDKHarness, error) {
 func newSessionID() string {
 	return "dsh-" + strings.ReplaceAll(uuid.New().String(), "-", "")
 }
-
-// 编译期断言：包装器满足 SDK 缝接口。
-var (
-	_ DshSDKHarness = (*goSDKHarness)(nil)
-	_ DshSDKSession = (*goSDKSession)(nil)
-)

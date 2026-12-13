@@ -8,22 +8,6 @@ const (
 	EvolutionReviewAgentName = "evolution_reviewer"
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// BuildEvolutionReviewAgentPrompt 返回受限审查子代理的系统提示词。
-// Python: build_evolution_review_agent_prompt (review/subagent.py:120-122)。
-// 提示词一比一复刻 _EVOLUTION_REVIEW_AGENT_PROMPT_EN/CN（subagent.py:23-82），
-// 不做自行翻译。Q2 裁决（2026-12-24）：常量/函数段提前并入 15.24b；
-// build/ensure/remove config 装配段 ⤴️15.24c（subagent.py:87-209）。
-func BuildEvolutionReviewAgentPrompt(language string) string {
-	if language == "en" {
-		return evolutionReviewAgentPromptEN
-	}
-	return evolutionReviewAgentPromptCN
-}
-
-// ──────────────────────────── 常量（提示词原文） ────────────────────────────
-
 // evolutionReviewAgentPromptEN 英文系统提示词。
 // Python: _EVOLUTION_REVIEW_AGENT_PROMPT_EN (review/subagent.py:23-53)。
 const evolutionReviewAgentPromptEN = `You are the Skill evolution review agent.
@@ -88,3 +72,16 @@ Troubleshooting、Scripts、Collaboration、Roles、Constraints、Workflow。普
 - 任务证据包含失败：先读取相关任务/experience refs，再只引用这些 evidence_refs；只有失败暴露出
   可复用 Skill 指令缺口时才推荐演进。
 `
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// BuildEvolutionReviewAgentPrompt 返回受限审查子代理的系统提示词。
+// Python: build_evolution_review_agent_prompt (review/subagent.py:120-122)。
+// 提示词一比一复刻 _EVOLUTION_REVIEW_AGENT_PROMPT_EN/CN（subagent.py:23-82），
+// 不做自行翻译。Q2 裁决（2026-12-24）：常量/函数段提前并入 15.24b；
+// build/ensure/remove config 装配段 ⤴️15.24c（subagent.py:87-209）。
+func BuildEvolutionReviewAgentPrompt(language string) string {
+	if language == "en" {
+		return evolutionReviewAgentPromptEN
+	}
+	return evolutionReviewAgentPromptCN
+}

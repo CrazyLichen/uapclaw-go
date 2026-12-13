@@ -10,14 +10,6 @@ import (
 	harnessrsi "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi"
 )
 
-// 确保编译期引用 schema 契约（Invocation/Artifact 来自 17.4a schema.go）。
-var (
-	_ harnessrsi.EvaluationResultAnalysisInvocation
-	_ harnessrsi.EvaluationResultAnalysisArtifact
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SignalExtractor 按 judger 方法键控的零 LLM 预提取策略（可插拔）。
 // Python: interfaces.py:17-29 SignalExtractor Protocol（name 属性 → Name() 方法，D-1）。
 type SignalExtractor interface {
@@ -40,3 +32,10 @@ type EvaluationResultAnalysisStrategy interface {
 	// Python: async analyze（async → ctx 显式取消通道，偏差 D-2）
 	Analyze(ctx context.Context, invocation harnessrsi.EvaluationResultAnalysisInvocation) (harnessrsi.EvaluationResultAnalysisArtifact, error)
 }
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 确保编译期引用 schema 契约（Invocation/Artifact 来自 17.4a schema.go）。
+var (
+	_ harnessrsi.EvaluationResultAnalysisInvocation
+	_ harnessrsi.EvaluationResultAnalysisArtifact
+)

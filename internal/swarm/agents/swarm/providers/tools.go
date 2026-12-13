@@ -43,8 +43,203 @@ const (
 	constCodeExtraTools         = "swarm.code_extra_tools"
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// SkillToolkitForContext 成员运行时共享的 skill_index 与提示 rail 共用体。
+// 16.4b 兑现：基座 SkillRetrievalToolkit 真身装配（context 槽缓存复用）。
+// Python: skill_retrieval_toolkit_for_context (tools.py:380-413)
+func SkillToolkitForContext(view *buildctx.SwarmBuildContext) *teamtools.SkillRetrievalToolkit {
+	return skillRetrievalToolkitForContext(view)
+}
 
+// BuildSkillToolkit 白名单过滤后的技能管理工具（workspace_root 门控）。
+// Python: build_skill_toolkit (tools.py:531-543)
+func BuildSkillToolkit(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	if memberWorkspaceRoot(view) == "" {
+		return nil
+	}
+	return filterWhitelist(buildSkillToolkitTools())
+}
+
+// BuildSkillRetrieval 白名单过滤后的已安装 Skill 目录检索工具。
+// 16.4b 兑现：`swarm.skill_retrieval` 工厂桩闭合转真身 + V-6 skill 类绑定
+// （skill_index 工具装配期身份锚点 = discovery.ToolEntry.ToolID）。
+// Python: build_skill_retrieval (tools.py:545-563)
+func BuildSkillRetrieval(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	// Python: SkillRetrievalInput.resolve(params, ctx)——无 params 键纯 context
+	// 消费，Go 侧保留步骤序。
+	if !isSkillRetrievalEnabled(view.Config) {
+		logger.Info(logger.ComponentAgentServer).Msg("[swarm.skill_retrieval] skipped: disabled")
+		return nil
+	}
+	// Python: try: return _filter_whitelist(list(...get_tools())) except: warn+[]
+	toolkit := skillRetrievalToolkitForContext(view)
+	if toolkit == nil {
+		return nil
+	}
+	return filterWhitelist(teamtools.ToolkitTools(toolkit))
+}
+
+// BuildUserTodos 白名单过滤后的用户 todo 工具。
+// Python: build_user_todos (tools.py:565-572)
+func BuildUserTodos(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	_ = view
+	return filterWhitelist(buildUserTodoTools())
+}
+
+// BuildVideoTools 白名单过滤后的视频工具。
+// Python: build_video_tools (tools.py:575-582)
+func BuildVideoTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	return filterWhitelist(buildVideoTools(view))
+}
+
+// BuildImageGenTools 白名单过滤后的图片生成工具。
+// Python: build_image_gen_tools (tools.py:585-592)
+func BuildImageGenTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	return filterWhitelist(buildImageGenTools(view))
+}
+
+// BuildVideoGenTools 白名单过滤后的视频生成工具。
+// Python: build_video_gen_tools (tools.py:595-602)
+func BuildVideoGenTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	return filterWhitelist(buildVideoGenTools(view))
+}
+
+// BuildVisualGenTools 白名单过滤后的视觉生成工具。
+// Python: build_visual_gen_tools (tools.py:605-612)
+func BuildVisualGenTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	return filterWhitelist(buildVisualGenTools(view))
+}
+
+// BuildXiaoyiPhone 白名单过滤后的小艺电话工具。
+// Python: build_xiaoyi_phone (tools.py:615-622)
+func BuildXiaoyiPhone(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	return filterWhitelist(buildXiaoyiPhoneTools(view))
+}
+
+// BuildSymphonyToolkit leader 的 Symphony 工具（teammate 无工具）。
+// Python: build_symphony_toolkit (tools.py:625-632)
+func BuildSymphonyToolkit(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	return buildSymphonyTools(view)
+}
+
+// BuildA4PIntentAuthorization leader-only A4P 授权请求工具。
+// Python: build_a4p_intent_authorization (tools.py:635-642)
+func BuildA4PIntentAuthorization(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	return buildA4PIntentAuthorizationTools(view)
+}
+
+// BuildCodeExtraTools code 模式独占工具（当前 acp_chat）。
+// acp_enabled（config.acp_agents 配置）门控。
+// Python: build_code_extra_tools (tools.py:655-672)
+func BuildCodeExtraTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
+	_ = params
+	_ = view
+	// Python: acp_enabled param（default False）→ acp_chat 单工具；
+	// Go acp_chat 基座在 acp_chat 子包（10.6.24d），按 tools.py 语义
+	// 由 param acp_enabled 门控——param 烘焙点在 config_specs（swarm.acp）。
+	// acp_enabled 缺省 False，此处对齐「未配置」分支。
+	return nil
+}
+
+// VisionModelConfigParams 返回 VisionModelConfig 构造 kwargs，未配置得空 map。
+// 要求专用 models.vision 键 + yaml 应用后完整的 VISION_* env 映射
+// （与单 agent 构建同款判定）。
+// Python: vision_model_config_params (providers/tools.py:277-304)
+func VisionModelConfigParams(config map[string]any) map[string]any {
+	if !teamtools.MultimodalModelEnabled(config, "vision") ||
+		!teamtools.CompleteMultimodalModelConfigured(config, "vision") {
+		return map[string]any{}
+	}
+	teamtools.ApplyVisionModelConfigFromYAML(config)
+	apiKey := strings.TrimSpace(os.Getenv("VISION_API_KEY"))
+	baseURL := strings.TrimSpace(orEnv("VISION_BASE_URL", "VISION_API_BASE"))
+	modelName := strings.TrimSpace(orEnv("VISION_MODEL", "VISION_MODEL_NAME"))
+	if apiKey == "" || baseURL == "" || modelName == "" {
+		return map[string]any{}
+	}
+	return map[string]any{
+		"api_key":     apiKey,
+		"base_url":    baseURL,
+		"model":       modelName,
+		"max_retries": parseIntDefault(os.Getenv("VISION_MAX_RETRIES"), 3),
+	}
+}
+
+// AudioDedicatedConfigured 是否配置了完整的专用音频模型。
+// Python: audio_dedicated_configured (providers/tools.py:306-308)
+func AudioDedicatedConfigured(config map[string]any) bool {
+	return teamtools.MultimodalModelEnabled(config, "audio") &&
+		teamtools.CompleteMultimodalModelConfigured(config, "audio")
+}
+
+// AudioModelConfigParams 返回 AudioModelConfig 构造 kwargs，不完整得空 map。
+// Python: audio_model_config_params (providers/tools.py:313-355 区段)
+func AudioModelConfigParams(config map[string]any) map[string]any {
+	if !AudioDedicatedConfigured(config) {
+		return map[string]any{}
+	}
+	teamtools.ApplyAudioModelConfigFromYAML(config)
+	apiKey := strings.TrimSpace(os.Getenv("AUDIO_API_KEY"))
+	baseURL := strings.TrimSpace(orEnv("AUDIO_BASE_URL", "AUDIO_API_BASE"))
+	if apiKey == "" || baseURL == "" {
+		return map[string]any{}
+	}
+	transcriptionModel := strings.TrimSpace(orEnv("AUDIO_TRANSCRIPTION_MODEL", "AUDIO_MODEL_NAME"))
+	questionAnsweringModel := strings.TrimSpace(orEnv("AUDIO_QUESTION_ANSWERING_MODEL", "AUDIO_MODEL_NAME"))
+	configKwargs := map[string]any{
+		"api_key":                  apiKey,
+		"base_url":                 baseURL,
+		"max_retries":              parseIntDefault(os.Getenv("AUDIO_MAX_RETRIES"), 3),
+		"http_timeout":             parseIntDefault(os.Getenv("AUDIO_HTTP_TIMEOUT"), 20),
+		"max_audio_bytes":          parseIntDefault(os.Getenv("AUDIO_MAX_AUDIO_BYTES"), 25*1024*1024),
+		"transcription_model":      transcriptionModel,
+		"question_answering_model": questionAnsweringModel,
+	}
+	// ACR 三键仅在配置了 access key 时写入（Python 条件 setdefault 语义）。
+	// Python: providers/tools.py:343-354
+	acrAccessKey := strings.TrimSpace(os.Getenv("ACR_ACCESS_KEY"))
+	acrAccessSecret := strings.TrimSpace(os.Getenv("ACR_ACCESS_SECRET"))
+	acrBaseURL := strings.TrimSpace(os.Getenv("ACR_BASE_URL"))
+	if acrAccessKey != "" {
+		configKwargs["acr_access_key"] = acrAccessKey
+	}
+	if acrAccessSecret != "" {
+		configKwargs["acr_access_secret"] = acrAccessSecret
+	}
+	if acrBaseURL != "" {
+		configKwargs["acr_base_url"] = acrBaseURL
+	}
+	return configKwargs
+}
+
+// RegisterToolProviders 注册 tools 全部 tool provider。
+// 清单顺序按 tools.py @harness_element(kind=TOOL) 声明序。
+// Python: tools.py 全部 @harness_element(kind=TOOL) 段。
+func RegisterToolProviders() {
+	hschema.RegisterToolProvider(constSkillToolkit, toolProviderAdapter(BuildSkillToolkit))
+	hschema.RegisterToolProvider(constSkillRetrieval, toolProviderAdapter(BuildSkillRetrieval))
+	hschema.RegisterToolProvider(constUserTodos, toolProviderAdapter(BuildUserTodos))
+	hschema.RegisterToolProvider(constVideo, toolProviderAdapter(BuildVideoTools))
+	hschema.RegisterToolProvider(constImageGen, toolProviderAdapter(BuildImageGenTools))
+	hschema.RegisterToolProvider(constVideoGen, toolProviderAdapter(BuildVideoGenTools))
+	hschema.RegisterToolProvider(constVisualGen, toolProviderAdapter(BuildVisualGenTools))
+	hschema.RegisterToolProvider(constXiaoyiPhone, toolProviderAdapter(BuildXiaoyiPhone))
+	hschema.RegisterToolProvider(constSymphonyToolkit, toolProviderAdapter(BuildSymphonyToolkit))
+	hschema.RegisterToolProvider(constA4PIntentAuthorization, toolProviderAdapter(BuildA4PIntentAuthorization))
+	hschema.RegisterToolProvider(constCodeExtraTools, toolProviderAdapter(BuildCodeExtraTools))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // filterWhitelist 只保留 card.Name 在 swarm TOOL_WHITELIST 里的工具。
 // 白名单单源：team 包 toolWhitelist（runtime_inheritance.go:106，对齐
 // Python TOOL_WHITELIST L81-126）——经 toolWhitelistNames() 导出访问。
@@ -252,15 +447,6 @@ func buildA4PIntentAuthorizationTools(view *buildctx.SwarmBuildContext) []tool.T
 	return nil
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// SkillToolkitForContext 成员运行时共享的 skill_index 与提示 rail 共用体。
-// 16.4b 兑现：基座 SkillRetrievalToolkit 真身装配（context 槽缓存复用）。
-// Python: skill_retrieval_toolkit_for_context (tools.py:380-413)
-func SkillToolkitForContext(view *buildctx.SwarmBuildContext) *teamtools.SkillRetrievalToolkit {
-	return skillRetrievalToolkitForContext(view)
-}
-
 // skillRetrievalToolkitForContext 返回成员运行时共享体（context 缓存复用）。
 // Python: skill_retrieval_toolkit_for_context (tools.py:380-413)
 func skillRetrievalToolkitForContext(view *buildctx.SwarmBuildContext) *teamtools.SkillRetrievalToolkit {
@@ -308,179 +494,6 @@ func ptrOf(s discovery16.DiscoverySettings) *discovery16.DiscoverySettings {
 	return &s
 }
 
-// BuildSkillToolkit 白名单过滤后的技能管理工具（workspace_root 门控）。
-// Python: build_skill_toolkit (tools.py:531-543)
-func BuildSkillToolkit(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	if memberWorkspaceRoot(view) == "" {
-		return nil
-	}
-	return filterWhitelist(buildSkillToolkitTools())
-}
-
-// BuildSkillRetrieval 白名单过滤后的已安装 Skill 目录检索工具。
-// 16.4b 兑现：`swarm.skill_retrieval` 工厂桩闭合转真身 + V-6 skill 类绑定
-// （skill_index 工具装配期身份锚点 = discovery.ToolEntry.ToolID）。
-// Python: build_skill_retrieval (tools.py:545-563)
-func BuildSkillRetrieval(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	// Python: SkillRetrievalInput.resolve(params, ctx)——无 params 键纯 context
-	// 消费，Go 侧保留步骤序。
-	if !isSkillRetrievalEnabled(view.Config) {
-		logger.Info(logger.ComponentAgentServer).Msg("[swarm.skill_retrieval] skipped: disabled")
-		return nil
-	}
-	// Python: try: return _filter_whitelist(list(...get_tools())) except: warn+[]
-	toolkit := skillRetrievalToolkitForContext(view)
-	if toolkit == nil {
-		return nil
-	}
-	return filterWhitelist(teamtools.ToolkitTools(toolkit))
-}
-
-// BuildUserTodos 白名单过滤后的用户 todo 工具。
-// Python: build_user_todos (tools.py:565-572)
-func BuildUserTodos(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	_ = view
-	return filterWhitelist(buildUserTodoTools())
-}
-
-// BuildVideoTools 白名单过滤后的视频工具。
-// Python: build_video_tools (tools.py:575-582)
-func BuildVideoTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	return filterWhitelist(buildVideoTools(view))
-}
-
-// BuildImageGenTools 白名单过滤后的图片生成工具。
-// Python: build_image_gen_tools (tools.py:585-592)
-func BuildImageGenTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	return filterWhitelist(buildImageGenTools(view))
-}
-
-// BuildVideoGenTools 白名单过滤后的视频生成工具。
-// Python: build_video_gen_tools (tools.py:595-602)
-func BuildVideoGenTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	return filterWhitelist(buildVideoGenTools(view))
-}
-
-// BuildVisualGenTools 白名单过滤后的视觉生成工具。
-// Python: build_visual_gen_tools (tools.py:605-612)
-func BuildVisualGenTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	return filterWhitelist(buildVisualGenTools(view))
-}
-
-// BuildXiaoyiPhone 白名单过滤后的小艺电话工具。
-// Python: build_xiaoyi_phone (tools.py:615-622)
-func BuildXiaoyiPhone(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	return filterWhitelist(buildXiaoyiPhoneTools(view))
-}
-
-// BuildSymphonyToolkit leader 的 Symphony 工具（teammate 无工具）。
-// Python: build_symphony_toolkit (tools.py:625-632)
-func BuildSymphonyToolkit(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	return buildSymphonyTools(view)
-}
-
-// BuildA4PIntentAuthorization leader-only A4P 授权请求工具。
-// Python: build_a4p_intent_authorization (tools.py:635-642)
-func BuildA4PIntentAuthorization(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	return buildA4PIntentAuthorizationTools(view)
-}
-
-// BuildCodeExtraTools code 模式独占工具（当前 acp_chat）。
-// acp_enabled（config.acp_agents 配置）门控。
-// Python: build_code_extra_tools (tools.py:655-672)
-func BuildCodeExtraTools(params map[string]any, view *buildctx.SwarmBuildContext) []tool.Tool {
-	_ = params
-	_ = view
-	// Python: acp_enabled param（default False）→ acp_chat 单工具；
-	// Go acp_chat 基座在 acp_chat 子包（10.6.24d），按 tools.py 语义
-	// 由 param acp_enabled 门控——param 烘焙点在 config_specs（swarm.acp）。
-	// acp_enabled 缺省 False，此处对齐「未配置」分支。
-	return nil
-}
-
-// ──────────────────────────── 导出函数（多模态参数段，自 providers_tools.go 迁入） ────────────────────────────
-
-// VisionModelConfigParams 返回 VisionModelConfig 构造 kwargs，未配置得空 map。
-// 要求专用 models.vision 键 + yaml 应用后完整的 VISION_* env 映射
-// （与单 agent 构建同款判定）。
-// Python: vision_model_config_params (providers/tools.py:277-304)
-func VisionModelConfigParams(config map[string]any) map[string]any {
-	if !teamtools.MultimodalModelEnabled(config, "vision") ||
-		!teamtools.CompleteMultimodalModelConfigured(config, "vision") {
-		return map[string]any{}
-	}
-	teamtools.ApplyVisionModelConfigFromYAML(config)
-	apiKey := strings.TrimSpace(os.Getenv("VISION_API_KEY"))
-	baseURL := strings.TrimSpace(orEnv("VISION_BASE_URL", "VISION_API_BASE"))
-	modelName := strings.TrimSpace(orEnv("VISION_MODEL", "VISION_MODEL_NAME"))
-	if apiKey == "" || baseURL == "" || modelName == "" {
-		return map[string]any{}
-	}
-	return map[string]any{
-		"api_key":     apiKey,
-		"base_url":    baseURL,
-		"model":       modelName,
-		"max_retries": parseIntDefault(os.Getenv("VISION_MAX_RETRIES"), 3),
-	}
-}
-
-// AudioDedicatedConfigured 是否配置了完整的专用音频模型。
-// Python: audio_dedicated_configured (providers/tools.py:306-308)
-func AudioDedicatedConfigured(config map[string]any) bool {
-	return teamtools.MultimodalModelEnabled(config, "audio") &&
-		teamtools.CompleteMultimodalModelConfigured(config, "audio")
-}
-
-// AudioModelConfigParams 返回 AudioModelConfig 构造 kwargs，不完整得空 map。
-// Python: audio_model_config_params (providers/tools.py:313-355 区段)
-func AudioModelConfigParams(config map[string]any) map[string]any {
-	if !AudioDedicatedConfigured(config) {
-		return map[string]any{}
-	}
-	teamtools.ApplyAudioModelConfigFromYAML(config)
-	apiKey := strings.TrimSpace(os.Getenv("AUDIO_API_KEY"))
-	baseURL := strings.TrimSpace(orEnv("AUDIO_BASE_URL", "AUDIO_API_BASE"))
-	if apiKey == "" || baseURL == "" {
-		return map[string]any{}
-	}
-	transcriptionModel := strings.TrimSpace(orEnv("AUDIO_TRANSCRIPTION_MODEL", "AUDIO_MODEL_NAME"))
-	questionAnsweringModel := strings.TrimSpace(orEnv("AUDIO_QUESTION_ANSWERING_MODEL", "AUDIO_MODEL_NAME"))
-	configKwargs := map[string]any{
-		"api_key":                  apiKey,
-		"base_url":                 baseURL,
-		"max_retries":              parseIntDefault(os.Getenv("AUDIO_MAX_RETRIES"), 3),
-		"http_timeout":             parseIntDefault(os.Getenv("AUDIO_HTTP_TIMEOUT"), 20),
-		"max_audio_bytes":          parseIntDefault(os.Getenv("AUDIO_MAX_AUDIO_BYTES"), 25*1024*1024),
-		"transcription_model":      transcriptionModel,
-		"question_answering_model": questionAnsweringModel,
-	}
-	// ACR 三键仅在配置了 access key 时写入（Python 条件 setdefault 语义）。
-	// Python: providers/tools.py:343-354
-	acrAccessKey := strings.TrimSpace(os.Getenv("ACR_ACCESS_KEY"))
-	acrAccessSecret := strings.TrimSpace(os.Getenv("ACR_ACCESS_SECRET"))
-	acrBaseURL := strings.TrimSpace(os.Getenv("ACR_BASE_URL"))
-	if acrAccessKey != "" {
-		configKwargs["acr_access_key"] = acrAccessKey
-	}
-	if acrAccessSecret != "" {
-		configKwargs["acr_access_secret"] = acrAccessSecret
-	}
-	if acrBaseURL != "" {
-		configKwargs["acr_base_url"] = acrBaseURL
-	}
-	return configKwargs
-}
-
 // parseIntDefault 宽松整数解析。
 // Python: _parse_int (providers/tools.py:261-263)
 func parseIntDefault(value string, defaultVal int) int {
@@ -498,23 +511,4 @@ func orEnv(primary, fallback string) string {
 		return v
 	}
 	return os.Getenv(fallback)
-}
-
-// ──────────────────────────── 导出函数（注册） ────────────────────────────
-
-// RegisterToolProviders 注册 tools 全部 tool provider。
-// 清单顺序按 tools.py @harness_element(kind=TOOL) 声明序。
-// Python: tools.py 全部 @harness_element(kind=TOOL) 段。
-func RegisterToolProviders() {
-	hschema.RegisterToolProvider(constSkillToolkit, toolProviderAdapter(BuildSkillToolkit))
-	hschema.RegisterToolProvider(constSkillRetrieval, toolProviderAdapter(BuildSkillRetrieval))
-	hschema.RegisterToolProvider(constUserTodos, toolProviderAdapter(BuildUserTodos))
-	hschema.RegisterToolProvider(constVideo, toolProviderAdapter(BuildVideoTools))
-	hschema.RegisterToolProvider(constImageGen, toolProviderAdapter(BuildImageGenTools))
-	hschema.RegisterToolProvider(constVideoGen, toolProviderAdapter(BuildVideoGenTools))
-	hschema.RegisterToolProvider(constVisualGen, toolProviderAdapter(BuildVisualGenTools))
-	hschema.RegisterToolProvider(constXiaoyiPhone, toolProviderAdapter(BuildXiaoyiPhone))
-	hschema.RegisterToolProvider(constSymphonyToolkit, toolProviderAdapter(BuildSymphonyToolkit))
-	hschema.RegisterToolProvider(constA4PIntentAuthorization, toolProviderAdapter(BuildA4PIntentAuthorization))
-	hschema.RegisterToolProvider(constCodeExtraTools, toolProviderAdapter(BuildCodeExtraTools))
 }

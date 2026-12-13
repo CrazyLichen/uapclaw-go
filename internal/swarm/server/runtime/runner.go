@@ -18,10 +18,6 @@ import (
 	"sync"
 )
 
-const logComponentRunner = logger.ComponentAgentServer
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DiagnosisRunner 诊断模式 runner（31.10 三单元之一：协议适配 + 恢复执行 +
 // 流式聚合；只懂帧/协议，不懂诊断业务语义——语义判定收 state 包纯函数）。
 // 消费 workflow 原始 chunk 流不经 adapter；产出经 sink 缝（server 侧适配注入
@@ -75,8 +71,10 @@ type emittedEvent struct {
 	Payload map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentRunner = logger.ComponentAgentServer
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDiagnosisRunner 构造 runner（assemble：图实例工厂；sink：下行发送缝）。
 func NewDiagnosisRunner(assemble func() (WorkflowInvoker, error), sink EventSink) *DiagnosisRunner {
 	return &DiagnosisRunner{assemble: assemble, sink: sink, sessions: map[string]interfaces.SessionFacade{}}
@@ -160,7 +158,6 @@ func (r *DiagnosisRunner) HandleSend(ctx context.Context, requestID, channelID, 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // pendingComponentID 挂起组件 ID 提取（nil 安全）。
 func pendingComponentID(p *diagstate.DiagnosisPendingState) string {
 	if p == nil {

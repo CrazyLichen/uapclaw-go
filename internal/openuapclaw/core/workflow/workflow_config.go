@@ -28,10 +28,14 @@ type WorkflowConfig = workflowconfig.WorkflowConfig
 
 // WorkflowConfigOption / NodeSpecOption 选项函数（叶包别名锚点）。
 type WorkflowConfigOption = workflowconfig.WorkflowConfigOption
+
 type NodeSpecOption = workflowconfig.NodeSpecOption
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 叶包内部助手（仅叶包内可见，此处不需要）。
+var _ = workflowconfig.NewWorkflowSpec
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewExceptionConfig 叶包构造薄封装。
 func NewExceptionConfig() *ExceptionConfig { return workflowconfig.NewExceptionConfig() }
 
@@ -52,10 +56,9 @@ func NewWorkflowConfig(card *WorkflowCard, opts ...WorkflowConfigOption) (*Workf
 func WithWorkflowSpec(spec *WorkflowSpec) WorkflowConfigOption {
 	return workflowconfig.WithWorkflowSpec(spec)
 }
+
 func WithMaxNestingDepth(depth int) WorkflowConfigOption {
 	return workflowconfig.WithMaxNestingDepth(depth)
 }
-func WithMaxRetries(n int) NodeSpecOption { return workflowconfig.WithMaxRetries(n) }
 
-// 叶包内部助手（仅叶包内可见，此处不需要）。
-var _ = workflowconfig.NewWorkflowSpec
+func WithMaxRetries(n int) NodeSpecOption { return workflowconfig.WithMaxRetries(n) }

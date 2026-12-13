@@ -64,8 +64,15 @@ type ProgressiveToolRail struct {
 	attachmentManager *prompts.Manager
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ToolInstanceObserver 工具实例装配后的观察回调。
+//
+// 供权限层登记「装配期实际使用的工具实例类型」，避免 agentcore/harness/rails
+// 反向依赖 swarm 层的 permissions 包（会形成循环依赖）。
+// 权限层在 init 阶段调用 SetToolInstanceObserver 注入。
+type ToolInstanceObserver func(toolName string, instance tool.Tool)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// progressiveToolRailPriority Rail 优先级
 	progressiveToolRailPriority = 90
@@ -104,15 +111,7 @@ const (
 	progressiveDiscoveryProperty = "progressive_discovery"
 )
 
-// ToolInstanceObserver 工具实例装配后的观察回调。
-//
-// 供权限层登记「装配期实际使用的工具实例类型」，避免 agentcore/harness/rails
-// 反向依赖 swarm 层的 permissions 包（会形成循环依赖）。
-// 权限层在 init 阶段调用 SetToolInstanceObserver 注入。
-type ToolInstanceObserver func(toolName string, instance tool.Tool)
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// toolInstanceObserver 工具实例装配后的观察回调（可为 nil）
 	toolInstanceObserverMu sync.RWMutex
@@ -123,7 +122,6 @@ var (
 var _ agentinterfaces.AgentRail = (*ProgressiveToolRail)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewProgressiveToolRail 创建 ProgressiveToolRail 实例。
 // Python: ProgressiveToolRail.__init__(config)
 func NewProgressiveToolRail(config *schema.DeepAgentConfig) *ProgressiveToolRail {
@@ -151,6 +149,7 @@ func SetToolInstanceObserver(observer ToolInstanceObserver) {
 	toolInstanceObserver = observer
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // notifyToolInstances 通知观察者工具实例已装配。
 func notifyToolInstances(tools ...tool.Tool) {
 	toolInstanceObserverMu.RLock()

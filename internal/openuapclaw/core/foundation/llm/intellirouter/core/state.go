@@ -9,18 +9,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 最大历史记录数 ← core/state.py:27-29
-const (
-	// MaxLatencyHistory 延迟历史上限
-	MaxLatencyHistory = 10
-	// MaxTokensHistory token 历史上限
-	MaxTokensHistory = 10
-	// MaxRPMHistory RPM 历史上限（1 分钟）
-	MaxRPMHistory = 60
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // LatencyRecord 延迟记录。← core/state.py:32 LatencyRecord
 type LatencyRecord struct {
 	// Latency 请求延迟（秒）
@@ -74,11 +62,60 @@ type RPMTracker struct {
 	Requests []RPMRecord
 }
 
+// LocalRouterState 本地路由状态 - 纯内存。← core/state.py:89 LocalRouterState
+//
+// 并发对齐：Python 用 threading.RLock（可重入，GetAvailableDeployments 持锁内
+// 调 reset_deployment）。Go sync.Mutex 不可重入，因此拆分 resetDeploymentLocked
+// 内部变体，公共入口持锁、内部变体在已持锁路径复用——语义等价。
+// 23.4b 错误翻译层契约：DeploymentStatuses/ConsecutiveFailures/CooldownUntil
+// 三个 map 必须导出（对应 py deployment_status/consecutive_failures/cooldown_until）。
+type LocalRouterState struct {
+	// DeploymentStatuses 部署状态 ← py:105
+	DeploymentStatuses map[string]DeploymentStatus
+	// ConsecutiveFailures 连续失败次数 ← py:106
+	ConsecutiveFailures map[string]int
+	// CooldownUntil 冷却时间戳 ← py:107（nil = 未在冷却）
+	CooldownUntil map[string]*float64
+
+	// Latencies 延迟历史 ← py:110
+	Latencies map[string][]LatencyRecord
+
+	// TotalTokens 总 token 数 ← py:113
+	TotalTokens map[string]int
+	// TotalRequests 总请求数 ← py:114
+	TotalRequests map[string]int
+	// HealthStates 健康状态 ← py:115
+	HealthStates map[string]bool
+
+	// TokenUsage Token 使用记录 ← py:118
+	TokenUsage map[string]*TokenUsage
+	// RPMTrackers RPM 追踪器 ← py:119
+	RPMTrackers map[string]*RPMTracker
+
+	// SessionDeploymentMap session 亲和映射（session_id → deployment_id）← py:122
+	SessionDeploymentMap map[string]string
+	// SessionTimestamps session 最近使用时间 ← py:123
+	SessionTimestamps map[string]float64
+
+	mu sync.Mutex
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 最大历史记录数 ← core/state.py:27-29
+const (
+	// MaxLatencyHistory 延迟历史上限
+	MaxLatencyHistory = 10
+	// MaxTokensHistory token 历史上限
+	MaxTokensHistory = 10
+	// MaxRPMHistory RPM 历史上限（1 分钟）
+	MaxRPMHistory = 60
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // nowFn 时间源（包级可注入，测试推时钟替代真实 sleep；生产默认 realNow）。
 var nowFn = realNow
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SetNowSource 注入时间源（仅测试使用；生产代码不得调用）。
 func SetNowSource(fn func() float64) func() float64 {
 	prev := nowFn
@@ -128,46 +165,6 @@ func (t *RPMTracker) UtilizationRatio() float64 {
 	}
 	return float64(t.CurrentRPM()) / float64(t.RPMLimit)
 }
-
-// LocalRouterState 本地路由状态 - 纯内存。← core/state.py:89 LocalRouterState
-//
-// 并发对齐：Python 用 threading.RLock（可重入，GetAvailableDeployments 持锁内
-// 调 reset_deployment）。Go sync.Mutex 不可重入，因此拆分 resetDeploymentLocked
-// 内部变体，公共入口持锁、内部变体在已持锁路径复用——语义等价。
-// 23.4b 错误翻译层契约：DeploymentStatuses/ConsecutiveFailures/CooldownUntil
-// 三个 map 必须导出（对应 py deployment_status/consecutive_failures/cooldown_until）。
-type LocalRouterState struct {
-	// DeploymentStatuses 部署状态 ← py:105
-	DeploymentStatuses map[string]DeploymentStatus
-	// ConsecutiveFailures 连续失败次数 ← py:106
-	ConsecutiveFailures map[string]int
-	// CooldownUntil 冷却时间戳 ← py:107（nil = 未在冷却）
-	CooldownUntil map[string]*float64
-
-	// Latencies 延迟历史 ← py:110
-	Latencies map[string][]LatencyRecord
-
-	// TotalTokens 总 token 数 ← py:113
-	TotalTokens map[string]int
-	// TotalRequests 总请求数 ← py:114
-	TotalRequests map[string]int
-	// HealthStates 健康状态 ← py:115
-	HealthStates map[string]bool
-
-	// TokenUsage Token 使用记录 ← py:118
-	TokenUsage map[string]*TokenUsage
-	// RPMTrackers RPM 追踪器 ← py:119
-	RPMTrackers map[string]*RPMTracker
-
-	// SessionDeploymentMap session 亲和映射（session_id → deployment_id）← py:122
-	SessionDeploymentMap map[string]string
-	// SessionTimestamps session 最近使用时间 ← py:123
-	SessionTimestamps map[string]float64
-
-	mu sync.Mutex
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewLocalRouterState 构造本地路由状态。← py:89-124 + __post_init__(:126 RLock)
 func NewLocalRouterState() *LocalRouterState {
@@ -685,6 +682,7 @@ func (s *LocalRouterState) removeFromRegistries(deploymentID string) {
 	delete(s.RPMTrackers, deploymentID)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // realNow 生产时间源：秒精度，对齐 Python time.time()。
 func realNow() float64 {
 	return float64(time.Now().UnixMilli()) / 1000

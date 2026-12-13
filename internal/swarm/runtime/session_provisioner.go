@@ -145,8 +145,6 @@ type SessionOps interface {
 	HistoryExists(sessionID string) bool
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // provisionOwnerToken 租约归属凭据。
 // 用带字段的结构体而非 struct{}：Go 对零大小对象会复用地址，
 // 两个 provisioner 的 &struct{}{} 可能相等，无法区分归属。
@@ -449,24 +447,6 @@ type PreparedSessionProvision struct {
 	state SessionProvisionState
 }
 
-// CreateResultOf 替代 `lease.Result().(SessionCreateResult)` 的直接断言：
-// 断言失败时返回 error 而不是零值结构体（handler 里的 `x, _ :=` 会静默拿到
-// 空 SessionID，排查成本极高）。switch/fork 在提交后直接用值断言并显式处理
-// 失败，故不再需要独立访问器。
-
-// CreateResultOf 从 create 租约取结果，类型不符返回错误。
-func CreateResultOf(lease *PreparedSessionProvision) (SessionCreateResult, error) {
-	if lease == nil {
-		return SessionCreateResult{}, errors.New("session provision lease is nil")
-	}
-	typed, ok := lease.Result().(SessionCreateResult)
-	if !ok {
-		return SessionCreateResult{}, fmt.Errorf(
-			"session provision result is %T, want SessionCreateResult", lease.Result())
-	}
-	return typed, nil
-}
-
 // ProvisionerDeps provisioner 构造依赖。
 // spec §3 D4/D5/D6：全部依赖以字段注入，接口与上游调用点一一对应。
 type ProvisionerDeps struct {
@@ -585,9 +565,6 @@ type provisionerExtra struct {
 	SessionTeamName func(sessionID string) string
 }
 
-// teamManagerProviderFn 团队管理器获取函数。
-type teamManagerProviderFn func(channelID string) TeamSwitchPreparer
-
 // projectBinding 项目绑定解析结果。
 type projectBinding struct {
 	// ProjectID 项目标识
@@ -632,12 +609,582 @@ type recentDeleteEntry[T any] struct {
 	value T
 }
 
+// DeleteSessionOptions 删除会话的调用参数。
+// Python: RuntimeSessionProvisioner.delete_session 关键字参数
+// QuiesceSession / DisposeSession 由 AgentRuntime 传入（Go 用闭包，等价上游 Callable）。
+type DeleteSessionOptions struct {
+	// ChannelID 渠道标识
+	ChannelID string
+	// SessionID 会话标识
+	SessionID string
+	// QuiesceSession 静默会话执行（关闭准入 + 等执行停下）
+	QuiesceSession func(ctx context.Context, channelID, sessionID string) error
+	// DisposeSession 释放会话内存运行时
+	DisposeSession func(ctx context.Context, channelID, sessionID string) error
+}
+
+// ──────────────────────────── 导出函数（删除） ────────────────────────────
+
+// DeleteSession 通过共享 Runtime 边界删除一个持久会话。
+// Python: RuntimeSessionProvisioner.delete_session（L1444-1465）
+// 七阶段事务见 spec §6；destructive_started 是回滚的唯一分界。
+func (p *RuntimeSessionProvisioner) DeleteSession(
+	ctx context.Context,
+	opts DeleteSessionOptions,
+) (sessionpkg.SessionDeleteResult, error) {
+	target := trimSpaces(opts.SessionID)
+	if target == "" {
+		return sessionpkg.SessionDeleteResultFailure(target, "BAD_REQUEST",
+			"session_id is required"), nil
+	}
+	lock := sessionpkg.SessionDeleteLock(target)
+	lock.Lock()
+	defer lock.Unlock()
+	return p.deleteSessionLocked(ctx, opts, target), nil
+}
+
+// DeleteTeam 排他地通过 Runtime 业务边界删除一个团队。
+// Python: RuntimeSessionProvisioner.delete_team（L1775-1878）
+func (p *RuntimeSessionProvisioner) DeleteTeam(
+	ctx context.Context,
+	teamName, channelID string,
+) (sessionpkg.TeamDeleteResult, error) {
+	target := trimSpaces(teamName)
+	if target == "" {
+		return sessionpkg.TeamDeleteResult{OK: false, ErrorCode: "BAD_REQUEST",
+			ErrorMessage: "team_name is required"}, nil
+	}
+	lock := sessionpkg.TeamDeleteLock(target)
+	lock.Lock()
+	defer lock.Unlock()
+	return p.deleteTeamLocked(ctx, target, channelID), nil
+}
+
+// ──────────────────────────── 非导出函数（删除事务） ────────────────────────────
+
+// deleteSessionLocked 持锁执行删除事务（七阶段）。
+// Python: RuntimeSessionProvisioner._delete_session_locked（L1467-1773）
+// 阶段顺序（spec §6.1）：
+//
+//	① participant.BeforeDelete
+//	② trajectory.Begin
+//	③ lifecycle.Begin
+//	④ quiesce（team: QuiesceForDelete；agent: QuiesceSession）
+//	⑤ participant.ReleaseResources         ← destructive_started 在此之后置 true
+//	⑥ dispose（team: DisposeAfterResourceRelease；agent: DisposeSession + Runner.Release）
+//	⑦ rmtree → commit 观察者 → commit_session_delete
+func (p *RuntimeSessionProvisioner) deleteSessionLocked(
+	ctx context.Context,
+	opts DeleteSessionOptions,
+	target string,
+) sessionpkg.SessionDeleteResult {
+	// 会话目录解析
+	sessionDir := ""
+	dirExists := false
+	if p.extra.ResolveSessionDir != nil {
+		sessionDir, dirExists = p.extra.ResolveSessionDir(target)
+	}
+	recovering := false
+	if p.LifecycleJournal != nil {
+		recovering = p.LifecycleJournal.RecoveringDelete(target)
+	}
+	p.mu.Lock()
+	_, commitPending := p.pendingDeleteMeta[target]
+	p.mu.Unlock()
+
+	if !dirExists && !recovering && !commitPending {
+		if cached, ok := p.completedDeletes.get(target); ok {
+			return cached
+		}
+		return sessionpkg.SessionDeleteResultFailure(target, "NOT_FOUND", "session not found")
+	}
+
+	// metadata 读取会话元数据
+	var metadata map[string]any
+	if p.extra.SessionOps != nil {
+		metadata = p.extra.SessionOps.GetSessionMetadata(target)
+	}
+	if metadata == nil {
+		p.mu.Lock()
+		metadata = p.pendingDeleteMeta[target]
+		p.mu.Unlock()
+	}
+	isTeamSession := false
+	if mode, _ := metadata["mode"].(string); mode != "" {
+		_, isTeamSession = p.resolveSwitchMode(mode, false)
+	}
+	teamName, _ := metadata["team_name"].(string)
+	channelID, _ := metadata["channel_id"].(string)
+	if channelID == "" {
+		channelID = opts.ChannelID
+	}
+	descriptor := sessionpkg.SessionDescriptor{
+		SessionID:  target,
+		ChannelID:  firstNonEmpty(channelID, "default"),
+		Mode:       stringOr(metadata["mode"], "agent.plan"),
+		WorkMode:   stringOr(metadata["work_mode"], "work"),
+		ProjectID:  stringOr(metadata["project_id"], ""),
+		ProjectDir: stringOr(metadata["project_dir"], ""),
+		UserID:     stringOr(metadata["user_id"], ""),
+	}
+	deleteTarget := sessionpkg.SessionLifecycleTarget{
+		Descriptor: descriptor,
+		Kind:       sessionKindOf(isTeamSession),
+		TeamName:   teamName,
+	}
+	result := sessionpkg.SessionDeleteResult{
+		OK: true, SessionID: target, ChannelID: channelID,
+		IsTeam: isTeamSession, TeamName: teamName,
+	}
+
+	// ① participant.BeforeDelete 删除前回调
+	participants := p.participants.SnapshotDelete()
+	entered := make([]sessionpkg.SessionDeleteParticipant, 0, len(participants))
+	for _, participant := range participants {
+		entered = append(entered, participant)
+		if beforeErr := participant.BeforeDelete(ctx, deleteTarget); beforeErr != nil {
+			logger.Warn(logComponent).Err(beforeErr).Str("session_id", target).
+				Msg("Runtime delete participant before_delete failed")
+		}
+	}
+
+	// 依赖检查（checkpoint）
+	if p.CheckpointEnsure != nil {
+		if cpErr := p.CheckpointEnsure(ctx); cpErr != nil {
+			return sessionpkg.SessionDeleteResultFailure(target, "CHECKPOINT_UNAVAILABLE",
+				"persistent checkpointer is unavailable")
+		}
+	}
+
+	var (
+		trajectoryPrepared bool
+		lifecyclePrepared  bool
+		destructiveStarted bool
+		deleted            bool
+	)
+	lifecycle := p.pickDeleteLifecycle(target)
+
+	// ② ③ 准备
+	if p.TrajectoryHook != nil {
+		if beginErr := p.TrajectoryHook.BeginSessionDelete(ctx, target); beginErr != nil {
+			p.abortDelete(ctx, result, false, false, lifecycle, false)
+			p.notifyDeleteFailed(ctx, entered, deleteTarget, false)
+			return sessionpkg.SessionDeleteResultFailure(target, "DELETE_FAILED",
+				"session runtime cleanup failed")
+		}
+		trajectoryPrepared = true
+	}
+	if prepErr := p.prepareDeleteLifecycle(target, lifecycle); prepErr == nil && lifecycle != nil {
+		lifecyclePrepared = true
+	}
+
+	// ④ ⑥ 分流
+	switch {
+	case !dirExists && (recovering || commitPending):
+		deleted = true
+	case isTeamSession:
+		outcome, ok := p.deleteTeamSessionPhase(ctx, opts, target, result,
+			deleteTarget, entered, &destructiveStarted)
+		if !ok {
+			p.abortDelete(ctx, result, trajectoryPrepared, lifecyclePrepared, lifecycle,
+				destructiveStarted)
+			p.notifyDeleteFailed(ctx, entered, deleteTarget, destructiveStarted)
+			return outcome
+		}
+		deleted = outcome.Deleted
+	default:
+		outcome, ok := p.deleteAgentSessionPhase(ctx, opts, target, result,
+			deleteTarget, entered, &destructiveStarted)
+		if !ok {
+			p.abortDelete(ctx, result, trajectoryPrepared, lifecyclePrepared, lifecycle,
+				destructiveStarted)
+			p.notifyDeleteFailed(ctx, entered, deleteTarget, destructiveStarted)
+			return outcome
+		}
+		deleted = outcome.Deleted
+	}
+
+	if !deleted {
+		p.abortDelete(ctx, result, trajectoryPrepared, lifecyclePrepared, lifecycle, destructiveStarted)
+		p.notifyDeleteFailed(ctx, entered, deleteTarget, destructiveStarted)
+		return cleanupFailedResult(result, destructiveStarted)
+	}
+	// ⑦ rmtree 删除会话目录
+	if dirExists && p.extra.RemoveSessionDir != nil {
+		if rmErr := p.extra.RemoveSessionDir(sessionDir); rmErr != nil {
+			p.abortDelete(ctx, result, trajectoryPrepared, lifecyclePrepared, lifecycle,
+				destructiveStarted)
+			p.notifyDeleteFailed(ctx, entered, deleteTarget, destructiveStarted)
+			return cleanupFailedResult(result, destructiveStarted)
+		}
+	}
+	if recovering && p.LifecycleJournal != nil {
+		_ = p.LifecycleJournal.MarkCleanup(target)
+	}
+
+	// 提交观察者
+	p.mu.Lock()
+	p.pendingDeleteMeta[target] = metadata
+	p.mu.Unlock()
+	committed := sessionpkg.SessionDeleteResult{
+		OK: true, SessionID: result.SessionID, ChannelID: result.ChannelID,
+		IsTeam: result.IsTeam, TeamName: result.TeamName, Deleted: true,
+	}
+	if commitErr := p.commitDeleteObservers(ctx, committed, trajectoryPrepared,
+		lifecyclePrepared, lifecycle); commitErr != nil {
+		p.notifyDeleteFailed(ctx, entered, deleteTarget, true)
+		return sessionpkg.SessionDeleteResult{
+			OK: false, SessionID: target, ChannelID: result.ChannelID,
+			IsTeam: result.IsTeam, TeamName: result.TeamName,
+			Deleted: true, RecoveryRequired: true,
+			ErrorCode:    "DELETE_COMMIT_PENDING",
+			ErrorMessage: "session was deleted but commit is pending",
+		}
+	}
+	p.commitSessionDelete(committed)
+	if p.TeamExecutionController != nil && isTeamSession {
+		p.TeamExecutionController.DeleteCommitted(deleteTarget)
+	}
+	p.notifyDeleteCommitted(ctx, entered, deleteTarget)
+	p.completedDeletes.put(target, committed)
+	p.mu.Lock()
+	delete(p.pendingDeleteMeta, target)
+	p.mu.Unlock()
+	return committed
+}
+
+// deleteAgentSessionPhase 单 agent 会话的 ④⑤⑥ 阶段。
+// Python: _delete_session_locked 中 `else` 分支（quiesce → release → dispose → Runner.release）
+// 返回 (结果, 是否继续)；ok=false 表示已失败应回滚。
+func (p *RuntimeSessionProvisioner) deleteAgentSessionPhase(
+	ctx context.Context,
+	opts DeleteSessionOptions,
+	_ string,
+	result sessionpkg.SessionDeleteResult,
+	deleteTarget sessionpkg.SessionLifecycleTarget,
+	entered []sessionpkg.SessionDeleteParticipant,
+	destructiveStarted *bool,
+) (sessionpkg.SessionDeleteResult, bool) {
+	fail := sessionpkg.SessionDeleteResultFailure(result.SessionID, "DELETE_FAILED",
+		"session runtime cleanup failed")
+	if opts.QuiesceSession == nil {
+		return fail, false
+	}
+	if quiesceErr := opts.QuiesceSession(ctx, result.ChannelID, result.SessionID); quiesceErr != nil {
+		logger.Warn(logComponent).Err(quiesceErr).Str("session_id", result.SessionID).
+			Msg("Runtime session quiesce failed")
+		return fail, false
+	}
+	p.releaseParticipants(ctx, entered, deleteTarget)
+	*destructiveStarted = true
+	if opts.DisposeSession != nil {
+		if disposeErr := opts.DisposeSession(ctx, result.ChannelID, result.SessionID); disposeErr != nil {
+			logger.Warn(logComponent).Err(disposeErr).Str("session_id", result.SessionID).
+				Msg("Runtime session dispose failed")
+			return cleanupFailedResult(result, *destructiveStarted), false
+		}
+	}
+	if p.RunnerRelease != nil {
+		if releaseErr := p.RunnerRelease(ctx, result.SessionID); releaseErr != nil {
+			logger.Warn(logComponent).Err(releaseErr).Str("session_id", result.SessionID).
+				Msg("Runtime Runner.release failed")
+			return cleanupFailedResult(result, *destructiveStarted), false
+		}
+	}
+	out := result
+	out.Deleted = true
+	return out, true
+}
+
+// deleteTeamSessionPhase 团队会话的 ④⑤⑥ 阶段。
+// Python: _delete_session_locked 中 `elif is_team_session` 分支
+// （QuiesceForDelete → release → DisposeAfterResourceRelease → _delete_team_runner）
+func (p *RuntimeSessionProvisioner) deleteTeamSessionPhase(
+	ctx context.Context,
+	_ DeleteSessionOptions,
+	_ string,
+	result sessionpkg.SessionDeleteResult,
+	deleteTarget sessionpkg.SessionLifecycleTarget,
+	entered []sessionpkg.SessionDeleteParticipant,
+	destructiveStarted *bool,
+) (sessionpkg.SessionDeleteResult, bool) {
+	fail := sessionpkg.SessionDeleteResultFailure(result.SessionID, "DELETE_FAILED",
+		"session runtime cleanup failed")
+	if p.TeamExecutionController == nil {
+		return fail, false
+	}
+	if quiesceErr := p.TeamExecutionController.QuiesceForDelete(ctx, deleteTarget,
+		"session.delete: "); quiesceErr != nil {
+		logger.Warn(logComponent).Err(quiesceErr).Str("session_id", result.SessionID).
+			Msg("Runtime team quiesce failed")
+		return fail, false
+	}
+	p.releaseParticipants(ctx, entered, deleteTarget)
+	*destructiveStarted = true
+	if disposeErr := p.TeamExecutionController.DisposeAfterResourceRelease(ctx, deleteTarget,
+		"session.delete: "); disposeErr != nil {
+		logger.Warn(logComponent).Err(disposeErr).Str("session_id", result.SessionID).
+			Msg("Runtime team dispose failed")
+		return cleanupFailedResult(result, *destructiveStarted), false
+	}
+	out := result
+	out.Deleted = p.deleteTeamRunner(ctx, result)
+	return out, true
+}
+
+// pickDeleteLifecycle 取本次事务使用的删除生命周期参与者。
+// Python: _delete_session_locked 里的
+// _prepared_session_deletes.get(target, self._delete_lifecycle)
+func (p *RuntimeSessionProvisioner) pickDeleteLifecycle(target string) SessionDeleteLifecycle {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if prepared, ok := p.preparedDeletes[target]; ok {
+		return prepared
+	}
+	return p.DeleteLifecycle
+}
+
+// prepareDeleteLifecycle 准备删除生命周期（幂等）。
+// Python: RuntimeSessionProvisioner._prepare_delete_lifecycle
+func (p *RuntimeSessionProvisioner) prepareDeleteLifecycle(target string, lifecycle SessionDeleteLifecycle) error {
+	if lifecycle == nil {
+		return nil
+	}
+	p.mu.Lock()
+	already := p.preparedDeletes[target] == lifecycle
+	p.mu.Unlock()
+	if already {
+		return nil
+	}
+	if beginErr := lifecycle.BeginSessionDelete(target); beginErr != nil {
+		return beginErr
+	}
+	if lifecycle == p.DeleteLifecycle {
+		p.mu.Lock()
+		p.preparedDeletes[target] = lifecycle
+		p.mu.Unlock()
+	}
+	return nil
+}
+
+// releaseParticipants 逐个释放参与者资源（单条失败只告警）。
+// Python: RuntimeSessionProvisioner._release_participants
+func (p *RuntimeSessionProvisioner) releaseParticipants(
+	ctx context.Context,
+	participants []sessionpkg.SessionDeleteParticipant,
+	target sessionpkg.SessionLifecycleTarget,
+) {
+	for _, participant := range participants {
+		if releaseErr := participant.ReleaseResources(ctx, target); releaseErr != nil {
+			logger.Warn(logComponent).Err(releaseErr).
+				Str("participant", participant.Name()).
+				Str("session_id", target.Descriptor.SessionID).
+				Msg("Runtime delete participant release failed")
+		}
+	}
+}
+
+// notifyDeleteFailed 逆序通知参与者删除失败。
+// Python: RuntimeSessionProvisioner._notify_delete_failed（逆序遍历）
+func (p *RuntimeSessionProvisioner) notifyDeleteFailed(
+	ctx context.Context,
+	participants []sessionpkg.SessionDeleteParticipant,
+	target sessionpkg.SessionLifecycleTarget,
+	destructiveStarted bool,
+) {
+	for i := len(participants) - 1; i >= 0; i-- {
+		participant := participants[i]
+		if failErr := participant.DeleteFailed(ctx, target, destructiveStarted); failErr != nil {
+			logger.Warn(logComponent).Err(failErr).
+				Str("participant", participant.Name()).
+				Msg("Runtime delete participant failure notification failed")
+		}
+	}
+}
+
+// notifyDeleteCommitted 顺序通知参与者删除已提交。
+// Python: RuntimeSessionProvisioner._notify_delete_committed
+func (p *RuntimeSessionProvisioner) notifyDeleteCommitted(
+	ctx context.Context,
+	participants []sessionpkg.SessionDeleteParticipant,
+	target sessionpkg.SessionLifecycleTarget,
+) {
+	for _, participant := range participants {
+		if commitErr := participant.DeleteCommitted(ctx, target); commitErr != nil {
+			logger.Warn(logComponent).Err(commitErr).
+				Str("participant", participant.Name()).
+				Msg("Runtime delete participant commit notification failed")
+		}
+	}
+}
+
+// abortDelete 回滚（destructiveStarted 之后直接返回）。
+// Python: RuntimeSessionProvisioner._abort_delete
+func (p *RuntimeSessionProvisioner) abortDelete(
+	ctx context.Context,
+	result sessionpkg.SessionDeleteResult,
+	trajectoryPrepared, lifecyclePrepared bool,
+	lifecycle SessionDeleteLifecycle,
+	destructiveStarted bool,
+) {
+	if destructiveStarted {
+		return
+	}
+	if trajectoryPrepared && p.TrajectoryHook != nil {
+		if abortErr := p.TrajectoryHook.AbortSessionDelete(ctx, result.SessionID); abortErr != nil {
+			logger.Warn(logComponent).Err(abortErr).
+				Msg("Runtime trajectory delete rollback failed")
+		}
+	}
+	if lifecyclePrepared && lifecycle != nil {
+		// 失败的产品删除仍保持阻塞并会被重试：保留其已准备的心跳围栏
+		if p.extra.DeletePending != nil && p.extra.DeletePending(result.SessionID) {
+			return
+		}
+		if abortErr := lifecycle.AbortSessionDelete(result.SessionID, result.ChannelID); abortErr != nil {
+			logger.Warn(logComponent).Err(abortErr).
+				Msg("Runtime Session delete lifecycle rollback failed")
+			return
+		}
+		p.mu.Lock()
+		if p.preparedDeletes[result.SessionID] == lifecycle {
+			delete(p.preparedDeletes, result.SessionID)
+		}
+		p.mu.Unlock()
+	}
+}
+
+// commitDeleteObservers 提交轨迹与生命周期观察者。
+// Python: RuntimeSessionProvisioner._commit_delete_observers
+func (p *RuntimeSessionProvisioner) commitDeleteObservers(
+	ctx context.Context,
+	result sessionpkg.SessionDeleteResult,
+	trajectoryPrepared, lifecyclePrepared bool,
+	lifecycle SessionDeleteLifecycle,
+) error {
+	if trajectoryPrepared && p.TrajectoryHook != nil {
+		if commitErr := p.TrajectoryHook.CommitSessionDelete(ctx, result.SessionID); commitErr != nil {
+			logger.Warn(logComponent).Err(commitErr).Msg("Runtime trajectory delete commit failed")
+			return commitErr
+		}
+	}
+	if lifecyclePrepared && lifecycle != nil {
+		if commitErr := lifecycle.CommitSessionDelete(result.SessionID); commitErr != nil {
+			logger.Warn(logComponent).Err(commitErr).
+				Msg("Runtime Session delete lifecycle commit failed")
+			return commitErr
+		}
+		p.mu.Lock()
+		if p.preparedDeletes[result.SessionID] == lifecycle {
+			delete(p.preparedDeletes, result.SessionID)
+		}
+		p.mu.Unlock()
+	}
+	return nil
+}
+
+// commitSessionDelete 提交 Runtime 侧的 Plan/缓存/绑定状态。
+// Python: RuntimeSessionProvisioner.commit_session_delete（L2133-2164）
+// 团队会话解绑失败时上游 raise（删除已提交，但绑定未解）。
+func (p *RuntimeSessionProvisioner) commitSessionDelete(result sessionpkg.SessionDeleteResult) {
+	if p.PlanController != nil {
+		p.PlanController.ResetSession(result.SessionID)
+	}
+	p.participants.ForgetTarget(result.SessionID)
+	if p.RemoveMetadataCache != nil {
+		p.RemoveMetadataCache(result.SessionID)
+	}
+	if !result.IsTeam {
+		return
+	}
+	if p.TeamBinding == nil {
+		return
+	}
+	if unbindErr := p.TeamBinding.UnbindSession(result.TeamName, result.SessionID); unbindErr != nil {
+		logger.Warn(logComponent).Err(unbindErr).
+			Str("session_id", result.SessionID).Str("team_name", result.TeamName).
+			Msg("Runtime failed to unbind deleted team session")
+	}
+}
+
+// deleteTeamRunner 删除团队会话的 Runner 侧资源。
+// Python: RuntimeSessionProvisioner._delete_team_runner
+func (p *RuntimeSessionProvisioner) deleteTeamRunner(
+	ctx context.Context,
+	result sessionpkg.SessionDeleteResult,
+) bool {
+	if p.DeleteAgentTeam == nil {
+		return false
+	}
+	if result.TeamName != "" {
+		deleted, err := p.DeleteAgentTeam(ctx, result.TeamName, []string{result.SessionID})
+		if err != nil {
+			return false
+		}
+		return deleted
+	}
+	logger.Warn(logComponent).Str("session_id", result.SessionID).
+		Msg("Runtime team Session delete fell back to Runner.release: reason=missing_team_name")
+	if p.RunnerRelease == nil {
+		return true
+	}
+	return p.RunnerRelease(ctx, result.SessionID) == nil
+}
+
+// disposeSessionAfterResourceRelease 释放会话内存运行时。
+// Python: runtime/service.py _dispose_agent_session_after_resource_release（:3424）
+//
+// 三步顺序不得调整（短路顺序即语义边界）：
+//  1. PromptForks.SessionDeleted(session_id)               清建议生成
+//  2. SubagentStopper.StopSubagentRuntimes(session_id)     停常驻子代理
+//  3. SessionCleaner.CleanupSession(session_id)            清内存运行时
+//
+// 注意第 3 步的 resetPlanState 恒为 false：删除事务还在进行，plan 状态要留到
+// commit 之后由 commitSessionDelete 重置，否则回滚时状态已丢。
+//
+// 单条失败只告警不中断（对齐上游逐步 try/except 语义），方法本身恒返回 nil。
+func (p *RuntimeSessionProvisioner) disposeSessionAfterResourceRelease(
+	ctx context.Context, channelID, sessionID string,
+) error {
+	if p.PromptForks != nil {
+		p.PromptForks.SessionDeleted(sessionID)
+	}
+	if p.SubagentStopper != nil {
+		if err := p.SubagentStopper.StopSubagentRuntimes(ctx, sessionID, "session_deleted"); err != nil {
+			logger.Warn(logComponent).Err(err).Str("session_id", sessionID).
+				Msg("Runtime session delete could not release subagents")
+		}
+	}
+	if p.SessionCleaner != nil {
+		if err := p.SessionCleaner.CleanupSession(ctx, channelID, sessionID); err != nil {
+			logger.Warn(logComponent).Err(err).Str("session_id", sessionID).
+				Msg("Runtime session delete could not clean session runtime")
+		}
+	}
+	return nil
+}
+
+// DisposeSessionAfterResourceRelease 导出给 server 侧注入 dispose 回调。
+// Python: 同一函数的对外入口（server 侧把 self._dispose_agent_session_after_resource_release 传入）
+func (p *RuntimeSessionProvisioner) DisposeSessionAfterResourceRelease(
+	ctx context.Context, channelID, sessionID string,
+) error {
+	return p.disposeSessionAfterResourceRelease(ctx, channelID, sessionID)
+}
+
 // ──────────────────────────── 枚举 ────────────────────────────
+// teamManagerProviderFn 团队管理器获取函数。
+type teamManagerProviderFn func(channelID string) TeamSwitchPreparer
 
 // SessionProvisionState 已准备操作的可观测状态。
 // Python: runtime/session_provisioner.py SessionProvisionState
 type SessionProvisionState string
 
+// SessionProvisionCommitTiming 相对"结果投递"的提交位置。
+// Python: runtime/session_provisioner.py SessionProvisionCommitTiming
+type SessionProvisionCommitTiming string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// SessionProvisionStatePrepared 已准备
 	SessionProvisionStatePrepared SessionProvisionState = "prepared"
@@ -650,10 +1197,6 @@ const (
 	// SessionProvisionStateAborted 已中止
 	SessionProvisionStateAborted SessionProvisionState = "aborted"
 )
-
-// SessionProvisionCommitTiming 相对"结果投递"的提交位置。
-// Python: runtime/session_provisioner.py SessionProvisionCommitTiming
-type SessionProvisionCommitTiming string
 
 const (
 	// SessionProvisionCommitTimingBeforeResultDelivery 结果投递前提交
@@ -697,6 +1240,28 @@ func (p *PreparedSessionProvision) State() SessionProvisionState {
 // Python: PreparedSessionProvision.commit_timing
 func (p *PreparedSessionProvision) CommitTiming() SessionProvisionCommitTiming {
 	return p.commitTiming
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// errAgentManagerUnavailable agent 管理器缺失
+	errAgentManagerUnavailable = errors.New("agent manager unavailable")
+	// errSessionOpsUnavailable 会话复制能力缺失
+	errSessionOpsUnavailable = errors.New("session ops unavailable")
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// CreateResultOf 从 create 租约取结果，类型不符返回错误。
+func CreateResultOf(lease *PreparedSessionProvision) (SessionCreateResult, error) {
+	if lease == nil {
+		return SessionCreateResult{}, errors.New("session provision lease is nil")
+	}
+	typed, ok := lease.Result().(SessionCreateResult)
+	if !ok {
+		return SessionCreateResult{}, fmt.Errorf(
+			"session provision result is %T, want SessionCreateResult", lease.Result())
+	}
+	return typed, nil
 }
 
 // NewEmptyCommitContext 构造零值提交上下文。
@@ -781,17 +1346,7 @@ func (p *RuntimeSessionProvisioner) AbortSessionProvision(lease *PreparedSession
 	return lease.abortForOwner(p.provisionOwnerToken)
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// errAgentManagerUnavailable agent 管理器缺失
-	errAgentManagerUnavailable = errors.New("agent manager unavailable")
-	// errSessionOpsUnavailable 会话复制能力缺失
-	errSessionOpsUnavailable = errors.New("session ops unavailable")
-)
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // logProvisionWarn 记一条告警日志。
 func logProvisionWarn(msg string, err error) {
 	logger.Warn(logComponent).Err(err).Msg(msg)
@@ -1807,571 +2362,6 @@ func toLowerSpaces(s string) string {
 // isSpaceByte 是否空白字节。
 func isSpaceByte(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
-}
-
-// ──────────────────────────── 结构体（删除） ────────────────────────────
-
-// DeleteSessionOptions 删除会话的调用参数。
-// Python: RuntimeSessionProvisioner.delete_session 关键字参数
-// QuiesceSession / DisposeSession 由 AgentRuntime 传入（Go 用闭包，等价上游 Callable）。
-type DeleteSessionOptions struct {
-	// ChannelID 渠道标识
-	ChannelID string
-	// SessionID 会话标识
-	SessionID string
-	// QuiesceSession 静默会话执行（关闭准入 + 等执行停下）
-	QuiesceSession func(ctx context.Context, channelID, sessionID string) error
-	// DisposeSession 释放会话内存运行时
-	DisposeSession func(ctx context.Context, channelID, sessionID string) error
-}
-
-// ──────────────────────────── 导出函数（删除） ────────────────────────────
-
-// DeleteSession 通过共享 Runtime 边界删除一个持久会话。
-// Python: RuntimeSessionProvisioner.delete_session（L1444-1465）
-// 七阶段事务见 spec §6；destructive_started 是回滚的唯一分界。
-func (p *RuntimeSessionProvisioner) DeleteSession(
-	ctx context.Context,
-	opts DeleteSessionOptions,
-) (sessionpkg.SessionDeleteResult, error) {
-	target := trimSpaces(opts.SessionID)
-	if target == "" {
-		return sessionpkg.SessionDeleteResultFailure(target, "BAD_REQUEST",
-			"session_id is required"), nil
-	}
-	lock := sessionpkg.SessionDeleteLock(target)
-	lock.Lock()
-	defer lock.Unlock()
-	return p.deleteSessionLocked(ctx, opts, target), nil
-}
-
-// DeleteTeam 排他地通过 Runtime 业务边界删除一个团队。
-// Python: RuntimeSessionProvisioner.delete_team（L1775-1878）
-func (p *RuntimeSessionProvisioner) DeleteTeam(
-	ctx context.Context,
-	teamName, channelID string,
-) (sessionpkg.TeamDeleteResult, error) {
-	target := trimSpaces(teamName)
-	if target == "" {
-		return sessionpkg.TeamDeleteResult{OK: false, ErrorCode: "BAD_REQUEST",
-			ErrorMessage: "team_name is required"}, nil
-	}
-	lock := sessionpkg.TeamDeleteLock(target)
-	lock.Lock()
-	defer lock.Unlock()
-	return p.deleteTeamLocked(ctx, target, channelID), nil
-}
-
-// ──────────────────────────── 非导出函数（删除事务） ────────────────────────────
-
-// deleteSessionLocked 持锁执行删除事务（七阶段）。
-// Python: RuntimeSessionProvisioner._delete_session_locked（L1467-1773）
-// 阶段顺序（spec §6.1）：
-//
-//	① participant.BeforeDelete
-//	② trajectory.Begin
-//	③ lifecycle.Begin
-//	④ quiesce（team: QuiesceForDelete；agent: QuiesceSession）
-//	⑤ participant.ReleaseResources         ← destructive_started 在此之后置 true
-//	⑥ dispose（team: DisposeAfterResourceRelease；agent: DisposeSession + Runner.Release）
-//	⑦ rmtree → commit 观察者 → commit_session_delete
-func (p *RuntimeSessionProvisioner) deleteSessionLocked(
-	ctx context.Context,
-	opts DeleteSessionOptions,
-	target string,
-) sessionpkg.SessionDeleteResult {
-	// 会话目录解析
-	sessionDir := ""
-	dirExists := false
-	if p.extra.ResolveSessionDir != nil {
-		sessionDir, dirExists = p.extra.ResolveSessionDir(target)
-	}
-	recovering := false
-	if p.LifecycleJournal != nil {
-		recovering = p.LifecycleJournal.RecoveringDelete(target)
-	}
-	p.mu.Lock()
-	_, commitPending := p.pendingDeleteMeta[target]
-	p.mu.Unlock()
-
-	if !dirExists && !recovering && !commitPending {
-		if cached, ok := p.completedDeletes.get(target); ok {
-			return cached
-		}
-		return sessionpkg.SessionDeleteResultFailure(target, "NOT_FOUND", "session not found")
-	}
-
-	// metadata 读取会话元数据
-	var metadata map[string]any
-	if p.extra.SessionOps != nil {
-		metadata = p.extra.SessionOps.GetSessionMetadata(target)
-	}
-	if metadata == nil {
-		p.mu.Lock()
-		metadata = p.pendingDeleteMeta[target]
-		p.mu.Unlock()
-	}
-	isTeamSession := false
-	if mode, _ := metadata["mode"].(string); mode != "" {
-		_, isTeamSession = p.resolveSwitchMode(mode, false)
-	}
-	teamName, _ := metadata["team_name"].(string)
-	channelID, _ := metadata["channel_id"].(string)
-	if channelID == "" {
-		channelID = opts.ChannelID
-	}
-	descriptor := sessionpkg.SessionDescriptor{
-		SessionID:  target,
-		ChannelID:  firstNonEmpty(channelID, "default"),
-		Mode:       stringOr(metadata["mode"], "agent.plan"),
-		WorkMode:   stringOr(metadata["work_mode"], "work"),
-		ProjectID:  stringOr(metadata["project_id"], ""),
-		ProjectDir: stringOr(metadata["project_dir"], ""),
-		UserID:     stringOr(metadata["user_id"], ""),
-	}
-	deleteTarget := sessionpkg.SessionLifecycleTarget{
-		Descriptor: descriptor,
-		Kind:       sessionKindOf(isTeamSession),
-		TeamName:   teamName,
-	}
-	result := sessionpkg.SessionDeleteResult{
-		OK: true, SessionID: target, ChannelID: channelID,
-		IsTeam: isTeamSession, TeamName: teamName,
-	}
-
-	// ① participant.BeforeDelete 删除前回调
-	participants := p.participants.SnapshotDelete()
-	entered := make([]sessionpkg.SessionDeleteParticipant, 0, len(participants))
-	for _, participant := range participants {
-		entered = append(entered, participant)
-		if beforeErr := participant.BeforeDelete(ctx, deleteTarget); beforeErr != nil {
-			logger.Warn(logComponent).Err(beforeErr).Str("session_id", target).
-				Msg("Runtime delete participant before_delete failed")
-		}
-	}
-
-	// 依赖检查（checkpoint）
-	if p.CheckpointEnsure != nil {
-		if cpErr := p.CheckpointEnsure(ctx); cpErr != nil {
-			return sessionpkg.SessionDeleteResultFailure(target, "CHECKPOINT_UNAVAILABLE",
-				"persistent checkpointer is unavailable")
-		}
-	}
-
-	var (
-		trajectoryPrepared bool
-		lifecyclePrepared  bool
-		destructiveStarted bool
-		deleted            bool
-	)
-	lifecycle := p.pickDeleteLifecycle(target)
-
-	// ② ③ 准备
-	if p.TrajectoryHook != nil {
-		if beginErr := p.TrajectoryHook.BeginSessionDelete(ctx, target); beginErr != nil {
-			p.abortDelete(ctx, result, false, false, lifecycle, false)
-			p.notifyDeleteFailed(ctx, entered, deleteTarget, false)
-			return sessionpkg.SessionDeleteResultFailure(target, "DELETE_FAILED",
-				"session runtime cleanup failed")
-		}
-		trajectoryPrepared = true
-	}
-	if prepErr := p.prepareDeleteLifecycle(target, lifecycle); prepErr == nil && lifecycle != nil {
-		lifecyclePrepared = true
-	}
-
-	// ④ ⑥ 分流
-	switch {
-	case !dirExists && (recovering || commitPending):
-		deleted = true
-	case isTeamSession:
-		outcome, ok := p.deleteTeamSessionPhase(ctx, opts, target, result,
-			deleteTarget, entered, &destructiveStarted)
-		if !ok {
-			p.abortDelete(ctx, result, trajectoryPrepared, lifecyclePrepared, lifecycle,
-				destructiveStarted)
-			p.notifyDeleteFailed(ctx, entered, deleteTarget, destructiveStarted)
-			return outcome
-		}
-		deleted = outcome.Deleted
-	default:
-		outcome, ok := p.deleteAgentSessionPhase(ctx, opts, target, result,
-			deleteTarget, entered, &destructiveStarted)
-		if !ok {
-			p.abortDelete(ctx, result, trajectoryPrepared, lifecyclePrepared, lifecycle,
-				destructiveStarted)
-			p.notifyDeleteFailed(ctx, entered, deleteTarget, destructiveStarted)
-			return outcome
-		}
-		deleted = outcome.Deleted
-	}
-
-	if !deleted {
-		p.abortDelete(ctx, result, trajectoryPrepared, lifecyclePrepared, lifecycle, destructiveStarted)
-		p.notifyDeleteFailed(ctx, entered, deleteTarget, destructiveStarted)
-		return cleanupFailedResult(result, destructiveStarted)
-	}
-	// ⑦ rmtree 删除会话目录
-	if dirExists && p.extra.RemoveSessionDir != nil {
-		if rmErr := p.extra.RemoveSessionDir(sessionDir); rmErr != nil {
-			p.abortDelete(ctx, result, trajectoryPrepared, lifecyclePrepared, lifecycle,
-				destructiveStarted)
-			p.notifyDeleteFailed(ctx, entered, deleteTarget, destructiveStarted)
-			return cleanupFailedResult(result, destructiveStarted)
-		}
-	}
-	if recovering && p.LifecycleJournal != nil {
-		_ = p.LifecycleJournal.MarkCleanup(target)
-	}
-
-	// 提交观察者
-	p.mu.Lock()
-	p.pendingDeleteMeta[target] = metadata
-	p.mu.Unlock()
-	committed := sessionpkg.SessionDeleteResult{
-		OK: true, SessionID: result.SessionID, ChannelID: result.ChannelID,
-		IsTeam: result.IsTeam, TeamName: result.TeamName, Deleted: true,
-	}
-	if commitErr := p.commitDeleteObservers(ctx, committed, trajectoryPrepared,
-		lifecyclePrepared, lifecycle); commitErr != nil {
-		p.notifyDeleteFailed(ctx, entered, deleteTarget, true)
-		return sessionpkg.SessionDeleteResult{
-			OK: false, SessionID: target, ChannelID: result.ChannelID,
-			IsTeam: result.IsTeam, TeamName: result.TeamName,
-			Deleted: true, RecoveryRequired: true,
-			ErrorCode:    "DELETE_COMMIT_PENDING",
-			ErrorMessage: "session was deleted but commit is pending",
-		}
-	}
-	p.commitSessionDelete(committed)
-	if p.TeamExecutionController != nil && isTeamSession {
-		p.TeamExecutionController.DeleteCommitted(deleteTarget)
-	}
-	p.notifyDeleteCommitted(ctx, entered, deleteTarget)
-	p.completedDeletes.put(target, committed)
-	p.mu.Lock()
-	delete(p.pendingDeleteMeta, target)
-	p.mu.Unlock()
-	return committed
-}
-
-// deleteAgentSessionPhase 单 agent 会话的 ④⑤⑥ 阶段。
-// Python: _delete_session_locked 中 `else` 分支（quiesce → release → dispose → Runner.release）
-// 返回 (结果, 是否继续)；ok=false 表示已失败应回滚。
-func (p *RuntimeSessionProvisioner) deleteAgentSessionPhase(
-	ctx context.Context,
-	opts DeleteSessionOptions,
-	_ string,
-	result sessionpkg.SessionDeleteResult,
-	deleteTarget sessionpkg.SessionLifecycleTarget,
-	entered []sessionpkg.SessionDeleteParticipant,
-	destructiveStarted *bool,
-) (sessionpkg.SessionDeleteResult, bool) {
-	fail := sessionpkg.SessionDeleteResultFailure(result.SessionID, "DELETE_FAILED",
-		"session runtime cleanup failed")
-	if opts.QuiesceSession == nil {
-		return fail, false
-	}
-	if quiesceErr := opts.QuiesceSession(ctx, result.ChannelID, result.SessionID); quiesceErr != nil {
-		logger.Warn(logComponent).Err(quiesceErr).Str("session_id", result.SessionID).
-			Msg("Runtime session quiesce failed")
-		return fail, false
-	}
-	p.releaseParticipants(ctx, entered, deleteTarget)
-	*destructiveStarted = true
-	if opts.DisposeSession != nil {
-		if disposeErr := opts.DisposeSession(ctx, result.ChannelID, result.SessionID); disposeErr != nil {
-			logger.Warn(logComponent).Err(disposeErr).Str("session_id", result.SessionID).
-				Msg("Runtime session dispose failed")
-			return cleanupFailedResult(result, *destructiveStarted), false
-		}
-	}
-	if p.RunnerRelease != nil {
-		if releaseErr := p.RunnerRelease(ctx, result.SessionID); releaseErr != nil {
-			logger.Warn(logComponent).Err(releaseErr).Str("session_id", result.SessionID).
-				Msg("Runtime Runner.release failed")
-			return cleanupFailedResult(result, *destructiveStarted), false
-		}
-	}
-	out := result
-	out.Deleted = true
-	return out, true
-}
-
-// deleteTeamSessionPhase 团队会话的 ④⑤⑥ 阶段。
-// Python: _delete_session_locked 中 `elif is_team_session` 分支
-// （QuiesceForDelete → release → DisposeAfterResourceRelease → _delete_team_runner）
-func (p *RuntimeSessionProvisioner) deleteTeamSessionPhase(
-	ctx context.Context,
-	_ DeleteSessionOptions,
-	_ string,
-	result sessionpkg.SessionDeleteResult,
-	deleteTarget sessionpkg.SessionLifecycleTarget,
-	entered []sessionpkg.SessionDeleteParticipant,
-	destructiveStarted *bool,
-) (sessionpkg.SessionDeleteResult, bool) {
-	fail := sessionpkg.SessionDeleteResultFailure(result.SessionID, "DELETE_FAILED",
-		"session runtime cleanup failed")
-	if p.TeamExecutionController == nil {
-		return fail, false
-	}
-	if quiesceErr := p.TeamExecutionController.QuiesceForDelete(ctx, deleteTarget,
-		"session.delete: "); quiesceErr != nil {
-		logger.Warn(logComponent).Err(quiesceErr).Str("session_id", result.SessionID).
-			Msg("Runtime team quiesce failed")
-		return fail, false
-	}
-	p.releaseParticipants(ctx, entered, deleteTarget)
-	*destructiveStarted = true
-	if disposeErr := p.TeamExecutionController.DisposeAfterResourceRelease(ctx, deleteTarget,
-		"session.delete: "); disposeErr != nil {
-		logger.Warn(logComponent).Err(disposeErr).Str("session_id", result.SessionID).
-			Msg("Runtime team dispose failed")
-		return cleanupFailedResult(result, *destructiveStarted), false
-	}
-	out := result
-	out.Deleted = p.deleteTeamRunner(ctx, result)
-	return out, true
-}
-
-// pickDeleteLifecycle 取本次事务使用的删除生命周期参与者。
-// Python: _delete_session_locked 里的
-// _prepared_session_deletes.get(target, self._delete_lifecycle)
-func (p *RuntimeSessionProvisioner) pickDeleteLifecycle(target string) SessionDeleteLifecycle {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if prepared, ok := p.preparedDeletes[target]; ok {
-		return prepared
-	}
-	return p.DeleteLifecycle
-}
-
-// prepareDeleteLifecycle 准备删除生命周期（幂等）。
-// Python: RuntimeSessionProvisioner._prepare_delete_lifecycle
-func (p *RuntimeSessionProvisioner) prepareDeleteLifecycle(target string, lifecycle SessionDeleteLifecycle) error {
-	if lifecycle == nil {
-		return nil
-	}
-	p.mu.Lock()
-	already := p.preparedDeletes[target] == lifecycle
-	p.mu.Unlock()
-	if already {
-		return nil
-	}
-	if beginErr := lifecycle.BeginSessionDelete(target); beginErr != nil {
-		return beginErr
-	}
-	if lifecycle == p.DeleteLifecycle {
-		p.mu.Lock()
-		p.preparedDeletes[target] = lifecycle
-		p.mu.Unlock()
-	}
-	return nil
-}
-
-// releaseParticipants 逐个释放参与者资源（单条失败只告警）。
-// Python: RuntimeSessionProvisioner._release_participants
-func (p *RuntimeSessionProvisioner) releaseParticipants(
-	ctx context.Context,
-	participants []sessionpkg.SessionDeleteParticipant,
-	target sessionpkg.SessionLifecycleTarget,
-) {
-	for _, participant := range participants {
-		if releaseErr := participant.ReleaseResources(ctx, target); releaseErr != nil {
-			logger.Warn(logComponent).Err(releaseErr).
-				Str("participant", participant.Name()).
-				Str("session_id", target.Descriptor.SessionID).
-				Msg("Runtime delete participant release failed")
-		}
-	}
-}
-
-// notifyDeleteFailed 逆序通知参与者删除失败。
-// Python: RuntimeSessionProvisioner._notify_delete_failed（逆序遍历）
-func (p *RuntimeSessionProvisioner) notifyDeleteFailed(
-	ctx context.Context,
-	participants []sessionpkg.SessionDeleteParticipant,
-	target sessionpkg.SessionLifecycleTarget,
-	destructiveStarted bool,
-) {
-	for i := len(participants) - 1; i >= 0; i-- {
-		participant := participants[i]
-		if failErr := participant.DeleteFailed(ctx, target, destructiveStarted); failErr != nil {
-			logger.Warn(logComponent).Err(failErr).
-				Str("participant", participant.Name()).
-				Msg("Runtime delete participant failure notification failed")
-		}
-	}
-}
-
-// notifyDeleteCommitted 顺序通知参与者删除已提交。
-// Python: RuntimeSessionProvisioner._notify_delete_committed
-func (p *RuntimeSessionProvisioner) notifyDeleteCommitted(
-	ctx context.Context,
-	participants []sessionpkg.SessionDeleteParticipant,
-	target sessionpkg.SessionLifecycleTarget,
-) {
-	for _, participant := range participants {
-		if commitErr := participant.DeleteCommitted(ctx, target); commitErr != nil {
-			logger.Warn(logComponent).Err(commitErr).
-				Str("participant", participant.Name()).
-				Msg("Runtime delete participant commit notification failed")
-		}
-	}
-}
-
-// abortDelete 回滚（destructiveStarted 之后直接返回）。
-// Python: RuntimeSessionProvisioner._abort_delete
-func (p *RuntimeSessionProvisioner) abortDelete(
-	ctx context.Context,
-	result sessionpkg.SessionDeleteResult,
-	trajectoryPrepared, lifecyclePrepared bool,
-	lifecycle SessionDeleteLifecycle,
-	destructiveStarted bool,
-) {
-	if destructiveStarted {
-		return
-	}
-	if trajectoryPrepared && p.TrajectoryHook != nil {
-		if abortErr := p.TrajectoryHook.AbortSessionDelete(ctx, result.SessionID); abortErr != nil {
-			logger.Warn(logComponent).Err(abortErr).
-				Msg("Runtime trajectory delete rollback failed")
-		}
-	}
-	if lifecyclePrepared && lifecycle != nil {
-		// 失败的产品删除仍保持阻塞并会被重试：保留其已准备的心跳围栏
-		if p.extra.DeletePending != nil && p.extra.DeletePending(result.SessionID) {
-			return
-		}
-		if abortErr := lifecycle.AbortSessionDelete(result.SessionID, result.ChannelID); abortErr != nil {
-			logger.Warn(logComponent).Err(abortErr).
-				Msg("Runtime Session delete lifecycle rollback failed")
-			return
-		}
-		p.mu.Lock()
-		if p.preparedDeletes[result.SessionID] == lifecycle {
-			delete(p.preparedDeletes, result.SessionID)
-		}
-		p.mu.Unlock()
-	}
-}
-
-// commitDeleteObservers 提交轨迹与生命周期观察者。
-// Python: RuntimeSessionProvisioner._commit_delete_observers
-func (p *RuntimeSessionProvisioner) commitDeleteObservers(
-	ctx context.Context,
-	result sessionpkg.SessionDeleteResult,
-	trajectoryPrepared, lifecyclePrepared bool,
-	lifecycle SessionDeleteLifecycle,
-) error {
-	if trajectoryPrepared && p.TrajectoryHook != nil {
-		if commitErr := p.TrajectoryHook.CommitSessionDelete(ctx, result.SessionID); commitErr != nil {
-			logger.Warn(logComponent).Err(commitErr).Msg("Runtime trajectory delete commit failed")
-			return commitErr
-		}
-	}
-	if lifecyclePrepared && lifecycle != nil {
-		if commitErr := lifecycle.CommitSessionDelete(result.SessionID); commitErr != nil {
-			logger.Warn(logComponent).Err(commitErr).
-				Msg("Runtime Session delete lifecycle commit failed")
-			return commitErr
-		}
-		p.mu.Lock()
-		if p.preparedDeletes[result.SessionID] == lifecycle {
-			delete(p.preparedDeletes, result.SessionID)
-		}
-		p.mu.Unlock()
-	}
-	return nil
-}
-
-// commitSessionDelete 提交 Runtime 侧的 Plan/缓存/绑定状态。
-// Python: RuntimeSessionProvisioner.commit_session_delete（L2133-2164）
-// 团队会话解绑失败时上游 raise（删除已提交，但绑定未解）。
-func (p *RuntimeSessionProvisioner) commitSessionDelete(result sessionpkg.SessionDeleteResult) {
-	if p.PlanController != nil {
-		p.PlanController.ResetSession(result.SessionID)
-	}
-	p.participants.ForgetTarget(result.SessionID)
-	if p.RemoveMetadataCache != nil {
-		p.RemoveMetadataCache(result.SessionID)
-	}
-	if !result.IsTeam {
-		return
-	}
-	if p.TeamBinding == nil {
-		return
-	}
-	if unbindErr := p.TeamBinding.UnbindSession(result.TeamName, result.SessionID); unbindErr != nil {
-		logger.Warn(logComponent).Err(unbindErr).
-			Str("session_id", result.SessionID).Str("team_name", result.TeamName).
-			Msg("Runtime failed to unbind deleted team session")
-	}
-}
-
-// deleteTeamRunner 删除团队会话的 Runner 侧资源。
-// Python: RuntimeSessionProvisioner._delete_team_runner
-func (p *RuntimeSessionProvisioner) deleteTeamRunner(
-	ctx context.Context,
-	result sessionpkg.SessionDeleteResult,
-) bool {
-	if p.DeleteAgentTeam == nil {
-		return false
-	}
-	if result.TeamName != "" {
-		deleted, err := p.DeleteAgentTeam(ctx, result.TeamName, []string{result.SessionID})
-		if err != nil {
-			return false
-		}
-		return deleted
-	}
-	logger.Warn(logComponent).Str("session_id", result.SessionID).
-		Msg("Runtime team Session delete fell back to Runner.release: reason=missing_team_name")
-	if p.RunnerRelease == nil {
-		return true
-	}
-	return p.RunnerRelease(ctx, result.SessionID) == nil
-}
-
-// disposeSessionAfterResourceRelease 释放会话内存运行时。
-// Python: runtime/service.py _dispose_agent_session_after_resource_release（:3424）
-//
-// 三步顺序不得调整（短路顺序即语义边界）：
-//  1. PromptForks.SessionDeleted(session_id)               清建议生成
-//  2. SubagentStopper.StopSubagentRuntimes(session_id)     停常驻子代理
-//  3. SessionCleaner.CleanupSession(session_id)            清内存运行时
-//
-// 注意第 3 步的 resetPlanState 恒为 false：删除事务还在进行，plan 状态要留到
-// commit 之后由 commitSessionDelete 重置，否则回滚时状态已丢。
-//
-// 单条失败只告警不中断（对齐上游逐步 try/except 语义），方法本身恒返回 nil。
-func (p *RuntimeSessionProvisioner) disposeSessionAfterResourceRelease(
-	ctx context.Context, channelID, sessionID string,
-) error {
-	if p.PromptForks != nil {
-		p.PromptForks.SessionDeleted(sessionID)
-	}
-	if p.SubagentStopper != nil {
-		if err := p.SubagentStopper.StopSubagentRuntimes(ctx, sessionID, "session_deleted"); err != nil {
-			logger.Warn(logComponent).Err(err).Str("session_id", sessionID).
-				Msg("Runtime session delete could not release subagents")
-		}
-	}
-	if p.SessionCleaner != nil {
-		if err := p.SessionCleaner.CleanupSession(ctx, channelID, sessionID); err != nil {
-			logger.Warn(logComponent).Err(err).Str("session_id", sessionID).
-				Msg("Runtime session delete could not clean session runtime")
-		}
-	}
-	return nil
-}
-
-// DisposeSessionAfterResourceRelease 导出给 server 侧注入 dispose 回调。
-// Python: 同一函数的对外入口（server 侧把 self._dispose_agent_session_after_resource_release 传入）
-func (p *RuntimeSessionProvisioner) DisposeSessionAfterResourceRelease(
-	ctx context.Context, channelID, sessionID string,
-) error {
-	return p.disposeSessionAfterResourceRelease(ctx, channelID, sessionID)
 }
 
 // cleanupFailedResult 构造 DELETE_FAILED 结果。

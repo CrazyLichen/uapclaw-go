@@ -18,6 +18,19 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ArkSpecificInterestMatcher 匹配一对冻结的同一用户摘要并持久绑定厂商小票
+// （对齐 :175-194 class ArkSpecificInterestMatcher）。
+type ArkSpecificInterestMatcher struct {
+	// MatcherID / MatcherVersion 身份常量（对齐类属性）
+	MatcherID      string
+	MatcherVersion string
+
+	store       *TopicStarterStore
+	config      *ArkBackgroundConfig
+	invokeStage TopicStageInvoker
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// RidSummaryPairMatcherID 匹配器 ID（topic_rid.py:23）。
 	RidSummaryPairMatcherID = "icebreaker-specific-interest-ark-api-proxy"
@@ -37,6 +50,14 @@ const (
 	RidSummaryPairMatchReceiptEventType = "rid_summary_pair_match_receipt"
 )
 
+// ridSummaryPairSystemPrompt 系统提示词（对齐 :48-54 _SYSTEM_PROMPT 逐字）。
+const ridSummaryPairSystemPrompt = "You label IceBreaker interest revisits from two session summaries.\n" +
+	"Use only the supplied summaries. Return MATCH only when both refer to the same " +
+	"specific interest or subject; paraphrases are allowed. A shared generic theme such " +
+	"as music, travel, technology, or entertainment is insufficient unless the specific " +
+	"subject also aligns. Otherwise return NO_MATCH. Return only the required JSON object."
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // ridSummaryPairMatchResponseSchema 响应 schema（:38-46）。
 var ridSummaryPairMatchResponseSchema = map[string]any{
 	"type": "object",
@@ -47,15 +68,7 @@ var ridSummaryPairMatchResponseSchema = map[string]any{
 	"additionalProperties": false,
 }
 
-// ridSummaryPairSystemPrompt 系统提示词（对齐 :48-54 _SYSTEM_PROMPT 逐字）。
-const ridSummaryPairSystemPrompt = "You label IceBreaker interest revisits from two session summaries.\n" +
-	"Use only the supplied summaries. Return MATCH only when both refer to the same " +
-	"specific interest or subject; paraphrases are allowed. A shared generic theme such " +
-	"as music, travel, technology, or entertainment is insufficient unless the specific " +
-	"subject also aligns. Otherwise return NO_MATCH. Return only the required JSON object."
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RidSummaryPairResponseSchema 阶段响应 schema 出口（对齐 :108-112
 // _response_schema，仅认本阶段）。
 func RidSummaryPairResponseSchema(stage, _ string) (map[string]any, error) {
@@ -122,20 +135,6 @@ func BuildArkSpecificInterestMatcher(store *TopicStarterStore, config *ArkBackgr
 		config:      config,
 		invokeStage: invokeStage,
 	}, nil
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ArkSpecificInterestMatcher 匹配一对冻结的同一用户摘要并持久绑定厂商小票
-// （对齐 :175-194 class ArkSpecificInterestMatcher）。
-type ArkSpecificInterestMatcher struct {
-	// MatcherID / MatcherVersion 身份常量（对齐类属性）
-	MatcherID      string
-	MatcherVersion string
-
-	store       *TopicStarterStore
-	config      *ArkBackgroundConfig
-	invokeStage TopicStageInvoker
 }
 
 // NewArkSpecificInterestMatcher 构造（对齐 __init__：配置与依赖硬校验）。
@@ -248,7 +247,6 @@ func (m *ArkSpecificInterestMatcher) Aclose() error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validateRidMatcherConfig 匹配器配置硬校验（对齐 :68-96 _validate_config）。
 func validateRidMatcherConfig(config *ArkBackgroundConfig) error {
 	if config == nil {

@@ -35,7 +35,6 @@ type QueryEntryOptions struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// queryExitInvalidInput 输入或控制非法
 	// Python: query_entry.py:72 exit_code=2
@@ -44,8 +43,11 @@ const (
 	queryExitStartupFailed = 1
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// jsonUnused 保留 json 包引用（写一行结果时用于文档化 separators 语义）。
+var _ = json.Marshal
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ExecuteQuerySource 在共享信号归属与清理之后发布唯一 query_result。
 // Python: query_entry.py:60-146 execute_query_source
 //
@@ -125,7 +127,6 @@ func ExecuteQuerySource(options QueryEntryOptions) int {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // readQueryDocument 读并解码一份 query 文档。
 // Python: query_entry.py:29-55 _read_query
 //
@@ -256,6 +257,3 @@ func writeQueryFailureWithDetails(
 	}
 	return exitCode
 }
-
-// jsonUnused 保留 json 包引用（写一行结果时用于文档化 separators 语义）。
-var _ = json.Marshal

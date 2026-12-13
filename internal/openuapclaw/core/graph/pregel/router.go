@@ -23,9 +23,6 @@ type Selector interface {
 	Select(ctx context.Context, state any) ([]string, error)
 }
 
-// SelectorFunc 把普通函数适配为 Selector，对齐仓库 XxxFunc func(ctx ...) 惯例。
-type SelectorFunc func(ctx context.Context, state any) ([]string, error)
-
 // StaticRouter 静态扇出（1→N）。
 // targets 为空时产出零条消息，等价「边终止」（Python 测试用 StaticRouter([])
 // 表示 END 节点）。构造时复制入参切片，调用方后续改切片不影响本实例。
@@ -52,8 +49,11 @@ type ConditionalRouter struct {
 	selector Selector
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// SelectorFunc 把普通函数适配为 Selector，对齐仓库 XxxFunc func(ctx ...) 惯例。
+type SelectorFunc func(ctx context.Context, state any) ([]string, error)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 编译期接口断言：SelectorFunc 必须满足 Selector。
 var _ Selector = SelectorFunc(nil)
 
@@ -67,7 +67,6 @@ var _ Router = (*BarrierRouter)(nil)
 var _ Router = (*ConditionalRouter)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewStaticRouter 构造静态扇出路由。
 // Python: StaticRouter(targets)（router.py:14-15）
 func NewStaticRouter(targets ...string) *StaticRouter {
@@ -137,7 +136,6 @@ func (r *ConditionalRouter) Dispatch(ctx context.Context, sourceNode string) ([]
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // buildTriggerMessages 按目标顺序构造触发消息。
 // 目标为空时返回非 nil 空切片（对齐 Python 的 []），便于 8.3b 直接 extend
 // 且 len 判断语义一致。

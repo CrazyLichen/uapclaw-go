@@ -4,11 +4,13 @@ package web_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +31,10 @@ import (
 type OTLPFileExporterE2ESuite struct {
 	HTTPDispatchE2ESuite // 复用真实网关+AgentServer+mockllm 装配
 	tracesDir            string
+	// firedEvents LLM 事件触发计数（诊断探针 ③，根因定位用）
+	firedMu          sync.Mutex
+	firedEvents      map[string]int
+	spanStateMissing map[string]bool
 }
 
 // TestOTLPFileExporterE2ESuite 套件入口。
@@ -47,6 +53,26 @@ func (s *OTLPFileExporterE2ESuite) SetupSuite() {
 	s.T().Logf("observability provider existed=%v traces_dir=%s", existed, s.tracesDir)
 
 	s.HTTPDispatchE2ESuite.SetupSuite()
+
+	// 诊断探针 ③：观测会话轮真实触发的 LLM 事件流（根因定位用，随根因修复移除）
+	s.firedEvents = map[string]int{}
+	s.spanStateMissing = map[string]bool{}
+	fw := cb.GetCallbackFramework()
+	for _, evt := range []cb.LLMCallEventType{
+		cb.LLMInvokeInput, cb.LLMInvokeOutput, cb.LLMStreamInput,
+		cb.LLMStreamCompleted, cb.LLMOutput, cb.LLMStreamOutput,
+	} {
+		name := string(evt)
+		fw.OnLLM(evt, func(ctx context.Context, data *cb.LLMCallEventData) any {
+			s.firedMu.Lock()
+			s.firedEvents[name]++
+			if _, seen := s.spanStateMissing[name]; !seen {
+				s.spanStateMissing[name] = obs.SpanStateFromCtx(ctx) == nil
+			}
+			s.firedMu.Unlock()
+			return nil
+		}, cb.WithNamespace("e2e-llm-probe"))
+	}
 }
 
 // TearDownSuite 释放观测 demand。
@@ -182,6 +208,13 @@ func (s *OTLPFileExporterE2ESuite) Test真实链轨迹落盘与会话树重建()
 	s.Require().Equal(200, sseStatus)
 	s.Require().NotEmpty(frames)
 
+	// 诊断探针 ③ 输出：会话轮真实触发的 LLM 事件
+	time.Sleep(2 * time.Second)
+	s.firedMu.Lock()
+	s.T().Logf("LLM 事件触发计数: %v", s.firedEvents)
+	s.T().Logf("各事件 ctx 缺 SpanState: %v", s.spanStateMissing)
+	s.firedMu.Unlock()
+
 	// ③ 等 BatchSpanProcessor 批量落盘（默认 5s 批间隔；CI 负载下轮询收敛）
 	s.Require().Eventually(func() bool {
 		_, err := os.Stat(s.traceFile())
@@ -234,6 +267,15 @@ func (s *OTLPFileExporterE2ESuite) Test真实链轨迹落盘与会话树重建()
 	// llm span（含 gen_ai.* 属性全集编码）；会话轮链路的 span 闭合缺口归 22.3
 	// （span 层级 / ctx 绑定本体），不属 22.2 导出面。
 	s.Require().True(containsSpanName(spans, "probe-direct-span"), "exporter 通路探针 span 应落盘")
+
+	// 诊断输出：全部落盘 span 名 + parent 引用
+	names := make([]string, 0, len(spans))
+	for _, sp := range spans {
+		parentID, _ := sp["parentSpanId"].(string)
+		n, _ := sp["name"].(string)
+		names = append(names, fmt.Sprintf("%s(parent=%q)", n, parentID))
+	}
+	s.T().Logf("落盘 span 全集: %v", names)
 }
 
 // containsSpanName 断言辅助：span 名集合是否包含目标。

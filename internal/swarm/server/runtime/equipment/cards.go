@@ -22,187 +22,7 @@ var avatarMIME = map[string]string{
 	".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// i18nOf 展示值归一为 {zh, en}。Python: _i18n (:319-337)。
-func i18nOf(value any, fallback string) map[string]any {
-	if m, ok := value.(map[string]any); ok {
-		zh, _ := m["zh"].(string)
-		en, _ := m["en"].(string)
-		zhOut := zh
-		if zhOut == "" {
-			zhOut = en
-		}
-		if zhOut == "" {
-			zhOut = fallback
-		}
-		enOut := en
-		if enOut == "" {
-			enOut = zh
-		}
-		if enOut == "" {
-			enOut = fallback
-		}
-		return map[string]any{"zh": zhOut, "en": enOut}
-	}
-	if s, ok := value.(string); ok && s != "" {
-		return map[string]any{"zh": s, "en": s}
-	}
-	return map[string]any{"zh": fallback, "en": fallback}
-}
-
-// connectorNamesFromManifest manifest 托管 connector 名集合。
-// Python: _connector_names_from_manifest (:652-662)。
-func connectorNamesFromManifest(manifest map[string]any) []string {
-	specs, _ := manifest["mcps"].([]any)
-	names := []string{}
-	for _, spec := range specs {
-		m, ok := spec.(map[string]any)
-		if !ok {
-			continue
-		}
-		if c, ok := m["connector"].(string); ok && c != "" {
-			names = append(names, c)
-		}
-	}
-	return names
-}
-
-// connectionState 聚合包级 MCP connection_state。
-// Python: _connection_state (:680-700)：无 connectors → 镜像 installed；
-// 有 connectors → AND（任一 connecting=connecting，全 connected=connected，
-// 否则 disconnected）。
-func connectionState(names []string, installed bool) string {
-	if len(names) == 0 {
-		if installed {
-			return "connected"
-		}
-		return "disconnected"
-	}
-	anyConnecting := false
-	allConnected := true
-	for _, name := range names {
-		rec := mcp.GetMcpRecord(name)
-		state := ""
-		if rec != nil {
-			state, _ = rec["state"].(string)
-		}
-		if state == "connecting" {
-			anyConnecting = true
-			allConnected = false
-		} else if state != "connected" {
-			allConnected = false
-		}
-	}
-	if anyConnecting {
-		return "connecting"
-	}
-	if allConnected {
-		return "connected"
-	}
-	return "disconnected"
-}
-
-// packageConnectionState list/show 卡共用的包级状态。
-// Python: _package_connection_state (:675-678)。
-func packageConnectionState(manifest map[string]any, installed bool) string {
-	return connectionState(connectorNamesFromManifest(manifest), installed)
-}
-
-// unreadyConnectors 未完全连接的 connector 名（只读）。
-// Python: unready_connectors (:3078-3093)：ready 仅指 state=="connected"。
-func unreadyConnectors(names []string) []string {
-	unready := []string{}
-	for _, raw := range names {
-		name := strings.TrimSpace(raw)
-		if name == "" {
-			continue
-		}
-		rec := mcp.GetMcpRecord(name)
-		if rec == nil {
-			unready = append(unready, name)
-			continue
-		}
-		if state, _ := rec["state"].(string); state != "connected" {
-			unready = append(unready, name)
-		}
-	}
-	return unready
-}
-
-// resolvePackageAvatar manifest 头像内联为 data URL。
-// Python: _resolve_package_avatar (:706-736)：拒绝绝对路径/..；按扩展名取 MIME；
-// 包内文件读取 base64。
-func resolvePackageAvatar(pkgDir string, manifest map[string]any) string {
-	raw, _ := manifest["avatar"].(string)
-	rel := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
-	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "..") {
-		return ""
-	}
-	mime, ok := avatarMIME[strings.ToLower(filepath.Ext(rel))]
-	if !ok {
-		return ""
-	}
-	root, err := filepath.Abs(pkgDir)
-	if err != nil {
-		return ""
-	}
-	full, err := filepath.Abs(filepath.Join(pkgDir, rel))
-	if err != nil || !subpathOf(root, full) {
-		return ""
-	}
-	data, err := os.ReadFile(full)
-	if err != nil {
-		return ""
-	}
-	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
-}
-
-// sourceFromPkgDir 由归属目录推导 source（built_in → builtin）。
-// Python: _source_from_pkg_dir (:311-316)。
-func sourceFromPkgDir(pkgDir string) string {
-	if filepath.Base(filepath.Dir(pkgDir)) == "built_in" {
-		return "builtin"
-	}
-	return "local"
-}
-
-// safeAvatarReference 成员/分组头像：data:image 放行、http(s) 放行、
-// 其余按包相对路径解析。Python: _safe_avatar_reference (:1356-1372)。
-func safeAvatarReference(raw any, packageDir string) string {
-	value, ok := raw.(string)
-	if !ok {
-		return ""
-	}
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	lower := strings.ToLower(value)
-	if strings.HasPrefix(lower, "data:image/") {
-		return value
-	}
-	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
-		return value
-	}
-	return resolvePackageAvatar(packageDir, map[string]any{"avatar": value})
-}
-
-// agentTemplateTeamCompatibility 团队兼容性检查（leader 恒可、member 拒带 AGENT.md）。
-// Python: _agent_template_team_compatibility (:812-825)。
-func agentTemplateTeamCompatibility(pkgDir string) map[string]any {
-	if _, err := hresources.LoadAgentTemplatePackage(filepath.Join(pkgDir, "manifest.json")); err != nil {
-		return map[string]any{"leader": false, "member": false}
-	}
-	member := true
-	if _, err := os.Stat(filepath.Join(pkgDir, "AGENT.md")); err == nil {
-		member = false
-	}
-	return map[string]any{"leader": true, "member": member}
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // BuildAgentTemplateListCard 单个模板的列表卡（读路径）。
 // Python: _build_agent_template_list_card (:771-810)。manifest 卡非法（package_type
 // 不符等）返回 error；调用方跳过。
@@ -461,7 +281,183 @@ func ListAgentGroups(params map[string]any) ([]map[string]any, error) {
 	return filterAllowedCards("agent_group", cards), nil
 }
 
-// ──────────────────────────── 非导出函数（投影助手） ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// i18nOf 展示值归一为 {zh, en}。Python: _i18n (:319-337)。
+func i18nOf(value any, fallback string) map[string]any {
+	if m, ok := value.(map[string]any); ok {
+		zh, _ := m["zh"].(string)
+		en, _ := m["en"].(string)
+		zhOut := zh
+		if zhOut == "" {
+			zhOut = en
+		}
+		if zhOut == "" {
+			zhOut = fallback
+		}
+		enOut := en
+		if enOut == "" {
+			enOut = zh
+		}
+		if enOut == "" {
+			enOut = fallback
+		}
+		return map[string]any{"zh": zhOut, "en": enOut}
+	}
+	if s, ok := value.(string); ok && s != "" {
+		return map[string]any{"zh": s, "en": s}
+	}
+	return map[string]any{"zh": fallback, "en": fallback}
+}
+
+// connectorNamesFromManifest manifest 托管 connector 名集合。
+// Python: _connector_names_from_manifest (:652-662)。
+func connectorNamesFromManifest(manifest map[string]any) []string {
+	specs, _ := manifest["mcps"].([]any)
+	names := []string{}
+	for _, spec := range specs {
+		m, ok := spec.(map[string]any)
+		if !ok {
+			continue
+		}
+		if c, ok := m["connector"].(string); ok && c != "" {
+			names = append(names, c)
+		}
+	}
+	return names
+}
+
+// connectionState 聚合包级 MCP connection_state。
+// Python: _connection_state (:680-700)：无 connectors → 镜像 installed；
+// 有 connectors → AND（任一 connecting=connecting，全 connected=connected，
+// 否则 disconnected）。
+func connectionState(names []string, installed bool) string {
+	if len(names) == 0 {
+		if installed {
+			return "connected"
+		}
+		return "disconnected"
+	}
+	anyConnecting := false
+	allConnected := true
+	for _, name := range names {
+		rec := mcp.GetMcpRecord(name)
+		state := ""
+		if rec != nil {
+			state, _ = rec["state"].(string)
+		}
+		if state == "connecting" {
+			anyConnecting = true
+			allConnected = false
+		} else if state != "connected" {
+			allConnected = false
+		}
+	}
+	if anyConnecting {
+		return "connecting"
+	}
+	if allConnected {
+		return "connected"
+	}
+	return "disconnected"
+}
+
+// packageConnectionState list/show 卡共用的包级状态。
+// Python: _package_connection_state (:675-678)。
+func packageConnectionState(manifest map[string]any, installed bool) string {
+	return connectionState(connectorNamesFromManifest(manifest), installed)
+}
+
+// unreadyConnectors 未完全连接的 connector 名（只读）。
+// Python: unready_connectors (:3078-3093)：ready 仅指 state=="connected"。
+func unreadyConnectors(names []string) []string {
+	unready := []string{}
+	for _, raw := range names {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		rec := mcp.GetMcpRecord(name)
+		if rec == nil {
+			unready = append(unready, name)
+			continue
+		}
+		if state, _ := rec["state"].(string); state != "connected" {
+			unready = append(unready, name)
+		}
+	}
+	return unready
+}
+
+// resolvePackageAvatar manifest 头像内联为 data URL。
+// Python: _resolve_package_avatar (:706-736)：拒绝绝对路径/..；按扩展名取 MIME；
+// 包内文件读取 base64。
+func resolvePackageAvatar(pkgDir string, manifest map[string]any) string {
+	raw, _ := manifest["avatar"].(string)
+	rel := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "..") {
+		return ""
+	}
+	mime, ok := avatarMIME[strings.ToLower(filepath.Ext(rel))]
+	if !ok {
+		return ""
+	}
+	root, err := filepath.Abs(pkgDir)
+	if err != nil {
+		return ""
+	}
+	full, err := filepath.Abs(filepath.Join(pkgDir, rel))
+	if err != nil || !subpathOf(root, full) {
+		return ""
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return ""
+	}
+	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+// sourceFromPkgDir 由归属目录推导 source（built_in → builtin）。
+// Python: _source_from_pkg_dir (:311-316)。
+func sourceFromPkgDir(pkgDir string) string {
+	if filepath.Base(filepath.Dir(pkgDir)) == "built_in" {
+		return "builtin"
+	}
+	return "local"
+}
+
+// safeAvatarReference 成员/分组头像：data:image 放行、http(s) 放行、
+// 其余按包相对路径解析。Python: _safe_avatar_reference (:1356-1372)。
+func safeAvatarReference(raw any, packageDir string) string {
+	value, ok := raw.(string)
+	if !ok {
+		return ""
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	lower := strings.ToLower(value)
+	if strings.HasPrefix(lower, "data:image/") {
+		return value
+	}
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		return value
+	}
+	return resolvePackageAvatar(packageDir, map[string]any{"avatar": value})
+}
+
+// agentTemplateTeamCompatibility 团队兼容性检查（leader 恒可、member 拒带 AGENT.md）。
+// Python: _agent_template_team_compatibility (:812-825)。
+func agentTemplateTeamCompatibility(pkgDir string) map[string]any {
+	if _, err := hresources.LoadAgentTemplatePackage(filepath.Join(pkgDir, "manifest.json")); err != nil {
+		return map[string]any{"leader": false, "member": false}
+	}
+	member := true
+	if _, err := os.Stat(filepath.Join(pkgDir, "AGENT.md")); err == nil {
+		member = false
+	}
+	return map[string]any{"leader": true, "member": member}
+}
 
 // applyListSourceFilter 目录/我的 来源过滤。
 // Python: _apply_list_source_filter (:2041-2071)：

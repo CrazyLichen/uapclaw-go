@@ -16,6 +16,18 @@ type windowsPipeSource struct {
 	fd int
 }
 
+// descriptorSource 借用描述符且不改其阻塞与继承标志的读源。
+// Python: duplex_input.py:94-112 _DescriptorSource
+type descriptorSource struct {
+	// fd 借用的文件描述符
+	fd int
+	// regular 是否常规文件
+	regular bool
+	// pipe 平台管道源（Windows 非 git 常规文件恒走 windowsPipeSource）
+	pipe duplexSource
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newPipeSource Windows 管道源工厂（descriptorSource 非 git 常规文件分支）。
 // Python: duplex_input.py:101-102 os.name == "nt" and not regular → _WindowsPipe
 func newPipeSource(fd int) (duplexSource, error) {
@@ -68,17 +80,6 @@ func (s *windowsPipeSource) readAvailable(size int) ([]byte, error) {
 		return nil, &DuplexInputError{Message: "duplex input could not be read"}
 	}
 	return buf[:n], nil
-}
-
-// descriptorSource 借用描述符且不改其阻塞与继承标志的读源。
-// Python: duplex_input.py:94-112 _DescriptorSource
-type descriptorSource struct {
-	// fd 借用的文件描述符
-	fd int
-	// regular 是否常规文件
-	regular bool
-	// pipe 平台管道源（Windows 非 git 常规文件恒走 windowsPipeSource）
-	pipe duplexSource
 }
 
 // newDescriptorSource 构造描述符读源。

@@ -33,13 +33,14 @@ type AnthropicModelClient struct {
 	baseHeaders map[string]string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // logComponent 日志组件（anthropic 属 agentcore LLM 基础层）。
 var logComponent = logger.ComponentAgentCore
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ensureReasoningImports 编译期引用（reasoning 由 BuildAnthropicParams 使用）。
+var _ = llmreasoning.ApplyReasoningPlan
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAnthropicModelClient 创建 Anthropic Messages 客户端。
 // Python: AnthropicModelClient.__init__
 func NewAnthropicModelClient(
@@ -359,6 +360,7 @@ func (c *AnthropicModelClient) doMessagesRequest(ctx context.Context, params map
 	return client.Do(req)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // triggerLLMInput 触发 LLM_INPUT（temperature/top_p 读 extra_body 或顶层，:238-244）。
 func triggerLLMInput(ctx context.Context, params map[string]any, provider string, isStream bool) {
 	evt := &callback.LLMCallEventData{
@@ -465,9 +467,6 @@ func orNull(reason string) string {
 	}
 	return reason
 }
-
-// ensureReasoningImports 编译期引用（reasoning 由 BuildAnthropicParams 使用）。
-var _ = llmreasoning.ApplyReasoningPlan
 
 // init 注册 Anthropic 客户端。
 // Python: AnthropicModelClient.__client_name__ = [ProviderType.Anthropic.value]

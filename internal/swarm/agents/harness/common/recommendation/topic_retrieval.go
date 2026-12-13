@@ -522,18 +522,20 @@ type I4FixedStarterCandidate struct {
 	ComponentReceipt *LearnedComponentReceipt
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// retrievalFreshnessClasses 合法新鲜度类别集合（对齐 :712-718 集合字面量）。
-var retrievalFreshnessClasses = map[string]struct{}{
-	"current_event":      {},
-	"recent_development": {},
-	"evergreen_corpus":   {},
-	NewsFreshnessClass:   {},
+// identityTuple 文档身份二元组（对齐 :518 (document_id, version) == identity）。
+type identityTuple struct {
+	doc     string
+	version string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// EvidenceExtractor 证据抽取器调用形态（对齐 :920 EvidenceExtractor Callable）。
+type EvidenceExtractor = func(ctx context.Context, payload map[string]any) (any, error)
 
+// FixedStarterRetriever 固定起始检索器调用形态（对齐 :1501）。
+type FixedStarterRetriever = func(ctx context.Context, payload map[string]any) (any, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 组件与契约版本常量（对齐 :23-44 逐条）。
 const (
 	// PARetrieverComponentID PA 固定检索器组件 ID（:23）
@@ -571,6 +573,13 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
+// retrievalFreshnessClasses 合法新鲜度类别集合（对齐 :712-718 集合字面量）。
+var retrievalFreshnessClasses = map[string]struct{}{
+	"current_event":      {},
+	"recent_development": {},
+	"evergreen_corpus":   {},
+	NewsFreshnessClass:   {},
+}
 
 var (
 	// globalFixedCategories 全局固定类别集合（对齐 :45-47 frozenset）
@@ -593,7 +602,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTerminalRetrievalContractError 构造（对齐 :73-83 __init__）。
 func NewTerminalRetrievalContractError(reason, detail string, receipt *LearnedComponentReceipt) *TerminalRetrievalContractError {
 	return &TerminalRetrievalContractError{Reason: reason, Detail: detail, ComponentReceipt: receipt}
@@ -2009,14 +2017,78 @@ func RetrieveFixedStarters(
 	return batch, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// identityTuple 文档身份二元组（对齐 :518 (document_id, version) == identity）。
-type identityTuple struct {
-	doc     string
-	version string
+// ParseISOTimestamp 解析 ISO 时间戳（对齐 :477-488 _parse_iso_timestamp）。
+// 返回 (unix 秒, ok)；None/空白/解析失败均返回 ok=false。
+func ParseISOTimestamp(value string) (float64, bool) {
+	if value == "" {
+		return 0, false
+	}
+	if !terminalNonempty(value) {
+		return 0, false
+	}
+	// 对齐 :483 Z → +00:00
+	normalized := strings.ReplaceAll(value, "Z", "+00:00")
+	layouts := []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05.999999",
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05.999999-07:00",
+		"2006-01-02 15:04:05.999999",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, normalized); err == nil {
+			return float64(parsed.Unix()), true
+		}
+	}
+	return 0, false
 }
 
+// PublishedAtIsFresh 发布时间新鲜度判定（对齐 :956-971 _published_at_is_fresh）。
+// publishedAt 空串对齐 Python None。
+func PublishedAtIsFresh(publishedAt, freshnessClass string, now float64) bool {
+	if freshnessClass == "evergreen_corpus" {
+		return true
+	}
+	publishedTimestamp, ok := ParseISOTimestamp(publishedAt)
+	if !ok {
+		return false
+	}
+	ageSeconds := now - publishedTimestamp
+	if freshnessClass == NewsFreshnessClass {
+		return ageSeconds >= 0 && ageSeconds <= NewsMaxWindowHours*60*60
+	}
+	maxDays := 90.0
+	if freshnessClass == "current_event" {
+		maxDays = 7
+	}
+	return ageSeconds >= 0 && ageSeconds <= maxDays*24*60*60
+}
+
+// RequiredSourceGateMode 来源闸模式（对齐 :1029-1042）。
+func RequiredSourceGateMode(candidate *EvidenceCandidate, documents []*FrozenDocumentRevision) string {
+	if candidate.FreshnessClass == "evergreen_corpus" {
+		return "single_stable_source"
+	}
+	if candidate.FreshnessClass == NewsFreshnessClass {
+		return "single_news_report"
+	}
+	for _, document := range documents {
+		if document.SourceKind == "authoritative" || document.SourceKind == "original" {
+			return "single_primary_source"
+		}
+	}
+	return "two_independent_reports"
+}
+
+// FreshForCandidate 片段新鲜判定（对齐 :1240-1250 _fresh_for_candidate）。
+func FreshForCandidate(span *ExactEvidenceSpan, freshnessClass string, now float64) bool {
+	return PublishedAtIsFresh(span.PublishedAt, freshnessClass, now)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // str any → string（非字符串一律空串，等价 Python 强转前的 isinstance 守卫）。
 func str(value any) string {
 	s, _ := value.(string)
@@ -2242,83 +2314,6 @@ func retrievalFiniteTimestamp(value any) bool {
 		return false
 	}
 }
-
-// ParseISOTimestamp 解析 ISO 时间戳（对齐 :477-488 _parse_iso_timestamp）。
-// 返回 (unix 秒, ok)；None/空白/解析失败均返回 ok=false。
-func ParseISOTimestamp(value string) (float64, bool) {
-	if value == "" {
-		return 0, false
-	}
-	if !terminalNonempty(value) {
-		return 0, false
-	}
-	// 对齐 :483 Z → +00:00
-	normalized := strings.ReplaceAll(value, "Z", "+00:00")
-	layouts := []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02T15:04:05.999999",
-		"2006-01-02T15:04:05",
-		"2006-01-02 15:04:05.999999-07:00",
-		"2006-01-02 15:04:05.999999",
-		"2006-01-02 15:04:05",
-		"2006-01-02",
-	}
-	for _, layout := range layouts {
-		if parsed, err := time.Parse(layout, normalized); err == nil {
-			return float64(parsed.Unix()), true
-		}
-	}
-	return 0, false
-}
-
-// PublishedAtIsFresh 发布时间新鲜度判定（对齐 :956-971 _published_at_is_fresh）。
-// publishedAt 空串对齐 Python None。
-func PublishedAtIsFresh(publishedAt, freshnessClass string, now float64) bool {
-	if freshnessClass == "evergreen_corpus" {
-		return true
-	}
-	publishedTimestamp, ok := ParseISOTimestamp(publishedAt)
-	if !ok {
-		return false
-	}
-	ageSeconds := now - publishedTimestamp
-	if freshnessClass == NewsFreshnessClass {
-		return ageSeconds >= 0 && ageSeconds <= NewsMaxWindowHours*60*60
-	}
-	maxDays := 90.0
-	if freshnessClass == "current_event" {
-		maxDays = 7
-	}
-	return ageSeconds >= 0 && ageSeconds <= maxDays*24*60*60
-}
-
-// RequiredSourceGateMode 来源闸模式（对齐 :1029-1042）。
-func RequiredSourceGateMode(candidate *EvidenceCandidate, documents []*FrozenDocumentRevision) string {
-	if candidate.FreshnessClass == "evergreen_corpus" {
-		return "single_stable_source"
-	}
-	if candidate.FreshnessClass == NewsFreshnessClass {
-		return "single_news_report"
-	}
-	for _, document := range documents {
-		if document.SourceKind == "authoritative" || document.SourceKind == "original" {
-			return "single_primary_source"
-		}
-	}
-	return "two_independent_reports"
-}
-
-// FreshForCandidate 片段新鲜判定（对齐 :1240-1250 _fresh_for_candidate）。
-func FreshForCandidate(span *ExactEvidenceSpan, freshnessClass string, now float64) bool {
-	return PublishedAtIsFresh(span.PublishedAt, freshnessClass, now)
-}
-
-// EvidenceExtractor 证据抽取器调用形态（对齐 :920 EvidenceExtractor Callable）。
-type EvidenceExtractor = func(ctx context.Context, payload map[string]any) (any, error)
-
-// FixedStarterRetriever 固定起始检索器调用形态（对齐 :1501）。
-type FixedStarterRetriever = func(ctx context.Context, payload map[string]any) (any, error)
 
 // hostExactOffsetCatalog 宿主计算的可复制边界目录，不选择证据（对齐 :923-953）。
 // Python 字符索引语义 → Go 全程 []rune。

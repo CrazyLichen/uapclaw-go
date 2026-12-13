@@ -69,7 +69,6 @@ type mcpPaidSearchInput struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// MinSearchMaxResults 搜索结果数下限
 	// Python: MIN_SEARCH_MAX_RESULTS = 1（search_tools.py:32）
@@ -112,7 +111,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// ddgResultAPattern DDG 结果链接正则（Python L190-194 逐字）
 	ddgResultAPattern = regexp.MustCompile(`(?is)<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>`)
@@ -157,8 +155,43 @@ var McpFreeSearch = newMcpFreeSearchTool()
 // McpPaidSearch mcp_paid_search 工具单例（对齐 Python @tool 模块级实例）
 var McpPaidSearch = newMcpPaidSearchTool()
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NormalizeSearchMaxResults 把搜索结果数钳制到共享的中立搜索契约。
+//
+// Python: normalize_search_max_results(value)（search_tools.py:36-39）
+// 注意与 clampInt 的区别：本函数是**纯钳制**，0 → MinSearchMaxResults；
+// clampInt 的零值语义是「取默认值」（工具参数缺省用），两者不可混用。
+func NormalizeSearchMaxResults(value int) int {
+	if value < MinSearchMaxResults {
+		return MinSearchMaxResults
+	}
+	if value > MaxSearchMaxResults {
+		return MaxSearchMaxResults
+	}
+	return value
+}
 
+// RunFreeSearchStructured 返回不带工具/权限集成的自由搜索结构化结果
+// （对齐 Python search_tools.py:302-331 run_free_search_structured；
+// topic_search/topic_sources 的结构化消费面经此进入）。
+func RunFreeSearchStructured(query string, maxResults, timeoutSeconds int) (string, []map[string]string, error) {
+	maxResults = NormalizeSearchMaxResults(maxResults)
+	engine, rows, err := searchFree(query, maxResults, timeoutSeconds)
+	if err != nil {
+		return "", nil, err
+	}
+	out := make([]map[string]string, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, map[string]string{
+			"title":   row.Title,
+			"url":     row.URL,
+			"snippet": row.Snippet,
+		})
+	}
+	return engine, out, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // getRequestsVerify 读 JIUWENSWARM_SSL_VERIFY（默认 true）。
 // Python: ssl_config.get_requests_verify —— 0/false/no/off→false，1/true/yes/on→true。
 func getRequestsVerify() bool {
@@ -1123,41 +1156,6 @@ func newMcpPaidSearchTool() tool.Tool {
 
 	invokeFn, _ := tool.NewTool(fn, tool.WithToolCard(card), tool.WithToolInputParams(card.InputParams))
 	return invokeFn
-}
-
-// NormalizeSearchMaxResults 把搜索结果数钳制到共享的中立搜索契约。
-//
-// Python: normalize_search_max_results(value)（search_tools.py:36-39）
-// 注意与 clampInt 的区别：本函数是**纯钳制**，0 → MinSearchMaxResults；
-// clampInt 的零值语义是「取默认值」（工具参数缺省用），两者不可混用。
-func NormalizeSearchMaxResults(value int) int {
-	if value < MinSearchMaxResults {
-		return MinSearchMaxResults
-	}
-	if value > MaxSearchMaxResults {
-		return MaxSearchMaxResults
-	}
-	return value
-}
-
-// RunFreeSearchStructured 返回不带工具/权限集成的自由搜索结构化结果
-// （对齐 Python search_tools.py:302-331 run_free_search_structured；
-// topic_search/topic_sources 的结构化消费面经此进入）。
-func RunFreeSearchStructured(query string, maxResults, timeoutSeconds int) (string, []map[string]string, error) {
-	maxResults = NormalizeSearchMaxResults(maxResults)
-	engine, rows, err := searchFree(query, maxResults, timeoutSeconds)
-	if err != nil {
-		return "", nil, err
-	}
-	out := make([]map[string]string, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, map[string]string{
-			"title":   row.Title,
-			"url":     row.URL,
-			"snippet": row.Snippet,
-		})
-	}
-	return engine, out, nil
 }
 
 // clampInt 钳制整数值到 [lo, hi]，零值取 defaultVal。

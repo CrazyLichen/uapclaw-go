@@ -116,7 +116,15 @@ type DuplexController struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
+// duplexMaxPending pending 上限。
+// Python: duplex_control.py:30 _MAX_PENDING = 16
+const duplexMaxPending = 16
 
+// duplexQueueSize 输出队列容量。
+// Python: duplex_control.py:75 asyncio.Queue(maxsize=32)
+const duplexQueueSize = 32
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // duplexInteractions 支持的交互事件集合。
 // Python: duplex_control.py:24-26 _INTERACTIONS
 var duplexInteractions = []string{
@@ -133,16 +141,14 @@ var duplexAckEvents = []string{
 	"harness.activate_resume_ack",
 }
 
-// duplexMaxPending pending 上限。
-// Python: duplex_control.py:30 _MAX_PENDING = 16
-const duplexMaxPending = 16
+// ensure fmt 依赖（MachineRunError 分流在 machine.go 使用）。
+var _ = fmt.Sprintf
 
-// duplexQueueSize 输出队列容量。
-// Python: duplex_control.py:75 asyncio.Queue(maxsize=32)
-const duplexQueueSize = 32
+var _ = strings.TrimSpace
+
+var _ = time.Second
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewDuplexController 构造控制器。
 // Python: duplex_control.py:56-79 __init__
 func NewDuplexController(reader *DuplexLineReader, writer *OneShotWriter, unattended bool) *DuplexController {
@@ -817,8 +823,7 @@ func (c *DuplexController) isStoppingStreams() bool {
 	return c.stoppingStreams
 }
 
-// ──────────────────────────── 小助手 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // containsString 集合包含判断。
 func containsString(fields []string, key string) bool {
 	for _, f := range fields {
@@ -892,8 +897,3 @@ func controlErrorDetails(err error) map[string]any {
 	}
 	return nil
 }
-
-// ensure fmt 依赖（MachineRunError 分流在 machine.go 使用）。
-var _ = fmt.Sprintf
-var _ = strings.TrimSpace
-var _ = time.Second

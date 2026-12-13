@@ -22,11 +22,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 )
 
-// logComponent responses 包日志组件标识（AgentCore 层）。
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // Transport Responses API 纯 HTTP 传输层（SSE 逐行）。
 // 只负责 HTTP I/O：发送请求与迭代 SSE 事件；请求体构建与响应解析在 utils.go。
 // 已知偏差（spec §7）：Python httpx → Go net/http；SSE 用 bufio 按行读、空行结算；
@@ -70,8 +65,11 @@ type StreamRequest struct {
 	ExtraHeaders map[string]string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent responses 包日志组件标识（AgentCore 层）。
+const logComponent = logger.ComponentAgentCore
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTransport 创建 Transport。
 func NewTransport(opts TransportOptions) *Transport {
 	baseURL := opts.BaseURL
@@ -288,6 +286,7 @@ func (t *Transport) getHTTPClient() (*http.Client, error) {
 	return t.httpClient, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // raiseForHTTPError 非成功状态转 ResponsesError。
 // 文案链：error.message → detail → SummarizeProviderErrorText → 固定文案。
 // Python: responses_utils.py:388 raise_for_http_error + _http_error_message

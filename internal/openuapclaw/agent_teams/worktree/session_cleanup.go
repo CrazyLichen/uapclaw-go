@@ -12,15 +12,6 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// isUnderRootPath path 是否在 root 下（Python session_cleanup.py _is_under_root，
-// commonpath 语义；不兼容根返回 false）。
-// Python: session_cleanup.py _is_under_root(path, root) (:17-22)
-func isUnderRootPath(path, root string) bool {
-	return isUnderRoot(path, root)
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
 // RemoveSessionWorktrees 删除一个团队会话下的全部受管 worktree。
 // Python: session_cleanup.py remove_session_worktrees(team_name, session_id,
 // *, manager=None) (:24-111)
@@ -145,4 +136,12 @@ func RemoveSessionWorktrees(ctx context.Context, teamName string, sessionID stri
 		}
 	}
 	return success
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// isUnderRootPath path 是否在 root 下（Python session_cleanup.py _is_under_root，
+// commonpath 语义；不兼容根返回 false）。
+// Python: session_cleanup.py _is_under_root(path, root) (:17-22)
+func isUnderRootPath(path, root string) bool {
+	return isUnderRoot(path, root)
 }

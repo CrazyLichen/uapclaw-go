@@ -18,11 +18,6 @@ import (
 	"sync"
 )
 
-// projectorRoot 服务侧稳定根节点 ID（Python _ROOT）。
-const projectorRoot = "ROOT"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // Projector 节点/进度投影（事件投影缓存 + 快照重建，推/拉一致）。
 type Projector struct {
 	tasksRoot string
@@ -37,6 +32,11 @@ type Projector struct {
 	reconciledProgramStops map[string]bool
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// projectorRoot 服务侧稳定根节点 ID（Python _ROOT）。
+const projectorRoot = "ROOT"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewProjector 构造投影器。
 func NewProjector(tasksRoot string) *Projector {
 	return &Projector{
@@ -629,6 +629,7 @@ func (p *Projector) resolveNodeLocked(taskID, nodeRef string) *RsiTreeNode {
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // normalizeNode adopted 节点终态归一（对齐 Python _normalize_node）。
 func normalizeNode(node RsiTreeNode) RsiTreeNode {
 	if node.Adopted {
@@ -844,8 +845,6 @@ func safeInt(value any) int {
 		return 0
 	}
 }
-
-// ──────────────────────────── 通用小助手 ────────────────────────────
 
 // itoa 小整数转字符串。
 func itoa(v int) string {

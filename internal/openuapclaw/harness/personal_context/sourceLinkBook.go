@@ -23,37 +23,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// sourceLinkPattern 已登记源链接令牌。
-// Python: source_link_book.py:11 _LINK
-var sourceLinkPattern = regexp.MustCompile(`\[([^\]\n]*)\]\(pcs-source-link:([0-9a-f]{32})\)`)
-
-// sourceLinkTokenPrefix 程序令牌前缀。
-// Python: source_link_book.py:12 _TOKEN_PREFIX
-const sourceLinkTokenPrefix = "pcs-source-link:"
-
-// windowsDrivePathPattern Windows 盘符路径前缀。
-var windowsDrivePathPattern = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
-
-// dosDevicePathPattern file:// 形式下的 /C:/ 前缀。
-var dosDevicePathPattern = regexp.MustCompile(`^/[A-Za-z]:/`)
-
-// escapedPunctuationPattern Markdown 转义标点还原。
-func escapedPunctuationUnescape(target string) string {
-	var b strings.Builder
-	for index := 0; index < len(target); index++ {
-		if target[index] == '\\' && index+1 < len(target) &&
-			strings.ContainsRune("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", rune(target[index+1])) {
-			b.WriteByte(target[index+1])
-			index++
-			continue
-		}
-		b.WriteByte(target[index])
-	}
-	return b.String()
-}
-
-// ──────────────────────────── 类型 ────────────────────────────
-
 // SourceLinkRecord 单条登记记录。
 // Python: source_link_book.py register() 内 record 字典（固定五字段）。
 type SourceLinkRecord struct {
@@ -69,11 +38,27 @@ type SourceLinkRecord struct {
 	Label string `json:"label"`
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // SourceLinkBook 身份 → 记录 的登记簿。
 type SourceLinkBook map[string]SourceLinkRecord
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// sourceLinkTokenPrefix 程序令牌前缀。
+// Python: source_link_book.py:12 _TOKEN_PREFIX
+const sourceLinkTokenPrefix = "pcs-source-link:"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// sourceLinkPattern 已登记源链接令牌。
+// Python: source_link_book.py:11 _LINK
+var sourceLinkPattern = regexp.MustCompile(`\[([^\]\n]*)\]\(pcs-source-link:([0-9a-f]{32})\)`)
+
+// windowsDrivePathPattern Windows 盘符路径前缀。
+var windowsDrivePathPattern = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
+// dosDevicePathPattern file:// 形式下的 /C:/ 前缀。
+var dosDevicePathPattern = regexp.MustCompile(`^/[A-Za-z]:/`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RegisterSourceLinks 登记原文位置身份，不读取原始目标。
 // Python: source_link_book.py:80 register_source_links
 func RegisterSourceLinks(markdown string, origin string) (string, SourceLinkBook, error) {
@@ -209,6 +194,20 @@ func ResolveSourceLinks(contextRoot string, finalContextRoot string, sourceRoot 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// escapedPunctuationPattern Markdown 转义标点还原。
+func escapedPunctuationUnescape(target string) string {
+	var b strings.Builder
+	for index := 0; index < len(target); index++ {
+		if target[index] == '\\' && index+1 < len(target) &&
+			strings.ContainsRune("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", rune(target[index+1])) {
+			b.WriteByte(target[index+1])
+			index++
+			continue
+		}
+		b.WriteByte(target[index])
+	}
+	return b.String()
+}
 
 // sourceLinkError 构造 CONTEXT_PROACTIVE_PIPELINE_EXECUTION_ERROR。
 // Python: source_link_book.py:36 _error

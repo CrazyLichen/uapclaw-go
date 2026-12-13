@@ -22,40 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// skillRetrievalRailPriority 优先级 = SkillUseRail(95) - 1：
-	// 先隐藏原生节，再等 SkillUseRail 为本次模型调用刷新（Python priority）。
-	skillRetrievalRailPriority = 94
-	// skillRetrievalSectionName 注入节名
-	skillRetrievalSectionName = "skill_retrieval"
-	// skillRetrievalCandidateSectionName 候选附录节名
-	skillRetrievalCandidateSectionName = "skill_retrieval.session_candidates"
-	// skillRetrievalCandidateSectionPriority 附录保持在可复用的 system/tool
-	// 前缀之后；内容在 init 期一次性冻结（Python CANDIDATE_SECTION_PRIORITY）
-	skillRetrievalCandidateSectionPriority = 10_000
-	// runtimeSkillAttachmentSection 运行期技能附件节
-	runtimeSkillAttachmentSection = "skills.runtime_changes"
-	// skillIndexToolName 工具名（Python _SKILL_INDEX_TOOL_NAME）
-	skillIndexToolName = "skill_index"
-)
-
-// legacyListSkillToolNames legacy 列技能入口（Python _LEGACY_LIST_SKILL_TOOL_NAMES）
-var legacyListSkillToolNames = map[string]bool{"list_skill": true, "list_skills": true}
-
-// symphonyRuntimeToolNames Symphony 运行时工具白名单
-// （Python _SYMPHONY_RUNTIME_TOOL_NAMES：skill_index + 编排兼容面）。
-var symphonyRuntimeToolNames = map[string]bool{
-	"skill_index":            true,
-	"symphony_compose_score": true,
-	"symphony_read_score":    true,
-	"symphony_refresh_score": true,
-	"symphony_compose_graph": true,
-	"symphony_read_graph":    true,
-	"symphony_refresh_graph": true,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SkillRetrievalPromptRail 提示词边界 rail。
 // Python: SkillRetrievalPromptRail(DeepAgentRail)。
 type SkillRetrievalPromptRail struct {
@@ -75,11 +41,6 @@ type SkillRetrievalPromptRail struct {
 	frozenPromptSnapshot      *discovery.SkillPromptSnapshot
 }
 
-// 编译期验证 rail 满足 AgentRail 接口。
-var _ agentinterfaces.AgentRail = (*SkillRetrievalPromptRail)(nil)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
 // RailOptions 构造选项（对齐 __init__ 关键字参数）。
 type RailOptions struct {
 	// Toolkit 来源工具包（可 nil）
@@ -95,47 +56,6 @@ type RailOptions struct {
 	// ConfigBase 应用配置
 	ConfigBase map[string]any
 }
-
-// NewSkillRetrievalPromptRail 构造（对齐 __init__ :70-113）。
-func NewSkillRetrievalPromptRail(opts RailOptions) (*SkillRetrievalPromptRail, error) {
-	settings := discovery.DiscoverySettings{}
-	switch {
-	case opts.DiscoverySettings != nil:
-		settings = *opts.DiscoverySettings
-	case opts.Toolkit != nil:
-		settings = opts.Toolkit.Settings()
-	default:
-		settings = toolkits.BuildDiscoverySettings(opts.ConfigBase)
-	}
-	noticeMaxChars := settings.IncrementalNoticeMaxChars
-	if opts.IncrementalNoticeMaxChars != nil {
-		noticeMaxChars = *opts.IncrementalNoticeMaxChars
-	}
-	if noticeMaxChars <= 0 {
-		return nil, ErrInvalidNoticeMaxChars
-	}
-	r := &SkillRetrievalPromptRail{
-		sessionScope:              opts.SessionScope,
-		sourceToolkit:             opts.Toolkit,
-		incrementalNoticeMaxChars: noticeMaxChars,
-		discoverySettings:         settings,
-		promptSkillFS:             opts.Environment,
-		configBase:                opts.ConfigBase,
-		sessionEnabled:            toolkits.IsSkillRetrievalEnabled(opts.ConfigBase),
-		hiddenLegacyAbilities:     map[string]schema.Ability{},
-	}
-	if r.sessionScope == "" {
-		r.sessionScope = "default"
-	}
-	if r.promptSkillFS == nil && opts.Toolkit != nil {
-		r.promptSkillFS = opts.Toolkit.Environment()
-	}
-	r.WithPriority(skillRetrievalRailPriority)
-	return r, nil
-}
-
-// ErrInvalidNoticeMaxChars notice 上限非法。
-var ErrInvalidNoticeMaxChars = errInvalidNoticeMaxChars{}
 
 type errInvalidNoticeMaxChars struct{}
 
@@ -366,6 +286,86 @@ func (r *SkillRetrievalPromptRail) scanSelectionCards() map[string]map[string]st
 	return r.promptSkillFS.SelectionCards(true)
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// skillRetrievalRailPriority 优先级 = SkillUseRail(95) - 1：
+	// 先隐藏原生节，再等 SkillUseRail 为本次模型调用刷新（Python priority）。
+	skillRetrievalRailPriority = 94
+	// skillRetrievalSectionName 注入节名
+	skillRetrievalSectionName = "skill_retrieval"
+	// skillRetrievalCandidateSectionName 候选附录节名
+	skillRetrievalCandidateSectionName = "skill_retrieval.session_candidates"
+	// skillRetrievalCandidateSectionPriority 附录保持在可复用的 system/tool
+	// 前缀之后；内容在 init 期一次性冻结（Python CANDIDATE_SECTION_PRIORITY）
+	skillRetrievalCandidateSectionPriority = 10_000
+	// runtimeSkillAttachmentSection 运行期技能附件节
+	runtimeSkillAttachmentSection = "skills.runtime_changes"
+	// skillIndexToolName 工具名（Python _SKILL_INDEX_TOOL_NAME）
+	skillIndexToolName = "skill_index"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// legacyListSkillToolNames legacy 列技能入口（Python _LEGACY_LIST_SKILL_TOOL_NAMES）
+var legacyListSkillToolNames = map[string]bool{"list_skill": true, "list_skills": true}
+
+// symphonyRuntimeToolNames Symphony 运行时工具白名单
+// （Python _SYMPHONY_RUNTIME_TOOL_NAMES：skill_index + 编排兼容面）。
+var symphonyRuntimeToolNames = map[string]bool{
+	"skill_index":            true,
+	"symphony_compose_score": true,
+	"symphony_read_score":    true,
+	"symphony_refresh_score": true,
+	"symphony_compose_graph": true,
+	"symphony_read_graph":    true,
+	"symphony_refresh_graph": true,
+}
+
+// 编译期验证 rail 满足 AgentRail 接口。
+var _ agentinterfaces.AgentRail = (*SkillRetrievalPromptRail)(nil)
+
+// ErrInvalidNoticeMaxChars notice 上限非法。
+var ErrInvalidNoticeMaxChars = errInvalidNoticeMaxChars{}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewSkillRetrievalPromptRail 构造（对齐 __init__ :70-113）。
+func NewSkillRetrievalPromptRail(opts RailOptions) (*SkillRetrievalPromptRail, error) {
+	settings := discovery.DiscoverySettings{}
+	switch {
+	case opts.DiscoverySettings != nil:
+		settings = *opts.DiscoverySettings
+	case opts.Toolkit != nil:
+		settings = opts.Toolkit.Settings()
+	default:
+		settings = toolkits.BuildDiscoverySettings(opts.ConfigBase)
+	}
+	noticeMaxChars := settings.IncrementalNoticeMaxChars
+	if opts.IncrementalNoticeMaxChars != nil {
+		noticeMaxChars = *opts.IncrementalNoticeMaxChars
+	}
+	if noticeMaxChars <= 0 {
+		return nil, ErrInvalidNoticeMaxChars
+	}
+	r := &SkillRetrievalPromptRail{
+		sessionScope:              opts.SessionScope,
+		sourceToolkit:             opts.Toolkit,
+		incrementalNoticeMaxChars: noticeMaxChars,
+		discoverySettings:         settings,
+		promptSkillFS:             opts.Environment,
+		configBase:                opts.ConfigBase,
+		sessionEnabled:            toolkits.IsSkillRetrievalEnabled(opts.ConfigBase),
+		hiddenLegacyAbilities:     map[string]schema.Ability{},
+	}
+	if r.sessionScope == "" {
+		r.sessionScope = "default"
+	}
+	if r.promptSkillFS == nil && opts.Toolkit != nil {
+		r.promptSkillFS = opts.Toolkit.Environment()
+	}
+	r.WithPriority(skillRetrievalRailPriority)
+	return r, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // appendToolResultReminder 就地追加 reminder 到工具结果
 // （对齐 _append_tool_result_reminder :334-355：output→result 已知键优先
 // → system_reminder 键兜底，防御异构结果形状）。

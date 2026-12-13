@@ -19,19 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// resourceAliases meta 键 → 资源属性键别名。
-// Python: offline/builder.py _RESOURCE_ALIASES。
-var resourceAliases = map[string]string{
-	"session_id":    obs.GenAIConversationID,
-	"member_id":     obs.ATMemberName,
-	"team_id":       TeamID,
-	"source":        TrajectorySource,
-	"case_id":       CaseID,
-	"trajectory_id": TrajectoryID,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TrajectoryBuilder 为一次离线执行累积规范 OTLP span。
 // Python: offline/builder.py TrajectoryBuilder。
 type TrajectoryBuilder struct {
@@ -51,8 +38,19 @@ type TrajectoryBuilder struct {
 	identities   map[SpanIdentity]struct{}
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// resourceAliases meta 键 → 资源属性键别名。
+// Python: offline/builder.py _RESOURCE_ALIASES。
+var resourceAliases = map[string]string{
+	"session_id":    obs.GenAIConversationID,
+	"member_id":     obs.ATMemberName,
+	"team_id":       TeamID,
+	"source":        TrajectorySource,
+	"case_id":       CaseID,
+	"trajectory_id": TrajectoryID,
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTrajectoryBuilder 创建离线轨迹组装器。
 // maxSpans 传 0 表示无上限（Python None）；负值非法。
 // Python: offline/builder.py TrajectoryBuilder.__init__。

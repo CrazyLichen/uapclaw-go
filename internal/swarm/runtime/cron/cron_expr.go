@@ -141,8 +141,41 @@ func IsNoNextDateError(err error) bool {
 		strings.Contains(err.Error(), "failed to find next date")
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// CronFieldCount 返回表达式的域数量。
+// Python: cron_expr.py:11-12 cron_field_count
+func CronFieldCount(expr string) int {
+	return len(strings.Fields(strings.TrimSpace(expr)))
+}
 
+// ClampWakeOffsetForDelaySeconds 把提前唤醒秒数缩小到不超过"离下次触发还剩多少秒"。
+// Python: cron_expr.py:15-36 clamp_wake_offset_for_delay_seconds
+//
+// 只跑一次的任务若提前量大于剩余等待时间，唤醒时刻会落到过去，调度器会立刻误触发。
+// delay 非正数时直接返回 0（到点执行）。
+func ClampWakeOffsetForDelaySeconds(
+	wakeOffsetSeconds *int, delaySeconds float64, defaultWhenMissing int,
+) int {
+	if delaySeconds <= 0 {
+		return 0
+	}
+	requested := defaultWhenMissing
+	if wakeOffsetSeconds != nil {
+		requested = *wakeOffsetSeconds
+	}
+	if requested < 0 {
+		requested = 0
+	}
+	maxAllowed := int(math.Floor(delaySeconds))
+	if maxAllowed < 0 {
+		maxAllowed = 0
+	}
+	if requested < maxAllowed {
+		return requested
+	}
+	return maxAllowed
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // nextFireTimeQuartz 用 go-quartz 计算下次触发（expr 已是 Quartz 约定）。
 func nextFireTimeQuartz(expr string, base time.Time) (time.Time, error) {
 	trigger, err := quartz.NewCronTriggerWithLoc(expr, base.Location())
@@ -460,38 +493,4 @@ func isDayName(s string) bool {
 		return true
 	}
 	return false
-}
-
-// CronFieldCount 返回表达式的域数量。
-// Python: cron_expr.py:11-12 cron_field_count
-func CronFieldCount(expr string) int {
-	return len(strings.Fields(strings.TrimSpace(expr)))
-}
-
-// ClampWakeOffsetForDelaySeconds 把提前唤醒秒数缩小到不超过"离下次触发还剩多少秒"。
-// Python: cron_expr.py:15-36 clamp_wake_offset_for_delay_seconds
-//
-// 只跑一次的任务若提前量大于剩余等待时间，唤醒时刻会落到过去，调度器会立刻误触发。
-// delay 非正数时直接返回 0（到点执行）。
-func ClampWakeOffsetForDelaySeconds(
-	wakeOffsetSeconds *int, delaySeconds float64, defaultWhenMissing int,
-) int {
-	if delaySeconds <= 0 {
-		return 0
-	}
-	requested := defaultWhenMissing
-	if wakeOffsetSeconds != nil {
-		requested = *wakeOffsetSeconds
-	}
-	if requested < 0 {
-		requested = 0
-	}
-	maxAllowed := int(math.Floor(delaySeconds))
-	if maxAllowed < 0 {
-		maxAllowed = 0
-	}
-	if requested < maxAllowed {
-		return requested
-	}
-	return maxAllowed
 }

@@ -18,11 +18,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 )
 
-// memoryRetrievalLogComponent 长记忆检索组件日志组件
-const memoryRetrievalLogComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MemoryRetrievalCompConfig 组件配置（Python :28-34 dataclass kw_only）。
 // DEFAULT_VALUE="__default__" 语义原样对齐（Python LongTermMemory.DEFAULT_VALUE）。
 type MemoryRetrievalCompConfig struct {
@@ -36,75 +31,10 @@ type MemoryRetrievalCompConfig struct {
 	Threshold float64
 }
 
-// newMemoryRetrievalConfigDefaults 填充默认值（Python dataclass 默认参数等价）。
-func newMemoryRetrievalConfigDefaults(cfg *MemoryRetrievalCompConfig) *MemoryRetrievalCompConfig {
-	if cfg == nil {
-		cfg = &MemoryRetrievalCompConfig{}
-	}
-	if cfg.ScopeID == "" {
-		cfg.ScopeID = ltm.DefaultValue
-	}
-	if cfg.UserID == "" {
-		cfg.UserID = ltm.DefaultValue
-	}
-	if cfg.Threshold == 0 {
-		cfg.Threshold = 0.3
-	}
-	return cfg
-}
-
 // MemoryRetrievalInput 输入（Python :36-40；top_k 默认 5；extra=allow 只取已知键）
 type MemoryRetrievalInput struct {
 	Query string
 	TopK  int
-}
-
-// validateMemoryRetrievalInputs 校验并提取输入（Python validate_inputs :133-144）。
-func validateMemoryRetrievalInputs(inputs map[string]any) (MemoryRetrievalInput, error) {
-	in := MemoryRetrievalInput{TopK: 5} // Python Field(default=5)
-	raw, ok := inputs["query"]
-	if !ok {
-		return in, exception.BuildError(
-			exception.StatusComponentMemoryRetrievalInputParamError,
-			exception.WithMsg("query\n  Field required"))
-	}
-	// pydantic str 字段 lax 模式不接受 int→str 强转（round-1 D-25-4 同款）——直接类型断言
-	query, ok := raw.(string)
-	if !ok {
-		return in, exception.BuildError(
-			exception.StatusComponentMemoryRetrievalInputParamError,
-			exception.WithMsg(fmt.Sprintf("query\n  Input should be a valid string [%v]", raw)))
-	}
-	in.Query = query
-	if rawTopK, ok := inputs["top_k"]; ok {
-		// Python int 字段 strict 语义（pydantic int 不接受 float）：逐类型收窄
-		switch tv := rawTopK.(type) {
-		case int:
-			in.TopK = tv
-		case int64:
-			in.TopK = int(tv)
-		default:
-			return in, exception.BuildError(
-				exception.StatusComponentMemoryRetrievalInputParamError,
-				exception.WithMsg(fmt.Sprintf("top_k\n  Input should be a valid integer [%v]", rawTopK)))
-		}
-	}
-	return in, nil
-}
-
-// formatMemoryRetrievalOutput 组装输出（Python _format_output :146-152；
-// MemoryRetrievalOutput model_dump 等价 map）
-func formatMemoryRetrievalOutput(fragment, summary []*ltm.MemResult) map[string]any {
-	if fragment == nil {
-		fragment = []*ltm.MemResult{}
-	}
-	if summary == nil {
-		summary = []*ltm.MemResult{}
-	}
-	return map[string]any{
-		"fragment_memory_results": fragment,
-		"summary_results":         summary,
-	}
 }
 
 // MemoryRetrievalExecutable 执行体（Python :42-52 字段一比一）。
@@ -117,31 +47,6 @@ type MemoryRetrievalExecutable struct {
 	memory *ltm.LongTermMemory
 	// sess 会话（Python self._session）
 	sess *session.NodeSessionFacade
-}
-
-// NewMemoryRetrievalExecutable 构造（Python __init__ :43-48）
-func NewMemoryRetrievalExecutable(cfg *MemoryRetrievalCompConfig) (*MemoryRetrievalExecutable, error) {
-	cfg = newMemoryRetrievalConfigDefaults(cfg)
-	if cfg.Memory == nil {
-		return nil, fmt.Errorf("memory is required")
-	}
-	e := &MemoryRetrievalExecutable{cfg: cfg, memory: cfg.Memory}
-	e.InvokeFn = e.invokeEntry
-	return e, nil
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewMemoryRetrievalComponent 组件外壳（Python :157-168；槽注入 self，
-// 基座槽优先不 override 两方法——8.20 教训）
-func NewMemoryRetrievalComponent(cfg *MemoryRetrievalCompConfig) (*MemoryRetrievalComponent, error) {
-	exec, err := NewMemoryRetrievalExecutable(cfg)
-	if err != nil {
-		return nil, err
-	}
-	c := &MemoryRetrievalComponent{}
-	c.ToExecutableFn = func() graphexe.GeneralExecutor { return exec }
-	return c, nil
 }
 
 // MemoryRetrievalComponent 组件外壳（Python MemoryRetrievalComponent）
@@ -229,4 +134,98 @@ func (e *MemoryRetrievalExecutable) invokeEntry(ctx context.Context,
 		Msg("Memory retrieval completed")
 
 	return output, nil
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// memoryRetrievalLogComponent 长记忆检索组件日志组件
+const memoryRetrievalLogComponent = logger.ComponentAgentCore
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewMemoryRetrievalExecutable 构造（Python __init__ :43-48）
+func NewMemoryRetrievalExecutable(cfg *MemoryRetrievalCompConfig) (*MemoryRetrievalExecutable, error) {
+	cfg = newMemoryRetrievalConfigDefaults(cfg)
+	if cfg.Memory == nil {
+		return nil, fmt.Errorf("memory is required")
+	}
+	e := &MemoryRetrievalExecutable{cfg: cfg, memory: cfg.Memory}
+	e.InvokeFn = e.invokeEntry
+	return e, nil
+}
+
+// NewMemoryRetrievalComponent 组件外壳（Python :157-168；槽注入 self，
+// 基座槽优先不 override 两方法——8.20 教训）
+func NewMemoryRetrievalComponent(cfg *MemoryRetrievalCompConfig) (*MemoryRetrievalComponent, error) {
+	exec, err := NewMemoryRetrievalExecutable(cfg)
+	if err != nil {
+		return nil, err
+	}
+	c := &MemoryRetrievalComponent{}
+	c.ToExecutableFn = func() graphexe.GeneralExecutor { return exec }
+	return c, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// newMemoryRetrievalConfigDefaults 填充默认值（Python dataclass 默认参数等价）。
+func newMemoryRetrievalConfigDefaults(cfg *MemoryRetrievalCompConfig) *MemoryRetrievalCompConfig {
+	if cfg == nil {
+		cfg = &MemoryRetrievalCompConfig{}
+	}
+	if cfg.ScopeID == "" {
+		cfg.ScopeID = ltm.DefaultValue
+	}
+	if cfg.UserID == "" {
+		cfg.UserID = ltm.DefaultValue
+	}
+	if cfg.Threshold == 0 {
+		cfg.Threshold = 0.3
+	}
+	return cfg
+}
+
+// validateMemoryRetrievalInputs 校验并提取输入（Python validate_inputs :133-144）。
+func validateMemoryRetrievalInputs(inputs map[string]any) (MemoryRetrievalInput, error) {
+	in := MemoryRetrievalInput{TopK: 5} // Python Field(default=5)
+	raw, ok := inputs["query"]
+	if !ok {
+		return in, exception.BuildError(
+			exception.StatusComponentMemoryRetrievalInputParamError,
+			exception.WithMsg("query\n  Field required"))
+	}
+	// pydantic str 字段 lax 模式不接受 int→str 强转（round-1 D-25-4 同款）——直接类型断言
+	query, ok := raw.(string)
+	if !ok {
+		return in, exception.BuildError(
+			exception.StatusComponentMemoryRetrievalInputParamError,
+			exception.WithMsg(fmt.Sprintf("query\n  Input should be a valid string [%v]", raw)))
+	}
+	in.Query = query
+	if rawTopK, ok := inputs["top_k"]; ok {
+		// Python int 字段 strict 语义（pydantic int 不接受 float）：逐类型收窄
+		switch tv := rawTopK.(type) {
+		case int:
+			in.TopK = tv
+		case int64:
+			in.TopK = int(tv)
+		default:
+			return in, exception.BuildError(
+				exception.StatusComponentMemoryRetrievalInputParamError,
+				exception.WithMsg(fmt.Sprintf("top_k\n  Input should be a valid integer [%v]", rawTopK)))
+		}
+	}
+	return in, nil
+}
+
+// formatMemoryRetrievalOutput 组装输出（Python _format_output :146-152；
+// MemoryRetrievalOutput model_dump 等价 map）
+func formatMemoryRetrievalOutput(fragment, summary []*ltm.MemResult) map[string]any {
+	if fragment == nil {
+		fragment = []*ltm.MemResult{}
+	}
+	if summary == nil {
+		summary = []*ltm.MemResult{}
+	}
+	return map[string]any{
+		"fragment_memory_results": fragment,
+		"summary_results":         summary,
+	}
 }

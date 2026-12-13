@@ -21,6 +21,26 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// QuestionCardInput 渲染一张审批问题卡片所需的输入。
+//
+// Python: _format_question_from_interaction(payload, value_obj, *,
+// source, invocation_record) 的关键字参数
+type QuestionCardInput struct {
+	// Interaction 审批交互（含 metadata 与 id）
+	Interaction map[string]any
+	// Value 中断值对象
+	Value any
+	// Source 来源标记（permission_interrupt / confirm_interrupt）
+	Source string
+	// ToolName 工具名
+	ToolName string
+	// Message 中断文案
+	Message string
+	// InvocationID 队列卡片的调用标识，空串表示无记录
+	InvocationID string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// permissionInterruptSource 权限类中断的来源标记
 	permissionInterruptSource = "permission_interrupt"
@@ -50,29 +70,7 @@ const (
 	planApprovalHeader = "Exit Plan and Execute"
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// QuestionCardInput 渲染一张审批问题卡片所需的输入。
-//
-// Python: _format_question_from_interaction(payload, value_obj, *,
-// source, invocation_record) 的关键字参数
-type QuestionCardInput struct {
-	// Interaction 审批交互（含 metadata 与 id）
-	Interaction map[string]any
-	// Value 中断值对象
-	Value any
-	// Source 来源标记（permission_interrupt / confirm_interrupt）
-	Source string
-	// ToolName 工具名
-	ToolName string
-	// Message 中断文案
-	Message string
-	// InvocationID 队列卡片的调用标识，空串表示无记录
-	InvocationID string
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // FormatQuestionFromInteraction 在队列身份校验之后渲染一条问题。
 //
 // Python: _format_question_from_interaction(payload, value_obj, *,
@@ -208,7 +206,6 @@ func BuildVerifiedPermissionAskUserQuestion(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isGenericConfirmMessage 判断文案是否为无信息的通用确认问句。
 //
 // Python: message.strip() in {"", "Please approve or reject?"}

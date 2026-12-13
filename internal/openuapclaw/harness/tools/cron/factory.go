@@ -76,8 +76,21 @@ type CronPreviewJobInput struct {
 	Count int `json:"count"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// cronBackendPropertiesKey 闭包 backend 身份在卡片属性中的键名。
+const cronBackendPropertiesKey = "cron_backend"
 
+// cronContextPropertiesKey 调用上下文在卡片属性中的键名。
+const cronContextPropertiesKey = "cron_context"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// cardPropertiesOf 从工具函数的注册闭包中挖取身份属性。
+// Go 无法枚举闭包捕获；改用包级登记表：factory 内每个闭包构造时登记自身
+// backend/context，此处按函数指针取回（V-6 绑定链，行为等价于 Python 的
+// closure 挖取）。
+var cardPropertyRegistry = map[uintptr]map[string]any{}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CreateCronTools 创建 cron 统一工具 + 可选的遗留兼容工具。
 // Python: create_cron_tools (cron.py L204-308)
 //
@@ -214,7 +227,6 @@ func CreateCronTools(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // makeLegacyTool 遗留兼容工具的辅助建卡函数。
 // Python: _make_tool (cron.py L96-116)
 //
@@ -264,18 +276,6 @@ func makeLegacyTool[I any](
 	invokeFn, _ := tool.NewTool(fn, tool.WithToolCard(card), tool.WithToolInputParams(card.InputParams))
 	return invokeFn
 }
-
-// cronBackendPropertiesKey 闭包 backend 身份在卡片属性中的键名。
-const cronBackendPropertiesKey = "cron_backend"
-
-// cronContextPropertiesKey 调用上下文在卡片属性中的键名。
-const cronContextPropertiesKey = "cron_context"
-
-// cardPropertiesOf 从工具函数的注册闭包中挖取身份属性。
-// Go 无法枚举闭包捕获；改用包级登记表：factory 内每个闭包构造时登记自身
-// backend/context，此处按函数指针取回（V-6 绑定链，行为等价于 Python 的
-// closure 挖取）。
-var cardPropertyRegistry = map[uintptr]map[string]any{}
 
 func registerCardProperties(fn any, properties map[string]any) {
 	cardPropertyRegistry[reflect.ValueOf(fn).Pointer()] = properties

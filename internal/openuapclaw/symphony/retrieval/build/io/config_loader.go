@@ -13,6 +13,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+var _ = errors.New // 保留 errors 引用（ErrS3NotImplemented 定义于 items_jsonl.go）
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ReadConfigText 读配置文本（本地分支；S3 返回登记错误 D-16-4-1）。
 // 对齐 Python read_config_text（config_loader.py:12-22）。
 func ReadConfigText(source string, description string) (string, error) {
@@ -56,5 +59,3 @@ func ParseJSONOrYaml(text string, source string) (any, error) {
 	}
 	return yv, nil
 }
-
-var _ = errors.New // 保留 errors 引用（ErrS3NotImplemented 定义于 items_jsonl.go）

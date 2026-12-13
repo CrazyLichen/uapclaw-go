@@ -86,9 +86,6 @@ type RemoteWorktreeBackend struct {
 	nodeID string
 }
 
-// 编译期确认实现 WorktreeBackend 协议。
-var _ worktree.WorktreeBackend = (*RemoteWorktreeBackend)(nil)
-
 // WorktreeRemoteHandler 远端节点上的 worktree 请求处理器。
 // Python: worktree_remote.py WorktreeRemoteHandler (:232-353)
 //
@@ -101,8 +98,11 @@ type WorktreeRemoteHandler struct {
 	clonedRepos map[string]string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期确认实现 WorktreeBackend 协议。
+var _ worktree.WorktreeBackend = (*RemoteWorktreeBackend)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRemoteWorktreeBackend 构造远端后端。
 // Python: RemoteWorktreeBackend.__init__(config, messager, node_id) (:110-114)
 func NewRemoteWorktreeBackend(config worktree.WorktreeConfig, messager WorktreeMessager, nodeID string) *RemoteWorktreeBackend {
@@ -300,6 +300,7 @@ func (h *WorktreeRemoteHandler) ensureRepo(ctx context.Context, repoURL string) 
 	return localPath, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // requestToPayload 请求序列化为 Messager 载荷（Python model_dump）。
 // 序列化经 struct json tag 直走 encoding/json（不自写字段映射层）；类型不符
 // 显式报错，不做鸭子式静默零值回退（Python model_validate strict 语义）。

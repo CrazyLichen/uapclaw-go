@@ -14,48 +14,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/evolution"
 )
 
-// logComponent 日志组件（skills rail 系）。
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// skillCreatePriority 技能创建轨道优先级
-	// 对齐 Python: SkillCreateRail.priority = 85
-	skillCreatePriority = 85
-	// autoSkillCreationFollowUpTag 运行时插入的自检 follow-up 包裹 tag
-	// Python: _AUTO_SKILL_CREATION_FOLLOW_UP_TAG（skill_create_rail.py:24）
-	autoSkillCreationFollowUpTag = "auto_skill_creation_followup"
-)
-
-// normalReplyCreationActionTerms 普通回复中"创建动作"判定词表。
-// Python: _NORMAL_REPLY_CREATION_ACTION_TERMS（skill_create_rail.py:25-31）。
-var normalReplyCreationActionTerms = []string{"创建", "沉淀", "create", "creation", "capture"}
-
-// normalReplySkillTerms 普通回复中"技能"判定词表。
-// Python: _NORMAL_REPLY_SKILL_TERMS（skill_create_rail.py:32）。
-var normalReplySkillTerms = []string{"skill", "技能"}
-
-// skillCreationFollowUpCN 运行时插入的 Skill 创建自检 follow-up（中文）。
-// Python: _SKILL_CREATION_FOLLOW_UP_CN（skill_create_rail.py:34-39，逐字拷贝）。
-const skillCreationFollowUpCN = "这是运行时插入的 Skill 创建自检，不是用户的新需求。\n" +
-	"参考常驻“技能沉淀自检”规则，只判断本轮是否形成可复用方法，不重新判断运行时触发门槛。\n" +
-	"如需建议，只在普通最终回复末尾追加一至两句，并同时包含可复用方法和是否创建 Skill 的确认问题；" +
-	"否则自然回复，不提本提醒或内部判断。"
-
-// skillCreationFollowUpEN 运行时插入的 Skill 创建自检 follow-up（英文）。
-// Python: _SKILL_CREATION_FOLLOW_UP_EN（skill_create_rail.py:41-47，逐字拷贝）。
-const skillCreationFollowUpEN = "This runtime-inserted Skill creation self-check is not a new user request.\n" +
-	"Refer to the standing \"Skill Capture Self-Check\" rules and judge only whether this round produced a reusable " +
-	"method; do not re-evaluate the runtime trigger threshold.\n" +
-	"If suggesting, append only one or two sentences to the normal final reply and include both the reusable method " +
-	"and the Skill creation question; otherwise reply naturally without mentioning this reminder or internal judgment."
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// SkillCreateRailOption 构造选项函数。
-type SkillCreateRailOption func(*SkillCreateRail)
-
 // SkillCreateRail 单 Agent 技能创建护栏（08-13 新版：确定性信号检测驱动）。
 // 注入常驻技能创建引导段；出现强执行信号时经 TaskLoopController 入队一次保守的
 // 自检 follow-up（带水位线与复提示快照，不重复提醒）。
@@ -95,13 +53,51 @@ type SkillCreateRail struct {
 	systemPromptBuilder saprompt.SystemPromptBuilderInterface
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// SkillCreateRailOption 构造选项函数。
+type SkillCreateRailOption func(*SkillCreateRail)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 日志组件（skills rail 系）。
+const logComponent = logger.ComponentAgentCore
+
+const (
+	// skillCreatePriority 技能创建轨道优先级
+	// 对齐 Python: SkillCreateRail.priority = 85
+	skillCreatePriority = 85
+	// autoSkillCreationFollowUpTag 运行时插入的自检 follow-up 包裹 tag
+	// Python: _AUTO_SKILL_CREATION_FOLLOW_UP_TAG（skill_create_rail.py:24）
+	autoSkillCreationFollowUpTag = "auto_skill_creation_followup"
+)
+
+// skillCreationFollowUpCN 运行时插入的 Skill 创建自检 follow-up（中文）。
+// Python: _SKILL_CREATION_FOLLOW_UP_CN（skill_create_rail.py:34-39，逐字拷贝）。
+const skillCreationFollowUpCN = "这是运行时插入的 Skill 创建自检，不是用户的新需求。\n" +
+	"参考常驻“技能沉淀自检”规则，只判断本轮是否形成可复用方法，不重新判断运行时触发门槛。\n" +
+	"如需建议，只在普通最终回复末尾追加一至两句，并同时包含可复用方法和是否创建 Skill 的确认问题；" +
+	"否则自然回复，不提本提醒或内部判断。"
+
+// skillCreationFollowUpEN 运行时插入的 Skill 创建自检 follow-up（英文）。
+// Python: _SKILL_CREATION_FOLLOW_UP_EN（skill_create_rail.py:41-47，逐字拷贝）。
+const skillCreationFollowUpEN = "This runtime-inserted Skill creation self-check is not a new user request.\n" +
+	"Refer to the standing \"Skill Capture Self-Check\" rules and judge only whether this round produced a reusable " +
+	"method; do not re-evaluate the runtime trigger threshold.\n" +
+	"If suggesting, append only one or two sentences to the normal final reply and include both the reusable method " +
+	"and the Skill creation question; otherwise reply naturally without mentioning this reminder or internal judgment."
+
 // ──────────────────────────── 全局变量 ────────────────────────────
+// normalReplyCreationActionTerms 普通回复中"创建动作"判定词表。
+// Python: _NORMAL_REPLY_CREATION_ACTION_TERMS（skill_create_rail.py:25-31）。
+var normalReplyCreationActionTerms = []string{"创建", "沉淀", "create", "creation", "capture"}
+
+// normalReplySkillTerms 普通回复中"技能"判定词表。
+// Python: _NORMAL_REPLY_SKILL_TERMS（skill_create_rail.py:32）。
+var normalReplySkillTerms = []string{"skill", "技能"}
 
 // _ 编译期验证 SkillCreateRail 满足 evolution.EvolutionExtension 接口
 var _ evolution.EvolutionExtension = (*SkillCreateRail)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSkillCreateRail 创建单 Agent 技能创建护栏。
 // 对齐 Python: SkillCreateRail.__init__（skill_create_rail.py:59-80）：
 // evolution_trigger=NONE、trajectory_span_processor 必传（②）、无 v1 阈值参数（⑦）。
@@ -406,6 +402,7 @@ func (r *SkillCreateRail) buildFollowUpPrompt() string {
 	return wrapFollowUpPrompt(skillCreationFollowUpCN)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // wrapFollowUpPrompt 用 <auto_skill_creation_followup> tag 包裹文案。
 // Python: _wrap_follow_up_prompt（skill_create_rail.py:245-247）。
 func wrapFollowUpPrompt(prompt string) string {

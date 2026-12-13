@@ -31,7 +31,6 @@ type ImageCaptioner struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// imageCaptionPrompt 图片描述生成提示词。
 	// 31.5h 用户拍板：抛弃 Python openjiuwen 逐字 prompt，改用 WeKnora 语义版。
@@ -69,7 +68,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// supportedLLMClient 支持图片 captioning 的模型名前缀白名单。
 	// Python: captioner.py ImageCaptioner._supported_llm_client（类属性，
@@ -78,7 +76,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewImageCaptioner 构造 ImageCaptioner。
 // 构造即调用 isLLMSupported（对齐 Python __init__ 内 self._is_llm_supported()）。
 // Python: captioner.py ImageCaptioner.__init__
@@ -89,26 +86,6 @@ func NewImageCaptioner(llmClient *llm.Model, language ...string) *ImageCaptioner
 	}
 	c.isLLMSupported()
 	return c
-}
-
-// captionLanguageSuffix 描述语言指令尾缀（语言枚举 → 英文名注入 prompt）。
-// 空/未知语言 = 默认中文（2026-12-10 用户拍板：caption 全英文不可用，缺省
-// 即中文；显式 english 走英文 prompt 不加尾缀）。
-func captionLanguageSuffix(lang string) string {
-	names := map[string]string{
-		"chinese": "Simplified Chinese",
-		"english": "English",
-		"korean":  "Korean",
-		"russian": "Russian",
-	}
-	name, ok := names[lang]
-	if !ok || lang == "" {
-		name = "Simplified Chinese" // 缺省中文
-	}
-	if name == "English" {
-		return "" // 英文 prompt 本体即英文，无需尾缀
-	}
-	return "\nRespond in " + name + "."
 }
 
 // CpImage 复制图片到源文件同级 images/ 子目录并返回目标路径（31.5l 归档迁移
@@ -201,6 +178,25 @@ func (c *ImageCaptioner) OCRTexts(ctx context.Context, imageLocs []string) []str
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// captionLanguageSuffix 描述语言指令尾缀（语言枚举 → 英文名注入 prompt）。
+// 空/未知语言 = 默认中文（2026-12-10 用户拍板：caption 全英文不可用，缺省
+// 即中文；显式 english 走英文 prompt 不加尾缀）。
+func captionLanguageSuffix(lang string) string {
+	names := map[string]string{
+		"chinese": "Simplified Chinese",
+		"english": "English",
+		"korean":  "Korean",
+		"russian": "Russian",
+	}
+	name, ok := names[lang]
+	if !ok || lang == "" {
+		name = "Simplified Chinese" // 缺省中文
+	}
+	if name == "English" {
+		return "" // 英文 prompt 本体即英文，无需尾缀
+	}
+	return "\nRespond in " + name + "."
+}
 
 // init 注册 Python 端补充的 MIME 类型映射（幂等：retrieval/common/document.go
 // init 已注册过，重复注册同一映射无副作用；字面对齐 captioner.py 模块级

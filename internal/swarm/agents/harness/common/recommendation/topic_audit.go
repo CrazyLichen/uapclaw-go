@@ -9,31 +9,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// EXTERNAL_INVOCATION_AUDIT_SCHEMA_VERSION 审计小票版本（对齐 topic_audit.py:20-22）
-const EXTERNAL_INVOCATION_AUDIT_SCHEMA_VERSION = "topic-starter-v6-external-invocation-audit-v3"
-
-// EXTERNAL_INVOCATION_ATTEMPT_SCHEMA_VERSION 尝试小票版本（对齐 :23-25）
-const EXTERNAL_INVOCATION_ATTEMPT_SCHEMA_VERSION = "topic-starter-v6-external-invocation-attempt-v2"
-
-// EXTERNAL_INVOCATION_ATTEMPT_EVENT_TYPE 尝试事件类型（对齐 :26）
-const EXTERNAL_INVOCATION_ATTEMPT_EVENT_TYPE = "external_invocation_attempt"
-
-// EXTERNAL_INVOCATION_AUDIT_SNAPSHOT_SCHEMA_VERSION 快照版本（对齐 :27-29）
-const EXTERNAL_INVOCATION_AUDIT_SNAPSHOT_SCHEMA_VERSION = "topic-starter-v6-external-invocation-audit-snapshot-v1"
-
-// EXTERNAL_INVOCATION_AUDIT_SNAPSHOT_EVENT_TYPE 快照事件类型（对齐 :30-32）
-const EXTERNAL_INVOCATION_AUDIT_SNAPSHOT_EVENT_TYPE = "external_invocation_audit_snapshot"
-
-// 审计支持的操作集合（对齐 :33-37）
-var (
-	// auditOperations 终局操作集合
-	auditOperations = []string{"search", "fetch", "extractor"}
-	// auditAttemptOperations 尝试操作集合（含 ark）
-	auditAttemptOperations = []string{"ark", "search", "fetch", "extractor"}
-	// failureReasonPattern failure_reason 必须是机器可读码
-	failureReasonPattern = regexp.MustCompile(`[a-z0-9][a-z0-9_.-]{0,127}`)
-)
-
 // ExternalInvocationAudit 采集一次生成运行的 search/fetch/extractor 小票。
 // 调用方只提供不透明非机密 ID；公开方法刻意不含查询、响应体、页面文本、
 // 请求头与凭据字段。对齐 Python topic_audit.py:57-298 ExternalInvocationAudit。
@@ -60,8 +35,34 @@ type ExternalInvocationAudit struct {
 	invocations []map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// EXTERNAL_INVOCATION_AUDIT_SCHEMA_VERSION 审计小票版本（对齐 topic_audit.py:20-22）
+const EXTERNAL_INVOCATION_AUDIT_SCHEMA_VERSION = "topic-starter-v6-external-invocation-audit-v3"
 
+// EXTERNAL_INVOCATION_ATTEMPT_SCHEMA_VERSION 尝试小票版本（对齐 :23-25）
+const EXTERNAL_INVOCATION_ATTEMPT_SCHEMA_VERSION = "topic-starter-v6-external-invocation-attempt-v2"
+
+// EXTERNAL_INVOCATION_ATTEMPT_EVENT_TYPE 尝试事件类型（对齐 :26）
+const EXTERNAL_INVOCATION_ATTEMPT_EVENT_TYPE = "external_invocation_attempt"
+
+// EXTERNAL_INVOCATION_AUDIT_SNAPSHOT_SCHEMA_VERSION 快照版本（对齐 :27-29）
+const EXTERNAL_INVOCATION_AUDIT_SNAPSHOT_SCHEMA_VERSION = "topic-starter-v6-external-invocation-audit-snapshot-v1"
+
+// EXTERNAL_INVOCATION_AUDIT_SNAPSHOT_EVENT_TYPE 快照事件类型（对齐 :30-32）
+const EXTERNAL_INVOCATION_AUDIT_SNAPSHOT_EVENT_TYPE = "external_invocation_audit_snapshot"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 审计支持的操作集合（对齐 :33-37）
+var (
+	// auditOperations 终局操作集合
+	auditOperations = []string{"search", "fetch", "extractor"}
+	// auditAttemptOperations 尝试操作集合（含 ark）
+	auditAttemptOperations = []string{"ark", "search", "fetch", "extractor"}
+	// failureReasonPattern failure_reason 必须是机器可读码
+	failureReasonPattern = regexp.MustCompile(`[a-z0-9][a-z0-9_.-]{0,127}`)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewExternalInvocationAudit 构造审计器。对齐 Python :64-88 __init__。
 func NewExternalInvocationAudit(store *TopicStarterStore, policyID, inputSnapshotID, contextScope, visitID string) (*ExternalInvocationAudit, error) {
 	if store == nil {
@@ -360,6 +361,7 @@ func (a *ExternalInvocationAudit) persistSnapshot(operationID, phase string) err
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // auditNonempty 非空白字符串判定（对齐 :45-46 _nonempty）。
 func auditNonempty(value string) bool {
 	return value != "" && regexp.MustCompile(`\S`).MatchString(value)

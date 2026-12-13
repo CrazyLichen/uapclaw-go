@@ -13,14 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// ioNamesExcludedFromExactLookup 精确查询排除的泛型名（对齐 build.py:22）
-var ioNamesExcludedFromExactLookup = []string{"dependencies", "path"}
-
-// graphTermLexiconBuild 管线词法档位（对齐 build.py:24 _GRAPH_TERM_LEXICON）
-var graphTermLexiconBuild = CreateArtifactLexicon(stopTermKeys(DefaultGraphStopTerms), 3, nil)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RelationResolver 关系裁决器协议（对齐 build.py:31 _RelationResolver Protocol；
 // 由 matcher.OntologyMatcher 实现）。
 type RelationResolver interface {
@@ -42,6 +34,18 @@ type GraphBuildPipeline struct {
 	candidateGenerator *CandidateGenerator
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// GraphProgress 构建进度回调（对齐 build.py:21 GraphProgress）。
+type GraphProgress func(stage string, details map[string]any)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ioNamesExcludedFromExactLookup 精确查询排除的泛型名（对齐 build.py:22）
+var ioNamesExcludedFromExactLookup = []string{"dependencies", "path"}
+
+// graphTermLexiconBuild 管线词法档位（对齐 build.py:24 _GRAPH_TERM_LEXICON）
+var graphTermLexiconBuild = CreateArtifactLexicon(stopTermKeys(DefaultGraphStopTerms), 3, nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewGraphBuildPipeline 构造（对齐 build.py:63 __init__）。
 func NewGraphBuildPipeline(resolver RelationResolver, candidateGenerator *CandidateGenerator) *GraphBuildPipeline {
 	if candidateGenerator == nil {
@@ -150,17 +154,13 @@ func (p *GraphBuildPipeline) relationDiagnostics(matches []*LLMMatch) []GraphDia
 	return diagnostics
 }
 
-// GraphProgress 构建进度回调（对齐 build.py:21 GraphProgress）。
-type GraphProgress func(stage string, details map[string]any)
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // emit 进度派发（对齐 build.py:322 _emit）。
 func emit(progress GraphProgress, stage string, details map[string]any) {
 	if progress != nil {
 		progress(stage, details)
 	}
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // buildRegistry 登记造册（对齐 build.py:171 _build_registry，校验顺序逐字）。
 func buildRegistry(fingerprints []*fingerprint.Fingerprint) *SkillRegistry {

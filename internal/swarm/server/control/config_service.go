@@ -20,10 +20,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const logComponent = logger.ComponentAgentServer
+// ControlConfigError control 只读方法不支持（HTTP 语义 BAD_REQUEST，
+// Python: build_error_response(request, ..., code="BAD_REQUEST")）。
+type ControlConfigError struct{ Message string }
+
+// Error 实现 error 接口。
+func (e *ControlConfigError) Error() string { return e.Message }
 
 // ──────────────────────────── 常量 ────────────────────────────
+const logComponent = logger.ComponentAgentServer
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // ConfigSetEnvMap 配置面板参数键 → 环境变量键对照表
 // （Python: config_service.py:29-105 _CONFIG_SET_ENV_MAP，74 条目机器抄录）。
 // 面板读一律以 .env 文件为准而非进程内存（跨进程时序修复，见模块 docstring）。
@@ -120,8 +127,68 @@ var (
 // envPlaceholderPattern ${VAR:-default} 展开模式（Python: config_service.py:349）。
 var envPlaceholderPattern = regexp.MustCompile(`\$\{([^:}]+)(?::-([^}]*))?\}`)
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// goos 当前平台（runtime.GOOS，独立变量便于测试）。
+var goos = runtime.GOOS
 
+// ──────────────────────────── 导出函数 ────────────────────────────
+// GetPanel 配置面板 payload（导出入口，Python: config_service.py:402 get_panel）。
+func GetPanel() map[string]any {
+	return getPanel()
+}
+
+// HandleConfigRequest 只读配置请求分派（Python: config_service.py:532
+// handle_config_request）。CONFIG_GET 回面板；LOCALE_GET_CONF 读偏好语言；
+// PATH_GET 回浏览器路径 + decision 投影；MEMORY_FORBIDDEN_GET 回记忆禁区段；
+// 其余返回 ControlConfigError（BAD_REQUEST 语义）。
+func HandleConfigRequest(reqMethod string, params map[string]any) (map[string]any, error) {
+	switch reqMethod {
+	case "config.get":
+		return getPanel(), nil
+	}
+	raw := readRawConfig()
+	switch reqMethod {
+	case "locale.get_conf":
+		lang := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", orEmpty(raw["preferred_language"]))))
+		if lang != "zh" && lang != "en" {
+			lang = "zh"
+		}
+		return map[string]any{"preferred_language": lang}, nil
+	case "path.get":
+		browser, _ := raw["browser"].(map[string]any)
+		if browser == nil {
+			browser = map[string]any{}
+		}
+		decision := any(browser["decision"])
+		decisionMap := map[string]any{}
+		if dm, ok := decision.(map[string]any); ok {
+			if resolved, ok := resolveEnvVars(dm).(map[string]any); ok {
+				decisionMap = resolved
+			}
+		}
+		headless := true
+		if h, ok := browser["headless"].(bool); ok {
+			headless = h
+		}
+		payload := map[string]any{
+			"chrome_path": resolveBrowserPath(browser),
+			"headless":    headless,
+		}
+		for key, value := range common.ProjectBrowserDecision(decisionMap, browserCredentialEnvironment()) {
+			payload[key] = value
+		}
+		return payload, nil
+	case "memory_forbidden.get":
+		memoryCfgAll, _ := raw["memory"].(map[string]any)
+		payload, _ := memoryCfgAll["forbidden_memory_definition"].(map[string]any)
+		if payload == nil {
+			payload = map[string]any{}
+		}
+		return payload, nil
+	}
+	return nil, &ControlConfigError{Message: "unsupported control config method"}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // readRawConfig 读 config.yaml（Python: config_service.py:124 _read_raw_config）。
 // 文件不存在或解析失败回空 map。
 func readRawConfig() map[string]any {
@@ -735,74 +802,6 @@ func getPanel() map[string]any {
 	return payload
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// GetPanel 配置面板 payload（导出入口，Python: config_service.py:402 get_panel）。
-func GetPanel() map[string]any {
-	return getPanel()
-}
-
-// ControlConfigError control 只读方法不支持（HTTP 语义 BAD_REQUEST，
-// Python: build_error_response(request, ..., code="BAD_REQUEST")）。
-type ControlConfigError struct{ Message string }
-
-// Error 实现 error 接口。
-func (e *ControlConfigError) Error() string { return e.Message }
-
-// HandleConfigRequest 只读配置请求分派（Python: config_service.py:532
-// handle_config_request）。CONFIG_GET 回面板；LOCALE_GET_CONF 读偏好语言；
-// PATH_GET 回浏览器路径 + decision 投影；MEMORY_FORBIDDEN_GET 回记忆禁区段；
-// 其余返回 ControlConfigError（BAD_REQUEST 语义）。
-func HandleConfigRequest(reqMethod string, params map[string]any) (map[string]any, error) {
-	switch reqMethod {
-	case "config.get":
-		return getPanel(), nil
-	}
-	raw := readRawConfig()
-	switch reqMethod {
-	case "locale.get_conf":
-		lang := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", orEmpty(raw["preferred_language"]))))
-		if lang != "zh" && lang != "en" {
-			lang = "zh"
-		}
-		return map[string]any{"preferred_language": lang}, nil
-	case "path.get":
-		browser, _ := raw["browser"].(map[string]any)
-		if browser == nil {
-			browser = map[string]any{}
-		}
-		decision := any(browser["decision"])
-		decisionMap := map[string]any{}
-		if dm, ok := decision.(map[string]any); ok {
-			if resolved, ok := resolveEnvVars(dm).(map[string]any); ok {
-				decisionMap = resolved
-			}
-		}
-		headless := true
-		if h, ok := browser["headless"].(bool); ok {
-			headless = h
-		}
-		payload := map[string]any{
-			"chrome_path": resolveBrowserPath(browser),
-			"headless":    headless,
-		}
-		for key, value := range common.ProjectBrowserDecision(decisionMap, browserCredentialEnvironment()) {
-			payload[key] = value
-		}
-		return payload, nil
-	case "memory_forbidden.get":
-		memoryCfgAll, _ := raw["memory"].(map[string]any)
-		payload, _ := memoryCfgAll["forbidden_memory_definition"].(map[string]any)
-		if payload == nil {
-			payload = map[string]any{}
-		}
-		return payload, nil
-	}
-	return nil, &ControlConfigError{Message: "unsupported control config method"}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // sortedMapKeys 排序 map 键（Python dict 保持插入序，Go map 无序——展平键名依赖
 // 团队索引，排序保证确定性；首次出现顺序差异属已登记形态偏差 D-2 补充说明）。
 func sortedMapKeys(m map[string]any) []string {
@@ -865,6 +864,3 @@ func orStrEmpty(s string) string {
 	}
 	return s
 }
-
-// goos 当前平台（runtime.GOOS，独立变量便于测试）。
-var goos = runtime.GOOS

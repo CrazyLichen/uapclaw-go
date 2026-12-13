@@ -51,30 +51,11 @@ type CronTools struct {
 	mu sync.Mutex
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // routeCtxKeyType routeCtxKey 的类型（空结构体，仅用于区分 ctx key）。
 type routeCtxKeyType struct{}
 
-// routeCtxKey 路由上下文 key（ctx values 传递，对齐 Python ContextVar）。
-var routeCtxKey = routeCtxKeyType{}
-
 // runtimeCronCtxKeyType runtimeCronCtxKey 的类型（空结构体，仅用于区分 ctx key）。
 type runtimeCronCtxKeyType struct{}
-
-// runtimeCronCtxKey 运行时 cron 上下文 key（对齐 Python _bind_runtime_cron_context 的 ContextVar 组）。
-var runtimeCronCtxKey = runtimeCronCtxKeyType{}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewCronTools 创建 Agent 侧工具集。
-// gatewayPush 为空时 E2A 转发降级为跳过（standalone 形态，对齐 Python WebSocketGatewayPushTransport 兜底）。
-func NewCronTools(gatewayPush func(ctx context.Context, payload map[string]any) error) *CronTools {
-	return &CronTools{
-		gatewayPush: gatewayPush,
-		localStore:  gwcron.NewCronJobStore(path.CronJobsPath()),
-	}
-}
 
 // RuntimeCronContext 运行时 cron 上下文（ctx values 载体，对齐 Python 4 个 ContextVar）。
 type RuntimeCronContext struct {
@@ -91,6 +72,23 @@ type RuntimeCronContext struct {
 	UserID string
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// routeCtxKey 路由上下文 key（ctx values 传递，对齐 Python ContextVar）。
+var routeCtxKey = routeCtxKeyType{}
+
+// runtimeCronCtxKey 运行时 cron 上下文 key（对齐 Python _bind_runtime_cron_context 的 ContextVar 组）。
+var runtimeCronCtxKey = runtimeCronCtxKeyType{}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewCronTools 创建 Agent 侧工具集。
+// gatewayPush 为空时 E2A 转发降级为跳过（standalone 形态，对齐 Python WebSocketGatewayPushTransport 兜底）。
+func NewCronTools(gatewayPush func(ctx context.Context, payload map[string]any) error) *CronTools {
+	return &CronTools{
+		gatewayPush: gatewayPush,
+		localStore:  gwcron.NewCronJobStore(path.CronJobsPath()),
+	}
+}
+
 // BindRuntimeCronContext 绑定运行时 cron 上下文（对齐 Python _bind_runtime_cron_context）。
 // 4 个 ContextVar → ctx values：channelID 归一化默认 web、sessionID、metadata 注入 request_id、mode。
 // Go ctx 不可变传递，reset 语义天然满足（无需显式 reset）。
@@ -98,30 +96,6 @@ func BindRuntimeCronContext(ctx context.Context, channelID, sessionID string, me
 	// ⤴️ user_id：Python _bind_runtime_cron_context 另设 _CRON_TOOL_USER_ID（cron_user_id 推导）；
 	// Go AgentRequest 无 user_id 源，暂绑空串（缺口登记，非行为降级：AgentOS 路由未移植）。
 	return bindRuntimeCronContextWithUser(ctx, channelID, sessionID, metadata, requestID, mode, "")
-}
-
-// bindRuntimeCronContextWithUser 带 user_id 的绑定（Python L13812-13830 全量对齐位）。
-func bindRuntimeCronContextWithUser(ctx context.Context, channelID, sessionID string, metadata map[string]any, requestID, mode, userID string) context.Context {
-	normalizedChannel := strings.TrimSpace(channelID)
-	if normalizedChannel == "" {
-		normalizedChannel = gwcron.TargetChannelWeb
-	}
-	normalizedMode := strings.TrimSpace(mode)
-	normalizedMetadata := map[string]any{}
-	// range nil map 是空迭代（Go 语义安全），无需显式 nil 检查
-	for k, v := range metadata {
-		normalizedMetadata[k] = v
-	}
-	if strings.TrimSpace(requestID) != "" {
-		normalizedMetadata["request_id"] = strings.TrimSpace(requestID)
-	}
-	return context.WithValue(ctx, runtimeCronCtxKey, &RuntimeCronContext{
-		ChannelID: normalizedChannel,
-		SessionID: sessionID,
-		Metadata:  normalizedMetadata,
-		Mode:      normalizedMode,
-		UserID:    strings.TrimSpace(userID),
-	})
 }
 
 // FromRuntimeCronContext 从 ctx 读取运行时 cron 上下文（未绑定为 nil）。
@@ -441,6 +415,29 @@ func (t *CronTools) RunNow(ctx context.Context, jobID string) (map[string]any, e
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// bindRuntimeCronContextWithUser 带 user_id 的绑定（Python L13812-13830 全量对齐位）。
+func bindRuntimeCronContextWithUser(ctx context.Context, channelID, sessionID string, metadata map[string]any, requestID, mode, userID string) context.Context {
+	normalizedChannel := strings.TrimSpace(channelID)
+	if normalizedChannel == "" {
+		normalizedChannel = gwcron.TargetChannelWeb
+	}
+	normalizedMode := strings.TrimSpace(mode)
+	normalizedMetadata := map[string]any{}
+	// range nil map 是空迭代（Go 语义安全），无需显式 nil 检查
+	for k, v := range metadata {
+		normalizedMetadata[k] = v
+	}
+	if strings.TrimSpace(requestID) != "" {
+		normalizedMetadata["request_id"] = strings.TrimSpace(requestID)
+	}
+	return context.WithValue(ctx, runtimeCronCtxKey, &RuntimeCronContext{
+		ChannelID: normalizedChannel,
+		SessionID: sessionID,
+		Metadata:  normalizedMetadata,
+		Mode:      normalizedMode,
+		UserID:    strings.TrimSpace(userID),
+	})
+}
 
 // route 从 ctx 读取路由（缺省零值路由，对齐 Python _route() 默认值 web）。
 func route(ctx context.Context) *CronToolRoute {

@@ -12,6 +12,27 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// DiagnosisPathTooLongError 生成的诊断路径超出便携式 Windows 预算。
+// Python: diagnosis_paths.py:41-53 DiagnosisPathTooLongError(OSError)。
+type DiagnosisPathTooLongError struct {
+	// PathRole 路径角色（runtime / archive）
+	PathRole string
+	// Length 实际 UTF-16 单元长度
+	Length int
+	// Budget 预算值
+	Budget int
+	// Path 触发的具体路径（Python str(path)!r 语义）
+	Path string
+	// message 错误全文（含提示文案）
+	message string
+}
+
+// Error 实现 error 接口（文案逐字对齐 Python，品牌键按映射表替换）。
+func (e *DiagnosisPathTooLongError) Error() string {
+	return e.message
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // windowsPathBudget 便携式 Windows 路径预算（UTF-16 单元）。
 // Python: diagnosis_paths.py:9 _WINDOWS_PATH_BUDGET
 const windowsPathBudget = 247
@@ -20,6 +41,7 @@ const windowsPathBudget = 247
 // Python: diagnosis_paths.py:10 _INVOCATION_FILENAME = "invocation-" + "0" * 32 + ".jsonl"
 const invocationFilename = "invocation-" + "00000000000000000000000000000000" + ".jsonl"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // runtimeFiles runtime 目录的固定生成文件清单。
 // Python: diagnosis_paths.py:11-28 _RUNTIME_FILES
 var runtimeFiles = []string{
@@ -54,30 +76,7 @@ var archiveFiles = []string{
 	"logs/" + invocationFilename,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// DiagnosisPathTooLongError 生成的诊断路径超出便携式 Windows 预算。
-// Python: diagnosis_paths.py:41-53 DiagnosisPathTooLongError(OSError)。
-type DiagnosisPathTooLongError struct {
-	// PathRole 路径角色（runtime / archive）
-	PathRole string
-	// Length 实际 UTF-16 单元长度
-	Length int
-	// Budget 预算值
-	Budget int
-	// Path 触发的具体路径（Python str(path)!r 语义）
-	Path string
-	// message 错误全文（含提示文案）
-	message string
-}
-
-// Error 实现 error 接口（文案逐字对齐 Python，品牌键按映射表替换）。
-func (e *DiagnosisPathTooLongError) Error() string {
-	return e.message
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ValidateDiagnosisPaths 校验固定生成文件路径（排除任意仓库/包目录树）。
 // 调用方提供绝对路径。UTF-16 计数将增补字符计为两单元（对齐 Windows 路径
 // 而非 Python 码点计数）。预算即使在支持长路径的主机上也刻意保守。
@@ -88,7 +87,6 @@ func ValidateDiagnosisPaths(runtimeDir, attemptDir string, caseID, sourceStage s
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isWindowsGOOS GOOS 判断（测试注入点；规范 3.3：可 mock 代码禁止 build tag）。
 func isWindowsGOOS() bool { return runtime.GOOS == "windows" }
 

@@ -102,12 +102,10 @@ type PromptSuggestionForks struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent 日志组件标识
 const logComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // Forks 全局单例。
 // Python: prompt_suggestion.py:535 forks = PromptSuggestionForks()
 var Forks = NewPromptSuggestionForks()
@@ -121,7 +119,6 @@ var UserInteractionEvents = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CurrentSuggestions 回收会话最新成功请求下未消费的建议。
 // Python: prompt_suggestion.py:583-604 current_suggestions
 // 末尾双复查：epoch 或最新完成请求在中途变化 → 整批作废。
@@ -320,35 +317,6 @@ func RecordPageOutcome(store *TopicStarterStore, params map[string]any) *bool {
 		return nil
 	}
 	return &recorded
-}
-
-// elapsedInt 把 plainInt 通过的值还原成 int64（D-6：int/int64/整值 float64 三态）。
-func elapsedInt(value any) int64 {
-	switch v := value.(type) {
-	case int:
-		return int64(v)
-	case int64:
-		return v
-	case float64:
-		return int64(v)
-	}
-	return 0
-}
-
-// plainInt Python isinstance(x, int) and not isinstance(x, bool) 的等价判定。
-// JSON 数字在 Go 侧统一为 float64（偏差 D-6）：整值视为 int，非整值与 bool 为假。
-func plainInt(value any) bool {
-	switch v := value.(type) {
-	case int:
-		return true
-	case int64:
-		return true
-	case float64:
-		return v == math.Trunc(v)
-	case bool:
-		return false
-	}
-	return false
 }
 
 // LatestCompletedRequest 会话历史里最后一条完成行所指的请求，且它仍是会话最新轮。
@@ -589,6 +557,36 @@ func (f *PromptSuggestionForks) recordLedgerEvent(
 		logger.Warn(logComponent).Err(err).Str("session_id", sessionID).
 			Msg("prompt suggestion ledger write failed")
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// elapsedInt 把 plainInt 通过的值还原成 int64（D-6：int/int64/整值 float64 三态）。
+func elapsedInt(value any) int64 {
+	switch v := value.(type) {
+	case int:
+		return int64(v)
+	case int64:
+		return v
+	case float64:
+		return int64(v)
+	}
+	return 0
+}
+
+// plainInt Python isinstance(x, int) and not isinstance(x, bool) 的等价判定。
+// JSON 数字在 Go 侧统一为 float64（偏差 D-6）：整值视为 int，非整值与 bool 为假。
+func plainInt(value any) bool {
+	switch v := value.(type) {
+	case int:
+		return true
+	case int64:
+		return true
+	case float64:
+		return v == math.Trunc(v)
+	case bool:
+		return false
+	}
+	return false
 }
 
 // usagePayload 回复用量在账本里的形状；无用量信息返回 nil。

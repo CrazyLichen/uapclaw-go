@@ -65,7 +65,6 @@ type docxBlock struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// docxMainNS wml 主命名空间
 	docxMainNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -80,8 +79,237 @@ const (
 	docxStylesRelKey = "__styles__"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// vMergeContCell vMerge 续格占位哨兵（parseTableBlock 行内标记，
+// tr 收尾/表尾清洗，不进入最终 markdown）。
+const vMergeContCell = "\x00VM"
 
+// parseTableBlock 消费一个 w:tbl 元素到结束，产出网格展开的表格块。
+// 对齐 python-docx Table.rows → row.cells 语义：
+//   - gridSpan：cell 横向重复 N 次（同内容）
+//   - vMerge restart：本格是纵向合并 master 起点
+//   - vMerge 续格（无 val 或 val="continue"）：内容视为空，回填所在列
+//     上方最近 master 的已拼装文本（python-docx CT_Tc 跨行合并语义：
+//     续格 cell 与 master 指向同一 tc 元素，读出即 master 文本）
+func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) docxBlock {
+	_ = start // w:tbl 起始无属性消费
+	blk := docxBlock{kind: "table"}
+	// 行级状态
+	var rows [][]string
+	var curRow []string
+	// 列位置跟踪（gridSpan 展开后）
+	curCol := 0
+
+	depth := 1
+	// cell 级状态
+	var cellText strings.Builder
+	var gridSpan int
+	var vMergeVal string
+	var hasVMerge bool
+	inCell := false
+
+	endCell := func() {
+		if !inCell {
+			return
+		}
+		text := cellText.String()
+		span := gridSpan
+		if span < 1 {
+			span = 1
+		}
+		if hasVMerge && vMergeVal != "restart" {
+			// vMerge 续格：占位哨兵（2026-12-12 对齐 WeKnora anydoc 口径——
+			// 合并区域折叠为一格，不再按行重复 master 文本；整行全续格时
+			// 由 tr 收尾整行丢弃）。python-docx「续格读出即 master 文本」
+			// 的重复语义不移植（已登记偏差，回收条件=上游改口径）。
+			for i := 0; i < span; i++ {
+				curRow = append(curRow, vMergeContCell)
+			}
+			curCol += span
+			inCell = false
+			cellText.Reset()
+			gridSpan = 0
+			vMergeVal = ""
+			hasVMerge = false
+			return
+		}
+		for i := 0; i < span; i++ {
+			curRow = append(curRow, text)
+		}
+		curCol += span
+		inCell = false
+		cellText.Reset()
+		gridSpan = 0
+		vMergeVal = ""
+		hasVMerge = false
+	}
+
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch te := tok.(type) {
+		case xml.StartElement:
+			depth++
+			switch te.Name.Local {
+			case "tr":
+				curRow = []string{}
+				curCol = 0
+			case "tc":
+				endCell()
+				inCell = true
+				cellText.Reset()
+				gridSpan = 0
+				vMergeVal = ""
+				hasVMerge = false
+			case "gridSpan":
+				for _, a := range te.Attr {
+					if a.Name.Local == "val" {
+						if n, err := strconv.Atoi(a.Value); err == nil {
+							gridSpan = n
+						}
+					}
+				}
+			case "p":
+				// cell 内新段落：python-docx Cell.text = "\n".join(段落文本)——
+				// 多段落 cell 逐段换行分隔（此前无分隔连写，URI 模板与真实
+				// URI 粘连成一段，WeKnora/openjiuwen 双侧均为换行语义）
+				if inCell && cellText.Len() > 0 {
+					cellText.WriteString("\n")
+				}
+			case "vMerge":
+				hasVMerge = true
+				for _, a := range te.Attr {
+					if a.Name.Local == "val" {
+						vMergeVal = a.Value
+					}
+				}
+			case "t":
+				if inCell {
+					if txt, err := dec.Token(); err == nil {
+						if cd, ok := txt.(xml.CharData); ok {
+							cellText.Write(cd)
+						}
+					}
+				}
+			case "tab":
+				if inCell {
+					cellText.WriteString("\t")
+				}
+			case "br":
+				if inCell {
+					cellText.WriteString("\n")
+				}
+			}
+		case xml.EndElement:
+			depth--
+			switch te.Name.Local {
+			case "tc":
+				endCell()
+			case "tr":
+				if curRow != nil {
+					// 整行全为 vMerge 续格占位 → 整行丢弃（合并区折叠）
+					allCont := true
+					for _, c := range curRow {
+						if c != vMergeContCell {
+							allCont = false
+							break
+						}
+					}
+					if !allCont {
+						rows = append(rows, curRow)
+					}
+					curRow = nil
+				}
+			case "tbl":
+				if depth == 0 {
+					blk.rows = rows
+					return blk
+				}
+			}
+		}
+	}
+	blk.rows = rows
+	return blk
+}
+
+// extractImages 从段落 XML 提取图片并落盘。
+// 对齐 Python _extract_images_from_paragraph 逐字语义：
+//  1. 段落元素内 findall(".//a:blip")——Go token 流扫描（blip 无嵌套 blip，等效）
+//  2. r:embed 空 → continue
+//  3. media 字节不存在 → Python related_parts.get 返回 None 跳过（不炸）
+//  4. 解码失败 → error 向上传播（对齐 Image.open 抛异常炸整篇）
+//  5. RGBA/P → RGB（PIL convert 语义；Go draw.Draw 到 RGBA 画布再 png.Encode）
+//  6. 落盘命名 images/{filename}__para_{n}__img_{i}.png
+func (dm *docxModel) extractImages(paraXML []byte, filename string, paragraphNum int, outputDir string) ([]string, error) {
+	var images []string
+	imagesPerParagraph := 0
+
+	// token 流扫描找所有 a:blip 节点的 r:embed 属性
+	dec := xml.NewDecoder(bytes.NewReader(paraXML))
+	var blipEmbeds []string
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "blip" {
+			for _, a := range se.Attr {
+				if a.Name.Local == "embed" {
+					blipEmbeds = append(blipEmbeds, a.Value)
+				}
+			}
+		}
+	}
+
+	for _, rEmbed := range blipEmbeds {
+		if rEmbed == "" {
+			continue
+		}
+		data, ok := dm.mediaBytes(rEmbed)
+		if !ok {
+			// 对齐 Python image_part 为 None 跳过（不炸）
+			continue
+		}
+		img, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			// 单图失败跳过不炸整篇（对齐 WeKnora docx_parser.py:443-467——
+			// UnrecognizedImageError → warning "Skipping image" → return None，
+			// Image.open 外层 except Exception 亦 return None；WMF/EMF 等
+			// Go 不支持的格式丢一张图，其余内容照常解析）
+			logger.Warn(logComponent).
+				Str("r_embed", rEmbed).
+				Str("file_name", filename).
+				Int("paragraph_num", paragraphNum).
+				Str("format_error", err.Error()).
+				Msg("unrecognized image format, skipping image")
+			continue
+		}
+		// RGBA/P → RGB：Go 统一转 RGBA 画布（png/jpeg/gif 注册由各包 init 完成）
+		rgb := toRGBImage(img)
+		if err := os.MkdirAll(outputDir, 0o755); err != nil {
+			return nil, err
+		}
+		imagePath := filepath.Join(outputDir, fmt.Sprintf("%s__para_%d__img_%d.png", filename, paragraphNum, imagesPerParagraph))
+		f, err := os.Create(imagePath)
+		if err != nil {
+			return nil, err
+		}
+		if err := png.Encode(f, rgb); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		_ = f.Close()
+		images = append(images, imagePath)
+		imagesPerParagraph++
+	}
+	return images, nil
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // babelFishUI python-docx BabelFish 内部名 → UI 名转换表。
 // Python: docx/styles/__init__.py BabelFish.ui_style_names（style_aliases
 // 12 对反转，逐字复制：Caption/Footer/Header/Heading 1..9）
@@ -101,7 +329,6 @@ var babelFishUI = map[string]string{
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // loadDocxModel 打开 DOCX zip 并解析三部件。
 // 部件缺失容忍度对齐 python-docx：document.xml 缺失 → error（打开即失败，
 // 外层软失败）；styles.xml/rels 缺失 → 空表（python-docx 容忍无样式文档）。
@@ -453,236 +680,6 @@ func (dm *docxModel) styleUI(styleID string) string {
 		return ui
 	}
 	return internal
-}
-
-// vMergeContCell vMerge 续格占位哨兵（parseTableBlock 行内标记，
-// tr 收尾/表尾清洗，不进入最终 markdown）。
-const vMergeContCell = "\x00VM"
-
-// parseTableBlock 消费一个 w:tbl 元素到结束，产出网格展开的表格块。
-// 对齐 python-docx Table.rows → row.cells 语义：
-//   - gridSpan：cell 横向重复 N 次（同内容）
-//   - vMerge restart：本格是纵向合并 master 起点
-//   - vMerge 续格（无 val 或 val="continue"）：内容视为空，回填所在列
-//     上方最近 master 的已拼装文本（python-docx CT_Tc 跨行合并语义：
-//     续格 cell 与 master 指向同一 tc 元素，读出即 master 文本）
-func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) docxBlock {
-	_ = start // w:tbl 起始无属性消费
-	blk := docxBlock{kind: "table"}
-	// 行级状态
-	var rows [][]string
-	var curRow []string
-	// 列位置跟踪（gridSpan 展开后）
-	curCol := 0
-
-	depth := 1
-	// cell 级状态
-	var cellText strings.Builder
-	var gridSpan int
-	var vMergeVal string
-	var hasVMerge bool
-	inCell := false
-
-	endCell := func() {
-		if !inCell {
-			return
-		}
-		text := cellText.String()
-		span := gridSpan
-		if span < 1 {
-			span = 1
-		}
-		if hasVMerge && vMergeVal != "restart" {
-			// vMerge 续格：占位哨兵（2026-12-12 对齐 WeKnora anydoc 口径——
-			// 合并区域折叠为一格，不再按行重复 master 文本；整行全续格时
-			// 由 tr 收尾整行丢弃）。python-docx「续格读出即 master 文本」
-			// 的重复语义不移植（已登记偏差，回收条件=上游改口径）。
-			for i := 0; i < span; i++ {
-				curRow = append(curRow, vMergeContCell)
-			}
-			curCol += span
-			inCell = false
-			cellText.Reset()
-			gridSpan = 0
-			vMergeVal = ""
-			hasVMerge = false
-			return
-		}
-		for i := 0; i < span; i++ {
-			curRow = append(curRow, text)
-		}
-		curCol += span
-		inCell = false
-		cellText.Reset()
-		gridSpan = 0
-		vMergeVal = ""
-		hasVMerge = false
-	}
-
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			break
-		}
-		switch te := tok.(type) {
-		case xml.StartElement:
-			depth++
-			switch te.Name.Local {
-			case "tr":
-				curRow = []string{}
-				curCol = 0
-			case "tc":
-				endCell()
-				inCell = true
-				cellText.Reset()
-				gridSpan = 0
-				vMergeVal = ""
-				hasVMerge = false
-			case "gridSpan":
-				for _, a := range te.Attr {
-					if a.Name.Local == "val" {
-						if n, err := strconv.Atoi(a.Value); err == nil {
-							gridSpan = n
-						}
-					}
-				}
-			case "p":
-				// cell 内新段落：python-docx Cell.text = "\n".join(段落文本)——
-				// 多段落 cell 逐段换行分隔（此前无分隔连写，URI 模板与真实
-				// URI 粘连成一段，WeKnora/openjiuwen 双侧均为换行语义）
-				if inCell && cellText.Len() > 0 {
-					cellText.WriteString("\n")
-				}
-			case "vMerge":
-				hasVMerge = true
-				for _, a := range te.Attr {
-					if a.Name.Local == "val" {
-						vMergeVal = a.Value
-					}
-				}
-			case "t":
-				if inCell {
-					if txt, err := dec.Token(); err == nil {
-						if cd, ok := txt.(xml.CharData); ok {
-							cellText.Write(cd)
-						}
-					}
-				}
-			case "tab":
-				if inCell {
-					cellText.WriteString("\t")
-				}
-			case "br":
-				if inCell {
-					cellText.WriteString("\n")
-				}
-			}
-		case xml.EndElement:
-			depth--
-			switch te.Name.Local {
-			case "tc":
-				endCell()
-			case "tr":
-				if curRow != nil {
-					// 整行全为 vMerge 续格占位 → 整行丢弃（合并区折叠）
-					allCont := true
-					for _, c := range curRow {
-						if c != vMergeContCell {
-							allCont = false
-							break
-						}
-					}
-					if !allCont {
-						rows = append(rows, curRow)
-					}
-					curRow = nil
-				}
-			case "tbl":
-				if depth == 0 {
-					blk.rows = rows
-					return blk
-				}
-			}
-		}
-	}
-	blk.rows = rows
-	return blk
-}
-
-// extractImages 从段落 XML 提取图片并落盘。
-// 对齐 Python _extract_images_from_paragraph 逐字语义：
-//  1. 段落元素内 findall(".//a:blip")——Go token 流扫描（blip 无嵌套 blip，等效）
-//  2. r:embed 空 → continue
-//  3. media 字节不存在 → Python related_parts.get 返回 None 跳过（不炸）
-//  4. 解码失败 → error 向上传播（对齐 Image.open 抛异常炸整篇）
-//  5. RGBA/P → RGB（PIL convert 语义；Go draw.Draw 到 RGBA 画布再 png.Encode）
-//  6. 落盘命名 images/{filename}__para_{n}__img_{i}.png
-func (dm *docxModel) extractImages(paraXML []byte, filename string, paragraphNum int, outputDir string) ([]string, error) {
-	var images []string
-	imagesPerParagraph := 0
-
-	// token 流扫描找所有 a:blip 节点的 r:embed 属性
-	dec := xml.NewDecoder(bytes.NewReader(paraXML))
-	var blipEmbeds []string
-	for {
-		tok, err := dec.Token()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "blip" {
-			for _, a := range se.Attr {
-				if a.Name.Local == "embed" {
-					blipEmbeds = append(blipEmbeds, a.Value)
-				}
-			}
-		}
-	}
-
-	for _, rEmbed := range blipEmbeds {
-		if rEmbed == "" {
-			continue
-		}
-		data, ok := dm.mediaBytes(rEmbed)
-		if !ok {
-			// 对齐 Python image_part 为 None 跳过（不炸）
-			continue
-		}
-		img, _, err := image.Decode(bytes.NewReader(data))
-		if err != nil {
-			// 单图失败跳过不炸整篇（对齐 WeKnora docx_parser.py:443-467——
-			// UnrecognizedImageError → warning "Skipping image" → return None，
-			// Image.open 外层 except Exception 亦 return None；WMF/EMF 等
-			// Go 不支持的格式丢一张图，其余内容照常解析）
-			logger.Warn(logComponent).
-				Str("r_embed", rEmbed).
-				Str("file_name", filename).
-				Int("paragraph_num", paragraphNum).
-				Str("format_error", err.Error()).
-				Msg("unrecognized image format, skipping image")
-			continue
-		}
-		// RGBA/P → RGB：Go 统一转 RGBA 画布（png/jpeg/gif 注册由各包 init 完成）
-		rgb := toRGBImage(img)
-		if err := os.MkdirAll(outputDir, 0o755); err != nil {
-			return nil, err
-		}
-		imagePath := filepath.Join(outputDir, fmt.Sprintf("%s__para_%d__img_%d.png", filename, paragraphNum, imagesPerParagraph))
-		f, err := os.Create(imagePath)
-		if err != nil {
-			return nil, err
-		}
-		if err := png.Encode(f, rgb); err != nil {
-			_ = f.Close()
-			return nil, err
-		}
-		_ = f.Close()
-		images = append(images, imagePath)
-		imagesPerParagraph++
-	}
-	return images, nil
 }
 
 // toRGBImage 转 RGBA 画布（≈ PIL RGBA/P convert("RGB")）。

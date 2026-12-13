@@ -13,13 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// logComponent 日志组件标识（/tui 通道）
-	logComponent = logger.ComponentGateway
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RouteParams /tui 路由装配参数。
 // 对齐 Python CliRouteBindParams（tui_connect.py L344-353）裁剪：仅保留
 // DisconnectHandler 所需的 message_handler。res 帧发送能力不在此注入——Python 的
@@ -50,8 +43,13 @@ type RouteServer interface {
 	RegisterLocalHandler(path, method string, handler routing.LocalHandlerFunc)
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// logComponent 日志组件标识（/tui 通道）
+	logComponent = logger.ComponentGateway
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // ForwardReqMethods /tui 路由转发到 Agent 的 method 集合。
 // Python: CLI_FORWARD_REQ_METHODS（tui_connect.py L101-197），80 项。
 var ForwardReqMethods = map[string]bool{
@@ -221,7 +219,6 @@ var ForwardNoLocalHandlerMethods = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // BuildRouteBinding 构建 /tui CLI 路由 binding。
 // 对齐 Python build_cli_route_binding（tui_connect.py L2093-2119）：
 // forward 集合 80 项、no-local 集合 75 项（差集=5 个 chat 类方法，
@@ -268,7 +265,6 @@ func BuildRouteBinding(params RouteParams) *routing.RouteBinding {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // chatSendHandler chat.send 本地 ack。
 // Python: _chat_send（tui_connect.py L1402-1405）——仅返回 ack，
 // 消息转发由 ForwardMethods 集合路径完成。

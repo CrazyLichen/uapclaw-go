@@ -35,7 +35,10 @@ type RouteFailure struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// failureOption makeFailure 的可选参数（detail/outputEmitted）。
+type failureOption func(*string, *bool)
 
+// ──────────────────────────── 常量 ────────────────────────────
 // 路由 case 常量（Python: intelli_router_errors.py:50-53）。
 const (
 	// RouteCaseSwitchable 还有候选可用
@@ -71,8 +74,6 @@ const (
 	ReasonTransientRepeated = "transient_repeated"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 // SwitchRetryDelaySeconds 还有候选时的重调路由延迟。失败的 deployment 已
 // 进冷却，无需真等。（Python: intelli_router_errors.py:68）
 const SwitchRetryDelaySeconds = 1.0
@@ -90,6 +91,7 @@ const repeatedFailureThreshold = 2
 // detailMaxChars 面向用户的 provider 错误摘录上限（Python: :77）
 const detailMaxChars = 200
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // transientErrorTypes 瞬态异常类型集合（Python: :79-84）
 var transientErrorTypes = map[string]struct{}{
 	"DeploymentServerError": {}, "DeploymentRateLimitError": {},
@@ -102,10 +104,12 @@ var transientErrorTypes = map[string]struct{}{
 var deterministicStatusCodes = map[int]struct{}{401: {}, 403: {}, 404: {}}
 
 var httpStatusPattern = regexp.MustCompile(`returned HTTP (\d{3})`)
+
 var timeoutPattern = regexp.MustCompile(`timed out after ([\d.]+)s`)
 
 // successEvents / failureEvents 路由器事件（Python: :92-96）
 var successEvents = map[string]struct{}{"request_succeeded": {}, "stream_succeeded": {}}
+
 var failureEvents = map[string]struct{}{"request_retried": {}, "all_deployments_exhausted": {}}
 
 // RoutingRecordEvents 事件桥订阅的记录事件集合（Python: :96 ROUTING_RECORD_EVENTS）。
@@ -113,8 +117,6 @@ var RoutingRecordEvents = map[string]struct{}{
 	"request_retried": {}, "all_deployments_exhausted": {},
 	"request_succeeded": {}, "stream_succeeded": {},
 }
-
-// ──────────────────────────── 全局变量 ────────────────────────────
 
 // lastFailures 进程级失败记录：(model_group_id, deployment_id) → 最近失败。
 // 跨进程共享是因为不同策略的成员使用不同 router 实例，原因必须从任意实例
@@ -125,7 +127,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ResetFailureRecords 清空失败记录（测试用）。Python: :121-124
 func ResetFailureRecords() {
 	lastFailuresMu.Lock()
@@ -182,7 +183,6 @@ func RecordRoutingEvent(event any) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // storeFailure 记录失败（Python: :127-129 _store_failure）。
 func storeFailure(modelGroupID, deploymentID string, failure *RouteFailure) {
 	lastFailuresMu.Lock()
@@ -356,9 +356,6 @@ func makeFailure(errorType string, statusCode *int, timeout any, opts ...failure
 		Timestamp:  float64(time.Now().UnixMilli()) / 1000,
 	}
 }
-
-// failureOption makeFailure 的可选参数（detail/outputEmitted）。
-type failureOption func(*string, *bool)
 
 // withDetail 附带 provider 详情。
 func withDetail(detail string) failureOption {

@@ -21,26 +21,6 @@ import (
 	vs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/vector_store"
 )
 
-// resolveKBIndexType kbconfig 检索模式字符串 → common.IndexTypeKind
-// （"bm25"→BM25、"hybrid"→Hybrid、缺省 vector——对齐 embedStep 既有默认）
-func resolveKBIndexType(s string) common.IndexTypeKind {
-	switch s {
-	case "bm25":
-		return common.IndexTypeBM25
-	case "hybrid":
-		return common.IndexTypeHybrid
-	default:
-		return common.IndexTypeVector
-	}
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// logComponent 日志组件
-const logComponent = logger.ComponentAgentServer
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // KBService 知识库 CRUD 编排（30.1 方案 C：DAO 全真 + create/delete
 // 最小编排 SimpleKB 先行；graph/MultiKB 差异 ⤵️30.2 回填，spec D-30-1-1）
 type KBService struct {
@@ -84,55 +64,6 @@ type KBStatistics struct {
 	DocCount int64 `json:"doc_count"`
 	// ChunkCount 分块数
 	ChunkCount int64 `json:"chunk_count"`
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewKBService 构造 KBService
-func NewKBService(store *Store, kbFactory *RetrievalKBFactory) (*KBService, error) {
-	return &KBService{store: store, kbFactory: kbFactory}, nil
-}
-
-// NewRetrievalKBFactory 构造 collection 生命周期接线（dataDir 为空时 CreateCollection 必然失败，
-// 供回滚用例与调用方校验）
-func NewRetrievalKBFactory(dataDir string) *RetrievalKBFactory {
-	return &RetrievalKBFactory{dataDir: dataDir, stores: make(map[string]vs.VectorStore),
-		configs: make(map[string]KBConfig), indexers: make(map[string]indexer.Indexer)}
-}
-
-// SetParentContentProvider 注入父块正文提供者（Domain 装配期调用一次；
-// 31.5c 统一检索接口——检索差异化走配置与 provider 输入，调用方不再各自编排）。
-// SetChunkEnrichProvider 注入命中富化提供者（31.5r）。
-func (f *RetrievalKBFactory) SetChunkEnrichProvider(p knowledgebase.ChunkEnrichProvider) {
-	f.enrichProvider = p
-}
-
-func (f *RetrievalKBFactory) SetParentContentProvider(p knowledgebase.ParentContentProvider) {
-	f.parentProvider = p
-}
-
-// imageTextsFromInfo 解析 ImageInfo JSON → caption/OCR 文本列表（31.5t；
-// 去重与空值过滤，正文本身不再重复）
-func imageTextsFromInfo(infoJSON, body string) []string {
-	if infoJSON == "" {
-		return nil
-	}
-	var info map[string]any
-	if json.Unmarshal([]byte(infoJSON), &info) != nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, key := range []string{"caption", "ocr"} {
-		v, _ := info[key].(string)
-		v = strings.TrimSpace(v)
-		if v == "" || v == strings.TrimSpace(body) || seen[v] {
-			continue
-		}
-		seen[v] = true
-		out = append(out, v)
-	}
-	return out
 }
 
 // chunkMetaParentProvider 台账实现：子块 chunkID → 父块（ParentChunkID →
@@ -993,6 +924,72 @@ func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string)
 			Int("found", len(out)).
 			Strs("missed_chunk_ids", missed).
 			Msg("enrich ledger lookup missed rows (chunk_id not in ledger)")
+	}
+	return out
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 日志组件
+const logComponent = logger.ComponentAgentServer
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewKBService 构造 KBService
+func NewKBService(store *Store, kbFactory *RetrievalKBFactory) (*KBService, error) {
+	return &KBService{store: store, kbFactory: kbFactory}, nil
+}
+
+// NewRetrievalKBFactory 构造 collection 生命周期接线（dataDir 为空时 CreateCollection 必然失败，
+// 供回滚用例与调用方校验）
+func NewRetrievalKBFactory(dataDir string) *RetrievalKBFactory {
+	return &RetrievalKBFactory{dataDir: dataDir, stores: make(map[string]vs.VectorStore),
+		configs: make(map[string]KBConfig), indexers: make(map[string]indexer.Indexer)}
+}
+
+// SetParentContentProvider 注入父块正文提供者（Domain 装配期调用一次；
+// 31.5c 统一检索接口——检索差异化走配置与 provider 输入，调用方不再各自编排）。
+// SetChunkEnrichProvider 注入命中富化提供者（31.5r）。
+func (f *RetrievalKBFactory) SetChunkEnrichProvider(p knowledgebase.ChunkEnrichProvider) {
+	f.enrichProvider = p
+}
+
+func (f *RetrievalKBFactory) SetParentContentProvider(p knowledgebase.ParentContentProvider) {
+	f.parentProvider = p
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// resolveKBIndexType kbconfig 检索模式字符串 → common.IndexTypeKind
+// （"bm25"→BM25、"hybrid"→Hybrid、缺省 vector——对齐 embedStep 既有默认）
+func resolveKBIndexType(s string) common.IndexTypeKind {
+	switch s {
+	case "bm25":
+		return common.IndexTypeBM25
+	case "hybrid":
+		return common.IndexTypeHybrid
+	default:
+		return common.IndexTypeVector
+	}
+}
+
+// imageTextsFromInfo 解析 ImageInfo JSON → caption/OCR 文本列表（31.5t；
+// 去重与空值过滤，正文本身不再重复）
+func imageTextsFromInfo(infoJSON, body string) []string {
+	if infoJSON == "" {
+		return nil
+	}
+	var info map[string]any
+	if json.Unmarshal([]byte(infoJSON), &info) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, key := range []string{"caption", "ocr"} {
+		v, _ := info[key].(string)
+		v = strings.TrimSpace(v)
+		if v == "" || v == strings.TrimSpace(body) || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
 	}
 	return out
 }

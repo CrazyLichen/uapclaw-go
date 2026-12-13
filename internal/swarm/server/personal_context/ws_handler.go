@@ -30,13 +30,6 @@ func (e *validationErr) Error() string { return e.msg }
 // ValidationError 校验错误标记（供 codeForError 判别）
 func (e *validationErr) ValidationError() bool { return true }
 
-// newValidationError 构造校验错误
-func newValidationError(format string, args ...any) error {
-	return &validationErr{msg: fmt.Sprintf(format, args...)}
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // WireSender wire 发送面（Python ws + send_lock + send_wire_payload 的对应物；
 // 实现方：server.AgentServer.sendToGateway）
 type WireSender interface {
@@ -44,12 +37,22 @@ type WireSender interface {
 	SendWire(data []byte) bool
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // RuntimeEnabledChanged 智能体使用开关变化回调（Python runtime_enabled_changed 参数，
 // ws_handler.py:231；best-effort，Rail 刷新失败不使 API 调用失败）
 type RuntimeEnabledChanged func(enabled bool) error
 
 // ──────────────────────────── 常量 ────────────────────────────
+// streamChunkBatchSize 图谱分帧批量（Python ws_handler.py:188/196 的 200）
+const streamChunkBatchSize = 200
 
+// streamDepthMin/streamDepthMax depth 取值边界（ws_handler.py:169）
+const (
+	streamDepthMin = 1
+	streamDepthMax = 10
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // personalContextRequestMethods 26 个可分发 method 集合（Python PERSONAL_CONTEXT_REQUEST_METHODS，
 // ws_handler.py:33-62 frozenset；成员顺序按 runtime/fetch/context 三族罗列）
 var personalContextRequestMethods = map[schema.ReqMethod]bool{
@@ -81,17 +84,7 @@ var personalContextRequestMethods = map[schema.ReqMethod]bool{
 	schema.ReqMethodPersonalContextContextGetSource:            true,
 }
 
-// streamChunkBatchSize 图谱分帧批量（Python ws_handler.py:188/196 的 200）
-const streamChunkBatchSize = 200
-
-// streamDepthMin/streamDepthMax depth 取值边界（ws_handler.py:169）
-const (
-	streamDepthMin = 1
-	streamDepthMax = 10
-)
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // IsPersonalContextMethod 判断是否 personal_context 分发面 method（Python 集合成员判断）
 func IsPersonalContextMethod(method schema.ReqMethod) bool {
 	return personalContextRequestMethods[method]
@@ -125,7 +118,11 @@ func HandlePersonalContextRequest(host *PersonalContextHostAPI, sender WireSende
 	return nil, nil
 }
 
-// ──────────────────────────── 非导出函数（Python 模块级 helper 同序） ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// newValidationError 构造校验错误
+func newValidationError(format string, args ...any) error {
+	return &validationErr{msg: fmt.Sprintf(format, args...)}
+}
 
 // payloadValue 结果归一（Python _payload，ws_handler.py:65-74）
 func payloadValue(value any) (map[string]any, error) {
@@ -438,8 +435,6 @@ func notifyRuntimeEnabled(callback RuntimeEnabledChanged, enabled bool) error {
 	}
 	return nil
 }
-
-// ──────────────────────────── wire/错误小工具 ────────────────────────────
 
 // sendWire 编码并发送（Python async with send_lock: send_wire_payload；Go 侧发送串行化由
 // AgentServer.sendToGateway 内部保证）

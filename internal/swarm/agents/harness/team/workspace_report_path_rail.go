@@ -41,6 +41,23 @@ type TeamWorkspaceReportPathRail struct {
 	sendFileEnabledFn func() bool
 }
 
+// EvolutionSwarmContextFace swarm 装配上下文的演进注册消费面（结构化接口；
+// providers 侧以 wrapper 实现，规避 team↔buildctx 环）。
+// Python: getattr(context, "session_id"/"channel"/...) 鸭子读取
+// （team_workspace_report_path_rail.py:99-120）。
+type EvolutionSwarmContextFace interface {
+	EvolutionSessionID() string
+	EvolutionChannel() string
+	EvolutionTeamID() string
+	EvolutionRole() string
+	EvolutionConfig() map[string]any
+	EvolutionLanguage() string
+	EvolutionTeamWsRoot() string
+	EvolutionMemberName() string
+	EvolutionProjectDir() string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // logComponent 日志组件
 var workspaceReportLogComponent = logger.ComponentAgentServer
 
@@ -48,7 +65,6 @@ var workspaceReportLogComponent = logger.ComponentAgentServer
 var _ agentinterfaces.AgentRail = (*TeamWorkspaceReportPathRail)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTeamWorkspaceReportPathRail 创建 rail。
 // Python: TeamWorkspaceReportPathRail.__init__ (team_workspace_report_path_rail.py:30-46)
 func NewTeamWorkspaceReportPathRail(rootDir, projectDir, outputsDir, teamID, language string) *TeamWorkspaceReportPathRail {
@@ -223,22 +239,7 @@ func (r *TeamWorkspaceReportPathRail) registerTeamMountContext(agent agentinterf
 	teamManager.RegisterTeamMemberRailContext(sessionID, mountContext)
 }
 
-// EvolutionSwarmContextFace swarm 装配上下文的演进注册消费面（结构化接口；
-// providers 侧以 wrapper 实现，规避 team↔buildctx 环）。
-// Python: getattr(context, "session_id"/"channel"/...) 鸭子读取
-// （team_workspace_report_path_rail.py:99-120）。
-type EvolutionSwarmContextFace interface {
-	EvolutionSessionID() string
-	EvolutionChannel() string
-	EvolutionTeamID() string
-	EvolutionRole() string
-	EvolutionConfig() map[string]any
-	EvolutionLanguage() string
-	EvolutionTeamWsRoot() string
-	EvolutionMemberName() string
-	EvolutionProjectDir() string
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // deepOfAgent 断言 DeepAgent 能力面（mount context Agent 字段签名要求）。
 func deepOfAgent(agent agentinterfaces.BaseAgent) hinterfaces.DeepAgentInterface {
 	if deep, ok := agent.(hinterfaces.DeepAgentInterface); ok {

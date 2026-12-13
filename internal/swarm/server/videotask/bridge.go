@@ -10,23 +10,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// AckTimeout ACK 等待上限。
-// 对齐 bridge.py:14 ACK_TIMEOUT = 15。
-const AckTimeout = 15 * time.Second
-
-// BridgeEvent 与网关写侧共享的线协议事件名。
-// 对齐 bridge.py:15 EVENT = "voice.task.command"。
-const BridgeEvent = "voice.task.command"
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// pending ACK 登记表：command_id → (identity, result 通道)。
-// 对齐 bridge.py:13 _pending（Python asyncio.Future → Go buffered chan）。
-var pending = struct {
-	sync.RWMutex
-	m map[string]*pendingAck
-}{m: map[string]*pendingAck{}}
-
 type pendingAck struct {
 	identity map[string]any
 	result   chan map[string]any
@@ -44,18 +27,37 @@ func (p *pendingAck) settle(result map[string]any) {
 	})
 }
 
-// SendRuntimePush 推送缝（对齐 Python send_runtime_push）。
-// 装配层注入；delivered=false 语义由返回 error 表达（Python False → error）。
-var SendRuntimePush func(msg map[string]any) bool
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RemoteTaskEndpoint AgentServer 侧检查点协议句柄；不含任务数据库与缓存态。
 // 对齐 bridge.py:19-50 RemoteTaskEndpoint。
 type RemoteTaskEndpoint struct {
 	identity map[string]any
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// AckTimeout ACK 等待上限。
+// 对齐 bridge.py:14 ACK_TIMEOUT = 15。
+const AckTimeout = 15 * time.Second
+
+// BridgeEvent 与网关写侧共享的线协议事件名。
+// 对齐 bridge.py:15 EVENT = "voice.task.command"。
+const BridgeEvent = "voice.task.command"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// pending ACK 登记表：command_id → (identity, result 通道)。
+// 对齐 bridge.py:13 _pending（Python asyncio.Future → Go buffered chan）。
+var pending = struct {
+	sync.RWMutex
+	m map[string]*pendingAck
+}{m: map[string]*pendingAck{}}
+
+// SendRuntimePush 推送缝（对齐 Python send_runtime_push）。
+// 装配层注入；delivered=false 语义由返回 error 表达（Python False → error）。
+var SendRuntimePush func(msg map[string]any) bool
+
+// syncID 命令 ID 原子序号。
+var syncID atomic.Int64
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRemoteTaskEndpoint 从请求参数解析受管任务绑定身份。
 // 对齐 bridge.py:20-27 __init__（缺 endpoint/task_id 即不可用）。
 func NewRemoteTaskEndpoint(params map[string]any, requestID, sessionID, userID string) (*RemoteTaskEndpoint, error) {
@@ -150,6 +152,7 @@ func ResolveCheckpointAck(params map[string]any, userID, sessionID string) (bool
 	return true, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // toStringAny nil 安全字符串化（bridge 内部辅助；Python 侧无对应实现）。
 func toStringAny(v any) string {
 	if s, ok := v.(string); ok {
@@ -157,6 +160,3 @@ func toStringAny(v any) string {
 	}
 	return ""
 }
-
-// syncID 命令 ID 原子序号。
-var syncID atomic.Int64

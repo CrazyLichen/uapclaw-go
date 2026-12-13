@@ -58,15 +58,12 @@ var settingKeysOrder = []string{
 	"voice_asr_model", "voice_tts_model", "voice_tts_voice",
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // envFileOverride 测试注入口：覆盖 .env 文件路径。
 // Python 侧无对应实现：Python 经 get_parsed_dotenv/get_env_file 间接定位，
 // Go 单测需注入临时路径。
 var envFileOverride string
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SettingsPayload 返回配置面板载荷：默认值 + 已配置值，secret 打码记录长度。
 // 对齐 settings.py:92 settings_payload。
 func SettingsPayload(enabled bool) map[string]any {
@@ -208,8 +205,11 @@ func NormalizeFileItems(value any) []map[string]any {
 	return files
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// SetEnvFileOverride 装配/测试层注入 .env 路径。
+// Python 侧无对应实现：envFileOverride 的导出口。
+func SetEnvFileOverride(path string) { envFileOverride = path }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // activeEnvFile 返回当前生效的 .env 文件路径。
 // 对齐 settings.py:52 _active_env_file（get_parsed_dotenv() or get_env_file()）。
 func activeEnvFile() string {
@@ -398,7 +398,3 @@ func preferredLanguage() string {
 	}
 	return "zh"
 }
-
-// SetEnvFileOverride 装配/测试层注入 .env 路径。
-// Python 侧无对应实现：envFileOverride 的导出口。
-func SetEnvFileOverride(path string) { envFileOverride = path }

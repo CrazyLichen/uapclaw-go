@@ -19,12 +19,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
 )
 
-// 缓存容量（对齐 Python _SKILL_FILE_CACHE_MAX_ENTRIES=2048 与各缓存 128）
-const (
-	skillFileCacheMaxEntries = 2048
-	genericCacheMaxEntries   = 128
-)
-
 // SkillRecord 单个可执行技能的发现投影（frozen dataclass → Go 只读结构体）
 type SkillRecord struct {
 	// WorkerID 唯一标识
@@ -60,8 +54,6 @@ type SkillInventory struct {
 // Count 记录数（对齐 Python count property）
 func (inv SkillInventory) Count() int { return len(inv.Items) }
 
-// ──────────────────────────── 缓存结构（D-16-4-4） ────────────────────────────
-
 // lruCache 简单 LRU（map + 命中即前移的访问序切片）
 type lruCache struct {
 	mu    sync.Mutex
@@ -70,48 +62,42 @@ type lruCache struct {
 	max   int
 }
 
-func newLRU(max int) *lruCache { return &lruCache{data: map[string]any{}, max: max} }
-
-// get 命中返回值并前移；miss 返回 nil
-func (c *lruCache) get(key string) any {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	v, ok := c.data[key]
-	if !ok {
-		return nil
-	}
-	c.touchLocked(key)
-	return v
+type inventoryFlight struct {
+	done   chan struct{}
+	result SkillInventory
+	err    error
 }
 
-// put 插入并淘汰最旧
-func (c *lruCache) put(key string, value any) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.data[key]; ok {
-		c.data[key] = value
-		c.touchLocked(key)
-		return
-	}
-	c.data[key] = value
-	c.order = append(c.order, key)
-	for len(c.order) > c.max {
-		oldest := c.order[0]
-		c.order = c.order[1:]
-		delete(c.data, oldest)
-	}
+// skillSource 单个授权子目录条目
+type skillSource struct {
+	childName string
+	skillFile string
 }
 
-func (c *lruCache) touchLocked(key string) {
-	for i, k := range c.order {
-		if k == key {
-			c.order = append(c.order[:i], c.order[i+1:]...)
-			break
-		}
-	}
-	c.order = append(c.order, key)
+// preparedRecord rawID+record 对（withUniqueWorkerIDs 输入形态）
+type preparedRecord struct {
+	RawWorkerID string
+	Record      SkillRecord
 }
 
+type fileCacheEntry struct {
+	signature   string
+	metadata    map[string]any
+	body        string
+	contentHash string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 缓存容量（对齐 Python _SKILL_FILE_CACHE_MAX_ENTRIES=2048 与各缓存 128）
+const (
+	skillFileCacheMaxEntries = 2048
+	genericCacheMaxEntries   = 128
+)
+
+// untrustedPrefix 不可信标记前缀
+const untrustedPrefix = "[untrusted Skill metadata] "
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 包级五层缓存（对齐 models.py:23-35）
 var (
 	skillFileCache    = newLRU(skillFileCacheMaxEntries) // key=path → (signature, (meta,body,hash))
@@ -123,14 +109,12 @@ var (
 	lastInventories   = newLRU(genericCacheMaxEntries) // key → SkillInventory
 )
 
-type inventoryFlight struct {
-	done   chan struct{}
-	result SkillInventory
-	err    error
-}
+// injectionRe 指令注入检测（对齐 models.py:407-410）
+var injectionRe = regexp.MustCompile(`(?i)(tool[_ -]?call|system[_ -]?reminder|ignore|disregard|override|previous instructions|prior instructions)`)
+
+var _ = strconv.Itoa // strconv 引用保持
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // InventoryFromRecords 规范化并指纹化调用方提供的记录。
 // 对齐 Python inventory_from_records（models.py:85-113）：content_hash 全量时
 // 走 normalizedCache；worker_id 空值归零、去重、排序 (name.casefold, worker_id.casefold)。
@@ -155,47 +139,6 @@ func InventoryFromRecords(records []SkillRecord) SkillInventory {
 		return inv
 	}
 	return inventoryFromRecordsUncached(records)
-}
-
-// inventoryFromRecordsUncached 无缓存规范化路径
-func inventoryFromRecordsUncached(records []SkillRecord) SkillInventory {
-	preparedList := make([]preparedRecord, 0, len(records))
-	for _, record := range records {
-		rawWorkerID := record.WorkerID
-		preparedList = append(preparedList, preparedRecord{rawWorkerID, withContentHash(record)})
-	}
-	normalized := withUniqueWorkerIDs(preparedList)
-	sortNormalized(normalized)
-	return inventoryFromNormalized(normalized)
-}
-
-// sortNormalized 按 (name.casefold, worker_id.casefold) 排序（对齐 models.py:100-105）
-func sortNormalized(items []SkillRecord) {
-	sort.SliceStable(items, func(i, j int) bool {
-		ni, nj := strings.ToLower(items[i].Name), strings.ToLower(items[j].Name)
-		if ni != nj {
-			return ni < nj
-		}
-		return strings.ToLower(items[i].WorkerID) < strings.ToLower(items[j].WorkerID)
-	})
-}
-
-// inventoryFromNormalized 指纹构造。
-// 对齐 Python _inventory_from_normalized（models.py:116-133）：
-// payload 键序无关（json sort_keys=True → Go 手工按固定序拼 JSON 再哈希）。
-func inventoryFromNormalized(normalized []SkillRecord) SkillInventory {
-	entries := make([]map[string]any, 0, len(normalized))
-	for _, item := range normalized {
-		entries = append(entries, map[string]any{
-			"worker_id": item.WorkerID, "name": item.Name, "description": item.Description,
-			"skill_file": item.SkillFile, "aliases": item.Aliases, "source": item.Source,
-			"version": item.Version, "author": item.Author,
-			"content_hash": item.ContentHash, "source_root": item.SourceRoot,
-		})
-	}
-	data, _ := json.Marshal(entries)
-	sum := sha256.Sum256(data)
-	return SkillInventory{Items: normalized, Fingerprint: hex.EncodeToString(sum[:])}
 }
 
 // ScanSkillDirectories live 直子目录扫描（single-flight + last-inventories 复用）。
@@ -268,6 +211,142 @@ func ScanSkillDirectories(directories []string, disabledSkills []string, sourceB
 	}
 	flight.result = inventory
 	return inventory, nil
+}
+
+// CanonicalSkillID 导出版（toolkit/rail 复用）
+func CanonicalSkillID(value any) string {
+	raw := strings.TrimSpace(fmt.Sprintf("%v", value))
+	if raw == "<nil>" {
+		raw = ""
+	}
+	var parts []string
+	for _, r := range raw {
+		if isCc(r) || isCs(r) || r == 0x2028 || r == 0x2029 {
+			parts = append(parts, fmt.Sprintf("~u%04x", r))
+		} else {
+			parts = append(parts, string(r))
+		}
+	}
+	out := strings.TrimSpace(strings.Join(parts, ""))
+	if out == "" {
+		return "unnamed"
+	}
+	return out
+}
+
+// SanitizeModelText 模型可见元数据净化（注入检测 + 类别替换 + HTML 转义）。
+// 对齐 Python sanitize_model_text（models.py:428-450）。
+func SanitizeModelText(value any) string {
+	raw := strings.TrimSpace(fmt.Sprintf("%v", value))
+	if raw == "<nil>" {
+		raw = ""
+	}
+	unsafe := injectionRe.MatchString(raw) || strings.Contains(raw, "<") || strings.Contains(raw, ">")
+	var cleaned []rune
+	for _, r := range raw {
+		switch {
+		case isCs(r):
+			cleaned = append(cleaned, 0xfffd)
+			unsafe = true
+		case r == 0x2028 || r == 0x2029: // Zl/Zp
+			cleaned = append(cleaned, ' ')
+			unsafe = true
+		case isCc(r) && r != '\n' && r != '\r' && r != '\t':
+			cleaned = append(cleaned, ' ')
+			unsafe = true
+		default:
+			cleaned = append(cleaned, r)
+		}
+	}
+	escaped := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(cleaned), "<", "&lt;"), ">", "&gt;"))
+	if unsafe && escaped != "" && !strings.HasPrefix(escaped, untrustedPrefix) {
+		return untrustedPrefix + escaped
+	}
+	return escaped
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+func newLRU(max int) *lruCache { return &lruCache{data: map[string]any{}, max: max} }
+
+// get 命中返回值并前移；miss 返回 nil
+func (c *lruCache) get(key string) any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.data[key]
+	if !ok {
+		return nil
+	}
+	c.touchLocked(key)
+	return v
+}
+
+// put 插入并淘汰最旧
+func (c *lruCache) put(key string, value any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.data[key]; ok {
+		c.data[key] = value
+		c.touchLocked(key)
+		return
+	}
+	c.data[key] = value
+	c.order = append(c.order, key)
+	for len(c.order) > c.max {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		delete(c.data, oldest)
+	}
+}
+
+func (c *lruCache) touchLocked(key string) {
+	for i, k := range c.order {
+		if k == key {
+			c.order = append(c.order[:i], c.order[i+1:]...)
+			break
+		}
+	}
+	c.order = append(c.order, key)
+}
+
+// inventoryFromRecordsUncached 无缓存规范化路径
+func inventoryFromRecordsUncached(records []SkillRecord) SkillInventory {
+	preparedList := make([]preparedRecord, 0, len(records))
+	for _, record := range records {
+		rawWorkerID := record.WorkerID
+		preparedList = append(preparedList, preparedRecord{rawWorkerID, withContentHash(record)})
+	}
+	normalized := withUniqueWorkerIDs(preparedList)
+	sortNormalized(normalized)
+	return inventoryFromNormalized(normalized)
+}
+
+// sortNormalized 按 (name.casefold, worker_id.casefold) 排序（对齐 models.py:100-105）
+func sortNormalized(items []SkillRecord) {
+	sort.SliceStable(items, func(i, j int) bool {
+		ni, nj := strings.ToLower(items[i].Name), strings.ToLower(items[j].Name)
+		if ni != nj {
+			return ni < nj
+		}
+		return strings.ToLower(items[i].WorkerID) < strings.ToLower(items[j].WorkerID)
+	})
+}
+
+// inventoryFromNormalized 指纹构造。
+// 对齐 Python _inventory_from_normalized（models.py:116-133）：
+// payload 键序无关（json sort_keys=True → Go 手工按固定序拼 JSON 再哈希）。
+func inventoryFromNormalized(normalized []SkillRecord) SkillInventory {
+	entries := make([]map[string]any, 0, len(normalized))
+	for _, item := range normalized {
+		entries = append(entries, map[string]any{
+			"worker_id": item.WorkerID, "name": item.Name, "description": item.Description,
+			"skill_file": item.SkillFile, "aliases": item.Aliases, "source": item.Source,
+			"version": item.Version, "author": item.Author,
+			"content_hash": item.ContentHash, "source_root": item.SourceRoot,
+		})
+	}
+	data, _ := json.Marshal(entries)
+	sum := sha256.Sum256(data)
+	return SkillInventory{Items: normalized, Fingerprint: hex.EncodeToString(sum[:])}
 }
 
 // scanSkillDirectoriesUncached 直子目录扫描主链。
@@ -356,12 +435,6 @@ func scanSkillDirectoriesUncached(directories []string, disabledSkills []string,
 		filtered = append(filtered, item)
 	}
 	return inventoryFromNormalized(filtered), nil
-}
-
-// skillSource 单个授权子目录条目
-type skillSource struct {
-	childName string
-	skillFile string
 }
 
 // skillSources 授权布局解析（布局缓存 + 符号链接/越界防护）。
@@ -521,12 +594,6 @@ func withContentHash(record SkillRecord) SkillRecord {
 	}
 }
 
-// preparedRecord rawID+record 对（withUniqueWorkerIDs 输入形态）
-type preparedRecord struct {
-	RawWorkerID string
-	Record      SkillRecord
-}
-
 // withUniqueWorkerIDs 规范 ID 去重（哈希后缀消解）。
 // 对齐 Python _with_unique_worker_ids（models.py:341-378）：多重排序键 +
 // \0 连接身份 sha256 前 10 hex 后缀 ~h + 冲突递增。
@@ -605,13 +672,6 @@ func cachedSkillFile(path string) (map[string]any, string, string, error) {
 	return metadata, body, contentHash, nil
 }
 
-type fileCacheEntry struct {
-	signature   string
-	metadata    map[string]any
-	body        string
-	contentHash string
-}
-
 // readSkillFileLenient 宽容读取（对齐 errors="replace" + fallback_to_simple=False）
 func readSkillFileLenient(path string) (map[string]any, string, string, error) {
 	raw, err := os.ReadFile(path)
@@ -624,39 +684,10 @@ func readSkillFileLenient(path string) (map[string]any, string, string, error) {
 	return metadata, body, hex.EncodeToString(sum[:]), nil
 }
 
-// ──────────────────────────── 身份与净化 ────────────────────────────
-
-// injectionRe 指令注入检测（对齐 models.py:407-410）
-var injectionRe = regexp.MustCompile(`(?i)(tool[_ -]?call|system[_ -]?reminder|ignore|disregard|override|previous instructions|prior instructions)`)
-
-// untrustedPrefix 不可信标记前缀
-const untrustedPrefix = "[untrusted Skill metadata] "
-
 // CanonicalSkillId 敌意文件名安全标识（控制字符转 ~uXXXX，空名 unnamed）。
 // 对齐 Python _canonical_skill_id（models.py:414-425）：Cc/Cs/Zl/Zp 转义。
 func canonicalSkillID(value any) string {
 	return CanonicalSkillID(value)
-}
-
-// CanonicalSkillID 导出版（toolkit/rail 复用）
-func CanonicalSkillID(value any) string {
-	raw := strings.TrimSpace(fmt.Sprintf("%v", value))
-	if raw == "<nil>" {
-		raw = ""
-	}
-	var parts []string
-	for _, r := range raw {
-		if isCc(r) || isCs(r) || r == 0x2028 || r == 0x2029 {
-			parts = append(parts, fmt.Sprintf("~u%04x", r))
-		} else {
-			parts = append(parts, string(r))
-		}
-	}
-	out := strings.TrimSpace(strings.Join(parts, ""))
-	if out == "" {
-		return "unnamed"
-	}
-	return out
 }
 
 // isCc 控制字符（Cc：C0/C1）
@@ -664,37 +695,6 @@ func isCc(r rune) bool { return r < 0x20 || (r >= 0x7f && r <= 0x9f) }
 
 // isCs 代理对（合法 UTF-8 解码后不出现；U+FFFD 替换符按 Cs 等价处理）
 func isCs(r rune) bool { return r == 0xfffd }
-
-// SanitizeModelText 模型可见元数据净化（注入检测 + 类别替换 + HTML 转义）。
-// 对齐 Python sanitize_model_text（models.py:428-450）。
-func SanitizeModelText(value any) string {
-	raw := strings.TrimSpace(fmt.Sprintf("%v", value))
-	if raw == "<nil>" {
-		raw = ""
-	}
-	unsafe := injectionRe.MatchString(raw) || strings.Contains(raw, "<") || strings.Contains(raw, ">")
-	var cleaned []rune
-	for _, r := range raw {
-		switch {
-		case isCs(r):
-			cleaned = append(cleaned, 0xfffd)
-			unsafe = true
-		case r == 0x2028 || r == 0x2029: // Zl/Zp
-			cleaned = append(cleaned, ' ')
-			unsafe = true
-		case isCc(r) && r != '\n' && r != '\r' && r != '\t':
-			cleaned = append(cleaned, ' ')
-			unsafe = true
-		default:
-			cleaned = append(cleaned, r)
-		}
-	}
-	escaped := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(cleaned), "<", "&lt;"), ">", "&gt;"))
-	if unsafe && escaped != "" && !strings.HasPrefix(escaped, untrustedPrefix) {
-		return untrustedPrefix + escaped
-	}
-	return escaped
-}
 
 // skillAliases 别名提取（aliases/alias 双键、字符串单值、去重）。
 // 对齐 Python _skill_aliases（models.py:453-457）。
@@ -781,5 +781,3 @@ func toAnySlice(in []string) []any {
 	}
 	return out
 }
-
-var _ = strconv.Itoa // strconv 引用保持

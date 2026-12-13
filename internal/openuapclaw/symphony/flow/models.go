@@ -15,83 +15,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// RecipeSchemaVersion 配方 schema 版本（对齐 models.py:15）
-const RecipeSchemaVersion = "symphony.experience_recipe.v1"
-
-// PackageSchemaVersion 能力包 schema 版本（对齐 models.py:16）
-const PackageSchemaVersion = "symphony.capability_package.v1"
-
-// ReviewSchemaVersion 评审 schema 版本（对齐 models.py:17）
-const ReviewSchemaVersion = "symphony.package_review.v1"
-
-// RecipeStatusDraft 草稿状态
-const RecipeStatusDraft = "draft"
-
-// RecipeStatusActive 激活状态
-const RecipeStatusActive = "active"
-
-// RecipeStatusDeprecated 弃用状态
-const RecipeStatusDeprecated = "deprecated"
-
-// RecipeStatues 状态全集（对齐 RECIPE_STATUSES）
-var RecipeStatues = map[string]struct{}{RecipeStatusDraft: {}, RecipeStatusActive: {}, RecipeStatusDeprecated: {}}
-
-// RecipeGradeCandidate 候选判级
-const RecipeGradeCandidate = "candidate"
-
-// RecipeGradeVerified 已验证判级
-const RecipeGradeVerified = "verified"
-
-// RecipeGrades 判级全集（对齐 RECIPE_GRADES）
-var RecipeGrades = map[string]struct{}{RecipeGradeCandidate: {}, RecipeGradeVerified: {}}
-
-// OutcomeSuccess 成功
-const OutcomeSuccess = "success"
-
-// OutcomeFailed 失败
-const OutcomeFailed = "failed"
-
-// OutcomePartial 部分成功
-const OutcomePartial = "partial"
-
-// Outcomes 结局全集（对齐 OUTCOMES）
-var Outcomes = map[string]struct{}{OutcomeSuccess: {}, OutcomeFailed: {}, OutcomePartial: {}}
-
-// TargetKindSkill 技能目标
-const TargetKindSkill = "skill"
-
-// TargetKindPlugin 插件目标
-const TargetKindPlugin = "plugin"
-
-// SupportedTargetKinds 支持的目标类型全集（对齐 SUPPORTED_TARGET_KINDS）
-var SupportedTargetKinds = map[string]struct{}{TargetKindSkill: {}}
-
-// VerdictApproved 评审通过
-const VerdictApproved = "approved"
-
-// VerdictRejected 评审拒绝
-const VerdictRejected = "rejected"
-
-// VerdictNeedsHumanReview 评审需人工
-const VerdictNeedsHumanReview = "needs_human_review"
-
-// Verdicts 评审结论全集（对齐 VERDICTS）
-var Verdicts = map[string]struct{}{VerdictApproved: {}, VerdictRejected: {}, VerdictNeedsHumanReview: {}}
-
-// SkillPackType 技能包类型（对齐 SKILL_PACK_TYPE）
-const SkillPackType = "skill_pack"
-
-// CanFeed 供食关系（对齐 CAN_FEED）
-const CanFeed = "can_feed"
-
-// CheckPass 检查通过
-const CheckPass = "pass"
-
-// CheckFail 检查失败
-const CheckFail = "fail"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CombinationCandidate 已验证组合的不可变隐私安全展示快照（对齐 models.py:80）。
 type CombinationCandidate struct {
 	// RecipeID 配方标识
@@ -137,21 +60,6 @@ func (e *RecipeEvidence) ToDict() map[string]any {
 	}
 }
 
-// RecipeEvidenceFromDict 反序列化（对齐 models.py:107 from_dict）。
-func RecipeEvidenceFromDict(payload map[string]any) *RecipeEvidence {
-	graph, _ := payload["graph"].(map[string]any)
-	if graph == nil {
-		graph = map[string]any{}
-	}
-	return &RecipeEvidence{
-		TraceID:    stringOrEmpty(payload["trace_id"]),
-		Query:      stringOrEmpty(payload["query"]),
-		Outcome:    stringOrEmpty(payload["outcome"]),
-		Graph:      graph,
-		IngestedAt: stringOrEmpty(payload["ingested_at"]),
-	}
-}
-
 // ExperienceRecipe 可复用编排方案：任务描述 + skill pack（JGF）+ 执行过程文本（对齐 models.py:118）。
 type ExperienceRecipe struct {
 	// RecipeID 配方标识
@@ -193,83 +101,6 @@ func (r *ExperienceRecipe) ToDict() map[string]any {
 		"quality":               r.Quality,
 		"provenance":            r.Provenance,
 	}
-}
-
-// ExperienceRecipeFromDict 反序列化（对齐 models.py:149 from_dict）。
-func ExperienceRecipeFromDict(payload map[string]any) *ExperienceRecipe {
-	structure, _ := payload["combination_structure"].(map[string]any)
-	if structure == nil {
-		structure = map[string]any{}
-	}
-	schemaVersion := stringOrEmpty(payload["schema_version"])
-	if schemaVersion == "" {
-		schemaVersion = RecipeSchemaVersion
-	}
-	return &ExperienceRecipe{
-		RecipeID:             stringOrEmpty(payload["recipe_id"]),
-		Name:                 stringOrEmpty(payload["name"]),
-		Version:              intFromAnyOr(payload["version"], 1),
-		Status:               orDefaultString(stringOrEmpty(payload["status"]), RecipeStatusDraft),
-		Grade:                orDefaultString(stringOrEmpty(payload["grade"]), RecipeGradeCandidate),
-		Applicability:        dictOrEmpty(payload["applicability"]),
-		CombinationStructure: structure,
-		ExecutionNarrative:   stringOrEmpty(payload["execution_narrative"]),
-		Quality:              dictOrEmpty(payload["quality"]),
-		Provenance:           dictOrEmpty(payload["provenance"]),
-		SchemaVersion:        schemaVersion,
-	}
-}
-
-// CapabilityIDs 能力标识列表（对齐 models.py:167 capability_ids property）。
-func (r *ExperienceRecipe) CapabilityIDs() []string {
-	nodes, ok := r.CombinationStructure["nodes"].(map[string]any)
-	if !ok {
-		return []string{}
-	}
-	ids := make([]string, 0, len(nodes))
-	for id := range nodes {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-// ContentIdentity 变更检测身份（对齐 models.py:173 content_identity）。
-func (r *ExperienceRecipe) ContentIdentity() string {
-	structure := r.CombinationStructure
-	nodes, _ := structure["nodes"].(map[string]any)
-	rawEdges, _ := structure["edges"].([]any)
-	edges := make([]any, 0, len(rawEdges))
-	for _, rawEdge := range rawEdges {
-		edge, ok := rawEdge.(map[string]any)
-		if !ok {
-			continue
-		}
-		edges = append(edges, map[string]any{
-			"source":   edge["source"],
-			"target":   edge["target"],
-			"relation": edge["relation"],
-		})
-	}
-	var structureType, direction, loopGuards any
-	structureType = structure["type"]
-	direction = structure["direction"]
-	loopGuards = structure["loop_guards"]
-	if structure == nil {
-		structureType, direction, loopGuards = nil, nil, nil
-	}
-	return ContentHash(map[string]any{
-		"name":          r.Name,
-		"applicability": r.Applicability,
-		"combination_structure": map[string]any{
-			"type":        structureType,
-			"direction":   direction,
-			"nodes":       nodes,
-			"edges":       edges,
-			"loop_guards": loopGuards,
-		},
-		"execution_narrative": r.ExecutionNarrative,
-	})
 }
 
 // ReviewCheck 一项静态检查的结果（对齐 models.py:204）。
@@ -353,6 +184,221 @@ func (r *ReviewResult) ToDict() map[string]any {
 	}
 }
 
+// InstallPreparation 一次安装准备的结果（对齐 models.py:274）。
+type InstallPreparation struct {
+	// RecipeID 配方标识
+	RecipeID string
+	// TargetKind 目标类型
+	TargetKind string
+	// Verdict 结论
+	Verdict string
+	// Package 能力包（approved 时携带）
+	Package map[string]any
+	// ArtifactDir 产物目录
+	ArtifactDir string
+	// Review 评审结论
+	Review *ReviewResult
+	// Reasons 理由
+	Reasons []string
+}
+
+// ToDict 序列化（对齐 models.py:285）。
+func (p *InstallPreparation) ToDict() map[string]any {
+	var review any
+	if p.Review != nil {
+		review = p.Review.ToDict()
+	}
+	var reasons any
+	if p.Reasons == nil {
+		reasons = []any{}
+	} else {
+		reasons = toAnyStrings(p.Reasons)
+	}
+	var artifactDir any
+	if p.ArtifactDir != "" {
+		artifactDir = p.ArtifactDir
+	}
+	return map[string]any{
+		"recipe_id":    p.RecipeID,
+		"target_kind":  p.TargetKind,
+		"verdict":      p.Verdict,
+		"package":      packageToAny(p.Package),
+		"artifact_dir": artifactDir,
+		"review":       review,
+		"reasons":      reasons,
+	}
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// RecipeSchemaVersion 配方 schema 版本（对齐 models.py:15）
+const RecipeSchemaVersion = "symphony.experience_recipe.v1"
+
+// PackageSchemaVersion 能力包 schema 版本（对齐 models.py:16）
+const PackageSchemaVersion = "symphony.capability_package.v1"
+
+// ReviewSchemaVersion 评审 schema 版本（对齐 models.py:17）
+const ReviewSchemaVersion = "symphony.package_review.v1"
+
+// RecipeStatusDraft 草稿状态
+const RecipeStatusDraft = "draft"
+
+// RecipeStatusActive 激活状态
+const RecipeStatusActive = "active"
+
+// RecipeStatusDeprecated 弃用状态
+const RecipeStatusDeprecated = "deprecated"
+
+// RecipeGradeCandidate 候选判级
+const RecipeGradeCandidate = "candidate"
+
+// RecipeGradeVerified 已验证判级
+const RecipeGradeVerified = "verified"
+
+// OutcomeSuccess 成功
+const OutcomeSuccess = "success"
+
+// OutcomeFailed 失败
+const OutcomeFailed = "failed"
+
+// OutcomePartial 部分成功
+const OutcomePartial = "partial"
+
+// TargetKindSkill 技能目标
+const TargetKindSkill = "skill"
+
+// TargetKindPlugin 插件目标
+const TargetKindPlugin = "plugin"
+
+// VerdictApproved 评审通过
+const VerdictApproved = "approved"
+
+// VerdictRejected 评审拒绝
+const VerdictRejected = "rejected"
+
+// VerdictNeedsHumanReview 评审需人工
+const VerdictNeedsHumanReview = "needs_human_review"
+
+// SkillPackType 技能包类型（对齐 SKILL_PACK_TYPE）
+const SkillPackType = "skill_pack"
+
+// CanFeed 供食关系（对齐 CAN_FEED）
+const CanFeed = "can_feed"
+
+// CheckPass 检查通过
+const CheckPass = "pass"
+
+// CheckFail 检查失败
+const CheckFail = "fail"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// RecipeStatues 状态全集（对齐 RECIPE_STATUSES）
+var RecipeStatues = map[string]struct{}{RecipeStatusDraft: {}, RecipeStatusActive: {}, RecipeStatusDeprecated: {}}
+
+// RecipeGrades 判级全集（对齐 RECIPE_GRADES）
+var RecipeGrades = map[string]struct{}{RecipeGradeCandidate: {}, RecipeGradeVerified: {}}
+
+// Outcomes 结局全集（对齐 OUTCOMES）
+var Outcomes = map[string]struct{}{OutcomeSuccess: {}, OutcomeFailed: {}, OutcomePartial: {}}
+
+// SupportedTargetKinds 支持的目标类型全集（对齐 SUPPORTED_TARGET_KINDS）
+var SupportedTargetKinds = map[string]struct{}{TargetKindSkill: {}}
+
+// Verdicts 评审结论全集（对齐 VERDICTS）
+var Verdicts = map[string]struct{}{VerdictApproved: {}, VerdictRejected: {}, VerdictNeedsHumanReview: {}}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RecipeEvidenceFromDict 反序列化（对齐 models.py:107 from_dict）。
+func RecipeEvidenceFromDict(payload map[string]any) *RecipeEvidence {
+	graph, _ := payload["graph"].(map[string]any)
+	if graph == nil {
+		graph = map[string]any{}
+	}
+	return &RecipeEvidence{
+		TraceID:    stringOrEmpty(payload["trace_id"]),
+		Query:      stringOrEmpty(payload["query"]),
+		Outcome:    stringOrEmpty(payload["outcome"]),
+		Graph:      graph,
+		IngestedAt: stringOrEmpty(payload["ingested_at"]),
+	}
+}
+
+// ExperienceRecipeFromDict 反序列化（对齐 models.py:149 from_dict）。
+func ExperienceRecipeFromDict(payload map[string]any) *ExperienceRecipe {
+	structure, _ := payload["combination_structure"].(map[string]any)
+	if structure == nil {
+		structure = map[string]any{}
+	}
+	schemaVersion := stringOrEmpty(payload["schema_version"])
+	if schemaVersion == "" {
+		schemaVersion = RecipeSchemaVersion
+	}
+	return &ExperienceRecipe{
+		RecipeID:             stringOrEmpty(payload["recipe_id"]),
+		Name:                 stringOrEmpty(payload["name"]),
+		Version:              intFromAnyOr(payload["version"], 1),
+		Status:               orDefaultString(stringOrEmpty(payload["status"]), RecipeStatusDraft),
+		Grade:                orDefaultString(stringOrEmpty(payload["grade"]), RecipeGradeCandidate),
+		Applicability:        dictOrEmpty(payload["applicability"]),
+		CombinationStructure: structure,
+		ExecutionNarrative:   stringOrEmpty(payload["execution_narrative"]),
+		Quality:              dictOrEmpty(payload["quality"]),
+		Provenance:           dictOrEmpty(payload["provenance"]),
+		SchemaVersion:        schemaVersion,
+	}
+}
+
+// CapabilityIDs 能力标识列表（对齐 models.py:167 capability_ids property）。
+func (r *ExperienceRecipe) CapabilityIDs() []string {
+	nodes, ok := r.CombinationStructure["nodes"].(map[string]any)
+	if !ok {
+		return []string{}
+	}
+	ids := make([]string, 0, len(nodes))
+	for id := range nodes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// ContentIdentity 变更检测身份（对齐 models.py:173 content_identity）。
+func (r *ExperienceRecipe) ContentIdentity() string {
+	structure := r.CombinationStructure
+	nodes, _ := structure["nodes"].(map[string]any)
+	rawEdges, _ := structure["edges"].([]any)
+	edges := make([]any, 0, len(rawEdges))
+	for _, rawEdge := range rawEdges {
+		edge, ok := rawEdge.(map[string]any)
+		if !ok {
+			continue
+		}
+		edges = append(edges, map[string]any{
+			"source":   edge["source"],
+			"target":   edge["target"],
+			"relation": edge["relation"],
+		})
+	}
+	var structureType, direction, loopGuards any
+	structureType = structure["type"]
+	direction = structure["direction"]
+	loopGuards = structure["loop_guards"]
+	if structure == nil {
+		structureType, direction, loopGuards = nil, nil, nil
+	}
+	return ContentHash(map[string]any{
+		"name":          r.Name,
+		"applicability": r.Applicability,
+		"combination_structure": map[string]any{
+			"type":        structureType,
+			"direction":   direction,
+			"nodes":       nodes,
+			"edges":       edges,
+			"loop_guards": loopGuards,
+		},
+		"execution_narrative": r.ExecutionNarrative,
+	})
+}
+
 // ReviewResultFromDict 反序列化（对齐 models.py:252 from_dict）。
 func ReviewResultFromDict(payload map[string]any) *ReviewResult {
 	var checks []*ReviewCheck
@@ -406,53 +452,6 @@ func ReviewResultFromDict(payload map[string]any) *ReviewResult {
 	}
 }
 
-// InstallPreparation 一次安装准备的结果（对齐 models.py:274）。
-type InstallPreparation struct {
-	// RecipeID 配方标识
-	RecipeID string
-	// TargetKind 目标类型
-	TargetKind string
-	// Verdict 结论
-	Verdict string
-	// Package 能力包（approved 时携带）
-	Package map[string]any
-	// ArtifactDir 产物目录
-	ArtifactDir string
-	// Review 评审结论
-	Review *ReviewResult
-	// Reasons 理由
-	Reasons []string
-}
-
-// ToDict 序列化（对齐 models.py:285）。
-func (p *InstallPreparation) ToDict() map[string]any {
-	var review any
-	if p.Review != nil {
-		review = p.Review.ToDict()
-	}
-	var reasons any
-	if p.Reasons == nil {
-		reasons = []any{}
-	} else {
-		reasons = toAnyStrings(p.Reasons)
-	}
-	var artifactDir any
-	if p.ArtifactDir != "" {
-		artifactDir = p.ArtifactDir
-	}
-	return map[string]any{
-		"recipe_id":    p.RecipeID,
-		"target_kind":  p.TargetKind,
-		"verdict":      p.Verdict,
-		"package":      packageToAny(p.Package),
-		"artifact_dir": artifactDir,
-		"review":       review,
-		"reasons":      reasons,
-	}
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
 // UtcNowISO 当前 UTC 时间 iso（秒精度；对齐 models.py:49 utc_now_iso）。
 func UtcNowISO() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05+00:00")
@@ -490,7 +489,6 @@ func ContentHash(value any) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // stringOrEmpty any → string（None→""，对齐 str(x or "")）
 func stringOrEmpty(value any) string {
 	if value == nil {

@@ -56,11 +56,509 @@ type GraphKnowledgeBase struct {
 	graphMu sync.Mutex
 }
 
+// collectionNameSwitcher 可变 collection 绑定的 store（retriever 包
+// collectionNameSetter 同款窄接口；VectorStore 接口面无此方法，测试 fake
+// 不必实现）。
+type collectionNameSwitcher interface {
+	CollectionName() string
+	SetCollectionName(name string)
+}
+
+// purgeLegacyEntityRows 清理历史混写的实体行（一次性，软失败：清理失败仅
+// Warn 不阻断——检索侧 beam search 对缺 triple 元数据的种子行走防御路径，
+// 仅候选路径炸链；清理不可用时行为退化到修复前，不新增故障面）。
+// 扫描范围：实体行可能落到的全部历史 collection——正文 chunk collection
+// （chroma 有 kb_x / kb_x_chunks 两种历史命名）与 triple collection。
+// entityStore 已指向独立 collection，不在扫描范围。
+func (g *GraphKnowledgeBase) purgeLegacyEntityRows(ctx context.Context) {
+	store := g.vectorStore
+	if store == nil {
+		return
+	}
+	var scanNames []string
+	switch store.(type) {
+	case *vector_store.SQLiteVectorStore:
+		scanNames = []string{"kb_" + g.config.KBID, g.tripleCollectionName()}
+	default:
+		scanNames = []string{"kb_" + g.config.KBID, "kb_" + g.config.KBID + "_chunks", g.tripleCollectionName()}
+	}
+	purged := 0
+	for _, name := range scanNames {
+		exists, err := store.TableExists(ctx, name)
+		if err != nil || !exists {
+			continue
+		}
+		if !g.purgeCollectionLegacyEntities(ctx, store, name) {
+			continue
+		}
+		purged++
+	}
+	if purged > 0 {
+		logger.Info(logComponent).Str("kb_id", g.config.KBID).
+			Int("collections", purged).
+			Msg("[graph] purged legacy entity rows from chunk/triple collections")
+	}
+}
+
+// purgeCollectionLegacyEntities 清理单个 collection 内的历史实体行。
+// 枚举与删除必须在同一 collection 绑定下完成（store 的 collectionName 是
+// 可变态，sqlite/chroma 的 Delete 均按当前绑定落库）。返回是否发生删除。
+func (g *GraphKnowledgeBase) purgeCollectionLegacyEntities(ctx context.Context,
+	store vector_store.VectorStore, name string) bool {
+	switch s := store.(type) {
+	case *vector_store.ChromaBleveStore:
+		inner := s.Inner()
+		cur := inner.CollectionName()
+		inner.SetCollectionName(name)
+		ids, err := inner.IDsByMetadataKey(ctx, "entity_kind")
+		if err != nil {
+			inner.SetCollectionName(cur)
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] chroma legacy entity scan failed")
+			return false
+		}
+		if len(ids) == 0 {
+			inner.SetCollectionName(cur)
+			return false
+		}
+		// 内层保持目标绑定（inner.Delete 按当前绑定落库），外层 Delete 连带
+		// 清 bleve 倒排半边（chroma-only 删除会留倒排残影）
+		_, delErr := s.Delete(ctx, ids, nil)
+		inner.SetCollectionName(cur)
+		if delErr != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(delErr).
+				Msg("[graph] legacy entity rows delete failed")
+			return false
+		}
+		return true
+	case *vector_store.ChromaVectorStore:
+		cur := s.CollectionName()
+		s.SetCollectionName(name)
+		defer s.SetCollectionName(cur)
+		ids, err := s.IDsByMetadataKey(ctx, "entity_kind")
+		if err != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] chroma legacy entity scan failed")
+			return false
+		}
+		if len(ids) == 0 {
+			return false
+		}
+		if _, err := s.Delete(ctx, ids, nil); err != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] legacy entity rows delete failed")
+			return false
+		}
+		return true
+	case *vector_store.SQLiteVectorStore:
+		cur := s.CollectionName()
+		s.SetCollectionName(name)
+		defer s.SetCollectionName(cur)
+		ids, err := s.IDsByMetadataKey(ctx, "entity_kind")
+		if err != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] sqlite legacy entity scan failed")
+			return false
+		}
+		if len(ids) == 0 {
+			return false
+		}
+		if _, err := s.Delete(ctx, ids, nil); err != nil {
+			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+				Str("collection", name).Err(err).
+				Msg("[graph] legacy entity rows delete failed")
+			return false
+		}
+		return true
+	default:
+		// milvus 等未装配 provider（factory 侧 store 为 nil，检索测试不支持）
+		logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+			Str("collection", name).
+			Msg("[graph] legacy entity purge unsupported for provider, skipped")
+		return false
+	}
+}
+
+// chromaLegacyEntityIDs chroma 半边实体行枚举（切至目标 collection 扫描后恢复）。
+func (g *GraphKnowledgeBase) chromaLegacyEntityIDs(ctx context.Context,
+	vs *vector_store.ChromaVectorStore, name string) []string {
+	cur := vs.CollectionName()
+	vs.SetCollectionName(name)
+	defer vs.SetCollectionName(cur)
+	ids, err := vs.IDsByMetadataKey(ctx, "entity_kind")
+	if err != nil {
+		logger.Warn(logComponent).Str("kb_id", g.config.KBID).
+			Str("collection", name).Err(err).
+			Msg("[graph] chroma legacy entity scan failed")
+		return nil
+	}
+	return ids
+}
+
+// retrieveViaSimpleKB 回落路径：现构造 SimpleKB 委托（Python 每次新建、不缓存）。
+// 两处保真：不传 extractor（GraphKB 独有字段）；不传 strict_validation
+// （Python 不传 → SimpleKB 恒为 true）。传原始 config（可能为 nil），由
+// SimpleKB 自己做 nil→默认回落。
+func (g *GraphKnowledgeBase) retrieveViaSimpleKB(ctx context.Context, query string,
+	config *common.RetrievalConfig, opts ...KBOption) ([]common.RetrievalResult, error) {
+	base, err := NewSimpleKnowledgeBase(g.config, nil,
+		WithVectorStore(g.vectorStore),
+		WithEmbedModel(g.embedModel),
+		WithParser(g.parser),
+		WithChunker(g.chunker),
+		WithIndexManager(g.indexManager),
+		WithLLMClient(g.llmClient),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return base.Retrieve(ctx, query, config, opts...)
+}
+
+// TriplesToTextChunks 三元组转 TextChunk（图索引的写入形态）。
+// metadata 先展开 triple.metadata 再覆写 triple / chunk_index / chunk_id：
+// 后两键是 13.23 graph_fetch 读侧回链原始分块（metadata["doc_id"] /
+// metadata["chunk_id"]）的契约，缺一个键图扩展就断链。
+// triple 用 json.Marshal（紧凑）而非 Python json.dumps 的 ", " 形态，
+// 语义等价、字节不同（spec §8-2）。
+// Python: add_documents L144-158
+// AddTripleIndex 显式落三元组边（31.8 决议 10 勘误：Settle 一次 LLM 抽取产出
+// 五项（含三元组），写入实例 extractor=nil 不触发 AddDocuments 内部分支——
+// 三元组由调用方经本方法落库）。复刻 AddDocuments triples 分支步骤：
+// TriplesToTextChunks → BuildIndex(kb_{id}_triples)；use_caption_for_images
+// 硬编码 true（与 chunk 索引不对称，内部分支同款）。
+func (g *GraphKnowledgeBase) AddTripleIndex(ctx context.Context, triples []common.Triple) error {
+	if len(triples) == 0 {
+		return nil
+	}
+	if g.indexManager == nil {
+		return exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("add_triple_index requires index_manager"))
+	}
+	tripleConfig := common.IndexConfig{
+		IndexName:           "kb_" + g.config.KBID + "_triples",
+		IndexType:           g.config.IndexType,
+		UseCaptionForImages: true,
+	}
+	tripleChunks := TriplesToTextChunks(triples)
+	databaseName := vectorStoreDatabaseName(g.vectorStore)
+	success, err := g.indexManager.BuildIndex(ctx, tripleChunks, tripleConfig, g.embedModel,
+		indexer.WithIndexExtra("database_name", databaseName))
+	if err != nil {
+		return err
+	}
+	if !success {
+		return exception.BuildError(exception.StatusRetrievalKbChunkIndexBuildExecutionError,
+			exception.WithMsg("Failed to build triple index"))
+	}
+	logger.Info(logComponent).Int("triple_chunk_count", len(tripleChunks)).
+		Msg("Built triple index with triples")
+	// LightRAG merge_nodes_and_edges 对应物：实体/关系 KV Profiling 行落库
+	// （OneHop 策略读侧入口；软失败不阻断三元组索引主流程——spec §三）
+	if uerr := g.upsertGraphEntityRelationRows(ctx, triples); uerr != nil {
+		logger.Warn(logComponent).Err(uerr).
+			Msg("upsert entity/relation rows failed, one-hop strategy may see stale data")
+	}
+	return nil
+}
+
+// SearchTriples triples collection caption 语义查询（31.8 settle 归一/查边消费
+// 单点：装配层 Lookup/Neighbor 闭包经本方法查询——embed+过滤，不需要独立检索器）。
+// filters 为 metadata 标量等值条件（query.EqMap 折叠），nil 表示无过滤。
+// 显式绑定 triple collection：共享 store 的 collection 绑定是可变态（前序
+// 图检索路径会切走绑定，2026-12-07 fetchTriples 显式恢复同一问题域），
+// 查询前切至 triple collection、结束后恢复。
+func (g *GraphKnowledgeBase) SearchTriples(ctx context.Context, queryText string,
+	topK int, filters map[string]any) ([]common.SearchResult, error) {
+	if g.embedModel == nil || g.vectorStore == nil {
+		return nil, exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("search_triples requires embed_model and vector_store"))
+	}
+	vec, err := g.embedModel.EmbedQuery(ctx, queryText)
+	if err != nil {
+		return nil, err
+	}
+	var expr query.QueryExpr
+	if len(filters) > 0 {
+		expr = query.EqMap(filters)
+	}
+	// collectionNameSetter 断言（retriever.GetRetrieverForMode 同款，接口面
+	// 无此方法——spec §8-9）：可变绑定 store 才切 triple collection，结束后
+	// 恢复原绑定；不可变绑定（测试 fake 等）原样查询
+	if sw, ok := g.vectorStore.(collectionNameSwitcher); ok {
+		cur := sw.CollectionName()
+		sw.SetCollectionName(g.tripleCollectionName())
+		defer sw.SetCollectionName(cur)
+	}
+	return g.vectorStore.Search(ctx, vec, topK, expr)
+}
+
+// SearchEntities 实体池语义查询（归档增强：实体归一专用——实体名单独嵌入，
+// 消除整条边 caption 对单实体比对的维度稀释）。实体行走独立 collection
+// （kb_{id}_entities，与三元组行物理隔离），kind 空 = 不过滤侧别
+// （独立 collection 内全是实体行，不再需要 entity_kind_exists 存在性 hack）。
+func (g *GraphKnowledgeBase) SearchEntities(ctx context.Context, queryText string,
+	topK int, kind string) ([]common.SearchResult, error) {
+	if g.embedModel == nil || g.entityStore == nil {
+		return nil, exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("search_entities requires embed_model and entity_store"))
+	}
+	vec, err := g.embedModel.EmbedQuery(ctx, queryText)
+	if err != nil {
+		return nil, err
+	}
+	var expr query.QueryExpr
+	if kind != "" {
+		expr = query.EqMap(map[string]any{"entity_kind": kind})
+	}
+	return g.entityStore.Search(ctx, vec, topK, expr)
+}
+
+// UpsertEntities 实体池写入（幂等：ID=entity:{kind}:{name}——同名实体重复
+// 归档覆盖不重复插；text=实体名单独嵌入，归一比对维度=实体 vs 实体）。
+// 写入独立 entity collection（首写触发一次遗留实体行清理，兜住历史混行）。
+func (g *GraphKnowledgeBase) UpsertEntities(ctx context.Context, kind, name string) error {
+	if g.embedModel == nil || g.entityStore == nil {
+		return exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
+			exception.WithMsg("upsert_entities requires embed_model and entity_store"))
+	}
+	if name == "" || kind == "" {
+		return nil
+	}
+	g.purgeOnce.Do(func() { g.purgeLegacyEntityRows(context.Background()) })
+	vec, err := g.embedModel.EmbedQuery(ctx, name)
+	if err != nil {
+		return err
+	}
+	// chroma 契约：自定义 metadata 必须嵌在行 "metadata" 键下（addBatch 只
+	// 读取 node[metadataField]——顶层自定义键会被静默丢弃）
+	row := map[string]any{
+		"id":        "entity:" + kind + ":" + name,
+		"content":   name,
+		"embedding": vec,
+		"metadata":  map[string]any{"entity_kind": kind, "name": name},
+	}
+	return g.entityStore.Add(ctx, []map[string]any{row})
+}
+
+// graphEntityAgg 单实体的跨三元组聚合态（LightRAG merge_nodes_and_edges
+// 单次调用内聚合；跨调用合并语义偏差见 spec §五-4/§五-7）。
+type graphEntityAgg struct {
+	name         string
+	entityType   string
+	descriptions []string // 出现序去重
+	sourceIds    []string // 出现序去重
+}
+
+// graphRelationAgg 单关系的跨三元组聚合态。
+type graphRelationAgg struct {
+	src, tgt     string
+	keywords     []string // 谓词出现序去重（LightRAG keywords 契约）
+	descriptions []string
+	sourceIds    []string
+}
+
+// upsertGraphEntityRelationRows LightRAG merge_nodes_and_edges 的写侧对应物：
+// 三元组聚合为实体行/关系行，分别嵌入落 kb_{id}_entities / kb_{id}_relations
+// （OneHop 策略读侧入口）。行内容/元数据键与 LightRAG entity_vdb /
+// relationships_vdb 记录逐字对齐：
+//   - entity 行 content = "{entity_name}\n{description}"，metadata =
+//     entity_name/entity_type/source_id/file_path
+//   - relation 行 content = "{keywords}\t{src}\n{tgt}\n{description}"，
+//     metadata = src_id/tgt_id/source_id/content/keywords/description/weight/file_path
+//
+// 行 id 对齐 LightRAG compute_mdhash_id："ent-"+md5(entity_name) /
+// "rel-"+md5(src+tgt)（upsert 幂等键）。entity_store / relation_store 缺失
+// 即跳过（策略读侧同步降级，不报错——装配是渐进的）。
+func (g *GraphKnowledgeBase) upsertGraphEntityRelationRows(ctx context.Context, triples []common.Triple) error {
+	if g.embedModel == nil || (g.entityStore == nil && g.relationStore == nil) {
+		return nil
+	}
+	entities := make(map[string]*graphEntityAgg)
+	relations := make(map[string]*graphRelationAgg)
+	for i := range triples {
+		t := &triples[i]
+		chunkID := metaString(t.Metadata, "chunk_id")
+		desc := metaString(t.Metadata, "description")
+		entityType := metaString(t.Metadata, "entity_type")
+		if entityType == "" {
+			entityType = metaString(t.Metadata, "type")
+		}
+		// 实体聚合（UNKNOWN 占位不投票——LightRAG type_votes 语义收窄）
+		if ea, ok := entities[t.Subject]; ok {
+			appendUnique(&ea.descriptions, desc)
+			appendUnique(&ea.sourceIds, chunkID)
+			if ea.entityType == "" && entityType != "" && entityType != "UNKNOWN" {
+				ea.entityType = entityType
+			}
+		} else {
+			entities[t.Subject] = &graphEntityAgg{
+				name: t.Subject, entityType: entityType,
+				descriptions: dedupeStrs([]string{desc}),
+				sourceIds:    dedupeStrs([]string{chunkID}),
+			}
+		}
+		if ea, ok := entities[t.Object]; ok {
+			appendUnique(&ea.descriptions, desc)
+			appendUnique(&ea.sourceIds, chunkID)
+		} else {
+			entities[t.Object] = &graphEntityAgg{
+				name:         t.Object,
+				descriptions: dedupeStrs([]string{desc}),
+				sourceIds:    dedupeStrs([]string{chunkID}),
+			}
+		}
+		// 关系聚合（谓词=keywords 契约；偏差 §五-4：谓词即主题词）
+		key := t.Subject + "\x00" + t.Object
+		ra, ok := relations[key]
+		if !ok {
+			ra = &graphRelationAgg{src: t.Subject, tgt: t.Object}
+			relations[key] = ra
+		}
+		appendUnique(&ra.keywords, t.Predicate)
+		appendUnique(&ra.descriptions, desc)
+		appendUnique(&ra.sourceIds, chunkID)
+	}
+
+	// 实体行落库（chroma 契约：自定义 metadata 嵌行 "metadata" 键——
+	// UpsertEntities 同款）
+	if g.entityStore != nil {
+		rows := make([]map[string]any, 0, len(entities))
+		for _, ea := range entities {
+			description := g.mergeDescriptions("entity", ea.name, ea.descriptions)
+			content := ea.name + "\n" + description
+			vec, err := g.embedModel.EmbedQuery(ctx, content)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, map[string]any{
+				"id":        computeVdbID("ent-", ea.name),
+				"content":   content,
+				"embedding": vec,
+				"metadata": map[string]any{
+					"entity_name": ea.name,
+					"entity_type": ea.entityType,
+					"description": description,
+					"source_id":   strings.Join(ea.sourceIds, graphFieldSepKnowledge),
+					"file_path":   "",
+				},
+			})
+		}
+		if len(rows) > 0 {
+			if err := g.entityStore.Add(ctx, rows); err != nil {
+				return err
+			}
+		}
+	}
+
+	// 关系行落库
+	if g.relationStore != nil {
+		rows := make([]map[string]any, 0, len(relations))
+		for _, ra := range relations {
+			keywords := strings.Join(ra.keywords, graphFieldSepKnowledge)
+			description := g.mergeDescriptions("relationship", ra.src+"-"+ra.tgt, ra.descriptions)
+			content := keywords + "\t" + ra.src + "\n" + ra.tgt + "\n" + description
+			vec, err := g.embedModel.EmbedQuery(ctx, content)
+			if err != nil {
+				return err
+			}
+			rows = append(rows, map[string]any{
+				"id":        computeVdbID("rel-", ra.src+ra.tgt),
+				"content":   content,
+				"embedding": vec,
+				"metadata": map[string]any{
+					"src_id":      ra.src,
+					"tgt_id":      ra.tgt,
+					"source_id":   strings.Join(ra.sourceIds, graphFieldSepKnowledge),
+					"content":     content,
+					"keywords":    keywords,
+					"description": description,
+					"weight":      1.0,
+					"file_path":   "",
+				},
+			})
+		}
+		if len(rows) > 0 {
+			if err := g.relationStore.Add(ctx, rows); err != nil {
+				return err
+			}
+		}
+	}
+	logger.Info(logComponent).
+		Int("entities", len(entities)).
+		Int("relations", len(relations)).
+		Msg("Upserted entity/relation profiling rows")
+	return nil
+}
+
+// mergeDescriptions 聚合描述合并（LightRAG _summarize_descriptions 短列表
+// 退出分支对应物）：条数 < defaultForceLLMSummaryOnMerge 时拼接去重返回
+// （无 LLM 调用）；达阈值且 llmClient 可用时走 LLM 摘要（spec §五-4 回收：
+// 2026-12-12 补齐 _summarize_descriptions 等价物）；LLM 失败回落拼接）。
+// descriptionType: "entity" / "relationship"（提示词槽位）。
+func (g *GraphKnowledgeBase) mergeDescriptions(descriptionType, name string, descriptions []string) string {
+	if len(descriptions) == 0 {
+		return name
+	}
+	if len(descriptions) < defaultForceLLMSummaryOnMerge || g.BaseKnowledgeBase == nil || g.llmClient == nil {
+		joined := strings.Join(descriptions, "\n")
+		if joined == "" {
+			return name
+		}
+		return joined
+	}
+	// LightRAG _summarize_descriptions 的 JSON 行渲染形态（每条一行 JSON）
+	lines := make([]string, 0, len(descriptions))
+	for _, desc := range descriptions {
+		b, err := json.Marshal(map[string]string{"description": desc})
+		if err != nil {
+			continue
+		}
+		lines = append(lines, string(b))
+	}
+	prompt := strings.NewReplacer(
+		"{summary_length}", fmt.Sprintf("%d", defaultSummaryMaxTokens),
+		"{language}", defaultSummaryLanguage,
+		"{description_type}", descriptionType,
+		"{description_name}", name,
+		"{description_list}", strings.Join(lines, "\n"),
+	).Replace(summarizeDescriptionsPrompt)
+	resp, err := g.llmClient.Invoke(context.Background(),
+		model_clients.NewMessagesParam(llmschema.NewUserMessage(prompt)),
+		model_clients.WithInvokeTemperature(0.0))
+	if err != nil || resp == nil {
+		logger.Warn(logComponent).Err(err).
+			Str("description_type", descriptionType).Str("name", name).
+			Msg("description summarize LLM failed, fallback to joined descriptions")
+		return strings.Join(descriptions, "\n")
+	}
+	summary := strings.TrimSpace(resp.Content.Text())
+	if summary == "" {
+		return strings.Join(descriptions, "\n")
+	}
+	logger.Info(logComponent).
+		Str("description_type", descriptionType).Str("name", name).
+		Int("description_count", len(descriptions)).
+		Msg("Merged descriptions via LLM summary")
+	return summary
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// graphFieldSepKnowledge 本文件写侧使用的 source_id 分隔符（与 retriever 包
+// graphFieldSep 同值——常量下沉 common 会牵动 13.23 契约面，本批登记：
+// 两处字面量须同改，spec §五-8）。
+const graphFieldSepKnowledge = "<SEP>"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 编译期断言：GraphKnowledgeBase 完整实现 KnowledgeBase 接口。
 var _ KnowledgeBase = (*GraphKnowledgeBase)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewGraphKnowledgeBase 构造图增强知识库。
 // chunk/triple 检索器为显式参数（Python 子类特有字段的直译），其余组件经
 // KnowledgeBaseOption 透传基座，构造期配置一致性校验随之继承。
@@ -499,296 +997,6 @@ func RelationCollectionName(kbID string) string {
 	return "kb_" + kbID + "_relations"
 }
 
-// collectionNameSwitcher 可变 collection 绑定的 store（retriever 包
-// collectionNameSetter 同款窄接口；VectorStore 接口面无此方法，测试 fake
-// 不必实现）。
-type collectionNameSwitcher interface {
-	CollectionName() string
-	SetCollectionName(name string)
-}
-
-// purgeLegacyEntityRows 清理历史混写的实体行（一次性，软失败：清理失败仅
-// Warn 不阻断——检索侧 beam search 对缺 triple 元数据的种子行走防御路径，
-// 仅候选路径炸链；清理不可用时行为退化到修复前，不新增故障面）。
-// 扫描范围：实体行可能落到的全部历史 collection——正文 chunk collection
-// （chroma 有 kb_x / kb_x_chunks 两种历史命名）与 triple collection。
-// entityStore 已指向独立 collection，不在扫描范围。
-func (g *GraphKnowledgeBase) purgeLegacyEntityRows(ctx context.Context) {
-	store := g.vectorStore
-	if store == nil {
-		return
-	}
-	var scanNames []string
-	switch store.(type) {
-	case *vector_store.SQLiteVectorStore:
-		scanNames = []string{"kb_" + g.config.KBID, g.tripleCollectionName()}
-	default:
-		scanNames = []string{"kb_" + g.config.KBID, "kb_" + g.config.KBID + "_chunks", g.tripleCollectionName()}
-	}
-	purged := 0
-	for _, name := range scanNames {
-		exists, err := store.TableExists(ctx, name)
-		if err != nil || !exists {
-			continue
-		}
-		if !g.purgeCollectionLegacyEntities(ctx, store, name) {
-			continue
-		}
-		purged++
-	}
-	if purged > 0 {
-		logger.Info(logComponent).Str("kb_id", g.config.KBID).
-			Int("collections", purged).
-			Msg("[graph] purged legacy entity rows from chunk/triple collections")
-	}
-}
-
-// purgeCollectionLegacyEntities 清理单个 collection 内的历史实体行。
-// 枚举与删除必须在同一 collection 绑定下完成（store 的 collectionName 是
-// 可变态，sqlite/chroma 的 Delete 均按当前绑定落库）。返回是否发生删除。
-func (g *GraphKnowledgeBase) purgeCollectionLegacyEntities(ctx context.Context,
-	store vector_store.VectorStore, name string) bool {
-	switch s := store.(type) {
-	case *vector_store.ChromaBleveStore:
-		inner := s.Inner()
-		cur := inner.CollectionName()
-		inner.SetCollectionName(name)
-		ids, err := inner.IDsByMetadataKey(ctx, "entity_kind")
-		if err != nil {
-			inner.SetCollectionName(cur)
-			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
-				Str("collection", name).Err(err).
-				Msg("[graph] chroma legacy entity scan failed")
-			return false
-		}
-		if len(ids) == 0 {
-			inner.SetCollectionName(cur)
-			return false
-		}
-		// 内层保持目标绑定（inner.Delete 按当前绑定落库），外层 Delete 连带
-		// 清 bleve 倒排半边（chroma-only 删除会留倒排残影）
-		_, delErr := s.Delete(ctx, ids, nil)
-		inner.SetCollectionName(cur)
-		if delErr != nil {
-			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
-				Str("collection", name).Err(delErr).
-				Msg("[graph] legacy entity rows delete failed")
-			return false
-		}
-		return true
-	case *vector_store.ChromaVectorStore:
-		cur := s.CollectionName()
-		s.SetCollectionName(name)
-		defer s.SetCollectionName(cur)
-		ids, err := s.IDsByMetadataKey(ctx, "entity_kind")
-		if err != nil {
-			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
-				Str("collection", name).Err(err).
-				Msg("[graph] chroma legacy entity scan failed")
-			return false
-		}
-		if len(ids) == 0 {
-			return false
-		}
-		if _, err := s.Delete(ctx, ids, nil); err != nil {
-			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
-				Str("collection", name).Err(err).
-				Msg("[graph] legacy entity rows delete failed")
-			return false
-		}
-		return true
-	case *vector_store.SQLiteVectorStore:
-		cur := s.CollectionName()
-		s.SetCollectionName(name)
-		defer s.SetCollectionName(cur)
-		ids, err := s.IDsByMetadataKey(ctx, "entity_kind")
-		if err != nil {
-			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
-				Str("collection", name).Err(err).
-				Msg("[graph] sqlite legacy entity scan failed")
-			return false
-		}
-		if len(ids) == 0 {
-			return false
-		}
-		if _, err := s.Delete(ctx, ids, nil); err != nil {
-			logger.Warn(logComponent).Str("kb_id", g.config.KBID).
-				Str("collection", name).Err(err).
-				Msg("[graph] legacy entity rows delete failed")
-			return false
-		}
-		return true
-	default:
-		// milvus 等未装配 provider（factory 侧 store 为 nil，检索测试不支持）
-		logger.Warn(logComponent).Str("kb_id", g.config.KBID).
-			Str("collection", name).
-			Msg("[graph] legacy entity purge unsupported for provider, skipped")
-		return false
-	}
-}
-
-// chromaLegacyEntityIDs chroma 半边实体行枚举（切至目标 collection 扫描后恢复）。
-func (g *GraphKnowledgeBase) chromaLegacyEntityIDs(ctx context.Context,
-	vs *vector_store.ChromaVectorStore, name string) []string {
-	cur := vs.CollectionName()
-	vs.SetCollectionName(name)
-	defer vs.SetCollectionName(cur)
-	ids, err := vs.IDsByMetadataKey(ctx, "entity_kind")
-	if err != nil {
-		logger.Warn(logComponent).Str("kb_id", g.config.KBID).
-			Str("collection", name).Err(err).
-			Msg("[graph] chroma legacy entity scan failed")
-		return nil
-	}
-	return ids
-}
-
-// retrieveViaSimpleKB 回落路径：现构造 SimpleKB 委托（Python 每次新建、不缓存）。
-// 两处保真：不传 extractor（GraphKB 独有字段）；不传 strict_validation
-// （Python 不传 → SimpleKB 恒为 true）。传原始 config（可能为 nil），由
-// SimpleKB 自己做 nil→默认回落。
-func (g *GraphKnowledgeBase) retrieveViaSimpleKB(ctx context.Context, query string,
-	config *common.RetrievalConfig, opts ...KBOption) ([]common.RetrievalResult, error) {
-	base, err := NewSimpleKnowledgeBase(g.config, nil,
-		WithVectorStore(g.vectorStore),
-		WithEmbedModel(g.embedModel),
-		WithParser(g.parser),
-		WithChunker(g.chunker),
-		WithIndexManager(g.indexManager),
-		WithLLMClient(g.llmClient),
-	)
-	if err != nil {
-		return nil, err
-	}
-	return base.Retrieve(ctx, query, config, opts...)
-}
-
-// TriplesToTextChunks 三元组转 TextChunk（图索引的写入形态）。
-// metadata 先展开 triple.metadata 再覆写 triple / chunk_index / chunk_id：
-// 后两键是 13.23 graph_fetch 读侧回链原始分块（metadata["doc_id"] /
-// metadata["chunk_id"]）的契约，缺一个键图扩展就断链。
-// triple 用 json.Marshal（紧凑）而非 Python json.dumps 的 ", " 形态，
-// 语义等价、字节不同（spec §8-2）。
-// Python: add_documents L144-158
-// AddTripleIndex 显式落三元组边（31.8 决议 10 勘误：Settle 一次 LLM 抽取产出
-// 五项（含三元组），写入实例 extractor=nil 不触发 AddDocuments 内部分支——
-// 三元组由调用方经本方法落库）。复刻 AddDocuments triples 分支步骤：
-// TriplesToTextChunks → BuildIndex(kb_{id}_triples)；use_caption_for_images
-// 硬编码 true（与 chunk 索引不对称，内部分支同款）。
-func (g *GraphKnowledgeBase) AddTripleIndex(ctx context.Context, triples []common.Triple) error {
-	if len(triples) == 0 {
-		return nil
-	}
-	if g.indexManager == nil {
-		return exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
-			exception.WithMsg("add_triple_index requires index_manager"))
-	}
-	tripleConfig := common.IndexConfig{
-		IndexName:           "kb_" + g.config.KBID + "_triples",
-		IndexType:           g.config.IndexType,
-		UseCaptionForImages: true,
-	}
-	tripleChunks := TriplesToTextChunks(triples)
-	databaseName := vectorStoreDatabaseName(g.vectorStore)
-	success, err := g.indexManager.BuildIndex(ctx, tripleChunks, tripleConfig, g.embedModel,
-		indexer.WithIndexExtra("database_name", databaseName))
-	if err != nil {
-		return err
-	}
-	if !success {
-		return exception.BuildError(exception.StatusRetrievalKbChunkIndexBuildExecutionError,
-			exception.WithMsg("Failed to build triple index"))
-	}
-	logger.Info(logComponent).Int("triple_chunk_count", len(tripleChunks)).
-		Msg("Built triple index with triples")
-	// LightRAG merge_nodes_and_edges 对应物：实体/关系 KV Profiling 行落库
-	// （OneHop 策略读侧入口；软失败不阻断三元组索引主流程——spec §三）
-	if uerr := g.upsertGraphEntityRelationRows(ctx, triples); uerr != nil {
-		logger.Warn(logComponent).Err(uerr).
-			Msg("upsert entity/relation rows failed, one-hop strategy may see stale data")
-	}
-	return nil
-}
-
-// SearchTriples triples collection caption 语义查询（31.8 settle 归一/查边消费
-// 单点：装配层 Lookup/Neighbor 闭包经本方法查询——embed+过滤，不需要独立检索器）。
-// filters 为 metadata 标量等值条件（query.EqMap 折叠），nil 表示无过滤。
-// 显式绑定 triple collection：共享 store 的 collection 绑定是可变态（前序
-// 图检索路径会切走绑定，2026-12-07 fetchTriples 显式恢复同一问题域），
-// 查询前切至 triple collection、结束后恢复。
-func (g *GraphKnowledgeBase) SearchTriples(ctx context.Context, queryText string,
-	topK int, filters map[string]any) ([]common.SearchResult, error) {
-	if g.embedModel == nil || g.vectorStore == nil {
-		return nil, exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
-			exception.WithMsg("search_triples requires embed_model and vector_store"))
-	}
-	vec, err := g.embedModel.EmbedQuery(ctx, queryText)
-	if err != nil {
-		return nil, err
-	}
-	var expr query.QueryExpr
-	if len(filters) > 0 {
-		expr = query.EqMap(filters)
-	}
-	// collectionNameSetter 断言（retriever.GetRetrieverForMode 同款，接口面
-	// 无此方法——spec §8-9）：可变绑定 store 才切 triple collection，结束后
-	// 恢复原绑定；不可变绑定（测试 fake 等）原样查询
-	if sw, ok := g.vectorStore.(collectionNameSwitcher); ok {
-		cur := sw.CollectionName()
-		sw.SetCollectionName(g.tripleCollectionName())
-		defer sw.SetCollectionName(cur)
-	}
-	return g.vectorStore.Search(ctx, vec, topK, expr)
-}
-
-// SearchEntities 实体池语义查询（归档增强：实体归一专用——实体名单独嵌入，
-// 消除整条边 caption 对单实体比对的维度稀释）。实体行走独立 collection
-// （kb_{id}_entities，与三元组行物理隔离），kind 空 = 不过滤侧别
-// （独立 collection 内全是实体行，不再需要 entity_kind_exists 存在性 hack）。
-func (g *GraphKnowledgeBase) SearchEntities(ctx context.Context, queryText string,
-	topK int, kind string) ([]common.SearchResult, error) {
-	if g.embedModel == nil || g.entityStore == nil {
-		return nil, exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
-			exception.WithMsg("search_entities requires embed_model and entity_store"))
-	}
-	vec, err := g.embedModel.EmbedQuery(ctx, queryText)
-	if err != nil {
-		return nil, err
-	}
-	var expr query.QueryExpr
-	if kind != "" {
-		expr = query.EqMap(map[string]any{"entity_kind": kind})
-	}
-	return g.entityStore.Search(ctx, vec, topK, expr)
-}
-
-// UpsertEntities 实体池写入（幂等：ID=entity:{kind}:{name}——同名实体重复
-// 归档覆盖不重复插；text=实体名单独嵌入，归一比对维度=实体 vs 实体）。
-// 写入独立 entity collection（首写触发一次遗留实体行清理，兜住历史混行）。
-func (g *GraphKnowledgeBase) UpsertEntities(ctx context.Context, kind, name string) error {
-	if g.embedModel == nil || g.entityStore == nil {
-		return exception.BuildError(exception.StatusRetrievalKbIndexManagerNotFound,
-			exception.WithMsg("upsert_entities requires embed_model and entity_store"))
-	}
-	if name == "" || kind == "" {
-		return nil
-	}
-	g.purgeOnce.Do(func() { g.purgeLegacyEntityRows(context.Background()) })
-	vec, err := g.embedModel.EmbedQuery(ctx, name)
-	if err != nil {
-		return err
-	}
-	// chroma 契约：自定义 metadata 必须嵌在行 "metadata" 键下（addBatch 只
-	// 读取 node[metadataField]——顶层自定义键会被静默丢弃）
-	row := map[string]any{
-		"id":        "entity:" + kind + ":" + name,
-		"content":   name,
-		"embedding": vec,
-		"metadata":  map[string]any{"entity_kind": kind, "name": name},
-	}
-	return g.entityStore.Add(ctx, []map[string]any{row})
-}
-
 func TriplesToTextChunks(triples []common.Triple) []common.TextChunk {
 	chunks := make([]common.TextChunk, 0, len(triples))
 	for i, t := range triples {
@@ -811,6 +1019,7 @@ func TriplesToTextChunks(triples []common.Triple) []common.TextChunk {
 	return chunks
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // metaString 从元数据取字符串值，缺失或非 string 收窄空串。
 // Python 侧 pydantic 对非 str 会抛 ValidationError；Go 收窄（偏差 §8-3，
 // 13.25 §8-7 先例）。
@@ -822,210 +1031,6 @@ func metaString(meta map[string]any, key string) string {
 		return s
 	}
 	return ""
-}
-
-// ──────────────────────────── 非导出函数（LightRAG KV Profiling 写侧） ────────────────────────────
-
-// graphEntityAgg 单实体的跨三元组聚合态（LightRAG merge_nodes_and_edges
-// 单次调用内聚合；跨调用合并语义偏差见 spec §五-4/§五-7）。
-type graphEntityAgg struct {
-	name         string
-	entityType   string
-	descriptions []string // 出现序去重
-	sourceIds    []string // 出现序去重
-}
-
-// graphRelationAgg 单关系的跨三元组聚合态。
-type graphRelationAgg struct {
-	src, tgt     string
-	keywords     []string // 谓词出现序去重（LightRAG keywords 契约）
-	descriptions []string
-	sourceIds    []string
-}
-
-// upsertGraphEntityRelationRows LightRAG merge_nodes_and_edges 的写侧对应物：
-// 三元组聚合为实体行/关系行，分别嵌入落 kb_{id}_entities / kb_{id}_relations
-// （OneHop 策略读侧入口）。行内容/元数据键与 LightRAG entity_vdb /
-// relationships_vdb 记录逐字对齐：
-//   - entity 行 content = "{entity_name}\n{description}"，metadata =
-//     entity_name/entity_type/source_id/file_path
-//   - relation 行 content = "{keywords}\t{src}\n{tgt}\n{description}"，
-//     metadata = src_id/tgt_id/source_id/content/keywords/description/weight/file_path
-//
-// 行 id 对齐 LightRAG compute_mdhash_id："ent-"+md5(entity_name) /
-// "rel-"+md5(src+tgt)（upsert 幂等键）。entity_store / relation_store 缺失
-// 即跳过（策略读侧同步降级，不报错——装配是渐进的）。
-func (g *GraphKnowledgeBase) upsertGraphEntityRelationRows(ctx context.Context, triples []common.Triple) error {
-	if g.embedModel == nil || (g.entityStore == nil && g.relationStore == nil) {
-		return nil
-	}
-	entities := make(map[string]*graphEntityAgg)
-	relations := make(map[string]*graphRelationAgg)
-	for i := range triples {
-		t := &triples[i]
-		chunkID := metaString(t.Metadata, "chunk_id")
-		desc := metaString(t.Metadata, "description")
-		entityType := metaString(t.Metadata, "entity_type")
-		if entityType == "" {
-			entityType = metaString(t.Metadata, "type")
-		}
-		// 实体聚合（UNKNOWN 占位不投票——LightRAG type_votes 语义收窄）
-		if ea, ok := entities[t.Subject]; ok {
-			appendUnique(&ea.descriptions, desc)
-			appendUnique(&ea.sourceIds, chunkID)
-			if ea.entityType == "" && entityType != "" && entityType != "UNKNOWN" {
-				ea.entityType = entityType
-			}
-		} else {
-			entities[t.Subject] = &graphEntityAgg{
-				name: t.Subject, entityType: entityType,
-				descriptions: dedupeStrs([]string{desc}),
-				sourceIds:    dedupeStrs([]string{chunkID}),
-			}
-		}
-		if ea, ok := entities[t.Object]; ok {
-			appendUnique(&ea.descriptions, desc)
-			appendUnique(&ea.sourceIds, chunkID)
-		} else {
-			entities[t.Object] = &graphEntityAgg{
-				name:         t.Object,
-				descriptions: dedupeStrs([]string{desc}),
-				sourceIds:    dedupeStrs([]string{chunkID}),
-			}
-		}
-		// 关系聚合（谓词=keywords 契约；偏差 §五-4：谓词即主题词）
-		key := t.Subject + "\x00" + t.Object
-		ra, ok := relations[key]
-		if !ok {
-			ra = &graphRelationAgg{src: t.Subject, tgt: t.Object}
-			relations[key] = ra
-		}
-		appendUnique(&ra.keywords, t.Predicate)
-		appendUnique(&ra.descriptions, desc)
-		appendUnique(&ra.sourceIds, chunkID)
-	}
-
-	// 实体行落库（chroma 契约：自定义 metadata 嵌行 "metadata" 键——
-	// UpsertEntities 同款）
-	if g.entityStore != nil {
-		rows := make([]map[string]any, 0, len(entities))
-		for _, ea := range entities {
-			description := g.mergeDescriptions("entity", ea.name, ea.descriptions)
-			content := ea.name + "\n" + description
-			vec, err := g.embedModel.EmbedQuery(ctx, content)
-			if err != nil {
-				return err
-			}
-			rows = append(rows, map[string]any{
-				"id":        computeVdbID("ent-", ea.name),
-				"content":   content,
-				"embedding": vec,
-				"metadata": map[string]any{
-					"entity_name": ea.name,
-					"entity_type": ea.entityType,
-					"description": description,
-					"source_id":   strings.Join(ea.sourceIds, graphFieldSepKnowledge),
-					"file_path":   "",
-				},
-			})
-		}
-		if len(rows) > 0 {
-			if err := g.entityStore.Add(ctx, rows); err != nil {
-				return err
-			}
-		}
-	}
-
-	// 关系行落库
-	if g.relationStore != nil {
-		rows := make([]map[string]any, 0, len(relations))
-		for _, ra := range relations {
-			keywords := strings.Join(ra.keywords, graphFieldSepKnowledge)
-			description := g.mergeDescriptions("relationship", ra.src+"-"+ra.tgt, ra.descriptions)
-			content := keywords + "\t" + ra.src + "\n" + ra.tgt + "\n" + description
-			vec, err := g.embedModel.EmbedQuery(ctx, content)
-			if err != nil {
-				return err
-			}
-			rows = append(rows, map[string]any{
-				"id":        computeVdbID("rel-", ra.src+ra.tgt),
-				"content":   content,
-				"embedding": vec,
-				"metadata": map[string]any{
-					"src_id":      ra.src,
-					"tgt_id":      ra.tgt,
-					"source_id":   strings.Join(ra.sourceIds, graphFieldSepKnowledge),
-					"content":     content,
-					"keywords":    keywords,
-					"description": description,
-					"weight":      1.0,
-					"file_path":   "",
-				},
-			})
-		}
-		if len(rows) > 0 {
-			if err := g.relationStore.Add(ctx, rows); err != nil {
-				return err
-			}
-		}
-	}
-	logger.Info(logComponent).
-		Int("entities", len(entities)).
-		Int("relations", len(relations)).
-		Msg("Upserted entity/relation profiling rows")
-	return nil
-}
-
-// mergeDescriptions 聚合描述合并（LightRAG _summarize_descriptions 短列表
-// 退出分支对应物）：条数 < defaultForceLLMSummaryOnMerge 时拼接去重返回
-// （无 LLM 调用）；达阈值且 llmClient 可用时走 LLM 摘要（spec §五-4 回收：
-// 2026-12-12 补齐 _summarize_descriptions 等价物）；LLM 失败回落拼接）。
-// descriptionType: "entity" / "relationship"（提示词槽位）。
-func (g *GraphKnowledgeBase) mergeDescriptions(descriptionType, name string, descriptions []string) string {
-	if len(descriptions) == 0 {
-		return name
-	}
-	if len(descriptions) < defaultForceLLMSummaryOnMerge || g.BaseKnowledgeBase == nil || g.llmClient == nil {
-		joined := strings.Join(descriptions, "\n")
-		if joined == "" {
-			return name
-		}
-		return joined
-	}
-	// LightRAG _summarize_descriptions 的 JSON 行渲染形态（每条一行 JSON）
-	lines := make([]string, 0, len(descriptions))
-	for _, desc := range descriptions {
-		b, err := json.Marshal(map[string]string{"description": desc})
-		if err != nil {
-			continue
-		}
-		lines = append(lines, string(b))
-	}
-	prompt := strings.NewReplacer(
-		"{summary_length}", fmt.Sprintf("%d", defaultSummaryMaxTokens),
-		"{language}", defaultSummaryLanguage,
-		"{description_type}", descriptionType,
-		"{description_name}", name,
-		"{description_list}", strings.Join(lines, "\n"),
-	).Replace(summarizeDescriptionsPrompt)
-	resp, err := g.llmClient.Invoke(context.Background(),
-		model_clients.NewMessagesParam(llmschema.NewUserMessage(prompt)),
-		model_clients.WithInvokeTemperature(0.0))
-	if err != nil || resp == nil {
-		logger.Warn(logComponent).Err(err).
-			Str("description_type", descriptionType).Str("name", name).
-			Msg("description summarize LLM failed, fallback to joined descriptions")
-		return strings.Join(descriptions, "\n")
-	}
-	summary := strings.TrimSpace(resp.Content.Text())
-	if summary == "" {
-		return strings.Join(descriptions, "\n")
-	}
-	logger.Info(logComponent).
-		Str("description_type", descriptionType).Str("name", name).
-		Int("description_count", len(descriptions)).
-		Msg("Merged descriptions via LLM summary")
-	return summary
 }
 
 // computeVdbID LightRAG compute_mdhash_id 对应物：prefix + md5hex(content)
@@ -1056,8 +1061,3 @@ func dedupeStrs(items []string) []string {
 	}
 	return out
 }
-
-// graphFieldSepKnowledge 本文件写侧使用的 source_id 分隔符（与 retriever 包
-// graphFieldSep 同值——常量下沉 common 会牵动 13.23 契约面，本批登记：
-// 两处字面量须同改，spec §五-8）。
-const graphFieldSepKnowledge = "<SEP>"

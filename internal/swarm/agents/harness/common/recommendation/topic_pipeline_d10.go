@@ -17,14 +17,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// DiversityConfigVersion 多样性 API 配置版本（topic_pipeline.py:199）。
-const DiversityConfigVersion = "topic-starter-v6-diversity-api-v12"
-
-// UtilityCandidateBatchSize 效用批大小（:204）。
-const UtilityCandidateBatchSize = 3
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // pipelineScoringEarly 评分并发状态（:2592-2604 _Scoring 的 Go 形态）。
 type pipelineScoringEarly struct {
 	plans          []map[string]any
@@ -51,8 +43,14 @@ func (e *pipelineScoringEarly) Cancel() {
 	}()
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// DiversityConfigVersion 多样性 API 配置版本（topic_pipeline.py:199）。
+const DiversityConfigVersion = "topic-starter-v6-diversity-api-v12"
 
+// UtilityCandidateBatchSize 效用批大小（:204）。
+const UtilityCandidateBatchSize = 3
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // OfferedTitleSimilarity 标题二元组 Jaccard，忽略空白、标点与引号
 // （topic_pipeline.py:1194-1207）。
 func OfferedTitleSimilarity(title, offered string) float64 {
@@ -518,7 +516,6 @@ func (p *TopicPipeline) LatestScopeManifestID(contextScope string) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // sortedBySimilarity 按与标题的相似度降序；携带卡排除自身标题
 // （对齐 :8576-8582）。
 func sortedBySimilarity(titles []string, anchor string, retained bool) []any {

@@ -109,13 +109,6 @@ type SessionMemoryAgent interface {
 	SetInheritedSystemPrompt(prompt string)
 }
 
-// SessionMemoryAgentOption agent 调用选项（简化版）。
-type SessionMemoryAgentOption any
-
-// SessionMemoryTaskCallback 后台任务完成回调。
-// 对齐 Python: _on_task_done(session_id, task)
-type SessionMemoryTaskCallback func(sessionID string, err error)
-
 // SessionMemoryManager 会话记忆管理器，协调何时触发更新、后台任务调度和文件管理。
 // Python: openjiuwen/core/context_engine/context/session_memory_manager.py (SessionMemoryManager)
 type SessionMemoryManager struct {
@@ -132,8 +125,15 @@ type SessionMemoryManager struct {
 	onTaskDone SessionMemoryTaskCallback
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// SessionMemoryAgentOption agent 调用选项（简化版）。
+type SessionMemoryAgentOption any
 
+// SessionMemoryTaskCallback 后台任务完成回调。
+// 对齐 Python: _on_task_done(session_id, task)
+type SessionMemoryTaskCallback func(sessionID string, err error)
+
+// ──────────────────────────── 常量 ────────────────────────────
 // sessionMemoryStateKey 会话记忆运行时状态键
 const sessionMemoryStateKey = "__session_memory__"
 
@@ -307,7 +307,6 @@ the template structure, NOT content to be edited or removed.
 `
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSessionMemoryConfig 创建默认会话记忆配置。
 // 默认值：TriggerTokens=10000, TriggerAddTokens=5000, ToolMin=3,
 // 更新模式="agent_edit", 直接替换最大重试次数=2
@@ -378,62 +377,6 @@ func SessionMemoryConfigFromMap(raw map[string]any) (SessionMemoryConfig, error)
 		return cfg, err
 	}
 	return cfg, nil
-}
-
-// sessionMemoryInt 把 YAML 解出的数值（int / int64 / float64）转成 int。
-func sessionMemoryInt(v any, key string) (int, error) {
-	switch n := v.(type) {
-	case int:
-		return n, nil
-	case int32:
-		return int(n), nil
-	case int64:
-		return int(n), nil
-	case float32:
-		return int(n), nil
-	case float64:
-		// YAML 整数在部分解析路径下会解成 float64，仅接受整数值
-		if n != float64(int(n)) {
-			return 0, fmt.Errorf("session_memory_config.%s 必须是整数，当前值 %v", key, n)
-		}
-		return int(n), nil
-	default:
-		return 0, fmt.Errorf("session_memory_config.%s 必须是整数，当前类型 %T", key, v)
-	}
-}
-
-// Validate 校验会话记忆配置。
-// TriggerTokens/TriggerAddTokens/ToolMin 必须 > 0，
-// UpdateMode 必须是 "agent_edit" 或 "direct_replace"。
-func (c SessionMemoryConfig) Validate() error {
-	if c.TriggerTokens <= 0 {
-		return fmt.Errorf("TriggerTokens 必须 > 0，当前值: %d", c.TriggerTokens)
-	}
-	if c.TriggerAddTokens <= 0 {
-		return fmt.Errorf("TriggerAddTokens 必须 > 0，当前值: %d", c.TriggerAddTokens)
-	}
-	if c.ToolMin <= 0 {
-		return fmt.Errorf("ToolMin 必须 > 0，当前值: %d", c.ToolMin)
-	}
-	if c.UpdateMode != sessionMemoryUpdateModeAgentEdit && c.UpdateMode != sessionMemoryUpdateModeDirectReplace {
-		return fmt.Errorf("UpdateMode 必须是 \"agent_edit\" 或 \"direct_replace\"，当前值: %q", c.UpdateMode)
-	}
-	return nil
-}
-
-// SetModelDefaults 设置默认模型配置。
-func (c *SessionMemoryConfig) SetModelDefaults(model *llm_schema.ModelRequestConfig, modelClient *llm_schema.ModelClientConfig) {
-	if c.Model == nil && model != nil {
-		c.Model = model
-	}
-	if c.ModelClient == nil && modelClient != nil {
-		c.ModelClient = modelClient
-	}
-}
-
-// GetModel 返回模型请求配置。
-func (c *SessionMemoryConfig) GetModel() *llm_schema.ModelRequestConfig {
-	return c.Model
 }
 
 // NewSessionMemoryDirectUpdater 创建 direct_replace 模式的会话记忆更新器。
@@ -972,6 +915,61 @@ func GetContextMessageID(msg llm_schema.BaseMessage) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// sessionMemoryInt 把 YAML 解出的数值（int / int64 / float64）转成 int。
+func sessionMemoryInt(v any, key string) (int, error) {
+	switch n := v.(type) {
+	case int:
+		return n, nil
+	case int32:
+		return int(n), nil
+	case int64:
+		return int(n), nil
+	case float32:
+		return int(n), nil
+	case float64:
+		// YAML 整数在部分解析路径下会解成 float64，仅接受整数值
+		if n != float64(int(n)) {
+			return 0, fmt.Errorf("session_memory_config.%s 必须是整数，当前值 %v", key, n)
+		}
+		return int(n), nil
+	default:
+		return 0, fmt.Errorf("session_memory_config.%s 必须是整数，当前类型 %T", key, v)
+	}
+}
+
+// Validate 校验会话记忆配置。
+// TriggerTokens/TriggerAddTokens/ToolMin 必须 > 0，
+// UpdateMode 必须是 "agent_edit" 或 "direct_replace"。
+func (c SessionMemoryConfig) Validate() error {
+	if c.TriggerTokens <= 0 {
+		return fmt.Errorf("TriggerTokens 必须 > 0，当前值: %d", c.TriggerTokens)
+	}
+	if c.TriggerAddTokens <= 0 {
+		return fmt.Errorf("TriggerAddTokens 必须 > 0，当前值: %d", c.TriggerAddTokens)
+	}
+	if c.ToolMin <= 0 {
+		return fmt.Errorf("ToolMin 必须 > 0，当前值: %d", c.ToolMin)
+	}
+	if c.UpdateMode != sessionMemoryUpdateModeAgentEdit && c.UpdateMode != sessionMemoryUpdateModeDirectReplace {
+		return fmt.Errorf("UpdateMode 必须是 \"agent_edit\" 或 \"direct_replace\"，当前值: %q", c.UpdateMode)
+	}
+	return nil
+}
+
+// SetModelDefaults 设置默认模型配置。
+func (c *SessionMemoryConfig) SetModelDefaults(model *llm_schema.ModelRequestConfig, modelClient *llm_schema.ModelClientConfig) {
+	if c.Model == nil && model != nil {
+		c.Model = model
+	}
+	if c.ModelClient == nil && modelClient != nil {
+		c.ModelClient = modelClient
+	}
+}
+
+// GetModel 返回模型请求配置。
+func (c *SessionMemoryConfig) GetModel() *llm_schema.ModelRequestConfig {
+	return c.Model
+}
 
 // updateSessionMemoryRuntime 更新运行时状态。
 // Python: update_session_memory_runtime()

@@ -37,29 +37,10 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 投影块类型与标记（Python: io_adapter.py:74-76）。
-const (
-	// InteractiveInputKind InteractiveInput 的 metadata.kind 标记
-	InteractiveInputKind = "interactive_input"
-	// TurnLifecycleChunkType 轮次生命周期块类型
-	TurnLifecycleChunkType = "turn_lifecycle"
-)
-
 // endMarker 输出流的结束哨兵专有类型。
 // Python: io_adapter.py:76 `_END: Any = object()`——Go 无对象哨兵，
 // 用专有类型保证不会与任何合法块混淆。
 type endMarker struct{}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// EventObserver 每条原始事件在投影前调用的观察者。
-// Python: io_adapter.py:72 EventObserver
-type EventObserver func(ctx context.Context, event harnessprotocol.HarnessEvent) error
-
-// ProviderInteractionHandler 宿主应答 provider 扩展请求的回调。
-// Python: io_adapter.py:73 ProviderInteractionHandler
-type ProviderInteractionHandler func(ctx context.Context,
-	request *harnessprotocol.ProviderInteractionRequest) (*harnessprotocol.ProviderInteractionResponse, error)
 
 // pendingInteraction 一个挂起交互的请求与其应答通道。
 // Python: io_adapter.py:97-100 _PendingInteraction（request + asyncio.Future）
@@ -156,244 +137,6 @@ type HarnessIOAdapter struct {
 	// pumpDone 事件泵退出信号（对应 await task）
 	pumpDone chan struct{}
 }
-
-// ──────────────────────────── 导出函数：构造与只读面 ────────────────────────────
-
-// NewHarnessIOAdapter 构造适配器。
-// Python: io_adapter.py:130-153 __init__
-//
-// AutoApproveTools 上游默认 true；需要 false 的调用方在构造后调
-// SetAutoApproveTools(false)（Go 零值布尔无法区分「未设置」与「显式 false」）。
-func NewHarnessIOAdapter(harness harnessprotocol.HarnessProtocol,
-	opts HarnessIOAdapterOptions) *HarnessIOAdapter {
-	adapter := &HarnessIOAdapter{
-		harness:    harness,
-		options:    opts,
-		stopped:    true,
-		outputText: map[string]string{},
-		pending:    map[string]*pendingInteraction{},
-	}
-	adapter.queueCond = sync.NewCond(&adapter.mu)
-	return adapter
-}
-
-// SetAutoApproveTools 启动前修改工具审批策略。
-// 上游无对应方法（构造参数只读）；为绕开 Go 零值歧义而补（登记为偏差）。
-func (a *HarnessIOAdapter) SetAutoApproveTools(value bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.options.AutoApproveTools = value
-}
-
-// Harness 返回驱动的协议实现。
-// Python: io_adapter.py:159-161 harness
-func (a *HarnessIOAdapter) Harness() harnessprotocol.HarnessProtocol { return a.harness }
-
-// State 返回底层 harness 的当前相位。
-// Python: io_adapter.py:163-165 state
-func (a *HarnessIOAdapter) State() harnessprotocol.HarnessState { return a.harness.State() }
-
-// SessionID 返回 provider 原生会话标识。
-// Python: io_adapter.py:167-169 session_id
-func (a *HarnessIOAdapter) SessionID() *string { return a.harness.ProviderSessionID() }
-
-// PendingInterruptIDs 返回等待 InteractiveInput 的交互 ID。
-// Python: io_adapter.py:171-174 pending_interrupt_ids
-func (a *HarnessIOAdapter) PendingInterruptIDs() []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	ids := make([]string, 0, len(a.pending))
-	for id := range a.pending {
-		ids = append(ids, id)
-	}
-	return ids
-}
-
-// OutputCount 线程安全地读已投影块数。
-// 供宿主/测试在泵运行期间观察投影进度（outputIndex 由泵协程持锁写）。
-func (a *HarnessIOAdapter) OutputCount() int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.outputIndex
-}
-
-// HasPendingInterrupt 是否有挂起交互。
-// Python: io_adapter.py:176-177 has_pending_interrupt
-func (a *HarnessIOAdapter) HasPendingInterrupt() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return len(a.pending) > 0
-}
-
-// IsPendingInterruptResumeValid user_input 是否至少答到一个挂起交互。
-// Python: io_adapter.py:179-185 is_pending_interrupt_resume_valid
-func (a *HarnessIOAdapter) IsPendingInterruptResumeValid(userInput *interaction.InteractiveInput) bool {
-	if userInput == nil {
-		return false
-	}
-	a.mu.Lock()
-	count := len(a.pending)
-	a.mu.Unlock()
-	if count == 0 {
-		return false
-	}
-	if userInput.RawInputs != nil {
-		return count == 1
-	}
-	return len(a.matchedAnswers(userInput)) > 0
-}
-
-// ──────────────────────────── 导出函数：生命周期 ────────────────────────────
-
-// PrepareContext 返回把本适配器装成交互宿主后的上下文。
-// Python: io_adapter.py:203-218 prepare_context
-func (a *HarnessIOAdapter) PrepareContext(harnessContext harnessprotocol.HarnessContext) harnessprotocol.HarnessContext {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.prepareContextLocked(harnessContext)
-}
-
-// prepareContextLocked 持锁版本的 PrepareContext。
-//
-// ⚠️ Start 在自己的临界区里调用本方法——Python 的 prepare_context 是同步
-// 方法且外层 _lifecycle_lock 是协程级锁，嵌套安全；Go 的 sync.Mutex 不可
-// 重入，Start 若调 PrepareContext（再 Lock）会自锁（实测死锁）。
-func (a *HarnessIOAdapter) prepareContextLocked(harnessContext harnessprotocol.HarnessContext) harnessprotocol.HarnessContext {
-	capabilities := make(map[harnessprotocol.HostCapability]bool,
-		len(harnessContext.HostCapabilities)+4)
-	for capability, declared := range harnessContext.HostCapabilities {
-		capabilities[capability] = declared
-	}
-	// Python: :205 `set(context.host_capabilities) | {HostCapability.USER_INPUT}`
-	capabilities[harnessprotocol.HostCapabilityUserInput] = true
-	if !a.options.AutoApproveTools {
-		capabilities[harnessprotocol.HostCapabilityToolApproval] = true
-	}
-	if a.options.ProviderInteractionHandler != nil {
-		capabilities[harnessprotocol.HostCapabilityProviderInteraction] = true
-	}
-	if harnessContext.Tools != nil {
-		// Python: :210-211
-		capabilities[harnessprotocol.HostCapabilityNativeToolGateway] = true
-		capabilities[harnessprotocol.HostCapabilityDynamicToolCall] = true
-	}
-	a.toolGateway = harnessContext.Tools
-	// interactions 为空时装本适配器（Python: :213）
-	if harnessContext.Interactions == nil {
-		harnessContext.Interactions = a
-	}
-	harnessContext.HostCapabilities = capabilities
-	return harnessContext
-}
-
-// Start 启动 provider 周期与它唯一的连续事件泵。
-// Python: io_adapter.py:220-239 start
-func (a *HarnessIOAdapter) Start(ctx context.Context,
-	harnessContext harnessprotocol.HarnessContext) error {
-	a.mu.Lock()
-	if !a.stopped {
-		a.mu.Unlock()
-		return &harnessprotocol.HarnessStateError{Msg: "harness IO adapter is already started"}
-	}
-	// Python: :225-227 重置输出状态
-	a.outputQueue = nil
-	a.outputIndex = 0
-	a.outputText = map[string]string{}
-	// Python: :228 prepared = self.prepare_context(context)——同一临界区内
-	// 完成；Go 走持锁内部版避免自锁
-	prepared := a.prepareContextLocked(harnessContext)
-	a.mu.Unlock()
-
-	// harness.Start 可能阻塞，锁外调用（Python: :230）
-	if err := a.harness.Start(ctx, prepared); err != nil {
-		a.safeStopHarness(ctx)
-		return err
-	}
-	cursor := a.harness.Events()
-
-	a.mu.Lock()
-	a.stopped = false
-	a.pumping = true
-	done := make(chan struct{})
-	a.pumpDone = done
-	a.mu.Unlock()
-
-	// Python: :236-239 asyncio.create_task(self._pump_events(cursor))
-	go a.pumpEvents(ctx, cursor, done)
-	return nil
-}
-
-// Stop 停止 provider 并关闭投影输出流。
-// Python: io_adapter.py:241-258 stop
-//
-// ⚠️ 事件泵协程不得直接调本方法（Python: :243-244 的 current_task 检查）。
-// Go 侧由约定保证：观察者回调里同步调 Stop 会死锁（等自己退出），
-// 必须另起协程。
-func (a *HarnessIOAdapter) Stop(ctx context.Context) error {
-	a.mu.Lock()
-	if a.stopped {
-		a.mu.Unlock()
-		return nil
-	}
-	// Python: :248 fail_pending(HARNESS_STOPPED)
-	a.failPendingLocked(harnessprotocol.InteractionCancelReasonHarnessStopped)
-	done := a.pumpDone
-	a.mu.Unlock()
-
-	// harness.Stop 可能阻塞，锁外调用（Python: :249）
-	if err := a.harness.Stop(ctx); err != nil {
-		return err
-	}
-	// 等事件泵收敛（Python: :250-256 await task）
-	if done != nil {
-		<-done
-	}
-	a.mu.Lock()
-	a.stopped = true
-	// Python: :257 投 _END 唤醒消费者
-	a.queueCond.Broadcast()
-	a.mu.Unlock()
-	return nil
-}
-
-// safeStopHarness 启动失败后的清理。
-// Python: io_adapter.py:260-264 _safe_stop_harness
-func (a *HarnessIOAdapter) safeStopHarness(ctx context.Context) {
-	if err := a.harness.Stop(ctx); err != nil {
-		logger.Error(logComponent).Err(err).Msg("harness cleanup failed after start")
-	}
-}
-
-// providerDataToolCallID 取请求 provider_data 里的 tool_call_id（值/指针双形态）。
-// Python: io_adapter.py:196 interaction.request.provider_data.get("tool_call_id")
-func providerDataToolCallID(request harnessprotocol.HarnessInteractionRequest) string {
-	var providerData harnessprotocol.JsonObject
-	switch req := request.(type) {
-	case harnessprotocol.UserInputRequest:
-		providerData = req.ProviderData
-	case *harnessprotocol.UserInputRequest:
-		if req != nil {
-			providerData = req.ProviderData
-		}
-	case harnessprotocol.ToolApprovalRequest:
-		providerData = req.ProviderData
-	case *harnessprotocol.ToolApprovalRequest:
-		if req != nil {
-			providerData = req.ProviderData
-		}
-	default:
-		return ""
-	}
-	if providerData == nil {
-		return ""
-	}
-	if callID, ok := providerData["tool_call_id"].(string); ok {
-		return callID
-	}
-	return ""
-}
-
-// ──────────────────────────── 导出函数：输出流 ────────────────────────────
 
 // OutputIterator 队列背书的单消费者输出迭代器。
 // Python: io_adapter.py:79-94 _OutputIterator
@@ -1061,7 +804,230 @@ func (a *HarnessIOAdapter) handleDynamicToolCall(ctx context.Context,
 	}, nil
 }
 
-// ──────────────────────────── 包级助手 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// EventObserver 每条原始事件在投影前调用的观察者。
+// Python: io_adapter.py:72 EventObserver
+type EventObserver func(ctx context.Context, event harnessprotocol.HarnessEvent) error
+
+// ProviderInteractionHandler 宿主应答 provider 扩展请求的回调。
+// Python: io_adapter.py:73 ProviderInteractionHandler
+type ProviderInteractionHandler func(ctx context.Context,
+	request *harnessprotocol.ProviderInteractionRequest) (*harnessprotocol.ProviderInteractionResponse, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 投影块类型与标记（Python: io_adapter.py:74-76）。
+const (
+	// InteractiveInputKind InteractiveInput 的 metadata.kind 标记
+	InteractiveInputKind = "interactive_input"
+	// TurnLifecycleChunkType 轮次生命周期块类型
+	TurnLifecycleChunkType = "turn_lifecycle"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewHarnessIOAdapter 构造适配器。
+// Python: io_adapter.py:130-153 __init__
+//
+// AutoApproveTools 上游默认 true；需要 false 的调用方在构造后调
+// SetAutoApproveTools(false)（Go 零值布尔无法区分「未设置」与「显式 false」）。
+func NewHarnessIOAdapter(harness harnessprotocol.HarnessProtocol,
+	opts HarnessIOAdapterOptions) *HarnessIOAdapter {
+	adapter := &HarnessIOAdapter{
+		harness:    harness,
+		options:    opts,
+		stopped:    true,
+		outputText: map[string]string{},
+		pending:    map[string]*pendingInteraction{},
+	}
+	adapter.queueCond = sync.NewCond(&adapter.mu)
+	return adapter
+}
+
+// SetAutoApproveTools 启动前修改工具审批策略。
+// 上游无对应方法（构造参数只读）；为绕开 Go 零值歧义而补（登记为偏差）。
+func (a *HarnessIOAdapter) SetAutoApproveTools(value bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.options.AutoApproveTools = value
+}
+
+// Harness 返回驱动的协议实现。
+// Python: io_adapter.py:159-161 harness
+func (a *HarnessIOAdapter) Harness() harnessprotocol.HarnessProtocol { return a.harness }
+
+// State 返回底层 harness 的当前相位。
+// Python: io_adapter.py:163-165 state
+func (a *HarnessIOAdapter) State() harnessprotocol.HarnessState { return a.harness.State() }
+
+// SessionID 返回 provider 原生会话标识。
+// Python: io_adapter.py:167-169 session_id
+func (a *HarnessIOAdapter) SessionID() *string { return a.harness.ProviderSessionID() }
+
+// PendingInterruptIDs 返回等待 InteractiveInput 的交互 ID。
+// Python: io_adapter.py:171-174 pending_interrupt_ids
+func (a *HarnessIOAdapter) PendingInterruptIDs() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ids := make([]string, 0, len(a.pending))
+	for id := range a.pending {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// OutputCount 线程安全地读已投影块数。
+// 供宿主/测试在泵运行期间观察投影进度（outputIndex 由泵协程持锁写）。
+func (a *HarnessIOAdapter) OutputCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.outputIndex
+}
+
+// HasPendingInterrupt 是否有挂起交互。
+// Python: io_adapter.py:176-177 has_pending_interrupt
+func (a *HarnessIOAdapter) HasPendingInterrupt() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.pending) > 0
+}
+
+// IsPendingInterruptResumeValid user_input 是否至少答到一个挂起交互。
+// Python: io_adapter.py:179-185 is_pending_interrupt_resume_valid
+func (a *HarnessIOAdapter) IsPendingInterruptResumeValid(userInput *interaction.InteractiveInput) bool {
+	if userInput == nil {
+		return false
+	}
+	a.mu.Lock()
+	count := len(a.pending)
+	a.mu.Unlock()
+	if count == 0 {
+		return false
+	}
+	if userInput.RawInputs != nil {
+		return count == 1
+	}
+	return len(a.matchedAnswers(userInput)) > 0
+}
+
+// ──────────────────────────── 导出函数：生命周期 ────────────────────────────
+
+// PrepareContext 返回把本适配器装成交互宿主后的上下文。
+// Python: io_adapter.py:203-218 prepare_context
+func (a *HarnessIOAdapter) PrepareContext(harnessContext harnessprotocol.HarnessContext) harnessprotocol.HarnessContext {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prepareContextLocked(harnessContext)
+}
+
+// prepareContextLocked 持锁版本的 PrepareContext。
+//
+// ⚠️ Start 在自己的临界区里调用本方法——Python 的 prepare_context 是同步
+// 方法且外层 _lifecycle_lock 是协程级锁，嵌套安全；Go 的 sync.Mutex 不可
+// 重入，Start 若调 PrepareContext（再 Lock）会自锁（实测死锁）。
+func (a *HarnessIOAdapter) prepareContextLocked(harnessContext harnessprotocol.HarnessContext) harnessprotocol.HarnessContext {
+	capabilities := make(map[harnessprotocol.HostCapability]bool,
+		len(harnessContext.HostCapabilities)+4)
+	for capability, declared := range harnessContext.HostCapabilities {
+		capabilities[capability] = declared
+	}
+	// Python: :205 `set(context.host_capabilities) | {HostCapability.USER_INPUT}`
+	capabilities[harnessprotocol.HostCapabilityUserInput] = true
+	if !a.options.AutoApproveTools {
+		capabilities[harnessprotocol.HostCapabilityToolApproval] = true
+	}
+	if a.options.ProviderInteractionHandler != nil {
+		capabilities[harnessprotocol.HostCapabilityProviderInteraction] = true
+	}
+	if harnessContext.Tools != nil {
+		// Python: :210-211
+		capabilities[harnessprotocol.HostCapabilityNativeToolGateway] = true
+		capabilities[harnessprotocol.HostCapabilityDynamicToolCall] = true
+	}
+	a.toolGateway = harnessContext.Tools
+	// interactions 为空时装本适配器（Python: :213）
+	if harnessContext.Interactions == nil {
+		harnessContext.Interactions = a
+	}
+	harnessContext.HostCapabilities = capabilities
+	return harnessContext
+}
+
+// Start 启动 provider 周期与它唯一的连续事件泵。
+// Python: io_adapter.py:220-239 start
+func (a *HarnessIOAdapter) Start(ctx context.Context,
+	harnessContext harnessprotocol.HarnessContext) error {
+	a.mu.Lock()
+	if !a.stopped {
+		a.mu.Unlock()
+		return &harnessprotocol.HarnessStateError{Msg: "harness IO adapter is already started"}
+	}
+	// Python: :225-227 重置输出状态
+	a.outputQueue = nil
+	a.outputIndex = 0
+	a.outputText = map[string]string{}
+	// Python: :228 prepared = self.prepare_context(context)——同一临界区内
+	// 完成；Go 走持锁内部版避免自锁
+	prepared := a.prepareContextLocked(harnessContext)
+	a.mu.Unlock()
+
+	// harness.Start 可能阻塞，锁外调用（Python: :230）
+	if err := a.harness.Start(ctx, prepared); err != nil {
+		a.safeStopHarness(ctx)
+		return err
+	}
+	cursor := a.harness.Events()
+
+	a.mu.Lock()
+	a.stopped = false
+	a.pumping = true
+	done := make(chan struct{})
+	a.pumpDone = done
+	a.mu.Unlock()
+
+	// Python: :236-239 asyncio.create_task(self._pump_events(cursor))
+	go a.pumpEvents(ctx, cursor, done)
+	return nil
+}
+
+// Stop 停止 provider 并关闭投影输出流。
+// Python: io_adapter.py:241-258 stop
+//
+// ⚠️ 事件泵协程不得直接调本方法（Python: :243-244 的 current_task 检查）。
+// Go 侧由约定保证：观察者回调里同步调 Stop 会死锁（等自己退出），
+// 必须另起协程。
+func (a *HarnessIOAdapter) Stop(ctx context.Context) error {
+	a.mu.Lock()
+	if a.stopped {
+		a.mu.Unlock()
+		return nil
+	}
+	// Python: :248 fail_pending(HARNESS_STOPPED)
+	a.failPendingLocked(harnessprotocol.InteractionCancelReasonHarnessStopped)
+	done := a.pumpDone
+	a.mu.Unlock()
+
+	// harness.Stop 可能阻塞，锁外调用（Python: :249）
+	if err := a.harness.Stop(ctx); err != nil {
+		return err
+	}
+	// 等事件泵收敛（Python: :250-256 await task）
+	if done != nil {
+		<-done
+	}
+	a.mu.Lock()
+	a.stopped = true
+	// Python: :257 投 _END 唤醒消费者
+	a.queueCond.Broadcast()
+	a.mu.Unlock()
+	return nil
+}
+
+// safeStopHarness 启动失败后的清理。
+// Python: io_adapter.py:260-264 _safe_stop_harness
+func (a *HarnessIOAdapter) safeStopHarness(ctx context.Context) {
+	if err := a.harness.Stop(ctx); err != nil {
+		logger.Error(logComponent).Err(err).Msg("harness cleanup failed after start")
+	}
+}
 
 // ToHarnessInput 把 DeepAgent 式内容包成协议输入。
 // Python: io_adapter.py:588-594 to_harness_input
@@ -1078,6 +1044,36 @@ func ToHarnessInput(content any) (harnessprotocol.HarnessInput, error) {
 	default:
 		return harnessprotocol.NewHarnessInput(fmt.Sprint(content), nil)
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// providerDataToolCallID 取请求 provider_data 里的 tool_call_id（值/指针双形态）。
+// Python: io_adapter.py:196 interaction.request.provider_data.get("tool_call_id")
+func providerDataToolCallID(request harnessprotocol.HarnessInteractionRequest) string {
+	var providerData harnessprotocol.JsonObject
+	switch req := request.(type) {
+	case harnessprotocol.UserInputRequest:
+		providerData = req.ProviderData
+	case *harnessprotocol.UserInputRequest:
+		if req != nil {
+			providerData = req.ProviderData
+		}
+	case harnessprotocol.ToolApprovalRequest:
+		providerData = req.ProviderData
+	case *harnessprotocol.ToolApprovalRequest:
+		if req != nil {
+			providerData = req.ProviderData
+		}
+	default:
+		return ""
+	}
+	if providerData == nil {
+		return ""
+	}
+	if callID, ok := providerData["tool_call_id"].(string); ok {
+		return callID
+	}
+	return ""
 }
 
 // interactiveHarnessInput 把 InteractiveInput 包成协议输入。

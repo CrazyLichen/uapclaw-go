@@ -14,55 +14,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// TeamHandleKey 团队活句柄在 BuildContext.Extras 里的键。
-//
-// 键值字符串是 checkpoint 契约（spec 可序列化持久化），逐字对齐上游，
-// 不得本地化或改格式。
-//
-// Python: TeamHandleKey (openjiuwen/agent_teams/rails/team_context.py:62-81)
-type TeamHandleKey string
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// TeamHandleTeamBackend 团队后端（DB + 任务管理器）
-	TeamHandleTeamBackend TeamHandleKey = "team.team_backend"
-	// TeamHandleWorkspaceManager 团队工作空间管理器
-	TeamHandleWorkspaceManager TeamHandleKey = "team.workspace_manager"
-	// TeamHandleModelAllocator 团队模型分配器
-	TeamHandleModelAllocator TeamHandleKey = "team.model_allocator"
-	// TeamHandleMessager 成员消息总线
-	TeamHandleMessager TeamHandleKey = "team.messager"
-	// TeamHandleSwarmflowModelResolver leader 的 swarmflow worker 模型解析器
-	TeamHandleSwarmflowModelResolver TeamHandleKey = "team.swarmflow_model_resolver"
-	// TeamHandleSwarmflowWorkerBaseSpec swarmflow worker 派生的基础 spec
-	TeamHandleSwarmflowWorkerBaseSpec TeamHandleKey = "team.swarmflow_worker_base_spec"
-	// TeamHandleSwarmflowHumanBaseSpec swarmflow human worker 派生的基础 spec
-	TeamHandleSwarmflowHumanBaseSpec TeamHandleKey = "team.swarmflow_human_base_spec"
-	// TeamHandleSwarmflowConcurrencyGovernor swarmflow 并发治理器
-	TeamHandleSwarmflowConcurrencyGovernor TeamHandleKey = "team.swarmflow_concurrency_governor"
-	// TeamHandleSwarmflowBudget swarmflow 共享预算账本
-	TeamHandleSwarmflowBudget TeamHandleKey = "team.swarmflow_budget"
-	// TeamHandleReliabilityComponents 可靠性核心组件（检测器/修复器/上报器）
-	TeamHandleReliabilityComponents TeamHandleKey = "team.reliability_components"
-	// TeamHandlePermissionsOverride 成员级权限收窄
-	TeamHandlePermissionsOverride TeamHandleKey = "team.permissions_override"
-	// TeamHandleWorktreeManager owner 作用域的 worktree 管理器
-	TeamHandleWorktreeManager TeamHandleKey = "team.worktree_manager"
-	// TeamHandleSwarmflowExternalCLIAgents 声明的外部 CLI agent 条目
-	TeamHandleSwarmflowExternalCLIAgents TeamHandleKey = "team.swarmflow_external_cli_agents"
-	// TeamHandleSwarmflowExpertSpecs swarmflow 可选用的专家表
-	TeamHandleSwarmflowExpertSpecs TeamHandleKey = "team.swarmflow_expert_specs"
-	// TeamHandleExpertCatalog 宿主的专家定位协议（leader only）
-	TeamHandleExpertCatalog TeamHandleKey = "team.expert_catalog"
-	// TeamHandleExpertBinding spawn_expert 所需的团队绑定信息
-	TeamHandleExpertBinding TeamHandleKey = "team.expert_binding"
-	// TeamHandleTaskEventTracker 成员的任务通知器（F-119/F-129）
-	TeamHandleTaskEventTracker TeamHandleKey = "team.task_event_tracker"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TeamHandles 一次性注入的全部团队活句柄。
 //
 // 用结构体而非 17 个位置参数：上游 inject_team_handles 收 17 个关键字参数，
@@ -120,8 +71,67 @@ type TeamHandles struct {
 	TaskEventTracker tracker.TaskEventTracker
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ExpertBinding leader 的 spawn_expert 所需的团队 spec 数据。
+// Python: ExpertBinding (team_context.py:47-59)
+type ExpertBinding struct {
+	// BoundGroup 团队装配自的 AgentGroup（可 nil）
+	BoundGroup *experts.BoundAgentGroup
+	// PersonaWorkspace 模板 persona 渲染时替换 {{ workspace }} 的工作区根
+	// （teammate 基础 spec 的）
+	PersonaWorkspace string
+	// PersonaLanguage persona 渲染语言（基础 spec 自身，与
+	// compose_template_member 同款）
+	PersonaLanguage string
+}
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// TeamHandleKey 团队活句柄在 BuildContext.Extras 里的键。
+//
+// 键值字符串是 checkpoint 契约（spec 可序列化持久化），逐字对齐上游，
+// 不得本地化或改格式。
+//
+// Python: TeamHandleKey (openjiuwen/agent_teams/rails/team_context.py:62-81)
+type TeamHandleKey string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// TeamHandleTeamBackend 团队后端（DB + 任务管理器）
+	TeamHandleTeamBackend TeamHandleKey = "team.team_backend"
+	// TeamHandleWorkspaceManager 团队工作空间管理器
+	TeamHandleWorkspaceManager TeamHandleKey = "team.workspace_manager"
+	// TeamHandleModelAllocator 团队模型分配器
+	TeamHandleModelAllocator TeamHandleKey = "team.model_allocator"
+	// TeamHandleMessager 成员消息总线
+	TeamHandleMessager TeamHandleKey = "team.messager"
+	// TeamHandleSwarmflowModelResolver leader 的 swarmflow worker 模型解析器
+	TeamHandleSwarmflowModelResolver TeamHandleKey = "team.swarmflow_model_resolver"
+	// TeamHandleSwarmflowWorkerBaseSpec swarmflow worker 派生的基础 spec
+	TeamHandleSwarmflowWorkerBaseSpec TeamHandleKey = "team.swarmflow_worker_base_spec"
+	// TeamHandleSwarmflowHumanBaseSpec swarmflow human worker 派生的基础 spec
+	TeamHandleSwarmflowHumanBaseSpec TeamHandleKey = "team.swarmflow_human_base_spec"
+	// TeamHandleSwarmflowConcurrencyGovernor swarmflow 并发治理器
+	TeamHandleSwarmflowConcurrencyGovernor TeamHandleKey = "team.swarmflow_concurrency_governor"
+	// TeamHandleSwarmflowBudget swarmflow 共享预算账本
+	TeamHandleSwarmflowBudget TeamHandleKey = "team.swarmflow_budget"
+	// TeamHandleReliabilityComponents 可靠性核心组件（检测器/修复器/上报器）
+	TeamHandleReliabilityComponents TeamHandleKey = "team.reliability_components"
+	// TeamHandlePermissionsOverride 成员级权限收窄
+	TeamHandlePermissionsOverride TeamHandleKey = "team.permissions_override"
+	// TeamHandleWorktreeManager owner 作用域的 worktree 管理器
+	TeamHandleWorktreeManager TeamHandleKey = "team.worktree_manager"
+	// TeamHandleSwarmflowExternalCLIAgents 声明的外部 CLI agent 条目
+	TeamHandleSwarmflowExternalCLIAgents TeamHandleKey = "team.swarmflow_external_cli_agents"
+	// TeamHandleSwarmflowExpertSpecs swarmflow 可选用的专家表
+	TeamHandleSwarmflowExpertSpecs TeamHandleKey = "team.swarmflow_expert_specs"
+	// TeamHandleExpertCatalog 宿主的专家定位协议（leader only）
+	TeamHandleExpertCatalog TeamHandleKey = "team.expert_catalog"
+	// TeamHandleExpertBinding spawn_expert 所需的团队绑定信息
+	TeamHandleExpertBinding TeamHandleKey = "team.expert_binding"
+	// TeamHandleTaskEventTracker 成员的任务通知器（F-119/F-129）
+	TeamHandleTaskEventTracker TeamHandleKey = "team.task_event_tracker"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // InjectTeamHandles 把团队活句柄写进 ctx 的 Extras。
 //
 // 17 个键全部写入，值为 nil 也写（对齐上游 `extras[key] = None`）：
@@ -323,19 +333,6 @@ func GetSwarmflowExpertSpecs(ctx hschema.BuildContextInterface) any {
 	return raw
 }
 
-// ExpertBinding leader 的 spawn_expert 所需的团队 spec 数据。
-// Python: ExpertBinding (team_context.py:47-59)
-type ExpertBinding struct {
-	// BoundGroup 团队装配自的 AgentGroup（可 nil）
-	BoundGroup *experts.BoundAgentGroup
-	// PersonaWorkspace 模板 persona 渲染时替换 {{ workspace }} 的工作区根
-	// （teammate 基础 spec 的）
-	PersonaWorkspace string
-	// PersonaLanguage persona 渲染语言（基础 spec 自身，与
-	// compose_template_member 同款）
-	PersonaLanguage string
-}
-
 // GetExpertCatalog 返回专家定位协议，缺失返回 nil。
 // Python: get_expert_catalog
 func GetExpertCatalog(ctx hschema.BuildContextInterface) experts.ExpertCatalog {
@@ -359,7 +356,6 @@ func GetExpertBinding(ctx hschema.BuildContextInterface) *ExpertBinding {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // getHandle 从 Extras 防御式取一个句柄（ctx/extras 为 nil 时返回 nil）。
 //
 // Python: _get (team_context.py:169-172)

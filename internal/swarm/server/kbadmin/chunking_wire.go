@@ -39,17 +39,6 @@ func WeknoraStrategy(chunkerType string) string {
 	}
 }
 
-// isImageSourceDoc 图片衍生文档判定（31.5l：caption/OCR/image_vector 独立
-// chunk——WeKnora IsImageChildChunkType 同语义，单块保护不切分）
-func isImageSourceDoc(doc reranker.Document) bool {
-	switch st, _ := doc.Metadata["source_type"].(string); st {
-	case "image_caption", "image_ocr", "image_vector":
-		return true
-	default:
-		return false
-	}
-}
-
 // SplitDocText 文档级切分统一入口（31.5b 反馈②：切分器配置文档级可选）。
 // Excel 行列（metadata.source_type ∈ row/column，ExcelParser 产物）整体单块
 // 保护（对齐 WeKnora HybridChunker 的 noSplitWhen 默认谓词语义——结构化表格
@@ -165,45 +154,6 @@ func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([
 	return chunks, lastDiag
 }
 
-// logChunkerDiagnostics 切分诊断 Info 日志（31.5h：实际胜出 tier/画像摘要
-// 生产可观测——此前仅 Debug 级 rejection 日志，选层不可见）。
-func logChunkerDiagnostics(doc reranker.Document, diag *chunking.Diagnostics, cfg chunking.SplitterConfig) {
-	entry := logger.Info(logComponent).
-		Str("doc_id", docIDOf(doc)).
-		Str("strategy", cfg.Strategy).
-		Str("chunk_size", fmt.Sprintf("%d", cfg.ChunkSize)).
-		Str("selected_tier", string(diag.SelectedTier)).
-		Str("tier_chain", tierChainLabel(diag.TierChain))
-	if diag.Profile != nil {
-		entry = entry.
-			Int("md_heading_total", diag.Profile.MdHeadingTotal).
-			Int("numbered_sections", diag.Profile.NumberedSectionCount).
-			Int("total_chars", diag.Profile.TotalChars)
-	}
-	if len(diag.Rejected) > 0 {
-		entry = entry.Str("rejected_tiers", tierRejectionsLabel(diag.Rejected))
-	}
-	entry.Msg("chunker: split diagnostics")
-}
-
-// tierChainLabel tier 链 → 逗号串（日志/前端展示用）
-func tierChainLabel(chain []chunking.StrategyTier) string {
-	parts := make([]string, 0, len(chain))
-	for _, t := range chain {
-		parts = append(parts, string(t))
-	}
-	return strings.Join(parts, ",")
-}
-
-// tierRejectionsLabel 拒绝记录 → "tier:reason" 分号串
-func tierRejectionsLabel(rejections []chunking.TierRejection) string {
-	parts := make([]string, 0, len(rejections))
-	for _, r := range rejections {
-		parts = append(parts, string(r.Tier)+":"+r.Reason)
-	}
-	return strings.Join(parts, ";")
-}
-
 // SplitDocParentChild 父子两级切分统一入口（31.5c：WeKnora enable_parent_child
 // 对齐——父块 4096 提供大窗口、子块 ChunkSize 做检索匹配；父块不进向量索引，
 // 正文随台账回捞；子块 Seq 全文档连续，ParentChunkID 由 chunkStep 装配）。
@@ -313,6 +263,55 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// isImageSourceDoc 图片衍生文档判定（31.5l：caption/OCR/image_vector 独立
+// chunk——WeKnora IsImageChildChunkType 同语义，单块保护不切分）
+func isImageSourceDoc(doc reranker.Document) bool {
+	switch st, _ := doc.Metadata["source_type"].(string); st {
+	case "image_caption", "image_ocr", "image_vector":
+		return true
+	default:
+		return false
+	}
+}
+
+// logChunkerDiagnostics 切分诊断 Info 日志（31.5h：实际胜出 tier/画像摘要
+// 生产可观测——此前仅 Debug 级 rejection 日志，选层不可见）。
+func logChunkerDiagnostics(doc reranker.Document, diag *chunking.Diagnostics, cfg chunking.SplitterConfig) {
+	entry := logger.Info(logComponent).
+		Str("doc_id", docIDOf(doc)).
+		Str("strategy", cfg.Strategy).
+		Str("chunk_size", fmt.Sprintf("%d", cfg.ChunkSize)).
+		Str("selected_tier", string(diag.SelectedTier)).
+		Str("tier_chain", tierChainLabel(diag.TierChain))
+	if diag.Profile != nil {
+		entry = entry.
+			Int("md_heading_total", diag.Profile.MdHeadingTotal).
+			Int("numbered_sections", diag.Profile.NumberedSectionCount).
+			Int("total_chars", diag.Profile.TotalChars)
+	}
+	if len(diag.Rejected) > 0 {
+		entry = entry.Str("rejected_tiers", tierRejectionsLabel(diag.Rejected))
+	}
+	entry.Msg("chunker: split diagnostics")
+}
+
+// tierChainLabel tier 链 → 逗号串（日志/前端展示用）
+func tierChainLabel(chain []chunking.StrategyTier) string {
+	parts := make([]string, 0, len(chain))
+	for _, t := range chain {
+		parts = append(parts, string(t))
+	}
+	return strings.Join(parts, ",")
+}
+
+// tierRejectionsLabel 拒绝记录 → "tier:reason" 分号串
+func tierRejectionsLabel(rejections []chunking.TierRejection) string {
+	parts := make([]string, 0, len(rejections))
+	for _, r := range rejections {
+		parts = append(parts, string(r.Tier)+":"+r.Reason)
+	}
+	return strings.Join(parts, ";")
+}
 
 // byteToCodePoint 字节偏移 → 码点偏移（char_range 锚对外语义 = 码点，前端
 // rangeForOffsets 按 code point 消费；31.5w-fix⑤）

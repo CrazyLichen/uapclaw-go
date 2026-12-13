@@ -28,42 +28,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// Broken 循环中断 state 键（loop_comp.py:38 BROKEN = "_broken" 逐字）
-const Broken = "_broken"
-
-// FirstInLoopStateKey 首轮标记 state 键（loop_comp.py:39 FIRST_IN_LOOP = "_first_in_loop"
-// 逐字；Python 侧常量定义后零消费，复刻留档）
-const FirstInLoopStateKey = "_first_in_loop"
-
-// ConditionNodeID 条件节点 ID（loop_comp.py:41）
-const ConditionNodeID = "condition"
-
-// BodyNodeID 循环体节点 ID（loop_comp.py:42）
-const BodyNodeID = "body"
-
-// PostBodyNodeID 后置计数节点 ID（loop_comp.py:43）
-const PostBodyNodeID = "post_body"
-
-// LoopType 循环类型（loop_comp.py:477-481 str Enum 四值）
-const (
-	// LoopTypeArray 数组循环
-	LoopTypeArray = "array"
-	// LoopTypeNumber 数字循环
-	LoopTypeNumber = "number"
-	// LoopTypeAlwaysTrue 无限循环（至 break/中断）
-	LoopTypeAlwaysTrue = "always_true"
-	// LoopTypeExpression 表达式循环
-	LoopTypeExpression = "expression"
-)
-
-// state 键（Python constant.py:20-22 经 common/constants 承载）
-var (
-	finishKey = constants.FinishIndex
-	loopIDKey = constants.LoopID
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // LoopInput 循环输入（loop_comp.py:484-489 pydantic → Go 结构体，偏差 D-20-5：
 // Optional Field 默认值语义由 ValidateLoopInput 承载）。
 type LoopInput struct {
@@ -117,8 +81,109 @@ type LoopSetVariableComponent struct {
 	variableMapping map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// parentIDProvider parent_id 面（Python session.parent_id()；无 Provider 接口，
+// 结构断言承载，tracer/workflow.go:26 同款登记）
+type parentIDProvider interface {
+	ParentID() string
+}
 
+// AdvancedLoopComponent 循环执行体（loop_comp.py:339 五重继承 ComponentComposable/
+// LoopController/Executable/AtomicNode → Go 组合：嵌 AtomicNode + 实现
+// graph.GeneralExecutor + pregel.Selector + LoopController）。
+type AdvancedLoopComponent struct {
+	graph.AtomicNode
+	// body 循环体（Python self._body，LoopGroup）
+	body graph.GeneralExecutor
+	// postBody 后置计数（Python self._post_body）
+	postBody *PostLoopBody
+	// condition 循环条件（Python self._condition）
+	condition conditionpkg.Condition
+	// callbacks 四阶段回调（Python self._callbacks）
+	callbacks []callbackpkg.LoopCallback
+	// g 循环小图（Python self._graph）
+	g *graph.PregelGraph
+	// inLoop 继续循环路由目标（Python self._in_loop = [BODY_NODE_ID]）
+	inLoop []string
+	// outLoop 跳出路由目标（Python self._out_loop = [END]）
+	outLoop []string
+	// nodeID 循环节点 ID（Python self._node_id）
+	nodeID string
+	// nodeSession 循环节点会话（Python self._node_session）
+	nodeSession session.InnerSession
+}
+
+// LoopGroup 循环体子工作流（loop_comp.py:46 LoopGroup(BaseWorkflow, Executable) →
+// Go 组合：嵌入 BaseWorkflow（构图面）+ graphexeAlias（可执行基座）+ 覆写四钩子）。
+type LoopGroup struct {
+	workflow.BaseWorkflow
+	graphexeAlias
+	// breakComponents 中断组件收集（Python self._break_components）
+	breakComponents []*LoopBreakComponent
+	// startNodeIDs 起始节点记录（Python self._start_nodes）
+	startNodeIDs []string
+	// endNodeIDs 结束节点记录（Python self._end_nodes）
+	endNodeIDs []string
+	// nodeIDs 全部节点记录（Python self._node_ids）
+	nodeIDs []string
+}
+
+// LoopComponent 循环组件装配厂（loop_comp.py:159 LoopComponent(WorkflowComponent) →
+// Go 嵌 8.17 WorkflowComponent 槽位，InvokeFn 承载 invoke）。
+type LoopComponent struct {
+	components.WorkflowComponent
+	// loopGroup 循环体（Python self._loop_group，构造期持有）
+	loopGroup *LoopGroup
+	// outputSchema 输出格式（Python self._output_schema，构造期持有）
+	outputSchema map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// graphexeAlias GeneralExecutor 基座别名（executable.BaseExecutable[dict,dict]）
+type graphexeAlias = graphexe.BaseExecutable[map[string]any, map[string]any]
+
+// ──────────────────────────── 常量 ────────────────────────────
+// Broken 循环中断 state 键（loop_comp.py:38 BROKEN = "_broken" 逐字）
+const Broken = "_broken"
+
+// FirstInLoopStateKey 首轮标记 state 键（loop_comp.py:39 FIRST_IN_LOOP = "_first_in_loop"
+// 逐字；Python 侧常量定义后零消费，复刻留档）
+const FirstInLoopStateKey = "_first_in_loop"
+
+// ConditionNodeID 条件节点 ID（loop_comp.py:41）
+const ConditionNodeID = "condition"
+
+// BodyNodeID 循环体节点 ID（loop_comp.py:42）
+const BodyNodeID = "body"
+
+// PostBodyNodeID 后置计数节点 ID（loop_comp.py:43）
+const PostBodyNodeID = "post_body"
+
+// LoopType 循环类型（loop_comp.py:477-481 str Enum 四值）
+const (
+	// LoopTypeArray 数组循环
+	LoopTypeArray = "array"
+	// LoopTypeNumber 数字循环
+	LoopTypeNumber = "number"
+	// LoopTypeAlwaysTrue 无限循环（至 break/中断）
+	LoopTypeAlwaysTrue = "always_true"
+	// LoopTypeExpression 表达式循环
+	LoopTypeExpression = "expression"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// state 键（Python constant.py:20-22 经 common/constants 承载）
+var (
+	finishKey = constants.FinishIndex
+	loopIDKey = constants.LoopID
+)
+
+// 编译期断言：实现 visualization 循环子图源接口
+var (
+	_ visualization.LoopSubgraphSource = (*LoopComponent)(nil)
+	_ visualization.LoopSubgraphSource = (*AdvancedLoopComponent)(nil)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ValidateLoopInput 校验循环输入（Python LoopInput.model_validate 语义对齐，D-20-5）。
 func ValidateLoopInput(raw any) (*LoopInput, error) {
 	m, ok := raw.(map[string]any)
@@ -307,44 +372,6 @@ func (c *LoopSetVariableComponent) invoke(sess *session.NodeSessionFacade) (map[
 		}
 	}
 	return nil, nil // Python: return None
-}
-
-// splitRefPath 引用路径切段（Python split(NESTED_PATH_SPLIT)）。
-func splitRefPath(s string) []string {
-	return strings.Split(s, sessionutils.NestedPathSplit)
-}
-
-// ──────────────────────────── AdvancedLoopComponent ────────────────────────────
-
-// parentIDProvider parent_id 面（Python session.parent_id()；无 Provider 接口，
-// 结构断言承载，tracer/workflow.go:26 同款登记）
-type parentIDProvider interface {
-	ParentID() string
-}
-
-// AdvancedLoopComponent 循环执行体（loop_comp.py:339 五重继承 ComponentComposable/
-// LoopController/Executable/AtomicNode → Go 组合：嵌 AtomicNode + 实现
-// graph.GeneralExecutor + pregel.Selector + LoopController）。
-type AdvancedLoopComponent struct {
-	graph.AtomicNode
-	// body 循环体（Python self._body，LoopGroup）
-	body graph.GeneralExecutor
-	// postBody 后置计数（Python self._post_body）
-	postBody *PostLoopBody
-	// condition 循环条件（Python self._condition）
-	condition conditionpkg.Condition
-	// callbacks 四阶段回调（Python self._callbacks）
-	callbacks []callbackpkg.LoopCallback
-	// g 循环小图（Python self._graph）
-	g *graph.PregelGraph
-	// inLoop 继续循环路由目标（Python self._in_loop = [BODY_NODE_ID]）
-	inLoop []string
-	// outLoop 跳出路由目标（Python self._out_loop = [END]）
-	outLoop []string
-	// nodeID 循环节点 ID（Python self._node_id）
-	nodeID string
-	// nodeSession 循环节点会话（Python self._node_session）
-	nodeSession session.InnerSession
 }
 
 // NewAdvancedLoopComponent 构造（loop_comp.py:341-380 一比一）。
@@ -624,52 +651,6 @@ func (a *AdvancedLoopComponent) ioStateSnapshot(ws state.WorkflowState, sess ses
 	return io
 }
 
-// executableIDOf 取节点 ID（Python node_id()/executable_id() → ExecutableIDProvider 断言）。
-func executableIDOf(sess session.InnerSession) string {
-	if ep, ok := sess.(sessioninterfaces.ExecutableIDProvider); ok {
-		return ep.ExecutableID()
-	}
-	return ""
-}
-
-// parentSessionOf 取父会话（Python session.parent() → ParentProvider 断言）。
-func parentSessionOf(sess session.InnerSession) session.InnerSession {
-	if pp, ok := sess.(sessioninterfaces.ParentProvider); ok {
-		return pp.Parent()
-	}
-	return nil
-}
-
-// nodeStateOf 节点状态断言（Python state() 返回 CommitState；Go 断言 WorkflowState，
-// 失败返回 nil 由调用方 Get/Update 的 nil-safe 使用承载——Python 鸭子类型等价）。
-func nodeStateOf(sess session.InnerSession) state.WorkflowState {
-	if sess == nil {
-		return nil
-	}
-	ws, _ := sess.State().(state.WorkflowState)
-	return ws
-}
-
-// graphexeAlias GeneralExecutor 基座别名（executable.BaseExecutable[dict,dict]）
-type graphexeAlias = graphexe.BaseExecutable[map[string]any, map[string]any]
-
-// ──────────────────────────── LoopGroup ────────────────────────────
-
-// LoopGroup 循环体子工作流（loop_comp.py:46 LoopGroup(BaseWorkflow, Executable) →
-// Go 组合：嵌入 BaseWorkflow（构图面）+ graphexeAlias（可执行基座）+ 覆写四钩子）。
-type LoopGroup struct {
-	workflow.BaseWorkflow
-	graphexeAlias
-	// breakComponents 中断组件收集（Python self._break_components）
-	breakComponents []*LoopBreakComponent
-	// startNodeIDs 起始节点记录（Python self._start_nodes）
-	startNodeIDs []string
-	// endNodeIDs 结束节点记录（Python self._end_nodes）
-	endNodeIDs []string
-	// nodeIDs 全部节点记录（Python self._node_ids）
-	nodeIDs []string
-}
-
 // NewLoopGroup 构造（Python __init__: super().__init__() + 空集；graph/config nil 兜底
 // 由 NewBaseWorkflow 承载）。
 func NewLoopGroup() *LoopGroup {
@@ -842,18 +823,6 @@ func (g *LoopGroup) CheckValidate() error {
 	return nil
 }
 
-// ──────────────────────────── LoopComponent ────────────────────────────
-
-// LoopComponent 循环组件装配厂（loop_comp.py:159 LoopComponent(WorkflowComponent) →
-// Go 嵌 8.17 WorkflowComponent 槽位，InvokeFn 承载 invoke）。
-type LoopComponent struct {
-	components.WorkflowComponent
-	// loopGroup 循环体（Python self._loop_group，构造期持有）
-	loopGroup *LoopGroup
-	// outputSchema 输出格式（Python self._output_schema，构造期持有）
-	outputSchema map[string]any
-}
-
 // NewLoopComponent 构造（loop_comp.py:160-164 一比一：存引用 + check_validate）。
 func NewLoopComponent(loopGroup *LoopGroup, outputSchema map[string]any) (*LoopComponent, error) {
 	if err := loopGroup.CheckValidate(); err != nil {
@@ -1013,6 +982,38 @@ func (g *LoopGroup) cleanupFinishedStreamNodes(sess session.InnerSession) {
 	ws.UpdateAndCommitWorkflowState(map[string]any{"finished_stream_nodes": cleaned})
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// splitRefPath 引用路径切段（Python split(NESTED_PATH_SPLIT)）。
+func splitRefPath(s string) []string {
+	return strings.Split(s, sessionutils.NestedPathSplit)
+}
+
+// executableIDOf 取节点 ID（Python node_id()/executable_id() → ExecutableIDProvider 断言）。
+func executableIDOf(sess session.InnerSession) string {
+	if ep, ok := sess.(sessioninterfaces.ExecutableIDProvider); ok {
+		return ep.ExecutableID()
+	}
+	return ""
+}
+
+// parentSessionOf 取父会话（Python session.parent() → ParentProvider 断言）。
+func parentSessionOf(sess session.InnerSession) session.InnerSession {
+	if pp, ok := sess.(sessioninterfaces.ParentProvider); ok {
+		return pp.Parent()
+	}
+	return nil
+}
+
+// nodeStateOf 节点状态断言（Python state() 返回 CommitState；Go 断言 WorkflowState，
+// 失败返回 nil 由调用方 Get/Update 的 nil-safe 使用承载——Python 鸭子类型等价）。
+func nodeStateOf(sess session.InnerSession) state.WorkflowState {
+	if sess == nil {
+		return nil
+	}
+	ws, _ := sess.State().(state.WorkflowState)
+	return ws
+}
+
 // actorSessionOf ActorSession 能力断言（Python ActorManager(session=session) 消费
 // get_env/workflow_state 面；Go 以接口断言承载，不满足时 nil ≙ Python 鸭子缺省）。
 func actorSessionOf(sess session.InnerSession) stream_actor.ActorSession {
@@ -1039,9 +1040,3 @@ func (a *AdvancedLoopComponent) LoopDrawableSubgraph() *visualization.DrawableGr
 	}
 	return nil
 }
-
-// 编译期断言：实现 visualization 循环子图源接口
-var (
-	_ visualization.LoopSubgraphSource = (*LoopComponent)(nil)
-	_ visualization.LoopSubgraphSource = (*AdvancedLoopComponent)(nil)
-)

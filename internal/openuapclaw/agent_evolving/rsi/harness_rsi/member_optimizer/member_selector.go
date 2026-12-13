@@ -17,21 +17,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// severityWeights 严重度权重表（未知严重度默认 1）。
-// Python: member_selector.py:20-24 _SEVERITY_WEIGHTS。
-var severityWeights = map[string]int{
-	"critical": 4,
-	"high":     3,
-	"medium":   2,
-	"low":      1,
-}
-
-// insufficientRoleEvidence 证据不足机制类型值。
-// Python: member_selector.py:25 _INSUFFICIENT_ROLE_EVIDENCE。
-const insufficientRoleEvidence = "insufficient_role_evidence"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SelectorOptions MemberSelector.select 关键字参数收拢。
 type SelectorOptions struct {
 	// MinAttributionConfidence 最小归因置信度门槛（默认 0.5）
@@ -42,8 +27,38 @@ type SelectorOptions struct {
 	SeverityMap map[string]int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// roleScore 单候选角色打分明细。
+// Python: member_selector.py:47-59 RoleScore。
+type roleScore struct {
+	role                 string
+	memberName           string
+	harnessRefPath       string
+	score                float64
+	maxSeverity          int
+	avgConfidence        float64
+	issueCount           int
+	attributedIssueIDs   []string
+	mechanismTypes       []string
+	optimizationSurfaces []string
+	issueConfidences     map[string]float64
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
+// insufficientRoleEvidence 证据不足机制类型值。
+// Python: member_selector.py:25 _INSUFFICIENT_ROLE_EVIDENCE。
+const insufficientRoleEvidence = "insufficient_role_evidence"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// severityWeights 严重度权重表（未知严重度默认 1）。
+// Python: member_selector.py:20-24 _SEVERITY_WEIGHTS。
+var severityWeights = map[string]int{
+	"critical": 4,
+	"high":     3,
+	"medium":   2,
+	"low":      1,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SelectMemberTargets 从归因报告确定性选择优化角色。
 // Python: member_selector.py:107-306 MemberSelector.select。
 func SelectMemberTargets(roleAttributionReport *RoleAttributionReport, mechanismAttributionReport *MechanismAttributionReport, opts SelectorOptions) *MemberSelectionReport {
@@ -315,23 +330,6 @@ func WriteMemberSelectionReport(report *MemberSelectionReport, outputDir string)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// roleScore 单候选角色打分明细。
-// Python: member_selector.py:47-59 RoleScore。
-type roleScore struct {
-	role                 string
-	memberName           string
-	harnessRefPath       string
-	score                float64
-	maxSeverity          int
-	avgConfidence        float64
-	issueCount           int
-	attributedIssueIDs   []string
-	mechanismTypes       []string
-	optimizationSurfaces []string
-	issueConfidences     map[string]float64
-}
-
 // mechanismsForIssue 返回一个角色问题的机制归因列表。
 // Python: member_selector.py:37-45 _mechanisms_for_issue。
 func mechanismsForIssue(report *MechanismAttributionReport, role, issueID string) []RoleMechanismAttribution {

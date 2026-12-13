@@ -35,10 +35,6 @@ import (
 
 // ──────────────────────────── 结构体（接口定义）────────────────────────────
 
-// ProviderFactory 零参构造 HarnessProvider 的工厂函数。
-// Python: factory.py:76 ProviderFactory
-type ProviderFactory func() (harnessprotocol.HarnessProvider, error)
-
 // BuildHarnessContextOptions BuildHarnessContext 的参数。
 // Python: factory.py:399-416 的 keyword-only 参数
 type BuildHarnessContextOptions struct {
@@ -94,8 +90,12 @@ type CreateHarnessOptions struct {
 	Language string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ProviderFactory 零参构造 HarnessProvider 的工厂函数。
+// Python: factory.py:76 ProviderFactory
+type ProviderFactory func() (harnessprotocol.HarnessProvider, error)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// HarnessProviderEntryPointGroup 第三方 provider 包声明的 entry point 组名。
 	// STABLE PUBLIC API：改动会破坏所有外部 provider。
@@ -104,7 +104,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // ProviderNames 内置 provider 名（闭集，永远优先于注册与安装）。
 // Python: factory.py:62 PROVIDER_NAMES
 //
@@ -132,8 +131,7 @@ var (
 	registeredProviders = map[string]ProviderFactory{}
 )
 
-// ──────────────────────────── 导出函数：注册表 ────────────────────────────
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RegisterHarnessProvider 进程内注册一个第三方 provider。
 // Python: factory.py:79-95 register_harness_provider
 //
@@ -207,8 +205,6 @@ func ResolveProvider(provider string) (harnessprotocol.HarnessProvider, error) {
 	return nil, fmt.Errorf("unknown harness provider %q; expected one of %s",
 		provider, strings.Join(AvailableProviders(), ", "))
 }
-
-// ──────────────────────────── 导出函数：manifest 转换 ────────────────────────────
 
 // ManifestSourceFromPath 从模板包目录（或其 manifest.json）加载 spec。
 // Python: factory.py:234 load_manifest 的路径分支
@@ -476,7 +472,6 @@ func BuildHarnessContext(manifest hschema.AgentTemplateSpec,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // asProvider 实例化 provider 类（或调用工厂）并校验 SPI。
 // Python: factory.py:187-199 _as_provider
 func asProvider(name string, factory ProviderFactory) (harnessprotocol.HarnessProvider, error) {

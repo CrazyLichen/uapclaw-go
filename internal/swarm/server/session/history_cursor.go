@@ -20,27 +20,11 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// jsonlHistoryFileName JSONL 历史文件名（Python _JSONL_HISTORY_FILENAME=:37）
-	jsonlHistoryFileName = "history.jsonl"
-	// historyCursorVersion cursor 协议版本（Python _HISTORY_CURSOR_VERSION=:55）
-	historyCursorVersion = 1
-	// HistoryCursorReadBlockBytes 倒扫块大小（Python _HISTORY_CURSOR_READ_BLOCK_BYTES）
-	HistoryCursorReadBlockBytes = 64 * 1024
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // InvalidHistoryCursor 游标非法（版本不符/字段缺失/跨流）。
 // Python: session_history.py InvalidHistoryCursor(ValueError)（:59）
 type InvalidHistoryCursor struct{ msg string }
 
 func (e *InvalidHistoryCursor) Error() string { return e.msg }
-
-// NewInvalidHistoryCursor 构造游标错误（跨包错误帧需要）。
-func NewInvalidHistoryCursor(msg string) *InvalidHistoryCursor {
-	return &InvalidHistoryCursor{msg: msg}
-}
 
 // HistorySnapshotChanged 快照文件在恢复期间被替换/截断。
 // Python: session_history.py HistorySnapshotChanged(RuntimeError)（:63）
@@ -67,7 +51,80 @@ type historyCursorPage struct {
 	nextCursorNull bool
 }
 
+// reverseJSONLScanner 从指定位置向前倒扫 JSONL 行（UTF-8 安全）。
+// Python: _iter_reverse_jsonl_lines（:913-955）——生成器状态（data/search_end/
+// tail/position）跨 yield 持久化：行内推进只收缩 searchEnd，块级推进才换 data。
+type reverseJSONLScanner struct {
+	fh        *os.File
+	position  int64  // 下一块的读取下界（块起始绝对位置）
+	tail      []byte // 上一块未扫描前缀（绝对区间 [position, dataBase+len(data)) 内）
+	data      []byte // 当前块拼接缓冲（绝对区间 [dataBase, dataBase+len(data))）
+	dataBase  int64  // data[0] 的绝对位置
+	searchEnd int    // 行内搜索上界（data 内索引）
+}
+
+// next 产出 (line, start, end)；到文件头返回 ok=false。
+func (s *reverseJSONLScanner) next(readBlockBytes int) (line []byte, start, end int64, ok bool) {
+	for {
+		if s.data == nil {
+			if s.position <= 0 {
+				// 文件头：残余 tail 即最老的一段（Python :951-954）
+				break
+			}
+			readStart := s.position - int64(readBlockBytes)
+			if readStart < 0 {
+				readStart = 0
+			}
+			chunk := make([]byte, s.position-readStart)
+			if _, err := s.fh.ReadAt(chunk, readStart); err != nil && len(chunk) == 0 {
+				return nil, 0, 0, false
+			}
+			s.dataBase = readStart
+			s.data = append(append([]byte{}, chunk...), s.tail...)
+			s.searchEnd = len(s.data)
+		}
+		// 行内搜索：searchEnd 只收缩（跨 yield 持久化）
+		for {
+			newline := lastByteIndex(s.data[:s.searchEnd], '\n')
+			if newline < 0 {
+				break
+			}
+			lineStart := newline + 1
+			lineBytes := trimCR(s.data[lineStart:s.searchEnd])
+			// Python: line_end = read_start + search_end（'\n' 位置），
+			// 先取 end 再收缩——resume 语义依赖它（边界行落到下一页首条）
+			end := s.dataBase + int64(s.searchEnd)
+			s.searchEnd = newline
+			return lineBytes, s.dataBase + int64(lineStart), end, true
+		}
+		// 本块穷举：tail=data[:searchEnd]，position 推进到块起始
+		s.tail = s.data[:s.searchEnd]
+		s.position = s.dataBase
+		s.data = nil
+	}
+	if len(s.tail) > 0 {
+		lineBytes := trimCR(s.tail)
+		s.tail = nil
+		return lineBytes, 0, int64(len(lineBytes)), true
+	}
+	return nil, 0, 0, false
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// jsonlHistoryFileName JSONL 历史文件名（Python _JSONL_HISTORY_FILENAME=:37）
+	jsonlHistoryFileName = "history.jsonl"
+	// historyCursorVersion cursor 协议版本（Python _HISTORY_CURSOR_VERSION=:55）
+	historyCursorVersion = 1
+	// HistoryCursorReadBlockBytes 倒扫块大小（Python _HISTORY_CURSOR_READ_BLOCK_BYTES）
+	HistoryCursorReadBlockBytes = 64 * 1024
+)
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// NewInvalidHistoryCursor 构造游标错误（跨包错误帧需要）。
+func NewInvalidHistoryCursor(msg string) *InvalidHistoryCursor {
+	return &InvalidHistoryCursor{msg: msg}
+}
 
 // CursorStreamKey 游标流键（会话/子代理维度隔离）。
 // Python: _cursor_stream_key（:858-861）——sha256(f"{sid}\0{subagent or ”}")。
@@ -216,7 +273,6 @@ func ReadHistoryCursorPage(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // encodeHistoryCursor 游标编码：json（sort_keys+compact）→ urlsafe base64 去 padding。
 // Python: _encode_history_cursor（:864-868）。
 func encodeHistoryCursor(payload map[string]any) string {
@@ -395,65 +451,6 @@ func fileIdentity(info os.FileInfo) (uint64, uint64) {
 	}
 	_ = statInterface(nil)
 	return fileIdentityOf(info)
-}
-
-// reverseJSONLScanner 从指定位置向前倒扫 JSONL 行（UTF-8 安全）。
-// Python: _iter_reverse_jsonl_lines（:913-955）——生成器状态（data/search_end/
-// tail/position）跨 yield 持久化：行内推进只收缩 searchEnd，块级推进才换 data。
-type reverseJSONLScanner struct {
-	fh        *os.File
-	position  int64  // 下一块的读取下界（块起始绝对位置）
-	tail      []byte // 上一块未扫描前缀（绝对区间 [position, dataBase+len(data)) 内）
-	data      []byte // 当前块拼接缓冲（绝对区间 [dataBase, dataBase+len(data))）
-	dataBase  int64  // data[0] 的绝对位置
-	searchEnd int    // 行内搜索上界（data 内索引）
-}
-
-// next 产出 (line, start, end)；到文件头返回 ok=false。
-func (s *reverseJSONLScanner) next(readBlockBytes int) (line []byte, start, end int64, ok bool) {
-	for {
-		if s.data == nil {
-			if s.position <= 0 {
-				// 文件头：残余 tail 即最老的一段（Python :951-954）
-				break
-			}
-			readStart := s.position - int64(readBlockBytes)
-			if readStart < 0 {
-				readStart = 0
-			}
-			chunk := make([]byte, s.position-readStart)
-			if _, err := s.fh.ReadAt(chunk, readStart); err != nil && len(chunk) == 0 {
-				return nil, 0, 0, false
-			}
-			s.dataBase = readStart
-			s.data = append(append([]byte{}, chunk...), s.tail...)
-			s.searchEnd = len(s.data)
-		}
-		// 行内搜索：searchEnd 只收缩（跨 yield 持久化）
-		for {
-			newline := lastByteIndex(s.data[:s.searchEnd], '\n')
-			if newline < 0 {
-				break
-			}
-			lineStart := newline + 1
-			lineBytes := trimCR(s.data[lineStart:s.searchEnd])
-			// Python: line_end = read_start + search_end（'\n' 位置），
-			// 先取 end 再收缩——resume 语义依赖它（边界行落到下一页首条）
-			end := s.dataBase + int64(s.searchEnd)
-			s.searchEnd = newline
-			return lineBytes, s.dataBase + int64(lineStart), end, true
-		}
-		// 本块穷举：tail=data[:searchEnd]，position 推进到块起始
-		s.tail = s.data[:s.searchEnd]
-		s.position = s.dataBase
-		s.data = nil
-	}
-	if len(s.tail) > 0 {
-		lineBytes := trimCR(s.tail)
-		s.tail = nil
-		return lineBytes, 0, int64(len(lineBytes)), true
-	}
-	return nil, 0, 0, false
 }
 
 // lastByteIndex 从后往前找字节。

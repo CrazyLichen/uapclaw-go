@@ -95,8 +95,7 @@ type AgentTemplateCard struct {
 	Connectors []string `json:"connectors,omitempty"`
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // languageKeys 团队 / harness 语言码与 manifest 使用的键映射。
 // Python: template_card.py:30-34 _LANGUAGE_KEYS
 var languageKeys = map[string][]string{
@@ -131,30 +130,7 @@ func (c AgentTemplateCard) TagLabels(language string) []string {
 	return labels
 }
 
-// localizedText 按 language 取值（cn 兼读 zh），再英文，再任意文本。
-// Python: template_card.py:79-87 localized_text
-func localizedText(value LocalizedText, language string) string {
-	if value.Map == nil {
-		return strings.TrimSpace(value.Str)
-	}
-	keys := languageKeys[language]
-	if keys == nil {
-		keys = []string{language}
-	}
-	for _, key := range append(append([]string{}, keys...), "en", "zh", "cn") {
-		if text := strings.TrimSpace(value.Map[key]); text != "" {
-			return text
-		}
-	}
-	// 全链缺失：取任意第一个非空文本
-	for _, text := range value.Map {
-		if text = strings.TrimSpace(text); text != "" {
-			return text
-		}
-	}
-	return ""
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ParseAgentTemplateCard 从已解析的 manifest.json 构造卡片（纯函数）。
 // Python: template_card.py:90-119 parse_agent_template_card
 func ParseAgentTemplateCard(manifestJSON []byte) (AgentTemplateCard, error) {
@@ -216,7 +192,55 @@ func LoadAgentTemplateCard(manifestPath string) (AgentTemplateCard, error) {
 	return ParseAgentTemplateCard(raw)
 }
 
+// ReadManifestMapping 读 manifest 映射的导出包装。
+// Python: read_manifest_mapping (template_card.py)——harness.resources 公共 API，
+// experts/agent_group 跨包消费；包内既有私有 readManifestMapping 保持。
+func ReadManifestMapping(path string) (map[string]any, error) {
+	return readManifestMapping(path)
+}
+
+// ManifestText manifest 文本值导出包装。
+// Python: manifest_text
+func ManifestText(value any) string {
+	return manifestText(value)
+}
+
+// NormalizeLocalized 本地化值归一导出包装。
+// Python: normalize_localized
+func NormalizeLocalized(value any) LocalizedText {
+	return normalizeLocalized(value)
+}
+
+// LocalizedTextOf 按语言取本地化文本导出包装。
+// Python: localized_text
+func LocalizedTextOf(value LocalizedText, language string) string {
+	return localizedText(value, language)
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// localizedText 按 language 取值（cn 兼读 zh），再英文，再任意文本。
+// Python: template_card.py:79-87 localized_text
+func localizedText(value LocalizedText, language string) string {
+	if value.Map == nil {
+		return strings.TrimSpace(value.Str)
+	}
+	keys := languageKeys[language]
+	if keys == nil {
+		keys = []string{language}
+	}
+	for _, key := range append(append([]string{}, keys...), "en", "zh", "cn") {
+		if text := strings.TrimSpace(value.Map[key]); text != "" {
+			return text
+		}
+	}
+	// 全链缺失：取任意第一个非空文本
+	for _, text := range value.Map {
+		if text = strings.TrimSpace(text); text != "" {
+			return text
+		}
+	}
+	return ""
+}
 
 // readManifestMapping 读 JSON manifest，读/解析失败统一映射 error。
 // Python: template_card.py:140-152 read_manifest_mapping
@@ -368,31 +392,4 @@ func orString(a, b string) string {
 		return a
 	}
 	return b
-}
-
-// ──────────────────────────── 导出包装（experts 域跨包消费，15.16e） ────────────────────────────
-
-// ReadManifestMapping 读 manifest 映射的导出包装。
-// Python: read_manifest_mapping (template_card.py)——harness.resources 公共 API，
-// experts/agent_group 跨包消费；包内既有私有 readManifestMapping 保持。
-func ReadManifestMapping(path string) (map[string]any, error) {
-	return readManifestMapping(path)
-}
-
-// ManifestText manifest 文本值导出包装。
-// Python: manifest_text
-func ManifestText(value any) string {
-	return manifestText(value)
-}
-
-// NormalizeLocalized 本地化值归一导出包装。
-// Python: normalize_localized
-func NormalizeLocalized(value any) LocalizedText {
-	return normalizeLocalized(value)
-}
-
-// LocalizedTextOf 按语言取本地化文本导出包装。
-// Python: localized_text
-func LocalizedTextOf(value LocalizedText, language string) string {
-	return localizedText(value, language)
 }

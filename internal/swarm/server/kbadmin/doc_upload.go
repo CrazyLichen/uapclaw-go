@@ -54,11 +54,6 @@ type pendingUploadState struct {
 	meta     *DocUploadMeta
 }
 
-var pendingParseOverrides = struct {
-	sync.Mutex
-	m map[string]*pendingUploadState
-}{m: map[string]*pendingUploadState{}}
-
 // DocUploadMeta 上传元数据（WeKnora 上传确认目的地/标签指派对齐）。
 type DocUploadMeta struct {
 	// FolderPath 目标文档夹路径（空 = 库根）
@@ -158,3 +153,9 @@ func (s *DocService) DownloadChunk(path string, offset, limit int) ([]byte, bool
 	}
 	return buf[:n], int64(offset+n) >= fi.Size(), nil
 }
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var pendingParseOverrides = struct {
+	sync.Mutex
+	m map[string]*pendingUploadState
+}{m: map[string]*pendingUploadState{}}

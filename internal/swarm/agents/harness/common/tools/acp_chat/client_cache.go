@@ -38,12 +38,10 @@ type profileLock struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent 日志组件（工具层，对齐 tools 包先例；Python logging 模块名归属）。
 const logComponent = logger.ComponentAgentServer
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// clients profile → 客户端缓存。
 	// Python: _clients: dict[str, AcpStdioClient]
@@ -58,7 +56,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // LoadProfile 从 configBase 读取 acp_agents 映射并提取 profile 规格。
 // Python: _load_profile (tool.py L28-38)——get_config() 经注入 cfg 等价。
 // 导出给 10.4.6 acp-chat 冒烟入口复用。
@@ -115,8 +112,35 @@ func BuildClientSpec(spec map[string]any) (*ClientSpec, error) {
 	return &ClientSpec{Command: command, Args: args, Env: nil, Cwd: cwd}, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// NormalizeProfileSpecForCLI 按 Python acp/cli.py 的宽松语义归一化 profile 规格。
+// Python 两个入口对畸形 profile 的处理不同：
+//   - cli.py（命令行冒烟）：args 非 list → []；env 非 dict → None（静默放宽）
+//   - tool.py（acp_chat 工具）：args/env 类型不符 → 报错
+//
+// Go 两处共用 BuildClientSpec 的严格校验，故由 CLI 入口在调用前先做宽松归一，
+// 保证「命令行能跑的配置不会被更严格的 Go 校验拒掉」，工具侧严格语义不受影响。
+func NormalizeProfileSpecForCLI(spec map[string]any) map[string]any {
+	if spec == nil {
+		return nil
+	}
+	out := make(map[string]any, len(spec))
+	for k, v := range spec {
+		out[k] = v
+	}
+	if rawArgs, ok := out["args"]; ok && rawArgs != nil {
+		if _, isList := rawArgs.([]any); !isList {
+			delete(out, "args")
+		}
+	}
+	if rawEnv, ok := out["env"]; ok && rawEnv != nil {
+		if _, isMap := rawEnv.(map[string]any); !isMap {
+			delete(out, "env")
+		}
+	}
+	return out
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // acquireProfileLock 获取 profile 互斥锁（懒创建，对齐 _profile_lock）。
 // Python: _profile_lock (tool.py L22-25)
 func acquireProfileLock(profile string) *profileLock {
@@ -214,32 +238,4 @@ func strOfAcpChat(v any) string {
 		return s
 	}
 	return fmt.Sprintf("%v", v)
-}
-
-// NormalizeProfileSpecForCLI 按 Python acp/cli.py 的宽松语义归一化 profile 规格。
-// Python 两个入口对畸形 profile 的处理不同：
-//   - cli.py（命令行冒烟）：args 非 list → []；env 非 dict → None（静默放宽）
-//   - tool.py（acp_chat 工具）：args/env 类型不符 → 报错
-//
-// Go 两处共用 BuildClientSpec 的严格校验，故由 CLI 入口在调用前先做宽松归一，
-// 保证「命令行能跑的配置不会被更严格的 Go 校验拒掉」，工具侧严格语义不受影响。
-func NormalizeProfileSpecForCLI(spec map[string]any) map[string]any {
-	if spec == nil {
-		return nil
-	}
-	out := make(map[string]any, len(spec))
-	for k, v := range spec {
-		out[k] = v
-	}
-	if rawArgs, ok := out["args"]; ok && rawArgs != nil {
-		if _, isList := rawArgs.([]any); !isList {
-			delete(out, "args")
-		}
-	}
-	if rawEnv, ok := out["env"]; ok && rawEnv != nil {
-		if _, isMap := rawEnv.(map[string]any); !isMap {
-			delete(out, "env")
-		}
-	}
-	return out
 }

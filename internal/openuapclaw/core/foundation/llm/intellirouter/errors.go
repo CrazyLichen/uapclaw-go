@@ -9,38 +9,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// errorKind 错误种类标识，用于对齐 utils/exceptions.py 的类层级。
-// getStatusCode 按此链（MRO 顺序）查 ERROR_STATUS_MAP。
-type errorKind int
-
-// 错误种类枚举，排列与 utils/exceptions.py 类层级一一对应
-const (
-	kindIntelliRouterError       errorKind = iota // ← exceptions.py:30
-	kindRouterError                               // ← exceptions.py:52
-	kindNoDeploymentAvailable                     // ← exceptions.py:56
-	kindAllDeploymentsFailed                      // ← exceptions.py:65
-	kindStrategyError                             // ← exceptions.py:74
-	kindDeploymentError                           // ← exceptions.py:85
-	kindDeploymentInCooldown                      // ← exceptions.py:89
-	kindDeploymentFailed                          // ← exceptions.py:104
-	kindDeploymentTimeoutError                    // ← exceptions.py:116
-	kindDeploymentAuthError                       // ← exceptions.py:125
-	kindDeploymentRateLimitError                  // ← exceptions.py:134
-	kindDeploymentServerError                     // ← exceptions.py:146
-	kindDeploymentNetworkError                    // ← exceptions.py:155
-	kindCacheError                                // ← exceptions.py:170
-	kindCacheKeyNotFound                          // ← exceptions.py:174
-	kindCacheExpired                              // ← exceptions.py:183
-	kindHealthCheckError                          // ← exceptions.py:194
-	kindHealthCheckFailed                         // ← exceptions.py:198
-	kindHealthCheckTimeout                        // ← exceptions.py:207
-	kindConfigError                               // ← exceptions.py:218
-	kindInvalidDeploymentConfig                   // ← exceptions.py:222
-	kindMissingRequiredField                      // ← exceptions.py:231
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // IRBase 所有 intellirouter 错误的公共载体。← exceptions.py:30 IntelliRouterError
 //
 // Go 无异常继承：具体错误类型内嵌本结构并携带 kind 链（自身 → 基类），
@@ -125,8 +93,38 @@ type InvalidDeploymentConfig struct{ IRBase }
 // MissingRequiredField 缺少必需字段错误。← exceptions.py:231
 type MissingRequiredField struct{ IRBase }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// errorKind 错误种类标识，用于对齐 utils/exceptions.py 的类层级。
+// getStatusCode 按此链（MRO 顺序）查 ERROR_STATUS_MAP。
+type errorKind int
 
+// 错误种类枚举，排列与 utils/exceptions.py 类层级一一对应
+const (
+	kindIntelliRouterError       errorKind = iota // ← exceptions.py:30
+	kindRouterError                               // ← exceptions.py:52
+	kindNoDeploymentAvailable                     // ← exceptions.py:56
+	kindAllDeploymentsFailed                      // ← exceptions.py:65
+	kindStrategyError                             // ← exceptions.py:74
+	kindDeploymentError                           // ← exceptions.py:85
+	kindDeploymentInCooldown                      // ← exceptions.py:89
+	kindDeploymentFailed                          // ← exceptions.py:104
+	kindDeploymentTimeoutError                    // ← exceptions.py:116
+	kindDeploymentAuthError                       // ← exceptions.py:125
+	kindDeploymentRateLimitError                  // ← exceptions.py:134
+	kindDeploymentServerError                     // ← exceptions.py:146
+	kindDeploymentNetworkError                    // ← exceptions.py:155
+	kindCacheError                                // ← exceptions.py:170
+	kindCacheKeyNotFound                          // ← exceptions.py:174
+	kindCacheExpired                              // ← exceptions.py:183
+	kindHealthCheckError                          // ← exceptions.py:194
+	kindHealthCheckFailed                         // ← exceptions.py:198
+	kindHealthCheckTimeout                        // ← exceptions.py:207
+	kindConfigError                               // ← exceptions.py:218
+	kindInvalidDeploymentConfig                   // ← exceptions.py:222
+	kindMissingRequiredField                      // ← exceptions.py:231
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // errorStatusMap 异常类型到 HTTP 状态码映射。← exceptions.py:252 ERROR_STATUS_MAP
 var errorStatusMap = map[errorKind]int{
 	kindNoDeploymentAvailable:    503,
@@ -179,7 +177,6 @@ var kindNames = map[errorKind]string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewNoDeploymentAvailable 构造无可用部署错误。← exceptions.py:56-64
 func NewNoDeploymentAvailable(model, reason string) *NoDeploymentAvailable {
 	return &NoDeploymentAvailable{IRBase{
@@ -432,7 +429,6 @@ func ErrorTypeName(err error) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // asIRBase 从 error 链中提取 IRBase：先试提升方法 irBase()（内嵌载体），
 // 再直接断言 *IRBase，最后沿 Unwrap 链下探。
 func asIRBase(err error, target **IRBase) bool {

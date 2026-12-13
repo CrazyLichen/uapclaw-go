@@ -26,71 +26,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// WORKFLOW_CHAT_HISTORY 工作流聊天历史键（llm_comp.py:25 逐字保留）
-const WORKFLOW_CHAT_HISTORY = "workflow_chat_history"
-
-// 模板元素键名（llm_comp.py:26-34 逐字保留，Python 私有 → Go 非导出）
-const (
-	// roleKey 模板元素角色键
-	roleKey = "role"
-	// contentKey 模板元素内容键
-	contentKey = "content"
-	// spanKey 追踪 span 键
-	spanKey = "span"
-	// workflowDataKey 工作流数据键
-	workflowDataKey = "workflow_data"
-	// idKey id 键
-	idKey = "id"
-	// typeKey type 键
-	typeKey = "type"
-	// instructionNameKey 指令名键
-	instructionNameKey = "instruction_name"
-	// templateNameKey 模板名键
-	templateNameKey = "template_name"
-)
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// ROLE_MAP 角色中文映射（llm_comp.py:28 逐字保留）
-var ROLE_MAP = map[string]string{"user": "用户", "assistant": "助手", "system": "系统"}
-
-// RESPONSE_FORMAT_TO_PROMPT_MAP 响应格式到提示词指令的映射（llm_comp.py:49-58 一比一）
-var RESPONSE_FORMAT_TO_PROMPT_MAP = map[string]map[string]string{
-	"json":     {instructionNameKey: "jsonInstruction", templateNameKey: "llm_json_formatting"},
-	"markdown": {instructionNameKey: "markdownInstruction", templateNameKey: "llm_markdown_formatting"},
-}
-
-// responseFormatPattern 响应格式 type 正则（llm_comp.py:391 pattern）
-var responseFormatPattern = regexp.MustCompile(`^(text|markdown|json)$`)
-
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// MessageRole 模板消息角色（Python str Enum，值承载；llm_comp.py:37-40）
-type MessageRole string
-
-const (
-	// MessageRoleUser 用户角色
-	MessageRoleUser MessageRole = "user"
-	// MessageRoleAssistant 助手角色
-	MessageRoleAssistant MessageRole = "assistant"
-	// MessageRoleFunction 函数角色
-	MessageRoleFunction MessageRole = "function"
-)
-
-// WorkflowLLMResponseType 响应格式类型（llm_comp.py:43-46）
-type WorkflowLLMResponseType string
-
-const (
-	// ResponseTypeJSON JSON 格式
-	ResponseTypeJSON WorkflowLLMResponseType = "json"
-	// ResponseTypeMarkdown Markdown 格式
-	ResponseTypeMarkdown WorkflowLLMResponseType = "markdown"
-	// ResponseTypeText 纯文本
-	ResponseTypeText WorkflowLLMResponseType = "text"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // LLMCompConfig LLM 组件配置（Python dataclass LLMCompConfig :377-388 一比一）
 type LLMCompConfig struct {
 	// ModelID 预注册模型 ID（None ≙ nil，走 client/request config 直构）
@@ -163,8 +98,90 @@ type LLMComponent struct {
 	executable *LLMExecutable
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// MessageRole 模板消息角色（Python str Enum，值承载；llm_comp.py:37-40）
+type MessageRole string
 
+// WorkflowLLMResponseType 响应格式类型（llm_comp.py:43-46）
+type WorkflowLLMResponseType string
+
+// ──────────────────────────── 常量 ────────────────────────────
+// WORKFLOW_CHAT_HISTORY 工作流聊天历史键（llm_comp.py:25 逐字保留）
+const WORKFLOW_CHAT_HISTORY = "workflow_chat_history"
+
+// 模板元素键名（llm_comp.py:26-34 逐字保留，Python 私有 → Go 非导出）
+const (
+	// roleKey 模板元素角色键
+	roleKey = "role"
+	// contentKey 模板元素内容键
+	contentKey = "content"
+	// spanKey 追踪 span 键
+	spanKey = "span"
+	// workflowDataKey 工作流数据键
+	workflowDataKey = "workflow_data"
+	// idKey id 键
+	idKey = "id"
+	// typeKey type 键
+	typeKey = "type"
+	// instructionNameKey 指令名键
+	instructionNameKey = "instruction_name"
+	// templateNameKey 模板名键
+	templateNameKey = "template_name"
+)
+
+const (
+	// MessageRoleUser 用户角色
+	MessageRoleUser MessageRole = "user"
+	// MessageRoleAssistant 助手角色
+	MessageRoleAssistant MessageRole = "assistant"
+	// MessageRoleFunction 函数角色
+	MessageRoleFunction MessageRole = "function"
+)
+
+const (
+	// ResponseTypeJSON JSON 格式
+	ResponseTypeJSON WorkflowLLMResponseType = "json"
+	// ResponseTypeMarkdown Markdown 格式
+	ResponseTypeMarkdown WorkflowLLMResponseType = "markdown"
+	// ResponseTypeText 纯文本
+	ResponseTypeText WorkflowLLMResponseType = "text"
+)
+
+// defaultMarkdownInstruction 默认 markdown 格式指令（Python _DEFAULT_MARKDOWN_INSTRUCTION
+// :282-292 英文原文逐字复制，含 ${query} 占位符）
+const defaultMarkdownInstruction = "Please return the answer in markdown format.\n" +
+	"- For headings, use number signs (#).\n" +
+	"- For list items, start with dashes (-).\n" +
+	"- To emphasize text, wrap it with asterisks (*).\n" +
+	"- For code or commands, surround them with backticks (`).\n" +
+	"- For quoted text, use greater than signs (>).\n" +
+	"- For links, wrap the text in square brackets [], followed by the URL in parentheses ().\n" +
+	"- For images, use square brackets [] for the alt text, followed by the image URL in parentheses ().\n" +
+	"The question is: ${query}."
+
+// defaultJSONInstruction 默认 JSON 格式指令（Python _DEFAULT_JSON_INSTRUCTION :294-302 逐字复制）
+const defaultJSONInstruction = "Carefully consider the user's question to ensure your answer is logical and makes sense.\n" +
+	"- Make sure your explanation is concise and easy to understand, not verbose.\n" +
+	"- Strictly return the answer in valid JSON format only, and " +
+	"\"DO NOT ADD ANY COMMENTS BEFORE OR AFTER IT\" to ensure it could be formatted " +
+	"as a JSON instance that conforms to the JSON schema below.\n" +
+	"Here is the JSON schema: ${json_schema}.\n" +
+	"The question is: ${query}."
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ROLE_MAP 角色中文映射（llm_comp.py:28 逐字保留）
+var ROLE_MAP = map[string]string{"user": "用户", "assistant": "助手", "system": "系统"}
+
+// RESPONSE_FORMAT_TO_PROMPT_MAP 响应格式到提示词指令的映射（llm_comp.py:49-58 一比一）
+var RESPONSE_FORMAT_TO_PROMPT_MAP = map[string]map[string]string{
+	"json":     {instructionNameKey: "jsonInstruction", templateNameKey: "llm_json_formatting"},
+	"markdown": {instructionNameKey: "markdownInstruction", templateNameKey: "llm_markdown_formatting"},
+}
+
+// responseFormatPattern 响应格式 type 正则（llm_comp.py:391 pattern）
+var responseFormatPattern = regexp.MustCompile(`^(text|markdown|json)$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewLLMComponent 构造组件组合面（Python __init__ :794-797；
 // _executable=None 懒初始化 → ToExecutableFn 槽首调构造缓存，D-18-4）
 func NewLLMComponent(componentConfig *LLMCompConfig, opts ...func(*LLMComponent)) *LLMComponent {
@@ -242,7 +259,6 @@ func (e *LLMExecutable) getConfig() *LLMCompConfig { return e.cfg }
 func (e *LLMExecutable) getState() *LLMExecutableState { return e.state }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newLLMExecutableState 空状态构造（Python __init__ :404-405）
 func newLLMExecutableState() *LLMExecutableState {
 	return &LLMExecutableState{finalResult: map[string]any{}}
@@ -761,29 +777,6 @@ func requiredOf(fieldConfig map[string]any) bool {
 	}
 	return true
 }
-
-// ──────────────────────────── LLMPromptFormatter（llm_comp.py:280-373） ────────────────────────────
-
-// defaultMarkdownInstruction 默认 markdown 格式指令（Python _DEFAULT_MARKDOWN_INSTRUCTION
-// :282-292 英文原文逐字复制，含 ${query} 占位符）
-const defaultMarkdownInstruction = "Please return the answer in markdown format.\n" +
-	"- For headings, use number signs (#).\n" +
-	"- For list items, start with dashes (-).\n" +
-	"- To emphasize text, wrap it with asterisks (*).\n" +
-	"- For code or commands, surround them with backticks (`).\n" +
-	"- For quoted text, use greater than signs (>).\n" +
-	"- For links, wrap the text in square brackets [], followed by the URL in parentheses ().\n" +
-	"- For images, use square brackets [] for the alt text, followed by the image URL in parentheses ().\n" +
-	"The question is: ${query}."
-
-// defaultJSONInstruction 默认 JSON 格式指令（Python _DEFAULT_JSON_INSTRUCTION :294-302 逐字复制）
-const defaultJSONInstruction = "Carefully consider the user's question to ensure your answer is logical and makes sense.\n" +
-	"- Make sure your explanation is concise and easy to understand, not verbose.\n" +
-	"- Strictly return the answer in valid JSON format only, and " +
-	"\"DO NOT ADD ANY COMMENTS BEFORE OR AFTER IT\" to ensure it could be formatted " +
-	"as a JSON instance that conforms to the JSON schema below.\n" +
-	"Here is the JSON schema: ${json_schema}.\n" +
-	"The question is: ${query}."
 
 // findLastUserIndex 最后一条 user 消息下标（Python _find_last_user_index :327-331 一比一：
 // 倒序遍历 role=="user"；无则 -1 ≙ Python None）

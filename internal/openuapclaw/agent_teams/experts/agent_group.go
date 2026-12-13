@@ -31,21 +31,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// ExpertsLogComponent experts 组件日志。
-const ExpertsLogComponent = logger.ComponentAgentServer
-
-// LeaderMember 每个 AgentGroup 必含的花名册名；永不可作 teammate spawn。
-// Python: LEADER_MEMBER (agent_group.py:57)
-const LeaderMember = "leader"
-
-// rosterNamePattern 花名册名即预定义团队成员名（路由键与路径段）。与
-// spawn_teammate 的 ^[a-z][a-z0-9-]*$ 不同，它还允许 _：Hub 发布包使用
-// narrative_designer 这类名，其提示词按名引用成员。
-// Python: _ROSTER_NAME_PATTERN (agent_group.py:62)
-var rosterNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // LoadedAgentGroupPackage 一次校验通过的 AgentGroup 加载，单次调用链内可复用。
 // Python: LoadedAgentGroupPackage (agent_group.py:69-90)
 type LoadedAgentGroupPackage struct {
@@ -140,8 +125,22 @@ func (c *AgentGroupCard) Member(name string) *AgentGroupMemberCard {
 	return nil
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// ExpertsLogComponent experts 组件日志。
+const ExpertsLogComponent = logger.ComponentAgentServer
 
+// LeaderMember 每个 AgentGroup 必含的花名册名；永不可作 teammate spawn。
+// Python: LEADER_MEMBER (agent_group.py:57)
+const LeaderMember = "leader"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// rosterNamePattern 花名册名即预定义团队成员名（路由键与路径段）。与
+// spawn_teammate 的 ^[a-z][a-z0-9-]*$ 不同，它还允许 _：Hub 发布包使用
+// narrative_designer 这类名，其提示词按名引用成员。
+// Python: _ROSTER_NAME_PATTERN (agent_group.py:62)
+var rosterNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // GroupCapabilities 用显式执行能力，否则取稳定的包 tag 身份。
 // dict 项取 id/zh/en；保序去重。
 // Python: group_capabilities (agent_group.py:66-81)
@@ -303,7 +302,6 @@ func LoadAgentGroupPackageBundle(path string) (*LoadedAgentGroupPackage, error) 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // groupCard 组装卡片（load_agent_group_card 的装配半区）。
 // Python: _group_card (agent_group.py:181-204)
 func groupCard(root string, manifest map[string]any, names []string, memberCards []resources.AgentTemplateCard) *AgentGroupCard {
@@ -650,8 +648,6 @@ func loadMemberTemplate(packageDir string, agentName string) (hschema.AgentTempl
 	}
 	return template, nil
 }
-
-// ──────────────────────────── 通用小助手 ────────────────────────────
 
 // expandUser ~ 展开（Python Path.expanduser）。
 func expandUser(path string) string {

@@ -17,32 +17,6 @@ import (
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
-const logComponentConfirm = logger.ComponentAgentCore
-
-// 判定途径（日志审计字段）
-const (
-	viaReserved = "reserved_word"
-	viaLLM      = "llm_classify"
-	viaFallback = "fallback"
-)
-
-// ViaLLM 分类途径审计值（llm_classify——真模型集成用例断言用）
-func ViaLLM() string { return viaLLM }
-
-// 保留字（工单关单/重开回调映射；runner 侧 answers["confirm"] → 本值域）
-const (
-	ReservedResolved   = "resolved"
-	ReservedUnresolved = "unresolved"
-)
-
-// 低置信兜底阈值与分类超时（diagnosis_workflow.yaml confirm 域段可配，默认保守值）
-const (
-	lowConfidenceThreshold = 0.6
-	classifyTimeout        = 10 * time.Second
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // IntentClassifier LLM 三态分类客户端（装配侧从 config.yaml models 段构造注入；
 // nil = 未配置 → 恒走兜底。模型配置边界：不进 diagnosis_workflow.yaml，spec 31.7 §6；
 // 真实模型端点包装 ⤴️31.12 真模型批——本批交付接口与 httptest 边界）。
@@ -53,11 +27,6 @@ type IntentClassifier struct {
 	// 客户端；非空时优先于 endpoint——对齐 GuidanceRuntime 的 invoke 缝惯例）
 	invoke func(ctx context.Context, prompt string) (string, error)
 }
-
-// classifyPrompt confirm 应答三态分类提示词（31.6b 迁 diagnosis/prompts 模板包
-// classify_zh.md——workspace 覆盖目录同名替换，embed 兜底；业界分类最佳实践：
-// 角色 + 互斥标签定义 + few-shot + 严格 JSON 输出 + 低置信策略）。
-var classifyPrompt = diagprompts.MustLoad("classify_zh.md")
 
 // classifyRequest / classifyResponse 结构化 schema（spec 31.7 §6 三态）
 type classifyRequest struct {
@@ -73,7 +42,37 @@ type classifyResponse struct {
 	Supplement string `json:"supplement,omitempty"`
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentConfirm = logger.ComponentAgentCore
+
+// 判定途径（日志审计字段）
+const (
+	viaReserved = "reserved_word"
+	viaLLM      = "llm_classify"
+	viaFallback = "fallback"
+)
+
+// 保留字（工单关单/重开回调映射；runner 侧 answers["confirm"] → 本值域）
+const (
+	ReservedResolved   = "resolved"
+	ReservedUnresolved = "unresolved"
+)
+
+// 低置信兜底阈值与分类超时（diagnosis_workflow.yaml confirm 域段可配，默认保守值）
+const (
+	lowConfidenceThreshold = 0.6
+	classifyTimeout        = 10 * time.Second
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// classifyPrompt confirm 应答三态分类提示词（31.6b 迁 diagnosis/prompts 模板包
+// classify_zh.md——workspace 覆盖目录同名替换，embed 兜底；业界分类最佳实践：
+// 角色 + 互斥标签定义 + few-shot + 严格 JSON 输出 + 低置信策略）。
+var classifyPrompt = diagprompts.MustLoad("classify_zh.md")
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// ViaLLM 分类途径审计值（llm_classify——真模型集成用例断言用）
+func ViaLLM() string { return viaLLM }
 
 // ClassifyUserInput 三层判定入口（顺序固定：①保留字 ②LLM ③兜底）。
 // 返回 (判定, 途径, 补充信息)；supplement 仅 LLM 途径携带（保留字/兜底为空串），
@@ -94,8 +93,6 @@ func ClassifyUserInput(ctx context.Context, cls *IntentClassifier, text string) 
 	}
 	return diagstate.ConfirmUnresolvedSupplement, viaFallback, ""
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // NewIntentClassifierFromEndpoint 外部分类服务构造（HTTP endpoint 形态；测试
 // httptest 边界注入——规则 3.3 允许的外部协议端 mock）。
@@ -178,6 +175,7 @@ func (c *IntentClassifier) classify(ctx context.Context, text string) (diagstate
 	return parseClassifyWithSupplement(raw)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // parseClassify 分类结果解析（兼容旧签名——单参形态委托三值解析）
 func parseClassify(raw string) (diagstate.ConfirmAnswerKind, error) {
 	kind, _, err := parseClassifyWithSupplement(raw)

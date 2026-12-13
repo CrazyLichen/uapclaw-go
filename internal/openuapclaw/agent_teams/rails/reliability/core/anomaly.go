@@ -1,6 +1,3 @@
-// Package core 团队可靠性数据层：异常模型。
-//
-// 对应 Python：openjiuwen/agent_teams/reliability/anomaly.py
 package core
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -27,12 +24,17 @@ type Anomaly struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // Severity 异常严重度，从低到高。
 //
 // Python: anomaly.py Severity(str, Enum)。
 type Severity string
 
+// AnomalyKind detector 识别出的不健康行为类别。
+//
+// Python: anomaly.py AnomalyKind(str, Enum)，10 成员全量映射。
+type AnomalyKind string
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 严重度四档取值。
 const (
 	// SeverityLow 低（质量提示类）
@@ -44,11 +46,6 @@ const (
 	// SeverityCritical 严重（本地纠偏 + 上报用户）
 	SeverityCritical Severity = "critical"
 )
-
-// AnomalyKind detector 识别出的不健康行为类别。
-//
-// Python: anomaly.py AnomalyKind(str, Enum)，10 成员全量映射。
-type AnomalyKind string
 
 // 异常类别取值。
 const (
@@ -75,7 +72,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // severityOrder 严重度从低到高的秩序表。
 //
 // Python: anomaly.py _SEVERITY_ORDER 元组；rank 由下标给出（D-g4：property → 方法）。

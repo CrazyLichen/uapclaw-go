@@ -54,7 +54,6 @@ type EvolutionStore struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// evolutionFilename 演进数据文件名
 	// Python: _EVOLUTION_FILENAME = "evolutions.json"
@@ -70,7 +69,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // 编译期断言：EvolutionStore 必须满足 EvolutionStoreReader 接口
 // _ 编译时验证 EvolutionStore 满足 EvolutionStoreReader 接口
 var _ EvolutionStoreReader = (*EvolutionStore)(nil)
@@ -82,7 +80,6 @@ var evolutionIndexPattern = regexp.MustCompile(
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewEvolutionStore 创建 EvolutionStore 实例。
 // dirs 为技能基础目录列表（至少一个），单个目录也用切片传入。
 // sysOperation 通过 SetSysOperation 方法注入，对齐 Python 属性赋值模式。
@@ -764,6 +761,18 @@ func (s *EvolutionStore) getSkillLock(name string) *sync.RWMutex {
 	return l
 }
 
+// NormalizeSubjectKind subject kind 归一。
+// Python: _normalize_subject_kind（evolution_store.py:313-316）——Python 经
+// 惰性 import 委托 draft_schema（避免包环），Go 内联同一映射（team-skill→swarm-skill）。
+func NormalizeSubjectKind(subjectKind string) string {
+	normalized := strings.TrimSpace(subjectKind)
+	if normalized == "team-skill" {
+		return "swarm-skill"
+	}
+	return normalized
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // normalizeBaseDirsFromList 从 []string 规范化基础目录列表。
 // Python: EvolutionStore._normalize_base_dirs(skills_base_dir: List[str])
 func normalizeBaseDirsFromList(baseDirs []string) []string {
@@ -917,15 +926,4 @@ func (s *EvolutionStore) readSkillDirSubjectKind(ctx context.Context, skillDir s
 		rawKind = "skill"
 	}
 	return NormalizeSubjectKind(rawKind)
-}
-
-// NormalizeSubjectKind subject kind 归一。
-// Python: _normalize_subject_kind（evolution_store.py:313-316）——Python 经
-// 惰性 import 委托 draft_schema（避免包环），Go 内联同一映射（team-skill→swarm-skill）。
-func NormalizeSubjectKind(subjectKind string) string {
-	normalized := strings.TrimSpace(subjectKind)
-	if normalized == "team-skill" {
-		return "swarm-skill"
-	}
-	return normalized
 }

@@ -17,7 +17,6 @@ var FixedCorpusCategories = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ValidStateMaintenanceReceipt 状态维护小票校验
 // （topic_product.py:3459-3530 _valid_state_maintenance_receipt）。
 func ValidStateMaintenanceReceipt(receipt any, profileSemanticVersion,
@@ -256,13 +255,6 @@ func ValidEvidence(card map[string]any) bool {
 		pyStr(bundle["source_kind"]) == "stable"
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// fmtSprintD 带格式的小票 ID 构造。
-func fmtSprintD(format string, args ...any) string {
-	return fmt.Sprintf(format, args...)
-}
-
 // ValidCorpusHostReceipt 固定语料宿主小票校验（:3541-3563）。
 func ValidCorpusHostReceipt(card map[string]any) bool {
 	bundle, isMap := card["evidence_bundle"].(map[string]any)
@@ -294,4 +286,10 @@ func ValidCorpusHostReceipt(card map[string]any) bool {
 		pyStr(receipt["document_revision_id"]) == pyStr(bundle["document_revision_id"]) &&
 		pyStr(bundle["source_url"]) == "corpus://"+pyStr(receipt["corpus_version"])+
 			"/"+pyStr(receipt["starter_id"])
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// fmtSprintD 带格式的小票 ID 构造。
+func fmtSprintD(format string, args ...any) string {
+	return fmt.Sprintf(format, args...)
 }

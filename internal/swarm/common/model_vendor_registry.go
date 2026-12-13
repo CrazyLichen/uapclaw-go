@@ -10,28 +10,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// PlanKind 模型选择的套餐类别。
-// Python: model_vendor_registry.py:63 PlanKind。
-type PlanKind string
-
-const (
-	// PlanKindTokenPlan 预付费套餐/资源包/订阅
-	PlanKindTokenPlan PlanKind = "token_plan"
-	// PlanKindCodingPlan 编码场景
-	PlanKindCodingPlan PlanKind = "coding_plan"
-	// PlanKindCustomAPI 通用 Token（按量计费）
-	PlanKindCustomAPI PlanKind = "custom_api"
-)
-
-// AnthropicClientProvider core 的 ProviderType.Anthropic 枚举值。
-// Python: model_vendor_registry.py:101 ANTHROPIC_CLIENT_PROVIDER。
-// 前端选 "Anthropic 格式" 时落库 client_provider 用该值（core 实例化
-// AnthropicModelClient 走 /v1/messages）。Anthropic 格式可用的充要条件：
-// 该预设的 anthropic_base 非空。
-const AnthropicClientProvider = "Anthropic"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // VendorPreset 单个 (厂商, 套餐) 预设条目。
 // Python: model_vendor_registry.py:71 VendorPreset。
 // 选中即自动填充；用户只需填 api_key（可选从 model_options 选型或经
@@ -69,8 +47,29 @@ type VendorPreset struct {
 	GenerationOnly bool
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// PlanKind 模型选择的套餐类别。
+// Python: model_vendor_registry.py:63 PlanKind。
+type PlanKind string
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// PlanKindTokenPlan 预付费套餐/资源包/订阅
+	PlanKindTokenPlan PlanKind = "token_plan"
+	// PlanKindCodingPlan 编码场景
+	PlanKindCodingPlan PlanKind = "coding_plan"
+	// PlanKindCustomAPI 通用 Token（按量计费）
+	PlanKindCustomAPI PlanKind = "custom_api"
+)
+
+// AnthropicClientProvider core 的 ProviderType.Anthropic 枚举值。
+// Python: model_vendor_registry.py:101 ANTHROPIC_CLIENT_PROVIDER。
+// 前端选 "Anthropic 格式" 时落库 client_provider 用该值（core 实例化
+// AnthropicModelClient 走 /v1/messages）。Anthropic 格式可用的充要条件：
+// 该预设的 anthropic_base 非空。
+const AnthropicClientProvider = "Anthropic"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // presets 预设总表，逐条照抄 Python :112-521（含 xlsx 勘误注释）。
 var presets = []*VendorPreset{
 	// ── Token Plan ──────────────────────────────────────────────────────────
@@ -392,7 +391,6 @@ var byVendor = func() map[string]*VendorPreset {
 }()
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // GetPresetsByPlan 给定套餐桶下的全部厂商条目（UI tab 渲染用）。
 // Python: model_vendor_registry.py:529 get_presets_by_plan。
 func GetPresetsByPlan(plan PlanKind) []*VendorPreset {
@@ -420,40 +418,6 @@ func GetAllPresets() []*VendorPreset {
 	out := make([]*VendorPreset, len(presets))
 	copy(out, presets)
 	return out
-}
-
-// reasoningCapabilities 逐模型查询思考能力。
-// Python: model_vendor_registry.py:545 _reasoning_capabilities。
-// 逐模型隔离：能力查询是静态表 lookup，正常不会抛，但 vendors.list 是
-// 前端配置页入口 RPC，不能因单个模型异常导致整个厂商列表挂掉。失败时
-// 跳过该模型，前端回落 reasoning_rules / model_fallbacks。
-// Python 的 to_dict 由 Go 侧 capabilityMap 等价承载（options/recommended 两键）。
-func reasoningCapabilities(preset *VendorPreset) map[string]map[string]map[string]any {
-	capabilities := map[string]map[string]map[string]any{}
-	for _, model := range preset.ModelOptions {
-		protocols := map[string]map[string]any{}
-		cap := reasoning.GetReasoningCapability(preset.ClientProvider, model, "openai", preset.APIBase, preset.EndpointProfile)
-		protocols["openai"] = capabilityMap(cap)
-		if preset.AnthropicBase != "" {
-			capAnthropic := reasoning.GetReasoningCapability(AnthropicClientProvider, model, "anthropic", preset.AnthropicBase, "")
-			protocols["anthropic"] = capabilityMap(capAnthropic)
-		}
-		capabilities[model] = protocols
-	}
-	return capabilities
-}
-
-// capabilityMap ReasoningCapability → Python to_dict 等价 map。
-func capabilityMap(c reasoning.ReasoningCapability) map[string]any {
-	options := c.Options
-	if options == nil {
-		options = []string{}
-	}
-	var recommended any
-	if c.Recommended != nil {
-		recommended = *c.Recommended
-	}
-	return map[string]any{"options": options, "recommended": recommended}
 }
 
 // ToFrontendPayload vendors.list RPC 的分组载荷（plan → 厂商卡片列表）。
@@ -500,4 +464,39 @@ func ToFrontendPayload() map[string]any {
 		out[string(plan)] = cards
 	}
 	return out
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// reasoningCapabilities 逐模型查询思考能力。
+// Python: model_vendor_registry.py:545 _reasoning_capabilities。
+// 逐模型隔离：能力查询是静态表 lookup，正常不会抛，但 vendors.list 是
+// 前端配置页入口 RPC，不能因单个模型异常导致整个厂商列表挂掉。失败时
+// 跳过该模型，前端回落 reasoning_rules / model_fallbacks。
+// Python 的 to_dict 由 Go 侧 capabilityMap 等价承载（options/recommended 两键）。
+func reasoningCapabilities(preset *VendorPreset) map[string]map[string]map[string]any {
+	capabilities := map[string]map[string]map[string]any{}
+	for _, model := range preset.ModelOptions {
+		protocols := map[string]map[string]any{}
+		cap := reasoning.GetReasoningCapability(preset.ClientProvider, model, "openai", preset.APIBase, preset.EndpointProfile)
+		protocols["openai"] = capabilityMap(cap)
+		if preset.AnthropicBase != "" {
+			capAnthropic := reasoning.GetReasoningCapability(AnthropicClientProvider, model, "anthropic", preset.AnthropicBase, "")
+			protocols["anthropic"] = capabilityMap(capAnthropic)
+		}
+		capabilities[model] = protocols
+	}
+	return capabilities
+}
+
+// capabilityMap ReasoningCapability → Python to_dict 等价 map。
+func capabilityMap(c reasoning.ReasoningCapability) map[string]any {
+	options := c.Options
+	if options == nil {
+		options = []string{}
+	}
+	var recommended any
+	if c.Recommended != nil {
+		recommended = *c.Recommended
+	}
+	return map[string]any{"options": options, "recommended": recommended}
 }

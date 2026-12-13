@@ -10,6 +10,9 @@ import (
 	"sync"
 )
 
+var _ = json.Marshal
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // InvokeV6ArkEvidenceSelector 把 Ark 目录条目选择映射到宿主的精确偏移契约
 // （topic_pipeline.py:1807-1873；分支顺序逐条对应）。
 func InvokeV6ArkEvidenceSelector(ctx context.Context, invokeStage *ArkStageInvoker,
@@ -80,20 +83,6 @@ func InvokeV6ArkEvidenceSelector(ctx context.Context, invokeStage *ArkStageInvok
 		"candidate_id": root["candidate_id"],
 		"spans":        spans,
 	}, nil
-}
-
-// canonicalDiversityPair 无序对规范形态（topic_pipeline.py:2282-2297）。
-func canonicalDiversityPair(left, right any) ([2]string, error) {
-	leftID, leftIsString := left.(string)
-	rightID, rightIsString := right.(string)
-	if !leftIsString || leftID == "" || !rightIsString || rightID == "" || leftID == rightID {
-		return [2]string{}, &TerminalGenerationRejection{
-			Reason: "diversity_api_batch_pair_membership_invalid"}
-	}
-	if leftID < rightID {
-		return [2]string{leftID, rightID}, nil
-	}
-	return [2]string{rightID, leftID}, nil
 }
 
 // ValidateDiversityAPIBatch 校验一次多样性批响应
@@ -342,4 +331,17 @@ func ProviderValidationOutcome(response any) string {
 	return "validated"
 }
 
-var _ = json.Marshal
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// canonicalDiversityPair 无序对规范形态（topic_pipeline.py:2282-2297）。
+func canonicalDiversityPair(left, right any) ([2]string, error) {
+	leftID, leftIsString := left.(string)
+	rightID, rightIsString := right.(string)
+	if !leftIsString || leftID == "" || !rightIsString || rightID == "" || leftID == rightID {
+		return [2]string{}, &TerminalGenerationRejection{
+			Reason: "diversity_api_batch_pair_membership_invalid"}
+	}
+	if leftID < rightID {
+		return [2]string{leftID, rightID}, nil
+	}
+	return [2]string{rightID, leftID}, nil
+}

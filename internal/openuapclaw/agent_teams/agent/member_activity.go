@@ -12,21 +12,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// IdleSignal 一次状态观测对 team-idle 标记计时器欠下什么。
-// Python: IdleSignal（member_activity.py L37-52）
-type IdleSignal int
-
-const (
-	// IdleSignalNone 没有东西在动，但此前也静止——不重新武装标记。
-	IdleSignalNone IdleSignal = iota
-	// IdleSignalCancel 有东西在动：撤销任何 pending 的 idle 标记。
-	IdleSignalCancel
-	// IdleSignalSchedule 每个成员都静止且此前有过活动：恰好一次，武装标记。
-	IdleSignalSchedule
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MemberActivityRegistry leader 内存持有的成员状态名册。
 // Python: MemberActivityRegistry（member_activity.py L74-150）
 type MemberActivityRegistry struct {
@@ -44,8 +29,21 @@ type MemberActivityRegistry struct {
 	armed bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// IdleSignal 一次状态观测对 team-idle 标记计时器欠下什么。
+// Python: IdleSignal（member_activity.py L37-52）
+type IdleSignal int
 
+const (
+	// IdleSignalNone 没有东西在动，但此前也静止——不重新武装标记。
+	IdleSignalNone IdleSignal = iota
+	// IdleSignalCancel 有东西在动：撤销任何 pending 的 idle 标记。
+	IdleSignalCancel
+	// IdleSignalSchedule 每个成员都静止且此前有过活动：恰好一次，武装标记。
+	IdleSignalSchedule
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewMemberActivityRegistry 构造名册，仅含拥有者成员（UNSTARTED）。
 // Python: __init__（member_activity.py L81-91）
 func NewMemberActivityRegistry(selfMemberName string) *MemberActivityRegistry {

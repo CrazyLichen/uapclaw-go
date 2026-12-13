@@ -32,133 +32,12 @@ const (
 	agentTemplatePackageType = "agent_template"
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// FindAgentTemplateManifest 定位 load_agent_template 用的 manifest.json。
-// Python: extension_loader.py:165-180 find_agent_template_manifest
-//
-// 只接受 manifest.json，无 YAML 回退。调用方传该文件本身或包含它的目录。
-func FindAgentTemplateManifest(path string) (string, error) {
-	expanded, err := expandUserPath(path)
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Stat(expanded)
-	if err != nil {
-		return "", err
-	}
-	if info.IsDir() {
-		candidate := filepath.Join(expanded, packageManifestName)
-		fileInfo, statErr := os.Stat(candidate)
-		if statErr != nil || fileInfo.IsDir() {
-			return "", fmt.Errorf("%s not found: %s", packageManifestName, expanded)
-		}
-		return filepath.Abs(candidate)
-	}
-	if filepath.Base(expanded) != packageManifestName {
-		return "", fmt.Errorf("%s not found: %s", packageManifestName, expanded)
-	}
-	return filepath.Abs(expanded)
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// expandUserPath 展开前导 ~（对应 Python 的 Path.expanduser()）。
-func expandUserPath(path string) (string, error) {
-	if !strings.HasPrefix(path, "~") {
-		return path, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	if path == "~" {
-		return home, nil
-	}
-	if strings.HasPrefix(path, "~/") {
-		return filepath.Join(home, path[2:]), nil
-	}
-	return path, nil
-}
-
-// ──────────────────────────── 15.15 manifest 定位（extension_loader.py:104-180）────────────────────────────
-
 // manifestName 常量集。Python: extension_loader.py:46-48
 const (
 	// manifestNames legacy YAML 三形态查找序。
 	// Python: _MANIFEST_NAMES = ("harness_config.yaml", "expert_harness.yaml", "harness.yaml")
 	manifestNames = "harness_config.yaml,expert_harness.yaml,harness.yaml"
 )
-
-// findLegacyYamlManifest 定位 legacy harness_config.yaml / expert_harness.yaml / harness.yaml。
-// Python: extension_loader.py:104-123 _find_legacy_yaml_manifest
-//
-// find_plugin_manifest 的 YAML 回退内部助手；不属于公开 loader 表面
-// （没有独立的 legacy-only 入口点）。
-func findLegacyYamlManifest(path string) (string, error) {
-	requestedPath, err := expandUserPath(path)
-	if err != nil {
-		return "", err
-	}
-	info, statErr := os.Stat(requestedPath)
-	if statErr == nil && info.IsDir() {
-		for _, manifestName := range manifestNameList() {
-			manifest := filepath.Join(requestedPath, manifestName)
-			if fileInfo, fileErr := os.Stat(manifest); fileErr == nil && !fileInfo.IsDir() {
-				return filepath.Abs(manifest)
-			}
-		}
-		return "", fmt.Errorf("%s not found: %s", strings.Join(manifestNameList(), " or "), requestedPath)
-	}
-
-	manifest := requestedPath
-	if !containsString(manifestNameList(), filepath.Base(manifest)) {
-		return "", fmt.Errorf("%s not found: %s", strings.Join(manifestNameList(), " or "), manifest)
-	}
-	if _, statErr := os.Stat(manifest); statErr != nil {
-		return "", fmt.Errorf("%s not found: %s", strings.Join(manifestNameList(), " or "), manifest)
-	}
-	return filepath.Abs(manifest)
-}
-
-// FindPluginManifest 定位 load_plugin(path) 用的 manifest。
-// Python: extension_loader.py:140-162 find_plugin_manifest
-//
-// 显式文件按原样解析（不做兄弟目录搜索）。目录先查 manifest.json；
-// 一旦存在即使用，无视其 package_type（类型拒绝交给 LoadPluginPackage——
-// manifest.json 存在时不再尝试 legacy YAML 回退）。仅当 manifest.json
-// 缺席时才做 legacy harness_config.yaml / expert_harness.yaml / harness.yaml 探测。
-func FindPluginManifest(path string) (string, error) {
-	requestedPath, err := expandUserPath(path)
-	if err != nil {
-		return "", err
-	}
-	info, statErr := os.Stat(requestedPath)
-	if statErr == nil && info.IsDir() {
-		manifestJSON := filepath.Join(requestedPath, packageManifestName)
-		if fileInfo, fileErr := os.Stat(manifestJSON); fileErr == nil && !fileInfo.IsDir() {
-			return filepath.Abs(manifestJSON)
-		}
-		return findLegacyYamlManifest(requestedPath)
-	}
-
-	if filepath.Base(requestedPath) == packageManifestName {
-		if info, statErr := os.Stat(requestedPath); statErr != nil || info.IsDir() {
-			return "", fmt.Errorf("Plugin manifest not found: %s", requestedPath)
-		}
-		return filepath.Abs(requestedPath)
-	}
-	return findLegacyYamlManifest(requestedPath)
-}
-
-// manifestNameList 返回 legacy 三形态切片。
-func manifestNameList() []string {
-	return []string{"harness_config.yaml", "expert_harness.yaml", "harness.yaml"}
-}
-
-// containsString 复用 resources.go 的同名助手（语义一致）。
-
-// ──────────────────────────── 15.15 常量（extension_loader.py:30-101）────────────────────────────
 
 const (
 	// subagentManifestName 子模板清单文件名。Python: _SUBAGENT_MANIFEST_NAME
@@ -167,6 +46,7 @@ const (
 	mcpDirManifestNames = "mcp.json,mcps.json,mcps.yaml"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // legacyPackageManifestNames 需要 sidecar 聚合 + 归一化的 legacy YAML 包清单。
 // Python: _LEGACY_PACKAGE_MANIFEST_NAMES :52（优先级 harness_config.yaml 先于 harness.yaml）
 var legacyPackageManifestNames = []string{"harness_config.yaml", "harness.yaml"}
@@ -209,7 +89,63 @@ var legacyToolToRail = map[string]string{
 	"code": "core.sys_operation", "core.code": "core.sys_operation",
 }
 
-// ──────────────────────────── 15.15 导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// FindAgentTemplateManifest 定位 load_agent_template 用的 manifest.json。
+// Python: extension_loader.py:165-180 find_agent_template_manifest
+//
+// 只接受 manifest.json，无 YAML 回退。调用方传该文件本身或包含它的目录。
+func FindAgentTemplateManifest(path string) (string, error) {
+	expanded, err := expandUserPath(path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(expanded)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		candidate := filepath.Join(expanded, packageManifestName)
+		fileInfo, statErr := os.Stat(candidate)
+		if statErr != nil || fileInfo.IsDir() {
+			return "", fmt.Errorf("%s not found: %s", packageManifestName, expanded)
+		}
+		return filepath.Abs(candidate)
+	}
+	if filepath.Base(expanded) != packageManifestName {
+		return "", fmt.Errorf("%s not found: %s", packageManifestName, expanded)
+	}
+	return filepath.Abs(expanded)
+}
+
+// FindPluginManifest 定位 load_plugin(path) 用的 manifest。
+// Python: extension_loader.py:140-162 find_plugin_manifest
+//
+// 显式文件按原样解析（不做兄弟目录搜索）。目录先查 manifest.json；
+// 一旦存在即使用，无视其 package_type（类型拒绝交给 LoadPluginPackage——
+// manifest.json 存在时不再尝试 legacy YAML 回退）。仅当 manifest.json
+// 缺席时才做 legacy harness_config.yaml / expert_harness.yaml / harness.yaml 探测。
+func FindPluginManifest(path string) (string, error) {
+	requestedPath, err := expandUserPath(path)
+	if err != nil {
+		return "", err
+	}
+	info, statErr := os.Stat(requestedPath)
+	if statErr == nil && info.IsDir() {
+		manifestJSON := filepath.Join(requestedPath, packageManifestName)
+		if fileInfo, fileErr := os.Stat(manifestJSON); fileErr == nil && !fileInfo.IsDir() {
+			return filepath.Abs(manifestJSON)
+		}
+		return findLegacyYamlManifest(requestedPath)
+	}
+
+	if filepath.Base(requestedPath) == packageManifestName {
+		if info, statErr := os.Stat(requestedPath); statErr != nil || info.IsDir() {
+			return "", fmt.Errorf("Plugin manifest not found: %s", requestedPath)
+		}
+		return filepath.Abs(requestedPath)
+	}
+	return findLegacyYamlManifest(requestedPath)
+}
 
 // LoadPluginPackage 把 Plugin manifest.json 或 legacy YAML manifest 解析成 PluginSpec。
 // Python: extension_loader.py:183-193 load_plugin_package
@@ -238,6 +174,270 @@ func LoadPluginPackage(manifestPath string) (hschema.PluginSpec, error) {
 func NormalizePackageMcps(mcps any, packageDir string) []hschema.McpServerSpec {
 	entries := normalizeMcps(mcps, packageDir)
 	return entries
+}
+
+// LoadAgentTemplatePackage 把 package_type=agent_template 的 manifest.json 解析成 AgentTemplateSpec。
+// Python: extension_loader.py:196-245 load_agent_template_package（15.5 桩替换为全量实现）
+func LoadAgentTemplatePackage(manifestPath string) (hschema.AgentTemplateSpec, error) {
+	expanded, err := expandUserPath(manifestPath)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	manifest, err := filepath.Abs(expanded)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	// Python: if manifest.name != _PACKAGE_MANIFEST_NAME（:200）
+	if filepath.Base(manifest) != packageManifestName {
+		return hschema.AgentTemplateSpec{}, fmt.Errorf(
+			"AgentTemplate manifest must be named %q: %s", packageManifestName, manifest)
+	}
+	packageRoot := filepath.Dir(manifest)
+	payload, err := readJSONMapping(manifest)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	// Python: if payload.get("package_type") != "agent_template"（:204）
+	if pt, _ := payload["package_type"].(string); pt != agentTemplatePackageType {
+		return hschema.AgentTemplateSpec{}, fmt.Errorf(
+			"%s declares package_type=%v, expected 'agent_template'", manifest, payload["package_type"])
+	}
+
+	templateName, _ := payload["name"].(string)
+	if templateName == "" || strings.TrimSpace(templateName) == "" {
+		return hschema.AgentTemplateSpec{}, fmt.Errorf(
+			"AgentTemplate manifest %s is missing required non-empty 'name'", manifest)
+	}
+	description, _ := payload["description"].(string)
+	if description == "" || strings.TrimSpace(description) == "" {
+		return hschema.AgentTemplateSpec{}, fmt.Errorf(
+			"AgentTemplate manifest %s is missing required non-empty 'description'", manifest)
+	}
+
+	baseDir := filepath.Dir(manifest)
+	// Python: subagents 列表推导（:217-225）
+	subagents := []hschema.AgentTemplateSpec{}
+	for _, item := range asList(payload["subagents"]) {
+		itemMap, ok := item.(map[string]any)
+		if !ok {
+			return hschema.AgentTemplateSpec{}, fmt.Errorf("subagents entry must be a mapping: %v", item)
+		}
+		subDir, _ := itemMap["dir"].(string)
+		resolved, err := resolveNewManifestPath(subDir, baseDir, packageRoot, true)
+		if err != nil {
+			return hschema.AgentTemplateSpec{}, err
+		}
+		sub, err := loadAgentSubtemplate(resolved, packageRoot)
+		if err != nil {
+			return hschema.AgentTemplateSpec{}, err
+		}
+		subagents = append(subagents, sub)
+	}
+
+	model, err := buildModelSpec(payload["model"], baseDir, packageRoot)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	runtime, err := buildRuntimeSpec(payload["runtime"], baseDir, packageRoot)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	promptSections, err := buildPersonaPromptSections(payload["persona"], baseDir, packageRoot)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	tools, err := buildToolSpecs(payload["tools"], baseDir, packageRoot)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	mcps, err := buildMcpSpecs(payload["mcps"], baseDir, packageRoot)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	rails, err := buildRailSpecs(payload["rails"], baseDir, packageRoot)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+	skills, err := buildSkillSpecs(payload["skills"], baseDir, packageRoot)
+	if err != nil {
+		return hschema.AgentTemplateSpec{}, err
+	}
+
+	memories := []hschema.MemorySpec{}
+	for _, item := range asList(payload["memories"]) {
+		if m, ok := item.(map[string]any); ok {
+			memories = append(memories, hschema.MemorySpec(m))
+		}
+	}
+	rubrics := []hschema.RubricSpec{}
+	for _, item := range asList(payload["rubrics"]) {
+		if r, ok := item.(map[string]any); ok {
+			rubrics = append(rubrics, hschema.RubricSpec(r))
+		}
+	}
+	metadata, _ := payload["metadata"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	// Python: agent_card=AgentCard(id=name.strip(), name=name.strip(), description=description.strip())
+	return hschema.AgentTemplateSpec{
+		AgentCard:      saschema.AgentCard{BaseCard: cmschema.BaseCard{ID: strings.TrimSpace(templateName), Name: strings.TrimSpace(templateName), Description: strings.TrimSpace(description)}},
+		Model:          model,
+		Runtime:        runtime,
+		PromptSections: promptSections,
+		Tools:          tools,
+		Mcps:           mcps,
+		Rails:          rails,
+		Skills:         skills,
+		Memories:       memories,
+		Rubrics:        rubrics,
+		Subagents:      subagents,
+		Metadata:       metadata,
+	}, nil
+}
+
+// AloadAgentTemplatePackage LoadAgentTemplatePackage 的异步入口。
+// Python: extension_loader.py:248-250 aload_agent_template_package（asyncio.to_thread）
+// 已知偏差 D-15b：Go 文件 IO 无 async 语义，签名保持同步调用等价。
+func AloadAgentTemplatePackage(manifestPath string) (hschema.AgentTemplateSpec, error) {
+	return LoadAgentTemplatePackage(manifestPath)
+}
+
+// buildPromptSectionSpecs prompt_sections 装配：file 条目从 prompt_sections/*.md 装载，
+// name 取 markdown 词干；内联 name+content 条目保持有效。
+// Python: extension_loader.py:456-485 _build_prompt_section_specs
+func BuildPromptSectionSpecs(items any, baseDir, packageRoot string) ([]hschema.PromptSectionSpec, error) {
+	specs := []hschema.PromptSectionSpec{}
+	sectionsRoot := filepath.Join(packageRoot, "prompt_sections")
+	for _, item := range asList(items) {
+		itemMap, ok := item.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("prompt_sections entry must be a mapping: %v", item)
+		}
+		fileRaw, hasFile := itemMap["file"].(string)
+		if !hasFile {
+			var spec hschema.PromptSectionSpec
+			if err := decodeInto(itemMap, &spec); err != nil {
+				return nil, err
+			}
+			specs = append(specs, spec)
+			continue
+		}
+		filePath, err := resolveNewManifestPath(fileRaw, baseDir, packageRoot, false)
+		if err != nil {
+			return nil, err
+		}
+		absRoot, _ := filepath.Abs(sectionsRoot)
+		if !withinDir(absRoot, filePath) || !strings.EqualFold(filepath.Ext(filePath), ".md") {
+			return nil, fmt.Errorf("prompt_sections file must be a .md under prompt_sections/: %q", fileRaw)
+		}
+		content, err := os.ReadFile(filePath)
+		if err != nil {
+			return nil, err
+		}
+		payload := map[string]any{
+			"name":    strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath)),
+			"content": sectionContent(string(content)),
+		}
+		if priority, ok := itemMap["priority"]; ok {
+			payload["priority"] = priority
+		}
+		if renderParams, ok := itemMap["render_params"]; ok {
+			payload["render_params"] = renderParams
+		}
+		var spec hschema.PromptSectionSpec
+		if err := decodeInto(payload, &spec); err != nil {
+			return nil, err
+		}
+		specs = append(specs, spec)
+	}
+	return specs, nil
+}
+
+// normalizePromptSection sections.yaml 段落归一化（file 引用展开）。
+// Python: extension_loader.py:964-972 _normalize_prompt_section
+func NormalizePromptSection(section map[string]any, packageDir string) map[string]any {
+	normalized := copyMap(section)
+	fileName, hasFile := normalized["file"]
+	delete(normalized, "file")
+	if hasFile && fileName != nil {
+		sectionPath := ResolveSectionFile(packageDir, fmt.Sprint(fileName))
+		content, err := os.ReadFile(sectionPath)
+		if err == nil {
+			normalized["content"] = sectionContent(string(content))
+		}
+	} else if text, ok := normalized["content"].(string); ok {
+		normalized["content"] = sectionContent(text)
+	}
+	return normalized
+}
+
+// resolveSectionFile 段落文件定位：绝对 / 包根直下 / prompt_sections/files。
+// Python: extension_loader.py:975-982 _resolve_section_file
+func ResolveSectionFile(packageDir, fileName string) string {
+	if filepath.IsAbs(fileName) {
+		return fileName
+	}
+	direct := filepath.Join(packageDir, fileName)
+	if info, err := os.Stat(direct); err == nil && !info.IsDir() {
+		return direct
+	}
+	return filepath.Join(packageDir, "prompt_sections", "files", fileName)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// expandUserPath 展开前导 ~（对应 Python 的 Path.expanduser()）。
+func expandUserPath(path string) (string, error) {
+	if !strings.HasPrefix(path, "~") {
+		return path, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if path == "~" {
+		return home, nil
+	}
+	if strings.HasPrefix(path, "~/") {
+		return filepath.Join(home, path[2:]), nil
+	}
+	return path, nil
+}
+
+// findLegacyYamlManifest 定位 legacy harness_config.yaml / expert_harness.yaml / harness.yaml。
+// Python: extension_loader.py:104-123 _find_legacy_yaml_manifest
+//
+// find_plugin_manifest 的 YAML 回退内部助手；不属于公开 loader 表面
+// （没有独立的 legacy-only 入口点）。
+func findLegacyYamlManifest(path string) (string, error) {
+	requestedPath, err := expandUserPath(path)
+	if err != nil {
+		return "", err
+	}
+	info, statErr := os.Stat(requestedPath)
+	if statErr == nil && info.IsDir() {
+		for _, manifestName := range manifestNameList() {
+			manifest := filepath.Join(requestedPath, manifestName)
+			if fileInfo, fileErr := os.Stat(manifest); fileErr == nil && !fileInfo.IsDir() {
+				return filepath.Abs(manifest)
+			}
+		}
+		return "", fmt.Errorf("%s not found: %s", strings.Join(manifestNameList(), " or "), requestedPath)
+	}
+
+	manifest := requestedPath
+	if !containsString(manifestNameList(), filepath.Base(manifest)) {
+		return "", fmt.Errorf("%s not found: %s", strings.Join(manifestNameList(), " or "), manifest)
+	}
+	if _, statErr := os.Stat(manifest); statErr != nil {
+		return "", fmt.Errorf("%s not found: %s", strings.Join(manifestNameList(), " or "), manifest)
+	}
+	return filepath.Abs(manifest)
+}
+
+// manifestNameList 返回 legacy 三形态切片。
+func manifestNameList() []string {
+	return []string{"harness_config.yaml", "expert_harness.yaml", "harness.yaml"}
 }
 
 // loadPluginManifestJSON 新形态 manifest.json → PluginSpec。
@@ -369,133 +569,6 @@ func loadPluginLegacyYAML(manifest string) (hschema.PluginSpec, error) {
 	return spec, nil
 }
 
-// LoadAgentTemplatePackage 把 package_type=agent_template 的 manifest.json 解析成 AgentTemplateSpec。
-// Python: extension_loader.py:196-245 load_agent_template_package（15.5 桩替换为全量实现）
-func LoadAgentTemplatePackage(manifestPath string) (hschema.AgentTemplateSpec, error) {
-	expanded, err := expandUserPath(manifestPath)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	manifest, err := filepath.Abs(expanded)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	// Python: if manifest.name != _PACKAGE_MANIFEST_NAME（:200）
-	if filepath.Base(manifest) != packageManifestName {
-		return hschema.AgentTemplateSpec{}, fmt.Errorf(
-			"AgentTemplate manifest must be named %q: %s", packageManifestName, manifest)
-	}
-	packageRoot := filepath.Dir(manifest)
-	payload, err := readJSONMapping(manifest)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	// Python: if payload.get("package_type") != "agent_template"（:204）
-	if pt, _ := payload["package_type"].(string); pt != agentTemplatePackageType {
-		return hschema.AgentTemplateSpec{}, fmt.Errorf(
-			"%s declares package_type=%v, expected 'agent_template'", manifest, payload["package_type"])
-	}
-
-	templateName, _ := payload["name"].(string)
-	if templateName == "" || strings.TrimSpace(templateName) == "" {
-		return hschema.AgentTemplateSpec{}, fmt.Errorf(
-			"AgentTemplate manifest %s is missing required non-empty 'name'", manifest)
-	}
-	description, _ := payload["description"].(string)
-	if description == "" || strings.TrimSpace(description) == "" {
-		return hschema.AgentTemplateSpec{}, fmt.Errorf(
-			"AgentTemplate manifest %s is missing required non-empty 'description'", manifest)
-	}
-
-	baseDir := filepath.Dir(manifest)
-	// Python: subagents 列表推导（:217-225）
-	subagents := []hschema.AgentTemplateSpec{}
-	for _, item := range asList(payload["subagents"]) {
-		itemMap, ok := item.(map[string]any)
-		if !ok {
-			return hschema.AgentTemplateSpec{}, fmt.Errorf("subagents entry must be a mapping: %v", item)
-		}
-		subDir, _ := itemMap["dir"].(string)
-		resolved, err := resolveNewManifestPath(subDir, baseDir, packageRoot, true)
-		if err != nil {
-			return hschema.AgentTemplateSpec{}, err
-		}
-		sub, err := loadAgentSubtemplate(resolved, packageRoot)
-		if err != nil {
-			return hschema.AgentTemplateSpec{}, err
-		}
-		subagents = append(subagents, sub)
-	}
-
-	model, err := buildModelSpec(payload["model"], baseDir, packageRoot)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	runtime, err := buildRuntimeSpec(payload["runtime"], baseDir, packageRoot)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	promptSections, err := buildPersonaPromptSections(payload["persona"], baseDir, packageRoot)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	tools, err := buildToolSpecs(payload["tools"], baseDir, packageRoot)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	mcps, err := buildMcpSpecs(payload["mcps"], baseDir, packageRoot)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	rails, err := buildRailSpecs(payload["rails"], baseDir, packageRoot)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-	skills, err := buildSkillSpecs(payload["skills"], baseDir, packageRoot)
-	if err != nil {
-		return hschema.AgentTemplateSpec{}, err
-	}
-
-	memories := []hschema.MemorySpec{}
-	for _, item := range asList(payload["memories"]) {
-		if m, ok := item.(map[string]any); ok {
-			memories = append(memories, hschema.MemorySpec(m))
-		}
-	}
-	rubrics := []hschema.RubricSpec{}
-	for _, item := range asList(payload["rubrics"]) {
-		if r, ok := item.(map[string]any); ok {
-			rubrics = append(rubrics, hschema.RubricSpec(r))
-		}
-	}
-	metadata, _ := payload["metadata"].(map[string]any)
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	// Python: agent_card=AgentCard(id=name.strip(), name=name.strip(), description=description.strip())
-	return hschema.AgentTemplateSpec{
-		AgentCard:      saschema.AgentCard{BaseCard: cmschema.BaseCard{ID: strings.TrimSpace(templateName), Name: strings.TrimSpace(templateName), Description: strings.TrimSpace(description)}},
-		Model:          model,
-		Runtime:        runtime,
-		PromptSections: promptSections,
-		Tools:          tools,
-		Mcps:           mcps,
-		Rails:          rails,
-		Skills:         skills,
-		Memories:       memories,
-		Rubrics:        rubrics,
-		Subagents:      subagents,
-		Metadata:       metadata,
-	}, nil
-}
-
-// AloadAgentTemplatePackage LoadAgentTemplatePackage 的异步入口。
-// Python: extension_loader.py:248-250 aload_agent_template_package（asyncio.to_thread）
-// 已知偏差 D-15b：Go 文件 IO 无 async 语义，签名保持同步调用等价。
-func AloadAgentTemplatePackage(manifestPath string) (hschema.AgentTemplateSpec, error) {
-	return LoadAgentTemplatePackage(manifestPath)
-}
-
 // loadAgentSubtemplate 递归装载子模板。Python: extension_loader.py:313-348
 func loadAgentSubtemplate(subagentDir, packageRoot string) (hschema.AgentTemplateSpec, error) {
 	manifest := filepath.Join(subagentDir, subagentManifestName)
@@ -556,8 +629,6 @@ func loadAgentSubtemplate(subagentDir, packageRoot string) (hschema.AgentTemplat
 		Skills:         skills,
 	}, nil
 }
-
-// ──────────────────────────── 15.15 非导出 helpers（extension_loader.py:351 起）────────────────────────────
 
 // firstDisplayDescription 展示描述取 en → zh → 第一个非空。Python: :351-361
 func firstDisplayDescription(value any) string {
@@ -730,57 +801,6 @@ func buildRuntimeSpec(runtime any, baseDir, packageRoot string) (*hschema.AgentR
 	}
 	spec.SdkPaths = absPaths
 	return &spec, nil
-}
-
-// buildPromptSectionSpecs prompt_sections 装配：file 条目从 prompt_sections/*.md 装载，
-// name 取 markdown 词干；内联 name+content 条目保持有效。
-// Python: extension_loader.py:456-485 _build_prompt_section_specs
-func BuildPromptSectionSpecs(items any, baseDir, packageRoot string) ([]hschema.PromptSectionSpec, error) {
-	specs := []hschema.PromptSectionSpec{}
-	sectionsRoot := filepath.Join(packageRoot, "prompt_sections")
-	for _, item := range asList(items) {
-		itemMap, ok := item.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("prompt_sections entry must be a mapping: %v", item)
-		}
-		fileRaw, hasFile := itemMap["file"].(string)
-		if !hasFile {
-			var spec hschema.PromptSectionSpec
-			if err := decodeInto(itemMap, &spec); err != nil {
-				return nil, err
-			}
-			specs = append(specs, spec)
-			continue
-		}
-		filePath, err := resolveNewManifestPath(fileRaw, baseDir, packageRoot, false)
-		if err != nil {
-			return nil, err
-		}
-		absRoot, _ := filepath.Abs(sectionsRoot)
-		if !withinDir(absRoot, filePath) || !strings.EqualFold(filepath.Ext(filePath), ".md") {
-			return nil, fmt.Errorf("prompt_sections file must be a .md under prompt_sections/: %q", fileRaw)
-		}
-		content, err := os.ReadFile(filePath)
-		if err != nil {
-			return nil, err
-		}
-		payload := map[string]any{
-			"name":    strings.TrimSuffix(filepath.Base(filePath), filepath.Ext(filePath)),
-			"content": sectionContent(string(content)),
-		}
-		if priority, ok := itemMap["priority"]; ok {
-			payload["priority"] = priority
-		}
-		if renderParams, ok := itemMap["render_params"]; ok {
-			payload["render_params"] = renderParams
-		}
-		var spec hschema.PromptSectionSpec
-		if err := decodeInto(payload, &spec); err != nil {
-			return nil, err
-		}
-		specs = append(specs, spec)
-	}
-	return specs, nil
 }
 
 // buildToolSpecs tools 装配。Python: extension_loader.py:488-503 _build_tool_specs
@@ -1643,37 +1663,6 @@ func mergeSidecarPromptSections(payload map[string]any, packageDir string) {
 	}
 }
 
-// normalizePromptSection sections.yaml 段落归一化（file 引用展开）。
-// Python: extension_loader.py:964-972 _normalize_prompt_section
-func NormalizePromptSection(section map[string]any, packageDir string) map[string]any {
-	normalized := copyMap(section)
-	fileName, hasFile := normalized["file"]
-	delete(normalized, "file")
-	if hasFile && fileName != nil {
-		sectionPath := ResolveSectionFile(packageDir, fmt.Sprint(fileName))
-		content, err := os.ReadFile(sectionPath)
-		if err == nil {
-			normalized["content"] = sectionContent(string(content))
-		}
-	} else if text, ok := normalized["content"].(string); ok {
-		normalized["content"] = sectionContent(text)
-	}
-	return normalized
-}
-
-// resolveSectionFile 段落文件定位：绝对 / 包根直下 / prompt_sections/files。
-// Python: extension_loader.py:975-982 _resolve_section_file
-func ResolveSectionFile(packageDir, fileName string) string {
-	if filepath.IsAbs(fileName) {
-		return fileName
-	}
-	direct := filepath.Join(packageDir, fileName)
-	if info, err := os.Stat(direct); err == nil && !info.IsDir() {
-		return direct
-	}
-	return filepath.Join(packageDir, "prompt_sections", "files", fileName)
-}
-
 // mergeListFile 列表文件合并进 payload 键。Python: :985-991 _merge_list_file
 func mergeListFile(payload map[string]any, path, key string) {
 	if info, err := os.Stat(path); err != nil || info.IsDir() {
@@ -1917,8 +1906,6 @@ func moduleToPackageFile(moduleName, packageDir string) string {
 	relativeModule := moduleName[len(prefix):]
 	return strings.ReplaceAll(relativeModule, ".", "/") + ".py"
 }
-
-// ──────────────────────────── 15.15 通用 helpers ────────────────────────────
 
 // decodeInto map → 结构体（JSON round-trip，pydantic model_validate 等价）。
 // 已知偏差：pydantic extra="forbid" 严格性在 JSON round-trip 中不生效

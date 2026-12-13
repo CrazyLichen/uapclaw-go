@@ -1,6 +1,3 @@
-// Package detectors 频繁上下文压缩推断（25.1g）。
-//
-// 对应 Python：openjiuwen/agent_teams/reliability/detectors/compaction.py
 package detectors
 
 import (

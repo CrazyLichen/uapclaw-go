@@ -20,6 +20,16 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// RetainablePool 继任生成可携带的卡及其兴趣的会话事件
+// （topic_product.py:6470-6502）。
+type RetainablePool struct {
+	// Cards 可携带的卡
+	Cards []map[string]any
+	// InterestEvents 池兴趣的会话事件
+	InterestEvents map[string][]string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // listSearchFields 列表搜索字段（topic_product.py:485-487）。
 var listSearchFields = map[string]bool{
 	"search_version": true, "candidate_decisions": true, "bounded_beam_trace": true,
@@ -59,8 +69,14 @@ var beamTraceStatuses = map[string]bool{
 	"search_budget_exhausted": true, "preferred": true,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// loggerWarnAlias 复用 d5 的 loggerWarn。
+var _ = logger.Warn
 
+var _ = swarmsession.GetSessionMetadata
+
+var _ = strings.TrimSpace
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // DiversityInvocationCovers 池的多样性判定恰被问到这些候选
 // （topic_product.py:2436-2452）。
 func DiversityInvocationCovers(manifest map[string]any, candidateIDs []string) bool {
@@ -1012,15 +1028,6 @@ func CompatiblePool(store *TopicStarterStore, servingCompatibilityKey map[string
 	return manifest, cards
 }
 
-// RetainablePool 继任生成可携带的卡及其兴趣的会话事件
-// （topic_product.py:6470-6502）。
-type RetainablePool struct {
-	// Cards 可携带的卡
-	Cards []map[string]any
-	// InterestEvents 池兴趣的会话事件
-	InterestEvents map[string][]string
-}
-
 // RetainablePoolFor 继任可携带集（topic_product.py:6477-6502
 // retainable_pool）。
 func RetainablePoolFor(store *TopicStarterStore, servingCompatibilityKey map[string]any,
@@ -1077,7 +1084,6 @@ func EligiblePoolCards(store *TopicStarterStore, manifest map[string]any,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validInputRevisionReceipt 输入修订小票校验（topic_product.py:3277-3288）。
 func validInputRevisionReceipt(receipt any, contextScope string) bool {
 	root, isMap := receipt.(map[string]any)
@@ -1147,8 +1153,3 @@ func stringSlicesEqual(a, b []string) bool {
 	}
 	return true
 }
-
-// loggerWarnAlias 复用 d5 的 loggerWarn。
-var _ = logger.Warn
-var _ = swarmsession.GetSessionMetadata
-var _ = strings.TrimSpace

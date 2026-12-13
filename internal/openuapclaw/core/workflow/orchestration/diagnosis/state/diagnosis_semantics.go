@@ -9,6 +9,11 @@ import (
 
 // ──────────────────────────── 常量（31.8 §4 追加段） ────────────────────────────
 
+// DiagnosisDirection 检索方向判定结果（判方向纯函数的输出形态枚举 ⤴️31.2/31.5；
+// 本批先定义枚举供改写触发消费，判方向函数本体随 31.5 KBSearchNode 落地）
+type DiagnosisDirection string
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 章节标签常量（spec 31.8 §4）：检索查询（BuildQueryText）与 SettleNode 沉淀
 // 正文共用同一套——查询侧"错误码：xxx"与库内同标签向量对称，检索命中率提升；
 // 节序由使用方拼接序保证，空节跳过。
@@ -31,8 +36,16 @@ const (
 	SectionSolution = "方案："
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+const (
+	// DirectionSingle 单向高置信（提交方案）
+	DirectionSingle DiagnosisDirection = "single"
+	// DirectionMulti 多向（判别式引导）
+	DirectionMulti DiagnosisDirection = "multi"
+	// DirectionNone 无命中（scope 升级或改写）
+	DirectionNone DiagnosisDirection = "none"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NormalizeText 格式级归一化：TrimSpace + 连续空白折叠为单空格 + 去零宽字符
 // （\u200b-\u200f、\ufeff）。只做格式级，不做内容级改写/纠错/摘要——那属于内容
 // 提取，违背"表象零提取"决议（spec 31.3 §3 第 1 条，2026-11-29 拍板）。
@@ -83,21 +96,6 @@ func BuildQueryText(st *DiagnosisState) string {
 func IsReady(st *DiagnosisState) bool {
 	return st != nil && strings.TrimSpace(st.Features.Symptom) != ""
 }
-
-// ──────────────────────────── 枚举（追加段） ────────────────────────────
-
-// DiagnosisDirection 检索方向判定结果（判方向纯函数的输出形态枚举 ⤴️31.2/31.5；
-// 本批先定义枚举供改写触发消费，判方向函数本体随 31.5 KBSearchNode 落地）
-type DiagnosisDirection string
-
-const (
-	// DirectionSingle 单向高置信（提交方案）
-	DirectionSingle DiagnosisDirection = "single"
-	// DirectionMulti 多向（判别式引导）
-	DirectionMulti DiagnosisDirection = "multi"
-	// DirectionNone 无命中（scope 升级或改写）
-	DirectionNone DiagnosisDirection = "none"
-)
 
 // ──────────────────────────── 导出函数（31.4 改写触发段） ────────────────────────────
 

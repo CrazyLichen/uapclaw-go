@@ -10,6 +10,144 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
+// httpOutboundBase JSON / SSE HTTP outbound 的公共字段。
+// Python: outbound.py:128-199 _HttpOutboundBase。
+type httpOutboundBase struct {
+	// isHTTPOutbound 标记请求级 HTTP outbound（对齐 Python is_http_outbound = True）。
+	isHTTPOutbound bool
+	requestHeaders map[string]string
+	remoteAddress  [2]string
+	path           string
+	sessionID      string
+
+	mu         sync.Mutex
+	closedFlag bool
+	outboundID string
+	// jiuwenWsID 兼容 WebChannel metadata.ws_id / _lookup_peer。
+	jiuwenWsID string
+	// connectionUserID 请求级解析出的 user_id（Python: setattr
+	// _WEB_CONNECTION_USER_ID_ATTR，dispatch.py:143）。
+	connectionUserID string
+	// appID 请求级 app 标识（Python: setattr _jiuwen_app_id，dispatch.py:144）。
+	appID string
+	// frames 帧队列（容量 256，对齐 Python asyncio.Queue(maxsize=256)）。
+	frames chan map[string]any
+}
+
+func (b *httpOutboundBase) initHTTPBase(headers map[string]string, sessionID string) {
+	b.isHTTPOutbound = true
+	b.requestHeaders = make(map[string]string, len(headers))
+	for key, value := range headers {
+		b.requestHeaders[key] = value
+	}
+	b.remoteAddress = [2]string{"127.0.0.1", "0"}
+	b.path = "/api/v1"
+	b.sessionID = sessionID
+	b.closedFlag = false
+	b.outboundID = uuid.NewString()
+	b.jiuwenWsID = b.outboundID
+	b.frames = make(chan map[string]any, 256)
+}
+
+// isClosed 返回 closed 标志。
+// Python: outbound.closed 属性。
+func (b *httpOutboundBase) isClosed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closedFlag
+}
+
+// reply 构造 res 帧并投递给 acceptFrame。
+// Python: outbound.py:150-169 _HttpOutboundBase.reply。
+func (b *httpOutboundBase) reply(reqID string, ok bool, payload map[string]any, errorMsg string, code string) {
+	frame := map[string]any{
+		"type":    "res",
+		"id":      reqID,
+		"ok":      ok,
+		"payload": payload,
+	}
+	if frame["payload"] == nil {
+		frame["payload"] = map[string]any{}
+	}
+	if !ok {
+		if errorMsg == "" {
+			errorMsg = "request failed"
+		}
+		frame["error"] = errorMsg
+		if code != "" {
+			frame["code"] = code
+		}
+	}
+	b.acceptFrameBase(frame, "HttpOutbound")
+}
+
+// emit 构造 event 帧并投递给 acceptFrame。
+// Python: outbound.py:171-184 _HttpOutboundBase.emit。
+func (b *httpOutboundBase) emit(event string, payload map[string]any, seq int, hasSeq bool, streamID string, hasStreamID bool) {
+	frame := map[string]any{"type": "event", "event": event, "payload": payload}
+	if hasSeq {
+		frame["seq"] = seq
+	}
+	if hasStreamID {
+		frame["stream_id"] = streamID
+	}
+	b.acceptFrameBase(frame, "HttpOutbound")
+}
+
+// acceptFrameBase 公共入队逻辑；队列满丢弃并告警。
+// Python: 各子类 accept_frame 的 QueueFull 分支。
+func (b *httpOutboundBase) acceptFrameBase(frame map[string]any, label string) {
+	if b.isClosed() {
+		return
+	}
+	select {
+	case b.frames <- frame:
+	default:
+		logger.Warn(logComponent).Str("outbound_id", b.outboundID).Msg("[WebHTTP] " + label + " queue full; dropping frame")
+	}
+}
+
+// send 兼容 writer 风格 ws.send（JSON 字符串或字节）。
+// Python: outbound.py:189-195 _HttpOutboundBase.send。
+func (b *httpOutboundBase) send(data any) {
+	if b.isClosed() {
+		return
+	}
+	frame := normalizeFrame(data)
+	if frame != nil {
+		b.acceptFrameBase(frame, "HttpOutbound")
+	}
+}
+
+// closeBase 置 closed 并投递 nil 哨兵。
+// Python: outbound.py:197-199 / :271-278 / :367-374。
+func (b *httpOutboundBase) closeBase() {
+	b.mu.Lock()
+	if b.closedFlag {
+		b.mu.Unlock()
+		return
+	}
+	b.closedFlag = true
+	b.mu.Unlock()
+	select {
+	case b.frames <- nil:
+	default:
+	}
+}
+
+// httpJSONOutbound 捕获 unary HTTP handler 匹配的 res 帧。
+// Python: outbound.py:201-278 HttpJsonOutbound。
+type httpJSONOutbound struct {
+	httpOutboundBase
+}
+
+// httpSSEOutbound 为 SSE / history 聚合消费方排队帧。
+// Python: outbound.py:281-374 HttpSseOutbound。
+type httpSSEOutbound struct {
+	httpOutboundBase
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // _METHODS_WITHOUT_PARAM_SESSION_ID Agent 端拒绝 params.session_id 的方法
 // （恢复走 session.switch）。
 // Python: outbound.py:19 _METHODS_WITHOUT_PARAM_SESSION_ID。
@@ -18,7 +156,6 @@ var methodsWithoutParamSessionID = map[string]bool{
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // sharedUserRouteSessionID 没有客户端会话号的 HTTP 请求按用户共用一条路由会话。
 // 企业版服务的并发名额很小；语言配置、项目列表和专家目录如果每次都新开
 // webhttp_ 路由键，会把名额占满，随后的 session.create 直接失败。
@@ -155,139 +292,6 @@ func normalizeFrame(data any) map[string]any {
 	}
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// httpOutboundBase JSON / SSE HTTP outbound 的公共字段。
-// Python: outbound.py:128-199 _HttpOutboundBase。
-type httpOutboundBase struct {
-	// isHTTPOutbound 标记请求级 HTTP outbound（对齐 Python is_http_outbound = True）。
-	isHTTPOutbound bool
-	requestHeaders map[string]string
-	remoteAddress  [2]string
-	path           string
-	sessionID      string
-
-	mu         sync.Mutex
-	closedFlag bool
-	outboundID string
-	// jiuwenWsID 兼容 WebChannel metadata.ws_id / _lookup_peer。
-	jiuwenWsID string
-	// connectionUserID 请求级解析出的 user_id（Python: setattr
-	// _WEB_CONNECTION_USER_ID_ATTR，dispatch.py:143）。
-	connectionUserID string
-	// appID 请求级 app 标识（Python: setattr _jiuwen_app_id，dispatch.py:144）。
-	appID string
-	// frames 帧队列（容量 256，对齐 Python asyncio.Queue(maxsize=256)）。
-	frames chan map[string]any
-}
-
-func (b *httpOutboundBase) initHTTPBase(headers map[string]string, sessionID string) {
-	b.isHTTPOutbound = true
-	b.requestHeaders = make(map[string]string, len(headers))
-	for key, value := range headers {
-		b.requestHeaders[key] = value
-	}
-	b.remoteAddress = [2]string{"127.0.0.1", "0"}
-	b.path = "/api/v1"
-	b.sessionID = sessionID
-	b.closedFlag = false
-	b.outboundID = uuid.NewString()
-	b.jiuwenWsID = b.outboundID
-	b.frames = make(chan map[string]any, 256)
-}
-
-// isClosed 返回 closed 标志。
-// Python: outbound.closed 属性。
-func (b *httpOutboundBase) isClosed() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.closedFlag
-}
-
-// reply 构造 res 帧并投递给 acceptFrame。
-// Python: outbound.py:150-169 _HttpOutboundBase.reply。
-func (b *httpOutboundBase) reply(reqID string, ok bool, payload map[string]any, errorMsg string, code string) {
-	frame := map[string]any{
-		"type":    "res",
-		"id":      reqID,
-		"ok":      ok,
-		"payload": payload,
-	}
-	if frame["payload"] == nil {
-		frame["payload"] = map[string]any{}
-	}
-	if !ok {
-		if errorMsg == "" {
-			errorMsg = "request failed"
-		}
-		frame["error"] = errorMsg
-		if code != "" {
-			frame["code"] = code
-		}
-	}
-	b.acceptFrameBase(frame, "HttpOutbound")
-}
-
-// emit 构造 event 帧并投递给 acceptFrame。
-// Python: outbound.py:171-184 _HttpOutboundBase.emit。
-func (b *httpOutboundBase) emit(event string, payload map[string]any, seq int, hasSeq bool, streamID string, hasStreamID bool) {
-	frame := map[string]any{"type": "event", "event": event, "payload": payload}
-	if hasSeq {
-		frame["seq"] = seq
-	}
-	if hasStreamID {
-		frame["stream_id"] = streamID
-	}
-	b.acceptFrameBase(frame, "HttpOutbound")
-}
-
-// acceptFrameBase 公共入队逻辑；队列满丢弃并告警。
-// Python: 各子类 accept_frame 的 QueueFull 分支。
-func (b *httpOutboundBase) acceptFrameBase(frame map[string]any, label string) {
-	if b.isClosed() {
-		return
-	}
-	select {
-	case b.frames <- frame:
-	default:
-		logger.Warn(logComponent).Str("outbound_id", b.outboundID).Msg("[WebHTTP] " + label + " queue full; dropping frame")
-	}
-}
-
-// send 兼容 writer 风格 ws.send（JSON 字符串或字节）。
-// Python: outbound.py:189-195 _HttpOutboundBase.send。
-func (b *httpOutboundBase) send(data any) {
-	if b.isClosed() {
-		return
-	}
-	frame := normalizeFrame(data)
-	if frame != nil {
-		b.acceptFrameBase(frame, "HttpOutbound")
-	}
-}
-
-// closeBase 置 closed 并投递 nil 哨兵。
-// Python: outbound.py:197-199 / :271-278 / :367-374。
-func (b *httpOutboundBase) closeBase() {
-	b.mu.Lock()
-	if b.closedFlag {
-		b.mu.Unlock()
-		return
-	}
-	b.closedFlag = true
-	b.mu.Unlock()
-	select {
-	case b.frames <- nil:
-	default:
-	}
-}
-
-// httpJSONOutbound 捕获 unary HTTP handler 匹配的 res 帧。
-// Python: outbound.py:201-278 HttpJsonOutbound。
-type httpJSONOutbound struct {
-	httpOutboundBase
-}
-
 func newHTTPJSONOutbound(headers map[string]string, sessionID string) *httpJSONOutbound {
 	ob := &httpJSONOutbound{}
 	ob.initHTTPBase(headers, sessionID)
@@ -365,12 +369,6 @@ func (o *httpJSONOutbound) waitResponse(reqID string, timeout time.Duration) map
 // Python: outbound.py:271-278。
 func (o *httpJSONOutbound) close() {
 	o.closeBase()
-}
-
-// httpSSEOutbound 为 SSE / history 聚合消费方排队帧。
-// Python: outbound.py:281-374 HttpSseOutbound。
-type httpSSEOutbound struct {
-	httpOutboundBase
 }
 
 func newHTTPSSEOutbound(headers map[string]string, sessionID string) *httpSSEOutbound {

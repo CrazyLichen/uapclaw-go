@@ -26,29 +26,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// MaxSessionMessageBytes 单条消息字节上限
-	// Python: session_message_service.py:43
-	MaxSessionMessageBytes = 32 * 1024
-	// MaxSessionMessageHops 跨会话转发深度上限
-	// Python: session_message_service.py:44
-	MaxSessionMessageHops = 4
-	// storeRetryAttempts SQLite 争用重试次数
-	storeRetryAttempts = 3
-	// storeRetryBaseDelaySeconds 重试基延迟
-	storeRetryBaseDelaySeconds = 0.05
-	// statusPushTimeoutSeconds 状态推送超时（失败容忍，debug 不中断）
-	statusPushTimeoutSeconds = 5.0
-	// targetDeleteStopTimeoutSeconds 删除屏障有界等待
-	targetDeleteStopTimeoutSeconds = 10.0
-	// ExecutionWatchdogTimeoutSeconds 执行看门狗（死锁击破器，非任务 deadline：
-	// 正常跨会话轮可跑很久，但楔死的 runtime 流不得永久占用目标准入）
-	// Python: session_message_service.py:50-53
-	ExecutionWatchdogTimeoutSeconds = 60 * 60
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionMessagingError 面向工具的稳定错误（code 为前端契约键，不得本地化）。
 // Python: session_message_service.py:56-62
 type SessionMessagingError struct {
@@ -126,14 +103,6 @@ type SessionMessageHistoryProvider interface {
 		messages []map[string]any, nextCursor string, hasMore bool, err error)
 }
 
-// ErrInvalidHistoryCursor 非法历史游标。
-// Python: session_history.py InvalidHistoryCursor
-var ErrInvalidHistoryCursor = &SessionMessagingError{Code: "INVALID_CURSOR"}
-
-// ErrHistorySnapshotChanged 历史快照已变更。
-// Python: session_history.py HistorySnapshotChanged
-var ErrHistorySnapshotChanged = &SessionMessagingError{Code: "HISTORY_CHANGED"}
-
 // SessionMessageAdmission 准入窄接口。
 // Python: 构造参数 admission（heartbeat_runtime.admission + 探针属性）
 type SessionMessageAdmission interface {
@@ -150,14 +119,6 @@ type SessionMessageAdmission interface {
 	// IsSessionMessageBlocked 会话是否被阻止（busy 探针之四）
 	IsSessionMessageBlocked(sessionID string) bool
 }
-
-// SessionMessageExecuteFunc 投递执行回调。
-// Python: session_message_service.py:88 ExecuteSessionMessage
-type SessionMessageExecuteFunc func(record *SessionMessageRecord) (SessionMessageExecutionResult, error)
-
-// SessionMessageStatusCallback 状态推送回调。
-// Python: session_message_service.py:89 StatusCallback
-type SessionMessageStatusCallback func(record *SessionMessageRecord) error
 
 // deliveryWorker 一个 (target, inputMode) 道的投递协程句柄。
 // Go 侧对应 Python asyncio.Task：done 通道判活，cancel 通过 ctx。
@@ -218,38 +179,6 @@ type SessionMessageService struct {
 	lifecycleMu sync.Mutex
 	started     bool
 	stopping    bool
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewSessionMessageService 创建编排服务。
-// Python: session_message_service.py:91-138 __init__
-func NewSessionMessageService(params SessionMessageServiceParams) *SessionMessageService {
-	svc := &SessionMessageService{
-		store:                    params.Store,
-		admission:                params.Admission,
-		execute:                  params.Execute,
-		statusCallback:           params.StatusCallback,
-		onAbandonedWait:          params.OnAbandonedWait,
-		requiresTaskQueue:        params.RequiresTaskQueue,
-		executionWatchdogTimeout: params.ExecutionWatchdogTimeout,
-		modeClassifier:           params.ModeClassifier,
-		metadataProvider:         params.MetadataProvider,
-		historyProvider:          params.HistoryProvider,
-		workers:                  map[string]*deliveryWorker{},
-		executingWorkers:         map[string]*deliveryWorker{},
-		runningFallbacks:         map[*deliveryWorker]string{},
-		blockedTargets:           map[string]bool{},
-		restartHeldTargets:       map[string]bool{},
-		started:                  false,
-		stopping:                 false,
-		available:                params.Available,
-	}
-	svc.availableCond = sync.NewCond(&svc.availableMu)
-	if svc.executionWatchdogTimeout <= 0 {
-		svc.executionWatchdogTimeout = ExecutionWatchdogTimeoutSeconds
-	}
-	return svc
 }
 
 // SessionMessageServiceParams 构造参数包。
@@ -593,6 +522,87 @@ func (s *SessionMessageService) ContinueQueuedForTarget(ctx context.Context, ses
 		"released_unknown_count": releasedAny.(int),
 		"accepted":               true,
 	}, nil
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// SessionMessageExecuteFunc 投递执行回调。
+// Python: session_message_service.py:88 ExecuteSessionMessage
+type SessionMessageExecuteFunc func(record *SessionMessageRecord) (SessionMessageExecutionResult, error)
+
+// SessionMessageStatusCallback 状态推送回调。
+// Python: session_message_service.py:89 StatusCallback
+type SessionMessageStatusCallback func(record *SessionMessageRecord) error
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// MaxSessionMessageBytes 单条消息字节上限
+	// Python: session_message_service.py:43
+	MaxSessionMessageBytes = 32 * 1024
+	// MaxSessionMessageHops 跨会话转发深度上限
+	// Python: session_message_service.py:44
+	MaxSessionMessageHops = 4
+	// storeRetryAttempts SQLite 争用重试次数
+	storeRetryAttempts = 3
+	// storeRetryBaseDelaySeconds 重试基延迟
+	storeRetryBaseDelaySeconds = 0.05
+	// statusPushTimeoutSeconds 状态推送超时（失败容忍，debug 不中断）
+	statusPushTimeoutSeconds = 5.0
+	// targetDeleteStopTimeoutSeconds 删除屏障有界等待
+	targetDeleteStopTimeoutSeconds = 10.0
+	// ExecutionWatchdogTimeoutSeconds 执行看门狗（死锁击破器，非任务 deadline：
+	// 正常跨会话轮可跑很久，但楔死的 runtime 流不得永久占用目标准入）
+	// Python: session_message_service.py:50-53
+	ExecutionWatchdogTimeoutSeconds = 60 * 60
+)
+
+// SessionInput 被拒三码（对齐 jiuwenswarm/runtime/session_input.py 的错误码）。
+const (
+	// SessionInputQueueRequiredCode 目标忙于 plan/goal 任务需排队
+	SessionInputQueueRequiredCode = "SESSION_INPUT_QUEUE_REQUIRED"
+	// SessionInputRejectedCode 输入被拒
+	SessionInputRejectedCode = "SESSION_INPUT_REJECTED"
+	// SessionInputTargetCode 目标错误
+	SessionInputTargetCode = "SESSION_INPUT_TARGET_ERROR"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrInvalidHistoryCursor 非法历史游标。
+// Python: session_history.py InvalidHistoryCursor
+var ErrInvalidHistoryCursor = &SessionMessagingError{Code: "INVALID_CURSOR"}
+
+// ErrHistorySnapshotChanged 历史快照已变更。
+// Python: session_history.py HistorySnapshotChanged
+var ErrHistorySnapshotChanged = &SessionMessagingError{Code: "HISTORY_CHANGED"}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewSessionMessageService 创建编排服务。
+// Python: session_message_service.py:91-138 __init__
+func NewSessionMessageService(params SessionMessageServiceParams) *SessionMessageService {
+	svc := &SessionMessageService{
+		store:                    params.Store,
+		admission:                params.Admission,
+		execute:                  params.Execute,
+		statusCallback:           params.StatusCallback,
+		onAbandonedWait:          params.OnAbandonedWait,
+		requiresTaskQueue:        params.RequiresTaskQueue,
+		executionWatchdogTimeout: params.ExecutionWatchdogTimeout,
+		modeClassifier:           params.ModeClassifier,
+		metadataProvider:         params.MetadataProvider,
+		historyProvider:          params.HistoryProvider,
+		workers:                  map[string]*deliveryWorker{},
+		executingWorkers:         map[string]*deliveryWorker{},
+		runningFallbacks:         map[*deliveryWorker]string{},
+		blockedTargets:           map[string]bool{},
+		restartHeldTargets:       map[string]bool{},
+		started:                  false,
+		stopping:                 false,
+		available:                params.Available,
+	}
+	svc.availableCond = sync.NewCond(&svc.availableMu)
+	if svc.executionWatchdogTimeout <= 0 {
+		svc.executionWatchdogTimeout = ExecutionWatchdogTimeoutSeconds
+	}
+	return svc
 }
 
 // MessageProjection 暴露信箱状态且不泄漏宿主路由标识。
@@ -1134,7 +1144,6 @@ func (s *SessionMessageService) EnsureWorker(ctx context.Context, targetSessionI
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isTransientStoreError SQLite 争用瞬态判定。
 // Python: session_message_service.py:128-133 _is_transient_store_error
 func isTransientStoreError(err error) bool {
@@ -1702,13 +1711,3 @@ func nilIfZeroPtr(p *float64) any {
 	}
 	return *p
 }
-
-// SessionInput 被拒三码（对齐 jiuwenswarm/runtime/session_input.py 的错误码）。
-const (
-	// SessionInputQueueRequiredCode 目标忙于 plan/goal 任务需排队
-	SessionInputQueueRequiredCode = "SESSION_INPUT_QUEUE_REQUIRED"
-	// SessionInputRejectedCode 输入被拒
-	SessionInputRejectedCode = "SESSION_INPUT_REJECTED"
-	// SessionInputTargetCode 目标错误
-	SessionInputTargetCode = "SESSION_INPUT_TARGET_ERROR"
-)

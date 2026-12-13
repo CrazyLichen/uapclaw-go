@@ -13,36 +13,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
-// headerToParam 透传头 → params 键映射。
-// Python: web_http_routes.py:36-42 _HEADER_TO_PARAM。
-var headerToParam = map[string]string{
-	"x-user-id":    "user_id",
-	"x-group-id":   "group_id",
-	"x-bot-id":     "bot_id",
-	"x-gateway-id": "gateway_id",
-	"x-session-id": "session_id",
-}
-
-// streamRPCMethods 无 SSE Accept 也按流式转发的 RPC 方法集合。
-// Python: web_http_routes.py:54 _STREAM_RPC_METHODS。
-var streamRPCMethods = map[string]bool{"chat.send": true, "history.get": true}
-
-// httpErrorCodeStatus res 帧错误码 → HTTP status 映射。
-// Python: web_http_routes.py:197-208。
-var httpErrorCodeStatus = map[string]int{
-	"BAD_REQUEST":              400,
-	"UNAUTHORIZED":             401,
-	"FORBIDDEN":                403,
-	"NOT_FOUND":                404,
-	"METHOD_NOT_FOUND":         404,
-	"CONFLICT":                 409,
-	"TIMEOUT":                  504,
-	"SERVICE_UNAVAILABLE":      503,
-	"WORKSPACE_QUOTA_EXCEEDED": 403,
-}
-
-// ──────────────────────────── 结构体（body 模型，json tag 承载） ────────────────────────────
-
 // sessionCreateBody POST /api/v1/sessions body。
 // Python: web_http_routes.py:72-90 SessionCreateBody（extra=allow，全字段可选）。
 type sessionCreateBody struct {
@@ -80,248 +50,43 @@ type chatSendBody struct {
 	EnableStreaming *bool `json:"enable_streaming,omitempty"`
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// webHTTPMetadata transport 元数据。
-// Python: web_http_routes.py:166-168 _web_http_metadata。
-func webHTTPMetadata(method string) map[string]any {
-	return map[string]any{"rpc_method": method, "transport": "web-http"}
+// unaryResult 内部 unary 结果（供 live 路由复用响应）。
+type unaryResult struct {
+	headers map[string]string
+	status  int
+	body    map[string]any
 }
 
-// responseHeaders 响应头：X-Request-Id 恒带，method 非空补 X-Web-RPC-Method。
-// Python: web_http_routes.py:170-174 _response_headers。
-func responseHeaders(requestID, method string) map[string]string {
-	headers := map[string]string{"X-Request-Id": requestID}
-	if method != "" {
-		headers["X-Web-RPC-Method"] = method
-	}
-	return headers
+// ──────────────────────────── 全局变量 ────────────────────────────
+// headerToParam 透传头 → params 键映射。
+// Python: web_http_routes.py:36-42 _HEADER_TO_PARAM。
+var headerToParam = map[string]string{
+	"x-user-id":    "user_id",
+	"x-group-id":   "group_id",
+	"x-bot-id":     "bot_id",
+	"x-gateway-id": "gateway_id",
+	"x-session-id": "session_id",
 }
 
-// envelopeFromRes 把 res 帧转换为 REST envelope 与 HTTP status。
-// Python: web_http_routes.py:177-208 _envelope_from_res。
-func envelopeFromRes(frame map[string]any, requestID string, rpcMethod string) (map[string]any, int) {
-	ok, _ := frame["ok"].(bool)
-	body := map[string]any{"request_id": requestID, "ok": ok}
-	if ok {
-		if payload, has := frame["payload"]; has && payload != nil {
-			body["data"] = payload
-		} else {
-			body["data"] = map[string]any{}
-		}
-		if rpcMethod != "" {
-			body["metadata"] = webHTTPMetadata(rpcMethod)
-		} else {
-			body["metadata"] = map[string]any{}
-		}
-		return body, 200
-	}
-	errCode := ""
-	if v, ok := frame["code"].(string); ok {
-		errCode = v
-	}
-	if errCode == "" {
-		errCode = "INTERNAL_ERROR"
-	}
-	errMsg := "request failed"
-	if v, ok := frame["error"].(string); ok && v != "" {
-		errMsg = v
-	}
-	details := map[string]any{}
-	if payload, isMap := frame["payload"].(map[string]any); isMap {
-		details = payload
-	}
-	body["error"] = map[string]any{"code": errCode, "message": errMsg, "details": details}
-	if rpcMethod != "" {
-		body["metadata"] = webHTTPMetadata(rpcMethod)
-	}
-	status, mapped := httpErrorCodeStatus[errCode]
-	if !mapped {
-		status = 500
-	}
-	return body, status
-}
+// streamRPCMethods 无 SSE Accept 也按流式转发的 RPC 方法集合。
+// Python: web_http_routes.py:54 _STREAM_RPC_METHODS。
+var streamRPCMethods = map[string]bool{"chat.send": true, "history.get": true}
 
-// ssePack 打包一帧 SSE 文本。
-// Python: web_http_routes.py:211-213 _sse_pack。
-func ssePack(requestID string, event string, data any) string {
-	payload := ""
-	if s, isStr := data.(string); isStr {
-		payload = s
-	} else {
-		raw, err := json.Marshal(data)
-		if err != nil {
-			payload = "{}"
-		} else {
-			payload = string(raw)
-		}
-	}
-	return fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", requestID, event, payload)
-}
-
-// chatIdentityError 校验写历史 chat 方法的 header/body 身份一致性；不一致回 400。
-// Python: web_http_routes.py:640-666 _chat_identity_error。
-func chatIdentityError(method string, headers http.Header, params map[string]any, requestID string) (map[string]any, int, bool) {
-	if method != "chat.send" && method != "chat.resume" && method != "chat.user_answer" {
-		return nil, 0, false
-	}
-	for _, field := range []string{"user_id", "group_id", "bot_id", "gateway_id"} {
-		headerKey := "x-" + strings.ReplaceAll(field, "_", "-")
-		headerValue := strings.TrimSpace(headers.Get(headerKey))
-		bodyValue := ""
-		if v, ok := params[field]; ok && v != nil {
-			bodyValue = strings.TrimSpace(toStr(v))
-		}
-		// Match routing normalization: missing/null/blank identity is unset.
-		if headerValue != "" && bodyValue != "" && bodyValue != headerValue {
-			body := map[string]any{
-				"request_id": requestID,
-				"ok":         false,
-				"error": map[string]any{
-					"code":    "IDENTITY_CONFLICT",
-					"message": "Request header and body identity must match",
-					"details": map[string]any{"field": field},
-				},
-				"metadata": webHTTPMetadata(method),
-			}
-			return body, 400, true
-		}
-	}
-	return nil, 0, false
-}
-
-// toStr any → string（json 序列化兜底非 string 类型）。
-func toStr(v any) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return ""
-	}
-	return string(raw)
-}
-
-// coerceQueryValue query 值类型归一：布尔只认显式字面量；1/0 更可能是数值
-// （如 page=1）交给 isdigit 转 int，避免被截胡成 True/False。
-// Python: web_http_routes.py:823-837 _coerce_query_value。
-func coerceQueryValue(raw string) any {
-	text := strings.TrimSpace(raw)
-	lowered := strings.ToLower(text)
-	if lowered == "true" || lowered == "yes" {
-		return true
-	}
-	if lowered == "false" || lowered == "no" {
-		return false
-	}
-	digits := strings.TrimPrefix(text, "-")
-	if digits != "" && isAllDigits(digits) {
-		return jsonNumber(text)
-	}
-	return text
-}
-
-// isAllDigits 全数字判定（对齐 str.isdigit）。
-func isAllDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, ch := range s {
-		if ch < '0' || ch > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// jsonNumber 数字字符串 → int（float64 兜底，对齐 Python int()）。
-func jsonNumber(text string) any {
-	var n int
-	if _, err := fmt.Sscanf(text, "%d", &n); err == nil {
-		return n
-	}
-	return text
-}
-
-// mergeHeaderParams params 缺省时按头注入（不入业务 body 的身份仅补缺）。
-// Python: web_http_routes.py:840-848 _merge_header_params。
-func mergeHeaderParams(request *http.Request, params map[string]any) map[string]any {
-	out := make(map[string]any, len(params)+len(headerToParam))
-	for key, value := range params {
-		out[key] = value
-	}
-	for headerName, paramName := range headerToParam {
-		if existing, ok := out[paramName]; ok && existing != nil && existing != "" {
-			continue
-		}
-		value := request.Header.Get(headerName)
-		if value != "" {
-			out[paramName] = value
-		}
-	}
-	return out
-}
-
-// paramsFromMappedRoute 组装 mapped 路由的 params：extra → path → query → body → headers。
-// Python: web_http_routes.py:851-877 _params_from_mapped_route。
-func paramsFromMappedRoute(request *http.Request, spec *webHTTPMappedRoute, body map[string]any) map[string]any {
-	params := map[string]any{}
-	for key, value := range spec.extraParams {
-		params[key] = value
-	}
-	for src, dst := range spec.pathToParam {
-		if value := chi.URLParam(request, src); value != "" {
-			params[dst] = value
-		}
-	}
-	for _, key := range spec.queryKeys {
-		if values, ok := request.URL.Query()[key]; ok && len(values) > 0 {
-			params[key] = coerceQueryValue(values[0])
-		}
-	}
-	rawBody := body
-	if spec.acceptBody && rawBody == nil && isBodyMethod(request.Method) {
-		contentType := strings.ToLower(request.Header.Get("Content-Type"))
-		if strings.Contains(contentType, "application/json") {
-			var parsed map[string]any
-			if err := json.NewDecoder(request.Body).Decode(&parsed); err != nil {
-				parsed = nil
-			}
-			if parsed != nil {
-				rawBody = parsed
-			}
-		}
-	}
-	if rawBody != nil {
-		merged := make(map[string]any, len(rawBody)+len(params))
-		for key, value := range rawBody {
-			merged[key] = value
-		}
-		for key, value := range params {
-			merged[key] = value
-		}
-		params = merged
-	}
-	return mergeHeaderParams(request, params)
-}
-
-// isBodyMethod 带请求体的方法集（Python :864 request.method in {...}）。
-func isBodyMethod(method string) bool {
-	return method == "POST" || method == "PUT" || method == "PATCH" || method == "DELETE"
-}
-
-// writeJSONResponse 统一 JSON 响应写出（含响应头）。
-func writeJSONResponse(w http.ResponseWriter, headers map[string]string, status int, body map[string]any) {
-	for key, value := range headers {
-		w.Header().Set(key, value)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+// httpErrorCodeStatus res 帧错误码 → HTTP status 映射。
+// Python: web_http_routes.py:197-208。
+var httpErrorCodeStatus = map[string]int{
+	"BAD_REQUEST":              400,
+	"UNAUTHORIZED":             401,
+	"FORBIDDEN":                403,
+	"NOT_FOUND":                404,
+	"METHOD_NOT_FOUND":         404,
+	"CONFLICT":                 409,
+	"TIMEOUT":                  504,
+	"SERVICE_UNAVAILABLE":      503,
+	"WORKSPACE_QUOTA_EXCEEDED": 403,
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RegisterWebHTTPAPIRoutes 在 chi 路由上注册 CORE + mapped /api/v1 路由。
 // Go 恒个人版（enterprise 参数不移植，D-B2-5）。
 // Python: web_http_routes.py:216-519 register_web_http_api_routes。
@@ -579,6 +344,245 @@ func RegisterWebHTTPAPIRoutes(r chi.Router, wc *WebChannel) {
 	registerMappedRoutes(r, wc, mappedRoutesList)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// webHTTPMetadata transport 元数据。
+// Python: web_http_routes.py:166-168 _web_http_metadata。
+func webHTTPMetadata(method string) map[string]any {
+	return map[string]any{"rpc_method": method, "transport": "web-http"}
+}
+
+// responseHeaders 响应头：X-Request-Id 恒带，method 非空补 X-Web-RPC-Method。
+// Python: web_http_routes.py:170-174 _response_headers。
+func responseHeaders(requestID, method string) map[string]string {
+	headers := map[string]string{"X-Request-Id": requestID}
+	if method != "" {
+		headers["X-Web-RPC-Method"] = method
+	}
+	return headers
+}
+
+// envelopeFromRes 把 res 帧转换为 REST envelope 与 HTTP status。
+// Python: web_http_routes.py:177-208 _envelope_from_res。
+func envelopeFromRes(frame map[string]any, requestID string, rpcMethod string) (map[string]any, int) {
+	ok, _ := frame["ok"].(bool)
+	body := map[string]any{"request_id": requestID, "ok": ok}
+	if ok {
+		if payload, has := frame["payload"]; has && payload != nil {
+			body["data"] = payload
+		} else {
+			body["data"] = map[string]any{}
+		}
+		if rpcMethod != "" {
+			body["metadata"] = webHTTPMetadata(rpcMethod)
+		} else {
+			body["metadata"] = map[string]any{}
+		}
+		return body, 200
+	}
+	errCode := ""
+	if v, ok := frame["code"].(string); ok {
+		errCode = v
+	}
+	if errCode == "" {
+		errCode = "INTERNAL_ERROR"
+	}
+	errMsg := "request failed"
+	if v, ok := frame["error"].(string); ok && v != "" {
+		errMsg = v
+	}
+	details := map[string]any{}
+	if payload, isMap := frame["payload"].(map[string]any); isMap {
+		details = payload
+	}
+	body["error"] = map[string]any{"code": errCode, "message": errMsg, "details": details}
+	if rpcMethod != "" {
+		body["metadata"] = webHTTPMetadata(rpcMethod)
+	}
+	status, mapped := httpErrorCodeStatus[errCode]
+	if !mapped {
+		status = 500
+	}
+	return body, status
+}
+
+// ssePack 打包一帧 SSE 文本。
+// Python: web_http_routes.py:211-213 _sse_pack。
+func ssePack(requestID string, event string, data any) string {
+	payload := ""
+	if s, isStr := data.(string); isStr {
+		payload = s
+	} else {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			payload = "{}"
+		} else {
+			payload = string(raw)
+		}
+	}
+	return fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", requestID, event, payload)
+}
+
+// chatIdentityError 校验写历史 chat 方法的 header/body 身份一致性；不一致回 400。
+// Python: web_http_routes.py:640-666 _chat_identity_error。
+func chatIdentityError(method string, headers http.Header, params map[string]any, requestID string) (map[string]any, int, bool) {
+	if method != "chat.send" && method != "chat.resume" && method != "chat.user_answer" {
+		return nil, 0, false
+	}
+	for _, field := range []string{"user_id", "group_id", "bot_id", "gateway_id"} {
+		headerKey := "x-" + strings.ReplaceAll(field, "_", "-")
+		headerValue := strings.TrimSpace(headers.Get(headerKey))
+		bodyValue := ""
+		if v, ok := params[field]; ok && v != nil {
+			bodyValue = strings.TrimSpace(toStr(v))
+		}
+		// Match routing normalization: missing/null/blank identity is unset.
+		if headerValue != "" && bodyValue != "" && bodyValue != headerValue {
+			body := map[string]any{
+				"request_id": requestID,
+				"ok":         false,
+				"error": map[string]any{
+					"code":    "IDENTITY_CONFLICT",
+					"message": "Request header and body identity must match",
+					"details": map[string]any{"field": field},
+				},
+				"metadata": webHTTPMetadata(method),
+			}
+			return body, 400, true
+		}
+	}
+	return nil, 0, false
+}
+
+// toStr any → string（json 序列化兜底非 string 类型）。
+func toStr(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// coerceQueryValue query 值类型归一：布尔只认显式字面量；1/0 更可能是数值
+// （如 page=1）交给 isdigit 转 int，避免被截胡成 True/False。
+// Python: web_http_routes.py:823-837 _coerce_query_value。
+func coerceQueryValue(raw string) any {
+	text := strings.TrimSpace(raw)
+	lowered := strings.ToLower(text)
+	if lowered == "true" || lowered == "yes" {
+		return true
+	}
+	if lowered == "false" || lowered == "no" {
+		return false
+	}
+	digits := strings.TrimPrefix(text, "-")
+	if digits != "" && isAllDigits(digits) {
+		return jsonNumber(text)
+	}
+	return text
+}
+
+// isAllDigits 全数字判定（对齐 str.isdigit）。
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, ch := range s {
+		if ch < '0' || ch > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// jsonNumber 数字字符串 → int（float64 兜底，对齐 Python int()）。
+func jsonNumber(text string) any {
+	var n int
+	if _, err := fmt.Sscanf(text, "%d", &n); err == nil {
+		return n
+	}
+	return text
+}
+
+// mergeHeaderParams params 缺省时按头注入（不入业务 body 的身份仅补缺）。
+// Python: web_http_routes.py:840-848 _merge_header_params。
+func mergeHeaderParams(request *http.Request, params map[string]any) map[string]any {
+	out := make(map[string]any, len(params)+len(headerToParam))
+	for key, value := range params {
+		out[key] = value
+	}
+	for headerName, paramName := range headerToParam {
+		if existing, ok := out[paramName]; ok && existing != nil && existing != "" {
+			continue
+		}
+		value := request.Header.Get(headerName)
+		if value != "" {
+			out[paramName] = value
+		}
+	}
+	return out
+}
+
+// paramsFromMappedRoute 组装 mapped 路由的 params：extra → path → query → body → headers。
+// Python: web_http_routes.py:851-877 _params_from_mapped_route。
+func paramsFromMappedRoute(request *http.Request, spec *webHTTPMappedRoute, body map[string]any) map[string]any {
+	params := map[string]any{}
+	for key, value := range spec.extraParams {
+		params[key] = value
+	}
+	for src, dst := range spec.pathToParam {
+		if value := chi.URLParam(request, src); value != "" {
+			params[dst] = value
+		}
+	}
+	for _, key := range spec.queryKeys {
+		if values, ok := request.URL.Query()[key]; ok && len(values) > 0 {
+			params[key] = coerceQueryValue(values[0])
+		}
+	}
+	rawBody := body
+	if spec.acceptBody && rawBody == nil && isBodyMethod(request.Method) {
+		contentType := strings.ToLower(request.Header.Get("Content-Type"))
+		if strings.Contains(contentType, "application/json") {
+			var parsed map[string]any
+			if err := json.NewDecoder(request.Body).Decode(&parsed); err != nil {
+				parsed = nil
+			}
+			if parsed != nil {
+				rawBody = parsed
+			}
+		}
+	}
+	if rawBody != nil {
+		merged := make(map[string]any, len(rawBody)+len(params))
+		for key, value := range rawBody {
+			merged[key] = value
+		}
+		for key, value := range params {
+			merged[key] = value
+		}
+		params = merged
+	}
+	return mergeHeaderParams(request, params)
+}
+
+// isBodyMethod 带请求体的方法集（Python :864 request.method in {...}）。
+func isBodyMethod(method string) bool {
+	return method == "POST" || method == "PUT" || method == "PATCH" || method == "DELETE"
+}
+
+// writeJSONResponse 统一 JSON 响应写出（含响应头）。
+func writeJSONResponse(w http.ResponseWriter, headers map[string]string, status int, body map[string]any) {
+	for key, value := range headers {
+		w.Header().Set(key, value)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
 // bodyParams 解析 body 为 typed struct（json tag 承载已知字段，exclude_none
 // 语义经指针 omitempty）+ 未声明字段 extra 透传（对齐 Python extra="allow" +
 // model_dump(exclude_none=True)，web_http_routes.py:112-117 _body_dict）。
@@ -629,15 +633,6 @@ func requestIDOrUUID(req *http.Request) string {
 		rid = hexUUID()
 	}
 	return rid
-}
-
-// ──────────────────────────── 非导出函数（分发通道） ────────────────────────────
-
-// unaryResult 内部 unary 结果（供 live 路由复用响应）。
-type unaryResult struct {
-	headers map[string]string
-	status  int
-	body    map[string]any
 }
 
 // runUnaryInternal 运行一次 unary 分发并捕获结果（Python _unary 内部逻辑）。

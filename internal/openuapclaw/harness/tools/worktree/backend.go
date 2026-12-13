@@ -80,12 +80,10 @@ type managerOptions struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // ManagerOption WorktreeManager 构造选项。
 type ManagerOption func(*managerOptions)
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // backendRegistry 后端注册表。
 // Python: _BACKEND_REGISTRY
 var backendRegistry = struct {
@@ -100,7 +98,6 @@ var backendRegistry = struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RegisterWorktreeBackend 注册自定义 worktree 后端。
 // Python: register_worktree_backend(name, factory)
 func RegisterWorktreeBackend(name string, factory func(WorktreeConfig) WorktreeBackend) {
@@ -298,25 +295,6 @@ func (g *GitBackend) resolveRemoteBase(ctx context.Context, repoRoot string) (st
 	return "HEAD", sha
 }
 
-// defaultBranchNames 默认分支名集合。
-// Python: backend.py:36 _DEFAULT_BRANCH_NAMES = ("main", "master", "develop")
-func defaultBranchNames() []string {
-	return []string{"main", "master", "develop"}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// availableBackends 返回所有已注册后端名称。
-func availableBackends() []string {
-	backendRegistry.RLock()
-	defer backendRegistry.RUnlock()
-	names := make([]string, 0, len(backendRegistry.m))
-	for name := range backendRegistry.m {
-		names = append(names, name)
-	}
-	return names
-}
-
 // EnableRemoteBase 把后端切到远端基准模式（GitBackend 才有此概念）。
 // Python: worktree_remote.py WorktreeRemoteHandler.__init__ 的
 // "backend.remote_base = True"（:247-249）；非 GitBackend 后端为 no-op。
@@ -331,4 +309,22 @@ func EnableRemoteBase(backend WorktreeBackend) {
 func BackendIsRemoteBase(backend WorktreeBackend) bool {
 	g, ok := backend.(*GitBackend)
 	return ok && g.RemoteBase
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// defaultBranchNames 默认分支名集合。
+// Python: backend.py:36 _DEFAULT_BRANCH_NAMES = ("main", "master", "develop")
+func defaultBranchNames() []string {
+	return []string{"main", "master", "develop"}
+}
+
+// availableBackends 返回所有已注册后端名称。
+func availableBackends() []string {
+	backendRegistry.RLock()
+	defer backendRegistry.RUnlock()
+	names := make([]string, 0, len(backendRegistry.m))
+	for name := range backendRegistry.m {
+		names = append(names, name)
+	}
+	return names
 }

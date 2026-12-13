@@ -70,8 +70,18 @@ type workerEntry struct {
 	done   chan struct{}
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// sqlTx database/sql 事务别名（store 的 tx 形参类型）。
+type sqlTx = sql.Tx
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// errSkipDrain 准入后复查未通过。
+// Python 侧无对应实现：Python return 即退出，Go 需哨兵错误。
+var errSkipDrain = errors.New("drain skipped")
+
+var _ = math.Round
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTaskService 构造服务（不立即启动）。
 // 对齐 tasks/service.py:35-48 __init__。
 func NewTaskService(store *TaskStore, executor Executor, onChange func(map[string]any) error, concurrency int, notificationTimeout time.Duration) (*TaskService, error) {
@@ -882,6 +892,34 @@ func (s *TaskService) kickLocked() {
 	}
 }
 
+// RecoverDuplexError 在执行边界捕获 panic(error)。
+// Python 侧无对应实现：等价 Python 异常传播语义（duplex 包同名函数的任务包镜像）。
+func RecoverDuplexError(errPtr *error) {
+	if r := recover(); r != nil {
+		if e, ok := r.(error); ok {
+			*errPtr = e
+			return
+		}
+		panic(r)
+	}
+}
+
+// writeTx 持服务写互斥执行事务。
+// Python 侧无对应实现：Python 单线程 asyncio 天然串行变更，Go 显式互斥等价（偏差 O-9）。
+func (s *TaskService) writeTx(fn func(db *sqlTx) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.store.transaction(fn)
+}
+
+// writeUpdate 持服务写互斥执行任务变更。
+func (s *TaskService) writeUpdate(taskID string, change func(map[string]any)) (map[string]any, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.store.update(taskID, change)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // readySingle 单任务就绪判定。
 // 对齐 tasks/service.py:116-152 _ready（静态方法 → 包内函数）。
 func readySingle(task map[string]any, tasks, active []map[string]any) bool {
@@ -1413,10 +1451,6 @@ func (s *TaskService) drain(ctx context.Context, admitted map[string]any) {
 	}
 }
 
-// errSkipDrain 准入后复查未通过。
-// Python 侧无对应实现：Python return 即退出，Go 需哨兵错误。
-var errSkipDrain = errors.New("drain skipped")
-
 // isTerminal 终态判定。
 // 对齐 tasks/service.py:18 TERMINAL。
 func isTerminal(status string) bool {
@@ -1428,8 +1462,6 @@ func isTerminal(status string) bool {
 func (s *TaskService) LockedDelete(m map[string]*workerEntry, key string) {
 	delete(m, key)
 }
-
-// ──────────────────────────── 通用辅助 ────────────────────────────
 
 // toAnySliceFromMaps map 切片 → any 切片。
 func toAnySliceFromMaps(items []map[string]any) []any {
@@ -1478,11 +1510,6 @@ func newHexID() string {
 	return fmt.Sprintf("%x%x%x%x%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-// sqlTx database/sql 事务别名（store 的 tx 形参类型）。
-type sqlTx = sql.Tx
-
-var _ = math.Round
-
 // toString any → string（非字符串回空）。
 func toString(value any) string {
 	s, _ := value.(string)
@@ -1518,31 +1545,4 @@ func copyMap(source map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
-}
-
-// RecoverDuplexError 在执行边界捕获 panic(error)。
-// Python 侧无对应实现：等价 Python 异常传播语义（duplex 包同名函数的任务包镜像）。
-func RecoverDuplexError(errPtr *error) {
-	if r := recover(); r != nil {
-		if e, ok := r.(error); ok {
-			*errPtr = e
-			return
-		}
-		panic(r)
-	}
-}
-
-// writeTx 持服务写互斥执行事务。
-// Python 侧无对应实现：Python 单线程 asyncio 天然串行变更，Go 显式互斥等价（偏差 O-9）。
-func (s *TaskService) writeTx(fn func(db *sqlTx) error) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.store.transaction(fn)
-}
-
-// writeUpdate 持服务写互斥执行任务变更。
-func (s *TaskService) writeUpdate(taskID string, change func(map[string]any)) (map[string]any, error) {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.store.update(taskID, change)
 }

@@ -148,10 +148,6 @@ type embedResult struct {
 	Err error
 }
 
-// embedTask 实体名称嵌入任务，通过 channel 传递结果
-// 对齐 Python: asyncio.create_task(self.embedder.embed_documents(...)) 返回的 Future
-type embedTask chan embedResult
-
 // pendingMergeTask 待合并的阻塞任务
 //
 // Python: state.pending_merge[tgt.uuid] = task
@@ -269,10 +265,12 @@ func (t embedTask) Wait() ([][]float64, error) {
 	return result.Embeddings, result.Err
 }
 
-// （logComponent 定义在 utils.go 中）
+// ──────────────────────────── 枚举 ────────────────────────────
+// embedTask 实体名称嵌入任务，通过 channel 传递结果
+// 对齐 Python: asyncio.create_task(self.embedder.embed_documents(...)) 返回的 Future
+type embedTask chan embedResult
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewLookupTables 创建去重查找表
 //
 // Python: LookupTables()
@@ -697,7 +695,6 @@ func BlockKeyboardInterrupt(ctx context.Context) context.CancelFunc {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newAsyncTask 创建新的异步任务
 func newAsyncTask() *asyncTask {
 	return &asyncTask{ch: make(chan asyncResult, 1)}

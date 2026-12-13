@@ -17,6 +17,11 @@ type Start struct {
 	components.WorkflowComponent
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期兜底：Start 满足可执行体契约（Python Start 继承 WorkflowComponent ≙ 嵌入）。
+var _ graphexe.Executable[map[string]any, map[string]any] = (*Start)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewStart 构造 Start 组件。
 func NewStart() *Start {
 	return &Start{
@@ -27,6 +32,3 @@ func NewStart() *Start {
 		},
 	}
 }
-
-// 编译期兜底：Start 满足可执行体契约（Python Start 继承 WorkflowComponent ≙ 嵌入）。
-var _ graphexe.Executable[map[string]any, map[string]any] = (*Start)(nil)

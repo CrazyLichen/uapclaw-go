@@ -27,14 +27,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-const (
-	// reviewRunsMaxReviewRunsPerRound 每验收人每轮的最大运行次数；超过后升级 leader。
-	// Python: _MAX_REVIEW_RUNS_PER_ROUND（scheduler.go 已有 maxReviewRunsPerRound）。
-	reviewRunsMaxReviewRunsPerRound = maxReviewRunsPerRound
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
 // ReviewerRunnerFunc 临时 reviewer 运行体：构建一次性评审 harness 并运行
 // verify_task。返回该轮是否投出票（投票判定由调用方经 GetReviewTally 复核）。
 // 偏差 D-25.2b-13①：窄缝注入等价运行体。
@@ -367,6 +359,14 @@ func (s *TeamScheduler) followUpUnvotedReviewer(ctx context.Context, reviewer st
 		fmt.Sprintf("no_vote:%s", reviewer))
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// reviewRunsMaxReviewRunsPerRound 每验收人每轮的最大运行次数；超过后升级 leader。
+	// Python: _MAX_REVIEW_RUNS_PER_ROUND（scheduler.go 已有 maxReviewRunsPerRound）。
+	reviewRunsMaxReviewRunsPerRound = maxReviewRunsPerRound
+)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // failFeedbackOf 计票列取 fail_feedback 块。
 func failFeedbackOf(tally map[string]any) map[string]string {
 	if fb, ok := tally["fail_feedback"].(map[string]string); ok {

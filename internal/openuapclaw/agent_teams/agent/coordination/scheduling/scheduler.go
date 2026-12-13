@@ -23,26 +23,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	logComponent = logger.ComponentTeam
-
-	// maxReviewRunsPerRound 一轮评审里单个 reviewer 未投票的重派上限，超过由
-	// leader 裁决。Python: _MAX_REVIEW_RUNS_PER_ROUND（scheduler.py L66，25.2b 消费）。
-	maxReviewRunsPerRound = 2
-
-	// reviewNudgeSeconds 无票 reviewer 的 steer 收尾时点（秒）。
-	// Python: _REVIEW_NUDGE_SECONDS（scheduler.py L72，25.2b 消费）。
-	reviewNudgeSeconds = 600
-
-	// maxScanPasses 单次扫描的不动点轮数上限：结算解锁的依赖任务要等 leader
-	// 自己的事件 echo 才能在下一轮唤醒中被拾取；多扫几轮立刻收敛。幂等 CAS
-	// 写让多余轮次成为 no-op。
-	// Python: _MAX_SCAN_PASSES（scheduler.py L78）。
-	maxScanPasses = 4
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SchedulerHost 调度器对宿主 TeamAgent 的窄依赖面。刻意极小：
 // DeliverInput 只允许指向 leader 自己（digest / escalation），
 // AutoStartMember 是信箱交接搭车的幂等惰性拉起原语（UNSTARTED→STARTING CAS）。
@@ -212,12 +192,31 @@ type TeamScheduler struct {
 	reviewFeedbackRounds map[[2]string]struct{}
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // TemplateLoaderFunc 模板加载器函数形（框架只读 LoadTemplate 或绑定 workspace
 // cache 的 per-team A 类加载器均可注入）。Python: TemplateLoader 类型别名。
 type TemplateLoaderFunc func(name, language string) (*ateamprompts.PromptTemplate, error)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	logComponent = logger.ComponentTeam
 
+	// maxReviewRunsPerRound 一轮评审里单个 reviewer 未投票的重派上限，超过由
+	// leader 裁决。Python: _MAX_REVIEW_RUNS_PER_ROUND（scheduler.py L66，25.2b 消费）。
+	maxReviewRunsPerRound = 2
+
+	// reviewNudgeSeconds 无票 reviewer 的 steer 收尾时点（秒）。
+	// Python: _REVIEW_NUDGE_SECONDS（scheduler.py L72，25.2b 消费）。
+	reviewNudgeSeconds = 600
+
+	// maxScanPasses 单次扫描的不动点轮数上限：结算解锁的依赖任务要等 leader
+	// 自己的事件 echo 才能在下一轮唤醒中被拾取；多扫几轮立刻收敛。幂等 CAS
+	// 写让多余轮次成为 no-op。
+	// Python: _MAX_SCAN_PASSES（scheduler.py L78）。
+	maxScanPasses = 4
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTeamScheduler 构造调度器。构造期只建账本，不做任何 IO。
 // Python: __init__（scheduler.py L110-159）
 func NewTeamScheduler(host SchedulerHost, taskMgr SchedulerTaskManager, backend SchedulerBackend, msgSender LeaderMessageSender, defaultMaxRounds, stallTimeoutSeconds int64, teamName, language string) *TeamScheduler {
@@ -322,6 +321,7 @@ func (s *TeamScheduler) onEventBody(ctx context.Context, event ateamcoordtypes.C
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // hasTaskOrMemberPrefix 判断跨进程事件类型是否落在 task_*/member_* 前缀。
 // Python: on_event L219 的 startswith 判断。
 func hasTaskOrMemberPrefix(eventType string) bool {

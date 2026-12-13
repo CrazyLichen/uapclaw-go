@@ -11,6 +11,7 @@ import "fmt"
 // Python: jiuwenswarm/common/schema/message.py (ReqMethod)
 type ReqMethod string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// ─── 初始化 / ACP ───
 
@@ -764,13 +765,16 @@ const (
 	ReqMethodRSIHarnessRollback ReqMethod = "rsi.harness.rollback"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// TeamAttachOnlyParam 团队会话被动订阅参数键（chat.send 附加：只观察不提交输入）。
+// Python: openjiuwen_protocol.message.TEAM_ATTACH_ONLY_PARAM（协议包常量，
+// jiuwenswarm/common/schema/message.py re-export）。
+const TeamAttachOnlyParam = "team_attach_only"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // reqMethodLookup 字符串值到 ReqMethod 枚举的查找表，用于 ParseReqMethod/IsValid 的 O(1) 查找。
 var reqMethodLookup map[string]ReqMethod
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // AllReqMethods 返回所有 ReqMethod 枚举值。
 // 用于遍历清理等场景。
 func AllReqMethods() []ReqMethod {
@@ -1154,7 +1158,6 @@ func (m ReqMethod) GoString() string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 func init() {
 	// 构建查找表
 	methods := AllReqMethods()
@@ -1163,10 +1166,3 @@ func init() {
 		reqMethodLookup[string(m)] = m
 	}
 }
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// TeamAttachOnlyParam 团队会话被动订阅参数键（chat.send 附加：只观察不提交输入）。
-// Python: openjiuwen_protocol.message.TEAM_ATTACH_ONLY_PARAM（协议包常量，
-// jiuwenswarm/common/schema/message.py re-export）。
-const TeamAttachOnlyParam = "team_attach_only"

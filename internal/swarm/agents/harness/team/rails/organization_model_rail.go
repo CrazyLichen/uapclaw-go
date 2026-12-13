@@ -71,7 +71,6 @@ type OrganizationModelRail struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// organizationModelRailPriority rail 挂载优先级（模型规划 90 之后、运行时模型身份 5 之前）
 	// Python: OrganizationModelRail.priority = 6
@@ -93,8 +92,11 @@ const (
 	organizationModelLogComponent = logger.ComponentAgentServer
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译时验证 rail 满足接口
+var _ agentinterfaces.AgentRail = (*OrganizationModelRail)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewOrganizationModelRail 创建组织模型 rail。
 //
 // Python: OrganizationModelRail.__init__ (organization_model_rail.py:26-33)
@@ -337,6 +339,7 @@ func (r *OrganizationModelRail) applyModel(setter interface{ SetLLM(model *llm.M
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // sha256Hex 计算字符串 SHA-256 十六进制摘要。
 //
 // Python: hashlib.sha256(payload.encode()).hexdigest()
@@ -344,6 +347,3 @@ func sha256Hex(payload string) string {
 	sum := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(sum[:])
 }
-
-// 编译时验证 rail 满足接口
-var _ agentinterfaces.AgentRail = (*OrganizationModelRail)(nil)

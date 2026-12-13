@@ -17,11 +17,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// V6OptionalLaneGraceSeconds 可选 lane 宽限秒（topic_pipeline.py:216）
-const V6OptionalLaneGraceSeconds = 60.0
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // StateUnavailableError 生产状态无匹配的冻结 S1 小票（topic_pipeline.py:2542-2544）。
 type StateUnavailableError struct {
 	// Reason 失败说明
@@ -106,8 +101,25 @@ type OptionalLaneTimeout struct {
 // Error 实现 error 接口。
 func (e *OptionalLaneTimeout) Error() string { return e.Lanes }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// OptionalLanes 可选 lane 的唯一约束：mandatory lane 就绪后的固定宽限
+// （topic_pipeline.py:2636-2698；Go 并发映射见文件头偏差标注）。
+type OptionalLanes struct {
+	mu       sync.Mutex
+	deadline *time.Time
+	timedOut map[string]bool
+	failed   map[string]string
+	// graceSeconds MandatoryReady 使用的宽限（测试注入可覆盖；生产用常量）
+	graceSeconds float64
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
+// V6OptionalLaneGraceSeconds 可选 lane 宽限秒（topic_pipeline.py:216）
+const V6OptionalLaneGraceSeconds = 60.0
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var _ = fmt.Sprintf
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // LocalDay 本地日期串（topic_pipeline.py:2523-2525）。
 func LocalDay(timestamp float64) string {
 	return time.Unix(int64(timestamp), 0).Format("2006-01-02")
@@ -127,19 +139,6 @@ func DiscussionCoverage(summaries []*SessionSummaryArtifact,
 	}
 	result = append(result, otherScopeDiscussion...)
 	return result
-}
-
-// ──────────────────────────── OptionalLanes ────────────────────────────
-
-// OptionalLanes 可选 lane 的唯一约束：mandatory lane 就绪后的固定宽限
-// （topic_pipeline.py:2636-2698；Go 并发映射见文件头偏差标注）。
-type OptionalLanes struct {
-	mu       sync.Mutex
-	deadline *time.Time
-	timedOut map[string]bool
-	failed   map[string]string
-	// graceSeconds MandatoryReady 使用的宽限（测试注入可覆盖；生产用常量）
-	graceSeconds float64
 }
 
 // NewOptionalLanes 构造（生产默认宽限 V6OptionalLaneGraceSeconds）。
@@ -307,5 +306,3 @@ func OptionalLane(plan map[string]any) string {
 	}
 	return ""
 }
-
-var _ = fmt.Sprintf

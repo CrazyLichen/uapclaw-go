@@ -22,20 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// MatcherVersion 匹配器版本（对齐 ontology.py:27 MATCHER_VERSION）
-const MatcherVersion = "Symphony-ontology-matcher-v2"
-
-// DefaultPromptVersion 默认提示词版本（对齐 ontology.py:28）
-const DefaultPromptVersion = "Orchestration-graph-match-v2"
-
-// MatchSchemaVersion 匹配 schema 版本（对齐 ontology.py:29）
-const MatchSchemaVersion = "Symphony-ontology-match-schema-v1"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// MatchProgress 匹配进度回调（对齐 ontology.py:32 MatchProgress Protocol）。
-type MatchProgress func(event string, current int, total int, details map[string]any)
-
 // MatcherParams 构造参数（对齐 ontology.py:60 __init__ kwargs 显式化）。
 type MatcherParams struct {
 	// ModelResponseObserver 响应观察者
@@ -95,6 +81,33 @@ type OntologyMatcher struct {
 	cache *RelationMatchCache
 }
 
+// cacheMissWindow miss 窗口（index + candidate）
+type cacheMissWindow struct {
+	index     int
+	candidate *models.RelationCandidate
+}
+
+// combinedEntry 合并条目
+type combinedEntry struct {
+	index int
+	match *models.LLMMatch
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// MatchProgress 匹配进度回调（对齐 ontology.py:32 MatchProgress Protocol）。
+type MatchProgress func(event string, current int, total int, details map[string]any)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// MatcherVersion 匹配器版本（对齐 ontology.py:27 MATCHER_VERSION）
+const MatcherVersion = "Symphony-ontology-matcher-v2"
+
+// DefaultPromptVersion 默认提示词版本（对齐 ontology.py:28）
+const DefaultPromptVersion = "Orchestration-graph-match-v2"
+
+// MatchSchemaVersion 匹配 schema 版本（对齐 ontology.py:29）
+const MatchSchemaVersion = "Symphony-ontology-match-schema-v1"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewOntologyMatcher 构造（对齐 ontology.py:63 __init__，步骤顺序不变）。
 func NewOntologyMatcher(model *corellm.Model, params MatcherParams) (*OntologyMatcher, error) {
 	matcher := &OntologyMatcher{
@@ -513,14 +526,29 @@ func (m *OntologyMatcher) emitProgress(event string, current, total int, details
 	progress(event, current, total, details)
 }
 
-// ──────────────────────────── 小助手 ────────────────────────────
-
-// cacheMissWindow miss 窗口（index + candidate）
-type cacheMissWindow struct {
-	index     int
-	candidate *models.RelationCandidate
+// SanitizeMatcherMetadata matcher 元数据脱敏（对齐 cache.py import sanitize_matcher_metadata；
+// 复用 16.1 identity）。
+func SanitizeMatcherMetadata(metadata map[string]any) map[string]any {
+	return shared.SanitizeMetadata(metadata)
 }
 
+// GraphConfigPublic 图配置访问（service.go 构建载荷用）。
+func (m *OntologyMatcher) GraphConfigPublic() map[string]any {
+	return m.graphConfig
+}
+
+// ResolverThresholds 阈值访问（对齐 Python resolver.thresholds 属性；
+// 命名加前缀避开同名 Go 方法与字段冲突）。
+func (m *OntologyMatcher) ResolverThresholds() map[string]float64 {
+	return m.thresholds
+}
+
+// ResolverDiagnostics 诊断访问（对齐 Python resolver.diagnostics 属性）。
+func (m *OntologyMatcher) ResolverDiagnostics() []models.GraphDiagnostic {
+	return m.Diagnostics
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // missCandidatesOf miss 列表提取候选
 func missCandidatesOf(misses []cacheMissWindow) []*models.RelationCandidate {
 	result := make([]*models.RelationCandidate, 0, len(misses))
@@ -541,12 +569,6 @@ func sortCombined(combined []combinedEntry) {
 		}
 		return combined[i].match.TargetID < combined[j].match.TargetID
 	})
-}
-
-// combinedEntry 合并条目
-type combinedEntry struct {
-	index int
-	match *models.LLMMatch
 }
 
 // mapKeysInt map 键列表
@@ -572,26 +594,4 @@ func copyFloatMap(m map[string]float64) map[string]float64 {
 		merged[key] = value
 	}
 	return merged
-}
-
-// SanitizeMatcherMetadata matcher 元数据脱敏（对齐 cache.py import sanitize_matcher_metadata；
-// 复用 16.1 identity）。
-func SanitizeMatcherMetadata(metadata map[string]any) map[string]any {
-	return shared.SanitizeMetadata(metadata)
-}
-
-// GraphConfigPublic 图配置访问（service.go 构建载荷用）。
-func (m *OntologyMatcher) GraphConfigPublic() map[string]any {
-	return m.graphConfig
-}
-
-// ResolverThresholds 阈值访问（对齐 Python resolver.thresholds 属性；
-// 命名加前缀避开同名 Go 方法与字段冲突）。
-func (m *OntologyMatcher) ResolverThresholds() map[string]float64 {
-	return m.thresholds
-}
-
-// ResolverDiagnostics 诊断访问（对齐 Python resolver.diagnostics 属性）。
-func (m *OntologyMatcher) ResolverDiagnostics() []models.GraphDiagnostic {
-	return m.Diagnostics
 }

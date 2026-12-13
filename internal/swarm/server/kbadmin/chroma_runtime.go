@@ -19,11 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// chromaLibEnvVar chroma-go 运行库路径环境变量（库原生约定）
-const chromaLibEnvVar = "CHROMA_LIB_PATH"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ChromaRuntimeError chroma 嵌入式运行库不可用（类型化错误，供 errors.As 分派错误码）
 type ChromaRuntimeError struct {
 	// Err 原始错误（chroma-go resolve/download 失败链）
@@ -38,8 +33,11 @@ func (e *ChromaRuntimeError) Error() string { return e.Msg.Error() }
 // Unwrap 保留原始错误链（errors.Is/As 可穿透）
 func (e *ChromaRuntimeError) Unwrap() error { return e.Err }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// chromaLibEnvVar chroma-go 运行库路径环境变量（库原生约定）
+const chromaLibEnvVar = "CHROMA_LIB_PATH"
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // EnsureChromaRuntimeLib 自动定位随程序分发的 chroma 运行库，命中即设置
 // CHROMA_LIB_PATH（用户已显式设置时不覆盖）。候选目录：
 //  1. 可执行文件同目录（兼容旧版解压根目录布局）
@@ -100,7 +98,6 @@ func WrapChromaRuntimeErr(err error) error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // ensureChromaRuntimeLibIn 在指定目录查找平台运行库并设环境变量（测试可注入目录）
 func ensureChromaRuntimeLibIn(dir string) {
 	path := filepath.Join(dir, ChromaLibFileName())

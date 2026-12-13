@@ -24,34 +24,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// controlChunkType 控制帧类型（协议字符串，不本地化）。
-	// Python: protocol_adapter.py:58 _CONTROL_CHUNK
-	controlChunkType = "native_protocol.control"
-	// checkpointSchemaVersion 快照 schema 版本。
-	// Python: protocol_adapter.py:146 "1"
-	checkpointSchemaVersion = "1"
-	// nativeV2ProviderName 工厂内置 provider 名。
-	// Python: protocol_adapter.py:82 card.name / factory.py:207
-	nativeV2ProviderName = "native_v2"
-)
-
-// outputStateFields 输出态 6 字段，save/restore 顺序不可换。
-// Python: protocol_adapter.py:62-69 _OUTPUT_STATE_FIELDS
-var outputStateFields = []string{
-	"answer_parts", "reasoning_parts", "final_output",
-	"result_type", "tool_blocks", "tool_messages",
-}
-
-// knownV2Keys create 允许的配置键。
-// Python: protocol_adapter.py:470 _KNOWN_KEYS 等价（4 键）
-var knownV2Keys = map[string]bool{
-	"deep_agent": true, "agent_template": true,
-	"language": true, "event_buffer_capacity": true,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // NativeHarnessProtocolAdapter 把 L2 NativeHarness 适配到公开 harness protocol。
 // Python: protocol_adapter.py:72-426 NativeHarnessProtocolAdapter
 //
@@ -112,31 +84,35 @@ type NativeHarnessProtocolAdapter struct {
 // Python: protocol_adapter.py:458-487
 type NativeV2HarnessProvider struct{}
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// controlChunkType 控制帧类型（协议字符串，不本地化）。
+	// Python: protocol_adapter.py:58 _CONTROL_CHUNK
+	controlChunkType = "native_protocol.control"
+	// checkpointSchemaVersion 快照 schema 版本。
+	// Python: protocol_adapter.py:146 "1"
+	checkpointSchemaVersion = "1"
+	// nativeV2ProviderName 工厂内置 provider 名。
+	// Python: protocol_adapter.py:82 card.name / factory.py:207
+	nativeV2ProviderName = "native_v2"
+)
 
-// nativeV2Card 构造 native_v2 能力卡。
-// Python: protocol_adapter.py:81-93 card
-func nativeV2Card() hp.HarnessCard {
-	card, err := hp.NewHarnessCardWithOptions(nativeV2ProviderName, "0.2.0", hp.CardOptions{
-		Capabilities: map[hp.HarnessCapability]bool{
-			hp.HarnessCapabilitySteer:             true,
-			hp.HarnessCapabilityForceAbort:        true,
-			hp.HarnessCapabilityGracefulAbort:     true,
-			hp.HarnessCapabilityPauseResume:       true,
-			hp.HarnessCapabilityCheckpoint:        true,
-			hp.HarnessCapabilityPersistentSession: true,
-		},
-		OptionalHostCapabilities: map[hp.HostCapability]bool{
-			hp.HostCapabilityUserInput:      true,
-			hp.HostCapabilityCheckpointSink: true,
-		},
-	})
-	if err != nil {
-		panic("native_v2 card 构造失败: " + err.Error())
-	}
-	return card
+// ──────────────────────────── 全局变量 ────────────────────────────
+// outputStateFields 输出态 6 字段，save/restore 顺序不可换。
+// Python: protocol_adapter.py:62-69 _OUTPUT_STATE_FIELDS
+var outputStateFields = []string{
+	"answer_parts", "reasoning_parts", "final_output",
+	"result_type", "tool_blocks", "tool_messages",
 }
 
+// knownV2Keys create 允许的配置键。
+// Python: protocol_adapter.py:470 _KNOWN_KEYS 等价（4 键）
+var knownV2Keys = map[string]bool{
+	"deep_agent": true, "agent_template": true,
+	"language": true, "event_buffer_capacity": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewNativeV2Adapter 构造未启动的 adapter。
 // Python: protocol_adapter.py:95-120 __init__
 func NewNativeV2Adapter(spec atschema.DeepAgentSpec, buildCtx hschema.BuildContextInterface, capacity int) *NativeHarnessProtocolAdapter {
@@ -1121,6 +1097,30 @@ func (a *NativeHarnessProtocolAdapter) checkpointCwd(hc hp.HarnessContext) strin
 		return root
 	}
 	return abs
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// nativeV2Card 构造 native_v2 能力卡。
+// Python: protocol_adapter.py:81-93 card
+func nativeV2Card() hp.HarnessCard {
+	card, err := hp.NewHarnessCardWithOptions(nativeV2ProviderName, "0.2.0", hp.CardOptions{
+		Capabilities: map[hp.HarnessCapability]bool{
+			hp.HarnessCapabilitySteer:             true,
+			hp.HarnessCapabilityForceAbort:        true,
+			hp.HarnessCapabilityGracefulAbort:     true,
+			hp.HarnessCapabilityPauseResume:       true,
+			hp.HarnessCapabilityCheckpoint:        true,
+			hp.HarnessCapabilityPersistentSession: true,
+		},
+		OptionalHostCapabilities: map[hp.HostCapability]bool{
+			hp.HostCapabilityUserInput:      true,
+			hp.HostCapabilityCheckpointSink: true,
+		},
+	})
+	if err != nil {
+		panic("native_v2 card 构造失败: " + err.Error())
+	}
+	return card
 }
 
 // expandHome 展开 ~ 前缀。

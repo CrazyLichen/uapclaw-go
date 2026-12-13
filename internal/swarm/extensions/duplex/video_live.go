@@ -18,6 +18,23 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// registerOptions 注册注入项。
+// Python 侧无对应实现：Python 由 ApplicationPluginServices 鸭子注入，Go 显式结构。
+type registerOptions struct {
+	AgentClient               AgentClient
+	NormalizeMediaAttachments func(map[string]any, string) error
+	TaskDBPath                string
+}
+
+// ConversationHistoryBridge 会话历史桥（Python append_history_record/get·update_session_metadata 对应物）。
+// Python 侧无对应实现：Python 直接 import 会话模块，Go 由网关装配层注入桥接实现。
+type ConversationHistoryBridge struct {
+	AppendHistoryRecord   func(sessionID, requestID, channelID, role, content string, timestamp float64, eventType string, extra map[string]any, mode string)
+	GetSessionMetadata    func(sessionID string, cacheBust bool) map[string]any
+	UpdateSessionMetadata func(sessionID, userContent string)
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // allowedImageMimeTypes 画面帧图片 MIME 白名单。
 // 对齐 video_live.py:46-48 _ALLOWED_IMAGE_MIME_TYPES。
 var allowedImageMimeTypes = map[string]bool{
@@ -76,8 +93,14 @@ var stagedTelemetryEvents = map[string]bool{
 // 对齐 video_live.py:34 _LOG_WRITE_LOCK（偏差 D-4）。
 var logWriteLock sync.Mutex
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// conversationHistory 历史桥注入点（装配层赋值；nil 时跳过持久化）。
+var conversationHistory *ConversationHistoryBridge
 
+// frameTimeRangePattern 帧时间范围正则。
+// 对齐 video_live.py:309-314。
+var frameTimeRangePattern = regexp.MustCompile(`^\d+(?:\.\d+)? seconds ~ \d+(?:\.\d+)? seconds$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // AppendJSONL 追加一行 JSON（并发安全）。
 // 对齐 video_live.py:71-78 _append_jsonl。
 func AppendJSONL(path string, event map[string]any) {
@@ -111,6 +134,13 @@ func VideoDuplexEnabled() bool {
 	return value != "0" && value != "false" && value != "no" && value != "off"
 }
 
+// SetConversationHistoryBridge 注入会话历史桥（网关装配层调用）。
+// Python 侧无对应实现：Python 直接 import 会话模块，Go 跨包注入需显式出口（偏差 O-11）。
+func SetConversationHistoryBridge(bridge *ConversationHistoryBridge) {
+	conversationHistory = bridge
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // RegisterVideoLiveHandler 注册实时问答 RPC 集并返回搜索任务管理器。
 // 对齐 video_live.py:189-698 register_video_live_handler。
 func registerVideoLiveHandler(channel DuplexChannel, opts registerOptions) *VideoSearchManager {
@@ -188,16 +218,6 @@ func registerVideoLiveHandler(channel DuplexChannel, opts registerOptions) *Vide
 		"search_status_enabled": true,
 	})
 	return searchManager
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// registerOptions 注册注入项。
-// Python 侧无对应实现：Python 由 ApplicationPluginServices 鸭子注入，Go 显式结构。
-type registerOptions struct {
-	AgentClient               AgentClient
-	NormalizeMediaAttachments func(map[string]any, string) error
-	TaskDBPath                string
 }
 
 // appendRealtimeTelemetry 实时打断遥测。
@@ -638,23 +658,6 @@ func appendConversationHandler(ctx context.Context, ws any, reqID string, params
 	return &DuplexResponse{OK: true, Payload: map[string]any{"persisted": true, "event_id": eventID}}
 }
 
-// ConversationHistoryBridge 会话历史桥（Python append_history_record/get·update_session_metadata 对应物）。
-// Python 侧无对应实现：Python 直接 import 会话模块，Go 由网关装配层注入桥接实现。
-type ConversationHistoryBridge struct {
-	AppendHistoryRecord   func(sessionID, requestID, channelID, role, content string, timestamp float64, eventType string, extra map[string]any, mode string)
-	GetSessionMetadata    func(sessionID string, cacheBust bool) map[string]any
-	UpdateSessionMetadata func(sessionID, userContent string)
-}
-
-// conversationHistory 历史桥注入点（装配层赋值；nil 时跳过持久化）。
-var conversationHistory *ConversationHistoryBridge
-
-// SetConversationHistoryBridge 注入会话历史桥（网关装配层调用）。
-// Python 侧无对应实现：Python 直接 import 会话模块，Go 跨包注入需显式出口（偏差 O-11）。
-func SetConversationHistoryBridge(bridge *ConversationHistoryBridge) {
-	conversationHistory = bridge
-}
-
 // homeLogsPath 日志目录路径。
 // 对齐 Path.home()/.jiuwenswarm/logs（Go 用 HOME 环境变量）。
 func homeLogsPath(name string) string {
@@ -689,10 +692,6 @@ func parseTimestamp(value any) float64 {
 	}
 	return -1
 }
-
-// frameTimeRangePattern 帧时间范围正则。
-// 对齐 video_live.py:309-314。
-var frameTimeRangePattern = regexp.MustCompile(`^\d+(?:\.\d+)? seconds ~ \d+(?:\.\d+)? seconds$`)
 
 // sameKeySet 键集合完全一致。
 func sameKeySet(value map[string]any, keys ...string) bool {

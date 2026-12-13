@@ -13,11 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// logComponent 日志组件标识。
-const logComponent = logger.ComponentTeam
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ReliabilityMonitor 聚合单成员的 detectors 并按策略路由其异常。
 //
 // Python: monitor.py ReliabilityMonitor。驻留成员进程（经 ReliabilityRail 挂载），
@@ -34,8 +29,11 @@ type ReliabilityMonitor struct {
 	policy *remediation.RemediationPolicy
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 日志组件标识。
+const logComponent = logger.ComponentTeam
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewReliabilityMonitor 构造聚合器。
 //
 // Python: monitor.py ReliabilityMonitor.__init__。

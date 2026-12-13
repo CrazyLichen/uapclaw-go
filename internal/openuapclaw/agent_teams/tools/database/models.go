@@ -275,40 +275,6 @@ type CancelAllTasksResult struct {
 	Unblocked []*TeamTaskBase
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-// memberStatusUnstarted UNSTARTED 状态的字面值。
-//
-// 本包刻意不 import agent_teams/schema（会成环），故与上游 engine.py 同款：
-// 用字面量而非枚举值。若 TeamRole/Status 枚举取值变更需同步此处。
-const memberStatusUnstarted = "unstarted"
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// TeamDynamicTablePrefixes 动态表名前缀（用于识别和清理）。
-	// Python: TEAM_DYNAMIC_TABLE_PREFIXES
-	TeamDynamicTablePrefixes = [...]string{
-		"team_task_dependency_",
-		"team_task_",
-		"team_message_",
-		"message_read_status_",
-		"team_review_vote_",
-	}
-	// TeamStaticTablesToClear 需要清空的静态表名。
-	// Python: TEAM_STATIC_TABLES_TO_CLEAR
-	TeamStaticTablesToClear = [...]string{
-		"team_info",
-		"team_member",
-	}
-)
-
-// TableName 指定 Team 对应的数据库表名
-func (Team) TableName() string { return "team_info" }
-
-// TableName 指定 TeamMember 对应的数据库表名
-func (TeamMember) TableName() string { return "team_member" }
-
 // ChangeNote 一条任务编辑说明。
 //
 // 对应 change_notes 列里 JSON 数组的元素。用结构体而非 map[string]any：
@@ -328,54 +294,6 @@ type ChangeNote struct {
 	Note string `json:"note,omitempty"`
 	// By 修改人（空串表示未知）
 	By string `json:"by,omitempty"`
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// BoolPtr 返回 bool 的指针。
-func BoolPtr(v bool) *bool { return &v }
-
-// Int64Ptr 返回 int64 的指针。
-func Int64Ptr(v int64) *int64 { return &v }
-
-// StringPtr 返回 string 的指针。
-func StringPtr(v string) *string { return &v }
-
-// Reviewers 解析 reviewer 列为成员名列表。
-//
-// 新格式元素是对象 {"reviewer_id":"bob","type":"verifier"}；字符串元素同样接受
-// （宽松，对应上游 reviewers() 对旧格式的自动升级语义）。空值 / 非 JSON / 非列表
-// 一律返回空，语义是「无验收门」，完成路径按直接 COMPLETED 处理。
-//
-// 偏差 D-2（Q2 裁决）：生成侧只写新对象格式（Go 无历史数据，旧字符串格式永远
-// 不会产生），但解析侧保留字符串分支以对齐上游容错行为。
-//
-// Python: TeamTaskBase.reviewers() (models.py L193-219)
-func (t *TeamTaskBase) Reviewers() []string {
-	if t == nil || t.Reviewer == nil || *t.Reviewer == "" {
-		return nil
-	}
-	var parsed []any
-	if err := json.Unmarshal([]byte(*t.Reviewer), &parsed); err != nil {
-		return nil
-	}
-	ids := make([]string, 0, len(parsed))
-	for _, entry := range parsed {
-		switch v := entry.(type) {
-		case string:
-			if v != "" {
-				ids = append(ids, v)
-			}
-		case map[string]any:
-			if id, ok := v["reviewer_id"].(string); ok && id != "" {
-				ids = append(ids, id)
-			}
-		}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	return ids
 }
 
 // TeamTaskReviewVoteBase 评审票事实（F_62）：追加式，改票 = INSERT 新行，
@@ -448,3 +366,82 @@ func (t *TeamTaskBase) ReviewerDetails() []map[string]string {
 // HasReviewers 该任务是否配了验收人（决定完成时是否走 IN_REVIEW）。
 // Python: 调用点 if task.reviewers():（team_context.py L899）
 func (t *TeamTaskBase) HasReviewers() bool { return len(t.Reviewers()) > 0 }
+
+// ──────────────────────────── 常量 ────────────────────────────
+// memberStatusUnstarted UNSTARTED 状态的字面值。
+//
+// 本包刻意不 import agent_teams/schema（会成环），故与上游 engine.py 同款：
+// 用字面量而非枚举值。若 TeamRole/Status 枚举取值变更需同步此处。
+const memberStatusUnstarted = "unstarted"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// TeamDynamicTablePrefixes 动态表名前缀（用于识别和清理）。
+	// Python: TEAM_DYNAMIC_TABLE_PREFIXES
+	TeamDynamicTablePrefixes = [...]string{
+		"team_task_dependency_",
+		"team_task_",
+		"team_message_",
+		"message_read_status_",
+		"team_review_vote_",
+	}
+	// TeamStaticTablesToClear 需要清空的静态表名。
+	// Python: TEAM_STATIC_TABLES_TO_CLEAR
+	TeamStaticTablesToClear = [...]string{
+		"team_info",
+		"team_member",
+	}
+)
+
+// TableName 指定 Team 对应的数据库表名
+func (Team) TableName() string { return "team_info" }
+
+// TableName 指定 TeamMember 对应的数据库表名
+func (TeamMember) TableName() string { return "team_member" }
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// BoolPtr 返回 bool 的指针。
+func BoolPtr(v bool) *bool { return &v }
+
+// Int64Ptr 返回 int64 的指针。
+func Int64Ptr(v int64) *int64 { return &v }
+
+// StringPtr 返回 string 的指针。
+func StringPtr(v string) *string { return &v }
+
+// Reviewers 解析 reviewer 列为成员名列表。
+//
+// 新格式元素是对象 {"reviewer_id":"bob","type":"verifier"}；字符串元素同样接受
+// （宽松，对应上游 reviewers() 对旧格式的自动升级语义）。空值 / 非 JSON / 非列表
+// 一律返回空，语义是「无验收门」，完成路径按直接 COMPLETED 处理。
+//
+// 偏差 D-2（Q2 裁决）：生成侧只写新对象格式（Go 无历史数据，旧字符串格式永远
+// 不会产生），但解析侧保留字符串分支以对齐上游容错行为。
+//
+// Python: TeamTaskBase.reviewers() (models.py L193-219)
+func (t *TeamTaskBase) Reviewers() []string {
+	if t == nil || t.Reviewer == nil || *t.Reviewer == "" {
+		return nil
+	}
+	var parsed []any
+	if err := json.Unmarshal([]byte(*t.Reviewer), &parsed); err != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(parsed))
+	for _, entry := range parsed {
+		switch v := entry.(type) {
+		case string:
+			if v != "" {
+				ids = append(ids, v)
+			}
+		case map[string]any:
+			if id, ok := v["reviewer_id"].(string); ok && id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return ids
+}

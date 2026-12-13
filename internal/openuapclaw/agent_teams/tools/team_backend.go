@@ -26,12 +26,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// OnInbound 团队→用户通知回调。
-// Python: OnInbound = Callable[[HumanAgentInboundEvent], Awaitable[None]]
-// 复用 interaction 包的 OnInbound 类型签名，但 tools 包不 import interaction（避免循环），
-// 因此在此独立定义。
-type OnInbound func(ctx context.Context, memberName string, payload any) error
-
 // TeamBackend 团队后端门面，组合 DB + TaskManager + MessageManager + Messager。
 // Python: TeamBackend (openjiuwen/agent_teams/tools/team.py)
 //
@@ -161,22 +155,11 @@ type TeamBackend struct {
 	externalCliSpecs map[string]string
 }
 
-// TeamBackendOption TeamBackend 构造可选参数。
-type TeamBackendOption func(*TeamBackend)
-
-// ShutdownOption ShutdownMember 可选参数。
-// Python: shutdown_member(force=False)
-type ShutdownOption func(*shutdownConfig)
-
 // shutdownConfig ShutdownMember 配置
 type shutdownConfig struct {
 	// force 是否强制关闭（对齐 Python: force=False）
 	force bool
 }
-
-// ApprovePlanOption ApprovePlan 可选参数。
-// Python: approve_plan(approved=True, feedback=None)
-type ApprovePlanOption func(*approvePlanConfig)
 
 // approvePlanConfig ApprovePlan 配置
 type approvePlanConfig struct {
@@ -185,10 +168,6 @@ type approvePlanConfig struct {
 	// feedback 反馈意见（对齐 Python: feedback=None）
 	feedback string
 }
-
-// SpawnMemberOption SpawnMember 可选参数。
-// Python: spawn_member(status=UNSTARTED, execution_status=IDLE, mode=BUILD_MODE, allocation=None)
-type SpawnMemberOption func(*spawnMemberConfig)
 
 // spawnMemberConfig SpawnMember 配置
 type spawnMemberConfig struct {
@@ -218,16 +197,6 @@ type spawnMemberConfig struct {
 	agentTemplate *database.MemberAgentTemplate
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// ErrHITTConfigInvalid build_team(enable_hitt=True) 但 spec_enable_hitt=False 时返回。
-	// Python: raise_error(StatusCode.AGENT_TEAM_CONFIG_INVALID, ...)
-	ErrHITTConfigInvalid = errors.New("build_team(enable_hitt=True) 要求 spec_enable_hitt=True；能力天花板被违反")
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
 // BuildTeamOutcome build_team 的执行结果。
 //
 // TakenOver 为 true 表示本次是接管已有团队：没写行、没注册成员、没发
@@ -244,476 +213,6 @@ type BuildTeamOutcome struct {
 	EnableTaskVerification bool
 }
 
-// WithTeammateMode 设置默认成员模式。
-func WithTeammateMode(mode string) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.teammateMode = mode }
-}
-
-// WithPredefinedMembers 设置预定义成员列表。
-func WithPredefinedMembers(members []atschema.TeamMemberSpec) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.predefinedMembers = members }
-}
-
-// WithModelConfigAllocator 设置模型分配回调。
-func WithModelConfigAllocator(fn func(modelName string, opts ...models.AllocateOption) *models.Allocation) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.modelConfigAllocator = fn }
-
-}
-
-// WithModelPoolProvider 设置活跃模型池提供者。
-// Python: TeamBackend.__init__ 的 model_pool_provider 参数（team.py:286）
-func WithModelPoolProvider(provider func() []models.ModelPoolEntry) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.modelPoolProvider = provider }
-}
-
-// WithModelAllocator 设置当前模型分配器。
-// Python: TeamBackend.__init__ 的 model_allocator 参数（team.py:284）
-func WithModelAllocator(alloc models.ModelAllocator) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.modelAllocator = alloc }
-}
-
-// GetModelPool 返回活跃模型池的副本。
-// Python: TeamBackend.get_model_pool (team.py:437)
-func (tb *TeamBackend) GetModelPool() []models.ModelPoolEntry {
-	if tb.modelPoolProvider == nil {
-		return nil
-	}
-	return tb.modelPoolProvider()
-}
-
-// AllocateModel 经当前分配器分配（跨更新保持稳定）。
-// Python: TeamBackend.allocate_model (team.py:443)
-func (tb *TeamBackend) AllocateModel(modelName string) *models.Allocation {
-	if tb.modelAllocator != nil {
-		return tb.modelAllocator.Allocate(modelName)
-	}
-	if tb.modelConfigAllocator == nil {
-		return nil
-	}
-	return tb.modelConfigAllocator(modelName)
-}
-
-// UpdateModelAllocator 无需重建团队工具地替换分配器。
-// Python: TeamBackend.update_model_allocator (team.py:467)
-func (tb *TeamBackend) UpdateModelAllocator(alloc models.ModelAllocator) {
-	tb.modelAllocator = alloc
-}
-
-// UpdateModelPoolProvider 无需重建团队工具地替换活跃池提供者。
-// Python: TeamBackend._model_pool_provider（构造参数，team.py:286；
-// Go 侧补充热替换入口供 configurator 接线）
-func (tb *TeamBackend) UpdateModelPoolProvider(provider func() []models.ModelPoolEntry) {
-	tb.modelPoolProvider = provider
-}
-
-// IsModelGroupPool 池是否为规范模型组池。
-// Python: TeamBackend.is_model_group_pool (team.py:449)
-func (tb *TeamBackend) IsModelGroupPool() bool {
-	pool := tb.GetModelPool()
-	if len(pool) != 1 {
-		return false
-	}
-	entry := pool[0]
-	client, _ := entry.Metadata["client"].(map[string]any)
-	_, routerOK := client["intelli_router"].(map[string]any)
-	return entry.ModelName == models.INTELLI_ROUTER_UNIFIED_MODEL &&
-		entry.APIProvider == models.INTELLI_ROUTER_PROVIDER &&
-		routerOK
-}
-
-// ModelGroupLabel 团队模型组名；模型组池之外返回空串。
-// Python: TeamBackend.model_group_label (team.py:461)
-func (tb *TeamBackend) ModelGroupLabel() string {
-	return models.ModelGroupLabel(tb.GetModelPool())
-}
-
-// ListRouteTags 模型组成员可点名的标签（模型组池之外为空）。
-// Python: TeamBackend.list_route_tags (team.py:469)
-func (tb *TeamBackend) ListRouteTags() []string {
-	if !tb.IsModelGroupPool() {
-		return nil
-	}
-	if alloc, ok := tb.modelAllocator.(*models.IntelliRouterAllocator); ok {
-		return alloc.ListRouteTags()
-	}
-	return nil
-}
-
-// WithLeaderAllocation 设置 Leader 模型分配。
-func WithLeaderAllocation(a *models.Allocation) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.leaderAllocation = a }
-}
-
-// WithEnableHITT 设置 HITT 能力开关（spec 级天花板）。
-func WithEnableHITT(enable bool) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.specEnableHITT = enable; tb.enableHITT = enable }
-}
-
-// WithForkEnabled 设置上下文继承（fork）开关（spec 级）。
-// Python: TeamAgentSpec.enable_fork（blueprint.py:554）。
-func WithForkEnabled(enable bool) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.forkEnabled = enable }
-}
-
-// WithDispatchMode 设置本团队的调度模式（"autonomous" / "scheduled"）。
-// Python: TeamBackend.dispatch_mode（由 spec 传入）
-func WithDispatchMode(mode string) TeamBackendOption {
-	return func(tb *TeamBackend) {
-		if mode != "" {
-			tb.dispatchMode = mode
-		}
-	}
-}
-
-// WithMemberMessaging 设置 scheduled 成员可否互发消息（F_126）。
-// Python: TeamBackend._enable_member_messaging
-func WithMemberMessaging(enabled bool) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.enableMemberMessaging = enabled }
-}
-
-// WithMaxSubtaskDepth 设置成员拆子任务的深度上限（F_128）。
-// Python: TeamBackend._max_subtask_depth
-func WithMaxSubtaskDepth(depth int) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.maxSubtaskDepth = depth }
-}
-
-// WithSpecEnableTaskVerification 设置任务验证开关的天花板。
-// Python: TeamBackend._spec_enable_task_verification
-func WithSpecEnableTaskVerification(enabled bool) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.specEnableTaskVerification = enabled }
-}
-
-// WithOnTeamCleaned 设置团队清理回调。
-// Python: on_team_cleaned 参数
-func WithOnTeamCleaned(fn func(ctx context.Context) error) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.onTeamCleaned = fn }
-}
-
-// WithOnTeamBuilt 设置团队构建回调。
-// Python: on_team_built 参数
-func WithOnTeamBuilt(fn func(ctx context.Context) error) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.onTeamBuilt = fn }
-}
-
-// WithOnMemberStarted 设置成员启动回调（spawn 落地时由 TeamManager 通知）。
-//
-// Python: on_member_started 参数（tools/team.py:148）
-func WithOnMemberStarted(fn func(ctx context.Context, memberName string) error) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.onMemberStarted = fn }
-}
-
-// WithPlanStorageDir 设置计划文件存储目录。
-func WithPlanStorageDir(dir string) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.planStorageDir = dir }
-}
-
-// WithPlanID 设置团队级计划标识。
-func WithPlanID(id string) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.planID = id }
-}
-
-// WithLeaderMemberName 设置 Leader 成员名（覆盖默认值）。
-func WithLeaderMemberName(name string) TeamBackendOption {
-	return func(tb *TeamBackend) { tb.leaderMemberName = name }
-}
-
-// WithForce 设置强制关闭（对齐 Python: shutdown_member(force=True)）。
-func WithForce(force bool) ShutdownOption {
-	return func(c *shutdownConfig) { c.force = force }
-}
-
-// WithApproved 设置是否批准（对齐 Python: approve_plan(approved=False) 可拒绝计划）。
-func WithApproved(approved bool) ApprovePlanOption {
-	return func(c *approvePlanConfig) { c.approved = approved }
-}
-
-// WithFeedback 设置反馈意见（对齐 Python: approve_plan(feedback="...")）。
-func WithFeedback(feedback string) ApprovePlanOption {
-	return func(c *approvePlanConfig) { c.feedback = feedback }
-}
-
-// WithStatus 设置成员状态（对齐 Python: spawn_member(status=...)）。
-func WithStatus(s string) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.status = s }
-}
-
-// WithExecutionStatus 设置执行状态（对齐 Python: spawn_member(execution_status=...)）。
-func WithExecutionStatus(s string) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.executionStatus = s }
-}
-
-// WithMode 设置成员模式（对齐 Python: spawn_member(mode=...)）。
-func WithMode(m string) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.mode = m }
-}
-
-// WithAllocation 设置模型配置分配（对齐 Python: spawn_member(allocation=...)）。
-func WithAllocation(a *models.Allocation) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.allocation = a }
-}
-
-// WithFallbackAllocation 设置认证兜底分配（对齐 Python: spawn_member(fallback_allocation=...)）。
-func WithFallbackAllocation(a *models.Allocation) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.fallbackAllocation = a }
-}
-
-// WithWorktreeValidator 注入 worktree 隔离校验器。
-// Python: tools/team.py TeamBackend(validate_worktree_isolation=...)（:351，
-// agent_configurator.py:1223 装配）
-func WithWorktreeValidator(v func(memberName string) error) TeamBackendOption {
-	return func(c *TeamBackend) { c.worktreeValidator = v }
-}
-
-// WithIsolation 设置隔离模式（对齐 Python: spawn_member(isolation=...)）。
-func WithIsolation(isolation string) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.isolation = isolation }
-}
-
-// WithCLIAgent 设置外部 CLI 后端名（对齐 Python: spawn_member(cli_agent=...)）。
-func WithCLIAgent(name string) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.cliAgent = name }
-}
-
-// WithBuiltinModel 设置内置 CLI 模型（对齐 Python: spawn_member(builtin_model=...)）。
-func WithBuiltinModel(m *database.MemberBuiltinModel) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.builtinModel = m }
-}
-
-// WithPermissionsOverride 设置成员级权限收窄（对齐 Python: spawn_member(permissions_override=...)）。
-func WithPermissionsOverride(o map[string]string) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.permissionsOverride = o }
-}
-
-// WithLifetime 设置退役策略（对齐 Python: spawn_member(lifetime=...)）。
-func WithLifetime(l *database.MemberLifetime) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.lifetime = l }
-}
-
-// WithAgentTemplate 设置专家模板（对齐 Python: spawn_member(agent_template=...)）。
-func WithAgentTemplate(t *database.MemberAgentTemplate) SpawnMemberOption {
-	return func(c *spawnMemberConfig) { c.agentTemplate = t }
-}
-
-// NewTeamBackend 创建团队后端门面。
-// Python: TeamBackend.__init__(team_name, member_name, is_leader, db, messager, ...)
-func NewTeamBackend(
-	teamName, memberName string, isLeader bool,
-	db database.TeamDatabase, msg messager.Messager,
-	opts ...TeamBackendOption,
-) *TeamBackend {
-	tb := &TeamBackend{
-		teamName:             teamName,
-		memberName:           memberName,
-		isLeader:             isLeader,
-		leaderMemberName:     "", // 由 WithLeaderMemberName 或下方逻辑设置
-		db:                   db,
-		messager:             msg,
-		teammateMode:         string(atschema.MemberModeBuildMode),
-		dispatchMode:         "autonomous",
-		hittNames:            make(map[string]struct{}),
-		hittInboundCallbacks: make(map[string]OnInbound),
-		cleanupPaths:         make(map[string]struct{}),
-	}
-	for _, opt := range opts {
-		opt(tb)
-	}
-	// Python: self.leader_member_name = str(leader_member_name or (member_name if is_leader else "")).strip()
-	// 如果 WithLeaderMemberName 未设置（空字符串），则 isLeader 时回退到 memberName
-	if tb.leaderMemberName == "" && isLeader {
-		tb.leaderMemberName = memberName
-	}
-	// 内部构造 MessageManager（需在 TaskManager 之前，因 TaskManager 依赖 MessageManager）
-	tb.messageManager = NewTeamMessageManager(db, teamName, memberName, msg)
-	tb.taskManager = NewTeamTaskManager(
-		db, teamName, memberName, msg,
-		tb.messageManager,
-		tb.planStorageDir, tb.planID, tb.leaderMemberName,
-	)
-
-	logger.Info(logComponent).Str("team_name", teamName).Str("member_name", memberName).
-		Msg("TeamBackend initialized")
-
-	return tb
-}
-
-// TeamName 返回团队名。
-// Python: TeamBackend.team_name
-func (tb *TeamBackend) TeamName() string { return tb.teamName }
-
-// MemberName 返回当前成员名。
-// Python: TeamBackend.member_name
-func (tb *TeamBackend) MemberName() string { return tb.memberName }
-
-// IsLeader 返回是否 Leader。
-// Python: TeamBackend.is_leader
-func (tb *TeamBackend) IsLeader() bool { return tb.isLeader }
-
-// TeammateMode 返回队友模式。
-// Python: TeamBackend.teammate_mode
-func (tb *TeamBackend) TeammateMode() string { return tb.teammateMode }
-
-// LeaderMemberName 返回 Leader 成员名。
-// Python: TeamBackend.leader_member_name
-func (tb *TeamBackend) LeaderMemberName() string { return tb.leaderMemberName }
-
-// DB 返回团队数据库实例。
-// Python: TeamBackend.db
-func (tb *TeamBackend) DB() database.TeamDatabase { return tb.db }
-
-// Messager 返回消息发送器。
-// Python: TeamBackend.messager（manager.py:712 getattr(backend, "messager")）
-func (tb *TeamBackend) Messager() messager.Messager { return tb.messager }
-
-// TaskManager 返回任务管理器。
-// Python: TeamBackend.task_manager
-func (tb *TeamBackend) TaskManager() *TeamTaskManager { return tb.taskManager }
-
-// MessageManager 返回消息管理器。
-// Python: TeamBackend.message_manager
-func (tb *TeamBackend) MessageManager() *TeamMessageManager { return tb.messageManager }
-
-// GetMember 获取成员信息。
-// Python: TeamBackend.get_member(member_name)
-func (tb *TeamBackend) GetMember(ctx context.Context, memberName string) (*database.TeamMember, error) {
-	return tb.db.Member().GetMember(ctx, memberName, tb.teamName)
-}
-
-// ListMembers 列出团队成员（排除自身）。
-// Python: TeamBackend.list_members()
-func (tb *TeamBackend) ListMembers(ctx context.Context) ([]*database.TeamMember, error) {
-	members, err := tb.db.Member().GetTeamMembers(ctx, tb.teamName, "")
-	if err != nil {
-		return nil, err
-	}
-	// Python: 排除自身
-	filtered := make([]*database.TeamMember, 0, len(members))
-	for _, m := range members {
-		if m.MemberName != tb.memberName {
-			filtered = append(filtered, m)
-		}
-	}
-	return filtered, nil
-}
-
-// GetTeamInfo 获取团队信息。
-// Python: TeamBackend.get_team_info()
-func (tb *TeamBackend) GetTeamInfo(ctx context.Context) (*database.Team, error) {
-	return tb.db.Team().GetTeam(ctx, tb.teamName)
-}
-
-// IsTeamCompleted 判断团队是否完成（所有任务终态 + 所有成员 settled + 无未读消息）。
-// Python: TeamBackend.is_team_completed()
-// 返回 TeamCompletionSnapshot 或 nil（未完成）。
-func (tb *TeamBackend) IsTeamCompleted(ctx context.Context) (*atschema.TeamCompletionSnapshot, error) {
-	// 步骤 1: 查团队
-	team, err := tb.db.Team().GetTeam(ctx, tb.teamName)
-	if err != nil || team == nil {
-		return nil, nil
-	}
-	// 步骤 2: 查成员
-	members, err := tb.db.Member().GetTeamMembers(ctx, tb.teamName, "")
-	if err != nil {
-		return nil, err
-	}
-	// 步骤 3: 查任务
-	tasks, err := tb.db.Task().GetTeamTasks(ctx, tb.teamName, "")
-	if err != nil {
-		return nil, err
-	}
-	// 对齐 Python: if not tasks: return None — 无任务时无法判定完成
-	if len(tasks) == 0 {
-		return nil, nil
-	}
-	// 步骤 4: 判定 — 所有任务终态
-	for _, t := range tasks {
-		if !fsm.IsTaskTerminal(t.Status) {
-			return nil, nil
-		}
-	}
-	// 对齐 Python: if not members: return None — 无成员时无法判定完成
-	if len(members) == 0 {
-		return nil, nil
-	}
-	// 步骤 5: 判定 — 所有成员 settled
-	for _, m := range members {
-		if !atschema.MemberSettledStatuses[atschema.MemberStatus(m.Status)] {
-			return nil, nil
-		}
-	}
-	// 步骤 6: 判定 — 无未读消息
-	if tb.messageManager.HasUnreadMessages(ctx, true) {
-		return nil, nil
-	}
-	return &atschema.TeamCompletionSnapshot{
-		MemberCount: len(members),
-		TaskCount:   len(tasks),
-	}, nil
-}
-
-// GetTeamUpdatedAt 获取团队 updated_at 时间戳。
-// Python: TeamBackend.get_team_updated_at()
-func (tb *TeamBackend) GetTeamUpdatedAt(ctx context.Context) int64 {
-	return tb.db.Team().GetTeamUpdatedAt(ctx, tb.teamName)
-}
-
-// GetMembersMaxUpdatedAt 获取成员 MAX(updated_at)。
-// Python: TeamBackend.get_members_max_updated_at()
-func (tb *TeamBackend) GetMembersMaxUpdatedAt(ctx context.Context) int64 {
-	return tb.db.Member().GetMembersMaxUpdatedAt(ctx, tb.teamName)
-}
-
-// GetTeamUpdatedAtState 探测团队 card 的 updated_at 及「字段是否存在」标志。
-//
-// 偏差 D-1：上游在 workspace_cache 存在时读 team_card.md 的 frontmatter，且
-// present=false（字段空白——演化方改了正文却没戳时间戳）表示「必须重投一次」。
-// Go 侧没有 md mtime 覆盖层，探针直读 DB 列，present 恒 true——行为等价于上游
-// 「演化关闭」路径，即只有真的 build_team / 团队变更才会重投。
-//
-// Python: get_team_updated_at_state (team.py L1940-1969)
-func (tb *TeamBackend) GetTeamUpdatedAtState(ctx context.Context) (int64, bool) {
-	return tb.db.Team().GetTeamUpdatedAt(ctx, tb.teamName), true
-}
-
-// StampTeamCardUpdatedAt 把 ts 戳进 team_card.md 的 updated_at（仅 meta）。
-//
-// 偏差 D-1/D-4：Go 无 workspace_cache，该分支永不进入（present 恒 true），
-// 故为空实现。保留符号是为了与上游 1:1 对照，避免 tracker 代码出现
-// 「Go 少一个方法」的结构漂移（规则 9）。
-//
-// Python: stamp_team_card_updated_at (team.py L1971-1986)
-func (tb *TeamBackend) StampTeamCardUpdatedAt(_ context.Context, _ int64) {}
-
-// GetMemberUpdatedAtState 探测单成员 md 的 updated_at 及存在标志。
-//
-// 偏差 D-1/D-4 同 GetTeamUpdatedAtState：present 恒 true，只保留 mtime 比较
-// 分支。成员行的 UpdatedAt 由 GetMember 一并返回，无需新增 DAO 查询；
-// field 参数保留以对齐上游签名（"desc" / "prompt"），Go 侧两者同值。
-//
-// ⚠️ present 恒 true 会让上游的 `present=false` 分支不可达，而那个分支不是
-// 可有可无的：它表示「frontmatter 的 updated_at 为空（演化方改了正文没戳）」，
-// 上游在那里做「强制重投一次 + 回戳时间戳防循环」。跟踪侧要记住这个不变量
-// （见 TeamContextTracker.identityBody 的注释），将来本方法能返回 false 时
-// 必须同步恢复该分支，否则会每轮重投。
-//
-// Python: get_member_updated_at_state (team.py L2007-2024)
-func (tb *TeamBackend) GetMemberUpdatedAtState(ctx context.Context, memberName, _ string) (int64, bool) {
-	if memberName == "" {
-		return 0, true
-	}
-	member, err := tb.db.Member().GetMember(ctx, memberName, tb.teamName)
-	if err != nil || member == nil {
-		return 0, true
-	}
-	return member.UpdatedAt, true
-}
-
-// StampMemberPromptUpdatedAt 把 ts 戳进 member_prompt.md 的 updated_at（仅 meta）。
-//
-// 偏差 D-1/D-4：空实现，理由同 StampTeamCardUpdatedAt。
-//
-// Python: stamp_member_prompt_updated_at (team.py L2025-2038)
-func (tb *TeamBackend) StampMemberPromptUpdatedAt(_ context.Context, _ string, _ int64) {}
-
 // storeCheckpointRecord 命名快照记录（fork 半区）。
 // Python: TeamBackend._checkpoints 字典值形态。
 type storeCheckpointRecord struct {
@@ -723,29 +222,6 @@ type storeCheckpointRecord struct {
 	Description string
 	// CreatedBy 创建者成员名
 	CreatedBy string
-}
-
-// storeCheckpointFn 快照存储回调（leader 命名空间注入；nil 走本地 dict）。
-// Python: TeamBackend._store_checkpoint_fn。
-type storeCheckpointFn = func(name string, count int, description, createdBy string) map[string]any
-
-// SetStoreCheckpointFn 注册命名 checkpoint 存储回调（写 leader 权威命名空间）。
-// Python: set_store_checkpoint_fn (team.py:584-589)
-func (tb *TeamBackend) SetStoreCheckpointFn(fn func(name string, count int, description, createdBy string) map[string]any) {
-	tb.storeCheckpointFn = fn
-}
-
-// SetCheckpointListFn 注册权威索引表读取回调（list_checkpoints 工具消费）。
-// Python: set_checkpoint_list_fn (team.py:597-599)
-func (tb *TeamBackend) SetCheckpointListFn(fn func() map[string]map[string]any) {
-	tb.listCheckpointFn = fn
-}
-
-// SetSnapshotLengthFn 注册当前会话上下文长度回调（checkpoint 工具的 count 来源）。
-// 装配点在 agent_configurator（闭包惰性读 harness 的 DeepAgent 上下文长度）。
-// Python: set_snapshot_length (team.py:578-583)
-func (tb *TeamBackend) SetSnapshotLengthFn(fn func() int) {
-	tb.snapshotLengthFn = fn
 }
 
 // ForkInfo spawn 时携带的上下文继承请求。
@@ -979,6 +455,78 @@ func (tb *TeamBackend) PublishCheckpointCreated(ctx context.Context, name string
 	if err := tb.messager.Publish(ctx, topic, events.EventMessageFromEvent(event)); err != nil {
 		logger.Warn(logComponent).Err(err).Msg("[fork] publish checkpoint event failed")
 	}
+}
+
+// ExternalCLISpawnInput SpawnExternalCLI 的具名入参（对齐 Python keyword-only 形参）。
+// Python: spawn_external_cli_agent (team.py:3194-3219)
+type ExternalCLISpawnInput struct {
+	// MemberName 成员名
+	MemberName string
+	// DisplayName 显示名
+	DisplayName string
+	// CLIAgent 外部 CLI kind
+	CLIAgent string
+	// Desc 成员公开描述
+	Desc string
+	// Prompt 成员私有 prompt
+	Prompt string
+	// ModelName 模型名（池成员路由 tag）
+	ModelName string
+	// Allocation 池模型分配
+	Allocation *models.Allocation
+	// FallbackAllocation 认证兜底分配（native CLI 报认证失败时启用）
+	FallbackAllocation *models.Allocation
+	// BuiltinModel CLI 自带登录态模型（与 Allocation 互斥）
+	BuiltinModel *database.MemberBuiltinModel
+	// Lifetime task-scoped 成员退役策略（scheduled create_task 内联，F_118；nil=常驻）
+	Lifetime *database.MemberLifetime
+	// AgentTemplate 专家模板引用（member_config 存于其中，重启/冷恢复按同配置重建）
+	AgentTemplate *database.MemberAgentTemplate
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// OnInbound 团队→用户通知回调。
+// Python: OnInbound = Callable[[HumanAgentInboundEvent], Awaitable[None]]
+// 复用 interaction 包的 OnInbound 类型签名，但 tools 包不 import interaction（避免循环），
+// 因此在此独立定义。
+type OnInbound func(ctx context.Context, memberName string, payload any) error
+
+// TeamBackendOption TeamBackend 构造可选参数。
+type TeamBackendOption func(*TeamBackend)
+
+// ShutdownOption ShutdownMember 可选参数。
+// Python: shutdown_member(force=False)
+type ShutdownOption func(*shutdownConfig)
+
+// ApprovePlanOption ApprovePlan 可选参数。
+// Python: approve_plan(approved=True, feedback=None)
+type ApprovePlanOption func(*approvePlanConfig)
+
+// SpawnMemberOption SpawnMember 可选参数。
+// Python: spawn_member(status=UNSTARTED, execution_status=IDLE, mode=BUILD_MODE, allocation=None)
+type SpawnMemberOption func(*spawnMemberConfig)
+
+// storeCheckpointFn 快照存储回调（leader 命名空间注入；nil 走本地 dict）。
+// Python: TeamBackend._store_checkpoint_fn。
+type storeCheckpointFn = func(name string, count int, description, createdBy string) map[string]any
+
+// SetStoreCheckpointFn 注册命名 checkpoint 存储回调（写 leader 权威命名空间）。
+// Python: set_store_checkpoint_fn (team.py:584-589)
+func (tb *TeamBackend) SetStoreCheckpointFn(fn func(name string, count int, description, createdBy string) map[string]any) {
+	tb.storeCheckpointFn = fn
+}
+
+// SetCheckpointListFn 注册权威索引表读取回调（list_checkpoints 工具消费）。
+// Python: set_checkpoint_list_fn (team.py:597-599)
+func (tb *TeamBackend) SetCheckpointListFn(fn func() map[string]map[string]any) {
+	tb.listCheckpointFn = fn
+}
+
+// SetSnapshotLengthFn 注册当前会话上下文长度回调（checkpoint 工具的 count 来源）。
+// 装配点在 agent_configurator（闭包惰性读 harness 的 DeepAgent 上下文长度）。
+// Python: set_snapshot_length (team.py:578-583)
+func (tb *TeamBackend) SetSnapshotLengthFn(fn func() int) {
+	tb.snapshotLengthFn = fn
 }
 
 // CheckpointCreatedEventAlias 值形态别名（TypedEvent 值接收者）。
@@ -2001,7 +1549,483 @@ func (tb *TeamBackend) spawnAndPublish(
 	return nil
 }
 
-// ──────────────────────────── 外部 CLI 成员注册链（15.16e-T5） ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// ErrHITTConfigInvalid build_team(enable_hitt=True) 但 spec_enable_hitt=False 时返回。
+	// Python: raise_error(StatusCode.AGENT_TEAM_CONFIG_INVALID, ...)
+	ErrHITTConfigInvalid = errors.New("build_team(enable_hitt=True) 要求 spec_enable_hitt=True；能力天花板被违反")
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// WithTeammateMode 设置默认成员模式。
+func WithTeammateMode(mode string) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.teammateMode = mode }
+}
+
+// WithPredefinedMembers 设置预定义成员列表。
+func WithPredefinedMembers(members []atschema.TeamMemberSpec) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.predefinedMembers = members }
+}
+
+// WithModelConfigAllocator 设置模型分配回调。
+func WithModelConfigAllocator(fn func(modelName string, opts ...models.AllocateOption) *models.Allocation) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.modelConfigAllocator = fn }
+
+}
+
+// WithModelPoolProvider 设置活跃模型池提供者。
+// Python: TeamBackend.__init__ 的 model_pool_provider 参数（team.py:286）
+func WithModelPoolProvider(provider func() []models.ModelPoolEntry) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.modelPoolProvider = provider }
+}
+
+// WithModelAllocator 设置当前模型分配器。
+// Python: TeamBackend.__init__ 的 model_allocator 参数（team.py:284）
+func WithModelAllocator(alloc models.ModelAllocator) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.modelAllocator = alloc }
+}
+
+// GetModelPool 返回活跃模型池的副本。
+// Python: TeamBackend.get_model_pool (team.py:437)
+func (tb *TeamBackend) GetModelPool() []models.ModelPoolEntry {
+	if tb.modelPoolProvider == nil {
+		return nil
+	}
+	return tb.modelPoolProvider()
+}
+
+// AllocateModel 经当前分配器分配（跨更新保持稳定）。
+// Python: TeamBackend.allocate_model (team.py:443)
+func (tb *TeamBackend) AllocateModel(modelName string) *models.Allocation {
+	if tb.modelAllocator != nil {
+		return tb.modelAllocator.Allocate(modelName)
+	}
+	if tb.modelConfigAllocator == nil {
+		return nil
+	}
+	return tb.modelConfigAllocator(modelName)
+}
+
+// UpdateModelAllocator 无需重建团队工具地替换分配器。
+// Python: TeamBackend.update_model_allocator (team.py:467)
+func (tb *TeamBackend) UpdateModelAllocator(alloc models.ModelAllocator) {
+	tb.modelAllocator = alloc
+}
+
+// UpdateModelPoolProvider 无需重建团队工具地替换活跃池提供者。
+// Python: TeamBackend._model_pool_provider（构造参数，team.py:286；
+// Go 侧补充热替换入口供 configurator 接线）
+func (tb *TeamBackend) UpdateModelPoolProvider(provider func() []models.ModelPoolEntry) {
+	tb.modelPoolProvider = provider
+}
+
+// IsModelGroupPool 池是否为规范模型组池。
+// Python: TeamBackend.is_model_group_pool (team.py:449)
+func (tb *TeamBackend) IsModelGroupPool() bool {
+	pool := tb.GetModelPool()
+	if len(pool) != 1 {
+		return false
+	}
+	entry := pool[0]
+	client, _ := entry.Metadata["client"].(map[string]any)
+	_, routerOK := client["intelli_router"].(map[string]any)
+	return entry.ModelName == models.INTELLI_ROUTER_UNIFIED_MODEL &&
+		entry.APIProvider == models.INTELLI_ROUTER_PROVIDER &&
+		routerOK
+}
+
+// ModelGroupLabel 团队模型组名；模型组池之外返回空串。
+// Python: TeamBackend.model_group_label (team.py:461)
+func (tb *TeamBackend) ModelGroupLabel() string {
+	return models.ModelGroupLabel(tb.GetModelPool())
+}
+
+// ListRouteTags 模型组成员可点名的标签（模型组池之外为空）。
+// Python: TeamBackend.list_route_tags (team.py:469)
+func (tb *TeamBackend) ListRouteTags() []string {
+	if !tb.IsModelGroupPool() {
+		return nil
+	}
+	if alloc, ok := tb.modelAllocator.(*models.IntelliRouterAllocator); ok {
+		return alloc.ListRouteTags()
+	}
+	return nil
+}
+
+// WithLeaderAllocation 设置 Leader 模型分配。
+func WithLeaderAllocation(a *models.Allocation) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.leaderAllocation = a }
+}
+
+// WithEnableHITT 设置 HITT 能力开关（spec 级天花板）。
+func WithEnableHITT(enable bool) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.specEnableHITT = enable; tb.enableHITT = enable }
+}
+
+// WithForkEnabled 设置上下文继承（fork）开关（spec 级）。
+// Python: TeamAgentSpec.enable_fork（blueprint.py:554）。
+func WithForkEnabled(enable bool) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.forkEnabled = enable }
+}
+
+// WithDispatchMode 设置本团队的调度模式（"autonomous" / "scheduled"）。
+// Python: TeamBackend.dispatch_mode（由 spec 传入）
+func WithDispatchMode(mode string) TeamBackendOption {
+	return func(tb *TeamBackend) {
+		if mode != "" {
+			tb.dispatchMode = mode
+		}
+	}
+}
+
+// WithMemberMessaging 设置 scheduled 成员可否互发消息（F_126）。
+// Python: TeamBackend._enable_member_messaging
+func WithMemberMessaging(enabled bool) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.enableMemberMessaging = enabled }
+}
+
+// WithMaxSubtaskDepth 设置成员拆子任务的深度上限（F_128）。
+// Python: TeamBackend._max_subtask_depth
+func WithMaxSubtaskDepth(depth int) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.maxSubtaskDepth = depth }
+}
+
+// WithSpecEnableTaskVerification 设置任务验证开关的天花板。
+// Python: TeamBackend._spec_enable_task_verification
+func WithSpecEnableTaskVerification(enabled bool) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.specEnableTaskVerification = enabled }
+}
+
+// WithOnTeamCleaned 设置团队清理回调。
+// Python: on_team_cleaned 参数
+func WithOnTeamCleaned(fn func(ctx context.Context) error) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.onTeamCleaned = fn }
+}
+
+// WithOnTeamBuilt 设置团队构建回调。
+// Python: on_team_built 参数
+func WithOnTeamBuilt(fn func(ctx context.Context) error) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.onTeamBuilt = fn }
+}
+
+// WithOnMemberStarted 设置成员启动回调（spawn 落地时由 TeamManager 通知）。
+//
+// Python: on_member_started 参数（tools/team.py:148）
+func WithOnMemberStarted(fn func(ctx context.Context, memberName string) error) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.onMemberStarted = fn }
+}
+
+// WithPlanStorageDir 设置计划文件存储目录。
+func WithPlanStorageDir(dir string) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.planStorageDir = dir }
+}
+
+// WithPlanID 设置团队级计划标识。
+func WithPlanID(id string) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.planID = id }
+}
+
+// WithLeaderMemberName 设置 Leader 成员名（覆盖默认值）。
+func WithLeaderMemberName(name string) TeamBackendOption {
+	return func(tb *TeamBackend) { tb.leaderMemberName = name }
+}
+
+// WithForce 设置强制关闭（对齐 Python: shutdown_member(force=True)）。
+func WithForce(force bool) ShutdownOption {
+	return func(c *shutdownConfig) { c.force = force }
+}
+
+// WithApproved 设置是否批准（对齐 Python: approve_plan(approved=False) 可拒绝计划）。
+func WithApproved(approved bool) ApprovePlanOption {
+	return func(c *approvePlanConfig) { c.approved = approved }
+}
+
+// WithFeedback 设置反馈意见（对齐 Python: approve_plan(feedback="...")）。
+func WithFeedback(feedback string) ApprovePlanOption {
+	return func(c *approvePlanConfig) { c.feedback = feedback }
+}
+
+// WithStatus 设置成员状态（对齐 Python: spawn_member(status=...)）。
+func WithStatus(s string) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.status = s }
+}
+
+// WithExecutionStatus 设置执行状态（对齐 Python: spawn_member(execution_status=...)）。
+func WithExecutionStatus(s string) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.executionStatus = s }
+}
+
+// WithMode 设置成员模式（对齐 Python: spawn_member(mode=...)）。
+func WithMode(m string) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.mode = m }
+}
+
+// WithAllocation 设置模型配置分配（对齐 Python: spawn_member(allocation=...)）。
+func WithAllocation(a *models.Allocation) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.allocation = a }
+}
+
+// WithFallbackAllocation 设置认证兜底分配（对齐 Python: spawn_member(fallback_allocation=...)）。
+func WithFallbackAllocation(a *models.Allocation) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.fallbackAllocation = a }
+}
+
+// WithWorktreeValidator 注入 worktree 隔离校验器。
+// Python: tools/team.py TeamBackend(validate_worktree_isolation=...)（:351，
+// agent_configurator.py:1223 装配）
+func WithWorktreeValidator(v func(memberName string) error) TeamBackendOption {
+	return func(c *TeamBackend) { c.worktreeValidator = v }
+}
+
+// WithIsolation 设置隔离模式（对齐 Python: spawn_member(isolation=...)）。
+func WithIsolation(isolation string) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.isolation = isolation }
+}
+
+// WithCLIAgent 设置外部 CLI 后端名（对齐 Python: spawn_member(cli_agent=...)）。
+func WithCLIAgent(name string) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.cliAgent = name }
+}
+
+// WithBuiltinModel 设置内置 CLI 模型（对齐 Python: spawn_member(builtin_model=...)）。
+func WithBuiltinModel(m *database.MemberBuiltinModel) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.builtinModel = m }
+}
+
+// WithPermissionsOverride 设置成员级权限收窄（对齐 Python: spawn_member(permissions_override=...)）。
+func WithPermissionsOverride(o map[string]string) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.permissionsOverride = o }
+}
+
+// WithLifetime 设置退役策略（对齐 Python: spawn_member(lifetime=...)）。
+func WithLifetime(l *database.MemberLifetime) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.lifetime = l }
+}
+
+// WithAgentTemplate 设置专家模板（对齐 Python: spawn_member(agent_template=...)）。
+func WithAgentTemplate(t *database.MemberAgentTemplate) SpawnMemberOption {
+	return func(c *spawnMemberConfig) { c.agentTemplate = t }
+}
+
+// NewTeamBackend 创建团队后端门面。
+// Python: TeamBackend.__init__(team_name, member_name, is_leader, db, messager, ...)
+func NewTeamBackend(
+	teamName, memberName string, isLeader bool,
+	db database.TeamDatabase, msg messager.Messager,
+	opts ...TeamBackendOption,
+) *TeamBackend {
+	tb := &TeamBackend{
+		teamName:             teamName,
+		memberName:           memberName,
+		isLeader:             isLeader,
+		leaderMemberName:     "", // 由 WithLeaderMemberName 或下方逻辑设置
+		db:                   db,
+		messager:             msg,
+		teammateMode:         string(atschema.MemberModeBuildMode),
+		dispatchMode:         "autonomous",
+		hittNames:            make(map[string]struct{}),
+		hittInboundCallbacks: make(map[string]OnInbound),
+		cleanupPaths:         make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(tb)
+	}
+	// Python: self.leader_member_name = str(leader_member_name or (member_name if is_leader else "")).strip()
+	// 如果 WithLeaderMemberName 未设置（空字符串），则 isLeader 时回退到 memberName
+	if tb.leaderMemberName == "" && isLeader {
+		tb.leaderMemberName = memberName
+	}
+	// 内部构造 MessageManager（需在 TaskManager 之前，因 TaskManager 依赖 MessageManager）
+	tb.messageManager = NewTeamMessageManager(db, teamName, memberName, msg)
+	tb.taskManager = NewTeamTaskManager(
+		db, teamName, memberName, msg,
+		tb.messageManager,
+		tb.planStorageDir, tb.planID, tb.leaderMemberName,
+	)
+
+	logger.Info(logComponent).Str("team_name", teamName).Str("member_name", memberName).
+		Msg("TeamBackend initialized")
+
+	return tb
+}
+
+// TeamName 返回团队名。
+// Python: TeamBackend.team_name
+func (tb *TeamBackend) TeamName() string { return tb.teamName }
+
+// MemberName 返回当前成员名。
+// Python: TeamBackend.member_name
+func (tb *TeamBackend) MemberName() string { return tb.memberName }
+
+// IsLeader 返回是否 Leader。
+// Python: TeamBackend.is_leader
+func (tb *TeamBackend) IsLeader() bool { return tb.isLeader }
+
+// TeammateMode 返回队友模式。
+// Python: TeamBackend.teammate_mode
+func (tb *TeamBackend) TeammateMode() string { return tb.teammateMode }
+
+// LeaderMemberName 返回 Leader 成员名。
+// Python: TeamBackend.leader_member_name
+func (tb *TeamBackend) LeaderMemberName() string { return tb.leaderMemberName }
+
+// DB 返回团队数据库实例。
+// Python: TeamBackend.db
+func (tb *TeamBackend) DB() database.TeamDatabase { return tb.db }
+
+// Messager 返回消息发送器。
+// Python: TeamBackend.messager（manager.py:712 getattr(backend, "messager")）
+func (tb *TeamBackend) Messager() messager.Messager { return tb.messager }
+
+// TaskManager 返回任务管理器。
+// Python: TeamBackend.task_manager
+func (tb *TeamBackend) TaskManager() *TeamTaskManager { return tb.taskManager }
+
+// MessageManager 返回消息管理器。
+// Python: TeamBackend.message_manager
+func (tb *TeamBackend) MessageManager() *TeamMessageManager { return tb.messageManager }
+
+// GetMember 获取成员信息。
+// Python: TeamBackend.get_member(member_name)
+func (tb *TeamBackend) GetMember(ctx context.Context, memberName string) (*database.TeamMember, error) {
+	return tb.db.Member().GetMember(ctx, memberName, tb.teamName)
+}
+
+// ListMembers 列出团队成员（排除自身）。
+// Python: TeamBackend.list_members()
+func (tb *TeamBackend) ListMembers(ctx context.Context) ([]*database.TeamMember, error) {
+	members, err := tb.db.Member().GetTeamMembers(ctx, tb.teamName, "")
+	if err != nil {
+		return nil, err
+	}
+	// Python: 排除自身
+	filtered := make([]*database.TeamMember, 0, len(members))
+	for _, m := range members {
+		if m.MemberName != tb.memberName {
+			filtered = append(filtered, m)
+		}
+	}
+	return filtered, nil
+}
+
+// GetTeamInfo 获取团队信息。
+// Python: TeamBackend.get_team_info()
+func (tb *TeamBackend) GetTeamInfo(ctx context.Context) (*database.Team, error) {
+	return tb.db.Team().GetTeam(ctx, tb.teamName)
+}
+
+// IsTeamCompleted 判断团队是否完成（所有任务终态 + 所有成员 settled + 无未读消息）。
+// Python: TeamBackend.is_team_completed()
+// 返回 TeamCompletionSnapshot 或 nil（未完成）。
+func (tb *TeamBackend) IsTeamCompleted(ctx context.Context) (*atschema.TeamCompletionSnapshot, error) {
+	// 步骤 1: 查团队
+	team, err := tb.db.Team().GetTeam(ctx, tb.teamName)
+	if err != nil || team == nil {
+		return nil, nil
+	}
+	// 步骤 2: 查成员
+	members, err := tb.db.Member().GetTeamMembers(ctx, tb.teamName, "")
+	if err != nil {
+		return nil, err
+	}
+	// 步骤 3: 查任务
+	tasks, err := tb.db.Task().GetTeamTasks(ctx, tb.teamName, "")
+	if err != nil {
+		return nil, err
+	}
+	// 对齐 Python: if not tasks: return None — 无任务时无法判定完成
+	if len(tasks) == 0 {
+		return nil, nil
+	}
+	// 步骤 4: 判定 — 所有任务终态
+	for _, t := range tasks {
+		if !fsm.IsTaskTerminal(t.Status) {
+			return nil, nil
+		}
+	}
+	// 对齐 Python: if not members: return None — 无成员时无法判定完成
+	if len(members) == 0 {
+		return nil, nil
+	}
+	// 步骤 5: 判定 — 所有成员 settled
+	for _, m := range members {
+		if !atschema.MemberSettledStatuses[atschema.MemberStatus(m.Status)] {
+			return nil, nil
+		}
+	}
+	// 步骤 6: 判定 — 无未读消息
+	if tb.messageManager.HasUnreadMessages(ctx, true) {
+		return nil, nil
+	}
+	return &atschema.TeamCompletionSnapshot{
+		MemberCount: len(members),
+		TaskCount:   len(tasks),
+	}, nil
+}
+
+// GetTeamUpdatedAt 获取团队 updated_at 时间戳。
+// Python: TeamBackend.get_team_updated_at()
+func (tb *TeamBackend) GetTeamUpdatedAt(ctx context.Context) int64 {
+	return tb.db.Team().GetTeamUpdatedAt(ctx, tb.teamName)
+}
+
+// GetMembersMaxUpdatedAt 获取成员 MAX(updated_at)。
+// Python: TeamBackend.get_members_max_updated_at()
+func (tb *TeamBackend) GetMembersMaxUpdatedAt(ctx context.Context) int64 {
+	return tb.db.Member().GetMembersMaxUpdatedAt(ctx, tb.teamName)
+}
+
+// GetTeamUpdatedAtState 探测团队 card 的 updated_at 及「字段是否存在」标志。
+//
+// 偏差 D-1：上游在 workspace_cache 存在时读 team_card.md 的 frontmatter，且
+// present=false（字段空白——演化方改了正文却没戳时间戳）表示「必须重投一次」。
+// Go 侧没有 md mtime 覆盖层，探针直读 DB 列，present 恒 true——行为等价于上游
+// 「演化关闭」路径，即只有真的 build_team / 团队变更才会重投。
+//
+// Python: get_team_updated_at_state (team.py L1940-1969)
+func (tb *TeamBackend) GetTeamUpdatedAtState(ctx context.Context) (int64, bool) {
+	return tb.db.Team().GetTeamUpdatedAt(ctx, tb.teamName), true
+}
+
+// StampTeamCardUpdatedAt 把 ts 戳进 team_card.md 的 updated_at（仅 meta）。
+//
+// 偏差 D-1/D-4：Go 无 workspace_cache，该分支永不进入（present 恒 true），
+// 故为空实现。保留符号是为了与上游 1:1 对照，避免 tracker 代码出现
+// 「Go 少一个方法」的结构漂移（规则 9）。
+//
+// Python: stamp_team_card_updated_at (team.py L1971-1986)
+func (tb *TeamBackend) StampTeamCardUpdatedAt(_ context.Context, _ int64) {}
+
+// GetMemberUpdatedAtState 探测单成员 md 的 updated_at 及存在标志。
+//
+// 偏差 D-1/D-4 同 GetTeamUpdatedAtState：present 恒 true，只保留 mtime 比较
+// 分支。成员行的 UpdatedAt 由 GetMember 一并返回，无需新增 DAO 查询；
+// field 参数保留以对齐上游签名（"desc" / "prompt"），Go 侧两者同值。
+//
+// ⚠️ present 恒 true 会让上游的 `present=false` 分支不可达，而那个分支不是
+// 可有可无的：它表示「frontmatter 的 updated_at 为空（演化方改了正文没戳）」，
+// 上游在那里做「强制重投一次 + 回戳时间戳防循环」。跟踪侧要记住这个不变量
+// （见 TeamContextTracker.identityBody 的注释），将来本方法能返回 false 时
+// 必须同步恢复该分支，否则会每轮重投。
+//
+// Python: get_member_updated_at_state (team.py L2007-2024)
+func (tb *TeamBackend) GetMemberUpdatedAtState(ctx context.Context, memberName, _ string) (int64, bool) {
+	if memberName == "" {
+		return 0, true
+	}
+	member, err := tb.db.Member().GetMember(ctx, memberName, tb.teamName)
+	if err != nil || member == nil {
+		return 0, true
+	}
+	return member.UpdatedAt, true
+}
+
+// StampMemberPromptUpdatedAt 把 ts 戳进 member_prompt.md 的 updated_at（仅 meta）。
+//
+// 偏差 D-1/D-4：空实现，理由同 StampTeamCardUpdatedAt。
+//
+// Python: stamp_member_prompt_updated_at (team.py L2025-2038)
+func (tb *TeamBackend) StampMemberPromptUpdatedAt(_ context.Context, _ string, _ int64) {}
 
 // WithExternalCLIAgents 注入本团队声明的 external CLI 静态配置
 // （能力天花板：spawn 只认这里的 kind）。Python: __init__ 的
@@ -2135,41 +2159,6 @@ func (tb *TeamBackend) SpawnExternalCLI(ctx context.Context, in ExternalCLISpawn
 	return result
 }
 
-// missingSDKRequirement SDK 缺失探测缝（D-15.16-e13）。
-// Python: missing_sdk_requirement (external/cli_agent/backends.py)
-func missingSDKRequirement(cliAgent string) string {
-	return ""
-}
-
-// ExternalCLISpawnInput SpawnExternalCLI 的具名入参（对齐 Python keyword-only 形参）。
-// Python: spawn_external_cli_agent (team.py:3194-3219)
-type ExternalCLISpawnInput struct {
-	// MemberName 成员名
-	MemberName string
-	// DisplayName 显示名
-	DisplayName string
-	// CLIAgent 外部 CLI kind
-	CLIAgent string
-	// Desc 成员公开描述
-	Desc string
-	// Prompt 成员私有 prompt
-	Prompt string
-	// ModelName 模型名（池成员路由 tag）
-	ModelName string
-	// Allocation 池模型分配
-	Allocation *models.Allocation
-	// FallbackAllocation 认证兜底分配（native CLI 报认证失败时启用）
-	FallbackAllocation *models.Allocation
-	// BuiltinModel CLI 自带登录态模型（与 Allocation 互斥）
-	BuiltinModel *database.MemberBuiltinModel
-	// Lifetime task-scoped 成员退役策略（scheduled create_task 内联，F_118；nil=常驻）
-	Lifetime *database.MemberLifetime
-	// AgentTemplate 专家模板引用（member_config 存于其中，重启/冷恢复按同配置重建）
-	AgentTemplate *database.MemberAgentTemplate
-}
-
-// ──────────────────────────── 模型池 CLI 投影与内置模型（15.16e-T5b 前置） ────────────────────────────
-
 // WithCurrentModel 注入团队当前模型名与 provider。
 // Python: __init__ 的 current_model_name/current_model_provider（team.py:287-288）。
 func WithCurrentModel(name, provider string) TeamBackendOption {
@@ -2281,4 +2270,11 @@ func WithBridgeMeta(mailboxInjectMode, protocol string, adapterConfig map[string
 // Python: set_member_model_fn (team.py:591-592)
 func (tb *TeamBackend) SetMemberModelFn(fn func(ctx context.Context, memberName string, builtinModel map[string]any, modelName string) (bool, error)) {
 	tb.setMemberModelFn = fn
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// missingSDKRequirement SDK 缺失探测缝（D-15.16-e13）。
+// Python: missing_sdk_requirement (external/cli_agent/backends.py)
+func missingSDKRequirement(cliAgent string) string {
+	return ""
 }

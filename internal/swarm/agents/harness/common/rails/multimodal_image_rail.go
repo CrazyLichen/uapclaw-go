@@ -23,15 +23,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// logComponent 日志组件。
-const multimodalImageLogComponent = logger.ComponentAgentCore
-
-// MultimodalImageRailPriority rail 优先级。
-// Python: MultimodalImageRail.priority = 75
-const MultimodalImageRailPriority = 75
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MultimodalImageRail 原生多模态图片输入适配护栏。
 type MultimodalImageRail struct {
 	hsrails.DeepAgentRail
@@ -43,8 +34,15 @@ type MultimodalImageRail struct {
 	deepAgent agentinterfaces.BaseAgent
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 日志组件。
+const multimodalImageLogComponent = logger.ComponentAgentCore
 
+// MultimodalImageRailPriority rail 优先级。
+// Python: MultimodalImageRail.priority = 75
+const MultimodalImageRailPriority = 75
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewMultimodalImageRail 构造图片适配护栏。
 // Python: __init__(enable_image_multimodal=None)
 func NewMultimodalImageRail(enableImageMultimodal *bool) *MultimodalImageRail {

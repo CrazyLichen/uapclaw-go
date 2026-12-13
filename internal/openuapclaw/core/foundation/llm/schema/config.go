@@ -69,13 +69,6 @@ type IntelliRouterDeploymentConfig struct {
 	Timeout *float64 `json:"timeout"`
 }
 
-// NewIntelliRouterDeploymentConfig 创建 deployment 配置并对齐 Python 缺省值
-// （request_defaults 默认空 dict；其余 Optional 字段零值即未设置）。
-// Python: schema/config.py:68-87（Field default_factory/default）
-func NewIntelliRouterDeploymentConfig() IntelliRouterDeploymentConfig {
-	return IntelliRouterDeploymentConfig{RequestDefaults: map[string]any{}}
-}
-
 // IntelliRouterConfig IntelliRouter 模型客户端的结构化配置。
 // Python: schema/config.py:90-113 IntelliRouterConfig（extra="forbid"）
 type IntelliRouterConfig struct {
@@ -112,18 +105,6 @@ type IntelliRouterConfig struct {
 	// RouterScope 路由器缓存作用域；不同 scope 的客户端永不共享路由器状态（如冷却）
 	// Python: schema/config.py:101-105 router_scope: Optional[str]
 	RouterScope *string `json:"router_scope"`
-}
-
-// NewDefaultIntelliRouterConfig 创建对齐 Python 字段缺省值的 IntelliRouterConfig。
-// Python: schema/config.py:90-113（Field default）
-func NewDefaultIntelliRouterConfig() IntelliRouterConfig {
-	return IntelliRouterConfig{
-		Strategy:            "ordered-failover",
-		Timeout:             30.0,
-		HealthCheckInterval: 300.0,
-		Deployments:         []IntelliRouterDeploymentConfig{},
-		StrategyKwargs:      map[string]any{},
-	}
 }
 
 // ModelClientConfig 模型客户端配置。
@@ -226,18 +207,15 @@ type ModelRequestConfig struct {
 	Extra map[string]any `json:"-"`
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // ModelClientConfigOption 模型客户端配置可选参数函数。
 type ModelClientConfigOption func(*ModelClientConfig)
 
 // ModelRequestConfigOption 模型请求配置可选参数函数。
 type ModelRequestConfigOption func(*ModelRequestConfig)
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // ProviderType 服务商类型枚举。
 type ProviderType int
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 const (
 	// ProviderTypeOpenAI OpenAI 服务商
@@ -282,6 +260,17 @@ const (
 	ProviderTypeAscendAffinity
 )
 
+// AuthMode LLM 鉴权模式。
+// Python: schema/config.py:40-44 LLMAuthMode
+// （openai_account_oauth 分支暂不生效——openai_account_model_client.py 未迁移 ⤵️）
+type AuthMode string
+
+// APIMode LLM 接口协议模式。
+// Python: schema/config.py LLMApiMode
+// 零值 "" 等价 Python 的 None（表示用 provider 默认协议，即 Chat Completions）。
+type APIMode string
+
+// ──────────────────────────── 常量 ────────────────────────────
 // kvCacheModeNone 不启用 KV cache。
 const kvCacheModeNone = "none"
 
@@ -292,13 +281,6 @@ const kvCacheModeAffinity = "affinity"
 // Python: schema/config.py:145 timeout default=360.0, gt=0——注释明文约定
 // timeout >= stream_first_chunk_timeout(300)，传输层永不先于应用层流超时触发。
 const defaultClientTimeoutSeconds = 360.0
-
-// ──────────────────────────── 枚举（鉴权模式）────────────────────────────
-
-// AuthMode LLM 鉴权模式。
-// Python: schema/config.py:40-44 LLMAuthMode
-// （openai_account_oauth 分支暂不生效——openai_account_model_client.py 未迁移 ⤵️）
-type AuthMode string
 
 const (
 	// AuthModeAPIKey Bearer API key 鉴权（默认）
@@ -311,13 +293,6 @@ const (
 	AuthModeOpenAIAccountOAuth AuthMode = "openai_account_oauth"
 )
 
-// ──────────────────────────── 枚举（API 模式）────────────────────────────
-
-// APIMode LLM 接口协议模式。
-// Python: schema/config.py LLMApiMode
-// 零值 "" 等价 Python 的 None（表示用 provider 默认协议，即 Chat Completions）。
-type APIMode string
-
 const (
 	// APIModeChatCompletions Chat Completions 协议（/v1/chat/completions）
 	APIModeChatCompletions APIMode = "chat_completions"
@@ -328,6 +303,7 @@ const (
 	APIModeAnthropicMessages APIMode = "anthropic_messages"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // topLevelAPIKeyProviders 要求顶层 api_key 的 provider 白名单。
 // Python: schema/config.py:111-126 _TOP_LEVEL_API_KEY_PROVIDERS
 var topLevelAPIKeyProviders = map[string]struct{}{
@@ -422,6 +398,26 @@ func (p *ProviderType) UnmarshalJSON(data []byte) error {
 	}
 	*p = pt
 	return nil
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewIntelliRouterDeploymentConfig 创建 deployment 配置并对齐 Python 缺省值
+// （request_defaults 默认空 dict；其余 Optional 字段零值即未设置）。
+// Python: schema/config.py:68-87（Field default_factory/default）
+func NewIntelliRouterDeploymentConfig() IntelliRouterDeploymentConfig {
+	return IntelliRouterDeploymentConfig{RequestDefaults: map[string]any{}}
+}
+
+// NewDefaultIntelliRouterConfig 创建对齐 Python 字段缺省值的 IntelliRouterConfig。
+// Python: schema/config.py:90-113（Field default）
+func NewDefaultIntelliRouterConfig() IntelliRouterConfig {
+	return IntelliRouterConfig{
+		Strategy:            "ordered-failover",
+		Timeout:             30.0,
+		HealthCheckInterval: 300.0,
+		Deployments:         []IntelliRouterDeploymentConfig{},
+		StrategyKwargs:      map[string]any{},
+	}
 }
 
 // ParseProviderType 解析服务商类型字符串，支持精确匹配和大小写不敏感匹配。
@@ -838,7 +834,6 @@ func (c *ModelRequestConfig) UnmarshalJSON(data []byte) error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 func init() {
 	// 初始化 providerTypeMap：精确匹配 + 大小写不敏感匹配
 	providerTypeMap = make(map[string]ProviderType, len(providerTypeStrings)*2)

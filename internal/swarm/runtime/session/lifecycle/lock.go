@@ -15,6 +15,13 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// processFileLock 进程内 + 跨进程文件锁。
+type processFileLock struct {
+	// mu 进程内互斥
+	mu sync.Mutex
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// sharingRetryAttempts 原子替换窗口的读取重试上限。
 	// Python: lifecycle.py _SHARING_RETRY_ATTEMPTS = 100
@@ -29,16 +36,7 @@ const (
 	sharingRetryBaseSleep = time.Millisecond
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// processFileLock 进程内 + 跨进程文件锁。
-type processFileLock struct {
-	// mu 进程内互斥
-	mu sync.Mutex
-}
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// goroutineLockState 协程 → 已持有的锁路径集合。
 	//
@@ -53,7 +51,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ReadJSON 读 JSON 文件；不存在返回空 map。
 // Python: lifecycle.py read_json
 //
@@ -209,7 +206,6 @@ func FenceWrites(kind, resourceID string) error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // readFileRideOutSharing 读文件内容，重试瞬时共享冲突。
 // Python: lifecycle.py _read_text_ride_out_sharing
 func readFileRideOutSharing(path string) ([]byte, error) {

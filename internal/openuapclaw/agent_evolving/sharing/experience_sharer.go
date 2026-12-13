@@ -17,11 +17,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// SkillSharingContextProvider 技能共享上下文提供者函数类型。
-// 根据技能名称返回 skill_id、技能包字节、解析后名称和描述。
-// Python: SkillSharingContextProvider = Callable[[str], Awaitable[Tuple[str, bytes, str, str]]]
-type SkillSharingContextProvider func(ctx context.Context, skillName string) (skillID string, packageBytes []byte, resolvedName string, description string, err error)
-
 // ExperienceSharer 基于 SharingBackend 的上传/下载门面。
 // 职责：
 //   - 维护每个技能的内存待上传经验队列
@@ -54,8 +49,13 @@ type dedupKey struct {
 	recordID  string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// SkillSharingContextProvider 技能共享上下文提供者函数类型。
+// 根据技能名称返回 skill_id、技能包字节、解析后名称和描述。
+// Python: SkillSharingContextProvider = Callable[[str], Awaitable[Tuple[str, bytes, str, str]]]
+type SkillSharingContextProvider func(ctx context.Context, skillName string) (skillID string, packageBytes []byte, resolvedName string, description string, err error)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// defaultUploadRetries 默认最大上传重试次数
 	defaultUploadRetries = 3
@@ -63,10 +63,7 @@ const (
 	defaultBackoffSecs = 0.5
 )
 
-// logComponent 声明在 interface.go 中，包内共享
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewExperienceSharer 创建 ExperienceSharer 实例。
 // maxUploadRetries 最小为 1，backoffBaseSecs 最小为 0。
 // localCacheDir 为空则不镜像；含 ~ 会展开为主目录。
@@ -572,7 +569,6 @@ func (es *ExperienceSharer) mirrorBundle(bundle *SharedSkillBundle, kind string)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // firstNonEmpty 返回第一个非空字符串，都为空则返回空。
 func firstNonEmpty(a, b string) string {
 	if a != "" {

@@ -1,10 +1,5 @@
 package harnessrsi
 
-// CaseMapping 评估用例映射（对齐 Python CaseAlias: dict[str, Any]）
-type CaseMapping = map[string]any
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DatasetArtifact 评估器消费的文件系统 JSON 数据集产物（对齐 DatasetArtifact）
 type DatasetArtifact struct {
 	// DatasetID 数据集唯一标识
@@ -122,3 +117,7 @@ type ActionDefinition struct {
 	// ValidationRules 校验规则清单
 	ValidationRules []string `json:"validation_rules" yaml:"validation_rules"`
 }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// CaseMapping 评估用例映射（对齐 Python CaseAlias: dict[str, Any]）
+type CaseMapping = map[string]any

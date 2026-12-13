@@ -41,7 +41,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CLIAgentForProvider AgentTemplate runtime provider 对应的 CLI kind；
 // 不支持得空串。Python: cli_agent_for_provider (manifest.py:25-27)
 func CLIAgentForProvider(provider string) string {
@@ -146,23 +145,6 @@ func MergeExternalCliConfig(declared *atschema.ExternalCliAgentSpec, templateCon
 	return &merged, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// templateHasAny 模板某能力面是否非空（Python getattr(template, name)）。
-func templateHasAny(template *hschema.AgentTemplateSpec, name string) bool {
-	switch name {
-	case "tools":
-		return len(template.Tools) > 0
-	case "rails":
-		return len(template.Rails) > 0
-	case "subagents":
-		return len(template.Subagents) > 0
-	case "mcps":
-		return len(template.Mcps) > 0
-	}
-	return false
-}
-
 // BuiltinProviderImplementationVersion 内置 provider 的实现版本查询——经
 // harness_providers 注册表（ResolveProvider）取卡片实现版本。
 // Python: resolve_provider(provider).card.implementation_version
@@ -176,6 +158,22 @@ func BuiltinProviderImplementationVersion(provider string) string {
 		return ""
 	}
 	return resolved.Card().ImplementationVersion
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// templateHasAny 模板某能力面是否非空（Python getattr(template, name)）。
+func templateHasAny(template *hschema.AgentTemplateSpec, name string) bool {
+	switch name {
+	case "tools":
+		return len(template.Tools) > 0
+	case "rails":
+		return len(template.Rails) > 0
+	case "subagents":
+		return len(template.Subagents) > 0
+	case "mcps":
+		return len(template.Mcps) > 0
+	}
+	return false
 }
 
 // applyRuntimeConfig 白名单键覆写 ExternalCliAgentSpec（Python **runtime.config）。

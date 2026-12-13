@@ -21,11 +21,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// activationSchemaVersion 激活文档 schema 版本。
-const activationSchemaVersion = 1
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PublishedHarnessRef 单个最终引擎 refs 解析结果。
 type PublishedHarnessRef struct {
 	// RefsPath 发布 refs 文件路径。
@@ -47,18 +42,6 @@ type HarnessActivationStore struct {
 	lock           sync.Mutex
 }
 
-// NewHarnessActivationStore 构造（root 展开为绝对路径）。
-func NewHarnessActivationStore(root string) *HarnessActivationStore {
-	abs, err := filepath.Abs(expandUser(root))
-	if err == nil {
-		root = abs
-	}
-	return &HarnessActivationStore{root: root, activationPath: filepath.Join(root, "activation.json")}
-}
-
-// BroadcastFunc AgentManager 热加载广播缝（Task 13 注入）。
-type BroadcastFunc func(old, new map[string]any) map[string]any
-
 // HarnessInstaller 引擎发布 Harness 版本的安装/回退。
 type HarnessInstaller struct {
 	store           *TaskStore
@@ -66,6 +49,24 @@ type HarnessInstaller struct {
 	broadcast       BroadcastFunc
 	activationStore *HarnessActivationStore
 	installLock     sync.Mutex
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// BroadcastFunc AgentManager 热加载广播缝（Task 13 注入）。
+type BroadcastFunc func(old, new map[string]any) map[string]any
+
+// ──────────────────────────── 常量 ────────────────────────────
+// activationSchemaVersion 激活文档 schema 版本。
+const activationSchemaVersion = 1
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewHarnessActivationStore 构造（root 展开为绝对路径）。
+func NewHarnessActivationStore(root string) *HarnessActivationStore {
+	abs, err := filepath.Abs(expandUser(root))
+	if err == nil {
+		root = abs
+	}
+	return &HarnessActivationStore{root: root, activationPath: filepath.Join(root, "activation.json")}
 }
 
 // NewHarnessInstaller 构造（broadcast 可为 nil → attempted=0）。
@@ -512,8 +513,7 @@ func (h *HarnessInstaller) taskRunRoot(task *RsiTask) string {
 	return runRoot
 }
 
-// ──────────────────────────── refs 解析（模块级） ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // parsePublishedHarnessRefs 解析最终 refs 并强制任务边界。
 // 相对 refs 相对 refs_path.parent 解析（对齐引擎装载器）。
 func parsePublishedHarnessRefs(refsPath, runRoot string) (*PublishedHarnessRef, error) {
@@ -736,8 +736,6 @@ func installerResponse(record map[string]any, taskID, nodeID string, alreadyActi
 		"hot_load":        hotLoad,
 	}
 }
-
-// ──────────────────────────── 小助手 ────────────────────────────
 
 // installSequence 版本序号（非法 → 0）。
 func installSequence(item map[string]any) int {

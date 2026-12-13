@@ -98,18 +98,6 @@ func WriteJSONMapping(path string, data map[string]any) string {
 	return artifactPath
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// expandUser 展开路径前缀 ~ 为当前用户 HOME 目录。
-func expandUser(path string) string {
-	if strings.HasPrefix(path, "~") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, path[1:])
-		}
-	}
-	return path
-}
-
 // ioPath 文件系统 IO 使用扩展长度路径（仅 Windows），绝不用于模型工具输入。
 // 对齐 Python artifact_io._io_path：UNC 前缀 \\?\UNC、盘符前缀 \\?\X\。
 func IoPath(path string) string {
@@ -128,4 +116,15 @@ func IoPath(path string) string {
 		return `\\?\` + absolute
 	}
 	return absolute
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// expandUser 展开路径前缀 ~ 为当前用户 HOME 目录。
+func expandUser(path string) string {
+	if strings.HasPrefix(path, "~") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, path[1:])
+		}
+	}
+	return path
 }

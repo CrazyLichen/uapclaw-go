@@ -18,28 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// providerFactoryName factory 解析用的内置 provider 名（闭集成员）。
-	// Python: factory.py:203 `provider == "native"`；卡片名 ProviderName
-	// （"deepagent"）是协议身份，二者不同（harness.py:83 card.name）。
-	providerFactoryName = "native"
-)
-
-// knownKeys create 允许的配置键。
-// Python: provider.py:16 _KNOWN_KEYS
-var knownKeys = map[string]bool{
-	"deep_agent":            true,
-	"agent_template":        true,
-	"session_id":            true,
-	"language":              true,
-	"event_buffer_capacity": true,
-}
-
-// errStartupPrefix OpenSession 失败统一前缀（harness.py:307-310）。
-const errStartupPrefix = "DeepAgent harness startup failed: "
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // NativeHarnessProvider 从可序列化配置构造未启动 DeepAgentHarness 的工厂。
 // Python: provider.py:19-64 NativeHarnessProvider
 type NativeHarnessProvider struct{}
@@ -146,8 +124,29 @@ func (p *NativeHarnessProvider) Create(config harnessprotocol.JsonObject) (harne
 	return NewDeepAgentHarness(factory, opts...), nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// providerFactoryName factory 解析用的内置 provider 名（闭集成员）。
+	// Python: factory.py:203 `provider == "native"`；卡片名 ProviderName
+	// （"deepagent"）是协议身份，二者不同（harness.py:83 card.name）。
+	providerFactoryName = "native"
+)
 
+// errStartupPrefix OpenSession 失败统一前缀（harness.py:307-310）。
+const errStartupPrefix = "DeepAgent harness startup failed: "
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// knownKeys create 允许的配置键。
+// Python: provider.py:16 _KNOWN_KEYS
+var knownKeys = map[string]bool{
+	"deep_agent":            true,
+	"agent_template":        true,
+	"session_id":            true,
+	"language":              true,
+	"event_buffer_capacity": true,
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // optionalString 非空字符串校验；其余值拒绝。
 // Python: provider.py:67-72 _optional_str
 func optionalString(value any) (string, bool) {

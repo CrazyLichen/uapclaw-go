@@ -11,12 +11,6 @@ import "context"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ErrEventStreamDone 观测游标到达末尾的哨兵，等价 Python 的 StopAsyncIteration。
-// 用法：errors.Is(err, ErrEventStreamDone) 判定正常结束，与真实错误区分。
-var ErrEventStreamDone = errEventStreamDone{}
-
-// ──────────────────────────── 结构体（接口定义）────────────────────────────
-
 // HarnessEventCursor 可提前释放消费者租约的有序观测游标。
 // Python: stream.py:13-27 HarnessEventCursor（3 方法）
 type HarnessEventCursor interface {
@@ -28,10 +22,13 @@ type HarnessEventCursor interface {
 	Close(ctx context.Context) error
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // errEventStreamDone 观测游标耗尽的哨兵类型。
 type errEventStreamDone struct{}
 
 // Error 实现 error 接口。
 func (errEventStreamDone) Error() string { return "harness event stream exhausted" }
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrEventStreamDone 观测游标到达末尾的哨兵，等价 Python 的 StopAsyncIteration。
+// 用法：errors.Is(err, ErrEventStreamDone) 判定正常结束，与真实错误区分。
+var ErrEventStreamDone = errEventStreamDone{}

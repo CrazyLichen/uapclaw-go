@@ -89,675 +89,113 @@ type Vertex struct {
 	isFirstInit atomic.Bool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// TemplateLike 模板鸭子探测契约（Python getattr(exe, '_template') 的接口化；
+// 导出供组件包实现 Template() 访问器——31.10 实证 End 缺此访问器令
+// sanitizeEndNodeInputs 整体短路，多源模板 nil 段触发模板等待死锁）
+type TemplateLike interface {
+	// SetDataSourceCount 设置模板数据源计数（Python template.set_data_source_count）
+	SetDataSourceCount(int)
+}
 
+// executableTemplate 取可执行体模板（nil 表示无模板，清洗短路）
+func (v *Vertex) executableTemplate() TemplateLike {
+	prov, ok := v.executable.(interface{ Template() TemplateLike })
+	if !ok {
+		return nil
+	}
+	return prov.Template()
+}
+
+// sanitizeUnexecutedBranchInputs 未执行分支输入清洗入口
+// （Python _sanitize_unexecuted_branch_inputs，vertex.py:467-480）
+func (v *Vertex) sanitizeUnexecutedBranchInputs(ctx context.Context, inputs map[string]any, inputsSchema map[string]any) map[string]any {
+	v.sanitizeNode(ctx, inputs, inputsSchema)
+	return inputs
+}
+
+// sanitizeNode 递归清洗 dict/list 嵌套结构（Python _sanitize_node，vertex.py:482-501）
+func (v *Vertex) sanitizeNode(ctx context.Context, inputs, inputsSchema any) {
+	switch in := inputs.(type) {
+	case map[string]any:
+		schema, ok := inputsSchema.(map[string]any)
+		if !ok {
+			return
+		}
+		for key, value := range in {
+			schemaValue := schema[key]
+			switch schemaValue.(type) {
+			case map[string]any, []any:
+				if _, isContainer := value.(map[string]any); isContainer {
+					v.sanitizeNode(ctx, value, schemaValue)
+					continue
+				}
+				if _, isContainer := value.([]any); isContainer {
+					v.sanitizeNode(ctx, value, schemaValue)
+					continue
+				}
+			}
+			v.sanitizeLeaf(ctx, in, key, value, schemaValue)
+		}
+	case []any:
+		schema, ok := inputsSchema.([]any)
+		if !ok {
+			return
+		}
+		n := len(in)
+		if len(schema) < n {
+			n = len(schema)
+		}
+		for i := 0; i < n; i++ {
+			value := in[i]
+			switch value.(type) {
+			case map[string]any, []any:
+				v.sanitizeNode(ctx, value, schema[i])
+				continue
+			}
+			v.sanitizeLeaf(ctx, in, i, value, schema[i])
+		}
+	}
+}
+
+// sanitizeLeaf 叶子清洗：来自未执行分支的值替换为空串
+// （Python _sanitize_leaf，vertex.py:503-519 步骤一比一）
+func (v *Vertex) sanitizeLeaf(ctx context.Context, container any, key, value, refPath any) {
+	// ① 非 None 且非流类型 → 原样（vertex.py:505-506）
+	if value != nil && !isStreamReader(value) {
+		return
+	}
+	// ② 引用路径判定（vertex.py:507-508）
+	refStr, ok := refPath.(string)
+	if !ok || !utils.IsRefPath(refStr) {
+		return
+	}
+	// ③ origin 键（vertex.py:509-511）
+	originKey := utils.ExtractOriginKey(refStr)
+	if originKey == "" {
+		return
+	}
+	compID := strings.SplitN(originKey, ".", 2)[0]
+	// ④ 组件已执行 → 原样（vertex.py:512-514）
+	if v.isComponentExecuted(compID) {
+		return
+	}
+	// ⑤ 流类型且流源仍 pending → 原样（vertex.py:515-516）
+	if isStreamReader(value) && v.isStreamSourceStillPending(compID) {
+		return
+	}
+	// ⑥ 关闭僵尸流 + 置空串（vertex.py:517-519；Go StreamReader 无消费即终止，
+	// 放弃 Next 等价 aclose）
+	setLeaf(container, key, "")
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // subWorkflowComponent 子工作流组件类型标签（Python vertex.py:30 模块级常量）
 const subWorkflowComponent = "sub_workflow"
 
 // logComponent 日志组件（规则 3：agentcore 域）
 const logComponent = logger.ComponentAgentCore
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewVertex 创建 Vertex（Python __init__，vertex.py:67-85 字段一比一）
-func NewVertex(nodeID string, executable GeneralExecutor) *Vertex {
-	v := &Vertex{
-		nodeID:              nodeID,
-		executable:          executable,
-		streamCalledTimeout: 10,
-		streamDone:          make(chan error, 1),
-	}
-	// Python AsyncAtomicNode 基类继承 → Go 构造期注入 _atomic_invoke 回调（8.10 D1 承载）
-	v.AtomicNode = NewAtomicNode(v.atomicInvoke)
-	v.isFirstInit.Store(true)
-	return v
-}
-
-// IsDone 消费者是否完成（Python is_done，vertex.py:711-713：call==stream 或
-// call==stream+1，即两半轮次对齐或批入多一轮的纯批入节点）。只读对账，跨 goroutine
-// 一致性由引擎屏障定序保证（spec §1 不变式）。
-func (v *Vertex) IsDone() bool {
-	c := v.callCount.Load()
-	s := v.streamCallCount.Load()
-	return c == s || c == s+1
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// streamCalled 本轮流侧是否已先于批侧启动（Python _stream_called，vertex.py:715-716）
-func (v *Vertex) streamCalled() bool {
-	return v.streamCallCount.Load() == v.callCount.Load()+1
-}
-
-// collectRefSourceIDs 递归收集 schema 中 ${comp_id...} 引用的组件 ID 集合。
-// Python: _collect_ref_source_ids（vertex.py:33-62，模块级函数 → 包级函数）
-func collectRefSourceIDs(schema map[string]any) map[string]bool {
-	ids := map[string]bool{}
-	var walk func(obj any)
-	walk = func(obj any) {
-		switch val := obj.(type) {
-		case map[string]any:
-			for _, item := range val {
-				walk(item)
-			}
-		case []any:
-			for _, item := range val {
-				walk(item)
-			}
-		case string:
-			if utils.IsRefPath(val) {
-				origin := utils.ExtractOriginKey(val)
-				if origin != "" {
-					ids[strings.SplitN(origin, ".", 2)[0]] = true
-				}
-			}
-		}
-	}
-	walk(schema)
-	return ids
-}
-
-// ShouldHandleMessage 是否可处理流式消息（Python should_handle_message，vertex.py:805-807）
-func (v *Vertex) ShouldHandleMessage() bool {
-	return len(v.streamAbilities()) > 0
-}
-
-// streamAbilities 流入能力过滤（Python _stream_abilities，vertex.py:800-803：
-// 仅 COLLECT/TRANSFORM）
-func (v *Vertex) streamAbilities() []compability.ComponentAbility {
-	var out []compability.ComponentAbility
-	for _, a := range v.componentAbility {
-		if a == compability.ComponentAbilityCollect || a == compability.ComponentAbilityTransform {
-			out = append(out, a)
-		}
-	}
-	return out
-}
-
-// executableTypeName 可执行体类型名（Python type(self._executable).__name__，
-// vertex.py:88；Go 经 reflect 取类型名）
-func executableTypeName(exe GeneralExecutor) string {
-	if exe == nil {
-		return ""
-	}
-	t := reflect.TypeOf(exe)
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	return t.Name()
-}
-
-// anyToFloat64 env 值转浮点（Python get_env 返回数值；非数值回退 0，由调用方
-// 的 >0 判定承担不超时语义）
-func anyToFloat64(v any) float64 {
-	switch n := v.(type) {
-	case float64:
-		return n
-	case float32:
-		return float64(n)
-	case int:
-		return float64(n)
-	case int64:
-		return float64(n)
-	default:
-		return 0
-	}
-}
-
-// resetStreamDone 重建当轮流结果容器（Python reset 的 cancel→新建 Future 语义，
-// vertex.py:885-889；Go 无等待方时取消无副作用，直接新建）
-func (v *Vertex) resetStreamDone() {
-	v.streamDone = make(chan error, 1)
-	v.streamDoneSet.Store(false)
-}
-
-// Init 初始化节点会话与能力面（Python init，vertex.py:87-112；步骤一比一，返回 bool）
-func (v *Vertex) Init(sess session.InnerSession, kwargs map[string]any) bool {
-	// ① NodeSession 构造（vertex.py:88-89）：nodeType=可执行体类型名、skipTrace 透传
-	v.nodeSession = session.NewWorkflowVertexSession(sess, v.nodeID, executableTypeName(v.executable), v.executable.SkipTrace())
-	// ② context 注入（vertex.py:90：self._context = context，原样赋值无类型断言——
-	// D-18-7 修正：Python context 形参为 ModelContext，非 Go ctx）
-	v.modelContext = kwargs["context"]
-	// ③ 流调用超时（vertex.py:91）
-	v.streamCalledTimeout = anyToFloat64(sess.Config().GetEnv(constants.CompStreamCallTimeoutKey))
-	// ④⑤⑥⑦ node_config 读取与能力派生（vertex.py:92-97，✅ 8.15 D-3 内联回收）
-	v.nodeConfig = v.nodeSession.NodeConfig()
-	// ⑤ 能力面（vertex.py:93-95）：空则默认 [INVOKE]
-	if v.nodeConfig != nil && len(v.nodeConfig.Abilities) > 0 {
-		v.componentAbility = v.nodeConfig.Abilities
-	} else {
-		v.componentAbility = []compability.ComponentAbility{compability.ComponentAbilityInvoke}
-	}
-	// ⑥⑦ hasStreamCall/hasCall（vertex.py:96-97）
-	v.hasStreamCall = len(v.streamAbilities()) > 0
-	v.hasCall = len(v.componentAbility) > len(v.streamAbilities())
-	// ⑧ 首初始化 debug 日志（vertex.py:99-105）：GRAPH_VERTEX_INIT + node_abilities
-	if v.isFirstInit.CompareAndSwap(true, false) {
-		abilities := make([]string, 0, len(v.componentAbility))
-		for _, a := range v.componentAbility {
-			abilities = append(abilities, a.Name())
-		}
-		logger.Debug(logComponent).
-			Str("event_type", "GRAPH_VERTEX_INIT").
-			Str("graph_id", v.nodeSession.WorkflowID()).
-			Str("node_id", v.nodeID).
-			Strs("node_abilities", abilities).
-			Msgf("Initialized node [%s], abilities is %v", v.nodeID, abilities)
-	}
-	// ⑨ has_stream_inputs 且可执行体支持 set_mix → 调用（vertex.py:106-110，
-	// Python hasattr 鸭子探测 → Go 接口断言）
-	hasStreamInputs := v.hasStreamCall && v.nodeConfig != nil &&
-		v.nodeConfig.StreamIOConfigs != nil && v.nodeConfig.StreamIOConfigs.InputsSchema != nil
-	if hasStreamInputs {
-		if sm, ok := v.executable.(interface{ SetMix() }); ok {
-			sm.SetMix()
-		}
-	}
-	// ⑩ clear is_started（vertex.py:111）并返回 true（vertex.py:112）
-	v.isStarted.Store(false)
-	return true
-}
-
-// ──────────────────────────── trace 埋点方法（Python __trace_*__ 族，vertex.py:809-880） ────────────────────────────
-
-// traceEnable 埋点是否可用（Python _trace_enable，vertex.py:809-811）
-func (v *Vertex) traceEnable() bool {
-	return v.nodeSession.Tracer() != nil && v.nodeSession.Tracer().WorkflowHandlerValid() &&
-		!v.executable.SkipTrace()
-}
-
-// traceComponentInputs 组件输入埋点（Python __trace_component_inputs__，vertex.py:813-820）：
-// 置位 isCallStarted；混合节点流未完成时 send=false（合并发送协议 spec §4.3-3）
-func (v *Vertex) traceComponentInputs(ctx context.Context, inputs any) {
-	if !v.traceEnable() {
-		return
-	}
-	v.isCallStarted.Store(true)
-	needSend := !v.hasStreamCall || v.streamDoneSet.Load()
-	tracer.TracerWorkflowUtils{}.TraceComponentInputs(ctx, v.nodeSession, inputs, needSend)
-	if v.executable.ComponentType() == subWorkflowComponent {
-		v.nodeSession.Tracer().RegisterWorkflowSpanManager(v.nodeSession.ExecutableID())
-	}
-}
-
-// traceComponentOutputs 组件输出埋点（Python __trace_component_outputs__，vertex.py:822-825）
-func (v *Vertex) traceComponentOutputs(ctx context.Context, outputs any) {
-	if !v.traceEnable() {
-		return
-	}
-	tracer.TracerWorkflowUtils{}.TraceComponentOutputs(ctx, v.nodeSession, outputs)
-}
-
-// traceComponentBegin 组件开始埋点（Python __trace_component_begin__，vertex.py:827-846）：
-// isStarted 去重一轮一次；trace_metadata 钩子经接口断言复刻 hasattr 探测（偏差 D-4：
-// 钩子返回值无法经现有 TraceComponentBegin 签名透传，仅保留执行与失败告警语义）
-func (v *Vertex) traceComponentBegin(ctx context.Context) {
-	if !v.traceEnable() {
-		return
-	}
-	if !v.isStarted.CompareAndSwap(false, true) {
-		return
-	}
-	// 组件可导出静态事实（top_k、数据源 id 等）到 trace span；基类钩子默认 None
-	var extraMetadata map[string]any
-	if hook, ok := v.executable.(interface{ TraceMetadata() map[string]any }); ok {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					logger.Warn(logComponent).
-						Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
-						Str("graph_id", v.nodeSession.WorkflowID()).
-						Str("node_id", v.nodeID).
-						Any("exception", r).
-						Msgf("trace_metadata() failed for node [%s]", v.nodeID)
-				}
-			}()
-			extraMetadata = hook.TraceMetadata()
-		}()
-	}
-	// Python: extra_metadata 透传给 trace_component_begin（workflow_tracer.py:61），
-	// D-4 已回收：TracerWorkflowUtils.TraceComponentBegin 已增加 extraMetadata 形参
-	tracer.TracerWorkflowUtils{}.TraceComponentBegin(ctx, v.nodeSession, nil, extraMetadata)
-}
-
-// traceComponentDone 组件完成埋点（Python __trace_component_done__，vertex.py:848-851）
-func (v *Vertex) traceComponentDone(ctx context.Context) {
-	if !v.traceEnable() {
-		return
-	}
-	tracer.TracerWorkflowUtils{}.TraceComponentDone(ctx, v.nodeSession)
-}
-
-// traceComponentStreamOutput 组件流式输出埋点（Python __trace_component_stream_output__，vertex.py:853-856）
-func (v *Vertex) traceComponentStreamOutput(ctx context.Context, chunk any) {
-	if !v.traceEnable() {
-		return
-	}
-	tracer.TracerWorkflowUtils{}.TraceComponentStreamOutput(ctx, v.nodeSession, chunk)
-}
-
-// traceError 错误埋点（Python __trace_error__，vertex.py:858-861）
-func (v *Vertex) traceError(ctx context.Context, err error) {
-	if !v.traceEnable() {
-		return
-	}
-	tracer.TracerWorkflowUtils{}.TraceError(ctx, v.nodeSession, err)
-}
-
-// traceInnerError 重试内层错误埋点（Python __trace_inner_error__，vertex.py:863-874）：
-// BaseError 取 code/message，否则回退组件执行错误码 + str(err)
-func (v *Vertex) traceInnerError(ctx context.Context, err error) {
-	if !v.traceEnable() {
-		return
-	}
-	innerErrorInfo := map[string]any{"error_code": exception.StatusWorkflowComponentExecutionError.Code(), "message": err.Error()}
-	var be *exception.BaseError
-	if errors.As(err, &be) {
-		innerErrorInfo = map[string]any{"error_code": be.Code(), "message": be.Message()}
-	}
-	tracer.TracerWorkflowUtils{}.Trace(ctx, v.nodeSession, map[string]any{
-		"inner_error":  innerErrorInfo,
-		"current_time": time.Now().UTC().Format(time.RFC3339Nano),
-	})
-}
-
-// traceComponentStreamInputSend 流输入埋点补发（Python __trace_component_stream_input_send__，
-// vertex.py:876-880）：无批侧或批侧已置位时补发 send=true 帧
-func (v *Vertex) traceComponentStreamInputSend(ctx context.Context) {
-	if !v.traceEnable() {
-		return
-	}
-	if !v.hasCall || v.isCallStarted.Load() {
-		tracer.TracerWorkflowUtils{}.TraceComponentStreamInput(ctx, v.nodeSession, map[string]any{}, true)
-	}
-}
-
-// ──────────────────────────── 能力执行与重试（Python _run_executable(+with_retry)/_build_timeout_error/_run_error_recovery，vertex.py:114-362） ────────────────────────────
-
-// setEvent 置位一次性信号（Python asyncio.Event.set 的幂等语义 → close channel）
-func setEvent(ev chan struct{}) {
-	if ev == nil {
-		return
-	}
-	defer func() { _ = recover() }() // 已关闭时幂等返回
-	select {
-	case <-ev:
-	default:
-		close(ev)
-	}
-}
-
-// triggerUntil 触发自定义事件并返回首个非 nil 结果
-// （Python CallbackFramework.trigger_until(event, predicate=r is not None, **kwargs)
-// 的语义组合：Go TriggerCustom 收集全部结果，此处取首个非 nil）
-func triggerUntil(ctx context.Context, event string, data map[string]any) (result any) {
-	defer func() {
-		if r := recover(); r != nil {
-			result = nil // handler 异常 → 视为无命中（Python except 分支）
-		}
-	}()
-	for _, r := range callback.Trigger(ctx, event, data) {
-		if r != nil {
-			return r
-		}
-	}
-	return nil
-}
-
-// runExecutable 执行单个能力的策略分派（Python _run_executable，vertex.py:114-236 步骤一比一）
-func (v *Vertex) runExecutable(ctx context.Context, ability compability.ComponentAbility,
-	isSubgraph bool, config any, event chan struct{}) (bool, error) {
-	// 策略体共用错误通道（Python async 函数的异常沿 await 传播 → Go 以 error 返回值承载，
-	// 分类处理在 strategyError 分类段）
-	type strategyResult struct{ err error }
-	invokeStrategy := func() error {
-		// Python invoke_strategy（vertex.py:129-146）
-		batchInputs := v.preInvoke(ctx)
-		v.debugAbilityRunning(ability, "inputs", batchInputs, isSubgraph)
-		if isSubgraph {
-			// 子图封装（vertex.py:136-137）
-			batchInputs = map[string]any{InputsKey: batchInputs, ConfigKey: config}
-		}
-		results, err := v.executable.OnInvoke(ctx, toMapAny(batchInputs), v.nodeSession,
-			map[string]any{"context": v.modelContext})
-		if err != nil {
-			return err
-		}
-		_, err = v.postInvoke(ctx, results)
-		if err != nil {
-			return err
-		}
-		v.debugAbilityRunning(ability, "outputs", results, isSubgraph)
-		return nil
-	}
-	streamStrategy := func() error {
-		// Python stream_strategy（vertex.py:148-158）
-		batchInputs := v.preInvoke(ctx)
-		v.debugAbilityRunning(ability, "inputs", batchInputs, isSubgraph)
-		if isSubgraph {
-			batchInputs = map[string]any{InputsKey: batchInputs, ConfigKey: config}
-		}
-		resultsIter, err := v.executable.OnStream(ctx, toMapAny(batchInputs), v.nodeSession,
-			map[string]any{"context": v.modelContext})
-		if err != nil {
-			return err
-		}
-		v.postStream(ctx, resultsIter, ability)
-		return nil
-	}
-	collectStrategy := func() error {
-		// Python collect_strategy（vertex.py:160-175）：preStream → set_event →
-		// End 节点未执行分支清洗 → on_collect → post_invoke
-		collectIter, err := v.preStream(ctx, ability)
-		if err != nil {
-			return err
-		}
-		setEvent(event)
-		if v.isEndNode {
-			var streamSchema map[string]any
-			if v.nodeConfig != nil && v.nodeConfig.StreamIOConfigs != nil {
-				streamSchema, _ = v.nodeConfig.StreamIOConfigs.InputsSchema.(map[string]any)
-			}
-			if len(streamSchema) > 0 {
-				collectIter = v.sanitizeUnexecutedBranchInputs(ctx, collectIter, streamSchema)
-			}
-		}
-		// 单元素信封：channel 仅作传输壳，dict-of-StreamReader 形状对齐 Python collect_iter
-		envelope := make(chan map[string]any, 1)
-		envelope <- collectIter
-		close(envelope)
-		batchOutput, err := v.executable.OnCollect(ctx, envelope, v.nodeSession,
-			map[string]any{"context": v.modelContext})
-		if err != nil {
-			return err
-		}
-		_, err = v.postInvoke(ctx, batchOutput)
-		if err != nil {
-			return err
-		}
-		v.debugAbilityRunning(ability, "outputs", batchOutput, isSubgraph)
-		return nil
-	}
-	transformStrategy := func() error {
-		// Python transform_strategy（vertex.py:177-188）
-		transformIter, err := v.preStream(ctx, ability)
-		if err != nil {
-			return err
-		}
-		setEvent(event)
-		if v.isEndNode {
-			var streamSchema map[string]any
-			if v.nodeConfig != nil && v.nodeConfig.StreamIOConfigs != nil {
-				streamSchema, _ = v.nodeConfig.StreamIOConfigs.InputsSchema.(map[string]any)
-			}
-			if len(streamSchema) > 0 {
-				transformIter = v.sanitizeUnexecutedBranchInputs(ctx, transformIter, streamSchema)
-			}
-		}
-		envelope := make(chan map[string]any, 1)
-		envelope <- transformIter
-		close(envelope)
-		outputIter, err := v.executable.OnTransform(ctx, envelope, v.nodeSession,
-			map[string]any{"context": v.modelContext})
-		if err != nil {
-			return err
-		}
-		v.postStream(ctx, outputIter, ability)
-		return nil
-	}
-	// 策略表（vertex.py:190-195）
-	strategies := map[compability.ComponentAbility]func() error{
-		compability.ComponentAbilityInvoke:    invokeStrategy,
-		compability.ComponentAbilityStream:    streamStrategy,
-		compability.ComponentAbilityCollect:   collectStrategy,
-		compability.ComponentAbilityTransform: transformStrategy,
-	}
-	// 执行策略（vertex.py:198-199）
-	strategy, found := strategies[ability]
-	if !found {
-		return false, nil // Python strategy() 为 None 会 TypeError；Go 侧能力面由 init 保证，防御分支
-	}
-	// mark_node_executed + ABILITY_START 日志（vertex.py:117-122）
-	v.markNodeExecuted()
-	logger.Debug(logComponent).
-		Str("event_type", "GRAPH_VERTEX_ABILITY_START").
-		Str("graph_id", v.nodeSession.WorkflowID()).
-		Str("node_id", v.nodeID).
-		Str("ability", ability.Name()).
-		Msgf("Begin to call node [%s] ability [%s]", v.nodeID, ability.Name())
-	strategyErr := strategy()
-	// finally：event 兜底置位（vertex.py:234-236）
-	defer setEvent(event)
-	if strategyErr == nil {
-		// 成功（vertex.py:200-205）
-		logger.Debug(logComponent).
-			Str("event_type", "GRAPH_VERTEX_ABILITY_END").
-			Str("graph_id", v.nodeSession.WorkflowID()).
-			Str("node_id", v.nodeID).
-			Str("ability", ability.Name()).
-			Msgf("Succeed to call node [%s] ability [%s]", v.nodeID, ability.Name())
-		return true, nil
-	}
-	// 异常分类（vertex.py:206-233）
-	var gi *pregel.GraphInterrupt
-	if errors.As(strategyErr, &gi) {
-		logger.Info(logComponent).
-			Str("event_type", "GRAPH_VERTEX_ABILITY_END").
-			Str("graph_id", v.nodeSession.WorkflowID()).
-			Str("node_id", v.nodeID).
-			Str("ability", ability.Name()).
-			Msgf("Interrupt to call node [%s] ability [%s]", v.nodeID, ability.Name())
-		return false, strategyErr
-	}
-	var be *exception.BaseError
-	if errors.As(strategyErr, &be) {
-		logger.Error(logComponent).
-			Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
-			Str("graph_id", v.nodeSession.WorkflowID()).
-			Str("node_id", v.nodeID).
-			Str("ability", ability.Name()).
-			Int("error_code", be.Code()).
-			Str("error_msg", be.Message()).
-			Err(strategyErr).
-			Msgf("Failed to call node [%s] ability [%s]", v.nodeID, ability.Name())
-		return false, strategyErr
-	}
-	logger.Error(logComponent).
-		Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
-		Str("graph_id", v.nodeSession.WorkflowID()).
-		Str("node_id", v.nodeID).
-		Err(strategyErr).
-		Msgf("Failed to call node [%s]'s '%s'", v.nodeID, ability.Name())
-	wrapped := exception.BuildError(exception.StatusWorkflowComponentExecutionError,
-		exception.WithCause(strategyErr),
-		exception.WithParam("ability", ability.Name()),
-		exception.WithParam("comp", v.nodeID),
-		exception.WithParam("reason", strategyErr),
-		exception.WithParam("workflow", v.nodeSession.WorkflowID()))
-	return false, wrapped
-}
-
-// debugAbilityRunning ABILITY_RUNNING 调试日志（vertex.py:131-135/142-146/171-175 公共字段）
-func (v *Vertex) debugAbilityRunning(ability compability.ComponentAbility, phase string, payload any, isSubgraph bool) {
-	logger.Debug(logComponent).
-		Str("event_type", "GRAPH_VERTEX_ABILITY_RUNNING").
-		Str("graph_id", v.nodeSession.WorkflowID()).
-		Str("node_id", v.nodeID).
-		Str("ability", ability.Name()).
-		Any(phase, payload).
-		Bool("is_subgraph", isSubgraph).
-		Msgf("%s for [%s] ability [%s]", map[string]string{
-			"inputs": "Prepare inputs", "outputs": "Post-process results",
-		}[phase], v.nodeID, ability.Name())
-}
-
-// secondsToDuration 秒转时长（<=0 返回 0 表示不限时）
-func secondsToDuration(sec float64) time.Duration {
-	if sec <= 0 {
-		return 0
-	}
-	return time.Duration(sec * float64(time.Second))
-}
-
-// toMapAny 输入形状收窄（GeneralExecutor I=map[string]any；非 map 形状以空 map 承载）
-func toMapAny(v any) map[string]any {
-	if m, ok := v.(map[string]any); ok {
-		return m
-	}
-	return map[string]any{}
-}
-
-// runExecutableWithRetry 带重试与超时的能力执行（Python _run_executable_with_retry，
-// vertex.py:238-287 步骤一比一）
-func (v *Vertex) runExecutableWithRetry(ctx context.Context, ability compability.ComponentAbility,
-	isSubgraph bool, config any, event chan struct{}) (bool, error) {
-	// ① 重试与超时配置（vertex.py:240-241；Python getattr(timeout, -1.0) 默认无超时，
-	// Go NodeSpec.Timeout<=0 同义）
-	maxRetries := 0
-	timeout := -1.0
-	if v.nodeConfig != nil {
-		maxRetries = v.nodeConfig.MaxRetries
-		if v.nodeConfig.Timeout > 0 {
-			timeout = v.nodeConfig.Timeout
-		}
-	}
-	// ② 负重试数 → 直接执行（vertex.py:243-244）
-	if maxRetries < 0 {
-		return v.runExecutable(ctx, ability, isSubgraph, config, event)
-	}
-	// ③ 重试循环（vertex.py:246-285）
-	for attempt := 0; attempt <= maxRetries; attempt++ {
-		var runErr error
-		if timeout < 0 {
-			_, runErr = v.runExecutable(ctx, ability, isSubgraph, config, event)
-		} else {
-			// Python asyncio.wait_for 超时会取消被包裹协程（CancelledError 传播）
-			// → Go context.WithTimeout 真取消（非偏差，见 spec §4.2 修正记录）
-			runCtx, cancel := context.WithTimeout(ctx, secondsToDuration(timeout))
-			_, runErr = v.runExecutable(runCtx, ability, isSubgraph, config, event)
-			cancel()
-			// 超时分支（vertex.py:256-272）：asyncio.TimeoutError → 包 BaseError
-			if errors.Is(runErr, context.DeadlineExceeded) {
-				wrapped := v.buildTimeoutError(ctx, runErr, timeout)
-				if attempt < maxRetries {
-					logger.Warn(logComponent).
-						Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
-						Str("graph_id", v.nodeSession.WorkflowID()).
-						Str("node_id", v.nodeID).
-						Str("ability", ability.Name()).
-						Int("attempt", attempt+1).
-						Int("max_retries", maxRetries+1).
-						Err(runErr).
-						Msgf("Node [%s] ability [%s] timed out on attempt %d/%d, will retry",
-							v.nodeID, ability.Name(), attempt+1, maxRetries+1)
-					v.traceInnerError(ctx, runErr)
-					continue
-				}
-				// 重试耗尽 → 错误恢复（vertex.py:271-272）
-				return v.runErrorRecovery(ctx, ability, wrapped)
-			}
-		}
-		if runErr == nil {
-			return true, nil
-		}
-		// 中断直接上抛（vertex.py:254-255）
-		var gi *pregel.GraphInterrupt
-		if errors.As(runErr, &gi) {
-			return false, runErr
-		}
-		// 外部取消（非超时）→ 对齐 Python CancelledError 不被捕获直接传播
-		if errors.Is(runErr, context.Canceled) && ctx.Err() != nil {
-			return false, runErr
-		}
-		// 通用错误重试（vertex.py:273-285）
-		if attempt < maxRetries {
-			logger.Warn(logComponent).
-				Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
-				Str("graph_id", v.nodeSession.WorkflowID()).
-				Str("node_id", v.nodeID).
-				Str("ability", ability.Name()).
-				Int("attempt", attempt+1).
-				Int("max_retries", maxRetries+1).
-				Err(runErr).
-				Msgf("Node [%s] ability [%s] failed on attempt %d/%d, will retry",
-					v.nodeID, ability.Name(), attempt+1, maxRetries+1)
-			v.traceInnerError(ctx, runErr)
-			continue
-		}
-		// 重试耗尽 → 错误恢复（vertex.py:284-285）
-		return v.runErrorRecovery(ctx, ability, runErr)
-	}
-	return false, nil // Python:287 兜底返回 False
-}
-
-// buildTimeoutError 超时错误构建（Python _build_timeout_error，vertex.py:289-330）：
-// 经 CallbackFramework component_timeout_error 事件，命中 handler 用其返回的
-// BaseError；未命中/框架异常回落默认超时错误
-func (v *Vertex) buildTimeoutError(ctx context.Context, cause error, timeout float64) error {
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Error(logComponent).
-				Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
-				Str("graph_id", v.nodeSession.WorkflowID()).
-				Str("node_id", v.nodeID).
-				Any("exception", r).
-				Msgf("Failed to use CallbackFramework to build timeout error for node [%s]", v.nodeID)
-		}
-	}()
-	var exceptionConfig any
-	if v.nodeConfig != nil && v.nodeConfig.ExceptionConfig != nil {
-		exceptionConfig = v.nodeConfig.ExceptionConfig
-	}
-	if result := triggerUntil(ctx, "component_timeout_error", map[string]any{
-		"cause":            cause,
-		"timeout":          timeout,
-		"node_id":          v.nodeID,
-		"exception_config": exceptionConfig,
-		"session":          v.nodeSession,
-	}); result != nil {
-		if err, ok := result.(error); ok {
-			return err
-		}
-	}
-	return exception.BuildError(exception.StatusWorkflowExecutionTimeout,
-		exception.WithCause(cause),
-		exception.WithParam("timeout", timeout),
-		exception.WithParam("node_id", v.nodeID))
-}
-
-// runErrorRecovery 重试耗尽后的错误恢复（Python _run_error_recovery，vertex.py:332-362）：
-// 流式能力不可恢复；INVOKE/COLLECT 经 component_error_recovery 事件，
-// 命中则 postInvoke 恢复数据并返回成功
-func (v *Vertex) runErrorRecovery(ctx context.Context, ability compability.ComponentAbility, err error) (bool, error) {
-	// ① 流式输出不可恢复（vertex.py:335-337）
-	if ability != compability.ComponentAbilityInvoke && ability != compability.ComponentAbilityCollect {
-		return false, err
-	}
-	// ② 节点异常配置（vertex.py:339-340）
-	var exceptionConfig any
-	if v.nodeConfig != nil && v.nodeConfig.ExceptionConfig != nil {
-		exceptionConfig = v.nodeConfig.ExceptionConfig
-	}
-	// ③ 事件触发（vertex.py:343-358）；handler 异常 → 视为中断（triggerUntil 内 recover）
-	if result := triggerUntil(ctx, "component_error_recovery", map[string]any{
-		"error":            err,
-		"session":          v.nodeSession,
-		"node_id":          v.nodeID,
-		"ability":          ability,
-		"exception_config": exceptionConfig,
-	}); result != nil {
-		if recoveryData, ok := result.(map[string]any); ok {
-			if _, perr := v.postInvoke(ctx, recoveryData); perr == nil {
-				return true, nil
-			}
-		}
-	}
-	// ④ 无命中/handler None → 中断上抛（vertex.py:362）
-	return false, err
-}
-
-// ──────────────────────────── 流入侧执行（Python stream_call，vertex.py:718-798） ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 编译期断言：Vertex 实现 StreamConsumer（Python 双基类之一的 StreamConsumer ABC）
 var _ stream_actor.StreamConsumer = (*Vertex)(nil)
 
@@ -1146,103 +584,661 @@ func (v *Vertex) sanitizeEndNodeInputs(ctx context.Context, inputs map[string]an
 	return inputs
 }
 
-// TemplateLike 模板鸭子探测契约（Python getattr(exe, '_template') 的接口化；
-// 导出供组件包实现 Template() 访问器——31.10 实证 End 缺此访问器令
-// sanitizeEndNodeInputs 整体短路，多源模板 nil 段触发模板等待死锁）
-type TemplateLike interface {
-	// SetDataSourceCount 设置模板数据源计数（Python template.set_data_source_count）
-	SetDataSourceCount(int)
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewVertex 创建 Vertex（Python __init__，vertex.py:67-85 字段一比一）
+func NewVertex(nodeID string, executable GeneralExecutor) *Vertex {
+	v := &Vertex{
+		nodeID:              nodeID,
+		executable:          executable,
+		streamCalledTimeout: 10,
+		streamDone:          make(chan error, 1),
+	}
+	// Python AsyncAtomicNode 基类继承 → Go 构造期注入 _atomic_invoke 回调（8.10 D1 承载）
+	v.AtomicNode = NewAtomicNode(v.atomicInvoke)
+	v.isFirstInit.Store(true)
+	return v
 }
 
-// executableTemplate 取可执行体模板（nil 表示无模板，清洗短路）
-func (v *Vertex) executableTemplate() TemplateLike {
-	prov, ok := v.executable.(interface{ Template() TemplateLike })
-	if !ok {
+// IsDone 消费者是否完成（Python is_done，vertex.py:711-713：call==stream 或
+// call==stream+1，即两半轮次对齐或批入多一轮的纯批入节点）。只读对账，跨 goroutine
+// 一致性由引擎屏障定序保证（spec §1 不变式）。
+func (v *Vertex) IsDone() bool {
+	c := v.callCount.Load()
+	s := v.streamCallCount.Load()
+	return c == s || c == s+1
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// streamCalled 本轮流侧是否已先于批侧启动（Python _stream_called，vertex.py:715-716）
+func (v *Vertex) streamCalled() bool {
+	return v.streamCallCount.Load() == v.callCount.Load()+1
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// collectRefSourceIDs 递归收集 schema 中 ${comp_id...} 引用的组件 ID 集合。
+// Python: _collect_ref_source_ids（vertex.py:33-62，模块级函数 → 包级函数）
+func collectRefSourceIDs(schema map[string]any) map[string]bool {
+	ids := map[string]bool{}
+	var walk func(obj any)
+	walk = func(obj any) {
+		switch val := obj.(type) {
+		case map[string]any:
+			for _, item := range val {
+				walk(item)
+			}
+		case []any:
+			for _, item := range val {
+				walk(item)
+			}
+		case string:
+			if utils.IsRefPath(val) {
+				origin := utils.ExtractOriginKey(val)
+				if origin != "" {
+					ids[strings.SplitN(origin, ".", 2)[0]] = true
+				}
+			}
+		}
+	}
+	walk(schema)
+	return ids
+}
+
+// ShouldHandleMessage 是否可处理流式消息（Python should_handle_message，vertex.py:805-807）
+func (v *Vertex) ShouldHandleMessage() bool {
+	return len(v.streamAbilities()) > 0
+}
+
+// streamAbilities 流入能力过滤（Python _stream_abilities，vertex.py:800-803：
+// 仅 COLLECT/TRANSFORM）
+func (v *Vertex) streamAbilities() []compability.ComponentAbility {
+	var out []compability.ComponentAbility
+	for _, a := range v.componentAbility {
+		if a == compability.ComponentAbilityCollect || a == compability.ComponentAbilityTransform {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// executableTypeName 可执行体类型名（Python type(self._executable).__name__，
+// vertex.py:88；Go 经 reflect 取类型名）
+func executableTypeName(exe GeneralExecutor) string {
+	if exe == nil {
+		return ""
+	}
+	t := reflect.TypeOf(exe)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Name()
+}
+
+// anyToFloat64 env 值转浮点（Python get_env 返回数值；非数值回退 0，由调用方
+// 的 >0 判定承担不超时语义）
+func anyToFloat64(v any) float64 {
+	switch n := v.(type) {
+	case float64:
+		return n
+	case float32:
+		return float64(n)
+	case int:
+		return float64(n)
+	case int64:
+		return float64(n)
+	default:
+		return 0
+	}
+}
+
+// resetStreamDone 重建当轮流结果容器（Python reset 的 cancel→新建 Future 语义，
+// vertex.py:885-889；Go 无等待方时取消无副作用，直接新建）
+func (v *Vertex) resetStreamDone() {
+	v.streamDone = make(chan error, 1)
+	v.streamDoneSet.Store(false)
+}
+
+// Init 初始化节点会话与能力面（Python init，vertex.py:87-112；步骤一比一，返回 bool）
+func (v *Vertex) Init(sess session.InnerSession, kwargs map[string]any) bool {
+	// ① NodeSession 构造（vertex.py:88-89）：nodeType=可执行体类型名、skipTrace 透传
+	v.nodeSession = session.NewWorkflowVertexSession(sess, v.nodeID, executableTypeName(v.executable), v.executable.SkipTrace())
+	// ② context 注入（vertex.py:90：self._context = context，原样赋值无类型断言——
+	// D-18-7 修正：Python context 形参为 ModelContext，非 Go ctx）
+	v.modelContext = kwargs["context"]
+	// ③ 流调用超时（vertex.py:91）
+	v.streamCalledTimeout = anyToFloat64(sess.Config().GetEnv(constants.CompStreamCallTimeoutKey))
+	// ④⑤⑥⑦ node_config 读取与能力派生（vertex.py:92-97，✅ 8.15 D-3 内联回收）
+	v.nodeConfig = v.nodeSession.NodeConfig()
+	// ⑤ 能力面（vertex.py:93-95）：空则默认 [INVOKE]
+	if v.nodeConfig != nil && len(v.nodeConfig.Abilities) > 0 {
+		v.componentAbility = v.nodeConfig.Abilities
+	} else {
+		v.componentAbility = []compability.ComponentAbility{compability.ComponentAbilityInvoke}
+	}
+	// ⑥⑦ hasStreamCall/hasCall（vertex.py:96-97）
+	v.hasStreamCall = len(v.streamAbilities()) > 0
+	v.hasCall = len(v.componentAbility) > len(v.streamAbilities())
+	// ⑧ 首初始化 debug 日志（vertex.py:99-105）：GRAPH_VERTEX_INIT + node_abilities
+	if v.isFirstInit.CompareAndSwap(true, false) {
+		abilities := make([]string, 0, len(v.componentAbility))
+		for _, a := range v.componentAbility {
+			abilities = append(abilities, a.Name())
+		}
+		logger.Debug(logComponent).
+			Str("event_type", "GRAPH_VERTEX_INIT").
+			Str("graph_id", v.nodeSession.WorkflowID()).
+			Str("node_id", v.nodeID).
+			Strs("node_abilities", abilities).
+			Msgf("Initialized node [%s], abilities is %v", v.nodeID, abilities)
+	}
+	// ⑨ has_stream_inputs 且可执行体支持 set_mix → 调用（vertex.py:106-110，
+	// Python hasattr 鸭子探测 → Go 接口断言）
+	hasStreamInputs := v.hasStreamCall && v.nodeConfig != nil &&
+		v.nodeConfig.StreamIOConfigs != nil && v.nodeConfig.StreamIOConfigs.InputsSchema != nil
+	if hasStreamInputs {
+		if sm, ok := v.executable.(interface{ SetMix() }); ok {
+			sm.SetMix()
+		}
+	}
+	// ⑩ clear is_started（vertex.py:111）并返回 true（vertex.py:112）
+	v.isStarted.Store(false)
+	return true
+}
+
+// ──────────────────────────── trace 埋点方法（Python __trace_*__ 族，vertex.py:809-880） ────────────────────────────
+
+// traceEnable 埋点是否可用（Python _trace_enable，vertex.py:809-811）
+func (v *Vertex) traceEnable() bool {
+	return v.nodeSession.Tracer() != nil && v.nodeSession.Tracer().WorkflowHandlerValid() &&
+		!v.executable.SkipTrace()
+}
+
+// traceComponentInputs 组件输入埋点（Python __trace_component_inputs__，vertex.py:813-820）：
+// 置位 isCallStarted；混合节点流未完成时 send=false（合并发送协议 spec §4.3-3）
+func (v *Vertex) traceComponentInputs(ctx context.Context, inputs any) {
+	if !v.traceEnable() {
+		return
+	}
+	v.isCallStarted.Store(true)
+	needSend := !v.hasStreamCall || v.streamDoneSet.Load()
+	tracer.TracerWorkflowUtils{}.TraceComponentInputs(ctx, v.nodeSession, inputs, needSend)
+	if v.executable.ComponentType() == subWorkflowComponent {
+		v.nodeSession.Tracer().RegisterWorkflowSpanManager(v.nodeSession.ExecutableID())
+	}
+}
+
+// traceComponentOutputs 组件输出埋点（Python __trace_component_outputs__，vertex.py:822-825）
+func (v *Vertex) traceComponentOutputs(ctx context.Context, outputs any) {
+	if !v.traceEnable() {
+		return
+	}
+	tracer.TracerWorkflowUtils{}.TraceComponentOutputs(ctx, v.nodeSession, outputs)
+}
+
+// traceComponentBegin 组件开始埋点（Python __trace_component_begin__，vertex.py:827-846）：
+// isStarted 去重一轮一次；trace_metadata 钩子经接口断言复刻 hasattr 探测（偏差 D-4：
+// 钩子返回值无法经现有 TraceComponentBegin 签名透传，仅保留执行与失败告警语义）
+func (v *Vertex) traceComponentBegin(ctx context.Context) {
+	if !v.traceEnable() {
+		return
+	}
+	if !v.isStarted.CompareAndSwap(false, true) {
+		return
+	}
+	// 组件可导出静态事实（top_k、数据源 id 等）到 trace span；基类钩子默认 None
+	var extraMetadata map[string]any
+	if hook, ok := v.executable.(interface{ TraceMetadata() map[string]any }); ok {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Warn(logComponent).
+						Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
+						Str("graph_id", v.nodeSession.WorkflowID()).
+						Str("node_id", v.nodeID).
+						Any("exception", r).
+						Msgf("trace_metadata() failed for node [%s]", v.nodeID)
+				}
+			}()
+			extraMetadata = hook.TraceMetadata()
+		}()
+	}
+	// Python: extra_metadata 透传给 trace_component_begin（workflow_tracer.py:61），
+	// D-4 已回收：TracerWorkflowUtils.TraceComponentBegin 已增加 extraMetadata 形参
+	tracer.TracerWorkflowUtils{}.TraceComponentBegin(ctx, v.nodeSession, nil, extraMetadata)
+}
+
+// traceComponentDone 组件完成埋点（Python __trace_component_done__，vertex.py:848-851）
+func (v *Vertex) traceComponentDone(ctx context.Context) {
+	if !v.traceEnable() {
+		return
+	}
+	tracer.TracerWorkflowUtils{}.TraceComponentDone(ctx, v.nodeSession)
+}
+
+// traceComponentStreamOutput 组件流式输出埋点（Python __trace_component_stream_output__，vertex.py:853-856）
+func (v *Vertex) traceComponentStreamOutput(ctx context.Context, chunk any) {
+	if !v.traceEnable() {
+		return
+	}
+	tracer.TracerWorkflowUtils{}.TraceComponentStreamOutput(ctx, v.nodeSession, chunk)
+}
+
+// traceError 错误埋点（Python __trace_error__，vertex.py:858-861）
+func (v *Vertex) traceError(ctx context.Context, err error) {
+	if !v.traceEnable() {
+		return
+	}
+	tracer.TracerWorkflowUtils{}.TraceError(ctx, v.nodeSession, err)
+}
+
+// traceInnerError 重试内层错误埋点（Python __trace_inner_error__，vertex.py:863-874）：
+// BaseError 取 code/message，否则回退组件执行错误码 + str(err)
+func (v *Vertex) traceInnerError(ctx context.Context, err error) {
+	if !v.traceEnable() {
+		return
+	}
+	innerErrorInfo := map[string]any{"error_code": exception.StatusWorkflowComponentExecutionError.Code(), "message": err.Error()}
+	var be *exception.BaseError
+	if errors.As(err, &be) {
+		innerErrorInfo = map[string]any{"error_code": be.Code(), "message": be.Message()}
+	}
+	tracer.TracerWorkflowUtils{}.Trace(ctx, v.nodeSession, map[string]any{
+		"inner_error":  innerErrorInfo,
+		"current_time": time.Now().UTC().Format(time.RFC3339Nano),
+	})
+}
+
+// traceComponentStreamInputSend 流输入埋点补发（Python __trace_component_stream_input_send__，
+// vertex.py:876-880）：无批侧或批侧已置位时补发 send=true 帧
+func (v *Vertex) traceComponentStreamInputSend(ctx context.Context) {
+	if !v.traceEnable() {
+		return
+	}
+	if !v.hasCall || v.isCallStarted.Load() {
+		tracer.TracerWorkflowUtils{}.TraceComponentStreamInput(ctx, v.nodeSession, map[string]any{}, true)
+	}
+}
+
+// setEvent 置位一次性信号（Python asyncio.Event.set 的幂等语义 → close channel）
+func setEvent(ev chan struct{}) {
+	if ev == nil {
+		return
+	}
+	defer func() { _ = recover() }() // 已关闭时幂等返回
+	select {
+	case <-ev:
+	default:
+		close(ev)
+	}
+}
+
+// triggerUntil 触发自定义事件并返回首个非 nil 结果
+// （Python CallbackFramework.trigger_until(event, predicate=r is not None, **kwargs)
+// 的语义组合：Go TriggerCustom 收集全部结果，此处取首个非 nil）
+func triggerUntil(ctx context.Context, event string, data map[string]any) (result any) {
+	defer func() {
+		if r := recover(); r != nil {
+			result = nil // handler 异常 → 视为无命中（Python except 分支）
+		}
+	}()
+	for _, r := range callback.Trigger(ctx, event, data) {
+		if r != nil {
+			return r
+		}
+	}
+	return nil
+}
+
+// runExecutable 执行单个能力的策略分派（Python _run_executable，vertex.py:114-236 步骤一比一）
+func (v *Vertex) runExecutable(ctx context.Context, ability compability.ComponentAbility,
+	isSubgraph bool, config any, event chan struct{}) (bool, error) {
+	// 策略体共用错误通道（Python async 函数的异常沿 await 传播 → Go 以 error 返回值承载，
+	// 分类处理在 strategyError 分类段）
+	type strategyResult struct{ err error }
+	invokeStrategy := func() error {
+		// Python invoke_strategy（vertex.py:129-146）
+		batchInputs := v.preInvoke(ctx)
+		v.debugAbilityRunning(ability, "inputs", batchInputs, isSubgraph)
+		if isSubgraph {
+			// 子图封装（vertex.py:136-137）
+			batchInputs = map[string]any{InputsKey: batchInputs, ConfigKey: config}
+		}
+		results, err := v.executable.OnInvoke(ctx, toMapAny(batchInputs), v.nodeSession,
+			map[string]any{"context": v.modelContext})
+		if err != nil {
+			return err
+		}
+		_, err = v.postInvoke(ctx, results)
+		if err != nil {
+			return err
+		}
+		v.debugAbilityRunning(ability, "outputs", results, isSubgraph)
 		return nil
 	}
-	return prov.Template()
-}
-
-// sanitizeUnexecutedBranchInputs 未执行分支输入清洗入口
-// （Python _sanitize_unexecuted_branch_inputs，vertex.py:467-480）
-func (v *Vertex) sanitizeUnexecutedBranchInputs(ctx context.Context, inputs map[string]any, inputsSchema map[string]any) map[string]any {
-	v.sanitizeNode(ctx, inputs, inputsSchema)
-	return inputs
-}
-
-// sanitizeNode 递归清洗 dict/list 嵌套结构（Python _sanitize_node，vertex.py:482-501）
-func (v *Vertex) sanitizeNode(ctx context.Context, inputs, inputsSchema any) {
-	switch in := inputs.(type) {
-	case map[string]any:
-		schema, ok := inputsSchema.(map[string]any)
-		if !ok {
-			return
+	streamStrategy := func() error {
+		// Python stream_strategy（vertex.py:148-158）
+		batchInputs := v.preInvoke(ctx)
+		v.debugAbilityRunning(ability, "inputs", batchInputs, isSubgraph)
+		if isSubgraph {
+			batchInputs = map[string]any{InputsKey: batchInputs, ConfigKey: config}
 		}
-		for key, value := range in {
-			schemaValue := schema[key]
-			switch schemaValue.(type) {
-			case map[string]any, []any:
-				if _, isContainer := value.(map[string]any); isContainer {
-					v.sanitizeNode(ctx, value, schemaValue)
+		resultsIter, err := v.executable.OnStream(ctx, toMapAny(batchInputs), v.nodeSession,
+			map[string]any{"context": v.modelContext})
+		if err != nil {
+			return err
+		}
+		v.postStream(ctx, resultsIter, ability)
+		return nil
+	}
+	collectStrategy := func() error {
+		// Python collect_strategy（vertex.py:160-175）：preStream → set_event →
+		// End 节点未执行分支清洗 → on_collect → post_invoke
+		collectIter, err := v.preStream(ctx, ability)
+		if err != nil {
+			return err
+		}
+		setEvent(event)
+		if v.isEndNode {
+			var streamSchema map[string]any
+			if v.nodeConfig != nil && v.nodeConfig.StreamIOConfigs != nil {
+				streamSchema, _ = v.nodeConfig.StreamIOConfigs.InputsSchema.(map[string]any)
+			}
+			if len(streamSchema) > 0 {
+				collectIter = v.sanitizeUnexecutedBranchInputs(ctx, collectIter, streamSchema)
+			}
+		}
+		// 单元素信封：channel 仅作传输壳，dict-of-StreamReader 形状对齐 Python collect_iter
+		envelope := make(chan map[string]any, 1)
+		envelope <- collectIter
+		close(envelope)
+		batchOutput, err := v.executable.OnCollect(ctx, envelope, v.nodeSession,
+			map[string]any{"context": v.modelContext})
+		if err != nil {
+			return err
+		}
+		_, err = v.postInvoke(ctx, batchOutput)
+		if err != nil {
+			return err
+		}
+		v.debugAbilityRunning(ability, "outputs", batchOutput, isSubgraph)
+		return nil
+	}
+	transformStrategy := func() error {
+		// Python transform_strategy（vertex.py:177-188）
+		transformIter, err := v.preStream(ctx, ability)
+		if err != nil {
+			return err
+		}
+		setEvent(event)
+		if v.isEndNode {
+			var streamSchema map[string]any
+			if v.nodeConfig != nil && v.nodeConfig.StreamIOConfigs != nil {
+				streamSchema, _ = v.nodeConfig.StreamIOConfigs.InputsSchema.(map[string]any)
+			}
+			if len(streamSchema) > 0 {
+				transformIter = v.sanitizeUnexecutedBranchInputs(ctx, transformIter, streamSchema)
+			}
+		}
+		envelope := make(chan map[string]any, 1)
+		envelope <- transformIter
+		close(envelope)
+		outputIter, err := v.executable.OnTransform(ctx, envelope, v.nodeSession,
+			map[string]any{"context": v.modelContext})
+		if err != nil {
+			return err
+		}
+		v.postStream(ctx, outputIter, ability)
+		return nil
+	}
+	// 策略表（vertex.py:190-195）
+	strategies := map[compability.ComponentAbility]func() error{
+		compability.ComponentAbilityInvoke:    invokeStrategy,
+		compability.ComponentAbilityStream:    streamStrategy,
+		compability.ComponentAbilityCollect:   collectStrategy,
+		compability.ComponentAbilityTransform: transformStrategy,
+	}
+	// 执行策略（vertex.py:198-199）
+	strategy, found := strategies[ability]
+	if !found {
+		return false, nil // Python strategy() 为 None 会 TypeError；Go 侧能力面由 init 保证，防御分支
+	}
+	// mark_node_executed + ABILITY_START 日志（vertex.py:117-122）
+	v.markNodeExecuted()
+	logger.Debug(logComponent).
+		Str("event_type", "GRAPH_VERTEX_ABILITY_START").
+		Str("graph_id", v.nodeSession.WorkflowID()).
+		Str("node_id", v.nodeID).
+		Str("ability", ability.Name()).
+		Msgf("Begin to call node [%s] ability [%s]", v.nodeID, ability.Name())
+	strategyErr := strategy()
+	// finally：event 兜底置位（vertex.py:234-236）
+	defer setEvent(event)
+	if strategyErr == nil {
+		// 成功（vertex.py:200-205）
+		logger.Debug(logComponent).
+			Str("event_type", "GRAPH_VERTEX_ABILITY_END").
+			Str("graph_id", v.nodeSession.WorkflowID()).
+			Str("node_id", v.nodeID).
+			Str("ability", ability.Name()).
+			Msgf("Succeed to call node [%s] ability [%s]", v.nodeID, ability.Name())
+		return true, nil
+	}
+	// 异常分类（vertex.py:206-233）
+	var gi *pregel.GraphInterrupt
+	if errors.As(strategyErr, &gi) {
+		logger.Info(logComponent).
+			Str("event_type", "GRAPH_VERTEX_ABILITY_END").
+			Str("graph_id", v.nodeSession.WorkflowID()).
+			Str("node_id", v.nodeID).
+			Str("ability", ability.Name()).
+			Msgf("Interrupt to call node [%s] ability [%s]", v.nodeID, ability.Name())
+		return false, strategyErr
+	}
+	var be *exception.BaseError
+	if errors.As(strategyErr, &be) {
+		logger.Error(logComponent).
+			Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
+			Str("graph_id", v.nodeSession.WorkflowID()).
+			Str("node_id", v.nodeID).
+			Str("ability", ability.Name()).
+			Int("error_code", be.Code()).
+			Str("error_msg", be.Message()).
+			Err(strategyErr).
+			Msgf("Failed to call node [%s] ability [%s]", v.nodeID, ability.Name())
+		return false, strategyErr
+	}
+	logger.Error(logComponent).
+		Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
+		Str("graph_id", v.nodeSession.WorkflowID()).
+		Str("node_id", v.nodeID).
+		Err(strategyErr).
+		Msgf("Failed to call node [%s]'s '%s'", v.nodeID, ability.Name())
+	wrapped := exception.BuildError(exception.StatusWorkflowComponentExecutionError,
+		exception.WithCause(strategyErr),
+		exception.WithParam("ability", ability.Name()),
+		exception.WithParam("comp", v.nodeID),
+		exception.WithParam("reason", strategyErr),
+		exception.WithParam("workflow", v.nodeSession.WorkflowID()))
+	return false, wrapped
+}
+
+// debugAbilityRunning ABILITY_RUNNING 调试日志（vertex.py:131-135/142-146/171-175 公共字段）
+func (v *Vertex) debugAbilityRunning(ability compability.ComponentAbility, phase string, payload any, isSubgraph bool) {
+	logger.Debug(logComponent).
+		Str("event_type", "GRAPH_VERTEX_ABILITY_RUNNING").
+		Str("graph_id", v.nodeSession.WorkflowID()).
+		Str("node_id", v.nodeID).
+		Str("ability", ability.Name()).
+		Any(phase, payload).
+		Bool("is_subgraph", isSubgraph).
+		Msgf("%s for [%s] ability [%s]", map[string]string{
+			"inputs": "Prepare inputs", "outputs": "Post-process results",
+		}[phase], v.nodeID, ability.Name())
+}
+
+// secondsToDuration 秒转时长（<=0 返回 0 表示不限时）
+func secondsToDuration(sec float64) time.Duration {
+	if sec <= 0 {
+		return 0
+	}
+	return time.Duration(sec * float64(time.Second))
+}
+
+// toMapAny 输入形状收窄（GeneralExecutor I=map[string]any；非 map 形状以空 map 承载）
+func toMapAny(v any) map[string]any {
+	if m, ok := v.(map[string]any); ok {
+		return m
+	}
+	return map[string]any{}
+}
+
+// runExecutableWithRetry 带重试与超时的能力执行（Python _run_executable_with_retry，
+// vertex.py:238-287 步骤一比一）
+func (v *Vertex) runExecutableWithRetry(ctx context.Context, ability compability.ComponentAbility,
+	isSubgraph bool, config any, event chan struct{}) (bool, error) {
+	// ① 重试与超时配置（vertex.py:240-241；Python getattr(timeout, -1.0) 默认无超时，
+	// Go NodeSpec.Timeout<=0 同义）
+	maxRetries := 0
+	timeout := -1.0
+	if v.nodeConfig != nil {
+		maxRetries = v.nodeConfig.MaxRetries
+		if v.nodeConfig.Timeout > 0 {
+			timeout = v.nodeConfig.Timeout
+		}
+	}
+	// ② 负重试数 → 直接执行（vertex.py:243-244）
+	if maxRetries < 0 {
+		return v.runExecutable(ctx, ability, isSubgraph, config, event)
+	}
+	// ③ 重试循环（vertex.py:246-285）
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		var runErr error
+		if timeout < 0 {
+			_, runErr = v.runExecutable(ctx, ability, isSubgraph, config, event)
+		} else {
+			// Python asyncio.wait_for 超时会取消被包裹协程（CancelledError 传播）
+			// → Go context.WithTimeout 真取消（非偏差，见 spec §4.2 修正记录）
+			runCtx, cancel := context.WithTimeout(ctx, secondsToDuration(timeout))
+			_, runErr = v.runExecutable(runCtx, ability, isSubgraph, config, event)
+			cancel()
+			// 超时分支（vertex.py:256-272）：asyncio.TimeoutError → 包 BaseError
+			if errors.Is(runErr, context.DeadlineExceeded) {
+				wrapped := v.buildTimeoutError(ctx, runErr, timeout)
+				if attempt < maxRetries {
+					logger.Warn(logComponent).
+						Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
+						Str("graph_id", v.nodeSession.WorkflowID()).
+						Str("node_id", v.nodeID).
+						Str("ability", ability.Name()).
+						Int("attempt", attempt+1).
+						Int("max_retries", maxRetries+1).
+						Err(runErr).
+						Msgf("Node [%s] ability [%s] timed out on attempt %d/%d, will retry",
+							v.nodeID, ability.Name(), attempt+1, maxRetries+1)
+					v.traceInnerError(ctx, runErr)
 					continue
 				}
-				if _, isContainer := value.([]any); isContainer {
-					v.sanitizeNode(ctx, value, schemaValue)
-					continue
-				}
+				// 重试耗尽 → 错误恢复（vertex.py:271-272）
+				return v.runErrorRecovery(ctx, ability, wrapped)
 			}
-			v.sanitizeLeaf(ctx, in, key, value, schemaValue)
 		}
-	case []any:
-		schema, ok := inputsSchema.([]any)
-		if !ok {
-			return
+		if runErr == nil {
+			return true, nil
 		}
-		n := len(in)
-		if len(schema) < n {
-			n = len(schema)
+		// 中断直接上抛（vertex.py:254-255）
+		var gi *pregel.GraphInterrupt
+		if errors.As(runErr, &gi) {
+			return false, runErr
 		}
-		for i := 0; i < n; i++ {
-			value := in[i]
-			switch value.(type) {
-			case map[string]any, []any:
-				v.sanitizeNode(ctx, value, schema[i])
-				continue
-			}
-			v.sanitizeLeaf(ctx, in, i, value, schema[i])
+		// 外部取消（非超时）→ 对齐 Python CancelledError 不被捕获直接传播
+		if errors.Is(runErr, context.Canceled) && ctx.Err() != nil {
+			return false, runErr
 		}
+		// 通用错误重试（vertex.py:273-285）
+		if attempt < maxRetries {
+			logger.Warn(logComponent).
+				Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
+				Str("graph_id", v.nodeSession.WorkflowID()).
+				Str("node_id", v.nodeID).
+				Str("ability", ability.Name()).
+				Int("attempt", attempt+1).
+				Int("max_retries", maxRetries+1).
+				Err(runErr).
+				Msgf("Node [%s] ability [%s] failed on attempt %d/%d, will retry",
+					v.nodeID, ability.Name(), attempt+1, maxRetries+1)
+			v.traceInnerError(ctx, runErr)
+			continue
+		}
+		// 重试耗尽 → 错误恢复（vertex.py:284-285）
+		return v.runErrorRecovery(ctx, ability, runErr)
 	}
+	return false, nil // Python:287 兜底返回 False
 }
 
-// sanitizeLeaf 叶子清洗：来自未执行分支的值替换为空串
-// （Python _sanitize_leaf，vertex.py:503-519 步骤一比一）
-func (v *Vertex) sanitizeLeaf(ctx context.Context, container any, key, value, refPath any) {
-	// ① 非 None 且非流类型 → 原样（vertex.py:505-506）
-	if value != nil && !isStreamReader(value) {
-		return
+// buildTimeoutError 超时错误构建（Python _build_timeout_error，vertex.py:289-330）：
+// 经 CallbackFramework component_timeout_error 事件，命中 handler 用其返回的
+// BaseError；未命中/框架异常回落默认超时错误
+func (v *Vertex) buildTimeoutError(ctx context.Context, cause error, timeout float64) error {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error(logComponent).
+				Str("event_type", "GRAPH_VERTEX_ABILITY_ERROR").
+				Str("graph_id", v.nodeSession.WorkflowID()).
+				Str("node_id", v.nodeID).
+				Any("exception", r).
+				Msgf("Failed to use CallbackFramework to build timeout error for node [%s]", v.nodeID)
+		}
+	}()
+	var exceptionConfig any
+	if v.nodeConfig != nil && v.nodeConfig.ExceptionConfig != nil {
+		exceptionConfig = v.nodeConfig.ExceptionConfig
 	}
-	// ② 引用路径判定（vertex.py:507-508）
-	refStr, ok := refPath.(string)
-	if !ok || !utils.IsRefPath(refStr) {
-		return
+	if result := triggerUntil(ctx, "component_timeout_error", map[string]any{
+		"cause":            cause,
+		"timeout":          timeout,
+		"node_id":          v.nodeID,
+		"exception_config": exceptionConfig,
+		"session":          v.nodeSession,
+	}); result != nil {
+		if err, ok := result.(error); ok {
+			return err
+		}
 	}
-	// ③ origin 键（vertex.py:509-511）
-	originKey := utils.ExtractOriginKey(refStr)
-	if originKey == "" {
-		return
+	return exception.BuildError(exception.StatusWorkflowExecutionTimeout,
+		exception.WithCause(cause),
+		exception.WithParam("timeout", timeout),
+		exception.WithParam("node_id", v.nodeID))
+}
+
+// runErrorRecovery 重试耗尽后的错误恢复（Python _run_error_recovery，vertex.py:332-362）：
+// 流式能力不可恢复；INVOKE/COLLECT 经 component_error_recovery 事件，
+// 命中则 postInvoke 恢复数据并返回成功
+func (v *Vertex) runErrorRecovery(ctx context.Context, ability compability.ComponentAbility, err error) (bool, error) {
+	// ① 流式输出不可恢复（vertex.py:335-337）
+	if ability != compability.ComponentAbilityInvoke && ability != compability.ComponentAbilityCollect {
+		return false, err
 	}
-	compID := strings.SplitN(originKey, ".", 2)[0]
-	// ④ 组件已执行 → 原样（vertex.py:512-514）
-	if v.isComponentExecuted(compID) {
-		return
+	// ② 节点异常配置（vertex.py:339-340）
+	var exceptionConfig any
+	if v.nodeConfig != nil && v.nodeConfig.ExceptionConfig != nil {
+		exceptionConfig = v.nodeConfig.ExceptionConfig
 	}
-	// ⑤ 流类型且流源仍 pending → 原样（vertex.py:515-516）
-	if isStreamReader(value) && v.isStreamSourceStillPending(compID) {
-		return
+	// ③ 事件触发（vertex.py:343-358）；handler 异常 → 视为中断（triggerUntil 内 recover）
+	if result := triggerUntil(ctx, "component_error_recovery", map[string]any{
+		"error":            err,
+		"session":          v.nodeSession,
+		"node_id":          v.nodeID,
+		"ability":          ability,
+		"exception_config": exceptionConfig,
+	}); result != nil {
+		if recoveryData, ok := result.(map[string]any); ok {
+			if _, perr := v.postInvoke(ctx, recoveryData); perr == nil {
+				return true, nil
+			}
+		}
 	}
-	// ⑥ 关闭僵尸流 + 置空串（vertex.py:517-519；Go StreamReader 无消费即终止，
-	// 放弃 Next 等价 aclose）
-	setLeaf(container, key, "")
+	// ④ 无命中/handler None → 中断上抛（vertex.py:362）
+	return false, err
 }
 
 // isStreamReader 值是否为流式叶子（Python isinstance(value, AsyncGenerator)）

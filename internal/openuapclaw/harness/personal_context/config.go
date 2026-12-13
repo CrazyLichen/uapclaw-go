@@ -19,45 +19,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// Provider fetch provider 白名单（Literal 类型，值集合必须完整映射）。
-// Python: config.py:25-34 Provider
-const (
-	ProviderLocalFiles       = "local_files"
-	ProviderGithub           = "github"
-	ProviderGitcode          = "gitcode"
-	ProviderFeishu           = "feishu"
-	ProviderBrowserBookmarks = "browser_bookmarks"
-	ProviderZhihuReader      = "zhihu_reader"
-	ProviderToutiaoReader    = "toutiao_reader"
-	ProviderRssFeed          = "rss_feed"
-)
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// safeSegmentPattern 安全路径段正则（复用 models.go）。
-// Python: config.py:37 _SAFE_SEGMENT
-// windowsSensitivePathPattern Windows 敏感路径正则。Python: config.py:38
-var (
-	windowsSensitivePathPattern = regexp.MustCompile(`(?i)^[a-z]:\\windows\\(?:system32|syswow64|system)(?:\\|$)`)
-	rfc3339TimestampPattern     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$`)
-)
-
-// repositoryResources 仓库类资源白名单。Python: config.py:39 _REPOSITORY_RESOURCES
-var repositoryResources = []string{"readme", "issues", "pull_requests", "commits", "code"}
-
-// feishuResources 飞书资源白名单。Python: config.py:40 _FEISHU_RESOURCES
-var feishuResources = []string{"docs", "tasks", "calendar"}
-
-// DefaultMaxPagesPerDirectory 每目录默认最大页数。
-// Python: config.py:46 DEFAULT_MAX_PAGES_PER_DIRECTORY（挂账③锚点：Host 改读此常量）
-const DefaultMaxPagesPerDirectory = 20
-
-// DefaultMaxSubdirectoriesPerDirectory 每目录默认最大子目录数。
-// Python: config.py:47 DEFAULT_MAX_SUBDIRECTORIES_PER_DIRECTORY
-const DefaultMaxSubdirectoriesPerDirectory = 20
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PersonalContextFetchServiceConfig 一个独立调度、固定 provider 的 fetch 服务。
 // Python: config.py:323 PersonalContextFetchServiceConfig
 // 偏差 D-24.3a-5：pydantic 校验收敛为构造函数显式调用，步骤顺序对齐。
@@ -101,8 +62,44 @@ type PersonalContextConfig struct {
 	FetchServices []PersonalContextFetchServiceConfig `json:"fetch_services"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// Provider fetch provider 白名单（Literal 类型，值集合必须完整映射）。
+// Python: config.py:25-34 Provider
+const (
+	ProviderLocalFiles       = "local_files"
+	ProviderGithub           = "github"
+	ProviderGitcode          = "gitcode"
+	ProviderFeishu           = "feishu"
+	ProviderBrowserBookmarks = "browser_bookmarks"
+	ProviderZhihuReader      = "zhihu_reader"
+	ProviderToutiaoReader    = "toutiao_reader"
+	ProviderRssFeed          = "rss_feed"
+)
 
+// DefaultMaxPagesPerDirectory 每目录默认最大页数。
+// Python: config.py:46 DEFAULT_MAX_PAGES_PER_DIRECTORY（挂账③锚点：Host 改读此常量）
+const DefaultMaxPagesPerDirectory = 20
+
+// DefaultMaxSubdirectoriesPerDirectory 每目录默认最大子目录数。
+// Python: config.py:47 DEFAULT_MAX_SUBDIRECTORIES_PER_DIRECTORY
+const DefaultMaxSubdirectoriesPerDirectory = 20
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// safeSegmentPattern 安全路径段正则（复用 models.go）。
+// Python: config.py:37 _SAFE_SEGMENT
+// windowsSensitivePathPattern Windows 敏感路径正则。Python: config.py:38
+var (
+	windowsSensitivePathPattern = regexp.MustCompile(`(?i)^[a-z]:\\windows\\(?:system32|syswow64|system)(?:\\|$)`)
+	rfc3339TimestampPattern     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$`)
+)
+
+// repositoryResources 仓库类资源白名单。Python: config.py:39 _REPOSITORY_RESOURCES
+var repositoryResources = []string{"readme", "issues", "pull_requests", "commits", "code"}
+
+// feishuResources 飞书资源白名单。Python: config.py:40 _FEISHU_RESOURCES
+var feishuResources = []string{"docs", "tasks", "calendar"}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ConfigFromDict 校验并归一化纯字典配置。
 // Python: config.py:384 PersonalContextConfig.from_dict —— 边界处统一转为
 // CONTEXT_PROACTIVE_CONFIG_INVALID。
@@ -144,36 +141,6 @@ func ConfigFromDictWithModelDicts(value map[string]any) (*PersonalContextConfig,
 	return ConfigFromDictWithModelPair(value, client, request)
 }
 
-// parseModelClientDict 字典 → llm.ModelClientConfig（pydantic 解析等价：JSON 往返 + ClientID uuid4 缺省）。
-// Python: schema/config.py ModelClientConfig.client_id 默认 uuid4。
-func parseModelClientDict(raw map[string]any) (*llm.ModelClientConfig, error) {
-	encoded, marshalErr := json.Marshal(raw)
-	if marshalErr != nil {
-		return nil, marshalErr
-	}
-	var client llm.ModelClientConfig
-	if unmarshalErr := json.Unmarshal(encoded, &client); unmarshalErr != nil {
-		return nil, unmarshalErr
-	}
-	if client.ClientID == "" {
-		client.ClientID = uuid.New().String()
-	}
-	return &client, nil
-}
-
-// parseModelRequestDict 字典 → llm.ModelRequestConfig。
-func parseModelRequestDict(raw map[string]any) (*llm.ModelRequestConfig, error) {
-	encoded, marshalErr := json.Marshal(raw)
-	if marshalErr != nil {
-		return nil, marshalErr
-	}
-	var request llm.ModelRequestConfig
-	if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
-		return nil, unmarshalErr
-	}
-	return &request, nil
-}
-
 // ConfigFromDictWithModelPair 解析字典并注入模型配置对后再跑语义校验。
 // Python: config.py:384 from_dict 由 pydantic 一并解析 model_client/model_request；
 // Go 侧 llm schema 结构独立，Host 解析后经本入口注入（D-24.3-2 回收载体）。
@@ -211,6 +178,35 @@ func FetchServiceConfigFromDict(value map[string]any) (*PersonalContextFetchServ
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// parseModelClientDict 字典 → llm.ModelClientConfig（pydantic 解析等价：JSON 往返 + ClientID uuid4 缺省）。
+// Python: schema/config.py ModelClientConfig.client_id 默认 uuid4。
+func parseModelClientDict(raw map[string]any) (*llm.ModelClientConfig, error) {
+	encoded, marshalErr := json.Marshal(raw)
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+	var client llm.ModelClientConfig
+	if unmarshalErr := json.Unmarshal(encoded, &client); unmarshalErr != nil {
+		return nil, unmarshalErr
+	}
+	if client.ClientID == "" {
+		client.ClientID = uuid.New().String()
+	}
+	return &client, nil
+}
+
+// parseModelRequestDict 字典 → llm.ModelRequestConfig。
+func parseModelRequestDict(raw map[string]any) (*llm.ModelRequestConfig, error) {
+	encoded, marshalErr := json.Marshal(raw)
+	if marshalErr != nil {
+		return nil, marshalErr
+	}
+	var request llm.ModelRequestConfig
+	if unmarshalErr := json.Unmarshal(encoded, &request); unmarshalErr != nil {
+		return nil, unmarshalErr
+	}
+	return &request, nil
+}
 
 // normalizePersonalConfig 归一化链入口（before → 字段 → after 顺序对齐）。
 // Python: config.py:411 normalize_input / 字段校验 / :424 validate_semantics

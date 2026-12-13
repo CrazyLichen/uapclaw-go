@@ -26,14 +26,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// sessionMessageOrigin 跨会话消息来源标记
-	// Python: gateway/common/session_message.py:8 SESSION_MESSAGE_ORIGIN
-	sessionMessageOrigin = "cross_session_agent"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // turnOutcomeTracker 仅在事件携带终态信号时分类。
 // Python: agent_ws_server.py:644-693 TurnOutcomeTracker
 type turnOutcomeTracker struct {
@@ -102,6 +94,141 @@ func (t *turnOutcomeTracker) unconfirmedError() string {
 	return "Runtime stream ended without confirming completion"
 }
 
+// schemaModeClassifier schema 包 mode_matrix 的接口适配。
+type schemaModeClassifier struct{}
+
+// DeprecateMode 折叠遗留别名。
+func (schemaModeClassifier) DeprecateMode(mode string) string { return schema.DeprecateMode(mode) }
+
+// IsSingleAgentMode 是否单 agent 模式。
+func (schemaModeClassifier) IsSingleAgentMode(mode string) bool {
+	return schema.IsSingleAgentMode(mode)
+}
+
+// IsTeamMode 是否 team 模式。
+func (schemaModeClassifier) IsTeamMode(mode string) bool { return schema.IsTeamMode(mode) }
+
+// IsPlanMode 是否计划模式。
+func (schemaModeClassifier) IsPlanMode(mode string) bool { return schema.IsPlanMode(mode) }
+
+// IsWorkflowMode 是否 workflow 族模式。
+func (schemaModeClassifier) IsWorkflowMode(mode string) bool { return schema.IsWorkflowMode(mode) }
+
+// sessionMetadataAdapter session 子包元数据的接口适配。
+type sessionMetadataAdapter struct{}
+
+// GetSessionMetadata 单会话元数据（nil/缺失 → false）。
+func (sessionMetadataAdapter) GetSessionMetadata(sessionID string) (map[string]any, bool) {
+	m := swsession.GetSessionMetadata(sessionID)
+	if m == nil {
+		return nil, false
+	}
+	return m, true
+}
+
+// GetAllSessionsMetadata 全量元数据。
+func (sessionMetadataAdapter) GetAllSessionsMetadata() ([]map[string]any, error) {
+	rows, _ := swsession.GetAllSessionsMetadata(100000, 0)
+	return rows, nil
+}
+
+// runtimeSessionMessageAdmission 默认准入适配（经 AgentRuntime 判定）。
+// Python: heartbeat_runtime.admission（begin/end_session_message + 探针属性）。
+// [偏差] Go 侧 ExecutionRegistry 会话消息道的 begin/end 账本暂缺——Begin/End
+// 记 debug 日志直通，busy 探针接 runtime 真判定。回收条件：work_scheduler
+// 会话消息道落地后接真账本（登记 spec §5）。
+type runtimeSessionMessageAdmission struct {
+	runtime *runtime.AgentRuntime
+}
+
+// BeginSessionMessage task 道准入登记。
+func (a *runtimeSessionMessageAdmission) BeginSessionMessage(sessionID, runID string) error {
+	logger.Debug(logger.ComponentAgentServer).
+		Str("session_id", sessionID).Str("run_id", runID).
+		Msg("session message admission begin")
+	return nil
+}
+
+// EndSessionMessage 释放准入。
+func (a *runtimeSessionMessageAdmission) EndSessionMessage(sessionID, runID string) error {
+	logger.Debug(logger.ComponentAgentServer).
+		Str("session_id", sessionID).Str("run_id", runID).
+		Msg("session message admission end")
+	return nil
+}
+
+// IsUserActive 用户活跃探针（Go 侧暂无会话活跃账本 → false）。
+func (a *runtimeSessionMessageAdmission) IsUserActive(string) bool { return false }
+
+// IsSessionMessageActive 本邮箱在执行探针。
+func (a *runtimeSessionMessageAdmission) IsSessionMessageActive(sessionID string) bool {
+	return a.runtime.SessionMessageActive(sessionID)
+}
+
+// IsHeartbeatActive 心跳活跃探针（⤴️25.6 批二 HeartbeatJobService 注入后接真值）。
+func (a *runtimeSessionMessageAdmission) IsHeartbeatActive(string) bool { return false }
+
+// IsSessionMessageBlocked 会话阻止探针。
+func (a *runtimeSessionMessageAdmission) IsSessionMessageBlocked(sessionID string) bool {
+	return a.runtime.SessionMessageBlocked(sessionID)
+}
+
+// InstallSessionMessageService 装配跨会话消息邮箱（server 面）。
+// Python: agent_ws_server.py:1412-1433 _install_session_message_service
+func (s *AgentServer) InstallSessionMessageService(ctx context.Context) {
+	store := NewSessionMessageStore(workspace.WorkspaceDir()+"/session_messages.sqlite3", "WAL")
+	s.sessionMessageMetadataProvider = sessionMetadataAdapter{}
+	s.sessionMessageModeClassifier = schemaModeClassifier{}
+	s.sessionMessageService = NewSessionMessageService(SessionMessageServiceParams{
+		Store:             store,
+		Admission:         &runtimeSessionMessageAdmission{runtime: s.agentRuntime},
+		Execute:           s.ExecuteInternalSessionMessage,
+		StatusCallback:    s.pushSessionMessageStatus,
+		RequiresTaskQueue: s.agentRuntime.SessionMessageRequiresQueue,
+		ModeClassifier:    s.sessionMessageModeClassifier,
+		MetadataProvider:  s.sessionMessageMetadataProvider,
+		Available:         true,
+	})
+	if err := s.sessionMessageService.Start(ctx); err != nil {
+		logger.Error(logger.ComponentAgentServer).Err(err).
+			Msg("session message service start failed")
+	}
+	// Python: self._runtime.set_session_message_service(service)——
+	// Go 侧注入 port 适配器（tools.SessionMessagingServicePort 实现），
+	// adapter 注入链经 provider 闭包直读。
+	s.agentRuntime.SetSessionMessageService(NewSessionMessagingServicePort(s.sessionMessageService))
+}
+
+// pushSessionMessageStatus 状态推送（WS 帧）。
+// Python: _push_session_message_status（构造 chat.processing_status 推送）
+func (s *AgentServer) pushSessionMessageStatus(record *SessionMessageRecord) error {
+	return s.SendPush(context.Background(), map[string]any{
+		"request_id": record.ExecutionRequestID,
+		"session_id": record.TargetSessionID,
+		"payload": map[string]any{
+			"event_type":        "chat.session_message_status",
+			"message_id":        record.MessageID,
+			"target_session_id": record.TargetSessionID,
+			"source_session_id": record.SourceSessionID,
+			"status":            record.Status,
+			"last_error_code":   record.LastErrorCode,
+			"last_error":        record.LastError,
+		},
+	})
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// sessionMessageOrigin 跨会话消息来源标记
+	// Python: gateway/common/session_message.py:8 SESSION_MESSAGE_ORIGIN
+	sessionMessageOrigin = "cross_session_agent"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// sessionMessageStreamInvoker 测试注入缝（nil=走真实 runtime.Stream）。
+var sessionMessageStreamInvoker func() ([]*runtime.RuntimeEvent, error)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // eventError 从事件负载提取错误描述。
 // Python: agent_ws_server.py:694-699 _event_error
 func eventError(ev *runtime.RuntimeEvent) string {
@@ -395,132 +522,6 @@ func collectRuntimeEvents(invoke func(cb func(*runtime.RuntimeEvent) bool) error
 		return true
 	})
 	return events, err
-}
-
-// sessionMessageStreamInvoker 测试注入缝（nil=走真实 runtime.Stream）。
-var sessionMessageStreamInvoker func() ([]*runtime.RuntimeEvent, error)
-
-// schemaModeClassifier schema 包 mode_matrix 的接口适配。
-type schemaModeClassifier struct{}
-
-// DeprecateMode 折叠遗留别名。
-func (schemaModeClassifier) DeprecateMode(mode string) string { return schema.DeprecateMode(mode) }
-
-// IsSingleAgentMode 是否单 agent 模式。
-func (schemaModeClassifier) IsSingleAgentMode(mode string) bool {
-	return schema.IsSingleAgentMode(mode)
-}
-
-// IsTeamMode 是否 team 模式。
-func (schemaModeClassifier) IsTeamMode(mode string) bool { return schema.IsTeamMode(mode) }
-
-// IsPlanMode 是否计划模式。
-func (schemaModeClassifier) IsPlanMode(mode string) bool { return schema.IsPlanMode(mode) }
-
-// IsWorkflowMode 是否 workflow 族模式。
-func (schemaModeClassifier) IsWorkflowMode(mode string) bool { return schema.IsWorkflowMode(mode) }
-
-// sessionMetadataAdapter session 子包元数据的接口适配。
-type sessionMetadataAdapter struct{}
-
-// GetSessionMetadata 单会话元数据（nil/缺失 → false）。
-func (sessionMetadataAdapter) GetSessionMetadata(sessionID string) (map[string]any, bool) {
-	m := swsession.GetSessionMetadata(sessionID)
-	if m == nil {
-		return nil, false
-	}
-	return m, true
-}
-
-// GetAllSessionsMetadata 全量元数据。
-func (sessionMetadataAdapter) GetAllSessionsMetadata() ([]map[string]any, error) {
-	rows, _ := swsession.GetAllSessionsMetadata(100000, 0)
-	return rows, nil
-}
-
-// runtimeSessionMessageAdmission 默认准入适配（经 AgentRuntime 判定）。
-// Python: heartbeat_runtime.admission（begin/end_session_message + 探针属性）。
-// [偏差] Go 侧 ExecutionRegistry 会话消息道的 begin/end 账本暂缺——Begin/End
-// 记 debug 日志直通，busy 探针接 runtime 真判定。回收条件：work_scheduler
-// 会话消息道落地后接真账本（登记 spec §5）。
-type runtimeSessionMessageAdmission struct {
-	runtime *runtime.AgentRuntime
-}
-
-// BeginSessionMessage task 道准入登记。
-func (a *runtimeSessionMessageAdmission) BeginSessionMessage(sessionID, runID string) error {
-	logger.Debug(logger.ComponentAgentServer).
-		Str("session_id", sessionID).Str("run_id", runID).
-		Msg("session message admission begin")
-	return nil
-}
-
-// EndSessionMessage 释放准入。
-func (a *runtimeSessionMessageAdmission) EndSessionMessage(sessionID, runID string) error {
-	logger.Debug(logger.ComponentAgentServer).
-		Str("session_id", sessionID).Str("run_id", runID).
-		Msg("session message admission end")
-	return nil
-}
-
-// IsUserActive 用户活跃探针（Go 侧暂无会话活跃账本 → false）。
-func (a *runtimeSessionMessageAdmission) IsUserActive(string) bool { return false }
-
-// IsSessionMessageActive 本邮箱在执行探针。
-func (a *runtimeSessionMessageAdmission) IsSessionMessageActive(sessionID string) bool {
-	return a.runtime.SessionMessageActive(sessionID)
-}
-
-// IsHeartbeatActive 心跳活跃探针（⤴️25.6 批二 HeartbeatJobService 注入后接真值）。
-func (a *runtimeSessionMessageAdmission) IsHeartbeatActive(string) bool { return false }
-
-// IsSessionMessageBlocked 会话阻止探针。
-func (a *runtimeSessionMessageAdmission) IsSessionMessageBlocked(sessionID string) bool {
-	return a.runtime.SessionMessageBlocked(sessionID)
-}
-
-// InstallSessionMessageService 装配跨会话消息邮箱（server 面）。
-// Python: agent_ws_server.py:1412-1433 _install_session_message_service
-func (s *AgentServer) InstallSessionMessageService(ctx context.Context) {
-	store := NewSessionMessageStore(workspace.WorkspaceDir()+"/session_messages.sqlite3", "WAL")
-	s.sessionMessageMetadataProvider = sessionMetadataAdapter{}
-	s.sessionMessageModeClassifier = schemaModeClassifier{}
-	s.sessionMessageService = NewSessionMessageService(SessionMessageServiceParams{
-		Store:             store,
-		Admission:         &runtimeSessionMessageAdmission{runtime: s.agentRuntime},
-		Execute:           s.ExecuteInternalSessionMessage,
-		StatusCallback:    s.pushSessionMessageStatus,
-		RequiresTaskQueue: s.agentRuntime.SessionMessageRequiresQueue,
-		ModeClassifier:    s.sessionMessageModeClassifier,
-		MetadataProvider:  s.sessionMessageMetadataProvider,
-		Available:         true,
-	})
-	if err := s.sessionMessageService.Start(ctx); err != nil {
-		logger.Error(logger.ComponentAgentServer).Err(err).
-			Msg("session message service start failed")
-	}
-	// Python: self._runtime.set_session_message_service(service)——
-	// Go 侧注入 port 适配器（tools.SessionMessagingServicePort 实现），
-	// adapter 注入链经 provider 闭包直读。
-	s.agentRuntime.SetSessionMessageService(NewSessionMessagingServicePort(s.sessionMessageService))
-}
-
-// pushSessionMessageStatus 状态推送（WS 帧）。
-// Python: _push_session_message_status（构造 chat.processing_status 推送）
-func (s *AgentServer) pushSessionMessageStatus(record *SessionMessageRecord) error {
-	return s.SendPush(context.Background(), map[string]any{
-		"request_id": record.ExecutionRequestID,
-		"session_id": record.TargetSessionID,
-		"payload": map[string]any{
-			"event_type":        "chat.session_message_status",
-			"message_id":        record.MessageID,
-			"target_session_id": record.TargetSessionID,
-			"source_session_id": record.SourceSessionID,
-			"status":            record.Status,
-			"last_error_code":   record.LastErrorCode,
-			"last_error":        record.LastError,
-		},
-	})
 }
 
 // targetModeOf 从请求 params 解析 mode（Python :4374 deprecate_mode(request.params["mode"])）。

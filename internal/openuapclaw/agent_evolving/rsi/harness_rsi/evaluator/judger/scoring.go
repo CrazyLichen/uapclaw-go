@@ -30,11 +30,6 @@ var ErrMissingJudgeVerdict = errors.New("judge output contains no JSON verdict")
 // 故由 evaluator 包 init 注册实现（偏差登记：spec §10 缝位 4）。步骤归属不变。
 var requirementResultsContractResolver func(items []map[string]any) map[string]any
 
-// RegisterRequirementResultsContract 由 evaluator 包注册契约实现（init 调用）。
-func RegisterRequirementResultsContract(fn func(items []map[string]any) map[string]any) {
-	requirementResultsContractResolver = fn
-}
-
 // fenceRe JSON 围栏匹配（Python L135-139，MULTILINE|DOTALL|IGNORECASE）。
 var fenceRe = regexp.MustCompile("(?ims)^```(?:json)?[ \t]*\r?\n(.*?)^```[ \t]*(?:\r?\n|$)")
 
@@ -45,6 +40,10 @@ var braceRe = regexp.MustCompile(`[\[{]`)
 var verdictKeyRe = regexp.MustCompile(`^\{\s*"(?:status|overall_reason|behaviors|forbidden_hits|score)"\s*:`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// RegisterRequirementResultsContract 由 evaluator 包注册契约实现（init 调用）。
+func RegisterRequirementResultsContract(fn func(items []map[string]any) map[string]any) {
+	requirementResultsContractResolver = fn
+}
 
 // FiniteNumber 拒绝 bool、可转字符串与非有限分数。
 // Python: scoring.py:20 finite_number。bool-as-int 在 Go 类型层不可能，属已知类型层偏差。
@@ -365,7 +364,6 @@ func ComputeDimensions(results []map[string]any) map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // normalizeItemsInput 把缺失/nil 的清单输入归一为空切片（Python .get(key, []) 语义）。
 func normalizeItemsInput(raw any) any {
 	if raw == nil {

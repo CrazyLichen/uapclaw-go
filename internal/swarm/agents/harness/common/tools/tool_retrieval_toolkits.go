@@ -99,8 +99,29 @@ type toolSearchTool struct {
 	toolkit *ToolRetrievalToolkit
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// McpServerGroup 单个 connector 分组（Python: groups dict 值形态）。
+type McpServerGroup struct {
+	Tools         []string
+	DescriptionZh string
+	DescriptionEn string
+}
 
+// DescriptionFor 组描述按语言取值，双方互为回落。
+func (g McpServerGroup) DescriptionFor(language string) string {
+	zh, en := g.DescriptionZh, g.DescriptionEn
+	if language == "en" {
+		if en != "" {
+			return en
+		}
+		return zh
+	}
+	if zh != "" {
+		return zh
+	}
+	return en
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// ToolSearchToolName tool_search 元工具名
 	ToolSearchToolName = "tool_search"
@@ -134,7 +155,6 @@ const toolSearchCardDescriptionZh = "只读的 deferred 工具目录。list 列�
 const objectParamAnchor = " Must be passed as an inline JSON object literal, never a JSON string."
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // staticToolCategories 静态分类表——平铺名，无层级；分类行只有描述
 // （工具名经 tool_search 的 list 发现）。成员列稳定内置 deferred 工具；
 // live 注册表不存在的名字渲染时跳过。
@@ -163,7 +183,6 @@ var staticToolCategories = []ToolCategory{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CompactSchemaDescription 压缩列表描述；完整文档留在 get_schema。
 // Python: _compact_schema_description（:336-342）——空白折叠，超限截断
 // （上限-1 字符 + "…"）。
@@ -183,8 +202,6 @@ func ToolIndexToolID(sessionScope string) string {
 	sum := sha256Of(toolIDDomain + sessionScope)
 	return sum[:16]
 }
-
-// ──────────────────────────── 构造与非导出辅助 ────────────────────────────
 
 // NewToolRetrievalToolkit 构造工具包。Python: ToolRetrievalToolkit.__init__（:423-470）。
 func NewToolRetrievalToolkit(
@@ -208,6 +225,7 @@ func NewToolRetrievalToolkit(
 	return t
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // sha256Of 十六进制 sha256。
 func sha256Of(s string) string {
 	sum := sha256.Sum256([]byte(s))
@@ -374,28 +392,6 @@ func (t *ToolRetrievalToolkit) McpConnectorGroups() map[string]McpServerGroup {
 		out[server] = McpServerGroup{Tools: names, DescriptionZh: desc.Zh, DescriptionEn: desc.En}
 	}
 	return out
-}
-
-// McpServerGroup 单个 connector 分组（Python: groups dict 值形态）。
-type McpServerGroup struct {
-	Tools         []string
-	DescriptionZh string
-	DescriptionEn string
-}
-
-// DescriptionFor 组描述按语言取值，双方互为回落。
-func (g McpServerGroup) DescriptionFor(language string) string {
-	zh, en := g.DescriptionZh, g.DescriptionEn
-	if language == "en" {
-		if en != "" {
-			return en
-		}
-		return zh
-	}
-	if zh != "" {
-		return zh
-	}
-	return en
 }
 
 // connectorServerDescription 组描述空兜底文案。

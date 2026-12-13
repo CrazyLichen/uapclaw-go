@@ -88,10 +88,6 @@ type InvokeQuery interface {
 	PlainText() string
 }
 
-// railConfig Rail 包所需的最小 Config 接口。
-// 预留接口，当前无方法。未来 Rail 需要访问配置时在此添加方法。
-type railConfig any
-
 // AgentCallbackContext Rail 系统与 Agent 运行时之间的核心中介对象。
 // 承载三个控制机制：Retry（重试）、Force Finish（提前终止）、Steering（外部注入）。
 // 在 ReAct 循环中创建，跨事件生命周期持久存在（extra 字段）。
@@ -364,6 +360,9 @@ type callbackEntry struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// railConfig Rail 包所需的最小 Config 接口。
+// 预留接口，当前无方法。未来 Rail 需要访问配置时在此添加方法。
+type railConfig any
 
 // AgentCallbackEvent Agent 生命周期回调事件类型。
 // 定义 per-Agent 实例级的 10 个生命周期事件，
@@ -395,7 +394,6 @@ type HeartbeatReason string
 type StreamChunkInspectorFunc func(ctx context.Context, cbc *AgentCallbackContext, chunk *llmschema.AssistantMessageChunk) error
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// CallbackBeforeInvoke invoke 开始前
 	CallbackBeforeInvoke AgentCallbackEvent = "before_invoke"
@@ -465,7 +463,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // ErrSteeringQueueFull steering 队列已满
 var ErrSteeringQueueFull = errors.New("steering 队列已满")
 
@@ -493,7 +490,6 @@ var DeepEventMethodMap = map[AgentCallbackEvent]string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewAgentCallbackContext 创建 AgentCallbackContext 实例。
 // Python: AgentCallbackContext(agent=..., inputs=..., session=...)
 func NewAgentCallbackContext(
@@ -1197,6 +1193,7 @@ func (c *AgentCallbackContext) extraLock() *sync.RWMutex {
 	return &sync.RWMutex{}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // parseToolArguments 将 JSON 字符串解析为 map[string]any
 // Python: json.loads(tool_call.arguments) if isinstance(str) else tool_call.arguments
 func parseToolArguments(args string) map[string]any {

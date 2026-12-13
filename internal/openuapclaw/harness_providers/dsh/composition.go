@@ -15,12 +15,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// mcpNamePattern DSH MCP 名字合法集（composition.py:21 fullmatch 语义 =
-// 锚定全串）。
-var mcpNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // OverlayResult write_overlay 的三元组（目录、patch 路径、env 变量）。
 // Python: composition.py:48 返回 tuple[TemporaryDirectory, str, dict[str, str]]
 type OverlayResult struct {
@@ -43,8 +37,12 @@ func (o *OverlayResult) EnvValue() string { return o.envValue }
 // Path host.patch.yml 绝对路径。
 func (o *OverlayResult) Path() string { return o.path }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// mcpNamePattern DSH MCP 名字合法集（composition.py:21 fullmatch 语义 =
+// 锚定全串）。
+var mcpNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // MCPConfigs 把协议 MCP 定义翻译成 DSH 原生 MCP-client 配置。
 // Python: composition.py:16-39 mcp_configs
 func MCPConfigs(context *harnessprotocol.HarnessContext) ([]map[string]any, error) {
@@ -206,7 +204,6 @@ func (o *OverlayResult) Cleanup() {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // cloneStringMap 字符串映射拷贝（nil → nil）。
 func cloneStringMap(value map[string]string) map[string]string {
 	if value == nil {

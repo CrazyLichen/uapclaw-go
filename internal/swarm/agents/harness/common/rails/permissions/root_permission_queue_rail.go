@@ -75,8 +75,34 @@ type rootPermissionRequestBindingHolder struct {
 	value *RootPermissionRequestBinding
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// rootPermissionBindingKey 权限请求绑定的 context key
+type rootPermissionBindingKey struct{}
 
+// RootPermissionQueueRail 绑定一次 root 调用，并在路由前闩锁缺失的待决兄弟卡。
+// 优先级 100（在权限 rail 之前执行）：先发号码牌、认领答案，权限 rail 才能
+// 带着正确的上下文做判定。
+// Python: class RootPermissionQueueRail(AgentRail)
+type RootPermissionQueueRail struct {
+	// BaseRail 提供生命周期钩子的默认实现（Python: class RootPermissionQueueRail(AgentRail)）
+	agentinterfaces.BaseRail
+	// queue 本 rail 服务的队列
+	queue *RootPermissionQueue
+	// answerClaimed 答案被认领时的回调，可为 nil
+	answerClaimed func(*ToolInvocationKeyV1)
+}
+
+// RootPermissionCompletionRail 在权限边界放行后立即结束队列所有权。
+// 优先级 89（紧跟在权限 rail 之后）：权限判定一旦放行，卡就该从队列移除，
+// 不应继续占用待决状态。
+// Python: class RootPermissionCompletionRail(AgentRail)
+type RootPermissionCompletionRail struct {
+	// BaseRail 提供生命周期钩子的默认实现（Python: class RootPermissionCompletionRail(AgentRail)）
+	agentinterfaces.BaseRail
+	// queue 本 rail 服务的队列
+	queue *RootPermissionQueue
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// RootPermissionQueuePriority 权限队列 rail 优先级
 	// Python: ROOT_PERMISSION_QUEUE_PRIORITY
@@ -119,13 +145,7 @@ const (
 	PermissionInterruptRequestAttribute = "_jiuwenswarm_permission_interrupt_request_v1"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// rootPermissionBindingKey 权限请求绑定的 context key
-type rootPermissionBindingKey struct{}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // BindRootPermissionRequest 绑定一个 root 权限请求，返回派生 context 与清理函数。
 // enabled 为 false 时绑定"明确禁用"（value 为 nil 但 bound 为 true），
 // 与"从未绑定"区分开（对齐 Python 的 set(None) vs _UNBOUND）。
@@ -324,8 +344,23 @@ func IsMarkedPermissionInterrupt(cbc *agentinterfaces.AgentCallbackContext, exc 
 	return marked == interrupt.Request
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// NewRootPermissionQueueRail 创建权限队列 rail。
+// answerClaimed 可为 nil（对齐 Python 的 answer_claimed=None）。
+// Python: RootPermissionQueueRail.__init__(queue, *, answer_claimed=None)
+func NewRootPermissionQueueRail(
+	queue *RootPermissionQueue,
+	answerClaimed func(*ToolInvocationKeyV1),
+) *RootPermissionQueueRail {
+	return &RootPermissionQueueRail{queue: queue, answerClaimed: answerClaimed}
+}
 
+// NewRootPermissionCompletionRail 创建权限完成 rail。
+// Python: RootPermissionCompletionRail.__init__(queue)
+func NewRootPermissionCompletionRail(queue *RootPermissionQueue) *RootPermissionCompletionRail {
+	return &RootPermissionCompletionRail{queue: queue}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // toolInterruptOf 从异常链里取出 ToolInterruptException。
 // 直接是 ToolInterruptException 时返回它；AbortError 时看 cause。
 // Python: _tool_interrupt(exc)
@@ -487,52 +522,6 @@ func abortWithInterrupt(
 		fmt.Sprintf("Tool execution interrupted: %s", toolName), exc,
 	)
 }
-
-// ──────────────────────────── 结构体（rail） ────────────────────────────
-
-// RootPermissionQueueRail 绑定一次 root 调用，并在路由前闩锁缺失的待决兄弟卡。
-// 优先级 100（在权限 rail 之前执行）：先发号码牌、认领答案，权限 rail 才能
-// 带着正确的上下文做判定。
-// Python: class RootPermissionQueueRail(AgentRail)
-type RootPermissionQueueRail struct {
-	// BaseRail 提供生命周期钩子的默认实现（Python: class RootPermissionQueueRail(AgentRail)）
-	agentinterfaces.BaseRail
-	// queue 本 rail 服务的队列
-	queue *RootPermissionQueue
-	// answerClaimed 答案被认领时的回调，可为 nil
-	answerClaimed func(*ToolInvocationKeyV1)
-}
-
-// RootPermissionCompletionRail 在权限边界放行后立即结束队列所有权。
-// 优先级 89（紧跟在权限 rail 之后）：权限判定一旦放行，卡就该从队列移除，
-// 不应继续占用待决状态。
-// Python: class RootPermissionCompletionRail(AgentRail)
-type RootPermissionCompletionRail struct {
-	// BaseRail 提供生命周期钩子的默认实现（Python: class RootPermissionCompletionRail(AgentRail)）
-	agentinterfaces.BaseRail
-	// queue 本 rail 服务的队列
-	queue *RootPermissionQueue
-}
-
-// ──────────────────────────── 导出函数（rail） ────────────────────────────
-
-// NewRootPermissionQueueRail 创建权限队列 rail。
-// answerClaimed 可为 nil（对齐 Python 的 answer_claimed=None）。
-// Python: RootPermissionQueueRail.__init__(queue, *, answer_claimed=None)
-func NewRootPermissionQueueRail(
-	queue *RootPermissionQueue,
-	answerClaimed func(*ToolInvocationKeyV1),
-) *RootPermissionQueueRail {
-	return &RootPermissionQueueRail{queue: queue, answerClaimed: answerClaimed}
-}
-
-// NewRootPermissionCompletionRail 创建权限完成 rail。
-// Python: RootPermissionCompletionRail.__init__(queue)
-func NewRootPermissionCompletionRail(queue *RootPermissionQueue) *RootPermissionCompletionRail {
-	return &RootPermissionCompletionRail{queue: queue}
-}
-
-// ──────────────────────────── 非导出函数（rail 辅助） ────────────────────────────
 
 // finishOnToolException 工具异常时结束该卡的队列所有权。
 // Python: RootPermissionQueueRail.on_tool_exception(ctx)

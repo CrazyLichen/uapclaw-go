@@ -6,11 +6,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
-// logComponent schema 包日志组件标识（对齐项目组件选择规则）。
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ReasoningConfig 厂商中立的思考/推理请求意图。
 // Python: schema/config.py:59-66 ReasoningConfig（model_config extra="forbid"，不接受额外键）
 type ReasoningConfig struct {
@@ -32,6 +27,8 @@ type ReasoningIntent struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
+// logComponent schema 包日志组件标识（对齐项目组件选择规则）。
+const logComponent = logger.ComponentAgentCore
 
 // reasoningModeAuto ReasoningConfig.Mode 的缺省值。
 // Python: schema/config.py:62 Field(default="auto")
@@ -49,7 +46,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // validReasoningModes 合法 mode 集合。
 // Python: schema/config.py:62 Literal["auto","enabled","disabled"]
 var validReasoningModes = map[string]struct{}{
@@ -67,7 +63,6 @@ var newReasoningKeys = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewReasoningConfig 创建带缺省值的 ReasoningConfig。
 // Go 的 Mode 零值是 ""，而 Python 默认 "auto"；不修正会让 resolve_reasoning_plan
 // 的「mode == auto 且无 effort 且无 budget」三条件早返回失效。
@@ -144,7 +139,6 @@ func (c *ReasoningConfig) Validate() error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // reasoningConfigFromMap 由 map 构造 ReasoningConfig（仅用于键集已受限的输入）。
 // Python: reasoning.py:264 ReasoningConfig(**raw)
 func reasoningConfigFromMap(m map[string]any) *ReasoningConfig {

@@ -143,12 +143,24 @@ type MemberOptionsInput struct {
 	AgentTemplate *MemberAgentTemplate
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// MemberBridgeMeta 桥接成员元数据（TeamMemberOptions.member_bridge_meta）。
+// Python: spawn_member(mailbox_inject_mode=, protocol=, adapter_config=) 的
+// 成员行落库形态（bridge 章节）。
+type MemberBridgeMeta struct {
+	// MailboxInjectMode 入站消息中继的出站包装格式（passthrough/rephrase）
+	MailboxInjectMode string `json:"mailbox_inject_mode"`
+	// Protocol 适配器查找键（Phase-1 空串）
+	Protocol string `json:"protocol"`
+	// AdapterConfig 自由形态适配器参数（timeout/endpoint/...）
+	AdapterConfig map[string]any `json:"adapter_config,omitempty"`
+}
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // MemberLifetime task-scoped 成员的退役策略。
 // Python: MemberLifetime = Literal["shutdown", "dormant"]
 type MemberLifetime string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// MemberLifetimeShutdown 板子上没活儿后彻底关闭
 	MemberLifetimeShutdown MemberLifetime = "shutdown"
@@ -156,15 +168,34 @@ const (
 	MemberLifetimeDormant MemberLifetime = "dormant"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 // maxServedModels 每个成员保留的 served_models 条数上限：
 // 够回答"最近换过哪些模型"，又不会让抖动的路由把行撑爆。
 // Python: MAX_SERVED_MODELS (member_options.py:44)
 const maxServedModels = 5
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// knownOptionKeys TeamMemberOptions 的已知 JSON 键，用于收集未知键。
+var knownOptionKeys = map[string]struct{}{
+	"model_ref":            {},
+	"fallback_model_ref":   {},
+	"builtin_model":        {},
+	"served_models":        {},
+	"cli_agent":            {},
+	"worktree":             {},
+	"lifetime":             {},
+	"permissions_override": {},
+	"agent_template":       {},
+}
 
+// knownTemplateKeys MemberAgentTemplate 的已知 JSON 键。
+var knownTemplateKeys = map[string]struct{}{
+	"ref":          {},
+	"version":      {},
+	"snapshot":     {},
+	"external_cli": {},
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // LoadMemberOptions 解析 TeamMember.options 的 JSON 串。
 //
 // 空串、非法 JSON、非对象、字段类型不符一律退回空配置（上游吞错语义），
@@ -398,28 +429,6 @@ func GetMemberLifetime(record any) *MemberLifetime {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// knownOptionKeys TeamMemberOptions 的已知 JSON 键，用于收集未知键。
-var knownOptionKeys = map[string]struct{}{
-	"model_ref":            {},
-	"fallback_model_ref":   {},
-	"builtin_model":        {},
-	"served_models":        {},
-	"cli_agent":            {},
-	"worktree":             {},
-	"lifetime":             {},
-	"permissions_override": {},
-	"agent_template":       {},
-}
-
-// knownTemplateKeys MemberAgentTemplate 的已知 JSON 键。
-var knownTemplateKeys = map[string]struct{}{
-	"ref":          {},
-	"version":      {},
-	"snapshot":     {},
-	"external_cli": {},
-}
-
 // decodeStrict 严格解码：已知字段类型不符即返回错误（对齐上游 model_validate）。
 func decodeStrict(raw string, out *TeamMemberOptions) error {
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -561,16 +570,4 @@ func strPtrOrNil(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-// MemberBridgeMeta 桥接成员元数据（TeamMemberOptions.member_bridge_meta）。
-// Python: spawn_member(mailbox_inject_mode=, protocol=, adapter_config=) 的
-// 成员行落库形态（bridge 章节）。
-type MemberBridgeMeta struct {
-	// MailboxInjectMode 入站消息中继的出站包装格式（passthrough/rephrase）
-	MailboxInjectMode string `json:"mailbox_inject_mode"`
-	// Protocol 适配器查找键（Phase-1 空串）
-	Protocol string `json:"protocol"`
-	// AdapterConfig 自由形态适配器参数（timeout/endpoint/...）
-	AdapterConfig map[string]any `json:"adapter_config,omitempty"`
 }

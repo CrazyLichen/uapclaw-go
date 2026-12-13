@@ -32,10 +32,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// wikiManifestEntry manifest 条目：name/destination/ingested_at。
-// Python: Dict[str, str] (wiki_tools.py L121-127)
-type wikiManifestEntry map[string]string
-
 // sourceManifest 按 SHA-256 内容哈希追踪已摄取的源文件。
 // Python: _SourceManifest (wiki_tools.py L89-158)
 type sourceManifest struct {
@@ -97,8 +93,12 @@ type wikiLintInput struct {
 	Workspace string `json:"workspace" jsonschema:"description=The root folder containing the .llm_wiki"`
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// wikiManifestEntry manifest 条目：name/destination/ingested_at。
+// Python: Dict[str, str] (wiki_tools.py L121-127)
+type wikiManifestEntry map[string]string
 
+// ──────────────────────────── 常量 ────────────────────────────
 // defaultWikiDir wiki 工作区目录名。
 // Python: DEFAULT_WIKI_DIR (wiki_tools.py L32)
 const defaultWikiDir = ".llm_wiki"
@@ -178,7 +178,6 @@ const wikiLogContent = "# Wiki Log\n\n" +
 	"<!-- append new entries below this line -->\n"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// WikiIngest wiki_ingest 工具包级单例（对齐 Python 模块级 @tool 实例）。
 	// Python: wiki_ingest (wiki_tools.py L396)
@@ -194,7 +193,6 @@ var (
 )
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newSourceManifest 构造 sourceManifest。
 // Python: _SourceManifest.__init__ (wiki_tools.py L94-97)
 func newSourceManifest(sourcesDir string, sysOp sys_operation.SysOperation) *sourceManifest {

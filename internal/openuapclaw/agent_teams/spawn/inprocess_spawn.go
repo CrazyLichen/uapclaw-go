@@ -13,6 +13,16 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
+// inProcessResult S-38: goroutine 执行结果载体。
+// 对齐 Python asyncio task 的 result/exception 存储。
+type inProcessResult struct {
+	// res 执行结果
+	res map[string]any
+	// err 执行错误（对齐 Python task.exception()）
+	err error
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // AgentFactory 创建并配置 Agent 的工厂函数。
 // Python: _TeamAgent(card) + teammate.configure(spec, ctx)
 // 由 SpawnManager 注入具体实现，封装 spec 解析 / card 构建 / 配置全流程。
@@ -24,17 +34,7 @@ type AgentFactory func(runtimeCtx atschema.TeamRuntimeContext) (SpawnableAgent, 
 // 参数用本包 SpawnableAgent 接口；注入侧（runtime/manager.go）负责收窄到 *agent.TeamAgent。
 type RunTeamMemberFn func(ctx context.Context, agentTeam SpawnableAgent, inputs map[string]any, sessionID string) (map[string]any, error)
 
-// inProcessResult S-38: goroutine 执行结果载体。
-// 对齐 Python asyncio task 的 result/exception 存储。
-type inProcessResult struct {
-	// res 执行结果
-	res map[string]any
-	// err 执行错误（对齐 Python task.exception()）
-	err error
-}
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultInitialMessage 默认初始消息
 	// Python: "Join the team and wait for your first assignment."
@@ -42,7 +42,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// runTeamMemberFunc 团队成员执行函数（由 runtime 包注入，打破 spawn ↔ runtime 循环依赖）。
 	// T-14: 具体函数类型（原 any + 运行时断言）。
@@ -50,7 +49,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SetRunTeamMemberFunc 设置团队成员执行函数（由 runtime 包注入）。
 func SetRunTeamMemberFunc(fn RunTeamMemberFn) {
 	runTeamMemberFunc = fn
@@ -175,8 +173,7 @@ func InProcessSpawn(
 	return handle, nil
 }
 
-// ──────────────────────────── 非导出函数（25.5 fork 半区）────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // injectForkContext 注入 fork 继承上下文：把 fork 源的对话历史种进新成员的
 // context engine，让它继承先前的理解；空 fork 上下文（抓取没拿到消息）不注入。
 // Python: inprocess_spawn.py:100-131——create_new_context_engine +

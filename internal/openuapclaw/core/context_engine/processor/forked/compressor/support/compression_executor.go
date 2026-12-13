@@ -15,10 +15,82 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
+// CompressionError 压缩模型调用失败的结构化错误
+// Python: compression_executor.py:14 (CompressionError)
+type CompressionError struct {
+	// Kind 错误分类
+	Kind CompressionErrorKind
+	// Message 错误描述
+	Message string
+	// OriginalError 原始错误
+	OriginalError error
+}
+
+// Error 实现 error 接口
+func (e *CompressionError) Error() string { return e.Message }
+
+// Unwrap 返回原始错误
+func (e *CompressionError) Unwrap() error { return e.OriginalError }
+
+// IsContextOverflow 是否为上下文溢出
+// Python: compression_executor.py:29 (is_context_overflow)
+func (e *CompressionError) IsContextOverflow() bool {
+	return e.Kind == CompressionErrorKindContextOverflow
+}
+
+// CompressionRequest 压缩请求载体
+// Python: compression_executor.py:68 (CompressionRequest)
+type CompressionRequest struct {
+	// Prompt 压缩提示词
+	Prompt string
+	// ContextMessages 上下文消息
+	ContextMessages []llm_schema.BaseMessage
+	// SystemMessages 系统消息
+	SystemMessages []llm_schema.BaseMessage
+	// Tools 工具定义（可为空）
+	Tools []commonschema.ToolInfoInterface
+	// ExcludeRecentMessages 从尾部排除的消息条数（保护尾巴）
+	ExcludeRecentMessages int
+	// OutputParser 输出解析器（可选）
+	OutputParser model_clients.BaseOutputParser
+}
+
+// CompressionResult 归一化的压缩响应，保留原始模型响应访问
+// Python: compression_executor.py:101 (CompressionResult)
+type CompressionResult struct {
+	// Response 原始 AssistantMessage
+	Response *llm_schema.AssistantMessage
+	// Usage 用量元数据（可为 nil）
+	Usage any
+	// Err 错误（Python 侧 dataclass 字段，Go 保留字段形态）
+	Err error
+}
+
+// Content 取响应文本
+// Python: compression_executor.py:107 (CompressionResult.content)
+func (r *CompressionResult) Content() string {
+	if r.Response == nil {
+		return ""
+	}
+	return r.Response.Content.String()
+}
+
+// CompressionExecutor 压缩模型调用包装器（复用主 agent 前缀上下文）
+// Python: compression_executor.py:114 (CompressionExecutor)
+type CompressionExecutor struct {
+	model        *llm.Model
+	lastResponse *llm_schema.AssistantMessage
+}
+
+// Model 返回底层模型实例（诊断/执行体消费）。
+func (e *CompressionExecutor) Model() *llm.Model { return e.model }
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // CompressionErrorKind 压缩模型调用失败的分类枚举
 // Python: compression_executor.py:10 (CompressionErrorKind)
 type CompressionErrorKind string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// CompressionErrorKindContextOverflow 上下文溢出
 	CompressionErrorKindContextOverflow CompressionErrorKind = "context_overflow"
@@ -36,8 +108,7 @@ const (
 	CompressionErrorKindUnknown CompressionErrorKind = "unknown"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // compressionOverflowMarkers 上下文溢出错误标记
 // Python: compression_executor.py:44 (_CONTEXT_OVERFLOW_MARKERS)
 var compressionOverflowMarkers = []string{
@@ -84,48 +155,7 @@ var compressionServerUnstableMarkers = []string{
 // Python: compression_executor.py:66 (_API_REQUEST_MARKERS)
 var compressionAPIRequestMarkers = []string{"bad request", "invalid request", "400"}
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// CompressionError 压缩模型调用失败的结构化错误
-// Python: compression_executor.py:14 (CompressionError)
-type CompressionError struct {
-	// Kind 错误分类
-	Kind CompressionErrorKind
-	// Message 错误描述
-	Message string
-	// OriginalError 原始错误
-	OriginalError error
-}
-
-// Error 实现 error 接口
-func (e *CompressionError) Error() string { return e.Message }
-
-// Unwrap 返回原始错误
-func (e *CompressionError) Unwrap() error { return e.OriginalError }
-
-// IsContextOverflow 是否为上下文溢出
-// Python: compression_executor.py:29 (is_context_overflow)
-func (e *CompressionError) IsContextOverflow() bool {
-	return e.Kind == CompressionErrorKindContextOverflow
-}
-
-// CompressionRequest 压缩请求载体
-// Python: compression_executor.py:68 (CompressionRequest)
-type CompressionRequest struct {
-	// Prompt 压缩提示词
-	Prompt string
-	// ContextMessages 上下文消息
-	ContextMessages []llm_schema.BaseMessage
-	// SystemMessages 系统消息
-	SystemMessages []llm_schema.BaseMessage
-	// Tools 工具定义（可为空）
-	Tools []commonschema.ToolInfoInterface
-	// ExcludeRecentMessages 从尾部排除的消息条数（保护尾巴）
-	ExcludeRecentMessages int
-	// OutputParser 输出解析器（可选）
-	OutputParser model_clients.BaseOutputParser
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewCompressionRequestFromContextWindow 从上下文窗口构造压缩请求
 // Python: compression_executor.py:82 (CompressionRequest.from_context_window)
 func NewCompressionRequestFromContextWindow(
@@ -143,36 +173,6 @@ func NewCompressionRequestFromContextWindow(
 		OutputParser:          outputParser,
 	}
 }
-
-// CompressionResult 归一化的压缩响应，保留原始模型响应访问
-// Python: compression_executor.py:101 (CompressionResult)
-type CompressionResult struct {
-	// Response 原始 AssistantMessage
-	Response *llm_schema.AssistantMessage
-	// Usage 用量元数据（可为 nil）
-	Usage any
-	// Err 错误（Python 侧 dataclass 字段，Go 保留字段形态）
-	Err error
-}
-
-// Content 取响应文本
-// Python: compression_executor.py:107 (CompressionResult.content)
-func (r *CompressionResult) Content() string {
-	if r.Response == nil {
-		return ""
-	}
-	return r.Response.Content.String()
-}
-
-// CompressionExecutor 压缩模型调用包装器（复用主 agent 前缀上下文）
-// Python: compression_executor.py:114 (CompressionExecutor)
-type CompressionExecutor struct {
-	model        *llm.Model
-	lastResponse *llm_schema.AssistantMessage
-}
-
-// Model 返回底层模型实例（诊断/执行体消费）。
-func (e *CompressionExecutor) Model() *llm.Model { return e.model }
 
 // NewCompressionExecutor 构造压缩执行器
 // Python: compression_executor.py:118 (__init__)
@@ -243,7 +243,6 @@ func BuildMessages(request *CompressionRequest) []llm_schema.BaseMessage {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // classifyCompressionError 把任意模型调用错误包装为 CompressionError
 // Python: compression_executor.py:176 (classify_compression_error)
 func classifyCompressionError(err error) *CompressionError {

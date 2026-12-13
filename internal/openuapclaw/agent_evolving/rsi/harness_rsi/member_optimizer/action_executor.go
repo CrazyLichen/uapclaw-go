@@ -18,15 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// skillSuffixForbidden 禁用技能脚本后缀。
-// Python: verification.py:104 _FORBIDDEN_SKILL_SUFFIXES（executor 资源校验复用）。
-var skillSuffixForbidden = map[string]bool{
-	".bat": true, ".cmd": true, ".dll": true, ".dylib": true,
-	".exe": true, ".ps1": true, ".sh": true, ".so": true,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // actionExecutionContext 单动作执行上下文。
 // Python: action_executor.py:69-77 _ActionExecutionContext。
 type actionExecutionContext struct {
@@ -49,8 +40,15 @@ type subwaveMergeRequest struct {
 	runDir         string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// skillSuffixForbidden 禁用技能脚本后缀。
+// Python: verification.py:104 _FORBIDDEN_SKILL_SUFFIXES（executor 资源校验复用）。
+var skillSuffixForbidden = map[string]bool{
+	".bat": true, ".cmd": true, ".dll": true, ".dylib": true,
+	".exe": true, ".ps1": true, ".sh": true, ".so": true,
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NormalizeRelPath 相对路径归一（posix、去首尾斜杠）。
 // Python: action_executor.py:88-90 _normalize_rel_path。
 func NormalizeRelPath(path string) string {
@@ -429,40 +427,6 @@ func BuildDeclaredFileContext(actionWorktree string, declaredPaths []string, max
 	return strings.Join(sections, "\n\n")
 }
 
-// normalizeSkillFrontmatterNameForWrittenFiles 规范化已写 SKILL.md 的 frontmatter 名。
-// Python: action_executor.py:199-227 _normalize_skill_frontmatter_name_for_written_files。
-func normalizeSkillFrontmatterNameForWrittenFiles(actionWorktree string, action MemberOptimizationAction, writtenFiles []string) []string {
-	// Python: if action.action_group != "skill": return written_files
-	if action.ActionGroup != "skill" {
-		return writtenFiles
-	}
-	changed := append([]string{}, writtenFiles...)
-	for _, relPath := range writtenFiles {
-		normalized := NormalizeRelPath(relPath)
-		skillName := SkillNameFromSkillMdPath(normalized)
-		if skillName == "" {
-			continue
-		}
-		path := filepath.Join(actionWorktree, normalized)
-		if info, err := os.Stat(path); err != nil || info.IsDir() {
-			continue
-		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		// Python: updated = _normalize_skill_frontmatter_name(current, skill_name=..., fallback_description=...)
-		updated := normalizeSkillFrontmatterName(string(content), skillName, skillTriggerDescription(action))
-		if updated != string(content) {
-			if err := os.WriteFile(path, []byte(updated), 0o644); err == nil {
-				changed = append(changed, normalized)
-			}
-		}
-	}
-	// Python: return sorted(set(changed))
-	return sortedUniqueStrings(changed)
-}
-
 // NormalizeSkillFrontmatterName 规范化 SKILL.md frontmatter（name 强制、description 兜底）。
 // Python: action_executor.py:229-270 _normalize_skill_frontmatter_name。
 func NormalizeSkillFrontmatterName(content, skillName, fallbackDescription string) string {
@@ -658,4 +622,39 @@ func ActionResourceGuidance(action MemberOptimizationAction) string {
 // Python: action_executor.py:2056-2080 _skill_trigger_description。
 func SkillTriggerDescription(action MemberOptimizationAction) string {
 	return skillTriggerDescription(action)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// normalizeSkillFrontmatterNameForWrittenFiles 规范化已写 SKILL.md 的 frontmatter 名。
+// Python: action_executor.py:199-227 _normalize_skill_frontmatter_name_for_written_files。
+func normalizeSkillFrontmatterNameForWrittenFiles(actionWorktree string, action MemberOptimizationAction, writtenFiles []string) []string {
+	// Python: if action.action_group != "skill": return written_files
+	if action.ActionGroup != "skill" {
+		return writtenFiles
+	}
+	changed := append([]string{}, writtenFiles...)
+	for _, relPath := range writtenFiles {
+		normalized := NormalizeRelPath(relPath)
+		skillName := SkillNameFromSkillMdPath(normalized)
+		if skillName == "" {
+			continue
+		}
+		path := filepath.Join(actionWorktree, normalized)
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			continue
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		// Python: updated = _normalize_skill_frontmatter_name(current, skill_name=..., fallback_description=...)
+		updated := normalizeSkillFrontmatterName(string(content), skillName, skillTriggerDescription(action))
+		if updated != string(content) {
+			if err := os.WriteFile(path, []byte(updated), 0o644); err == nil {
+				changed = append(changed, normalized)
+			}
+		}
+	}
+	// Python: return sorted(set(changed))
+	return sortedUniqueStrings(changed)
 }

@@ -22,6 +22,11 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/attachments"
 )
 
+// verifiedDownloadChunkMaxBytes 校验下载分块上限。
+// Python: workspace_file_adapter.py:68 _VERIFIED_DOWNLOAD_CHUNK_MAX_BYTES = 512KiB。
+const verifiedDownloadChunkMaxBytes = 512 * 1024
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // workspaceFileMethods 文件域 adapter 承接的方法集（个人版八组，一比一 methods frozenset）。
 // Python: gateway_adapter/workspace_file_adapter.py:109-127 methods
 // （im.file_persist 归 IM 渠道域、workspace.* 四值归企业版挂账——D-27.8-1/2）。
@@ -44,6 +49,7 @@ var workspaceFileMethods = map[schema.ReqMethod]struct{}{
 	schema.ReqMethodWorkspaceUsage:         {},
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // HandlesWorkspaceFileMethod 判断请求是否由文件域 adapter 短路承接。
 func HandlesWorkspaceFileMethod(method schema.ReqMethod) bool {
 	_, ok := workspaceFileMethods[method]
@@ -92,7 +98,6 @@ func HandleWorkspaceFileRequest(method schema.ReqMethod, params map[string]any, 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // handleMediaPersist media.persist：normalize 落盘后只回传关心的 key。
 // Python: :240-264 _handle_media_persist。
 func handleMediaPersist(params map[string]any, sessionID string) (map[string]any, bool, string, error) {
@@ -613,8 +618,6 @@ func isPathWithinUserDirs(pathStr string) bool {
 	return false
 }
 
-// ──────────────────────────── 通用小助手 ────────────────────────────
-
 // copyParams 浅拷贝 params（Python dict(params) 等价）。
 func copyParams(params map[string]any) map[string]any {
 	out := make(map[string]any, len(params))
@@ -694,10 +697,6 @@ func fileStat(path string) (os.FileInfo, error) { return os.Stat(path) }
 
 // isSymlinkFileInfo 判断 FileInfo 是否符号链接。
 func isSymlinkFileInfo(fi os.FileInfo) bool { return fi.Mode()&os.ModeSymlink != 0 }
-
-// verifiedDownloadChunkMaxBytes 校验下载分块上限。
-// Python: workspace_file_adapter.py:68 _VERIFIED_DOWNLOAD_CHUNK_MAX_BYTES = 512KiB。
-const verifiedDownloadChunkMaxBytes = 512 * 1024
 
 // resolveClean 展开 ~ 后取绝对路径（Python Path.expanduser().resolve(strict=False) 等价）。
 func resolveClean(raw string) string {

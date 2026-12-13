@@ -34,7 +34,6 @@ type HTMLFileParser struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// htmlMainSelectorTextLength 主内容选择器文本门槛（对齐 Python _find_main_content > 100）。
 	htmlMainSelectorTextLength = 100
@@ -45,7 +44,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// mainContentSelectors 主内容选择器列表（对齐 MAIN_CONTENT_SELECTORS 字面复制）。
 	mainContentSelectors = []string{
@@ -67,8 +65,13 @@ var (
 	htmlBlankLineRe = regexp2.MustCompile(`\n\s*\n`, regexp2.None)
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// blockTags 块级容器标签（递归下钻，不改变文档序）
+var blockTags = map[string]bool{
+	"div": true, "section": true, "article": true, "main": true, "header": true,
+	"footer": true, "aside": true, "nav": true, "body": true, "figure": true,
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewHTMLFileParser 构造 HTMLFileParser。
 // 零参数（对齐 Python __init__(**kwargs): super().__init__(**kwargs)）。
 // 多级嵌入链构造：TxtMdParser 层的 BaseParser.self 注入最终实例——
@@ -117,7 +120,6 @@ func (p *HTMLFileParser) Parse(ctx context.Context, doc string, opts ...ParseOpt
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // init 注册 .htm/.html（对齐 @register_parser([".htm", ".HTM", ".html", ".HTML"])，
 // 小写归一 first-wins 静默跳过——registry 既定语义，.HTM/.HTML 与 13.12/13.13 同款）。
 func init() {
@@ -215,8 +217,6 @@ func getTextFromSoup(sel *goquery.Selection) string {
 	return strings.TrimSpace(replaced)
 }
 
-// ──────────────────────────── 31.5h：HTML → Markdown 结构转换 ────────────────────────────
-
 // htmlToMarkdown DOM 结构保留转换（WeKnora markitdown html 分支对齐）：
 // h1~h6→#、ul/ol→列表、table→GFM 表、pre/code→围栏块、img→![]()、a→[]()、
 // p/br→换行、div/section/article 等容器递归；script/style 跳过。块间空行分隔。
@@ -226,12 +226,6 @@ func htmlToMarkdown(sel *goquery.Selection) string {
 	out := strings.Join(blocks, "\n\n")
 	out = htmlSpaceRe.ReplaceAllString(out, " ")
 	return strings.TrimSpace(out)
-}
-
-// blockTags 块级容器标签（递归下钻，不改变文档序）
-var blockTags = map[string]bool{
-	"div": true, "section": true, "article": true, "main": true, "header": true,
-	"footer": true, "aside": true, "nav": true, "body": true, "figure": true,
 }
 
 // htmlWalkBlocks 选区子树按块级语义收集 Markdown 片段（保持文档序）
@@ -378,8 +372,6 @@ func htmlTable(sel *goquery.Selection) string {
 	})
 	return tableToMarkdown(rows)
 }
-
-// ──────────────────────────── 31.5k：trafilatura 正文抽取 ────────────────────────────
 
 // htmlMainContentEnabled UAPCLAW_HTML_MAIN_CONTENT 开关（31.5x 对齐 WeKnora
 // DOCREADER_HTML_MAIN_CONTENT 默认关——主内容抽取关闭=整页转换。检索对拍

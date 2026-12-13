@@ -2,14 +2,6 @@ package tasks
 
 import "errors"
 
-// ErrQueueVersionConflict 队列版本冲突（重排时队列已变化）。
-// 对齐 tasks/errors.py:4-5 ErrQueueVersionConflict。
-var ErrQueueVersionConflict = errors.New("queue version conflict")
-
-// ErrTaskRevisionConflict 任务修订版本冲突。
-// 对齐 tasks/errors.py:8-9 ErrTaskRevisionConflict。
-var ErrTaskRevisionConflict = errors.New("task revision conflict")
-
 // ExecutionUncertain 传输丢失了最终执行事实；绝不自动重放。
 // Python 定义于 tasks/service.py:26-28 ExecutionUncertain；
 // 归属偏差 O-4：Go 集中到 errors.go（execute_core_agent 与 service 双向依赖，
@@ -23,3 +15,12 @@ func (e *ExecutionUncertain) Error() string { return e.Msg }
 type InteractionPending struct{}
 
 func (e *InteractionPending) Error() string { return "interaction pending" }
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrQueueVersionConflict 队列版本冲突（重排时队列已变化）。
+// 对齐 tasks/errors.py:4-5 ErrQueueVersionConflict。
+var ErrQueueVersionConflict = errors.New("queue version conflict")
+
+// ErrTaskRevisionConflict 任务修订版本冲突。
+// 对齐 tasks/errors.py:8-9 ErrTaskRevisionConflict。
+var ErrTaskRevisionConflict = errors.New("task revision conflict")

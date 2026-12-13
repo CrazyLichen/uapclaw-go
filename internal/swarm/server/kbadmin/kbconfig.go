@@ -9,60 +9,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 默认值常量（spec §1：上限无配置回退 50MiB；chunker 默认对齐 13.x 文本切分基线）
-const (
-	// defaultMaxFileMB 默认单文件上限（MB）
-	defaultMaxFileMB = 50
-	// defaultChunkerType 默认切分策略（31.5b WeKnora 对齐：auto=文档画像自适应，
-	// 合法值 auto/heading/heuristic/recursive/legacy；旧值 text/char 兼容映射 legacy）
-	defaultChunkerType = "auto"
-	// defaultChunkerChunkSize 默认块大小（WeKnora chunking 包 DefaultChunkSize 对齐）
-	defaultChunkerChunkSize = 512
-	// defaultChunkerChunkOverlap 默认块重叠（DefaultChunkOverlap 对齐，约 15%）
-	defaultChunkerChunkOverlap = 80
-	// defaultQuestionCount 每 chunk 生成问题数默认（WK question_count 对齐）
-	defaultQuestionCount = 3
-	// defaultQuestionCountMax 生成问题数上限（WK 上限 10）
-	defaultQuestionCountMax = 10
-	// defaultRetrievalIndexType 默认检索模式（30.6c 拍板：hybrid=向量+bm25，
-	// chroma_bleve/sqlite 组合存储均真支持，为通用文本库当前最优默认）
-	defaultRetrievalIndexType = "hybrid"
-	// defaultRetrievalTopK 默认召回量（对齐 WeKnora types/retrieval_config.go
-	// DefaultRetrievalTopK=50：embedding_top_k 出厂默认 50）
-	defaultRetrievalTopK = 50
-	// 默认四层阈值（2026-12-18 用户拍板：向量路默认 0.15 对齐 WeKnora
-	// vector_threshold 出厂默认——此前"只 topK 不设阈值"退役；keyword_threshold
-	// 0.3 对齐 WeKnora；rerank_threshold 0.2 对齐 WeKnora RetrievalConfig default:0.2）
-	defaultVectorThreshold  = 0.15
-	defaultKeywordThreshold = 0.3
-	defaultRerankThreshold  = 0.2
-	// defaultRerankTopK rerank 后返回条数（31.5w 对齐 WeKnora
-	// types/retrieval_config.go RerankTopK default:10）
-	defaultRerankTopK = 10
-	// 默认图像描述语言集（31.5m 对齐 WeKnora description_language 四枚举）
-	captionLanguageChinese = "chinese"
-	captionLanguageEnglish = "english"
-	captionLanguageKorean  = "korean"
-	captionLanguageRussian = "russian"
-)
-
-// validCaptionLanguages 合法描述语言集合（空 = 自动，不在此列）
-var validCaptionLanguages = map[string]bool{
-	captionLanguageChinese: true, captionLanguageEnglish: true,
-	captionLanguageKorean: true, captionLanguageRussian: true,
-}
-
-// validateCaptionLanguage 校验文档级图像描述语言枚举（非法值返回 error，
-// 拒绝静默落盘坏值——对齐规则「Python Enum 校验 vs Go 裸 string」盲区教训）。
-func validateCaptionLanguage(lang string) error {
-	if lang == "" || validCaptionLanguages[lang] {
-		return nil
-	}
-	return fmt.Errorf("非法的图像描述语言 %q（合法值：chinese/english/korean/russian）", lang)
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // KBConfig kb_info.config_json 的解析结果（kbadmin 编排消费面）。
 // 31.5m 反馈⑥曾将检索参数与 AI 增强从库配置摘除（检索走「请求级 → 代码
 // 默认」resolvedRetrievalDefaults）；2026-12-10 用户拍板恢复库级 AI 增强
@@ -102,28 +48,11 @@ type RerankConfig struct {
 	Model string `json:"model"`
 }
 
-// ParseOption ParseKBConfig 可选项（注入全局默认回落源）
-type ParseOption func(*parseOptions)
-
 // parseOptions ParseKBConfig 内部选项
 type parseOptions struct {
 	globalEmbed  config.GlobalEndpoint
 	globalRerank config.GlobalEndpoint
 	globalSet    bool
-}
-
-// WithGlobalEndpoint 注入全局 embed/rerank 默认（31.5a：per-KB 未配时回落）
-func WithGlobalEndpoint(embed, rerank config.GlobalEndpoint) ParseOption {
-	return func(o *parseOptions) {
-		o.globalEmbed = embed
-		o.globalRerank = rerank
-		o.globalSet = true
-	}
-}
-
-// ResolveRerankEnabled 三项配齐即启用 rerank（31.5a 拍板 8：无开关概念，配置存在性即开关）
-func ResolveRerankEnabled(r RerankConfig) bool {
-	return r.APIKey != "" && r.BaseURL != "" && r.Model != ""
 }
 
 // RetrievalRuntime 检索生效参数（31.5m：KB 级检索配置摘除后的代码默认，
@@ -148,22 +77,6 @@ type RetrievalRuntime struct {
 	// D-31.5w-1：代码默认 10）
 	RerankTopK           int
 	EnableQueryExpansion bool
-}
-
-// resolvedRetrievalDefaults 检索默认值（31.5m：原 KB config retrieval 段
-// 内化为代码常量；31.5h/31.5i 拍板口径保留——向量路默认阈值 0.15 对齐 WK，
-// 2026-12-18 用户拍板）
-func resolvedRetrievalDefaults() RetrievalRuntime {
-	return RetrievalRuntime{
-		TopK:                  defaultRetrievalTopK,
-		VectorThreshold:       defaultVectorThreshold,
-		KeywordThreshold:      defaultKeywordThreshold,
-		RerankThreshold:       defaultRerankThreshold,
-		IndexType:             defaultRetrievalIndexType,
-		UseGeneratedQuestions: true,
-		EnableQueryExpansion:  true,              // WeKnora config.yaml enable_query_expansion: true
-		RerankTopK:            defaultRerankTopK, // D-31.5w-1：对齐 WeKnora RetrievalConfig default:10
-	}
 }
 
 // EnhanceConfig AI 增强（extracting 后处理）运行时配置（30.4）。
@@ -269,7 +182,69 @@ type EmbeddingEndpointConfig struct {
 	APIKey string `json:"api_key"`
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// ParseOption ParseKBConfig 可选项（注入全局默认回落源）
+type ParseOption func(*parseOptions)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 默认值常量（spec §1：上限无配置回退 50MiB；chunker 默认对齐 13.x 文本切分基线）
+const (
+	// defaultMaxFileMB 默认单文件上限（MB）
+	defaultMaxFileMB = 50
+	// defaultChunkerType 默认切分策略（31.5b WeKnora 对齐：auto=文档画像自适应，
+	// 合法值 auto/heading/heuristic/recursive/legacy；旧值 text/char 兼容映射 legacy）
+	defaultChunkerType = "auto"
+	// defaultChunkerChunkSize 默认块大小（WeKnora chunking 包 DefaultChunkSize 对齐）
+	defaultChunkerChunkSize = 512
+	// defaultChunkerChunkOverlap 默认块重叠（DefaultChunkOverlap 对齐，约 15%）
+	defaultChunkerChunkOverlap = 80
+	// defaultQuestionCount 每 chunk 生成问题数默认（WK question_count 对齐）
+	defaultQuestionCount = 3
+	// defaultQuestionCountMax 生成问题数上限（WK 上限 10）
+	defaultQuestionCountMax = 10
+	// defaultRetrievalIndexType 默认检索模式（30.6c 拍板：hybrid=向量+bm25，
+	// chroma_bleve/sqlite 组合存储均真支持，为通用文本库当前最优默认）
+	defaultRetrievalIndexType = "hybrid"
+	// defaultRetrievalTopK 默认召回量（对齐 WeKnora types/retrieval_config.go
+	// DefaultRetrievalTopK=50：embedding_top_k 出厂默认 50）
+	defaultRetrievalTopK = 50
+	// 默认四层阈值（2026-12-18 用户拍板：向量路默认 0.15 对齐 WeKnora
+	// vector_threshold 出厂默认——此前"只 topK 不设阈值"退役；keyword_threshold
+	// 0.3 对齐 WeKnora；rerank_threshold 0.2 对齐 WeKnora RetrievalConfig default:0.2）
+	defaultVectorThreshold  = 0.15
+	defaultKeywordThreshold = 0.3
+	defaultRerankThreshold  = 0.2
+	// defaultRerankTopK rerank 后返回条数（31.5w 对齐 WeKnora
+	// types/retrieval_config.go RerankTopK default:10）
+	defaultRerankTopK = 10
+	// 默认图像描述语言集（31.5m 对齐 WeKnora description_language 四枚举）
+	captionLanguageChinese = "chinese"
+	captionLanguageEnglish = "english"
+	captionLanguageKorean  = "korean"
+	captionLanguageRussian = "russian"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// validCaptionLanguages 合法描述语言集合（空 = 自动，不在此列）
+var validCaptionLanguages = map[string]bool{
+	captionLanguageChinese: true, captionLanguageEnglish: true,
+	captionLanguageKorean: true, captionLanguageRussian: true,
+}
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// WithGlobalEndpoint 注入全局 embed/rerank 默认（31.5a：per-KB 未配时回落）
+func WithGlobalEndpoint(embed, rerank config.GlobalEndpoint) ParseOption {
+	return func(o *parseOptions) {
+		o.globalEmbed = embed
+		o.globalRerank = rerank
+		o.globalSet = true
+	}
+}
+
+// ResolveRerankEnabled 三项配齐即启用 rerank（31.5a 拍板 8：无开关概念，配置存在性即开关）
+func ResolveRerankEnabled(r RerankConfig) bool {
+	return r.APIKey != "" && r.BaseURL != "" && r.Model != ""
+}
 
 // ParseKBConfig 解析 config_json；空/坏 JSON 回退默认（防御性：坏配置不让管理面挂死）。
 // opts 可注入全局 embed/rerank 默认（31.5a：per-KB 未配项逐项回落）。
@@ -346,6 +321,32 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	}
 	// rerank/embedding 段：31.5a 双层配置——per-KB 显式 > 全局默认（逐项回落）
 	return applyGlobalFallback(cfg, o)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// validateCaptionLanguage 校验文档级图像描述语言枚举（非法值返回 error，
+// 拒绝静默落盘坏值——对齐规则「Python Enum 校验 vs Go 裸 string」盲区教训）。
+func validateCaptionLanguage(lang string) error {
+	if lang == "" || validCaptionLanguages[lang] {
+		return nil
+	}
+	return fmt.Errorf("非法的图像描述语言 %q（合法值：chinese/english/korean/russian）", lang)
+}
+
+// resolvedRetrievalDefaults 检索默认值（31.5m：原 KB config retrieval 段
+// 内化为代码常量；31.5h/31.5i 拍板口径保留——向量路默认阈值 0.15 对齐 WK，
+// 2026-12-18 用户拍板）
+func resolvedRetrievalDefaults() RetrievalRuntime {
+	return RetrievalRuntime{
+		TopK:                  defaultRetrievalTopK,
+		VectorThreshold:       defaultVectorThreshold,
+		KeywordThreshold:      defaultKeywordThreshold,
+		RerankThreshold:       defaultRerankThreshold,
+		IndexType:             defaultRetrievalIndexType,
+		UseGeneratedQuestions: true,
+		EnableQueryExpansion:  true,              // WeKnora config.yaml enable_query_expansion: true
+		RerankTopK:            defaultRerankTopK, // D-31.5w-1：对齐 WeKnora RetrievalConfig default:10
+	}
 }
 
 // applyGlobalFallback per-KB 未配项逐项回落全局默认（31.5a 拍板 8）。

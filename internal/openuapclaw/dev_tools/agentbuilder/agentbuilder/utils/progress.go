@@ -16,12 +16,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// ProgressCallback 进度回调函数。
-// 对齐 Python: Callable[[BuildProgress], None]。
-// 约束：回调在 reporter 锁内同步执行——回调内禁止调用同一 reporter 的任何方法（死锁）；
-// 跨 goroutine 读取进度须在回调内（锁内安全窗口）或走 ToDict 快照。
-type ProgressCallback func(progress *BuildProgress)
-
 // ProgressStep 构建步骤快照。
 // 对齐 Python dataclass ProgressStep。
 type ProgressStep struct {
@@ -402,6 +396,11 @@ func (r *ProgressReporter) Complete(message ...string) {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// ProgressCallback 进度回调函数。
+// 对齐 Python: Callable[[BuildProgress], None]。
+// 约束：回调在 reporter 锁内同步执行——回调内禁止调用同一 reporter 的任何方法（死锁）；
+// 跨 goroutine 读取进度须在回调内（锁内安全窗口）或走 ToDict 快照。
+type ProgressCallback func(progress *BuildProgress)
 
 // ProgressStepOption ProgressStep 构造选项。
 type ProgressStepOption func(*ProgressStep)
@@ -425,7 +424,6 @@ type FailStageOption func(*failStageConfig)
 type WarnStageOption func(*warnStageConfig)
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// llmAgentProgressMap LLM Agent 阶段进度映射。
 	// 对齐 Python: llm_agent_progress（L370-377）。
@@ -461,7 +459,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewProgressStep 创建构建步骤快照。
 // 对齐 Python dataclass ProgressStep 必填三参 + 默认值：
 // details=空 dict、timestamp=now(timezone.utc)、duration/error=None。
@@ -637,7 +634,6 @@ func WithWarnStageDetails(details map[string]any) WarnStageOption {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // getGlobalProgressManager 获取全局进度管理器单例（sync.Once 惰性初始化）。
 // 先例：harness/registry.go getGlobalRegistry。
 func getGlobalProgressManager() *ProgressManager {

@@ -13,6 +13,14 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/evoschema"
 )
 
+// ExperienceRebuildService 准备确定性重建上下文（不生成重建正文）。
+// Python: ExperienceRebuildService（rebuild.py:15-71）。
+type ExperienceRebuildService struct {
+	store          *checkpointing.EvolutionStore
+	archiveService *EvolutionArchiveService
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // rebuildDefaults 构造缺省值。
 // Python: prepare_rebuild_context 形参缺省（rebuild.py:27-29）。
 const (
@@ -21,15 +29,7 @@ const (
 	defaultRebuildMaxContextChars   = 20000
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ExperienceRebuildService 准备确定性重建上下文（不生成重建正文）。
-// Python: ExperienceRebuildService（rebuild.py:15-71）。
-type ExperienceRebuildService struct {
-	store          *checkpointing.EvolutionStore
-	archiveService *EvolutionArchiveService
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewExperienceRebuildService 构造重建服务（archive_service 缺省自建）。
 // Python: __init__（rebuild.py:18-20）。
 func NewExperienceRebuildService(store *checkpointing.EvolutionStore, archiveService *EvolutionArchiveService) *ExperienceRebuildService {
@@ -127,7 +127,6 @@ func (s *ExperienceRebuildService) PrepareRebuildContext(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // filterRebuildRecords 按最低分与 skip_reason 过滤重建输入。
 // Python: _filter_rebuild_records()（rebuild.py:74-83）。
 func filterRebuildRecords(records []checkpointing.EvolutionRecord, minScore float64) []checkpointing.EvolutionRecord {

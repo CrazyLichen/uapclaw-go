@@ -16,11 +16,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// stringWriter 适配 strings.Builder 为 io.Writer。
+type stringWriter struct {
+	builder *strings.Builder
+}
+
+// Write 实现 io.Writer。
+func (w stringWriter) Write(p []byte) (int, error) { return w.builder.Write(p) }
+
+// ──────────────────────────── 常量 ────────────────────────────
 // EPSILON 非回归判定的绝对容差（Python EPSILON）。
 const EPSILON = 1e-9
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // Digest 对 JSON 兼容的来源数据哈希，不圆整分数（Python digest）。
 func Digest(value any) string {
 	encoded, err := marshalDigestJSON(value)
@@ -306,7 +314,6 @@ func FullEvaluationDecision(scores, baseline map[string]float64, targets map[str
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // marshalDigestJSON 规范 JSON：键排序、非 ASCII 不转义、非有限值拒绝（Python json.dumps 默认参数组合）。
 func marshalDigestJSON(value any) ([]byte, error) {
 	var buffer strings.Builder
@@ -317,14 +324,6 @@ func marshalDigestJSON(value any) ([]byte, error) {
 	}
 	return []byte(strings.TrimSuffix(buffer.String(), "\n")), nil
 }
-
-// stringWriter 适配 strings.Builder 为 io.Writer。
-type stringWriter struct {
-	builder *strings.Builder
-}
-
-// Write 实现 io.Writer。
-func (w stringWriter) Write(p []byte) (int, error) { return w.builder.Write(p) }
 
 // expandUser 展开路径中的 ~ 前缀。
 func expandUser(path string) string {

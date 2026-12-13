@@ -27,20 +27,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// wkDefaultLLMTemperature 低温度保证确定性抽取（graph.go:25）
-	wkDefaultLLMTemperature = 0.1
-	// wkMinEntitiesForRelation 关系抽取最少实体数（graph.go:46）
-	wkMinEntitiesForRelation = 2
-	// wkDefaultRelationBatchSize 关系抽取分批大小（graph.go:44）
-	wkDefaultRelationBatchSize = 5
-	// wkMaxConcurrentEntity/Relation 并发上限（graph.go:38/41）
-	wkMaxConcurrentEntity   = 4
-	wkMaxConcurrentRelation = 4
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // WKEntity 实体（WeKnora types.Entity 同构）
 type WKEntity struct {
 	ID          string   `json:"id"`
@@ -77,8 +63,20 @@ type WKGraphExtractor struct {
 	jobMu sync.Mutex
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// wkDefaultLLMTemperature 低温度保证确定性抽取（graph.go:25）
+	wkDefaultLLMTemperature = 0.1
+	// wkMinEntitiesForRelation 关系抽取最少实体数（graph.go:46）
+	wkMinEntitiesForRelation = 2
+	// wkDefaultRelationBatchSize 关系抽取分批大小（graph.go:44）
+	wkDefaultRelationBatchSize = 5
+	// wkMaxConcurrentEntity/Relation 并发上限（graph.go:38/41）
+	wkMaxConcurrentEntity   = 4
+	wkMaxConcurrentRelation = 4
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewWKGraphExtractor 构造（language 缺省 "Chinese"——WeKnora
 // LanguageNameFromContext 的常见回退）
 func NewWKGraphExtractor(llmClient *llm.Model, language string) *WKGraphExtractor {
@@ -321,6 +319,7 @@ func (w *WKGraphExtractor) extractRelationships(ctx context.Context, chunks []co
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // wkFindRelationChunkIDs 源/目标实体的 ChunkIDs 并集（graph.go:319 移植）
 func wkFindRelationChunkIDs(source, target string, entities []*WKEntity) []string {
 	set := map[string]struct{}{}

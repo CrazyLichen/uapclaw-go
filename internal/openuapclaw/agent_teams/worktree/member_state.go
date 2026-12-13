@@ -9,11 +9,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools/database"
 )
 
-// logComponent 日志组件（包级，与 lifecycle/session_cleanup 共用）
-var logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TeamContextProvider configurator 的窄接口面（Python duck-typing 的 Go 等价，
 // 偏差 D-25.7-i：Python configurator: Any → Go 结构化窄接口；agent.AgentConfigurator
 // 结构性实现本接口，本包 import tools/schema 不 import agent 包避环）。
@@ -34,11 +29,6 @@ type TeamBackendAccess interface {
 	TeamName() string
 	// DB 返回团队数据库门面
 	DB() database.TeamDatabase
-}
-
-// memberDB 取成员 DAO 的便捷函数（Python team_backend.db.member 等价）。
-func memberDB(tb TeamBackendAccess) database.MemberDao {
-	return tb.DB().Member()
 }
 
 // MemberWorktreeInfo 一个 teammate worktree 的 leader 侧托管元数据。
@@ -77,20 +67,11 @@ type ResolvedMemberWorktree struct {
 	WorktreeInfo *MemberWorktreeInfo
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// （无枚举）
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// （无包级常量）
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
-// （无包级变量）
+// logComponent 日志组件（包级，与 lifecycle/session_cleanup 共用）
+var logComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // TeamContext 从 configurator 取团队后端/团队名对。
 // Python: member_state.py team_context(configurator) (:47-55)
 //
@@ -280,6 +261,10 @@ func ClearMemberWorktreeMetadata(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// memberDB 取成员 DAO 的便捷函数（Python team_backend.db.member 等价）。
+func memberDB(tb TeamBackendAccess) database.MemberDao {
+	return tb.DB().Member()
+}
 
 // shouldLogForeignWorktree 是否记录外来 worktree 日志。
 // Python: member_state.py _should_log_foreign_worktree (:122-132)

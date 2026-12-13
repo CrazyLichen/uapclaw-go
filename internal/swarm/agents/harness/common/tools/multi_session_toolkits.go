@@ -28,10 +28,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// SessionStatus 子会话状态。
-// Python: Status(str, Enum)
-type SessionStatus string
-
 // SessionTask 子会话任务记录。
 // Python: SessionTask(BaseModel)
 type SessionTask struct {
@@ -75,7 +71,11 @@ type MultiSessionToolkit struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// SessionStatus 子会话状态。
+// Python: Status(str, Enum)
+type SessionStatus string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// SessionStatusRunning 运行中
 	SessionStatusRunning SessionStatus = "running"
@@ -88,7 +88,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// sessionPushFunc E2A 推送函数（agent_server 启动注入，24b 先例）。
 	sessionPushFunc func(ctx context.Context, msg map[string]any) error
@@ -99,7 +98,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SetSessionPushFunc 注入推送函数（agent_server 启动调用）。
 func SetSessionPushFunc(fn func(ctx context.Context, msg map[string]any) error) {
 	sessionInjectMu.Lock()
@@ -241,7 +239,6 @@ func (t *MultiSessionToolkit) ListAllSessions(_ context.Context, _ map[string]an
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // getSessionPushFunc 读注入的推送函数。
 func getSessionPushFunc() func(ctx context.Context, msg map[string]any) error {
 	sessionInjectMu.RLock()

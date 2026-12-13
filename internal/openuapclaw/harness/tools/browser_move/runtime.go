@@ -11,10 +11,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// CodeExecutorFunc JavaScript 代码执行函数类型。
-// ⤵️ 9.38-49 回填：实际由 Playwright MCP 工具提供
-type CodeExecutorFunc func(ctx context.Context, jsCode string) (any, error)
-
 // BrowserAgentRuntime 浏览器运行时内核，管理浏览器生命周期和确定性辅助动作。
 // Python: openjiuwen/harness/tools/browser_move/playwright_runtime/runtime.py (BrowserAgentRuntime L56-537)
 type BrowserAgentRuntime struct {
@@ -34,13 +30,16 @@ type BrowserAgentRuntime struct {
 	browserProbeCardsTool *BrowserProbeCardsTool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// CodeExecutorFunc JavaScript 代码执行函数类型。
+// ⤵️ 9.38-49 回填：实际由 Playwright MCP 工具提供
+type CodeExecutorFunc func(ctx context.Context, jsCode string) (any, error)
 
+// ──────────────────────────── 常量 ────────────────────────────
 // logComponent 日志组件标识
 const logComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewBrowserAgentRuntime 创建新的浏览器运行时内核。
 // Python: BrowserAgentRuntime.__init__
 func NewBrowserAgentRuntime(
@@ -464,7 +463,6 @@ func (r *BrowserAgentRuntime) PlaywrightClientLookupKeys() []string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // unwrapMCPTextResult 从 MCP 工具结果中提取文本负载。
 // Python: BrowserAgentRuntime._unwrap_mcp_text_result
 func unwrapMCPTextResult(raw any) any {

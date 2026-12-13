@@ -131,8 +131,28 @@ type caseRetryRecord struct {
 	Error string `json:"error"`
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// fingerprintParams 指纹计算入参包（Python 关键字参数）。
+type fingerprintParams struct {
+	cases            []map[string]any
+	teamSkillRefPath string
+	harnessRefsPath  string
+	evaluatorConfig  *config.EvaluatorConfig
+	baselineContexts map[string]*BaselineJudgeContext
+	harnessRefs      map[string]string
+}
 
+// evalRefParams eval_ref 落盘入参包（Python 关键字参数）。
+type evalRefParams struct {
+	evalDir          string
+	teamName         string
+	teamSkillRefPath string
+	harnessRefsPath  string
+	dataset          *harnessrsi.DatasetArtifact
+	caseRefs         []*harnessrsi.EvaluationCaseTraceRef
+	summaryPath      string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // CaseResultsDirName 用例结果目录名（Python: CASE_RESULTS_DIR_NAME）。
 const CaseResultsDirName = "cases"
 
@@ -140,7 +160,6 @@ const CaseResultsDirName = "cases"
 const evaluationInputFile = "evaluation_input.json"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // buildBackendFn / buildJudgerFn 构造函数测试缝（函数值承载，反转缝同款惯例）：
 // 生产路径指向 BuildBackend / judger.BuildJudger；真身单测替换为 fake 构造器。
 var (
@@ -149,7 +168,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTeamEvaluator 构造评估门面（对齐 Python __init__：config + MetricsCollector
 // + _make_case_runner）。
 func NewTeamEvaluator(cfg config.EvaluatorConfig) (*TeamEvaluator, error) {
@@ -470,7 +488,6 @@ func (te *TeamEvaluator) makeCaseRunner() (*CaseRunner, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // prepareEvalDir 展开用户目录并创建评估根目录。
 // Python: team_evaluator.py:262-265 _prepare_eval_dir。
 func prepareEvalDir(outputDir string) (string, error) {
@@ -495,16 +512,6 @@ func evaluationName(skillRefPath string) string {
 		return filepath.Base(filepath.Dir(path))
 	}
 	return filepath.Base(path)
-}
-
-// fingerprintParams 指纹计算入参包（Python 关键字参数）。
-type fingerprintParams struct {
-	cases            []map[string]any
-	teamSkillRefPath string
-	harnessRefsPath  string
-	evaluatorConfig  *config.EvaluatorConfig
-	baselineContexts map[string]*BaselineJudgeContext
-	harnessRefs      map[string]string
 }
 
 // evaluationInputFingerprint 评估输入指纹：考题/引用/配置全部入哈希。
@@ -788,17 +795,6 @@ func loadHarnessRefs(harnessRefsPath string) (map[string]string, error) {
 		}
 	}
 	return result, nil
-}
-
-// evalRefParams eval_ref 落盘入参包（Python 关键字参数）。
-type evalRefParams struct {
-	evalDir          string
-	teamName         string
-	teamSkillRefPath string
-	harnessRefsPath  string
-	dataset          *harnessrsi.DatasetArtifact
-	caseRefs         []*harnessrsi.EvaluationCaseTraceRef
-	summaryPath      string
 }
 
 // writeEvalRef 写 eval_ref.yaml 成绩单（EvaluationCaseTraceRef 引用链）。

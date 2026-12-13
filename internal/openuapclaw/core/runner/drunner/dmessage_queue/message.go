@@ -53,11 +53,15 @@ type DmqResponseMessage struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // DMessageType 分布式消息类型。
 // Python: DMessageType(str, Enum)
 type DMessageType string
 
+// ResultType 响应结果类型。
+// Python: ResultType(str, Enum)
+type ResultType string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// DMessageTypeInput 输入消息，发起 agent 调用
 	DMessageTypeInput DMessageType = "INPUT"
@@ -67,10 +71,6 @@ const (
 	DMessageTypeOutput DMessageType = "OUTPUT"
 )
 
-// ResultType 响应结果类型。
-// Python: ResultType(str, Enum)
-type ResultType string
-
 const (
 	// ResultTypeMessage 正常消息结果
 	ResultTypeMessage ResultType = "MESSAGE"
@@ -79,7 +79,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewDmqRequestMessage 创建分布式请求消息，Type 默认 INPUT。
 // Python: DmqRequestMessage(payload=...)
 func NewDmqRequestMessage(payload map[string]any) *DmqRequestMessage {

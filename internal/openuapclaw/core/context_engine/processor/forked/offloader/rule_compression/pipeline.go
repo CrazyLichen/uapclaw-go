@@ -17,19 +17,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// charactersPerToken 字符预算与 len//3 兜底口径对齐。
-// Python: pipeline.py:23 (CHARACTERS_PER_TOKEN)
-const charactersPerToken = 3
-
-// RuleCompressionDumpDirEnv 落盘目录环境变量（OPENUAPCLAW_* 前缀约定，偏差 D-24.15-b2 同族）。
-// Python: pipeline.py:24 (RULE_COMPRESSION_DUMP_DIR_ENV="OPENJIUWEN_RULE_COMPRESSION_DUMP_DIR")
-const RuleCompressionDumpDirEnv = "OPENUAPCLAW_RULE_COMPRESSION_DUMP_DIR"
-
-// pipelineLogComponent 日志组件
-const pipelineLogComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PipelineContext 管线消费的上下文窄面（PY 鸭子式访问 workspace_dir/session_id/
 // context_id/get_messages 的等价收窄；偏差 D-24.15-b8）。
 type PipelineContext interface {
@@ -48,6 +35,105 @@ type RuleCompressionPipeline struct {
 	dumpDirOverride string
 }
 
+// dumpInput 落盘入参。
+type dumpInput struct {
+	original    string
+	compressed  string
+	passName    string
+	contentType string
+	toolCallID  string
+	details     map[string]any
+}
+
+// dumpResult 落盘压缩产物。
+// Python: pipeline.py:100 (_dump_result)
+func (p *RuleCompressionPipeline) dumpResult(mc PipelineContext, in dumpInput) string {
+	if !p.enableDump {
+		return ""
+	}
+	dumpDir := p.dumpDir(mc)
+	if dumpDir == "" {
+		return ""
+	}
+	timestamp := p.CurrentTime()
+	sessionID := safeContextValue(mc, "session_id", "unknown_session")
+	contextID := safeContextValue(mc, "context_id", "unknown_context")
+	safeParts := []string{
+		fmt.Sprintf("%d", int(timestamp*1000)), in.passName, in.contentType, in.toolCallID,
+	}
+	parts := make([]string, len(safeParts))
+	for i, part := range safeParts {
+		parts[i] = safeFilenamePart(part)
+	}
+	dumpPath := filepath.Join(dumpDir, strings.Join(parts, "_")+".json")
+	payload := map[string]any{
+		"timestamp":             timestamp,
+		"session_id":            sessionID,
+		"context_id":            contextID,
+		"tool_call_id":          in.toolCallID,
+		"rule_compression_type": in.contentType,
+		"rule_compression_pass": in.passName,
+		"original_chars":        len(in.original),
+		"compressed_chars":      len(in.compressed),
+		"details":               orEmptyMap(in.details),
+		"original_content":      in.original,
+		"compressed_content":    in.compressed,
+	}
+	if err := os.MkdirAll(dumpDir, 0o755); err == nil {
+		data, err := json.MarshalIndent(payload, "", "  ")
+		if err == nil {
+			if err := os.WriteFile(dumpPath, data, 0o644); err == nil {
+				logger.Info(pipelineLogComponent).Str("path", dumpPath).Msg("[RuleCompression] dumped compression payload")
+				return dumpPath
+			}
+		}
+	}
+	logger.Warn(pipelineLogComponent).Msg("[RuleCompression] failed to dump compression payload")
+	return ""
+}
+
+// dumpDir 落盘目录解析（override > env > workspace 约定路径）。
+// Python: pipeline.py:137 (_dump_dir)
+func (p *RuleCompressionPipeline) dumpDir(mc PipelineContext) string {
+	if p.dumpDirOverride != "" {
+		return p.expandDumpDirTemplate(p.dumpDirOverride, mc)
+	}
+	if envDir := os.Getenv(RuleCompressionDumpDirEnv); envDir != "" {
+		return p.expandDumpDirTemplate(envDir, mc)
+	}
+	workspaceDir := mc.WorkspaceDir()
+	if workspaceDir == "" {
+		return ""
+	}
+	sessionID := safeContextValue(mc, "session_id", "unknown_session")
+	return filepath.Join(workspaceDir, "context", sessionID+"_context", "rule_compression_logs")
+}
+
+// expandDumpDirTemplate 模板展开。
+// Python: pipeline.py:157 (_expand_dump_dir_template)
+func (p *RuleCompressionPipeline) expandDumpDirTemplate(path string, mc PipelineContext) string {
+	if !strings.Contains(path, "{session_id}") && !strings.Contains(path, "{context_id}") {
+		return path
+	}
+	sessionID := safeFilenamePart(safeContextValue(mc, "session_id", "unknown_session"))
+	contextID := safeFilenamePart(safeContextValue(mc, "context_id", "unknown_context"))
+	path = strings.ReplaceAll(path, "{session_id}", sessionID)
+	return strings.ReplaceAll(path, "{context_id}", contextID)
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// charactersPerToken 字符预算与 len//3 兜底口径对齐。
+// Python: pipeline.py:23 (CHARACTERS_PER_TOKEN)
+const charactersPerToken = 3
+
+// RuleCompressionDumpDirEnv 落盘目录环境变量（OPENUAPCLAW_* 前缀约定，偏差 D-24.15-b2 同族）。
+// Python: pipeline.py:24 (RULE_COMPRESSION_DUMP_DIR_ENV="OPENJIUWEN_RULE_COMPRESSION_DUMP_DIR")
+const RuleCompressionDumpDirEnv = "OPENUAPCLAW_RULE_COMPRESSION_DUMP_DIR"
+
+// pipelineLogComponent 日志组件
+const pipelineLogComponent = logger.ComponentAgentCore
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRuleCompressionPipeline 创建管线。
 // Python: pipeline.py:33 (__init__)
 func NewRuleCompressionPipeline(router *RuleContentRouter, timeFunc func() float64, enableDump bool, dumpDir string) *RuleCompressionPipeline {
@@ -145,93 +231,6 @@ func (p *RuleCompressionPipeline) Compress(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// dumpInput 落盘入参。
-type dumpInput struct {
-	original    string
-	compressed  string
-	passName    string
-	contentType string
-	toolCallID  string
-	details     map[string]any
-}
-
-// dumpResult 落盘压缩产物。
-// Python: pipeline.py:100 (_dump_result)
-func (p *RuleCompressionPipeline) dumpResult(mc PipelineContext, in dumpInput) string {
-	if !p.enableDump {
-		return ""
-	}
-	dumpDir := p.dumpDir(mc)
-	if dumpDir == "" {
-		return ""
-	}
-	timestamp := p.CurrentTime()
-	sessionID := safeContextValue(mc, "session_id", "unknown_session")
-	contextID := safeContextValue(mc, "context_id", "unknown_context")
-	safeParts := []string{
-		fmt.Sprintf("%d", int(timestamp*1000)), in.passName, in.contentType, in.toolCallID,
-	}
-	parts := make([]string, len(safeParts))
-	for i, part := range safeParts {
-		parts[i] = safeFilenamePart(part)
-	}
-	dumpPath := filepath.Join(dumpDir, strings.Join(parts, "_")+".json")
-	payload := map[string]any{
-		"timestamp":             timestamp,
-		"session_id":            sessionID,
-		"context_id":            contextID,
-		"tool_call_id":          in.toolCallID,
-		"rule_compression_type": in.contentType,
-		"rule_compression_pass": in.passName,
-		"original_chars":        len(in.original),
-		"compressed_chars":      len(in.compressed),
-		"details":               orEmptyMap(in.details),
-		"original_content":      in.original,
-		"compressed_content":    in.compressed,
-	}
-	if err := os.MkdirAll(dumpDir, 0o755); err == nil {
-		data, err := json.MarshalIndent(payload, "", "  ")
-		if err == nil {
-			if err := os.WriteFile(dumpPath, data, 0o644); err == nil {
-				logger.Info(pipelineLogComponent).Str("path", dumpPath).Msg("[RuleCompression] dumped compression payload")
-				return dumpPath
-			}
-		}
-	}
-	logger.Warn(pipelineLogComponent).Msg("[RuleCompression] failed to dump compression payload")
-	return ""
-}
-
-// dumpDir 落盘目录解析（override > env > workspace 约定路径）。
-// Python: pipeline.py:137 (_dump_dir)
-func (p *RuleCompressionPipeline) dumpDir(mc PipelineContext) string {
-	if p.dumpDirOverride != "" {
-		return p.expandDumpDirTemplate(p.dumpDirOverride, mc)
-	}
-	if envDir := os.Getenv(RuleCompressionDumpDirEnv); envDir != "" {
-		return p.expandDumpDirTemplate(envDir, mc)
-	}
-	workspaceDir := mc.WorkspaceDir()
-	if workspaceDir == "" {
-		return ""
-	}
-	sessionID := safeContextValue(mc, "session_id", "unknown_session")
-	return filepath.Join(workspaceDir, "context", sessionID+"_context", "rule_compression_logs")
-}
-
-// expandDumpDirTemplate 模板展开。
-// Python: pipeline.py:157 (_expand_dump_dir_template)
-func (p *RuleCompressionPipeline) expandDumpDirTemplate(path string, mc PipelineContext) string {
-	if !strings.Contains(path, "{session_id}") && !strings.Contains(path, "{context_id}") {
-		return path
-	}
-	sessionID := safeFilenamePart(safeContextValue(mc, "session_id", "unknown_session"))
-	contextID := safeFilenamePart(safeContextValue(mc, "context_id", "unknown_context"))
-	path = strings.ReplaceAll(path, "{session_id}", sessionID)
-	return strings.ReplaceAll(path, "{context_id}", contextID)
-}
-
 // safeContextValue 上下文值兜底读取。
 // Python: pipeline.py:176 (_safe_context_value)
 func safeContextValue(mc PipelineContext, methodName string, fallback string) string {

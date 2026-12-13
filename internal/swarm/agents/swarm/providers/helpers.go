@@ -27,7 +27,6 @@ type providersError string
 func (e providersError) Error() string { return string(e) }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// errRuntimePromptInvariant projectless 分支内部不变量违反
 	// （task_workspace_root 已设而 resolve_member_work_dir 返回空）。
@@ -35,8 +34,12 @@ const (
 	errRuntimePromptInvariant = providersError("resolve_member_work_dir() returned None despite task_workspace_root being set")
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// heartbeatUnsupportedChannels 无心跳支持渠道集合。
+// Python: HEARTBEAT_UNSUPPORTED_CHANNELS (heartbeat_policy.py:10-12)
+var heartbeatUnsupportedChannels = map[string]struct{}{"xiaoyi": {}}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isCronExecutionSession 定时任务执行会话判定。
 //
 // 覆盖两种 id 形态：`cron_*` 约定（主动 tick 会话 cron_<job_id> 与旧版团队
@@ -48,10 +51,6 @@ func isCronExecutionSession(sessionID string) bool {
 	sid := strings.TrimSpace(sessionID)
 	return strings.HasPrefix(sid, "cron") || strings.HasPrefix(sid, "__cron__")
 }
-
-// heartbeatUnsupportedChannels 无心跳支持渠道集合。
-// Python: HEARTBEAT_UNSUPPORTED_CHANNELS (heartbeat_policy.py:10-12)
-var heartbeatUnsupportedChannels = map[string]struct{}{"xiaoyi": {}}
 
 // isHeartbeatSupported 渠道是否支持心跳任务；渠道未知保持原行为（支持）。
 // Python: is_heartbeat_supported (heartbeat_policy.py:15-20)
@@ -154,8 +153,6 @@ func logPersonalContextSkip(err error) {
 		Err(err).
 		Msg("[swarm.personal_context] optional Rail construction failed")
 }
-
-// ──────────────────────────── 导出函数（追加段） ────────────────────────────
 
 // toolProviderAdapter 把具体工具工厂适配成 schema.ToolProvider 签名，
 // 并在上下文非平台形态时返回空表。

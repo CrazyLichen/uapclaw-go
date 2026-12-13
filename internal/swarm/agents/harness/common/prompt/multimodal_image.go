@@ -23,6 +23,43 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// MultimodalImageFile 归一化后的图片附件记录。
+// Python: _normalize_image_file 输出 dict（type/filename/path/mime_type/size_bytes）。
+type MultimodalImageFile struct {
+	// Type 固定为 "image"
+	Type string `json:"type"`
+	// Filename 文件名（展示用）
+	Filename string `json:"filename"`
+	// Path 服务器磁盘上的绝对路径
+	Path string `json:"path"`
+	// MimeType 归一化后的小写 mime
+	MimeType string `json:"mime_type"`
+	// SizeBytes 字节数（可选，Python 仅在原始条目携带 int 时透传）
+	SizeBytes int64 `json:"size_bytes,omitempty"`
+}
+
+// multimodalImageWindowMutator 多模态图片窗口投影（闭包捕获图片清单）。
+// Python: multimodal_image_window_mutator 闭包 + _MULTIMODAL_IMAGE_WINDOW_MUTATOR_ATTR
+// 标记（user_prompt_builder.py:28/291）——Go 以私有接口实现类型承载同一标记，
+// IsMultimodalImageMutator 用接口断言识别（替换式安装的旧项识别）。
+// 作用层级：ContextWindow 级（对 ContextMessages 应用注入，历史不改），
+// 经 context 的持久投影链消费（session_model_context.go 窗口投影段）。
+type multimodalImageWindowMutator struct {
+	images []MultimodalImageFile
+}
+
+// MutateWindow 实现 ceiface.WindowMutator：向最后一条 user 消息注入图片块。
+func (m multimodalImageWindowMutator) MutateWindow(window *ceiface.ContextWindow) *ceiface.ContextWindow {
+	if window == nil {
+		return nil
+	}
+	updated, _ := PrepareMultimodalImageMessages(window.ContextMessages, m.images)
+	next := *window
+	next.ContextMessages = updated
+	return &next
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // D-23.8-1：Python contextvars「隐形袋子」→ Go request context 携带，
 // 每次 invoke 一个新 ctx，作用域即生命周期（Python set→reset 区间的等价物）。
 // ImageContentOmitted 图片内容全量剥离后留下的占位文本。
@@ -30,6 +67,11 @@ import (
 const ImageContentOmitted = "[Image content omitted from chat-model context. Use the original image " +
 	"path or a vision tool when image analysis is required.]"
 
+// maxVisionInlineImageBytes 单张内联图片字节上限。
+// Python: _MAX_VISION_INLINE_IMAGE_BYTES:27
+const maxVisionInlineImageBytes = 10 * 1024 * 1024
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // imageContentTypes 视为图片块的 content part 类型集合。
 // Python: _IMAGE_CONTENT_TYPES:20
 var imageContentTypes = map[string]struct{}{
@@ -47,27 +89,7 @@ var visionInlineImageMimeTypes = map[string]struct{}{
 	"image/gif":  {},
 }
 
-// maxVisionInlineImageBytes 单张内联图片字节上限。
-// Python: _MAX_VISION_INLINE_IMAGE_BYTES:27
-const maxVisionInlineImageBytes = 10 * 1024 * 1024
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// MultimodalImageFile 归一化后的图片附件记录。
-// Python: _normalize_image_file 输出 dict（type/filename/path/mime_type/size_bytes）。
-type MultimodalImageFile struct {
-	// Type 固定为 "image"
-	Type string `json:"type"`
-	// Filename 文件名（展示用）
-	Filename string `json:"filename"`
-	// Path 服务器磁盘上的绝对路径
-	Path string `json:"path"`
-	// MimeType 归一化后的小写 mime
-	MimeType string `json:"mime_type"`
-	// SizeBytes 字节数（可选，Python 仅在原始条目携带 int 时透传）
-	SizeBytes int64 `json:"size_bytes,omitempty"`
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // MultimodalImageFilesFromContext 从 turn ctx 读取本轮图片附件列表；未设置返回 nil。
 // Python: current_multimodal_image_files
 // 读取 core 侧 harness.TurnMultimodalImageFilesFromContext 的 raw 清单
@@ -100,14 +122,6 @@ func MultimodalImageFilesFromContext(ctx context.Context) []MultimodalImageFile 
 	}
 	return out
 }
-
-// stringValue 取 map 的字符串值（nil 安全）。
-func stringValue(v any) string {
-	s, _ := v.(string)
-	return s
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // PrepareMultimodalImageMessages 把图片文件注入消息列表最后一条 user 消息。
 // Python: prepare_multimodal_image_messages:191-215
@@ -301,27 +315,6 @@ func ImageDataURIFromPath(pathText string, mimeType string) string {
 	return "data:" + mimeType + ";base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-// multimodalImageWindowMutator 多模态图片窗口投影（闭包捕获图片清单）。
-// Python: multimodal_image_window_mutator 闭包 + _MULTIMODAL_IMAGE_WINDOW_MUTATOR_ATTR
-// 标记（user_prompt_builder.py:28/291）——Go 以私有接口实现类型承载同一标记，
-// IsMultimodalImageMutator 用接口断言识别（替换式安装的旧项识别）。
-// 作用层级：ContextWindow 级（对 ContextMessages 应用注入，历史不改），
-// 经 context 的持久投影链消费（session_model_context.go 窗口投影段）。
-type multimodalImageWindowMutator struct {
-	images []MultimodalImageFile
-}
-
-// MutateWindow 实现 ceiface.WindowMutator：向最后一条 user 消息注入图片块。
-func (m multimodalImageWindowMutator) MutateWindow(window *ceiface.ContextWindow) *ceiface.ContextWindow {
-	if window == nil {
-		return nil
-	}
-	updated, _ := PrepareMultimodalImageMessages(window.ContextMessages, m.images)
-	next := *window
-	next.ContextMessages = updated
-	return &next
-}
-
 // IsMultimodalImageMutator 判断投影是否为多模态图片投影（替换式安装的旧项识别）。
 // Python: getattr(mutator, _MULTIMODAL_IMAGE_WINDOW_MUTATOR_ATTR, False)（:291）。
 func IsMultimodalImageMutator(m ceiface.WindowMutator) bool {
@@ -370,32 +363,6 @@ func ImageInputStatusMessage(status string, modelLabel string) string {
 	default:
 		return "尚未确认" + model + "的接口是否支持原生图片输入。"
 	}
-}
-
-// imageToolHint 按场景生成图片工具提示。
-// Python: _image_tool_hint:85-111
-func imageToolHint(imageInputStatus string, visionToolAvailable bool, steerImageTool string) string {
-	if steerImageTool != "" {
-		invocation := "visual_question_answering(image_path_or_url=mediaPath, question=question)"
-		if steerImageTool == "read_file" {
-			invocation = "read_file(file_path=mediaPath)"
-		}
-		return "This is supplemental input for the current task. The steering queue carries text only; " +
-			"the uploaded images have not yet been read. For every entry in mediaItems, call " +
-			invocation + " using that entry's mediaPath before describing or comparing the images. " +
-			"If reading fails or returns only metadata, explain the failure; do not guess image contents."
-	}
-	var toolHint string
-	if visionToolAvailable {
-		toolHint = "请调用已配置的图片理解工具；" +
-			"优先使用 image_reading(local_url=mediaPath, prompt=question)，" +
-			"或使用 visual_question_answering(image_path_or_url=mediaPath, question=question)。"
-	} else {
-		toolHint = "没有配置可用的视觉模型工具。" +
-			"请根据上述状态向用户说明本次无法直接读图的原因，不要猜测图片内容。" +
-			"能力未确认不等于模型不支持读图。"
-	}
-	return ImageInputStatusMessage(imageInputStatus, "") + "本次图片未作为原生图片输入发送给主模型。" + toolHint
 }
 
 // PrepareImageToolInputs 为普通聊天与纯文本 steer 序列化图片工具上下文。
@@ -474,6 +441,37 @@ func PrepareImageToolInputs(params map[string]any, inputs map[string]any, enable
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// stringValue 取 map 的字符串值（nil 安全）。
+func stringValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// imageToolHint 按场景生成图片工具提示。
+// Python: _image_tool_hint:85-111
+func imageToolHint(imageInputStatus string, visionToolAvailable bool, steerImageTool string) string {
+	if steerImageTool != "" {
+		invocation := "visual_question_answering(image_path_or_url=mediaPath, question=question)"
+		if steerImageTool == "read_file" {
+			invocation = "read_file(file_path=mediaPath)"
+		}
+		return "This is supplemental input for the current task. The steering queue carries text only; " +
+			"the uploaded images have not yet been read. For every entry in mediaItems, call " +
+			invocation + " using that entry's mediaPath before describing or comparing the images. " +
+			"If reading fails or returns only metadata, explain the failure; do not guess image contents."
+	}
+	var toolHint string
+	if visionToolAvailable {
+		toolHint = "请调用已配置的图片理解工具；" +
+			"优先使用 image_reading(local_url=mediaPath, prompt=question)，" +
+			"或使用 visual_question_answering(image_path_or_url=mediaPath, question=question)。"
+	} else {
+		toolHint = "没有配置可用的视觉模型工具。" +
+			"请根据上述状态向用户说明本次无法直接读图的原因，不要猜测图片内容。" +
+			"能力未确认不等于模型不支持读图。"
+	}
+	return ImageInputStatusMessage(imageInputStatus, "") + "本次图片未作为原生图片输入发送给主模型。" + toolHint
+}
 
 // normalizeImageFileStruct 对结构体形态的图片记录做与 map 形态相同的归一化校验。
 // Python: _normalize_image_file:323-351（结构体版；mime 白名单与 filename 兜底一致）。
@@ -596,8 +594,6 @@ func copyMessageWithContent(message llmschema.BaseMessage, content llmschema.Mes
 	cloned.SetContent(content)
 	return cloned
 }
-
-// ──────────────────────────── 归一化辅助（同文件前段） ────────────────────────────
 
 // normalizeImageFile 归一化单个图片附件条目；非法条目返回 nil。
 // Python: _normalize_image_file:323-351

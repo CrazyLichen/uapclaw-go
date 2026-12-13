@@ -16,12 +16,16 @@ import (
 // WorkflowCard 工作流元数据卡片（叶包别名锚点，偏差 D-14-2）。
 type WorkflowCard = workflowconfig.WorkflowCard
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // WorkflowChunkType 工作流输出数据块类型。
 // Python: base.py WorkflowChunkType(str, Enum)
 type WorkflowChunkType string
 
+// WorkflowChunk 工作流输出数据块类型别名。
+// Python: base.py WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]；
+// Go 收窄为 stream.Schema 接口（三类型均已实现 SchemaType()），workflow→session/stream 无环。
+type WorkflowChunk = stream.Schema
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// WorkflowChunkTypeInteraction 用户/Agent 交互流
 	WorkflowChunkTypeInteraction WorkflowChunkType = "interaction"
@@ -31,22 +35,13 @@ const (
 	WorkflowChunkTypeError WorkflowChunkType = "error"
 )
 
-// WorkflowExecutionState / WorkflowOutput 迁叶包 workflowbase（8.26 收窄回填，
-// 用户拍板直引不加别名锚点）；本包引用见各文件 import workflowbase。
-
 // ──────────────────────────── 常量 ────────────────────────────
 const (
 	// WORKFLOW_DRAWABLE 工作流可绘制标记
 	WORKFLOW_DRAWABLE = "WORKFLOW_DRAWABLE"
 )
 
-// WorkflowChunk 工作流输出数据块类型别名。
-// Python: base.py WorkflowChunk = Union[OutputSchema, CustomSchema, TraceSchema]；
-// Go 收窄为 stream.Schema 接口（三类型均已实现 SchemaType()），workflow→session/stream 无环。
-type WorkflowChunk = stream.Schema
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // 编译期验证 WorkflowCard 实现 schema.Ability 与 schema.CardInterface
 var (
 	_ schema.Ability       = (*WorkflowCard)(nil)
@@ -54,7 +49,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewWorkflowCard 创建工作流卡片，ID 自动生成 32 位 UUID hex（对齐 BaseCard default_factory）。
 func NewWorkflowCard(opts ...schema.CardOption) *WorkflowCard {
 	return &WorkflowCard{BaseCard: *schema.NewBaseCard(opts...)}

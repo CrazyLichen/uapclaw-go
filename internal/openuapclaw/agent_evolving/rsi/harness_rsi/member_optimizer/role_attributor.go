@@ -23,11 +23,6 @@ import (
 	agentface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/member_optimizer/agentface"
 )
 
-// errRoleAttributionFailed 编排层任务失败哨兵（Python RuntimeError 等价）。
-var errRoleAttributionFailed = errors.New("Role attribution task failed")
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RoleAttributorAgent LLM-as-Judge 定责 agent。
 // Python: role_attributor.py:142-273 RoleAttributorAgent。
 type RoleAttributorAgent struct {
@@ -81,8 +76,11 @@ type AttributeParams struct {
 	AgentSkillsDirs []string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// errRoleAttributionFailed 编排层任务失败哨兵（Python RuntimeError 等价）。
+var errRoleAttributionFailed = errors.New("Role attribution task failed")
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ValidateRoleAttributionOutput 校验定责输出，返回错误清单。
 // Python: role_attributor.py:43-67 _validate_role_attribution_output。
 func ValidateRoleAttributionOutput(raw map[string]any, candidateRoles []string) []string {
@@ -967,6 +965,7 @@ func (o *RoleAttributor) processOne(ctx context.Context, agent *RoleAttributorAg
 	return nil, unass, warning, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // shortHex8 生成 8 位十六进制短 ID（Python uuid.uuid4().hex[:8]）。
 func shortHex8() string {
 	return strings.ReplaceAll(uuid.NewString(), "-", "")[:8]

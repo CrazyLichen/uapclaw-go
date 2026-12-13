@@ -37,7 +37,6 @@ type TruncateResult struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// historyQueueSize 写入队列容量，对齐 Python _WRITE_QUEUE maxsize=20000
 	historyQueueSize = 20000
@@ -48,7 +47,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// historyWriteQueue 异步写入队列。
 	historyWriteQueue chan historyWriteItem
@@ -71,8 +69,14 @@ var (
 	}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// sessionRequestTerminalStatuses 请求终态白名单。
+// Python: session_history.py:40 SESSION_REQUEST_TERMINAL_STATUSES
+var sessionRequestTerminalStatuses = map[string]bool{
+	"success": true, "error": true, "cancelled": true,
+	"failed": true, "waiting_user": true, "unknown": true,
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // FlushHistoryQueue 等待 history 异步写入队列刷盘。
 // timeoutSeconds 为等待上限；返回是否在超时前全部写完。
 // Python: session_history.py:1384 flush_pending_writes(timeout: float = 10) -> bool
@@ -147,13 +151,6 @@ func ResetDrainedQueues() {
 	FlushMetadataQueue(flushDrainTimeoutSeconds)
 	ResetHistoryWorker()
 	ResetMetadataWorker()
-}
-
-// sessionRequestTerminalStatuses 请求终态白名单。
-// Python: session_history.py:40 SESSION_REQUEST_TERMINAL_STATUSES
-var sessionRequestTerminalStatuses = map[string]bool{
-	"success": true, "error": true, "cancelled": true,
-	"failed": true, "waiting_user": true, "unknown": true,
 }
 
 // EnqueueHistoryRequestCompletion 在此前已入队的 history 之后追加一条请求终态完成行，
@@ -460,7 +457,6 @@ func ReadTeamHistoryRecords(sessionID string) ([]map[string]any, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // historyWorkerQueue 启动（如尚未启动）并返回当前写入队列。
 func historyWorkerQueue() chan historyWriteItem {
 	ensureHistoryWorker()

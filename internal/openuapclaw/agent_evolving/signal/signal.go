@@ -21,9 +21,6 @@ type EvolutionSignal struct {
 	Context map[string]any
 }
 
-// SignalOption 演化信号构造选项函数。
-type SignalOption func(*evolutionSignalConfig)
-
 // evolutionSignalConfig MakeEvolutionSignal 的内部配置。
 type evolutionSignalConfig struct {
 	section   string
@@ -35,6 +32,8 @@ type evolutionSignalConfig struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// SignalOption 演化信号构造选项函数。
+type SignalOption func(*evolutionSignalConfig)
 
 // EvolutionCategory 演化类别枚举，保留向后兼容。
 // Python: openjiuwen/agent_evolving/signal/base.py EvolutionCategory(str, Enum)
@@ -44,6 +43,7 @@ type EvolutionCategory string
 // Python: openjiuwen/agent_evolving/signal/base.py EvolutionTarget(str, Enum)
 type EvolutionTarget string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// EvolutionCategorySkillExperience 技能经验
 	EvolutionCategorySkillExperience EvolutionCategory = "skill_experience"
@@ -61,7 +61,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ParseEvolutionTarget 从字符串解析 EvolutionTarget 枚举值。
 // Python: EvolutionTarget(value)
 func ParseEvolutionTarget(value string) (EvolutionTarget, error) {
@@ -198,7 +197,6 @@ func (s *EvolutionSignal) ToDict() map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // truncateString 截断字符串到指定最大长度。
 func truncateString(s string, maxLen int) string {
 	if len(s) <= maxLen {

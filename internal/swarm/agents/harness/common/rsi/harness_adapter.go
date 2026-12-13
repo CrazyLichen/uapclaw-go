@@ -74,9 +74,6 @@ type HarnessProviderContract interface {
 	SupportsTerminate() bool
 }
 
-// Ctx 引擎执行上下文别名（worker 按 task 取消）。
-type Ctx = context.Context
-
 // HarnessEngineAdapter 把一个 HarnessProvider 适配到 RSI worker 公共契约。
 type HarnessEngineAdapter struct {
 	provider          HarnessProviderContract
@@ -85,6 +82,11 @@ type HarnessEngineAdapter struct {
 	supportsTerminate bool
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// Ctx 引擎执行上下文别名（worker 按 task 取消）。
+type Ctx = context.Context
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewHarnessEngineAdapter 构造适配器（能力位取自 provider 缺省 true）。
 func NewHarnessEngineAdapter(provider HarnessProviderContract) *HarnessEngineAdapter {
 	a := &HarnessEngineAdapter{provider: provider}
@@ -105,8 +107,6 @@ func (a *HarnessEngineAdapter) SupportsResume() bool { return a.supportsResume }
 
 // SupportsTerminate 能力位。
 func (a *HarnessEngineAdapter) SupportsTerminate() bool { return a.supportsTerminate }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // BuildHarnessEngineRequest 任务视图 → 引擎请求（对齐 Python build_request）。
 func BuildHarnessEngineRequest(task RsiTaskView, resume bool) (HarnessEngineRequest, error) {
@@ -221,7 +221,6 @@ func (a *HarnessEngineAdapter) LocateArtifact(taskID string, artifactID *string)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isBoolValue bool 值判定（对齐 Python isinstance(bool) 排除）。
 func isBoolValue(v any) bool {
 	_, ok := v.(bool)

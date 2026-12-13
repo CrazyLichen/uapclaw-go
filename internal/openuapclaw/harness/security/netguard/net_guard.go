@@ -25,12 +25,10 @@ type NetGuardChecker struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent 日志组件标识
 const logComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// fetchTools 受网络防护管辖的工具
 	//
@@ -59,8 +57,10 @@ var (
 	urlGlobEscapeChars = ".+^${}()|[]\\"
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 编译期断言：*NetGuardChecker 满足 security.NetGuardEvaluator
+var _ security.NetGuardEvaluator = (*NetGuardChecker)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ExtractFetchURL 从工具参数里取抓取 URL（按 urlArgKeys 顺序取第一个非空）。
 //
 // 反斜杠归一化为 /。无可用值时返回空串。
@@ -187,7 +187,6 @@ func (c *NetGuardChecker) Evaluate(toolName string, toolArgs map[string]any) *se
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // parseAction 解析动作值，支持 dict 包装（{"action":...} 或 {"fetch":...}）。
 //
 // 只在 allow/deny 范围内返回动作，其余返回空串。
@@ -355,6 +354,3 @@ func init() {
 	})
 	security.RegisterPermissionBridges(nil, MergePackageNetURLs, HasPackageNetURLs)
 }
-
-// 编译期断言：*NetGuardChecker 满足 security.NetGuardEvaluator
-var _ security.NetGuardEvaluator = (*NetGuardChecker)(nil)

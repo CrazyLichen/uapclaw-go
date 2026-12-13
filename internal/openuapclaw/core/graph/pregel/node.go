@@ -16,12 +16,6 @@ type NodeInput struct {
 	State any
 }
 
-// NodeFunc 节点执行体。
-// 纪律：只返回普通错误。图级中断是 panic（*GraphInterrupt），由 8.3b 用 recover
-// 转成返回值；本类型内不得 recover 或吞掉它（对齐 task.py:172-174 的 except 顺序）。
-// 出边完全由 PregelNode 的 routers 决定，返回值不参与路由（Python 同）。
-type NodeFunc func(ctx context.Context, in NodeInput) error
-
 // PregelNode 图节点的描述体：调度键 + 执行体 + 出边。
 // 字段全部非导出：8.3a/8.3b/8.3c 与本类型同在 pregel 包，非导出不阻碍任何消费方，
 // 却能让「构造 / 追加」成为唯一入口（nil 路由只能在这两处被拦下）。
@@ -36,8 +30,14 @@ type PregelNode struct {
 	routers []Router
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// NodeFunc 节点执行体。
+// 纪律：只返回普通错误。图级中断是 panic（*GraphInterrupt），由 8.3b 用 recover
+// 转成返回值；本类型内不得 recover 或吞掉它（对齐 task.py:172-174 的 except 顺序）。
+// 出边完全由 PregelNode 的 routers 决定，返回值不参与路由（Python 同）。
+type NodeFunc func(ctx context.Context, in NodeInput) error
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewPregelNode 构造节点。
 // fn 为 nil 或任一 router 为 nil 一律 panic：Python 对 None 是在执行期才抛
 // （func=None → inspect.signature 报错；router=None → AttributeError），

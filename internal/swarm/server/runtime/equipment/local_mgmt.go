@@ -9,65 +9,26 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 )
 
-// rejectPackageNameAny any → 包名校验（对齐 Python _reject_package_name(name: Any)
-// 的 str() 强转语义 + 绝对路径拒绝段；agent_group 错误包装 AGENT_GROUP_NAME_INVALID）。
-func rejectPackageNameAny(name any, kind string) (string, error) {
-	var raw string
-	switch v := name.(type) {
-	case string:
-		raw = strings.TrimSpace(v)
-	case nil:
-		raw = ""
-	default:
-		raw = strings.TrimSpace(fmt.Sprint(v))
-	}
-	// Python :133-136：绝对路径段（Go 原切片函数未覆盖，随本批对齐补齐）
-	if err := rejectAbsolutePackageName(raw, kind); err != nil {
-		return "", err
-	}
-	got, err := rejectPackageName(raw, kind)
-	if err != nil {
-		if kind == "agent_group" {
-			return "", &AgentGroupPackageError{Message: err.Error(), Code: "AGENT_GROUP_NAME_INVALID"}
-		}
-		return "", err
-	}
-	return got, nil
+// AgentGroupPackageError 分组建包专有错误（Python AgentGroupPackageError）。
+type AgentGroupPackageError struct {
+	// Message 信息
+	Message string
+	// Code 机器码（AGENT_GROUP_*）
+	Code string
 }
 
-// rejectAbsolutePackageName 绝对路径包名拒绝（Windows 盘符 + unix 绝对路径）。
-// Python: _reject_package_name :133-136。
-func rejectAbsolutePackageName(raw, kind string) error {
-	if strings.HasPrefix(raw, "/") {
-		return absoluteNameError(raw, kind)
-	}
-	// Windows 盘符形态（C:/ 或 C:\）
-	if len(raw) >= 2 && raw[1] == ':' {
-		return absoluteNameError(raw, kind)
-	}
-	return nil
-}
+// Error 实现 error 接口。
+func (e *AgentGroupPackageError) Error() string { return e.Message }
 
-// absoluteNameError 绝对路径错误（agent_group 包装）。
-func absoluteNameError(raw, kind string) error {
-	message := "invalid " + kind + " name (absolute): " + raw
-	if kind == "agent_group" {
-		return &AgentGroupPackageError{Message: message, Code: "AGENT_GROUP_NAME_INVALID"}
-	}
-	return &PackageConflictError{Message: message}
-}
+// ErrorCode 机器码读取（分派层分类用）。
+func (e *AgentGroupPackageError) ErrorCode() string { return e.Code }
 
-// ──────────────────────────── 类型 ────────────────────────────
-
+// ──────────────────────────── 枚举 ────────────────────────────
 // UnloadLiveFunc 运行会话已加载设备的卸载缝（Task 8 换真实现）。
 // Python: interface.py:6016 _unload_live_equipment 属性探测语义。
 type UnloadLiveFunc func(kind, packageID string) error
 
-// noopUnloadLive 空实现（adapter 缺失 no-op 语义）。
-func noopUnloadLive(kind, packageID string) error { return nil }
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CreateAgentTemplate 创建本地专家包。
 // Python: create_agent_template (:3735-3784)。
 func CreateAgentTemplate(params map[string]any) error {
@@ -226,156 +187,6 @@ func DeleteAgentTemplate(params map[string]any, unloadLive UnloadLiveFunc) error
 		return err
 	}
 	return RemoveAgentTemplateMarketplaceEntry(packageID)
-}
-
-// findMarketplaceEntry 按包名找条目。
-func findMarketplaceEntry(entries []map[string]any, packageID string) *map[string]any {
-	for i := range entries {
-		if id, _ := entries[i]["id"].(string); id == packageID {
-			return &entries[i]
-		}
-	}
-	return nil
-}
-
-// ──────────────────────────── 分组创建 ────────────────────────────
-
-// AgentGroupPackageError 分组建包专有错误（Python AgentGroupPackageError）。
-type AgentGroupPackageError struct {
-	// Message 信息
-	Message string
-	// Code 机器码（AGENT_GROUP_*）
-	Code string
-}
-
-// Error 实现 error 接口。
-func (e *AgentGroupPackageError) Error() string { return e.Message }
-
-// ErrorCode 机器码读取（分派层分类用）。
-func (e *AgentGroupPackageError) ErrorCode() string { return e.Code }
-
-// requireAgentGroupMembers 校验 leader/成员专家 ID。
-// Python: _require_agent_group_members (:3888-3931)。
-func requireAgentGroupMembers(params map[string]any) (string, []string, error) {
-	rawLeader, _ := params["leaderId"].(string)
-	if strings.TrimSpace(rawLeader) == "" {
-		return "", nil, &AgentGroupPackageError{Message: "missing or invalid leaderId", Code: "AGENT_GROUP_LEADER_REQUIRED"}
-	}
-	leaderID, err := rejectPackageNameAny(rawLeader, "leaderId")
-	if err != nil {
-		return "", nil, &AgentGroupPackageError{Message: err.Error(), Code: "AGENT_GROUP_LEADER_REQUIRED"}
-	}
-	rawMembers, ok := params["memberIds"].([]any)
-	if !ok {
-		return "", nil, &AgentGroupPackageError{Message: "missing or invalid memberIds", Code: "AGENT_GROUP_MEMBERS_REQUIRED"}
-	}
-	members := []string{}
-	seen := map[string]bool{}
-	for _, rawMember := range rawMembers {
-		s, ok := rawMember.(string)
-		if !ok || strings.TrimSpace(s) == "" {
-			return "", nil, &AgentGroupPackageError{Message: "invalid memberId", Code: "AGENT_GROUP_MEMBER_INVALID"}
-		}
-		memberID, mErr := rejectPackageNameAny(strings.TrimSpace(s), "memberId")
-		if mErr != nil {
-			return "", nil, &AgentGroupPackageError{Message: mErr.Error(), Code: "AGENT_GROUP_MEMBER_INVALID"}
-		}
-		if memberID == leaderID {
-			return "", nil, &AgentGroupPackageError{Message: "leaderId must not appear in memberIds", Code: "AGENT_GROUP_LEADER_MEMBER_CONFLICT"}
-		}
-		if memberID == "leader" {
-			return "", nil, &AgentGroupPackageError{Message: "memberId 'leader' is reserved", Code: "AGENT_GROUP_MEMBER_RESERVED"}
-		}
-		if seen[memberID] {
-			return "", nil, &AgentGroupPackageError{Message: "duplicate memberId: " + memberID, Code: "AGENT_GROUP_MEMBER_DUPLICATE"}
-		}
-		seen[memberID] = true
-		members = append(members, memberID)
-	}
-	return leaderID, members, nil
-}
-
-// agentTemplateSource 解析并校验分组选中的一个专家定义。
-// Python: _agent_template_source (:3945-3990)。
-func agentTemplateSource(packageID, role string) (string, error) {
-	resolved, source, ok := resolveShowPackageDir(packageID, "agent_template")
-	if !ok {
-		// Hub asset id 兼容回退（Python :3957-3964；D-1 下 record 恒 nil）
-		return "", &AgentGroupPackageError{
-			Message: role + " agent_template not found: " + packageID,
-			Code:    "AGENT_GROUP_MEMBER_NOT_FOUND"}
-	}
-	_ = source
-	manifest := readPackageManifestForShow(resolved)
-	if manifest == nil || manifestType(manifest) != "agent_template" {
-		return "", &AgentGroupPackageError{
-			Message: role + " agent_template is invalid: " + packageID,
-			Code:    "AGENT_GROUP_TEMPLATE_INVALID"}
-	}
-	if _, loadErr := loadTemplateSpec(resolved); loadErr != nil {
-		return "", &AgentGroupPackageError{
-			Message: role + " agent_template is not Team-compatible: " + packageID,
-			Code:    "AGENT_GROUP_MEMBER_INCOMPATIBLE"}
-	}
-	if role == "member" {
-		if _, err := os.Stat(filepath.Join(resolved, "AGENT.md")); err == nil {
-			return "", &AgentGroupPackageError{
-				Message: "member agent_template contains unsupported AGENT.md: " + packageID,
-				Code:    "AGENT_GROUP_MEMBER_AGENT_MD"}
-		}
-	}
-	return resolved, nil
-}
-
-// assertAgentGroupNameAvailable 拒绝同名显示名（casefold）。
-// Python: _assert_agent_group_name_available (:1912-1933)。
-func assertAgentGroupNameAvailable(name string) error {
-	normalizedName := strings.ToLower(name)
-	var packageDirs []string
-	packageDirs = append(packageDirs, iterResourcePackageDirs(agentGroupKind)...)
-	packageDirs = append(packageDirs, iterLocalPackageDirs(equipmentBuiltInRoot(agentGroupKind, ""))...)
-	packageDirs = append(packageDirs, iterLocalPackageDirs(equipmentLocalRoot(agentGroupKind, ""))...)
-	for _, packageDir := range packageDirs {
-		manifest, _ := readPackageManifest(packageDir)
-		if manifest == nil {
-			continue
-		}
-		displayNames := i18nOf(manifest["display_name"], filepath.Base(packageDir))
-		for _, value := range displayNames {
-			if s, ok := value.(string); ok && strings.ToLower(strings.TrimSpace(s)) == normalizedName {
-				return &AgentGroupPackageError{
-					Message: "agent_group display name already exists: " + name + " (" + filepath.Base(packageDir) + ")",
-					Code:    "AGENT_GROUP_DUPLICATE"}
-			}
-		}
-	}
-	return nil
-}
-
-// copyTreeWithoutSymlinks 拒绝符号链接后整树拷贝。
-// Python: _copytree_without_symlinks (:2028-2033) + _assert_no_symlinks (:2016-2026)。
-func copyTreeWithoutSymlinks(src, dst string) error {
-	if err := assertNoSymlinks(src); err != nil {
-		return err
-	}
-	return copyTreeHelper(src, dst)
-}
-
-// assertNoSymlinks 包子树内拒绝任何符号链接。
-// Python: _assert_no_symlinks (:2016-2026)。
-func assertNoSymlinks(src string) error {
-	if isSymlink(src) {
-		return &PackageConflictError{Message: "symbolic links are not allowed in package: " + filepath.Base(src)}
-	}
-	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
-		if err != nil {
-			return &PackageConflictError{Message: "failed to inspect package: " + filepath.Base(src)}
-		}
-		if isSymlink(p) {
-			return &PackageConflictError{Message: "symbolic links are not allowed in package: " + filepath.Base(src)}
-		}
-		return nil
-	})
 }
 
 // CreateAgentGroup 在 .agent_teams 下创建未安装的分组定义。
@@ -542,6 +353,192 @@ func CreateAgentGroup(params map[string]any) (map[string]any, error) {
 		return nil, err
 	}
 	return map[string]any{"id": packageID}, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// rejectPackageNameAny any → 包名校验（对齐 Python _reject_package_name(name: Any)
+// 的 str() 强转语义 + 绝对路径拒绝段；agent_group 错误包装 AGENT_GROUP_NAME_INVALID）。
+func rejectPackageNameAny(name any, kind string) (string, error) {
+	var raw string
+	switch v := name.(type) {
+	case string:
+		raw = strings.TrimSpace(v)
+	case nil:
+		raw = ""
+	default:
+		raw = strings.TrimSpace(fmt.Sprint(v))
+	}
+	// Python :133-136：绝对路径段（Go 原切片函数未覆盖，随本批对齐补齐）
+	if err := rejectAbsolutePackageName(raw, kind); err != nil {
+		return "", err
+	}
+	got, err := rejectPackageName(raw, kind)
+	if err != nil {
+		if kind == "agent_group" {
+			return "", &AgentGroupPackageError{Message: err.Error(), Code: "AGENT_GROUP_NAME_INVALID"}
+		}
+		return "", err
+	}
+	return got, nil
+}
+
+// rejectAbsolutePackageName 绝对路径包名拒绝（Windows 盘符 + unix 绝对路径）。
+// Python: _reject_package_name :133-136。
+func rejectAbsolutePackageName(raw, kind string) error {
+	if strings.HasPrefix(raw, "/") {
+		return absoluteNameError(raw, kind)
+	}
+	// Windows 盘符形态（C:/ 或 C:\）
+	if len(raw) >= 2 && raw[1] == ':' {
+		return absoluteNameError(raw, kind)
+	}
+	return nil
+}
+
+// absoluteNameError 绝对路径错误（agent_group 包装）。
+func absoluteNameError(raw, kind string) error {
+	message := "invalid " + kind + " name (absolute): " + raw
+	if kind == "agent_group" {
+		return &AgentGroupPackageError{Message: message, Code: "AGENT_GROUP_NAME_INVALID"}
+	}
+	return &PackageConflictError{Message: message}
+}
+
+// noopUnloadLive 空实现（adapter 缺失 no-op 语义）。
+func noopUnloadLive(kind, packageID string) error { return nil }
+
+// findMarketplaceEntry 按包名找条目。
+func findMarketplaceEntry(entries []map[string]any, packageID string) *map[string]any {
+	for i := range entries {
+		if id, _ := entries[i]["id"].(string); id == packageID {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+// requireAgentGroupMembers 校验 leader/成员专家 ID。
+// Python: _require_agent_group_members (:3888-3931)。
+func requireAgentGroupMembers(params map[string]any) (string, []string, error) {
+	rawLeader, _ := params["leaderId"].(string)
+	if strings.TrimSpace(rawLeader) == "" {
+		return "", nil, &AgentGroupPackageError{Message: "missing or invalid leaderId", Code: "AGENT_GROUP_LEADER_REQUIRED"}
+	}
+	leaderID, err := rejectPackageNameAny(rawLeader, "leaderId")
+	if err != nil {
+		return "", nil, &AgentGroupPackageError{Message: err.Error(), Code: "AGENT_GROUP_LEADER_REQUIRED"}
+	}
+	rawMembers, ok := params["memberIds"].([]any)
+	if !ok {
+		return "", nil, &AgentGroupPackageError{Message: "missing or invalid memberIds", Code: "AGENT_GROUP_MEMBERS_REQUIRED"}
+	}
+	members := []string{}
+	seen := map[string]bool{}
+	for _, rawMember := range rawMembers {
+		s, ok := rawMember.(string)
+		if !ok || strings.TrimSpace(s) == "" {
+			return "", nil, &AgentGroupPackageError{Message: "invalid memberId", Code: "AGENT_GROUP_MEMBER_INVALID"}
+		}
+		memberID, mErr := rejectPackageNameAny(strings.TrimSpace(s), "memberId")
+		if mErr != nil {
+			return "", nil, &AgentGroupPackageError{Message: mErr.Error(), Code: "AGENT_GROUP_MEMBER_INVALID"}
+		}
+		if memberID == leaderID {
+			return "", nil, &AgentGroupPackageError{Message: "leaderId must not appear in memberIds", Code: "AGENT_GROUP_LEADER_MEMBER_CONFLICT"}
+		}
+		if memberID == "leader" {
+			return "", nil, &AgentGroupPackageError{Message: "memberId 'leader' is reserved", Code: "AGENT_GROUP_MEMBER_RESERVED"}
+		}
+		if seen[memberID] {
+			return "", nil, &AgentGroupPackageError{Message: "duplicate memberId: " + memberID, Code: "AGENT_GROUP_MEMBER_DUPLICATE"}
+		}
+		seen[memberID] = true
+		members = append(members, memberID)
+	}
+	return leaderID, members, nil
+}
+
+// agentTemplateSource 解析并校验分组选中的一个专家定义。
+// Python: _agent_template_source (:3945-3990)。
+func agentTemplateSource(packageID, role string) (string, error) {
+	resolved, source, ok := resolveShowPackageDir(packageID, "agent_template")
+	if !ok {
+		// Hub asset id 兼容回退（Python :3957-3964；D-1 下 record 恒 nil）
+		return "", &AgentGroupPackageError{
+			Message: role + " agent_template not found: " + packageID,
+			Code:    "AGENT_GROUP_MEMBER_NOT_FOUND"}
+	}
+	_ = source
+	manifest := readPackageManifestForShow(resolved)
+	if manifest == nil || manifestType(manifest) != "agent_template" {
+		return "", &AgentGroupPackageError{
+			Message: role + " agent_template is invalid: " + packageID,
+			Code:    "AGENT_GROUP_TEMPLATE_INVALID"}
+	}
+	if _, loadErr := loadTemplateSpec(resolved); loadErr != nil {
+		return "", &AgentGroupPackageError{
+			Message: role + " agent_template is not Team-compatible: " + packageID,
+			Code:    "AGENT_GROUP_MEMBER_INCOMPATIBLE"}
+	}
+	if role == "member" {
+		if _, err := os.Stat(filepath.Join(resolved, "AGENT.md")); err == nil {
+			return "", &AgentGroupPackageError{
+				Message: "member agent_template contains unsupported AGENT.md: " + packageID,
+				Code:    "AGENT_GROUP_MEMBER_AGENT_MD"}
+		}
+	}
+	return resolved, nil
+}
+
+// assertAgentGroupNameAvailable 拒绝同名显示名（casefold）。
+// Python: _assert_agent_group_name_available (:1912-1933)。
+func assertAgentGroupNameAvailable(name string) error {
+	normalizedName := strings.ToLower(name)
+	var packageDirs []string
+	packageDirs = append(packageDirs, iterResourcePackageDirs(agentGroupKind)...)
+	packageDirs = append(packageDirs, iterLocalPackageDirs(equipmentBuiltInRoot(agentGroupKind, ""))...)
+	packageDirs = append(packageDirs, iterLocalPackageDirs(equipmentLocalRoot(agentGroupKind, ""))...)
+	for _, packageDir := range packageDirs {
+		manifest, _ := readPackageManifest(packageDir)
+		if manifest == nil {
+			continue
+		}
+		displayNames := i18nOf(manifest["display_name"], filepath.Base(packageDir))
+		for _, value := range displayNames {
+			if s, ok := value.(string); ok && strings.ToLower(strings.TrimSpace(s)) == normalizedName {
+				return &AgentGroupPackageError{
+					Message: "agent_group display name already exists: " + name + " (" + filepath.Base(packageDir) + ")",
+					Code:    "AGENT_GROUP_DUPLICATE"}
+			}
+		}
+	}
+	return nil
+}
+
+// copyTreeWithoutSymlinks 拒绝符号链接后整树拷贝。
+// Python: _copytree_without_symlinks (:2028-2033) + _assert_no_symlinks (:2016-2026)。
+func copyTreeWithoutSymlinks(src, dst string) error {
+	if err := assertNoSymlinks(src); err != nil {
+		return err
+	}
+	return copyTreeHelper(src, dst)
+}
+
+// assertNoSymlinks 包子树内拒绝任何符号链接。
+// Python: _assert_no_symlinks (:2016-2026)。
+func assertNoSymlinks(src string) error {
+	if isSymlink(src) {
+		return &PackageConflictError{Message: "symbolic links are not allowed in package: " + filepath.Base(src)}
+	}
+	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
+		if err != nil {
+			return &PackageConflictError{Message: "failed to inspect package: " + filepath.Base(src)}
+		}
+		if isSymlink(p) {
+			return &PackageConflictError{Message: "symbolic links are not allowed in package: " + filepath.Base(src)}
+		}
+		return nil
+	})
 }
 
 // requireAgentGroupTags 分组标签（保留前端 id）。Python: _require_agent_group_tags (:1857-1890)。

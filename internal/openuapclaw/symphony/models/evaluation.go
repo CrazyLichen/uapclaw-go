@@ -11,87 +11,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// MetricStatus 指标评估结果状态（对齐 evaluation.py:22）
-type MetricStatus string
-
-// MetricStatus 成员全集（完整映射，不得裁剪）
-const (
-	MetricStatusPass          MetricStatus = "pass"
-	MetricStatusFail          MetricStatus = "fail"
-	MetricStatusNotApplicable MetricStatus = "not_applicable"
-	MetricStatusError         MetricStatus = "error"
-	MetricStatusObserved      MetricStatus = "observed"
-)
-
-// IsValid 校验成员合法性
-func (s MetricStatus) IsValid() bool {
-	switch s {
-	case MetricStatusPass, MetricStatusFail, MetricStatusNotApplicable, MetricStatusError, MetricStatusObserved:
-		return true
-	}
-	return false
-}
-
-// QualityConfidence 聚合质量结果的置信度（对齐 evaluation.py:32）
-type QualityConfidence string
-
-// QualityConfidence 成员全集
-const (
-	QualityConfidenceNone   QualityConfidence = "none"
-	QualityConfidenceLow    QualityConfidence = "low"
-	QualityConfidenceNormal QualityConfidence = "normal"
-	QualityConfidenceHigh   QualityConfidence = "high"
-)
-
-// IsValid 校验成员合法性
-func (c QualityConfidence) IsValid() bool {
-	switch c {
-	case QualityConfidenceNone, QualityConfidenceLow, QualityConfidenceNormal, QualityConfidenceHigh:
-		return true
-	}
-	return false
-}
-
-// FailureSeverity 评估失败的操作影响级（对齐 evaluation.py:41）
-type FailureSeverity string
-
-// FailureSeverity 成员全集
-const (
-	FailureSeverityInfo    FailureSeverity = "info"
-	FailureSeverityWarning FailureSeverity = "warning"
-	FailureSeverityError   FailureSeverity = "error"
-)
-
-// IsValid 校验成员合法性
-func (s FailureSeverity) IsValid() bool {
-	switch s {
-	case FailureSeverityInfo, FailureSeverityWarning, FailureSeverityError:
-		return true
-	}
-	return false
-}
-
-// SuggestionPriority 改进建议的相对优先级（对齐 evaluation.py:49）
-type SuggestionPriority string
-
-// SuggestionPriority 成员全集
-const (
-	SuggestionPriorityLow    SuggestionPriority = "low"
-	SuggestionPriorityMedium SuggestionPriority = "medium"
-	SuggestionPriorityHigh   SuggestionPriority = "high"
-)
-
-// IsValid 校验成员合法性
-func (p SuggestionPriority) IsValid() bool {
-	switch p {
-	case SuggestionPriorityLow, SuggestionPriorityMedium, SuggestionPriorityHigh:
-		return true
-	}
-	return false
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EvidenceRef 指向可复现证据的引用，不内嵌敏感源数据。
 // 对齐 evaluation.py:57；validation_alias 三选一（evidence_type|type|kind、reference|ref|uri）。
 type EvidenceRef struct {
@@ -244,8 +163,88 @@ type QualityResult struct {
 	Details map[string]any `json:"details,omitempty"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// MetricStatus 指标评估结果状态（对齐 evaluation.py:22）
+type MetricStatus string
 
+// QualityConfidence 聚合质量结果的置信度（对齐 evaluation.py:32）
+type QualityConfidence string
+
+// FailureSeverity 评估失败的操作影响级（对齐 evaluation.py:41）
+type FailureSeverity string
+
+// SuggestionPriority 改进建议的相对优先级（对齐 evaluation.py:49）
+type SuggestionPriority string
+
+// ──────────────────────────── 常量 ────────────────────────────
+// MetricStatus 成员全集（完整映射，不得裁剪）
+const (
+	MetricStatusPass          MetricStatus = "pass"
+	MetricStatusFail          MetricStatus = "fail"
+	MetricStatusNotApplicable MetricStatus = "not_applicable"
+	MetricStatusError         MetricStatus = "error"
+	MetricStatusObserved      MetricStatus = "observed"
+)
+
+// IsValid 校验成员合法性
+func (s MetricStatus) IsValid() bool {
+	switch s {
+	case MetricStatusPass, MetricStatusFail, MetricStatusNotApplicable, MetricStatusError, MetricStatusObserved:
+		return true
+	}
+	return false
+}
+
+// QualityConfidence 成员全集
+const (
+	QualityConfidenceNone   QualityConfidence = "none"
+	QualityConfidenceLow    QualityConfidence = "low"
+	QualityConfidenceNormal QualityConfidence = "normal"
+	QualityConfidenceHigh   QualityConfidence = "high"
+)
+
+// IsValid 校验成员合法性
+func (c QualityConfidence) IsValid() bool {
+	switch c {
+	case QualityConfidenceNone, QualityConfidenceLow, QualityConfidenceNormal, QualityConfidenceHigh:
+		return true
+	}
+	return false
+}
+
+// FailureSeverity 成员全集
+const (
+	FailureSeverityInfo    FailureSeverity = "info"
+	FailureSeverityWarning FailureSeverity = "warning"
+	FailureSeverityError   FailureSeverity = "error"
+)
+
+// IsValid 校验成员合法性
+func (s FailureSeverity) IsValid() bool {
+	switch s {
+	case FailureSeverityInfo, FailureSeverityWarning, FailureSeverityError:
+		return true
+	}
+	return false
+}
+
+// SuggestionPriority 成员全集
+const (
+	SuggestionPriorityLow    SuggestionPriority = "low"
+	SuggestionPriorityMedium SuggestionPriority = "medium"
+	SuggestionPriorityHigh   SuggestionPriority = "high"
+)
+
+// IsValid 校验成员合法性
+func (p SuggestionPriority) IsValid() bool {
+	switch p {
+	case SuggestionPriorityLow, SuggestionPriorityMedium, SuggestionPriorityHigh:
+		return true
+	}
+	return false
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewEvidenceRef 构造入口（对齐 pydantic 默认 + 公共字段脱敏）
 func NewEvidenceRef(evidenceType, reference, description string, metadata map[string]any) (*EvidenceRef, error) {
 	e := &EvidenceRef{EvidenceType: evidenceType, Reference: reference, Description: description, Metadata: metadata}
@@ -701,6 +700,7 @@ func (q *QualityResult) validate() error {
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // validateMessage OpenAI 消息元组逐条校验。
 // 对齐 evaluation.py:152 _validate_openai_message：合法角色集 / content 形态 /
 // assistant content-or-tool_calls / tool_call 结构与去重 / tool 应答引用前序。

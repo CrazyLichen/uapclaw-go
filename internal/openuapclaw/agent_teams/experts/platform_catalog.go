@@ -24,21 +24,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// expertCatalogLogComponent 平台 catalog 日志。
-	expertCatalogLogComponent = logger.ComponentAgentServer
-
-	// agentTemplateKind Python: _AGENT_TEMPLATE_KIND (extension_package_manager.py:93)
-	agentTemplateKind = "agent_templates"
-	// agentGroupKind Python: _AGENT_GROUP_KIND (extension_package_manager.py:94)
-	agentGroupKind = "agent_groups"
-)
-
-// expertSources 合法安装来源闭集。Python: _SOURCES (catalog.py:38)
-var expertSources = map[string]bool{"builtin": true, "local": true, "hub": true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // JiuwenExpertCatalog 定位已安装的 agent_template / agent_group 包。
 // Python: JiuwenExpertCatalog (catalog.py:41-54)
 type JiuwenExpertCatalog struct{}
@@ -65,8 +50,22 @@ func (JiuwenExpertCatalog) LocateGroup(name string) (PackageLocation, error) {
 	return locateInstalled(agentGroupKind, name)
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// expertCatalogLogComponent 平台 catalog 日志。
+	expertCatalogLogComponent = logger.ComponentAgentServer
 
+	// agentTemplateKind Python: _AGENT_TEMPLATE_KIND (extension_package_manager.py:93)
+	agentTemplateKind = "agent_templates"
+	// agentGroupKind Python: _AGENT_GROUP_KIND (extension_package_manager.py:94)
+	agentGroupKind = "agent_groups"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// expertSources 合法安装来源闭集。Python: _SOURCES (catalog.py:38)
+var expertSources = map[string]bool{"builtin": true, "local": true, "hub": true}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // InstallExpertCatalog 把 catalog 注入进程级专家缝（leader 得到专家工具）。
 // Python: install_expert_catalog (catalog.py:118-125)——经
 // TeamRuntimeManager.set_expert_catalog 注入；Go 侧注入点即
@@ -83,8 +82,64 @@ func ExpertPackageRoots(packageType string) (string, string, string) {
 	return filepath.Join(root, "marketplace.json"), filepath.Join(root, "local"), filepath.Join(root, "built_in")
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ResolveAgentGroupDir 解析一个已安装的 AgentGroup 包目录（Team 装配用）：
+// 名校验 → marketplace installed 查询 → 目录定位 → manifest 校验。
+// Python: resolve_agent_group_dir (extension_package_manager.py:1321-1355)；
+// scoped 取用（D-15.16-e12：extension_package_manager 主体 ⤴️扩展包管理章节）。
+func ResolveAgentGroupDir(name string) (string, error) {
+	safeName, err := rejectPackageName(name, "agent_group")
+	if err != nil {
+		return "", err
+	}
+	loc, locErr := locateInstalled(agentGroupKind, safeName)
+	if locErr != nil {
+		// Python: AgentGroupPackageError("agent_group package not installed", ...)
+		return "", fmt.Errorf("agent_group package not installed: %s", safeName)
+	}
+	manifest, mErr := ReadManifestFile(filepath.Join(loc.Path, "manifest.json"))
+	if mErr != nil {
+		return "", fmt.Errorf("agent_group package missing/corrupt manifest.json: %s", safeName)
+	}
+	if manifest["package_type"] != "agent_group" {
+		return "", fmt.Errorf("agent_group package wrong package_type: %s (expected 'agent_group', got %v)", safeName, manifest["package_type"])
+	}
+	if manifestName, _ := manifest["name"].(string); manifestName != safeName {
+		return "", fmt.Errorf("agent_group package name mismatch: directory=%q, manifest=%q", safeName, manifestName)
+	}
+	return loc.Path, nil
+}
 
+// ReadManifestFile 读 JSON 映射文件的导出包装（供同链跨文件校验）。
+func ReadManifestFile(path string) (map[string]any, error) {
+	return readMapping(path, "agent_group manifest")
+}
+
+// ResolveAgentGroupMemberDisplayName 解析成员的中文兼容展示名：
+// display_name 优先 → 成员名 → fallback；取 zh 值。
+// 完整 i18n 面（多语言 helper）⤴️扩展包管理章节（D-15.16-e5）。
+// Python: resolve_agent_group_member_display_name
+// (extension_package_manager.py:376-388 → :339-360)
+func ResolveAgentGroupMemberDisplayName(packageDir string, memberID string, fallback string) string {
+	card, err := ReadAgentGroupCard(packageDir)
+	if err != nil {
+		return strings.TrimSpace(fallback)
+	}
+	member := card.Member(memberID)
+	if member == nil {
+		return strings.TrimSpace(fallback)
+	}
+	// Python: localized zh 取值链（display_name → name → fallback）
+	zh := resources.LocalizedTextOf(member.Card.DisplayName, "zh")
+	if strings.TrimSpace(zh) == "" {
+		zh = member.Card.Name
+	}
+	if strings.TrimSpace(zh) == "" {
+		zh = fallback
+	}
+	return strings.TrimSpace(zh)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // kindRoot 能力种类的根目录。
 // Python: _kind_root (extension_package_manager.py:1017-1027)
 // agent_workspace（<home>/agent/workspace）非空时 home 取 parent.parent；
@@ -230,63 +285,4 @@ func rejectPackageName(name any, kind string) (string, error) {
 		return "", fmt.Errorf("invalid %s name (absolute): %s", kind, raw)
 	}
 	return raw, nil
-}
-
-// ──────────────────────────── 装配链 scoped 符号（D-15.16-e5） ────────────────────────────
-
-// ResolveAgentGroupDir 解析一个已安装的 AgentGroup 包目录（Team 装配用）：
-// 名校验 → marketplace installed 查询 → 目录定位 → manifest 校验。
-// Python: resolve_agent_group_dir (extension_package_manager.py:1321-1355)；
-// scoped 取用（D-15.16-e12：extension_package_manager 主体 ⤴️扩展包管理章节）。
-func ResolveAgentGroupDir(name string) (string, error) {
-	safeName, err := rejectPackageName(name, "agent_group")
-	if err != nil {
-		return "", err
-	}
-	loc, locErr := locateInstalled(agentGroupKind, safeName)
-	if locErr != nil {
-		// Python: AgentGroupPackageError("agent_group package not installed", ...)
-		return "", fmt.Errorf("agent_group package not installed: %s", safeName)
-	}
-	manifest, mErr := ReadManifestFile(filepath.Join(loc.Path, "manifest.json"))
-	if mErr != nil {
-		return "", fmt.Errorf("agent_group package missing/corrupt manifest.json: %s", safeName)
-	}
-	if manifest["package_type"] != "agent_group" {
-		return "", fmt.Errorf("agent_group package wrong package_type: %s (expected 'agent_group', got %v)", safeName, manifest["package_type"])
-	}
-	if manifestName, _ := manifest["name"].(string); manifestName != safeName {
-		return "", fmt.Errorf("agent_group package name mismatch: directory=%q, manifest=%q", safeName, manifestName)
-	}
-	return loc.Path, nil
-}
-
-// ReadManifestFile 读 JSON 映射文件的导出包装（供同链跨文件校验）。
-func ReadManifestFile(path string) (map[string]any, error) {
-	return readMapping(path, "agent_group manifest")
-}
-
-// ResolveAgentGroupMemberDisplayName 解析成员的中文兼容展示名：
-// display_name 优先 → 成员名 → fallback；取 zh 值。
-// 完整 i18n 面（多语言 helper）⤴️扩展包管理章节（D-15.16-e5）。
-// Python: resolve_agent_group_member_display_name
-// (extension_package_manager.py:376-388 → :339-360)
-func ResolveAgentGroupMemberDisplayName(packageDir string, memberID string, fallback string) string {
-	card, err := ReadAgentGroupCard(packageDir)
-	if err != nil {
-		return strings.TrimSpace(fallback)
-	}
-	member := card.Member(memberID)
-	if member == nil {
-		return strings.TrimSpace(fallback)
-	}
-	// Python: localized zh 取值链（display_name → name → fallback）
-	zh := resources.LocalizedTextOf(member.Card.DisplayName, "zh")
-	if strings.TrimSpace(zh) == "" {
-		zh = member.Card.Name
-	}
-	if strings.TrimSpace(zh) == "" {
-		zh = fallback
-	}
-	return strings.TrimSpace(zh)
 }

@@ -72,44 +72,6 @@ type PrefixCompactProcessorConfig struct {
 	EnableKVCacheAffinity bool `json:"enable_kv_cache_affinity"`
 }
 
-// NewPrefixCompactProcessorConfig 创建配置，字段使用 Python 默认值。
-func NewPrefixCompactProcessorConfig() *PrefixCompactProcessorConfig {
-	return &PrefixCompactProcessorConfig{
-		TriggerContextRatio:   0.4,
-		MinTargetContextRatio: 0.1,
-	}
-}
-
-// Validate 校验配置（Python pydantic Field 约束等价）。
-func (c *PrefixCompactProcessorConfig) Validate() error {
-	if c.TriggerContextRatio <= 0 || c.TriggerContextRatio >= 1 {
-		return fmt.Errorf("trigger_context_ratio 必须在 (0,1) 区间，当前值: %v", c.TriggerContextRatio)
-	}
-	if c.MinTargetContextRatio < 0 || c.MinTargetContextRatio >= 1 {
-		return fmt.Errorf("min_target_context_ratio 必须在 [0,1) 区间，当前值: %v", c.MinTargetContextRatio)
-	}
-	return nil
-}
-
-// GetModel 返回配置携带的模型请求配置。
-// Python: PrefixCompactProcessorConfig.model 属性
-func (c *PrefixCompactProcessorConfig) GetModel() *llm_schema.ModelRequestConfig { return c.Model }
-
-// GetModelClient 返回配置携带的模型客户端配置。
-// Python: PrefixCompactProcessorConfig.model_client 属性
-func (c *PrefixCompactProcessorConfig) GetModelClient() *llm_schema.ModelClientConfig {
-	return c.ModelClient
-}
-
-// SetModel 写回模型请求配置。
-// Python: model_validator 经 Pydantic 赋值；Go 显式写回（D-24.2-7 窄接口）。
-func (c *PrefixCompactProcessorConfig) SetModel(m *llm_schema.ModelRequestConfig) { c.Model = m }
-
-// SetModelClient 写回模型客户端配置。
-func (c *PrefixCompactProcessorConfig) SetModelClient(mc *llm_schema.ModelClientConfig) {
-	c.ModelClient = mc
-}
-
 // PrefixCompactProcessor 前缀压缩处理器基座（forked 压缩器家族共享）。
 // 类级属性（memory_block_open 等）以字段承载，子类构造器可覆盖。
 // Python: base.py:143 (PrefixCompactProcessor)
@@ -145,289 +107,6 @@ type PrefixCompactProcessor struct {
 	// Go embedding 静态派发陷阱规避：基座方法经此钩子调用子类实现
 	// （构造期注入函数指针），与 Python 虚方法语义等价。
 	buildSpanHook func(messages []llm_schema.BaseMessage) PrefixCompactSpan
-}
-
-// NewPrefixCompactProcessor 创建基座处理器（config 可为基座配置或子类配置，
-// 原样存储以保留子类形态——Python __init__ 直接存 config 实例）。
-// Python: base.py:154 (PrefixCompactProcessor.__init__)
-func NewPrefixCompactProcessor(config any) *PrefixCompactProcessor {
-	p := &PrefixCompactProcessor{
-		ContextProcessor:          forked.NewContextProcessor(config),
-		MemoryBlockOpen:           "<memory_block>",
-		MemoryBlockClose:          "</memory_block>",
-		DefaultPrompt:             "",
-		ProcessorLabel:            "PrefixCompactProcessor",
-		MemoryBlockMeaning:        "This is compressed context from earlier messages. It is not a new user request.",
-		MemoryBlockConflictPolicy: "Newer raw messages and the latest explicit user intent override this compressed context.",
-	}
-	if cfg := unwrapBaseConfig(config); cfg != nil && cfg.ModelClient != nil && cfg.Model != nil {
-		// Python: self._model = Model(model_client, model)
-		if m, err := llm.NewModel(cfg.ModelClient, cfg.Model); err == nil {
-			p.ContextProcessor.RebindModelReference(m, cfg.Model, cfg.ModelClient)
-			// Python: self._compression_executor = CompressionExecutor(self._model)
-			p.compressionExecutor = cesupport.NewCompressionExecutor(m)
-		}
-	}
-	// 默认分段钩子：基座不可实例化使用，返回空跨度（等价 Python NotImplementedError
-	// 的"无目标"面）；子类构造器覆盖（见 buildSpanHook 注释）。
-	p.buildSpanHook = func([]llm_schema.BaseMessage) PrefixCompactSpan { return PrefixCompactSpan{} }
-	return p
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// contextOverflowRetryBudgetRatios 上下文溢出重试预算比例序列。
-// Python: base.py:49 (_CONTEXT_OVERFLOW_RETRY_BUDGET_RATIOS)
-var contextOverflowRetryBudgetRatios = []float64{0.85, 0.65, 0.5}
-
-// transientCompressionErrorKinds 可瞬态重试的错误分类集合。
-// Python: base.py:50 (_TRANSIENT_COMPRESSION_ERROR_KINDS)
-var transientCompressionErrorKinds = map[cesupport.CompressionErrorKind]bool{
-	cesupport.CompressionErrorKindRateLimit:      true,
-	cesupport.CompressionErrorKindTimeout:        true,
-	cesupport.CompressionErrorKindServerUnstable: true,
-	cesupport.CompressionErrorKindUnknown:        true,
-}
-
-const (
-	// transientCompressionMaxRetries 瞬态错误最大重试次数
-	// Python: base.py:56 (_TRANSIENT_COMPRESSION_MAX_RETRIES)
-	transientCompressionMaxRetries = 2
-	// transientCompressionRetryBaseDelaySeconds 瞬态重试基础退避秒数
-	// Python: base.py:57 (_TRANSIENT_COMPRESSION_RETRY_BASE_DELAY_SECONDS)
-	transientCompressionRetryBaseDelaySeconds = 0.05
-)
-
-// stateSnapshotPattern 摘要快照抽取正则
-// Python: base.py:785 re.search(r"<state_snapshot>\s*(.*?)\s*</state_snapshot>", ..., DOTALL|IGNORECASE)
-var stateSnapshotPattern = regexp.MustCompile(`(?is)<state_snapshot>\s*(.*?)\s*</state_snapshot>`)
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// PrefixCompactProcessorConfig 实现 ModelBindingConfig 的编译期锚（D-24.2-7）。
-var _ forked.ModelBindingConfig = (*PrefixCompactProcessorConfig)(nil)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// RejectLegacyRecallConfigFields 拒绝旧版 recall 配置字段（已迁 ContextEngineConfig.compression_recall_config）。
-// Python: base.py:87 (PrefixCompactProcessorConfig._reject_legacy_recall_config, model_validator)
-func RejectLegacyRecallConfigFields(value map[string]any) error {
-	if value == nil {
-		return nil
-	}
-	legacyFields := []string{
-		"enable_recall",
-		"recall_chunk_size_tokens",
-		"recall_chunk_overlap_tokens",
-	}
-	var configured []string
-	for _, field := range legacyFields {
-		if _, ok := value[field]; ok {
-			configured = append(configured, field)
-		}
-	}
-	if len(configured) > 0 {
-		// Python: sorted(configured_fields)；legacyFields 本身按字典序排列
-		return fmt.Errorf("%s moved to ContextEngineConfig.compression_recall_config", strings.Join(configured, ", "))
-	}
-	return nil
-}
-
-// AdjustKeepRecentForToolBoundaries 把 keep_recent 起点外扩到工具配对边界（不拆散 tool_call/ToolMessage）。
-// Python: base.py:101 (adjust_keep_recent_for_tool_boundaries)
-func AdjustKeepRecentForToolBoundaries(messages []llm_schema.BaseMessage, keepRecent int) int {
-	if keepRecent <= 0 || len(messages) == 0 {
-		return max(keepRecent, 0)
-	}
-
-	start := max(len(messages)-keepRecent, 0)
-	for {
-		protectedToolResultIDs := toolResultIDs(messages[start:])
-		if len(protectedToolResultIDs) == 0 {
-			break
-		}
-
-		adjustedStart := start
-		for index, message := range messages[:start] {
-			am, ok := message.(*llm_schema.AssistantMessage)
-			if !ok {
-				continue
-			}
-			toolIDs := messageToolCallIDs(am)
-			if intersects(toolIDs, protectedToolResultIDs) {
-				adjustedStart = min(adjustedStart, index)
-			}
-		}
-
-		if adjustedStart == start {
-			break
-		}
-		start = adjustedStart
-	}
-
-	return len(messages) - start
-}
-
-// FindLastRealUserMessageIndex 返回最后一条真实用户消息的下标（无则 -1）。
-// Python: base.py:126 (find_last_real_user_message_index)
-func FindLastRealUserMessageIndex(messages []llm_schema.BaseMessage) int {
-	for index := len(messages) - 1; index >= 0; index-- {
-		if isRealUserMessage(messages[index]) {
-			return index
-		}
-	}
-	return -1
-}
-
-// ProcessorType 处理器类型标识。
-// Python: processor_label 类属性（元类注入 __processor_type，D-24.2-1）。
-func (p *PrefixCompactProcessor) ProcessorType() string { return p.ProcessorLabel }
-
-// RebindModel 把缓存的压缩执行器迁到当前 agent 模型。
-// Python: base.py:164 (PrefixCompactProcessor.rebind_model)
-func (p *PrefixCompactProcessor) RebindModel(
-	model *llm.Model,
-	modelConfig *llm_schema.ModelRequestConfig,
-	modelClientConfig *llm_schema.ModelClientConfig,
-) bool {
-	changed := p.ContextProcessor.RebindModelReference(model, modelConfig, modelClientConfig)
-	if p.ContextProcessor.Model() != nil && (changed || p.compressionExecutor == nil) {
-		p.compressionExecutor = cesupport.NewCompressionExecutor(p.ContextProcessor.Model())
-	}
-	return changed
-}
-
-// TriggerGetContextWindow 窗口物化触发判定（被动触发，超阈值才压缩）。
-// Python: base.py:181 (trigger_get_context_window)
-func (p *PrefixCompactProcessor) TriggerGetContextWindow(
-	ctx context.Context,
-	mc iface.ModelContext,
-	cw iface.ContextWindow,
-	opts ...iface.Option,
-) (bool, error) {
-	_ = ctx
-	opt := p.newProcessorOption(opts)
-	if p.compressionExecutor == nil {
-		return false, nil
-	}
-
-	totalTokens := p.countContextWindowTokens(cw, mc)
-	contextMax := p.resolveContextMax(mc, opt.ModelName)
-	absoluteThreshold := p.resolveTriggerTokenLimit(contextMax)
-	if totalTokens < absoluteThreshold {
-		p.writeContextDebug(mc, "threshold_check", map[string]any{
-			"phase": "get_context_window", "total_tokens": totalTokens,
-			"context_max": contextMax, "threshold": absoluteThreshold,
-			"hit": false, "reason": "below_threshold",
-		})
-		return false, nil
-	}
-
-	span := p.buildSpanHook(cw.ContextMessages)
-	if !span.HasTarget() {
-		p.writeContextDebug(mc, "threshold_check", map[string]any{
-			"phase": "get_context_window", "total_tokens": totalTokens,
-			"context_max": contextMax, "threshold": absoluteThreshold,
-			"hit": false, "reason": "no_compressible_span",
-		})
-		return false, nil
-	}
-	targetTokens := p.countMessagesTokens(span.MessagesToCompress, mc, false)
-	minTargetTokens := int(float64(contextMax) * p.minTargetContextRatio())
-	if targetTokens < minTargetTokens {
-		logger.Info(logComponent).
-			Str("processor", p.ProcessorType()).
-			Int("target_tokens", targetTokens).
-			Int("min_target", minTargetTokens).
-			Msgf("[%s skipped] compression target tokens below min target", p.ProcessorType())
-		p.writeContextDebug(mc, "threshold_check", map[string]any{
-			"phase": "get_context_window", "total_tokens": totalTokens,
-			"context_max": contextMax, "threshold": absoluteThreshold,
-			"hit": false, "reason": "target_below_min",
-			"target_tokens": targetTokens, "min_target_tokens": minTargetTokens,
-		})
-		return false, nil
-	}
-
-	logger.Info(logComponent).
-		Str("processor", p.ProcessorType()).
-		Int("total_tokens", totalTokens).
-		Int("threshold", absoluteThreshold).
-		Int("context_max", contextMax).
-		Msgf("[%s triggered] context tokens reached threshold", p.ProcessorType())
-	p.writeContextDebug(mc, "threshold_check", map[string]any{
-		"phase": "get_context_window", "total_tokens": totalTokens,
-		"context_max": contextMax, "threshold": absoluteThreshold,
-		"hit": true, "reason": "reached_threshold",
-		"target_tokens": targetTokens,
-	})
-	return true, nil
-}
-
-// OnGetContextWindow 执行压缩并回写窗口/上下文。
-// Python: base.py:255 (on_get_context_window)
-func (p *PrefixCompactProcessor) OnGetContextWindow(
-	ctx context.Context,
-	mc iface.ModelContext,
-	cw iface.ContextWindow,
-	opts ...iface.Option,
-) (*iface.ContextEvent, iface.ContextWindow, error) {
-	opt := p.newProcessorOption(opts)
-	if p.compressionExecutor == nil {
-		return nil, cw, nil
-	}
-
-	p.ResetCompressionUsage()
-	originalMessages := append([]llm_schema.BaseMessage(nil), cw.ContextMessages...)
-	span := p.buildSpanHook(originalMessages)
-	if !span.HasTarget() {
-		return nil, cw, nil
-	}
-	p.writeContextDebug(mc, "span_built", map[string]any{
-		"phase":                "get_context_window",
-		"preserved_prefix":     spanSummary(span.PreservedPrefix),
-		"messages_to_compress": spanSummary(span.MessagesToCompress),
-		"protected_tail":       spanSummary(span.ProtectedTail),
-	})
-
-	prompt := p.buildPrompt(span, optString(opt.Extra, "preserve_instruction"))
-	invokeResult := p.invokeCompressionWithRetries(ctx, mc, &cw, span, prompt)
-	if invokeResult == nil {
-		return nil, cw, nil
-	}
-	response, span, request := invokeResult.response, invokeResult.span, invokeResult.request
-	p.RecordCompressionUsage(response.Response)
-
-	summary := extractStateSnapshotOrRaw(response.Content())
-	if summary == "" {
-		return nil, cw, nil
-	}
-
-	archive := p.archiveCompressedMessages(mc, originalMessages, span)
-	memoryID := ""
-	if archive != nil {
-		memoryID = archive.MemoryID
-	}
-	memoryMessage := llm_schema.NewUserMessage(p.wrapMemoryBlock(summary, memoryID))
-	newMessages := p.buildCompactedMessages(mc, originalMessages, span, memoryMessage)
-	if !p.hasCompressionBenefit(mc, originalMessages, newMessages) {
-		if archive != nil {
-			p.deleteCompressionArchive(archive)
-		}
-		return nil, cw, nil
-	}
-
-	cw.ContextMessages = newMessages
-	mc.SetMessages(newMessages, true)
-
-	p.dumpCompressionArtifact(mc, &cw, originalMessages, span, prompt, request, response.Content(), summary, newMessages)
-
-	return &iface.ContextEvent{
-		EventType:        p.ProcessorType(),
-		MessagesToModify: indexRange(len(originalMessages)),
-		CompactSummary:   memoryMessage.GetContent().Text(),
-		CompressionUsage: p.CurrentCompressionUsage(),
-	}, cw, nil
 }
 
 // compressionInvokeResult invokeCompressionWithRetries 的成功产物三元组。
@@ -943,6 +622,325 @@ func (p *PrefixCompactProcessor) config() *PrefixCompactProcessorConfig {
 	return unwrapBaseConfig(p.ContextProcessor.Config())
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// transientCompressionMaxRetries 瞬态错误最大重试次数
+	// Python: base.py:56 (_TRANSIENT_COMPRESSION_MAX_RETRIES)
+	transientCompressionMaxRetries = 2
+	// transientCompressionRetryBaseDelaySeconds 瞬态重试基础退避秒数
+	// Python: base.py:57 (_TRANSIENT_COMPRESSION_RETRY_BASE_DELAY_SECONDS)
+	transientCompressionRetryBaseDelaySeconds = 0.05
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// contextOverflowRetryBudgetRatios 上下文溢出重试预算比例序列。
+// Python: base.py:49 (_CONTEXT_OVERFLOW_RETRY_BUDGET_RATIOS)
+var contextOverflowRetryBudgetRatios = []float64{0.85, 0.65, 0.5}
+
+// transientCompressionErrorKinds 可瞬态重试的错误分类集合。
+// Python: base.py:50 (_TRANSIENT_COMPRESSION_ERROR_KINDS)
+var transientCompressionErrorKinds = map[cesupport.CompressionErrorKind]bool{
+	cesupport.CompressionErrorKindRateLimit:      true,
+	cesupport.CompressionErrorKindTimeout:        true,
+	cesupport.CompressionErrorKindServerUnstable: true,
+	cesupport.CompressionErrorKindUnknown:        true,
+}
+
+// stateSnapshotPattern 摘要快照抽取正则
+// Python: base.py:785 re.search(r"<state_snapshot>\s*(.*?)\s*</state_snapshot>", ..., DOTALL|IGNORECASE)
+var stateSnapshotPattern = regexp.MustCompile(`(?is)<state_snapshot>\s*(.*?)\s*</state_snapshot>`)
+
+// PrefixCompactProcessorConfig 实现 ModelBindingConfig 的编译期锚（D-24.2-7）。
+var _ forked.ModelBindingConfig = (*PrefixCompactProcessorConfig)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewPrefixCompactProcessorConfig 创建配置，字段使用 Python 默认值。
+func NewPrefixCompactProcessorConfig() *PrefixCompactProcessorConfig {
+	return &PrefixCompactProcessorConfig{
+		TriggerContextRatio:   0.4,
+		MinTargetContextRatio: 0.1,
+	}
+}
+
+// Validate 校验配置（Python pydantic Field 约束等价）。
+func (c *PrefixCompactProcessorConfig) Validate() error {
+	if c.TriggerContextRatio <= 0 || c.TriggerContextRatio >= 1 {
+		return fmt.Errorf("trigger_context_ratio 必须在 (0,1) 区间，当前值: %v", c.TriggerContextRatio)
+	}
+	if c.MinTargetContextRatio < 0 || c.MinTargetContextRatio >= 1 {
+		return fmt.Errorf("min_target_context_ratio 必须在 [0,1) 区间，当前值: %v", c.MinTargetContextRatio)
+	}
+	return nil
+}
+
+// GetModel 返回配置携带的模型请求配置。
+// Python: PrefixCompactProcessorConfig.model 属性
+func (c *PrefixCompactProcessorConfig) GetModel() *llm_schema.ModelRequestConfig { return c.Model }
+
+// GetModelClient 返回配置携带的模型客户端配置。
+// Python: PrefixCompactProcessorConfig.model_client 属性
+func (c *PrefixCompactProcessorConfig) GetModelClient() *llm_schema.ModelClientConfig {
+	return c.ModelClient
+}
+
+// SetModel 写回模型请求配置。
+// Python: model_validator 经 Pydantic 赋值；Go 显式写回（D-24.2-7 窄接口）。
+func (c *PrefixCompactProcessorConfig) SetModel(m *llm_schema.ModelRequestConfig) { c.Model = m }
+
+// SetModelClient 写回模型客户端配置。
+func (c *PrefixCompactProcessorConfig) SetModelClient(mc *llm_schema.ModelClientConfig) {
+	c.ModelClient = mc
+}
+
+// NewPrefixCompactProcessor 创建基座处理器（config 可为基座配置或子类配置，
+// 原样存储以保留子类形态——Python __init__ 直接存 config 实例）。
+// Python: base.py:154 (PrefixCompactProcessor.__init__)
+func NewPrefixCompactProcessor(config any) *PrefixCompactProcessor {
+	p := &PrefixCompactProcessor{
+		ContextProcessor:          forked.NewContextProcessor(config),
+		MemoryBlockOpen:           "<memory_block>",
+		MemoryBlockClose:          "</memory_block>",
+		DefaultPrompt:             "",
+		ProcessorLabel:            "PrefixCompactProcessor",
+		MemoryBlockMeaning:        "This is compressed context from earlier messages. It is not a new user request.",
+		MemoryBlockConflictPolicy: "Newer raw messages and the latest explicit user intent override this compressed context.",
+	}
+	if cfg := unwrapBaseConfig(config); cfg != nil && cfg.ModelClient != nil && cfg.Model != nil {
+		// Python: self._model = Model(model_client, model)
+		if m, err := llm.NewModel(cfg.ModelClient, cfg.Model); err == nil {
+			p.ContextProcessor.RebindModelReference(m, cfg.Model, cfg.ModelClient)
+			// Python: self._compression_executor = CompressionExecutor(self._model)
+			p.compressionExecutor = cesupport.NewCompressionExecutor(m)
+		}
+	}
+	// 默认分段钩子：基座不可实例化使用，返回空跨度（等价 Python NotImplementedError
+	// 的"无目标"面）；子类构造器覆盖（见 buildSpanHook 注释）。
+	p.buildSpanHook = func([]llm_schema.BaseMessage) PrefixCompactSpan { return PrefixCompactSpan{} }
+	return p
+}
+
+// RejectLegacyRecallConfigFields 拒绝旧版 recall 配置字段（已迁 ContextEngineConfig.compression_recall_config）。
+// Python: base.py:87 (PrefixCompactProcessorConfig._reject_legacy_recall_config, model_validator)
+func RejectLegacyRecallConfigFields(value map[string]any) error {
+	if value == nil {
+		return nil
+	}
+	legacyFields := []string{
+		"enable_recall",
+		"recall_chunk_size_tokens",
+		"recall_chunk_overlap_tokens",
+	}
+	var configured []string
+	for _, field := range legacyFields {
+		if _, ok := value[field]; ok {
+			configured = append(configured, field)
+		}
+	}
+	if len(configured) > 0 {
+		// Python: sorted(configured_fields)；legacyFields 本身按字典序排列
+		return fmt.Errorf("%s moved to ContextEngineConfig.compression_recall_config", strings.Join(configured, ", "))
+	}
+	return nil
+}
+
+// AdjustKeepRecentForToolBoundaries 把 keep_recent 起点外扩到工具配对边界（不拆散 tool_call/ToolMessage）。
+// Python: base.py:101 (adjust_keep_recent_for_tool_boundaries)
+func AdjustKeepRecentForToolBoundaries(messages []llm_schema.BaseMessage, keepRecent int) int {
+	if keepRecent <= 0 || len(messages) == 0 {
+		return max(keepRecent, 0)
+	}
+
+	start := max(len(messages)-keepRecent, 0)
+	for {
+		protectedToolResultIDs := toolResultIDs(messages[start:])
+		if len(protectedToolResultIDs) == 0 {
+			break
+		}
+
+		adjustedStart := start
+		for index, message := range messages[:start] {
+			am, ok := message.(*llm_schema.AssistantMessage)
+			if !ok {
+				continue
+			}
+			toolIDs := messageToolCallIDs(am)
+			if intersects(toolIDs, protectedToolResultIDs) {
+				adjustedStart = min(adjustedStart, index)
+			}
+		}
+
+		if adjustedStart == start {
+			break
+		}
+		start = adjustedStart
+	}
+
+	return len(messages) - start
+}
+
+// FindLastRealUserMessageIndex 返回最后一条真实用户消息的下标（无则 -1）。
+// Python: base.py:126 (find_last_real_user_message_index)
+func FindLastRealUserMessageIndex(messages []llm_schema.BaseMessage) int {
+	for index := len(messages) - 1; index >= 0; index-- {
+		if isRealUserMessage(messages[index]) {
+			return index
+		}
+	}
+	return -1
+}
+
+// ProcessorType 处理器类型标识。
+// Python: processor_label 类属性（元类注入 __processor_type，D-24.2-1）。
+func (p *PrefixCompactProcessor) ProcessorType() string { return p.ProcessorLabel }
+
+// RebindModel 把缓存的压缩执行器迁到当前 agent 模型。
+// Python: base.py:164 (PrefixCompactProcessor.rebind_model)
+func (p *PrefixCompactProcessor) RebindModel(
+	model *llm.Model,
+	modelConfig *llm_schema.ModelRequestConfig,
+	modelClientConfig *llm_schema.ModelClientConfig,
+) bool {
+	changed := p.ContextProcessor.RebindModelReference(model, modelConfig, modelClientConfig)
+	if p.ContextProcessor.Model() != nil && (changed || p.compressionExecutor == nil) {
+		p.compressionExecutor = cesupport.NewCompressionExecutor(p.ContextProcessor.Model())
+	}
+	return changed
+}
+
+// TriggerGetContextWindow 窗口物化触发判定（被动触发，超阈值才压缩）。
+// Python: base.py:181 (trigger_get_context_window)
+func (p *PrefixCompactProcessor) TriggerGetContextWindow(
+	ctx context.Context,
+	mc iface.ModelContext,
+	cw iface.ContextWindow,
+	opts ...iface.Option,
+) (bool, error) {
+	_ = ctx
+	opt := p.newProcessorOption(opts)
+	if p.compressionExecutor == nil {
+		return false, nil
+	}
+
+	totalTokens := p.countContextWindowTokens(cw, mc)
+	contextMax := p.resolveContextMax(mc, opt.ModelName)
+	absoluteThreshold := p.resolveTriggerTokenLimit(contextMax)
+	if totalTokens < absoluteThreshold {
+		p.writeContextDebug(mc, "threshold_check", map[string]any{
+			"phase": "get_context_window", "total_tokens": totalTokens,
+			"context_max": contextMax, "threshold": absoluteThreshold,
+			"hit": false, "reason": "below_threshold",
+		})
+		return false, nil
+	}
+
+	span := p.buildSpanHook(cw.ContextMessages)
+	if !span.HasTarget() {
+		p.writeContextDebug(mc, "threshold_check", map[string]any{
+			"phase": "get_context_window", "total_tokens": totalTokens,
+			"context_max": contextMax, "threshold": absoluteThreshold,
+			"hit": false, "reason": "no_compressible_span",
+		})
+		return false, nil
+	}
+	targetTokens := p.countMessagesTokens(span.MessagesToCompress, mc, false)
+	minTargetTokens := int(float64(contextMax) * p.minTargetContextRatio())
+	if targetTokens < minTargetTokens {
+		logger.Info(logComponent).
+			Str("processor", p.ProcessorType()).
+			Int("target_tokens", targetTokens).
+			Int("min_target", minTargetTokens).
+			Msgf("[%s skipped] compression target tokens below min target", p.ProcessorType())
+		p.writeContextDebug(mc, "threshold_check", map[string]any{
+			"phase": "get_context_window", "total_tokens": totalTokens,
+			"context_max": contextMax, "threshold": absoluteThreshold,
+			"hit": false, "reason": "target_below_min",
+			"target_tokens": targetTokens, "min_target_tokens": minTargetTokens,
+		})
+		return false, nil
+	}
+
+	logger.Info(logComponent).
+		Str("processor", p.ProcessorType()).
+		Int("total_tokens", totalTokens).
+		Int("threshold", absoluteThreshold).
+		Int("context_max", contextMax).
+		Msgf("[%s triggered] context tokens reached threshold", p.ProcessorType())
+	p.writeContextDebug(mc, "threshold_check", map[string]any{
+		"phase": "get_context_window", "total_tokens": totalTokens,
+		"context_max": contextMax, "threshold": absoluteThreshold,
+		"hit": true, "reason": "reached_threshold",
+		"target_tokens": targetTokens,
+	})
+	return true, nil
+}
+
+// OnGetContextWindow 执行压缩并回写窗口/上下文。
+// Python: base.py:255 (on_get_context_window)
+func (p *PrefixCompactProcessor) OnGetContextWindow(
+	ctx context.Context,
+	mc iface.ModelContext,
+	cw iface.ContextWindow,
+	opts ...iface.Option,
+) (*iface.ContextEvent, iface.ContextWindow, error) {
+	opt := p.newProcessorOption(opts)
+	if p.compressionExecutor == nil {
+		return nil, cw, nil
+	}
+
+	p.ResetCompressionUsage()
+	originalMessages := append([]llm_schema.BaseMessage(nil), cw.ContextMessages...)
+	span := p.buildSpanHook(originalMessages)
+	if !span.HasTarget() {
+		return nil, cw, nil
+	}
+	p.writeContextDebug(mc, "span_built", map[string]any{
+		"phase":                "get_context_window",
+		"preserved_prefix":     spanSummary(span.PreservedPrefix),
+		"messages_to_compress": spanSummary(span.MessagesToCompress),
+		"protected_tail":       spanSummary(span.ProtectedTail),
+	})
+
+	prompt := p.buildPrompt(span, optString(opt.Extra, "preserve_instruction"))
+	invokeResult := p.invokeCompressionWithRetries(ctx, mc, &cw, span, prompt)
+	if invokeResult == nil {
+		return nil, cw, nil
+	}
+	response, span, request := invokeResult.response, invokeResult.span, invokeResult.request
+	p.RecordCompressionUsage(response.Response)
+
+	summary := extractStateSnapshotOrRaw(response.Content())
+	if summary == "" {
+		return nil, cw, nil
+	}
+
+	archive := p.archiveCompressedMessages(mc, originalMessages, span)
+	memoryID := ""
+	if archive != nil {
+		memoryID = archive.MemoryID
+	}
+	memoryMessage := llm_schema.NewUserMessage(p.wrapMemoryBlock(summary, memoryID))
+	newMessages := p.buildCompactedMessages(mc, originalMessages, span, memoryMessage)
+	if !p.hasCompressionBenefit(mc, originalMessages, newMessages) {
+		if archive != nil {
+			p.deleteCompressionArchive(archive)
+		}
+		return nil, cw, nil
+	}
+
+	cw.ContextMessages = newMessages
+	mc.SetMessages(newMessages, true)
+
+	p.dumpCompressionArtifact(mc, &cw, originalMessages, span, prompt, request, response.Content(), summary, newMessages)
+
+	return &iface.ContextEvent{
+		EventType:        p.ProcessorType(),
+		MessagesToModify: indexRange(len(originalMessages)),
+		CompactSummary:   memoryMessage.GetContent().Text(),
+		CompressionUsage: p.CurrentCompressionUsage(),
+	}, cw, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // unwrapBaseConfig 从基座/子类配置中解包基座配置。
 func unwrapBaseConfig(config any) *PrefixCompactProcessorConfig {
 	switch c := config.(type) {

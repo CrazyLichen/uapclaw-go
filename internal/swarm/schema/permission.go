@@ -8,19 +8,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// PublicHTTPSFetchContextAttr 公开 HTTPS 抓取的 per-tool 回调属性键。
-	//
-	// Python: tool_permission_context.PUBLIC_HTTPS_FETCH_CONTEXT_ATTR
-	// （jiuwenswarm/agents/harness/common/rails/permissions/tool_permission_context.py:14）
-	//
-	// 这是限制标记而非授权，且「从不共享 ctx.extra」——上游刻意不把它放进
-	// __all__，只在权限层内部使用。Go 侧落在 schema 包供 permissions 引用。
-	PublicHTTPSFetchContextAttr = "_jiuwenswarm_public_https_fetch"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PermissionContext 权限上下文，描述一次权限判断所需的环境信息。
 type PermissionContext struct {
 	// PrincipalUserID 权限 owner（channel config 的 my_user_id）
@@ -57,12 +44,22 @@ type toolPermRequestIDKey struct{}
 type skillsRebuildSilentKey struct{}
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // PermissionContextOption 权限上下文构造选项函数。
 type PermissionContextOption func(*PermissionContext)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// PublicHTTPSFetchContextAttr 公开 HTTPS 抓取的 per-tool 回调属性键。
+	//
+	// Python: tool_permission_context.PUBLIC_HTTPS_FETCH_CONTEXT_ATTR
+	// （jiuwenswarm/agents/harness/common/rails/permissions/tool_permission_context.py:14）
+	//
+	// 这是限制标记而非授权，且「从不共享 ctx.extra」——上游刻意不把它放进
+	// __all__，只在权限层内部使用。Go 侧落在 schema 包供 permissions 引用。
+	PublicHTTPSFetchContextAttr = "_jiuwenswarm_public_https_fetch"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewPermissionContext 创建权限上下文实例。
 // EnableMemory 默认为 true，对齐 Python: PermissionContext.enable_memory = True。
 func NewPermissionContext(opts ...PermissionContextOption) *PermissionContext {
@@ -348,7 +345,6 @@ func SetupPermissionContext(channelID string, metadata map[string]any) *Permissi
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // stringFieldOf 读取 map 里的字符串字段，非字符串或缺失返回空串。
 //
 // Python: str(meta.get(key, "") or "").strip()

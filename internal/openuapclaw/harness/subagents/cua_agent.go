@@ -18,6 +18,51 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// CuaAgentConfigParams BuildCuaAgentConfig 的具名参数（对齐 Python
+// build_cua_agent_config 的 keyword-only 参数列表，cua_agent.py:220-248）。
+type CuaAgentConfigParams struct {
+	// Card Agent 身份卡片（nil 时用默认 cua_agent 卡片）
+	Card *agentschema.AgentCard
+	// SystemPrompt 系统提示词（空时用默认）
+	SystemPrompt string
+	// Tools 工具卡片列表
+	Tools []*tool.ToolCard
+	// Mcps MCP 服务器配置列表
+	Mcps []*mcptypes.McpServerConfig
+	// Rails rail 列表
+	Rails []sainterfaces.AgentRail
+	// EnableTaskLoop 是否启用任务循环
+	EnableTaskLoop bool
+	// MaxIterations 最大迭代次数
+	MaxIterations int
+	// Workspace 工作空间
+	Workspace *workspace.Workspace
+	// Skills 技能名称列表
+	Skills []string
+	// Backend 后端协议实例
+	Backend any
+	// SysOperation 系统操作实例
+	SysOperation sysop.SysOperation
+	// Language 语言偏好
+	Language string
+	// PromptMode 提示词模式
+	PromptMode hschema.PromptMode
+	// CuaCapabilities 能力选择（nil=默认授权）
+	CuaCapabilities []string
+	// CuaInstanceKey 实例键（仅 API 稳定性保留，无实际效果：
+	// 每个 agent 拿到自己的工具实例，按 card id 限定注册）
+	CuaInstanceKey string
+	// CuaSnapshotKeepLastK 保留在上下文里的最近截图数（默认 3）
+	CuaSnapshotKeepLastK int
+	// CuaPauseOnUserInput 桌面操作在用户使用机器时挂起（默认关）
+	CuaPauseOnUserInput bool
+	// Permissions 权限策略（启用工具权限引擎；nil=无权限引擎）
+	Permissions map[string]any
+	// PermissionHost 权限确认宿主（ASK 策略需配对）
+	PermissionHost any
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// CuaAgentFactoryName cua 桌面子代理工厂注册名。
 	// Python: CUA_AGENT_FACTORY_NAME (harness/subagents/cua_agent.py:56)
@@ -32,10 +77,6 @@ const (
 	// Python: _CUA_OFFLOAD_PREVIEW_CHARS (cua_agent.py:63-65)
 	cuaOffloadPreviewChars = 200
 )
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// 以下提示词/描述文案一比一复刻 Python 原文（规则：提示词逐字抄，不翻译不改写）。
 
 // cuaPromptEN 英文默认系统提示词。
 // Python: _CUA_PROMPT_EN (cua_agent.py:67-101)
@@ -94,6 +135,14 @@ const cuaPromptCN = "你是桌面自动化代理，通过截图和真实的鼠�
 	"不要把它们交给浏览器代理，浏览器代理无法访问这些窗口。" +
 	"避免重复动作；只有屏幕上有具体证据证明任务完成时，才声明完成。"
 
+// 默认描述双语文案。
+// Python: DEFAULT_CUA_AGENT_DESCRIPTION_* (cua_agent.py:174-182)
+const cuaDescriptionEN = "Dedicated desktop subagent that controls host applications through screenshots and real mouse and " +
+	"keyboard input; requires a vision-capable model."
+
+const cuaDescriptionCN = "专用桌面子代理，通过截图和真实的鼠标键盘输入操作本机应用程序；需要具备视觉能力的模型。"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // DefaultCuaAgentSystemPrompt 默认系统提示词双语文案。
 // Python: DEFAULT_CUA_AGENT_SYSTEM_PROMPT (cua_agent.py:134-137)
 var DefaultCuaAgentSystemPrompt = map[string]string{
@@ -145,12 +194,6 @@ var CuaPermissionRules = []map[string]any{
 	},
 }
 
-// 默认描述双语文案。
-// Python: DEFAULT_CUA_AGENT_DESCRIPTION_* (cua_agent.py:174-182)
-const cuaDescriptionEN = "Dedicated desktop subagent that controls host applications through screenshots and real mouse and " +
-	"keyboard input; requires a vision-capable model."
-const cuaDescriptionCN = "专用桌面子代理，通过截图和真实的鼠标键盘输入操作本机应用程序；需要具备视觉能力的模型。"
-
 // DefaultCuaAgentDescription 默认描述双语文案表。
 // Python: DEFAULT_CUA_AGENT_DESCRIPTION (cua_agent.py:183-186)
 var DefaultCuaAgentDescription = map[string]string{
@@ -158,71 +201,7 @@ var DefaultCuaAgentDescription = map[string]string{
 	"en": cuaDescriptionEN,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// CuaAgentConfigParams BuildCuaAgentConfig 的具名参数（对齐 Python
-// build_cua_agent_config 的 keyword-only 参数列表，cua_agent.py:220-248）。
-type CuaAgentConfigParams struct {
-	// Card Agent 身份卡片（nil 时用默认 cua_agent 卡片）
-	Card *agentschema.AgentCard
-	// SystemPrompt 系统提示词（空时用默认）
-	SystemPrompt string
-	// Tools 工具卡片列表
-	Tools []*tool.ToolCard
-	// Mcps MCP 服务器配置列表
-	Mcps []*mcptypes.McpServerConfig
-	// Rails rail 列表
-	Rails []sainterfaces.AgentRail
-	// EnableTaskLoop 是否启用任务循环
-	EnableTaskLoop bool
-	// MaxIterations 最大迭代次数
-	MaxIterations int
-	// Workspace 工作空间
-	Workspace *workspace.Workspace
-	// Skills 技能名称列表
-	Skills []string
-	// Backend 后端协议实例
-	Backend any
-	// SysOperation 系统操作实例
-	SysOperation sysop.SysOperation
-	// Language 语言偏好
-	Language string
-	// PromptMode 提示词模式
-	PromptMode hschema.PromptMode
-	// CuaCapabilities 能力选择（nil=默认授权）
-	CuaCapabilities []string
-	// CuaInstanceKey 实例键（仅 API 稳定性保留，无实际效果：
-	// 每个 agent 拿到自己的工具实例，按 card id 限定注册）
-	CuaInstanceKey string
-	// CuaSnapshotKeepLastK 保留在上下文里的最近截图数（默认 3）
-	CuaSnapshotKeepLastK int
-	// CuaPauseOnUserInput 桌面操作在用户使用机器时挂起（默认关）
-	CuaPauseOnUserInput bool
-	// Permissions 权限策略（启用工具权限引擎；nil=无权限引擎）
-	Permissions map[string]any
-	// PermissionHost 权限确认宿主（ASK 策略需配对）
-	PermissionHost any
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// defaultCuaSystemPrompt 默认系统提示词（按已允许工具名追加 kill_app 后缀）。
-// Python: _default_system_prompt (cua_agent.py:189-194)
-func defaultCuaSystemPrompt(language string, allowedToolNames []string) string {
-	prompt, ok := DefaultCuaAgentSystemPrompt[language]
-	if !ok || prompt == "" {
-		prompt = DefaultCuaAgentSystemPrompt["cn"]
-	}
-	if containsStr(allowedToolNames, "kill_app") {
-		suffix, ok := CuaKillAppPromptSuffix[language]
-		if !ok || suffix == "" {
-			suffix = CuaKillAppPromptSuffix["cn"]
-		}
-		prompt += suffix
-	}
-	return prompt
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WithCuaPermissionRules 调用方策略加桌面规则；调用方的 map 不被修改。
 // 消费方是 create_cua_agent（物化半区 ⤴️ 领域十八）：
 // `config_kwargs["permissions"] = _with_cua_permission_rules(...)`（:317-319）。
@@ -243,77 +222,6 @@ func WithCuaPermissionRules(permissions map[string]any) map[string]any {
 	merged["rules"] = rules
 	return merged
 }
-
-// deepCopyMap 深拷贝 string→any map（一层值递归）。
-// Python: copy.deepcopy——本仓 map 值域为标量/字符串列表/嵌套 map，逐层拷贝。
-func deepCopyMap(src map[string]any) map[string]any {
-	out := make(map[string]any, len(src))
-	for k, v := range src {
-		out[k] = deepCopyValue(v)
-	}
-	return out
-}
-
-// deepCopyValue 递归拷贝已知容器形态。
-func deepCopyValue(v any) any {
-	switch typed := v.(type) {
-	case map[string]any:
-		return deepCopyMap(typed)
-	case []string:
-		out := make([]string, len(typed))
-		copy(out, typed)
-		return out
-	case []map[string]any:
-		out := make([]map[string]any, len(typed))
-		for i, item := range typed {
-			out[i] = deepCopyMap(item)
-		}
-		return out
-	case []any:
-		out := make([]any, len(typed))
-		for i, item := range typed {
-			out[i] = deepCopyValue(item)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-// resolveCapabilitySelection 校验能力选择（对照受信任目录）。
-// Python: _resolve_capability_selection (cua_agent.py:189-205)
-func resolveCapabilitySelection(cuaCapabilities []string) (*hcua.ResolvedCuaCapabilities, error) {
-	requested := cuaCapabilities
-	if cuaCapabilities == nil {
-		requested = hcua.DefaultCuaAgentCapabilityNames
-	}
-	resolved, err := hcua.ResolveCuaCapabilities(requested, hcua.DefaultCuaCapabilities)
-	if err != nil {
-		return nil, err
-	}
-	if len(resolved.RejectedNames) > 0 {
-		rejected := strings.Join(resolved.RejectedNames, ", ")
-		available := make([]string, 0, len(hcua.DefaultCuaCapabilities))
-		for _, capability := range hcua.DefaultCuaCapabilities {
-			available = append(available, capability.Name)
-		}
-		return nil, fmt.Errorf("Unsupported cua capabilities: %s. Available capabilities: %s",
-			rejected, strings.Join(available, ", "))
-	}
-	return resolved, nil
-}
-
-// validateSnapshotKeepLastK 在配置期拒绝不可用的保留数（而非首次工具调用）。
-// Python: _validate_snapshot_keep_last_k (cua_agent.py:208-215)：
-// 必须是 int >= 1（bool 不是 int——Go 无该歧义，仅校验 >= 1）。
-func validateSnapshotKeepLastK(cuaSnapshotKeepLastK int) error {
-	if cuaSnapshotKeepLastK < 1 {
-		return fmt.Errorf("cua_snapshot_keep_last_k must be an int >= 1, got %d", cuaSnapshotKeepLastK)
-	}
-	return nil
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // BuildCuaAgentConfig 构造物化为 CreateCuaAgent() 的 SubAgentConfig（配置半区）。
 //
@@ -407,6 +315,93 @@ func BuildCuaAgentConfig(model *llm.Model, params *CuaAgentConfigParams) (*hsche
 	cfg.FactoryKwargs = factoryKwargs
 
 	return cfg, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// defaultCuaSystemPrompt 默认系统提示词（按已允许工具名追加 kill_app 后缀）。
+// Python: _default_system_prompt (cua_agent.py:189-194)
+func defaultCuaSystemPrompt(language string, allowedToolNames []string) string {
+	prompt, ok := DefaultCuaAgentSystemPrompt[language]
+	if !ok || prompt == "" {
+		prompt = DefaultCuaAgentSystemPrompt["cn"]
+	}
+	if containsStr(allowedToolNames, "kill_app") {
+		suffix, ok := CuaKillAppPromptSuffix[language]
+		if !ok || suffix == "" {
+			suffix = CuaKillAppPromptSuffix["cn"]
+		}
+		prompt += suffix
+	}
+	return prompt
+}
+
+// deepCopyMap 深拷贝 string→any map（一层值递归）。
+// Python: copy.deepcopy——本仓 map 值域为标量/字符串列表/嵌套 map，逐层拷贝。
+func deepCopyMap(src map[string]any) map[string]any {
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		out[k] = deepCopyValue(v)
+	}
+	return out
+}
+
+// deepCopyValue 递归拷贝已知容器形态。
+func deepCopyValue(v any) any {
+	switch typed := v.(type) {
+	case map[string]any:
+		return deepCopyMap(typed)
+	case []string:
+		out := make([]string, len(typed))
+		copy(out, typed)
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(typed))
+		for i, item := range typed {
+			out[i] = deepCopyMap(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = deepCopyValue(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// resolveCapabilitySelection 校验能力选择（对照受信任目录）。
+// Python: _resolve_capability_selection (cua_agent.py:189-205)
+func resolveCapabilitySelection(cuaCapabilities []string) (*hcua.ResolvedCuaCapabilities, error) {
+	requested := cuaCapabilities
+	if cuaCapabilities == nil {
+		requested = hcua.DefaultCuaAgentCapabilityNames
+	}
+	resolved, err := hcua.ResolveCuaCapabilities(requested, hcua.DefaultCuaCapabilities)
+	if err != nil {
+		return nil, err
+	}
+	if len(resolved.RejectedNames) > 0 {
+		rejected := strings.Join(resolved.RejectedNames, ", ")
+		available := make([]string, 0, len(hcua.DefaultCuaCapabilities))
+		for _, capability := range hcua.DefaultCuaCapabilities {
+			available = append(available, capability.Name)
+		}
+		return nil, fmt.Errorf("Unsupported cua capabilities: %s. Available capabilities: %s",
+			rejected, strings.Join(available, ", "))
+	}
+	return resolved, nil
+}
+
+// validateSnapshotKeepLastK 在配置期拒绝不可用的保留数（而非首次工具调用）。
+// Python: _validate_snapshot_keep_last_k (cua_agent.py:208-215)：
+// 必须是 int >= 1（bool 不是 int——Go 无该歧义，仅校验 >= 1）。
+func validateSnapshotKeepLastK(cuaSnapshotKeepLastK int) error {
+	if cuaSnapshotKeepLastK < 1 {
+		return fmt.Errorf("cua_snapshot_keep_last_k must be an int >= 1, got %d", cuaSnapshotKeepLastK)
+	}
+	return nil
 }
 
 // containsStr 判断列表是否含目标串。

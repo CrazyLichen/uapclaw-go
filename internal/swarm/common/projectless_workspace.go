@@ -35,6 +35,18 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ProjectlessTaskWorkspace 暴露给一个无项目任务会话的文件系统位置。
+// Python: ProjectlessTaskWorkspace (projectless_workspace.py:74-84)
+type ProjectlessTaskWorkspace struct {
+	// RootDir 任务根目录（dated chat-<n>）
+	RootDir string
+	// WorkDir 成员临时工作目录
+	WorkDir string
+	// OutputsDir 共享最终产物目录
+	OutputsDir string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// tasksDirEnv 任务根目录的环境变量覆盖。
 	// Python: _TASKS_DIR_ENV (projectless_workspace.py:32)
@@ -59,6 +71,7 @@ const (
 	maxTaskNameLength = 48
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // windowsReservedNames Windows 保留设备名集合。
 // Python: _WINDOWS_RESERVED_NAMES (projectless_workspace.py:39-71)
 var windowsReservedNames = map[string]bool{
@@ -76,21 +89,7 @@ var windowsReservedNames = map[string]bool{
 // （组合记号 \pM 亦被 \w 匹配，此处一并纳入以最小化偏差）。
 var slugNonWordChars = regexp.MustCompile(`[^\pL\pN\pM_.-]+`)
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ProjectlessTaskWorkspace 暴露给一个无项目任务会话的文件系统位置。
-// Python: ProjectlessTaskWorkspace (projectless_workspace.py:74-84)
-type ProjectlessTaskWorkspace struct {
-	// RootDir 任务根目录（dated chat-<n>）
-	RootDir string
-	// WorkDir 成员临时工作目录
-	WorkDir string
-	// OutputsDir 共享最终产物目录
-	OutputsDir string
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // Slugify 把自由文本折叠为稳定、文件系统安全的名字片段。
 // Python: slugify (projectless_workspace.py:348-374)
 //
@@ -156,7 +155,6 @@ func AllocateTaskWorkspace(tasksDir string, registryDir string, sessionID string
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resolvePath 等价 Python `Path(p).resolve()`：Abs + 符号链接消解；
 // 路径不存在时（EvalSymlinks 失败）仅返回 Abs 结果。
 func resolvePath(p string) string {

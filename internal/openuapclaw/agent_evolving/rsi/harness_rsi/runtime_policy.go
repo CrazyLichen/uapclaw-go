@@ -12,20 +12,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// RuntimePolicyFile 候选包运行时策略文件名（对齐 RUNTIME_POLICY_FILE）
-const RuntimePolicyFile = "runtime.yaml"
-
-// runtimePolicyKeys 支持的配置键白名单（对齐 RUNTIME_POLICY_KEYS）
-var runtimePolicyKeys = map[string]bool{"max_iterations": true, "on_max_iterations": true}
-
-// iterationLimitStrategies 迭代上限策略（对齐 ITERATION_LIMIT_STRATEGIES）
-var iterationLimitStrategies = []string{"error", "return_observations"}
-
-// runtimePolicyMaxBytes 配置文件大小上限（16 KiB）
-const runtimePolicyMaxBytes = 16384
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // HarnessRuntimePolicy 生效配置；宿主上限不可被候选更改（对齐 HarnessRuntimePolicy）
 type HarnessRuntimePolicy struct {
 	// MaxIterations 最大迭代次数
@@ -51,6 +37,21 @@ func (p HarnessRuntimePolicy) ToDict() map[string]any {
 	}
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// RuntimePolicyFile 候选包运行时策略文件名（对齐 RUNTIME_POLICY_FILE）
+const RuntimePolicyFile = "runtime.yaml"
+
+// runtimePolicyMaxBytes 配置文件大小上限（16 KiB）
+const runtimePolicyMaxBytes = 16384
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// runtimePolicyKeys 支持的配置键白名单（对齐 RUNTIME_POLICY_KEYS）
+var runtimePolicyKeys = map[string]bool{"max_iterations": true, "on_max_iterations": true}
+
+// iterationLimitStrategies 迭代上限策略（对齐 ITERATION_LIMIT_STRATEGIES）
+var iterationLimitStrategies = []string{"error", "return_observations"}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 func ValidateRuntimePolicy(data any, hardLimit int) (map[string]any, error) {
 	mapping, ok := data.(map[string]any)
 	if !ok {
@@ -145,7 +146,6 @@ func ReadRuntimePolicy(harnessPath string, defaultMaxIterations int, defaultOnMa
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // toIntStrict 仅当值是整数（非 bool）时返回真（对齐 Python type(value) is not int 判定）
 func toIntStrict(raw any) (int, bool) {
 	if _, isBool := raw.(bool); isBool {

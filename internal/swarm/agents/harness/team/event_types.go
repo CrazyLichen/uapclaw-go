@@ -10,6 +10,11 @@ import (
 // 对齐 Python: TeamEventCategory(str, Enum) (jiwenswarm/agents/harness/team/event_types.py)
 type TeamEventCategory string
 
+// TeamEventType 前端事件类型，命名约定 team.{category}.{action}。
+// 对齐 Python: TeamEventType(str, Enum) (jiwenswarm/agents/harness/team/event_types.py)
+type TeamEventType string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// EventCategoryMember 成员事件区域
 	EventCategoryMember TeamEventCategory = "team.member"
@@ -18,10 +23,6 @@ const (
 	// EventCategoryMessage 消息事件区域
 	EventCategoryMessage TeamEventCategory = "team.message"
 )
-
-// TeamEventType 前端事件类型，命名约定 team.{category}.{action}。
-// 对齐 Python: TeamEventType(str, Enum) (jiwenswarm/agents/harness/team/event_types.py)
-type TeamEventType string
 
 const (
 	// ── 成员事件 ──
@@ -56,7 +57,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// eventTypeToCategory TeamEventType → TeamEventCategory 映射。
 	// 对齐 Python: EVENT_TYPE_TO_CATEGORY（M-01: 无 MEMBER_CANCELED 条目）
@@ -96,7 +96,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // GetTeamEventType 将 SDK MonitorEventType 映射为前端 TeamEventType。
 // 对齐 Python: get_team_event_type(sdk_event_type: MonitorEventType) -> TeamEventType | None
 // 返回零值（空字符串）表示未映射，调用者应跳过该事件。

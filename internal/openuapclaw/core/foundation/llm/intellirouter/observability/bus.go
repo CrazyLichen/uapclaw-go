@@ -1,4 +1,3 @@
-// Package observability 事件总线。← observability/bus.py（一文件一文件对齐）。
 package observability
 
 import "fmt"

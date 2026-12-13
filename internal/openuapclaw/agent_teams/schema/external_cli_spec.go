@@ -6,33 +6,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
 )
 
-// AdapterNamesFunc 内置 CLI adapter 名单的注册钩子。
-// Python 校验器在函数体内惰性 import adapter 注册表
-// （team.py:474、:500，惰性 import 属偏差 D-15.13-c）；Go 侧 schema 包不能反向
-// import externalcli（externalcli 依赖 schema），故以钩子变量承载同一数据源，
-// 由 externalcli 包在 init 中注册。未注册时视为空名单（校验降级为无 adapter 判定）。
-var AdapterNamesFunc func() []string
-
-// adapterNames 安全取内置 adapter 名单。
-func adapterNames() []string {
-	if AdapterNamesFunc == nil {
-		return nil
-	}
-	return AdapterNamesFunc()
-}
-
-// isAdapterBacked 判断给定后端名是否为内置 adapter（Python available_adapters 判定）。
-func isAdapterBacked(cliAgent string) bool {
-	for _, name := range adapterNames() {
-		if name == cliAgent {
-			return true
-		}
-	}
-	return false
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ExternalCliModelConfig SDK 外部 CLI 成员的模型端点配置。
 //
 // Python: ExternalCliModelConfig (team.py:284)
@@ -309,6 +282,15 @@ func (s *ExternalCliAgentSpec) FindBuiltinModel(name string) *ExternalCliBuiltin
 	return nil
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// AdapterNamesFunc 内置 CLI adapter 名单的注册钩子。
+// Python 校验器在函数体内惰性 import adapter 注册表
+// （team.py:474、:500，惰性 import 属偏差 D-15.13-c）；Go 侧 schema 包不能反向
+// import externalcli（externalcli 依赖 schema），故以钩子变量承载同一数据源，
+// 由 externalcli 包在 init 中注册。未注册时视为空名单（校验降级为无 adapter 判定）。
+var AdapterNamesFunc func() []string
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // DefaultMCPServerCommand 团队 MCP stdio server 的默认启动 argv。
 // Python: mcp_server_command default_factory (team.py:458)
 func DefaultMCPServerCommand() []string {
@@ -333,4 +315,23 @@ func (m *ExternalCliBuiltinModel) ValidateDefaultEffort() error {
 	}
 	return exception.RaiseError(exception.StatusAgentTeamConfigInvalid,
 		exception.WithMsg(fmt.Sprintf("builtin model '%s' default_effort must be one of its efforts", m.Name)))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// adapterNames 安全取内置 adapter 名单。
+func adapterNames() []string {
+	if AdapterNamesFunc == nil {
+		return nil
+	}
+	return AdapterNamesFunc()
+}
+
+// isAdapterBacked 判断给定后端名是否为内置 adapter（Python available_adapters 判定）。
+func isAdapterBacked(cliAgent string) bool {
+	for _, name := range adapterNames() {
+		if name == cliAgent {
+			return true
+		}
+	}
+	return false
 }

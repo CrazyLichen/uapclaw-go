@@ -11,16 +11,6 @@ import (
 	"sync"
 )
 
-// 通知域与上限（对齐 toolkit.py:15-17, 24）
-const (
-	// toolIDDomain 工具 ID 域前缀（品牌内部串，对齐 _TOOL_ID_DOMAIN）
-	toolIDDomain = "openjiuwen.skill-index.v1\x00"
-	// maxDescriptionChars 卡描述截断
-	maxDescriptionChars = 300
-	// maxSessionStates 会话基线表上限
-	maxSessionStates = 1024
-)
-
 // SkillDCICommandResult 命令工具结果（模型可见文本 + 诊断明细）。
 // 对齐 Python SkillDCICommandResult(str) 子类（toolkit.py:20-43）：
 // model_content 进 Data["content"]，detailed_output 侧带诊断。
@@ -90,6 +80,25 @@ func (s *noticeState) prepare(current map[string]noticeCard) (*preparedNotice, f
 	return p, finish
 }
 
+// IncrementalNoticeSession 会话内通知会话（拼进结果、fit 才交付）。
+// 对齐 toolkit.py:117-142。
+type IncrementalNoticeSession struct {
+	maxChars int
+	state    *noticeState
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 通知域与上限（对齐 toolkit.py:15-17, 24）
+const (
+	// toolIDDomain 工具 ID 域前缀（品牌内部串，对齐 _TOOL_ID_DOMAIN）
+	toolIDDomain = "openjiuwen.skill-index.v1\x00"
+	// maxDescriptionChars 卡描述截断
+	maxDescriptionChars = 300
+	// maxSessionStates 会话基线表上限
+	maxSessionStates = 1024
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 包级基线表（D-16-4-3：Python 模块级 OrderedDict LRU 1024）
 var (
 	noticeStatesMu sync.Mutex
@@ -97,6 +106,87 @@ var (
 	noticeOrder    []string
 )
 
+// ──────────────────────────── 导出函数 ────────────────────────────
+// InitializeIncrementalSkillNoticeState 建基线不产出增量。
+// 对齐 toolkit.py:86-88。
+func InitializeIncrementalSkillNoticeState(sessionScope string, rawCards map[string]map[string]string) error {
+	id, err := toolID(sessionScope, SkillIndexToolName)
+	if err != nil {
+		return err
+	}
+	noticeStateOf(id, normalizeCards(rawCards))
+	return nil
+}
+
+// ConsumeIncrementalSkillReminder 消费一次新增通知（渲染成功才推进基线）。
+// 对齐 toolkit.py:91-107。
+func ConsumeIncrementalSkillReminder(sessionScope string, rawCards map[string]map[string]string, maxChars int) (string, error) {
+	if maxChars <= 0 {
+		return "", fmt.Errorf("max_chars must be positive")
+	}
+	id, err := toolID(sessionScope, SkillIndexToolName)
+	if err != nil {
+		return "", err
+	}
+	current := normalizeCards(rawCards)
+	state := noticeStateOf(id, current)
+	prepared, finish := state.prepare(current)
+	reminder := renderReminder(prepared.added, maxChars, SkillIndexToolName)
+	if reminder != "" {
+		prepared.acknowledge()
+	}
+	finish()
+	return reminder, nil
+}
+
+// ClearIncrementalSkillNoticeStates 清场（测试专用）。
+// 对齐 toolkit.py:110-113。
+func ClearIncrementalSkillNoticeStates() {
+	noticeStatesMu.Lock()
+	defer noticeStatesMu.Unlock()
+	noticeStates = map[string]*noticeState{}
+	noticeOrder = nil
+}
+
+// NewIncrementalNoticeSession 构造（对齐 :120-125）。
+func NewIncrementalNoticeSession(sessionScope string, rawCards map[string]map[string]string, maxChars int) (*IncrementalNoticeSession, error) {
+	if maxChars <= 0 {
+		return nil, fmt.Errorf("incremental_notice_max_chars must be positive")
+	}
+	id, err := toolID(sessionScope, SkillIndexToolName)
+	if err != nil {
+		return nil, err
+	}
+	return &IncrementalNoticeSession{maxChars: maxChars, state: noticeStateOf(id, normalizeCards(rawCards))}, nil
+}
+
+// Append 通知拼进输出（超预算放弃本次投递）。
+// 对齐 toolkit.py:126-142：无 added 返回原输出；拼完超 output_budget 放弃
+// （acknowledge 不置位 → 基线保留 added 待重试）。
+func (s *IncrementalNoticeSession) Append(output string, rawCards map[string]map[string]string, outputBudget int) (string, string) {
+	current := normalizeCards(rawCards)
+	prepared, finish := s.state.prepare(current)
+	reminder := renderReminder(prepared.added, s.maxChars, SkillIndexToolName)
+	if reminder == "" {
+		finish()
+		return output, ""
+	}
+	combined := output
+	if combined == "" {
+		combined = reminder
+	} else {
+		combined = output + "\n\n" + reminder
+	}
+	if outputBudget > 0 && len([]rune(combined)) > outputBudget {
+		finish() // acknowledged 未置位 → added 保留
+		return output, ""
+	}
+	prepared.acknowledge()
+	finish()
+	return combined, reminder
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // toolID 工具标识（scope × tool_name 双维哈希）。
 // 对齐 Python _tool_id（toolkit.py:125-131）。
 func toolID(sessionScope, toolName string) (string, error) {
@@ -174,92 +264,6 @@ func shortenWithPlaceholder(text string, width int) string {
 		return strings.Repeat(".", width)
 	}
 	return string(runes[:width-3]) + "..."
-}
-
-// InitializeIncrementalSkillNoticeState 建基线不产出增量。
-// 对齐 toolkit.py:86-88。
-func InitializeIncrementalSkillNoticeState(sessionScope string, rawCards map[string]map[string]string) error {
-	id, err := toolID(sessionScope, SkillIndexToolName)
-	if err != nil {
-		return err
-	}
-	noticeStateOf(id, normalizeCards(rawCards))
-	return nil
-}
-
-// ConsumeIncrementalSkillReminder 消费一次新增通知（渲染成功才推进基线）。
-// 对齐 toolkit.py:91-107。
-func ConsumeIncrementalSkillReminder(sessionScope string, rawCards map[string]map[string]string, maxChars int) (string, error) {
-	if maxChars <= 0 {
-		return "", fmt.Errorf("max_chars must be positive")
-	}
-	id, err := toolID(sessionScope, SkillIndexToolName)
-	if err != nil {
-		return "", err
-	}
-	current := normalizeCards(rawCards)
-	state := noticeStateOf(id, current)
-	prepared, finish := state.prepare(current)
-	reminder := renderReminder(prepared.added, maxChars, SkillIndexToolName)
-	if reminder != "" {
-		prepared.acknowledge()
-	}
-	finish()
-	return reminder, nil
-}
-
-// ClearIncrementalSkillNoticeStates 清场（测试专用）。
-// 对齐 toolkit.py:110-113。
-func ClearIncrementalSkillNoticeStates() {
-	noticeStatesMu.Lock()
-	defer noticeStatesMu.Unlock()
-	noticeStates = map[string]*noticeState{}
-	noticeOrder = nil
-}
-
-// IncrementalNoticeSession 会话内通知会话（拼进结果、fit 才交付）。
-// 对齐 toolkit.py:117-142。
-type IncrementalNoticeSession struct {
-	maxChars int
-	state    *noticeState
-}
-
-// NewIncrementalNoticeSession 构造（对齐 :120-125）。
-func NewIncrementalNoticeSession(sessionScope string, rawCards map[string]map[string]string, maxChars int) (*IncrementalNoticeSession, error) {
-	if maxChars <= 0 {
-		return nil, fmt.Errorf("incremental_notice_max_chars must be positive")
-	}
-	id, err := toolID(sessionScope, SkillIndexToolName)
-	if err != nil {
-		return nil, err
-	}
-	return &IncrementalNoticeSession{maxChars: maxChars, state: noticeStateOf(id, normalizeCards(rawCards))}, nil
-}
-
-// Append 通知拼进输出（超预算放弃本次投递）。
-// 对齐 toolkit.py:126-142：无 added 返回原输出；拼完超 output_budget 放弃
-// （acknowledge 不置位 → 基线保留 added 待重试）。
-func (s *IncrementalNoticeSession) Append(output string, rawCards map[string]map[string]string, outputBudget int) (string, string) {
-	current := normalizeCards(rawCards)
-	prepared, finish := s.state.prepare(current)
-	reminder := renderReminder(prepared.added, s.maxChars, SkillIndexToolName)
-	if reminder == "" {
-		finish()
-		return output, ""
-	}
-	combined := output
-	if combined == "" {
-		combined = reminder
-	} else {
-		combined = output + "\n\n" + reminder
-	}
-	if outputBudget > 0 && len([]rune(combined)) > outputBudget {
-		finish() // acknowledged 未置位 → added 保留
-		return output, ""
-	}
-	prepared.acknowledge()
-	finish()
-	return combined, reminder
 }
 
 // renderReminder 通知渲染（全量行 / 超长回落计数摘要）。

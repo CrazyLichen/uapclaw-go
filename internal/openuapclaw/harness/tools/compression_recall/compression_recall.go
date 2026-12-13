@@ -14,6 +14,15 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// CompressionRecallTool 会话压缩归档召回工具（tool.Tool 完整实现）。
+// Python: compression_recall.py:102 (CompressionRecallTool(Tool))
+type CompressionRecallTool struct {
+	card         *tool.ToolCard
+	workspaceDir string
+	language     string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // missHints 未命中提示模板（{archive_count}/{archive_list}/{recall_root} 占位）。
 // Python: compression_recall.py:14 (_MISS_HINTS)
 var missHints = map[string]string{
@@ -28,16 +37,7 @@ var missHints = map[string]string{
 		"the original pre-compression text.",
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// CompressionRecallTool 会话压缩归档召回工具（tool.Tool 完整实现）。
-// Python: compression_recall.py:102 (CompressionRecallTool(Tool))
-type CompressionRecallTool struct {
-	card         *tool.ToolCard
-	workspaceDir string
-	language     string
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewCompressionRecallTool 创建工具。
 // Python: compression_recall.py:105 (__init__)
 func NewCompressionRecallTool(workspaceDir string, language string, agentID string) (*CompressionRecallTool, *tool.ToolCard, error) {
@@ -112,7 +112,6 @@ func (t *CompressionRecallTool) Recall(inputs map[string]any, sessionID string) 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // buildMissHint 未命中提示渲染。
 // Python: compression_recall.py:29 (_build_miss_hint)
 func buildMissHint(result map[string]any, language string) string {

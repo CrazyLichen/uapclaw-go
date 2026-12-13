@@ -77,34 +77,6 @@ type QuestionerConfig struct {
 	AcceptLanguage string
 }
 
-// newQuestionerConfigDefaults 补 Python dataclass 默认值（构造入口统一调用）。
-// 注意零值歧义：MaxResponse/ChatHistoryMaxRounds 未配置（0）时补默认，与
-// Python dataclass default 语义一致；ResponseType 空串补 reply_directly。
-func newQuestionerConfigDefaults(cfg *QuestionerConfig) *QuestionerConfig {
-	if cfg.ResponseType == "" {
-		cfg.ResponseType = ResponseTypeReplyDirectly
-	}
-	if cfg.MaxResponse == 0 {
-		cfg.MaxResponse = 3
-	}
-	if cfg.ChatHistoryMaxRounds == 0 {
-		cfg.ChatHistoryMaxRounds = 5
-	}
-	if cfg.AcceptLanguage == "" {
-		cfg.AcceptLanguage = "zh"
-	}
-	return cfg
-}
-
-// IfExtractFields 取字段抽取开关（Python config.extract_fields_from_response 消费点，
-// nil ≙ True 默认）
-func (c *QuestionerConfig) IfExtractFields() bool {
-	if c.ExtractFieldsFromResponse == nil {
-		return true
-	}
-	return *c.ExtractFieldsFromResponse
-}
-
 // QuestionerOutputCache 单轮输出缓存（Python OutputCache :160-163 一比一）
 type QuestionerOutputCache struct {
 	// UserResponse 用户回答（str 或 dict，默认 ""）
@@ -113,13 +85,6 @@ type QuestionerOutputCache struct {
 	Question string
 	// KeyFields 本轮抽取键值（默认空 dict）
 	KeyFields map[string]any
-}
-
-// newQuestionerOutputCache 新建缓存（Python dataclass 默认值：user_response=""/
-// question=""/key_fields={}；UserResponse 起始为 "" 而非 nil，PyEqual 才能命中
-// exclude_defaults 语义）
-func newQuestionerOutputCache() *QuestionerOutputCache {
-	return &QuestionerOutputCache{UserResponse: "", KeyFields: map[string]any{}}
 }
 
 // QuestionerOutput 节点输出（Python QuestionerOutput :166-169；key_fields 经
@@ -139,16 +104,75 @@ type questionerDefaultConfig struct {
 	promptTemplate []llmschema.BaseMessage
 }
 
-// questionerDefaultConfigFromLanguage 按语言构造（Python from_language :150-152）
-func questionerDefaultConfigFromLanguage(acceptLanguage string) *questionerDefaultConfig {
-	return &questionerDefaultConfig{promptTemplate: questionerDefaultTemplate(acceptLanguage)}
+// QuestionerState 组件状态（Python QuestionerState/Start/Interact/End :172-251；
+// D-24-5 定案：Python 三个子类仅重写 handle_event 与默认 status、from_state 恒为
+// 字段拷贝+置位，Go 以单结构体 status 分派逐行对照，序列化形状不变）
+type QuestionerState struct {
+	// ResponseNum 已收反馈轮数（每次 interact 反馈 +1）
+	ResponseNum int `json:"response_num"`
+	// UserResponse 用户回答（str/dict，默认 ""）
+	UserResponse any `json:"user_response"`
+	// Question 当前问题
+	Question string `json:"question"`
+	// ExtractedKeyFields 跨轮累积抽取结果
+	ExtractedKeyFields map[string]any `json:"extracted_key_fields"`
+	// Status 当前状态（字符串序列化 ≙ Python Enum.value）
+	Status QuestionerExecutionStatus `json:"status"`
+}
+
+// QuestionerExecutable 执行体（Python QuestionerExecutable :744-878 字段一比一）
+type QuestionerExecutable struct {
+	// WorkflowComponent 8.17 组件基座（InvokeFn 槽承载 invoke）
+	components.WorkflowComponent
+	// cfg 配置
+	cfg *QuestionerConfig
+	// defaultCfg 运行期默认配置（双语模板）
+	defaultCfg *questionerDefaultConfig
+	// llModel 懒初始化模型实例（Python self._llm）
+	llModel LLMInvoker
+	// initialized 懒初始化标志
+	initialized bool
+	// promptTemplate 提示词模板（Python self._prompt）
+	promptTemplate *prompt.PromptTemplate
+	// state 处理器传递态（Python self._state）
+	state *QuestionerState
+}
+
+// QuestionerComponent 组合面（Python QuestionerComponent :881-888）
+type QuestionerComponent struct {
+	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法——8.20 拍板⚠️）
+	components.WorkflowComponent
+	// cfg 配置（Python self._questioner_config）
+	cfg *QuestionerConfig
+	// executable 缓存（Python self._executable）
+	executable *QuestionerExecutable
+	// testInvoker 测试注入缝（D-24-7，Python 所无）
+	testInvoker LLMInvoker
+}
+
+// questionerDirectReplyHandler 直接回复处理器（Python QuestionerDirectReplyHandler
+// :380-741 字段一比一）
+type questionerDirectReplyHandler struct {
+	// cfg 配置（Python self._config）
+	cfg *QuestionerConfig
+	// llModel 模型实例（Python self._model）
+	llModel LLMInvoker
+	// state 当前状态（Python self._state）
+	state *QuestionerState
+	// promptT 提示词模板（Python self._prompt）
+	promptT *prompt.PromptTemplate
+	// query 当前输入（Python self._query，str 或 dict）
+	query any
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // QuestionerExecutionStatus 执行状态（Python ExecutionStatus :104-107，值为字符串）
 type QuestionerExecutionStatus string
 
+// QuestionerEvent 事件（Python QuestionerEvent :110-113，与状态同值域）
+type QuestionerEvent string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// QuestionerStatusStart START 态（Python START = "start"）
 	QuestionerStatusStart QuestionerExecutionStatus = questionerStartStr
@@ -157,9 +181,6 @@ const (
 	// QuestionerStatusEnd 终态（Python END = "end"）
 	QuestionerStatusEnd QuestionerExecutionStatus = questionerEndStr
 )
-
-// QuestionerEvent 事件（Python QuestionerEvent :110-113，与状态同值域）
-type QuestionerEvent string
 
 const (
 	// QuestionerEventStart 事件：进入 START
@@ -172,8 +193,6 @@ const (
 
 // ResponseTypeReplyDirectly 响应类型（Python ResponseType :116-118 单成员死枚举仍复刻）
 const ResponseTypeReplyDirectly = "reply_directly"
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 // Python :27-36 模块级常量一比一（死常量 workflow_chat_history/template_name 仍复刻）
 const (
@@ -240,7 +259,6 @@ Please fully consider the above conversation history and user input, and correct
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // QuestionerDefaultTemplate 按语言返回默认提示词模板（Python questioner_default_template
 // :91-101 一比一：en 返回英文对，其余（含默认）返回中文对）
 func QuestionerDefaultTemplate(acceptLanguage string) []llmschema.BaseMessage {
@@ -254,29 +272,6 @@ func QuestionerDefaultTemplate(acceptLanguage string) []llmschema.BaseMessage {
 		llmschema.NewSystemMessage(questionerSystemTemplateZh),
 		llmschema.NewUserMessage(questionerUserTemplateZh),
 	}
-}
-
-// questionerDefaultTemplate 内部别名（Python 模块级函数，供 defaultConfig 消费）
-func questionerDefaultTemplate(acceptLanguage string) []llmschema.BaseMessage {
-	return QuestionerDefaultTemplate(acceptLanguage)
-}
-
-// ──────────────────────────── Task 3 状态机 ────────────────────────────
-
-// QuestionerState 组件状态（Python QuestionerState/Start/Interact/End :172-251；
-// D-24-5 定案：Python 三个子类仅重写 handle_event 与默认 status、from_state 恒为
-// 字段拷贝+置位，Go 以单结构体 status 分派逐行对照，序列化形状不变）
-type QuestionerState struct {
-	// ResponseNum 已收反馈轮数（每次 interact 反馈 +1）
-	ResponseNum int `json:"response_num"`
-	// UserResponse 用户回答（str/dict，默认 ""）
-	UserResponse any `json:"user_response"`
-	// Question 当前问题
-	Question string `json:"question"`
-	// ExtractedKeyFields 跨轮累积抽取结果
-	ExtractedKeyFields map[string]any `json:"extracted_key_fields"`
-	// Status 当前状态（字符串序列化 ≙ Python Enum.value）
-	Status QuestionerExecutionStatus `json:"status"`
 }
 
 // NewQuestionerState 新建状态（Python __init__ 默认值；map 零值防 nil）
@@ -358,7 +353,105 @@ func QuestionerStateDeserialize(raw map[string]any) (*QuestionerState, error) {
 	return st.HandleEvent(QuestionerEvent(st.Status)), nil
 }
 
-// ──────────────────────────── Task 4 QuestionerUtils ────────────────────────────
+// NewQuestionerExecutable 构造（Python __init__ :745-753 一比一：校验配置 →
+// 默认配置 → prompt 初始化）
+func NewQuestionerExecutable(cfg *QuestionerConfig) (*QuestionerExecutable, error) {
+	cfg = newQuestionerConfigDefaults(cfg)
+	if err := validateQuestionerResponseType(cfg.ResponseType); err != nil {
+		return nil, err
+	}
+	if err := validateQuestionerExtractKeyFields(cfg.IfExtractFields(), cfg.FieldNames); err != nil {
+		return nil, err
+	}
+	if err := validateQuestionerMaxResponse(cfg.MaxResponse); err != nil {
+		return nil, err
+	}
+	return &QuestionerExecutable{
+		cfg:            cfg,
+		defaultCfg:     questionerDefaultConfigFromLanguage(cfg.AcceptLanguage),
+		promptTemplate: prompt.NewPromptTemplate("", questionerDefaultTemplate(cfg.AcceptLanguage)),
+	}, nil
+}
+
+// NewQuestionerComponent 构造（Python __init__ :882-885；ToExecutableFn 槽首调构造）
+func NewQuestionerComponent(cfg *QuestionerConfig, opts ...func(*QuestionerComponent)) *QuestionerComponent {
+	c := &QuestionerComponent{cfg: cfg}
+	for _, opt := range opts {
+		opt(c)
+	}
+	c.ToExecutableFn = c.toExecutableCached
+	return c
+}
+
+// WithQuestionerLLM 测试注入缝（D-24-7，Python 所无；同 D-23-4 惯例——仅测试
+// 装配路径消费，替换懒初始化直构）
+func WithQuestionerLLM(inv LLMInvoker) func(*QuestionerComponent) {
+	return func(c *QuestionerComponent) { c.testInvoker = inv }
+}
+
+// toExecutableCached 可执行体供应槽（Python to_executable :887-888 + executable
+// 懒初始化合并承载；构造失败 panic 对齐 Python 同步抛错）
+func (c *QuestionerComponent) toExecutableCached() graphexe.GeneralExecutor {
+	if c.executable == nil {
+		e, err := NewQuestionerExecutable(c.cfg)
+		if err != nil {
+			panic(err)
+		}
+		if c.testInvoker != nil {
+			e.llModel = c.testInvoker
+			e.initialized = true
+		}
+		e.InvokeFn = e.invokeEntry
+		c.executable = e
+	}
+	return c.executable
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// newQuestionerConfigDefaults 补 Python dataclass 默认值（构造入口统一调用）。
+// 注意零值歧义：MaxResponse/ChatHistoryMaxRounds 未配置（0）时补默认，与
+// Python dataclass default 语义一致；ResponseType 空串补 reply_directly。
+func newQuestionerConfigDefaults(cfg *QuestionerConfig) *QuestionerConfig {
+	if cfg.ResponseType == "" {
+		cfg.ResponseType = ResponseTypeReplyDirectly
+	}
+	if cfg.MaxResponse == 0 {
+		cfg.MaxResponse = 3
+	}
+	if cfg.ChatHistoryMaxRounds == 0 {
+		cfg.ChatHistoryMaxRounds = 5
+	}
+	if cfg.AcceptLanguage == "" {
+		cfg.AcceptLanguage = "zh"
+	}
+	return cfg
+}
+
+// IfExtractFields 取字段抽取开关（Python config.extract_fields_from_response 消费点，
+// nil ≙ True 默认）
+func (c *QuestionerConfig) IfExtractFields() bool {
+	if c.ExtractFieldsFromResponse == nil {
+		return true
+	}
+	return *c.ExtractFieldsFromResponse
+}
+
+// newQuestionerOutputCache 新建缓存（Python dataclass 默认值：user_response=""/
+// question=""/key_fields={}；UserResponse 起始为 "" 而非 nil，PyEqual 才能命中
+// exclude_defaults 语义）
+func newQuestionerOutputCache() *QuestionerOutputCache {
+	return &QuestionerOutputCache{UserResponse: "", KeyFields: map[string]any{}}
+}
+
+// questionerDefaultConfigFromLanguage 按语言构造（Python from_language :150-152）
+func questionerDefaultConfigFromLanguage(acceptLanguage string) *questionerDefaultConfig {
+	return &questionerDefaultConfig{promptTemplate: questionerDefaultTemplate(acceptLanguage)}
+}
+
+// questionerDefaultTemplate 内部别名（Python 模块级函数，供 defaultConfig 消费）
+func questionerDefaultTemplate(acceptLanguage string) []llmschema.BaseMessage {
+	return QuestionerDefaultTemplate(acceptLanguage)
+}
 
 // questionerFormatTemplate 模板渲染（Python format_template :255-265 一比一）：
 // {{key}} 占位符替换为 user_fields[key] 的 str()；D-24-1 缺键怪癖——Python
@@ -458,46 +551,6 @@ func questionerIsValidValue(v any) bool {
 // 落 pythonsem.ValidateAndConvertType，包内禁止私抄）
 func questionerValidateAndConvertType(value any, expectedType string) (any, bool) {
 	return pythonsem.ValidateAndConvertType(value, expectedType)
-}
-
-// ──────────────────────────── Task 5 QuestionerExecutable ────────────────────────────
-
-// QuestionerExecutable 执行体（Python QuestionerExecutable :744-878 字段一比一）
-type QuestionerExecutable struct {
-	// WorkflowComponent 8.17 组件基座（InvokeFn 槽承载 invoke）
-	components.WorkflowComponent
-	// cfg 配置
-	cfg *QuestionerConfig
-	// defaultCfg 运行期默认配置（双语模板）
-	defaultCfg *questionerDefaultConfig
-	// llModel 懒初始化模型实例（Python self._llm）
-	llModel LLMInvoker
-	// initialized 懒初始化标志
-	initialized bool
-	// promptTemplate 提示词模板（Python self._prompt）
-	promptTemplate *prompt.PromptTemplate
-	// state 处理器传递态（Python self._state）
-	state *QuestionerState
-}
-
-// NewQuestionerExecutable 构造（Python __init__ :745-753 一比一：校验配置 →
-// 默认配置 → prompt 初始化）
-func NewQuestionerExecutable(cfg *QuestionerConfig) (*QuestionerExecutable, error) {
-	cfg = newQuestionerConfigDefaults(cfg)
-	if err := validateQuestionerResponseType(cfg.ResponseType); err != nil {
-		return nil, err
-	}
-	if err := validateQuestionerExtractKeyFields(cfg.IfExtractFields(), cfg.FieldNames); err != nil {
-		return nil, err
-	}
-	if err := validateQuestionerMaxResponse(cfg.MaxResponse); err != nil {
-		return nil, err
-	}
-	return &QuestionerExecutable{
-		cfg:            cfg,
-		defaultCfg:     questionerDefaultConfigFromLanguage(cfg.AcceptLanguage),
-		promptTemplate: prompt.NewPromptTemplate("", questionerDefaultTemplate(cfg.AcceptLanguage)),
-	}, nil
 }
 
 // validateQuestionerResponseType Python _validate_response_type_config :790-797
@@ -643,69 +696,6 @@ func (e *QuestionerExecutable) invokeEntry(ctx context.Context, inputs map[strin
 		storeQuestionerStateToSession(newState, sess)
 	}
 	return invokeResult, nil
-}
-
-// QuestionerComponent 组合面（Python QuestionerComponent :881-888）
-type QuestionerComponent struct {
-	// WorkflowComponent 8.17 组件基座（槽位模式，勿 override 基座两方法——8.20 拍板⚠️）
-	components.WorkflowComponent
-	// cfg 配置（Python self._questioner_config）
-	cfg *QuestionerConfig
-	// executable 缓存（Python self._executable）
-	executable *QuestionerExecutable
-	// testInvoker 测试注入缝（D-24-7，Python 所无）
-	testInvoker LLMInvoker
-}
-
-// NewQuestionerComponent 构造（Python __init__ :882-885；ToExecutableFn 槽首调构造）
-func NewQuestionerComponent(cfg *QuestionerConfig, opts ...func(*QuestionerComponent)) *QuestionerComponent {
-	c := &QuestionerComponent{cfg: cfg}
-	for _, opt := range opts {
-		opt(c)
-	}
-	c.ToExecutableFn = c.toExecutableCached
-	return c
-}
-
-// WithQuestionerLLM 测试注入缝（D-24-7，Python 所无；同 D-23-4 惯例——仅测试
-// 装配路径消费，替换懒初始化直构）
-func WithQuestionerLLM(inv LLMInvoker) func(*QuestionerComponent) {
-	return func(c *QuestionerComponent) { c.testInvoker = inv }
-}
-
-// toExecutableCached 可执行体供应槽（Python to_executable :887-888 + executable
-// 懒初始化合并承载；构造失败 panic 对齐 Python 同步抛错）
-func (c *QuestionerComponent) toExecutableCached() graphexe.GeneralExecutor {
-	if c.executable == nil {
-		e, err := NewQuestionerExecutable(c.cfg)
-		if err != nil {
-			panic(err)
-		}
-		if c.testInvoker != nil {
-			e.llModel = c.testInvoker
-			e.initialized = true
-		}
-		e.InvokeFn = e.invokeEntry
-		c.executable = e
-	}
-	return c.executable
-}
-
-// ──────────────────────────── Task 6 DirectReplyHandler ────────────────────────────
-
-// questionerDirectReplyHandler 直接回复处理器（Python QuestionerDirectReplyHandler
-// :380-741 字段一比一）
-type questionerDirectReplyHandler struct {
-	// cfg 配置（Python self._config）
-	cfg *QuestionerConfig
-	// llModel 模型实例（Python self._model）
-	llModel LLMInvoker
-	// state 当前状态（Python self._state）
-	state *QuestionerState
-	// promptT 提示词模板（Python self._prompt）
-	promptT *prompt.PromptTemplate
-	// query 当前输入（Python self._query，str 或 dict）
-	query any
 }
 
 // newQuestionerDirectReplyHandler 构造（Python __init__ :381-386 默认值 + 链式

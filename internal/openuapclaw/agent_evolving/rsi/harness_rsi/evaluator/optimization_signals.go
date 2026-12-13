@@ -10,16 +10,10 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/evaluator/judger"
 )
 
-// init 向 judger 反转缝注册优化信号契约（evaluator/optimization_signals 能力）。
-func init() {
-	judger.RegisterOptimizationSignalsContract(OptimizationSignalsContract)
-}
-
 // OptimizationSignalsSchemaVersion 优化信号契约版本。
 const OptimizationSignalsSchemaVersion = 1
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // OptimizationSignalsContract 构建带版本的、数据集中立的搜索信号契约。
 // Python: optimization_signals.py optimization_signals_contract——
 // 这些信号可用于选择修复父本；晋级始终使用 case.score；
@@ -111,6 +105,10 @@ func EvaluationOptimizationSignals(metadata map[string]any) map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// init 向 judger 反转缝注册优化信号契约（evaluator/optimization_signals 能力）。
+func init() {
+	judger.RegisterOptimizationSignalsContract(OptimizationSignalsContract)
+}
 
 // dimensionValue 维度值提取（Python: _dimension_value）。
 func dimensionValue(value any) *float64 {

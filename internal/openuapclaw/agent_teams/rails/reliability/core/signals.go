@@ -1,34 +1,6 @@
-// Package core 团队可靠性数据层：统一信号流。
-//
-// 对应 Python：openjiuwen/agent_teams/reliability/signals.py
 package core
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
-// SignalKind 信号的生命周期点位。
-//
-// Python: signals.py SignalKind(str, Enum)，7 取值全量映射。
-type SignalKind string
-
-// 信号类别取值。
-const (
-	// SignalKindBeforeToolCall 工具执行前
-	SignalKindBeforeToolCall SignalKind = "before_tool_call"
-	// SignalKindAfterToolCall 工具执行成功后
-	SignalKindAfterToolCall SignalKind = "after_tool_call"
-	// SignalKindToolException 工具执行失败
-	SignalKindToolException SignalKind = "tool_exception"
-	// SignalKindModelException 模型调用失败
-	SignalKindModelException SignalKind = "model_exception"
-	// SignalKindAfterModelCall 模型调用完成后
-	SignalKindAfterModelCall SignalKind = "after_model_call"
-	// SignalKindBeforeModelCall 模型调用前
-	SignalKindBeforeModelCall SignalKind = "before_model_call"
-	// SignalKindMessage 团队级消息信号（来源 coordination，非成员 rail）
-	SignalKindMessage SignalKind = "message"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // Signal 成员执行生命周期点位上的一次观测。
 //
@@ -59,3 +31,28 @@ type Signal struct {
 	// route_case / reason / pinned_model / failures / user_action_required
 	ModelFailure map[string]any
 }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// SignalKind 信号的生命周期点位。
+//
+// Python: signals.py SignalKind(str, Enum)，7 取值全量映射。
+type SignalKind string
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 信号类别取值。
+const (
+	// SignalKindBeforeToolCall 工具执行前
+	SignalKindBeforeToolCall SignalKind = "before_tool_call"
+	// SignalKindAfterToolCall 工具执行成功后
+	SignalKindAfterToolCall SignalKind = "after_tool_call"
+	// SignalKindToolException 工具执行失败
+	SignalKindToolException SignalKind = "tool_exception"
+	// SignalKindModelException 模型调用失败
+	SignalKindModelException SignalKind = "model_exception"
+	// SignalKindAfterModelCall 模型调用完成后
+	SignalKindAfterModelCall SignalKind = "after_model_call"
+	// SignalKindBeforeModelCall 模型调用前
+	SignalKindBeforeModelCall SignalKind = "before_model_call"
+	// SignalKindMessage 团队级消息信号（来源 coordination，非成员 rail）
+	SignalKindMessage SignalKind = "message"
+)

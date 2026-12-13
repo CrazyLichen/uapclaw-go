@@ -33,15 +33,137 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 )
 
+// templateFrame 模板渲染流帧（Python render_stream 产出的 {"data","index"} dict）
+type templateFrame struct {
+	// Data 帧数据（静态文本串或变量值/流帧）
+	Data any
+	// Index 帧序号
+	Index int
+}
+
+// TemplateProcessor 模板分段渲染状态机。
+// Python: end_comp.py:250-444 (TemplateProcessor)。
+// 并发原语映射（偏差 D-17-2）：asyncio.Lock → sync.Mutex；
+// asyncio.Condition + anyio.fail_after → notify channel 广播（close+换新）
+// + timer select（sync.Cond 无超时等待能力）。
+type TemplateProcessor struct {
+	// template 原始模板串
+	template string
+	// segments 分段列表（变量段已剥壳）
+	segments []string
+	// variablesPositions 变量段位置集合
+	variablesPositions map[int]bool
+	// currentPosition 当前推进位置
+	currentPosition int
+	// chunkIndex 帧序号
+	chunkIndex int
+	// dataSourceCount 数据源数（mix 模式=2）
+	dataSourceCount int
+	// count 已完成的数据源数
+	count int
+	// mu 互斥锁（Python _lock）
+	mu sync.Mutex
+	// notify 条件广播通道：notifyAll 时 close 并换新（Python _condition）
+	notify chan struct{}
+}
+
+// EndConfig End 组件配置。
+// Python: end_comp.py:26-35 (EndConfig pydantic)；alias responseTemplate、
+// min_length=1（构造校验拒绝空模板，拍板 α 拒绝语义同 8.15）。
+type EndConfig struct {
+	// ResponseTemplate 最终输出格式化模板，渲染结果 {"response": "..."}
+	ResponseTemplate string `json:"responseTemplate"`
+}
+
+// End 工作流出口组件：模板格式化最终输出。
+// Python: end_comp.py:38-51 (End)。
+type End struct {
+	components.WorkflowComponent
+	// conf 配置（可 nil）
+	conf *EndConfig
+	// template 模板处理器（conf 非 nil 时建立）
+	template *TemplateProcessor
+	// batchTemplate 批渲染处理器（_render 懒建立）
+	batchTemplate *TemplateBatchProcessor
+	// btMu batchTemplate 懒建立/清空的并发保护（Python asyncio 单线程事件循环
+	// 天然串行，Go 多 goroutine 并发调用 render 需显式锁；偏差 D-17-2 补充）
+	btMu sync.Mutex
+	// mix 混合模式（模板+裸流并存）
+	mix bool
+}
+
+// Template 模板访问器（Python vertex.py:447-449 getattr(_template) 鸭子探测的
+// 对齐件——vertex.sanitizeEndNodeInputs 经 executableTemplate() 断言此方法；
+// 缺失时 End 节点的未执行分支输入清洗整体短路，多源模板的 nil 段不被置空串，
+// 触发模板等待死锁——31.10 集成实证 2026-12-01）。
+func (e *End) Template() graph.TemplateLike {
+	if e.template == nil {
+		return nil
+	}
+	return e.template
+}
+
+// TemplateBatchProcessor 批渲染处理器。
+// Python: end_comp.py:447-467 (TemplateBatchProcessor)。
+type TemplateBatchProcessor struct {
+	// template 模板处理器
+	template *TemplateProcessor
+	// inputs 首拍输入
+	inputs map[string]any
+	// isRendered 是否已渲染过
+	isRendered bool
+	// mu 互斥锁（condition 配套）
+	mu sync.Mutex
+	// notify 条件广播通道（notifyAll 时 close+换新）
+	notify chan struct{}
+}
+
+// IsRendered 是否已渲染过。Python: is_rendered（end_comp.py:454-455）。
+func (b *TemplateBatchProcessor) IsRendered() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.isRendered
+}
+
+// notifyAll 广播唤醒等待方（Python: condition.notify_all，end_comp.py:240-241）。
+func (b *TemplateBatchProcessor) notifyAll() {
+	close(b.notify)
+	b.notify = make(chan struct{})
+}
+
+// Render 合并 inputs（Python self._inputs | inputs：调用方 inputs 优先）并逐帧拼接。
+// Python: render（end_comp.py:457-467）。
+func (b *TemplateBatchProcessor) Render(ctx context.Context, extra map[string]any, sess *session.NodeSessionFacade) (string, error) {
+	b.mu.Lock()
+	b.isRendered = true
+	b.mu.Unlock()
+	merged := make(map[string]any, len(b.inputs)+len(extra))
+	for k, v := range b.inputs {
+		merged[k] = v
+	}
+	for k, v := range extra {
+		merged[k] = v
+	}
+	var sb strings.Builder
+	for chunk := range b.template.RenderStream(ctx, merged, sess, 0) {
+		if chunk.Err != nil {
+			return "", chunk.Err
+		}
+		fmt.Fprintf(&sb, "%v", chunk.Val.Data)
+	}
+	return sb.String(), nil
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // logComponent 组件级日志组件常量（规则 3.2：agentcore/* 用 ComponentAgentCore）
 const logComponent = logger.ComponentAgentCore
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // renderTemplateVarRe {{var}} 段匹配（end_comp.py:486 re.split 捕获组
 // r'(\{\{[^{}]+\}\})'；RE2 兼容此模式，8.12 RE2 先例）
 var renderTemplateVarRe = regexp.MustCompile(`(\{\{[^{}]+\}\})`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // TemplateUtilsRenderTemplate 模板整体渲染。
 // Python: TemplateUtils.render_template（end_comp.py:472-482）：
 // "{{"→"$"、"}}"删除后 string.Template.safe_substitute；
@@ -75,44 +197,6 @@ func TemplateUtilsRenderTemplateToList(template string) []string {
 		}
 	}
 	return out
-}
-
-// ──────────────────────────── templateFrame ────────────────────────────
-
-// templateFrame 模板渲染流帧（Python render_stream 产出的 {"data","index"} dict）
-type templateFrame struct {
-	// Data 帧数据（静态文本串或变量值/流帧）
-	Data any
-	// Index 帧序号
-	Index int
-}
-
-// ──────────────────────────── TemplateProcessor ────────────────────────────
-
-// TemplateProcessor 模板分段渲染状态机。
-// Python: end_comp.py:250-444 (TemplateProcessor)。
-// 并发原语映射（偏差 D-17-2）：asyncio.Lock → sync.Mutex；
-// asyncio.Condition + anyio.fail_after → notify channel 广播（close+换新）
-// + timer select（sync.Cond 无超时等待能力）。
-type TemplateProcessor struct {
-	// template 原始模板串
-	template string
-	// segments 分段列表（变量段已剥壳）
-	segments []string
-	// variablesPositions 变量段位置集合
-	variablesPositions map[int]bool
-	// currentPosition 当前推进位置
-	currentPosition int
-	// chunkIndex 帧序号
-	chunkIndex int
-	// dataSourceCount 数据源数（mix 模式=2）
-	dataSourceCount int
-	// count 已完成的数据源数
-	count int
-	// mu 互斥锁（Python _lock）
-	mu sync.Mutex
-	// notify 条件广播通道：notifyAll 时 close 并换新（Python _condition）
-	notify chan struct{}
 }
 
 // NewTemplateProcessor 构造：分段解析 + 变量段剥壳。
@@ -360,64 +444,6 @@ func (p *TemplateProcessor) renderStreamLoop(ctx context.Context, inputs map[str
 	}
 }
 
-// consumeAllIterators 递归收集并耗尽 inputs 中所有流叶子。
-// Python: TemplateProcessor._consume_all_iterators（end_comp.py:310-354）；
-// 偏差 D-17-3（修正）：引擎流叶真实形态 *stream_actor.StreamReader（Next 拉取式，
-// END_ 哨兵/超时/取消终止）；<-chan any 为测试形态兼容；反射兜底任意 chan 种类；
-// Python 逐迭代器耗尽异常仅 debug 日志，Go channel/StreamReader 无错误元素故省略。
-func consumeAllIterators(data any) {
-	switch v := data.(type) {
-	case map[string]any:
-		for _, val := range v {
-			consumeAllIterators(val)
-		}
-	case []any:
-		for _, val := range v {
-			consumeAllIterators(val)
-		}
-	case *stream_actor.StreamReader:
-		// 引擎流叶耗尽（Python async for _ in iterator；Next 到哨兵/超时返回 false）
-		for {
-			if _, ok := v.Next(context.Background()); !ok {
-				break
-			}
-		}
-	case <-chan any:
-		for range v {
-		}
-	case chan any:
-		for range v {
-		}
-	default:
-		rv := reflect.ValueOf(data)
-		if rv.Kind() == reflect.Chan {
-			for {
-				if _, ok := rv.Recv(); !ok {
-					break
-				}
-			}
-		}
-	}
-}
-
-// compIDOf 组件 ID 安全取值（sess 为 nil 时返回空串）。
-func compIDOf(sess *session.NodeSessionFacade) string {
-	if sess == nil {
-		return ""
-	}
-	return sess.GetComponentID()
-}
-
-// ──────────────────────────── EndConfig / End ────────────────────────────
-
-// EndConfig End 组件配置。
-// Python: end_comp.py:26-35 (EndConfig pydantic)；alias responseTemplate、
-// min_length=1（构造校验拒绝空模板，拍板 α 拒绝语义同 8.15）。
-type EndConfig struct {
-	// ResponseTemplate 最终输出格式化模板，渲染结果 {"response": "..."}
-	ResponseTemplate string `json:"responseTemplate"`
-}
-
 // NewEndConfig 构造校验（min_length=1：空模板拒绝）。
 // Python: pydantic Field(min_length=1) 校验 + build_error(COMPONENT_END_PARAM_INVALID)。
 func NewEndConfig(responseTemplate string) (*EndConfig, error) {
@@ -426,34 +452,6 @@ func NewEndConfig(responseTemplate string) (*EndConfig, error) {
 			exception.WithParam("reason", "response_template must not be empty"))
 	}
 	return &EndConfig{ResponseTemplate: responseTemplate}, nil
-}
-
-// End 工作流出口组件：模板格式化最终输出。
-// Python: end_comp.py:38-51 (End)。
-type End struct {
-	components.WorkflowComponent
-	// conf 配置（可 nil）
-	conf *EndConfig
-	// template 模板处理器（conf 非 nil 时建立）
-	template *TemplateProcessor
-	// batchTemplate 批渲染处理器（_render 懒建立）
-	batchTemplate *TemplateBatchProcessor
-	// btMu batchTemplate 懒建立/清空的并发保护（Python asyncio 单线程事件循环
-	// 天然串行，Go 多 goroutine 并发调用 render 需显式锁；偏差 D-17-2 补充）
-	btMu sync.Mutex
-	// mix 混合模式（模板+裸流并存）
-	mix bool
-}
-
-// Template 模板访问器（Python vertex.py:447-449 getattr(_template) 鸭子探测的
-// 对齐件——vertex.sanitizeEndNodeInputs 经 executableTemplate() 断言此方法；
-// 缺失时 End 节点的未执行分支输入清洗整体短路，多源模板的 nil 段不被置空串，
-// 触发模板等待死锁——31.10 集成实证 2026-12-01）。
-func (e *End) Template() graph.TemplateLike {
-	if e.template == nil {
-		return nil
-	}
-	return e.template
 }
 
 // NewEnd 构造：conf 非 nil → 校验 + 建 TemplateProcessor，失败抛
@@ -741,6 +739,55 @@ func (e *End) render(ctx context.Context, inputs map[string]any, timeout float64
 	return map[string]any{"response": answer}, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// consumeAllIterators 递归收集并耗尽 inputs 中所有流叶子。
+// Python: TemplateProcessor._consume_all_iterators（end_comp.py:310-354）；
+// 偏差 D-17-3（修正）：引擎流叶真实形态 *stream_actor.StreamReader（Next 拉取式，
+// END_ 哨兵/超时/取消终止）；<-chan any 为测试形态兼容；反射兜底任意 chan 种类；
+// Python 逐迭代器耗尽异常仅 debug 日志，Go channel/StreamReader 无错误元素故省略。
+func consumeAllIterators(data any) {
+	switch v := data.(type) {
+	case map[string]any:
+		for _, val := range v {
+			consumeAllIterators(val)
+		}
+	case []any:
+		for _, val := range v {
+			consumeAllIterators(val)
+		}
+	case *stream_actor.StreamReader:
+		// 引擎流叶耗尽（Python async for _ in iterator；Next 到哨兵/超时返回 false）
+		for {
+			if _, ok := v.Next(context.Background()); !ok {
+				break
+			}
+		}
+	case <-chan any:
+		for range v {
+		}
+	case chan any:
+		for range v {
+		}
+	default:
+		rv := reflect.ValueOf(data)
+		if rv.Kind() == reflect.Chan {
+			for {
+				if _, ok := rv.Recv(); !ok {
+					break
+				}
+			}
+		}
+	}
+}
+
+// compIDOf 组件 ID 安全取值（sess 为 nil 时返回空串）。
+func compIDOf(sess *session.NodeSessionFacade) string {
+	if sess == nil {
+		return ""
+	}
+	return sess.GetComponentID()
+}
+
 // envTimeoutToFloat env 超时值 → float64 秒（vertex.go anyToFloat64 同款语义，
 // 本包独立实现避免引 graph 根包）。
 func envTimeoutToFloat(v any) float64 {
@@ -768,59 +815,6 @@ func (e *End) SetMix() {
 		e.template.reset()
 		e.template.mu.Unlock()
 	}
-}
-
-// ──────────────────────────── TemplateBatchProcessor ────────────────────────────
-
-// TemplateBatchProcessor 批渲染处理器。
-// Python: end_comp.py:447-467 (TemplateBatchProcessor)。
-type TemplateBatchProcessor struct {
-	// template 模板处理器
-	template *TemplateProcessor
-	// inputs 首拍输入
-	inputs map[string]any
-	// isRendered 是否已渲染过
-	isRendered bool
-	// mu 互斥锁（condition 配套）
-	mu sync.Mutex
-	// notify 条件广播通道（notifyAll 时 close+换新）
-	notify chan struct{}
-}
-
-// IsRendered 是否已渲染过。Python: is_rendered（end_comp.py:454-455）。
-func (b *TemplateBatchProcessor) IsRendered() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.isRendered
-}
-
-// notifyAll 广播唤醒等待方（Python: condition.notify_all，end_comp.py:240-241）。
-func (b *TemplateBatchProcessor) notifyAll() {
-	close(b.notify)
-	b.notify = make(chan struct{})
-}
-
-// Render 合并 inputs（Python self._inputs | inputs：调用方 inputs 优先）并逐帧拼接。
-// Python: render（end_comp.py:457-467）。
-func (b *TemplateBatchProcessor) Render(ctx context.Context, extra map[string]any, sess *session.NodeSessionFacade) (string, error) {
-	b.mu.Lock()
-	b.isRendered = true
-	b.mu.Unlock()
-	merged := make(map[string]any, len(b.inputs)+len(extra))
-	for k, v := range b.inputs {
-		merged[k] = v
-	}
-	for k, v := range extra {
-		merged[k] = v
-	}
-	var sb strings.Builder
-	for chunk := range b.template.RenderStream(ctx, merged, sess, 0) {
-		if chunk.Err != nil {
-			return "", chunk.Err
-		}
-		fmt.Fprintf(&sb, "%v", chunk.Val.Data)
-	}
-	return sb.String(), nil
 }
 
 // flattenChannelInputs 将流入的多帧合并为单 dict（同名后帧覆盖前帧）。

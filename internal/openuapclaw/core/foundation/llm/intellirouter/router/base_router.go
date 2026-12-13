@@ -1,5 +1,3 @@
-// Package router 路由器本体。← intelli_router/router/ 包
-// （base_router.py / reliable_router.py）
 package router
 
 import (
@@ -20,18 +18,6 @@ import (
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
-
-// 默认重试次数与超时。← base_router.py:34-37
-const (
-	// DefaultNumRetries 默认重试次数
-	DefaultNumRetries = 0
-	// DefaultTimeout 默认超时（秒）
-	DefaultTimeout = 30.0
-	// ModelWildcard 统一调度通配符。← reliable_router.py MODEL_WILDCARD
-	ModelWildcard = "*"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // BaseRouter 基础路由器 - 处理 API 池化和请求转发。
 // ← base_router.py:41 BaseRouter
@@ -76,79 +62,6 @@ type BaseRouter struct {
 	HookAnnounceRouteAttempt func(deployment *intelliroutercore.Deployment)
 	// deploymentsLock 保护 deployments/modelIndices 的热替换（读多写少）← py:64
 	deploymentsLock sync.RWMutex
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewBaseRouter 构造。← py:43-66 __init__
-func NewBaseRouter(deployments []*intelliroutercore.Deployment, numRetries int, timeout float64, httpClient *http.Client) *BaseRouter {
-	if numRetries == 0 {
-		numRetries = DefaultNumRetries
-	}
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
-	if httpClient == nil {
-		httpClient = &http.Client{
-			Transport: otelcommon.WrapTransport(http.DefaultTransport)}
-	}
-	r := &BaseRouter{
-		Deployments:  deployments,
-		NumRetries:   numRetries,
-		Timeout:      timeout,
-		State:        intelliroutercore.NewLocalRouterState(), // ← py:55
-		httpClient:   httpClient,
-		adapterCache: map[string]provider.BaseProviderAdapter{},
-	}
-	r.deploymentsLock.Lock()
-	r.buildModelIndices() // ← py:65
-	r.deploymentsLock.Unlock()
-	return r
-}
-
-// buildModelIndices 构建模型名到部署列表的映射。
-// ← py:68-79 _build_model_indices
-//
-// 先在局部变量构建完成后一次性原子赋值，避免并发请求在
-// 「已清空、未填完」的窗口期读到空索引（热替换场景）。
-// 调用方必须已持有 deploymentsLock 写锁（Python RLock 可重入，
-// update_deployments 持锁内直调；Go RWMutex 不可重入，收敛为约定）。
-func (r *BaseRouter) buildModelIndices() {
-	indices := map[string][]int{}
-	for i, dep := range r.Deployments {
-		indices[dep.ModelName] = append(indices[dep.ModelName], i)
-	}
-	r.modelIndices = indices
-}
-
-// GetDeploymentsForModel 获取指定模型的所有部署。
-// ← py:81-93 get_deployments_for_model
-//
-// 与 UpdateDeployments 的「先换列表再重建索引」热替换并发时，无锁读取可能
-// 拿到新列表+旧索引（或反之）导致越界。加锁把「取索引 + 取列表」变成原子
-// 操作。
-func (r *BaseRouter) GetDeploymentsForModel(model string) []*intelliroutercore.Deployment {
-	r.deploymentsLock.RLock()
-	defer r.deploymentsLock.RUnlock()
-	indices := r.modelIndices[model]
-	result := make([]*intelliroutercore.Deployment, 0, len(indices))
-	for _, i := range indices {
-		if i < len(r.Deployments) {
-			result = append(result, r.Deployments[i])
-		}
-	}
-	return result
-}
-
-// GetModelList 获取所有模型名列表。← py:95-97
-func (r *BaseRouter) GetModelList() []string {
-	r.deploymentsLock.RLock()
-	defer r.deploymentsLock.RUnlock()
-	names := make([]string, 0, len(r.modelIndices))
-	for name := range r.modelIndices {
-		names = append(names, name)
-	}
-	return names
 }
 
 // DeploymentConfig 部署配置详情（不回传 api_key 明文）。← py:99-115
@@ -440,8 +353,90 @@ func (r *BaseRouter) CompletionWithFallback(ctx context.Context, model string, m
 	return nil, intellirouter.NewRouterError("BaseRouter", fmt.Sprintf("All deployments failed: [%s]", strings.Join(msgs, ", ")))
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// 默认重试次数与超时。← base_router.py:34-37
+const (
+	// DefaultNumRetries 默认重试次数
+	DefaultNumRetries = 0
+	// DefaultTimeout 默认超时（秒）
+	DefaultTimeout = 30.0
+	// ModelWildcard 统一调度通配符。← reliable_router.py MODEL_WILDCARD
+	ModelWildcard = "*"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewBaseRouter 构造。← py:43-66 __init__
+func NewBaseRouter(deployments []*intelliroutercore.Deployment, numRetries int, timeout float64, httpClient *http.Client) *BaseRouter {
+	if numRetries == 0 {
+		numRetries = DefaultNumRetries
+	}
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport)}
+	}
+	r := &BaseRouter{
+		Deployments:  deployments,
+		NumRetries:   numRetries,
+		Timeout:      timeout,
+		State:        intelliroutercore.NewLocalRouterState(), // ← py:55
+		httpClient:   httpClient,
+		adapterCache: map[string]provider.BaseProviderAdapter{},
+	}
+	r.deploymentsLock.Lock()
+	r.buildModelIndices() // ← py:65
+	r.deploymentsLock.Unlock()
+	return r
+}
+
+// buildModelIndices 构建模型名到部署列表的映射。
+// ← py:68-79 _build_model_indices
+//
+// 先在局部变量构建完成后一次性原子赋值，避免并发请求在
+// 「已清空、未填完」的窗口期读到空索引（热替换场景）。
+// 调用方必须已持有 deploymentsLock 写锁（Python RLock 可重入，
+// update_deployments 持锁内直调；Go RWMutex 不可重入，收敛为约定）。
+func (r *BaseRouter) buildModelIndices() {
+	indices := map[string][]int{}
+	for i, dep := range r.Deployments {
+		indices[dep.ModelName] = append(indices[dep.ModelName], i)
+	}
+	r.modelIndices = indices
+}
+
+// GetDeploymentsForModel 获取指定模型的所有部署。
+// ← py:81-93 get_deployments_for_model
+//
+// 与 UpdateDeployments 的「先换列表再重建索引」热替换并发时，无锁读取可能
+// 拿到新列表+旧索引（或反之）导致越界。加锁把「取索引 + 取列表」变成原子
+// 操作。
+func (r *BaseRouter) GetDeploymentsForModel(model string) []*intelliroutercore.Deployment {
+	r.deploymentsLock.RLock()
+	defer r.deploymentsLock.RUnlock()
+	indices := r.modelIndices[model]
+	result := make([]*intelliroutercore.Deployment, 0, len(indices))
+	for _, i := range indices {
+		if i < len(r.Deployments) {
+			result = append(result, r.Deployments[i])
+		}
+	}
+	return result
+}
+
+// GetModelList 获取所有模型名列表。← py:95-97
+func (r *BaseRouter) GetModelList() []string {
+	r.deploymentsLock.RLock()
+	defer r.deploymentsLock.RUnlock()
+	names := make([]string, 0, len(r.modelIndices))
+	for name := range r.modelIndices {
+		names = append(names, name)
+	}
+	return names
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // deploymentConfigOf 组装配置详情（不回传 api_key 明文）。← py:101-114
 func deploymentConfigOf(dep *intelliroutercore.Deployment) DeploymentConfig {
 	return DeploymentConfig{

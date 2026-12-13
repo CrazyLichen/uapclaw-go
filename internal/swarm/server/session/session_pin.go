@@ -12,11 +12,19 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// pinnedItem 收集态（对齐 Python pinned_list 元组）。
+type pinnedItem struct {
+	// sessionID 会话标识
+	sessionID string
+	// order 原 pin_order
+	order int
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // sessionPinLock 置顶操作进程内全局锁（对齐 _SESSION_PIN_LOCK）。
 var sessionPinLock sync.Mutex
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SetSessionPinned 置顶/取消置顶会话，并对所有置顶会话紧凑重编号为 1..N。幂等。
 // Python: session_metadata.py set_session_pinned（:1828-1943）。
 //
@@ -81,15 +89,6 @@ func SetSessionPinned(sessionID string, pinned bool) (bool, int, bool) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// pinnedItem 收集态（对齐 Python pinned_list 元组）。
-type pinnedItem struct {
-	// sessionID 会话标识
-	sessionID string
-	// order 原 pin_order
-	order int
-}
-
 // collectPinnedSessions 扫描会话目录收集置顶会话。
 // Python: set_session_pinned 中段扫描（:1875-1899）：
 // 跳过 health_check_/heartbeat_ 探活会话与 lifecycle 已删除/已归档会话；

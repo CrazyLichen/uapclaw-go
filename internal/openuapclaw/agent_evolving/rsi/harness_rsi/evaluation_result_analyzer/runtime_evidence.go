@@ -16,6 +16,20 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+const (
+	// maxRecordBytes 单条记录字节上限。Python: _MAX_RECORD_BYTES
+	maxRecordBytes = 8192
+	// maxLogFileBytes 单日志字节上限（4 MiB）。Python: _MAX_LOG_FILE_BYTES
+	maxLogFileBytes = 4 * 1024 * 1024
+	// maxLogTotalBytes 日志总字节上限（16 MiB）。Python: _MAX_LOG_TOTAL_BYTES
+	maxLogTotalBytes = 16 * 1024 * 1024
+	// maxStructuredBytes 结构化文件字节上限。Python: _MAX_STRUCTURED_BYTES
+	maxStructuredBytes = 65536
+	// maxLogFiles 日志文件数上限。Python: manifest["limits"]["max_log_files"]
+	maxLogFiles = 32
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // configFields 运行时配置白名单。
 // Python: runtime_evidence.py:12-19 _CONFIG_FIELDS
 var configFields = map[string]bool{
@@ -64,21 +78,7 @@ var payloadTextRE = regexp.MustCompile(`(?i)(?:prompt|messages|request_body|resp
 var terminationPattern = regexp.MustCompile(
 	`(?i)Traceback|exception|timeout|timed out|max_iterations|termination_reason|failed|invocation_end|finalization`)
 
-const (
-	// maxRecordBytes 单条记录字节上限。Python: _MAX_RECORD_BYTES
-	maxRecordBytes = 8192
-	// maxLogFileBytes 单日志字节上限（4 MiB）。Python: _MAX_LOG_FILE_BYTES
-	maxLogFileBytes = 4 * 1024 * 1024
-	// maxLogTotalBytes 日志总字节上限（16 MiB）。Python: _MAX_LOG_TOTAL_BYTES
-	maxLogTotalBytes = 16 * 1024 * 1024
-	// maxStructuredBytes 结构化文件字节上限。Python: _MAX_STRUCTURED_BYTES
-	maxStructuredBytes = 65536
-	// maxLogFiles 日志文件数上限。Python: manifest["limits"]["max_log_files"]
-	maxLogFiles = 32
-)
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ReadExecutionContext 读取白名单、有界的案例本地结构化执行事实。
 // 返回 mapping：runtime_config / execution_termination → {status, facts, source}。
 // Python: runtime_evidence.py:80-126 read_execution_context
@@ -310,7 +310,6 @@ func PrepareRuntimeEvidence(caseDir string, execution map[string]any, runtimeDir
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // redactValue 递归净化敏感信息。
 // Python: runtime_evidence.py:50-61 _redact
 func redactValue(value any) any {

@@ -21,17 +21,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// defaultMaxManifestBytes 清单字节上限（对齐 parser.py:21）
-	defaultMaxManifestBytes = 4 * 1024 * 1024
-	// defaultMaxFrontmatterDepth frontmatter 深度上限（对齐 parser.py:22）
-	defaultMaxFrontmatterDepth = 32
-	// defaultMaxFrontmatterItems frontmatter 条目上限（对齐 parser.py:23）
-	defaultMaxFrontmatterItems = 10000
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ManifestDiagnostic 单个清单的结构化、内容无关诊断（对齐 parser.py:31）
 type ManifestDiagnostic struct {
 	// Code 诊断码
@@ -46,26 +35,6 @@ type ManifestDiagnostic struct {
 	CapabilityID *string
 	// Details 扩展明细
 	Details map[string]any
-}
-
-// nilValuePtr nil 指针转 nil 接口（JSON null）
-func nilValuePtr(ptr *string) any {
-	if ptr == nil {
-		return nil
-	}
-	return *ptr
-}
-
-// ToDict JSON 安全表示（对齐 parser.py:41）
-func (d ManifestDiagnostic) ToDict() map[string]any {
-	return map[string]any{
-		"code":          d.Code,
-		"message":       d.Message,
-		"severity":      d.Severity,
-		"path":          d.Path,
-		"capability_id": nilValuePtr(d.CapabilityID),
-		"details":       d.Details,
-	}
 }
 
 // ParsedSkillManifest 解析产物：纯数据 + 已校验描述符视图（对齐 parser.py:55）
@@ -172,8 +141,48 @@ type manifestTooLargeError struct{}
 
 func (*manifestTooLargeError) Error() string { return "manifest too large" }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// jsonConvState 转换状态
+type jsonConvState struct {
+	maxDepth  int
+	maxItems  int
+	itemCount int
+}
 
+// structureError 结构错误信号（对齐 _ManifestStructureError）
+type structureError struct{}
+
+func (*structureError) Error() string { return "unsafe structure" }
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// defaultMaxManifestBytes 清单字节上限（对齐 parser.py:21）
+	defaultMaxManifestBytes = 4 * 1024 * 1024
+	// defaultMaxFrontmatterDepth frontmatter 深度上限（对齐 parser.py:22）
+	defaultMaxFrontmatterDepth = 32
+	// defaultMaxFrontmatterItems frontmatter 条目上限（对齐 parser.py:23）
+	defaultMaxFrontmatterItems = 10000
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// errManifestTooLarge 超限哨兵
+var errManifestTooLarge = &manifestTooLargeError{}
+
+// nonSlugRe slug 化的非法字符序列（对齐 [^\w.-]+，Unicode \w）
+var nonSlugRe = regexp.MustCompile(`[^\p{L}\p{N}_.-]+`)
+
+// controlCategoryRe 控制字符判定（对齐 unicodedata.category 前缀 C）
+var _ = unicode.IsControl
+
+// windowsDriveRe Windows 盘符前缀
+var windowsDriveRe = regexp.MustCompile(`^[a-zA-Z]:[/\\]`)
+
+// tagSplitRe 标签分隔
+var tagSplitRe = regexp.MustCompile("[,;]")
+
+// yamlLineRe 错误文本行号提取
+var yamlLineRe = regexp.MustCompile(`line (\d+):`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSkillManifestParser 构造（对齐 parser.py:132 __init__：上限必须为正整数）
 func NewSkillManifestParser(maxManifestBytes, maxFrontmatterDepth, maxFrontmatterItems int) (*SkillManifestParser, error) {
 	for _, value := range []int{maxManifestBytes, maxFrontmatterDepth, maxFrontmatterItems} {
@@ -364,9 +373,25 @@ func (p *SkillManifestParser) Parse(entrypoint string, root, capabilityIDHint, c
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// nilValuePtr nil 指针转 nil 接口（JSON null）
+func nilValuePtr(ptr *string) any {
+	if ptr == nil {
+		return nil
+	}
+	return *ptr
+}
 
-// errManifestTooLarge 超限哨兵
-var errManifestTooLarge = &manifestTooLargeError{}
+// ToDict JSON 安全表示（对齐 parser.py:41）
+func (d ManifestDiagnostic) ToDict() map[string]any {
+	return map[string]any{
+		"code":          d.Code,
+		"message":       d.Message,
+		"severity":      d.Severity,
+		"path":          d.Path,
+		"capability_id": nilValuePtr(d.CapabilityID),
+		"details":       d.Details,
+	}
+}
 
 // loadUniqueYAML 唯一键 YAML 加载（对齐 _load_unique_yaml + _UniqueKeySafeLoader）。
 // 偏差实现：yaml.v3 默认即拒绝重复映射键（duplicate key error），无需自定义 loader。
@@ -551,12 +576,6 @@ func slugifyCapabilityID(value string) string {
 	return ""
 }
 
-// nonSlugRe slug 化的非法字符序列（对齐 [^\w.-]+，Unicode \w）
-var nonSlugRe = regexp.MustCompile(`[^\p{L}\p{N}_.-]+`)
-
-// controlCategoryRe 控制字符判定（对齐 unicodedata.category 前缀 C）
-var _ = unicode.IsControl
-
 // isSafeCapabilityID 安全 ID 判定（对齐 _is_safe_capability_id）
 func isSafeCapabilityID(value string) bool {
 	if value == "" {
@@ -589,9 +608,6 @@ func containsPathTraversal(value string) bool {
 	}
 	return false
 }
-
-// windowsDriveRe Windows 盘符前缀
-var windowsDriveRe = regexp.MustCompile(`^[a-zA-Z]:[/\\]`)
 
 // splitPathSepMulti 按 / 与 \ 拆分
 func splitPathSepMulti(value string) []string {
@@ -627,9 +643,6 @@ func normalizeTags(rawValue any) []string {
 	}
 	return tags
 }
-
-// tagSplitRe 标签分隔
-var tagSplitRe = regexp.MustCompile("[,;]")
 
 // toParserBool 宽布尔转换（对齐 parser.py:652 _to_bool）
 func toParserBool(rawValue any, defaultValue bool) bool {
@@ -673,13 +686,6 @@ func toJSONMapping(value map[string]any, maxDepth, maxItems int) (map[string]any
 		return nil, &manifestTooLargeError{}
 	}
 	return out, nil
-}
-
-// jsonConvState 转换状态
-type jsonConvState struct {
-	maxDepth  int
-	maxItems  int
-	itemCount int
 }
 
 // toJSONValue 递归 JSON 化（对齐 _to_json_value：深度/条目上限 + 循环引用 + isoformat）
@@ -729,11 +735,6 @@ func toJSONValue(value any, ancestors map[uintptr]bool, depth int, state *jsonCo
 	}
 }
 
-// structureError 结构错误信号（对齐 _ManifestStructureError）
-type structureError struct{}
-
-func (*structureError) Error() string { return "unsafe structure" }
-
 // isStructureValue 值形态断言
 func isStructureValue(r any) bool {
 	_, ok := r.(structureError)
@@ -777,9 +778,6 @@ func yamlErrorDetails(err error) map[string]any {
 	}
 	return details
 }
-
-// yamlLineRe 错误文本行号提取
-var yamlLineRe = regexp.MustCompile(`line (\d+):`)
 
 // yamlLineToInt 行号转 int
 func yamlLineToInt(value string) int {

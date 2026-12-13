@@ -164,27 +164,6 @@ type StopHookContextOptions struct {
 	Metadata JsonObject
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// ToolDecisionKind 工具执行前返回的决策种类。
-// Python: hooks.py:20-28 ToolDecisionKind（5 项）
-type ToolDecisionKind string
-
-const (
-	// ToolDecisionKindAllow 允许执行
-	ToolDecisionKindAllow ToolDecisionKind = "allow"
-	// ToolDecisionKindDeny 拒绝执行
-	ToolDecisionKindDeny ToolDecisionKind = "deny"
-	// ToolDecisionKindRewrite 改写参数后允许执行
-	ToolDecisionKindRewrite ToolDecisionKind = "rewrite"
-	// ToolDecisionKindAsk 转交宿主交互审批
-	ToolDecisionKindAsk ToolDecisionKind = "ask"
-	// ToolDecisionKindProviderPolicy 交给 provider 原生权限策略
-	ToolDecisionKindProviderPolicy ToolDecisionKind = "provider_policy"
-)
-
-// ──────────────────────────── 结构体（接口定义）────────────────────────────
-
 // HarnessHookDispatcher 执行边界上被 harness await 的控制面回调。
 //
 // 钩子返回值可改变或停止执行；events 的 HookObservedEvent 只是钩子调用的
@@ -202,8 +181,26 @@ type HarnessHookDispatcher interface {
 	OnStop(ctx context.Context, hookCtx StopHookContext) error
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ToolDecisionKind 工具执行前返回的决策种类。
+// Python: hooks.py:20-28 ToolDecisionKind（5 项）
+type ToolDecisionKind string
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// ToolDecisionKindAllow 允许执行
+	ToolDecisionKindAllow ToolDecisionKind = "allow"
+	// ToolDecisionKindDeny 拒绝执行
+	ToolDecisionKindDeny ToolDecisionKind = "deny"
+	// ToolDecisionKindRewrite 改写参数后允许执行
+	ToolDecisionKindRewrite ToolDecisionKind = "rewrite"
+	// ToolDecisionKindAsk 转交宿主交互审批
+	ToolDecisionKindAsk ToolDecisionKind = "ask"
+	// ToolDecisionKindProviderPolicy 交给 provider 原生权限策略
+	ToolDecisionKindProviderPolicy ToolDecisionKind = "provider_policy"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewBeforePromptContext 创建提示词前置上下文（无校验）。
 // Python: hooks.py:30-38 无 __post_init__
 func NewBeforePromptContext(

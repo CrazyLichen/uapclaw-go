@@ -49,73 +49,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// routedModelPlaceholder 模型组逻辑模型的占位文本。
-// 安装的 openjiuwen 不填充时为空，prompt 绝不向模型展示未填充的占位符。
-// Python: _routed_model_placeholder()（文件头 :50-59）
-func routedModelPlaceholder() string {
-	return intellirouter.RoutedModelPlaceholder
-}
-
-const (
-	// runtimePromptRailPriority RuntimePromptRail 优先级
-	// Python: RuntimePromptRail.priority = 5
-	runtimePromptRailPriority = 5
-
-	// sectionEnvPriority env section 优先级
-	// Python: SystemPromptPriority.ENV = 86
-	sectionEnvPriority = 86
-	// sectionDirectoryBoundariesPriority directory_boundaries section 优先级
-	// Python: SystemPromptPriority.DIRECTORY_BOUNDARIES = 87
-	sectionDirectoryBoundariesPriority = 87
-	// sectionGitStatusPriority git_status section 优先级
-	// Python: SystemPromptPriority.GIT_STATUS = 91
-	sectionGitStatusPriority = 91
-
-	// a4pPromptVersion A4P 提示词版本
-	// Python: A4P_PROMPT_VERSION = "2026-10-19.1"
-	a4pPromptVersion = "2026-10-19.1"
-
-	// modelGroupLogicalModel Team 模型组池给每个成员的模型名；
-	// 路由器在每次调用内挑选真实模型（openjiuwen INTELLI_ROUTER_UNIFIED_MODEL）。
-	// Python: _MODEL_GROUP_LOGICAL_MODEL = "*"
-	modelGroupLogicalModel = "*"
-
-	// runtimeSettingAttachmentPriority runtime.setting attachment 优先级
-	// Python: priority=95（_refresh_dynamic_attachments）
-	runtimeSettingAttachmentPriority = 95
-
-	// a4pAttachmentPriority a4p attachment 优先级
-	// Python: priority=94
-	a4pAttachmentPriority = 94
-
-	// gitCommandTimeout git 命令超时时间
-	// Python: _run_git → subprocess.run(..., timeout=5)
-	gitCommandTimeout = 5 * time.Second
-
-	// runtimePromptSource attachment source 标识
-	// Python: "jiuwenswarm.runtime_prompt_rail"
-	runtimePromptSource = "jiuwenswarm.runtime_prompt_rail"
-)
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// modeDisplayMap 模式显示名称映射。
-// Python: _MODE_DISPLAY_MAP (interface_deep.py L427-431)
-var modeDisplayMap = map[string]map[string]string{
-	"agent.work.plan":   {"cn": "规划模式", "en": "Planning Mode"},
-	"agent.work.normal": {"cn": "性能模式", "en": "Performance Mode"},
-	"team":              {"cn": "集群模式", "en": "Cluster Mode"},
-}
-
-// runtimeStateSessionSanitizer session id 清洗规则（非字母数字下划线点横线 → "_"）。
-// Python: re.sub(r"[^A-Za-z0-9_.-]", "_", ...)（utils.py get_runtime_state_path）
-var runtimeStateSessionSanitizer = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
-
-// _ 编译时验证 RuntimePromptRail 满足 AgentRail 接口
-var _ agentinterfaces.AgentRail = (*RuntimePromptRail)(nil)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RuntimePromptRail 运行时提示词护栏。
 type RuntimePromptRail struct {
 	rails.DeepAgentRail
@@ -196,8 +129,65 @@ type runtimePromptSnapshot struct {
 	a4pAuthorizerAvail bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// runtimePromptRailPriority RuntimePromptRail 优先级
+	// Python: RuntimePromptRail.priority = 5
+	runtimePromptRailPriority = 5
 
+	// sectionEnvPriority env section 优先级
+	// Python: SystemPromptPriority.ENV = 86
+	sectionEnvPriority = 86
+	// sectionDirectoryBoundariesPriority directory_boundaries section 优先级
+	// Python: SystemPromptPriority.DIRECTORY_BOUNDARIES = 87
+	sectionDirectoryBoundariesPriority = 87
+	// sectionGitStatusPriority git_status section 优先级
+	// Python: SystemPromptPriority.GIT_STATUS = 91
+	sectionGitStatusPriority = 91
+
+	// a4pPromptVersion A4P 提示词版本
+	// Python: A4P_PROMPT_VERSION = "2026-10-19.1"
+	a4pPromptVersion = "2026-10-19.1"
+
+	// modelGroupLogicalModel Team 模型组池给每个成员的模型名；
+	// 路由器在每次调用内挑选真实模型（openjiuwen INTELLI_ROUTER_UNIFIED_MODEL）。
+	// Python: _MODEL_GROUP_LOGICAL_MODEL = "*"
+	modelGroupLogicalModel = "*"
+
+	// runtimeSettingAttachmentPriority runtime.setting attachment 优先级
+	// Python: priority=95（_refresh_dynamic_attachments）
+	runtimeSettingAttachmentPriority = 95
+
+	// a4pAttachmentPriority a4p attachment 优先级
+	// Python: priority=94
+	a4pAttachmentPriority = 94
+
+	// gitCommandTimeout git 命令超时时间
+	// Python: _run_git → subprocess.run(..., timeout=5)
+	gitCommandTimeout = 5 * time.Second
+
+	// runtimePromptSource attachment source 标识
+	// Python: "jiuwenswarm.runtime_prompt_rail"
+	runtimePromptSource = "jiuwenswarm.runtime_prompt_rail"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// modeDisplayMap 模式显示名称映射。
+// Python: _MODE_DISPLAY_MAP (interface_deep.py L427-431)
+var modeDisplayMap = map[string]map[string]string{
+	"agent.work.plan":   {"cn": "规划模式", "en": "Planning Mode"},
+	"agent.work.normal": {"cn": "性能模式", "en": "Performance Mode"},
+	"team":              {"cn": "集群模式", "en": "Cluster Mode"},
+}
+
+// runtimeStateSessionSanitizer session id 清洗规则（非字母数字下划线点横线 → "_"）。
+// Python: re.sub(r"[^A-Za-z0-9_.-]", "_", ...)（utils.py get_runtime_state_path）
+var runtimeStateSessionSanitizer = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
+
+// _ 编译时验证 RuntimePromptRail 满足 AgentRail 接口
+var _ agentinterfaces.AgentRail = (*RuntimePromptRail)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRuntimePromptRail 创建 RuntimePromptRail 实例。
 // Python: RuntimePromptRail.__init__(language="cn", channel="web", timezone_offset=8)
 func NewRuntimePromptRail(language, channel string) *RuntimePromptRail {
@@ -1051,6 +1041,14 @@ func (r *RuntimePromptRail) resolveCurrentMode(cbc *agentinterfaces.AgentCallbac
 	return configuredMode
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// routedModelPlaceholder 模型组逻辑模型的占位文本。
+// 安装的 openjiuwen 不填充时为空，prompt 绝不向模型展示未填充的占位符。
+// Python: _routed_model_placeholder()（文件头 :50-59）
+func routedModelPlaceholder() string {
+	return intellirouter.RoutedModelPlaceholder
+}
+
 // configuredModelNames 从 config.yaml 读取已配置模型名作为运行时兜底。
 //
 // Python: _configured_model_names (runtime_prompt_rail.py:304-317) +
@@ -1201,8 +1199,6 @@ func lookupModelGroupName(groupID string) string {
 	var catalog swarmcommon.ModelCatalog
 	return catalog.GroupDisplayName(groupID)
 }
-
-// ──────────────────────────── 非导出函数（路径与状态读取） ────────────────────────────
 
 // capitalizeOS 将 runtime.GOOS 首字母大写，对齐 Python platform.system()。
 func capitalizeOS(osName string) string {

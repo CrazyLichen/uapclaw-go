@@ -35,6 +35,16 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// GuidanceRuntime 判别问题生成运行时（31.5 KBSearchNode 装配注入）。模型取
+// config.yaml models.defaults（决议 G-31-4-3：节点内自取、不加 override 键）；
+// invoke 缝 nil = 未装配 → GenerateQuestions 恒 error（调用方走兜底卡）。
+type GuidanceRuntime struct {
+	// invoke LLM 调用缝（构造期注入；真实 *llm.Model 由装配侧包一层传入，
+	// intent 子包 FunnelRuntime.HintInvoker 同款先例——替身只允许落在注入缝上）
+	invoke func(ctx context.Context, prompt string) (string, error)
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // guidancePrompt 判别式引导生成提示词（独立模板逐字管理，spec 31.4 §2.2）。
 // 输出 schema 与 ask_user 卡载荷同构（interrupt helpers buildMultiQuestions
 // 同款字段）——渲染给工单系统的就是 LLM 生成的内容，中间不允许会丢信息的转换层。
@@ -52,19 +62,31 @@ const guidanceMaxQuestions = 4
 // logComponent 日志组件标识（诊断域统一 ComponentAgentCore）
 const logComponent = logger.ComponentAgentCore
 
-// ──────────────────────────── 结构体 ────────────────────────────
+// lowConfidenceThreshold LLM 判别低置信兜底阈值（与 confirm.classify 同语义）
+const lowConfidenceThreshold = 0.6
 
-// GuidanceRuntime 判别问题生成运行时（31.5 KBSearchNode 装配注入）。模型取
-// config.yaml models.defaults（决议 G-31-4-3：节点内自取、不加 override 键）；
-// invoke 缝 nil = 未装配 → GenerateQuestions 恒 error（调用方走兜底卡）。
-type GuidanceRuntime struct {
-	// invoke LLM 调用缝（构造期注入；真实 *llm.Model 由装配侧包一层传入，
-	// intent 子包 FunnelRuntime.HintInvoker 同款先例——替身只允许落在注入缝上）
-	invoke func(ctx context.Context, prompt string) (string, error)
+// ──────────────────────────── 全局变量 ────────────────────────────
+// matchSymptomPrompt 表象认同判别提示词（31.6b 迁 diagnosis/prompts 模板包
+// match_symptom_zh.md——workspace 覆盖目录同名替换，embed 兜底；业界分类最佳
+// 实践：任务 + 互斥候选定义 + 严格 JSON 输出 + 无匹配语义；{symptoms}/{response}
+// 调用期拼接）。
+var matchSymptomPrompt = diagprompts.MustLoad("match_symptom_zh.md")
+
+// MatchSymptom LLM 判别用户自由文本是否认同某候选表象（用户定稿 3：多表象
+// 卡自由文本先 LLM 确认同意与否——同意→锁定该表象缩小根因范围；不同意→
+// 答复进 Extras 重查过滤循环）。invoke 未装配 → 返回不匹配（调用方兜底）。
+func (g *GuidanceRuntime) MatchSymptom(ctx context.Context, symptoms []string, text string) (string, error) {
+	if g == nil || g.invoke == nil {
+		return "", fmt.Errorf("guidance runtime not configured")
+	}
+	resp, err := g.invoke(ctx, renderMatchSymptom(symptoms, text))
+	if err != nil {
+		return "", err
+	}
+	return parseMatchSymptom(resp)
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewGuidanceRuntime 装配构造（models.defaults 客户端；vision_extractor 同款形态：
 // 文本消息一次 Invoke）。model nil = 未装配（GenerateQuestions 恒 error）。
 func NewGuidanceRuntime(model *llm.Model) *GuidanceRuntime {
@@ -193,7 +215,6 @@ func ClampQuestions(raw []any) []map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // rootCauseDigest 根因分布摘要（结构化日志字段；候选歪/提示词歪的事后区分依据）
 func rootCauseDigest(cands []diagstate.RootCauseCandidate) string {
 	parts := make([]string, 0, len(cands))
@@ -217,29 +238,6 @@ func asString(v any) string {
 func asBool(v any) bool {
 	b, _ := v.(bool)
 	return b
-}
-
-// lowConfidenceThreshold LLM 判别低置信兜底阈值（与 confirm.classify 同语义）
-const lowConfidenceThreshold = 0.6
-
-// matchSymptomPrompt 表象认同判别提示词（31.6b 迁 diagnosis/prompts 模板包
-// match_symptom_zh.md——workspace 覆盖目录同名替换，embed 兜底；业界分类最佳
-// 实践：任务 + 互斥候选定义 + 严格 JSON 输出 + 无匹配语义；{symptoms}/{response}
-// 调用期拼接）。
-var matchSymptomPrompt = diagprompts.MustLoad("match_symptom_zh.md")
-
-// MatchSymptom LLM 判别用户自由文本是否认同某候选表象（用户定稿 3：多表象
-// 卡自由文本先 LLM 确认同意与否——同意→锁定该表象缩小根因范围；不同意→
-// 答复进 Extras 重查过滤循环）。invoke 未装配 → 返回不匹配（调用方兜底）。
-func (g *GuidanceRuntime) MatchSymptom(ctx context.Context, symptoms []string, text string) (string, error) {
-	if g == nil || g.invoke == nil {
-		return "", fmt.Errorf("guidance runtime not configured")
-	}
-	resp, err := g.invoke(ctx, renderMatchSymptom(symptoms, text))
-	if err != nil {
-		return "", err
-	}
-	return parseMatchSymptom(resp)
 }
 
 // renderMatchSymptom 判别提示词渲染（{symptoms}/{response} 槽调用期拼接）。

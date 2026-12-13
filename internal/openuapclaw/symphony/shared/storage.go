@@ -22,14 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// supportedSchemes 支持的 S3 协议（对齐 storage.py:19 _SUPPORTED_SCHEMES）
-var supportedSchemes = map[string]bool{"s3": true, "obs": true}
-
-// defaultDownloadNames 默认下载名单（对齐 storage.py:21 _DEFAULT_DOWNLOAD_NAMES）
-var defaultDownloadNames = []string{"manifest.json", "tree_index.yaml", "catalog.jsonl", "tree_index.html"}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // S3Location S3 对象定位（对齐 storage.py:23 S3Location，frozen dataclass）
 type S3Location struct {
 	// Scheme 协议（s3|obs）
@@ -48,8 +40,14 @@ func (l S3Location) URI() string {
 	return fmt.Sprintf("%s://%s", l.Scheme, l.Bucket)
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// supportedSchemes 支持的 S3 协议（对齐 storage.py:19 _SUPPORTED_SCHEMES）
+var supportedSchemes = map[string]bool{"s3": true, "obs": true}
 
+// defaultDownloadNames 默认下载名单（对齐 storage.py:21 _DEFAULT_DOWNLOAD_NAMES）
+var defaultDownloadNames = []string{"manifest.json", "tree_index.yaml", "catalog.jsonl", "tree_index.html"}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // IsS3URI 判断字符串是否为受支持的 S3/OBS URI（对齐 storage.py:37 is_s3_uri）
 func IsS3URI(value string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(value))
@@ -309,7 +307,6 @@ func IsMissingObjectError(err error) bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resolveUseSSL SSL 开关解析（对齐 create_s3_client 的 use_ssl 分支：显式值 → endpoint 前缀兜底）
 func resolveUseSSL(endpoint string) bool {
 	raw := strings.ToLower(FirstEnv("MARKET_S3_USE_SSL"))

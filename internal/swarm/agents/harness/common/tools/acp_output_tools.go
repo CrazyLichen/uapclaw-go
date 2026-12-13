@@ -92,8 +92,11 @@ type AcpOutputTimeoutError struct {
 	Timeout time.Duration
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// AcpRequestOption SendJsonrpcRequest 选项。
+type AcpRequestOption func(*acpRequestConfig)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// acpRequestTimeout 默认输出请求超时。
 	// Python: _ACP_REQUEST_TIMEOUT_SECONDS (L36)
@@ -101,7 +104,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// acpOutputManagerOnce 单例构造 once。
 	acpOutputManagerOnce sync.Once
@@ -115,7 +117,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // GetAcpOutputManager 返回 ACP 输出管理器单例。
 // Python: get_acp_output_manager (L240-241)
 func GetAcpOutputManager() *AcpOutputManager {
@@ -487,10 +488,6 @@ func NormalizeJsonrpcID(id any) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// AcpRequestOption SendJsonrpcRequest 选项。
-type AcpRequestOption func(*acpRequestConfig)
-
 // readTextFile 经 IDE 读取文件。
 // Python: read_text_file (L258-286)
 func readTextFile(ctx context.Context, mgr *AcpOutputManager,
@@ -608,9 +605,6 @@ func sendAcpToolRequest(ctx context.Context, mgr *AcpOutputManager,
 	}
 	return map[string]any{}, nil
 }
-
-// normalizeJsonrpcID → 已升为导出 NormalizeJsonrpcID（jsonrpcID 收紧 string 时随之迁移，
-// 供 server 侧 JSON 解码后的 any ID 单点归一）。
 
 // randomAcpHex12 12 位随机 hex（uuid4().hex[:12] 等价）。
 func randomAcpHex12() string {

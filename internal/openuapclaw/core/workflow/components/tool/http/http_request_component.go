@@ -184,10 +184,16 @@ type HttpComponentConfig struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // HttpAuthType 认证类型（Python str Enum :28-34 六成员全量，规则 9.2.4 不裁剪）
 type HttpAuthType string
 
+// HttpContentType 请求体内容类型（Python :37-43 六成员全量）
+type HttpContentType string
+
+// HttpResponseFormat 响应格式（Python :46-51 五成员全量）
+type HttpResponseFormat string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// HttpAuthTypeNone 无认证
 	HttpAuthTypeNone HttpAuthType = "none"
@@ -202,9 +208,6 @@ const (
 	// HttpAuthTypeAWS AWS 签名（Python 未实现，成员照搬）
 	HttpAuthTypeAWS HttpAuthType = "aws"
 )
-
-// HttpContentType 请求体内容类型（Python :37-43 六成员全量）
-type HttpContentType string
 
 const (
 	// HttpContentTypeJSON JSON
@@ -221,9 +224,6 @@ const (
 	HttpContentTypeAuto HttpContentType = "auto"
 )
 
-// HttpResponseFormat 响应格式（Python :46-51 五成员全量）
-type HttpResponseFormat string
-
 const (
 	// HttpResponseFormatAutodetect 自动判型
 	HttpResponseFormatAutodetect HttpResponseFormat = "autodetect"
@@ -237,8 +237,6 @@ const (
 	HttpResponseFormatBuffer HttpResponseFormat = "buffer"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// sslVerifyEnv / sslCertEnv / sslTriggerValue SSL 环境开关
 	// （Python SslUtils.get_ssl_config("HTTP_SSL_VERIFY", "HTTP_SSL_CERT", ["false"], …) :273）
@@ -251,7 +249,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // textContentTypes 文本类 content-type 白名单（Python 类常量 TEXT_CONTENT_TYPES :137-138）
 var textContentTypes = []string{
 	"text/", "application/json", "application/xml",
@@ -259,7 +256,6 @@ var textContentTypes = []string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewHttpAuthConfig 默认认证配置（pydantic 默认值语义）
 func NewHttpAuthConfig() *HttpAuthConfig {
 	return &HttpAuthConfig{Type: HttpAuthTypeNone, InLocation: "header", Name: "Authorization"}
@@ -842,6 +838,7 @@ func (e *HTTPRequestExecutable) transform(ctx context.Context, inputs <-chan map
 	return ch, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // drainLastFrame 消费流式 inputs 至关闭，返回最后帧（nil ≙ 无帧）。nil 通道直通。
 func drainLastFrame(inputs <-chan map[string]any) map[string]any {
 	if inputs == nil {

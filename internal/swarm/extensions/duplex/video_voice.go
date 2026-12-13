@@ -23,6 +23,97 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// DuplexResponse WebChannel 响应描述。
+// 对齐 video_voice.py 各 handler 中 channel.send_response(ws, req_id, ok=..., error=..., code=..., payload=...) 调用形态。
+type DuplexResponse struct {
+	// OK 是否成功
+	OK bool
+	// Error 错误文案（失败时）
+	Error string
+	// Code 错误码（失败时）
+	Code string
+	// Payload 成功载荷
+	Payload map[string]any
+}
+
+// DuplexChannel WebChannel 的窄接口（依赖倒置允许场景）。
+// Python 侧无对应接口：Python 鸭子类型直接调用 channel 对象。
+type DuplexChannel interface {
+	// SendResponse 发送 RPC 响应
+	SendResponse(ctx context.Context, ws any, reqID string, resp *DuplexResponse)
+	// SendEvent 推送事件帧
+	SendEvent(ctx context.Context, ws any, event string, payload map[string]any)
+	// SendEventChecked 推送事件帧并上报错误（changed 通知需要错误语义）
+	SendEventChecked(ctx context.Context, ws any, event string, payload map[string]any) error
+	// RegisterMethod 注册本地 RPC 方法
+	RegisterMethod(method string, handler DuplexMethodHandler, localOnly, availableWhenDisabled bool)
+}
+
+// ttsStreamRegistry 流式 TTS 任务登记表。
+// 对齐 video_voice.py:221 stream_tasks dict。
+type ttsStreamRegistry struct {
+	mu    sync.Mutex
+	tasks map[string]*ttsStreamTask
+}
+
+// ttsStreamTask 单个流式 TTS 任务登记项。
+// Python 侧无对应实现：Python 比较 asyncio.current_task 身份，Go 用序号 token 等价。
+type ttsStreamTask struct {
+	token  int64
+	cancel context.CancelFunc
+}
+
+// active 判断 key 是否仍在跑。
+// 对齐 video_voice.py:431-434 existing is not None and not existing.done()。
+func (r *ttsStreamRegistry) active(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.tasks[key]
+	return ok
+}
+
+// set 登记 key。
+func (r *ttsStreamRegistry) set(key string, cancel context.CancelFunc) *ttsStreamTask {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	task := &ttsStreamTask{token: time.Now().UnixNano(), cancel: cancel}
+	r.tasks[key] = task
+	return task
+}
+
+// cancel 取消并清理，返回是否取消了在跑任务。
+// 对齐 video_voice.py:533-539 tts_stream_cancel 的 task.cancel 分支。
+func (r *ttsStreamRegistry) cancel(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	task, ok := r.tasks[key]
+	if ok {
+		delete(r.tasks, key)
+		task.cancel()
+	}
+	return ok
+}
+
+// pop 若当前任务仍是登记任务则移除。
+// 对齐 video_voice.py:375-378 finally 分支。
+func (r *ttsStreamRegistry) pop(key string, current *ttsStreamTask) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if current != nil && r.tasks[key] != nil && r.tasks[key].token == current.token {
+		delete(r.tasks, key)
+	}
+}
+
+// ttsCancelKey runTTSStream 取消函数的 ctx 键。
+// Python 侧无对应实现：asyncio.current_task 定位自身，Go 需显式携带。
+type ttsCancelKey struct{}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// DuplexMethodHandler RPC 方法签名。
+// 对齐 video_voice.py 各 handler 的 (ws, req_id, params, session_id) 形参。
+type DuplexMethodHandler func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse
+
+// ──────────────────────────── 常量 ────────────────────────────
 // MaxAudioChars 音频 dataURL 最大字符数。
 // 对齐 video_voice.py:20 MAX_AUDIO_CHARS。
 const MaxAudioChars = 2_000_000
@@ -31,6 +122,7 @@ const MaxAudioChars = 2_000_000
 // 对齐 video_voice.py:21 MAX_TTS_TEXT_CHARS。
 const MaxTTSTextChars = 800
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // allowedAudioMimeTypes 合法音频 MIME 白名单。
 // 对齐 video_voice.py:22-28 _ALLOWED_AUDIO_MIME_TYPES。
 var allowedAudioMimeTypes = map[string]bool{
@@ -56,8 +148,24 @@ var audioSuffixByMime = map[string]string{
 	"audio/wav":  ".wav",
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// thinkPattern 剥离思考段正则。
+// 对齐 video_voice.py:65（re.DOTALL）。
+var thinkPattern = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
+// fillerStripPattern 去除标点符号与下划线。
+// 对齐 video_voice.py:71 re[\W_]+——Python \w 含 Unicode 词字符（汉字为词字符），
+// Go 默认 ASCII，故用 \p{L}\p{N} 显式等价。
+var fillerStripPattern = regexp.MustCompile(`[^\p{L}\p{N}_]+`)
+
+// duplexErrSlot RecoverDuplexError 的单线程槽位（handlers 串行消费）。
+// Python 侧无对应实现：Python 异常即返回路径，Go 用包级槽承接 panic 捕获结果。
+var duplexErrSlot error
+
+// ttsStreamIDPattern 流 ID 合法字符集。
+// 对齐 video_voice.py:414 re[A-Za-z0-9._:-]{1,128}。
+var ttsStreamIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // TranscribeAudio 批量转写音频输入，返回句号连接的转写文本。
 // 对齐 video_voice.py:137-191 transcribe_audio：
 // joyai 语音通道走 joyaiTranscribeChannel；否则按端点类型走 transcription/chat 两路。
@@ -164,8 +272,170 @@ func SynthesizeSpeech(text string, useJoyaiVoice bool) ([]byte, string, string) 
 	return audio, "audio/mpeg", model
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// CreateVoiceHandlers 构建视频插件的 ASR/TTS RPC handlers。
+// 对齐 video_voice.py:219-558 create_voice_handlers。
+// 偏差 D-2：stream_tasks 的 asyncio.Task → goroutine + context（取消语义用 ctx.Done 对齐 task.cancel）。
+func CreateVoiceHandlers(channel DuplexChannel, useJoyaiVoice func() bool, logEvent func(map[string]any), logASR func(map[string]any)) map[string]DuplexMethodHandler {
+	streamTasks := &ttsStreamRegistry{tasks: map[string]*ttsStreamTask{}}
 
+	ttsSynthesize := func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse {
+		startedAt := time.Now()
+		text := ""
+		if params != nil {
+			text = strings.TrimSpace(toString(params["text"]))
+		}
+		requestLog := map[string]any{
+			"stage": "tts_requested", "request_id": reqID, "session_id": sessionID,
+			"text_chars": len([]rune(text)), "text_preview": runePreview(text, 300),
+		}
+		logEvent(requestLog)
+		if text == "" || len([]rune(text)) > MaxTTSTextChars {
+			logEvent(withEntries(requestLog, map[string]any{
+				"stage":      "tts_failed",
+				"latency_ms": elapsedMS(startedAt),
+				"error":      fmt.Sprintf("text must contain 1-%d characters", MaxTTSTextChars),
+			}))
+			return &DuplexResponse{OK: false, Error: fmt.Sprintf("text must contain 1-%d characters", MaxTTSTextChars), Code: "BAD_REQUEST"}
+		}
+		var audio []byte
+		var mime, model string
+		func() {
+			defer RecoverDuplexError(&duplexErrSlot)
+			audio, mime, model = SynthesizeSpeech(text, useJoyaiVoice())
+		}()
+		if duplexErrSlot != nil {
+			errText := strings.TrimSpace(duplexErrSlot.Error())
+			if errText == "" {
+				errText = "TTS failed"
+			}
+			logEvent(withEntries(requestLog, map[string]any{"stage": "tts_failed", "latency_ms": elapsedMS(startedAt), "error": errText}))
+			duplexErrSlot = nil
+			return &DuplexResponse{OK: false, Error: errText, Code: "TTS_ERROR"}
+		}
+		logEvent(withEntries(requestLog, map[string]any{
+			"stage": "tts_completed", "latency_ms": elapsedMS(startedAt),
+			"audio_bytes": len(audio), "audio_mime": mime, "model": model,
+		}))
+		return &DuplexResponse{OK: true, Payload: map[string]any{
+			"success": true, "audio_base64": base64.StdEncoding.EncodeToString(audio),
+			"audio_mime": mime, "model": model,
+		}}
+	}
+
+	ttsStreamStart := func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse {
+		text := strings.TrimSpace(toString(params["text"]))
+		streamID := strings.TrimSpace(toString(params["stream_id"]))
+		if text == "" || len([]rune(text)) > MaxTTSTextChars {
+			return &DuplexResponse{OK: false, Error: fmt.Sprintf("text must contain 1-%d characters", MaxTTSTextChars), Code: "BAD_REQUEST"}
+		}
+		if !ttsStreamIDPattern.MatchString(streamID) {
+			return &DuplexResponse{OK: false, Error: "stream_id is invalid", Code: "BAD_REQUEST"}
+		}
+		if !useJoyaiVoice() {
+			return &DuplexResponse{OK: false, Error: "streaming TTS is unavailable for the configured voice provider", Code: "TTS_STREAM_UNAVAILABLE"}
+		}
+		key := streamKey(ws, streamID)
+		if streamTasks.active(key) {
+			return &DuplexResponse{OK: false, Error: "stream_id is already active", Code: "CONFLICT"}
+		}
+		logEvent(map[string]any{
+			"stage": "tts_stream_requested", "request_id": reqID, "session_id": sessionID,
+			"stream_id": streamID, "text_chars": len([]rune(text)), "text_preview": runePreview(text, 300),
+		})
+		runCtx, cancel := context.WithCancel(context.Background())
+		streamTasks.set(key, cancel)
+		go runTTSStream(runCtx, channel, ws, streamID, text, reqID, sessionID, startedLogClock(), logEvent, streamTasks, key)
+		return &DuplexResponse{OK: true, Payload: map[string]any{"started": true, "stream_id": streamID, "sample_rate": 24000}}
+	}
+
+	ttsStreamCancel := func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse {
+		streamID := strings.TrimSpace(toString(params["stream_id"]))
+		cancelled := streamTasks.cancel(streamKey(ws, streamID))
+		return &DuplexResponse{OK: true, Payload: map[string]any{"stream_id": streamID, "cancelled": cancelled}}
+	}
+
+	videoTranscribe := func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse {
+		startedAt := time.Now()
+		var dataURL string
+		if params != nil {
+			dataURL = toString(params["audio_data_url"])
+		}
+		requestLog := map[string]any{
+			"request_id": reqID, "session_id": sessionID,
+			"audio_chars": len(dataURL),
+			"audio_mime":  dataURLMime(dataURL),
+		}
+		if len(dataURL) > MaxAudioChars || !isAllowedAudioDataURL(dataURL) {
+			logASR(withEntries(requestLog, map[string]any{
+				"outcome": "rejected", "transcript": "", "has_transcript": false,
+				"latency_ms": elapsedMS(startedAt), "error": "audio_data_url is invalid",
+			}))
+			return &DuplexResponse{OK: false, Error: "audio_data_url is invalid", Code: "BAD_REQUEST"}
+		}
+		var transcript string
+		func() {
+			defer RecoverDuplexError(&duplexErrSlot)
+			transcript = TranscribeAudio([][2]string{{dataURL, "用户麦克风"}}, useJoyaiVoice(), logASR)
+		}()
+		if duplexErrSlot != nil {
+			errText := duplexErrSlot.Error()
+			if errText == "" {
+				errText = "ASR failed"
+			}
+			logASR(withEntries(requestLog, map[string]any{
+				"outcome": "failed", "transcript": "", "has_transcript": false,
+				"latency_ms": elapsedMS(startedAt), "error": errText,
+			}))
+			duplexErrSlot = nil
+			return &DuplexResponse{OK: false, Error: errText, Code: "ASR_ERROR"}
+		}
+		rawTranscript := transcript
+		ignoredFiller := isIgnorableASRFiller(rawTranscript)
+		if ignoredFiller {
+			transcript = ""
+		}
+		outcome := "empty"
+		if ignoredFiller {
+			outcome = "ignored_filler"
+		} else if strings.TrimSpace(transcript) != "" {
+			outcome = "completed"
+		}
+		asrEvent := withEntries(requestLog, map[string]any{
+			"outcome": outcome, "transcript": transcript,
+			"has_transcript": strings.TrimSpace(transcript) != "",
+			"latency_ms":     elapsedMS(startedAt),
+		})
+		if ignoredFiller {
+			asrEvent["raw_transcript"] = rawTranscript
+			asrEvent["ignored_reason"] = "filler_only"
+		}
+		logASR(asrEvent)
+		stageEvent := map[string]any{
+			"stage": "asr_completed", "request_id": reqID, "transcript": transcript,
+			"has_transcript": strings.TrimSpace(transcript) != "",
+		}
+		if ignoredFiller {
+			stageEvent["stage"] = "asr_ignored_filler"
+			stageEvent["raw_transcript"] = rawTranscript
+			stageEvent["ignored_reason"] = "filler_only"
+		}
+		logEvent(stageEvent)
+		payload := map[string]any{"transcript": transcript}
+		if ignoredFiller {
+			payload["ignored_reason"] = "filler_only"
+		}
+		return &DuplexResponse{OK: true, Payload: payload}
+	}
+
+	return map[string]DuplexMethodHandler{
+		"video.transcribe":  videoTranscribe,
+		"tts.synthesize":    ttsSynthesize,
+		"tts.stream.start":  ttsStreamStart,
+		"tts.stream.cancel": ttsStreamCancel,
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isAllowedAudioDataURL 校验音频 dataURL 的头部与 base64 参数。
 // 对齐 video_voice.py:33-39。
 func isAllowedAudioDataURL(value string) bool {
@@ -210,21 +480,12 @@ func cleanModelText(text string) string {
 	return strings.TrimSpace(thinkPattern.ReplaceAllString(text, ""))
 }
 
-// thinkPattern 剥离思考段正则。
-// 对齐 video_voice.py:65（re.DOTALL）。
-var thinkPattern = regexp.MustCompile(`(?s)<think>.*?</think>`)
-
 // isIgnorableASRFiller 仅当 ASR 结果由标点与语气音组成时返回 true。
 // 对齐 video_voice.py:68-73。
 func isIgnorableASRFiller(transcript string) bool {
 	normalized := fillerStripPattern.ReplaceAllString(strings.ToLower(transcript), "")
 	return normalized != "" && asrFillerOnly.MatchString(normalized)
 }
-
-// fillerStripPattern 去除标点符号与下划线。
-// 对齐 video_voice.py:71 re[\W_]+——Python \w 含 Unicode 词字符（汉字为词字符），
-// Go 默认 ASCII，故用 \p{L}\p{N} 显式等价。
-var fillerStripPattern = regexp.MustCompile(`[^\p{L}\p{N}_]+`)
 
 // asrUsesTranscriptionEndpoint 判断 ASR 是否走 transcription 端点。
 // 对齐 video_voice.py:74-84 _asr_uses_transcription_endpoint。
@@ -400,268 +661,6 @@ func joyaiSynthesizeChannel(text string) ([]byte, string, string) {
 	return JoyAISynthesizeChannel(text)
 }
 
-// ──────────────────────────── 结构体（RPC 频道契约，供 extension.go 复用） ────────────────────────────
-
-// DuplexResponse WebChannel 响应描述。
-// 对齐 video_voice.py 各 handler 中 channel.send_response(ws, req_id, ok=..., error=..., code=..., payload=...) 调用形态。
-type DuplexResponse struct {
-	// OK 是否成功
-	OK bool
-	// Error 错误文案（失败时）
-	Error string
-	// Code 错误码（失败时）
-	Code string
-	// Payload 成功载荷
-	Payload map[string]any
-}
-
-// DuplexMethodHandler RPC 方法签名。
-// 对齐 video_voice.py 各 handler 的 (ws, req_id, params, session_id) 形参。
-type DuplexMethodHandler func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse
-
-// DuplexChannel WebChannel 的窄接口（依赖倒置允许场景）。
-// Python 侧无对应接口：Python 鸭子类型直接调用 channel 对象。
-type DuplexChannel interface {
-	// SendResponse 发送 RPC 响应
-	SendResponse(ctx context.Context, ws any, reqID string, resp *DuplexResponse)
-	// SendEvent 推送事件帧
-	SendEvent(ctx context.Context, ws any, event string, payload map[string]any)
-	// SendEventChecked 推送事件帧并上报错误（changed 通知需要错误语义）
-	SendEventChecked(ctx context.Context, ws any, event string, payload map[string]any) error
-	// RegisterMethod 注册本地 RPC 方法
-	RegisterMethod(method string, handler DuplexMethodHandler, localOnly, availableWhenDisabled bool)
-}
-
-// ──────────────────────────── 导出函数（handlers 段） ────────────────────────────
-
-// CreateVoiceHandlers 构建视频插件的 ASR/TTS RPC handlers。
-// 对齐 video_voice.py:219-558 create_voice_handlers。
-// 偏差 D-2：stream_tasks 的 asyncio.Task → goroutine + context（取消语义用 ctx.Done 对齐 task.cancel）。
-func CreateVoiceHandlers(channel DuplexChannel, useJoyaiVoice func() bool, logEvent func(map[string]any), logASR func(map[string]any)) map[string]DuplexMethodHandler {
-	streamTasks := &ttsStreamRegistry{tasks: map[string]*ttsStreamTask{}}
-
-	ttsSynthesize := func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse {
-		startedAt := time.Now()
-		text := ""
-		if params != nil {
-			text = strings.TrimSpace(toString(params["text"]))
-		}
-		requestLog := map[string]any{
-			"stage": "tts_requested", "request_id": reqID, "session_id": sessionID,
-			"text_chars": len([]rune(text)), "text_preview": runePreview(text, 300),
-		}
-		logEvent(requestLog)
-		if text == "" || len([]rune(text)) > MaxTTSTextChars {
-			logEvent(withEntries(requestLog, map[string]any{
-				"stage":      "tts_failed",
-				"latency_ms": elapsedMS(startedAt),
-				"error":      fmt.Sprintf("text must contain 1-%d characters", MaxTTSTextChars),
-			}))
-			return &DuplexResponse{OK: false, Error: fmt.Sprintf("text must contain 1-%d characters", MaxTTSTextChars), Code: "BAD_REQUEST"}
-		}
-		var audio []byte
-		var mime, model string
-		func() {
-			defer RecoverDuplexError(&duplexErrSlot)
-			audio, mime, model = SynthesizeSpeech(text, useJoyaiVoice())
-		}()
-		if duplexErrSlot != nil {
-			errText := strings.TrimSpace(duplexErrSlot.Error())
-			if errText == "" {
-				errText = "TTS failed"
-			}
-			logEvent(withEntries(requestLog, map[string]any{"stage": "tts_failed", "latency_ms": elapsedMS(startedAt), "error": errText}))
-			duplexErrSlot = nil
-			return &DuplexResponse{OK: false, Error: errText, Code: "TTS_ERROR"}
-		}
-		logEvent(withEntries(requestLog, map[string]any{
-			"stage": "tts_completed", "latency_ms": elapsedMS(startedAt),
-			"audio_bytes": len(audio), "audio_mime": mime, "model": model,
-		}))
-		return &DuplexResponse{OK: true, Payload: map[string]any{
-			"success": true, "audio_base64": base64.StdEncoding.EncodeToString(audio),
-			"audio_mime": mime, "model": model,
-		}}
-	}
-
-	ttsStreamStart := func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse {
-		text := strings.TrimSpace(toString(params["text"]))
-		streamID := strings.TrimSpace(toString(params["stream_id"]))
-		if text == "" || len([]rune(text)) > MaxTTSTextChars {
-			return &DuplexResponse{OK: false, Error: fmt.Sprintf("text must contain 1-%d characters", MaxTTSTextChars), Code: "BAD_REQUEST"}
-		}
-		if !ttsStreamIDPattern.MatchString(streamID) {
-			return &DuplexResponse{OK: false, Error: "stream_id is invalid", Code: "BAD_REQUEST"}
-		}
-		if !useJoyaiVoice() {
-			return &DuplexResponse{OK: false, Error: "streaming TTS is unavailable for the configured voice provider", Code: "TTS_STREAM_UNAVAILABLE"}
-		}
-		key := streamKey(ws, streamID)
-		if streamTasks.active(key) {
-			return &DuplexResponse{OK: false, Error: "stream_id is already active", Code: "CONFLICT"}
-		}
-		logEvent(map[string]any{
-			"stage": "tts_stream_requested", "request_id": reqID, "session_id": sessionID,
-			"stream_id": streamID, "text_chars": len([]rune(text)), "text_preview": runePreview(text, 300),
-		})
-		runCtx, cancel := context.WithCancel(context.Background())
-		streamTasks.set(key, cancel)
-		go runTTSStream(runCtx, channel, ws, streamID, text, reqID, sessionID, startedLogClock(), logEvent, streamTasks, key)
-		return &DuplexResponse{OK: true, Payload: map[string]any{"started": true, "stream_id": streamID, "sample_rate": 24000}}
-	}
-
-	ttsStreamCancel := func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse {
-		streamID := strings.TrimSpace(toString(params["stream_id"]))
-		cancelled := streamTasks.cancel(streamKey(ws, streamID))
-		return &DuplexResponse{OK: true, Payload: map[string]any{"stream_id": streamID, "cancelled": cancelled}}
-	}
-
-	videoTranscribe := func(ctx context.Context, ws any, reqID string, params map[string]any, sessionID string) *DuplexResponse {
-		startedAt := time.Now()
-		var dataURL string
-		if params != nil {
-			dataURL = toString(params["audio_data_url"])
-		}
-		requestLog := map[string]any{
-			"request_id": reqID, "session_id": sessionID,
-			"audio_chars": len(dataURL),
-			"audio_mime":  dataURLMime(dataURL),
-		}
-		if len(dataURL) > MaxAudioChars || !isAllowedAudioDataURL(dataURL) {
-			logASR(withEntries(requestLog, map[string]any{
-				"outcome": "rejected", "transcript": "", "has_transcript": false,
-				"latency_ms": elapsedMS(startedAt), "error": "audio_data_url is invalid",
-			}))
-			return &DuplexResponse{OK: false, Error: "audio_data_url is invalid", Code: "BAD_REQUEST"}
-		}
-		var transcript string
-		func() {
-			defer RecoverDuplexError(&duplexErrSlot)
-			transcript = TranscribeAudio([][2]string{{dataURL, "用户麦克风"}}, useJoyaiVoice(), logASR)
-		}()
-		if duplexErrSlot != nil {
-			errText := duplexErrSlot.Error()
-			if errText == "" {
-				errText = "ASR failed"
-			}
-			logASR(withEntries(requestLog, map[string]any{
-				"outcome": "failed", "transcript": "", "has_transcript": false,
-				"latency_ms": elapsedMS(startedAt), "error": errText,
-			}))
-			duplexErrSlot = nil
-			return &DuplexResponse{OK: false, Error: errText, Code: "ASR_ERROR"}
-		}
-		rawTranscript := transcript
-		ignoredFiller := isIgnorableASRFiller(rawTranscript)
-		if ignoredFiller {
-			transcript = ""
-		}
-		outcome := "empty"
-		if ignoredFiller {
-			outcome = "ignored_filler"
-		} else if strings.TrimSpace(transcript) != "" {
-			outcome = "completed"
-		}
-		asrEvent := withEntries(requestLog, map[string]any{
-			"outcome": outcome, "transcript": transcript,
-			"has_transcript": strings.TrimSpace(transcript) != "",
-			"latency_ms":     elapsedMS(startedAt),
-		})
-		if ignoredFiller {
-			asrEvent["raw_transcript"] = rawTranscript
-			asrEvent["ignored_reason"] = "filler_only"
-		}
-		logASR(asrEvent)
-		stageEvent := map[string]any{
-			"stage": "asr_completed", "request_id": reqID, "transcript": transcript,
-			"has_transcript": strings.TrimSpace(transcript) != "",
-		}
-		if ignoredFiller {
-			stageEvent["stage"] = "asr_ignored_filler"
-			stageEvent["raw_transcript"] = rawTranscript
-			stageEvent["ignored_reason"] = "filler_only"
-		}
-		logEvent(stageEvent)
-		payload := map[string]any{"transcript": transcript}
-		if ignoredFiller {
-			payload["ignored_reason"] = "filler_only"
-		}
-		return &DuplexResponse{OK: true, Payload: payload}
-	}
-
-	return map[string]DuplexMethodHandler{
-		"video.transcribe":  videoTranscribe,
-		"tts.synthesize":    ttsSynthesize,
-		"tts.stream.start":  ttsStreamStart,
-		"tts.stream.cancel": ttsStreamCancel,
-	}
-}
-
-// ──────────────────────────── 非导出函数（handlers 辅助） ────────────────────────────
-
-// duplexErrSlot RecoverDuplexError 的单线程槽位（handlers 串行消费）。
-// Python 侧无对应实现：Python 异常即返回路径，Go 用包级槽承接 panic 捕获结果。
-var duplexErrSlot error
-
-// ttsStreamIDPattern 流 ID 合法字符集。
-// 对齐 video_voice.py:414 re[A-Za-z0-9._:-]{1,128}。
-var ttsStreamIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
-
-// ttsStreamRegistry 流式 TTS 任务登记表。
-// 对齐 video_voice.py:221 stream_tasks dict。
-type ttsStreamRegistry struct {
-	mu    sync.Mutex
-	tasks map[string]*ttsStreamTask
-}
-
-// ttsStreamTask 单个流式 TTS 任务登记项。
-// Python 侧无对应实现：Python 比较 asyncio.current_task 身份，Go 用序号 token 等价。
-type ttsStreamTask struct {
-	token  int64
-	cancel context.CancelFunc
-}
-
-// active 判断 key 是否仍在跑。
-// 对齐 video_voice.py:431-434 existing is not None and not existing.done()。
-func (r *ttsStreamRegistry) active(key string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	_, ok := r.tasks[key]
-	return ok
-}
-
-// set 登记 key。
-func (r *ttsStreamRegistry) set(key string, cancel context.CancelFunc) *ttsStreamTask {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	task := &ttsStreamTask{token: time.Now().UnixNano(), cancel: cancel}
-	r.tasks[key] = task
-	return task
-}
-
-// cancel 取消并清理，返回是否取消了在跑任务。
-// 对齐 video_voice.py:533-539 tts_stream_cancel 的 task.cancel 分支。
-func (r *ttsStreamRegistry) cancel(key string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	task, ok := r.tasks[key]
-	if ok {
-		delete(r.tasks, key)
-		task.cancel()
-	}
-	return ok
-}
-
-// pop 若当前任务仍是登记任务则移除。
-// 对齐 video_voice.py:375-378 finally 分支。
-func (r *ttsStreamRegistry) pop(key string, current *ttsStreamTask) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if current != nil && r.tasks[key] != nil && r.tasks[key].token == current.token {
-		delete(r.tasks, key)
-	}
-}
-
 // runTTSStream 流式合成并发送 chunk/done/error 事件。
 // 对齐 video_voice.py:265-378 run_tts_stream。
 func runTTSStream(ctx context.Context, channel DuplexChannel, ws any, streamID, text, requestID, sessionID string, startedAt time.Time, logEvent func(map[string]any), registry *ttsStreamRegistry, key string) {
@@ -731,10 +730,6 @@ func runTTSStream(ctx context.Context, channel DuplexChannel, ws any, streamID, 
 	})
 	registry.pop(key, taskToken)
 }
-
-// ttsCancelKey runTTSStream 取消函数的 ctx 键。
-// Python 侧无对应实现：asyncio.current_task 定位自身，Go 需显式携带。
-type ttsCancelKey struct{}
 
 // streamKey 构造 (ws, stream_id) 复合键。
 // 对齐 video_voice.py:274 stream_key = (id(ws), stream_id)。

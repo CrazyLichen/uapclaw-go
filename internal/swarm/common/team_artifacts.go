@@ -27,6 +27,19 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// TeamArtifactWorkspace 暴露给一个团队会话的共享根与产物目录。
+// 两个字段都是 per-team（全队成员共享）。成员自己的临时工作目录是
+// per-member 的，经 ResolveMemberWorkDir 单独解析——分配器运行时
+// per-member 视图尚不存在。
+// Python: TeamArtifactWorkspace (team_artifacts.py:48-58)
+type TeamArtifactWorkspace struct {
+	// RootDir 共享根目录（dated chat-<n>）
+	RootDir string
+	// OutputsDir 共享最终产物目录
+	OutputsDir string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// artifactsSubdir 产物根目录名。
 	// Python: _ARTIFACTS_SUBDIR (team_artifacts.py:39)
@@ -42,22 +55,7 @@ const (
 	teamArtifactsRegistrySubdir = ".team_artifacts"
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// TeamArtifactWorkspace 暴露给一个团队会话的共享根与产物目录。
-// 两个字段都是 per-team（全队成员共享）。成员自己的临时工作目录是
-// per-member 的，经 ResolveMemberWorkDir 单独解析——分配器运行时
-// per-member 视图尚不存在。
-// Python: TeamArtifactWorkspace (team_artifacts.py:48-58)
-type TeamArtifactWorkspace struct {
-	// RootDir 共享根目录（dated chat-<n>）
-	RootDir string
-	// OutputsDir 共享最终产物目录
-	OutputsDir string
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // GetTeamArtifactsDir 返回团队工作空间的产物根目录。
 // 恒为 `<team-workspace>/artifacts`；其下 dated `chat-<n>` 子目录的分配
 // 在 GetTeamArtifactWorkspace 进行。

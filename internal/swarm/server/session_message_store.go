@@ -22,13 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// driverName SQLite 驱动（仓库统一 mattn/go-sqlite3）
-	driverName = "sqlite3"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionMessageStoreError 信箱存储基础错误。
 // Python: session_message_store.py:24 SessionMessageStoreError
 type SessionMessageStoreError struct {
@@ -121,7 +114,48 @@ type SessionMessageStore struct {
 	schemaReady bool
 }
 
+// SessionMessageEnqueueParams Enqueue 的参数包。
+// Python: enqueue 的关键字参数（Go 无关键字参数，用具名结构体保持可读对应）
+type SessionMessageEnqueueParams struct {
+	// OwnerScopeID 归属用户域
+	OwnerScopeID string
+	// SourceSessionID 发送会话
+	SourceSessionID string
+	// SourceTitleSnapshot 源标题快照
+	SourceTitleSnapshot string
+	// SourceRequestID 源请求标识
+	SourceRequestID string
+	// SourceToolCallID 源工具调用标识
+	SourceToolCallID string
+	// IdempotencyKey 幂等键
+	IdempotencyKey string
+	// TargetSessionID 目标会话
+	TargetSessionID string
+	// Content 消息内容
+	Content string
+	// ChainID 链路标识（空则取 message_id）
+	ChainID string
+	// ParentMessageID 父消息标识
+	ParentMessageID string
+	// HopCount 转发深度（默认 1）
+	HopCount int
+	// RetryOf 重试源
+	RetryOf string
+	// InputMode 原始模式（""/steer）
+	InputMode string
+	// EffectiveInputMode 生效模式（nil=取 InputMode）
+	EffectiveInputMode *string
+	// MaxPendingPerTarget 目标信箱容量上限（默认 100）
+	MaxPendingPerTarget int
+	// MaxMessagesPerChain 链路容量上限（默认 16）
+	MaxMessagesPerChain int
+}
+
 // ──────────────────────────── 常量 ────────────────────────────
+const (
+	// driverName SQLite 驱动（仓库统一 mattn/go-sqlite3）
+	driverName = "sqlite3"
+)
 
 const (
 	// StatusQueued 已排队
@@ -142,6 +176,15 @@ const (
 	StatusDelivered = "delivered"
 )
 
+// sessionMessageColumns 查询列清单（与 ensure_schema 列序一致）。
+const sessionMessageColumns = "sequence, message_id, owner_scope_id, source_session_id, " +
+	"source_title_snapshot, source_request_id, source_tool_call_id, target_session_id, " +
+	"content, chain_id, parent_message_id, hop_count, status, execution_request_id, " +
+	"runtime_run_id, interrupt_request_id, interrupt_source, created_at, started_at, " +
+	"finished_at, updated_at, last_error_code, last_error, resolved_at, resolution, " +
+	"retry_of, input_mode, queue_released_at, requested_input_mode"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // sessionMessageActiveStatuses 活跃状态集合。
 // Python: session_message_store.py:17 ACTIVE_SESSION_MESSAGE_STATUSES
 var sessionMessageActiveStatuses = []string{
@@ -155,7 +198,6 @@ var sessionMessageTerminalStatuses = []string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSessionMessageStore 创建信箱存储。
 // Python: session_message_store.py:78 __init__
 func NewSessionMessageStore(path string, journalMode string) *SessionMessageStore {
@@ -1134,53 +1176,7 @@ func (s *SessionMessageStore) Enqueue(params SessionMessageEnqueueParams) (*Sess
 	return rec, true, nil
 }
 
-// SessionMessageEnqueueParams Enqueue 的参数包。
-// Python: enqueue 的关键字参数（Go 无关键字参数，用具名结构体保持可读对应）
-type SessionMessageEnqueueParams struct {
-	// OwnerScopeID 归属用户域
-	OwnerScopeID string
-	// SourceSessionID 发送会话
-	SourceSessionID string
-	// SourceTitleSnapshot 源标题快照
-	SourceTitleSnapshot string
-	// SourceRequestID 源请求标识
-	SourceRequestID string
-	// SourceToolCallID 源工具调用标识
-	SourceToolCallID string
-	// IdempotencyKey 幂等键
-	IdempotencyKey string
-	// TargetSessionID 目标会话
-	TargetSessionID string
-	// Content 消息内容
-	Content string
-	// ChainID 链路标识（空则取 message_id）
-	ChainID string
-	// ParentMessageID 父消息标识
-	ParentMessageID string
-	// HopCount 转发深度（默认 1）
-	HopCount int
-	// RetryOf 重试源
-	RetryOf string
-	// InputMode 原始模式（""/steer）
-	InputMode string
-	// EffectiveInputMode 生效模式（nil=取 InputMode）
-	EffectiveInputMode *string
-	// MaxPendingPerTarget 目标信箱容量上限（默认 100）
-	MaxPendingPerTarget int
-	// MaxMessagesPerChain 链路容量上限（默认 16）
-	MaxMessagesPerChain int
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// sessionMessageColumns 查询列清单（与 ensure_schema 列序一致）。
-const sessionMessageColumns = "sequence, message_id, owner_scope_id, source_session_id, " +
-	"source_title_snapshot, source_request_id, source_tool_call_id, target_session_id, " +
-	"content, chain_id, parent_message_id, hop_count, status, execution_request_id, " +
-	"runtime_run_id, interrupt_request_id, interrupt_source, created_at, started_at, " +
-	"finished_at, updated_at, last_error_code, last_error, resolved_at, resolution, " +
-	"retry_of, input_mode, queue_released_at, requested_input_mode"
-
 // normalizeJournalMode 归一化 SQLite journal mode。
 // Python: jiuwenswarm/common/sqlite_config.py:8-12（仅 WAL/DELETE 合法）
 func normalizeJournalMode(value string) string {
@@ -1215,8 +1211,6 @@ func (s *SessionMessageStore) openImmediate() (*sql.DB, error) {
 	return sql.Open(driverName,
 		s.path+"?_busy_timeout=30000&_foreign_keys=on&_synchronous=FULL&_txlock=immediate")
 }
-
-// ──────────────────────────── 非导出函数（胶水助手） ────────────────────────────
 
 // fileExists 判断文件存在。
 func fileExists(path string) bool {

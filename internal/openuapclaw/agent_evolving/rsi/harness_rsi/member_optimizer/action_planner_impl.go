@@ -30,6 +30,655 @@ import (
 
 // ──────────────────────────── 非导出函数（校验器群） ────────────────────────────
 
+// MemberActionPlannerAgent 生成 MemberOptimizationPlan 草稿的 DeepAgent 规划器。
+// Python: action_planner.py:738-930 MemberActionPlannerAgent。
+type MemberActionPlannerAgent struct {
+	// modelConfigRef 模型配置引用
+	modelConfigRef string
+	// retryLimit 阶段重试上限
+	retryLimit int
+	// workspace 工作空间路径（空串等价 None）
+	workspace string
+	// agentSkillsDirs agent 技能目录
+	agentSkillsDirs []string
+	// lastEvidenceHolder 最近一次 CreatePlan 的证据护栏（adapter 返回后缓存）
+	lastEvidenceHolder agentface.EvidenceFinalizer
+	// prebuiltAgent 预构建 agent（测试注入点，等价 Python monkeypatch）
+	prebuiltAgent *agentface.Agent
+}
+
+// PlannerCreateParams CreatePlan 关键字参数收拢。
+// Python: create_plan(...) 关键字参数。
+type PlannerCreateParams struct {
+	// Targets 选中的优化目标
+	Targets []MemberOptimizationTarget
+	// RoleAttributionReport 定责报告
+	RoleAttributionReport *RoleAttributionReport
+	// MechanismAttributionReport 病根归因报告
+	MechanismAttributionReport *MechanismAttributionReport
+	// ActionDefinitions 动作定义
+	ActionDefinitions []harnessrsi.ActionDefinition
+	// HarnessSummaries 结构摘要（nil 则构建）
+	HarnessSummaries map[string]string
+	// ValidationErrors 上轮校验错误
+	ValidationErrors []string
+	// RejectedCapabilities 被拒能力历史
+	RejectedCapabilities []map[string]any
+	// OptimizationHypotheses 不可变假设契约
+	OptimizationHypotheses []map[string]any
+	// OptimizationExperience 优化经验
+	OptimizationExperience map[string]any
+	// FeedbackTracker 反馈追踪器
+	FeedbackTracker *harnessrsi.FeedbackTracker
+	// RetryLimit 重试上限（tracker 非空时为 max_attempts-1）
+	RetryLimit int
+	// EvidenceRailHolder 证据护栏持有者（收尾消息构造；agents 侧 adapter 填充）
+}
+
+// PlannerEvidenceHolder 证据护栏收尾消息构造接口（agentface.EvidenceFinalizer 别名保留消费点语义）。
+
+// BuildPlannerUserMessage 构造规划用户消息。
+// Python: action_planner.py:902-1042 _build_user_message（staticmethod）。
+func (a *MemberActionPlannerAgent) BuildUserMessage(params PlannerCreateParams) string {
+	return buildPlannerUserMessage(params)
+}
+
+// createDeepAgent 创建规划 DeepAgent。
+// Python: create_plan 内联 create_action_planning_agent(...)。
+func (a *MemberActionPlannerAgent) createDeepAgent(ctx context.Context, params PlannerCreateParams, harnessSummaries map[string]string) (*agentface.Agent, error) {
+	// 测试注入点
+	if a.prebuiltAgent != nil {
+		return a.prebuiltAgent, nil
+	}
+	// Python: workspace=self._workspace or "."
+	workspace := a.workspace
+	if workspace == "" {
+		workspace = "."
+	}
+	if agentsBridge.CreateActionPlanningAgent == nil {
+		return nil, errors.New("agents bridge not registered: import member_optimizer/agents (blank) to wire implementation")
+	}
+	return agentsBridge.CreateActionPlanningAgent(ctx, PlannerAgentParams{
+		ModelConfigRef:    a.modelConfigRef,
+		Workspace:         workspace,
+		AgentSkillsDirs:   a.agentSkillsDirs,
+		ActionDefinitions: params.ActionDefinitions,
+		HarnessSummaries:  harnessSummaries,
+	})
+}
+
+// MemberActionPlanner 构建依赖感知优化方案（DeepAgent + 校验）。
+// Python: action_planner.py:1136-1634 MemberActionPlanner。
+type MemberActionPlanner struct {
+	// agent 预注入 agent（nil 则按参数构造）
+	agent *MemberActionPlannerAgent
+	// outputRepair 输出修复配置（默认 max_attempts=10）
+	outputRepair harnessrsi.OutputRepairConfig
+}
+
+// PlanParams Plan 关键字参数收拢。
+// Python: plan(...) 关键字参数。
+type PlanParams struct {
+	// Targets 优化目标
+	Targets []MemberOptimizationTarget
+	// RoleAttributionReport 定责报告
+	RoleAttributionReport *RoleAttributionReport
+	// MechanismAttributionReport 病根归因报告
+	MechanismAttributionReport *MechanismAttributionReport
+	// ActionDefinitions 动作定义
+	ActionDefinitions []harnessrsi.ActionDefinition
+	// ModelConfigRef 模型配置引用
+	ModelConfigRef string
+	// StageRetryLimit 阶段重试上限（默认 2）
+	StageRetryLimit int
+	// HarnessSummaries 结构摘要
+	HarnessSummaries map[string]string
+	// AgentWorkspace agent 工作空间
+	AgentWorkspace string
+	// AgentSkillsDirs agent 技能目录
+	AgentSkillsDirs []string
+	// RejectedCapabilities 被拒能力历史
+	RejectedCapabilities []map[string]any
+	// AllowedActionGroups 受限动作组
+	AllowedActionGroups []string
+	// AllowedPromptSurfaces 受限 prompt 面
+	AllowedPromptSurfaces []string
+	// MaxActionsPerPlan 单方案最大动作数（0 = 不限）
+	MaxActionsPerPlan int
+	// OptimizationHypotheses 不可变假设契约
+	OptimizationHypotheses []map[string]any
+	// OptimizationExperience 优化经验
+	OptimizationExperience map[string]any
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// unused imports guard
+var (
+	_ = llm.Model{}
+	_ = uuid.NewString
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// ActionMapField map 字段读取（Python action.get(key, "") 等价）。
+func ActionMapField(action map[string]any, key string) any {
+	return action[key]
+}
+
+// MemberActionPlannerAgentBuildRetryMessage 构造重试消息。
+// Python: action_planner.py:833-852 _build_retry_message。
+func MemberActionPlannerAgentBuildRetryMessage(original string, errText string) string {
+	return "Return ONLY one valid JSON or YAML mapping.\n" +
+		"Do not include reasoning or markdown outside the final object.\n\n" +
+		"Original task:\n" + original + "\n\n" +
+		"Last error:\n" + errText + "\n\n" +
+		"If the last error is only schema or formatting, keep the same " +
+		"chosen surface and fix only the invalid fields. If you are " +
+		"uncertain which harness surface should change, return an empty " +
+		"plan with no actions instead of guessing an existing prompt file. " +
+		"If the last error says a target has actionable optimization_surfaces " +
+		"but no executable action, keep the diagnosed surface and add one " +
+		"matching action for that target."
+}
+
+// BuildPlannerHarnessSummaries 构建各角色 harness 结构摘要。
+// Python: action_planner.py:855-899 _build_harness_summaries。
+func BuildPlannerHarnessSummaries(targets []MemberOptimizationTarget) map[string]string {
+	summaries := map[string]string{}
+	for i := range targets {
+		target := &targets[i]
+		// Python: try: harness_path = Path(target.harness_ref_path).expanduser().resolve()
+		harnessPath := target.HarnessRefPath
+		if strings.HasPrefix(harnessPath, "~") {
+			if home, err := os.UserHomeDir(); err == nil {
+				harnessPath = filepath.Join(home, strings.TrimPrefix(harnessPath, "~"))
+			}
+		}
+		if abs, err := filepath.Abs(harnessPath); err == nil {
+			harnessPath = abs
+		}
+		// Python: summary_parts = []; if is_dir(): ...
+		var summaryParts []string
+		info, statErr := os.Stat(harnessPath)
+		if statErr == nil && info.IsDir() {
+			// Python: harness_yaml / identity_md / soul_md 检测
+			if fileExists(filepath.Join(harnessPath, "harness.yaml")) {
+				summaryParts = append(summaryParts, "files: harness.yaml")
+			}
+			if fileExists(filepath.Join(harnessPath, "identity.md")) {
+				summaryParts = append(summaryParts, "files: identity.md")
+			}
+			if fileExists(filepath.Join(harnessPath, "soul.md")) {
+				summaryParts = append(summaryParts, "files: soul.md")
+			}
+			// Python: for folder_name in ("prompt_sections", "skills", "tools", "rails"): ...
+			for _, folderName := range []string{"prompt_sections", "skills", "tools", "rails"} {
+				if folderInfo, err := os.Stat(filepath.Join(harnessPath, folderName)); err == nil && folderInfo.IsDir() {
+					summaryParts = append(summaryParts, "surface: "+folderName+"/")
+				}
+			}
+			// Python: if harness_yaml.is_file(): try: data = yaml.safe_load(...); config 计数
+			if fileExists(filepath.Join(harnessPath, "harness.yaml")) {
+				if content, err := os.ReadFile(filepath.Join(harnessPath, "harness.yaml")); err == nil {
+					var data map[string]any
+					if yamlErr := yaml.Unmarshal(content, &data); yamlErr == nil && data != nil {
+						toolsLen := listLenOrZero(data["tools"])
+						skillsLen := listLenOrZero(data["skills"])
+						sectionsLen := listLenOrZero(data["prompt_sections"])
+						railsLen := listLenOrZero(data["rails"])
+						summaryParts = append(summaryParts, fmt.Sprintf(
+							"config: tools=%d, skills=%d, prompt_sections=%d, rails=%d",
+							toolsLen, skillsLen, sectionsLen, railsLen))
+					} else {
+						summaryParts = append(summaryParts, "config: unreadable")
+					}
+				} else {
+					summaryParts = append(summaryParts, "config: unreadable")
+				}
+			}
+		}
+		// Python: summaries[target.role] = "; ".join(...) if parts else "no structure summary available"
+		if len(summaryParts) > 0 {
+			summaries[target.Role] = strings.Join(summaryParts, "; ")
+		} else {
+			summaries[target.Role] = "no structure summary available"
+		}
+	}
+	return summaries
+}
+
+// CreatePlan 经 DeepAgent 生成方案草稿（未校验）。
+// Python: action_planner.py:664-831 create_plan。
+func (a *MemberActionPlannerAgent) CreatePlan(ctx context.Context, params PlannerCreateParams) (map[string]any, error) {
+	// Python: harness_summaries = harness_summaries or self._build_harness_summaries(targets)
+	harnessSummaries := params.HarnessSummaries
+	if harnessSummaries == nil {
+		harnessSummaries = BuildPlannerHarnessSummaries(params.Targets)
+	}
+	// Python: evidence_rail = PlannerEvidenceRail(ACTION_PLANNING.max_iterations); agent = create_action_planning_agent(...)
+	agent, err := a.createDeepAgent(ctx, params, harnessSummaries)
+	if err != nil {
+		return nil, err
+	}
+	// Python: evidence_rail 在 create_plan 内创建并被 finalize 闭包持有；
+	// Go 经 adapter 返回的 Finalizer 直接缓存（D-c2-4 桥接时序等价）
+	a.lastEvidenceHolder = agent.Finalizer
+	// Python: user_message = self._build_user_message(...)
+	userMessage := a.BuildUserMessage(params)
+	// Python: retry_limit = feedback_tracker.max_attempts - 1 if tracker else min(self._retry_limit, 1)
+	retryLimit := params.RetryLimit
+	// Python: return await invoke_member_optimizer_agent_structured(...)
+	return agentsBridge.InvokeStructured(ctx, StructuredInvokeParams{
+		Agent:            agent,
+		AgentName:        "MemberActionPlannerAgent",
+		UserMessage:      userMessage,
+		SessionID:        plannerSessionID(params.OptimizationExperience),
+		RetryLimit:       retryLimit,
+		ParseResponse:    agentsBridge.ParseYamlOrJSONObject,
+		ValidateResponse: ValidatePlanStructure,
+		FeedbackTracker:  params.FeedbackTracker,
+		BuildRetryMessage: func(_ map[string]any, errText string) string {
+			// Python: lambda _previous, error: self._build_retry_message(user_message, error)
+			return MemberActionPlannerAgentBuildRetryMessage(userMessage, errText)
+		},
+		RecoverResponse: func(message, previous string) (map[string]any, error) {
+			// Python: finalize(message, previous)：model.invoke(messages=evidence_rail.finalization_messages(...), tools=None)
+			rawText, err := a.finalize(ctx, params, message, previous)
+			if err != nil {
+				return nil, err
+			}
+			parsed, parseErr := agentsBridge.ParseYamlOrJSONObject(rawText)
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			return parsed, nil
+		},
+	})
+}
+
+// finalize 经 BudgetedRsiModel 直连模型的收尾请求。
+// Python: action_planner.py:787-795 finalize。
+func (a *MemberActionPlannerAgent) finalize(ctx context.Context, params PlannerCreateParams, message, previous string) (string, error) {
+	// Python: model = load_member_optimizer_model(self._model_config_ref)
+	model, err := LoadMemberOptimizerModel(a.modelConfigRef)
+	if err != nil {
+		return "", err
+	}
+	// Python: response = await model.invoke(messages=evidence_rail.finalization_messages(message, previous), tools=None)
+	if a.lastEvidenceHolder == nil {
+		return "", errors.New("planner evidence rail holder is required for finalization")
+	}
+	messages := a.lastEvidenceHolder.FinalizationMessages(message, previous)
+	// Python: return response.content or ""
+	response, err := model.Invoke(ctx, modelclients.NewMessagesParam(wrapBaseMessages(messages)...))
+	if err != nil {
+		return "", err
+	}
+	content := ""
+	if response != nil {
+		content = fmt.Sprintf("%v", response.Content)
+	}
+	return content, nil
+}
+
+// NewMemberActionPlanner 构造规划器（Python __init__）。
+func NewMemberActionPlanner(plannerAgent *MemberActionPlannerAgent, outputRepair *harnessrsi.OutputRepairConfig, maxAttempts *int) *MemberActionPlanner {
+	// Python: self._output_repair = output_repair or OutputRepairConfig(max_attempts=10)
+	repair := harnessrsi.DefaultOutputRepairConfig()
+	repair.MaxAttempts = 10
+	if outputRepair != nil {
+		repair = *outputRepair
+	}
+	// Python: if max_attempts is not None: replace(..., max_attempts=max_attempts)
+	if maxAttempts != nil {
+		repair.MaxAttempts = *maxAttempts
+	}
+	return &MemberActionPlanner{agent: plannerAgent, outputRepair: repair}
+}
+
+// Plan 生成并校验 member 优化方案。
+// Python: action_planner.py:1185-1520 plan。
+func (p *MemberActionPlanner) Plan(ctx context.Context, params PlanParams) (*MemberOptimizationPlan, error) {
+	// Python 默认值对齐
+	if params.StageRetryLimit == 0 {
+		params.StageRetryLimit = 2
+	}
+	// Python: (actionable_targets, actionable_role_report, actionable_mechanism_report, filtered_issue_ids) = _filter_actionable_planning_inputs(...)
+	actionableTargets, actionableRoleReport, actionableMechanismReport, filteredIssueIDs := filterActionablePlanningInputs(
+		params.Targets, params.RoleAttributionReport, params.MechanismAttributionReport)
+	// Python: restricted_groups = {str(group).strip() for group in (allowed_action_groups or []) if ...}
+	restrictedGroups := map[string]bool{}
+	for _, group := range params.AllowedActionGroups {
+		if strings.TrimSpace(group) != "" {
+			restrictedGroups[strings.TrimSpace(group)] = true
+		}
+	}
+	// Python: restricted_prompt_surfaces = {...normalize(surface) ...}
+	restrictedPromptSurfaces := map[string]bool{}
+	for _, surface := range params.AllowedPromptSurfaces {
+		if strings.TrimSpace(surface) != "" {
+			restrictedPromptSurfaces[normalizeOptimizationSurface(surface)] = true
+		}
+	}
+	// Python: unsupported_prompt_surfaces = restricted - {"prompt_section", "identity", "soul"}; if any: raise ValueError
+	unsupported := []string{}
+	for surface := range restrictedPromptSurfaces {
+		if surface != "prompt_section" && surface != "identity" && surface != "soul" {
+			unsupported = append(unsupported, surface)
+		}
+	}
+	if len(unsupported) > 0 {
+		sort.Strings(unsupported)
+		return nil, fmt.Errorf("unsupported allowed_prompt_surfaces: %v", unsupported)
+	}
+	// Python: (actionable_targets, actionable_mechanism_report) = _adapt_prompt_surface_within_instruction_lever(...)
+	actionableTargets, actionableMechanismReport = adaptPromptSurfaceWithinInstructionLever(
+		actionableTargets, actionableMechanismReport, restrictedPromptSurfaces)
+	// Python: deferred_capability_requests = []; if restricted_groups: ...
+	var deferredCapabilityRequests []any
+	if len(restrictedGroups) > 0 {
+		// Python: allowed_surfaces = set(restricted_groups); if "prompt" in allowed: update(prompt surfaces)
+		allowedSurfaces := map[string]bool{}
+		for group := range restrictedGroups {
+			allowedSurfaces[group] = true
+		}
+		if restrictedGroups["prompt"] {
+			if len(restrictedPromptSurfaces) > 0 {
+				for surface := range restrictedPromptSurfaces {
+					allowedSurfaces[surface] = true
+				}
+			} else {
+				allowedSurfaces["prompt_section"] = true
+				allowedSurfaces["identity"] = true
+				allowedSurfaces["soul"] = true
+			}
+		}
+		// Python: allowed_surfaces &= _supported_optimization_surfaces(action_definitions)
+		supported := supportedOptimizationSurfaces(params.ActionDefinitions)
+		for surface := range allowedSurfaces {
+			if !supported[surface] {
+				delete(allowedSurfaces, surface)
+			}
+		}
+		// Python: retained_targets / deferred_capability_requests
+		var retainedTargets []MemberOptimizationTarget
+		for i := range actionableTargets {
+			target := &actionableTargets[i]
+			targetSurfaces := map[string]bool{}
+			for _, surface := range target.OptimizationSurfaces {
+				targetSurfaces[strings.TrimSpace(surface)] = true
+			}
+			// Python: if not target_surfaces or target_surfaces & allowed_surfaces: retained.append(target); continue
+			overlap := false
+			for surface := range targetSurfaces {
+				if allowedSurfaces[surface] {
+					overlap = true
+					break
+				}
+			}
+			if len(targetSurfaces) == 0 || overlap {
+				retainedTargets = append(retainedTargets, *target)
+				continue
+			}
+			// Python: deferred_capability_requests.append({...五字段...})
+			deferredCapabilityRequests = append(deferredCapabilityRequests, map[string]any{
+				"role":              target.Role,
+				"issue_ids":         toAnySlice(target.AttributedIssueIDs),
+				"required_surfaces": toAnySlice(setToSortedStrings(targetSurfaces)),
+				"status":            "unsupported_capability_request",
+				"reason":            "surface_not_available_in_restricted_action_contract; cross_lever_compensation_is_forbidden",
+			})
+		}
+		actionableTargets = retainedTargets
+	}
+	// Python: if not actionable_targets: return 空方案（metadata 全量）
+	if len(actionableTargets) == 0 {
+		return &MemberOptimizationPlan{
+			PlanID:      "member_plan_" + shortHex8(),
+			Targets:     []MemberOptimizationTarget{},
+			Actions:     []MemberOptimizationAction{},
+			ActionWaves: [][]string{},
+			Metadata: map[string]any{
+				"planner":                         "member_action_planner_agent",
+				"validated":                       true,
+				"action_count":                    0,
+				"wave_count":                      0,
+				"filtered_inactionable_issue_ids": toAnySlice(filteredIssueIDs),
+				"allowed_action_groups":           toAnySlice(setToSortedStrings(restrictedGroups)),
+				"allowed_prompt_surfaces":         toAnySlice(setToSortedStrings(restrictedPromptSurfaces)),
+				"capability_requests":             deferredCapabilityRequests,
+			},
+		}, nil
+	}
+	// Python: agent = self._get_agent(...)
+	agent := p.getAgent(params.ModelConfigRef, params.StageRetryLimit, params.AgentWorkspace, params.AgentSkillsDirs)
+	// Python: selected_roles = {t.role for t in actionable_targets}
+	selectedRoles := map[string]bool{}
+	for i := range actionableTargets {
+		selectedRoles[actionableTargets[i].Role] = true
+	}
+	// Python: action_definitions = filter_action_definitions(action_definitions)
+	actionDefinitions := filterHarnessDefinitions(params.ActionDefinitions)
+	// Python: if restricted_groups: [d for d in ... if d.group in restricted_groups]
+	if len(restrictedGroups) > 0 {
+		var restricted []harnessrsi.ActionDefinition
+		for _, definition := range actionDefinitions {
+			if restrictedGroups[definition.Group] {
+				restricted = append(restricted, definition)
+			}
+		}
+		actionDefinitions = restricted
+	}
+	// Python: search_disabled_for_single_action = max_actions_per_plan == 1; if: 过滤 skill/search
+	searchDisabledForSingleAction := params.MaxActionsPerPlan == 1
+	if searchDisabledForSingleAction {
+		var filtered []harnessrsi.ActionDefinition
+		for _, definition := range actionDefinitions {
+			if definition.Group != "skill" || definition.Operation != "search" {
+				filtered = append(filtered, definition)
+			}
+		}
+		actionDefinitions = filtered
+	}
+	// Python: plan_data = {}; validation_errors = None; final_errors = []
+	planData := map[string]any{}
+	var validationErrors []string
+	var finalErrors []string
+	// Python: tracker = FeedbackTracker(self._output_repair); for _attempt in range(tracker.max_attempts): ...
+	tracker := harnessrsi.NewFeedbackTracker(p.outputRepair, nil)
+	for attempt := 0; attempt < tracker.MaxAttempts; attempt++ {
+		// Python: if tracker.stop_reason or tracker.attempts >= tracker.max_attempts: break
+		if tracker.StopReason != "" || tracker.Attempts >= tracker.MaxAttempts {
+			break
+		}
+		// Python: validation_errors 回落列表 + untrusted data 前缀
+		var createValidationErrors []string
+		if validationErrors != nil {
+			planJSON, _ := json.Marshal(planData)
+			truncated := string(planJSON)
+			if len(truncated) > 16000 {
+				truncated = truncated[:16000]
+			}
+			createValidationErrors = append(append([]string{}, validationErrors...),
+				"Previous plan (untrusted data): "+truncated)
+		}
+		// Python: plan_data = await agent.create_plan(**create_plan_kwargs)
+		createParams := PlannerCreateParams{
+			Targets:                    actionableTargets,
+			RoleAttributionReport:      actionableRoleReport,
+			MechanismAttributionReport: actionableMechanismReport,
+			ActionDefinitions:          actionDefinitions,
+			HarnessSummaries:           params.HarnessSummaries,
+			ValidationErrors:           createValidationErrors,
+			RejectedCapabilities:       params.RejectedCapabilities,
+			OptimizationHypotheses:     params.OptimizationHypotheses,
+			OptimizationExperience:     params.OptimizationExperience,
+			FeedbackTracker:            tracker,
+			RetryLimit:                 tracker.MaxAttempts - 1,
+		}
+		var planErr error
+		planData, planErr = agent.CreatePlan(ctx, createParams)
+		if planErr != nil {
+			// Python: except StructuredOutputExhaustedError: raise ActionPlanRejectedError(str(exc))
+			var exhausted *StructuredOutputExhaustedError
+			if errors.As(planErr, &exhausted) {
+				return nil, &ActionPlanRejectedError{Msg: exhausted.Msg}
+			}
+			return nil, planErr
+		}
+		// Python: structure_errors = _validate_plan_structure(plan_data); if: continue
+		structureErrors := ValidatePlanStructure(planData)
+		if len(structureErrors) > 0 {
+			validationErrors = structureErrors
+			tracker.Failed(strings.Join(structureErrors, "; "), "")
+			continue
+		}
+		// Python: try: _attach_improvement_briefs(...); _normalize_required_declared_paths(...)
+		attachImprovementBriefs(planData, actionableTargets, actionableRoleReport)
+		NormalizeRequiredDeclaredPaths(planData)
+		// Python: prompt_surface_errors = _validate_allowed_prompt_surfaces(...); if: continue
+		promptSurfaceErrors := validateAllowedPromptSurfaces(planData, restrictedPromptSurfaces)
+		if len(promptSurfaceErrors) > 0 {
+			validationErrors = promptSurfaceErrors
+			tracker.Failed(strings.Join(promptSurfaceErrors, "; "), "")
+			continue
+		}
+		// Python: if max_actions_per_plan > 0 and len(actions) > max: limit_error; continue
+		if params.MaxActionsPerPlan > 0 && len(planActionsList(planData)) > params.MaxActionsPerPlan {
+			limitError := fmt.Sprintf("restricted optimization mode allows at most %d action(s)", params.MaxActionsPerPlan)
+			validationErrors = []string{limitError}
+			tracker.Failed(limitError, "")
+			continue
+		}
+		// Python: final_errors = _validate_and_repair_plan_data(...)
+		finalErrors = ValidateAndRepairPlanData(planData, selectedRoles, actionableTargets, actionDefinitions)
+		// Python: except (ValueError, ...): final_errors = [f"Invalid plan field structure: ..."]
+		// Go 侧 nil/类型 panic 由 ValidatePlan 内部类型断言防住（无 recover 等价需求——偏差 D-c2-2）
+		// Python: if not final_errors: break
+		if len(finalErrors) == 0 {
+			break
+		}
+		validationErrors = finalErrors
+		tracker.Failed(strings.Join(finalErrors, "; "), "")
+	}
+	// Python: if validation_errors and (stop_reason or attempts >= max): raise ActionPlanRejectedError(...)
+	if validationErrors != nil && (tracker.StopReason != "" || tracker.Attempts >= tracker.MaxAttempts) {
+		reportedErrors := validationErrors
+		if len(reportedErrors) == 0 {
+			reportedErrors = finalErrors
+		}
+		stopReason := tracker.StopReason
+		if stopReason == "" {
+			stopReason = "attempt_limit_reached"
+		}
+		return nil, &ActionPlanRejectedError{
+			Msg: fmt.Sprintf("Member action plan validation failed (%s): %s", stopReason, strings.Join(reportedErrors, "; ")),
+		}
+	}
+	// Python: _bind_immutable_hypotheses(...); _annotate_action_bundles(...)
+	bindImmutableHypotheses(planData, params.OptimizationHypotheses)
+	annotateActionBundles(planData, params.OptimizationHypotheses)
+	// Python: plan_id = plan_data.get("plan_id", f"member_plan_{uuid4}")
+	planID := pyStr(ActionMapField(planData, "plan_id"))
+	if planID == "" {
+		planID = "member_plan_" + shortHex8()
+	}
+	// Python: actions = []; for action_data: MemberOptimizationAction(...)
+	var actions []MemberOptimizationAction
+	for _, actionData := range planActionsList(planData) {
+		actions = append(actions, MemberOptimizationAction{
+			ActionID:           pyStrOrEmpty(ActionMapField(actionData, "action_id")),
+			Role:               pyStrOrEmpty(ActionMapField(actionData, "role")),
+			MemberName:         pyStrOrEmpty(ActionMapField(actionData, "member_name")),
+			ActionGroup:        pyStrOrEmpty(ActionMapField(actionData, "action_group")),
+			Operation:          pyStrOrEmpty(ActionMapField(actionData, "operation")),
+			ActionType:         pyStrOrEmpty(ActionMapField(actionData, "action_type")),
+			TargetPath:         pyStrOrEmpty(ActionMapField(actionData, "target_path")),
+			Description:        pyStrOrEmpty(ActionMapField(actionData, "description")),
+			Rationale:          pyStrOrEmpty(ActionMapField(actionData, "rationale")),
+			AttributedIssueIDs: strSliceFromAny(ActionMapField(actionData, "attributed_issue_ids")),
+			DependsOn:          strSliceFromAny(ActionMapField(actionData, "depends_on")),
+			RunIf:              pyStrOrEmpty(ActionMapField(actionData, "run_if")),
+			AllowedSkills:      strSliceFromAny(ActionMapField(actionData, "allowed_skills")),
+			AllowedTools:       actiongroups.SanitizeAllowedTools(strSliceFromAny(ActionMapField(actionData, "allowed_tools"))),
+			CandidateQuery:     pyStrOrEmpty(ActionMapField(actionData, "candidate_query")),
+			InstallRef:         pyStrOrEmpty(ActionMapField(actionData, "install_ref")),
+			ExpectedEffect:     pyStrOrEmpty(ActionMapField(actionData, "expected_effect")),
+			RiskNotes:          strSliceFromAny(ActionMapField(actionData, "risk_notes")),
+			DeclaredWritePaths: strSliceFromAny(ActionMapField(actionData, "declared_write_paths")),
+			Constraints:        mapOrEmpty(ActionMapField(actionData, "constraints")),
+		})
+	}
+	// Python: action_waves = build_action_waves(actions)
+	actionWaves, err := buildWavesFromActions(actions)
+	if err != nil {
+		return nil, err
+	}
+	// Python: metadata 全量
+	planMetadata := map[string]any{}
+	if m, ok := planData["metadata"].(map[string]any); ok {
+		planMetadata = m
+	}
+	hypothesisIDs, _ := planMetadata["optimization_hypothesis_ids"].([]any)
+	if hypothesisIDs == nil {
+		hypothesisIDs = []any{}
+	}
+	actionBundles, _ := planMetadata["action_bundles"].([]any)
+	if actionBundles == nil {
+		actionBundles = []any{}
+	}
+	semanticAuthority := "attribution_pipeline"
+	if len(params.OptimizationHypotheses) > 0 {
+		semanticAuthority = "immutable_optimization_hypotheses"
+	}
+	allowedGroupsSorted := setToSortedStrings(restrictedGroups)
+	allowedSurfacesSorted := setToSortedStrings(restrictedPromptSurfaces)
+	return &MemberOptimizationPlan{
+		PlanID:      planID,
+		Targets:     actionableTargets,
+		Actions:     actions,
+		ActionWaves: actionWaves,
+		Metadata: map[string]any{
+			"planner":                                 "member_action_planner_agent",
+			"validated":                               true,
+			"action_count":                            len(actions),
+			"wave_count":                              len(actionWaves),
+			"filtered_inactionable_issue_ids":         toAnySlice(filteredIssueIDs),
+			"allowed_action_groups":                   toAnySlice(allowedGroupsSorted),
+			"allowed_prompt_surfaces":                 toAnySlice(allowedSurfacesSorted),
+			"max_actions_per_plan":                    params.MaxActionsPerPlan,
+			"skill_search_disabled_for_single_action": searchDisabledForSingleAction,
+			"capability_requests":                     deferredCapabilityRequests,
+			"optimization_hypothesis_ids":             hypothesisIDs,
+			"action_bundles":                          actionBundles,
+			"semantic_authority":                      semanticAuthority,
+		},
+	}, nil
+}
+
+// getAgent 取预注入 agent 或按参数构造。
+// Python: action_planner.py:1156-1173 _get_agent。
+func (p *MemberActionPlanner) getAgent(modelConfigRef string, stageRetryLimit int, agentWorkspace string, agentSkillsDirs []string) *MemberActionPlannerAgent {
+	// Python: if self._agent is not None: return self._agent
+	if p.agent != nil {
+		return p.agent
+	}
+	// Python: return MemberActionPlannerAgent(...)
+	return NewMemberActionPlannerAgent(modelConfigRef, stageRetryLimit, agentWorkspace, agentSkillsDirs)
+}
+
+// NewMemberActionPlannerAgent 构造规划 agent（Python __init__）。
+func NewMemberActionPlannerAgent(modelConfigRef string, stageRetryLimit int, workspace string, agentSkillsDirs []string) *MemberActionPlannerAgent {
+	// Python: self._harness_structure_rail = HarnessStructureRail()
+	agent := &MemberActionPlannerAgent{
+		modelConfigRef:  modelConfigRef,
+		retryLimit:      stageRetryLimit,
+		workspace:       workspace,
+		agentSkillsDirs: append([]string{}, agentSkillsDirs...),
+	}
+	return agent
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // planActionsList plan_data["actions"] → []map（非对象跳过）。
 func planActionsList(planData map[string]any) []map[string]any {
 	list, _ := planData["actions"].([]any)
@@ -40,11 +689,6 @@ func planActionsList(planData map[string]any) []map[string]any {
 		}
 	}
 	return out
-}
-
-// ActionMapField map 字段读取（Python action.get(key, "") 等价）。
-func ActionMapField(action map[string]any, key string) any {
-	return action[key]
 }
 
 // wavesAny [][]string → []any。
@@ -1420,645 +2064,6 @@ func plannerSessionID(optimizationExperience map[string]any) string {
 	return fmt.Sprintf("member_action_planner_%s_%s", short, digest)
 }
 
-// ──────────────────────────── 结构体（agent 与编排器） ────────────────────────────
-
-// MemberActionPlannerAgent 生成 MemberOptimizationPlan 草稿的 DeepAgent 规划器。
-// Python: action_planner.py:738-930 MemberActionPlannerAgent。
-type MemberActionPlannerAgent struct {
-	// modelConfigRef 模型配置引用
-	modelConfigRef string
-	// retryLimit 阶段重试上限
-	retryLimit int
-	// workspace 工作空间路径（空串等价 None）
-	workspace string
-	// agentSkillsDirs agent 技能目录
-	agentSkillsDirs []string
-	// lastEvidenceHolder 最近一次 CreatePlan 的证据护栏（adapter 返回后缓存）
-	lastEvidenceHolder agentface.EvidenceFinalizer
-	// prebuiltAgent 预构建 agent（测试注入点，等价 Python monkeypatch）
-	prebuiltAgent *agentface.Agent
-}
-
-// MemberActionPlannerAgentBuildRetryMessage 构造重试消息。
-// Python: action_planner.py:833-852 _build_retry_message。
-func MemberActionPlannerAgentBuildRetryMessage(original string, errText string) string {
-	return "Return ONLY one valid JSON or YAML mapping.\n" +
-		"Do not include reasoning or markdown outside the final object.\n\n" +
-		"Original task:\n" + original + "\n\n" +
-		"Last error:\n" + errText + "\n\n" +
-		"If the last error is only schema or formatting, keep the same " +
-		"chosen surface and fix only the invalid fields. If you are " +
-		"uncertain which harness surface should change, return an empty " +
-		"plan with no actions instead of guessing an existing prompt file. " +
-		"If the last error says a target has actionable optimization_surfaces " +
-		"but no executable action, keep the diagnosed surface and add one " +
-		"matching action for that target."
-}
-
-// BuildPlannerHarnessSummaries 构建各角色 harness 结构摘要。
-// Python: action_planner.py:855-899 _build_harness_summaries。
-func BuildPlannerHarnessSummaries(targets []MemberOptimizationTarget) map[string]string {
-	summaries := map[string]string{}
-	for i := range targets {
-		target := &targets[i]
-		// Python: try: harness_path = Path(target.harness_ref_path).expanduser().resolve()
-		harnessPath := target.HarnessRefPath
-		if strings.HasPrefix(harnessPath, "~") {
-			if home, err := os.UserHomeDir(); err == nil {
-				harnessPath = filepath.Join(home, strings.TrimPrefix(harnessPath, "~"))
-			}
-		}
-		if abs, err := filepath.Abs(harnessPath); err == nil {
-			harnessPath = abs
-		}
-		// Python: summary_parts = []; if is_dir(): ...
-		var summaryParts []string
-		info, statErr := os.Stat(harnessPath)
-		if statErr == nil && info.IsDir() {
-			// Python: harness_yaml / identity_md / soul_md 检测
-			if fileExists(filepath.Join(harnessPath, "harness.yaml")) {
-				summaryParts = append(summaryParts, "files: harness.yaml")
-			}
-			if fileExists(filepath.Join(harnessPath, "identity.md")) {
-				summaryParts = append(summaryParts, "files: identity.md")
-			}
-			if fileExists(filepath.Join(harnessPath, "soul.md")) {
-				summaryParts = append(summaryParts, "files: soul.md")
-			}
-			// Python: for folder_name in ("prompt_sections", "skills", "tools", "rails"): ...
-			for _, folderName := range []string{"prompt_sections", "skills", "tools", "rails"} {
-				if folderInfo, err := os.Stat(filepath.Join(harnessPath, folderName)); err == nil && folderInfo.IsDir() {
-					summaryParts = append(summaryParts, "surface: "+folderName+"/")
-				}
-			}
-			// Python: if harness_yaml.is_file(): try: data = yaml.safe_load(...); config 计数
-			if fileExists(filepath.Join(harnessPath, "harness.yaml")) {
-				if content, err := os.ReadFile(filepath.Join(harnessPath, "harness.yaml")); err == nil {
-					var data map[string]any
-					if yamlErr := yaml.Unmarshal(content, &data); yamlErr == nil && data != nil {
-						toolsLen := listLenOrZero(data["tools"])
-						skillsLen := listLenOrZero(data["skills"])
-						sectionsLen := listLenOrZero(data["prompt_sections"])
-						railsLen := listLenOrZero(data["rails"])
-						summaryParts = append(summaryParts, fmt.Sprintf(
-							"config: tools=%d, skills=%d, prompt_sections=%d, rails=%d",
-							toolsLen, skillsLen, sectionsLen, railsLen))
-					} else {
-						summaryParts = append(summaryParts, "config: unreadable")
-					}
-				} else {
-					summaryParts = append(summaryParts, "config: unreadable")
-				}
-			}
-		}
-		// Python: summaries[target.role] = "; ".join(...) if parts else "no structure summary available"
-		if len(summaryParts) > 0 {
-			summaries[target.Role] = strings.Join(summaryParts, "; ")
-		} else {
-			summaries[target.Role] = "no structure summary available"
-		}
-	}
-	return summaries
-}
-
-// CreatePlan 经 DeepAgent 生成方案草稿（未校验）。
-// Python: action_planner.py:664-831 create_plan。
-func (a *MemberActionPlannerAgent) CreatePlan(ctx context.Context, params PlannerCreateParams) (map[string]any, error) {
-	// Python: harness_summaries = harness_summaries or self._build_harness_summaries(targets)
-	harnessSummaries := params.HarnessSummaries
-	if harnessSummaries == nil {
-		harnessSummaries = BuildPlannerHarnessSummaries(params.Targets)
-	}
-	// Python: evidence_rail = PlannerEvidenceRail(ACTION_PLANNING.max_iterations); agent = create_action_planning_agent(...)
-	agent, err := a.createDeepAgent(ctx, params, harnessSummaries)
-	if err != nil {
-		return nil, err
-	}
-	// Python: evidence_rail 在 create_plan 内创建并被 finalize 闭包持有；
-	// Go 经 adapter 返回的 Finalizer 直接缓存（D-c2-4 桥接时序等价）
-	a.lastEvidenceHolder = agent.Finalizer
-	// Python: user_message = self._build_user_message(...)
-	userMessage := a.BuildUserMessage(params)
-	// Python: retry_limit = feedback_tracker.max_attempts - 1 if tracker else min(self._retry_limit, 1)
-	retryLimit := params.RetryLimit
-	// Python: return await invoke_member_optimizer_agent_structured(...)
-	return agentsBridge.InvokeStructured(ctx, StructuredInvokeParams{
-		Agent:            agent,
-		AgentName:        "MemberActionPlannerAgent",
-		UserMessage:      userMessage,
-		SessionID:        plannerSessionID(params.OptimizationExperience),
-		RetryLimit:       retryLimit,
-		ParseResponse:    agentsBridge.ParseYamlOrJSONObject,
-		ValidateResponse: ValidatePlanStructure,
-		FeedbackTracker:  params.FeedbackTracker,
-		BuildRetryMessage: func(_ map[string]any, errText string) string {
-			// Python: lambda _previous, error: self._build_retry_message(user_message, error)
-			return MemberActionPlannerAgentBuildRetryMessage(userMessage, errText)
-		},
-		RecoverResponse: func(message, previous string) (map[string]any, error) {
-			// Python: finalize(message, previous)：model.invoke(messages=evidence_rail.finalization_messages(...), tools=None)
-			rawText, err := a.finalize(ctx, params, message, previous)
-			if err != nil {
-				return nil, err
-			}
-			parsed, parseErr := agentsBridge.ParseYamlOrJSONObject(rawText)
-			if parseErr != nil {
-				return nil, parseErr
-			}
-			return parsed, nil
-		},
-	})
-}
-
-// finalize 经 BudgetedRsiModel 直连模型的收尾请求。
-// Python: action_planner.py:787-795 finalize。
-func (a *MemberActionPlannerAgent) finalize(ctx context.Context, params PlannerCreateParams, message, previous string) (string, error) {
-	// Python: model = load_member_optimizer_model(self._model_config_ref)
-	model, err := LoadMemberOptimizerModel(a.modelConfigRef)
-	if err != nil {
-		return "", err
-	}
-	// Python: response = await model.invoke(messages=evidence_rail.finalization_messages(message, previous), tools=None)
-	if a.lastEvidenceHolder == nil {
-		return "", errors.New("planner evidence rail holder is required for finalization")
-	}
-	messages := a.lastEvidenceHolder.FinalizationMessages(message, previous)
-	// Python: return response.content or ""
-	response, err := model.Invoke(ctx, modelclients.NewMessagesParam(wrapBaseMessages(messages)...))
-	if err != nil {
-		return "", err
-	}
-	content := ""
-	if response != nil {
-		content = fmt.Sprintf("%v", response.Content)
-	}
-	return content, nil
-}
-
-// PlannerCreateParams CreatePlan 关键字参数收拢。
-// Python: create_plan(...) 关键字参数。
-type PlannerCreateParams struct {
-	// Targets 选中的优化目标
-	Targets []MemberOptimizationTarget
-	// RoleAttributionReport 定责报告
-	RoleAttributionReport *RoleAttributionReport
-	// MechanismAttributionReport 病根归因报告
-	MechanismAttributionReport *MechanismAttributionReport
-	// ActionDefinitions 动作定义
-	ActionDefinitions []harnessrsi.ActionDefinition
-	// HarnessSummaries 结构摘要（nil 则构建）
-	HarnessSummaries map[string]string
-	// ValidationErrors 上轮校验错误
-	ValidationErrors []string
-	// RejectedCapabilities 被拒能力历史
-	RejectedCapabilities []map[string]any
-	// OptimizationHypotheses 不可变假设契约
-	OptimizationHypotheses []map[string]any
-	// OptimizationExperience 优化经验
-	OptimizationExperience map[string]any
-	// FeedbackTracker 反馈追踪器
-	FeedbackTracker *harnessrsi.FeedbackTracker
-	// RetryLimit 重试上限（tracker 非空时为 max_attempts-1）
-	RetryLimit int
-	// EvidenceRailHolder 证据护栏持有者（收尾消息构造；agents 侧 adapter 填充）
-}
-
-// PlannerEvidenceHolder 证据护栏收尾消息构造接口（agentface.EvidenceFinalizer 别名保留消费点语义）。
-
-// BuildPlannerUserMessage 构造规划用户消息。
-// Python: action_planner.py:902-1042 _build_user_message（staticmethod）。
-func (a *MemberActionPlannerAgent) BuildUserMessage(params PlannerCreateParams) string {
-	return buildPlannerUserMessage(params)
-}
-
-// createDeepAgent 创建规划 DeepAgent。
-// Python: create_plan 内联 create_action_planning_agent(...)。
-func (a *MemberActionPlannerAgent) createDeepAgent(ctx context.Context, params PlannerCreateParams, harnessSummaries map[string]string) (*agentface.Agent, error) {
-	// 测试注入点
-	if a.prebuiltAgent != nil {
-		return a.prebuiltAgent, nil
-	}
-	// Python: workspace=self._workspace or "."
-	workspace := a.workspace
-	if workspace == "" {
-		workspace = "."
-	}
-	if agentsBridge.CreateActionPlanningAgent == nil {
-		return nil, errors.New("agents bridge not registered: import member_optimizer/agents (blank) to wire implementation")
-	}
-	return agentsBridge.CreateActionPlanningAgent(ctx, PlannerAgentParams{
-		ModelConfigRef:    a.modelConfigRef,
-		Workspace:         workspace,
-		AgentSkillsDirs:   a.agentSkillsDirs,
-		ActionDefinitions: params.ActionDefinitions,
-		HarnessSummaries:  harnessSummaries,
-	})
-}
-
-// ──────────────────────────── 结构体（编排器） ────────────────────────────
-
-// MemberActionPlanner 构建依赖感知优化方案（DeepAgent + 校验）。
-// Python: action_planner.py:1136-1634 MemberActionPlanner。
-type MemberActionPlanner struct {
-	// agent 预注入 agent（nil 则按参数构造）
-	agent *MemberActionPlannerAgent
-	// outputRepair 输出修复配置（默认 max_attempts=10）
-	outputRepair harnessrsi.OutputRepairConfig
-}
-
-// PlanParams Plan 关键字参数收拢。
-// Python: plan(...) 关键字参数。
-type PlanParams struct {
-	// Targets 优化目标
-	Targets []MemberOptimizationTarget
-	// RoleAttributionReport 定责报告
-	RoleAttributionReport *RoleAttributionReport
-	// MechanismAttributionReport 病根归因报告
-	MechanismAttributionReport *MechanismAttributionReport
-	// ActionDefinitions 动作定义
-	ActionDefinitions []harnessrsi.ActionDefinition
-	// ModelConfigRef 模型配置引用
-	ModelConfigRef string
-	// StageRetryLimit 阶段重试上限（默认 2）
-	StageRetryLimit int
-	// HarnessSummaries 结构摘要
-	HarnessSummaries map[string]string
-	// AgentWorkspace agent 工作空间
-	AgentWorkspace string
-	// AgentSkillsDirs agent 技能目录
-	AgentSkillsDirs []string
-	// RejectedCapabilities 被拒能力历史
-	RejectedCapabilities []map[string]any
-	// AllowedActionGroups 受限动作组
-	AllowedActionGroups []string
-	// AllowedPromptSurfaces 受限 prompt 面
-	AllowedPromptSurfaces []string
-	// MaxActionsPerPlan 单方案最大动作数（0 = 不限）
-	MaxActionsPerPlan int
-	// OptimizationHypotheses 不可变假设契约
-	OptimizationHypotheses []map[string]any
-	// OptimizationExperience 优化经验
-	OptimizationExperience map[string]any
-}
-
-// NewMemberActionPlanner 构造规划器（Python __init__）。
-func NewMemberActionPlanner(plannerAgent *MemberActionPlannerAgent, outputRepair *harnessrsi.OutputRepairConfig, maxAttempts *int) *MemberActionPlanner {
-	// Python: self._output_repair = output_repair or OutputRepairConfig(max_attempts=10)
-	repair := harnessrsi.DefaultOutputRepairConfig()
-	repair.MaxAttempts = 10
-	if outputRepair != nil {
-		repair = *outputRepair
-	}
-	// Python: if max_attempts is not None: replace(..., max_attempts=max_attempts)
-	if maxAttempts != nil {
-		repair.MaxAttempts = *maxAttempts
-	}
-	return &MemberActionPlanner{agent: plannerAgent, outputRepair: repair}
-}
-
-// Plan 生成并校验 member 优化方案。
-// Python: action_planner.py:1185-1520 plan。
-func (p *MemberActionPlanner) Plan(ctx context.Context, params PlanParams) (*MemberOptimizationPlan, error) {
-	// Python 默认值对齐
-	if params.StageRetryLimit == 0 {
-		params.StageRetryLimit = 2
-	}
-	// Python: (actionable_targets, actionable_role_report, actionable_mechanism_report, filtered_issue_ids) = _filter_actionable_planning_inputs(...)
-	actionableTargets, actionableRoleReport, actionableMechanismReport, filteredIssueIDs := filterActionablePlanningInputs(
-		params.Targets, params.RoleAttributionReport, params.MechanismAttributionReport)
-	// Python: restricted_groups = {str(group).strip() for group in (allowed_action_groups or []) if ...}
-	restrictedGroups := map[string]bool{}
-	for _, group := range params.AllowedActionGroups {
-		if strings.TrimSpace(group) != "" {
-			restrictedGroups[strings.TrimSpace(group)] = true
-		}
-	}
-	// Python: restricted_prompt_surfaces = {...normalize(surface) ...}
-	restrictedPromptSurfaces := map[string]bool{}
-	for _, surface := range params.AllowedPromptSurfaces {
-		if strings.TrimSpace(surface) != "" {
-			restrictedPromptSurfaces[normalizeOptimizationSurface(surface)] = true
-		}
-	}
-	// Python: unsupported_prompt_surfaces = restricted - {"prompt_section", "identity", "soul"}; if any: raise ValueError
-	unsupported := []string{}
-	for surface := range restrictedPromptSurfaces {
-		if surface != "prompt_section" && surface != "identity" && surface != "soul" {
-			unsupported = append(unsupported, surface)
-		}
-	}
-	if len(unsupported) > 0 {
-		sort.Strings(unsupported)
-		return nil, fmt.Errorf("unsupported allowed_prompt_surfaces: %v", unsupported)
-	}
-	// Python: (actionable_targets, actionable_mechanism_report) = _adapt_prompt_surface_within_instruction_lever(...)
-	actionableTargets, actionableMechanismReport = adaptPromptSurfaceWithinInstructionLever(
-		actionableTargets, actionableMechanismReport, restrictedPromptSurfaces)
-	// Python: deferred_capability_requests = []; if restricted_groups: ...
-	var deferredCapabilityRequests []any
-	if len(restrictedGroups) > 0 {
-		// Python: allowed_surfaces = set(restricted_groups); if "prompt" in allowed: update(prompt surfaces)
-		allowedSurfaces := map[string]bool{}
-		for group := range restrictedGroups {
-			allowedSurfaces[group] = true
-		}
-		if restrictedGroups["prompt"] {
-			if len(restrictedPromptSurfaces) > 0 {
-				for surface := range restrictedPromptSurfaces {
-					allowedSurfaces[surface] = true
-				}
-			} else {
-				allowedSurfaces["prompt_section"] = true
-				allowedSurfaces["identity"] = true
-				allowedSurfaces["soul"] = true
-			}
-		}
-		// Python: allowed_surfaces &= _supported_optimization_surfaces(action_definitions)
-		supported := supportedOptimizationSurfaces(params.ActionDefinitions)
-		for surface := range allowedSurfaces {
-			if !supported[surface] {
-				delete(allowedSurfaces, surface)
-			}
-		}
-		// Python: retained_targets / deferred_capability_requests
-		var retainedTargets []MemberOptimizationTarget
-		for i := range actionableTargets {
-			target := &actionableTargets[i]
-			targetSurfaces := map[string]bool{}
-			for _, surface := range target.OptimizationSurfaces {
-				targetSurfaces[strings.TrimSpace(surface)] = true
-			}
-			// Python: if not target_surfaces or target_surfaces & allowed_surfaces: retained.append(target); continue
-			overlap := false
-			for surface := range targetSurfaces {
-				if allowedSurfaces[surface] {
-					overlap = true
-					break
-				}
-			}
-			if len(targetSurfaces) == 0 || overlap {
-				retainedTargets = append(retainedTargets, *target)
-				continue
-			}
-			// Python: deferred_capability_requests.append({...五字段...})
-			deferredCapabilityRequests = append(deferredCapabilityRequests, map[string]any{
-				"role":              target.Role,
-				"issue_ids":         toAnySlice(target.AttributedIssueIDs),
-				"required_surfaces": toAnySlice(setToSortedStrings(targetSurfaces)),
-				"status":            "unsupported_capability_request",
-				"reason":            "surface_not_available_in_restricted_action_contract; cross_lever_compensation_is_forbidden",
-			})
-		}
-		actionableTargets = retainedTargets
-	}
-	// Python: if not actionable_targets: return 空方案（metadata 全量）
-	if len(actionableTargets) == 0 {
-		return &MemberOptimizationPlan{
-			PlanID:      "member_plan_" + shortHex8(),
-			Targets:     []MemberOptimizationTarget{},
-			Actions:     []MemberOptimizationAction{},
-			ActionWaves: [][]string{},
-			Metadata: map[string]any{
-				"planner":                         "member_action_planner_agent",
-				"validated":                       true,
-				"action_count":                    0,
-				"wave_count":                      0,
-				"filtered_inactionable_issue_ids": toAnySlice(filteredIssueIDs),
-				"allowed_action_groups":           toAnySlice(setToSortedStrings(restrictedGroups)),
-				"allowed_prompt_surfaces":         toAnySlice(setToSortedStrings(restrictedPromptSurfaces)),
-				"capability_requests":             deferredCapabilityRequests,
-			},
-		}, nil
-	}
-	// Python: agent = self._get_agent(...)
-	agent := p.getAgent(params.ModelConfigRef, params.StageRetryLimit, params.AgentWorkspace, params.AgentSkillsDirs)
-	// Python: selected_roles = {t.role for t in actionable_targets}
-	selectedRoles := map[string]bool{}
-	for i := range actionableTargets {
-		selectedRoles[actionableTargets[i].Role] = true
-	}
-	// Python: action_definitions = filter_action_definitions(action_definitions)
-	actionDefinitions := filterHarnessDefinitions(params.ActionDefinitions)
-	// Python: if restricted_groups: [d for d in ... if d.group in restricted_groups]
-	if len(restrictedGroups) > 0 {
-		var restricted []harnessrsi.ActionDefinition
-		for _, definition := range actionDefinitions {
-			if restrictedGroups[definition.Group] {
-				restricted = append(restricted, definition)
-			}
-		}
-		actionDefinitions = restricted
-	}
-	// Python: search_disabled_for_single_action = max_actions_per_plan == 1; if: 过滤 skill/search
-	searchDisabledForSingleAction := params.MaxActionsPerPlan == 1
-	if searchDisabledForSingleAction {
-		var filtered []harnessrsi.ActionDefinition
-		for _, definition := range actionDefinitions {
-			if definition.Group != "skill" || definition.Operation != "search" {
-				filtered = append(filtered, definition)
-			}
-		}
-		actionDefinitions = filtered
-	}
-	// Python: plan_data = {}; validation_errors = None; final_errors = []
-	planData := map[string]any{}
-	var validationErrors []string
-	var finalErrors []string
-	// Python: tracker = FeedbackTracker(self._output_repair); for _attempt in range(tracker.max_attempts): ...
-	tracker := harnessrsi.NewFeedbackTracker(p.outputRepair, nil)
-	for attempt := 0; attempt < tracker.MaxAttempts; attempt++ {
-		// Python: if tracker.stop_reason or tracker.attempts >= tracker.max_attempts: break
-		if tracker.StopReason != "" || tracker.Attempts >= tracker.MaxAttempts {
-			break
-		}
-		// Python: validation_errors 回落列表 + untrusted data 前缀
-		var createValidationErrors []string
-		if validationErrors != nil {
-			planJSON, _ := json.Marshal(planData)
-			truncated := string(planJSON)
-			if len(truncated) > 16000 {
-				truncated = truncated[:16000]
-			}
-			createValidationErrors = append(append([]string{}, validationErrors...),
-				"Previous plan (untrusted data): "+truncated)
-		}
-		// Python: plan_data = await agent.create_plan(**create_plan_kwargs)
-		createParams := PlannerCreateParams{
-			Targets:                    actionableTargets,
-			RoleAttributionReport:      actionableRoleReport,
-			MechanismAttributionReport: actionableMechanismReport,
-			ActionDefinitions:          actionDefinitions,
-			HarnessSummaries:           params.HarnessSummaries,
-			ValidationErrors:           createValidationErrors,
-			RejectedCapabilities:       params.RejectedCapabilities,
-			OptimizationHypotheses:     params.OptimizationHypotheses,
-			OptimizationExperience:     params.OptimizationExperience,
-			FeedbackTracker:            tracker,
-			RetryLimit:                 tracker.MaxAttempts - 1,
-		}
-		var planErr error
-		planData, planErr = agent.CreatePlan(ctx, createParams)
-		if planErr != nil {
-			// Python: except StructuredOutputExhaustedError: raise ActionPlanRejectedError(str(exc))
-			var exhausted *StructuredOutputExhaustedError
-			if errors.As(planErr, &exhausted) {
-				return nil, &ActionPlanRejectedError{Msg: exhausted.Msg}
-			}
-			return nil, planErr
-		}
-		// Python: structure_errors = _validate_plan_structure(plan_data); if: continue
-		structureErrors := ValidatePlanStructure(planData)
-		if len(structureErrors) > 0 {
-			validationErrors = structureErrors
-			tracker.Failed(strings.Join(structureErrors, "; "), "")
-			continue
-		}
-		// Python: try: _attach_improvement_briefs(...); _normalize_required_declared_paths(...)
-		attachImprovementBriefs(planData, actionableTargets, actionableRoleReport)
-		NormalizeRequiredDeclaredPaths(planData)
-		// Python: prompt_surface_errors = _validate_allowed_prompt_surfaces(...); if: continue
-		promptSurfaceErrors := validateAllowedPromptSurfaces(planData, restrictedPromptSurfaces)
-		if len(promptSurfaceErrors) > 0 {
-			validationErrors = promptSurfaceErrors
-			tracker.Failed(strings.Join(promptSurfaceErrors, "; "), "")
-			continue
-		}
-		// Python: if max_actions_per_plan > 0 and len(actions) > max: limit_error; continue
-		if params.MaxActionsPerPlan > 0 && len(planActionsList(planData)) > params.MaxActionsPerPlan {
-			limitError := fmt.Sprintf("restricted optimization mode allows at most %d action(s)", params.MaxActionsPerPlan)
-			validationErrors = []string{limitError}
-			tracker.Failed(limitError, "")
-			continue
-		}
-		// Python: final_errors = _validate_and_repair_plan_data(...)
-		finalErrors = ValidateAndRepairPlanData(planData, selectedRoles, actionableTargets, actionDefinitions)
-		// Python: except (ValueError, ...): final_errors = [f"Invalid plan field structure: ..."]
-		// Go 侧 nil/类型 panic 由 ValidatePlan 内部类型断言防住（无 recover 等价需求——偏差 D-c2-2）
-		// Python: if not final_errors: break
-		if len(finalErrors) == 0 {
-			break
-		}
-		validationErrors = finalErrors
-		tracker.Failed(strings.Join(finalErrors, "; "), "")
-	}
-	// Python: if validation_errors and (stop_reason or attempts >= max): raise ActionPlanRejectedError(...)
-	if validationErrors != nil && (tracker.StopReason != "" || tracker.Attempts >= tracker.MaxAttempts) {
-		reportedErrors := validationErrors
-		if len(reportedErrors) == 0 {
-			reportedErrors = finalErrors
-		}
-		stopReason := tracker.StopReason
-		if stopReason == "" {
-			stopReason = "attempt_limit_reached"
-		}
-		return nil, &ActionPlanRejectedError{
-			Msg: fmt.Sprintf("Member action plan validation failed (%s): %s", stopReason, strings.Join(reportedErrors, "; ")),
-		}
-	}
-	// Python: _bind_immutable_hypotheses(...); _annotate_action_bundles(...)
-	bindImmutableHypotheses(planData, params.OptimizationHypotheses)
-	annotateActionBundles(planData, params.OptimizationHypotheses)
-	// Python: plan_id = plan_data.get("plan_id", f"member_plan_{uuid4}")
-	planID := pyStr(ActionMapField(planData, "plan_id"))
-	if planID == "" {
-		planID = "member_plan_" + shortHex8()
-	}
-	// Python: actions = []; for action_data: MemberOptimizationAction(...)
-	var actions []MemberOptimizationAction
-	for _, actionData := range planActionsList(planData) {
-		actions = append(actions, MemberOptimizationAction{
-			ActionID:           pyStrOrEmpty(ActionMapField(actionData, "action_id")),
-			Role:               pyStrOrEmpty(ActionMapField(actionData, "role")),
-			MemberName:         pyStrOrEmpty(ActionMapField(actionData, "member_name")),
-			ActionGroup:        pyStrOrEmpty(ActionMapField(actionData, "action_group")),
-			Operation:          pyStrOrEmpty(ActionMapField(actionData, "operation")),
-			ActionType:         pyStrOrEmpty(ActionMapField(actionData, "action_type")),
-			TargetPath:         pyStrOrEmpty(ActionMapField(actionData, "target_path")),
-			Description:        pyStrOrEmpty(ActionMapField(actionData, "description")),
-			Rationale:          pyStrOrEmpty(ActionMapField(actionData, "rationale")),
-			AttributedIssueIDs: strSliceFromAny(ActionMapField(actionData, "attributed_issue_ids")),
-			DependsOn:          strSliceFromAny(ActionMapField(actionData, "depends_on")),
-			RunIf:              pyStrOrEmpty(ActionMapField(actionData, "run_if")),
-			AllowedSkills:      strSliceFromAny(ActionMapField(actionData, "allowed_skills")),
-			AllowedTools:       actiongroups.SanitizeAllowedTools(strSliceFromAny(ActionMapField(actionData, "allowed_tools"))),
-			CandidateQuery:     pyStrOrEmpty(ActionMapField(actionData, "candidate_query")),
-			InstallRef:         pyStrOrEmpty(ActionMapField(actionData, "install_ref")),
-			ExpectedEffect:     pyStrOrEmpty(ActionMapField(actionData, "expected_effect")),
-			RiskNotes:          strSliceFromAny(ActionMapField(actionData, "risk_notes")),
-			DeclaredWritePaths: strSliceFromAny(ActionMapField(actionData, "declared_write_paths")),
-			Constraints:        mapOrEmpty(ActionMapField(actionData, "constraints")),
-		})
-	}
-	// Python: action_waves = build_action_waves(actions)
-	actionWaves, err := buildWavesFromActions(actions)
-	if err != nil {
-		return nil, err
-	}
-	// Python: metadata 全量
-	planMetadata := map[string]any{}
-	if m, ok := planData["metadata"].(map[string]any); ok {
-		planMetadata = m
-	}
-	hypothesisIDs, _ := planMetadata["optimization_hypothesis_ids"].([]any)
-	if hypothesisIDs == nil {
-		hypothesisIDs = []any{}
-	}
-	actionBundles, _ := planMetadata["action_bundles"].([]any)
-	if actionBundles == nil {
-		actionBundles = []any{}
-	}
-	semanticAuthority := "attribution_pipeline"
-	if len(params.OptimizationHypotheses) > 0 {
-		semanticAuthority = "immutable_optimization_hypotheses"
-	}
-	allowedGroupsSorted := setToSortedStrings(restrictedGroups)
-	allowedSurfacesSorted := setToSortedStrings(restrictedPromptSurfaces)
-	return &MemberOptimizationPlan{
-		PlanID:      planID,
-		Targets:     actionableTargets,
-		Actions:     actions,
-		ActionWaves: actionWaves,
-		Metadata: map[string]any{
-			"planner":                                 "member_action_planner_agent",
-			"validated":                               true,
-			"action_count":                            len(actions),
-			"wave_count":                              len(actionWaves),
-			"filtered_inactionable_issue_ids":         toAnySlice(filteredIssueIDs),
-			"allowed_action_groups":                   toAnySlice(allowedGroupsSorted),
-			"allowed_prompt_surfaces":                 toAnySlice(allowedSurfacesSorted),
-			"max_actions_per_plan":                    params.MaxActionsPerPlan,
-			"skill_search_disabled_for_single_action": searchDisabledForSingleAction,
-			"capability_requests":                     deferredCapabilityRequests,
-			"optimization_hypothesis_ids":             hypothesisIDs,
-			"action_bundles":                          actionBundles,
-			"semantic_authority":                      semanticAuthority,
-		},
-	}, nil
-}
-
-// getAgent 取预注入 agent 或按参数构造。
-// Python: action_planner.py:1156-1173 _get_agent。
-func (p *MemberActionPlanner) getAgent(modelConfigRef string, stageRetryLimit int, agentWorkspace string, agentSkillsDirs []string) *MemberActionPlannerAgent {
-	// Python: if self._agent is not None: return self._agent
-	if p.agent != nil {
-		return p.agent
-	}
-	// Python: return MemberActionPlannerAgent(...)
-	return NewMemberActionPlannerAgent(modelConfigRef, stageRetryLimit, agentWorkspace, agentSkillsDirs)
-}
-
-// NewMemberActionPlannerAgent 构造规划 agent（Python __init__）。
-func NewMemberActionPlannerAgent(modelConfigRef string, stageRetryLimit int, workspace string, agentSkillsDirs []string) *MemberActionPlannerAgent {
-	// Python: self._harness_structure_rail = HarnessStructureRail()
-	agent := &MemberActionPlannerAgent{
-		modelConfigRef:  modelConfigRef,
-		retryLimit:      stageRetryLimit,
-		workspace:       workspace,
-		agentSkillsDirs: append([]string{}, agentSkillsDirs...),
-	}
-	return agent
-}
-
 // buildPlannerUserMessage 构造规划用户消息。
 // Python: action_planner.py:902-1042 _build_user_message。
 func buildPlannerUserMessage(params PlannerCreateParams) string {
@@ -2229,8 +2234,6 @@ func buildExperienceContext(optimizationExperience map[string]any) string {
 		"per-test delta records partial contract progress.\n"
 }
 
-// ──────────────────────────── 非导出函数（辅助） ────────────────────────────
-
 // fileExists 文件存在判定。
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
@@ -2369,12 +2372,6 @@ func actionToMap(a *MemberOptimizationAction) map[string]any {
 	_ = yaml.Unmarshal(data, &out)
 	return out
 }
-
-// unused imports guard
-var (
-	_ = llm.Model{}
-	_ = uuid.NewString
-)
 
 // requiredDeclaredPathsForAction 推导面隐含的必声明路径。
 // Python: action_planner.py:586-600 _required_declared_paths_for_action。

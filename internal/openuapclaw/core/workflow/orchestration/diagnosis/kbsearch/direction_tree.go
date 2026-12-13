@@ -8,22 +8,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// TreeAction 判定树出口（31.5b 决议 1：根因×表象二维判定，替代候选个数制主路径）
-type TreeAction string
-
-const (
-	// TreeConfirmRoot 单根因直答（根因唯一即可确认，不管表象数）
-	TreeConfirmRoot TreeAction = "confirm_root"
-	// TreeProbeSteps 单表象多根因 → 排查步骤卡逐根因确认（下一个未发送根因）
-	TreeProbeSteps TreeAction = "probe_steps"
-	// TreeSelectSymptom 多表象多根因 → 表象选择卡（防重弹）
-	TreeSelectSymptom TreeAction = "select_symptom"
-	// TreeUpgrade 发完所有根因/弹完所有表象仍未收敛 → 升级下行
-	TreeUpgrade TreeAction = "upgrade"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TreeInput 判定树输入（roots 由调用方按候选相似度序构造——probe 验证根因优先）
 type TreeInput struct {
 	// Roots 根因集合（probe.RootCauses 优先 + 候选聚合回落，相似度序）
@@ -54,8 +38,23 @@ type TreeOut struct {
 	Exhausted bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// TreeAction 判定树出口（31.5b 决议 1：根因×表象二维判定，替代候选个数制主路径）
+type TreeAction string
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// TreeConfirmRoot 单根因直答（根因唯一即可确认，不管表象数）
+	TreeConfirmRoot TreeAction = "confirm_root"
+	// TreeProbeSteps 单表象多根因 → 排查步骤卡逐根因确认（下一个未发送根因）
+	TreeProbeSteps TreeAction = "probe_steps"
+	// TreeSelectSymptom 多表象多根因 → 表象选择卡（防重弹）
+	TreeSelectSymptom TreeAction = "select_symptom"
+	// TreeUpgrade 发完所有根因/弹完所有表象仍未收敛 → 升级下行
+	TreeUpgrade TreeAction = "upgrade"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // JudgeTree 判定树纯函数（spec 31.5b §3；确定性规则，无聚类无 LLM）。
 // 根因集合按 SentRoots/SentSymptoms 过滤后判定：
 //
@@ -101,8 +100,21 @@ func JudgeTree(in TreeInput) TreeOut {
 	return TreeOut{Action: TreeSelectSymptom, Symptoms: symptoms}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// SortSymptoms 表象候选稳定排序（调用侧构造 Symptoms 用——title 首现序去重）
+func SortSymptoms(titles []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(titles))
+	for _, t := range titles {
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // filterUnsent 过滤已发送/已弹选项（保持入参相对序）
 func filterUnsent(items, sent []string) []string {
 	sentSet := map[string]bool{}
@@ -115,19 +127,5 @@ func filterUnsent(items, sent []string) []string {
 			out = append(out, it)
 		}
 	}
-	return out
-}
-
-// SortSymptoms 表象候选稳定排序（调用侧构造 Symptoms 用——title 首现序去重）
-func SortSymptoms(titles []string) []string {
-	seen := map[string]bool{}
-	out := make([]string, 0, len(titles))
-	for _, t := range titles {
-		if t != "" && !seen[t] {
-			seen[t] = true
-			out = append(out, t)
-		}
-	}
-	sort.Strings(out)
 	return out
 }

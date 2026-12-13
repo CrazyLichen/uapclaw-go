@@ -8,43 +8,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// DeploymentStatus 部署状态枚举。← core/deployment.py:13 DeploymentStatus
-type DeploymentStatus int
-
-// 部署状态取值 ← deployment.py:14-16
-const (
-	// DeploymentStatusHealthy 健康
-	DeploymentStatusHealthy DeploymentStatus = iota
-	// DeploymentStatusCooldown 冷却中
-	DeploymentStatusCooldown
-)
-
-// String 枚举字符串值（to_dict 输出，对齐 Python .value）。
-func (s DeploymentStatus) String() string {
-	switch s {
-	case DeploymentStatusHealthy:
-		return "healthy"
-	case DeploymentStatusCooldown:
-		return "cooldown"
-	default:
-		return "healthy"
-	}
-}
-
-// DeploymentStatusFrom 从字符串解析状态。← deployment.py:135 DeploymentStatus(...)
-func DeploymentStatusFrom(raw string) (DeploymentStatus, error) {
-	switch raw {
-	case "healthy":
-		return DeploymentStatusHealthy, nil
-	case "cooldown":
-		return DeploymentStatusCooldown, nil
-	default:
-		return 0, fmt.Errorf("unknown DeploymentStatus value: %q", raw)
-	}
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DeploymentParams Deployment 的构造参数（对齐 dataclass 字段清单）。
 // ← core/deployment.py:19 Deployment
 type DeploymentParams struct {
@@ -130,7 +93,42 @@ type Deployment struct {
 	ModelDescription *string
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// DeploymentStatus 部署状态枚举。← core/deployment.py:13 DeploymentStatus
+type DeploymentStatus int
+
+// 部署状态取值 ← deployment.py:14-16
+const (
+	// DeploymentStatusHealthy 健康
+	DeploymentStatusHealthy DeploymentStatus = iota
+	// DeploymentStatusCooldown 冷却中
+	DeploymentStatusCooldown
+)
+
+// String 枚举字符串值（to_dict 输出，对齐 Python .value）。
+func (s DeploymentStatus) String() string {
+	switch s {
+	case DeploymentStatusHealthy:
+		return "healthy"
+	case DeploymentStatusCooldown:
+		return "cooldown"
+	default:
+		return "healthy"
+	}
+}
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// DeploymentStatusFrom 从字符串解析状态。← deployment.py:135 DeploymentStatus(...)
+func DeploymentStatusFrom(raw string) (DeploymentStatus, error) {
+	switch raw {
+	case "healthy":
+		return DeploymentStatusHealthy, nil
+	case "cooldown":
+		return DeploymentStatusCooldown, nil
+	default:
+		return 0, fmt.Errorf("unknown DeploymentStatus value: %q", raw)
+	}
+}
 
 // NewDeployment 构造并校验 Deployment，内联对齐 deployment.py:56 __post_init__。
 //
@@ -288,7 +286,6 @@ func DeploymentFromDict(data map[string]any) (*Deployment, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // strFrom any → string（nil 安全）。
 func strFrom(v any) string {
 	if s, ok := v.(string); ok {

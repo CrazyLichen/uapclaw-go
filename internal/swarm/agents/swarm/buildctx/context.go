@@ -1,22 +1,3 @@
-// Package swarm 提供平台侧（jiuwenswarm 对应层）的 provider 组装运行时。
-//
-// SwarmBuildContext 是 provider 化团队组装的运行时构建载体：承载能力
-// provider 构建期所需的平台活句柄。它扩展 openjiuwen 的 BuildContext，
-// 使 setup_agent 能经 derive() 填充 per-member 视图（member_name / role /
-// workspace / member_card_id），平台则挂载 per-team / per-process 句柄。
-//
-// 它刻意不持有父 DeepAgent：团队成员完全从共享配置源（config.yaml）加
-// provider 名引用组装，不继承任何预构建的单 agent。
-//
-// 文件目录：
-//
-//	swarm/
-//	├── doc.go        # 包文档
-//	├── context.go    # SwarmBuildContext 平台子类 + seed 往返 + heartbeat 单槽
-//	├── registry.go   # 种子工厂覆盖注册缝（15.16c）
-//	└── assembly.go   # enrich seed 生产段接线（15.16c）
-//
-// 对应 Python 代码：jiuwenswarm/agents/swarm/
 package buildctx
 
 import (
@@ -55,8 +36,6 @@ type HeartbeatJobService interface {
 	// Python: Protocol.handle_operation(action, data, *, channel_id, session_id, user_id, source)
 	HandleOperation(action string, data map[string]any, channelID, sessionID, userID, source string) (map[string]any, error)
 }
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // SwarmBuildContextParams NewSwarmBuildContext 的全参入参。
 // 字段顺序对齐 Python dataclass 字段顺序（context.py:104-123）。
@@ -163,7 +142,6 @@ type SwarmBuildContext struct {
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// heartbeatJobServiceMu 保护 heartbeatJobService 单槽。
 	heartbeatJobServiceMu sync.RWMutex
@@ -172,8 +150,10 @@ var (
 	heartbeatJobService HeartbeatJobService
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 编译期断言：*SwarmBuildContext 必须满足构建上下文契约。
+var _ hschema.BuildContextInterface = (*SwarmBuildContext)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SetHeartbeatJobService 把 AgentServer 拥有的 Heartbeat 服务发布给团队构建器。
 // Python: set_heartbeat_job_service (context.py:31-35)
 func SetHeartbeatJobService(service HeartbeatJobService) {
@@ -378,7 +358,6 @@ func (c *SwarmBuildContext) Derive(o hschema.BuildContextOverrides) hschema.Buil
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // seedString 读取种子字符串键（缺失/类型不符返回空串）。
 func seedString(seed map[string]any, key string) string {
 	if v, ok := seed[key].(string); ok {
@@ -423,6 +402,3 @@ func seedStringSlice(seed map[string]any, key string) []string {
 	}
 	return out
 }
-
-// 编译期断言：*SwarmBuildContext 必须满足构建上下文契约。
-var _ hschema.BuildContextInterface = (*SwarmBuildContext)(nil)

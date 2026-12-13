@@ -1,6 +1,3 @@
-// Package observability 路由事件。
-// ← intelli_router/observability/events.py 与 handler.py
-// （bus.py 独立见 bus.go；metrics/web_dashboard/logging_hook 不移植，偏差 D-3）
 package observability
 
 import (
@@ -10,39 +7,6 @@ import (
 )
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
-// RoutingEventType 路由事件类型。← observability/events.py:9 RoutingEventType(str, Enum)
-type RoutingEventType string
-
-// 路由事件类型取值，**这是 23.4b _CoreRoutingEventBridge._event_type_value
-// 的映射键，一字段不裁** ← events.py:11-29
-const (
-	// EventTypeRequestStarted 请求生命周期：开始
-	EventTypeRequestStarted RoutingEventType = "request_started"
-	// EventTypeRequestSucceeded 请求生命周期：成功
-	EventTypeRequestSucceeded RoutingEventType = "request_succeeded"
-	// EventTypeRequestRetried 请求生命周期：重试
-	EventTypeRequestRetried RoutingEventType = "request_retried"
-	// EventTypeAllDeploymentsExhausted 请求生命周期：全部部署耗尽
-	EventTypeAllDeploymentsExhausted RoutingEventType = "all_deployments_exhausted"
-	// EventTypeRequestCancelled 非流式请求被取消的终态事件（与流式的
-	// STREAM_CANCELLED 对称），保证 REQUEST_STARTED 后口径闭合 ← py:21-23
-	EventTypeRequestCancelled RoutingEventType = "request_cancelled"
-	// EventTypeStreamStarted 流式请求：开始
-	EventTypeStreamStarted RoutingEventType = "stream_started"
-	// EventTypeStreamRouteSelected 流式请求：选中路由
-	EventTypeStreamRouteSelected RoutingEventType = "stream_route_selected"
-	// EventTypeStreamSucceeded 流式请求：成功
-	EventTypeStreamSucceeded RoutingEventType = "stream_succeeded"
-	// EventTypeStreamCancelled 流式请求被消费者提前中断（break/aclose/取消）：
-	// 终态事件之一，extra 可携带 reason（"consumer_break" / "cancelled"）← py:26-28
-	EventTypeStreamCancelled RoutingEventType = "stream_cancelled"
-	// EventTypeDeploymentsUpdated 部署管理（热替换）：extra 携带 removed_ids
-	// （List[str]），订阅方（如 MetricsCollector）据此清理已下线部署的统计键 ← py:31-33
-	EventTypeDeploymentsUpdated RoutingEventType = "deployments_updated"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // RoutingEvent 一次路由事件的完整信息。
 // ← observability/events.py:34 RoutingEvent
@@ -90,8 +54,40 @@ type RoutingEvent struct {
 	Extra map[string]any
 }
 
-// EventHandler 事件处理器接口见 handler.go（← handler.py EventHandler）。
+// ──────────────────────────── 枚举 ────────────────────────────
+// RoutingEventType 路由事件类型。← observability/events.py:9 RoutingEventType(str, Enum)
+type RoutingEventType string
 
+// ──────────────────────────── 常量 ────────────────────────────
+// 路由事件类型取值，**这是 23.4b _CoreRoutingEventBridge._event_type_value
+// 的映射键，一字段不裁** ← events.py:11-29
+const (
+	// EventTypeRequestStarted 请求生命周期：开始
+	EventTypeRequestStarted RoutingEventType = "request_started"
+	// EventTypeRequestSucceeded 请求生命周期：成功
+	EventTypeRequestSucceeded RoutingEventType = "request_succeeded"
+	// EventTypeRequestRetried 请求生命周期：重试
+	EventTypeRequestRetried RoutingEventType = "request_retried"
+	// EventTypeAllDeploymentsExhausted 请求生命周期：全部部署耗尽
+	EventTypeAllDeploymentsExhausted RoutingEventType = "all_deployments_exhausted"
+	// EventTypeRequestCancelled 非流式请求被取消的终态事件（与流式的
+	// STREAM_CANCELLED 对称），保证 REQUEST_STARTED 后口径闭合 ← py:21-23
+	EventTypeRequestCancelled RoutingEventType = "request_cancelled"
+	// EventTypeStreamStarted 流式请求：开始
+	EventTypeStreamStarted RoutingEventType = "stream_started"
+	// EventTypeStreamRouteSelected 流式请求：选中路由
+	EventTypeStreamRouteSelected RoutingEventType = "stream_route_selected"
+	// EventTypeStreamSucceeded 流式请求：成功
+	EventTypeStreamSucceeded RoutingEventType = "stream_succeeded"
+	// EventTypeStreamCancelled 流式请求被消费者提前中断（break/aclose/取消）：
+	// 终态事件之一，extra 可携带 reason（"consumer_break" / "cancelled"）← py:26-28
+	EventTypeStreamCancelled RoutingEventType = "stream_cancelled"
+	// EventTypeDeploymentsUpdated 部署管理（热替换）：extra 携带 removed_ids
+	// （List[str]），订阅方（如 MetricsCollector）据此清理已下线部署的统计键 ← py:31-33
+	EventTypeDeploymentsUpdated RoutingEventType = "deployments_updated"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRoutingEvent 构造事件（timestamp = time.time()，← py:40 field(default_factory)）。
 func NewRoutingEvent(eventType RoutingEventType, requestID, model string) RoutingEvent {
 	return RoutingEvent{
@@ -172,7 +168,6 @@ func SupportedEventTypes() []string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // nowFloat 当前时间（秒，对齐 Python time.time()）。
 func nowFloat() float64 {
 	return float64(time.Now().UnixMilli()) / 1000

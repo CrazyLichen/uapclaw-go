@@ -1,6 +1,3 @@
-// Package detectors 重复/循环工具调用检测（25.1g）。
-//
-// 对应 Python：openjiuwen/agent_teams/reliability/detectors/repeat_tool.py
 package detectors
 
 import (

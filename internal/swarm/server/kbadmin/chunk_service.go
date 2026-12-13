@@ -26,34 +26,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 错误码（spec §10）
-const (
-	// ErrCodeChunkRevisionConflict 乐观锁冲突（响应附最新 revision）
-	ErrCodeChunkRevisionConflict = "CHUNK_REVISION_CONFLICT"
-	// ErrCodeChunkNotFound 分块不存在
-	ErrCodeChunkNotFound = "CHUNK_NOT_FOUND"
-	// ErrCodeChunkOpUnsupported 当前 store provider 不支持 chunk 级操作
-	ErrCodeChunkOpUnsupported = "CHUNK_OP_UNSUPPORTED"
-)
-
-// listChunkDefaultLimit kb.chunk.list 默认分页大小
-const listChunkDefaultLimit = 20
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// ErrRevisionConflict 乐观锁冲突哨兵（分发层映射 CHUNK_REVISION_CONFLICT
-// 并附最新 revision）
-var ErrRevisionConflict = errors.New("chunk revision conflict")
-
-// chunkEmbedFactory embedding 装配钩子（单测替换装配面；生产恒为
-// buildEmbedModel——对齐 enhance.go enhanceLLMHook 先例）
-var chunkEmbedFactory = buildEmbedModel
-
-// kbEmbedFactory 检索 KB 实例的 embedding 装配钩子（30.6b；同上先例）
-var kbEmbedFactory = buildEmbedModel
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ChunkService 分块管理编排（30.6a 真实现）
 type ChunkService struct {
 	// store kbadmin SQLite 台账
@@ -94,8 +66,33 @@ type PreviewRequest struct {
 	ParentChunkSize int `json:"parent_chunk_size,omitempty"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// 错误码（spec §10）
+const (
+	// ErrCodeChunkRevisionConflict 乐观锁冲突（响应附最新 revision）
+	ErrCodeChunkRevisionConflict = "CHUNK_REVISION_CONFLICT"
+	// ErrCodeChunkNotFound 分块不存在
+	ErrCodeChunkNotFound = "CHUNK_NOT_FOUND"
+	// ErrCodeChunkOpUnsupported 当前 store provider 不支持 chunk 级操作
+	ErrCodeChunkOpUnsupported = "CHUNK_OP_UNSUPPORTED"
+)
 
+// listChunkDefaultLimit kb.chunk.list 默认分页大小
+const listChunkDefaultLimit = 20
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrRevisionConflict 乐观锁冲突哨兵（分发层映射 CHUNK_REVISION_CONFLICT
+// 并附最新 revision）
+var ErrRevisionConflict = errors.New("chunk revision conflict")
+
+// chunkEmbedFactory embedding 装配钩子（单测替换装配面；生产恒为
+// buildEmbedModel——对齐 enhance.go enhanceLLMHook 先例）
+var chunkEmbedFactory = buildEmbedModel
+
+// kbEmbedFactory 检索 KB 实例的 embedding 装配钩子（30.6b；同上先例）
+var kbEmbedFactory = buildEmbedModel
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewChunkService 构造 ChunkService
 func NewChunkService(store *Store, kbFactory *RetrievalKBFactory) *ChunkService {
 	return &ChunkService{store: store, kbFactory: kbFactory}
@@ -355,6 +352,7 @@ func (s *ChunkService) chunkEditor(ctx context.Context, kbID string) (indexer.Ch
 	return editor, emb, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // chunkIndexName kbadmin chunk collection 名约定（与 pipeline embedStep 同源）
 func chunkIndexName(kbID string) string { return "kb_" + kbID + "_chunks" }
 

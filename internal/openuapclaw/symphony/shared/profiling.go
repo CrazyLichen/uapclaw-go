@@ -8,11 +8,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
-// logComponent 组件日志常量
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // StageTimer 阶段计时器（对齐 profiling.py:8 StageTimer）。
 // Python 侧 logger 为 logging.Logger("index_builder")；Go 侧按日志规则映射组件级日志。
 type StageTimer struct {
@@ -27,8 +22,11 @@ type phaseRecord struct {
 	elapsedMS float64
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件日志常量
+const logComponent = logger.ComponentAgentCore
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewStageTimer 构造（对齐 profiling.py:9 __init__；空 scope 回退 "unknown"）
 func NewStageTimer(scope string) *StageTimer {
 	trimmed := strings.TrimSpace(scope)

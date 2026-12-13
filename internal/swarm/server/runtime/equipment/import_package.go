@@ -18,6 +18,57 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// installSpec 安装规格。
+type installSpec struct {
+	kind        string
+	kindLabel   string
+	packageType string
+	isPlugin    bool
+}
+
+// importSpec 导入规格。
+type importSpec struct {
+	// kind 设备目录名
+	kind string
+	// kindLabel 错误文案标签
+	kindLabel string
+	// packageType manifest.package_type
+	packageType string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// maxImportFileCount / maxImportTotalBytes 解包限额常量。
+// Python: _MAX_IMPORT_FILE_COUNT = 10_000 / _MAX_IMPORT_TOTAL_BYTES = 512MiB（:83-84）。
+const (
+	maxImportFileCount  = 10000
+	maxImportTotalBytes = 512 * 1024 * 1024
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// ImportAgentTemplate params['path'] → {'id': package_id}。
+// Python: import_agent_template (:4379-4387)。
+func ImportAgentTemplate(params map[string]any) (map[string]any, error) {
+	return importPackageFromPath(params, importSpec{
+		kind: agentTemplateKind, kindLabel: "agent_template", packageType: "agent_template"})
+}
+
+// ImportAgentGroup 导入并安装一个分组定义。
+// Python: import_agent_group (:4389-4398)——import 后立即 install_agent_group。
+// 本地半区语义：D-1 下 install_agent_group 的 Hub 安装态写段随本地安装一致
+// （_install_package 本地段：拷入 built_in + upsert installed=true）。
+func ImportAgentGroup(params map[string]any) (map[string]any, error) {
+	result, err := importPackageFromPath(params, importSpec{
+		kind: agentGroupKind, kindLabel: "agent_group", packageType: "agent_group"})
+	if err != nil {
+		return nil, err
+	}
+	if err := installAgentGroup(params); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // loadTemplateSpec 加载模板 spec（团队兼容性校验用）。
 // Python: load_agent_template_package (openjiuwen.harness.resources)。
 func loadTemplateSpec(pkgDir string) (hschema.AgentTemplateSpec, error) {
@@ -45,14 +96,6 @@ func installAgentGroup(params map[string]any) error {
 	return installPackage(packageID, installSpec{
 		kind: agentGroupKind, kindLabel: "agent_group",
 		packageType: "agent_group", isPlugin: false})
-}
-
-// installSpec 安装规格。
-type installSpec struct {
-	kind        string
-	kindLabel   string
-	packageType string
-	isPlugin    bool
 }
 
 // installPackage 安装落位：built_in/local 冲突校验 + resources 拷入 built_in + installed=true。
@@ -142,41 +185,6 @@ func copyTreeHelper(src, dst string) error {
 		}
 		return os.WriteFile(target, data, 0o644)
 	})
-}
-
-// ──────────────────────────── 导入链 ────────────────────────────
-
-// ImportAgentTemplate params['path'] → {'id': package_id}。
-// Python: import_agent_template (:4379-4387)。
-func ImportAgentTemplate(params map[string]any) (map[string]any, error) {
-	return importPackageFromPath(params, importSpec{
-		kind: agentTemplateKind, kindLabel: "agent_template", packageType: "agent_template"})
-}
-
-// ImportAgentGroup 导入并安装一个分组定义。
-// Python: import_agent_group (:4389-4398)——import 后立即 install_agent_group。
-// 本地半区语义：D-1 下 install_agent_group 的 Hub 安装态写段随本地安装一致
-// （_install_package 本地段：拷入 built_in + upsert installed=true）。
-func ImportAgentGroup(params map[string]any) (map[string]any, error) {
-	result, err := importPackageFromPath(params, importSpec{
-		kind: agentGroupKind, kindLabel: "agent_group", packageType: "agent_group"})
-	if err != nil {
-		return nil, err
-	}
-	if err := installAgentGroup(params); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-// importSpec 导入规格。
-type importSpec struct {
-	// kind 设备目录名
-	kind string
-	// kindLabel 错误文案标签
-	kindLabel string
-	// packageType manifest.package_type
-	packageType string
 }
 
 // importPackageFromPath zip/tar/目录包导入 local/{id}/。
@@ -456,13 +464,6 @@ func extractTar(src, dest string) error {
 	}
 	return nil
 }
-
-// maxImportFileCount / maxImportTotalBytes 解包限额常量。
-// Python: _MAX_IMPORT_FILE_COUNT = 10_000 / _MAX_IMPORT_TOTAL_BYTES = 512MiB（:83-84）。
-const (
-	maxImportFileCount  = 10000
-	maxImportTotalBytes = 512 * 1024 * 1024
-)
 
 // checkArchiveLimits 拒绝过大的归档。
 // Python: _check_archive_limits (:4101-4107)。

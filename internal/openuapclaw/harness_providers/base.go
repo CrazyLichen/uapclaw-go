@@ -32,11 +32,6 @@ import (
 // 因此基座内部一律通过 hooks 接口字段动态派发；provider 同时嵌入
 // *SerializedTurnHarness 以获得 Emit/Transition 等能力。
 
-// logComponent 本包的日志组件。
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体（接口定义）────────────────────────────
-
 // providerHooks provider 定制钩子集合。
 //
 // 这是基座**向内**调用 provider 的唯一扩展面（对应 Python 的 ABC 抽象方法
@@ -240,154 +235,6 @@ type SerializedTurnHarness struct {
 	fallbackActivated bool
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// 认证回退的协议常量。
-// Python: harness_protocol 的 AUTH_FALLBACK_REQUEST_TYPE / AUTH_FALLBACK_EVENT_TYPE
-const (
-	// AuthFallbackRequestType 认证回退的宿主批准请求类型
-	AuthFallbackRequestType = "auth_fallback"
-	// AuthFallbackEventType 认证回退的声明事件类型
-	AuthFallbackEventType = "auth_fallback"
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewSerializedTurnHarness 构造一个处于 TERMINATED 态的基座。
-// Python: base.py:128-154 SerializedTurnHarness.__init__
-func NewSerializedTurnHarness(opts HarnessOptions) *SerializedTurnHarness {
-	capacity := opts.EventBufferCapacity
-	if capacity <= 0 {
-		capacity = 1024 // base.py:128 event_buffer_capacity 默认值
-	}
-	bufferConfig, err := harnessprotocol.NewEventBufferConfig(
-		capacity, harnessprotocol.EventOverflowPolicyBlock)
-	if err != nil {
-		// 容量非法属编程错误；退化为上游默认值并保持可用
-		bufferConfig = harnessprotocol.EventBufferConfig{
-			Capacity: 1024,
-			Overflow: harnessprotocol.EventOverflowPolicyBlock,
-		}
-	}
-	harness := &SerializedTurnHarness{
-		card:                opts.Card,
-		hooks:               opts.Hooks,
-		bufferConfig:        bufferConfig,
-		pendingInteractions: make(map[string]harnessprotocol.HarnessInteractionHandler),
-	}
-	initial := harnessprotocol.HarnessStateTerminated // base.py:133
-	harness.state.Store(&initial)
-	return harness
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// currentFlags 返回本轮的当前标记快照（nil 视为全 false）。
-func (t *PendingTurn) currentFlags() turnFlags {
-	if flags := t.flags.Load(); flags != nil {
-		return *flags
-	}
-	return turnFlags{}
-}
-
-// requestAbort 原子地置中断标记（Abort 用，锁外调用）。
-func (t *PendingTurn) requestAbort(mode harnessprotocol.AbortMode) {
-	current := t.currentFlags()
-	current.abortRequested = true
-	current.abortMode = &mode
-	t.flags.Store(&current)
-}
-
-// requestStop 原子地置 stop 标记（同时置 abort，对应 base.py:320-321）。
-func (t *PendingTurn) requestStop() {
-	current := t.currentFlags()
-	current.abortRequested = true
-	current.stopRequested = true
-	t.flags.Store(&current)
-}
-
-// abortRequested 读中断标记（provider 的 ExecuteTurn 用，无锁）。
-func (t *PendingTurn) AbortRequested() bool { return t.currentFlags().abortRequested }
-
-// stopRequested 读 stop 标记（无锁）。
-func (t *PendingTurn) StopRequested() bool { return t.currentFlags().stopRequested }
-
-// NewTurnTiming 捕获当前时刻作为轮次起点。
-// Python: base.py:105-106 的 field(default_factory=time.time/monotonic)
-func NewTurnTiming() TurnTiming {
-	return TurnTiming{
-		StartedAt:        unixSeconds(),
-		StartedMonotonic: time.Now(),
-	}
-}
-
-// CompletedAt 返回墙钟完成时刻（Unix 秒）。
-// Python: base.py:108-111 TurnTiming.completed_at
-func (t TurnTiming) CompletedAt() float64 { return unixSeconds() }
-
-// DurationMs 返回非负的单调时钟耗时（毫秒）。
-// Python: base.py:113-115 TurnTiming.duration_ms
-func (t TurnTiming) DurationMs() int {
-	elapsed := time.Since(t.StartedMonotonic).Milliseconds()
-	if elapsed < 0 {
-		return 0
-	}
-	return int(elapsed)
-}
-
-// unixSeconds 当前 Unix 秒（浮点，与 Python time.time() 一致）。
-func unixSeconds() float64 {
-	return float64(time.Now().UnixNano()) / 1e9
-}
-
-// ──────────────────────────── 导出函数：只读面 ────────────────────────────
-
-// Card 返回静态实现身份与已声明能力。
-// Python: base.py:126 类属性 card
-func (h *SerializedTurnHarness) Card() harnessprotocol.HarnessCard { return h.card }
-
-// State 返回当前高层生命周期相位。
-// Python: base.py:165-167 state（property）
-func (h *SerializedTurnHarness) State() harnessprotocol.HarnessState {
-	if current := h.state.Load(); current != nil {
-		return *current
-	}
-	return harnessprotocol.HarnessStateTerminated
-}
-
-// ProviderSessionID 返回 provider 原生会话标识（尚不可用时为 nil）。
-// Python: base.py:169-171 provider_session_id
-func (h *SerializedTurnHarness) ProviderSessionID() *string { return h.sessionID }
-
-// EventBufferConfig 返回观测使用的有界背压策略。
-// Python: base.py:173-175 event_buffer_config
-func (h *SerializedTurnHarness) EventBufferConfig() harnessprotocol.EventBufferConfig {
-	return h.bufferConfig
-}
-
-// Context 返回活跃周期的上下文；周期之间为 nil。
-// Python: base.py:177-180 context
-func (h *SerializedTurnHarness) Context() *harnessprotocol.HarnessContext {
-	return h.harnessContext
-}
-
-// ActiveTurn 返回正在执行的轮次（若有）。
-// Python: base.py:182-185 active_turn
-//
-// activeTurn 的写路径均在 commandLock 内（监督协程 / Stop），读取也须加锁，
-// 否则与监督协程的并发写入构成 data race。
-func (h *SerializedTurnHarness) ActiveTurn() *PendingTurn {
-	h.commandLock.Lock()
-	defer h.commandLock.Unlock()
-	return h.activeTurn
-}
-
-// FallbackActivated 认证回退模型是否服务本会话。
-// Python: base.py:160-163 fallback_activated
-func (h *SerializedTurnHarness) FallbackActivated() bool { return h.fallbackActivated }
-
-// ──────────────────────────── 结构体：Emit 选项 ────────────────────────────
-
 // EmitOptions Emit 的可选关联字段。
 // Python: base.py:673-694 _emit 的关键字参数
 type EmitOptions struct {
@@ -463,455 +310,6 @@ func (h *SerializedTurnHarness) Emit(ctx context.Context,
 		return err
 	}
 	return buffer.Put(ctx, event)
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// emitProviderSession 解析信封的 provider 会话标识。
-// Python: base.py:710 `provider_session_id or self._session_id`
-//
-// Python 的 or 是真值判断：空串也 fallback。Go 若只用 nil 判断，
-// 传入指向空串的指针不会 fallback，与上游不一致。
-func emitProviderSession(override string, sessionID *string) string {
-	if override != "" {
-		return override
-	}
-	if sessionID != nil {
-		return *sessionID
-	}
-	return ""
-}
-
-// transition 相位变更并发射 StateChangedEvent；同相位不发射。
-// Python: base.py:666-671 _transition
-//
-// ⚠️ 不持 commandLock：emit 可能阻塞在满缓冲上，持锁会与监督协程死锁
-// （spec Q10 / 偏差 D4 的通用原则）。
-func (h *SerializedTurnHarness) transition(
-	ctx context.Context, newState harnessprotocol.HarnessState) error {
-	oldState := h.State()
-	if oldState == newState {
-		return nil
-	}
-	stored := newState
-	h.state.Store(&stored)
-	payload, err := harnessprotocol.NewStateChangedEvent(oldState, newState)
-	if err != nil {
-		return err
-	}
-	return h.Emit(ctx, payload, EmitOptions{})
-}
-
-// validateContext 基础校验后交给 hooks 追加。
-// Python: base.py:191-196 _validate_context
-func (h *SerializedTurnHarness) validateContext(
-	ctx context.Context, harnessContext harnessprotocol.HarnessContext) error {
-	// 基础校验（Python 超类实现：card.validate_host）
-	if err := h.card.ValidateHost(harnessContext.ProtocolVersion, harnessContext.HostCapabilities); err != nil {
-		return err
-	}
-	// provider 追加（Python 的子类覆盖后调 super() 再追加）
-	return h.hooks.ValidateContext(ctx, harnessContext)
-}
-
-// ──────────────────────────── 导出函数：生命周期 ────────────────────────────
-
-// Start 校验宿主、开启 provider 会话并稳定在 IDLE。
-// Python: base.py:271-298 start
-//
-// 13 项状态重置的顺序不可调（对齐 base.py:278-291）。
-func (h *SerializedTurnHarness) Start(
-	ctx context.Context, harnessContext harnessprotocol.HarnessContext) error {
-	h.lifecycleLock.Lock()
-	defer h.lifecycleLock.Unlock()
-
-	// 步骤 1：周期已开始则报错（base.py:275-276）
-	if h.cycleStarted {
-		return &harnessprotocol.HarnessStateError{Msg: h.card.Name + " harness is already started"}
-	}
-	// 步骤 2：校验宿主（base.py:277）
-	if err := h.validateContext(ctx, harnessContext); err != nil {
-		return err
-	}
-	// 步骤 3：重置 13 项状态（base.py:278-291）
-	h.harnessContext = &harnessContext
-	h.eventBuffer = NewBoundedEventBuffer(h.bufferConfig.Capacity)
-	h.sequence.Store(0)
-	h.pending = nil
-	h.activeTurn = nil
-	h.supervisor = nil
-	h.stopHandle = nil
-	h.stopping = false
-	h.pendingInteractions = make(map[string]harnessprotocol.HarnessInteractionHandler)
-	h.latestCheckpoint = nil
-	h.checkpointSequence = 0
-	h.checkpointStorageRevision = nil
-	h.pendingModelSelection = nil
-	h.fallbackActivated = false
-
-	// 步骤 4：开会话，失败则回滚（base.py:292-296）
-	sessionID, err := h.hooks.OpenSession(ctx, harnessContext)
-	if err != nil {
-		h.rollbackStart(ctx)
-		return err
-	}
-	h.sessionID = sessionID
-	// 步骤 5：标记周期已开始并转 IDLE（base.py:297-298）
-	h.cycleStarted = true
-	return h.transition(ctx, harnessprotocol.HarnessStateIdle)
-}
-
-// Stop 停止 provider、终止已接受轮次并关闭事件流。
-// Python: base.py:309-325 stop
-//
-// ⚠️ 上游的 `if supervisor is not asyncio.current_task()` 判断在 Go 侧省略
-// （spec Q12 核查：_do_stop 只有 stop() 一个调用点，supervisor 内部只读
-// _stopping 标志、从不调 stop，该判断是防御性冗余代码）。
-func (h *SerializedTurnHarness) Stop(ctx context.Context) error {
-	h.lifecycleLock.Lock()
-	if !h.cycleStarted {
-		h.lifecycleLock.Unlock()
-		return nil
-	}
-	if h.stopHandle != nil {
-		// 已有 teardown 在跑：多方等待同一完成信号（spec Q13，对应 shield）
-		handle := h.stopHandle
-		h.lifecycleLock.Unlock()
-		<-handle.done
-		return nil
-	}
-	// 首次 stop：置停止标记并中止活跃轮次（base.py:316-321）
-	h.commandLock.Lock()
-	h.stopping = true
-	active := h.activeTurn
-	h.commandLock.Unlock()
-	if active != nil {
-		active.requestStop() // 原子置 abort+stop（偏差 D7）
-	}
-	handle := &supervisorHandle{done: make(chan struct{})}
-	h.stopHandle = handle
-	h.lifecycleLock.Unlock()
-
-	go func() {
-		defer close(handle.done)
-		h.doStop(ctx)
-	}()
-	<-handle.done
-	return nil
-}
-
-// ──────────────────────────── 导出函数：命令 ────────────────────────────
-
-// Send 接受一个输入：转向活跃轮次或排队一个串行轮次。
-// Python: base.py:375-423 send
-func (h *SerializedTurnHarness) Send(ctx context.Context,
-	content harnessprotocol.HarnessInput, mode harnessprotocol.DeliveryMode) (harnessprotocol.SendReceipt, error) {
-	// STEER 分支（base.py:383-399）
-	if mode == harnessprotocol.DeliveryModeSteer {
-		return h.sendSteer(ctx, content)
-	}
-	// 排队分支（base.py:401-423）
-	return h.sendQueued(ctx, content, mode)
-}
-
-// Abort 中止活跃轮次；无轮次运行时是 no-op。
-// Python: base.py:429-442 abort
-func (h *SerializedTurnHarness) Abort(ctx context.Context, mode harnessprotocol.AbortMode) error {
-	capability := harnessprotocol.HarnessCapabilityGracefulAbort
-	if mode == harnessprotocol.AbortModeForce {
-		capability = harnessprotocol.HarnessCapabilityForceAbort
-	}
-	if !h.card.Supports(capability) {
-		return &harnessprotocol.UnsupportedHarnessCapabilityError{
-			Msg: h.card.Name + " does not support " + string(capability),
-		}
-	}
-	h.commandLock.Lock()
-	active := h.activeTurn
-	h.commandLock.Unlock()
-	if active == nil {
-		return nil
-	}
-	// 原子置标记（偏差 D7）：锁外写，避免持锁等待
-	active.requestAbort(mode)
-
-	if err := h.CancelPendingInteractions(ctx, harnessprotocol.InteractionCancelReasonTurnAborted); err != nil {
-		return err
-	}
-	return h.hooks.InterruptTurn(ctx, active, mode)
-}
-
-// Pause 基座不支持 pause/resume。
-// Python: base.py:444-445 pause
-func (h *SerializedTurnHarness) Pause(ctx context.Context) error {
-	return &harnessprotocol.UnsupportedHarnessCapabilityError{
-		Msg: h.card.Name + " does not support pause/resume",
-	}
-}
-
-// Resume 基座不支持 pause/resume。
-// Python: base.py:447-449 resume
-func (h *SerializedTurnHarness) Resume(
-	ctx context.Context, query *harnessprotocol.HarnessInput) error {
-	return &harnessprotocol.UnsupportedHarnessCapabilityError{
-		Msg: h.card.Name + " does not support pause/resume",
-	}
-}
-
-// ExportCheckpoint 返回最新快照（可能为 nil）。
-// Python: base.py:451-452 export_checkpoint
-func (h *SerializedTurnHarness) ExportCheckpoint(
-	ctx context.Context) (*harnessprotocol.HarnessCheckpoint, error) {
-	return h.latestCheckpoint, nil
-}
-
-// ListModels 探测 provider 提供的模型；已启动或未启动均可。
-// Python: base.py:458-463 list_models
-func (h *SerializedTurnHarness) ListModels(
-	ctx context.Context) ([]harnessprotocol.ModelOption, error) {
-	if !h.card.Supports(harnessprotocol.HarnessCapabilityModelDiscovery) {
-		return nil, &harnessprotocol.UnsupportedHarnessCapabilityError{
-			Msg: h.card.Name + " does not support model discovery",
-		}
-	}
-	return h.hooks.ListModels(ctx)
-}
-
-// SetModel 空闲时立即切换模型/强度，否则延后到下一轮前。
-// Python: base.py:465-481 set_model
-func (h *SerializedTurnHarness) SetModel(
-	ctx context.Context, selection harnessprotocol.ModelSelection) error {
-	if !h.card.Supports(harnessprotocol.HarnessCapabilityModelSelection) {
-		return &harnessprotocol.UnsupportedHarnessCapabilityError{
-			Msg: h.card.Name + " does not support model selection",
-		}
-	}
-	h.commandLock.Lock()
-	if err := h.requireAccepting(); err != nil {
-		h.commandLock.Unlock()
-		return err
-	}
-	merged := MergeModelSelection(h.pendingModelSelection, selection)
-	if h.activeTurn != nil || len(h.pending) > 0 {
-		h.pendingModelSelection = &merged
-		h.commandLock.Unlock()
-		return nil
-	}
-	// 没有后续轮次的切换在此折入；否则下一轮会再次应用它覆盖本次
-	// （base.py:476-478）
-	h.pendingModelSelection = nil
-	h.commandLock.Unlock()
-	// 锁外应用：ApplyModelSelection 可能阻塞（偏差 D4 原则）
-	return h.hooks.ApplyModelSelection(ctx, merged)
-}
-
-// Events 返回周期级有序观测流。
-// Python: base.py:359-363 events
-//
-// ⚠️ 接口不能返回 error，而上游此处抛 HarnessStateError。
-// 无活跃周期时返回一个立即耗尽的游标；「无周期」的信号由 Emit 的错误体现。
-func (h *SerializedTurnHarness) Events() harnessprotocol.HarnessEventCursor {
-	return h.cursorFor("", false)
-}
-
-// TurnEvents 返回单轮有限观测流。
-// Python: base.py:365-369 turn_events
-func (h *SerializedTurnHarness) TurnEvents(turnID *string) harnessprotocol.HarnessEventCursor {
-	expected := ""
-	if turnID != nil {
-		expected = *turnID
-	}
-	return h.cursorFor(expected, true)
-}
-
-// CycleStarted 返回本周期是否已开始。
-// Python: base.py:_cycle_started（只读探针，供 25.1f ExportCheckpoint 使用）
-func (h *SerializedTurnHarness) CycleStarted() bool {
-	h.lifecycleLock.Lock()
-	defer h.lifecycleLock.Unlock()
-	return h.cycleStarted
-}
-
-// LatestCheckpoint 返回最新快照（可能为 nil）。
-// Python: base.py:_latest_checkpoint（只读探针，供 25.1f ExportCheckpoint 使用）
-func (h *SerializedTurnHarness) LatestCheckpoint() *harnessprotocol.HarnessCheckpoint {
-	return h.latestCheckpoint
-}
-
-// SetLatestCheckpoint 在冷恢复装配时回填宿主提供的起始快照。
-// Python: protocol_adapter.py:204 self._latest_checkpoint = context.checkpoint
-func (h *SerializedTurnHarness) SetLatestCheckpoint(cp *harnessprotocol.HarnessCheckpoint) {
-	h.latestCheckpoint = cp
-}
-
-// PendingTurns 返回待决轮次的快照拷贝（不暴露内部切片）。
-// Python: base.py:_pending（只读探针，供 25.1f captureCheckpoint 使用）
-func (h *SerializedTurnHarness) PendingTurns() []*PendingTurn {
-	h.commandLock.Lock()
-	defer h.commandLock.Unlock()
-	out := make([]*PendingTurn, len(h.pending))
-	copy(out, h.pending)
-	return out
-}
-
-// RequireAccepting 校验当前可接收命令。
-// Python: base.py:425-427 _require_accepting（导出给 25.1f 的 Pause/Resume）
-func (h *SerializedTurnHarness) RequireAccepting() error {
-	return h.requireAccepting()
-}
-
-// EnqueueRestoredTurn 把冷恢复还原的轮次追加到待决队列。
-// Python: protocol_adapter.py:355 self._pending.extend([...])
-func (h *SerializedTurnHarness) EnqueueRestoredTurn(turn *PendingTurn) {
-	h.commandLock.Lock()
-	defer h.commandLock.Unlock()
-	h.pending = append(h.pending, turn)
-}
-
-// StartSupervisorForRestore 冷恢复装入待决轮次后启动监督协程。
-// Python: protocol_adapter.py:356 asyncio.create_task(self._supervise_turns(),
-//
-//	name="native_protocol_cold_resume")
-func (h *SerializedTurnHarness) StartSupervisorForRestore(ctx context.Context) error {
-	h.commandLock.Lock()
-	var handle *supervisorHandle
-	if h.supervisor == nil {
-		handle = &supervisorHandle{done: make(chan struct{})}
-		h.supervisor = handle
-	}
-	h.commandLock.Unlock()
-	if handle != nil {
-		go h.superviseTurns(context.WithoutCancel(ctx), handle)
-	}
-	return nil
-}
-
-// Transition 从 provider 侧驱动协议层相位转换。
-// Python: protocol_adapter.py:266/269/279/283 的 self._transition(...)
-func (h *SerializedTurnHarness) Transition(ctx context.Context, newState harnessprotocol.HarnessState) error {
-	return h.transition(ctx, newState)
-}
-
-// MarkCycleStartedForTest 仅供测试：标记周期已开始，使 RequireAccepting 通过。
-// 生产路径由 Start 设置，本方法不改任何方法体。
-func (h *SerializedTurnHarness) MarkCycleStartedForTest() {
-	h.lifecycleLock.Lock()
-	defer h.lifecycleLock.Unlock()
-	h.cycleStarted = true
-	idle := harnessprotocol.HarnessStateIdle
-	h.state.Store(&idle)
-}
-
-// SupervisorHandleForTest 返回当前监督协程句柄的 done channel（nil 表示无）。
-// 仅供测试断言 supervisor 是否退出，生产不改此字段。
-func (h *SerializedTurnHarness) SupervisorHandleForTest() <-chan struct{} {
-	h.commandLock.Lock()
-	defer h.commandLock.Unlock()
-	if h.supervisor == nil {
-		return nil
-	}
-	return h.supervisor.done
-}
-
-// ──────────────────────────── 非导出函数：Send 分支 ────────────────────────────
-
-// sendSteer STEER 分支：直接把内容注入活跃轮次。
-// Python: base.py:383-399
-func (h *SerializedTurnHarness) sendSteer(
-	ctx context.Context, content harnessprotocol.HarnessInput) (harnessprotocol.SendReceipt, error) {
-	if !h.card.Supports(harnessprotocol.HarnessCapabilitySteer) {
-		return harnessprotocol.SendReceipt{}, &harnessprotocol.UnsupportedHarnessCapabilityError{
-			Msg: h.card.Name + " does not support steering",
-		}
-	}
-	h.commandLock.Lock()
-	if err := h.requireAccepting(); err != nil {
-		h.commandLock.Unlock()
-		return harnessprotocol.SendReceipt{}, err
-	}
-	active := h.activeTurn
-	state := h.State()
-	h.commandLock.Unlock()
-	if active == nil || state != harnessprotocol.HarnessStateRunning {
-		return harnessprotocol.SendReceipt{}, &harnessprotocol.HarnessStateError{
-			Msg: "there is no active turn to steer",
-		}
-	}
-	// message_id 在钩子运行前铸造：provider 标记出站消息需要的就是回执要报的那个
-	// id（base.py:391-393）
-	messageID := "message-" + newID()
-	if err := h.hooks.Steer(ctx, active, content, messageID); err != nil {
-		return harnessprotocol.SendReceipt{}, err
-	}
-	return harnessprotocol.SendReceipt{
-		MessageID:    messageID,
-		TurnID:       active.TurnID,
-		AcceptedMode: harnessprotocol.DeliveryModeSteer,
-	}, nil
-}
-
-// sendQueued 排队分支：入队并确保监督协程在跑。
-// Python: base.py:401-423
-func (h *SerializedTurnHarness) sendQueued(ctx context.Context,
-	content harnessprotocol.HarnessInput, mode harnessprotocol.DeliveryMode) (harnessprotocol.SendReceipt, error) {
-	h.commandLock.Lock()
-	if err := h.requireAccepting(); err != nil {
-		h.commandLock.Unlock()
-		return harnessprotocol.SendReceipt{}, err
-	}
-	// AUTO 在有前序轮次时降级 FOLLOW_UP（base.py:403-404）
-	hasEarlierTurn := h.activeTurn != nil || len(h.pending) > 0
-	acceptedMode := mode
-	if mode == harnessprotocol.DeliveryModeAuto && hasEarlierTurn {
-		acceptedMode = harnessprotocol.DeliveryModeFollowUp
-	}
-	pendingTurn := &PendingTurn{
-		Content:      content,
-		MessageID:    "message-" + newID(),
-		TurnID:       "turn-" + newID(),
-		AcceptedMode: acceptedMode,
-	}
-	h.pending = append(h.pending, pendingTurn)
-	var handle *supervisorHandle
-	if h.supervisor == nil {
-		handle = &supervisorHandle{done: make(chan struct{})}
-		h.supervisor = handle
-	}
-	h.commandLock.Unlock()
-
-	if handle != nil {
-		// 监督协程必须脱离调用方 ctx 的取消（调用方 Send 返回后 ctx 可能被取消）
-		go h.superviseTurns(context.WithoutCancel(ctx), handle)
-	}
-	return harnessprotocol.SendReceipt{
-		MessageID:    pendingTurn.MessageID,
-		TurnID:       pendingTurn.TurnID,
-		AcceptedMode: pendingTurn.AcceptedMode,
-	}, nil
-}
-
-// requireAccepting 校验可以接受命令。
-// Python: base.py:425-427 _require_accepting
-func (h *SerializedTurnHarness) requireAccepting() error {
-	if !h.cycleStarted || h.stopping || h.State() == harnessprotocol.HarnessStateTerminated {
-		return &harnessprotocol.HarnessStateError{
-			Msg: "cannot send to a stopped " + h.card.Name + " harness",
-		}
-	}
-	return nil
-}
-
-// cursorFor 取观测游标；无活跃缓冲时返回立即耗尽的游标。
-func (h *SerializedTurnHarness) cursorFor(turnID string, perTurn bool) harnessprotocol.HarnessEventCursor {
-	buffer := h.eventBuffer
-	if buffer == nil {
-		return &emptyCursor{}
-	}
-	cursor, err := buffer.Cursor(turnID, perTurn)
-	if err != nil {
-		return &emptyCursor{}
-	}
-	return cursor
 }
 
 // emptyCursor 立即耗尽的空游标（无活跃周期时 Events/TurnEvents 的返回值）。
@@ -1460,7 +858,116 @@ func (h *SerializedTurnHarness) RestoredCheckpointData(
 	return checkpoint.Data, nil
 }
 
-// ──────────────────────────── 导出函数：包级辅助 ────────────────────────────
+// InterruptedResultOptions InterruptedResult 的可选参数。
+// Python: base.py:855-863 的 keyword 参数
+type InterruptedResultOptions struct {
+	// ProviderName provider 名（必填）
+	ProviderName string
+	// Timing 轮次的时钟锚点（必填）
+	Timing TurnTiming
+	// Messages 轮次内的消息
+	Messages []harnessprotocol.TurnMessage
+	// FinalOutput 最终输出
+	FinalOutput harnessprotocol.JsonValue
+	// Usage 用量
+	Usage *harnessprotocol.TurnUsage
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 本包的日志组件。
+const logComponent = logger.ComponentAgentCore
+
+// 认证回退的协议常量。
+// Python: harness_protocol 的 AUTH_FALLBACK_REQUEST_TYPE / AUTH_FALLBACK_EVENT_TYPE
+const (
+	// AuthFallbackRequestType 认证回退的宿主批准请求类型
+	AuthFallbackRequestType = "auth_fallback"
+	// AuthFallbackEventType 认证回退的声明事件类型
+	AuthFallbackEventType = "auth_fallback"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewSerializedTurnHarness 构造一个处于 TERMINATED 态的基座。
+// Python: base.py:128-154 SerializedTurnHarness.__init__
+func NewSerializedTurnHarness(opts HarnessOptions) *SerializedTurnHarness {
+	capacity := opts.EventBufferCapacity
+	if capacity <= 0 {
+		capacity = 1024 // base.py:128 event_buffer_capacity 默认值
+	}
+	bufferConfig, err := harnessprotocol.NewEventBufferConfig(
+		capacity, harnessprotocol.EventOverflowPolicyBlock)
+	if err != nil {
+		// 容量非法属编程错误；退化为上游默认值并保持可用
+		bufferConfig = harnessprotocol.EventBufferConfig{
+			Capacity: 1024,
+			Overflow: harnessprotocol.EventOverflowPolicyBlock,
+		}
+	}
+	harness := &SerializedTurnHarness{
+		card:                opts.Card,
+		hooks:               opts.Hooks,
+		bufferConfig:        bufferConfig,
+		pendingInteractions: make(map[string]harnessprotocol.HarnessInteractionHandler),
+	}
+	initial := harnessprotocol.HarnessStateTerminated // base.py:133
+	harness.state.Store(&initial)
+	return harness
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// currentFlags 返回本轮的当前标记快照（nil 视为全 false）。
+func (t *PendingTurn) currentFlags() turnFlags {
+	if flags := t.flags.Load(); flags != nil {
+		return *flags
+	}
+	return turnFlags{}
+}
+
+// requestAbort 原子地置中断标记（Abort 用，锁外调用）。
+func (t *PendingTurn) requestAbort(mode harnessprotocol.AbortMode) {
+	current := t.currentFlags()
+	current.abortRequested = true
+	current.abortMode = &mode
+	t.flags.Store(&current)
+}
+
+// requestStop 原子地置 stop 标记（同时置 abort，对应 base.py:320-321）。
+func (t *PendingTurn) requestStop() {
+	current := t.currentFlags()
+	current.abortRequested = true
+	current.stopRequested = true
+	t.flags.Store(&current)
+}
+
+// abortRequested 读中断标记（provider 的 ExecuteTurn 用，无锁）。
+func (t *PendingTurn) AbortRequested() bool { return t.currentFlags().abortRequested }
+
+// stopRequested 读 stop 标记（无锁）。
+func (t *PendingTurn) StopRequested() bool { return t.currentFlags().stopRequested }
+
+// NewTurnTiming 捕获当前时刻作为轮次起点。
+// Python: base.py:105-106 的 field(default_factory=time.time/monotonic)
+func NewTurnTiming() TurnTiming {
+	return TurnTiming{
+		StartedAt:        unixSeconds(),
+		StartedMonotonic: time.Now(),
+	}
+}
+
+// CompletedAt 返回墙钟完成时刻（Unix 秒）。
+// Python: base.py:108-111 TurnTiming.completed_at
+func (t TurnTiming) CompletedAt() float64 { return unixSeconds() }
+
+// DurationMs 返回非负的单调时钟耗时（毫秒）。
+// Python: base.py:113-115 TurnTiming.duration_ms
+func (t TurnTiming) DurationMs() int {
+	elapsed := time.Since(t.StartedMonotonic).Milliseconds()
+	if elapsed < 0 {
+		return 0
+	}
+	return int(elapsed)
+}
 
 // BuildQueuedStopResult 返回已接受但在执行前被停止的轮次的终态结果。
 // Python: base.py:839-852 build_queued_stop_result
@@ -1485,21 +992,6 @@ func BuildQueuedStopResult(providerName string) harnessprotocol.TurnResult {
 		return harnessprotocol.TurnResult{Status: harnessprotocol.TurnStatusInterrupted}
 	}
 	return result
-}
-
-// InterruptedResultOptions InterruptedResult 的可选参数。
-// Python: base.py:855-863 的 keyword 参数
-type InterruptedResultOptions struct {
-	// ProviderName provider 名（必填）
-	ProviderName string
-	// Timing 轮次的时钟锚点（必填）
-	Timing TurnTiming
-	// Messages 轮次内的消息
-	Messages []harnessprotocol.TurnMessage
-	// FinalOutput 最终输出
-	FinalOutput harnessprotocol.JsonValue
-	// Usage 用量
-	Usage *harnessprotocol.TurnUsage
 }
 
 // InterruptedResult 构造与轮次被停止方式匹配的 INTERRUPTED 结果。
@@ -1555,7 +1047,504 @@ func MergeModelSelection(current *harnessprotocol.ModelSelection,
 	return merged
 }
 
-// ──────────────────────────── 非导出函数：协议助手 ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// unixSeconds 当前 Unix 秒（浮点，与 Python time.time() 一致）。
+func unixSeconds() float64 {
+	return float64(time.Now().UnixNano()) / 1e9
+}
+
+// ──────────────────────────── 导出函数：只读面 ────────────────────────────
+
+// Card 返回静态实现身份与已声明能力。
+// Python: base.py:126 类属性 card
+func (h *SerializedTurnHarness) Card() harnessprotocol.HarnessCard { return h.card }
+
+// State 返回当前高层生命周期相位。
+// Python: base.py:165-167 state（property）
+func (h *SerializedTurnHarness) State() harnessprotocol.HarnessState {
+	if current := h.state.Load(); current != nil {
+		return *current
+	}
+	return harnessprotocol.HarnessStateTerminated
+}
+
+// ProviderSessionID 返回 provider 原生会话标识（尚不可用时为 nil）。
+// Python: base.py:169-171 provider_session_id
+func (h *SerializedTurnHarness) ProviderSessionID() *string { return h.sessionID }
+
+// EventBufferConfig 返回观测使用的有界背压策略。
+// Python: base.py:173-175 event_buffer_config
+func (h *SerializedTurnHarness) EventBufferConfig() harnessprotocol.EventBufferConfig {
+	return h.bufferConfig
+}
+
+// Context 返回活跃周期的上下文；周期之间为 nil。
+// Python: base.py:177-180 context
+func (h *SerializedTurnHarness) Context() *harnessprotocol.HarnessContext {
+	return h.harnessContext
+}
+
+// ActiveTurn 返回正在执行的轮次（若有）。
+// Python: base.py:182-185 active_turn
+//
+// activeTurn 的写路径均在 commandLock 内（监督协程 / Stop），读取也须加锁，
+// 否则与监督协程的并发写入构成 data race。
+func (h *SerializedTurnHarness) ActiveTurn() *PendingTurn {
+	h.commandLock.Lock()
+	defer h.commandLock.Unlock()
+	return h.activeTurn
+}
+
+// FallbackActivated 认证回退模型是否服务本会话。
+// Python: base.py:160-163 fallback_activated
+func (h *SerializedTurnHarness) FallbackActivated() bool { return h.fallbackActivated }
+
+// emitProviderSession 解析信封的 provider 会话标识。
+// Python: base.py:710 `provider_session_id or self._session_id`
+//
+// Python 的 or 是真值判断：空串也 fallback。Go 若只用 nil 判断，
+// 传入指向空串的指针不会 fallback，与上游不一致。
+func emitProviderSession(override string, sessionID *string) string {
+	if override != "" {
+		return override
+	}
+	if sessionID != nil {
+		return *sessionID
+	}
+	return ""
+}
+
+// transition 相位变更并发射 StateChangedEvent；同相位不发射。
+// Python: base.py:666-671 _transition
+//
+// ⚠️ 不持 commandLock：emit 可能阻塞在满缓冲上，持锁会与监督协程死锁
+// （spec Q10 / 偏差 D4 的通用原则）。
+func (h *SerializedTurnHarness) transition(
+	ctx context.Context, newState harnessprotocol.HarnessState) error {
+	oldState := h.State()
+	if oldState == newState {
+		return nil
+	}
+	stored := newState
+	h.state.Store(&stored)
+	payload, err := harnessprotocol.NewStateChangedEvent(oldState, newState)
+	if err != nil {
+		return err
+	}
+	return h.Emit(ctx, payload, EmitOptions{})
+}
+
+// validateContext 基础校验后交给 hooks 追加。
+// Python: base.py:191-196 _validate_context
+func (h *SerializedTurnHarness) validateContext(
+	ctx context.Context, harnessContext harnessprotocol.HarnessContext) error {
+	// 基础校验（Python 超类实现：card.validate_host）
+	if err := h.card.ValidateHost(harnessContext.ProtocolVersion, harnessContext.HostCapabilities); err != nil {
+		return err
+	}
+	// provider 追加（Python 的子类覆盖后调 super() 再追加）
+	return h.hooks.ValidateContext(ctx, harnessContext)
+}
+
+// ──────────────────────────── 导出函数：生命周期 ────────────────────────────
+
+// Start 校验宿主、开启 provider 会话并稳定在 IDLE。
+// Python: base.py:271-298 start
+//
+// 13 项状态重置的顺序不可调（对齐 base.py:278-291）。
+func (h *SerializedTurnHarness) Start(
+	ctx context.Context, harnessContext harnessprotocol.HarnessContext) error {
+	h.lifecycleLock.Lock()
+	defer h.lifecycleLock.Unlock()
+
+	// 步骤 1：周期已开始则报错（base.py:275-276）
+	if h.cycleStarted {
+		return &harnessprotocol.HarnessStateError{Msg: h.card.Name + " harness is already started"}
+	}
+	// 步骤 2：校验宿主（base.py:277）
+	if err := h.validateContext(ctx, harnessContext); err != nil {
+		return err
+	}
+	// 步骤 3：重置 13 项状态（base.py:278-291）
+	h.harnessContext = &harnessContext
+	h.eventBuffer = NewBoundedEventBuffer(h.bufferConfig.Capacity)
+	h.sequence.Store(0)
+	h.pending = nil
+	h.activeTurn = nil
+	h.supervisor = nil
+	h.stopHandle = nil
+	h.stopping = false
+	h.pendingInteractions = make(map[string]harnessprotocol.HarnessInteractionHandler)
+	h.latestCheckpoint = nil
+	h.checkpointSequence = 0
+	h.checkpointStorageRevision = nil
+	h.pendingModelSelection = nil
+	h.fallbackActivated = false
+
+	// 步骤 4：开会话，失败则回滚（base.py:292-296）
+	sessionID, err := h.hooks.OpenSession(ctx, harnessContext)
+	if err != nil {
+		h.rollbackStart(ctx)
+		return err
+	}
+	h.sessionID = sessionID
+	// 步骤 5：标记周期已开始并转 IDLE（base.py:297-298）
+	h.cycleStarted = true
+	return h.transition(ctx, harnessprotocol.HarnessStateIdle)
+}
+
+// Stop 停止 provider、终止已接受轮次并关闭事件流。
+// Python: base.py:309-325 stop
+//
+// ⚠️ 上游的 `if supervisor is not asyncio.current_task()` 判断在 Go 侧省略
+// （spec Q12 核查：_do_stop 只有 stop() 一个调用点，supervisor 内部只读
+// _stopping 标志、从不调 stop，该判断是防御性冗余代码）。
+func (h *SerializedTurnHarness) Stop(ctx context.Context) error {
+	h.lifecycleLock.Lock()
+	if !h.cycleStarted {
+		h.lifecycleLock.Unlock()
+		return nil
+	}
+	if h.stopHandle != nil {
+		// 已有 teardown 在跑：多方等待同一完成信号（spec Q13，对应 shield）
+		handle := h.stopHandle
+		h.lifecycleLock.Unlock()
+		<-handle.done
+		return nil
+	}
+	// 首次 stop：置停止标记并中止活跃轮次（base.py:316-321）
+	h.commandLock.Lock()
+	h.stopping = true
+	active := h.activeTurn
+	h.commandLock.Unlock()
+	if active != nil {
+		active.requestStop() // 原子置 abort+stop（偏差 D7）
+	}
+	handle := &supervisorHandle{done: make(chan struct{})}
+	h.stopHandle = handle
+	h.lifecycleLock.Unlock()
+
+	go func() {
+		defer close(handle.done)
+		h.doStop(ctx)
+	}()
+	<-handle.done
+	return nil
+}
+
+// ──────────────────────────── 导出函数：命令 ────────────────────────────
+
+// Send 接受一个输入：转向活跃轮次或排队一个串行轮次。
+// Python: base.py:375-423 send
+func (h *SerializedTurnHarness) Send(ctx context.Context,
+	content harnessprotocol.HarnessInput, mode harnessprotocol.DeliveryMode) (harnessprotocol.SendReceipt, error) {
+	// STEER 分支（base.py:383-399）
+	if mode == harnessprotocol.DeliveryModeSteer {
+		return h.sendSteer(ctx, content)
+	}
+	// 排队分支（base.py:401-423）
+	return h.sendQueued(ctx, content, mode)
+}
+
+// Abort 中止活跃轮次；无轮次运行时是 no-op。
+// Python: base.py:429-442 abort
+func (h *SerializedTurnHarness) Abort(ctx context.Context, mode harnessprotocol.AbortMode) error {
+	capability := harnessprotocol.HarnessCapabilityGracefulAbort
+	if mode == harnessprotocol.AbortModeForce {
+		capability = harnessprotocol.HarnessCapabilityForceAbort
+	}
+	if !h.card.Supports(capability) {
+		return &harnessprotocol.UnsupportedHarnessCapabilityError{
+			Msg: h.card.Name + " does not support " + string(capability),
+		}
+	}
+	h.commandLock.Lock()
+	active := h.activeTurn
+	h.commandLock.Unlock()
+	if active == nil {
+		return nil
+	}
+	// 原子置标记（偏差 D7）：锁外写，避免持锁等待
+	active.requestAbort(mode)
+
+	if err := h.CancelPendingInteractions(ctx, harnessprotocol.InteractionCancelReasonTurnAborted); err != nil {
+		return err
+	}
+	return h.hooks.InterruptTurn(ctx, active, mode)
+}
+
+// Pause 基座不支持 pause/resume。
+// Python: base.py:444-445 pause
+func (h *SerializedTurnHarness) Pause(ctx context.Context) error {
+	return &harnessprotocol.UnsupportedHarnessCapabilityError{
+		Msg: h.card.Name + " does not support pause/resume",
+	}
+}
+
+// Resume 基座不支持 pause/resume。
+// Python: base.py:447-449 resume
+func (h *SerializedTurnHarness) Resume(
+	ctx context.Context, query *harnessprotocol.HarnessInput) error {
+	return &harnessprotocol.UnsupportedHarnessCapabilityError{
+		Msg: h.card.Name + " does not support pause/resume",
+	}
+}
+
+// ExportCheckpoint 返回最新快照（可能为 nil）。
+// Python: base.py:451-452 export_checkpoint
+func (h *SerializedTurnHarness) ExportCheckpoint(
+	ctx context.Context) (*harnessprotocol.HarnessCheckpoint, error) {
+	return h.latestCheckpoint, nil
+}
+
+// ListModels 探测 provider 提供的模型；已启动或未启动均可。
+// Python: base.py:458-463 list_models
+func (h *SerializedTurnHarness) ListModels(
+	ctx context.Context) ([]harnessprotocol.ModelOption, error) {
+	if !h.card.Supports(harnessprotocol.HarnessCapabilityModelDiscovery) {
+		return nil, &harnessprotocol.UnsupportedHarnessCapabilityError{
+			Msg: h.card.Name + " does not support model discovery",
+		}
+	}
+	return h.hooks.ListModels(ctx)
+}
+
+// SetModel 空闲时立即切换模型/强度，否则延后到下一轮前。
+// Python: base.py:465-481 set_model
+func (h *SerializedTurnHarness) SetModel(
+	ctx context.Context, selection harnessprotocol.ModelSelection) error {
+	if !h.card.Supports(harnessprotocol.HarnessCapabilityModelSelection) {
+		return &harnessprotocol.UnsupportedHarnessCapabilityError{
+			Msg: h.card.Name + " does not support model selection",
+		}
+	}
+	h.commandLock.Lock()
+	if err := h.requireAccepting(); err != nil {
+		h.commandLock.Unlock()
+		return err
+	}
+	merged := MergeModelSelection(h.pendingModelSelection, selection)
+	if h.activeTurn != nil || len(h.pending) > 0 {
+		h.pendingModelSelection = &merged
+		h.commandLock.Unlock()
+		return nil
+	}
+	// 没有后续轮次的切换在此折入；否则下一轮会再次应用它覆盖本次
+	// （base.py:476-478）
+	h.pendingModelSelection = nil
+	h.commandLock.Unlock()
+	// 锁外应用：ApplyModelSelection 可能阻塞（偏差 D4 原则）
+	return h.hooks.ApplyModelSelection(ctx, merged)
+}
+
+// Events 返回周期级有序观测流。
+// Python: base.py:359-363 events
+//
+// ⚠️ 接口不能返回 error，而上游此处抛 HarnessStateError。
+// 无活跃周期时返回一个立即耗尽的游标；「无周期」的信号由 Emit 的错误体现。
+func (h *SerializedTurnHarness) Events() harnessprotocol.HarnessEventCursor {
+	return h.cursorFor("", false)
+}
+
+// TurnEvents 返回单轮有限观测流。
+// Python: base.py:365-369 turn_events
+func (h *SerializedTurnHarness) TurnEvents(turnID *string) harnessprotocol.HarnessEventCursor {
+	expected := ""
+	if turnID != nil {
+		expected = *turnID
+	}
+	return h.cursorFor(expected, true)
+}
+
+// CycleStarted 返回本周期是否已开始。
+// Python: base.py:_cycle_started（只读探针，供 25.1f ExportCheckpoint 使用）
+func (h *SerializedTurnHarness) CycleStarted() bool {
+	h.lifecycleLock.Lock()
+	defer h.lifecycleLock.Unlock()
+	return h.cycleStarted
+}
+
+// LatestCheckpoint 返回最新快照（可能为 nil）。
+// Python: base.py:_latest_checkpoint（只读探针，供 25.1f ExportCheckpoint 使用）
+func (h *SerializedTurnHarness) LatestCheckpoint() *harnessprotocol.HarnessCheckpoint {
+	return h.latestCheckpoint
+}
+
+// SetLatestCheckpoint 在冷恢复装配时回填宿主提供的起始快照。
+// Python: protocol_adapter.py:204 self._latest_checkpoint = context.checkpoint
+func (h *SerializedTurnHarness) SetLatestCheckpoint(cp *harnessprotocol.HarnessCheckpoint) {
+	h.latestCheckpoint = cp
+}
+
+// PendingTurns 返回待决轮次的快照拷贝（不暴露内部切片）。
+// Python: base.py:_pending（只读探针，供 25.1f captureCheckpoint 使用）
+func (h *SerializedTurnHarness) PendingTurns() []*PendingTurn {
+	h.commandLock.Lock()
+	defer h.commandLock.Unlock()
+	out := make([]*PendingTurn, len(h.pending))
+	copy(out, h.pending)
+	return out
+}
+
+// RequireAccepting 校验当前可接收命令。
+// Python: base.py:425-427 _require_accepting（导出给 25.1f 的 Pause/Resume）
+func (h *SerializedTurnHarness) RequireAccepting() error {
+	return h.requireAccepting()
+}
+
+// EnqueueRestoredTurn 把冷恢复还原的轮次追加到待决队列。
+// Python: protocol_adapter.py:355 self._pending.extend([...])
+func (h *SerializedTurnHarness) EnqueueRestoredTurn(turn *PendingTurn) {
+	h.commandLock.Lock()
+	defer h.commandLock.Unlock()
+	h.pending = append(h.pending, turn)
+}
+
+// StartSupervisorForRestore 冷恢复装入待决轮次后启动监督协程。
+// Python: protocol_adapter.py:356 asyncio.create_task(self._supervise_turns(),
+//
+//	name="native_protocol_cold_resume")
+func (h *SerializedTurnHarness) StartSupervisorForRestore(ctx context.Context) error {
+	h.commandLock.Lock()
+	var handle *supervisorHandle
+	if h.supervisor == nil {
+		handle = &supervisorHandle{done: make(chan struct{})}
+		h.supervisor = handle
+	}
+	h.commandLock.Unlock()
+	if handle != nil {
+		go h.superviseTurns(context.WithoutCancel(ctx), handle)
+	}
+	return nil
+}
+
+// Transition 从 provider 侧驱动协议层相位转换。
+// Python: protocol_adapter.py:266/269/279/283 的 self._transition(...)
+func (h *SerializedTurnHarness) Transition(ctx context.Context, newState harnessprotocol.HarnessState) error {
+	return h.transition(ctx, newState)
+}
+
+// MarkCycleStartedForTest 仅供测试：标记周期已开始，使 RequireAccepting 通过。
+// 生产路径由 Start 设置，本方法不改任何方法体。
+func (h *SerializedTurnHarness) MarkCycleStartedForTest() {
+	h.lifecycleLock.Lock()
+	defer h.lifecycleLock.Unlock()
+	h.cycleStarted = true
+	idle := harnessprotocol.HarnessStateIdle
+	h.state.Store(&idle)
+}
+
+// SupervisorHandleForTest 返回当前监督协程句柄的 done channel（nil 表示无）。
+// 仅供测试断言 supervisor 是否退出，生产不改此字段。
+func (h *SerializedTurnHarness) SupervisorHandleForTest() <-chan struct{} {
+	h.commandLock.Lock()
+	defer h.commandLock.Unlock()
+	if h.supervisor == nil {
+		return nil
+	}
+	return h.supervisor.done
+}
+
+// ──────────────────────────── 非导出函数：Send 分支 ────────────────────────────
+
+// sendSteer STEER 分支：直接把内容注入活跃轮次。
+// Python: base.py:383-399
+func (h *SerializedTurnHarness) sendSteer(
+	ctx context.Context, content harnessprotocol.HarnessInput) (harnessprotocol.SendReceipt, error) {
+	if !h.card.Supports(harnessprotocol.HarnessCapabilitySteer) {
+		return harnessprotocol.SendReceipt{}, &harnessprotocol.UnsupportedHarnessCapabilityError{
+			Msg: h.card.Name + " does not support steering",
+		}
+	}
+	h.commandLock.Lock()
+	if err := h.requireAccepting(); err != nil {
+		h.commandLock.Unlock()
+		return harnessprotocol.SendReceipt{}, err
+	}
+	active := h.activeTurn
+	state := h.State()
+	h.commandLock.Unlock()
+	if active == nil || state != harnessprotocol.HarnessStateRunning {
+		return harnessprotocol.SendReceipt{}, &harnessprotocol.HarnessStateError{
+			Msg: "there is no active turn to steer",
+		}
+	}
+	// message_id 在钩子运行前铸造：provider 标记出站消息需要的就是回执要报的那个
+	// id（base.py:391-393）
+	messageID := "message-" + newID()
+	if err := h.hooks.Steer(ctx, active, content, messageID); err != nil {
+		return harnessprotocol.SendReceipt{}, err
+	}
+	return harnessprotocol.SendReceipt{
+		MessageID:    messageID,
+		TurnID:       active.TurnID,
+		AcceptedMode: harnessprotocol.DeliveryModeSteer,
+	}, nil
+}
+
+// sendQueued 排队分支：入队并确保监督协程在跑。
+// Python: base.py:401-423
+func (h *SerializedTurnHarness) sendQueued(ctx context.Context,
+	content harnessprotocol.HarnessInput, mode harnessprotocol.DeliveryMode) (harnessprotocol.SendReceipt, error) {
+	h.commandLock.Lock()
+	if err := h.requireAccepting(); err != nil {
+		h.commandLock.Unlock()
+		return harnessprotocol.SendReceipt{}, err
+	}
+	// AUTO 在有前序轮次时降级 FOLLOW_UP（base.py:403-404）
+	hasEarlierTurn := h.activeTurn != nil || len(h.pending) > 0
+	acceptedMode := mode
+	if mode == harnessprotocol.DeliveryModeAuto && hasEarlierTurn {
+		acceptedMode = harnessprotocol.DeliveryModeFollowUp
+	}
+	pendingTurn := &PendingTurn{
+		Content:      content,
+		MessageID:    "message-" + newID(),
+		TurnID:       "turn-" + newID(),
+		AcceptedMode: acceptedMode,
+	}
+	h.pending = append(h.pending, pendingTurn)
+	var handle *supervisorHandle
+	if h.supervisor == nil {
+		handle = &supervisorHandle{done: make(chan struct{})}
+		h.supervisor = handle
+	}
+	h.commandLock.Unlock()
+
+	if handle != nil {
+		// 监督协程必须脱离调用方 ctx 的取消（调用方 Send 返回后 ctx 可能被取消）
+		go h.superviseTurns(context.WithoutCancel(ctx), handle)
+	}
+	return harnessprotocol.SendReceipt{
+		MessageID:    pendingTurn.MessageID,
+		TurnID:       pendingTurn.TurnID,
+		AcceptedMode: pendingTurn.AcceptedMode,
+	}, nil
+}
+
+// requireAccepting 校验可以接受命令。
+// Python: base.py:425-427 _require_accepting
+func (h *SerializedTurnHarness) requireAccepting() error {
+	if !h.cycleStarted || h.stopping || h.State() == harnessprotocol.HarnessStateTerminated {
+		return &harnessprotocol.HarnessStateError{
+			Msg: "cannot send to a stopped " + h.card.Name + " harness",
+		}
+	}
+	return nil
+}
+
+// cursorFor 取观测游标；无活跃缓冲时返回立即耗尽的游标。
+func (h *SerializedTurnHarness) cursorFor(turnID string, perTurn bool) harnessprotocol.HarnessEventCursor {
+	buffer := h.eventBuffer
+	if buffer == nil {
+		return &emptyCursor{}
+	}
+	cursor, err := buffer.Cursor(turnID, perTurn)
+	if err != nil {
+		return &emptyCursor{}
+	}
+	return cursor
+}
 
 // newID 生成 32 位十六进制标识。
 // Python: base.py:393/455/798 的 uuid.uuid4().hex

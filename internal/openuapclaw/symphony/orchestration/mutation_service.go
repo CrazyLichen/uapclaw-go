@@ -13,26 +13,11 @@ import (
 
 // ──────────────────────────── 注入缝 ────────────────────────────
 
-// InventoryLoader 加载稳定 provider 库存（对齐 mutation_service.py:39 InventoryLoader；
-// awaitable → 同步函数 + context，偏差 D-16-2-a）
-type InventoryLoader func(ctx context.Context) ([]*fingerprint.Fingerprint, *models.SourceSnapshot, []*models.CapabilityFingerprint, error)
-
-// MatcherFactory 构建本体匹配器（对齐 mutation_service.py:43 MatcherFactory；
-// 缝 1 之 MatcherFactory：⤴️16.3 实装，16.2 测试注入 fake，偏差 D-16-2-d）
-type MatcherFactory func(ctx context.Context, capabilities []*fingerprint.Fingerprint, force bool) (Matcher, error)
-
 // Matcher 本体匹配器被协调器消费的最小能力面（对齐 OntologyMatcher.identity_metadata()）
 type Matcher interface {
 	// IdentityMetadata 匹配器身份元数据（16.3 加宽：错误随签名返回）
 	IdentityMetadata() (map[string]any, error)
 }
-
-// SnapshotFactory 构建快照工厂（对齐 mutation_service.py:44 SnapshotFactory）
-type SnapshotFactory func(ctx context.Context, capabilities []*fingerprint.Fingerprint, identityMetadata map[string]any, providerSnapshot *models.SourceSnapshot) (map[string]any, error)
-
-// GraphPayloadBuilder 图载荷构建（对齐 mutation_service.py:45 GraphPayloadBuilder；
-// 即 spec 缝 1「GraphBuildFn」：⤴️16.3 实装，16.2 测试注入 fake，偏差 D-16-2-d）
-type GraphPayloadBuilder func(ctx context.Context, req BuildPayloadRequest) (map[string]any, []map[string]any, error)
 
 // BuildPayloadRequest GraphPayloadBuilder 实参面（对应 Python kwargs 四实参）
 type BuildPayloadRequest struct {
@@ -45,8 +30,6 @@ type BuildPayloadRequest struct {
 	// ProviderSnapshot provider 源快照
 	ProviderSnapshot *models.SourceSnapshot
 }
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // activeMutationState 激活图谱的变更前置状态（对齐 mutation_service.py:50 _ActiveMutationState）
 type activeMutationState struct {
@@ -81,8 +64,23 @@ type GraphMutationCoordinator struct {
 	prepareArtifact PrepareArtifactHook
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// InventoryLoader 加载稳定 provider 库存（对齐 mutation_service.py:39 InventoryLoader；
+// awaitable → 同步函数 + context，偏差 D-16-2-a）
+type InventoryLoader func(ctx context.Context) ([]*fingerprint.Fingerprint, *models.SourceSnapshot, []*models.CapabilityFingerprint, error)
 
+// MatcherFactory 构建本体匹配器（对齐 mutation_service.py:43 MatcherFactory；
+// 缝 1 之 MatcherFactory：⤴️16.3 实装，16.2 测试注入 fake，偏差 D-16-2-d）
+type MatcherFactory func(ctx context.Context, capabilities []*fingerprint.Fingerprint, force bool) (Matcher, error)
+
+// SnapshotFactory 构建快照工厂（对齐 mutation_service.py:44 SnapshotFactory）
+type SnapshotFactory func(ctx context.Context, capabilities []*fingerprint.Fingerprint, identityMetadata map[string]any, providerSnapshot *models.SourceSnapshot) (map[string]any, error)
+
+// GraphPayloadBuilder 图载荷构建（对齐 mutation_service.py:45 GraphPayloadBuilder；
+// 即 spec 缝 1「GraphBuildFn」：⤴️16.3 实装，16.2 测试注入 fake，偏差 D-16-2-d）
+type GraphPayloadBuilder func(ctx context.Context, req BuildPayloadRequest) (map[string]any, []map[string]any, error)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewGraphMutationCoordinator 构造协调器（对齐 mutation_service.py:71 __init__）
 func NewGraphMutationCoordinator(
 	store *GraphArtifactStore,
@@ -252,6 +250,7 @@ func (c *GraphMutationCoordinator) prepareState(ctx context.Context, request *Mu
 	}, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // validateTargetSnapshot 校验目标快照（对齐 mutation_service.py:216 静态方法）
 func validateTargetSnapshot(request *MutationRequest, targetSnapshot *models.SourceSnapshot, currentVersion string) error {
 	if strings.TrimSpace(targetSnapshot.ContentHash) == "" {

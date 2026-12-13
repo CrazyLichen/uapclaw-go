@@ -51,55 +51,6 @@ type SituationReport struct {
 	CalendarEvents []map[string]any
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// localReadTimeoutSec 本地报告读取的整体超时（秒）
-	// Python: situation_report.py:24 _LOCAL_READ_TIMEOUT = 5.0
-	localReadTimeoutSec = 5
-	// sessionScanBudgetSec 会话扫描的时间预算（秒）
-	// Python: situation_report.py:25 _SESSION_SCAN_BUDGET = 4.0
-	sessionScanBudgetSec = 4
-	// maxScanSessions 单次扫描最多保留的会话数
-	// Python: situation_report.py:392 _scan_sessions(max_sessions=10, ...)
-	maxScanSessions = 10
-	// defaultScanModePrefix 默认只扫 agent 类会话（含 agent-plan 等）
-	// Python: situation_report.py:161 mode_prefix: str | None = "agent"
-	defaultScanModePrefix = "agent"
-	// userTextMaxRunes 每轮用户文本截断长度
-	// Python: situation_report.py:320 user_text[:1000]
-	userTextMaxRunes = 1000
-	// assistantTextMaxRunes 每轮助手文本截断长度
-	// Python: situation_report.py:321 assistant_text[:3000]
-	assistantTextMaxRunes = 3000
-	// skillDescMaxRunes skill 描述截断长度
-	// Python: situation_report.py:337 (s.get("description", "") or "")[:80]
-	skillDescMaxRunes = 80
-	// recommendationHistoryMaxEntries 喂 LLM 的历史推荐条数
-	// Python: situation_report.py:369 history[-10:]
-	recommendationHistoryMaxEntries = 10
-	// recommendationContentSummaryRunes 历史推荐话术摘要长度
-	// Python: situation_report.py:375 content[:60]
-	recommendationContentSummaryRunes = 60
-)
-
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// 会话扫描超时标记。
-// Python: situation_report.py:177 raise TimeoutError("proactive session scan exceeded its time budget")
-var errSessionScanTimeout = errors.New("proactive session scan exceeded its time budget")
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// readReportMu 保护共享的在飞读取
-	// Python: situation_report.py:27 _read_lock
-	readReportMu sync.Mutex
-	// readReportState 共享的在飞读取（同一时刻只允许一个本地读取）
-	// Python: situation_report.py:28-29 _read_future / _read_key
-	readReportState *inFlightReportRead
-)
-
 // inFlightReportRead 一次在飞的本地报告读取。
 // Python: situation_report.py:28 _read_future + :29 _read_key 的合并结构。
 type inFlightReportRead struct {
@@ -238,6 +189,52 @@ func (r *SituationReport) RenderForLLM() string {
 	return strings.Join(parts, "\n")
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// localReadTimeoutSec 本地报告读取的整体超时（秒）
+	// Python: situation_report.py:24 _LOCAL_READ_TIMEOUT = 5.0
+	localReadTimeoutSec = 5
+	// sessionScanBudgetSec 会话扫描的时间预算（秒）
+	// Python: situation_report.py:25 _SESSION_SCAN_BUDGET = 4.0
+	sessionScanBudgetSec = 4
+	// maxScanSessions 单次扫描最多保留的会话数
+	// Python: situation_report.py:392 _scan_sessions(max_sessions=10, ...)
+	maxScanSessions = 10
+	// defaultScanModePrefix 默认只扫 agent 类会话（含 agent-plan 等）
+	// Python: situation_report.py:161 mode_prefix: str | None = "agent"
+	defaultScanModePrefix = "agent"
+	// userTextMaxRunes 每轮用户文本截断长度
+	// Python: situation_report.py:320 user_text[:1000]
+	userTextMaxRunes = 1000
+	// assistantTextMaxRunes 每轮助手文本截断长度
+	// Python: situation_report.py:321 assistant_text[:3000]
+	assistantTextMaxRunes = 3000
+	// skillDescMaxRunes skill 描述截断长度
+	// Python: situation_report.py:337 (s.get("description", "") or "")[:80]
+	skillDescMaxRunes = 80
+	// recommendationHistoryMaxEntries 喂 LLM 的历史推荐条数
+	// Python: situation_report.py:369 history[-10:]
+	recommendationHistoryMaxEntries = 10
+	// recommendationContentSummaryRunes 历史推荐话术摘要长度
+	// Python: situation_report.py:375 content[:60]
+	recommendationContentSummaryRunes = 60
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 会话扫描超时标记。
+// Python: situation_report.py:177 raise TimeoutError("proactive session scan exceeded its time budget")
+var errSessionScanTimeout = errors.New("proactive session scan exceeded its time budget")
+
+var (
+	// readReportMu 保护共享的在飞读取
+	// Python: situation_report.py:27 _read_lock
+	readReportMu sync.Mutex
+	// readReportState 共享的在飞读取（同一时刻只允许一个本地读取）
+	// Python: situation_report.py:28-29 _read_future / _read_key
+	readReportState *inFlightReportRead
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ScanSessions 扫描会话目录，为最近活跃的会话构建摘要。
 //
 // modePrefix 按 metadata.json 的 mode 字段做前缀过滤，默认 "agent" 只扫 agent 类
@@ -248,112 +245,6 @@ func ScanSessions(maxSessions, maxRounds int, modePrefix string) ([]SessionSumma
 	return scanSessionsIn(workspace.AgentSessionsDir(), maxSessions, maxRounds, modePrefix)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// scanSessionsIn 在指定会话目录内执行扫描，便于测试注入隔离目录。
-//
-// 单列出来是因为 workspace.AgentSessionsDir() 底层 cache 了首个取值，
-// 测试无法用环境变量重定向；注入目录让扫描/过滤/压缩逻辑可被独立验证。
-func scanSessionsIn(sessionsDir string, maxSessions, maxRounds int, modePrefix string) ([]SessionSummary, error) {
-	if maxSessions <= 0 {
-		return nil, nil
-	}
-	if _, err := os.Stat(sessionsDir); err != nil {
-		return nil, nil
-	}
-
-	summaries := make([]SessionSummary, 0, maxSessions)
-	deadline := time.Now().Add(sessionScanBudgetSec * time.Second)
-
-	entries, err := os.ReadDir(sessionsDir)
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range entries {
-		if time.Now().After(deadline) {
-			return nil, errSessionScanTimeout
-		}
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "health_check_") ||
-			strings.HasPrefix(entry.Name(), "heartbeat") {
-			continue
-		}
-
-		sessionID := entry.Name()
-		metaPath := filepath.Join(sessionsDir, sessionID, "metadata.json")
-		if _, statErr := os.Stat(metaPath); statErr != nil {
-			continue
-		}
-
-		// 历史文件：Go 侧只有 history.json（无 jsonl 双格式），
-		// 用 session_history 的统一 reader，不要硬编码文件名。
-		if !historyExistsIn(sessionsDir, sessionID) {
-			continue
-		}
-
-		// 走 ReadSessionMetadata（带 sessionsDir 参数，可注入）而非裸读盘。
-		// 生产路径下该目录就是 AgentSessionsDir()，与 GetSessionMetadata 的缓存在
-		// 用户刚发消息场景上等价（本函数只读 last_message_at 做排序，不追求缓存新鲜度）；
-		// 用可注入版本是为了让扫描逻辑可被测试独立验证。
-		meta := swarmsession.ReadSessionMetadata(sessionsDir, sessionID)
-		if len(meta) == 0 {
-			continue
-		}
-
-		// 按会话 mode 过滤（agent / code / team ...）——默认只扫 agent 类
-		if !matchSessionMode(meta, modePrefix) {
-			continue
-		}
-
-		lastTS := floatField(meta, "last_message_at")
-		if lastTS <= 0 {
-			continue
-		}
-
-		var deliveryCtx map[string]any
-		if raw, ok := meta["delivery_context"].(map[string]any); ok {
-			// 只保留路由相关字段
-			deliveryCtx = make(map[string]any, 3)
-			for _, k := range []string{"channel_id", "route_metadata", "session_id"} {
-				if v, exists := raw[k]; exists {
-					deliveryCtx[k] = v
-				}
-			}
-		}
-
-		summaries = append(summaries, SessionSummary{
-			SessionID:       sessionID,
-			ChannelID:       stringFieldDefault(meta, "channel_id", "default"),
-			Title:           stringField(meta, "title"),
-			LastMessageAt:   lastTS,
-			MessageCount:    int(floatField(meta, "message_count")),
-			DeliveryContext: deliveryCtx,
-		})
-	}
-
-	// 先按元数据排序再读历史：只有选中的会话需要压缩。
-	// 空历史仍允许投递给活跃会话。
-	sort.SliceStable(summaries, func(i, j int) bool {
-		return summaries[i].LastMessageAt > summaries[j].LastMessageAt
-	})
-	if len(summaries) > maxSessions {
-		summaries = summaries[:maxSessions]
-	}
-	for i := range summaries {
-		if time.Now().After(deadline) {
-			return nil, errSessionScanTimeout
-		}
-		summaries[i].CompressedHistory = compressHistoryIn(sessionsDir, summaries[i].SessionID, maxRounds)
-	}
-	return summaries, nil
-}
-
-// scanSessionsIn 的配套：在指定目录下判定历史文件存在性。
-func historyExistsIn(sessionsDir, sessionID string) bool {
-	fpath := filepath.Join(sessionsDir, sessionID, "history.json")
-	info, err := os.Stat(fpath)
-	return err == nil && info.Mode().IsRegular()
-}
-
 // CompressHistoryForProfile 读取会话历史并压缩成 [User]/[Assistant] 轮次。
 //
 // 包含 proactive_recommendation 事件，让 LLM 能看到之前推过什么。
@@ -361,75 +252,6 @@ func historyExistsIn(sessionsDir, sessionID string) bool {
 // Python: situation_report.py:262 _compress_history_for_profile
 func CompressHistoryForProfile(sessionID string, maxRounds int) string {
 	return compressHistoryIn(workspace.AgentSessionsDir(), sessionID, maxRounds)
-}
-
-// compressHistoryIn 在指定会话目录下压缩历史，便于测试注入。
-func compressHistoryIn(sessionsDir, sessionID string, maxRounds int) string {
-	if !historyExistsIn(sessionsDir, sessionID) {
-		return ""
-	}
-	// 直接读文件而不走 swarmsession.ReadHistoryRecords：后者内部 historyFilePath
-	// 会 MkdirAll 建目录，读路径不应有写副作用。
-	fpath := filepath.Join(sessionsDir, sessionID, "history.json")
-	data, err := os.ReadFile(fpath)
-	if err != nil {
-		return ""
-	}
-	if len(data) == 0 {
-		return ""
-	}
-	var records []map[string]any
-	if err := json.Unmarshal(data, &records); err != nil {
-		return ""
-	}
-
-	type round struct {
-		user      string
-		assistant string
-	}
-	rounds := make([]round, 0, maxRounds)
-
-	var currentUser *string
-	var assistantBuffer []string
-
-	// 接受的助手事件类型
-	acceptedEventTypes := map[string]struct{}{"chat.delta": {}, "chat.final": {}}
-
-	for _, entry := range records {
-		role := stringField(entry, "role")
-		eventType := stringField(entry, "event_type")
-		switch role {
-		case "user":
-			if currentUser != nil && len(assistantBuffer) > 0 {
-				rounds = append(rounds, round{user: *currentUser, assistant: strings.Join(assistantBuffer, "")})
-			}
-			text := extractContentText(entry["content"])
-			currentUser = &text
-			assistantBuffer = nil
-		case "assistant":
-			if _, accepted := acceptedEventTypes[eventType]; !accepted {
-				continue
-			}
-			text := strings.TrimSpace(extractContentText(entry["content"]))
-			if text != "" {
-				assistantBuffer = append(assistantBuffer, text)
-			}
-		}
-	}
-	if currentUser != nil && len(assistantBuffer) > 0 {
-		rounds = append(rounds, round{user: *currentUser, assistant: strings.Join(assistantBuffer, "")})
-	}
-
-	if maxRounds > 0 && len(rounds) > maxRounds {
-		rounds = rounds[len(rounds)-maxRounds:]
-	}
-
-	parts := make([]string, 0, len(rounds)*2)
-	for _, r := range rounds {
-		parts = append(parts, "[User]: "+truncateRunes(r.user, userTextMaxRunes))
-		parts = append(parts, "[Assistant]: "+truncateRunes(r.assistant, assistantTextMaxRunes))
-	}
-	return strings.Join(parts, "\n\n")
 }
 
 // BuildSituationReport 从会话与 profile 的当前状态构建情境报告。
@@ -544,6 +366,178 @@ func FormatRecommendationHistory(history []map[string]any) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// scanSessionsIn 在指定会话目录内执行扫描，便于测试注入隔离目录。
+//
+// 单列出来是因为 workspace.AgentSessionsDir() 底层 cache 了首个取值，
+// 测试无法用环境变量重定向；注入目录让扫描/过滤/压缩逻辑可被独立验证。
+func scanSessionsIn(sessionsDir string, maxSessions, maxRounds int, modePrefix string) ([]SessionSummary, error) {
+	if maxSessions <= 0 {
+		return nil, nil
+	}
+	if _, err := os.Stat(sessionsDir); err != nil {
+		return nil, nil
+	}
+
+	summaries := make([]SessionSummary, 0, maxSessions)
+	deadline := time.Now().Add(sessionScanBudgetSec * time.Second)
+
+	entries, err := os.ReadDir(sessionsDir)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if time.Now().After(deadline) {
+			return nil, errSessionScanTimeout
+		}
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "health_check_") ||
+			strings.HasPrefix(entry.Name(), "heartbeat") {
+			continue
+		}
+
+		sessionID := entry.Name()
+		metaPath := filepath.Join(sessionsDir, sessionID, "metadata.json")
+		if _, statErr := os.Stat(metaPath); statErr != nil {
+			continue
+		}
+
+		// 历史文件：Go 侧只有 history.json（无 jsonl 双格式），
+		// 用 session_history 的统一 reader，不要硬编码文件名。
+		if !historyExistsIn(sessionsDir, sessionID) {
+			continue
+		}
+
+		// 走 ReadSessionMetadata（带 sessionsDir 参数，可注入）而非裸读盘。
+		// 生产路径下该目录就是 AgentSessionsDir()，与 GetSessionMetadata 的缓存在
+		// 用户刚发消息场景上等价（本函数只读 last_message_at 做排序，不追求缓存新鲜度）；
+		// 用可注入版本是为了让扫描逻辑可被测试独立验证。
+		meta := swarmsession.ReadSessionMetadata(sessionsDir, sessionID)
+		if len(meta) == 0 {
+			continue
+		}
+
+		// 按会话 mode 过滤（agent / code / team ...）——默认只扫 agent 类
+		if !matchSessionMode(meta, modePrefix) {
+			continue
+		}
+
+		lastTS := floatField(meta, "last_message_at")
+		if lastTS <= 0 {
+			continue
+		}
+
+		var deliveryCtx map[string]any
+		if raw, ok := meta["delivery_context"].(map[string]any); ok {
+			// 只保留路由相关字段
+			deliveryCtx = make(map[string]any, 3)
+			for _, k := range []string{"channel_id", "route_metadata", "session_id"} {
+				if v, exists := raw[k]; exists {
+					deliveryCtx[k] = v
+				}
+			}
+		}
+
+		summaries = append(summaries, SessionSummary{
+			SessionID:       sessionID,
+			ChannelID:       stringFieldDefault(meta, "channel_id", "default"),
+			Title:           stringField(meta, "title"),
+			LastMessageAt:   lastTS,
+			MessageCount:    int(floatField(meta, "message_count")),
+			DeliveryContext: deliveryCtx,
+		})
+	}
+
+	// 先按元数据排序再读历史：只有选中的会话需要压缩。
+	// 空历史仍允许投递给活跃会话。
+	sort.SliceStable(summaries, func(i, j int) bool {
+		return summaries[i].LastMessageAt > summaries[j].LastMessageAt
+	})
+	if len(summaries) > maxSessions {
+		summaries = summaries[:maxSessions]
+	}
+	for i := range summaries {
+		if time.Now().After(deadline) {
+			return nil, errSessionScanTimeout
+		}
+		summaries[i].CompressedHistory = compressHistoryIn(sessionsDir, summaries[i].SessionID, maxRounds)
+	}
+	return summaries, nil
+}
+
+// scanSessionsIn 的配套：在指定目录下判定历史文件存在性。
+func historyExistsIn(sessionsDir, sessionID string) bool {
+	fpath := filepath.Join(sessionsDir, sessionID, "history.json")
+	info, err := os.Stat(fpath)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// compressHistoryIn 在指定会话目录下压缩历史，便于测试注入。
+func compressHistoryIn(sessionsDir, sessionID string, maxRounds int) string {
+	if !historyExistsIn(sessionsDir, sessionID) {
+		return ""
+	}
+	// 直接读文件而不走 swarmsession.ReadHistoryRecords：后者内部 historyFilePath
+	// 会 MkdirAll 建目录，读路径不应有写副作用。
+	fpath := filepath.Join(sessionsDir, sessionID, "history.json")
+	data, err := os.ReadFile(fpath)
+	if err != nil {
+		return ""
+	}
+	if len(data) == 0 {
+		return ""
+	}
+	var records []map[string]any
+	if err := json.Unmarshal(data, &records); err != nil {
+		return ""
+	}
+
+	type round struct {
+		user      string
+		assistant string
+	}
+	rounds := make([]round, 0, maxRounds)
+
+	var currentUser *string
+	var assistantBuffer []string
+
+	// 接受的助手事件类型
+	acceptedEventTypes := map[string]struct{}{"chat.delta": {}, "chat.final": {}}
+
+	for _, entry := range records {
+		role := stringField(entry, "role")
+		eventType := stringField(entry, "event_type")
+		switch role {
+		case "user":
+			if currentUser != nil && len(assistantBuffer) > 0 {
+				rounds = append(rounds, round{user: *currentUser, assistant: strings.Join(assistantBuffer, "")})
+			}
+			text := extractContentText(entry["content"])
+			currentUser = &text
+			assistantBuffer = nil
+		case "assistant":
+			if _, accepted := acceptedEventTypes[eventType]; !accepted {
+				continue
+			}
+			text := strings.TrimSpace(extractContentText(entry["content"]))
+			if text != "" {
+				assistantBuffer = append(assistantBuffer, text)
+			}
+		}
+	}
+	if currentUser != nil && len(assistantBuffer) > 0 {
+		rounds = append(rounds, round{user: *currentUser, assistant: strings.Join(assistantBuffer, "")})
+	}
+
+	if maxRounds > 0 && len(rounds) > maxRounds {
+		rounds = rounds[len(rounds)-maxRounds:]
+	}
+
+	parts := make([]string, 0, len(rounds)*2)
+	for _, r := range rounds {
+		parts = append(parts, "[User]: "+truncateRunes(r.user, userTextMaxRunes))
+		parts = append(parts, "[Assistant]: "+truncateRunes(r.assistant, assistantTextMaxRunes))
+	}
+	return strings.Join(parts, "\n\n")
+}
 
 // readLocalReportWithDeadline 在超时预算内读取本地报告，多个 waiter 共享同一次读取。
 //

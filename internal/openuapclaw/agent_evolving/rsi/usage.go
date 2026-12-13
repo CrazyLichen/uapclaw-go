@@ -25,6 +25,57 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// pendingCall 一次在途请求的登记（call_id → 模型/起始时刻/归属）。
+// Python: self.pending dict 值元组。
+type pendingCall struct {
+	model   string
+	started time.Time
+	node    *string
+	stage   *string
+}
+
+// ModelUsageObserver 运行级模型用量观察者与持久化账本。
+// Python: usage.py ModelUsageObserver——只观察本 run 异步上下文继承的回调。
+// 回调注册表是全局的：ctx 标签过滤防止两个并发 RSI 任务互相记账。
+// 回调不变换模型输入/输出；账本重放恢复累计而不重发增量。
+type ModelUsageObserver struct {
+	onEvent       OnEvent
+	state         map[string]any
+	seen          map[string]bool
+	pending       map[string]*pendingCall
+	lock          sync.Mutex // Python asyncio.Lock 等价：仅护去重/账本写入/累计（记账路径内串行，顺序与单协程一致）
+	deliveryError error
+	sequence      int
+	// D7：控制器侧只读快照走 atomic，写入方为观察者单点（锁内写、读侧零锁）
+	totals    atomic.Pointer[RsiUsage]
+	usagePath atomic.Pointer[string]
+}
+
+// path 返回账本路径（atomic 读）。
+func (o *ModelUsageObserver) path() string {
+	if p := o.usagePath.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+// setPath 设置账本路径（atomic 写）。
+func (o *ModelUsageObserver) setPath(p string) { o.usagePath.Store(&p) }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// usageCtxKey 用量观察 ctx 键类型（非导出）。
+type usageCtxKey int
+
+const (
+	// usageCtxKeyObserver 当前活动观察者（无活动 run 时缺省 nil）。
+	usageCtxKeyObserver usageCtxKey = iota
+	// usageCtxKeyNode 当前迭代的节点归属（仅活动 run 内有效）。
+	usageCtxKeyNode
+	// usageCtxKeyStage 异步引擎操作归属的公开阶段。
+	usageCtxKeyStage
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // UsageTokens 归一化 core/OpenAI 计数器，缺失的提供方数据不做估算。
 // Python: usage_tokens()。输入含缓存命中（缓存命中是输入的子集而非额外
 // 输入）；推理 token（若提供）已含在输出 token 中。
@@ -65,122 +116,6 @@ func UsageSnapshot(raw any) *RsiUsage {
 	}
 	return NewRsiUsage(UsageTokens(m["tokens"]), nil, intOf(m["call_count"], 0))
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// usageMetadataToMap 将 *UsageMetadata 展开为 Python model_dump 等价映射。
-// 指针字段（CacheReadTokens）nil 视为未设置（对齐 exclude_unset）；
-// 非指针 int 字段恒存在（Go 无 unset 概念，取值 0 时 counter 仍合法返回 0）。
-func usageMetadataToMap(md *llmschema.UsageMetadata) map[string]any {
-	m := map[string]any{
-		"input_tokens":  md.InputTokens,
-		"output_tokens": md.OutputTokens,
-	}
-	if md.CacheReadTokens != nil {
-		m["cache_read_tokens"] = *md.CacheReadTokens
-	}
-	return m
-}
-
-// fieldOf 读取 Mapping 字段（Python: _field 的 Mapping 分支；结构体属性分支
-// 由 *UsageMetadata 展开覆盖）。
-func fieldOf(value any, key string) any {
-	if m, ok := value.(map[string]any); ok {
-		return m[key]
-	}
-	return nil
-}
-
-// counter 按键序取第一个合法计数器：非 bool 的非负整数（Python:
-// isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0）。
-// JSON 反序列化数字为 float64，取整数值等价接受（Python json.loads 得 int）。
-func counter(value any, keys ...string) *int {
-	m, _ := value.(map[string]any)
-	if m == nil {
-		return nil
-	}
-	for _, key := range keys {
-		raw, ok := m[key]
-		if !ok {
-			continue
-		}
-		switch v := raw.(type) {
-		case bool:
-			continue
-		case int:
-			if v >= 0 {
-				return &v
-			}
-		case int64:
-			if v >= 0 {
-				iv := int(v)
-				return &iv
-			}
-		case float64:
-			// 整数值才视为计数器（Python json.loads 的 int 形态）
-			if v >= 0 && v == math.Trunc(v) {
-				iv := int(v)
-				return &iv
-			}
-		}
-	}
-	return nil
-}
-
-// intOf 以缺省值读取整数（Python: int(raw.get(key, default))）。
-func intOf(raw any, defaultValue int) int {
-	if raw == nil {
-		return defaultValue
-	}
-	switch v := raw.(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		return int(v)
-	}
-	return defaultValue
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// pendingCall 一次在途请求的登记（call_id → 模型/起始时刻/归属）。
-// Python: self.pending dict 值元组。
-type pendingCall struct {
-	model   string
-	started time.Time
-	node    *string
-	stage   *string
-}
-
-// ModelUsageObserver 运行级模型用量观察者与持久化账本。
-// Python: usage.py ModelUsageObserver——只观察本 run 异步上下文继承的回调。
-// 回调注册表是全局的：ctx 标签过滤防止两个并发 RSI 任务互相记账。
-// 回调不变换模型输入/输出；账本重放恢复累计而不重发增量。
-type ModelUsageObserver struct {
-	onEvent       OnEvent
-	state         map[string]any
-	seen          map[string]bool
-	pending       map[string]*pendingCall
-	lock          sync.Mutex // Python asyncio.Lock 等价：仅护去重/账本写入/累计（记账路径内串行，顺序与单协程一致）
-	deliveryError error
-	sequence      int
-	// D7：控制器侧只读快照走 atomic，写入方为观察者单点（锁内写、读侧零锁）
-	totals    atomic.Pointer[RsiUsage]
-	usagePath atomic.Pointer[string]
-}
-
-// path 返回账本路径（atomic 读）。
-func (o *ModelUsageObserver) path() string {
-	if p := o.usagePath.Load(); p != nil {
-		return *p
-	}
-	return ""
-}
-
-// setPath 设置账本路径（atomic 写）。
-func (o *ModelUsageObserver) setPath(p string) { o.usagePath.Store(&p) }
 
 // NewModelUsageObserver 创建观察者；totals 初始为 RsiUsage(RsiUsageTokens(0,0,0), None, 0)。
 func NewModelUsageObserver(onEvent OnEvent) *ModelUsageObserver {
@@ -338,69 +273,6 @@ func (o *ModelUsageObserver) accumulateLocked(tokens *RsiUsageTokens) {
 	o.totals.Store(NewRsiUsage(summed, nil, o.totals.Load().CallCount()+1))
 }
 
-// addCounter 单键累计：value 为 nil 时保留 previous（不清零）。
-func addCounter(previous, value *int) *int {
-	if value == nil {
-		return previous
-	}
-	if previous == nil {
-		return value
-	}
-	sum := *previous + *value
-	return &sum
-}
-
-// updateState 原地更新共享 state：usage（call_count 为 0 时置 nil）与账本路径。
-// Python: _update_state()——state["usage"] = asdict(self.totals) if call_count else None。
-func (o *ModelUsageObserver) updateStateLocked() {
-	if o.state == nil {
-		return
-	}
-	if o.totals.Load().CallCount() > 0 {
-		o.state["usage"] = o.totals.Load()
-	} else {
-		o.state["usage"] = nil
-	}
-	o.state["model_calls_path"] = o.path()
-}
-
-// toString 把任意值转字符串（state/账本字段读取）。
-func toString(raw any) string {
-	if s, ok := raw.(string); ok {
-		return s
-	}
-	return ""
-}
-
-// nowISOFormat 当前 UTC 时间，微秒精度，与 Python datetime.now(UTC).isoformat() 对齐。
-func nowISOFormat() string {
-	return time.Now().UTC().Truncate(time.Microsecond).Format("2006-01-02T15:04:05.000000+00:00")
-}
-
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// usageCtxKey 用量观察 ctx 键类型（非导出）。
-type usageCtxKey int
-
-const (
-	// usageCtxKeyObserver 当前活动观察者（无活动 run 时缺省 nil）。
-	usageCtxKeyObserver usageCtxKey = iota
-	// usageCtxKeyNode 当前迭代的节点归属（仅活动 run 内有效）。
-	usageCtxKeyNode
-	// usageCtxKeyStage 异步引擎操作归属的公开阶段。
-	usageCtxKeyStage
-)
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// withoutObserverTag 返回解除 observer 标签的 ctx（Python: _observer.set(None)）。
-// 用于 emit 阶段：sink 侧工作不得递归进入本观察者。
-func withoutObserverTag(ctx context.Context) context.Context {
-	return context.WithValue(ctx, usageCtxKeyObserver, nil)
-}
-
-// ──────────────────────────── 导出函数（ctx 标签与公共钩子） ────────────────────────────
-
 // SetUsageNode 选择活动 run 内的当前迭代节点。
 // Python: set_usage_node()——无活动观察者时静默忽略。
 func SetUsageNode(ctx context.Context, nodeRef string) context.Context {
@@ -517,7 +389,126 @@ func (o *ModelUsageObserver) FinishPending() error {
 	return nil
 }
 
-// ──────────────────────────── 非导出函数（回调实现） ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// usageMetadataToMap 将 *UsageMetadata 展开为 Python model_dump 等价映射。
+// 指针字段（CacheReadTokens）nil 视为未设置（对齐 exclude_unset）；
+// 非指针 int 字段恒存在（Go 无 unset 概念，取值 0 时 counter 仍合法返回 0）。
+func usageMetadataToMap(md *llmschema.UsageMetadata) map[string]any {
+	m := map[string]any{
+		"input_tokens":  md.InputTokens,
+		"output_tokens": md.OutputTokens,
+	}
+	if md.CacheReadTokens != nil {
+		m["cache_read_tokens"] = *md.CacheReadTokens
+	}
+	return m
+}
+
+// fieldOf 读取 Mapping 字段（Python: _field 的 Mapping 分支；结构体属性分支
+// 由 *UsageMetadata 展开覆盖）。
+func fieldOf(value any, key string) any {
+	if m, ok := value.(map[string]any); ok {
+		return m[key]
+	}
+	return nil
+}
+
+// counter 按键序取第一个合法计数器：非 bool 的非负整数（Python:
+// isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0）。
+// JSON 反序列化数字为 float64，取整数值等价接受（Python json.loads 得 int）。
+func counter(value any, keys ...string) *int {
+	m, _ := value.(map[string]any)
+	if m == nil {
+		return nil
+	}
+	for _, key := range keys {
+		raw, ok := m[key]
+		if !ok {
+			continue
+		}
+		switch v := raw.(type) {
+		case bool:
+			continue
+		case int:
+			if v >= 0 {
+				return &v
+			}
+		case int64:
+			if v >= 0 {
+				iv := int(v)
+				return &iv
+			}
+		case float64:
+			// 整数值才视为计数器（Python json.loads 的 int 形态）
+			if v >= 0 && v == math.Trunc(v) {
+				iv := int(v)
+				return &iv
+			}
+		}
+	}
+	return nil
+}
+
+// intOf 以缺省值读取整数（Python: int(raw.get(key, default))）。
+func intOf(raw any, defaultValue int) int {
+	if raw == nil {
+		return defaultValue
+	}
+	switch v := raw.(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	}
+	return defaultValue
+}
+
+// addCounter 单键累计：value 为 nil 时保留 previous（不清零）。
+func addCounter(previous, value *int) *int {
+	if value == nil {
+		return previous
+	}
+	if previous == nil {
+		return value
+	}
+	sum := *previous + *value
+	return &sum
+}
+
+// updateState 原地更新共享 state：usage（call_count 为 0 时置 nil）与账本路径。
+// Python: _update_state()——state["usage"] = asdict(self.totals) if call_count else None。
+func (o *ModelUsageObserver) updateStateLocked() {
+	if o.state == nil {
+		return
+	}
+	if o.totals.Load().CallCount() > 0 {
+		o.state["usage"] = o.totals.Load()
+	} else {
+		o.state["usage"] = nil
+	}
+	o.state["model_calls_path"] = o.path()
+}
+
+// toString 把任意值转字符串（state/账本字段读取）。
+func toString(raw any) string {
+	if s, ok := raw.(string); ok {
+		return s
+	}
+	return ""
+}
+
+// nowISOFormat 当前 UTC 时间，微秒精度，与 Python datetime.now(UTC).isoformat() 对齐。
+func nowISOFormat() string {
+	return time.Now().UTC().Truncate(time.Microsecond).Format("2006-01-02T15:04:05.000000+00:00")
+}
+
+// withoutObserverTag 返回解除 observer 标签的 ctx（Python: _observer.set(None)）。
+// 用于 emit 阶段：sink 侧工作不得递归进入本观察者。
+func withoutObserverTag(ctx context.Context) context.Context {
+	return context.WithValue(ctx, usageCtxKeyObserver, nil)
+}
 
 // observerFromContext 读取 ctx 上的活动观察者标签。
 func observerFromContext(ctx context.Context) *ModelUsageObserver {

@@ -12,16 +12,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// providerName ProviderEvent 的 provider 命名空间。
-// Python: mapping.py:37 _PROVIDER
-const providerName = "deepseek-harness"
-
-// schemaVersion ProviderEvent 的 schema 版本。
-// Python: mapping.py:38 _SCHEMA_VERSION
-const schemaVersion = "1"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MappedDshEvent 一个规约后的 payload 加信封级 provider 关联。
 // Python: mapping.py:54-61 MappedDshEvent
 type MappedDshEvent struct {
@@ -58,6 +48,16 @@ type DshTurnAccumulator struct {
 	lastTextOutput string
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// providerName ProviderEvent 的 provider 命名空间。
+// Python: mapping.py:37 _PROVIDER
+const providerName = "deepseek-harness"
+
+// schemaVersion ProviderEvent 的 schema 版本。
+// Python: mapping.py:38 _SCHEMA_VERSION
+const schemaVersion = "1"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDshTurnAccumulator 构造 accumulator。
 // Python: mapping.py:66-76 __init__
 func NewDshTurnAccumulator(turnID, rootSessionID string) *DshTurnAccumulator {
@@ -617,6 +617,7 @@ func (a *DshTurnAccumulator) mapToolResult(data map[string]any) (*MappedDshEvent
 	return &MappedDshEvent{Payload: payload, ItemID: callID}, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // mapStep 步骤映射（Python: mapping.py:450-462 _map_step）。
 func mapStep(eventType string, data map[string]any) (*MappedDshEvent, error) {
 	nativeTurn := orZero(asInt(data["turn"]))
@@ -733,8 +734,6 @@ func (a *DshTurnAccumulator) terminationKind(finishReason string) harnessprotoco
 		return harnessprotocol.TurnTerminationKindProvider
 	}
 }
-
-// ──────────────────────────── 包级助手 ────────────────────────────
 
 // safeReasonData 保留有用的非消息失败字段，不复制 provider 诊断文本。
 // Python: mapping.py:552-569 _safe_reason_data

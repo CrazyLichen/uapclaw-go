@@ -102,11 +102,11 @@ type taskFailedError struct {
 	text string
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // StreamControllerOption 流式控制器可选配置
 type StreamControllerOption func(*StreamController)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// maxRetryAttempts 最大重试次数
 	// Python: _MAX_RETRY_ATTEMPTS = 10
@@ -122,8 +122,90 @@ const (
 	taskFailedPayloadType = "task_failed"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// llmRouteChunkType 路由通告 chunk 类型。
+// Python: _LLM_ROUTE_CHUNK_TYPE (stream_controller.py:70)
+const llmRouteChunkType = "llm_route"
 
+// contextUsageChunkType 上下文用量快照 chunk 类型。
+// Python: _CONTEXT_USAGE_CHUNK_TYPE (stream_controller.py:71)
+// 取值与 usage_snapshot.EventTypeContextUsage 相同（"context.usage"），本地
+// 常量避免 agent 包引入 context_engine 依赖。
+const contextUsageChunkType = "context.usage"
+
+// nameModelGroupModel 把逻辑 "*" 模型改名为模型组实际运行的模型。
+// 仅在模型组池上生效。selected 的 llm_route 事件被记住（路由模型变化时
+// 持久化）；紧随该次调用的 post-call context.usage 快照——同一次调用的
+// 那份——用它的 model 与 route 命名。其它 "*" 快照（未选路由、或背后没有
+// 模型调用）改用模型组名命名。其余 chunk 原样透传。
+// Python: _name_model_group_model (stream_controller.py:233-283)
+func (sc *StreamController) nameModelGroupModel(chunk streambase.Schema) streambase.Schema {
+	output, ok := chunk.(*streambase.OutputSchema)
+	if !ok {
+		return chunk
+	}
+	if output.Type != llmRouteChunkType && output.Type != contextUsageChunkType {
+		return chunk
+	}
+	payload, _ := output.Payload.(map[string]any)
+	if payload == nil || sc.modelGroupLabelGetter == nil {
+		return chunk
+	}
+	label := sc.modelGroupLabelGetter()
+	if label == "" {
+		return chunk
+	}
+	if output.Type == llmRouteChunkType {
+		if status, _ := payload["status"].(string); status == "selected" {
+			if modelName, _ := payload["model_name"].(string); modelName != "" {
+				sc.mu.Lock()
+				sc.pendingRoute = payload
+				sc.mu.Unlock()
+				// 名册里模型按组对外提供的名字书写（即路由提示词收到的名字），
+				// 不是 provider 名。成员行写入走后台任务：用户正在读的流绝不等待它。
+				name, _ := payload["routed_model"].(string)
+				if name == "" {
+					name = modelName
+				}
+				sc.recordServedModelSoon(name)
+			}
+		}
+		return chunk
+	}
+	// context.usage：model 非 "*" 才继续
+	if model, _ := payload["model"].(string); model != models.INTELLI_ROUTER_UNIFIED_MODEL {
+		return chunk
+	}
+	sc.mu.Lock()
+	var route map[string]any
+	if _, ok := payload["phase"].(string); ok && payload["phase"] == "post_call" {
+		route = sc.pendingRoute
+		sc.pendingRoute = nil
+	}
+	sc.mu.Unlock()
+	// 用组对外提供的名字（路由提示词本身收到的名字）；provider 名兜底
+	name := label
+	if route != nil {
+		routed, _ := route["routed_model"].(string)
+		if routed == "" {
+			routed, _ = route["model_name"].(string)
+		}
+		if routed != "" {
+			name = routed
+		}
+	}
+	named := renameLogicalModel(payload, name)
+	if route != nil {
+		if routeID, _ := route["route_id"].(string); routeID != "" {
+			if _, has := named["deployment"]; !has {
+				named["deployment"] = routeID
+			}
+		}
+	}
+	output.Payload = named
+	return output
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// retryableErrorCodes 可重试的错误码集合
 	// Python: _RETRYABLE_ERROR_CODES = {181001}
@@ -134,7 +216,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithWakeMailbox 设置中断清除后的邮箱唤醒回调
 func WithWakeMailbox(cb func(ctx context.Context) error) StreamControllerOption {
 	return func(sc *StreamController) { sc.wakeMailboxCb = cb }
@@ -469,6 +550,7 @@ func (sc *StreamController) EmitTeamRecovered() {
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // mapRepr map 的稳定日志表示（键序）。
 func mapRepr(m map[string]string) string {
 	keys := make([]string, 0, len(m))
@@ -971,89 +1053,6 @@ func newTaskFailedErrorFromText(text string) error {
 // Python: error_code in _RETRYABLE_ERROR_CODES
 func isRetryableErrorCode(code int) bool {
 	return retryableErrorCodes[code]
-}
-
-// llmRouteChunkType 路由通告 chunk 类型。
-// Python: _LLM_ROUTE_CHUNK_TYPE (stream_controller.py:70)
-const llmRouteChunkType = "llm_route"
-
-// contextUsageChunkType 上下文用量快照 chunk 类型。
-// Python: _CONTEXT_USAGE_CHUNK_TYPE (stream_controller.py:71)
-// 取值与 usage_snapshot.EventTypeContextUsage 相同（"context.usage"），本地
-// 常量避免 agent 包引入 context_engine 依赖。
-const contextUsageChunkType = "context.usage"
-
-// nameModelGroupModel 把逻辑 "*" 模型改名为模型组实际运行的模型。
-// 仅在模型组池上生效。selected 的 llm_route 事件被记住（路由模型变化时
-// 持久化）；紧随该次调用的 post-call context.usage 快照——同一次调用的
-// 那份——用它的 model 与 route 命名。其它 "*" 快照（未选路由、或背后没有
-// 模型调用）改用模型组名命名。其余 chunk 原样透传。
-// Python: _name_model_group_model (stream_controller.py:233-283)
-func (sc *StreamController) nameModelGroupModel(chunk streambase.Schema) streambase.Schema {
-	output, ok := chunk.(*streambase.OutputSchema)
-	if !ok {
-		return chunk
-	}
-	if output.Type != llmRouteChunkType && output.Type != contextUsageChunkType {
-		return chunk
-	}
-	payload, _ := output.Payload.(map[string]any)
-	if payload == nil || sc.modelGroupLabelGetter == nil {
-		return chunk
-	}
-	label := sc.modelGroupLabelGetter()
-	if label == "" {
-		return chunk
-	}
-	if output.Type == llmRouteChunkType {
-		if status, _ := payload["status"].(string); status == "selected" {
-			if modelName, _ := payload["model_name"].(string); modelName != "" {
-				sc.mu.Lock()
-				sc.pendingRoute = payload
-				sc.mu.Unlock()
-				// 名册里模型按组对外提供的名字书写（即路由提示词收到的名字），
-				// 不是 provider 名。成员行写入走后台任务：用户正在读的流绝不等待它。
-				name, _ := payload["routed_model"].(string)
-				if name == "" {
-					name = modelName
-				}
-				sc.recordServedModelSoon(name)
-			}
-		}
-		return chunk
-	}
-	// context.usage：model 非 "*" 才继续
-	if model, _ := payload["model"].(string); model != models.INTELLI_ROUTER_UNIFIED_MODEL {
-		return chunk
-	}
-	sc.mu.Lock()
-	var route map[string]any
-	if _, ok := payload["phase"].(string); ok && payload["phase"] == "post_call" {
-		route = sc.pendingRoute
-		sc.pendingRoute = nil
-	}
-	sc.mu.Unlock()
-	// 用组对外提供的名字（路由提示词本身收到的名字）；provider 名兜底
-	name := label
-	if route != nil {
-		routed, _ := route["routed_model"].(string)
-		if routed == "" {
-			routed, _ = route["model_name"].(string)
-		}
-		if routed != "" {
-			name = routed
-		}
-	}
-	named := renameLogicalModel(payload, name)
-	if route != nil {
-		if routeID, _ := route["route_id"].(string); routeID != "" {
-			if _, has := named["deployment"]; !has {
-				named["deployment"] = routeID
-			}
-		}
-	}
-	output.Payload = named
-	return output
 }
 
 // renameLogicalModel 拷贝 payload 并把逻辑模型名改为实际模型名。

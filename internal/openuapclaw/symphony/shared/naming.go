@@ -18,31 +18,7 @@ var nonAlnumRe = regexp.MustCompile(`[^A-Za-z0-9]+`)
 // multiDashRe 连续连字符
 var multiDashRe = regexp.MustCompile(`-{2,}`)
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// splitNameParts 名称拆分为小写片段（对齐 naming.py:11 _split_name_parts）
-func splitNameParts(value string) []string {
-	text := strings.TrimSpace(value)
-	if text == "" {
-		return []string{}
-	}
-	text = camelBoundaryInsert.ReplaceAllString(text, "${1}-${2}")
-	text = strings.ReplaceAll(text, "_", "-")
-	text = nonAlnumRe.ReplaceAllString(text, "-")
-	text = multiDashRe.ReplaceAllString(text, "-")
-	text = strings.Trim(text, "-")
-	parts := strings.Split(text, "-")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if part != "" {
-			out = append(out, strings.ToLower(part))
-		}
-	}
-	return out
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ToCamelCase 转 camelCase（对齐 naming.py:24 to_camel_case）
 func ToCamelCase(value string) string {
 	parts := splitNameParts(value)
@@ -196,6 +172,26 @@ func FuzzyNameDistance(left, right string) *int {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// splitNameParts 名称拆分为小写片段（对齐 naming.py:11 _split_name_parts）
+func splitNameParts(value string) []string {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return []string{}
+	}
+	text = camelBoundaryInsert.ReplaceAllString(text, "${1}-${2}")
+	text = strings.ReplaceAll(text, "_", "-")
+	text = nonAlnumRe.ReplaceAllString(text, "-")
+	text = multiDashRe.ReplaceAllString(text, "-")
+	text = strings.Trim(text, "-")
+	parts := strings.Split(text, "-")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part != "" {
+			out = append(out, strings.ToLower(part))
+		}
+	}
+	return out
+}
 
 // nfkcNormalize Unicode NFKC 归一（对齐 unicodedata.normalize("NFKC", ...)）
 func nfkcNormalize(value string) string {

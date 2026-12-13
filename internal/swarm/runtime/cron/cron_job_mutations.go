@@ -8,6 +8,15 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// proactiveTickMode proactive.tick 模式标识（由 proactive_cron_sync 自动注册）
+// Python: cron_job_mutations.py:30 _PROACTIVE_TICK_MODE
+const proactiveTickMode = "proactive.tick"
+
+// DefaultTUIWorkMode TUI 渠道默认工作模式
+// Python: gateway/common/work_mode.py DEFAULT_TUI_WORK_MODE
+const DefaultTUIWorkMode = "code"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// ErrProactiveJobProtected proactive.tick 任务受保护
 	// Python: cron_job_mutations.py:40-46 _ProactiveJobProtected
@@ -22,16 +31,6 @@ var (
 	ErrModelGroupUnsupported = errors.New("Scheduled tasks only support a single model")
 )
 
-// proactiveTickMode proactive.tick 模式标识（由 proactive_cron_sync 自动注册）
-// Python: cron_job_mutations.py:30 _PROACTIVE_TICK_MODE
-const proactiveTickMode = "proactive.tick"
-
-// DefaultTUIWorkMode TUI 渠道默认工作模式
-// Python: gateway/common/work_mode.py DEFAULT_TUI_WORK_MODE
-const DefaultTUIWorkMode = "code"
-
-// ──────────────────────────── 全局变量（集合） ────────────────────────────
-
 // proactiveUpdateAllowedKeys proactive.tick 任务允许更新的字段
 // Python: cron_job_mutations.py:31-34 _PROACTIVE_UPDATE_ALLOWED_KEYS
 var proactiveUpdateAllowedKeys = map[string]struct{}{
@@ -45,7 +44,6 @@ var stickyIdentityFields = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // StripStickyIdentityFields 从修改补丁里去掉创建时定死的身份字段。
 // Python: cron_job_mutations.py:48-53 strip_sticky_identity_fields
 func StripStickyIdentityFields(patch map[string]any) map[string]any {
@@ -443,7 +441,6 @@ func ApplyCronJobPatch(existing *CronJob, patch map[string]any) (*CronJob, error
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // sortJobsByTimes 按 updated_at、created_at 降序排序。
 // Python: sort(key=lambda j: (j.updated_at or 0.0, j.created_at or 0.0), reverse=True)
 func sortJobsByTimes(jobs []*CronJob) {

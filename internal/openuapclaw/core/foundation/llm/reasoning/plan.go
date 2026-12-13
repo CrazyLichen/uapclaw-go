@@ -7,11 +7,6 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
-// logComponent reasoning 包日志组件标识。
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ReasoningPlan 翻译结果：要写入请求的字段 + 告警。
 // Python: reasoning.py:89-93 ReasoningPlan（frozen dataclass）
 type ReasoningPlan struct {
@@ -23,8 +18,11 @@ type ReasoningPlan struct {
 	Warnings []string
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent reasoning 包日志组件标识。
+const logComponent = logger.ComponentAgentCore
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// disabledReasoningEfforts 视为「关闭」的 effort 取值。
 	// Python: reasoning.py:62 _DISABLED_REASONING_EFFORTS
@@ -74,7 +72,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ResolveReasoningProtocol 判定客户端使用哪种协议。
 // Python: reasoning.py:134-147 resolve_reasoning_protocol
 func ResolveReasoningProtocol(clientConfig *llmschema.ModelClientConfig) string {
@@ -225,8 +222,14 @@ func ReasoningRequestControls(params map[string]any) map[string]any {
 	return controls
 }
 
-// ──────────────────────────── 非导出函数（协议分发）────────────────────────────
+// ProviderKeyOf 返回客户端配置的生效 provider key。
+// Python: reasoning/_provider_key（compiler.py:137 _provider_key(client_config) 引用；
+// Python 侧以下划线导出于 reasoning/__init__，Go 侧补导出包装）。
+func ProviderKeyOf(clientConfig *llmschema.ModelClientConfig) string {
+	return providerKeyOf(clientConfig)
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // providerKeyOf 由客户端配置推断生效的 provider key。
 // Python: reasoning.py:105-110 _provider_key
 func providerKeyOf(clientConfig *llmschema.ModelClientConfig) string {
@@ -234,13 +237,6 @@ func providerKeyOf(clientConfig *llmschema.ModelClientConfig) string {
 		return ""
 	}
 	return ProviderKey(ProviderIdentity(clientConfig), clientConfig.EndpointProfile, clientConfig.APIBase)
-}
-
-// ProviderKeyOf 返回客户端配置的生效 provider key。
-// Python: reasoning/_provider_key（compiler.py:137 _provider_key(client_config) 引用；
-// Python 侧以下划线导出于 reasoning/__init__，Go 侧补导出包装）。
-func ProviderKeyOf(clientConfig *llmschema.ModelClientConfig) string {
-	return providerKeyOf(clientConfig)
 }
 
 // legacyProviderName 读取归一前的 provider 原名（存于 Extra）。
@@ -417,8 +413,6 @@ func openAIChatReasoningPlan(
 	}
 	return reasoningEffortPlan(cfg, "none")
 }
-
-// ──────────────────────────── 非导出函数（wire 编码器）────────────────────────────
 
 // profileReasoningPlan 按 profile 的 wire 名分发给具体编码器。
 // Python: reasoning.py:434-521 _profile_reasoning_plan

@@ -133,6 +133,28 @@ func (p *VideoDuplexApplicationPlugin) BindWebChannel(ctx context.Context, chann
 		})
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RegisterExtensions 创建插件并注册到注册表，返回插件实例。
+// 对齐 extension.py:186-190 register_extensions。
+func RegisterExtensions(registry interface {
+	RegisterApplicationPlugin(plugin any)
+}) *VideoDuplexApplicationPlugin {
+	extension := &VideoDuplexApplicationPlugin{}
+	registry.RegisterApplicationPlugin(extension)
+	return extension
+}
+
+// SearchManager 暴露装配得到的任务管理器（集成测试/网关读取用）。
+// Python 侧无对应实现：_task_manager 属性读取的显式化。
+func (p *VideoDuplexApplicationPlugin) SearchManager() *VideoSearchManager {
+	return p.searchManager
+}
+
+// SetTaskDBPath 覆盖任务账本路径（集成测试用）。
+// Python 侧无对应实现：task_database() 路径在 Python 由测试 patch 承担。
+func (m *VideoSearchManager) SetTaskDBPath(path string) { m.path = path }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // registerDuplexMethod 带 local_only/available_when_disabled 元数据的 RPC 注册。
 // Python 侧无对应实现：channel.register_method kwargs 元数据的透传。
 func registerDuplexMethod(ctx context.Context, channel DuplexChannel, method string, availableWhenDisabled bool, handler DuplexMethodHandler) {
@@ -160,23 +182,3 @@ func (p *VideoDuplexApplicationPlugin) FrontendContributions() []FrontendContrib
 		Position:   75,
 	}}
 }
-
-// RegisterExtensions 创建插件并注册到注册表，返回插件实例。
-// 对齐 extension.py:186-190 register_extensions。
-func RegisterExtensions(registry interface {
-	RegisterApplicationPlugin(plugin any)
-}) *VideoDuplexApplicationPlugin {
-	extension := &VideoDuplexApplicationPlugin{}
-	registry.RegisterApplicationPlugin(extension)
-	return extension
-}
-
-// SearchManager 暴露装配得到的任务管理器（集成测试/网关读取用）。
-// Python 侧无对应实现：_task_manager 属性读取的显式化。
-func (p *VideoDuplexApplicationPlugin) SearchManager() *VideoSearchManager {
-	return p.searchManager
-}
-
-// SetTaskDBPath 覆盖任务账本路径（集成测试用）。
-// Python 侧无对应实现：task_database() 路径在 Python 由测试 patch 承担。
-func (m *VideoSearchManager) SetTaskDBPath(path string) { m.path = path }

@@ -54,9 +54,6 @@ type OpenJiuwenProvider struct {
 	initialized bool
 }
 
-// OpenJiuwenProviderOption OpenJiuwenProvider 的可选参数。
-type OpenJiuwenProviderOption func(*OpenJiuwenProvider)
-
 // SearchResultItem ltm_search 工具结果条目。
 // T-01: 提升为包级类型（原为 handleSearch 方法内局部类型），
 // 使外部调用方可通过具体类型反序列化结果。
@@ -84,8 +81,11 @@ type SummaryResultItem struct {
 	Score float64 `json:"score"`
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// OpenJiuwenProviderOption OpenJiuwenProvider 的可选参数。
+type OpenJiuwenProviderOption func(*OpenJiuwenProvider)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// defaultRecallUserMemNum 默认用户记忆召回数量
 	// 对齐 Python: DEFAULT_RECALL_USER_MEM_NUM = 5
@@ -105,7 +105,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 
 	// ltmSearchSchema ltm_search 工具 Schema
@@ -141,7 +140,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewOpenJiuwenProvider 创建 OpenJiuwenProvider 实例。
 // 对齐 Python: OpenJiuwenMemoryProvider.__init__(config, kv_store, vector_store, db_store, embedding_model, engine_config, scope_config, agent_memory_config)
 //

@@ -18,6 +18,10 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// metadataSessionReader 团队命名空间读取所需的最小会话面。
+type metadataSessionReader = sessioninterfaces.SessionFacade
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CleanupExternalCLIBackendSessions 删除外部 CLI 成员的持久化后端原生会话。
 // Python: cleanup_external_cli_backend_sessions (session_cleanup.py:20)
 func CleanupExternalCLIBackendSessions(
@@ -74,7 +78,6 @@ func CleanupExternalCLIBackendSession(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // cleanupExternalCLIBackendSession 内部实现（对齐 Python 同名函数逐分支）。
 func cleanupExternalCLIBackendSession(
 	cliAgent string, teamSessionID string, memberName string, config *schema.ExternalCliAgentSpec,
@@ -120,9 +123,6 @@ func externalCLIConfigsForTeam(
 	}
 	return out
 }
-
-// metadataSessionReader 团队命名空间读取所需的最小会话面。
-type metadataSessionReader = sessioninterfaces.SessionFacade
 
 // restoreSessionForCleanup 按会话 id 恢复团队会话（Python
 // create_agent_team_session(session_id=..., source_metadata_enabled=False) +

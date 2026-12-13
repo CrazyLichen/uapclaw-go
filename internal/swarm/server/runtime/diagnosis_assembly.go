@@ -35,10 +35,6 @@ import (
 	"strings"
 )
 
-const logComponentDiagnosisAssembly = logger.ComponentAgentServer
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DiagnosisAssembly 诊断工作流装配产物（31.10 拍板 6：触发权归属诊断域）。
 // Workflow 可重入（每次调用产全新实例，会话态在 checkpointer 不在图实例——
 // 跨 Invoke 恢复由调用方重新构造后 Invoke）。
@@ -49,8 +45,28 @@ type DiagnosisAssembly struct {
 	KBDomain *kbadmin.Domain
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// kbPolishCache 润色缓存适配（kbsearch.CasePolishCache 窄接口 ← kbadmin Domain
+// 案例台账自由键实现——31.5y GetCasePolish/SetCasePolish 直通）。
+type kbPolishCache struct {
+	domain *kbadmin.Domain
+}
 
+func (c kbPolishCache) GetPolish(ctx context.Context, docID, hash string) (string, bool) {
+	v, h, ok := c.domain.GetCasePolish(ctx, docID)
+	if !ok || h != hash {
+		return "", false
+	}
+	return v, true
+}
+
+func (c kbPolishCache) PutPolish(ctx context.Context, docID, hash, text string) error {
+	return c.domain.SetCasePolish(ctx, docID, hash, text)
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentDiagnosisAssembly = logger.ComponentAgentServer
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // AssembleDiagnosisWorkflow 诊断域装配入口（系统库启动创建的唯一触发点）：
 //
 //	①系统库幂等 upsert（工单首问前库必就绪；embedding 指纹不一致自动重建）；
@@ -154,7 +170,6 @@ func AssembleDiagnosisWorkflow(ctx context.Context, kbDomain *kbadmin.Domain,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // buildSettleDeps settle 归档依赖构造（31.8 §5.4）：
 //   - 写入实例=工厂 graph 实例（系统库装配不注入 extractor——决议 10 勘误前提）；
 //   - Lookup：边级字段查询闭包（filter 有 doc_id → 按案例回查全部边；
@@ -488,22 +503,4 @@ func guidanceModel() (*llm.Model, error) {
 		return model, nil
 	}
 	return nil, fmt.Errorf("models.defaults 无可用条目")
-}
-
-// kbPolishCache 润色缓存适配（kbsearch.CasePolishCache 窄接口 ← kbadmin Domain
-// 案例台账自由键实现——31.5y GetCasePolish/SetCasePolish 直通）。
-type kbPolishCache struct {
-	domain *kbadmin.Domain
-}
-
-func (c kbPolishCache) GetPolish(ctx context.Context, docID, hash string) (string, bool) {
-	v, h, ok := c.domain.GetCasePolish(ctx, docID)
-	if !ok || h != hash {
-		return "", false
-	}
-	return v, true
-}
-
-func (c kbPolishCache) PutPolish(ctx context.Context, docID, hash, text string) error {
-	return c.domain.SetCasePolish(ctx, docID, hash, text)
 }

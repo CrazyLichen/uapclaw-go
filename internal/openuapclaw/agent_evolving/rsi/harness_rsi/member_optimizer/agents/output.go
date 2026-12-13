@@ -19,81 +19,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// init 注册父包能力桥（Python 子包 import 父包在 Go 倒置为注册桥，spec §4 D-c1-1）。
-func init() {
-	memberoptimizer.RegisterAgentsBridge(memberoptimizer.AgentsBridge{
-		InvokeStructured:      InvokeMemberOptimizerAgentStructured,
-		ParseJSONObject:       ParseJSONObjectResponse,
-		ParseYamlOrJSONObject: ParseYamlOrJsonObjectResponse,
-		CreateActionExecutionAgent: func(ctx context.Context, params memberoptimizer.ExecutorAgentParams) (*agentface.Agent, error) {
-			agent, err := CreateActionExecutionAgent(ctx, MemberAgentParams{
-				ModelConfigRef:  params.ModelConfigRef,
-				Workspace:       params.Workspace,
-				AgentSkillsDirs: params.AgentSkillsDirs,
-			}, false, params.DeclaredWritePaths)
-			if err != nil {
-				return nil, err
-			}
-			release, err := optimizerReleaseFn(agent)
-			if err != nil {
-				return nil, err
-			}
-			return &agentface.Agent{Deep: agent, Release: release}, nil
-		},
-		InvokeAgent:         invokeFn,
-		ExtractText:         ExtractAgentText,
-		PackageWriteAllowed: func(path string, declaredPaths []string) bool { return PackageWriteAllowed(path, declaredPaths, false) },
-		HostReadRoots:       SupportedHostReadRoots,
-		CreateVerificationRepairAgent: func(ctx context.Context, params memberoptimizer.ExecutorAgentParams) (*agentface.Agent, error) {
-			agent, err := CreateVerificationRepairAgent(ctx, MemberAgentParams{
-				ModelConfigRef:  params.ModelConfigRef,
-				Workspace:       params.Workspace,
-				AgentSkillsDirs: params.AgentSkillsDirs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			release, err := optimizerReleaseFn(agent)
-			if err != nil {
-				return nil, err
-			}
-			return &agentface.Agent{Deep: agent, Release: release}, nil
-		},
-		CreateRoleAttributionAgent: func(ctx context.Context, params memberoptimizer.AttributionAgentParams) (*agentface.Agent, error) {
-			agent, err := CreateRoleAttributionAgent(ctx, MemberAgentParams{
-				ModelConfigRef:  params.ModelConfigRef,
-				Workspace:       params.Workspace,
-				AgentSkillsDirs: params.AgentSkillsDirs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			release, relErr := optimizerReleaseFn(agent)
-			if relErr != nil {
-				return nil, relErr
-			}
-			return &agentface.Agent{Deep: agent, Release: release}, nil
-		},
-		CreateMechanismAttributionAgent: func(ctx context.Context, params memberoptimizer.AttributionAgentParams) (*agentface.Agent, error) {
-			agent, err := CreateMechanismAttributionAgent(ctx, MemberAgentParams{
-				ModelConfigRef:  params.ModelConfigRef,
-				Workspace:       params.Workspace,
-				AgentSkillsDirs: params.AgentSkillsDirs,
-			})
-			if err != nil {
-				return nil, err
-			}
-			release, relErr := optimizerReleaseFn(agent)
-			if relErr != nil {
-				return nil, relErr
-			}
-			return &agentface.Agent{Deep: agent, Release: release}, nil
-		},
-	})
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // StructuredOutputExhaustedError 结构化输出重试耗尽。
 // Python: output.py:30-31；Go 类型定义上移到父包（包环倒置），此处类型别名指回。
 type StructuredOutputExhaustedError = memberoptimizer.StructuredOutputExhaustedError
@@ -101,6 +26,7 @@ type StructuredOutputExhaustedError = memberoptimizer.StructuredOutputExhaustedE
 // StructuredInvokeParams 结构化调用参数。Go 类型别名指回父包定义（spec §4 D-c1-1）。
 type StructuredInvokeParams = memberoptimizer.StructuredInvokeParams
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // fencedMappingRE 代码围栏内映射提取。Python: output.py:16-18 _FENCED_MAPPING_RE。
 var fencedMappingRE = regexp.MustCompile(`(?is)\x60{3}(?:json|yaml|yml)?\s*(\{[\s\S]*?\})\s*\x60{3}`)
 
@@ -129,7 +55,6 @@ var invokeFn = func(ctx context.Context, agent *agentface.Agent, message, sessio
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ExtractAgentText 把 DeepAgent 风格响应 dict 归一化为文本。
 // Python: output.py:34-44 extract_agent_text。
 func ExtractAgentText(response map[string]any) string {
@@ -306,7 +231,94 @@ func InvokeMemberOptimizerAgentStructured(ctx context.Context, params Structured
 	}
 }
 
+// SnapshotInvokeFn 取当前 DeepAgent 调用注入点快照（测试注入用）。
+func SnapshotInvokeFn() func(context.Context, *agentface.Agent, string, string) (map[string]any, error) {
+	return invokeFn
+}
+
+// RestoreInvokeFnForTest 还原调用注入点快照。
+func RestoreInvokeFnForTest(saved func(context.Context, *agentface.Agent, string, string) (map[string]any, error)) {
+	invokeFn = saved
+}
+
+// SetInvokeFnForTest 设置调用注入点（测试注入；生产禁用）。
+func SetInvokeFnForTest(fn func(context.Context, *agentface.Agent, string, string) (map[string]any, error)) {
+	invokeFn = fn
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// init 注册父包能力桥（Python 子包 import 父包在 Go 倒置为注册桥，spec §4 D-c1-1）。
+func init() {
+	memberoptimizer.RegisterAgentsBridge(memberoptimizer.AgentsBridge{
+		InvokeStructured:      InvokeMemberOptimizerAgentStructured,
+		ParseJSONObject:       ParseJSONObjectResponse,
+		ParseYamlOrJSONObject: ParseYamlOrJsonObjectResponse,
+		CreateActionExecutionAgent: func(ctx context.Context, params memberoptimizer.ExecutorAgentParams) (*agentface.Agent, error) {
+			agent, err := CreateActionExecutionAgent(ctx, MemberAgentParams{
+				ModelConfigRef:  params.ModelConfigRef,
+				Workspace:       params.Workspace,
+				AgentSkillsDirs: params.AgentSkillsDirs,
+			}, false, params.DeclaredWritePaths)
+			if err != nil {
+				return nil, err
+			}
+			release, err := optimizerReleaseFn(agent)
+			if err != nil {
+				return nil, err
+			}
+			return &agentface.Agent{Deep: agent, Release: release}, nil
+		},
+		InvokeAgent:         invokeFn,
+		ExtractText:         ExtractAgentText,
+		PackageWriteAllowed: func(path string, declaredPaths []string) bool { return PackageWriteAllowed(path, declaredPaths, false) },
+		HostReadRoots:       SupportedHostReadRoots,
+		CreateVerificationRepairAgent: func(ctx context.Context, params memberoptimizer.ExecutorAgentParams) (*agentface.Agent, error) {
+			agent, err := CreateVerificationRepairAgent(ctx, MemberAgentParams{
+				ModelConfigRef:  params.ModelConfigRef,
+				Workspace:       params.Workspace,
+				AgentSkillsDirs: params.AgentSkillsDirs,
+			})
+			if err != nil {
+				return nil, err
+			}
+			release, err := optimizerReleaseFn(agent)
+			if err != nil {
+				return nil, err
+			}
+			return &agentface.Agent{Deep: agent, Release: release}, nil
+		},
+		CreateRoleAttributionAgent: func(ctx context.Context, params memberoptimizer.AttributionAgentParams) (*agentface.Agent, error) {
+			agent, err := CreateRoleAttributionAgent(ctx, MemberAgentParams{
+				ModelConfigRef:  params.ModelConfigRef,
+				Workspace:       params.Workspace,
+				AgentSkillsDirs: params.AgentSkillsDirs,
+			})
+			if err != nil {
+				return nil, err
+			}
+			release, relErr := optimizerReleaseFn(agent)
+			if relErr != nil {
+				return nil, relErr
+			}
+			return &agentface.Agent{Deep: agent, Release: release}, nil
+		},
+		CreateMechanismAttributionAgent: func(ctx context.Context, params memberoptimizer.AttributionAgentParams) (*agentface.Agent, error) {
+			agent, err := CreateMechanismAttributionAgent(ctx, MemberAgentParams{
+				ModelConfigRef:  params.ModelConfigRef,
+				Workspace:       params.Workspace,
+				AgentSkillsDirs: params.AgentSkillsDirs,
+			})
+			if err != nil {
+				return nil, err
+			}
+			release, relErr := optimizerReleaseFn(agent)
+			if relErr != nil {
+				return nil, relErr
+			}
+			return &agentface.Agent{Deep: agent, Release: release}, nil
+		},
+	})
+}
 
 // extractMappingText 提取映射文本。Python: output.py:178-186 _extract_mapping_text。
 func extractMappingText(text string) string {
@@ -471,19 +483,4 @@ func stopReasonOr(stopReason, fallback string) string {
 		return fallback
 	}
 	return stopReason
-}
-
-// SnapshotInvokeFn 取当前 DeepAgent 调用注入点快照（测试注入用）。
-func SnapshotInvokeFn() func(context.Context, *agentface.Agent, string, string) (map[string]any, error) {
-	return invokeFn
-}
-
-// RestoreInvokeFnForTest 还原调用注入点快照。
-func RestoreInvokeFnForTest(saved func(context.Context, *agentface.Agent, string, string) (map[string]any, error)) {
-	invokeFn = saved
-}
-
-// SetInvokeFnForTest 设置调用注入点（测试注入；生产禁用）。
-func SetInvokeFnForTest(fn func(context.Context, *agentface.Agent, string, string) (map[string]any, error)) {
-	invokeFn = fn
 }

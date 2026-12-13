@@ -26,14 +26,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ErrDocDuplicate 同 KB 内 content_hash 冲突（spec §4 DOC_DUPLICATE）
-var ErrDocDuplicate = errors.New("doc duplicate in kb")
-
-// ErrDocParseActive 文档解析在途（pending/processing 不可 reparse）
-var ErrDocParseActive = errors.New("doc parse in progress")
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DocService 文档管理编排（30.2 真实现：解析任务/重解析/取消/列表；
 // 上传分帧编排见 doc_upload.go，数据面见 upload_store.go）
 type DocService struct {
@@ -51,8 +43,199 @@ type DocService struct {
 	uploadsRoot string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// BatchItem 批量操作单条结果（30.6c 响应契约）
+type BatchItem struct {
+	// ID 目标条目标识
+	ID string `json:"id"`
+	// OK 单条成败
+	OK bool `json:"ok"`
+	// Error 失败原因（成功为空）
+	Error string `json:"error,omitempty"`
+	// TaskID 重解析成功时的新任务标识
+	TaskID string `json:"task_id,omitempty"`
+}
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// docURLFetcher URL 抓取函数签名（注入缝）
+type docURLFetcherFunc func(rawURL string) (body []byte, ext string, err error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// DeleteCtx 文档删除链（30.6c spec §1；chunk.delete 同语义：向量库先行 →
+// DAO 删 kb_chunk_meta + kb_doc，revision 历史保留可查）。
+// docDeleteVectorConcurrency 删除向量分块的并行度上限（chroma 单 client
+// 并发保护，31.5m 反馈④）
+const docDeleteVectorConcurrency = 8
+
+// ctx 命名避让方法集内既有 Delete（历史签名，转发见下）。
+func (s *DocService) Delete(ctx context.Context, docID string) error {
+	doc, err := s.store.Doc().Get(docID)
+	if err != nil {
+		return err
+	}
+	// 31.5c 反馈⑥：先取消在途解析任务（文件已删，worker 继续解析会产生孤儿分块
+	// 与"日志仍在提取"现象）——worker 在途走 ctx 取消收尾，pending 无执行体直接标 cancelled
+	tasks, terr := s.store.Task().ListByDoc(docID)
+	if terr == nil {
+		for i := range tasks {
+			if tasks[i].Status == "pending" || tasks[i].Status == "processing" {
+				_ = s.CancelParse(tasks[i].ID)
+			}
+		}
+	}
+	metas, err := s.store.Chunk().ListByDoc(docID)
+	if err != nil {
+		return err
+	}
+	if s.kbFactory != nil && len(metas) > 0 {
+		idx, err := s.kbFactory.CreateIndexer(ctx, doc.KBID)
+		if err != nil {
+			return err
+		}
+		editor, ok := idx.(indexer.ChunkEditor)
+		if !ok {
+			return fmt.Errorf("%w: indexer %T", indexer.ErrChunkOpUnsupported, idx)
+		}
+		indexName := "kb_" + doc.KBID + "_chunks"
+		// 向量库先行（设计文档 §7 操作顺序固定）。31.5m 反馈④：有界并行删除
+		// （大文档逐块串行是删除超时的主因）；单块失败聚合不中断——全部失败
+		// 汇总上抛（文档不删、可重试；幂等靠 embedStep DeleteIndex 先删后建）。
+		// ctx 超时/取消优先于聚合错误上抛
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, docDeleteVectorConcurrency)
+		var mu sync.Mutex
+		var failed []string
+		for i := range metas {
+			wg.Add(1)
+			go func(chunkID string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if _, err := editor.DeleteChunk(ctx, indexName, chunkID); err != nil {
+					mu.Lock()
+					failed = append(failed, chunkID)
+					mu.Unlock()
+				}
+			}(metas[i].ID)
+		}
+		wg.Wait()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if len(failed) > 0 {
+			return fmt.Errorf("删除向量分块失败 %d/%d（如 %s...）", len(failed), len(metas), failed[0])
+		}
+	}
+	// DAO 半边（文档删除清台账行；revision 历史保留）
+	if err := s.store.Chunk().DeleteByDoc(docID); err != nil {
+		return err
+	}
+	if err := s.store.Doc().Delete(docID); err != nil {
+		return err
+	}
+	// 磁盘半边（对齐 WeKnora knowledge_delete.go:626-635——台账行删完后清理
+	// 上传源文件；失败仅 warn 不回滚，"只孤儿存储不孤儿行"防 reparse/重删
+	// 僵尸）。删库链路 30.10 已有同款清理，单文档删除补齐同一半边：
+	// kb_uploads/{upload_id}/ 整目录（含解析 images/ 同级件），路径必须落在
+	// kb_uploads 根内（防 MetaJSON 被改后的路径逃逸）。
+	if doc.MetaJSON != "" {
+		var meta struct {
+			FinalPath string `json:"final_path"`
+		}
+		if json.Unmarshal([]byte(doc.MetaJSON), &meta) == nil && meta.FinalPath != "" {
+			uploadsRoot := filepath.Join(pathutil.WorkspaceDir(), "kb_uploads")
+			cleanDir := filepath.Clean(filepath.Dir(meta.FinalPath))
+			if strings.HasPrefix(cleanDir+string(filepath.Separator), uploadsRoot+string(filepath.Separator)) {
+				if err := os.RemoveAll(cleanDir); err != nil {
+					logger.Warn(logComponent).Str("doc_id", docID).Str("dir", cleanDir).Err(err).
+						Msg("doc upload source dir removal failed")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// BatchDelete 批量删除：逐条独立执行，单失败不中断，返回逐条结果
+func (s *DocService) BatchDelete(ctx context.Context, docIDs []string) ([]BatchItem, error) {
+	out := make([]BatchItem, 0, len(docIDs))
+	for _, id := range docIDs {
+		err := s.Delete(ctx, id)
+		out = append(out, BatchItem{ID: id, OK: err == nil, Error: errString(err)})
+	}
+	return out, nil
+}
+
+// UpdateDoc 文档改名/移动（30.6c；纯 DAO，已入库 chunk 不受影响）
+func (s *DocService) UpdateDoc(docID, fileName, folderPath string) (*KBDoc, error) {
+	doc, err := s.store.Doc().Get(docID)
+	if err != nil {
+		return nil, err
+	}
+	if fileName != "" {
+		doc.FileName = fileName
+	}
+	if folderPath != "" {
+		doc.FolderPath = folderPath
+	}
+	doc.UpdatedAt = time.Now().Unix()
+	if err := s.store.Doc().Update(doc); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+// BatchReparse 批量重解析：逐条 Reparse，单失败不中断，返回逐条结果
+func (s *DocService) BatchReparse(docIDs []string) ([]BatchItem, error) {
+	out := make([]BatchItem, 0, len(docIDs))
+	for _, id := range docIDs {
+		task, err := s.Reparse(id, nil)
+		if err != nil {
+			out = append(out, BatchItem{ID: id, OK: false, Error: errString(err)})
+			continue
+		}
+		out = append(out, BatchItem{ID: id, OK: true, TaskID: task.ID})
+	}
+	return out, nil
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrDocDuplicate 同 KB 内 content_hash 冲突（spec §4 DOC_DUPLICATE）
+var ErrDocDuplicate = errors.New("doc duplicate in kb")
+
+// ErrDocParseActive 文档解析在途（pending/processing 不可 reparse）
+var ErrDocParseActive = errors.New("doc parse in progress")
+
+// docURLFetcher 生产实现：net/http 拉取；扩展名按 URL 路径推断，缺省 .html
+var docURLFetcher docURLFetcherFunc = func(rawURL string) ([]byte, string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, "", fmt.Errorf("非法 URL: %s", rawURL)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, "", fmt.Errorf("仅支持 http/https: %s", rawURL)
+	}
+	resp, err := http.Get(rawURL)
+	if err != nil {
+		return nil, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("URL 拉取失败: HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 50<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	ext := strings.ToLower(filepath.Ext(u.Path))
+	switch ext {
+	case ".html", ".htm", ".md", ".txt", ".pdf", ".json":
+	default:
+		ext = ".html" // 缺省走 Web parser（13.14）
+	}
+	return body, ext, nil
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDocService 构造 DocService（kbFactory 可空——删除链以外的调用方零感知）
 func NewDocService(store *Store, kbFactory *RetrievalKBFactory) *DocService {
 	return &DocService{store: store, kbFactory: kbFactory}
@@ -213,7 +396,6 @@ func (s *DocService) List(kbID, status string) ([]KBDoc, error) {
 func (s *DocService) Get(docID string) (*KBDoc, error) { return s.store.Doc().Get(docID) }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // mustJSONString map→JSON 字符串（失败返回 "{}"，仅元数据展示字段）
 func mustJSONString(v any) string {
 	data, err := json.Marshal(v)
@@ -221,156 +403,6 @@ func mustJSONString(v any) string {
 		return "{}"
 	}
 	return string(data)
-}
-
-// DeleteCtx 文档删除链（30.6c spec §1；chunk.delete 同语义：向量库先行 →
-// DAO 删 kb_chunk_meta + kb_doc，revision 历史保留可查）。
-// docDeleteVectorConcurrency 删除向量分块的并行度上限（chroma 单 client
-// 并发保护，31.5m 反馈④）
-const docDeleteVectorConcurrency = 8
-
-// ctx 命名避让方法集内既有 Delete（历史签名，转发见下）。
-func (s *DocService) Delete(ctx context.Context, docID string) error {
-	doc, err := s.store.Doc().Get(docID)
-	if err != nil {
-		return err
-	}
-	// 31.5c 反馈⑥：先取消在途解析任务（文件已删，worker 继续解析会产生孤儿分块
-	// 与"日志仍在提取"现象）——worker 在途走 ctx 取消收尾，pending 无执行体直接标 cancelled
-	tasks, terr := s.store.Task().ListByDoc(docID)
-	if terr == nil {
-		for i := range tasks {
-			if tasks[i].Status == "pending" || tasks[i].Status == "processing" {
-				_ = s.CancelParse(tasks[i].ID)
-			}
-		}
-	}
-	metas, err := s.store.Chunk().ListByDoc(docID)
-	if err != nil {
-		return err
-	}
-	if s.kbFactory != nil && len(metas) > 0 {
-		idx, err := s.kbFactory.CreateIndexer(ctx, doc.KBID)
-		if err != nil {
-			return err
-		}
-		editor, ok := idx.(indexer.ChunkEditor)
-		if !ok {
-			return fmt.Errorf("%w: indexer %T", indexer.ErrChunkOpUnsupported, idx)
-		}
-		indexName := "kb_" + doc.KBID + "_chunks"
-		// 向量库先行（设计文档 §7 操作顺序固定）。31.5m 反馈④：有界并行删除
-		// （大文档逐块串行是删除超时的主因）；单块失败聚合不中断——全部失败
-		// 汇总上抛（文档不删、可重试；幂等靠 embedStep DeleteIndex 先删后建）。
-		// ctx 超时/取消优先于聚合错误上抛
-		var wg sync.WaitGroup
-		sem := make(chan struct{}, docDeleteVectorConcurrency)
-		var mu sync.Mutex
-		var failed []string
-		for i := range metas {
-			wg.Add(1)
-			go func(chunkID string) {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				if _, err := editor.DeleteChunk(ctx, indexName, chunkID); err != nil {
-					mu.Lock()
-					failed = append(failed, chunkID)
-					mu.Unlock()
-				}
-			}(metas[i].ID)
-		}
-		wg.Wait()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if len(failed) > 0 {
-			return fmt.Errorf("删除向量分块失败 %d/%d（如 %s...）", len(failed), len(metas), failed[0])
-		}
-	}
-	// DAO 半边（文档删除清台账行；revision 历史保留）
-	if err := s.store.Chunk().DeleteByDoc(docID); err != nil {
-		return err
-	}
-	if err := s.store.Doc().Delete(docID); err != nil {
-		return err
-	}
-	// 磁盘半边（对齐 WeKnora knowledge_delete.go:626-635——台账行删完后清理
-	// 上传源文件；失败仅 warn 不回滚，"只孤儿存储不孤儿行"防 reparse/重删
-	// 僵尸）。删库链路 30.10 已有同款清理，单文档删除补齐同一半边：
-	// kb_uploads/{upload_id}/ 整目录（含解析 images/ 同级件），路径必须落在
-	// kb_uploads 根内（防 MetaJSON 被改后的路径逃逸）。
-	if doc.MetaJSON != "" {
-		var meta struct {
-			FinalPath string `json:"final_path"`
-		}
-		if json.Unmarshal([]byte(doc.MetaJSON), &meta) == nil && meta.FinalPath != "" {
-			uploadsRoot := filepath.Join(pathutil.WorkspaceDir(), "kb_uploads")
-			cleanDir := filepath.Clean(filepath.Dir(meta.FinalPath))
-			if strings.HasPrefix(cleanDir+string(filepath.Separator), uploadsRoot+string(filepath.Separator)) {
-				if err := os.RemoveAll(cleanDir); err != nil {
-					logger.Warn(logComponent).Str("doc_id", docID).Str("dir", cleanDir).Err(err).
-						Msg("doc upload source dir removal failed")
-				}
-			}
-		}
-	}
-	return nil
-}
-
-// BatchDelete 批量删除：逐条独立执行，单失败不中断，返回逐条结果
-func (s *DocService) BatchDelete(ctx context.Context, docIDs []string) ([]BatchItem, error) {
-	out := make([]BatchItem, 0, len(docIDs))
-	for _, id := range docIDs {
-		err := s.Delete(ctx, id)
-		out = append(out, BatchItem{ID: id, OK: err == nil, Error: errString(err)})
-	}
-	return out, nil
-}
-
-// UpdateDoc 文档改名/移动（30.6c；纯 DAO，已入库 chunk 不受影响）
-func (s *DocService) UpdateDoc(docID, fileName, folderPath string) (*KBDoc, error) {
-	doc, err := s.store.Doc().Get(docID)
-	if err != nil {
-		return nil, err
-	}
-	if fileName != "" {
-		doc.FileName = fileName
-	}
-	if folderPath != "" {
-		doc.FolderPath = folderPath
-	}
-	doc.UpdatedAt = time.Now().Unix()
-	if err := s.store.Doc().Update(doc); err != nil {
-		return nil, err
-	}
-	return doc, nil
-}
-
-// BatchReparse 批量重解析：逐条 Reparse，单失败不中断，返回逐条结果
-func (s *DocService) BatchReparse(docIDs []string) ([]BatchItem, error) {
-	out := make([]BatchItem, 0, len(docIDs))
-	for _, id := range docIDs {
-		task, err := s.Reparse(id, nil)
-		if err != nil {
-			out = append(out, BatchItem{ID: id, OK: false, Error: errString(err)})
-			continue
-		}
-		out = append(out, BatchItem{ID: id, OK: true, TaskID: task.ID})
-	}
-	return out, nil
-}
-
-// BatchItem 批量操作单条结果（30.6c 响应契约）
-type BatchItem struct {
-	// ID 目标条目标识
-	ID string `json:"id"`
-	// OK 单条成败
-	OK bool `json:"ok"`
-	// Error 失败原因（成功为空）
-	Error string `json:"error,omitempty"`
-	// TaskID 重解析成功时的新任务标识
-	TaskID string `json:"task_id,omitempty"`
 }
 
 // errString 错误转串（nil → 空）
@@ -431,39 +463,6 @@ func (s *DocService) ImportURL(kbID, rawURL string, root string) (*KBTask, *KBDo
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:])
 	return s.SubmitParseTask(kbID, name, target, int64(len(body)), hash, nil)
-}
-
-// docURLFetcher URL 抓取函数签名（注入缝）
-type docURLFetcherFunc func(rawURL string) (body []byte, ext string, err error)
-
-// docURLFetcher 生产实现：net/http 拉取；扩展名按 URL 路径推断，缺省 .html
-var docURLFetcher docURLFetcherFunc = func(rawURL string) ([]byte, string, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return nil, "", fmt.Errorf("非法 URL: %s", rawURL)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, "", fmt.Errorf("仅支持 http/https: %s", rawURL)
-	}
-	resp, err := http.Get(rawURL)
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("URL 拉取失败: HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 50<<20))
-	if err != nil {
-		return nil, "", err
-	}
-	ext := strings.ToLower(filepath.Ext(u.Path))
-	switch ext {
-	case ".html", ".htm", ".md", ".txt", ".pdf", ".json":
-	default:
-		ext = ".html" // 缺省走 Web parser（13.14）
-	}
-	return body, ext, nil
 }
 
 // docEnhanceOverride 读 doc.MetaJSON 的文档级增强覆盖（31.5m；nil = 未下发）。

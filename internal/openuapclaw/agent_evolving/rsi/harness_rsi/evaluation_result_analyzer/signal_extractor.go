@@ -13,19 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 指纹归一化正则（顺序敏感：ts → uuid → path → hex → line，见 spec §3.6）。
-// Python: signal_extractor.py:24-28
-var (
-	tsPattern   = regexp.MustCompile(`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?`)
-	uuidPattern = regexp.MustCompile(`\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`)
-	pathPattern = regexp.MustCompile(`[A-Za-z]:[/\\][^\s,;'\"\]]+|/[/\w.\-]+`)
-	hexPattern  = regexp.MustCompile(`\b[0-9a-fA-F]{6,}\b`)
-	linePattern = regexp.MustCompile(`:\d+`)
-	maxIterMark = "Max iterations reached without completion"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // GenericSignalExtractor default/exact_match 的确定性提取器。
 // Python: signal_extractor.py:33 GenericSignalExtractor（name="generic"）。
 type GenericSignalExtractor struct{}
@@ -431,6 +418,18 @@ func (LlmJudgeSignalExtractor) Extract(summary EvaluationSummaryInput, caseInput
 	}
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 指纹归一化正则（顺序敏感：ts → uuid → path → hex → line，见 spec §3.6）。
+// Python: signal_extractor.py:24-28
+var (
+	tsPattern   = regexp.MustCompile(`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?`)
+	uuidPattern = regexp.MustCompile(`\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b`)
+	pathPattern = regexp.MustCompile(`[A-Za-z]:[/\\][^\s,;'\"\]]+|/[/\w.\-]+`)
+	hexPattern  = regexp.MustCompile(`\b[0-9a-fA-F]{6,}\b`)
+	linePattern = regexp.MustCompile(`:\d+`)
+	maxIterMark = "Max iterations reached without completion"
+)
+
 // signalExtractorRegistry 提取器注册表（Python dict → Go map + RWMutex）。
 // Python: signal_extractor.py:439-451 _EXTRACTOR_MAP
 var (
@@ -443,6 +442,7 @@ var (
 	}
 )
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RegisterSignalExtractor 注册评估器适配器提供的按方法提取器。
 // Python: signal_extractor.py:454-461 register_signal_extractor
 func RegisterSignalExtractor(method string, extractor SignalExtractor) error {
@@ -473,7 +473,6 @@ func BuildSignalExtractor(method string) SignalExtractor {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // fingerprintError 归一化报错字符串中的易变 token，产出稳定聚类键。
 // 替换顺序即语义（ts → uuid → path → hex → line → 压空白），与 Python 逐条对应。
 // Python: signal_extractor.py:31-41 _fingerprint_error

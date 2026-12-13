@@ -26,11 +26,14 @@ type MemberSkillToolkitRail struct {
 	manager *skillruntime.SkillManager
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译时验证 AgentRail 接口实现
+var _ agentinterfaces.AgentRail = (*MemberSkillToolkitRail)(nil)
+
 // 编译时验证 AgentRail 接口实现
 var _ agentinterfaces.AgentRail = (*MemberSkillToolkitRail)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewMemberSkillToolkitRail 创建 MemberSkillToolkitRail 实例。
 // 对齐 Python: MemberSkillToolkitRail(workspace_dir)
 func NewMemberSkillToolkitRail(workspaceDir string) *MemberSkillToolkitRail {
@@ -119,11 +122,7 @@ func (r *MemberSkillToolkitRail) Uninit(agent agentinterfaces.BaseAgent) error {
 	return nil
 }
 
-// 编译时验证 AgentRail 接口实现
-var _ agentinterfaces.AgentRail = (*MemberSkillToolkitRail)(nil)
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // qualifyToolID 为工具 ID 追加 agent 后缀（成员作用域隔离）。
 // 对齐 Python: _qualify_tool_id(tool_id, agent_id) → f"{tool_id}_{agent_id}"
 func qualifyToolID(toolID string, agentID string) string {

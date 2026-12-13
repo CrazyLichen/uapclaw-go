@@ -19,13 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// RailPriority 可靠性轨优先级。
-//
-// Python: rail.py ReliabilityRail.priority = 5。
-const RailPriority = 5
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ReliabilityRail 采集成员内部信号并应用可逆本地纠偏。
 //
 // Python: rail.py ReliabilityRail（DeepAgentRail 子类）。每个成员一条。各生命周期
@@ -46,8 +39,22 @@ type ReliabilityRail struct {
 	localReporter *LocalAnomalyReporter
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// RailPriority 可靠性轨优先级。
+//
+// Python: rail.py ReliabilityRail.priority = 5。
+const RailPriority = 5
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// modelFailureFields 模型组裁决白名单字段。
+//
+// Python: rail.py _MODEL_FAILURE_FIELDS。
+var modelFailureFields = []string{"route_case", "reason", "pinned_model", "failures", "usable", "user_action_required"}
+
+// ensure llmschema 引用（Content 类型为 string，无需额外导入符号）
+var _ = llmschema.AssistantMessage{}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewReliabilityRail 构造可靠性轨（priority=5）。
 //
 // Python: rail.py ReliabilityRail.__init__。
@@ -275,6 +282,7 @@ func (r *ReliabilityRail) emitCBC(ctx context.Context, cbc *agentinterfaces.Agen
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // measureResponse 尽力提取输出文本/思考长度。
 //
 // Python: rail.py _measure_response。返回 (text_len, thinking_len)，
@@ -302,8 +310,6 @@ func measureResponse(cbc *agentinterfaces.AgentCallbackContext) (*int, *int) {
 	return textLen, thinkingLen
 }
 
-// ──────────────────────────── 包级助手（rail.py 模块级函数） ────────────────────────────
-
 // errText 把异常渲染成稳定的短错误串。
 //
 // Python: rail.py _error_text。
@@ -315,11 +321,6 @@ func errText(exc error) *string {
 	s := exc.Error()
 	return &s
 }
-
-// modelFailureFields 模型组裁决白名单字段。
-//
-// Python: rail.py _MODEL_FAILURE_FIELDS。
-var modelFailureFields = []string{"route_case", "reason", "pinned_model", "failures", "usable", "user_action_required"}
 
 // modelFailure 提取模型组客户端附加到 exc 上的路由裁决。
 //
@@ -376,6 +377,3 @@ func strOf(v any) string {
 	}
 	return ""
 }
-
-// ensure llmschema 引用（Content 类型为 string，无需额外导入符号）
-var _ = llmschema.AssistantMessage{}

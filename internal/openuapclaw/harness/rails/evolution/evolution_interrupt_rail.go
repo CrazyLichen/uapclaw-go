@@ -18,24 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// evolutionInterruptRailPriority 审批中断 rail 优先级。
-	// Python: EvolutionInterruptRail.priority = 89 (evolution_interrupt_rail.py:35)
-	evolutionInterruptRailPriority = 89
-	// evolutionInterruptSource 中断来源标识。
-	// Python: EVOLUTION_INTERRUPT_SOURCE (evolution_interrupt_rail.py:37)
-	evolutionInterruptSource = "evolution_interrupt"
-)
-
-// activeEvolutionToolOperations 演进工具名 → 操作类型映射。
-// Python: _ACTIVE_EVOLUTION_TOOL_OPERATIONS (evolution_interrupt_rail.py:29-33)
-var activeEvolutionToolOperations = map[string]string{
-	"evolve_skill_experiences":   "evolve",
-	"simplify_skill_experiences": "simplify",
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EvolutionInterruptRail 活跃技能演进工具的审批中断 rail。
 // Python: EvolutionInterruptRail(BaseInterruptRail) (evolution_interrupt_rail.py:35-76)
 type EvolutionInterruptRail struct {
@@ -66,13 +48,28 @@ type EvolutionSubmissionService interface {
 	PrepareSimplifySubmission(subject map[string]any, actions []map[string]any) error
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// evolutionInterruptRailPriority 审批中断 rail 优先级。
+	// Python: EvolutionInterruptRail.priority = 89 (evolution_interrupt_rail.py:35)
+	evolutionInterruptRailPriority = 89
+	// evolutionInterruptSource 中断来源标识。
+	// Python: EVOLUTION_INTERRUPT_SOURCE (evolution_interrupt_rail.py:37)
+	evolutionInterruptSource = "evolution_interrupt"
+)
+
 // ──────────────────────────── 全局变量 ────────────────────────────
+// activeEvolutionToolOperations 演进工具名 → 操作类型映射。
+// Python: _ACTIVE_EVOLUTION_TOOL_OPERATIONS (evolution_interrupt_rail.py:29-33)
+var activeEvolutionToolOperations = map[string]string{
+	"evolve_skill_experiences":   "evolve",
+	"simplify_skill_experiences": "simplify",
+}
 
 // 编译时验证 AgentRail 接口实现
 var _ agentinterfaces.AgentRail = (*EvolutionInterruptRail)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewEvolutionInterruptRail 创建审批中断 rail。
 // Python: EvolutionInterruptRail.__init__ (evolution_interrupt_rail.py:41-52)
 // review_runtime/submission_service 经 Configure 绑定（构造期 nil，对齐 Python 默认值）。
@@ -308,6 +305,7 @@ func (r *EvolutionInterruptRail) approvalUIOptions() []map[string]any {
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // actionPayloadSchema 动作载荷 schema。
 // Python: _action_payload_schema (evolution_interrupt_rail.py:271-280)
 func actionPayloadSchema() map[string]any {
@@ -466,8 +464,6 @@ func (r *EvolutionInterruptRail) errorData(toolName string, cbc *agentinterfaces
 		"selected_proposal_ids": stringListOrEmpty(args["selected_proposal_ids"]),
 	}
 }
-
-// ──────────────────────────── 包级辅助 ────────────────────────────
 
 // textOr 返回首个非空文本。
 // Python: _text_or (evolution_interrupt_rail.py:239-245)

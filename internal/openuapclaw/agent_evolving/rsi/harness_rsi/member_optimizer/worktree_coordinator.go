@@ -19,12 +19,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// MemberWorktreeCoordinator 为并行 member 优化动作分配隔离工作区。
+// Python: worktree_coordinator.py:96-99 MemberWorktreeCoordinator。
+type MemberWorktreeCoordinator struct {
+	// config WorktreeConfig（Python 可选配置；Go 预留槽位 ⤴️消费者接线）
+	config any
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // MemberWorktreesDirName worktrees 目录名。
 // Python: worktree_coordinator.py:20 MEMBER_WORKTREES_DIR_NAME。
 const MemberWorktreesDirName = "wt"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RoleWorktreePath 角色的短哈希 worktree 根。
 // Python: worktree_coordinator.py:54-56 role_worktree_path。
 func RoleWorktreePath(worktreesDir, role string) string {
@@ -90,15 +97,6 @@ func ValidateWorktreePath(path string, roleWorktreeRoot string) bool {
 		}
 	}
 	return true
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// MemberWorktreeCoordinator 为并行 member 优化动作分配隔离工作区。
-// Python: worktree_coordinator.py:96-99 MemberWorktreeCoordinator。
-type MemberWorktreeCoordinator struct {
-	// config WorktreeConfig（Python 可选配置；Go 预留槽位 ⤴️消费者接线）
-	config any
 }
 
 // NewMemberWorktreeCoordinator 构造协调器（Python __init__）。
@@ -172,7 +170,6 @@ func PrepareActionWorktree(action MemberOptimizationAction, integrationWorktree,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // roleWorktreeName 角色短哈希（sha1 前 8 位）。
 // Python: worktree_coordinator.py:51-53 _role_worktree_name。
 func roleWorktreeName(role string) string {

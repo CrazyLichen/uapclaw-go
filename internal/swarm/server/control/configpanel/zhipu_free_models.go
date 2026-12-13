@@ -26,21 +26,12 @@ const ZhipuAPIBase = "https://open.bigmodel.cn/api/paas/v4"
 // 限额度子账号 key 并定期轮换。
 const ZhipuBuiltinAPIKey = "248437165669436c974ec48bb225ea46.1TijBhebTLsPkzuc"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // zhipuFreeModelIDs 界面展示的 GLM 免费模型（智谱官方长期免费档；
 // 模型轮换时改此表即可）。
 var zhipuFreeModelIDs = []string{"glm-4.5-flash"}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-// resolveZhipuAPIKey 解析内置 bearer：env ZHIPU_BUILTIN_API_KEY 优先，
-// 未配置回内置常量。
-func resolveZhipuAPIKey() string {
-	if k := os.Getenv("ZHIPU_BUILTIN_API_KEY"); k != "" {
-		return k
-	}
-	return ZhipuBuiltinAPIKey
-}
-
 // ZhipuFreeModelEntries 内置免费模型条目（models.defaults 形状，与
 // buildZenModelEntry 同构：client_provider=OpenAI 走 OpenAI 兼容协议）。
 func ZhipuFreeModelEntries() []map[string]any {
@@ -104,4 +95,14 @@ func AppendZhipuFreeModels(models []map[string]any) []map[string]any {
 		existingNames[modelName] = true
 	}
 	return models
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// resolveZhipuAPIKey 解析内置 bearer：env ZHIPU_BUILTIN_API_KEY 优先，
+// 未配置回内置常量。
+func resolveZhipuAPIKey() string {
+	if k := os.Getenv("ZHIPU_BUILTIN_API_KEY"); k != "" {
+		return k
+	}
+	return ZhipuBuiltinAPIKey
 }

@@ -22,29 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// probeWait 探测等待窗口
-	// Python: _PROBE_WAIT_SECONDS = 0.2
-	probeWait = 200 * time.Millisecond
-
-	// probeRetry 探测失败后的重试间隔
-	// Python: _PROBE_RETRY_SECONDS = 30.0
-	probeRetry = 30 * time.Second
-)
-
-// probeEnvNames 参与探测缓存身份的环境变量名。
-// Python: _PROBE_ENV_NAMES
-var probeEnvNames = []string{
-	"PATH", "PATHEXT", "SystemRoot", "GIT_BASH", "GIT_BASH_PATH",
-	"ProgramFiles", "ProgramFiles(x86)", "LocalAppData", "HOME",
-	"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "NoDefaultCurrentDirectoryInExePath",
-}
-
-// shellProbeLogComponent 日志组件
-var shellProbeLogComponent = logger.ComponentAgentServer
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ShellCapabilities 完成的能力快照，或显式未验证的兜底。
 //
 // Python: ShellCapabilities (dataclass, frozen)
@@ -110,8 +87,34 @@ func (k environmentKey) equal(other environmentKey) bool {
 	return true
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// probeWait 探测等待窗口
+	// Python: _PROBE_WAIT_SECONDS = 0.2
+	probeWait = 200 * time.Millisecond
 
+	// probeRetry 探测失败后的重试间隔
+	// Python: _PROBE_RETRY_SECONDS = 30.0
+	probeRetry = 30 * time.Second
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// probeEnvNames 参与探测缓存身份的环境变量名。
+// Python: _PROBE_ENV_NAMES
+var probeEnvNames = []string{
+	"PATH", "PATHEXT", "SystemRoot", "GIT_BASH", "GIT_BASH_PATH",
+	"ProgramFiles", "ProgramFiles(x86)", "LocalAppData", "HOME",
+	"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "NoDefaultCurrentDirectoryInExePath",
+}
+
+// shellProbeLogComponent 日志组件
+var shellProbeLogComponent = logger.ComponentAgentServer
+
+// capabilityCache 进程级共享缓存。
+// Python: _CAPABILITY_CACHE = _ShellCapabilityCache()
+var capabilityCache = newShellCapabilityCache()
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // GetShellCapabilities 获取共享能力，不在调用方 goroutine 上执行可执行文件发现。
 //
 // Python: get_shell_capabilities (shell_environment.py:160-162)，
@@ -152,11 +155,6 @@ func BuildShellEnvironmentPrompt(language, osType string, capabilities ShellCapa
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// capabilityCache 进程级共享缓存。
-// Python: _CAPABILITY_CACHE = _ShellCapabilityCache()
-var capabilityCache = newShellCapabilityCache()
-
 // newShellCapabilityCache 创建缓存（测试可注入 nowFunc）。
 func newShellCapabilityCache() *shellCapabilityCache {
 	return &shellCapabilityCache{nowFunc: time.Now}

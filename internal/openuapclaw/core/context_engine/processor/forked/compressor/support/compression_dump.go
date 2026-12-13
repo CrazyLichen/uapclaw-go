@@ -14,13 +14,6 @@ import (
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
-// CompressionDumpDirEnv 压缩产物落盘目录环境变量。
-// Python: compression_dump.py:24 COMPRESSION_DUMP_DIR_ENV（OPENJIUWEN_*，
-// 本仓环境变量统一改前缀 OPENUAPCLAW_*，同偏差 D-24.2-5 口径）。
-const CompressionDumpDirEnv = "OPENUAPCLAW_COMPRESSION_DUMP_DIR"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // Python: compression_dump.py 直接引用 PrefixCompactProcessor 类型
 // （processor.resolve_context_max / processor.count_messages_tokens）；
 // Go 侧 compressor → support 单向导入，dump 反向引用会成环（Python 靠
@@ -39,14 +32,6 @@ type DumpContextIdentifiers interface {
 	WorkspaceDir() string
 	// TokenCounter token 计数器（iface.ModelContext 已有，dump 直接消费）
 	TokenCounter() token.TokenCounter
-}
-
-// dumpProcessorTokenUsage dump 视角的 token 计数（等价 processor.count_messages_tokens
-// (messages, context)。原 DumpProcessorStats/DumpContextIdentifiers 双接口已按用户裁决
-// 合并为单 DumpContextIdentifiers（+TokenCounter 能力），dump 与 util 同包直接消费，
-// 处理器转发层无信息增量已删除。）
-func dumpProcessorTokenUsage(mc DumpContextIdentifiers, messages []llm_schema.BaseMessage) int {
-	return CountMessagesTokens(messages, mc.TokenCounter(), "", "", false)
 }
 
 // CompressionSpanShape dump 视角的 span 只读形状（计数用）。
@@ -88,16 +73,20 @@ type CompressionDumpInput struct {
 	Usage map[string]any
 }
 
-// configGetter 从 Config（map[string]any 或 struct+tag）读取键值。
-// Python: getattr(config, field, None)。map 形态直接取；其余形态由调用方
-// 传入的键不存在时返回零值（保持 best-effort 语义）。
-func configGetter(config any) func(key string) any {
-	if m, ok := config.(map[string]any); ok {
-		return func(key string) any { return m[key] }
-	}
-	return func(string) any { return nil }
-}
+// ──────────────────────────── 常量 ────────────────────────────
+// CompressionDumpDirEnv 压缩产物落盘目录环境变量。
+// Python: compression_dump.py:24 COMPRESSION_DUMP_DIR_ENV（OPENJIUWEN_*，
+// 本仓环境变量统一改前缀 OPENUAPCLAW_*，同偏差 D-24.2-5 口径）。
+const CompressionDumpDirEnv = "OPENUAPCLAW_COMPRESSION_DUMP_DIR"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// logComponent 日志组件标识
+var logComponent = logger.ComponentAgentCore
+
+// dumpSafeFilenamePartRe 文件名净化正则（[^A-Za-z0-9_.-]+ → "-"）
+var dumpSafeFilenamePartRe = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // DumpCompressionArtifact 落盘单次压缩调用产物，供离线效果分析。
 // 目录解析顺序：config.compression_dump_dir > 环境变量 > workspace 默认目录。
 // 返回写入的文件路径；禁用或失败返回空串。文件系统错误一律吞掉，
@@ -178,10 +167,24 @@ func DumpCompressionArtifact(compression *CompressionDumpInput) string {
 	return dumpPath
 }
 
-// logComponent 日志组件标识
-var logComponent = logger.ComponentAgentCore
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// dumpProcessorTokenUsage dump 视角的 token 计数（等价 processor.count_messages_tokens
+// (messages, context)。原 DumpProcessorStats/DumpContextIdentifiers 双接口已按用户裁决
+// 合并为单 DumpContextIdentifiers（+TokenCounter 能力），dump 与 util 同包直接消费，
+// 处理器转发层无信息增量已删除。）
+func dumpProcessorTokenUsage(mc DumpContextIdentifiers, messages []llm_schema.BaseMessage) int {
+	return CountMessagesTokens(messages, mc.TokenCounter(), "", "", false)
+}
+
+// configGetter 从 Config（map[string]any 或 struct+tag）读取键值。
+// Python: getattr(config, field, None)。map 形态直接取；其余形态由调用方
+// 传入的键不存在时返回零值（保持 best-effort 语义）。
+func configGetter(config any) func(key string) any {
+	if m, ok := config.(map[string]any); ok {
+		return func(key string) any { return m[key] }
+	}
+	return func(string) any { return nil }
+}
 
 // resolveDumpDir 三级目录解析
 // Python: compression_dump.py:105 (_resolve_dump_dir)
@@ -274,9 +277,6 @@ func buildDumpFileName(sessionID string, processorType string) string {
 	return strings.Join(parts, "_") + ".json"
 }
 
-// dumpSafeFilenamePartRe 文件名净化正则（[^A-Za-z0-9_.-]+ → "-"）
-var dumpSafeFilenamePartRe = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
-
 // safeFilenamePart 文件名净化，超长截断到 80
 // Python: compression_dump.py:183 (_safe_filename_part)
 func safeFilenamePart(value string) string {
@@ -326,9 +326,6 @@ func toDumpJSONable(value any) any {
 		return fmt.Sprint(value)
 	}
 }
-
-// 日志封装（组件级 logger；support 为基础设施层 → ComponentCommon）
-// Python: compression_dump.py logger.info("[..] compression dump skipped..") 等
 
 // logDumpSkip 记录跳过（无可用目录）
 // Python: compression_dump.py:51 logger.info("[%s] compression dump skipped: no dump dir resolved", ...)

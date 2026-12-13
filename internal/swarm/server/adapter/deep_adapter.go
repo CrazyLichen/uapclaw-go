@@ -421,13 +421,11 @@ type ApprovalAnswer struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // persistentCheckpointerInitTimeout 持久化检查点器初始化超时上限。
 // SQLite 打开是磁盘 IO，卡住时不能无限占用全局初始化锁。
 const persistentCheckpointerInitTimeout = 30 * time.Second
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // persistentCheckpointerReady 持久化检查点器是否已就绪。
 // Python: interface_deep.py (_PERSISTENT_CHECKPOINTER_READY)
 var persistentCheckpointerReady bool
@@ -454,31 +452,11 @@ var placeholderAPIBase = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SetDefaultSendPushFunc 设置默认推送函数。
 // 由 AgentServer 启动时调用，为未显式注入 sendPushFunc 的 DeepAdapter 实例提供默认值。
 // 避免 adapter→server→adapter 循环依赖。
 func SetDefaultSendPushFunc(fn func(ctx context.Context, msg map[string]any) error) {
 	defaultSendPushFunc = fn
-}
-
-func init() {
-	// 23.8: 视频生成盯单交付的推送桥接（D-23.8-5）。
-	// Python: video_gen_tools.py 的 send_runtime_push；Go 侧经
-	// SetDefaultSendPushFunc（send_runtime_push.go 同一缝）注入。
-	// D-23.8-4 已回收：rootcontext 叶子包拆分后 video_gen_tools 直接
-	// rootcontext.CurrentRootDecisionContext(ctx)，无需装配层注入三元组。
-	swarmtools.SetVideoGenRuntimePush(func(msg map[string]any) bool {
-		// Python: send_runtime_push(msg) 的 pushed 布尔语义
-		fn := defaultSendPushFunc
-		if fn == nil {
-			return false
-		}
-		return fn(context.Background(), msg) == nil
-	})
-	// SetVideoGenSendFileFunc 已删（D-23.8-5 回收）：videoGenSendFile 经
-	// deliverWatchResult 按 RootDecisionContext 三元组 ctx 现建 SendFileToolkit，
-	// 与 Python video_gen_tools.py L172-176 同构，无注入缝。
 }
 
 // ResetPersistentCheckpointer 重置持久化检查点器就绪标记（仅测试用）。
@@ -2973,6 +2951,26 @@ func (d *DeepAdapter) getSendPushFunc() func(ctx context.Context, msg map[string
 // 同一缺口在 team_manager_spec.go 的 rail_manager 扩展循环处也有引用。
 func (d *DeepAdapter) loadUserRails() {
 	logger.Debug(logComponent).Msg("loadUserRails: Python-only capability (dynamic import of user .py rails), no Go equivalent")
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+func init() {
+	// 23.8: 视频生成盯单交付的推送桥接（D-23.8-5）。
+	// Python: video_gen_tools.py 的 send_runtime_push；Go 侧经
+	// SetDefaultSendPushFunc（send_runtime_push.go 同一缝）注入。
+	// D-23.8-4 已回收：rootcontext 叶子包拆分后 video_gen_tools 直接
+	// rootcontext.CurrentRootDecisionContext(ctx)，无需装配层注入三元组。
+	swarmtools.SetVideoGenRuntimePush(func(msg map[string]any) bool {
+		// Python: send_runtime_push(msg) 的 pushed 布尔语义
+		fn := defaultSendPushFunc
+		if fn == nil {
+			return false
+		}
+		return fn(context.Background(), msg) == nil
+	})
+	// SetVideoGenSendFileFunc 已删（D-23.8-5 回收）：videoGenSendFile 经
+	// deliverWatchResult 按 RootDecisionContext 三元组 ctx 现建 SendFileToolkit，
+	// 与 Python video_gen_tools.py L172-176 同构，无注入缝。
 }
 
 // parseApprovalAnswersFromAny 从 any 类型解析为 []ApprovalAnswer。

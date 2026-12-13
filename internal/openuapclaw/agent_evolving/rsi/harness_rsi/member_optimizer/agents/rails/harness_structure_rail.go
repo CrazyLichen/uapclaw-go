@@ -14,14 +14,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// sectionName 注入的提示词分段名。
-const sectionName = "member_harness_structure"
-
-// sectionPriority 分段优先级（Python _SECTION_PRIORITY = 88）。
-const sectionPriority = 88
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // HarnessStructureRail 把目标 harness 结构摘要注入 planner 系统提示词。
 // Python: harness_structure_rail.py HarnessStructureRail(DeepAgentRail)。
 type HarnessStructureRail struct {
@@ -30,8 +22,14 @@ type HarnessStructureRail struct {
 	harnessSummaries map[string]string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// sectionName 注入的提示词分段名。
+const sectionName = "member_harness_structure"
 
+// sectionPriority 分段优先级（Python _SECTION_PRIORITY = 88）。
+const sectionPriority = 88
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewHarnessStructureRail 构造结构摘要护栏。
 func NewHarnessStructureRail(harnessSummaries map[string]string) *HarnessStructureRail {
 	copied := map[string]string{}

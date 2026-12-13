@@ -27,14 +27,12 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// fallbackLogged 防止重复打回退日志
 	fallbackLogged bool
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // UserHomeDir 获取用户主目录。
 func UserHomeDir() string {
 	return path.UserHomeDir()
@@ -89,9 +87,6 @@ func EnvFile() string {
 	return path.EnvFile()
 }
 
-// 以下路径辅助函数始终基于 WorkspaceDir() 派生，不受回退影响。
-// Python: 各 get_xxx_dir() 函数
-
 // AgentRootDir 返回 Agent 根目录：WorkspaceDir()/agent
 func AgentRootDir() string {
 	return path.AgentRootDir()
@@ -119,25 +114,6 @@ func RuntimeStatePath(sessionID string) string {
 		sid = "default"
 	}
 	return filepath.Join(ConfigDir(), "runtime_state", sid+".yaml")
-}
-
-// sanitizeRuntimeStateKey 会话键净化：非 [A-Za-z0-9_.-] 字符替换为 _，截 128。
-// Python: re.sub(r"[^A-Za-z0-9_.-]", "_", sid)[:128]。
-func sanitizeRuntimeStateKey(sessionID string) string {
-	sid := strings.TrimSpace(sessionID)
-	var b strings.Builder
-	for _, r := range sid {
-		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-		}
-	}
-	out := b.String()
-	if len(out) > 128 {
-		out = out[:128]
-	}
-	return out
 }
 
 // AgentSessionsDir 返回 Agent 会话目录：WorkspaceDir()/agent/sessions
@@ -207,6 +183,24 @@ func AgentTeamsHomeDir() string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// sanitizeRuntimeStateKey 会话键净化：非 [A-Za-z0-9_.-] 字符替换为 _，截 128。
+// Python: re.sub(r"[^A-Za-z0-9_.-]", "_", sid)[:128]。
+func sanitizeRuntimeStateKey(sessionID string) string {
+	sid := strings.TrimSpace(sessionID)
+	var b strings.Builder
+	for _, r := range sid {
+		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if len(out) > 128 {
+		out = out[:128]
+	}
+	return out
+}
 
 // logFallbackIfNeeded 检查 path 包的回退状态并补日志。
 func logFallbackIfNeeded() {

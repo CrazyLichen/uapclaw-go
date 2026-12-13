@@ -6,6 +6,7 @@
 //
 // 偏差（登记 D-18-a-4）：Python 切片函数位于 server/runtime 包内，Go 侧因 runtime 包
 // 反向依赖 adapter（image_modality_warmup）构成 import cycle，下沉为叶子子包 equipment。
+
 package equipment
 
 import (

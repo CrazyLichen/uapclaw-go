@@ -17,16 +17,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// mutationRequestSchemaVersion 幂等摘要 schema（对齐 mutations.py:239）
-	mutationRequestSchemaVersion = "Symphony-skill-graph-mutation-request-v2"
-)
-
-// nonAlnumPattern 版本派生时剥离的非字母数字字符（对齐 mutations.py:652）
-var nonAlnumPattern = regexp.MustCompile(`[^A-Za-z0-9]+`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MutationRequest 归一化校验后的批次请求。
 // 对齐 mutations.py:30
 type MutationRequest struct {
@@ -49,10 +39,36 @@ type MutationJournal struct {
 	store *GraphArtifactStore
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// AtomicInventoryProvider 原子库存提供方（对齐 provider.inventory_snapshot）。
+// D-16-2-i 收窄（16.3 拍板兑现）：真身（指纹工件）落地后，any 返回收窄为具体
+// 类型——类型错误从运行时 coercion 提前到编译期。
+type AtomicInventoryProvider interface {
+	// InventorySnapshot 返回 (snapshot, capabilities, err)
+	InventorySnapshot() (*models.SourceSnapshot, []*fingerprint.Fingerprint, error)
+}
 
+// CapabilitiesProvider 兼容路径能力加载（对齐 provider.capabilities；D-16-2-i 收窄）
+type CapabilitiesProvider interface {
+	Capabilities() ([]*fingerprint.Fingerprint, error)
+}
+
+// SnapshotProvider 兼容路径快照加载（对齐 provider.source_snapshot；D-16-2-i 收窄）
+type SnapshotProvider interface {
+	SourceSnapshot() (*models.SourceSnapshot, error)
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // MutationOperation 变更操作字面量（对齐 mutations.py:26 Literal）
 type MutationOperation = string
+
+// PrepareArtifactHook 预发布钩子（对齐 mutation_service.py:46 PrepareArtifactHook）
+type PrepareArtifactHook func(versionDir string) error
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// mutationRequestSchemaVersion 幂等摘要 schema（对齐 mutations.py:239）
+	mutationRequestSchemaVersion = "Symphony-skill-graph-mutation-request-v2"
+)
 
 // 操作常量
 const (
@@ -64,8 +80,11 @@ const (
 	MutationDelete = "delete"
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// nonAlnumPattern 版本派生时剥离的非字母数字字符（对齐 mutations.py:652）
+var nonAlnumPattern = regexp.MustCompile(`[^A-Za-z0-9]+`)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // PrepareMutationRequest 归一化并校验一次公开变更调用（对齐 mutations.py:40）
 func PrepareMutationRequest(operation MutationOperation, changedSkillIDs []string, requestID, sourceRevision string) (*MutationRequest, error) {
 	normalizedRequestID := strings.TrimSpace(requestID)
@@ -690,31 +709,15 @@ func CanonicalJSON(value any) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// ──────────────────────────── 注入缝 ────────────────────────────
-
-// AtomicInventoryProvider 原子库存提供方（对齐 provider.inventory_snapshot）。
-// D-16-2-i 收窄（16.3 拍板兑现）：真身（指纹工件）落地后，any 返回收窄为具体
-// 类型——类型错误从运行时 coercion 提前到编译期。
-type AtomicInventoryProvider interface {
-	// InventorySnapshot 返回 (snapshot, capabilities, err)
-	InventorySnapshot() (*models.SourceSnapshot, []*fingerprint.Fingerprint, error)
+// IdentityCapabilityID 解析身份键中的能力标识（对齐 mutations.py:781）
+func IdentityCapabilityID(identity string) string {
+	if idx := strings.Index(identity, ":"); idx >= 0 {
+		return identity[idx+1:]
+	}
+	return identity
 }
-
-// CapabilitiesProvider 兼容路径能力加载（对齐 provider.capabilities；D-16-2-i 收窄）
-type CapabilitiesProvider interface {
-	Capabilities() ([]*fingerprint.Fingerprint, error)
-}
-
-// SnapshotProvider 兼容路径快照加载（对齐 provider.source_snapshot；D-16-2-i 收窄）
-type SnapshotProvider interface {
-	SourceSnapshot() (*models.SourceSnapshot, error)
-}
-
-// PrepareArtifactHook 预发布钩子（对齐 mutation_service.py:46 PrepareArtifactHook）
-type PrepareArtifactHook func(versionDir string) error
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // coerceValueInventory 值形态库存 coerce（[]any 或 func() ([]any, error) → 类型化列表；
 // 对齐 Python Sequence/Callable 分支的 model_validate 语义）
 func coerceValueInventory(provider any) ([]*fingerprint.Fingerprint, *models.SourceSnapshot, error) {
@@ -863,14 +866,6 @@ func normalizeInventory(rawCapabilities []*fingerprint.Fingerprint, providerSnap
 		canonical = nil
 	}
 	return capabilities, providerSnapshot, canonical, nil
-}
-
-// IdentityCapabilityID 解析身份键中的能力标识（对齐 mutations.py:781）
-func IdentityCapabilityID(identity string) string {
-	if idx := strings.Index(identity, ":"); idx >= 0 {
-		return identity[idx+1:]
-	}
-	return identity
 }
 
 // validateAddMembership 新增 Skill 必须不在当前且在目标（对齐 mutations.py:443）

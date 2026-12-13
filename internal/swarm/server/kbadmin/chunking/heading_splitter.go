@@ -9,17 +9,25 @@ import (
 	"unicode/utf8"
 )
 
-// init wires this implementation into the strategy resolver.
-func init() {
-	splitByHeadings = splitByHeadingsImpl
-}
-
 // headingBoundary marks where a section starts. The first boundary is at
 // rune offset 0 (covers any preamble before the first heading), subsequent
 // boundaries sit at headings whose level is <= primaryLevel.
 type headingBoundary struct {
 	runeStart int
 	line      string // raw heading line, "" when this is the leading boundary
+}
+
+// sectionBreadcrumb pairs a rune offset within a section with the breadcrumb
+// in effect from that offset onward.
+type sectionBreadcrumb struct {
+	runeStart  int
+	breadcrumb string
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// init wires this implementation into the strategy resolver.
+func init() {
+	splitByHeadings = splitByHeadingsImpl
 }
 
 // splitByHeadingsImpl is the Tier-1 implementation. It falls through to the
@@ -298,13 +306,6 @@ func observeSubHeadings(runes []rune, primaryLevel int, h *HeadingHierarchy) {
 			h.Observe(line)
 		}
 	}
-}
-
-// sectionBreadcrumb pairs a rune offset within a section with the breadcrumb
-// in effect from that offset onward.
-type sectionBreadcrumb struct {
-	runeStart  int
-	breadcrumb string
 }
 
 // sectionBreadcrumbs walks a section's deeper sub-headings (level >

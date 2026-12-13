@@ -16,20 +16,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// publicGroupKeys 模型组对外暴露键白名单。
-// Python: model_catalog.py:23 _PUBLIC_GROUP_KEYS。
-var publicGroupKeys = []string{
-	"model_group_id", "display_name", "enabled", "is_default", "routes", "request_config",
-}
-
-// publicGroupTimeoutKeys routing 段仅暴露的三个超时键。
-// Python: model_catalog.py:31 _PUBLIC_GROUP_TIMEOUT_KEYS。
-var publicGroupTimeoutKeys = []string{
-	"timeout_seconds", "stream_first_chunk_timeout", "stream_idle_timeout",
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SelectionReference 引用位置。
 // Python: model_catalog.py:83 SelectionReference（frozen dataclass）。
 type SelectionReference struct {
@@ -68,8 +54,20 @@ type ModelCatalog struct {
 	Snapshot ModelsSnapshot
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// publicGroupKeys 模型组对外暴露键白名单。
+// Python: model_catalog.py:23 _PUBLIC_GROUP_KEYS。
+var publicGroupKeys = []string{
+	"model_group_id", "display_name", "enabled", "is_default", "routes", "request_config",
+}
 
+// publicGroupTimeoutKeys routing 段仅暴露的三个超时键。
+// Python: model_catalog.py:31 _PUBLIC_GROUP_TIMEOUT_KEYS。
+var publicGroupTimeoutKeys = []string{
+	"timeout_seconds", "stream_first_chunk_timeout", "stream_idle_timeout",
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // LoadModelsConfig 返回按 ID 索引、已解密的快照，不修改持久化配置。
 // Python: jiuwenswarm/common/config.py:1828 load_models_config。
 // defaults/agentos 复用既有解密与恢复实现（GetDefaultModels/GetAgentosModels，
@@ -367,7 +365,6 @@ func (c *ModelCatalog) FindReferences(selection *ModelSelection, includeCron boo
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // extractDefaultsEntries 提取 models.defaults 原始条目（仅提取，不解密）。
 // Python: config.py:1832 models.get("defaults") or []。
 func extractDefaultsEntries(configMap map[string]any) []map[string]any {

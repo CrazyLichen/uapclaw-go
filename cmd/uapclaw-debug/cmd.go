@@ -10,6 +10,19 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/cli/ui/runner"
 )
 
+// parsedArgs 解析结果。
+type parsedArgs struct {
+	// query 单命令查询文本
+	query string
+	// output 输出格式（text/json/stream-json）
+	output string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// debugVersion 调试 CLI 的版本串（与主网关版本解耦，调试用）。
+const debugVersion = "debug-0.1.0"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // Run 执行调试 CLI 并按退出码返回。
 //
 // 规则 4：main.go 加 //go:build !test 只放 main()，可测逻辑全部在本文件。
@@ -55,17 +68,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// debugVersion 调试 CLI 的版本串（与主网关版本解耦，调试用）。
-const debugVersion = "debug-0.1.0"
-
-// parsedArgs 解析结果。
-type parsedArgs struct {
-	// query 单命令查询文本
-	query string
-	// output 输出格式（text/json/stream-json）
-	output string
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // parseArgs 极简参数解析。
 // Python: 无对应（cli.py 的 click 层不交付，spec D2）
 func parseArgs(args []string) (parsedArgs, error) {

@@ -21,24 +21,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// RoleTrajectoryDirName 角色轨迹目录名（Python: ROLE_TRAJECTORY_DIR_NAME）。
-const RoleTrajectoryDirName = "tr"
-
-// TrajectoryEventsFileName 轨迹事件文件名。
-const TrajectoryEventsFileName = "trajectory_events.jsonl"
-
-// 裁剪上限三常量（Python 模块常量）。
-const (
-	// MaxSavedLLMMessages LLM 消息保留条数上限
-	MaxSavedLLMMessages = 4
-	// MaxSavedTextChars 文本截断上限
-	MaxSavedTextChars = 1200
-	// MaxSavedToolResultChars 工具载荷截断上限
-	MaxSavedToolResultChars = 1200
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RoleFileTrajectoryStore 把成员的有界最新轨迹存为 `<case>/tr/<role>.jsonl`。
 // Python: trajectory_paths.py:42 RoleFileTrajectoryStore(FileTrajectoryStore)——
 // ACH 评估器只需角色轨迹供诊断与归因；通用 FileTrajectoryStore 追加全量快照
@@ -58,10 +40,30 @@ type RoleFileTrajectoryStore struct {
 	baseDir string
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// RoleTrajectoryDirName 角色轨迹目录名（Python: ROLE_TRAJECTORY_DIR_NAME）。
+const RoleTrajectoryDirName = "tr"
+
+// TrajectoryEventsFileName 轨迹事件文件名。
+const TrajectoryEventsFileName = "trajectory_events.jsonl"
+
+// 裁剪上限三常量（Python 模块常量）。
+const (
+	// MaxSavedLLMMessages LLM 消息保留条数上限
+	MaxSavedLLMMessages = 4
+	// MaxSavedTextChars 文本截断上限
+	MaxSavedTextChars = 1200
+	// MaxSavedToolResultChars 工具载荷截断上限
+	MaxSavedToolResultChars = 1200
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var _ trajectory.TrajectoryStore = (*RoleFileTrajectoryStore)(nil)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// roleStemPattern 非安全字符模式（Python re.sub(r"[^A-Za-z0-9_.-]+", "_", ...)）。
+var roleStemPattern = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRoleFileTrajectoryStore 构造角色归档存储。
 // Python: trajectory_paths.py:50-55 __init__。
 func NewRoleFileTrajectoryStore(baseDir, roleName string, mergeInvocations bool) *RoleFileTrajectoryStore {
@@ -265,9 +267,6 @@ func SafeRoleFileStem(value string) string {
 	return stem
 }
 
-// roleStemPattern 非安全字符模式（Python re.sub(r"[^A-Za-z0-9_.-]+", "_", ...)）。
-var roleStemPattern = regexp.MustCompile(`[^A-Za-z0-9_.-]+`)
-
 // BoundedTrajectoryDict 有界化轨迹字典。
 // Python: trajectory_paths.py:110 _bounded_trajectory_dict。
 func BoundedTrajectoryDict(data map[string]any) map[string]any {
@@ -295,6 +294,7 @@ func BoundedTrajectoryDict(data map[string]any) map[string]any {
 	return bounded
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // boundLLMDetail LLM 步骤有界化（Python: _bound_llm_detail）。
 func boundLLMDetail(detail map[string]any) {
 	if raw, ok := detail["messages"].([]any); ok {

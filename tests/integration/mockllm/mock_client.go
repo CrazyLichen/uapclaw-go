@@ -45,39 +45,6 @@ type MockResponse struct {
 	OutputTokens int
 }
 
-// FlattenMessages 将 MessagesParam 序列化为纯文本（动态脚本提取运行时值用）。
-// MessageContent 经 fmt.Stringify 兜底；dicts 直接 json 序列化。
-func FlattenMessages(messages model_clients.MessagesParam) string {
-	var sb strings.Builder
-	if messages.IsText() {
-		sb.WriteString(messages.Text())
-	}
-	if messages.IsMessages() {
-		for _, m := range messages.Messages() {
-			if m == nil {
-				sb.WriteString("<nil-msg>\n")
-				continue
-			}
-			sb.WriteString("[")
-			sb.WriteString(fmt.Sprintf("%v", m.GetRole()))
-			sb.WriteString("|")
-			sb.WriteString(fmt.Sprintf("%T", m))
-			sb.WriteString("|")
-			sb.WriteString(m.GetContent().String())
-			sb.WriteString("\n")
-		}
-	}
-	if messages.IsDicts() {
-		for _, d := range messages.Dicts() {
-			if raw, err := json.Marshal(d); err == nil {
-				sb.Write(raw)
-			}
-			sb.WriteString("\n")
-		}
-	}
-	return sb.String()
-}
-
 // InvokeRecord 记录一次 Invoke 调用，用于测试断言。
 // 对齐 Python MockLLMModel.call_history 中的条目。
 type InvokeRecord struct {
@@ -121,8 +88,17 @@ type MockModelClient struct {
 	streamScripts []StreamChunkScript
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ToolCallSpec 工具调用规格，用于 CreateMultiToolCallResponse。
+type ToolCallSpec struct {
+	// Name 工具名称
+	Name string
+	// ArgsJSON 工具参数 JSON
+	ArgsJSON string
+	// CallID 工具调用 ID（可选，为空时自动生成）
+	CallID string
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// defaultMockResponse 队列耗尽后的默认响应文本
 	// 对齐 Python: _get_next_response 耗尽返回 "Default mock response"
@@ -133,11 +109,42 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // 编译时接口断言
 var _ model_clients.BaseModelClient = (*MockModelClient)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// FlattenMessages 将 MessagesParam 序列化为纯文本（动态脚本提取运行时值用）。
+// MessageContent 经 fmt.Stringify 兜底；dicts 直接 json 序列化。
+func FlattenMessages(messages model_clients.MessagesParam) string {
+	var sb strings.Builder
+	if messages.IsText() {
+		sb.WriteString(messages.Text())
+	}
+	if messages.IsMessages() {
+		for _, m := range messages.Messages() {
+			if m == nil {
+				sb.WriteString("<nil-msg>\n")
+				continue
+			}
+			sb.WriteString("[")
+			sb.WriteString(fmt.Sprintf("%v", m.GetRole()))
+			sb.WriteString("|")
+			sb.WriteString(fmt.Sprintf("%T", m))
+			sb.WriteString("|")
+			sb.WriteString(m.GetContent().String())
+			sb.WriteString("\n")
+		}
+	}
+	if messages.IsDicts() {
+		for _, d := range messages.Dicts() {
+			if raw, err := json.Marshal(d); err == nil {
+				sb.Write(raw)
+			}
+			sb.WriteString("\n")
+		}
+	}
+	return sb.String()
+}
 
 // NewMockModelClient 创建 MockModelClient 实例。
 // 可传入初始响应列表，也可后续通过 AddTextResponse / AddToolCallResponse 追加。
@@ -165,16 +172,6 @@ func CreateToolCallResponse(toolName string, argsJSON string) MockResponse {
 	return MockResponse{
 		ToolCalls: []*llmschema.ToolCall{tc},
 	}
-}
-
-// ToolCallSpec 工具调用规格，用于 CreateMultiToolCallResponse。
-type ToolCallSpec struct {
-	// Name 工具名称
-	Name string
-	// ArgsJSON 工具参数 JSON
-	ArgsJSON string
-	// CallID 工具调用 ID（可选，为空时自动生成）
-	CallID string
 }
 
 // CreateMultiToolCallResponse 创建并发工具调用预设响应。
@@ -526,6 +523,7 @@ func (m *MockModelClient) buildAssistantMessage(resp MockResponse) *llmschema.As
 	return llmschema.NewAssistantMessage(resp.Text, opts...)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // runStreamScript 按脚本节奏发送分片；ctx 取消即停，避免 goroutine 泄漏。
 func runStreamScript(ctx context.Context, script StreamChunkScript) <-chan *llmschema.AssistantMessageChunk {
 	ch := make(chan *llmschema.AssistantMessageChunk, len(script.Chunks))

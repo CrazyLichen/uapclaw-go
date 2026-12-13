@@ -1,5 +1,3 @@
-// Package reinjection 状态回注：压缩后把归档上下文按相关性重新注入窗口。
-// Python: openjiuwen/core/context_engine/processor/forked/compressor/reinjection/
 package reinjection
 
 import (
@@ -7,12 +5,6 @@ import (
 
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
-
-// ReinjectBuilderFunc 回注内容构建函数；返回 string 或 []llm_schema.BaseMessage
-// Python: reinjector.py:9 (ReinjectBuilder Protocol)
-type ReinjectBuilderFunc func(ctx *ReinjectContext) any
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // ReinjectBuilderSpec 具名回注构建器
 // Python: reinjector.py:14 (ReinjectBuilderSpec)
@@ -52,6 +44,18 @@ type StateReinjector struct {
 	builders []ReinjectBuilderSpec
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// ReinjectBuilderFunc 回注内容构建函数；返回 string 或 []llm_schema.BaseMessage
+// Python: reinjector.py:9 (ReinjectBuilder Protocol)
+type ReinjectBuilderFunc func(ctx *ReinjectContext) any
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// defaultStateReinjector 包级默认回注器；builders 七件套在此装配。
+// Python: util.py 侧经显式 specs 入参传入；Go 侧以包级注册表承载
+// （偏差 24.15-a2 已在 util.go 注释与 spec 登记）。
+var defaultStateReinjector = newStateReinjectorWithDefaults()
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewStateReinjector 构造回注器
 func NewStateReinjector() *StateReinjector { return &StateReinjector{} }
 
@@ -148,8 +152,10 @@ func BuildSingleReinjectedStateMessage(ctx *ReinjectContext, specs []ReinjectBui
 			"\n</recovered_context>")
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// DefaultStateReinjector 返回默认注册表
+func DefaultStateReinjector() *StateReinjector { return defaultStateReinjector }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // onlySet 把 only 列表转为集合（nil 语义 = 全放行）
 func onlySet(only []string) map[string]bool {
 	if only == nil {
@@ -193,13 +199,6 @@ func stripStateHeader(content string, stateMarker string, label string) string {
 	return text
 }
 
-// ───────── 24.15：默认注册表（support.BuildCompressorReinjectedStateMessage 消费） ─────────
-
-// defaultStateReinjector 包级默认回注器；builders 七件套在此装配。
-// Python: util.py 侧经显式 specs 入参传入；Go 侧以包级注册表承载
-// （偏差 24.15-a2 已在 util.go 注释与 spec 登记）。
-var defaultStateReinjector = newStateReinjectorWithDefaults()
-
 // newStateReinjectorWithDefaults 装配 builders 七件套
 // Python: builders.py 七个 build_* 的注册集合（rail 侧 register 装配）
 func newStateReinjectorWithDefaults() *StateReinjector {
@@ -213,6 +212,3 @@ func newStateReinjectorWithDefaults() *StateReinjector {
 	r.Register("plan_mode", "PLAN_MODE", BuildPlanModeReinjectedContent)
 	return r
 }
-
-// DefaultStateReinjector 返回默认注册表
-func DefaultStateReinjector() *StateReinjector { return defaultStateReinjector }

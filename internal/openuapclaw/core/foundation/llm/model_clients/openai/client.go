@@ -54,12 +54,10 @@ type OpenAIModelClient struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent openai 包统一使用 AgentCore 组件标识记录日志。
 const logComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewOpenAIModelClient 创建 OpenAI 兼容客户端。
 // Python: OpenAIModelClient.__init__(model_config, model_client_config)
 func NewOpenAIModelClient(
@@ -702,6 +700,17 @@ func (c *OpenAIModelClient) HandleHTTPError(resp *http.Response) error {
 	)
 }
 
+// ExtractHTTPHeaders 从 effective headers 提取用于 HTTP 请求的头部。
+// extra_headers 是 OpenAI SDK 的概念，我们的 HTTP 请求直接设置头部。
+// 导出以供 SiliconFlow/InferenceAffinity/IntelliRouter 等独立实现 Stream 的客户端复用。
+func ExtractHTTPHeaders(effectiveHeaders map[string]string) map[string]string {
+	if len(effectiveHeaders) == 0 {
+		return nil
+	}
+	return effectiveHeaders
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // httpErrorParams 汇总 HTTP 错误的结构化上下文，供上层做瞬时失败分类。
 // 除状态码与 provider 错误码外，还保留重试决策相关头部：
 // retry_after / retry_after_ms（服务端建议的退避时长）、x_should_retry。
@@ -721,18 +730,6 @@ func httpErrorParams(resp *http.Response) map[string]any {
 	add("x_should_retry", "X-Should-Retry")
 	return params
 }
-
-// ExtractHTTPHeaders 从 effective headers 提取用于 HTTP 请求的头部。
-// extra_headers 是 OpenAI SDK 的概念，我们的 HTTP 请求直接设置头部。
-// 导出以供 SiliconFlow/InferenceAffinity/IntelliRouter 等独立实现 Stream 的客户端复用。
-func ExtractHTTPHeaders(effectiveHeaders map[string]string) map[string]string {
-	if len(effectiveHeaders) == 0 {
-		return nil
-	}
-	return effectiveHeaders
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // init 注册 OpenAI 和 OpenRouter 客户端到全局注册表。
 // Python: OpenAIModelClient.__client_name__ = ["OpenAI", "OpenRouter"]

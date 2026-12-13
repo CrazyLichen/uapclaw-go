@@ -14,10 +14,6 @@ import (
 // 复用 queue.go 已有常量：defaultSendAttemptTimeout/defaultMaxSendRetries/defaultCloseTimeout/
 // DefaultReceiveTimeout（Python AsyncStreamQueue 与 StreamQueue 共用同一组默认值）
 
-const asyncQueueLogComponent = logger.ComponentCommon
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // AsyncStreamQueue 任意数据的异步流队列（非 Schema 强类型，区别于 StreamQueue）。
 // Python: openjiuwen/core/session/stream/emitter.py AsyncStreamQueue。
 // maxsize>0 时为有界队列（put 满时阻塞等待，send 按 attempt_timeout×max_retries 重试）。
@@ -32,8 +28,10 @@ type AsyncStreamQueue struct {
 	receivedCount int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const asyncQueueLogComponent = logger.ComponentCommon
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAsyncStreamQueue 创建队列；maxsize<0 报错（对齐 Python ValueError）。
 func NewAsyncStreamQueue(maxsize int) (*AsyncStreamQueue, error) {
 	if maxsize < 0 {

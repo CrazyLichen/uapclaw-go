@@ -19,6 +19,43 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// HTMLExtractorConfig 抽取器配置（保留 Python 字段面，trafilatura 半区偏差 b4）。
+// Python: html_compressor.py:18 (HTMLExtractorConfig)
+type HTMLExtractorConfig struct {
+	OutputFormat      string
+	IncludeLinks      bool
+	IncludeImages     bool
+	IncludeTables     bool
+	IncludeComments   bool
+	IncludeFormatting bool
+	FavorPrecision    bool
+	FavorRecall       bool
+	ExtractMetadata   bool
+}
+
+// HtmlCompressor HTML 压缩器。
+// Python: html_compressor.py:156 (HtmlCompressor)
+type HtmlCompressor struct {
+	ExtractorConfig *HTMLExtractorConfig
+}
+
+// Compress 入口（报告页走 :report 路径；其余走通用 fallback；trafilatura 半区见 b4）。
+// Python: html_compressor.py:162 (compress)
+func (c HtmlCompressor) Compress(content string, ctx *RuleContext) RuleCompressionResult {
+	label := "beautifulsoup"
+	isReport := looksLikeReportHTML(content)
+	if isReport {
+		label = "beautifulsoup:report"
+	}
+	result := compressHTMLFallback(content, ctx, label)
+	if !result.Modified {
+		// Python：trafilatura 抽出空/过短且非报告页 → unchanged；此处同型
+		return result
+	}
+	return result
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // mainSelectors 主内容候选选择器（首个文本量达标的）。
 // Python: html_compressor.py:125 (_MAIN_SELECTORS)
 var mainSelectors = []string{
@@ -71,22 +108,7 @@ var whitespaceRe = regexp.MustCompile(`\s+`)
 // plainTextStripRe Markdown 记号剥离。
 var plainTextStripRe = regexp.MustCompile(`[#>*_` + "`" + `\[\]()|\-]`)
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// HTMLExtractorConfig 抽取器配置（保留 Python 字段面，trafilatura 半区偏差 b4）。
-// Python: html_compressor.py:18 (HTMLExtractorConfig)
-type HTMLExtractorConfig struct {
-	OutputFormat      string
-	IncludeLinks      bool
-	IncludeImages     bool
-	IncludeTables     bool
-	IncludeComments   bool
-	IncludeFormatting bool
-	FavorPrecision    bool
-	FavorRecall       bool
-	ExtractMetadata   bool
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewHTMLExtractorConfig 创建配置，字段使用 Python 默认值。
 func NewHTMLExtractorConfig() *HTMLExtractorConfig {
 	return &HTMLExtractorConfig{
@@ -96,28 +118,7 @@ func NewHTMLExtractorConfig() *HTMLExtractorConfig {
 	}
 }
 
-// HtmlCompressor HTML 压缩器。
-// Python: html_compressor.py:156 (HtmlCompressor)
-type HtmlCompressor struct {
-	ExtractorConfig *HTMLExtractorConfig
-}
-
-// Compress 入口（报告页走 :report 路径；其余走通用 fallback；trafilatura 半区见 b4）。
-// Python: html_compressor.py:162 (compress)
-func (c HtmlCompressor) Compress(content string, ctx *RuleContext) RuleCompressionResult {
-	label := "beautifulsoup"
-	isReport := looksLikeReportHTML(content)
-	if isReport {
-		label = "beautifulsoup:report"
-	}
-	result := compressHTMLFallback(content, ctx, label)
-	if !result.Modified {
-		// Python：trafilatura 抽出空/过短且非报告页 → unchanged；此处同型
-		return result
-	}
-	return result
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // compressHTMLFallback BeautifulSoup-fallback 等价路径。
 // Python: html_compressor.py:211 (_compress_with_beautifulsoup_fallback)
 func compressHTMLFallback(content string, ctx *RuleContext, extractorLabel string) RuleCompressionResult {
@@ -169,8 +170,6 @@ func compressHTMLFallback(content string, ctx *RuleContext, extractorLabel strin
 	}
 	return RuleCompressionResult{Content: content, ContentType: ContentTypeHTML, Modified: false, Lossy: false, Details: details}
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // unchangedHTML 未修改结果。
 // Python: html_compressor.py:565 (_unchanged)
@@ -651,8 +650,6 @@ func normalizeInline(text string) string {
 func plainText(markdown string) string {
 	return plainTextStripRe.ReplaceAllString(markdown, " ")
 }
-
-// ──────────────────────────── DOM 助手 ────────────────────────────
 
 // walkNode 深度遍历元素节点。
 func walkNode(node *html.Node, fn func(*html.Node)) {

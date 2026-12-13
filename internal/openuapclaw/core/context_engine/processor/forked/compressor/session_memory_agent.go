@@ -31,17 +31,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// sessionMemoryLogComponent 日志组件
-	sessionMemoryLogComponent = logger.ComponentAgentCore
-
-	// SessionMemoryDebugDumpDirEnv 调试落盘目录环境变量（OPENUAPCLAW_* 前缀，D-24.15-b2 同族）
-	// Python: session_memory_agent.py:213 (_dump_debug_dir env OPENJIUWEN_SESSION_MEMORY_DEBUG_DUMP_DIR)
-	SessionMemoryDebugDumpDirEnv = "OPENUAPCLAW_SESSION_MEMORY_DEBUG_DUMP_DIR"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionMemoryAgentConfig agent_edit 执行体配置。
 // Python: session_memory_agent.py:19 (SessionMemoryAgentConfig)
 type SessionMemoryAgentConfig struct {
@@ -54,6 +43,41 @@ type SessionMemoryAgentConfig struct {
 	DebugDumpDir string `json:"debug_dump_dir"`
 }
 
+// SessionMemoryAbilityManager 受控能力管理器：稳定暴露模型工具 + 宿主侧执行策略。
+// Python: session_memory_agent.py:25 (SessionMemoryAbilityManager(AbilityManager))
+type SessionMemoryAbilityManager struct {
+	ability.AbilityManager
+	// modelTools 恒定暴露给模型的工具信息
+	modelTools []commonschema.ToolInfoInterface
+	// allowedNotesPath 允许编辑的笔记文件绝对路径
+	allowedNotesPath string
+	// rejectedToolCalls 被拒工具调用记账
+	rejectedToolCalls []map[string]any
+}
+
+// SessionMemoryAgent 经 ReActAgent 更新会话记忆笔记的 forked 压缩执行器。
+// 实现 cecontext.SessionMemoryAgent 接口（Invoke + SetInheritedSystemPrompt）。
+// Python: session_memory_agent.py:135 (SessionMemoryAgent(ForkedAgent))
+type SessionMemoryAgent struct {
+	support.ForkedAgent
+	config          *SessionMemoryAgentConfig
+	abilityMgr      *SessionMemoryAbilityManager
+	workspaceRoot   string
+	editTool        tool.Tool
+	inheritedPrompt string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// sessionMemoryLogComponent 日志组件
+	sessionMemoryLogComponent = logger.ComponentAgentCore
+
+	// SessionMemoryDebugDumpDirEnv 调试落盘目录环境变量（OPENUAPCLAW_* 前缀，D-24.15-b2 同族）
+	// Python: session_memory_agent.py:213 (_dump_debug_dir env OPENJIUWEN_SESSION_MEMORY_DEBUG_DUMP_DIR)
+	SessionMemoryDebugDumpDirEnv = "OPENUAPCLAW_SESSION_MEMORY_DEBUG_DUMP_DIR"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSessionMemoryAgentConfig 创建配置，字段使用 Python 默认值。
 func NewSessionMemoryAgentConfig() *SessionMemoryAgentConfig {
 	return &SessionMemoryAgentConfig{MaxIterations: 3}
@@ -65,18 +89,6 @@ func (c *SessionMemoryAgentConfig) Validate() error {
 		return fmt.Errorf("max_iterations 必须在 [1,3] 区间，当前值: %d", c.MaxIterations)
 	}
 	return nil
-}
-
-// SessionMemoryAbilityManager 受控能力管理器：稳定暴露模型工具 + 宿主侧执行策略。
-// Python: session_memory_agent.py:25 (SessionMemoryAbilityManager(AbilityManager))
-type SessionMemoryAbilityManager struct {
-	ability.AbilityManager
-	// modelTools 恒定暴露给模型的工具信息
-	modelTools []commonschema.ToolInfoInterface
-	// allowedNotesPath 允许编辑的笔记文件绝对路径
-	allowedNotesPath string
-	// rejectedToolCalls 被拒工具调用记账
-	rejectedToolCalls []map[string]any
 }
 
 // NewSessionMemoryAbilityManager 创建受控管理器。
@@ -226,20 +238,6 @@ func (m *SessionMemoryAbilityManager) isAllowedEditPath(arguments any) bool {
 		return false
 	}
 	return abs == m.allowedNotesPath
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// SessionMemoryAgent 经 ReActAgent 更新会话记忆笔记的 forked 压缩执行器。
-// 实现 cecontext.SessionMemoryAgent 接口（Invoke + SetInheritedSystemPrompt）。
-// Python: session_memory_agent.py:135 (SessionMemoryAgent(ForkedAgent))
-type SessionMemoryAgent struct {
-	support.ForkedAgent
-	config          *SessionMemoryAgentConfig
-	abilityMgr      *SessionMemoryAbilityManager
-	workspaceRoot   string
-	editTool        tool.Tool
-	inheritedPrompt string
 }
 
 // NewSessionMemoryAgent 创建执行体。
@@ -393,6 +391,7 @@ func (sma *SessionMemoryAgent) dumpDebugRequest(result map[string]any, err error
 	_ = os.WriteFile(filepath.Join(directory, fileName), data, 0o644)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 func errString(err error) string {
 	if err == nil {
 		return ""

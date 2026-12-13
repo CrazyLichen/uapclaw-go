@@ -25,32 +25,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// evolutionSlashCommands 命令名表（不含 /evolve 主命令）。
-// Python: _COMMANDS（evolution_slash.py:30-35）。
-var evolutionSlashCommands = []string{"evolve_simplify", "evolve_rebuild", "evolve_rollback", "evolve_list"}
-
-// defaultReviewAgentName 默认审查子 agent 名。
-// Python: _DEFAULT_REVIEW_AGENT_NAME（evolution_slash.py:36）。
-const defaultReviewAgentName = "evolution_reviewer"
-
-// evolutionSlashModeWhitelist 合并后演进能力放行模式集。
-// Python: handle_evolution_slash_command 内白名单（evolution_slash.py:78-84）。
-var evolutionSlashModeWhitelist = map[string]bool{
-	"agent": true, "agent.plan": true, "team": true,
-	"agent.work.normal": true, "agent.work.plan": true,
-	"team.work.normal": true, "team.work.plan": true,
-}
-
-// skillPackKind SkillPack root kind 记号。
-// Python: SKILLPACK_KIND（skill/skillpack.py）。
-const skillPackKind = "skillpack"
-
-// frontmatterPattern SKILL.md frontmatter 切分（降级逐行解析用）。
-// Python: read_skill_kind 的 re.match(r"^---\s*\n(.*?)\n---", DOTALL)（evolution_helpers.py:173）。
-var frontmatterPattern = regexp.MustCompile(`(?s)^---\s*\n(.*?)\n---`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EvolutionSlashContext 无 rail 依赖的演进 slash 命令上下文。
 // Python: EvolutionSlashContext dataclass（frozen）（evolution_slash.py:39-48）。
 type EvolutionSlashContext struct {
@@ -68,8 +42,33 @@ type EvolutionSlashContext struct {
 	ReviewAgentName string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// defaultReviewAgentName 默认审查子 agent 名。
+// Python: _DEFAULT_REVIEW_AGENT_NAME（evolution_slash.py:36）。
+const defaultReviewAgentName = "evolution_reviewer"
 
+// skillPackKind SkillPack root kind 记号。
+// Python: SKILLPACK_KIND（skill/skillpack.py）。
+const skillPackKind = "skillpack"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// evolutionSlashCommands 命令名表（不含 /evolve 主命令）。
+// Python: _COMMANDS（evolution_slash.py:30-35）。
+var evolutionSlashCommands = []string{"evolve_simplify", "evolve_rebuild", "evolve_rollback", "evolve_list"}
+
+// evolutionSlashModeWhitelist 合并后演进能力放行模式集。
+// Python: handle_evolution_slash_command 内白名单（evolution_slash.py:78-84）。
+var evolutionSlashModeWhitelist = map[string]bool{
+	"agent": true, "agent.plan": true, "team": true,
+	"agent.work.normal": true, "agent.work.plan": true,
+	"team.work.normal": true, "team.work.plan": true,
+}
+
+// frontmatterPattern SKILL.md frontmatter 切分（降级逐行解析用）。
+// Python: read_skill_kind 的 re.match(r"^---\s*\n(.*?)\n---", DOTALL)（evolution_helpers.py:173）。
+var frontmatterPattern = regexp.MustCompile(`(?s)^---\s*\n(.*?)\n---`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // HandleEvolutionSlashCommand 处理主动演进 slash 命令（无需挂载 rail）。
 // Python: handle_evolution_slash_command()（evolution_slash.py:51-102）。
 //
@@ -129,7 +128,6 @@ func HandleEvolutionSlashCommand(ctx context.Context, query string, slashCtx Evo
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // evolutionSlashCommandName 命令名解析（无匹配返回空）。
 // Python: _command_name()（evolution_slash.py:105-112）。
 func evolutionSlashCommandName(stripped string) string {

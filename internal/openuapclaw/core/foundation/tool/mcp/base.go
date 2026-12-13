@@ -24,14 +24,14 @@ type MCPTool struct {
 	includeImageContent bool
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
+// ──────────────────────────── 枚举 ────────────────────────────
 // MCPToolResult 携带多模态数据或失败状态的 MCP 工具结果（types 包类型的别名）。
 // 定义放在 types 包：调度层与 agent 层都要消费它，依赖纯类型包可避免
 // 两个上层直接依赖 mcp 实现包。这里保留别名，使既有调用点无需改动。
 // Python: McpToolResult (mcp/base.py:148-165)
 type MCPToolResult = types.MCPToolResult
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 重导出变量和函数
 var (
 	// WithServerID 设置服务器标识。
@@ -48,41 +48,7 @@ var (
 	NewMcpToolCard = types.NewMcpToolCard
 )
 
-// preserveMCPToolResultStatus 按 MCP 的 isError 给抽取结果打成功/失败标。
-// isError 不为真时原样返回 content（成功值一个字节都不改）；
-// isError 为真时收集全部文本块作为错误信息，包成 Success=false 的结构体。
-// Python: preserve_mcp_tool_result_status (mcp/base.py:36-53)
-func preserveMCPToolResultStatus(toolResult any, content any) any {
-	resultMap, _ := toolResult.(map[string]any)
-	isError, _ := resultMap["isError"].(bool)
-	if !isError {
-		return content
-	}
-
-	var errorParts []string
-	if contentList, ok := resultMap["content"].([]any); ok {
-		for _, itemRaw := range contentList {
-			if item, ok := itemRaw.(map[string]any); ok {
-				if text, ok := item["text"].(string); ok && text != "" {
-					errorParts = append(errorParts, text)
-				}
-			}
-		}
-	}
-	errorText := strings.Join(errorParts, "\n\n")
-	if strings.TrimSpace(errorText) == "" {
-		errorText = "MCP tool reported an error."
-	}
-
-	if existing, ok := content.(*MCPToolResult); ok {
-		updated := *existing
-		updated.Success = false
-		updated.Err = errorText
-		return &updated
-	}
-	return &MCPToolResult{Success: false, Data: map[string]any{"result": content}, Err: errorText}
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ExtractMCPToolResultContent 从 MCP CallToolResult 抽取紧凑结果。
 // 保留全部内容块：文本块与图片占位符按顺序拼接，多块结果不再只剩最后一块
 // （"动作确认文本 + 截图"这类结果的文本部分不再丢失）。
@@ -290,4 +256,40 @@ func (t *MCPTool) Invoke(ctx context.Context, inputs map[string]any, opts ...too
 // Python: MCPTool.stream() → raise TOOL_STREAM_NOT_SUPPORTED
 func (t *MCPTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
 	return nil, tool.NewErrStreamNotSupported(t.card.String())
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// preserveMCPToolResultStatus 按 MCP 的 isError 给抽取结果打成功/失败标。
+// isError 不为真时原样返回 content（成功值一个字节都不改）；
+// isError 为真时收集全部文本块作为错误信息，包成 Success=false 的结构体。
+// Python: preserve_mcp_tool_result_status (mcp/base.py:36-53)
+func preserveMCPToolResultStatus(toolResult any, content any) any {
+	resultMap, _ := toolResult.(map[string]any)
+	isError, _ := resultMap["isError"].(bool)
+	if !isError {
+		return content
+	}
+
+	var errorParts []string
+	if contentList, ok := resultMap["content"].([]any); ok {
+		for _, itemRaw := range contentList {
+			if item, ok := itemRaw.(map[string]any); ok {
+				if text, ok := item["text"].(string); ok && text != "" {
+					errorParts = append(errorParts, text)
+				}
+			}
+		}
+	}
+	errorText := strings.Join(errorParts, "\n\n")
+	if strings.TrimSpace(errorText) == "" {
+		errorText = "MCP tool reported an error."
+	}
+
+	if existing, ok := content.(*MCPToolResult); ok {
+		updated := *existing
+		updated.Success = false
+		updated.Err = errorText
+		return &updated
+	}
+	return &MCPToolResult{Success: false, Data: map[string]any{"result": content}, Err: errorText}
 }

@@ -29,13 +29,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// AgentCustomizer 用户自定义钩子签名。
-// S-01: 全项目唯一类型定义在 agent_teams/schema 包，此处保留类型别名。
-// Python: AgentCustomizer = Callable[[DeepAgent, Optional[str], str], None]
-//
-// 参数：ctx, deepAgent, memberName, roleValue；memberName/role 空串等价 Python None。
-type AgentCustomizer = atschema.AgentCustomizer
-
 // TeamHarness TeamAgent 与底层 DeepAgent 之间的唯一适配器。
 // Python: TeamHarness (openjiuwen/agent_teams/harness.py)
 //
@@ -83,15 +76,21 @@ type TeamHarness struct {
 	buildCtx hschema.BuildContextInterface
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// AgentCustomizer 用户自定义钩子签名。
+// S-01: 全项目唯一类型定义在 agent_teams/schema 包，此处保留类型别名。
+// Python: AgentCustomizer = Callable[[DeepAgent, Optional[str], str], None]
+//
+// 参数：ctx, deepAgent, memberName, roleValue；memberName/role 空串等价 Python None。
+type AgentCustomizer = atschema.AgentCustomizer
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// logComponent 日志组件标识
 	logComponent = logger.ComponentTeam
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// errIncompatibleAgent 底层 deepAgent 不是 *agentcore.DeepAgent，无法投递运行中输入。
 	errIncompatibleAgent = errors.New("team harness: deepAgent 不是 *agentcore.DeepAgent")
@@ -100,7 +99,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTeamHarness 创建新的 TeamHarness 实例。
 // Python: TeamHarness.__init__(deep_agent, rails, ...)
 func NewTeamHarness(
@@ -114,25 +112,6 @@ func NewTeamHarness(
 		role:            role,
 		memberName:      memberName,
 		initialPlanMode: initialPlanMode,
-	}
-}
-
-// newTeamHarnessWithNative 由 NativeHarness 构造（协议面已就位）。
-func newTeamHarnessWithNative(
-	native *NativeHarness,
-	deepAgent hinterfaces.DeepAgentInterface,
-	role string,
-	memberName string,
-	initialPlanMode bool,
-	taskEventTracker tracker.TaskEventTracker,
-) *TeamHarness {
-	return &TeamHarness{
-		deepAgent:        deepAgent,
-		native:           native,
-		role:             role,
-		memberName:       memberName,
-		initialPlanMode:  initialPlanMode,
-		taskEventTracker: taskEventTracker,
 	}
 }
 
@@ -574,6 +553,26 @@ func (h *TeamHarness) Subscribe(ctx context.Context, onState StateHandler, onRou
 // Native 返回底层 NativeHarness（生产代码勿用，仅测试与迁移助手）。
 // Python: TeamHarness.inner_agent property
 func (h *TeamHarness) Native() *NativeHarness { return h.native }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// newTeamHarnessWithNative 由 NativeHarness 构造（协议面已就位）。
+func newTeamHarnessWithNative(
+	native *NativeHarness,
+	deepAgent hinterfaces.DeepAgentInterface,
+	role string,
+	memberName string,
+	initialPlanMode bool,
+	taskEventTracker tracker.TaskEventTracker,
+) *TeamHarness {
+	return &TeamHarness{
+		deepAgent:        deepAgent,
+		native:           native,
+		role:             role,
+		memberName:       memberName,
+		initialPlanMode:  initialPlanMode,
+		taskEventTracker: taskEventTracker,
+	}
+}
 
 // sessionIDOf 从团队会话提取会话标识。
 // Python: TeamHarness._session_id_of(team_session)

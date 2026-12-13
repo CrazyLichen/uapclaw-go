@@ -27,8 +27,27 @@ const (
 	PlanRevisePayloadKey = "plan_revise"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+const (
+	// PlanExecuteCtxKey ctx.extra 标记：PlanApprovalInterruptRail 在恢复中断时
+	// 设置，CodeAgentModeRail 在 exit_plan_mode 跑完后据此结束本轮。
+	// Python: PLAN_EXECUTE_CTX_KEY = "_plan_execute_deferred"
+	PlanExecuteCtxKey = "_plan_execute_deferred"
+	// PlanReminderOriginalQueryKey 进入 plan 那轮注入 <system-reminder> 前保存的
+	// 用户原文键（写会话历史时还原用）。
+	// Python: PLAN_REMINDER_ORIGINAL_QUERY_KEY = "_plan_reminder_original_query"
+	PlanReminderOriginalQueryKey = "_plan_reminder_original_query"
+	// ApproveCmdPrefix 批准命令前缀（前端补发的 query 文本）。
+	// Python: APPROVE_CMD_PREFIX = "plan.approve"
+	ApproveCmdPrefix = "plan.approve"
+	// RejectCmdPrefix 拒绝命令前缀。
+	// Python: REJECT_CMD_PREFIX = "plan.reject"
+	RejectCmdPrefix = "plan.reject"
+	// PlanUserApprovedFlag 用户本轮显式批准计划的标记（params 标记）。
+	// Python: PLAN_USER_APPROVED_FLAG = "_plan_user_approved"
+	PlanUserApprovedFlag = "_plan_user_approved"
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // planExecuteOptionValues 只认 build_plan_approval_actions 实际下发的取值。
 // 不要放 "skip"/"跳过" 这类通用词：消费它的 if/elif 是所有确认类中断共用的
 // 选项映射，别的确认流出现同名按钮会被误判。
@@ -48,8 +67,29 @@ var planSkipFeedbackMap = map[string]string{
 	"en": "The user skipped this plan approval: do not implement yet, and no revision notes were given.",
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// planApprovalActions 三个按钮的结构：结构与文案分离，label 按语言取。
+// Python: _PLAN_APPROVAL_ACTIONS
+var planApprovalActions = []map[string]string{
+	{"kind": "execute", "value": PlanExecutePayloadKey, "requires_input": "no"},
+	{"kind": "skip", "value": PlanSkipPayloadKey, "requires_input": "empty"},
+	{"kind": "revise", "value": PlanRevisePayloadKey, "requires_input": "yes"},
+}
 
+// planActionLabels 三个按钮的展示文案，按语言取。
+// Python: _PLAN_ACTION_LABELS
+var planActionLabels = map[string]map[string]string{
+	"cn": {"execute": "执行", "skip": "跳过", "revise": "下一步"},
+	"en": {"execute": "Execute", "skip": "Skip", "revise": "Next"},
+}
+
+// planSkipTurnOutput "跳过"后写给用户的轮次输出。
+// Python: PLAN_SKIP_TURN_OUTPUT
+var planSkipTurnOutput = map[string]string{
+	"cn": "已跳过本次计划审批。计划已保存，当前仍处于计划模式，可以继续补充意见。",
+	"en": "Plan approval skipped. The plan is saved and you are still in plan mode; send revision notes whenever you are ready.",
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // IsPlanExecuteOptionValue value 是否为 Web"执行"取值。
 func IsPlanExecuteOptionValue(value string) bool {
 	_, ok := planExecuteOptionValues[value]
@@ -77,52 +117,6 @@ func PlanSkipFeedback(language string) string {
 	}
 	return planSkipFeedbackMap["cn"]
 }
-
-// ──────────────────────────── 常量（plan_approval.py 其余段） ────────────────────────────
-
-const (
-	// PlanExecuteCtxKey ctx.extra 标记：PlanApprovalInterruptRail 在恢复中断时
-	// 设置，CodeAgentModeRail 在 exit_plan_mode 跑完后据此结束本轮。
-	// Python: PLAN_EXECUTE_CTX_KEY = "_plan_execute_deferred"
-	PlanExecuteCtxKey = "_plan_execute_deferred"
-	// PlanReminderOriginalQueryKey 进入 plan 那轮注入 <system-reminder> 前保存的
-	// 用户原文键（写会话历史时还原用）。
-	// Python: PLAN_REMINDER_ORIGINAL_QUERY_KEY = "_plan_reminder_original_query"
-	PlanReminderOriginalQueryKey = "_plan_reminder_original_query"
-	// ApproveCmdPrefix 批准命令前缀（前端补发的 query 文本）。
-	// Python: APPROVE_CMD_PREFIX = "plan.approve"
-	ApproveCmdPrefix = "plan.approve"
-	// RejectCmdPrefix 拒绝命令前缀。
-	// Python: REJECT_CMD_PREFIX = "plan.reject"
-	RejectCmdPrefix = "plan.reject"
-	// PlanUserApprovedFlag 用户本轮显式批准计划的标记（params 标记）。
-	// Python: PLAN_USER_APPROVED_FLAG = "_plan_user_approved"
-	PlanUserApprovedFlag = "_plan_user_approved"
-)
-
-// planApprovalActions 三个按钮的结构：结构与文案分离，label 按语言取。
-// Python: _PLAN_APPROVAL_ACTIONS
-var planApprovalActions = []map[string]string{
-	{"kind": "execute", "value": PlanExecutePayloadKey, "requires_input": "no"},
-	{"kind": "skip", "value": PlanSkipPayloadKey, "requires_input": "empty"},
-	{"kind": "revise", "value": PlanRevisePayloadKey, "requires_input": "yes"},
-}
-
-// planActionLabels 三个按钮的展示文案，按语言取。
-// Python: _PLAN_ACTION_LABELS
-var planActionLabels = map[string]map[string]string{
-	"cn": {"execute": "执行", "skip": "跳过", "revise": "下一步"},
-	"en": {"execute": "Execute", "skip": "Skip", "revise": "Next"},
-}
-
-// planSkipTurnOutput "跳过"后写给用户的轮次输出。
-// Python: PLAN_SKIP_TURN_OUTPUT
-var planSkipTurnOutput = map[string]string{
-	"cn": "已跳过本次计划审批。计划已保存，当前仍处于计划模式，可以继续补充意见。",
-	"en": "Plan approval skipped. The plan is saved and you are still in plan mode; send revision notes whenever you are ready.",
-}
-
-// ──────────────────────────── 导出函数（构建器） ────────────────────────────
 
 // BuildPlanApprovalActions 构建 Web 计划审批动作描述列表。
 //

@@ -47,19 +47,6 @@ type KnowledgeBase interface {
 	Config() common.KnowledgeBaseConfig
 }
 
-// 编译期断言：BaseKnowledgeBase 满足模板方法与 Config 部分。
-// （5 个抽象方法由子类实现，基座不提供默认实现；完整 KnowledgeBase 断言由
-// 13.27 SimpleKnowledgeBase 承接）
-var _ interface {
-	ParseFiles(ctx context.Context, filePaths []string, opts ...KBOption) ([]reranker.Document, error)
-	ParseURLs(ctx context.Context, urls []string, opts ...KBOption) ([]reranker.Document, error)
-	DeleteCollection(ctx context.Context, collection string) error
-	Close() error
-	Config() common.KnowledgeBaseConfig
-} = (*BaseKnowledgeBase)(nil)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // closeable 可关闭组件的最小契约（Python close 鸭子类型的静态化替代）。
 type closeable interface {
 	Close() error
@@ -120,9 +107,6 @@ type ParentContentProvider interface {
 	ParentContents(ctx context.Context, chunkIDs []string) map[string]ParentContent
 }
 
-// KnowledgeBaseOption BaseKnowledgeBase 构造选项。
-type KnowledgeBaseOption func(*BaseKnowledgeBase)
-
 // KBOptions 知识库方法选项（Python **kwargs 收纳）。
 type KBOptions struct {
 	// FileName ParseFiles 的 file_name 参数（空串=未设回落路径末段）
@@ -131,16 +115,30 @@ type KBOptions struct {
 	Extra map[string]any
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// KnowledgeBaseOption BaseKnowledgeBase 构造选项。
+type KnowledgeBaseOption func(*BaseKnowledgeBase)
+
 // KBOption 知识库方法选项。
 type KBOption func(*KBOptions)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent knowledgebase 包日志组件常量。
 const logComponent = logger.ComponentAgentCore
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期断言：BaseKnowledgeBase 满足模板方法与 Config 部分。
+// （5 个抽象方法由子类实现，基座不提供默认实现；完整 KnowledgeBase 断言由
+// 13.27 SimpleKnowledgeBase 承接）
+var _ interface {
+	ParseFiles(ctx context.Context, filePaths []string, opts ...KBOption) ([]reranker.Document, error)
+	ParseURLs(ctx context.Context, urls []string, opts ...KBOption) ([]reranker.Document, error)
+	DeleteCollection(ctx context.Context, collection string) error
+	Close() error
+	Config() common.KnowledgeBaseConfig
+} = (*BaseKnowledgeBase)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewBaseKnowledgeBase 构造知识库基座。
 // 构造尾部：vectorStore 与 indexManager 双非空时触发 postAssignValidation
 // （对齐 Python __init__ 赋值序：index_manager 赋值时刻两者配齐触发）。

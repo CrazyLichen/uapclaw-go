@@ -21,16 +21,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// EvolutionReviewAgentName 审查子 agent 稳定名称。
-// Python: EVOLUTION_REVIEW_AGENT_NAME（subagent.py:20）。
-const EvolutionReviewAgentName = "evolution_reviewer"
-
-// reviewAgentMaxIterationsDefault 审查子 agent 默认最大迭代。
-// Python: build_evolution_review_agent_config 的 max_iterations 默认 25（:129）。
-const reviewAgentMaxIterationsDefault = 25
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ReviewAgentBinding 审查 agent 配置的私有绑定元数据。
 // Python: _ReviewAgentBinding（subagent.py:87-92，frozen dataclass）。
 type ReviewAgentBinding struct {
@@ -42,8 +32,16 @@ type ReviewAgentBinding struct {
 	Store *checkpointing.EvolutionStore
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// EvolutionReviewAgentName 审查子 agent 稳定名称。
+// Python: EVOLUTION_REVIEW_AGENT_NAME（subagent.py:20）。
+const EvolutionReviewAgentName = "evolution_reviewer"
 
+// reviewAgentMaxIterationsDefault 审查子 agent 默认最大迭代。
+// Python: build_evolution_review_agent_config 的 max_iterations 默认 25（:129）。
+const reviewAgentMaxIterationsDefault = 25
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // reviewAgentBindingMu 保护 reviewAgentBindings 的并发读写。
 // 偏差（语言层）：Python 经 setattr(config, "_evolution_review_binding", ...) 动态属性
 // 挂载（subagent.py:96-112）；Go 结构体无动态属性，改用包级注册表以配置指针为键。
@@ -52,8 +50,11 @@ var (
 	reviewAgentBindings  = map[*harnessschema.SubAgentConfig]*ReviewAgentBinding{}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// reviewAgentIDSanitize 工具 id 清洗正则。
+// Python: re.sub(r"[^0-9A-Za-z_]+", "_", seed)（subagent.py:208）。
+var reviewAgentIDSanitize = regexp.MustCompile(`[^0-9A-Za-z_]+`)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SetReviewAgentBinding 向审查 agent 配置附加绑定元数据。
 // Python: _set_review_agent_binding（subagent.py:96-112）。
 func SetReviewAgentBinding(config *harnessschema.SubAgentConfig, runtime *review.EvolutionReviewRuntime, queryService *experience.ExperienceQueryService, store *checkpointing.EvolutionStore) {
@@ -180,11 +181,6 @@ func ReviewToolAgentID(agentID string, runtime *review.EvolutionReviewRuntime) s
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// reviewAgentIDSanitize 工具 id 清洗正则。
-// Python: re.sub(r"[^0-9A-Za-z_]+", "_", seed)（subagent.py:208）。
-var reviewAgentIDSanitize = regexp.MustCompile(`[^0-9A-Za-z_]+`)
-
 // runtimeAddressHex 返回 runtime 指针地址的十六进制串（无 0x 前缀）。
 // Python: f"{id(runtime):x}"。
 func runtimeAddressHex(runtime *review.EvolutionReviewRuntime) string {

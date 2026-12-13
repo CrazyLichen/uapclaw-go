@@ -20,50 +20,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// ioSpecKeys I/O 声明的合法键集（对齐 _IO_SPEC_KEYS）
-	ioNameVocabVersion = "io-name-vocab-v1"
-	// maxVocabTerms 词汇表条目上限（对齐 from_dict 的 10_000）
-	maxVocabTerms = 10000
-	// maxTermCollection 单条目集合上限（对齐 1_000）
-	maxTermCollection = 1000
-)
-
-// capabilityTypeAliases 能力类型别名（对齐 _CAPABILITY_TYPE_ALIASES）
-var capabilityTypeAliases = map[string]string{
-	"skills":    "skill",
-	"subagent":  "agent",
-	"sub-agent": "agent",
-	"sub_agent": "agent",
-}
-
-// ioSpecKeys I/O 合法键集（对齐 _IO_SPEC_KEYS frozenset）
-var ioSpecKeys = map[string]bool{
-	"name": true, "id": true, "type": true, "data_type": true, "datatype": true,
-	"format": true, "mime_type": true, "description": true, "help": true,
-	"required": true, "optional": true, "default": true, "metadata": true,
-}
-
-// validDirections 合法方向集
-var validDirections = map[string]bool{"input": true, "output": true}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// nonWordRe 非单词字符序列（对齐 normalize_io_name 的 [^\w]+，Unicode 语义）
-var nonWordRe = regexp.MustCompile(`[^\p{L}\p{N}_]+`)
-
-// nonTypeTokenRe 类型 token 归一化（对齐 _normalize_type_token）
-var nonTypeTokenRe = regexp.MustCompile(`[^a-z0-9]+`)
-
-// defaultVocabularyOnce 单次加载守卫（对齐 lru_cache(maxsize=1)）
-var (
-	defaultVocabularyOnce  sync.Once
-	defaultVocabularyValue *FPDataTypeVocabulary
-	defaultVocabularyErr   error
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DataTypeResolution 数据类型解析结果（对齐 normalization.py:34）
 type DataTypeResolution struct {
 	// RawValue 原始值
@@ -148,8 +104,57 @@ type FPDataTypeVocabulary struct {
 	Parents map[string]map[string]bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ioEvidence 观测证据累积器
+type ioEvidence struct {
+	Count      int
+	Directions map[string]bool
+	DataTypes  map[string]bool
+	Aliases    map[string]bool
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// ioSpecKeys I/O 声明的合法键集（对齐 _IO_SPEC_KEYS）
+	ioNameVocabVersion = "io-name-vocab-v1"
+	// maxVocabTerms 词汇表条目上限（对齐 from_dict 的 10_000）
+	maxVocabTerms = 10000
+	// maxTermCollection 单条目集合上限（对齐 1_000）
+	maxTermCollection = 1000
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// capabilityTypeAliases 能力类型别名（对齐 _CAPABILITY_TYPE_ALIASES）
+var capabilityTypeAliases = map[string]string{
+	"skills":    "skill",
+	"subagent":  "agent",
+	"sub-agent": "agent",
+	"sub_agent": "agent",
+}
+
+// ioSpecKeys I/O 合法键集（对齐 _IO_SPEC_KEYS frozenset）
+var ioSpecKeys = map[string]bool{
+	"name": true, "id": true, "type": true, "data_type": true, "datatype": true,
+	"format": true, "mime_type": true, "description": true, "help": true,
+	"required": true, "optional": true, "default": true, "metadata": true,
+}
+
+// validDirections 合法方向集
+var validDirections = map[string]bool{"input": true, "output": true}
+
+// nonWordRe 非单词字符序列（对齐 normalize_io_name 的 [^\w]+，Unicode 语义）
+var nonWordRe = regexp.MustCompile(`[^\p{L}\p{N}_]+`)
+
+// nonTypeTokenRe 类型 token 归一化（对齐 _normalize_type_token）
+var nonTypeTokenRe = regexp.MustCompile(`[^a-z0-9]+`)
+
+// defaultVocabularyOnce 单次加载守卫（对齐 lru_cache(maxsize=1)）
+var (
+	defaultVocabularyOnce  sync.Once
+	defaultVocabularyValue *FPDataTypeVocabulary
+	defaultVocabularyErr   error
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // EmptyIONameVocabulary 空词汇表（对齐 normalization.py:80 empty）
 func EmptyIONameVocabulary() *IONameVocabulary {
 	return BuildIONameVocabulary(nil)
@@ -468,8 +473,6 @@ func NormalizeCapabilityType(rawValue any, defaultValue string) string {
 	return value
 }
 
-// BuildIONameVocabularyFor 已有包级函数（别名导出面）
-
 // NormalizeIOName I/O 标签转确定性 snake_case 语义名（对齐 normalization.py:390）
 func NormalizeIOName(rawValue any, fallback string) string {
 	safeValue := models.RedactSensitiveText(valueString(rawValue))
@@ -513,15 +516,6 @@ func SanitizeIOSpecs(rawValue any) any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// ioEvidence 观测证据累积器
-type ioEvidence struct {
-	Count      int
-	Directions map[string]bool
-	DataTypes  map[string]bool
-	Aliases    map[string]bool
-}
-
 // observedGet 取或建证据
 func observedGet(m map[string]*ioEvidence, name string) *ioEvidence {
 	if _, ok := m[name]; !ok {

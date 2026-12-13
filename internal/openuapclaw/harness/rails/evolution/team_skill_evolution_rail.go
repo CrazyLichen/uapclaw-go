@@ -148,11 +148,16 @@ type TeamSkillEvolutionRail struct {
 	trajectorySpanProcessor *trajectory.TrajectorySpanProcessor
 }
 
+// loopController LoopController 接口子集。
+type loopController interface {
+	EnqueueFollowUp(prompt string)
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // TeamSkillEvolutionRailOption TeamSkillEvolutionRail 构造选项函数。
 type TeamSkillEvolutionRailOption func(*TeamSkillEvolutionRail)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// teamSkillDefaultEvolutionTimeoutSecs 默认团队后台演化超时秒数
 	// Python: _DEFAULT_TEAM_EVOLUTION_TOTAL_TIMEOUT_SECS = 720.0
@@ -162,8 +167,159 @@ const (
 	teamSkillDefaultEvalInterval = 5
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// teamCompletionFollowUpTag 团队完成审查 follow-up 包裹标签。
+// Python: _AUTO_TEAM_SKILL_EVOLUTION_FOLLOW_UP_TAG（:63）
+const teamCompletionFollowUpTag = "auto_team_skill_evolution_review_followup"
 
+// teamCompletionFollowupPromptCN 团队完成自检 follow-up 中文提示词（原文复刻）。
+// Python: _TEAM_COMPLETION_FOLLOWUP_PROMPT_CN（:64-69）
+const teamCompletionFollowupPromptCN = "这是运行时插入的 Team/Swarm Skill 演进自检，不是用户的新需求。\n" +
+	"团队任务已完成；参考常驻“团队 Skill 演进自检”规则，只判断本轮是否存在可复用团队更新，不重新判断" +
+	"运行时触发门槛。\n" +
+	"如需建议，只在普通最终回复末尾追加一至两句，并同时包含可复用团队更新点和是否发起 Team/Swarm Skill " +
+	"演进的确认问题；否则自然回复，不提本提醒或内部判断。"
+
+// teamCompletionFollowupPromptEN 团队完成自检 follow-up 英文提示词（原文复刻）。
+// Python: _TEAM_COMPLETION_FOLLOWUP_PROMPT_EN（:70-76）
+const teamCompletionFollowupPromptEN = "This runtime-inserted Team/Swarm Skill evolution self-check is not a new user request.\n" +
+	"The team task is complete. Refer to the standing \"Team Skill Evolution Self-Check\" rules and judge only whether " +
+	"this round contains a reusable team update; do not re-evaluate the runtime trigger threshold.\n" +
+	"If suggesting, append only one or two sentences to the normal final reply and include both the reusable team " +
+	"update and the Team/Swarm Skill evolution question; otherwise reply naturally without mentioning this reminder " +
+	"or internal judgment."
+
+// markTeamCompletionPending 按模式标记团队完成（被动扫描或活跃 follow-up）。
+// Python: _mark_team_completion_pending（:820-828）。
+func (r *TeamSkillEvolutionRail) markTeamCompletionPending() {
+	sessionID := r.currentBuilderSessionID()
+	if r.reviewTrigger {
+		sid := sessionID
+		r.completionFollowupPendingSessionID = &sid
+		return
+	}
+	if sessionID != "" {
+		sid := sessionID
+		r.hostCompletionPendingSessionID = &sid
+	}
+	r.markPassiveEvolutionPending()
+}
+
+// hostCompletionPending host 完成标记是否命中当前会话。
+// Python: self._host_completion_pending_session_id == self._current_trajectory_session_id()（:629-630）。
+func (r *TeamSkillEvolutionRail) hostCompletionPending() bool {
+	sessionID := r.currentBuilderSessionID()
+	if sessionID == "" || r.hostCompletionPendingSessionID == nil {
+		return false
+	}
+	return *r.hostCompletionPendingSessionID == sessionID
+}
+
+// buildTeamCompletionFollowupPrompt 构建团队完成审查 follow-up 提示词。
+// Python: _build_team_completion_followup_prompt（:829-833）。
+func (r *TeamSkillEvolutionRail) buildTeamCompletionFollowupPrompt() string {
+	prompt := teamCompletionFollowupPromptCN
+	if r.language == "en" {
+		prompt = teamCompletionFollowupPromptEN
+	}
+	return "<" + teamCompletionFollowUpTag + ">\n" + prompt + "\n</" + teamCompletionFollowUpTag + ">"
+}
+
+// OwnsApprovalRequest 判断请求是否由本 rail 或其 Core 子件持有。
+// Python: owns_approval_request（:316-323）。
+func (r *TeamSkillEvolutionRail) OwnsApprovalRequest(requestID string) bool {
+	if _, ok := r.pendingApprovalSnapshots[requestID]; ok {
+		return true
+	}
+	_, ok := r.pendingGovernance[requestID]
+	return ok
+}
+
+// PopApprovalContinuation 取出并移除请求的审批后续动作。
+// Python: pop_approval_continuation（:324-331）。
+func (r *TeamSkillEvolutionRail) PopApprovalContinuation(requestID string) string {
+	if r.reviewFeedbackApprovalContinuations == nil {
+		return ""
+	}
+	continuation, ok := r.reviewFeedbackApprovalContinuations[requestID]
+	if !ok {
+		return ""
+	}
+	delete(r.reviewFeedbackApprovalContinuations, requestID)
+	return continuation
+}
+
+// enqueueTaskIterationFollowup 从常规任务循环迭代排入 follow-up。
+// Python: _enqueue_task_iteration_followup（skill_evolution_rail.py:600-622，team 继承）。
+func (r *TeamSkillEvolutionRail) enqueueTaskIterationFollowup(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext, prompt, logPrefix string) bool {
+	if cbc == nil || cbc.Agent() == nil {
+		logger.Warn(logComponent).
+			Str("log_prefix", logPrefix).
+			Msg("[TeamSkillEvolutionRail] follow-up dropped: no agent available")
+		return false
+	}
+	controller := getLoopController(cbc.Agent())
+	if controller == nil {
+		logger.Warn(logComponent).
+			Str("log_prefix", logPrefix).
+			Msg("[TeamSkillEvolutionRail] follow-up dropped: no TaskLoopController available")
+		return false
+	}
+	controller.EnqueueFollowUp(prompt)
+	return true
+}
+
+// DetectRuleSignals 检测确定性执行/脚本信号并归属到团队技能。
+// Python: _detect_rule_signals（:1112-1134）。
+func (r *TeamSkillEvolutionRail) DetectRuleSignals(ctx context.Context, traj *trajectory.Trajectory, skillName string) []*signal.EvolutionSignal {
+	detector := signal.NewConversationSignalDetector(
+		signal.WithExistingSkills(map[string]bool{skillName: true}),
+	)
+	var detected []*signal.EvolutionSignal
+	func() {
+		defer func() {
+			// Python: except Exception → logger.warning + []
+			if rec := recover(); rec != nil {
+				logger.Warn(logComponent).
+					Str("skill_name", skillName).
+					Any("panic", rec).
+					Msg("[TeamSkillEvolutionRail] rule signal detection failed")
+				detected = nil
+			}
+		}()
+		detected = detector.DetectTrajectorySignals(traj, nil)
+	}()
+
+	signals := make([]*signal.EvolutionSignal, 0, len(detected))
+	for _, sig := range detected {
+		if sig.SkillName != nil && *sig.SkillName != skillName {
+			continue
+		}
+		sig.SkillName = &skillName
+		r.teamAppendUniqueSignal(&signals, sig)
+	}
+	return signals
+}
+
+// HandleEvolutionFromSignalsWithResult 处理演化并保留编排器状态供活动 API 使用。
+// Python: _handle_evolution_from_signals_with_result（:1135-1220）——
+// Go 侧既有 handleEvolutionFromSignals 已承载同款流程（staging + outcome
+// 事件 + 审批事件/auto-approved），此处作 API 形态别名（Python 拆分
+// with_result 与 wrapper 的目的在活动 API 返回编排结果，Go 返回值一致）。
+func (r *TeamSkillEvolutionRail) HandleEvolutionFromSignalsWithResult(
+	ctx context.Context,
+	skillName string,
+	traj *trajectory.Trajectory,
+	signals []*signal.EvolutionSignal,
+	autoApprove bool,
+	userQuery string,
+	messages []map[string]any,
+	emitHostEvents bool,
+) (*experience.ExperienceApprovalRequest, error) {
+	return r.handleEvolutionFromSignals(ctx, skillName, traj, signals,
+		autoApprove, userQuery, messages, emitHostEvents)
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// teamSkillKinds 团队技能类型集合
 	// Python: _TEAM_SKILL_KINDS = {"team-skill", "swarm-skill"}
@@ -207,7 +363,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTeamSkillEvolutionRail 创建 TeamSkillEvolutionRail 实例。
 // 必选参数：skillsDir（技能目录）、llmModel（LLM 客户端）、model（模型名称）、language（语言）。
 // 可选参数通过 Functional Options 覆盖默认配置。
@@ -399,9 +554,6 @@ func WithTeamSkillEvolutionTimeout(v float64) TeamSkillEvolutionRailOption {
 func WithTeamSkillTeamID(v string) TeamSkillEvolutionRailOption {
 	return func(r *TeamSkillEvolutionRail) { r.teamID = v }
 }
-
-// 【12-04 迁移注记】WithTeamSkillTrajectorySink 已删除（上游无 set_trajectory_sink，
-// registry 链规则 8 删除；跨成员可见性改由 TrajectorySpanProcessor 订阅窗口承载）。
 
 // WithTeamSkillMemberRole 设置成员角色。
 // 基类已初始化后，直接修改基类 defaultMemberRole 字段。
@@ -1168,7 +1320,6 @@ func (r *TeamSkillEvolutionRail) detectExperienceDetailRead(ctx context.Context,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // extractToolContentFromInputs 从工具调用结果中提取内容文本。
 // 两条演进 rail（SkillEvolutionRail / TeamSkillEvolutionRail）共用同一套提取顺序：
 // result["data"] 子字段 → result 顶层 → ToolMsg 内容 → result 字符串。
@@ -1647,8 +1798,6 @@ func (r *TeamSkillEvolutionRail) emitBackgroundOutcomeEvent(outcome map[string]s
 	})
 }
 
-// ─── 模块级辅助函数 ───
-
 // isCompletedTeamTaskView 检查 view_task 结果是否显示所有任务已完成。
 // 对齐 Python: is_completed_team_task_view(result)
 //
@@ -1850,165 +1999,6 @@ func (r *TeamSkillEvolutionRail) RailDrainApprovalEvents() []map[string]any {
 		}
 	}
 	return out
-}
-
-// ──────────────────────────── 15.24a Task 11：08-13 新版对照回收 ────────────────────────────
-
-// teamCompletionFollowUpTag 团队完成审查 follow-up 包裹标签。
-// Python: _AUTO_TEAM_SKILL_EVOLUTION_FOLLOW_UP_TAG（:63）
-const teamCompletionFollowUpTag = "auto_team_skill_evolution_review_followup"
-
-// teamCompletionFollowupPromptCN 团队完成自检 follow-up 中文提示词（原文复刻）。
-// Python: _TEAM_COMPLETION_FOLLOWUP_PROMPT_CN（:64-69）
-const teamCompletionFollowupPromptCN = "这是运行时插入的 Team/Swarm Skill 演进自检，不是用户的新需求。\n" +
-	"团队任务已完成；参考常驻“团队 Skill 演进自检”规则，只判断本轮是否存在可复用团队更新，不重新判断" +
-	"运行时触发门槛。\n" +
-	"如需建议，只在普通最终回复末尾追加一至两句，并同时包含可复用团队更新点和是否发起 Team/Swarm Skill " +
-	"演进的确认问题；否则自然回复，不提本提醒或内部判断。"
-
-// teamCompletionFollowupPromptEN 团队完成自检 follow-up 英文提示词（原文复刻）。
-// Python: _TEAM_COMPLETION_FOLLOWUP_PROMPT_EN（:70-76）
-const teamCompletionFollowupPromptEN = "This runtime-inserted Team/Swarm Skill evolution self-check is not a new user request.\n" +
-	"The team task is complete. Refer to the standing \"Team Skill Evolution Self-Check\" rules and judge only whether " +
-	"this round contains a reusable team update; do not re-evaluate the runtime trigger threshold.\n" +
-	"If suggesting, append only one or two sentences to the normal final reply and include both the reusable team " +
-	"update and the Team/Swarm Skill evolution question; otherwise reply naturally without mentioning this reminder " +
-	"or internal judgment."
-
-// markTeamCompletionPending 按模式标记团队完成（被动扫描或活跃 follow-up）。
-// Python: _mark_team_completion_pending（:820-828）。
-func (r *TeamSkillEvolutionRail) markTeamCompletionPending() {
-	sessionID := r.currentBuilderSessionID()
-	if r.reviewTrigger {
-		sid := sessionID
-		r.completionFollowupPendingSessionID = &sid
-		return
-	}
-	if sessionID != "" {
-		sid := sessionID
-		r.hostCompletionPendingSessionID = &sid
-	}
-	r.markPassiveEvolutionPending()
-}
-
-// hostCompletionPending host 完成标记是否命中当前会话。
-// Python: self._host_completion_pending_session_id == self._current_trajectory_session_id()（:629-630）。
-func (r *TeamSkillEvolutionRail) hostCompletionPending() bool {
-	sessionID := r.currentBuilderSessionID()
-	if sessionID == "" || r.hostCompletionPendingSessionID == nil {
-		return false
-	}
-	return *r.hostCompletionPendingSessionID == sessionID
-}
-
-// buildTeamCompletionFollowupPrompt 构建团队完成审查 follow-up 提示词。
-// Python: _build_team_completion_followup_prompt（:829-833）。
-func (r *TeamSkillEvolutionRail) buildTeamCompletionFollowupPrompt() string {
-	prompt := teamCompletionFollowupPromptCN
-	if r.language == "en" {
-		prompt = teamCompletionFollowupPromptEN
-	}
-	return "<" + teamCompletionFollowUpTag + ">\n" + prompt + "\n</" + teamCompletionFollowUpTag + ">"
-}
-
-// OwnsApprovalRequest 判断请求是否由本 rail 或其 Core 子件持有。
-// Python: owns_approval_request（:316-323）。
-func (r *TeamSkillEvolutionRail) OwnsApprovalRequest(requestID string) bool {
-	if _, ok := r.pendingApprovalSnapshots[requestID]; ok {
-		return true
-	}
-	_, ok := r.pendingGovernance[requestID]
-	return ok
-}
-
-// PopApprovalContinuation 取出并移除请求的审批后续动作。
-// Python: pop_approval_continuation（:324-331）。
-func (r *TeamSkillEvolutionRail) PopApprovalContinuation(requestID string) string {
-	if r.reviewFeedbackApprovalContinuations == nil {
-		return ""
-	}
-	continuation, ok := r.reviewFeedbackApprovalContinuations[requestID]
-	if !ok {
-		return ""
-	}
-	delete(r.reviewFeedbackApprovalContinuations, requestID)
-	return continuation
-}
-
-// enqueueTaskIterationFollowup 从常规任务循环迭代排入 follow-up。
-// Python: _enqueue_task_iteration_followup（skill_evolution_rail.py:600-622，team 继承）。
-func (r *TeamSkillEvolutionRail) enqueueTaskIterationFollowup(ctx context.Context, cbc *agentinterfaces.AgentCallbackContext, prompt, logPrefix string) bool {
-	if cbc == nil || cbc.Agent() == nil {
-		logger.Warn(logComponent).
-			Str("log_prefix", logPrefix).
-			Msg("[TeamSkillEvolutionRail] follow-up dropped: no agent available")
-		return false
-	}
-	controller := getLoopController(cbc.Agent())
-	if controller == nil {
-		logger.Warn(logComponent).
-			Str("log_prefix", logPrefix).
-			Msg("[TeamSkillEvolutionRail] follow-up dropped: no TaskLoopController available")
-		return false
-	}
-	controller.EnqueueFollowUp(prompt)
-	return true
-}
-
-// DetectRuleSignals 检测确定性执行/脚本信号并归属到团队技能。
-// Python: _detect_rule_signals（:1112-1134）。
-func (r *TeamSkillEvolutionRail) DetectRuleSignals(ctx context.Context, traj *trajectory.Trajectory, skillName string) []*signal.EvolutionSignal {
-	detector := signal.NewConversationSignalDetector(
-		signal.WithExistingSkills(map[string]bool{skillName: true}),
-	)
-	var detected []*signal.EvolutionSignal
-	func() {
-		defer func() {
-			// Python: except Exception → logger.warning + []
-			if rec := recover(); rec != nil {
-				logger.Warn(logComponent).
-					Str("skill_name", skillName).
-					Any("panic", rec).
-					Msg("[TeamSkillEvolutionRail] rule signal detection failed")
-				detected = nil
-			}
-		}()
-		detected = detector.DetectTrajectorySignals(traj, nil)
-	}()
-
-	signals := make([]*signal.EvolutionSignal, 0, len(detected))
-	for _, sig := range detected {
-		if sig.SkillName != nil && *sig.SkillName != skillName {
-			continue
-		}
-		sig.SkillName = &skillName
-		r.teamAppendUniqueSignal(&signals, sig)
-	}
-	return signals
-}
-
-// HandleEvolutionFromSignalsWithResult 处理演化并保留编排器状态供活动 API 使用。
-// Python: _handle_evolution_from_signals_with_result（:1135-1220）——
-// Go 侧既有 handleEvolutionFromSignals 已承载同款流程（staging + outcome
-// 事件 + 审批事件/auto-approved），此处作 API 形态别名（Python 拆分
-// with_result 与 wrapper 的目的在活动 API 返回编排结果，Go 返回值一致）。
-func (r *TeamSkillEvolutionRail) HandleEvolutionFromSignalsWithResult(
-	ctx context.Context,
-	skillName string,
-	traj *trajectory.Trajectory,
-	signals []*signal.EvolutionSignal,
-	autoApprove bool,
-	userQuery string,
-	messages []map[string]any,
-	emitHostEvents bool,
-) (*experience.ExperienceApprovalRequest, error) {
-	return r.handleEvolutionFromSignals(ctx, skillName, traj, signals,
-		autoApprove, userQuery, messages, emitHostEvents)
-}
-
-// loopController LoopController 接口子集。
-type loopController interface {
-	EnqueueFollowUp(prompt string)
 }
 
 // getLoopController 从 Agent 获取 LoopController。

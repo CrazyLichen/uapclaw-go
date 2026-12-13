@@ -24,7 +24,6 @@ type ActionExecutionOutcome struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ActionBundleKey 显式作用域动作束的 role/issue 键（非单 issue 返回 false）。
 // Python: execution_contract.py:21-31 action_bundle_key。
 func ActionBundleKey(action any) ([2]string, bool) {
@@ -152,26 +151,6 @@ func EvaluateRoleExecution(plan *MemberOptimizationPlan, executionResults []*Mem
 	return outcomes
 }
 
-// actionFieldValue 字段读取（map 与 ActionGetter 双轨；Python _get 等价）。
-func actionFieldValue(action any, key string) any {
-	if m, ok := action.(map[string]any); ok {
-		return m[key]
-	}
-	if g, ok := action.(actiongroups.ActionGetter); ok {
-		return g.ActionFieldValue(key)
-	}
-	return nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// isMergedSuccess 合并成功判定。
-// Python: execution_contract.py:139-140 _is_merged_success。
-func isMergedSuccess(row *MemberActionExecutionResult) bool {
-	// Python: status == "succeeded" and merge_status == "merged"
-	return row.Status == "succeeded" && row.MergeStatus == "merged"
-}
-
 // RoleExecutionErrors 单候选角色的阻断执行错误清单。
 // Python: execution_contract.py:121-131 role_execution_errors。
 func RoleExecutionErrors(plan *MemberOptimizationPlan, executionResults []*MemberActionExecutionResult, role string) []string {
@@ -200,6 +179,25 @@ func RoleExecutionErrors(plan *MemberOptimizationPlan, executionResults []*Membe
 		}
 	}
 	return errs
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// actionFieldValue 字段读取（map 与 ActionGetter 双轨；Python _get 等价）。
+func actionFieldValue(action any, key string) any {
+	if m, ok := action.(map[string]any); ok {
+		return m[key]
+	}
+	if g, ok := action.(actiongroups.ActionGetter); ok {
+		return g.ActionFieldValue(key)
+	}
+	return nil
+}
+
+// isMergedSuccess 合并成功判定。
+// Python: execution_contract.py:139-140 _is_merged_success。
+func isMergedSuccess(row *MemberActionExecutionResult) bool {
+	// Python: status == "succeeded" and merge_status == "merged"
+	return row.Status == "succeeded" && row.MergeStatus == "merged"
 }
 
 // sameBundleOrUnscoped 依赖是否同束或未作用域化。

@@ -70,6 +70,7 @@ type ProactiveTriggerRequest struct {
 	StyleRulesSection string
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // ProactiveTriggerFunc 触发主 agent 跑一轮的回调，由 server 侧注入。
 // 返回 true 表示已触发（后台异步跑），false 表示 session 忙 / 投递失败。
 //
@@ -77,7 +78,6 @@ type ProactiveTriggerRequest struct {
 type ProactiveTriggerFunc func(ctx context.Context, request *ProactiveTriggerRequest) (bool, error)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// proactiveIntLo proactive 数值配置项合法区间下界
 	// Python: proactive_actions.py 未定义；proactive_engine.py:48 _PROACTIVE_INT_LO
@@ -94,7 +94,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// dailyCountsMu 保护 dailyCounts
 	// Python: proactive_actions.py:32 _daily_counts_lock
@@ -119,8 +118,21 @@ var (
 	jsonBracePattern = regexp.MustCompile(`(?s)\{.*\}`)
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// loadDisabledSkills 读取已禁用技能名单（供测试注入）。
+// Python: skilldev.load_execution_disabled_skills()
+var loadDisabledSkills = skillruntime.LoadExecutionDisabledSkills
 
+// loadRecommendationConfig 加载 config.yaml（对齐 Python get_config()）。
+// 抽成变量便于测试注入，覆盖加载失败分支。
+var loadRecommendationConfig = func() (map[string]any, error) {
+	c, err := config.New("", config.WithNormalize(config.NormalizeConfig))
+	if err != nil {
+		return nil, err
+	}
+	return c.Load()
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SafeProactiveInt 读取 proactive 数值配置项的防御性解析。
 //
 // config.yaml 被手改成非数字/浮点/超范围时，降级用 defaultValue + 告警，不让引擎崩溃。
@@ -246,108 +258,6 @@ func ParseProactiveSkillMd(path string) map[string]any {
 func DetectAllSkills() (map[string]struct{}, []map[string]any) {
 	return detectAllSkillsIn(workspace.AgentSkillsDir(), getBuiltinSkillsDirForRecommendation())
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// loadDisabledSkills 读取已禁用技能名单（供测试注入）。
-// Python: skilldev.load_execution_disabled_skills()
-var loadDisabledSkills = skillruntime.LoadExecutionDisabledSkills
-
-// detectAllSkillsIn 在指定目录组合上执行技能发现，便于测试注入隔离目录。
-//
-// 单列出来是因为 workspace.AgentSkillsDir() 底层 cache 了首个取值，
-// 测试无法用环境变量重定向；注入目录让候选池/禁用过滤逻辑可被独立验证。
-func detectAllSkillsIn(agentSkillsDir, builtinDir string) (map[string]struct{}, []map[string]any) {
-	skills := make([]map[string]any, 0)
-	seen := make(map[string]struct{})
-
-	type dirSource struct {
-		dir         string
-		source      string
-		isInstalled bool
-	}
-	sources := []dirSource{
-		{dir: agentSkillsDir, source: "local", isInstalled: true},
-		{dir: builtinDir, source: "builtin", isInstalled: false},
-	}
-
-	for _, src := range sources {
-		if src.dir == "" {
-			continue
-		}
-		entries, err := os.ReadDir(src.dir)
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
-				continue
-			}
-			mdPath := filepath.Join(src.dir, entry.Name(), "SKILL.md")
-			if _, statErr := os.Stat(mdPath); statErr != nil {
-				continue
-			}
-			meta := ParseProactiveSkillMd(mdPath)
-			if meta == nil {
-				continue
-			}
-			name, _ := meta["name"].(string)
-			if _, dup := seen[name]; dup {
-				continue
-			}
-			seen[name] = struct{}{}
-			if name == "" {
-				meta["name"] = entry.Name()
-			}
-			meta["installed"] = src.isInstalled
-			if _, exists := meta["source"]; !exists {
-				meta["source"] = src.source
-			}
-			if _, exists := meta["description"]; !exists {
-				if body, ok := meta["body"].(string); ok {
-					meta["description"] = body
-				}
-			}
-			delete(meta, "body")
-			skills = append(skills, meta)
-		}
-	}
-
-	// 只推「能用」的：候选池与校验集合都只保留已安装的 skill
-	installedSkills := make([]map[string]any, 0, len(skills))
-	for _, s := range skills {
-		if installed, _ := s["installed"].(bool); installed {
-			installedSkills = append(installedSkills, s)
-		}
-	}
-
-	// 交叉 state：剔除已安装但被禁用的 skill
-	if disabled := loadDisabledSkills(); len(disabled) > 0 {
-		disabledSet := make(map[string]struct{}, len(disabled))
-		for _, name := range disabled {
-			disabledSet[name] = struct{}{}
-		}
-		filtered := installedSkills[:0]
-		for _, s := range installedSkills {
-			name, _ := s["name"].(string)
-			if _, isDisabled := disabledSet[name]; isDisabled {
-				continue
-			}
-			filtered = append(filtered, s)
-		}
-		installedSkills = filtered
-	}
-
-	installedNames := make(map[string]struct{}, len(installedSkills))
-	for _, s := range installedSkills {
-		if name, ok := s["name"].(string); ok && name != "" {
-			installedNames[name] = struct{}{}
-		}
-	}
-	return installedNames, installedSkills
-}
-
-// ──────────────────────────── 导出函数（续）────────────────────────────
 
 // ExtractOutputText 从 DeepAgent.Invoke 结果中提取模型文本输出。
 //
@@ -595,15 +505,98 @@ func PreferredLanguage() string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// detectAllSkillsIn 在指定目录组合上执行技能发现，便于测试注入隔离目录。
+//
+// 单列出来是因为 workspace.AgentSkillsDir() 底层 cache 了首个取值，
+// 测试无法用环境变量重定向；注入目录让候选池/禁用过滤逻辑可被独立验证。
+func detectAllSkillsIn(agentSkillsDir, builtinDir string) (map[string]struct{}, []map[string]any) {
+	skills := make([]map[string]any, 0)
+	seen := make(map[string]struct{})
 
-// loadRecommendationConfig 加载 config.yaml（对齐 Python get_config()）。
-// 抽成变量便于测试注入，覆盖加载失败分支。
-var loadRecommendationConfig = func() (map[string]any, error) {
-	c, err := config.New("", config.WithNormalize(config.NormalizeConfig))
-	if err != nil {
-		return nil, err
+	type dirSource struct {
+		dir         string
+		source      string
+		isInstalled bool
 	}
-	return c.Load()
+	sources := []dirSource{
+		{dir: agentSkillsDir, source: "local", isInstalled: true},
+		{dir: builtinDir, source: "builtin", isInstalled: false},
+	}
+
+	for _, src := range sources {
+		if src.dir == "" {
+			continue
+		}
+		entries, err := os.ReadDir(src.dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
+				continue
+			}
+			mdPath := filepath.Join(src.dir, entry.Name(), "SKILL.md")
+			if _, statErr := os.Stat(mdPath); statErr != nil {
+				continue
+			}
+			meta := ParseProactiveSkillMd(mdPath)
+			if meta == nil {
+				continue
+			}
+			name, _ := meta["name"].(string)
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			seen[name] = struct{}{}
+			if name == "" {
+				meta["name"] = entry.Name()
+			}
+			meta["installed"] = src.isInstalled
+			if _, exists := meta["source"]; !exists {
+				meta["source"] = src.source
+			}
+			if _, exists := meta["description"]; !exists {
+				if body, ok := meta["body"].(string); ok {
+					meta["description"] = body
+				}
+			}
+			delete(meta, "body")
+			skills = append(skills, meta)
+		}
+	}
+
+	// 只推「能用」的：候选池与校验集合都只保留已安装的 skill
+	installedSkills := make([]map[string]any, 0, len(skills))
+	for _, s := range skills {
+		if installed, _ := s["installed"].(bool); installed {
+			installedSkills = append(installedSkills, s)
+		}
+	}
+
+	// 交叉 state：剔除已安装但被禁用的 skill
+	if disabled := loadDisabledSkills(); len(disabled) > 0 {
+		disabledSet := make(map[string]struct{}, len(disabled))
+		for _, name := range disabled {
+			disabledSet[name] = struct{}{}
+		}
+		filtered := installedSkills[:0]
+		for _, s := range installedSkills {
+			name, _ := s["name"].(string)
+			if _, isDisabled := disabledSet[name]; isDisabled {
+				continue
+			}
+			filtered = append(filtered, s)
+		}
+		installedSkills = filtered
+	}
+
+	installedNames := make(map[string]struct{}, len(installedSkills))
+	for _, s := range installedSkills {
+		if name, ok := s["name"].(string); ok && name != "" {
+			installedNames[name] = struct{}{}
+		}
+	}
+	return installedNames, installedSkills
 }
 
 // preferredLanguageFrom 从配置读取语言，任一步失败回落 "zh"。

@@ -28,10 +28,6 @@ type TaskLoopController struct {
 	*controller.Controller
 }
 
-// RoundOption SubmitRound 的 keyword-only 参数。
-// Python: submit_round 的 `*` 之后参数（task_id / turn_number / resume_continuation）
-type RoundOption func(*roundOptions)
-
 // roundOptions 选项收集结果
 type roundOptions struct {
 	// taskID 调用方指定的调度任务标识
@@ -47,6 +43,17 @@ type roundOptions struct {
 	extraMeta map[string]any
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// RoundOption SubmitRound 的 keyword-only 参数。
+// Python: submit_round 的 `*` 之后参数（task_id / turn_number / resume_continuation）
+type RoundOption func(*roundOptions)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 确保 TaskLoopController 满足 ControllerInterface
+// _ 编译时验证 TaskLoopController 满足 ControllerInterface 接口
+var _ controller.ControllerInterface = (*TaskLoopController)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WithRoundMetadata 附加任务元数据。
 // Python: submit_round 的 kwargs 由 task loop task 继承（contextvar 语义的
 // Go 等价——队列边界不透传 ctx，改以 metadata 载体）。
@@ -71,14 +78,6 @@ func WithResumeContinuation(v bool) RoundOption {
 func WithInputParts(parts []string) RoundOption {
 	return func(o *roundOptions) { o.inputParts = parts }
 }
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// 确保 TaskLoopController 满足 ControllerInterface
-// _ 编译时验证 TaskLoopController 满足 ControllerInterface 接口
-var _ controller.ControllerInterface = (*TaskLoopController)(nil)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewTaskLoopController 创建任务循环控制器。
 // 必须随后调用 Init() 完成初始化（与 Controller 相同）。

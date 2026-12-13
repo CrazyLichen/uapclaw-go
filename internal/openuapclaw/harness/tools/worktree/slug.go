@@ -14,13 +14,11 @@ import (
 const MaxSlugLength = 64
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // validSlugSegment 合法 slug 段正则。
 // Python: VALID_SLUG_SEGMENT = re.compile(r"^[a-zA-Z0-9._-]+$")
 var validSlugSegment = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ValidateSlug 校验 worktree slug 安全性。
 // Python: validate_slug (worktree/slug.py:20-40)
 //
@@ -42,20 +40,6 @@ func ValidateSlug(slug string) error {
 		}
 	}
 	return nil
-}
-
-// flattenSlug 把已校验的 slug 扁平化为单层路径段。
-// Python: _flatten_slug (worktree/slug.py:42-52)
-//
-// 形如 "user/feature" 的嵌套 slug 对用户友好，但映射到嵌套目录时，
-// 删除父 worktree 会连带删掉其下所有子 worktree。
-// 上游在此处调用 validate_slug；Go 版返回 (string, bool)，非法时由调用方
-// 决定降级方式（空串），避免改变既有函数签名。
-func flattenSlug(slug string) (string, bool) {
-	if err := ValidateSlug(slug); err != nil {
-		return "", false
-	}
-	return strings.ReplaceAll(slug, "/", "+"), true
 }
 
 // WorktreeBranchName 将 slug 转为 git 分支名。
@@ -101,4 +85,19 @@ func DirectWorktreePathFor(worktreesParent, slug string) string {
 		return ""
 	}
 	return filepath.Join(worktreesParent, flat)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// flattenSlug 把已校验的 slug 扁平化为单层路径段。
+// Python: _flatten_slug (worktree/slug.py:42-52)
+//
+// 形如 "user/feature" 的嵌套 slug 对用户友好，但映射到嵌套目录时，
+// 删除父 worktree 会连带删掉其下所有子 worktree。
+// 上游在此处调用 validate_slug；Go 版返回 (string, bool)，非法时由调用方
+// 决定降级方式（空串），避免改变既有函数签名。
+func flattenSlug(slug string) (string, bool) {
+	if err := ValidateSlug(slug); err != nil {
+		return "", false
+	}
+	return strings.ReplaceAll(slug, "/", "+"), true
 }

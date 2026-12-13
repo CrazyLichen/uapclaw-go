@@ -13,10 +13,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// safeSegmentPattern 安全路径段正则。
-// Python: models.py:12 _SAFE_SEGMENT
-var safeSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-
 // PersonalContextStatus PersonalContext 运行态的有界、无凭据快照。
 // Python: models.py:59 PersonalContextStatus
 // 偏差 D-24.3a-5：pydantic 校验收敛为构造函数 + 校验方法显式调用，步骤顺序逐条对齐。
@@ -91,8 +87,7 @@ type FetchBatch struct {
 	MaterializedRevision *string `json:"materialized_revision"`
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
+// ──────────────────────────── 常量 ────────────────────────────
 // PersonalContext 运行状态枚举。
 // Python: models.py:13 _PersonalContextState
 const (
@@ -114,7 +109,10 @@ const (
 	FetchStateFailed   = "FAILED"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// safeSegmentPattern 安全路径段正则。
+// Python: models.py:12 _SAFE_SEGMENT
+var safeSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 // fetchRunStates 合法 run 状态集合。Python: models.py:15-23 _FETCH_RUN_STATES
 var fetchRunStates = map[string]struct{}{
@@ -139,7 +137,6 @@ var fetchRunProgressFields = []string{
 var fetchRunResultFields = []string{"created_node_count", "updated_node_count", "no_new_content"}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewPersonalContextStatus 构造并校验运行态快照（before → 字段 → 校验链顺序对齐）。
 // Python: models.py:59 PersonalContextStatus（model_config extra=forbid frozen）
 func NewPersonalContextStatus(value map[string]any) (*PersonalContextStatus, error) {
@@ -215,8 +212,488 @@ func NewFetchBatch(value map[string]any) (*FetchBatch, error) {
 	return batch, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// CopyNestedStatusState 深拷贝嵌套状态并补齐进度缺省值。
+// Python: models.py:79 copy_nested_state（model_validator mode=before）
+func CopyNestedStatusState(value map[string]any) map[string]any {
+	copied := deepCopyJSON(value)
+	for _, fieldName := range []string{"fetch_service_states", "fetch_service_errors", "fetch_run_progress", "last_error"} {
+		if copied[fieldName] != nil {
+			mapped, err := copyMapping(copied[fieldName], fieldName)
+			if err == nil {
+				copied[fieldName] = mapped
+			}
+		}
+	}
+	if progress, ok := copied["fetch_run_progress"].(map[string]any); ok {
+		for _, entry := range progress {
+			entryMap, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			if _, present := entryMap["failed_items"]; !present {
+				entryMap["failed_items"] = 0
+			}
+			if _, present := entryMap["quarantined_items"]; !present {
+				entryMap["quarantined_items"] = 0
+			}
+			if _, present := entryMap["item_errors"]; !present {
+				entryMap["item_errors"] = []any{}
+			}
+			if _, present := entryMap["omitted_item_errors"]; !present {
+				entryMap["omitted_item_errors"] = 0
+			}
+		}
+	}
+	return copied
+}
 
+// BoundErrorMessages 错误消息长度上限校验。
+// Python: models.py:101 bound_error_messages
+func (s *PersonalContextStatus) BoundErrorMessages() error {
+	for _, message := range s.FetchServiceErrors {
+		if len([]rune(message)) > 512 {
+			return fmt.Errorf("fetch service errors must be at most 512 characters")
+		}
+	}
+	return nil
+}
+
+// ValidateFetchRunProgress run 进度形状与数值一致性校验。
+// Python: models.py:108 validate_fetch_run_progress
+func (s *PersonalContextStatus) ValidateFetchRunProgress() error {
+	for serviceID, progress := range s.FetchRunProgress {
+		// 形状白名单（Python: set(progress) not in (FIELDS, FIELDS|RESULT_FIELDS)）
+		keys := make([]string, 0, len(progress))
+		for key := range progress {
+			keys = append(keys, key)
+		}
+		if !isValidProgressShape(keys) {
+			return fmt.Errorf("fetch run progress has an invalid shape")
+		}
+		// service_id 与键一致
+		if text, _ := progress["service_id"].(string); text != serviceID {
+			return fmt.Errorf("fetch run progress service_id does not match its key")
+		}
+		// run_state 合法
+		runState, _ := progress["run_state"].(string)
+		if _, ok := fetchRunStates[runState]; !ok {
+			return fmt.Errorf("fetch run progress has an invalid run_state")
+		}
+		// 结果字段三件套（Python: if "created_node_count" in progress）
+		if _, present := progress["created_node_count"]; present {
+			for _, fieldName := range []string{"created_node_count", "updated_node_count"} {
+				count, ok := progress[fieldName].(float64)
+				if !ok || count != float64(int(count)) || count < 0 {
+					return fmt.Errorf("fetch run progress %s must be a non-negative integer", fieldName)
+				}
+			}
+			noNewContent, ok := progress["no_new_content"].(bool)
+			if !ok {
+				return fmt.Errorf("fetch run progress no_new_content must be a boolean")
+			}
+			created, _ := progress["created_node_count"].(float64)
+			updated, _ := progress["updated_node_count"].(float64)
+			hasNodeChanges := created != 0 || updated != 0
+			if noNewContent && (runState != "succeeded" || hasNodeChanges) {
+				return fmt.Errorf("no_new_content requires a successful run without node changes")
+			}
+		}
+		// 数值字段收集（Python: numeric dict）
+		numeric := map[string]int{}
+		for _, fieldName := range []string{"progress_percent", "total_items", "completed_items",
+			"failed_items", "quarantined_items", "omitted_item_errors"} {
+			raw, ok := progress[fieldName].(float64)
+			if !ok || raw != float64(int(raw)) {
+				return fmt.Errorf("fetch run progress %s must be an integer", fieldName)
+			}
+			numeric[fieldName] = int(raw)
+		}
+		percent := numeric["progress_percent"]
+		total := numeric["total_items"]
+		completed := numeric["completed_items"]
+		failed := numeric["failed_items"]
+		quarantined := numeric["quarantined_items"]
+		omitted := numeric["omitted_item_errors"]
+		hasNegativeCount := total < 0 || completed < 0 || failed < 0 || quarantined < 0 || omitted < 0
+		hasOvercount := completed+failed > total
+		if percent < 0 || percent > 100 || hasNegativeCount || hasOvercount {
+			return fmt.Errorf("fetch run progress counts are out of range")
+		}
+		// item_errors 列表校验
+		itemErrors, ok := progress["item_errors"].([]any)
+		if !ok || len(itemErrors) > 20 {
+			return fmt.Errorf("fetch run progress item_errors must be a bounded list")
+		}
+		for _, entry := range itemErrors {
+			entryMap, ok := entry.(map[string]any)
+			if !ok || !isValidItemErrorShape(entryMap) {
+				return fmt.Errorf("fetch run progress item_error has an invalid shape")
+			}
+			code, ok := entryMap["code"].(float64)
+			if !ok || code != float64(int(code)) {
+				return fmt.Errorf("fetch run progress item_error code must be an integer")
+			}
+			for _, fieldName := range []string{"item_ref", "message"} {
+				text, ok := entryMap[fieldName].(string)
+				if !ok || strings.TrimSpace(text) == "" || len([]rune(text)) > 256 {
+					return fmt.Errorf("fetch run progress item_error %s must be a bounded non-empty string", fieldName)
+				}
+			}
+			failedAt, ok := entryMap["failed_at"].(string)
+			if !ok || len(failedAt) > 64 {
+				return fmt.Errorf("fetch run progress item_error failed_at must be RFC 3339")
+			}
+			parsed, err := time.Parse(time.RFC3339, strings.Replace(failedAt, "Z", "+00:00", 1))
+			if err != nil {
+				return fmt.Errorf("fetch run progress item_error failed_at must be RFC 3339")
+			}
+			if parsed.Location() == time.UTC && !strings.Contains(failedAt, "Z") &&
+				!strings.Contains(failedAt, "+") && !strings.Contains(failedAt, "-") {
+				// Python: parsed.tzinfo is None 拒绝无时区；Go RFC3339 解析必然带时区，语义已覆盖
+				return fmt.Errorf("fetch run progress item_error failed_at must include a timezone")
+			}
+		}
+		if len(itemErrors)+omitted != quarantined {
+			return fmt.Errorf("fetch run progress quarantined diagnostics are inconsistent")
+		}
+		lastError := progress["last_error"]
+		switch runState {
+		case "succeeded":
+			if completed != total || failed != 0 {
+				return fmt.Errorf("succeeded fetch run progress requires all items completed")
+			}
+			if percent != 100 {
+				return fmt.Errorf("succeeded fetch run progress must be 100 percent")
+			}
+		case "partial_succeeded":
+			if completed == 0 || failed == 0 || completed+failed != total {
+				return fmt.Errorf("partial fetch run progress requires completed and failed items")
+			}
+			if percent != 100 {
+				return fmt.Errorf("partial fetch run progress must be 100 percent")
+			}
+		}
+		if runState == "idle" {
+			if percent != 0 || total != 0 || completed != 0 || failed != 0 {
+				return fmt.Errorf("idle fetch run progress must be empty")
+			}
+		}
+		if runState == "failed" {
+			allItemsFailed := total > 0 && completed == 0 && failed == total && percent == 100
+			if allItemsFailed {
+				if lastError != nil {
+					return fmt.Errorf("item failure progress must not contain last_error")
+				}
+			} else {
+				text, ok := lastError.(string)
+				if !ok || strings.TrimSpace(text) == "" || len([]rune(text)) > 512 {
+					return fmt.Errorf("system failure progress requires a bounded last_error")
+				}
+			}
+		} else if lastError != nil {
+			return fmt.Errorf("only failed fetch run progress may contain last_error")
+		}
+		if percent == 100 && runState != "succeeded" && runState != "partial_succeeded" && runState != "failed" {
+			return fmt.Errorf("only terminal fetch run progress may be 100 percent")
+		}
+	}
+	return nil
+}
+
+// ValidateLastError last_error 形状校验。
+// Python: models.py:218 validate_last_error
+func (s *PersonalContextStatus) ValidateLastError() error {
+	if s.LastError == nil {
+		return nil
+	}
+	if !sameStringSet(s.LastError, []string{"code", "status", "message", "operation"}) {
+		return fmt.Errorf("last_error must contain only code, status, message, and operation")
+	}
+	code, ok := s.LastError["code"].(float64)
+	if !ok || code != float64(int(code)) {
+		return fmt.Errorf("last_error code must be an integer")
+	}
+	for _, fieldName := range []string{"status", "operation"} {
+		text, ok := s.LastError[fieldName].(string)
+		if !ok || strings.TrimSpace(text) == "" {
+			return fmt.Errorf("last_error %s must be a non-empty string", fieldName)
+		}
+	}
+	message, ok := s.LastError["message"].(string)
+	if !ok || strings.TrimSpace(message) == "" {
+		return fmt.Errorf("last_error message must be a non-empty string")
+	}
+	if len([]rune(message)) > 512 {
+		return fmt.Errorf("last_error message must be at most 512 characters")
+	}
+	return nil
+}
+
+// CopyRawChangeInput 深拷贝输入映射。
+// Python: models.py:253 copy_input（model_validator mode=before）
+func CopyRawChangeInput(value map[string]any) map[string]any {
+	copied := deepCopyJSON(value)
+	if copied["metadata"] != nil {
+		if mapped, err := copyMapping(copied["metadata"], "metadata"); err == nil {
+			copied["metadata"] = mapped
+		}
+	}
+	return copied
+}
+
+// RejectBlankIdentifiers 标识符非空白校验。
+// Python: models.py:263 reject_blank_identifiers
+func (r *RawChangeItem) RejectBlankIdentifiers() error {
+	for _, text := range []string{r.LogicalID, r.RevisionID, r.OriginalRef} {
+		if strings.TrimSpace(text) == "" {
+			return fmt.Errorf("identifier must not be blank")
+		}
+	}
+	return nil
+}
+
+// BoundContent 内容长度上限校验。
+// Python: models.py:270 bound_content
+func (r *RawChangeItem) BoundContent() error {
+	if r.Content != nil && len([]rune(*r.Content)) > 2_000_000 {
+		return fmt.Errorf("content exceeds 2,000,000 characters")
+	}
+	return nil
+}
+
+// BoundMetadata 元数据 64KiB 上限校验。
+// Python: models.py:277 bound_metadata
+func (r *RawChangeItem) BoundMetadata() error {
+	return jsonSize(r.Metadata, "metadata", 64*1024)
+}
+
+// BoundSnapshot 快照 2MiB 上限校验。
+// Python: models.py:283 bound_snapshot
+func (r *RawChangeItem) BoundSnapshot() error {
+	if r.RawSnapshot == nil {
+		return nil
+	}
+	switch value := r.RawSnapshot.(type) {
+	case string:
+		if len(value) > 2*1024*1024 {
+			return fmt.Errorf("raw_snapshot exceeds 2 MiB")
+		}
+	case []byte:
+		if len(value) > 2*1024*1024 {
+			return fmt.Errorf("raw_snapshot exceeds 2 MiB")
+		}
+	}
+	return nil
+}
+
+// ValidateOperationPairing upsert 配对校验。
+// Python: models.py:292 validate_operation_pairing（model_validator mode=after）
+func (r *RawChangeItem) ValidateOperationPairing() error {
+	if r.Content == nil || strings.TrimSpace(*r.Content) == "" {
+		return fmt.Errorf("upsert changes require non-empty content")
+	}
+	return nil
+}
+
+// CopyFetchBatchInput 深拷贝输入并补齐缺省结果字段。
+// Python: models.py:315 copy_input（model_validator mode=before）
+func CopyFetchBatchInput(value map[string]any) (map[string]any, error) {
+	copied := deepCopyJSON(value)
+	outcomeFields := []string{"attempted_count", "success_offsets", "skipped_offsets", "failures"}
+	hasOutcome := false
+	for _, key := range outcomeFields {
+		if _, present := copied[key]; present {
+			hasOutcome = true
+			break
+		}
+	}
+	if !hasOutcome {
+		itemCount := 0
+		if items, ok := copied["items"].([]any); ok {
+			itemCount = len(items)
+		}
+		copied["attempted_count"] = float64(itemCount)
+		successOffsets := make([]any, itemCount)
+		for index := range successOffsets {
+			successOffsets[index] = float64(index)
+		}
+		copied["success_offsets"] = successOffsets
+		copied["skipped_offsets"] = []any{}
+		copied["failures"] = []any{}
+	}
+	if copied["next_cursor"] != nil {
+		mapped, err := copyMapping(copied["next_cursor"], "next_cursor")
+		if err != nil {
+			return nil, err
+		}
+		copied["next_cursor"] = mapped
+	}
+	if copied["failures"] != nil {
+		rawFailures, ok := copied["failures"].([]any)
+		if !ok {
+			return nil, fmt.Errorf("failures must be a list or tuple")
+		}
+		normalized := make([]any, 0, len(rawFailures))
+		for _, failure := range rawFailures {
+			mapped, err := copyMapping(failure, "failure")
+			if err != nil {
+				return nil, err
+			}
+			normalized = append(normalized, mapped)
+		}
+		copied["failures"] = normalized
+	}
+	return copied, nil
+}
+
+// ValidateBatchID 批次标识安全段校验。
+// Python: models.py:341 validate_batch_id
+func (b *FetchBatch) ValidateBatchID() error {
+	if b.BatchID == "." || b.BatchID == ".." || !safeSegmentPattern.MatchString(b.BatchID) {
+		return fmt.Errorf("batch_id must be a safe path segment")
+	}
+	return nil
+}
+
+// ValidateCursor 游标 JSON 有界校验。
+// Python: models.py:348 validate_cursor
+func (b *FetchBatch) ValidateCursor() error {
+	if b.NextCursor != nil {
+		return jsonSize(b.NextCursor, "next_cursor", 0)
+	}
+	return nil
+}
+
+// ValidateMaterializedPath 物化候选路径校验。
+// Python: models.py:355 validate_materialized_path
+func (b *FetchBatch) ValidateMaterializedPath() error {
+	if b.MaterializedSourcePath == nil {
+		return nil
+	}
+	value := *b.MaterializedSourcePath
+	expanded := value
+	if strings.HasPrefix(expanded, "~") {
+		home, err := userHomeDir()
+		if err == nil {
+			expanded = filepath.Join(home, expanded[1:])
+		}
+	}
+	if !filepath.IsAbs(expanded) {
+		return fmt.Errorf("materialized_source_path must be an absolute candidate path")
+	}
+	resolved, err := filepath.Abs(expanded)
+	if err != nil {
+		return fmt.Errorf("materialized_source_path must be an absolute candidate path")
+	}
+	hasCandidate := false
+	for _, part := range strings.Split(filepath.ToSlash(resolved), "/") {
+		if strings.EqualFold(part, "candidate") {
+			hasCandidate = true
+			break
+		}
+	}
+	if !hasCandidate {
+		return fmt.Errorf("materialized_source_path must be an absolute candidate path")
+	}
+	b.MaterializedSourcePath = &resolved
+	return nil
+}
+
+// ValidateMaterializedRevision 物化修订非空白校验。
+// Python: models.py:368 validate_materialized_revision
+func (b *FetchBatch) ValidateMaterializedRevision() error {
+	if b.MaterializedRevision != nil && strings.TrimSpace(*b.MaterializedRevision) == "" {
+		return fmt.Errorf("materialized_revision must not be blank")
+	}
+	return nil
+}
+
+// ValidateMaterializedPair 物化配对与结果下标一致性校验。
+// Python: models.py:374 validate_materialized_pair（model_validator mode=after）
+func (b *FetchBatch) ValidateMaterializedPair() error {
+	if (b.MaterializedSourcePath == nil) != (b.MaterializedRevision == nil) {
+		return fmt.Errorf("materialized source path and revision must be provided together")
+	}
+	for _, entry := range []struct {
+		fieldName string
+		offsets   []int
+	}{
+		{"success_offsets", b.SuccessOffsets},
+		{"skipped_offsets", b.SkippedOffsets},
+	} {
+		sortedCopy := append([]int(nil), entry.offsets...)
+		sort.Ints(sortedCopy)
+		unique := sortedCopy[:0]
+		for index, value := range sortedCopy {
+			if index == 0 || value != sortedCopy[index-1] {
+				unique = append(unique, value)
+			}
+		}
+		if len(unique) != len(entry.offsets) {
+			return fmt.Errorf("%s must be strictly increasing", entry.fieldName)
+		}
+	}
+	failureOffsets := make([]int, 0, len(b.Failures))
+	for _, failure := range b.Failures {
+		if !sameStringSet(failure, []string{"offset", "item_ref", "code", "message"}) {
+			return fmt.Errorf("failure must contain offset, item_ref, code, and message")
+		}
+		offset, ok := failure["offset"].(float64)
+		if !ok || offset != float64(int(offset)) {
+			return fmt.Errorf("failure offset must be an integer")
+		}
+		code, ok := failure["code"].(float64)
+		if !ok || code != float64(int(code)) {
+			return fmt.Errorf("failure code must be an integer")
+		}
+		itemRef, ok := failure["item_ref"].(string)
+		if !ok || strings.TrimSpace(itemRef) == "" || len([]rune(itemRef)) > 256 {
+			return fmt.Errorf("failure item_ref must be a bounded non-empty string")
+		}
+		message, ok := failure["message"].(string)
+		if !ok || strings.TrimSpace(message) == "" || len([]rune(message)) > 256 {
+			return fmt.Errorf("failure message must be a bounded non-empty string")
+		}
+		failureOffsets = append(failureOffsets, int(offset))
+	}
+	seen := map[int]struct{}{}
+	for _, offset := range failureOffsets {
+		if _, duplicated := seen[offset]; duplicated {
+			return fmt.Errorf("failure offsets must be unique")
+		}
+		seen[offset] = struct{}{}
+	}
+	if len(b.Items) != len(b.SuccessOffsets) {
+		return fmt.Errorf("items must match success_offsets")
+	}
+	success := toSet(b.SuccessOffsets)
+	skipped := toSet(b.SkippedOffsets)
+	failed := toSet(failureOffsets)
+	for offset := range success {
+		if _, clash := skipped[offset]; clash {
+			return fmt.Errorf("candidate outcome offsets must be disjoint")
+		}
+		if _, clash := failed[offset]; clash {
+			return fmt.Errorf("candidate outcome offsets must be disjoint")
+		}
+	}
+	for offset := range skipped {
+		if _, clash := failed[offset]; clash {
+			return fmt.Errorf("candidate outcome offsets must be disjoint")
+		}
+	}
+	for index := 0; index < b.AttemptedCount; index++ {
+		_, inSuccess := success[index]
+		_, inSkipped := skipped[index]
+		_, inFailed := failed[index]
+		if !inSuccess && !inSkipped && !inFailed {
+			return fmt.Errorf("candidate outcomes must cover attempted_count")
+		}
+	}
+	return nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // jsonSize 校验值可 JSON 编码且可选有界。
 // Python: models.py:41 _json_size
 func jsonSize(value any, fieldName string, maxBytes int) error {
@@ -519,493 +996,6 @@ func requiredBoundedString(value map[string]any, key string, minLen, maxLen int)
 		return "", fmt.Errorf("%s length must be in [%d, %d]", key, minLen, maxLen)
 	}
 	return text, nil
-}
-
-// ──────────────────────────── PersonalContextStatus 校验链 ────────────────────────────
-
-// CopyNestedStatusState 深拷贝嵌套状态并补齐进度缺省值。
-// Python: models.py:79 copy_nested_state（model_validator mode=before）
-func CopyNestedStatusState(value map[string]any) map[string]any {
-	copied := deepCopyJSON(value)
-	for _, fieldName := range []string{"fetch_service_states", "fetch_service_errors", "fetch_run_progress", "last_error"} {
-		if copied[fieldName] != nil {
-			mapped, err := copyMapping(copied[fieldName], fieldName)
-			if err == nil {
-				copied[fieldName] = mapped
-			}
-		}
-	}
-	if progress, ok := copied["fetch_run_progress"].(map[string]any); ok {
-		for _, entry := range progress {
-			entryMap, ok := entry.(map[string]any)
-			if !ok {
-				continue
-			}
-			if _, present := entryMap["failed_items"]; !present {
-				entryMap["failed_items"] = 0
-			}
-			if _, present := entryMap["quarantined_items"]; !present {
-				entryMap["quarantined_items"] = 0
-			}
-			if _, present := entryMap["item_errors"]; !present {
-				entryMap["item_errors"] = []any{}
-			}
-			if _, present := entryMap["omitted_item_errors"]; !present {
-				entryMap["omitted_item_errors"] = 0
-			}
-		}
-	}
-	return copied
-}
-
-// BoundErrorMessages 错误消息长度上限校验。
-// Python: models.py:101 bound_error_messages
-func (s *PersonalContextStatus) BoundErrorMessages() error {
-	for _, message := range s.FetchServiceErrors {
-		if len([]rune(message)) > 512 {
-			return fmt.Errorf("fetch service errors must be at most 512 characters")
-		}
-	}
-	return nil
-}
-
-// ValidateFetchRunProgress run 进度形状与数值一致性校验。
-// Python: models.py:108 validate_fetch_run_progress
-func (s *PersonalContextStatus) ValidateFetchRunProgress() error {
-	for serviceID, progress := range s.FetchRunProgress {
-		// 形状白名单（Python: set(progress) not in (FIELDS, FIELDS|RESULT_FIELDS)）
-		keys := make([]string, 0, len(progress))
-		for key := range progress {
-			keys = append(keys, key)
-		}
-		if !isValidProgressShape(keys) {
-			return fmt.Errorf("fetch run progress has an invalid shape")
-		}
-		// service_id 与键一致
-		if text, _ := progress["service_id"].(string); text != serviceID {
-			return fmt.Errorf("fetch run progress service_id does not match its key")
-		}
-		// run_state 合法
-		runState, _ := progress["run_state"].(string)
-		if _, ok := fetchRunStates[runState]; !ok {
-			return fmt.Errorf("fetch run progress has an invalid run_state")
-		}
-		// 结果字段三件套（Python: if "created_node_count" in progress）
-		if _, present := progress["created_node_count"]; present {
-			for _, fieldName := range []string{"created_node_count", "updated_node_count"} {
-				count, ok := progress[fieldName].(float64)
-				if !ok || count != float64(int(count)) || count < 0 {
-					return fmt.Errorf("fetch run progress %s must be a non-negative integer", fieldName)
-				}
-			}
-			noNewContent, ok := progress["no_new_content"].(bool)
-			if !ok {
-				return fmt.Errorf("fetch run progress no_new_content must be a boolean")
-			}
-			created, _ := progress["created_node_count"].(float64)
-			updated, _ := progress["updated_node_count"].(float64)
-			hasNodeChanges := created != 0 || updated != 0
-			if noNewContent && (runState != "succeeded" || hasNodeChanges) {
-				return fmt.Errorf("no_new_content requires a successful run without node changes")
-			}
-		}
-		// 数值字段收集（Python: numeric dict）
-		numeric := map[string]int{}
-		for _, fieldName := range []string{"progress_percent", "total_items", "completed_items",
-			"failed_items", "quarantined_items", "omitted_item_errors"} {
-			raw, ok := progress[fieldName].(float64)
-			if !ok || raw != float64(int(raw)) {
-				return fmt.Errorf("fetch run progress %s must be an integer", fieldName)
-			}
-			numeric[fieldName] = int(raw)
-		}
-		percent := numeric["progress_percent"]
-		total := numeric["total_items"]
-		completed := numeric["completed_items"]
-		failed := numeric["failed_items"]
-		quarantined := numeric["quarantined_items"]
-		omitted := numeric["omitted_item_errors"]
-		hasNegativeCount := total < 0 || completed < 0 || failed < 0 || quarantined < 0 || omitted < 0
-		hasOvercount := completed+failed > total
-		if percent < 0 || percent > 100 || hasNegativeCount || hasOvercount {
-			return fmt.Errorf("fetch run progress counts are out of range")
-		}
-		// item_errors 列表校验
-		itemErrors, ok := progress["item_errors"].([]any)
-		if !ok || len(itemErrors) > 20 {
-			return fmt.Errorf("fetch run progress item_errors must be a bounded list")
-		}
-		for _, entry := range itemErrors {
-			entryMap, ok := entry.(map[string]any)
-			if !ok || !isValidItemErrorShape(entryMap) {
-				return fmt.Errorf("fetch run progress item_error has an invalid shape")
-			}
-			code, ok := entryMap["code"].(float64)
-			if !ok || code != float64(int(code)) {
-				return fmt.Errorf("fetch run progress item_error code must be an integer")
-			}
-			for _, fieldName := range []string{"item_ref", "message"} {
-				text, ok := entryMap[fieldName].(string)
-				if !ok || strings.TrimSpace(text) == "" || len([]rune(text)) > 256 {
-					return fmt.Errorf("fetch run progress item_error %s must be a bounded non-empty string", fieldName)
-				}
-			}
-			failedAt, ok := entryMap["failed_at"].(string)
-			if !ok || len(failedAt) > 64 {
-				return fmt.Errorf("fetch run progress item_error failed_at must be RFC 3339")
-			}
-			parsed, err := time.Parse(time.RFC3339, strings.Replace(failedAt, "Z", "+00:00", 1))
-			if err != nil {
-				return fmt.Errorf("fetch run progress item_error failed_at must be RFC 3339")
-			}
-			if parsed.Location() == time.UTC && !strings.Contains(failedAt, "Z") &&
-				!strings.Contains(failedAt, "+") && !strings.Contains(failedAt, "-") {
-				// Python: parsed.tzinfo is None 拒绝无时区；Go RFC3339 解析必然带时区，语义已覆盖
-				return fmt.Errorf("fetch run progress item_error failed_at must include a timezone")
-			}
-		}
-		if len(itemErrors)+omitted != quarantined {
-			return fmt.Errorf("fetch run progress quarantined diagnostics are inconsistent")
-		}
-		lastError := progress["last_error"]
-		switch runState {
-		case "succeeded":
-			if completed != total || failed != 0 {
-				return fmt.Errorf("succeeded fetch run progress requires all items completed")
-			}
-			if percent != 100 {
-				return fmt.Errorf("succeeded fetch run progress must be 100 percent")
-			}
-		case "partial_succeeded":
-			if completed == 0 || failed == 0 || completed+failed != total {
-				return fmt.Errorf("partial fetch run progress requires completed and failed items")
-			}
-			if percent != 100 {
-				return fmt.Errorf("partial fetch run progress must be 100 percent")
-			}
-		}
-		if runState == "idle" {
-			if percent != 0 || total != 0 || completed != 0 || failed != 0 {
-				return fmt.Errorf("idle fetch run progress must be empty")
-			}
-		}
-		if runState == "failed" {
-			allItemsFailed := total > 0 && completed == 0 && failed == total && percent == 100
-			if allItemsFailed {
-				if lastError != nil {
-					return fmt.Errorf("item failure progress must not contain last_error")
-				}
-			} else {
-				text, ok := lastError.(string)
-				if !ok || strings.TrimSpace(text) == "" || len([]rune(text)) > 512 {
-					return fmt.Errorf("system failure progress requires a bounded last_error")
-				}
-			}
-		} else if lastError != nil {
-			return fmt.Errorf("only failed fetch run progress may contain last_error")
-		}
-		if percent == 100 && runState != "succeeded" && runState != "partial_succeeded" && runState != "failed" {
-			return fmt.Errorf("only terminal fetch run progress may be 100 percent")
-		}
-	}
-	return nil
-}
-
-// ValidateLastError last_error 形状校验。
-// Python: models.py:218 validate_last_error
-func (s *PersonalContextStatus) ValidateLastError() error {
-	if s.LastError == nil {
-		return nil
-	}
-	if !sameStringSet(s.LastError, []string{"code", "status", "message", "operation"}) {
-		return fmt.Errorf("last_error must contain only code, status, message, and operation")
-	}
-	code, ok := s.LastError["code"].(float64)
-	if !ok || code != float64(int(code)) {
-		return fmt.Errorf("last_error code must be an integer")
-	}
-	for _, fieldName := range []string{"status", "operation"} {
-		text, ok := s.LastError[fieldName].(string)
-		if !ok || strings.TrimSpace(text) == "" {
-			return fmt.Errorf("last_error %s must be a non-empty string", fieldName)
-		}
-	}
-	message, ok := s.LastError["message"].(string)
-	if !ok || strings.TrimSpace(message) == "" {
-		return fmt.Errorf("last_error message must be a non-empty string")
-	}
-	if len([]rune(message)) > 512 {
-		return fmt.Errorf("last_error message must be at most 512 characters")
-	}
-	return nil
-}
-
-// ──────────────────────────── RawChangeItem 校验链 ────────────────────────────
-
-// CopyRawChangeInput 深拷贝输入映射。
-// Python: models.py:253 copy_input（model_validator mode=before）
-func CopyRawChangeInput(value map[string]any) map[string]any {
-	copied := deepCopyJSON(value)
-	if copied["metadata"] != nil {
-		if mapped, err := copyMapping(copied["metadata"], "metadata"); err == nil {
-			copied["metadata"] = mapped
-		}
-	}
-	return copied
-}
-
-// RejectBlankIdentifiers 标识符非空白校验。
-// Python: models.py:263 reject_blank_identifiers
-func (r *RawChangeItem) RejectBlankIdentifiers() error {
-	for _, text := range []string{r.LogicalID, r.RevisionID, r.OriginalRef} {
-		if strings.TrimSpace(text) == "" {
-			return fmt.Errorf("identifier must not be blank")
-		}
-	}
-	return nil
-}
-
-// BoundContent 内容长度上限校验。
-// Python: models.py:270 bound_content
-func (r *RawChangeItem) BoundContent() error {
-	if r.Content != nil && len([]rune(*r.Content)) > 2_000_000 {
-		return fmt.Errorf("content exceeds 2,000,000 characters")
-	}
-	return nil
-}
-
-// BoundMetadata 元数据 64KiB 上限校验。
-// Python: models.py:277 bound_metadata
-func (r *RawChangeItem) BoundMetadata() error {
-	return jsonSize(r.Metadata, "metadata", 64*1024)
-}
-
-// BoundSnapshot 快照 2MiB 上限校验。
-// Python: models.py:283 bound_snapshot
-func (r *RawChangeItem) BoundSnapshot() error {
-	if r.RawSnapshot == nil {
-		return nil
-	}
-	switch value := r.RawSnapshot.(type) {
-	case string:
-		if len(value) > 2*1024*1024 {
-			return fmt.Errorf("raw_snapshot exceeds 2 MiB")
-		}
-	case []byte:
-		if len(value) > 2*1024*1024 {
-			return fmt.Errorf("raw_snapshot exceeds 2 MiB")
-		}
-	}
-	return nil
-}
-
-// ValidateOperationPairing upsert 配对校验。
-// Python: models.py:292 validate_operation_pairing（model_validator mode=after）
-func (r *RawChangeItem) ValidateOperationPairing() error {
-	if r.Content == nil || strings.TrimSpace(*r.Content) == "" {
-		return fmt.Errorf("upsert changes require non-empty content")
-	}
-	return nil
-}
-
-// ──────────────────────────── FetchBatch 校验链 ────────────────────────────
-
-// CopyFetchBatchInput 深拷贝输入并补齐缺省结果字段。
-// Python: models.py:315 copy_input（model_validator mode=before）
-func CopyFetchBatchInput(value map[string]any) (map[string]any, error) {
-	copied := deepCopyJSON(value)
-	outcomeFields := []string{"attempted_count", "success_offsets", "skipped_offsets", "failures"}
-	hasOutcome := false
-	for _, key := range outcomeFields {
-		if _, present := copied[key]; present {
-			hasOutcome = true
-			break
-		}
-	}
-	if !hasOutcome {
-		itemCount := 0
-		if items, ok := copied["items"].([]any); ok {
-			itemCount = len(items)
-		}
-		copied["attempted_count"] = float64(itemCount)
-		successOffsets := make([]any, itemCount)
-		for index := range successOffsets {
-			successOffsets[index] = float64(index)
-		}
-		copied["success_offsets"] = successOffsets
-		copied["skipped_offsets"] = []any{}
-		copied["failures"] = []any{}
-	}
-	if copied["next_cursor"] != nil {
-		mapped, err := copyMapping(copied["next_cursor"], "next_cursor")
-		if err != nil {
-			return nil, err
-		}
-		copied["next_cursor"] = mapped
-	}
-	if copied["failures"] != nil {
-		rawFailures, ok := copied["failures"].([]any)
-		if !ok {
-			return nil, fmt.Errorf("failures must be a list or tuple")
-		}
-		normalized := make([]any, 0, len(rawFailures))
-		for _, failure := range rawFailures {
-			mapped, err := copyMapping(failure, "failure")
-			if err != nil {
-				return nil, err
-			}
-			normalized = append(normalized, mapped)
-		}
-		copied["failures"] = normalized
-	}
-	return copied, nil
-}
-
-// ValidateBatchID 批次标识安全段校验。
-// Python: models.py:341 validate_batch_id
-func (b *FetchBatch) ValidateBatchID() error {
-	if b.BatchID == "." || b.BatchID == ".." || !safeSegmentPattern.MatchString(b.BatchID) {
-		return fmt.Errorf("batch_id must be a safe path segment")
-	}
-	return nil
-}
-
-// ValidateCursor 游标 JSON 有界校验。
-// Python: models.py:348 validate_cursor
-func (b *FetchBatch) ValidateCursor() error {
-	if b.NextCursor != nil {
-		return jsonSize(b.NextCursor, "next_cursor", 0)
-	}
-	return nil
-}
-
-// ValidateMaterializedPath 物化候选路径校验。
-// Python: models.py:355 validate_materialized_path
-func (b *FetchBatch) ValidateMaterializedPath() error {
-	if b.MaterializedSourcePath == nil {
-		return nil
-	}
-	value := *b.MaterializedSourcePath
-	expanded := value
-	if strings.HasPrefix(expanded, "~") {
-		home, err := userHomeDir()
-		if err == nil {
-			expanded = filepath.Join(home, expanded[1:])
-		}
-	}
-	if !filepath.IsAbs(expanded) {
-		return fmt.Errorf("materialized_source_path must be an absolute candidate path")
-	}
-	resolved, err := filepath.Abs(expanded)
-	if err != nil {
-		return fmt.Errorf("materialized_source_path must be an absolute candidate path")
-	}
-	hasCandidate := false
-	for _, part := range strings.Split(filepath.ToSlash(resolved), "/") {
-		if strings.EqualFold(part, "candidate") {
-			hasCandidate = true
-			break
-		}
-	}
-	if !hasCandidate {
-		return fmt.Errorf("materialized_source_path must be an absolute candidate path")
-	}
-	b.MaterializedSourcePath = &resolved
-	return nil
-}
-
-// ValidateMaterializedRevision 物化修订非空白校验。
-// Python: models.py:368 validate_materialized_revision
-func (b *FetchBatch) ValidateMaterializedRevision() error {
-	if b.MaterializedRevision != nil && strings.TrimSpace(*b.MaterializedRevision) == "" {
-		return fmt.Errorf("materialized_revision must not be blank")
-	}
-	return nil
-}
-
-// ValidateMaterializedPair 物化配对与结果下标一致性校验。
-// Python: models.py:374 validate_materialized_pair（model_validator mode=after）
-func (b *FetchBatch) ValidateMaterializedPair() error {
-	if (b.MaterializedSourcePath == nil) != (b.MaterializedRevision == nil) {
-		return fmt.Errorf("materialized source path and revision must be provided together")
-	}
-	for _, entry := range []struct {
-		fieldName string
-		offsets   []int
-	}{
-		{"success_offsets", b.SuccessOffsets},
-		{"skipped_offsets", b.SkippedOffsets},
-	} {
-		sortedCopy := append([]int(nil), entry.offsets...)
-		sort.Ints(sortedCopy)
-		unique := sortedCopy[:0]
-		for index, value := range sortedCopy {
-			if index == 0 || value != sortedCopy[index-1] {
-				unique = append(unique, value)
-			}
-		}
-		if len(unique) != len(entry.offsets) {
-			return fmt.Errorf("%s must be strictly increasing", entry.fieldName)
-		}
-	}
-	failureOffsets := make([]int, 0, len(b.Failures))
-	for _, failure := range b.Failures {
-		if !sameStringSet(failure, []string{"offset", "item_ref", "code", "message"}) {
-			return fmt.Errorf("failure must contain offset, item_ref, code, and message")
-		}
-		offset, ok := failure["offset"].(float64)
-		if !ok || offset != float64(int(offset)) {
-			return fmt.Errorf("failure offset must be an integer")
-		}
-		code, ok := failure["code"].(float64)
-		if !ok || code != float64(int(code)) {
-			return fmt.Errorf("failure code must be an integer")
-		}
-		itemRef, ok := failure["item_ref"].(string)
-		if !ok || strings.TrimSpace(itemRef) == "" || len([]rune(itemRef)) > 256 {
-			return fmt.Errorf("failure item_ref must be a bounded non-empty string")
-		}
-		message, ok := failure["message"].(string)
-		if !ok || strings.TrimSpace(message) == "" || len([]rune(message)) > 256 {
-			return fmt.Errorf("failure message must be a bounded non-empty string")
-		}
-		failureOffsets = append(failureOffsets, int(offset))
-	}
-	seen := map[int]struct{}{}
-	for _, offset := range failureOffsets {
-		if _, duplicated := seen[offset]; duplicated {
-			return fmt.Errorf("failure offsets must be unique")
-		}
-		seen[offset] = struct{}{}
-	}
-	if len(b.Items) != len(b.SuccessOffsets) {
-		return fmt.Errorf("items must match success_offsets")
-	}
-	success := toSet(b.SuccessOffsets)
-	skipped := toSet(b.SkippedOffsets)
-	failed := toSet(failureOffsets)
-	for offset := range success {
-		if _, clash := skipped[offset]; clash {
-			return fmt.Errorf("candidate outcome offsets must be disjoint")
-		}
-		if _, clash := failed[offset]; clash {
-			return fmt.Errorf("candidate outcome offsets must be disjoint")
-		}
-	}
-	for offset := range skipped {
-		if _, clash := failed[offset]; clash {
-			return fmt.Errorf("candidate outcome offsets must be disjoint")
-		}
-	}
-	for index := 0; index < b.AttemptedCount; index++ {
-		_, inSuccess := success[index]
-		_, inSkipped := skipped[index]
-		_, inFailed := failed[index]
-		if !inSuccess && !inSkipped && !inFailed {
-			return fmt.Errorf("candidate outcomes must cover attempted_count")
-		}
-	}
-	return nil
 }
 
 // isValidProgressShape 进度键集合是否命中两个白名单之一。

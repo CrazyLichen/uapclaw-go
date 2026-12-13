@@ -40,6 +40,39 @@ type BaselineContextView interface {
 	EvidenceDigestView() string
 }
 
+// PrepareJudgeWorkspaceParams PrepareJudgeWorkspace 的入参包（Python 关键字参数）。
+type PrepareJudgeWorkspaceParams struct {
+	// Case 考题映射
+	Case map[string]any
+	// Task task_input(case) 结果
+	Task any
+	// Response 模型响应（map 或字符串）
+	Response any
+	// CaseDir 用例输出目录
+	CaseDir string
+	// Workspace 证据工作区目录
+	Workspace string
+	// Behaviors 必评行为清单
+	Behaviors []map[string]any
+	// Forbidden 违禁行为清单
+	Forbidden []map[string]any
+	// BaselineContext 基线对比上下文（可 nil）
+	BaselineContext BaselineContextView
+	// ScoreMode binary/continuous
+	ScoreMode string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// responsePageChars 响应分页单页字符上限。
+	responsePageChars = 12000
+	// responsePageBytes 响应分页单页字节上限。
+	responsePageBytes = 24000
+	// responsePageLines 响应分页单页行数上限。
+	responsePageLines = 1000
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // judgePromptFile 连续判分模式的裁判提示词（Python judge_prompt.md 原文件逐字）。
 //
 //go:embed judge_prompt.md
@@ -50,19 +83,7 @@ var judgePromptFile string
 //go:embed judge_prompt.legacy.md
 var judgePromptLegacyFile string
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// responsePageChars 响应分页单页字符上限。
-	responsePageChars = 12000
-	// responsePageBytes 响应分页单页字节上限。
-	responsePageBytes = 24000
-	// responsePageLines 响应分页单页行数上限。
-	responsePageLines = 1000
-)
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // JudgeProtocolIdentity 证据布局或判分策略变化时令缓存评分失效。
 // Python: judge_evidence.py judge_protocol_identity。prompt 文件随 go:embed 资产
 // 以字面哈希占位（提示词真身在 judge_runtime 装配，见 Task3）。
@@ -87,21 +108,6 @@ func JudgeProtocolIdentity(scoreMode string, baselineComparison bool) (map[strin
 		identity["baseline_comparison"] = "baseline_reference_v1"
 	}
 	return identity, nil
-}
-
-// judgePromptSHA256 提示词资产哈希（Python 读模块旁文件字节做 sha256）。
-func judgePromptSHA256(promptName string) (string, error) {
-	var content string
-	switch promptName {
-	case "judge_prompt.md":
-		content = judgePromptFile
-	case "judge_prompt.legacy.md":
-		content = judgePromptLegacyFile
-	default:
-		return "", fmt.Errorf("unknown judge prompt: %s", promptName)
-	}
-	sum := sha256.Sum256([]byte(content))
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // WriteJudgeJSON 统一判分留盘（ensure_ascii=False + indent=2 等价）。
@@ -255,29 +261,21 @@ func PrepareJudgeWorkspace(params PrepareJudgeWorkspaceParams) error {
 	return WriteJudgeJSON(filepath.Join(params.Workspace, "request.json"), request)
 }
 
-// PrepareJudgeWorkspaceParams PrepareJudgeWorkspace 的入参包（Python 关键字参数）。
-type PrepareJudgeWorkspaceParams struct {
-	// Case 考题映射
-	Case map[string]any
-	// Task task_input(case) 结果
-	Task any
-	// Response 模型响应（map 或字符串）
-	Response any
-	// CaseDir 用例输出目录
-	CaseDir string
-	// Workspace 证据工作区目录
-	Workspace string
-	// Behaviors 必评行为清单
-	Behaviors []map[string]any
-	// Forbidden 违禁行为清单
-	Forbidden []map[string]any
-	// BaselineContext 基线对比上下文（可 nil）
-	BaselineContext BaselineContextView
-	// ScoreMode binary/continuous
-	ScoreMode string
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// judgePromptSHA256 提示词资产哈希（Python 读模块旁文件字节做 sha256）。
+func judgePromptSHA256(promptName string) (string, error) {
+	var content string
+	switch promptName {
+	case "judge_prompt.md":
+		content = judgePromptFile
+	case "judge_prompt.legacy.md":
+		content = judgePromptLegacyFile
+	default:
+		return "", fmt.Errorf("unknown judge prompt: %s", promptName)
+	}
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:]), nil
+}
 
 // jsonSafeResponse 把模型响应转为可判分的纯 JSON 数据，不泄漏运行时对象。
 // Python: judge_evidence.py _json_safe_response——model_dump 失败退化为

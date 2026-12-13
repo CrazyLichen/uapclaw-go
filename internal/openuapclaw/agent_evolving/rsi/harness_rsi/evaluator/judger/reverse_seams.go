@@ -9,14 +9,28 @@ import "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/ha
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// SwebenchVerifierView SWE-bench 官方验证能力视图（依赖反转缝）。
+// Python: script_based.py 直接引用 evaluator.swebench_runtime 的
+// collect_model_patch / run_official_swebench_evaluation；Go 包树不可环
+// （真身属父包 evaluator/swebench_runtime.go，Task 11 落地），经本缝注入。
+type SwebenchVerifierView interface {
+	// CollectModelPatch 从工作区收集模型 patch（Python collect_model_patch）
+	CollectModelPatch(workspaceDir string) (string, error)
+	// RunOfficialEvaluation 跑官方验证（Python run_official_swebench_evaluation）
+	RunOfficialEvaluation(caseMapping map[string]any, modelPatch, outputDir string) (map[string]any, error)
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // transientTransportErrorFn 瞬态传输错误判定函数（evaluator.TransientTransportError 注册）。
 var transientTransportErrorFn func(errText string) string
 
 // optimizationSignalsContractFn 优化信号契约函数（evaluator.OptimizationSignalsContract 注册）。
 var optimizationSignalsContractFn func(continuousScore *float64, dimensions map[string]any, source string) map[string]any
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// swebenchVerifierFn 注册的验证实现。
+var swebenchVerifierFn SwebenchVerifierView
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RegisterTransientTransportError 由父包 evaluator 在 init 时注册瞬态传输判定。
 func RegisterTransientTransportError(fn func(errText string) string) {
 	transientTransportErrorFn = fn
@@ -29,8 +43,12 @@ func RegisterOptimizationSignalsContract(fn func(continuousScore *float64, dimen
 	optimizationSignalsContractFn = fn
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// RegisterSwebenchVerifier 由父包 evaluator 在 init 时注册官方验证实现。
+func RegisterSwebenchVerifier(view SwebenchVerifierView) {
+	swebenchVerifierFn = view
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // callTransientTransportError 经缝调用瞬态传输判定；未注册时视为非瞬态（空串）。
 func callTransientTransportError(errText string) string {
 	if transientTransportErrorFn == nil {
@@ -45,27 +63,6 @@ func callOptimizationSignalsContract(continuousScore *float64, dimensions map[st
 		return map[string]any{}
 	}
 	return optimizationSignalsContractFn(continuousScore, dimensions, source)
-}
-
-// ──────────────────────────── SWE-bench 验证缝 ────────────────────────────
-
-// SwebenchVerifierView SWE-bench 官方验证能力视图（依赖反转缝）。
-// Python: script_based.py 直接引用 evaluator.swebench_runtime 的
-// collect_model_patch / run_official_swebench_evaluation；Go 包树不可环
-// （真身属父包 evaluator/swebench_runtime.go，Task 11 落地），经本缝注入。
-type SwebenchVerifierView interface {
-	// CollectModelPatch 从工作区收集模型 patch（Python collect_model_patch）
-	CollectModelPatch(workspaceDir string) (string, error)
-	// RunOfficialEvaluation 跑官方验证（Python run_official_swebench_evaluation）
-	RunOfficialEvaluation(caseMapping map[string]any, modelPatch, outputDir string) (map[string]any, error)
-}
-
-// swebenchVerifierFn 注册的验证实现。
-var swebenchVerifierFn SwebenchVerifierView
-
-// RegisterSwebenchVerifier 由父包 evaluator 在 init 时注册官方验证实现。
-func RegisterSwebenchVerifier(view SwebenchVerifierView) {
-	swebenchVerifierFn = view
 }
 
 // callCollectModelPatch 经缝调用 patch 收集；未注册时报基建错误。

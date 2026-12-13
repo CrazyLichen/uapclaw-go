@@ -36,13 +36,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// toolMemberLogComponent 成员工具组件日志。
-const toolMemberLogComponent = logger.ComponentAgentServer
-
-// maxServedModels 已在 database/member_options.go（MAX_SERVED_MODELS）。
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ExternalCliModels 一个外部 CLI 成员的模型选择。
 // Python: ExternalCliModels (tool_member.py:222-229)
 type ExternalCliModels struct {
@@ -61,6 +54,122 @@ type ExternalCliModelRules struct {
 	allocateModelConfig func(modelName string, opts ...models.AllocateOption) *models.Allocation
 }
 
+// RegisterTeammateInput RegisterTeammate 的具名入参（Python keyword-only 形参）。
+type RegisterTeammateInput struct {
+	MemberName          string
+	DisplayName         string
+	Desc                string
+	Prompt              string
+	Allocation          *models.Allocation
+	Isolation           string
+	PermissionsOverride map[string]string
+	Lifetime            *database.MemberLifetime
+	AgentTemplate       *database.MemberAgentTemplate
+}
+
+// RegisterExternalCLIMemberInput RegisterExternalCLIMember 的具名入参。
+type RegisterExternalCLIMemberInput struct {
+	ToolName            string
+	AllocateModelConfig func(modelName string, opts ...models.AllocateOption) *models.Allocation
+	CLIAgent            string
+	MemberName          string
+	DisplayName         string
+	Desc                string
+	Prompt              string
+	ModelName           string
+	FallbackModelName   string
+	BuiltinModel        string
+	Effort              string
+	Lifetime            *database.MemberLifetime
+	AgentTemplate       *database.MemberAgentTemplate
+}
+
+// spawnTeammateTool spawn_teammate 新形态。
+// Python: SpawnTeammateTool (tool_member.py:669-914)
+type spawnTeammateTool struct {
+	TeamTool
+	team                *TeamBackend
+	t                   locales.Translator
+	allocateModelConfig func(modelName string, opts ...models.AllocateOption) *models.Allocation
+	forkEnabled         bool
+	externalCLIEnabled  bool
+}
+
+// spawnHumanAgentTool spawn_human_agent 独立工具（role_type='human_agent'）。
+// schema 刻意省 model_name/prompt——human 成员跑框架模板，运行期无字段可拒；
+// HITT 检查是防御性兜底（工具在 HITT 关闭时不接线）。
+// Python: SpawnHumanAgentTool (tool_member.py:1041-1096)
+type spawnHumanAgentTool struct {
+	TeamTool
+	team *TeamBackend
+	t    locales.Translator
+}
+
+// checkpointTool checkpoint：保存当前会话上下文的命名快照（fork 能力的半区）。
+// 门控 TeamAgentSpec.enable_fork——关闭时工具不装配（create_team_tools），
+// invoke 内的检查是对直调 MCP 客户端的兜底。
+// Python: CheckpointTool (tool_member.py:917-990)
+type checkpointTool struct {
+	TeamTool
+	// team 团队后端实例
+	team *TeamBackend
+	// t 翻译器闭包（duplicate 错误文案）
+	t locales.Translator
+}
+
+// listCheckpointsTool list_checkpoints：列出全部可 fork 继承的命名快照。
+// Python: ListCheckpointsTool (tool_member.py:992-1038)
+type listCheckpointsTool struct {
+	TeamTool
+	// team 团队后端实例
+	team *TeamBackend
+}
+
+// spawnPassiveHumanTool spawn_passive_human：注册无头像人类成员（出生 READY）。
+// schema 省模型名称/提示词（同 spawn_human_agent：无 harness 无字段可拒）；
+// HITT 检查为防御性兜底（工具在 HITT 关闭时不接线）。
+// Python: SpawnPassiveHumanTool (tool_member.py:1099-1160)
+type spawnPassiveHumanTool struct {
+	TeamTool
+	team *TeamBackend
+	t    locales.Translator
+}
+
+// spawnBridgeAgentTool spawn_bridge_agent：桥接头像成员（本地 LLM 调度 +
+// 远端 agent 产出）。prompt 必填（远端经 adapter.connect 采用的私有系统
+// 提示词）。Bridge 能力检查为兜底（工具在 Bridge 关闭时不接线）。
+// Python: SpawnBridgeAgentTool (tool_member.py:1163-1269)
+type spawnBridgeAgentTool struct {
+	TeamTool
+	team *TeamBackend
+	t    locales.Translator
+}
+
+// spawnSetMemberModelTool set_member_model：切换运行中外部 CLI 成员的内置模型。
+// 实际切换经 TeamBackend 的 set_member_model_fn 回调（外部 CLI 运行时注入，
+// Python team.py:591 set_member_model_fn）——工具面只做入参校验与行持久化。
+// Python: SetMemberModelTool (tool_member.py:1400-1529 区段)
+type spawnSetMemberModelTool struct {
+	TeamTool
+	team *TeamBackend
+	t    locales.Translator
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// toolMemberLogComponent 成员工具组件日志。
+const toolMemberLogComponent = logger.ComponentAgentServer
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// forkParams / forkSlots / localOnlyParams / externalCliSlots / builtinModelSlots
+// Python: _FORK_PARAMS/_FORK_SLOTS/_LOCAL_ONLY_PARAMS/_EXTERNAL_CLI_SLOTS/_BUILTIN_MODEL_SLOTS (:690-695)
+var (
+	forkParams        = []string{"fork", "fork_source", "fork_mode"}
+	forkSlots         = []string{"fork_usage", "fork_param_rows"}
+	externalCliSlots  = []string{"external_cli_usage"}
+	builtinModelSlots = []string{"builtin_model_param_rows", "builtin_model_usage"}
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewExternalCliModelRules 构造规则求解器。
 // Python: __init__ (tool_member.py:234-240)
 func NewExternalCliModelRules(team *TeamBackend, allocateModelConfig func(modelName string, opts ...models.AllocateOption) *models.Allocation) *ExternalCliModelRules {
@@ -284,8 +393,6 @@ func (r *ExternalCliModelRules) resolveBuiltinModel(builtinModel, effort, cliAge
 func (r *ExternalCliModelRules) allocateWithFilter(modelName string, providerFilter func(string) bool) *models.Allocation {
 	return r.allocateModelConfig(modelName, models.WithProviderFilter(providerFilter))
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // ValidateMemberName 工具边界的 member_name 校验；非法返回错误文案，合法返回空。
 // Python: validate_member_name (tool_member.py:27-42)
@@ -519,19 +626,6 @@ func RegisterTeammate(ctx context.Context, team *TeamBackend, in RegisterTeammat
 		string(atschema.TeamRoleTeammate), in.Desc, in.Prompt, "", opts...)
 }
 
-// RegisterTeammateInput RegisterTeammate 的具名入参（Python keyword-only 形参）。
-type RegisterTeammateInput struct {
-	MemberName          string
-	DisplayName         string
-	Desc                string
-	Prompt              string
-	Allocation          *models.Allocation
-	Isolation           string
-	PermissionsOverride map[string]string
-	Lifetime            *database.MemberLifetime
-	AgentTemplate       *database.MemberAgentTemplate
-}
-
 // RegisterExternalCLIMember 注册一个外部 CLI 成员行（UNSTARTED）：
 // 声明 kind 校验、模型规则、注册。spawn_teammate 的 cli_agent 路径、
 // spawn_expert 的外部路径、scheduled create_task 的内联成员共用——相同输入
@@ -561,48 +655,10 @@ func RegisterExternalCLIMember(ctx context.Context, team *TeamBackend, in Regist
 	})
 }
 
-// RegisterExternalCLIMemberInput RegisterExternalCLIMember 的具名入参。
-type RegisterExternalCLIMemberInput struct {
-	ToolName            string
-	AllocateModelConfig func(modelName string, opts ...models.AllocateOption) *models.Allocation
-	CLIAgent            string
-	MemberName          string
-	DisplayName         string
-	Desc                string
-	Prompt              string
-	ModelName           string
-	FallbackModelName   string
-	BuiltinModel        string
-	Effort              string
-	Lifetime            *database.MemberLifetime
-	AgentTemplate       *database.MemberAgentTemplate
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isPlainString 值是否为字符串形态（Python isinstance(x, str) 守卫；Go 入参
 // 已收敛为 string，恒真——保留以对齐 resolve 的分支注释位置）。
 func isPlainString(string) bool { return true }
-
-// spawnTeammateTool spawn_teammate 新形态。
-// Python: SpawnTeammateTool (tool_member.py:669-914)
-type spawnTeammateTool struct {
-	TeamTool
-	team                *TeamBackend
-	t                   locales.Translator
-	allocateModelConfig func(modelName string, opts ...models.AllocateOption) *models.Allocation
-	forkEnabled         bool
-	externalCLIEnabled  bool
-}
-
-// forkParams / forkSlots / localOnlyParams / externalCliSlots / builtinModelSlots
-// Python: _FORK_PARAMS/_FORK_SLOTS/_LOCAL_ONLY_PARAMS/_EXTERNAL_CLI_SLOTS/_BUILTIN_MODEL_SLOTS (:690-695)
-var (
-	forkParams        = []string{"fork", "fork_source", "fork_mode"}
-	forkSlots         = []string{"fork_usage", "fork_param_rows"}
-	externalCliSlots  = []string{"external_cli_usage"}
-	builtinModelSlots = []string{"builtin_model_param_rows", "builtin_model_usage"}
-)
 
 func newSpawnTeammateTool(team *TeamBackend, t locales.Translator, language atschema.Language, modelConfigAllocator func(modelName string, opts ...models.AllocateOption) *models.Allocation, forkEnabled bool) *spawnTeammateTool {
 	externalCLIEnabled := len(team.DeclaredCLIKinds()) > 0
@@ -867,16 +923,6 @@ func (s *spawnTeammateTool) MapResult(output map[string]any) string {
 	return s.RenderForLLM(output)
 }
 
-// spawnHumanAgentTool spawn_human_agent 独立工具（role_type='human_agent'）。
-// schema 刻意省 model_name/prompt——human 成员跑框架模板，运行期无字段可拒；
-// HITT 检查是防御性兜底（工具在 HITT 关闭时不接线）。
-// Python: SpawnHumanAgentTool (tool_member.py:1041-1096)
-type spawnHumanAgentTool struct {
-	TeamTool
-	team *TeamBackend
-	t    locales.Translator
-}
-
 // newSpawnHumanAgentTool 构造 spawn_human_agent 工具。
 func newSpawnHumanAgentTool(team *TeamBackend, t locales.Translator) *spawnHumanAgentTool {
 	card := tool.ToolCard{BaseCard: schema.BaseCard{
@@ -942,20 +988,6 @@ func (s *spawnHumanAgentTool) Stream(_ context.Context, _ map[string]any, _ ...t
 	return nil, tool.ErrStreamNotSupported
 }
 
-// ──────────────────────────── fork 半区工具（tool_member.py:917-1038） ────────────────────────────
-
-// checkpointTool checkpoint：保存当前会话上下文的命名快照（fork 能力的半区）。
-// 门控 TeamAgentSpec.enable_fork——关闭时工具不装配（create_team_tools），
-// invoke 内的检查是对直调 MCP 客户端的兜底。
-// Python: CheckpointTool (tool_member.py:917-990)
-type checkpointTool struct {
-	TeamTool
-	// team 团队后端实例
-	team *TeamBackend
-	// t 翻译器闭包（duplicate 错误文案）
-	t locales.Translator
-}
-
 // newCheckpointTool 构造 checkpoint。
 // Python: __init__ (:925-941)
 func newCheckpointTool(team *TeamBackend, t locales.Translator, language atschema.Language) *checkpointTool {
@@ -1019,14 +1051,6 @@ func (c *checkpointTool) Stream(_ context.Context, _ map[string]any, _ ...tool.T
 	return nil, tool.ErrStreamNotSupported
 }
 
-// listCheckpointsTool list_checkpoints：列出全部可 fork 继承的命名快照。
-// Python: ListCheckpointsTool (tool_member.py:992-1038)
-type listCheckpointsTool struct {
-	TeamTool
-	// team 团队后端实例
-	team *TeamBackend
-}
-
 // newListCheckpointsTool 构造 list_checkpoints。Python: __init__ (:997-1005)
 func newListCheckpointsTool(team *TeamBackend, t locales.Translator, language atschema.Language) *listCheckpointsTool {
 	return &listCheckpointsTool{
@@ -1084,18 +1108,6 @@ func (l *listCheckpointsTool) MapResult(output map[string]any) string {
 // Stream 实现 Tool 接口（不支持流式调用）。
 func (l *listCheckpointsTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
 	return nil, tool.ErrStreamNotSupported
-}
-
-// ──────────────────────────── spawn_passive_human / spawn_bridge_agent / set_member_model ────────────────────────────
-
-// spawnPassiveHumanTool spawn_passive_human：注册无头像人类成员（出生 READY）。
-// schema 省模型名称/提示词（同 spawn_human_agent：无 harness 无字段可拒）；
-// HITT 检查为防御性兜底（工具在 HITT 关闭时不接线）。
-// Python: SpawnPassiveHumanTool (tool_member.py:1099-1160)
-type spawnPassiveHumanTool struct {
-	TeamTool
-	team *TeamBackend
-	t    locales.Translator
 }
 
 // newSpawnPassiveHumanTool 构造。Python: __init__ (:1112-1127)
@@ -1158,16 +1170,6 @@ func (s *spawnPassiveHumanTool) Stream(_ context.Context, _ map[string]any, _ ..
 func stringOfInput(v any) string {
 	s, _ := v.(string)
 	return s
-}
-
-// spawnBridgeAgentTool spawn_bridge_agent：桥接头像成员（本地 LLM 调度 +
-// 远端 agent 产出）。prompt 必填（远端经 adapter.connect 采用的私有系统
-// 提示词）。Bridge 能力检查为兜底（工具在 Bridge 关闭时不接线）。
-// Python: SpawnBridgeAgentTool (tool_member.py:1163-1269)
-type spawnBridgeAgentTool struct {
-	TeamTool
-	team *TeamBackend
-	t    locales.Translator
 }
 
 // newSpawnBridgeAgentTool 构造。Python: __init__ (:1176-1199)
@@ -1241,16 +1243,6 @@ func (s *spawnBridgeAgentTool) MapResult(output map[string]any) string {
 // Stream 实现 Tool 接口（不支持流式调用）。
 func (s *spawnBridgeAgentTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
 	return nil, tool.ErrStreamNotSupported
-}
-
-// spawnSetMemberModelTool set_member_model：切换运行中外部 CLI 成员的内置模型。
-// 实际切换经 TeamBackend 的 set_member_model_fn 回调（外部 CLI 运行时注入，
-// Python team.py:591 set_member_model_fn）——工具面只做入参校验与行持久化。
-// Python: SetMemberModelTool (tool_member.py:1400-1529 区段)
-type spawnSetMemberModelTool struct {
-	TeamTool
-	team *TeamBackend
-	t    locales.Translator
 }
 
 // newSetMemberModelTool 构造。

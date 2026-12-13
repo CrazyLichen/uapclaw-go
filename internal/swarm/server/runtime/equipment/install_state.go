@@ -35,8 +35,139 @@ type HubInstallStateRecord struct {
 	UpdatedAtNs int64 `json:"updated_at_ns,omitempty"`
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// HubInstallStateStore Hub 安装状态存储（本地段）。
+// Python: marketplace/hub_install_state.py HubInstallStateStore（get/get_by_package_id/
+// set/remove 本地段）；Hub 远端同步函数不移植（偏差 D-1）。
+type HubInstallStateStore struct {
+	// kind 设备种类
+	kind string
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
+// ReadAgentTemplateMarketplaceEntries 读模板安装状态表。
+// Python: read_agent_template_marketplace_entries (:1142-1144)。
+func ReadAgentTemplateMarketplaceEntries() []map[string]any {
+	return readMarketplaceEntries(equipmentMarketplacePath(agentTemplateKind, ""))
+}
+
+// ReadAgentGroupMarketplaceEntries 读分组安装状态表。
+// Python: read_agent_group_marketplace_entries (:1150-1152)。
+func ReadAgentGroupMarketplaceEntries() []map[string]any {
+	return readMarketplaceEntries(equipmentMarketplacePath(agentGroupKind, ""))
+}
+
+// UpsertAgentTemplateMarketplaceEntry 更新模板安装状态。
+// Python: upsert_agent_template_marketplace_entry (:1157-1161)。
+func UpsertAgentTemplateMarketplaceEntry(packageID string, installed bool, source string) error {
+	return upsertMarketplaceEntry(agentTemplateKind, packageID,
+		map[string]any{"installed": installed, "source": source})
+}
+
+// UpsertAgentGroupMarketplaceEntry 更新分组安装状态（带 updated_at_ns 排序键）。
+// Python: upsert_agent_group_marketplace_entry (:1175-1183)。
+func UpsertAgentGroupMarketplaceEntry(packageID string, installed bool, source string) error {
+	return upsertMarketplaceEntry(agentGroupKind, packageID, map[string]any{
+		"installed": installed, "source": source,
+		"updated_at_ns": time.Now().UnixNano(),
+	})
+}
+
+// RemoveAgentTemplateMarketplaceEntry 删除模板状态条目。
+// Python: remove_agent_template_marketplace_entry (:1185-1188)。
+func RemoveAgentTemplateMarketplaceEntry(packageID string) error {
+	return removeMarketplaceEntry(agentTemplateKind, packageID)
+}
+
+// RemoveAgentGroupMarketplaceEntry 删除分组状态条目。
+// Python: remove_agent_group_marketplace_entry (:1197-1200)。
+func RemoveAgentGroupMarketplaceEntry(packageID string) error {
+	return removeMarketplaceEntry(agentGroupKind, packageID)
+}
+
+// NewHubInstallStateStore 构造。Python: _hub_install_state_store。
+func NewHubInstallStateStore(kind string) *HubInstallStateStore {
+	return &HubInstallStateStore{kind: kind}
+}
+
+// Get 按 asset_id 取记录。Python: HubInstallStateStore.get（_read 以 asset_id 键控）。
+func (s *HubInstallStateStore) Get(assetID string) *HubInstallStateRecord {
+	assetID = strings.TrimSpace(assetID)
+	if assetID == "" {
+		return nil
+	}
+	for _, entry := range readHubStatePackages(hubStatePath(s.kind)) {
+		if aid, _ := entry["asset_id"].(string); aid == assetID {
+			return recordFromEntry(entry)
+		}
+	}
+	return nil
+}
+
+// GetByPackageID 按本地包目录名反查记录。
+// Python: HubInstallStateStore.get_by_package_id。
+func (s *HubInstallStateStore) GetByPackageID(packageID string) *HubInstallStateRecord {
+	packageID = strings.TrimSpace(packageID)
+	if packageID == "" {
+		return nil
+	}
+	for _, entry := range readHubStatePackages(hubStatePath(s.kind)) {
+		if pid, _ := entry["package_id"].(string); pid == packageID {
+			return recordFromEntry(entry)
+		}
+	}
+	return nil
+}
+
+// Set 写/更新一条记录。Python: HubInstallStateStore.set。
+func (s *HubInstallStateStore) Set(record *HubInstallStateRecord) error {
+	hubStatePath := hubStatePath(s.kind)
+	packages := readHubStatePackages(hubStatePath)
+	payload, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	var asMap map[string]any
+	if err := json.Unmarshal(payload, &asMap); err != nil {
+		return err
+	}
+	// 过滤零值（对齐 Python record 的 omit-none 语义）
+	for k, v := range asMap {
+		if v == nil || v == "" || v == false || v == float64(0) {
+			delete(asMap, k)
+		}
+	}
+	replaced := false
+	for i, entry := range packages {
+		if aid, _ := entry["asset_id"].(string); aid == record.AssetID {
+			packages[i] = asMap
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		packages = append(packages, asMap)
+	}
+	return writeHubStatePackages(hubStatePath, packages)
+}
+
+// Remove 删除一条记录（按 asset_id）。
+// Python: HubInstallStateStore.remove。
+func (s *HubInstallStateStore) Remove(assetID string) error {
+	hubStatePath := hubStatePath(s.kind)
+	packages := readHubStatePackages(hubStatePath)
+	kept := packages[:0:0]
+	for _, entry := range packages {
+		if aid, _ := entry["asset_id"].(string); aid != assetID {
+			kept = append(kept, entry)
+		}
+	}
+	if len(kept) != len(packages) {
+		return writeHubStatePackages(hubStatePath, kept)
+	}
+	return nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // readMarketplaceEntries 读 marketplace.json 的 plugins 数组；缺失/损坏返回空表。
 // Python: _read_marketplace_entries。
 func readMarketplaceEntries(marketplacePath string) []map[string]any {
@@ -149,48 +280,6 @@ func marketplaceIndex(entries []map[string]any) map[string]map[string]any {
 	return out
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// ReadAgentTemplateMarketplaceEntries 读模板安装状态表。
-// Python: read_agent_template_marketplace_entries (:1142-1144)。
-func ReadAgentTemplateMarketplaceEntries() []map[string]any {
-	return readMarketplaceEntries(equipmentMarketplacePath(agentTemplateKind, ""))
-}
-
-// ReadAgentGroupMarketplaceEntries 读分组安装状态表。
-// Python: read_agent_group_marketplace_entries (:1150-1152)。
-func ReadAgentGroupMarketplaceEntries() []map[string]any {
-	return readMarketplaceEntries(equipmentMarketplacePath(agentGroupKind, ""))
-}
-
-// UpsertAgentTemplateMarketplaceEntry 更新模板安装状态。
-// Python: upsert_agent_template_marketplace_entry (:1157-1161)。
-func UpsertAgentTemplateMarketplaceEntry(packageID string, installed bool, source string) error {
-	return upsertMarketplaceEntry(agentTemplateKind, packageID,
-		map[string]any{"installed": installed, "source": source})
-}
-
-// UpsertAgentGroupMarketplaceEntry 更新分组安装状态（带 updated_at_ns 排序键）。
-// Python: upsert_agent_group_marketplace_entry (:1175-1183)。
-func UpsertAgentGroupMarketplaceEntry(packageID string, installed bool, source string) error {
-	return upsertMarketplaceEntry(agentGroupKind, packageID, map[string]any{
-		"installed": installed, "source": source,
-		"updated_at_ns": time.Now().UnixNano(),
-	})
-}
-
-// RemoveAgentTemplateMarketplaceEntry 删除模板状态条目。
-// Python: remove_agent_template_marketplace_entry (:1185-1188)。
-func RemoveAgentTemplateMarketplaceEntry(packageID string) error {
-	return removeMarketplaceEntry(agentTemplateKind, packageID)
-}
-
-// RemoveAgentGroupMarketplaceEntry 删除分组状态条目。
-// Python: remove_agent_group_marketplace_entry (:1197-1200)。
-func RemoveAgentGroupMarketplaceEntry(packageID string) error {
-	return removeMarketplaceEntry(agentGroupKind, packageID)
-}
-
 // hubStatePath Hub 安装状态独立文件：<kind_root>/hub_state.json。
 // Python: hub_install_state.py HubInstallStateStore.__init__（kind_root / "hub_state.json"）——
 // 与 marketplace.json 是两套文件（本批曾误合并导致本地包被误判 Hub 记录，已修正）。
@@ -235,97 +324,6 @@ func writeHubStatePackages(hubStatePath string, packages []map[string]any) error
 		return err
 	}
 	return os.Rename(tmp, hubStatePath)
-}
-
-// HubInstallStateStore Hub 安装状态存储（本地段）。
-// Python: marketplace/hub_install_state.py HubInstallStateStore（get/get_by_package_id/
-// set/remove 本地段）；Hub 远端同步函数不移植（偏差 D-1）。
-type HubInstallStateStore struct {
-	// kind 设备种类
-	kind string
-}
-
-// NewHubInstallStateStore 构造。Python: _hub_install_state_store。
-func NewHubInstallStateStore(kind string) *HubInstallStateStore {
-	return &HubInstallStateStore{kind: kind}
-}
-
-// Get 按 asset_id 取记录。Python: HubInstallStateStore.get（_read 以 asset_id 键控）。
-func (s *HubInstallStateStore) Get(assetID string) *HubInstallStateRecord {
-	assetID = strings.TrimSpace(assetID)
-	if assetID == "" {
-		return nil
-	}
-	for _, entry := range readHubStatePackages(hubStatePath(s.kind)) {
-		if aid, _ := entry["asset_id"].(string); aid == assetID {
-			return recordFromEntry(entry)
-		}
-	}
-	return nil
-}
-
-// GetByPackageID 按本地包目录名反查记录。
-// Python: HubInstallStateStore.get_by_package_id。
-func (s *HubInstallStateStore) GetByPackageID(packageID string) *HubInstallStateRecord {
-	packageID = strings.TrimSpace(packageID)
-	if packageID == "" {
-		return nil
-	}
-	for _, entry := range readHubStatePackages(hubStatePath(s.kind)) {
-		if pid, _ := entry["package_id"].(string); pid == packageID {
-			return recordFromEntry(entry)
-		}
-	}
-	return nil
-}
-
-// Set 写/更新一条记录。Python: HubInstallStateStore.set。
-func (s *HubInstallStateStore) Set(record *HubInstallStateRecord) error {
-	hubStatePath := hubStatePath(s.kind)
-	packages := readHubStatePackages(hubStatePath)
-	payload, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	var asMap map[string]any
-	if err := json.Unmarshal(payload, &asMap); err != nil {
-		return err
-	}
-	// 过滤零值（对齐 Python record 的 omit-none 语义）
-	for k, v := range asMap {
-		if v == nil || v == "" || v == false || v == float64(0) {
-			delete(asMap, k)
-		}
-	}
-	replaced := false
-	for i, entry := range packages {
-		if aid, _ := entry["asset_id"].(string); aid == record.AssetID {
-			packages[i] = asMap
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		packages = append(packages, asMap)
-	}
-	return writeHubStatePackages(hubStatePath, packages)
-}
-
-// Remove 删除一条记录（按 asset_id）。
-// Python: HubInstallStateStore.remove。
-func (s *HubInstallStateStore) Remove(assetID string) error {
-	hubStatePath := hubStatePath(s.kind)
-	packages := readHubStatePackages(hubStatePath)
-	kept := packages[:0:0]
-	for _, entry := range packages {
-		if aid, _ := entry["asset_id"].(string); aid != assetID {
-			kept = append(kept, entry)
-		}
-	}
-	if len(kept) != len(packages) {
-		return writeHubStatePackages(hubStatePath, kept)
-	}
-	return nil
 }
 
 // recordFromEntry entry → 强类型记录。

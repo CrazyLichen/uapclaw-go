@@ -41,6 +41,16 @@ func ShouldEnableReadImageMultimodal(agent agentinterfaces.BaseAgent, explicitVa
 	return resolveImageMultimodal(deepConfigOf(agent), explicitValue)
 }
 
+// BuildReadImageMultimodalResolver 构建运行时动态解析闭包（不持有整个 agent）。
+// Python: build_read_image_multimodal_resolver:77-91
+func BuildReadImageMultimodalResolver(agent agentinterfaces.BaseAgent, explicitValue *bool) func() bool {
+	deepConfig := deepConfigOf(agent)
+	return func() bool {
+		return resolveImageMultimodal(deepConfig, explicitValue)
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // deepConfigOf 从任意 agent 提取 DeepAgentConfig；非 DeepAgent 返回 nil。
 // Python: getattr(agent, "deep_config", None) or getattr(agent, "_deep_config", None)
 func deepConfigOf(agent agentinterfaces.BaseAgent) *hschema.DeepAgentConfig {
@@ -52,17 +62,6 @@ func deepConfigOf(agent agentinterfaces.BaseAgent) *hschema.DeepAgentConfig {
 	}
 	return nil
 }
-
-// BuildReadImageMultimodalResolver 构建运行时动态解析闭包（不持有整个 agent）。
-// Python: build_read_image_multimodal_resolver:77-91
-func BuildReadImageMultimodalResolver(agent agentinterfaces.BaseAgent, explicitValue *bool) func() bool {
-	deepConfig := deepConfigOf(agent)
-	return func() bool {
-		return resolveImageMultimodal(deepConfig, explicitValue)
-	}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // resolveImageMultimodal 共享解析逻辑：显式 > 模型声明 > 全局 > 探测缓存。
 // Python: _resolve_image_multimodal:30-49

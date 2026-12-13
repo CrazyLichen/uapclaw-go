@@ -40,14 +40,6 @@ type BackgroundGenerationResult struct {
 	FailureReason string
 }
 
-// PoolWriterFunc 起始池写入器形态（对齐 :612 pool_writer 默认 write_starter_pool）。
-// expectedModel 承载 Python writer_kwargs["expected_model"]（见函数注释的已知偏差）。
-type PoolWriterFunc = func(store *TopicStarterStore, cards []map[string]any, manifest map[string]any,
-	createdAt float64, corpusTextByID map[string]string, expectedModel string) bool
-
-// TerminalExternalAuditLoader 终局外部调用审计加载器形态（对齐 :580）。
-type TerminalExternalAuditLoader = func(generationAttemptID string) map[string]any
-
 // BackgroundGenerationCoordinator 每个完整生成触发键一个进程内任务（对齐 :604）。
 type BackgroundGenerationCoordinator struct {
 	// Store 事件账本
@@ -80,8 +72,19 @@ func (r *backgroundRun) Wait() string {
 	return r.outcome
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// generationAttemptIDKey ctx.Value 键（对齐 :576 _GENERATION_ATTEMPT_ID ContextVar）。
+type generationAttemptIDKey struct{}
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// PoolWriterFunc 起始池写入器形态（对齐 :612 pool_writer 默认 write_starter_pool）。
+// expectedModel 承载 Python writer_kwargs["expected_model"]（见函数注释的已知偏差）。
+type PoolWriterFunc = func(store *TopicStarterStore, cards []map[string]any, manifest map[string]any,
+	createdAt float64, corpusTextByID map[string]string, expectedModel string) bool
+
+// TerminalExternalAuditLoader 终局外部调用审计加载器形态（对齐 :580）。
+type TerminalExternalAuditLoader = func(generationAttemptID string) map[string]any
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// POLICY_ID 策略 ID（对齐 :27）
 	POLICY_ID = "topic-starter-mvp-v5"
@@ -92,10 +95,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
-// generationAttemptIDKey ctx.Value 键（对齐 :576 _GENERATION_ATTEMPT_ID ContextVar）。
-type generationAttemptIDKey struct{}
-
 // poolPromptIDs prompt 版本 ID 集合（对齐 :31 frozenset）。
 var poolPromptIDs = map[string]struct{}{
 	"i1": {}, "i2": {}, "i3": {}, "i4": {}, "i5": {},
@@ -120,7 +119,6 @@ var poolManifestRequiredFields = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // BuildGenerationTriggerKey 新批次为何可以生成；无需摘要或机密（对齐 :83-113）。
 func BuildGenerationTriggerKey(localDate string, profileSemanticVersion, negativePreferenceVersion int,
 	arkModel, arkBaseURL string, effectiveTemperature, effectiveTopP float64,
@@ -686,7 +684,6 @@ func (c *BackgroundGenerationCoordinator) recordGenerationEvent(eventType string
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // coordinatorToken 触发键的规范化 JSON 串（对齐 :627-629 _token sort_keys 紧凑）。
 func coordinatorToken(triggerKey map[string]any) string {
 	normalized := normalizeForStableJSON(triggerKey)
@@ -857,8 +854,6 @@ func validPoolCard(card map[string]any, corpusTextByID map[string]string) bool {
 	}
 	return true
 }
-
-// validPoolManifest 清单校验（对齐 :231-312 _valid_manifest）。
 
 func validPoolManifest(manifest map[string]any, cards []map[string]any) bool {
 	manifestKeys, keysOK := mapKeysOf(manifest)

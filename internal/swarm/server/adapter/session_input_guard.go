@@ -35,31 +35,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// steerVisionToolName 视觉问答工具名（Python: "visual_question_answering"）
-	steerVisionToolName = "visual_question_answering"
-	// steerImageFilesKey prepared inputs 中的图片文件键（Python:
-	// _multimodal_image_files）
-	steerImageFilesKey = "_multimodal_image_files"
-	// inputBoundaryTimeout 输入边界发布的有界回压时长。
-	// Python: _INPUT_BOUNDARY_TIMEOUT_SECONDS = 5.0
-	inputBoundaryTimeout = 5 * time.Second
-	// maxUndeliveredResponseChars 未交付回复累积上限。
-	// Python: _MAX_UNDELIVERED_RESPONSE_CHARS = 8000
-	maxUndeliveredResponseChars = 8000
-	// maxDeliveryInputChars 原请求/补充文本保留上限。
-	// Python: _MAX_DELIVERY_INPUT_CHARS = 4000
-	maxDeliveryInputChars = 4000
-	// deliverySectionName 交付义务提示词节名。
-	// Python: _DELIVERY_SECTION_NAME = "session_input_delivery"
-	deliverySectionName = "session_input_delivery"
-	// sessionInputDeliveryPriority 交付义务节优先级。
-	// Python: SystemPromptPriority.SESSION_INPUT_DELIVERY = 66
-	sessionInputDeliveryPriority = 66
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionInputDeliveryUnknown SDK 返回跨越关闭边界，结果未知（不可自动重试）。
 // Python: session_input.py SessionInputDeliveryUnknown
 type SessionInputDeliveryUnknown struct{ Message string }
@@ -73,54 +48,12 @@ type SessionInputImageUnavailableError struct{ Message string }
 
 func (e *SessionInputImageUnavailableError) Error() string { return e.Message }
 
-// SteerImageResolver steer 图片上传引用的离循环解析闭包（门面装配注入）。
-// Python: attachments/steer_images.py resolve_steer_image_references；
-// [Go 层级映射] 解析本体在 server/runtime/attachments（adapter 不能
-// import runtime→环），经闭包注入——与 BuildInputs 同批层级映射偏差。
-type SteerImageResolver func(params map[string]any, sessionID string) ([]map[string]any, error)
-
-// SessionInputLedgerForTest 账本读取器（跨包集成断言用）。
-func SessionInputLedgerForTest() *SessionInputLedger {
-	return sessionInputLedger
-}
-
-// SetSteerImageResolver 装配图片解析闭包（runViaSessionInputCoordinator 接线）。
-func (d *DeepAdapter) SetSteerImageResolver(resolver SteerImageResolver) {
-	d.steerImageResolver = resolver
-}
-
 // SessionInputLedger 在途补充输入条目账本（display 文本 → 条目）。
 // [Go 承载] Python 的 QueuedSessionInput 是 str 子类（对象即 part），
 // Go steering 队列元素是 string，账本承载对象元数据（偏差 D-25.6-s3）。
 type SessionInputLedger struct {
 	mu      sync.Mutex
 	entries map[string]*hschema.QueuedSessionInput
-}
-
-// NewSessionInputLedger 创建空账本。
-func NewSessionInputLedger() *SessionInputLedger {
-	return &SessionInputLedger{entries: make(map[string]*hschema.QueuedSessionInput)}
-}
-
-// Register 登记在途条目（入队前调用）。
-func (l *SessionInputLedger) Register(entry *hschema.QueuedSessionInput) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.entries[entry.DisplayContent] = entry
-}
-
-// Lookup 按 display 文本查条目（无则 nil）。
-func (l *SessionInputLedger) Lookup(display string) *hschema.QueuedSessionInput {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.entries[display]
-}
-
-// Remove 清理条目（边界收尾后调用）。
-func (l *SessionInputLedger) Remove(entry *hschema.QueuedSessionInput) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.entries, entry.DisplayContent)
 }
 
 // SessionInputGuard 守卫准入并在交互恢复时重接 SDK 队列。
@@ -163,7 +96,73 @@ type SessionInputGuard struct {
 	mu sync.Mutex
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// SteerImageResolver steer 图片上传引用的离循环解析闭包（门面装配注入）。
+// Python: attachments/steer_images.py resolve_steer_image_references；
+// [Go 层级映射] 解析本体在 server/runtime/attachments（adapter 不能
+// import runtime→环），经闭包注入——与 BuildInputs 同批层级映射偏差。
+type SteerImageResolver func(params map[string]any, sessionID string) ([]map[string]any, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// steerVisionToolName 视觉问答工具名（Python: "visual_question_answering"）
+	steerVisionToolName = "visual_question_answering"
+	// steerImageFilesKey prepared inputs 中的图片文件键（Python:
+	// _multimodal_image_files）
+	steerImageFilesKey = "_multimodal_image_files"
+	// inputBoundaryTimeout 输入边界发布的有界回压时长。
+	// Python: _INPUT_BOUNDARY_TIMEOUT_SECONDS = 5.0
+	inputBoundaryTimeout = 5 * time.Second
+	// maxUndeliveredResponseChars 未交付回复累积上限。
+	// Python: _MAX_UNDELIVERED_RESPONSE_CHARS = 8000
+	maxUndeliveredResponseChars = 8000
+	// maxDeliveryInputChars 原请求/补充文本保留上限。
+	// Python: _MAX_DELIVERY_INPUT_CHARS = 4000
+	maxDeliveryInputChars = 4000
+	// deliverySectionName 交付义务提示词节名。
+	// Python: _DELIVERY_SECTION_NAME = "session_input_delivery"
+	deliverySectionName = "session_input_delivery"
+	// sessionInputDeliveryPriority 交付义务节优先级。
+	// Python: SystemPromptPriority.SESSION_INPUT_DELIVERY = 66
+	sessionInputDeliveryPriority = 66
+)
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// SessionInputLedgerForTest 账本读取器（跨包集成断言用）。
+func SessionInputLedgerForTest() *SessionInputLedger {
+	return sessionInputLedger
+}
+
+// SetSteerImageResolver 装配图片解析闭包（runViaSessionInputCoordinator 接线）。
+func (d *DeepAdapter) SetSteerImageResolver(resolver SteerImageResolver) {
+	d.steerImageResolver = resolver
+}
+
+// NewSessionInputLedger 创建空账本。
+func NewSessionInputLedger() *SessionInputLedger {
+	return &SessionInputLedger{entries: make(map[string]*hschema.QueuedSessionInput)}
+}
+
+// Register 登记在途条目（入队前调用）。
+func (l *SessionInputLedger) Register(entry *hschema.QueuedSessionInput) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries[entry.DisplayContent] = entry
+}
+
+// Lookup 按 display 文本查条目（无则 nil）。
+func (l *SessionInputLedger) Lookup(display string) *hschema.QueuedSessionInput {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.entries[display]
+}
+
+// Remove 清理条目（边界收尾后调用）。
+func (l *SessionInputLedger) Remove(entry *hschema.QueuedSessionInput) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.entries, entry.DisplayContent)
+}
 
 // NewSessionInputGuard 创建守卫（accepting 初始 false，对齐 Python __init__）。
 // Python: SessionInputGuard.__init__
@@ -890,8 +889,6 @@ func (g *SessionInputGuard) prepareSteerImageInputs(
 	return prepared, mediaItems, nil
 }
 
-// ──────────────────────────── 独立助手 ────────────────────────────
-
 // SDKInputMode 解析 SDK 分发模式（nil=非补充输入）。
 // Python: session_input.py sdk_input_mode
 func SDKInputMode(params map[string]any) *hschema.InputDispatchMode {
@@ -901,44 +898,6 @@ func SDKInputMode(params map[string]any) *hschema.InputDispatchMode {
 	}
 	out := hschema.InputDispatchMode(*mode)
 	return &out
-}
-
-// visibleResponseText 只复制生成的回复文本，绝不带推理或工具请求。
-// Python: session_input.py _visible_response_text（:40-56）
-// Go MessageContent 的 String() 对纯文本即正文；多模态分片拼接由 String 承载，
-// 与上游 list-of-text join 语义等价。
-func visibleResponseText(response *llmschema.AssistantMessage) string {
-	if response == nil {
-		return ""
-	}
-	return response.Content.String()
-}
-
-// agentDeliveryReference Host 消息在模型历史的工具结果权限引用。
-// Python: session_input.py _agent_delivery_reference（:58-71）
-func agentDeliveryReference(marker map[string]any) map[string]any {
-	provenance := map[string]any{}
-	for _, key := range []string{"message_id", "source_session_id", "chain_id", "parent_message_id", "hop_count"} {
-		value := marker[key]
-		switch typed := value.(type) {
-		case string:
-			if len(typed) > 256 {
-				typed = typed[:256]
-			}
-			provenance[key] = typed
-		case int:
-			provenance[key] = typed
-		case float64:
-			provenance[key] = typed
-		}
-	}
-	return map[string]any{
-		"message_origin":              "session_message",
-		"authority":                   "tool_result",
-		"cross_session":               provenance,
-		"content_reference":           "session_message_received tool result",
-		"content_omitted_from_system": true,
-	}
 }
 
 // CrossSessionModelMessages 用 Host 生成的 call/result 对表示跨会话消息。
@@ -986,6 +945,45 @@ func (g *SessionInputGuard) ledgerLookupBatch(parts []string) []*hschema.QueuedS
 		}
 	}
 	return out
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// visibleResponseText 只复制生成的回复文本，绝不带推理或工具请求。
+// Python: session_input.py _visible_response_text（:40-56）
+// Go MessageContent 的 String() 对纯文本即正文；多模态分片拼接由 String 承载，
+// 与上游 list-of-text join 语义等价。
+func visibleResponseText(response *llmschema.AssistantMessage) string {
+	if response == nil {
+		return ""
+	}
+	return response.Content.String()
+}
+
+// agentDeliveryReference Host 消息在模型历史的工具结果权限引用。
+// Python: session_input.py _agent_delivery_reference（:58-71）
+func agentDeliveryReference(marker map[string]any) map[string]any {
+	provenance := map[string]any{}
+	for _, key := range []string{"message_id", "source_session_id", "chain_id", "parent_message_id", "hop_count"} {
+		value := marker[key]
+		switch typed := value.(type) {
+		case string:
+			if len(typed) > 256 {
+				typed = typed[:256]
+			}
+			provenance[key] = typed
+		case int:
+			provenance[key] = typed
+		case float64:
+			provenance[key] = typed
+		}
+	}
+	return map[string]any{
+		"message_origin":              "session_message",
+		"authority":                   "tool_result",
+		"cross_session":               provenance,
+		"content_reference":           "session_message_received tool result",
+		"content_omitted_from_system": true,
+	}
 }
 
 // anyEntryCrossSession 任一条目带跨会话键。

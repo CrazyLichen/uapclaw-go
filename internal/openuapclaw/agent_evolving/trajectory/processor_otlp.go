@@ -14,6 +14,10 @@ import (
 // Python: processor.py _span_to_otlp / _span_identity / _span_status /
 // _span_kind / _context_value 的 Go 等价面——直接走 sdktrace.ReadOnlySpan。
 
+// obsReexport 编译期引用守卫（obs 包常量在本文件使用）。
+var _ = obs.OJTrajectoryRecordKind
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // spanToOTLP 把一个结束的 span 拷贝为规范 OTLP JSON 表示。
 // Python: processor.py _span_to_otlp。
 func spanToOTLP(span sdktrace.ReadOnlySpan) (map[string]any, *SpanIdentity, error) {
@@ -113,6 +117,3 @@ func attrsMap(items []attribute.KeyValue) map[string]any {
 
 // jsonMarshal 编码助手。
 func jsonMarshal(value any) ([]byte, error) { return json.Marshal(value) }
-
-// obsReexport 编译期引用守卫（obs 包常量在本文件使用）。
-var _ = obs.OJTrajectoryRecordKind

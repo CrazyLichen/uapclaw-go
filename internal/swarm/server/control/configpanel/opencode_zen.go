@@ -18,8 +18,6 @@ import (
 
 const logComponent = logger.ComponentAgentServer
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 // ZenAPIBase Zen 网关（OpenAI 兼容）；免费模型匿名可调，bearer 键为字面量 "public"
 // （Python: opencode_zen.py:45-47）。
 const (
@@ -37,28 +35,6 @@ const (
 	DefaultFreeModelID = "deepseek-v4-flash-free"
 )
 
-// resolveZenAPIKey 解析 Zen bearer 键：环境变量 OPENCODE_ZEN_API_KEY 优先
-// （用户拍板偏差 2026-12-06：上游写死匿名 "public"；本仓允许注入账号 key
-// 以解锁 Zen 按量付费模型），未配置回匿名 "public"。
-func resolveZenAPIKey() string {
-	if k := os.Getenv("OPENCODE_ZEN_API_KEY"); k != "" {
-		return k
-	}
-	return ZenAnonAPIKey
-}
-
-// ZenAPIKey 导出访问器（真链冒烟与装配消费方同源取键）。
-func ZenAPIKey() string { return resolveZenAPIKey() }
-
-// zenClientHeaders Zen 免费档门禁头：必须与 opencode 客户端同形，否则 429
-// （Python: opencode_zen.py:54-60 ZEN_CLIENT_HEADERS）。
-var zenClientHeaders = map[string]string{
-	"HTTP-Referer": "https://opencode.ai/",
-	"X-Title":      "opencode",
-	"X-Source":     "opencode",
-	"User-Agent":   "opencode",
-}
-
 // 后台重试间隔（Python: opencode_zen.py:109-118）。
 const (
 	zenBackgroundRetryInterval    = 30 * time.Second
@@ -67,6 +43,14 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
+// zenClientHeaders Zen 免费档门禁头：必须与 opencode 客户端同形，否则 429
+// （Python: opencode_zen.py:54-60 ZEN_CLIENT_HEADERS）。
+var zenClientHeaders = map[string]string{
+	"HTTP-Referer": "https://opencode.ai/",
+	"X-Title":      "opencode",
+	"X-Source":     "opencode",
+	"User-Agent":   "opencode",
+}
 
 var (
 	// zenFreeEntries 进程内免费模型缓存（Python: :102 _zen_free_entries）
@@ -89,8 +73,6 @@ var (
 	zenModelsURL    = ZenModelsURL
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // zenFreeModelsEnabledFn 免费拉取开关（包级函数变量承载 Python 模块级函数
 // _zen_free_models_enabled）。
 //
@@ -101,6 +83,172 @@ var (
 var zenFreeModelsEnabledFn = func() bool {
 	return boolOr(GetNestedConfigValue(ReadRawConfig(),
 		[]string{"models", "enable_free_models"}, false))
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// ZenAPIKey 导出访问器（真链冒烟与装配消费方同源取键）。
+func ZenAPIKey() string { return resolveZenAPIKey() }
+
+// WarmZenFreeModels 预热入口（Python: :367 warm_zen_free_models）。
+// 整轮限时 zenWarmTimeout，超时/失败缓存为空并调度后台重试；
+// 开关关闭（恒关）时直接跳过。report_status=true 时回布尔。
+func WarmZenFreeModels(reason string, reportStatus bool) any {
+	if !zenFreeModelsEnabled() {
+		logger.Info(logComponent).Str("reason", reason).Msg("[OpencodeZen] fetching disabled; skipping warm")
+		if reportStatus {
+			return true
+		}
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		populateZenFreeEntries()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(zenWarmTimeout):
+		logger.Warn(logComponent).Str("timeout", zenWarmTimeout.String()).Str("reason", reason).
+			Msg("[OpencodeZen] fetch round timed out; no free models available this run")
+	}
+	if len(GetZenFreeModelEntries()) == 0 {
+		logger.Info(logComponent).Str("reason", reason).Msg("[OpencodeZen] warm failed, cache empty, scheduling background retry")
+		startBackgroundRetry()
+	}
+	if reportStatus {
+		return len(GetZenFreeModelEntries()) > 0
+	}
+	return nil
+}
+
+// GetZenFreeModelEntries 缓存浅拷贝（Python: :496 get_zen_free_model_entries）。
+// 开关关闭恒回空（登录模型替代后即使残留缓存也不报）。
+func GetZenFreeModelEntries() []map[string]any {
+	if !zenFreeModelsEnabled() {
+		return nil
+	}
+	zenFreeMu.RLock()
+	defer zenFreeMu.RUnlock()
+	out := make([]map[string]any, 0, len(zenFreeEntries))
+	out = append(out, zenFreeEntries...)
+	return out
+}
+
+// GetZenFreeContextWindow 免费模型展示用上下文窗口（Python: :512）。
+func GetZenFreeContextWindow() int {
+	return zenFreeContextWindow
+}
+
+// GetZenDefaultFreeModelEntry 产品默认兜底免费模型（Python: :517）。
+// 优先 DefaultFreeModelID，其次第一条；不可用回 nil。
+func GetZenDefaultFreeModelEntry() map[string]any {
+	entries := GetZenFreeModelEntries()
+	for _, entry := range entries {
+		cfg, _ := entry["model_client_config"].(map[string]any)
+		if cfg["model_name"] == DefaultFreeModelID {
+			return entry
+		}
+	}
+	if len(entries) > 0 {
+		return entries[0]
+	}
+	return nil
+}
+
+// MatchZenFreeModelName raw 是某免费模型 id 或 alias 时回规范 id
+// （Python: :531 match_zen_free_model_name）。
+func MatchZenFreeModelName(raw any) any {
+	value := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(raw)))
+	if value == "" {
+		return nil
+	}
+	for _, entry := range GetZenFreeModelEntries() {
+		cfg, _ := entry["model_client_config"].(map[string]any)
+		modelName := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(cfg["model_name"])))
+		alias := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(entry["alias"])))
+		if modelName != "" && (value == modelName || value == alias) {
+			return modelName
+		}
+	}
+	return nil
+}
+
+// PublicZenFreeModelRows Gateway 可直接合并的公开行（Python: :585）。
+func PublicZenFreeModelRows() []map[string]any {
+	rows := []map[string]any{}
+	// AppendZenFreeModels 返回扩容后的切片（append 语义），必须接住返回值
+	return AppendZenFreeModels(rows)
+}
+
+// RegisterModelsReadyCallback 注册就绪回调（Python: :598）。
+func RegisterModelsReadyCallback(cb func()) {
+	zenModelsReadyCallbacks = append(zenModelsReadyCallbacks, cb)
+}
+
+// SetZenHTTPBaseURL 测试钩子：改指 httptest 服务。
+func SetZenHTTPBaseURL(modelsDev, models string) {
+	zenModelsDevURL = modelsDev
+	zenModelsURL = models
+}
+
+// ZenLastFetchError 供排查读取最后失败原因（Python _last_fetch_error）。
+func ZenLastFetchError() string { return zenLastFetchError }
+
+// ZenClientHeaders 返回免费档门禁头的拷贝（Python: opencode_zen.py:54-60
+// ZEN_CLIENT_HEADERS；真链冒烟与直连调用方需要同形请求头）。
+func ZenClientHeaders() map[string]string {
+	out := make(map[string]string, len(zenClientHeaders))
+	for k, v := range zenClientHeaders {
+		out[k] = v
+	}
+	return out
+}
+
+// AppendZenFreeModels 把缓存的免费模型追加进 models.list payload
+// （Python: :545 append_zen_free_models）。依赖 models_handlers 的
+// reasoningLevelDisplay——同包直调（Python 跨模块 import，此处同包聚合为
+// configpanel 一体，归属不变）。按 model_name 去重：已存在跳过。
+func AppendZenFreeModels(models []map[string]any) []map[string]any {
+	existingNames := map[string]bool{}
+	for _, item := range models {
+		if name := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(item["model_name"]))); name != "" && name != "<nil>" {
+			existingNames[name] = true
+		}
+	}
+	for _, entry := range GetZenFreeModelEntries() {
+		modelConfig, _ := entry["model_client_config"].(map[string]any)
+		modelConfigObj, _ := entry["model_config_obj"].(map[string]any)
+		modelName := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(modelConfig["model_name"])))
+		if modelName == "" || existingNames[modelName] {
+			continue
+		}
+		models = append(models, map[string]any{
+			"model_name":            modelName,
+			"api_base":              orEmptyAny(modelConfig["api_base"]),
+			"api_key":               orEmptyAny(modelConfig["api_key"]),
+			"model_provider":        orEmptyAny(modelConfig["client_provider"]),
+			"temperature":           modelConfigObj["temperature"],
+			"reasoning_level":       ReasoningLevelDisplay(modelConfigObj["reasoning_level"]),
+			"is_default":            entry["is_default"],
+			"is_agentos":            false,
+			"is_free":               true,
+			"alias":                 orEmptyAny(entry["alias"]),
+			"context_window_tokens": parsePositiveIntOr(entry["context_window_tokens"], 0),
+		})
+		existingNames[modelName] = true
+	}
+	return models
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// resolveZenAPIKey 解析 Zen bearer 键：环境变量 OPENCODE_ZEN_API_KEY 优先
+// （用户拍板偏差 2026-12-06：上游写死匿名 "public"；本仓允许注入账号 key
+// 以解锁 Zen 按量付费模型），未配置回匿名 "public"。
+func resolveZenAPIKey() string {
+	if k := os.Getenv("OPENCODE_ZEN_API_KEY"); k != "" {
+		return k
+	}
+	return ZenAnonAPIKey
 }
 
 func zenFreeModelsEnabled() bool { return zenFreeModelsEnabledFn() }
@@ -378,125 +526,6 @@ func dispatchModelsReady() {
 	}
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// WarmZenFreeModels 预热入口（Python: :367 warm_zen_free_models）。
-// 整轮限时 zenWarmTimeout，超时/失败缓存为空并调度后台重试；
-// 开关关闭（恒关）时直接跳过。report_status=true 时回布尔。
-func WarmZenFreeModels(reason string, reportStatus bool) any {
-	if !zenFreeModelsEnabled() {
-		logger.Info(logComponent).Str("reason", reason).Msg("[OpencodeZen] fetching disabled; skipping warm")
-		if reportStatus {
-			return true
-		}
-		return nil
-	}
-	done := make(chan struct{})
-	go func() {
-		populateZenFreeEntries()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(zenWarmTimeout):
-		logger.Warn(logComponent).Str("timeout", zenWarmTimeout.String()).Str("reason", reason).
-			Msg("[OpencodeZen] fetch round timed out; no free models available this run")
-	}
-	if len(GetZenFreeModelEntries()) == 0 {
-		logger.Info(logComponent).Str("reason", reason).Msg("[OpencodeZen] warm failed, cache empty, scheduling background retry")
-		startBackgroundRetry()
-	}
-	if reportStatus {
-		return len(GetZenFreeModelEntries()) > 0
-	}
-	return nil
-}
-
-// GetZenFreeModelEntries 缓存浅拷贝（Python: :496 get_zen_free_model_entries）。
-// 开关关闭恒回空（登录模型替代后即使残留缓存也不报）。
-func GetZenFreeModelEntries() []map[string]any {
-	if !zenFreeModelsEnabled() {
-		return nil
-	}
-	zenFreeMu.RLock()
-	defer zenFreeMu.RUnlock()
-	out := make([]map[string]any, 0, len(zenFreeEntries))
-	out = append(out, zenFreeEntries...)
-	return out
-}
-
-// GetZenFreeContextWindow 免费模型展示用上下文窗口（Python: :512）。
-func GetZenFreeContextWindow() int {
-	return zenFreeContextWindow
-}
-
-// GetZenDefaultFreeModelEntry 产品默认兜底免费模型（Python: :517）。
-// 优先 DefaultFreeModelID，其次第一条；不可用回 nil。
-func GetZenDefaultFreeModelEntry() map[string]any {
-	entries := GetZenFreeModelEntries()
-	for _, entry := range entries {
-		cfg, _ := entry["model_client_config"].(map[string]any)
-		if cfg["model_name"] == DefaultFreeModelID {
-			return entry
-		}
-	}
-	if len(entries) > 0 {
-		return entries[0]
-	}
-	return nil
-}
-
-// MatchZenFreeModelName raw 是某免费模型 id 或 alias 时回规范 id
-// （Python: :531 match_zen_free_model_name）。
-func MatchZenFreeModelName(raw any) any {
-	value := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(raw)))
-	if value == "" {
-		return nil
-	}
-	for _, entry := range GetZenFreeModelEntries() {
-		cfg, _ := entry["model_client_config"].(map[string]any)
-		modelName := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(cfg["model_name"])))
-		alias := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(entry["alias"])))
-		if modelName != "" && (value == modelName || value == alias) {
-			return modelName
-		}
-	}
-	return nil
-}
-
-// PublicZenFreeModelRows Gateway 可直接合并的公开行（Python: :585）。
-func PublicZenFreeModelRows() []map[string]any {
-	rows := []map[string]any{}
-	// AppendZenFreeModels 返回扩容后的切片（append 语义），必须接住返回值
-	return AppendZenFreeModels(rows)
-}
-
-// RegisterModelsReadyCallback 注册就绪回调（Python: :598）。
-func RegisterModelsReadyCallback(cb func()) {
-	zenModelsReadyCallbacks = append(zenModelsReadyCallbacks, cb)
-}
-
-// SetZenHTTPBaseURL 测试钩子：改指 httptest 服务。
-func SetZenHTTPBaseURL(modelsDev, models string) {
-	zenModelsDevURL = modelsDev
-	zenModelsURL = models
-}
-
-// ZenLastFetchError 供排查读取最后失败原因（Python _last_fetch_error）。
-func ZenLastFetchError() string { return zenLastFetchError }
-
-// ZenClientHeaders 返回免费档门禁头的拷贝（Python: opencode_zen.py:54-60
-// ZEN_CLIENT_HEADERS；真链冒烟与直连调用方需要同形请求头）。
-func ZenClientHeaders() map[string]string {
-	out := make(map[string]string, len(zenClientHeaders))
-	for k, v := range zenClientHeaders {
-		out[k] = v
-	}
-	return out
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // orEmptyAny Python `raw or ""`：nil/None 回空串。
 func orEmptyAny(v any) any {
 	if v == nil {
@@ -519,40 +548,4 @@ func boolTextStr(b bool) string {
 		return "true"
 	}
 	return "false"
-}
-
-// AppendZenFreeModels 把缓存的免费模型追加进 models.list payload
-// （Python: :545 append_zen_free_models）。依赖 models_handlers 的
-// reasoningLevelDisplay——同包直调（Python 跨模块 import，此处同包聚合为
-// configpanel 一体，归属不变）。按 model_name 去重：已存在跳过。
-func AppendZenFreeModels(models []map[string]any) []map[string]any {
-	existingNames := map[string]bool{}
-	for _, item := range models {
-		if name := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(item["model_name"]))); name != "" && name != "<nil>" {
-			existingNames[name] = true
-		}
-	}
-	for _, entry := range GetZenFreeModelEntries() {
-		modelConfig, _ := entry["model_client_config"].(map[string]any)
-		modelConfigObj, _ := entry["model_config_obj"].(map[string]any)
-		modelName := strings.TrimSpace(fmt.Sprintf("%v", orEmptyAny(modelConfig["model_name"])))
-		if modelName == "" || existingNames[modelName] {
-			continue
-		}
-		models = append(models, map[string]any{
-			"model_name":            modelName,
-			"api_base":              orEmptyAny(modelConfig["api_base"]),
-			"api_key":               orEmptyAny(modelConfig["api_key"]),
-			"model_provider":        orEmptyAny(modelConfig["client_provider"]),
-			"temperature":           modelConfigObj["temperature"],
-			"reasoning_level":       ReasoningLevelDisplay(modelConfigObj["reasoning_level"]),
-			"is_default":            entry["is_default"],
-			"is_agentos":            false,
-			"is_free":               true,
-			"alias":                 orEmptyAny(entry["alias"]),
-			"context_window_tokens": parsePositiveIntOr(entry["context_window_tokens"], 0),
-		})
-		existingNames[modelName] = true
-	}
-	return models
 }

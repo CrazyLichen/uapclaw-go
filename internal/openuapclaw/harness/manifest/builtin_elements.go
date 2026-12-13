@@ -41,17 +41,50 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+const (
+	// TaskPlanning 任务规划元素。Python: builtin_elements.py:64
+	TaskPlanning = "core.task_planning"
+	// SkillUse 技能使用元素。Python: builtin_elements.py:65
+	SkillUse = "core.skill_use"
+	// Subagent 子代理元素。Python: builtin_elements.py:66
+	Subagent = "core.subagent"
+	// SysOperation 系统操作元素。Python: builtin_elements.py:67
+	SysOperation = "core.sys_operation"
+	// Security 安全元素。Python: builtin_elements.py:68
+	Security = "core.security"
+	// Heartbeat 心跳元素。Python: builtin_elements.py:69
+	Heartbeat = "core.heartbeat"
+	// Worktree 工作树元素。Python: builtin_elements.py:70
+	Worktree = "core.worktree"
+	// LSP 语言服务器元素。Python: builtin_elements.py:71
+	LSP = "core.lsp"
+	// TokenTracking token 追踪元素。Python: builtin_elements.py:72
+	TokenTracking = "core.token_tracking"
+	// ToolTracking 工具追踪元素。Python: builtin_elements.py:73
+	ToolTracking = "core.tool_tracking"
+	// AskUser 询问用户元素。Python: builtin_elements.py:74
+	AskUser = "core.ask_user"
+	// ConfirmInterrupt 确认中断元素。Python: builtin_elements.py:75
+	ConfirmInterrupt = "core.confirm_interrupt"
+	// WebSearch 网页搜索元素。Python: builtin_elements.py:76
+	WebSearch = "core.web_search"
+	// WebFetch 网页抓取元素。Python: builtin_elements.py:77
+	WebFetch = "core.web_fetch"
+	// WebPaidSearch 付费网页搜索元素。Python: builtin_elements.py:78
+	WebPaidSearch = "core.web_paid_search"
+	// Vision 视觉元素。Python: builtin_elements.py:79
+	Vision = "core.vision"
+	// Audio 音频元素。Python: builtin_elements.py:80
+	Audio = "core.audio"
+	// Observability 可观测元素。Python: builtin_elements.py:81
+	Observability = "core.observability"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // coreElementsRegistered 幂等守卫（对齐 Python ensure_builtin_elements_registered）。
 var coreElementsRegistered bool
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-// init 把内置元素注册钩子挂进 schema（RailSpec/BuiltinToolSpec/SubAgentSpec
-// 的 Build 步骤 1 会调一次；本包可 import schema 而非反向）。
-func init() {
-	hschema.SetBuiltinElementsRegisteredHook(EnsureCoreElementsRegistered)
-}
-
 // EnsureCoreElementsRegistered 幂等注册 core.* 内置元素 provider。
 // Python: ensure_builtin_elements_registered (manifest/builtin_elements.py)。
 func EnsureCoreElementsRegistered() {
@@ -64,7 +97,23 @@ func EnsureCoreElementsRegistered() {
 	coreElementsRegistered = true
 }
 
+// IsVisionModelConfigComplete 视觉模型配置完整性门控（导出：adapter 侧
+// steer 图片能力探测复用，25.6 遗留回填批）。
+// Python: is_vision_model_config_complete (schema/config.py:97-108)：
+// api_key/base_url/model 三者非空。
+func IsVisionModelConfigComplete(cfg *hschema.VisionModelConfig) bool {
+	return cfg != nil &&
+		strings.TrimSpace(cfg.APIKey) != "" &&
+		strings.TrimSpace(cfg.BaseURL) != "" &&
+		strings.TrimSpace(cfg.Model) != ""
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// init 把内置元素注册钩子挂进 schema（RailSpec/BuiltinToolSpec/SubAgentSpec
+// 的 Build 步骤 1 会调一次；本包可 import schema 而非反向）。
+func init() {
+	hschema.SetBuiltinElementsRegisteredHook(EnsureCoreElementsRegistered)
+}
 
 // registerCoreRailProviders 注册 core.* rail provider。
 // Python: builtin_elements.py 的 rail 段（class rails 与 factory rails）。
@@ -243,8 +292,6 @@ func registerCoreSubagentProviders() {
 	})
 }
 
-// ──────────────────────────── 非导出函数（助手） ────────────────────────────
-
 // paramStringOr 读字符串参数（缺省回退）。
 func paramStringOr(params map[string]any, key, fallback string) string {
 	if v, ok := params[key].(string); ok && v != "" {
@@ -284,17 +331,6 @@ func webAgentID(ctx hschema.BuildContextInterface) string {
 		return ctx.GetMemberCardID()
 	}
 	return ""
-}
-
-// IsVisionModelConfigComplete 视觉模型配置完整性门控（导出：adapter 侧
-// steer 图片能力探测复用，25.6 遗留回填批）。
-// Python: is_vision_model_config_complete (schema/config.py:97-108)：
-// api_key/base_url/model 三者非空。
-func IsVisionModelConfigComplete(cfg *hschema.VisionModelConfig) bool {
-	return cfg != nil &&
-		strings.TrimSpace(cfg.APIKey) != "" &&
-		strings.TrimSpace(cfg.BaseURL) != "" &&
-		strings.TrimSpace(cfg.Model) != ""
 }
 
 // visionModelConfigFromParams 从烘焙 kwargs 构造 VisionModelConfig。
@@ -384,47 +420,6 @@ func toolsToAny(tools []tool.Tool) []any {
 	}
 	return out
 }
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// TaskPlanning 任务规划元素。Python: builtin_elements.py:64
-	TaskPlanning = "core.task_planning"
-	// SkillUse 技能使用元素。Python: builtin_elements.py:65
-	SkillUse = "core.skill_use"
-	// Subagent 子代理元素。Python: builtin_elements.py:66
-	Subagent = "core.subagent"
-	// SysOperation 系统操作元素。Python: builtin_elements.py:67
-	SysOperation = "core.sys_operation"
-	// Security 安全元素。Python: builtin_elements.py:68
-	Security = "core.security"
-	// Heartbeat 心跳元素。Python: builtin_elements.py:69
-	Heartbeat = "core.heartbeat"
-	// Worktree 工作树元素。Python: builtin_elements.py:70
-	Worktree = "core.worktree"
-	// LSP 语言服务器元素。Python: builtin_elements.py:71
-	LSP = "core.lsp"
-	// TokenTracking token 追踪元素。Python: builtin_elements.py:72
-	TokenTracking = "core.token_tracking"
-	// ToolTracking 工具追踪元素。Python: builtin_elements.py:73
-	ToolTracking = "core.tool_tracking"
-	// AskUser 询问用户元素。Python: builtin_elements.py:74
-	AskUser = "core.ask_user"
-	// ConfirmInterrupt 确认中断元素。Python: builtin_elements.py:75
-	ConfirmInterrupt = "core.confirm_interrupt"
-	// WebSearch 网页搜索元素。Python: builtin_elements.py:76
-	WebSearch = "core.web_search"
-	// WebFetch 网页抓取元素。Python: builtin_elements.py:77
-	WebFetch = "core.web_fetch"
-	// WebPaidSearch 付费网页搜索元素。Python: builtin_elements.py:78
-	WebPaidSearch = "core.web_paid_search"
-	// Vision 视觉元素。Python: builtin_elements.py:79
-	Vision = "core.vision"
-	// Audio 音频元素。Python: builtin_elements.py:80
-	Audio = "core.audio"
-	// Observability 可观测元素。Python: builtin_elements.py:81
-	Observability = "core.observability"
-)
 
 // parentModelFromExtras 从构建上下文取父模型（与 resolve_spec_parts 写入键同源）。
 // Python: ctx.extras["_parent_model"]。

@@ -9,14 +9,6 @@ import "github.com/uapclaw/uapclaw-go/internal/common/etcd"
 // Go 侧实体在 internal/common/etcd，此处保持同名转发，使 cron 包内引用
 // 路径与上游一致。
 
-// EtcdError etcd 请求失败（别名 → etcd.ErrEtcd）。
-// Python: etcd_client.py:7 EtcdError
-var EtcdError = etcd.ErrEtcd
-
-// EtcdCasError 比较并交换失败（别名 → etcd.ErrEtcdCas）。
-// Python: etcd_client.py:7 EtcdCasError
-var EtcdCasError = etcd.ErrEtcdCas
-
 // EtcdKv etcd 键值记录（别名 → etcd.EtcdKv）。
 // Python: etcd_client.py:8 EtcdKv
 type EtcdKv = etcd.EtcdKv
@@ -29,6 +21,16 @@ type EtcdRangeResult = etcd.EtcdRangeResult
 // Python: etcd_client.py:8 EtcdJsonClient
 type EtcdJsonClient = etcd.EtcdJsonClient
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// EtcdError etcd 请求失败（别名 → etcd.ErrEtcd）。
+// Python: etcd_client.py:7 EtcdError
+var EtcdError = etcd.ErrEtcd
+
+// EtcdCasError 比较并交换失败（别名 → etcd.ErrEtcdCas）。
+// Python: etcd_client.py:7 EtcdCasError
+var EtcdCasError = etcd.ErrEtcdCas
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // PrefixRangeEnd 前缀扫描的 range_end（转发 → etcd.PrefixRangeEnd）。
 // Python: etcd_client.py:10 prefix_range_end
 func PrefixRangeEnd(prefix []byte) []byte {

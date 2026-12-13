@@ -22,6 +22,10 @@ const anthropicVersion = "2023-06-01"
 // messagesPath Messages API 路径（相对归一后 base_url）。
 const messagesPath = "/v1/messages"
 
+// defaultMaxTokensConst 未识别模型的默认输出上限。Python: anthropic_model_client.py:113
+const defaultMaxTokensConst = 32768
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // midConversationSystemModelFamilies 接受 messages 内 system role 的模型族
 // （GA 且无 beta header；其余模型 400 "role 'system' is not supported"，
 // 条目折叠进顶层 system）。
@@ -51,9 +55,6 @@ var lowOutputTokenCaps = []struct {
 	{"claude-3-opus", 4096}, {"claude-3-sonnet", 4096}, {"claude-3-haiku", 4096},
 }
 
-// defaultMaxTokensConst 未识别模型的默认输出上限。Python: anthropic_model_client.py:113
-const defaultMaxTokensConst = 32768
-
 // modelForbidsCustomSamplingRe 禁采样模型判定正则（claude- 前缀 + 五代家族）。
 // Python: anthropic_model_client.py:246-256 _model_forbids_custom_sampling
 var (
@@ -62,7 +63,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // DefaultMaxTokens 调用方未设 max_tokens 时的默认值：识别的低上限家族守住
 // 官方输出上限；其余（含未识别 id）保持高默认。
 // Python: anthropic_model_client.py:119-131 default_max_tokens
@@ -288,7 +288,6 @@ func ConvertToolSchemas(tools []map[string]any) []map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // errAnthropicImageInput 构造图片输入错误。
 func errAnthropicImageInput() error {
 	return fmt.Errorf("Anthropic image input requires a non-empty image URL.")

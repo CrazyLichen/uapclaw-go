@@ -42,8 +42,15 @@ type SqlTeamDatabase struct {
 	mu sync.Mutex
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// logWriter 把 GORM logger 输出桥接到项目 logger（stderr），避免 stdout 协议流污染。
+type logWriter struct{}
 
+// Printf 实现 gormlogger.Writer 接口：经项目 logger Warn 输出（stderr）。
+func (logWriter) Printf(format string, args ...interface{}) {
+	logger.Warn(logger.ComponentCommon).Msgf(format, args...)
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// logComponent 日志组件
 	logComponent = logger.ComponentCommon
@@ -117,7 +124,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	_ TeamDatabase = (*SqlTeamDatabase)(nil) // SqlTeamDatabase 必须满足 TeamDatabase 接口
 
@@ -152,7 +158,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSqlTeamDatabase 创建 SQL 数据库实例（未初始化，需调用 Initialize）。
 func NewSqlTeamDatabase(config DatabaseConfig) *SqlTeamDatabase {
 	return &SqlTeamDatabase{config: config}
@@ -453,6 +458,7 @@ func (s *SqlTeamDatabase) newGormDB(_ context.Context) (*gorm.DB, error) {
 	return db, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // ensureTeamMemberRoleColumn 检查并补充 team_member 表的 role 列。
 // Python: _ensure_team_member_role_column(sync_conn)
 // SQLModel.metadata.create_all 只创建不存在的表，不会 ALTER 已有表。
@@ -643,12 +649,4 @@ func containsString(slice []string, val string) bool {
 		}
 	}
 	return false
-}
-
-// logWriter 把 GORM logger 输出桥接到项目 logger（stderr），避免 stdout 协议流污染。
-type logWriter struct{}
-
-// Printf 实现 gormlogger.Writer 接口：经项目 logger Warn 输出（stderr）。
-func (logWriter) Printf(format string, args ...interface{}) {
-	logger.Warn(logger.ComponentCommon).Msgf(format, args...)
 }

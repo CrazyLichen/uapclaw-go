@@ -59,20 +59,6 @@ func (f *DiffFile) ChangeCount() int {
 	return sumBy(f.Hunks, func(h *DiffHunk) int { return h.ChangeCount() })
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-// priorityRe 高优词匹配。
-// Python: diff_compressor.py:48 (_PRIORITY_RE)
-var priorityRe = regexp.MustCompile(`(?i)\b(error|exception|fail|failed|failure|fatal|critical|crash|panic|` +
-	`important|note|todo|fixme|hack|xxx|bug|fix|` +
-	`security|auth|password|secret|token)\b`)
-
-// ccrRatioThreshold should_offload_original 阈值。
-// Python: diff_compressor.py:52 (_CCR_RATIO_THRESHOLD)
-const ccrRatioThreshold = 0.8
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DiffCompressor diff 压缩器（文件/hunk/行三层截断）。
 // Python: diff_compressor.py:56 (DiffCompressor)
 type DiffCompressor struct{}
@@ -167,8 +153,19 @@ func (DiffCompressor) Compress(content string, ctx *RuleContext) RuleCompression
 	return RuleCompressionResult{Content: content, ContentType: ContentTypeGitDiff, Modified: false, Lossy: false, Details: details}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// ccrRatioThreshold should_offload_original 阈值。
+// Python: diff_compressor.py:52 (_CCR_RATIO_THRESHOLD)
+const ccrRatioThreshold = 0.8
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// priorityRe 高优词匹配。
+// Python: diff_compressor.py:48 (_PRIORITY_RE)
+var priorityRe = regexp.MustCompile(`(?i)\b(error|exception|fail|failed|failure|fatal|critical|crash|panic|` +
+	`important|note|todo|fixme|hack|xxx|bug|fix|` +
+	`security|auth|password|secret|token)\b`)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // selectDiffFiles 文件数超限按变更量截断。
 // Python: diff_compressor.py:115 (_select_files)
 func selectDiffFiles(files []*DiffFile, ctx *RuleContext) []*DiffFile {

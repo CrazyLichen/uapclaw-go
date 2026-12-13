@@ -16,6 +16,13 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// previewableExts 前端可预览的扩展名集合。
+// Python: _CATALOG_PREVIEWABLE_EXTS (:4266 前常量段)。
+var previewableExts = map[string]bool{
+	".md": true, ".mdx": true, ".json": true, ".py": true, ".pdf": true,
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // localizedWire LocalizedText → wire 形态（字符串或 map），供 _i18n 消费。
 // Python: template_card 的 display_name/display_description 原样值。
 func localizedWire(t hresources.LocalizedText) any {
@@ -203,12 +210,6 @@ func sortFilesFirst(entries []os.DirEntry) {
 		}
 		return entries[i].Name() < entries[j].Name()
 	})
-}
-
-// previewableExts 前端可预览的扩展名集合。
-// Python: _CATALOG_PREVIEWABLE_EXTS (:4266 前常量段)。
-var previewableExts = map[string]bool{
-	".md": true, ".mdx": true, ".json": true, ".py": true, ".pdf": true,
 }
 
 // isPreviewableFile 包相对路径是否可预览。Python: _is_previewable_file (:179-188)。

@@ -97,6 +97,7 @@ type BuildContext struct {
 	Moa any
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // BuildContextFactory 从可序列化种子重建活上下文的工厂。
 //
 // 跨序列化边界（子进程 spawn / 分布式远端 / 冷恢复）时 BuildContext 不可
@@ -106,7 +107,6 @@ type BuildContext struct {
 type BuildContextFactory func(seed map[string]any) (BuildContextInterface, error)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// ParentSysOperationExtrasKey 父 agent 解析出的 SysOperation 在 extras 里的键。
 	//
@@ -120,7 +120,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// buildContextFactoryMu 保护 buildContextFactory。
 	// 注册发生在平台初始化（低频），读取发生在成员重建（相对高频）。
@@ -129,8 +128,10 @@ var (
 	buildContextFactory BuildContextFactory
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// _ 编译期断言：*BuildContext 必须满足接口。
+var _ BuildContextInterface = (*BuildContext)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // StringPtr 返回字符串指针（供 BuildContextOverrides 表达"显式指定"）。
 func StringPtr(s string) *string { return &s }
 
@@ -276,6 +277,3 @@ func (c *BuildContext) GetExtras() map[string]any {
 // GetMoa 返回调用策略。
 // Python: BuildContext.moa
 func (c *BuildContext) GetMoa() any { return c.Moa }
-
-// _ 编译期断言：*BuildContext 必须满足接口。
-var _ BuildContextInterface = (*BuildContext)(nil)

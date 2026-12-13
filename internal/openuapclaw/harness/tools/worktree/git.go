@@ -35,10 +35,7 @@ type GitResult struct {
 	Stderr string
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 // gitCommandTimeout Git 命令默认超时时间。
 const gitCommandTimeout = 30 * time.Second
 
@@ -53,8 +50,56 @@ func (e *GitError) Error() string {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// FindCanonicalGitRoot 返回规范 git 仓库根；无仓库返回空串。
+// Python: git.py find_canonical_git_root(cwd) (:228)
+func FindCanonicalGitRoot(ctx context.Context, cwd string) (string, error) {
+	return findCanonicalGitRoot(ctx, cwd)
+}
 
+// RevParse 解析 ref/SHA 到提交 SHA；失败返回空串。
+// Python: git.py rev_parse(ref, cwd) (:161)
+func RevParse(ctx context.Context, ref, cwd string) (string, error) {
+	return revParse(ctx, ref, cwd)
+}
+
+// IsRefAncestor 判断祖先关系；nil 表示无法验证。
+// Python: git.py is_ref_ancestor(ancestor_ref, descendant_ref, cwd) (:445)
+func IsRefAncestor(ctx context.Context, ancestorRef, descendantRef, cwd string) *bool {
+	return isRefAncestor(ctx, ancestorRef, descendantRef, cwd)
+}
+
+// MergeBase 返回两 ref 的公共祖先 SHA；无法判定返回空串。
+// Python: git.py merge_base(first_ref, second_ref, cwd) (:473)
+func MergeBase(ctx context.Context, firstRef, secondRef, cwd string) string {
+	return mergeBase(ctx, firstRef, secondRef, cwd)
+}
+
+// StatusPorcelain 返回 git status --porcelain 行列表。
+// Python: git.py status_porcelain(cwd) (:404)
+func StatusPorcelain(ctx context.Context, cwd string) ([]string, error) {
+	return statusPorcelain(ctx, cwd)
+}
+
+// GetDefaultBranch 返回仓库默认分支名（main/master/develop 探测）。
+// Python: git.py get_default_branch(cwd) (:127)
+func GetDefaultBranch(ctx context.Context, cwd string) string {
+	return getDefaultBranch(ctx, cwd)
+}
+
+// FetchRef 从 origin 拉取指定分支；成功返回 true。
+// Python: git.py fetch_ref(repo_root, ref) (:339)
+func FetchRef(ctx context.Context, repoRoot, ref string) bool {
+	return fetchRef(ctx, repoRoot, ref)
+}
+
+// RunGit 执行 git 命令并返回结构化结果。
+// Python: git.py _run_git(args, cwd=..., check=...) 的非 check 面（check 语义由
+// 调用方判定 GitResult.OK()，Python worktree_remote.py:222-226 同款）。
+func RunGit(ctx context.Context, args []string, cwd string) GitResult {
+	return runGit(ctx, args, cwd)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // findGitRoot 查找 git 仓库根目录。
 // Python: find_git_root(cwd)
 func findGitRoot(ctx context.Context, cwd string) (string, error) {
@@ -384,8 +429,6 @@ func resolveGitDir(ctx context.Context, cwd string) (string, error) {
 	return filepath.Clean(gitDir), nil
 }
 
-// ──────────────────────────── gitdir/commondir 解析 ────────────────────────────
-
 // resolveGitDirFile 解析 .git 文件里的 gitdir 内容，并校验它确实是 git 工作树目录。
 //
 // gitdir 可以是相对路径（旧版 git 或手工创建）也可以是绝对路径——实测
@@ -513,57 +556,4 @@ func mergeBase(ctx context.Context, firstRef, secondRef, cwd string) string {
 		return r.Stdout
 	}
 	return ""
-}
-
-// ──────────────────────────── 导出函数（跨包消费面） ────────────────────────────
-// Python git.py 的函数均为模块级导出；Go 侧这些小写符号需要被 agent_teams/worktree
-// 等包消费，以下导出包装为可见性转换（非新增逻辑，规则 9 对齐 Python 导出面）。
-
-// FindCanonicalGitRoot 返回规范 git 仓库根；无仓库返回空串。
-// Python: git.py find_canonical_git_root(cwd) (:228)
-func FindCanonicalGitRoot(ctx context.Context, cwd string) (string, error) {
-	return findCanonicalGitRoot(ctx, cwd)
-}
-
-// RevParse 解析 ref/SHA 到提交 SHA；失败返回空串。
-// Python: git.py rev_parse(ref, cwd) (:161)
-func RevParse(ctx context.Context, ref, cwd string) (string, error) {
-	return revParse(ctx, ref, cwd)
-}
-
-// IsRefAncestor 判断祖先关系；nil 表示无法验证。
-// Python: git.py is_ref_ancestor(ancestor_ref, descendant_ref, cwd) (:445)
-func IsRefAncestor(ctx context.Context, ancestorRef, descendantRef, cwd string) *bool {
-	return isRefAncestor(ctx, ancestorRef, descendantRef, cwd)
-}
-
-// MergeBase 返回两 ref 的公共祖先 SHA；无法判定返回空串。
-// Python: git.py merge_base(first_ref, second_ref, cwd) (:473)
-func MergeBase(ctx context.Context, firstRef, secondRef, cwd string) string {
-	return mergeBase(ctx, firstRef, secondRef, cwd)
-}
-
-// StatusPorcelain 返回 git status --porcelain 行列表。
-// Python: git.py status_porcelain(cwd) (:404)
-func StatusPorcelain(ctx context.Context, cwd string) ([]string, error) {
-	return statusPorcelain(ctx, cwd)
-}
-
-// GetDefaultBranch 返回仓库默认分支名（main/master/develop 探测）。
-// Python: git.py get_default_branch(cwd) (:127)
-func GetDefaultBranch(ctx context.Context, cwd string) string {
-	return getDefaultBranch(ctx, cwd)
-}
-
-// FetchRef 从 origin 拉取指定分支；成功返回 true。
-// Python: git.py fetch_ref(repo_root, ref) (:339)
-func FetchRef(ctx context.Context, repoRoot, ref string) bool {
-	return fetchRef(ctx, repoRoot, ref)
-}
-
-// RunGit 执行 git 命令并返回结构化结果。
-// Python: git.py _run_git(args, cwd=..., check=...) 的非 check 面（check 语义由
-// 调用方判定 GitResult.OK()，Python worktree_remote.py:222-226 同款）。
-func RunGit(ctx context.Context, args []string, cwd string) GitResult {
-	return runGit(ctx, args, cwd)
 }

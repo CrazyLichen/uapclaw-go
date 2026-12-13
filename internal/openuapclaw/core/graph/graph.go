@@ -59,8 +59,31 @@ type PregelGraph struct {
 	sessionRef session.InnerSession
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// addNodeConfig AddNode 变参 option 的承载结构（Python add_node keyword-only 形参集）
+type addNodeConfig struct {
+	// waitForAll 对应 Python wait_for_all，默认 False
+	waitForAll bool
+}
 
+// CompiledGraph 编译产物，ExecutableGraph 的图实现。
+// Python: graph.py:310-400 CompiledGraph(ExecutableGraph)。
+// I=any 对齐 Python Input TypeVar 无类型（executable.py:9）——信封 INPUTS_KEY
+// 取出值可为 *InteractiveInput（2026-11-16 用户拍板，D-5 改写：判定回到
+// Invoke_ 方法体内局部判定，Python graph.py:327 isinstance 同位同形态，
+// 替代原实例字段 c.interactive 的竞态/残留落法）。
+// Executable 部分由内嵌 BaseExecutable 承载（fake 先例 executable_graph_test.go:17）。
+type CompiledGraph struct {
+	BaseExecutable[any, map[string]any]
+	preg         *pregel.Pregel
+	checkpointer interfaces.Checkpointer
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// AddNodeOption AddNode 的变参选项（偏差 D-2：Python keyword-only 默认参数 →
+// Go 变参 option，零 option ≡ 默认 False）
+type AddNodeOption func(*addNodeConfig)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewPregelGraph 创建构图器。Python: graph.py:59-67 __init__
 func NewPregelGraph() *PregelGraph {
 	return &PregelGraph{
@@ -96,18 +119,6 @@ func (g *PregelGraph) EndNode(nodeID string) Graph {
 	g.addEdgeSource([]string{nodeID}, pregel.End, true)
 	return g
 }
-
-// ──────────────────────────── 常量（AddNode option）────────────────────────────
-
-// addNodeConfig AddNode 变参 option 的承载结构（Python add_node keyword-only 形参集）
-type addNodeConfig struct {
-	// waitForAll 对应 Python wait_for_all，默认 False
-	waitForAll bool
-}
-
-// AddNodeOption AddNode 的变参选项（偏差 D-2：Python keyword-only 默认参数 →
-// Go 变参 option，零 option ≡ 默认 False）
-type AddNodeOption func(*addNodeConfig)
 
 // WithWaitForAll 置 wait_for_all=true：该节点前驱在编译期汇聚成屏障
 // （Python add_node(..., wait_for_all=True)，graph.py:96-97）
@@ -231,6 +242,156 @@ func (g *PregelGraph) addEdgeSource(sourceNodeIDs []string, targetNodeID string,
 	g.edges = append(g.edges, edge{source: sourceNodeIDs, target: targetNodeID, listForm: listForm})
 }
 
+// NewCompiledGraph 构造。Python: graph.py:311-313 __init__
+func NewCompiledGraph(p *pregel.Pregel, cp interfaces.Checkpointer) *CompiledGraph {
+	return &CompiledGraph{preg: p, checkpointer: cp}
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// Invoke 拆信封默认体（Python invoke 继承 base.py:13-14）
+func (c *CompiledGraph) Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (map[string]any, error) {
+	return DefaultGraphInvoke[any, map[string]any](c, ctx, inputs, sess)
+}
+
+// Stream pass 占位（Python graph.py:396-397）
+func (c *CompiledGraph) Stream(ctx context.Context, inputs map[string]any, sess session.InnerSession) (<-chan StreamChunk[any], error) {
+	return DefaultGraphStream[any, map[string]any](c, ctx, inputs, sess)
+}
+
+// Collect pass 占位（Python 未覆写 collect，继承 base.py:19-20）
+func (c *CompiledGraph) Collect(ctx context.Context, inputs <-chan any, sess session.InnerSession) (map[string]any, error) {
+	return DefaultGraphCollect[any, map[string]any](c, ctx, inputs, sess)
+}
+
+// Transform pass 占位（Python 未覆写 transform，继承 base.py:22-23）
+func (c *CompiledGraph) Transform(ctx context.Context, inputs <-chan any, sess session.InnerSession) (<-chan StreamChunk[any], error) {
+	return DefaultGraphTransform[any, map[string]any](c, ctx, inputs, sess)
+}
+
+// Interrupt pass 占位（Python graph.py:399-400 interrupt 直接 return）
+func (c *CompiledGraph) Interrupt(ctx context.Context, message map[string]any) error {
+	return DefaultGraphInterrupt[any, map[string]any](c, ctx, message)
+}
+
+// Invoke_ 图执行生命周期（Python _invoke，graph.py:315-394，步骤编号保留）。
+// ctx 经契约传入（偏差 D-6：Python asyncio 协程取消 → Go ctx 取消）；
+// config 收窄 *PregelConfig（偏差 D-8），nil → isMain 默认配置。
+func (c *CompiledGraph) Invoke_(ctx context.Context, inputs any, sess session.InnerSession, config *pregel.PregelConfig) (map[string]any, error) {
+	isMain := false
+	sessionID := sess.SessionID()
+	workflowID := ""
+	if wp, ok := sess.(interfaces.WorkflowIDProvider); ok { // Python session.workflow_id() hasattr 模式
+		workflowID = wp.WorkflowID()
+	}
+
+	// config 为 nil → isMain + 默认配置（graph.py:320-322；D-8 收窄后无 switch 断言）
+	pc := config
+	if pc == nil {
+		isMain = true
+		pc = &pregel.PregelConfig{SessionID: sessionID, Ns: workflowID, RecursionLimit: pregel.MaxRecursiveLimit}
+	}
+
+	// 非 InteractiveInput 判定（graph.py:327）——局部判定，无实例状态
+	_, isInteractive := inputs.(*interaction.InteractiveInput)
+
+	// 正常路径（graph.py:324-348）
+	if isMain {
+		if err := c.checkpointer.PreWorkflowExecute(ctx, sess, inputs); err != nil {
+			return nil, err
+		}
+	}
+	// 非 InteractiveInput → commit_user_inputs（graph.py:327-328）
+	// inputs 经 I=any 承载；Python 侧非交互输入即 dict，map 断言失败时传 nil
+	// （对齐 Python .get 宽容取值语义，非 dict 输入由 state 层零值承接）
+	if !isInteractive {
+		if wcs, ok := sess.State().(*state.WorkflowCommitState); ok {
+			var m map[string]any
+			if inputs != nil {
+				m, _ = inputs.(map[string]any)
+			}
+			wcs.CommitUserInputs(m)
+		}
+	}
+
+	inner := pregel.CreateInnerConfig(*pc)
+	result, exception, canceled := func() (map[string]any, error, bool) {
+		r, err := c.preg.Run(ctx, &inner)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				// graph.py:335-341：取消先记日志再 raise——raise 跳过下方正常 post
+				logger.Warn(logComponent).
+					Str("event_type", "GRAPH_END").
+					Str("session_id", sessionID).
+					Str("workflow_id", workflowID).
+					Bool("cancelled", true).
+					Msg("Pregel execution cancelled")
+				return nil, err, true
+			}
+			return nil, err, false
+		}
+		return r, nil, false
+	}()
+
+	// 取消路径（graph.py:349-394）：外层 except CancelledError——正常 post 被跳过，
+	// 仅 isMain 走取消分流，最后 re-raise 原始取消链
+	if canceled {
+		if isMain {
+			c.handleCancellation(ctx, sess, sessionID, workflowID)
+		}
+		return nil, exception
+	}
+
+	if isMain {
+		if err := c.checkpointer.PostWorkflowExecute(ctx, sess, result, exception); err != nil {
+			return nil, err
+		}
+	} else if exception != nil {
+		return nil, exception // graph.py:347-348
+	}
+	return result, nil
+}
+
+// handleCancellation 取消分流三分支（graph.py:349-394，HITL 快照语义逐条复刻）：
+// ①查询失败按不可续跑——不落盘不清除，仅 warning（graph.py:367-376）；
+// ②快照可续跑——带非 nil 异常走保存分支保留现场，保存分支的取消吞掉、
+//
+//	其他失败不顶替原始取消链（graph.py:377-393）；
+//
+// ③快照为 nil（全新执行中途取消）——不落盘，保留可重跑语义（graph.py:358-364）。
+func (c *CompiledGraph) handleCancellation(ctx context.Context, sess session.InnerSession, sessionID, workflowID string) {
+	graphState, err := c.checkpointer.GraphStore().Get(ctx, sessionID, workflowID)
+	if err != nil {
+		// 分支①
+		logger.Warn(logComponent).
+			Str("event_type", "GRAPH_END").
+			Str("session_id", sessionID).
+			Str("workflow_id", workflowID).
+			Err(err).
+			Msg("Failed to inspect graph checkpoint on workflow cancellation")
+		return
+	}
+	if graphState != nil && graphState.IsResumable() {
+		// 分支②：canceled 异常对齐 asyncio.CancelledError("workflow execution cancelled")
+		saveErr := c.checkpointer.PostWorkflowExecute(ctx, sess, map[string]any{}, context.Canceled)
+		if errors.Is(saveErr, context.Canceled) {
+			return // 保存分支 re-raise 的取消吞掉，保原始取消链（graph.py:382-385）
+		}
+		if saveErr != nil {
+			// 保存失败不顶替原始取消链（graph.py:386-393）
+			logger.Error(logComponent).
+				Str("event_type", "GRAPH_END").
+				Str("session_id", sessionID).
+				Str("workflow_id", workflowID).
+				Err(saveErr).
+				Msg("Failed to preserve checkpoint on workflow cancellation")
+			return
+		}
+	}
+	// 分支③：graphState == nil 或不可续跑 → 不落盘，保留可重跑语义
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // getCallableName 反射取名，对应 Python graph.py:403-409 _get_callable_name 三级回退。
 // 唯一消费点是 branches[src] 的 map key（同名覆盖/异名并存）。
 // 偏差 D-3（spec §7）：Python 匿名 lambda 恒名 "<lambda>" 会互相覆盖；
@@ -533,168 +694,4 @@ func vertexNodeFunc(v *Vertex) pregel.NodeFunc {
 		_, err := v.Call(ctx, in.State, in.Config)
 		return err
 	}
-}
-
-// ──────────────────────────── 结构体（CompiledGraph）────────────────────────
-
-// CompiledGraph 编译产物，ExecutableGraph 的图实现。
-// Python: graph.py:310-400 CompiledGraph(ExecutableGraph)。
-// I=any 对齐 Python Input TypeVar 无类型（executable.py:9）——信封 INPUTS_KEY
-// 取出值可为 *InteractiveInput（2026-11-16 用户拍板，D-5 改写：判定回到
-// Invoke_ 方法体内局部判定，Python graph.py:327 isinstance 同位同形态，
-// 替代原实例字段 c.interactive 的竞态/残留落法）。
-// Executable 部分由内嵌 BaseExecutable 承载（fake 先例 executable_graph_test.go:17）。
-type CompiledGraph struct {
-	BaseExecutable[any, map[string]any]
-	preg         *pregel.Pregel
-	checkpointer interfaces.Checkpointer
-}
-
-// NewCompiledGraph 构造。Python: graph.py:311-313 __init__
-func NewCompiledGraph(p *pregel.Pregel, cp interfaces.Checkpointer) *CompiledGraph {
-	return &CompiledGraph{preg: p, checkpointer: cp}
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// Invoke 拆信封默认体（Python invoke 继承 base.py:13-14）
-func (c *CompiledGraph) Invoke(ctx context.Context, inputs map[string]any, sess session.InnerSession) (map[string]any, error) {
-	return DefaultGraphInvoke[any, map[string]any](c, ctx, inputs, sess)
-}
-
-// Stream pass 占位（Python graph.py:396-397）
-func (c *CompiledGraph) Stream(ctx context.Context, inputs map[string]any, sess session.InnerSession) (<-chan StreamChunk[any], error) {
-	return DefaultGraphStream[any, map[string]any](c, ctx, inputs, sess)
-}
-
-// Collect pass 占位（Python 未覆写 collect，继承 base.py:19-20）
-func (c *CompiledGraph) Collect(ctx context.Context, inputs <-chan any, sess session.InnerSession) (map[string]any, error) {
-	return DefaultGraphCollect[any, map[string]any](c, ctx, inputs, sess)
-}
-
-// Transform pass 占位（Python 未覆写 transform，继承 base.py:22-23）
-func (c *CompiledGraph) Transform(ctx context.Context, inputs <-chan any, sess session.InnerSession) (<-chan StreamChunk[any], error) {
-	return DefaultGraphTransform[any, map[string]any](c, ctx, inputs, sess)
-}
-
-// Interrupt pass 占位（Python graph.py:399-400 interrupt 直接 return）
-func (c *CompiledGraph) Interrupt(ctx context.Context, message map[string]any) error {
-	return DefaultGraphInterrupt[any, map[string]any](c, ctx, message)
-}
-
-// Invoke_ 图执行生命周期（Python _invoke，graph.py:315-394，步骤编号保留）。
-// ctx 经契约传入（偏差 D-6：Python asyncio 协程取消 → Go ctx 取消）；
-// config 收窄 *PregelConfig（偏差 D-8），nil → isMain 默认配置。
-func (c *CompiledGraph) Invoke_(ctx context.Context, inputs any, sess session.InnerSession, config *pregel.PregelConfig) (map[string]any, error) {
-	isMain := false
-	sessionID := sess.SessionID()
-	workflowID := ""
-	if wp, ok := sess.(interfaces.WorkflowIDProvider); ok { // Python session.workflow_id() hasattr 模式
-		workflowID = wp.WorkflowID()
-	}
-
-	// config 为 nil → isMain + 默认配置（graph.py:320-322；D-8 收窄后无 switch 断言）
-	pc := config
-	if pc == nil {
-		isMain = true
-		pc = &pregel.PregelConfig{SessionID: sessionID, Ns: workflowID, RecursionLimit: pregel.MaxRecursiveLimit}
-	}
-
-	// 非 InteractiveInput 判定（graph.py:327）——局部判定，无实例状态
-	_, isInteractive := inputs.(*interaction.InteractiveInput)
-
-	// 正常路径（graph.py:324-348）
-	if isMain {
-		if err := c.checkpointer.PreWorkflowExecute(ctx, sess, inputs); err != nil {
-			return nil, err
-		}
-	}
-	// 非 InteractiveInput → commit_user_inputs（graph.py:327-328）
-	// inputs 经 I=any 承载；Python 侧非交互输入即 dict，map 断言失败时传 nil
-	// （对齐 Python .get 宽容取值语义，非 dict 输入由 state 层零值承接）
-	if !isInteractive {
-		if wcs, ok := sess.State().(*state.WorkflowCommitState); ok {
-			var m map[string]any
-			if inputs != nil {
-				m, _ = inputs.(map[string]any)
-			}
-			wcs.CommitUserInputs(m)
-		}
-	}
-
-	inner := pregel.CreateInnerConfig(*pc)
-	result, exception, canceled := func() (map[string]any, error, bool) {
-		r, err := c.preg.Run(ctx, &inner)
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				// graph.py:335-341：取消先记日志再 raise——raise 跳过下方正常 post
-				logger.Warn(logComponent).
-					Str("event_type", "GRAPH_END").
-					Str("session_id", sessionID).
-					Str("workflow_id", workflowID).
-					Bool("cancelled", true).
-					Msg("Pregel execution cancelled")
-				return nil, err, true
-			}
-			return nil, err, false
-		}
-		return r, nil, false
-	}()
-
-	// 取消路径（graph.py:349-394）：外层 except CancelledError——正常 post 被跳过，
-	// 仅 isMain 走取消分流，最后 re-raise 原始取消链
-	if canceled {
-		if isMain {
-			c.handleCancellation(ctx, sess, sessionID, workflowID)
-		}
-		return nil, exception
-	}
-
-	if isMain {
-		if err := c.checkpointer.PostWorkflowExecute(ctx, sess, result, exception); err != nil {
-			return nil, err
-		}
-	} else if exception != nil {
-		return nil, exception // graph.py:347-348
-	}
-	return result, nil
-}
-
-// handleCancellation 取消分流三分支（graph.py:349-394，HITL 快照语义逐条复刻）：
-// ①查询失败按不可续跑——不落盘不清除，仅 warning（graph.py:367-376）；
-// ②快照可续跑——带非 nil 异常走保存分支保留现场，保存分支的取消吞掉、
-//
-//	其他失败不顶替原始取消链（graph.py:377-393）；
-//
-// ③快照为 nil（全新执行中途取消）——不落盘，保留可重跑语义（graph.py:358-364）。
-func (c *CompiledGraph) handleCancellation(ctx context.Context, sess session.InnerSession, sessionID, workflowID string) {
-	graphState, err := c.checkpointer.GraphStore().Get(ctx, sessionID, workflowID)
-	if err != nil {
-		// 分支①
-		logger.Warn(logComponent).
-			Str("event_type", "GRAPH_END").
-			Str("session_id", sessionID).
-			Str("workflow_id", workflowID).
-			Err(err).
-			Msg("Failed to inspect graph checkpoint on workflow cancellation")
-		return
-	}
-	if graphState != nil && graphState.IsResumable() {
-		// 分支②：canceled 异常对齐 asyncio.CancelledError("workflow execution cancelled")
-		saveErr := c.checkpointer.PostWorkflowExecute(ctx, sess, map[string]any{}, context.Canceled)
-		if errors.Is(saveErr, context.Canceled) {
-			return // 保存分支 re-raise 的取消吞掉，保原始取消链（graph.py:382-385）
-		}
-		if saveErr != nil {
-			// 保存失败不顶替原始取消链（graph.py:386-393）
-			logger.Error(logComponent).
-				Str("event_type", "GRAPH_END").
-				Str("session_id", sessionID).
-				Str("workflow_id", workflowID).
-				Err(saveErr).
-				Msg("Failed to preserve checkpoint on workflow cancellation")
-			return
-		}
-	}
-	// 分支③：graphState == nil 或不可续跑 → 不落盘，保留可重跑语义
 }

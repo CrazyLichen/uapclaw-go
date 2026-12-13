@@ -17,6 +17,137 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ArkBackgroundConfig 一次后台调用；解码参数保持本模型给定的取值。
+// 对齐 Python topic_model.py:30-115 @dataclass ArkBackgroundConfig。
+type ArkBackgroundConfig struct {
+	// APIKey 访问凭据（repr 屏蔽，对齐 api_key: field(repr=False)）
+	APIKey string `json:"-"`
+	// Model 模型名
+	Model string `json:"model"`
+	// BaseURL 端点
+	BaseURL string `json:"base_url"`
+	// Temperature 采样温度（0 与 0.0 在缓存身份中同义，对齐 __post_init__）
+	Temperature float64 `json:"temperature"`
+	// TopP 核采样
+	TopP float64 `json:"top_p"`
+	// ContextWindowTokens 上下文窗口 token 数（None 用 0 表示）
+	ContextWindowTokens int `json:"context_window_tokens"`
+	// ExpectedModel 期望模型（小票校验用）
+	ExpectedModel string `json:"expected_model"`
+}
+
+// EffectiveTemperature 生效温度（对齐 :47-49 属性）
+func (c *ArkBackgroundConfig) EffectiveTemperature() float64 { return c.Temperature }
+
+// EffectiveTopP 生效核采样（对齐 :51-53 属性）
+func (c *ArkBackgroundConfig) EffectiveTopP() float64 { return c.TopP }
+
+// ProviderFailure 可归因的 provider 失败（对齐 Python 异常对象上的 code/status_code）。
+type ProviderFailure interface {
+	error
+	// StatusCode HTTP 状态码（对齐 exc.status_code）
+	StatusCode() int
+	// Code 厂商错误码（对齐 exc.code）
+	Code() string
+	// Param response_format 校验失败时的参数名（对齐 exc.param）
+	Param() string
+}
+
+// ProviderFailureError 测试与 HTTP 层共用的 ProviderFailure 实现。
+type ProviderFailureError struct {
+	Msg        string
+	CodeStr    string
+	HTTPStatus int
+	ParamName  string
+}
+
+func (e *ProviderFailureError) Error() string   { return e.Msg }
+func (e *ProviderFailureError) Code() string    { return e.CodeStr }
+func (e *ProviderFailureError) StatusCode() int { return e.HTTPStatus }
+func (e *ProviderFailureError) Param() string   { return e.ParamName }
+
+// ChatClient OpenAI 兼容 chat completions 客户端（对齐 _default_client_factory 返回的
+// AsyncOpenAI 的被使用面：chat.completions.create / close）。
+type ChatClient interface {
+	// CreateChatCompletion 对齐 client.chat.completions.create(**request)
+	CreateChatCompletion(ctx context.Context, request map[string]any) (map[string]any, error)
+	// Close 对齐 client.close()
+	Close() error
+}
+
+// TopicStageInvoker 阶段调用器消费面（TopicPipeline/TopicPreparePipeline
+// 共用；*ArkStageInvoker 与 *v6ArkStageInvoker 均满足）。
+type TopicStageInvoker interface {
+	// Invoke 套系统提示词后调用阶段模型
+	Invoke(ctx context.Context, stage, systemPrompt, payload string) (any, error)
+	// RecordValidation 透传校验记录
+	RecordValidation(response any, outcome string)
+	// InvocationReceipts 调用小票
+	InvocationReceipts() []map[string]any
+	// AppendInvocationReceipt 追加一条调用小票（对齐 Python 对
+	// invocation_receipts 列表的就地 append）
+	AppendInvocationReceipt(receipt map[string]any)
+}
+
+type ArkStageInvoker struct {
+	// client 聊天客户端
+	client ChatClient
+	// config 模型与解码配置
+	config *ArkBackgroundConfig
+	// invocationReceipts 调用小票（对齐 invocation_receipts 列表）
+	invocationReceipts []map[string]any
+	// validationReceipts 未消费回执（对齐 validation_receipts，键为结果身份）
+	validationReceipts map[uintptr]pendingValidation
+	// receiptSink 小票落库口（对齐 receipt_sink）
+	receiptSink func(map[string]any)
+	// responseSchemaForStage 各阶段响应 schema（对齐 response_schema_for_stage）
+	responseSchemaForStage func(stage, payload string) map[string]any
+	// requireResponseMetadata 要求响应元数据契约（对齐同名参数）
+	requireResponseMetadata bool
+	// maxTokensForStage 各阶段 max_tokens（对齐 max_tokens_for_stage）
+	maxTokensForStage func(stage string) int
+	// promptVersionForStage 各阶段提示词版本（对齐 prompt_version_for_stage）
+	promptVersionForStage func(stage string) string
+	// invocationLineageForStage 各阶段调用血缘（对齐 invocation_lineage_for_stage）
+	invocationLineageForStage func(stage, payload string, result any) map[string]any
+	// returnResponseMetadata 返回体带响应元数据（对齐同名参数）
+	returnResponseMetadata bool
+	// now 时钟（测试注入，等价 time.perf_counter）
+	now func() float64
+}
+
+// pendingValidation 一条未消费校验回执（对齐 validation_receipts 的 tuple 值）。
+type pendingValidation struct {
+	result   any
+	envelope map[string]any
+}
+
+// providerInvocationContextKey ctx 键（对齐 ContextVar "topic_starter_provider_invocation_context"）。
+type providerInvocationContextKey struct{}
+
+// defaultArkChatClient 默认 OpenAI 兼容 HTTP 客户端（对齐 _default_client_factory）。
+type defaultArkChatClient struct {
+	apiKey  string
+	baseURL string
+	hc      *http.Client
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ChatClientFactory 构造客户端（对齐 client_factory 参数）。
+type ChatClientFactory func(apiKey, baseURL string) (ChatClient, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// PROVIDER_INVOCATION_EVENT_TYPE provider 调用账本事件类型（对齐 topic_model.py:393）
+const PROVIDER_INVOCATION_EVENT_TYPE = "provider_invocation"
+
+// PROVIDER_INVOCATION_POLICY_ID 调用小票策略（对齐 topic_model.py:409）
+const PROVIDER_INVOCATION_POLICY_ID = "topic-starter-provider-invocation-v1"
+
+// _MAX_PENDING_VALIDATION_RECEIPTS 消费方在 record_validation 前失败的结果小票挂在这里；
+// 上限调用方未调 aclose 时被引用的未消费结果数。对齐 topic_model.py:25-27。
+const _MAX_PENDING_VALIDATION_RECEIPTS = 64
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // PROVIDER_REFUSALS 拒绝类失败集合：一旦发生，后续调用全部拒绝直到设置变更。
 // 对齐 topic_model.py:165。
 var PROVIDER_REFUSALS = map[string]bool{
@@ -24,6 +155,21 @@ var PROVIDER_REFUSALS = map[string]bool{
 	"account_overdue": true, "model_unavailable": true,
 }
 
+// _THINKING_DISABLED_EXTRA_BODY 所有模型共用一个 extra_body：Qwen 忽略 thinking.type
+// 读 enable_thinking；reasoning_effort 不进本次请求（关 thinking 时 Doubao 会拒绝）。
+// 对齐 topic_model.py:18-23。
+var _THINKING_DISABLED_EXTRA_BODY = map[string]any{
+	"thinking":        map[string]any{"type": "disabled"},
+	"enable_thinking": false,
+}
+
+// currentBackgroundGenerationAttemptID 当前后台生成尝试 ID（topic_pool.py 提供）。
+// ⤴️ 10.3.31b：topic_pool.go 落地后替换为真实实现并删占位。
+var currentBackgroundGenerationAttemptID = func() string { return "" }
+
+var _ = structuredOutputMode
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BackgroundConfigurationStatus 不暴露凭据地快照当前生效配置。
 // 对齐 Python topic_model.py:118-162 background_configuration_status。
 func BackgroundConfigurationStatus(config *ArkBackgroundConfig, environ map[string]string) map[string]any {
@@ -102,57 +248,6 @@ func BackgroundConfigurationStatus(config *ArkBackgroundConfig, environ map[stri
 	}
 }
 
-// PROVIDER_INVOCATION_EVENT_TYPE provider 调用账本事件类型（对齐 topic_model.py:393）
-const PROVIDER_INVOCATION_EVENT_TYPE = "provider_invocation"
-
-// PROVIDER_INVOCATION_POLICY_ID 调用小票策略（对齐 topic_model.py:409）
-const PROVIDER_INVOCATION_POLICY_ID = "topic-starter-provider-invocation-v1"
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// _THINKING_DISABLED_EXTRA_BODY 所有模型共用一个 extra_body：Qwen 忽略 thinking.type
-// 读 enable_thinking；reasoning_effort 不进本次请求（关 thinking 时 Doubao 会拒绝）。
-// 对齐 topic_model.py:18-23。
-var _THINKING_DISABLED_EXTRA_BODY = map[string]any{
-	"thinking":        map[string]any{"type": "disabled"},
-	"enable_thinking": false,
-}
-
-// _MAX_PENDING_VALIDATION_RECEIPTS 消费方在 record_validation 前失败的结果小票挂在这里；
-// 上限调用方未调 aclose 时被引用的未消费结果数。对齐 topic_model.py:25-27。
-const _MAX_PENDING_VALIDATION_RECEIPTS = 64
-
-// currentBackgroundGenerationAttemptID 当前后台生成尝试 ID（topic_pool.py 提供）。
-// ⤴️ 10.3.31b：topic_pool.go 落地后替换为真实实现并删占位。
-var currentBackgroundGenerationAttemptID = func() string { return "" }
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ArkBackgroundConfig 一次后台调用；解码参数保持本模型给定的取值。
-// 对齐 Python topic_model.py:30-115 @dataclass ArkBackgroundConfig。
-type ArkBackgroundConfig struct {
-	// APIKey 访问凭据（repr 屏蔽，对齐 api_key: field(repr=False)）
-	APIKey string `json:"-"`
-	// Model 模型名
-	Model string `json:"model"`
-	// BaseURL 端点
-	BaseURL string `json:"base_url"`
-	// Temperature 采样温度（0 与 0.0 在缓存身份中同义，对齐 __post_init__）
-	Temperature float64 `json:"temperature"`
-	// TopP 核采样
-	TopP float64 `json:"top_p"`
-	// ContextWindowTokens 上下文窗口 token 数（None 用 0 表示）
-	ContextWindowTokens int `json:"context_window_tokens"`
-	// ExpectedModel 期望模型（小票校验用）
-	ExpectedModel string `json:"expected_model"`
-}
-
-// EffectiveTemperature 生效温度（对齐 :47-49 属性）
-func (c *ArkBackgroundConfig) EffectiveTemperature() float64 { return c.Temperature }
-
-// EffectiveTopP 生效核采样（对齐 :51-53 属性）
-func (c *ArkBackgroundConfig) EffectiveTopP() float64 { return c.TopP }
-
 // FromEnviron 只在端点也设置时才使用显式环境覆盖；缺 ARK_BASE_URL 不臆造厂商端点，
 // 调用方继续用设置页选的对话模型。对齐 Python topic_model.py:55-94 from_environ。
 func FromEnviron(environ map[string]string) *ArkBackgroundConfig {
@@ -221,94 +316,6 @@ func (c *ArkBackgroundConfig) SafeProvenance() map[string]any {
 		provenance["expected_model"] = c.ExpectedModel
 	}
 	return provenance
-}
-
-// ProviderFailure 可归因的 provider 失败（对齐 Python 异常对象上的 code/status_code）。
-type ProviderFailure interface {
-	error
-	// StatusCode HTTP 状态码（对齐 exc.status_code）
-	StatusCode() int
-	// Code 厂商错误码（对齐 exc.code）
-	Code() string
-	// Param response_format 校验失败时的参数名（对齐 exc.param）
-	Param() string
-}
-
-// ProviderFailureError 测试与 HTTP 层共用的 ProviderFailure 实现。
-type ProviderFailureError struct {
-	Msg        string
-	CodeStr    string
-	HTTPStatus int
-	ParamName  string
-}
-
-func (e *ProviderFailureError) Error() string   { return e.Msg }
-func (e *ProviderFailureError) Code() string    { return e.CodeStr }
-func (e *ProviderFailureError) StatusCode() int { return e.HTTPStatus }
-func (e *ProviderFailureError) Param() string   { return e.ParamName }
-
-// ChatClient OpenAI 兼容 chat completions 客户端（对齐 _default_client_factory 返回的
-// AsyncOpenAI 的被使用面：chat.completions.create / close）。
-type ChatClient interface {
-	// CreateChatCompletion 对齐 client.chat.completions.create(**request)
-	CreateChatCompletion(ctx context.Context, request map[string]any) (map[string]any, error)
-	// Close 对齐 client.close()
-	Close() error
-}
-
-// ChatClientFactory 构造客户端（对齐 client_factory 参数）。
-type ChatClientFactory func(apiKey, baseURL string) (ChatClient, error)
-
-// ArkStageInvoker 一个与请求无关、模型/解码显式的适配器。
-// Python 以闭包 + setattr 附加 record_validation/invocation_receipts/aclose
-// （:387-389）；Go 侧用结构体承载三者，属等价转换。
-// 对齐 Python topic_model.py:195-390 build_ark_stage_invoker。
-
-// TopicStageInvoker 阶段调用器消费面（TopicPipeline/TopicPreparePipeline
-// 共用；*ArkStageInvoker 与 *v6ArkStageInvoker 均满足）。
-type TopicStageInvoker interface {
-	// Invoke 套系统提示词后调用阶段模型
-	Invoke(ctx context.Context, stage, systemPrompt, payload string) (any, error)
-	// RecordValidation 透传校验记录
-	RecordValidation(response any, outcome string)
-	// InvocationReceipts 调用小票
-	InvocationReceipts() []map[string]any
-	// AppendInvocationReceipt 追加一条调用小票（对齐 Python 对
-	// invocation_receipts 列表的就地 append）
-	AppendInvocationReceipt(receipt map[string]any)
-}
-
-type ArkStageInvoker struct {
-	// client 聊天客户端
-	client ChatClient
-	// config 模型与解码配置
-	config *ArkBackgroundConfig
-	// invocationReceipts 调用小票（对齐 invocation_receipts 列表）
-	invocationReceipts []map[string]any
-	// validationReceipts 未消费回执（对齐 validation_receipts，键为结果身份）
-	validationReceipts map[uintptr]pendingValidation
-	// receiptSink 小票落库口（对齐 receipt_sink）
-	receiptSink func(map[string]any)
-	// responseSchemaForStage 各阶段响应 schema（对齐 response_schema_for_stage）
-	responseSchemaForStage func(stage, payload string) map[string]any
-	// requireResponseMetadata 要求响应元数据契约（对齐同名参数）
-	requireResponseMetadata bool
-	// maxTokensForStage 各阶段 max_tokens（对齐 max_tokens_for_stage）
-	maxTokensForStage func(stage string) int
-	// promptVersionForStage 各阶段提示词版本（对齐 prompt_version_for_stage）
-	promptVersionForStage func(stage string) string
-	// invocationLineageForStage 各阶段调用血缘（对齐 invocation_lineage_for_stage）
-	invocationLineageForStage func(stage, payload string, result any) map[string]any
-	// returnResponseMetadata 返回体带响应元数据（对齐同名参数）
-	returnResponseMetadata bool
-	// now 时钟（测试注入，等价 time.perf_counter）
-	now func() float64
-}
-
-// pendingValidation 一条未消费校验回执（对齐 validation_receipts 的 tuple 值）。
-type pendingValidation struct {
-	result   any
-	envelope map[string]any
 }
 
 // BuildArkStageInvoker 构造适配器（对齐 build_ark_stage_invoker 签名与默认值）。
@@ -657,6 +664,46 @@ func ProviderInvocationIdentities(ctx context.Context) map[string]string {
 	return providerInvocationIdentities(ctx)
 }
 
+// NewDefaultChatClientFactory 默认客户端工厂（max_retries=0：不发重试）。
+func NewDefaultChatClientFactory() ChatClientFactory {
+	return func(apiKey, baseURL string) (ChatClient, error) {
+		return &defaultArkChatClient{apiKey: apiKey, baseURL: baseURL, hc: &http.Client{
+			Transport: otelcommon.WrapTransport(http.DefaultTransport)}}, nil
+	}
+}
+
+// CreateChatCompletion OpenAI 兼容 /chat/completions 调用。
+func (c *defaultArkChatClient) CreateChatCompletion(ctx context.Context, request map[string]any) (map[string]any, error) {
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := strings.TrimRight(c.baseURL, "/") + "/chat/completions"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	resp, err := c.hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var payload map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, &ProviderFailureError{Msg: "ark chat completion failed", HTTPStatus: resp.StatusCode}
+	}
+	return payload, nil
+}
+
+// Close 关闭底层连接（http.Client 无需显式关闭，保留接口面）。
+func (c *defaultArkChatClient) Close() error { return nil }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // providerInvocationIdentities 从 ctx 读取身份（contextvar → Go ctx 的平台等价）。
 func providerInvocationIdentities(ctx context.Context) map[string]string {
 	identities, _ := ctx.Value(providerInvocationContextKey{}).(map[string]string)
@@ -666,11 +713,6 @@ func providerInvocationIdentities(ctx context.Context) map[string]string {
 	return identities
 }
 
-// ──────────────────────────── 非导出类型/函数 ────────────────────────────
-
-// providerInvocationContextKey ctx 键（对齐 ContextVar "topic_starter_provider_invocation_context"）。
-type providerInvocationContextKey struct{}
-
 // structuredOutputMode 输出模式标识（备用，保留语义命名）。
 func structuredOutputMode(strict bool) string {
 	if strict {
@@ -678,8 +720,6 @@ func structuredOutputMode(strict bool) string {
 	}
 	return "json_object"
 }
-
-var _ = structuredOutputMode
 
 // orDefault 空串回退。
 func orDefault(value, fallback string) string {
@@ -743,49 +783,3 @@ func (inv *ArkStageInvoker) popOldestValidation() {
 func roundMillis(seconds float64) float64 {
 	return float64(int64(seconds*1000*1000+0.5)) / 1000
 }
-
-// defaultArkChatClient 默认 OpenAI 兼容 HTTP 客户端（对齐 _default_client_factory）。
-type defaultArkChatClient struct {
-	apiKey  string
-	baseURL string
-	hc      *http.Client
-}
-
-// NewDefaultChatClientFactory 默认客户端工厂（max_retries=0：不发重试）。
-func NewDefaultChatClientFactory() ChatClientFactory {
-	return func(apiKey, baseURL string) (ChatClient, error) {
-		return &defaultArkChatClient{apiKey: apiKey, baseURL: baseURL, hc: &http.Client{
-			Transport: otelcommon.WrapTransport(http.DefaultTransport)}}, nil
-	}
-}
-
-// CreateChatCompletion OpenAI 兼容 /chat/completions 调用。
-func (c *defaultArkChatClient) CreateChatCompletion(ctx context.Context, request map[string]any) (map[string]any, error) {
-	body, err := json.Marshal(request)
-	if err != nil {
-		return nil, err
-	}
-	endpoint := strings.TrimRight(c.baseURL, "/") + "/chat/completions"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	resp, err := c.hc.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var payload map[string]any
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &ProviderFailureError{Msg: "ark chat completion failed", HTTPStatus: resp.StatusCode}
-	}
-	return payload, nil
-}
-
-// Close 关闭底层连接（http.Client 无需显式关闭，保留接口面）。
-func (c *defaultArkChatClient) Close() error { return nil }

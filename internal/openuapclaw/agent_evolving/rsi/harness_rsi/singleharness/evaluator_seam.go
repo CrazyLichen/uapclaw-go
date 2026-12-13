@@ -30,14 +30,6 @@ type EvaluatorInvoker interface {
 		baselineContexts map[string]*evaluator.BaselineJudgeContext) (string, error)
 }
 
-// 编译期兜底：真身满足注入面。
-var _ EvaluatorInvoker = (*evaluator.TeamEvaluator)(nil)
-
-// NewEvaluatorInvoker 构造默认注入（17.6c 真身 *evaluator.TeamEvaluator）。
-func NewEvaluatorInvoker(cfg harnessconfig.EvaluatorConfig) (EvaluatorInvoker, error) {
-	return evaluator.NewTeamEvaluator(cfg)
-}
-
 // AnalyzerInvoker 编排器依赖的诊断分析面（Python 构造器 analyzer: Any 注入点）。
 // 真身 *analyzerpkg.EvaluationResultAnalyzer（17.4b）；测试注入 fake。
 type AnalyzerInvoker interface {
@@ -53,8 +45,18 @@ type OptimizerInvoker interface {
 		params memberoptimizer.OptimizeExecuteParams) (string, error)
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期兜底：真身满足注入面。
+var _ EvaluatorInvoker = (*evaluator.TeamEvaluator)(nil)
+
 // 编译期兜底：真身满足注入面。
 var (
 	_ AnalyzerInvoker  = (*analyzerpkg.EvaluationResultAnalyzer)(nil)
 	_ OptimizerInvoker = (*memberoptimizer.MemberOptimizer)(nil)
 )
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewEvaluatorInvoker 构造默认注入（17.6c 真身 *evaluator.TeamEvaluator）。
+func NewEvaluatorInvoker(cfg harnessconfig.EvaluatorConfig) (EvaluatorInvoker, error) {
+	return evaluator.NewTeamEvaluator(cfg)
+}

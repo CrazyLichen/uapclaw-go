@@ -20,39 +20,6 @@ var sourceFileExtensions = map[string]bool{}
 // Python: common.py:44 (_SOURCE_FILE_NAMES)
 var sourceFileNames = map[string]bool{}
 
-func init() {
-	for _, ext := range []string{
-		// 程序源码
-		".py", ".pyi", ".pyx", ".ipynb",
-		".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
-		".go", ".rs", ".java", ".kt", ".kts", ".scala", ".groovy", ".gradle",
-		".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".m", ".mm",
-		".cs", ".fs", ".vb", ".swift", ".dart", ".rb", ".php", ".pl", ".pm",
-		".lua", ".r", ".jl", ".ex", ".exs", ".erl", ".hs", ".clj", ".elm",
-		".zig", ".nim", ".v", ".sol", ".proto", ".thrift", ".graphql", ".gql",
-		".sql", ".sh", ".bash", ".zsh", ".fish", ".ps1", ".psm1", ".bat", ".cmd",
-		// 标记、样式与模板
-		".html", ".htm", ".xhtml", ".xml", ".xsd", ".xsl", ".svg",
-		".vue", ".svelte", ".astro", ".jinja", ".j2", ".hbs", ".ejs", ".erb",
-		".css", ".scss", ".sass", ".less", ".styl",
-		// 配置与构建定义
-		".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties",
-		".env", ".tf", ".hcl", ".nix", ".cmake", ".mk", ".bzl",
-		// 文档
-		".md", ".mdx", ".markdown", ".rst", ".adoc", ".tex",
-	} {
-		sourceFileExtensions[ext] = true
-	}
-	for _, name := range []string{
-		"makefile", "gnumakefile", "dockerfile", "containerfile", "jenkinsfile",
-		"vagrantfile", "gemfile", "rakefile", "podfile", "cmakelists.txt",
-	} {
-		sourceFileNames[name] = true
-	}
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
 // errorRe 错误/警告词匹配
 // Python: common.py:53 (ERROR_RE)
 var errorRe = regexp.MustCompile(`(?i)\b(error|failed|failure|traceback|exception|warn|warning)\b`)
@@ -75,7 +42,6 @@ var displayLinePrefixPreserveWSRe = regexp.MustCompile(`(?im)^(?P<prefix>\s*(?:`
 	`))(?P<body>.*\S.*)$`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CountTokens 计数（自定义计数器优先，len//3 兜底，下限 1）。
 // Python: common.py:74 (count_tokens)
 func CountTokens(text string, ctx *RuleContext) int {
@@ -156,6 +122,36 @@ func StripDisplayLinePrefixesPreservingBodyWhitespace(content string) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+func init() {
+	for _, ext := range []string{
+		// 程序源码
+		".py", ".pyi", ".pyx", ".ipynb",
+		".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
+		".go", ".rs", ".java", ".kt", ".kts", ".scala", ".groovy", ".gradle",
+		".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx", ".m", ".mm",
+		".cs", ".fs", ".vb", ".swift", ".dart", ".rb", ".php", ".pl", ".pm",
+		".lua", ".r", ".jl", ".ex", ".exs", ".erl", ".hs", ".clj", ".elm",
+		".zig", ".nim", ".v", ".sol", ".proto", ".thrift", ".graphql", ".gql",
+		".sql", ".sh", ".bash", ".zsh", ".fish", ".ps1", ".psm1", ".bat", ".cmd",
+		// 标记、样式与模板
+		".html", ".htm", ".xhtml", ".xml", ".xsd", ".xsl", ".svg",
+		".vue", ".svelte", ".astro", ".jinja", ".j2", ".hbs", ".ejs", ".erb",
+		".css", ".scss", ".sass", ".less", ".styl",
+		// 配置与构建定义
+		".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties",
+		".env", ".tf", ".hcl", ".nix", ".cmake", ".mk", ".bzl",
+		// 文档
+		".md", ".mdx", ".markdown", ".rst", ".adoc", ".tex",
+	} {
+		sourceFileExtensions[ext] = true
+	}
+	for _, name := range []string{
+		"makefile", "gnumakefile", "dockerfile", "containerfile", "jenkinsfile",
+		"vagrantfile", "gemfile", "rakefile", "podfile", "cmakelists.txt",
+	} {
+		sourceFileNames[name] = true
+	}
+}
 
 // stripDisplayLinePrefixes 匹配占比 <30% 不动。
 // Python: common.py:138 (_strip_display_line_prefixes)

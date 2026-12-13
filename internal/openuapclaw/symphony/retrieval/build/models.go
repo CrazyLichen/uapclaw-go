@@ -1,17 +1,6 @@
 // models.go 对齐 Python retrieval/build/models.py（31 行）：索引文件名常量与目录记录。
-package build
 
-// 索引产物文件名常量（对齐 Python models.py:6-9）
-const (
-	// IndexManifestFilename manifest 文件名
-	IndexManifestFilename = "manifest.json"
-	// TreeIndexFilename 树索引文件名
-	TreeIndexFilename = "tree_index.yaml"
-	// TreeHTMLFilename 树 HTML 文件名
-	TreeHTMLFilename = "tree_index.html"
-	// CatalogFilename 目录文件名
-	CatalogFilename = "catalog.jsonl"
-)
+package build
 
 // CatalogRecord 目录记录（frozen dataclass → Go 只读结构体）
 type CatalogRecord struct {
@@ -34,3 +23,16 @@ type CatalogRecord struct {
 	// Metadata 附加元数据
 	Metadata map[string]any
 }
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 索引产物文件名常量（对齐 Python models.py:6-9）
+const (
+	// IndexManifestFilename manifest 文件名
+	IndexManifestFilename = "manifest.json"
+	// TreeIndexFilename 树索引文件名
+	TreeIndexFilename = "tree_index.yaml"
+	// TreeHTMLFilename 树 HTML 文件名
+	TreeHTMLFilename = "tree_index.html"
+	// CatalogFilename 目录文件名
+	CatalogFilename = "catalog.jsonl"
+)

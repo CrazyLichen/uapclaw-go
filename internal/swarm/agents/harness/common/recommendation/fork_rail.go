@@ -66,14 +66,51 @@ type planStateLoader interface {
 	LoadState(sess sessioninterfaces.SessionFacade) *hschema.DeepAgentState
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// recommendationLineageSession 同时满足 kv_cache 的 LineageSession 与 TurnNumSession。
+type recommendationLineageSession struct {
+	// sess 被适配的门面会话
+	sess sessioninterfaces.SessionFacade
+}
 
+// GetSessionID 委托门面会话。
+func (a *recommendationLineageSession) GetSessionID() string { return a.sess.GetSessionID() }
+
+// GetCacheIdentity 委托门面会话。
+func (a *recommendationLineageSession) GetCacheIdentity() kv_cache.KVCacheIdentity {
+	return a.sess.GetCacheIdentity()
+}
+
+// GetParentSessionID 委托门面会话。
+func (a *recommendationLineageSession) GetParentSessionID() string {
+	return a.sess.GetParentSessionID()
+}
+
+// GetEnv 委托门面会话。
+func (a *recommendationLineageSession) GetEnv(key string, defaultValue ...any) any {
+	return a.sess.GetEnv(key, defaultValue...)
+}
+
+// GetState 读会话状态，key 转成 state.StateKey，错误吞掉返回 nil。
+// Python: hook.py:47 的 try/except
+func (a *recommendationLineageSession) GetState(key string) any {
+	value, err := a.sess.GetState(state.StringKey(key))
+	if err != nil {
+		return nil
+	}
+	return value
+}
+
+// UpdateState 写会话状态。
+func (a *recommendationLineageSession) UpdateState(data map[string]any) {
+	a.sess.UpdateState(data)
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // planModeName 会话处于规划模式时的 Mode 取值。
 // Python: prompt_suggestion.py:561 的字面量 "plan"
 const planModeName = "plan"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewPromptSuggestionForkRail 创建 rail。
 // Python: prompt_suggestion.py:538
 func NewPromptSuggestionForkRail() *PromptSuggestionForkRail {
@@ -202,7 +239,6 @@ func MainCallParameters(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resolveRailLLM 从 agent 取模型实例。
 func resolveRailLLM(agent sainterfaces.BaseAgent) (*llm.Model, error) {
 	provider, ok := agent.(llmProvider)
@@ -296,43 +332,4 @@ func newRecommendationLineageSession(sess sessioninterfaces.SessionFacade) *reco
 		return nil
 	}
 	return &recommendationLineageSession{sess: sess}
-}
-
-// recommendationLineageSession 同时满足 kv_cache 的 LineageSession 与 TurnNumSession。
-type recommendationLineageSession struct {
-	// sess 被适配的门面会话
-	sess sessioninterfaces.SessionFacade
-}
-
-// GetSessionID 委托门面会话。
-func (a *recommendationLineageSession) GetSessionID() string { return a.sess.GetSessionID() }
-
-// GetCacheIdentity 委托门面会话。
-func (a *recommendationLineageSession) GetCacheIdentity() kv_cache.KVCacheIdentity {
-	return a.sess.GetCacheIdentity()
-}
-
-// GetParentSessionID 委托门面会话。
-func (a *recommendationLineageSession) GetParentSessionID() string {
-	return a.sess.GetParentSessionID()
-}
-
-// GetEnv 委托门面会话。
-func (a *recommendationLineageSession) GetEnv(key string, defaultValue ...any) any {
-	return a.sess.GetEnv(key, defaultValue...)
-}
-
-// GetState 读会话状态，key 转成 state.StateKey，错误吞掉返回 nil。
-// Python: hook.py:47 的 try/except
-func (a *recommendationLineageSession) GetState(key string) any {
-	value, err := a.sess.GetState(state.StringKey(key))
-	if err != nil {
-		return nil
-	}
-	return value
-}
-
-// UpdateState 写会话状态。
-func (a *recommendationLineageSession) UpdateState(data map[string]any) {
-	a.sess.UpdateState(data)
 }

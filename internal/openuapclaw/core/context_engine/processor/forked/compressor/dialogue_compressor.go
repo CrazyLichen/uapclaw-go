@@ -5,6 +5,19 @@ import (
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
+// DialogueCompressorConfig 对话历史压缩器配置。
+// Python: dialogue_compressor.py:28 (DialogueCompressorConfig)
+type DialogueCompressorConfig struct {
+	*PrefixCompactProcessorConfig
+}
+
+// DialogueCompressor 对话历史压缩器（保留最后真实用户消息起的当前轮，压缩其前历史）。
+// Python: dialogue_compressor.py:37 (DialogueCompressor)
+type DialogueCompressor struct {
+	*PrefixCompactProcessor
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 常量：对话历史压缩器记忆块标记与默认提示词。
 // Python: dialogue_compressor.py:19-25 (MEMORY_BLOCK_DIALOGUE_OPEN/CLOSE, DEFAULT_DIALOGUE_COMPRESSION_PROMPT)
 const (
@@ -18,14 +31,7 @@ const (
 // Python: dialogue_compressor.py:25 (DEFAULT_DIALOGUE_COMPRESSION_PROMPT = DIALOGUE_COMPACT_PROMPT)
 const DefaultDialogueCompressionPrompt = prompts.DialogueCompactPrompt
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// DialogueCompressorConfig 对话历史压缩器配置。
-// Python: dialogue_compressor.py:28 (DialogueCompressorConfig)
-type DialogueCompressorConfig struct {
-	*PrefixCompactProcessorConfig
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDialogueCompressorConfig 创建配置，字段使用 Python 子类默认值。
 // Python: trigger_context_ratio Field(default=0.8)；min_target 0.1 继承基类。
 func NewDialogueCompressorConfig() *DialogueCompressorConfig {
@@ -40,12 +46,6 @@ func (c *DialogueCompressorConfig) Validate() error { return c.PrefixCompactProc
 // GetBase 解包基座配置（前缀压缩基座 config() 消费）。
 func (c *DialogueCompressorConfig) GetBase() *PrefixCompactProcessorConfig {
 	return c.PrefixCompactProcessorConfig
-}
-
-// DialogueCompressor 对话历史压缩器（保留最后真实用户消息起的当前轮，压缩其前历史）。
-// Python: dialogue_compressor.py:37 (DialogueCompressor)
-type DialogueCompressor struct {
-	*PrefixCompactProcessor
 }
 
 // NewDialogueCompressor 创建对话压缩器。

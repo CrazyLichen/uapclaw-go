@@ -6,14 +6,15 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/evaluator/judger"
 )
 
-// init 向 judger 包注册需求结果契约实现（依赖反转缝，解除 evaluator→judger 反向包环；
-// Python score_judge_output 直调本包 requirement_results_contract，步骤归属不变）。
-func init() {
-	judger.RegisterRequirementResultsContract(RequirementResultsContract)
+// RequirementKey 需求身份键（Python: (group, requirement_id) 元组）。
+type RequirementKey struct {
+	// Group 组别
+	Group string
+	// RequirementID 需求标识
+	RequirementID string
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// RequirementResultsSchemaVersion 需求结果契约版本。
 	RequirementResultsSchemaVersion = 1
@@ -27,18 +28,7 @@ const (
 	PassToPassGroup = "pass_to_pass"
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// RequirementKey 需求身份键（Python: (group, requirement_id) 元组）。
-type RequirementKey struct {
-	// Group 组别
-	Group string
-	// RequirementID 需求标识
-	RequirementID string
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RequirementResultsContract 构建可序列化的带版本需求结果契约。
 // Python: requirement_results.py requirement_results_contract。
 func RequirementResultsContract(items []map[string]any) map[string]any {
@@ -188,6 +178,11 @@ func NormalizeRequirementResults(value any) []map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// init 向 judger 包注册需求结果契约实现（依赖反转缝，解除 evaluator→judger 反向包环；
+// Python score_judge_output 直调本包 requirement_results_contract，步骤归属不变）。
+func init() {
+	judger.RegisterRequirementResultsContract(RequirementResultsContract)
+}
 
 // legacyAtomicCheckResults WorkBuddy atomic_checks legacy 形态。
 // Python: _legacy_atomic_check_results——缺席不是失败证据，保留未知判定。

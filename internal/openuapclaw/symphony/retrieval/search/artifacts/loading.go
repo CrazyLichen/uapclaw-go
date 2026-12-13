@@ -51,6 +51,12 @@ type LoadedRetrieverIndex struct {
 	Manifest map[string]any
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// CatalogRecordFromBuild 从 build 视角记录转换（SkillFS _build_live_tree 使用）。
+// Python 无此转换（SkillFS 直接构造 loading.CatalogRecord），此处仅为内部便利。
+var _ = build.IndexManifestFilename
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // LoadRetrieverIndex 加载索引目录：manifest → catalog → tree worker_id 回填 → 树构建 → choices。
 // 对齐 Python load_retriever_index（loading.py:33-55）。
 func LoadRetrieverIndex(indexDir string) (*LoadedRetrieverIndex, error) {
@@ -98,6 +104,29 @@ func LoadRetrieverIndex(indexDir string) (*LoadedRetrieverIndex, error) {
 	}, nil
 }
 
+// LoadTreeRoot 从 tree_index.yaml 构建（nodes + catalog）。
+// 对齐 Python load_tree_root（loading.py:98-102）。
+func LoadTreeRoot(path string, catalogRecords []CatalogRecord) (common.RetrieverNode, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return common.RetrieverNode{}, err
+	}
+	payload := loadYAMLLike(string(data))
+	rawNodes, _ := payload["nodes"].([]any)
+	return BuildTreeRoot(rawNodes, catalogRecords), nil
+}
+
+// BuildTreeRoot 从内存 taxonomy 节点构建标准检索树。
+// 对齐 Python build_tree_root（loading.py:105-109）。
+func BuildTreeRoot(nodes []any, catalogRecords []CatalogRecord) common.RetrieverNode {
+	recordByPayload := map[string]CatalogRecord{}
+	for _, r := range catalogRecords {
+		recordByPayload[r.Payload] = r
+	}
+	return buildTreeFromNodes(nodes, recordByPayload)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // materializeIndexDir 索引目录物化（本地 resolve；S3 登记错误）。
 // 对齐 Python _materialize_index_dir（loading.py:58-62）。
 func materializeIndexDir(indexDir string) (string, error) {
@@ -169,28 +198,6 @@ func loadCatalogRecords(path string) ([]CatalogRecord, error) {
 		return records[i].ChoiceID < records[j].ChoiceID
 	})
 	return records, nil
-}
-
-// LoadTreeRoot 从 tree_index.yaml 构建（nodes + catalog）。
-// 对齐 Python load_tree_root（loading.py:98-102）。
-func LoadTreeRoot(path string, catalogRecords []CatalogRecord) (common.RetrieverNode, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return common.RetrieverNode{}, err
-	}
-	payload := loadYAMLLike(string(data))
-	rawNodes, _ := payload["nodes"].([]any)
-	return BuildTreeRoot(rawNodes, catalogRecords), nil
-}
-
-// BuildTreeRoot 从内存 taxonomy 节点构建标准检索树。
-// 对齐 Python build_tree_root（loading.py:105-109）。
-func BuildTreeRoot(nodes []any, catalogRecords []CatalogRecord) common.RetrieverNode {
-	recordByPayload := map[string]CatalogRecord{}
-	for _, r := range catalogRecords {
-		recordByPayload[r.Payload] = r
-	}
-	return buildTreeFromNodes(nodes, recordByPayload)
 }
 
 // loadTreeWorkerIDs 从 tree_index.yaml 提取 cid→worker_id 映射。
@@ -504,7 +511,3 @@ func toStringValue(v any) string {
 	}
 	return fmt.Sprintf("%v", v)
 }
-
-// CatalogRecordFromBuild 从 build 视角记录转换（SkillFS _build_live_tree 使用）。
-// Python 无此转换（SkillFS 直接构造 loading.CatalogRecord），此处仅为内部便利。
-var _ = build.IndexManifestFilename

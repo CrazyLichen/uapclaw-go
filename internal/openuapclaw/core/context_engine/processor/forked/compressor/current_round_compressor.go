@@ -7,6 +7,22 @@ import (
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
+// CurrentRoundCompressorConfig 当前轮压缩器配置。
+// Python: current_round_compressor.py:28 (CurrentRoundCompressorConfig)
+type CurrentRoundCompressorConfig struct {
+	*PrefixCompactProcessorConfig
+	// KeepRecentMessages 当前轮保护的尾部消息条数（≥0）
+	// Python: keep_recent_messages: int = Field(default=0, ge=0)
+	KeepRecentMessages int `json:"keep_recent_messages"`
+}
+
+// CurrentRoundCompressor 当前轮压缩器（压缩最新用户请求后的已执行工作）。
+// Python: current_round_compressor.py:39 (CurrentRoundCompressor)
+type CurrentRoundCompressor struct {
+	*PrefixCompactProcessor
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 常量：当前轮压缩器记忆块标记与默认提示词。
 // Python: current_round_compressor.py:19-25
 const (
@@ -20,17 +36,7 @@ const (
 // Python: current_round_compressor.py:25 (DEFAULT_CURRENT_COMPRESSION_PROMPT = CURRENT_COMPACT_PROMPT)
 const DefaultCurrentCompressionPrompt = prompts.CurrentCompactPrompt
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// CurrentRoundCompressorConfig 当前轮压缩器配置。
-// Python: current_round_compressor.py:28 (CurrentRoundCompressorConfig)
-type CurrentRoundCompressorConfig struct {
-	*PrefixCompactProcessorConfig
-	// KeepRecentMessages 当前轮保护的尾部消息条数（≥0）
-	// Python: keep_recent_messages: int = Field(default=0, ge=0)
-	KeepRecentMessages int `json:"keep_recent_messages"`
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewCurrentRoundCompressorConfig 创建配置，字段使用 Python 子类默认值。
 func NewCurrentRoundCompressorConfig() *CurrentRoundCompressorConfig {
 	base := NewPrefixCompactProcessorConfig()
@@ -49,12 +55,6 @@ func (c *CurrentRoundCompressorConfig) Validate() error {
 // GetBase 解包基座配置。
 func (c *CurrentRoundCompressorConfig) GetBase() *PrefixCompactProcessorConfig {
 	return c.PrefixCompactProcessorConfig
-}
-
-// CurrentRoundCompressor 当前轮压缩器（压缩最新用户请求后的已执行工作）。
-// Python: current_round_compressor.py:39 (CurrentRoundCompressor)
-type CurrentRoundCompressor struct {
-	*PrefixCompactProcessor
 }
 
 // NewCurrentRoundCompressor 创建当前轮压缩器。

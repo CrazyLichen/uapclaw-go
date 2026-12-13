@@ -14,14 +14,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/store/reranker"
 )
 
-// 图片衍生 source_type 值（与 kbadmin chunking_wire 单块保护谓词、pipeline
-// chunk_type 判定共享字面量）
-const (
-	ImageSourceCaption = "image_caption"
-	ImageSourceOCR     = "image_ocr"
-	ImageSourceVector  = "image_vector"
-)
-
 // imageDocItem 图片衍生条目（parser 内部收集态）
 type imageDocItem struct {
 	// Kind 来源类型：ImageSourceCaption / ImageSourceOCR
@@ -38,6 +30,16 @@ type imageDocItem struct {
 	BBox *sourceloc.BBox
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// 图片衍生 source_type 值（与 kbadmin chunking_wire 单块保护谓词、pipeline
+// chunk_type 判定共享字面量）
+const (
+	ImageSourceCaption = "image_caption"
+	ImageSourceOCR     = "image_ocr"
+	ImageSourceVector  = "image_vector"
+)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newImageDocuments 条目 → 独立 reranker.Document 列表（ID=宿主 docID__img_N__kind；
 // 文本为空仍产出——禁用态≠解析失败，13.4 isImageChunk 消费 image_path）
 func newImageDocuments(docID string, items []imageDocItem) []reranker.Document {

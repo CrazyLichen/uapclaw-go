@@ -42,12 +42,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// broadcastTarget 广播目标成员名。
-// Python: BROADCAST_TARGET = "*"（tools/tool_member.py）
-const broadcastTarget = "*"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // InboxView 当前成员需要关注内容的快照。
 // Python: InboxView (client.py:77-91)
 type InboxView struct {
@@ -62,10 +56,6 @@ type InboxView struct {
 func (v *InboxView) IsEmpty() bool {
 	return len(v.Messages) == 0 && len(v.Tasks) == 0
 }
-
-// InboxObserver 收件箱观察回调（watch 用）。
-// Python: InboxObserver（async callback，client.py __all__）
-type InboxObserver func(ctx context.Context, view *InboxView) error
 
 // ExternalTeamClient 经共享 db + messager 把外部 agent 挂到运行中的团队。
 // Python: ExternalTeamClient (client.py:94-117)
@@ -85,8 +75,83 @@ type ExternalTeamClient struct {
 	connected bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// teamMessageLike 数据库消息行的 format.MessageLike 适配。
+type teamMessageLike struct {
+	row *database.TeamMessageBase
+}
 
+// MessageID 消息 id。
+func (a *teamMessageLike) MessageID() string { return a.row.MessageID }
+
+// FromMemberName 发送者成员名。
+func (a *teamMessageLike) FromMemberName() string { return a.row.FromMemberName }
+
+// Content 消息正文。
+func (a *teamMessageLike) Content() string { return a.row.Content }
+
+// Broadcast 是否广播。
+func (a *teamMessageLike) Broadcast() bool { return a.row.Broadcast }
+
+// TimestampMs 毫秒 UTC epoch 发送时间。
+func (a *teamMessageLike) TimestampMs() int64 { return a.row.Timestamp }
+
+// teamTaskLike 数据库任务行的 taskrender.TaskLike 适配。
+type teamTaskLike struct {
+	row *database.TeamTaskBase
+}
+
+// TaskID 任务 id。
+func (a *teamTaskLike) TaskID() string { return a.row.TaskID }
+
+// Status 任务状态。
+func (a *teamTaskLike) Status() string { return a.row.Status }
+
+// Title 任务标题。
+func (a *teamTaskLike) Title() string { return a.row.Title }
+
+// Content 任务正文。
+func (a *teamTaskLike) Content() string { return a.row.Content }
+
+// Assignee 执行者成员名；空表示未指派。
+func (a *teamTaskLike) Assignee() string {
+	if a.row.Assignee == nil {
+		return ""
+	}
+	return *a.row.Assignee
+}
+
+// UpdatedAtMs 最后状态迁移的毫秒 UTC epoch；零值视为从未迁移。
+func (a *teamTaskLike) UpdatedAtMs() *int64 {
+	if a.row.UpdatedAt == 0 {
+		return nil
+	}
+	t := a.row.UpdatedAt
+	return &t
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// InboxObserver 收件箱观察回调（watch 用）。
+// Python: InboxObserver（async callback，client.py __all__）
+type InboxObserver func(ctx context.Context, view *InboxView) error
+
+// ──────────────────────────── 常量 ────────────────────────────
+// broadcastTarget 广播目标成员名。
+// Python: BROADCAST_TARGET = "*"（tools/tool_member.py）
+const broadcastTarget = "*"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// sharedDBFactory 共享数据库工厂（Python: get_shared_db）。
+// 注入缝：spawn.shared_resources.GetSharedDB 属 spawn 包，而本包被 spawn
+// 反向消费会成环（externalcli ↔ spawn），由 runtime 包 init 注入。
+var sharedDBFactory func(config database.DBConfigProvider) database.TeamDatabase
+
+// 编译期引用守卫（workspace 字段在 D-15.16-b9 回收前保持挂起形态）。
+var (
+	_ = team_workspace.TeamWorkspaceConfig{}
+	_ = json.Marshal
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewExternalTeamClient 绑定入团描述符，不打开任何资源。
 // Python: __init__ (client.py:103-117)
 func NewExternalTeamClient(descriptor *TeamJoinDescriptor) *ExternalTeamClient {
@@ -514,21 +579,17 @@ func (c *ExternalTeamClient) requireDB() database.TeamDatabase {
 	return c.db
 }
 
+// SetSharedDBFactory 注入共享数据库工厂（runtime 包 init 接线）。
+func SetSharedDBFactory(fn func(config database.DBConfigProvider) database.TeamDatabase) {
+	sharedDBFactory = fn
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // raiseNotConnected 未连接的统一错误。
 // Python: _raise_not_connected (client.py:559-565)
 func raiseNotConnected() {
 	_ = exception.RaiseError(exception.StatusAgentTeamStateInvalid,
 		exception.WithMsg("ExternalTeamClient is not connected; call connect() first"))
-}
-
-// sharedDBFactory 共享数据库工厂（Python: get_shared_db）。
-// 注入缝：spawn.shared_resources.GetSharedDB 属 spawn 包，而本包被 spawn
-// 反向消费会成环（externalcli ↔ spawn），由 runtime 包 init 注入。
-var sharedDBFactory func(config database.DBConfigProvider) database.TeamDatabase
-
-// SetSharedDBFactory 注入共享数据库工厂（runtime 包 init 接线）。
-func SetSharedDBFactory(fn func(config database.DBConfigProvider) database.TeamDatabase) {
-	sharedDBFactory = fn
 }
 
 // toMessageLikes 把数据库消息行适配成 format 包的结构化视图。
@@ -551,63 +612,3 @@ func toTaskLikes(rows []*database.TeamTaskBase) []taskrender.TaskLike {
 	}
 	return out
 }
-
-// teamMessageLike 数据库消息行的 format.MessageLike 适配。
-type teamMessageLike struct {
-	row *database.TeamMessageBase
-}
-
-// MessageID 消息 id。
-func (a *teamMessageLike) MessageID() string { return a.row.MessageID }
-
-// FromMemberName 发送者成员名。
-func (a *teamMessageLike) FromMemberName() string { return a.row.FromMemberName }
-
-// Content 消息正文。
-func (a *teamMessageLike) Content() string { return a.row.Content }
-
-// Broadcast 是否广播。
-func (a *teamMessageLike) Broadcast() bool { return a.row.Broadcast }
-
-// TimestampMs 毫秒 UTC epoch 发送时间。
-func (a *teamMessageLike) TimestampMs() int64 { return a.row.Timestamp }
-
-// teamTaskLike 数据库任务行的 taskrender.TaskLike 适配。
-type teamTaskLike struct {
-	row *database.TeamTaskBase
-}
-
-// TaskID 任务 id。
-func (a *teamTaskLike) TaskID() string { return a.row.TaskID }
-
-// Status 任务状态。
-func (a *teamTaskLike) Status() string { return a.row.Status }
-
-// Title 任务标题。
-func (a *teamTaskLike) Title() string { return a.row.Title }
-
-// Content 任务正文。
-func (a *teamTaskLike) Content() string { return a.row.Content }
-
-// Assignee 执行者成员名；空表示未指派。
-func (a *teamTaskLike) Assignee() string {
-	if a.row.Assignee == nil {
-		return ""
-	}
-	return *a.row.Assignee
-}
-
-// UpdatedAtMs 最后状态迁移的毫秒 UTC epoch；零值视为从未迁移。
-func (a *teamTaskLike) UpdatedAtMs() *int64 {
-	if a.row.UpdatedAt == 0 {
-		return nil
-	}
-	t := a.row.UpdatedAt
-	return &t
-}
-
-// 编译期引用守卫（workspace 字段在 D-15.16-b9 回收前保持挂起形态）。
-var (
-	_ = team_workspace.TeamWorkspaceConfig{}
-	_ = json.Marshal
-)

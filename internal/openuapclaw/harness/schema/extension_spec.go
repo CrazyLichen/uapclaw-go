@@ -75,11 +75,6 @@ type PluginSpec struct {
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
 
-// ModelSpec 模板自带的模型定义。
-// Python: deep_agent_spec.py:135-138 —— ModelSpec 是 TeamModelConfig 的别名，
-// 两个名字指同一类型，跨 import 路径的 identity 判断（is）一致。
-type ModelSpec = TeamModelConfig
-
 // AgentRuntimeSpec AgentTemplate 包声明的外部 Harness 运行时。
 // Python: extension_spec.py:84-103 AgentRuntimeSpec
 type AgentRuntimeSpec struct {
@@ -154,6 +149,12 @@ type SkillSpec struct {
 	EnabledSkills []string `json:"enabled_skills,omitempty"`
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// ModelSpec 模板自带的模型定义。
+// Python: deep_agent_spec.py:135-138 —— ModelSpec 是 TeamModelConfig 的别名，
+// 两个名字指同一类型，跨 import 路径的 identity 判断（is）一致。
+type ModelSpec = TeamModelConfig
+
 // RubricSpec AgentTemplate 评估量表。
 // Python: extension_spec.py:123-126，extra="allow"——未知字段原样保留，Go 用自由 map 等价。
 type RubricSpec map[string]any
@@ -194,6 +195,7 @@ func (s SkillSpec) ModelDump() map[string]any {
 	return dumped
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ValidatePluginSpec 校验 PluginSpec 构造期必填约束（pydantic 字段校验的 Go 等价）。
 // Python: PluginSpec.id 必填（:178）+ Metadata plain-data（:194-197）
 func ValidatePluginSpec(spec PluginSpec) error {
@@ -237,7 +239,6 @@ func ValidatePluginPaths(spec any) error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validateSpecPaths PluginSpec 形状的路径校验。
 // Python: validate_plugin_paths :216-234 主体
 func validateSpecPaths(tools []BuiltinToolSpec, rails []RailSpec, mcps []McpServerSpec, skills []SkillSpec, runtime *AgentRuntimeSpec) error {

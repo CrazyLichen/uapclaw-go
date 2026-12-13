@@ -20,18 +20,10 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// PublishEventFunc 事件发布回调函数类型。
-// Python: Callable[[str, BaseEventMessage], Awaitable[None]]
-// ⤴️ schema/events 子包提取后：event 参数从 any 升级为 events.TypedEvent
-type PublishEventFunc func(eventType string, event events.TypedEvent)
-
 // managerConfig ManagerOption 配置
 type managerConfig struct {
 	publishEvent PublishEventFunc
 }
-
-// ManagerOption Manager 可选参数
-type ManagerOption func(*managerConfig)
 
 // TeamWorkspaceManager 团队工作空间管理器。
 // Python: TeamWorkspaceManager
@@ -59,8 +51,16 @@ type gitResult struct {
 	Stderr string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// PublishEventFunc 事件发布回调函数类型。
+// Python: Callable[[str, BaseEventMessage], Awaitable[None]]
+// ⤴️ schema/events 子包提取后：event 参数从 any 升级为 events.TypedEvent
+type PublishEventFunc func(eventType string, event events.TypedEvent)
 
+// ManagerOption Manager 可选参数
+type ManagerOption func(*managerConfig)
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// gitTimeoutSeconds git 命令超时秒数
 	gitTimeoutSeconds = 30
@@ -71,12 +71,10 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // ErrDistributedNotImplemented 分布式模式尚未实现错误
 var ErrDistributedNotImplemented = errors.New("分布式模式尚未实现")
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithPublishEvent 设置事件发布回调。
 func WithPublishEvent(fn PublishEventFunc) ManagerOption {
 	return func(c *managerConfig) {
@@ -581,7 +579,6 @@ func (m *TeamWorkspaceManager) TeamName() string { return m.teamName }
 func (m *TeamWorkspaceManager) Mode() WorkspaceMode { return m.mode }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // runGit 执行 git 命令。
 // Python: _run_git
 func runGit(ctx context.Context, args []string, cwd string) gitResult {

@@ -13,33 +13,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/workspace"
 )
 
-// buildRailsFromSpecs 逐条解析 rail 声明为实例列表（未知类型跳过，nil 过滤）。
-// Python: deep_agent_spec.py:269-278 SubAgentSpec.build 的 rails 段 +
-// extension_resolver.py:189-195 _as_built_list
-func buildRailsFromSpecs(
-	specs []RailSpec,
-	language string,
-	ws *workspace.Workspace,
-	ctx BuildContextInterface,
-) ([]sainterfaces.AgentRail, error) {
-	if len(specs) == 0 {
-		return nil, nil
-	}
-	var rails []sainterfaces.AgentRail
-	for i := range specs {
-		built, err := specs[i].Build(language, ws, ctx)
-		if err != nil {
-			return nil, err
-		}
-		if rail, ok := built.(sainterfaces.AgentRail); ok {
-			rails = append(rails, rail)
-		}
-	}
-	return rails, nil
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // WorkspaceSpec 工作空间规格占位类型。
 // ⤵️ 回填: 9.57
 type WorkspaceSpec struct {
@@ -396,8 +369,33 @@ type DeepAgentSpec struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewDeepAgentSpec 创建默认 DeepAgentSpec。
 func NewDeepAgentSpec() DeepAgentSpec {
 	return DeepAgentSpec{MaxIterations: 15, AutoCreateWorkspace: true, CompletionTimeout: 600.0}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// buildRailsFromSpecs 逐条解析 rail 声明为实例列表（未知类型跳过，nil 过滤）。
+// Python: deep_agent_spec.py:269-278 SubAgentSpec.build 的 rails 段 +
+// extension_resolver.py:189-195 _as_built_list
+func buildRailsFromSpecs(
+	specs []RailSpec,
+	language string,
+	ws *workspace.Workspace,
+	ctx BuildContextInterface,
+) ([]sainterfaces.AgentRail, error) {
+	if len(specs) == 0 {
+		return nil, nil
+	}
+	var rails []sainterfaces.AgentRail
+	for i := range specs {
+		built, err := specs[i].Build(language, ws, ctx)
+		if err != nil {
+			return nil, err
+		}
+		if rail, ok := built.(sainterfaces.AgentRail); ok {
+			rails = append(rails, rail)
+		}
+	}
+	return rails, nil
 }

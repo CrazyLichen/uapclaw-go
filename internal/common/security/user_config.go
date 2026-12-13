@@ -13,20 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// defaultSensitivePathStr 默认敏感路径串（Python DEFAULT_SENSITIVE_PATH_STR 逐字复制）
-const defaultSensitivePathStr = "/etc/passwd,/etc/shadow,/etc/hosts,/etc/hostname,/etc/ssh/," +
-	"C:\\Windows\\System32\\,C:\\Windows\\SysWOW64\\,C:\\Windows\\System\\"
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// defaultSensitivePaths 默认敏感路径清单（Python DEFAULT_SENSITIVE_PATHS 逐字复制）
-	defaultSensitivePaths = []string{"/etc/passwd", "/etc/shadow", "/etc/hosts", "/etc/hostname", "/etc/ssh/",
-		"C:\\Windows\\System32\\", "C:\\Windows\\SysWOW64\\", "C:\\Windows\\System\\"}
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // UserConfig 用户配置单例（Python user_config.py UserConfig 一比一）。
 // Python 类方法（get_config/is_sensitive/get_sensitive_paths/set_is_sensitive）→ Go
 // 包级函数；实例字段（is_sensitive/_sensitive_paths）→ 结构体导出/非导出字段。
@@ -40,7 +26,17 @@ type UserConfig struct {
 	sensitivePathsCache []string
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// defaultSensitivePathStr 默认敏感路径串（Python DEFAULT_SENSITIVE_PATH_STR 逐字复制）
+const defaultSensitivePathStr = "/etc/passwd,/etc/shadow,/etc/hosts,/etc/hostname,/etc/ssh/," +
+	"C:\\Windows\\System32\\,C:\\Windows\\SysWOW64\\,C:\\Windows\\System\\"
+
 // ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// defaultSensitivePaths 默认敏感路径清单（Python DEFAULT_SENSITIVE_PATHS 逐字复制）
+	defaultSensitivePaths = []string{"/etc/passwd", "/etc/shadow", "/etc/hosts", "/etc/hostname", "/etc/ssh/",
+		"C:\\Windows\\System32\\", "C:\\Windows\\SysWOW64\\", "C:\\Windows\\System\\"}
+)
 
 var (
 	// userConfigInstance 单例实例（Python UserConfig._instance）
@@ -56,7 +52,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SetConfigPath 预设配置文件路径（Python set_config_path）。
 // 单例已初始化时报 188001 "config already initialized"。
 func SetConfigPath(path string) error {
@@ -155,7 +150,6 @@ func (uc *UserConfig) GetSensitivePathsList() []string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resolveAndCheck 路径解析与根目录校验（Python _resolve_and_check 一比一：
 // expandvars/expanduser/resolve → 必须位于当前工作目录之内，否则 188001）。
 func resolveAndCheck(path string) (string, error) {

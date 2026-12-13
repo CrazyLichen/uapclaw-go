@@ -23,32 +23,11 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// bleveGseTokenizer 词级分词器注册名（索引 mapping 与查询 SetAnalyzer 同名引用）
-const bleveGseTokenizer = "gse_cn"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // gseSegmenterHolder 全局分词器懒加载（字典加载体量大，进程内共享一份）
 type gseSegmenterHolder struct {
 	once sync.Once
 	seg  gse.Segmenter
 	err  error
-}
-
-var gseHolder gseSegmenterHolder
-
-// getGseSegmenter 懒初始化内嵌字典分词器
-func getGseSegmenter() (gse.Segmenter, error) {
-	gseHolder.once.Do(func() {
-		// "zh"：内嵌中文主字典（含词频/词性）+ 停用词
-		seg, err := gse.NewEmbed("zh")
-		if err != nil {
-			gseHolder.err = fmt.Errorf("gse 内嵌字典加载失败: %w", err)
-			return
-		}
-		gseHolder.seg = seg
-	})
-	return gseHolder.seg, gseHolder.err
 }
 
 // gseTokenizer analysis.Tokenizer 适配：gse Cut 产出词元（保留标点为独立 token，
@@ -123,6 +102,28 @@ func (t *gseTokenizer) Tokenize(input []byte) analysis.TokenStream {
 	return ts
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// bleveGseTokenizer 词级分词器注册名（索引 mapping 与查询 SetAnalyzer 同名引用）
+const bleveGseTokenizer = "gse_cn"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+var gseHolder gseSegmenterHolder
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// getGseSegmenter 懒初始化内嵌字典分词器
+func getGseSegmenter() (gse.Segmenter, error) {
+	gseHolder.once.Do(func() {
+		// "zh"：内嵌中文主字典（含词频/词性）+ 停用词
+		seg, err := gse.NewEmbed("zh")
+		if err != nil {
+			gseHolder.err = fmt.Errorf("gse 内嵌字典加载失败: %w", err)
+			return
+		}
+		gseHolder.seg = seg
+	})
+	return gseHolder.seg, gseHolder.err
+}
+
 // gseTokenizerConstructor bleve 注册构造器（裸 tokenizer，供 analyzer 组装）
 func gseTokenizerConstructor(_ map[string]interface{}, _ *registry.Cache) (analysis.Tokenizer, error) {
 	return &gseTokenizer{}, nil
@@ -137,8 +138,6 @@ func gseAnalyzerConstructor(_ map[string]interface{}, _ *registry.Cache) (analys
 	}
 	return &analysis.DefaultAnalyzer{Tokenizer: tok}, nil
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 func init() {
 	_ = registry.RegisterTokenizer(bleveGseTokenizer, gseTokenizerConstructor)

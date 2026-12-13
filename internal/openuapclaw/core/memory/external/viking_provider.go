@@ -40,8 +40,11 @@ type OpenVikingProvider struct {
 	sessionID string
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// defaultVikingTopK viking_search 的默认返回条数（与工具 Schema 承诺一致）。
+const defaultVikingTopK = 10
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 
 	// vikingSearchSchema viking_search 工具 Schema
@@ -137,13 +140,7 @@ var (
 	}
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-// defaultVikingTopK viking_search 的默认返回条数（与工具 Schema 承诺一致）。
-const defaultVikingTopK = 10
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewOpenVikingProvider 创建 OpenVikingProvider 实例。
 // 对齐 Python: OpenVikingMemoryProvider.__init__(endpoint, api_key, account, user, agent)
 //
@@ -767,6 +764,7 @@ func (p *OpenVikingProvider) handleVikingAddResource(ctx context.Context, args m
 	}, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // floatVal 从 map 值中提取 float64。
 func floatVal(v any) float64 {
 	switch n := v.(type) {

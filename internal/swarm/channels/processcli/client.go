@@ -30,8 +30,14 @@ type InProcessRuntimeClient struct {
 	runtime *swruntime.AgentRuntime
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// McpReferenceValidationResult MCP 引用校验结果。
+// Python: runtime/mcp_references.py McpReferenceValidationResult
+type McpReferenceValidationResult struct {
+	// Valid 引用是否全部可用
+	Valid bool
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// processCliChannelID Process CLI 渠道标识。
 	// Python: client.py:11 _PROCESS_CLI_CHANNEL_ID
@@ -54,6 +60,7 @@ func (e *ProcessCliBoundaryError) Code() string { return codeProcessCliChannelIn
 // Python: client.py:18 retryable = False
 func (e *ProcessCliBoundaryError) Retryable() bool { return false }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewInProcessRuntimeClient 构造客户端；runtime 为 nil 时新建一个。
 // Python: client.py:76-80 InProcessRuntimeClient.__init__
 func NewInProcessRuntimeClient(runtime *swruntime.AgentRuntime) *InProcessRuntimeClient {
@@ -410,15 +417,7 @@ func (c *InProcessRuntimeClient) Close() error {
 	return firstErr
 }
 
-// McpReferenceValidationResult MCP 引用校验结果。
-// Python: runtime/mcp_references.py McpReferenceValidationResult
-type McpReferenceValidationResult struct {
-	// Valid 引用是否全部可用
-	Valid bool
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // requireProcessCliChannel 渠道守卫。
 // Python: client.py:21-25 _require_process_cli_channel
 func requireProcessCliChannel(channelID string) error {

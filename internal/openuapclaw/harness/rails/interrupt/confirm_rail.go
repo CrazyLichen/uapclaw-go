@@ -35,15 +35,6 @@ type ConfirmRequest struct {
 	PayloadSchema map[string]any `json:"payload_schema"`
 }
 
-// AutoConfirmKeyFn 自动确认键生成函数。
-// 接收 ToolCall，返回用于 session auto_confirm 配置查找的 key。
-// 默认使用 toolCall.Name。
-// Python: ConfirmInterruptRail._get_auto_confirm_key(tool_call)
-type AutoConfirmKeyFn func(toolCall *llmschema.ToolCall) string
-
-// ConfirmInterruptRailOption ConfirmInterruptRail 配置选项函数类型。
-type ConfirmInterruptRailOption func(*ConfirmInterruptRail)
-
 // ConfirmInterruptRail 确认中断 Rail。
 // 仅当 ConfirmPayload.Approved 为 true 时放行工具执行。
 // 支持 auto_confirm 机制：当 session 状态中对应 key 为 true 时自动放行。
@@ -56,13 +47,21 @@ type ConfirmInterruptRail struct {
 	autoConfirmKeyFn AutoConfirmKeyFn
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// AutoConfirmKeyFn 自动确认键生成函数。
+// 接收 ToolCall，返回用于 session auto_confirm 配置查找的 key。
+// 默认使用 toolCall.Name。
+// Python: ConfirmInterruptRail._get_auto_confirm_key(tool_call)
+type AutoConfirmKeyFn func(toolCall *llmschema.ToolCall) string
 
+// ConfirmInterruptRailOption ConfirmInterruptRail 配置选项函数类型。
+type ConfirmInterruptRailOption func(*ConfirmInterruptRail)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // _ 编译时验证 ConfirmInterruptRail 满足 AgentRail 接口
 var _ agentinterfaces.AgentRail = (*ConfirmInterruptRail)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewConfirmInterruptRail 创建 ConfirmInterruptRail 实例。
 // 通过选项函数配置，例如：
 //
@@ -241,21 +240,6 @@ func (r *ConfirmInterruptRail) parseConfirmInput(userInput any) (*ConfirmPayload
 	}
 }
 
-// isAutoConfirmed 检查 auto_confirm 配置中指定 key 是否为 truthy。
-// Python: ConfirmInterruptRail._is_auto_confirmed(config, key)
-// Python 的 config.get(key, False) 使用宽松真值判断：
-// True/1/"yes"/"true"/非空字符串都视为 truthy。
-func isAutoConfirmed(config map[string]any, key string) bool {
-	if config == nil {
-		return false
-	}
-	val, ok := config[key]
-	if !ok {
-		return false
-	}
-	return IsTruthyValue(val)
-}
-
 // ConfirmPayloadSchema 返回 ConfirmPayload 的 JSON Schema。
 // 严格对齐 Python Pydantic ConfirmPayload.model_json_schema() 输出。
 func ConfirmPayloadSchema() map[string]any {
@@ -280,4 +264,20 @@ func ConfirmPayloadSchema() map[string]any {
 		"required": []string{"approved"},
 		"title":    "ConfirmPayload",
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// isAutoConfirmed 检查 auto_confirm 配置中指定 key 是否为 truthy。
+// Python: ConfirmInterruptRail._is_auto_confirmed(config, key)
+// Python 的 config.get(key, False) 使用宽松真值判断：
+// True/1/"yes"/"true"/非空字符串都视为 truthy。
+func isAutoConfirmed(config map[string]any, key string) bool {
+	if config == nil {
+		return false
+	}
+	val, ok := config[key]
+	if !ok {
+		return false
+	}
+	return IsTruthyValue(val)
 }

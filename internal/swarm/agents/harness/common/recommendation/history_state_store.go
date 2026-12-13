@@ -37,8 +37,6 @@ type HistoryStateStore interface {
 	EmptyHistoryState() map[string]any
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // inMemoryHistoryStateStore 测试用内存实现（⤴️ 31d 落地后删除）。
 type inMemoryHistoryStateStore struct {
 	snapshots []historySnapshot
@@ -51,8 +49,227 @@ type historySnapshot struct {
 	state map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// CanonicalBehavior 规范行为（topic_history.py:214-221）。
+type CanonicalBehavior struct {
+	// BehaviorIndex 行为全局序号
+	BehaviorIndex int
+	// SessionID 会话 ID
+	SessionID string
+	// Ordinal 会话内记录序号
+	Ordinal int
+	// Content 记录正文
+	Content string
+	// TimestampOr0 记录时间戳（非法回退 0）
+	TimestampOr0 float64
+	// RecordID 记录 ID（active_behaviors_from_records 视图才有）
+	RecordID string
+}
 
+// AnchorEvidence 锚点证据定位（topic_history.py:929-934）。
+type AnchorEvidence struct {
+	// Origin 证据来源（repeated_literal / model_span）
+	Origin string
+	// SourceLocator 来源定位
+	SourceLocator SourceLocator
+	// Start 0-based 起始（Python 字符索引）
+	Start int
+	// End end-exclusive 结束
+	End int
+}
+
+// AnchorBucket 单个记忆单元的冻结锚点面（topic_history.py:937-950）。
+type AnchorBucket struct {
+	// UnitID 记忆单元 ID
+	UnitID string
+	// Locators 来源定位元组
+	Locators []SourceLocator
+	// Anchors 允许的逐字锚点集合
+	Anchors []string
+	// ExplicitSingleEvidence D20 窄路径标记
+	ExplicitSingleEvidence bool
+	// IdentityAnchor 窄路径身份锚
+	IdentityAnchor string
+	// AnchorEvidence 锚点→证据定位
+	AnchorEvidence map[string][]AnchorEvidence
+	// PolicyId 策略 ID
+	PolicyId string
+	// ValidationStatus 校验状态
+	ValidationStatus string
+}
+
+// SpanProposal I1 API 输出；文本刻意缺席且永不信任（topic_history.py:683-689）。
+type SpanProposal struct {
+	// BehaviorId 行为序号
+	BehaviorId int
+	// SourceLocator 来源定位
+	SourceLocator SourceLocator
+	// Start 起始
+	Start int
+	// End 结束
+	End int
+}
+
+// ValidatedSpan 宿主回收的精确切片，与可替换的 I1 API 分离（topic_history.py:693-700）。
+type ValidatedSpan struct {
+	// BehaviorId 行为序号
+	BehaviorId int
+	// SourceLocator 来源定位
+	SourceLocator SourceLocator
+	// Start 起始
+	Start int
+	// End 结束
+	End int
+	// Text 切片原文
+	Text string
+}
+
+// ContextLimitInfo 上下文限额信息（topic_history.py:541-544）。
+type ContextLimitInfo struct {
+	// Value 限额值（nil 表示未验证）
+	Value *int
+	// Source 限额来源
+	Source string
+}
+
+// HistoryRefreshOutcome TopicHistoryEngine.refresh 的结果投影
+// （Python HistoryRefreshOutcome；仅收录 topic_prepare :656-688 消费的字段）。
+type HistoryRefreshOutcome struct {
+	// Status ok / blocked
+	Status string
+	// State 提交后的最新状态（成功时非 nil）
+	State map[string]any
+	// MemoryMode 记忆阶段模式
+	MemoryMode string
+	// MemoryOutcome 记忆阶段结果
+	MemoryOutcome string
+	// RewriteDetected 历史重写是否检出
+	RewriteDetected bool
+	// MappingBatches 尝试的映射批次数
+	MappingBatches int
+	// Reason 失败原因
+	Reason string
+}
+
+// HistoryRefreshRequest RefreshV5State 的入参（对齐 TopicHistoryEngine.__init__ :2866-2886）。
+type HistoryRefreshRequest struct {
+	// ModelName 模型名
+	ModelName string
+	// ContextLimit 上下文限额
+	ContextLimit ContextLimitInfo
+	// ModelProvenance 模型溯源
+	ModelProvenance map[string]any
+	// RecordsLoader 会话记录加载器（nil 用引擎默认）
+	RecordsLoader func() map[string][]map[string]any
+	// InvokeStage Ark 阶段调用器
+	InvokeStage StageInvokerFunc
+	// Now 时钟
+	Now func() float64
+}
+
+// HistoryEngine TopicHistoryEngine（topic_history.py:2863）的过渡缝接口。
+//
+// ⤴️ 31d：真实引擎落地后改为注入 *TopicHistoryEngine 并删除本接口与
+// fakeHistoryEngine（规则 8，锚点 HistoryEngine 于 internal/ 0 命中验收）。
+type HistoryEngine interface {
+	// RefreshV5State 执行 state_only_for_v5=True 的状态刷新
+	// （Python refresh :3473，v5 分支停在 Memory Update Gate，不进 Planner/Expert）。
+	RefreshV5State(ctx context.Context, req HistoryRefreshRequest) HistoryRefreshOutcome
+}
+
+// locatorContent 清洗证据条目（locator, content）二元组。
+type locatorContent struct {
+	locator SourceLocator
+	content string
+}
+
+// occurrenceEntry 折叠词的出现登记。
+type occurrenceEntry struct {
+	locators       map[SourceLocator]bool
+	forms          map[string]int
+	formOrder      []string
+	firstFormIndex map[string][2]int
+}
+
+// positionedTerm 带首现位置的词元。
+type positionedTerm struct {
+	position [2]int
+	term     string
+}
+
+// fakeHistoryEngine 过渡期引擎：仅实现空历史的确定性路径（无记录 → 重扫描无新行为
+// → 映射跳过 → 门不触发 → ok）。任何真实历史刷新都必须等 31d 的
+// TopicHistoryEngine（用户 2026-11-13 拍板，31d 计划文档须标注待回填）。
+type fakeHistoryEngine struct {
+	store *TopicStarterStore
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// v4 侧常量（topic_history.py:43/44/75/76）
+const (
+	// v4HistoryPolicyID v4 历史状态策略 ID
+	v4HistoryPolicyID = "topic-starter-mvp-v4"
+	// v4TaxonomyVersion 行为映射分类法版本
+	v4TaxonomyVersion = "v4-conversation-taxonomy-1"
+	// v4MappingPromptVersion 行为映射提示词版本
+	v4MappingPromptVersion = "v4-mapping-prompt-3"
+)
+
+// v5HistoryPolicyID v5 策略 ID（topic_history.py:65 _V5_POLICY_ID）。
+const v5HistoryPolicyID = "topic-starter-mvp-v5"
+
+// v5ValidationStatus v5 校验状态（:66 _V5_VALIDATION_STATUS）。
+const v5ValidationStatus = "unvalidated-v5"
+
+// v5MinCJKChars / v5MaxBucketDF Issue-01 校准常量（:70-72）。
+const (
+	v5MinCJKChars    = 2
+	v5MaxBucketDF    = 0.5
+	maxEvidenceChars = 2000
+)
+
+// verbatimSpanSystemPrompt I1 逐字锚点提议器系统提示词（topic_history.py:147-152，逐字复刻）。
+const verbatimSpanSystemPrompt = "你是逐字锚点位置提议器。对每条 behavior 可提议零个或多个原文片段。" +
+	"只输出 JSON {\"proposals\": [...]}；每项必须且只能包含 behavior_id、" +
+	"source_locator、start、end。source_locator 必须逐字复制输入，start/end 是" +
+	"0-based、end-exclusive 的 Python 字符索引。不要返回片段文本。"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// TaxonomyTags 项目适配的冻结会话域分类法（topic_history.py:86-105）。
+// 扩展只能通过 provisional 标签加显式协议版本升级。
+var TaxonomyTags = map[string]string{
+	"tech-ai-ml":                 "人工智能与机器学习",
+	"tech-software-dev":          "软件开发与工程",
+	"tech-hardware-devices":      "硬件与智能设备",
+	"science-math-research":      "数学与基础科学研究",
+	"science-life-medicine":      "生命科学与医学健康",
+	"finance-investment":         "金融与投资理财",
+	"business-career":            "商业与职业发展",
+	"education-learning":         "学习方法与教育",
+	"culture-history-humanities": "历史与人文",
+	"arts-media-entertainment":   "文艺与影音娱乐",
+	"gaming-interactive":         "游戏与互动娱乐",
+	"sports-fitness":             "体育运动与健身",
+	"travel-outdoor":             "旅行与户外",
+	"food-cooking":               "美食与烹饪",
+	"home-lifestyle":             "生活方式与家庭",
+	"society-news-current":       "社会时事与新闻",
+	"language-writing":           "语言与写作表达",
+	"psychology-self":            "心理与自我成长",
+}
+
+// cjkRE / asciiTokenRE / provisionalTagRE 正则（:80-82 与 topic_starter.py:45）。
+var (
+	cjkRE            = regexp.MustCompile(`[㐀-鿿]`)
+	asciiTokenRE     = regexp.MustCompile(`[A-Za-z0-9_-]+`)
+	provisionalTagRE = regexp.MustCompile(`^provisional:[a-z0-9][a-z0-9-]{0,63}$`)
+	tagLikeRE        = regexp.MustCompile(`<([A-Za-z0-9_-]+)>`)
+	upperSnakeRE     = regexp.MustCompile(`[A-Z0-9]+(?:_[A-Z0-9]+)+`)
+	cjkRunRE         = regexp.MustCompile(`[㐀-鿿]+`)
+	markdownLinkRE   = regexp.MustCompile(`\]\([^)]*\)`)
+	slashPathRE      = regexp.MustCompile(`(^|[^:\w])/\S+`)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewInMemoryHistoryStateStore 构造内存 fake（clock 可为 0，Save 时用传入 now）。
 func NewInMemoryHistoryStateStore() HistoryStateStore {
 	return &inMemoryHistoryStateStore{}
@@ -90,11 +307,6 @@ func (s *inMemoryHistoryStateStore) EmptyHistoryState() map[string]any {
 		"history_ledger": map[string]any{},
 	}
 }
-
-// ──────────────────────────── ⤴️ 31d 过渡函数（topic_history.py 切片） ────────────────────────────
-
-// 以下三个函数来自上游 topic_history.py / topic_starter.py，被 topic_pool（10.3.31b）
-// 依赖；31d 落地 topic_history.go 后改为真实实现并删除本段（规则 8）。
 
 // ApplyNegativePreferences D20 检索前负偏好比较器（对齐 topic_history.py:1904-1955）。
 // 逐字复用 v3 的 _keyword_matches（ASCII 词边界、CJK 子串），作用于被否定方向、
@@ -156,61 +368,6 @@ func ApplyNegativePreferences(candidates []map[string]any, negativePreferences [
 	return survivors, rejected
 }
 
-// negativePreferenceTerms 负偏好词条（对齐 topic_history.py:1895-1902 _negative_preference_terms）。
-func negativePreferenceTerms(preference map[string]any) []string {
-	terms := []string{strings.TrimSpace(str(preference["direction"]))}
-	for _, key := range []string{"aliases", "anchors"} {
-		for _, term := range anySliceToStrings(preference[key]) {
-			if strings.TrimSpace(term) != "" {
-				terms = append(terms, strings.TrimSpace(term))
-			}
-		}
-	}
-	out := []string{}
-	for _, term := range terms {
-		if term != "" {
-			out = append(out, term)
-		}
-	}
-	return out
-}
-
-// keywordMatches v3 关键词匹配（对齐 topic_starter.py:844-851 _keyword_matches）。
-// ASCII 词边界，CJK 子串。RE2 无 lookaround，以手工边界检查等价实现
-// （Python: (?<![A-Za-z0-9_])kw(?![A-Za-z0-9_])）。
-func keywordMatches(text, keyword string) bool {
-	if !isASCII(keyword) {
-		return strings.Contains(text, keyword)
-	}
-	isWordByte := func(b byte) bool {
-		return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
-	}
-	for start := 0; ; {
-		idx := strings.Index(text[start:], keyword)
-		if idx < 0 {
-			return false
-		}
-		pos := start + idx
-		prevOK := pos == 0 || !isWordByte(text[pos-1])
-		end := pos + len(keyword)
-		nextOK := end >= len(text) || !isWordByte(text[end])
-		if prevOK && nextOK {
-			return true
-		}
-		start = pos + 1
-	}
-}
-
-// isASCII 全 ASCII 判定（对齐 Python str.isascii）。
-func isASCII(value string) bool {
-	for i := 0; i < len(value); i++ {
-		if value[i] > 0x7f {
-			return false
-		}
-	}
-	return true
-}
-
 // FilterDistinctPersonalizedCandidates R4 两条硬冲突下去重保序（对齐 topic_history.py:1809-1838）。
 // 这是终局清单助手而非专家池过滤器：过采样合法地含同桶多个替代；泛化/趋势卡
 // 既无来源桶也无身份锚，不占个性化去重槽位。
@@ -253,43 +410,6 @@ func FilterDistinctPersonalizedCandidates(candidates []map[string]any, targetCou
 	}
 	return kept
 }
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// v4 侧常量（topic_history.py:43/44/75/76）
-const (
-	// v4HistoryPolicyID v4 历史状态策略 ID
-	v4HistoryPolicyID = "topic-starter-mvp-v4"
-	// v4TaxonomyVersion 行为映射分类法版本
-	v4TaxonomyVersion = "v4-conversation-taxonomy-1"
-	// v4MappingPromptVersion 行为映射提示词版本
-	v4MappingPromptVersion = "v4-mapping-prompt-3"
-)
-
-// TaxonomyTags 项目适配的冻结会话域分类法（topic_history.py:86-105）。
-// 扩展只能通过 provisional 标签加显式协议版本升级。
-var TaxonomyTags = map[string]string{
-	"tech-ai-ml":                 "人工智能与机器学习",
-	"tech-software-dev":          "软件开发与工程",
-	"tech-hardware-devices":      "硬件与智能设备",
-	"science-math-research":      "数学与基础科学研究",
-	"science-life-medicine":      "生命科学与医学健康",
-	"finance-investment":         "金融与投资理财",
-	"business-career":            "商业与职业发展",
-	"education-learning":         "学习方法与教育",
-	"culture-history-humanities": "历史与人文",
-	"arts-media-entertainment":   "文艺与影音娱乐",
-	"gaming-interactive":         "游戏与互动娱乐",
-	"sports-fitness":             "体育运动与健身",
-	"travel-outdoor":             "旅行与户外",
-	"food-cooking":               "美食与烹饪",
-	"home-lifestyle":             "生活方式与家庭",
-	"society-news-current":       "社会时事与新闻",
-	"language-writing":           "语言与写作表达",
-	"psychology-self":            "心理与自我成长",
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // HistoryEmptyV4State 全新空白 v4 状态（⤴️ 31d：随 topic_history.py 整体落地后
 // 归位 topic_history.go 并由真实引擎消费）。
@@ -481,220 +601,6 @@ func HistorySaveV4State(store *TopicStarterStore, state map[string]any,
 	}
 	return stored, nil
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// stripHistoryWitness 剥离被顶替快照中全部 witness 字段
-// （Python save_history_state 内联双层循环 :2567-2575）
-func stripHistoryWitness(previous map[string]any) {
-	ledger, ok := previous["history_ledger"].(map[string]any)
-	if !ok {
-		return
-	}
-	sessions, ok := ledger["sessions"].(map[string]any)
-	if !ok {
-		return
-	}
-	for _, sessionState := range sessions {
-		sessionMap, ok := sessionState.(map[string]any)
-		if !ok {
-			continue
-		}
-		entries, ok := sessionMap["entries"].([]any)
-		if !ok {
-			continue
-		}
-		for _, entry := range entries {
-			entryMap, ok := entry.(map[string]any)
-			if !ok {
-				continue
-			}
-			delete(entryMap, "witness")
-		}
-	}
-}
-
-func mustMarshalNoEscape(value any) []byte {
-	data, err := marshalNoEscape(value)
-	if err != nil {
-		return []byte("{}")
-	}
-	return data
-}
-
-func pyStrOr(value any, fallback string) string {
-	if text := pyStr(value); text != "" {
-		return text
-	}
-	return fallback
-}
-
-func toFloatOr(value any, fallback float64) float64 {
-	if f, ok := toFloat(value); ok {
-		return f
-	}
-	return fallback
-}
-
-// ──────────────────────────── ⤴️ 31d 过渡：topic_history.py 纯函数切片（10.3.31b 依赖） ────────────────────────────
-
-// 以下类型与纯函数来自上游 topic_history.py（3818 行，属 31d），被 10.3.31b 的
-// topic_prepare 依赖。它们是确定性纯逻辑，31d 落地 topic_history.go 时整段**归位**
-// （搬移非重写），故不属兼容壳；唯一真过渡件是 HistoryEngine 引擎缝接口与
-// fakeHistoryEngine（TopicHistoryEngine 类 :2863-3818 属 31d，用户 2026-11-13
-// 拍板：31d 计划文档标注待回填，用真实类型回填后删除接口与 fake，规则 8）。
-
-// CanonicalBehavior 规范行为（topic_history.py:214-221）。
-type CanonicalBehavior struct {
-	// BehaviorIndex 行为全局序号
-	BehaviorIndex int
-	// SessionID 会话 ID
-	SessionID string
-	// Ordinal 会话内记录序号
-	Ordinal int
-	// Content 记录正文
-	Content string
-	// TimestampOr0 记录时间戳（非法回退 0）
-	TimestampOr0 float64
-	// RecordID 记录 ID（active_behaviors_from_records 视图才有）
-	RecordID string
-}
-
-// AnchorEvidence 锚点证据定位（topic_history.py:929-934）。
-type AnchorEvidence struct {
-	// Origin 证据来源（repeated_literal / model_span）
-	Origin string
-	// SourceLocator 来源定位
-	SourceLocator SourceLocator
-	// Start 0-based 起始（Python 字符索引）
-	Start int
-	// End end-exclusive 结束
-	End int
-}
-
-// AnchorBucket 单个记忆单元的冻结锚点面（topic_history.py:937-950）。
-type AnchorBucket struct {
-	// UnitID 记忆单元 ID
-	UnitID string
-	// Locators 来源定位元组
-	Locators []SourceLocator
-	// Anchors 允许的逐字锚点集合
-	Anchors []string
-	// ExplicitSingleEvidence D20 窄路径标记
-	ExplicitSingleEvidence bool
-	// IdentityAnchor 窄路径身份锚
-	IdentityAnchor string
-	// AnchorEvidence 锚点→证据定位
-	AnchorEvidence map[string][]AnchorEvidence
-	// PolicyId 策略 ID
-	PolicyId string
-	// ValidationStatus 校验状态
-	ValidationStatus string
-}
-
-// SpanProposal I1 API 输出；文本刻意缺席且永不信任（topic_history.py:683-689）。
-type SpanProposal struct {
-	// BehaviorId 行为序号
-	BehaviorId int
-	// SourceLocator 来源定位
-	SourceLocator SourceLocator
-	// Start 起始
-	Start int
-	// End 结束
-	End int
-}
-
-// ValidatedSpan 宿主回收的精确切片，与可替换的 I1 API 分离（topic_history.py:693-700）。
-type ValidatedSpan struct {
-	// BehaviorId 行为序号
-	BehaviorId int
-	// SourceLocator 来源定位
-	SourceLocator SourceLocator
-	// Start 起始
-	Start int
-	// End 结束
-	End int
-	// Text 切片原文
-	Text string
-}
-
-// ContextLimitInfo 上下文限额信息（topic_history.py:541-544）。
-type ContextLimitInfo struct {
-	// Value 限额值（nil 表示未验证）
-	Value *int
-	// Source 限额来源
-	Source string
-}
-
-// HistoryRefreshOutcome TopicHistoryEngine.refresh 的结果投影
-// （Python HistoryRefreshOutcome；仅收录 topic_prepare :656-688 消费的字段）。
-type HistoryRefreshOutcome struct {
-	// Status ok / blocked
-	Status string
-	// State 提交后的最新状态（成功时非 nil）
-	State map[string]any
-	// MemoryMode 记忆阶段模式
-	MemoryMode string
-	// MemoryOutcome 记忆阶段结果
-	MemoryOutcome string
-	// RewriteDetected 历史重写是否检出
-	RewriteDetected bool
-	// MappingBatches 尝试的映射批次数
-	MappingBatches int
-	// Reason 失败原因
-	Reason string
-}
-
-// HistoryRefreshRequest RefreshV5State 的入参（对齐 TopicHistoryEngine.__init__ :2866-2886）。
-type HistoryRefreshRequest struct {
-	// ModelName 模型名
-	ModelName string
-	// ContextLimit 上下文限额
-	ContextLimit ContextLimitInfo
-	// ModelProvenance 模型溯源
-	ModelProvenance map[string]any
-	// RecordsLoader 会话记录加载器（nil 用引擎默认）
-	RecordsLoader func() map[string][]map[string]any
-	// InvokeStage Ark 阶段调用器
-	InvokeStage StageInvokerFunc
-	// Now 时钟
-	Now func() float64
-}
-
-// HistoryEngine TopicHistoryEngine（topic_history.py:2863）的过渡缝接口。
-//
-// ⤴️ 31d：真实引擎落地后改为注入 *TopicHistoryEngine 并删除本接口与
-// fakeHistoryEngine（规则 8，锚点 HistoryEngine 于 internal/ 0 命中验收）。
-type HistoryEngine interface {
-	// RefreshV5State 执行 state_only_for_v5=True 的状态刷新
-	// （Python refresh :3473，v5 分支停在 Memory Update Gate，不进 Planner/Expert）。
-	RefreshV5State(ctx context.Context, req HistoryRefreshRequest) HistoryRefreshOutcome
-}
-
-// v5HistoryPolicyID v5 策略 ID（topic_history.py:65 _V5_POLICY_ID）。
-const v5HistoryPolicyID = "topic-starter-mvp-v5"
-
-// v5ValidationStatus v5 校验状态（:66 _V5_VALIDATION_STATUS）。
-const v5ValidationStatus = "unvalidated-v5"
-
-// v5MinCJKChars / v5MaxBucketDF Issue-01 校准常量（:70-72）。
-const (
-	v5MinCJKChars    = 2
-	v5MaxBucketDF    = 0.5
-	maxEvidenceChars = 2000
-)
-
-// cjkRE / asciiTokenRE / provisionalTagRE 正则（:80-82 与 topic_starter.py:45）。
-var (
-	cjkRE            = regexp.MustCompile(`[㐀-鿿]`)
-	asciiTokenRE     = regexp.MustCompile(`[A-Za-z0-9_-]+`)
-	provisionalTagRE = regexp.MustCompile(`^provisional:[a-z0-9][a-z0-9-]{0,63}$`)
-	tagLikeRE        = regexp.MustCompile(`<([A-Za-z0-9_-]+)>`)
-	upperSnakeRE     = regexp.MustCompile(`[A-Z0-9]+(?:_[A-Z0-9]+)+`)
-	cjkRunRE         = regexp.MustCompile(`[㐀-鿿]+`)
-	markdownLinkRE   = regexp.MustCompile(`\]\([^)]*\)`)
-	slashPathRE      = regexp.MustCompile(`(^|[^:\w])/\S+`)
-)
 
 // HistoryTimestampOrZero 记录时间戳安全读取（topic_history.py:224-230）。
 func HistoryTimestampOrZero(record map[string]any) float64 {
@@ -1049,13 +955,139 @@ func HistoryBuildAllowedGroundedAnchors(units []map[string]any, behaviors []Cano
 	return buckets
 }
 
-// verbatimSpanSystemPrompt I1 逐字锚点提议器系统提示词（topic_history.py:147-152，逐字复刻）。
-const verbatimSpanSystemPrompt = "你是逐字锚点位置提议器。对每条 behavior 可提议零个或多个原文片段。" +
-	"只输出 JSON {\"proposals\": [...]}；每项必须且只能包含 behavior_id、" +
-	"source_locator、start、end。source_locator 必须逐字复制输入，start/end 是" +
-	"0-based、end-exclusive 的 Python 字符索引。不要返回片段文本。"
+// NewFakeHistoryEngine 构造过渡引擎 fake（⤴️ 31d 删除）。
+func NewFakeHistoryEngine(store *TopicStarterStore) HistoryEngine {
+	return &fakeHistoryEngine{store: store}
+}
 
-// ──────────────────────────── ⤴️ 31d 过渡：切片私有助手 ────────────────────────────
+// RefreshV5State 空历史确定性路径（对齐 refresh :3473-3620 的零记录分支语义）。
+func (e *fakeHistoryEngine) RefreshV5State(_ context.Context, req HistoryRefreshRequest) HistoryRefreshOutcome {
+	previous, ok := HistoryLoadLatestV4(e.store)
+	var state map[string]any
+	if ok {
+		state = deepCopyMap(previous)
+	} else {
+		state = HistoryEmptyV4State()
+	}
+	state["schema_version"] = v4SnapshotSchema
+	state["policy_id"] = v4HistoryPolicyID
+	records := map[string][]map[string]any{}
+	if req.RecordsLoader != nil {
+		records = req.RecordsLoader()
+	}
+	if len(records) > 0 {
+		return HistoryRefreshOutcome{Status: "blocked", Reason: "history_engine_transitional"}
+	}
+	return HistoryRefreshOutcome{Status: "ok", State: state}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// negativePreferenceTerms 负偏好词条（对齐 topic_history.py:1895-1902 _negative_preference_terms）。
+func negativePreferenceTerms(preference map[string]any) []string {
+	terms := []string{strings.TrimSpace(str(preference["direction"]))}
+	for _, key := range []string{"aliases", "anchors"} {
+		for _, term := range anySliceToStrings(preference[key]) {
+			if strings.TrimSpace(term) != "" {
+				terms = append(terms, strings.TrimSpace(term))
+			}
+		}
+	}
+	out := []string{}
+	for _, term := range terms {
+		if term != "" {
+			out = append(out, term)
+		}
+	}
+	return out
+}
+
+// keywordMatches v3 关键词匹配（对齐 topic_starter.py:844-851 _keyword_matches）。
+// ASCII 词边界，CJK 子串。RE2 无 lookaround，以手工边界检查等价实现
+// （Python: (?<![A-Za-z0-9_])kw(?![A-Za-z0-9_])）。
+func keywordMatches(text, keyword string) bool {
+	if !isASCII(keyword) {
+		return strings.Contains(text, keyword)
+	}
+	isWordByte := func(b byte) bool {
+		return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
+	}
+	for start := 0; ; {
+		idx := strings.Index(text[start:], keyword)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		prevOK := pos == 0 || !isWordByte(text[pos-1])
+		end := pos + len(keyword)
+		nextOK := end >= len(text) || !isWordByte(text[end])
+		if prevOK && nextOK {
+			return true
+		}
+		start = pos + 1
+	}
+}
+
+// isASCII 全 ASCII 判定（对齐 Python str.isascii）。
+func isASCII(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] > 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// stripHistoryWitness 剥离被顶替快照中全部 witness 字段
+// （Python save_history_state 内联双层循环 :2567-2575）
+func stripHistoryWitness(previous map[string]any) {
+	ledger, ok := previous["history_ledger"].(map[string]any)
+	if !ok {
+		return
+	}
+	sessions, ok := ledger["sessions"].(map[string]any)
+	if !ok {
+		return
+	}
+	for _, sessionState := range sessions {
+		sessionMap, ok := sessionState.(map[string]any)
+		if !ok {
+			continue
+		}
+		entries, ok := sessionMap["entries"].([]any)
+		if !ok {
+			continue
+		}
+		for _, entry := range entries {
+			entryMap, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			delete(entryMap, "witness")
+		}
+	}
+}
+
+func mustMarshalNoEscape(value any) []byte {
+	data, err := marshalNoEscape(value)
+	if err != nil {
+		return []byte("{}")
+	}
+	return data
+}
+
+func pyStrOr(value any, fallback string) string {
+	if text := pyStr(value); text != "" {
+		return text
+	}
+	return fallback
+}
+
+func toFloatOr(value any, fallback float64) float64 {
+	if f, ok := toFloat(value); ok {
+		return f
+	}
+	return fallback
+}
 
 // pyRuneSlice Python 字符索引切片 content[start:end]。
 func pyRuneSlice(content string, start, end int) string {
@@ -1257,12 +1289,6 @@ func cleanEvidenceContent(content string) string {
 	return cleaned
 }
 
-// locatorContent 清洗证据条目（locator, content）二元组。
-type locatorContent struct {
-	locator SourceLocator
-	content string
-}
-
 // asciiRepeatedAnchors v3 的重复标识符路径，重键到规范定位
 // （topic_history.py:968-1013）。
 func asciiRepeatedAnchors(cleaned []locatorContent) []positionedTerm {
@@ -1316,20 +1342,6 @@ func asciiRepeatedAnchors(cleaned []locatorContent) []positionedTerm {
 		results = append(results, positionedTerm{position: entry.firstFormIndex[canonical], term: canonical})
 	}
 	return results
-}
-
-// occurrenceEntry 折叠词的出现登记。
-type occurrenceEntry struct {
-	locators       map[SourceLocator]bool
-	forms          map[string]int
-	formOrder      []string
-	firstFormIndex map[string][2]int
-}
-
-// positionedTerm 带首现位置的词元。
-type positionedTerm struct {
-	position [2]int
-	term     string
 }
 
 // chineseRepeatedAnchors CJK 路径：极大重复字面子串（topic_history.py:1017-1114）。
@@ -1723,41 +1735,6 @@ func applyV5MaxBucketDF(buckets map[string]AnchorBucket) map[string]AnchorBucket
 		}
 	}
 	return filtered
-}
-
-// ──────────────────────────── ⤴️ 31d 过渡：引擎缝 fake ────────────────────────────
-
-// fakeHistoryEngine 过渡期引擎：仅实现空历史的确定性路径（无记录 → 重扫描无新行为
-// → 映射跳过 → 门不触发 → ok）。任何真实历史刷新都必须等 31d 的
-// TopicHistoryEngine（用户 2026-11-13 拍板，31d 计划文档须标注待回填）。
-type fakeHistoryEngine struct {
-	store *TopicStarterStore
-}
-
-// NewFakeHistoryEngine 构造过渡引擎 fake（⤴️ 31d 删除）。
-func NewFakeHistoryEngine(store *TopicStarterStore) HistoryEngine {
-	return &fakeHistoryEngine{store: store}
-}
-
-// RefreshV5State 空历史确定性路径（对齐 refresh :3473-3620 的零记录分支语义）。
-func (e *fakeHistoryEngine) RefreshV5State(_ context.Context, req HistoryRefreshRequest) HistoryRefreshOutcome {
-	previous, ok := HistoryLoadLatestV4(e.store)
-	var state map[string]any
-	if ok {
-		state = deepCopyMap(previous)
-	} else {
-		state = HistoryEmptyV4State()
-	}
-	state["schema_version"] = v4SnapshotSchema
-	state["policy_id"] = v4HistoryPolicyID
-	records := map[string][]map[string]any{}
-	if req.RecordsLoader != nil {
-		records = req.RecordsLoader()
-	}
-	if len(records) > 0 {
-		return HistoryRefreshOutcome{Status: "blocked", Reason: "history_engine_transitional"}
-	}
-	return HistoryRefreshOutcome{Status: "ok", State: state}
 }
 
 // positionLess 首现位置二元组比较。

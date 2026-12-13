@@ -84,8 +84,34 @@ type InterruptionState struct {
 	PendingComponentID string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// InterruptAnswer 一条答案，由中断处理器归属到它所回答的中断。
+// 字段含义（对齐 Python InterruptAnswer）：
+//   - Owner：被回答中断的 interrupt_owner；只有那个 rail 会收到这条答案。
+//   - Kind：被回答中断的 interrupt_kind。
+//   - Value：宿主发来的答案原值。
+//   - Request：被回答的请求（如带客户端运行参数的 ClientToolRequest）。
+//   - Carried：该答案在同一个仍暂停的调用的更早一轮恢复中已给出并被处理。
+//   - Unaddressed：该恢复输入是纯文本，未指定任何中断（提供给该调用上挂起的中断）。
+//
+// Python: class InterruptAnswer(BaseModel)
+type InterruptAnswer struct {
+	// Owner 被回答中断的 owner
+	Owner string
+	// Kind 被回答中断的类型
+	Kind string
+	// Value 宿主发来的答案
+	Value any
+	// Request 被回答的请求。Python 存 InterruptRequest 子类实例
+	// （如 AskUserRequest、ClientToolRequest）；Go 用 InterruptRequester
+	// 接口保留子类完整字段（saveAutoConfirm 等经 GetAutoConfirmKey 读取）。
+	Request InterruptRequester
+	// Carried 是否为更早恢复轮次已处理的答案
+	Carried bool
+	// Unaddressed 是否为未指定中断的纯文本输入
+	Unaddressed bool
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// InterruptionKey ReActAgent 中断状态键
 	InterruptionKey = "__react_agent_interruption__"
@@ -114,32 +140,3 @@ const (
 	// Python: TOOL_CALLS_STILL_PAUSED_KEY
 	ToolCallsStillPausedKey = "_tool_calls_still_paused"
 )
-
-// ──────────────────────────── 结构体（恢复答案） ────────────────────────────
-
-// InterruptAnswer 一条答案，由中断处理器归属到它所回答的中断。
-// 字段含义（对齐 Python InterruptAnswer）：
-//   - Owner：被回答中断的 interrupt_owner；只有那个 rail 会收到这条答案。
-//   - Kind：被回答中断的 interrupt_kind。
-//   - Value：宿主发来的答案原值。
-//   - Request：被回答的请求（如带客户端运行参数的 ClientToolRequest）。
-//   - Carried：该答案在同一个仍暂停的调用的更早一轮恢复中已给出并被处理。
-//   - Unaddressed：该恢复输入是纯文本，未指定任何中断（提供给该调用上挂起的中断）。
-//
-// Python: class InterruptAnswer(BaseModel)
-type InterruptAnswer struct {
-	// Owner 被回答中断的 owner
-	Owner string
-	// Kind 被回答中断的类型
-	Kind string
-	// Value 宿主发来的答案
-	Value any
-	// Request 被回答的请求。Python 存 InterruptRequest 子类实例
-	// （如 AskUserRequest、ClientToolRequest）；Go 用 InterruptRequester
-	// 接口保留子类完整字段（saveAutoConfirm 等经 GetAutoConfirmKey 读取）。
-	Request InterruptRequester
-	// Carried 是否为更早恢复轮次已处理的答案
-	Carried bool
-	// Unaddressed 是否为未指定中断的纯文本输入
-	Unaddressed bool
-}

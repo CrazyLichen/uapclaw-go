@@ -27,31 +27,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/interrupt"
 )
 
-// errExitREPL /exit、/quit 的哨兵错误（Python _ExitREPL）。
-var errExitREPL = fmt.Errorf("exit repl")
-
-// skillMDPaths 已注册技能命令：/name → SKILL.md 路径。
-// Python: _SKILL_COMMANDS（映射到 Skill 对象；Go 存路径）
-var skillMDPaths = map[string]string{}
-
-// askUserRequestAlias AskUserRequest 的局部别名（ask_user 中断的扩展字段）。
-type askUserRequestAlias = interrupt.AskUserRequest
-
-// REPL 交互循环。
-//
-// Python: openjiuwen/harness/cli/ui/repl.py（1316 行）
-//
-// 全量符号：RunREPL 主循环 + InterruptManager 三层 Ctrl+C + slash 命令
-// 处理器（/help /exit /quit /clear /status /cost /compact /sessions，
-// /auto-harness 调用点做桩挂 ⏵ 领域十四）+ 交互应答渲染与收集。
-//
-// 已知偏差 D-prompt：Python 的 PromptSession（prompt_toolkit）提供行编辑、
-// 历史浏览与 slash 补全；Go 侧 RunREPL 默认用 bufio 按行读取（TTY 与
-// 管道同一路径），PromptFn 可注入测试。补全数据仍由 SortedSkillNames
-// 暴露；go-prompt 接线 ⏵ 后续打磨（不影响功能正确性）。
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // InterruptManager 三层 Ctrl+C 处理器。
 // 窗口期内第 1 次：中止当前流；第 2 次：警告；第 3 次：退出。
 // Python: repl.py:49-80 InterruptManager
@@ -87,7 +62,17 @@ type REPL struct {
 	now func() float64
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// askUserRequestAlias AskUserRequest 的局部别名（ask_user 中断的扩展字段）。
+type askUserRequestAlias = interrupt.AskUserRequest
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// errExitREPL /exit、/quit 的哨兵错误（Python _ExitREPL）。
+var errExitREPL = fmt.Errorf("exit repl")
+
+// skillMDPaths 已注册技能命令：/name → SKILL.md 路径。
+// Python: _SKILL_COMMANDS（映射到 Skill 对象；Go 存路径）
+var skillMDPaths = map[string]string{}
 
 // SlashCommands 内置 slash 命令集合。
 // Python: repl.py:656-666 SLASH_COMMANDS
@@ -116,7 +101,6 @@ var SlashDescriptions = map[string]string{
 var skillCommands = map[string]string{}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // IsSlashCommand 输入是否是已注册的 slash 命令（内置或技能）。
 //
 // 内置判定用 SlashCommands（含隐藏别名 /quit），而非
@@ -603,8 +587,18 @@ func (r *REPL) answerFreeForm(promptFn func(string) (string, error)) (any, error
 	return answer, nil
 }
 
-// ──────────────────────────── 非导出函数（slash 处理器） ────────────────────────────
+// DefaultSkillDirsForREPL REPL 启动期扫描的默认 skill 目录。
+// Python: repl.py:744-749 _DEFAULT_SKILL_DIRS
+func DefaultSkillDirsForREPL() []string {
+	return []string{
+		"~/.openjiuwen/workspace/skills",
+		"~/.claude/skills",
+		"~/.codex/skills",
+		"~/.jiuwenclaw/workspace/skills",
+	}
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // cmdHelp 显示可用命令。
 // Python: repl.py:88-116 _cmd_help
 func cmdHelp(out io.Writer) {
@@ -916,15 +910,4 @@ func toString(v any) string {
 		return ""
 	}
 	return fmt.Sprint(v)
-}
-
-// DefaultSkillDirsForREPL REPL 启动期扫描的默认 skill 目录。
-// Python: repl.py:744-749 _DEFAULT_SKILL_DIRS
-func DefaultSkillDirsForREPL() []string {
-	return []string{
-		"~/.openjiuwen/workspace/skills",
-		"~/.claude/skills",
-		"~/.codex/skills",
-		"~/.jiuwenclaw/workspace/skills",
-	}
 }

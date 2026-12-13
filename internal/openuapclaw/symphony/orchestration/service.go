@@ -65,12 +65,6 @@ type FingerprintArtifactLike interface {
 	SourceSnapshot() *models.SourceSnapshot
 }
 
-// interfacesModelResponseObserver 观察者别名
-type interfacesModelResponseObserver = interfaces.ModelResponseObserver
-
-// symphonyLLM 语义模型（对齐 Python Model 具体类型；适配器已取消——16.3 审查拍板）
-type symphonyLLM = corellm.Model
-
 // OrchestrationService 能力图谱生命周期与在线计划真身（对齐 service.py:56 OrchestrationService）。
 type OrchestrationService struct {
 	// graphArtifactRoot 工件根目录
@@ -105,6 +99,54 @@ type OrchestrationService struct {
 	cancelCurrent context.CancelFunc
 }
 
+// buildProgressDispatcher 单 worker 序列化派发器。
+type buildProgressDispatcher struct {
+	callback ProgressCallback
+	queue    chan queuedBuildProgress
+	done     chan struct{}
+	workerWG sync.WaitGroup
+	mu       sync.Mutex
+	workerOn bool
+}
+
+// queuedBuildProgress 队列条目（对齐 _QueuedBuildProgress）。
+type queuedBuildProgress struct {
+	item       OrchestrationProgress
+	completion chan error
+}
+
+// shortCircuitResult 快短路结果哨兵（Build 内部控制流用）。
+type shortCircuitResult struct{ result *GraphBuildResult }
+
+func (e shortCircuitResult) Error() string { return "short-circuit" }
+
+// matcherResolverAdapter OntologyMatcher → graph.RelationResolver 适配。
+type matcherResolverAdapter struct{ inner *matcher.OntologyMatcher }
+
+func (a matcherResolverAdapter) Match(ctx context.Context, registry *graph.SkillRegistry, candidates []*graph.RelationCandidate) ([]*graph.LLMMatch, error) {
+	return a.inner.Match(ctx, registry, candidates)
+}
+
+func (a matcherResolverAdapter) ManifestMetadata() (map[string]any, error) {
+	return a.inner.ManifestMetadata()
+}
+
+func (a matcherResolverAdapter) ResolverThresholds() map[string]float64 {
+	return a.inner.ResolverThresholds()
+}
+
+func (a matcherResolverAdapter) ResolverDiagnostics() []graph.GraphDiagnostic {
+	return a.inner.ResolverDiagnostics()
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// interfacesModelResponseObserver 观察者别名
+type interfacesModelResponseObserver = interfaces.ModelResponseObserver
+
+// symphonyLLM 语义模型（对齐 Python Model 具体类型；适配器已取消——16.3 审查拍板）
+type symphonyLLM = corellm.Model
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewOrchestrationService 构造（对齐 service.py:57 __init__，步骤顺序不变）。
 func NewOrchestrationService(params ServiceParams) (*OrchestrationService, error) {
 	config := params.Config
@@ -680,8 +722,12 @@ func (s *OrchestrationService) buildDone() bool {
 	return !s.building
 }
 
-// ──────────────────────────── 包级助手（对齐 service.py 尾部函数） ────────────────────────────
+// SanitizeMatcherMetadataPublic matcher 元数据脱敏公开入口（复用 16.1 shared identity）。
+func SanitizeMatcherMetadataPublic(metadata map[string]any) map[string]any {
+	return shared.SanitizeMetadata(metadata)
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // resolveProgressCallback 进度回调二选一（对齐 service.py:594 _resolve_progress_callback）。
 func resolveProgressCallback(progress, progressCallback ProgressCallback) ProgressCallback {
 	// Python 互斥校验省略（Go 无法比较函数值等价性；同传两非 nil 回调取 progress）
@@ -844,24 +890,6 @@ func versionID(generatedAt string, snapshot map[string]any) (string, error) {
 	sum := sha256.Sum256(serialized)
 	digest := hex.EncodeToString(sum[:])[:10]
 	return stamp + "-" + digest, nil
-}
-
-// ──────────────────────────── 构建进度派发器（对齐 service.py:681） ────────────────────────────
-
-// buildProgressDispatcher 单 worker 序列化派发器。
-type buildProgressDispatcher struct {
-	callback ProgressCallback
-	queue    chan queuedBuildProgress
-	done     chan struct{}
-	workerWG sync.WaitGroup
-	mu       sync.Mutex
-	workerOn bool
-}
-
-// queuedBuildProgress 队列条目（对齐 _QueuedBuildProgress）。
-type queuedBuildProgress struct {
-	item       OrchestrationProgress
-	completion chan error
 }
 
 // newBuildProgressDispatcher 构造（对齐 __init__；队列容量对齐 asyncio.Queue 无界 → 大缓冲）。
@@ -1031,13 +1059,6 @@ func (d *buildProgressDispatcher) deliverSync(item OrchestrationProgress) error 
 	return nil
 }
 
-// ──────────────────────────── 附加助手 ────────────────────────────
-
-// shortCircuitResult 快短路结果哨兵（Build 内部控制流用）。
-type shortCircuitResult struct{ result *GraphBuildResult }
-
-func (e shortCircuitResult) Error() string { return "short-circuit" }
-
 // asShortCircuit 哨兵解包
 func asShortCircuit(err error, target *shortCircuitResult) bool {
 	sc, ok := err.(shortCircuitResult)
@@ -1068,33 +1089,9 @@ func canonicalJSONValue(value any) string {
 	return string(encoded)
 }
 
-// matcherResolverAdapter OntologyMatcher → graph.RelationResolver 适配。
-type matcherResolverAdapter struct{ inner *matcher.OntologyMatcher }
-
-func (a matcherResolverAdapter) Match(ctx context.Context, registry *graph.SkillRegistry, candidates []*graph.RelationCandidate) ([]*graph.LLMMatch, error) {
-	return a.inner.Match(ctx, registry, candidates)
-}
-
-func (a matcherResolverAdapter) ManifestMetadata() (map[string]any, error) {
-	return a.inner.ManifestMetadata()
-}
-
-func (a matcherResolverAdapter) ResolverThresholds() map[string]float64 {
-	return a.inner.ResolverThresholds()
-}
-
-func (a matcherResolverAdapter) ResolverDiagnostics() []graph.GraphDiagnostic {
-	return a.inner.ResolverDiagnostics()
-}
-
 // planNotImplemented D-16-2-c 转发桩（⤴️16.6）
 func planNotImplemented() (OrchestrationPlan, error) {
 	return nil, fmt.Errorf("OrchestrationService.plan is not implemented until 16.6 (D-16-2-c).")
-}
-
-// SanitizeMatcherMetadataPublic matcher 元数据脱敏公开入口（复用 16.1 shared identity）。
-func SanitizeMatcherMetadataPublic(metadata map[string]any) map[string]any {
-	return shared.SanitizeMetadata(metadata)
 }
 
 // matcherGraphConfig matcher 图配置（对齐 matcher.graph_config）

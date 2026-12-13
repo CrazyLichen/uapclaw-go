@@ -29,9 +29,6 @@ type SubWorkflowStreamState struct {
 	accumulatedOutputs []any
 }
 
-// SubWorkflowOption 子工作流组件构造选项（Python keyword-only 参数的 Go 惯用法承载，D-14b-4）
-type SubWorkflowOption func(*SubWorkflowComponent)
-
 // SubWorkflowComponent 子工作流嵌套组件（Python workflow_comp.py:66-96 一比一）。
 // 嵌入 WorkflowComponent：执行面经 InvokeFn/StreamFn 槽、包装序由基类
 // OnInvoke/OnStream 承担；GraphInvoker/ComponentType 经方法提升遮蔽 override
@@ -55,13 +52,19 @@ type SubWorkflowComponent struct {
 		kwargs map[string]any) (<-chan any, error)
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// SubWorkflowOption 子工作流组件构造选项（Python keyword-only 参数的 Go 惯用法承载，D-14b-4）
+type SubWorkflowOption func(*SubWorkflowComponent)
 
+// ──────────────────────────── 常量 ────────────────────────────
 // SubWorkflowComponentType 子工作流组件类型标签（Python SUB_WORKFLOW_COMPONENT）
 const SubWorkflowComponentType = "sub_workflow"
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期断言：实现 visualization 子图源接口
+var _ visualization.SubgraphSource = (*SubWorkflowComponent)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSubWorkflowComponent 构造子工作流组件（Python __init__ :66-75）。
 // subWorkflow 为 nil → StatusComponentSubWorkflowParamInvalid 复刻 build_error 文案。
 func NewSubWorkflowComponent(subWorkflow *workflow.Workflow, opts ...SubWorkflowOption) (*SubWorkflowComponent, error) {
@@ -104,7 +107,6 @@ func (c *SubWorkflowComponent) GetStreamOutput() map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newSubWorkflowComponent 内部构造（测试缝经 subWorkflowInvokeFn/subWorkflowStreamFn 注入）
 func newSubWorkflowComponent(subWorkflow *workflow.Workflow, opts ...SubWorkflowOption) (*SubWorkflowComponent, error) {
 	if subWorkflow == nil {
@@ -289,6 +291,3 @@ func (c *SubWorkflowComponent) SubWorkflowDrawableSubgraph() *visualization.Draw
 	}
 	return c.subWorkflow.Internal().Drawable().GetGraph()
 }
-
-// 编译期断言：实现 visualization 子图源接口
-var _ visualization.SubgraphSource = (*SubWorkflowComponent)(nil)

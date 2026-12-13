@@ -26,17 +26,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// ValidationProfileName 隐藏 Validation profile 名。
-const ValidationProfileName = "validation-general-v1"
-
-// yamlManifestNames YAML manifest 候选。
-var yamlManifestNames = []string{"harness_config.yaml", "expert_harness.yaml", "harness.yaml"}
-
-// manifestNames manifest 候选全集。
-var manifestNames = []string{"manifest.json", "harness_config.yaml", "expert_harness.yaml", "harness.yaml"}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TaskMaterialization 一个任务的路径与非敏感哈希清单。
 type TaskMaterialization struct {
 	// Dataset 数据集物化结果。
@@ -90,6 +79,18 @@ type TaskMaterializer struct {
 	allowMissingHarness bool
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// ValidationProfileName 隐藏 Validation profile 名。
+const ValidationProfileName = "validation-general-v1"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// yamlManifestNames YAML manifest 候选。
+var yamlManifestNames = []string{"harness_config.yaml", "expert_harness.yaml", "harness.yaml"}
+
+// manifestNames manifest 候选全集。
+var manifestNames = []string{"manifest.json", "harness_config.yaml", "expert_harness.yaml", "harness.yaml"}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTaskMaterializer 构造（roots 为空串表示未配置）。
 func NewTaskMaterializer(tasksRoot string, datasetRoot, harnessRoot string, allowMissingHarness bool) *TaskMaterializer {
 	abs, err := filepath.Abs(tasksRoot)
@@ -493,6 +494,7 @@ func (m *TaskMaterializer) sourceFile(rawPath, allowedRoot, label string) (strin
 	return path, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // loadEvobenchSuite Evo-Bench 套件转换（domain 过滤；普通 cases 输入返回 nil）。
 func loadEvobenchSuite(source, domain string) (map[string]any, error) {
 	data, err := os.ReadFile(source)

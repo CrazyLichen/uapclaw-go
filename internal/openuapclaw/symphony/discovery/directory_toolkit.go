@@ -23,76 +23,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 输出预算与限制常量（对齐 directory_toolkit.py:22-38）
-const (
-	minOutputChars        = 512
-	maxOutputChars        = 48000
-	maxLines              = 5000
-	skillDescriptionChars = 180
-	defaultSearchPageSize = 10
-	maxCursors            = 32
-	cursorFooterChars     = 96
-	shortenedMarker       = "[skill_index output shortened to fit output budget]"
-	directoryToolIDDomain = "openjiuwen.skill-index-tool.v1\x00"
-	maxPathsItems         = 32
-	maxPathChars          = 4096
-	maxIdentifierChars    = 512
-	maxQueryChars         = 512
-	maxPerQueryLimit      = 10
-	maxSimpleLimit        = 10
-	snippetChars          = 180
-	directoryDescLimit    = 300
-	listDescLimit         = 240
-	selectWhenLimit       = 96
-)
-
-// 操作/视图/匹配等枚举集合（对齐 :29-36）
-var (
-	operations         = []string{"list", "search", "read"}
-	modelOperations    = []string{"list", "search"}
-	listViews          = []string{"names", "details", "tree"}
-	searchMatches      = []string{"content", "name", "path"}
-	searchResults      = []string{"files", "matches"}
-	readModes          = []string{"full", "head", "range"}
-	pipelineOps        = []string{"limit", "slice", "filter", "count"}
-	outputModes        = []string{"entries", "count"}
-	allowedStageFields = map[string]bool{
-		"operation": true, "query": true, "lines": true, "start_line": true,
-		"end_line": true, "case_insensitive": true, "invert": true, "fixed_strings": true,
-	}
-)
-
-// skillIndexDefaults 简单请求缺省参数（对齐 _SKILL_INDEX_DEFAULTS :39-60）。
-func skillIndexDefaults() map[string]any {
-	return map[string]any{
-		"view":                      "names",
-		"recursive":                 false,
-		"directory_entry":           false,
-		"directories_only":          false,
-		"query":                     nil,
-		"queries":                   nil,
-		"per_query_limit":           nil,
-		"match":                     "content",
-		"result":                    "files",
-		"case_insensitive":          true,
-		"fixed_strings":             false,
-		"max_depth":                 nil,
-		"read_mode":                 "full",
-		"line_count":                nil,
-		"start_line":                nil,
-		"end_line":                  nil,
-		"pipeline":                  nil,
-		"output_mode":               "entries",
-		"max_output_chars":          nil,
-		"disable_output_truncation": false,
-	}
-}
-
-// cardProperties 工具卡允许的入参键（对齐 _tool_card input_params properties）
-var cardProperties = map[string]bool{"operation": true, "category": true, "query": true, "cursor": true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // row 一行输出（对齐 _Row）
 type row struct {
 	text     string
@@ -118,49 +48,6 @@ type cursorState struct {
 	fingerprint string
 }
 
-// directoryFunction 工具入参规范化层（对齐 _DirectoryFunction.invoke）
-// 说明：Python 以 LocalFunction 子类覆写 invoke 做拒绝与归一化；
-// Go 侧以独立函数 skillIndexToolInvoke 承载同一层职责。
-func skillIndexToolInvoke(tk *InstalledSkillsDirectoryToolkit, inputs map[string]any) (SkillDCICommandResult, error) {
-	if inputs != nil {
-		unexpected := make([]string, 0)
-		for k := range inputs {
-			if !cardProperties[k] {
-				unexpected = append(unexpected, k)
-			}
-		}
-		if len(unexpected) > 0 {
-			sort.Strings(unexpected)
-			return SkillDCICommandResult{}, fmt.Errorf(
-				"Unknown skill_index arguments: %s. "+
-					"Only operation, category, query, cursor are accepted. "+
-					`Use {"operation":"list","category":"A > B"} or `+
-					`{"operation":"search","query":["keywords"],"category":"A > B"}; `+
-					"omit category for root/global. Disk paths and globs belong to file tools. "+
-					"For the next page, copy [next] unchanged.", strings.Join(unexpected, ", "))
-		}
-		normalized := make(map[string]any, len(inputs))
-		for k, v := range inputs {
-			normalized[k] = v
-		}
-		if category, ok := normalized["category"].(string); ok && strings.TrimSpace(category) == "" {
-			delete(normalized, "category")
-		}
-		query, hasQuery := normalized["query"]
-		if op, _ := normalized["operation"].(string); op == "search" {
-			if q, ok := query.(string); ok {
-				normalized["query"] = []any{q}
-			}
-		} else if op == "list" && hasQuery {
-			if list, ok := query.([]any); ok && len(list) == 0 {
-				delete(normalized, "query")
-			}
-		}
-		return tk.SkillIndex(normalized)
-	}
-	return tk.SkillIndex(nil)
-}
-
 // InstalledSkillsDirectoryToolkit 单一 live 目录视图上的类型化操作面（对齐主类）
 type InstalledSkillsDirectoryToolkit struct {
 	environment           *SkillFS
@@ -174,8 +61,66 @@ type InstalledSkillsDirectoryToolkit struct {
 	closed                bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// toolEntry 工具暴露条目。
+type toolEntry struct {
+	ToolID string
+	Name   string
+	Card   map[string]any
+	Invoke func(inputs map[string]any) (SkillDCICommandResult, error)
+}
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// ToolEntry 工具暴露条目（Go 侧 LocalFunction 等价载体，导出别名供跨包消费）。
+type ToolEntry = toolEntry
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 输出预算与限制常量（对齐 directory_toolkit.py:22-38）
+const (
+	minOutputChars        = 512
+	maxOutputChars        = 48000
+	maxLines              = 5000
+	skillDescriptionChars = 180
+	defaultSearchPageSize = 10
+	maxCursors            = 32
+	cursorFooterChars     = 96
+	shortenedMarker       = "[skill_index output shortened to fit output budget]"
+	directoryToolIDDomain = "openjiuwen.skill-index-tool.v1\x00"
+	maxPathsItems         = 32
+	maxPathChars          = 4096
+	maxIdentifierChars    = 512
+	maxQueryChars         = 512
+	maxPerQueryLimit      = 10
+	maxSimpleLimit        = 10
+	snippetChars          = 180
+	directoryDescLimit    = 300
+	listDescLimit         = 240
+	selectWhenLimit       = 96
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 操作/视图/匹配等枚举集合（对齐 :29-36）
+var (
+	operations         = []string{"list", "search", "read"}
+	modelOperations    = []string{"list", "search"}
+	listViews          = []string{"names", "details", "tree"}
+	searchMatches      = []string{"content", "name", "path"}
+	searchResults      = []string{"files", "matches"}
+	readModes          = []string{"full", "head", "range"}
+	pipelineOps        = []string{"limit", "slice", "filter", "count"}
+	outputModes        = []string{"entries", "count"}
+	allowedStageFields = map[string]bool{
+		"operation": true, "query": true, "lines": true, "start_line": true,
+		"end_line": true, "case_insensitive": true, "invert": true, "fixed_strings": true,
+	}
+)
+
+// cardProperties 工具卡允许的入参键（对齐 _tool_card input_params properties）
+var cardProperties = map[string]bool{"operation": true, "category": true, "query": true, "cursor": true}
+
+// fnmatchReCache fnmatch 正则缓存
+var fnmatchReCache = map[string]*regexp.Regexp{}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewInstalledSkillsDirectoryToolkit 构造（对齐 __init__ :174-201）。
 func NewInstalledSkillsDirectoryToolkit(environment *SkillFS, sessionScope string, incrementalNoticeMaxChars int) (*InstalledSkillsDirectoryToolkit, error) {
 	if environment == nil {
@@ -309,6 +254,74 @@ func (t *InstalledSkillsDirectoryToolkit) Close() {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// skillIndexDefaults 简单请求缺省参数（对齐 _SKILL_INDEX_DEFAULTS :39-60）。
+func skillIndexDefaults() map[string]any {
+	return map[string]any{
+		"view":                      "names",
+		"recursive":                 false,
+		"directory_entry":           false,
+		"directories_only":          false,
+		"query":                     nil,
+		"queries":                   nil,
+		"per_query_limit":           nil,
+		"match":                     "content",
+		"result":                    "files",
+		"case_insensitive":          true,
+		"fixed_strings":             false,
+		"max_depth":                 nil,
+		"read_mode":                 "full",
+		"line_count":                nil,
+		"start_line":                nil,
+		"end_line":                  nil,
+		"pipeline":                  nil,
+		"output_mode":               "entries",
+		"max_output_chars":          nil,
+		"disable_output_truncation": false,
+	}
+}
+
+// directoryFunction 工具入参规范化层（对齐 _DirectoryFunction.invoke）
+// 说明：Python 以 LocalFunction 子类覆写 invoke 做拒绝与归一化；
+// Go 侧以独立函数 skillIndexToolInvoke 承载同一层职责。
+func skillIndexToolInvoke(tk *InstalledSkillsDirectoryToolkit, inputs map[string]any) (SkillDCICommandResult, error) {
+	if inputs != nil {
+		unexpected := make([]string, 0)
+		for k := range inputs {
+			if !cardProperties[k] {
+				unexpected = append(unexpected, k)
+			}
+		}
+		if len(unexpected) > 0 {
+			sort.Strings(unexpected)
+			return SkillDCICommandResult{}, fmt.Errorf(
+				"Unknown skill_index arguments: %s. "+
+					"Only operation, category, query, cursor are accepted. "+
+					`Use {"operation":"list","category":"A > B"} or `+
+					`{"operation":"search","query":["keywords"],"category":"A > B"}; `+
+					"omit category for root/global. Disk paths and globs belong to file tools. "+
+					"For the next page, copy [next] unchanged.", strings.Join(unexpected, ", "))
+		}
+		normalized := make(map[string]any, len(inputs))
+		for k, v := range inputs {
+			normalized[k] = v
+		}
+		if category, ok := normalized["category"].(string); ok && strings.TrimSpace(category) == "" {
+			delete(normalized, "category")
+		}
+		query, hasQuery := normalized["query"]
+		if op, _ := normalized["operation"].(string); op == "search" {
+			if q, ok := query.(string); ok {
+				normalized["query"] = []any{q}
+			}
+		} else if op == "list" && hasQuery {
+			if list, ok := query.([]any); ok && len(list) == 0 {
+				delete(normalized, "query")
+			}
+		}
+		return tk.SkillIndex(normalized)
+	}
+	return tk.SkillIndex(nil)
+}
 
 // popArg 取键并删除（模拟 Python kwargs.pop）。
 func popArg(arguments map[string]any, key string) any {
@@ -1246,19 +1259,6 @@ func (t *InstalledSkillsDirectoryToolkit) read(view *SkillDirectoryView, skills 
 	return execution{rows: rows, totalCount: len(rows), complete: true}, nil
 }
 
-// ──────────────────────────── 工具卡 ────────────────────────────
-
-// ToolEntry 工具暴露条目（Go 侧 LocalFunction 等价载体，导出别名供跨包消费）。
-type ToolEntry = toolEntry
-
-// toolEntry 工具暴露条目。
-type toolEntry struct {
-	ToolID string
-	Name   string
-	Card   map[string]any
-	Invoke func(inputs map[string]any) (SkillDCICommandResult, error)
-}
-
 // toolCard 工具卡描述（对齐 _tool_card :86-141）。
 func toolCard(toolID string) map[string]any {
 	return map[string]any{
@@ -1300,8 +1300,6 @@ func toolCard(toolID string) map[string]any {
 		"stateless":     false,
 	}
 }
-
-// ──────────────────────────── 行渲染模块级函数 ────────────────────────────
 
 // listRow list 行渲染（对齐 _list_row :758-777）。
 func listRow(entry DirectoryEntry, view string, directory *SkillDirectoryView) row {
@@ -1506,8 +1504,6 @@ func metadataCard(record SkillRecord) string {
 	}
 	return strings.Join(lines, "\n")
 }
-
-// ──────────────────────────── 管道与拟合 ────────────────────────────
 
 // applyPipeline 行管道（对齐 _apply_pipeline :893-950）。
 // 返回 countValue/transformedCount 以 nil 表示 Python None。
@@ -1781,8 +1777,6 @@ func boundedSummaryLine(summary map[string]any, budget int) string {
 	}
 	return compact(line, budget)
 }
-
-// ──────────────────────────── 请求校验与解析 ────────────────────────────
 
 // queriesOf 查询解析（对齐 _queries :1034-1055）。
 func queriesOf(query, queriesArg any) ([]string, error) {
@@ -2350,8 +2344,6 @@ func outputBudget(value, disable any, defaultMax int) (int, error) {
 	return parsed, nil
 }
 
-// ──────────────────────────── 基础校验助手 ────────────────────────────
-
 // enumOf 枚举校验（对齐 _enum）。
 func enumOf(value any, allowed []string, name string) (string, error) {
 	s, ok := value.(string)
@@ -2469,9 +2461,6 @@ func orStr(values ...string) string {
 	}
 	return ""
 }
-
-// fnmatchReCache fnmatch 正则缓存
-var fnmatchReCache = map[string]*regexp.Regexp{}
 
 // fnmatchCase 大小写敏感 fnmatch（对齐 Python fnmatch.fnmatchcase：* 匹配含分隔符的任意序列，
 // ? 匹配单字符；与 path.Match 的分隔符语义不同）。

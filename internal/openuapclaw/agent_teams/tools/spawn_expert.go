@@ -38,6 +38,282 @@ type viewExpertGroupsTool struct {
 	declaredCLIKinds map[string]bool
 }
 
+// ExpertTemplate 一个 spawn 从专家模板需要的东西（无论来源）。
+// Python: ExpertTemplate (tool_expert.py:703-713)
+type ExpertTemplate struct {
+	// Ref 专家引用
+	Ref experts.ExpertRef
+	// Version spawn 时的模板版本；未知为空
+	Version string
+	// DisplayName 展示名
+	DisplayName string
+	// Desc 描述
+	Desc string
+	// Persona 渲染后的 persona
+	Persona string
+	// Snapshot native 成员的能力快照
+	Snapshot *hschema.AgentTemplateSpec
+	// ExternalCLI 外部 CLI 成员的启动配置
+	ExternalCLI *atschema.ExternalCliAgentSpec
+}
+
+// expertMemberIdentity 一次 spawn_expert 注册的成员的名字与文本。
+// Python: _ExpertMemberIdentity (:716-723)
+type expertMemberIdentity struct {
+	memberName  string
+	displayName string
+	desc        string
+	prompt      string
+}
+
+// expertUnavailable 请求的专家模板无法解析；消息即模型面原因。
+// Python: ExpertUnavailable (:726-727)
+type expertUnavailable struct{ msg string }
+
+func (e *expertUnavailable) Error() string { return e.msg }
+
+// ExpertTemplateResolver 为新成员解析专家模板：spawn_expert 与 scheduled
+// create_task 的内联成员共用。host 已装配进团队 spec 的绑定组成员直接取自
+// spec（零磁盘访问，快照与 persona 同预定义成员）；其余模板——包括被 spec
+// 排除的绑定组成员（如空名册起步的 scheduled 团队）——经 catalog + core
+// 加载器按需加载。persona 以 persona_language（基础 spec 的）渲染，展示名以
+// leader 的 language。
+// Python: ExpertTemplateResolver (:730-756)
+type ExpertTemplateResolver struct {
+	catalog          experts.ExpertCatalog
+	language         string
+	boundGroup       *experts.BoundAgentGroup
+	personaWorkspace string
+	personaLanguage  string
+}
+
+// spawnExpertTool spawn_expert：注册以已安装专家模板运行的成员
+// （role_type teammate / external_cli）。模板来自团队绑定 AgentGroup（group
+// 命中时零磁盘访问，快照与 persona 同预定义成员）或 catalog + core 加载器。
+// 成员行把 persona 存 prompt、能力快照（或外部 CLI 启动配置）存
+// options.agent_template，仅凭行即可重建。desc/prompt 只追加不替换。
+type spawnExpertTool struct {
+	TeamTool
+	team                *TeamBackend
+	t                   locales.Translator
+	resolver            *ExpertTemplateResolver
+	allocateModelConfig func(modelName string, opts ...models.AllocateOption) *models.Allocation
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewExpertTemplateResolver 构造解析器。
+// Python: __init__ (:743-756)
+func NewExpertTemplateResolver(catalog experts.ExpertCatalog, language string, boundGroup *experts.BoundAgentGroup, personaWorkspace, personaLanguage string) *ExpertTemplateResolver {
+	return &ExpertTemplateResolver{
+		catalog: catalog, language: language, boundGroup: boundGroup,
+		personaWorkspace: personaWorkspace, personaLanguage: personaLanguage,
+	}
+}
+
+// Resolve 解析一个专家模板；无法解析时返回 *expertUnavailable（模型面消息）。
+// Python: resolve (:758-780)
+func (r *ExpertTemplateResolver) Resolve(expert string, group string) (*ExpertTemplate, error) {
+	if group != "" && expert == experts.LeaderMember {
+		return nil, &expertUnavailable{msg: fmt.Sprintf("The leader of expert group '%s' cannot be spawned as a teammate", group)}
+	}
+	bound := r.boundGroup
+	// host 已装配进团队 spec 的绑定组成员从 spec 孵化，与其预定义实例同源。
+	// 成员被 spec 排除的绑定组（scheduled 团队空名册起步）按普通组按需加载。
+	if group != "" && bound != nil && group == bound.Name {
+		if member := bound.Member(expert); member != nil {
+			return &ExpertTemplate{
+				Ref:         experts.ExpertRef{Name: expert, Group: group},
+				Version:     "",
+				DisplayName: member.DisplayName,
+				Desc:        member.Desc,
+				Persona:     member.Persona,
+				Snapshot:    member.Snapshot,
+				ExternalCLI: member.ExternalCLI,
+			}, nil
+		}
+	}
+	if group != "" {
+		return r.groupMemberTemplate(expert, group)
+	}
+	return r.singleExpertTemplate(expert)
+}
+
+// singleExpertTemplate 单专家模板加载。
+// Python: _single_expert_template (:782-798)
+func (r *ExpertTemplateResolver) singleExpertTemplate(expert string) (*ExpertTemplate, error) {
+	location, err := r.catalog.LocateExpert(expert)
+	if err != nil {
+		installed := []string{}
+		for _, item := range r.catalog.ListExpertPackages() {
+			installed = append(installed, item.Name)
+		}
+		shown := strings.Join(installed, ", ")
+		if shown == "" {
+			shown = "<none>"
+		}
+		logger.Warn(toolExpertLogComponent).
+			Str("expert", expert).
+			Msg("[expert] spawn_expert cannot locate expert")
+		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s' is not installed (installed: %s)", expert, shown)}
+	}
+	manifest := location.Path + "/" + expertManifestName
+	template, loadErr := resources.LoadAgentTemplatePackage(manifest)
+	if loadErr != nil {
+		logger.Warn(toolExpertLogComponent).
+			Str("expert", expert).
+			Str("path", location.Path).
+			Msg("[expert] spawn_expert cannot load expert")
+		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s' cannot be loaded: %v", expert, loadErr)}
+	}
+	card, cardErr := resources.LoadAgentTemplateCard(manifest)
+	if cardErr != nil {
+		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s' cannot be loaded: %v", expert, cardErr)}
+	}
+	return r.fromPackage(experts.ExpertRef{Name: expert}, template, card)
+}
+
+// groupMemberTemplate 组成员模板加载。
+// Python: _group_member_template (:800-826)
+func (r *ExpertTemplateResolver) groupMemberTemplate(expert, group string) (*ExpertTemplate, error) {
+	location, err := r.catalog.LocateGroup(group)
+	if err != nil {
+		installed := []string{}
+		for _, item := range r.catalog.ListGroupPackages() {
+			installed = append(installed, item.Name)
+		}
+		shown := strings.Join(installed, ", ")
+		if shown == "" {
+			shown = "<none>"
+		}
+		logger.Warn(toolExpertLogComponent).
+			Str("group", group).
+			Msg("[expert] spawn_expert cannot locate expert group")
+		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert group '%s' is not installed (installed: %s)", group, shown)}
+	}
+	packageBundle, loadErr := experts.LoadAgentGroupPackageBundle(location.Path)
+	if loadErr != nil {
+		logger.Warn(toolExpertLogComponent).
+			Str("group", group).
+			Str("path", location.Path).
+			Msg("[expert] spawn_expert cannot load expert group")
+		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert group '%s' cannot be loaded: %v", group, loadErr)}
+	}
+	template, ok := packageBundle.Templates[expert]
+	if !ok || expert == experts.LeaderMember {
+		members := []string{}
+		for name := range packageBundle.Templates {
+			if name != experts.LeaderMember {
+				members = append(members, name)
+			}
+		}
+		sort.Strings(members)
+		return nil, &expertUnavailable{msg: fmt.Sprintf("'%s' is not a member of expert group '%s' (members: %s)", expert, group, strings.Join(members, ", "))}
+	}
+	card, cardErr := resources.LoadAgentTemplateCard(packageBundle.PackageDir + "/agents/" + expert + "/" + expertManifestName)
+	if cardErr != nil {
+		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s/%s' cannot be loaded: %v", group, expert, cardErr)}
+	}
+	return r.fromPackage(experts.ExpertRef{Name: expert, Group: group}, template, card)
+}
+
+// fromPackage 从包组装 ExpertTemplate（external 翻译 + persona 渲染 + 快照）。
+// Python: _from_package (:828-845)
+func (r *ExpertTemplateResolver) fromPackage(ref experts.ExpertRef, template hschema.AgentTemplateSpec, card resources.AgentTemplateCard) (*ExpertTemplate, error) {
+	externalCLI, extErr := seamExternalCliAgentSpecFromTemplate(&template)
+	if extErr != nil {
+		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s' has an unsupported runtime: %v", ref.Label(), extErr)}
+	}
+	displayName := orStr(card.DisplayLabel(r.language), orStr(template.AgentCard.BaseCard.Name, ref.Name))
+	desc := orStr(card.Description, template.AgentCard.BaseCard.Description)
+	var snapshot *hschema.AgentTemplateSpec
+	if externalCLI == nil {
+		snapshot = experts.TemplateSnapshot(template)
+	}
+	return &ExpertTemplate{
+		Ref:         ref,
+		Version:     card.Version,
+		DisplayName: displayName,
+		Desc:        desc,
+		Persona:     experts.RenderTemplatePersona(template, r.personaLanguage, r.personaWorkspace),
+		Snapshot:    snapshot,
+		ExternalCLI: externalCLI,
+	}, nil
+}
+
+// UniqueDisplayName 模板展示名；teammate 已占用时缀成员名。
+// Python: unique_display_name (:847-863)
+func (r *ExpertTemplateResolver) UniqueDisplayName(team *TeamBackend, displayName, memberName string, alsoTaken map[string]bool) string {
+	taken := map[string]bool{}
+	members, listErr := team.ListMembers(context.Background())
+	if listErr == nil {
+		for _, entry := range members {
+			taken[entry.DisplayName] = true
+		}
+	}
+	for name := range alsoTaken {
+		taken[name] = true
+	}
+	if !taken[displayName] {
+		return displayName
+	}
+	suffix := fmt.Sprintf(" (%s)", memberName)
+	if r.language == "cn" {
+		suffix = fmt.Sprintf("（%s）", memberName)
+	}
+	return displayName + suffix
+}
+
+// ExpertMemberTexts 成员 desc/prompt：模板自身 + leader 追加（永不替换）。
+// Python: expert_member_texts (:867-872)
+func ExpertMemberTexts(template *ExpertTemplate, desc, prompt string) (string, string) {
+	join := func(parts ...string) string {
+		out := []string{}
+		for _, part := range parts {
+			if part != "" {
+				out = append(out, part)
+			}
+		}
+		return strings.Join(out, "\n\n")
+	}
+	return join(template.Desc, desc), join(template.Persona, prompt)
+}
+
+// ExpertMemberRecord 模板孵出成员的 options.agent_template 记录。
+// Python: expert_member_record (:875-879)
+func ExpertMemberRecord(template *ExpertTemplate) *database.MemberAgentTemplate {
+	ref := map[string]any{}
+	for k, v := range template.Ref.ToDict() {
+		ref[k] = v
+	}
+	record := &database.MemberAgentTemplate{Ref: ref, Version: template.Version}
+	if template.Snapshot != nil {
+		record.Snapshot = structToMap(template.Snapshot)
+	}
+	if template.ExternalCLI != nil {
+		record.ExternalCLI = structToMap(template.ExternalCLI)
+	}
+	return record
+}
+
+// ExpertMemberCLIRuntime 外部 CLI 成员的启动配置：模板的叠加在声明 kind 的之上。
+// kind 未声明时 ok=false；注册随后会拒绝。
+// Python: expert_member_cli_config (:882-892)
+func ExpertMemberCLIRuntime(team *TeamBackend, template *ExpertTemplate) (*atschema.ExternalCliAgentSpec, bool) {
+	if template.ExternalCLI == nil {
+		return nil, false
+	}
+	declared := team.ExternalCLIConfig(template.ExternalCLI.CLIAgent)
+	if declared == nil {
+		return nil, false
+	}
+	merged, err := seamMergeExternalCliConfig(declared, template.ExternalCLI)
+	if err != nil {
+		return nil, false
+	}
+	return merged, true
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newViewExpertGroupsTool 构造 view_expert_groups。
 // Python: __init__ (:541-576)
 func newViewExpertGroupsTool(catalog experts.ExpertCatalog, t locales.Translator, language string, boundGroup *experts.BoundAgentGroup, declaredCLIKinds map[string]bool) *viewExpertGroupsTool {
@@ -268,253 +544,6 @@ func (v *viewExpertGroupsTool) Stream(_ context.Context, _ map[string]any, _ ...
 	return nil, tool.ErrStreamNotSupported
 }
 
-// ──────────────────────────── ExpertTemplate / Resolver（:703-863） ────────────────────────────
-
-// ExpertTemplate 一个 spawn 从专家模板需要的东西（无论来源）。
-// Python: ExpertTemplate (tool_expert.py:703-713)
-type ExpertTemplate struct {
-	// Ref 专家引用
-	Ref experts.ExpertRef
-	// Version spawn 时的模板版本；未知为空
-	Version string
-	// DisplayName 展示名
-	DisplayName string
-	// Desc 描述
-	Desc string
-	// Persona 渲染后的 persona
-	Persona string
-	// Snapshot native 成员的能力快照
-	Snapshot *hschema.AgentTemplateSpec
-	// ExternalCLI 外部 CLI 成员的启动配置
-	ExternalCLI *atschema.ExternalCliAgentSpec
-}
-
-// expertMemberIdentity 一次 spawn_expert 注册的成员的名字与文本。
-// Python: _ExpertMemberIdentity (:716-723)
-type expertMemberIdentity struct {
-	memberName  string
-	displayName string
-	desc        string
-	prompt      string
-}
-
-// expertUnavailable 请求的专家模板无法解析；消息即模型面原因。
-// Python: ExpertUnavailable (:726-727)
-type expertUnavailable struct{ msg string }
-
-func (e *expertUnavailable) Error() string { return e.msg }
-
-// ExpertTemplateResolver 为新成员解析专家模板：spawn_expert 与 scheduled
-// create_task 的内联成员共用。host 已装配进团队 spec 的绑定组成员直接取自
-// spec（零磁盘访问，快照与 persona 同预定义成员）；其余模板——包括被 spec
-// 排除的绑定组成员（如空名册起步的 scheduled 团队）——经 catalog + core
-// 加载器按需加载。persona 以 persona_language（基础 spec 的）渲染，展示名以
-// leader 的 language。
-// Python: ExpertTemplateResolver (:730-756)
-type ExpertTemplateResolver struct {
-	catalog          experts.ExpertCatalog
-	language         string
-	boundGroup       *experts.BoundAgentGroup
-	personaWorkspace string
-	personaLanguage  string
-}
-
-// NewExpertTemplateResolver 构造解析器。
-// Python: __init__ (:743-756)
-func NewExpertTemplateResolver(catalog experts.ExpertCatalog, language string, boundGroup *experts.BoundAgentGroup, personaWorkspace, personaLanguage string) *ExpertTemplateResolver {
-	return &ExpertTemplateResolver{
-		catalog: catalog, language: language, boundGroup: boundGroup,
-		personaWorkspace: personaWorkspace, personaLanguage: personaLanguage,
-	}
-}
-
-// Resolve 解析一个专家模板；无法解析时返回 *expertUnavailable（模型面消息）。
-// Python: resolve (:758-780)
-func (r *ExpertTemplateResolver) Resolve(expert string, group string) (*ExpertTemplate, error) {
-	if group != "" && expert == experts.LeaderMember {
-		return nil, &expertUnavailable{msg: fmt.Sprintf("The leader of expert group '%s' cannot be spawned as a teammate", group)}
-	}
-	bound := r.boundGroup
-	// host 已装配进团队 spec 的绑定组成员从 spec 孵化，与其预定义实例同源。
-	// 成员被 spec 排除的绑定组（scheduled 团队空名册起步）按普通组按需加载。
-	if group != "" && bound != nil && group == bound.Name {
-		if member := bound.Member(expert); member != nil {
-			return &ExpertTemplate{
-				Ref:         experts.ExpertRef{Name: expert, Group: group},
-				Version:     "",
-				DisplayName: member.DisplayName,
-				Desc:        member.Desc,
-				Persona:     member.Persona,
-				Snapshot:    member.Snapshot,
-				ExternalCLI: member.ExternalCLI,
-			}, nil
-		}
-	}
-	if group != "" {
-		return r.groupMemberTemplate(expert, group)
-	}
-	return r.singleExpertTemplate(expert)
-}
-
-// singleExpertTemplate 单专家模板加载。
-// Python: _single_expert_template (:782-798)
-func (r *ExpertTemplateResolver) singleExpertTemplate(expert string) (*ExpertTemplate, error) {
-	location, err := r.catalog.LocateExpert(expert)
-	if err != nil {
-		installed := []string{}
-		for _, item := range r.catalog.ListExpertPackages() {
-			installed = append(installed, item.Name)
-		}
-		shown := strings.Join(installed, ", ")
-		if shown == "" {
-			shown = "<none>"
-		}
-		logger.Warn(toolExpertLogComponent).
-			Str("expert", expert).
-			Msg("[expert] spawn_expert cannot locate expert")
-		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s' is not installed (installed: %s)", expert, shown)}
-	}
-	manifest := location.Path + "/" + expertManifestName
-	template, loadErr := resources.LoadAgentTemplatePackage(manifest)
-	if loadErr != nil {
-		logger.Warn(toolExpertLogComponent).
-			Str("expert", expert).
-			Str("path", location.Path).
-			Msg("[expert] spawn_expert cannot load expert")
-		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s' cannot be loaded: %v", expert, loadErr)}
-	}
-	card, cardErr := resources.LoadAgentTemplateCard(manifest)
-	if cardErr != nil {
-		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s' cannot be loaded: %v", expert, cardErr)}
-	}
-	return r.fromPackage(experts.ExpertRef{Name: expert}, template, card)
-}
-
-// groupMemberTemplate 组成员模板加载。
-// Python: _group_member_template (:800-826)
-func (r *ExpertTemplateResolver) groupMemberTemplate(expert, group string) (*ExpertTemplate, error) {
-	location, err := r.catalog.LocateGroup(group)
-	if err != nil {
-		installed := []string{}
-		for _, item := range r.catalog.ListGroupPackages() {
-			installed = append(installed, item.Name)
-		}
-		shown := strings.Join(installed, ", ")
-		if shown == "" {
-			shown = "<none>"
-		}
-		logger.Warn(toolExpertLogComponent).
-			Str("group", group).
-			Msg("[expert] spawn_expert cannot locate expert group")
-		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert group '%s' is not installed (installed: %s)", group, shown)}
-	}
-	packageBundle, loadErr := experts.LoadAgentGroupPackageBundle(location.Path)
-	if loadErr != nil {
-		logger.Warn(toolExpertLogComponent).
-			Str("group", group).
-			Str("path", location.Path).
-			Msg("[expert] spawn_expert cannot load expert group")
-		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert group '%s' cannot be loaded: %v", group, loadErr)}
-	}
-	template, ok := packageBundle.Templates[expert]
-	if !ok || expert == experts.LeaderMember {
-		members := []string{}
-		for name := range packageBundle.Templates {
-			if name != experts.LeaderMember {
-				members = append(members, name)
-			}
-		}
-		sort.Strings(members)
-		return nil, &expertUnavailable{msg: fmt.Sprintf("'%s' is not a member of expert group '%s' (members: %s)", expert, group, strings.Join(members, ", "))}
-	}
-	card, cardErr := resources.LoadAgentTemplateCard(packageBundle.PackageDir + "/agents/" + expert + "/" + expertManifestName)
-	if cardErr != nil {
-		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s/%s' cannot be loaded: %v", group, expert, cardErr)}
-	}
-	return r.fromPackage(experts.ExpertRef{Name: expert, Group: group}, template, card)
-}
-
-// fromPackage 从包组装 ExpertTemplate（external 翻译 + persona 渲染 + 快照）。
-// Python: _from_package (:828-845)
-func (r *ExpertTemplateResolver) fromPackage(ref experts.ExpertRef, template hschema.AgentTemplateSpec, card resources.AgentTemplateCard) (*ExpertTemplate, error) {
-	externalCLI, extErr := seamExternalCliAgentSpecFromTemplate(&template)
-	if extErr != nil {
-		return nil, &expertUnavailable{msg: fmt.Sprintf("Expert '%s' has an unsupported runtime: %v", ref.Label(), extErr)}
-	}
-	displayName := orStr(card.DisplayLabel(r.language), orStr(template.AgentCard.BaseCard.Name, ref.Name))
-	desc := orStr(card.Description, template.AgentCard.BaseCard.Description)
-	var snapshot *hschema.AgentTemplateSpec
-	if externalCLI == nil {
-		snapshot = experts.TemplateSnapshot(template)
-	}
-	return &ExpertTemplate{
-		Ref:         ref,
-		Version:     card.Version,
-		DisplayName: displayName,
-		Desc:        desc,
-		Persona:     experts.RenderTemplatePersona(template, r.personaLanguage, r.personaWorkspace),
-		Snapshot:    snapshot,
-		ExternalCLI: externalCLI,
-	}, nil
-}
-
-// UniqueDisplayName 模板展示名；teammate 已占用时缀成员名。
-// Python: unique_display_name (:847-863)
-func (r *ExpertTemplateResolver) UniqueDisplayName(team *TeamBackend, displayName, memberName string, alsoTaken map[string]bool) string {
-	taken := map[string]bool{}
-	members, listErr := team.ListMembers(context.Background())
-	if listErr == nil {
-		for _, entry := range members {
-			taken[entry.DisplayName] = true
-		}
-	}
-	for name := range alsoTaken {
-		taken[name] = true
-	}
-	if !taken[displayName] {
-		return displayName
-	}
-	suffix := fmt.Sprintf(" (%s)", memberName)
-	if r.language == "cn" {
-		suffix = fmt.Sprintf("（%s）", memberName)
-	}
-	return displayName + suffix
-}
-
-// ──────────────────────────── 记录/文本助手（:867-892） ────────────────────────────
-
-// ExpertMemberTexts 成员 desc/prompt：模板自身 + leader 追加（永不替换）。
-// Python: expert_member_texts (:867-872)
-func ExpertMemberTexts(template *ExpertTemplate, desc, prompt string) (string, string) {
-	join := func(parts ...string) string {
-		out := []string{}
-		for _, part := range parts {
-			if part != "" {
-				out = append(out, part)
-			}
-		}
-		return strings.Join(out, "\n\n")
-	}
-	return join(template.Desc, desc), join(template.Persona, prompt)
-}
-
-// ExpertMemberRecord 模板孵出成员的 options.agent_template 记录。
-// Python: expert_member_record (:875-879)
-func ExpertMemberRecord(template *ExpertTemplate) *database.MemberAgentTemplate {
-	ref := map[string]any{}
-	for k, v := range template.Ref.ToDict() {
-		ref[k] = v
-	}
-	record := &database.MemberAgentTemplate{Ref: ref, Version: template.Version}
-	if template.Snapshot != nil {
-		record.Snapshot = structToMap(template.Snapshot)
-	}
-	if template.ExternalCLI != nil {
-		record.ExternalCLI = structToMap(template.ExternalCLI)
-	}
-	return record
-}
-
 // structToMap 结构体 → JSON map（pydantic model_dump(mode="json") 语义）。
 func structToMap(v any) map[string]any {
 	data, err := json.Marshal(v)
@@ -526,39 +555,6 @@ func structToMap(v any) map[string]any {
 		return nil
 	}
 	return m
-}
-
-// ExpertMemberCLIRuntime 外部 CLI 成员的启动配置：模板的叠加在声明 kind 的之上。
-// kind 未声明时 ok=false；注册随后会拒绝。
-// Python: expert_member_cli_config (:882-892)
-func ExpertMemberCLIRuntime(team *TeamBackend, template *ExpertTemplate) (*atschema.ExternalCliAgentSpec, bool) {
-	if template.ExternalCLI == nil {
-		return nil, false
-	}
-	declared := team.ExternalCLIConfig(template.ExternalCLI.CLIAgent)
-	if declared == nil {
-		return nil, false
-	}
-	merged, err := seamMergeExternalCliConfig(declared, template.ExternalCLI)
-	if err != nil {
-		return nil, false
-	}
-	return merged, true
-}
-
-// ──────────────────────────── SpawnExpertTool（:895-1097） ────────────────────────────
-
-// spawnExpertTool spawn_expert：注册以已安装专家模板运行的成员
-// （role_type teammate / external_cli）。模板来自团队绑定 AgentGroup（group
-// 命中时零磁盘访问，快照与 persona 同预定义成员）或 catalog + core 加载器。
-// 成员行把 persona 存 prompt、能力快照（或外部 CLI 启动配置）存
-// options.agent_template，仅凭行即可重建。desc/prompt 只追加不替换。
-type spawnExpertTool struct {
-	TeamTool
-	team                *TeamBackend
-	t                   locales.Translator
-	resolver            *ExpertTemplateResolver
-	allocateModelConfig func(modelName string, opts ...models.AllocateOption) *models.Allocation
 }
 
 // newSpawnExpertTool 构造 spawn_expert。

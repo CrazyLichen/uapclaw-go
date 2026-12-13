@@ -89,12 +89,6 @@ type CaseAnalysisInput struct {
 	ExecutionMetadata map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewCaseReader 创建评估工件读取器。
-// Python: case_reader.py:56 CaseReader（静态方法容器 → Go 空 struct 方法，偏差 D-1'）。
-func NewCaseReader() *CaseReader { return &CaseReader{} }
-
 // CaseReader 评估工件读取器（Python 静态方法容器）。
 type CaseReader struct{}
 
@@ -245,6 +239,20 @@ func (r *CaseReader) ReadCaseInputs(directory string) []CaseAnalysisInput {
 	return results
 }
 
+// evalRefPathError eval_ref 路径不存在错误（Python ValueError 等价）。
+type evalRefPathError struct {
+	path string
+}
+
+func (e *evalRefPathError) Error() string {
+	return "eval_ref path not found: " + e.path
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewCaseReader 创建评估工件读取器。
+// Python: case_reader.py:56 CaseReader（静态方法容器 → Go 空 struct 方法，偏差 D-1'）。
+func NewCaseReader() *CaseReader { return &CaseReader{} }
+
 // ProjectExecutionHistory 保留记录的观察与引用，剔除 provider/配置元数据。
 // Python: case_reader.py:385-413 project_execution_history
 func ProjectExecutionHistory(traceData map[string]any) map[string]any {
@@ -311,20 +319,10 @@ func ProjectExecutionHistory(traceData map[string]any) map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // errEvalRefPathNotFound 构造 Python ValueError 等价错误。
 // Python: case_reader.py:68 raise ValueError(f"eval_ref path not found: {path}")
 func errEvalRefPathNotFound(path string) error {
 	return &evalRefPathError{path: path}
-}
-
-// evalRefPathError eval_ref 路径不存在错误（Python ValueError 等价）。
-type evalRefPathError struct {
-	path string
-}
-
-func (e *evalRefPathError) Error() string {
-	return "eval_ref path not found: " + e.path
 }
 
 // readBenchmarkTestContract 读取当前案例的验收测试，不暴露其 solution patch。

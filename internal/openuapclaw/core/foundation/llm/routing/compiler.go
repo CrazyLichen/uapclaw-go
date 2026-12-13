@@ -36,7 +36,6 @@ var internalRequestKeys = map[string]struct{}{
 var coreOnlyRequestKeys = map[string]struct{}{"context_window": {}}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CompileModelSelection 把解析后的模型/模型组编译为运行时 LLM 配置。
 // 权限、归属与持久化仍由上层负责；本函数只校验载荷并转换为
 // ModelClientConfig / ModelRequestConfig 对。
@@ -66,36 +65,6 @@ func CompileModelSelection(selection any) (*CompiledModelSelection, error) {
 	}
 	return nil, exception.BuildError(exception.StatusModelRequestConfigInvalid,
 		exception.WithMsg("model selection payload must be a mapping or resolved model object"))
-}
-
-// compileCompiledModel 编译单模型并打包 CompiledModelSelection。
-// Python: compiler.py:99-106。
-func compileCompiledModel(resolved *ResolvedModel) (*CompiledModelSelection, error) {
-	clientConfig, requestConfig, err := compileModel(resolved)
-	if err != nil {
-		return nil, err
-	}
-	return &CompiledModelSelection{
-		ModelClientConfig:  clientConfig,
-		ModelRequestConfig: requestConfig,
-		SelectedType:       "model",
-		SelectedID:         resolved.ModelID,
-	}, nil
-}
-
-// compileCompiledGroup 编译模型组并打包 CompiledModelSelection。
-// Python: compiler.py:107-113。
-func compileCompiledGroup(resolved *ResolvedModelGroup) (*CompiledModelSelection, error) {
-	clientConfig, requestConfig, err := compileModelGroup(resolved)
-	if err != nil {
-		return nil, err
-	}
-	return &CompiledModelSelection{
-		ModelClientConfig:  clientConfig,
-		ModelRequestConfig: requestConfig,
-		SelectedType:       "model_group",
-		SelectedID:         resolved.ModelGroupID,
-	}, nil
 }
 
 // GetModelGroupModels 从模型组的启用路由构建可调用模型候选。
@@ -133,6 +102,35 @@ func GetModelGroupModels(modelGroup *ResolvedModelGroup) ([]*ModelGroupModelCand
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// compileCompiledModel 编译单模型并打包 CompiledModelSelection。
+// Python: compiler.py:99-106。
+func compileCompiledModel(resolved *ResolvedModel) (*CompiledModelSelection, error) {
+	clientConfig, requestConfig, err := compileModel(resolved)
+	if err != nil {
+		return nil, err
+	}
+	return &CompiledModelSelection{
+		ModelClientConfig:  clientConfig,
+		ModelRequestConfig: requestConfig,
+		SelectedType:       "model",
+		SelectedID:         resolved.ModelID,
+	}, nil
+}
+
+// compileCompiledGroup 编译模型组并打包 CompiledModelSelection。
+// Python: compiler.py:107-113。
+func compileCompiledGroup(resolved *ResolvedModelGroup) (*CompiledModelSelection, error) {
+	clientConfig, requestConfig, err := compileModelGroup(resolved)
+	if err != nil {
+		return nil, err
+	}
+	return &CompiledModelSelection{
+		ModelClientConfig:  clientConfig,
+		ModelRequestConfig: requestConfig,
+		SelectedType:       "model_group",
+		SelectedID:         resolved.ModelGroupID,
+	}, nil
+}
 
 // coerceModel map → ResolvedModel（JSON round-trip 模拟 pydantic 校验）。
 func coerceModel(data map[string]any) (*ResolvedModel, error) {

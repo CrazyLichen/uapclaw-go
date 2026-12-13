@@ -21,7 +21,6 @@ import (
 const EventWireSchemaVersion = "1"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // HarnessEventToDict 把一条事件编码成带 discriminator 的 JSON 对象。
 //
 // 键集合固定 12 个：schema_version / event_type / sequence / timestamp /
@@ -155,8 +154,29 @@ func HarnessEventFromDict(data map[string]any) (HarnessEvent, error) {
 	})
 }
 
-// ──────────────────────────── 非导出函数（基础助手）────────────────────────────
+// AsInteger 校验并取出 JSON 整数（对应 serialization.py:502-506 _integer）。
+// 供 25.1f 等协议消费方复用；严格语义（拒 bool / NaN / Inf / 非整值 / 溢出）。
+func AsInteger(value any, fieldName string) (int, error) { return asInteger(value, fieldName) }
 
+// AsList 校验并取出 JSON 数组（对应 serialization.py:480-483 _list）。
+func AsList(value any, fieldName string) ([]any, error) { return asList(value, fieldName) }
+
+// AsMapping 校验并取出 JSON 对象（对应 serialization.py:476-477 _json_object）。
+func AsMapping(value any, fieldName string) (map[string]any, error) {
+	return asMapping(value, fieldName)
+}
+
+// AsOptionalString 取出可空字符串（对应 serialization.py:_optional_string）。
+func AsOptionalString(value any, fieldName string) (*string, error) {
+	return asOptionalString(value, fieldName)
+}
+
+// AsRequiredString 取出必填字符串。
+func AsRequiredString(value any, fieldName string) (string, error) {
+	return asRequiredString(value, fieldName)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // asMapping 校验并返回 JSON 对象（所有 key 必须是 string）。
 // Python: serialization.py:470-473 _mapping
 func asMapping(value any, fieldName string) (map[string]any, error) {
@@ -315,10 +335,6 @@ func asNumber(value any, fieldName string) (float64, error) {
 	return 0, &HarnessProtocolError{Msg: fieldName + " must be a number"}
 }
 
-// pyRepr 复用 models.go:778-780 的同名助手（15.1 交付，形态等价：
-// 单引号包裹，对应 Python 的 {value!r}）。此处不再重复定义。
-// Python: serialization.py:522（f"unknown {field_name}: {value!r}"）
-
 // payloadTypeName 返回载荷的 Go 类型名，用于兜底错误文案。
 // Python 侧是 type(event).__name__。
 func payloadTypeName(event HarnessEventPayload) string {
@@ -331,13 +347,6 @@ func payloadTypeName(event HarnessEventPayload) string {
 	}
 	return rv.Type().Name()
 }
-
-// ──────────────────────────── 非导出函数（枚举解析）────────────────────────────
-
-// 13 个 parseXxx 对应 Python 的一个 _enum（serialization.py:516-522），
-// 共 14 处调用（HarnessState 调用 2 次：state_changed.old 与 .new）。
-// Go 侧拆成独立函数是为了用 switch 常量获得编译期检查——
-// case OutputKindText 拼错编译不过，而 map/字符串比较不会报错。
 
 // parseMessageRole 解析 MessageRole（4 成员）。
 // Python: serialization.py:110 _enum(MessageRole, ...)
@@ -630,15 +639,6 @@ func optionalStrOrEmpty(p *string) string {
 	}
 	return *p
 }
-
-// ──────────────────────────── 非导出函数（值对象编解码）────────────────────────────
-
-// 7 对 to/from 按上游函数出现顺序排列。前缀约定分两类，不可统一：
-//   - errorFromDict 的前缀来自**实参** fieldName（同一函数产出
-//     model_request.error.* / turn_result.error.* / turn_result.termination.* 三种）
-//   - usageFromDict / blockFromDict / messageFromDict 的前缀**硬编码**
-//
-// Python: serialization.py:57-134
 
 // usageToDict 编码归一化 token 用量。
 // Python: serialization.py:57-65 _usage_to_dict
@@ -1316,8 +1316,6 @@ func resultFromDict(data map[string]any) (TurnResult, error) {
 	})
 }
 
-// ──────────────────────────── 非导出函数（载荷分派）────────────────────────────
-
 // payloadToWire 把载荷编码成 (event_type, schema_version, payload) 三元组。
 //
 // 双形态约定：HarnessEventPayload 是接口，10 个载荷各有值与指针两种动态类型。
@@ -1726,28 +1724,4 @@ func payloadFromWire(eventType, schemaVersion string, data map[string]any) (Harn
 		return nil, err
 	}
 	return UnknownEvent{EventType: eventType, SchemaVersion: schemaVersion, Payload: frozen}, nil
-}
-
-// ──────────────────────────── 导出函数：JSON 边界助手公共面 ────────────────────────────
-
-// AsInteger 校验并取出 JSON 整数（对应 serialization.py:502-506 _integer）。
-// 供 25.1f 等协议消费方复用；严格语义（拒 bool / NaN / Inf / 非整值 / 溢出）。
-func AsInteger(value any, fieldName string) (int, error) { return asInteger(value, fieldName) }
-
-// AsList 校验并取出 JSON 数组（对应 serialization.py:480-483 _list）。
-func AsList(value any, fieldName string) ([]any, error) { return asList(value, fieldName) }
-
-// AsMapping 校验并取出 JSON 对象（对应 serialization.py:476-477 _json_object）。
-func AsMapping(value any, fieldName string) (map[string]any, error) {
-	return asMapping(value, fieldName)
-}
-
-// AsOptionalString 取出可空字符串（对应 serialization.py:_optional_string）。
-func AsOptionalString(value any, fieldName string) (*string, error) {
-	return asOptionalString(value, fieldName)
-}
-
-// AsRequiredString 取出必填字符串。
-func AsRequiredString(value any, fieldName string) (string, error) {
-	return asRequiredString(value, fieldName)
 }

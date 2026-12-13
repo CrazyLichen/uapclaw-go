@@ -20,11 +20,25 @@ import (
 // logComponent 日志组件（swarm 父包装配系）。
 const evolutionWiringLogComponent = logger.ComponentAgentServer
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // evolutionRegistrarOnce 幂等注入标记。
 var evolutionRegistrarOnce sync.Once
 
+// 编译期验证：Go 侧各 Swarm rail 满足 AgentRail（Init/Uninit 覆写经嵌入分发）。
+var (
+	_ agentinterfaces.AgentRail = (*providers.SwarmTeamSkillEvolutionRail)(nil)
+	_ agentinterfaces.AgentRail = (*providers.SwarmTeamSkillCreateRail)(nil)
+	_ agentinterfaces.AgentRail = (*providers.SwarmMemberSkillEvolutionRail)(nil)
+)
+
+// 编译期验证：Go 侧各 Swarm rail 满足 AgentRail（Init/Uninit 覆写经嵌入分发）。
+var (
+	_ agentinterfaces.AgentRail = (*providers.SwarmTeamSkillEvolutionRail)(nil)
+	_ agentinterfaces.AgentRail = (*providers.SwarmTeamSkillCreateRail)(nil)
+	_ agentinterfaces.AgentRail = (*providers.SwarmMemberSkillEvolutionRail)(nil)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // EnsureEvolutionRailRegistrarWired 幂等注入注册回调（包 init 调用；
 // team → providers 无环，providers 侧持有回调本体）。
 func EnsureEvolutionRailRegistrarWired() {
@@ -104,22 +118,9 @@ func EnsureEvolutionRailRegistrarWired() {
 	})
 }
 
-// 编译期验证：Go 侧各 Swarm rail 满足 AgentRail（Init/Uninit 覆写经嵌入分发）。
-var (
-	_ agentinterfaces.AgentRail = (*providers.SwarmTeamSkillEvolutionRail)(nil)
-	_ agentinterfaces.AgentRail = (*providers.SwarmTeamSkillCreateRail)(nil)
-	_ agentinterfaces.AgentRail = (*providers.SwarmMemberSkillEvolutionRail)(nil)
-)
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // init 包加载时注入 evolution rail 注册回调（D-15.24c-3）。
 func init() { EnsureEvolutionRailRegistrarWired() }
-
-// 编译期验证：Go 侧各 Swarm rail 满足 AgentRail（Init/Uninit 覆写经嵌入分发）。
-var (
-	_ agentinterfaces.AgentRail = (*providers.SwarmTeamSkillEvolutionRail)(nil)
-	_ agentinterfaces.AgentRail = (*providers.SwarmTeamSkillCreateRail)(nil)
-	_ agentinterfaces.AgentRail = (*providers.SwarmMemberSkillEvolutionRail)(nil)
-)
 
 // init 包加载时注入 evolution rail 注册回调（D-15.24c-3）。
 func init() { EnsureEvolutionRailRegistrarWired() }

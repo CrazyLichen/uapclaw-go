@@ -13,24 +13,6 @@ import (
 	status "google.golang.org/grpc/status"
 )
 
-// This is a compile-time assertion to ensure that this generated file
-// is compatible with the grpc package it is being compiled against.
-// Requires gRPC-Go v1.64.0 or later.
-const _ = grpc.SupportPackageIsVersion9
-
-const (
-	Extension_Register_FullMethodName        = "/extension.v1.Extension/Register"
-	Extension_SetExtensionDir_FullMethodName = "/extension.v1.Extension/SetExtensionDir"
-	Extension_GetMetadata_FullMethodName     = "/extension.v1.Extension/GetMetadata"
-	Extension_Shutdown_FullMethodName        = "/extension.v1.Extension/Shutdown"
-	Extension_HandleEvent_FullMethodName     = "/extension.v1.Extension/HandleEvent"
-	Extension_TransportSend_FullMethodName   = "/extension.v1.Extension/TransportSend"
-	Extension_TransportRecv_FullMethodName   = "/extension.v1.Extension/TransportRecv"
-	Extension_TransportClose_FullMethodName  = "/extension.v1.Extension/TransportClose"
-	Extension_Encrypt_FullMethodName         = "/extension.v1.Extension/Encrypt"
-	Extension_Decrypt_FullMethodName         = "/extension.v1.Extension/Decrypt"
-)
-
 // ExtensionClient is the client API for Extension service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
@@ -64,119 +46,6 @@ type ExtensionClient interface {
 
 type extensionClient struct {
 	cc grpc.ClientConnInterface
-}
-
-func NewExtensionClient(cc grpc.ClientConnInterface) ExtensionClient {
-	return &extensionClient{cc}
-}
-
-func (c *extensionClient) Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RegisterResponse)
-	err := c.cc.Invoke(ctx, Extension_Register_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *extensionClient) SetExtensionDir(ctx context.Context, in *SetDirRequest, opts ...grpc.CallOption) (*SetDirResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(SetDirResponse)
-	err := c.cc.Invoke(ctx, Extension_SetExtensionDir_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *extensionClient) GetMetadata(ctx context.Context, in *GetMetadataRequest, opts ...grpc.CallOption) (*GetMetadataResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(GetMetadataResponse)
-	err := c.cc.Invoke(ctx, Extension_GetMetadata_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *extensionClient) Shutdown(ctx context.Context, in *ShutdownRequest, opts ...grpc.CallOption) (*ShutdownResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ShutdownResponse)
-	err := c.cc.Invoke(ctx, Extension_Shutdown_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *extensionClient) HandleEvent(ctx context.Context, in *HandleEventRequest, opts ...grpc.CallOption) (*HandleEventResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(HandleEventResponse)
-	err := c.cc.Invoke(ctx, Extension_HandleEvent_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *extensionClient) TransportSend(ctx context.Context, in *TransportSendRequest, opts ...grpc.CallOption) (*TransportSendResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(TransportSendResponse)
-	err := c.cc.Invoke(ctx, Extension_TransportSend_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *extensionClient) TransportRecv(ctx context.Context, in *TransportRecvRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TransportRecvResponse], error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Extension_ServiceDesc.Streams[0], Extension_TransportRecv_FullMethodName, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	x := &grpc.GenericClientStream[TransportRecvRequest, TransportRecvResponse]{ClientStream: stream}
-	if err := x.ClientStream.SendMsg(in); err != nil {
-		return nil, err
-	}
-	if err := x.ClientStream.CloseSend(); err != nil {
-		return nil, err
-	}
-	return x, nil
-}
-
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Extension_TransportRecvClient = grpc.ServerStreamingClient[TransportRecvResponse]
-
-func (c *extensionClient) TransportClose(ctx context.Context, in *TransportCloseRequest, opts ...grpc.CallOption) (*TransportCloseResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(TransportCloseResponse)
-	err := c.cc.Invoke(ctx, Extension_TransportClose_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *extensionClient) Encrypt(ctx context.Context, in *EncryptRequest, opts ...grpc.CallOption) (*EncryptResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(EncryptResponse)
-	err := c.cc.Invoke(ctx, Extension_Encrypt_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *extensionClient) Decrypt(ctx context.Context, in *DecryptRequest, opts ...grpc.CallOption) (*DecryptResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(DecryptResponse)
-	err := c.cc.Invoke(ctx, Extension_Decrypt_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // ExtensionServer is the server API for Extension service.
@@ -258,6 +127,198 @@ type UnsafeExtensionServer interface {
 	mustEmbedUnimplementedExtensionServer()
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Extension_TransportRecvClient = grpc.ServerStreamingClient[TransportRecvResponse]
+
+func (c *extensionClient) TransportClose(ctx context.Context, in *TransportCloseRequest, opts ...grpc.CallOption) (*TransportCloseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TransportCloseResponse)
+	err := c.cc.Invoke(ctx, Extension_TransportClose_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *extensionClient) Encrypt(ctx context.Context, in *EncryptRequest, opts ...grpc.CallOption) (*EncryptResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EncryptResponse)
+	err := c.cc.Invoke(ctx, Extension_Encrypt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *extensionClient) Decrypt(ctx context.Context, in *DecryptRequest, opts ...grpc.CallOption) (*DecryptResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DecryptResponse)
+	err := c.cc.Invoke(ctx, Extension_Decrypt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Extension_TransportRecvServer = grpc.ServerStreamingServer[TransportRecvResponse]
+
+// ──────────────────────────── 常量 ────────────────────────────
+// This is a compile-time assertion to ensure that this generated file
+// is compatible with the grpc package it is being compiled against.
+// Requires gRPC-Go v1.64.0 or later.
+const _ = grpc.SupportPackageIsVersion9
+
+const (
+	Extension_Register_FullMethodName        = "/extension.v1.Extension/Register"
+	Extension_SetExtensionDir_FullMethodName = "/extension.v1.Extension/SetExtensionDir"
+	Extension_GetMetadata_FullMethodName     = "/extension.v1.Extension/GetMetadata"
+	Extension_Shutdown_FullMethodName        = "/extension.v1.Extension/Shutdown"
+	Extension_HandleEvent_FullMethodName     = "/extension.v1.Extension/HandleEvent"
+	Extension_TransportSend_FullMethodName   = "/extension.v1.Extension/TransportSend"
+	Extension_TransportRecv_FullMethodName   = "/extension.v1.Extension/TransportRecv"
+	Extension_TransportClose_FullMethodName  = "/extension.v1.Extension/TransportClose"
+	Extension_Encrypt_FullMethodName         = "/extension.v1.Extension/Encrypt"
+	Extension_Decrypt_FullMethodName         = "/extension.v1.Extension/Decrypt"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// Extension_ServiceDesc is the grpc.ServiceDesc for Extension service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Extension_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "extension.v1.Extension",
+	HandlerType: (*ExtensionServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Register",
+			Handler:    _Extension_Register_Handler,
+		},
+		{
+			MethodName: "SetExtensionDir",
+			Handler:    _Extension_SetExtensionDir_Handler,
+		},
+		{
+			MethodName: "GetMetadata",
+			Handler:    _Extension_GetMetadata_Handler,
+		},
+		{
+			MethodName: "Shutdown",
+			Handler:    _Extension_Shutdown_Handler,
+		},
+		{
+			MethodName: "HandleEvent",
+			Handler:    _Extension_HandleEvent_Handler,
+		},
+		{
+			MethodName: "TransportSend",
+			Handler:    _Extension_TransportSend_Handler,
+		},
+		{
+			MethodName: "TransportClose",
+			Handler:    _Extension_TransportClose_Handler,
+		},
+		{
+			MethodName: "Encrypt",
+			Handler:    _Extension_Encrypt_Handler,
+		},
+		{
+			MethodName: "Decrypt",
+			Handler:    _Extension_Decrypt_Handler,
+		},
+	},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "TransportRecv",
+			Handler:       _Extension_TransportRecv_Handler,
+			ServerStreams: true,
+		},
+	},
+	Metadata: "internal/swarm/extensions/plugin/proto/extension.proto",
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+func NewExtensionClient(cc grpc.ClientConnInterface) ExtensionClient {
+	return &extensionClient{cc}
+}
+
+func (c *extensionClient) Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RegisterResponse)
+	err := c.cc.Invoke(ctx, Extension_Register_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *extensionClient) SetExtensionDir(ctx context.Context, in *SetDirRequest, opts ...grpc.CallOption) (*SetDirResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetDirResponse)
+	err := c.cc.Invoke(ctx, Extension_SetExtensionDir_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *extensionClient) GetMetadata(ctx context.Context, in *GetMetadataRequest, opts ...grpc.CallOption) (*GetMetadataResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMetadataResponse)
+	err := c.cc.Invoke(ctx, Extension_GetMetadata_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *extensionClient) Shutdown(ctx context.Context, in *ShutdownRequest, opts ...grpc.CallOption) (*ShutdownResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ShutdownResponse)
+	err := c.cc.Invoke(ctx, Extension_Shutdown_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *extensionClient) HandleEvent(ctx context.Context, in *HandleEventRequest, opts ...grpc.CallOption) (*HandleEventResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(HandleEventResponse)
+	err := c.cc.Invoke(ctx, Extension_HandleEvent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *extensionClient) TransportSend(ctx context.Context, in *TransportSendRequest, opts ...grpc.CallOption) (*TransportSendResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(TransportSendResponse)
+	err := c.cc.Invoke(ctx, Extension_TransportSend_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *extensionClient) TransportRecv(ctx context.Context, in *TransportRecvRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TransportRecvResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Extension_ServiceDesc.Streams[0], Extension_TransportRecv_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[TransportRecvRequest, TransportRecvResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
 func RegisterExtensionServer(s grpc.ServiceRegistrar, srv ExtensionServer) {
 	// If the following call pancis, it indicates UnimplementedExtensionServer was
 	// embedded by pointer and is nil.  This will cause panics if an
@@ -269,6 +330,7 @@ func RegisterExtensionServer(s grpc.ServiceRegistrar, srv ExtensionServer) {
 	s.RegisterService(&Extension_ServiceDesc, srv)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 func _Extension_Register_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RegisterRequest)
 	if err := dec(in); err != nil {
@@ -385,9 +447,6 @@ func _Extension_TransportRecv_Handler(srv interface{}, stream grpc.ServerStream)
 	return srv.(ExtensionServer).TransportRecv(m, &grpc.GenericServerStream[TransportRecvRequest, TransportRecvResponse]{ServerStream: stream})
 }
 
-// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Extension_TransportRecvServer = grpc.ServerStreamingServer[TransportRecvResponse]
-
 func _Extension_TransportClose_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TransportCloseRequest)
 	if err := dec(in); err != nil {
@@ -440,58 +499,4 @@ func _Extension_Decrypt_Handler(srv interface{}, ctx context.Context, dec func(i
 		return srv.(ExtensionServer).Decrypt(ctx, req.(*DecryptRequest))
 	}
 	return interceptor(ctx, in, info, handler)
-}
-
-// Extension_ServiceDesc is the grpc.ServiceDesc for Extension service.
-// It's only intended for direct use with grpc.RegisterService,
-// and not to be introspected or modified (even as a copy)
-var Extension_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "extension.v1.Extension",
-	HandlerType: (*ExtensionServer)(nil),
-	Methods: []grpc.MethodDesc{
-		{
-			MethodName: "Register",
-			Handler:    _Extension_Register_Handler,
-		},
-		{
-			MethodName: "SetExtensionDir",
-			Handler:    _Extension_SetExtensionDir_Handler,
-		},
-		{
-			MethodName: "GetMetadata",
-			Handler:    _Extension_GetMetadata_Handler,
-		},
-		{
-			MethodName: "Shutdown",
-			Handler:    _Extension_Shutdown_Handler,
-		},
-		{
-			MethodName: "HandleEvent",
-			Handler:    _Extension_HandleEvent_Handler,
-		},
-		{
-			MethodName: "TransportSend",
-			Handler:    _Extension_TransportSend_Handler,
-		},
-		{
-			MethodName: "TransportClose",
-			Handler:    _Extension_TransportClose_Handler,
-		},
-		{
-			MethodName: "Encrypt",
-			Handler:    _Extension_Encrypt_Handler,
-		},
-		{
-			MethodName: "Decrypt",
-			Handler:    _Extension_Decrypt_Handler,
-		},
-	},
-	Streams: []grpc.StreamDesc{
-		{
-			StreamName:    "TransportRecv",
-			Handler:       _Extension_TransportRecv_Handler,
-			ServerStreams: true,
-		},
-	},
-	Metadata: "internal/swarm/extensions/plugin/proto/extension.proto",
 }

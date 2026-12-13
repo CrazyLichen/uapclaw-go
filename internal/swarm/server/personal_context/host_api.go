@@ -109,12 +109,12 @@ type coreRuntime interface {
 	GetSource(ctx context.Context, sourceID string) (map[string]any, error)
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // mutex D-24.3-1：Python asyncio.Lock 在单线程事件循环内重入安全；Go 换 sync.Mutex 并由
 // 调用方保证不重入（Python _apply_*_locked 内不再加锁的次序在转写时逐点保持）。
 type mutex = sync.Mutex
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// configFilename 配置文件名（host_api.py:36 _CONFIG_FILENAME）
 	configFilename = "personal_context.yaml"
@@ -128,14 +128,20 @@ const (
 	patValidationTimeoutSeconds = 15.0
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // repositoryPATFields 仓库类 provider → 凭据字段（host_api.py:42 _REPOSITORY_PAT_FIELDS）
 var repositoryPATFields = map[string]string{
 	"github":  "token",
 	"gitcode": "pat",
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// defaultModelsFn Python get_default_models() 全局读取点的 Go 注入缝（D-24.3-6：
+// Go 无全局 config，默认走 config.GetDefaultModels(nil) 加载默认 config.yaml；测试可替换）
+var defaultModelsFn = func() []map[string]any {
+	return config.GetDefaultModels(nil)
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewPersonalContextHostAPI 创建 Host API（Python __init__，host_api.py:761-770）。
 func NewPersonalContextHostAPI(home string, cfg *config.Config) *PersonalContextHostAPI {
 	// Python Path(home).expanduser().resolve()（host_api.py:762-763）；Go 以 Abs 近似
@@ -156,8 +162,7 @@ func NewPersonalContextHostAPI(home string, cfg *config.Config) *PersonalContext
 	return h
 }
 
-// ──────────────────────────── 非导出函数（Python 模块级 helper，同序排列） ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // directoryCapacityDefaults 目录容量默认值（host_api.py:49-55；挂账③回收：改读 Core config 常量）
 func directoryCapacityDefaults() (int, int) {
 	return corepc.DefaultMaxPagesPerDirectory, corepc.DefaultMaxSubdirectoriesPerDirectory
@@ -792,8 +797,6 @@ func validateRepositoryPATForWrite(ctx context.Context, provider string, secret 
 	return nil, raiseHostError(provider+" credential verification failed", "CONTEXT_PROACTIVE_CONFIG_INVALID", nil, "credentials_invalid")
 }
 
-// ──────────────────────────── 小工具（Python 语法的 Go 等价） ────────────────────────────
-
 // toInt 数值到 int（JSON 往返后 int 会变 float64；对应 Python type(x) is int 严格判断的等价形态）
 func toInt(raw any) (int, bool) {
 	switch v := raw.(type) {
@@ -821,8 +824,6 @@ func numericValue(raw any) (float64, bool) {
 		return 0, false
 	}
 }
-
-// asString 已在 error_messages.go 定义
 
 // boolOr Python 真值判断（host_api.py:550-551）
 func boolOr(value any) bool {
@@ -2345,12 +2346,6 @@ func statusHasActiveFetch(status map[string]any, serviceID string) bool {
 		}
 	}
 	return false
-}
-
-// defaultModelsFn Python get_default_models() 全局读取点的 Go 注入缝（D-24.3-6：
-// Go 无全局 config，默认走 config.GetDefaultModels(nil) 加载默认 config.yaml；测试可替换）
-var defaultModelsFn = func() []map[string]any {
-	return config.GetDefaultModels(nil)
 }
 
 // defaultModels 默认模型列表（Python get_default_models() 全局调用点，host_api.py:114/128/143 等）

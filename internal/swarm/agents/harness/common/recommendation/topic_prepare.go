@@ -106,7 +106,6 @@ func (t *backgroundTask) isDone() bool {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// CurrentEventTTLSeconds current_event 保鲜 TTL（topic_prepare.py:74）
 	CurrentEventTTLSeconds = 48 * 60 * 60
@@ -132,6 +131,10 @@ const (
 	I1PromptVersion = "topic-starter-v5-i1-span-v1"
 )
 
+// SlateSelectionTargetCount I5 终局选择目标数（topic_generation.py:505 默认 target_count=4）。
+const SlateSelectionTargetCount = 4
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // stateMaintenanceReceiptFields 状态维护小票字段全集（:89-105）。
 var stateMaintenanceReceiptFields = []string{
 	"receipt_version", "receipt_id", "input_snapshot_id", "source_watermark",
@@ -149,8 +152,13 @@ var PromptVersions = map[string]string{
 	"i5": I5PromptVersion,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// stateMaintenancePolicyIDPtr / poolPolicyIDPtr QueryEventsOptions 指针参数载体。
+var (
+	stateMaintenancePolicyIDPtr = StateMaintenancePolicyID
+	poolPolicyIDPtr             = POLICY_ID
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTopicPreparePipeline 构造（对齐 __init__ :574-604）。
 // recordsLoader 为空时回退空记录表（Python 默认 history.load_all_session_records，
 // Go 接线 ⤴️31d：会话历史读取随 31d 会话域落地）。
@@ -518,7 +526,6 @@ func (s *TopicPrepareService) Shutdown() {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // stateMaintenanceIdentity 从状态抽取 S1 小票身份字段
 // （topic_prepare.py:189-230）。
 func stateMaintenanceIdentity(state map[string]any) (map[string]any, error) {
@@ -1352,12 +1359,6 @@ func localDateString(now float64) string {
 	return time.Unix(int64(now), 0).Format("2006-01-02")
 }
 
-// stateMaintenancePolicyIDPtr / poolPolicyIDPtr QueryEventsOptions 指针参数载体。
-var (
-	stateMaintenancePolicyIDPtr = StateMaintenancePolicyID
-	poolPolicyIDPtr             = POLICY_ID
-)
-
 // promptVersionsAsAny 提示词版本表 → any 载荷。
 func promptVersionsAsAny() map[string]any {
 	result := make(map[string]any, len(PromptVersions))
@@ -1366,9 +1367,6 @@ func promptVersionsAsAny() map[string]any {
 	}
 	return result
 }
-
-// SlateSelectionTargetCount I5 终局选择目标数（topic_generation.py:505 默认 target_count=4）。
-const SlateSelectionTargetCount = 4
 
 // environMap 进程环境表（对齐 Python os.environ）。
 func environMap() map[string]string {

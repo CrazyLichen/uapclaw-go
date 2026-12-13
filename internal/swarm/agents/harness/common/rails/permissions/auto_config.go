@@ -28,13 +28,29 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// AutoPermissionConfigError 自动权限配置错误。
+//
+// Python 侧抛 ValueError；Go 用带错误码的类型表达，调用方可按 Code 分支。
+type AutoPermissionConfigError struct {
+	// Code 错误码
+	Code string
+}
+
+// Error 实现 error 接口。
+func (e *AutoPermissionConfigError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Code
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// autoConfigLogComponent 日志组件
 	autoConfigLogComponent = logger.ComponentAgentCore
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// structuredPermissionRuleMapKeys 需要逐项合并的结构化规则键。
 	//
@@ -59,7 +75,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ResolveDeclaredAutoWorkspace 返回唯一确定的显式工作区，冲突时报错。
 //
 // Python: resolve_declared_auto_workspace(params, metadata=None)
@@ -202,8 +217,35 @@ func NormalizeReviewerOutputFormat(value any) string {
 	return "json_object"
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// DeepCopyPermissionConfig 深拷贝一份权限配置（供子包复用）。
+//
+// 等价于 Python 的 copy.deepcopy(permission_config)。
+func DeepCopyPermissionConfig(config map[string]any) map[string]any {
+	if config == nil {
+		return map[string]any{}
+	}
+	return deepCopyAnyMap(config)
+}
 
+// AutoOptionTimeoutMs 从归一后的 auto 选项取审查器超时（毫秒）。
+//
+// Python: int(auto_options.get("reviewer_timeout_ms", 60000))
+func AutoOptionTimeoutMs(autoOptions map[string]any) int {
+	timeout, ok := anyToInt(autoOptions["reviewer_timeout_ms"])
+	if !ok || timeout <= 0 {
+		return 60000
+	}
+	return timeout
+}
+
+// AutoOptionOutputFormat 从归一后的 auto 选项取审查器输出格式。
+//
+// Python: auto_options["reviewer_output_format"]
+func AutoOptionOutputFormat(autoOptions map[string]any) string {
+	return NormalizeReviewerOutputFormat(autoOptions["reviewer_output_format"])
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // normalizeToolsForAutoMode 归一 tools 段，同名工具的多条规则按更严格者合并。
 //
 // Python: _normalize_tools_for_auto_mode(tools)
@@ -543,22 +585,6 @@ func expandHomePath(raw string) string {
 	return filepath.Join(home, rest)
 }
 
-// AutoPermissionConfigError 自动权限配置错误。
-//
-// Python 侧抛 ValueError；Go 用带错误码的类型表达，调用方可按 Code 分支。
-type AutoPermissionConfigError struct {
-	// Code 错误码
-	Code string
-}
-
-// Error 实现 error 接口。
-func (e *AutoPermissionConfigError) Error() string {
-	if e == nil {
-		return ""
-	}
-	return e.Code
-}
-
 // anyToBool Python bool(value) 等价：None/零值/空容器为假，其余为真。
 func anyToBool(value any) bool {
 	switch typed := value.(type) {
@@ -634,32 +660,4 @@ func mapGet(source map[string]any, key string) any {
 		return nil
 	}
 	return source[key]
-}
-
-// DeepCopyPermissionConfig 深拷贝一份权限配置（供子包复用）。
-//
-// 等价于 Python 的 copy.deepcopy(permission_config)。
-func DeepCopyPermissionConfig(config map[string]any) map[string]any {
-	if config == nil {
-		return map[string]any{}
-	}
-	return deepCopyAnyMap(config)
-}
-
-// AutoOptionTimeoutMs 从归一后的 auto 选项取审查器超时（毫秒）。
-//
-// Python: int(auto_options.get("reviewer_timeout_ms", 60000))
-func AutoOptionTimeoutMs(autoOptions map[string]any) int {
-	timeout, ok := anyToInt(autoOptions["reviewer_timeout_ms"])
-	if !ok || timeout <= 0 {
-		return 60000
-	}
-	return timeout
-}
-
-// AutoOptionOutputFormat 从归一后的 auto 选项取审查器输出格式。
-//
-// Python: auto_options["reviewer_output_format"]
-func AutoOptionOutputFormat(autoOptions map[string]any) string {
-	return NormalizeReviewerOutputFormat(autoOptions["reviewer_output_format"])
 }

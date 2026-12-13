@@ -18,12 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// QwenOmniProxyPath 阿里云 Qwen-Omni Realtime 的网关 WS 代理路径。
-// 对齐 qwen_omni_gateway.py:23 QWEN_OMNI_PROXY_PATH。
-const QwenOmniProxyPath = "/ws/video/qwen-omni"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // QwenOmniRealtimeConfig 实时上游连接配置（只读）。
 // 对齐 qwen_omni_gateway.py:25-33 QwenOmniRealtimeConfig。
 type QwenOmniRealtimeConfig struct {
@@ -37,8 +31,33 @@ type QwenOmniRealtimeConfig struct {
 	Voice string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// safeConn 带写锁的连接包装（gorilla 单写者约束）。
+// Python 侧无对应实现：Python asyncio 单线程写天然串行，Go 双 goroutine 中继需显式写锁。
+type safeConn struct {
+	mu   sync.Mutex
+	conn *websocket.Conn
+}
 
+// writeMessage 串行写。
+func (c *safeConn) writeMessage(messageType int, data []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn.WriteMessage(messageType, data)
+}
+
+// writeControl 串行控制帧。
+func (c *safeConn) writeControl(messageType int, data []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.conn.WriteControl(messageType, data, time.Now().Add(time.Second))
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// QwenOmniProxyPath 阿里云 Qwen-Omni Realtime 的网关 WS 代理路径。
+// 对齐 qwen_omni_gateway.py:23 QWEN_OMNI_PROXY_PATH。
+const QwenOmniProxyPath = "/ws/video/qwen-omni"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // QwenOmniRealtimeConfigFromEnvironment 从环境变量构建实时配置（voice 缺省 Tina）。
 // 对齐 qwen_omni_gateway.py:35-44 from_environment。
 func QwenOmniRealtimeConfigFromEnvironment() QwenOmniRealtimeConfig {
@@ -91,8 +110,6 @@ func (c QwenOmniRealtimeConfig) UpstreamWithModel() string {
 	parsed.RawQuery = query.Encode()
 	return parsed.String()
 }
-
-// ──────────────────────────── 导出函数（WS 中继段） ────────────────────────────
 
 // ServeQwenOmniWebsocket 把一个浏览器会话中继到 Qwen-Omni，不暴露 API key。
 // 对齐 qwen_omni_gateway.py:102-173 serve_qwen_omni_websocket。
@@ -163,8 +180,7 @@ func ServeQwenOmniWebsocket(w http.ResponseWriter, r *http.Request) {
 	closeWithReason(browser, closeCode, truncateReason(closeReason))
 }
 
-// ──────────────────────────── 非导出函数（WS 中继段） ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // sendGatewayError 向浏览器发送错误帧。
 // 对齐 qwen_omni_gateway.py:61-71 _send_gateway_error（断连后静默返回）。
 func sendGatewayError(conn *safeConn, code, message string) {
@@ -191,27 +207,6 @@ func safeUpstreamError(err error, apiKey string) string {
 		message = message[:1_000]
 	}
 	return message
-}
-
-// safeConn 带写锁的连接包装（gorilla 单写者约束）。
-// Python 侧无对应实现：Python asyncio 单线程写天然串行，Go 双 goroutine 中继需显式写锁。
-type safeConn struct {
-	mu   sync.Mutex
-	conn *websocket.Conn
-}
-
-// writeMessage 串行写。
-func (c *safeConn) writeMessage(messageType int, data []byte) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.conn.WriteMessage(messageType, data)
-}
-
-// writeControl 串行控制帧。
-func (c *safeConn) writeControl(messageType int, data []byte) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.conn.WriteControl(messageType, data, time.Now().Add(time.Second))
 }
 
 // relayBoth 双向中继直到任一侧结束。

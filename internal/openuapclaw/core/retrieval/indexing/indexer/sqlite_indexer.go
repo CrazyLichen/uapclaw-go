@@ -30,8 +30,11 @@ type SQLiteIndexer struct {
 	collectionName string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ensure indexer 接口编译期兜底
+var _ Indexer = (*SQLiteIndexer)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSQLiteIndexer 构造 SQLiteIndexer（字段名对齐 kbadmin chroma 路径约定：
 // content/vector/sparse_vector/metadata/document_id；dbPath 为 sqlite 库文件路径）
 func NewSQLiteIndexer(config common.VectorStoreConfig, dbPath string) (*SQLiteIndexer, error) {
@@ -203,6 +206,3 @@ func (si *SQLiteIndexer) GetIndexInfo(ctx context.Context, indexName string) (ma
 		"distance_metric": si.store.DistanceMetric(),
 	}, nil
 }
-
-// ensure indexer 接口编译期兜底
-var _ Indexer = (*SQLiteIndexer)(nil)

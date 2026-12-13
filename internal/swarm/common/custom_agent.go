@@ -13,16 +13,6 @@ import (
 	harnessproviders "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_providers"
 )
 
-// customAgentRegistryLock 保护 agents.json 读写的进程内互斥。
-// Python: _REGISTRY_LOCK = threading.Lock() (custom_agent_runtime.py:47)
-var customAgentRegistryLock sync.Mutex
-
-// customAgentRegistryFile 注册表文件名。
-// Python: _REGISTRY_FILE = "agents.json" (custom_agent_runtime.py:41)
-const customAgentRegistryFile = "agents.json"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CustomAgent 用户上传第三方 harness provider 的注册表条目（注册表半区）。
 // Python: CustomAgent (custom_agent_runtime.py:54-71)
 //
@@ -42,7 +32,15 @@ type CustomAgent struct {
 	CLIPath string `json:"cli_path"`
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// customAgentRegistryFile 注册表文件名。
+// Python: _REGISTRY_FILE = "agents.json" (custom_agent_runtime.py:41)
+const customAgentRegistryFile = "agents.json"
+
 // ──────────────────────────── 全局变量 ────────────────────────────
+// customAgentRegistryLock 保护 agents.json 读写的进程内互斥。
+// Python: _REGISTRY_LOCK = threading.Lock() (custom_agent_runtime.py:47)
+var customAgentRegistryLock sync.Mutex
 
 // customAgentNamePattern 注册表键名约束。
 // Python: _AGENT_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -50,7 +48,6 @@ type CustomAgent struct {
 var customAgentNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CustomAgentsRoot 注册表根目录（导出供装配与测试消费）。
 func CustomAgentsRoot() string {
 	return customAgentsRoot()
@@ -101,7 +98,6 @@ func TeamMCPServerCommand() []string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // customAgentsRoot 注册表根目录：<user workspace>/runtime/custom-agents。
 // Python: custom_agents_root (custom_agent_runtime.py:73-76)
 func customAgentsRoot() string {

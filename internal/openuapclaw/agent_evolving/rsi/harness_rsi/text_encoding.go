@@ -12,17 +12,8 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// mojibakeMarkers GBK 误解码 UTF-8 时高频出现的乱码字符集合（对齐 Python _MOJIBAKE_MARKERS）
-var mojibakeMarkers = map[rune]bool(buildMojibakeMarkers())
-
 // latinMojibakeMarkers Latin 系误解码标记（对齐 _LATIN_MOJIBAKE_MARKERS）
 const latinMojibakeMarkers = "\u00c3\u00c2\u00e2\u20ac\ufffd"
-
-// mojibakeSequences 强特征乱码序列（对齐 _MOJIBAKE_SEQUENCES）
-var mojibakeSequences = []string{
-	"\u7487\u8702", "\u6d93\u20ac", "\u9286", "\u9225", "\u934f",
-	"\u93c2", "\u9428", "\u6d63", "\u4e47",
-}
 
 // suspiciousMojibakeBlocks 可疑 Unicode 区块（对齐 _SUSPICIOUS_MOJIBAKE_BLOCKS）
 const suspiciousMojibakeBlocks = "ARMENIAN LATIN EXTENDED IPA EXTENSIONS"
@@ -33,8 +24,17 @@ const markerMinCount = 4
 // markerMinDensity dense 评分触发的最小 marker/CJK 密度
 const markerMinDensity = 0.18
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// mojibakeMarkers GBK 误解码 UTF-8 时高频出现的乱码字符集合（对齐 Python _MOJIBAKE_MARKERS）
+var mojibakeMarkers = map[rune]bool(buildMojibakeMarkers())
 
+// mojibakeSequences 强特征乱码序列（对齐 _MOJIBAKE_SEQUENCES）
+var mojibakeSequences = []string{
+	"\u7487\u8702", "\u6d93\u20ac", "\u9286", "\u9225", "\u934f",
+	"\u93c2", "\u9428", "\u6d63", "\u4e47",
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RepairTextMojibake 修复常见乱码，正常文本保持不变。
 func RepairTextMojibake(value string) string {
 	if value == "" {
@@ -117,7 +117,6 @@ func ModelOutputHasMojibake(raw string) bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // buildMojibakeMarkers 构造乱码字符集合（逐字复制 Python _MOJIBAKE_MARKERS）
 func buildMojibakeMarkers() map[rune]bool {
 	const markers = "\u7487\u8702\u8d1f\u93c2\u62cc\u5158\u5a67\u612c\u504d\u9473" +

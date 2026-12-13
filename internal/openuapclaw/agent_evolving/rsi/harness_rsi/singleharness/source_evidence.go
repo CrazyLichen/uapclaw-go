@@ -19,6 +19,15 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// matchedCase 匹配到的证据用例及其来源评估文件。
+type matchedCase struct {
+	// Path 来源评估文件路径
+	Path string
+	// Case 用例行
+	Case map[string]any
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // EvaluationContext 识别被执行的 Harness 与评估输入，排除晋级记账（Python evaluation_context）。
 // 偏差 D-d3：async → 同步（本函数无 IO 等待）。
 func EvaluationContext(harnessRefsPath string, evaluatorConfig any, cases []map[string]any) map[string]any {
@@ -279,18 +288,7 @@ func MaterializeSource(cases []map[string]any, selected map[string]matchedCase, 
 	return output, nil
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// matchedCase 匹配到的证据用例及其来源评估文件。
-type matchedCase struct {
-	// Path 来源评估文件路径
-	Path string
-	// Case 用例行
-	Case map[string]any
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // recordedCases 取 recorded.cases 映射（缺失为空映射）。
 func recordedCases(recorded map[string]any) map[string]any {
 	cases, _ := recorded["cases"].(map[string]any)

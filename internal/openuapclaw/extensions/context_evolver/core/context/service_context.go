@@ -70,9 +70,6 @@ type AgentFlowConfig struct {
 	RetrievalQuery string
 }
 
-// AgentFlowOption Agent 执行选项函数。
-type AgentFlowOption func(*AgentFlowConfig)
-
 // TrajectoryResult 单次 Agent 执行的轨迹结果。
 type TrajectoryResult struct {
 	// Answer Agent 最终回答
@@ -95,9 +92,6 @@ type GenerateConfig struct {
 	MaxTokens int
 }
 
-// GenerateOption LLM 调用选项函数。
-type GenerateOption func(*GenerateConfig)
-
 // ServiceContext 管理共享服务（LLM/Embedding/VectorStore/AgentFlow）的上下文。
 // 非并发安全：需在初始化阶段完成所有 RegisterService 调用后，才能并发读取。
 // Python 用 __new__ 单例模式（初始化后只读），Go 改为依赖注入——
@@ -107,8 +101,14 @@ type ServiceContext struct {
 	services map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// AgentFlowOption Agent 执行选项函数。
+type AgentFlowOption func(*AgentFlowConfig)
 
+// GenerateOption LLM 调用选项函数。
+type GenerateOption func(*GenerateConfig)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WithRetrievalQuery 设置记忆检索查询。
 func WithRetrievalQuery(q string) AgentFlowOption {
 	return func(c *AgentFlowConfig) { c.RetrievalQuery = q }

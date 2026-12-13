@@ -51,6 +51,18 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// videoJobContext 单个视频生成任务的共享传输上下文。
+// Python: _JobContext:291-299（client/headers/job_id 三件套）。
+type videoJobContext struct {
+	// client 共享 HTTP 客户端
+	client *http.Client
+	// headers 请求头（Authorization）
+	headers map[string]string
+	// jobID 任务 id
+	jobID string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// pollIntervalSeconds generate_video/check_video_status 自身轮询间隔。
 	// Python: _POLL_INTERVAL_SECONDS:51
@@ -81,12 +93,6 @@ const (
 	videoGenCheckTimeoutSeconds = 30
 )
 
-// 视频生成终态集合。
-// Python: _TERMINAL_STATUSES:53
-var terminalStatuses = map[string]struct{}{
-	"completed": {}, "failed": {}, "cancelled": {}, "expired": {},
-}
-
 // genBackend 厂商原生后端标识。
 // Python: gen_toolkits.py MINIMAX/MODELARK/DASHSCOPE/VLLM_OMNI:96-99
 const (
@@ -95,6 +101,13 @@ const (
 	backendDashscope = "dashscope"
 	backendVllmOmni  = "vllm-omni"
 )
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 视频生成终态集合。
+// Python: _TERMINAL_STATUSES:53
+var terminalStatuses = map[string]struct{}{
+	"completed": {}, "failed": {}, "cancelled": {}, "expired": {},
+}
 
 // nativeBackends 全部厂商原生后端。
 // Python: NATIVE_BACKENDS:100
@@ -130,8 +143,6 @@ var terminalFailureRe = regexp.MustCompile(`^\[ERROR\]: video job \S+ ended with
 // Python: _SEND_FILE_FAILURE_PREFIXES:159
 var sendFileFailurePrefixes = []string{"发送文件失败", "提交文件失败"}
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // watchedPendingJobs 已有盯单 goroutine 的 job_id 集合（防重复盯单）。
 // Python: _WATCHED_PENDING_JOBS:80（单线程集合 → map+Mutex，D-23.8-2）
 var (
@@ -149,47 +160,17 @@ var (
 	pollBudgetSecs  = maxPollSeconds
 )
 
+// videoGenRuntimePush 推送缝（对齐 Python send_runtime_push）。
+// D-23.8-5：由 adapter 装配层桥接 SetDefaultSendPushFunc。
+var videoGenRuntimePush func(msg map[string]any) bool
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SetTuning 测试注入入口（互斥保护；生产代码不调用）。
 func SetTuning(wI, wM, pI time.Duration, pB int) {
 	tuningMu.Lock()
 	defer tuningMu.Unlock()
 	watchInterval, watchMax, pollIntervalDur, pollBudgetSecs = wI, wM, pI, pB
 }
-
-// getWatchInterval 读盯单间隔（互斥保护）。
-func getWatchInterval() time.Duration { tuningMu.Lock(); defer tuningMu.Unlock(); return watchInterval }
-
-// getWatchMax 读盯单上限（互斥保护）。
-func getWatchMax() time.Duration { tuningMu.Lock(); defer tuningMu.Unlock(); return watchMax }
-
-// getPollInterval 读轮询间隔（互斥保护）。
-func getPollInterval() time.Duration {
-	tuningMu.Lock()
-	defer tuningMu.Unlock()
-	return pollIntervalDur
-}
-
-// getPollBudget 读轮询预算秒数（互斥保护）。
-func getPollBudget() int { tuningMu.Lock(); defer tuningMu.Unlock(); return pollBudgetSecs }
-
-// videoGenRuntimePush 推送缝（对齐 Python send_runtime_push）。
-// D-23.8-5：由 adapter 装配层桥接 SetDefaultSendPushFunc。
-var videoGenRuntimePush func(msg map[string]any) bool
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// videoJobContext 单个视频生成任务的共享传输上下文。
-// Python: _JobContext:291-299（client/headers/job_id 三件套）。
-type videoJobContext struct {
-	// client 共享 HTTP 客户端
-	client *http.Client
-	// headers 请求头（Authorization）
-	headers map[string]string
-	// jobID 任务 id
-	jobID string
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // SetVideoGenRuntimePush 注入运行时推送缝（装配层调用，D-23.8-5）。
 func SetVideoGenRuntimePush(fn func(msg map[string]any) bool) {
@@ -312,6 +293,21 @@ func CreateCheckVideoStatusTool() tool.Tool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// getWatchInterval 读盯单间隔（互斥保护）。
+func getWatchInterval() time.Duration { tuningMu.Lock(); defer tuningMu.Unlock(); return watchInterval }
+
+// getWatchMax 读盯单上限（互斥保护）。
+func getWatchMax() time.Duration { tuningMu.Lock(); defer tuningMu.Unlock(); return watchMax }
+
+// getPollInterval 读轮询间隔（互斥保护）。
+func getPollInterval() time.Duration {
+	tuningMu.Lock()
+	defer tuningMu.Unlock()
+	return pollIntervalDur
+}
+
+// getPollBudget 读轮询预算秒数（互斥保护）。
+func getPollBudget() int { tuningMu.Lock(); defer tuningMu.Unlock(); return pollBudgetSecs }
 
 // hostOf 取 API URL 的 host 部分。
 // Python: gen_toolkits._host_of

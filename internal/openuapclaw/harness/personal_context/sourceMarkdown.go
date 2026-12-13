@@ -16,6 +16,13 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// markdownSegment 散文/受保护段标记。
+type markdownSegment struct {
+	protected bool
+	text      string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // definitionPattern 链接定义行（标题 + 目的地 + 可选标题）。
 // Python: source_markdown.py:9 _DEFINITION（re.MULTILINE）
 var definitionPattern = regexp.MustCompile(
@@ -51,7 +58,6 @@ var fenceMarkerPattern = regexp.MustCompile(`^ {0,3}(` + "`{3,}|~{3,})")
 var backtickRunPattern = regexp.MustCompile("^`+")
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // MarkdownReferenceText 返回用于引用校验的散文文本（剔除字面代码示例）。
 // Python: source_markdown.py:226 markdown_reference_text
 func MarkdownReferenceText(markdown string) string {
@@ -146,7 +152,6 @@ func NormalizeSourceLinks(markdown string, renderLink func(string, string) strin
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // webTarget 目标是否为 http(s) web 链接。
 // Python: source_markdown.py:22 _web_target
 func webTarget(target string) bool {
@@ -459,12 +464,6 @@ func anyNonWeb(targets []string) bool {
 		}
 	}
 	return false
-}
-
-// markdownSegment 散文/受保护段标记。
-type markdownSegment struct {
-	protected bool
-	text      string
 }
 
 // sourceSegments 在收集链接定义前分离源代码块。

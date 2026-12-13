@@ -33,7 +33,6 @@ type ExecuteOptions struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// exitInvalidInput 输入类失败退出码。
 	// Python: machine_entry.py:235 exit_code=2
@@ -47,7 +46,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // PrepareWorkspace 在 chdir 之前解析全部路径，让 project_dir 与 cwd 各自保留角色。
 // Python: machine_entry.py:87-106 prepare_workspace
 func PrepareWorkspace(runInput *protocol.OneShotRunInput) (*protocol.OneShotRunInput, error) {
@@ -66,40 +64,6 @@ func PrepareWorkspace(runInput *protocol.OneShotRunInput) (*protocol.OneShotRunI
 	copied := *runInput
 	copied.Workspace = resolved
 	return &copied, nil
-}
-
-// prepareWorkspaceSpec 解析 workspace 三段路径并 chdir 到 cwd。
-// Python: machine_entry.py:87-106 prepare_workspace（run 与 query 输入共用）
-func prepareWorkspaceSpec(workspace *protocol.WorkspaceSpec) (*protocol.WorkspaceSpec, error) {
-	resolvedCwd, err := absolutePathOptional(workspace.Cwd)
-	if err != nil {
-		return nil, err
-	}
-	resolvedProjectDir, err := absolutePathOptional(workspace.ProjectDir)
-	if err != nil {
-		return nil, err
-	}
-	// Python: :100 trusted_dirs=tuple(_absolute_path(path) for path in workspace.trusted_dirs)
-	resolvedTrusted := make([]string, 0, len(workspace.TrustedDirs))
-	for _, path := range workspace.TrustedDirs {
-		absolute, absErr := absolutePath(path)
-		if absErr != nil {
-			return nil, absErr
-		}
-		resolvedTrusted = append(resolvedTrusted, absolute)
-	}
-	// Python: :102-103 if resolved.cwd is not None: os.chdir(resolved.cwd)
-	if resolvedCwd != nil {
-		if chdirErr := os.Chdir(*resolvedCwd); chdirErr != nil {
-			// Python: :104-105 except (OSError, ValueError) → MachineInputError
-			return nil, &MachineInputError{Message: "Cannot access the requested workspace."}
-		}
-	}
-	return &protocol.WorkspaceSpec{
-		Cwd:         resolvedCwd,
-		ProjectDir:  resolvedProjectDir,
-		TrustedDirs: resolvedTrusted,
-	}, nil
 }
 
 // ExecuteSource 只读一份请求然后退出；绝不进入 REPL 或不启动 worker。
@@ -169,6 +133,39 @@ func ExecuteSource(options ExecuteOptions) int {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// prepareWorkspaceSpec 解析 workspace 三段路径并 chdir 到 cwd。
+// Python: machine_entry.py:87-106 prepare_workspace（run 与 query 输入共用）
+func prepareWorkspaceSpec(workspace *protocol.WorkspaceSpec) (*protocol.WorkspaceSpec, error) {
+	resolvedCwd, err := absolutePathOptional(workspace.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	resolvedProjectDir, err := absolutePathOptional(workspace.ProjectDir)
+	if err != nil {
+		return nil, err
+	}
+	// Python: :100 trusted_dirs=tuple(_absolute_path(path) for path in workspace.trusted_dirs)
+	resolvedTrusted := make([]string, 0, len(workspace.TrustedDirs))
+	for _, path := range workspace.TrustedDirs {
+		absolute, absErr := absolutePath(path)
+		if absErr != nil {
+			return nil, absErr
+		}
+		resolvedTrusted = append(resolvedTrusted, absolute)
+	}
+	// Python: :102-103 if resolved.cwd is not None: os.chdir(resolved.cwd)
+	if resolvedCwd != nil {
+		if chdirErr := os.Chdir(*resolvedCwd); chdirErr != nil {
+			// Python: :104-105 except (OSError, ValueError) → MachineInputError
+			return nil, &MachineInputError{Message: "Cannot access the requested workspace."}
+		}
+	}
+	return &protocol.WorkspaceSpec{
+		Cwd:         resolvedCwd,
+		ProjectDir:  resolvedProjectDir,
+		TrustedDirs: resolvedTrusted,
+	}, nil
+}
 
 // executeDocument 读一份文档并跑一次 Runtime。
 // Python: machine_entry.py:147-171 _execute_document

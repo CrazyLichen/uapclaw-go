@@ -27,8 +27,11 @@ type ChromaBleveIndexer struct {
 	store *vs.ChromaBleveStore
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ensure indexer 接口编译期兜底
+var _ Indexer = (*ChromaBleveIndexer)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewChromaBleveIndexer 构造（store 为 factory 缓存的组合存储单实例）
 func NewChromaBleveIndexer(store *vs.ChromaBleveStore) *ChromaBleveIndexer {
 	return &ChromaBleveIndexer{store: store}
@@ -179,6 +182,3 @@ func (ci *ChromaBleveIndexer) GetIndexInfo(ctx context.Context, indexName string
 		"distance_metric": ci.store.DistanceMetric(),
 	}, nil
 }
-
-// ensure indexer 接口编译期兜底
-var _ Indexer = (*ChromaBleveIndexer)(nil)

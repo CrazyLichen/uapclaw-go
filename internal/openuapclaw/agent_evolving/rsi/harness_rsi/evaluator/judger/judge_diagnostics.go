@@ -16,16 +16,20 @@ import (
 // judgeCallsKeyType 诊断采集列表的 context 键类型。
 type judgeCallsKeyType struct{}
 
-// judgeCallsKey 采集列表 context 键。
-var judgeCallsKey judgeCallsKeyType
+// JudgeCalls 单次评估尝试内采集到的模型调用诊断。
+type JudgeCalls struct {
+	// Items 逐次调用的诊断条目
+	Items []map[string]any
+}
 
 // ──────────────────────────── 全局变量 ────────────────────────────
+// judgeCallsKey 采集列表 context 键。
+var judgeCallsKey judgeCallsKeyType
 
 // JudgeDiagnosticFields 用量诊断字段清单（Python fields 元组）。
 var JudgeDiagnosticFields = []string{"input_tokens", "output_tokens", "total_tokens", "reasoning_tokens"}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CollectJudgeModelCalls 开启一次评估尝试的模型调用采集。
 // Python: judge_diagnostics.py collect_judge_model_calls——返回携带采集列表的
 // ctx 与读取句柄；defer cancel() 对齐 contextmanager finally reset。
@@ -67,12 +71,4 @@ func RecordJudgeModelResponse(ctx context.Context, finishReason string, usage *l
 	if len(diagnostic) > 0 {
 		calls.Items = append(calls.Items, diagnostic)
 	}
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// JudgeCalls 单次评估尝试内采集到的模型调用诊断。
-type JudgeCalls struct {
-	// Items 逐次调用的诊断条目
-	Items []map[string]any
 }

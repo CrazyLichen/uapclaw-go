@@ -55,15 +55,14 @@ var todoTools = map[string]bool{
 	"todo_list":   true,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// caser 标题化工具（strings.Title 弃用替代，Unicode 语义安全）。
+var caser = cases.Title(language.Und, cases.NoLower)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // TodoTools 返回 todo 工具集合（todo_render 使用）。
 func TodoTools() map[string]bool {
 	return todoTools
 }
-
-// caser 标题化工具（strings.Title 弃用替代，Unicode 语义安全）。
-var caser = cases.Title(language.Und, cases.NoLower)
 
 // GetDisplayName 内部工具名映射为友好展示名。
 // Python: tool_display.py:45-56 get_display_name
@@ -238,7 +237,6 @@ func FormatWritePreview(toolResult string) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // parseArgs 确保 tool_args 是 map。
 // Python: tool_display.py:58-71 _parse_args
 func parseArgs(toolArgs any) map[string]any {

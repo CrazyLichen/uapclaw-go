@@ -32,7 +32,6 @@ type ModelOptionsError struct {
 func (e *ModelOptionsError) Error() string { return e.Message }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// apiKeyEnvPattern 环境变量名合法模式
 	// Python: model_options.py:88 r"[A-Za-z_][A-Za-z0-9_]*"
@@ -40,7 +39,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // apiKeyEnvRegex 编译后的环境变量名正则。
 var apiKeyEnvRegex = regexp.MustCompile(apiKeyEnvPattern)
 
@@ -53,8 +51,10 @@ var authenticationHeaderNames = map[string]struct{}{
 	"proxy-authorization": {},
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// fmtUnused 保留 fmt 引用（错误文案构造用）。
+var _ = fmt.Sprintf
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ValidateModelOptions 校验 flag 组合，并在 dotenv 加载之前捕获密钥。
 // Python: model_options.py:49-108 validate_model_options
 //
@@ -210,7 +210,6 @@ func PrepareModelOptions(args *AppArgs, apiKey string) (map[string]any, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validateConnection 试建一次连接；失败时抛不含凭证的固定文案。
 // Python: model_options.py:34-46 _validate_connection
 //
@@ -276,9 +275,6 @@ func selectionIndex(selectionKey string) int {
 	}
 	return value
 }
-
-// fmtUnused 保留 fmt 引用（错误文案构造用）。
-var _ = fmt.Sprintf
 
 // configDefaultModels 读取 models.defaults 配置条目（空配置时返回空切片）。
 // Python: model_options.py:119 from ...common.config import get_default_models

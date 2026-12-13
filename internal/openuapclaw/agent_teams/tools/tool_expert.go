@@ -27,6 +27,17 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// viewExpertsTool view_experts：列出/检视本机安装的单专家（agent_template 包）。
+type viewExpertsTool struct {
+	TeamTool
+	catalog          experts.ExpertCatalog
+	language         string
+	boundGroup       *experts.BoundAgentGroup
+	declaredCLIKinds map[string]bool
+	defaultGroup     string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// toolExpertLogComponent 专家工具组件日志。
 	toolExpertLogComponent = logger.ComponentAgentServer
@@ -48,8 +59,7 @@ const (
 	expertTextWeight = 1
 )
 
-// ──────────────────────────── 非导出函数（检索文档，:77-180） ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // expertFirstLine 多行文本的首行（模型目录一行一条）。
 // Python: _first_line (:77-80)
 func expertFirstLine(text string) string {
@@ -355,18 +365,6 @@ func isSpawnable(member *experts.AgentGroupMemberCard, declaredCLIKinds map[stri
 	}
 	_, declared := declaredCLIKinds[seamCLIAgentForProvider(provider)]
 	return declared
-}
-
-// ──────────────────────────── ViewExpertsTool（:323-535） ────────────────────────────
-
-// viewExpertsTool view_experts：列出/检视本机安装的单专家（agent_template 包）。
-type viewExpertsTool struct {
-	TeamTool
-	catalog          experts.ExpertCatalog
-	language         string
-	boundGroup       *experts.BoundAgentGroup
-	declaredCLIKinds map[string]bool
-	defaultGroup     string
 }
 
 // newViewExpertsTool 构造 view_experts。

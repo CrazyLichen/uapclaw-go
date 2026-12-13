@@ -46,17 +46,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// memberSessionFactory 成员子会话工厂：由调用方（15.16 接线）注入。
-// Python 经鸭子类型 hasattr(team_session, "create_agent_session") 探测；
-// Go 用构造期注入函数指针承载同一数据源（D-15.13-g 登记于 spec）。
-type memberSessionFactory func() (sessioninterfaces.SessionFacade, error)
-
-// stateCallback harness.state 事件的回调形状。
-type stateCallback func(old, new harnessprotocol.HarnessState, sessionID string)
-
-// roundCallback harness.round 事件的回调形状。
-type roundCallback func(kind string, roundID int, turnID string, result *harnessprotocol.TurnResult)
-
 // outputQueue 无界输出队列：对齐 Python 无界 asyncio.Queue（偏差 D-15.13-j）。
 // Push 永不阻塞（内部 slice 缓冲 + 单槽通知），使 driveTurn 泵送不会因消费者
 // 暂缓读取而挂死、Stop 等待轮次 goroutine 永不超时；Close 后泵把已缓冲块
@@ -68,67 +57,6 @@ type outputQueue struct {
 	closed     chan struct{} // Close 时关闭（sync.Once 保证单次）
 	closedOnce sync.Once
 	closedFlag bool
-}
-
-// newOutputQueue 创建空队列。
-func newOutputQueue() *outputQueue {
-	return &outputQueue{notify: make(chan struct{}, 1), closed: make(chan struct{})}
-}
-
-// Push 入队一个输出块；永不阻塞。Close 之后到达的块丢弃
-// （Python 侧 stop 先 await 轮次任务再推 _END，正常路径无此窗口）。
-func (q *outputQueue) Push(v stream.OutputSchema) {
-	q.mu.Lock()
-	if q.closedFlag {
-		q.mu.Unlock()
-		return
-	}
-	q.buf = append(q.buf, v)
-	q.mu.Unlock()
-	select {
-	case q.notify <- struct{}{}:
-	default:
-	}
-}
-
-// Close 标记队列终止；泵在缓冲排空后关闭通道面。
-func (q *outputQueue) Close() {
-	q.closedOnce.Do(func() {
-		q.mu.Lock()
-		q.closedFlag = true
-		q.mu.Unlock()
-		close(q.closed)
-	})
-}
-
-// Channel 启动泵并返回通道面。泵逐块投递已缓冲内容；Close 后继续排空剩余
-// 缓冲，清空后关闭通道。消费者完全放弃读取时泵会阻塞在最后一次投递上——
-// 遗留一个有界 goroutine（缓冲即上界），Python 侧等价为队列内容随对象回收。
-func (q *outputQueue) Channel() <-chan stream.OutputSchema {
-	out := make(chan stream.OutputSchema)
-	go func() {
-		defer close(out)
-		for {
-			q.mu.Lock()
-			if len(q.buf) > 0 {
-				v := q.buf[0]
-				q.buf = q.buf[1:]
-				q.mu.Unlock()
-				out <- v
-				continue
-			}
-			isClosed := q.closedFlag
-			q.mu.Unlock()
-			if isClosed {
-				return
-			}
-			select {
-			case <-q.notify:
-			case <-q.closed:
-			}
-		}
-	}()
-	return out
 }
 
 // cliRuntimeBase CLI 成员运行时的共享 MemberRuntime 表面。
@@ -204,8 +132,79 @@ type cliRuntimeBase struct {
 	started bool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ExternalCliRuntime 流式 runtime：一个经 stdin 驱动的长驻 CLI 子进程。
+//
+// Python: ExternalCliRuntime (runtime.py:681)
+type ExternalCliRuntime struct {
+	cliRuntimeBase
+	// adapter 启动与对话知识
+	adapter *CliAgentAdapter
+	// injector stdin 注入器
+	injector *StdinPipeInjector
+	// outputLines stdout 行读取器（spawn 包装成行流）
+	outputLines transport.StreamReaderLike
+	// process 被驱动的子进程（可 nil）
+	process transport.ProcessLike
+	// transport 启动进程的 transport（可 nil）
+	transport transport.ProcessTransport
+	// abortRequested abort 信号（下一输出行生效，进程存活）
+	abortRequested bool
+	// stderrTail 后台 stderr 排空的结果尾
+	stderrOnce sync.Once
+	stderrTail string
+}
 
+// ReinvokeCliRuntime one-shot runtime：每轮一个全新 CLI 子进程（prompt 走 argv）。
+// 轮中到达的消息（steer/followUp）无法打断 one-shot 进程；它们被缓冲并在同
+// 一轮内作为后续重起排空后才返回，不丢任何东西。轮次在子进程 stdout EOF /
+// 退出时完成。
+//
+// Python: ReinvokeCliRuntime (runtime.py:819)
+type ReinvokeCliRuntime struct {
+	cliRuntimeBase
+	// adapter 启动与对话知识
+	adapter *CliAgentAdapter
+	// env 每次重起子进程的完整环境
+	env map[string]string
+	// cwd 子进程工作目录
+	cwd string
+	// cliSessionID 跨轮稳定会话标识（CLI 按 id resume 时需要真 UUID）
+	cliSessionID string
+	// inactivityTimeoutS 无输出上限；stdout 或 stderr 的每个字节都重置
+	// deadline，只有子进程静默这么久才终止。
+	inactivityTimeoutS float64
+	// turnTimeoutS 可选绝对 wall-clock 安全网。空表示无绝对上限（无活动上限
+	// 是主守卫）。设置为约束靠在无活动窗口之下滴输出而永远"活跃"的病态 CLI。
+	turnTimeoutS   float64
+	hasTurnTimeout bool
+	// launchExtraArgs 每次重起在 prompt 前追加的额外启动参数
+	// （如 MCP server 注册——one-shot CLI 每个新进程都需要它们）。
+	launchExtraArgs []string
+	// firstTurn 是否首轮（控制 session_flag/resume_flag/continue_args）
+	firstTurn bool
+	// pending 缓冲的轮中消息（_FOLLOWUP_SEP 连接为一条后续 prompt）
+	pending []string
+	// aborted abort 标记；置位后 drive 不再发起下一次重起
+	aborted bool
+	// current 在飞子进程（可 nil）
+	current transport.ProcessLike
+	// transport 每轮启动用 transport
+	transport transport.ProcessTransport
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// memberSessionFactory 成员子会话工厂：由调用方（15.16 接线）注入。
+// Python 经鸭子类型 hasattr(team_session, "create_agent_session") 探测；
+// Go 用构造期注入函数指针承载同一数据源（D-15.13-g 登记于 spec）。
+type memberSessionFactory func() (sessioninterfaces.SessionFacade, error)
+
+// stateCallback harness.state 事件的回调形状。
+type stateCallback func(old, new harnessprotocol.HarnessState, sessionID string)
+
+// roundCallback harness.round 事件的回调形状。
+type roundCallback func(kind string, roundID int, turnID string, result *harnessprotocol.TurnResult)
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// harness 私有事件主题 + 命名空间，镜像 NativeHarness，使团队
 	// StreamController 能用同一 subscribe(on_state=, on_round=) 契约订阅 CLI
@@ -895,30 +894,7 @@ func (b *cliRuntimeBase) Workspace() any { return nil }
 // SysOperation 外部 CLI runtime 不暴露 sys_operation 句柄。
 func (b *cliRuntimeBase) SysOperation() any { return nil }
 
-// ──────────────────────────── ExternalCliRuntime ────────────────────────────
-
-// ExternalCliRuntime 流式 runtime：一个经 stdin 驱动的长驻 CLI 子进程。
-//
-// Python: ExternalCliRuntime (runtime.py:681)
-type ExternalCliRuntime struct {
-	cliRuntimeBase
-	// adapter 启动与对话知识
-	adapter *CliAgentAdapter
-	// injector stdin 注入器
-	injector *StdinPipeInjector
-	// outputLines stdout 行读取器（spawn 包装成行流）
-	outputLines transport.StreamReaderLike
-	// process 被驱动的子进程（可 nil）
-	process transport.ProcessLike
-	// transport 启动进程的 transport（可 nil）
-	transport transport.ProcessTransport
-	// abortRequested abort 信号（下一输出行生效，进程存活）
-	abortRequested bool
-	// stderrTail 后台 stderr 排空的结果尾
-	stderrOnce sync.Once
-	stderrTail string
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewExternalCliRuntime 绑定到已启动 CLI 子进程的输入/输出通道。
 // Python: ExternalCliRuntime.__init__ (runtime.py:684)
 func NewExternalCliRuntime(
@@ -1123,46 +1099,6 @@ func (r *ExternalCliRuntime) aclose() {
 	if r.transport != nil {
 		_ = r.transport.Aclose()
 	}
-}
-
-// ──────────────────────────── ReinvokeCliRuntime ────────────────────────────
-
-// ReinvokeCliRuntime one-shot runtime：每轮一个全新 CLI 子进程（prompt 走 argv）。
-// 轮中到达的消息（steer/followUp）无法打断 one-shot 进程；它们被缓冲并在同
-// 一轮内作为后续重起排空后才返回，不丢任何东西。轮次在子进程 stdout EOF /
-// 退出时完成。
-//
-// Python: ReinvokeCliRuntime (runtime.py:819)
-type ReinvokeCliRuntime struct {
-	cliRuntimeBase
-	// adapter 启动与对话知识
-	adapter *CliAgentAdapter
-	// env 每次重起子进程的完整环境
-	env map[string]string
-	// cwd 子进程工作目录
-	cwd string
-	// cliSessionID 跨轮稳定会话标识（CLI 按 id resume 时需要真 UUID）
-	cliSessionID string
-	// inactivityTimeoutS 无输出上限；stdout 或 stderr 的每个字节都重置
-	// deadline，只有子进程静默这么久才终止。
-	inactivityTimeoutS float64
-	// turnTimeoutS 可选绝对 wall-clock 安全网。空表示无绝对上限（无活动上限
-	// 是主守卫）。设置为约束靠在无活动窗口之下滴输出而永远"活跃"的病态 CLI。
-	turnTimeoutS   float64
-	hasTurnTimeout bool
-	// launchExtraArgs 每次重起在 prompt 前追加的额外启动参数
-	// （如 MCP server 注册——one-shot CLI 每个新进程都需要它们）。
-	launchExtraArgs []string
-	// firstTurn 是否首轮（控制 session_flag/resume_flag/continue_args）
-	firstTurn bool
-	// pending 缓冲的轮中消息（_FOLLOWUP_SEP 连接为一条后续 prompt）
-	pending []string
-	// aborted abort 标记；置位后 drive 不再发起下一次重起
-	aborted bool
-	// current 在飞子进程（可 nil）
-	current transport.ProcessLike
-	// transport 每轮启动用 transport
-	transport transport.ProcessTransport
 }
 
 // NewReinvokeCliRuntime 持有启动配置；子进程按轮创建。
@@ -1491,6 +1427,66 @@ func (r *ReinvokeCliRuntime) isAborted() bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// newOutputQueue 创建空队列。
+func newOutputQueue() *outputQueue {
+	return &outputQueue{notify: make(chan struct{}, 1), closed: make(chan struct{})}
+}
+
+// Push 入队一个输出块；永不阻塞。Close 之后到达的块丢弃
+// （Python 侧 stop 先 await 轮次任务再推 _END，正常路径无此窗口）。
+func (q *outputQueue) Push(v stream.OutputSchema) {
+	q.mu.Lock()
+	if q.closedFlag {
+		q.mu.Unlock()
+		return
+	}
+	q.buf = append(q.buf, v)
+	q.mu.Unlock()
+	select {
+	case q.notify <- struct{}{}:
+	default:
+	}
+}
+
+// Close 标记队列终止；泵在缓冲排空后关闭通道面。
+func (q *outputQueue) Close() {
+	q.closedOnce.Do(func() {
+		q.mu.Lock()
+		q.closedFlag = true
+		q.mu.Unlock()
+		close(q.closed)
+	})
+}
+
+// Channel 启动泵并返回通道面。泵逐块投递已缓冲内容；Close 后继续排空剩余
+// 缓冲，清空后关闭通道。消费者完全放弃读取时泵会阻塞在最后一次投递上——
+// 遗留一个有界 goroutine（缓冲即上界），Python 侧等价为队列内容随对象回收。
+func (q *outputQueue) Channel() <-chan stream.OutputSchema {
+	out := make(chan stream.OutputSchema)
+	go func() {
+		defer close(out)
+		for {
+			q.mu.Lock()
+			if len(q.buf) > 0 {
+				v := q.buf[0]
+				q.buf = q.buf[1:]
+				q.mu.Unlock()
+				out <- v
+				continue
+			}
+			isClosed := q.closedFlag
+			q.mu.Unlock()
+			if isClosed {
+				return
+			}
+			select {
+			case <-q.notify:
+			case <-q.closed:
+			}
+		}
+	}()
+	return out
+}
 
 // readStderrTail 把子进程 stderr 排空到 EOF 并返回其尾。
 // 排空有两个理由：未读的 stderr 管道会填满 OS 缓冲并阻塞 CLI 的下一次

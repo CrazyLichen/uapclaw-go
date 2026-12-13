@@ -116,8 +116,12 @@ var componentInvocationFields = map[string]bool{
 	"candidate_ids": true, "starter_ids": true,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+var (
+	_ = context.Background
+	_ = swarmsession.GetSessionMetadata
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewsSlotRejectionReason 全局池以其唯一新闻卡领衔，或记录缺席原因
 // （topic_product.py:4136-4185 _news_slot_rejection_reason）。
 func NewsSlotRejectionReason(manifest map[string]any, cards []map[string]any) string {
@@ -735,7 +739,6 @@ func TerminalModelBindingRejectionReason(manifest any, cards []map[string]any,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // stableJSONEqual 稳定 JSON 等值。
 func stableJSONEqual(a, b any) bool { return stableJSON(a) == stableJSON(b) }
 
@@ -767,8 +770,3 @@ func newsProviderStagesBySourceKind(sourceKind string) map[string]bool {
 	}
 	return map[string]bool{}
 }
-
-var (
-	_ = context.Background
-	_ = swarmsession.GetSessionMetadata
-)

@@ -24,6 +24,56 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// pluginPartsView 解析后的包件视图（Python resolve_plugin_parts 的必要子集）。
+type pluginPartsView struct {
+	// ToolNames 工具名清单
+	ToolNames []string
+	// ToolFileParams 工具 file_path 参数（按序）
+	ToolFileParams []string
+	// RailFileParams rail file_path 参数
+	RailFileParams []string
+	// SkillDirs 技能根目录
+	SkillDirs []string
+	// ToolCards 工具卡（名称 + 输入参数校验）
+	ToolCards []toolCardView
+	// PromptSectionNames 提示段名清单
+	PromptSectionNames []string
+}
+
+// toolCardView 工具卡视图。
+type toolCardView struct {
+	// Name 名称
+	Name string
+	// InputParamsError input_params 校验错误（空 = 通过）
+	InputParamsError string
+}
+
+// paramLike 参数占位（占位空实现，schema.Param 直用）。
+type paramLike struct{}
+
+// promptSectionView 提示段视图。
+type promptSectionView struct {
+	// Name 段名
+	Name string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// repairContextFileLimit 修复上下文文件数上限。
+	// Python: verification.py:127 _REPAIR_CONTEXT_FILE_LIMIT。
+	repairContextFileLimit = 80
+	// repairCheckLimit 修复检查数上限。
+	// Python: verification.py:128 _REPAIR_CHECK_LIMIT。
+	repairCheckLimit = 12
+	// repairErrorLimit 单错误字符上限。
+	// Python: verification.py:129 _REPAIR_ERROR_LIMIT。
+	repairErrorLimit = 500
+	// repairResponseLimit agent 响应摘要上限。
+	// Python: verification.py:130 _REPAIR_RESPONSE_LIMIT。
+	repairResponseLimit = 800
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // repairableCheckPrefixes 可修复检查名前缀。
 // Python: verification.py:63-83 _REPAIRABLE_CHECK_PREFIXES。
 var repairableCheckPrefixes = []string{
@@ -48,21 +98,6 @@ var unrepairableCheckPrefixes = []string{
 	"action_policy:", "execution_action_policy:", "action_result:",
 	"action_merge:", "role_action_bundle:", "verification_exception:",
 }
-
-const (
-	// repairContextFileLimit 修复上下文文件数上限。
-	// Python: verification.py:127 _REPAIR_CONTEXT_FILE_LIMIT。
-	repairContextFileLimit = 80
-	// repairCheckLimit 修复检查数上限。
-	// Python: verification.py:128 _REPAIR_CHECK_LIMIT。
-	repairCheckLimit = 12
-	// repairErrorLimit 单错误字符上限。
-	// Python: verification.py:129 _REPAIR_ERROR_LIMIT。
-	repairErrorLimit = 500
-	// repairResponseLimit agent 响应摘要上限。
-	// Python: verification.py:130 _REPAIR_RESPONSE_LIMIT。
-	repairResponseLimit = 800
-)
 
 // forbiddenSkillSuffixes Skill 包禁用文件后缀。
 // Python: verification.py:104 _FORBIDDEN_SKILL_SUFFIXES。
@@ -101,8 +136,10 @@ var dangerousCallNames = map[string]bool{
 	"exec": true, "input": true, "open": true,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ensure reflect used (guard for future refactors)
+var _ = reflect.TypeOf
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // PrepareOutputPath 准备验证输出路径（父目录确保存在）。
 // Python: verification.py:91-95 _prepare_output_path。
 func PrepareOutputPath(outputPath string) (string, error) {
@@ -199,7 +236,6 @@ func ScanSkillDirectory(skillDir string, maxFiles, maxTotalBytes int) map[string
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // hasHiddenPathPart 路径任一段以 . 开头。
 func hasHiddenPathPart(rel string) bool {
 	for _, part := range strings.Split(rel, "/") {
@@ -761,30 +797,6 @@ func checkSkillRuntimeMounts(role string, parts *pluginPartsView) VerificationCh
 	return VerificationCheck{Name: name, Status: "passed", Notes: strings.Join(discovered, ", ")}
 }
 
-// pluginPartsView 解析后的包件视图（Python resolve_plugin_parts 的必要子集）。
-type pluginPartsView struct {
-	// ToolNames 工具名清单
-	ToolNames []string
-	// ToolFileParams 工具 file_path 参数（按序）
-	ToolFileParams []string
-	// RailFileParams rail file_path 参数
-	RailFileParams []string
-	// SkillDirs 技能根目录
-	SkillDirs []string
-	// ToolCards 工具卡（名称 + 输入参数校验）
-	ToolCards []toolCardView
-	// PromptSectionNames 提示段名清单
-	PromptSectionNames []string
-}
-
-// toolCardView 工具卡视图。
-type toolCardView struct {
-	// Name 名称
-	Name string
-	// InputParamsError input_params 校验错误（空 = 通过）
-	InputParamsError string
-}
-
 // toolInputSchemaError 工具输入参数 JSON Schema 顶层 object 校验。
 // Python: verification.py:568-591 _tool_input_schema_error。
 // Go ToolCard.InputParams 为 []*schema.Param（已具类型化），非 dict schema——
@@ -796,9 +808,6 @@ func toolInputSchemaError(params any) string {
 	}
 	return ""
 }
-
-// paramLike 参数占位（占位空实现，schema.Param 直用）。
-type paramLike struct{}
 
 // loadHarnessPlugin 定稿编辑后登记簿并用运行时原版 Plugin 装载器装载。
 // Python: verification.py:635-641 _load_harness_plugin。
@@ -842,12 +851,6 @@ func checkEffectivePromptBinding(role string, sections []promptSectionView) Veri
 		}
 	}
 	return VerificationCheck{Name: name, Status: "passed"}
-}
-
-// promptSectionView 提示段视图。
-type promptSectionView struct {
-	// Name 段名
-	Name string
 }
 
 // validateRoleIntegrationWorktree 角色整合区全量静态检查。
@@ -1070,8 +1073,6 @@ func loadExecutionResultData(execPath string) ([]map[string]any, error) {
 	return out, nil
 }
 
-// ──────────────────────────── 辅助 ────────────────────────────
-
 // readYamlAny YAML 文件装载。
 func readYamlAny(path string) (any, error) {
 	data, err := os.ReadFile(path)
@@ -1222,11 +1223,6 @@ func pyCallName(node parser2.Expr) string {
 	}
 	return ""
 }
-
-// ensure reflect used (guard for future refactors)
-var _ = reflect.TypeOf
-
-// ──────────────────────────── plugin 装载桥 ────────────────────────────
 
 // findPluginManifestPath 定位整合区 Plugin manifest（agentcore/harness/resources）。
 // Python: verification.py:640 find_plugin_manifest(integration_path)。

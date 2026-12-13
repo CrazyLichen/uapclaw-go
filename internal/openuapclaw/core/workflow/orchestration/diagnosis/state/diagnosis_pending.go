@@ -4,13 +4,6 @@ import "encoding/json"
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// DiagnosisPendingKey 诊断 runner 挂起态的 session state 专用键（31.10 拍板 5：
-// 与 react 桥 InterruptionKey 异键——诊断 runner 是独立执行体，不假装自己是
-// react 桥；同款 Save/Load/Clear 机制，含 checkpoint 往返降级 JSON 重建兜底）。
-const DiagnosisPendingKey = "diagnosis_pending_state"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DiagnosisPendingState 诊断 runner 挂起态（字段窄、语义准；恢复寻址三要素）。
 type DiagnosisPendingState struct {
 	// InteractionPayload __interaction__ 块解析出的交互 payload
@@ -43,6 +36,13 @@ func (p *DiagnosisPendingState) Serialize() map[string]any {
 	return m
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// DiagnosisPendingKey 诊断 runner 挂起态的 session state 专用键（31.10 拍板 5：
+// 与 react 桥 InterruptionKey 异键——诊断 runner 是独立执行体，不假装自己是
+// react 桥；同款 Save/Load/Clear 机制，含 checkpoint 往返降级 JSON 重建兜底）。
+const DiagnosisPendingKey = "diagnosis_pending_state"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // DiagnosisPendingFromMap 从 session state 还原（checkpoint 恢复路径：
 // GetState 返回的字段 map 经 JSON 往返成 map[string]any，直接反序列化；
 // 形态不符返回 nil——调用方按无 pending 处理）。

@@ -32,13 +32,6 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
-// logComponent 本包日志组件（规则 3：包级定义）
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ProbeCacheKey 探测结论缓存键 (api_base, model_name)。
 // Python: image_modality_probe.py:160-168 probe_cache_key 返回的 tuple
 type ProbeCacheKey struct {
@@ -49,6 +42,8 @@ type ProbeCacheKey struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
+// logComponent 本包日志组件（规则 3：包级定义）
+const logComponent = logger.ComponentAgentCore
 
 const (
 	// imageInputScanMaxDepth 异常错误值递归收集的最大深度。
@@ -70,6 +65,7 @@ const (
 	probeRouterScope = "image_modality_probe"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // imageInputUnsupportedErrorCodes 确定性拒绝图片输入的错误码（归一化后精确/后缀匹配）。
 // Python: _IMAGE_INPUT_UNSUPPORTED_ERROR_CODES:39-46（6 个）
 var imageInputUnsupportedErrorCodes = [...]string{
@@ -112,8 +108,6 @@ var thinkingDisabledExtraBody = map[string]any{
 	"reasoning":       map[string]any{"enabled": false},
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // dummyImageB64 现场生成的 32x32 纯红 PNG（base64）。
 // Python: DUMMY_IMAGE_B64（_make_red_png_b64:67-83）
 var dummyImageB64 = makeRedPngB64()
@@ -127,7 +121,6 @@ var probeResults sync.Map // ProbeCacheKey → bool
 var probeInFlight sync.Map // ProbeCacheKey → struct{}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // MakeRedPngB64 生成一张 32x32 纯红 PNG 并返回 base64 编码。
 // Python: _make_red_png_b64:67-83（手写 IHDR/IDAT/IEND，无图片库依赖）
 func MakeRedPngB64() string {
@@ -231,7 +224,6 @@ func ProbeImageSupport(ctx context.Context, model *llm.Model) *bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // makeRedPngB64 手写 32x32 纯红 PNG 的字节并 base64 编码。
 // Python: _make_red_png_b64:67-83（struct+zlib → encoding/binary+compress/zlib）
 func makeRedPngB64() string {

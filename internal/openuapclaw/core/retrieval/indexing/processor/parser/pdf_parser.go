@@ -34,85 +34,6 @@ type PDFParser struct {
 	*BaseParser
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// 编译期断言 PDFParser 实现 Parser
-var _ Parser = (*PDFParser)(nil)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewPDFParser 构造 PDFParser。
-// NewBaseParser(self) 注入使模板方法动态派发到本类覆写。
-// Python: pdf_parser.py PDFParser.__init__
-func NewPDFParser() (*PDFParser, error) {
-	p := &PDFParser{}
-	bp, err := NewBaseParser(p)
-	if err != nil {
-		return nil, err
-	}
-	p.BaseParser = bp
-	return p, nil
-}
-
-// ParseContent 解析 PDF 文本通道（模板派发点，签名对齐 Python _parse）。
-// 委托 parseWithLocators，仅返回文本（sidecar 由 Parse 覆写注入 Document）。
-// 整体软失败：任一通道 err → Error 日志 + 返回 ("", nil)
-// （对齐 Python except → logger.error → return None）。
-// Python: pdf_parser.py PDFParser._parse
-func (p *PDFParser) ParseContent(ctx context.Context, doc string, llmClient *llm.Model) (string, error) {
-	content, _, _, err := p.parseWithLocators(ctx, doc, llmClient, "")
-	if err != nil {
-		// 对齐 Python: logger.error(f"Failed to parse PDF {file_path}: {e}")
-		logger.Error(logComponent).
-			Str("file_path", doc).
-			Err(err).
-			Msg("failed to parse pdf")
-		return "", nil
-	}
-	return content, nil
-}
-
-// Parse 解析文档并注入 source_locators sidecar（30.3 覆写点）。
-// 复刻 BaseParser.Parse 模板（非空内容包装为单文档），SourceMaps 类型化
-// 字段携带 pdf 页映射（仅 parser→chunker 内部传递）。
-// 软失败语义与 ParseContent 一致：err → Error 日志 + 空切片。
-func (p *PDFParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
-	o := NewParseOptions(opts...)
-	content, pageMaps, imageDocs, err := p.parseWithLocators(ctx, doc, o.LLMClient, o.DocID, o.CaptionLanguage)
-	if err != nil {
-		// 对齐 Python: logger.error(f"Failed to parse PDF {file_path}: {e}")
-		logger.Error(logComponent).
-			Str("file_path", doc).
-			Err(err).
-			Msg("failed to parse pdf")
-		return []reranker.Document{}, nil
-	}
-	// 31.5l：caption/OCR 独立 Document 并列返回（image 子文档 ID 前缀用宿主
-	// docID——parseStep 统一回填 doc.ID 后此 ID 即 kb_doc.ID 前缀语义）
-	docs := []reranker.Document{}
-	if content != "" {
-		docs = append(docs, reranker.Document{
-			ID:         o.DocID,
-			Text:       content,
-			Metadata:   map[string]any{},
-			SourceMaps: &sourceloc.SourceMaps{Pages: pageMaps},
-		})
-	}
-	docs = append(docs, imageDocs...)
-	return docs, nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// init 注册到 registry（对齐 Python @register_parser([".pdf", ".PDF"])
-// import 时执行；".PDF" 被 first-wins 小写归一跳过——13.16 既定语义）。
-func init() {
-	RegisterParser([]string{".pdf", ".PDF"}, func() Parser {
-		p, _ := NewPDFParser()
-		return p
-	})
-}
-
 // pageAssemble 单页文本拼装产物
 type pageAssemble struct {
 	// text 页文本（同词空格 join、跨行 "\n" 分隔）
@@ -252,6 +173,82 @@ func (p *PDFParser) parseWithLocators(ctx context.Context, doc string, llmClient
 		pageMaps = append(pageMaps, pm)
 	}
 	return b.String(), pageMaps, newImageDocuments(hostDocID, imageItems), nil
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期断言 PDFParser 实现 Parser
+var _ Parser = (*PDFParser)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewPDFParser 构造 PDFParser。
+// NewBaseParser(self) 注入使模板方法动态派发到本类覆写。
+// Python: pdf_parser.py PDFParser.__init__
+func NewPDFParser() (*PDFParser, error) {
+	p := &PDFParser{}
+	bp, err := NewBaseParser(p)
+	if err != nil {
+		return nil, err
+	}
+	p.BaseParser = bp
+	return p, nil
+}
+
+// ParseContent 解析 PDF 文本通道（模板派发点，签名对齐 Python _parse）。
+// 委托 parseWithLocators，仅返回文本（sidecar 由 Parse 覆写注入 Document）。
+// 整体软失败：任一通道 err → Error 日志 + 返回 ("", nil)
+// （对齐 Python except → logger.error → return None）。
+// Python: pdf_parser.py PDFParser._parse
+func (p *PDFParser) ParseContent(ctx context.Context, doc string, llmClient *llm.Model) (string, error) {
+	content, _, _, err := p.parseWithLocators(ctx, doc, llmClient, "")
+	if err != nil {
+		// 对齐 Python: logger.error(f"Failed to parse PDF {file_path}: {e}")
+		logger.Error(logComponent).
+			Str("file_path", doc).
+			Err(err).
+			Msg("failed to parse pdf")
+		return "", nil
+	}
+	return content, nil
+}
+
+// Parse 解析文档并注入 source_locators sidecar（30.3 覆写点）。
+// 复刻 BaseParser.Parse 模板（非空内容包装为单文档），SourceMaps 类型化
+// 字段携带 pdf 页映射（仅 parser→chunker 内部传递）。
+// 软失败语义与 ParseContent 一致：err → Error 日志 + 空切片。
+func (p *PDFParser) Parse(ctx context.Context, doc string, opts ...ParseOption) ([]reranker.Document, error) {
+	o := NewParseOptions(opts...)
+	content, pageMaps, imageDocs, err := p.parseWithLocators(ctx, doc, o.LLMClient, o.DocID, o.CaptionLanguage)
+	if err != nil {
+		// 对齐 Python: logger.error(f"Failed to parse PDF {file_path}: {e}")
+		logger.Error(logComponent).
+			Str("file_path", doc).
+			Err(err).
+			Msg("failed to parse pdf")
+		return []reranker.Document{}, nil
+	}
+	// 31.5l：caption/OCR 独立 Document 并列返回（image 子文档 ID 前缀用宿主
+	// docID——parseStep 统一回填 doc.ID 后此 ID 即 kb_doc.ID 前缀语义）
+	docs := []reranker.Document{}
+	if content != "" {
+		docs = append(docs, reranker.Document{
+			ID:         o.DocID,
+			Text:       content,
+			Metadata:   map[string]any{},
+			SourceMaps: &sourceloc.SourceMaps{Pages: pageMaps},
+		})
+	}
+	docs = append(docs, imageDocs...)
+	return docs, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// init 注册到 registry（对齐 Python @register_parser([".pdf", ".PDF"])
+// import 时执行；".PDF" 被 first-wins 小写归一跳过——13.16 既定语义）。
+func init() {
+	RegisterParser([]string{".pdf", ".PDF"}, func() Parser {
+		p, _ := NewPDFParser()
+		return p
+	})
 }
 
 // archivePageOCRPNG 归档扫描页渲染 PNG（{baseDir}/images/{filename}__page_{N}_ocr.png）

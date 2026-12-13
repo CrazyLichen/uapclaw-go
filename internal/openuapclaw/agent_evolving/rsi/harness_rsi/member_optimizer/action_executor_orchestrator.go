@@ -21,6 +21,20 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// MemberActionExecutor 三层并行 + 隔离 worktree 的动作执行编排器。
+// Python: action_executor.py:1073-1104 MemberActionExecutor。
+type MemberActionExecutor struct {
+	coordinator               *MemberWorktreeCoordinator
+	executorAgent             *MemberActionExecutorAgent
+	outputRepair              harnessrsi.OutputRepairConfig
+	runtimeIterationHardLimit int
+	agentSkillsDirs           []string
+	globalSem                 chan struct{}
+	roleSem                   chan struct{}
+	actionSem                 chan struct{}
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildExecutorUserMessage 构造动刀用户消息。
 // Python: action_executor.py:965-1070 _build_user_message（staticmethod）。
 func BuildExecutorUserMessage(action MemberOptimizationAction, planSummary string, allowedSkills, allowedTools []string, actionWorktree string) string {
@@ -144,21 +158,6 @@ If you cannot produce a valid change, return:
 		action.ActionID, action.Role, action.ActionGroup, action.Operation, action.ActionType,
 		action.TargetPath, declaredDisplay, allowedSkills, semanticContext, fileContext,
 		hostRoots, resourceGuidance, writeConstraint, outputContract, action.ActionID)
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// MemberActionExecutor 三层并行 + 隔离 worktree 的动作执行编排器。
-// Python: action_executor.py:1073-1104 MemberActionExecutor。
-type MemberActionExecutor struct {
-	coordinator               *MemberWorktreeCoordinator
-	executorAgent             *MemberActionExecutorAgent
-	outputRepair              harnessrsi.OutputRepairConfig
-	runtimeIterationHardLimit int
-	agentSkillsDirs           []string
-	globalSem                 chan struct{}
-	roleSem                   chan struct{}
-	actionSem                 chan struct{}
 }
 
 // NewMemberActionExecutor 构造（Python __init__）。
@@ -757,6 +756,7 @@ func CreateExecutionAgentForExecutor(ctx context.Context, params ExecutorAgentPa
 	return agentsBridge.CreateActionExecutionAgent(ctx, params)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // writeExecutionResults 落盘 execution_results.json。
 // Python: action_executor.py:1613-1626 _write_execution_results（staticmethod）。
 func writeExecutionResults(runDir string, results []*MemberActionExecutionResult) {

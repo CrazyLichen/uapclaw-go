@@ -8,6 +8,25 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ConsentEpochValue 当前同意 epoch。Active=false 等价 Python 的 None。
+// Python: prompt_suggestion.py:150-160 consent_epoch —— None 只由 prompt 开关决定；
+// deleted_at 走 or 0.0，0.0 是合法 epoch（从未删除）。
+type ConsentEpochValue struct {
+	// Value epoch 值（consent 表 deleted_at，缺失为 0.0）
+	Value float64
+	// Active 是否有效（prompt 开关开）
+	Active bool
+}
+
+// Equal 对齐 Python 的 ==：None 与值不等；同为值时按数值相等。
+func (e ConsentEpochValue) Equal(other ConsentEpochValue) bool {
+	if e.Active != other.Active {
+		return false
+	}
+	return !e.Active || e.Value == other.Value
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// DefaultPromptSuggestionEnabled 推荐默认关闭
 	// Python: common/recommendation_switches.py:26 DEFAULT_PROMPT_SUGGESTION_ENABLED
@@ -52,10 +71,7 @@ const (
 		"No alternatives or explanation."
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // PromptSuggestionEnabled 读推荐开关；未配置时取默认值 false。
 // Python: common/recommendation_switches.py:79 is_prompt_suggestion_enabled
 func PromptSuggestionEnabled(config map[string]any) bool {
@@ -85,24 +101,6 @@ func ResolveRecommendationSwitch(value any, defaultValue bool) bool {
 		return false
 	}
 	return defaultValue
-}
-
-// ConsentEpochValue 当前同意 epoch。Active=false 等价 Python 的 None。
-// Python: prompt_suggestion.py:150-160 consent_epoch —— None 只由 prompt 开关决定；
-// deleted_at 走 or 0.0，0.0 是合法 epoch（从未删除）。
-type ConsentEpochValue struct {
-	// Value epoch 值（consent 表 deleted_at，缺失为 0.0）
-	Value float64
-	// Active 是否有效（prompt 开关开）
-	Active bool
-}
-
-// Equal 对齐 Python 的 ==：None 与值不等；同为值时按数值相等。
-func (e ConsentEpochValue) Equal(other ConsentEpochValue) bool {
-	if e.Active != other.Active {
-		return false
-	}
-	return !e.Active || e.Value == other.Value
 }
 
 // TopicRecommendationEnabled 读 topic 推荐开关；未配置时取默认值 false。
@@ -142,7 +140,6 @@ func ConsentEpoch(config map[string]any) ConsentEpochValue {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // recommendationSection 取配置里的 recommendation 段。
 // Python: common/recommendation_switches.py:57 _section
 func recommendationSection(config map[string]any) map[string]any {

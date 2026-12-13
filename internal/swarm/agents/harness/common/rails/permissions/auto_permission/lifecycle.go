@@ -112,10 +112,25 @@ func (r *AutoPermissionRail) AutoPermissionRailMarker() {}
 // PermissionRailMarker 标识该轨参与权限判定。
 func (r *AutoPermissionRail) PermissionRailMarker() {}
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// policySurfaceAdapter 把 BasePermissionRail 适配成 PolicyBaseRail。
+//
+// 为什么需要适配器：Python 的 policy_eval.py 对 base_rail 全部用
+// `getattr(self._base_rail, "_xxx", None)` 容忍能力缺失（缺失时用默认值），
+// 是鸭子类型；而 Go 的 PolicyBaseRail（9.90b 落地）是强类型接口，要求 9 个
+// 方法全部实现。BasePermissionRail（9.90d-1）只有 7 个方法，缺其中的
+// 6 个能力（Engine / StaticConfig / ParseToolArgs / PermissionSceneHook /
+// PermissionsSnapshot / HasPermissionsSnapshot / TrustedDirs），
+// 故仍需适配器补齐；UpdateConfig 的签名冲突已通过改名 UpdatePolicyConfig 消除。
+//
+// 本适配器用类型断言复刻 Python 的鸭子类型语义：能力存在则转发，
+// 缺失则返回 Python 的默认值。这样既不破坏两个既有接口，
+// 又保持与上游一致的行为。
+type policySurfaceAdapter struct {
+	// base 被适配的权限轨
+	base permissions.BasePermissionRail
+}
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultAutoPermissionPriority 未从 baseRail 取到优先级时的默认值
 	//
@@ -124,9 +139,10 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期断言
+var _ permissions.PolicyBaseRail = (*policySurfaceAdapter)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewAutoPermissionRail 构造自动权限审查层。
 //
 // Python: AutoPermissionLifecycleMixin.__init__(*, base_rail, permission_config,
@@ -332,6 +348,7 @@ func (r *AutoPermissionRail) recentURLSources(sessionID string) []permissions.Re
 	return r.trustedSearchUrls.Sources(sessionID)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // resolveRoot 归一路径根（Path(x).resolve(strict=False) 等价）。
 //
 // 空串表示未声明，返回空串而非错误。
@@ -358,24 +375,6 @@ func sortedEffectNames(effects map[string]struct{}) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// policySurfaceAdapter 把 BasePermissionRail 适配成 PolicyBaseRail。
-//
-// 为什么需要适配器：Python 的 policy_eval.py 对 base_rail 全部用
-// `getattr(self._base_rail, "_xxx", None)` 容忍能力缺失（缺失时用默认值），
-// 是鸭子类型；而 Go 的 PolicyBaseRail（9.90b 落地）是强类型接口，要求 9 个
-// 方法全部实现。BasePermissionRail（9.90d-1）只有 7 个方法，缺其中的
-// 6 个能力（Engine / StaticConfig / ParseToolArgs / PermissionSceneHook /
-// PermissionsSnapshot / HasPermissionsSnapshot / TrustedDirs），
-// 故仍需适配器补齐；UpdateConfig 的签名冲突已通过改名 UpdatePolicyConfig 消除。
-//
-// 本适配器用类型断言复刻 Python 的鸭子类型语义：能力存在则转发，
-// 缺失则返回 Python 的默认值。这样既不破坏两个既有接口，
-// 又保持与上游一致的行为。
-type policySurfaceAdapter struct {
-	// base 被适配的权限轨
-	base permissions.BasePermissionRail
 }
 
 // newPolicySurfaceAdapter 构造适配器。
@@ -455,6 +454,3 @@ func (a *policySurfaceAdapter) TrustedDirs() []string {
 	}
 	return nil
 }
-
-// 编译期断言
-var _ permissions.PolicyBaseRail = (*policySurfaceAdapter)(nil)

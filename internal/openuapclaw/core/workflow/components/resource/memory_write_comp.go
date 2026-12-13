@@ -19,11 +19,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components"
 )
 
-// memoryWriteLogComponent 长记忆写入组件日志组件
-const memoryWriteLogComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MemoryWriteCompConfig 组件配置（Python :31-40 dataclass kw_only）。
 type MemoryWriteCompConfig struct {
 	// Memory 长记忆实例
@@ -44,78 +39,10 @@ type MemoryWriteCompConfig struct {
 	GenMemWithHistoryMsgNum int
 }
 
-// newMemoryWriteConfigDefaults 填充默认值（Python dataclass 默认参数等价）。
-func newMemoryWriteConfigDefaults(cfg *MemoryWriteCompConfig) *MemoryWriteCompConfig {
-	if cfg == nil {
-		cfg = &MemoryWriteCompConfig{}
-	}
-	if cfg.ScopeID == "" {
-		cfg.ScopeID = ltm.DefaultValue
-	}
-	if cfg.UserID == "" {
-		cfg.UserID = ltm.DefaultValue
-	}
-	if cfg.SessionID == "" {
-		cfg.SessionID = ltm.DefaultValue
-	}
-	if cfg.AgentConfig == nil {
-		cfg.AgentConfig = &memoryconfig.AgentMemoryConfig{}
-	}
-	if cfg.GenMemWithHistoryMsgNum == 0 {
-		cfg.GenMemWithHistoryMsgNum = 2
-	}
-	if cfg.GenMem == nil {
-		t := true // Python dataclass 默认 True
-		cfg.GenMem = &t
-	}
-	return cfg
-}
-
 // MemoryWriteInput 输入（Python :42-46；timestamp 可选）
 type MemoryWriteInput struct {
 	Messages  []llmschema.BaseMessage
 	Timestamp *time.Time
-}
-
-// validateMemoryWriteInputs 校验并提取输入（Python validate_inputs :168-178）。
-func validateMemoryWriteInputs(inputs map[string]any) (MemoryWriteInput, error) {
-	raw, ok := inputs["messages"]
-	if !ok {
-		return MemoryWriteInput{}, exception.BuildError(
-			exception.StatusComponentMemoryWriteInputParamError,
-			exception.WithMsg("messages\n  Field required"))
-	}
-	msgs, ok := raw.([]llmschema.BaseMessage)
-	if !ok {
-		// 宽松形态：[]any 内逐项 BaseMessage（workflow 上游输出经 map 传递的常见形态）
-		rawList, isList := raw.([]any)
-		if !isList {
-			return MemoryWriteInput{}, exception.BuildError(
-				exception.StatusComponentMemoryWriteInputParamError,
-				exception.WithMsg("messages\n  Input should be a valid list"))
-		}
-		msgs = make([]llmschema.BaseMessage, 0, len(rawList))
-		for _, item := range rawList {
-			m, ok := item.(llmschema.BaseMessage)
-			if !ok {
-				return MemoryWriteInput{}, exception.BuildError(
-					exception.StatusComponentMemoryWriteInputParamError,
-					exception.WithMsg(fmt.Sprintf("messages\n  Input should be a valid list of BaseMessage [%v]", item)))
-			}
-			msgs = append(msgs, m)
-		}
-	}
-	in := MemoryWriteInput{Messages: msgs}
-	if rawTs, ok := inputs["timestamp"]; ok && rawTs != nil {
-		ts, ok := rawTs.(time.Time)
-		if !ok {
-			return MemoryWriteInput{}, exception.BuildError(
-				exception.StatusComponentMemoryWriteInputParamError,
-				exception.WithMsg("timestamp\n  Input should be a valid datetime"))
-		}
-		in.Timestamp = &ts
-	}
-	return in, nil
 }
 
 // MemoryWriteExecutable 执行体（Python :48-58 字段一比一）。
@@ -130,6 +57,16 @@ type MemoryWriteExecutable struct {
 	sess *session.NodeSessionFacade
 }
 
+// MemoryWriteComponent 组件外壳（Python MemoryWriteComponent）
+type MemoryWriteComponent struct {
+	components.WorkflowComponent
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// memoryWriteLogComponent 长记忆写入组件日志组件
+const memoryWriteLogComponent = logger.ComponentAgentCore
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewMemoryWriteExecutable 构造（Python __init__ :49-55）
 func NewMemoryWriteExecutable(cfg *MemoryWriteCompConfig) (*MemoryWriteExecutable, error) {
 	cfg = newMemoryWriteConfigDefaults(cfg)
@@ -139,13 +76,6 @@ func NewMemoryWriteExecutable(cfg *MemoryWriteCompConfig) (*MemoryWriteExecutabl
 	e := &MemoryWriteExecutable{cfg: cfg, memory: cfg.Memory}
 	e.InvokeFn = e.invokeEntry
 	return e, nil
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// MemoryWriteComponent 组件外壳（Python MemoryWriteComponent）
-type MemoryWriteComponent struct {
-	components.WorkflowComponent
 }
 
 // NewMemoryWriteComponent 构造组件外壳（槽注入 self）
@@ -225,4 +155,73 @@ func (e *MemoryWriteExecutable) invokeEntry(ctx context.Context,
 
 	// Python 输出固定 {"success": true}
 	return map[string]any{"success": true}, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// newMemoryWriteConfigDefaults 填充默认值（Python dataclass 默认参数等价）。
+func newMemoryWriteConfigDefaults(cfg *MemoryWriteCompConfig) *MemoryWriteCompConfig {
+	if cfg == nil {
+		cfg = &MemoryWriteCompConfig{}
+	}
+	if cfg.ScopeID == "" {
+		cfg.ScopeID = ltm.DefaultValue
+	}
+	if cfg.UserID == "" {
+		cfg.UserID = ltm.DefaultValue
+	}
+	if cfg.SessionID == "" {
+		cfg.SessionID = ltm.DefaultValue
+	}
+	if cfg.AgentConfig == nil {
+		cfg.AgentConfig = &memoryconfig.AgentMemoryConfig{}
+	}
+	if cfg.GenMemWithHistoryMsgNum == 0 {
+		cfg.GenMemWithHistoryMsgNum = 2
+	}
+	if cfg.GenMem == nil {
+		t := true // Python dataclass 默认 True
+		cfg.GenMem = &t
+	}
+	return cfg
+}
+
+// validateMemoryWriteInputs 校验并提取输入（Python validate_inputs :168-178）。
+func validateMemoryWriteInputs(inputs map[string]any) (MemoryWriteInput, error) {
+	raw, ok := inputs["messages"]
+	if !ok {
+		return MemoryWriteInput{}, exception.BuildError(
+			exception.StatusComponentMemoryWriteInputParamError,
+			exception.WithMsg("messages\n  Field required"))
+	}
+	msgs, ok := raw.([]llmschema.BaseMessage)
+	if !ok {
+		// 宽松形态：[]any 内逐项 BaseMessage（workflow 上游输出经 map 传递的常见形态）
+		rawList, isList := raw.([]any)
+		if !isList {
+			return MemoryWriteInput{}, exception.BuildError(
+				exception.StatusComponentMemoryWriteInputParamError,
+				exception.WithMsg("messages\n  Input should be a valid list"))
+		}
+		msgs = make([]llmschema.BaseMessage, 0, len(rawList))
+		for _, item := range rawList {
+			m, ok := item.(llmschema.BaseMessage)
+			if !ok {
+				return MemoryWriteInput{}, exception.BuildError(
+					exception.StatusComponentMemoryWriteInputParamError,
+					exception.WithMsg(fmt.Sprintf("messages\n  Input should be a valid list of BaseMessage [%v]", item)))
+			}
+			msgs = append(msgs, m)
+		}
+	}
+	in := MemoryWriteInput{Messages: msgs}
+	if rawTs, ok := inputs["timestamp"]; ok && rawTs != nil {
+		ts, ok := rawTs.(time.Time)
+		if !ok {
+			return MemoryWriteInput{}, exception.BuildError(
+				exception.StatusComponentMemoryWriteInputParamError,
+				exception.WithMsg("timestamp\n  Input should be a valid datetime"))
+		}
+		in.Timestamp = &ts
+	}
+	return in, nil
 }

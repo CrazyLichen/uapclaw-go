@@ -22,36 +22,12 @@ type A2UIConfig struct {
 	DevSmokeToolsEnabled bool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // SupportedA2UIProtocolVersions 支持的 A2UI 协议版本集合
 // （Python: a2ui_config.py:12 SUPPORTED_A2UI_PROTOCOL_VERSIONS）。
 var SupportedA2UIProtocolVersions = map[string]bool{"0.8": true}
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// toBool 三态布尔解析（Python: a2ui_config.py:24 _to_bool）。
-// None 回默认；bool 原样；字符串按 1/true/yes/on 与 0/false/no/off 判定；
-// 其余回默认。
-func toBool(value any, defaultVal bool) bool {
-	if value == nil {
-		return defaultVal
-	}
-	if b, ok := value.(bool); ok {
-		return b
-	}
-	text := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", value)))
-	switch text {
-	case "1", "true", "yes", "on":
-		return true
-	case "0", "false", "no", "off":
-		return false
-	}
-	return defaultVal
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // GetA2UIConfig 从 config 字典加环境变量覆盖构建 A2UI 配置
 // （Python: a2ui_config.py:36 get_a2ui_config）。
 // 步骤：取 a2ui 段（非 dict 回空）→ enabled（段值 + 环境变量覆盖）→
@@ -107,6 +83,25 @@ func IsA2UIEnabled(config map[string]any) bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// toBool 三态布尔解析（Python: a2ui_config.py:24 _to_bool）。
+// None 回默认；bool 原样；字符串按 1/true/yes/on 与 0/false/no/off 判定；
+// 其余回默认。
+func toBool(value any, defaultVal bool) bool {
+	if value == nil {
+		return defaultVal
+	}
+	if b, ok := value.(bool); ok {
+		return b
+	}
+	text := strings.ToLower(strings.TrimSpace(fmt.Sprintf("%v", value)))
+	switch text {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return defaultVal
+}
 
 // firstNonEmpty 返回第一个非空字符串。
 func firstNonEmpty(values ...string) string {

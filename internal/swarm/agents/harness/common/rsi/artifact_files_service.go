@@ -19,6 +19,13 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ArtifactFilesService 产物文件浏览服务。
+type ArtifactFilesService struct {
+	store           *TaskStore
+	artifactService *ArtifactService
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // maxPreviewBytes 单文件预览上限。
 const maxPreviewBytes = 10 * 1024 * 1024
 
@@ -28,6 +35,7 @@ const maxArchiveBytes = 256 * 1024 * 1024
 // archiveViewDir 任务级压缩包预览缓存目录。
 const archiveViewDir = ".rsi_artifact_views"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // taskIDPattern 任务 ID 形状。
 var taskIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
@@ -48,14 +56,7 @@ var textSuffixes = map[string]bool{
 // archiveViewLock 压缩包物化互斥（进程级 RLock 语义）。
 var archiveViewLock sync.Mutex
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ArtifactFilesService 产物文件浏览服务。
-type ArtifactFilesService struct {
-	store           *TaskStore
-	artifactService *ArtifactService
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewArtifactFilesService 构造。
 func NewArtifactFilesService(store *TaskStore, artifactService *ArtifactService) *ArtifactFilesService {
 	if artifactService == nil {
@@ -336,6 +337,7 @@ func (s *ArtifactFilesService) materializeArchive(archivePath, taskID string) st
 	return viewRoot
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // selectInitialFile 初始展示文件（harness 优先 manifest；paper 优先产出）。
 func selectInitialFile(root string, preferHarness bool) string {
 	preferred := []string{

@@ -10,119 +10,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// MechanismType 角色内部失败病根分类（封闭分类法）。
-// Python: schema.py MechanismType(str, Enum)。
-type MechanismType string
-
-const (
-	// MechanismTypePrompt 提示词病根
-	MechanismTypePrompt MechanismType = "prompt"
-	// MechanismTypeInstruction 叮嘱话术病根
-	MechanismTypeInstruction MechanismType = "instruction"
-	// MechanismTypeWorkflow 工作流病根
-	MechanismTypeWorkflow MechanismType = "workflow"
-	// MechanismTypeSkill 技能病根
-	MechanismTypeSkill MechanismType = "skill"
-	// MechanismTypeTool 工具病根
-	MechanismTypeTool MechanismType = "tool"
-	// MechanismTypeMCP MCP 病根
-	MechanismTypeMCP MechanismType = "mcp"
-	// MechanismTypeMemory 记忆病根
-	MechanismTypeMemory MechanismType = "memory"
-	// MechanismTypeContext 上下文病根
-	MechanismTypeContext MechanismType = "context"
-	// MechanismTypeConfig 配置病根
-	MechanismTypeConfig MechanismType = "config"
-	// MechanismTypeRail 护栏病根
-	MechanismTypeRail MechanismType = "rail"
-	// MechanismTypeKnowledge 知识病根
-	MechanismTypeKnowledge MechanismType = "knowledge"
-	// MechanismTypeInsufficientRoleEvidence 证据不足（不可动刀）
-	MechanismTypeInsufficientRoleEvidence MechanismType = "insufficient_role_evidence"
-)
-
-// AllMechanismTypes 返回全部 MechanismType 枚举值（Python 枚举成员全集）。
-func AllMechanismTypes() []MechanismType {
-	return []MechanismType{
-		MechanismTypePrompt, MechanismTypeInstruction, MechanismTypeWorkflow,
-		MechanismTypeSkill, MechanismTypeTool, MechanismTypeMCP,
-		MechanismTypeMemory, MechanismTypeContext, MechanismTypeConfig,
-		MechanismTypeRail, MechanismTypeKnowledge, MechanismTypeInsufficientRoleEvidence,
-	}
-}
-
-// OptimizationSurface 具体被优化的 ExpertHarness 表面。
-// Python: schema.py OptimizationSurface(str, Enum)。
-type OptimizationSurface string
-
-const (
-	// OptimizationSurfaceNone 无可优化表面（仅限证据不足）
-	OptimizationSurfaceNone OptimizationSurface = "none"
-	// OptimizationSurfaceConfig 配置表面
-	OptimizationSurfaceConfig OptimizationSurface = "config"
-	// OptimizationSurfacePromptSection 提示词分段表面
-	OptimizationSurfacePromptSection OptimizationSurface = "prompt_section"
-	// OptimizationSurfaceIdentity 身份表面
-	OptimizationSurfaceIdentity OptimizationSurface = "identity"
-	// OptimizationSurfaceSoul 灵魂准则表面
-	OptimizationSurfaceSoul OptimizationSurface = "soul"
-	// OptimizationSurfaceSkill 技能表面
-	OptimizationSurfaceSkill OptimizationSurface = "skill"
-	// OptimizationSurfaceTool 工具表面
-	OptimizationSurfaceTool OptimizationSurface = "tool"
-	// OptimizationSurfaceRail 护栏表面
-	OptimizationSurfaceRail OptimizationSurface = "rail"
-)
-
-// AllOptimizationSurfaces 返回全部 OptimizationSurface 枚举值。
-func AllOptimizationSurfaces() []OptimizationSurface {
-	return []OptimizationSurface{
-		OptimizationSurfaceNone, OptimizationSurfaceConfig, OptimizationSurfacePromptSection,
-		OptimizationSurfaceIdentity, OptimizationSurfaceSoul, OptimizationSurfaceSkill,
-		OptimizationSurfaceTool, OptimizationSurfaceRail,
-	}
-}
-
-// FailureSignature 角色内部失败特征分类。
-// Python: schema.py FailureSignature(str, Enum)。
-type FailureSignature string
-
-const (
-	// FailureSignatureRepeatedFailureLoop 重复失败循环
-	FailureSignatureRepeatedFailureLoop FailureSignature = "repeated_failure_loop"
-	// FailureSignatureToolCallFailure 工具调用失败
-	FailureSignatureToolCallFailure FailureSignature = "tool_call_failure"
-	// FailureSignatureStalledObjective 目标停滞
-	FailureSignatureStalledObjective FailureSignature = "stalled_objective"
-	// FailureSignatureMissedExplorationOrCapability 错失探索或能力
-	FailureSignatureMissedExplorationOrCapability FailureSignature = "missed_exploration_or_capability"
-	// FailureSignatureStaleMemoryOrContext 记忆或上下文过期
-	FailureSignatureStaleMemoryOrContext FailureSignature = "stale_memory_or_context"
-	// FailureSignatureSkillCodeFailure 技能代码失败
-	FailureSignatureSkillCodeFailure FailureSignature = "skill_code_failure"
-	// FailureSignatureSubagentOrWorkflowHandoffFailure 子代理或工作流交接失败
-	FailureSignatureSubagentOrWorkflowHandoffFailure FailureSignature = "subagent_or_workflow_handoff_failure"
-	// FailureSignaturePromptInstructionMismatch 提示词与叮嘱错配
-	FailureSignaturePromptInstructionMismatch FailureSignature = "prompt_instruction_mismatch"
-	// FailureSignatureConfigOrRailMismatch 配置或护栏错配
-	FailureSignatureConfigOrRailMismatch FailureSignature = "config_or_rail_mismatch"
-	// FailureSignatureInsufficientRoleEvidence 角色证据不足
-	FailureSignatureInsufficientRoleEvidence FailureSignature = "insufficient_role_evidence"
-)
-
-// AllFailureSignatures 返回全部 FailureSignature 枚举值。
-func AllFailureSignatures() []FailureSignature {
-	return []FailureSignature{
-		FailureSignatureRepeatedFailureLoop, FailureSignatureToolCallFailure,
-		FailureSignatureStalledObjective, FailureSignatureMissedExplorationOrCapability,
-		FailureSignatureStaleMemoryOrContext, FailureSignatureSkillCodeFailure,
-		FailureSignatureSubagentOrWorkflowHandoffFailure, FailureSignaturePromptInstructionMismatch,
-		FailureSignatureConfigOrRailMismatch, FailureSignatureInsufficientRoleEvidence,
-	}
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MemberRoleCandidate 从 harness refs 解析出的 member 优化候选角色。
 // Python: schema.py:73-81 MemberRoleCandidate（frozen dataclass → Go struct，
 // 偏差 D-5 见 17.4b1 spec §6）。
@@ -340,28 +227,6 @@ type MemberOptimizationAction struct {
 	MemberName string `yaml:"member_name" json:"member_name"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewMemberOptimizationArtifact 构造工件并填 Python dataclass 默认值。
-func NewMemberOptimizationArtifact() MemberOptimizationArtifact {
-	return MemberOptimizationArtifact{
-		PromotionStatus: "not_evaluated",
-	}
-}
-
-// NewMemberOptimizationAction 构造手术并填 Python dataclass 默认值。
-func NewMemberOptimizationAction(actionID, role, actionGroup, operation, actionType, targetPath string) MemberOptimizationAction {
-	return MemberOptimizationAction{
-		ActionID:    actionID,
-		Role:        role,
-		ActionGroup: actionGroup,
-		Operation:   operation,
-		ActionType:  actionType,
-		TargetPath:  targetPath,
-		RunIf:       "dependency_succeeded",
-	}
-}
-
 // MemberOptimizationPlan 依赖感知的成员优化手术单。
 // Python: schema.py MemberOptimizationPlan。
 type MemberOptimizationPlan struct {
@@ -572,15 +437,146 @@ type MemberOptimizationArtifact struct {
 	Role string `yaml:"role" json:"role"`
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// MechanismType 角色内部失败病根分类（封闭分类法）。
+// Python: schema.py MechanismType(str, Enum)。
+type MechanismType string
 
+// OptimizationSurface 具体被优化的 ExpertHarness 表面。
+// Python: schema.py OptimizationSurface(str, Enum)。
+type OptimizationSurface string
+
+// FailureSignature 角色内部失败特征分类。
+// Python: schema.py FailureSignature(str, Enum)。
+type FailureSignature string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// MechanismTypePrompt 提示词病根
+	MechanismTypePrompt MechanismType = "prompt"
+	// MechanismTypeInstruction 叮嘱话术病根
+	MechanismTypeInstruction MechanismType = "instruction"
+	// MechanismTypeWorkflow 工作流病根
+	MechanismTypeWorkflow MechanismType = "workflow"
+	// MechanismTypeSkill 技能病根
+	MechanismTypeSkill MechanismType = "skill"
+	// MechanismTypeTool 工具病根
+	MechanismTypeTool MechanismType = "tool"
+	// MechanismTypeMCP MCP 病根
+	MechanismTypeMCP MechanismType = "mcp"
+	// MechanismTypeMemory 记忆病根
+	MechanismTypeMemory MechanismType = "memory"
+	// MechanismTypeContext 上下文病根
+	MechanismTypeContext MechanismType = "context"
+	// MechanismTypeConfig 配置病根
+	MechanismTypeConfig MechanismType = "config"
+	// MechanismTypeRail 护栏病根
+	MechanismTypeRail MechanismType = "rail"
+	// MechanismTypeKnowledge 知识病根
+	MechanismTypeKnowledge MechanismType = "knowledge"
+	// MechanismTypeInsufficientRoleEvidence 证据不足（不可动刀）
+	MechanismTypeInsufficientRoleEvidence MechanismType = "insufficient_role_evidence"
+)
+
+const (
+	// OptimizationSurfaceNone 无可优化表面（仅限证据不足）
+	OptimizationSurfaceNone OptimizationSurface = "none"
+	// OptimizationSurfaceConfig 配置表面
+	OptimizationSurfaceConfig OptimizationSurface = "config"
+	// OptimizationSurfacePromptSection 提示词分段表面
+	OptimizationSurfacePromptSection OptimizationSurface = "prompt_section"
+	// OptimizationSurfaceIdentity 身份表面
+	OptimizationSurfaceIdentity OptimizationSurface = "identity"
+	// OptimizationSurfaceSoul 灵魂准则表面
+	OptimizationSurfaceSoul OptimizationSurface = "soul"
+	// OptimizationSurfaceSkill 技能表面
+	OptimizationSurfaceSkill OptimizationSurface = "skill"
+	// OptimizationSurfaceTool 工具表面
+	OptimizationSurfaceTool OptimizationSurface = "tool"
+	// OptimizationSurfaceRail 护栏表面
+	OptimizationSurfaceRail OptimizationSurface = "rail"
+)
+
+const (
+	// FailureSignatureRepeatedFailureLoop 重复失败循环
+	FailureSignatureRepeatedFailureLoop FailureSignature = "repeated_failure_loop"
+	// FailureSignatureToolCallFailure 工具调用失败
+	FailureSignatureToolCallFailure FailureSignature = "tool_call_failure"
+	// FailureSignatureStalledObjective 目标停滞
+	FailureSignatureStalledObjective FailureSignature = "stalled_objective"
+	// FailureSignatureMissedExplorationOrCapability 错失探索或能力
+	FailureSignatureMissedExplorationOrCapability FailureSignature = "missed_exploration_or_capability"
+	// FailureSignatureStaleMemoryOrContext 记忆或上下文过期
+	FailureSignatureStaleMemoryOrContext FailureSignature = "stale_memory_or_context"
+	// FailureSignatureSkillCodeFailure 技能代码失败
+	FailureSignatureSkillCodeFailure FailureSignature = "skill_code_failure"
+	// FailureSignatureSubagentOrWorkflowHandoffFailure 子代理或工作流交接失败
+	FailureSignatureSubagentOrWorkflowHandoffFailure FailureSignature = "subagent_or_workflow_handoff_failure"
+	// FailureSignaturePromptInstructionMismatch 提示词与叮嘱错配
+	FailureSignaturePromptInstructionMismatch FailureSignature = "prompt_instruction_mismatch"
+	// FailureSignatureConfigOrRailMismatch 配置或护栏错配
+	FailureSignatureConfigOrRailMismatch FailureSignature = "config_or_rail_mismatch"
+	// FailureSignatureInsufficientRoleEvidence 角色证据不足
+	FailureSignatureInsufficientRoleEvidence FailureSignature = "insufficient_role_evidence"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 编译期对齐 harness 顶层 schema 的契约引用（Python schema.py noqa F401 重导出语义）。
 var (
 	_ harness.TeamIssue
 	_ harness.ActionDefinition
 )
 
-// ──────────────────────────── 导出函数（agents/factory 枚举注入） ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// AllMechanismTypes 返回全部 MechanismType 枚举值（Python 枚举成员全集）。
+func AllMechanismTypes() []MechanismType {
+	return []MechanismType{
+		MechanismTypePrompt, MechanismTypeInstruction, MechanismTypeWorkflow,
+		MechanismTypeSkill, MechanismTypeTool, MechanismTypeMCP,
+		MechanismTypeMemory, MechanismTypeContext, MechanismTypeConfig,
+		MechanismTypeRail, MechanismTypeKnowledge, MechanismTypeInsufficientRoleEvidence,
+	}
+}
+
+// AllOptimizationSurfaces 返回全部 OptimizationSurface 枚举值。
+func AllOptimizationSurfaces() []OptimizationSurface {
+	return []OptimizationSurface{
+		OptimizationSurfaceNone, OptimizationSurfaceConfig, OptimizationSurfacePromptSection,
+		OptimizationSurfaceIdentity, OptimizationSurfaceSoul, OptimizationSurfaceSkill,
+		OptimizationSurfaceTool, OptimizationSurfaceRail,
+	}
+}
+
+// AllFailureSignatures 返回全部 FailureSignature 枚举值。
+func AllFailureSignatures() []FailureSignature {
+	return []FailureSignature{
+		FailureSignatureRepeatedFailureLoop, FailureSignatureToolCallFailure,
+		FailureSignatureStalledObjective, FailureSignatureMissedExplorationOrCapability,
+		FailureSignatureStaleMemoryOrContext, FailureSignatureSkillCodeFailure,
+		FailureSignatureSubagentOrWorkflowHandoffFailure, FailureSignaturePromptInstructionMismatch,
+		FailureSignatureConfigOrRailMismatch, FailureSignatureInsufficientRoleEvidence,
+	}
+}
+
+// NewMemberOptimizationArtifact 构造工件并填 Python dataclass 默认值。
+func NewMemberOptimizationArtifact() MemberOptimizationArtifact {
+	return MemberOptimizationArtifact{
+		PromotionStatus: "not_evaluated",
+	}
+}
+
+// NewMemberOptimizationAction 构造手术并填 Python dataclass 默认值。
+func NewMemberOptimizationAction(actionID, role, actionGroup, operation, actionType, targetPath string) MemberOptimizationAction {
+	return MemberOptimizationAction{
+		ActionID:    actionID,
+		Role:        role,
+		ActionGroup: actionGroup,
+		Operation:   operation,
+		ActionType:  actionType,
+		TargetPath:  targetPath,
+		RunIf:       "dependency_succeeded",
+	}
+}
 
 // MechanismTypeValuesExcludingRail 返回除 rail 外的全部病根枚举值。
 // Python: factory.py:513-515 _mechanism_type_values（if item is not MechanismType.RAIL）。

@@ -15,6 +15,25 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// SummaryTurn 一条摘要候选轮（payload, content, answer 三元组
+// 对齐 _select_summary_turns 的入参形状；answer 为 nil 表示无回答）。
+type SummaryTurn struct {
+	// Message 来源消息
+	Message *V6SourceMessage
+	// Content 截断后的正文
+	Content string
+	// Answer 截断后的回答（可空）
+	Answer any
+}
+
+// PipelineStageTokenCounter 阶段 token 预算的估算缝（⤴️31d：topic_history.py
+// :553 StageTokenCounter 真实类型落地后删除本接口，规则 8 锚点 0 命中验收）。
+type PipelineStageTokenCounter interface {
+	// EstimateStageTokens 估算 framed 系统与用户载荷加预留输出的 token 数
+	EstimateStageTokens(systemPrompt, userPayload string, reservedOutput int) int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // SummaryInputPolicyVersion 摘要输入策略版本（topic_pipeline.py:242）
 const SummaryInputPolicyVersion = "topic-starter-v6-session-summary-input-v1"
 
@@ -52,28 +71,7 @@ const RIDSessionSummaryLimit = 30
 // 契约，字面值实测上游测试断言 "chat.request_completed"）
 const SessionRequestCompletedEventType = "chat.request_completed"
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// SummaryTurn 一条摘要候选轮（payload, content, answer 三元组
-// 对齐 _select_summary_turns 的入参形状；answer 为 nil 表示无回答）。
-type SummaryTurn struct {
-	// Message 来源消息
-	Message *V6SourceMessage
-	// Content 截断后的正文
-	Content string
-	// Answer 截断后的回答（可空）
-	Answer any
-}
-
-// PipelineStageTokenCounter 阶段 token 预算的估算缝（⤴️31d：topic_history.py
-// :553 StageTokenCounter 真实类型落地后删除本接口，规则 8 锚点 0 命中验收）。
-type PipelineStageTokenCounter interface {
-	// EstimateStageTokens 估算 framed 系统与用户载荷加预留输出的 token 数
-	EstimateStageTokens(systemPrompt, userPayload string, reservedOutput int) int
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SessionRequestTerminalStatusSet 请求终态白名单
 // （session_history.py:40-47）。
 func SessionRequestTerminalStatusSet() map[string]bool {
@@ -668,29 +666,6 @@ func CompletedAnswers(sessionID string, records []map[string]any) map[string]str
 	return result
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// turnPayload 摘要轮的载荷形状（:3490-3501/:3547-3557 共用）。
-func turnPayload(turn SummaryTurn) map[string]any {
-	return map[string]any{
-		"event_id":          turn.Message.EventID,
-		"ordinal":           turn.Message.Ordinal,
-		"request_id":        turn.Message.RequestID,
-		"role":              "user",
-		"content":           turn.Content,
-		"assistant_answer":  turn.Answer,
-		"assistance_origin": turn.Message.AssistanceOrigin,
-	}
-}
-
-// pyStrOrNilToEmpty nil → 空串。
-func pyStrOrNilToEmpty(value any) string {
-	if value == nil {
-		return ""
-	}
-	return pyStr(value)
-}
-
 // ProjectCompletedSessionRecords 保留物理序号并隐藏未完结的用户请求
 // （session_history.py:286-301 project_completed_session_records，⤴️31d 归位）。
 func ProjectCompletedSessionRecords(sessionID string, records []map[string]any,
@@ -720,4 +695,26 @@ func ProjectCompletedSessionRecords(sessionID string, records []map[string]any,
 		}
 	}
 	return projected
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// turnPayload 摘要轮的载荷形状（:3490-3501/:3547-3557 共用）。
+func turnPayload(turn SummaryTurn) map[string]any {
+	return map[string]any{
+		"event_id":          turn.Message.EventID,
+		"ordinal":           turn.Message.Ordinal,
+		"request_id":        turn.Message.RequestID,
+		"role":              "user",
+		"content":           turn.Content,
+		"assistant_answer":  turn.Answer,
+		"assistance_origin": turn.Message.AssistanceOrigin,
+	}
+}
+
+// pyStrOrNilToEmpty nil → 空串。
+func pyStrOrNilToEmpty(value any) string {
+	if value == nil {
+		return ""
+	}
+	return pyStr(value)
 }

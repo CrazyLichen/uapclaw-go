@@ -21,32 +21,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// evolutionFilename 演进日志文件名
-	// Python: _EVOLUTION_FILENAME（archive.py:17）
-	evolutionFilename = "evolutions.json"
-	// latestVersion 用户面 latest 版本记号
-	// Python: _LATEST_VERSION（archive.py:18）
-	latestVersion = "latest"
-	// skillArchivePrefix skill 归档文件名前缀
-	// Python: _SKILL_ARCHIVE_PREFIX（archive.py:19）
-	skillArchivePrefix = "SKILL."
-	// skillArchiveSuffix skill 归档文件名后缀
-	// Python: _SKILL_ARCHIVE_SUFFIX（archive.py:20）
-	skillArchiveSuffix = ".md"
-	// evolutionArchivePrefix 演进归档文件名前缀
-	// Python: _EVOLUTION_ARCHIVE_PREFIX（archive.py:21）
-	evolutionArchivePrefix = "evolutions."
-	// evolutionArchiveSuffix 演进归档文件名后缀
-	// Python: _EVOLUTION_ARCHIVE_SUFFIX（archive.py:22）
-	evolutionArchiveSuffix = ".json"
-	// DefaultArchiveKeepLatest 归档默认保留最新对数
-	// Python: DEFAULT_ARCHIVE_KEEP_LATEST（archive.py:23）
-	DefaultArchiveKeepLatest = 10
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EvolutionArchivePair 一对可回滚的 SKILL.md / evolutions.json 归档。
 // Python: EvolutionArchivePair dataclass（frozen）（archive.py:26-47）。
 type EvolutionArchivePair struct {
@@ -87,8 +61,32 @@ type EvolutionArchiveService struct {
 	keepLatest int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// evolutionFilename 演进日志文件名
+	// Python: _EVOLUTION_FILENAME（archive.py:17）
+	evolutionFilename = "evolutions.json"
+	// latestVersion 用户面 latest 版本记号
+	// Python: _LATEST_VERSION（archive.py:18）
+	latestVersion = "latest"
+	// skillArchivePrefix skill 归档文件名前缀
+	// Python: _SKILL_ARCHIVE_PREFIX（archive.py:19）
+	skillArchivePrefix = "SKILL."
+	// skillArchiveSuffix skill 归档文件名后缀
+	// Python: _SKILL_ARCHIVE_SUFFIX（archive.py:20）
+	skillArchiveSuffix = ".md"
+	// evolutionArchivePrefix 演进归档文件名前缀
+	// Python: _EVOLUTION_ARCHIVE_PREFIX（archive.py:21）
+	evolutionArchivePrefix = "evolutions."
+	// evolutionArchiveSuffix 演进归档文件名后缀
+	// Python: _EVOLUTION_ARCHIVE_SUFFIX（archive.py:22）
+	evolutionArchiveSuffix = ".json"
+	// DefaultArchiveKeepLatest 归档默认保留最新对数
+	// Python: DEFAULT_ARCHIVE_KEEP_LATEST（archive.py:23）
+	DefaultArchiveKeepLatest = 10
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewEvolutionArchiveService 构造归档服务。
 // Python: __init__（archive.py:53-55）；keepLatest<=0 取默认值。
 func NewEvolutionArchiveService(store *checkpointing.EvolutionStore, keepLatest ...int) *EvolutionArchiveService {
@@ -356,6 +354,7 @@ func (s *EvolutionArchiveService) resolvePair(ctx context.Context, subject any, 
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // subjectNameAndKind 归一 subject 入参为 (name, kind)。
 // Python: _subject_name_and_kind()（archive.py:251-260，staticmethod）。
 func subjectNameAndKind(subject any, subjectKind ...string) (string, string) {

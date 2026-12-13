@@ -47,8 +47,11 @@ type ResolvedMode struct {
 	FromWebComposition bool
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// ModeWorkflowPrefix workflow 族模式前缀（决议 5：新增 workflow 类型免改分类器）。
+const ModeWorkflowPrefix = "agent.workflow."
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // newCanonicalModeSegments 新三段 canonical 模式 → (role, environment, state)。
 // Python: gateway/common/mode_matrix.py NEW_CANONICAL_MODE_RESOLUTION
 var newCanonicalModeSegments = map[string][3]string{
@@ -141,8 +144,30 @@ var webComposeTable = map[[2]string][3]string{
 	{"agent.work.plan", "work"}:   {"agent", "plan", "agent.work.plan"},
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ToolWhitelist swarm 可继承工具白名单。
+// 15.16f 自 team 包 toolWhitelist 收编为单源（providers 包经 swarm/schema
+// 访问，team↔providers 无环）。
+// Python: TOOL_WHITELIST (team_runtime_inheritance.py L81-126)
+var ToolWhitelist = map[string]bool{
+	"free_search": true, "fetch_webpage": true, "paid_search": true, "vision": true,
+	"audio": true, "image_ocr": true, "visual_question_answering": true,
+	"generate_image": true, "audio_transcription": true, "audio_question_answering": true,
+	"audio_metadata": true, "video_understanding": true, "search_skill": true,
+	"install_skill": true, "uninstall_skill": true, "user_todos": true,
+	// "skill_index" Python TOOL_WHITELIST :127——16.4b 实施对齐补录（此前缺失）。
+	"skill_index":       true,
+	"get_user_location": true, "create_note": true, "search_notes": true,
+	"modify_note": true, "create_calendar_event": true, "search_calendar_event": true,
+	"search_contact": true, "search_photo_gallery": true, "upload_photo": true,
+	"search_file": true, "upload_file": true, "call_phone": true, "send_message": true,
+	"search_message": true, "create_alarm": true, "search_alarms": true,
+	"modify_alarm": true, "delete_alarm": true, "xiaoyi_collection": true,
+	"image_reading": true, "xiaoyi_gui_agent": true, "web_free_search": true,
+	"web_fetch_webpage": true, "web_paid_search": true, "skill_toolkit": true,
+	"enter_worktree": true, "exit_worktree": true, "acp_chat": true,
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CanonicalizeMode 把任意入站模式串 canonicalize 到新三段命名。
 // Python: gateway/common/mode_matrix.py canonicalize_mode_text（别名 → 弃用映射 →
 // 未命中原样返回）。与 NormalizeMode 的区别：本函数不做"未知串回落默认"，
@@ -448,9 +473,6 @@ func IsNewCanonicalMode(mode string) bool {
 	return ok
 }
 
-// ModeWorkflowPrefix workflow 族模式前缀（决议 5：新增 workflow 类型免改分类器）。
-const ModeWorkflowPrefix = "agent.workflow."
-
 // IsWorkflowMode 判断模式是否 workflow 族（判前缀）。
 // 与 IsPlanMode/IsTeamMode 家族同款：经 CanonicalizeModeText 归一后判前缀。
 // agent.workflow.* 不进任何 alias/deprecation 表（原样返回即命中前缀）。
@@ -460,7 +482,6 @@ func IsWorkflowMode(mode string) bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resolveSegments 把 (role, environment, state) 三元组解析为模式三元组。
 // 与上游 resolve_new_canonical_mode 的分支顺序一致。
 func resolveSegments(segments [3]string, text string) (managerMode, subMode, canonical string, ok bool) {
@@ -508,29 +529,4 @@ func containsModeText(items []string, target string) bool {
 		}
 	}
 	return false
-}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// ToolWhitelist swarm 可继承工具白名单。
-// 15.16f 自 team 包 toolWhitelist 收编为单源（providers 包经 swarm/schema
-// 访问，team↔providers 无环）。
-// Python: TOOL_WHITELIST (team_runtime_inheritance.py L81-126)
-var ToolWhitelist = map[string]bool{
-	"free_search": true, "fetch_webpage": true, "paid_search": true, "vision": true,
-	"audio": true, "image_ocr": true, "visual_question_answering": true,
-	"generate_image": true, "audio_transcription": true, "audio_question_answering": true,
-	"audio_metadata": true, "video_understanding": true, "search_skill": true,
-	"install_skill": true, "uninstall_skill": true, "user_todos": true,
-	// "skill_index" Python TOOL_WHITELIST :127——16.4b 实施对齐补录（此前缺失）。
-	"skill_index":       true,
-	"get_user_location": true, "create_note": true, "search_notes": true,
-	"modify_note": true, "create_calendar_event": true, "search_calendar_event": true,
-	"search_contact": true, "search_photo_gallery": true, "upload_photo": true,
-	"search_file": true, "upload_file": true, "call_phone": true, "send_message": true,
-	"search_message": true, "create_alarm": true, "search_alarms": true,
-	"modify_alarm": true, "delete_alarm": true, "xiaoyi_collection": true,
-	"image_reading": true, "xiaoyi_gui_agent": true, "web_free_search": true,
-	"web_fetch_webpage": true, "web_paid_search": true, "skill_toolkit": true,
-	"enter_worktree": true, "exit_worktree": true, "acp_chat": true,
 }

@@ -14,10 +14,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/external/transport"
 )
 
-const logComponent = logger.ComponentTeam
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // StdinPipeInjector 经向子进程 stdin 管道写入换行框架化的行注入文本。
 //
 // 只对持续读取 stdin 的 CLI agent 有效（交互/流式输入模式）。只读一次 stdin
@@ -32,8 +28,10 @@ type StdinPipeInjector struct {
 	closed bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponent = logger.ComponentTeam
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewStdinPipeInjector 绑定一个打开的子进程 stdin 流。
 // Python: StdinPipeInjector.__init__ (injector.py:37)
 func NewStdinPipeInjector(stdin transport.StdinLike) *StdinPipeInjector {

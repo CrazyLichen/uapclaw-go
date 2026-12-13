@@ -11,6 +11,16 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// catalogValueError 分派层 ValueError 语义（BAD_REQUEST）。
+type catalogValueError struct {
+	// Message 信息
+	Message string
+}
+
+// Error 实现 error 接口。
+func (e *catalogValueError) Error() string { return e.Message }
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // HandlePackageCatalogRequest 设备目录/生命周期请求统一入口。
 // Python: interface.py:2980-3120 _handle_package_catalog_request——
 // `id`/`name` 兼容别名（:2984-2986），逐 method 分派到 equipment 半区。
@@ -149,16 +159,6 @@ func HandlePackageCatalogRequest(request *schema.AgentRequest) *schema.AgentResp
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// catalogValueError 分派层 ValueError 语义（BAD_REQUEST）。
-type catalogValueError struct {
-	// Message 信息
-	Message string
-}
-
-// Error 实现 error 接口。
-func (e *catalogValueError) Error() string { return e.Message }
-
 // catalogErrorResponse 统一错误响应。
 func catalogErrorResponse(request *schema.AgentRequest, message, code string) *schema.AgentResponse {
 	logger.Warn(logger.ComponentAgentServer).

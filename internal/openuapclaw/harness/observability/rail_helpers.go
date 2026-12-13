@@ -22,6 +22,19 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// persistedStep 会话恢复的 Step 身份。
+type persistedStep struct {
+	stepID     string
+	stepNumber int
+}
+
+// abilityCardInfo 工具卡信息投影（id + description）。
+type abilityCardInfo struct {
+	ID          string
+	Description string
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RecordSpanError 把一次错误结局写到 recording span 上并收口。
 // 记录真实异常（保 stacktrace，message 换成脱敏摘要），设 error.type 与错误
 // 状态，然后收口。Python: record_span_error（error_reporting.py:62-119）；
@@ -43,8 +56,23 @@ func RecordSpanError(span trace.Span, exception error, config *observability.Obs
 	span.End()
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// PushToolSpanCurrent / PopToolSpanCurrent "当前 tool span" 栈操作。
+// Python: push_tool_span / pop_tool_span（ToolSpanScope.close 用）。
+func PushToolSpanCurrent(state *observability.OtelSpanState, toolName string, span trace.Span) {
+	if state != nil {
+		state.PushToolSpan(toolName, span)
+	}
+}
 
+// PopToolSpanCurrent 弹出当前 tool span。
+func PopToolSpanCurrent(state *observability.OtelSpanState, toolName string) trace.Span {
+	if state != nil {
+		return state.PopToolSpan(toolName)
+	}
+	return nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // spanStateOf 从钩子 ctx 取 OtelSpanState（nil 安全）。
 func spanStateOf(ctx context.Context) *observability.OtelSpanState {
 	if ctx == nil {
@@ -88,22 +116,6 @@ func currentToolSpan(state *observability.OtelSpanState) trace.Span {
 		return nil
 	}
 	return state.PeekAnyToolSpan()
-}
-
-// PushToolSpanCurrent / PopToolSpanCurrent "当前 tool span" 栈操作。
-// Python: push_tool_span / pop_tool_span（ToolSpanScope.close 用）。
-func PushToolSpanCurrent(state *observability.OtelSpanState, toolName string, span trace.Span) {
-	if state != nil {
-		state.PushToolSpan(toolName, span)
-	}
-}
-
-// PopToolSpanCurrent 弹出当前 tool span。
-func PopToolSpanCurrent(state *observability.OtelSpanState, toolName string) trace.Span {
-	if state != nil {
-		return state.PopToolSpan(toolName)
-	}
-	return nil
 }
 
 // deepEnableTaskLoop 读 agent 的 enable_task_loop 配置。
@@ -306,12 +318,6 @@ func publishOpenStep(cbc *agentinterfaces.AgentCallbackContext, stepID string, s
 	})
 }
 
-// persistedStep 会话恢复的 Step 身份。
-type persistedStep struct {
-	stepID     string
-	stepNumber int
-}
-
 // resolvePersistedStep 读回 resume 正在继续的 Step 身份。
 // 快照不可读不得弄失败工具调用。Python: _resolve_persisted_step（rail.py:420-452）。
 func resolvePersistedStep(cbc *agentinterfaces.AgentCallbackContext) *persistedStep {
@@ -378,12 +384,6 @@ func resolveAbilityCard(agent agentinterfaces.BaseAgent, toolName string) *abili
 		info.Description = m.GetDescription()
 	}
 	return info
-}
-
-// abilityCardInfo 工具卡信息投影（id + description）。
-type abilityCardInfo struct {
-	ID          string
-	Description string
 }
 
 // abilityProtocol 解析工具协议标记（mcp 启发式：类型名含 mcp）。

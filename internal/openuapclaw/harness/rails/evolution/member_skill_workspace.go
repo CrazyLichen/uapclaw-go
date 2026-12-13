@@ -14,16 +14,16 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// safeSkillNamePattern 安全 Skill 名正则。
-// Python: _SAFE_SKILL_NAME = re.compile(r"^[A-Za-z0-9_-]+$")（member_skill_workspace.py:16）。
-var safeSkillNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
 // memberSkillCopyLockFile 拷贝互斥锁文件名。
 // Python: ".member-skill-copy.lock"（:45）。
 const memberSkillCopyLockFile = ".member-skill-copy.lock"
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// safeSkillNamePattern 安全 Skill 名正则。
+// Python: _SAFE_SKILL_NAME = re.compile(r"^[A-Za-z0-9_-]+$")（member_skill_workspace.py:16）。
+var safeSkillNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // EnsureMemberSkillCopy 在变更前把全局 Skill 物化为成员自有拷贝。
 // 已有真实成员目录保留不动；指向全局库的链接被原子替换，
 // 使成员演进无法经 symlink/junction 间接改写全局 Skill。
@@ -110,7 +110,6 @@ func EnsureMemberSkillCopy(memberSkillsDir, globalSkillsDir, skillName string) (
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // trimSpaces Python str.strip 语义。
 func trimSpaces(v string) string {
 	return regexp.MustCompile(`^\s+|\s+$`).ReplaceAllString(v, "")

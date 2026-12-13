@@ -40,25 +40,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// bleve 索引字段名（与 chroma textField/docIDField 对齐）
-const (
-	bleveContentField = "content"
-	bleveDocIDField   = "doc_id"
-	// bleveCollectionField collection 逻辑分区字段（2026-12-10 方案 B）：一份
-	// 倒排按 KB 共享（与向量侧"一个 KB 一个 chroma client、collection 为逻辑
-	// 分区"同构），写入时打标所属 collection，查询/删除经 ConjunctionQuery
-	// 在搜索引擎层过滤——对齐 WeKnora ES 共享 index + chunk_type filter 形态。
-	// 替代 2026-12-07 的「事后回查 chroma 丢污染行」补丁（该补丁连同其
-	// topK 截断前污染行挤占、BM25 全库混算无过滤的问题一并废除）
-	bleveCollectionField = "collection"
-	// defaultAnalyzer 词级中文分词器（31.5 对齐 WeKnora ik 词级——cjk bigram
-	// 碎片化稀释 BM25 分数，真实语料下关键词腿被 0.3 阈值系统性清空；
-	// gse 注册于 bleve_tokenizer.go，索引/查询两侧同名）
-	defaultAnalyzer = bleveGseTokenizer
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ChromaBleveStore chroma 向量 + Bleve 倒排组合存储（实现 VectorStore 接口）
 type ChromaBleveStore struct {
 	// inner chroma 向量半边（Search/Add/Delete 透传目标）
@@ -77,8 +58,25 @@ type ChromaBleveStore struct {
 	bleveCloseOnce sync.Once
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// bleve 索引字段名（与 chroma textField/docIDField 对齐）
+const (
+	bleveContentField = "content"
+	bleveDocIDField   = "doc_id"
+	// bleveCollectionField collection 逻辑分区字段（2026-12-10 方案 B）：一份
+	// 倒排按 KB 共享（与向量侧"一个 KB 一个 chroma client、collection 为逻辑
+	// 分区"同构），写入时打标所属 collection，查询/删除经 ConjunctionQuery
+	// 在搜索引擎层过滤——对齐 WeKnora ES 共享 index + chunk_type filter 形态。
+	// 替代 2026-12-07 的「事后回查 chroma 丢污染行」补丁（该补丁连同其
+	// topK 截断前污染行挤占、BM25 全库混算无过滤的问题一并废除）
+	bleveCollectionField = "collection"
+	// defaultAnalyzer 词级中文分词器（31.5 对齐 WeKnora ik 词级——cjk bigram
+	// 碎片化稀释 BM25 分数，真实语料下关键词腿被 0.3 阈值系统性清空；
+	// gse 注册于 bleve_tokenizer.go，索引/查询两侧同名）
+	defaultAnalyzer = bleveGseTokenizer
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewChromaBleveStore 构造组合存储（chromaPath/字段参数对齐 NewChromaVectorStore；
 // blevePath 为倒排索引持久化目录，已存在则打开复用，否则新建）
 func NewChromaBleveStore(config common.VectorStoreConfig, chromaPath, blevePath,
@@ -107,6 +105,7 @@ func NewChromaBleveStore(config common.VectorStoreConfig, chromaPath, blevePath,
 	}, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // openOrCreateBleve 打开或创建 bleve 索引（词级 gse 分词；content 全文 + doc_id
 // keyword + collection keyword 逻辑分区字段）
 func openOrCreateBleve(path string) (bleve.Index, error) {
@@ -509,8 +508,6 @@ func (s *ChromaBleveStore) closeBleve() {
 		}
 	})
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // bleveStoredText 从命中结果取 stored 的 content 字段（取不到时退化为空串——
 // 排序语义不受影响，正文可由上层从向量库/台账回查）

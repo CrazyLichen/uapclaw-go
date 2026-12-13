@@ -18,12 +18,6 @@ type RichPanel struct {
 	Renderable any
 }
 
-// NewRichPanel 构造（对齐 Panel.__init__）
-func NewRichPanel(renderable any) *RichPanel { return &RichPanel{Renderable: renderable} }
-
-// Fit 构造适配面板（对齐 Panel.fit classmethod）
-func Fit(renderable any) *RichPanel { return NewRichPanel(renderable) }
-
 // RichProgress 进度条降级桩（rich Progress 的 no-op 等价）
 type RichProgress struct {
 	nextTaskID int
@@ -47,16 +41,6 @@ type RichTree struct {
 	Children []*RichTree
 }
 
-// NewRichTree 构造（对齐 RichTree.__init__）
-func NewRichTree(label string, args ...any) *RichTree { return &RichTree{Label: label} }
-
-// Add 添加子节点并返回该子节点（对齐 RichTree.add）
-func (t *RichTree) Add(label string, args ...any) *RichTree {
-	child := NewRichTree(label, args...)
-	t.Children = append(t.Children, child)
-	return child
-}
-
 // rich 列族降级桩（SpinnerColumn/TextColumn/BarColumn/TaskProgressColumn 的 no-op 等价）
 type (
 	// RichSpinnerColumn 进度旋转列桩
@@ -68,3 +52,20 @@ type (
 	// RichTaskProgressColumn 任务进度列桩
 	RichTaskProgressColumn struct{}
 )
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewRichPanel 构造（对齐 Panel.__init__）
+func NewRichPanel(renderable any) *RichPanel { return &RichPanel{Renderable: renderable} }
+
+// Fit 构造适配面板（对齐 Panel.fit classmethod）
+func Fit(renderable any) *RichPanel { return NewRichPanel(renderable) }
+
+// NewRichTree 构造（对齐 RichTree.__init__）
+func NewRichTree(label string, args ...any) *RichTree { return &RichTree{Label: label} }
+
+// Add 添加子节点并返回该子节点（对齐 RichTree.add）
+func (t *RichTree) Add(label string, args ...any) *RichTree {
+	child := NewRichTree(label, args...)
+	t.Children = append(t.Children, child)
+	return child
+}

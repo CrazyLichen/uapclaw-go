@@ -33,6 +33,36 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// MemberAgentParams CreateMemberOptimizerAgent 参数（Python 关键字参数收拢）。
+type MemberAgentParams struct {
+	// Profile agent 档案
+	Profile MemberOptimizerAgentProfile
+	// ModelConfigRef 模型配置文件引用
+	ModelConfigRef string
+	// Workspace 工作空间路径
+	Workspace string
+	// PromptValues 提示词占位值
+	PromptValues map[string]string
+	// AgentSkillsDirs agent 技能目录
+	AgentSkillsDirs []string
+	// ExtraRails 额外护栏
+	ExtraRails []agentinterfaces.AgentRail
+	// EnabledSkillsOverride 启用技能覆盖
+	EnabledSkillsOverride []string
+	// Tools 额外工具（Python tools 参数）
+	Tools []tool.Tool
+	// SysOperation 系统操作（Python sys_operation 参数）
+	SysOperation sys_operation.SysOperation
+}
+
+// OptimizerResourceHandle 资源释放句柄（Python optimizer_agent_resources
+// asynccontextmanager finally 段等价）。
+type OptimizerResourceHandle struct {
+	// operationID 关联的系统操作 ID
+	operationID string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // envVarRE 环境变量占位（Python _ENV_VAR_RE）。
 var envVarRE = regexp.MustCompile(`\$\{(\w+)}`)
 
@@ -70,48 +100,20 @@ var repairableSuffixes = map[string]bool{
 	".yaml": true, ".yml": true, ".json": true, ".py": true,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// MemberAgentParams CreateMemberOptimizerAgent 参数（Python 关键字参数收拢）。
-type MemberAgentParams struct {
-	// Profile agent 档案
-	Profile MemberOptimizerAgentProfile
-	// ModelConfigRef 模型配置文件引用
-	ModelConfigRef string
-	// Workspace 工作空间路径
-	Workspace string
-	// PromptValues 提示词占位值
-	PromptValues map[string]string
-	// AgentSkillsDirs agent 技能目录
-	AgentSkillsDirs []string
-	// ExtraRails 额外护栏
-	ExtraRails []agentinterfaces.AgentRail
-	// EnabledSkillsOverride 启用技能覆盖
-	EnabledSkillsOverride []string
-	// Tools 额外工具（Python tools 参数）
-	Tools []tool.Tool
-	// SysOperation 系统操作（Python sys_operation 参数）
-	SysOperation sys_operation.SysOperation
+// FilterActionDefinitionsFn 动作定义过滤注入点（Python 从 action_groups 导入；
+// 17.4c2 落 action_groups 时以 SetFilterActionDefinitions 接线，避免 c1 反向依赖）。
+var filterActionDefinitionsFn = func(definitions []harnessrsi.ActionDefinition) []harnessrsi.ActionDefinition {
+	return definitions
 }
 
-// OptimizerResourceHandle 资源释放句柄（Python optimizer_agent_resources
-// asynccontextmanager finally 段等价）。
-type OptimizerResourceHandle struct {
-	// operationID 关联的系统操作 ID
-	operationID string
-}
+// 编译期锚定 harnessrails / harnessrsi / model_clients 依赖。
+var (
+	_ = harnessrails.NewSysOperationRail
+	_ = harnessrsi.DefaultOutputRepairConfig
+	_ = model_clients.NewInvokeParams
+)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-// optimizerReleaseFn 取 agent 资源释放闭包（桥装配用）。
-func optimizerReleaseFn(agent *harness.DeepAgent) (func() error, error) {
-	handle, err := OptimizerAgentResources(agent)
-	if err != nil {
-		return nil, err
-	}
-	return handle.Release, nil
-}
-
 // OptimizerAgentResources 释放本次调用的原生资源而不停止共享 Runner。
 // Python: factory.py:63-80 optimizer_agent_resources——Go 侧返回句柄，
 // 调用方 defer handle.Release()。
@@ -344,12 +346,6 @@ func FormatActionDefinitions(definitions []harnessrsi.ActionDefinition) string {
 	return strings.Join(lines, "\n")
 }
 
-// FilterActionDefinitionsFn 动作定义过滤注入点（Python 从 action_groups 导入；
-// 17.4c2 落 action_groups 时以 SetFilterActionDefinitions 接线，避免 c1 反向依赖）。
-var filterActionDefinitionsFn = func(definitions []harnessrsi.ActionDefinition) []harnessrsi.ActionDefinition {
-	return definitions
-}
-
 // SetFilterActionDefinitions 接线动作定义过滤（17.4c2 调用）。
 func SetFilterActionDefinitions(fn func([]harnessrsi.ActionDefinition) []harnessrsi.ActionDefinition) {
 	filterActionDefinitionsFn = fn
@@ -378,7 +374,40 @@ func RenderPrompt(filename string, values map[string]string) (string, error) {
 	return result, nil
 }
 
+// CreatePlannerAgentAdapter 创建开单 agent 并返回证据护栏持有者句柄。
+// Python: factory.py:211-228 create_action_planning_agent + planner agent 内部
+// evidence_rail 创建（action_planner.py:765）；Go 经桥接后以 handle 承载 rail
+// 能力面（D-c2-4 桥接时序等价）。
+func CreatePlannerAgentAdapter(ctx context.Context, params memberoptimizer.PlannerAgentParams) (*agentface.Agent, error) {
+	// Python: HarnessStructureRail 构造/update_harness_summaries 等价——构造时注入
+	structureRail := rails.NewHarnessStructureRail(params.HarnessSummaries)
+	holder := rails.NewPlannerEvidenceRail(ActionPlanning.MaxIterations)
+	evidenceRail := holder
+	agent, err := CreateActionPlanningAgent(ctx, MemberAgentParams{
+		ModelConfigRef:  params.ModelConfigRef,
+		Workspace:       params.Workspace,
+		AgentSkillsDirs: params.AgentSkillsDirs,
+		ExtraRails:      []agentinterfaces.AgentRail{structureRail},
+	}, evidenceRail)
+	if err != nil {
+		return nil, err
+	}
+	release, releaseErr := optimizerReleaseFn(agent)
+	if releaseErr != nil {
+		return nil, releaseErr
+	}
+	return &agentface.Agent{Deep: agent, Finalizer: holder, Release: release}, nil
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// optimizerReleaseFn 取 agent 资源释放闭包（桥装配用）。
+func optimizerReleaseFn(agent *harness.DeepAgent) (func() error, error) {
+	handle, err := OptimizerAgentResources(agent)
+	if err != nil {
+		return nil, err
+	}
+	return handle.Release, nil
+}
 
 // unwrapModel 从预算化包装取出底层模型。
 func unwrapModel(model *memberoptimizer.BudgetedRsiModel) *llm.Model {
@@ -502,36 +531,4 @@ func randomUint32() uint32 {
 	var b [4]byte
 	_, _ = rand.Read(b[:])
 	return uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
-}
-
-// 编译期锚定 harnessrails / harnessrsi / model_clients 依赖。
-var (
-	_ = harnessrails.NewSysOperationRail
-	_ = harnessrsi.DefaultOutputRepairConfig
-	_ = model_clients.NewInvokeParams
-)
-
-// CreatePlannerAgentAdapter 创建开单 agent 并返回证据护栏持有者句柄。
-// Python: factory.py:211-228 create_action_planning_agent + planner agent 内部
-// evidence_rail 创建（action_planner.py:765）；Go 经桥接后以 handle 承载 rail
-// 能力面（D-c2-4 桥接时序等价）。
-func CreatePlannerAgentAdapter(ctx context.Context, params memberoptimizer.PlannerAgentParams) (*agentface.Agent, error) {
-	// Python: HarnessStructureRail 构造/update_harness_summaries 等价——构造时注入
-	structureRail := rails.NewHarnessStructureRail(params.HarnessSummaries)
-	holder := rails.NewPlannerEvidenceRail(ActionPlanning.MaxIterations)
-	evidenceRail := holder
-	agent, err := CreateActionPlanningAgent(ctx, MemberAgentParams{
-		ModelConfigRef:  params.ModelConfigRef,
-		Workspace:       params.Workspace,
-		AgentSkillsDirs: params.AgentSkillsDirs,
-		ExtraRails:      []agentinterfaces.AgentRail{structureRail},
-	}, evidenceRail)
-	if err != nil {
-		return nil, err
-	}
-	release, releaseErr := optimizerReleaseFn(agent)
-	if releaseErr != nil {
-		return nil, releaseErr
-	}
-	return &agentface.Agent{Deep: agent, Finalizer: holder, Release: release}, nil
 }

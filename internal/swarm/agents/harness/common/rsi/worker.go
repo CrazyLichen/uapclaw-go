@@ -21,23 +21,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// queueMaxSize 事件队列上限（对齐 Python _QUEUE_MAXSIZE）。
-const queueMaxSize = 128
-
-// providerPollInterval Provider 快照轮询间隔。
-const providerPollInterval = 100 * time.Millisecond
-
-// providerHandoffRetry 快照交接短重试间隔。
-const providerHandoffRetry = 50 * time.Millisecond
-
-// providerTerminateTimeout 超时清理 terminate 上限。
-const providerTerminateTimeout = 5 * time.Second
-
-// providerInProgress 快照未终态集合（对齐 Python _PROVIDER_IN_PROGRESS）。
-var providerInProgress = map[string]bool{"CREATED": true, "QUEUED": true, "RUNNING": true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ScenarioAdapter worker 公共契约（HarnessEngineAdapter 满足）。
 type ScenarioAdapter interface {
 	ValidateInput(path *string, scenario string, artifactType *string) (RsiDatasetResult, error)
@@ -81,6 +64,24 @@ type Worker struct {
 	wg sync.WaitGroup
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// queueMaxSize 事件队列上限（对齐 Python _QUEUE_MAXSIZE）。
+const queueMaxSize = 128
+
+// providerPollInterval Provider 快照轮询间隔。
+const providerPollInterval = 100 * time.Millisecond
+
+// providerHandoffRetry 快照交接短重试间隔。
+const providerHandoffRetry = 50 * time.Millisecond
+
+// providerTerminateTimeout 超时清理 terminate 上限。
+const providerTerminateTimeout = 5 * time.Second
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// providerInProgress 快照未终态集合（对齐 Python _PROVIDER_IN_PROGRESS）。
+var providerInProgress = map[string]bool{"CREATED": true, "QUEUED": true, "RUNNING": true}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewWorker 构造 worker。
 func NewWorker(store *TaskStore, adapters map[string]ScenarioAdapter,
 	usageRecorder UsageRecorderSink, projector *Projector, artifactService ArtifactSink,
@@ -708,8 +709,7 @@ func (w *Worker) dequeueLocked(taskID string) {
 	}
 }
 
-// ──────────────────────────── 模块级助手 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // pausedFromRun 最近一次进入 PAUSED 的来源是否为 RUNNING（真实暂停）。
 func pausedFromRun(task RsiTask) bool {
 	for i := len(task.StatusHistory) - 1; i >= 0; i-- {

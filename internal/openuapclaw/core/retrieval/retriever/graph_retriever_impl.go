@@ -52,14 +52,72 @@ type GraphRetriever struct {
 	indexType string
 }
 
+// collectionScopedRetriever 每次检索前把共享 store 的 collection 切回本腿
+// （GraphRetriever 动态腿的绑定语义；13.28 动态建腿 + 共享 store 的潜伏缺陷修复）。
+type collectionScopedRetriever struct {
+	inner Retriever
+	store collectionNameSetter
+	name  string
+}
+
+func (c *collectionScopedRetriever) Retrieve(ctx context.Context, query string, topK int,
+	scoreThreshold *float64, mode RetrievalMode, opts ...RetrieveOption) ([]common.RetrievalResult, error) {
+	c.store.SetCollectionName(c.name)
+	return c.inner.Retrieve(ctx, query, topK, scoreThreshold, mode, opts...)
+}
+
+func (c *collectionScopedRetriever) BatchRetrieve(ctx context.Context, queries []string, topK int,
+	opts ...RetrieveOption) ([][]common.RetrievalResult, error) {
+	c.store.SetCollectionName(c.name)
+	return c.inner.BatchRetrieve(ctx, queries, topK, opts...)
+}
+
+func (c *collectionScopedRetriever) RetrieveSearchResults(ctx context.Context, query string, topK int,
+	mode RetrievalMode, opts ...RetrieveOption) ([]common.SearchResult, error) {
+	c.store.SetCollectionName(c.name)
+	return c.inner.RetrieveSearchResults(ctx, query, topK, mode, opts...)
+}
+
+func (c *collectionScopedRetriever) Close() error { return c.inner.Close() }
+
+// SetIndexType IndexTypeCarrier 透传（index_type 注入到达内层检索器）
+func (c *collectionScopedRetriever) SetIndexType(indexType string) {
+	if ic, ok := c.inner.(IndexTypeCarrier); ok {
+		ic.SetIndexType(indexType)
+	}
+}
+
+// IndexType IndexTypeCarrier 透传（读侧回读内层注入值）
+func (c *collectionScopedRetriever) IndexType() string {
+	if ic, ok := c.inner.(IndexTypeCarrier); ok {
+		return ic.IndexType()
+	}
+	return ""
+}
+
+// EmbedModel EmbedModelProvider 透传（beam search 经 EmbedModelProvider 断言
+// 取嵌入模型——能力面必须穿透包装层，否则 embed 配置齐全仍报 155202）
+func (c *collectionScopedRetriever) EmbedModel() embedding.BaseEmbedding {
+	if ep, ok := c.inner.(EmbedModelProvider); ok {
+		return ep.EmbedModel()
+	}
+	return nil
+}
+
+// VectorStore VectorStoreAccessor 透传（fetchTriples/fetchChunks 经此取底层
+// store 做 chunk_id 回链查询——能力面必须穿透包装层）
+func (c *collectionScopedRetriever) VectorStore() vector_store.VectorStore {
+	if vs, ok := c.inner.(VectorStoreAccessor); ok {
+		return vs.VectorStore()
+	}
+	return nil
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // GraphRetrieverOption 构造选项。
 type GraphRetrieverOption func(*GraphRetriever)
 
-// 编译期断言：GraphRetriever 满足 Retriever 接口。
-var _ Retriever = (*GraphRetriever)(nil)
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultGraphHops 默认图跳数（Python kwargs.get("graph_hops", 2)）
 	defaultGraphHops = 2
@@ -69,8 +127,40 @@ const (
 	graphFetchLimit = 100
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// graphSeedProbeLimit 种子直查上限（WeKnora GraphSearchMaxSeeds=100 对齐）
+const graphSeedProbeLimit = 100
 
+// fetchSeedTriples query 种子直查（31.5v——triple 索引按 query 语义检索取种子，
+// WeKnora Neo4j CONTAINS 种子路的非图库近似；与 chunk 锚定反查路并集）
+func (g *GraphRetriever) fetchSeedTriples(ctx context.Context, query string, mode RetrievalMode) ([]common.RetrievalResult, error) {
+	tripleRetriever, err := g.GetRetrieverForMode(mode, false)
+	if err != nil {
+		return nil, err
+	}
+	seeds, err := tripleRetriever.Retrieve(ctx, query, graphSeedProbeLimit, nil, mode)
+	if err != nil {
+		return nil, err
+	}
+	// 种子直查 Info（对齐锚定路 "Fetching triples from chunk index" 日志粒度
+	// ——检索链路诊断时两路命中数对称可见）
+	logger.Info(logComponent).
+		Int("seeds", len(seeds)).
+		Int("limit", graphSeedProbeLimit).
+		Str("mode", string(mode)).
+		Msg("[graph] Fetching seed triples from triple index")
+	if len(seeds) > graphSeedProbeLimit {
+		for i := range seeds {
+			markTruncation(&seeds[i], "candidate_seeds")
+		}
+	}
+	return seeds, nil
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期断言：GraphRetriever 满足 Retriever 接口。
+var _ Retriever = (*GraphRetriever)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WithGraphChunkRetriever 设置固定 chunk 检索器。
 func WithGraphChunkRetriever(r Retriever) GraphRetrieverOption {
 	return func(g *GraphRetriever) { g.chunkRetriever = r }
@@ -501,7 +591,6 @@ func (g *GraphRetriever) Close() error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // gctx0 BatchRetrieve 占位（裸 errgroup 直传 ctx）。
 func gctx0(ctx context.Context) context.Context { return ctx }
 
@@ -588,35 +677,6 @@ func truncateResults(results []common.RetrievalResult, topk *int) []common.Retri
 		return results[:*topk]
 	}
 	return results
-}
-
-// graphSeedProbeLimit 种子直查上限（WeKnora GraphSearchMaxSeeds=100 对齐）
-const graphSeedProbeLimit = 100
-
-// fetchSeedTriples query 种子直查（31.5v——triple 索引按 query 语义检索取种子，
-// WeKnora Neo4j CONTAINS 种子路的非图库近似；与 chunk 锚定反查路并集）
-func (g *GraphRetriever) fetchSeedTriples(ctx context.Context, query string, mode RetrievalMode) ([]common.RetrievalResult, error) {
-	tripleRetriever, err := g.GetRetrieverForMode(mode, false)
-	if err != nil {
-		return nil, err
-	}
-	seeds, err := tripleRetriever.Retrieve(ctx, query, graphSeedProbeLimit, nil, mode)
-	if err != nil {
-		return nil, err
-	}
-	// 种子直查 Info（对齐锚定路 "Fetching triples from chunk index" 日志粒度
-	// ——检索链路诊断时两路命中数对称可见）
-	logger.Info(logComponent).
-		Int("seeds", len(seeds)).
-		Int("limit", graphSeedProbeLimit).
-		Str("mode", string(mode)).
-		Msg("[graph] Fetching seed triples from triple index")
-	if len(seeds) > graphSeedProbeLimit {
-		for i := range seeds {
-			markTruncation(&seeds[i], "candidate_seeds")
-		}
-	}
-	return seeds, nil
 }
 
 // markTruncation 截断原因标记（31.5v 对齐 WeKnora truncation_reasons——
@@ -997,65 +1057,4 @@ func (g *GraphRetriever) fetchChunk(ctx context.Context, store vector_store.Vect
 			Msg("[graph] Unsupported client type in fetch_chunk")
 		return nil, nil
 	}
-}
-
-// collectionScopedRetriever 每次检索前把共享 store 的 collection 切回本腿
-// （GraphRetriever 动态腿的绑定语义；13.28 动态建腿 + 共享 store 的潜伏缺陷修复）。
-type collectionScopedRetriever struct {
-	inner Retriever
-	store collectionNameSetter
-	name  string
-}
-
-func (c *collectionScopedRetriever) Retrieve(ctx context.Context, query string, topK int,
-	scoreThreshold *float64, mode RetrievalMode, opts ...RetrieveOption) ([]common.RetrievalResult, error) {
-	c.store.SetCollectionName(c.name)
-	return c.inner.Retrieve(ctx, query, topK, scoreThreshold, mode, opts...)
-}
-
-func (c *collectionScopedRetriever) BatchRetrieve(ctx context.Context, queries []string, topK int,
-	opts ...RetrieveOption) ([][]common.RetrievalResult, error) {
-	c.store.SetCollectionName(c.name)
-	return c.inner.BatchRetrieve(ctx, queries, topK, opts...)
-}
-
-func (c *collectionScopedRetriever) RetrieveSearchResults(ctx context.Context, query string, topK int,
-	mode RetrievalMode, opts ...RetrieveOption) ([]common.SearchResult, error) {
-	c.store.SetCollectionName(c.name)
-	return c.inner.RetrieveSearchResults(ctx, query, topK, mode, opts...)
-}
-
-func (c *collectionScopedRetriever) Close() error { return c.inner.Close() }
-
-// SetIndexType IndexTypeCarrier 透传（index_type 注入到达内层检索器）
-func (c *collectionScopedRetriever) SetIndexType(indexType string) {
-	if ic, ok := c.inner.(IndexTypeCarrier); ok {
-		ic.SetIndexType(indexType)
-	}
-}
-
-// IndexType IndexTypeCarrier 透传（读侧回读内层注入值）
-func (c *collectionScopedRetriever) IndexType() string {
-	if ic, ok := c.inner.(IndexTypeCarrier); ok {
-		return ic.IndexType()
-	}
-	return ""
-}
-
-// EmbedModel EmbedModelProvider 透传（beam search 经 EmbedModelProvider 断言
-// 取嵌入模型——能力面必须穿透包装层，否则 embed 配置齐全仍报 155202）
-func (c *collectionScopedRetriever) EmbedModel() embedding.BaseEmbedding {
-	if ep, ok := c.inner.(EmbedModelProvider); ok {
-		return ep.EmbedModel()
-	}
-	return nil
-}
-
-// VectorStore VectorStoreAccessor 透传（fetchTriples/fetchChunks 经此取底层
-// store 做 chunk_id 回链查询——能力面必须穿透包装层）
-func (c *collectionScopedRetriever) VectorStore() vector_store.VectorStore {
-	if vs, ok := c.inner.(VectorStoreAccessor); ok {
-		return vs.VectorStore()
-	}
-	return nil
 }

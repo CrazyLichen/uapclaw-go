@@ -13,6 +13,11 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// AnthropicAdapter Anthropic 消息/工具/Streaming 格式转换适配器。
+// ← anthropic_provider.py:19 AnthropicProviderAdapter
+type AnthropicAdapter struct{}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // Anthropic 常量。← anthropic_provider.py:15-17
 const (
 	// AnthropicVersion API 版本
@@ -23,14 +28,7 @@ const (
 	ThinkingBudgetMargin = 1024
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// AnthropicAdapter Anthropic 消息/工具/Streaming 格式转换适配器。
-// ← anthropic_provider.py:19 AnthropicProviderAdapter
-type AnthropicAdapter struct{}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewAnthropicAdapter 构造。
 func NewAnthropicAdapter() *AnthropicAdapter { return &AnthropicAdapter{} }
 
@@ -296,7 +294,6 @@ func (a *AnthropicAdapter) IterStreamEvents(body io.Reader, deploymentID string)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // messagesURL 归一化 /v1/messages URL。← py:22-26 _messages_url
 func messagesURL(apiBase string) string {
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
@@ -589,8 +586,6 @@ func joinOrNil(parts []string) any {
 	}
 	return strings.Join(parts, "")
 }
-
-// ──────────────────────────── 非导出函数（kwargs 弹出助手） ─────────────────
 
 // popBool kwargs.pop(k, default) 的 bool 版。
 func popBool(kwargs map[string]any, key string, def bool) bool {

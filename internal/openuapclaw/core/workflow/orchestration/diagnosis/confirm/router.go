@@ -11,16 +11,6 @@ import (
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
-// 表项目标节点 id（graph_router.go NodeXxx 同值；本包本地常量避免成环）
-const (
-	NodeSettle           = "settle"
-	NodeKBSearchHistory  = "kbsearch_history"
-	NodeKBSearchBusiness = "kbsearch_business"
-	NodeAgent            = "agent" // 31.6 接回：agent 退回目标（graph_router.go NodeAgent 同值）
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ConfirmRouter confirm 条件边路由（两行表，spec 31.7 §4）：
 //
 //	confirmed → settle
@@ -33,8 +23,19 @@ type ConfirmRouter struct {
 	session session.InnerSession
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// 表项目标节点 id（graph_router.go NodeXxx 同值；本包本地常量避免成环）
+const (
+	NodeSettle           = "settle"
+	NodeKBSearchHistory  = "kbsearch_history"
+	NodeKBSearchBusiness = "kbsearch_business"
+	NodeAgent            = "agent" // 31.6 接回：agent 退回目标（graph_router.go NodeAgent 同值）
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+var _ graph.Router = (*ConfirmRouter)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewConfirmRouter 构造（agent 退回目标已随 31.6 接回）。
 func NewConfirmRouter() *ConfirmRouter { return &ConfirmRouter{} }
 
@@ -99,5 +100,3 @@ func (r *ConfirmRouter) Select(_ context.Context, _ any) ([]string, error) {
 		Msg("confirm router: route decided")
 	return []string{target}, nil
 }
-
-var _ graph.Router = (*ConfirmRouter)(nil)

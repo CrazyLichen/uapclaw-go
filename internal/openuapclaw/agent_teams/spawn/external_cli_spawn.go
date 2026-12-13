@@ -30,11 +30,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 )
 
-// logComponent 组件常量。
-const externalCliLogComponent = logger.ComponentTeam
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ExternalCliSpawnDeps external_cli_spawn 对 TeamAgent / Runner / externalcli
 // 装配面的依赖注入缝（D-15.16-b1）。
 // Python 侧这些是跨包直接 import；Go 侧 agent → spawn 成环，由 runtime 包
@@ -134,11 +129,41 @@ type ExternalCliMemberRuntime interface {
 	Stop()
 }
 
+// atomicValue 极简原子引用（避免为本文件引入 sync/atomic 全量面）。
+type atomicValue struct {
+	v any
+}
+
+// Store 存值。
+func (a *atomicValue) Store(v any) {
+	externalCliSpawnRefMu.Lock()
+	a.v = v
+	externalCliSpawnRefMu.Unlock()
+}
+
+// Load 取值。
+func (a *atomicValue) Load() any {
+	externalCliSpawnRefMu.Lock()
+	defer externalCliSpawnRefMu.Unlock()
+	return a.v
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件常量。
+const externalCliLogComponent = logger.ComponentTeam
+
+// externalCliBackendKindProvider provider 后端类别（对应 backends.kind）。
+const externalCliBackendKindProvider = "provider"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // externalCliSpawnDeps 进程级注入实例。
 var externalCliSpawnDeps *ExternalCliSpawnDeps
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// teammateBackendRef configure 之后的成员 TeamBackend 引用（promote 闭包目标）。
+// Python 以闭包捕获局部变量；Go 以原子引用承载 configure 后才出现的值。
+var teammateBackendRef atomicValue
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SetExternalCliSpawnDeps 注入外部 CLI spawn 依赖（由 runtime 包 init 接线）。
 func SetExternalCliSpawnDeps(deps *ExternalCliSpawnDeps) { externalCliSpawnDeps = deps }
 
@@ -345,6 +370,7 @@ func ExternalCliSpawn(
 	return handle, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // MarkCrashedMemberError 把运行任务崩溃的外部 CLI 成员标记为 ERROR。
 // 崩溃的任务把状态留在上一轮写的值（通常 BUSY），成员看起来活着但信箱无人
 // 消费。ERROR 是 leader 自动启动漏斗在下一帧消息时重启的依据，也是名册对
@@ -359,34 +385,6 @@ func markCrashedMemberError(ctx context.Context, teammate ExternalCliTeamAgent, 
 		}
 	}()
 	return teammate.UpdateStatus(ctx, atschema.MemberStatusError)
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// externalCliBackendKindProvider provider 后端类别（对应 backends.kind）。
-const externalCliBackendKindProvider = "provider"
-
-// teammateBackendRef configure 之后的成员 TeamBackend 引用（promote 闭包目标）。
-// Python 以闭包捕获局部变量；Go 以原子引用承载 configure 后才出现的值。
-var teammateBackendRef atomicValue
-
-// atomicValue 极简原子引用（避免为本文件引入 sync/atomic 全量面）。
-type atomicValue struct {
-	v any
-}
-
-// Store 存值。
-func (a *atomicValue) Store(v any) {
-	externalCliSpawnRefMu.Lock()
-	a.v = v
-	externalCliSpawnRefMu.Unlock()
-}
-
-// Load 取值。
-func (a *atomicValue) Load() any {
-	externalCliSpawnRefMu.Lock()
-	defer externalCliSpawnRefMu.Unlock()
-	return a.v
 }
 
 // negotiateProviderEndpoint 丢弃第三方 provider 跑不了的端点模型。

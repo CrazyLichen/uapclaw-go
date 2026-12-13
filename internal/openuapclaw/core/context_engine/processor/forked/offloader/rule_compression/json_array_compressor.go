@@ -11,23 +11,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// jsonCompact JSON 紧凑序列化（ensure_ascii=False + separators=(",", ":") 等价）。
-// 偏差 D-24.15-b5：Python dict 序列化保插入序，Go map marshal 键为字典序（语义等价）。
-func jsonCompact(value any) string {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return ""
-	}
-	return string(data)
-}
-
-// unchanged 未修改结果。
-func unchanged(content string, ct ContentType) RuleCompressionResult {
-	return RuleCompressionResult{Content: content, ContentType: ct, Modified: false}
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PlainTextCompressor 纯文本压缩器（去重 + 空行收敛）。
 // Python: plain_text_compressor.py:9 (PlainTextCompressor)
 type PlainTextCompressor struct{}
@@ -63,8 +46,6 @@ func (SourceFileCompressor) Compress(content string, _ *RuleContext) RuleCompres
 	return RuleCompressionResult{Content: content, ContentType: ContentTypeSourceFile, Modified: false}
 }
 
-// ──────────────────────────── JSON 数组压缩器 ────────────────────────────
-
 // JsonArrayCompressor JSON 数组压缩器（CSV/JSONL/有损抽样）。
 // Python: json_array_compressor.py:19 (JsonArrayCompressor)
 type JsonArrayCompressor struct{}
@@ -79,6 +60,22 @@ func (JsonArrayCompressor) Compress(content string, ctx *RuleContext) RuleCompre
 		Modified:    compressed != content,
 		Lossy:       lossy,
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// jsonCompact JSON 紧凑序列化（ensure_ascii=False + separators=(",", ":") 等价）。
+// 偏差 D-24.15-b5：Python dict 序列化保插入序，Go map marshal 键为字典序（语义等价）。
+func jsonCompact(value any) string {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// unchanged 未修改结果。
+func unchanged(content string, ct ContentType) RuleCompressionResult {
+	return RuleCompressionResult{Content: content, ContentType: ct, Modified: false}
 }
 
 // compressJSONInner 分派四种数组形态。
@@ -218,8 +215,6 @@ func loadJSONArray(content string) []any {
 	}
 	return rows
 }
-
-// ──────────────────────────── 非导出助手 ────────────────────────────
 
 func toObjectRows(rows []any) []map[string]any {
 	out := make([]map[string]any, len(rows))

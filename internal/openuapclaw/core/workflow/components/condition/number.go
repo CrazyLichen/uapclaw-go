@@ -18,6 +18,14 @@ type NumberCondition struct {
 	limit any
 }
 
+// NumberConditionInSession 会话版数字条件（loop_comp.py:191 消费；number.py:19-26）。
+type NumberConditionInSession struct {
+	BaseCondition
+	// limit 上限（Python self._limit）
+	limit int
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewNumberCondition 构造（number.py:11-13：super().__init__(limit) 传 input_schema）。
 func NewNumberCondition(limit any) *NumberCondition {
 	c := &NumberCondition{limit: limit}
@@ -45,13 +53,6 @@ func (c *NumberCondition) invokeImpl(_ context.Context, _ map[string]any, sess s
 	}
 	// Python: dict < int → TypeError；Go map 不支持比较 → 等价上抛
 	return false, nil, fmt.Errorf("'<' not supported between instances of 'dict' and 'int' (Python TypeError 语义保留，D-20-4)")
-}
-
-// NumberConditionInSession 会话版数字条件（loop_comp.py:191 消费；number.py:19-26）。
-type NumberConditionInSession struct {
-	BaseCondition
-	// limit 上限（Python self._limit）
-	limit int
 }
 
 // NewNumberConditionInSession 构造。Python limit None → ValueError（number.py:23-24）；

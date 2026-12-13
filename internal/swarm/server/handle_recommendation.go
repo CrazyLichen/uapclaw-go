@@ -25,6 +25,7 @@ import (
 // WebSocketGatewayPushTransport().send_push
 type suggestionReadyPusher struct{}
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var _ recommendation.SuggestionReadyPusher = (*suggestionReadyPusher)(nil)
 
 // PushReady 把 ready 事件编码为 server_push 语义消息推送。
@@ -53,8 +54,6 @@ func (s *suggestionReadyPusher) PushReady(ctx context.Context, event recommendat
 	}
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// promptStoreMu 保护 promptStoreCache
 	promptStoreMu sync.Mutex
@@ -63,7 +62,13 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// WireSuggestionReadyPusher server 启动时把推送通道接到全局 forks。
+// （Python 在 _fork 内部即时构造 transport；Go 经窄接口依赖倒置，spec 10.7.2 §3.1）
+func WireSuggestionReadyPusher() {
+	recommendation.Forks.SetSuggestionReadyPusher(&suggestionReadyPusher{})
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // promptStore 取（带缓存的）推荐账本库。
 // Python: recommendation_rpc.py:40-51 _prompt_store
 func promptStore() (*recommendation.TopicStarterStore, error) {
@@ -170,14 +175,6 @@ func (s *AgentServer) handlePromptSuggestionCancel(ctx context.Context, request 
 	}
 	return recommendationOK(map[string]any{"cancelled": recommendation.Forks.CancelSuggestion(sessionID)}), nil
 }
-
-// WireSuggestionReadyPusher server 启动时把推送通道接到全局 forks。
-// （Python 在 _fork 内部即时构造 transport；Go 经窄接口依赖倒置，spec 10.7.2 §3.1）
-func WireSuggestionReadyPusher() {
-	recommendation.Forks.SetSuggestionReadyPusher(&suggestionReadyPusher{})
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // recommendationOK 成功响应。
 func recommendationOK(payload map[string]any) *schema.AgentResponse {

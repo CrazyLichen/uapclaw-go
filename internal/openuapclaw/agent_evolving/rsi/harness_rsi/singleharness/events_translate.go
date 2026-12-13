@@ -21,7 +21,6 @@ import (
 var provisionalStatuses = map[string]bool{"provisional": true}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SourceReuseStagePayload 报告证据来源，不是新评估或模型用量事件（Python source_reuse_stage_payload）。
 func SourceReuseStagePayload(batchIndex, totalCases int, score *float64, evalRefPath string, provenance map[string]any) map[string]any {
 	reusedCaseIDs, _ := provenance["reused_case_ids"].([]any)
@@ -403,8 +402,22 @@ func ParentNodeID(candidate map[string]any, persistedCandidates []map[string]any
 	return nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// NodeID 候选节点标识：显式 ID 优先，否则按稳定部分哈希（Python _node_id）。
+func NodeID(candidate map[string]any, iteration int) string {
+	explicit := strings.TrimSpace(stringOrEmpty(candidate["candidate_id"]))
+	if explicit != "" {
+		return explicit
+	}
+	stableParts := []string{
+		stringOrEmpty(candidate["member_optimization_ref_path"]),
+		stringOrEmpty(candidate["candidate_harness_refs_path"]),
+		strconv.Itoa(iteration),
+	}
+	digest := sha256.Sum256([]byte(strings.Join(stableParts, "\x00")))
+	return fmt.Sprintf("candidate-%s", hex.EncodeToString(digest[:])[:16])
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // epochParentID 被拒绝/无操作 epoch 观察一个版本但不创建它（Python _epoch_parent_id）。
 func epochParentID(state map[string]any, checkpoint map[string]any) string {
 	before := stringOrEmpty(checkpoint["before_harness_refs_path"])
@@ -423,21 +436,6 @@ func epochParentID(state map[string]any, checkpoint map[string]any) string {
 		}
 	}
 	return "h0"
-}
-
-// NodeID 候选节点标识：显式 ID 优先，否则按稳定部分哈希（Python _node_id）。
-func NodeID(candidate map[string]any, iteration int) string {
-	explicit := strings.TrimSpace(stringOrEmpty(candidate["candidate_id"]))
-	if explicit != "" {
-		return explicit
-	}
-	stableParts := []string{
-		stringOrEmpty(candidate["member_optimization_ref_path"]),
-		stringOrEmpty(candidate["candidate_harness_refs_path"]),
-		strconv.Itoa(iteration),
-	}
-	digest := sha256.Sum256([]byte(strings.Join(stableParts, "\x00")))
-	return fmt.Sprintf("candidate-%s", hex.EncodeToString(digest[:])[:16])
 }
 
 // changesFrom 解析能力清单为变更摘要（Python _changes）。

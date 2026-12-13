@@ -8,42 +8,6 @@ import (
 	"time"
 )
 
-// 节点状态统一键（决议 22 修订 2026-11-30：跨轮上下文载体改为 comp state
-// （挂起存续，CommitCmp 提交）+ io_state（跨节点流转，引擎 postInvoke/preInvoke
-// 自动承载），global 撤销——机制核对见 31.3 会话记录）。本键为节点状态与节点
-// 产出 map 的统一键。
-const diagnosisStateKey = "diagnosis_state"
-
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// DiagnosisScope 当前库级，只进不退（history→business→agent，转移由判定纯函数产出 ⤴️31.2）。
-type DiagnosisScope string
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// ScopeHistory 历史知识库
-	ScopeHistory DiagnosisScope = "history"
-	// ScopeBusiness 业务知识库
-	ScopeBusiness DiagnosisScope = "business"
-	// ScopeAgent 诊断 Agent
-	ScopeAgent DiagnosisScope = "agent"
-)
-
-// ConfirmAnswerKind confirm 恢复应答判定枚举（31.7 三层判定产出）。
-type ConfirmAnswerKind string
-
-const (
-	// ConfirmAnswered 确认解决（保留字直判或 LLM classified=confirmed）→ settle
-	ConfirmAnswered ConfirmAnswerKind = "confirmed"
-	// ConfirmUnresolvedSupplement 未解决且带补充 → 退回源节点重检索
-	ConfirmUnresolvedSupplement ConfirmAnswerKind = "unresolved_supplement"
-	// ConfirmSupplementOnly 纯补充（无未解决语义）→ 路由同 unresolved_supplement，
-	ConfirmSupplementOnly ConfirmAnswerKind = "supplement_only"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DiagnosisFeatures 累积结构化特征（键值，非向量）。
 // 2026-12-06 用户拍板：Component 字段退役（intent 组件判定整体收窄）——组件
 // 概念在链上只剩 settle 的 LLM 抽取（settle_extract，归档 metadata component 键）。
@@ -83,20 +47,6 @@ type DiagnosisState struct {
 	// 消费成功清回 Retrieved）
 	Phase DiagnosisPhase `json:"phase,omitempty"`
 }
-
-// DiagnosisPhase 阶段枚举类型与取值
-type DiagnosisPhase string
-
-const (
-	// PhaseRetrieved 检索/判定完成，无挂起（默认值）
-	PhaseRetrieved DiagnosisPhase = ""
-	// PhaseCardPending 排查/引导卡挂起中（用户未应答——重放跳过检索/LLM）
-	PhaseCardPending DiagnosisPhase = "card_pending"
-	// PhaseBackKb confirm 未解决退回 kbsearch 重入中（spec 31.7b 决议 4：
-	// 重入标记——kbsearch 按此分流缓存快道/重检索，消费后清回 PhaseRetrieved；
-	// 兼具清 card_pending 防快道劫持语义）
-	PhaseBackKb DiagnosisPhase = "back_kb"
-)
 
 // DiagnosisConclusion 结构化定位结论（spec 31.8 §3.1：kbsearch history/business
 // 命中与 agent 结论统一载体；confirm 序列化消费、settle 归档消费、未解决按
@@ -176,8 +126,53 @@ type MachineFindings struct {
 	Sources []string `json:"sources,omitempty"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// DiagnosisScope 当前库级，只进不退（history→business→agent，转移由判定纯函数产出 ⤴️31.2）。
+type DiagnosisScope string
 
+// ConfirmAnswerKind confirm 恢复应答判定枚举（31.7 三层判定产出）。
+type ConfirmAnswerKind string
+
+// DiagnosisPhase 阶段枚举类型与取值
+type DiagnosisPhase string
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 节点状态统一键（决议 22 修订 2026-11-30：跨轮上下文载体改为 comp state
+// （挂起存续，CommitCmp 提交）+ io_state（跨节点流转，引擎 postInvoke/preInvoke
+// 自动承载），global 撤销——机制核对见 31.3 会话记录）。本键为节点状态与节点
+// 产出 map 的统一键。
+const diagnosisStateKey = "diagnosis_state"
+
+const (
+	// ScopeHistory 历史知识库
+	ScopeHistory DiagnosisScope = "history"
+	// ScopeBusiness 业务知识库
+	ScopeBusiness DiagnosisScope = "business"
+	// ScopeAgent 诊断 Agent
+	ScopeAgent DiagnosisScope = "agent"
+)
+
+const (
+	// ConfirmAnswered 确认解决（保留字直判或 LLM classified=confirmed）→ settle
+	ConfirmAnswered ConfirmAnswerKind = "confirmed"
+	// ConfirmUnresolvedSupplement 未解决且带补充 → 退回源节点重检索
+	ConfirmUnresolvedSupplement ConfirmAnswerKind = "unresolved_supplement"
+	// ConfirmSupplementOnly 纯补充（无未解决语义）→ 路由同 unresolved_supplement，
+	ConfirmSupplementOnly ConfirmAnswerKind = "supplement_only"
+)
+
+const (
+	// PhaseRetrieved 检索/判定完成，无挂起（默认值）
+	PhaseRetrieved DiagnosisPhase = ""
+	// PhaseCardPending 排查/引导卡挂起中（用户未应答——重放跳过检索/LLM）
+	PhaseCardPending DiagnosisPhase = "card_pending"
+	// PhaseBackKb confirm 未解决退回 kbsearch 重入中（spec 31.7b 决议 4：
+	// 重入标记——kbsearch 按此分流缓存快道/重检索，消费后清回 PhaseRetrieved；
+	// 兼具清 card_pending 防快道劫持语义）
+	PhaseBackKb DiagnosisPhase = "back_kb"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // StateKey 节点状态/节点产出 map 的统一键（comp state 与 io_state 共用）。
 func StateKey() string {
 	return diagnosisStateKey

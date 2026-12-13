@@ -24,6 +24,39 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// Domain kb_admin 域聚合（server 侧单点注入）
+type Domain struct {
+	// KB 知识库 CRUD 编排
+	KB *KBService
+	// Doc 文档管理编排（30.2 真实现：解析任务/重解析/取消/列表）
+	Doc *DocService
+	// Chunk 分块管理编排（30.6 回填）
+	Chunk *ChunkService
+	// Search 检索测试编排（30.6 回填）
+	Search *SearchService
+	// store 底层存储（31.5m-ui：tag 直访；其余编排走 service）
+	store *Store
+	// Worker 解析执行器（30.2）
+	Worker *ParseWorker
+	// Sink 进度观察者（stage/progress 台账 + 停滞扫描；事件半边已摘除）
+	Sink *ProgressSink
+	// push 通用事件推送（server 侧注入：事件名 + 载荷 → WS event 帧写出；
+	// kb.search.stream 检索流式消费）
+	push func(channelID, eventName string, data any)
+	// pushMu 保护 push 接线与待发缓冲（接线发生在首个 kb.* 请求应答写帧期，
+	// 流式 goroutine 可能先于接线产生事件——缓冲待接线后冲刷）
+	pushMu      sync.Mutex
+	pendingPush []pendingPushEvent
+}
+
+// pendingPushEvent 接线前缓冲的待发事件
+type pendingPushEvent struct {
+	channelID string
+	eventName string
+	data      any
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // ErrCodeKBNotImplemented 方法待后续批次实现
 const ErrCodeKBNotImplemented = "KB_NOT_IMPLEMENTED"
 
@@ -59,51 +92,39 @@ const docDeleteTimeout = 30 * time.Second
 // searchStreamTimeout 检索流式整体超时（检索 + rerank + LLM 答案流式）
 const searchStreamTimeout = 5 * time.Minute
 
-// newSearchStreamID 流次标识（crypto/rand 32 位十六进制，同 newUploadID 口径）
-func newSearchStreamID() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+// ──────────────────────────── 全局变量 ────────────────────────────
+// readonlyKBDenySet 库级写方法集（Readonly 库拒绝；31.5 拍板 4：业务库锁到这一级）
+var readonlyKBDenySet = map[schema.ReqMethod]bool{
+	schema.ReqMethodKBKBUpdate:          true,
+	schema.ReqMethodKBKBDelete:          true,
+	schema.ReqMethodKBKBPin:             true,
+	schema.ReqMethodKBKBMove:            true,
+	schema.ReqMethodKBKBSetConfig:       true,
+	schema.ReqMethodKBKBGenerateProfile: true,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// Domain kb_admin 域聚合（server 侧单点注入）
-type Domain struct {
-	// KB 知识库 CRUD 编排
-	KB *KBService
-	// Doc 文档管理编排（30.2 真实现：解析任务/重解析/取消/列表）
-	Doc *DocService
-	// Chunk 分块管理编排（30.6 回填）
-	Chunk *ChunkService
-	// Search 检索测试编排（30.6 回填）
-	Search *SearchService
-	// store 底层存储（31.5m-ui：tag 直访；其余编排走 service）
-	store *Store
-	// Worker 解析执行器（30.2）
-	Worker *ParseWorker
-	// Sink 进度观察者（stage/progress 台账 + 停滞扫描；事件半边已摘除）
-	Sink *ProgressSink
-	// push 通用事件推送（server 侧注入：事件名 + 载荷 → WS event 帧写出；
-	// kb.search.stream 检索流式消费）
-	push func(channelID, eventName string, data any)
-	// pushMu 保护 push 接线与待发缓冲（接线发生在首个 kb.* 请求应答写帧期，
-	// 流式 goroutine 可能先于接线产生事件——缓冲待接线后冲刷）
-	pushMu      sync.Mutex
-	pendingPush []pendingPushEvent
-}
-
-// pendingPushEvent 接线前缓冲的待发事件
-type pendingPushEvent struct {
-	channelID string
-	eventName string
-	data      any
+// sealedKBDenySet 文档/分块写方法集（Sealed 库拒绝；历史工单库唯一写方 SettleNode）
+var sealedKBDenySet = map[schema.ReqMethod]bool{
+	schema.ReqMethodKBDocUpload:              true,
+	schema.ReqMethodKBFileUploadChunk:        true,
+	schema.ReqMethodKBFileUploadComplete:     true,
+	schema.ReqMethodKBDocCancelUpload:        true,
+	schema.ReqMethodKBDocImportURL:           true,
+	schema.ReqMethodKBDocImportManual:        true,
+	schema.ReqMethodKBDocUpdate:              true,
+	schema.ReqMethodKBDocDelete:              true,
+	schema.ReqMethodKBDocBatchDelete:         true,
+	schema.ReqMethodKBDocReparse:             true,
+	schema.ReqMethodKBDocBatchReparse:        true,
+	schema.ReqMethodKBDocCancelParse:         true,
+	schema.ReqMethodKBDocRegenerateSummary:   true,
+	schema.ReqMethodKBChunkUpdate:            true,
+	schema.ReqMethodKBChunkRevert:            true,
+	schema.ReqMethodKBChunkDelete:            true,
+	schema.ReqMethodKBChunkGenerateQuestions: true,
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewDomain 组装 kb_admin 域
 func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 	// 31.5c：父块回捞 provider 装配期注入——检索接口内统一编排（kb.search.test
@@ -244,77 +265,6 @@ func IsKBMethod(method string) bool { return strings.HasPrefix(method, "kb.") }
 // BootstrapErrorResponse 域装配失败的统一错误响应（server 薄适配层使用）
 func BootstrapErrorResponse(request *schema.AgentRequest) *schema.AgentResponse {
 	return errorResponse(request, "kb_admin 域装配失败", ErrCodeKBInternal)
-}
-
-// readonlyKBDenySet 库级写方法集（Readonly 库拒绝；31.5 拍板 4：业务库锁到这一级）
-var readonlyKBDenySet = map[schema.ReqMethod]bool{
-	schema.ReqMethodKBKBUpdate:          true,
-	schema.ReqMethodKBKBDelete:          true,
-	schema.ReqMethodKBKBPin:             true,
-	schema.ReqMethodKBKBMove:            true,
-	schema.ReqMethodKBKBSetConfig:       true,
-	schema.ReqMethodKBKBGenerateProfile: true,
-}
-
-// sealedKBDenySet 文档/分块写方法集（Sealed 库拒绝；历史工单库唯一写方 SettleNode）
-var sealedKBDenySet = map[schema.ReqMethod]bool{
-	schema.ReqMethodKBDocUpload:              true,
-	schema.ReqMethodKBFileUploadChunk:        true,
-	schema.ReqMethodKBFileUploadComplete:     true,
-	schema.ReqMethodKBDocCancelUpload:        true,
-	schema.ReqMethodKBDocImportURL:           true,
-	schema.ReqMethodKBDocImportManual:        true,
-	schema.ReqMethodKBDocUpdate:              true,
-	schema.ReqMethodKBDocDelete:              true,
-	schema.ReqMethodKBDocBatchDelete:         true,
-	schema.ReqMethodKBDocReparse:             true,
-	schema.ReqMethodKBDocBatchReparse:        true,
-	schema.ReqMethodKBDocCancelParse:         true,
-	schema.ReqMethodKBDocRegenerateSummary:   true,
-	schema.ReqMethodKBChunkUpdate:            true,
-	schema.ReqMethodKBChunkRevert:            true,
-	schema.ReqMethodKBChunkDelete:            true,
-	schema.ReqMethodKBChunkGenerateQuestions: true,
-}
-
-// guardLockedKB 系统库护栏：命中 deny 集时按 params（id/kb_id）定位库并校验
-// Readonly/Sealed 标记；未命中/无法定位库一律放行（由原分支按既有逻辑报错）。
-func guardLockedKB(domain *Domain, request *schema.AgentRequest) (*schema.AgentResponse, bool) {
-	level := 0
-	if readonlyKBDenySet[request.ReqMethod] {
-		level = 1
-	}
-	if sealedKBDenySet[request.ReqMethod] {
-		level = 2
-	}
-	if level == 0 {
-		return nil, false
-	}
-	var p struct {
-		ID   string `json:"id"`
-		KBID string `json:"kb_id"`
-	}
-	_ = parseParams(request, &p)
-	kbID := p.ID
-	if kbID == "" {
-		kbID = p.KBID
-	}
-	if kbID == "" {
-		return nil, false
-	}
-	kb, err := domain.KB.Get(kbID)
-	if err != nil {
-		return nil, false
-	}
-	if kb.Sealed && level == 2 {
-		return errorResponse(request, "系统知识库已封存（历史工单库），禁止文档写操作", ErrCodeKBSealed), true
-	}
-	// 31.5b 反馈：readonly 只锁库级写（level 1）；库内文档/分块操作（level 2）放行——
-	// 问题诊断业务库形态 = 允许上传/导入/重解析，仅禁库管理操作（历史工单库 readonly+sealed 全锁不受影响）
-	if kb.Readonly && level == 1 {
-		return errorResponse(request, "系统知识库为只读，禁止该操作", ErrCodeKBReadonly), true
-	}
-	return nil, false
 }
 
 // HandleKBRequest kb.* 方法族统一分发（30.1 注册全族；未实现返 KB_NOT_IMPLEMENTED）。
@@ -995,6 +945,56 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// newSearchStreamID 流次标识（crypto/rand 32 位十六进制，同 newUploadID 口径）
+func newSearchStreamID() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// guardLockedKB 系统库护栏：命中 deny 集时按 params（id/kb_id）定位库并校验
+// Readonly/Sealed 标记；未命中/无法定位库一律放行（由原分支按既有逻辑报错）。
+func guardLockedKB(domain *Domain, request *schema.AgentRequest) (*schema.AgentResponse, bool) {
+	level := 0
+	if readonlyKBDenySet[request.ReqMethod] {
+		level = 1
+	}
+	if sealedKBDenySet[request.ReqMethod] {
+		level = 2
+	}
+	if level == 0 {
+		return nil, false
+	}
+	var p struct {
+		ID   string `json:"id"`
+		KBID string `json:"kb_id"`
+	}
+	_ = parseParams(request, &p)
+	kbID := p.ID
+	if kbID == "" {
+		kbID = p.KBID
+	}
+	if kbID == "" {
+		return nil, false
+	}
+	kb, err := domain.KB.Get(kbID)
+	if err != nil {
+		return nil, false
+	}
+	if kb.Sealed && level == 2 {
+		return errorResponse(request, "系统知识库已封存（历史工单库），禁止文档写操作", ErrCodeKBSealed), true
+	}
+	// 31.5b 反馈：readonly 只锁库级写（level 1）；库内文档/分块操作（level 2）放行——
+	// 问题诊断业务库形态 = 允许上传/导入/重解析，仅禁库管理操作（历史工单库 readonly+sealed 全锁不受影响）
+	if kb.Readonly && level == 1 {
+		return errorResponse(request, "系统知识库为只读，禁止该操作", ErrCodeKBReadonly), true
+	}
+	return nil, false
+}
+
 // previewStats 试切统计（rune 字数口径；空输入零值）
 func previewStats(chunks []common.TextChunk) map[string]any {
 	if len(chunks) == 0 {
@@ -1018,8 +1018,6 @@ func previewStats(chunks []common.TextChunk) map[string]any {
 		"max_chars": maxLen,
 	}
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // chunkErrCode 分块链错误哨兵 → 错误码（spec §10 错误码族）
 func chunkErrCode(err error) string {

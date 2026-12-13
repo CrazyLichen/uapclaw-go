@@ -19,32 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// shortIntentBusyTimeoutSeconds 与同库其他存储相同的写等待
-// （topic_short_intent.py:21）
-const shortIntentBusyTimeoutSeconds = 5.0
-
-// ShortIntentNaturalInputOrigin 自然输入来源（:22）
-const ShortIntentNaturalInputOrigin = "manual_free_text"
-
-// ShortIntentNaturalAssistanceOrigin 自然协助来源（:23）
-const ShortIntentNaturalAssistanceOrigin = "none"
-
-// ShortIntentHighIntentKinds 高意图类型集合（:24）
-var ShortIntentHighIntentKinds = map[string]bool{
-	"new_goal": true, "correction": true, "recent_action": true,
-}
-
-// MinDriftSamples 漂移判定的最小样本数（:25）
-const MinDriftSamples = 3
-
-// ShortIntentPipelineReceiptVersion 流水线读取小票版本（:26）
-const ShortIntentPipelineReceiptVersion = "topic-starter-v6-short-intent-read-v1"
-
-// SHORT_INTENT_SNAPSHOT_PREFIX 短意图快照 ID 前缀（topic_pipeline.py:205）
-const SHORT_INTENT_SNAPSHOT_PREFIX = "v6-short"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ShortIntentBehavior 冻结输入快照里的一条上游已分类行为
 // （topic_short_intent.py:35-50 ShortIntentBehavior）。
 type ShortIntentBehavior struct {
@@ -133,6 +107,51 @@ func (s *ShortIntentState) AsPayload() map[string]any {
 	}
 }
 
+// ShortIntentPersistResult 一次持久化结果
+// （topic_short_intent.py:126-131 ShortIntentPersistResult）。
+type ShortIntentPersistResult struct {
+	// State 落库后的状态
+	State *ShortIntentState
+	// Created 是否新写
+	Created bool
+	// VersionChanged 版本是否递增
+	VersionChanged bool
+}
+
+// ShortIntentStateStore 与长期 Memory 并列、互相独立的短状态持久层
+// （topic_short_intent.py:133-380 ShortIntentStateStore）。
+type ShortIntentStateStore struct {
+	// Path 推荐库文件路径
+	Path string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// shortIntentBusyTimeoutSeconds 与同库其他存储相同的写等待
+// （topic_short_intent.py:21）
+const shortIntentBusyTimeoutSeconds = 5.0
+
+// ShortIntentNaturalInputOrigin 自然输入来源（:22）
+const ShortIntentNaturalInputOrigin = "manual_free_text"
+
+// ShortIntentNaturalAssistanceOrigin 自然协助来源（:23）
+const ShortIntentNaturalAssistanceOrigin = "none"
+
+// MinDriftSamples 漂移判定的最小样本数（:25）
+const MinDriftSamples = 3
+
+// ShortIntentPipelineReceiptVersion 流水线读取小票版本（:26）
+const ShortIntentPipelineReceiptVersion = "topic-starter-v6-short-intent-read-v1"
+
+// SHORT_INTENT_SNAPSHOT_PREFIX 短意图快照 ID 前缀（topic_pipeline.py:205）
+const SHORT_INTENT_SNAPSHOT_PREFIX = "v6-short"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ShortIntentHighIntentKinds 高意图类型集合（:24）
+var ShortIntentHighIntentKinds = map[string]bool{
+	"new_goal": true, "correction": true, "recent_action": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ShortIntentStateFromPayload 反序列化（对齐 :98-123 from_payload）。
 func ShortIntentStateFromPayload(payload map[string]any) *ShortIntentState {
 	var anchor string
@@ -150,24 +169,6 @@ func ShortIntentStateFromPayload(payload map[string]any) *ShortIntentState {
 		DriftAnchorEventIDs:       pyListStrings(payload["drift_anchor_event_ids"]),
 		DriftAnchorIntentClusters: pyListStrings(payload["drift_anchor_intent_clusters"]),
 	}
-}
-
-// ShortIntentPersistResult 一次持久化结果
-// （topic_short_intent.py:126-131 ShortIntentPersistResult）。
-type ShortIntentPersistResult struct {
-	// State 落库后的状态
-	State *ShortIntentState
-	// Created 是否新写
-	Created bool
-	// VersionChanged 版本是否递增
-	VersionChanged bool
-}
-
-// ShortIntentStateStore 与长期 Memory 并列、互相独立的短状态持久层
-// （topic_short_intent.py:133-380 ShortIntentStateStore）。
-type ShortIntentStateStore struct {
-	// Path 推荐库文件路径
-	Path string
 }
 
 // NewShortIntentStateStore 构造并建表（对齐 :136-149 __init__）。
@@ -237,6 +238,124 @@ func (s *ShortIntentStateStore) LoadLatest() (*ShortIntentState, error) {
 	return s.decode(row)
 }
 
+// EvaluateShortIntent 只对自然行为求值全部独立短意图原因
+// （topic_short_intent.py:405-485 evaluate_short_intent）。
+func EvaluateShortIntent(inputSnapshotID string, referenceBehaviors,
+	currentBehaviors []*ShortIntentBehavior,
+	highIntentBehaviors []*ShortIntentBehavior,
+	highIntentProvided bool) (*ShortIntentDecision, error) {
+	if strings.TrimSpace(inputSnapshotID) == "" {
+		return nil, fmt.Errorf("input_snapshot_id must be non-empty")
+	}
+	var reference, current []*ShortIntentBehavior
+	for _, behavior := range referenceBehaviors {
+		if behavior.IsNatural() {
+			reference = append(reference, behavior)
+		}
+	}
+	for _, behavior := range currentBehaviors {
+		if behavior.IsNatural() {
+			current = append(current, behavior)
+		}
+	}
+	var reasons []string
+	var lineage []map[string]any
+
+	var drift *InterestDrift
+	if len(reference) == len(current) && len(current) >= MinDriftSamples {
+		referenceLabels := make([]string, 0, len(reference))
+		for _, behavior := range reference {
+			referenceLabels = append(referenceLabels, behavior.IntentCluster)
+		}
+		currentLabels := make([]string, 0, len(current))
+		for _, behavior := range current {
+			currentLabels = append(currentLabels, behavior.IntentCluster)
+		}
+		computed := ComputeInterestDrift(referenceLabels, currentLabels)
+		drift = &computed
+		if drift.ShouldUpdate {
+			reasons = append(reasons, "mobile_drift")
+			lineage = append(lineage, map[string]any{
+				"reason":              "mobile_drift",
+				"reference_event_ids": behaviorEventIDs(reference),
+				"current_event_ids":   behaviorEventIDs(current),
+				"window_length":       len(current),
+				"entropy_delta":       drift.EntropyDelta,
+				"jaccard_distance":    drift.JaccardDistance,
+				"js_divergence":       drift.JSDivergence,
+				"score":               drift.Score,
+				"threshold":           0.8,
+			})
+		}
+	}
+
+	highIntentSource := current
+	if highIntentProvided {
+		highIntentSource = nil
+		for _, behavior := range highIntentBehaviors {
+			if behavior.IsNatural() {
+				highIntentSource = append(highIntentSource, behavior)
+			}
+		}
+	}
+	var highIntent []*ShortIntentBehavior
+	for _, behavior := range highIntentSource {
+		if ShortIntentHighIntentKinds[behavior.HighIntentKind] {
+			highIntent = append(highIntent, behavior)
+		}
+	}
+	if len(highIntent) > 0 {
+		reasons = append(reasons, "high_intent_event")
+		kinds := make([]string, 0, len(highIntent))
+		for _, item := range highIntent {
+			kinds = append(kinds, item.HighIntentKind)
+		}
+		lineage = append(lineage, map[string]any{
+			"reason":       "high_intent_event",
+			"event_ids":    behaviorEventIDs(highIntent),
+			"intent_kinds": kinds,
+		})
+	}
+
+	referenceDominant := dominantClusters(reference)
+	currentDominant := dominantClusters(current)
+	if len(referenceDominant) > 0 && len(currentDominant) > 0 &&
+		strings.Join(referenceDominant, "\x00") != strings.Join(currentDominant, "\x00") {
+		reasons = append(reasons, "semantic_turnover")
+		lineage = append(lineage, map[string]any{
+			"reason":                             "semantic_turnover",
+			"reference_dominant_intent_clusters": referenceDominant,
+			"current_dominant_intent_clusters":   currentDominant,
+			"reference_event_ids":                behaviorEventIDs(reference),
+			"current_event_ids":                  behaviorEventIDs(current),
+		})
+	}
+
+	return &ShortIntentDecision{
+		InputSnapshotID:        inputSnapshotID,
+		TriggerReasons:         reasons,
+		ReasonEvidenceLineage:  lineage,
+		DominantIntentClusters: currentDominant,
+		MobileDrift:            drift,
+	}, nil
+}
+
+// BuildGenerationStateProjection 把两个独立状态版本投影进候选生成
+// （topic_short_intent.py:488-502 build_generation_state_projection）。
+func BuildGenerationStateProjection(state *ShortIntentState,
+	profileSemanticVersion int) (map[string]any, error) {
+	if profileSemanticVersion < 0 {
+		return nil, fmt.Errorf("profile_semantic_version must be a non-negative integer")
+	}
+	return map[string]any{
+		"input_snapshot_id":            state.InputSnapshotID,
+		"profile_semantic_version":     profileSemanticVersion,
+		"short_intent_version":         state.ShortIntentVersion,
+		"short_intent_trigger_reasons": append([]string(nil), state.TriggerReasons...),
+	}, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // shortIntentScopePrefix 快照 ID 的 scope 前缀
 // （对齐 :180-198 _scope_prefix）：v6-short:<scope>[:<64位hex digest>]:<boundary>。
 func shortIntentScopePrefix(inputSnapshotID string) string {
@@ -459,127 +578,6 @@ func (s *ShortIntentStateStore) Persist(decision *ShortIntentDecision,
 	}
 	return &ShortIntentPersistResult{State: state, Created: true, VersionChanged: versionChanged}, nil
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// EvaluateShortIntent 只对自然行为求值全部独立短意图原因
-// （topic_short_intent.py:405-485 evaluate_short_intent）。
-func EvaluateShortIntent(inputSnapshotID string, referenceBehaviors,
-	currentBehaviors []*ShortIntentBehavior,
-	highIntentBehaviors []*ShortIntentBehavior,
-	highIntentProvided bool) (*ShortIntentDecision, error) {
-	if strings.TrimSpace(inputSnapshotID) == "" {
-		return nil, fmt.Errorf("input_snapshot_id must be non-empty")
-	}
-	var reference, current []*ShortIntentBehavior
-	for _, behavior := range referenceBehaviors {
-		if behavior.IsNatural() {
-			reference = append(reference, behavior)
-		}
-	}
-	for _, behavior := range currentBehaviors {
-		if behavior.IsNatural() {
-			current = append(current, behavior)
-		}
-	}
-	var reasons []string
-	var lineage []map[string]any
-
-	var drift *InterestDrift
-	if len(reference) == len(current) && len(current) >= MinDriftSamples {
-		referenceLabels := make([]string, 0, len(reference))
-		for _, behavior := range reference {
-			referenceLabels = append(referenceLabels, behavior.IntentCluster)
-		}
-		currentLabels := make([]string, 0, len(current))
-		for _, behavior := range current {
-			currentLabels = append(currentLabels, behavior.IntentCluster)
-		}
-		computed := ComputeInterestDrift(referenceLabels, currentLabels)
-		drift = &computed
-		if drift.ShouldUpdate {
-			reasons = append(reasons, "mobile_drift")
-			lineage = append(lineage, map[string]any{
-				"reason":              "mobile_drift",
-				"reference_event_ids": behaviorEventIDs(reference),
-				"current_event_ids":   behaviorEventIDs(current),
-				"window_length":       len(current),
-				"entropy_delta":       drift.EntropyDelta,
-				"jaccard_distance":    drift.JaccardDistance,
-				"js_divergence":       drift.JSDivergence,
-				"score":               drift.Score,
-				"threshold":           0.8,
-			})
-		}
-	}
-
-	highIntentSource := current
-	if highIntentProvided {
-		highIntentSource = nil
-		for _, behavior := range highIntentBehaviors {
-			if behavior.IsNatural() {
-				highIntentSource = append(highIntentSource, behavior)
-			}
-		}
-	}
-	var highIntent []*ShortIntentBehavior
-	for _, behavior := range highIntentSource {
-		if ShortIntentHighIntentKinds[behavior.HighIntentKind] {
-			highIntent = append(highIntent, behavior)
-		}
-	}
-	if len(highIntent) > 0 {
-		reasons = append(reasons, "high_intent_event")
-		kinds := make([]string, 0, len(highIntent))
-		for _, item := range highIntent {
-			kinds = append(kinds, item.HighIntentKind)
-		}
-		lineage = append(lineage, map[string]any{
-			"reason":       "high_intent_event",
-			"event_ids":    behaviorEventIDs(highIntent),
-			"intent_kinds": kinds,
-		})
-	}
-
-	referenceDominant := dominantClusters(reference)
-	currentDominant := dominantClusters(current)
-	if len(referenceDominant) > 0 && len(currentDominant) > 0 &&
-		strings.Join(referenceDominant, "\x00") != strings.Join(currentDominant, "\x00") {
-		reasons = append(reasons, "semantic_turnover")
-		lineage = append(lineage, map[string]any{
-			"reason":                             "semantic_turnover",
-			"reference_dominant_intent_clusters": referenceDominant,
-			"current_dominant_intent_clusters":   currentDominant,
-			"reference_event_ids":                behaviorEventIDs(reference),
-			"current_event_ids":                  behaviorEventIDs(current),
-		})
-	}
-
-	return &ShortIntentDecision{
-		InputSnapshotID:        inputSnapshotID,
-		TriggerReasons:         reasons,
-		ReasonEvidenceLineage:  lineage,
-		DominantIntentClusters: currentDominant,
-		MobileDrift:            drift,
-	}, nil
-}
-
-// BuildGenerationStateProjection 把两个独立状态版本投影进候选生成
-// （topic_short_intent.py:488-502 build_generation_state_projection）。
-func BuildGenerationStateProjection(state *ShortIntentState,
-	profileSemanticVersion int) (map[string]any, error) {
-	if profileSemanticVersion < 0 {
-		return nil, fmt.Errorf("profile_semantic_version must be a non-negative integer")
-	}
-	return map[string]any{
-		"input_snapshot_id":            state.InputSnapshotID,
-		"profile_semantic_version":     profileSemanticVersion,
-		"short_intent_version":         state.ShortIntentVersion,
-		"short_intent_trigger_reasons": append([]string(nil), state.TriggerReasons...),
-	}, nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // behaviorEventIDs 行为事件列表。
 func behaviorEventIDs(behaviors []*ShortIntentBehavior) []string {

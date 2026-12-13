@@ -12,11 +12,6 @@ import (
 	"sync"
 )
 
-// usageRootNode 根节点归属 ID（Python _ROOT_NODE）。
-const usageRootNode = "ROOT"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // UsageRecorder 用量归属与聚合（内存态；任务级持久化由 TaskStore 留后续版本）。
 // 约束：接口返回统一 usage 结构（§3.4）；仅做归属与聚合，保证字段形状可用。
 type UsageRecorder struct {
@@ -37,6 +32,11 @@ type UsageRecorder struct {
 	afterCumulative map[string]Usage
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// usageRootNode 根节点归属 ID（Python _ROOT_NODE）。
+const usageRootNode = "ROOT"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewUsageRecorder 构造记账器。
 func NewUsageRecorder() *UsageRecorder {
 	return &UsageRecorder{
@@ -255,7 +255,6 @@ func (r *UsageRecorder) RecordCumulativeSink(taskID string, usage map[string]any
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // usageFromValue Provider 数据/dict 宽松转换（对齐 Python _usage_from_value；
 // Go 侧统一 dict 形态，pydantic/dataclass 分支不适用）。
 func usageFromValue(value map[string]any) *Usage {

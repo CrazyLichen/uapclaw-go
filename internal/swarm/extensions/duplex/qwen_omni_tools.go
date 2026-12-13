@@ -9,38 +9,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// QwenOmniDelegateToolName 委派工具名。
-// 对齐 qwen_omni_tools.py:12 QWEN_OMNI_DELEGATE_TOOL_NAME。
-const QwenOmniDelegateToolName = "jiuwen_delegate"
-
-// QwenOmniResearchToolName 旧版搜索工具名（兼容解析）。
-// 对齐 qwen_omni_tools.py:13 QWEN_OMNI_RESEARCH_TOOL_NAME。
-const QwenOmniResearchToolName = "jiuwen_research"
-
-// maxCallIDChars call_id 最大长度。
-// 对齐 qwen_omni_tools.py:14 _MAX_CALL_ID_CHARS。
-const maxCallIDChars = 200
-
-// taskToolNames 任务管理工具名集合。
-// 对齐 qwen_omni_tools.py:15-20 _TASK_TOOLS。
-var taskToolNames = map[string]bool{
-	"jiuwen_task_query":   true,
-	"jiuwen_task_cancel":  true,
-	"jiuwen_task_modify":  true,
-	"jiuwen_task_reorder": true,
-	"jiuwen_task_answer":  true,
-}
-
-// delegateArgumentNames 委派任务字段候选名。
-// 对齐 qwen_omni_tools.py:21-25 _DELEGATE_ARGUMENT_NAMES。
-var delegateArgumentNames = []string{"task", "query", "instruction", "request"}
-
-// maxTaskChars 任务文本最大长度。
-// 对齐 qwen_omni_tools.py:26 _MAX_TASK_CHARS。
-const maxTaskChars = 16_000
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // QwenOmniToolCall 验货后的工具调用。
 // 对齐 qwen_omni_tools.py:28-40 QwenOmniToolCall。
 type QwenOmniToolCall struct {
@@ -58,8 +26,39 @@ type QwenOmniToolCall struct {
 // 对齐 qwen_omni_tools.py:36-38 query property。
 func (c QwenOmniToolCall) Query() string { return c.Task }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// QwenOmniDelegateToolName 委派工具名。
+// 对齐 qwen_omni_tools.py:12 QWEN_OMNI_DELEGATE_TOOL_NAME。
+const QwenOmniDelegateToolName = "jiuwen_delegate"
 
+// QwenOmniResearchToolName 旧版搜索工具名（兼容解析）。
+// 对齐 qwen_omni_tools.py:13 QWEN_OMNI_RESEARCH_TOOL_NAME。
+const QwenOmniResearchToolName = "jiuwen_research"
+
+// maxCallIDChars call_id 最大长度。
+// 对齐 qwen_omni_tools.py:14 _MAX_CALL_ID_CHARS。
+const maxCallIDChars = 200
+
+// maxTaskChars 任务文本最大长度。
+// 对齐 qwen_omni_tools.py:26 _MAX_TASK_CHARS。
+const maxTaskChars = 16_000
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// taskToolNames 任务管理工具名集合。
+// 对齐 qwen_omni_tools.py:15-20 _TASK_TOOLS。
+var taskToolNames = map[string]bool{
+	"jiuwen_task_query":   true,
+	"jiuwen_task_cancel":  true,
+	"jiuwen_task_modify":  true,
+	"jiuwen_task_reorder": true,
+	"jiuwen_task_answer":  true,
+}
+
+// delegateArgumentNames 委派任务字段候选名。
+// 对齐 qwen_omni_tools.py:21-25 _DELEGATE_ARGUMENT_NAMES。
+var delegateArgumentNames = []string{"task", "query", "instruction", "request"}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // QwenOmniTools 返回每次会话新的 Qwen 兼容工具定义。
 // 对齐 qwen_omni_tools.py:43-121 qwen_omni_tools（工具描述文案一比一，禁改写）。
 func QwenOmniTools() []map[string]any {
@@ -362,7 +361,6 @@ func ParseQwenOmniToolCall(value any) (QwenOmniToolCall, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // taskManagementSchema 按名取任务工具参数 schema。
 // Python 侧无对应实现：Python 直接查 tool definitions，Go 需按名索引。
 func taskManagementSchema(name string) map[string]any {

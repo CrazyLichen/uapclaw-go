@@ -149,11 +149,19 @@ type ResultOptions struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // TurnStatus 一轮的终态。
 // Python: results.py:20-25 TurnStatus（3 项）
 type TurnStatus string
 
+// MessageRole 终态结果中保留消息的可移植角色。
+// Python: results.py:28-34 MessageRole（4 项）
+type MessageRole string
+
+// TurnTerminationKind 未正常完成的终止原因。
+// Python: results.py:37-44 TurnTerminationKind（5 项）
+type TurnTerminationKind string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// TurnStatusCompleted 正常完成
 	TurnStatusCompleted TurnStatus = "completed"
@@ -162,10 +170,6 @@ const (
 	// TurnStatusFailed 失败
 	TurnStatusFailed TurnStatus = "failed"
 )
-
-// MessageRole 终态结果中保留消息的可移植角色。
-// Python: results.py:28-34 MessageRole（4 项）
-type MessageRole string
 
 const (
 	// MessageRoleUser 用户
@@ -177,10 +181,6 @@ const (
 	// MessageRoleTool 工具
 	MessageRoleTool MessageRole = "tool"
 )
-
-// TurnTerminationKind 未正常完成的终止原因。
-// Python: results.py:37-44 TurnTerminationKind（5 项）
-type TurnTerminationKind string
 
 const (
 	// TurnTerminationKindUserAbort 用户中止
@@ -196,7 +196,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewContentBlock 创建内容块。
 // Python: results.py:56-60
 func NewContentBlock(blockID, kind string, content JsonValue, data JsonObject) (ContentBlock, error) {
@@ -372,7 +371,6 @@ func NewTurnResult(status TurnStatus, opts ResultOptions) (TurnResult, error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isAlpha 判断字符串是否全为 ASCII 字母。
 // Python: results.py:103 currency.isalpha()
 func isAlpha(s string) bool {

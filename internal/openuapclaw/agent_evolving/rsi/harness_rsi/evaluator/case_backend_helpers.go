@@ -41,6 +41,44 @@ type singleHarnessRailsParams struct {
 	workspace           string
 }
 
+// singleHarnessMetadataParams _single_harness_metadata 入参包。
+type singleHarnessMetadataParams struct {
+	roleName                 string
+	workspaceBefore          map[string]map[string]any
+	workspaceAfter           map[string]map[string]any
+	teamSkillRefPath         string
+	controlledSkillTreatment map[string]any
+	skillTriggers            []map[string]any
+	commandRecorder          []map[string]any
+	swebenchModelPatchPath   string
+	solverMaxIterations      int
+	runtimeConfig            map[string]any
+	executionTermination     map[string]any
+	runtimeLogs              []string
+	executionEvidence        map[string]any
+	evidenceError            string
+}
+
+// attachTrajectoryRailParams _attach_single_harness_trajectory_rail 入参包。
+type attachTrajectoryRailParams struct {
+	outputDir string
+	roleName  string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// artifactFileExtensions 产物扩展名集合（Python 正则里的 (?:html|css|...)）。
+var artifactFileExtensions = map[string]struct{}{
+	".html": {}, ".css": {}, ".js": {}, ".md": {}, ".json": {},
+	".yaml": {}, ".yml": {}, ".py": {}, ".txt": {},
+}
+
+// prunedWalkDirs 快照剪除目录（Python: _snapshot_workspace pruned_dirs）。
+var prunedWalkDirs = map[string]struct{}{
+	".git": {}, ".mypy_cache": {}, ".pytest_cache": {}, ".ruff_cache": {},
+	".venv": {}, "__pycache__": {}, "node_modules": {}, "venv": {},
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // singleHarnessRails 组装单 harness 轨道清单。
 // Python: case_backend.py:435-474 _single_harness_rails——装配顺序逐条对齐。
 func singleHarnessRails(params singleHarnessRailsParams) ([]agentinterfaces.AgentRail, error) {
@@ -237,12 +275,6 @@ func artifactFilesFromValue(value any) []string {
 	}
 }
 
-// artifactFileExtensions 产物扩展名集合（Python 正则里的 (?:html|css|...)）。
-var artifactFileExtensions = map[string]struct{}{
-	".html": {}, ".css": {}, ".js": {}, ".md": {}, ".json": {},
-	".yaml": {}, ".yml": {}, ".py": {}, ".txt": {},
-}
-
 // isArtifactNameChar 名称字符判定（Python [\w.-]）。
 func isArtifactNameChar(c byte) bool {
 	return c == '_' || c == '.' || c == '-' ||
@@ -285,8 +317,6 @@ func artifactFilesFromText(text string) []string {
 	return files
 }
 
-// ──────────────────────────── 输入归一 ────────────────────────────
-
 // normalizeCaseInputForBackend 暴露容器工作区而不改存储的任务输入。
 // Python: case_backend.py:555-566 _normalize_case_input_for_backend——文案逐字。
 func normalizeCaseInputForBackend(caseMapping map[string]any, value any) any {
@@ -319,8 +349,6 @@ func resolveSingleHarnessRef(harnessRefs map[string]string) (string, string, err
 	}
 	return "", "", nil
 }
-
-// ──────────────────────────── 工作区机械 ────────────────────────────
 
 // prepareSingleHarnessWorkspace 准备独立 harness 工作区。
 // Python: case_backend.py:576-592 _prepare_single_harness_workspace。
@@ -412,8 +440,6 @@ func configureGitLFLineEndings(workspaceDir string) {
 	}
 }
 
-// ──────────────────────────── 系统提示词 ────────────────────────────
-
 // singleHarnessSystemPrompt 独立评估 agent 系统提示词。
 // Python: case_backend.py:670-680 _single_harness_system_prompt（文案逐字）。
 func singleHarnessSystemPrompt(roleName, workspacePath string) string {
@@ -429,26 +455,6 @@ func singleHarnessSystemPrompt(roleName, workspacePath string) string {
 			workspacePath)
 	}
 	return base
-}
-
-// ──────────────────────────── metadata ────────────────────────────
-
-// singleHarnessMetadataParams _single_harness_metadata 入参包。
-type singleHarnessMetadataParams struct {
-	roleName                 string
-	workspaceBefore          map[string]map[string]any
-	workspaceAfter           map[string]map[string]any
-	teamSkillRefPath         string
-	controlledSkillTreatment map[string]any
-	skillTriggers            []map[string]any
-	commandRecorder          []map[string]any
-	swebenchModelPatchPath   string
-	solverMaxIterations      int
-	runtimeConfig            map[string]any
-	executionTermination     map[string]any
-	runtimeLogs              []string
-	executionEvidence        map[string]any
-	evidenceError            string
 }
 
 // singleHarnessMetadata 组装执行 metadata。
@@ -527,14 +533,6 @@ func collectSkillTriggers(rails []*RSISkillUseRail) []map[string]any {
 		records = append(records, rail.TaskTriggerRecords()...)
 	}
 	return records
-}
-
-// ──────────────────────────── 快照与变更 ────────────────────────────
-
-// prunedWalkDirs 快照剪除目录（Python: _snapshot_workspace pruned_dirs）。
-var prunedWalkDirs = map[string]struct{}{
-	".git": {}, ".mypy_cache": {}, ".pytest_cache": {}, ".ruff_cache": {},
-	".venv": {}, "__pycache__": {}, "node_modules": {}, "venv": {},
 }
 
 // snapshotWorkspace 有界工作区文件快照。
@@ -665,14 +663,6 @@ func isRuntimeWorkspaceMetadata(path string) bool {
 	return false
 }
 
-// ──────────────────────────── 轨道挂载与装配 ────────────────────────────
-
-// attachTrajectoryRailParams _attach_single_harness_trajectory_rail 入参包。
-type attachTrajectoryRailParams struct {
-	outputDir string
-	roleName  string
-}
-
 // attachSingleHarnessTrajectoryRail 持久化原生工具调用供候选能力门读取。
 // Python: case_backend.py:395-419 _attach_single_harness_trajectory_rail——
 // 偏差登记：Go 观测为 demand 单例（无 additional_span_processors 注入、无
@@ -722,8 +712,6 @@ func runAgentForCase(ctx context.Context, agent *harness.DeepAgent, query any, s
 	}
 	return result, nil
 }
-
-// ──────────────────────────── 杂项助手 ────────────────────────────
 
 // absPath 展开并取绝对路径（Python Path(...).expanduser().resolve()）。
 func absPath(path string) string {

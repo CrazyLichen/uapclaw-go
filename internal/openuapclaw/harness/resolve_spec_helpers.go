@@ -13,6 +13,16 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// resolvedSpecTools 工具声明的解析产物：实例进 ToolInstances（注册
+// resource_mgr），透传卡片进 ToolCards（AbilityManager schema 注册）。
+type resolvedSpecTools struct {
+	// instances 工具实例列表
+	instances []tool.Tool
+	// cards provider 产出的工具卡片（非实例形态）
+	cards []*tool.ToolCard
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// parentModelExtrasKey 父 agent 解析出的模型在 extras 里的键。
 	//
@@ -21,8 +31,7 @@ const (
 	parentModelExtrasKey = "_parent_model"
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildModelFromSpec 从 hschema.TeamModelConfig 构造模型实例。
 //
 // 构造逻辑已收敛到 schema 的 TeamModelConfig.Build
@@ -124,17 +133,6 @@ func flattenBuiltRails(built any) []agentinterfaces.AgentRail {
 			Msg("resolve parts: rail provider returned unexpected type, skipping")
 		return nil
 	}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// resolvedSpecTools 工具声明的解析产物：实例进 ToolInstances（注册
-// resource_mgr），透传卡片进 ToolCards（AbilityManager schema 注册）。
-type resolvedSpecTools struct {
-	// instances 工具实例列表
-	instances []tool.Tool
-	// cards provider 产出的工具卡片（非实例形态）
-	cards []*tool.ToolCard
 }
 
 // resolveBuiltinToolsFromSpecs 逐项解析 BuiltinToolSpec 声明。

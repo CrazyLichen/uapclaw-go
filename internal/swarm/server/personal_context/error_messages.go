@@ -47,10 +47,10 @@ func (e *HostError) Unwrap() error {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent 本包日志组件（Python _LOGGER = logging.getLogger(__name__)，error_messages.py:11）
 const logComponent = logger.ComponentAgentServer
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // messages 错误文案表（error_messages.py:12-101 _MESSAGES：reason 键 → (中文, 英文)）
 var messages = map[string][2]string{
 	"config_invalid": {
@@ -169,8 +169,20 @@ var statusReasons = map[string]string{
 // wireCodePattern BaseError.__str__ 使用的固定数字前缀（error_messages.py:147）
 var wireCodePattern = regexp.MustCompile(`^\[(\d+)\] `)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// credentialPattern1 authorization/cookie 头脱敏（error_messages.py:185-189：
+// 头部值可含空格（Basic auth）与分号（cookies），丢弃该诊断行剩余部分而非泄露第二个值）
+var credentialPattern1 = regexp.MustCompile(`(?i)["']?(?:authorization|cookie)["']?\s*[:=][^\r\n]*`)
 
+// bearerPattern Bearer 令牌脱敏（error_messages.py:190）
+var bearerPattern = regexp.MustCompile(`(?i)bearer\s+[^\s,;]+`)
+
+// credentialPattern2 通用凭据键值脱敏（error_messages.py:191-197，verbose 模式展开）
+var credentialPattern2 = regexp.MustCompile(`(?i)["']?(?:api[_\ -]?key|(?:access[_\ -]?|refresh[_\ -]?)?token|pat|secret|password|authorization|cookie|credentials?)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)`)
+
+// urlPattern URL 脱敏（error_messages.py:198）
+var urlPattern = regexp.MustCompile(`https?://[^\s]+`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // LocalizeError 只解析显式 reason 标识与稳定的 Core status/code 值
 // （Python error_messages.py:136-152 localize_error）。
 // value 支持：map[string]any（含 code/status 键）、*HostError、字符串（含 "[154000] " 线格式前缀）、
@@ -284,20 +296,6 @@ func LogError(err error) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// credentialPattern1 authorization/cookie 头脱敏（error_messages.py:185-189：
-// 头部值可含空格（Basic auth）与分号（cookies），丢弃该诊断行剩余部分而非泄露第二个值）
-var credentialPattern1 = regexp.MustCompile(`(?i)["']?(?:authorization|cookie)["']?\s*[:=][^\r\n]*`)
-
-// bearerPattern Bearer 令牌脱敏（error_messages.py:190）
-var bearerPattern = regexp.MustCompile(`(?i)bearer\s+[^\s,;]+`)
-
-// credentialPattern2 通用凭据键值脱敏（error_messages.py:191-197，verbose 模式展开）
-var credentialPattern2 = regexp.MustCompile(`(?i)["']?(?:api[_\ -]?key|(?:access[_\ -]?|refresh[_\ -]?)?token|pat|secret|password|authorization|cookie|credentials?)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;]+)`)
-
-// urlPattern URL 脱敏（error_messages.py:198）
-var urlPattern = regexp.MustCompile(`https?://[^\s]+`)
-
 // asString 宽松字符串化：None/缺失返回空串（对应 Python getattr 链的 None 语义）
 func asString(value any) string {
 	if s, ok := value.(string); ok {

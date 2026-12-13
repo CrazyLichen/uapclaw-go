@@ -39,7 +39,6 @@ type SlashCommandEntry struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // GatewaySlashCommand 网关斜杠命令枚举
 type GatewaySlashCommand int
 
@@ -51,8 +50,6 @@ type SwitchSubcommand int
 
 // ParsedControlAction 解析后的控制动作枚举
 type ParsedControlAction int
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 const (
 	// SlashNewSession 新建会话
@@ -153,7 +150,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var gatewaySlashCommandStrings = map[GatewaySlashCommand]string{
 	SlashNewSession: "/new_session",
 	SlashMode:       "/mode",
@@ -321,7 +317,6 @@ var parsedControlActionStrings = map[ParsedControlAction]string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ParsedControlActionString 返回 ParsedControlAction 的 Python 枚举值字符串。
 // Python: ParsedControlAction.value（"new_session_ok" 等），用于日志字段对齐。
 func ParsedControlActionString(a ParsedControlAction) string {
@@ -569,8 +564,46 @@ func FormatSkillsListForNotice(payload map[string]any, maxItems int) string {
 	return strings.Join(lines, "\n")
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ListBuiltinCommands 返回快捷面板要展示的命令清单（静态元数据，无 IO）。
+// Python: list_builtin_commands (slash_command.py:574-592)。params.work_mode 用于按
+// available_modes 过滤；description 保留中文供旧客户端，description_i18n 供新客户端选语言。
+func ListBuiltinCommands(params map[string]any) map[string]any {
+	workMode := ""
+	if params != nil {
+		if v, ok := params["work_mode"].(string); ok {
+			workMode = v
+		}
+	}
+	out := make([]any, 0, len(builtinCommandsMeta))
+	for _, cmd := range builtinCommandsMeta {
+		if modes, has := cmd["available_modes"].([]any); has && len(modes) > 0 && workMode != "" {
+			allowed := false
+			for _, m := range modes {
+				if s, ok := m.(string); ok && s == workMode {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				continue
+			}
+		}
+		entry := make(map[string]any, len(cmd)+1)
+		for k, v := range cmd {
+			entry[k] = v
+		}
+		descriptions, _ := cmd["description_i18n"].(map[string]any)
+		if descriptions != nil {
+			if zh, ok := descriptions["zh"].(string); ok {
+				entry["description"] = zh
+			}
+		}
+		out = append(out, entry)
+	}
+	return map[string]any{"commands": out}
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // normalizeSpaces 把连续空白压成一个空格并去掉首尾空白，便于比较命令文本。
 func normalizeSpaces(s string) string {
 	return strings.Join(strings.Fields(s), " ")
@@ -715,43 +748,4 @@ func allSwitchSubcommands() []string {
 		result = append(result, v)
 	}
 	return result
-}
-
-// ListBuiltinCommands 返回快捷面板要展示的命令清单（静态元数据，无 IO）。
-// Python: list_builtin_commands (slash_command.py:574-592)。params.work_mode 用于按
-// available_modes 过滤；description 保留中文供旧客户端，description_i18n 供新客户端选语言。
-func ListBuiltinCommands(params map[string]any) map[string]any {
-	workMode := ""
-	if params != nil {
-		if v, ok := params["work_mode"].(string); ok {
-			workMode = v
-		}
-	}
-	out := make([]any, 0, len(builtinCommandsMeta))
-	for _, cmd := range builtinCommandsMeta {
-		if modes, has := cmd["available_modes"].([]any); has && len(modes) > 0 && workMode != "" {
-			allowed := false
-			for _, m := range modes {
-				if s, ok := m.(string); ok && s == workMode {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				continue
-			}
-		}
-		entry := make(map[string]any, len(cmd)+1)
-		for k, v := range cmd {
-			entry[k] = v
-		}
-		descriptions, _ := cmd["description_i18n"].(map[string]any)
-		if descriptions != nil {
-			if zh, ok := descriptions["zh"].(string); ok {
-				entry["description"] = zh
-			}
-		}
-		out = append(out, entry)
-	}
-	return map[string]any{"commands": out}
 }

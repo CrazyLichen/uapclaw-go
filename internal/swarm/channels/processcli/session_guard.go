@@ -25,17 +25,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// leaseLockDirName 锁文件目录名。
-	// Python: session_guard.py:34 ".process_cli_locks"
-	leaseLockDirName = ".process_cli_locks"
-	// bindingDirName 绑定文件目录名。
-	// Python: session_guard.py:16 _BINDING_DIR
-	bindingDirName = ".process_cli_bindings"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionGuardError 会话归属冲突的安全机器错误。
 // Python: session_guard.py:19-26 SessionGuardError
 type SessionGuardError struct {
@@ -71,6 +60,17 @@ func (e *SessionGuardError) CodeValue() string { return e.Code }
 // RetryableValue 是否可重试（exceptionInfo 的提取接口，Python error.retryable）。
 func (e *SessionGuardError) RetryableValue() bool { return e.Retryable }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// leaseLockDirName 锁文件目录名。
+	// Python: session_guard.py:34 ".process_cli_locks"
+	leaseLockDirName = ".process_cli_locks"
+	// bindingDirName 绑定文件目录名。
+	// Python: session_guard.py:16 _BINDING_DIR
+	bindingDirName = ".process_cli_bindings"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSessionLease 构造租约（构造不做 I/O，锁在 Acquire 才加，对齐 Python 构造语义）。
 // Python: session_guard.py:31-42
 func NewSessionLease(sessionID string) *SessionLease {
@@ -116,8 +116,6 @@ func (l *SessionLease) Release() {
 		l.acquired = false
 	}
 }
-
-// ──────────────────────────── 导出函数（BindAgent） ────────────────────────────
 
 // BindAgent 把会话钉到其声明的根 Agent（在会话租约之下调用）。
 // Python: session_guard.py:61-116 bind_agent
@@ -217,7 +215,6 @@ func BindAgent(sessionID string, definition map[string]any, resumed bool) error 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // metadataMessageCount 读 metadata 的 message_count（JSON 数值解出 float64）。
 // Python: :102 int(metadata.get("message_count") or 0)
 func metadataMessageCount(metadata map[string]any) int {

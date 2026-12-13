@@ -54,10 +54,17 @@ type reviewerExecutionOptions struct {
 	RuntimeCtx *agentinterfaces.AgentCallbackContext
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// manualHandoffResult 人工转交的三元组。
+type manualHandoffResult struct {
+	// Reason 原因码
+	Reason string
+	// Source 决策来源
+	Source string
+	// Summary 展示摘要
+	Summary string
+}
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultPolicySource 未指定策略来源时的默认值
 	//
@@ -372,16 +379,7 @@ func (r *AutoPermissionRail) maybeRunReviewer(
 	return result, ctx
 }
 
-// manualHandoffResult 人工转交的三元组。
-type manualHandoffResult struct {
-	// Reason 原因码
-	Reason string
-	// Source 决策来源
-	Source string
-	// Summary 展示摘要
-	Summary string
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // resolveManualHandoff 判定是否需要跳过审查器直接转人工。
 //
 // Python: _maybe_run_reviewer 里的 manual_handoff 三选一

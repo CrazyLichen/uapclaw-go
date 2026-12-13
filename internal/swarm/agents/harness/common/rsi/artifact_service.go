@@ -15,14 +15,20 @@ import (
 	"time"
 )
 
-// snapshotSubdir 快照子目录。
-const snapshotSubdir = "snapshots"
-
 // ArtifactService 产物快照服务（与 TaskStore 同根）。
 type ArtifactService struct {
 	tasksRoot string
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// timeTime 时间别名。
+type timeTime = time.Time
+
+// ──────────────────────────── 常量 ────────────────────────────
+// snapshotSubdir 快照子目录。
+const snapshotSubdir = "snapshots"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewArtifactService 构造。
 func NewArtifactService(tasksRoot string) *ArtifactService {
 	return &ArtifactService{tasksRoot: tasksRoot}
@@ -136,6 +142,7 @@ func (s *ArtifactService) latestSnapshot(taskID string, includeRoot bool) string
 	return candidates[len(candidates)-1]
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // writeSnapshotZip 打包快照（多产物 arcname 前缀角色；目录递归；防符号链接逃逸）。
 func writeSnapshotZip(zipPath string, usable [][2]string) error {
 	f, err := os.Create(zipPath)
@@ -205,9 +212,6 @@ func addFileToZip(zw *zip.Writer, source, name string) error {
 
 // fileMtime 修改时间助手。
 func fileMtime(path string) timeTime { return statMtime(path) }
-
-// timeTime 时间别名。
-type timeTime = time.Time
 
 // statMtime 文件修改时间。
 func statMtime(path string) time.Time {

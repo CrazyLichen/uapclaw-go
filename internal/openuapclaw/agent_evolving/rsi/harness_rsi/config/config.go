@@ -11,14 +11,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// DefaultModelCallMaxRetries 转发顶层包常量（对齐 Python 从 model_call 导入）
-const DefaultModelCallMaxRetries = harness_rsi.DefaultModelCallMaxRetries
-
-// defaultSolverIterations solver 迭代上限默认值（对齐 _solver_iteration_limit 的 300）
-const defaultSolverIterations = 300
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DataLoaderConfig 既有评估数据集的载入与分批（对齐 DataLoaderConfig）
 type DataLoaderConfig struct {
 	// FilePattern 数据集文件通配模式
@@ -221,8 +213,14 @@ type AutoCoordinatingHarnessConfig struct {
 	Promotion PromotionConfig `json:"promotion" yaml:"promotion"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// DefaultModelCallMaxRetries 转发顶层包常量（对齐 Python 从 model_call 导入）
+const DefaultModelCallMaxRetries = harness_rsi.DefaultModelCallMaxRetries
 
+// defaultSolverIterations solver 迭代上限默认值（对齐 _solver_iteration_limit 的 300）
+const defaultSolverIterations = 300
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewEvaluatorConfig 构造并校验评估器配置（对齐 EvaluatorConfig.__post_init__）
 func NewEvaluatorConfig(cfg EvaluatorConfig) (EvaluatorConfig, error) {
 	if cfg.ScoreMode != "binary" && cfg.ScoreMode != "continuous" {
@@ -611,7 +609,6 @@ func DataLoaderConfigFromDict(data map[string]any) DataLoaderConfig {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // mappingValue 取映射字段，非映射返回空映射（对齐 _mapping）
 func mappingValue(data map[string]any, key string) map[string]any {
 	if raw, exists := data[key]; exists {
@@ -848,5 +845,6 @@ func parsePositiveInt(s string) (int, bool) {
 }
 
 // jsonMarshal / jsonUnmarshal JSON 编解码包装（集中 import）
-func jsonMarshal(value any) ([]byte, error)   { return json.Marshal(value) }
+func jsonMarshal(value any) ([]byte, error) { return json.Marshal(value) }
+
 func jsonUnmarshal(raw []byte, out any) error { return json.Unmarshal(raw, out) }

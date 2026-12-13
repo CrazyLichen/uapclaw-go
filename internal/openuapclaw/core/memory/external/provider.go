@@ -15,9 +15,6 @@ type ToolSchema struct {
 	Parameters map[string]any `json:"parameters"`
 }
 
-// ProviderOption Provider 可选参数的 functional option。
-type ProviderOption func(*ProviderOptions)
-
 // ProviderOptions Provider 可选参数集合。
 // 对齐 Python initialize(**kwargs)/prefetch(query, **kwargs)/
 // sync_turn(user_msg, assistant_msg, **kwargs) 中的 kwargs。
@@ -100,8 +97,11 @@ type MemoryProvider interface {
 // 对齐 Python: MemoryProvider 中的非 @abstractmethod 方法。
 type BaseMemoryProvider struct{}
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ProviderOption Provider 可选参数的 functional option。
+type ProviderOption func(*ProviderOptions)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WithUserID 设置用户标识。
 func WithUserID(id string) ProviderOption {
 	return func(opts *ProviderOptions) { opts.UserID = id }
@@ -152,7 +152,6 @@ func (BaseMemoryProvider) OnSessionEnd(_ context.Context, _ []map[string]any) er
 func (BaseMemoryProvider) IsInitialized() bool { return false }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // applyOptions 应用 functional options 并返回 ProviderOptions。
 func applyOptions(opts ...ProviderOption) ProviderOptions {
 	var po ProviderOptions

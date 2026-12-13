@@ -15,27 +15,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// ScopeStatus 审查 scope 状态枚举。
-// Python: ScopeStatus = Literal[...] (runtime.py:28-35)
-type ScopeStatus string
-
-const (
-	// ScopeStatusReviewRequired 待审查。
-	ScopeStatusReviewRequired ScopeStatus = "review_required"
-	// ScopeStatusReviewCompleted 审查完成。
-	ScopeStatusReviewCompleted ScopeStatus = "review_completed"
-	// ScopeStatusSubmitted 已提交。
-	ScopeStatusSubmitted ScopeStatus = "submitted"
-	// ScopeStatusNoEvolution 无演进。
-	ScopeStatusNoEvolution ScopeStatus = "no_evolution"
-	// ScopeStatusCancelled 已取消。
-	ScopeStatusCancelled ScopeStatus = "cancelled"
-	// ScopeStatusFailed 已失败。
-	ScopeStatusFailed ScopeStatus = "failed"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EvolutionReviewLaunch 审查启动返回体。
 // Python: EvolutionReviewLaunch (runtime.py:30-34)
 type EvolutionReviewLaunch struct {
@@ -127,8 +106,28 @@ type EvolutionReviewRuntime struct {
 	submittedScopeRetention time.Duration
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ScopeStatus 审查 scope 状态枚举。
+// Python: ScopeStatus = Literal[...] (runtime.py:28-35)
+type ScopeStatus string
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// ScopeStatusReviewRequired 待审查。
+	ScopeStatusReviewRequired ScopeStatus = "review_required"
+	// ScopeStatusReviewCompleted 审查完成。
+	ScopeStatusReviewCompleted ScopeStatus = "review_completed"
+	// ScopeStatusSubmitted 已提交。
+	ScopeStatusSubmitted ScopeStatus = "submitted"
+	// ScopeStatusNoEvolution 无演进。
+	ScopeStatusNoEvolution ScopeStatus = "no_evolution"
+	// ScopeStatusCancelled 已取消。
+	ScopeStatusCancelled ScopeStatus = "cancelled"
+	// ScopeStatusFailed 已失败。
+	ScopeStatusFailed ScopeStatus = "failed"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewEvolutionReviewRuntime 创建审查运行时。
 // Python: EvolutionReviewRuntime.__init__ (runtime.py:78-85)
 func NewEvolutionReviewRuntime(submittedScopeRetentionSecs float64) *EvolutionReviewRuntime {
@@ -428,7 +427,6 @@ func (rt *EvolutionReviewRuntime) ConsumePreparedSubmission(prepared EvolutionPr
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // sessionMatchesScope 校验会话与 scope 匹配（reviewer 子会话后缀规则）。
 // Python: EvolutionReviewRuntime._session_matches_scope (runtime.py:136-144)
 func sessionMatchesScope(scopeSessionID string, sessionID string) bool {

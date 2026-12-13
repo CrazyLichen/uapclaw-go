@@ -18,32 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// MainEvolutionToolNames 主 agent 演进工具名清单。
-// Python: MAIN_EVOLUTION_TOOL_NAMES (tools/skill.py:19-26)；
-// EVOLUTION_TOOL_NAMES 为兼容别名（L29），Go 以同名导出常量提供。
-var (
-	// MainEvolutionToolNames 六工具注册名（顺序对齐 Python 元组）。
-	MainEvolutionToolNames = []string{
-		"prepare_skill_evolution",
-		"evolve_review_task",
-		"list_skill_experiences",
-		"read_skill_experiences",
-		"evolve_skill_experiences",
-		"simplify_skill_experiences",
-	}
-	// EvolutionToolNames 兼容别名。
-	// Python: EVOLUTION_TOOL_NAMES = MAIN_EVOLUTION_TOOL_NAMES (skill.py:29)。
-	EvolutionToolNames = MainEvolutionToolNames
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// PrepareScopeFunc 准备审查 scope 的协作回调（rail 侧 _prepare_evolution_review_scope）。
-// Python: prepare_scope Callable (skill.py:36 注入，调用点 L185-191)。
-// 偏差 D-15.24b-1：memberID/teamID 定位暂不可从 SessionFacade 获取（接口无
-// GetAgentID/GetTeamID），恒传空串；⤴️15.24c 团队装配批补。
-type PrepareScopeFunc func(source string, subject map[string]any, sessionID, memberID, teamID, userIntent string) (review.EvolutionReviewLaunch, error)
-
 // evolutionTool 主 agent 经验工具公共基座。
 // Python: _EvolutionTool (tools/skill.py:99-157)。
 type evolutionTool struct {
@@ -113,8 +87,33 @@ type simplifySkillExperiencesTool struct {
 	evolutionTool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// PrepareScopeFunc 准备审查 scope 的协作回调（rail 侧 _prepare_evolution_review_scope）。
+// Python: prepare_scope Callable (skill.py:36 注入，调用点 L185-191)。
+// 偏差 D-15.24b-1：memberID/teamID 定位暂不可从 SessionFacade 获取（接口无
+// GetAgentID/GetTeamID），恒传空串；⤴️15.24c 团队装配批补。
+type PrepareScopeFunc func(source string, subject map[string]any, sessionID, memberID, teamID, userIntent string) (review.EvolutionReviewLaunch, error)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// MainEvolutionToolNames 主 agent 演进工具名清单。
+// Python: MAIN_EVOLUTION_TOOL_NAMES (tools/skill.py:19-26)；
+// EVOLUTION_TOOL_NAMES 为兼容别名（L29），Go 以同名导出常量提供。
+var (
+	// MainEvolutionToolNames 六工具注册名（顺序对齐 Python 元组）。
+	MainEvolutionToolNames = []string{
+		"prepare_skill_evolution",
+		"evolve_review_task",
+		"list_skill_experiences",
+		"read_skill_experiences",
+		"evolve_skill_experiences",
+		"simplify_skill_experiences",
+	}
+	// EvolutionToolNames 兼容别名。
+	// Python: EVOLUTION_TOOL_NAMES = MAIN_EVOLUTION_TOOL_NAMES (skill.py:29)。
+	EvolutionToolNames = MainEvolutionToolNames
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CreateMainEvolutionTools 创建主 agent 六工具（显式注入服务）。
 // Python: create_main_evolution_tools (tools/skill.py:32-78)。
 // prepareScope 必注入；queryService/submissionService 必注入（Python L43-44）；
@@ -516,6 +515,7 @@ func (t *evolutionTool) normalizeSubjectKind(subject map[string]any) (evoschema.
 	return evoschema.NormalizeSubject(subject, nil)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // sessionIDFromOpts 提取会话 id。
 // Python: _session_id (skill.py:133-140)——conversation_id || session_id ||
 // session.get_session_id()。

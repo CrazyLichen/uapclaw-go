@@ -15,11 +15,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// railLogComponent 视频任务 rail 日志组件。
-const railLogComponent = logger.ComponentAgentServer
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // VoiceAgentTaskRail 语音委派任务的根 Agent 回调 rail。
 // 对齐 rail.py:8-17 VoiceAgentTaskRail(AgentRail)：
 // priority 81——刻意排在 StreamEventRail（80）之前，让检查点先于流事件看到请求。
@@ -31,6 +26,16 @@ type VoiceAgentTaskRail struct {
 	mu           sync.Mutex
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// railLogComponent 视频任务 rail 日志组件。
+const railLogComponent = logger.ComponentAgentServer
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// currentVoiceRail 当前会话已装 rail 的登记点（装配层注册；Python 由 adapter
+// task_execution_binding 元组承担，Go 显式化，偏差 O-15）。
+var currentVoiceRail *VoiceAgentTaskRail
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewVoiceAgentTaskRail 创建 rail。
 func NewVoiceAgentTaskRail(owner any) *VoiceAgentTaskRail {
 	return &VoiceAgentTaskRail{owner: owner, managedTasks: map[string]*TaskExecutionBinding{}}
@@ -134,21 +139,6 @@ func (r *VoiceAgentTaskRail) dispatchFromCBC(_ context.Context, stage string, cb
 		}, observed)
 }
 
-// messageContentOf 提取消息内容（llm_schema.BaseMessage 的 Content 字段鸭子访问）。
-func messageContentOf(msg llmschema.BaseMessage) any {
-	if msg == nil {
-		return ""
-	}
-	return msg.GetContent()
-}
-
-// LockGuard 暴露锁（execution.go 的 BindTaskExecution 需要并发安全访问）。
-func (r *VoiceAgentTaskRail) LockGuard() *sync.Mutex { return &r.mu }
-
-// currentVoiceRail 当前会话已装 rail 的登记点（装配层注册；Python 由 adapter
-// task_execution_binding 元组承担，Go 显式化，偏差 O-15）。
-var currentVoiceRail *VoiceAgentTaskRail
-
 // RegisterVoiceRail 装配层登记当前 rail（InstallVoiceTaskRail 调用）。
 func RegisterVoiceRail(rail *VoiceAgentTaskRail) { currentVoiceRail = rail }
 
@@ -176,8 +166,6 @@ func InstallTaskRail(owner any, registerRail func(rail *VoiceAgentTaskRail) erro
 	RegisterVoiceRail(rail)
 	return rail, nil
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // TaskCheckpointDispatch rail 回调分派核心。
 // 对齐 rail.py:33-64 task_checkpoint：
@@ -231,3 +219,15 @@ func TaskCheckpointDispatch(rail *VoiceAgentTaskRail, stage string,
 	}
 	return nil
 }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// messageContentOf 提取消息内容（llm_schema.BaseMessage 的 Content 字段鸭子访问）。
+func messageContentOf(msg llmschema.BaseMessage) any {
+	if msg == nil {
+		return ""
+	}
+	return msg.GetContent()
+}
+
+// LockGuard 暴露锁（execution.go 的 BindTaskExecution 需要并发安全访问）。
+func (r *VoiceAgentTaskRail) LockGuard() *sync.Mutex { return &r.mu }

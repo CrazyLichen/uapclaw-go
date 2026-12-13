@@ -1,16 +1,3 @@
-// Package demand provider demand 引用计数协调（跨 runtime 共享 provider）。
-//
-// Python: extensions/observability/demand.py:130-200。OTel 每进程仅一个全局
-// TracerProvider，初始化后其余为 no-op——多 runtime（单 agent / Team）进程里
-// 谁先初始化谁赢，其余静默复用；因此任何 runtime 都不得在其他 runtime 仍
-// 依赖时拆 provider。本层持有共享记账：每个 runtime 用前 acquire、关时
-// release，最后一个 demand 消失才 shutdown。runtime 无关——runtime 专属的
-// initializer 由调用方提供，拥有 runtime 的层（harness/observability 与
-// agent_teams/observability）各自保有自己的生命周期。
-//
-// 独立包原因：父级 agent_teams/observability 不能 import 本包再到 trajectory
-// （obs→demand→trajectory→obs 环），镜像 Python extensions 层位（偏差登记
-// spec §4）。
 package demand
 
 import (
@@ -24,14 +11,16 @@ import (
 	obsdemand "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/demand"
 )
 
-// logComponent 日志组件。
-const logComponent = logger.ComponentTeam
-
 // ObservabilityInitializer 用共享 provider 初始化一个 runtime 的观测。
 // 收到 runtime 配置与协调者要挂载的 span processors。
 // Python: ObservabilityInitializer = Callable[[config, Sequence[SpanProcessor]], None]。
 type ObservabilityInitializer func(config *obs.ObservabilityConfig, processors []sdktrace.SpanProcessor) error
 
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 日志组件。
+const logComponent = logger.ComponentTeam
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// mu demand 记账锁。Python: _DEMAND_LOCK（RLock）。
 	mu sync.Mutex
@@ -44,6 +33,7 @@ var (
 	providerOwned bool
 )
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // AcquireObservabilityDemand 获取一个 runtime 对共享 provider 的 demand。
 // provider 不存在时调 initializer（传 trajectory processor 等）；已存在则复用。
 // Python: acquire_observability_demand（demand.py:130-168）——初始化错误向上
@@ -104,13 +94,14 @@ func IsInitialized() bool {
 	return isInitializedLocked()
 }
 
-// isInitializedLocked 无锁内部变体（持 mu 调用）。
-func isInitializedLocked() bool {
-	return obs.ProviderInitialized()
-}
-
 // GetConfig 当前生效的共享观测配置。
 // Python: get_config()。
 func GetConfig() *obs.ObservabilityConfig {
 	return obs.ActiveConfig()
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// isInitializedLocked 无锁内部变体（持 mu 调用）。
+func isInitializedLocked() bool {
+	return obs.ProviderInitialized()
 }

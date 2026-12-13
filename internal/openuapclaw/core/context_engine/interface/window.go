@@ -15,6 +15,18 @@ type WindowMutator interface {
 	MutateWindow(*ContextWindow) *ContextWindow
 }
 
+// WindowMutatorsRegistrar 可选能力：持久窗口投影链的读改载体。
+// Python: context._window_mutators（context.py:82）——持久列表在每次取窗口时
+// 与 call 级参数合并应用（context.py:737）。SessionModelContext 实现本接口；
+// 测试用 mock可不实现（此时调用方按能力断言跳过）。
+type WindowMutatorsRegistrar interface {
+	// WindowMutators 返回持久投影链快照（调用方可安全遍历，不持锁）。
+	WindowMutators() []WindowMutator
+	// SetWindowMutators 整表替换持久投影链（实现方需自持锁）。
+	SetWindowMutators([]WindowMutator)
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // WindowMutatorFunc 函数适配器（普通闭包投影用）。
 type WindowMutatorFunc func(*ContextWindow) *ContextWindow
 
@@ -22,12 +34,10 @@ type WindowMutatorFunc func(*ContextWindow) *ContextWindow
 func (f WindowMutatorFunc) MutateWindow(w *ContextWindow) *ContextWindow { return f(w) }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // WindowMutatorsExtraKey Option.Extra 中存放投影链的键
 const WindowMutatorsExtraKey = "window_mutators"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithWindowMutators 追加窗口投影链（按传入顺序执行）。
 func WithWindowMutators(mutators ...WindowMutator) Option {
 	return func(o *ProcessorOption) {
@@ -50,15 +60,4 @@ func WindowMutatorsFromOption(opts ...Option) []WindowMutator {
 	}
 	mutators, _ := po.Extra[WindowMutatorsExtraKey].([]WindowMutator)
 	return mutators
-}
-
-// WindowMutatorsRegistrar 可选能力：持久窗口投影链的读改载体。
-// Python: context._window_mutators（context.py:82）——持久列表在每次取窗口时
-// 与 call 级参数合并应用（context.py:737）。SessionModelContext 实现本接口；
-// 测试用 mock可不实现（此时调用方按能力断言跳过）。
-type WindowMutatorsRegistrar interface {
-	// WindowMutators 返回持久投影链快照（调用方可安全遍历，不持锁）。
-	WindowMutators() []WindowMutator
-	// SetWindowMutators 整表替换持久投影链（实现方需自持锁）。
-	SetWindowMutators([]WindowMutator)
 }

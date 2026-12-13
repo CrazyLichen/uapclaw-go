@@ -13,6 +13,14 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ForestNode 团队森林节点：{"span", "children"}。
+// Python: team.py build_team_forest 的 node 字典。
+type ForestNode struct {
+	Span     map[string]any
+	Children []*ForestNode
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // TeamCategories 团队轨迹词汇的 span 类别闭集。
 // Python: team.py TEAM_CATEGORIES。
 var TeamCategories = map[string]struct{}{
@@ -27,7 +35,6 @@ var ContextCategories = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SpanCategory 按稳定命名/语义属性归类规范 span。
 // Python: team.py span_category。
 func SpanCategory(span map[string]any) string {
@@ -96,29 +103,6 @@ func IsTeamSpan(span map[string]any) bool {
 	return exists
 }
 
-// normalizeCategories 归一化类别集合；"team" 是 processor 对
-// team/plan/event 语境 span 的速记，展开之。
-// Python: team.py _normalise_categories。
-func normalizeCategories(categories []string) map[string]struct{} {
-	if categories == nil {
-		result := make(map[string]struct{}, len(TeamCategories))
-		for category := range TeamCategories {
-			result[category] = struct{}{}
-		}
-		return result
-	}
-	values := map[string]struct{}{}
-	for _, category := range categories {
-		values[strings.ToLower(category)] = struct{}{}
-	}
-	if _, hasTeam := values["team"]; hasTeam {
-		values["team"] = struct{}{}
-		values["plan"] = struct{}{}
-		values["event"] = struct{}{}
-	}
-	return values
-}
-
 // SelectTeamSpans 以脱离字典选择团队词汇 span。
 // categories=nil 选择 LLM/tool 加全部协作语境 span；llm.reasoning 恒被
 // span_category 排除。团队/成员语境不刻意复制到每个 LLM/tool span 上：
@@ -169,34 +153,6 @@ func IterTeamSpans(value any, categories []string, teamID string, traceID string
 	return SelectTeamSpans(value, categories, teamID, traceID)
 }
 
-// ForestNode 团队森林节点：{"span", "children"}。
-// Python: team.py build_team_forest 的 node 字典。
-type ForestNode struct {
-	Span     map[string]any
-	Children []*ForestNode
-}
-
-// nodeKey 节点键：身份优先，匿名 span 用索引占位。
-// Python: team.py _node_key。
-func nodeKey(span map[string]any, index int) string {
-	identity := SpanIdentityOf(span)
-	if identity != nil {
-		return identity.TraceID + "/" + identity.SpanID
-	}
-	return fmt.Sprintf("__anonymous__/%d", index)
-}
-
-// parentIdentity 读 span 的父身份。
-// Python: team.py _parent_identity。
-func parentIdentity(span map[string]any) *SpanIdentity {
-	traceText := idText(span["traceId"])
-	parentText := idText(span["parentSpanId"])
-	if traceText == "" || parentText == "" {
-		return nil
-	}
-	return &SpanIdentity{TraceID: traceText, SpanID: parentText}
-}
-
 // BuildTeamForest 用原生父身份构建脱离的团队 span 森林。
 // 缺失父 span 的节点为根；不创建合成 Team/root span。
 // Python: team.py build_team_forest。
@@ -231,17 +187,6 @@ func BuildTeamForest(value any, categories []string, teamID string, traceID stri
 	return roots
 }
 
-// sortForestNodes 森林节点按稳定键排序（递归）。
-// Python: team.py build_team_forest 内部 sort_nodes。
-func sortForestNodes(items []*ForestNode) {
-	sort.SliceStable(items, func(i, j int) bool {
-		return compareSpanSortKey(SpanSortKeyOf(items[i].Span), SpanSortKeyOf(items[j].Span)) < 0
-	})
-	for _, item := range items {
-		sortForestNodes(item.Children)
-	}
-}
-
 // TeamForest build_team_forest 别名。
 // Python: team.py team_forest。
 func TeamForest(value any, categories []string, teamID string, traceID string) []*ForestNode {
@@ -267,64 +212,6 @@ func FlattenForest(forest []*ForestNode) []map[string]any {
 	sort.SliceStable(result, func(i, j int) bool {
 		return compareSpanSortKey(SpanSortKeyOf(result[i]), SpanSortKeyOf(result[j])) < 0
 	})
-	return result
-}
-
-// memberValue 读 span 的成员归属。
-// Python: team.py _member_value。
-func memberValue(span map[string]any) string {
-	attrs := SpanAttributes(span)
-	for _, key := range []string{obs.ATMemberName, obs.ATAgentID, obs.ATMemberName} {
-		value := attrs[key]
-		if value != nil && fmt.Sprint(value) != "" && fmt.Sprint(value) != "<nil>" {
-			return fmt.Sprint(value)
-		}
-	}
-	return ""
-}
-
-// indexSpans 按身份索引 span。
-// Python: team.py _index_spans。
-func indexSpans(spans []map[string]any) map[SpanIdentity]map[string]any {
-	byIdentity := map[SpanIdentity]map[string]any{}
-	for _, span := range spans {
-		identity := SpanIdentityOf(span)
-		if identity != nil {
-			byIdentity[*identity] = span
-		}
-	}
-	return byIdentity
-}
-
-// descendantKeys 从目标身份沿父子指针收集全部后代身份。
-// Python: team.py _descendant_keys。
-func descendantKeys(spans []map[string]any, targetKeys map[SpanIdentity]struct{}) map[SpanIdentity]struct{} {
-	byIdentity := indexSpans(spans)
-	children := map[SpanIdentity][]SpanIdentity{}
-	for identity, span := range byIdentity {
-		parent := parentIdentity(span)
-		if parent != nil {
-			children[*parent] = append(children[*parent], identity)
-		}
-	}
-	result := map[SpanIdentity]struct{}{}
-	for key := range targetKeys {
-		result[key] = struct{}{}
-	}
-	pending := make([]SpanIdentity, 0, len(targetKeys))
-	for key := range targetKeys {
-		pending = append(pending, key)
-	}
-	for len(pending) > 0 {
-		parent := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		for _, child := range children[parent] {
-			if _, exists := result[child]; !exists {
-				result[child] = struct{}{}
-				pending = append(pending, child)
-			}
-		}
-	}
 	return result
 }
 
@@ -379,20 +266,6 @@ func SelectMemberSpans(value any, memberID string, teamID string, categories []s
 // Python: team.py member_spans。
 func MemberSpans(value any, memberID string, teamID string, categories []string, includeDescendants, includeAncestors bool) []map[string]any {
 	return SelectMemberSpans(value, memberID, teamID, categories, includeDescendants, includeAncestors)
-}
-
-// taskValue 读 span 的任务归属。
-// Python: team.py _task_value。
-func taskValue(span map[string]any) string {
-	value := SpanAttributes(span)[obs.ATTaskID]
-	if value == nil {
-		return ""
-	}
-	text := fmt.Sprint(value)
-	if text == "<nil>" {
-		return ""
-	}
-	return text
 }
 
 // SelectTaskSpans 选择任务 span 及其原生后代。
@@ -494,4 +367,132 @@ func DescendantSpans(value any, parent map[string]any, categories []string, team
 		}
 	}
 	return result
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// normalizeCategories 归一化类别集合；"team" 是 processor 对
+// team/plan/event 语境 span 的速记，展开之。
+// Python: team.py _normalise_categories。
+func normalizeCategories(categories []string) map[string]struct{} {
+	if categories == nil {
+		result := make(map[string]struct{}, len(TeamCategories))
+		for category := range TeamCategories {
+			result[category] = struct{}{}
+		}
+		return result
+	}
+	values := map[string]struct{}{}
+	for _, category := range categories {
+		values[strings.ToLower(category)] = struct{}{}
+	}
+	if _, hasTeam := values["team"]; hasTeam {
+		values["team"] = struct{}{}
+		values["plan"] = struct{}{}
+		values["event"] = struct{}{}
+	}
+	return values
+}
+
+// nodeKey 节点键：身份优先，匿名 span 用索引占位。
+// Python: team.py _node_key。
+func nodeKey(span map[string]any, index int) string {
+	identity := SpanIdentityOf(span)
+	if identity != nil {
+		return identity.TraceID + "/" + identity.SpanID
+	}
+	return fmt.Sprintf("__anonymous__/%d", index)
+}
+
+// parentIdentity 读 span 的父身份。
+// Python: team.py _parent_identity。
+func parentIdentity(span map[string]any) *SpanIdentity {
+	traceText := idText(span["traceId"])
+	parentText := idText(span["parentSpanId"])
+	if traceText == "" || parentText == "" {
+		return nil
+	}
+	return &SpanIdentity{TraceID: traceText, SpanID: parentText}
+}
+
+// sortForestNodes 森林节点按稳定键排序（递归）。
+// Python: team.py build_team_forest 内部 sort_nodes。
+func sortForestNodes(items []*ForestNode) {
+	sort.SliceStable(items, func(i, j int) bool {
+		return compareSpanSortKey(SpanSortKeyOf(items[i].Span), SpanSortKeyOf(items[j].Span)) < 0
+	})
+	for _, item := range items {
+		sortForestNodes(item.Children)
+	}
+}
+
+// memberValue 读 span 的成员归属。
+// Python: team.py _member_value。
+func memberValue(span map[string]any) string {
+	attrs := SpanAttributes(span)
+	for _, key := range []string{obs.ATMemberName, obs.ATAgentID, obs.ATMemberName} {
+		value := attrs[key]
+		if value != nil && fmt.Sprint(value) != "" && fmt.Sprint(value) != "<nil>" {
+			return fmt.Sprint(value)
+		}
+	}
+	return ""
+}
+
+// indexSpans 按身份索引 span。
+// Python: team.py _index_spans。
+func indexSpans(spans []map[string]any) map[SpanIdentity]map[string]any {
+	byIdentity := map[SpanIdentity]map[string]any{}
+	for _, span := range spans {
+		identity := SpanIdentityOf(span)
+		if identity != nil {
+			byIdentity[*identity] = span
+		}
+	}
+	return byIdentity
+}
+
+// descendantKeys 从目标身份沿父子指针收集全部后代身份。
+// Python: team.py _descendant_keys。
+func descendantKeys(spans []map[string]any, targetKeys map[SpanIdentity]struct{}) map[SpanIdentity]struct{} {
+	byIdentity := indexSpans(spans)
+	children := map[SpanIdentity][]SpanIdentity{}
+	for identity, span := range byIdentity {
+		parent := parentIdentity(span)
+		if parent != nil {
+			children[*parent] = append(children[*parent], identity)
+		}
+	}
+	result := map[SpanIdentity]struct{}{}
+	for key := range targetKeys {
+		result[key] = struct{}{}
+	}
+	pending := make([]SpanIdentity, 0, len(targetKeys))
+	for key := range targetKeys {
+		pending = append(pending, key)
+	}
+	for len(pending) > 0 {
+		parent := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, child := range children[parent] {
+			if _, exists := result[child]; !exists {
+				result[child] = struct{}{}
+				pending = append(pending, child)
+			}
+		}
+	}
+	return result
+}
+
+// taskValue 读 span 的任务归属。
+// Python: team.py _task_value。
+func taskValue(span map[string]any) string {
+	value := SpanAttributes(span)[obs.ATTaskID]
+	if value == nil {
+		return ""
+	}
+	text := fmt.Sprint(value)
+	if text == "<nil>" {
+		return ""
+	}
+	return text
 }

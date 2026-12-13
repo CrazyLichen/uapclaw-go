@@ -21,24 +21,6 @@ type headerTrackerHook struct {
 	priority     int
 }
 
-// defaultHeaderHooks returns header tracking hooks matching the Python defaults
-// in docreader/splitter/header_hook.py.
-var defaultHeaderHooks = []headerTrackerHook{
-	{
-		// Markdown table: header row + separator row (e.g. "| A | B |\n| --- | --- |\n")
-		startPattern: regexp.MustCompile(`(?si)^\s*(?:\|[^|\n]*)+[\r\n]+\s*(?:\|\s*:?-{3,}:?\s*)+\|?[\r\n]+$`),
-		// Empty/whitespace line or a line that doesn't start with | or whitespace
-		endPattern: regexp.MustCompile(`(?si)^\s*$|^\s*[^|\s].*$`),
-		priority:   15,
-	},
-}
-
-// tableRowPattern matches a single Markdown table row: "| cell | cell | ... |\n"
-var tableRowPattern = regexp.MustCompile(`(?m)^\s*(?:\|[^|\n]*)+\|\s*$`)
-
-// markdownTableHookPriority matches DEFAULT_CONFIGS / defaultHeaderHooks table hook.
-const markdownTableHookPriority = 15
-
 // headerTracker maintains the state of active headers across split units.
 type headerTracker struct {
 	hooks         []headerTrackerHook
@@ -54,6 +36,27 @@ type headerTracker struct {
 	headerEndedThisUnit bool
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// markdownTableHookPriority matches DEFAULT_CONFIGS / defaultHeaderHooks table hook.
+const markdownTableHookPriority = 15
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// defaultHeaderHooks returns header tracking hooks matching the Python defaults
+// in docreader/splitter/header_hook.py.
+var defaultHeaderHooks = []headerTrackerHook{
+	{
+		// Markdown table: header row + separator row (e.g. "| A | B |\n| --- | --- |\n")
+		startPattern: regexp.MustCompile(`(?si)^\s*(?:\|[^|\n]*)+[\r\n]+\s*(?:\|\s*:?-{3,}:?\s*)+\|?[\r\n]+$`),
+		// Empty/whitespace line or a line that doesn't start with | or whitespace
+		endPattern: regexp.MustCompile(`(?si)^\s*$|^\s*[^|\s].*$`),
+		priority:   15,
+	},
+}
+
+// tableRowPattern matches a single Markdown table row: "| cell | cell | ... |\n"
+var tableRowPattern = regexp.MustCompile(`(?m)^\s*(?:\|[^|\n]*)+\|\s*$`)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 func newHeaderTracker() *headerTracker {
 	return &headerTracker{
 		hooks:         defaultHeaderHooks,

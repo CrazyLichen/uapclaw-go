@@ -31,14 +31,25 @@ type ReadFileSnapshot struct {
 	Partial bool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// teamToolCallEntry 收集到的团队工具调用三元组
+// Python: builders.py:248 返回的 (tool_call, owner_message, result_text)
+type teamToolCallEntry struct {
+	ToolCall   *llm_schema.ToolCall
+	OwnerMsg   *llm_schema.AssistantMessage
+	ResultText string
+}
 
+// sessionRefLike 会话引用窄面（GetSessionRef 返回值）
+type sessionRefLike interface {
+	GetSessionID() string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // TeamToolCallNames 团队协作工具名集合
 // Python: builders.py:129 (TEAM_TOOL_CALL_NAMES)
 var TeamToolCallNames = []string{"send_message", "view_task", "claim_task", "member_complete_task"}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // BuildPlanReinjectedContent 回注当前 plan 文件内容
 // Python: builders.py:29 (build_plan_reinjected_content)
 func BuildPlanReinjectedContent(ctx *ReinjectContext) any {
@@ -61,42 +72,6 @@ func BuildPlanReinjectedContent(ctx *ReinjectContext) any {
 		return ""
 	}
 	return ctx.Truncate("Current plan file: " + planPath + "\n\n" + string(planText))
-}
-
-// resolvePlanFilePath 解析 plan 文件路径：workspace/.plans/{slug}.md 优先，
-// 其次 enter_plan_mode 工具结果中登记的路径。
-// Python: builders.py:44 (_resolve_plan_file_path)
-func resolvePlanFilePath(ctx *ReinjectContext, planSlug string) string {
-	var candidatePaths []string
-	if ctx.WorkspaceRoot != "" {
-		candidatePaths = append(candidatePaths, filepath.Join(ctx.WorkspaceRoot, ".plans", planSlug+".md"))
-	}
-	candidatePaths = append(candidatePaths, iterEnterPlanModePaths(ctx.SourceMessages, planSlug)...)
-	for _, path := range candidatePaths {
-		if _, err := os.Stat(path); err == nil {
-			return path
-		}
-	}
-	return ""
-}
-
-// iterEnterPlanModePaths 从 enter_plan_mode 工具调用结果中收集 plan 路径
-// Python: builders.py:56 (_iter_enter_plan_mode_paths)
-func iterEnterPlanModePaths(messages []llm_schema.BaseMessage, planSlug string) []string {
-	var paths []string
-	for _, toolCall := range IterToolCalls(messages, "enter_plan_mode") {
-		resultText := findToolResultText(messages, toolCall.ID)
-		re := regexp.MustCompile(`Plan file created at:\s*(?P<path>.+?\.md)(?:\r?\n|$)`)
-		m := re.FindStringSubmatch(resultText)
-		if m == nil {
-			continue
-		}
-		planPath := strings.TrimSpace(m[1])
-		if strings.TrimSuffix(filepath.Base(planPath), filepath.Ext(planPath)) == planSlug {
-			paths = append(paths, planPath)
-		}
-	}
-	return paths
 }
 
 // BuildSkillReinjectedContent 回注最近读取过的技能内容（多消息形态）
@@ -230,6 +205,215 @@ func BuildTaskStatusReinjectedContent(ctx *ReinjectContext) any {
 	return ctx.Truncate(strings.Join(lines, "\n"))
 }
 
+// BuildToolResultHintReinjectedContent 预留空实现
+// Python: builders.py:343 (build_tool_result_hint_reinjected_content)
+func BuildToolResultHintReinjectedContent(ctx *ReinjectContext) any {
+	_ = ctx
+	return ""
+}
+
+// BuildTodoReinjectedContent 回注活跃 todo 清单
+// Python: builders.py:348 (build_todo_reinjected_content)
+func BuildTodoReinjectedContent(ctx *ReinjectContext) any {
+	todos := readTodoFile(ctx)
+	if len(todos) == 0 {
+		return ""
+	}
+
+	activeStatuses := map[string]bool{"pending": true, "in_progress": true}
+	counts := map[string]int{}
+	var active []map[string]any
+	for _, todo := range todos {
+		status := anyToStrOr(todo["status"], "pending")
+		counts[status]++
+		if activeStatuses[status] {
+			active = append(active, todo)
+		}
+	}
+	if len(active) == 0 {
+		return ""
+	}
+
+	lines := []string{"Active todos:"}
+	for _, todo := range active {
+		todoID := anyToStrOr(todo["id"], "unknown")
+		status := anyToStrOr(todo["status"], "pending")
+		content := strings.TrimSpace(anyToStrPreferring(todo, "content", "description"))
+		if content == "" {
+			content = "(no content)"
+		}
+		activeForm := strings.TrimSpace(fmtStr(todo["activeForm"]))
+		suffix := ""
+		if activeForm != "" && activeForm != content {
+			suffix = " (" + activeForm + ")"
+		}
+		lines = append(lines, "- ["+status+"] "+todoID+": "+content+suffix)
+	}
+
+	// 状态计数按状态名排序（PY sorted(counts.items())）
+	statuses := make([]string, 0, len(counts))
+	for status := range counts {
+		statuses = append(statuses, status)
+	}
+	sort.Strings(statuses)
+	var countParts []string
+	for _, status := range statuses {
+		countParts = append(countParts, status+": "+itoaStr(counts[status]))
+	}
+	summary := strings.Join(countParts, ", ")
+	if summary != "" {
+		lines = append(lines, "Status counts: "+summary)
+	}
+	return ctx.Truncate(strings.Join(lines, "\n"))
+}
+
+// BuildPlanModeReinjectedContent 回注 plan 模式状态与约束
+// Python: builders.py:382 (build_plan_mode_reinjected_content)
+func BuildPlanModeReinjectedContent(ctx *ReinjectContext) any {
+	planMode, ok := getPlanMode(ctx.SessionState).(map[string]any)
+	if !ok {
+		return ""
+	}
+
+	mode := anyToStrOr(planMode["mode"], "normal")
+	prePlanMode := fmtStr(planMode["pre_plan_mode"])
+	planSlug := fmtStr(planMode["plan_slug"])
+	if mode == "normal" && planSlug == "" && (prePlanMode == "" || prePlanMode == "normal") {
+		return ""
+	}
+
+	lines := []string{
+		"Current plan-mode status for this session:",
+		"- Active mode: " + mode + ".",
+	}
+	if prePlanMode != "" {
+		lines = append(lines, "- Previous mode before entering plan mode: "+prePlanMode+".")
+	}
+	if planSlug != "" {
+		lines = append(lines, "- Active plan identifier: "+planSlug+".")
+	}
+	if mode == "plan" {
+		lines = append(lines,
+			"",
+			"Plan-mode constraints:",
+			"- Only planning is allowed; do not implement the plan yet.",
+			"- Do not modify files except the active plan file.",
+			"- Use read-only exploration tools unless editing the plan file.",
+			"- End planning through exit_plan_mode when the plan is ready for user approval.",
+			"- Use ask_user only for clarification or choosing between approaches, not for plan approval.",
+		)
+	}
+	return ctx.Truncate(strings.Join(lines, "\n"))
+}
+
+// ExtractSkillToolSnapshot 抽取 skill_tool 调用的技能快照
+// Python: builders.py:488 (extract_skill_tool_snapshot)
+func ExtractSkillToolSnapshot(messages []llm_schema.BaseMessage) string {
+	for _, toolCall := range IterToolCalls(messages, "skill_tool") {
+		args := parseToolArguments(toolCall.Arguments)
+		relativePath := anyToStrOr(args["relative_file_path"], "SKILL.md")
+		if relativePath != "" && relativePath != "SKILL.md" {
+			continue
+		}
+		result := parseJSONishToolResult(findToolResultText(messages, toolCall.ID))
+		resultDict, _ := result.(map[string]any)
+		var content, directory any
+		if resultDict != nil {
+			content = resultDict["skill_content"]
+			directory = resultDict["skill_directory"]
+		}
+		skillName := fmtStr(args["skill_name"])
+		if skillName == "" {
+			skillName = filepath.Base(anyToStrOr(directory, ""))
+		}
+		if contentStr, ok := content.(string); ok && strings.TrimSpace(contentStr) != "" {
+			return "Skill: " + skillName + "\nPath: " + anyToStrOr(directory, "") + "/SKILL.md\n\n" + strings.TrimSpace(contentStr)
+		}
+	}
+	return ""
+}
+
+// ExtractReadFileSkillSnapshot 抽取 read_file(skill.md) 的技能快照
+// Python: builders.py:503 (extract_read_file_skill_snapshot)
+func ExtractReadFileSkillSnapshot(messages []llm_schema.BaseMessage) string {
+	for _, toolCall := range IterToolCalls(messages, "read_file") {
+		argsText := toolCall.Arguments
+		args := parseToolArguments(argsText)
+		filePath := extractArgumentValue(args, argsText, []string{"file_path", "path"})
+		if !isSkillFilePathLocal(filePath) {
+			continue
+		}
+		resultText := findToolResultText(messages, toolCall.ID)
+		result := parseJSONishToolResult(resultText)
+		var content = result
+		if resultDict, ok := result.(map[string]any); ok {
+			content = resultDict["content"]
+		} else {
+			content = resultText
+		}
+		if contentStr, ok := content.(string); ok && strings.TrimSpace(contentStr) != "" {
+			return "Skill: " + filepath.Base(filepath.Dir(filePath)) + "\nPath: " + filePath + "\n\n" + strings.TrimSpace(contentStr)
+		}
+	}
+	return ""
+}
+
+// IterToolCalls 按序遍历（可按名过滤）工具调用
+// Python: builders.py:531 (iter_tool_calls)
+func IterToolCalls(messages []llm_schema.BaseMessage, name string) []*llm_schema.ToolCall {
+	var out []*llm_schema.ToolCall
+	for _, message := range messages {
+		assistant, ok := message.(*llm_schema.AssistantMessage)
+		if !ok {
+			continue
+		}
+		for _, toolCall := range assistant.ToolCalls {
+			if name != "" && toolCall.Name != name {
+				continue
+			}
+			out = append(out, toolCall)
+		}
+	}
+	return out
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// resolvePlanFilePath 解析 plan 文件路径：workspace/.plans/{slug}.md 优先，
+// 其次 enter_plan_mode 工具结果中登记的路径。
+// Python: builders.py:44 (_resolve_plan_file_path)
+func resolvePlanFilePath(ctx *ReinjectContext, planSlug string) string {
+	var candidatePaths []string
+	if ctx.WorkspaceRoot != "" {
+		candidatePaths = append(candidatePaths, filepath.Join(ctx.WorkspaceRoot, ".plans", planSlug+".md"))
+	}
+	candidatePaths = append(candidatePaths, iterEnterPlanModePaths(ctx.SourceMessages, planSlug)...)
+	for _, path := range candidatePaths {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+// iterEnterPlanModePaths 从 enter_plan_mode 工具调用结果中收集 plan 路径
+// Python: builders.py:56 (_iter_enter_plan_mode_paths)
+func iterEnterPlanModePaths(messages []llm_schema.BaseMessage, planSlug string) []string {
+	var paths []string
+	for _, toolCall := range IterToolCalls(messages, "enter_plan_mode") {
+		resultText := findToolResultText(messages, toolCall.ID)
+		re := regexp.MustCompile(`Plan file created at:\s*(?P<path>.+?\.md)(?:\r?\n|$)`)
+		m := re.FindStringSubmatch(resultText)
+		if m == nil {
+			continue
+		}
+		planPath := strings.TrimSpace(m[1])
+		if strings.TrimSuffix(filepath.Base(planPath), filepath.Ext(planPath)) == planSlug {
+			paths = append(paths, planPath)
+		}
+	}
+	return paths
+}
+
 // renderBackgroundTasksSection 渲染后台任务状态段
 // Python: builders.py:145 (_render_background_tasks_section)
 func renderBackgroundTasksSection(ctx *ReinjectContext) []string {
@@ -327,14 +511,6 @@ func renderTeamStaticSnapshot(teamStatus map[string]any) []string {
 		lines = append(lines, "", "Team signals:", "- Unread team messages exist.")
 	}
 	return lines
-}
-
-// teamToolCallEntry 收集到的团队工具调用三元组
-// Python: builders.py:248 返回的 (tool_call, owner_message, result_text)
-type teamToolCallEntry struct {
-	ToolCall   *llm_schema.ToolCall
-	OwnerMsg   *llm_schema.AssistantMessage
-	ResultText string
 }
 
 // collectTeamToolCalls 按序收集未保留在窗口中的团队工具调用
@@ -486,107 +662,6 @@ func describeTeamToolAction(toolName string, args map[string]any) string {
 	return "Called " + toolName
 }
 
-// BuildToolResultHintReinjectedContent 预留空实现
-// Python: builders.py:343 (build_tool_result_hint_reinjected_content)
-func BuildToolResultHintReinjectedContent(ctx *ReinjectContext) any {
-	_ = ctx
-	return ""
-}
-
-// BuildTodoReinjectedContent 回注活跃 todo 清单
-// Python: builders.py:348 (build_todo_reinjected_content)
-func BuildTodoReinjectedContent(ctx *ReinjectContext) any {
-	todos := readTodoFile(ctx)
-	if len(todos) == 0 {
-		return ""
-	}
-
-	activeStatuses := map[string]bool{"pending": true, "in_progress": true}
-	counts := map[string]int{}
-	var active []map[string]any
-	for _, todo := range todos {
-		status := anyToStrOr(todo["status"], "pending")
-		counts[status]++
-		if activeStatuses[status] {
-			active = append(active, todo)
-		}
-	}
-	if len(active) == 0 {
-		return ""
-	}
-
-	lines := []string{"Active todos:"}
-	for _, todo := range active {
-		todoID := anyToStrOr(todo["id"], "unknown")
-		status := anyToStrOr(todo["status"], "pending")
-		content := strings.TrimSpace(anyToStrPreferring(todo, "content", "description"))
-		if content == "" {
-			content = "(no content)"
-		}
-		activeForm := strings.TrimSpace(fmtStr(todo["activeForm"]))
-		suffix := ""
-		if activeForm != "" && activeForm != content {
-			suffix = " (" + activeForm + ")"
-		}
-		lines = append(lines, "- ["+status+"] "+todoID+": "+content+suffix)
-	}
-
-	// 状态计数按状态名排序（PY sorted(counts.items())）
-	statuses := make([]string, 0, len(counts))
-	for status := range counts {
-		statuses = append(statuses, status)
-	}
-	sort.Strings(statuses)
-	var countParts []string
-	for _, status := range statuses {
-		countParts = append(countParts, status+": "+itoaStr(counts[status]))
-	}
-	summary := strings.Join(countParts, ", ")
-	if summary != "" {
-		lines = append(lines, "Status counts: "+summary)
-	}
-	return ctx.Truncate(strings.Join(lines, "\n"))
-}
-
-// BuildPlanModeReinjectedContent 回注 plan 模式状态与约束
-// Python: builders.py:382 (build_plan_mode_reinjected_content)
-func BuildPlanModeReinjectedContent(ctx *ReinjectContext) any {
-	planMode, ok := getPlanMode(ctx.SessionState).(map[string]any)
-	if !ok {
-		return ""
-	}
-
-	mode := anyToStrOr(planMode["mode"], "normal")
-	prePlanMode := fmtStr(planMode["pre_plan_mode"])
-	planSlug := fmtStr(planMode["plan_slug"])
-	if mode == "normal" && planSlug == "" && (prePlanMode == "" || prePlanMode == "normal") {
-		return ""
-	}
-
-	lines := []string{
-		"Current plan-mode status for this session:",
-		"- Active mode: " + mode + ".",
-	}
-	if prePlanMode != "" {
-		lines = append(lines, "- Previous mode before entering plan mode: "+prePlanMode+".")
-	}
-	if planSlug != "" {
-		lines = append(lines, "- Active plan identifier: "+planSlug+".")
-	}
-	if mode == "plan" {
-		lines = append(lines,
-			"",
-			"Plan-mode constraints:",
-			"- Only planning is allowed; do not implement the plan yet.",
-			"- Do not modify files except the active plan file.",
-			"- Use read-only exploration tools unless editing the plan file.",
-			"- End planning through exit_plan_mode when the plan is ready for user approval.",
-			"- Use ask_user only for clarification or choosing between approaches, not for plan approval.",
-		)
-	}
-	return ctx.Truncate(strings.Join(lines, "\n"))
-}
-
 // getPlanMode 从会话状态字典中提取 plan_mode 子字典
 // Python: builders.py:416 (_get_plan_mode)
 func getPlanMode(sessionState map[string]any) any {
@@ -666,11 +741,6 @@ func readTodoFile(ctx *ReinjectContext) []map[string]any {
 	return normalizeTodos(parsed)
 }
 
-// sessionRefLike 会话引用窄面（GetSessionRef 返回值）
-type sessionRefLike interface {
-	GetSessionID() string
-}
-
 // normalizeTodos 收敛 todo 列表为 dict 列表
 // Python: builders.py:433 (_normalize_todos)
 func normalizeTodos(value any) []map[string]any {
@@ -682,77 +752,6 @@ func normalizeTodos(value any) []map[string]any {
 	for _, item := range list {
 		if m, ok := item.(map[string]any); ok {
 			out = append(out, m)
-		}
-	}
-	return out
-}
-
-// ExtractSkillToolSnapshot 抽取 skill_tool 调用的技能快照
-// Python: builders.py:488 (extract_skill_tool_snapshot)
-func ExtractSkillToolSnapshot(messages []llm_schema.BaseMessage) string {
-	for _, toolCall := range IterToolCalls(messages, "skill_tool") {
-		args := parseToolArguments(toolCall.Arguments)
-		relativePath := anyToStrOr(args["relative_file_path"], "SKILL.md")
-		if relativePath != "" && relativePath != "SKILL.md" {
-			continue
-		}
-		result := parseJSONishToolResult(findToolResultText(messages, toolCall.ID))
-		resultDict, _ := result.(map[string]any)
-		var content, directory any
-		if resultDict != nil {
-			content = resultDict["skill_content"]
-			directory = resultDict["skill_directory"]
-		}
-		skillName := fmtStr(args["skill_name"])
-		if skillName == "" {
-			skillName = filepath.Base(anyToStrOr(directory, ""))
-		}
-		if contentStr, ok := content.(string); ok && strings.TrimSpace(contentStr) != "" {
-			return "Skill: " + skillName + "\nPath: " + anyToStrOr(directory, "") + "/SKILL.md\n\n" + strings.TrimSpace(contentStr)
-		}
-	}
-	return ""
-}
-
-// ExtractReadFileSkillSnapshot 抽取 read_file(skill.md) 的技能快照
-// Python: builders.py:503 (extract_read_file_skill_snapshot)
-func ExtractReadFileSkillSnapshot(messages []llm_schema.BaseMessage) string {
-	for _, toolCall := range IterToolCalls(messages, "read_file") {
-		argsText := toolCall.Arguments
-		args := parseToolArguments(argsText)
-		filePath := extractArgumentValue(args, argsText, []string{"file_path", "path"})
-		if !isSkillFilePathLocal(filePath) {
-			continue
-		}
-		resultText := findToolResultText(messages, toolCall.ID)
-		result := parseJSONishToolResult(resultText)
-		var content = result
-		if resultDict, ok := result.(map[string]any); ok {
-			content = resultDict["content"]
-		} else {
-			content = resultText
-		}
-		if contentStr, ok := content.(string); ok && strings.TrimSpace(contentStr) != "" {
-			return "Skill: " + filepath.Base(filepath.Dir(filePath)) + "\nPath: " + filePath + "\n\n" + strings.TrimSpace(contentStr)
-		}
-	}
-	return ""
-}
-
-// IterToolCalls 按序遍历（可按名过滤）工具调用
-// Python: builders.py:531 (iter_tool_calls)
-func IterToolCalls(messages []llm_schema.BaseMessage, name string) []*llm_schema.ToolCall {
-	var out []*llm_schema.ToolCall
-	for _, message := range messages {
-		assistant, ok := message.(*llm_schema.AssistantMessage)
-		if !ok {
-			continue
-		}
-		for _, toolCall := range assistant.ToolCalls {
-			if name != "" && toolCall.Name != name {
-				continue
-			}
-			out = append(out, toolCall)
 		}
 	}
 	return out
@@ -901,8 +900,6 @@ func parseDataField(resultText string) map[string]any {
 	return parsed
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // configInt 读配置 int（getattr(config, key, default) 语义）
 func configInt(config any, key string, defaultValue int) int {
 	if m, ok := config.(map[string]any); ok {
@@ -988,8 +985,6 @@ func itoaStr(n int) string {
 	}
 	return string(buf[i:])
 }
-
-// ───────────────── 本地复刻助手（PY builders.py 为避环本地复刻 util 同名符号） ─────────────────
 
 // isSkillFilePath 判断 skill.md 路径（PY builders.py:481 本地复刻）
 func isSkillFilePathLocal(filePath string) bool {

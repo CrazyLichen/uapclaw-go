@@ -8,18 +8,16 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ErrTaskNotFound 任务不存在
-var ErrTaskNotFound = errors.New("task not found")
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TaskDAO kb_task 表数据访问
 type TaskDAO struct {
 	db *gorm.DB
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrTaskNotFound 任务不存在
+var ErrTaskNotFound = errors.New("task not found")
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTaskDAO 构造 TaskDAO
 func NewTaskDAO(db *gorm.DB) *TaskDAO { return &TaskDAO{db: db} }
 

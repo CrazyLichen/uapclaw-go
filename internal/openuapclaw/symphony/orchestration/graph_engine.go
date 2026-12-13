@@ -8,18 +8,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 )
 
-// logComponent 门面日志组件
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ProgressCallback 进度回调（对齐 graph_engine.py:23）
-type ProgressCallback func(OrchestrationProgress) any
-
-// OrchestrationService 门面消费的编排服务能力面（对齐 Python OrchestrationService 被
-// SymphonyGraphEngine 调用的六个方法；真身实现 service.py：build/apply_skill_graph_mutation
-// 属 16.3 构建批、plan 属 16.6 编排批——偏差 D-16-2-c）
-
 // SymphonyGraphEngine 暴露图谱生命周期操作并保持服务内聚的统一门面。
 // 对齐 graph_engine.py:27
 type SymphonyGraphEngine struct {
@@ -29,8 +17,58 @@ type SymphonyGraphEngine struct {
 	dynamicGraphEnabled bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// GraphSnapshot 静态加观测规划快照占位（对齐 observation GraphSnapshot，16.10 实装）
+type GraphSnapshot struct {
+	// StaticRevision 静态图版本
+	StaticRevision string
+	// Overlay 观测覆盖层
+	Overlay map[string]any
+}
 
+// GraphEvolutionInput 图演化输入占位（对齐 observation GraphEvolutionInput，16.10 实装）
+type GraphEvolutionInput struct {
+	// Payload 原始观测载荷
+	Payload map[string]any
+}
+
+// ObservationReceipt 观测受理回执占位（对齐 observation ObservationReceipt，16.10 实装）
+type ObservationReceipt struct {
+	// Accepted 是否受理
+	Accepted bool
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// getSnapshot 内部快照取数（对齐 graph_engine.py:130 asyncio.to_thread(get_snapshot)；
+// 桩：16.10 前恒返回未实现）
+func (e *SymphonyGraphEngine) getSnapshot(graphScopeID, mergedRevision string) (*GraphSnapshot, error) {
+	return nil, fmt.Errorf("observation service is not implemented yet (deferred to 16.10)")
+}
+
+// reprojectObservations 变更/构建后观测重投影（对齐 graph_engine.py:180）
+//
+// dynamicGraphEnabled=false → no-op（Python False 分支）；true 分支异常仅记
+// Warn、静态图保持激活（偏差 D-16-2-b：重投影本体 ⤴️16.10）
+func (e *SymphonyGraphEngine) reprojectObservations(ctx context.Context) error {
+	if !e.dynamicGraphEnabled {
+		return nil
+	}
+	err := fmt.Errorf("observation service is not implemented yet (deferred to 16.10)")
+	logger.Warn(logComponent).
+		Err(err).
+		Msg("Symphony observation reprojection failed; the published static graph remains active.")
+	return nil
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ProgressCallback 进度回调（对齐 graph_engine.py:23）
+type ProgressCallback func(OrchestrationProgress) any
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 门面日志组件
+const logComponent = logger.ComponentAgentCore
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSymphonyGraphEngine 构造门面（对齐 graph_engine.py:35 __init__；
 // observation service 为降级桩，GraphObservationService(graph_artifact_root) ⤴️16.10）
 func NewSymphonyGraphEngine(orchestrationService *OrchestrationService, dynamicGraphEnabled bool) *SymphonyGraphEngine {
@@ -154,49 +192,4 @@ func (e *SymphonyGraphEngine) FlushObservations(timeout float64) error {
 // 偏差 D-16-2-b：⤴️16.10 观测层落地后实装
 func (e *SymphonyGraphEngine) Close() error {
 	return fmt.Errorf("observation service is not implemented yet (deferred to 16.10)")
-}
-
-// ──────────────────────────── 观测降级桩类型（⤴️16.10） ────────────────────────────
-
-// GraphSnapshot 静态加观测规划快照占位（对齐 observation GraphSnapshot，16.10 实装）
-type GraphSnapshot struct {
-	// StaticRevision 静态图版本
-	StaticRevision string
-	// Overlay 观测覆盖层
-	Overlay map[string]any
-}
-
-// GraphEvolutionInput 图演化输入占位（对齐 observation GraphEvolutionInput，16.10 实装）
-type GraphEvolutionInput struct {
-	// Payload 原始观测载荷
-	Payload map[string]any
-}
-
-// ObservationReceipt 观测受理回执占位（对齐 observation ObservationReceipt，16.10 实装）
-type ObservationReceipt struct {
-	// Accepted 是否受理
-	Accepted bool
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// getSnapshot 内部快照取数（对齐 graph_engine.py:130 asyncio.to_thread(get_snapshot)；
-// 桩：16.10 前恒返回未实现）
-func (e *SymphonyGraphEngine) getSnapshot(graphScopeID, mergedRevision string) (*GraphSnapshot, error) {
-	return nil, fmt.Errorf("observation service is not implemented yet (deferred to 16.10)")
-}
-
-// reprojectObservations 变更/构建后观测重投影（对齐 graph_engine.py:180）
-//
-// dynamicGraphEnabled=false → no-op（Python False 分支）；true 分支异常仅记
-// Warn、静态图保持激活（偏差 D-16-2-b：重投影本体 ⤴️16.10）
-func (e *SymphonyGraphEngine) reprojectObservations(ctx context.Context) error {
-	if !e.dynamicGraphEnabled {
-		return nil
-	}
-	err := fmt.Errorf("observation service is not implemented yet (deferred to 16.10)")
-	logger.Warn(logComponent).
-		Err(err).
-		Msg("Symphony observation reprojection failed; the published static graph remains active.")
-	return nil
 }

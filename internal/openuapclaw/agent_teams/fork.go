@@ -32,7 +32,6 @@ type ForkContext struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ForkContextFromMessages 从消息列表构造 fork 快照。
 //
 // 全程剥除 SystemMessage；checkpoint 非 nil 时按 keep 侧截断：
@@ -105,41 +104,6 @@ func ForkContextFromAgent(ctx context.Context, source *harness.DeepAgent, sessio
 	return ForkContextFromMessages(msgs, checkpoint, keep), nil
 }
 
-// readPersistedMessages 从源 DeepAgent 绑定的 loop session 读持久化消息。
-//
-// context engine 每轮把 ModelContext.save_state()（含 messages）持久化进
-// agent 的子 AgentSession state 的 state["context"][context_id]["messages"]；
-// 该 state 在 pre_run 被 checkpoint 还原——即使内存池为空它也在，是 fork
-// 抓取的持久源。无绑定会话/无已存 context 时返回 nil，调用方重抛原错误。
-//
-// Python: _read_persisted_messages (fork.py:118-148)
-func readPersistedMessages(source *harness.DeepAgent) []llmschema.BaseMessage {
-	sess := source.LoopSession()
-	if sess == nil {
-		return nil
-	}
-	states, err := sess.GetState(state.StringKey("context"))
-	if err != nil {
-		// Python: except → return None（防御性读取可选状态）
-		return nil
-	}
-	statesMap, ok := states.(map[string]any)
-	if !ok {
-		return nil
-	}
-	ctxState, ok := statesMap["default_context_id"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	messages, ok := ctxState["messages"].([]any)
-	if !ok {
-		return nil
-	}
-	// Python: cls.normalize_messages(messages)（BaseMessage 直收/dict decode/
-	// 畸形整体退化）——NormalizeForkMessageValues 同语义
-	return NormalizeForkMessageValues(messages)
-}
-
 // NormalizeForkMessages 返回消息列表原样（BaseMessage 直收分支）。
 // 与 NormalizeForkMessageValues 共同对齐 Python normalize_messages 的三的行为。
 // Python: normalize_messages (fork.py:150-175)
@@ -174,6 +138,40 @@ func NormalizeForkMessageValues(messages []any) []llmschema.BaseMessage {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// readPersistedMessages 从源 DeepAgent 绑定的 loop session 读持久化消息。
+//
+// context engine 每轮把 ModelContext.save_state()（含 messages）持久化进
+// agent 的子 AgentSession state 的 state["context"][context_id]["messages"]；
+// 该 state 在 pre_run 被 checkpoint 还原——即使内存池为空它也在，是 fork
+// 抓取的持久源。无绑定会话/无已存 context 时返回 nil，调用方重抛原错误。
+//
+// Python: _read_persisted_messages (fork.py:118-148)
+func readPersistedMessages(source *harness.DeepAgent) []llmschema.BaseMessage {
+	sess := source.LoopSession()
+	if sess == nil {
+		return nil
+	}
+	states, err := sess.GetState(state.StringKey("context"))
+	if err != nil {
+		// Python: except → return None（防御性读取可选状态）
+		return nil
+	}
+	statesMap, ok := states.(map[string]any)
+	if !ok {
+		return nil
+	}
+	ctxState, ok := statesMap["default_context_id"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	messages, ok := ctxState["messages"].([]any)
+	if !ok {
+		return nil
+	}
+	// Python: cls.normalize_messages(messages)（BaseMessage 直收/dict decode/
+	// 畸形整体退化）——NormalizeForkMessageValues 同语义
+	return NormalizeForkMessageValues(messages)
+}
 
 // trimLeadingOrphanToolMessages 剥除前导孤儿 ToolMessage（其 assistant 未被继承）。
 // after 窗口从 checkpoint 调用的结果块开始，结果没有对应 assistant 会显得

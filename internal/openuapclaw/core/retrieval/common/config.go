@@ -119,7 +119,6 @@ type VectorStoreConfig struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // IndexTypeKind 索引类型，对齐 Python Literal["hybrid", "bm25", "vector"]。
 type IndexTypeKind string
 
@@ -129,8 +128,11 @@ type StoreType string
 // DistanceMetricKind 距离度量方式，对齐 Python Literal["cosine", "euclidean", "dot"]。
 type DistanceMetricKind string
 
-// ──────────────────────────── 常量 ────────────────────────────
+// RerankerConfig 重排序模型配置。
+// 重导出自 foundation/store/reranker，对齐 Python config.py __all__。
+type RerankerConfig = reranker.RerankerConfig
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// IndexTypeHybrid 混合索引（BM25 + 向量）
 	IndexTypeHybrid IndexTypeKind = "hybrid"
@@ -161,16 +163,7 @@ const (
 	DistanceMetricDot DistanceMetricKind = "dot"
 )
 
-// 重导出类型，对齐 Python config.py __all__
-// 注意：EmbeddingConfig 在 retrieval/embedding 中，import 会形成循环依赖，
-// 因此不在 common 包重导出，使用方应直接 import retrieval/embedding。
-
-// RerankerConfig 重排序模型配置。
-// 重导出自 foundation/store/reranker，对齐 Python config.py __all__。
-type RerankerConfig = reranker.RerankerConfig
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// validIndexTypeKinds 有效的索引类型集合
 	validIndexTypeKinds = map[IndexTypeKind]bool{
@@ -196,7 +189,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewDefaultIndexConfig 创建默认索引配置。
 // Python: IndexConfig(index_name=..., index_type="hybrid", use_caption_for_images=False)
 func NewDefaultIndexConfig(indexName string) *IndexConfig {
@@ -293,7 +285,6 @@ func IsValidIndexType(kind IndexTypeKind) bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validateIndexTypeKind 校验索引类型是否有效。
 func validateIndexTypeKind(kind IndexTypeKind) error {
 	if !validIndexTypeKinds[kind] {

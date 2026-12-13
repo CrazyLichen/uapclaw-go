@@ -41,6 +41,7 @@ const (
 	templateReworkSummary  = "scheduler_rework_summary"           // 25.2b
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // taskStartTemplates 每一个 start 模板都算 owner 的 start（计划闸 start 或
 // 子任务后的 resume 也是 start）。
 // Python: _TASK_START_TEMPLATES（render.py L51）
@@ -50,8 +51,14 @@ var taskStartTemplates = map[string]bool{
 	templateTaskResume:    true,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// submissionLabels 提交正文的两段标签。
+// Python: _SUBMISSION_LABELS（render.py L222-225）。
+var submissionLabels = map[string][2]string{
+	"cn": {"摘要", "详情"},
+	"en": {"Summary", "Detail"},
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // MetaTaskStart 构造 assignee 启动指令的投递载荷（plan 闸感知）。
 // resume 标记父任务在子任务完成后重新开始（F_128）：owner 是继续而非重新开始。
 // Python: meta_task_start（render.py L54-66）
@@ -151,24 +158,6 @@ func RenderReviewerNudge(elapsedMinutes int64) string {
 	return tKw("scheduler.reviewer_nudge", map[string]any{"elapsed": elapsedMinutes})
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// buildMetaRefsTask 组装 {template, refs:{task}} 形态的投递载荷。
-func buildMetaRefsTask(template, taskID string) map[string]any {
-	return ateamprompts.BuildMeta(template, map[string]string{"task": taskID}, nil)
-}
-
-// tKw 带占位符的 i18n 取值；键缺失返回错误串（键表静态，缺失属装配 bug）。
-func tKw(key string, kwargs map[string]any) string {
-	v, err := schema.T(key, kwargs)
-	if err != nil {
-		return "[" + key + "] " + strconv.Quote(err.Error())
-	}
-	return v
-}
-
-// ──────────────────────────── 25.2b b 半区 ────────────────────────────
-
 // MetaReviewRequest 新开一轮时某位验收人的投递载荷。
 // Python: meta_review_request（render.py L96-98）。
 func MetaReviewRequest(task *database.TeamTaskBase) map[string]any {
@@ -250,13 +239,6 @@ func FormatFailFeedback(failFeedback map[string]string) string {
 	return strings.Join(lines, "\n")
 }
 
-// submissionLabels 提交正文的两段标签。
-// Python: _SUBMISSION_LABELS（render.py L222-225）。
-var submissionLabels = map[string][2]string{
-	"cn": {"摘要", "详情"},
-	"en": {"Summary", "Detail"},
-}
-
 // SubmissionBody 验收人要看的承担者 summary 与完整 note，逐字（不截断）。
 // reviewer 必须看到完整提交内容，所以这里一律不截断。每段带标签，缺失则省略。
 // Python: _submission_body（render.py L227-235）。
@@ -282,6 +264,21 @@ func SubmissionBody(task *database.TeamTaskBase, language string) string {
 		parts = append(parts, noteLabel+":\n"+note)
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// buildMetaRefsTask 组装 {template, refs:{task}} 形态的投递载荷。
+func buildMetaRefsTask(template, taskID string) map[string]any {
+	return ateamprompts.BuildMeta(template, map[string]string{"task": taskID}, nil)
+}
+
+// tKw 带占位符的 i18n 取值；键缺失返回错误串（键表静态，缺失属装配 bug）。
+func tKw(key string, kwargs map[string]any) string {
+	v, err := schema.T(key, kwargs)
+	if err != nil {
+		return "[" + key + "] " + strconv.Quote(err.Error())
+	}
+	return v
 }
 
 // renderReviewRequestForHarness 把评审请求渲染为临时 reviewer harness 的

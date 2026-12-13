@@ -1,13 +1,3 @@
-// Package runtime 提供检索运行时基础件。
-//
-// 对应 Python 代码：openjiuwen/symphony/retrieval/search/runtime/。
-// 本文件对齐 lexical.py（704 行）：live 目录记录的确定性词法排序。
-// RE2 与 Python re 差异：\w 在 Python 为 Unicode 语义，Go 侧用 [\p{L}\p{N}_] 等价类。
-//
-// 文件目录：
-//
-//	runtime/
-//	└── lexical.go    # LexicalDocument/LexicalIndex/compile_matcher/BM25 排序
 package runtime
 
 import (
@@ -17,27 +7,6 @@ import (
 	"sort"
 	"strings"
 )
-
-// wordRe 词切分正则（对齐 _WORD_RE：ASCII 词 | CJK 连续段 \u3400-\u9fff）
-var wordRe = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_+.#/-]*|[\x{3400}-\x{9fff}]+`)
-
-// cjkRe CJK 连续段判定（对齐 re.fullmatch(r"[\u3400-\u9fff]+")）
-var cjkRe = regexp.MustCompile(`^[\x{3400}-\x{9fff}]+$`)
-
-// techSuffixRe a-z0-9 后跟 ++/# 判定（对齐 re.fullmatch(r"[a-z0-9]+(?:\+\+|#)")）
-var techSuffixRe = regexp.MustCompile(`^[a-z0-9]+(\+\+|#)$`)
-
-// identTermRe 身份词判定（对齐 re.fullmatch(r"[\w .+/#-]+")，Python \w=Unicode）
-var identTermRe = regexp.MustCompile(`^[\p{L}\p{N}_ .+/#-]+$`)
-
-// splitRe 简单 frontmatter 剥离用的分隔切分（对齐 re.split(r"[\s_./-]+")）
-var splitRe = regexp.MustCompile(`[\s_./-]+`)
-
-// subRe 排序查询正则替换（对齐 _ranking_query）
-var subRe = regexp.MustCompile(`[|()\[\]{}^$*?\\]`)
-
-// sepRe 表面词拆分（对齐 re.split(r"[_+.#/-]+")）
-var sepRe = regexp.MustCompile(`[_+.#/-]+`)
 
 // LexicalDocument 一条可检索记录（对齐 frozen dataclass）
 type LexicalDocument struct {
@@ -84,6 +53,35 @@ type LexicalIndex struct {
 	bm25        bm25Stats
 }
 
+// termFamily 一个查询词族（raw + 展开词集）
+type termFamily struct {
+	raw   string
+	terms []string
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// wordRe 词切分正则（对齐 _WORD_RE：ASCII 词 | CJK 连续段 \u3400-\u9fff）
+var wordRe = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_+.#/-]*|[\x{3400}-\x{9fff}]+`)
+
+// cjkRe CJK 连续段判定（对齐 re.fullmatch(r"[\u3400-\u9fff]+")）
+var cjkRe = regexp.MustCompile(`^[\x{3400}-\x{9fff}]+$`)
+
+// techSuffixRe a-z0-9 后跟 ++/# 判定（对齐 re.fullmatch(r"[a-z0-9]+(?:\+\+|#)")）
+var techSuffixRe = regexp.MustCompile(`^[a-z0-9]+(\+\+|#)$`)
+
+// identTermRe 身份词判定（对齐 re.fullmatch(r"[\w .+/#-]+")，Python \w=Unicode）
+var identTermRe = regexp.MustCompile(`^[\p{L}\p{N}_ .+/#-]+$`)
+
+// splitRe 简单 frontmatter 剥离用的分隔切分（对齐 re.split(r"[\s_./-]+")）
+var splitRe = regexp.MustCompile(`[\s_./-]+`)
+
+// subRe 排序查询正则替换（对齐 _ranking_query）
+var subRe = regexp.MustCompile(`[|()\[\]{}^$*?\\]`)
+
+// sepRe 表面词拆分（对齐 re.split(r"[_+.#/-]+")）
+var sepRe = regexp.MustCompile(`[_+.#/-]+`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewLexicalIndex 构建索引（语料统计一次算齐）。
 // 对齐 Python __init__（lexical.py:56-81）：字段权重 (5,5,5,4,1)、
 // searchText 拼接序 = 前 2 字段 + aliases + 后 4 字段、BM25 统计。
@@ -408,6 +406,7 @@ func CompileSafePattern(pattern string, caseInsensitive bool) (*regexp.Regexp, e
 	return re, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // rejectUnsafeRepetition 危险重复检测状态机。
 // 对齐 Python _reject_unsafe_repetition（lexical.py:262-338）。
 func rejectUnsafeRepetition(pattern string) error {
@@ -926,12 +925,6 @@ func surfaceTokens(value string) []string {
 		}
 	}
 	return terms
-}
-
-// termFamily 一个查询词族（raw + 展开词集）
-type termFamily struct {
-	raw   string
-	terms []string
 }
 
 // queryTermFamilies 查询词族（CJK 整段一族、ASCII 逐表面词一族）。

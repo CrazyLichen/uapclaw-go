@@ -50,8 +50,6 @@ var tokenQuantityParts = map[string]bool{
 // endpointFields 端点字段（对齐 _ENDPOINT_FIELDS）
 var endpointFields = map[string]bool{"api_base": true, "api_url": true, "base_url": true, "endpoint": true, "endpoint_url": true}
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // camelBoundaryRe camelCase 边界（RE2 无环视：捕获组等价改写）
 var camelBoundaryRe = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 
@@ -59,7 +57,6 @@ var camelBoundaryRe = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 var nonAlnumKeyRe = regexp.MustCompile(`[^a-zA-Z0-9]+`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SanitizeMetadata 递归移除凭据并以归一化哈希替换端点值。
 // 对齐 identity.py:39 sanitize_metadata：token 字段 → 删/白名单/哈希三分支；
 // 敏感键 → 删除；key 字段 → 白名单/删除/哈希；端点字段 → endpoint_sha256；其余递归清洗。
@@ -124,8 +121,49 @@ func NormalizeMetadataKey(key string) string {
 	return strings.ToLower(strings.Trim(nonAlnumKeyRe.ReplaceAllString(withBoundaries, "_"), "_"))
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// NormalizeEndpoint 端点 URL 归一化（对齐 _normalize_endpoint：
+// scheme/hostname 小写、默认端口省略、path 去尾斜杠、query 键序排序、保留 blank 值）
+func NormalizeEndpoint(value string) string {
+	text := strings.TrimSpace(value)
+	parsed, err := url.Parse(text)
+	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
+		return strings.TrimRight(text, "/")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	hostname := strings.ToLower(parsed.Hostname())
+	if strings.Contains(hostname, ":") && !strings.HasPrefix(hostname, "[") {
+		hostname = "[" + hostname + "]"
+	}
+	port := parsed.Port()
+	if port != "" && (scheme != "https" || port != "443") && (scheme != "http" || port != "80") {
+		hostname = hostname + ":" + port
+	}
+	query := ""
+	if parsed.RawQuery != "" {
+		values, err := url.ParseQuery(parsed.RawQuery)
+		if err == nil {
+			pairs := make([]string, 0, len(values))
+			for k, vs := range values {
+				for _, v := range vs {
+					pairs = append(pairs, url.QueryEscape(k)+"="+url.QueryEscape(v))
+				}
+			}
+			sort.Strings(pairs)
+			query = strings.Join(pairs, "&")
+		}
+	}
+	out := scheme + "://" + hostname
+	path := strings.TrimRight(parsed.Path, "/")
+	if path != "" {
+		out += path
+	}
+	if query != "" {
+		out += "?" + query
+	}
+	return out
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // sanitizeValue 递归清洗值（对齐 _sanitize_value）
 func sanitizeValue(value any) any {
 	switch v := value.(type) {
@@ -257,48 +295,6 @@ func isSafeTokenField(normalizedKey string) bool {
 		}
 	}
 	return false
-}
-
-// NormalizeEndpoint 端点 URL 归一化（对齐 _normalize_endpoint：
-// scheme/hostname 小写、默认端口省略、path 去尾斜杠、query 键序排序、保留 blank 值）
-func NormalizeEndpoint(value string) string {
-	text := strings.TrimSpace(value)
-	parsed, err := url.Parse(text)
-	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
-		return strings.TrimRight(text, "/")
-	}
-	scheme := strings.ToLower(parsed.Scheme)
-	hostname := strings.ToLower(parsed.Hostname())
-	if strings.Contains(hostname, ":") && !strings.HasPrefix(hostname, "[") {
-		hostname = "[" + hostname + "]"
-	}
-	port := parsed.Port()
-	if port != "" && (scheme != "https" || port != "443") && (scheme != "http" || port != "80") {
-		hostname = hostname + ":" + port
-	}
-	query := ""
-	if parsed.RawQuery != "" {
-		values, err := url.ParseQuery(parsed.RawQuery)
-		if err == nil {
-			pairs := make([]string, 0, len(values))
-			for k, vs := range values {
-				for _, v := range vs {
-					pairs = append(pairs, url.QueryEscape(k)+"="+url.QueryEscape(v))
-				}
-			}
-			sort.Strings(pairs)
-			query = strings.Join(pairs, "&")
-		}
-	}
-	out := scheme + "://" + hostname
-	path := strings.TrimRight(parsed.Path, "/")
-	if path != "" {
-		out += path
-	}
-	if query != "" {
-		out += "?" + query
-	}
-	return out
 }
 
 // canonicalJSON 键序排序的紧凑 JSON（等价 json.dumps(sort_keys=True, separators=(",",":"), ensure_ascii=False)）

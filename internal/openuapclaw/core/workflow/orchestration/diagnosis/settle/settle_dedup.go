@@ -10,12 +10,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// entityMergeThreshold 实体归一阈值（决议 7：caption 近邻 cos>阈值 → 复用既有
-// 实体名——表象/根因双侧同款；宁漏并不错并，31.8 讨论拍板口径）
-const entityMergeThreshold = 0.88
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ScoredEntity 近邻实体（caption 向量查询产物）
 type ScoredEntity struct {
 	// Name 既有实体名（subject/object 字段值）
@@ -23,13 +17,6 @@ type ScoredEntity struct {
 	// Score 相似度（cos）
 	Score float64
 }
-
-// EntityNeighbor 实体近邻查询（triples collection caption 向量 top-k；实现=装配层
-// embed+过滤查询闭包——对齐 HitCountProvider 函数注入惯例）
-type EntityNeighbor func(ctx context.Context, text string, topK int) ([]ScoredEntity, error)
-
-// EdgeLookup 边级字段全等查询（triples collection metadata 过滤；确定性零 embedding）
-type EdgeLookup func(ctx context.Context, filter map[string]string) ([]common.Triple, error)
 
 // DedupResult 归一+去重产物（archive 层据此分流：更新既有边 or 落新边）
 type DedupResult struct {
@@ -43,8 +30,20 @@ type DedupResult struct {
 	ToInsert []common.Triple
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// EntityNeighbor 实体近邻查询（triples collection caption 向量 top-k；实现=装配层
+// embed+过滤查询闭包——对齐 HitCountProvider 函数注入惯例）
+type EntityNeighbor func(ctx context.Context, text string, topK int) ([]ScoredEntity, error)
 
+// EdgeLookup 边级字段全等查询（triples collection metadata 过滤；确定性零 embedding）
+type EdgeLookup func(ctx context.Context, filter map[string]string) ([]common.Triple, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+// entityMergeThreshold 实体归一阈值（决议 7：caption 近邻 cos>阈值 → 复用既有
+// 实体名——表象/根因双侧同款；宁漏并不错并，31.8 讨论拍板口径）
+const entityMergeThreshold = 0.88
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NormalizeEntity 实体归一（决议 7）：近邻查询 top1 超阈值 → 复用既有实体名；
 // 否则保留原名。查询失败降级保留原名（归一是优化不是闸门）。
 func NormalizeEntity(ctx context.Context, name string, neighbor EntityNeighbor) string {
@@ -142,7 +141,6 @@ func NormalizeAndDedup(ctx context.Context, out *ExtractOut, symptomN, rootCause
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // remap 边端点归一重写（等于原摘要名 → 归一后名；其余端点原样）
 func remap(v, symptomOrig, rootCauseOrig string, res *DedupResult) string {
 	if v == symptomOrig && res.Symptom != "" {

@@ -127,7 +127,6 @@ type mainDeps struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultMode 默认运行模式
 	// Python: main.py:244 default="code.normal"
@@ -141,24 +140,6 @@ const (
 	// exitArgError 参数错误退出码
 	// Python: main.py:151 self.exit(2, ...)
 	exitArgError = 2
-)
-
-// errHelpRequested --help 触发的正常退出标记（非错误）。
-var errHelpRequested = errors.New("help requested")
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// argparse 五条错误消息的等价正则。
-// Python: main.py:84-120 _translate_argparse_error
-var (
-	argErrInvalidChoice = regexp.MustCompile(
-		`^(?:argument|参数) (\S+): invalid choice: (.+) \(choose from (.+)\)$`)
-	argErrRequired     = regexp.MustCompile(`^the following arguments are required: (.+)$`)
-	argErrUnrecognized = regexp.MustCompile(`^unrecognized arguments: (.+)$`)
-	argErrExpectedOne  = regexp.MustCompile(`^(?:argument|参数) (\S+): expected one argument$`)
-	argErrInvalidValue = regexp.MustCompile(`^(?:argument|参数) (\S+): invalid (\S+) value: (.+)$`)
-	// cobra 独有：未知 flag 用 "unknown flag: --x"，等价 argparse 的 unrecognized arguments
-	argErrUnknownFlag = regexp.MustCompile(`^unknown flag: (.+)$`)
 )
 
 // usageTemplate 中文 usage 模板（对齐 ChineseArgumentParser.format_help 的四项替换）。
@@ -187,8 +168,24 @@ const usageTemplate = `用法：
 使用 "{{.CommandPath}} [command] --help" 查看命令的更多信息。{{end}}
 `
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// errHelpRequested --help 触发的正常退出标记（非错误）。
+var errHelpRequested = errors.New("help requested")
 
+// argparse 五条错误消息的等价正则。
+// Python: main.py:84-120 _translate_argparse_error
+var (
+	argErrInvalidChoice = regexp.MustCompile(
+		`^(?:argument|参数) (\S+): invalid choice: (.+) \(choose from (.+)\)$`)
+	argErrRequired     = regexp.MustCompile(`^the following arguments are required: (.+)$`)
+	argErrUnrecognized = regexp.MustCompile(`^unrecognized arguments: (.+)$`)
+	argErrExpectedOne  = regexp.MustCompile(`^(?:argument|参数) (\S+): expected one argument$`)
+	argErrInvalidValue = regexp.MustCompile(`^(?:argument|参数) (\S+): invalid (\S+) value: (.+)$`)
+	// cobra 独有：未知 flag 用 "unknown flag: --x"，等价 argparse 的 unrecognized arguments
+	argErrUnknownFlag = regexp.MustCompile(`^unknown flag: (.+)$`)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RunMain 构建参数后按五分支分派，返回进程退出码。
 // Python: main.py:340-474 main
 func RunMain(argv []string) int {
@@ -214,7 +211,6 @@ func RunMain(argv []string) int {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // translateArgError 把参数解析错误消息翻译成中文。
 // Python: main.py:84-120 _translate_argparse_error
 //

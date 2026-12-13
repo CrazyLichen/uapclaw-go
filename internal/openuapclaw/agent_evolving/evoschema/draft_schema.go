@@ -11,21 +11,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// summaryLimit 经验摘要最大长度。
-	// Python: _SUMMARY_LIMIT (draft_schema.py:20)
-	summaryLimit = 160
-	// MaxEvolutionReviewProposals 审查 proposals 上限。
-	// Python: MAX_EVOLUTION_REVIEW_PROPOSALS (draft_schema.py:21)
-	MaxEvolutionReviewProposals = 3
-)
-
-// supportedExperienceSubjectKinds 支持的演进 experience subject kinds。
-// Python: SUPPORTED_EXPERIENCE_SUBJECT_KINDS (draft_schema.py:24)
-var supportedExperienceSubjectKinds = map[string]bool{"skill": true, "swarm-skill": true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EvolutionSubject 面向 agent 的演进 subject 信封。
 // Python: EvolutionSubject (draft_schema.py:36-49)
 type EvolutionSubject struct {
@@ -115,21 +100,22 @@ func (d SimplifyDraft) PersistenceView() map[string]any {
 	return map[string]any{"actions": copyActionItems(d.Actions)}
 }
 
-// copyActionItems 复制动作条目（Python dict(item) 等价）。
-func copyActionItems(items []map[string]any) []map[string]any {
-	copied := make([]map[string]any, len(items))
-	for i, item := range items {
-		c := make(map[string]any, len(item))
-		for k, v := range item {
-			c[k] = v
-		}
-		copied[i] = c
-	}
-	return copied
-}
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// summaryLimit 经验摘要最大长度。
+	// Python: _SUMMARY_LIMIT (draft_schema.py:20)
+	summaryLimit = 160
+	// MaxEvolutionReviewProposals 审查 proposals 上限。
+	// Python: MAX_EVOLUTION_REVIEW_PROPOSALS (draft_schema.py:21)
+	MaxEvolutionReviewProposals = 3
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// supportedExperienceSubjectKinds 支持的演进 experience subject kinds。
+// Python: SUPPORTED_EXPERIENCE_SUBJECT_KINDS (draft_schema.py:24)
+var supportedExperienceSubjectKinds = map[string]bool{"skill": true, "swarm-skill": true}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NormalizeEvolutionSubjectKind 归一化 legacy 演进 subject kind 别名。
 // Python: normalize_evolution_subject_kind (draft_schema.py:52-58)
 func NormalizeEvolutionSubjectKind(kind string) string {
@@ -320,6 +306,18 @@ func ValidateSimplifyRecordRefs(draft SimplifyDraft, existingRecordIDs map[strin
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// copyActionItems 复制动作条目（Python dict(item) 等价）。
+func copyActionItems(items []map[string]any) []map[string]any {
+	copied := make([]map[string]any, len(items))
+	for i, item := range items {
+		c := make(map[string]any, len(item))
+		for k, v := range item {
+			c[k] = v
+		}
+		copied[i] = c
+	}
+	return copied
+}
 
 // validationError 构造校验失败错误。
 // Python: _validation_error (draft_schema.py:27-32，ValidationError/SCHEMA_VALIDATE_INVALID)

@@ -1,4 +1,3 @@
-// Package health 部署健康检查。← intelli_router/health/checker.py
 package health
 
 import (
@@ -15,21 +14,6 @@ import (
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
-
-// 默认参数 ← health/checker.py:17-24
-const (
-	// DefaultCheckInterval 默认检查间隔（秒）
-	DefaultCheckInterval = 300
-	// DefaultCheckTimeout 默认检查超时（秒）
-	DefaultCheckTimeout = 5
-	// DefaultCheckMaxTokens 默认最大 tokens
-	DefaultCheckMaxTokens = 10
-)
-
-// DefaultCheckMessage 默认检查消息。← py:21 DEFAULT_CHECK_MESSAGE
-var DefaultCheckMessage = []map[string]any{{"role": "user", "content": "ping"}}
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // HealthCheckResult 健康检查结果。← health/checker.py:27 HealthCheckResult
 type HealthCheckResult struct {
@@ -71,8 +55,22 @@ type SDKHealthChecker struct {
 	mu      sync.Mutex
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// 默认参数 ← health/checker.py:17-24
+const (
+	// DefaultCheckInterval 默认检查间隔（秒）
+	DefaultCheckInterval = 300
+	// DefaultCheckTimeout 默认检查超时（秒）
+	DefaultCheckTimeout = 5
+	// DefaultCheckMaxTokens 默认最大 tokens
+	DefaultCheckMaxTokens = 10
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// DefaultCheckMessage 默认检查消息。← py:21 DEFAULT_CHECK_MESSAGE
+var DefaultCheckMessage = []map[string]any{{"role": "user", "content": "ping"}}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSDKHealthChecker 构造。← checker.py:41-61 __init__
 //
 // CheckMessage 拷贝存储：默认值不能是模块级可变对象（所有未传参实例会共享

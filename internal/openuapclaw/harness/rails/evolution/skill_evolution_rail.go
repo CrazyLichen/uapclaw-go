@@ -175,11 +175,11 @@ type SkillEvolutionRail struct {
 	systemPromptBuilder saprompts.SystemPromptBuilderInterface
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // SkillEvolutionRailOption SkillEvolutionRail 构造选项函数。
 type SkillEvolutionRailOption func(*SkillEvolutionRail)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// maxProcessedSignalKeys 已处理信号指纹最大数量
 	// Python: _MAX_PROCESSED_SIGNAL_KEYS = 500
@@ -206,10 +206,6 @@ const (
 	evalSnippetPostPresentMaxChars = 800
 )
 
-// nonRegularSkillKinds 非常规技能 kind 闭集（排除出 1D 演进检测）。
-// Python: _NON_REGULAR_SKILL_KINDS = {"team-skill", "swarm-skill"}
-var nonRegularSkillKinds = map[string]bool{"team-skill": true, "swarm-skill": true}
-
 // autoSkillEvolutionFollowUpTag 审查自检 follow-up 包裹标签。
 // Python: _AUTO_SKILL_EVOLUTION_FOLLOW_UP_TAG（:92）
 const autoSkillEvolutionFollowUpTag = "auto_skill_evolution_review_followup"
@@ -228,6 +224,11 @@ const reviewFollowupPromptEN = "This runtime-inserted Skill evolution self-check
 	"update; do not re-evaluate the runtime trigger threshold.\n" +
 	"If suggesting, append only one or two sentences to the normal final reply and include both the reusable update " +
 	"and the Skill evolution question; otherwise reply naturally without mentioning this reminder or internal judgment."
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// nonRegularSkillKinds 非常规技能 kind 闭集（排除出 1D 演进检测）。
+// Python: _NON_REGULAR_SKILL_KINDS = {"team-skill", "swarm-skill"}
+var nonRegularSkillKinds = map[string]bool{"team-skill": true, "swarm-skill": true}
 
 // skillMDRE 从文件路径提取技能名的正则（SKILL.md 路径形态）。
 // Python: SkillEvolutionRail._SKILL_MD_RE（:154）
@@ -248,8 +249,6 @@ var subjectLabels = map[string]string{
 // Python: SkillEvolutionRail._EXPERIENCE_INDEX_ID_RE（:157）
 var experienceIndexIDRE = regexp.MustCompile(`(?:#|/)(ev_[A-Za-z0-9_-]+)\b`)
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // experienceRecordHeadingRE 匹配经验记录标题行中的 record ID。
 // Python: SkillEvolutionRail._EXPERIENCE_RECORD_HEADING_RE
 var experienceRecordHeadingRE = regexp.MustCompile(`#+\s*\[([A-Za-z0-9_-]+)\]`)
@@ -264,7 +263,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSkillEvolutionRail 创建 SkillEvolutionRail 实例。
 // 必选参数：skillsDir（技能目录）、llmModel（LLM 客户端）、model（模型名称）、language（语言）。
 // 可选参数通过 Functional Options 覆盖默认配置。
@@ -1821,7 +1819,6 @@ func (r *SkillEvolutionRail) buildDuplicateCheckPrompt(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // parseDuplicateCheckResponse 解析 LLM 返回的去重 JSON。
 // 对齐 Python: SkillEvolutionSharingMixin._parse_duplicate_check_response(shared_records, raw_response)
 func parseDuplicateCheckResponse(
@@ -2252,8 +2249,6 @@ func (r *SkillEvolutionRail) skillForExperienceDetailFile(filePath string) strin
 func (r *SkillEvolutionRail) normalizeNameSet() []string {
 	return r.disabledSkills
 }
-
-// ─── 包级辅助函数 ───
 
 // appendUniqueSignal 追加去重信号，返回更新后的切片。
 // 对齐 Python: SkillEvolutionRail._append_unique_signal(signals, signal)

@@ -102,13 +102,25 @@ type ExecutorAgentParams struct {
 	DeclaredWritePaths []string
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// PlannerAgentParams 开单 agent 构造参数（Python create_action_planning_agent 关键字参数收拢）。
+type PlannerAgentParams struct {
+	// ModelConfigRef 模型配置文件引用
+	ModelConfigRef string
+	// Workspace 工作空间路径
+	Workspace string
+	// AgentSkillsDirs agent 技能目录
+	AgentSkillsDirs []string
+	// ActionDefinitions 动作定义清单（harness_rsi.ActionDefinition；类型别名别名导入）
+	ActionDefinitions []harnessrsi.ActionDefinition
+	// HarnessSummaries 角色 harness 结构摘要（结构护栏构造时注入——D-c2-4）
+	HarnessSummaries map[string]string
+}
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // agentsBridge 子包能力桥（agents 包 init 注册；测试可在同包内覆写单项）。
 var agentsBridge = AgentsBridge{}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RegisterAgentsBridge 注册子包能力桥（由 agents 包 init 调用）。
 func RegisterAgentsBridge(bridge AgentsBridge) {
 	agentsBridge = bridge
@@ -127,20 +139,4 @@ func RestoreAgentsBridge(saved AgentsBridge) {
 // ReplaceAgentsBridge 整体替换能力桥（依赖注入入口；组合根/测试使用）。
 func ReplaceAgentsBridge(bridge AgentsBridge) {
 	agentsBridge = bridge
-}
-
-// ──────────────────────────── 结构体（c2 扩展） ────────────────────────────
-
-// PlannerAgentParams 开单 agent 构造参数（Python create_action_planning_agent 关键字参数收拢）。
-type PlannerAgentParams struct {
-	// ModelConfigRef 模型配置文件引用
-	ModelConfigRef string
-	// Workspace 工作空间路径
-	Workspace string
-	// AgentSkillsDirs agent 技能目录
-	AgentSkillsDirs []string
-	// ActionDefinitions 动作定义清单（harness_rsi.ActionDefinition；类型别名别名导入）
-	ActionDefinitions []harnessrsi.ActionDefinition
-	// HarnessSummaries 角色 harness 结构摘要（结构护栏构造时注入——D-c2-4）
-	HarnessSummaries map[string]string
 }

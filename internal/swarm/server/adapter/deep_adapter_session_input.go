@@ -29,59 +29,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// sessionInputLedger 全局在途条目账本（BoundaryGuard 消费；进程级，键为 display 文本）。
-var sessionInputLedger = NewSessionInputLedger()
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// DeliverSessionInput 向本会话提交补充输入（独立于问答应答）。
-// Python: agent_adapter/interface.py deliver_session_input（:3782-3841）
-//
-// 步骤：resolve mode → interrupt-resume/无 mode 拒绝 → ValidateSessionInput →
-// 逐 chunk 转发；steer 模式下首个 runtime.accepted（input_boundary != "stream"）
-// 触发历史落盘（is_supplemental_input extra），只落一次。
-func (d *DeepAdapter) DeliverSessionInput(
-	ctx context.Context, request *schema.AgentRequest, inputs map[string]any,
-) (<-chan *schema.AgentResponseChunk, error) {
-	params := requestParamsOf(request)
-	// ① interrupt 恢复载荷或无 input_mode：补充输入必须显式声明意图
-	// Python: if is_interrupt_resume_payload(request.params) or input_mode is None: raise ValueError
-	mode := session.ResolveSessionInputMode(params)
-	if isInterruptResumePayload(params) || mode == nil {
-		return nil, contextCanceledError("supplemental input requires an explicit input mode")
-	}
-	// ② 整体形状校验（文案逐字对齐 runtime/session_input.go）
-	if err := session.ValidateSessionInput(params); err != nil {
-		return nil, err
-	}
-
-	historyPersisted := false
-	out := make(chan *schema.AgentResponseChunk, 64)
-	implCh, implErr := d.deliverSessionInputImpl(ctx, request, inputs)
-	if implErr != nil {
-		return nil, implErr
-	}
-	go func() {
-		defer close(out)
-		for chunk := range implCh {
-			// ③ steer 首个 accepted（无 input_boundary）→ 历史 extra 落盘
-			// Python: payload.get("event_type") == "runtime.accepted"
-			//         and payload.get("input_boundary") != "stream" 且仅一次
-			if !historyPersisted && *mode == session.SessionInputModeSteer {
-				payload := chunk.Payload
-				if et, _ := payload["event_type"].(string); et == "runtime.accepted" {
-					if _, isStream := payload["input_boundary"]; !isStream {
-						d.recordSupplementalHistory(request, params)
-						historyPersisted = true
-					}
-				}
-			}
-			out <- chunk
-		}
-	}()
-	return out, nil
-}
-
 // DeliverActiveSessionInputResult 活跃轮投递结果。
 type DeliverActiveSessionInputResult struct {
 	// Accepted 是否命中活跃轮并已入队（false = 需要新输出宿主，走 idle 分流）
@@ -338,6 +285,84 @@ func (d *DeepAdapter) recordSupplementalHistory(request *schema.AgentRequest, pa
 		Msg("supplemental input history persisted")
 }
 
+// sessionInputPlainError 普通错误载体（非拒收语义，直接上抛给调用方）。
+type sessionInputPlainError struct{ msg string }
+
+func (e *sessionInputPlainError) Error() string { return e.msg }
+
+// ──────────────────────────── 常量 ────────────────────────────
+// CallbackOnUserMessageKind 事件种类占位（防未使用导入；投递链后续接线扩展点）。
+const CallbackOnUserMessageKind = "on_user_message"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// sessionInputLedger 全局在途条目账本（BoundaryGuard 消费；进程级，键为 display 文本）。
+var sessionInputLedger = NewSessionInputLedger()
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// DeliverSessionInput 向本会话提交补充输入（独立于问答应答）。
+// Python: agent_adapter/interface.py deliver_session_input（:3782-3841）
+//
+// 步骤：resolve mode → interrupt-resume/无 mode 拒绝 → ValidateSessionInput →
+// 逐 chunk 转发；steer 模式下首个 runtime.accepted（input_boundary != "stream"）
+// 触发历史落盘（is_supplemental_input extra），只落一次。
+func (d *DeepAdapter) DeliverSessionInput(
+	ctx context.Context, request *schema.AgentRequest, inputs map[string]any,
+) (<-chan *schema.AgentResponseChunk, error) {
+	params := requestParamsOf(request)
+	// ① interrupt 恢复载荷或无 input_mode：补充输入必须显式声明意图
+	// Python: if is_interrupt_resume_payload(request.params) or input_mode is None: raise ValueError
+	mode := session.ResolveSessionInputMode(params)
+	if isInterruptResumePayload(params) || mode == nil {
+		return nil, contextCanceledError("supplemental input requires an explicit input mode")
+	}
+	// ② 整体形状校验（文案逐字对齐 runtime/session_input.go）
+	if err := session.ValidateSessionInput(params); err != nil {
+		return nil, err
+	}
+
+	historyPersisted := false
+	out := make(chan *schema.AgentResponseChunk, 64)
+	implCh, implErr := d.deliverSessionInputImpl(ctx, request, inputs)
+	if implErr != nil {
+		return nil, implErr
+	}
+	go func() {
+		defer close(out)
+		for chunk := range implCh {
+			// ③ steer 首个 accepted（无 input_boundary）→ 历史 extra 落盘
+			// Python: payload.get("event_type") == "runtime.accepted"
+			//         and payload.get("input_boundary") != "stream" 且仅一次
+			if !historyPersisted && *mode == session.SessionInputModeSteer {
+				payload := chunk.Payload
+				if et, _ := payload["event_type"].(string); et == "runtime.accepted" {
+					if _, isStream := payload["input_boundary"]; !isStream {
+						d.recordSupplementalHistory(request, params)
+						historyPersisted = true
+					}
+				}
+			}
+			out <- chunk
+		}
+	}()
+	return out, nil
+}
+
+// sessionInputExecutionLookup execution 账本查询闭包（门面装配注入；
+// nil → 跳过 expected_execution_id 复核，与 Python runtime 缺席一致）。
+var sessionInputExecutionLookup atomic.Pointer[func(string) *session.SessionExecutionHandle]
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// SetSessionInputExecutionLookup 供门面装配注入账本查询（生产接线点）。
+func SetSessionInputExecutionLookup(fn func(string) *session.SessionExecutionHandle) {
+	if fn == nil {
+		sessionInputExecutionLookup.Store(nil)
+		return
+	}
+	sessionInputExecutionLookup.Store(&fn)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // steerMediaItemsOf 取准入校验后的图片引用列表（shape 已由 ValidateSessionInput 保证）。
 func steerMediaItemsOf(params map[string]any) []map[string]any {
 	rawItems, ok := params["media_items"].([]any)
@@ -380,18 +405,10 @@ func contextCanceledError(msg string) error {
 	return &sessionInputPlainError{msg: msg}
 }
 
-// sessionInputPlainError 普通错误载体（非拒收语义，直接上抛给调用方）。
-type sessionInputPlainError struct{ msg string }
-
-func (e *sessionInputPlainError) Error() string { return e.msg }
-
 // nowUnixSeconds 当前秒级时间戳（历史时间戳口径与 Python time.time() 一致）。
 func nowUnixSeconds() int64 {
 	return time.Now().Unix()
 }
-
-// CallbackOnUserMessageKind 事件种类占位（防未使用导入；投递链后续接线扩展点）。
-const CallbackOnUserMessageKind = "on_user_message"
 
 // withInstanceLocked 在实例交互临界区内执行 fn（对齐 Python "no await may
 // separate the target check from enqueueing"——Go 以 DeepAgent 的
@@ -400,25 +417,12 @@ func withInstanceLocked(instance *harness.DeepAgent, fn func() error) error {
 	return instance.WithInteractionLock(func() error { return fn() })
 }
 
-// sessionInputExecutionLookup execution 账本查询闭包（门面装配注入；
-// nil → 跳过 expected_execution_id 复核，与 Python runtime 缺席一致）。
-var sessionInputExecutionLookup atomic.Pointer[func(string) *session.SessionExecutionHandle]
-
 // executionLookupOf 取注入的账本查询闭包。
 func executionLookupOf(request *schema.AgentRequest) func(string) *session.SessionExecutionHandle {
 	if fn := sessionInputExecutionLookup.Load(); fn != nil {
 		return *fn
 	}
 	return nil
-}
-
-// SetSessionInputExecutionLookup 供门面装配注入账本查询（生产接线点）。
-func SetSessionInputExecutionLookup(fn func(string) *session.SessionExecutionHandle) {
-	if fn == nil {
-		sessionInputExecutionLookup.Store(nil)
-		return
-	}
-	sessionInputExecutionLookup.Store(&fn)
 }
 
 // classifyNotAccepted not-accepted 后的竞态分类（纯函数，Python :18857-18878 一比一）。

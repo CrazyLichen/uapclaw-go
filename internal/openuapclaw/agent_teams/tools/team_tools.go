@@ -194,8 +194,60 @@ type SendMessageTool struct {
 	team *TeamBackend
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// VerifyTaskTool 评审人判定工具（verify gate，reviewer only）。
+// 带验收人的任务由作者完成时进入 IN_REVIEW；名单上的验收人以此工具投出
+// pass/fail 判定。判定的效果由团队 dispatch-mode 策略决定（manager 内选择，
+// 按模式的 desc_key 描述）：autonomous 直接应用首个判定；scheduled 记票并
+// 由 leader 侧调度器计票结算（F_62）。manager 强制调用者是任务验收人且非作者。
+//
+// Python: VerifyTaskTool (tool_task.py L2238-2305)。
+type VerifyTaskTool struct {
+	TeamTool
+	// taskManager 任务管理器
+	taskManager *TeamTaskManager
+}
 
+// Invoke 执行评审判定。
+// Python: VerifyTaskTool.invoke (tool_task.py L2262-2287)。
+func (t *VerifyTaskTool) Invoke(ctx context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
+	taskID := strings.TrimSpace(fmt.Sprint(inputs["task_id"]))
+	if taskID == "" || taskID == "<nil>" {
+		return toolError("'task_id' is required")
+	}
+	decision := strings.TrimSpace(fmt.Sprint(inputs["decision"]))
+	if decision == "<nil>" {
+		decision = ""
+	}
+	feedback := strings.TrimSpace(fmt.Sprint(inputs["feedback"]))
+	if feedback == "<nil>" {
+		feedback = ""
+	}
+
+	result, err := t.taskManager.VerifyTask(ctx, taskID, decision, feedback)
+	if err != nil {
+		return toolError(err.Error())
+	}
+	if !result.OK {
+		return toolError(result.Reason)
+	}
+	data := map[string]any{"task_id": taskID, "decision": strings.ToLower(decision)}
+	if feedback != "" {
+		data["feedback"] = feedback
+	}
+	if result.Data != nil {
+		// scheduled dispatch（F_62）：调用只记票，判定未定——回传计票快照，
+		// reviewer 无需再跑一次 view_task 就知道当前轮进度。
+		data["tally"] = result.Data
+	}
+	return toolSuccess(data)
+}
+
+// Stream 实现 Tool 接口（不支持流式调用）。
+func (t *VerifyTaskTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
+	return nil, tool.ErrStreamNotSupported
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 工具权限集合，对齐 Python LEADER_ONLY_TOOLS / MEMBER_ONLY_TOOLS / SHARED_TOOLS / HUMAN_AGENT_TOOLS。
 // Python: tools/team_tools.py L94-155
 const (
@@ -211,7 +263,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // memberNamePattern 成员名正则，对齐 Python _MEMBER_NAME_PATTERN。
 // Python: _MEMBER_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9-]*$")
 var memberNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
@@ -238,8 +289,11 @@ var leaderSet = mergeSets(leaderOnlySet, sharedSet)
 // memberSet Teammate 可用工具名集合 = Teammate 专用 + 共用。
 var memberSet = mergeSets(memberOnlySet, sharedSet)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// inlineMemberLifetimes 内联成员的合法退役策略。
+// Python: _MEMBER_LIFETIMES (tool_task.py:82)
+var inlineMemberLifetimes = []string{"shutdown", "dormant"}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CreateTeamTools 创建角色相关的团队工具实例列表。
 // Python: create_team_tools() (tools/team_tools.py L1474)
 //
@@ -391,8 +445,31 @@ func MemberNameRegexp() *regexp.Regexp {
 	return memberNamePattern
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// NewVerifyTaskToolInstance 构造 verify_task 工具单实例（临时 reviewer harness
+// 装配用）。descKey 按 dispatch mode 选择 verify_task/verify_task_scheduled。
+// Python: VerifyTaskTool(task_manager, t, desc_key=...)（tool_task.py L2238）。
+func NewVerifyTaskToolInstance(taskManager *TeamTaskManager, language string, descKey string) tool.Tool {
+	return newVerifyTaskTool(taskManager, locales.MakeTranslator(atschema.Language(language)), descKey)
+}
 
+// NewViewTaskToolInstance 构造 view_task 工具单实例（临时 reviewer harness
+// 装配用）。descKey 按 dispatch mode 选择 view_task/view_task_reviewer。
+// Python: ViewTaskToolV2(task_manager, t, desc_key=...)（tool_task.py L1374）。
+func NewViewTaskToolInstance(taskManager *TeamTaskManager, language string, descKey string) tool.Tool {
+	return newViewTaskTool(taskManager, locales.MakeTranslator(atschema.Language(language)))
+}
+
+// NewUpdateTaskToolInstance 构造 update_task 工具单实例（集成装配用）。
+func NewUpdateTaskToolInstance(agentTeam *TeamBackend, language string) *UpdateTaskTool {
+	return newUpdateTaskTool(agentTeam, locales.MakeTranslator(atschema.Language(language)))
+}
+
+// NewClaimTaskToolInstance 构造 claim_task 工具单实例（集成装配用）。
+func NewClaimTaskToolInstance(taskManager *TeamTaskManager, language string) *ClaimTaskTool {
+	return newClaimTaskTool(taskManager, locales.MakeTranslator(atschema.Language(language)))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // toolSuccess 构造成功的工具返回（对齐 Python ToolOutput(success=True, data=...)）。
 func toolSuccess(data map[string]any) (map[string]any, error) {
 	return map[string]any{"success": true, "data": data}, nil
@@ -581,59 +658,6 @@ func newViewTaskTool(taskManager *TeamTaskManager, t locales.Translator) *ViewTa
 			}, nil)),
 		taskManager: taskManager,
 	}
-}
-
-// VerifyTaskTool 评审人判定工具（verify gate，reviewer only）。
-// 带验收人的任务由作者完成时进入 IN_REVIEW；名单上的验收人以此工具投出
-// pass/fail 判定。判定的效果由团队 dispatch-mode 策略决定（manager 内选择，
-// 按模式的 desc_key 描述）：autonomous 直接应用首个判定；scheduled 记票并
-// 由 leader 侧调度器计票结算（F_62）。manager 强制调用者是任务验收人且非作者。
-//
-// Python: VerifyTaskTool (tool_task.py L2238-2305)。
-type VerifyTaskTool struct {
-	TeamTool
-	// taskManager 任务管理器
-	taskManager *TeamTaskManager
-}
-
-// Invoke 执行评审判定。
-// Python: VerifyTaskTool.invoke (tool_task.py L2262-2287)。
-func (t *VerifyTaskTool) Invoke(ctx context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
-	taskID := strings.TrimSpace(fmt.Sprint(inputs["task_id"]))
-	if taskID == "" || taskID == "<nil>" {
-		return toolError("'task_id' is required")
-	}
-	decision := strings.TrimSpace(fmt.Sprint(inputs["decision"]))
-	if decision == "<nil>" {
-		decision = ""
-	}
-	feedback := strings.TrimSpace(fmt.Sprint(inputs["feedback"]))
-	if feedback == "<nil>" {
-		feedback = ""
-	}
-
-	result, err := t.taskManager.VerifyTask(ctx, taskID, decision, feedback)
-	if err != nil {
-		return toolError(err.Error())
-	}
-	if !result.OK {
-		return toolError(result.Reason)
-	}
-	data := map[string]any{"task_id": taskID, "decision": strings.ToLower(decision)}
-	if feedback != "" {
-		data["feedback"] = feedback
-	}
-	if result.Data != nil {
-		// scheduled dispatch（F_62）：调用只记票，判定未定——回传计票快照，
-		// reviewer 无需再跑一次 view_task 就知道当前轮进度。
-		data["tally"] = result.Data
-	}
-	return toolSuccess(data)
-}
-
-// Stream 实现 Tool 接口（不支持流式调用）。
-func (t *VerifyTaskTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
-	return nil, tool.ErrStreamNotSupported
 }
 
 // newVerifyTaskTool 创建 VerifyTaskTool 实例。
@@ -1700,12 +1724,6 @@ func extractStringSlice(m map[string]any, key string) []string {
 	}
 }
 
-// ──────────────────────────── 内联成员 ────────────────────────────
-
-// inlineMemberLifetimes 内联成员的合法退役策略。
-// Python: _MEMBER_LIFETIMES (tool_task.py:82)
-var inlineMemberLifetimes = []string{"shutdown", "dormant"}
-
 // inlineMemberParam 构造 create_task 的 member 对象 schema。
 //
 // ⤵️ 上游 member 还支持 expert / group / cli_agent / external_cli（模板成员与
@@ -1976,32 +1994,4 @@ func containsString(items []string, target string) bool {
 func stringField(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return v
-}
-
-// ──────────────────────────── 评审半区单实例导出（25.2b） ────────────────────────────
-
-// NewVerifyTaskToolInstance 构造 verify_task 工具单实例（临时 reviewer harness
-// 装配用）。descKey 按 dispatch mode 选择 verify_task/verify_task_scheduled。
-// Python: VerifyTaskTool(task_manager, t, desc_key=...)（tool_task.py L2238）。
-func NewVerifyTaskToolInstance(taskManager *TeamTaskManager, language string, descKey string) tool.Tool {
-	return newVerifyTaskTool(taskManager, locales.MakeTranslator(atschema.Language(language)), descKey)
-}
-
-// NewViewTaskToolInstance 构造 view_task 工具单实例（临时 reviewer harness
-// 装配用）。descKey 按 dispatch mode 选择 view_task/view_task_reviewer。
-// Python: ViewTaskToolV2(task_manager, t, desc_key=...)（tool_task.py L1374）。
-func NewViewTaskToolInstance(taskManager *TeamTaskManager, language string, descKey string) tool.Tool {
-	return newViewTaskTool(taskManager, locales.MakeTranslator(atschema.Language(language)))
-}
-
-// ──────────────────────────── 单实例导出（25.4 集成装配用） ────────────────────────────
-
-// NewUpdateTaskToolInstance 构造 update_task 工具单实例（集成装配用）。
-func NewUpdateTaskToolInstance(agentTeam *TeamBackend, language string) *UpdateTaskTool {
-	return newUpdateTaskTool(agentTeam, locales.MakeTranslator(atschema.Language(language)))
-}
-
-// NewClaimTaskToolInstance 构造 claim_task 工具单实例（集成装配用）。
-func NewClaimTaskToolInstance(taskManager *TeamTaskManager, language string) *ClaimTaskTool {
-	return newClaimTaskTool(taskManager, locales.MakeTranslator(atschema.Language(language)))
 }

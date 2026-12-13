@@ -35,10 +35,6 @@ import (
 	harnessconfig "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/harness_config"
 )
 
-const logComponentCB = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CaseExecutionBackend 用例执行策略接口。
 // Python: case_backend.py:75 CaseExecutionBackend(Protocol)。
 type CaseExecutionBackend interface {
@@ -71,8 +67,10 @@ type SingleHarnessExecutionBackend struct {
 	opsMu sync.Mutex
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentCB = logger.ComponentAgentCore
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSingleHarnessExecutionBackend 构造单 harness 后端。
 // Python: case_backend.py:96-100（config 注入；processor 走进程级 demand 单例）。
 func NewSingleHarnessExecutionBackend(cfg *config.EvaluatorConfig) *SingleHarnessExecutionBackend {

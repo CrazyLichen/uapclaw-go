@@ -17,6 +17,9 @@ import (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+var _ = strings.TrimSpace
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // LoadExactGlobalPool 按 manifest ID 读取仍有效的全局池
 // （topic_product.py:4553-4637）。
 func LoadExactGlobalPool(store *TopicStarterStore, manifestID any) (map[string]any, []map[string]any) {
@@ -462,7 +465,6 @@ func (p *TopicPipeline) RefreshNews(config *ArkBackgroundConfig,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // arkInvokerOf 接口到底层 *ArkStageInvoker（audited 包装需要具体类型）。
 func arkInvokerOf(invoker TopicStageInvoker) *ArkStageInvoker {
 	if direct, ok := invoker.(*ArkStageInvoker); ok {
@@ -481,5 +483,3 @@ func rejectionReasonOf(err error) string {
 	}
 	return "terminal_generation_failed"
 }
-
-var _ = strings.TrimSpace

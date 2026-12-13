@@ -51,8 +51,30 @@ type ServiceContext struct {
 	ModelResolver       *ModelConfigResolver
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// artifactSinkAdapter ArtifactService → 事件消费 ArtifactSink 缝。
+type artifactSinkAdapter struct{ s *ArtifactService }
 
+// MakeSnapshot 快照代理。
+func (a artifactSinkAdapter) MakeSnapshot(taskID, ref, nodeID string, artifacts []RsiArtifactPath) string {
+	return a.s.MakeSnapshot(taskID, ref, nodeID, artifacts)
+}
+
+// Locate 快照定位代理。
+func (a artifactSinkAdapter) Locate(taskID, artifactID string) (string, bool) {
+	file, err := a.s.Locate(taskID, &artifactID)
+	if err != nil {
+		return "", false
+	}
+	return file.Path, true
+}
+
+// readerAdapter read_state 缝适配。
+type readerAdapter struct{ a ScenarioAdapter }
+
+// ReadState 快照读取。
+func (r readerAdapter) ReadState(taskID string) map[string]any { return r.a.ReadState(taskID) }
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewServiceContext 构造组合根（adapters 由 RegisterAdapters 注入）。
 func NewServiceContext(tasksRoot string, workerPushCallbacks map[string]func(string, string, map[string]any) error,
 	harnessMaterializer *TaskMaterializer, modelResolver *ModelConfigResolver) *ServiceContext {
@@ -178,24 +200,6 @@ func (c *ServiceContext) RecoverWorkspace() map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// artifactSinkAdapter ArtifactService → 事件消费 ArtifactSink 缝。
-type artifactSinkAdapter struct{ s *ArtifactService }
-
-// MakeSnapshot 快照代理。
-func (a artifactSinkAdapter) MakeSnapshot(taskID, ref, nodeID string, artifacts []RsiArtifactPath) string {
-	return a.s.MakeSnapshot(taskID, ref, nodeID, artifacts)
-}
-
-// Locate 快照定位代理。
-func (a artifactSinkAdapter) Locate(taskID, artifactID string) (string, bool) {
-	file, err := a.s.Locate(taskID, &artifactID)
-	if err != nil {
-		return "", false
-	}
-	return file.Path, true
-}
-
 // workerAdapters worker 内部 adapter 表引用。
 func workerAdapters(w *Worker) map[string]ScenarioAdapter { return w.adapters }
 
@@ -230,12 +234,6 @@ func providerReaderOf(c *ServiceContext) func(scenario, artifactType string) Pro
 		return readerAdapter{adapter}
 	}
 }
-
-// readerAdapter read_state 缝适配。
-type readerAdapter struct{ a ScenarioAdapter }
-
-// ReadState 快照读取。
-func (r readerAdapter) ReadState(taskID string) map[string]any { return r.a.ReadState(taskID) }
 
 // workspaceRoot 用户工作区（品牌映射 uapclawswarm）。
 func workspaceRoot() string {

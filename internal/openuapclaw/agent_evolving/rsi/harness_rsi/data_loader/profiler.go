@@ -7,11 +7,6 @@ import (
 	"strings"
 )
 
-// UnknownValue 未知值占位（对齐 UNKNOWN_VALUE）
-const UnknownValue = "unknown"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DatasetProfiler 数据集画像助手（对齐 DatasetProfiler；静态方法 → 包级函数）
 type DatasetProfiler struct{}
 
@@ -52,6 +47,11 @@ func (DatasetProfiler) Profile(cases []map[string]any, balanceKeys []string) map
 	}
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// UnknownValue 未知值占位（对齐 UNKNOWN_VALUE）
+const UnknownValue = "unknown"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CaseValue 从顶层字段或嵌套 metadata 读取均衡值（对齐 case_value）
 func CaseValue(caseMapping map[string]any, key string) string {
 	value := caseMapping[key]
@@ -88,7 +88,6 @@ func CaseID(caseMapping map[string]any) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // profileQuality 画像质量分级（对齐 _profile_quality）
 func profileQuality(totalCases, warningCount int) string {
 	if totalCases == 0 {

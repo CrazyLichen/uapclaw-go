@@ -33,6 +33,20 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// MCPServerConfigOptions BuildMCPServerConfig 的具名形参（对齐 Python keyword-only 形参）。
+type MCPServerConfigOptions struct {
+	// ServerIDScope 非空时用于派生稳定 server_id；为空保留 openjiuwen 默认随机 id 行为。
+	// Python: server_id_scope (mcp_config.py:132)
+	ServerIDScope string
+	// CredentialResolver `${VAR}` 占位解析器；nil 时占位保持字面量（向后兼容）。
+	// Python: credential_resolver (mcp_config.py:133)
+	CredentialResolver func(string) string
+	// ResolveNodeLauncher 缺失的 npx/npm 经 corepack 路由；仅对真正会被 spawn 的配置开启。
+	// Python: resolve_node_launcher (mcp_config.py:134)
+	ResolveNodeLauncher bool
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// stdioTransport / 其余合法 transport 值。
 	// Python: build_mcp_server_config 的白名单集合 (mcp_config.py:155)
@@ -43,6 +57,7 @@ const (
 	mcpTransportStreamableUnder = "streamable_http"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // nodePackageRunners stdio 启动器中 Hub MCP 常见声明的 Node 族（如 amap 用 npx）。
 // Python: _NODE_PACKAGE_RUNNERS (mcp_config.py:111)
 var nodePackageRunners = map[string]bool{"npx": true, "npm": true}
@@ -50,15 +65,12 @@ var nodePackageRunners = map[string]bool{"npx": true, "npm": true}
 // placeholderRe `${VAR}` 占位符。Python: _PLACEHOLDER_RE (mcp_config.py:33)
 var placeholderRe = regexp.MustCompile(`\$\{(\w+)\}`)
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // lookPathPath 注入点：Python 测试 monkeypatch shutil.which 的 Go 等价物
 // （包级函数变量，测试可替换）。生产恒 exec.LookPath。
 // Python: shutil.which (mcp_config.py:122/:124)
 var lookPathFn = exec.LookPath
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // BuildMcpCredentialResolver 为一个 MCP 构建 `${VAR}` 解析器：
 // CredentialStore(name) ∪ os.environ。单 agent 与团队装配路径共用，
 // 保证两侧占位解析一致。无存储凭据时返回 nil（占位保持字面量，对应
@@ -143,19 +155,6 @@ func ResolveNodePackageRunner(command string, args []string) (string, []string) 
 		return command, args
 	}
 	return "corepack", append([]string{command}, args...)
-}
-
-// MCPServerConfigOptions BuildMCPServerConfig 的具名形参（对齐 Python keyword-only 形参）。
-type MCPServerConfigOptions struct {
-	// ServerIDScope 非空时用于派生稳定 server_id；为空保留 openjiuwen 默认随机 id 行为。
-	// Python: server_id_scope (mcp_config.py:132)
-	ServerIDScope string
-	// CredentialResolver `${VAR}` 占位解析器；nil 时占位保持字面量（向后兼容）。
-	// Python: credential_resolver (mcp_config.py:133)
-	CredentialResolver func(string) string
-	// ResolveNodeLauncher 缺失的 npx/npm 经 corepack 路由；仅对真正会被 spawn 的配置开启。
-	// Python: resolve_node_launcher (mcp_config.py:134)
-	ResolveNodeLauncher bool
 }
 
 // BuildMCPServerConfig 从单个 mcp.servers 条目构建 McpServerConfig；非法返回 nil。
@@ -295,7 +294,6 @@ func BuildEnabledMCPServerConfigs(configBase map[string]any, serverIDScope strin
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // numericTimeout 读 timeout_s：Python isinstance((int, float)) 且 >0 才有效，
 // 其余得 0（构建函数视作未设置）。
 func numericTimeout(v any) float64 {

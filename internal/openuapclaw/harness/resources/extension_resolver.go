@@ -28,17 +28,102 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// ResourceRef 本次 load 实际应用的一个运行时绑定引用。
+// Python: extension_resolver.py:52-57 ResourceRef
+type ResourceRef struct {
+	// Kind 资源类别
+	Kind ResourceKind `json:"kind"`
+	// Identity 资源标识（工具名 / server_id / rail 类型名 / 段落名 / 技能目录 / subagent key）
+	Identity string `json:"identity"`
+	// Extra 类别相关的附加事实（ability_names / server_name / mode+directory / 快照等）
+	Extra map[string]any `json:"extra,omitempty"`
+}
+
+// LoadRecord 一次 Plugin / AgentTemplate 热加载产出的事实。
+// Python: extension_resolver.py:60-65 LoadRecord
+type LoadRecord struct {
+	// LoadID 32 位十六进制 uuid4().hex 等价
+	LoadID string `json:"load_id"`
+	// SourceURI 文件型加载的 manifest 绝对路径；内存 Spec 加载为 nil
+	SourceURI string `json:"source_uri,omitempty"`
+	// Refs 本次 load 产生的绑定引用（卸载时逆序撤销）
+	Refs []ResourceRef `json:"refs,omitempty"`
+}
+
+// ResolvedSkill 解析后的技能目录引用。
+// Python: extension_resolver.py:68-74 ResolvedSkill（frozen dataclass）
+type ResolvedSkill struct {
+	// Directory 技能目录绝对路径
+	Directory string
+	// Mode 加载模式："all" / "auto_list"
+	Mode string
+	// EnabledSkills 显式启用列表；nil 表示全量启用
+	EnabledSkills []string
+}
+
+// ResolvedPromptSection 一个解析后的提示词段落 + 宿主绑定的冲突策略。
+// Python: extension_resolver.py:77-88 ResolvedPromptSection
+//
+// ReplaceExisting 仅对 AgentTemplate 根 persona 的 identity 段为 true：
+// 绑定时替换（并快照）既有同名段落而非让整批失败，卸载时恢复快照；
+// Plugin 的提示词段落恒为 false。
+type ResolvedPromptSection struct {
+	// Section 段落本体
+	Section saprompts.PromptSection
+	// ReplaceExisting 同名冲突时替换并快照（仅 AgentTemplate identity 段）
+	ReplaceExisting bool
+}
+
+// ExtensionParts 一次 Plugin / AgentTemplate 热加载的 resolve→apply 交接载体。
+// Python: extension_resolver.py:91-100 ExtensionParts（dataclass）
+type ExtensionParts struct {
+	// Tools 预构建的工具或工具卡片（Python Tool | ToolCard union 的
+	// ToolResource 具体替身，外层二选一构造）
+	Tools []tool.ToolResource
+	// Mcps MCP 服务器配置
+	Mcps []mtypes.McpServerConfig
+	// Rails rail 实例
+	Rails []agentinterfaces.AgentRail
+	// PromptSections 解析后的提示词段落
+	PromptSections []ResolvedPromptSection
+	// Skills 解析后的技能
+	Skills []ResolvedSkill
+	// Subagents 物化后的子代理配置
+	Subagents []hschema.SubAgentConfig
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ResourceKind Plugin / AgentTemplate 热加载记账的资源叶子类别。
+// Python: extension_resolver.py:41-50 ResourceKind（str 枚举，成员全集不得裁剪）
+type ResourceKind string
+
+// ──────────────────────────── 常量 ────────────────────────────
 // ParentModelExtrasKeyRes 父模型在 BuildContext.extras 里的键。
 // Python: deep_agent.py load_agent_template 段 `ctx.extras["_parent_model"]`
 // （与 harness 包的 parentModelExtrasKey 同值；两包互不依赖故各存一份。）
 const ParentModelExtrasKeyRes = "_parent_model"
 
+const (
+	// ResourceKindTool 工具能力
+	ResourceKindTool ResourceKind = "tool"
+	// ResourceKindMCP MCP 服务器
+	ResourceKindMCP ResourceKind = "mcp"
+	// ResourceKindRail rail
+	ResourceKindRail ResourceKind = "rail"
+	// ResourceKindPromptSection 提示词段落
+	ResourceKindPromptSection ResourceKind = "prompt_section"
+	// ResourceKindSkill 技能目录
+	ResourceKindSkill ResourceKind = "skill"
+	// ResourceKindSubagent 子代理
+	ResourceKindSubagent ResourceKind = "subagent"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // templatePlaceholderPattern 模板占位符：{{ name }}，name 为标识符。
 // Python: extension_resolver.py:38 _TEMPLATE_PATTERN
 var templatePlaceholderPattern = regexp.MustCompile(`\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RenderAgentTemplateSystemPrompt 把模板的 persona 段落渲染成一段系统提示词。
 // Python: extension_resolver.py:241-256 render_agent_template_system_prompt
 //
@@ -72,8 +157,135 @@ func RenderPromptContent(content map[string]string, language string, params map[
 	return renderTemplate(selectContent(content, language), params)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// NewResourceRef 构造 ResourceRef，Extra 缺省为空 map。
+// Python: pydantic Field(default_factory=dict)
+func NewResourceRef(kind ResourceKind, identity string) ResourceRef {
+	return ResourceRef{Kind: kind, Identity: identity, Extra: map[string]any{}}
+}
 
+// NewLoadRecord 构造 LoadRecord，load_id 为 uuid4().hex 等价。
+// Python: extension_resolver.py:63 default_factory=lambda: uuid4().hex
+func NewLoadRecord() LoadRecord {
+	return LoadRecord{
+		LoadID: uuidHex(),
+		Refs:   []ResourceRef{},
+	}
+}
+
+// NewExtensionParts 构造 ExtensionParts，各列表缺省为空切片。
+// Python: dataclass field(default_factory=list)
+func NewExtensionParts() ExtensionParts {
+	return ExtensionParts{
+		Tools:          []tool.ToolResource{},
+		Mcps:           []mtypes.McpServerConfig{},
+		Rails:          []agentinterfaces.AgentRail{},
+		PromptSections: []ResolvedPromptSection{},
+		Skills:         []ResolvedSkill{},
+		Subagents:      []hschema.SubAgentConfig{},
+	}
+}
+
+// ResolvePluginParts 把 PluginSpec 物化成活的 Parts。从不产出 subagents。
+// Python: extension_resolver.py:103-117 resolve_plugin_parts
+func ResolvePluginParts(spec hschema.PluginSpec, ctx hschema.BuildContextInterface) (ExtensionParts, error) {
+	if err := hschema.ValidatePluginPaths(spec); err != nil {
+		return ExtensionParts{}, err
+	}
+	language := defaultLanguage(languageFromCtx(ctx))
+	tools, err := resolveTools(spec.Tools, language, ctx)
+	if err != nil {
+		return ExtensionParts{}, err
+	}
+	rails, err := resolveRails(spec.Rails, language, ctx)
+	if err != nil {
+		return ExtensionParts{}, err
+	}
+	parts := NewExtensionParts()
+	parts.Tools = tools
+	for i := range spec.Mcps {
+		parts.Mcps = append(parts.Mcps, buildMcpServerConfig(&spec.Mcps[i]))
+	}
+	parts.Rails = rails
+	for i := range spec.PromptSections {
+		parts.PromptSections = append(parts.PromptSections, ResolvedPromptSection{
+			Section: resolvePromptSection(spec.PromptSections[i], ctx), ReplaceExisting: false,
+		})
+	}
+	for i := range spec.Skills {
+		parts.Skills = append(parts.Skills, resolveSkill(&spec.Skills[i]))
+	}
+	return parts, nil
+}
+
+// ResolveAgentTemplateParts 把 AgentTemplateSpec 物化成活的 Parts：
+// 覆盖根 persona/能力，并把直接 subagents 物化为 SubAgentConfig。
+// 宿主的 agent_card / model 在此不动，由 DeepAgent 调用方保持不变。
+// Python: extension_resolver.py:119-151 resolve_agent_template_parts
+func ResolveAgentTemplateParts(spec hschema.AgentTemplateSpec, ctx hschema.BuildContextInterface) (ExtensionParts, error) {
+	if err := hschema.ValidatePluginPaths(spec); err != nil {
+		return ExtensionParts{}, err
+	}
+	language := defaultLanguage(languageFromCtx(ctx))
+	// Python: parent_model = (ctx.extras or {}).get("_parent_model")
+	var parentModel *llm.Model
+	var parentExtras map[string]any
+	if ctx != nil {
+		parentExtras = ctx.GetExtras()
+	}
+	if raw, ok := parentExtras[ParentModelExtrasKeyRes]; ok {
+		if m, isModel := raw.(*llm.Model); isModel {
+			parentModel = m
+		}
+	}
+	if len(spec.Subagents) > 0 && parentModel == nil {
+		return ExtensionParts{}, fmt.Errorf(
+			"AgentTemplate subagent resolve requires BuildContext.extras['_parent_model']")
+	}
+
+	subagents := make([]hschema.SubAgentConfig, 0, len(spec.Subagents))
+	for i := range spec.Subagents {
+		child := &spec.Subagents[i]
+		// Python: 子模板由 loader 固定 subagents=[]（非递归），此处无需再递归。
+		subagentSpec := adaptAgentTemplateToSubagentSpec(child, ctx, language)
+		built, err := subagentSpec.Build(parentModel, language, ctx)
+		if err != nil {
+			return ExtensionParts{}, err
+		}
+		if built == nil {
+			return ExtensionParts{}, fmt.Errorf(
+				"SubAgentSpec.build returned nil, expected SubAgentConfig")
+		}
+		subagents = append(subagents, *built)
+	}
+
+	tools, err := resolveTools(spec.Tools, language, ctx)
+	if err != nil {
+		return ExtensionParts{}, err
+	}
+	rails, err := resolveRails(spec.Rails, language, ctx)
+	if err != nil {
+		return ExtensionParts{}, err
+	}
+	parts := NewExtensionParts()
+	parts.Tools = tools
+	for i := range spec.Mcps {
+		parts.Mcps = append(parts.Mcps, buildMcpServerConfig(&spec.Mcps[i]))
+	}
+	parts.Rails = rails
+	// AgentTemplate 根 persona 的段落允许替换既有同名段（identity 覆盖语义）。
+	for i := range spec.PromptSections {
+		parts.PromptSections = append(parts.PromptSections, ResolvedPromptSection{
+			Section: resolvePromptSection(spec.PromptSections[i], ctx), ReplaceExisting: true,
+		})
+	}
+	for i := range spec.Skills {
+		parts.Skills = append(parts.Skills, resolveSkill(&spec.Skills[i]))
+	}
+	parts.Subagents = subagents
+	return parts, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // renderPromptSectionText 渲染单段 persona 正文。
 // Python: extension_resolver.py:236-238 _render_prompt_section_text
 //
@@ -180,119 +392,6 @@ func defaultLanguage(language string) string {
 	return language
 }
 
-// ──────────────────────────── 15.15 类型层（对齐 extension_resolver.py:41-101）────────────────────────────
-
-// ResourceKind Plugin / AgentTemplate 热加载记账的资源叶子类别。
-// Python: extension_resolver.py:41-50 ResourceKind（str 枚举，成员全集不得裁剪）
-type ResourceKind string
-
-const (
-	// ResourceKindTool 工具能力
-	ResourceKindTool ResourceKind = "tool"
-	// ResourceKindMCP MCP 服务器
-	ResourceKindMCP ResourceKind = "mcp"
-	// ResourceKindRail rail
-	ResourceKindRail ResourceKind = "rail"
-	// ResourceKindPromptSection 提示词段落
-	ResourceKindPromptSection ResourceKind = "prompt_section"
-	// ResourceKindSkill 技能目录
-	ResourceKindSkill ResourceKind = "skill"
-	// ResourceKindSubagent 子代理
-	ResourceKindSubagent ResourceKind = "subagent"
-)
-
-// ResourceRef 本次 load 实际应用的一个运行时绑定引用。
-// Python: extension_resolver.py:52-57 ResourceRef
-type ResourceRef struct {
-	// Kind 资源类别
-	Kind ResourceKind `json:"kind"`
-	// Identity 资源标识（工具名 / server_id / rail 类型名 / 段落名 / 技能目录 / subagent key）
-	Identity string `json:"identity"`
-	// Extra 类别相关的附加事实（ability_names / server_name / mode+directory / 快照等）
-	Extra map[string]any `json:"extra,omitempty"`
-}
-
-// LoadRecord 一次 Plugin / AgentTemplate 热加载产出的事实。
-// Python: extension_resolver.py:60-65 LoadRecord
-type LoadRecord struct {
-	// LoadID 32 位十六进制 uuid4().hex 等价
-	LoadID string `json:"load_id"`
-	// SourceURI 文件型加载的 manifest 绝对路径；内存 Spec 加载为 nil
-	SourceURI string `json:"source_uri,omitempty"`
-	// Refs 本次 load 产生的绑定引用（卸载时逆序撤销）
-	Refs []ResourceRef `json:"refs,omitempty"`
-}
-
-// ResolvedSkill 解析后的技能目录引用。
-// Python: extension_resolver.py:68-74 ResolvedSkill（frozen dataclass）
-type ResolvedSkill struct {
-	// Directory 技能目录绝对路径
-	Directory string
-	// Mode 加载模式："all" / "auto_list"
-	Mode string
-	// EnabledSkills 显式启用列表；nil 表示全量启用
-	EnabledSkills []string
-}
-
-// ResolvedPromptSection 一个解析后的提示词段落 + 宿主绑定的冲突策略。
-// Python: extension_resolver.py:77-88 ResolvedPromptSection
-//
-// ReplaceExisting 仅对 AgentTemplate 根 persona 的 identity 段为 true：
-// 绑定时替换（并快照）既有同名段落而非让整批失败，卸载时恢复快照；
-// Plugin 的提示词段落恒为 false。
-type ResolvedPromptSection struct {
-	// Section 段落本体
-	Section saprompts.PromptSection
-	// ReplaceExisting 同名冲突时替换并快照（仅 AgentTemplate identity 段）
-	ReplaceExisting bool
-}
-
-// ExtensionParts 一次 Plugin / AgentTemplate 热加载的 resolve→apply 交接载体。
-// Python: extension_resolver.py:91-100 ExtensionParts（dataclass）
-type ExtensionParts struct {
-	// Tools 预构建的工具或工具卡片（Python Tool | ToolCard union 的
-	// ToolResource 具体替身，外层二选一构造）
-	Tools []tool.ToolResource
-	// Mcps MCP 服务器配置
-	Mcps []mtypes.McpServerConfig
-	// Rails rail 实例
-	Rails []agentinterfaces.AgentRail
-	// PromptSections 解析后的提示词段落
-	PromptSections []ResolvedPromptSection
-	// Skills 解析后的技能
-	Skills []ResolvedSkill
-	// Subagents 物化后的子代理配置
-	Subagents []hschema.SubAgentConfig
-}
-
-// NewResourceRef 构造 ResourceRef，Extra 缺省为空 map。
-// Python: pydantic Field(default_factory=dict)
-func NewResourceRef(kind ResourceKind, identity string) ResourceRef {
-	return ResourceRef{Kind: kind, Identity: identity, Extra: map[string]any{}}
-}
-
-// NewLoadRecord 构造 LoadRecord，load_id 为 uuid4().hex 等价。
-// Python: extension_resolver.py:63 default_factory=lambda: uuid4().hex
-func NewLoadRecord() LoadRecord {
-	return LoadRecord{
-		LoadID: uuidHex(),
-		Refs:   []ResourceRef{},
-	}
-}
-
-// NewExtensionParts 构造 ExtensionParts，各列表缺省为空切片。
-// Python: dataclass field(default_factory=list)
-func NewExtensionParts() ExtensionParts {
-	return ExtensionParts{
-		Tools:          []tool.ToolResource{},
-		Mcps:           []mtypes.McpServerConfig{},
-		Rails:          []agentinterfaces.AgentRail{},
-		PromptSections: []ResolvedPromptSection{},
-		Skills:         []ResolvedSkill{},
-		Subagents:      []hschema.SubAgentConfig{},
-	}
-}
-
 // uuidHex 生成 32 位十六进制随机串（uuid4().hex 等价）。
 func uuidHex() string {
 	var b [16]byte
@@ -304,108 +403,6 @@ func uuidHex() string {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return hex.EncodeToString(b[:])
-}
-
-// ──────────────────────────── resolve 装配层（对齐 extension_resolver.py:103-233）────────────────────────────
-
-// ResolvePluginParts 把 PluginSpec 物化成活的 Parts。从不产出 subagents。
-// Python: extension_resolver.py:103-117 resolve_plugin_parts
-func ResolvePluginParts(spec hschema.PluginSpec, ctx hschema.BuildContextInterface) (ExtensionParts, error) {
-	if err := hschema.ValidatePluginPaths(spec); err != nil {
-		return ExtensionParts{}, err
-	}
-	language := defaultLanguage(languageFromCtx(ctx))
-	tools, err := resolveTools(spec.Tools, language, ctx)
-	if err != nil {
-		return ExtensionParts{}, err
-	}
-	rails, err := resolveRails(spec.Rails, language, ctx)
-	if err != nil {
-		return ExtensionParts{}, err
-	}
-	parts := NewExtensionParts()
-	parts.Tools = tools
-	for i := range spec.Mcps {
-		parts.Mcps = append(parts.Mcps, buildMcpServerConfig(&spec.Mcps[i]))
-	}
-	parts.Rails = rails
-	for i := range spec.PromptSections {
-		parts.PromptSections = append(parts.PromptSections, ResolvedPromptSection{
-			Section: resolvePromptSection(spec.PromptSections[i], ctx), ReplaceExisting: false,
-		})
-	}
-	for i := range spec.Skills {
-		parts.Skills = append(parts.Skills, resolveSkill(&spec.Skills[i]))
-	}
-	return parts, nil
-}
-
-// ResolveAgentTemplateParts 把 AgentTemplateSpec 物化成活的 Parts：
-// 覆盖根 persona/能力，并把直接 subagents 物化为 SubAgentConfig。
-// 宿主的 agent_card / model 在此不动，由 DeepAgent 调用方保持不变。
-// Python: extension_resolver.py:119-151 resolve_agent_template_parts
-func ResolveAgentTemplateParts(spec hschema.AgentTemplateSpec, ctx hschema.BuildContextInterface) (ExtensionParts, error) {
-	if err := hschema.ValidatePluginPaths(spec); err != nil {
-		return ExtensionParts{}, err
-	}
-	language := defaultLanguage(languageFromCtx(ctx))
-	// Python: parent_model = (ctx.extras or {}).get("_parent_model")
-	var parentModel *llm.Model
-	var parentExtras map[string]any
-	if ctx != nil {
-		parentExtras = ctx.GetExtras()
-	}
-	if raw, ok := parentExtras[ParentModelExtrasKeyRes]; ok {
-		if m, isModel := raw.(*llm.Model); isModel {
-			parentModel = m
-		}
-	}
-	if len(spec.Subagents) > 0 && parentModel == nil {
-		return ExtensionParts{}, fmt.Errorf(
-			"AgentTemplate subagent resolve requires BuildContext.extras['_parent_model']")
-	}
-
-	subagents := make([]hschema.SubAgentConfig, 0, len(spec.Subagents))
-	for i := range spec.Subagents {
-		child := &spec.Subagents[i]
-		// Python: 子模板由 loader 固定 subagents=[]（非递归），此处无需再递归。
-		subagentSpec := adaptAgentTemplateToSubagentSpec(child, ctx, language)
-		built, err := subagentSpec.Build(parentModel, language, ctx)
-		if err != nil {
-			return ExtensionParts{}, err
-		}
-		if built == nil {
-			return ExtensionParts{}, fmt.Errorf(
-				"SubAgentSpec.build returned nil, expected SubAgentConfig")
-		}
-		subagents = append(subagents, *built)
-	}
-
-	tools, err := resolveTools(spec.Tools, language, ctx)
-	if err != nil {
-		return ExtensionParts{}, err
-	}
-	rails, err := resolveRails(spec.Rails, language, ctx)
-	if err != nil {
-		return ExtensionParts{}, err
-	}
-	parts := NewExtensionParts()
-	parts.Tools = tools
-	for i := range spec.Mcps {
-		parts.Mcps = append(parts.Mcps, buildMcpServerConfig(&spec.Mcps[i]))
-	}
-	parts.Rails = rails
-	// AgentTemplate 根 persona 的段落允许替换既有同名段（identity 覆盖语义）。
-	for i := range spec.PromptSections {
-		parts.PromptSections = append(parts.PromptSections, ResolvedPromptSection{
-			Section: resolvePromptSection(spec.PromptSections[i], ctx), ReplaceExisting: true,
-		})
-	}
-	for i := range spec.Skills {
-		parts.Skills = append(parts.Skills, resolveSkill(&spec.Skills[i]))
-	}
-	parts.Subagents = subagents
-	return parts, nil
 }
 
 // adaptAgentTemplateToSubagentSpec 内部适配器：直接子 AgentTemplateSpec → SubAgentSpec。

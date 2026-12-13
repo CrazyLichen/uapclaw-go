@@ -64,11 +64,19 @@ type ExternalRuntimeFailure struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // ExternalRuntimeFailureCategory 外部运行时失败类别的闭合集。
 // Python: external_runtime_reliability.py:31-41 Literal
 type ExternalRuntimeFailureCategory = string
 
+// ExternalRuntimeAgentKind 产生失败的 SDK 种类（claude/codex 或第三方 provider 名）。
+// Python: ExternalRuntimeAgentKind = str
+type ExternalRuntimeAgentKind = string
+
+// ExternalRuntimePhase 失败发生的阶段。
+// Python: ExternalRuntimePhase = Literal["startup", "turn"]
+type ExternalRuntimePhase = string
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 类别常量（Python Literal 九项逐值）
 const (
 	// ExternalRuntimeFailureCategoryAuthRequired 需要鉴权
@@ -91,14 +99,6 @@ const (
 	ExternalRuntimeFailureCategoryUnknown ExternalRuntimeFailureCategory = "unknown"
 )
 
-// ExternalRuntimeAgentKind 产生失败的 SDK 种类（claude/codex 或第三方 provider 名）。
-// Python: ExternalRuntimeAgentKind = str
-type ExternalRuntimeAgentKind = string
-
-// ExternalRuntimePhase 失败发生的阶段。
-// Python: ExternalRuntimePhase = Literal["startup", "turn"]
-type ExternalRuntimePhase = string
-
 // 阶段常量（Python Literal 两项逐值）
 const (
 	// ExternalRuntimePhaseStartup 启动阶段
@@ -107,14 +107,11 @@ const (
 	ExternalRuntimePhaseTurn ExternalRuntimePhase = "turn"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 // externalRuntimeFailedType ExternalRuntimeFailure 的判别字段恒值。
 // Python: type: Literal["external_runtime_failed"]
 const externalRuntimeFailedType = "external_runtime_failed"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // UserActionRequiredMap 每类别的默认 user_action_required；true 表示需要用户或外部系统介入。
 // Python: USER_ACTION_REQUIRED (external_runtime_reliability.py:48-58)
 var UserActionRequiredMap = map[ExternalRuntimeFailureCategory]bool{
@@ -130,7 +127,6 @@ var UserActionRequiredMap = map[ExternalRuntimeFailureCategory]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // UserActionRequired 返回类别的默认 user_action_required（集外 false）。
 // Python: user_action_required (external_runtime_reliability.py:61)
 func UserActionRequired(category ExternalRuntimeFailureCategory) bool {

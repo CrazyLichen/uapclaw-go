@@ -13,6 +13,19 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
+// extKey context.Context 载体键（对齐 Python _request_ext ContextVar，D-B2-10）。
+type extKey struct{}
+
+// RequestExtCodecError 内部请求扩展字段无法安全编码或解码。
+// Python: request_ext.py:42-45 RequestExtCodecError。
+type RequestExtCodecError struct {
+	// Msg 错误描述
+	Msg string
+}
+
+func (e *RequestExtCodecError) Error() string { return e.Msg }
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 环境变量与常量（Python: request_ext.py:27-40）。
 const (
 	// EnvForwardHeaders 扩展透传白名单 env（Swarm 名）。
@@ -30,20 +43,7 @@ const (
 	MaxInternalHeaderChars = 6 * 1024
 )
 
-// extKey context.Context 载体键（对齐 Python _request_ext ContextVar，D-B2-10）。
-type extKey struct{}
-
-// RequestExtCodecError 内部请求扩展字段无法安全编码或解码。
-// Python: request_ext.py:42-45 RequestExtCodecError。
-type RequestExtCodecError struct {
-	// Msg 错误描述
-	Msg string
-}
-
-func (e *RequestExtCodecError) Error() string { return e.Msg }
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // runtimeOverride 运行时覆盖白名单。优先级：SetForwardHeaders > 环境变量 > 空（关闭）。
 // Python: request_ext.py:51 _runtime_override。Go 无单线程语义，用互斥锁保护
 // （对齐 asyncio→Go 并发移植模式）。
@@ -53,7 +53,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SetForwardHeaders 整体覆盖 forward_headers（管控面 / DB 监听器使用）。
 // 传 nil 等价于撤销覆盖，回落到环境变量；传空 slice 等价于关闭透传。
 // Python: request_ext.py:47-56。
@@ -250,7 +249,6 @@ func RequestExtFromContext(ctx context.Context) map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // envForwardHeaders 读取白名单 env（两套名字等价，先读 Swarm 名）。
 // Python: request_ext.py:77-88 _env_forward_headers。
 func envForwardHeaders() []string {

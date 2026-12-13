@@ -24,6 +24,232 @@ import (
 
 // ──────────────────────────── 非导出函数（工具群补齐） ────────────────────────────
 
+// MemberActionExecutorAgent 隔离 worktree 中单动作的 DeepAgent 执行器。
+// Python: action_executor.py:691-1070 MemberActionExecutorAgent。
+type MemberActionExecutorAgent struct {
+	modelConfigRef            string
+	agentSkillsDirs           []string
+	outputRepair              harnessrsi.OutputRepairConfig
+	runtimeIterationHardLimit int
+	prebuiltAgent             *agentface.Agent
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// mutexGuard 编排器并发保护占位（结果收集经索引切片无需锁）。
+var mutexGuard sync.Mutex
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewMemberActionExecutorAgent 构造（Python __init__）。
+func NewMemberActionExecutorAgent(modelConfigRef string, agentSkillsDirs []string, outputRepair *harnessrsi.OutputRepairConfig, runtimeIterationHardLimit int) *MemberActionExecutorAgent {
+	repair := harnessrsi.DefaultOutputRepairConfig()
+	if outputRepair != nil {
+		repair = *outputRepair
+	}
+	if runtimeIterationHardLimit <= 0 {
+		runtimeIterationHardLimit = 300
+	}
+	return &MemberActionExecutorAgent{
+		modelConfigRef:            modelConfigRef,
+		agentSkillsDirs:           append([]string{}, agentSkillsDirs...),
+		outputRepair:              repair,
+		runtimeIterationHardLimit: runtimeIterationHardLimit,
+	}
+}
+
+// ExecuteAction 在给定 worktree 中执行单动作。
+// Python: action_executor.py:706-815 execute_action。
+func (a *MemberActionExecutorAgent) ExecuteAction(ctx context.Context, actionWorktree string, action MemberOptimizationAction, planSummary string, allowedSkills, allowedTools []string) (map[string]any, error) {
+	// Python: declared_paths = resolve_declared_paths(action)
+	declaredPaths := actiongroups.ResolveDeclaredPaths(actiongroups.SchedAction{
+		ActionID:           action.ActionID,
+		TargetPath:         action.TargetPath,
+		DeclaredWritePaths: action.DeclaredWritePaths,
+	})
+	// Python: target = (action_worktree / action.target_path).resolve(); modify 基线校验
+	if action.Operation == "modify" {
+		target := filepath.Join(actionWorktree, action.TargetPath)
+		if _, err := os.Stat(target); err != nil {
+			return map[string]any{
+				"status": "failed", "declared_write_paths": declaredPaths,
+				"error": fmt.Sprintf("modify baseline mismatch: target does not exist: %s", action.TargetPath),
+			}, nil
+		}
+	}
+	// Python: before = _snapshot_files(action_worktree)
+	before := SnapshotFiles(actionWorktree, nil)
+	// Python: user_message = self._build_user_message(...)
+	userMessage := BuildExecutorUserMessage(action, planSummary, allowedSkills, allowedTools, actionWorktree)
+	// Python: ceiling / REGISTRY_GUIDANCE 追加
+	userMessage += fmt.Sprintf("\nHost runtime iteration ceiling: %d; runtime.yaml cannot change it.", a.runtimeIterationHardLimit)
+	userMessage += "\n\n" + RegistryGuidance
+	message := userMessage
+	lastResponseText := ""
+	lastError := ""
+	// Python: tracker = FeedbackTracker(self._output_repair)
+	tracker := harnessrsi.NewFeedbackTracker(a.outputRepair, nil)
+	// Python: agent = create_action_execution_agent(...); async with optimizer_agent_resources(agent):
+	agent, err := CreateExecutionAgentForExecutor(ctx, ExecutorAgentParams{
+		ModelConfigRef:     a.modelConfigRef,
+		Workspace:          actionWorktree,
+		AgentSkillsDirs:    a.agentSkillsDirs,
+		DeclaredWritePaths: declaredPaths,
+	})
+	if err != nil {
+		return map[string]any{"status": "failed", "declared_write_paths": declaredPaths, "error": err.Error()}, nil
+	}
+	defer func() {
+		if agent.Release != nil {
+			_ = agent.Release()
+		}
+	}()
+	// Python: for attempt in range(tracker.max_attempts):
+	for attempt := 0; attempt < tracker.MaxAttempts; attempt++ {
+		// Python: session = Session(session_id=f"action_exec_{action_id}_{attempt}", card=...)
+		// Go: 经 bridge invokeFn（BaseAgent 通道，session_id 传入）
+		response, invokeErr := bridgeInvokeAgent(ctx, agent, message, fmt.Sprintf("action_exec_%s_%d", action.ActionID, attempt))
+		if invokeErr != nil {
+			// Python: except Exception: is_retryable_model_call_failure → 重试；否则失败返回
+			if harnessrsi.IsRetryableModelCallFailure(invokeErr) {
+				lastError = invokeErr.Error()
+				if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
+					break
+				}
+				message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
+				continue
+			}
+			return map[string]any{
+				"status": "failed", "declared_write_paths": declaredPaths,
+				"response_text": lastResponseText, "error": invokeErr.Error(),
+			}, nil
+		}
+		responseText := agentsBridgeExtractText(response)
+		lastResponseText = responseText
+		parsed, parseErr := parseExecutorActionResponse(responseText)
+		if parseErr != nil {
+			lastError = parseErr.Error()
+			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
+				break
+			}
+			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
+			continue
+		}
+		errors := []string{}
+		if list, ok := parsed["errors"].([]any); ok {
+			for _, item := range list {
+				if text := pyStrOrEmpty(item); strings.TrimSpace(text) != "" {
+					errors = append(errors, text)
+				}
+			}
+		}
+		if pyStrOrEmpty(parsed["status"]) != "succeeded" {
+			// Python: message = "; ".join(errors) or "agent reported failed status..."
+			reason := strings.Join(errors, "; ")
+			if reason == "" {
+				reason = "agent reported failed status; inspect and correct the action"
+			}
+			lastError = reason
+			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
+				break
+			}
+			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
+			continue
+		}
+		// Python: if parsed.get("file_writes"): _apply_structured_file_writes(...)
+		if parsed["file_writes"] != nil {
+			if _, writeErr := applyStructuredFileWrites(actionWorktree, action, declaredPaths, parsed["file_writes"]); writeErr != nil {
+				lastError = writeErr.Error()
+				if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
+					break
+				}
+				message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
+				continue
+			}
+		}
+		// Python: changed = _changed_files(before, _snapshot_files(action_worktree))
+		changed := ChangedFiles(before, SnapshotFiles(actionWorktree, nil))
+		// Python: outside = [...]; if outside: raise ValueError(...)
+		var outside []string
+		for _, path := range changed {
+			if !actionGroupsPackageWriteAllowed(path, declaredPaths) && !IsRuntimeWorkspaceMetadata(path) {
+				outside = append(outside, path)
+			}
+		}
+		if len(outside) > 0 {
+			lastError = fmt.Sprintf("changed files outside declared_write_paths: %v", outside)
+			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
+				break
+			}
+			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
+			continue
+		}
+		// Python: written_files = [...]; if not written_files: raise ValueError(...)
+		var writtenFiles []string
+		for _, path := range changed {
+			if actionGroupsPackageWriteAllowed(path, declaredPaths) {
+				writtenFiles = append(writtenFiles, path)
+			}
+		}
+		if len(writtenFiles) == 0 {
+			lastError = "agent reported success but no declared_write_paths changed"
+			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
+				break
+			}
+			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
+			continue
+		}
+		// Python: written_files = self._sync_action_registries(...)
+		writtenFiles, syncErr := syncActionRegistries(actionWorktree, action, declaredPaths, writtenFiles)
+		if syncErr != nil {
+			lastError = syncErr.Error()
+			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
+				break
+			}
+			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
+			continue
+		}
+		// Python: validation_errors = _validate_generated_action_resources(...); if: raise
+		validationErrors := validateGeneratedActionResources(actionWorktree, action, writtenFiles, a.runtimeIterationHardLimit)
+		if len(validationErrors) > 0 {
+			lastError = strings.Join(validationErrors, "; ")
+			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
+				break
+			}
+			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
+			continue
+		}
+		// Python: return {...succeeded...}
+		return map[string]any{
+			"status":               "succeeded",
+			"declared_write_paths": declaredPaths,
+			"changed_files":        toAnySlice(writtenFiles),
+			"response_text":        responseText,
+			"error":                "",
+		}, nil
+	}
+	// Python: return {...failed 兜底（含 output_repair 元数据）...}
+	return map[string]any{
+		"status":               "failed",
+		"declared_write_paths": declaredPaths,
+		"response_text":        lastResponseText,
+		"error":                lastError,
+		"output_repair": map[string]any{
+			"attempts":    tracker.Attempts,
+			"stop_reason": tracker.StopReason,
+		},
+	}, nil
+}
+
+// BuildExecutorRetryMessage 构造重试消息。
+// Python: action_executor.py:943-963 _build_retry_message。
+func BuildExecutorRetryMessage(originalMessage, previousResponse, errText string) string {
+	return fmt.Sprintf("%s\n\n## Previous Invalid Output\n\n%s\n\n## Validation Error\n\n%s\n\n"+
+		"Use the native tools to inspect the current files and correct the validation\n"+
+		"failure. Read remaining lines before replacing any existing file. Then return\n"+
+		"JSON with status, changed_files, and errors; the controller verifies real writes.\n",
+		originalMessage, previousResponse, errText)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // runtimeDecisionContractProjection 决策合同运行时投影。
 // Python: action_executor.py:609-625 _runtime_decision_contract_projection。
 func runtimeDecisionContractProjection(value any) map[string]any {
@@ -1044,218 +1270,6 @@ func splitLinesPy(content string) []string {
 	return strings.Split(content, "\n")
 }
 
-// ──────────────────────────── 结构体（agent） ────────────────────────────
-
-// MemberActionExecutorAgent 隔离 worktree 中单动作的 DeepAgent 执行器。
-// Python: action_executor.py:691-1070 MemberActionExecutorAgent。
-type MemberActionExecutorAgent struct {
-	modelConfigRef            string
-	agentSkillsDirs           []string
-	outputRepair              harnessrsi.OutputRepairConfig
-	runtimeIterationHardLimit int
-	prebuiltAgent             *agentface.Agent
-}
-
-// NewMemberActionExecutorAgent 构造（Python __init__）。
-func NewMemberActionExecutorAgent(modelConfigRef string, agentSkillsDirs []string, outputRepair *harnessrsi.OutputRepairConfig, runtimeIterationHardLimit int) *MemberActionExecutorAgent {
-	repair := harnessrsi.DefaultOutputRepairConfig()
-	if outputRepair != nil {
-		repair = *outputRepair
-	}
-	if runtimeIterationHardLimit <= 0 {
-		runtimeIterationHardLimit = 300
-	}
-	return &MemberActionExecutorAgent{
-		modelConfigRef:            modelConfigRef,
-		agentSkillsDirs:           append([]string{}, agentSkillsDirs...),
-		outputRepair:              repair,
-		runtimeIterationHardLimit: runtimeIterationHardLimit,
-	}
-}
-
-// ExecuteAction 在给定 worktree 中执行单动作。
-// Python: action_executor.py:706-815 execute_action。
-func (a *MemberActionExecutorAgent) ExecuteAction(ctx context.Context, actionWorktree string, action MemberOptimizationAction, planSummary string, allowedSkills, allowedTools []string) (map[string]any, error) {
-	// Python: declared_paths = resolve_declared_paths(action)
-	declaredPaths := actiongroups.ResolveDeclaredPaths(actiongroups.SchedAction{
-		ActionID:           action.ActionID,
-		TargetPath:         action.TargetPath,
-		DeclaredWritePaths: action.DeclaredWritePaths,
-	})
-	// Python: target = (action_worktree / action.target_path).resolve(); modify 基线校验
-	if action.Operation == "modify" {
-		target := filepath.Join(actionWorktree, action.TargetPath)
-		if _, err := os.Stat(target); err != nil {
-			return map[string]any{
-				"status": "failed", "declared_write_paths": declaredPaths,
-				"error": fmt.Sprintf("modify baseline mismatch: target does not exist: %s", action.TargetPath),
-			}, nil
-		}
-	}
-	// Python: before = _snapshot_files(action_worktree)
-	before := SnapshotFiles(actionWorktree, nil)
-	// Python: user_message = self._build_user_message(...)
-	userMessage := BuildExecutorUserMessage(action, planSummary, allowedSkills, allowedTools, actionWorktree)
-	// Python: ceiling / REGISTRY_GUIDANCE 追加
-	userMessage += fmt.Sprintf("\nHost runtime iteration ceiling: %d; runtime.yaml cannot change it.", a.runtimeIterationHardLimit)
-	userMessage += "\n\n" + RegistryGuidance
-	message := userMessage
-	lastResponseText := ""
-	lastError := ""
-	// Python: tracker = FeedbackTracker(self._output_repair)
-	tracker := harnessrsi.NewFeedbackTracker(a.outputRepair, nil)
-	// Python: agent = create_action_execution_agent(...); async with optimizer_agent_resources(agent):
-	agent, err := CreateExecutionAgentForExecutor(ctx, ExecutorAgentParams{
-		ModelConfigRef:     a.modelConfigRef,
-		Workspace:          actionWorktree,
-		AgentSkillsDirs:    a.agentSkillsDirs,
-		DeclaredWritePaths: declaredPaths,
-	})
-	if err != nil {
-		return map[string]any{"status": "failed", "declared_write_paths": declaredPaths, "error": err.Error()}, nil
-	}
-	defer func() {
-		if agent.Release != nil {
-			_ = agent.Release()
-		}
-	}()
-	// Python: for attempt in range(tracker.max_attempts):
-	for attempt := 0; attempt < tracker.MaxAttempts; attempt++ {
-		// Python: session = Session(session_id=f"action_exec_{action_id}_{attempt}", card=...)
-		// Go: 经 bridge invokeFn（BaseAgent 通道，session_id 传入）
-		response, invokeErr := bridgeInvokeAgent(ctx, agent, message, fmt.Sprintf("action_exec_%s_%d", action.ActionID, attempt))
-		if invokeErr != nil {
-			// Python: except Exception: is_retryable_model_call_failure → 重试；否则失败返回
-			if harnessrsi.IsRetryableModelCallFailure(invokeErr) {
-				lastError = invokeErr.Error()
-				if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
-					break
-				}
-				message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
-				continue
-			}
-			return map[string]any{
-				"status": "failed", "declared_write_paths": declaredPaths,
-				"response_text": lastResponseText, "error": invokeErr.Error(),
-			}, nil
-		}
-		responseText := agentsBridgeExtractText(response)
-		lastResponseText = responseText
-		parsed, parseErr := parseExecutorActionResponse(responseText)
-		if parseErr != nil {
-			lastError = parseErr.Error()
-			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
-				break
-			}
-			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
-			continue
-		}
-		errors := []string{}
-		if list, ok := parsed["errors"].([]any); ok {
-			for _, item := range list {
-				if text := pyStrOrEmpty(item); strings.TrimSpace(text) != "" {
-					errors = append(errors, text)
-				}
-			}
-		}
-		if pyStrOrEmpty(parsed["status"]) != "succeeded" {
-			// Python: message = "; ".join(errors) or "agent reported failed status..."
-			reason := strings.Join(errors, "; ")
-			if reason == "" {
-				reason = "agent reported failed status; inspect and correct the action"
-			}
-			lastError = reason
-			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
-				break
-			}
-			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
-			continue
-		}
-		// Python: if parsed.get("file_writes"): _apply_structured_file_writes(...)
-		if parsed["file_writes"] != nil {
-			if _, writeErr := applyStructuredFileWrites(actionWorktree, action, declaredPaths, parsed["file_writes"]); writeErr != nil {
-				lastError = writeErr.Error()
-				if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
-					break
-				}
-				message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
-				continue
-			}
-		}
-		// Python: changed = _changed_files(before, _snapshot_files(action_worktree))
-		changed := ChangedFiles(before, SnapshotFiles(actionWorktree, nil))
-		// Python: outside = [...]; if outside: raise ValueError(...)
-		var outside []string
-		for _, path := range changed {
-			if !actionGroupsPackageWriteAllowed(path, declaredPaths) && !IsRuntimeWorkspaceMetadata(path) {
-				outside = append(outside, path)
-			}
-		}
-		if len(outside) > 0 {
-			lastError = fmt.Sprintf("changed files outside declared_write_paths: %v", outside)
-			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
-				break
-			}
-			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
-			continue
-		}
-		// Python: written_files = [...]; if not written_files: raise ValueError(...)
-		var writtenFiles []string
-		for _, path := range changed {
-			if actionGroupsPackageWriteAllowed(path, declaredPaths) {
-				writtenFiles = append(writtenFiles, path)
-			}
-		}
-		if len(writtenFiles) == 0 {
-			lastError = "agent reported success but no declared_write_paths changed"
-			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
-				break
-			}
-			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
-			continue
-		}
-		// Python: written_files = self._sync_action_registries(...)
-		writtenFiles, syncErr := syncActionRegistries(actionWorktree, action, declaredPaths, writtenFiles)
-		if syncErr != nil {
-			lastError = syncErr.Error()
-			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
-				break
-			}
-			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
-			continue
-		}
-		// Python: validation_errors = _validate_generated_action_resources(...); if: raise
-		validationErrors := validateGeneratedActionResources(actionWorktree, action, writtenFiles, a.runtimeIterationHardLimit)
-		if len(validationErrors) > 0 {
-			lastError = strings.Join(validationErrors, "; ")
-			if !tracker.Failed(lastError, snapshotRelPaths(actionWorktree, declaredPaths)) {
-				break
-			}
-			message = BuildExecutorRetryMessage(userMessage, lastResponseText, lastError)
-			continue
-		}
-		// Python: return {...succeeded...}
-		return map[string]any{
-			"status":               "succeeded",
-			"declared_write_paths": declaredPaths,
-			"changed_files":        toAnySlice(writtenFiles),
-			"response_text":        responseText,
-			"error":                "",
-		}, nil
-	}
-	// Python: return {...failed 兜底（含 output_repair 元数据）...}
-	return map[string]any{
-		"status":               "failed",
-		"declared_write_paths": declaredPaths,
-		"response_text":        lastResponseText,
-		"error":                lastError,
-		"output_repair": map[string]any{
-			"attempts":    tracker.Attempts,
-			"stop_reason": tracker.StopReason,
-		},
-	}, nil
-}
-
 // parseExecutorActionResponse 动作响应解析。
 // Python: action_executor.py:817-831 _parse_action_response。
 func parseExecutorActionResponse(responseText string) (map[string]any, error) {
@@ -1413,18 +1427,6 @@ func syncActionRegistries(actionWorktree string, action MemberOptimizationAction
 	return sortedUniqueStrings(append(writtenFiles, report.ChangedFiles...)), nil
 }
 
-// BuildExecutorRetryMessage 构造重试消息。
-// Python: action_executor.py:943-963 _build_retry_message。
-func BuildExecutorRetryMessage(originalMessage, previousResponse, errText string) string {
-	return fmt.Sprintf("%s\n\n## Previous Invalid Output\n\n%s\n\n## Validation Error\n\n%s\n\n"+
-		"Use the native tools to inspect the current files and correct the validation\n"+
-		"failure. Read remaining lines before replacing any existing file. Then return\n"+
-		"JSON with status, changed_files, and errors; the controller verifies real writes.\n",
-		originalMessage, previousResponse, errText)
-}
-
-// ──────────────────────────── 非导出函数（桥接辅助） ────────────────────────────
-
 // parseJSONObjectLocal 本地 JSON 对象解析（桥未注册时的兜底）。
 func parseJSONObjectLocal(text string) (map[string]any, error) {
 	var m map[string]any
@@ -1461,6 +1463,3 @@ func actionGroupsPackageWriteAllowed(path string, declaredPaths []string) bool {
 func snapshotRelPaths(root string, declaredPaths []string) map[string]string {
 	return SnapshotFiles(root, declaredPaths)
 }
-
-// mutexGuard 编排器并发保护占位（结果收集经索引切片无需锁）。
-var mutexGuard sync.Mutex

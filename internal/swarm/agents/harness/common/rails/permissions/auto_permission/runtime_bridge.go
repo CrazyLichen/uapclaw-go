@@ -39,20 +39,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// manualApprovalDecisionSource 人工审批的决策来源标识
-	manualApprovalDecisionSource = "manual_approval"
-
-	// baseRailUnavailableReason 父权限轨不可用时的原因码
-	baseRailUnavailableReason = "base_permission_rail_unavailable"
-)
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // auditRecord 一次审计记录的内容。
 //
 // Python 的 _emit_audit(facts, **kwargs) 用关键字参数传 decision / reason /
@@ -179,6 +165,16 @@ func (r *AutoPermissionRail) runtimeResult(
 	return result
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// manualApprovalDecisionSource 人工审批的决策来源标识
+	manualApprovalDecisionSource = "manual_approval"
+
+	// baseRailUnavailableReason 父权限轨不可用时的原因码
+	baseRailUnavailableReason = "base_permission_rail_unavailable"
+)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // prepareManualPendingInvocation 把 tool_invocation_key 注入中断结果的
 // value 与 metadata 两段。
 //

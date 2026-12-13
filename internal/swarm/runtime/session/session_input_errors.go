@@ -10,33 +10,6 @@ package session
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// SessionInputMode 会话补充输入的意图。
-// Python: session_input.py SessionInputMode(str, Enum)
-type SessionInputMode string
-
-const (
-	// SessionInputModeSteer 转向：注入正在跑的轮次
-	SessionInputModeSteer SessionInputMode = "steer"
-	// SessionInputModeFollowUp 追加：排在当前轮之后
-	SessionInputModeFollowUp SessionInputMode = "follow_up"
-)
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// SessionInputRejectedCode 输入被拒的错误码
-	// Python: SessionInputRejectedError.code
-	SessionInputRejectedCode = "SESSION_INPUT_REJECTED"
-	// SessionInputTargetChangedCode 目标执行已变的错误码
-	// Python: SessionInputTargetError.code
-	SessionInputTargetChangedCode = "SESSION_INPUT_TARGET_CHANGED"
-	// SessionInputQueueRequiredCode 需先排队的错误码
-	// Python: SessionInputQueueRequiredError.code
-	SessionInputQueueRequiredCode = "SESSION_INPUT_QUEUE_REQUIRED"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SessionInputRejectedError 已知拒收：输入未到达 SDK 队列。
 // Python: session_input.py SessionInputRejectedError(RuntimeError)
 type SessionInputRejectedError struct {
@@ -87,3 +60,28 @@ func (e *SessionInputQueueRequiredError) Code() string { return SessionInputQueu
 func (e *SessionInputQueueRequiredError) Unwrap() error {
 	return &SessionInputRejectedError{Message: e.Message}
 }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// SessionInputMode 会话补充输入的意图。
+// Python: session_input.py SessionInputMode(str, Enum)
+type SessionInputMode string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// SessionInputModeSteer 转向：注入正在跑的轮次
+	SessionInputModeSteer SessionInputMode = "steer"
+	// SessionInputModeFollowUp 追加：排在当前轮之后
+	SessionInputModeFollowUp SessionInputMode = "follow_up"
+)
+
+const (
+	// SessionInputRejectedCode 输入被拒的错误码
+	// Python: SessionInputRejectedError.code
+	SessionInputRejectedCode = "SESSION_INPUT_REJECTED"
+	// SessionInputTargetChangedCode 目标执行已变的错误码
+	// Python: SessionInputTargetError.code
+	SessionInputTargetChangedCode = "SESSION_INPUT_TARGET_CHANGED"
+	// SessionInputQueueRequiredCode 需先排队的错误码
+	// Python: SessionInputQueueRequiredError.code
+	SessionInputQueueRequiredCode = "SESSION_INPUT_QUEUE_REQUIRED"
+)

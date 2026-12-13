@@ -1,11 +1,3 @@
-// Package model orchestration 内部调用原生模型的助手（invoke_json/model_identity/使用上下文）。
-//
-// 对应 Python 代码：openjiuwen/symphony/orchestration/model.py（一比一）。
-// 偏差说明（语言层包结构）：Python 为 orchestration/model.py 模块；Go 侧因
-// graph/matcher → orchestration 会构成导入环（orchestration service → graph →
-// matcher），按语言层约束落为 orchestration/model 子包，方法归属与步骤不变。
-// Python 该模块归属 16.6 计划行，但其首个消费方是 16.3 的 OntologyMatcher，
-// 随 16.3 原位落全量（148 行全量对齐，无遗留）。
 package model
 
 import (
@@ -27,19 +19,14 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// logComponent 编排模型助手日志组件
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // modelUsageContextKey 模型使用上下文 ctx 键（对齐 model.py:20 ContextVar）
 type modelUsageContextKey struct{}
 
-// defaultModelUsageContext 默认使用上下文（对齐 default=("unknown", None)）
-func defaultModelUsageContext() (string, string) { return "unknown", "" }
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 编排模型助手日志组件
+const logComponent = logger.ComponentAgentCore
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithModelUsageContext 标注编排模型调用（对齐 model.py:24 model_usage_context；
 // Python contextmanager → Go ctx 传值）。
 func WithModelUsageContext(ctx context.Context, stage, operation string) context.Context {
@@ -148,6 +135,8 @@ func ThinkingDisabledRequestOverrides() map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// defaultModelUsageContext 默认使用上下文（对齐 default=("unknown", None)）
+func defaultModelUsageContext() (string, string) { return "unknown", "" }
 
 // observeResponse 观察响应（对齐 model.py:97 _observe_response；异常吞掉记 Warn）。
 func observeResponse(ctx context.Context, observer interfaces.ModelResponseObserver, response any) error {
@@ -258,8 +247,6 @@ func configDictClient(config *schema.ModelClientConfig) map[string]any {
 	}
 	return result
 }
-
-// ──────────────────────────── 指针转 any 助手 ────────────────────────────
 
 // floatPtrToAny 浮点指针转 any（nil→nil）
 func floatPtrToAny(value *float64) any {

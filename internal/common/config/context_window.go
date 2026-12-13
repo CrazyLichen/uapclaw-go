@@ -17,13 +17,11 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // contextWindowPattern 匹配「数字 + 可选单位」的上下文窗口写法。
 // 配置可能来自 YAML、环境变量或设置面板，统一在这里归一：`256k`、`256 K`、`1m`、`262144` 同义。
 var contextWindowPattern = regexp.MustCompile(`(?i)^([0-9]+(?:\.[0-9]+)?)\s*(tokens?|k|ki?b?|m|mi?b?)?$`)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ParsePositiveTokens 解析带可选 K/M 单位的正 token 数。
 // 对齐上游 jiuwenswarm/common/context_window.py::parse_positive_int：
 // 接受整数、能整除的浮点、以及 `256k`/`1m`/`262144` 这类字符串；
@@ -69,35 +67,6 @@ func ParsePositiveTokens(value any) (int, bool) {
 		return 0, false
 	}
 	return validTokens(int(tokens))
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// validTokens 校验 token 数在合法区间。
-func validTokens(tokens int) (int, bool) {
-	if tokens <= 0 || tokens > maxContextWindowTokens {
-		return 0, false
-	}
-	return tokens, true
-}
-
-// toString 把任意值转成字符串（仅用于配置值归一）。
-func toString(value any) string {
-	if s, ok := value.(string); ok {
-		return s
-	}
-	if b, ok := value.([]byte); ok {
-		return string(b)
-	}
-	return strconv.FormatFloat(toFloatFallback(value), 'f', -1, 64)
-}
-
-// toFloatFallback 尽力把非字符串值转成浮点，失败回 0（随后会被正则判非法）。
-func toFloatFallback(value any) float64 {
-	if f, ok := toFloat64(value); ok {
-		return f
-	}
-	return 0
 }
 
 // NormalizeModelWindowMapping 归一「模型名 → 窗口」映射（非正/非法值剔除）。
@@ -165,4 +134,32 @@ func ResolveContextWindowTokens(modelName string, contextEngineConfig, modelConf
 		}
 	}
 	return DefaultContextWindowTokens
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// validTokens 校验 token 数在合法区间。
+func validTokens(tokens int) (int, bool) {
+	if tokens <= 0 || tokens > maxContextWindowTokens {
+		return 0, false
+	}
+	return tokens, true
+}
+
+// toString 把任意值转成字符串（仅用于配置值归一）。
+func toString(value any) string {
+	if s, ok := value.(string); ok {
+		return s
+	}
+	if b, ok := value.([]byte); ok {
+		return string(b)
+	}
+	return strconv.FormatFloat(toFloatFallback(value), 'f', -1, 64)
+}
+
+// toFloatFallback 尽力把非字符串值转成浮点，失败回 0（随后会被正则判非法）。
+func toFloatFallback(value any) float64 {
+	if f, ok := toFloat64(value); ok {
+		return f
+	}
+	return 0
 }

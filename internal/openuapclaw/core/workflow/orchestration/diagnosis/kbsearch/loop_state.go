@@ -10,11 +10,6 @@ import (
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
-// loopStateKey kbsearch 节点私有循环态键（comp state 命名空间，与 diagnosis_state 分立）
-const loopStateKey = "kbsearch_loop_state"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // kbsearchLoopState 节点私有循环态（spec 31.8 §3.3：不进共享 DiagnosisState——
 // 仅 kbsearch 自身挂起恢复循环与 confirm 退回重入消费；JSON 往返纪律同款：
 // comp state 经 checkpointer 后强类型退化为 map，存 Serialize 纯数据 map）。
@@ -65,6 +60,11 @@ func (l *kbsearchLoopState) Serialize() map[string]any {
 	return m
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// loopStateKey kbsearch 节点私有循环态键（comp state 命名空间，与 diagnosis_state 分立）
+const loopStateKey = "kbsearch_loop_state"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // FromLoopMap 从 comp state map 还原；形态不符返回零值态（调用方按新循环处理）。
 func FromLoopMap(m map[string]any) *kbsearchLoopState {
 	if m == nil {
@@ -83,7 +83,6 @@ func FromLoopMap(m map[string]any) *kbsearchLoopState {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // loadLoopState 读 comp state（缺失→零值态；键经 state.StringKey 包装）
 func loadLoopState(sess *session.NodeSessionFacade) *kbsearchLoopState {
 	if v, err := sess.GetState(state.StringKey(loopStateKey)); err == nil && v != nil {

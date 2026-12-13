@@ -80,13 +80,13 @@ type ChromaVectorStore struct {
 	mu sync.RWMutex
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // ChromaStoreOption ChromaVectorStore 的可选参数函数。
 // 13.23 审查拍板 A：对齐 MilvusStoreOption 先例，提供测试注入口
 // （WithChromaClientOption），消除构造期真实连接导致的测试盲区。
 type ChromaStoreOption func(*ChromaVectorStore)
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultChromaBatchSize 默认批大小，对齐 Python batch_size=128
 	defaultChromaBatchSize = 128
@@ -183,6 +183,7 @@ func (f *chromaWhereFilter) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewChromaVectorStore 创建 retrieval 层 ChromaVectorStore。
 // 对齐 Python ChromaVectorStore.__init__。
 // vectorField 参数为 *vector_fields.ChromaVectorField 完整配置，
@@ -533,6 +534,18 @@ func (s *ChromaVectorStore) execChromaQuery(ctx context.Context,
 	return collection.Query(ctx, build(topK)...)
 }
 
+// WrapChromaWhereMap M-27: 将 Chroma 原生 where 字典包装为 WhereFilter。
+// 对齐 Python `collection.get(where={self.doc_id_field: doc_id})` 直传 dict 的
+// wire 语义（{"field": "value"} 简写等值，ChromaDB 服务端原生支持）。
+// 供 indexer 等写入路径跨包使用；nil 或空 map 返回 nil。
+func WrapChromaWhereMap(m map[string]any) chromav2.WhereFilter {
+	if len(m) == 0 {
+		return nil
+	}
+	return &chromaMapWhereFilter{m: m}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isChromaProjectionDecodeErr 是否为 shim 大响应投影解码失败
 // （"failed to decode get records response"——n_results 超过 shim 单次
 // 响应承载上限时 rust 侧返回空/截断 JSON）。
@@ -905,19 +918,6 @@ func (s *ChromaVectorStore) buildChromaFilterPair(filters query.QueryExpr) (chro
 
 	return whereFilter, whereDocFilter
 }
-
-// WrapChromaWhereMap M-27: 将 Chroma 原生 where 字典包装为 WhereFilter。
-// 对齐 Python `collection.get(where={self.doc_id_field: doc_id})` 直传 dict 的
-// wire 语义（{"field": "value"} 简写等值，ChromaDB 服务端原生支持）。
-// 供 indexer 等写入路径跨包使用；nil 或空 map 返回 nil。
-func WrapChromaWhereMap(m map[string]any) chromav2.WhereFilter {
-	if len(m) == 0 {
-		return nil
-	}
-	return &chromaMapWhereFilter{m: m}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // ensureChromaDatabase 确保指定数据库存在，不存在则创建。
 // S-50: 对齐 Python chroma_store.py L119-129 AdminClient 语义。

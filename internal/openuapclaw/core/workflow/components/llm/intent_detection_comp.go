@@ -113,8 +113,13 @@ type IntentDetectionComponent struct {
 	testInvoker LLMInvoker
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// pyLiteralParser Python 字面量递归下降解析器（ast.literal_eval 等价子集）
+type pyLiteralParser struct {
+	s   string
+	pos int
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
 // 模块键名常量（Python intent_detection_comp.py :29-82 逐条转 lowerCamel；
 // 定义未消费的死常量照搬不删——spec §2）。
 const (
@@ -265,7 +270,6 @@ If no suitable category exists, output {{default_class}}.
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // roleMapZH / roleMapEN 历史角色映射（Python ROLE_MAP_ZH/EN :53-54 逐字）
 var (
 	roleMapZH = map[string]string{"user": "用户", "assistant": "助手", "system": "系统", "tool": "工具"}
@@ -274,8 +278,10 @@ var (
 	providerNameMap = map[string]string{"openai": "OpenAI", "siliconflow": "SiliconFlow"}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// refixRegex 首个 { 到最后一个 }（贪婪，re.DOTALL 语义，Python :198）
+var refixRegex = regexp.MustCompile(`(?s)\{.*\}`)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewIntentDetectionCompConfig 默认组件配置（Python dataclass 默认值语义：
 // chat_history_max_turn=3、accept_language='zh'，其余零值）
 func NewIntentDetectionCompConfig() *IntentDetectionCompConfig {
@@ -348,11 +354,71 @@ func (e *IntentDetectionExecutable) appendDefaultCategory() {
 	e.cfg.CategoryNameList = append([]string{defaultName}, e.cfg.CategoryNameList...)
 }
 
-// ──────────────────────────── Task 2 解析层 ────────────────────────────
+// NewIntentDetectionComponent 构造组件组合面（Python __init__ :464-468；
+// executable 懒初始化经 ToExecutableFn 槽首调构造缓存；opts 注入缝为
+// spec D-23-4 测试缝，Python 所无）
+func NewIntentDetectionComponent(cfg *IntentDetectionCompConfig, opts ...func(*IntentDetectionComponent)) *IntentDetectionComponent {
+	c := &IntentDetectionComponent{
+		cfg:    cfg,
+		router: flow.NewBranchRouter(false), // Python BranchRouter() 默认 report_trace=False
+	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	c.ToExecutableFn = c.toExecutableCached
+	return c
+}
 
-// refixRegex 首个 { 到最后一个 }（贪婪，re.DOTALL 语义，Python :198）
-var refixRegex = regexp.MustCompile(`(?s)\{.*\}`)
+// WithIntentLLM 测试注入缝（D-23-4）：注入 LLMInvoker 替身，集成测试专用
+func WithIntentLLM(inv LLMInvoker) func(*IntentDetectionComponent) {
+	return func(c *IntentDetectionComponent) { c.testInvoker = inv }
+}
 
+// toExecutableCached 可执行体供应槽（Python to_executable :480-481 + executable
+// property 懒初始化合并承载：首调构造并 SetRouter 缓存）
+func (c *IntentDetectionComponent) toExecutableCached() graphexe.GeneralExecutor {
+	if c.executable == nil {
+		e := NewIntentDetectionExecutable(c.cfg)
+		e.setRouter(c.router)
+		if c.testInvoker != nil {
+			e.llModel = c.testInvoker
+			e.initialized = true
+		}
+		c.executable = e
+	}
+	return c.executable
+}
+
+// AddComponent 注册节点与条件边（Python add_component :476-478 一比一）：
+// AddNode(node_id, executable, wait_for_all) + AddConditionalEdges(node_id, router)
+func (c *IntentDetectionComponent) AddComponent(g *graph.PregelGraph, nodeID string, waitForAll bool) error {
+	if waitForAll {
+		g.AddNode(nodeID, c.toExecutableCached(), graph.WithWaitForAll())
+	} else {
+		g.AddNode(nodeID, c.toExecutableCached())
+	}
+	g.AddConditionalEdges(nodeID, c.router)
+	return nil
+}
+
+// AddBranch 登记分支（Python add_branch :483-487 一比一：str target 归一
+// [target]；校验与登记委派 BranchRouter.AddBranch）
+func (c *IntentDetectionComponent) AddBranch(cond any, target []string, branchID string) error {
+	return c.router.AddBranch(cond, target, branchID)
+}
+
+// Router 返回路由器（Python router() :489-490）
+func (c *IntentDetectionComponent) Router() *flow.BranchRouter {
+	return c.router
+}
+
+// ──────────────────────────── 8.13 D-13-5 接口实现 ────────────────────────────
+
+// DrawableRouter 返回分支路由器（Python drawable.py:79 `component.router()`；
+// 8.13 D-13-5 接口实现，visualization.BranchRouterSource 消费）
+func (c *IntentDetectionComponent) DrawableRouter() any { return c.router }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // refixLLMOutput 提取首个 {...} 块并修 false/true/null → False/True/None
 // （Python _refix_llm_output :196-205 一比一）。替换波及普通文本照搬不修。
 func refixLLMOutput(inputStr string) string {
@@ -365,14 +431,6 @@ func refixLLMOutput(inputStr string) string {
 	res = strings.ReplaceAll(res, "true", "True")
 	res = strings.ReplaceAll(res, "null", "None")
 	return res
-}
-
-// ──────────────────────────── pyLiteralEval（D-23-1）────────────────────────────
-
-// pyLiteralParser Python 字面量递归下降解析器（ast.literal_eval 等价子集）
-type pyLiteralParser struct {
-	s   string
-	pos int
 }
 
 // pyLiteralEval Python 字面量安全求值（ast.literal_eval 等价子集：dict/list/tuple/
@@ -1009,69 +1067,3 @@ func (e *IntentDetectionExecutable) preProcess(inputs map[string]any) []llmschem
 	}
 	return msgs
 }
-
-// ──────────────────────────── Task 6 组合面 ────────────────────────────
-
-// NewIntentDetectionComponent 构造组件组合面（Python __init__ :464-468；
-// executable 懒初始化经 ToExecutableFn 槽首调构造缓存；opts 注入缝为
-// spec D-23-4 测试缝，Python 所无）
-func NewIntentDetectionComponent(cfg *IntentDetectionCompConfig, opts ...func(*IntentDetectionComponent)) *IntentDetectionComponent {
-	c := &IntentDetectionComponent{
-		cfg:    cfg,
-		router: flow.NewBranchRouter(false), // Python BranchRouter() 默认 report_trace=False
-	}
-	for _, opt := range opts {
-		opt(c)
-	}
-	c.ToExecutableFn = c.toExecutableCached
-	return c
-}
-
-// WithIntentLLM 测试注入缝（D-23-4）：注入 LLMInvoker 替身，集成测试专用
-func WithIntentLLM(inv LLMInvoker) func(*IntentDetectionComponent) {
-	return func(c *IntentDetectionComponent) { c.testInvoker = inv }
-}
-
-// toExecutableCached 可执行体供应槽（Python to_executable :480-481 + executable
-// property 懒初始化合并承载：首调构造并 SetRouter 缓存）
-func (c *IntentDetectionComponent) toExecutableCached() graphexe.GeneralExecutor {
-	if c.executable == nil {
-		e := NewIntentDetectionExecutable(c.cfg)
-		e.setRouter(c.router)
-		if c.testInvoker != nil {
-			e.llModel = c.testInvoker
-			e.initialized = true
-		}
-		c.executable = e
-	}
-	return c.executable
-}
-
-// AddComponent 注册节点与条件边（Python add_component :476-478 一比一）：
-// AddNode(node_id, executable, wait_for_all) + AddConditionalEdges(node_id, router)
-func (c *IntentDetectionComponent) AddComponent(g *graph.PregelGraph, nodeID string, waitForAll bool) error {
-	if waitForAll {
-		g.AddNode(nodeID, c.toExecutableCached(), graph.WithWaitForAll())
-	} else {
-		g.AddNode(nodeID, c.toExecutableCached())
-	}
-	g.AddConditionalEdges(nodeID, c.router)
-	return nil
-}
-
-// AddBranch 登记分支（Python add_branch :483-487 一比一：str target 归一
-// [target]；校验与登记委派 BranchRouter.AddBranch）
-func (c *IntentDetectionComponent) AddBranch(cond any, target []string, branchID string) error {
-	return c.router.AddBranch(cond, target, branchID)
-}
-
-// Router 返回路由器（Python router() :489-490）
-func (c *IntentDetectionComponent) Router() *flow.BranchRouter {
-	return c.router
-}
-
-// ──────────────────────────── 8.13 D-13-5 接口实现 ────────────────────────────
-
-// DrawableRouter 返回分支路由器（Python drawable.py:79 `component.router()`；
-// 8.13 D-13-5 接口实现，visualization.BranchRouterSource 消费）
-func (c *IntentDetectionComponent) DrawableRouter() any { return c.router }

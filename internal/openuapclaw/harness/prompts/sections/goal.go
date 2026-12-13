@@ -43,7 +43,6 @@ type GoalTaskAssessment struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// goalTaskNoPreviousCN 首轮中文占位
 	goalTaskNoPreviousCN = "无。这是第一次尝试。"
@@ -96,109 +95,13 @@ const (
 </goal_task>`
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// BuildGoalTaskQuery 构造一轮 goal 尝试的用户 query。
-// Python: build_goal_task_query (goal.py L171)
-func BuildGoalTaskQuery(view GoalTaskView, language string) string {
-	previous := formatPreviousAssessment(view.Previous, language)
-	instruction := BuildGoalCurrentInstruction(view, language)
-	budget := formatBudgetNotice(view, language)
-
-	replacer := strings.NewReplacer(
-		"{objective}", view.Objective,
-		"{previous_assessment}", previous,
-		"{current_instruction}", instruction,
-		"{budget_notice}", budget,
-	)
-	return replacer.Replace(goalTaskTemplate(language))
-}
-
-// BuildGoalCurrentInstruction 返回本轮权威指令。
-// Python: build_goal_current_instruction (goal.py L199)
-func BuildGoalCurrentInstruction(view GoalTaskView, language string) string {
-	if view.Previous != nil && view.Previous.NextInstruction != "" {
-		return view.Previous.NextInstruction
-	}
-	if language == "en" {
-		return goalTaskDefaultInstructionEN
-	}
-	return goalTaskDefaultInstructionCN
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// goalTaskTemplate 按语言取模板，未知语言回退中文。
-// Python: _GOAL_TASK_TEMPLATE.get(language, cn) (goal.py L190)
-func goalTaskTemplate(language string) string {
-	if language == "en" {
-		return goalTaskTemplateEN
-	}
-	return goalTaskTemplateCN
-}
-
-// formatPreviousAssessment 渲染 previous_assessment 段落。
-// Python: _format_previous_assessment (goal.py L138)
-func formatPreviousAssessment(previous *GoalTaskAssessment, language string) string {
-	if previous == nil {
-		if language == "en" {
-			return goalTaskNoPreviousEN
-		}
-		return goalTaskNoPreviousCN
-	}
-	parts := []string{fmt.Sprintf("status: %s", previous.Status)}
-	if previous.Evidence != "" {
-		parts = append(parts, fmt.Sprintf("evidence: %s", previous.Evidence))
-	}
-	if previous.RemainingWork != "" {
-		parts = append(parts, fmt.Sprintf("remaining_work: %s", previous.RemainingWork))
-	}
-	return strings.Join(parts, "\n")
-}
-
-// formatBudgetNotice 渲染 budget_notice 段落。
-// Python: _format_budget_notice (goal.py L152)
-func formatBudgetNotice(view GoalTaskView, language string) string {
-	notices := make([]string, 0, 2)
-	if view.MaxAttempts != nil {
-		remaining := *view.MaxAttempts - view.AttemptCount
-		if remaining < 0 {
-			remaining = 0
-		}
-		if language == "en" {
-			notices = append(notices,
-				fmt.Sprintf("Remaining attempts: %d/%d", remaining, *view.MaxAttempts))
-		} else {
-			notices = append(notices,
-				fmt.Sprintf("剩余尝试次数：%d/%d", remaining, *view.MaxAttempts))
-		}
-	}
-	if view.TokenBudget != nil {
-		if language == "en" {
-			notices = append(notices,
-				fmt.Sprintf("Token budget: %d/%d", view.TotalTokens, *view.TokenBudget))
-		} else {
-			notices = append(notices,
-				fmt.Sprintf("Token 预算：%d/%d", view.TotalTokens, *view.TokenBudget))
-		}
-	}
-	if len(notices) == 0 {
-		if language == "en" {
-			return goalTaskNoBudgetEN
-		}
-		return goalTaskNoBudgetCN
-	}
-	return strings.Join(notices, "\n")
-}
-
-// ──────────────────────────── goal protocol 常量 ────────────────────────────
-
 const (
 	// goalProtocolPriority goal_protocol 附件优先级
 	// Python: _GOAL_PROTOCOL_PRIORITY = 88 (goal.py L27)
 	goalProtocolPriority = 88
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// goalProtocolCN goal 协议中文逐字快照。
 	// Python: _GOAL_PROTOCOL["cn"] (goal.py L30-51)
@@ -324,7 +227,34 @@ var (
 		"environment must provide to unblock."
 )
 
-// ──────────────────────────── goal protocol / assessor 导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// BuildGoalTaskQuery 构造一轮 goal 尝试的用户 query。
+// Python: build_goal_task_query (goal.py L171)
+func BuildGoalTaskQuery(view GoalTaskView, language string) string {
+	previous := formatPreviousAssessment(view.Previous, language)
+	instruction := BuildGoalCurrentInstruction(view, language)
+	budget := formatBudgetNotice(view, language)
+
+	replacer := strings.NewReplacer(
+		"{objective}", view.Objective,
+		"{previous_assessment}", previous,
+		"{current_instruction}", instruction,
+		"{budget_notice}", budget,
+	)
+	return replacer.Replace(goalTaskTemplate(language))
+}
+
+// BuildGoalCurrentInstruction 返回本轮权威指令。
+// Python: build_goal_current_instruction (goal.py L199)
+func BuildGoalCurrentInstruction(view GoalTaskView, language string) string {
+	if view.Previous != nil && view.Previous.NextInstruction != "" {
+		return view.Previous.NextInstruction
+	}
+	if language == "en" {
+		return goalTaskDefaultInstructionEN
+	}
+	return goalTaskDefaultInstructionCN
+}
 
 // BuildGoalProtocolSection 构造 goal 协议提示词节。
 // Python: build_goal_protocol_section (goal.py L84)
@@ -358,4 +288,68 @@ func BuildTranscriptAssessorPrompt(objective, currentInstruction, attemptContext
 		fmt.Sprintf("<current_instruction>\n%s\n</current_instruction>", currentInstruction),
 		fmt.Sprintf("<attempt_context>\n%s\n</attempt_context>", attemptContext),
 	}, "\n\n")
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// goalTaskTemplate 按语言取模板，未知语言回退中文。
+// Python: _GOAL_TASK_TEMPLATE.get(language, cn) (goal.py L190)
+func goalTaskTemplate(language string) string {
+	if language == "en" {
+		return goalTaskTemplateEN
+	}
+	return goalTaskTemplateCN
+}
+
+// formatPreviousAssessment 渲染 previous_assessment 段落。
+// Python: _format_previous_assessment (goal.py L138)
+func formatPreviousAssessment(previous *GoalTaskAssessment, language string) string {
+	if previous == nil {
+		if language == "en" {
+			return goalTaskNoPreviousEN
+		}
+		return goalTaskNoPreviousCN
+	}
+	parts := []string{fmt.Sprintf("status: %s", previous.Status)}
+	if previous.Evidence != "" {
+		parts = append(parts, fmt.Sprintf("evidence: %s", previous.Evidence))
+	}
+	if previous.RemainingWork != "" {
+		parts = append(parts, fmt.Sprintf("remaining_work: %s", previous.RemainingWork))
+	}
+	return strings.Join(parts, "\n")
+}
+
+// formatBudgetNotice 渲染 budget_notice 段落。
+// Python: _format_budget_notice (goal.py L152)
+func formatBudgetNotice(view GoalTaskView, language string) string {
+	notices := make([]string, 0, 2)
+	if view.MaxAttempts != nil {
+		remaining := *view.MaxAttempts - view.AttemptCount
+		if remaining < 0 {
+			remaining = 0
+		}
+		if language == "en" {
+			notices = append(notices,
+				fmt.Sprintf("Remaining attempts: %d/%d", remaining, *view.MaxAttempts))
+		} else {
+			notices = append(notices,
+				fmt.Sprintf("剩余尝试次数：%d/%d", remaining, *view.MaxAttempts))
+		}
+	}
+	if view.TokenBudget != nil {
+		if language == "en" {
+			notices = append(notices,
+				fmt.Sprintf("Token budget: %d/%d", view.TotalTokens, *view.TokenBudget))
+		} else {
+			notices = append(notices,
+				fmt.Sprintf("Token 预算：%d/%d", view.TotalTokens, *view.TokenBudget))
+		}
+	}
+	if len(notices) == 0 {
+		if language == "en" {
+			return goalTaskNoBudgetEN
+		}
+		return goalTaskNoBudgetCN
+	}
+	return strings.Join(notices, "\n")
 }

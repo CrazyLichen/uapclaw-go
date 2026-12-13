@@ -52,11 +52,55 @@ import (
 //   - D-embed：workspace 内容资源以 //go:embed 打包（prompts/content.go），
 //     替代 Python 的文件系统路径读取。
 
+// AgentBackend 本地 / 远程 agent 执行的抽象。
+// Python: factory.py:463-484 AgentBackend（Protocol，4 方法）
+type AgentBackend interface {
+	// Start 初始化后端（启动 Runner / 连接）
+	Start(ctx context.Context) error
+	// Stop 释放资源（停止 Runner / 断开）
+	Stop(ctx context.Context) error
+	// RunStreaming 执行 query 并流式吐 OutputSchema 块。
+	// 通道元素具体化为 stream.OutputSchema（曾用 any，2026-11-27 审查
+	// 裁决具体化：实际承载的就是块类型，any 会逼消费者做类型断言并
+	// 静默丢弃非块项）。
+	RunStreaming(ctx context.Context, query any, sessionID *string) (<-chan stream.OutputSchema, error)
+	// Abort 中止当前运行中的查询
+	Abort(ctx context.Context) error
+}
+
+// LocalBackend 直接调 SDK Runner 的后端（MVP）。
+// Python: factory.py:664-748 LocalBackend
+type LocalBackend struct {
+	// cfg CLI 配置
+	cfg CLIConfig
+	// agent 当前 agent（Python: self.agent，create_agent 产物）
+	agent *harness.DeepAgent
+	// tracker token 跟踪 rail（Python: self.tracker）
+	tracker *clirails.TokenTrackingRail
+	// sessionID 会话标识（cli- + 8 位随机）
+	sessionID string
+	// loadedExtensions 已热加载的运行时扩展（Python: _loaded_extensions）
+	loadedExtensions map[string]bool
+	// loadPlugin 插件热加载测试覆写点（nil 时走 DeepAgent.LoadPlugin 真实现）。
+	// Python: agent.load_plugin(path)（deep_agent.py:2232）。
+	loadPlugin func(path string) (labels []string, err error)
+	// abortCount 累计 Abort 调用次数
+	abortCount int
+}
+
+// notImplementedError 功能未实现。
+type notImplementedError struct {
+	message string
+}
+
+// Error 实现 error。
+func (e *notImplementedError) Error() string { return e.message }
+
+// ──────────────────────────── 常量 ────────────────────────────
 // logComponent 本包的日志组件。
 const logComponent = logger.ComponentAgentCore
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // DefaultSkillDirs CLI agent 启动时扫描的 skill 根目录。
 // 降序优先：两个目录有同名 skill 时取靠前的（更高优先级）。
 // Python: factory.py:49-55 _DEFAULT_SKILL_DIRS
@@ -67,8 +111,10 @@ var DefaultSkillDirs = []string{
 	"~/.jiuwenclaw/workspace/skills",
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 编译期断言
+var _ AgentBackend = (*LocalBackend)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // DefaultSkillDirsSnapshot 返回默认 skill 目录的副本。
 // Python: factory.py:112-127 _default_skill_dirs
 func DefaultSkillDirsSnapshot() []string {
@@ -417,46 +463,6 @@ func LoadMcpConfigs() []map[string]any {
 	return configs
 }
 
-// ──────────────────────────── AgentBackend 后端接口 ────────────────────────────
-
-// AgentBackend 本地 / 远程 agent 执行的抽象。
-// Python: factory.py:463-484 AgentBackend（Protocol，4 方法）
-type AgentBackend interface {
-	// Start 初始化后端（启动 Runner / 连接）
-	Start(ctx context.Context) error
-	// Stop 释放资源（停止 Runner / 断开）
-	Stop(ctx context.Context) error
-	// RunStreaming 执行 query 并流式吐 OutputSchema 块。
-	// 通道元素具体化为 stream.OutputSchema（曾用 any，2026-11-27 审查
-	// 裁决具体化：实际承载的就是块类型，any 会逼消费者做类型断言并
-	// 静默丢弃非块项）。
-	RunStreaming(ctx context.Context, query any, sessionID *string) (<-chan stream.OutputSchema, error)
-	// Abort 中止当前运行中的查询
-	Abort(ctx context.Context) error
-}
-
-// ──────────────────────────── LocalBackend 本地后端实现 ────────────────────────────
-
-// LocalBackend 直接调 SDK Runner 的后端（MVP）。
-// Python: factory.py:664-748 LocalBackend
-type LocalBackend struct {
-	// cfg CLI 配置
-	cfg CLIConfig
-	// agent 当前 agent（Python: self.agent，create_agent 产物）
-	agent *harness.DeepAgent
-	// tracker token 跟踪 rail（Python: self.tracker）
-	tracker *clirails.TokenTrackingRail
-	// sessionID 会话标识（cli- + 8 位随机）
-	sessionID string
-	// loadedExtensions 已热加载的运行时扩展（Python: _loaded_extensions）
-	loadedExtensions map[string]bool
-	// loadPlugin 插件热加载测试覆写点（nil 时走 DeepAgent.LoadPlugin 真实现）。
-	// Python: agent.load_plugin(path)（deep_agent.py:2232）。
-	loadPlugin func(path string) (labels []string, err error)
-	// abortCount 累计 Abort 调用次数
-	abortCount int
-}
-
 // NewLocalBackend 构造本地后端。
 // Python: factory.py:667-672 __init__
 func NewLocalBackend(cfg CLIConfig) *LocalBackend {
@@ -521,6 +527,20 @@ func (b *LocalBackend) RunStreaming(ctx context.Context, query any, sessionID *s
 	return out, nil
 }
 
+// CreateBackend 选择并实例化后端。
+// Python: factory.py:756-774 create_backend
+//
+// server_url 非空时报错（远程模式 MVP 尚未支持）。
+func CreateBackend(cfg CLIConfig) (*LocalBackend, error) {
+	if cfg.ServerURL != "" {
+		return nil, errNotImplemented(
+			"RemoteBackend is not supported in the MVP. " +
+				"Remove OPENJIUWEN_SERVER_URL to use local mode.")
+	}
+	return NewLocalBackend(cfg), nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // outputSchemaOf 把通用 Schema 帧换形为 OutputSchema。
 // runner 输出的帧绝大多数本身就是 *OutputSchema / OutputSchema；
 // 其余类型（TraceSchema / CustomSchema）按 Python「chunk 原样透传」的
@@ -628,21 +648,6 @@ func (b *LocalBackend) loadPluginFn() func(ctx context.Context, path string) (la
 	}
 }
 
-// CreateBackend 选择并实例化后端。
-// Python: factory.py:756-774 create_backend
-//
-// server_url 非空时报错（远程模式 MVP 尚未支持）。
-func CreateBackend(cfg CLIConfig) (*LocalBackend, error) {
-	if cfg.ServerURL != "" {
-		return nil, errNotImplemented(
-			"RemoteBackend is not supported in the MVP. " +
-				"Remove OPENJIUWEN_SERVER_URL to use local mode.")
-	}
-	return NewLocalBackend(cfg), nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // decodeMcpConfig 把 LoadMcpConfigs 产出的 map 转成 McpServerConfig。
 // Python: _load_mcp_configs 直接构造 McpServerConfig；Go 侧 map → 结构体
 // 的换形集中在此（McpServerConfig 无 JSON tag，须显式映射 snake_case 键）。
@@ -710,14 +715,3 @@ func ptr[T any](value T) *T { return &value }
 func errNotImplemented(message string) error {
 	return &notImplementedError{message}
 }
-
-// notImplementedError 功能未实现。
-type notImplementedError struct {
-	message string
-}
-
-// Error 实现 error。
-func (e *notImplementedError) Error() string { return e.message }
-
-// 编译期断言
-var _ AgentBackend = (*LocalBackend)(nil)

@@ -15,6 +15,19 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+const (
+	// maxCalendarEvents 单次拉取的日程条数上限
+	// Python: calendar_source.py:59 fetch_calendar_events(max_events=10)
+	maxCalendarEvents = 10
+	// calendarLookaheadHours 向前看的小时数
+	// Python: calendar_source.py:59 fetch_calendar_events(lookahead_hours=24)
+	calendarLookaheadHours = 24
+	// calendarServerNameKeyword 日历 MCP server 名的识别关键字
+	// Python: calendar_source.py:51 if "calendar" in name
+	calendarServerNameKeyword = "calendar"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 日历事件的对象字段候选键。
 // 不同 MCP 日历服务用不同命名（Google/Outlook/FastMCP 各异），逐个探测取首个非空值。
 //
@@ -39,20 +52,16 @@ var eventToolCandidates = []string{
 	"list_calendars", // 部分服务按日历列出
 }
 
-const (
-	// maxCalendarEvents 单次拉取的日程条数上限
-	// Python: calendar_source.py:59 fetch_calendar_events(max_events=10)
-	maxCalendarEvents = 10
-	// calendarLookaheadHours 向前看的小时数
-	// Python: calendar_source.py:59 fetch_calendar_events(lookahead_hours=24)
-	calendarLookaheadHours = 24
-	// calendarServerNameKeyword 日历 MCP server 名的识别关键字
-	// Python: calendar_source.py:51 if "calendar" in name
-	calendarServerNameKeyword = "calendar"
-)
+// lookupMcpTools MCP 工具查询函数（可注入，MCP 属外部协议边界）。
+var lookupMcpTools = func(ctx context.Context, toolName, serverName string) ([]tool.Tool, error) {
+	resourceMgr := runner.GetResourceMgr()
+	if resourceMgr == nil {
+		return nil, nil
+	}
+	return resourceMgr.GetMcpTool(ctx, toolName, serverName)
+}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // FetchCalendarEvents 从已配置的 MCP 日历服务拉取即将到来的日程。
 //
 // 返回归一化后的事件列表（键：title/start/end/location）。
@@ -63,6 +72,7 @@ func FetchCalendarEvents(ctx context.Context, maxEvents, lookaheadHours int) []m
 	return fetchCalendarEventsWith(ctx, maxEvents, lookaheadHours, findCalendarServerEntry, resolveEventTool)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // fetchCalendarEventsWith 用注入的配置查找与工具解析执行拉取，便于测试。
 //
 // MCP 是外部协议边界，按项目规则允许在此 mock；被测逻辑（时间窗构造、
@@ -130,8 +140,6 @@ func fetchCalendarEventsWith(
 	return normalized
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // findCalendarServerEntry 返回第一个启用的、名字含 "calendar" 的 MCP server 配置项。
 //
 // 配置源与 Go 侧既有 MCP 注册链路一致：configBase["mcp"]["servers"]。
@@ -173,15 +181,6 @@ func pickCalendarServerEntry(entries []map[string]any) map[string]any {
 // Python: calendar_source.py:114 _resolve_event_tool
 func resolveEventTool(ctx context.Context, serverName string) tool.Tool {
 	return resolveEventToolWith(ctx, serverName, lookupMcpTools)
-}
-
-// lookupMcpTools MCP 工具查询函数（可注入，MCP 属外部协议边界）。
-var lookupMcpTools = func(ctx context.Context, toolName, serverName string) ([]tool.Tool, error) {
-	resourceMgr := runner.GetResourceMgr()
-	if resourceMgr == nil {
-		return nil, nil
-	}
-	return resourceMgr.GetMcpTool(ctx, toolName, serverName)
 }
 
 // resolveEventToolWith 用注入的查询函数做工具探测。

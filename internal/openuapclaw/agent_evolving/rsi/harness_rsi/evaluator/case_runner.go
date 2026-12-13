@@ -37,35 +37,6 @@ import (
 	agentteams "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams"
 )
 
-const logComponentCR = logger.ComponentAgentCore
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// maxRoleTrajectoryFileBytes 角色轨迹大文件阈值（Python _MAX_ROLE_TRAJECTORY_FILE_BYTES）
-	maxRoleTrajectoryFileBytes = 2_000_000
-	// roleTrajectoryTailBytes 大文件尾部截取字节数（Python _ROLE_TRAJECTORY_TAIL_BYTES）
-	roleTrajectoryTailBytes = 64_000
-	// maxRoleTraceMessages 单角色轨迹消息上限（Python _MAX_ROLE_TRACE_MESSAGES）
-	maxRoleTraceMessages = 256
-)
-
-// canonicalDeliverableFiles 常见交付文件名（Python _CANONICAL_DELIVERABLE_FILES）。
-var canonicalDeliverableFiles = []string{"index.html", "styles.css", "content_brief.md"}
-
-// proofArtifactNameHints 证据类产物文件名提示（Python _PROOF_ARTIFACT_NAME_HINTS）。
-var proofArtifactNameHints = []string{
-	"check", "evidence", "report", "result", "summary",
-	"validation", "validator", "verdict",
-}
-
-// proofArtifactSuffixes 证据类产物后缀集合（Python _PROOF_ARTIFACT_SUFFIXES）。
-var proofArtifactSuffixes = map[string]bool{
-	".json": true, ".md": true, ".txt": true, ".yaml": true, ".yml": true,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CaseRunner 监考编排——把考场（backend）与裁判（judger）串成单用例闭环。
 // Python: case_runner.py:54 CaseRunner。
 type CaseRunner struct {
@@ -87,73 +58,6 @@ type CaseRunnerParams struct {
 	HarnessRefs map[string]string
 	// BaselineContext 基线判分上下文（可空）
 	BaselineContext judger.BaselineContextView
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewCaseRunner 构造监考编排器。
-// Python: case_runner.py:57 __init__（backend 必填，缺省 ValueError）。
-func NewCaseRunner(backend CaseExecutionBackend, judger judger.EvaluationJudger) (*CaseRunner, error) {
-	if backend == nil {
-		return nil, fmt.Errorf("CaseRunner requires an explicit backend; use build_backend() to construct one")
-	}
-	return &CaseRunner{backend: backend, judger: judger}, nil
-}
-
-// Execute 跑一个用例并持久化最终轨迹/结果件。
-// Python: case_runner.py:67 execute（执行序六步逐条对齐）。
-func (r *CaseRunner) Execute(ctx context.Context, params CaseRunnerParams) (*harnessrsi.EvaluationCaseTraceRef, error) {
-	caseID := caseIDOf(params.Case)
-	sessionID := fmt.Sprintf("eval_%s_%s", caseID, newUUIDHex())
-	caseDir, err := filepath.Abs(params.OutputDir)
-	if err != nil {
-		return nil, err
-	}
-	// 用例目录准备失败不阻断执行，后续步骤各自兜底。
-	_ = prepareCaseDir(caseDir)
-	// 绑定任务级 home：team_home 与 stable_base 工作区派生落在本用例运行时边界内。
-	runtimeHomeDir := runtimeHomeDir(caseDir, sessionID)
-	if err := os.MkdirAll(runtimeHomeDir, 0o755); err != nil {
-		return nil, err
-	}
-	homeCtx := agentteams.SetTaskOpenuapclawHome(ctx, runtimeHomeDir)
-	resultPath := filepath.Join(caseDir, "result.json")
-	tracePath := filepath.Join(caseDir, "trace.json")
-	startedAt := time.Now()
-	resolvedTeamName := "single_harness"
-	artifactRefs := map[string][]string{"harvested": {}, "missing": {}}
-
-	// try 块等价：defer 段对应 Python finally。
-	defer func() {
-		if resolvedTeamName != "" {
-			r.backend.Cleanup(resolvedTeamName, sessionID)
-		}
-		cleanupScratch(caseDir, runtimeHomeDir)
-		// 任务级 home 作用域随 homeCtx 结束自然解除（偏差③：ctx 不可变）
-		_ = homeCtx
-	}()
-
-	// Python except Exception 全覆盖等价：主链任意非基建错误统一在
-	// 最外层降级为错误件；基建错误落 evaluation_error.json 后上抛。
-	caseState := &executeCaseState{artifactRefs: artifactRefs}
-	ref, bodyErr := r.executeCaseBody(homeCtx, params, caseID, sessionID, caseDir,
-		tracePath, resultPath, startedAt, resolvedTeamName, caseState)
-	if bodyErr != nil {
-		var infra *evalerrors.EvaluationInfrastructureError
-		if errors.As(bodyErr, &infra) {
-			_ = writeJSON(filepath.Join(caseDir, "evaluation_error.json"), map[string]any{
-				"case_id": caseID, "status": "error", "score": nil, "error": bodyErr.Error(),
-			})
-			return nil, bodyErr
-		}
-		return writeErrorCaseArtifacts(writeErrorCaseArtifactsParams{
-			caseMapping: params.Case, caseID: caseID, sessionID: sessionID,
-			teamName: resolvedTeamName, startedAt: startedAt, finishedAt: time.Now(),
-			tracePath: tracePath, resultPath: resultPath,
-			artifactRefs: caseState.artifactRefs, response: caseState.response, errorStr: bodyErr.Error(),
-		}), nil
-	}
-	return ref, nil
 }
 
 // executeCaseState 主链对外暴露的中间态（错误件路由需要 response 与已收卷清单）。
@@ -351,8 +255,121 @@ func (r *CaseRunner) judge(ctx context.Context, caseMapping map[string]any,
 	return result, nil
 }
 
-// ──────────────────────────── 非导出函数（模块级助手，Python 模块级函数一比一） ────────────────────────────
+// roleTrajectoryFile 角色轨迹文件条目。
+type roleTrajectoryFile struct {
+	role string
+	path string
+}
 
+// writeErrorCaseArtifactsParams 错误件入参包（Python 关键字参数）。
+type writeErrorCaseArtifactsParams struct {
+	caseMapping  map[string]any
+	caseID       string
+	sessionID    string
+	teamName     string
+	startedAt    time.Time
+	finishedAt   time.Time
+	tracePath    string
+	resultPath   string
+	artifactRefs map[string][]string
+	response     any
+	errorStr     string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentCR = logger.ComponentAgentCore
+
+const (
+	// maxRoleTrajectoryFileBytes 角色轨迹大文件阈值（Python _MAX_ROLE_TRAJECTORY_FILE_BYTES）
+	maxRoleTrajectoryFileBytes = 2_000_000
+	// roleTrajectoryTailBytes 大文件尾部截取字节数（Python _ROLE_TRAJECTORY_TAIL_BYTES）
+	roleTrajectoryTailBytes = 64_000
+	// maxRoleTraceMessages 单角色轨迹消息上限（Python _MAX_ROLE_TRACE_MESSAGES）
+	maxRoleTraceMessages = 256
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// canonicalDeliverableFiles 常见交付文件名（Python _CANONICAL_DELIVERABLE_FILES）。
+var canonicalDeliverableFiles = []string{"index.html", "styles.css", "content_brief.md"}
+
+// proofArtifactNameHints 证据类产物文件名提示（Python _PROOF_ARTIFACT_NAME_HINTS）。
+var proofArtifactNameHints = []string{
+	"check", "evidence", "report", "result", "summary",
+	"validation", "validator", "verdict",
+}
+
+// proofArtifactSuffixes 证据类产物后缀集合（Python _PROOF_ARTIFACT_SUFFIXES）。
+var proofArtifactSuffixes = map[string]bool{
+	".json": true, ".md": true, ".txt": true, ".yaml": true, ".yml": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewCaseRunner 构造监考编排器。
+// Python: case_runner.py:57 __init__（backend 必填，缺省 ValueError）。
+func NewCaseRunner(backend CaseExecutionBackend, judger judger.EvaluationJudger) (*CaseRunner, error) {
+	if backend == nil {
+		return nil, fmt.Errorf("CaseRunner requires an explicit backend; use build_backend() to construct one")
+	}
+	return &CaseRunner{backend: backend, judger: judger}, nil
+}
+
+// Execute 跑一个用例并持久化最终轨迹/结果件。
+// Python: case_runner.py:67 execute（执行序六步逐条对齐）。
+func (r *CaseRunner) Execute(ctx context.Context, params CaseRunnerParams) (*harnessrsi.EvaluationCaseTraceRef, error) {
+	caseID := caseIDOf(params.Case)
+	sessionID := fmt.Sprintf("eval_%s_%s", caseID, newUUIDHex())
+	caseDir, err := filepath.Abs(params.OutputDir)
+	if err != nil {
+		return nil, err
+	}
+	// 用例目录准备失败不阻断执行，后续步骤各自兜底。
+	_ = prepareCaseDir(caseDir)
+	// 绑定任务级 home：team_home 与 stable_base 工作区派生落在本用例运行时边界内。
+	runtimeHomeDir := runtimeHomeDir(caseDir, sessionID)
+	if err := os.MkdirAll(runtimeHomeDir, 0o755); err != nil {
+		return nil, err
+	}
+	homeCtx := agentteams.SetTaskOpenuapclawHome(ctx, runtimeHomeDir)
+	resultPath := filepath.Join(caseDir, "result.json")
+	tracePath := filepath.Join(caseDir, "trace.json")
+	startedAt := time.Now()
+	resolvedTeamName := "single_harness"
+	artifactRefs := map[string][]string{"harvested": {}, "missing": {}}
+
+	// try 块等价：defer 段对应 Python finally。
+	defer func() {
+		if resolvedTeamName != "" {
+			r.backend.Cleanup(resolvedTeamName, sessionID)
+		}
+		cleanupScratch(caseDir, runtimeHomeDir)
+		// 任务级 home 作用域随 homeCtx 结束自然解除（偏差③：ctx 不可变）
+		_ = homeCtx
+	}()
+
+	// Python except Exception 全覆盖等价：主链任意非基建错误统一在
+	// 最外层降级为错误件；基建错误落 evaluation_error.json 后上抛。
+	caseState := &executeCaseState{artifactRefs: artifactRefs}
+	ref, bodyErr := r.executeCaseBody(homeCtx, params, caseID, sessionID, caseDir,
+		tracePath, resultPath, startedAt, resolvedTeamName, caseState)
+	if bodyErr != nil {
+		var infra *evalerrors.EvaluationInfrastructureError
+		if errors.As(bodyErr, &infra) {
+			_ = writeJSON(filepath.Join(caseDir, "evaluation_error.json"), map[string]any{
+				"case_id": caseID, "status": "error", "score": nil, "error": bodyErr.Error(),
+			})
+			return nil, bodyErr
+		}
+		return writeErrorCaseArtifacts(writeErrorCaseArtifactsParams{
+			caseMapping: params.Case, caseID: caseID, sessionID: sessionID,
+			teamName: resolvedTeamName, startedAt: startedAt, finishedAt: time.Now(),
+			tracePath: tracePath, resultPath: resultPath,
+			artifactRefs: caseState.artifactRefs, response: caseState.response, errorStr: bodyErr.Error(),
+		}), nil
+	}
+	return ref, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // caseIDOf 用例标识（Python: _case_id）。
 func caseIDOf(caseMapping map[string]any) string {
 	if v := stringOf(caseMapping["case_id"]); v != "" {
@@ -586,8 +603,6 @@ func executionMemberIdentity(executionResult *CaseExecutionResult, teamName stri
 	return map[string]string{"member_id": memberID, "member_role": memberRole}
 }
 
-// ──────────────────────────── 通用小助手 ────────────────────────────
-
 // stringOf any→trim 后字符串（nil→空串）。
 func stringOf(v any) string {
 	if v == nil {
@@ -656,8 +671,6 @@ func newUUIDHex() string {
 	}
 	return hex.EncodeToString(b)
 }
-
-// ──────────────────────────── 轨迹事件群组（Python L522-724） ────────────────────────────
 
 // buildTrajectoryEvents 用例级有界事件流（Python: _build_trajectory_events）。
 func buildTrajectoryEvents(response any, behaviorTrace map[string]any,
@@ -903,8 +916,6 @@ func boundedList(v any) []any {
 	return list
 }
 
-// ──────────────────────────── 规范化 trace 群组（Python L743-1046） ────────────────────────────
-
 // normalizedTraceFromEvents 事件流→分析器规范化 trace 契约（Python: _normalized_trace_from_events）。
 func normalizedTraceFromEvents(caseID string, events []map[string]any, judgeResult *judger.JudgeResult,
 	memberID, memberRole string, roleTraces []map[string]any, executionEvidence map[string]any) map[string]any {
@@ -1053,12 +1064,6 @@ func normalizedRoleTracesFromTrajectoryDir(caseID, trajectoryDir string) []map[s
 		})
 	}
 	return traces
-}
-
-// roleTrajectoryFile 角色轨迹文件条目。
-type roleTrajectoryFile struct {
-	role string
-	path string
 }
 
 // iterRoleTrajectoryFiles 平铺+legacy 嵌套角色轨迹 JSONL（Python: _iter_role_trajectory_files）。
@@ -1304,23 +1309,6 @@ func decodeIgnoreUTF8(raw []byte) string {
 	return strings.ToValidUTF8(string(raw), "")
 }
 
-// ──────────────────────────── 错误件群组（Python L1047-1146） ────────────────────────────
-
-// writeErrorCaseArtifactsParams 错误件入参包（Python 关键字参数）。
-type writeErrorCaseArtifactsParams struct {
-	caseMapping  map[string]any
-	caseID       string
-	sessionID    string
-	teamName     string
-	startedAt    time.Time
-	finishedAt   time.Time
-	tracePath    string
-	resultPath   string
-	artifactRefs map[string][]string
-	response     any
-	errorStr     string
-}
-
 // writeErrorCaseArtifacts 错误件落盘（Python: _write_error_case_artifacts）。
 func writeErrorCaseArtifacts(p writeErrorCaseArtifactsParams) *harnessrsi.EvaluationCaseTraceRef {
 	trajectoryDir := filepath.Join(filepath.Dir(p.tracePath), RoleTrajectoryDirName)
@@ -1390,8 +1378,6 @@ func writeErrorCaseArtifacts(p writeErrorCaseArtifactsParams) *harnessrsi.Evalua
 		},
 	}
 }
-
-// ──────────────────────────── 收卷与清理群组（Python L1147-1549） ────────────────────────────
 
 // harvestArtifacts 收卷（Python: _harvest_artifacts）。
 func harvestArtifacts(workspaceDir, destDir string, expectedFiles []string) map[string][]string {
@@ -1936,8 +1922,6 @@ func cleanupScratch(caseDir string, runtimeHomeDir string) {
 		}
 	}
 }
-
-// ──────────────────────────── 文件系统小助手 ────────────────────────────
 
 // pathExists 存在（任意类型）。
 func pathExists(path string) bool {

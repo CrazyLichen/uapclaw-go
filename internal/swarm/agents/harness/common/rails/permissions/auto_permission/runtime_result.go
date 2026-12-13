@@ -59,7 +59,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// terminalDecisionSourcePattern 合法决策来源的形态（小写字母开头 + 字母数字下划线）
 	//
@@ -77,10 +76,12 @@ var (
 	}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 编译期断言：确保 ToolCallInputs 可用于副作用还原
+var _ = (*agentinterfaces.ToolCallInputs)(nil)
+
+var _ = (*llmschema.ToolCall)(nil)
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resultFromBaseSideEffect 从父类的副作用里还原判定结果。
 //
 // Python: _result_from_base_side_effect(ctx, result)
@@ -271,7 +272,3 @@ func permissionFeedbackText(result any) string {
 		return ""
 	}
 }
-
-// 编译期断言：确保 ToolCallInputs 可用于副作用还原
-var _ = (*agentinterfaces.ToolCallInputs)(nil)
-var _ = (*llmschema.ToolCall)(nil)

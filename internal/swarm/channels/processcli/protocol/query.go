@@ -50,8 +50,23 @@ type queryFields struct {
 	Required map[string]struct{}
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// OneShotQueryResultParams NewOneShotQueryResult 的入参。
+type OneShotQueryResultParams struct {
+	// RequestID 请求标识
+	RequestID string
+	// Operation 查询操作
+	Operation *string
+	// Status 终态
+	Status string
+	// ExitCode 退出码
+	ExitCode int
+	// Data 查询结果数据
+	Data JsonObject
+	// Error 错误详情
+	Error *RuntimeErrorInfo
+}
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // queryFieldSpecs 10 个只读操作的参数契约。
 // Python: query.py:28-39 QUERY_FIELDS
 var queryFieldSpecs = map[string]queryFields{
@@ -68,7 +83,6 @@ var queryFieldSpecs = map[string]queryFields{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // QueryOperations 返回全部支持的操作名（用于 capabilities 自描述）。
 func QueryOperations() []string {
 	out := make([]string, 0, len(queryFieldSpecs))
@@ -155,22 +169,6 @@ func (r *OneShotQueryResult) ToDict() map[string]any {
 		"data":           data,
 		"error":          errDict,
 	}
-}
-
-// OneShotQueryResultParams NewOneShotQueryResult 的入参。
-type OneShotQueryResultParams struct {
-	// RequestID 请求标识
-	RequestID string
-	// Operation 查询操作
-	Operation *string
-	// Status 终态
-	Status string
-	// ExitCode 退出码
-	ExitCode int
-	// Data 查询结果数据
-	Data JsonObject
-	// Error 错误详情
-	Error *RuntimeErrorInfo
 }
 
 // NewOneShotQueryResult 构造并校验终态查询结果。
@@ -317,27 +315,10 @@ func (r *OneShotQueryResult) validate() error {
 	return nil
 }
 
-// setOf 构造字符串集合。
-func setOf(values ...string) map[string]struct{} {
-	out := make(map[string]struct{}, len(values))
-	for _, v := range values {
-		out[v] = struct{}{}
-	}
-	return out
-}
-
-// runeLen 按 Unicode 码点计数。
-// Python: len(str) 按码点
-func runeLen(s string) int {
-	return len([]rune(s))
-}
-
 // TrimSpaceAny 取任意值的去空白字符串（query 参数校验用）。
 func TrimSpaceAny(value any) string {
 	return strings.TrimSpace(asString(value))
 }
-
-// ──────────────────────────── 协议目录查询结果 ────────────────────────────
 
 // NewProtocolCapabilitiesResult 构造 protocol.capabilities 的成功结果。
 // Python: query_entry.py:82-90（不起 Runtime，直接返回协议目录）
@@ -363,4 +344,20 @@ func NewProtocolSchemaResult(requestID string) *OneShotQueryResult {
 		ExitCode:  0,
 		Data:      ProtocolSchema(),
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// setOf 构造字符串集合。
+func setOf(values ...string) map[string]struct{} {
+	out := make(map[string]struct{}, len(values))
+	for _, v := range values {
+		out[v] = struct{}{}
+	}
+	return out
+}
+
+// runeLen 按 Unicode 码点计数。
+// Python: len(str) 按码点
+func runeLen(s string) int {
+	return len([]rune(s))
 }

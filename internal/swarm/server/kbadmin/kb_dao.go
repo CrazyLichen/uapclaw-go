@@ -8,18 +8,16 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ErrKBNotFound 知识库不存在
-var ErrKBNotFound = errors.New("kb not found")
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // KBDAO kb_info 表数据访问
 type KBDAO struct {
 	db *gorm.DB
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrKBNotFound 知识库不存在
+var ErrKBNotFound = errors.New("kb not found")
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewKBDAO 构造 KBDAO
 func NewKBDAO(db *gorm.DB) *KBDAO { return &KBDAO{db: db} }
 

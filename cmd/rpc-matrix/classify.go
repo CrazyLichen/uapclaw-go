@@ -8,6 +8,29 @@ import (
 	"strings"
 )
 
+// upstreamSource 上游源码索引：handler 符号 → 函数体窗口。
+type upstreamSource struct {
+	// bodies handler 符号 → 函数体前若干行
+	bodies map[string]string
+}
+
+// goCapabilities 本仓下游能力索引：req method 常量与 AgentServer 分支。
+type goCapabilities struct {
+	// constants req_method.go 中出现的常量标识符
+	constants map[string]bool
+	// serverCases handle_message.go 中出现的 case 标识符
+	serverCases map[string]bool
+}
+
+// downstream 下游状态与说明。
+type downstream struct {
+	// Status 状态取值见 down* 常量
+	Status string
+	// Note 人读说明
+	Note string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 下游状态取值。
 const (
 	// downLocal 上游在网关本地实现，本层补齐即可真跑。
@@ -22,6 +45,7 @@ const (
 	downDep = "dep"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// reqMethodTokenRe 上游 proxy 调用里的 req method 常量名。
 	reqMethodTokenRe = regexp.MustCompile(`ReqMethod\.([A-Z][A-Z0-9_]+)`)
@@ -41,6 +65,10 @@ var depOverrides = map[string]string{
 	"3rdagent.":       "web_proxy 子系统",
 }
 
+// proxyHelperRe 代理工厂调用（如 _make_git_proxy_handler）。
+var proxyHelperRe = regexp.MustCompile(`_make_[a-z0-9_]*proxy[a-z0-9_]*`)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // detectRegistrars 找上游的"间接注册助手"：函数体里调 register_method 的本地函数。
 //
 // 上游有多种一层封装的注册写法（`_register_perm(name, req)`、
@@ -54,12 +82,6 @@ func detectRegistrars(src *upstreamSource) map[string]bool {
 		}
 	}
 	return out
-}
-
-// upstreamSource 上游源码索引：handler 符号 → 函数体窗口。
-type upstreamSource struct {
-	// bodies handler 符号 → 函数体前若干行
-	bodies map[string]string
 }
 
 // loadUpstreamSource 读取上游 gateway 下全部 py 文件，建立 handler 符号到函数体窗口的索引。
@@ -112,14 +134,6 @@ func loadUpstreamSource(root string) (*upstreamSource, error) {
 	return src, nil
 }
 
-// goCapabilities 本仓下游能力索引：req method 常量与 AgentServer 分支。
-type goCapabilities struct {
-	// constants req_method.go 中出现的常量标识符
-	constants map[string]bool
-	// serverCases handle_message.go 中出现的 case 标识符
-	serverCases map[string]bool
-}
-
 // loadGoCapabilities 读取本仓 req method 常量表与 AgentServer 分发 switch。
 func loadGoCapabilities(repo string) (*goCapabilities, error) {
 	caps := &goCapabilities{constants: map[string]bool{}, serverCases: map[string]bool{}}
@@ -158,9 +172,6 @@ func snakeToCamel(s string) string {
 	}
 	return b.String()
 }
-
-// proxyHelperRe 代理工厂调用（如 _make_git_proxy_handler）。
-var proxyHelperRe = regexp.MustCompile(`_make_[a-z0-9_]*proxy[a-z0-9_]*`)
 
 // isProxyHandlerBody 判断上游 handler 函数体是否是薄代理。
 //
@@ -247,12 +258,4 @@ func collectDownstream(methods map[string]upstreamRef, configProxy map[string]bo
 		out[method] = downstream{Status: status, Note: note}
 	}
 	return out
-}
-
-// downstream 下游状态与说明。
-type downstream struct {
-	// Status 状态取值见 down* 常量
-	Status string
-	// Note 人读说明
-	Note string
 }

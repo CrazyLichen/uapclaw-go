@@ -54,6 +54,133 @@ type Drawable struct {
 	nodeOrder []string
 }
 
+// mermaidNode mermaid 节点（mermaid-py node.py Node 消费面复刻：
+// href/styles 在 drawable.py 零使用不落；shape 消费面 normal/round-edge +
+// 子图形态；D-13 复刻面=drawable.py 消费面）
+type mermaidNode struct {
+	id        string // 已 snakeCase（Node.id_）
+	content   string // Node.content
+	normal    bool   // true=normal [ ]，false=round-edge ( )
+	subNodes  []*mermaidNode
+	isSub     bool
+	direction string // 子图方向，恒 "TB"（drawable.py:310 TOP_TO_BOTTOM）
+}
+
+// stringNormal 单节点形态（Node.__str__ else 分支：id_+start+"content"+end）
+func (m *mermaidNode) stringNormal() string {
+	start, end := "[", "]"
+	if !m.normal {
+		start, end = "(", ")"
+	}
+	return m.id + start + "\"" + m.content + "\"" + end
+}
+
+// stringSubgraph 子图形态（Node.__str__ subgraph 分支逐字复刻；
+// 仅子节点串首行加 \t，嵌套子图后续行不加深——Python str(f"\t{node}") 语义）
+func (m *mermaidNode) stringSubgraph() string {
+	lines := []string{
+		"subgraph " + m.id + " [\"" + m.content + "\"]",
+		"\tdirection " + m.direction,
+	}
+	for _, sn := range m.subNodes {
+		lines = append(lines, "\t"+sn.String())
+	}
+	return strings.Join(lines, "\n") + "\nend"
+}
+
+// String 总入口（Node.__str__）
+func (m *mermaidNode) String() string {
+	if m.isSub {
+		return m.stringSubgraph()
+	}
+	return m.stringNormal()
+}
+
+// mermaidLink 连线（mermaid-py link.py Link + drawable.py _ExtendLink 合体；
+// headLeft 恒 ""（none）、headRight 恒 ">"（arrow）——drawable.py 全部消费走默认值）
+type mermaidLink struct {
+	origin     *mermaidNode
+	end        *mermaidNode
+	shape      string // "--" / "-.-" / "=="
+	message    string
+	idTag      string   // animate 时 "link_N"，空=无（_ExtendLink id_）
+	properties []string // animate 时 ["animate: true"]
+}
+
+// String _ExtendLink.__str__ 一比一（drawable.py:210-228：
+// origin.id_ + " " + [id_@] + head_left + shape + head_right + [|"msg"|] + " " +
+// end.id_ + [\n tag {k: v, ...}]）
+func (l *mermaidLink) String() string {
+	tag := ""
+	if l.idTag != "" {
+		tag = l.idTag + "@"
+	}
+	propertiesStr := ""
+	if len(l.properties) > 0 {
+		propertiesStr = "\n" + tag + "{" + strings.Join(l.properties, ", ") + "}"
+	}
+	msg := ""
+	if l.message != "" {
+		msg = "|\"" + l.message + "\"|"
+	}
+	return l.origin.id + " " + tag + l.shape + ">" + msg + " " + l.end.id + propertiesStr
+}
+
+// subgraphMermaidNode 子图 mermaid 投影（drawable.py:184-190 _SubGraphNode 一比一）
+type subgraphMermaidNode struct {
+	node       *mermaidNode   // 子图头（drawable.py:309-310）
+	links      []*mermaidLink // 子图内部 links（drawable.py:311）
+	startNodes []*mermaidNode // drawable.py:304
+	endNodes   []*mermaidNode // drawable.py:305
+	breakNodes []*mermaidNode // drawable.py:306
+}
+
+// idGenerator 自增 ID（drawable.py:164-182 _NodeIdGenerator/_LinkIdGenerator 合体）
+type idGenerator struct {
+	prefix string
+	n      int
+}
+
+// next 产出 "prefix_N"
+func (g *idGenerator) next() string {
+	g.n++
+	return g.prefix + "_" + strconv.Itoa(g.n)
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// DefaultMermaidInkServer mermaid.ink 默认服务（mermaid-py __main__.py:194-196）
+const DefaultMermaidInkServer = "https://mermaid.ink"
+
+// MermaidInkServerEnv 服务地址 env 键（Python MERMAID_INK_SERVER 同名）
+const MermaidInkServerEnv = "MERMAID_INK_SERVER"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// ToMermaidPNG 转 Mermaid 并渲染为 png（Python drawable.py:130-132 to_mermaid_png；
+// expandSubgraph any 承载 bool|int，D-13-3）
+func (d *Drawable) ToMermaidPNG(title string, expandSubgraph any) ([]byte, error) {
+	script, err := d.ToMermaid(title, expandSubgraph, false)
+	if err != nil {
+		return nil, err
+	}
+	return mermaidRender(script, "img", "format=png")
+}
+
+// ToMermaidSVG 转 Mermaid 并渲染为 svg（Python drawable.py:134-136 to_mermaid_svg；
+// enable_animation 恒 True，drawable.py:274）
+func (d *Drawable) ToMermaidSVG(title string, expandSubgraph any) ([]byte, error) {
+	script, err := d.ToMermaid(title, expandSubgraph, true)
+	if err != nil {
+		return nil, err
+	}
+	return mermaidRender(script, "svg", "")
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// snakeCaseRe Node id_ 归一（mermaid-py utils.py:34-50 text_to_snake_case 一比一）
+var snakeCaseRe = regexp.MustCompile(`[^a-zA-Z0-9_\.-]`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDrawable 构造（Python drawable.py:47-49 __init__：DrawableGraph(nodes={},
 // edges=[], start_nodes=[], end_nodes=[], break_nodes=[])）
 func NewDrawable() *Drawable {
@@ -213,6 +340,7 @@ func (d *Drawable) addEdge(source, target string, conditional, streaming bool, d
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // getTargets 返回类型注解反射的目标提取（Python drawable.py:29-43 _get_targets；
 // 偏差 D-13-1：Go 无 Literal 类型注解反射且调用形态不可达（两条 Router() 恒
 // *flow.BranchRouter），函数壳保留——非 callable 一律 nil）
@@ -220,110 +348,10 @@ func getTargets(_ any) []string {
 	return nil
 }
 
-// ──────────────────────────── mermaid 节点/连线（_MermaidDiagram 内部件） ────────────────────────────
-
-// snakeCaseRe Node id_ 归一（mermaid-py utils.py:34-50 text_to_snake_case 一比一）
-var snakeCaseRe = regexp.MustCompile(`[^a-zA-Z0-9_\.-]`)
-
 // snakeCase 归一实现（utils.py:44-50：非字母数字下划线点横线 → _，再转小写）
 func snakeCase(text string) string {
 	return strings.ToLower(snakeCaseRe.ReplaceAllString(text, "_"))
 }
-
-// mermaidNode mermaid 节点（mermaid-py node.py Node 消费面复刻：
-// href/styles 在 drawable.py 零使用不落；shape 消费面 normal/round-edge +
-// 子图形态；D-13 复刻面=drawable.py 消费面）
-type mermaidNode struct {
-	id        string // 已 snakeCase（Node.id_）
-	content   string // Node.content
-	normal    bool   // true=normal [ ]，false=round-edge ( )
-	subNodes  []*mermaidNode
-	isSub     bool
-	direction string // 子图方向，恒 "TB"（drawable.py:310 TOP_TO_BOTTOM）
-}
-
-// stringNormal 单节点形态（Node.__str__ else 分支：id_+start+"content"+end）
-func (m *mermaidNode) stringNormal() string {
-	start, end := "[", "]"
-	if !m.normal {
-		start, end = "(", ")"
-	}
-	return m.id + start + "\"" + m.content + "\"" + end
-}
-
-// stringSubgraph 子图形态（Node.__str__ subgraph 分支逐字复刻；
-// 仅子节点串首行加 \t，嵌套子图后续行不加深——Python str(f"\t{node}") 语义）
-func (m *mermaidNode) stringSubgraph() string {
-	lines := []string{
-		"subgraph " + m.id + " [\"" + m.content + "\"]",
-		"\tdirection " + m.direction,
-	}
-	for _, sn := range m.subNodes {
-		lines = append(lines, "\t"+sn.String())
-	}
-	return strings.Join(lines, "\n") + "\nend"
-}
-
-// String 总入口（Node.__str__）
-func (m *mermaidNode) String() string {
-	if m.isSub {
-		return m.stringSubgraph()
-	}
-	return m.stringNormal()
-}
-
-// mermaidLink 连线（mermaid-py link.py Link + drawable.py _ExtendLink 合体；
-// headLeft 恒 ""（none）、headRight 恒 ">"（arrow）——drawable.py 全部消费走默认值）
-type mermaidLink struct {
-	origin     *mermaidNode
-	end        *mermaidNode
-	shape      string // "--" / "-.-" / "=="
-	message    string
-	idTag      string   // animate 时 "link_N"，空=无（_ExtendLink id_）
-	properties []string // animate 时 ["animate: true"]
-}
-
-// String _ExtendLink.__str__ 一比一（drawable.py:210-228：
-// origin.id_ + " " + [id_@] + head_left + shape + head_right + [|"msg"|] + " " +
-// end.id_ + [\n tag {k: v, ...}]）
-func (l *mermaidLink) String() string {
-	tag := ""
-	if l.idTag != "" {
-		tag = l.idTag + "@"
-	}
-	propertiesStr := ""
-	if len(l.properties) > 0 {
-		propertiesStr = "\n" + tag + "{" + strings.Join(l.properties, ", ") + "}"
-	}
-	msg := ""
-	if l.message != "" {
-		msg = "|\"" + l.message + "\"|"
-	}
-	return l.origin.id + " " + tag + l.shape + ">" + msg + " " + l.end.id + propertiesStr
-}
-
-// subgraphMermaidNode 子图 mermaid 投影（drawable.py:184-190 _SubGraphNode 一比一）
-type subgraphMermaidNode struct {
-	node       *mermaidNode   // 子图头（drawable.py:309-310）
-	links      []*mermaidLink // 子图内部 links（drawable.py:311）
-	startNodes []*mermaidNode // drawable.py:304
-	endNodes   []*mermaidNode // drawable.py:305
-	breakNodes []*mermaidNode // drawable.py:306
-}
-
-// idGenerator 自增 ID（drawable.py:164-182 _NodeIdGenerator/_LinkIdGenerator 合体）
-type idGenerator struct {
-	prefix string
-	n      int
-}
-
-// next 产出 "prefix_N"
-func (g *idGenerator) next() string {
-	g.n++
-	return g.prefix + "_" + strconv.Itoa(g.n)
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // truthyExpand Python truth(expand_subgraph) 等价：bool 取值，int 非零为真
 func truthyExpand(v any) bool {
@@ -571,38 +599,6 @@ func (d *Drawable) subNodeOrder(graph *DrawableGraph) []string {
 	sort.Strings(ids)
 	return ids
 }
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// DefaultMermaidInkServer mermaid.ink 默认服务（mermaid-py __main__.py:194-196）
-const DefaultMermaidInkServer = "https://mermaid.ink"
-
-// MermaidInkServerEnv 服务地址 env 键（Python MERMAID_INK_SERVER 同名）
-const MermaidInkServerEnv = "MERMAID_INK_SERVER"
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// ToMermaidPNG 转 Mermaid 并渲染为 png（Python drawable.py:130-132 to_mermaid_png；
-// expandSubgraph any 承载 bool|int，D-13-3）
-func (d *Drawable) ToMermaidPNG(title string, expandSubgraph any) ([]byte, error) {
-	script, err := d.ToMermaid(title, expandSubgraph, false)
-	if err != nil {
-		return nil, err
-	}
-	return mermaidRender(script, "img", "format=png")
-}
-
-// ToMermaidSVG 转 Mermaid 并渲染为 svg（Python drawable.py:134-136 to_mermaid_svg；
-// enable_animation 恒 True，drawable.py:274）
-func (d *Drawable) ToMermaidSVG(title string, expandSubgraph any) ([]byte, error) {
-	script, err := d.ToMermaid(title, expandSubgraph, true)
-	if err != nil {
-		return nil, err
-	}
-	return mermaidRender(script, "svg", "")
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // mermaidRender mermaid.ink 渲染（mermaid-py __main__.py:165-225 一比一：
 // urlsafe base64 → GET {server}/{endpoint}/{b64}?{query}；svg query 为空仍带尾部 ?）

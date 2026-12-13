@@ -25,6 +25,37 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// JoyAIRateLimitError JoyAI 滚动令牌配额耗尽错误。
+// 对齐 joyai_provider.py:64-65 JoyAIRateLimitError。
+type JoyAIRateLimitError struct{ Err error }
+
+func (e *JoyAIRateLimitError) Error() string { return e.Err.Error() }
+
+// JoyAIAction parse_action 归一化后的动作结果。
+// 对齐 joyai_provider.py:96-118 的返回 dict。
+type JoyAIAction struct {
+	// Decision delegation / silence / response
+	Decision string
+	// Response 口播文本
+	Response string
+	// Delegation 委派任务文本
+	Delegation string
+}
+
+// JoyAICompletion request_completion 返回的补全结果。
+// 对齐 joyai_provider.py:219-224 的返回 dict。
+type JoyAICompletion struct {
+	// RawContent 原始内容
+	RawContent string
+	// ModelRawContent streamingharness.raw_content（缺失时回 raw_content）
+	ModelRawContent string
+	// LatencyMS 往返耗时（毫秒）
+	LatencyMS float64
+	// Timing streamingharness.timing（非 dict 时为空 map）
+	Timing map[string]any
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // MaxFrameChars 画面帧 dataURL 最大字符数。
 // 对齐 joyai_provider.py:22 MAX_FRAME_CHARS。
 const MaxFrameChars = 4_000_000
@@ -72,6 +103,7 @@ const joyaiUserKnowledgeGuard = "【本轮动作约束】你必须自行选择�
 	"委派执行时同样必须在同一行输出完整 Delegate：" +
 	"</response> 简短说明 </delegation> 请执行：完整任务描述。"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // joyai 标记正则。
 // 对齐 joyai_provider.py:52-54。
 var (
@@ -80,40 +112,9 @@ var (
 	delegationMarker = regexp.MustCompile(`(?i)</?delegation>`)
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// JoyAIRateLimitError JoyAI 滚动令牌配额耗尽错误。
-// 对齐 joyai_provider.py:64-65 JoyAIRateLimitError。
-type JoyAIRateLimitError struct{ Err error }
-
-func (e *JoyAIRateLimitError) Error() string { return e.Err.Error() }
-
-// JoyAIAction parse_action 归一化后的动作结果。
-// 对齐 joyai_provider.py:96-118 的返回 dict。
-type JoyAIAction struct {
-	// Decision delegation / silence / response
-	Decision string
-	// Response 口播文本
-	Response string
-	// Delegation 委派任务文本
-	Delegation string
-}
-
-// JoyAICompletion request_completion 返回的补全结果。
-// 对齐 joyai_provider.py:219-224 的返回 dict。
-type JoyAICompletion struct {
-	// RawContent 原始内容
-	RawContent string
-	// ModelRawContent streamingharness.raw_content（缺失时回 raw_content）
-	ModelRawContent string
-	// LatencyMS 往返耗时（毫秒）
-	LatencyMS float64
-	// Timing streamingharness.timing（非 dict 时为空 map）
-	Timing map[string]any
-}
+var _ = context.Background // 保留 context 引用
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // JoyAIModelConfig 读取 JoyAI 端点配置（不回退到 VIDEO_* 配置）。
 // 对齐 joyai_provider.py:68-74 model_config。
 func JoyAIModelConfig() (string, string, string) {
@@ -470,8 +471,19 @@ func JoyAISynthesizeChannel(text string) ([]byte, string, string) {
 	return joyaiWAVFromPCM16(pcm, 24000), "audio/wav", joyaiTTSModelDisplayName
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// RecoverDuplexError 在 RPC/集成边界捕获 panic(error) 并转为 error。
+// Python 侧无对应实现：等价 Python 异常跨层传播语义。
+func RecoverDuplexError(errPtr *error) {
+	if r := recover(); r != nil {
+		if e, ok := r.(error); ok {
+			*errPtr = e
+			return
+		}
+		panic(r)
+	}
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // markersOnSameLine 两个标记是否在同一物理行。
 // 对齐 joyai_provider.py:57-61 _markers_on_same_line。
 func markersOnSameLine(raw string, left, right []int) bool {
@@ -796,17 +808,3 @@ func recoverToPair(fn func() (int, int)) (a, b int) {
 	}()
 	return fn()
 }
-
-// RecoverDuplexError 在 RPC/集成边界捕获 panic(error) 并转为 error。
-// Python 侧无对应实现：等价 Python 异常跨层传播语义。
-func RecoverDuplexError(errPtr *error) {
-	if r := recover(); r != nil {
-		if e, ok := r.(error); ok {
-			*errPtr = e
-			return
-		}
-		panic(r)
-	}
-}
-
-var _ = context.Background // 保留 context 引用

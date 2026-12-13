@@ -54,30 +54,17 @@ type ServerEnv struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 // serverEnvWaitTimeoutDefault 单次等待响应的默认上限（httptest 替身链路秒级完成）。
 // 真模型链路（reasoning 模型多次调用，31.8 llm 套件实测 deepseek-v4-1-flash
 // 全轮 ~40s+）：窗口放大到 180s，替身链路不受影响（秒级 done）。
 const serverEnvWaitTimeoutDefault = 180 * time.Second
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // serverEnvWaitTimeout 真模型套件可经环境变量调大（thinking 型真实 LLM 单次
 // 抽取/引导 25-40s+，30s 默认会截断流式等待——31.8 真模型轮实测）。
 var serverEnvWaitTimeout = waitTimeoutFromEnv()
 
-// waitTimeoutFromEnv UAPCLAW_IT_WAIT_TIMEOUT（秒）覆盖默认等待窗口；非法值回落默认。
-func waitTimeoutFromEnv() time.Duration {
-	if v := strings.TrimSpace(os.Getenv("UAPCLAW_IT_WAIT_TIMEOUT")); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			return time.Duration(n) * time.Second
-		}
-	}
-	return serverEnvWaitTimeoutDefault
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewServerEnv 启动进程内 AgentServer 并开始收集出站帧。
 func NewServerEnv(t *testing.T, cfg *config.Config, factory srvruntime.AgentFactory) *ServerEnv {
 	t.Helper()
@@ -369,4 +356,15 @@ func (e *ServerEnv) dispatch(data []byte) {
 	e.mu.Lock()
 	e.responses = append(e.responses, resp)
 	e.mu.Unlock()
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// waitTimeoutFromEnv UAPCLAW_IT_WAIT_TIMEOUT（秒）覆盖默认等待窗口；非法值回落默认。
+func waitTimeoutFromEnv() time.Duration {
+	if v := strings.TrimSpace(os.Getenv("UAPCLAW_IT_WAIT_TIMEOUT")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return time.Duration(n) * time.Second
+		}
+	}
+	return serverEnvWaitTimeoutDefault
 }

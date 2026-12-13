@@ -21,7 +21,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// sensitivePathsCacheMu 敏感路径缓存锁
 	sensitivePathsCacheMu sync.RWMutex
@@ -44,8 +43,10 @@ var (
 	sensitiveAxes = []string{"read", "write", "exec"}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 编译期断言：*FileGuardChecker 满足 security.FileGuardEvaluator
+var _ security.FileGuardEvaluator = (*FileGuardChecker)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // LoadPackageSensitivePaths 返回包内 YAML 的敏感路径条目。
 //
 // 每条固定补 read / write / exec 三轴（都等于 action）、layer=builtin、
@@ -136,7 +137,6 @@ func MergePackageSensitivePaths(permissions map[string]any, inject *bool) map[st
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // buildSensitiveEntries 把 YAML 原始条目编译为带三轴与 layer 的条目。
 //
 // Python: load_package_sensitive_paths 的循环体
@@ -381,6 +381,3 @@ func init() {
 	})
 	security.RegisterPermissionBridges(MergePackageSensitivePaths, nil, nil)
 }
-
-// 编译期断言：*FileGuardChecker 满足 security.FileGuardEvaluator
-var _ security.FileGuardEvaluator = (*FileGuardChecker)(nil)

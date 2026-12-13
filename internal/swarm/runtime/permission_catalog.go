@@ -79,7 +79,6 @@ type PermissionSnapshotResult struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// PermissionLevelAllow 允许
 	// Python: permission_catalog.py:11-12 _PERMISSION_LEVELS
@@ -98,7 +97,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// ErrPermissionSnapshotInputRequired 快照输入类型不对
 	// Python: permission_catalog.py:257-260 code=BAD_REQUEST
@@ -137,8 +135,25 @@ var legacyToolLevelKeys = [][2]string{
 	{"allow_tools", PermissionLevelAllow},
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// capturePermissionLayers 一次加锁读取并合成四层。
+// Python: permission_catalog.py:206-211 _capture_permission_layers
+//
+// 直接调用 rails/permissions 的实现（上游亦如此）。此前因为
+// permissions 反向依赖 runtime 而成环，才退化为"注入点 + 报错默认值"；
+// 把 RunContext / run_permissions 下沉到 runtime/ctx 后，两边都单向依赖
+// 该子包，本包可正常 import permissions。
+//
+// 保留变量形态仅为测试可替换（与上游函数内 import 等价）。
+var capturePermissionLayers = func(sessionID string) (permissions.PermissionLayers, error) {
+	layers, err := permissions.CapturePermissionLayers(sessionID)
+	if err != nil {
+		// Python:268-274 非目录错误统一为 READ_FAILED
+		return permissions.PermissionLayers{}, ErrPermissionReadFailed
+	}
+	return layers, nil
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ReadPermissionSnapshot 捕获并投影一次内部一致的权限快照。
 // Python: permission_catalog.py:252-283 read_permission_snapshot
 func ReadPermissionSnapshot(request PermissionSnapshotInput) (PermissionSnapshotResult, error) {
@@ -235,7 +250,6 @@ func PermissionSnapshotResultToDict(result PermissionSnapshotResult) map[string]
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // permissionLevel 归一化权限等级；映射取 "*" 键；非法返回 nil。
 // Python: permission_catalog.py:111-119 _permission_level
 func permissionLevel(raw any) *string {
@@ -410,24 +424,6 @@ func permissionLayerSnapshot(layer map[string]any) PermissionLayerSnapshot {
 		Tools:   tools,
 		Rules:   ruleSnapshots(source),
 	}
-}
-
-// capturePermissionLayers 一次加锁读取并合成四层。
-// Python: permission_catalog.py:206-211 _capture_permission_layers
-//
-// 直接调用 rails/permissions 的实现（上游亦如此）。此前因为
-// permissions 反向依赖 runtime 而成环，才退化为"注入点 + 报错默认值"；
-// 把 RunContext / run_permissions 下沉到 runtime/ctx 后，两边都单向依赖
-// 该子包，本包可正常 import permissions。
-//
-// 保留变量形态仅为测试可替换（与上游函数内 import 等价）。
-var capturePermissionLayers = func(sessionID string) (permissions.PermissionLayers, error) {
-	layers, err := permissions.CapturePermissionLayers(sessionID)
-	if err != nil {
-		// Python:268-274 非目录错误统一为 READ_FAILED
-		return permissions.PermissionLayers{}, ErrPermissionReadFailed
-	}
-	return layers, nil
 }
 
 // normalizePermissionSessionID 归一化并校验会话标识。

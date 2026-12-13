@@ -153,6 +153,7 @@ func (c *BaselineJudgeContext) Validate(caseMapping map[string]any) (map[string]
 	return data, nil
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BaselineContexts 从对比 B 背后的全量评估创建冻结上下文。
 // Python: baseline_context.py baseline_contexts。
 func BaselineContexts(evalRefPath string, cases []map[string]any) (map[string]*BaselineJudgeContext, error) {
@@ -216,8 +217,38 @@ func BaselineContexts(evalRefPath string, cases []map[string]any) (map[string]*B
 	return result, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// CaseIdentity 候选与批次目录无关的任务身份（Python: task_identity.py case_identity）。
+func CaseIdentity(caseMapping map[string]any) (string, error) {
+	normalized, err := dataloader.NormalizeGradingCase(caseMapping)
+	if err != nil {
+		return "", err
+	}
+	taskInput, err := dataloader.TaskInput(normalized)
+	if err != nil {
+		return "", err
+	}
+	fileFingerprints, err := dataloader.FileFingerprint(normalized)
+	if err != nil {
+		return "", err
+	}
+	filesAny := map[string]any{}
+	for key, value := range fileFingerprints {
+		filesAny[key] = value
+	}
+	payload := map[string]any{
+		"case_id": normalized["case_id"], "input": taskInput,
+		"reference": normalized["reference"], "judge_rubrics": normalized["judge_rubrics"],
+		"files": filesAny,
+	}
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:]), nil
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // evidenceDigest 用例目录证据摘要（Python: _evidence_digest）。
 func evidenceDigest(caseDir string) (string, error) {
 	files := []string{filepath.Join(caseDir, "result.json")}
@@ -277,37 +308,6 @@ func baselineDigest(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CaseIdentity 候选与批次目录无关的任务身份（Python: task_identity.py case_identity）。
-func CaseIdentity(caseMapping map[string]any) (string, error) {
-	normalized, err := dataloader.NormalizeGradingCase(caseMapping)
-	if err != nil {
-		return "", err
-	}
-	taskInput, err := dataloader.TaskInput(normalized)
-	if err != nil {
-		return "", err
-	}
-	fileFingerprints, err := dataloader.FileFingerprint(normalized)
-	if err != nil {
-		return "", err
-	}
-	filesAny := map[string]any{}
-	for key, value := range fileFingerprints {
-		filesAny[key] = value
-	}
-	payload := map[string]any{
-		"case_id": normalized["case_id"], "input": taskInput,
-		"reference": normalized["reference"], "judge_rubrics": normalized["judge_rubrics"],
-		"files": filesAny,
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
-}
-
 // fileExistsB 文件存在性。
 func fileExistsB(path string) bool {
 	info, err := os.Stat(path)
@@ -324,8 +324,6 @@ func expandUserB(path string) string {
 	}
 	return path
 }
-
-// evalToString 任意值转字符串。
 
 func evalToString(value any) string {
 	switch v := value.(type) {

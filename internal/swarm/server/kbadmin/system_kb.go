@@ -12,9 +12,15 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
-const logComponentKBSystem = logger.ComponentGateway
+// systemKBSpec 系统库创建规格（spec §2.1 差异表）
+type systemKBSpec struct {
+	ID      string
+	Name    string
+	History bool // history=true：chunker 4000/0（一条工单=一个 document 整单不切）
+}
 
 // ──────────────────────────── 常量 ────────────────────────────
+const logComponentKBSystem = logger.ComponentGateway
 
 // 系统内置库固定 ID（31.5 拍板 3：零配置关联，app 启动装配期幂等 upsert）
 const (
@@ -24,17 +30,7 @@ const (
 	SystemHistoryKBID = "sys-diagnosis-history"
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// systemKBSpec 系统库创建规格（spec §2.1 差异表）
-type systemKBSpec struct {
-	ID      string
-	Name    string
-	History bool // history=true：chunker 4000/0（一条工单=一个 document 整单不切）
-}
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // systemKBSpecs 两个系统库规格（顺序即创建顺序）
 var systemKBSpecs = []systemKBSpec{
 	{ID: SystemBusinessKBID, Name: "问题诊断业务知识库", History: false},
@@ -57,6 +53,18 @@ func (d *Domain) UpsertSystemKBs(ctx context.Context) error {
 	return nil
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewIntegrationDomain 集成测试装配入口（生产路径 = server handle_kb getKBDomain；
+// 同款参数：SQLite 台账 + 工厂 collection 目录）。
+func NewIntegrationDomain(dataDir string) (*Domain, error) {
+	store, err := OpenStore(dataDir + "/kbadmin/kbadmin.db")
+	if err != nil {
+		return nil, err
+	}
+	return NewDomain(store, NewRetrievalKBFactory(dataDir+"/kbadmin/collections"))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // embedFingerprint embedding 指纹：model+base_url hash（api_key 不参与——换 key
 // 不改变向量语义空间，不触发重建；31.5 拍板 12）
 func embedFingerprint(model, baseURL string) string {
@@ -189,14 +197,4 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 		return "{}"
 	}
 	return string(data)
-}
-
-// NewIntegrationDomain 集成测试装配入口（生产路径 = server handle_kb getKBDomain；
-// 同款参数：SQLite 台账 + 工厂 collection 目录）。
-func NewIntegrationDomain(dataDir string) (*Domain, error) {
-	store, err := OpenStore(dataDir + "/kbadmin/kbadmin.db")
-	if err != nil {
-		return nil, err
-	}
-	return NewDomain(store, NewRetrievalKBFactory(dataDir+"/kbadmin/collections"))
 }

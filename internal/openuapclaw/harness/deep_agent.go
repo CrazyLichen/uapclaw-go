@@ -278,8 +278,774 @@ type RoundExpectation struct {
 	Revision *int
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// hotReconfigure 热重配置：不重启 Agent，更新模型/工具/提示词等。
+// Python: DeepAgent._hot_reconfigure(config) (line 239)
+// refreshableAgentsRail Python refresh_available_agents duck-typing（getattr 探测）
+// 的 Go 窄接口等价：实现了该方法的 rail 参与子代理文案刷新。
+type refreshableAgentsRail interface {
+	RefreshAvailableAgents(agent agentinterfaces.BaseAgent)
+}
 
+// refreshSubagentToolDescriptions 刷新 rail 上动态工具名的 available-agents 文案。
+// Python: DeepAgent._refresh_subagent_tool_descriptions (deep_agent.py:560-575)
+func (d *DeepAgent) refreshSubagentToolDescriptions() {
+	d.railsMu.Lock()
+	rails := make([]agentinterfaces.AgentRail, 0, len(d.pendingRails)+len(d.registeredRails))
+	rails = append(rails, d.pendingRails...)
+	rails = append(rails, d.registeredRails...)
+	d.railsMu.Unlock()
+
+	for _, rail := range rails {
+		refresh, ok := rail.(refreshableAgentsRail)
+		if !ok {
+			continue
+		}
+		// Python: try: refresh(self) except Exception: logger.warning(...)
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					logger.Warn(logComponent).
+						Str("event_type", "subagent_tool_description_refresh").
+						Msgf("[DeepAgent] Failed to refresh subagent tool descriptions: %v", rec)
+				}
+			}()
+			refresh.RefreshAvailableAgents(d)
+		}()
+	}
+}
+
+func (d *DeepAgent) hotReconfigure(ctx context.Context, config *hschema.DeepAgentConfig) {
+	previousConfig := d.deepConfig
+	d.deepConfig = config
+	if config.Card != nil {
+		d.card = config.Card
+	}
+	// 热重配只影响此后注册的卡片（已注册卡片的曝光已锁定）
+	d.applyToolExposurePolicy(config)
+
+	d.hotReloadRails(config)
+
+	if config.Model != nil {
+		d.hotReloadModel(ctx, config)
+	}
+
+	if config.Tools != nil && d.reactAgent != nil {
+		previousTools := (*[]*tool.ToolCard)(nil)
+		if previousConfig != nil {
+			previousTools = &previousConfig.Tools
+		}
+		d.hotReloadTools(config, previousTools)
+	}
+
+	if config.SystemPrompt != "" && d.reactAgent != nil {
+		d.hotReloadSystemPrompt(ctx, config)
+	}
+
+	d.queuePendingRails(config)
+
+	d.refreshSubagentToolDescriptions()
+
+	// 注：Python 在 hotReconfigure 后调用 _sync_builder_to_active_rails() 将新 builder
+	// 同步到已注册 rail。Go 的策略不同：agent 通过 SystemPromptBuilder() 接口返回最新
+	// builder，rail 调用接口获取，无需显式同步。若后续 rail 体系需要持有 builder 引用，
+	// 再补充 syncBuilderToActiveRails 逻辑。
+}
+
+// hotReloadRails 热重配置时循环废弃旧 Rail。
+// Python: DeepAgent._hot_reload_rails(config) (line 263)
+func (d *DeepAgent) hotReloadRails(config *hschema.DeepAgentConfig) {
+	d.railsMu.Lock()
+	defer d.railsMu.Unlock()
+
+	if config.Rails != nil {
+		// 部分更新：只替换类型相同的 Rail
+		replacingTypes := make(map[reflect.Type]bool)
+		for _, r := range config.Rails {
+			replacingTypes[reflect.TypeOf(r)] = true
+		}
+		var retained []agentinterfaces.AgentRail
+		for _, r := range d.registeredRails {
+			if replacingTypes[reflect.TypeOf(r)] {
+				d.staleRails = append(d.staleRails, r)
+			} else {
+				retained = append(retained, r)
+			}
+		}
+		d.registeredRails = retained
+
+		var newPending []agentinterfaces.AgentRail
+		for _, r := range d.pendingRails {
+			if !replacingTypes[reflect.TypeOf(r)] {
+				newPending = append(newPending, r)
+			}
+		}
+		d.pendingRails = newPending
+	} else {
+		// 全量替换：所有已注册 Rail 变为废弃
+		d.staleRails = append(d.staleRails, d.registeredRails...)
+		d.registeredRails = nil
+		d.pendingRails = nil
+	}
+}
+
+// hotReloadModel 热更新 ReActAgent 模型配置。
+// Python: DeepAgent._hot_reload_model(config) (line 291)
+func (d *DeepAgent) hotReloadModel(ctx context.Context, config *hschema.DeepAgentConfig) {
+	if d.reactAgent == nil {
+		return
+	}
+
+	// 获取当前 ReActAgent 配置的副本
+	reactCfg, ok := d.reactAgent.Config().(*saconfig.ReActAgentConfig)
+	if !ok || reactCfg == nil {
+		return
+	}
+	newReactConfig := *reactCfg // 值拷贝
+
+	if config.Model != nil {
+		// 更新模型客户端配置
+		model := config.Model
+		if model.ClientConfig != nil {
+			newReactConfig.ModelClientConfig = model.ClientConfig
+		}
+		if model.ModelConfig != nil {
+			newReactConfig.ModelRequestConfig = model.ModelConfig
+			if model.ModelConfig.ModelName != "" {
+				newReactConfig.ModelNameVal = model.ModelConfig.ModelName
+			}
+		}
+	}
+
+	// 内层 ReAct 迭代上限：未配置=不限，显式配置优先（与 task loop 无关）
+	// Python: _bind_inner_react_max_iterations() (deep_agent.py L250-263)
+	newReactConfig.MaxIterations = config.ResolveInnerReactMaxIterations()
+	d.innerReactMaxIterations = normalizeUnboundedIterations(newReactConfig.MaxIterations)
+	logInnerReactMaxIterations(config.MaxIterations, newReactConfig.MaxIterations)
+
+	if config.ContextEngineConfig != nil {
+		newReactConfig.ContextEngineConfig = *config.ContextEngineConfig
+	}
+
+	if err := d.reactAgent.Configure(ctx, &newReactConfig); err != nil {
+		logger.Error(logComponent).Err(err).Msg("Failed to hot-reconfigure ReActAgent model")
+		return
+	}
+
+	// 尾部：把新主模型传播给上下文处理器（Python configure() 尾部
+	// _hot_reload_context_processor_models(config, rebind_cached=True) 对齐）。
+	d.hotReloadContextProcessorModels(&newReactConfig, config.Model.ModelConfig, config.Model.ClientConfig)
+
+	logger.Info(logComponent).Msg("[DeepAgent] model config hot-reload completed")
+}
+
+// hotReloadContextProcessorModels 让上下文处理器跟随热重载后的主模型。
+// Python: DeepAgent._hot_reload_context_processor_models(config) (deep_agent.py:651-709)
+//
+// 两段语义一比一：
+//  1. 模板段：react_config.context_processors 里已带 model 的配置重绑新主模型
+//     （后续建上下文的处理器种子跟随；只更新已带 model 的配置，保持 rail
+//     注入语义——Python: if getattr(cfg, "model", None) is not None）。
+//  2. 引擎段：经 ReActAgent.update_model_context → ContextEngine → 池内缓存
+//     上下文重绑（模型名/窗口用 configure 解析后的值，不在此处覆盖）。
+func (d *DeepAgent) hotReloadContextProcessorModels(reactCfg *saconfig.ReActAgentConfig, newModel *llmschema.ModelRequestConfig, newModelClient *llmschema.ModelClientConfig) {
+	if d.reactAgent == nil || newModel == nil {
+		return
+	}
+	// 模板段：已带 model 的配置重绑（对齐 Python changed/updated 计数语义）
+	updated := 0
+	for _, spec := range reactCfg.ContextProcessors {
+		if spec.Config == nil {
+			continue
+		}
+		if spec.Config.GetModel() != nil {
+			spec.Config.SetModelDefaults(newModel, newModelClient)
+			updated++
+		}
+	}
+	if updated > 0 {
+		logger.Info(logComponent).
+			Int("updated", updated).
+			Msg("[DeepAgent] Context processor configs rebound to new primary model")
+	}
+	// 引擎段：configure 已解析的模型名/窗口传播到引擎与池内上下文
+	window := 0
+	if reactCfg.ContextEngineConfig.ModelContextWindowTokensOverride > 0 {
+		window = reactCfg.ContextEngineConfig.ModelContextWindowTokensOverride
+	}
+	d.reactAgent.UpdateModelContext(reactCfg.ModelNameVal, window)
+}
+
+// hotReloadTools 同步 AbilityManager 工具卡片。
+// Python: DeepAgent._hot_reload_tools(config, previous_tools) (line 324)
+func (d *DeepAgent) hotReloadTools(config *hschema.DeepAgentConfig, previousTools *[]*tool.ToolCard) {
+	newByName := make(map[string]*tool.ToolCard)
+	for _, card := range config.Tools {
+		newByName[card.Name] = card
+	}
+
+	previousByName := make(map[string]*tool.ToolCard)
+	if previousTools != nil {
+		for _, card := range *previousTools {
+			previousByName[card.Name] = card
+		}
+	}
+
+	// 确定受管理的工具名称集合
+	managedNames := make(map[string]bool)
+	for name := range previousByName {
+		managedNames[name] = true
+	}
+	if len(managedNames) == 0 {
+		for name := range newByName {
+			managedNames[name] = true
+		}
+	}
+
+	// 移除不再存在的工具
+	var stale []string
+	for name := range managedNames {
+		if _, exists := newByName[name]; !exists {
+			stale = append(stale, name)
+		}
+	}
+	if len(stale) > 0 {
+		for _, name := range stale {
+			if card, ok := previousByName[name]; ok {
+				d.unregisterToolResource(card)
+			}
+		}
+		d.abilityManager.RemoveMany(stale)
+	}
+
+	// 添加或替换 ID 变更的工具
+	for name, card := range newByName {
+		existing := d.abilityManager.Get(name)
+		existingTool, _ := existing.(*tool.ToolCard)
+
+		if existingTool != nil && existingTool.ID == card.ID {
+			d.ensureBuiltinToolResource(card, config)
+			continue
+		}
+		if existingTool != nil {
+			d.unregisterToolResource(existingTool)
+			d.abilityManager.Remove(name)
+		}
+		d.abilityManager.Add(card)
+		d.ensureBuiltinToolResource(card, config)
+	}
+
+	// 重排工具顺序
+	var orderedNames []string
+	for name := range newByName {
+		orderedNames = append(orderedNames, name)
+	}
+	d.abilityManager.ReorderTools(orderedNames)
+}
+
+// hotReloadSystemPrompt 重建 SystemPromptBuilder。
+// Python: DeepAgent._hot_reload_system_prompt(config) (line 370)
+func (d *DeepAgent) hotReloadSystemPrompt(ctx context.Context, config *hschema.DeepAgentConfig) {
+	language := hprompts.ResolveLanguage(config.Language)
+	mode := hprompts.ResolveMode(config.PromptMode.String())
+	promptBuilder := hprompts.NewSystemPromptBuilder(language, mode)
+
+	if config.SystemPrompt != "" {
+		promptBuilder.AddSection(saprompts.NewPromptSection(
+			sections.SectionIdentity,
+			map[string]string{"cn": config.SystemPrompt, "en": config.SystemPrompt},
+			10,
+		))
+	} else {
+		promptBuilder.AddSection(sections.BuildIdentitySection())
+	}
+	prompt := promptBuilder.Build()
+
+	// 更新 ReActAgent 配置
+	if d.reactAgent != nil {
+		currentConfig := d.reactAgent.Config()
+		if reactCfg, ok := currentConfig.(*saconfig.ReActAgentConfig); ok {
+			newReactConfig := *reactCfg
+			newReactConfig.PromptTemplate = []map[string]any{
+				{"role": "system", "content": prompt},
+			}
+			if err := d.reactAgent.Configure(ctx, &newReactConfig); err != nil {
+				logger.Error(logComponent).Err(err).Msg("Failed to hot-reconfigure system prompt")
+			}
+		}
+	}
+
+	d.systemPromptBuilder = promptBuilder
+	if d.reactAgent != nil {
+		d.reactAgent.SetPromptBuilder(promptBuilder.SystemPromptBuilder)
+	}
+
+	// Python: 语言热同步（deep_agent.py L831-834）
+	d.railsMu.Lock()
+	if d.taskCompletionRail != nil {
+		d.taskCompletionRail.SetGoalLanguage(language)
+	}
+	gc := d.goalCoordinator
+	d.railsMu.Unlock()
+	if gm, ok := gc.(*goal.GoalManager); ok {
+		gm.SetLanguage(language)
+	}
+
+	logger.Info(logComponent).Msg("[DeepAgent] system prompt hot-reload completed")
+}
+
+// queuePendingRails 将配置驱动的 Rail 追加到待注册列表。
+// Python: DeepAgent._queue_pending_rails(config) (line 408)
+func (d *DeepAgent) queuePendingRails(config *hschema.DeepAgentConfig) {
+	d.railsMu.Lock()
+	defer d.railsMu.Unlock()
+
+	if config.Rails != nil {
+		d.pendingRails = append(d.pendingRails, config.Rails...)
+	}
+
+	d.taskCompletionRail = nil
+
+	if config.ProgressiveToolEnabled {
+		// ⤴️ 9.11 回填：ProgressiveToolRail 创建
+		d.pendingRails = append(d.pendingRails, rails.NewProgressiveToolRail(config))
+		logger.Debug(logComponent).Msg("ProgressiveToolRail created, backfill from 9.11")
+	}
+
+	if config.EnableTaskLoop {
+		// ⤴️ 9.12 回填：TaskCompletionRail 创建（⤴️ 9.89 带 goal_language，对齐 Python L907-915）
+		d.pendingRails = append(d.pendingRails, rails.NewTaskCompletionRail(rails.WithGoalLanguage(config.EffectiveLanguage())))
+		logger.Debug(logComponent).Msg("TaskCompletionRail created, backfill from 9.12")
+	}
+
+	if config.Permissions != nil {
+		// Python: build_permission_interrupt_rail(permissions=..., llm=..., model_name=..., host=..., workspace_root=...)
+		permConfig := permissionsSectionToMap(config.Permissions)
+		var host *hsecurity.ToolPermissionHost
+		if config.PermissionHost != nil {
+			if h, ok := config.PermissionHost.(*hsecurity.ToolPermissionHost); ok {
+				host = h
+			}
+		}
+		wsRoot := ""
+		if config.Workspace != nil {
+			wsRoot = config.Workspace.RootPath
+		}
+		permRail := hsecurity.BuildPermissionInterruptRail(
+			permConfig, nil, host, wsRoot, nil, "",
+			func(config map[string]any, engine *hsecurity.PermissionEngine, toolNames []string, llmModel *llm.Model, modelName string, h *hsecurity.ToolPermissionHost) agentinterfaces.AgentRail {
+				return securityrail.NewPermissionInterruptRail(config, engine, toolNames, llmModel, modelName, h)
+			},
+		)
+		if permRail != nil {
+			d.pendingRails = append(d.pendingRails, permRail)
+			logger.Debug(logComponent).Msg("PermissionInterruptRail created, backfill from 9.19 SecurityRail")
+		}
+	}
+}
+
+// createReactAgent 从当前 DeepAgentConfig 构建内层 ReActAgent。
+// Python: DeepAgent._create_react_agent() (line 703)
+func (d *DeepAgent) createReactAgent(ctx context.Context) *agents.ReActAgent {
+	cfg := d.deepConfig
+	if cfg == nil {
+		panic("DeepAgentConfig 为空，请先调用 Configure()")
+	}
+
+	innerCard := agentschema.NewAgentCard(
+		agentschema.WithAgentName(d.card.Name+"_react"),
+		agentschema.WithAgentDescription(d.card.Description),
+	)
+
+	reactConfig := saconfig.NewReActAgentConfig()
+
+	// 内层 ReAct 迭代上限：未配置=不限，显式配置优先（与 task loop 无关）
+	// Python: _bind_inner_react_max_iterations() (deep_agent.py L250-263)
+	reactConfig.MaxIterations = cfg.ResolveInnerReactMaxIterations()
+	d.innerReactMaxIterations = normalizeUnboundedIterations(reactConfig.MaxIterations)
+	logInnerReactMaxIterations(cfg.MaxIterations, reactConfig.MaxIterations)
+
+	if cfg.ContextEngineConfig != nil {
+		reactConfig.ContextEngineConfig = *cfg.ContextEngineConfig
+	}
+
+	// 设置工作空间
+	if cfg.Workspace != nil {
+		reactConfig.Workspace = cfg.Workspace
+	}
+
+	// 构建系统提示词
+	language := hprompts.ResolveLanguage(cfg.Language)
+	mode := hprompts.ResolveMode(cfg.PromptMode.String())
+	promptBuilder := hprompts.NewSystemPromptBuilder(language, mode)
+
+	if cfg.SystemPrompt != "" {
+		promptBuilder.AddSection(saprompts.NewPromptSection(
+			sections.SectionIdentity,
+			map[string]string{"cn": cfg.SystemPrompt, "en": cfg.SystemPrompt},
+			10,
+		))
+	} else {
+		promptBuilder.AddSection(sections.BuildIdentitySection())
+	}
+	prompt := promptBuilder.Build()
+	reactConfig.PromptTemplate = []map[string]any{
+		{"role": "system", "content": prompt},
+	}
+
+	// 设置模型
+	if cfg.Model != nil {
+		model := cfg.Model
+		if model.ClientConfig != nil {
+			reactConfig.ModelClientConfig = model.ClientConfig
+		}
+		if model.ModelConfig != nil {
+			reactConfig.ModelRequestConfig = model.ModelConfig
+			if model.ModelConfig.ModelName != "" {
+				reactConfig.ModelNameVal = model.ModelConfig.ModelName
+			}
+		}
+	}
+
+	agent := agents.NewReActAgent(innerCard, reactConfig)
+
+	// Configure 内部会覆盖 promptBuilder
+	if err := agent.Configure(ctx, reactConfig); err != nil {
+		logger.Error(logComponent).Err(err).Msg("Inner ReActAgent Configure failed")
+	}
+
+	// 覆盖回共享 builder（对齐 Python L755-762）
+	agent.SetPromptBuilder(promptBuilder.SystemPromptBuilder)
+
+	// 共享 AbilityManager（对齐 Python L765）
+	agent.SetAbilityManager(d.abilityManager)
+
+	// 注入预构建 LLM（对齐 Python L768-769）
+	if cfg.Model != nil {
+		agent.SetLLM(cfg.Model)
+	}
+
+	// 创建并注入 ContextEngine（对齐 Python ReActAgent.__init__ 中 self.context_engine = ContextEngine(...)）
+	// Python 中 ReActAgent 总是创建 ContextEngine，即使 context_engine_config 使用默认值
+	ceConfig := ceschema.NewContextEngineConfig()
+	if cfg.ContextEngineConfig != nil {
+		ceConfig = *cfg.ContextEngineConfig
+	}
+	var ceOpts []ceinterface.ContextEngineOption
+	if cfg.Workspace != nil {
+		ceOpts = append(ceOpts, ceinterface.WithWorkspace(cfg.Workspace))
+	}
+	if cfg.SysOperation != nil {
+		ceOpts = append(ceOpts, ceinterface.WithEngineSysOperation(cfg.SysOperation))
+	}
+	ce := context_engine.NewContextEngine(ceConfig, ceOpts...)
+	agent.SetContextEngine(ce)
+
+	// 保存 builder 引用
+	d.systemPromptBuilder = promptBuilder
+
+	// 注入会话级动态提示词管理器：ReAct 在写用户消息前与建窗口前同步
+	agent.SetPromptAttachmentManager(d.attachments)
+
+	return agent
+}
+
+// RebindCwdState 覆盖 agent 级 CwdState（执行路径重绑缝）。
+// Python: init_cwd(execution_cwd, project_root, workspace) 在轮次任务内设置
+// ContextVar，使本轮后续派生的工具任务继承请求 cwd
+// （runtime_prompt_rail.py:251-269 bind_execution_paths；interface_deep
+// _seed_runtime_cwd 同机制）。Go 的 context.Value 不跨调用传播，
+// attachRunContexts 在每次调用入口把 d.cwdState 挂进 ctx——覆盖本字段
+// 即对后续所有轮次生效，语义等价。
+// 调用方 ctx 已带 CwdState 时不覆盖（attachRunContexts 守卫），与 Python
+// 「子 agent 自己 init_cwd 优先」一致。
+func (d *DeepAgent) RebindCwdState(state *cwd.CwdState) {
+	d.configMu.Lock()
+	d.cwdState = state
+	d.configMu.Unlock()
+}
+
+// attachRunContexts 给「已初始化」的后续调用重新注入 agent 级 Context 值。
+// Python 用 contextvars：init_cwd/InitSpanState 设置一次即对同一 context 内
+// 所有后续 await 可见。Go 的 context.Value 不会跨调用传播——调用方每次
+// Invoke/Stream 传入的 ctx 都是新的，若不重新挂载，第二次调用起：
+//   - cwd.GetWorkspace(ctx) 为空 → 沙箱根为空 → 所有文件操作被拒（code=199003）
+//   - span 断链
+//
+// 已由调用方注入（如子 agent 自己的 CwdState）时不覆盖。
+func (d *DeepAgent) attachRunContexts(ctx context.Context) context.Context {
+	if cwd.CwdStateFromCtx(ctx) == nil {
+		d.configMu.RLock()
+		state := d.cwdState
+		d.configMu.RUnlock()
+		if state != nil {
+			ctx = cwd.WithCwdState(ctx, state)
+		}
+	}
+	if observability.SpanStateFromCtx(ctx) == nil {
+		d.configMu.RLock()
+		state := d.spanState
+		d.configMu.RUnlock()
+		if state != nil {
+			ctx = observability.WithSpanState(ctx, state)
+		}
+	}
+	// worktree 会话态：Python 用 ContextVar（init_session_state() 设置一次即全局可见），
+	// Go 必须逐入口挂载。交互循环在 Start 里新建 holder，其余路径（Invoke/Stream）
+	// 若已由 Start 建立则同样继承。
+	if worktree.WorktreeSessionStateFromCtx(ctx) == nil {
+		d.interactionControlMu.Lock()
+		state := d.worktreeSessionState
+		d.interactionControlMu.Unlock()
+		if state != nil {
+			ctx = worktree.WithWorktreeSessionState(ctx, state)
+		}
+	}
+	return ctx
+}
+
+// ensureInitialized 执行懒初始化。
+// Python: DeepAgent._ensure_initialized() (line 813)
+func (d *DeepAgent) ensureInitialized(ctx context.Context) (context.Context, error) {
+	d.initMu.Lock()
+	if d.initialized {
+		d.initMu.Unlock()
+		return d.attachRunContexts(ctx), nil
+	}
+	// 整个初始化过程在锁内执行，防止并发重复初始化
+	defer d.initMu.Unlock()
+
+	d.configMu.RLock()
+	cfg := d.deepConfig
+	d.configMu.RUnlock()
+
+	// 初始化工作空间 CWD
+	// Python: DeepAgent._ensure_initialized() 中 init_cwd 调用 (line 813-828)
+	if cfg != nil && cfg.Workspace != nil && cfg.Workspace.RootPath != "" {
+		initRoot := cfg.Workspace.RootPath
+		cwdState := cwd.InitCwd(initRoot, cwd.WithWorkspace(initRoot))
+		d.configMu.Lock()
+		d.cwdState = cwdState
+		d.configMu.Unlock()
+		ctx = cwd.WithCwdState(ctx, cwdState)
+		logger.Info(logComponent).Str("init_root", initRoot).Msg("CWD initialized")
+	}
+
+	// 初始化可观测性 SpanState（对齐 SessionState 注入模式）
+	// Python: contextvars 自动传播 span_context
+	// Go: 通过 context.Value 传播 *OtelSpanState 指针
+	// spanState 必须无条件回写 d.spanState：调用方自带 SpanState（子 agent / 嵌套
+	// 调用）时若跳过赋值，后续任何不带 span 的 ctx 进 attachRunContexts 都注入不到，
+	// tracing 断链（注释声称「每次入口重新挂载」需靠该字段兜底）。
+	if state := observability.SpanStateFromCtx(ctx); state != nil {
+		d.configMu.Lock()
+		d.spanState = state
+		d.configMu.Unlock()
+	} else {
+		spanState := observability.InitSpanState()
+		d.configMu.Lock()
+		d.spanState = spanState
+		d.configMu.Unlock()
+		ctx = observability.WithSpanState(ctx, spanState)
+	}
+
+	// 注册待处理的 MCP 服务器
+	d.registerPendingMCPs(ctx)
+
+	// 工作空间初始化
+	if d.needsWorkspaceInit() {
+		if err := d.InitWorkspace(ctx); err != nil {
+			logger.Warn(logComponent).Err(err).Msg("Workspace initialization failed")
+		}
+	}
+
+	// 原生图片输入能力 auto 模式预热（缓存命中直接用，否则后台探测不阻塞）
+	// Python: DeepAgent._ensure_initialized 中 await self._resolve_read_image_multimodal() (line 1461)
+	d.resolveReadImageMultimodal()
+
+	d.railsMu.Lock()
+	// 注销废弃 Rail
+	var staleToUnregister []agentinterfaces.AgentRail
+	for _, staleRail := range d.staleRails {
+		// 跳过同时也在 pending 中的同名实例
+		found := false
+		for _, pendingRail := range d.pendingRails {
+			if pendingRail == staleRail {
+				found = true
+				break
+			}
+		}
+		if !found {
+			staleToUnregister = append(staleToUnregister, staleRail)
+		}
+	}
+	d.staleRails = nil
+
+	// 注册待处理 Rail
+	// S-01：**不在遍历前清空队列**——对齐 Python「循环全部成功后才 clear」
+	// （deep_agent.py 的 _pending_rails.clear() 位于 for 循环之后）。遍历前清空会导致
+	// 任意一个 rail Init 失败后重试时队列为空、initialized 被置真、整批 rail 静默丢失。
+	// 失败项与剩余项保留在队列中，已成功的项在下方按引用摘除，重试幂等。
+	pendingToRegister := make([]agentinterfaces.AgentRail, len(d.pendingRails))
+	copy(pendingToRegister, d.pendingRails)
+	d.railsMu.Unlock()
+
+	// 执行废弃 Rail 注销
+	for _, staleRail := range staleToUnregister {
+		if err := d.UnregisterRail(ctx, staleRail); err != nil {
+			logger.Warn(logComponent).Err(err).Msg("Failed to unregister deprecated Rail")
+		}
+	}
+
+	// 注册待处理 Rail
+	for i, r := range pendingToRegister {
+		if tc, ok := r.(*rails.TaskCompletionRail); ok {
+			d.railsMu.Lock()
+			d.taskCompletionRail = tc
+			d.railsMu.Unlock()
+			// Python: isinstance(rail_inst, TaskCompletionRail) → _bind_live_goal_manager (L1497-1499)
+			d.bindLiveGoalManager(tc)
+		}
+		// Python: isinstance(rail_inst, DeepAgentRail) → set_sys_operation / set_workspace
+		if provider, ok := r.(rails.DeepAgentRailProvider); ok {
+			d.configMu.RLock()
+			cfg := d.deepConfig
+			d.configMu.RUnlock()
+			if cfg != nil {
+				provider.SetSysOperation(cfg.SysOperation)
+				provider.SetWorkspace(cfg.Workspace)
+			}
+		}
+		// Python: rail_inst.init(self) —— 无 try/except，异常直接冒泡中断初始化。
+		// Go 侧此前 Warn + continue 会让 rail 静默缺失（例如 TeamPolicyRail 不生效），
+		// 改为向上返回错误。
+		if err := r.Init(ctx, d); err != nil {
+			// S-01：仅摘除已成功的项（[0,i)），失败项与剩余项留在队列，重试时重新 Init。
+			// Python 侧异常逃出 for 循环时 _pending_rails 完整保留，go 侧按引用摘除等价。
+			d.removePendingRailsByRefs(pendingToRegister[:i])
+			return ctx, fmt.Errorf("rail %s 初始化失败: %w", reflect.TypeOf(r).String(), err)
+		}
+		d.registerRailSelective(ctx, r)
+		d.railsMu.Lock()
+		d.registeredRails = append(d.registeredRails, r)
+		d.railsMu.Unlock()
+	}
+
+	// S-01：全部成功后才摘除队列（对齐 Python clear 的位置）
+	d.removePendingRailsByRefs(pendingToRegister)
+
+	// ProgressiveToolRail 持有 BM25 目录：等所有 startup rail 注册完工具后再建首份索引。
+	// Python: deep_agent.py:1518-1528（finalize_startup_async）
+	d.finalizeProgressiveRails(ctx)
+
+	d.initialized = true
+	return ctx, nil
+}
+
+// applyToolExposurePolicy 在工具注册前写入注册期曝光策略。
+// Python: DeepAgent._initial_configure 中的 ability_manager.set_tool_exposure_policy
+func (d *DeepAgent) applyToolExposurePolicy(config *hschema.DeepAgentConfig) {
+	if config == nil || d.abilityManager == nil {
+		return
+	}
+	policy, ok := d.abilityManager.(agentinterfaces.ExposurePolicyController)
+	if !ok {
+		return
+	}
+	policy.SetToolExposurePolicy(config.ProgressiveToolEnabled, defaultDirectToolNames)
+}
+
+// finalizeProgressiveRails 让 ProgressiveToolRail 建立初始 BM25 索引。
+// Python: DeepAgent.ensure_init 末尾遍历 _registered_rails 调用 finalize_startup_async
+func (d *DeepAgent) finalizeProgressiveRails(ctx context.Context) {
+	d.railsMu.Lock()
+	snapshot := append([]agentinterfaces.AgentRail(nil), d.registeredRails...)
+	d.railsMu.Unlock()
+
+	seen := make(map[agentinterfaces.AgentRail]struct{}, len(snapshot))
+	for _, railInst := range snapshot {
+		if _, ok := seen[railInst]; ok {
+			continue
+		}
+		seen[railInst] = struct{}{}
+		progressive, ok := railInst.(*rails.ProgressiveToolRail)
+		if !ok {
+			continue
+		}
+		if err := progressive.FinalizeStartupAsync(ctx, d); err != nil {
+			logger.Warn(logComponent).
+				Str("event_type", "progressive_rail_finalize").
+				Err(err).
+				Msg("failed to finalize progressive tool rail")
+		}
+	}
+}
+
+// needsWorkspaceInit 检查是否需要工作空间初始化。
+// Python: DeepAgent._needs_workspace_init() (line 854)
+func (d *DeepAgent) needsWorkspaceInit() bool {
+	d.configMu.RLock()
+	cfg := d.deepConfig
+	d.configMu.RUnlock()
+	if cfg == nil {
+		return false
+	}
+	return cfg.Workspace != nil && cfg.SysOperation != nil && cfg.AutoCreateWorkspace
+}
+
+// registerPendingMCPs 注册配置的 MCP 服务器。
+// Python: DeepAgent._register_pending_mcps() (line 773)
+func (d *DeepAgent) registerPendingMCPs(ctx context.Context) {
+	d.configMu.RLock()
+	cfg := d.deepConfig
+	d.configMu.RUnlock()
+
+	if cfg == nil || len(cfg.Mcps) == 0 {
+		return
+	}
+
+	resourceMgr := runner.GetResourceMgr()
+
+	for _, mcpConfig := range cfg.Mcps {
+		existingConfig, getErr := resourceMgr.GetMcpServerConfig(mcpConfig.ServerID)
+
+		if getErr != nil || existingConfig == nil {
+			// Python: existing_config is None → add_mcp_server
+			_, addErr := resourceMgr.AddMcpServer(ctx, mcpConfig, resources_manager.WithMcpTag(resources_manager.Tag(d.card.ID)))
+			if addErr != nil {
+				logger.Error(logComponent).Err(addErr).Str("server_id", mcpConfig.ServerID).Msg("MCP server registration failed")
+				continue
+			}
+		} else {
+			// Python: existing_config.model_dump() != mcp_config.model_dump() → error
+			if !mcpConfigEqual(existingConfig, mcpConfig) {
+				logger.Error(logComponent).
+					Str("server_id", mcpConfig.ServerID).
+					Msg("MCP server already exists with different config, skipping")
+				continue
+			}
+
+			// Python: add_resource_tag(server_id, self.card.id)
+			_, tagErr := resourceMgr.AddResourceTag(mcpConfig.ServerID, []resources_manager.Tag{resources_manager.Tag(d.card.ID)})
+			if tagErr != nil {
+				logger.Warn(logComponent).Err(tagErr).Str("server_id", mcpConfig.ServerID).Msg("MCP resource tag addition failed")
+			}
+
+			// Python: for tool_id in get_mcp_tool_ids → add_resource_tag
+			for _, toolID := range resourceMgr.GetMcpToolIDs(mcpConfig.ServerID) {
+				_, tagErr := resourceMgr.AddResourceTag(toolID, []resources_manager.Tag{resources_manager.Tag(d.card.ID)})
+				if tagErr != nil {
+					logger.Warn(logComponent).Err(tagErr).Str("tool_id", toolID).Msg("MCP tool tag addition failed")
+				}
+			}
+		}
+
+		// Python: self.ability_manager.add(mcp_config)
+		d.abilityManager.Add(mcpConfig)
+		logger.Debug(logComponent).Str("server_id", mcpConfig.ServerID).Msg("MCP config registered")
+	}
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// logComponent 日志组件标识
 	logComponent = logger.ComponentAgentCore
@@ -289,8 +1055,19 @@ const (
 	defaultAutoInvokeDelay = 0.5
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// maxOuterRounds 外层任务循环的轮次硬上限。
+// 评估器可能一个都没配置（LoopCoordinator.ShouldContinue 恒真），这是防无限循环的最后兜底。
+// Python: deep_agent.py L2665（max_outer_rounds = 50）
+const maxOuterRounds = 50
 
+// expertRoleSectionName expert_role 附件节名。
+// Python: _EXPERT_ROLE_SECTION (deep_agent.py:197)
+const expertRoleSectionName = "expert_role"
+
+// expertRoleSource 附件写入方。Python: _EXPERT_ROLE_SOURCE (:198)
+const expertRoleSource = "deep_agent.agent_template"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// bridgeEvents 桥接到内层 ReActAgent 的事件集合
 	// Python: _BRIDGE_EVENTS
@@ -358,7 +1135,6 @@ var defaultDirectToolNames = []string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewDeepAgent 创建 DeepAgent 实例。
 // Python: DeepAgent.__init__(card) (line 126)
 func NewDeepAgent(card *agentschema.AgentCard) *DeepAgent {
@@ -684,6 +1460,28 @@ func (d *DeepAgent) prepareSingleRoundSession(
 	return newSess, nil
 }
 
+// LoadRecordLabels 产出人可读的资源标签列表（kind:identity）。
+// Python: DeepAgent._load_record_labels (deep_agent.py:2451-2453)
+func LoadRecordLabels(record hres.LoadRecord) []string {
+	labels := make([]string, 0, len(record.Refs))
+	for _, ref := range record.Refs {
+		labels = append(labels, fmt.Sprintf("%s:%s", ref.Kind, ref.Identity))
+	}
+	return labels
+}
+
+// deepConfigModel 取 deep_config.Model；未配置返回 nil。
+// Python: self.deep_config.model
+func (d *DeepAgent) deepConfigModel() *llm.Model {
+	d.configMu.RLock()
+	defer d.configMu.RUnlock()
+	if d.deepConfig == nil {
+		return nil
+	}
+	return d.deepConfig.Model
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // postRunOwnedSession 对本次调用自建的会话执行 post_run（关流 + 提交）。
 // 会话实现不提供 post_run 时静默跳过（Python 侧会话必有该方法）。
 func postRunOwnedSession(ctx context.Context, sess sessioninterfaces.SessionFacade) {
@@ -2383,773 +3181,6 @@ func (d *DeepAgent) initialConfigure(ctx context.Context, config *hschema.DeepAg
 	d.queuePendingRails(config)
 }
 
-// hotReconfigure 热重配置：不重启 Agent，更新模型/工具/提示词等。
-// Python: DeepAgent._hot_reconfigure(config) (line 239)
-// refreshableAgentsRail Python refresh_available_agents duck-typing（getattr 探测）
-// 的 Go 窄接口等价：实现了该方法的 rail 参与子代理文案刷新。
-type refreshableAgentsRail interface {
-	RefreshAvailableAgents(agent agentinterfaces.BaseAgent)
-}
-
-// refreshSubagentToolDescriptions 刷新 rail 上动态工具名的 available-agents 文案。
-// Python: DeepAgent._refresh_subagent_tool_descriptions (deep_agent.py:560-575)
-func (d *DeepAgent) refreshSubagentToolDescriptions() {
-	d.railsMu.Lock()
-	rails := make([]agentinterfaces.AgentRail, 0, len(d.pendingRails)+len(d.registeredRails))
-	rails = append(rails, d.pendingRails...)
-	rails = append(rails, d.registeredRails...)
-	d.railsMu.Unlock()
-
-	for _, rail := range rails {
-		refresh, ok := rail.(refreshableAgentsRail)
-		if !ok {
-			continue
-		}
-		// Python: try: refresh(self) except Exception: logger.warning(...)
-		func() {
-			defer func() {
-				if rec := recover(); rec != nil {
-					logger.Warn(logComponent).
-						Str("event_type", "subagent_tool_description_refresh").
-						Msgf("[DeepAgent] Failed to refresh subagent tool descriptions: %v", rec)
-				}
-			}()
-			refresh.RefreshAvailableAgents(d)
-		}()
-	}
-}
-
-func (d *DeepAgent) hotReconfigure(ctx context.Context, config *hschema.DeepAgentConfig) {
-	previousConfig := d.deepConfig
-	d.deepConfig = config
-	if config.Card != nil {
-		d.card = config.Card
-	}
-	// 热重配只影响此后注册的卡片（已注册卡片的曝光已锁定）
-	d.applyToolExposurePolicy(config)
-
-	d.hotReloadRails(config)
-
-	if config.Model != nil {
-		d.hotReloadModel(ctx, config)
-	}
-
-	if config.Tools != nil && d.reactAgent != nil {
-		previousTools := (*[]*tool.ToolCard)(nil)
-		if previousConfig != nil {
-			previousTools = &previousConfig.Tools
-		}
-		d.hotReloadTools(config, previousTools)
-	}
-
-	if config.SystemPrompt != "" && d.reactAgent != nil {
-		d.hotReloadSystemPrompt(ctx, config)
-	}
-
-	d.queuePendingRails(config)
-
-	d.refreshSubagentToolDescriptions()
-
-	// 注：Python 在 hotReconfigure 后调用 _sync_builder_to_active_rails() 将新 builder
-	// 同步到已注册 rail。Go 的策略不同：agent 通过 SystemPromptBuilder() 接口返回最新
-	// builder，rail 调用接口获取，无需显式同步。若后续 rail 体系需要持有 builder 引用，
-	// 再补充 syncBuilderToActiveRails 逻辑。
-}
-
-// hotReloadRails 热重配置时循环废弃旧 Rail。
-// Python: DeepAgent._hot_reload_rails(config) (line 263)
-func (d *DeepAgent) hotReloadRails(config *hschema.DeepAgentConfig) {
-	d.railsMu.Lock()
-	defer d.railsMu.Unlock()
-
-	if config.Rails != nil {
-		// 部分更新：只替换类型相同的 Rail
-		replacingTypes := make(map[reflect.Type]bool)
-		for _, r := range config.Rails {
-			replacingTypes[reflect.TypeOf(r)] = true
-		}
-		var retained []agentinterfaces.AgentRail
-		for _, r := range d.registeredRails {
-			if replacingTypes[reflect.TypeOf(r)] {
-				d.staleRails = append(d.staleRails, r)
-			} else {
-				retained = append(retained, r)
-			}
-		}
-		d.registeredRails = retained
-
-		var newPending []agentinterfaces.AgentRail
-		for _, r := range d.pendingRails {
-			if !replacingTypes[reflect.TypeOf(r)] {
-				newPending = append(newPending, r)
-			}
-		}
-		d.pendingRails = newPending
-	} else {
-		// 全量替换：所有已注册 Rail 变为废弃
-		d.staleRails = append(d.staleRails, d.registeredRails...)
-		d.registeredRails = nil
-		d.pendingRails = nil
-	}
-}
-
-// hotReloadModel 热更新 ReActAgent 模型配置。
-// Python: DeepAgent._hot_reload_model(config) (line 291)
-func (d *DeepAgent) hotReloadModel(ctx context.Context, config *hschema.DeepAgentConfig) {
-	if d.reactAgent == nil {
-		return
-	}
-
-	// 获取当前 ReActAgent 配置的副本
-	reactCfg, ok := d.reactAgent.Config().(*saconfig.ReActAgentConfig)
-	if !ok || reactCfg == nil {
-		return
-	}
-	newReactConfig := *reactCfg // 值拷贝
-
-	if config.Model != nil {
-		// 更新模型客户端配置
-		model := config.Model
-		if model.ClientConfig != nil {
-			newReactConfig.ModelClientConfig = model.ClientConfig
-		}
-		if model.ModelConfig != nil {
-			newReactConfig.ModelRequestConfig = model.ModelConfig
-			if model.ModelConfig.ModelName != "" {
-				newReactConfig.ModelNameVal = model.ModelConfig.ModelName
-			}
-		}
-	}
-
-	// 内层 ReAct 迭代上限：未配置=不限，显式配置优先（与 task loop 无关）
-	// Python: _bind_inner_react_max_iterations() (deep_agent.py L250-263)
-	newReactConfig.MaxIterations = config.ResolveInnerReactMaxIterations()
-	d.innerReactMaxIterations = normalizeUnboundedIterations(newReactConfig.MaxIterations)
-	logInnerReactMaxIterations(config.MaxIterations, newReactConfig.MaxIterations)
-
-	if config.ContextEngineConfig != nil {
-		newReactConfig.ContextEngineConfig = *config.ContextEngineConfig
-	}
-
-	if err := d.reactAgent.Configure(ctx, &newReactConfig); err != nil {
-		logger.Error(logComponent).Err(err).Msg("Failed to hot-reconfigure ReActAgent model")
-		return
-	}
-
-	// 尾部：把新主模型传播给上下文处理器（Python configure() 尾部
-	// _hot_reload_context_processor_models(config, rebind_cached=True) 对齐）。
-	d.hotReloadContextProcessorModels(&newReactConfig, config.Model.ModelConfig, config.Model.ClientConfig)
-
-	logger.Info(logComponent).Msg("[DeepAgent] model config hot-reload completed")
-}
-
-// hotReloadContextProcessorModels 让上下文处理器跟随热重载后的主模型。
-// Python: DeepAgent._hot_reload_context_processor_models(config) (deep_agent.py:651-709)
-//
-// 两段语义一比一：
-//  1. 模板段：react_config.context_processors 里已带 model 的配置重绑新主模型
-//     （后续建上下文的处理器种子跟随；只更新已带 model 的配置，保持 rail
-//     注入语义——Python: if getattr(cfg, "model", None) is not None）。
-//  2. 引擎段：经 ReActAgent.update_model_context → ContextEngine → 池内缓存
-//     上下文重绑（模型名/窗口用 configure 解析后的值，不在此处覆盖）。
-func (d *DeepAgent) hotReloadContextProcessorModels(reactCfg *saconfig.ReActAgentConfig, newModel *llmschema.ModelRequestConfig, newModelClient *llmschema.ModelClientConfig) {
-	if d.reactAgent == nil || newModel == nil {
-		return
-	}
-	// 模板段：已带 model 的配置重绑（对齐 Python changed/updated 计数语义）
-	updated := 0
-	for _, spec := range reactCfg.ContextProcessors {
-		if spec.Config == nil {
-			continue
-		}
-		if spec.Config.GetModel() != nil {
-			spec.Config.SetModelDefaults(newModel, newModelClient)
-			updated++
-		}
-	}
-	if updated > 0 {
-		logger.Info(logComponent).
-			Int("updated", updated).
-			Msg("[DeepAgent] Context processor configs rebound to new primary model")
-	}
-	// 引擎段：configure 已解析的模型名/窗口传播到引擎与池内上下文
-	window := 0
-	if reactCfg.ContextEngineConfig.ModelContextWindowTokensOverride > 0 {
-		window = reactCfg.ContextEngineConfig.ModelContextWindowTokensOverride
-	}
-	d.reactAgent.UpdateModelContext(reactCfg.ModelNameVal, window)
-}
-
-// hotReloadTools 同步 AbilityManager 工具卡片。
-// Python: DeepAgent._hot_reload_tools(config, previous_tools) (line 324)
-func (d *DeepAgent) hotReloadTools(config *hschema.DeepAgentConfig, previousTools *[]*tool.ToolCard) {
-	newByName := make(map[string]*tool.ToolCard)
-	for _, card := range config.Tools {
-		newByName[card.Name] = card
-	}
-
-	previousByName := make(map[string]*tool.ToolCard)
-	if previousTools != nil {
-		for _, card := range *previousTools {
-			previousByName[card.Name] = card
-		}
-	}
-
-	// 确定受管理的工具名称集合
-	managedNames := make(map[string]bool)
-	for name := range previousByName {
-		managedNames[name] = true
-	}
-	if len(managedNames) == 0 {
-		for name := range newByName {
-			managedNames[name] = true
-		}
-	}
-
-	// 移除不再存在的工具
-	var stale []string
-	for name := range managedNames {
-		if _, exists := newByName[name]; !exists {
-			stale = append(stale, name)
-		}
-	}
-	if len(stale) > 0 {
-		for _, name := range stale {
-			if card, ok := previousByName[name]; ok {
-				d.unregisterToolResource(card)
-			}
-		}
-		d.abilityManager.RemoveMany(stale)
-	}
-
-	// 添加或替换 ID 变更的工具
-	for name, card := range newByName {
-		existing := d.abilityManager.Get(name)
-		existingTool, _ := existing.(*tool.ToolCard)
-
-		if existingTool != nil && existingTool.ID == card.ID {
-			d.ensureBuiltinToolResource(card, config)
-			continue
-		}
-		if existingTool != nil {
-			d.unregisterToolResource(existingTool)
-			d.abilityManager.Remove(name)
-		}
-		d.abilityManager.Add(card)
-		d.ensureBuiltinToolResource(card, config)
-	}
-
-	// 重排工具顺序
-	var orderedNames []string
-	for name := range newByName {
-		orderedNames = append(orderedNames, name)
-	}
-	d.abilityManager.ReorderTools(orderedNames)
-}
-
-// hotReloadSystemPrompt 重建 SystemPromptBuilder。
-// Python: DeepAgent._hot_reload_system_prompt(config) (line 370)
-func (d *DeepAgent) hotReloadSystemPrompt(ctx context.Context, config *hschema.DeepAgentConfig) {
-	language := hprompts.ResolveLanguage(config.Language)
-	mode := hprompts.ResolveMode(config.PromptMode.String())
-	promptBuilder := hprompts.NewSystemPromptBuilder(language, mode)
-
-	if config.SystemPrompt != "" {
-		promptBuilder.AddSection(saprompts.NewPromptSection(
-			sections.SectionIdentity,
-			map[string]string{"cn": config.SystemPrompt, "en": config.SystemPrompt},
-			10,
-		))
-	} else {
-		promptBuilder.AddSection(sections.BuildIdentitySection())
-	}
-	prompt := promptBuilder.Build()
-
-	// 更新 ReActAgent 配置
-	if d.reactAgent != nil {
-		currentConfig := d.reactAgent.Config()
-		if reactCfg, ok := currentConfig.(*saconfig.ReActAgentConfig); ok {
-			newReactConfig := *reactCfg
-			newReactConfig.PromptTemplate = []map[string]any{
-				{"role": "system", "content": prompt},
-			}
-			if err := d.reactAgent.Configure(ctx, &newReactConfig); err != nil {
-				logger.Error(logComponent).Err(err).Msg("Failed to hot-reconfigure system prompt")
-			}
-		}
-	}
-
-	d.systemPromptBuilder = promptBuilder
-	if d.reactAgent != nil {
-		d.reactAgent.SetPromptBuilder(promptBuilder.SystemPromptBuilder)
-	}
-
-	// Python: 语言热同步（deep_agent.py L831-834）
-	d.railsMu.Lock()
-	if d.taskCompletionRail != nil {
-		d.taskCompletionRail.SetGoalLanguage(language)
-	}
-	gc := d.goalCoordinator
-	d.railsMu.Unlock()
-	if gm, ok := gc.(*goal.GoalManager); ok {
-		gm.SetLanguage(language)
-	}
-
-	logger.Info(logComponent).Msg("[DeepAgent] system prompt hot-reload completed")
-}
-
-// queuePendingRails 将配置驱动的 Rail 追加到待注册列表。
-// Python: DeepAgent._queue_pending_rails(config) (line 408)
-func (d *DeepAgent) queuePendingRails(config *hschema.DeepAgentConfig) {
-	d.railsMu.Lock()
-	defer d.railsMu.Unlock()
-
-	if config.Rails != nil {
-		d.pendingRails = append(d.pendingRails, config.Rails...)
-	}
-
-	d.taskCompletionRail = nil
-
-	if config.ProgressiveToolEnabled {
-		// ⤴️ 9.11 回填：ProgressiveToolRail 创建
-		d.pendingRails = append(d.pendingRails, rails.NewProgressiveToolRail(config))
-		logger.Debug(logComponent).Msg("ProgressiveToolRail created, backfill from 9.11")
-	}
-
-	if config.EnableTaskLoop {
-		// ⤴️ 9.12 回填：TaskCompletionRail 创建（⤴️ 9.89 带 goal_language，对齐 Python L907-915）
-		d.pendingRails = append(d.pendingRails, rails.NewTaskCompletionRail(rails.WithGoalLanguage(config.EffectiveLanguage())))
-		logger.Debug(logComponent).Msg("TaskCompletionRail created, backfill from 9.12")
-	}
-
-	if config.Permissions != nil {
-		// Python: build_permission_interrupt_rail(permissions=..., llm=..., model_name=..., host=..., workspace_root=...)
-		permConfig := permissionsSectionToMap(config.Permissions)
-		var host *hsecurity.ToolPermissionHost
-		if config.PermissionHost != nil {
-			if h, ok := config.PermissionHost.(*hsecurity.ToolPermissionHost); ok {
-				host = h
-			}
-		}
-		wsRoot := ""
-		if config.Workspace != nil {
-			wsRoot = config.Workspace.RootPath
-		}
-		permRail := hsecurity.BuildPermissionInterruptRail(
-			permConfig, nil, host, wsRoot, nil, "",
-			func(config map[string]any, engine *hsecurity.PermissionEngine, toolNames []string, llmModel *llm.Model, modelName string, h *hsecurity.ToolPermissionHost) agentinterfaces.AgentRail {
-				return securityrail.NewPermissionInterruptRail(config, engine, toolNames, llmModel, modelName, h)
-			},
-		)
-		if permRail != nil {
-			d.pendingRails = append(d.pendingRails, permRail)
-			logger.Debug(logComponent).Msg("PermissionInterruptRail created, backfill from 9.19 SecurityRail")
-		}
-	}
-}
-
-// createReactAgent 从当前 DeepAgentConfig 构建内层 ReActAgent。
-// Python: DeepAgent._create_react_agent() (line 703)
-func (d *DeepAgent) createReactAgent(ctx context.Context) *agents.ReActAgent {
-	cfg := d.deepConfig
-	if cfg == nil {
-		panic("DeepAgentConfig 为空，请先调用 Configure()")
-	}
-
-	innerCard := agentschema.NewAgentCard(
-		agentschema.WithAgentName(d.card.Name+"_react"),
-		agentschema.WithAgentDescription(d.card.Description),
-	)
-
-	reactConfig := saconfig.NewReActAgentConfig()
-
-	// 内层 ReAct 迭代上限：未配置=不限，显式配置优先（与 task loop 无关）
-	// Python: _bind_inner_react_max_iterations() (deep_agent.py L250-263)
-	reactConfig.MaxIterations = cfg.ResolveInnerReactMaxIterations()
-	d.innerReactMaxIterations = normalizeUnboundedIterations(reactConfig.MaxIterations)
-	logInnerReactMaxIterations(cfg.MaxIterations, reactConfig.MaxIterations)
-
-	if cfg.ContextEngineConfig != nil {
-		reactConfig.ContextEngineConfig = *cfg.ContextEngineConfig
-	}
-
-	// 设置工作空间
-	if cfg.Workspace != nil {
-		reactConfig.Workspace = cfg.Workspace
-	}
-
-	// 构建系统提示词
-	language := hprompts.ResolveLanguage(cfg.Language)
-	mode := hprompts.ResolveMode(cfg.PromptMode.String())
-	promptBuilder := hprompts.NewSystemPromptBuilder(language, mode)
-
-	if cfg.SystemPrompt != "" {
-		promptBuilder.AddSection(saprompts.NewPromptSection(
-			sections.SectionIdentity,
-			map[string]string{"cn": cfg.SystemPrompt, "en": cfg.SystemPrompt},
-			10,
-		))
-	} else {
-		promptBuilder.AddSection(sections.BuildIdentitySection())
-	}
-	prompt := promptBuilder.Build()
-	reactConfig.PromptTemplate = []map[string]any{
-		{"role": "system", "content": prompt},
-	}
-
-	// 设置模型
-	if cfg.Model != nil {
-		model := cfg.Model
-		if model.ClientConfig != nil {
-			reactConfig.ModelClientConfig = model.ClientConfig
-		}
-		if model.ModelConfig != nil {
-			reactConfig.ModelRequestConfig = model.ModelConfig
-			if model.ModelConfig.ModelName != "" {
-				reactConfig.ModelNameVal = model.ModelConfig.ModelName
-			}
-		}
-	}
-
-	agent := agents.NewReActAgent(innerCard, reactConfig)
-
-	// Configure 内部会覆盖 promptBuilder
-	if err := agent.Configure(ctx, reactConfig); err != nil {
-		logger.Error(logComponent).Err(err).Msg("Inner ReActAgent Configure failed")
-	}
-
-	// 覆盖回共享 builder（对齐 Python L755-762）
-	agent.SetPromptBuilder(promptBuilder.SystemPromptBuilder)
-
-	// 共享 AbilityManager（对齐 Python L765）
-	agent.SetAbilityManager(d.abilityManager)
-
-	// 注入预构建 LLM（对齐 Python L768-769）
-	if cfg.Model != nil {
-		agent.SetLLM(cfg.Model)
-	}
-
-	// 创建并注入 ContextEngine（对齐 Python ReActAgent.__init__ 中 self.context_engine = ContextEngine(...)）
-	// Python 中 ReActAgent 总是创建 ContextEngine，即使 context_engine_config 使用默认值
-	ceConfig := ceschema.NewContextEngineConfig()
-	if cfg.ContextEngineConfig != nil {
-		ceConfig = *cfg.ContextEngineConfig
-	}
-	var ceOpts []ceinterface.ContextEngineOption
-	if cfg.Workspace != nil {
-		ceOpts = append(ceOpts, ceinterface.WithWorkspace(cfg.Workspace))
-	}
-	if cfg.SysOperation != nil {
-		ceOpts = append(ceOpts, ceinterface.WithEngineSysOperation(cfg.SysOperation))
-	}
-	ce := context_engine.NewContextEngine(ceConfig, ceOpts...)
-	agent.SetContextEngine(ce)
-
-	// 保存 builder 引用
-	d.systemPromptBuilder = promptBuilder
-
-	// 注入会话级动态提示词管理器：ReAct 在写用户消息前与建窗口前同步
-	agent.SetPromptAttachmentManager(d.attachments)
-
-	return agent
-}
-
-// RebindCwdState 覆盖 agent 级 CwdState（执行路径重绑缝）。
-// Python: init_cwd(execution_cwd, project_root, workspace) 在轮次任务内设置
-// ContextVar，使本轮后续派生的工具任务继承请求 cwd
-// （runtime_prompt_rail.py:251-269 bind_execution_paths；interface_deep
-// _seed_runtime_cwd 同机制）。Go 的 context.Value 不跨调用传播，
-// attachRunContexts 在每次调用入口把 d.cwdState 挂进 ctx——覆盖本字段
-// 即对后续所有轮次生效，语义等价。
-// 调用方 ctx 已带 CwdState 时不覆盖（attachRunContexts 守卫），与 Python
-// 「子 agent 自己 init_cwd 优先」一致。
-func (d *DeepAgent) RebindCwdState(state *cwd.CwdState) {
-	d.configMu.Lock()
-	d.cwdState = state
-	d.configMu.Unlock()
-}
-
-// attachRunContexts 给「已初始化」的后续调用重新注入 agent 级 Context 值。
-// Python 用 contextvars：init_cwd/InitSpanState 设置一次即对同一 context 内
-// 所有后续 await 可见。Go 的 context.Value 不会跨调用传播——调用方每次
-// Invoke/Stream 传入的 ctx 都是新的，若不重新挂载，第二次调用起：
-//   - cwd.GetWorkspace(ctx) 为空 → 沙箱根为空 → 所有文件操作被拒（code=199003）
-//   - span 断链
-//
-// 已由调用方注入（如子 agent 自己的 CwdState）时不覆盖。
-func (d *DeepAgent) attachRunContexts(ctx context.Context) context.Context {
-	if cwd.CwdStateFromCtx(ctx) == nil {
-		d.configMu.RLock()
-		state := d.cwdState
-		d.configMu.RUnlock()
-		if state != nil {
-			ctx = cwd.WithCwdState(ctx, state)
-		}
-	}
-	if observability.SpanStateFromCtx(ctx) == nil {
-		d.configMu.RLock()
-		state := d.spanState
-		d.configMu.RUnlock()
-		if state != nil {
-			ctx = observability.WithSpanState(ctx, state)
-		}
-	}
-	// worktree 会话态：Python 用 ContextVar（init_session_state() 设置一次即全局可见），
-	// Go 必须逐入口挂载。交互循环在 Start 里新建 holder，其余路径（Invoke/Stream）
-	// 若已由 Start 建立则同样继承。
-	if worktree.WorktreeSessionStateFromCtx(ctx) == nil {
-		d.interactionControlMu.Lock()
-		state := d.worktreeSessionState
-		d.interactionControlMu.Unlock()
-		if state != nil {
-			ctx = worktree.WithWorktreeSessionState(ctx, state)
-		}
-	}
-	return ctx
-}
-
-// ensureInitialized 执行懒初始化。
-// Python: DeepAgent._ensure_initialized() (line 813)
-func (d *DeepAgent) ensureInitialized(ctx context.Context) (context.Context, error) {
-	d.initMu.Lock()
-	if d.initialized {
-		d.initMu.Unlock()
-		return d.attachRunContexts(ctx), nil
-	}
-	// 整个初始化过程在锁内执行，防止并发重复初始化
-	defer d.initMu.Unlock()
-
-	d.configMu.RLock()
-	cfg := d.deepConfig
-	d.configMu.RUnlock()
-
-	// 初始化工作空间 CWD
-	// Python: DeepAgent._ensure_initialized() 中 init_cwd 调用 (line 813-828)
-	if cfg != nil && cfg.Workspace != nil && cfg.Workspace.RootPath != "" {
-		initRoot := cfg.Workspace.RootPath
-		cwdState := cwd.InitCwd(initRoot, cwd.WithWorkspace(initRoot))
-		d.configMu.Lock()
-		d.cwdState = cwdState
-		d.configMu.Unlock()
-		ctx = cwd.WithCwdState(ctx, cwdState)
-		logger.Info(logComponent).Str("init_root", initRoot).Msg("CWD initialized")
-	}
-
-	// 初始化可观测性 SpanState（对齐 SessionState 注入模式）
-	// Python: contextvars 自动传播 span_context
-	// Go: 通过 context.Value 传播 *OtelSpanState 指针
-	// spanState 必须无条件回写 d.spanState：调用方自带 SpanState（子 agent / 嵌套
-	// 调用）时若跳过赋值，后续任何不带 span 的 ctx 进 attachRunContexts 都注入不到，
-	// tracing 断链（注释声称「每次入口重新挂载」需靠该字段兜底）。
-	if state := observability.SpanStateFromCtx(ctx); state != nil {
-		d.configMu.Lock()
-		d.spanState = state
-		d.configMu.Unlock()
-	} else {
-		spanState := observability.InitSpanState()
-		d.configMu.Lock()
-		d.spanState = spanState
-		d.configMu.Unlock()
-		ctx = observability.WithSpanState(ctx, spanState)
-	}
-
-	// 注册待处理的 MCP 服务器
-	d.registerPendingMCPs(ctx)
-
-	// 工作空间初始化
-	if d.needsWorkspaceInit() {
-		if err := d.InitWorkspace(ctx); err != nil {
-			logger.Warn(logComponent).Err(err).Msg("Workspace initialization failed")
-		}
-	}
-
-	// 原生图片输入能力 auto 模式预热（缓存命中直接用，否则后台探测不阻塞）
-	// Python: DeepAgent._ensure_initialized 中 await self._resolve_read_image_multimodal() (line 1461)
-	d.resolveReadImageMultimodal()
-
-	d.railsMu.Lock()
-	// 注销废弃 Rail
-	var staleToUnregister []agentinterfaces.AgentRail
-	for _, staleRail := range d.staleRails {
-		// 跳过同时也在 pending 中的同名实例
-		found := false
-		for _, pendingRail := range d.pendingRails {
-			if pendingRail == staleRail {
-				found = true
-				break
-			}
-		}
-		if !found {
-			staleToUnregister = append(staleToUnregister, staleRail)
-		}
-	}
-	d.staleRails = nil
-
-	// 注册待处理 Rail
-	// S-01：**不在遍历前清空队列**——对齐 Python「循环全部成功后才 clear」
-	// （deep_agent.py 的 _pending_rails.clear() 位于 for 循环之后）。遍历前清空会导致
-	// 任意一个 rail Init 失败后重试时队列为空、initialized 被置真、整批 rail 静默丢失。
-	// 失败项与剩余项保留在队列中，已成功的项在下方按引用摘除，重试幂等。
-	pendingToRegister := make([]agentinterfaces.AgentRail, len(d.pendingRails))
-	copy(pendingToRegister, d.pendingRails)
-	d.railsMu.Unlock()
-
-	// 执行废弃 Rail 注销
-	for _, staleRail := range staleToUnregister {
-		if err := d.UnregisterRail(ctx, staleRail); err != nil {
-			logger.Warn(logComponent).Err(err).Msg("Failed to unregister deprecated Rail")
-		}
-	}
-
-	// 注册待处理 Rail
-	for i, r := range pendingToRegister {
-		if tc, ok := r.(*rails.TaskCompletionRail); ok {
-			d.railsMu.Lock()
-			d.taskCompletionRail = tc
-			d.railsMu.Unlock()
-			// Python: isinstance(rail_inst, TaskCompletionRail) → _bind_live_goal_manager (L1497-1499)
-			d.bindLiveGoalManager(tc)
-		}
-		// Python: isinstance(rail_inst, DeepAgentRail) → set_sys_operation / set_workspace
-		if provider, ok := r.(rails.DeepAgentRailProvider); ok {
-			d.configMu.RLock()
-			cfg := d.deepConfig
-			d.configMu.RUnlock()
-			if cfg != nil {
-				provider.SetSysOperation(cfg.SysOperation)
-				provider.SetWorkspace(cfg.Workspace)
-			}
-		}
-		// Python: rail_inst.init(self) —— 无 try/except，异常直接冒泡中断初始化。
-		// Go 侧此前 Warn + continue 会让 rail 静默缺失（例如 TeamPolicyRail 不生效），
-		// 改为向上返回错误。
-		if err := r.Init(ctx, d); err != nil {
-			// S-01：仅摘除已成功的项（[0,i)），失败项与剩余项留在队列，重试时重新 Init。
-			// Python 侧异常逃出 for 循环时 _pending_rails 完整保留，go 侧按引用摘除等价。
-			d.removePendingRailsByRefs(pendingToRegister[:i])
-			return ctx, fmt.Errorf("rail %s 初始化失败: %w", reflect.TypeOf(r).String(), err)
-		}
-		d.registerRailSelective(ctx, r)
-		d.railsMu.Lock()
-		d.registeredRails = append(d.registeredRails, r)
-		d.railsMu.Unlock()
-	}
-
-	// S-01：全部成功后才摘除队列（对齐 Python clear 的位置）
-	d.removePendingRailsByRefs(pendingToRegister)
-
-	// ProgressiveToolRail 持有 BM25 目录：等所有 startup rail 注册完工具后再建首份索引。
-	// Python: deep_agent.py:1518-1528（finalize_startup_async）
-	d.finalizeProgressiveRails(ctx)
-
-	d.initialized = true
-	return ctx, nil
-}
-
-// applyToolExposurePolicy 在工具注册前写入注册期曝光策略。
-// Python: DeepAgent._initial_configure 中的 ability_manager.set_tool_exposure_policy
-func (d *DeepAgent) applyToolExposurePolicy(config *hschema.DeepAgentConfig) {
-	if config == nil || d.abilityManager == nil {
-		return
-	}
-	policy, ok := d.abilityManager.(agentinterfaces.ExposurePolicyController)
-	if !ok {
-		return
-	}
-	policy.SetToolExposurePolicy(config.ProgressiveToolEnabled, defaultDirectToolNames)
-}
-
-// finalizeProgressiveRails 让 ProgressiveToolRail 建立初始 BM25 索引。
-// Python: DeepAgent.ensure_init 末尾遍历 _registered_rails 调用 finalize_startup_async
-func (d *DeepAgent) finalizeProgressiveRails(ctx context.Context) {
-	d.railsMu.Lock()
-	snapshot := append([]agentinterfaces.AgentRail(nil), d.registeredRails...)
-	d.railsMu.Unlock()
-
-	seen := make(map[agentinterfaces.AgentRail]struct{}, len(snapshot))
-	for _, railInst := range snapshot {
-		if _, ok := seen[railInst]; ok {
-			continue
-		}
-		seen[railInst] = struct{}{}
-		progressive, ok := railInst.(*rails.ProgressiveToolRail)
-		if !ok {
-			continue
-		}
-		if err := progressive.FinalizeStartupAsync(ctx, d); err != nil {
-			logger.Warn(logComponent).
-				Str("event_type", "progressive_rail_finalize").
-				Err(err).
-				Msg("failed to finalize progressive tool rail")
-		}
-	}
-}
-
-// needsWorkspaceInit 检查是否需要工作空间初始化。
-// Python: DeepAgent._needs_workspace_init() (line 854)
-func (d *DeepAgent) needsWorkspaceInit() bool {
-	d.configMu.RLock()
-	cfg := d.deepConfig
-	d.configMu.RUnlock()
-	if cfg == nil {
-		return false
-	}
-	return cfg.Workspace != nil && cfg.SysOperation != nil && cfg.AutoCreateWorkspace
-}
-
-// registerPendingMCPs 注册配置的 MCP 服务器。
-// Python: DeepAgent._register_pending_mcps() (line 773)
-func (d *DeepAgent) registerPendingMCPs(ctx context.Context) {
-	d.configMu.RLock()
-	cfg := d.deepConfig
-	d.configMu.RUnlock()
-
-	if cfg == nil || len(cfg.Mcps) == 0 {
-		return
-	}
-
-	resourceMgr := runner.GetResourceMgr()
-
-	for _, mcpConfig := range cfg.Mcps {
-		existingConfig, getErr := resourceMgr.GetMcpServerConfig(mcpConfig.ServerID)
-
-		if getErr != nil || existingConfig == nil {
-			// Python: existing_config is None → add_mcp_server
-			_, addErr := resourceMgr.AddMcpServer(ctx, mcpConfig, resources_manager.WithMcpTag(resources_manager.Tag(d.card.ID)))
-			if addErr != nil {
-				logger.Error(logComponent).Err(addErr).Str("server_id", mcpConfig.ServerID).Msg("MCP server registration failed")
-				continue
-			}
-		} else {
-			// Python: existing_config.model_dump() != mcp_config.model_dump() → error
-			if !mcpConfigEqual(existingConfig, mcpConfig) {
-				logger.Error(logComponent).
-					Str("server_id", mcpConfig.ServerID).
-					Msg("MCP server already exists with different config, skipping")
-				continue
-			}
-
-			// Python: add_resource_tag(server_id, self.card.id)
-			_, tagErr := resourceMgr.AddResourceTag(mcpConfig.ServerID, []resources_manager.Tag{resources_manager.Tag(d.card.ID)})
-			if tagErr != nil {
-				logger.Warn(logComponent).Err(tagErr).Str("server_id", mcpConfig.ServerID).Msg("MCP resource tag addition failed")
-			}
-
-			// Python: for tool_id in get_mcp_tool_ids → add_resource_tag
-			for _, toolID := range resourceMgr.GetMcpToolIDs(mcpConfig.ServerID) {
-				_, tagErr := resourceMgr.AddResourceTag(toolID, []resources_manager.Tag{resources_manager.Tag(d.card.ID)})
-				if tagErr != nil {
-					logger.Warn(logComponent).Err(tagErr).Str("tool_id", toolID).Msg("MCP tool tag addition failed")
-				}
-			}
-		}
-
-		// Python: self.ability_manager.add(mcp_config)
-		d.abilityManager.Add(mcpConfig)
-		logger.Debug(logComponent).Str("server_id", mcpConfig.ServerID).Msg("MCP config registered")
-	}
-}
-
 // mcpConfigEqual 比较两个 McpServerConfig 是否等价。
 // Python: existing_config.model_dump() != mcp_config.model_dump()
 func mcpConfigEqual(a, b *mcptypes.McpServerConfig) bool {
@@ -4443,11 +4474,6 @@ func taskCompRailEvaluators(rail *rails.TaskCompletionRail) []task_loop.StopCond
 	return rail.BuildEvaluators()
 }
 
-// maxOuterRounds 外层任务循环的轮次硬上限。
-// 评估器可能一个都没配置（LoopCoordinator.ShouldContinue 恒真），这是防无限循环的最后兜底。
-// Python: deep_agent.py L2665（max_outer_rounds = 50）
-const maxOuterRounds = 50
-
 // outerRoundsExceededResult 判断外层轮次是否超限，超限时返回显式错误结果。
 // Python: deep_agent.py L2667-2677
 func outerRoundsExceededResult(outerRound int) (map[string]any, bool) {
@@ -5357,13 +5383,6 @@ func (d *DeepAgent) executeRound(ctx context.Context, work *hschema.RoundWorkIte
 	}
 }
 
-// expertRoleSectionName expert_role 附件节名。
-// Python: _EXPERT_ROLE_SECTION (deep_agent.py:197)
-const expertRoleSectionName = "expert_role"
-
-// expertRoleSource 附件写入方。Python: _EXPERT_ROLE_SOURCE (:198)
-const expertRoleSource = "deep_agent.agent_template"
-
 // expertRoleLoadContent 模型可见的加载提示。Python: _expert_role_load_content (:286-297)
 func expertRoleLoadContent(roleName, language string) string {
 	if language == "en" {
@@ -5749,25 +5768,4 @@ func (d *DeepAgent) UnloadHarnessConfig(ctx context.Context, configPath string) 
 		return []string{}, nil
 	}
 	return d.UnloadExtension(ctx, *targetRecord)
-}
-
-// LoadRecordLabels 产出人可读的资源标签列表（kind:identity）。
-// Python: DeepAgent._load_record_labels (deep_agent.py:2451-2453)
-func LoadRecordLabels(record hres.LoadRecord) []string {
-	labels := make([]string, 0, len(record.Refs))
-	for _, ref := range record.Refs {
-		labels = append(labels, fmt.Sprintf("%s:%s", ref.Kind, ref.Identity))
-	}
-	return labels
-}
-
-// deepConfigModel 取 deep_config.Model；未配置返回 nil。
-// Python: self.deep_config.model
-func (d *DeepAgent) deepConfigModel() *llm.Model {
-	d.configMu.RLock()
-	defer d.configMu.RUnlock()
-	if d.deepConfig == nil {
-		return nil
-	}
-	return d.deepConfig.Model
 }

@@ -128,8 +128,13 @@ type AcpChannel struct {
 	idleFinalizeSecs float64
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// acpValueErr 参数校验错误（Python ValueError → -32602）。
+type acpValueErr struct{ msg string }
 
+// Error 错误消息。
+func (e *acpValueErr) Error() string { return e.msg }
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// acpStdinEOFGraceSeconds stdin EOF 宽限（Python _STDIN_EOF_GRACE_SECONDS）
 	acpStdinEOFGraceSeconds = 5.0
@@ -158,13 +163,11 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // acpStdout 进程原始 stdout 早捕获（Python _ACP_STDOUT = sys.__stdout__，§9-8）。
 // cmd 层重定向 os.Stdout 不影响本句柄。
 var acpStdout io.Writer = os.Stdout
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewAcpChannel 构造 ACP 通道。
 // Python: AcpChannel.__init__ (L673-691)。
 func NewAcpChannel(cfg AcpChannelConfig) *AcpChannel {
@@ -858,6 +861,51 @@ func (ch *AcpChannel) writeLine(data []byte) {
 	_, _ = ch.stdout.Write(append(data, '\n'))
 }
 
+// DefaultAcpChannelConfig 默认配置。
+func DefaultAcpChannelConfig() AcpChannelConfig {
+	return AcpChannelConfig{
+		Enabled:          true,
+		ChannelID:        acpChannelName,
+		DefaultSessionID: acpDefaultSessionID,
+		Metadata:         map[string]any{},
+	}
+}
+
+// LoadAcpChannelConfig 从 config 读取（Python _load_acp_channel_config L1740-1761）。
+// Go 侧 config 无全局单例：reader 注入（偏差 §9-13）。
+func LoadAcpChannelConfig(readRaw func() map[string]any) AcpChannelConfig {
+	conf := DefaultAcpChannelConfig()
+	if readRaw == nil {
+		return conf
+	}
+	full := readRaw()
+	if full == nil {
+		return conf
+	}
+	channelsCfg, _ := full["channels"].(map[string]any)
+	if channelsCfg == nil {
+		return conf
+	}
+	acpConf, _ := channelsCfg["acp"].(map[string]any)
+	if acpConf == nil {
+		return conf
+	}
+	if v, ok := acpConf["enabled"].(bool); ok {
+		conf.Enabled = v
+	}
+	if v := strings.TrimSpace(config.String(acpConf["channel_id"])); v != "" {
+		conf.ChannelID = v
+	}
+	if v := strings.TrimSpace(config.String(acpConf["default_session_id"])); v != "" {
+		conf.DefaultSessionID = v
+	}
+	if m, ok := acpConf["metadata"].(map[string]any); ok {
+		conf.Metadata = m
+	}
+	return conf
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isAcpJsonrpcRequest 判定 JSON-RPC 请求（L1474-1480）。
 func isAcpJsonrpcRequest(data map[string]any) bool {
 	if v, _ := data["jsonrpc"].(string); v != "2.0" {
@@ -1342,12 +1390,6 @@ func (ch *AcpChannel) provenance(kind string) *e2a.E2AProvenance {
 	}
 }
 
-// acpValueErr 参数校验错误（Python ValueError → -32602）。
-type acpValueErr struct{ msg string }
-
-// Error 错误消息。
-func (e *acpValueErr) Error() string { return e.msg }
-
 // acpValueError 构造 ValueError。
 func acpValueError(msg string) error { return &acpValueErr{msg: msg} }
 
@@ -1812,48 +1854,4 @@ func (ch *AcpChannel) GwConnForTest() (*websocket.Conn, bool) {
 	ch.gwConnMu.Lock()
 	defer ch.gwConnMu.Unlock()
 	return ch.gwConn, ch.gwConn != nil
-}
-
-// DefaultAcpChannelConfig 默认配置。
-func DefaultAcpChannelConfig() AcpChannelConfig {
-	return AcpChannelConfig{
-		Enabled:          true,
-		ChannelID:        acpChannelName,
-		DefaultSessionID: acpDefaultSessionID,
-		Metadata:         map[string]any{},
-	}
-}
-
-// LoadAcpChannelConfig 从 config 读取（Python _load_acp_channel_config L1740-1761）。
-// Go 侧 config 无全局单例：reader 注入（偏差 §9-13）。
-func LoadAcpChannelConfig(readRaw func() map[string]any) AcpChannelConfig {
-	conf := DefaultAcpChannelConfig()
-	if readRaw == nil {
-		return conf
-	}
-	full := readRaw()
-	if full == nil {
-		return conf
-	}
-	channelsCfg, _ := full["channels"].(map[string]any)
-	if channelsCfg == nil {
-		return conf
-	}
-	acpConf, _ := channelsCfg["acp"].(map[string]any)
-	if acpConf == nil {
-		return conf
-	}
-	if v, ok := acpConf["enabled"].(bool); ok {
-		conf.Enabled = v
-	}
-	if v := strings.TrimSpace(config.String(acpConf["channel_id"])); v != "" {
-		conf.ChannelID = v
-	}
-	if v := strings.TrimSpace(config.String(acpConf["default_session_id"])); v != "" {
-		conf.DefaultSessionID = v
-	}
-	if m, ok := acpConf["metadata"].(map[string]any); ok {
-		conf.Metadata = m
-	}
-	return conf
 }

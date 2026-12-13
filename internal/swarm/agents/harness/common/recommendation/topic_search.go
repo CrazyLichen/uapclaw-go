@@ -25,31 +25,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// OpenjiuwenNativeSearchMaxConcurrency 原生搜索并发上限（topic_search.py:47）。
-	OpenjiuwenNativeSearchMaxConcurrency = 3
-	// openjiuwenWebSearchEngineErrorCode 引擎错误码（:48）。
-	openjiuwenWebSearchEngineErrorCode = 182600
-	// openjiuwenWebSearchAllEnginesFailedCode 全引擎失败码（:49）。
-	openjiuwenWebSearchAllEnginesFailedCode = 182601
-	// ArkWebSearchEntitlementReceiptVersion 权益拒绝小票版本（:354-356）。
-	ArkWebSearchEntitlementReceiptVersion = "topic-starter-v6-ark-responses-web-search-entitlement-v1"
-	// SearchInstructions 搜索指令（:365-368）。
-	SearchInstructions = "Call web_search exactly once. Use the user input verbatim as the search " +
-		"action query. Return a concise answer with URL citations."
-)
-
-// non200StatusPattern non-200 状态尾缀（:50）。
-var non200StatusPattern = regexp.MustCompile(`non-200 status: ([1-5][0-9]{2})$`)
-
-// entitlementReceiptFields 权益小票字段集（:357-367）。
-var entitlementReceiptFields = []string{
-	"receipt_version", "provider_id", "actual_model", "operation", "tool_type",
-	"provider_error_code", "http_status", "provider_request_id", "observed_at",
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // OpenJiuwenNativeSearchResult 原生搜索结果（:73-78）。
 type OpenJiuwenNativeSearchResult struct {
 	// Engine 实际引擎
@@ -112,167 +87,6 @@ type ResponsesClient interface {
 	Close() error
 }
 
-// ResponsesClientFactory 构造客户端（对齐 client_factory）。
-type ResponsesClientFactory func(config *ArkBackgroundConfig) (ResponsesClient, error)
-
-// SearchRunner 结构化搜索执行器（:63-66）。
-type SearchRunner = func(query string, maxResults, timeoutSeconds int) (string, []map[string]string, error)
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// defaultResponsesClientFactory 默认 Responses 客户端（对齐 :376-379
-// _default_client_factory：AsyncOpenAI(api_key, base_url) 等价转换）。
-var defaultResponsesClientFactory ResponsesClientFactory = func(config *ArkBackgroundConfig) (ResponsesClient, error) {
-	return newArkResponsesHTTPClient(config), nil
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// BuildOpenjiuwenNativeSearch 构造原生自由搜索门面（:317-330）。
-func BuildOpenjiuwenNativeSearch(environ map[string]string, searchRunner SearchRunner,
-	requestIDFactory func() string) (*OpenJiuwenNativeSearch, error) {
-	values := environ
-	if values == nil {
-		values = osEnvironMap()
-	}
-	if err := RequireNativeFreeSearch(values); err != nil {
-		return nil, err
-	}
-	return NewOpenJiuwenNativeSearch(searchRunner, requestIDFactory), nil
-}
-
-// RequireNativeFreeSearch 原生 lane 需要两个自由搜索引擎都启用（:332-343）。
-func RequireNativeFreeSearch(values map[string]string) error {
-	enabled := func(key string) bool {
-		return strings.ToLower(strings.TrimSpace(values[key])) == "true"
-	}
-	if !enabled("FREE_SEARCH_DDG_ENABLED") || !enabled("FREE_SEARCH_BING_ENABLED") {
-		return &OpenJiuwenNativeSearchContractError{
-			Reason: "openjiuwen_native_search_requires_free_engines"}
-	}
-	return nil
-}
-
-// BuildTopicSearchProvider 构造进程启动时选定的搜索 lane（:365-374）。
-func BuildTopicSearchProvider(_ *ArkBackgroundConfig, environ map[string]string,
-	nativeFactory func(map[string]string) (*OpenJiuwenNativeSearch, error)) (any, error) {
-	values := environ
-	if values == nil {
-		values = osEnvironMap()
-	}
-	if _, err := SelectedTopicSearchProviderID(values); err != nil {
-		return nil, err
-	}
-	if nativeFactory == nil {
-		nativeFactory = func(values map[string]string) (*OpenJiuwenNativeSearch, error) {
-			return BuildOpenjiuwenNativeSearch(values, nil, nil)
-		}
-	}
-	return nativeFactory(values)
-}
-
-// NewArkResponsesWebSearch 构造 Ark Responses Web Search 门面（:519-528）。
-func NewArkResponsesWebSearch(config *ArkBackgroundConfig, clientFactory ResponsesClientFactory) (*ArkResponsesWebSearch, error) {
-	if clientFactory == nil {
-		clientFactory = defaultResponsesClientFactory
-	}
-	client, err := clientFactory(config)
-	if err != nil {
-		return nil, err
-	}
-	return &ArkResponsesWebSearch{
-		config:             config,
-		client:             client,
-		InvocationReceipts: []map[string]any{},
-		sem:                make(chan struct{}, 5),
-	}, nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// osEnvironMap 环境变量映射。
-func osEnvironMap() map[string]string {
-	env := map[string]string{}
-	for _, entry := range os.Environ() {
-		if idx := strings.Index(entry, "="); idx >= 0 {
-			env[entry[:idx]] = entry[idx+1:]
-		}
-	}
-	return env
-}
-
-// versionOrDateTokenRE 版本号/日期 token（topic_news.py:44-48；
-// 三支 OR 手写等价，RE2 无回溯）。
-var versionOrDateTokenRE = regexp.MustCompile(`(?i)^(?:v(?:er(?:sion)?)?\.?\s*)?\d+(?:\.\d+)+$|^v?\d+(?:\.\d+)*[a-z]?$|^(?:19|20)\d{2}(?:年|[-/]\d{1,2}(?:[-/]\d{1,2})?)?$`)
-
-// newNativeRequestID 请求 ID（:70-72）。
-func newNativeRequestID() string {
-	return fmt.Sprintf("openjiuwen-native-search-%s", newUUIDHex())
-}
-
-// providerFailureKind 厂商失败分类（:96-133 _provider_failure_kind）。
-// Python 靠异常类型判定；Go 侧以自有错误类型 + 约定等价：
-// *nativeProviderAPIError 携带 code/params（182600/182601 语义）、
-// context.DeadlineExceeded → timeout、*providerStatusError → http_status、
-// 其余 → transport。
-func providerFailureKind(err error) (string, any) {
-	var apiErr *nativeProviderAPIError
-	switch {
-	case nativeAs(err, &apiErr) && apiErr.Code == openjiuwenWebSearchAllEnginesFailedCode:
-		return "all_engines_failed", nil
-	case nativeAs(err, &apiErr) && apiErr.Code == openjiuwenWebSearchEngineErrorCode &&
-		apiErr.Params["engine"] == "duckduckgo":
-		providerReason, _ := apiErr.Params["reason"].(string)
-		if providerReason == "anti-bot challenge page returned" {
-			return "challenge", nil
-		}
-		if m := non200StatusPattern.FindStringSubmatch(providerReason); m != nil {
-			status := 0
-			for _, ch := range m[1] {
-				status = status*10 + int(ch-'0')
-			}
-			return "http_status", status
-		}
-		return "transport", nil
-	case err == context.DeadlineExceeded:
-		return "timeout", nil
-	case strings.Contains(err.Error(), "context deadline exceeded") || strings.Contains(err.Error(), "Client.Timeout"):
-		return "timeout", nil
-	}
-	var statusErr *providerStatusError
-	if nativeAs(err, &statusErr) && statusErr.StatusCode >= 100 && statusErr.StatusCode <= 599 {
-		return "http_status", statusErr.StatusCode
-	}
-	if strings.Contains(err.Error(), "connection") || strings.Contains(err.Error(), "connect") ||
-		strings.Contains(err.Error(), "proxy") {
-		if strings.Contains(err.Error(), "proxy") {
-			return "proxy", nil
-		}
-		return "transport", nil
-	}
-	return "unknown", nil
-}
-
-// nativeAs 简化 errors.As。
-func nativeAs(err error, target any) bool {
-	if err == nil {
-		return false
-	}
-	switch t := target.(type) {
-	case **nativeProviderAPIError:
-		if e, ok := err.(*nativeProviderAPIError); ok {
-			*t = e
-			return true
-		}
-	case **providerStatusError:
-		if e, ok := err.(*providerStatusError); ok {
-			*t = e
-			return true
-		}
-	}
-	return false
-}
-
 // nativeProviderAPIError 等价厂商 API 错误对象（code + params）。
 type nativeProviderAPIError struct {
 	// Code 错误码
@@ -286,35 +100,6 @@ func (e *nativeProviderAPIError) Error() string {
 	return fmt.Sprintf("provider api error: code=%d", e.Code)
 }
 
-// providerFailureReceipt 失败小票（:135-147）。
-func providerFailureReceipt(err error, hostRequestID string) map[string]any {
-	kind, httpStatus := providerFailureKind(err)
-	receipt := map[string]any{
-		"receipt_version": OpenjiuwenNativeSearchFailureReceiptVersion,
-		"provider_id":     OpenjiuwenNativeSearchProviderId,
-		"host_request_id": hostRequestID,
-		"engine":          "openjiuwen-free-search",
-		"failure_kind":    kind,
-	}
-	if httpStatus != nil {
-		receipt["http_status"] = httpStatus
-	}
-	return receipt
-}
-
-// defaultSearchRunner 默认结构化搜索执行器（:75-94 _default_search_runner；
-// 跨边界调用 openjiuwen 自由搜索结构化入口，与 Python 同 necessity）。
-func defaultSearchRunner(query string, maxResults, timeoutSeconds int) (string, []map[string]string, error) {
-	return tools.RunFreeSearchStructured(query, maxResults, timeoutSeconds)
-}
-
-// newArkResponsesHTTPClient 构造默认 Responses HTTP 客户端。
-func newArkResponsesHTTPClient(config *ArkBackgroundConfig) ResponsesClient {
-	return &arkResponsesHTTPClient{config: config}
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // OpenJiuwenNativeSearch OpenJiuwen 原生自由搜索的结构化门面（:174-196）。
 type OpenJiuwenNativeSearch struct {
 	// ProviderId 厂商 ID
@@ -327,83 +112,6 @@ type OpenJiuwenNativeSearch struct {
 	searchSemaphore    chan struct{}
 	searchSemaphoreMu  sync.Mutex
 	invocationReceipts []map[string]any
-}
-
-// NewOpenJiuwenNativeSearch 构造（对齐 __init__：默认 runner/request_id 工厂）。
-func NewOpenJiuwenNativeSearch(searchRunner SearchRunner, requestIDFactory func() string) *OpenJiuwenNativeSearch {
-	if searchRunner == nil {
-		searchRunner = defaultSearchRunner
-	}
-	if requestIDFactory == nil {
-		requestIDFactory = newNativeRequestID
-	}
-	return &OpenJiuwenNativeSearch{
-		ProviderId:         OpenjiuwenNativeSearchProviderId,
-		searchRunner:       searchRunner,
-		requestIDFactory:   requestIDFactory,
-		searchSemaphore:    make(chan struct{}, OpenjiuwenNativeSearchMaxConcurrency),
-		invocationReceipts: []map[string]any{},
-	}
-}
-
-// Search 执行结构化搜索（对齐 :192-289 __call__）。
-func (s *OpenJiuwenNativeSearch) Search(_ context.Context, query string, maxResults, timeoutSeconds int) (*OpenJiuwenNativeSearchResult, error) {
-	hostRequestID := strings.TrimSpace(s.requestIDFactory())
-	if hostRequestID == "" || strings.TrimSpace(query) == "" || maxResults < 1 || maxResults > 20 || timeoutSeconds <= 0 {
-		return nil, &OpenJiuwenNativeSearchContractError{
-			Reason: "search_request_contract_failed", HostRequestID: hostRequestID}
-	}
-	// 信号量并发上限（asyncio.Semaphore(3) 等价）
-	s.searchSemaphore <- struct{}{}
-	engine, rawRows, runErr := func() (string, []map[string]string, error) {
-		defer func() { <-s.searchSemaphore }()
-		return s.searchRunner(query, maxResults, timeoutSeconds)
-	}()
-	if runErr != nil {
-		return nil, &OpenJiuwenNativeSearchProviderError{
-			Receipt:       providerFailureReceipt(runErr, hostRequestID),
-			hostRequestID: hostRequestID,
-		}
-	}
-	if !OpenjiuwenNativeSearchEngines[engine] || rawRows == nil {
-		return nil, &OpenJiuwenNativeSearchContractError{
-			Reason: "search_result_contract_failed", HostRequestID: hostRequestID}
-	}
-	rows := make([]map[string]string, 0, len(rawRows))
-	urls := make([]string, 0, len(rawRows))
-	for _, rawRow := range rawRows {
-		if len(rows) >= maxResults {
-			break
-		}
-		if rawRow == nil {
-			return nil, &OpenJiuwenNativeSearchContractError{
-				Reason: "search_result_contract_failed", HostRequestID: hostRequestID}
-		}
-		rowURL := strings.TrimSpace(rawRow["url"])
-		parsed, _ := url.Parse(rowURL)
-		if parsed == nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-			return nil, &OpenJiuwenNativeSearchContractError{
-				Reason: "search_result_contract_failed", HostRequestID: hostRequestID}
-		}
-		rows = append(rows, rawRow)
-		urls = append(urls, rowURL)
-	}
-	if len(rows) == 0 || hasDuplicate(urls) {
-		return nil, &OpenJiuwenNativeSearchContractError{
-			Reason: "search_result_contract_failed", HostRequestID: hostRequestID}
-	}
-	receipt := map[string]any{
-		"receipt_version": OpenjiuwenNativeSearchReceiptVersion,
-		"provider_id":     OpenjiuwenNativeSearchProviderId,
-		"host_request_id": hostRequestID,
-		"requested_query": query,
-		"engine":          engine,
-		"result_urls":     urls,
-		"result_count":    len(rows),
-	}
-	result := &OpenJiuwenNativeSearchResult{Engine: engine, Rows: rows, Receipt: receipt}
-	s.invocationReceipts = append(s.invocationReceipts, receipt)
-	return result, nil
 }
 
 // OpenJiuwenNativeSearchProviderError redacted 厂商失败（:88-95）。
@@ -483,6 +191,344 @@ func (s *ArkResponsesWebSearch) Search(ctx context.Context, query string, maxRes
 	}
 	s.InvocationReceipts = append(s.InvocationReceipts, result.Receipt)
 	return result, nil
+}
+
+// arkResponsesHTTPClient 默认 Responses 客户端（等价 AsyncOpenAI 的被使用面）。
+type arkResponsesHTTPClient struct {
+	config *ArkBackgroundConfig
+}
+
+// ResponsesCreate POST {base_url}/responses。
+func (c *arkResponsesHTTPClient) ResponsesCreate(ctx context.Context, request map[string]any) (map[string]any, error) {
+	endpoint := strings.TrimRight(c.config.BaseURL, "/") + "/responses"
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw := make([]byte, 0, 1<<16)
+	buf := make([]byte, 16*1024)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		raw = append(raw, buf[:n]...)
+		if readErr != nil {
+			break
+		}
+	}
+	var payload map[string]any
+	_ = json.Unmarshal(raw, &payload)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		requestID := resp.Header.Get("x-request-id")
+		return nil, &providerStatusError{
+			StatusCode: resp.StatusCode,
+			RequestID:  requestID,
+			Body:       payload,
+		}
+	}
+	if payload == nil {
+		return nil, &ArkWebSearchContractError{Reason: "response_metadata_mismatch"}
+	}
+	return payload, nil
+}
+
+// Close 关闭客户端。
+func (c *arkResponsesHTTPClient) Close() error { return nil }
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ResponsesClientFactory 构造客户端（对齐 client_factory）。
+type ResponsesClientFactory func(config *ArkBackgroundConfig) (ResponsesClient, error)
+
+// SearchRunner 结构化搜索执行器（:63-66）。
+type SearchRunner = func(query string, maxResults, timeoutSeconds int) (string, []map[string]string, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// OpenjiuwenNativeSearchMaxConcurrency 原生搜索并发上限（topic_search.py:47）。
+	OpenjiuwenNativeSearchMaxConcurrency = 3
+	// openjiuwenWebSearchEngineErrorCode 引擎错误码（:48）。
+	openjiuwenWebSearchEngineErrorCode = 182600
+	// openjiuwenWebSearchAllEnginesFailedCode 全引擎失败码（:49）。
+	openjiuwenWebSearchAllEnginesFailedCode = 182601
+	// ArkWebSearchEntitlementReceiptVersion 权益拒绝小票版本（:354-356）。
+	ArkWebSearchEntitlementReceiptVersion = "topic-starter-v6-ark-responses-web-search-entitlement-v1"
+	// SearchInstructions 搜索指令（:365-368）。
+	SearchInstructions = "Call web_search exactly once. Use the user input verbatim as the search " +
+		"action query. Return a concise answer with URL citations."
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// non200StatusPattern non-200 状态尾缀（:50）。
+var non200StatusPattern = regexp.MustCompile(`non-200 status: ([1-5][0-9]{2})$`)
+
+// entitlementReceiptFields 权益小票字段集（:357-367）。
+var entitlementReceiptFields = []string{
+	"receipt_version", "provider_id", "actual_model", "operation", "tool_type",
+	"provider_error_code", "http_status", "provider_request_id", "observed_at",
+}
+
+// defaultResponsesClientFactory 默认 Responses 客户端（对齐 :376-379
+// _default_client_factory：AsyncOpenAI(api_key, base_url) 等价转换）。
+var defaultResponsesClientFactory ResponsesClientFactory = func(config *ArkBackgroundConfig) (ResponsesClient, error) {
+	return newArkResponsesHTTPClient(config), nil
+}
+
+// versionOrDateTokenRE 版本号/日期 token（topic_news.py:44-48；
+// 三支 OR 手写等价，RE2 无回溯）。
+var versionOrDateTokenRE = regexp.MustCompile(`(?i)^(?:v(?:er(?:sion)?)?\.?\s*)?\d+(?:\.\d+)+$|^v?\d+(?:\.\d+)*[a-z]?$|^(?:19|20)\d{2}(?:年|[-/]\d{1,2}(?:[-/]\d{1,2})?)?$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// BuildOpenjiuwenNativeSearch 构造原生自由搜索门面（:317-330）。
+func BuildOpenjiuwenNativeSearch(environ map[string]string, searchRunner SearchRunner,
+	requestIDFactory func() string) (*OpenJiuwenNativeSearch, error) {
+	values := environ
+	if values == nil {
+		values = osEnvironMap()
+	}
+	if err := RequireNativeFreeSearch(values); err != nil {
+		return nil, err
+	}
+	return NewOpenJiuwenNativeSearch(searchRunner, requestIDFactory), nil
+}
+
+// RequireNativeFreeSearch 原生 lane 需要两个自由搜索引擎都启用（:332-343）。
+func RequireNativeFreeSearch(values map[string]string) error {
+	enabled := func(key string) bool {
+		return strings.ToLower(strings.TrimSpace(values[key])) == "true"
+	}
+	if !enabled("FREE_SEARCH_DDG_ENABLED") || !enabled("FREE_SEARCH_BING_ENABLED") {
+		return &OpenJiuwenNativeSearchContractError{
+			Reason: "openjiuwen_native_search_requires_free_engines"}
+	}
+	return nil
+}
+
+// BuildTopicSearchProvider 构造进程启动时选定的搜索 lane（:365-374）。
+func BuildTopicSearchProvider(_ *ArkBackgroundConfig, environ map[string]string,
+	nativeFactory func(map[string]string) (*OpenJiuwenNativeSearch, error)) (any, error) {
+	values := environ
+	if values == nil {
+		values = osEnvironMap()
+	}
+	if _, err := SelectedTopicSearchProviderID(values); err != nil {
+		return nil, err
+	}
+	if nativeFactory == nil {
+		nativeFactory = func(values map[string]string) (*OpenJiuwenNativeSearch, error) {
+			return BuildOpenjiuwenNativeSearch(values, nil, nil)
+		}
+	}
+	return nativeFactory(values)
+}
+
+// NewArkResponsesWebSearch 构造 Ark Responses Web Search 门面（:519-528）。
+func NewArkResponsesWebSearch(config *ArkBackgroundConfig, clientFactory ResponsesClientFactory) (*ArkResponsesWebSearch, error) {
+	if clientFactory == nil {
+		clientFactory = defaultResponsesClientFactory
+	}
+	client, err := clientFactory(config)
+	if err != nil {
+		return nil, err
+	}
+	return &ArkResponsesWebSearch{
+		config:             config,
+		client:             client,
+		InvocationReceipts: []map[string]any{},
+		sem:                make(chan struct{}, 5),
+	}, nil
+}
+
+// NewOpenJiuwenNativeSearch 构造（对齐 __init__：默认 runner/request_id 工厂）。
+func NewOpenJiuwenNativeSearch(searchRunner SearchRunner, requestIDFactory func() string) *OpenJiuwenNativeSearch {
+	if searchRunner == nil {
+		searchRunner = defaultSearchRunner
+	}
+	if requestIDFactory == nil {
+		requestIDFactory = newNativeRequestID
+	}
+	return &OpenJiuwenNativeSearch{
+		ProviderId:         OpenjiuwenNativeSearchProviderId,
+		searchRunner:       searchRunner,
+		requestIDFactory:   requestIDFactory,
+		searchSemaphore:    make(chan struct{}, OpenjiuwenNativeSearchMaxConcurrency),
+		invocationReceipts: []map[string]any{},
+	}
+}
+
+// Search 执行结构化搜索（对齐 :192-289 __call__）。
+func (s *OpenJiuwenNativeSearch) Search(_ context.Context, query string, maxResults, timeoutSeconds int) (*OpenJiuwenNativeSearchResult, error) {
+	hostRequestID := strings.TrimSpace(s.requestIDFactory())
+	if hostRequestID == "" || strings.TrimSpace(query) == "" || maxResults < 1 || maxResults > 20 || timeoutSeconds <= 0 {
+		return nil, &OpenJiuwenNativeSearchContractError{
+			Reason: "search_request_contract_failed", HostRequestID: hostRequestID}
+	}
+	// 信号量并发上限（asyncio.Semaphore(3) 等价）
+	s.searchSemaphore <- struct{}{}
+	engine, rawRows, runErr := func() (string, []map[string]string, error) {
+		defer func() { <-s.searchSemaphore }()
+		return s.searchRunner(query, maxResults, timeoutSeconds)
+	}()
+	if runErr != nil {
+		return nil, &OpenJiuwenNativeSearchProviderError{
+			Receipt:       providerFailureReceipt(runErr, hostRequestID),
+			hostRequestID: hostRequestID,
+		}
+	}
+	if !OpenjiuwenNativeSearchEngines[engine] || rawRows == nil {
+		return nil, &OpenJiuwenNativeSearchContractError{
+			Reason: "search_result_contract_failed", HostRequestID: hostRequestID}
+	}
+	rows := make([]map[string]string, 0, len(rawRows))
+	urls := make([]string, 0, len(rawRows))
+	for _, rawRow := range rawRows {
+		if len(rows) >= maxResults {
+			break
+		}
+		if rawRow == nil {
+			return nil, &OpenJiuwenNativeSearchContractError{
+				Reason: "search_result_contract_failed", HostRequestID: hostRequestID}
+		}
+		rowURL := strings.TrimSpace(rawRow["url"])
+		parsed, _ := url.Parse(rowURL)
+		if parsed == nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+			return nil, &OpenJiuwenNativeSearchContractError{
+				Reason: "search_result_contract_failed", HostRequestID: hostRequestID}
+		}
+		rows = append(rows, rawRow)
+		urls = append(urls, rowURL)
+	}
+	if len(rows) == 0 || hasDuplicate(urls) {
+		return nil, &OpenJiuwenNativeSearchContractError{
+			Reason: "search_result_contract_failed", HostRequestID: hostRequestID}
+	}
+	receipt := map[string]any{
+		"receipt_version": OpenjiuwenNativeSearchReceiptVersion,
+		"provider_id":     OpenjiuwenNativeSearchProviderId,
+		"host_request_id": hostRequestID,
+		"requested_query": query,
+		"engine":          engine,
+		"result_urls":     urls,
+		"result_count":    len(rows),
+	}
+	result := &OpenJiuwenNativeSearchResult{Engine: engine, Rows: rows, Receipt: receipt}
+	s.invocationReceipts = append(s.invocationReceipts, receipt)
+	return result, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// osEnvironMap 环境变量映射。
+func osEnvironMap() map[string]string {
+	env := map[string]string{}
+	for _, entry := range os.Environ() {
+		if idx := strings.Index(entry, "="); idx >= 0 {
+			env[entry[:idx]] = entry[idx+1:]
+		}
+	}
+	return env
+}
+
+// newNativeRequestID 请求 ID（:70-72）。
+func newNativeRequestID() string {
+	return fmt.Sprintf("openjiuwen-native-search-%s", newUUIDHex())
+}
+
+// providerFailureKind 厂商失败分类（:96-133 _provider_failure_kind）。
+// Python 靠异常类型判定；Go 侧以自有错误类型 + 约定等价：
+// *nativeProviderAPIError 携带 code/params（182600/182601 语义）、
+// context.DeadlineExceeded → timeout、*providerStatusError → http_status、
+// 其余 → transport。
+func providerFailureKind(err error) (string, any) {
+	var apiErr *nativeProviderAPIError
+	switch {
+	case nativeAs(err, &apiErr) && apiErr.Code == openjiuwenWebSearchAllEnginesFailedCode:
+		return "all_engines_failed", nil
+	case nativeAs(err, &apiErr) && apiErr.Code == openjiuwenWebSearchEngineErrorCode &&
+		apiErr.Params["engine"] == "duckduckgo":
+		providerReason, _ := apiErr.Params["reason"].(string)
+		if providerReason == "anti-bot challenge page returned" {
+			return "challenge", nil
+		}
+		if m := non200StatusPattern.FindStringSubmatch(providerReason); m != nil {
+			status := 0
+			for _, ch := range m[1] {
+				status = status*10 + int(ch-'0')
+			}
+			return "http_status", status
+		}
+		return "transport", nil
+	case err == context.DeadlineExceeded:
+		return "timeout", nil
+	case strings.Contains(err.Error(), "context deadline exceeded") || strings.Contains(err.Error(), "Client.Timeout"):
+		return "timeout", nil
+	}
+	var statusErr *providerStatusError
+	if nativeAs(err, &statusErr) && statusErr.StatusCode >= 100 && statusErr.StatusCode <= 599 {
+		return "http_status", statusErr.StatusCode
+	}
+	if strings.Contains(err.Error(), "connection") || strings.Contains(err.Error(), "connect") ||
+		strings.Contains(err.Error(), "proxy") {
+		if strings.Contains(err.Error(), "proxy") {
+			return "proxy", nil
+		}
+		return "transport", nil
+	}
+	return "unknown", nil
+}
+
+// nativeAs 简化 errors.As。
+func nativeAs(err error, target any) bool {
+	if err == nil {
+		return false
+	}
+	switch t := target.(type) {
+	case **nativeProviderAPIError:
+		if e, ok := err.(*nativeProviderAPIError); ok {
+			*t = e
+			return true
+		}
+	case **providerStatusError:
+		if e, ok := err.(*providerStatusError); ok {
+			*t = e
+			return true
+		}
+	}
+	return false
+}
+
+// providerFailureReceipt 失败小票（:135-147）。
+func providerFailureReceipt(err error, hostRequestID string) map[string]any {
+	kind, httpStatus := providerFailureKind(err)
+	receipt := map[string]any{
+		"receipt_version": OpenjiuwenNativeSearchFailureReceiptVersion,
+		"provider_id":     OpenjiuwenNativeSearchProviderId,
+		"host_request_id": hostRequestID,
+		"engine":          "openjiuwen-free-search",
+		"failure_kind":    kind,
+	}
+	if httpStatus != nil {
+		receipt["http_status"] = httpStatus
+	}
+	return receipt
+}
+
+// defaultSearchRunner 默认结构化搜索执行器（:75-94 _default_search_runner；
+// 跨边界调用 openjiuwen 自由搜索结构化入口，与 Python 同 necessity）。
+func defaultSearchRunner(query string, maxResults, timeoutSeconds int) (string, []map[string]string, error) {
+	return tools.RunFreeSearchStructured(query, maxResults, timeoutSeconds)
+}
+
+// newArkResponsesHTTPClient 构造默认 Responses HTTP 客户端。
+func newArkResponsesHTTPClient(config *ArkBackgroundConfig) ResponsesClient {
+	return &arkResponsesHTTPClient{config: config}
 }
 
 // arkExpectedModel 期望模型（expected_model or model）。
@@ -723,54 +769,3 @@ func parseArkWebSearchResponse(response map[string]any, expectedModel, query str
 	}
 	return &ArkWebSearchResult{Engine: ArkWebSearchProviderID, Rows: rows, Receipt: receipt}, nil
 }
-
-// arkResponsesHTTPClient 默认 Responses 客户端（等价 AsyncOpenAI 的被使用面）。
-type arkResponsesHTTPClient struct {
-	config *ArkBackgroundConfig
-}
-
-// ResponsesCreate POST {base_url}/responses。
-func (c *arkResponsesHTTPClient) ResponsesCreate(ctx context.Context, request map[string]any) (map[string]any, error) {
-	endpoint := strings.TrimRight(c.config.BaseURL, "/") + "/responses"
-	body, err := json.Marshal(request)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw := make([]byte, 0, 1<<16)
-	buf := make([]byte, 16*1024)
-	for {
-		n, readErr := resp.Body.Read(buf)
-		raw = append(raw, buf[:n]...)
-		if readErr != nil {
-			break
-		}
-	}
-	var payload map[string]any
-	_ = json.Unmarshal(raw, &payload)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		requestID := resp.Header.Get("x-request-id")
-		return nil, &providerStatusError{
-			StatusCode: resp.StatusCode,
-			RequestID:  requestID,
-			Body:       payload,
-		}
-	}
-	if payload == nil {
-		return nil, &ArkWebSearchContractError{Reason: "response_metadata_mismatch"}
-	}
-	return payload, nil
-}
-
-// Close 关闭客户端。
-func (c *arkResponsesHTTPClient) Close() error { return nil }

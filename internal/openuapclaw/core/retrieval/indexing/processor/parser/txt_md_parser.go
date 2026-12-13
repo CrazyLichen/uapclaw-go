@@ -30,8 +30,84 @@ type TxtMdParser struct {
 	*BaseParser
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// latin1Encoding ISO-8859-1（Latin-1）单字节编码：字节值即码点。
+// M-12: x/net htmlindex 的 "ISO-8859-1" 实为 Windows-1252（0x80-0x9F 区间
+// 映射扩展图形字符），Python codec 严格 Latin-1（该区间为 C1 控制符）。
+// Latin-1 全 256 字节一一对应码点，手工实现对齐 Python。
+type latin1Encoding struct{}
 
+// NewDecoder 构造 Latin-1 解码器。
+func (latin1Encoding) NewDecoder() *encoding.Decoder {
+	return &encoding.Decoder{Transformer: latin1Decoder{}}
+}
+
+// NewEncoder 构造 Latin-1 编码器。
+func (latin1Encoding) NewEncoder() *encoding.Encoder {
+	return &encoding.Encoder{Transformer: latin1Encoder{}}
+}
+
+// latin1Decoder Latin-1 → UTF-8：字节值即 Unicode 码点。
+type latin1Decoder struct{}
+
+// Reset 实现 transform.Transformer（无状态，空操作）。
+func (latin1Decoder) Reset() {}
+
+// Transform 逐字节转换（ASCII 直通，0x80-0xFF 双字节 UTF-8）。
+func (latin1Decoder) Transform(dst, src []byte, atEOF bool) (int, int, error) {
+	n := 0
+	consumed := 0
+	for _, b := range src {
+		if b < 0x80 {
+			if n+1 > len(dst) {
+				return n, consumed, transform.ErrShortDst
+			}
+			dst[n] = b
+			n++
+		} else {
+			if n+2 > len(dst) {
+				return n, consumed, transform.ErrShortDst
+			}
+			dst[n] = 0xC0 | b>>6
+			dst[n+1] = 0x80 | b&0x3F
+			n += 2
+		}
+		consumed++
+	}
+	return n, consumed, nil
+}
+
+// latin1Encoder UTF-8 → Latin-1（超 0xFF 码点转 U+FFFD 由上层清洗）。
+type latin1Encoder struct{}
+
+// Reset 实现 transform.Transformer（无状态，空操作）。
+func (latin1Encoder) Reset() {}
+
+// Transform 逐 rune 转换。
+func (latin1Encoder) Transform(dst, src []byte, atEOF bool) (int, int, error) {
+	n := 0
+	i := 0
+	for i < len(src) {
+		r, size := utf8.DecodeRune(src[i:])
+		if r == utf8.RuneError && size <= 1 {
+			if atEOF {
+				return n, i, nil
+			}
+			return n, i, transform.ErrShortSrc
+		}
+		if n+1 > len(dst) {
+			return n, i, transform.ErrShortDst
+		}
+		if r > 0xFF {
+			r = utf8.RuneError
+		}
+		dst[n] = byte(r)
+		n++
+		i += size
+	}
+	return n, i, nil
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// 编译期断言 TxtMdParser 实现 Parser
 	_ Parser = (*TxtMdParser)(nil)
@@ -40,7 +116,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTxtMdParser 构造 TxtMdParser。
 // 零参数（对齐 Python __init__(**kwargs): pass）。
 // Python: txt_md_parser.py TxtMdParser.__init__
@@ -114,7 +189,6 @@ func (p *TxtMdParser) Parse(ctx context.Context, doc string, opts ...ParseOption
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // decodeDetected 统计检测编码并解码字节流。
 // 检测/映射失败回落 utf-8 容错解码（对齐 Python detect 返回 None 或
 // 未知编码名时 open 回落语义）。UTF-8 BOM 前缀剥离（对齐 Python
@@ -192,81 +266,4 @@ func init() {
 		p, _ := NewTxtMdParser()
 		return p
 	})
-}
-
-// latin1Encoding ISO-8859-1（Latin-1）单字节编码：字节值即码点。
-// M-12: x/net htmlindex 的 "ISO-8859-1" 实为 Windows-1252（0x80-0x9F 区间
-// 映射扩展图形字符），Python codec 严格 Latin-1（该区间为 C1 控制符）。
-// Latin-1 全 256 字节一一对应码点，手工实现对齐 Python。
-type latin1Encoding struct{}
-
-// NewDecoder 构造 Latin-1 解码器。
-func (latin1Encoding) NewDecoder() *encoding.Decoder {
-	return &encoding.Decoder{Transformer: latin1Decoder{}}
-}
-
-// NewEncoder 构造 Latin-1 编码器。
-func (latin1Encoding) NewEncoder() *encoding.Encoder {
-	return &encoding.Encoder{Transformer: latin1Encoder{}}
-}
-
-// latin1Decoder Latin-1 → UTF-8：字节值即 Unicode 码点。
-type latin1Decoder struct{}
-
-// Reset 实现 transform.Transformer（无状态，空操作）。
-func (latin1Decoder) Reset() {}
-
-// Transform 逐字节转换（ASCII 直通，0x80-0xFF 双字节 UTF-8）。
-func (latin1Decoder) Transform(dst, src []byte, atEOF bool) (int, int, error) {
-	n := 0
-	consumed := 0
-	for _, b := range src {
-		if b < 0x80 {
-			if n+1 > len(dst) {
-				return n, consumed, transform.ErrShortDst
-			}
-			dst[n] = b
-			n++
-		} else {
-			if n+2 > len(dst) {
-				return n, consumed, transform.ErrShortDst
-			}
-			dst[n] = 0xC0 | b>>6
-			dst[n+1] = 0x80 | b&0x3F
-			n += 2
-		}
-		consumed++
-	}
-	return n, consumed, nil
-}
-
-// latin1Encoder UTF-8 → Latin-1（超 0xFF 码点转 U+FFFD 由上层清洗）。
-type latin1Encoder struct{}
-
-// Reset 实现 transform.Transformer（无状态，空操作）。
-func (latin1Encoder) Reset() {}
-
-// Transform 逐 rune 转换。
-func (latin1Encoder) Transform(dst, src []byte, atEOF bool) (int, int, error) {
-	n := 0
-	i := 0
-	for i < len(src) {
-		r, size := utf8.DecodeRune(src[i:])
-		if r == utf8.RuneError && size <= 1 {
-			if atEOF {
-				return n, i, nil
-			}
-			return n, i, transform.ErrShortSrc
-		}
-		if n+1 > len(dst) {
-			return n, i, transform.ErrShortDst
-		}
-		if r > 0xFF {
-			r = utf8.RuneError
-		}
-		dst[n] = byte(r)
-		n++
-		i += size
-	}
-	return n, i, nil
 }

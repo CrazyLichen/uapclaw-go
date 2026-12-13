@@ -23,29 +23,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// candidateBudgetRatio 产品级不变量：完整元数据仅在严格低于上下文
-	// 窗口 1% 时全量注入（Python _CANDIDATE_BUDGET_RATIO）。
-	candidateBudgetRatio = 0.01
-	// sessionProfileVersion sidecar schema 版本（Python _SESSION_PROFILE_VERSION）
-	sessionProfileVersion = 1
-)
-
-// trueValues 环境开关真值集合（Python _TRUE_VALUES）
-var trueValues = map[string]bool{"1": true, "true": true, "yes": true, "on": true, "enabled": true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// SkillDirectoriesProvider 目录提供回调（Python SkillDirectoriesProvider 的
-// callable 形态；静态序列由调用方包装成函数）
-type SkillDirectoriesProvider func() []string
-
-// DisabledSkillsProvider 禁用名单提供回调
-type DisabledSkillsProvider func() []string
-
-// SkillSourcesProvider 来源映射提供回调
-type SkillSourcesProvider func() map[string]string
-
 // SkillRetrievalToolkit 会话本地结构化技能索引工具包。
 // Python: SkillRetrievalToolkit（skill_retrieval_toolkits.py:277-470）。
 type SkillRetrievalToolkit struct {
@@ -100,8 +77,65 @@ type ToolkitOptions struct {
 	FrozenProfile map[string]any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// skillIndexTool skill_index 工具载体（ToolRetrievalToolkit toolSearchTool 同款）。
+type skillIndexTool struct {
+	card  *tool.ToolCard
+	entry discovery.ToolEntry
+}
 
+// Card 工具卡片。
+func (s *skillIndexTool) Card() *tool.ToolCard { return s.card }
+
+// Invoke 一次性执行 skill_index。
+func (s *skillIndexTool) Invoke(_ context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
+	result, err := s.entry.Invoke(inputs)
+	if err != nil {
+		return map[string]any{"success": false, "error": err.Error()}, nil
+	}
+	return map[string]any{
+		"success": true,
+		// 模型可见文本键（toolSearchTool 同契约）
+		"__mapped_content": result.ModelContent,
+		// 结构化诊断（SkillDCICommandResult.detailed_output 透传）
+		"detailed_output": result.DetailedOutput,
+	}, nil
+}
+
+// Stream 不支持流式。
+func (s *skillIndexTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
+	return nil, tool.ErrStreamNotSupported
+}
+
+// GetCallTimeout 沿用默认外层预算。
+func (s *skillIndexTool) GetCallTimeout(_ map[string]any, defaultTimeout float64) float64 {
+	return defaultTimeout
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// SkillDirectoriesProvider 目录提供回调（Python SkillDirectoriesProvider 的
+// callable 形态；静态序列由调用方包装成函数）
+type SkillDirectoriesProvider func() []string
+
+// DisabledSkillsProvider 禁用名单提供回调
+type DisabledSkillsProvider func() []string
+
+// SkillSourcesProvider 来源映射提供回调
+type SkillSourcesProvider func() map[string]string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// candidateBudgetRatio 产品级不变量：完整元数据仅在严格低于上下文
+	// 窗口 1% 时全量注入（Python _CANDIDATE_BUDGET_RATIO）。
+	candidateBudgetRatio = 0.01
+	// sessionProfileVersion sidecar schema 版本（Python _SESSION_PROFILE_VERSION）
+	sessionProfileVersion = 1
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// trueValues 环境开关真值集合（Python _TRUE_VALUES）
+var trueValues = map[string]bool{"1": true, "true": true, "yes": true, "on": true, "enabled": true}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SettingsFromProfile 从 profile 恢复设置（canonical 校验）。
 // 对齐 _settings_from_profile（skill_retrieval_toolkits.py:37-62）：
 // 逐键类型与值必须与 LoadDiscoverySettings 结果一致，否则 nil。
@@ -646,8 +680,6 @@ func (t *SkillRetrievalToolkit) SkillIndex(arguments map[string]any) (discovery.
 	return t.indexToolkit.SkillIndex(arguments)
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
 // ToolkitTools toolkit 的 skill_index 工具实例列表（ToolEntry→tool.Tool 适配）。
 // 31.6b 从 swarm/providers BuildSkillRetrieval 收编为共享件——成员运行时与
 // 诊断场景工厂（harness.CreateDiagnosisDeepAgent）两处消费同一适配。
@@ -664,6 +696,7 @@ func ToolkitTools(tk *SkillRetrievalToolkit) []tool.Tool {
 	return tools
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // skillIndexCard ToolEntry → 工具卡片。
 func skillIndexCard(entry discovery.ToolEntry) *tool.ToolCard {
 	return tool.NewToolCardWithID(
@@ -673,40 +706,6 @@ func skillIndexCard(entry discovery.ToolEntry) *tool.ToolCard {
 		nil,
 		entry.Card,
 	)
-}
-
-// skillIndexTool skill_index 工具载体（ToolRetrievalToolkit toolSearchTool 同款）。
-type skillIndexTool struct {
-	card  *tool.ToolCard
-	entry discovery.ToolEntry
-}
-
-// Card 工具卡片。
-func (s *skillIndexTool) Card() *tool.ToolCard { return s.card }
-
-// Invoke 一次性执行 skill_index。
-func (s *skillIndexTool) Invoke(_ context.Context, inputs map[string]any, _ ...tool.ToolOption) (map[string]any, error) {
-	result, err := s.entry.Invoke(inputs)
-	if err != nil {
-		return map[string]any{"success": false, "error": err.Error()}, nil
-	}
-	return map[string]any{
-		"success": true,
-		// 模型可见文本键（toolSearchTool 同契约）
-		"__mapped_content": result.ModelContent,
-		// 结构化诊断（SkillDCICommandResult.detailed_output 透传）
-		"detailed_output": result.DetailedOutput,
-	}, nil
-}
-
-// Stream 不支持流式。
-func (s *skillIndexTool) Stream(_ context.Context, _ map[string]any, _ ...tool.ToolOption) (<-chan tool.StreamChunk, error) {
-	return nil, tool.ErrStreamNotSupported
-}
-
-// GetCallTimeout 沿用默认外层预算。
-func (s *skillIndexTool) GetCallTimeout(_ map[string]any, defaultTimeout float64) float64 {
-	return defaultTimeout
 }
 
 // toStringField 卡片字段安全取字符串。

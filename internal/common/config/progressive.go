@@ -17,7 +17,6 @@ const DefaultProgressiveToolEnabled = false
 const DefaultProgressiveToolOptimize = false
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ProgressiveToolEnabled 返回 ProgressiveToolRail 是否启用。
 // 开关是 config.yaml 顶层 progressive_tool_enabled 键；缺键保持历史缺省。
 // Python: get_progressive_tool_enabled (config.py:433-449)
@@ -41,17 +40,6 @@ func ProgressiveToolEnabled(cfg map[string]any) bool {
 	}
 	// Python: bool(value)——非空容器/数字非零为真。
 	return value != nil && value != false && value != ""
-}
-
-// toLowerFold ASCII 小写（Python str.lower() 的保守对应）。
-func toLowerFold(s string) string {
-	out := []byte(s)
-	for i := range out {
-		if out[i] >= 'A' && out[i] <= 'Z' {
-			out[i] += 'a' - 'A'
-		}
-	}
-	return string(out)
 }
 
 // ProgressiveToolOptimize 返回 tool_search 检索层开关。
@@ -86,4 +74,16 @@ func ProgressiveToolOptimize(cfg map[string]any) bool {
 // progressive_tool_optimize（检索层本身）。
 func ToolRetrievalEnabled(cfg map[string]any) bool {
 	return ProgressiveToolEnabled(cfg) && ProgressiveToolOptimize(cfg)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// toLowerFold ASCII 小写（Python str.lower() 的保守对应）。
+func toLowerFold(s string) string {
+	out := []byte(s)
+	for i := range out {
+		if out[i] >= 'A' && out[i] <= 'Z' {
+			out[i] += 'a' - 'A'
+		}
+	}
+	return string(out)
 }

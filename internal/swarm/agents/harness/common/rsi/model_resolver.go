@@ -62,6 +62,7 @@ type ModelConfigResolver struct {
 	modelBuilder func(mcc, mco map[string]any) (clientData, requestData map[string]any, err error)
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewModelConfigResolver 构造解析器（nil 注入 → 缺省装载）。
 func NewModelConfigResolver() *ModelConfigResolver {
 	return &ModelConfigResolver{
@@ -280,8 +281,17 @@ func SelectRsiModelEntry(entries []struct {
 	return matches[0].Entry, matches[0].Index, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// NewModelNotFoundRef MODEL_NOT_FOUND 引用错误。
+func NewModelNotFoundRef(message string) *RsiError {
+	return &RsiError{Code: "MODEL_NOT_FOUND", Message: message}
+}
 
+// NewModelConfigInvalidErr MODEL_CONFIG_INVALID 配置错误。
+func NewModelConfigInvalidErr(message string) *RsiError {
+	return &RsiError{Code: "MODEL_CONFIG_INVALID", Message: message}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // matchesEntry 名称或别名匹配（对齐 Python _matches）。
 func matchesEntry(entry map[string]any, requested string) bool {
 	name := modelName(entry)
@@ -355,16 +365,6 @@ func parseIntStrict(s string) (int, bool) {
 		n = -n
 	}
 	return n, true
-}
-
-// NewModelNotFoundRef MODEL_NOT_FOUND 引用错误。
-func NewModelNotFoundRef(message string) *RsiError {
-	return &RsiError{Code: "MODEL_NOT_FOUND", Message: message}
-}
-
-// NewModelConfigInvalidErr MODEL_CONFIG_INVALID 配置错误。
-func NewModelConfigInvalidErr(message string) *RsiError {
-	return &RsiError{Code: "MODEL_CONFIG_INVALID", Message: message}
 }
 
 // fileSha256 文件摘要。

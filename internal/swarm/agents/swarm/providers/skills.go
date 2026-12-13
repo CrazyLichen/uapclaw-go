@@ -17,8 +17,13 @@ import (
 
 const constMemberSkillToolkit = "swarm.member_skill_toolkit"
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// memberSkillToolkitRailCtor 成员技能工具箱 rail 构造（team 基座，注册段注入）。
+	memberSkillToolkitRailCtor func(workspaceDir string) agentinterfaces.AgentRail
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildMemberSkillVisibilityProvider 构建成员的活 Skill 可见性 provider。
 //
 // 返回对象在每次调用时重读成员与团队元数据文件，其他进程的授权变更无需
@@ -71,8 +76,18 @@ func LoadGlobalDisabledSkills() []string {
 	return skillruntime.LoadExecutionDisabledSkills()
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// SetMemberSkillToolkitRailCtor 注入成员技能工具箱 rail 构造。
+func SetMemberSkillToolkitRailCtor(fn func(workspaceDir string) agentinterfaces.AgentRail) {
+	memberSkillToolkitRailCtor = fn
+}
 
+// RegisterSkillProviders 注册 skills.py 的 rail provider。
+// Python: skills.py @harness_element 段（:171-176）。
+func RegisterSkillProviders() {
+	hschema.RegisterRailProvider(constMemberSkillToolkit, railProviderAdapter(buildMemberSkillToolkit))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildMemberSkillToolkit 当前成员的成员级技能工具箱 rail。
 //
 // 绑定共享 agent 工作区（安装落在全成员共读的唯一库）。不写可见性元数据：
@@ -104,24 +119,4 @@ func buildMemberSkillToolkit(params map[string]any, view *buildctx.SwarmBuildCon
 		return nil, nil
 	}
 	return memberSkillToolkitRailCtor(agentDir), nil
-}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// memberSkillToolkitRailCtor 成员技能工具箱 rail 构造（team 基座，注册段注入）。
-	memberSkillToolkitRailCtor func(workspaceDir string) agentinterfaces.AgentRail
-)
-
-// SetMemberSkillToolkitRailCtor 注入成员技能工具箱 rail 构造。
-func SetMemberSkillToolkitRailCtor(fn func(workspaceDir string) agentinterfaces.AgentRail) {
-	memberSkillToolkitRailCtor = fn
-}
-
-// ──────────────────────────── 导出函数（注册） ────────────────────────────
-
-// RegisterSkillProviders 注册 skills.py 的 rail provider。
-// Python: skills.py @harness_element 段（:171-176）。
-func RegisterSkillProviders() {
-	hschema.RegisterRailProvider(constMemberSkillToolkit, railProviderAdapter(buildMemberSkillToolkit))
 }

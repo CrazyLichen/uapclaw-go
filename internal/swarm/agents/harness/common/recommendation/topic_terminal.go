@@ -10,6 +10,228 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// SessionCompletionBoundary 关闭一个已完成会话前缀的确切持久历史行。
+// Python: server/runtime/session/session_history.py:68-116。
+// ⤴️ 31d：Go 侧收敛至 internal/swarm/server/session 后替换为真实类型并删除本定义
+// （HistoryStateStore 同款过渡决策，spec D-c-5）。
+type SessionCompletionBoundary struct {
+	SessionID   string  `json:"session_id"`
+	EventID     string  `json:"event_id"`
+	RequestID   string  `json:"request_id"`
+	Ordinal     int     `json:"ordinal"`
+	CompletedAt float64 `json:"completed_at"`
+	Status      string  `json:"status"`
+}
+
+// ArkRIDDistillationAdapter 共享版本化 stage invoker 之上的 RID API 代理提示词。
+// 对齐 Python :161-171 ArkRIDDistillationAdapter。
+type ArkRIDDistillationAdapter struct {
+	invokeStage StageInvoker
+}
+
+// LearnedComponentBinding 顶替一个学习型组件的版本化 API 提示词。
+// 对齐 Python :173-211 LearnedComponentBinding。
+type LearnedComponentBinding struct {
+	// ComponentID 组件 ID（必须在 terminalComponentIDs 中）
+	ComponentID string `json:"component_id"`
+	// ProviderID 厂商 ID
+	ProviderID string `json:"provider_id"`
+	// ProviderVersion 厂商版本
+	ProviderVersion string `json:"provider_version"`
+	// ConfigVersion 配置版本
+	ConfigVersion string `json:"config_version"`
+	// ContractVersion 契约版本（默认 TERMINAL_CONTRACT_VERSION）
+	ContractVersion string `json:"contract_version"`
+}
+
+// LearnedComponentReceipt 一次版本化学习型组件调用及其输出状态。
+// 对齐 Python :213-268 LearnedComponentReceipt。
+type LearnedComponentReceipt struct {
+	// Binding 组件绑定
+	Binding *LearnedComponentBinding `json:"binding"`
+	// InputSnapshotID 输入快照 ID
+	InputSnapshotID string `json:"input_snapshot_id"`
+	// RequestID 请求 ID
+	RequestID string `json:"request_id"`
+	// ScoreSemantics 评分语义（success 必为 uncalibrated_api_proxy，否则 not_scored）
+	ScoreSemantics string `json:"score_semantics"`
+	// OutputStatus 输出状态
+	OutputStatus string `json:"output_status"`
+	// FallbackReason 降级原因（success 必空，非 success 必填）
+	FallbackReason string `json:"fallback_reason"`
+	// ReceiptVersion 小票版本
+	ReceiptVersion string `json:"receipt_version"`
+}
+
+// SessionSourceLocator 一条被摘要的用户事件的主机侧精确源位置。
+// 对齐 Python :270-305 SessionSourceLocator。
+type SessionSourceLocator struct {
+	SessionID string `json:"session_id"`
+	Ordinal   int    `json:"ordinal"`
+	EventID   string `json:"event_id"`
+}
+
+// SessionSummaryArtifact 带干预血缘的版本化完结会话摘要。
+// 对齐 Python :307-459 SessionSummaryArtifact。
+type SessionSummaryArtifact struct {
+	SessionSummaryID       string                     `json:"session_summary_id"`
+	SessionID              string                     `json:"session_id"`
+	ContextScope           string                     `json:"context_scope"`
+	SummaryText            string                     `json:"summary_text"`
+	InputOrigin            string                     `json:"input_origin"`
+	AssistanceOrigin       string                     `json:"assistance_origin"`
+	SourceEventIDs         []string                   `json:"source_event_ids"`
+	SourceLocators         []*SessionSourceLocator    `json:"source_locators"`
+	CompletionBoundary     *SessionCompletionBoundary `json:"completion_boundary"`
+	CompletedAt            float64                    `json:"completed_at"`
+	SummaryProviderID      string                     `json:"summary_provider_id"`
+	SummaryProviderVersion string                     `json:"summary_provider_version"`
+	SummaryConfigVersion   string                     `json:"summary_config_version"`
+	SchemaVersion          string                     `json:"schema_version"`
+}
+
+// LongTermProfileInterestInput 提供给 RID 的画像数据的无 locator RecGPT-v3 投影。
+// 对齐 Python :505-587 LongTermProfileInterestInput。
+type LongTermProfileInterestInput struct {
+	InterestSummaryID      string   `json:"interest_summary_id"`
+	ContextScope           string   `json:"context_scope"`
+	ProfileSemanticVersion int      `json:"profile_semantic_version"`
+	InterestCluster        string   `json:"interest_cluster"`
+	SummaryText            string   `json:"summary_text"`
+	SourceProfileUnitIDs   []string `json:"source_profile_unit_ids"`
+	SchemaVersion          string   `json:"schema_version"`
+}
+
+// RIDInterestDecision 一条带精确源血缘的 RID 选中/拒绝决策。
+// 对齐 Python :599-653 RIDInterestDecision。
+type RIDInterestDecision struct {
+	InterestSummaryID        string                  `json:"interest_summary_id"`
+	SourceKind               string                  `json:"source_kind"`
+	SourceSessionSummaryIDs  []string                `json:"source_session_summary_ids"`
+	SourceProfileInterestIDs []string                `json:"source_profile_interest_ids"`
+	SourceProfileUnitIDs     []string                `json:"source_profile_unit_ids"`
+	SourceEventIDs           []string                `json:"source_event_ids"`
+	SourceLocators           []*SessionSourceLocator `json:"source_locators"`
+	Selected                 bool                    `json:"selected"`
+	Rank                     int                     `json:"rank"`
+	HasRank                  bool                    `json:"-"`
+	ResonanceScoreNullable   float64                 `json:"resonance_score_nullable"`
+	HasScore                 bool                    `json:"-"`
+	ScoreSemantics           string                  `json:"score_semantics"`
+}
+
+// AsPayload 序列化（对齐 :628-653 as_payload）。
+func (d *RIDInterestDecision) AsPayload() map[string]any {
+	locators := make([]map[string]any, 0, len(d.SourceLocators))
+	for _, locator := range d.SourceLocators {
+		locators = append(locators, locator.AsPayload())
+	}
+	var rank any
+	if d.HasRank {
+		rank = d.Rank
+	}
+	var score any
+	if d.HasScore {
+		score = d.ResonanceScoreNullable
+	}
+	return map[string]any{
+		"interest_summary_id":         d.InterestSummaryID,
+		"source_kind":                 d.SourceKind,
+		"source_session_summary_ids":  append([]string(nil), d.SourceSessionSummaryIDs...),
+		"source_profile_interest_ids": append([]string(nil), d.SourceProfileInterestIDs...),
+		"source_profile_unit_ids":     append([]string(nil), d.SourceProfileUnitIDs...),
+		"source_event_ids":            append([]string(nil), d.SourceEventIDs...),
+		"source_locators":             locators,
+		"selected":                    d.Selected,
+		"rank":                        rank,
+		"resonance_score_nullable":    score,
+		"score_semantics":             d.ScoreSemantics,
+	}
+}
+
+// RIDResult 被检索与生成阶段消费的已校验 RID 结果。
+// 对齐 Python :655-701 RIDResult。
+type RIDResult struct {
+	ContextScope     string                   `json:"context_scope"`
+	ActivityGroup    string                   `json:"activity_group"`
+	ThresholdVersion string                   `json:"threshold_version"`
+	Receipt          *LearnedComponentReceipt `json:"receipt"`
+	Decisions        []*RIDInterestDecision   `json:"decisions"`
+	RIDResultVersion string                   `json:"rid_result_version"`
+}
+
+// TriggerInterests 按 rank 升序的选中项（对齐 :663-669 trigger_interests）。
+func (r *RIDResult) TriggerInterests() []*RIDInterestDecision {
+	var selected []*RIDInterestDecision
+	for _, item := range r.Decisions {
+		if item.Selected {
+			selected = append(selected, item)
+		}
+	}
+	sort.SliceStable(selected, func(i, j int) bool {
+		return selected[i].Rank < selected[j].Rank
+	})
+	return selected
+}
+
+// RejectedInterests 未选中项（对齐 :671-673 rejected_interests）。
+func (r *RIDResult) RejectedInterests() []*RIDInterestDecision {
+	var rejected []*RIDInterestDecision
+	for _, item := range r.Decisions {
+		if !item.Selected {
+			rejected = append(rejected, item)
+		}
+	}
+	return rejected
+}
+
+// AsDownstreamPayload 下游消费形态（对齐 :675-693 as_downstream_payload）。
+func (r *RIDResult) AsDownstreamPayload() map[string]any {
+	triggers := r.TriggerInterests()
+	triggerPayloads := make([]map[string]any, 0, len(triggers))
+	for _, item := range triggers {
+		triggerPayloads = append(triggerPayloads, item.AsPayload())
+	}
+	rejected := r.RejectedInterests()
+	rejectedPayloads := make([]map[string]any, 0, len(rejected))
+	for _, item := range rejected {
+		rejectedPayloads = append(rejectedPayloads, item.AsPayload())
+	}
+	return map[string]any{
+		"rid_result_version": r.RIDResultVersion,
+		"context_scope":      r.ContextScope,
+		"activity_group":     r.ActivityGroup,
+		"threshold_version":  r.ThresholdVersion,
+		"component_receipt":  r.Receipt.AsPayload(),
+		"trigger_interests":  triggerPayloads,
+		"rejected_interests": rejectedPayloads,
+	}
+}
+
+// DistillTriggerInterestsInput 蒸馏入参集合（Python 关键字参数形态）。
+type DistillTriggerInterestsInput struct {
+	UserProfile              map[string]any
+	LongTermProfileInterests []*LongTermProfileInterestInput
+	SessionSummaries         []*SessionSummaryArtifact
+	InputSnapshotID          string
+	RequestID                string
+	ActivityGroup            string
+	ThresholdVersion         string
+	Delta                    []map[string]any
+	FeedbackContext          map[string]any
+	Binding                  *LearnedComponentBinding
+	InvokeDistiller          RIDDistiller
+	DecisionContext          map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// StageInvoker 后台阶段调用器（对齐 :158 StageInvoker = Callable[...]）。
+type StageInvoker func(ctx any, stage, systemPrompt, payload string) (any, error)
+
+// RIDDistiller RID 蒸馏调用器（对齐 :695 RIDDistiller）。
+type RIDDistiller func(ctx any, payload map[string]any) (any, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
 // TERMINAL_CONTRACT_VERSION 终局契约版本（对齐 topic_terminal.py:12）
 const TERMINAL_CONTRACT_VERSION = "topic-starter-v6-terminal-v2"
 
@@ -33,23 +255,6 @@ const RID_COMPONENT_ID = "icebreaker_rid"
 
 // RID_STAGE_NAME RID 蒸馏阶段名（对齐 ArkRIDDistillationAdapter.__call__ :165-171）
 const RID_STAGE_NAME = "rid_interest_distiller"
-
-// terminalComponentIDs 支持的终局组件集合（对齐 :175-182 _COMPONENT_IDS）
-var terminalComponentIDs = map[string]bool{
-	RID_COMPONENT_ID:             true,
-	"pa_bridge_fixed_retriever":  true,
-	"verbatim_web_evidence":      true,
-	"interaction_utility_scorer": true,
-	"diversity_scorer":           true,
-}
-
-// terminalScoreSemantics 评分语义集合（对齐 :183-185 _SCORE_SEMANTICS）
-var terminalScoreSemantics = map[string]bool{"uncalibrated_api_proxy": true, "not_scored": true}
-
-// terminalOutputStatuses 输出状态集合（对齐 :186-187 _OUTPUT_STATUSES）
-var terminalOutputStatuses = map[string]bool{"success": true, "fallback": true, "failed": true}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
 
 // ridAPISystemPrompt RID API 代理提示词（对齐 :22-174 _RID_API_SYSTEM_PROMPT，
 // f-string 插值 RID_API_PROMPT_VERSION，其余逐字复刻）。
@@ -150,29 +355,31 @@ and appears at most once; unselected items use rank null; resonance_score_nullab
 must be null in this API-proxy lane.
 `
 
-// RIDAPISystemPrompt 导出提示词供 golden 断言使用。
-func RIDAPISystemPrompt() string { return ridAPISystemPrompt }
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// SessionCompletionBoundary 关闭一个已完成会话前缀的确切持久历史行。
-// Python: server/runtime/session/session_history.py:68-116。
-// ⤴️ 31d：Go 侧收敛至 internal/swarm/server/session 后替换为真实类型并删除本定义
-// （HistoryStateStore 同款过渡决策，spec D-c-5）。
-type SessionCompletionBoundary struct {
-	SessionID   string  `json:"session_id"`
-	EventID     string  `json:"event_id"`
-	RequestID   string  `json:"request_id"`
-	Ordinal     int     `json:"ordinal"`
-	CompletedAt float64 `json:"completed_at"`
-	Status      string  `json:"status"`
+// ──────────────────────────── 全局变量 ────────────────────────────
+// terminalComponentIDs 支持的终局组件集合（对齐 :175-182 _COMPONENT_IDS）
+var terminalComponentIDs = map[string]bool{
+	RID_COMPONENT_ID:             true,
+	"pa_bridge_fixed_retriever":  true,
+	"verbatim_web_evidence":      true,
+	"interaction_utility_scorer": true,
+	"diversity_scorer":           true,
 }
+
+// terminalScoreSemantics 评分语义集合（对齐 :183-185 _SCORE_SEMANTICS）
+var terminalScoreSemantics = map[string]bool{"uncalibrated_api_proxy": true, "not_scored": true}
+
+// terminalOutputStatuses 输出状态集合（对齐 :186-187 _OUTPUT_STATUSES）
+var terminalOutputStatuses = map[string]bool{"success": true, "fallback": true, "failed": true}
 
 // sessionRequestTerminalStatuses 请求终态白名单（对齐 session_history.py:40-47）。
 var sessionRequestTerminalStatuses = map[string]bool{
 	"success": true, "error": true, "cancelled": true,
 	"failed": true, "waiting_user": true, "unknown": true,
 }
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RIDAPISystemPrompt 导出提示词供 golden 断言使用。
+func RIDAPISystemPrompt() string { return ridAPISystemPrompt }
 
 // NewSessionCompletionBoundary 构造并校验（对齐 :78-93 __post_init__）。
 func NewSessionCompletionBoundary(sessionID, eventID, requestID string, ordinal int, completedAt float64, status string) (*SessionCompletionBoundary, error) {
@@ -228,15 +435,6 @@ func BoundaryFromPayload(payload any) (*SessionCompletionBoundary, error) {
 	return b, nil
 }
 
-// ArkRIDDistillationAdapter 共享版本化 stage invoker 之上的 RID API 代理提示词。
-// 对齐 Python :161-171 ArkRIDDistillationAdapter。
-type ArkRIDDistillationAdapter struct {
-	invokeStage StageInvoker
-}
-
-// StageInvoker 后台阶段调用器（对齐 :158 StageInvoker = Callable[...]）。
-type StageInvoker func(ctx any, stage, systemPrompt, payload string) (any, error)
-
 // NewArkRIDDistillationAdapter 构造适配器。
 func NewArkRIDDistillationAdapter(invokeStage StageInvoker) *ArkRIDDistillationAdapter {
 	return &ArkRIDDistillationAdapter{invokeStage: invokeStage}
@@ -249,21 +447,6 @@ func (a *ArkRIDDistillationAdapter) Call(ctx any, payload map[string]any) (any, 
 		return nil, err
 	}
 	return a.invokeStage(ctx, RID_STAGE_NAME, ridAPISystemPrompt, string(raw))
-}
-
-// LearnedComponentBinding 顶替一个学习型组件的版本化 API 提示词。
-// 对齐 Python :173-211 LearnedComponentBinding。
-type LearnedComponentBinding struct {
-	// ComponentID 组件 ID（必须在 terminalComponentIDs 中）
-	ComponentID string `json:"component_id"`
-	// ProviderID 厂商 ID
-	ProviderID string `json:"provider_id"`
-	// ProviderVersion 厂商版本
-	ProviderVersion string `json:"provider_version"`
-	// ConfigVersion 配置版本
-	ConfigVersion string `json:"config_version"`
-	// ContractVersion 契约版本（默认 TERMINAL_CONTRACT_VERSION）
-	ContractVersion string `json:"contract_version"`
 }
 
 // NewLearnedComponentBinding 构造并校验（对齐 :187-206 __post_init__）。
@@ -293,25 +476,6 @@ func (b *LearnedComponentBinding) AsProvenance() map[string]any {
 		"config_version":   b.ConfigVersion,
 		"contract_version": b.ContractVersion,
 	}
-}
-
-// LearnedComponentReceipt 一次版本化学习型组件调用及其输出状态。
-// 对齐 Python :213-268 LearnedComponentReceipt。
-type LearnedComponentReceipt struct {
-	// Binding 组件绑定
-	Binding *LearnedComponentBinding `json:"binding"`
-	// InputSnapshotID 输入快照 ID
-	InputSnapshotID string `json:"input_snapshot_id"`
-	// RequestID 请求 ID
-	RequestID string `json:"request_id"`
-	// ScoreSemantics 评分语义（success 必为 uncalibrated_api_proxy，否则 not_scored）
-	ScoreSemantics string `json:"score_semantics"`
-	// OutputStatus 输出状态
-	OutputStatus string `json:"output_status"`
-	// FallbackReason 降级原因（success 必空，非 success 必填）
-	FallbackReason string `json:"fallback_reason"`
-	// ReceiptVersion 小票版本
-	ReceiptVersion string `json:"receipt_version"`
 }
 
 // NewLearnedComponentReceipt 构造并校验（对齐 :229-257 __post_init__）。
@@ -360,14 +524,6 @@ func (r *LearnedComponentReceipt) AsPayload() map[string]any {
 	}
 }
 
-// SessionSourceLocator 一条被摘要的用户事件的主机侧精确源位置。
-// 对齐 Python :270-305 SessionSourceLocator。
-type SessionSourceLocator struct {
-	SessionID string `json:"session_id"`
-	Ordinal   int    `json:"ordinal"`
-	EventID   string `json:"event_id"`
-}
-
 // NewSessionSourceLocator 构造并校验（对齐 :281-290 __post_init__）。
 func NewSessionSourceLocator(sessionID string, ordinal int, eventID string) (*SessionSourceLocator, error) {
 	l := &SessionSourceLocator{SessionID: sessionID, Ordinal: ordinal, EventID: eventID}
@@ -392,25 +548,6 @@ func SessionSourceLocatorFromPayload(payload any) (*SessionSourceLocator, error)
 		return nil, fmt.Errorf("invalid session source locator payload")
 	}
 	return NewSessionSourceLocator(terminalString(m["session_id"]), int(terminalFloat(m["ordinal"])), terminalString(m["event_id"]))
-}
-
-// SessionSummaryArtifact 带干预血缘的版本化完结会话摘要。
-// 对齐 Python :307-459 SessionSummaryArtifact。
-type SessionSummaryArtifact struct {
-	SessionSummaryID       string                     `json:"session_summary_id"`
-	SessionID              string                     `json:"session_id"`
-	ContextScope           string                     `json:"context_scope"`
-	SummaryText            string                     `json:"summary_text"`
-	InputOrigin            string                     `json:"input_origin"`
-	AssistanceOrigin       string                     `json:"assistance_origin"`
-	SourceEventIDs         []string                   `json:"source_event_ids"`
-	SourceLocators         []*SessionSourceLocator    `json:"source_locators"`
-	CompletionBoundary     *SessionCompletionBoundary `json:"completion_boundary"`
-	CompletedAt            float64                    `json:"completed_at"`
-	SummaryProviderID      string                     `json:"summary_provider_id"`
-	SummaryProviderVersion string                     `json:"summary_provider_version"`
-	SummaryConfigVersion   string                     `json:"summary_config_version"`
-	SchemaVersion          string                     `json:"schema_version"`
 }
 
 // NewSessionSummaryArtifact 构造并校验（对齐 :337-424 __post_init__，校验顺序逐段对应）。
@@ -586,18 +723,6 @@ func SessionSummaryArtifactFromPayload(payload any) (*SessionSummaryArtifact, er
 	return artifact, nil
 }
 
-// LongTermProfileInterestInput 提供给 RID 的画像数据的无 locator RecGPT-v3 投影。
-// 对齐 Python :505-587 LongTermProfileInterestInput。
-type LongTermProfileInterestInput struct {
-	InterestSummaryID      string   `json:"interest_summary_id"`
-	ContextScope           string   `json:"context_scope"`
-	ProfileSemanticVersion int      `json:"profile_semantic_version"`
-	InterestCluster        string   `json:"interest_cluster"`
-	SummaryText            string   `json:"summary_text"`
-	SourceProfileUnitIDs   []string `json:"source_profile_unit_ids"`
-	SchemaVersion          string   `json:"schema_version"`
-}
-
 // NewLongTermProfileInterestInput 构造并校验（对齐 :522-553 __post_init__）。
 func NewLongTermProfileInterestInput(interestSummaryID, contextScope string, profileSemanticVersion int, interestCluster, summaryText string, sourceProfileUnitIDs []string) (*LongTermProfileInterestInput, error) {
 	i := &LongTermProfileInterestInput{
@@ -648,131 +773,6 @@ func EligibleNaturalRevisitSummaries(summaries []*SessionSummaryArtifact, contex
 		}
 	}
 	return out
-}
-
-// RIDInterestDecision 一条带精确源血缘的 RID 选中/拒绝决策。
-// 对齐 Python :599-653 RIDInterestDecision。
-type RIDInterestDecision struct {
-	InterestSummaryID        string                  `json:"interest_summary_id"`
-	SourceKind               string                  `json:"source_kind"`
-	SourceSessionSummaryIDs  []string                `json:"source_session_summary_ids"`
-	SourceProfileInterestIDs []string                `json:"source_profile_interest_ids"`
-	SourceProfileUnitIDs     []string                `json:"source_profile_unit_ids"`
-	SourceEventIDs           []string                `json:"source_event_ids"`
-	SourceLocators           []*SessionSourceLocator `json:"source_locators"`
-	Selected                 bool                    `json:"selected"`
-	Rank                     int                     `json:"rank"`
-	HasRank                  bool                    `json:"-"`
-	ResonanceScoreNullable   float64                 `json:"resonance_score_nullable"`
-	HasScore                 bool                    `json:"-"`
-	ScoreSemantics           string                  `json:"score_semantics"`
-}
-
-// AsPayload 序列化（对齐 :628-653 as_payload）。
-func (d *RIDInterestDecision) AsPayload() map[string]any {
-	locators := make([]map[string]any, 0, len(d.SourceLocators))
-	for _, locator := range d.SourceLocators {
-		locators = append(locators, locator.AsPayload())
-	}
-	var rank any
-	if d.HasRank {
-		rank = d.Rank
-	}
-	var score any
-	if d.HasScore {
-		score = d.ResonanceScoreNullable
-	}
-	return map[string]any{
-		"interest_summary_id":         d.InterestSummaryID,
-		"source_kind":                 d.SourceKind,
-		"source_session_summary_ids":  append([]string(nil), d.SourceSessionSummaryIDs...),
-		"source_profile_interest_ids": append([]string(nil), d.SourceProfileInterestIDs...),
-		"source_profile_unit_ids":     append([]string(nil), d.SourceProfileUnitIDs...),
-		"source_event_ids":            append([]string(nil), d.SourceEventIDs...),
-		"source_locators":             locators,
-		"selected":                    d.Selected,
-		"rank":                        rank,
-		"resonance_score_nullable":    score,
-		"score_semantics":             d.ScoreSemantics,
-	}
-}
-
-// RIDResult 被检索与生成阶段消费的已校验 RID 结果。
-// 对齐 Python :655-701 RIDResult。
-type RIDResult struct {
-	ContextScope     string                   `json:"context_scope"`
-	ActivityGroup    string                   `json:"activity_group"`
-	ThresholdVersion string                   `json:"threshold_version"`
-	Receipt          *LearnedComponentReceipt `json:"receipt"`
-	Decisions        []*RIDInterestDecision   `json:"decisions"`
-	RIDResultVersion string                   `json:"rid_result_version"`
-}
-
-// TriggerInterests 按 rank 升序的选中项（对齐 :663-669 trigger_interests）。
-func (r *RIDResult) TriggerInterests() []*RIDInterestDecision {
-	var selected []*RIDInterestDecision
-	for _, item := range r.Decisions {
-		if item.Selected {
-			selected = append(selected, item)
-		}
-	}
-	sort.SliceStable(selected, func(i, j int) bool {
-		return selected[i].Rank < selected[j].Rank
-	})
-	return selected
-}
-
-// RejectedInterests 未选中项（对齐 :671-673 rejected_interests）。
-func (r *RIDResult) RejectedInterests() []*RIDInterestDecision {
-	var rejected []*RIDInterestDecision
-	for _, item := range r.Decisions {
-		if !item.Selected {
-			rejected = append(rejected, item)
-		}
-	}
-	return rejected
-}
-
-// AsDownstreamPayload 下游消费形态（对齐 :675-693 as_downstream_payload）。
-func (r *RIDResult) AsDownstreamPayload() map[string]any {
-	triggers := r.TriggerInterests()
-	triggerPayloads := make([]map[string]any, 0, len(triggers))
-	for _, item := range triggers {
-		triggerPayloads = append(triggerPayloads, item.AsPayload())
-	}
-	rejected := r.RejectedInterests()
-	rejectedPayloads := make([]map[string]any, 0, len(rejected))
-	for _, item := range rejected {
-		rejectedPayloads = append(rejectedPayloads, item.AsPayload())
-	}
-	return map[string]any{
-		"rid_result_version": r.RIDResultVersion,
-		"context_scope":      r.ContextScope,
-		"activity_group":     r.ActivityGroup,
-		"threshold_version":  r.ThresholdVersion,
-		"component_receipt":  r.Receipt.AsPayload(),
-		"trigger_interests":  triggerPayloads,
-		"rejected_interests": rejectedPayloads,
-	}
-}
-
-// RIDDistiller RID 蒸馏调用器（对齐 :695 RIDDistiller）。
-type RIDDistiller func(ctx any, payload map[string]any) (any, error)
-
-// DistillTriggerInterestsInput 蒸馏入参集合（Python 关键字参数形态）。
-type DistillTriggerInterestsInput struct {
-	UserProfile              map[string]any
-	LongTermProfileInterests []*LongTermProfileInterestInput
-	SessionSummaries         []*SessionSummaryArtifact
-	InputSnapshotID          string
-	RequestID                string
-	ActivityGroup            string
-	ThresholdVersion         string
-	Delta                    []map[string]any
-	FeedbackContext          map[string]any
-	Binding                  *LearnedComponentBinding
-	InvokeDistiller          RIDDistiller
-	DecisionContext          map[string]any
 }
 
 // DistillTriggerInterests 运行 RID 提示词并校验完整决策集。
@@ -1004,7 +1004,6 @@ func DistillTriggerInterests(ctx any, in DistillTriggerInterestsInput) (*RIDResu
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // terminalNonempty 非空白字符串（对齐 :138-140 _is_nonempty）。
 func terminalNonempty(value string) bool {
 	return strings.TrimSpace(value) != ""

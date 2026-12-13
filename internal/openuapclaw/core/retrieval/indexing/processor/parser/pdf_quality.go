@@ -40,6 +40,35 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// spanItem span 聚合中间态（具名类型——anonymous struct 不可跨函数）
+type spanItem struct {
+	sp   gomupdf.Span
+	ycen float64
+}
+
+// qline 质量管线行（span 聚合；坐标 = gomupdf 页面点，左上原点 y 向下）
+type qline struct {
+	text    string
+	x0, x1  float64
+	y0, y1  float64
+	size    float64 // 行内最大字号
+	heading int     // 提升级别 0-3
+}
+
+// spanInterval 行的水平区间（XY-cut 输入）
+type spanInterval struct{ x0, x1 float64 }
+
+// qWord 关联的原词（词重排消费；Words 顺序随行重排）
+type qWord struct {
+	text string
+	bbox sourceloc.BBox
+	idx  int // 原 pd.Words 下标
+}
+
+// captionSpanItem caption span 锚点（y0 顶、x0/x1 水平范围）
+type captionSpanItem struct{ y0, x0, x1 float64 }
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 阈值常量（对齐 WeKnora pdf_parser.py :108-133 默认值；env 覆盖见 pdfEnv*）
 const (
 	pdfHeadingRatioH1       = 2.0
@@ -65,12 +94,14 @@ const (
 // pdfSentencePunctSuffixes 句末标点集合（:1179-1180）
 const pdfSentencePunctSuffixes = ".。!！?？,，;；:："
 
-// pdfWordGapWidthRatio 词间隙阈值系数（WeKnora WORD_GAP_WIDTH_RATIO=0.4，
-// env UAPCLAW_PDF_WORD_GAP_WIDTH_RATIO 覆盖）
-func pdfWordGapWidthRatio() float64 {
-	return pdfEnvFloat("UAPCLAW_PDF_WORD_GAP_WIDTH_RATIO", 0.4)
-}
+// maxReorderLineBand 参与词重排匹配的最大行 y 带高（pt）。竖排横幅/水印行
+// （31.5w：arXiv 竖排水印 y 跨全页）y 带远超此值——若参与匹配，会把 x 带内
+// 散布全页的无关词（左缘公式片段等）收进同一组，词序前移打乱阅读序，全局
+// 游标 offset 对齐雪崩（真实 arXiv PDF 实证 396 词仅剩 10 存活）。超带行自身
+// 的词落入未匹配尾段，被清理文本删除后由 recomputeWordOffsets 剔除。
+const maxReorderLineBand = 72.0
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 正则族（对齐 WeKnora :150-179 字面）
 var (
 	// _PDF_ARTIFACT_RE / _PDF_ARTIFACT_JOIN_RE
@@ -98,34 +129,15 @@ var (
 	pdfPageNumOnlyRe   = regexp.MustCompile(`^\d{1,3}$`)
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
+// pdfArxivBannerRe arXiv 页首横幅水印行（"[cs.CL] 2 Aug 2023" 及变体）
+var pdfArxivBannerRe = regexp.MustCompile(`^#{0,6}[[:space:]]*\[\w+\.\w+\][[:space:]]+\d{1,2}[[:space:]]+[A-Za-z]+[[:space:]]+\d{4}[[:space:]]*$`)
 
-// spanItem span 聚合中间态（具名类型——anonymous struct 不可跨函数）
-type spanItem struct {
-	sp   gomupdf.Span
-	ycen float64
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// pdfWordGapWidthRatio 词间隙阈值系数（WeKnora WORD_GAP_WIDTH_RATIO=0.4，
+// env UAPCLAW_PDF_WORD_GAP_WIDTH_RATIO 覆盖）
+func pdfWordGapWidthRatio() float64 {
+	return pdfEnvFloat("UAPCLAW_PDF_WORD_GAP_WIDTH_RATIO", 0.4)
 }
-
-// qline 质量管线行（span 聚合；坐标 = gomupdf 页面点，左上原点 y 向下）
-type qline struct {
-	text    string
-	x0, x1  float64
-	y0, y1  float64
-	size    float64 // 行内最大字号
-	heading int     // 提升级别 0-3
-}
-
-// spanInterval 行的水平区间（XY-cut 输入）
-type spanInterval struct{ x0, x1 float64 }
-
-// qWord 关联的原词（词重排消费；Words 顺序随行重排）
-type qWord struct {
-	text string
-	bbox sourceloc.BBox
-	idx  int // 原 pd.Words 下标
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // pdfQualityEnabled 质量管线总开关（全部子模块关 → 旧行为）
 func pdfQualityEnabled() bool {
@@ -370,8 +382,6 @@ func medianOf(vals []float64) float64 {
 	return sorted[len(sorted)/2]
 }
 
-// ──────────────────────────── XY-cut 分栏（:846-944） ────────────────────────────
-
 // findSplit 全高干净间隙扫掠（_find_split :846-862）
 func findSplit(iv []spanInterval, minGap float64) (float64, bool) {
 	sorted := append([]spanInterval{}, iv...)
@@ -400,11 +410,6 @@ func lineHeights(lines []qline) []float64 {
 	}
 	return hs
 }
-
-// filterReadingColumns artifact 列剔除（_filter_reading_columns :920-944 简化
-// 保真：artifact/竖排水印剔除 + 全噪音保底最宽列；numeric table_pair 特例
-
-// ──────────────────────────── 标题提升（:1164-1198） ────────────────────────────
 
 // promoteHeadings 字号 → md 标题级别（就地写 l.heading）
 func promoteHeadings(lines []qline) {
@@ -469,8 +474,6 @@ func endsWithSentencePunct(text string) bool {
 	}
 	return strings.ContainsRune(pdfSentencePunctSuffixes, []rune(t)[len([]rune(t))-1])
 }
-
-// ──────────────────────────── 清理族（:240-435） ────────────────────────────
 
 // sanitizePageLines U+FFFE/软连字符清洗（_sanitize_pdf_text :240-246）
 func sanitizePageLines(lines []string) []string {
@@ -692,15 +695,6 @@ func tailLooksLikeNumericTable(lines []string) bool {
 	return numericRows >= 2
 }
 
-// ──────────────────────────── 词重排与 offset（侧car一致性） ────────────────────────────
-
-// maxReorderLineBand 参与词重排匹配的最大行 y 带高（pt）。竖排横幅/水印行
-// （31.5w：arXiv 竖排水印 y 跨全页）y 带远超此值——若参与匹配，会把 x 带内
-// 散布全页的无关词（左缘公式片段等）收进同一组，词序前移打乱阅读序，全局
-// 游标 offset 对齐雪崩（真实 arXiv PDF 实证 396 词仅剩 10 存活）。超带行自身
-// 的词落入未匹配尾段，被清理文本删除后由 recomputeWordOffsets 剔除。
-const maxReorderLineBand = 72.0
-
 // reorderWords 词按质量行序重排（词中心落行 y 带 + x 行区间内）；未落入任何
 // 行的词（噪音行被清理/超带行）尾段追加，由 recomputeWordOffsets 按文本对齐
 // 剔除——保「词文本 ⊆ 页文本」不变式。
@@ -797,8 +791,6 @@ func recomputeWordOffsets(words []sourceloc.PageWord, text string) []sourceloc.P
 	return out
 }
 
-// ──────────────────────────── 矢量图裁剪渲染（:471-709 精选） ────────────────────────────
-
 // extractVectorFigureItems 图注驱动矢量图区域 → 渲染 JPEG → 归档 → image 文档
 // 条目（WeKnora _extract_vector_figure_clips :640-709 + _inject_figure_markdown
 // :619-637 的 31.5l 化——不内联正文，产独立 image 文档）。
@@ -855,9 +847,6 @@ func extractVectorFigureItems(page *gomupdf.Page, lines []qline, pageNo int,
 	}
 	return items
 }
-
-// captionSpanItem caption span 锚点（y0 顶、x0/x1 水平范围）
-type captionSpanItem struct{ y0, x0, x1 float64 }
 
 // captionSpansFromPage 从页 spans 提取干净的 Figure caption 锚点（31.5y——
 // span 高度 <0.1 页高即正常单行；图内词表文字与图注聚成的巨行不采用）
@@ -952,9 +941,6 @@ func isChartDebrisText(t string) bool {
 	}
 	return false
 }
-
-// pdfArxivBannerRe arXiv 页首横幅水印行（"[cs.CL] 2 Aug 2023" 及变体）
-var pdfArxivBannerRe = regexp.MustCompile(`^#{0,6}[[:space:]]*\[\w+\.\w+\][[:space:]]+\d{1,2}[[:space:]]+[A-Za-z]+[[:space:]]+\d{4}[[:space:]]*$`)
 
 // digitCount 数字字符计数
 func digitCount(s string) int {

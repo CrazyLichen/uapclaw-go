@@ -25,8 +25,19 @@ type BM25ToolIndex struct {
 	sourceFingerprint string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// toolCandidate 检索排序的中间结构。
+type toolCandidate struct {
+	// exactMatch 是否精确名命中
+	exactMatch bool
+	// score BM25 分数
+	score float64
+	// order 原始顺序（稳定排序兜底）
+	order int
+	// document 工具记录
+	document cschema.ToolInfoInterface
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildBM25ToolIndex 构建索引；extraSearchTexts 与 documents 按下标对齐。
 // Python: BM25ToolIndex.build
 func BuildBM25ToolIndex(documents []cschema.ToolInfoInterface, extraSearchTexts []string) *BM25ToolIndex {
@@ -131,19 +142,6 @@ func (idx *BM25ToolIndex) Search(query string, limit int) []cschema.ToolInfoInte
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// toolCandidate 检索排序的中间结构。
-type toolCandidate struct {
-	// exactMatch 是否精确名命中
-	exactMatch bool
-	// score BM25 分数
-	score float64
-	// order 原始顺序（稳定排序兜底）
-	order int
-	// document 工具记录
-	document cschema.ToolInfoInterface
-}
-
 // toolText 拼出参与检索的工具文本。
 // Python: _tool_text
 func toolText(document cschema.ToolInfoInterface) string {

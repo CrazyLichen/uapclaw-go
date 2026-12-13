@@ -42,8 +42,43 @@ type CLIConfig struct {
 	Verbose bool `json:"verbose"`
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// LoadConfigOptions LoadConfig 的 CLI 参数层。
+// Python: config.py:126-135 的 keyword-only 参数
+type LoadConfigOptions struct {
+	// Provider 覆盖 OPENJIUWEN_PROVIDER
+	Provider string
+	// Model 覆盖 OPENJIUWEN_MODEL
+	Model string
+	// APIKey 覆盖 OPENJIUWEN_API_KEY
+	APIKey string
+	// APIBase 覆盖 OPENJIUWEN_API_BASE
+	APIBase string
+	// ServerURL 覆盖 OPENJIUWEN_SERVER_URL
+	ServerURL string
+	// Workspace 覆盖 OPENJIUWEN_WORKSPACE
+	Workspace string
+	// Verbose 启用详细日志
+	Verbose bool
+}
 
+// Validate 校验配置值。
+// Python: config.py:90-110 validate
+//
+// APIKey 缺失（本地模式）或 MaxTokens 过小（< 256）时返回错误。
+func (c *CLIConfig) Validate() error {
+	if c.APIKey == "" && c.ServerURL == "" {
+		return fmt.Errorf("API key not set. Use --api-key, OPENJIUWEN_API_KEY, or add to ~/.openjiuwen/settings.json.")
+	}
+	if c.MaxTokens < 256 {
+		return fmt.Errorf("max_tokens=%d is dangerously small (min 256). Check OPENJIUWEN_MAX_TOKENS.", c.MaxTokens)
+	}
+	if c.MaxIterations < 1 {
+		return fmt.Errorf("max_iterations=%d must be >= 1.", c.MaxIterations)
+	}
+	return nil
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// DefaultSettingsPath 用户级 settings 文件的固定路径。
 	// Python: config.py:16 SETTINGS_PATH
@@ -51,7 +86,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // DefaultWorkspace 默认 CLI 工作区路径。
 // Python: config.py:12-14 _default_workspace
 func DefaultWorkspace() string {
@@ -174,44 +208,7 @@ func LoadConfig(opts LoadConfigOptions) (CLIConfig, error) {
 	return cfg, nil
 }
 
-// LoadConfigOptions LoadConfig 的 CLI 参数层。
-// Python: config.py:126-135 的 keyword-only 参数
-type LoadConfigOptions struct {
-	// Provider 覆盖 OPENJIUWEN_PROVIDER
-	Provider string
-	// Model 覆盖 OPENJIUWEN_MODEL
-	Model string
-	// APIKey 覆盖 OPENJIUWEN_API_KEY
-	APIKey string
-	// APIBase 覆盖 OPENJIUWEN_API_BASE
-	APIBase string
-	// ServerURL 覆盖 OPENJIUWEN_SERVER_URL
-	ServerURL string
-	// Workspace 覆盖 OPENJIUWEN_WORKSPACE
-	Workspace string
-	// Verbose 启用详细日志
-	Verbose bool
-}
-
-// Validate 校验配置值。
-// Python: config.py:90-110 validate
-//
-// APIKey 缺失（本地模式）或 MaxTokens 过小（< 256）时返回错误。
-func (c *CLIConfig) Validate() error {
-	if c.APIKey == "" && c.ServerURL == "" {
-		return fmt.Errorf("API key not set. Use --api-key, OPENJIUWEN_API_KEY, or add to ~/.openjiuwen/settings.json.")
-	}
-	if c.MaxTokens < 256 {
-		return fmt.Errorf("max_tokens=%d is dangerously small (min 256). Check OPENJIUWEN_MAX_TOKENS.", c.MaxTokens)
-	}
-	if c.MaxIterations < 1 {
-		return fmt.Errorf("max_iterations=%d must be >= 1.", c.MaxIterations)
-	}
-	return nil
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // intSetting 把 settings/env 值转成 int，坏类型报 ValueError。
 // Python: config.py:112-122 _int_setting
 //

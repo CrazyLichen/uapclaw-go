@@ -10,6 +10,10 @@ import (
 // Python: TeamSkillEvolutionInput.resolve / MemberSkillEvolutionInput.resolve
 //（evolution_rails.py:515-544/748-771）的 param_field 读取语义。
 
+// logComponent 日志组件（swarm provider 系）。
+const logComponent = logger.ComponentAgentServer
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // mapAny 取 map 键（非 map 返回 nil）。
 func mapAny(m map[string]any, key string) map[string]any {
 	if m == nil {
@@ -62,6 +66,3 @@ func mapStrField(m map[string]any, key string) string {
 	}
 	return ""
 }
-
-// logComponent 日志组件（swarm provider 系）。
-const logComponent = logger.ComponentAgentServer

@@ -42,11 +42,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/utils"
 )
 
-// sqliteLogComponent SQLite 向量存储日志组件
-const sqliteLogComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SQLiteVectorStore SQLite 向量存储（vec0 + FTS5）。
 // Go 侧私有 provider（spec D-25-7），接口面对齐 VectorStore 契约。
 type SQLiteVectorStore struct {
@@ -80,8 +75,11 @@ type SQLiteVectorStore struct {
 	closed bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// sqliteLogComponent SQLite 向量存储日志组件
+const sqliteLogComponent = logger.ComponentAgentCore
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSQLiteVectorStore 创建 SQLite 向量存储。
 // dbPath 为 SQLite 文件路径（":memory:" 亦可，测试友好）。
 // 字段名参数空值取默认（与 chroma 同款默认值）。
@@ -1008,8 +1006,7 @@ func (s *SQLiteVectorStore) toRetrievalResults(results []retrievalcommon.SearchR
 	return out
 }
 
-// ──────────────────────────── 包级助手 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildFTSMatchQuery 把自然语言 query 转成 FTS5 MATCH 语法（逐词引号包裹 OR 连接）。
 // 词内双引号转义为双双引号，防 MATCH 语法注入。
 func buildFTSMatchQuery(text string) string {

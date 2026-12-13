@@ -31,38 +31,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 块类型常量（与 SDK OutputSchema.type 对齐）。
-// Python: renderer.py:29-38
-const (
-	ChunkLLMOutput        = "llm_output"
-	ChunkLLMReasoning     = "llm_reasoning"
-	ChunkAnswer           = "answer"
-	ChunkInteraction      = "__interaction__"
-	ChunkMessage          = "message"
-	ChunkToolCall         = "tool_call"
-	ChunkToolResult       = "tool_result"
-	ChunkTodoUpdated      = "todo.updated"
-	ChunkControllerOutput = "controller_output"
-)
-
-// ANSI 前缀（Rich 样式的最小等价物）。
-const (
-	ansiGreen     = "\033[92m"
-	ansiReset     = "\033[0m"
-	ansiDimPrefix = "\033[2m"
-	ansiRedPrefix = "\033[31m"
-)
-
-// controllerTextRe 从 str(payload) 里抓 text="..." 段。
-// Python: renderer.py:126 re.findall(r'text="(.*?)"', raw)
-var controllerTextRe = regexp.MustCompile(`text="(.*?)"`)
-
-// todoMessageRe 从 dict repr 里抓 message 值。
-// Python: renderer.py:145-150 re.search(r"['\"]message['\"]\s*:\s*['\"](.+?)['\"]}\s*$", ..., DOTALL)
-var todoMessageRe = regexp.MustCompile(`(?s)['"]message['"]\s*:\s*['"](.+?)['"]}\s*$`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PendingInteraction 等待用户输入的交互请求。
 // Python: renderer.py:40-55 PendingInteraction
 type PendingInteraction struct {
@@ -91,8 +59,39 @@ type Options struct {
 	ShowReasoning bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// 块类型常量（与 SDK OutputSchema.type 对齐）。
+// Python: renderer.py:29-38
+const (
+	ChunkLLMOutput        = "llm_output"
+	ChunkLLMReasoning     = "llm_reasoning"
+	ChunkAnswer           = "answer"
+	ChunkInteraction      = "__interaction__"
+	ChunkMessage          = "message"
+	ChunkToolCall         = "tool_call"
+	ChunkToolResult       = "tool_result"
+	ChunkTodoUpdated      = "todo.updated"
+	ChunkControllerOutput = "controller_output"
+)
 
+// ANSI 前缀（Rich 样式的最小等价物）。
+const (
+	ansiGreen     = "\033[92m"
+	ansiReset     = "\033[0m"
+	ansiDimPrefix = "\033[2m"
+	ansiRedPrefix = "\033[31m"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// controllerTextRe 从 str(payload) 里抓 text="..." 段。
+// Python: renderer.py:126 re.findall(r'text="(.*?)"', raw)
+var controllerTextRe = regexp.MustCompile(`text="(.*?)"`)
+
+// todoMessageRe 从 dict repr 里抓 message 值。
+// Python: renderer.py:145-150 re.search(r"['\"]message['\"]\s*:\s*['\"](.+?)['\"]}\s*$", ..., DOTALL)
+var todoMessageRe = regexp.MustCompile(`(?s)['"]message['"]\s*:\s*['"](.+?)['"]}\s*$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ExtractContent 从块的 payload 提取文本。
 // Python: renderer.py:70-81 _extract_content
 func ExtractContent(chunk stream.OutputSchema) string {
@@ -391,6 +390,7 @@ func RenderStream(out io.Writer, chunks []stream.OutputSchema, opts Options) Ren
 	return RenderResult{Text: result, PendingInteractions: pending}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // stringOr 空串或 "<nil>" 回退。
 func stringOr(value, fallback string) string {
 	if value == "" || value == "<nil>" {

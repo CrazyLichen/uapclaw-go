@@ -14,91 +14,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-var (
-	// registeredMu 保护 registered。
-	registeredMu sync.Mutex
-	// registered 幂等注册标记。
-	// Python: _REGISTERED (registry.py:158)
-	registered bool
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// RegisterSwarmProviders 幂等注册全部 swarm 平台 provider 与种子工厂。
-// 三步顺序不可换（Python: register_swarm_providers registry.py:180-200）：
-//  1. EnsureHarnessElementsRegistered（对齐 ensure_harness_elements_registered）
-//  2. 显式注册 swarm.* rail/tool/subagent provider——偏差 F6：Python 靠
-//     @harness_element + manifest catalog + register_from_catalog 自动同步，
-//     Go 无 catalog 机制（rails/registration.go 偏差 D-9 延伸），改为显式
-//     调用清单，顺序按 registry.py:48-58 import 段排列；遗漏由
-//     TestRegisterSwarmProviders_幂等且全集注册 的常量层对拍兜住
-//  3. RegisterBuildContextFactory（种子工厂，覆盖注册语义由 core 保证）
-//
-// D-15.16-c3 已随本节回收（原独立 RegisterSwarmBuildContextFactory 并入，
-// 规则 8）。同时注入 providers 包的 team/adapter 基座构造函数
-// （D-15.16f-view 配套缝：providers↔team 成环，经父包无环注入）。
-func RegisterSwarmProviders() {
-	registeredMu.Lock()
-	defer registeredMu.Unlock()
-	if registered {
-		return
-	}
-	// 步骤 1
-	rails.EnsureHarnessElementsRegistered()
-	// 步骤 2：rail（member_rails → code_rails → builtin → design → skills）
-	providers.RegisterMemberRailProviders()
-	providers.RegisterCodeRailProviders()
-	providers.RegisterBuiltinRailProviders()
-	providers.RegisterDesignProviders()
-	providers.RegisterSkillProviders()
-	providers.RegisterEvolutionRailProviders()
-	// 步骤 2：tool（tools → runtime_tools → designer）
-	providers.RegisterToolProviders()
-	providers.RegisterRuntimeToolProviders()
-	// 步骤 2：subagent（code_subagents）
-	providers.RegisterSubagentProviders()
-	// 步骤 3
-	atschema.RegisterBuildContextFactory(buildSwarmContextFromSeed)
-	// evolution rail 的 TeamManager 注册缝（D-15.24c-3 父包无环注入）
-	registered = true
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// buildSwarmContextFromSeed 从可序列化种子重建 buildctx.SwarmBuildContext。
-// 非序列化句柄从接收进程获取：config 来自本进程 config.yaml（与 team 包
-// teamLoadConfig 同源，等价 Python get_config()），轨迹处理器来自进程级
-// demand 单例。
-// 注册到 core 侧后 from_spawn_payload / recover_from_session 反序列化后
-// 经此恢复 provider 构建上下文。
-// Python: _build_swarm_context_from_seed (registry.py:160-173)
-func buildSwarmContextFromSeed(seed map[string]any) (hschema.BuildContextInterface, error) {
-	cfg, err := swarmLoadConfig()
-	if err != nil {
-		return nil, err
-	}
-	return buildctx.SwarmBuildContextFromSeed(seed, cfg, demand.GetTrajectorySpanProcessor()), nil
-}
-
-// swarmLoadConfig 加载默认 config.yaml。
-// 对齐 Python: get_config()（含 _normalize_config 后处理）。
-func swarmLoadConfig() (map[string]any, error) {
-	c, err := configutil.New("", configutil.WithNormalize(configutil.NormalizeConfig))
-	if err != nil {
-		return nil, err
-	}
-	return c.Load()
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// 以下为 swarm capability provider 注册名常量（config_specs 按 symbol 引用，
-// 不硬编码字符串）。Python 源：jiuwenswarm/agents/swarm/registry.py 常量
-// re-export 段（:85-150）+ providers/{member_rails,code_rails,code_subagents,
-// builtin_rails,tools,runtime_tools,skills,evolution_rails,design_rails}.py
-// 的字面值段（行号逐条标注）。openjiuwen 通用元素的值来自 harness/manifest
-// 的 builtin_elements 与 agent_teams/rails/elements 的 subagent_elements。
-
 const (
 	// SwarmSkillToolkit Python: providers/tools.py:117 SKILL_TOOLKIT
 	SwarmSkillToolkit = "swarm.skill_toolkit"
@@ -232,6 +147,55 @@ const (
 	SwarmMultimodalImage = "swarm.multimodal_image"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// registeredMu 保护 registered。
+	registeredMu sync.Mutex
+	// registered 幂等注册标记。
+	// Python: _REGISTERED (registry.py:158)
+	registered bool
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RegisterSwarmProviders 幂等注册全部 swarm 平台 provider 与种子工厂。
+// 三步顺序不可换（Python: register_swarm_providers registry.py:180-200）：
+//  1. EnsureHarnessElementsRegistered（对齐 ensure_harness_elements_registered）
+//  2. 显式注册 swarm.* rail/tool/subagent provider——偏差 F6：Python 靠
+//     @harness_element + manifest catalog + register_from_catalog 自动同步，
+//     Go 无 catalog 机制（rails/registration.go 偏差 D-9 延伸），改为显式
+//     调用清单，顺序按 registry.py:48-58 import 段排列；遗漏由
+//     TestRegisterSwarmProviders_幂等且全集注册 的常量层对拍兜住
+//  3. RegisterBuildContextFactory（种子工厂，覆盖注册语义由 core 保证）
+//
+// D-15.16-c3 已随本节回收（原独立 RegisterSwarmBuildContextFactory 并入，
+// 规则 8）。同时注入 providers 包的 team/adapter 基座构造函数
+// （D-15.16f-view 配套缝：providers↔team 成环，经父包无环注入）。
+func RegisterSwarmProviders() {
+	registeredMu.Lock()
+	defer registeredMu.Unlock()
+	if registered {
+		return
+	}
+	// 步骤 1
+	rails.EnsureHarnessElementsRegistered()
+	// 步骤 2：rail（member_rails → code_rails → builtin → design → skills）
+	providers.RegisterMemberRailProviders()
+	providers.RegisterCodeRailProviders()
+	providers.RegisterBuiltinRailProviders()
+	providers.RegisterDesignProviders()
+	providers.RegisterSkillProviders()
+	providers.RegisterEvolutionRailProviders()
+	// 步骤 2：tool（tools → runtime_tools → designer）
+	providers.RegisterToolProviders()
+	providers.RegisterRuntimeToolProviders()
+	// 步骤 2：subagent（code_subagents）
+	providers.RegisterSubagentProviders()
+	// 步骤 3
+	atschema.RegisterBuildContextFactory(buildSwarmContextFromSeed)
+	// evolution rail 的 TeamManager 注册缝（D-15.24c-3 父包无环注入）
+	registered = true
+}
+
 // SwarmRailNamesForTest 返回常量层全部 swarm.* rail 注册名（测试全集对拍用；
 // 非测试代码不得消费）。
 func SwarmRailNamesForTest() map[string]bool {
@@ -261,4 +225,30 @@ func SwarmRailNamesForTest() map[string]bool {
 		DesignerSurfaceSanitizer:    true,
 		MemberSkillToolkit:          true,
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// buildSwarmContextFromSeed 从可序列化种子重建 buildctx.SwarmBuildContext。
+// 非序列化句柄从接收进程获取：config 来自本进程 config.yaml（与 team 包
+// teamLoadConfig 同源，等价 Python get_config()），轨迹处理器来自进程级
+// demand 单例。
+// 注册到 core 侧后 from_spawn_payload / recover_from_session 反序列化后
+// 经此恢复 provider 构建上下文。
+// Python: _build_swarm_context_from_seed (registry.py:160-173)
+func buildSwarmContextFromSeed(seed map[string]any) (hschema.BuildContextInterface, error) {
+	cfg, err := swarmLoadConfig()
+	if err != nil {
+		return nil, err
+	}
+	return buildctx.SwarmBuildContextFromSeed(seed, cfg, demand.GetTrajectorySpanProcessor()), nil
+}
+
+// swarmLoadConfig 加载默认 config.yaml。
+// 对齐 Python: get_config()（含 _normalize_config 后处理）。
+func swarmLoadConfig() (map[string]any, error) {
+	c, err := configutil.New("", configutil.WithNormalize(configutil.NormalizeConfig))
+	if err != nil {
+		return nil, err
+	}
+	return c.Load()
 }

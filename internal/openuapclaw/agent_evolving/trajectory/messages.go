@@ -12,10 +12,28 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// messageProjection 从窗口、completion 与工具结果累积一段对话。
+// Python: messages.py _MessageProjection。
+type messageProjection struct {
+	messages               []map[string]any
+	issues                 []map[string]any
+	seenMessageIDs         map[string]struct{}
+	unconfirmedCompletions []int
+	toolResults            map[string]int
+	toolCallNames          map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // MessageField 消息投影可选取的字段名。
 // Python: messages.py MessageField = Literal["content","reasoning_content","name","tool_calls","tool_call_id"]。
 type MessageField = string
 
+// ──────────────────────────── 常量 ────────────────────────────
+// promptAttachmentHistoryMetadataKey PromptAttachment 的历史元数据键。
+// Python: messages.py _PROMPT_ATTACHMENT_HISTORY_METADATA_KEY。
+const promptAttachmentHistoryMetadataKey = "_openjiuwen_prompt_attachment_history"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // DefaultEvolutionMessageFields 演进投影的默认字段集。
 // Python: DEFAULT_EVOLUTION_MESSAGE_FIELDS。
 var DefaultEvolutionMessageFields = map[string]struct{}{
@@ -34,12 +52,112 @@ var messageFieldsSelectable = func() map[string]struct{} {
 	return fields
 }()
 
-// promptAttachmentHistoryMetadataKey PromptAttachment 的历史元数据键。
-// Python: messages.py _PROMPT_ATTACHMENT_HISTORY_METADATA_KEY。
-const promptAttachmentHistoryMetadataKey = "_openjiuwen_prompt_attachment_history"
+// ──────────────────────────── 导出函数 ────────────────────────────
+// ToolCallID 从扁平或 OpenAI 嵌套输入读 tool-call ID。
+// Python: messages.py tool_call_id。
+func ToolCallID(toolCall map[string]any) any { return toolCallField(toolCall, "id") }
+
+// ToolCallName 从扁平或 OpenAI 嵌套输入读 tool-call 名。
+// Python: messages.py tool_call_name。
+func ToolCallName(toolCall map[string]any) any { return toolCallField(toolCall, "name") }
+
+// ToolCallArguments 从扁平或 OpenAI 嵌套输入读 tool-call 参数。
+// Python: messages.py tool_call_arguments。
+func ToolCallArguments(toolCall map[string]any) any { return toolCallField(toolCall, "arguments") }
+
+// ProjectTrajectoryMessages 把轨迹投影为脱离的聊天消息及其缺陷。
+// 每次模型请求贡献其发送的上下文窗口（由 context.window.commit 链重建）；
+// 早前窗口已贡献的消息按 message_id 识别，不重复。请求随后贡献其
+// completions，工具 span 贡献其结果。后窗口复述的 completion/工具结果只保留
+// 一次：工具结果取模型拿到的内容，completion 保留模型产出的内容。
+// 无提交窗口的请求按现状贡献其记录的 prompt 并报告
+// missing_context_window；不猜测其消息中哪些早前请求已有。
+// 压缩请求不贡献任何消息：其 prompt 关于对话而非属于对话。
+// invoke_local=True（TTSE detect/induce）把缺窗口 prompt 或已提交窗口切片到
+// 最后一条真实 user 消息（选切点时跳过 <system-reminder> 附件 user）。
+// 同一投影中后续 span 不重追加该 prompt，只加 completions/tools。
+// Python: messages.py project_trajectory_messages。
+func ProjectTrajectoryMessages(trajectory *Trajectory, fields map[string]struct{}, invokeLocal bool) ([]map[string]any, []map[string]any, error) {
+	selectedFields := fields
+	if selectedFields == nil {
+		selectedFields = DefaultEvolutionMessageFields
+	}
+	for field := range selectedFields {
+		if _, selectable := messageFieldsSelectable[field]; !selectable {
+			return nil, nil, fmt.Errorf("unknown trajectory message fields: %s", field)
+		}
+	}
+	replay := ReplayWindows(trajectory)
+	projection := newMessageProjection()
+	// 间隙只说明主体的某事件未被捕获（如窗口外的 ask_user 记录在 agent span
+	// 上）；后续提交仍可回放，不会使消息变错。
+	for _, issue := range replay.Issues {
+		if code, _ := issue["code"].(string); code != "v2.sequence_gap" {
+			projection.issues = append(projection.issues, issue)
+		}
+	}
+	spans := IterSpans(trajectory)
+	sort.SliceStable(spans, func(i, j int) bool {
+		return compareSpanSortKey(SpanSortKeyOf(spans[i]), SpanSortKeyOf(spans[j])) < 0
+	})
+	for _, span := range spans {
+		category := SpanCategory(span)
+		if category == "llm" {
+			if IsCompactionSpan(span) {
+				continue
+			}
+			rawPrompt, rawCompletions := ReadLLMExchange(span)
+			window := WindowForInference(replay, span)
+			if window == nil {
+				projection.issues = append(projection.issues, map[string]any{
+					"code":    "missing_context_window",
+					"message": "model request has no committed context window",
+					"span_id": fmt.Sprint(span["spanId"]),
+				})
+				prompt := make([]map[string]any, 0, len(rawPrompt))
+				for _, message := range rawPrompt {
+					prompt = append(prompt, normalizeMessage(message))
+				}
+				if invokeLocal {
+					if len(projection.messages) == 0 {
+						projection.addPrompt(trimPromptToLastUser(prompt))
+					}
+				} else {
+					projection.addPrompt(prompt)
+				}
+			} else {
+				if invokeLocal {
+					window = trimPromptToLastUser(window)
+				}
+				projection.addWindow(window)
+			}
+			completions := make([]map[string]any, 0, len(rawCompletions))
+			for _, message := range rawCompletions {
+				completions = append(completions, normalizeMessage(message))
+			}
+			projection.addCompletions(completions)
+			continue
+		}
+		if category == "tool" {
+			projection.addToolResult(ReadToolCall(span))
+		}
+	}
+	messages := make([]map[string]any, 0, len(projection.messages))
+	for _, message := range projection.messages {
+		messages = append(messages, selectFields(message, selectedFields))
+	}
+	return messages, projection.issues, nil
+}
+
+// TrajectoryToMessages 把规范 span 投影为脱离的 OpenAI 兼容消息。
+// 见 ProjectTrajectoryMessages（它同时返回 issues）。
+// Python: messages.py trajectory_to_messages。
+func TrajectoryToMessages(trajectory *Trajectory, fields map[string]struct{}, invokeLocal bool) ([]map[string]any, error) {
+	messages, _, err := ProjectTrajectoryMessages(trajectory, fields, invokeLocal)
+	return messages, err
+}
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // messageField 消息字段读取（映射形态）。
 // Python: messages.py _field。
 func messageField(value map[string]any, name string) any {
@@ -64,18 +182,6 @@ func toolCallField(toolCall map[string]any, name string) any {
 	}
 	return value
 }
-
-// ToolCallID 从扁平或 OpenAI 嵌套输入读 tool-call ID。
-// Python: messages.py tool_call_id。
-func ToolCallID(toolCall map[string]any) any { return toolCallField(toolCall, "id") }
-
-// ToolCallName 从扁平或 OpenAI 嵌套输入读 tool-call 名。
-// Python: messages.py tool_call_name。
-func ToolCallName(toolCall map[string]any) any { return toolCallField(toolCall, "name") }
-
-// ToolCallArguments 从扁平或 OpenAI 嵌套输入读 tool-call 参数。
-// Python: messages.py tool_call_arguments。
-func ToolCallArguments(toolCall map[string]any) any { return toolCallField(toolCall, "arguments") }
 
 // jsonText JSON 紧凑序列化（非字符串值）；字符串原样。
 // Python: messages.py _json_text。
@@ -271,17 +377,6 @@ func sameAssistantTurn(completion, message map[string]any) bool {
 	return jsonText(completion["content"]) == jsonText(message["content"])
 }
 
-// messageProjection 从窗口、completion 与工具结果累积一段对话。
-// Python: messages.py _MessageProjection。
-type messageProjection struct {
-	messages               []map[string]any
-	issues                 []map[string]any
-	seenMessageIDs         map[string]struct{}
-	unconfirmedCompletions []int
-	toolResults            map[string]int
-	toolCallNames          map[string]any
-}
-
 func newMessageProjection() *messageProjection {
 	return &messageProjection{
 		seenMessageIDs: map[string]struct{}{},
@@ -389,96 +484,4 @@ func (p *messageProjection) rememberToolCallNames(message map[string]any) {
 			p.toolCallNames[fmt.Sprint(callID)] = copyJSON(name)
 		}
 	}
-}
-
-// ProjectTrajectoryMessages 把轨迹投影为脱离的聊天消息及其缺陷。
-// 每次模型请求贡献其发送的上下文窗口（由 context.window.commit 链重建）；
-// 早前窗口已贡献的消息按 message_id 识别，不重复。请求随后贡献其
-// completions，工具 span 贡献其结果。后窗口复述的 completion/工具结果只保留
-// 一次：工具结果取模型拿到的内容，completion 保留模型产出的内容。
-// 无提交窗口的请求按现状贡献其记录的 prompt 并报告
-// missing_context_window；不猜测其消息中哪些早前请求已有。
-// 压缩请求不贡献任何消息：其 prompt 关于对话而非属于对话。
-// invoke_local=True（TTSE detect/induce）把缺窗口 prompt 或已提交窗口切片到
-// 最后一条真实 user 消息（选切点时跳过 <system-reminder> 附件 user）。
-// 同一投影中后续 span 不重追加该 prompt，只加 completions/tools。
-// Python: messages.py project_trajectory_messages。
-func ProjectTrajectoryMessages(trajectory *Trajectory, fields map[string]struct{}, invokeLocal bool) ([]map[string]any, []map[string]any, error) {
-	selectedFields := fields
-	if selectedFields == nil {
-		selectedFields = DefaultEvolutionMessageFields
-	}
-	for field := range selectedFields {
-		if _, selectable := messageFieldsSelectable[field]; !selectable {
-			return nil, nil, fmt.Errorf("unknown trajectory message fields: %s", field)
-		}
-	}
-	replay := ReplayWindows(trajectory)
-	projection := newMessageProjection()
-	// 间隙只说明主体的某事件未被捕获（如窗口外的 ask_user 记录在 agent span
-	// 上）；后续提交仍可回放，不会使消息变错。
-	for _, issue := range replay.Issues {
-		if code, _ := issue["code"].(string); code != "v2.sequence_gap" {
-			projection.issues = append(projection.issues, issue)
-		}
-	}
-	spans := IterSpans(trajectory)
-	sort.SliceStable(spans, func(i, j int) bool {
-		return compareSpanSortKey(SpanSortKeyOf(spans[i]), SpanSortKeyOf(spans[j])) < 0
-	})
-	for _, span := range spans {
-		category := SpanCategory(span)
-		if category == "llm" {
-			if IsCompactionSpan(span) {
-				continue
-			}
-			rawPrompt, rawCompletions := ReadLLMExchange(span)
-			window := WindowForInference(replay, span)
-			if window == nil {
-				projection.issues = append(projection.issues, map[string]any{
-					"code":    "missing_context_window",
-					"message": "model request has no committed context window",
-					"span_id": fmt.Sprint(span["spanId"]),
-				})
-				prompt := make([]map[string]any, 0, len(rawPrompt))
-				for _, message := range rawPrompt {
-					prompt = append(prompt, normalizeMessage(message))
-				}
-				if invokeLocal {
-					if len(projection.messages) == 0 {
-						projection.addPrompt(trimPromptToLastUser(prompt))
-					}
-				} else {
-					projection.addPrompt(prompt)
-				}
-			} else {
-				if invokeLocal {
-					window = trimPromptToLastUser(window)
-				}
-				projection.addWindow(window)
-			}
-			completions := make([]map[string]any, 0, len(rawCompletions))
-			for _, message := range rawCompletions {
-				completions = append(completions, normalizeMessage(message))
-			}
-			projection.addCompletions(completions)
-			continue
-		}
-		if category == "tool" {
-			projection.addToolResult(ReadToolCall(span))
-		}
-	}
-	messages := make([]map[string]any, 0, len(projection.messages))
-	for _, message := range projection.messages {
-		messages = append(messages, selectFields(message, selectedFields))
-	}
-	return messages, projection.issues, nil
-}
-
-// TrajectoryToMessages 把规范 span 投影为脱离的 OpenAI 兼容消息。
-// 见 ProjectTrajectoryMessages（它同时返回 issues）。
-// Python: messages.py trajectory_to_messages。
-func TrajectoryToMessages(trajectory *Trajectory, fields map[string]struct{}, invokeLocal bool) ([]map[string]any, error) {
-	messages, _, err := ProjectTrajectoryMessages(trajectory, fields, invokeLocal)
-	return messages, err
 }

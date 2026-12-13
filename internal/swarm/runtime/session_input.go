@@ -17,13 +17,6 @@ import (
 // SessionInputMode 会话补充输入的意图（别名）。
 type SessionInputMode = sessionpkg.SessionInputMode
 
-const (
-	// SessionInputModeSteer 转向（别名）
-	SessionInputModeSteer = sessionpkg.SessionInputModeSteer
-	// SessionInputModeFollowUp 追加（别名）
-	SessionInputModeFollowUp = sessionpkg.SessionInputModeFollowUp
-)
-
 // SessionInputRejectedError 已知拒收：输入未到达 SDK 队列（别名）。
 type SessionInputRejectedError = sessionpkg.SessionInputRejectedError
 
@@ -34,6 +27,12 @@ type SessionInputTargetError = sessionpkg.SessionInputTargetError
 type SessionInputQueueRequiredError = sessionpkg.SessionInputQueueRequiredError
 
 // ──────────────────────────── 常量 ────────────────────────────
+const (
+	// SessionInputModeSteer 转向（别名）
+	SessionInputModeSteer = sessionpkg.SessionInputModeSteer
+	// SessionInputModeFollowUp 追加（别名）
+	SessionInputModeFollowUp = sessionpkg.SessionInputModeFollowUp
+)
 
 const (
 	// sessionInputRejectedCode 已知拒收错误码（别名）。
@@ -44,18 +43,7 @@ const (
 	sessionInputQueueRequiredCode = sessionpkg.SessionInputQueueRequiredCode
 )
 
-// isTruthySessionInputValue 复刻 Python 真值判断（别名转发，既有调用方不动）。
-func isTruthySessionInputValue(value any) bool {
-	return sessionpkg.IsTruthySessionInputValue(value)
-}
-
-// normalizeSessionInputRaw 归一化输入意图取值（别名转发，既有测试不动）。
-func normalizeSessionInputRaw(value any) string {
-	return sessionpkg.NormalizeSessionInputRaw(value)
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// ResolveSessionInputMode 归一化 input_mode 与其遗留别名（别名转发）。
 	ResolveSessionInputMode = sessionpkg.ResolveSessionInputMode
@@ -66,3 +54,14 @@ var (
 	// ValidateSessionInput 补充输入整体形状校验（别名转发）。
 	ValidateSessionInput = sessionpkg.ValidateSessionInput
 )
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// isTruthySessionInputValue 复刻 Python 真值判断（别名转发，既有调用方不动）。
+func isTruthySessionInputValue(value any) bool {
+	return sessionpkg.IsTruthySessionInputValue(value)
+}
+
+// normalizeSessionInputRaw 归一化输入意图取值（别名转发，既有测试不动）。
+func normalizeSessionInputRaw(value any) string {
+	return sessionpkg.NormalizeSessionInputRaw(value)
+}

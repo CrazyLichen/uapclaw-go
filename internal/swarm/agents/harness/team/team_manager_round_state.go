@@ -355,37 +355,6 @@ func (m *TeamManager) generationMatchesLocked(sessionID string, generation int) 
 	return m.sessionGenerations[sessionID] == generation
 }
 
-// derefGeneration 指针代次解引用（nil → 0）。
-func derefGeneration(generation *int) int {
-	if generation == nil {
-		return 0
-	}
-	return *generation
-}
-
-// unusedStrings 保留 strings 引用（供后续扩展日志字段）。
-var _ = strings.TrimSpace
-
-// SessionWaiterCount 会话当前 waiter 数（监控/诊断面）。
-func (m *TeamManager) SessionWaiterCount(sessionID string) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.pendingWaitersTM[sessionID])
-}
-
-// SessionWaiterIDs 会话当前 waiter 的 requestID 列表（监控/诊断面）。
-func (m *TeamManager) SessionWaiterIDs(sessionID string) []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	ids := make([]string, 0, len(m.pendingWaitersTM[sessionID]))
-	for _, w := range m.pendingWaitersTM[sessionID] {
-		ids = append(ids, w.RequestID)
-	}
-	return ids
-}
-
-// ──────────────────────────── 回合账本（25.6 批三回填，D-25.2b-15） ────────────────────────────
-
 // ActiveTeamRound 一个已提交团队交互回合的进程内所有权账本。
 // Python: _ActiveTeamRound (team_manager.py:259-271)。
 type ActiveTeamRound struct {
@@ -680,4 +649,35 @@ func (m *TeamManager) isWorkflowTerminalEventLocked(eventType string, event map[
 		return true
 	}
 	return false
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// unusedStrings 保留 strings 引用（供后续扩展日志字段）。
+var _ = strings.TrimSpace
+
+// SessionWaiterCount 会话当前 waiter 数（监控/诊断面）。
+func (m *TeamManager) SessionWaiterCount(sessionID string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.pendingWaitersTM[sessionID])
+}
+
+// SessionWaiterIDs 会话当前 waiter 的 requestID 列表（监控/诊断面）。
+func (m *TeamManager) SessionWaiterIDs(sessionID string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := make([]string, 0, len(m.pendingWaitersTM[sessionID]))
+	for _, w := range m.pendingWaitersTM[sessionID] {
+		ids = append(ids, w.RequestID)
+	}
+	return ids
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// derefGeneration 指针代次解引用（nil → 0）。
+func derefGeneration(generation *int) int {
+	if generation == nil {
+		return 0
+	}
+	return *generation
 }

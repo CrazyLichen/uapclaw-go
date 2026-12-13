@@ -22,19 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 路由参数与保留键。← reliable_router.py:59-68
-var (
-	// reservedRequestDefaultKeys deployment.request_defaults 的保留键
-	reservedRequestDefaultKeys = map[string]bool{"model": true, "messages": true, "deployment": true, "stream": true}
-	// routingInternalKeys 路由专用参数（review 9）：由 RoutingContext 承载、
-	// 供策略消费，不属于 provider 请求体。合并 request_defaults 与
-	// request_kwargs 时统一剔除，避免随请求发给上游（严格网关会对未知
-	// 字段返回 400）。
-	routingInternalKeys = map[string]bool{"session_id": true, "tags": true}
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ReliableRouter 可靠性路由器 - 集成状态管理，策略选择，健康检查。
 // ← reliable_router.py:47 ReliableRouter
 //
@@ -58,8 +45,6 @@ type ReliableRouter struct {
 	// HealthChecker 健康检查（可选，用于加速恢复）← py:96-101
 	HealthChecker *health.SDKHealthChecker
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // RouterParams ReliableRouter 构造参数（对齐 py:59-66 __init__ 签名）。
 type RouterParams struct {
@@ -89,507 +74,6 @@ type RouterParams struct {
 	ModelGroupID string
 	// HTTPClient 注入 HTTP 客户端（测试用）
 	HTTPClient *http.Client
-}
-
-// NewReliableRouter 构造。← reliable_router.py:59-103 __init__
-func NewReliableRouter(p RouterParams) *ReliableRouter {
-	base := NewBaseRouter(p.Deployments, p.NumRetries, p.Timeout, p.HTTPClient)
-	if p.NumRetries == 0 {
-		base.NumRetries = 3 // ← py:61 num_retries: int = 3
-	}
-	if p.Timeout == 0 {
-		base.Timeout = 30.0 // ← py:62 timeout: float = 30.0
-	}
-	cooldownTime := p.CooldownTime
-	if cooldownTime == 0 {
-		cooldownTime = 60.0 // ← py:63 cooldown_time: float = 60.0
-	}
-
-	// 状态管理 ← py:70（覆盖 BaseRouter.state，ReliableRouter 是唯一写入方）
-	state := intelliroutercore.NewLocalRouterState()
-	base.State = state
-
-	// 策略 ← py:71-79
-	var strat strategy.Strategy
-	if p.Strategy != nil {
-		strat = p.Strategy // ← py:73-74 策略实例优先
-	} else {
-		strategyType := p.StrategyType
-		if strategyType == "" {
-			strategyType = "simple-shuffle" // ← py:60 默认
-		}
-		var err error
-		strat, err = createStrategy(strategyType, p.StrategyKwargs)
-		if err != nil {
-			// ← py:99-100 create_strategy 未知策略抛 ValueError；
-			// Go 侧构造函数无 error 返回（对齐调用面），以 panic 表达
-			// 编程错误（与 Python 未捕获 ValueError 等价的 fail-fast）
-			panic(err)
-		}
-	}
-
-	r := &ReliableRouter{
-		BaseRouter:   base,
-		Strategy:     strat,
-		CooldownTime: cooldownTime,
-		EventBus:     p.EventBus,
-	}
-	if r.EventBus == nil {
-		r.EventBus = &observability.EventBus{} // ← py:90 event_bus or EventBus()
-	}
-	if p.ModelGroupID != "" {
-		r.ModelGroupID = &p.ModelGroupID
-	}
-
-	// 同步 deployment 自带的初始状态（如配置中声明的 COOLDOWN）到 state，
-	// 避免 deployment 对象与 state 两套状态并存且互不可见。← py:83-89
-	for _, dep := range p.Deployments {
-		if dep.Status == intelliroutercore.DeploymentStatusCooldown {
-			state.DeploymentStatuses[dep.ID] = intelliroutercore.DeploymentStatusCooldown
-			if dep.CooldownUntil != nil {
-				state.CooldownUntil[dep.ID] = dep.CooldownUntil
-			} else {
-				until := nowSec() + r.CooldownTime // ← py:87-88
-				state.CooldownUntil[dep.ID] = &until
-			}
-		}
-	}
-	// 把部署声明的 tpm/rpm 配额接入 state ← py:90-96
-	r.syncQuotaState(p.Deployments)
-
-	// 注入 _available_deployments_for_model 覆写钩子（py:206-212 review 16：
-	// Python 子类覆写，Go 无虚方法派发，必须构造期注入）
-	r.hookAvailableDeploymentsForModel = r.availableDeploymentsForModel
-
-	// 健康检查（可选，用于加速恢复）← py:96-101
-	if p.EnableHealthCheck {
-		// ← py:97-101 SDKHealthChecker(deployments, state, check_interval)
-		r.HealthChecker = health.NewSDKHealthChecker(p.Deployments, state, p.HealthCheckInterval, 0, nil, 0, p.HTTPClient)
-	}
-	return r
-}
-
-// Completion 可靠性 completion - 自动路由选择和重试。
-// ← reliable_router.py:415-630 completion
-func (r *ReliableRouter) Completion(ctx context.Context, model string, messages []map[string]any, deployment *intelliroutercore.Deployment, kwargs map[string]any) (map[string]any, error) {
-	// ← py:424-426 显式指定部署：跳过选路与重试循环，直接转发
-	if deployment != nil {
-		return r.completionOnDeployment(ctx, model, messages, deployment, kwargs)
-	}
-	requestID := observability.NewRequestID()
-	available := r.getAvailableDeployments(model)
-	requestExtra := r.requestExtra()
-	if len(available) == 0 {
-		// 计数口径配对：先发 REQUEST_STARTED 使 total_requests +1，
-		// 再发 EXHAUSTED（py:431-436 注释）
-		r.EventBus.Emit(routingEvent(observability.EventTypeRequestStarted, requestID, model, requestExtra))
-		msg := "No available deployments"
-		r.EventBus.Emit(exhaustedEvent(requestID, model, nil, &msg, requestExtra))
-		return nil, intellirouter.NewNoDeploymentAvailable(model, "No available deployments")
-	}
-
-	totalAttempts := minInt(r.NumRetries+1, len(available)) // ← py:440
-	started := routingEvent(observability.EventTypeRequestStarted, requestID, model, requestExtra)
-	started.TotalAttempts = totalAttempts
-	r.EventBus.Emit(started)
-
-	context := intelliroutercore.NewRoutingContext(model, messages, kwargs)
-	var _ = 0 // depErr 使用共享 depError（见 helpers.go）
-	var errors []depError
-	overallStart := nowSec()
-	var lastFailureMetadata map[string]any
-
-	for attempt := 0; attempt < totalAttempts; attempt++ { // ← py:456 for attempt in range(total_attempts)
-		selected := r.selectDeployment(available, context) // ← py:457
-		if selected == nil {
-			if len(errors) > 0 {
-				break // ← py:459-460
-			}
-			// ← py:462-471 补发 EXHAUSTED
-			msg := "No deployment matched routing strategy"
-			r.EventBus.Emit(exhaustedEvent(requestID, model, nil, &msg, requestExtra))
-			return nil, intellirouter.NewNoDeploymentAvailable(model, "No deployment matched routing strategy")
-		}
-		context.MarkAttempt(selected)
-		// request_defaults 校验（含保留键时抛 ValueError）放在 try 内
-		//（意见 C）：跳过 d1 由其他部署服务 ← py:473-481 注释
-		requestKwargs, kwerr := r.requestKwargsForDeployment(selected, kwargs)
-		startTime := nowSec()
-		if kwerr == nil {
-			actualModel := actualModelOf(model, selected)
-			var response map[string]any
-			response, kwerr = r.BaseRouter.Completion(ctx, actualModel, messages, selected, requestKwargs)
-			if kwerr == nil {
-				endTime := nowSec()
-				latency := endTime - startTime
-				// usage 按 0 处理（review 6，py:494-496）
-				usage := usageFromResponse(response)
-				tokens := intOfAny(usage["completion_tokens"])
-				promptTokens := intOfAny(usage["prompt_tokens"])
-				// router 层是 state 的唯一写入方；不再调 strategy.on_success ← py:499-501
-				r.State.OnSuccess(selected.ID, latency, tokens)
-				context.SetSuccess(selected, response)
-				routeMetadata := r.routeMetadata(selected, map[string]any{"attempt": attempt + 1})
-				ev := routingEvent(observability.EventTypeRequestSucceeded, requestID, model, routeMetadata)
-				ev.DeploymentID = &selected.ID
-				ev.Provider = &selected.Provider
-				ev.Latency = &latency
-				ev.PromptTokens = &promptTokens
-				ev.CompletionTokens = &tokens
-				total := promptTokens + tokens
-				ev.TotalTokens = &total
-				ev.Attempt = attempt + 1
-				ev.TotalAttempts = totalAttempts
-				r.EventBus.Emit(ev)
-				return response, nil
-			}
-		}
-		e := kwerr
-		// ← py:523-529 失败记账：请求侧错误不 on_failure 不冷却（review 7）
-		if !isRequestSideError(e) {
-			r.State.OnFailure(selected.ID, e, r.CooldownTime)
-		}
-		context.SetFailure(e)
-		errors = append(errors, depError{selected.ID, e.Error()})
-		lastFailureMetadata = r.routeMetadata(selected, map[string]any{
-			"attempt": attempt + 1, "fallback_reason": fallbackReasonFromError(e),
-		})
-
-		// ← py:531-543 strict fail-fast：non-fallbackable 错误直接抛
-		if r.usesStrictFallbackErrors() && !isFallbackableError(e, false) {
-			r.emitTerminalExhausted(requestID, model, overallStart, attempt+1, totalAttempts, e,
-				firstNonNil(lastFailureMetadata, requestExtra))
-			return nil, e
-		}
-
-		// ← py:545 剔除已失败部署
-		available = removeDeployment(available, selected.ID)
-		canRetry := attempt < totalAttempts-1 && len(available) > 0
-		if canRetry {
-			ev := routingEvent(observability.EventTypeRequestRetried, requestID, model,
-				r.routeMetadata(selected, map[string]any{"fallback_reason": fallbackReasonFromError(e)}))
-			ev.DeploymentID = &selected.ID
-			ev.Provider = &selected.Provider
-			ev.Attempt = attempt + 1
-			ev.TotalAttempts = totalAttempts
-			errType := fallbackReasonFromError(e)
-			ev.ErrorType = &errType
-			msg := e.Error()
-			ev.ErrorMessage = &msg
-			r.EventBus.Emit(ev)
-		}
-		if len(available) == 0 {
-			break // ← py:559-560
-		}
-	}
-
-	// ← py:562-573 终态事件 + AllDeploymentsFailed
-	ev := exhaustedEvent(requestID, model, ptrFloat(nowSec()-overallStart), contextErrMsg(context),
-		firstNonNil(lastFailureMetadata, requestExtra))
-	ev.Attempt = len(errors)
-	ev.TotalAttempts = totalAttempts
-	if context.Error != nil {
-		errType := fallbackReasonFromError(context.Error)
-		ev.ErrorType = &errType
-	}
-	r.EventBus.Emit(ev)
-	return nil, allDeploymentsFailed(model, errors)
-}
-
-// StreamCompletion 可靠性流式 completion - 自动路由选择和重试。
-// ← reliable_router.py:730-1043 stream_completion（async generator → channel）
-//
-// Retry only happens before the first chunk is received. Once streaming
-// starts, mid-stream errors are raised directly.（py:736-738 原文）
-//
-// 意见 B：首个可见 chunk 之前的 chunk（如 role-only 头部块）先进缓冲、
-// 不产出——首个可见 token 前失败切部署时，新部署重发头部 chunk 会让消费者
-// 收到重复的 role 块。（py:845-849 原文）
-func (r *ReliableRouter) StreamCompletion(ctx context.Context, model string, messages []map[string]any, kwargs map[string]any) <-chan StreamChunk {
-	out := make(chan StreamChunk)
-	go func() {
-		defer close(out)
-		available := r.getAvailableDeployments(model)
-		if len(available) == 0 {
-			// 与 completion() 对齐：无可用部署也发 EXHAUSTED（py:741-757）。
-			// 注意用 REQUEST_STARTED 而非 STREAM_STARTED——此路径连可用性
-			// 检查都未通过，不应计入 streams。
-			requestID := observability.NewRequestID()
-			requestExtra := r.requestExtra()
-			r.EventBus.Emit(routingEvent(observability.EventTypeRequestStarted, requestID, model, requestExtra))
-			msg := "No available deployments"
-			r.EventBus.Emit(exhaustedEvent(requestID, model, nil, &msg, requestExtra))
-			out <- StreamChunk{Err: intellirouter.NewNoDeploymentAvailable(model, "No available deployments")}
-			return
-		}
-
-		requestID := observability.NewRequestID()
-		requestExtra := r.requestExtra()
-		context := intelliroutercore.NewRoutingContext(model, messages, kwargs)
-		totalAttempts := minInt(r.NumRetries+1, len(available))
-		started := routingEvent(observability.EventTypeStreamStarted, requestID, model, requestExtra)
-		started.TotalAttempts = totalAttempts
-		r.EventBus.Emit(started)
-		overallStart := nowSec()
-		var _ = 0 // depErr 使用共享 depError（见 helpers.go）
-		var errors []depError
-		var lastFailureMetadata map[string]any
-		// 意见 A：消费者中断可能发生在首个 chunk 之前，提前初始化 ← py:768-770
-		var selected *intelliroutercore.Deployment
-		chunkCount := 0
-
-		for attempt := 0; attempt < totalAttempts; attempt++ { // ← py:772
-			selected = r.selectDeployment(available, context)
-			if selected == nil {
-				if len(errors) > 0 {
-					break
-				}
-				msg := "No deployment matched routing strategy"
-				r.EventBus.Emit(exhaustedEvent(requestID, model, nil, &msg, requestExtra))
-				out <- StreamChunk{Err: intellirouter.NewNoDeploymentAvailable(model, "No deployment matched routing strategy")}
-				return
-			}
-			context.MarkAttempt(selected)
-			visibleOutputStarted := false
-			routeSelectedEmitted := false
-			ttfb := 0.0
-
-			requestKwargs, kwerr := r.requestKwargsForDeployment(selected, kwargs)
-			if kwerr == nil {
-				actualModel := actualModelOf(model, selected)
-				startTime := nowSec()
-				chunkCount = 0
-				var streamUsage map[string]any
-				var pendingChunks []map[string]any // 意见 B 缓冲（py:849）
-				var streamErr error
-				for sc := range r.BaseRouter.CompletionStream(ctx, actualModel, messages, selected, requestKwargs) {
-					if sc.Err != nil {
-						streamErr = sc.Err
-						break
-					}
-					chunk := sc.Chunk
-					chunkCount++
-					if usage, ok := chunk["usage"].(map[string]any); ok && len(usage) > 0 {
-						// 取最后一份非空 usage 作为整条流的用量（py:837-843）
-						streamUsage = usage
-					}
-					if !visibleOutputStarted && hasVisibleStreamOutput(chunk) {
-						visibleOutputStarted = true
-						ttfb = nowSec() - startTime // ← py:856-857
-						ev := routingEvent(observability.EventTypeStreamRouteSelected, requestID, model,
-							r.routeMetadata(selected, map[string]any{"attempt": attempt + 1, "ttft": ttfb}))
-						ev.DeploymentID = &selected.ID
-						ev.Provider = &selected.Provider
-						ev.Latency = &ttfb
-						ev.Attempt = attempt + 1
-						ev.TotalAttempts = totalAttempts
-						r.EventBus.Emit(ev)
-						routeSelectedEmitted = true
-						// 意见 B：先放行缓冲的头部 chunk，再放行当前 chunk（py:869-871）
-						for _, buffered := range pendingChunks {
-							if !emitChunk(out, ctx, buffered) {
-								return // 消费者中断
-							}
-						}
-						pendingChunks = nil
-						if !emitChunk(out, ctx, chunk) {
-							return
-						}
-					} else if visibleOutputStarted {
-						if !emitChunk(out, ctx, chunk) {
-							return
-						}
-					} else {
-						pendingChunks = append(pendingChunks, chunk)
-					}
-				}
-				// 消费者中断检测（GeneratorExit/CancelledError 等价）
-				if ctx.Err() != nil {
-					r.emitStreamCancelled(requestID, model, selected, overallStart, chunkCount)
-					return
-				}
-				if streamErr == nil {
-					// 意见 B：流正常结束但从未出现可见 chunk：flush 缓冲（py:891-896）
-					for _, buffered := range pendingChunks {
-						if !emitChunk(out, ctx, buffered) {
-							return
-						}
-					}
-					pendingChunks = nil
-					// 流结束后用真实数据更新 state（review 8，py:898-903）
-					latency := nowSec() - startTime
-					tokens := intOfAny(streamUsage["completion_tokens"])
-					promptTokens := intOfAny(streamUsage["prompt_tokens"])
-					r.State.OnSuccess(selected.ID, latency, tokens)
-					context.SetSuccess(selected, nil)
-					extra := r.routeMetadata(selected, map[string]any{"attempt": attempt + 1})
-					if routeSelectedEmitted {
-						extra["ttft"] = ttfb
-					}
-					ev := routingEvent(observability.EventTypeStreamSucceeded, requestID, model, extra)
-					ev.DeploymentID = &selected.ID
-					ev.Provider = &selected.Provider
-					lat := nowSec() - overallStart
-					ev.Latency = &lat
-					ev.PromptTokens = &promptTokens
-					ev.CompletionTokens = &tokens
-					total := promptTokens + tokens
-					ev.TotalTokens = &total
-					ev.Attempt = attempt + 1
-					ev.TotalAttempts = totalAttempts
-					ev.ChunkCount = &chunkCount
-					r.EventBus.Emit(ev)
-					return // ← py:933
-				}
-				kwerr = streamErr
-			}
-			e := kwerr
-			// 请求侧错误不计失败、不冷却（review 7，py:936-939）
-			if !isRequestSideError(e) {
-				r.State.OnFailure(selected.ID, e, r.CooldownTime)
-			}
-			if visibleOutputStarted {
-				// 可见输出已交付，重试不安全直接抛：补 EXHAUSTED 终态
-				//（py:940-953）
-				r.emitTerminalExhausted(requestID, model, overallStart, attempt+1, totalAttempts, e,
-					r.routeMetadata(selected, map[string]any{"fallback_reason": fallbackReasonFromError(e)}))
-				out <- StreamChunk{Err: e}
-				return
-			}
-			if r.usesStrictFallbackErrors() && !isFallbackableError(e, false) {
-				// strict fail-fast（py:954-966）
-				r.emitTerminalExhausted(requestID, model, overallStart, attempt+1, totalAttempts, e,
-					r.routeMetadata(selected, map[string]any{"fallback_reason": fallbackReasonFromError(e)}))
-				out <- StreamChunk{Err: e}
-				return
-			}
-			context.SetFailure(e)
-			errors = append(errors, depError{selected.ID, e.Error()})
-			lastFailureMetadata = r.routeMetadata(selected, map[string]any{
-				"attempt": attempt + 1, "fallback_reason": fallbackReasonFromError(e),
-			})
-			available = removeDeployment(available, selected.ID)
-			if attempt < totalAttempts-1 && len(available) > 0 {
-				ev := routingEvent(observability.EventTypeRequestRetried, requestID, model,
-					r.routeMetadata(selected, map[string]any{"fallback_reason": fallbackReasonFromError(e)}))
-				ev.DeploymentID = &selected.ID
-				ev.Provider = &selected.Provider
-				ev.Attempt = attempt + 1
-				ev.TotalAttempts = totalAttempts
-				errType := fallbackReasonFromError(e)
-				ev.ErrorType = &errType
-				msg := e.Error()
-				ev.ErrorMessage = &msg
-				r.EventBus.Emit(ev)
-			}
-			if len(available) == 0 {
-				break
-			}
-		}
-
-		// ← py:1031-1042 终态 + AllDeploymentsFailed
-		ev := exhaustedEvent(requestID, model, ptrFloat(nowSec()-overallStart), contextErrMsg(context),
-			firstNonNil(lastFailureMetadata, requestExtra))
-		ev.Attempt = len(errors)
-		ev.TotalAttempts = totalAttempts
-		if context.Error != nil {
-			errType := fallbackReasonFromError(context.Error)
-			ev.ErrorType = &errType
-		}
-		r.EventBus.Emit(ev)
-		out <- StreamChunk{Err: allDeploymentsFailed(model, errors)}
-	}()
-	return out
-}
-
-// UpdateDeployments 更新部署列表（热替换）。← reliable_router.py:1063-1109
-func (r *ReliableRouter) UpdateDeployments(newDeployments []*intelliroutercore.Deployment) {
-	r.deploymentsLock.Lock()
-	oldIDs := map[string]bool{}
-	for _, dep := range r.Deployments {
-		oldIDs[dep.ID] = true
-	}
-	newIDs := map[string]bool{}
-	for _, dep := range newDeployments {
-		newIDs[dep.ID] = true
-	}
-	var removedIDs []string
-	for id := range oldIDs {
-		if !newIDs[id] {
-			removedIDs = append(removedIDs, id)
-		}
-	}
-
-	r.Deployments = newDeployments
-	r.buildModelIndices()
-	// 仅清理本 router 之前管理、且已从新列表移除的部署状态——不能按新
-	// 列表全集反向清理，多个 router 可能共享同一 state ← py:1079-1083
-	if len(removedIDs) > 0 {
-		for _, depID := range removedIDs {
-			r.State.RemoveDeployment(depID)
-		}
-	}
-	// 为新列表中的部署初始化 tpm/rpm 配额条目 ← py:1086-1088
-	r.syncQuotaState(newDeployments)
-	r.deploymentsLock.Unlock()
-
-	if len(removedIDs) > 0 {
-		// 意见 E：事件驱动清理订阅方统计键（py:1091-1105）。
-		// RoutingEvent.model 必填，此事件传空串表示「路由器级/管理事件」。
-		sort.Strings(removedIDs) // ← py:1103 sorted(removed_ids)
-		ev := routingEvent(observability.EventTypeDeploymentsUpdated, observability.NewRequestID(), "",
-			map[string]any{"removed_ids": removedIDs})
-		r.emitEventWithoutAwait(ev)
-	}
-}
-
-// Invoke 发送 chat completion 请求，返回类型化响应。
-// ← reliable_router.py:1127-1186 invoke
-//
-// outputParser 可选：解析失败时调用方仍拿到原始 content（降级行为，
-// py:1170-1176）。
-func (r *ReliableRouter) Invoke(ctx context.Context, messages []map[string]any, opts InvokeParams) (*intellirouter.AssistantMessage, error) {
-	params := buildParams(map[string]any{
-		"tools": nilToNil(opts.Tools), "temperature": nilToNil(opts.Temperature),
-		"top_p": nilToNil(opts.TopP), "max_tokens": nilToNil(opts.MaxTokens),
-		"stop": nilToNil(opts.Stop),
-	})
-	if opts.Kwargs != nil {
-		for k, v := range opts.Kwargs {
-			if v != nil {
-				params[k] = v
-			}
-		}
-	}
-	modelName, err := r.resolveModelName(opts.Model)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := r.Completion(ctx, modelName, messages, nil, params)
-	if err != nil {
-		return nil, err
-	}
-	msg := responseToMessage(raw)
-	deploymentID := ""
-	if raw != nil {
-		deploymentID, _ = raw["deployment_id"].(string)
-	}
-	if opts.OutputParser != nil && msg.Content != "" {
-		parsed, perr := opts.OutputParser(msg)
-		if perr == nil && parsed != nil {
-			// ← py:1166-1168 dict → json dumps，否则 str()
-			if m, ok := parsed.(map[string]any); ok {
-				b, _ := json.Marshal(m)
-				msg.Content = string(b)
-			} else {
-				msg.Content = fmt.Sprintf("%v", parsed)
-			}
-		} else if perr != nil {
-			// 降级：记录告警不静默（py:1170-1176 语义），内容保留原文
-			_ = deploymentID
-		}
-	}
-	return msg, nil
 }
 
 // InvokeParams invoke 选项。← py:1129-1142 关键字参数面
@@ -1171,8 +655,527 @@ func (r *ReliableRouter) selectDeployment(available []*intelliroutercore.Deploym
 	return nil
 }
 
-// ──────────────────────────── 包级助手（_static 方法面） ────────────────────
+// depError (deployment_id, error_message) 二元组。← py:931 errors.append((selected.id, str(e)))
+type depError struct {
+	id  string
+	msg string
+}
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 路由参数与保留键。← reliable_router.py:59-68
+var (
+	// reservedRequestDefaultKeys deployment.request_defaults 的保留键
+	reservedRequestDefaultKeys = map[string]bool{"model": true, "messages": true, "deployment": true, "stream": true}
+	// routingInternalKeys 路由专用参数（review 9）：由 RoutingContext 承载、
+	// 供策略消费，不属于 provider 请求体。合并 request_defaults 与
+	// request_kwargs 时统一剔除，避免随请求发给上游（严格网关会对未知
+	// 字段返回 400）。
+	routingInternalKeys = map[string]bool{"session_id": true, "tags": true}
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewReliableRouter 构造。← reliable_router.py:59-103 __init__
+func NewReliableRouter(p RouterParams) *ReliableRouter {
+	base := NewBaseRouter(p.Deployments, p.NumRetries, p.Timeout, p.HTTPClient)
+	if p.NumRetries == 0 {
+		base.NumRetries = 3 // ← py:61 num_retries: int = 3
+	}
+	if p.Timeout == 0 {
+		base.Timeout = 30.0 // ← py:62 timeout: float = 30.0
+	}
+	cooldownTime := p.CooldownTime
+	if cooldownTime == 0 {
+		cooldownTime = 60.0 // ← py:63 cooldown_time: float = 60.0
+	}
+
+	// 状态管理 ← py:70（覆盖 BaseRouter.state，ReliableRouter 是唯一写入方）
+	state := intelliroutercore.NewLocalRouterState()
+	base.State = state
+
+	// 策略 ← py:71-79
+	var strat strategy.Strategy
+	if p.Strategy != nil {
+		strat = p.Strategy // ← py:73-74 策略实例优先
+	} else {
+		strategyType := p.StrategyType
+		if strategyType == "" {
+			strategyType = "simple-shuffle" // ← py:60 默认
+		}
+		var err error
+		strat, err = createStrategy(strategyType, p.StrategyKwargs)
+		if err != nil {
+			// ← py:99-100 create_strategy 未知策略抛 ValueError；
+			// Go 侧构造函数无 error 返回（对齐调用面），以 panic 表达
+			// 编程错误（与 Python 未捕获 ValueError 等价的 fail-fast）
+			panic(err)
+		}
+	}
+
+	r := &ReliableRouter{
+		BaseRouter:   base,
+		Strategy:     strat,
+		CooldownTime: cooldownTime,
+		EventBus:     p.EventBus,
+	}
+	if r.EventBus == nil {
+		r.EventBus = &observability.EventBus{} // ← py:90 event_bus or EventBus()
+	}
+	if p.ModelGroupID != "" {
+		r.ModelGroupID = &p.ModelGroupID
+	}
+
+	// 同步 deployment 自带的初始状态（如配置中声明的 COOLDOWN）到 state，
+	// 避免 deployment 对象与 state 两套状态并存且互不可见。← py:83-89
+	for _, dep := range p.Deployments {
+		if dep.Status == intelliroutercore.DeploymentStatusCooldown {
+			state.DeploymentStatuses[dep.ID] = intelliroutercore.DeploymentStatusCooldown
+			if dep.CooldownUntil != nil {
+				state.CooldownUntil[dep.ID] = dep.CooldownUntil
+			} else {
+				until := nowSec() + r.CooldownTime // ← py:87-88
+				state.CooldownUntil[dep.ID] = &until
+			}
+		}
+	}
+	// 把部署声明的 tpm/rpm 配额接入 state ← py:90-96
+	r.syncQuotaState(p.Deployments)
+
+	// 注入 _available_deployments_for_model 覆写钩子（py:206-212 review 16：
+	// Python 子类覆写，Go 无虚方法派发，必须构造期注入）
+	r.hookAvailableDeploymentsForModel = r.availableDeploymentsForModel
+
+	// 健康检查（可选，用于加速恢复）← py:96-101
+	if p.EnableHealthCheck {
+		// ← py:97-101 SDKHealthChecker(deployments, state, check_interval)
+		r.HealthChecker = health.NewSDKHealthChecker(p.Deployments, state, p.HealthCheckInterval, 0, nil, 0, p.HTTPClient)
+	}
+	return r
+}
+
+// Completion 可靠性 completion - 自动路由选择和重试。
+// ← reliable_router.py:415-630 completion
+func (r *ReliableRouter) Completion(ctx context.Context, model string, messages []map[string]any, deployment *intelliroutercore.Deployment, kwargs map[string]any) (map[string]any, error) {
+	// ← py:424-426 显式指定部署：跳过选路与重试循环，直接转发
+	if deployment != nil {
+		return r.completionOnDeployment(ctx, model, messages, deployment, kwargs)
+	}
+	requestID := observability.NewRequestID()
+	available := r.getAvailableDeployments(model)
+	requestExtra := r.requestExtra()
+	if len(available) == 0 {
+		// 计数口径配对：先发 REQUEST_STARTED 使 total_requests +1，
+		// 再发 EXHAUSTED（py:431-436 注释）
+		r.EventBus.Emit(routingEvent(observability.EventTypeRequestStarted, requestID, model, requestExtra))
+		msg := "No available deployments"
+		r.EventBus.Emit(exhaustedEvent(requestID, model, nil, &msg, requestExtra))
+		return nil, intellirouter.NewNoDeploymentAvailable(model, "No available deployments")
+	}
+
+	totalAttempts := minInt(r.NumRetries+1, len(available)) // ← py:440
+	started := routingEvent(observability.EventTypeRequestStarted, requestID, model, requestExtra)
+	started.TotalAttempts = totalAttempts
+	r.EventBus.Emit(started)
+
+	context := intelliroutercore.NewRoutingContext(model, messages, kwargs)
+	var _ = 0 // depErr 使用共享 depError（见 helpers.go）
+	var errors []depError
+	overallStart := nowSec()
+	var lastFailureMetadata map[string]any
+
+	for attempt := 0; attempt < totalAttempts; attempt++ { // ← py:456 for attempt in range(total_attempts)
+		selected := r.selectDeployment(available, context) // ← py:457
+		if selected == nil {
+			if len(errors) > 0 {
+				break // ← py:459-460
+			}
+			// ← py:462-471 补发 EXHAUSTED
+			msg := "No deployment matched routing strategy"
+			r.EventBus.Emit(exhaustedEvent(requestID, model, nil, &msg, requestExtra))
+			return nil, intellirouter.NewNoDeploymentAvailable(model, "No deployment matched routing strategy")
+		}
+		context.MarkAttempt(selected)
+		// request_defaults 校验（含保留键时抛 ValueError）放在 try 内
+		//（意见 C）：跳过 d1 由其他部署服务 ← py:473-481 注释
+		requestKwargs, kwerr := r.requestKwargsForDeployment(selected, kwargs)
+		startTime := nowSec()
+		if kwerr == nil {
+			actualModel := actualModelOf(model, selected)
+			var response map[string]any
+			response, kwerr = r.BaseRouter.Completion(ctx, actualModel, messages, selected, requestKwargs)
+			if kwerr == nil {
+				endTime := nowSec()
+				latency := endTime - startTime
+				// usage 按 0 处理（review 6，py:494-496）
+				usage := usageFromResponse(response)
+				tokens := intOfAny(usage["completion_tokens"])
+				promptTokens := intOfAny(usage["prompt_tokens"])
+				// router 层是 state 的唯一写入方；不再调 strategy.on_success ← py:499-501
+				r.State.OnSuccess(selected.ID, latency, tokens)
+				context.SetSuccess(selected, response)
+				routeMetadata := r.routeMetadata(selected, map[string]any{"attempt": attempt + 1})
+				ev := routingEvent(observability.EventTypeRequestSucceeded, requestID, model, routeMetadata)
+				ev.DeploymentID = &selected.ID
+				ev.Provider = &selected.Provider
+				ev.Latency = &latency
+				ev.PromptTokens = &promptTokens
+				ev.CompletionTokens = &tokens
+				total := promptTokens + tokens
+				ev.TotalTokens = &total
+				ev.Attempt = attempt + 1
+				ev.TotalAttempts = totalAttempts
+				r.EventBus.Emit(ev)
+				return response, nil
+			}
+		}
+		e := kwerr
+		// ← py:523-529 失败记账：请求侧错误不 on_failure 不冷却（review 7）
+		if !isRequestSideError(e) {
+			r.State.OnFailure(selected.ID, e, r.CooldownTime)
+		}
+		context.SetFailure(e)
+		errors = append(errors, depError{selected.ID, e.Error()})
+		lastFailureMetadata = r.routeMetadata(selected, map[string]any{
+			"attempt": attempt + 1, "fallback_reason": fallbackReasonFromError(e),
+		})
+
+		// ← py:531-543 strict fail-fast：non-fallbackable 错误直接抛
+		if r.usesStrictFallbackErrors() && !isFallbackableError(e, false) {
+			r.emitTerminalExhausted(requestID, model, overallStart, attempt+1, totalAttempts, e,
+				firstNonNil(lastFailureMetadata, requestExtra))
+			return nil, e
+		}
+
+		// ← py:545 剔除已失败部署
+		available = removeDeployment(available, selected.ID)
+		canRetry := attempt < totalAttempts-1 && len(available) > 0
+		if canRetry {
+			ev := routingEvent(observability.EventTypeRequestRetried, requestID, model,
+				r.routeMetadata(selected, map[string]any{"fallback_reason": fallbackReasonFromError(e)}))
+			ev.DeploymentID = &selected.ID
+			ev.Provider = &selected.Provider
+			ev.Attempt = attempt + 1
+			ev.TotalAttempts = totalAttempts
+			errType := fallbackReasonFromError(e)
+			ev.ErrorType = &errType
+			msg := e.Error()
+			ev.ErrorMessage = &msg
+			r.EventBus.Emit(ev)
+		}
+		if len(available) == 0 {
+			break // ← py:559-560
+		}
+	}
+
+	// ← py:562-573 终态事件 + AllDeploymentsFailed
+	ev := exhaustedEvent(requestID, model, ptrFloat(nowSec()-overallStart), contextErrMsg(context),
+		firstNonNil(lastFailureMetadata, requestExtra))
+	ev.Attempt = len(errors)
+	ev.TotalAttempts = totalAttempts
+	if context.Error != nil {
+		errType := fallbackReasonFromError(context.Error)
+		ev.ErrorType = &errType
+	}
+	r.EventBus.Emit(ev)
+	return nil, allDeploymentsFailed(model, errors)
+}
+
+// StreamCompletion 可靠性流式 completion - 自动路由选择和重试。
+// ← reliable_router.py:730-1043 stream_completion（async generator → channel）
+//
+// Retry only happens before the first chunk is received. Once streaming
+// starts, mid-stream errors are raised directly.（py:736-738 原文）
+//
+// 意见 B：首个可见 chunk 之前的 chunk（如 role-only 头部块）先进缓冲、
+// 不产出——首个可见 token 前失败切部署时，新部署重发头部 chunk 会让消费者
+// 收到重复的 role 块。（py:845-849 原文）
+func (r *ReliableRouter) StreamCompletion(ctx context.Context, model string, messages []map[string]any, kwargs map[string]any) <-chan StreamChunk {
+	out := make(chan StreamChunk)
+	go func() {
+		defer close(out)
+		available := r.getAvailableDeployments(model)
+		if len(available) == 0 {
+			// 与 completion() 对齐：无可用部署也发 EXHAUSTED（py:741-757）。
+			// 注意用 REQUEST_STARTED 而非 STREAM_STARTED——此路径连可用性
+			// 检查都未通过，不应计入 streams。
+			requestID := observability.NewRequestID()
+			requestExtra := r.requestExtra()
+			r.EventBus.Emit(routingEvent(observability.EventTypeRequestStarted, requestID, model, requestExtra))
+			msg := "No available deployments"
+			r.EventBus.Emit(exhaustedEvent(requestID, model, nil, &msg, requestExtra))
+			out <- StreamChunk{Err: intellirouter.NewNoDeploymentAvailable(model, "No available deployments")}
+			return
+		}
+
+		requestID := observability.NewRequestID()
+		requestExtra := r.requestExtra()
+		context := intelliroutercore.NewRoutingContext(model, messages, kwargs)
+		totalAttempts := minInt(r.NumRetries+1, len(available))
+		started := routingEvent(observability.EventTypeStreamStarted, requestID, model, requestExtra)
+		started.TotalAttempts = totalAttempts
+		r.EventBus.Emit(started)
+		overallStart := nowSec()
+		var _ = 0 // depErr 使用共享 depError（见 helpers.go）
+		var errors []depError
+		var lastFailureMetadata map[string]any
+		// 意见 A：消费者中断可能发生在首个 chunk 之前，提前初始化 ← py:768-770
+		var selected *intelliroutercore.Deployment
+		chunkCount := 0
+
+		for attempt := 0; attempt < totalAttempts; attempt++ { // ← py:772
+			selected = r.selectDeployment(available, context)
+			if selected == nil {
+				if len(errors) > 0 {
+					break
+				}
+				msg := "No deployment matched routing strategy"
+				r.EventBus.Emit(exhaustedEvent(requestID, model, nil, &msg, requestExtra))
+				out <- StreamChunk{Err: intellirouter.NewNoDeploymentAvailable(model, "No deployment matched routing strategy")}
+				return
+			}
+			context.MarkAttempt(selected)
+			visibleOutputStarted := false
+			routeSelectedEmitted := false
+			ttfb := 0.0
+
+			requestKwargs, kwerr := r.requestKwargsForDeployment(selected, kwargs)
+			if kwerr == nil {
+				actualModel := actualModelOf(model, selected)
+				startTime := nowSec()
+				chunkCount = 0
+				var streamUsage map[string]any
+				var pendingChunks []map[string]any // 意见 B 缓冲（py:849）
+				var streamErr error
+				for sc := range r.BaseRouter.CompletionStream(ctx, actualModel, messages, selected, requestKwargs) {
+					if sc.Err != nil {
+						streamErr = sc.Err
+						break
+					}
+					chunk := sc.Chunk
+					chunkCount++
+					if usage, ok := chunk["usage"].(map[string]any); ok && len(usage) > 0 {
+						// 取最后一份非空 usage 作为整条流的用量（py:837-843）
+						streamUsage = usage
+					}
+					if !visibleOutputStarted && hasVisibleStreamOutput(chunk) {
+						visibleOutputStarted = true
+						ttfb = nowSec() - startTime // ← py:856-857
+						ev := routingEvent(observability.EventTypeStreamRouteSelected, requestID, model,
+							r.routeMetadata(selected, map[string]any{"attempt": attempt + 1, "ttft": ttfb}))
+						ev.DeploymentID = &selected.ID
+						ev.Provider = &selected.Provider
+						ev.Latency = &ttfb
+						ev.Attempt = attempt + 1
+						ev.TotalAttempts = totalAttempts
+						r.EventBus.Emit(ev)
+						routeSelectedEmitted = true
+						// 意见 B：先放行缓冲的头部 chunk，再放行当前 chunk（py:869-871）
+						for _, buffered := range pendingChunks {
+							if !emitChunk(out, ctx, buffered) {
+								return // 消费者中断
+							}
+						}
+						pendingChunks = nil
+						if !emitChunk(out, ctx, chunk) {
+							return
+						}
+					} else if visibleOutputStarted {
+						if !emitChunk(out, ctx, chunk) {
+							return
+						}
+					} else {
+						pendingChunks = append(pendingChunks, chunk)
+					}
+				}
+				// 消费者中断检测（GeneratorExit/CancelledError 等价）
+				if ctx.Err() != nil {
+					r.emitStreamCancelled(requestID, model, selected, overallStart, chunkCount)
+					return
+				}
+				if streamErr == nil {
+					// 意见 B：流正常结束但从未出现可见 chunk：flush 缓冲（py:891-896）
+					for _, buffered := range pendingChunks {
+						if !emitChunk(out, ctx, buffered) {
+							return
+						}
+					}
+					pendingChunks = nil
+					// 流结束后用真实数据更新 state（review 8，py:898-903）
+					latency := nowSec() - startTime
+					tokens := intOfAny(streamUsage["completion_tokens"])
+					promptTokens := intOfAny(streamUsage["prompt_tokens"])
+					r.State.OnSuccess(selected.ID, latency, tokens)
+					context.SetSuccess(selected, nil)
+					extra := r.routeMetadata(selected, map[string]any{"attempt": attempt + 1})
+					if routeSelectedEmitted {
+						extra["ttft"] = ttfb
+					}
+					ev := routingEvent(observability.EventTypeStreamSucceeded, requestID, model, extra)
+					ev.DeploymentID = &selected.ID
+					ev.Provider = &selected.Provider
+					lat := nowSec() - overallStart
+					ev.Latency = &lat
+					ev.PromptTokens = &promptTokens
+					ev.CompletionTokens = &tokens
+					total := promptTokens + tokens
+					ev.TotalTokens = &total
+					ev.Attempt = attempt + 1
+					ev.TotalAttempts = totalAttempts
+					ev.ChunkCount = &chunkCount
+					r.EventBus.Emit(ev)
+					return // ← py:933
+				}
+				kwerr = streamErr
+			}
+			e := kwerr
+			// 请求侧错误不计失败、不冷却（review 7，py:936-939）
+			if !isRequestSideError(e) {
+				r.State.OnFailure(selected.ID, e, r.CooldownTime)
+			}
+			if visibleOutputStarted {
+				// 可见输出已交付，重试不安全直接抛：补 EXHAUSTED 终态
+				//（py:940-953）
+				r.emitTerminalExhausted(requestID, model, overallStart, attempt+1, totalAttempts, e,
+					r.routeMetadata(selected, map[string]any{"fallback_reason": fallbackReasonFromError(e)}))
+				out <- StreamChunk{Err: e}
+				return
+			}
+			if r.usesStrictFallbackErrors() && !isFallbackableError(e, false) {
+				// strict fail-fast（py:954-966）
+				r.emitTerminalExhausted(requestID, model, overallStart, attempt+1, totalAttempts, e,
+					r.routeMetadata(selected, map[string]any{"fallback_reason": fallbackReasonFromError(e)}))
+				out <- StreamChunk{Err: e}
+				return
+			}
+			context.SetFailure(e)
+			errors = append(errors, depError{selected.ID, e.Error()})
+			lastFailureMetadata = r.routeMetadata(selected, map[string]any{
+				"attempt": attempt + 1, "fallback_reason": fallbackReasonFromError(e),
+			})
+			available = removeDeployment(available, selected.ID)
+			if attempt < totalAttempts-1 && len(available) > 0 {
+				ev := routingEvent(observability.EventTypeRequestRetried, requestID, model,
+					r.routeMetadata(selected, map[string]any{"fallback_reason": fallbackReasonFromError(e)}))
+				ev.DeploymentID = &selected.ID
+				ev.Provider = &selected.Provider
+				ev.Attempt = attempt + 1
+				ev.TotalAttempts = totalAttempts
+				errType := fallbackReasonFromError(e)
+				ev.ErrorType = &errType
+				msg := e.Error()
+				ev.ErrorMessage = &msg
+				r.EventBus.Emit(ev)
+			}
+			if len(available) == 0 {
+				break
+			}
+		}
+
+		// ← py:1031-1042 终态 + AllDeploymentsFailed
+		ev := exhaustedEvent(requestID, model, ptrFloat(nowSec()-overallStart), contextErrMsg(context),
+			firstNonNil(lastFailureMetadata, requestExtra))
+		ev.Attempt = len(errors)
+		ev.TotalAttempts = totalAttempts
+		if context.Error != nil {
+			errType := fallbackReasonFromError(context.Error)
+			ev.ErrorType = &errType
+		}
+		r.EventBus.Emit(ev)
+		out <- StreamChunk{Err: allDeploymentsFailed(model, errors)}
+	}()
+	return out
+}
+
+// UpdateDeployments 更新部署列表（热替换）。← reliable_router.py:1063-1109
+func (r *ReliableRouter) UpdateDeployments(newDeployments []*intelliroutercore.Deployment) {
+	r.deploymentsLock.Lock()
+	oldIDs := map[string]bool{}
+	for _, dep := range r.Deployments {
+		oldIDs[dep.ID] = true
+	}
+	newIDs := map[string]bool{}
+	for _, dep := range newDeployments {
+		newIDs[dep.ID] = true
+	}
+	var removedIDs []string
+	for id := range oldIDs {
+		if !newIDs[id] {
+			removedIDs = append(removedIDs, id)
+		}
+	}
+
+	r.Deployments = newDeployments
+	r.buildModelIndices()
+	// 仅清理本 router 之前管理、且已从新列表移除的部署状态——不能按新
+	// 列表全集反向清理，多个 router 可能共享同一 state ← py:1079-1083
+	if len(removedIDs) > 0 {
+		for _, depID := range removedIDs {
+			r.State.RemoveDeployment(depID)
+		}
+	}
+	// 为新列表中的部署初始化 tpm/rpm 配额条目 ← py:1086-1088
+	r.syncQuotaState(newDeployments)
+	r.deploymentsLock.Unlock()
+
+	if len(removedIDs) > 0 {
+		// 意见 E：事件驱动清理订阅方统计键（py:1091-1105）。
+		// RoutingEvent.model 必填，此事件传空串表示「路由器级/管理事件」。
+		sort.Strings(removedIDs) // ← py:1103 sorted(removed_ids)
+		ev := routingEvent(observability.EventTypeDeploymentsUpdated, observability.NewRequestID(), "",
+			map[string]any{"removed_ids": removedIDs})
+		r.emitEventWithoutAwait(ev)
+	}
+}
+
+// Invoke 发送 chat completion 请求，返回类型化响应。
+// ← reliable_router.py:1127-1186 invoke
+//
+// outputParser 可选：解析失败时调用方仍拿到原始 content（降级行为，
+// py:1170-1176）。
+func (r *ReliableRouter) Invoke(ctx context.Context, messages []map[string]any, opts InvokeParams) (*intellirouter.AssistantMessage, error) {
+	params := buildParams(map[string]any{
+		"tools": nilToNil(opts.Tools), "temperature": nilToNil(opts.Temperature),
+		"top_p": nilToNil(opts.TopP), "max_tokens": nilToNil(opts.MaxTokens),
+		"stop": nilToNil(opts.Stop),
+	})
+	if opts.Kwargs != nil {
+		for k, v := range opts.Kwargs {
+			if v != nil {
+				params[k] = v
+			}
+		}
+	}
+	modelName, err := r.resolveModelName(opts.Model)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := r.Completion(ctx, modelName, messages, nil, params)
+	if err != nil {
+		return nil, err
+	}
+	msg := responseToMessage(raw)
+	deploymentID := ""
+	if raw != nil {
+		deploymentID, _ = raw["deployment_id"].(string)
+	}
+	if opts.OutputParser != nil && msg.Content != "" {
+		parsed, perr := opts.OutputParser(msg)
+		if perr == nil && parsed != nil {
+			// ← py:1166-1168 dict → json dumps，否则 str()
+			if m, ok := parsed.(map[string]any); ok {
+				b, _ := json.Marshal(m)
+				msg.Content = string(b)
+			} else {
+				msg.Content = fmt.Sprintf("%v", parsed)
+			}
+		} else if perr != nil {
+			// 降级：记录告警不静默（py:1170-1176 语义），内容保留原文
+			_ = deploymentID
+		}
+	}
+	return msg, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isRequestSideError 判断异常是否源于请求本身而非部署（review 7）。
 // ← reliable_router.py:341-370 _is_request_side_error
 //
@@ -1653,12 +1656,6 @@ func createStrategy(strategyType string, kwargs map[string]any) (strategy.Strate
 	default:
 		return nil, fmt.Errorf("Unknown strategy: %s", strategyType)
 	}
-}
-
-// depError (deployment_id, error_message) 二元组。← py:931 errors.append((selected.id, str(e)))
-type depError struct {
-	id  string
-	msg string
 }
 
 // nowSec 当前秒级时间戳（对齐 time.time()）。

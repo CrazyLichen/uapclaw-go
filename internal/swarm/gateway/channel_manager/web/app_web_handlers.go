@@ -118,6 +118,21 @@ type CronJobController interface {
 	JobMetadata() map[string]any
 }
 
+// ConfigBadRequest 配置请求参数错误。
+// Python: _ConfigBadRequest(ValueError)。
+type ConfigBadRequest struct {
+	// Message 错误信息
+	Message string
+}
+
+// ConfigInternalError 配置内部错误。
+// Python: _ConfigInternalError(RuntimeError)。
+type ConfigInternalError struct {
+	// Message 错误信息
+	Message string
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // EventSender 事件推送回调，用于向 WebSocket 客户端推送事件帧。
 type EventSender func(event string, payload map[string]any)
 
@@ -130,7 +145,6 @@ type EventSender func(event string, payload map[string]any)
 type OnConfigSavedFunc func(updatedKeys []string, envUpdates map[string]any, configPayload map[string]any) error
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// WsErrBadRequest 请求参数错误
 	WsErrBadRequest = "BAD_REQUEST"
@@ -163,8 +177,25 @@ const logComponent = logger.ComponentGateway
 // Python: _flatten_modes_team_for_config_panel 中 range(10)。
 const maxTeamsConfigPanel = 10
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// configForwardToAgent 配置面板 RPC 转发（Python: app_web_handlers.py:5582
+// _register_config_proxy：Gateway 只做代理，真相源在 AgentServer 侧
+// control/configpanel；转发失败或未就绪回 INTERNAL_ERROR）。
+// configForwardTimeout config/permission/session proxy 经 E2A 转发 AgentServer
+// 的同步等待上限。Python 侧 await 可被事件循环交叠，无超时也不阻塞连接；
+// Go 读循环串行，必须设上限防单条 RPC 卡死整个 WS 连接。
+const configForwardTimeout = 60 * time.Second
 
+// logComponentConfigApply 本文件日志组件
+const logComponentConfigApply = logger.ComponentGateway
+
+// externalCLIPruneMaxPaths prune 单次最多处理的路径数（对齐 _EXTERNAL_CLI_PRUNE_PATH_HISTORIES_MAX_PATHS）。
+const externalCLIPruneMaxPaths = 50
+
+// externalCLIPathHistoriesKey 路径历史在 config.yaml 中的位置。
+// Python: EXTERNAL_CLI_PATH_HISTORIES_CONFIG_PATH (common/config.py:43)。
+const externalCLIPathHistoriesKey = "modes.team.jiuwen_team.external_cli_path_histories"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // configEnvMap 前端配置键名 → 环境变量名映射。
 // Python: _CONFIG_SET_ENV_MAP，共 47 个条目。
 // config.get 通过此映射读取环境变量值返回给前端，
@@ -225,8 +256,109 @@ var configEnvMap = map[string]string{
 	"prompt_hint":   "PROMPT_HINT",
 }
 
+// configYAMLKeys 需要写入 config.yaml 的配置键集合。
+// Python: _CONFIG_YAML_KEYS (app_web_handlers.py L371-377)。
+var configYAMLKeys = map[string]bool{
+	"context_engine_enabled":       true,
+	"kv_cache_affinity_enabled":    true,
+	"permissions_enabled":          true,
+	"memory_forbidden_enabled":     true,
+	"memory_forbidden_description": true,
+}
+
+// availableModelProviders 可用的模型服务商列表。
+// Python: [provider.value for provider in ProviderType]
+//
+// 23.3 起由枚举生成而非字面量：ProviderType 扩到 17 值与上游 schema/config.py:13-31
+// 对齐，前端下拉框随枚举自动同步。注意 OpenAIAscendAffinity 是上游为昇腾预留的枚举
+// （无客户端实现、不在 api_key 白名单），选中会在创建客户端时报未注册。
+var availableModelProviders = func() []string {
+	out := make([]string, 0, int(llmSchema.ProviderTypeAscendAffinity)+1)
+	for p := llmSchema.ProviderTypeOpenAI; p <= llmSchema.ProviderTypeAscendAffinity; p++ {
+		out = append(out, p.String())
+	}
+	return out
+}()
+
+// channelConfPlatforms IM 平台配置族覆盖的平台清单（注册处逐条字面量、见 registerChannelConfFamily）。
+// Python: app_web_handlers.py:5844-5863 的 9 组 channel.<p>.get_conf / set_conf 注册。
+var channelConfPlatforms = []string{
+	"feishu", "xiaoyi", "telegram", "dingtalk", "whatsapp",
+	"discord", "slack", "wecom", "wechat",
+}
+
+// feishuAppDefaults 飞书应用条目缺省值。
+// Python: _FEISHU_APP_DEFAULTS (app_web_handlers.py:1586-1600)。
+var feishuAppDefaults = map[string]any{
+	"name":                 "默认应用",
+	"is_default":           false,
+	"enabled":              true,
+	"app_id":               "",
+	"app_secret":           "",
+	"encrypt_key":          "",
+	"verification_token":   "",
+	"allow_from":           []any{"0.0.0.0/0"},
+	"enable_streaming":     true,
+	"group_digital_avatar": false,
+	"my_user_id":           "",
+	"bot_name":             "",
+	"enable_memory":        false,
+}
+
+// xiaoyiAppDefaults 小艺应用条目缺省值。
+// Python: _XIAOYI_APP_DEFAULTS (app_web_handlers.py:1687-1704)。
+var xiaoyiAppDefaults = map[string]any{
+	"name":                "默认应用",
+	"is_default":          false,
+	"enabled":             true,
+	"ak":                  "",
+	"sk":                  "",
+	"app_id":              "",
+	"api_id":              "",
+	"agent_id":            "",
+	"enable_streaming":    true,
+	"mode":                "xiaoyi_channel",
+	"push_id":             "",
+	"ws_url1":             "wss://hag.cloud.huawei.com/openclaw/v1/ws/link",
+	"ws_url2":             "wss://116.63.174.231/openclaw/v1/ws/link",
+	"phone_tools_enabled": false,
+	"uid":                 "",
+	"api_key":             "",
+	"push_url":            "",
+	"file_upload_url":     "",
+}
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// Error 实现 error 接口。
+func (e *ConfigBadRequest) Error() string { return e.Message }
+
+// Error 实现 error 接口。
+func (e *ConfigInternalError) Error() string { return e.Message }
+
+// collectMemory 采集本进程与系统内存，返回字节数及系统内存使用百分比。
+// 以包级变量暴露供测试注入：gopsutil 的错误分支无法由真实环境稳定触发。
+var collectMemory = defaultCollectMemory
+
+// processRSSBytes 采集本进程 RSS 字节数（测试注入点）。
+var processRSSBytes = defaultProcessRSSBytes
+
+// currentPID 当前进程 PID（测试注入点）。
+var currentPID = os.Getpid
+
+// systemVirtualMemory 采集系统内存（测试注入点）。
+var systemVirtualMemory = mem.VirtualMemory
+
+// externalCLIAgentKinds 返回内置 + 注册表自定义 agent 的种类列表。
+// Python: external_cli_agent_kinds (config_panel/external_cli_read.py:24-28)。
+// 15.16d：自定义 agent 注册表已落地（swarm/common/custom_agent.go），kinds
+// 改为经注册表扩展。
+var externalCLIAgentKinds = []string{"claude", "codex"}
+
+// selectFileNativeFn 原生选择器入口（变量形式便于测试注入；生产值为 selectFileNative）。
+var selectFileNativeFn = selectFileNative
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // RegisterWebHandlers 把全部 RPC 方法注册到 WebChannel 上。
 // Python: app_web_handlers.py 中 _register_web_handlers(bind)；
 // 注册表就是 WebChannel._method_handlers（web_connect.py:227/371-387），
@@ -680,8 +812,118 @@ func MakeSessionID() string {
 	return fmt.Sprintf("sess_%s_%x", ts, suffix)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ProcessFiles 处理 params 中的 files 字段，下载 URL 文件到本地 workspace。
+// Python: _process_files (web_connect.py L189-221)。
+func ProcessFiles(ctx context.Context, params map[string]any) map[string]any {
+	files, ok := params["files"]
+	if !ok {
+		return params
+	}
+	filesList, ok := files.([]any)
+	if !ok || len(filesList) == 0 {
+		return params
+	}
 
+	workspaceDir := workspace.AgentWorkspaceDir()
+	downloadedFiles := make([]any, 0, len(filesList))
+
+	for _, fileItem := range filesList {
+		fileInfo, ok := fileItem.(map[string]any)
+		if !ok {
+			downloadedFiles = append(downloadedFiles, fileItem)
+			continue
+		}
+
+		fileURL := ""
+		if u, ok := fileInfo["url"].(string); ok && u != "" {
+			fileURL = u
+		} else if u, ok := fileInfo["uri"].(string); ok && u != "" {
+			fileURL = u
+		}
+
+		fileName := "unknown_file"
+		if n, ok := fileInfo["name"].(string); ok && n != "" {
+			fileName = n
+		} else if n, ok := fileInfo["filename"].(string); ok && n != "" {
+			fileName = n
+		}
+
+		if fileURL != "" {
+			fileContent, err := downloadFile(ctx, fileURL)
+			if err != nil {
+				logger.Warn(logComponentConfigApply).
+					Str("url", fileURL).
+					Err(err).
+					Msg("file download failed")
+			} else if fileContent != nil {
+				if err := os.MkdirAll(workspaceDir, 0o755); err == nil {
+					filePath := filepath.Join(workspaceDir, fileName)
+					if err := os.WriteFile(filePath, fileContent, 0o644); err != nil {
+						logger.Warn(logComponentConfigApply).Err(err).Msg("file save failed")
+					} else {
+						fileInfo["path"] = filePath
+					}
+				}
+			}
+		}
+		downloadedFiles = append(downloadedFiles, fileInfo)
+	}
+
+	params["files"] = downloadedFiles
+	return params
+}
+
+// NotifyConfigSavedOnce 在所有文件写入完成后触发一次热重载。
+// Python: _notify_config_saved_once (app_web_handlers.py L763-782)。
+func NotifyConfigSavedOnce(
+	onConfigSaved OnConfigSavedFunc,
+	envUpdates map[string]string,
+	yamlUpdated []string,
+	force bool,
+) {
+	if !force && len(envUpdates) == 0 && len(yamlUpdated) == 0 {
+		return
+	}
+	if onConfigSaved == nil {
+		// ⤵️ 对齐 Python: _clear_agent_config_cache(agent_client)
+		logger.Debug(logComponentConfigApply).Msg("onConfigSaved is nil, clearAgentConfigCache pending implementation")
+		return
+	}
+
+	// 获取最新配置快照
+	configPayload := getConfigSnapshot()
+
+	// 合并变更键（对齐 Python: set(env_updates.keys()) | set(yaml_updated)，使用 map 去重）
+	seen := make(map[string]struct{}, len(envUpdates)+len(yamlUpdated))
+	updatedKeys := make([]string, 0, len(envUpdates)+len(yamlUpdated))
+	for k := range envUpdates {
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			updatedKeys = append(updatedKeys, k)
+		}
+	}
+	for _, k := range yamlUpdated {
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			updatedKeys = append(updatedKeys, k)
+		}
+	}
+
+	// envUpdates 转 map[string]any
+	envUpdatesAny := make(map[string]any, len(envUpdates))
+	for k, v := range envUpdates {
+		envUpdatesAny[k] = v
+	}
+
+	// 调用回调
+	if err := onConfigSaved(updatedKeys, envUpdatesAny, configPayload); err != nil {
+		logger.Warn(logComponentConfigApply).
+			Err(err).
+			Msg("onConfigSaved callback failed")
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // strOrEmpty 将任意值转为字符串，nil 或无效值返回空串。
 // Python: str(val) or ""。
 func strOrEmpty(val any) string {
@@ -1035,16 +1277,6 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
-// ──────────────────────────── 权限 RPC 处理函数 ────────────────────────────
-
-// configForwardToAgent 配置面板 RPC 转发（Python: app_web_handlers.py:5582
-// _register_config_proxy：Gateway 只做代理，真相源在 AgentServer 侧
-// control/configpanel；转发失败或未就绪回 INTERNAL_ERROR）。
-// configForwardTimeout config/permission/session proxy 经 E2A 转发 AgentServer
-// 的同步等待上限。Python 侧 await 可被事件循环交叠，无超时也不阻塞连接；
-// Go 读循环串行，必须设上限防单条 RPC 卡死整个 WS 连接。
-const configForwardTimeout = 60 * time.Second
-
 func configForwardToAgent(wc *WebChannel, ac *routing.AgentClient, method string) methodHandler {
 	return func(ws wsSender, reqID string, params map[string]any, sessionID string) {
 		if ac == nil || !ac.ServerReady() {
@@ -1377,8 +1609,6 @@ func cronStrVal(v any) string {
 	return ""
 }
 
-// ──────────────────────────── 心跳配置 handler（11.11） ────────────────────────────
-
 // heartbeatGetConf 处理 heartbeat.get_conf。
 // Python: _heartbeat_get_conf (app_web_handlers.py L1513-1525)。
 func heartbeatGetConf(wc *WebChannel, svc HeartbeatConfService) methodHandler {
@@ -1561,39 +1791,6 @@ func clearAgentConfigCache(ac *routing.AgentClient, ctx context.Context) {
 	_, _ = ac.SendRequest(reloadCtx, envelope)
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ConfigBadRequest 配置请求参数错误。
-// Python: _ConfigBadRequest(ValueError)。
-type ConfigBadRequest struct {
-	// Message 错误信息
-	Message string
-}
-
-// ConfigInternalError 配置内部错误。
-// Python: _ConfigInternalError(RuntimeError)。
-type ConfigInternalError struct {
-	// Message 错误信息
-	Message string
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// logComponentConfigApply 本文件日志组件
-const logComponentConfigApply = logger.ComponentGateway
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// configYAMLKeys 需要写入 config.yaml 的配置键集合。
-// Python: _CONFIG_YAML_KEYS (app_web_handlers.py L371-377)。
-var configYAMLKeys = map[string]bool{
-	"context_engine_enabled":       true,
-	"kv_cache_affinity_enabled":    true,
-	"permissions_enabled":          true,
-	"memory_forbidden_enabled":     true,
-	"memory_forbidden_description": true,
-}
-
 // isAvailableProvider 检查 provider 是否在可用列表中。
 func isAvailableProvider(provider string) bool {
 	for _, p := range availableModelProviders {
@@ -1602,67 +1799,6 @@ func isAvailableProvider(provider string) bool {
 		}
 	}
 	return false
-}
-
-// ProcessFiles 处理 params 中的 files 字段，下载 URL 文件到本地 workspace。
-// Python: _process_files (web_connect.py L189-221)。
-func ProcessFiles(ctx context.Context, params map[string]any) map[string]any {
-	files, ok := params["files"]
-	if !ok {
-		return params
-	}
-	filesList, ok := files.([]any)
-	if !ok || len(filesList) == 0 {
-		return params
-	}
-
-	workspaceDir := workspace.AgentWorkspaceDir()
-	downloadedFiles := make([]any, 0, len(filesList))
-
-	for _, fileItem := range filesList {
-		fileInfo, ok := fileItem.(map[string]any)
-		if !ok {
-			downloadedFiles = append(downloadedFiles, fileItem)
-			continue
-		}
-
-		fileURL := ""
-		if u, ok := fileInfo["url"].(string); ok && u != "" {
-			fileURL = u
-		} else if u, ok := fileInfo["uri"].(string); ok && u != "" {
-			fileURL = u
-		}
-
-		fileName := "unknown_file"
-		if n, ok := fileInfo["name"].(string); ok && n != "" {
-			fileName = n
-		} else if n, ok := fileInfo["filename"].(string); ok && n != "" {
-			fileName = n
-		}
-
-		if fileURL != "" {
-			fileContent, err := downloadFile(ctx, fileURL)
-			if err != nil {
-				logger.Warn(logComponentConfigApply).
-					Str("url", fileURL).
-					Err(err).
-					Msg("file download failed")
-			} else if fileContent != nil {
-				if err := os.MkdirAll(workspaceDir, 0o755); err == nil {
-					filePath := filepath.Join(workspaceDir, fileName)
-					if err := os.WriteFile(filePath, fileContent, 0o644); err != nil {
-						logger.Warn(logComponentConfigApply).Err(err).Msg("file save failed")
-					} else {
-						fileInfo["path"] = filePath
-					}
-				}
-			}
-		}
-		downloadedFiles = append(downloadedFiles, fileInfo)
-	}
-
-	params["files"] = downloadedFiles
-	return params
 }
 
 // getConfigAny 从配置 map 中读取点分隔路径的值，不存在时返回默认值。
@@ -1681,128 +1817,6 @@ func getConfigAny(cfg map[string]any, key string, defaultVal any) any {
 	}
 	return current
 }
-
-// availableModelProviders 可用的模型服务商列表。
-// Python: [provider.value for provider in ProviderType]
-//
-// 23.3 起由枚举生成而非字面量：ProviderType 扩到 17 值与上游 schema/config.py:13-31
-// 对齐，前端下拉框随枚举自动同步。注意 OpenAIAscendAffinity 是上游为昇腾预留的枚举
-// （无客户端实现、不在 api_key 白名单），选中会在创建客户端时报未注册。
-var availableModelProviders = func() []string {
-	out := make([]string, 0, int(llmSchema.ProviderTypeAscendAffinity)+1)
-	for p := llmSchema.ProviderTypeOpenAI; p <= llmSchema.ProviderTypeAscendAffinity; p++ {
-		out = append(out, p.String())
-	}
-	return out
-}()
-
-// channelConfPlatforms IM 平台配置族覆盖的平台清单（注册处逐条字面量、见 registerChannelConfFamily）。
-// Python: app_web_handlers.py:5844-5863 的 9 组 channel.<p>.get_conf / set_conf 注册。
-var channelConfPlatforms = []string{
-	"feishu", "xiaoyi", "telegram", "dingtalk", "whatsapp",
-	"discord", "slack", "wecom", "wechat",
-}
-
-// feishuAppDefaults 飞书应用条目缺省值。
-// Python: _FEISHU_APP_DEFAULTS (app_web_handlers.py:1586-1600)。
-var feishuAppDefaults = map[string]any{
-	"name":                 "默认应用",
-	"is_default":           false,
-	"enabled":              true,
-	"app_id":               "",
-	"app_secret":           "",
-	"encrypt_key":          "",
-	"verification_token":   "",
-	"allow_from":           []any{"0.0.0.0/0"},
-	"enable_streaming":     true,
-	"group_digital_avatar": false,
-	"my_user_id":           "",
-	"bot_name":             "",
-	"enable_memory":        false,
-}
-
-// xiaoyiAppDefaults 小艺应用条目缺省值。
-// Python: _XIAOYI_APP_DEFAULTS (app_web_handlers.py:1687-1704)。
-var xiaoyiAppDefaults = map[string]any{
-	"name":                "默认应用",
-	"is_default":          false,
-	"enabled":             true,
-	"ak":                  "",
-	"sk":                  "",
-	"app_id":              "",
-	"api_id":              "",
-	"agent_id":            "",
-	"enable_streaming":    true,
-	"mode":                "xiaoyi_channel",
-	"push_id":             "",
-	"ws_url1":             "wss://hag.cloud.huawei.com/openclaw/v1/ws/link",
-	"ws_url2":             "wss://116.63.174.231/openclaw/v1/ws/link",
-	"phone_tools_enabled": false,
-	"uid":                 "",
-	"api_key":             "",
-	"push_url":            "",
-	"file_upload_url":     "",
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// Error 实现 error 接口。
-func (e *ConfigBadRequest) Error() string { return e.Message }
-
-// Error 实现 error 接口。
-func (e *ConfigInternalError) Error() string { return e.Message }
-
-// NotifyConfigSavedOnce 在所有文件写入完成后触发一次热重载。
-// Python: _notify_config_saved_once (app_web_handlers.py L763-782)。
-func NotifyConfigSavedOnce(
-	onConfigSaved OnConfigSavedFunc,
-	envUpdates map[string]string,
-	yamlUpdated []string,
-	force bool,
-) {
-	if !force && len(envUpdates) == 0 && len(yamlUpdated) == 0 {
-		return
-	}
-	if onConfigSaved == nil {
-		// ⤵️ 对齐 Python: _clear_agent_config_cache(agent_client)
-		logger.Debug(logComponentConfigApply).Msg("onConfigSaved is nil, clearAgentConfigCache pending implementation")
-		return
-	}
-
-	// 获取最新配置快照
-	configPayload := getConfigSnapshot()
-
-	// 合并变更键（对齐 Python: set(env_updates.keys()) | set(yaml_updated)，使用 map 去重）
-	seen := make(map[string]struct{}, len(envUpdates)+len(yamlUpdated))
-	updatedKeys := make([]string, 0, len(envUpdates)+len(yamlUpdated))
-	for k := range envUpdates {
-		if _, ok := seen[k]; !ok {
-			seen[k] = struct{}{}
-			updatedKeys = append(updatedKeys, k)
-		}
-	}
-	for _, k := range yamlUpdated {
-		if _, ok := seen[k]; !ok {
-			seen[k] = struct{}{}
-			updatedKeys = append(updatedKeys, k)
-		}
-	}
-
-	// envUpdates 转 map[string]any
-	envUpdatesAny := make(map[string]any, len(envUpdates))
-	for k, v := range envUpdates {
-		envUpdatesAny[k] = v
-	}
-
-	// 调用回调
-	if err := onConfigSaved(updatedKeys, envUpdatesAny, configPayload); err != nil {
-		logger.Warn(logComponentConfigApply).
-			Err(err).
-			Msg("onConfigSaved callback failed")
-	}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // replaceTeamsInConfig 替换 config.yaml 中的 modes.team 配置。
 // Python: replace_teams_in_config (common/config.py L989-1038)。
@@ -2292,23 +2306,6 @@ func loadRawModelsDefaults() []map[string]any {
 	return result
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// collectMemory 采集本进程与系统内存，返回字节数及系统内存使用百分比。
-// 以包级变量暴露供测试注入：gopsutil 的错误分支无法由真实环境稳定触发。
-var collectMemory = defaultCollectMemory
-
-// processRSSBytes 采集本进程 RSS 字节数（测试注入点）。
-var processRSSBytes = defaultProcessRSSBytes
-
-// currentPID 当前进程 PID（测试注入点）。
-var currentPID = os.Getpid
-
-// systemVirtualMemory 采集系统内存（测试注入点）。
-var systemVirtualMemory = mem.VirtualMemory
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // memoryCompute 处理 memory.compute 请求，返回进程与系统内存占用。
 // Python: _memory_compute (app_web_handlers.py L1414-1427)
 // 偏差：Python 计算了 mem.percent 却未放进 payload，此处补 used_percent 为超集
@@ -2365,8 +2362,6 @@ func defaultProcessRSSBytes() (uint64, error) {
 func bytesToMB(b uint64) float64 {
 	return float64(b) / (1024 * 1024)
 }
-
-// ──────────────────────────── IM 平台配置族（B1b-2） ────────────────────────────
 
 // registerChannelConfFamily 注册 9 个 IM 平台的 get_conf / set_conf。
 // Python: app_web_handlers.py:5844-5863（9 组 channel.<p>.{get,set}_conf 注册）。
@@ -2692,8 +2687,6 @@ func defaultUpdaterRuntimeConfig() map[string]any {
 	}
 }
 
-// ──────────────────────────── 杂项本地方法（B1b-4） ────────────────────────────
-
 // connectionStatus 返回 Gateway / AgentServer 就绪状态，供 Web 客户端探测后端链路。
 // Python: _connection_status (app_web_handlers.py:5676-5684)。
 func connectionStatus(wc *WebChannel, agentClient *routing.AgentClient) methodHandler {
@@ -2739,25 +2732,10 @@ func chatSwarmflowReply(wc *WebChannel) methodHandler {
 	}
 }
 
-// ──────────────────────────── 外部 CLI（B1b-5） ────────────────────────────
-
-// externalCLIAgentKinds 返回内置 + 注册表自定义 agent 的种类列表。
-// Python: external_cli_agent_kinds (config_panel/external_cli_read.py:24-28)。
-// 15.16d：自定义 agent 注册表已落地（swarm/common/custom_agent.go），kinds
-// 改为经注册表扩展。
-var externalCLIAgentKinds = []string{"claude", "codex"}
-
 // externalCLIAgentKindsFull 动态 kinds（含注册表自定义 agent）。
 func externalCLIAgentKindsFull() []string {
 	return swarmcommon.ExternalCliAgentKinds()
 }
-
-// externalCLIPruneMaxPaths prune 单次最多处理的路径数（对齐 _EXTERNAL_CLI_PRUNE_PATH_HISTORIES_MAX_PATHS）。
-const externalCLIPruneMaxPaths = 50
-
-// externalCLIPathHistoriesKey 路径历史在 config.yaml 中的位置。
-// Python: EXTERNAL_CLI_PATH_HISTORIES_CONFIG_PATH (common/config.py:43)。
-const externalCLIPathHistoriesKey = "modes.team.jiuwen_team.external_cli_path_histories"
 
 // externalCLIDetect 探测外部 CLI 的可执行路径与版本。
 // Python: _external_cli_detect (app_web_handlers.py:2268-2277) →
@@ -2986,8 +2964,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// ──────────────────────────── 原生文件选择（B1b-6） ────────────────────────────
-
 // pathSelectFile 弹出原生文件选择框，返回选中的文件路径。
 // Python: _path_select_file (app_web_handlers.py:3948-3990)：
 // 参数类型校验（initial_dir / initial_path / title 必须为字符串）→ 解析起始目录 →
@@ -3040,9 +3016,6 @@ func pathSelectFile(wc *WebChannel) methodHandler {
 		wc.sendResponse(ws, reqID, true, map[string]any{"path": selected, "cancelled": false}, "", "")
 	}
 }
-
-// selectFileNativeFn 原生选择器入口（变量形式便于测试注入；生产值为 selectFileNative）。
-var selectFileNativeFn = selectFileNative
 
 // selectFileNative 调用平台原生文件选择器，返回选中路径（空串=用户取消）。
 // Python: directory_picker.select_file_native（tkinter/zenity 等）。
@@ -3112,8 +3085,6 @@ func escapeAppleScript(text string) string {
 	text = strings.ReplaceAll(text, `\`, `\\`)
 	return strings.ReplaceAll(text, `"`, `\"`)
 }
-
-// ──────────────────────────── session 薄代理（B1b-7） ────────────────────────────
 
 // sessionProxyForward 把会话类请求经 E2A 原样转发给 AgentServer。
 // Python: _session_rename / _session_plan_status (app_web_handlers.py:5692-5693) →

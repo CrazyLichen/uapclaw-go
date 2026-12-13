@@ -16,6 +16,23 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
+// ActionPolicyCheck 单条动作的策略校验结果。
+// Python: policy.py:52-56 ActionPolicyCheck。
+type ActionPolicyCheck struct {
+	// Valid 是否通过校验
+	Valid bool
+	// Errors 错误清单
+	Errors []string
+}
+
+// ActionGetter 字段读取适配接口（Python _get 对 dict|对象 双轨的 Go 等价）。
+// MemberOptimizationAction 等动作类型实现本接口即可参与策略校验。
+type ActionGetter interface {
+	// ActionFieldValue 返回动作字段值（Python getattr 等价）。
+	ActionFieldValue(key string) any
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // allowedActionGroups 允许的动作组集合。
 // Python: policy.py:18-24 ALLOWED_ACTION_GROUPS。
 var allowedActionGroups = map[string]bool{
@@ -45,17 +62,7 @@ var groupPathPrefixes = map[string][]string{
 	"skill":  {"skills/"},
 }
 
-// ActionPolicyCheck 单条动作的策略校验结果。
-// Python: policy.py:52-56 ActionPolicyCheck。
-type ActionPolicyCheck struct {
-	// Valid 是否通过校验
-	Valid bool
-	// Errors 错误清单
-	Errors []string
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ActionPolicyPrompt 返回当前 Auto Harness 可执行动作策略提示词。
 // Python: policy.py:59-160 action_policy_prompt（f-string 模板逐字对齐）。
 func ActionPolicyPrompt() string {
@@ -365,8 +372,19 @@ func ValidateActionPolicy(action any, selectedRoles map[string]bool) ActionPolic
 	return ActionPolicyCheck{Valid: len(errs) == 0, Errors: errs}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ActionField 读取动作字段（map 或 ActionGetter 双轨）。
+// Python: policy.py:343-347 _get。
+func ActionField(action any, key string) any {
+	if m, ok := action.(map[string]any); ok {
+		return m[key]
+	}
+	if g, ok := action.(ActionGetter); ok {
+		return g.ActionFieldValue(key)
+	}
+	return nil
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // operationAllowed 组-操组合白名单。
 // Python: policy.py:336-340 _operation_allowed。
 func operationAllowed(actionGroup, operation string) bool {
@@ -542,25 +560,4 @@ func bulletList(items []string) string {
 		out = append(out, "- "+item)
 	}
 	return strings.Join(out, "\n")
-}
-
-// ──────────────────────────── 结构体（策略输入适配） ────────────────────────────
-
-// ActionGetter 字段读取适配接口（Python _get 对 dict|对象 双轨的 Go 等价）。
-// MemberOptimizationAction 等动作类型实现本接口即可参与策略校验。
-type ActionGetter interface {
-	// ActionFieldValue 返回动作字段值（Python getattr 等价）。
-	ActionFieldValue(key string) any
-}
-
-// ActionField 读取动作字段（map 或 ActionGetter 双轨）。
-// Python: policy.py:343-347 _get。
-func ActionField(action any, key string) any {
-	if m, ok := action.(map[string]any); ok {
-		return m[key]
-	}
-	if g, ok := action.(ActionGetter); ok {
-		return g.ActionFieldValue(key)
-	}
-	return nil
 }

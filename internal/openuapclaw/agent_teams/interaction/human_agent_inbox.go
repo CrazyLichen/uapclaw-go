@@ -24,14 +24,6 @@ type DeliverInputer interface {
 	DeliverInput(ctx context.Context, content string, useSteer bool, runContext *agentinterfaces.RunContext) error
 }
 
-// AgentLookup 解析 human-agent 成员名到活跃 TeamAgent 运行时。
-// Python: AgentLookup = Callable[[str], Optional[TeamAgent]]
-type AgentLookup func(sender string) DeliverInputer
-
-// OnInbound 团队→用户通知回调。
-// Python: OnInbound = Callable[[HumanAgentInboundEvent], Awaitable[None]]
-type OnInbound func(event HumanAgentInboundEvent) error
-
 // HumanAgentNotEnabledError 团队未注册 human-agent 成员时抛出。
 // Python: HumanAgentNotEnabledError (openjiuwen/agent_teams/interaction/human_agent_inbox.py)
 type HumanAgentNotEnabledError struct {
@@ -62,6 +54,13 @@ type HumanAgentInbox struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// AgentLookup 解析 human-agent 成员名到活跃 TeamAgent 运行时。
+// Python: AgentLookup = Callable[[str], Optional[TeamAgent]]
+type AgentLookup func(sender string) DeliverInputer
+
+// OnInbound 团队→用户通知回调。
+// Python: OnInbound = Callable[[HumanAgentInboundEvent], Awaitable[None]]
+type OnInbound func(event HumanAgentInboundEvent) error
 
 // UnknownHumanAgentError 发送者不是已注册的 human-agent 成员时抛出。
 // Python: UnknownHumanAgentError (openjiuwen/agent_teams/interaction/human_agent_inbox.py)
@@ -69,7 +68,6 @@ type HumanAgentInbox struct {
 type UnknownHumanAgentError = schema.UnknownHumanAgentError
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewHumanAgentInbox 创建 Human-Agent 收件箱。
 // Python: HumanAgentInbox.__init__(team, message_manager, *, agent_lookup, on_inbound)
 func NewHumanAgentInbox(team *tools.TeamBackend, messageManager *tools.TeamMessageManager, agentLookup AgentLookup, onInbound OnInbound) *HumanAgentInbox {

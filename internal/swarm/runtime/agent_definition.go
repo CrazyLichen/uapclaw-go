@@ -50,8 +50,29 @@ type RuntimeAgentExecution struct {
 	Mode string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// agentDefinitionError 带 code + field + message 的定义错误。
+// Python: agent_definition.py:49-64 RuntimeAgentDefinitionError
+type agentDefinitionError struct {
+	// sentinel 稳定错误码
+	sentinel error
+	// field 出错字段（上游可为 None）
+	field *string
+	// message 人类可读说明
+	message string
+}
 
+// Error 实现 error 接口。
+func (e *agentDefinitionError) Error() string {
+	if e.field == nil {
+		return e.message
+	}
+	return *e.field + ": " + e.message
+}
+
+// Unwrap 支持 errors.Is 判定稳定错误码。
+func (e *agentDefinitionError) Unwrap() error { return e.sentinel }
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// agentNamePattern 合法 agent 名（上游用 \Z 锚定，Go 用 \z 等价）
 	// Python: agent_definition.py:21 _AGENT_NAME_PATTERN
@@ -76,7 +97,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// ErrAgentDefinitionInvalidDefinition 定义本身非法
 	// Python: :40 RuntimeAgentDefinitionErrorCode.INVALID_DEFINITION
@@ -119,7 +139,6 @@ var agentDefinitionRequiredFields = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewRuntimeAgentDefinition 校验并归一化一份定义。
 // Python: agent_definition.py:167-194 __post_init__
 func NewRuntimeAgentDefinition(in RuntimeAgentDefinition) (RuntimeAgentDefinition, error) {
@@ -358,29 +377,6 @@ func AgentDefinitionErrorCode(err error) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// agentDefinitionError 带 code + field + message 的定义错误。
-// Python: agent_definition.py:49-64 RuntimeAgentDefinitionError
-type agentDefinitionError struct {
-	// sentinel 稳定错误码
-	sentinel error
-	// field 出错字段（上游可为 None）
-	field *string
-	// message 人类可读说明
-	message string
-}
-
-// Error 实现 error 接口。
-func (e *agentDefinitionError) Error() string {
-	if e.field == nil {
-		return e.message
-	}
-	return *e.field + ": " + e.message
-}
-
-// Unwrap 支持 errors.Is 判定稳定错误码。
-func (e *agentDefinitionError) Unwrap() error { return e.sentinel }
-
 // invalid 构造 INVALID_DEFINITION 错误。
 // Python: agent_definition.py:76-81 _invalid
 func invalid(field *string, message string) error {

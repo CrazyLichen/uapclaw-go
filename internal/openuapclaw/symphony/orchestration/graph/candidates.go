@@ -13,11 +13,55 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 )
 
+// CandidateGenerator 高召回 Skill-Skill 关系候选生成器（对齐 generator.py:58）。
+type CandidateGenerator struct {
+	// MaxCandidatesPerSkillRelation 每技能对最大候选数
+	MaxCandidatesPerSkillRelation int
+	// MaxPortMappingsPerCandidate 每候选最大端口映射数
+	MaxPortMappingsPerCandidate int
+	// MaxExactIOPairFanout 精确 IO 对扇出上限
+	MaxExactIOPairFanout int
+	// evidenceMerger 方向证据合并器
+	evidenceMerger *CandidateEvidenceMerger
+	// lexicon 词法档位
+	lexicon *ArtifactLexicon
+}
+
+// CandidateIndexes 候选生成双索引（对齐 generator.py:346 CandidateIndexes）。
+type CandidateIndexes struct {
+	// byOutputName 产物名 → 源技能集合
+	byOutputName map[string]map[string]struct{}
+	// byInputName 输入名 → 目标技能集合
+	byInputName map[string]map[string]struct{}
+	// outputsBySkillName (技能ID, 名) → 产物规格列表
+	outputsBySkillName map[skillNameKey][]fingerprint.ArtifactSpec
+	// inputsBySkillName (技能ID, 名) → 参数规格列表
+	inputsBySkillName map[skillNameKey][]fingerprint.ParameterSpec
+}
+
+// skillNameKey (技能ID, IO名) 复合键
+type skillNameKey struct {
+	skillID string
+	name    string
+}
+
+// candidateKey (源ID, 目标ID) 复合键
+type candidateKey struct {
+	sourceID string
+	targetID string
+}
+
+// CandidateEvidenceMerger 重复 source-target 候选的方向证据合并器（对齐 generator.py:366）。
+type CandidateEvidenceMerger struct {
+	// maxPortMappings 端口映射上限
+	maxPortMappings int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // logComponent 候选生成日志组件
 const logComponent = logger.ComponentAgentCore
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // priorityRank 优先级名次（对齐 generator.py:23 PRIORITY_RANK）
 var priorityRank = map[string]int{"high": 3, "medium": 2, "low": 1}
 
@@ -45,22 +89,7 @@ var graphTermLexicon = CreateArtifactLexicon(stopTermKeys(DefaultGraphStopTerms)
 // dataTypeVocab 数据类型词表（对齐 generator.py:_DATA_TYPE_VOCAB）
 var dataTypeVocab = shared.DefaultVocabulary()
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// CandidateGenerator 高召回 Skill-Skill 关系候选生成器（对齐 generator.py:58）。
-type CandidateGenerator struct {
-	// MaxCandidatesPerSkillRelation 每技能对最大候选数
-	MaxCandidatesPerSkillRelation int
-	// MaxPortMappingsPerCandidate 每候选最大端口映射数
-	MaxPortMappingsPerCandidate int
-	// MaxExactIOPairFanout 精确 IO 对扇出上限
-	MaxExactIOPairFanout int
-	// evidenceMerger 方向证据合并器
-	evidenceMerger *CandidateEvidenceMerger
-	// lexicon 词法档位
-	lexicon *ArtifactLexicon
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewCandidateGenerator 构造（对齐 generator.py:61 __init__）。
 func NewCandidateGenerator(maxCandidatesPerSkillRelation, maxPortMappingsPerCandidate, maxExactIOPairFanout int) *CandidateGenerator {
 	if maxPortMappingsPerCandidate < 1 {
@@ -336,30 +365,6 @@ func (g *CandidateGenerator) limitPerSkillRelation(candidates []*RelationCandida
 	return limited
 }
 
-// CandidateIndexes 候选生成双索引（对齐 generator.py:346 CandidateIndexes）。
-type CandidateIndexes struct {
-	// byOutputName 产物名 → 源技能集合
-	byOutputName map[string]map[string]struct{}
-	// byInputName 输入名 → 目标技能集合
-	byInputName map[string]map[string]struct{}
-	// outputsBySkillName (技能ID, 名) → 产物规格列表
-	outputsBySkillName map[skillNameKey][]fingerprint.ArtifactSpec
-	// inputsBySkillName (技能ID, 名) → 参数规格列表
-	inputsBySkillName map[skillNameKey][]fingerprint.ParameterSpec
-}
-
-// skillNameKey (技能ID, IO名) 复合键
-type skillNameKey struct {
-	skillID string
-	name    string
-}
-
-// candidateKey (源ID, 目标ID) 复合键
-type candidateKey struct {
-	sourceID string
-	targetID string
-}
-
 // NewCandidateIndexes 构造空索引（对齐 generator.py:347 __init__）。
 func NewCandidateIndexes() *CandidateIndexes {
 	return &CandidateIndexes{
@@ -384,12 +389,6 @@ func (idx *CandidateIndexes) FromSkills(skills []fingerprint.FingerprintLike) {
 				idx.inputsBySkillName[skillNameKey{skill.ID, parameter.Name}], parameter)
 		}
 	}
-}
-
-// CandidateEvidenceMerger 重复 source-target 候选的方向证据合并器（对齐 generator.py:366）。
-type CandidateEvidenceMerger struct {
-	// maxPortMappings 端口映射上限
-	maxPortMappings int
 }
 
 // NewCandidateEvidenceMerger 构造（对齐 generator.py:369 __init__）。
@@ -431,6 +430,7 @@ func (m *CandidateEvidenceMerger) merge(existing, candidate *RelationCandidate, 
 	})
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // directionalEvidence 方向证据封装（对齐 generator.py:415 _directional_evidence）。
 func directionalEvidence(candidate *RelationCandidate) map[string]any {
 	directionKey := candidate.SourceID + "->" + candidate.TargetID
@@ -443,8 +443,6 @@ func directionalEvidence(candidate *RelationCandidate) map[string]any {
 func (m *CandidateEvidenceMerger) limitPortMappings(candidate *RelationCandidate) *RelationCandidate {
 	return limitPortMappingsForCandidate(candidate, m.maxPortMappings)
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // mergeEvidence 证据合并（对齐 generator.py:423 _merge_evidence）。
 func mergeEvidence(left, right map[string]any) map[string]any {
@@ -641,8 +639,6 @@ func debugCandidateGenerated(candidate *RelationCandidate, relationHints []strin
 		Msg("candidate_generated")
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // skillTerms 技能词法 token（对齐 generator.py:570 _skill_terms）。
 func skillTerms(skill fingerprint.FingerprintLike) map[string]struct{} {
 	terms := map[string]struct{}{}
@@ -762,8 +758,6 @@ func matchReasonTextualCoercion(_ fingerprint.ArtifactSpec, _ fingerprint.Parame
 func tokenize(text string) map[string]struct{} {
 	return graphTermLexicon.Tokenize(text)
 }
-
-// ──────────────────────────── 排序/集合小助手 ────────────────────────────
 
 // rankOf 优先级名次（未知优先级为 0，对齐 PRIORITY_RANK.get(item.priority, 0)）。
 func rankOf(priority string) int {

@@ -16,10 +16,34 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/models"
 )
 
-// logComponent 组件日志
-const extractorLogComponent = logger.ComponentAgentCore
+// ExtractionOutcome 单个隔离抽取结果（对齐 extractor.py:52）
+type ExtractionOutcome struct {
+	// Fingerprint 抽取指纹
+	Fingerprint *models.CapabilityFingerprint
+	// IONameVocabulary 学习后的 I/O 名称词汇表
+	IONameVocabulary *IONameVocabulary
+	// NormalizationDecisions 归一化决策
+	NormalizationDecisions []models.NormalizationDecision
+	// NormalizationIssues 归一化问题
+	NormalizationIssues []models.NormalizationIssue
+	// NormalizationInputs 输入重放状态
+	NormalizationInputs any
+	// NormalizationOutputs 输出重放状态
+	NormalizationOutputs any
+	// UsedLLM 是否用了 LLM
+	UsedLLM bool
+}
+
+// CapabilityFingerprintExtractor 语义指纹构建器（逐能力故障隔离；对齐 extractor.py:66）
+type CapabilityFingerprintExtractor struct {
+	settings              *FingerprintSettings
+	llm                   interfaces.SymphonyLLM
+	modelResponseObserver interfaces.ModelResponseObserver
+}
 
 // ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件日志
+const extractorLogComponent = logger.ComponentAgentCore
 
 // extractionSystemPrompt 抽取系统提示词（对齐 extractor.py:29 逐字；提示词一比一纪律）
 const extractionSystemPrompt = `Extract a capability fingerprint from the supplied capability definition.
@@ -47,35 +71,7 @@ permissions, caches, telemetry, and internal state. Outputs are user-facing or d
 semantics instead of classifying an image/audio/video URL as a generic URL. Return JSON only.
 `
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ExtractionOutcome 单个隔离抽取结果（对齐 extractor.py:52）
-type ExtractionOutcome struct {
-	// Fingerprint 抽取指纹
-	Fingerprint *models.CapabilityFingerprint
-	// IONameVocabulary 学习后的 I/O 名称词汇表
-	IONameVocabulary *IONameVocabulary
-	// NormalizationDecisions 归一化决策
-	NormalizationDecisions []models.NormalizationDecision
-	// NormalizationIssues 归一化问题
-	NormalizationIssues []models.NormalizationIssue
-	// NormalizationInputs 输入重放状态
-	NormalizationInputs any
-	// NormalizationOutputs 输出重放状态
-	NormalizationOutputs any
-	// UsedLLM 是否用了 LLM
-	UsedLLM bool
-}
-
-// CapabilityFingerprintExtractor 语义指纹构建器（逐能力故障隔离；对齐 extractor.py:66）
-type CapabilityFingerprintExtractor struct {
-	settings              *FingerprintSettings
-	llm                   interfaces.SymphonyLLM
-	modelResponseObserver interfaces.ModelResponseObserver
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewCapabilityFingerprintExtractor 构造（对齐 extractor.py:68 __init__）
 func NewCapabilityFingerprintExtractor(settings *FingerprintSettings, llm interfaces.SymphonyLLM,
 	modelResponseObserver interfaces.ModelResponseObserver) (*CapabilityFingerprintExtractor, error) {
@@ -320,6 +316,7 @@ func ResponsePayload(response any) map[string]any {
 	return parseJSONObject(valueString(candidate))
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // extractContentField 反射取 parser_content/content 字段（assistant-message 对象形态）
 func extractContentField(response any) any {
 	type contentGetter interface {

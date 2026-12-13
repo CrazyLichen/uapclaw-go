@@ -23,7 +23,139 @@ type Trajectory struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// NewTrajectory 从规范 OTLP 载荷构造（校验 + 深拷贝封存）。
+// Python: model.py Trajectory.__init__。
+// 校验：payload 必须含非空 resourceSpans；资源属性必须含非空 trajectory_id；
+// 含 team_id/member_id 时必须同时有 session_id。
+func NewTrajectory(payload map[string]any) (*Trajectory, error) {
+	if payload == nil {
+		return nil, fmt.Errorf("trajectory payload must be a mapping")
+	}
+	resourceSpans, ok := payload["resourceSpans"].([]any)
+	if !ok || len(resourceSpans) == 0 {
+		return nil, fmt.Errorf("trajectory payload must contain non-empty resourceSpans")
+	}
+	for _, item := range resourceSpans {
+		if _, ok := item.(map[string]any); !ok {
+			return nil, fmt.Errorf("resourceSpans entries must be mappings")
+		}
+	}
+	attributes := resourceAttributes(payload)
+	if attrs, ok := attributes[TrajectoryID].(string); !ok || attrs == "" {
+		if attributes[TrajectoryID] == nil {
+			return nil, fmt.Errorf("trajectory payload requires a non-empty trajectory_id")
+		}
+	}
+	_, hasTeam := attributes[TeamID]
+	_, hasMember := attributes[MemberID]
+	if (hasTeam || hasMember) && attributes[SessionID] == nil {
+		return nil, fmt.Errorf("team_id/member_id requires session_id")
+	}
+	return &Trajectory{payload: copyJSON(payload).(map[string]any)}, nil
+}
 
+// FromOTLP 创建轨迹并接管脱离载荷的所有权。
+// Python: model.py Trajectory.from_otlp。
+func FromOTLP(payload map[string]any) (*Trajectory, error) {
+	return NewTrajectory(payload)
+}
+
+// ToOTLP 返回规范载荷的独立 JSON 拷贝。
+// Python: model.py Trajectory.to_otlp。
+func (t *Trajectory) ToOTLP() map[string]any {
+	return copyJSON(t.payload).(map[string]any)
+}
+
+// ResourceAttributes 返回解码后的资源属性（脱离映射）。
+// Python: model.py Trajectory.resource_attributes。
+func (t *Trajectory) ResourceAttributes() map[string]any {
+	return resourceAttributes(t.payload)
+}
+
+// TrajectoryID 返回轨迹标识。
+// Python: model.py Trajectory.trajectory_id。
+func (t *Trajectory) TrajectoryID() string {
+	return fmt.Sprint(t.ResourceAttributes()[TrajectoryID])
+}
+
+// SessionID 返回会话 ID（可选）。
+// Python: model.py Trajectory.session_id。
+func (t *Trajectory) SessionID() *string {
+	return asOptionalString(firstValue(t.ResourceAttributes(), SessionID))
+}
+
+// TeamID 返回团队 ID（可选）。
+// Python: model.py Trajectory.team_id。
+func (t *Trajectory) TeamID() *string {
+	return asOptionalString(firstValue(t.ResourceAttributes(), TeamID))
+}
+
+// MemberID 返回成员 ID（可选）。
+// Python: model.py Trajectory.member_id。
+func (t *Trajectory) MemberID() *string {
+	return asOptionalString(firstValue(t.ResourceAttributes(), MemberID))
+}
+
+// Metadata 资源元数据的别名，供 Store 查询代码使用。
+// Python: model.py Trajectory.metadata。
+func (t *Trajectory) Metadata() map[string]any {
+	return t.ResourceAttributes()
+}
+
+// WithResourceAttributes 返回合并资源属性后的新轨迹（原对象不变）。
+// Python: model.py Trajectory.with_resource_attributes。
+func (t *Trajectory) WithResourceAttributes(attributes map[string]any) (*Trajectory, error) {
+	if attributes == nil {
+		return nil, fmt.Errorf("attributes must be a mapping")
+	}
+	payload := t.ToOTLP()
+	resourceSpans, _ := payload["resourceSpans"].([]any)
+	if len(resourceSpans) == 0 {
+		return nil, fmt.Errorf("trajectory payload must contain non-empty resourceSpans")
+	}
+	resourceSpan, _ := resourceSpans[0].(map[string]any)
+	if resourceSpan == nil {
+		resourceSpan = map[string]any{}
+	}
+	resource, _ := resourceSpan["resource"].(map[string]any)
+	if resource == nil {
+		resource = map[string]any{}
+	}
+	encodedAttributes, _ := resource["attributes"].([]any)
+	// 规范映射可能以 {"value": AnyValue} 条目形态出现，先归一为列表。
+	if encodedAttributes == nil {
+		encodedAttributes = []any{}
+	}
+	byKey := map[string]map[string]any{}
+	for _, item := range encodedAttributes {
+		entry, ok := item.(map[string]any)
+		if !ok || entry["key"] == nil {
+			continue
+		}
+		byKey[fmt.Sprint(entry["key"])] = entry
+	}
+	for key, value := range attributes {
+		if value == nil {
+			continue
+		}
+		item := map[string]any{"key": key, "value": toOTLPValue(value)}
+		if existing, exists := byKey[key]; exists {
+			for k, v := range item {
+				existing[k] = v
+			}
+		} else {
+			encodedAttributes = append(encodedAttributes, item)
+			byKey[key] = item
+		}
+	}
+	resource["attributes"] = encodedAttributes
+	resourceSpan["resource"] = resource
+	resourceSpans[0] = resourceSpan
+	payload["resourceSpans"] = resourceSpans
+	return FromOTLP(payload)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // copyJSON 返回脱离式拷贝并归一化映射实现。
 // Python: model.py _copy_json。
 func copyJSON(value any) any {
@@ -215,136 +347,4 @@ func asOptionalString(value any) *string {
 	}
 	s := fmt.Sprint(value)
 	return &s
-}
-
-// NewTrajectory 从规范 OTLP 载荷构造（校验 + 深拷贝封存）。
-// Python: model.py Trajectory.__init__。
-// 校验：payload 必须含非空 resourceSpans；资源属性必须含非空 trajectory_id；
-// 含 team_id/member_id 时必须同时有 session_id。
-func NewTrajectory(payload map[string]any) (*Trajectory, error) {
-	if payload == nil {
-		return nil, fmt.Errorf("trajectory payload must be a mapping")
-	}
-	resourceSpans, ok := payload["resourceSpans"].([]any)
-	if !ok || len(resourceSpans) == 0 {
-		return nil, fmt.Errorf("trajectory payload must contain non-empty resourceSpans")
-	}
-	for _, item := range resourceSpans {
-		if _, ok := item.(map[string]any); !ok {
-			return nil, fmt.Errorf("resourceSpans entries must be mappings")
-		}
-	}
-	attributes := resourceAttributes(payload)
-	if attrs, ok := attributes[TrajectoryID].(string); !ok || attrs == "" {
-		if attributes[TrajectoryID] == nil {
-			return nil, fmt.Errorf("trajectory payload requires a non-empty trajectory_id")
-		}
-	}
-	_, hasTeam := attributes[TeamID]
-	_, hasMember := attributes[MemberID]
-	if (hasTeam || hasMember) && attributes[SessionID] == nil {
-		return nil, fmt.Errorf("team_id/member_id requires session_id")
-	}
-	return &Trajectory{payload: copyJSON(payload).(map[string]any)}, nil
-}
-
-// FromOTLP 创建轨迹并接管脱离载荷的所有权。
-// Python: model.py Trajectory.from_otlp。
-func FromOTLP(payload map[string]any) (*Trajectory, error) {
-	return NewTrajectory(payload)
-}
-
-// ToOTLP 返回规范载荷的独立 JSON 拷贝。
-// Python: model.py Trajectory.to_otlp。
-func (t *Trajectory) ToOTLP() map[string]any {
-	return copyJSON(t.payload).(map[string]any)
-}
-
-// ResourceAttributes 返回解码后的资源属性（脱离映射）。
-// Python: model.py Trajectory.resource_attributes。
-func (t *Trajectory) ResourceAttributes() map[string]any {
-	return resourceAttributes(t.payload)
-}
-
-// TrajectoryID 返回轨迹标识。
-// Python: model.py Trajectory.trajectory_id。
-func (t *Trajectory) TrajectoryID() string {
-	return fmt.Sprint(t.ResourceAttributes()[TrajectoryID])
-}
-
-// SessionID 返回会话 ID（可选）。
-// Python: model.py Trajectory.session_id。
-func (t *Trajectory) SessionID() *string {
-	return asOptionalString(firstValue(t.ResourceAttributes(), SessionID))
-}
-
-// TeamID 返回团队 ID（可选）。
-// Python: model.py Trajectory.team_id。
-func (t *Trajectory) TeamID() *string {
-	return asOptionalString(firstValue(t.ResourceAttributes(), TeamID))
-}
-
-// MemberID 返回成员 ID（可选）。
-// Python: model.py Trajectory.member_id。
-func (t *Trajectory) MemberID() *string {
-	return asOptionalString(firstValue(t.ResourceAttributes(), MemberID))
-}
-
-// Metadata 资源元数据的别名，供 Store 查询代码使用。
-// Python: model.py Trajectory.metadata。
-func (t *Trajectory) Metadata() map[string]any {
-	return t.ResourceAttributes()
-}
-
-// WithResourceAttributes 返回合并资源属性后的新轨迹（原对象不变）。
-// Python: model.py Trajectory.with_resource_attributes。
-func (t *Trajectory) WithResourceAttributes(attributes map[string]any) (*Trajectory, error) {
-	if attributes == nil {
-		return nil, fmt.Errorf("attributes must be a mapping")
-	}
-	payload := t.ToOTLP()
-	resourceSpans, _ := payload["resourceSpans"].([]any)
-	if len(resourceSpans) == 0 {
-		return nil, fmt.Errorf("trajectory payload must contain non-empty resourceSpans")
-	}
-	resourceSpan, _ := resourceSpans[0].(map[string]any)
-	if resourceSpan == nil {
-		resourceSpan = map[string]any{}
-	}
-	resource, _ := resourceSpan["resource"].(map[string]any)
-	if resource == nil {
-		resource = map[string]any{}
-	}
-	encodedAttributes, _ := resource["attributes"].([]any)
-	// 规范映射可能以 {"value": AnyValue} 条目形态出现，先归一为列表。
-	if encodedAttributes == nil {
-		encodedAttributes = []any{}
-	}
-	byKey := map[string]map[string]any{}
-	for _, item := range encodedAttributes {
-		entry, ok := item.(map[string]any)
-		if !ok || entry["key"] == nil {
-			continue
-		}
-		byKey[fmt.Sprint(entry["key"])] = entry
-	}
-	for key, value := range attributes {
-		if value == nil {
-			continue
-		}
-		item := map[string]any{"key": key, "value": toOTLPValue(value)}
-		if existing, exists := byKey[key]; exists {
-			for k, v := range item {
-				existing[k] = v
-			}
-		} else {
-			encodedAttributes = append(encodedAttributes, item)
-			byKey[key] = item
-		}
-	}
-	resource["attributes"] = encodedAttributes
-	resourceSpan["resource"] = resource
-	resourceSpans[0] = resourceSpan
-	payload["resourceSpans"] = resourceSpans
-	return FromOTLP(payload)
 }

@@ -10,11 +10,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// allowedRelationTypes 允许的关系类型白名单（对齐 models.py:12 ALLOWED_RELATION_TYPES frozenset）
-var allowedRelationTypes = map[string]bool{"can_feed": true}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // GraphDiagnostic 图构建期结构化诊断。
 // 对齐 models.py:20
 type GraphDiagnostic struct {
@@ -181,8 +176,11 @@ type GraphConstructionResult struct {
 	Diagnostics []GraphDiagnostic
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// allowedRelationTypes 允许的关系类型白名单（对齐 models.py:12 ALLOWED_RELATION_TYPES frozenset）
+var allowedRelationTypes = map[string]bool{"can_feed": true}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // IsAllowedRelationType 关系类型是否在白名单内（ALLOWED_RELATION_TYPES 成员判定）
 func IsAllowedRelationType(relationType string) bool {
 	return allowedRelationTypes[relationType]

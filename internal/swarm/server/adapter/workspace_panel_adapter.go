@@ -9,6 +9,11 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// errInvalidWorkspaceRequest 非法 workspace 请求错误。
+// Python: :240-242 except (ValueError, TypeError) → "invalid workspace request"。
+var errInvalidWorkspaceRequest = fmt.Errorf("invalid workspace request")
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // handleWorkspacePanel workspace 面板四方法分发。
 // Python: workspace_file_adapter.py:199-238 _handle_workspace（一比一）：
 // service 构造于多租户用户工作区根；单机形态根 = WorkspaceDir()
@@ -68,10 +73,6 @@ func stringParam(params map[string]any, key string) string {
 	}
 	return ""
 }
-
-// errInvalidWorkspaceRequest 非法 workspace 请求错误。
-// Python: :240-242 except (ValueError, TypeError) → "invalid workspace request"。
-var errInvalidWorkspaceRequest = fmt.Errorf("invalid workspace request")
 
 // errUnsupportedWorkspaceMethod 未支持方法错误。
 func errUnsupportedWorkspaceMethod(method schema.ReqMethod) error {

@@ -10,41 +10,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// RoutedModelPlaceholder 路由模型占位符
-// （Python: intelli_router_model_client.py:56-61 ROUTED_MODEL_PLACEHOLDER）。
-const RoutedModelPlaceholder = "<routed-model/>"
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// RoutedModelLabel 以模型组成员视角命名 deployment。
-// fallback_tag 是组内配置的模型名（作为可选中模型提供）；model_name 是
-// provider 面向的名字，未配 tag 时使用。
-// Python: intelli_router_model_client.py:63-71 routed_model_label
-func RoutedModelLabel(deployment *core.Deployment) string {
-	label := ""
-	if deployment.FallbackTag != nil {
-		label = *deployment.FallbackTag
-	}
-	if label == "" {
-		label = deployment.ModelName
-	}
-	return strings.TrimSpace(label)
-}
-
-// HasRoutedModelPlaceholder 文本是否携带路由模型占位符。
-// Python: intelli_router_model_client.py:73-76 has_routed_model_placeholder
-func HasRoutedModelPlaceholder(text string) bool {
-	return strings.Contains(text, RoutedModelPlaceholder)
-}
-
-// FillRoutedModel 替换文本中的全部路由模型占位符。
-// Python: intelli_router_model_client.py:78-80 fill_routed_model
-func FillRoutedModel(text, label string) string {
-	return strings.ReplaceAll(text, RoutedModelPlaceholder, label)
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // routedModelAdapter 注入占位符回填的 provider 适配器包装。
 // Python: intelli_router_model_client.py:111-128 _RoutedModelAdapter
 // （__getattr__ 委托 → Go 内嵌接口隐式委托）。
@@ -72,8 +37,40 @@ func (a *routedModelAdapter) TransformRequest(model string, messages []map[strin
 	return a.BaseProviderAdapter.TransformRequest(model, messages, deployment, kwargs)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// RoutedModelPlaceholder 路由模型占位符
+// （Python: intelli_router_model_client.py:56-61 ROUTED_MODEL_PLACEHOLDER）。
+const RoutedModelPlaceholder = "<routed-model/>"
 
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RoutedModelLabel 以模型组成员视角命名 deployment。
+// fallback_tag 是组内配置的模型名（作为可选中模型提供）；model_name 是
+// provider 面向的名字，未配 tag 时使用。
+// Python: intelli_router_model_client.py:63-71 routed_model_label
+func RoutedModelLabel(deployment *core.Deployment) string {
+	label := ""
+	if deployment.FallbackTag != nil {
+		label = *deployment.FallbackTag
+	}
+	if label == "" {
+		label = deployment.ModelName
+	}
+	return strings.TrimSpace(label)
+}
+
+// HasRoutedModelPlaceholder 文本是否携带路由模型占位符。
+// Python: intelli_router_model_client.py:73-76 has_routed_model_placeholder
+func HasRoutedModelPlaceholder(text string) bool {
+	return strings.Contains(text, RoutedModelPlaceholder)
+}
+
+// FillRoutedModel 替换文本中的全部路由模型占位符。
+// Python: intelli_router_model_client.py:78-80 fill_routed_model
+func FillRoutedModel(text, label string) string {
+	return strings.ReplaceAll(text, RoutedModelPlaceholder, label)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // fillMessagePlaceholder 就地回填一条消息内的占位符。
 // Python: :83-108 _fill_routed_model（Python 只拷贝含占位符的消息且不突变
 // messages 本体；Go 侧 TransformRequest 入参 messages 为请求体内部组装产物，

@@ -17,6 +17,12 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// stringError 简单 error 包装。
+type stringError struct{ msg string }
+
+func (e *stringError) Error() string { return e.msg }
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // lifecycleMethods lifecycle 分发独占的 method 集合。
 // Python: agent_ws_server.py:6110-6116——比 Gateway 注册面多
 // cron.sessions.delete 与 project.lifecycle（watch 数据源）。
@@ -260,6 +266,7 @@ func (s *AgentServer) lifecycleContext() context.Context {
 	return context.Background()
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // lifecycleErrorPayload LifecycleError → {code, error, **details}（Python :6237-6239）。
 func lifecycleErrorPayload(exc *lifecycle.LifecycleError) map[string]any {
 	payload := map[string]any{"code": exc.Code, "error": exc.Message}
@@ -276,11 +283,6 @@ func assertError(r any) error {
 	}
 	return &stringError{msg: lifecycleToString(r)}
 }
-
-// stringError 简单 error 包装。
-type stringError struct{ msg string }
-
-func (e *stringError) Error() string { return e.msg }
 
 // stringOf / boolOf / firstNonEmptyStr / toString 参数读取小件。
 func lifecycleStringOf(m map[string]any, key string) string {

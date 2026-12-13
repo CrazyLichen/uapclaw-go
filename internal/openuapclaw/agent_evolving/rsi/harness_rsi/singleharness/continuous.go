@@ -19,6 +19,12 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// continuousProgress 连续模式循环内部共享的可变游标。
+type continuousTrialRecord struct {
+	record map[string]any
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // subset 从源评估物化子集（Python: continuous.py _subset）。
 // 偏差 D-d2：async → 同步（沿 15.16b0 D-rel-2 先例，MaterializeSource 为同步实现）。
 func subset(owner *SingleHarnessIterativeOptimizationOrchestrator,
@@ -90,11 +96,6 @@ func fullEngineering(owner *SingleHarnessIterativeOptimizationOrchestrator,
 		}
 	}
 	return true
-}
-
-// continuousProgress 连续模式循环内部共享的可变游标。
-type continuousTrialRecord struct {
-	record map[string]any
 }
 
 // runContinuousLoop 连续模式主循环（Python: continuous.py run_continuous）。

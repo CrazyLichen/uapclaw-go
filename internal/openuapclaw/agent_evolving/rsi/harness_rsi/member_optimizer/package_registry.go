@@ -19,6 +19,36 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// RegistryIssue 登记簿问题条目。
+// Python: package_registry.py:24-30 RegistryIssue。
+type RegistryIssue struct {
+	// Code 问题码
+	Code string
+	// Manifest 登记簿相对路径
+	Manifest string
+	// Index 条目索引（-1 = 文件级）
+	Index int
+	// Message 消息
+	Message string
+}
+
+// Describe 渲染问题（Python describe() 文案逐字）。
+func (i RegistryIssue) Describe() string {
+	return fmt.Sprintf("%s: %s[%d]: %s", i.Code, i.Manifest, i.Index, i.Message)
+}
+
+// RegistryNormalizationReport 归一报告。
+// Python: package_registry.py:33-37 RegistryNormalizationReport。
+type RegistryNormalizationReport struct {
+	// ChangedFiles 变更文件清单
+	ChangedFiles []string
+	// Changes 变更描述清单
+	Changes []string
+	// Issues 问题清单
+	Issues []RegistryIssue
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // PromptRegistry 提示段登记簿路径。
 // Python: package_registry.py:19 PROMPT_REGISTRY。
 const PromptRegistry = "prompt_sections/sections.yaml"
@@ -37,8 +67,188 @@ SKILL.md, or a parent directory of skills, never the SKILL.md file itself.
 Equivalent aliases may be collapsed. Conflicting content, names, priorities or
 mount options require an explicit repair; do not discard unrelated entries.`
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// ValidatePackageRegistries 校验别名与冲突（不改包文件）。
+// Python: package_registry.py:213-223 validate_package_registries。
+func ValidatePackageRegistries(root string) []RegistryIssue {
+	rootAbs, _ := filepath.Abs(root)
+	var issues []RegistryIssue
+	for _, manifest := range []string{PromptRegistry, SkillRegistry} {
+		if _, err := os.Stat(filepath.Join(rootAbs, manifest)); err != nil {
+			continue
+		}
+		_, docIssues, err := registryDocument(rootAbs, manifest)
+		if err != nil {
+			issues = append(issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: err.Error()})
+			continue
+		}
+		issues = append(issues, docIssues...)
+	}
+	return issues
+}
 
+// NormalizePackageRegistries 在许可登记簿上做无歧义事务性修复。
+// Python: package_registry.py:242-268 normalize_package_registries。
+func NormalizePackageRegistries(root string, writablePaths []string) RegistryNormalizationReport {
+	rootAbs, _ := filepath.Abs(root)
+	report := RegistryNormalizationReport{}
+	type pendingEntry struct {
+		path     string
+		manifest string
+		updated  string
+		change   string
+	}
+	var pending []pendingEntry
+	for _, manifest := range []string{PromptRegistry, SkillRegistry} {
+		if !registryWritable(manifest, writablePaths) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(rootAbs, manifest)); err != nil {
+			continue
+		}
+		path, err := registryPath(rootAbs, manifest)
+		if err != nil {
+			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: err.Error()})
+			continue
+		}
+		data, docIssues, docErr := registryDocument(rootAbs, manifest)
+		report.Issues = append(report.Issues, docIssues...)
+		if docErr != nil {
+			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: docErr.Error()})
+			continue
+		}
+		original, err := os.ReadFile(path)
+		if err != nil {
+			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: err.Error()})
+			continue
+		}
+		updated, err := yaml.Marshal(data)
+		if err != nil {
+			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: err.Error()})
+			continue
+		}
+		if string(original) != string(updated) {
+			key := "skills"
+			if manifest == PromptRegistry {
+				key = "sections"
+			}
+			_, originalEntries, readErr := registryRead(rootAbs, manifest, key)
+			var before []any
+			if readErr == nil {
+				before = originalEntries
+			}
+			after, _ := data[key].([]any)
+			change := fmt.Sprintf("%s: %v -> %v", manifest, registryReferences(before), registryReferences(after))
+			pending = append(pending, pendingEntry{path: path, manifest: manifest, updated: string(updated), change: change})
+		}
+	}
+	if len(report.Issues) > 0 {
+		return report
+	}
+	for _, entry := range pending {
+		if err := os.WriteFile(entry.path, []byte(entry.updated), 0o644); err != nil {
+			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: entry.manifest, Index: -1, Message: err.Error()})
+			return report
+		}
+		report.ChangedFiles = append(report.ChangedFiles, entry.manifest)
+		report.Changes = append(report.Changes, entry.change)
+	}
+	return report
+}
+
+// UpsertPromptSection 注册动作的既有文件（不重复等价别名）。
+// Python: package_registry.py:271-307 upsert_prompt_section。
+func UpsertPromptSection(root string, name, fileRef string, priority *int, writablePaths []string, replaceExisting bool) error {
+	rootAbs, _ := filepath.Abs(root)
+	// Python: if not _writable(PROMPT_REGISTRY, writable_paths): raise
+	if !registryWritable(PromptRegistry, writablePaths) {
+		return fmt.Errorf("prompt action must declare %s", PromptRegistry)
+	}
+	// Python: target = resolve_registry_resource(root, file_ref)
+	target, err := resolveRegistryResource(rootAbs, fileRef, false)
+	if err != nil {
+		return err
+	}
+	var data map[string]any
+	var entries []any
+	if _, statErr := os.Stat(filepath.Join(rootAbs, PromptRegistry)); statErr == nil {
+		data, entries, err = registryRead(rootAbs, PromptRegistry, "sections")
+		if err != nil {
+			return err
+		}
+	} else {
+		data = map[string]any{}
+		entries = []any{}
+	}
+	var kept []any
+	var selected map[string]any
+	for _, raw := range entries {
+		item, itemErr := promptEntry(rootAbs, raw)
+		if itemErr != nil {
+			return itemErr
+		}
+		// Python: if item["name"] != name: kept.append(item); continue
+		if fmt.Sprintf("%v", item["name"]) != name {
+			kept = append(kept, item)
+			continue
+		}
+		// Python: if item.get("file") != target: ...
+		if fmt.Sprintf("%v", item["file"]) != target {
+			if !replaceExisting {
+				existing := "inline content"
+				if v, has := item["file"]; has {
+					existing = fmt.Sprintf("%v", v)
+				}
+				return fmt.Errorf("prompt_section_duplicate: %q already refers to %q", name, existing)
+			}
+			delete(item, "content")
+			item["file"] = target
+		}
+		// Python: if selected is not None: 冲突校验
+		if selected != nil {
+			left := map[string]any{}
+			for k, v := range selected {
+				left[k] = v
+			}
+			right := map[string]any{}
+			for k, v := range item {
+				right[k] = v
+			}
+			if priority != nil {
+				delete(left, "priority")
+				delete(right, "priority")
+			}
+			if fmt.Sprintf("%v", left) != fmt.Sprintf("%v", right) {
+				return fmt.Errorf("prompt_section_duplicate: conflicting metadata for %q", name)
+			}
+		}
+		selected = item
+	}
+	// Python: entry = selected or {"name": name, "file": target, "priority": 30}; priority 覆盖
+	entry := selected
+	if entry == nil {
+		entry = map[string]any{"name": name, "file": target, "priority": 30}
+	}
+	if priority != nil {
+		entry["priority"] = *priority
+	}
+	// Python: data["sections"] = [*kept, entry]; write
+	data["sections"] = append(kept, entry)
+	path, err := registryPath(rootAbs, PromptRegistry)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	out, err := yaml.Marshal(data)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, out, 0o644)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // registryRelative 等价 Python _relative：解析已知别名，绝不按 basename 搜索。
 // Python: package_registry.py:31-42 _relative。
 func registryRelative(root, raw string) (string, error) {
@@ -301,37 +511,6 @@ func windowsDriveLike(value string) bool {
 	return strings.HasPrefix(value, "\\\\")
 }
 
-// ──────────────────────────── c3 前置件补齐（executor 依赖闭包） ────────────────────────────
-
-// RegistryIssue 登记簿问题条目。
-// Python: package_registry.py:24-30 RegistryIssue。
-type RegistryIssue struct {
-	// Code 问题码
-	Code string
-	// Manifest 登记簿相对路径
-	Manifest string
-	// Index 条目索引（-1 = 文件级）
-	Index int
-	// Message 消息
-	Message string
-}
-
-// Describe 渲染问题（Python describe() 文案逐字）。
-func (i RegistryIssue) Describe() string {
-	return fmt.Sprintf("%s: %s[%d]: %s", i.Code, i.Manifest, i.Index, i.Message)
-}
-
-// RegistryNormalizationReport 归一报告。
-// Python: package_registry.py:33-37 RegistryNormalizationReport。
-type RegistryNormalizationReport struct {
-	// ChangedFiles 变更文件清单
-	ChangedFiles []string
-	// Changes 变更描述清单
-	Changes []string
-	// Issues 问题清单
-	Issues []RegistryIssue
-}
-
 // registryPath 逐段拼接并拒绝符号链接。
 // Python: package_registry.py:88-95 _registry_path。
 func registryPath(root, manifest string) (string, error) {
@@ -547,25 +726,6 @@ func registryDocument(root, manifest string) (map[string]any, []RegistryIssue, e
 	return data, issues, nil
 }
 
-// ValidatePackageRegistries 校验别名与冲突（不改包文件）。
-// Python: package_registry.py:213-223 validate_package_registries。
-func ValidatePackageRegistries(root string) []RegistryIssue {
-	rootAbs, _ := filepath.Abs(root)
-	var issues []RegistryIssue
-	for _, manifest := range []string{PromptRegistry, SkillRegistry} {
-		if _, err := os.Stat(filepath.Join(rootAbs, manifest)); err != nil {
-			continue
-		}
-		_, docIssues, err := registryDocument(rootAbs, manifest)
-		if err != nil {
-			issues = append(issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: err.Error()})
-			continue
-		}
-		issues = append(issues, docIssues...)
-	}
-	return issues
-}
-
 // registryWritable 路径是否在可写清单内。
 // Python: package_registry.py:226-228 _writable。
 func registryWritable(path string, writablePaths []string) bool {
@@ -596,165 +756,4 @@ func registryReferences(entries []any) []any {
 		out = append(out, item)
 	}
 	return out
-}
-
-// NormalizePackageRegistries 在许可登记簿上做无歧义事务性修复。
-// Python: package_registry.py:242-268 normalize_package_registries。
-func NormalizePackageRegistries(root string, writablePaths []string) RegistryNormalizationReport {
-	rootAbs, _ := filepath.Abs(root)
-	report := RegistryNormalizationReport{}
-	type pendingEntry struct {
-		path     string
-		manifest string
-		updated  string
-		change   string
-	}
-	var pending []pendingEntry
-	for _, manifest := range []string{PromptRegistry, SkillRegistry} {
-		if !registryWritable(manifest, writablePaths) {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(rootAbs, manifest)); err != nil {
-			continue
-		}
-		path, err := registryPath(rootAbs, manifest)
-		if err != nil {
-			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: err.Error()})
-			continue
-		}
-		data, docIssues, docErr := registryDocument(rootAbs, manifest)
-		report.Issues = append(report.Issues, docIssues...)
-		if docErr != nil {
-			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: docErr.Error()})
-			continue
-		}
-		original, err := os.ReadFile(path)
-		if err != nil {
-			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: err.Error()})
-			continue
-		}
-		updated, err := yaml.Marshal(data)
-		if err != nil {
-			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: manifest, Index: -1, Message: err.Error()})
-			continue
-		}
-		if string(original) != string(updated) {
-			key := "skills"
-			if manifest == PromptRegistry {
-				key = "sections"
-			}
-			_, originalEntries, readErr := registryRead(rootAbs, manifest, key)
-			var before []any
-			if readErr == nil {
-				before = originalEntries
-			}
-			after, _ := data[key].([]any)
-			change := fmt.Sprintf("%s: %v -> %v", manifest, registryReferences(before), registryReferences(after))
-			pending = append(pending, pendingEntry{path: path, manifest: manifest, updated: string(updated), change: change})
-		}
-	}
-	if len(report.Issues) > 0 {
-		return report
-	}
-	for _, entry := range pending {
-		if err := os.WriteFile(entry.path, []byte(entry.updated), 0o644); err != nil {
-			report.Issues = append(report.Issues, RegistryIssue{Code: "registry_schema_invalid", Manifest: entry.manifest, Index: -1, Message: err.Error()})
-			return report
-		}
-		report.ChangedFiles = append(report.ChangedFiles, entry.manifest)
-		report.Changes = append(report.Changes, entry.change)
-	}
-	return report
-}
-
-// UpsertPromptSection 注册动作的既有文件（不重复等价别名）。
-// Python: package_registry.py:271-307 upsert_prompt_section。
-func UpsertPromptSection(root string, name, fileRef string, priority *int, writablePaths []string, replaceExisting bool) error {
-	rootAbs, _ := filepath.Abs(root)
-	// Python: if not _writable(PROMPT_REGISTRY, writable_paths): raise
-	if !registryWritable(PromptRegistry, writablePaths) {
-		return fmt.Errorf("prompt action must declare %s", PromptRegistry)
-	}
-	// Python: target = resolve_registry_resource(root, file_ref)
-	target, err := resolveRegistryResource(rootAbs, fileRef, false)
-	if err != nil {
-		return err
-	}
-	var data map[string]any
-	var entries []any
-	if _, statErr := os.Stat(filepath.Join(rootAbs, PromptRegistry)); statErr == nil {
-		data, entries, err = registryRead(rootAbs, PromptRegistry, "sections")
-		if err != nil {
-			return err
-		}
-	} else {
-		data = map[string]any{}
-		entries = []any{}
-	}
-	var kept []any
-	var selected map[string]any
-	for _, raw := range entries {
-		item, itemErr := promptEntry(rootAbs, raw)
-		if itemErr != nil {
-			return itemErr
-		}
-		// Python: if item["name"] != name: kept.append(item); continue
-		if fmt.Sprintf("%v", item["name"]) != name {
-			kept = append(kept, item)
-			continue
-		}
-		// Python: if item.get("file") != target: ...
-		if fmt.Sprintf("%v", item["file"]) != target {
-			if !replaceExisting {
-				existing := "inline content"
-				if v, has := item["file"]; has {
-					existing = fmt.Sprintf("%v", v)
-				}
-				return fmt.Errorf("prompt_section_duplicate: %q already refers to %q", name, existing)
-			}
-			delete(item, "content")
-			item["file"] = target
-		}
-		// Python: if selected is not None: 冲突校验
-		if selected != nil {
-			left := map[string]any{}
-			for k, v := range selected {
-				left[k] = v
-			}
-			right := map[string]any{}
-			for k, v := range item {
-				right[k] = v
-			}
-			if priority != nil {
-				delete(left, "priority")
-				delete(right, "priority")
-			}
-			if fmt.Sprintf("%v", left) != fmt.Sprintf("%v", right) {
-				return fmt.Errorf("prompt_section_duplicate: conflicting metadata for %q", name)
-			}
-		}
-		selected = item
-	}
-	// Python: entry = selected or {"name": name, "file": target, "priority": 30}; priority 覆盖
-	entry := selected
-	if entry == nil {
-		entry = map[string]any{"name": name, "file": target, "priority": 30}
-	}
-	if priority != nil {
-		entry["priority"] = *priority
-	}
-	// Python: data["sections"] = [*kept, entry]; write
-	data["sections"] = append(kept, entry)
-	path, err := registryPath(rootAbs, PromptRegistry)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	out, err := yaml.Marshal(data)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, out, 0o644)
 }

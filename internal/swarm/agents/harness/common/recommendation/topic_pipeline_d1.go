@@ -27,17 +27,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// INJECTEDSearchAuditProviderID 注入搜索的审计厂商 ID（topic_pipeline.py:212）
-const INJECTEDSearchAuditProviderID = "injected_test_double"
-
-// OpenjiuwenNativeSearchProviderId 原生自由搜索 lane 身份（topic_search.py:24）
-const OpenjiuwenNativeSearchProviderId = "openjiuwen-native-free-search"
-
-// LegacyOpenjiuwenNativeSearchProviderId 旧 lane 身份（topic_search.py:34）
-const LegacyOpenjiuwenNativeSearchProviderId = "openjiuwen-native-search"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // OpenJiuwenNativeSearchContractError 原生搜索契约错误（topic_search.py:79-86；
 // HostRequestID 字段随 31c topic_search.go 归位补齐）。
 type OpenJiuwenNativeSearchContractError struct {
@@ -58,8 +47,6 @@ type HotListFeedInterface interface {
 	// Pull 最新热榜，全部来源皆空时返回 nil
 	Pull(ctx context.Context) *HotListPull
 }
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // TopicPipeline 组装终局组件而不允许任何模型绕过宿主闸门
 // （topic_pipeline.py:4481-4541 TopicPipeline）。
@@ -97,6 +84,17 @@ type TopicPipeline struct {
 	statePipeline *TopicPreparePipeline
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// INJECTEDSearchAuditProviderID 注入搜索的审计厂商 ID（topic_pipeline.py:212）
+const INJECTEDSearchAuditProviderID = "injected_test_double"
+
+// OpenjiuwenNativeSearchProviderId 原生自由搜索 lane 身份（topic_search.py:24）
+const OpenjiuwenNativeSearchProviderId = "openjiuwen-native-free-search"
+
+// LegacyOpenjiuwenNativeSearchProviderId 旧 lane 身份（topic_search.py:34）
+const LegacyOpenjiuwenNativeSearchProviderId = "openjiuwen-native-search"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTopicPipeline 构造（对齐 :4484-4541 __init__）。
 // contextLoader/recordsLoader/activeRequestIDsLoader/newsFeed/hotList/search
 // 为空时按 Python 默认值接缝（见文件头已知偏差）。
@@ -195,10 +193,6 @@ func (p *TopicPipeline) SearchProviderID() string {
 	return id
 }
 
-// RefreshState 刷新共享自然历史与 Memory（对齐 :4569-4575 refresh_state）。
-// 全局与项目生成器共享一份；无刷新原因时补摘要。
-// ⤵️d5：_summarize_completed_sessions 摘要链（:5736）落地后接线。
-
 // SelectedTopicSearchProviderID 所选 lane 的精确服务身份
 // （topic_search.py:304-326 selected_topic_search_provider_id）。
 // 原生自由搜索 lane 是唯一实现：未设变量即选它；显式未知名仍大声失败。
@@ -223,6 +217,7 @@ func SelectedTopicSearchProviderID(environ map[string]string) (string, error) {
 	return "", &OpenJiuwenNativeSearchContractError{Reason: "search_provider_not_configured"}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // requireNativeFreeSearch 原生 lane 要求两个自由引擎开关同时为 true
 // （topic_search.py:288-297 _require_native_free_search）。
 func requireNativeFreeSearch(environ map[string]string) error {

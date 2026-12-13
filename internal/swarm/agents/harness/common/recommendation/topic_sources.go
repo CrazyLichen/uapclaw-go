@@ -29,68 +29,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// RetrievalConfigVersion 现场检索配置版本（topic_sources.py:25）
-	RetrievalConfigVersion = "topic-starter-live-retrieval-v3"
-	// MaxSearchResults 每次查询的搜索结果上限（:26）
-	MaxSearchResults = 5
-	// MaxFetchesPerCandidate 单候选抓取上限（:27）
-	MaxFetchesPerCandidate = 3
-	// SearchTimeoutSeconds 搜索超时秒数（:28）
-	SearchTimeoutSeconds = 30
-	// FetchTimeoutSeconds 抓取超时秒数（:29）
-	FetchTimeoutSeconds = 30
-	// EvidenceTextLimit 证据文本截断长度（:30）
-	EvidenceTextLimit = 2000
-	// CorpusVersion 语料包版本（:415）
-	CorpusVersion = "topic-starter-corpus-v1"
-	// CorpusResource 语料包资源路径（:416）
-	CorpusResource = "resources/recommendation/topic_corpus.jsonl"
-	// RetrievalTopK I3 检索 top_k 上限（:427）
-	RetrievalTopK = 24
-	// I3RetrievalPromptVersion I3 检索提示词版本（:428）
-	I3RetrievalPromptVersion = "topic-starter-i3-retrieval-v1"
-)
-
-// i3SystemPrompt I3 系统提示词（topic_sources.py:429-437，逐字复刻）
-const i3SystemPrompt = "You are the fixed starter retriever (" + I3RetrievalPromptVersion + ").\n" +
-	"Rank at most top_k entries from the supplied corpus for the supplied interests.\n" +
-	"Use only starter_id values from corpus and interest_summary_id values from\n" +
-	"ranked_interests. Return exactly\n" +
-	"{\"hits\":[{\"starter_id\":\"...\",\"interest_summary_id\":\"...\"}}]}.\n" +
-	"For a cold request with no ranked_interests, interest_summary_id must be null.\n" +
-	"Never return starter text, rewrites, explanations, scores, or extra fields.\n"
-
-// topicBuckets 话题桶集合（topic_sources.py:417）
-var topicBuckets = map[string]struct{}{
-	"生活": {}, "科学": {}, "文化": {}, "实用": {}, "好奇": {},
-}
-
-// hookTypes 钩子类型集合（:418）
-var hookTypes = map[string]struct{}{
-	"surprise": {}, "relatability": {}, "self_curiosity": {},
-}
-
-// sourcesFreshnessClasses 保鲜等级集合（:419-421）
-var sourcesFreshnessClasses = map[string]struct{}{
-	"current_event": {}, "recent_development": {}, "evergreen_corpus": {},
-}
-
-// corpusFields 语料行冻结字段全集（:438-448）
-var corpusFields = map[string]struct{}{
-	"starter_id": {}, "text": {}, "topic": {}, "hook_type": {},
-	"freshness_class": {}, "created_at": {}, "expires_at": {},
-	"corpus_version": {}, "origin": {},
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// SearchFn 搜索函数签名（Python SearchFn :32-37）
-type SearchFn = func(ctx context.Context, query string, maxResults, timeoutSeconds int) (string, []map[string]string, error)
-
-// FetchFn 抓取函数签名（Python FetchFn :38-39）
-type FetchFn = func(ctx context.Context, target string, timeoutSeconds int) (map[string]any, error)
-
 // SourceAssessment 来源评估结果（Python dataclass :47-50）
 type SourceAssessment struct {
 	// Kind 来源种类（authoritative / original / reliable_report / stable / unknown）
@@ -98,9 +36,6 @@ type SourceAssessment struct {
 	// Publisher 发布方主机名
 	Publisher string
 }
-
-// SourceClassifier 来源分类器签名（Python :52）
-type SourceClassifier = func(targetURL, content string) SourceAssessment
 
 // FixedStarterCorpusError 语料包契约违约（Python :452-454）
 type FixedStarterCorpusError struct {
@@ -219,6 +154,80 @@ type ArkFixedStarterRankingAdapter struct {
 	invokeStage StageInvokerFunc
 }
 
+// fetchTask 共享抓取任务（对齐 Python fetch_cache: dict[str, asyncio.Task]）
+type fetchTask struct {
+	done chan struct{}
+	page map[string]any
+	err  error
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// SearchFn 搜索函数签名（Python SearchFn :32-37）
+type SearchFn = func(ctx context.Context, query string, maxResults, timeoutSeconds int) (string, []map[string]string, error)
+
+// FetchFn 抓取函数签名（Python FetchFn :38-39）
+type FetchFn = func(ctx context.Context, target string, timeoutSeconds int) (map[string]any, error)
+
+// SourceClassifier 来源分类器签名（Python :52）
+type SourceClassifier = func(targetURL, content string) SourceAssessment
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// RetrievalConfigVersion 现场检索配置版本（topic_sources.py:25）
+	RetrievalConfigVersion = "topic-starter-live-retrieval-v3"
+	// MaxSearchResults 每次查询的搜索结果上限（:26）
+	MaxSearchResults = 5
+	// MaxFetchesPerCandidate 单候选抓取上限（:27）
+	MaxFetchesPerCandidate = 3
+	// SearchTimeoutSeconds 搜索超时秒数（:28）
+	SearchTimeoutSeconds = 30
+	// FetchTimeoutSeconds 抓取超时秒数（:29）
+	FetchTimeoutSeconds = 30
+	// EvidenceTextLimit 证据文本截断长度（:30）
+	EvidenceTextLimit = 2000
+	// CorpusVersion 语料包版本（:415）
+	CorpusVersion = "topic-starter-corpus-v1"
+	// CorpusResource 语料包资源路径（:416）
+	CorpusResource = "resources/recommendation/topic_corpus.jsonl"
+	// RetrievalTopK I3 检索 top_k 上限（:427）
+	RetrievalTopK = 24
+	// I3RetrievalPromptVersion I3 检索提示词版本（:428）
+	I3RetrievalPromptVersion = "topic-starter-i3-retrieval-v1"
+)
+
+// i3SystemPrompt I3 系统提示词（topic_sources.py:429-437，逐字复刻）
+const i3SystemPrompt = "You are the fixed starter retriever (" + I3RetrievalPromptVersion + ").\n" +
+	"Rank at most top_k entries from the supplied corpus for the supplied interests.\n" +
+	"Use only starter_id values from corpus and interest_summary_id values from\n" +
+	"ranked_interests. Return exactly\n" +
+	"{\"hits\":[{\"starter_id\":\"...\",\"interest_summary_id\":\"...\"}}]}.\n" +
+	"For a cold request with no ranked_interests, interest_summary_id must be null.\n" +
+	"Never return starter text, rewrites, explanations, scores, or extra fields.\n"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// topicBuckets 话题桶集合（topic_sources.py:417）
+var topicBuckets = map[string]struct{}{
+	"生活": {}, "科学": {}, "文化": {}, "实用": {}, "好奇": {},
+}
+
+// hookTypes 钩子类型集合（:418）
+var hookTypes = map[string]struct{}{
+	"surprise": {}, "relatability": {}, "self_curiosity": {},
+}
+
+// sourcesFreshnessClasses 保鲜等级集合（:419-421）
+var sourcesFreshnessClasses = map[string]struct{}{
+	"current_event": {}, "recent_development": {}, "evergreen_corpus": {},
+}
+
+// corpusFields 语料行冻结字段全集（:438-448）
+var corpusFields = map[string]struct{}{
+	"starter_id": {}, "text": {}, "topic": {}, "hook_type": {},
+	"freshness_class": {}, "created_at": {}, "expires_at": {},
+	"corpus_version": {}, "origin": {},
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewArkFixedStarterRankingAdapter 构造（Python __init__ :510-512）
 func NewArkFixedStarterRankingAdapter(invokeStage StageInvokerFunc) *ArkFixedStarterRankingAdapter {
 	return &ArkFixedStarterRankingAdapter{invokeStage: invokeStage}
@@ -257,8 +266,6 @@ func (a *ArkFixedStarterRankingAdapter) RankFixedStarters(ctx context.Context,
 	}
 	return a.invokeStage(ctx, "fixed_starter_retriever", i3SystemPrompt, marshalCompactPayload(payload))
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // DefaultSearch 默认搜索接线（Python default_search :55-61）。
 // ⤴️ 工具域：search_tools.run_free_search_structured（search_tools.py:302）未迁
@@ -445,14 +452,6 @@ func GroundCandidates(ctx context.Context, candidates []map[string]any,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// fetchTask 共享抓取任务（对齐 Python fetch_cache: dict[str, asyncio.Task]）
-type fetchTask struct {
-	done chan struct{}
-	page map[string]any
-	err  error
-}
-
 // awaitFetch 等待抓取任务完成（每 URL 单飞，后来者复用结果）
 func awaitFetch(task *fetchTask) (map[string]any, error) {
 	<-task.done

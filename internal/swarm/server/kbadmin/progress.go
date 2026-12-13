@@ -27,50 +27,7 @@ type stageRecord struct {
 	Error string `json:"error,omitempty"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewProgressSink 构造
-func NewProgressSink(store *Store) *ProgressSink {
-	return &ProgressSink{store: store}
-}
-
-// OnStageStart 阶段开始：stages_json 记 started_at + last_activity_at 刷新
-func (s *ProgressSink) OnStageStart(job *ParseJob, stage string) {
-	s.touchStage(job, stage, func(st *stageRecord) { st.StartedAt = time.Now().Unix() })
-}
-
-// OnStageEnd 阶段成功结束：刷新 kb_task.progress 与 stage_desc
-func (s *ProgressSink) OnStageEnd(job *ParseJob, stage string) {
-	s.touchStage(job, stage, func(st *stageRecord) { st.FinishedAt = time.Now().Unix() })
-	s.touchTaskProgress(job, stage)
-}
-
-// OnStageError 阶段失败：记错误信息（失败分级由阶段名承载——parse/chunk 归 parse 类，
-// embedding/triple 归 index 类）
-func (s *ProgressSink) OnStageError(job *ParseJob, stage string, err error) {
-	s.touchStage(job, stage, func(st *stageRecord) {
-		st.FinishedAt = time.Now().Unix()
-		st.Error = err.Error()
-	})
-}
-
-// ScanStalled 停滞扫描：last_activity_at 超阈值的 processing 文档标 suspected_stalled
-// （仅标记 + cancel 入口，不自动取消——对齐 WeKnora；周期任务调用，spec §3）
-func (s *ProgressSink) ScanStalled(threshold time.Duration) {
-	docs, err := s.store.Doc().ListByStatus("processing")
-	if err != nil {
-		return
-	}
-	cutoff := time.Now().Add(-threshold).Unix()
-	for i := range docs {
-		doc := &docs[i]
-		if doc.LastActivityAt < cutoff && doc.StallState == "normal" {
-			doc.StallState = "suspected_stalled"
-			_ = s.store.Doc().Update(doc)
-		}
-	}
-}
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // stageProgressWeights 阶段→进度权重（kb_task.progress 0-100）
 var stageProgressWeights = map[string]int{
 	"parsing":    25,
@@ -126,4 +83,47 @@ func (s *ProgressSink) touchStage(job *ParseJob, stage string, mutate func(*stag
 	doc.LastActivityAt = time.Now().Unix()
 	doc.UpdatedAt = doc.LastActivityAt
 	_ = s.store.Doc().Update(doc)
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewProgressSink 构造
+func NewProgressSink(store *Store) *ProgressSink {
+	return &ProgressSink{store: store}
+}
+
+// OnStageStart 阶段开始：stages_json 记 started_at + last_activity_at 刷新
+func (s *ProgressSink) OnStageStart(job *ParseJob, stage string) {
+	s.touchStage(job, stage, func(st *stageRecord) { st.StartedAt = time.Now().Unix() })
+}
+
+// OnStageEnd 阶段成功结束：刷新 kb_task.progress 与 stage_desc
+func (s *ProgressSink) OnStageEnd(job *ParseJob, stage string) {
+	s.touchStage(job, stage, func(st *stageRecord) { st.FinishedAt = time.Now().Unix() })
+	s.touchTaskProgress(job, stage)
+}
+
+// OnStageError 阶段失败：记错误信息（失败分级由阶段名承载——parse/chunk 归 parse 类，
+// embedding/triple 归 index 类）
+func (s *ProgressSink) OnStageError(job *ParseJob, stage string, err error) {
+	s.touchStage(job, stage, func(st *stageRecord) {
+		st.FinishedAt = time.Now().Unix()
+		st.Error = err.Error()
+	})
+}
+
+// ScanStalled 停滞扫描：last_activity_at 超阈值的 processing 文档标 suspected_stalled
+// （仅标记 + cancel 入口，不自动取消——对齐 WeKnora；周期任务调用，spec §3）
+func (s *ProgressSink) ScanStalled(threshold time.Duration) {
+	docs, err := s.store.Doc().ListByStatus("processing")
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-threshold).Unix()
+	for i := range docs {
+		doc := &docs[i]
+		if doc.LastActivityAt < cutoff && doc.StallState == "normal" {
+			doc.StallState = "suspected_stalled"
+			_ = s.store.Doc().Update(doc)
+		}
+	}
 }

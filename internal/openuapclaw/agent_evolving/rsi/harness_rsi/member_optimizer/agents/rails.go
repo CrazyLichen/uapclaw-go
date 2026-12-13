@@ -45,8 +45,11 @@ type ScopedPackageTool struct {
 	repair bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// execLookPath 封装 exec.LookPath（便于测试注入）。
+var execLookPath = exec.LookPath
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewScopedPackageTool 构造作用域包工具。
 func NewScopedPackageTool(inner tool.Tool, workspacePath string, readRoots []string, declaredPaths []string, repair bool) *ScopedPackageTool {
 	return &ScopedPackageTool{
@@ -138,8 +141,6 @@ func (s *ScopedPackageTool) GetCallTimeout(inputs map[string]any, defaultTimeout
 	return s.inner.GetCallTimeout(inputs, defaultTimeout)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // BuildRails 装配护栏清单。Python: factory.py:319-335 _build_rails。
 func BuildRails(params BuildRailsParams) []agentinterfaces.AgentRail {
 	railsList := []agentinterfaces.AgentRail{}
@@ -158,6 +159,7 @@ func BuildRails(params BuildRailsParams) []agentinterfaces.AgentRail {
 	return railsList
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildSkillRail 装配技能护栏；无可用技能返回 nil。Python: factory.py:469-498。
 func buildSkillRail(requestedSkills []string, agentSkillsDirs []string) agentinterfaces.AgentRail {
 	// Python: roots = [_SKILLS_DIR, *agent_skills_dirs]
@@ -232,6 +234,3 @@ func isUnderAnyRoot(path string, roots []string) bool {
 	}
 	return false
 }
-
-// execLookPath 封装 exec.LookPath（便于测试注入）。
-var execLookPath = exec.LookPath

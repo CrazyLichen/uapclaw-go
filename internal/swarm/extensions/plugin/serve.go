@@ -90,9 +90,6 @@ type serveConfig struct {
 	cryptoImpl CryptoImpl
 }
 
-// ServeOption 插件服务启动选项（函数式选项，消除能力组合入口笛卡尔积）
-type ServeOption func(*serveConfig)
-
 // extensionServer gRPC 服务端：把 ExtensionImpl 适配到 proto 服务
 type extensionServer struct {
 	extproto.UnimplementedExtensionServer
@@ -125,8 +122,11 @@ type ExtensionGRPCPlugin struct {
 	impl *extensionServer
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ServeOption 插件服务启动选项（函数式选项，消除能力组合入口笛卡尔积）
+type ServeOption func(*serveConfig)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// ProtocolVersion go-plugin 协议版本（宿主与插件必须一致）
 	ProtocolVersion = 1
@@ -140,7 +140,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // ErrNoTransport 插件未实现 TransportImpl 却被调用 transport RPC
 var ErrNoTransport = errors.New("扩展未提供 transport 能力")
 
@@ -148,7 +147,6 @@ var ErrNoTransport = errors.New("扩展未提供 transport 能力")
 var ErrNoCrypto = errors.New("扩展未提供 crypto 能力")
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ServeExtension 启动插件服务（插件 main.go 的唯一入口）。
 // 用法：
 //
@@ -374,6 +372,7 @@ func (s *extensionServer) Decrypt(ctx context.Context, req *extproto.DecryptRequ
 	return &extproto.DecryptResponse{Plaintext: plaintext}, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // metadataToProto Metadata 转 proto
 func metadataToProto(m Metadata) *extproto.ExtensionMetadataProto {
 	pb := &extproto.ExtensionMetadataProto{

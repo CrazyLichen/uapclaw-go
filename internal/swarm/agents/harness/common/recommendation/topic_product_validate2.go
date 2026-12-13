@@ -35,7 +35,6 @@ var cardFields = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ValidScope scope 与项目 ID 匹配判定（topic_product.py:3266-3273）。
 // 参数保持 any：Python 对 manifest 解码值做 isinstance(str) 检查，收窄为
 // string 会把类型检查上移到调用方、破坏一比一对拍（2026-11-13 审查决议）。
@@ -49,15 +48,6 @@ func ValidScope(contextScope, projectID any) bool {
 		return false
 	}
 	return pyStr(projectID) == expected && scopeProjectNullEqual(projectID, expected)
-}
-
-// scopeProjectNullEqual Python project_id == expected_project_id：None 与
-// 空串语义分界——expected 为 "" 时 project_id 须为 None。
-func scopeProjectNullEqual(projectID any, expected string) bool {
-	if expected == "" {
-		return projectID == nil
-	}
-	return pyStr(projectID) == expected
 }
 
 // OrderedCardsForDiagnosis 诊断排序：秩升序、并列按修订 ID
@@ -420,6 +410,14 @@ func ValidCard(card any, trigger map[string]any, newsLead bool) bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// scopeProjectNullEqual Python project_id == expected_project_id：None 与
+// 空串语义分界——expected 为 "" 时 project_id 须为 None。
+func scopeProjectNullEqual(projectID any, expected string) bool {
+	if expected == "" {
+		return projectID == nil
+	}
+	return pyStr(projectID) == expected
+}
 
 // parseGenerationVersion topic-starter-market-generation-v(\d+)(?::.*)? 的版本
 // 提取；不匹配返回 0（Python None 语义的不可比较档）。

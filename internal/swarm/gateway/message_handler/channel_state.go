@@ -66,7 +66,6 @@ func (s *ChannelControlState) Snapshot() (string, ChannelMode) {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
-
 // ChannelMode 渠道模式枚举。
 // 对齐 Python `gateway/message_handler/message_handler.py:205-225`
 // `class ChannelMode(str, Enum)`（18 个成员，旧成员保留以兼容历史持久化反解析）。
@@ -75,7 +74,6 @@ func (s *ChannelControlState) Snapshot() (string, ChannelMode) {
 type ChannelMode string
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// externalSessionChannelA2A 需要做外部会话别名映射的通道 ID
 	externalSessionChannelA2A = "a2a"
@@ -124,62 +122,6 @@ const (
 	// ChannelModeTeamCodePlan 团队代码规划（新三段 canonical）
 	ChannelModeTeamCodePlan ChannelMode = "team.code.plan"
 )
-
-// channelModeMembers ChannelMode 的已声明成员集合（对齐 Python `ChannelMode(value)` 构造校验）。
-// Python 在 channel_mode_from_str 里 `try: return ChannelMode(new_mode_str) except ValueError`，
-// 未声明的 canonical（如 team.design）会构造失败并兜底 AGENT——Go 用本集合等价表达。
-var channelModeMembers = map[ChannelMode]bool{
-	ChannelModeAgent:      true,
-	ChannelModeAgentPlan:  true,
-	ChannelModeAgentFast:  true,
-	ChannelModeCodePlan:   true,
-	ChannelModeCodeNormal: true,
-	ChannelModeCodeTeam:   true,
-	ChannelModeTeam:       true,
-	// ChannelModeTeamPlan 与 ChannelModeTeamPlanNormal 同值，map 只登记一次
-	ChannelModeTeamPlanNormal:  true,
-	ChannelModeTeamPlanCode:    true,
-	ChannelModeAgentWorkNormal: true,
-	ChannelModeAgentWorkPlan:   true,
-	ChannelModeAgentCodeNormal: true,
-	ChannelModeAgentCodePlan:   true,
-	ChannelModeTeamWorkNormal:  true,
-	ChannelModeTeamWorkPlan:    true,
-	ChannelModeTeamCodeNormal:  true,
-	ChannelModeTeamCodePlan:    true,
-}
-
-// agentWorkModes `/switch` 判据：agent 族（plan 与 fast 已合并）。
-// Python: _SWITCH_AGENT_WORK_MODES（message_handler.py:272-274）
-var agentWorkModes = map[string]bool{
-	string(ChannelModeAgentWorkNormal): true,
-	string(ChannelModeAgentWorkPlan):   true,
-}
-
-// codeModes `/switch` 判据：code 族三种模式。
-// Python: _SWITCH_CODE_MODES（message_handler.py:275-277）
-var codeModes = map[string]bool{
-	string(ChannelModeAgentCodePlan):   true,
-	string(ChannelModeAgentCodeNormal): true,
-	string(ChannelModeTeamCodeNormal):  true,
-}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// controlChannelTypes 控制类渠道类型集合
-var controlChannelTypes map[string]bool
-
-// sessionMapChannelTypes 使用 SessionMap 的通道族集合（精确或 base: 前缀匹配）
-// Python: _session_map_channel_types = frozenset({"feishu_enterprise"})
-var sessionMapChannelTypes map[string]bool
-
-// stickyChannelTypes 无正式会话时需要"记住状态键"的通道族。
-// Python: _sticky_channel_state_types = frozenset({ChannelType.XIAOYI.value})
-var stickyChannelTypes map[string]bool
-
-// knownTeamModeInputs 已知 Team 模式清单（Python: _KNOWN_TEAM_MODE_INPUTS）。
-// 由 validModeInputs 过滤 is_team_mode 后排序派生，避免两处手抄漂移。
-var knownTeamModeInputs []string
 
 // unknownTeamModeNotice 未知 team.* 模式的拒绝文案。
 // Python: _UNKNOWN_TEAM_MODE_NOTICE（message_handler.py:108-111）
@@ -408,6 +350,62 @@ func (mh *MessageHandler) RejectUnknownTeamModeSend(msg *schema.Message) {
 		Msg("rejected unknown team.* chat.send")
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// channelModeMembers ChannelMode 的已声明成员集合（对齐 Python `ChannelMode(value)` 构造校验）。
+// Python 在 channel_mode_from_str 里 `try: return ChannelMode(new_mode_str) except ValueError`，
+// 未声明的 canonical（如 team.design）会构造失败并兜底 AGENT——Go 用本集合等价表达。
+var channelModeMembers = map[ChannelMode]bool{
+	ChannelModeAgent:      true,
+	ChannelModeAgentPlan:  true,
+	ChannelModeAgentFast:  true,
+	ChannelModeCodePlan:   true,
+	ChannelModeCodeNormal: true,
+	ChannelModeCodeTeam:   true,
+	ChannelModeTeam:       true,
+	// ChannelModeTeamPlan 与 ChannelModeTeamPlanNormal 同值，map 只登记一次
+	ChannelModeTeamPlanNormal:  true,
+	ChannelModeTeamPlanCode:    true,
+	ChannelModeAgentWorkNormal: true,
+	ChannelModeAgentWorkPlan:   true,
+	ChannelModeAgentCodeNormal: true,
+	ChannelModeAgentCodePlan:   true,
+	ChannelModeTeamWorkNormal:  true,
+	ChannelModeTeamWorkPlan:    true,
+	ChannelModeTeamCodeNormal:  true,
+	ChannelModeTeamCodePlan:    true,
+}
+
+// agentWorkModes `/switch` 判据：agent 族（plan 与 fast 已合并）。
+// Python: _SWITCH_AGENT_WORK_MODES（message_handler.py:272-274）
+var agentWorkModes = map[string]bool{
+	string(ChannelModeAgentWorkNormal): true,
+	string(ChannelModeAgentWorkPlan):   true,
+}
+
+// codeModes `/switch` 判据：code 族三种模式。
+// Python: _SWITCH_CODE_MODES（message_handler.py:275-277）
+var codeModes = map[string]bool{
+	string(ChannelModeAgentCodePlan):   true,
+	string(ChannelModeAgentCodeNormal): true,
+	string(ChannelModeTeamCodeNormal):  true,
+}
+
+// controlChannelTypes 控制类渠道类型集合
+var controlChannelTypes map[string]bool
+
+// sessionMapChannelTypes 使用 SessionMap 的通道族集合（精确或 base: 前缀匹配）
+// Python: _session_map_channel_types = frozenset({"feishu_enterprise"})
+var sessionMapChannelTypes map[string]bool
+
+// stickyChannelTypes 无正式会话时需要"记住状态键"的通道族。
+// Python: _sticky_channel_state_types = frozenset({ChannelType.XIAOYI.value})
+var stickyChannelTypes map[string]bool
+
+// knownTeamModeInputs 已知 Team 模式清单（Python: _KNOWN_TEAM_MODE_INPUTS）。
+// 由 validModeInputs 过滤 is_team_mode 后排序派生，避免两处手抄漂移。
+var knownTeamModeInputs []string
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // GenerateChannelSessionID 生成渠道会话标识。
 // 注意：0.2.5 起网关不再自造会话 id（改由 AgentServer 的 session.create 分配），
 // 本函数仅保留给历史调用方（如无 AgentServer 的本地场景）。
@@ -418,7 +416,6 @@ func GenerateChannelSessionID(channelID string) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // channelModeFromStr 把任意 mode 字符串归一到 ChannelMode。
 // Python: message_handler.py:233-263 channel_mode_from_str：
 //  1. deprecate_mode 先把旧 canonical 静默映射到新 canonical（Go 等价物 schema.DeprecateMode）

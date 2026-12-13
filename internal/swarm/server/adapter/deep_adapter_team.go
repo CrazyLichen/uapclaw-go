@@ -31,6 +31,350 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// sendPushFuncTransport 将实例级 sendPushFunc 适配为 GatewayPushTransport。
+// Task5：独立包 evolution.PushEvolutionStatus/Event 需要 Transport 抽象，
+// 而循环依赖禁止 evolution 包回调 adapter——经本适配器（持有 *DeepAdapter）
+// 在调用时动态解析 getSendPushFunc（实例级优先，回退 defaultSendPushFunc）。
+type sendPushFuncTransport struct {
+	d *DeepAdapter
+}
+
+func (t sendPushFuncTransport) SendPush(ctx context.Context, msg map[string]any) error {
+	sendPush := t.d.getSendPushFunc()
+	if sendPush == nil {
+		logger.Warn(logComponent).Msg("sendPushFuncTransport: sendPushFunc not injected")
+		return fmt.Errorf("sendPushFunc not injected")
+	}
+	return sendPush(ctx, msg)
+}
+
+// watchTeamEvolutionAndPushTeam 后台监控 TeamSkillEvolutionRail 并推送状态。
+// 对齐 Python: _watch_team_evolution_and_push(channel_id, session_id, rail) (line 1101-1393)
+//
+// Python 核心逻辑：
+//  1. 创建 EvolutionPushContext（WebSocketGatewayPushTransport）
+//  2. 主循环：drain_pending_approval_events → broadcast_evolution_progress
+//  3. 分组审批 → push_evolution_event + push_evolution_status
+//  4. 处理 outcome 事件 → team_evolution_end_update
+//  5. 超时检测 + auto_scan 关闭检测
+//  6. 异常处理 → push status end
+func (d *DeepAdapter) watchTeamEvolutionAndPushTeam(ctx context.Context, channelID, sessionID string, rail *coreevolution.TeamSkillEvolutionRail) {
+	// Python: push_context = EvolutionPushContext(transport=WebSocketGatewayPushTransport(), channel_id=, session_id=)
+	// Go 差异：因 adapter→evolution→gateway_push→server→adapter 循环依赖，
+	// 无法直接导入 adapter/evolution 包。此处将 push 逻辑内联到当前包。
+	// T-01 遗留点 A（已回填）：通过 d.getSendPushFunc() 真实推送到前端，
+	// 与个人 watcher（deep_adapter_evolution.go）共用同一套 sendPushFunc 注入机制。
+
+	seenRequestIDs := make(map[string]bool)
+	closedRequestIDs := make(map[string]bool)
+	fallbackCycleIndex := 0
+	var activeCycleRequestID string
+
+	// 内部清理函数
+	cleanupEvolutionRail := func() {
+		_ = rail.CleanupBackgroundTasks()
+	}
+
+	// 推送上下文：Transport 适配实例级 sendPushFunc（原「内联对齐」偏差已收敛，
+	// Task5 规则 8——统一调 adapter/evolution 独立包四助手）
+	pushContext := &evolutionhelpers.EvolutionPushContext{
+		Transport: sendPushFuncTransport{d: d},
+		ChannelID: channelID,
+		SessionID: sessionID,
+	}
+
+	// 内部推送 evolution status 函数（收敛为调独立包 PushEvolutionStatus）
+	// Python: push_evolution_status —— 团队路径 include_payload_request_id=True（默认）
+	pushEvolutionStatus := func(requestID, status, stage string, message string) {
+		update := evolutionlogic.BuildEvolutionStatusUpdate(requestID, status, stage, message)
+		if err := evolutionhelpers.PushEvolutionStatus(ctx, pushContext, update, sessionmd.BuildServerPushMessage); err != nil {
+			logger.Warn(logComponent).Err(err).Str("session_id", sessionID).
+				Str("request_id", requestID).
+				Str("status", status).Str("stage", stage).
+				Msg("watchTeamEvolutionAndPushTeam: failed to push evolution status")
+		}
+	}
+
+	// 内部推送 cycle start 函数
+	pushCycleStart := func(requestID string, progressStatuses []evolutionlogic.EvolutionProgressStatus) bool {
+		if _, ok := closedRequestIDs[requestID]; ok {
+			return false
+		}
+		requestProgress := evolutionlogic.ProgressForRequest(progressStatuses, requestID)
+		stage := evolutionlogic.TeamEvolutionStartStage
+		message := evolutionlogic.TeamEvolutionStartMessage
+		if len(requestProgress) > 0 {
+			stage = requestProgress[0].Stage
+			message = requestProgress[0].Message
+		}
+		pushEvolutionStatus(requestID, "start", stage, message)
+		return true
+	}
+
+	// 内部推送 evolution event 函数（收敛为调独立包 PushEvolutionEvent）
+	pushEvolutionEvent := func(requestID string, evt map[string]any) error {
+		return evolutionhelpers.PushEvolutionEvent(ctx, pushContext, requestID, evt, sessionmd.BuildServerPushMessage)
+	}
+
+	lastEventAt := time.Now()
+	// M-35: fallback 用 logic 常量 900.0（原本地错误常量 60.0 已删）
+	eventTimeoutSec := resolveEvolutionEventTimeoutSec(rail, evolutionlogic.TeamEvolutionEventTimeoutSec)
+
+	// S-43: 对齐 Python watch_team_evolution_and_push_team 的 except Exception 块——
+	// panic 时推送真实失败消息（含 active request_id），不调 cleanupEvolutionRail
+	// （Python except 不含 cleanup，仅 auto_scan 关闭分支调用）。
+	// goroutine 层 onTeamWatcherDone 仍正常执行（函数 return 后外层代码继续跑）。
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Error(logComponent).
+				Str("session_id", sessionID).
+				Any("panic", r).
+				Msg("watchTeamEvolutionAndPushTeam: evolution monitor failed")
+			if activeCycleRequestID != "" {
+				pushEvolutionStatus(activeCycleRequestID, "end", evolutionlogic.TeamEvolutionHiddenStage,
+					fmt.Sprintf("Team skill evolution analysis failed: %v", r))
+			}
+		}
+	}()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+
+		// Python: if not getattr(rail, "auto_scan", True)
+		if !rail.SignalTrigger() {
+			if activeCycleRequestID != "" {
+				pushEvolutionStatus(activeCycleRequestID, "end", evolutionlogic.TeamEvolutionHiddenStage, "")
+			}
+			cleanupEvolutionRail()
+			return
+		}
+
+		// Python: events = await rail.drain_pending_approval_events(wait=False) or []
+		// S-23: wait 必须为 false——true 时 timeout=nil 回退 GetEvolutionTotalTimeoutSecs()，
+		// watcher 循环可阻塞最长 900s 且期间 ctx.Done 完全无法响应（M-35 只修了常量，本笔误未修）。
+		events := rail.DrainPendingApprovalEvents(false, nil)
+		eventsMap := evolutionOutputSchemasToMaps(events)
+
+		if len(eventsMap) == 0 {
+			if activeCycleRequestID != "" {
+				idleFor := time.Since(lastEventAt).Seconds()
+				if idleFor >= eventTimeoutSec {
+					logger.Warn(logComponent).
+						Str("session_id", sessionID).Str("request_id", activeCycleRequestID).
+						Float64("idle_for", idleFor).
+						Msg("watchTeamEvolutionAndPushTeam: evolution monitor timed out")
+					pushEvolutionStatus(activeCycleRequestID, "end", evolutionlogic.TeamEvolutionHiddenStage,
+						fmt.Sprintf("Team skill evolution analysis timed out after %.0fs without host events", eventTimeoutSec))
+					cleanupEvolutionRail()
+					return
+				}
+			}
+			// Python: await asyncio.sleep(TEAM_EVOLUTION_IDLE_SLEEP_SEC)
+			// M-35: 改用 logic 常量 1.0s（原本地 500ms 且注释错误声称 Python=0.5，实际 Python=1.0）
+			time.Sleep(time.Duration(evolutionlogic.TeamEvolutionIdleSleepSec * float64(time.Second)))
+			continue
+		}
+		lastEventAt = time.Now()
+
+		// Python: await broadcast_evolution_progress(channel_id, session_id, events, ...)
+		_ = evolutionhelpers.BroadcastEvolutionProgress(ctx, channelID, sessionID, eventsMap,
+			utilsParseStreamChunk, broadcastParsedEvent)
+
+		// Python: grouped_approvals, _ = _group_team_evolution_approvals(session_id, events)
+		groupedApprovals, _ := groupTeamEvolutionApprovals(sessionID, eventsMap)
+
+		// Python: outcomes = [evolution_outcome_from_event(evt) for evt in events if is_evolution_outcome_event(evt)]
+		var outcomes []map[string]string
+		for _, evt := range eventsMap {
+			if evolutionlogic.IsEvolutionOutcomeEvent(evt) {
+				outcomes = append(outcomes, evolutionlogic.EvolutionOutcomeFromEvent(evt))
+			}
+		}
+
+		// Python: terminal_progress = terminal_progress_from_events(events)
+		terminalProgress := evolutionlogic.TerminalProgressFromEvents(eventsMap)
+
+		// Python: visible_progress_statuses = visible_evolution_progress_from_events(events)
+		visibleProgressStatuses := evolutionlogic.VisibleEvolutionProgressFromEvents(eventsMap)
+
+		justStarted := false
+
+		// 解析 active_cycle_request_id
+		if activeCycleRequestID == "" {
+			firstRequestID := ""
+			// Python: 从 grouped_approvals 取第一个 key
+			for rid := range groupedApprovals {
+				firstRequestID = rid
+				break
+			}
+			// Python: 从 visible_progress_statuses 取
+			if firstRequestID == "" {
+				for _, ps := range visibleProgressStatuses {
+					if ps.RequestID != nil && *ps.RequestID != "" {
+						firstRequestID = *ps.RequestID
+						break
+					}
+				}
+			}
+			// Python: 从 events 中提取（非 progress）
+			if firstRequestID == "" {
+				for _, evt := range eventsMap {
+					if evolutionlogic.EvolutionProgressStatusFromEvent(evt) != nil {
+						continue
+					}
+					if extracted := evolutionlogic.ExtractEvolutionRequestID(evt); extracted != nil && *extracted != "" {
+						firstRequestID = *extracted
+						break
+					}
+				}
+			}
+			// Python: 从 terminal_progress 中提取
+			if firstRequestID == "" {
+				for _, item := range terminalProgress {
+					if item.RequestID != nil && *item.RequestID != "" {
+						stage := evolutionlogic.TerminalStage(item.Terminal)
+						if stage != "" {
+							if _, hidden := evolutionlogic.TeamEvolutionHiddenTerminalStages[stage]; !hidden {
+								firstRequestID = *item.RequestID
+								break
+							}
+						}
+					}
+				}
+			}
+			// Python: fallback cycle request id
+			if firstRequestID == "" {
+				hasNoRequestID := false
+				for _, ps := range visibleProgressStatuses {
+					if ps.RequestID == nil {
+						hasNoRequestID = true
+						break
+					}
+				}
+				if hasNoRequestID {
+					fallbackCycleIndex++
+					firstRequestID = evolutionlogic.MakeTeamEvolutionCycleRequestID(sessionID, fallbackCycleIndex)
+				} else {
+					hasNoRequestIDTerminal := false
+					for _, item := range terminalProgress {
+						stage := evolutionlogic.TerminalStage(item.Terminal)
+						if item.RequestID == nil {
+							if _, hidden := evolutionlogic.TeamEvolutionHiddenTerminalStages[stage]; !hidden {
+								hasNoRequestIDTerminal = true
+								break
+							}
+						}
+					}
+					if hasNoRequestIDTerminal {
+						fallbackCycleIndex++
+						firstRequestID = evolutionlogic.MakeTeamEvolutionCycleRequestID(sessionID, fallbackCycleIndex)
+					} else {
+						continue
+					}
+				}
+			}
+
+			if pushCycleStart(firstRequestID, visibleProgressStatuses) {
+				activeCycleRequestID = firstRequestID
+				justStarted = true
+			}
+		}
+
+		if activeCycleRequestID == "" {
+			continue
+		}
+
+		// 推送 active cycle 的 progress status
+		activeProgressStatuses := evolutionlogic.ProgressForRequest(visibleProgressStatuses, activeCycleRequestID)
+		progressStatusesToPush := activeProgressStatuses
+		if justStarted && len(activeProgressStatuses) > 1 {
+			progressStatusesToPush = activeProgressStatuses[1:]
+		}
+		for _, ps := range progressStatusesToPush {
+			if ps.Terminal {
+				continue
+			}
+			pushEvolutionStatus(activeCycleRequestID, "progress", ps.Stage, ps.Message)
+		}
+
+		// 处理审批事件
+		for requestID, approvalEvents := range groupedApprovals {
+			if _, ok := closedRequestIDs[requestID]; ok {
+				continue
+			}
+			if activeCycleRequestID != requestID {
+				if !pushCycleStart(requestID, visibleProgressStatuses) {
+					continue
+				}
+				activeCycleRequestID = requestID
+			}
+			if _, ok := seenRequestIDs[requestID]; ok {
+				logger.Debug(logComponent).
+					Str("session_id", sessionID).Str("request_id", requestID).
+					Msg("watchTeamEvolutionAndPushTeam: skip duplicated team evolution approval batch")
+				continue
+			}
+			seenRequestIDs[requestID] = true
+
+			for _, evt := range approvalEvents {
+				if err := pushEvolutionEvent(requestID, evt); err != nil {
+					logger.Warn(logComponent).
+						Str("request_id", requestID).
+						Str("event_type", evolutionlogic.EventType(evt)).
+						Err(err).
+						Msg("watchTeamEvolutionAndPushTeam: push approval failed")
+				}
+			}
+
+			pushEvolutionStatus(requestID, "end", "approval_required",
+				"Team skill evolution proposal is awaiting approval")
+			closedRequestIDs[requestID] = true
+			activeCycleRequestID = ""
+		}
+
+		// 处理 outcome / terminal progress
+		var terminal map[string]string
+		if len(outcomes) > 0 {
+			outcome := outcomes[len(outcomes)-1]
+			status := "completed"
+			if s, ok := outcome["status"]; ok && s != "" {
+				status = s
+			}
+			message := ""
+			if m, ok := outcome["message"]; ok {
+				message = m
+			}
+			terminal = map[string]string{
+				"status":  status,
+				"stage":   status,
+				"message": message,
+			}
+		} else if len(terminalProgress) > 0 {
+			for _, item := range terminalProgress {
+				if activeCycleRequestID == "" {
+					continue
+				}
+				if item.RequestID != nil && *item.RequestID != activeCycleRequestID {
+					continue
+				}
+				terminal = item.Terminal
+			}
+		}
+
+		if terminal != nil && activeCycleRequestID != "" {
+			endUpdate := evolutionlogic.TeamEvolutionEndUpdate(activeCycleRequestID, terminal)
+			pushEvolutionStatus(endUpdate.RequestID, endUpdate.Status, endUpdate.Stage, endUpdate.Message)
+			closedRequestIDs[activeCycleRequestID] = true
+			activeCycleRequestID = ""
+		}
+	}
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// teamEventQueueTimeout team 事件队列读取超时。
 	// 对齐 Python: asyncio.wait_for(request_queue.get(), timeout=0.1)
@@ -157,6 +501,7 @@ func (d *DeepAdapter) pushTeamSkillEvolveResolutionStatus(ctx context.Context, r
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // optionMatchesLabels 检查任一 answer 的 selected_options 是否匹配接受标签。
 // S-42: 参数化版本，对齐 Python _option_matches(answers, accept_labels)——
 // strip().lower() 大小写不敏感，容忍中英文标签（agent-core 中性英文 + UI 本地化中文）。
@@ -887,349 +1232,6 @@ loop:
 		logger.Info(logComponent).
 			Str("channel_id", resolveChannelID(channelID)).Str("session_id", sessionID).Int("chunks", receivedChunks).
 			Msg("consumeStreamWithQuery: stream ended")
-	}
-}
-
-// sendPushFuncTransport 将实例级 sendPushFunc 适配为 GatewayPushTransport。
-// Task5：独立包 evolution.PushEvolutionStatus/Event 需要 Transport 抽象，
-// 而循环依赖禁止 evolution 包回调 adapter——经本适配器（持有 *DeepAdapter）
-// 在调用时动态解析 getSendPushFunc（实例级优先，回退 defaultSendPushFunc）。
-type sendPushFuncTransport struct {
-	d *DeepAdapter
-}
-
-func (t sendPushFuncTransport) SendPush(ctx context.Context, msg map[string]any) error {
-	sendPush := t.d.getSendPushFunc()
-	if sendPush == nil {
-		logger.Warn(logComponent).Msg("sendPushFuncTransport: sendPushFunc not injected")
-		return fmt.Errorf("sendPushFunc not injected")
-	}
-	return sendPush(ctx, msg)
-}
-
-// watchTeamEvolutionAndPushTeam 后台监控 TeamSkillEvolutionRail 并推送状态。
-// 对齐 Python: _watch_team_evolution_and_push(channel_id, session_id, rail) (line 1101-1393)
-//
-// Python 核心逻辑：
-//  1. 创建 EvolutionPushContext（WebSocketGatewayPushTransport）
-//  2. 主循环：drain_pending_approval_events → broadcast_evolution_progress
-//  3. 分组审批 → push_evolution_event + push_evolution_status
-//  4. 处理 outcome 事件 → team_evolution_end_update
-//  5. 超时检测 + auto_scan 关闭检测
-//  6. 异常处理 → push status end
-func (d *DeepAdapter) watchTeamEvolutionAndPushTeam(ctx context.Context, channelID, sessionID string, rail *coreevolution.TeamSkillEvolutionRail) {
-	// Python: push_context = EvolutionPushContext(transport=WebSocketGatewayPushTransport(), channel_id=, session_id=)
-	// Go 差异：因 adapter→evolution→gateway_push→server→adapter 循环依赖，
-	// 无法直接导入 adapter/evolution 包。此处将 push 逻辑内联到当前包。
-	// T-01 遗留点 A（已回填）：通过 d.getSendPushFunc() 真实推送到前端，
-	// 与个人 watcher（deep_adapter_evolution.go）共用同一套 sendPushFunc 注入机制。
-
-	seenRequestIDs := make(map[string]bool)
-	closedRequestIDs := make(map[string]bool)
-	fallbackCycleIndex := 0
-	var activeCycleRequestID string
-
-	// 内部清理函数
-	cleanupEvolutionRail := func() {
-		_ = rail.CleanupBackgroundTasks()
-	}
-
-	// 推送上下文：Transport 适配实例级 sendPushFunc（原「内联对齐」偏差已收敛，
-	// Task5 规则 8——统一调 adapter/evolution 独立包四助手）
-	pushContext := &evolutionhelpers.EvolutionPushContext{
-		Transport: sendPushFuncTransport{d: d},
-		ChannelID: channelID,
-		SessionID: sessionID,
-	}
-
-	// 内部推送 evolution status 函数（收敛为调独立包 PushEvolutionStatus）
-	// Python: push_evolution_status —— 团队路径 include_payload_request_id=True（默认）
-	pushEvolutionStatus := func(requestID, status, stage string, message string) {
-		update := evolutionlogic.BuildEvolutionStatusUpdate(requestID, status, stage, message)
-		if err := evolutionhelpers.PushEvolutionStatus(ctx, pushContext, update, sessionmd.BuildServerPushMessage); err != nil {
-			logger.Warn(logComponent).Err(err).Str("session_id", sessionID).
-				Str("request_id", requestID).
-				Str("status", status).Str("stage", stage).
-				Msg("watchTeamEvolutionAndPushTeam: failed to push evolution status")
-		}
-	}
-
-	// 内部推送 cycle start 函数
-	pushCycleStart := func(requestID string, progressStatuses []evolutionlogic.EvolutionProgressStatus) bool {
-		if _, ok := closedRequestIDs[requestID]; ok {
-			return false
-		}
-		requestProgress := evolutionlogic.ProgressForRequest(progressStatuses, requestID)
-		stage := evolutionlogic.TeamEvolutionStartStage
-		message := evolutionlogic.TeamEvolutionStartMessage
-		if len(requestProgress) > 0 {
-			stage = requestProgress[0].Stage
-			message = requestProgress[0].Message
-		}
-		pushEvolutionStatus(requestID, "start", stage, message)
-		return true
-	}
-
-	// 内部推送 evolution event 函数（收敛为调独立包 PushEvolutionEvent）
-	pushEvolutionEvent := func(requestID string, evt map[string]any) error {
-		return evolutionhelpers.PushEvolutionEvent(ctx, pushContext, requestID, evt, sessionmd.BuildServerPushMessage)
-	}
-
-	lastEventAt := time.Now()
-	// M-35: fallback 用 logic 常量 900.0（原本地错误常量 60.0 已删）
-	eventTimeoutSec := resolveEvolutionEventTimeoutSec(rail, evolutionlogic.TeamEvolutionEventTimeoutSec)
-
-	// S-43: 对齐 Python watch_team_evolution_and_push_team 的 except Exception 块——
-	// panic 时推送真实失败消息（含 active request_id），不调 cleanupEvolutionRail
-	// （Python except 不含 cleanup，仅 auto_scan 关闭分支调用）。
-	// goroutine 层 onTeamWatcherDone 仍正常执行（函数 return 后外层代码继续跑）。
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Error(logComponent).
-				Str("session_id", sessionID).
-				Any("panic", r).
-				Msg("watchTeamEvolutionAndPushTeam: evolution monitor failed")
-			if activeCycleRequestID != "" {
-				pushEvolutionStatus(activeCycleRequestID, "end", evolutionlogic.TeamEvolutionHiddenStage,
-					fmt.Sprintf("Team skill evolution analysis failed: %v", r))
-			}
-		}
-	}()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-
-		// Python: if not getattr(rail, "auto_scan", True)
-		if !rail.SignalTrigger() {
-			if activeCycleRequestID != "" {
-				pushEvolutionStatus(activeCycleRequestID, "end", evolutionlogic.TeamEvolutionHiddenStage, "")
-			}
-			cleanupEvolutionRail()
-			return
-		}
-
-		// Python: events = await rail.drain_pending_approval_events(wait=False) or []
-		// S-23: wait 必须为 false——true 时 timeout=nil 回退 GetEvolutionTotalTimeoutSecs()，
-		// watcher 循环可阻塞最长 900s 且期间 ctx.Done 完全无法响应（M-35 只修了常量，本笔误未修）。
-		events := rail.DrainPendingApprovalEvents(false, nil)
-		eventsMap := evolutionOutputSchemasToMaps(events)
-
-		if len(eventsMap) == 0 {
-			if activeCycleRequestID != "" {
-				idleFor := time.Since(lastEventAt).Seconds()
-				if idleFor >= eventTimeoutSec {
-					logger.Warn(logComponent).
-						Str("session_id", sessionID).Str("request_id", activeCycleRequestID).
-						Float64("idle_for", idleFor).
-						Msg("watchTeamEvolutionAndPushTeam: evolution monitor timed out")
-					pushEvolutionStatus(activeCycleRequestID, "end", evolutionlogic.TeamEvolutionHiddenStage,
-						fmt.Sprintf("Team skill evolution analysis timed out after %.0fs without host events", eventTimeoutSec))
-					cleanupEvolutionRail()
-					return
-				}
-			}
-			// Python: await asyncio.sleep(TEAM_EVOLUTION_IDLE_SLEEP_SEC)
-			// M-35: 改用 logic 常量 1.0s（原本地 500ms 且注释错误声称 Python=0.5，实际 Python=1.0）
-			time.Sleep(time.Duration(evolutionlogic.TeamEvolutionIdleSleepSec * float64(time.Second)))
-			continue
-		}
-		lastEventAt = time.Now()
-
-		// Python: await broadcast_evolution_progress(channel_id, session_id, events, ...)
-		_ = evolutionhelpers.BroadcastEvolutionProgress(ctx, channelID, sessionID, eventsMap,
-			utilsParseStreamChunk, broadcastParsedEvent)
-
-		// Python: grouped_approvals, _ = _group_team_evolution_approvals(session_id, events)
-		groupedApprovals, _ := groupTeamEvolutionApprovals(sessionID, eventsMap)
-
-		// Python: outcomes = [evolution_outcome_from_event(evt) for evt in events if is_evolution_outcome_event(evt)]
-		var outcomes []map[string]string
-		for _, evt := range eventsMap {
-			if evolutionlogic.IsEvolutionOutcomeEvent(evt) {
-				outcomes = append(outcomes, evolutionlogic.EvolutionOutcomeFromEvent(evt))
-			}
-		}
-
-		// Python: terminal_progress = terminal_progress_from_events(events)
-		terminalProgress := evolutionlogic.TerminalProgressFromEvents(eventsMap)
-
-		// Python: visible_progress_statuses = visible_evolution_progress_from_events(events)
-		visibleProgressStatuses := evolutionlogic.VisibleEvolutionProgressFromEvents(eventsMap)
-
-		justStarted := false
-
-		// 解析 active_cycle_request_id
-		if activeCycleRequestID == "" {
-			firstRequestID := ""
-			// Python: 从 grouped_approvals 取第一个 key
-			for rid := range groupedApprovals {
-				firstRequestID = rid
-				break
-			}
-			// Python: 从 visible_progress_statuses 取
-			if firstRequestID == "" {
-				for _, ps := range visibleProgressStatuses {
-					if ps.RequestID != nil && *ps.RequestID != "" {
-						firstRequestID = *ps.RequestID
-						break
-					}
-				}
-			}
-			// Python: 从 events 中提取（非 progress）
-			if firstRequestID == "" {
-				for _, evt := range eventsMap {
-					if evolutionlogic.EvolutionProgressStatusFromEvent(evt) != nil {
-						continue
-					}
-					if extracted := evolutionlogic.ExtractEvolutionRequestID(evt); extracted != nil && *extracted != "" {
-						firstRequestID = *extracted
-						break
-					}
-				}
-			}
-			// Python: 从 terminal_progress 中提取
-			if firstRequestID == "" {
-				for _, item := range terminalProgress {
-					if item.RequestID != nil && *item.RequestID != "" {
-						stage := evolutionlogic.TerminalStage(item.Terminal)
-						if stage != "" {
-							if _, hidden := evolutionlogic.TeamEvolutionHiddenTerminalStages[stage]; !hidden {
-								firstRequestID = *item.RequestID
-								break
-							}
-						}
-					}
-				}
-			}
-			// Python: fallback cycle request id
-			if firstRequestID == "" {
-				hasNoRequestID := false
-				for _, ps := range visibleProgressStatuses {
-					if ps.RequestID == nil {
-						hasNoRequestID = true
-						break
-					}
-				}
-				if hasNoRequestID {
-					fallbackCycleIndex++
-					firstRequestID = evolutionlogic.MakeTeamEvolutionCycleRequestID(sessionID, fallbackCycleIndex)
-				} else {
-					hasNoRequestIDTerminal := false
-					for _, item := range terminalProgress {
-						stage := evolutionlogic.TerminalStage(item.Terminal)
-						if item.RequestID == nil {
-							if _, hidden := evolutionlogic.TeamEvolutionHiddenTerminalStages[stage]; !hidden {
-								hasNoRequestIDTerminal = true
-								break
-							}
-						}
-					}
-					if hasNoRequestIDTerminal {
-						fallbackCycleIndex++
-						firstRequestID = evolutionlogic.MakeTeamEvolutionCycleRequestID(sessionID, fallbackCycleIndex)
-					} else {
-						continue
-					}
-				}
-			}
-
-			if pushCycleStart(firstRequestID, visibleProgressStatuses) {
-				activeCycleRequestID = firstRequestID
-				justStarted = true
-			}
-		}
-
-		if activeCycleRequestID == "" {
-			continue
-		}
-
-		// 推送 active cycle 的 progress status
-		activeProgressStatuses := evolutionlogic.ProgressForRequest(visibleProgressStatuses, activeCycleRequestID)
-		progressStatusesToPush := activeProgressStatuses
-		if justStarted && len(activeProgressStatuses) > 1 {
-			progressStatusesToPush = activeProgressStatuses[1:]
-		}
-		for _, ps := range progressStatusesToPush {
-			if ps.Terminal {
-				continue
-			}
-			pushEvolutionStatus(activeCycleRequestID, "progress", ps.Stage, ps.Message)
-		}
-
-		// 处理审批事件
-		for requestID, approvalEvents := range groupedApprovals {
-			if _, ok := closedRequestIDs[requestID]; ok {
-				continue
-			}
-			if activeCycleRequestID != requestID {
-				if !pushCycleStart(requestID, visibleProgressStatuses) {
-					continue
-				}
-				activeCycleRequestID = requestID
-			}
-			if _, ok := seenRequestIDs[requestID]; ok {
-				logger.Debug(logComponent).
-					Str("session_id", sessionID).Str("request_id", requestID).
-					Msg("watchTeamEvolutionAndPushTeam: skip duplicated team evolution approval batch")
-				continue
-			}
-			seenRequestIDs[requestID] = true
-
-			for _, evt := range approvalEvents {
-				if err := pushEvolutionEvent(requestID, evt); err != nil {
-					logger.Warn(logComponent).
-						Str("request_id", requestID).
-						Str("event_type", evolutionlogic.EventType(evt)).
-						Err(err).
-						Msg("watchTeamEvolutionAndPushTeam: push approval failed")
-				}
-			}
-
-			pushEvolutionStatus(requestID, "end", "approval_required",
-				"Team skill evolution proposal is awaiting approval")
-			closedRequestIDs[requestID] = true
-			activeCycleRequestID = ""
-		}
-
-		// 处理 outcome / terminal progress
-		var terminal map[string]string
-		if len(outcomes) > 0 {
-			outcome := outcomes[len(outcomes)-1]
-			status := "completed"
-			if s, ok := outcome["status"]; ok && s != "" {
-				status = s
-			}
-			message := ""
-			if m, ok := outcome["message"]; ok {
-				message = m
-			}
-			terminal = map[string]string{
-				"status":  status,
-				"stage":   status,
-				"message": message,
-			}
-		} else if len(terminalProgress) > 0 {
-			for _, item := range terminalProgress {
-				if activeCycleRequestID == "" {
-					continue
-				}
-				if item.RequestID != nil && *item.RequestID != activeCycleRequestID {
-					continue
-				}
-				terminal = item.Terminal
-			}
-		}
-
-		if terminal != nil && activeCycleRequestID != "" {
-			endUpdate := evolutionlogic.TeamEvolutionEndUpdate(activeCycleRequestID, terminal)
-			pushEvolutionStatus(endUpdate.RequestID, endUpdate.Status, endUpdate.Stage, endUpdate.Message)
-			closedRequestIDs[activeCycleRequestID] = true
-			activeCycleRequestID = ""
-		}
 	}
 }
 

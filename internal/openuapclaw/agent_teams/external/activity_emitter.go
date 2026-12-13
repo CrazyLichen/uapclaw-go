@@ -17,19 +17,6 @@ package external
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// ActivityContentLimit 工具活动 content 的引擎侧唯一上限。参数与结果全量透传
-// ——成员调用列表展示的是真实队友的 tool_call 帧所携带的完整载荷——此上限只是
-// 防止病态载荷（数 MB 的命令输出）炸掉事件、落盘的活动行与广播的护栏。
-// 截断后的预览保留标记，让它读作"我提前停了"，而不是一段完整文本。
-// Python: ACTIVITY_CONTENT_LIMIT
-const ActivityContentLimit = 65536
-
-// ActivityTruncatedMarker 截断标记。
-// Python: ACTIVITY_TRUNCATED_MARKER
-const ActivityTruncatedMarker = "…(truncated)"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // AgentActivityEvent 结构化 AGENT_ACTIVITY 事件（Python WorkflowProgressEvent
 // 的 activity 形状投影；kind 恒 agent_activity）。
 type AgentActivityEvent struct {
@@ -55,8 +42,19 @@ type AgentActivityEvent struct {
 	Message string `json:"message"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// ActivityContentLimit 工具活动 content 的引擎侧唯一上限。参数与结果全量透传
+// ——成员调用列表展示的是真实队友的 tool_call 帧所携带的完整载荷——此上限只是
+// 防止病态载荷（数 MB 的命令输出）炸掉事件、落盘的活动行与广播的护栏。
+// 截断后的预览保留标记，让它读作"我提前停了"，而不是一段完整文本。
+// Python: ACTIVITY_CONTENT_LIMIT
+const ActivityContentLimit = 65536
 
+// ActivityTruncatedMarker 截断标记。
+// Python: ACTIVITY_TRUNCATED_MARKER
+const ActivityTruncatedMarker = "…(truncated)"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // TruncateActivityContent 把活动预览截到引擎上限并标记被截断。
 // Python: truncate_activity_content
 func TruncateActivityContent(content *string) *string {

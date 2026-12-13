@@ -31,19 +31,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// skillErrInvalidPkg 无效包体（对齐 Python ERROR_SKILL_INVALID_PACKAGE）。
-	skillErrInvalidPkg = "SKILL_INVALID_PACKAGE"
-	// skillErrFileTooLarge 上传包超限（对齐 Python ERROR_SKILL_FILE_TOO_LARGE）。
-	skillErrFileTooLarge = "SKILL_FILE_TOO_LARGE"
-	// skillErrAlreadyExists 同名已存在（对齐 Python ERROR_SKILL_ALREADY_EXISTS）。
-	skillErrAlreadyExists = "SKILL_ALREADY_EXISTS"
-	// skillZipMaxUploadBytes 上传包大小上限 50 MiB（对齐 Python _SKILL_ZIP_MAX_UPLOAD_BYTES）。
-	skillZipMaxUploadBytes = 50 * 1024 * 1024
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SkillManager 技能管理器，对应 skills.* 请求方法
 // Python: jiuwenswarm/server/runtime/skill/skill_manager.py SkillManager
 type SkillManager struct {
@@ -66,6 +53,16 @@ type SkillManager struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
+const (
+	// skillErrInvalidPkg 无效包体（对齐 Python ERROR_SKILL_INVALID_PACKAGE）。
+	skillErrInvalidPkg = "SKILL_INVALID_PACKAGE"
+	// skillErrFileTooLarge 上传包超限（对齐 Python ERROR_SKILL_FILE_TOO_LARGE）。
+	skillErrFileTooLarge = "SKILL_FILE_TOO_LARGE"
+	// skillErrAlreadyExists 同名已存在（对齐 Python ERROR_SKILL_ALREADY_EXISTS）。
+	skillErrAlreadyExists = "SKILL_ALREADY_EXISTS"
+	// skillZipMaxUploadBytes 上传包大小上限 50 MiB（对齐 Python _SKILL_ZIP_MAX_UPLOAD_BYTES）。
+	skillZipMaxUploadBytes = 50 * 1024 * 1024
+)
 
 const (
 	// evolutionFilename 演化记录文件名
@@ -95,7 +92,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// errNotImplemented 后续补充方法未实现错误
 	errNotImplemented = errors.New("功能尚未实现")
@@ -112,7 +108,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSkillManager 创建新的 SkillManager 实例
 // Python: SkillManager.__init__(workspace_dir)
 func NewSkillManager(workspaceDir string) *SkillManager {
@@ -2475,6 +2470,7 @@ func (sm *SkillManager) HandleSkillsImportUpload(ctx context.Context, params map
 	}, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // skillUploadFailure 组装 skills.import_upload 失败 payload（带稳定 code，
 // 对齐 Python SkillRpcError 经 dispatcher 透传 code 的线上形态）。
 func skillUploadFailure(code, detail string) (map[string]any, error) {
@@ -2514,8 +2510,6 @@ func parseSkillOverwrite(raw any) bool {
 	}
 	return false
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // resolveTeamSkillsHubAuth 从 params 解析 TeamSkillsHub 认证信息。
 // 返回认证 map（含 token 或 system_token）和错误字符串。
@@ -3601,8 +3595,6 @@ func (sm *SkillManager) downloadZipAndVerify(ctx context.Context, downloadURL, c
 
 	return data, nil
 }
-
-// ──────────────────────────── teamskillshub 助手 ────────────────────────────
 
 // buildSkillScaffold 生成 SKILL.md 骨架。
 // teamskills 类型需要 kind 与 roles 两段：下游 validate 按 kind 判定技能类别，

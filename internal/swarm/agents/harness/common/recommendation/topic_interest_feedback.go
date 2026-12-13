@@ -12,34 +12,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 全局否定先隐藏一段时间再降级放回；第三次永久（spec D10 revision 65）。
-// 按在力 strike 数索引。
-var (
-	// DismissalHiddenDays 否定隐藏天数（topic_product.py:5621）
-	DismissalHiddenDays = [2]int{7, 30}
-	// DismissalReducedUntilDays 降级放回持续天数（:5622）
-	DismissalReducedUntilDays = [2]int{30, 90}
-	// DismissalPermanentStrikes 永久 strike 次数（:5623）
-	DismissalPermanentStrikes = 3
-	// InterestPauseDays 暂停兴趣天数（:5624）
-	InterestPauseDays = 7
-	// DaySeconds 一天秒数（:5625）
-	DaySeconds = 86400.0
-)
-
-// statusOrderInForce 方向状态序（:5626）与在力状态集（:5627）。
-var statusOrder = []string{"available", "reduced", "hidden", "permanent"}
-
-// hostOnlyDismissalFields 宿主保留的计数字段；模型看到的否定不含它们（:5633-5637）。
-var hostOnlyDismissalFields = map[string]bool{
-	"dismissed_at": true, "evidence_session_ids": true, "news_source_url": true,
-	"news_event": true, "news_match": true, "dismissal_kind": true,
-	"record_id": true, "card_id": true, "exposure_id": true,
-	"card_revision_id": true,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // DismissedDirection 一个方向截至反馈时点的否定状态
 // （topic_product.py:5641-5664 DismissedDirection）。
 type DismissedDirection struct {
@@ -119,413 +91,6 @@ type interestStanding struct {
 	asWrittenUnits    map[string]bool
 	asWrittenEvents   map[string]bool
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// InterestFeedbackFromState 从一个 v4 状态构造反馈
-// （topic_product.py:5702-5735 from_state）。
-func InterestFeedbackFromState(state map[string]any, contextScope string,
-	projectID any, now float64) *InterestFeedback {
-	var sidecar map[string]any
-	if value, ok := state["memory_sidecar"].(map[string]any); ok {
-		sidecar = value
-	}
-	var preferences any
-	if sidecar != nil {
-		preferences = sidecar["negative_preferences"]
-	}
-	return &InterestFeedback{
-		NegativePreferences: exactScopedNegativePreferences(preferences, contextScope, projectID),
-		EvidenceByUnit:      memoryEvidenceByUnit(state),
-		SessionsByUnit:      MemorySessionsByUnit(state),
-		Now:                 now,
-	}
-}
-
-// InterestFeedbackLoad 反馈在 now 时点的形态，带首个计时否定以来重置的
-// strike（topic_product.py:5737-5791 load）。
-func InterestFeedbackLoad(store *TopicStarterStore, state map[string]any,
-	contextScope string, projectID any, now float64) (*InterestFeedback, error) {
-	feedback := InterestFeedbackFromState(state, contextScope, projectID, now)
-	since := -1.0
-	for _, preference := range feedback.NegativePreferences {
-		if !isDismissal(preference) {
-			continue
-		}
-		if dismissedAt, present := preference["dismissed_at"]; present {
-			value := toFloatOr(dismissedAt, 0)
-			if since < 0 || value < since {
-				since = value
-			}
-		}
-	}
-	if since < 0 {
-		return feedback, nil
-	}
-	// strike 按 scope 计数，谈论方向的重置也按 scope。
-	var naturalConversations []NaturalConversation
-	rows, err := rowsSince(store, "session_summary", since,
-		map[string]any{"context_scope": contextScope})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		rowPayload, _, ok := payloadMap(row["payload"])
-		if !ok {
-			continue
-		}
-		if rowPayload["natural_revisit_eligible"] != true {
-			continue
-		}
-		completedAt := toFloatOr(rowPayload["completed_at"], toFloatOr(row["created_at"], 0))
-		events := map[string]bool{}
-		for _, eventID := range pyListStrings(rowPayload["source_event_ids"]) {
-			events[MemoryEvidenceID(pyStr(rowPayload["session_id"]), eventID)] = true
-		}
-		naturalConversations = append(naturalConversations, NaturalConversation{
-			CompletedAt: completedAt,
-			Events:      events,
-			Sources:     naturalDirectionSources(rowPayload, state, since),
-		})
-	}
-	var openedCards []OpenCardTuple
-	clickRows, err := rowsSince(store, "topic_click", since,
-		map[string]any{"context_scope": contextScope, "project_id": projectID})
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range clickRows {
-		if opened := openedCard(store, row); opened != nil {
-			openedCards = append(openedCards, *opened)
-		}
-	}
-	feedback.NaturalConversations = naturalConversations
-	feedback.OpenedCards = toOpenedCards(openedCards)
-	return feedback, nil
-}
-
-// Version scope 内的偏好只追加，用数量版本化（:5793-5797）。
-func (f *InterestFeedback) Version() int { return len(f.NegativePreferences) }
-
-// Payloads scope 偏好的普通字典形态（:5799-5802）。
-func (f *InterestFeedback) Payloads() []map[string]any {
-	out := make([]map[string]any, 0, len(f.NegativePreferences))
-	for _, preference := range f.NegativePreferences {
-		copied := map[string]any{}
-		for key, value := range preference {
-			copied[key] = value
-		}
-		out = append(out, copied)
-	}
-	return out
-}
-
-// ModelPayloads 在力否定的模型可见形态，剔除宿主计数字段
-// （:5804-5814）。dismissedCards=false 时 RID 只读方向否定。
-func (f *InterestFeedback) ModelPayloads(dismissedCards bool) []map[string]any {
-	standing := f.standing()
-	records := append([]map[string]any(nil), standing.inForce...)
-	if dismissedCards {
-		records = append(records, standing.dismissedCards...)
-	}
-	out := make([]map[string]any, 0, len(records))
-	for _, preference := range records {
-		filtered := map[string]any{}
-		for key, value := range preference {
-			if !hostOnlyDismissalFields[key] {
-				filtered[key] = value
-			}
-		}
-		out = append(out, filtered)
-	}
-	return out
-}
-
-// DirectionPayloads 已知方向与当前层级（:5816-5820）。
-func (f *InterestFeedback) DirectionPayloads() []map[string]string {
-	standing := f.standing()
-	out := []map[string]string{}
-	for _, key := range standing.directionOrder {
-		item := standing.directions[key]
-		if item.DirectionAnchor != "" {
-			out = append(out, map[string]string{
-				"direction": item.DirectionAnchor, "status": item.Status,
-			})
-		}
-	}
-	return out
-}
-
-// AsWritten 某负偏好版本的池写入时点在力的反馈（:5822-5825）。
-func (f *InterestFeedback) AsWritten(version int, at float64) *InterestFeedback {
-	cut := version
-	if cut > len(f.NegativePreferences) {
-		cut = len(f.NegativePreferences)
-	}
-	return &InterestFeedback{
-		Now:                  at,
-		NegativePreferences:  append([]map[string]any(nil), f.NegativePreferences[:cut]...),
-		EvidenceByUnit:       f.EvidenceByUnit,
-		SessionsByUnit:       f.SessionsByUnit,
-		NaturalConversations: f.NaturalConversations,
-		OpenedCards:          f.OpenedCards,
-	}
-}
-
-// StillWanted 页面展示口径下没有在力否定命中该卡（:6110-6142）。
-func (f *InterestFeedback) StillWanted(card map[string]any) bool {
-	standing := f.standing()
-	bundle, _, _ := payloadMap(card["evidence_bundle"])
-	if CardIsNews(card) && f.BlocksNews(pyStr(bundle["source_url"])) {
-		return false
-	}
-	// 暂停兴趣持有其单元的卡，无论当初按什么方向名写入。
-	for _, unit := range pyListStrings(card["source_memory_unit_ids"]) {
-		if f.heldUnits()[unit] {
-			return false
-		}
-	}
-	// 携带卡按自己的卡 ID 重规划。
-	cardID := pyStr(card["card_id"])
-	if cardID == "" {
-		cardID = pyStr(card["candidate_id"])
-	}
-	if cardID != "" {
-		for _, record := range standing.dismissedCards {
-			if pyStr(record["card_id"]) == cardID {
-				return false
-			}
-		}
-	}
-	candidate := map[string]any{
-		"intent":                 card["intent"],
-		"persona":                card["title"],
-		"primary_query":          card["prompt"],
-		"fallback_query":         card["title"],
-		"source_memory_unit_ids": anySliceToStrings(card["source_memory_unit_ids"]),
-	}
-	var legacy []map[string]any
-	for _, record := range append(append([]map[string]any(nil), standing.inForce...), standing.dismissedCards...) {
-		if pyStr(record["direction_anchor"]) == "" {
-			legacy = append(legacy, record)
-		}
-	}
-	survivors, _ := ApplyNegativePreferences([]map[string]any{candidate}, legacy)
-	if len(survivors) > 0 {
-		var directional []map[string]any
-		for _, record := range standing.inForce {
-			if pyStr(record["direction_anchor"]) != "" {
-				updated := map[string]any{}
-				for key, value := range record {
-					updated[key] = value
-				}
-				updated["source_id"] = ""
-				directional = append(directional, updated)
-			}
-		}
-		directionCandidate := candidate
-		if card["direction"] != nil {
-			directionCandidate = map[string]any{"identity_anchor": card["direction"]}
-		}
-		survivors, _ = ApplyNegativePreferences([]map[string]any{directionCandidate}, directional)
-	}
-	return len(survivors) > 0
-}
-
-// BlocksNews 该来源的新闻卡被否定：事件永久不回（:6144-6147）。
-func (f *InterestFeedback) BlocksNews(sourceURL string) bool {
-	return f.standing().blockedNewsUrls[sourceURL]
-}
-
-// BlocksNewsEvent 热榜事件被否定：其报道与热榜卡都不回（:6149-6152）。
-func (f *InterestFeedback) BlocksNewsEvent(event string) bool {
-	return f.standing().blockedNewsEvents[event]
-}
-
-// Withheld 完全由用户否定内容构成的会话兴趣（:6154-6173）。
-func (f *InterestFeedback) Withheld(eventsByInterest map[string][]string) map[string]bool {
-	standing := f.standing()
-	dismissed := map[string]bool{}
-	for unitID := range standing.asWrittenUnits {
-		for event := range f.EvidenceOf([]string{unitID}) {
-			dismissed[event] = true
-		}
-	}
-	for event := range standing.asWrittenEvents {
-		dismissed[event] = true
-	}
-	for event := range f.evidenceWith(inForceStatuses()) {
-		dismissed[event] = true
-	}
-	result := map[string]bool{}
-	for interestID, events := range eventsByInterest {
-		if withinEvents(events, dismissed) {
-			result[interestID] = true
-		}
-	}
-	return result
-}
-
-// StatusOf 兴趣或卡所属方向的层级（:6175-6186）。
-func (f *InterestFeedback) StatusOf(unitIDs []string, events []string, direction string) string {
-	standing := f.standing()
-	best := -1
-	status := "available"
-	for _, key := range standing.directionOrder {
-		item := standing.directions[key]
-		var matched bool
-		if item.DirectionAnchor != "" {
-			matched = MatchesDirection(direction, item.DirectionAnchor)
-		} else {
-			unitSet := stringSet(unitIDs)
-			matched = (item.UnitID != "" && unitSet[item.UnitID]) || withinEvents(events, item.Evidence)
-		}
-		if !matched {
-			continue
-		}
-		if index := statusIndex(item.Status); index > best {
-			best = index
-			status = item.Status
-		}
-	}
-	return status
-}
-
-// Admitted 池中没有否定把它拿下的卡（:6188-6205）。全局页才会从会话摘要
-// 构卡，项目卡只延续项目自己的会话。
-func (f *InterestFeedback) Admitted(manifest map[string]any, cards []map[string]any) []map[string]any {
-	withheld := map[string]bool{}
-	if pyStr(manifest["context_scope"]) == GlobalNewChatScope {
-		withheld = f.Withheld(InterestEvidenceIds(manifest))
-	}
-	result := []map[string]any{}
-	for _, card := range cards {
-		if !f.StillWanted(card) {
-			continue
-		}
-		if withheld[pyStr(card["interest_summary_id"])] {
-			continue
-		}
-		result = append(result, card)
-	}
-	return result
-}
-
-// Reduced 方向回归但降级的卡修订；新闻卡保持首位（:6207-6225）。
-func (f *InterestFeedback) Reduced(manifest map[string]any, cards []map[string]any) map[string]bool {
-	if pyStr(manifest["context_scope"]) != GlobalNewChatScope ||
-		len(f.directionsWith([]string{"reduced"})) == 0 {
-		return map[string]bool{}
-	}
-	eventsByInterest := InterestEvidenceIds(manifest)
-	reduced := map[string]bool{}
-	for _, card := range cards {
-		if CardIsNews(card) {
-			continue
-		}
-		status := f.StatusOf(anySliceToStrings(card["source_memory_unit_ids"]),
-			eventsByInterest[pyStr(card["interest_summary_id"])],
-			pyStrOr(card["direction"], pyStr(card["intent"])))
-		if status != "reduced" {
-			continue
-		}
-		reduced[pyStr(card["card_revision_id"])] = true
-	}
-	return reduced
-}
-
-// HoldingUnits 证据涵盖会话兴趣全部事件的首个候选单元
-// （:6227-6238）。
-func (f *InterestFeedback) HoldingUnits(events []string,
-	candidates [][]string) []string {
-	for _, units := range candidates {
-		if withinEvents(events, f.EvidenceOf(units)) {
-			return units
-		}
-	}
-	return nil
-}
-
-// UnitsSharing 证据包含任一事件的单元（:6240-6249）。
-func (f *InterestFeedback) UnitsSharing(events []string) map[string]bool {
-	eventSet := stringSet(events)
-	result := map[string]bool{}
-	for unitID, evidence := range f.EvidenceByUnit {
-		for event := range eventSet {
-			if evidence[event] {
-				result[unitID] = true
-				break
-			}
-		}
-	}
-	return result
-}
-
-// EvidenceOf 单元集合的证据并集（:6107-6108）。
-func (f *InterestFeedback) EvidenceOf(unitIDs []string) map[string]bool {
-	result := map[string]bool{}
-	for _, unitID := range unitIDs {
-		for event := range f.EvidenceByUnit[unitID] {
-			result[event] = true
-		}
-	}
-	return result
-}
-
-// DismissedUnits 当前没有读取方展示其卡的单元（:6061-6067）。
-func (f *InterestFeedback) DismissedUnits() map[string]bool {
-	standing := f.standing()
-	result := map[string]bool{}
-	for unitID := range standing.asWrittenUnits {
-		result[unitID] = true
-	}
-	for _, key := range standing.directionOrder {
-		item := standing.directions[key]
-		if item.UnitID != "" && item.DirectionAnchor == "" && inForceStatusSet[item.Status] {
-			result[item.UnitID] = true
-		}
-	}
-	for unitID := range f.heldUnits() {
-		result[unitID] = true
-	}
-	return result
-}
-
-// PermanentDirections 永久方向（:6082-6084）。
-func (f *InterestFeedback) PermanentDirections() []*DismissedDirection {
-	return f.directionsWith([]string{"permanent"})
-}
-
-// RestoreRecord 解除方向的记录：strike 清零并可回归（:6086-6099）。
-func (f *InterestFeedback) RestoreRecord(direction *DismissedDirection, at float64) map[string]any {
-	record := map[string]any{
-		"context_scope":        GlobalNewChatScope,
-		"project_id":           nil,
-		"reason":               "restored",
-		"restored_at":          at,
-		"source_id":            direction.UnitID,
-		"evidence_session_ids": sortedSet(f.SessionsByUnit[direction.UnitID]),
-	}
-	if direction.UnitID == "" {
-		record["source_event_ids"] = sortedSet(direction.Evidence)
-	}
-	if direction.DirectionAnchor != "" {
-		record["direction_anchor"] = direction.DirectionAnchor
-		record["direction"] = direction.DirectionAnchor
-	}
-	return record
-}
-
-// DismissedCardTitles 被否定且未撤销的卡的问题（:6101-6105）。
-func (f *InterestFeedback) DismissedCardTitles() []string {
-	var titles []string
-	for _, record := range f.standing().dismissedCards {
-		titles = append(titles, pyListStrings(record["aliases"])...)
-	}
-	return titles
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // OpenCardTuple _opened_card 的四元组（:6305-6333）。
 type OpenCardTuple struct {
@@ -992,8 +557,462 @@ func (f *InterestFeedback) directionKey(record map[string]any) string {
 	return ""
 }
 
-// ──────────────────────────── 包级助手（对齐 :6252-6368） ────────────────────────────
+// timelineEntry 方向时间线条目；recordID 是记录在 NegativePreferences 中的
+// 下标（Python 用 dict 身份比较暂停与恢复的同一记录）。
+type timelineEntry struct {
+	at       float64
+	kind     string
+	record   map[string]any
+	recordID int
+}
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 全局否定先隐藏一段时间再降级放回；第三次永久（spec D10 revision 65）。
+// 按在力 strike 数索引。
+var (
+	// DismissalHiddenDays 否定隐藏天数（topic_product.py:5621）
+	DismissalHiddenDays = [2]int{7, 30}
+	// DismissalReducedUntilDays 降级放回持续天数（:5622）
+	DismissalReducedUntilDays = [2]int{30, 90}
+	// DismissalPermanentStrikes 永久 strike 次数（:5623）
+	DismissalPermanentStrikes = 3
+	// InterestPauseDays 暂停兴趣天数（:5624）
+	InterestPauseDays = 7
+	// DaySeconds 一天秒数（:5625）
+	DaySeconds = 86400.0
+)
+
+// statusOrderInForce 方向状态序（:5626）与在力状态集（:5627）。
+var statusOrder = []string{"available", "reduced", "hidden", "permanent"}
+
+// hostOnlyDismissalFields 宿主保留的计数字段；模型看到的否定不含它们（:5633-5637）。
+var hostOnlyDismissalFields = map[string]bool{
+	"dismissed_at": true, "evidence_session_ids": true, "news_source_url": true,
+	"news_event": true, "news_match": true, "dismissal_kind": true,
+	"record_id": true, "card_id": true, "exposure_id": true,
+	"card_revision_id": true,
+}
+
+// withholdingKinds 持有方向的时间线条目：strike 或暂停（:6356）。
+var withholdingKinds = map[string]bool{"dismissal": true, "pause": true}
+
+// inForceStatusSet 在力状态集合（成员判定用）。
+var inForceStatusSet = map[string]bool{"hidden": true, "permanent": true}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// InterestFeedbackFromState 从一个 v4 状态构造反馈
+// （topic_product.py:5702-5735 from_state）。
+func InterestFeedbackFromState(state map[string]any, contextScope string,
+	projectID any, now float64) *InterestFeedback {
+	var sidecar map[string]any
+	if value, ok := state["memory_sidecar"].(map[string]any); ok {
+		sidecar = value
+	}
+	var preferences any
+	if sidecar != nil {
+		preferences = sidecar["negative_preferences"]
+	}
+	return &InterestFeedback{
+		NegativePreferences: exactScopedNegativePreferences(preferences, contextScope, projectID),
+		EvidenceByUnit:      memoryEvidenceByUnit(state),
+		SessionsByUnit:      MemorySessionsByUnit(state),
+		Now:                 now,
+	}
+}
+
+// InterestFeedbackLoad 反馈在 now 时点的形态，带首个计时否定以来重置的
+// strike（topic_product.py:5737-5791 load）。
+func InterestFeedbackLoad(store *TopicStarterStore, state map[string]any,
+	contextScope string, projectID any, now float64) (*InterestFeedback, error) {
+	feedback := InterestFeedbackFromState(state, contextScope, projectID, now)
+	since := -1.0
+	for _, preference := range feedback.NegativePreferences {
+		if !isDismissal(preference) {
+			continue
+		}
+		if dismissedAt, present := preference["dismissed_at"]; present {
+			value := toFloatOr(dismissedAt, 0)
+			if since < 0 || value < since {
+				since = value
+			}
+		}
+	}
+	if since < 0 {
+		return feedback, nil
+	}
+	// strike 按 scope 计数，谈论方向的重置也按 scope。
+	var naturalConversations []NaturalConversation
+	rows, err := rowsSince(store, "session_summary", since,
+		map[string]any{"context_scope": contextScope})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		rowPayload, _, ok := payloadMap(row["payload"])
+		if !ok {
+			continue
+		}
+		if rowPayload["natural_revisit_eligible"] != true {
+			continue
+		}
+		completedAt := toFloatOr(rowPayload["completed_at"], toFloatOr(row["created_at"], 0))
+		events := map[string]bool{}
+		for _, eventID := range pyListStrings(rowPayload["source_event_ids"]) {
+			events[MemoryEvidenceID(pyStr(rowPayload["session_id"]), eventID)] = true
+		}
+		naturalConversations = append(naturalConversations, NaturalConversation{
+			CompletedAt: completedAt,
+			Events:      events,
+			Sources:     naturalDirectionSources(rowPayload, state, since),
+		})
+	}
+	var openedCards []OpenCardTuple
+	clickRows, err := rowsSince(store, "topic_click", since,
+		map[string]any{"context_scope": contextScope, "project_id": projectID})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range clickRows {
+		if opened := openedCard(store, row); opened != nil {
+			openedCards = append(openedCards, *opened)
+		}
+	}
+	feedback.NaturalConversations = naturalConversations
+	feedback.OpenedCards = toOpenedCards(openedCards)
+	return feedback, nil
+}
+
+// Version scope 内的偏好只追加，用数量版本化（:5793-5797）。
+func (f *InterestFeedback) Version() int { return len(f.NegativePreferences) }
+
+// Payloads scope 偏好的普通字典形态（:5799-5802）。
+func (f *InterestFeedback) Payloads() []map[string]any {
+	out := make([]map[string]any, 0, len(f.NegativePreferences))
+	for _, preference := range f.NegativePreferences {
+		copied := map[string]any{}
+		for key, value := range preference {
+			copied[key] = value
+		}
+		out = append(out, copied)
+	}
+	return out
+}
+
+// ModelPayloads 在力否定的模型可见形态，剔除宿主计数字段
+// （:5804-5814）。dismissedCards=false 时 RID 只读方向否定。
+func (f *InterestFeedback) ModelPayloads(dismissedCards bool) []map[string]any {
+	standing := f.standing()
+	records := append([]map[string]any(nil), standing.inForce...)
+	if dismissedCards {
+		records = append(records, standing.dismissedCards...)
+	}
+	out := make([]map[string]any, 0, len(records))
+	for _, preference := range records {
+		filtered := map[string]any{}
+		for key, value := range preference {
+			if !hostOnlyDismissalFields[key] {
+				filtered[key] = value
+			}
+		}
+		out = append(out, filtered)
+	}
+	return out
+}
+
+// DirectionPayloads 已知方向与当前层级（:5816-5820）。
+func (f *InterestFeedback) DirectionPayloads() []map[string]string {
+	standing := f.standing()
+	out := []map[string]string{}
+	for _, key := range standing.directionOrder {
+		item := standing.directions[key]
+		if item.DirectionAnchor != "" {
+			out = append(out, map[string]string{
+				"direction": item.DirectionAnchor, "status": item.Status,
+			})
+		}
+	}
+	return out
+}
+
+// AsWritten 某负偏好版本的池写入时点在力的反馈（:5822-5825）。
+func (f *InterestFeedback) AsWritten(version int, at float64) *InterestFeedback {
+	cut := version
+	if cut > len(f.NegativePreferences) {
+		cut = len(f.NegativePreferences)
+	}
+	return &InterestFeedback{
+		Now:                  at,
+		NegativePreferences:  append([]map[string]any(nil), f.NegativePreferences[:cut]...),
+		EvidenceByUnit:       f.EvidenceByUnit,
+		SessionsByUnit:       f.SessionsByUnit,
+		NaturalConversations: f.NaturalConversations,
+		OpenedCards:          f.OpenedCards,
+	}
+}
+
+// StillWanted 页面展示口径下没有在力否定命中该卡（:6110-6142）。
+func (f *InterestFeedback) StillWanted(card map[string]any) bool {
+	standing := f.standing()
+	bundle, _, _ := payloadMap(card["evidence_bundle"])
+	if CardIsNews(card) && f.BlocksNews(pyStr(bundle["source_url"])) {
+		return false
+	}
+	// 暂停兴趣持有其单元的卡，无论当初按什么方向名写入。
+	for _, unit := range pyListStrings(card["source_memory_unit_ids"]) {
+		if f.heldUnits()[unit] {
+			return false
+		}
+	}
+	// 携带卡按自己的卡 ID 重规划。
+	cardID := pyStr(card["card_id"])
+	if cardID == "" {
+		cardID = pyStr(card["candidate_id"])
+	}
+	if cardID != "" {
+		for _, record := range standing.dismissedCards {
+			if pyStr(record["card_id"]) == cardID {
+				return false
+			}
+		}
+	}
+	candidate := map[string]any{
+		"intent":                 card["intent"],
+		"persona":                card["title"],
+		"primary_query":          card["prompt"],
+		"fallback_query":         card["title"],
+		"source_memory_unit_ids": anySliceToStrings(card["source_memory_unit_ids"]),
+	}
+	var legacy []map[string]any
+	for _, record := range append(append([]map[string]any(nil), standing.inForce...), standing.dismissedCards...) {
+		if pyStr(record["direction_anchor"]) == "" {
+			legacy = append(legacy, record)
+		}
+	}
+	survivors, _ := ApplyNegativePreferences([]map[string]any{candidate}, legacy)
+	if len(survivors) > 0 {
+		var directional []map[string]any
+		for _, record := range standing.inForce {
+			if pyStr(record["direction_anchor"]) != "" {
+				updated := map[string]any{}
+				for key, value := range record {
+					updated[key] = value
+				}
+				updated["source_id"] = ""
+				directional = append(directional, updated)
+			}
+		}
+		directionCandidate := candidate
+		if card["direction"] != nil {
+			directionCandidate = map[string]any{"identity_anchor": card["direction"]}
+		}
+		survivors, _ = ApplyNegativePreferences([]map[string]any{directionCandidate}, directional)
+	}
+	return len(survivors) > 0
+}
+
+// BlocksNews 该来源的新闻卡被否定：事件永久不回（:6144-6147）。
+func (f *InterestFeedback) BlocksNews(sourceURL string) bool {
+	return f.standing().blockedNewsUrls[sourceURL]
+}
+
+// BlocksNewsEvent 热榜事件被否定：其报道与热榜卡都不回（:6149-6152）。
+func (f *InterestFeedback) BlocksNewsEvent(event string) bool {
+	return f.standing().blockedNewsEvents[event]
+}
+
+// Withheld 完全由用户否定内容构成的会话兴趣（:6154-6173）。
+func (f *InterestFeedback) Withheld(eventsByInterest map[string][]string) map[string]bool {
+	standing := f.standing()
+	dismissed := map[string]bool{}
+	for unitID := range standing.asWrittenUnits {
+		for event := range f.EvidenceOf([]string{unitID}) {
+			dismissed[event] = true
+		}
+	}
+	for event := range standing.asWrittenEvents {
+		dismissed[event] = true
+	}
+	for event := range f.evidenceWith(inForceStatuses()) {
+		dismissed[event] = true
+	}
+	result := map[string]bool{}
+	for interestID, events := range eventsByInterest {
+		if withinEvents(events, dismissed) {
+			result[interestID] = true
+		}
+	}
+	return result
+}
+
+// StatusOf 兴趣或卡所属方向的层级（:6175-6186）。
+func (f *InterestFeedback) StatusOf(unitIDs []string, events []string, direction string) string {
+	standing := f.standing()
+	best := -1
+	status := "available"
+	for _, key := range standing.directionOrder {
+		item := standing.directions[key]
+		var matched bool
+		if item.DirectionAnchor != "" {
+			matched = MatchesDirection(direction, item.DirectionAnchor)
+		} else {
+			unitSet := stringSet(unitIDs)
+			matched = (item.UnitID != "" && unitSet[item.UnitID]) || withinEvents(events, item.Evidence)
+		}
+		if !matched {
+			continue
+		}
+		if index := statusIndex(item.Status); index > best {
+			best = index
+			status = item.Status
+		}
+	}
+	return status
+}
+
+// Admitted 池中没有否定把它拿下的卡（:6188-6205）。全局页才会从会话摘要
+// 构卡，项目卡只延续项目自己的会话。
+func (f *InterestFeedback) Admitted(manifest map[string]any, cards []map[string]any) []map[string]any {
+	withheld := map[string]bool{}
+	if pyStr(manifest["context_scope"]) == GlobalNewChatScope {
+		withheld = f.Withheld(InterestEvidenceIds(manifest))
+	}
+	result := []map[string]any{}
+	for _, card := range cards {
+		if !f.StillWanted(card) {
+			continue
+		}
+		if withheld[pyStr(card["interest_summary_id"])] {
+			continue
+		}
+		result = append(result, card)
+	}
+	return result
+}
+
+// Reduced 方向回归但降级的卡修订；新闻卡保持首位（:6207-6225）。
+func (f *InterestFeedback) Reduced(manifest map[string]any, cards []map[string]any) map[string]bool {
+	if pyStr(manifest["context_scope"]) != GlobalNewChatScope ||
+		len(f.directionsWith([]string{"reduced"})) == 0 {
+		return map[string]bool{}
+	}
+	eventsByInterest := InterestEvidenceIds(manifest)
+	reduced := map[string]bool{}
+	for _, card := range cards {
+		if CardIsNews(card) {
+			continue
+		}
+		status := f.StatusOf(anySliceToStrings(card["source_memory_unit_ids"]),
+			eventsByInterest[pyStr(card["interest_summary_id"])],
+			pyStrOr(card["direction"], pyStr(card["intent"])))
+		if status != "reduced" {
+			continue
+		}
+		reduced[pyStr(card["card_revision_id"])] = true
+	}
+	return reduced
+}
+
+// HoldingUnits 证据涵盖会话兴趣全部事件的首个候选单元
+// （:6227-6238）。
+func (f *InterestFeedback) HoldingUnits(events []string,
+	candidates [][]string) []string {
+	for _, units := range candidates {
+		if withinEvents(events, f.EvidenceOf(units)) {
+			return units
+		}
+	}
+	return nil
+}
+
+// UnitsSharing 证据包含任一事件的单元（:6240-6249）。
+func (f *InterestFeedback) UnitsSharing(events []string) map[string]bool {
+	eventSet := stringSet(events)
+	result := map[string]bool{}
+	for unitID, evidence := range f.EvidenceByUnit {
+		for event := range eventSet {
+			if evidence[event] {
+				result[unitID] = true
+				break
+			}
+		}
+	}
+	return result
+}
+
+// EvidenceOf 单元集合的证据并集（:6107-6108）。
+func (f *InterestFeedback) EvidenceOf(unitIDs []string) map[string]bool {
+	result := map[string]bool{}
+	for _, unitID := range unitIDs {
+		for event := range f.EvidenceByUnit[unitID] {
+			result[event] = true
+		}
+	}
+	return result
+}
+
+// DismissedUnits 当前没有读取方展示其卡的单元（:6061-6067）。
+func (f *InterestFeedback) DismissedUnits() map[string]bool {
+	standing := f.standing()
+	result := map[string]bool{}
+	for unitID := range standing.asWrittenUnits {
+		result[unitID] = true
+	}
+	for _, key := range standing.directionOrder {
+		item := standing.directions[key]
+		if item.UnitID != "" && item.DirectionAnchor == "" && inForceStatusSet[item.Status] {
+			result[item.UnitID] = true
+		}
+	}
+	for unitID := range f.heldUnits() {
+		result[unitID] = true
+	}
+	return result
+}
+
+// PermanentDirections 永久方向（:6082-6084）。
+func (f *InterestFeedback) PermanentDirections() []*DismissedDirection {
+	return f.directionsWith([]string{"permanent"})
+}
+
+// RestoreRecord 解除方向的记录：strike 清零并可回归（:6086-6099）。
+func (f *InterestFeedback) RestoreRecord(direction *DismissedDirection, at float64) map[string]any {
+	record := map[string]any{
+		"context_scope":        GlobalNewChatScope,
+		"project_id":           nil,
+		"reason":               "restored",
+		"restored_at":          at,
+		"source_id":            direction.UnitID,
+		"evidence_session_ids": sortedSet(f.SessionsByUnit[direction.UnitID]),
+	}
+	if direction.UnitID == "" {
+		record["source_event_ids"] = sortedSet(direction.Evidence)
+	}
+	if direction.DirectionAnchor != "" {
+		record["direction_anchor"] = direction.DirectionAnchor
+		record["direction"] = direction.DirectionAnchor
+	}
+	return record
+}
+
+// DismissedCardTitles 被否定且未撤销的卡的问题（:6101-6105）。
+func (f *InterestFeedback) DismissedCardTitles() []string {
+	var titles []string
+	for _, record := range f.standing().dismissedCards {
+		titles = append(titles, pyListStrings(record["aliases"])...)
+	}
+	return titles
+}
+
+// MatchesDirection 文本被方向否定命中即无幸存（:6344-6348）。
+func MatchesDirection(text string, direction string) bool {
+	survivors, _ := ApplyNegativePreferences(
+		[]map[string]any{{"identity_anchor": text}},
+		[]map[string]any{{"direction": direction, "aliases": []any{}, "anchors": []any{}}},
+	)
+	return len(survivors) == 0
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // rowsSince since 之后写入的某类型账本行，最新在前（:6252-6277）。
 func rowsSince(store *TopicStarterStore, eventType string, since float64,
 	payloadEquals map[string]any) ([]map[string]any, error) {
@@ -1136,22 +1155,10 @@ func belongsDirection(unitID string, evidence map[string]bool,
 	return false
 }
 
-// MatchesDirection 文本被方向否定命中即无幸存（:6344-6348）。
-func MatchesDirection(text string, direction string) bool {
-	survivors, _ := ApplyNegativePreferences(
-		[]map[string]any{{"identity_anchor": text}},
-		[]map[string]any{{"direction": direction, "aliases": []any{}, "anchors": []any{}}},
-	)
-	return len(survivors) == 0
-}
-
 // isDismissal 记录是否否定（:6351-6352）。
 func isDismissal(record map[string]any) bool {
 	return pyStrOr(record["reason"], "explicit_not_interested") == "explicit_not_interested"
 }
-
-// withholdingKinds 持有方向的时间线条目：strike 或暂停（:6356）。
-var withholdingKinds = map[string]bool{"dismissal": true, "pause": true}
 
 // dismissalStatus 否定状态的层级推导（:6359-6368）。
 func dismissalStatus(strikes int, last, now float64) string {
@@ -1216,17 +1223,6 @@ func memoryEvidenceByUnit(state map[string]any) map[string]map[string]bool {
 	return result
 }
 
-// ──────────────────────────── 时间线与小工具 ────────────────────────────
-
-// timelineEntry 方向时间线条目；recordID 是记录在 NegativePreferences 中的
-// 下标（Python 用 dict 身份比较暂停与恢复的同一记录）。
-type timelineEntry struct {
-	at       float64
-	kind     string
-	record   map[string]any
-	recordID int
-}
-
 // appendTimeline 追加条目并保持 key 的首次出现序。
 func appendTimeline(timeline map[string][]timelineEntry, order *[]string,
 	key string, entry timelineEntry) {
@@ -1250,9 +1246,6 @@ func splitTimelineKey(key string) []string {
 
 // inForceStatuses 在力状态集。
 func inForceStatuses() []string { return []string{"hidden", "permanent"} }
-
-// inForceStatusSet 在力状态集合（成员判定用）。
-var inForceStatusSet = map[string]bool{"hidden": true, "permanent": true}
 
 // statusIndex 状态序号。
 func statusIndex(status string) int {

@@ -22,6 +22,18 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// SessionAssetError 注册表拒绝的请求；Code 机器可读（对齐 SessionAssetError）。
+type SessionAssetError struct {
+	// Code 机器可读错误码
+	Code string
+	// Message 人类可读信息
+	Message string
+}
+
+// Error 实现 error 接口。
+func (e *SessionAssetError) Error() string { return e.Message }
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// sessionAssetsStateFile 状态文件名（对齐 _STATE_FILE）
 	sessionAssetsStateFile = "session_assets.json"
@@ -35,6 +47,7 @@ const (
 	sessionAssetsSourceGenerated = "generated"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // sessionAssetsKinds 扩展名 → 素材类别（对齐 _KINDS；其余归 document）
 var sessionAssetsKinds = map[string]map[string]bool{
 	"image": {".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true, ".bmp": true},
@@ -48,21 +61,11 @@ var sessionAssetsForbiddenNameChars = regexp.MustCompile(`[@\r\n\t]`)
 // sessionAssetsSessionIDPattern 合法 session_id（对齐 _SESSION_ID）
 var sessionAssetsSessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// SessionAssetError 注册表拒绝的请求；Code 机器可读（对齐 SessionAssetError）。
-type SessionAssetError struct {
-	// Code 机器可读错误码
-	Code string
-	// Message 人类可读信息
-	Message string
-}
-
-// Error 实现 error 接口。
-func (e *SessionAssetError) Error() string { return e.Message }
+// sessionAssetsBaseOverride 会话根目录测试注入点（对齐 Python 测试对
+// get_agent_sessions_dir 的 monkeypatch；生产恒走 GetSessionsDir）。
+var sessionAssetsBaseOverride string
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // sessionAssetsKindOf 按扩展名归类（对齐 _kind_of）。
 func sessionAssetsKindOf(path string) string {
 	suffix := strings.ToLower(filepath.Ext(path))
@@ -90,10 +93,6 @@ func validateSessionAssetName(name string) (string, error) {
 	}
 	return cleaned, nil
 }
-
-// sessionAssetsBaseOverride 会话根目录测试注入点（对齐 Python 测试对
-// get_agent_sessions_dir 的 monkeypatch；生产恒走 GetSessionsDir）。
-var sessionAssetsBaseOverride string
 
 // sessionAssetsSessionsBase 会话根目录。
 func sessionAssetsSessionsBase() string {
@@ -425,8 +424,6 @@ func (s *AgentServer) HandleSessionAssetsRemove(ctx context.Context, request *sc
 		schema.WithPayload(map[string]any{"assets": assetsToAny(remaining)}),
 	), nil
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // sessionAssetErrorResponse 失败响应（对齐 _handle_session_asset_request 的
 // except 分支：payload {"error","message","code"}，code 仅在非空字符串时透出）。

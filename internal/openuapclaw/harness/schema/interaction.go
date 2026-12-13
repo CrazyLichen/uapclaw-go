@@ -32,22 +32,6 @@ type InteractionOutputDriver interface {
 	DetachOutput(ctx context.Context, token string, abortActiveRound bool)
 }
 
-// InteractionPhase 会话级交互循环的内部生命周期相位。
-// Python: InteractionPhase (interaction.py L28)
-type InteractionPhase string
-
-// InputDispatchMode 轮次活跃期间的用户输入路由策略。
-// Python: InputDispatchMode (interaction.py L36)
-type InputDispatchMode string
-
-// RoundWorkKind work item 类型。
-// Python: RoundWorkItem.kind (Literal["user", "goal"])
-type RoundWorkKind string
-
-// InteractionEventType 经输出流传输的交互事件类型。
-// Python: InteractionEventType (interaction.py L143)
-type InteractionEventType string
-
 // SendInputRequest 宿主投递输入的请求。
 // inputs["query"] 是唯一的用户文本来源；整个 mapping 原样保留，
 // 使既有 DeepAgent 调用元数据（会话 id、可信目录等）随 work item 传递。
@@ -184,8 +168,65 @@ type OutputLeaseManager struct {
 	dropLogInterval time.Duration
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// QueuedSessionInput 已绑定活跃轮的补充输入队列条目。
+// Python: session_input.py QueuedSessionInput —— 本体是 ctx.inputs.parts 的
+// 一员（SDK controller.enqueue_steer 直接消费），BoundaryGuard 按 isinstance
+// 过滤；steering 通道只收 display_content 字符串（偏差 D-25.6-s3，spec 登记）。
+type QueuedSessionInput struct {
+	// Query 用户输入文本（sdk_request.inputs["query"]）
+	Query string
+	// RequestID 请求信封 id
+	RequestID string
+	// DisplayContent 前端展示文本（图片-only 补充时取 content/query，绝不
+	// 把内部工具提示词当用户原话发布——Python :150 注释对齐）
+	DisplayContent string
+	// MediaItems steer 图片引用列表（经准入校验的引用条目）
+	MediaItems []map[string]any
+	// CrossSession 跨会话投递键内容（nil=本会话投递）
+	CrossSession map[string]any
+	// MessageRoute 跨会话路由五键（session_id/request_id/user_id/
+	// chain_id/parent_message_id/hop_count）
+	MessageRoute map[string]any
+	// BoundaryReady 边界结果信号（入队收尾关闭；BoundaryGuard 消费）
+	BoundaryReady chan struct{}
+	// BoundaryError 入队/边界失败原因（nil=成功）
+	BoundaryError error
 
+	// DeliveryRound 条目归属的活跃轮（publish 时登记；跨轮失效判定）
+	// Python: entry.delivery_round = owner.active_round
+	DeliveryRound *ActiveInteractionRound
+	// UndeliveredResponseText 未交付回复累积文本（上限截断）
+	// Python: entry.undelivered_response_text
+	UndeliveredResponseText string
+	// UndeliveredResponseFullText 最近一次完整回复（上下文匹配用，单条）
+	// Python: entry.undelivered_response_full_text
+	UndeliveredResponseFullText string
+	// UndeliveredResponseTruncated 是否发生截断
+	// Python: entry.undelivered_response_truncated
+	UndeliveredResponseTruncated bool
+
+	// boundaryClosed 边界信号是否已关闭（幂等标记，非导出）
+	boundaryClosed bool
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// InteractionPhase 会话级交互循环的内部生命周期相位。
+// Python: InteractionPhase (interaction.py L28)
+type InteractionPhase string
+
+// InputDispatchMode 轮次活跃期间的用户输入路由策略。
+// Python: InputDispatchMode (interaction.py L36)
+type InputDispatchMode string
+
+// RoundWorkKind work item 类型。
+// Python: RoundWorkItem.kind (Literal["user", "goal"])
+type RoundWorkKind string
+
+// InteractionEventType 经输出流传输的交互事件类型。
+// Python: InteractionEventType (interaction.py L143)
+type InteractionEventType string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// InteractionPhaseIdle 空闲（无输出消费者或无待办）
 	InteractionPhaseIdle InteractionPhase = "idle"
@@ -224,7 +265,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewUserWorkItem 由宿主输入构造隔离的 user work item。
 // Python: RoundWorkItem.user (interaction.py L69)
 func NewUserWorkItem(requestID string, inputs map[string]any, isFollowUp bool, resetLoop bool) *RoundWorkItem {
@@ -607,47 +647,6 @@ func (m *OutputLeaseManager) logDropThrottled(token string) {
 		Int64("dropped_total", m.dropped.Load()).
 		Int("queue_size", cap(m.queue)).
 		Msg("interaction output queue full, dropping new frame")
-}
-
-// QueuedSessionInput 已绑定活跃轮的补充输入队列条目。
-// Python: session_input.py QueuedSessionInput —— 本体是 ctx.inputs.parts 的
-// 一员（SDK controller.enqueue_steer 直接消费），BoundaryGuard 按 isinstance
-// 过滤；steering 通道只收 display_content 字符串（偏差 D-25.6-s3，spec 登记）。
-type QueuedSessionInput struct {
-	// Query 用户输入文本（sdk_request.inputs["query"]）
-	Query string
-	// RequestID 请求信封 id
-	RequestID string
-	// DisplayContent 前端展示文本（图片-only 补充时取 content/query，绝不
-	// 把内部工具提示词当用户原话发布——Python :150 注释对齐）
-	DisplayContent string
-	// MediaItems steer 图片引用列表（经准入校验的引用条目）
-	MediaItems []map[string]any
-	// CrossSession 跨会话投递键内容（nil=本会话投递）
-	CrossSession map[string]any
-	// MessageRoute 跨会话路由五键（session_id/request_id/user_id/
-	// chain_id/parent_message_id/hop_count）
-	MessageRoute map[string]any
-	// BoundaryReady 边界结果信号（入队收尾关闭；BoundaryGuard 消费）
-	BoundaryReady chan struct{}
-	// BoundaryError 入队/边界失败原因（nil=成功）
-	BoundaryError error
-
-	// DeliveryRound 条目归属的活跃轮（publish 时登记；跨轮失效判定）
-	// Python: entry.delivery_round = owner.active_round
-	DeliveryRound *ActiveInteractionRound
-	// UndeliveredResponseText 未交付回复累积文本（上限截断）
-	// Python: entry.undelivered_response_text
-	UndeliveredResponseText string
-	// UndeliveredResponseFullText 最近一次完整回复（上下文匹配用，单条）
-	// Python: entry.undelivered_response_full_text
-	UndeliveredResponseFullText string
-	// UndeliveredResponseTruncated 是否发生截断
-	// Python: entry.undelivered_response_truncated
-	UndeliveredResponseTruncated bool
-
-	// boundaryClosed 边界信号是否已关闭（幂等标记，非导出）
-	boundaryClosed bool
 }
 
 // NewQueuedSessionInput 构造边界信号就绪的条目。

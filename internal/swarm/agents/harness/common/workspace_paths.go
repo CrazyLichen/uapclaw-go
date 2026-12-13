@@ -52,22 +52,20 @@ type resolveWorkspacePathOptions struct {
 	rejectStaleSandbox bool
 }
 
-// ResolveWorkspacePathOption resolve_workspace_path 的选项函数。
-type ResolveWorkspacePathOption func(*resolveWorkspacePathOptions)
-
 // sanitizeVisibleOptions sanitize_visible_text 的选项。
 type sanitizeVisibleOptions struct {
 	mode      string
 	maxLength int
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// ResolveWorkspacePathOption resolve_workspace_path 的选项函数。
+type ResolveWorkspacePathOption func(*resolveWorkspacePathOptions)
+
 // SanitizeVisibleOption sanitize_visible_text 的选项函数。
 type SanitizeVisibleOption func(*sanitizeVisibleOptions)
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 // bt 反引号字符（Go raw string 无法直接内嵌，正则字符集里需拼接）。
 const bt = "\x60"
 
@@ -81,7 +79,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// pathKeys 路径类参数键集合（Python _PATH_KEYS frozenset）
 	pathKeys = map[string]bool{
@@ -122,7 +119,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithResolveRelative 设置是否解析相对路径（默认 true）。
 func WithResolveRelative(v bool) ResolveWorkspacePathOption {
 	return func(o *resolveWorkspacePathOptions) { o.resolveRelative = v }
@@ -399,7 +395,6 @@ func ResolveWorkspacePathArguments(value any, workspaceRoot any) any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resolveWorkspacePathArguments 递归实现（携带 currentKey）。
 //
 // Python: _resolve_workspace_path_arguments(value, workspace_root, *, current_key)
@@ -605,8 +600,6 @@ func reviewUIPathReplacement(matched string, workspaceRoot any) string {
 func redactReviewUISecrets(value string, maxLength int) string {
 	return redaction.RedactSecretValuesPreserveFormat(value, maxLength)
 }
-
-// ──────────────────────────── 辅助函数 ────────────────────────────
 
 // anyToString 把 string / *string / 其他值转为文本。
 func anyToString(value any) string {

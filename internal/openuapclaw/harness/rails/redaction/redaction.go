@@ -48,17 +48,11 @@ type redactTextOptions struct {
 	maxLength int
 }
 
-// RedactTextOption redact_text / redact_secret_values 的选项函数。
-type RedactTextOption func(*redactTextOptions)
-
 // redactReviewablePayloadOptions redact_reviewable_payload_text 的选项。
 type redactReviewablePayloadOptions struct {
 	maxLength           int
 	redactRelativePaths bool
 }
-
-// RedactReviewablePayloadOption redact_reviewable_payload_text 的选项函数。
-type RedactReviewablePayloadOption func(*redactReviewablePayloadOptions)
 
 // permissionUIOptions sanitize_permission_ui_payload 的选项。
 type permissionUIOptions struct {
@@ -68,13 +62,17 @@ type permissionUIOptions struct {
 	maxTotalBytes int
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// RedactTextOption redact_text / redact_secret_values 的选项函数。
+type RedactTextOption func(*redactTextOptions)
+
+// RedactReviewablePayloadOption redact_reviewable_payload_text 的选项函数。
+type RedactReviewablePayloadOption func(*redactReviewablePayloadOptions)
+
 // PermissionUIOption sanitize_permission_ui_payload 的选项函数。
 type PermissionUIOption func(*permissionUIOptions)
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 // bt 反引号字符（Go raw string 无法直接内嵌，正则字符集里需拼接）。
 const bt = "\x60"
 
@@ -106,7 +104,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// pathLikePattern 匹配常见绝对路径
 	pathLikePattern = regexp2.MustCompile(
@@ -250,7 +247,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithRedactTextMaxLength 设置脱敏文本长度上限。
 func WithRedactTextMaxLength(n int) RedactTextOption {
 	return func(o *redactTextOptions) { o.maxLength = n }
@@ -557,7 +553,6 @@ func SanitizePermissionUIPayload(value any, opts ...PermissionUIOption) (result 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // redactPathValues 复用密钥匹配但不丢失路径分量或跨根跨度。
 //
 // Python: _redact_path_values(value)
@@ -1037,8 +1032,6 @@ func relativeToPosix(target, root string) (string, bool) {
 	}
 	return filepath.ToSlash(rel), true
 }
-
-// ──────────────────────────── regexp2 辅助 ────────────────────────────
 
 // mustReplace 用 regexp2 做全量替换，出错时返回原串。
 func mustReplace(re *regexp2.Regexp, input, replacement string) string {

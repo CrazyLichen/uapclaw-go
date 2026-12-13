@@ -8,18 +8,16 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ErrChunkNotFound 分块不存在
-var ErrChunkNotFound = errors.New("chunk not found")
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ChunkDAO kb_chunk_meta 与 kb_chunk_revision 表数据访问
 type ChunkDAO struct {
 	db *gorm.DB
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrChunkNotFound 分块不存在
+var ErrChunkNotFound = errors.New("chunk not found")
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewChunkDAO 构造 ChunkDAO
 func NewChunkDAO(db *gorm.DB) *ChunkDAO { return &ChunkDAO{db: db} }
 

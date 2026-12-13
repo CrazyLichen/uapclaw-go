@@ -17,25 +17,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ErrFileTooLarge 超过单文件上限（spec §5 FILE_TOO_LARGE）
-var ErrFileTooLarge = errors.New("file too large")
-
-// ErrKBUploadNotFound upload_id 不存在（超时清理后引用，spec §5 KB_UPLOAD_NOT_FOUND）
-var ErrKBUploadNotFound = errors.New("kb upload not found")
-
-// ErrHashMismatch 收尾 hash 比对不符（spec §5 UPLOAD_HASH_MISMATCH）
-var ErrHashMismatch = errors.New("upload hash mismatch")
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// MaxFileBytes KB 单文件字节上限（30.5 固定 50MiB；KB config 可调 ⤵️30.2，D-30-5-1）
-const MaxFileBytes = attachments.MaxFileBytes
-
-// uploadTTLDefault 槽位默认存活时长（超时未 complete 视为泄漏，自动清理）
-const uploadTTLDefault = 30 * time.Minute
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // UploadSlot 一次 KB 上传的槽位
 type UploadSlot struct {
 	UploadID     string    `json:"upload_id"`
@@ -57,8 +38,24 @@ type UploadStore struct {
 	ttl   time.Duration
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// MaxFileBytes KB 单文件字节上限（30.5 固定 50MiB；KB config 可调 ⤵️30.2，D-30-5-1）
+const MaxFileBytes = attachments.MaxFileBytes
 
+// uploadTTLDefault 槽位默认存活时长（超时未 complete 视为泄漏，自动清理）
+const uploadTTLDefault = 30 * time.Minute
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrFileTooLarge 超过单文件上限（spec §5 FILE_TOO_LARGE）
+var ErrFileTooLarge = errors.New("file too large")
+
+// ErrKBUploadNotFound upload_id 不存在（超时清理后引用，spec §5 KB_UPLOAD_NOT_FOUND）
+var ErrKBUploadNotFound = errors.New("kb upload not found")
+
+// ErrHashMismatch 收尾 hash 比对不符（spec §5 UPLOAD_HASH_MISMATCH）
+var ErrHashMismatch = errors.New("upload hash mismatch")
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewUploadStore 构造槽位表；root 为落盘根目录（生产装配传 WorkspaceDir()/kb_uploads）
 func NewUploadStore(root string) *UploadStore {
 	return &UploadStore{
@@ -234,6 +231,7 @@ func (s *UploadStore) release(slot *UploadSlot) {
 	delete(s.slots, slot.UploadID)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newUploadID crypto/rand 生成 32 位十六进制上传标识
 func newUploadID() (string, error) {
 	b := make([]byte, 16)

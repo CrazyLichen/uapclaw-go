@@ -49,84 +49,6 @@ type surfaceEvidence struct {
 	regressionFailureCohorts map[string]bool
 }
 
-// newSurfaceEvidence 构造零值累积器
-func newSurfaceEvidence() *surfaceEvidence {
-	return &surfaceEvidence{
-		triggerAvailability:          map[string]int{},
-		triggerOpportunityCohorts:    map[string]bool{},
-		triggerFailureCohorts:        map[string]bool{},
-		regressionAvailability:       map[string]int{},
-		regressionOpportunityCohorts: map[string]bool{},
-		regressionFailureCohorts:     map[string]bool{},
-	}
-}
-
-// observeTrigger 记录一次候选激活观察（对应 Python observe_trigger L247-256）
-func (e *surfaceEvidence) observeTrigger(cohortID string, activation map[string]any) {
-	availability, _ := activation["availability"].(string)
-	e.triggerAvailability[availability]++
-	if availability != "observed" {
-		return
-	}
-	e.triggerOpportunityCandidates++
-	e.triggerOpportunityCohorts[cohortID] = true
-	if state, _ := activation["state"].(string); state == "not_triggered" {
-		e.triggerFailureCandidates++
-		e.triggerFailureCohorts[cohortID] = true
-	}
-}
-
-// observeRegression 记录一次候选回归观察（对应 Python observe_regression L258-267）
-func (e *surfaceEvidence) observeRegression(cohortID string, regression map[string]any) {
-	availability, _ := regression["availability"].(string)
-	e.regressionAvailability[availability]++
-	if availability != "observed" {
-		return
-	}
-	e.regressionOpportunityCandidates++
-	e.regressionOpportunityCohorts[cohortID] = true
-	count := 0
-	if v, ok := regression["regressed_case_count"]; ok {
-		if n, isInt := v.(int); isInt {
-			count = n
-		} else if n, ok := v.(int64); ok {
-			count = int(n)
-		} else if f, ok := v.(float64); ok {
-			count = int(f)
-		}
-	}
-	if count > 0 {
-		e.regressionFailureCandidates++
-		e.regressionFailureCohorts[cohortID] = true
-	}
-}
-
-// triggerSummary 触发侧汇总（对应 Python trigger_summary L269-278）
-func (e *surfaceEvidence) triggerSummary() map[string]any {
-	return map[string]any{
-		"availability_counts":                  counterDict(e.triggerAvailability),
-		"observed_opportunity_candidate_count": e.triggerOpportunityCandidates,
-		"failure_candidate_count":              e.triggerFailureCandidates,
-		"rate":                                 rate(e.triggerFailureCandidates, e.triggerOpportunityCandidates),
-		"opportunity_cohort_count":             len(e.triggerOpportunityCohorts),
-		"support_cohort_count":                 len(e.triggerFailureCohorts),
-		"evidence_cohort_ids":                  sortedSetKeys(e.triggerFailureCohorts),
-	}
-}
-
-// regressionSummary 回归侧汇总（对应 Python regression_summary L280-289）
-func (e *surfaceEvidence) regressionSummary() map[string]any {
-	return map[string]any{
-		"availability_counts":                  counterDict(e.regressionAvailability),
-		"observed_opportunity_candidate_count": e.regressionOpportunityCandidates,
-		"regression_candidate_count":           e.regressionFailureCandidates,
-		"rate":                                 rate(e.regressionFailureCandidates, e.regressionOpportunityCandidates),
-		"opportunity_cohort_count":             len(e.regressionOpportunityCohorts),
-		"support_cohort_count":                 len(e.regressionFailureCohorts),
-		"evidence_cohort_ids":                  sortedSetKeys(e.regressionFailureCohorts),
-	}
-}
-
 // featureEvidence 单个排序特征的对齐证据累积器
 // （对应 Python class _FeatureEvidence L292-342）
 type featureEvidence struct {
@@ -152,73 +74,14 @@ type featureEvidence struct {
 	decreaseCohorts map[string]bool
 }
 
-// newFeatureEvidence 构造零值累积器
-func newFeatureEvidence() *featureEvidence {
-	return &featureEvidence{
-		comparableCohorts: map[string]bool{},
-		alignedCohorts:    map[string]bool{},
-		oppositeCohorts:   map[string]bool{},
-		increaseCohorts:   map[string]bool{},
-		decreaseCohorts:   map[string]bool{},
-	}
-}
-
-// observe 记录一次特征对观察（对应 Python observe L305-319）
-func (e *featureEvidence) observe(cohortID string, aligned bool, adjustment string) {
-	e.comparablePairCount++
-	e.comparableCohorts[cohortID] = true
-	if aligned {
-		e.alignedPairCount++
-		e.alignedCohorts[cohortID] = true
-		return
-	}
-	e.oppositePairCount++
-	e.oppositeCohorts[cohortID] = true
-	switch adjustment {
-	case "increase":
-		e.increasePairCount++
-		e.increaseCohorts[cohortID] = true
-	case "decrease":
-		e.decreasePairCount++
-		e.decreaseCohorts[cohortID] = true
-	}
-}
-
-// summary 特征证据汇总（对应 Python summary L321-342）
-func (e *featureEvidence) summary() map[string]any {
-	return map[string]any{
-		"comparable_pair_count":   e.comparablePairCount,
-		"comparable_cohort_count": len(e.comparableCohorts),
-		"comparable_cohort_ids":   sortedSetKeys(e.comparableCohorts),
-		"aligned_pair_count":      e.alignedPairCount,
-		"aligned_cohort_count":    len(e.alignedCohorts),
-		"aligned_cohort_ids":      sortedSetKeys(e.alignedCohorts),
-		"opposite_pair_count":     e.oppositePairCount,
-		"opposite_cohort_count":   len(e.oppositeCohorts),
-		"opposite_cohort_ids":     sortedSetKeys(e.oppositeCohorts),
-		"increase_weight_evidence": map[string]any{
-			"pair_count":   e.increasePairCount,
-			"cohort_count": len(e.increaseCohorts),
-			"cohort_ids":   sortedSetKeys(e.increaseCohorts),
-		},
-		"decrease_weight_evidence": map[string]any{
-			"pair_count":   e.decreasePairCount,
-			"cohort_count": len(e.decreaseCohorts),
-			"cohort_ids":   sortedSetKeys(e.decreaseCohorts),
-		},
-	}
-}
-
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 // _LEDGER_TYPE 账本级 record_type 字面量
 const _LEDGER_TYPE = "single_harness_sibling_candidate_feedback"
 
 // _COHORT_TYPE cohort 级 record_type 字面量
 const _COHORT_TYPE = "candidate_feedback_cohort"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // _METRIC_NAMES 三个汇总指标名（顺序照抄 Python）
 var _METRIC_NAMES = []string{"best_of_k_gain", "top_m_gain", "selection_regret"}
 
@@ -251,8 +114,6 @@ var _REGRESSION_AVAILABILITIES = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// （AnalyzeCandidateFeedbackLedgers 于 digest 主函数阶段加入）
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // AnalyzeCandidateFeedbackLedgers 校验并汇总一份或多份 Candidate Feedback Ledger v1 输入
 // （对应 Python analyze_candidate_feedback_ledgers L45-231，步骤逐条对应）。
@@ -496,6 +357,174 @@ func AnalyzeCandidateFeedbackLedgers(
 	}, nil
 }
 
+// LoadLedgerFile 读取 YAML/JSON 账本文件为映射（对应 Python _load_source 的路径分支）。
+// 供调用方在传入 AnalyzeCandidateFeedbackLedgers 前把文件路径转换为映射
+// （D-e1-1 修订：联合类型收窄为单一映射形态，路径转换外移至调用侧）。
+// .json 后缀（大小写不敏感）按 JSON 解析并保留 int/float 二分语义；其余按 YAML 解析。
+// 顶层非映射返回错误（Python 对应 source[i] must be a mapping，索引语境由调用侧补全）。
+func LoadLedgerFile(path string) (map[string]any, error) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return nil, fmt.Errorf("candidate feedback ledger does not exist: %s", path)
+	}
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read candidate feedback ledger %s: %s", path, err)
+	}
+	var decoded any
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		decoded, err = decodeJSONWithInts(text)
+	} else {
+		if err := yamlUnmarshal(text, &decoded); err != nil {
+			return nil, err
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read candidate feedback ledger %s: %s", path, err)
+	}
+	mapping, ok := decoded.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("candidate feedback ledger must be a mapping: %s", path)
+	}
+	return mapping, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// newSurfaceEvidence 构造零值累积器
+func newSurfaceEvidence() *surfaceEvidence {
+	return &surfaceEvidence{
+		triggerAvailability:          map[string]int{},
+		triggerOpportunityCohorts:    map[string]bool{},
+		triggerFailureCohorts:        map[string]bool{},
+		regressionAvailability:       map[string]int{},
+		regressionOpportunityCohorts: map[string]bool{},
+		regressionFailureCohorts:     map[string]bool{},
+	}
+}
+
+// observeTrigger 记录一次候选激活观察（对应 Python observe_trigger L247-256）
+func (e *surfaceEvidence) observeTrigger(cohortID string, activation map[string]any) {
+	availability, _ := activation["availability"].(string)
+	e.triggerAvailability[availability]++
+	if availability != "observed" {
+		return
+	}
+	e.triggerOpportunityCandidates++
+	e.triggerOpportunityCohorts[cohortID] = true
+	if state, _ := activation["state"].(string); state == "not_triggered" {
+		e.triggerFailureCandidates++
+		e.triggerFailureCohorts[cohortID] = true
+	}
+}
+
+// observeRegression 记录一次候选回归观察（对应 Python observe_regression L258-267）
+func (e *surfaceEvidence) observeRegression(cohortID string, regression map[string]any) {
+	availability, _ := regression["availability"].(string)
+	e.regressionAvailability[availability]++
+	if availability != "observed" {
+		return
+	}
+	e.regressionOpportunityCandidates++
+	e.regressionOpportunityCohorts[cohortID] = true
+	count := 0
+	if v, ok := regression["regressed_case_count"]; ok {
+		if n, isInt := v.(int); isInt {
+			count = n
+		} else if n, ok := v.(int64); ok {
+			count = int(n)
+		} else if f, ok := v.(float64); ok {
+			count = int(f)
+		}
+	}
+	if count > 0 {
+		e.regressionFailureCandidates++
+		e.regressionFailureCohorts[cohortID] = true
+	}
+}
+
+// triggerSummary 触发侧汇总（对应 Python trigger_summary L269-278）
+func (e *surfaceEvidence) triggerSummary() map[string]any {
+	return map[string]any{
+		"availability_counts":                  counterDict(e.triggerAvailability),
+		"observed_opportunity_candidate_count": e.triggerOpportunityCandidates,
+		"failure_candidate_count":              e.triggerFailureCandidates,
+		"rate":                                 rate(e.triggerFailureCandidates, e.triggerOpportunityCandidates),
+		"opportunity_cohort_count":             len(e.triggerOpportunityCohorts),
+		"support_cohort_count":                 len(e.triggerFailureCohorts),
+		"evidence_cohort_ids":                  sortedSetKeys(e.triggerFailureCohorts),
+	}
+}
+
+// regressionSummary 回归侧汇总（对应 Python regression_summary L280-289）
+func (e *surfaceEvidence) regressionSummary() map[string]any {
+	return map[string]any{
+		"availability_counts":                  counterDict(e.regressionAvailability),
+		"observed_opportunity_candidate_count": e.regressionOpportunityCandidates,
+		"regression_candidate_count":           e.regressionFailureCandidates,
+		"rate":                                 rate(e.regressionFailureCandidates, e.regressionOpportunityCandidates),
+		"opportunity_cohort_count":             len(e.regressionOpportunityCohorts),
+		"support_cohort_count":                 len(e.regressionFailureCohorts),
+		"evidence_cohort_ids":                  sortedSetKeys(e.regressionFailureCohorts),
+	}
+}
+
+// newFeatureEvidence 构造零值累积器
+func newFeatureEvidence() *featureEvidence {
+	return &featureEvidence{
+		comparableCohorts: map[string]bool{},
+		alignedCohorts:    map[string]bool{},
+		oppositeCohorts:   map[string]bool{},
+		increaseCohorts:   map[string]bool{},
+		decreaseCohorts:   map[string]bool{},
+	}
+}
+
+// observe 记录一次特征对观察（对应 Python observe L305-319）
+func (e *featureEvidence) observe(cohortID string, aligned bool, adjustment string) {
+	e.comparablePairCount++
+	e.comparableCohorts[cohortID] = true
+	if aligned {
+		e.alignedPairCount++
+		e.alignedCohorts[cohortID] = true
+		return
+	}
+	e.oppositePairCount++
+	e.oppositeCohorts[cohortID] = true
+	switch adjustment {
+	case "increase":
+		e.increasePairCount++
+		e.increaseCohorts[cohortID] = true
+	case "decrease":
+		e.decreasePairCount++
+		e.decreaseCohorts[cohortID] = true
+	}
+}
+
+// summary 特征证据汇总（对应 Python summary L321-342）
+func (e *featureEvidence) summary() map[string]any {
+	return map[string]any{
+		"comparable_pair_count":   e.comparablePairCount,
+		"comparable_cohort_count": len(e.comparableCohorts),
+		"comparable_cohort_ids":   sortedSetKeys(e.comparableCohorts),
+		"aligned_pair_count":      e.alignedPairCount,
+		"aligned_cohort_count":    len(e.alignedCohorts),
+		"aligned_cohort_ids":      sortedSetKeys(e.alignedCohorts),
+		"opposite_pair_count":     e.oppositePairCount,
+		"opposite_cohort_count":   len(e.oppositeCohorts),
+		"opposite_cohort_ids":     sortedSetKeys(e.oppositeCohorts),
+		"increase_weight_evidence": map[string]any{
+			"pair_count":   e.increasePairCount,
+			"cohort_count": len(e.increaseCohorts),
+			"cohort_ids":   sortedSetKeys(e.increaseCohorts),
+		},
+		"decrease_weight_evidence": map[string]any{
+			"pair_count":   e.decreasePairCount,
+			"cohort_count": len(e.decreaseCohorts),
+			"cohort_ids":   sortedSetKeys(e.decreaseCohorts),
+		},
+	}
+}
+
 // metricAvailabilityOut 指标可用性输出结构（对应 Python L185-192 字典推导）
 func metricAvailabilityOut(metricAvailability map[string]map[string]any) map[string]any {
 	out := map[string]any{}
@@ -552,38 +581,6 @@ func loadAndValidateSource(source map[string]any, sourceIndex int) ([]map[string
 		cohorts = append(cohorts, validated)
 	}
 	return cohorts, nil
-}
-
-// LoadLedgerFile 读取 YAML/JSON 账本文件为映射（对应 Python _load_source 的路径分支）。
-// 供调用方在传入 AnalyzeCandidateFeedbackLedgers 前把文件路径转换为映射
-// （D-e1-1 修订：联合类型收窄为单一映射形态，路径转换外移至调用侧）。
-// .json 后缀（大小写不敏感）按 JSON 解析并保留 int/float 二分语义；其余按 YAML 解析。
-// 顶层非映射返回错误（Python 对应 source[i] must be a mapping，索引语境由调用侧补全）。
-func LoadLedgerFile(path string) (map[string]any, error) {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return nil, fmt.Errorf("candidate feedback ledger does not exist: %s", path)
-	}
-	text, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read candidate feedback ledger %s: %s", path, err)
-	}
-	var decoded any
-	if strings.EqualFold(filepath.Ext(path), ".json") {
-		decoded, err = decodeJSONWithInts(text)
-	} else {
-		if err := yamlUnmarshal(text, &decoded); err != nil {
-			return nil, err
-		}
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to read candidate feedback ledger %s: %s", path, err)
-	}
-	mapping, ok := decoded.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("candidate feedback ledger must be a mapping: %s", path)
-	}
-	return mapping, nil
 }
 
 // decodeJSONWithInts 按 Python json.loads 的数字语义解码：无小数点/指数的整数还原为 int64，

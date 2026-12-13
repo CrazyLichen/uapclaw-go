@@ -19,24 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// ProcessorCategories 可订阅的 span 类别闭集。
-// Python: processor.py _CATEGORIES。
-var ProcessorCategories = map[string]struct{}{
-	"llm": {}, "tool": {}, "event": {}, "agent": {}, "task": {},
-	"message": {}, "member": {}, "team": {},
-}
-
-// categoryByOperation LLM/tool span 以其承载的 GenAI 操作命名（"chat gpt-4o"、
-// "execute_tool search"），名字内嵌模型/工具名无法前缀匹配；操作属性是稳定事实。
-// Python: processor.py _CATEGORY_BY_OPERATION。
-var categoryByOperation = map[string]string{"chat": "llm", "execute_tool": "tool"}
-
-// maxIssues 每订阅 issue 上限。
-// Python: processor.py _MAX_ISSUES = 128。
-const maxIssues = 128
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SubscriptionHandle subscribe 返回的不透明句柄。
 // 刻意不暴露路由状态；状态保存在 processor 拥有的表里，使句柄可跨任务
 // 传递而不让 rail 依赖实现细节。
@@ -75,12 +57,6 @@ type TrajectorySpanProcessor struct {
 	suppressDepth int
 }
 
-// recordKindKey / operationNameKey span 归类读取的属性键（observability 常量）。
-var (
-	recordKindKey    = obs.OJTrajectoryRecordKind
-	operationNameKey = obs.GenAIOperationName
-)
-
 // CaptureIssue 采集质量问题记录。
 // Python: processor.py _issue 返回的 Mapping。
 type CaptureIssue struct {
@@ -109,129 +85,7 @@ func (c CaptureIssue) asMap() map[string]any {
 	return data
 }
 
-// buildIssue 构造私有不可变 issue 形态。
-// Python: processor.py _issue。
-func buildIssue(code string, message, spanName, traceID, spanID string) CaptureIssue {
-	return CaptureIssue{
-		Code:     code,
-		Message:  truncateText(message, 512),
-		SpanName: spanName,
-		TraceID:  traceID,
-		SpanID:   spanID,
-	}
-}
-
-// truncateText 截断文本。
-func truncateText(text string, limit int) string {
-	if len(text) > limit {
-		return text[:limit]
-	}
-	return text
-}
-
-// NewTrajectorySpanProcessor 创建 processor。
-// Python: processor.py __init__（max_pending_spans 可 None = 无上限）。
-func NewTrajectorySpanProcessor(maxPendingSpans int) *TrajectorySpanProcessor {
-	return &TrajectorySpanProcessor{
-		maxPending: maxPendingSpans,
-		subs:       map[*SubscriptionHandle]*subscriptionState{},
-	}
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// Subscribe 订阅指定类别集合（可选绑 trace_id；team 订阅必须带）。
-// Python: processor.py subscribe。
-func (p *TrajectorySpanProcessor) Subscribe(includeCategories []string, traceID string) (*SubscriptionHandle, error) {
-	categories := map[string]struct{}{}
-	for _, category := range includeCategories {
-		if _, known := ProcessorCategories[category]; !known {
-			return nil, fmt.Errorf("unsupported span categories: %s", category)
-		}
-		categories[category] = struct{}{}
-	}
-	if len(categories) == 0 {
-		return nil, fmt.Errorf("include_span_categories must not be empty")
-	}
-	if _, hasTeam := categories["team"]; hasTeam && traceID == "" {
-		return nil, fmt.Errorf("team subscriptions require a trace_id")
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.nextID++
-	handle := &SubscriptionHandle{id: p.nextID}
-	p.subs[handle] = &subscriptionState{
-		categories: categories,
-		traceID:    normalizeTraceIDText(traceID),
-		pendingIDs: map[SpanIdentity]struct{}{},
-		active:     true,
-	}
-	return handle, nil
-}
-
-// Unsubscribe 移除订阅并清空其缓冲。
-// Python: processor.py unsubscribe。
-func (p *TrajectorySpanProcessor) Unsubscribe(handle *SubscriptionHandle) {
-	if handle == nil {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if state, exists := p.subs[handle]; exists {
-		state.active = false
-		state.pending = nil
-		state.pendingIDs = map[SpanIdentity]struct{}{}
-		state.issues = nil
-	}
-	delete(p.subs, handle)
-}
-
-// Drain 取走并清空该订阅 pending，规范化合并为 Trajectory。
-// Python: processor.py drain（Trajectory.from_otlp(_merge_pending(pending))；
-// 转换失败返回 nil + issues + capture issue）。
-func (p *TrajectorySpanProcessor) Drain(handle *SubscriptionHandle) (*Trajectory, []map[string]any) {
-	if handle == nil {
-		return nil, nil
-	}
-	p.mu.Lock()
-	state, exists := p.subs[handle]
-	if !exists || !state.active {
-		p.mu.Unlock()
-		return nil, nil
-	}
-	pending := state.pending
-	state.pending = nil
-	state.pendingIDs = map[SpanIdentity]struct{}{}
-	issues := state.issues
-	state.issues = nil
-	p.mu.Unlock()
-	if len(pending) == 0 {
-		return nil, issues
-	}
-	payload, err := mergePending(pending)
-	if err != nil {
-		issue := buildIssue("trajectory_conversion_error", err.Error(), "", "", "")
-		all := append(issues, issue.asMap())
-		return nil, all
-	}
-	trajectory, err := FromOTLP(payload)
-	if err != nil {
-		issue := buildIssue("trajectory_conversion_error", err.Error(), "", "", "")
-		all := append(issues, issue.asMap())
-		return nil, all
-	}
-	return trajectory, issues
-}
-
-// DrainedIssues 把 CaptureIssue 列表转为映射列表（消费面对齐 Python）。
-func DrainedIssues(issues []CaptureIssue) []map[string]any {
-	result := make([]map[string]any, 0, len(issues))
-	for _, issue := range issues {
-		result = append(result, issue.asMap())
-	}
-	return result
-}
-
+// ──────────────────────────── 枚举 ────────────────────────────
 // Suppress 抑制窗口内的 on_end 采集（Python contextmanager 语义；
 // Go 以显式计数器实现，偏差 D-25.2b-4）。
 type Suppress func()
@@ -360,6 +214,155 @@ func (p *TrajectorySpanProcessor) categoryForSpan(spanName string, attributes ma
 		return category
 	}
 	return categoryForName(spanName)
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// maxIssues 每订阅 issue 上限。
+// Python: processor.py _MAX_ISSUES = 128。
+const maxIssues = 128
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ProcessorCategories 可订阅的 span 类别闭集。
+// Python: processor.py _CATEGORIES。
+var ProcessorCategories = map[string]struct{}{
+	"llm": {}, "tool": {}, "event": {}, "agent": {}, "task": {},
+	"message": {}, "member": {}, "team": {},
+}
+
+// categoryByOperation LLM/tool span 以其承载的 GenAI 操作命名（"chat gpt-4o"、
+// "execute_tool search"），名字内嵌模型/工具名无法前缀匹配；操作属性是稳定事实。
+// Python: processor.py _CATEGORY_BY_OPERATION。
+var categoryByOperation = map[string]string{"chat": "llm", "execute_tool": "tool"}
+
+// recordKindKey / operationNameKey span 归类读取的属性键（observability 常量）。
+var (
+	recordKindKey    = obs.OJTrajectoryRecordKind
+	operationNameKey = obs.GenAIOperationName
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewTrajectorySpanProcessor 创建 processor。
+// Python: processor.py __init__（max_pending_spans 可 None = 无上限）。
+func NewTrajectorySpanProcessor(maxPendingSpans int) *TrajectorySpanProcessor {
+	return &TrajectorySpanProcessor{
+		maxPending: maxPendingSpans,
+		subs:       map[*SubscriptionHandle]*subscriptionState{},
+	}
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// Subscribe 订阅指定类别集合（可选绑 trace_id；team 订阅必须带）。
+// Python: processor.py subscribe。
+func (p *TrajectorySpanProcessor) Subscribe(includeCategories []string, traceID string) (*SubscriptionHandle, error) {
+	categories := map[string]struct{}{}
+	for _, category := range includeCategories {
+		if _, known := ProcessorCategories[category]; !known {
+			return nil, fmt.Errorf("unsupported span categories: %s", category)
+		}
+		categories[category] = struct{}{}
+	}
+	if len(categories) == 0 {
+		return nil, fmt.Errorf("include_span_categories must not be empty")
+	}
+	if _, hasTeam := categories["team"]; hasTeam && traceID == "" {
+		return nil, fmt.Errorf("team subscriptions require a trace_id")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nextID++
+	handle := &SubscriptionHandle{id: p.nextID}
+	p.subs[handle] = &subscriptionState{
+		categories: categories,
+		traceID:    normalizeTraceIDText(traceID),
+		pendingIDs: map[SpanIdentity]struct{}{},
+		active:     true,
+	}
+	return handle, nil
+}
+
+// Unsubscribe 移除订阅并清空其缓冲。
+// Python: processor.py unsubscribe。
+func (p *TrajectorySpanProcessor) Unsubscribe(handle *SubscriptionHandle) {
+	if handle == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if state, exists := p.subs[handle]; exists {
+		state.active = false
+		state.pending = nil
+		state.pendingIDs = map[SpanIdentity]struct{}{}
+		state.issues = nil
+	}
+	delete(p.subs, handle)
+}
+
+// Drain 取走并清空该订阅 pending，规范化合并为 Trajectory。
+// Python: processor.py drain（Trajectory.from_otlp(_merge_pending(pending))；
+// 转换失败返回 nil + issues + capture issue）。
+func (p *TrajectorySpanProcessor) Drain(handle *SubscriptionHandle) (*Trajectory, []map[string]any) {
+	if handle == nil {
+		return nil, nil
+	}
+	p.mu.Lock()
+	state, exists := p.subs[handle]
+	if !exists || !state.active {
+		p.mu.Unlock()
+		return nil, nil
+	}
+	pending := state.pending
+	state.pending = nil
+	state.pendingIDs = map[SpanIdentity]struct{}{}
+	issues := state.issues
+	state.issues = nil
+	p.mu.Unlock()
+	if len(pending) == 0 {
+		return nil, issues
+	}
+	payload, err := mergePending(pending)
+	if err != nil {
+		issue := buildIssue("trajectory_conversion_error", err.Error(), "", "", "")
+		all := append(issues, issue.asMap())
+		return nil, all
+	}
+	trajectory, err := FromOTLP(payload)
+	if err != nil {
+		issue := buildIssue("trajectory_conversion_error", err.Error(), "", "", "")
+		all := append(issues, issue.asMap())
+		return nil, all
+	}
+	return trajectory, issues
+}
+
+// DrainedIssues 把 CaptureIssue 列表转为映射列表（消费面对齐 Python）。
+func DrainedIssues(issues []CaptureIssue) []map[string]any {
+	result := make([]map[string]any, 0, len(issues))
+	for _, issue := range issues {
+		result = append(result, issue.asMap())
+	}
+	return result
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// buildIssue 构造私有不可变 issue 形态。
+// Python: processor.py _issue。
+func buildIssue(code string, message, spanName, traceID, spanID string) CaptureIssue {
+	return CaptureIssue{
+		Code:     code,
+		Message:  truncateText(message, 512),
+		SpanName: spanName,
+		TraceID:  traceID,
+		SpanID:   spanID,
+	}
+}
+
+// truncateText 截断文本。
+func truncateText(text string, limit int) string {
+	if len(text) > limit {
+		return text[:limit]
+	}
+	return text
 }
 
 // categoryForName 按命名前缀归类。

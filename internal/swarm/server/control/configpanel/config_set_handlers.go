@@ -18,10 +18,6 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 )
 
-const logComponentConfigPanel = logger.ComponentAgentServer
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ConfigPanelBadRequest config 面板入参非法（Python: config_set_handlers.py:68
 // ConfigPanelBadRequest，HTTP 语义 400）。
 type ConfigPanelBadRequest struct {
@@ -147,10 +143,24 @@ type ConfigApplyResult struct {
 	PendingPermissionKey string
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// SymphonyConfigSpec symphony 开关规格（Python: config_set_handlers.py:489
+// SYMPHONY_CONFIG_SPECS：键 → (yaml 相对路径, 值类型, 默认值)）。
+type SymphonyConfigSpec struct {
+	// Path 相对 symphony 段的嵌套路径
+	Path []string
+	// ValueType bool/int/non_negative_int/raw_int/float/ratio/output_chars/空=string
+	ValueType string
+	// Default 强转失败回落值
+	Default any
+}
 
 // ──────────────────────────── 常量 ────────────────────────────
+const logComponentConfigPanel = logger.ComponentAgentServer
 
+// WebConfigReloadChannelID 热更新目标通道（Python :155 WEB_CONFIG_RELOAD_CHANNEL_ID）。
+const WebConfigReloadChannelID = "web"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 热更新 scope 常量（Python :156-195）。
 var (
 	// SearchReloadEnvKeys 搜索类 env 键（Python SEARCH_RELOAD_ENV_KEYS）
@@ -184,9 +194,6 @@ var (
 		"ASR_API_BASE": true, "ASR_API_KEY": true, "ASR_MODEL_NAME": true,
 	}
 )
-
-// WebConfigReloadChannelID 热更新目标通道（Python :155 WEB_CONFIG_RELOAD_CHANNEL_ID）。
-const WebConfigReloadChannelID = "web"
 
 var (
 	// TeamDispatchConfigKeys 调度模式键族（Python :424）
@@ -264,10 +271,24 @@ var (
 	teamMemberSubtasksPath   = []string{"modes", "team", "jiuwen_team", "max_subtask_depth"}
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// symphonyConfigSpecs SYMPHONY_CONFIG_SPECS（Python :492-498）。
+var symphonyConfigSpecs = map[string]SymphonyConfigSpec{
+	"symphony_enabled":           {Path: []string{"enabled"}, ValueType: "bool", Default: false},
+	"symphony_evolution_enabled": {Path: []string{"evolution", "flow", "enabled"}, ValueType: "bool", Default: false},
+}
+
+// skillRetrievalConfigSpecs SKILL_RETRIEVAL_CONFIG_SPECS（Python :499-512；
+// index_enabled 为旧版兼容键）。路径相对 symphony.skill_retrieval 段。
+var skillRetrievalConfigSpecs = map[string]SymphonyConfigSpec{
+	"skill_retrieval_enabled":                      {Path: []string{"enabled"}, ValueType: "bool", Default: false},
+	"skill_retrieval_index_enabled":                {Path: []string{"index", "enabled"}, ValueType: "bool", Default: false},
+	"skill_retrieval_max_results":                  {Path: []string{"discovery", "max_results"}, ValueType: "int", Default: 10},
+	"skill_retrieval_max_output_chars":             {Path: []string{"discovery", "max_output_chars"}, ValueType: "output_chars", Default: 12000},
+	"skill_retrieval_max_list_entries":             {Path: []string{"discovery", "max_list_entries"}, ValueType: "int", Default: 40},
+	"skill_retrieval_incremental_notice_max_chars": {Path: []string{"discovery", "incremental_notice_max_chars"}, ValueType: "int", Default: 4000},
+}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NeedsAgentReload 本保存是否必须等 AgentServer 应用（Python :454 needs_agent_reload）。
 func NeedsAgentReload(scopes []string) bool {
 	if len(scopes) == 0 {
@@ -776,8 +797,38 @@ func ValidateProactiveInt(val any, name string) (int, error) {
 	return n, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ApplySymphonyConfigUpdates 写回 symphony 段（Python config.py:970
+// update_symphony_in_config：symphony 段缺失则建，updates 深合并）。
+func ApplySymphonyConfigUpdates(updates map[string]any) {
+	mutateYAMLFile(func(root map[string]any) {
+		symphony, _ := root["symphony"].(map[string]any)
+		if symphony == nil {
+			symphony = map[string]any{}
+			root["symphony"] = symphony
+		}
+		mergeConfigDict(symphony, updates)
+	})
+}
 
+// ApplySkillRetrievalConfigUpdates 写回 symphony.skill_retrieval 段
+// （Python config.py:980 update_skill_retrieval_in_config）。
+func ApplySkillRetrievalConfigUpdates(updates map[string]any) {
+	mutateYAMLFile(func(root map[string]any) {
+		symphony, _ := root["symphony"].(map[string]any)
+		if symphony == nil {
+			symphony = map[string]any{}
+			root["symphony"] = symphony
+		}
+		section, _ := symphony["skill_retrieval"].(map[string]any)
+		if section == nil {
+			section = map[string]any{}
+			symphony["skill_retrieval"] = section
+		}
+		mergeConfigDict(section, updates)
+	})
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // envLine 生成 .env 行（Python: f'{env_key}="{value}"\n' if value else f'{env_key}=\n'）。
 func envLine(envKey, value string) string {
 	if value == "" {
@@ -864,36 +915,6 @@ func sortedKeysStr(m map[string]string) []string {
 	return keys
 }
 
-// ──────────────────────────── symphony / skill_retrieval 写回段 ────────────────────────────
-
-// SymphonyConfigSpec symphony 开关规格（Python: config_set_handlers.py:489
-// SYMPHONY_CONFIG_SPECS：键 → (yaml 相对路径, 值类型, 默认值)）。
-type SymphonyConfigSpec struct {
-	// Path 相对 symphony 段的嵌套路径
-	Path []string
-	// ValueType bool/int/non_negative_int/raw_int/float/ratio/output_chars/空=string
-	ValueType string
-	// Default 强转失败回落值
-	Default any
-}
-
-// symphonyConfigSpecs SYMPHONY_CONFIG_SPECS（Python :492-498）。
-var symphonyConfigSpecs = map[string]SymphonyConfigSpec{
-	"symphony_enabled":           {Path: []string{"enabled"}, ValueType: "bool", Default: false},
-	"symphony_evolution_enabled": {Path: []string{"evolution", "flow", "enabled"}, ValueType: "bool", Default: false},
-}
-
-// skillRetrievalConfigSpecs SKILL_RETRIEVAL_CONFIG_SPECS（Python :499-512；
-// index_enabled 为旧版兼容键）。路径相对 symphony.skill_retrieval 段。
-var skillRetrievalConfigSpecs = map[string]SymphonyConfigSpec{
-	"skill_retrieval_enabled":                      {Path: []string{"enabled"}, ValueType: "bool", Default: false},
-	"skill_retrieval_index_enabled":                {Path: []string{"index", "enabled"}, ValueType: "bool", Default: false},
-	"skill_retrieval_max_results":                  {Path: []string{"discovery", "max_results"}, ValueType: "int", Default: 10},
-	"skill_retrieval_max_output_chars":             {Path: []string{"discovery", "max_output_chars"}, ValueType: "output_chars", Default: 12000},
-	"skill_retrieval_max_list_entries":             {Path: []string{"discovery", "max_list_entries"}, ValueType: "int", Default: 40},
-	"skill_retrieval_incremental_notice_max_chars": {Path: []string{"discovery", "incremental_notice_max_chars"}, ValueType: "int", Default: 4000},
-}
-
 // buildSpecUpdates 按 spec 表从 params 构造嵌套更新表（Python :1064/:1074
 // build_symphony_config_update / build_skill_retrieval_config_update 共用形状）。
 func buildSpecUpdates(params map[string]any, specs map[string]SymphonyConfigSpec) (map[string]any, error) {
@@ -924,35 +945,4 @@ func mergeConfigDict(target, updates map[string]any) {
 		}
 		target[k] = v
 	}
-}
-
-// ApplySymphonyConfigUpdates 写回 symphony 段（Python config.py:970
-// update_symphony_in_config：symphony 段缺失则建，updates 深合并）。
-func ApplySymphonyConfigUpdates(updates map[string]any) {
-	mutateYAMLFile(func(root map[string]any) {
-		symphony, _ := root["symphony"].(map[string]any)
-		if symphony == nil {
-			symphony = map[string]any{}
-			root["symphony"] = symphony
-		}
-		mergeConfigDict(symphony, updates)
-	})
-}
-
-// ApplySkillRetrievalConfigUpdates 写回 symphony.skill_retrieval 段
-// （Python config.py:980 update_skill_retrieval_in_config）。
-func ApplySkillRetrievalConfigUpdates(updates map[string]any) {
-	mutateYAMLFile(func(root map[string]any) {
-		symphony, _ := root["symphony"].(map[string]any)
-		if symphony == nil {
-			symphony = map[string]any{}
-			root["symphony"] = symphony
-		}
-		section, _ := symphony["skill_retrieval"].(map[string]any)
-		if section == nil {
-			section = map[string]any{}
-			symphony["skill_retrieval"] = section
-		}
-		mergeConfigDict(section, updates)
-	})
 }

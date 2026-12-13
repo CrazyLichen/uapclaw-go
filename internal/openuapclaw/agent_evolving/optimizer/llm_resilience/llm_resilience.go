@@ -33,9 +33,6 @@ type LLMInvokePolicy struct {
 	RetryEmptyResponse bool
 }
 
-// InvokeRetryOption 重试调用选项函数。
-type InvokeRetryOption func(*invokeRetryConfig)
-
 // invokeRetryConfig 重试调用的额外配置。
 type invokeRetryConfig struct {
 	// retryPrompt 超时后切换的短提示词
@@ -46,8 +43,11 @@ type invokeRetryConfig struct {
 	isResultUsable func(string) bool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// InvokeRetryOption 重试调用选项函数。
+type InvokeRetryOption func(*invokeRetryConfig)
 
+// ──────────────────────────── 常量 ────────────────────────────
 // logComponent llm_resilience 包日志组件常量
 const logComponent = logger.ComponentAgentCore
 
@@ -60,7 +60,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // InvokeTextWithRetry 带重试的 LLM 文本调用，返回响应文本。
 // 包装 InvokeTextWithRetryAndPrompt，丢弃使用的 prompt。
 // Python: invoke_text_with_retry()
@@ -369,7 +368,6 @@ func WithIsResultUsable(fn func(string) bool) InvokeRetryOption {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // isTimeoutLike 判断错误是否为超时类型。
 // 检测规则（对齐 Python _is_timeout_like）：
 //  1. context.DeadlineExceeded（上下文超时）

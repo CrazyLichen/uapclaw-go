@@ -22,27 +22,6 @@ import (
 	lexruntime "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime"
 )
 
-// 覆盖段常量（对齐 skillfs.py:29-30）
-const (
-	overlaySegment = "newly_installed_skills"
-	overlayNodeID  = "__SYMPHONY_LIVE_SKILL_OVERLAY__"
-	// indexLockFilename 发布锁文件名
-	indexLockFilename = ".skill-index.publish.lock"
-	// commitFilename 提交状态文件名（Python retrieval_toolkit COMMIT_FILENAME）
-	commitFilename = "commit.json"
-)
-
-// safeSegmentRe 段名安全化（对齐 _SAFE_SEGMENT）
-var safeSegmentRe = regexp.MustCompile(`[^0-9A-Za-z._+\-\x{3400}-\x{9fff}]+`)
-
-// 包级 lexical 缓存（对齐 skillfs.py:31-35，容量 4）
-var lexicalCache = newLRU(4)
-
-// 索引快照缓存（对齐 skillfs.py:36-39，容量 16）
-var indexSnapshotCache = newLRU(16)
-
-// ──────────────────────────── 数据类型 ────────────────────────────
-
 // SkillFSArtifact 当前 live 清单经一代 taxonomy 的投影
 type SkillFSArtifact struct {
 	// Root 索引根
@@ -163,6 +142,82 @@ func (s *SkillIndexSnapshot) ToDict() map[string]any {
 	return map[string]any{"nodes": nodes, "record_hashes": hashes, "fingerprint": s.Fingerprint}
 }
 
+// SkillDirectoryView 标准 RetrieverNode 树的路径投影
+type SkillDirectoryView struct {
+	root               common.RetrieverNode
+	recordByID         map[string]SkillRecord
+	catalogByPayload   map[string]artifacts.CatalogRecord
+	nodeByPath         map[string]common.RetrieverNode
+	recordPathByID     map[string]string
+	recordIDByMetaPath map[string]string
+	children           map[string][]DirectoryEntry
+	skillCounts        map[string]int
+}
+
+// SkillFS 会话本地 live 目录
+type SkillFS struct {
+	recordsProvider   RecordsProvider
+	settings          DiscoverySettings
+	visibleSkillNames VisibleSkillNames
+	artifactRoot      string
+	indexRoot         string
+	pinIndexRevision  bool
+	indexSnapshot     *SkillIndexSnapshot
+	bodyCache         map[string]map[string]string // worker_id → (hash → body)
+	lexicalCacheKey   string
+	lexicalIndex      *lexruntime.LexicalIndex
+	artifact          SkillFSArtifact
+	view              *SkillDirectoryView
+}
+
+// SkillFSOptions 构造选项（对齐 Python 关键字参数）
+type SkillFSOptions struct {
+	// Settings 设置（必填）
+	Settings DiscoverySettings
+	// VisibleSkillNames 可见名单（可 nil）
+	VisibleSkillNames VisibleSkillNames
+	// ArtifactRoot 产物根（必填）
+	ArtifactRoot string
+	// IndexRoot 索引根（可空=ArtifactRoot）
+	IndexRoot string
+	// PinIndexRevision 是否钉住索引版本
+	PinIndexRevision bool
+	// PinnedIndexSnapshot 钉住的快照（三态：nil 未提供/提供 nil/提供值）
+	PinnedSnapshot *SkillIndexSnapshot
+	// SnapshotProvided 区分「显式提供 nil」与「未提供」
+	SnapshotProvided bool
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// RecordsProvider 记录提供回调（Python SkillRecordsProvider；返回清单，
+// 调用方 ScanSkillDirectories/InventoryFromRecords 已产出 SkillInventory）
+type RecordsProvider func() (SkillInventory, error)
+
+// VisibleSkillNames 可见名单提供（nil/空表=全可见；Python VisibleSkillNames）
+type VisibleSkillNames func() map[string]bool
+
+// ──────────────────────────── 常量 ────────────────────────────
+// 覆盖段常量（对齐 skillfs.py:29-30）
+const (
+	overlaySegment = "newly_installed_skills"
+	overlayNodeID  = "__SYMPHONY_LIVE_SKILL_OVERLAY__"
+	// indexLockFilename 发布锁文件名
+	indexLockFilename = ".skill-index.publish.lock"
+	// commitFilename 提交状态文件名（Python retrieval_toolkit COMMIT_FILENAME）
+	commitFilename = "commit.json"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// safeSegmentRe 段名安全化（对齐 _SAFE_SEGMENT）
+var safeSegmentRe = regexp.MustCompile(`[^0-9A-Za-z._+\-\x{3400}-\x{9fff}]+`)
+
+// 包级 lexical 缓存（对齐 skillfs.py:31-35，容量 4）
+var lexicalCache = newLRU(4)
+
+// 索引快照缓存（对齐 skillfs.py:36-39，容量 16）
+var indexSnapshotCache = newLRU(16)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SkillIndexSnapshotFromDict 反序列化与五重结构校验。
 // 对齐 Python from_dict（skillfs.py:67-84）+ _validate_taxonomy_nodes（:845-880）。
 func SkillIndexSnapshotFromDict(payload map[string]any) (*SkillIndexSnapshot, error) {
@@ -222,65 +277,6 @@ func SkillIndexSnapshotFromDict(payload map[string]any) (*SkillIndexSnapshot, er
 		return nil, err
 	}
 	return &SkillIndexSnapshot{Nodes: nodes, RecordHashes: recordHashes, Fingerprint: fingerprint}, nil
-}
-
-// validateTaxonomyNodes taxonomy 节点结构校验。
-// 对齐 Python _validate_taxonomy_nodes（skillfs.py:845-880）。
-func validateTaxonomyNodes(nodes []map[string]any, expectedWorkerIDs map[string]bool) error {
-	identifiers := map[string]bool{}
-	branchIDs := map[string]bool{}
-	leafWorkerIDs := map[string]bool{}
-	for _, node := range nodes {
-		cid := strings.TrimSpace(stringOr(node, "cid"))
-		kind := strings.ToLower(strings.TrimSpace(stringOr(node, "type")))
-		workerID := strings.TrimSpace(stringOr(node, "worker_id"))
-		if cid == "" || cid == overlayNodeID || (kind != "branch" && kind != "leaf") {
-			return errors.New("pinned index snapshot contains invalid taxonomy nodes")
-		}
-		if identifiers[cid] {
-			return errors.New("pinned index snapshot contains invalid taxonomy nodes")
-		}
-		if kind == "leaf" && (workerID == "" || leafWorkerIDs[workerID]) {
-			return errors.New("pinned index snapshot contains invalid taxonomy nodes")
-		}
-		identifiers[cid] = true
-		if kind == "branch" {
-			branchIDs[cid] = true
-		} else {
-			leafWorkerIDs[workerID] = true
-		}
-	}
-	for cid := range identifiers {
-		if strings.Contains(cid, ".") {
-			parent := cid[:strings.LastIndex(cid, ".")]
-			if !branchIDs[parent] {
-				return errors.New("pinned index snapshot contains an orphan taxonomy node")
-			}
-		}
-	}
-	if len(leafWorkerIDs) != len(expectedWorkerIDs) {
-		return errors.New("pinned index snapshot does not match its record hashes")
-	}
-	for wid := range expectedWorkerIDs {
-		if !leafWorkerIDs[wid] {
-			return errors.New("pinned index snapshot does not match its record hashes")
-		}
-	}
-	return nil
-}
-
-// ──────────────────────────── 目录视图 ────────────────────────────
-
-// SkillDirectoryView 标准 RetrieverNode 树的路径投影
-type SkillDirectoryView struct {
-	root               common.RetrieverNode
-	recordByID         map[string]SkillRecord
-	catalogByPayload   map[string]artifacts.CatalogRecord
-	nodeByPath         map[string]common.RetrieverNode
-	recordPathByID     map[string]string
-	recordIDByMetaPath map[string]string
-	children           map[string][]DirectoryEntry
-	skillCounts        map[string]int
 }
 
 // NewSkillDirectoryView 构建路径投影（对齐 skillfs.py:149-164）。
@@ -383,320 +379,6 @@ func (v *SkillDirectoryView) Entries(paths []string, maxDepth int, recursive boo
 		return v.scopedEntries(paths, maxDepth, true, nil, directoriesOnly, false)
 	}
 	return v.scopedEntries(paths, maxDepth, directoryEntry, boolPtr(recursive), directoriesOnly, false)
-}
-
-func boolPtr(b bool) *bool { return &b }
-
-// ScopedRecords 范围内记录（去重保序）。
-// 对齐 skillfs.py:223-226。
-func (v *SkillDirectoryView) ScopedRecords(paths []string, maxDepth int) []SkillRecord {
-	entries := v.SearchableEntries(paths, maxDepth)
-	var out []SkillRecord
-	seen := map[string]bool{}
-	for _, e := range entries {
-		if e.WorkerID != "" && !seen[e.WorkerID] {
-			seen[e.WorkerID] = true
-			out = append(out, v.recordByID[e.WorkerID])
-		}
-	}
-	return out
-}
-
-// MetadataPath META.md 虚拟寻址路径（不读盘，spec §80②）。
-// 对齐 skillfs.py:228-232。
-func (v *SkillDirectoryView) MetadataPath(workerID string) (string, error) {
-	p, ok := v.recordPathByID[workerID]
-	if !ok {
-		return "", fmt.Errorf("Unknown Skill ID: %s", workerID)
-	}
-	return p + "/META.md", nil
-}
-
-// ResolveMetadataPath 虚拟路径→记录（对齐 :234-239）。
-func (v *SkillDirectoryView) ResolveMetadataPath(path string) (SkillRecord, error) {
-	normalized, err := v.NormalizePath(path)
-	if err != nil {
-		return SkillRecord{}, err
-	}
-	wid, ok := v.recordIDByMetaPath[normalized]
-	if !ok {
-		return SkillRecord{}, fmt.Errorf("No such Skill metadata path: %s", normalized)
-	}
-	return v.recordByID[wid], nil
-}
-
-// CategoryText 有序分类名与描述。
-// 对齐 skillfs.py:241-254。
-func (v *SkillDirectoryView) CategoryText(workerID string) string {
-	path := v.recordPathByID[workerID]
-	if idx := strings.LastIndex(path, "/"); idx > 0 {
-		path = path[:idx]
-	} else {
-		path = "/"
-	}
-	type level struct{ label, desc string }
-	var levels []level
-	for path != "" && path != "." && path != "/" {
-		if node, ok := v.nodeByPath[path]; ok {
-			levels = append(levels, level{node.Label, searchableCategoryDescription(node.Description)})
-		}
-		if idx := strings.LastIndex(path, "/"); idx > 0 {
-			path = path[:idx]
-		} else {
-			path = "/"
-		}
-	}
-	var parts []string
-	for i := len(levels) - 1; i >= 0; i-- {
-		if levels[i].label != "" {
-			parts = append(parts, levels[i].label)
-		}
-		if levels[i].desc != "" {
-			parts = append(parts, levels[i].desc)
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
-// scopedEntries 范围条目收集。
-// 对齐 skillfs.py:256-300（includeRoot/recursive/directoriesOnly/allowMetadata 四参数）。
-func (v *SkillDirectoryView) scopedEntries(paths []string, maxDepth int, includeRoot bool, recursive *bool, directoriesOnly bool, allowMetadata bool) []DirectoryEntry {
-	var rows []DirectoryEntry
-	seen := map[string]bool{}
-	for _, rawPath := range paths {
-		path, err := v.NormalizePath(rawPath)
-		if err != nil {
-			continue // 非法路径跳过（Python 直接抛错由上层捕获；此处保持容错收集）
-		}
-		var candidates []DirectoryEntry
-		var workerID string
-		if allowMetadata {
-			workerID = v.recordIDByMetaPath[path]
-		}
-		if workerID != "" {
-			record := v.recordByID[workerID]
-			name := record.Name
-			if name == "" {
-				name = workerID
-			}
-			candidates = []DirectoryEntry{{
-				Path: v.recordPathByID[workerID], Kind: "skill", Label: name,
-				Description: record.Description, WorkerID: workerID,
-			}}
-		} else {
-			node, ok := v.nodeByPath[path]
-			if !ok {
-				continue
-			}
-			if includeRoot {
-				description := node.Description
-				if description == "" && recursive != nil && *recursive && path == "/" {
-					description = "Installed Skills"
-				}
-				candidates = append(candidates, DirectoryEntry{Path: path, Kind: "dir", Label: node.Label, Description: description})
-			}
-			if recursive != nil {
-				candidates = append(candidates, v.walk(path, *recursive, maxDepth)...)
-			}
-		}
-		for _, entry := range candidates {
-			if directoriesOnly && entry.Kind != "dir" {
-				continue
-			}
-			key := entry.Kind + "\x00" + entry.Path
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			rows = append(rows, entry)
-		}
-	}
-	return rows
-}
-
-// walk 深度优先行收集（对齐 skillfs.py:302-315）。
-func (v *SkillDirectoryView) walk(path string, recursive bool, maxDepth int) []DirectoryEntry {
-	var rows []DirectoryEntry
-	var visit func(current string, depth int)
-	visit = func(current string, depth int) {
-		for _, entry := range v.children[current] {
-			relativeDepth := depth + 1
-			if maxDepth >= 0 && relativeDepth > maxDepth { // -1 = 无限制（Python None）
-				continue
-			}
-			entry.Depth = relativeDepth
-			rows = append(rows, entry)
-			if recursive && entry.Kind == "dir" {
-				visit(entry.Path, relativeDepth)
-			}
-		}
-	}
-	visit(path, 0)
-	return rows
-}
-
-// indexPaths 树→路径投影主链（含 overlay 优先与段名唯一化）。
-// 对齐 skillfs.py:317-389。
-func (v *SkillDirectoryView) indexPaths() {
-	var visit func(node common.RetrieverNode, path string)
-	visit = func(node common.RetrieverNode, path string) {
-		type candidate struct {
-			preferred, kind, identity string
-			node                      *common.RetrieverNode
-			record                    *SkillRecord
-		}
-		var candidates []candidate
-		for i := range node.Children {
-			child := &node.Children[i]
-			preferred := child.Label
-			if child.NodeID == overlayNodeID {
-				preferred = overlaySegment
-			} else if preferred == "" {
-				preferred = child.NodeID
-				if idx := strings.LastIndex(child.NodeID, "."); idx >= 0 {
-					preferred = child.NodeID[idx+1:]
-				}
-			}
-			candidates = append(candidates, candidate{preferred, "dir", child.NodeID, child, nil})
-		}
-		for _, item := range node.Items {
-			catalog, ok := v.catalogByPayload[item.Payload]
-			if !ok {
-				continue
-			}
-			workerID := strings.TrimSpace(catalog.WorkerID)
-			record, ok := v.recordByID[workerID]
-			if !ok {
-				continue
-			}
-			r := record
-			candidates = append(candidates, candidate{workerID, "skill", workerID, nil, &r})
-		}
-		// 排序键（对齐 :337-345）
-		sort.SliceStable(candidates, func(i, j int) bool {
-			a, b := candidates[i], candidates[j]
-			ka := []string{segmentBase(a.preferred), strings.ToLower(segmentBase(a.preferred)), a.kind, strings.ToLower(a.identity), a.identity}
-			kb := []string{segmentBase(b.preferred), strings.ToLower(segmentBase(b.preferred)), b.kind, strings.ToLower(b.identity), b.identity}
-			for x := range ka {
-				if ka[x] != kb[x] {
-					return ka[x] < kb[x]
-				}
-			}
-			return false
-		})
-		overlayPresent := false
-		for _, c := range candidates {
-			if c.kind == "dir" && c.identity == overlayNodeID {
-				overlayPresent = true
-			}
-		}
-		used := map[string]bool{}
-		if overlayPresent {
-			used[strings.ToLower(overlaySegment)] = true
-		}
-		type resolvedItem struct {
-			segment, kind string
-			node          *common.RetrieverNode
-			record        *SkillRecord
-		}
-		var resolved []resolvedItem
-		for _, c := range candidates {
-			segment := uniqueSegment(c.preferred, c.identity, used)
-			if c.kind == "dir" && c.identity == overlayNodeID {
-				segment = overlaySegment
-			}
-			resolved = append(resolved, resolvedItem{segment, c.kind, c.node, c.record})
-		}
-		sort.SliceStable(resolved, func(i, j int) bool {
-			a, b := resolved[i], resolved[j]
-			la := strings.ToLower(a.segment) + "\x00" + a.segment + "\x00" + a.kind
-			lb := strings.ToLower(b.segment) + "\x00" + b.segment + "\x00" + b.kind
-			return la < lb
-		})
-		var entries []DirectoryEntry
-		type childPair struct {
-			node common.RetrieverNode
-			path string
-		}
-		var childNodes []childPair
-		for _, r := range resolved {
-			entryPath := joinPath(path, r.segment)
-			if r.kind == "dir" {
-				v.nodeByPath[entryPath] = *r.node
-				label := r.node.Label
-				if label == "" {
-					label = r.segment
-				}
-				entries = append(entries, DirectoryEntry{Path: entryPath, Kind: "dir", Label: label, Description: r.node.Description})
-				childNodes = append(childNodes, childPair{*r.node, entryPath})
-				continue
-			}
-			metadataPath := entryPath + "/META.md"
-			v.recordPathByID[r.record.WorkerID] = entryPath
-			v.recordIDByMetaPath[metadataPath] = r.record.WorkerID
-			label := r.record.Name
-			if label == "" {
-				label = r.record.WorkerID
-			}
-			entries = append(entries, DirectoryEntry{Path: entryPath, Kind: "skill", Label: label, Description: r.record.Description, WorkerID: r.record.WorkerID})
-		}
-		v.children[path] = entries
-		count := 0
-		for _, e := range entries {
-			if e.Kind == "skill" {
-				count++
-			}
-		}
-		v.skillCounts[path] = count
-		for _, cp := range childNodes {
-			visit(cp.node, cp.path)
-			v.skillCounts[path] += v.skillCounts[cp.path]
-		}
-	}
-	visit(v.root, "/")
-}
-
-// ──────────────────────────── SkillFS ────────────────────────────
-
-// RecordsProvider 记录提供回调（Python SkillRecordsProvider；返回清单，
-// 调用方 ScanSkillDirectories/InventoryFromRecords 已产出 SkillInventory）
-type RecordsProvider func() (SkillInventory, error)
-
-// VisibleSkillNames 可见名单提供（nil/空表=全可见；Python VisibleSkillNames）
-type VisibleSkillNames func() map[string]bool
-
-// SkillFS 会话本地 live 目录
-type SkillFS struct {
-	recordsProvider   RecordsProvider
-	settings          DiscoverySettings
-	visibleSkillNames VisibleSkillNames
-	artifactRoot      string
-	indexRoot         string
-	pinIndexRevision  bool
-	indexSnapshot     *SkillIndexSnapshot
-	bodyCache         map[string]map[string]string // worker_id → (hash → body)
-	lexicalCacheKey   string
-	lexicalIndex      *lexruntime.LexicalIndex
-	artifact          SkillFSArtifact
-	view              *SkillDirectoryView
-}
-
-// SkillFSOptions 构造选项（对齐 Python 关键字参数）
-type SkillFSOptions struct {
-	// Settings 设置（必填）
-	Settings DiscoverySettings
-	// VisibleSkillNames 可见名单（可 nil）
-	VisibleSkillNames VisibleSkillNames
-	// ArtifactRoot 产物根（必填）
-	ArtifactRoot string
-	// IndexRoot 索引根（可空=ArtifactRoot）
-	IndexRoot string
-	// PinIndexRevision 是否钉住索引版本
-	PinIndexRevision bool
-	// PinnedIndexSnapshot 钉住的快照（三态：nil 未提供/提供 nil/提供值）
-	PinnedSnapshot *SkillIndexSnapshot
-	// SnapshotProvided 区分「显式提供 nil」与「未提供」
-	SnapshotProvided bool
 }
 
 // NewSkillFS 构造并首刷。
@@ -999,6 +681,354 @@ func (fs *SkillFS) Refresh() error {
 	return nil
 }
 
+// CaptureIndexSnapshot 读发布锁下的已提交 taxonomy 代际。
+// 对齐 skillfs.py:652-667（capture_index_snapshot）：flock 锁 + 快照装载 +
+// 失败走 D-16-4-2 复刻的恢复函数。
+func CaptureIndexSnapshot(root string) *SkillIndexSnapshot {
+	indexRoot, err := resolveUserPath(root)
+	if err != nil {
+		return nil
+	}
+	indexDir := filepath.Join(indexRoot, "index")
+	_ = os.MkdirAll(indexRoot, 0o755)
+	lockPath := filepath.Join(indexRoot, indexLockFilename)
+	lockFile, lerr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	if lerr == nil {
+		_ = lockFileExclusive(lockFile) // portalocker 等价
+		defer func() {
+			_ = unlockFile(lockFile)
+			_ = lockFile.Close()
+		}()
+	}
+	if snapshot := loadIndexSnapshot(indexDir); snapshot != nil {
+		return snapshot
+	}
+	recovered := recoverIndexDirectoryUnlocked(indexDir, true, func(candidate string) bool {
+		return loadIndexSnapshot(candidate) != nil
+	})
+	if recovered {
+		return loadIndexSnapshot(indexDir)
+	}
+	return nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// validateTaxonomyNodes taxonomy 节点结构校验。
+// 对齐 Python _validate_taxonomy_nodes（skillfs.py:845-880）。
+func validateTaxonomyNodes(nodes []map[string]any, expectedWorkerIDs map[string]bool) error {
+	identifiers := map[string]bool{}
+	branchIDs := map[string]bool{}
+	leafWorkerIDs := map[string]bool{}
+	for _, node := range nodes {
+		cid := strings.TrimSpace(stringOr(node, "cid"))
+		kind := strings.ToLower(strings.TrimSpace(stringOr(node, "type")))
+		workerID := strings.TrimSpace(stringOr(node, "worker_id"))
+		if cid == "" || cid == overlayNodeID || (kind != "branch" && kind != "leaf") {
+			return errors.New("pinned index snapshot contains invalid taxonomy nodes")
+		}
+		if identifiers[cid] {
+			return errors.New("pinned index snapshot contains invalid taxonomy nodes")
+		}
+		if kind == "leaf" && (workerID == "" || leafWorkerIDs[workerID]) {
+			return errors.New("pinned index snapshot contains invalid taxonomy nodes")
+		}
+		identifiers[cid] = true
+		if kind == "branch" {
+			branchIDs[cid] = true
+		} else {
+			leafWorkerIDs[workerID] = true
+		}
+	}
+	for cid := range identifiers {
+		if strings.Contains(cid, ".") {
+			parent := cid[:strings.LastIndex(cid, ".")]
+			if !branchIDs[parent] {
+				return errors.New("pinned index snapshot contains an orphan taxonomy node")
+			}
+		}
+	}
+	if len(leafWorkerIDs) != len(expectedWorkerIDs) {
+		return errors.New("pinned index snapshot does not match its record hashes")
+	}
+	for wid := range expectedWorkerIDs {
+		if !leafWorkerIDs[wid] {
+			return errors.New("pinned index snapshot does not match its record hashes")
+		}
+	}
+	return nil
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+// ScopedRecords 范围内记录（去重保序）。
+// 对齐 skillfs.py:223-226。
+func (v *SkillDirectoryView) ScopedRecords(paths []string, maxDepth int) []SkillRecord {
+	entries := v.SearchableEntries(paths, maxDepth)
+	var out []SkillRecord
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.WorkerID != "" && !seen[e.WorkerID] {
+			seen[e.WorkerID] = true
+			out = append(out, v.recordByID[e.WorkerID])
+		}
+	}
+	return out
+}
+
+// MetadataPath META.md 虚拟寻址路径（不读盘，spec §80②）。
+// 对齐 skillfs.py:228-232。
+func (v *SkillDirectoryView) MetadataPath(workerID string) (string, error) {
+	p, ok := v.recordPathByID[workerID]
+	if !ok {
+		return "", fmt.Errorf("Unknown Skill ID: %s", workerID)
+	}
+	return p + "/META.md", nil
+}
+
+// ResolveMetadataPath 虚拟路径→记录（对齐 :234-239）。
+func (v *SkillDirectoryView) ResolveMetadataPath(path string) (SkillRecord, error) {
+	normalized, err := v.NormalizePath(path)
+	if err != nil {
+		return SkillRecord{}, err
+	}
+	wid, ok := v.recordIDByMetaPath[normalized]
+	if !ok {
+		return SkillRecord{}, fmt.Errorf("No such Skill metadata path: %s", normalized)
+	}
+	return v.recordByID[wid], nil
+}
+
+// CategoryText 有序分类名与描述。
+// 对齐 skillfs.py:241-254。
+func (v *SkillDirectoryView) CategoryText(workerID string) string {
+	path := v.recordPathByID[workerID]
+	if idx := strings.LastIndex(path, "/"); idx > 0 {
+		path = path[:idx]
+	} else {
+		path = "/"
+	}
+	type level struct{ label, desc string }
+	var levels []level
+	for path != "" && path != "." && path != "/" {
+		if node, ok := v.nodeByPath[path]; ok {
+			levels = append(levels, level{node.Label, searchableCategoryDescription(node.Description)})
+		}
+		if idx := strings.LastIndex(path, "/"); idx > 0 {
+			path = path[:idx]
+		} else {
+			path = "/"
+		}
+	}
+	var parts []string
+	for i := len(levels) - 1; i >= 0; i-- {
+		if levels[i].label != "" {
+			parts = append(parts, levels[i].label)
+		}
+		if levels[i].desc != "" {
+			parts = append(parts, levels[i].desc)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// scopedEntries 范围条目收集。
+// 对齐 skillfs.py:256-300（includeRoot/recursive/directoriesOnly/allowMetadata 四参数）。
+func (v *SkillDirectoryView) scopedEntries(paths []string, maxDepth int, includeRoot bool, recursive *bool, directoriesOnly bool, allowMetadata bool) []DirectoryEntry {
+	var rows []DirectoryEntry
+	seen := map[string]bool{}
+	for _, rawPath := range paths {
+		path, err := v.NormalizePath(rawPath)
+		if err != nil {
+			continue // 非法路径跳过（Python 直接抛错由上层捕获；此处保持容错收集）
+		}
+		var candidates []DirectoryEntry
+		var workerID string
+		if allowMetadata {
+			workerID = v.recordIDByMetaPath[path]
+		}
+		if workerID != "" {
+			record := v.recordByID[workerID]
+			name := record.Name
+			if name == "" {
+				name = workerID
+			}
+			candidates = []DirectoryEntry{{
+				Path: v.recordPathByID[workerID], Kind: "skill", Label: name,
+				Description: record.Description, WorkerID: workerID,
+			}}
+		} else {
+			node, ok := v.nodeByPath[path]
+			if !ok {
+				continue
+			}
+			if includeRoot {
+				description := node.Description
+				if description == "" && recursive != nil && *recursive && path == "/" {
+					description = "Installed Skills"
+				}
+				candidates = append(candidates, DirectoryEntry{Path: path, Kind: "dir", Label: node.Label, Description: description})
+			}
+			if recursive != nil {
+				candidates = append(candidates, v.walk(path, *recursive, maxDepth)...)
+			}
+		}
+		for _, entry := range candidates {
+			if directoriesOnly && entry.Kind != "dir" {
+				continue
+			}
+			key := entry.Kind + "\x00" + entry.Path
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			rows = append(rows, entry)
+		}
+	}
+	return rows
+}
+
+// walk 深度优先行收集（对齐 skillfs.py:302-315）。
+func (v *SkillDirectoryView) walk(path string, recursive bool, maxDepth int) []DirectoryEntry {
+	var rows []DirectoryEntry
+	var visit func(current string, depth int)
+	visit = func(current string, depth int) {
+		for _, entry := range v.children[current] {
+			relativeDepth := depth + 1
+			if maxDepth >= 0 && relativeDepth > maxDepth { // -1 = 无限制（Python None）
+				continue
+			}
+			entry.Depth = relativeDepth
+			rows = append(rows, entry)
+			if recursive && entry.Kind == "dir" {
+				visit(entry.Path, relativeDepth)
+			}
+		}
+	}
+	visit(path, 0)
+	return rows
+}
+
+// indexPaths 树→路径投影主链（含 overlay 优先与段名唯一化）。
+// 对齐 skillfs.py:317-389。
+func (v *SkillDirectoryView) indexPaths() {
+	var visit func(node common.RetrieverNode, path string)
+	visit = func(node common.RetrieverNode, path string) {
+		type candidate struct {
+			preferred, kind, identity string
+			node                      *common.RetrieverNode
+			record                    *SkillRecord
+		}
+		var candidates []candidate
+		for i := range node.Children {
+			child := &node.Children[i]
+			preferred := child.Label
+			if child.NodeID == overlayNodeID {
+				preferred = overlaySegment
+			} else if preferred == "" {
+				preferred = child.NodeID
+				if idx := strings.LastIndex(child.NodeID, "."); idx >= 0 {
+					preferred = child.NodeID[idx+1:]
+				}
+			}
+			candidates = append(candidates, candidate{preferred, "dir", child.NodeID, child, nil})
+		}
+		for _, item := range node.Items {
+			catalog, ok := v.catalogByPayload[item.Payload]
+			if !ok {
+				continue
+			}
+			workerID := strings.TrimSpace(catalog.WorkerID)
+			record, ok := v.recordByID[workerID]
+			if !ok {
+				continue
+			}
+			r := record
+			candidates = append(candidates, candidate{workerID, "skill", workerID, nil, &r})
+		}
+		// 排序键（对齐 :337-345）
+		sort.SliceStable(candidates, func(i, j int) bool {
+			a, b := candidates[i], candidates[j]
+			ka := []string{segmentBase(a.preferred), strings.ToLower(segmentBase(a.preferred)), a.kind, strings.ToLower(a.identity), a.identity}
+			kb := []string{segmentBase(b.preferred), strings.ToLower(segmentBase(b.preferred)), b.kind, strings.ToLower(b.identity), b.identity}
+			for x := range ka {
+				if ka[x] != kb[x] {
+					return ka[x] < kb[x]
+				}
+			}
+			return false
+		})
+		overlayPresent := false
+		for _, c := range candidates {
+			if c.kind == "dir" && c.identity == overlayNodeID {
+				overlayPresent = true
+			}
+		}
+		used := map[string]bool{}
+		if overlayPresent {
+			used[strings.ToLower(overlaySegment)] = true
+		}
+		type resolvedItem struct {
+			segment, kind string
+			node          *common.RetrieverNode
+			record        *SkillRecord
+		}
+		var resolved []resolvedItem
+		for _, c := range candidates {
+			segment := uniqueSegment(c.preferred, c.identity, used)
+			if c.kind == "dir" && c.identity == overlayNodeID {
+				segment = overlaySegment
+			}
+			resolved = append(resolved, resolvedItem{segment, c.kind, c.node, c.record})
+		}
+		sort.SliceStable(resolved, func(i, j int) bool {
+			a, b := resolved[i], resolved[j]
+			la := strings.ToLower(a.segment) + "\x00" + a.segment + "\x00" + a.kind
+			lb := strings.ToLower(b.segment) + "\x00" + b.segment + "\x00" + b.kind
+			return la < lb
+		})
+		var entries []DirectoryEntry
+		type childPair struct {
+			node common.RetrieverNode
+			path string
+		}
+		var childNodes []childPair
+		for _, r := range resolved {
+			entryPath := joinPath(path, r.segment)
+			if r.kind == "dir" {
+				v.nodeByPath[entryPath] = *r.node
+				label := r.node.Label
+				if label == "" {
+					label = r.segment
+				}
+				entries = append(entries, DirectoryEntry{Path: entryPath, Kind: "dir", Label: label, Description: r.node.Description})
+				childNodes = append(childNodes, childPair{*r.node, entryPath})
+				continue
+			}
+			metadataPath := entryPath + "/META.md"
+			v.recordPathByID[r.record.WorkerID] = entryPath
+			v.recordIDByMetaPath[metadataPath] = r.record.WorkerID
+			label := r.record.Name
+			if label == "" {
+				label = r.record.WorkerID
+			}
+			entries = append(entries, DirectoryEntry{Path: entryPath, Kind: "skill", Label: label, Description: r.record.Description, WorkerID: r.record.WorkerID})
+		}
+		v.children[path] = entries
+		count := 0
+		for _, e := range entries {
+			if e.Kind == "skill" {
+				count++
+			}
+		}
+		v.skillCounts[path] = count
+		for _, cp := range childNodes {
+			visit(cp.node, cp.path)
+			v.skillCounts[path] += v.skillCounts[cp.path]
+		}
+	}
+	visit(v.root, "/")
+}
+
 // snapshotHashesEqual 索引哈希与现扫一致性
 func snapshotHashesEqual(snapshot *SkillIndexSnapshot, current map[string]string) bool {
 	if len(snapshot.RecordHashes) != len(current) {
@@ -1107,39 +1137,6 @@ func sameBranches(a, b []SkillPromptBranch) bool {
 		}
 	}
 	return true
-}
-
-// ──────────────────────────── 索引快照装载 ────────────────────────────
-
-// CaptureIndexSnapshot 读发布锁下的已提交 taxonomy 代际。
-// 对齐 skillfs.py:652-667（capture_index_snapshot）：flock 锁 + 快照装载 +
-// 失败走 D-16-4-2 复刻的恢复函数。
-func CaptureIndexSnapshot(root string) *SkillIndexSnapshot {
-	indexRoot, err := resolveUserPath(root)
-	if err != nil {
-		return nil
-	}
-	indexDir := filepath.Join(indexRoot, "index")
-	_ = os.MkdirAll(indexRoot, 0o755)
-	lockPath := filepath.Join(indexRoot, indexLockFilename)
-	lockFile, lerr := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
-	if lerr == nil {
-		_ = lockFileExclusive(lockFile) // portalocker 等价
-		defer func() {
-			_ = unlockFile(lockFile)
-			_ = lockFile.Close()
-		}()
-	}
-	if snapshot := loadIndexSnapshot(indexDir); snapshot != nil {
-		return snapshot
-	}
-	recovered := recoverIndexDirectoryUnlocked(indexDir, true, func(candidate string) bool {
-		return loadIndexSnapshot(candidate) != nil
-	})
-	if recovered {
-		return loadIndexSnapshot(indexDir)
-	}
-	return nil
 }
 
 // isCompleteIndex 完整索引判定（D-16-4-2 复刻依赖，Python retrieval_toolkit 私有件）

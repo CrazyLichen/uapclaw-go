@@ -14,9 +14,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// DefaultThresholds 默认关系阈值（对齐 protocol.py:14）
-var DefaultThresholds = map[string]float64{"can_feed": 0.7}
-
 // maxSkillDescriptionLength 技能描述截断长度（对齐 protocol.py:17）
 const maxSkillDescriptionLength = 240
 
@@ -38,8 +35,11 @@ Confidence must be between 0 and 1. Keep reason to one short sentence when
 useful; do not repeat request data or invent Skills, ports or relations.
 `
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// DefaultThresholds 默认关系阈值（对齐 protocol.py:14）
+var DefaultThresholds = map[string]float64{"can_feed": 0.7}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildMatchRequest 构造匹配请求（对齐 protocol.py:22 build_match_request）。
 func BuildMatchRequest(registry *models.SkillRegistry, candidates []*models.RelationCandidate, reverseSkillOrder bool) map[string]any {
 	type indexedCandidate struct {
@@ -82,7 +82,6 @@ func ApplyExplicitRejections(payload map[string]any) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // applyExplicitRejections（对齐 protocol.py:112，步骤不变）。
 func applyExplicitRejections(payload map[string]any) {
 	matches, ok := payload["matches"].([]any)
@@ -745,8 +744,6 @@ func protocolDiagnostic(code, message string) models.GraphDiagnostic {
 		Stage: "llm_match", Severity: "warning", Code: code, Message: message,
 	}
 }
-
-// ──────────────────────────── 小助手 ────────────────────────────
 
 // copyMap map 浅拷贝
 func copyMap(m map[string]any) map[string]any {

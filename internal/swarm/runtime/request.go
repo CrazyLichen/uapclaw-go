@@ -29,6 +29,7 @@ type AgentManagerPort interface {
 	GetChatAgentNoWait(channelID, mode, projectDir, subMode string) ChatAgentPort
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // ChatAgentPort agent 执行能力面（契约定义在 schema 包）。
 //
 // 放 schema 而非本包：它的实现在 server/runtime（上层），若契约留在 runtime，
@@ -37,7 +38,6 @@ type AgentManagerPort interface {
 type ChatAgentPort = schema.ChatAgentPort
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// PlanEntrySourceSlashCommand TUI /plan 命令来源
 	PlanEntrySourceSlashCommand = "slash_command"
@@ -64,7 +64,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // chatTurnMethods 参与 plan 状态同步的请求方法（空串视为默认 chat）。
 var chatTurnMethods = map[string]struct{}{
 	"":            {},
@@ -89,7 +88,6 @@ var planEntrySources = map[string]struct{}{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ResolveRequestRuntimeMode 把请求 mode/subMode 解析为权威模式。
 // Python: jiuwenswarm/runtime/request.py resolve_request_runtime_mode。
 // 三段 canonical 直接按串语义解析（见 schema.ResolveNewCanonicalMode）；
@@ -222,23 +220,6 @@ func ResolveRequestRuntimeModeFromRequest(req *schema.AgentRequest) schema.Resol
 	params := parseRequestParams(req)
 	workMode, _ := params["work_mode"].(string)
 	return resolveRequestMode(params["mode"], workMode)
-}
-
-// parseRequestParams 解析 request.Params 为可写 map（nil/非法时返回空 map）。
-func parseRequestParams(req *schema.AgentRequest) map[string]any {
-	return schema.ParseRequestParams(req)
-}
-
-// writeRequestParams 把 params 序列化回 request.Params。
-func writeRequestParams(req *schema.AgentRequest, params map[string]any) {
-	if req == nil {
-		return
-	}
-	updated, err := json.Marshal(params)
-	if err != nil {
-		return
-	}
-	req.Params = json.RawMessage(updated)
 }
 
 // ResolveAgentRequestModeFromRequest 纯读取请求的 mode（不修改 request）。
@@ -568,6 +549,31 @@ func CancelRequest(
 	return agent.ProcessMessage(ctx, req)
 }
 
+// ParseRequestParamsForInput 供 server 侧补充输入面复用的 params 解析。
+// [Go 扩展] Python 中 agent_adapter 直接 import runtime 函数；Go 的包边界
+// 要求导出。语义与 parseRequestParams 完全一致（nil/空/坏 JSON → 空表）。
+func ParseRequestParamsForInput(req *schema.AgentRequest) map[string]any {
+	return parseRequestParams(req)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// parseRequestParams 解析 request.Params 为可写 map（nil/非法时返回空 map）。
+func parseRequestParams(req *schema.AgentRequest) map[string]any {
+	return schema.ParseRequestParams(req)
+}
+
+// writeRequestParams 把 params 序列化回 request.Params。
+func writeRequestParams(req *schema.AgentRequest, params map[string]any) {
+	if req == nil {
+		return
+	}
+	updated, err := json.Marshal(params)
+	if err != nil {
+		return
+	}
+	req.Params = json.RawMessage(updated)
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // resolveRequestMode 解析请求 mode：先 Web 组合，再 legacy 解析。
 // Python: resolve_request_mode（gateway/common/mode_matrix.py:413-489）
@@ -639,11 +645,4 @@ func legacyPersistSession(raw any) *bool {
 		}
 	}
 	return nil
-}
-
-// ParseRequestParamsForInput 供 server 侧补充输入面复用的 params 解析。
-// [Go 扩展] Python 中 agent_adapter 直接 import runtime 函数；Go 的包边界
-// 要求导出。语义与 parseRequestParams 完全一致（nil/空/坏 JSON → 空表）。
-func ParseRequestParamsForInput(req *schema.AgentRequest) map[string]any {
-	return parseRequestParams(req)
 }

@@ -14,6 +14,32 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
+// WorkspaceError 业务错误；code 对齐 Web HTTP error.code。
+// Python: service.py:32-40 WorkspaceError。
+type WorkspaceError struct {
+	// Code HTTP 错误码（BAD_REQUEST/NOT_FOUND/FORBIDDEN/INTERNAL_ERROR）
+	Code string
+	// Message 错误消息
+	Message string
+	// Details 附加明细
+	Details map[string]any
+}
+
+func (e *WorkspaceError) Error() string { return e.Message }
+
+// WorkspaceService 对单一工作区根目录提供 list / delete / preview / du。
+// Python: service.py:42-49 WorkspaceService（tenant_root + 三个上限字段）。
+// 单机版无租户/配额概念（D-B2-4）；download_payload 不移植（D-B2-13）。
+type WorkspaceService struct {
+	// tenantRoot 工作区根目录
+	tenantRoot string
+	// maxDeleteDepth 目录删除深度上限
+	maxDeleteDepth int
+	// maxDeleteEntries 目录删除条目上限
+	maxDeleteEntries int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // logComponentWorkspace workspace 面板日志组件。
 const logComponentWorkspace = logger.ComponentAgentServer
 
@@ -28,35 +54,7 @@ const (
 	// ——Python 侧 maxDownloadBytes 的唯一消费者就是 download_payload。
 )
 
-// WorkspaceError 业务错误；code 对齐 Web HTTP error.code。
-// Python: service.py:32-40 WorkspaceError。
-type WorkspaceError struct {
-	// Code HTTP 错误码（BAD_REQUEST/NOT_FOUND/FORBIDDEN/INTERNAL_ERROR）
-	Code string
-	// Message 错误消息
-	Message string
-	// Details 附加明细
-	Details map[string]any
-}
-
-func (e *WorkspaceError) Error() string { return e.Message }
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// WorkspaceService 对单一工作区根目录提供 list / delete / preview / du。
-// Python: service.py:42-49 WorkspaceService（tenant_root + 三个上限字段）。
-// 单机版无租户/配额概念（D-B2-4）；download_payload 不移植（D-B2-13）。
-type WorkspaceService struct {
-	// tenantRoot 工作区根目录
-	tenantRoot string
-	// maxDeleteDepth 目录删除深度上限
-	maxDeleteDepth int
-	// maxDeleteEntries 目录删除条目上限
-	maxDeleteEntries int
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewWorkspaceService 构造服务（上限取默认值）。
 func NewWorkspaceService(tenantRoot string) *WorkspaceService {
 	return &WorkspaceService{
@@ -218,6 +216,7 @@ func (s *WorkspaceService) MeasureUsedBytes() int64 {
 	return measureUsedBytes(root)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // measureUsedBytes 运行 /usr/bin/du -s -B1；失败走 walk 兜底。
 // Python: service.py:407-434 measure_used_bytes。
 func measureUsedBytes(root string) int64 {

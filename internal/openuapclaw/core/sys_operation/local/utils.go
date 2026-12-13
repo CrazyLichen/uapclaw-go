@@ -82,8 +82,165 @@ type chunkDecoder struct {
 	pending []byte
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// limitedBuffer 只保留前 limit 字节的 stderr 缓冲（Background 早退诊断用）。
+// 超限后继续消费丢弃（持续排空，不让子进程写满管道阻塞），追加截断标记。
+type limitedBuffer struct {
+	limit int
+	buf   bytes.Buffer
+	skip  bool
+	over  bool
+}
 
+// Write 实现 io.Writer。
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.over {
+		return len(p), nil
+	}
+	remaining := b.limit - b.buf.Len()
+	if len(p) <= remaining {
+		b.buf.Write(p)
+		return len(p), nil
+	}
+	if remaining > 0 {
+		b.buf.Write(p[:remaining])
+	}
+	b.over = true
+	return len(p), nil
+}
+
+// String 返回保留内容（去首尾空白，超限追加截断标记）。
+func (b *limitedBuffer) String() string {
+	message := strings.TrimSpace(b.buf.String())
+	if b.over {
+		if message != "" {
+			return message + "\n[stderr truncated]"
+		}
+		return "[stderr truncated]"
+	}
+	return message
+}
+
+// Background 启动后台进程并等待 grace 秒检测是否提前退出。
+func (h *AsyncProcessHandler) Background(grace float64) (pid int, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.cmd == nil {
+		return 0, fmt.Errorf("进程命令为 nil")
+	}
+
+	// 后台模式：stdout 丢弃，stderr 保留。
+	// 保留 stderr 有两个目的：早退时能拿到诊断；持续排空避免子进程写满管道后
+	// 阻塞（历史实现设为 nil，进程初期的报错信息完全丢失）。
+	// Python: shell_operation.py:393-398 stderr = asyncio.subprocess.PIPE
+	//
+	// 实现选型：cmd.Stderr = 受限 writer（exec 内部起拷贝协程，Wait 返回前
+	// 保证读尽），而非 StderrPipe + 自排空协程——后者违反 os/exec 契约
+	// 「所有读取完成前不得调 Wait」：grace 内早退时 Wait 会先撞关管道读端，
+	// 已写入的 stderr 被丢掉（CI 实证「错误信息应包含 stderr 内容」偶发）。
+	h.cmd.Stdin = nil
+	h.cmd.Stdout = nil
+	stderrBuf := &limitedBuffer{limit: backgroundStderrRetainLimit}
+	h.cmd.Stderr = stderrBuf
+
+	h.setProcessGroup()
+
+	if err := h.cmd.Start(); err != nil {
+		return 0, fmt.Errorf("启动后台进程失败: %w", err)
+	}
+
+	pid = h.cmd.Process.Pid
+
+	// grace 检测：用 goroutine+Wait+select/timer 等待进程在 grace 内是否退出
+	if grace > 0 {
+		waitCh := make(chan error, 1)
+		go func() { waitCh <- h.cmd.Wait() }()
+
+		timer := time.NewTimer(time.Duration(grace * float64(time.Second)))
+		defer timer.Stop()
+
+		select {
+		case waitErr := <-waitCh:
+			// 进程在 grace 内退出
+			if waitErr != nil {
+				if exitErr, ok := waitErr.(*exec.ExitError); ok && exitErr.ExitCode() != 0 {
+					logger.Warn(logComponent).
+						Str("event_type", "BACKGROUND_EARLY_EXIT").
+						Int("pid", pid).
+						Int("exit_code", exitErr.ExitCode()).
+						Msg("background process exited with non-zero code within grace")
+					// 早退时把已捕获的 stderr 拼进错误：只给退出码时，
+					// 调用方无从判断是依赖缺失、命令写错还是权限问题。
+					msg := fmt.Sprintf("进程提前退出，退出码 %d", exitErr.ExitCode())
+					if stderrText := stderrBuf.String(); stderrText != "" {
+						msg += ": " + stderrText
+					}
+					return pid, fmt.Errorf("%s", msg)
+				}
+				// 退出码 0 也视为成功
+				logger.Info(logComponent).
+					Str("event_type", "BACKGROUND_EARLY_EXIT_SUCCESS").
+					Int("pid", pid).
+					Msg("background process exited normally within grace")
+				return pid, nil
+			}
+			return pid, nil
+		case <-timer.C:
+			// grace 超时，进程还在运行 → 成功
+			logger.Info(logComponent).
+				Str("event_type", "BACKGROUND_GRACE_TIMEOUT").
+				Int("pid", pid).
+				Float64("grace", grace).
+				Msg("background process grace check timed out, process still running")
+			return pid, nil
+		}
+	}
+
+	return pid, nil
+}
+
+// KillProcessTree 终止进程树（导出版本）。
+func (h *AsyncProcessHandler) KillProcessTree() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.killProcessTree()
+}
+
+// PrepareEnvironment 合并系统环境变量和自定义环境变量。
+func (OperationUtils) PrepareEnvironment(customEnv map[string]string) map[string]string {
+	env := make(map[string]string)
+	for _, e := range os.Environ() {
+		if idx := strings.Index(e, "="); idx > 0 {
+			env[e[:idx]] = e[idx+1:]
+		}
+	}
+	for k, v := range customEnv {
+		env[k] = v
+	}
+	return env
+}
+
+// CreateTmpFile 创建临时文件并写入内容。
+func (OperationUtils) CreateTmpFile(content string, suffix string) (string, error) {
+	tmpFile, err := os.CreateTemp("", "sys_op_*"+suffix)
+	if err != nil {
+		return "", fmt.Errorf("创建临时文件失败: %w", err)
+	}
+	defer func() { _ = tmpFile.Close() }()
+
+	if _, err := tmpFile.WriteString(content); err != nil {
+		_ = os.Remove(tmpFile.Name())
+		return "", fmt.Errorf("写入临时文件失败: %w", err)
+	}
+	return tmpFile.Name(), nil
+}
+
+// DeleteTmpFile 删除临时文件。
+func (OperationUtils) DeleteTmpFile(path string) error {
+	return os.Remove(path)
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // StreamEventType 流式事件类型枚举。
 // Python: StreamEventType：STDOUT, STDERR, EXIT, ERROR。
 type StreamEventType int
@@ -100,7 +257,6 @@ const (
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// logComponent 日志组件
 	logComponent = logger.ComponentAgentCore
@@ -114,7 +270,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// safePathPattern 文件名安全字符集合
 	safePathPattern = regexp.MustCompile(`[^\w.-]`)
@@ -138,6 +293,7 @@ func (t StreamEventType) String() string {
 	}
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAsyncProcessHandler 创建异步进程处理器实例。
 func NewAsyncProcessHandler(cmd *exec.Cmd, chunkSize int, encoding string, timeout int) *AsyncProcessHandler {
 	if chunkSize <= 0 {
@@ -464,166 +620,7 @@ func (h *AsyncProcessHandler) Stream(ctx context.Context) (<-chan StreamEvent, e
 	return ch, nil
 }
 
-// limitedBuffer 只保留前 limit 字节的 stderr 缓冲（Background 早退诊断用）。
-// 超限后继续消费丢弃（持续排空，不让子进程写满管道阻塞），追加截断标记。
-type limitedBuffer struct {
-	limit int
-	buf   bytes.Buffer
-	skip  bool
-	over  bool
-}
-
-// Write 实现 io.Writer。
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.over {
-		return len(p), nil
-	}
-	remaining := b.limit - b.buf.Len()
-	if len(p) <= remaining {
-		b.buf.Write(p)
-		return len(p), nil
-	}
-	if remaining > 0 {
-		b.buf.Write(p[:remaining])
-	}
-	b.over = true
-	return len(p), nil
-}
-
-// String 返回保留内容（去首尾空白，超限追加截断标记）。
-func (b *limitedBuffer) String() string {
-	message := strings.TrimSpace(b.buf.String())
-	if b.over {
-		if message != "" {
-			return message + "\n[stderr truncated]"
-		}
-		return "[stderr truncated]"
-	}
-	return message
-}
-
-// Background 启动后台进程并等待 grace 秒检测是否提前退出。
-func (h *AsyncProcessHandler) Background(grace float64) (pid int, err error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	if h.cmd == nil {
-		return 0, fmt.Errorf("进程命令为 nil")
-	}
-
-	// 后台模式：stdout 丢弃，stderr 保留。
-	// 保留 stderr 有两个目的：早退时能拿到诊断；持续排空避免子进程写满管道后
-	// 阻塞（历史实现设为 nil，进程初期的报错信息完全丢失）。
-	// Python: shell_operation.py:393-398 stderr = asyncio.subprocess.PIPE
-	//
-	// 实现选型：cmd.Stderr = 受限 writer（exec 内部起拷贝协程，Wait 返回前
-	// 保证读尽），而非 StderrPipe + 自排空协程——后者违反 os/exec 契约
-	// 「所有读取完成前不得调 Wait」：grace 内早退时 Wait 会先撞关管道读端，
-	// 已写入的 stderr 被丢掉（CI 实证「错误信息应包含 stderr 内容」偶发）。
-	h.cmd.Stdin = nil
-	h.cmd.Stdout = nil
-	stderrBuf := &limitedBuffer{limit: backgroundStderrRetainLimit}
-	h.cmd.Stderr = stderrBuf
-
-	h.setProcessGroup()
-
-	if err := h.cmd.Start(); err != nil {
-		return 0, fmt.Errorf("启动后台进程失败: %w", err)
-	}
-
-	pid = h.cmd.Process.Pid
-
-	// grace 检测：用 goroutine+Wait+select/timer 等待进程在 grace 内是否退出
-	if grace > 0 {
-		waitCh := make(chan error, 1)
-		go func() { waitCh <- h.cmd.Wait() }()
-
-		timer := time.NewTimer(time.Duration(grace * float64(time.Second)))
-		defer timer.Stop()
-
-		select {
-		case waitErr := <-waitCh:
-			// 进程在 grace 内退出
-			if waitErr != nil {
-				if exitErr, ok := waitErr.(*exec.ExitError); ok && exitErr.ExitCode() != 0 {
-					logger.Warn(logComponent).
-						Str("event_type", "BACKGROUND_EARLY_EXIT").
-						Int("pid", pid).
-						Int("exit_code", exitErr.ExitCode()).
-						Msg("background process exited with non-zero code within grace")
-					// 早退时把已捕获的 stderr 拼进错误：只给退出码时，
-					// 调用方无从判断是依赖缺失、命令写错还是权限问题。
-					msg := fmt.Sprintf("进程提前退出，退出码 %d", exitErr.ExitCode())
-					if stderrText := stderrBuf.String(); stderrText != "" {
-						msg += ": " + stderrText
-					}
-					return pid, fmt.Errorf("%s", msg)
-				}
-				// 退出码 0 也视为成功
-				logger.Info(logComponent).
-					Str("event_type", "BACKGROUND_EARLY_EXIT_SUCCESS").
-					Int("pid", pid).
-					Msg("background process exited normally within grace")
-				return pid, nil
-			}
-			return pid, nil
-		case <-timer.C:
-			// grace 超时，进程还在运行 → 成功
-			logger.Info(logComponent).
-				Str("event_type", "BACKGROUND_GRACE_TIMEOUT").
-				Int("pid", pid).
-				Float64("grace", grace).
-				Msg("background process grace check timed out, process still running")
-			return pid, nil
-		}
-	}
-
-	return pid, nil
-}
-
-// KillProcessTree 终止进程树（导出版本）。
-func (h *AsyncProcessHandler) KillProcessTree() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.killProcessTree()
-}
-
-// PrepareEnvironment 合并系统环境变量和自定义环境变量。
-func (OperationUtils) PrepareEnvironment(customEnv map[string]string) map[string]string {
-	env := make(map[string]string)
-	for _, e := range os.Environ() {
-		if idx := strings.Index(e, "="); idx > 0 {
-			env[e[:idx]] = e[idx+1:]
-		}
-	}
-	for k, v := range customEnv {
-		env[k] = v
-	}
-	return env
-}
-
-// CreateTmpFile 创建临时文件并写入内容。
-func (OperationUtils) CreateTmpFile(content string, suffix string) (string, error) {
-	tmpFile, err := os.CreateTemp("", "sys_op_*"+suffix)
-	if err != nil {
-		return "", fmt.Errorf("创建临时文件失败: %w", err)
-	}
-	defer func() { _ = tmpFile.Close() }()
-
-	if _, err := tmpFile.WriteString(content); err != nil {
-		_ = os.Remove(tmpFile.Name())
-		return "", fmt.Errorf("写入临时文件失败: %w", err)
-	}
-	return tmpFile.Name(), nil
-}
-
-// DeleteTmpFile 删除临时文件。
-func (OperationUtils) DeleteTmpFile(path string) error {
-	return os.Remove(path)
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resolveCwd 基于调用方 ctx 中的 CwdState 解析工作目录。
 // 对齐 Python get_cwd()：contextvar 随 ctx 传播，agent 隔离靠不同 CwdState 实例。
 //

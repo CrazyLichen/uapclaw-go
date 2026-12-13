@@ -33,45 +33,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	constSymphonyGraphEvolution = "swarm.symphony_graph_evolution"
-	constEvolutionInterrupt     = "swarm.evolution_interrupt"
-	constTeamSkillEvolution     = "swarm.team_skill_evolution"
-	constTeamSkillCreate        = "swarm.team_skill_create"
-	constMemberSkillEvolution   = "swarm.member_skill_evolution"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// 三条独立注册回调（team 包 init 注入；nil 时跳过注册）。
-// 偏差 D-15.24c-3：providers↔team 成环（team_manager_spec.go→swarm→providers），
-// providers 只持有回调本体；载荷用 swarmsnapshot.Snapshot 具体类型 +
-// 各 rail 具体类型参数（2026-11-26 四轮审查：消 kind 分派与 any rail 参数，
-// 每条注册链一条强类型回调）。
-var (
-	// teamEvolutionRailRegistrar leader 团队技能演进 rail 的注册回调
-	teamEvolutionRailRegistrar func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmTeamSkillEvolutionRail)
-	// teamCreateRailRegistrar leader 团队技能创建 rail 的注册回调
-	teamCreateRailRegistrar func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmTeamSkillCreateRail)
-	// memberEvolutionRailRegistrar teammate 成员技能演进 rail 的注册回调
-	memberEvolutionRailRegistrar func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmMemberSkillEvolutionRail)
-)
-
-// SetTeamEvolutionRailRegistrar 注入演进 rail 注册回调。
-func SetTeamEvolutionRailRegistrar(fn func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmTeamSkillEvolutionRail)) {
-	teamEvolutionRailRegistrar = fn
-}
-
-// SetTeamCreateRailRegistrar 注入创建 rail 注册回调。
-func SetTeamCreateRailRegistrar(fn func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmTeamSkillCreateRail)) {
-	teamCreateRailRegistrar = fn
-}
-
-// SetMemberEvolutionRailRegistrar 注入成员演进 rail 注册回调。
-func SetMemberEvolutionRailRegistrar(fn func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmMemberSkillEvolutionRail)) {
-	memberEvolutionRailRegistrar = fn
-}
-
 // SwarmTeamSkillEvolutionRail 自注册 TeamManager 的 TeamSkillEvolutionRail。
 // Python: SwarmTeamSkillEvolutionRail（evolution_rails.py:206-287）。
 type SwarmTeamSkillEvolutionRail struct {
@@ -163,7 +124,45 @@ func (r *SwarmMemberSkillEvolutionRail) Uninit(agent agentinterfaces.BaseAgent) 
 	return r.MemberSkillEvolutionRail.Uninit(agent)
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	constSymphonyGraphEvolution = "swarm.symphony_graph_evolution"
+	constEvolutionInterrupt     = "swarm.evolution_interrupt"
+	constTeamSkillEvolution     = "swarm.team_skill_evolution"
+	constTeamSkillCreate        = "swarm.team_skill_create"
+	constMemberSkillEvolution   = "swarm.member_skill_evolution"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 三条独立注册回调（team 包 init 注入；nil 时跳过注册）。
+// 偏差 D-15.24c-3：providers↔team 成环（team_manager_spec.go→swarm→providers），
+// providers 只持有回调本体；载荷用 swarmsnapshot.Snapshot 具体类型 +
+// 各 rail 具体类型参数（2026-11-26 四轮审查：消 kind 分派与 any rail 参数，
+// 每条注册链一条强类型回调）。
+var (
+	// teamEvolutionRailRegistrar leader 团队技能演进 rail 的注册回调
+	teamEvolutionRailRegistrar func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmTeamSkillEvolutionRail)
+	// teamCreateRailRegistrar leader 团队技能创建 rail 的注册回调
+	teamCreateRailRegistrar func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmTeamSkillCreateRail)
+	// memberEvolutionRailRegistrar teammate 成员技能演进 rail 的注册回调
+	memberEvolutionRailRegistrar func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmMemberSkillEvolutionRail)
+)
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// SetTeamEvolutionRailRegistrar 注入演进 rail 注册回调。
+func SetTeamEvolutionRailRegistrar(fn func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmTeamSkillEvolutionRail)) {
+	teamEvolutionRailRegistrar = fn
+}
+
+// SetTeamCreateRailRegistrar 注入创建 rail 注册回调。
+func SetTeamCreateRailRegistrar(fn func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmTeamSkillCreateRail)) {
+	teamCreateRailRegistrar = fn
+}
+
+// SetMemberEvolutionRailRegistrar 注入成员演进 rail 注册回调。
+func SetMemberEvolutionRailRegistrar(fn func(snapshot *swarmsnapshot.Snapshot, agent agentinterfaces.BaseAgent, rail *SwarmMemberSkillEvolutionRail)) {
+	memberEvolutionRailRegistrar = fn
+}
 
 // RegisterEvolutionRailProviders 注册 evolution_rails 全部 provider。
 // 清单顺序按 evolution_rails.py 声明序（symphony_graph_evolution →
@@ -178,7 +177,6 @@ func RegisterEvolutionRailProviders() {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // buildEvolutionLLMFrom 从可序列化 model-config param 构建 evolution LLM。
 // Python: _build_evolution_llm_from（evolution_rails.py:458-485）：
 // 语义镜像 team_runtime_inheritance.build_evolution_llm，但取 spec 构建期

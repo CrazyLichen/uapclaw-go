@@ -28,15 +28,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// teamBindingLogComponent 组件日志。
-const teamBindingLogComponent = logger.ComponentAgentServer
-
-// teamNameRE 合法团队名：1-64 字符，无路径分隔符与控制字符。
-// Python: TEAM_NAME_RE (team_binding_store.py:24)
-var teamNameRE = regexp.MustCompile(`^[^/\\\x00-\x1f\x7f]{1,64}$`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TeamBindingStoreError 绑定校验或持久化错误。
 // Python: TeamBindingStoreError (team_binding_store.py:27-32)
 type TeamBindingStoreError struct {
@@ -65,69 +56,28 @@ type TeamBinding struct {
 	ModelSelection map[string]any
 }
 
-// teamBindingFromDict dict → TeamBinding。Python: from_dict (:50-75)
-func teamBindingFromDict(data map[string]any) TeamBinding {
-	var sessionIDs []string
-	if raw, ok := data["session_ids"].([]any); ok {
-		for _, item := range raw {
-			s := strings.TrimSpace(fmt.Sprintf("%v", item))
-			if s != "" {
-				sessionIDs = append(sessionIDs, s)
-			}
-		}
-	}
-	var snapshot, selection map[string]any
-	if m, ok := data["template_snapshot"].(map[string]any); ok {
-		snapshot = m
-	}
-	if m, ok := data["model_selection"].(map[string]any); ok {
-		selection = m
-	}
-	return TeamBinding{
-		TeamName:         strings.TrimSpace(stringOf(data["team_name"])),
-		TemplateID:       strings.TrimSpace(stringOf(data["template_id"])),
-		CreatedAt:        floatOf(data["created_at"]),
-		UpdatedAt:        floatOf(data["updated_at"]),
-		SessionIDs:       sessionIDs,
-		LastSessionID:    strings.TrimSpace(stringOf(data["last_session_id"])),
-		Legacy:           data["legacy"] == true,
-		TemplateSnapshot: snapshot,
-		ModelSelection:   selection,
-	}
+// TeamBindingStore 文件支撑的团队绑定目录。
+// Python: TeamBindingStore (team_binding_store.py:124-364)
+type TeamBindingStore struct {
+	mu   sync.Mutex
+	path string
 }
 
-// ToDict TeamBinding → dict（不含 template_snapshot，Python :77-89 同款）。
-func (b TeamBinding) ToDict() map[string]any {
-	payload := map[string]any{
-		"team_name":       b.TeamName,
-		"template_id":     b.TemplateID,
-		"created_at":      b.CreatedAt,
-		"updated_at":      b.UpdatedAt,
-		"session_ids":     b.SessionIDs,
-		"last_session_id": b.LastSessionID,
-		"legacy":          b.Legacy,
-	}
-	if b.ModelSelection != nil {
-		payload["model_selection"] = b.ModelSelection
-	}
-	return payload
-}
+// ──────────────────────────── 常量 ────────────────────────────
+// teamBindingLogComponent 组件日志。
+const teamBindingLogComponent = logger.ComponentAgentServer
 
-// replaceBoundSessions 换会话绑定的不可变重建。Python: _replace_bound_sessions (:92-109)
-func replaceBoundSessions(binding TeamBinding, sessionIDs []string, lastSessionID string, updatedAt float64) TeamBinding {
-	return TeamBinding{
-		TeamName:         binding.TeamName,
-		TemplateID:       binding.TemplateID,
-		CreatedAt:        binding.CreatedAt,
-		UpdatedAt:        updatedAt,
-		SessionIDs:       sessionIDs,
-		LastSessionID:    lastSessionID,
-		Legacy:           binding.Legacy,
-		TemplateSnapshot: binding.TemplateSnapshot,
-		ModelSelection:   binding.ModelSelection,
-	}
-}
+// ──────────────────────────── 全局变量 ────────────────────────────
+// teamNameRE 合法团队名：1-64 字符，无路径分隔符与控制字符。
+// Python: TEAM_NAME_RE (team_binding_store.py:24)
+var teamNameRE = regexp.MustCompile(`^[^/\\\x00-\x1f\x7f]{1,64}$`)
 
+var (
+	defaultStoreOnce sync.Once
+	defaultStore     *TeamBindingStore
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ValidateTeamName 校验并归一团队名。
 // Python: validate_team_name (team_binding_store.py:112-121)
 func ValidateTeamName(teamName string) (string, error) {
@@ -142,13 +92,6 @@ func ValidateTeamName(teamName string) (string, error) {
 		}
 	}
 	return normalized, nil
-}
-
-// TeamBindingStore 文件支撑的团队绑定目录。
-// Python: TeamBindingStore (team_binding_store.py:124-364)
-type TeamBindingStore struct {
-	mu   sync.Mutex
-	path string
 }
 
 // NewTeamBindingStore 构造；path 为空走默认布局 + legacy 迁移。
@@ -499,13 +442,6 @@ func (s *TeamBindingStore) writeUnlocked(data map[string]TeamBinding) error {
 	return os.Rename(tmpPath, s.path)
 }
 
-// ──────────────────────────── 进程级单例（:367-377） ────────────────────────────
-
-var (
-	defaultStoreOnce sync.Once
-	defaultStore     *TeamBindingStore
-)
-
 // GetTeamBindingStore 进程级默认 store。
 // Python: get_team_binding_store (:371-377)
 func GetTeamBindingStore() *TeamBindingStore {
@@ -518,7 +454,69 @@ func GetTeamBindingStore() *TeamBindingStore {
 	return defaultStore
 }
 
-// ──────────────────────────── 小助手 ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// teamBindingFromDict dict → TeamBinding。Python: from_dict (:50-75)
+func teamBindingFromDict(data map[string]any) TeamBinding {
+	var sessionIDs []string
+	if raw, ok := data["session_ids"].([]any); ok {
+		for _, item := range raw {
+			s := strings.TrimSpace(fmt.Sprintf("%v", item))
+			if s != "" {
+				sessionIDs = append(sessionIDs, s)
+			}
+		}
+	}
+	var snapshot, selection map[string]any
+	if m, ok := data["template_snapshot"].(map[string]any); ok {
+		snapshot = m
+	}
+	if m, ok := data["model_selection"].(map[string]any); ok {
+		selection = m
+	}
+	return TeamBinding{
+		TeamName:         strings.TrimSpace(stringOf(data["team_name"])),
+		TemplateID:       strings.TrimSpace(stringOf(data["template_id"])),
+		CreatedAt:        floatOf(data["created_at"]),
+		UpdatedAt:        floatOf(data["updated_at"]),
+		SessionIDs:       sessionIDs,
+		LastSessionID:    strings.TrimSpace(stringOf(data["last_session_id"])),
+		Legacy:           data["legacy"] == true,
+		TemplateSnapshot: snapshot,
+		ModelSelection:   selection,
+	}
+}
+
+// ToDict TeamBinding → dict（不含 template_snapshot，Python :77-89 同款）。
+func (b TeamBinding) ToDict() map[string]any {
+	payload := map[string]any{
+		"team_name":       b.TeamName,
+		"template_id":     b.TemplateID,
+		"created_at":      b.CreatedAt,
+		"updated_at":      b.UpdatedAt,
+		"session_ids":     b.SessionIDs,
+		"last_session_id": b.LastSessionID,
+		"legacy":          b.Legacy,
+	}
+	if b.ModelSelection != nil {
+		payload["model_selection"] = b.ModelSelection
+	}
+	return payload
+}
+
+// replaceBoundSessions 换会话绑定的不可变重建。Python: _replace_bound_sessions (:92-109)
+func replaceBoundSessions(binding TeamBinding, sessionIDs []string, lastSessionID string, updatedAt float64) TeamBinding {
+	return TeamBinding{
+		TeamName:         binding.TeamName,
+		TemplateID:       binding.TemplateID,
+		CreatedAt:        binding.CreatedAt,
+		UpdatedAt:        updatedAt,
+		SessionIDs:       sessionIDs,
+		LastSessionID:    lastSessionID,
+		Legacy:           binding.Legacy,
+		TemplateSnapshot: binding.TemplateSnapshot,
+		ModelSelection:   binding.ModelSelection,
+	}
+}
 
 // floatOf any → float64（缺省 0）。
 func floatOf(v any) float64 {

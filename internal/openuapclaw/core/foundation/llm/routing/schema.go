@@ -1,18 +1,3 @@
-// Package routing 将上层解析后的模型选择编译为 LLM 运行时配置，并把
-// intelli_router 失败翻译为框架错误（失败四分类）。
-//
-// 对应 Python 代码：openjiuwen/core/foundation/llm/routing/
-// （schema.py 87 行 / compiler.py 491 行 / intelli_router_errors.py 562 行）。
-//
-// 文件目录：
-//
-//	routing/
-//	├── doc.go          # 包文档
-//	├── schema.go       # 8 个 DTO 与 RoutingStrategyName 枚举
-//	├── compiler.go     # CompileModelSelection / GetModelGroupModels 编译器
-//	├── providers.go    # provider 归一映射与 _router_provider
-//	├── errors.go       # ToModelError 失败四分类与候选描述
-//	└── failures.go    # RouteFailure 记录/分类/解析
 package routing
 
 import (
@@ -97,19 +82,6 @@ type ResolvedRoute struct {
 	// Python: schema.py:45 timeout: Optional[float]
 	Timeout *float64 `json:"timeout"`
 }
-
-// RoutingStrategyName 模型组支持的路由策略。
-// Python: routing/schema.py:48-53 RoutingStrategyName（str Enum）
-type RoutingStrategyName string
-
-const (
-	// RoutingStrategyOrderedFailover 顺序失败切换
-	// Python: schema.py:51 OrderedFailover = "ordered-failover"
-	RoutingStrategyOrderedFailover RoutingStrategyName = "ordered-failover"
-	// RoutingStrategyTagFiltered 按 tag 过滤
-	// Python: schema.py:52 TagFiltered = "tag-filtered"
-	RoutingStrategyTagFiltered RoutingStrategyName = "tag-filtered"
-)
 
 // ResolvedRoutingConfig 模型组选定的路由策略。
 // Python: routing/schema.py:55-66 ResolvedRoutingConfig（extra="allow"，
@@ -264,8 +236,22 @@ func (c *ResolvedRoutingConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// RoutingStrategyName 模型组支持的路由策略。
+// Python: routing/schema.py:48-53 RoutingStrategyName（str Enum）
+type RoutingStrategyName string
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// RoutingStrategyOrderedFailover 顺序失败切换
+	// Python: schema.py:51 OrderedFailover = "ordered-failover"
+	RoutingStrategyOrderedFailover RoutingStrategyName = "ordered-failover"
+	// RoutingStrategyTagFiltered 按 tag 过滤
+	// Python: schema.py:52 TagFiltered = "tag-filtered"
+	RoutingStrategyTagFiltered RoutingStrategyName = "tag-filtered"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewResolvedModel 创建对齐 Python 字段缺省值的 ResolvedModel。
 // Python: schema.py:20-33（Field default）
 func NewResolvedModel() *ResolvedModel {

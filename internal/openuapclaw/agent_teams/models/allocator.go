@@ -32,32 +32,10 @@ type ModelAllocator interface {
 	LoadStateDict(state map[string]any)
 }
 
-// AllocateOption allocate 的可选参数（Python keyword-only provider_filter 的
-// Go functional option 形态，偏差 D-15.16-e16 修正：原单形参签名与 Python
-// 协议 allocate(model_name, provider_filter=) 不对齐）。
-type AllocateOption func(*allocateParams)
-
 // allocateParams AllocateOption 载荷。
 type allocateParams struct {
 	// providerFilter api_provider 谓词（nil = 不过滤）
 	providerFilter func(string) bool
-}
-
-// WithProviderFilter 设置 provider 过滤谓词。
-// Python: allocate(provider_filter=...)（allocator.py:160）
-func WithProviderFilter(f func(string) bool) AllocateOption {
-	return func(p *allocateParams) { p.providerFilter = f }
-}
-
-// applyAllocateOptions 归并选项。
-func applyAllocateOptions(opts []AllocateOption) *allocateParams {
-	p := &allocateParams{}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(p)
-		}
-	}
-	return p
 }
 
 // Allocation 模型分配结果。
@@ -154,8 +132,25 @@ type CliModelAllocation struct {
 	RouteID string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// CliModelCatalog 外部 CLI 投影目录协议（Python: CliModelCatalog Protocol，
+// allocator.py:201-217）。ModelAllocator 实现可额外实现本接口以暴露物理
+// 部署目录（IntelliRouterAllocator 已实现）。
+type CliModelCatalog interface {
+	// ListCliModels 列出供外部 CLI 投影的真实部署候选。
+	// Python: list_cli_models (allocator.py:204)
+	ListCliModels(providerFilter func(string) bool) []CliModelAllocation
+	// ResolveCliModels 按真实部署名解析。
+	// Python: resolve_cli_models (allocator.py:211)
+	ResolveCliModels(modelName string, providerFilter func(string) bool) []CliModelAllocation
+}
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// AllocateOption allocate 的可选参数（Python keyword-only provider_filter 的
+// Go functional option 形态，偏差 D-15.16-e16 修正：原单形参签名与 Python
+// 协议 allocate(model_name, provider_filter=) 不对齐）。
+type AllocateOption func(*allocateParams)
+
+// ──────────────────────────── 常量 ────────────────────────────
 // logComponent 日志组件标识
 const logComponent = logger.ComponentTeam
 
@@ -189,6 +184,13 @@ func (a Allocation) ToDBRef() map[string]any {
 		ref["route_tag"] = a.RouteTag
 	}
 	return ref
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// WithProviderFilter 设置 provider 过滤谓词。
+// Python: allocate(provider_filter=...)（allocator.py:160）
+func WithProviderFilter(f func(string) bool) AllocateOption {
+	return func(p *allocateParams) { p.providerFilter = f }
 }
 
 // NewRoundRobinModelAllocator 创建轮询分配器。⤴️ 9.64 回填完成
@@ -629,7 +631,25 @@ func ResolveMemberModelFromPool(pool []ModelPoolEntry, modelName string, modelIn
 	return &cfg
 }
 
+// SelectableRouteTags 成员可点名 tag 集合的导出入口。
+// 供 runtime_prompt_rail 等跨包消费方复用与 allocator 相同的 tag 语义，
+// 避免复制实现（对齐 Python _agent_group_model_names 直接 import
+// _selectable_route_tags 的做法，runtime_prompt_rail.py:376-379）。
+func SelectableRouteTags(router map[string]any) []string {
+	return selectableRouteTags(router)
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// applyAllocateOptions 归并选项。
+func applyAllocateOptions(opts []AllocateOption) *allocateParams {
+	p := &allocateParams{}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(p)
+		}
+	}
+	return p
+}
 
 // routerConfig 逻辑条目内嵌的结构化 IntelliRouter 配置（可为空 dict）。
 // Python: _router_config (allocator.py:220)
@@ -869,24 +889,4 @@ func marshalForSignature(v any) string {
 		return ""
 	}
 	return string(data)
-}
-
-// CliModelCatalog 外部 CLI 投影目录协议（Python: CliModelCatalog Protocol，
-// allocator.py:201-217）。ModelAllocator 实现可额外实现本接口以暴露物理
-// 部署目录（IntelliRouterAllocator 已实现）。
-type CliModelCatalog interface {
-	// ListCliModels 列出供外部 CLI 投影的真实部署候选。
-	// Python: list_cli_models (allocator.py:204)
-	ListCliModels(providerFilter func(string) bool) []CliModelAllocation
-	// ResolveCliModels 按真实部署名解析。
-	// Python: resolve_cli_models (allocator.py:211)
-	ResolveCliModels(modelName string, providerFilter func(string) bool) []CliModelAllocation
-}
-
-// SelectableRouteTags 成员可点名 tag 集合的导出入口。
-// 供 runtime_prompt_rail 等跨包消费方复用与 allocator 相同的 tag 语义，
-// 避免复制实现（对齐 Python _agent_group_model_names 直接 import
-// _selectable_route_tags 的做法，runtime_prompt_rail.py:376-379）。
-func SelectableRouteTags(router map[string]any) []string {
-	return selectableRouteTags(router)
 }

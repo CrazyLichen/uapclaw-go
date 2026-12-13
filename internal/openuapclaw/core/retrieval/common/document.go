@@ -55,9 +55,6 @@ type addFieldOptions struct {
 	dataID string
 }
 
-// AddFieldOption AddField 可选参数函数
-type AddFieldOption func(*addFieldOptions)
-
 // TextChunk 文本分块数据模型，用于文档索引管线中的分块传递。
 // Python: openjiuwen/core/retrieval/common/document.py (TextChunk)
 type TextChunk struct {
@@ -76,10 +73,13 @@ type TextChunk struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// AddFieldOption AddField 可选参数函数
+type AddFieldOption func(*addFieldOptions)
 
 // ModalityKind 内容模态类型。
 type ModalityKind string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// ModalityText 文本模态
 	ModalityText ModalityKind = "text"
@@ -91,11 +91,10 @@ const (
 	ModalityVideo ModalityKind = "video"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 // logComponent 日志组件标识
 const logComponent = logger.ComponentAgentCore
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// audioBase64Pattern 音频 base64 正则，提取格式类型。
@@ -104,7 +103,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewMultimodalDocument 创建空的多模态文档。
 func NewMultimodalDocument() *MultimodalDocument {
 	return &MultimodalDocument{}
@@ -337,6 +335,7 @@ func (d *MultimodalDocument) computeDashscopeInput() (map[string]any, error) {
 	return content, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // init 注册 Python 端补充的 MIME 类型映射。
 // 对齐 Python mimetypes.add_type("image/jpeg", ".jfif", strict=True)——
 // Go 标准库 mime 包默认不识别 .jfif 扩展名，需显式注册。

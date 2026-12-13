@@ -22,16 +22,6 @@ import (
 	agentface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/member_optimizer/agentface"
 )
 
-// errMechanismAttributionFailed 编排层任务失败哨兵（Python RuntimeError 等价）。
-var errMechanismAttributionFailed = errors.New("Mechanism attribution task failed")
-
-// mechanismTypeValues 排除 rail 后的机制类型集合（Python module 常量）。
-// Python: mechanism_attributor.py:17 MECHANISM_TYPE_VALUES。
-// 枚举真值清单见 schema.go MechanismType；此处为过滤视图。
-// failure_signature / optimization_surface 同理（Python :18-19）。
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MechanismAttributorAgent LLM-as-Judge 病根归因 agent。
 // Python: mechanism_attributor.py:94-222 MechanismAttributorAgent。
 type MechanismAttributorAgent struct {
@@ -84,8 +74,11 @@ type MechanismAttributeParams struct {
 	AgentSkillsDirs []string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// errMechanismAttributionFailed 编排层任务失败哨兵（Python RuntimeError 等价）。
+var errMechanismAttributionFailed = errors.New("Mechanism attribution task failed")
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ValidateMechanismAttributionOutput 校验病根归因输出，返回错误清单。
 // Python: mechanism_attributor.py:48-91 _validate_mechanism_attribution_output。
 func ValidateMechanismAttributionOutput(raw map[string]any, assignedRoles map[string]bool) []string {
@@ -587,6 +580,7 @@ func (o *MechanismAttributor) getAgent(modelConfigRef string, attributionRetryLi
 	return NewMechanismAttributorAgent(modelConfigRef, attributionRetryLimit, agentWorkspace, agentSkillsDirs, &o.outputRepair)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // mechanismTypeEnumValid mechanism_type 是否在封闭分类内（排除 rail）。
 // Python: mechanism_attributor.py:17 MECHANISM_TYPE_VALUES。
 func mechanismTypeEnumValid(value string) bool {

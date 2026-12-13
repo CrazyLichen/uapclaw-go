@@ -6,17 +6,6 @@ import (
 	"strings"
 )
 
-const (
-	// statusOK 三方一致（上游有、本仓有）。
-	statusOK = "✅ 一致"
-	// statusDrift 本仓有但上游没有该方法（自造，或上游 0.2.5 已删除）。
-	statusDrift = "⚠️ 漂移"
-	// statusMissing 上游有、本仓无。
-	statusMissing = "❌ 缺"
-	// statusFrontendOnly 前端在调，但上游与本仓都没有（前端独有或上游未实现）。
-	statusFrontendOnly = "❓ 前端独有"
-)
-
 // matrixRow 矩阵一行。
 type matrixRow struct {
 	// Method RPC 方法名
@@ -33,6 +22,19 @@ type matrixRow struct {
 	Down downstream
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// statusOK 三方一致（上游有、本仓有）。
+	statusOK = "✅ 一致"
+	// statusDrift 本仓有但上游没有该方法（自造，或上游 0.2.5 已删除）。
+	statusDrift = "⚠️ 漂移"
+	// statusMissing 上游有、本仓无。
+	statusMissing = "❌ 缺"
+	// statusFrontendOnly 前端在调，但上游与本仓都没有（前端独有或上游未实现）。
+	statusFrontendOnly = "❓ 前端独有"
+)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildMatrix 合并三方集合，按方法名聚合后逐行判定覆盖状态。
 func buildMatrix(frontend, local, upstream map[string][]string) []matrixRow {
 	methods := map[string]bool{}

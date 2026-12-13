@@ -25,12 +25,7 @@ var (
 	}
 )
 
-// 会话补充输入意图解析与校验。
-// 对应上游 jiuwenswarm/runtime/session_input.py（gateway 副本字节相同，
-// 合并为一份；错误类型同包——session_input_errors.go）。
-// [Go 归属] 函数本体从 runtime 包迁入本包：server/adapter 投递链需直接
-// 调用，runtime→server/runtime 成环；runtime 侧保留别名转发。
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ResolveSessionInputMode 归一化 input_mode 与其遗留别名 runtime_mode。
 // Python: session_input.py resolve_session_input_mode
 //
@@ -176,6 +171,19 @@ func ValidateSessionInput(params map[string]any) error {
 	return nil
 }
 
+// IsTruthySessionInputValue 复刻 Python 真值判断的导出包装。
+// [Go 归属] runtime 侧既有测试与调用方经别名使用；本体 normalizeSessionInputRaw
+// 同包非导出。
+func IsTruthySessionInputValue(value any) bool {
+	return isTruthySessionInputValue(value)
+}
+
+// NormalizeSessionInputRaw 归一化输入意图取值的导出包装（runtime 侧既有测试用）。
+func NormalizeSessionInputRaw(value any) string {
+	return normalizeSessionInputRaw(value)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // normalizeSessionInputRaw 归一化输入意图取值。
 // Python: session_input.py normalize（内部闭包）
 //
@@ -214,16 +222,4 @@ func isTruthySessionInputValue(value any) bool {
 	default:
 		return true
 	}
-}
-
-// IsTruthySessionInputValue 复刻 Python 真值判断的导出包装。
-// [Go 归属] runtime 侧既有测试与调用方经别名使用；本体 normalizeSessionInputRaw
-// 同包非导出。
-func IsTruthySessionInputValue(value any) bool {
-	return isTruthySessionInputValue(value)
-}
-
-// NormalizeSessionInputRaw 归一化输入意图取值的导出包装（runtime 侧既有测试用）。
-func NormalizeSessionInputRaw(value any) string {
-	return normalizeSessionInputRaw(value)
 }

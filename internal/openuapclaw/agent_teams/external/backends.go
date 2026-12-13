@@ -16,42 +16,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness_providers"
 )
 
-// adaptersProviderFn adapter 面注入缝（偏差 D-15.16-e14）：Python 的
-// backends.py 与 adapters.py 同在 external/cli_agent 包内直接互调；Go 的
-// adapters 半区落在 runtime/externalcli（与 spawn/runtime 聚合），为避免
-// tools → external → externalcli → tools 的环，adapter 可用集经本缝注入，
-// externalcli 包构造期（init）调用 SetAdaptersProvider 回填。
-// Python: available_adapters (adapters.py:509) 直调。
-var adaptersProviderFn func() []string
-
-// SetAdaptersProvider 注入 adapter 可用集（externalcli 包 init 调用）。
-// Python 无对应独立函数（同包直调）。
-func SetAdaptersProvider(fn func() []string) {
-	adaptersProviderFn = fn
-}
-
-// SetAdaptersBuildProvider 注入 adapter 构建（externalcli 包 init 调用）。
-func SetAdaptersBuildProvider(fn func(name string) (*AdapterBuildResult, error)) {
-	adaptersBuildFn = fn
-}
-
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// BackendKind 后端种类："sdk" / "adapter" / "provider"。
-// Python: BackendKind (backends.py:14)
-type BackendKind string
-
-const (
-	// BackendKindSDK SDK 后端（claude / codex）。
-	BackendKindSDK BackendKind = "sdk"
-	// BackendKindAdapter 子进程 adapter 后端。
-	BackendKindAdapter BackendKind = "adapter"
-	// BackendKindProvider 第三方 harness provider 后端。
-	BackendKindProvider BackendKind = "provider"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SdkRequirement 后端在其成员启动时 import 的可选 SDK。
 //
 // Python: SdkRequirement (backends.py:18)
@@ -82,7 +46,54 @@ type ExternalCliBackend struct {
 	Provider string
 }
 
+// AdapterBuildResult adapter 构建产物（缝承载类型；实际构造在 externalcli）。
+type AdapterBuildResult struct {
+	// Name adapter 名
+	Name string
+	// Command 启动 argv
+	Command []string
+	// BypassFlags 权限绕过 flag
+	BypassFlags []string
+	// StreamMode 流模式
+	StreamMode string
+	// injectsSystemPromptViaArg 是否经 argv 注入 system prompt
+	injectsSystemPromptViaArg bool
+}
+
+// InjectsSystemPromptViaArg 是否经 argv 注入 system prompt。
+// Python: CliAgentAdapter.injects_system_prompt_via_arg
+func (a *AdapterBuildResult) InjectsSystemPromptViaArg() bool {
+	return a.injectsSystemPromptViaArg
+}
+
+// SetInjectsSystemPromptViaArg 注入侧写值（跨包构造用）。
+func (a *AdapterBuildResult) SetInjectsSystemPromptViaArg(v bool) {
+	a.injectsSystemPromptViaArg = v
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// BackendKind 后端种类："sdk" / "adapter" / "provider"。
+// Python: BackendKind (backends.py:14)
+type BackendKind string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// BackendKindSDK SDK 后端（claude / codex）。
+	BackendKindSDK BackendKind = "sdk"
+	// BackendKindAdapter 子进程 adapter 后端。
+	BackendKindAdapter BackendKind = "adapter"
+	// BackendKindProvider 第三方 harness provider 后端。
+	BackendKindProvider BackendKind = "provider"
+)
+
 // ──────────────────────────── 全局变量 ────────────────────────────
+// adaptersProviderFn adapter 面注入缝（偏差 D-15.16-e14）：Python 的
+// backends.py 与 adapters.py 同在 external/cli_agent 包内直接互调；Go 的
+// adapters 半区落在 runtime/externalcli（与 spawn/runtime 聚合），为避免
+// tools → external → externalcli → tools 的环，adapter 可用集经本缝注入，
+// externalcli 包构造期（init）调用 SetAdaptersProvider 回填。
+// Python: available_adapters (adapters.py:509) 直调。
+var adaptersProviderFn func() []string
 
 // sdkBackends SDK 后端注册表。
 // Python: _SDK_BACKENDS (backends.py:58)
@@ -113,16 +124,29 @@ var sdkBackends = map[string]*ExternalCliBackend{
 	},
 }
 
-// sdkBackendNames SDK 后端名集（Python (*_SDK_BACKENDS) 展开）。
-func sdkBackendNames() []string {
-	names := make([]string, 0, len(sdkBackends))
-	for name := range sdkBackends {
-		names = append(names, name)
-	}
-	return names
-}
+// builtinMemberBackendProviders 收编进 ProviderNames 闭集、但保留成员后端
+// 资格的 provider 名（偏差 D-15.22-e）。
+//
+// Python: backends.py:78-79 明确 "Built-in providers are not member
+// backends"，third_party_providers 排除闭集全部名字。Go 侧唯一例外是
+// codebuddy：用户 2026-12-06 裁决它既进闭集（D-15.22-b）又保持
+// cli_agent 成员后端可用。回收条件：上游若提供内置成员后端机制则迁移。
+var builtinMemberBackendProviders = map[string]bool{"codebuddy": true}
+
+// adaptersBuildFn adapter 构建注入缝。
+var adaptersBuildFn func(name string) (*AdapterBuildResult, error)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// SetAdaptersProvider 注入 adapter 可用集（externalcli 包 init 调用）。
+// Python 无对应独立函数（同包直调）。
+func SetAdaptersProvider(fn func() []string) {
+	adaptersProviderFn = fn
+}
+
+// SetAdaptersBuildProvider 注入 adapter 构建（externalcli 包 init 调用）。
+func SetAdaptersBuildProvider(fn func(name string) (*AdapterBuildResult, error)) {
+	adaptersBuildFn = fn
+}
 
 // BackendFor 返回 name 的后端元数据，未支持时 nil。
 // 查找顺序：SDK 后端 → 子进程 adapter → 第三方 harness provider（经进程内
@@ -160,15 +184,6 @@ func BackendFor(name string) *ExternalCliBackend {
 	}
 	return nil
 }
-
-// builtinMemberBackendProviders 收编进 ProviderNames 闭集、但保留成员后端
-// 资格的 provider 名（偏差 D-15.22-e）。
-//
-// Python: backends.py:78-79 明确 "Built-in providers are not member
-// backends"，third_party_providers 排除闭集全部名字。Go 侧唯一例外是
-// codebuddy：用户 2026-12-06 裁决它既进闭集（D-15.22-b）又保持
-// cli_agent 成员后端可用。回收条件：上游若提供内置成员后端机制则迁移。
-var builtinMemberBackendProviders = map[string]bool{"codebuddy": true}
 
 // ThirdPartyProviders 返回非内置的 harness provider 名。
 //
@@ -271,7 +286,15 @@ func MissingSDKRequirement(name string) *SdkRequirement {
 	return nil
 }
 
-// ──────────────────────────── adapter 缝助手（D-15.16-e14） ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// sdkBackendNames SDK 后端名集（Python (*_SDK_BACKENDS) 展开）。
+func sdkBackendNames() []string {
+	names := make([]string, 0, len(sdkBackends))
+	for name := range sdkBackends {
+		names = append(names, name)
+	}
+	return names
+}
 
 // adaptersAvailable adapter 可用名集（缝；externalcli 注入）。
 func adaptersAvailable() []string {
@@ -288,31 +311,3 @@ func adaptersBuild(name string) (*AdapterBuildResult, error) {
 	}
 	return adaptersBuildFn(name)
 }
-
-// AdapterBuildResult adapter 构建产物（缝承载类型；实际构造在 externalcli）。
-type AdapterBuildResult struct {
-	// Name adapter 名
-	Name string
-	// Command 启动 argv
-	Command []string
-	// BypassFlags 权限绕过 flag
-	BypassFlags []string
-	// StreamMode 流模式
-	StreamMode string
-	// injectsSystemPromptViaArg 是否经 argv 注入 system prompt
-	injectsSystemPromptViaArg bool
-}
-
-// InjectsSystemPromptViaArg 是否经 argv 注入 system prompt。
-// Python: CliAgentAdapter.injects_system_prompt_via_arg
-func (a *AdapterBuildResult) InjectsSystemPromptViaArg() bool {
-	return a.injectsSystemPromptViaArg
-}
-
-// SetInjectsSystemPromptViaArg 注入侧写值（跨包构造用）。
-func (a *AdapterBuildResult) SetInjectsSystemPromptViaArg(v bool) {
-	a.injectsSystemPromptViaArg = v
-}
-
-// adaptersBuildFn adapter 构建注入缝。
-var adaptersBuildFn func(name string) (*AdapterBuildResult, error)

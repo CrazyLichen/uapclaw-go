@@ -70,33 +70,6 @@ type TeamWorkspaceInfo struct {
 	// 订阅窗口承载（25.2b，spec §5）。
 }
 
-// NewTeamWorkspaceInfo 构造 TeamWorkspaceInfo（全字段；Python: TeamWorkspaceInfo
-// dataclass 直构造，evolution_rails.py:116-156 消费）。
-func NewTeamWorkspaceInfo(rootDir, skillsDir, teamID string, config map[string]any, language string) *TeamWorkspaceInfo {
-	rootPtr := &rootDir
-	skillsPtr := &skillsDir
-	teamPtr := &teamID
-	return &TeamWorkspaceInfo{
-		RootDir:   rootPtr,
-		SkillsDir: skillsPtr,
-		TeamID:    teamPtr,
-		Config:    config,
-		Language:  language,
-	}
-}
-
-// NewTeamRailMountContext 构造挂载上下文（Python: _make_team_rail_mount_context；
-// swarm providers 经 evolution_rails_wiring 的 registrar 调用）。
-func NewTeamRailMountContext(agent interfaces.DeepAgentInterface, role, channel, language string, ws *TeamWorkspaceInfo) *TeamRailMountContext {
-	rolePtr := &role
-	return &TeamRailMountContext{
-		Agent:         agent,
-		MemberInfo:    &MemberInfo{ModelName: "gpt-4", Role: rolePtr},
-		Runtime:       &RuntimeInfo{Channel: channel, Language: language},
-		TeamWorkspace: ws,
-	}
-}
-
 // TeamRailMountContext 重建 team rails 所需的上下文。
 // 对齐 Python: TeamRailMountContext dataclass (team_manager.py L110-117)
 type TeamRailMountContext struct {
@@ -111,7 +84,6 @@ type TeamRailMountContext struct {
 }
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // railWhitelist 成员 rail 白名单（按 Go 实际反射类型名）。
 // 对齐 Python: RAIL_WHITELIST (team_runtime_inheritance.py L64-79)
 //
@@ -144,6 +116,32 @@ var railWhitelist = map[string]bool{
 var toolWhitelist = swarmSchema.ToolWhitelist
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// NewTeamWorkspaceInfo 构造 TeamWorkspaceInfo（全字段；Python: TeamWorkspaceInfo
+// dataclass 直构造，evolution_rails.py:116-156 消费）。
+func NewTeamWorkspaceInfo(rootDir, skillsDir, teamID string, config map[string]any, language string) *TeamWorkspaceInfo {
+	rootPtr := &rootDir
+	skillsPtr := &skillsDir
+	teamPtr := &teamID
+	return &TeamWorkspaceInfo{
+		RootDir:   rootPtr,
+		SkillsDir: skillsPtr,
+		TeamID:    teamPtr,
+		Config:    config,
+		Language:  language,
+	}
+}
+
+// NewTeamRailMountContext 构造挂载上下文（Python: _make_team_rail_mount_context；
+// swarm providers 经 evolution_rails_wiring 的 registrar 调用）。
+func NewTeamRailMountContext(agent interfaces.DeepAgentInterface, role, channel, language string, ws *TeamWorkspaceInfo) *TeamRailMountContext {
+	rolePtr := &role
+	return &TeamRailMountContext{
+		Agent:         agent,
+		MemberInfo:    &MemberInfo{ModelName: "gpt-4", Role: rolePtr},
+		Runtime:       &RuntimeInfo{Channel: channel, Language: language},
+		TeamWorkspace: ws,
+	}
+}
 
 // GetDefaultModelName 从配置获取默认 model_name。
 // 对齐 Python: get_default_model_name (team_runtime_inheritance.py L335-360)
@@ -293,20 +291,6 @@ func BuildModelAnomalyDetectionRail(config map[string]any) *rails.ModelAnomalyDe
 	}
 	logger.Info(logComponent).Msg("[TeamRuntime] ModelAnomalyDetectionRail created")
 	return rail
-}
-
-// intFieldOr 读取 map 中的整数字段（兼容 YAML 的 int 与 JSON 的 float64）。
-func intFieldOr(m map[string]any, key string, fallback int) int {
-	switch typed := m[key].(type) {
-	case int:
-		return typed
-	case int64:
-		return int(typed)
-	case float64:
-		return int(typed)
-	default:
-		return fallback
-	}
 }
 
 // BuildContextProcessorRail 为团队成员构造 preset ContextProcessorRail。
@@ -583,6 +567,19 @@ func BuildMemberRails(memberInfo *MemberInfo, runtime *RuntimeInfo, teamWorkspac
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// intFieldOr 读取 map 中的整数字段（兼容 YAML 的 int 与 JSON 的 float64）。
+func intFieldOr(m map[string]any, key string, fallback int) int {
+	switch typed := m[key].(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	default:
+		return fallback
+	}
+}
 
 func getBoolEnv(key string) (value bool, ok bool) {
 	raw, exists := os.LookupEnv(key)

@@ -23,6 +23,19 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
 )
 
+// SessionMessagingRouteRail 绑定「本次工具调用任务」所属的路由。
+// Python: session_messaging_toolkit.py:177-182
+type SessionMessagingRouteRail struct {
+	rails.DeepAgentRail
+	// service 服务面（AgentServer 装配后经 SetService 注入；nil=提示词不注入）
+	// Python: :186-187 self._service
+	service SessionMessagingServicePort
+	// promptBuilder 模型调用前的系统提示词构建器（Init 缓存，Uninit 清理）
+	// Python: :187 self._prompt_builder
+	promptBuilder saprompt.SystemPromptBuilderInterface
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // sessionMessagingRouteRailPriority rail 优先级。
 // Python: session_messaging_toolkit.py:180 priority = 97
 const sessionMessagingRouteRailPriority = 97
@@ -56,23 +69,11 @@ const sessionToolsPromptBeforeModelCall = "Cross-session tasks: use session_list
 	"this session; has_more requires further discovery with session_list. " +
 	"It is refreshed before each model call.\n"
 
-// SessionMessagingRouteRail 绑定「本次工具调用任务」所属的路由。
-// Python: session_messaging_toolkit.py:177-182
-type SessionMessagingRouteRail struct {
-	rails.DeepAgentRail
-	// service 服务面（AgentServer 装配后经 SetService 注入；nil=提示词不注入）
-	// Python: :186-187 self._service
-	service SessionMessagingServicePort
-	// promptBuilder 模型调用前的系统提示词构建器（Init 缓存，Uninit 清理）
-	// Python: :187 self._prompt_builder
-	promptBuilder saprompt.SystemPromptBuilderInterface
-}
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // 编译时验证满足 AgentRail 接口。
 var _ agentinterfaces.AgentRail = (*SessionMessagingRouteRail)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSessionMessagingRouteRail 创建路由 rail。
 // Python: :184-188 __init__
 func NewSessionMessagingRouteRail() *SessionMessagingRouteRail {
@@ -204,7 +205,6 @@ func (r *SessionMessagingRouteRail) GetCallbacks() map[agentinterfaces.AgentCall
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // routeFromCBC 从回调上下文解析路由。
 // Python: :276-313 _route（ctx.extra["session_input_message_route"] 或
 // run_context.extra[SESSION_MESSAGING_ROUTE_EXTRA_KEY]）

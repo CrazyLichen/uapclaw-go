@@ -16,6 +16,22 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ModelProbeResult 探测成功结果与用户可见内容。
+// Python: model_config_validation.py:27 ModelProbeResult。
+type ModelProbeResult struct {
+	// Response 原始响应（保留任意形状供调用方诊断）
+	Response any
+	// Content 用户可见内容
+	Content string
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ModelProbeInvoker 探测的单次调用注入点。
+// Python: model_config_validation.py:97 model.invoke(messages=[{"role":"user","content":"Hi"}], max_tokens=..., **extra_kwargs)。
+// 返回值对齐 Python 响应对象：map 形态读 content/reasoning_content/usage_metadata 键。
+type ModelProbeInvoker func(maxTokens int, invokeKwargs map[string]any) (any, error)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // placeholderAPIBases 占位接口地址。
 // Python: model_config_validation.py:20 PLACEHOLDER_API_BASES。
 var placeholderAPIBases = map[string]bool{
@@ -44,24 +60,7 @@ var forbiddenRequestKeys = map[string]bool{
 	"enable_observability": true, "context_window": true, "_source": true,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ModelProbeResult 探测成功结果与用户可见内容。
-// Python: model_config_validation.py:27 ModelProbeResult。
-type ModelProbeResult struct {
-	// Response 原始响应（保留任意形状供调用方诊断）
-	Response any
-	// Content 用户可见内容
-	Content string
-}
-
-// ModelProbeInvoker 探测的单次调用注入点。
-// Python: model_config_validation.py:97 model.invoke(messages=[{"role":"user","content":"Hi"}], max_tokens=..., **extra_kwargs)。
-// 返回值对齐 Python 响应对象：map 形态读 content/reasoning_content/usage_metadata 键。
-type ModelProbeInvoker func(maxTokens int, invokeKwargs map[string]any) (any, error)
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ModelProbeOutput 提取展示内容并判定探测是否产生输出。
 // Python: model_config_validation.py:41 _model_probe_output。
 // 三源判定：①content/reasoning_content 任一非空白字符串 ②usage.output_tokens > 0。
@@ -338,7 +337,6 @@ func RaiseIfInvalid(models map[string]any) error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validatePatch 校验请求补丁对象与禁用键。
 // Python: model_config_validation.py:154 _validate_patch。
 func validatePatch(value any, location string, errors *[]string) {

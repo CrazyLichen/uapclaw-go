@@ -22,10 +22,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // unusableJudgeAssessmentError 模型有响应，但其评估无法产出可信分数。
 // Python: llm_as_judge.py _UnusableJudgeAssessmentError(RetryableModelOutputError)。
 type unusableJudgeAssessmentError struct {
@@ -45,10 +41,13 @@ type LlmAsJudgeJudger struct {
 	cfg *config.EvaluatorConfig
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponent = logger.ComponentAgentCore
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 var _ EvaluationJudger = (*LlmAsJudgeJudger)(nil)
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewLlmAsJudgeJudger 构造 LLM 裁判。
 // Python: llm_as_judge.py:83 __init__。
 func NewLlmAsJudgeJudger(cfg *config.EvaluatorConfig) (*LlmAsJudgeJudger, error) {
@@ -497,6 +496,7 @@ func (j *LlmAsJudgeJudger) recordUnusableAssessment(judgeDir string, assessmentA
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // lastFinishReasonTruncated 最后一次模型调用 finish_reason 是否为截断。
 // Python: diagnostics[-1].get("finish_reason") in {"length", "max_tokens"}。
 func lastFinishReasonTruncated(calls []map[string]any) bool {

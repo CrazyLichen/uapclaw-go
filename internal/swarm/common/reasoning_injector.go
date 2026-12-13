@@ -61,8 +61,22 @@ func BuildReasoningModelRequestKwargs(modelClientConfig map[string]any, modelCon
 	return buildModelRequestKwargs(effectiveModelName, runtimeModelConfig)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ResolveModelName 解析有效模型名：显式名优先，否则回 model_config_obj 的 model/model_name。
+// Python: reasoning_injector.py:55 _resolve_model_name。
+func ResolveModelName(modelName string, modelConfigObj map[string]any) string {
+	if name := strings.TrimSpace(modelName); name != "" {
+		return name
+	}
+	if modelConfigObj != nil {
+		configured := firstNonEmpty(asString(modelConfigObj["model"]), asString(modelConfigObj["model_name"]))
+		if name := strings.TrimSpace(configured); name != "" {
+			return name
+		}
+	}
+	return ""
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildModelRequestKwargs 构建最终请求 kwargs 并清理内部字段。
 // Python: reasoning_injector.py:91 _build_model_request_kwargs。
 func buildModelRequestKwargs(modelName string, modelConfigDict map[string]any) map[string]any {
@@ -147,19 +161,4 @@ func normalizeContextWindow(raw any) any {
 	default:
 		return nil
 	}
-}
-
-// ResolveModelName 解析有效模型名：显式名优先，否则回 model_config_obj 的 model/model_name。
-// Python: reasoning_injector.py:55 _resolve_model_name。
-func ResolveModelName(modelName string, modelConfigObj map[string]any) string {
-	if name := strings.TrimSpace(modelName); name != "" {
-		return name
-	}
-	if modelConfigObj != nil {
-		configured := firstNonEmpty(asString(modelConfigObj["model"]), asString(modelConfigObj["model_name"]))
-		if name := strings.TrimSpace(configured); name != "" {
-			return name
-		}
-	}
-	return ""
 }

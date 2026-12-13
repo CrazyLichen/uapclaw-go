@@ -26,8 +26,17 @@ const (
 	constMultimodalImage = "swarm.multimodal_image"
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RegisterBuiltinRailProviders 注册 builtin_rails 全部 provider。
+// Python: builtin_rails.py 全部 @harness_element 段（:40-104）。
+func RegisterBuiltinRailProviders() {
+	hschema.RegisterRailProvider(constResponsePrompt, railProviderAdapter(buildResponsePromptRail))
+	hschema.RegisterRailProvider(constStreamEvent, railProviderAdapter(buildStreamEventRail))
+	hschema.RegisterRailProvider(constAvatarPrompt, railProviderAdapter(buildAvatarPromptRail))
+	hschema.RegisterRailProvider(constMultimodalImage, railProviderAdapter(buildMultimodalImageRail))
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildResponsePromptRail 每次模型调用前追加响应格式提示段。
 //
 // Go 基座 ResponsePromptRail 缺 set_channel（Python :58-60 存 runtime
@@ -79,15 +88,4 @@ func buildMultimodalImageRail(params map[string]any, view *buildctx.SwarmBuildCo
 		enable = &v
 	}
 	return swarmrails.NewMultimodalImageRail(enable), nil
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// RegisterBuiltinRailProviders 注册 builtin_rails 全部 provider。
-// Python: builtin_rails.py 全部 @harness_element 段（:40-104）。
-func RegisterBuiltinRailProviders() {
-	hschema.RegisterRailProvider(constResponsePrompt, railProviderAdapter(buildResponsePromptRail))
-	hschema.RegisterRailProvider(constStreamEvent, railProviderAdapter(buildStreamEventRail))
-	hschema.RegisterRailProvider(constAvatarPrompt, railProviderAdapter(buildAvatarPromptRail))
-	hschema.RegisterRailProvider(constMultimodalImage, railProviderAdapter(buildMultimodalImageRail))
 }

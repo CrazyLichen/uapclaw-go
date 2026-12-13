@@ -46,6 +46,32 @@ type ExternalHarnessBindingError struct {
 // Error 实现 error 接口。
 func (e *ExternalHarnessBindingError) Error() string { return e.Message }
 
+// requestedRuntime _load_requested_runtime 的返回三元组。
+type requestedRuntime struct {
+	runtimeName string
+	packagePath string
+	runtime     *hschema.AgentRuntimeSpec
+}
+
+// ExternalHarnessSessionState 会话子适配器上的 External Harness 运行态。
+// Python: interface_deep.py adapter 字段 _external_harness_binding / _external_harness /
+// _project_dir / _parent_session_id（鸭子 getattr → Go 具体类型，偏差 D-18-5）。
+type ExternalHarnessSessionState struct {
+	// Binding 已解析绑定（Task 3 面）
+	Binding *ResolvedExternalHarnessBinding
+	// IO 会话私有 IOAdapter（懒启动，nil=未启动）
+	IO *harnessproviders.HarnessIOAdapter
+	// ParentSessionID 父会话标识
+	ParentSessionID string
+	// ProjectDir 对话项目目录（一次采纳）
+	ProjectDir string
+	// ResolveLanguage 运行时语言解析（nil 回 "zh"；Python _resolve_runtime_language）
+	ResolveLanguage func() string
+	// Converter 交互 payload 转换函数（透传 utils.ParseStreamChunk）
+	Converter streamutils.InteractionConverterFunc
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // ResolvedExternalHarnessBinding 一次绑定解析的结果。
 // Python: resolve_external_harness_binding 返回 dict；deep_agent 结果仅含 kind。
 // 15.18 对齐复核（用户裁决）：DTO 收归 swarm/schema.ExternalHarnessBinding
@@ -53,7 +79,6 @@ func (e *ExternalHarnessBindingError) Error() string { return e.Message }
 type ResolvedExternalHarnessBinding = schema.ExternalHarnessBinding
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// externalHarnessKind External Harness 绑定种类标识。
 	// Python: :50 _EXTERNAL_HARNESS_KIND
@@ -69,6 +94,24 @@ const (
 	agentTemplatesKind = "agent_templates"
 )
 
+// sessionHarnessCheckpointKey 会话元数据中 checkpoint 键。
+// Python: :395/:490 metadata["session_harness_checkpoint"]
+const sessionHarnessCheckpointKey = "session_harness_checkpoint"
+
+// codexDefaultTurnIdleTimeout codex 默认轮空闲超时（秒）。
+// Python: :351 turn_idle_timeout_s = 300.0
+const codexDefaultTurnIdleTimeout = 300.0
+
+const (
+	// interactionChunkType 交互块类型。
+	// Python: :599/:745 chunk.type == INTERACTION（openjiuwen INTERACTION 常量）
+	interactionChunkType = "__interaction__"
+	// externalWorkspaceInputsKey inputs 中 project_dir 键。
+	// Python: :629-630 inputs.get("project_dir")
+	externalWorkspaceInputsKey = "project_dir"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // errorTexts 双语错误文案表。Python: :60-138 _ERROR_TEXT（19 键一比一）。
 // 占位符沿用 Python format 键（{template!r} 等；!r → Go %q 语义）。
 var errorTexts = map[string][2]string{
@@ -151,15 +194,35 @@ var errorTexts = map[string][2]string{
 	},
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // bindingLock 绑定读写锁（守卫会话元数据的读改写段）。
 // Python: :49 _BINDING_LOCK = threading.RLock()；Go 侧无同 goroutine 递归进入点，
 // 用 Mutex 等价（偏差登记 D-18-6：RLock→Mutex，无递归消费方）。
 var bindingLock sync.Mutex
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// providerToCliAgent provider 名 → 面板 cli_agent 名。
+// Python: :52-55 _PROVIDER_TO_CLI_AGENT = {claudecode→claude, codex→codex}；
+// 偏差 D-18-1：codebuddy 为 Go 扩面（15.22 收编口径）。
+var providerToCliAgent = map[string]string{
+	"claudecode": "claude",
+	"codex":      "codex",
+	"codebuddy":  "codebuddy",
+}
 
+// cliAgentLabels 面板 cli_agent 名 → 展示名。
+// Python: :56-59 _CLI_AGENT_LABELS；codebuddy 同 D-18-1。
+var cliAgentLabels = map[string]string{
+	"claude":    "Claude",
+	"codex":     "Codex",
+	"codebuddy": "Codebuddy",
+}
+
+// terminalLifecycleKinds 轮终态 kind 集。
+// Python: :51 _TERMINAL_KINDS = {"finished", "failed", "aborted"}
+var terminalLifecycleKinds = map[string]bool{
+	"finished": true, "failed": true, "aborted": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ResolveExternalHarnessBinding 解析并强制一个会话的不可变 External Harness 绑定。
 // Python: :200-250 resolve_external_harness_binding。步骤对齐：
 // 读卡片在锁外（锁只护元数据比对段，不得跨 IO 持锁）→ 锁内读元数据比对 →
@@ -270,135 +333,6 @@ func LoadPersistedExternalHarnessBinding(sessionID string) (*ResolvedExternalHar
 	})
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// requestedRuntime _load_requested_runtime 的返回三元组。
-type requestedRuntime struct {
-	runtimeName string
-	packagePath string
-	runtime     *hschema.AgentRuntimeSpec
-}
-
-// errorText 取双语错误文案并代入占位符。
-// Python: :145-156 _error_text（preferred_language=="en" 走英文；读配置失败回中文）。
-// values 键为 Python format 名；{name!r} 用 %q 形态替换。
-func errorText(key string, values map[string]string) string {
-	pair, ok := errorTexts[key]
-	if !ok {
-		return key
-	}
-	text := pair[0]
-	if preferredLanguageEnglish() {
-		text = pair[1]
-	}
-	for name, value := range values {
-		text = strings.ReplaceAll(text, "{"+name+"!r}", fmt.Sprintf("%q", value))
-		text = strings.ReplaceAll(text, "{"+name+"}", value)
-	}
-	return text
-}
-
-// preferredLanguageEnglish 判定宿主首选语言是否英文。
-// Python: :148-155（get_config().preferred_language == "en"；异常回中文）。
-// Go 侧读 config 失败同样回中文（偏差 D-18-3：config API 形态差异）。
-func preferredLanguageEnglish() bool {
-	cfg, err := config.New("", config.WithNormalize(config.NormalizeConfig))
-	if err != nil {
-		return false
-	}
-	raw, err := cfg.Load()
-	if err != nil {
-		return false
-	}
-	lang, _ := raw["preferred_language"].(string)
-	return strings.TrimSpace(lang) == "en"
-}
-
-// requestedTemplateName 取请求中的 agent_template_name 并校验类型。
-// Python: :159-167 _requested_template_name（None→空串；非字符串→报错；strip 空归空）。
-func requestedTemplateName(params map[string]any) (string, error) {
-	if params == nil {
-		return "", nil
-	}
-	value, ok := params["agent_template_name"]
-	if !ok || value == nil {
-		return "", nil
-	}
-	text, ok := value.(string)
-	if !ok {
-		return "", fmt.Errorf("%s", errorText("template_name_type", nil))
-	}
-	text = strings.TrimSpace(text)
-	return text, nil
-}
-
-// loadRequestedRuntime 定位专家并从 manifest 卡片读 runtime（不整包加载）。
-// Python: :170-184 _load_requested_runtime（equipment 查表 → 目录解析 → 只读
-// manifest.json 卡片 → agent_template_runtime 校验；整包解析在 create_harness 内）。
-func loadRequestedRuntime(agentTemplateName string) (*requestedRuntime, error) {
-	runtimeName, err := equipmentpkg.ResolveEquipmentRuntimeID(agentTemplatesKind, agentTemplateName)
-	if err != nil {
-		return nil, err
-	}
-	packagePath, err := equipmentpkg.ResolveAgentTemplateDir(runtimeName)
-	if err != nil {
-		return nil, err
-	}
-	card, err := hresources.ReadAgentTemplateCard(filepath.Join(packagePath, "manifest.json"))
-	if err != nil {
-		return nil, err
-	}
-	runtime, err := equipmentpkg.AgentTemplateRuntime(card)
-	if err != nil {
-		return nil, err
-	}
-	return &requestedRuntime{runtimeName: runtimeName, packagePath: packagePath, runtime: runtime}, nil
-}
-
-// bindingConflictError 构造绑定冲突错误。
-// Python: :187-197 _binding_conflict_error。
-func bindingConflictError(boundTemplateName, boundProviderName string) error {
-	return &ExternalHarnessBindingError{Message: errorText("binding_conflict", map[string]string{
-		"template": boundTemplateName,
-		"provider": boundProviderName,
-	})}
-}
-
-// freshSessionMetadata 绕缓存读会话元数据（cache_bust=True 等价）。
-// 偏差 D-18-3：Go 无 update_session_metadata 任意键入口与 cache_bust 形参——
-// 读走 ReadSessionMetadata 直读磁盘，写走 updateSessionMetadataFields（写后清缓存）。
-func freshSessionMetadata(sessionID string) map[string]any {
-	return session.ReadSessionMetadata(session.GetSessionsDir(), sessionID)
-}
-
-// updateSessionMetadataFields 合并写任意键并清缓存。
-// 偏差 D-18-3：Python update_session_metadata(sync_write=True, cache_bust=True,
-// touch_last_message_at=False) → Go 直写盘（WriteSessionMetadata 同步）+ 清缓存；
-// 不触碰 last_message_at（本助手只写调用方给定键）。
-func updateSessionMetadataFields(sessionID string, fields map[string]any) {
-	metadata := session.ReadSessionMetadata(session.GetSessionsDir(), sessionID)
-	if metadata == nil {
-		metadata = map[string]any{}
-	}
-	for key, value := range fields {
-		metadata[key] = value
-	}
-	_ = session.WriteSessionMetadata(session.GetSessionsDir(), sessionID, metadata)
-	session.RemoveSessionMetadataCache(sessionID)
-}
-
-// storedString 从元数据 map 取字符串字段（非字符串归空串）。
-func storedString(stored map[string]any, key string) string {
-	text, _ := stored[key].(string)
-	return text
-}
-
-// sessionHarnessCheckpointKey 会话元数据中 checkpoint 键。
-// Python: :395/:490 metadata["session_harness_checkpoint"]
-const sessionHarnessCheckpointKey = "session_harness_checkpoint"
-
-// ──────────────────────────── 导出函数：checkpoint 半区 ────────────────────────────
-
 // SupportsCheckpoint 判断 harness 是否声明 CHECKPOINT 能力。
 // Python: :383-386 _supports_checkpoint（card.supports callable 探测）。
 func SupportsCheckpoint(harness harnessprotocol.HarnessProtocol) bool {
@@ -436,51 +370,6 @@ func LoadExternalHarnessCheckpoint(sessionID, agentTemplateName, providerName st
 		return nil
 	}
 	return checkpoint
-}
-
-// harnessCheckpointFromPayload 从元数据 payload 构造 HarnessCheckpoint。
-// Python: :407-417 HarnessCheckpoint(...)（KeyError/TypeError/ValueError→异常）。
-// sequence 兼容 int/float64/json.Number（JSON round-trip 数字形态，见覆盖率门禁记忆）。
-func harnessCheckpointFromPayload(payload map[string]any) (*harnessprotocol.HarnessCheckpoint, error) {
-	provider := storedString(payload, "provider")
-	schemaVersion := storedString(payload, "schema_version")
-	agentID := storedString(payload, "agent_id")
-	hostSessionID := storedString(payload, "host_session_id")
-	checkpointID := storedString(payload, "checkpoint_id")
-	if provider == "" || schemaVersion == "" || agentID == "" || hostSessionID == "" || checkpointID == "" {
-		return nil, fmt.Errorf("missing required checkpoint field")
-	}
-	sequence := 0
-	switch value := payload["sequence"].(type) {
-	case int:
-		sequence = value
-	case float64:
-		sequence = int(value)
-	case fmt.Stringer:
-		// 不可达：JSON 解析只产生 int/float64
-	default:
-		return nil, fmt.Errorf("invalid sequence %v", payload["sequence"])
-	}
-	data := JsonObjectOf(payload["data"])
-	var providerSessionID *string
-	if text, ok := payload["provider_session_id"].(string); ok {
-		providerSessionID = &text
-	}
-	var revision *string
-	if text, ok := payload["revision"].(string); ok {
-		revision = &text
-	}
-	return &harnessprotocol.HarnessCheckpoint{
-		Provider:          provider,
-		SchemaVersion:     schemaVersion,
-		AgentID:           agentID,
-		HostSessionID:     hostSessionID,
-		CheckpointID:      checkpointID,
-		Sequence:          sequence,
-		Data:              data,
-		ProviderSessionID: providerSessionID,
-		Revision:          revision,
-	}, nil
 }
 
 // JsonObjectOf 任意值→JsonObject（非 dict 归空 dict，对齐 Python `if isinstance(payload.get("data"), dict) else {}`）。
@@ -547,47 +436,6 @@ func PersistExternalHarnessCheckpoint(ctx context.Context, binding *ResolvedExte
 		sessionHarnessCheckpointKey: CheckpointMetadata(checkpoint, agentTemplateName, providerName),
 	})
 }
-
-// expectedExternalHarnessAgentID External Harness 的 agent 标识约定。
-// Python: :425-427/:478-480 f"external_harness:{provider}:{template}"。
-func expectedExternalHarnessAgentID(providerName, agentTemplateName string) string {
-	return "external_harness:" + providerName + ":" + agentTemplateName
-}
-
-// visibleError 对外可见错误文案：脱敏 + 去空白 + 空回退。
-// Python: :620-622 _visible_error（mask_sensitive(str(error))）。
-func visibleError(err error, fallback string) string {
-	message := strings.TrimSpace(utils.MaskSensitive(err.Error()))
-	if message == "" {
-		return fallback
-	}
-	return message
-}
-
-// ──────────────────────────── 常量：启动面 ────────────────────────────
-
-// providerToCliAgent provider 名 → 面板 cli_agent 名。
-// Python: :52-55 _PROVIDER_TO_CLI_AGENT = {claudecode→claude, codex→codex}；
-// 偏差 D-18-1：codebuddy 为 Go 扩面（15.22 收编口径）。
-var providerToCliAgent = map[string]string{
-	"claudecode": "claude",
-	"codex":      "codex",
-	"codebuddy":  "codebuddy",
-}
-
-// cliAgentLabels 面板 cli_agent 名 → 展示名。
-// Python: :56-59 _CLI_AGENT_LABELS；codebuddy 同 D-18-1。
-var cliAgentLabels = map[string]string{
-	"claude":    "Claude",
-	"codex":     "Codex",
-	"codebuddy": "Codebuddy",
-}
-
-// codexDefaultTurnIdleTimeout codex 默认轮空闲超时（秒）。
-// Python: :351 turn_idle_timeout_s = 300.0
-const codexDefaultTurnIdleTimeout = 300.0
-
-// ──────────────────────────── 导出函数：启动面 ────────────────────────────
 
 // MergeHostExternalCliConfig 把面板 external_cli_agent_* 配置合入 provider config。
 // Python: :331-380 _merge_host_external_cli_config。步骤对齐：映射无此 provider →
@@ -723,130 +571,6 @@ func StopExternalHarness(ctx context.Context, binding *ResolvedExternalHarnessBi
 	}
 	return io.Stop(ctx)
 }
-
-// ──────────────────────────── 非导出函数：启动面 ────────────────────────────
-
-// runtimeConfigOf 绑定中 runtime.config 的拷贝。
-// Python: :304-308 _runtime_config（RuntimeSpec 分支）；
-// 偏差（登记 D-18-5 同条）：鸭子 Mapping 分支不可达，Go 只收具体类型。
-func runtimeConfigOf(binding *ResolvedExternalHarnessBinding) map[string]any {
-	if binding == nil || binding.Runtime == nil {
-		return map[string]any{}
-	}
-	config := make(map[string]any, len(binding.Runtime.Config))
-	for key, value := range binding.Runtime.Config {
-		config[key] = value
-	}
-	return config
-}
-
-// hostExternalCliAgents 读面板 external_cli_agents 配置列表。
-// Python: :311-319 _host_external_cli_agents（沿 EXTERNAL_CLI_AGENTS_CONFIG_PATH
-// = modes.team.jiuwen_team.external_cli_agents 逐段取值；非映射/非列表归空）。
-func hostExternalCliAgents() []any {
-	cfg, err := config.New("", config.WithNormalize(config.NormalizeConfig))
-	if err != nil {
-		return nil
-	}
-	raw, err := cfg.Load()
-	if err != nil {
-		return nil
-	}
-	var current any = raw
-	for _, segment := range []string{"modes", "team", "jiuwen_team", "external_cli_agents"} {
-		mapping, ok := current.(map[string]any)
-		if !ok {
-			return nil
-		}
-		current = mapping[segment]
-	}
-	list, ok := current.([]any)
-	if !ok {
-		return nil
-	}
-	return list
-}
-
-// hostCliAgentEntry 在面板配置中找指定 cli_agent 的 entry。
-// Python: :322-328 _host_cli_agent_entry（字符串项 → {"cli_agent": name}；
-// dict 项按 cli_agent 字段匹配）。
-func hostCliAgentEntry(cliAgent string) map[string]any {
-	for _, item := range hostExternalCliAgents() {
-		if text, ok := item.(string); ok && text == cliAgent {
-			return map[string]any{"cli_agent": cliAgent}
-		}
-		if mapping, ok := item.(map[string]any); ok &&
-			storedString(mapping, "cli_agent") == cliAgent {
-			return mapping
-		}
-	}
-	return nil
-}
-
-// setDefault 键缺失时写入（Python dict.setdefault 等价；manifest 显式键优先）。
-func setDefault(target map[string]any, key string, value any) {
-	if _, present := target[key]; !present {
-		target[key] = value
-	}
-}
-
-// toPositiveFloat 面板超时值解析（int/float64/json.Number/字符串数字）。
-// Python: :354-358 float(raw) + try/except。
-func toPositiveFloat(raw any) (float64, error) {
-	switch value := raw.(type) {
-	case int:
-		return float64(value), nil
-	case float64:
-		return value, nil
-	case string:
-		parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		if err != nil {
-			return 0, err
-		}
-		return parsed, nil
-	default:
-		return 0, fmt.Errorf("invalid number: %v", raw)
-	}
-}
-
-// ──────────────────────────── 常量：流面/中断面 ────────────────────────────
-
-const (
-	// interactionChunkType 交互块类型。
-	// Python: :599/:745 chunk.type == INTERACTION（openjiuwen INTERACTION 常量）
-	interactionChunkType = "__interaction__"
-	// externalWorkspaceInputsKey inputs 中 project_dir 键。
-	// Python: :629-630 inputs.get("project_dir")
-	externalWorkspaceInputsKey = "project_dir"
-)
-
-// terminalLifecycleKinds 轮终态 kind 集。
-// Python: :51 _TERMINAL_KINDS = {"finished", "failed", "aborted"}
-var terminalLifecycleKinds = map[string]bool{
-	"finished": true, "failed": true, "aborted": true,
-}
-
-// ──────────────────────────── 结构体：会话运行态 ────────────────────────────
-
-// ExternalHarnessSessionState 会话子适配器上的 External Harness 运行态。
-// Python: interface_deep.py adapter 字段 _external_harness_binding / _external_harness /
-// _project_dir / _parent_session_id（鸭子 getattr → Go 具体类型，偏差 D-18-5）。
-type ExternalHarnessSessionState struct {
-	// Binding 已解析绑定（Task 3 面）
-	Binding *ResolvedExternalHarnessBinding
-	// IO 会话私有 IOAdapter（懒启动，nil=未启动）
-	IO *harnessproviders.HarnessIOAdapter
-	// ParentSessionID 父会话标识
-	ParentSessionID string
-	// ProjectDir 对话项目目录（一次采纳）
-	ProjectDir string
-	// ResolveLanguage 运行时语言解析（nil 回 "zh"；Python _resolve_runtime_language）
-	ResolveLanguage func() string
-	// Converter 交互 payload 转换函数（透传 utils.ParseStreamChunk）
-	Converter streamutils.InteractionConverterFunc
-}
-
-// ──────────────────────────── 导出函数：流面 ────────────────────────────
 
 // StreamTurnOutput 只投递当前请求边界内的有序输出。
 // Python: :573-598 stream_turn_output。步骤对齐：own 初值=resume；turn_lifecycle
@@ -1046,6 +770,315 @@ func (d *DeepAdapter) parseExternalChunk(chunk stream.OutputSchema, st *streamPa
 		st.hasStreamedContent)
 }
 
+// BindExternalWorkspace 采纳对话项目目录（一次；已有会话根不动）。
+// Python: :625-634 _bind_external_workspace。
+func BindExternalWorkspace(state *ExternalHarnessSessionState, inputs map[string]any) {
+	bindExternalWorkspace(state, inputs)
+}
+
+// ExternalWorkspace external harness 的 cwd 选择：项目目录优先，否则默认会话工作区。
+// Python: :637-641 _external_workspace（expanduser + resolve(strict=False)；
+// Go: Abs 近似，无 strict 语义——D-15.12-a 既有口径）。
+func ExternalWorkspace(state *ExternalHarnessSessionState, sessionID string) (string, error) {
+	projectDir := strings.TrimSpace(state.ProjectDir)
+	if projectDir != "" {
+		return filepath.Abs(projectDir)
+	}
+	return workspacepkg.DefaultProjectSessionWorkspaceDir(sessionID)
+}
+
+// ensureExternalHarness 取会话私有 IOAdapter，未启动则懒启动。
+// Python: :644-673 _ensure_external_harness。步骤对齐：已有 → 返回；binding 缺失 →
+// binding_missing；session_id 三级回退；语言解析回退 zh；启动后挂回 state。
+func (d *DeepAdapter) ensureExternalHarness(ctx context.Context,
+	state *ExternalHarnessSessionState, request *schema.AgentRequest) (*harnessproviders.HarnessIOAdapter, error) {
+	if state.IO != nil {
+		return state.IO, nil
+	}
+	if state.Binding == nil {
+		return nil, fmt.Errorf("%s", errorText("binding_missing", nil))
+	}
+	sessionID := state.ParentSessionID
+	if sessionID == "" && request.SessionID != nil && *request.SessionID != "" {
+		sessionID = *request.SessionID
+	}
+	if sessionID == "" {
+		sessionID = "default"
+	}
+	language := "zh"
+	if state.ResolveLanguage != nil {
+		language = state.ResolveLanguage()
+	}
+	io, err := StartExternalHarness(ctx, sessionID,
+		state.Binding.AgentTemplateName, state.Binding.ProviderName,
+		state.Binding, language,
+		mustExternalWorkspace(state, sessionID), environMap())
+	if err != nil {
+		return nil, err
+	}
+	state.IO = io
+	return io, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// errorText 取双语错误文案并代入占位符。
+// Python: :145-156 _error_text（preferred_language=="en" 走英文；读配置失败回中文）。
+// values 键为 Python format 名；{name!r} 用 %q 形态替换。
+func errorText(key string, values map[string]string) string {
+	pair, ok := errorTexts[key]
+	if !ok {
+		return key
+	}
+	text := pair[0]
+	if preferredLanguageEnglish() {
+		text = pair[1]
+	}
+	for name, value := range values {
+		text = strings.ReplaceAll(text, "{"+name+"!r}", fmt.Sprintf("%q", value))
+		text = strings.ReplaceAll(text, "{"+name+"}", value)
+	}
+	return text
+}
+
+// preferredLanguageEnglish 判定宿主首选语言是否英文。
+// Python: :148-155（get_config().preferred_language == "en"；异常回中文）。
+// Go 侧读 config 失败同样回中文（偏差 D-18-3：config API 形态差异）。
+func preferredLanguageEnglish() bool {
+	cfg, err := config.New("", config.WithNormalize(config.NormalizeConfig))
+	if err != nil {
+		return false
+	}
+	raw, err := cfg.Load()
+	if err != nil {
+		return false
+	}
+	lang, _ := raw["preferred_language"].(string)
+	return strings.TrimSpace(lang) == "en"
+}
+
+// requestedTemplateName 取请求中的 agent_template_name 并校验类型。
+// Python: :159-167 _requested_template_name（None→空串；非字符串→报错；strip 空归空）。
+func requestedTemplateName(params map[string]any) (string, error) {
+	if params == nil {
+		return "", nil
+	}
+	value, ok := params["agent_template_name"]
+	if !ok || value == nil {
+		return "", nil
+	}
+	text, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("%s", errorText("template_name_type", nil))
+	}
+	text = strings.TrimSpace(text)
+	return text, nil
+}
+
+// loadRequestedRuntime 定位专家并从 manifest 卡片读 runtime（不整包加载）。
+// Python: :170-184 _load_requested_runtime（equipment 查表 → 目录解析 → 只读
+// manifest.json 卡片 → agent_template_runtime 校验；整包解析在 create_harness 内）。
+func loadRequestedRuntime(agentTemplateName string) (*requestedRuntime, error) {
+	runtimeName, err := equipmentpkg.ResolveEquipmentRuntimeID(agentTemplatesKind, agentTemplateName)
+	if err != nil {
+		return nil, err
+	}
+	packagePath, err := equipmentpkg.ResolveAgentTemplateDir(runtimeName)
+	if err != nil {
+		return nil, err
+	}
+	card, err := hresources.ReadAgentTemplateCard(filepath.Join(packagePath, "manifest.json"))
+	if err != nil {
+		return nil, err
+	}
+	runtime, err := equipmentpkg.AgentTemplateRuntime(card)
+	if err != nil {
+		return nil, err
+	}
+	return &requestedRuntime{runtimeName: runtimeName, packagePath: packagePath, runtime: runtime}, nil
+}
+
+// bindingConflictError 构造绑定冲突错误。
+// Python: :187-197 _binding_conflict_error。
+func bindingConflictError(boundTemplateName, boundProviderName string) error {
+	return &ExternalHarnessBindingError{Message: errorText("binding_conflict", map[string]string{
+		"template": boundTemplateName,
+		"provider": boundProviderName,
+	})}
+}
+
+// freshSessionMetadata 绕缓存读会话元数据（cache_bust=True 等价）。
+// 偏差 D-18-3：Go 无 update_session_metadata 任意键入口与 cache_bust 形参——
+// 读走 ReadSessionMetadata 直读磁盘，写走 updateSessionMetadataFields（写后清缓存）。
+func freshSessionMetadata(sessionID string) map[string]any {
+	return session.ReadSessionMetadata(session.GetSessionsDir(), sessionID)
+}
+
+// updateSessionMetadataFields 合并写任意键并清缓存。
+// 偏差 D-18-3：Python update_session_metadata(sync_write=True, cache_bust=True,
+// touch_last_message_at=False) → Go 直写盘（WriteSessionMetadata 同步）+ 清缓存；
+// 不触碰 last_message_at（本助手只写调用方给定键）。
+func updateSessionMetadataFields(sessionID string, fields map[string]any) {
+	metadata := session.ReadSessionMetadata(session.GetSessionsDir(), sessionID)
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	for key, value := range fields {
+		metadata[key] = value
+	}
+	_ = session.WriteSessionMetadata(session.GetSessionsDir(), sessionID, metadata)
+	session.RemoveSessionMetadataCache(sessionID)
+}
+
+// storedString 从元数据 map 取字符串字段（非字符串归空串）。
+func storedString(stored map[string]any, key string) string {
+	text, _ := stored[key].(string)
+	return text
+}
+
+// harnessCheckpointFromPayload 从元数据 payload 构造 HarnessCheckpoint。
+// Python: :407-417 HarnessCheckpoint(...)（KeyError/TypeError/ValueError→异常）。
+// sequence 兼容 int/float64/json.Number（JSON round-trip 数字形态，见覆盖率门禁记忆）。
+func harnessCheckpointFromPayload(payload map[string]any) (*harnessprotocol.HarnessCheckpoint, error) {
+	provider := storedString(payload, "provider")
+	schemaVersion := storedString(payload, "schema_version")
+	agentID := storedString(payload, "agent_id")
+	hostSessionID := storedString(payload, "host_session_id")
+	checkpointID := storedString(payload, "checkpoint_id")
+	if provider == "" || schemaVersion == "" || agentID == "" || hostSessionID == "" || checkpointID == "" {
+		return nil, fmt.Errorf("missing required checkpoint field")
+	}
+	sequence := 0
+	switch value := payload["sequence"].(type) {
+	case int:
+		sequence = value
+	case float64:
+		sequence = int(value)
+	case fmt.Stringer:
+		// 不可达：JSON 解析只产生 int/float64
+	default:
+		return nil, fmt.Errorf("invalid sequence %v", payload["sequence"])
+	}
+	data := JsonObjectOf(payload["data"])
+	var providerSessionID *string
+	if text, ok := payload["provider_session_id"].(string); ok {
+		providerSessionID = &text
+	}
+	var revision *string
+	if text, ok := payload["revision"].(string); ok {
+		revision = &text
+	}
+	return &harnessprotocol.HarnessCheckpoint{
+		Provider:          provider,
+		SchemaVersion:     schemaVersion,
+		AgentID:           agentID,
+		HostSessionID:     hostSessionID,
+		CheckpointID:      checkpointID,
+		Sequence:          sequence,
+		Data:              data,
+		ProviderSessionID: providerSessionID,
+		Revision:          revision,
+	}, nil
+}
+
+// expectedExternalHarnessAgentID External Harness 的 agent 标识约定。
+// Python: :425-427/:478-480 f"external_harness:{provider}:{template}"。
+func expectedExternalHarnessAgentID(providerName, agentTemplateName string) string {
+	return "external_harness:" + providerName + ":" + agentTemplateName
+}
+
+// visibleError 对外可见错误文案：脱敏 + 去空白 + 空回退。
+// Python: :620-622 _visible_error（mask_sensitive(str(error))）。
+func visibleError(err error, fallback string) string {
+	message := strings.TrimSpace(utils.MaskSensitive(err.Error()))
+	if message == "" {
+		return fallback
+	}
+	return message
+}
+
+// runtimeConfigOf 绑定中 runtime.config 的拷贝。
+// Python: :304-308 _runtime_config（RuntimeSpec 分支）；
+// 偏差（登记 D-18-5 同条）：鸭子 Mapping 分支不可达，Go 只收具体类型。
+func runtimeConfigOf(binding *ResolvedExternalHarnessBinding) map[string]any {
+	if binding == nil || binding.Runtime == nil {
+		return map[string]any{}
+	}
+	config := make(map[string]any, len(binding.Runtime.Config))
+	for key, value := range binding.Runtime.Config {
+		config[key] = value
+	}
+	return config
+}
+
+// hostExternalCliAgents 读面板 external_cli_agents 配置列表。
+// Python: :311-319 _host_external_cli_agents（沿 EXTERNAL_CLI_AGENTS_CONFIG_PATH
+// = modes.team.jiuwen_team.external_cli_agents 逐段取值；非映射/非列表归空）。
+func hostExternalCliAgents() []any {
+	cfg, err := config.New("", config.WithNormalize(config.NormalizeConfig))
+	if err != nil {
+		return nil
+	}
+	raw, err := cfg.Load()
+	if err != nil {
+		return nil
+	}
+	var current any = raw
+	for _, segment := range []string{"modes", "team", "jiuwen_team", "external_cli_agents"} {
+		mapping, ok := current.(map[string]any)
+		if !ok {
+			return nil
+		}
+		current = mapping[segment]
+	}
+	list, ok := current.([]any)
+	if !ok {
+		return nil
+	}
+	return list
+}
+
+// hostCliAgentEntry 在面板配置中找指定 cli_agent 的 entry。
+// Python: :322-328 _host_cli_agent_entry（字符串项 → {"cli_agent": name}；
+// dict 项按 cli_agent 字段匹配）。
+func hostCliAgentEntry(cliAgent string) map[string]any {
+	for _, item := range hostExternalCliAgents() {
+		if text, ok := item.(string); ok && text == cliAgent {
+			return map[string]any{"cli_agent": cliAgent}
+		}
+		if mapping, ok := item.(map[string]any); ok &&
+			storedString(mapping, "cli_agent") == cliAgent {
+			return mapping
+		}
+	}
+	return nil
+}
+
+// setDefault 键缺失时写入（Python dict.setdefault 等价；manifest 显式键优先）。
+func setDefault(target map[string]any, key string, value any) {
+	if _, present := target[key]; !present {
+		target[key] = value
+	}
+}
+
+// toPositiveFloat 面板超时值解析（int/float64/json.Number/字符串数字）。
+// Python: :354-358 float(raw) + try/except。
+func toPositiveFloat(raw any) (float64, error) {
+	switch value := raw.(type) {
+	case int:
+		return float64(value), nil
+	case float64:
+		return value, nil
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil {
+			return 0, err
+		}
+		return parsed, nil
+	default:
+		return 0, fmt.Errorf("invalid number: %v", raw)
+	}
+}
+
 // projectExternalUserInput 把 harness user_input 中断投影成 ask_user 卡片。
 // Python: :743-766 _project_external_user_input。payload 双形态（对象 id/value 属性
 // 或 dict 键）；value.kind == "user_input" 才投影。
@@ -1219,12 +1252,6 @@ func (d *DeepAdapter) ProcessExternalHarnessInterrupt(ctx context.Context,
 	return interruptResponse(true, errorText("cancel_requested", nil))
 }
 
-// BindExternalWorkspace 采纳对话项目目录（一次；已有会话根不动）。
-// Python: :625-634 _bind_external_workspace。
-func BindExternalWorkspace(state *ExternalHarnessSessionState, inputs map[string]any) {
-	bindExternalWorkspace(state, inputs)
-}
-
 // bindExternalWorkspace 内部实现。
 func bindExternalWorkspace(state *ExternalHarnessSessionState, inputs map[string]any) {
 	if strings.TrimSpace(state.ProjectDir) != "" {
@@ -1237,50 +1264,6 @@ func bindExternalWorkspace(state *ExternalHarnessSessionState, inputs map[string
 	if selected = strings.TrimSpace(selected); selected != "" {
 		state.ProjectDir = selected
 	}
-}
-
-// ExternalWorkspace external harness 的 cwd 选择：项目目录优先，否则默认会话工作区。
-// Python: :637-641 _external_workspace（expanduser + resolve(strict=False)；
-// Go: Abs 近似，无 strict 语义——D-15.12-a 既有口径）。
-func ExternalWorkspace(state *ExternalHarnessSessionState, sessionID string) (string, error) {
-	projectDir := strings.TrimSpace(state.ProjectDir)
-	if projectDir != "" {
-		return filepath.Abs(projectDir)
-	}
-	return workspacepkg.DefaultProjectSessionWorkspaceDir(sessionID)
-}
-
-// ensureExternalHarness 取会话私有 IOAdapter，未启动则懒启动。
-// Python: :644-673 _ensure_external_harness。步骤对齐：已有 → 返回；binding 缺失 →
-// binding_missing；session_id 三级回退；语言解析回退 zh；启动后挂回 state。
-func (d *DeepAdapter) ensureExternalHarness(ctx context.Context,
-	state *ExternalHarnessSessionState, request *schema.AgentRequest) (*harnessproviders.HarnessIOAdapter, error) {
-	if state.IO != nil {
-		return state.IO, nil
-	}
-	if state.Binding == nil {
-		return nil, fmt.Errorf("%s", errorText("binding_missing", nil))
-	}
-	sessionID := state.ParentSessionID
-	if sessionID == "" && request.SessionID != nil && *request.SessionID != "" {
-		sessionID = *request.SessionID
-	}
-	if sessionID == "" {
-		sessionID = "default"
-	}
-	language := "zh"
-	if state.ResolveLanguage != nil {
-		language = state.ResolveLanguage()
-	}
-	io, err := StartExternalHarness(ctx, sessionID,
-		state.Binding.AgentTemplateName, state.Binding.ProviderName,
-		state.Binding, language,
-		mustExternalWorkspace(state, sessionID), environMap())
-	if err != nil {
-		return nil, err
-	}
-	state.IO = io
-	return io, nil
 }
 
 // mustExternalWorkspace cwd 解析失败回退空串（Python resolve 失败抛错——

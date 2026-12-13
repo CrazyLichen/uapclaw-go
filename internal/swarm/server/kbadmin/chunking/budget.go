@@ -4,15 +4,6 @@
 // at the embedding boundary.
 package chunking
 
-// tokenRuneBudget converts cfg.TokenLimit into a conservative rune budget for
-// the configured language. Zero means no explicit budget.
-func tokenRuneBudget(cfg SplitterConfig) int {
-	if cfg.TokenLimit <= 0 {
-		return 0
-	}
-	return CharsForTokenLimit(cfg.TokenLimit, TokenBudgetLanguage(cfg))
-}
-
 // TokenBudgetLanguage returns the language used to estimate the configured
 // token budget. A document's detected language does not override the config.
 func TokenBudgetLanguage(cfg SplitterConfig) string {
@@ -20,6 +11,16 @@ func TokenBudgetLanguage(cfg SplitterConfig) string {
 		return cfg.Languages[0]
 	}
 	return LangMixed
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// tokenRuneBudget converts cfg.TokenLimit into a conservative rune budget for
+// the configured language. Zero means no explicit budget.
+func tokenRuneBudget(cfg SplitterConfig) int {
+	if cfg.TokenLimit <= 0 {
+		return 0
+	}
+	return CharsForTokenLimit(cfg.TokenLimit, TokenBudgetLanguage(cfg))
 }
 
 // splitOversizeUnits hard-splits source-backed units above limit runes. It is

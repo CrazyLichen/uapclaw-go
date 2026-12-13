@@ -69,7 +69,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// controlToolNames agent_mode 三工具闭集
 	//
@@ -88,8 +87,10 @@ var (
 	agentModeRailType = reflect.TypeOf((*rails.AgentModeRail)(nil))
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 编译期断言：确保 agentinterfaces 包被引用
+var _ agentinterfaces.BaseAgent
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SetCodeControlToolTypes 在装配期登记三个控制工具的具体类型。
 //
 // 与 SetReadonlyToolTypes / SetNativePathExecutors 同一设计：
@@ -150,7 +151,6 @@ func TrustedCodeRoute(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // codeOwnerBridgeValid 校验 owner / callback agent 桥接与适配器模式。
 //
 // Python: trusted_code_route 的前半段
@@ -212,6 +212,3 @@ func registeredCodeControlToolType(toolName string) reflect.Type {
 	defer codeControlToolTypesMu.RUnlock()
 	return codeControlToolTypes[toolName]
 }
-
-// 编译期断言：确保 agentinterfaces 包被引用
-var _ agentinterfaces.BaseAgent

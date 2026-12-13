@@ -29,8 +29,23 @@ const (
 	constDefaultBrowserIter = 25
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RegisterSubagentProviders 注册 code_subagents 全部 subagent provider。
+// Python: code_subagents.py @harness_element(kind=SUBAGENT) 段（:104-325）。
+func RegisterSubagentProviders() {
+	hschema.RegisterSubagentProvider(constCodeAgent, subagentProviderAdapter(buildCodeAgent))
+	hschema.RegisterSubagentProvider(constStatuslineAgent, subagentProviderAdapter(buildStatuslineSetupAgent))
+	hschema.RegisterSubagentProvider(constSwarmBrowserAgent, subagentProviderAdapter(buildSwarmBrowserAgent))
+	hschema.RegisterSubagentProvider(constSwarmCuaAgent, subagentProviderAdapter(buildSwarmCuaAgent))
+}
 
+// BrowserKeyOf 导出 browser_key 派生（测试与诊断用）。
+// Python: _browser_key (code_subagents.py:200-222)
+func BrowserKeyOf(sessionID, memberName, role string) string {
+	return browserKeyOf(sessionID, memberName, role)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // parentModelOf 从构建上下文 extras 取父模型。
 // Python: ctx.extras.get(_PARENT_MODEL_EXTRAS_KEY)（各工厂首行守卫）。
 func parentModelOf(view *buildctx.SwarmBuildContext) *llm.Model {
@@ -197,21 +212,4 @@ func buildSwarmCuaAgent(factoryKwargs map[string]any, view *buildctx.SwarmBuildC
 	}
 	spec.FactoryKwargs["auto_create_workspace"] = false
 	return spec, nil
-}
-
-// ──────────────────────────── 导出函数（注册） ────────────────────────────
-
-// RegisterSubagentProviders 注册 code_subagents 全部 subagent provider。
-// Python: code_subagents.py @harness_element(kind=SUBAGENT) 段（:104-325）。
-func RegisterSubagentProviders() {
-	hschema.RegisterSubagentProvider(constCodeAgent, subagentProviderAdapter(buildCodeAgent))
-	hschema.RegisterSubagentProvider(constStatuslineAgent, subagentProviderAdapter(buildStatuslineSetupAgent))
-	hschema.RegisterSubagentProvider(constSwarmBrowserAgent, subagentProviderAdapter(buildSwarmBrowserAgent))
-	hschema.RegisterSubagentProvider(constSwarmCuaAgent, subagentProviderAdapter(buildSwarmCuaAgent))
-}
-
-// BrowserKeyOf 导出 browser_key 派生（测试与诊断用）。
-// Python: _browser_key (code_subagents.py:200-222)
-func BrowserKeyOf(sessionID, memberName, role string) string {
-	return browserKeyOf(sessionID, memberName, role)
 }

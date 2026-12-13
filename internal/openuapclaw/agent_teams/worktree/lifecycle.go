@@ -16,10 +16,32 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
+// LifecycleProvider lifecycle 消费的 configurator 窄接口面（Python AgentConfigurator
+// duck-typing 的 Go 等价；agent.AgentConfigurator 经包内适配器实现，D-25.7-i）。
+type LifecycleProvider interface {
+	TeamContextProvider
+	// Spec 返回团队蓝图 spec（可能 nil）
+	Spec() *atschema.TeamAgentSpec
+	// WorktreeManager 返回（或惰性构造）worktree 管理器
+	WorktreeManager() *worktree.WorktreeManager
+}
+
+// TeammateWorktreeLifecycle 为 teammate 创建与收编 leader 托管的 worktree。
+// Python: lifecycle.py TeammateWorktreeLifecycle (:74-79)
+type TeammateWorktreeLifecycle struct {
+	// configurator 团队装配器（窄接口）
+	configurator LifecycleProvider
+	// memberWorktreeInfo 成员名 → 宿主侧托管元数据缓存
+	// Python: _member_worktree_info dict
+	memberWorktreeInfo map[string]*MemberWorktreeInfo
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // WorktreeContributionState teammate worktree 分支的贡献分类。
 // Python: lifecycle.py WorktreeContributionState (str Enum, :66-72)
 type WorktreeContributionState string
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// WorktreeContributionContributed 分支相对基线有新提交
 	WorktreeContributionContributed WorktreeContributionState = "contributed"
@@ -29,8 +51,7 @@ const (
 	WorktreeContributionUnknown WorktreeContributionState = "unknown"
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // teamRuntimeFiles 团队运行时文件集合（不算用户改动）。
 // Python: lifecycle.py _TEAM_RUNTIME_FILES (:40-48)
 var teamRuntimeFiles = map[string]bool{
@@ -56,30 +77,7 @@ var teamRuntimeDirs = map[string]bool{
 	"todo":           true,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// LifecycleProvider lifecycle 消费的 configurator 窄接口面（Python AgentConfigurator
-// duck-typing 的 Go 等价；agent.AgentConfigurator 经包内适配器实现，D-25.7-i）。
-type LifecycleProvider interface {
-	TeamContextProvider
-	// Spec 返回团队蓝图 spec（可能 nil）
-	Spec() *atschema.TeamAgentSpec
-	// WorktreeManager 返回（或惰性构造）worktree 管理器
-	WorktreeManager() *worktree.WorktreeManager
-}
-
-// TeammateWorktreeLifecycle 为 teammate 创建与收编 leader 托管的 worktree。
-// Python: lifecycle.py TeammateWorktreeLifecycle (:74-79)
-type TeammateWorktreeLifecycle struct {
-	// configurator 团队装配器（窄接口）
-	configurator LifecycleProvider
-	// memberWorktreeInfo 成员名 → 宿主侧托管元数据缓存
-	// Python: _member_worktree_info dict
-	memberWorktreeInfo map[string]*MemberWorktreeInfo
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTeammateWorktreeLifecycle 构造 lifecycle。
 // Python: lifecycle.py __init__(configurator) (:77-79)
 func NewTeammateWorktreeLifecycle(configurator LifecycleProvider) *TeammateWorktreeLifecycle {
@@ -240,6 +238,7 @@ func (l *TeammateWorktreeLifecycle) sessionDisablesTeammateWorktree() bool {
 	return false
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // memberNeedsWorktree 成员是否应跑在 worktree 里。
 // Python: lifecycle.py _member_needs_worktree(teammate, role) (:91-98)
 func memberNeedsWorktree(role atschema.TeamRole, worktreeOptions *database.MemberWorktreeOptions) bool {

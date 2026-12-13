@@ -17,65 +17,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// hashProtocol 安全资产哈希协议前缀（对齐 scanner.py:23）
-	hashProtocol = "openjiuwen-symphony-safe-assets-v1\x00"
-	// sourceSnapshotProtocol 快照协议（对齐 scanner.py:24）
-	sourceSnapshotProtocol = "symphony-source-snapshot-v1"
-	// readChunkSize 分块读取大小（对齐 scanner.py:25）
-	readChunkSize = 1024 * 1024
-	// 各默认上限（对齐 scanner.py:26-32）
-	defaultMaxAssetFiles       = 10000
-	defaultMaxAssetFileBytes   = 256 * 1024 * 1024
-	defaultMaxTotalAssetBytes  = 512 * 1024 * 1024
-	defaultMaxScanDirectories  = 50000
-	defaultMaxDirectoryEntries = 20000
-	defaultMaxEntrypoints      = 10000
-	defaultMaxScanAssetFiles   = 100000
-	defaultMaxScanAssetBytes   = 2 * 1024 * 1024 * 1024
-)
-
-// excludedDirectoryNames 排除目录名集（对齐 _EXCLUDED_DIRECTORY_NAMES）
-var excludedDirectoryNames = map[string]bool{
-	".cache": true, ".git": true, ".hg": true, ".mypy_cache": true,
-	".pytest_cache": true, ".ruff_cache": true, ".svn": true, ".tox": true,
-	".venv": true, ".ssh": true, "__pycache__": true, "cache": true,
-	"caches": true, "credential": true, "credentials": true, "key": true,
-	"keys": true, "node_modules": true, "private_keys": true, "secret": true,
-	"secrets": true,
-}
-
-// sensitiveFileTokens 敏感文件 token 集（对齐 _SENSITIVE_FILE_TOKENS）
-var sensitiveFileTokens = map[string]bool{
-	"credential": true, "credentials": true, "key": true, "keys": true,
-	"password": true, "private": true, "secret": true, "secrets": true,
-	"token": true, "tokens": true,
-}
-
-// keyMaterialSuffixes 密钥材料后缀（对齐 _KEY_MATERIAL_SUFFIXES）
-var keyMaterialSuffixes = map[string]bool{
-	".der": true, ".jks": true, ".key": true, ".keystore": true, ".p12": true,
-	".pem": true, ".pfx": true, ".pkcs12": true, ".ppk": true, ".pub": true,
-}
-
-// sensitiveExactFilenames 精确敏感文件名（对齐 _SENSITIVE_EXACT_FILENAMES）
-var sensitiveExactFilenames = map[string]bool{
-	".netrc": true, ".npmrc": true, ".pypirc": true, "authorized_keys": true,
-	"id_dsa": true, "id_ecdsa": true, "id_ed25519": true, "id_rsa": true,
-}
-
-// sensitiveDirTokens 目录敏感 token 集（对齐 _exclude_directory 内联集合）
-var sensitiveDirTokens = map[string]bool{
-	"credential": true, "credentials": true, "key": true, "keys": true,
-	"password": true, "passwords": true, "private": true, "secret": true,
-	"secrets": true, "token": true, "tokens": true,
-}
-
-// ScanDiagnostic 类型别名（对齐 scanner.py:53）
-type ScanDiagnostic = ManifestDiagnostic
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // scanBudget 扫描预算（对齐 _ScanBudget，可变）
 type scanBudget struct {
 	directories int
@@ -175,8 +116,244 @@ type contentHashResult struct {
 // ok 是否产出有效哈希（对齐 _ContentHashResult.ok）
 func (c *contentHashResult) ok() bool { return c.contentHash != "" }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// hash64 sha256 包装
+type hash64 struct {
+	h interface {
+		Write([]byte) (int, error)
+		Sum([]byte) []byte
+	}
+}
 
+// hex 十六进制摘要
+func (s *hash64) hex() string {
+	return hex.EncodeToString(s.h.Sum(nil))
+}
+
+// assetPair 资产对
+type assetPair struct {
+	path     string
+	absolute string
+}
+
+// collectSafeAssetPaths 收集安全资产路径（对齐 _collect_safe_asset_paths）
+func (s *SkillFolderScanner) collectSafeAssetPaths(skillRoot, scanRoot string, budget *scanBudget) ([]assetPair, []ScanDiagnostic, error) {
+	assets := []assetPair{}
+	diagnostics := []ScanDiagnostic{}
+	pending := []string{skillRoot}
+	for len(pending) > 0 {
+		directory := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		children, err := readDirectoryEntries(directory, s.MaxScanDirectories, s.MaxDirectoryEntries, budget)
+		if err != nil {
+			if _, isInventory := err.(*exception.BaseError); isInventory && strings.Contains(err.Error(), "limit") {
+				return nil, nil, err
+			}
+			diagnostics = append(diagnostics, ScanDiagnostic{
+				Code:    "asset_directory_read_failed",
+				Message: "asset directory could not be read while computing content hash",
+				Path:    relativeDisplay(directory, skillRoot),
+			})
+			continue
+		}
+		subdirectories := []string{}
+		for _, entry := range children {
+			child := filepath.Join(directory, entry.name)
+			relativePath := relativeDisplay(child, skillRoot)
+			if !entry.valid {
+				diagnostics = append(diagnostics, ScanDiagnostic{
+					Code:    "asset_inspection_failed",
+					Message: "asset could not be inspected while computing content hash",
+					Path:    relativePath,
+				})
+				continue
+			}
+			if entry.isLink {
+				continue
+			}
+			if entry.mode.IsDir() {
+				if !excludeDirectory(entry.name) {
+					subdirectories = append(subdirectories, child)
+				}
+				continue
+			}
+			if entry.mode.IsRegular() && !excludeFile(entry.name) {
+				if budget.assetFiles >= s.MaxScanAssetFiles {
+					return nil, nil, inventoryError("safe assets exceed the configured whole-scan file limit")
+				}
+				budget.assetFiles++
+				assets = append(assets, assetPair{path: relativePath, absolute: child})
+				if len(assets) > s.MaxAssetFiles {
+					diagnostics = append(diagnostics, ScanDiagnostic{
+						Code:    "asset_file_limit_exceeded",
+						Message: "safe assets exceed the configured fingerprint hash file limit",
+						Path:    ".",
+					})
+					return assets, diagnostics, nil
+				}
+			}
+		}
+		for i := len(subdirectories) - 1; i >= 0; i-- {
+			pending = append(pending, subdirectories[i])
+		}
+	}
+	sort.Slice(assets, func(i, j int) bool {
+		a, b := assets[i].path, assets[j].path
+		if !strings.EqualFold(a, b) {
+			return strings.ToLower(a) < strings.ToLower(b)
+		}
+		return a < b
+	})
+	return assets, diagnostics, nil
+}
+
+// discoverEntrypoints 入口发现（对齐 _discover_entrypoints）
+func (s *SkillFolderScanner) discoverEntrypoints(root string, budget *scanBudget) ([]string, []ScanDiagnostic, error) {
+	entrypoints := []string{}
+	diagnostics := []ScanDiagnostic{}
+	type pendingDir struct {
+		path  string
+		depth int
+	}
+	pending := []pendingDir{{path: root, depth: 0}}
+	for len(pending) > 0 {
+		current := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		children, err := readDirectoryEntries(current.path, s.MaxScanDirectories, s.MaxDirectoryEntries, budget)
+		if err != nil {
+			if current.path == root {
+				return nil, nil, inventoryError("scan root changed or became unreadable during Skill discovery")
+			}
+			if strings.Contains(err.Error(), "limit") {
+				return nil, nil, err
+			}
+			diagnostics = append(diagnostics, ScanDiagnostic{
+				Code:    "directory_read_failed",
+				Message: "directory could not be read during Skill discovery",
+				Path:    relativeDisplay(current.path, root),
+			})
+			continue
+		}
+		subdirectories := []string{}
+		for _, entry := range children {
+			child := filepath.Join(current.path, entry.name)
+			display := relativeDisplay(child, root)
+			if !entry.valid {
+				diagnostics = append(diagnostics, ScanDiagnostic{
+					Code:    "path_inspection_failed",
+					Message: "path could not be inspected during Skill discovery",
+					Path:    display,
+				})
+				continue
+			}
+			if entry.isLink {
+				diagnostics = append(diagnostics, ScanDiagnostic{
+					Code:     "symlink_skipped",
+					Message:  "symlink or reparse point was not traversed during Skill discovery",
+					Severity: "warning",
+					Path:     display,
+				})
+				continue
+			}
+			if entry.mode.IsRegular() && entry.name == "SKILL.md" {
+				if len(entrypoints) >= s.MaxEntrypoints {
+					return nil, nil, inventoryError("Skill discovery exceeds the configured entrypoint limit")
+				}
+				entrypoints = append(entrypoints, child)
+				continue
+			}
+			if !entry.mode.IsDir() || excludeDirectory(entry.name) {
+				continue
+			}
+			if s.MaxDepth == nil || current.depth < *s.MaxDepth {
+				subdirectories = append(subdirectories, child)
+			}
+		}
+		for i := len(subdirectories) - 1; i >= 0; i-- {
+			pending = append(pending, pendingDir{path: subdirectories[i], depth: current.depth + 1})
+		}
+	}
+	sort.Slice(entrypoints, func(i, j int) bool {
+		a, b := relativeDisplay(entrypoints[i], root), relativeDisplay(entrypoints[j], root)
+		if !strings.EqualFold(a, b) {
+			return strings.ToLower(a) < strings.ToLower(b)
+		}
+		return a < b
+	})
+	return entrypoints, diagnostics, nil
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ScanDiagnostic 类型别名（对齐 scanner.py:53）
+type ScanDiagnostic = ManifestDiagnostic
+
+// 错误哨兵
+type sentinelError string
+
+func (e sentinelError) Error() string { return string(e) }
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// hashProtocol 安全资产哈希协议前缀（对齐 scanner.py:23）
+	hashProtocol = "openjiuwen-symphony-safe-assets-v1\x00"
+	// sourceSnapshotProtocol 快照协议（对齐 scanner.py:24）
+	sourceSnapshotProtocol = "symphony-source-snapshot-v1"
+	// readChunkSize 分块读取大小（对齐 scanner.py:25）
+	readChunkSize = 1024 * 1024
+	// 各默认上限（对齐 scanner.py:26-32）
+	defaultMaxAssetFiles       = 10000
+	defaultMaxAssetFileBytes   = 256 * 1024 * 1024
+	defaultMaxTotalAssetBytes  = 512 * 1024 * 1024
+	defaultMaxScanDirectories  = 50000
+	defaultMaxDirectoryEntries = 20000
+	defaultMaxEntrypoints      = 10000
+	defaultMaxScanAssetFiles   = 100000
+	defaultMaxScanAssetBytes   = 2 * 1024 * 1024 * 1024
+)
+
+const (
+	errAbort          = sentinelError("abort")
+	errReadFailed     = sentinelError("read_failed")
+	errInventoryLimit = sentinelError("inventory_limit")
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// excludedDirectoryNames 排除目录名集（对齐 _EXCLUDED_DIRECTORY_NAMES）
+var excludedDirectoryNames = map[string]bool{
+	".cache": true, ".git": true, ".hg": true, ".mypy_cache": true,
+	".pytest_cache": true, ".ruff_cache": true, ".svn": true, ".tox": true,
+	".venv": true, ".ssh": true, "__pycache__": true, "cache": true,
+	"caches": true, "credential": true, "credentials": true, "key": true,
+	"keys": true, "node_modules": true, "private_keys": true, "secret": true,
+	"secrets": true,
+}
+
+// sensitiveFileTokens 敏感文件 token 集（对齐 _SENSITIVE_FILE_TOKENS）
+var sensitiveFileTokens = map[string]bool{
+	"credential": true, "credentials": true, "key": true, "keys": true,
+	"password": true, "private": true, "secret": true, "secrets": true,
+	"token": true, "tokens": true,
+}
+
+// keyMaterialSuffixes 密钥材料后缀（对齐 _KEY_MATERIAL_SUFFIXES）
+var keyMaterialSuffixes = map[string]bool{
+	".der": true, ".jks": true, ".key": true, ".keystore": true, ".p12": true,
+	".pem": true, ".pfx": true, ".pkcs12": true, ".ppk": true, ".pub": true,
+}
+
+// sensitiveExactFilenames 精确敏感文件名（对齐 _SENSITIVE_EXACT_FILENAMES）
+var sensitiveExactFilenames = map[string]bool{
+	".netrc": true, ".npmrc": true, ".pypirc": true, "authorized_keys": true,
+	"id_dsa": true, "id_ecdsa": true, "id_ed25519": true, "id_rsa": true,
+}
+
+// sensitiveDirTokens 目录敏感 token 集（对齐 _exclude_directory 内联集合）
+var sensitiveDirTokens = map[string]bool{
+	"credential": true, "credentials": true, "key": true, "keys": true,
+	"password": true, "passwords": true, "private": true, "secret": true,
+	"secrets": true, "token": true, "tokens": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSkillFolderScanner 构造（对齐 scanner.py:124 __init__：默认上限）
 func NewSkillFolderScanner(root string, parser *SkillManifestParser, maxDepth *int, capabilityType, source string) (*SkillFolderScanner, error) {
 	if parser == nil {
@@ -508,183 +685,7 @@ func (s *SkillFolderScanner) hashSafeAssets(skillRoot, scanRoot, expectedEntrypo
 	return &contentHashResult{contentHash: fmt.Sprintf("%x", digest.Sum(nil)), assetPaths: paths, diagnostics: diagnostics}, nil
 }
 
-// 错误哨兵
-type sentinelError string
-
-func (e sentinelError) Error() string { return string(e) }
-
-const (
-	errAbort          = sentinelError("abort")
-	errReadFailed     = sentinelError("read_failed")
-	errInventoryLimit = sentinelError("inventory_limit")
-)
-
-// hash64 sha256 包装
-type hash64 struct {
-	h interface {
-		Write([]byte) (int, error)
-		Sum([]byte) []byte
-	}
-}
-
-// hex 十六进制摘要
-func (s *hash64) hex() string {
-	return hex.EncodeToString(s.h.Sum(nil))
-}
-
-// assetPair 资产对
-type assetPair struct {
-	path     string
-	absolute string
-}
-
-// collectSafeAssetPaths 收集安全资产路径（对齐 _collect_safe_asset_paths）
-func (s *SkillFolderScanner) collectSafeAssetPaths(skillRoot, scanRoot string, budget *scanBudget) ([]assetPair, []ScanDiagnostic, error) {
-	assets := []assetPair{}
-	diagnostics := []ScanDiagnostic{}
-	pending := []string{skillRoot}
-	for len(pending) > 0 {
-		directory := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		children, err := readDirectoryEntries(directory, s.MaxScanDirectories, s.MaxDirectoryEntries, budget)
-		if err != nil {
-			if _, isInventory := err.(*exception.BaseError); isInventory && strings.Contains(err.Error(), "limit") {
-				return nil, nil, err
-			}
-			diagnostics = append(diagnostics, ScanDiagnostic{
-				Code:    "asset_directory_read_failed",
-				Message: "asset directory could not be read while computing content hash",
-				Path:    relativeDisplay(directory, skillRoot),
-			})
-			continue
-		}
-		subdirectories := []string{}
-		for _, entry := range children {
-			child := filepath.Join(directory, entry.name)
-			relativePath := relativeDisplay(child, skillRoot)
-			if !entry.valid {
-				diagnostics = append(diagnostics, ScanDiagnostic{
-					Code:    "asset_inspection_failed",
-					Message: "asset could not be inspected while computing content hash",
-					Path:    relativePath,
-				})
-				continue
-			}
-			if entry.isLink {
-				continue
-			}
-			if entry.mode.IsDir() {
-				if !excludeDirectory(entry.name) {
-					subdirectories = append(subdirectories, child)
-				}
-				continue
-			}
-			if entry.mode.IsRegular() && !excludeFile(entry.name) {
-				if budget.assetFiles >= s.MaxScanAssetFiles {
-					return nil, nil, inventoryError("safe assets exceed the configured whole-scan file limit")
-				}
-				budget.assetFiles++
-				assets = append(assets, assetPair{path: relativePath, absolute: child})
-				if len(assets) > s.MaxAssetFiles {
-					diagnostics = append(diagnostics, ScanDiagnostic{
-						Code:    "asset_file_limit_exceeded",
-						Message: "safe assets exceed the configured fingerprint hash file limit",
-						Path:    ".",
-					})
-					return assets, diagnostics, nil
-				}
-			}
-		}
-		for i := len(subdirectories) - 1; i >= 0; i-- {
-			pending = append(pending, subdirectories[i])
-		}
-	}
-	sort.Slice(assets, func(i, j int) bool {
-		a, b := assets[i].path, assets[j].path
-		if !strings.EqualFold(a, b) {
-			return strings.ToLower(a) < strings.ToLower(b)
-		}
-		return a < b
-	})
-	return assets, diagnostics, nil
-}
-
-// discoverEntrypoints 入口发现（对齐 _discover_entrypoints）
-func (s *SkillFolderScanner) discoverEntrypoints(root string, budget *scanBudget) ([]string, []ScanDiagnostic, error) {
-	entrypoints := []string{}
-	diagnostics := []ScanDiagnostic{}
-	type pendingDir struct {
-		path  string
-		depth int
-	}
-	pending := []pendingDir{{path: root, depth: 0}}
-	for len(pending) > 0 {
-		current := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		children, err := readDirectoryEntries(current.path, s.MaxScanDirectories, s.MaxDirectoryEntries, budget)
-		if err != nil {
-			if current.path == root {
-				return nil, nil, inventoryError("scan root changed or became unreadable during Skill discovery")
-			}
-			if strings.Contains(err.Error(), "limit") {
-				return nil, nil, err
-			}
-			diagnostics = append(diagnostics, ScanDiagnostic{
-				Code:    "directory_read_failed",
-				Message: "directory could not be read during Skill discovery",
-				Path:    relativeDisplay(current.path, root),
-			})
-			continue
-		}
-		subdirectories := []string{}
-		for _, entry := range children {
-			child := filepath.Join(current.path, entry.name)
-			display := relativeDisplay(child, root)
-			if !entry.valid {
-				diagnostics = append(diagnostics, ScanDiagnostic{
-					Code:    "path_inspection_failed",
-					Message: "path could not be inspected during Skill discovery",
-					Path:    display,
-				})
-				continue
-			}
-			if entry.isLink {
-				diagnostics = append(diagnostics, ScanDiagnostic{
-					Code:     "symlink_skipped",
-					Message:  "symlink or reparse point was not traversed during Skill discovery",
-					Severity: "warning",
-					Path:     display,
-				})
-				continue
-			}
-			if entry.mode.IsRegular() && entry.name == "SKILL.md" {
-				if len(entrypoints) >= s.MaxEntrypoints {
-					return nil, nil, inventoryError("Skill discovery exceeds the configured entrypoint limit")
-				}
-				entrypoints = append(entrypoints, child)
-				continue
-			}
-			if !entry.mode.IsDir() || excludeDirectory(entry.name) {
-				continue
-			}
-			if s.MaxDepth == nil || current.depth < *s.MaxDepth {
-				subdirectories = append(subdirectories, child)
-			}
-		}
-		for i := len(subdirectories) - 1; i >= 0; i-- {
-			pending = append(pending, pendingDir{path: subdirectories[i], depth: current.depth + 1})
-		}
-	}
-	sort.Slice(entrypoints, func(i, j int) bool {
-		a, b := relativeDisplay(entrypoints[i], root), relativeDisplay(entrypoints[j], root)
-		if !strings.EqualFold(a, b) {
-			return strings.ToLower(a) < strings.ToLower(b)
-		}
-		return a < b
-	})
-	return entrypoints, diagnostics, nil
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // validatedRoot 根校验（对齐 _validated_root）
 func validatedRoot(root string) (string, error) {
 	absolute, err := filepath.Abs(root)

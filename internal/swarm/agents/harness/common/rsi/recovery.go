@@ -8,17 +8,6 @@ import (
 	"strings"
 )
 
-// providerTerminalStatus Provider 快照终态 → 服务状态映射（含拼写变体）。
-var providerTerminalStatus = map[string]TaskStatus{
-	"COMPLETED":  TaskStatusCompleted,
-	"FAILED":     TaskStatusFailed,
-	"TERMINATED": TaskStatusTerminated,
-	"CANCELLED":  TaskStatusTerminated,
-	"CANCELED":   TaskStatusTerminated,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // WorkspaceRecovery 重启对账器。
 type WorkspaceRecovery struct {
 	store           *TaskStore
@@ -50,6 +39,17 @@ type RecoverySummary struct {
 	Errors []map[string]string `json:"errors"`
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// providerTerminalStatus Provider 快照终态 → 服务状态映射（含拼写变体）。
+var providerTerminalStatus = map[string]TaskStatus{
+	"COMPLETED":  TaskStatusCompleted,
+	"FAILED":     TaskStatusFailed,
+	"TERMINATED": TaskStatusTerminated,
+	"CANCELLED":  TaskStatusTerminated,
+	"CANCELED":   TaskStatusTerminated,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewWorkspaceRecovery 构造对账器。
 func NewWorkspaceRecovery(store *TaskStore, projector *Projector,
 	adapterResolver func(scenario, artifactType string) ProviderStateReader) *WorkspaceRecovery {
@@ -116,6 +116,7 @@ func (r *WorkspaceRecovery) targetStatus(task *RsiTask) (string, string) {
 	return string(TaskStatusPaused), "agentserver_restart.execution_detached"
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // readProviderState 读 Provider 快照：reader 缺失/异常/nil 一律 nil（best effort）。
 func readProviderState(adapter ProviderStateReader, taskID string) map[string]any {
 	if adapter == nil {

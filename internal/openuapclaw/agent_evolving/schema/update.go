@@ -6,11 +6,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// UpdateKey 更新键，标识 (operatorID, target) 二元组。
-// [0] 为 operatorID，[1] 为 target。
-// Python: UpdateKey = Tuple[str, str] (agent_evolving/trajectory/types.py)
-type UpdateKey [2]string
-
 // UpdateValue 结构化更新契约，在线和离线应用路径共享。
 // Python: openjiuwen/agent_evolving/types.py UpdateValue
 //
@@ -58,10 +53,14 @@ type ApplyResult struct {
 	Metadata map[string]any
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// UpdateKey 更新键，标识 (operatorID, target) 二元组。
+// [0] 为 operatorID，[1] 为 target。
+// Python: UpdateKey = Tuple[str, str] (agent_evolving/trajectory/types.py)
+type UpdateKey [2]string
+
 // UpdateValueOption UpdateValue 构造选项函数。
 type UpdateValueOption func(*UpdateValue)
-
-// ──────────────────────────── 枚举 ────────────────────────────
 
 // UpdateMode 更新模式。
 // Python: UpdateMode = Literal["replace", "append", "merge"]
@@ -72,7 +71,6 @@ type UpdateMode string
 type UpdateEffect string
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// UpdateModeReplace 替换模式。
 	UpdateModeReplace UpdateMode = ReplaceMode // "replace"
@@ -103,6 +101,7 @@ func (r ApplyResult) Ok() bool {
 	return r.Applied && len(r.Errors) == 0
 }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewUpdateValue 创建 UpdateValue 实例，设置默认 Mode=replace, Effect=state。
 // Python: UpdateValue(payload, mode=REPLACE_MODE, effect=STATE_EFFECT, ...)
 func NewUpdateValue(payload any, opts ...UpdateValueOption) UpdateValue {
@@ -228,6 +227,5 @@ func MetadataClone(m map[string]any) map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // strPtr 返回字符串指针。
 func strPtr(s string) *string { return &s }

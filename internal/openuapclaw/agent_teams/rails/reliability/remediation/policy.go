@@ -9,6 +9,15 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// RemediationPolicy 把异常严重度映射为有序的补救动作。
+//
+// Python: policy.py RemediationPolicy。
+type RemediationPolicy struct {
+	// m 严重度→动作表（构造时拷贝，不共享默认表）
+	m map[core.Severity][]RemediationAction
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // DefaultSeverityActions 默认分层策略（leader-first）。
 //
 // Python: policy.py DEFAULT_SEVERITY_ACTIONS：LOW 仅观测、MEDIUM 上报 leader
@@ -20,18 +29,7 @@ var DefaultSeverityActions = map[core.Severity][]RemediationAction{
 	core.SeverityCritical: {RemediationActionLocalSteer, RemediationActionEscalateUser},
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// RemediationPolicy 把异常严重度映射为有序的补救动作。
-//
-// Python: policy.py RemediationPolicy。
-type RemediationPolicy struct {
-	// m 严重度→动作表（构造时拷贝，不共享默认表）
-	m map[core.Severity][]RemediationAction
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewRemediationPolicy 从严重度→动作表构造策略；nil 时用默认表。
 //
 // Python: policy.py RemediationPolicy.__init__（dict 拷贝语义）。

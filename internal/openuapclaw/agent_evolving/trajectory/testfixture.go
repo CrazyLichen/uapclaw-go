@@ -32,7 +32,6 @@ type TestStep struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewTestTrajectory 按 span 模型构造测试轨迹。
 // meta 的 member_id/source 键映射到资源属性（对齐 offline builder 别名表）。
 func NewTestTrajectory(sessionID string, meta map[string]any, steps []TestStep) (*Trajectory, error) {
@@ -70,6 +69,42 @@ func NewTestTrajectory(sessionID string, meta map[string]any, steps []TestStep) 
 	return builder.Build()
 }
 
+// NewTestTrajectoryWithID 构造带固定 trajectory_id 的空测试轨迹。
+func NewTestTrajectoryWithID(trajectoryID string) *Trajectory {
+	builder, err := NewTrajectoryBuilder("test-session", "offline", nil, nil, nil, nil, 0, &trajectoryID, nil)
+	if err != nil {
+		panic(err)
+	}
+	traj, err := builder.Build()
+	if err != nil {
+		panic(err)
+	}
+	return traj
+}
+
+// RecordTestStep 把一条测试步骤记入组装器（迁移期测试支持）。
+func (b *TrajectoryBuilder) RecordTestStep(step TestStep) error {
+	span := testSpanOf(step, len(b.spans))
+	if span == nil {
+		return nil
+	}
+	return b.RecordSpan(span)
+}
+
+// NewTestTrajectoryWithIDWithSession 构造带固定 ID 与会话的空测试轨迹。
+func NewTestTrajectoryWithIDWithSession(sessionID string) *Trajectory {
+	builder, err := NewTrajectoryBuilder(sessionID, "online", nil, nil, nil, nil, 0, nil, nil)
+	if err != nil {
+		panic(err)
+	}
+	traj, err := builder.Build()
+	if err != nil {
+		panic(err)
+	}
+	return traj
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // testSpanOf 一条测试步骤 → 规范 span。
 func testSpanOf(step TestStep, index int) map[string]any {
 	switch step.Kind {
@@ -126,39 +161,4 @@ func jsonStringOf(value any) string {
 		return fmt.Sprint(value)
 	}
 	return string(data)
-}
-
-// NewTestTrajectoryWithID 构造带固定 trajectory_id 的空测试轨迹。
-func NewTestTrajectoryWithID(trajectoryID string) *Trajectory {
-	builder, err := NewTrajectoryBuilder("test-session", "offline", nil, nil, nil, nil, 0, &trajectoryID, nil)
-	if err != nil {
-		panic(err)
-	}
-	traj, err := builder.Build()
-	if err != nil {
-		panic(err)
-	}
-	return traj
-}
-
-// RecordTestStep 把一条测试步骤记入组装器（迁移期测试支持）。
-func (b *TrajectoryBuilder) RecordTestStep(step TestStep) error {
-	span := testSpanOf(step, len(b.spans))
-	if span == nil {
-		return nil
-	}
-	return b.RecordSpan(span)
-}
-
-// NewTestTrajectoryWithIDWithSession 构造带固定 ID 与会话的空测试轨迹。
-func NewTestTrajectoryWithIDWithSession(sessionID string) *Trajectory {
-	builder, err := NewTrajectoryBuilder(sessionID, "online", nil, nil, nil, nil, 0, nil, nil)
-	if err != nil {
-		panic(err)
-	}
-	traj, err := builder.Build()
-	if err != nil {
-		panic(err)
-	}
-	return traj
 }

@@ -21,9 +21,19 @@ type rpcSite struct {
 	Token string
 }
 
+// upstreamRef 上游某个方法的注册信息。
+type upstreamRef struct {
+	// Handler 直接注册时的 handler 符号
+	Handler string
+	// Token 间接注册时从调用处解析出的 req method 常量名
+	Token string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // methodPattern 方法名的统一形状：小写点分 2~4 段。
 const methodPattern = `([a-z][a-z0-9_]*(?:\.[a-z0-9_]+){1,3})`
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 var (
 	// frontendCallRe 前端包装器调用：call('x.y') / request("x.y") 等。
 	frontendCallRe = regexp.MustCompile(`(?:call|request|invoke|rpc|send)\(\s*['"]` + methodPattern + `['"]`)
@@ -39,6 +49,10 @@ var (
 	skipDirs = map[string]bool{"node_modules": true, "dist": true, ".git": true}
 )
 
+// reqTokenRe 从表达式里取 req method 常量名（ReqMethod.X / _PermReq.X / _HarnessReq.X …）。
+var reqTokenRe = regexp.MustCompile(`[A-Za-z_]*Req\.([A-Z][A-Z0-9_]*)`)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // scanTree 遍历 root，按 exts 过滤文件，用 re 提取方法名，返回登记点列表。
 //
 // keep 为 nil 表示全部文件参与；非 nil 时按相对路径过滤（用于只扫 HTTP 路由表）。
@@ -171,9 +185,6 @@ func scanUpstream(root string, registrars map[string]bool) ([]rpcSite, error) {
 	return sites, nil
 }
 
-// reqTokenRe 从表达式里取 req method 常量名（ReqMethod.X / _PermReq.X / _HarnessReq.X …）。
-var reqTokenRe = regexp.MustCompile(`[A-Za-z_]*Req\.([A-Z][A-Z0-9_]*)`)
-
 // reqTokenFromExpr 从参数字符串里提取 req method 常量名；无法提取时返回空串。
 func reqTokenFromExpr(expr string) string {
 	if m := reqTokenRe.FindStringSubmatch(expr); m != nil {
@@ -220,14 +231,6 @@ func groupByMethod(sites []rpcSite) map[string][]string {
 		out[s.Method] = append(out[s.Method], s.Site)
 	}
 	return out
-}
-
-// upstreamRef 上游某个方法的注册信息。
-type upstreamRef struct {
-	// Handler 直接注册时的 handler 符号
-	Handler string
-	// Token 间接注册时从调用处解析出的 req method 常量名
-	Token string
 }
 
 // upstreamHandlers 返回 方法名 → 上游注册信息。

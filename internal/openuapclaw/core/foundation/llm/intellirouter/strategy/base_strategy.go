@@ -1,4 +1,3 @@
-// Package strategy 路由策略。← intelli_router/strategy/ 包
 package strategy
 
 import (

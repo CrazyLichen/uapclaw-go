@@ -21,11 +21,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
 )
 
-// logComponent retriever 包日志组件常量（13.23 首次引入 logger）。
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TripleBeamSearch 三元组 beam search。
 // 构造默认：numBeams=10 / numCandidatesPerBeam=100 / maxLength=2 /
 // encoderBatchSize=256（死参数存而不读，spec §8-5）/ retrieveMode=""
@@ -48,10 +43,13 @@ type TripleBeamSearch struct {
 	embedModel embedding.BaseEmbedding
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // TripleBeamSearchOption 构造选项。
 type TripleBeamSearchOption func(*TripleBeamSearch)
 
 // ──────────────────────────── 常量 ────────────────────────────
+// logComponent retriever 包日志组件常量（13.23 首次引入 logger）。
+const logComponent = logger.ComponentAgentCore
 
 const (
 	// defaultTripleNumBeams 默认束宽
@@ -65,7 +63,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // WithTripleNumBeams 设置束宽。
 func WithTripleNumBeams(n int) TripleBeamSearchOption {
 	return func(s *TripleBeamSearch) { s.numBeams = n }
@@ -389,6 +386,7 @@ func (s *TripleBeamSearch) resolveCandidateMode() RetrievalMode {
 	return RetrievalMode(mode)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // metaKeys 诊断辅助：metadata 键列表（parseCandidateTriple 错误上下文）。
 func metaKeys(m map[string]any) []string {
 	keys := make([]string, 0, len(m))

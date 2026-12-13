@@ -40,8 +40,6 @@ const (
 	CodingMemoryExtrasKey = "_coding_memory_rail"
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // teamPlanExitNotificationEN 团队计划退出通知（英文）。
 // Python: _TEAM_PLAN_EXIT_NOTIFICATION_EN (code_rails.py:63-68)
 const teamPlanExitNotificationEN = "<system-reminder>\n" +
@@ -57,12 +55,16 @@ const teamPlanExitNotificationCN = "<system-reminder>\n" +
 	"立即按已批准的计划组织团队协作、分派工作并推动成员完成交付。\n" +
 	"</system-reminder>"
 
-// isTeamPlanLeader 是否 normal/code Team Plan leader。
-// Python: _is_team_plan_leader (code_rails.py:78-80)
-func isTeamPlanLeader(view *buildctx.SwarmBuildContext) bool {
-	return schema.IsTeamPlanMode(view.Mode) && view.Role == "leader"
-}
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// codeAgentRailCtor CodeAgentRail 构造（server/adapter 基座，注册段注入）。
+	// 返回类型收窄为 AgentRail（2026-12-04 裁决，同 member_rails 注入缝）。
+	codeAgentRailCtor func(workspaceDir string) agentinterfaces.AgentRail
+	// userHookRailCtor 用户钩子 rail 构造（server/hooks 基座，注册段注入）。
+	userHookRailCtor func(config hooks.HooksConfig) agentinterfaces.AgentRail
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CodeRuntimeLanguage 解析 code 成员运行时提示语言。
 //
 // code 模式英文独占，唯 team.plan.code leader 用配置偏好语言
@@ -83,6 +85,40 @@ func StructuredAskUserLanguage(view *buildctx.SwarmBuildContext) string {
 		return hp.ResolveLanguage(preferredLanguage(view))
 	}
 	return CodeRuntimeLanguage(view)
+}
+
+// SetCodeAgentRailCtor 注入 CodeAgentRail 构造。
+func SetCodeAgentRailCtor(fn func(workspaceDir string) agentinterfaces.AgentRail) {
+	codeAgentRailCtor = fn
+}
+
+// SetUserHookRailCtor 注入用户钩子 rail 构造。
+func SetUserHookRailCtor(fn func(config hooks.HooksConfig) agentinterfaces.AgentRail) {
+	userHookRailCtor = fn
+}
+
+// RegisterCodeRailProviders 注册 code_rails 全部 provider。
+// 清单顺序按 code_rails.py @harness_element 声明序。
+// Python: code_rails.py 全部 @harness_element(kind=RAIL) 段。
+func RegisterCodeRailProviders() {
+	hschema.RegisterRailProvider(constCodeRuntimePrompt, railProviderAdapter(buildCodeRuntimePrompt))
+	hschema.RegisterRailProvider(constCodeAgentMd, railProviderAdapter(buildCodeAgentMd))
+	hschema.RegisterRailProvider(constCodeProjectMemory, railProviderAdapter(buildCodeProjectMemory))
+	hschema.RegisterRailProvider(constPermissionInterrupt, railProviderAdapter(buildPermissionInterrupt))
+	hschema.RegisterRailProvider(constCodeCodingMemory, railProviderAdapter(buildCodeCodingMemory))
+	hschema.RegisterRailProvider(constCodeAgentMode, railProviderAdapter(buildCodeAgentMode))
+	hschema.RegisterRailProvider(constTeamPlanApproval, railProviderAdapter(buildTeamPlanApproval))
+	hschema.RegisterRailProvider(constStructuredAskUser, railProviderAdapter(buildStructuredAskUser))
+	hschema.RegisterRailProvider(constCodeTaskPlanning, railProviderAdapter(buildCodeTaskPlanning))
+	hschema.RegisterRailProvider(constCodeAgentRail, railProviderAdapter(buildCodeAgentRail))
+	hschema.RegisterRailProvider(constUserHooks, railProviderAdapter(buildUserHooks))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// isTeamPlanLeader 是否 normal/code Team Plan leader。
+// Python: _is_team_plan_leader (code_rails.py:78-80)
+func isTeamPlanLeader(view *buildctx.SwarmBuildContext) bool {
+	return schema.IsTeamPlanMode(view.Mode) && view.Role == "leader"
 }
 
 // preferredLanguage 读 config.preferred_language（缺省 zh，对齐 Python get("preferred_language", "zh")）。
@@ -307,43 +343,4 @@ func stringSliceParam(params map[string]any, key string) []string {
 	default:
 		return nil
 	}
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// codeAgentRailCtor CodeAgentRail 构造（server/adapter 基座，注册段注入）。
-	// 返回类型收窄为 AgentRail（2026-12-04 裁决，同 member_rails 注入缝）。
-	codeAgentRailCtor func(workspaceDir string) agentinterfaces.AgentRail
-	// userHookRailCtor 用户钩子 rail 构造（server/hooks 基座，注册段注入）。
-	userHookRailCtor func(config hooks.HooksConfig) agentinterfaces.AgentRail
-)
-
-// SetCodeAgentRailCtor 注入 CodeAgentRail 构造。
-func SetCodeAgentRailCtor(fn func(workspaceDir string) agentinterfaces.AgentRail) {
-	codeAgentRailCtor = fn
-}
-
-// SetUserHookRailCtor 注入用户钩子 rail 构造。
-func SetUserHookRailCtor(fn func(config hooks.HooksConfig) agentinterfaces.AgentRail) {
-	userHookRailCtor = fn
-}
-
-// RegisterCodeRailProviders 注册 code_rails 全部 provider。
-// 清单顺序按 code_rails.py @harness_element 声明序。
-// Python: code_rails.py 全部 @harness_element(kind=RAIL) 段。
-func RegisterCodeRailProviders() {
-	hschema.RegisterRailProvider(constCodeRuntimePrompt, railProviderAdapter(buildCodeRuntimePrompt))
-	hschema.RegisterRailProvider(constCodeAgentMd, railProviderAdapter(buildCodeAgentMd))
-	hschema.RegisterRailProvider(constCodeProjectMemory, railProviderAdapter(buildCodeProjectMemory))
-	hschema.RegisterRailProvider(constPermissionInterrupt, railProviderAdapter(buildPermissionInterrupt))
-	hschema.RegisterRailProvider(constCodeCodingMemory, railProviderAdapter(buildCodeCodingMemory))
-	hschema.RegisterRailProvider(constCodeAgentMode, railProviderAdapter(buildCodeAgentMode))
-	hschema.RegisterRailProvider(constTeamPlanApproval, railProviderAdapter(buildTeamPlanApproval))
-	hschema.RegisterRailProvider(constStructuredAskUser, railProviderAdapter(buildStructuredAskUser))
-	hschema.RegisterRailProvider(constCodeTaskPlanning, railProviderAdapter(buildCodeTaskPlanning))
-	hschema.RegisterRailProvider(constCodeAgentRail, railProviderAdapter(buildCodeAgentRail))
-	hschema.RegisterRailProvider(constUserHooks, railProviderAdapter(buildUserHooks))
 }

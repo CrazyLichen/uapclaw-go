@@ -17,10 +17,6 @@ import (
 
 // ──────────────────────────── 类型 ────────────────────────────
 
-// Span 规范 OTLP span 字典类型别名。
-// Python: spans.py Span = dict[str, Any]。
-type Span = map[string]any
-
 // SpanIdentity (traceId, spanId) 身份对。
 // Python: spans.py SpanIdentity = tuple[str, str]。
 type SpanIdentity struct {
@@ -28,8 +24,38 @@ type SpanIdentity struct {
 	SpanID  string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// payloadSpans 枚举载荷中全部（resourceIdx, scopeIdx, spanIdx, span）。
+// Python: spans.py _payload_spans。
+type payloadSpanEntry struct {
+	ResourceIndex int
+	ScopeIndex    int
+	SpanIndex     int
+	Span          map[string]any
+}
 
+// SpanSortKey merge/crop 与团队森林使用的稳定时间序键。
+// Python: spans.py span_sort_key。
+type SpanSortKey struct {
+	StartTime int64
+	EndTime   int64
+	TraceID   string
+	SpanID    string
+}
+
+// SpanError 规范 status/exception 失败信息。
+// Python: spans.py read_span_error 的返回 dict。
+type SpanError struct {
+	Status    string
+	Message   string
+	Exception map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// Span 规范 OTLP span 字典类型别名。
+// Python: spans.py Span = dict[str, Any]。
+type Span = map[string]any
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // EncodeOTLPValue 以 OTLP JSON AnyValue 表示编码一个 Go 值。
 // Python: spans.py encode_otlp_value。
 func EncodeOTLPValue(value any) map[string]any {
@@ -116,12 +142,6 @@ func AttributesFromMap(attributes map[string]any) []any {
 		result = append(result, map[string]any{"key": key, "value": EncodeOTLPValue(attributes[key])})
 	}
 	return result
-}
-
-// normalizeAttributes 归一化属性为 OTLP 列表形态。
-// Python: spans.py _normalize_attributes。
-func normalizeAttributes(attributes any) []any {
-	return AttributesFromMap(AttributesToMap(attributes))
 }
 
 // NormalizeSpan 返回脱离的、规范形态的 OTLP span。
@@ -224,68 +244,6 @@ func NormalizeOTLP(payload map[string]any) (map[string]any, error) {
 	return result, nil
 }
 
-// payloadFor 解析 Trajectory 或 OTLP 映射的载荷。
-// Python: spans.py _payload_for。
-func payloadFor(value any) (map[string]any, error) {
-	if payload, ok := value.(map[string]any); ok {
-		return payload, nil
-	}
-	if trajectory, ok := value.(*Trajectory); ok && trajectory != nil {
-		return trajectory.ToOTLP(), nil
-	}
-	return nil, fmt.Errorf("expected a Trajectory or OTLP mapping")
-}
-
-// trajectoryFromPayload 归一化载荷并构造 Trajectory。
-// Python: spans.py _trajectory_from_payload。
-func trajectoryFromPayload(payload map[string]any) (*Trajectory, error) {
-	normalized, err := NormalizeOTLP(payload)
-	if err != nil {
-		return nil, err
-	}
-	return FromOTLP(normalized)
-}
-
-// payloadSpans 枚举载荷中全部（resourceIdx, scopeIdx, spanIdx, span）。
-// Python: spans.py _payload_spans。
-type payloadSpanEntry struct {
-	ResourceIndex int
-	ScopeIndex    int
-	SpanIndex     int
-	Span          map[string]any
-}
-
-func payloadSpans(payload map[string]any) []payloadSpanEntry {
-	var result []payloadSpanEntry
-	resourceSpans, _ := payload["resourceSpans"].([]any)
-	for resourceIndex, rsItem := range resourceSpans {
-		resourceSpan, isMap := rsItem.(map[string]any)
-		if !isMap {
-			continue
-		}
-		scopeSpans, _ := resourceSpan["scopeSpans"].([]any)
-		for scopeIndex, ssItem := range scopeSpans {
-			scopeSpan, isMap := ssItem.(map[string]any)
-			if !isMap {
-				continue
-			}
-			spans, _ := scopeSpan["spans"].([]any)
-			for spanIndex, spanItem := range spans {
-				span, isMap := spanItem.(map[string]any)
-				if !isMap {
-					continue
-				}
-				normalized, err := NormalizeSpan(span)
-				if err != nil {
-					continue
-				}
-				result = append(result, payloadSpanEntry{resourceIndex, scopeIndex, spanIndex, normalized})
-			}
-		}
-	}
-	return result
-}
-
 // IterSpans 从每个 OTLP 资源/scope 组枚举脱离的 span。
 // Python: spans.py iter_spans。value 可为 *Trajectory 或 OTLP 映射。
 func IterSpans(value any) []map[string]any {
@@ -345,15 +303,6 @@ func SpanEvents(span map[string]any) []map[string]any {
 	return result
 }
 
-// idText 身份文本化（bytes 转 hex）。
-// Python: spans.py _id_text。
-func idText(value any) string {
-	if value == nil {
-		return ""
-	}
-	return strings.TrimSpace(fmt.Sprint(value))
-}
-
 // SpanIdentityOf 返回原生 (traceId, spanId) 身份（不完整时 nil）。
 // Python: spans.py span_identity。
 func SpanIdentityOf(span map[string]any) *SpanIdentity {
@@ -368,38 +317,6 @@ func SpanIdentityOf(span map[string]any) *SpanIdentity {
 	return &SpanIdentity{TraceID: traceText, SpanID: spanText}
 }
 
-// timeValue 读 span 时间字段（纳秒），缺失/非法返 0。
-// Python: spans.py _time_value。
-func timeValue(span map[string]any, field string) int64 {
-	value, exists := span[field]
-	if !exists || value == nil {
-		return 0
-	}
-	switch v := value.(type) {
-	case int64:
-		return v
-	case float64:
-		return int64(v)
-	case string:
-		var parsed int64
-		if _, err := fmt.Sscanf(v, "%d", &parsed); err == nil {
-			return parsed
-		}
-		return 0
-	default:
-		return 0
-	}
-}
-
-// SpanSortKey merge/crop 与团队森林使用的稳定时间序键。
-// Python: spans.py span_sort_key。
-type SpanSortKey struct {
-	StartTime int64
-	EndTime   int64
-	TraceID   string
-	SpanID    string
-}
-
 // SpanSortKeyOf 计算单个 span 的排序键。
 func SpanSortKeyOf(span map[string]any) SpanSortKey {
 	identity := SpanIdentityOf(span)
@@ -411,68 +328,6 @@ func SpanSortKeyOf(span map[string]any) SpanSortKey {
 		EndTime:   timeValue(span, "endTimeUnixNano"),
 		TraceID:   identity.TraceID,
 		SpanID:    identity.SpanID,
-	}
-}
-
-// compareSpanSortKey 排序比较器（升序）。
-func compareSpanSortKey(a, b SpanSortKey) int {
-	if a.StartTime != b.StartTime {
-		if a.StartTime < b.StartTime {
-			return -1
-		}
-		return 1
-	}
-	if a.EndTime != b.EndTime {
-		if a.EndTime < b.EndTime {
-			return -1
-		}
-		return 1
-	}
-	if a.TraceID != b.TraceID {
-		return strings.Compare(a.TraceID, b.TraceID)
-	}
-	return strings.Compare(a.SpanID, b.SpanID)
-}
-
-// scopeBucketKey scope 组桶键。
-// Python: spans.py _scope_bucket_key。
-func scopeBucketKey(scopeSpan map[string]any) string {
-	scope, _ := scopeSpan["scope"].(map[string]any)
-	if scope == nil {
-		scope = map[string]any{}
-	}
-	keys := sortedKeys(scope)
-	parts := make([]string, 0, len(keys))
-	for _, key := range keys {
-		parts = append(parts, fmt.Sprintf("%s=%v", key, scope[key]))
-	}
-	sort.Strings(parts)
-	return strings.Join(parts, "|")
-}
-
-// sortPayloadSpans 对载荷各 scope 的 spans 就地按稳定键排序。
-// Python: spans.py _sort_payload_spans。
-func sortPayloadSpans(payload map[string]any) {
-	resourceSpans, _ := payload["resourceSpans"].([]any)
-	for _, rsItem := range resourceSpans {
-		resourceSpan, _ := rsItem.(map[string]any)
-		if resourceSpan == nil {
-			continue
-		}
-		scopeSpans, _ := resourceSpan["scopeSpans"].([]any)
-		for _, ssItem := range scopeSpans {
-			scopeSpan, _ := ssItem.(map[string]any)
-			if scopeSpan == nil {
-				continue
-			}
-			spans, _ := scopeSpan["spans"].([]any)
-			sort.SliceStable(spans, func(i, j int) bool {
-				a, _ := spans[i].(map[string]any)
-				b, _ := spans[j].(map[string]any)
-				return compareSpanSortKey(SpanSortKeyOf(a), SpanSortKeyOf(b)) < 0
-			})
-			scopeSpan["spans"] = spans
-		}
 	}
 }
 
@@ -617,72 +472,6 @@ func MergeSpans(base any, additions []map[string]any) (*Trajectory, error) {
 	return trajectoryFromPayload(merged)
 }
 
-// trimSpanIndices 选位使相同或重复身份保持独立。
-// Python: spans.py _trim_span_indices。
-func trimSpanIndices(spans []map[string]any, maxSpans int, startTime, endTime *int64, uncounted func(map[string]any) bool) []int {
-	var selected []int
-	for index, span := range spans {
-		if startTime != nil && timeValue(span, "endTimeUnixNano") < *startTime {
-			continue
-		}
-		if endTime != nil && timeValue(span, "startTimeUnixNano") > *endTime {
-			continue
-		}
-		selected = append(selected, index)
-	}
-	sort.SliceStable(selected, func(i, j int) bool {
-		return compareSpanSortKey(SpanSortKeyOf(spans[selected[i]]), SpanSortKeyOf(spans[selected[j]])) < 0
-	})
-	if maxSpans < 0 {
-		maxSpans = 0
-	}
-	if maxSpans == 0 && !hasUncountedFilter(uncounted) {
-		// max_spans None 语义由调用方区分：0 传参表示显式空窗。
-		return selected
-	}
-	if uncounted == nil {
-		if len(selected) > maxSpans {
-			return selected[len(selected)-maxSpans:]
-		}
-		return selected
-	}
-	var counted []int
-	for _, index := range selected {
-		if !uncounted(spans[index]) {
-			counted = append(counted, index)
-		}
-	}
-	keptSet := map[int]struct{}{}
-	keptCounted := counted
-	if len(keptCounted) > maxSpans {
-		keptCounted = keptCounted[len(keptCounted)-maxSpans:]
-	}
-	for _, index := range keptCounted {
-		keptSet[index] = struct{}{}
-	}
-	if len(keptSet) == 0 {
-		return []int{}
-	}
-	cutoff := int64(-1)
-	for index := range keptSet {
-		start := timeValue(spans[index], "startTimeUnixNano")
-		if cutoff < 0 || start < cutoff {
-			cutoff = start
-		}
-	}
-	result := make([]int, 0, len(selected))
-	for _, index := range selected {
-		_, kept := keptSet[index]
-		if kept || (uncounted(spans[index]) && timeValue(spans[index], "startTimeUnixNano") >= cutoff) {
-			result = append(result, index)
-		}
-	}
-	return result
-}
-
-// hasUncountedFilter 判定是否传入 uncounted 过滤器。
-func hasUncountedFilter(uncounted func(map[string]any) bool) bool { return uncounted != nil }
-
 // TrimSpans 返回脱离的、按时间裁剪的 span 列表。
 // max_spans 在时间过滤后保留最新 span；非正上限产生空列表（有界净窗口）。
 // Python: spans.py trim_spans。
@@ -771,8 +560,6 @@ func CropTrajectory(value any, maxSpans int, startTime, endTime *int64, uncounte
 	return TrimTrajectory(value, maxSpans, startTime, endTime, uncounted)
 }
 
-// ──────────────────────────── 语义访问器 ────────────────────────────
-
 // DecodeJSONAttribute 解码 JSON 编码属性，非 JSON 值原样保留。
 // Python: spans.py decode_json_attribute。
 func DecodeJSONAttribute(value any) any {
@@ -786,6 +573,412 @@ func DecodeJSONAttribute(value any) any {
 	}
 	return value
 }
+
+// WriteLLMExchange 以标准 GenAI span 属性渲染一次 LLM 交换。
+// read_llm_exchange 的逆操作，供手工构建 span 属性字典的轨迹生产方：
+// 离线抽取与 RL、SFT rails。
+// Python: spans.py write_llm_exchange。
+func WriteLLMExchange(prompts, completions []map[string]any) map[string]any {
+	var systemParts []any
+	var inputMessages []any
+	for _, message := range prompts {
+		role, _ := message["role"].(string)
+		if role == "system" {
+			content := message["content"]
+			if content != nil && content != "" {
+				systemParts = append(systemParts, map[string]any{"type": "text", "content": copyJSON(content)})
+			}
+			continue
+		}
+		inputMessages = append(inputMessages, structureMessage(message))
+	}
+	outputMessages := make([]any, 0, len(completions))
+	for _, message := range completions {
+		outputMessages = append(outputMessages, structureMessage(message))
+	}
+	encode := func(value any) string { return jsonEncodeString(value) }
+	attributes := map[string]any{}
+	if len(systemParts) > 0 {
+		attributes[obs.GenAISystemInstructions] = encode(systemParts)
+	}
+	if len(inputMessages) > 0 {
+		attributes[obs.GenAIInputMessages] = encode(inputMessages)
+	}
+	if len(outputMessages) > 0 {
+		attributes[obs.GenAIOutputMessages] = encode(outputMessages)
+	}
+	return attributes
+}
+
+// IsCompactionSpan 一次模型请求是否为总结对话而非延续对话。
+// 该请求的 prompt 关于上下文而非属于上下文，重建对话或训练的读取方
+// 将其排除；轨迹中保留——它产出的窗口另行提交。
+// Python: spans.py is_compaction_span。
+func IsCompactionSpan(span map[string]any) bool {
+	value, _ := SpanAttributes(span)[obs.OJRequestPurpose].(string)
+	return value == "compaction"
+}
+
+// ReadLLMExchange 从标准 GenAI 属性读取脱离的 LLM 消息（prompts, completions）。
+// Python: spans.py read_llm_exchange。
+func ReadLLMExchange(span map[string]any) ([]map[string]any, []map[string]any) {
+	attrs := SpanAttributes(span)
+	prompts := standardPromptMessages(attrs)
+	completions := make([]map[string]any, 0)
+	for _, message := range messageList(attrs[obs.GenAIOutputMessages]) {
+		completions = append(completions, flattenStructuredMessage(message))
+	}
+	return copyMessageList(prompts), copyMessageList(completions)
+}
+
+// ReadLLMMessages 从 llm.call span 读取带索引的 prompt/completion 消息。
+// Python: spans.py read_llm_messages。
+func ReadLLMMessages(span map[string]any, includeEmpty bool) []map[string]any {
+	prompts, completions := ReadLLMExchange(span)
+	messages := append(append([]map[string]any{}, prompts...), completions...)
+	if includeEmpty {
+		return messages
+	}
+	result := make([]map[string]any, 0, len(messages))
+	for _, message := range messages {
+		if message["role"] != nil || message["content"] != nil {
+			result = append(result, message)
+		}
+	}
+	return result
+}
+
+// ReadToolCall 从 tool span 读取规范的工具身份/输入/输出与状态。
+// Python: spans.py read_tool_call。
+func ReadToolCall(span map[string]any) map[string]any {
+	attrs := SpanAttributes(span)
+	result := map[string]any{}
+	if name, exists := attrs[obs.GenAIToolName]; exists && name != nil {
+		result["name"] = copyJSON(name)
+	}
+	if toolID, exists := attrs[obs.GenAIToolCallID]; exists && toolID != nil {
+		result["id"] = copyJSON(toolID)
+	}
+	if arguments, exists := attrs[obs.GenAIToolCallArguments]; exists {
+		result["input"] = decodeStructuredAttribute(arguments)
+	}
+	if callResult, exists := attrs[obs.GenAIToolCallResult]; exists {
+		result["output"] = decodeStructuredAttribute(callResult)
+	}
+	if err := ReadSpanError(span); err != nil {
+		result["error"] = *err
+	}
+	return copyJSON(result).(map[string]any)
+}
+
+// ReadUsage 以观测规范名返回 token 用量。
+// Python: spans.py read_usage。
+func ReadUsage(span map[string]any) map[string]int {
+	attrs := SpanAttributes(span)
+	result := map[string]int{}
+	for _, pair := range []struct{ outputKey, attrKey string }{
+		{"prompt_tokens", obs.GenAIUsageInputTokens},
+		{"completion_tokens", obs.GenAIUsageOutputTokens},
+	} {
+		if value, exists := attrs[pair.attrKey]; exists {
+			switch v := value.(type) {
+			case int:
+				result[pair.outputKey] = v
+			case int64:
+				result[pair.outputKey] = int(v)
+			case float64:
+				result[pair.outputKey] = int(v)
+			case string:
+				var parsed int
+				if _, err := fmt.Sscanf(v, "%d", &parsed); err == nil {
+					result[pair.outputKey] = parsed
+				}
+			}
+		}
+	}
+	if len(result) > 0 {
+		result["total_tokens"] = result["prompt_tokens"] + result["completion_tokens"]
+	}
+	return result
+}
+
+// ReadRLFields 读取可选 RL 字段，不复制模型响应数据。
+// Python: spans.py read_rl_fields。
+func ReadRLFields(span map[string]any) map[string]any {
+	attrs := SpanAttributes(span)
+	fields := map[string]any{}
+	for _, pair := range []struct{ outputKey, attrKey string }{
+		{"prompt_token_ids", RLPromptTokenIDs},
+		{"completion_token_ids", RLCompletionTokenIDs},
+		{"logprobs", RLLogprobs},
+		{"reward", RLReward},
+	} {
+		value := attrs[pair.attrKey]
+		if value == nil {
+			continue
+		}
+		switch pair.outputKey {
+		case "prompt_token_ids", "completion_token_ids":
+			if normalized := coerceIntList(value); normalized != nil {
+				fields[pair.outputKey] = normalized
+			}
+		case "logprobs":
+			if normalized := coerceFloatList(value); normalized != nil {
+				fields[pair.outputKey] = normalized
+			}
+		default:
+			fields[pair.outputKey] = DecodeJSONAttribute(value)
+		}
+	}
+	return fields
+}
+
+// ReadSpanError 读取规范的 status/exception 失败信息（无失败时 nil）。
+// Python: spans.py read_span_error。
+func ReadSpanError(span map[string]any) *SpanError {
+	status := SpanStatus(span)
+	code := strings.ToUpper(fmt.Sprint(firstValue(status, "code", "status_code")))
+	message, _ := status["message"].(string)
+	var exceptionEvent map[string]any
+	for _, event := range SpanEvents(span) {
+		if strings.EqualFold(fmt.Sprint(event["name"]), "exception") {
+			exceptionEvent = event
+			break
+		}
+	}
+	if code != "ERROR" && code != "STATUS_CODE_ERROR" && message == "" && exceptionEvent == nil {
+		return nil
+	}
+	displayCode := code
+	if displayCode == "" {
+		displayCode = "ERROR"
+	}
+	err := &SpanError{Status: displayCode, Message: message}
+	if exceptionEvent != nil {
+		err.Exception = AttributesToMap(exceptionEvent["attributes"])
+	}
+	return err
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// normalizeAttributes 归一化属性为 OTLP 列表形态。
+// Python: spans.py _normalize_attributes。
+func normalizeAttributes(attributes any) []any {
+	return AttributesFromMap(AttributesToMap(attributes))
+}
+
+// payloadFor 解析 Trajectory 或 OTLP 映射的载荷。
+// Python: spans.py _payload_for。
+func payloadFor(value any) (map[string]any, error) {
+	if payload, ok := value.(map[string]any); ok {
+		return payload, nil
+	}
+	if trajectory, ok := value.(*Trajectory); ok && trajectory != nil {
+		return trajectory.ToOTLP(), nil
+	}
+	return nil, fmt.Errorf("expected a Trajectory or OTLP mapping")
+}
+
+// trajectoryFromPayload 归一化载荷并构造 Trajectory。
+// Python: spans.py _trajectory_from_payload。
+func trajectoryFromPayload(payload map[string]any) (*Trajectory, error) {
+	normalized, err := NormalizeOTLP(payload)
+	if err != nil {
+		return nil, err
+	}
+	return FromOTLP(normalized)
+}
+
+func payloadSpans(payload map[string]any) []payloadSpanEntry {
+	var result []payloadSpanEntry
+	resourceSpans, _ := payload["resourceSpans"].([]any)
+	for resourceIndex, rsItem := range resourceSpans {
+		resourceSpan, isMap := rsItem.(map[string]any)
+		if !isMap {
+			continue
+		}
+		scopeSpans, _ := resourceSpan["scopeSpans"].([]any)
+		for scopeIndex, ssItem := range scopeSpans {
+			scopeSpan, isMap := ssItem.(map[string]any)
+			if !isMap {
+				continue
+			}
+			spans, _ := scopeSpan["spans"].([]any)
+			for spanIndex, spanItem := range spans {
+				span, isMap := spanItem.(map[string]any)
+				if !isMap {
+					continue
+				}
+				normalized, err := NormalizeSpan(span)
+				if err != nil {
+					continue
+				}
+				result = append(result, payloadSpanEntry{resourceIndex, scopeIndex, spanIndex, normalized})
+			}
+		}
+	}
+	return result
+}
+
+// idText 身份文本化（bytes 转 hex）。
+// Python: spans.py _id_text。
+func idText(value any) string {
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(value))
+}
+
+// timeValue 读 span 时间字段（纳秒），缺失/非法返 0。
+// Python: spans.py _time_value。
+func timeValue(span map[string]any, field string) int64 {
+	value, exists := span[field]
+	if !exists || value == nil {
+		return 0
+	}
+	switch v := value.(type) {
+	case int64:
+		return v
+	case float64:
+		return int64(v)
+	case string:
+		var parsed int64
+		if _, err := fmt.Sscanf(v, "%d", &parsed); err == nil {
+			return parsed
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+// compareSpanSortKey 排序比较器（升序）。
+func compareSpanSortKey(a, b SpanSortKey) int {
+	if a.StartTime != b.StartTime {
+		if a.StartTime < b.StartTime {
+			return -1
+		}
+		return 1
+	}
+	if a.EndTime != b.EndTime {
+		if a.EndTime < b.EndTime {
+			return -1
+		}
+		return 1
+	}
+	if a.TraceID != b.TraceID {
+		return strings.Compare(a.TraceID, b.TraceID)
+	}
+	return strings.Compare(a.SpanID, b.SpanID)
+}
+
+// scopeBucketKey scope 组桶键。
+// Python: spans.py _scope_bucket_key。
+func scopeBucketKey(scopeSpan map[string]any) string {
+	scope, _ := scopeSpan["scope"].(map[string]any)
+	if scope == nil {
+		scope = map[string]any{}
+	}
+	keys := sortedKeys(scope)
+	parts := make([]string, 0, len(keys))
+	for _, key := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%v", key, scope[key]))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "|")
+}
+
+// sortPayloadSpans 对载荷各 scope 的 spans 就地按稳定键排序。
+// Python: spans.py _sort_payload_spans。
+func sortPayloadSpans(payload map[string]any) {
+	resourceSpans, _ := payload["resourceSpans"].([]any)
+	for _, rsItem := range resourceSpans {
+		resourceSpan, _ := rsItem.(map[string]any)
+		if resourceSpan == nil {
+			continue
+		}
+		scopeSpans, _ := resourceSpan["scopeSpans"].([]any)
+		for _, ssItem := range scopeSpans {
+			scopeSpan, _ := ssItem.(map[string]any)
+			if scopeSpan == nil {
+				continue
+			}
+			spans, _ := scopeSpan["spans"].([]any)
+			sort.SliceStable(spans, func(i, j int) bool {
+				a, _ := spans[i].(map[string]any)
+				b, _ := spans[j].(map[string]any)
+				return compareSpanSortKey(SpanSortKeyOf(a), SpanSortKeyOf(b)) < 0
+			})
+			scopeSpan["spans"] = spans
+		}
+	}
+}
+
+// trimSpanIndices 选位使相同或重复身份保持独立。
+// Python: spans.py _trim_span_indices。
+func trimSpanIndices(spans []map[string]any, maxSpans int, startTime, endTime *int64, uncounted func(map[string]any) bool) []int {
+	var selected []int
+	for index, span := range spans {
+		if startTime != nil && timeValue(span, "endTimeUnixNano") < *startTime {
+			continue
+		}
+		if endTime != nil && timeValue(span, "startTimeUnixNano") > *endTime {
+			continue
+		}
+		selected = append(selected, index)
+	}
+	sort.SliceStable(selected, func(i, j int) bool {
+		return compareSpanSortKey(SpanSortKeyOf(spans[selected[i]]), SpanSortKeyOf(spans[selected[j]])) < 0
+	})
+	if maxSpans < 0 {
+		maxSpans = 0
+	}
+	if maxSpans == 0 && !hasUncountedFilter(uncounted) {
+		// max_spans None 语义由调用方区分：0 传参表示显式空窗。
+		return selected
+	}
+	if uncounted == nil {
+		if len(selected) > maxSpans {
+			return selected[len(selected)-maxSpans:]
+		}
+		return selected
+	}
+	var counted []int
+	for _, index := range selected {
+		if !uncounted(spans[index]) {
+			counted = append(counted, index)
+		}
+	}
+	keptSet := map[int]struct{}{}
+	keptCounted := counted
+	if len(keptCounted) > maxSpans {
+		keptCounted = keptCounted[len(keptCounted)-maxSpans:]
+	}
+	for _, index := range keptCounted {
+		keptSet[index] = struct{}{}
+	}
+	if len(keptSet) == 0 {
+		return []int{}
+	}
+	cutoff := int64(-1)
+	for index := range keptSet {
+		start := timeValue(spans[index], "startTimeUnixNano")
+		if cutoff < 0 || start < cutoff {
+			cutoff = start
+		}
+	}
+	result := make([]int, 0, len(selected))
+	for _, index := range selected {
+		_, kept := keptSet[index]
+		if kept || (uncounted(spans[index]) && timeValue(spans[index], "startTimeUnixNano") >= cutoff) {
+			result = append(result, index)
+		}
+	}
+	return result
+}
+
+// hasUncountedFilter 判定是否传入 uncounted 过滤器。
+func hasUncountedFilter(uncounted func(map[string]any) bool) bool { return uncounted != nil }
 
 // decodeStructuredAttribute 解码对象/数组属性，标量字符串不强制转换。
 // Python: spans.py _decode_structured_attribute。
@@ -1035,42 +1228,6 @@ func structureMessage(message map[string]any) map[string]any {
 	return structured
 }
 
-// WriteLLMExchange 以标准 GenAI span 属性渲染一次 LLM 交换。
-// read_llm_exchange 的逆操作，供手工构建 span 属性字典的轨迹生产方：
-// 离线抽取与 RL、SFT rails。
-// Python: spans.py write_llm_exchange。
-func WriteLLMExchange(prompts, completions []map[string]any) map[string]any {
-	var systemParts []any
-	var inputMessages []any
-	for _, message := range prompts {
-		role, _ := message["role"].(string)
-		if role == "system" {
-			content := message["content"]
-			if content != nil && content != "" {
-				systemParts = append(systemParts, map[string]any{"type": "text", "content": copyJSON(content)})
-			}
-			continue
-		}
-		inputMessages = append(inputMessages, structureMessage(message))
-	}
-	outputMessages := make([]any, 0, len(completions))
-	for _, message := range completions {
-		outputMessages = append(outputMessages, structureMessage(message))
-	}
-	encode := func(value any) string { return jsonEncodeString(value) }
-	attributes := map[string]any{}
-	if len(systemParts) > 0 {
-		attributes[obs.GenAISystemInstructions] = encode(systemParts)
-	}
-	if len(inputMessages) > 0 {
-		attributes[obs.GenAIInputMessages] = encode(inputMessages)
-	}
-	if len(outputMessages) > 0 {
-		attributes[obs.GenAIOutputMessages] = encode(outputMessages)
-	}
-	return attributes
-}
-
 // standardPromptMessages 把标准输入属性读回为有序消息列表。
 // gen_ai.system_instructions 是对话历史之外给出的指令，所以靠前；
 // gen_ai.input.messages 随后按序。
@@ -1087,103 +1244,11 @@ func standardPromptMessages(attrs map[string]any) []map[string]any {
 	return messages
 }
 
-// IsCompactionSpan 一次模型请求是否为总结对话而非延续对话。
-// 该请求的 prompt 关于上下文而非属于上下文，重建对话或训练的读取方
-// 将其排除；轨迹中保留——它产出的窗口另行提交。
-// Python: spans.py is_compaction_span。
-func IsCompactionSpan(span map[string]any) bool {
-	value, _ := SpanAttributes(span)[obs.OJRequestPurpose].(string)
-	return value == "compaction"
-}
-
-// ReadLLMExchange 从标准 GenAI 属性读取脱离的 LLM 消息（prompts, completions）。
-// Python: spans.py read_llm_exchange。
-func ReadLLMExchange(span map[string]any) ([]map[string]any, []map[string]any) {
-	attrs := SpanAttributes(span)
-	prompts := standardPromptMessages(attrs)
-	completions := make([]map[string]any, 0)
-	for _, message := range messageList(attrs[obs.GenAIOutputMessages]) {
-		completions = append(completions, flattenStructuredMessage(message))
-	}
-	return copyMessageList(prompts), copyMessageList(completions)
-}
-
 // copyMessageList 深拷贝消息列表（JSON 值形态保持 map[string]any）。
 func copyMessageList(messages []map[string]any) []map[string]any {
 	result := make([]map[string]any, 0, len(messages))
 	for _, message := range messages {
 		result = append(result, copyJSON(message).(map[string]any))
-	}
-	return result
-}
-
-// ReadLLMMessages 从 llm.call span 读取带索引的 prompt/completion 消息。
-// Python: spans.py read_llm_messages。
-func ReadLLMMessages(span map[string]any, includeEmpty bool) []map[string]any {
-	prompts, completions := ReadLLMExchange(span)
-	messages := append(append([]map[string]any{}, prompts...), completions...)
-	if includeEmpty {
-		return messages
-	}
-	result := make([]map[string]any, 0, len(messages))
-	for _, message := range messages {
-		if message["role"] != nil || message["content"] != nil {
-			result = append(result, message)
-		}
-	}
-	return result
-}
-
-// ReadToolCall 从 tool span 读取规范的工具身份/输入/输出与状态。
-// Python: spans.py read_tool_call。
-func ReadToolCall(span map[string]any) map[string]any {
-	attrs := SpanAttributes(span)
-	result := map[string]any{}
-	if name, exists := attrs[obs.GenAIToolName]; exists && name != nil {
-		result["name"] = copyJSON(name)
-	}
-	if toolID, exists := attrs[obs.GenAIToolCallID]; exists && toolID != nil {
-		result["id"] = copyJSON(toolID)
-	}
-	if arguments, exists := attrs[obs.GenAIToolCallArguments]; exists {
-		result["input"] = decodeStructuredAttribute(arguments)
-	}
-	if callResult, exists := attrs[obs.GenAIToolCallResult]; exists {
-		result["output"] = decodeStructuredAttribute(callResult)
-	}
-	if err := ReadSpanError(span); err != nil {
-		result["error"] = *err
-	}
-	return copyJSON(result).(map[string]any)
-}
-
-// ReadUsage 以观测规范名返回 token 用量。
-// Python: spans.py read_usage。
-func ReadUsage(span map[string]any) map[string]int {
-	attrs := SpanAttributes(span)
-	result := map[string]int{}
-	for _, pair := range []struct{ outputKey, attrKey string }{
-		{"prompt_tokens", obs.GenAIUsageInputTokens},
-		{"completion_tokens", obs.GenAIUsageOutputTokens},
-	} {
-		if value, exists := attrs[pair.attrKey]; exists {
-			switch v := value.(type) {
-			case int:
-				result[pair.outputKey] = v
-			case int64:
-				result[pair.outputKey] = int(v)
-			case float64:
-				result[pair.outputKey] = int(v)
-			case string:
-				var parsed int
-				if _, err := fmt.Sscanf(v, "%d", &parsed); err == nil {
-					result[pair.outputKey] = parsed
-				}
-			}
-		}
-	}
-	if len(result) > 0 {
-		result["total_tokens"] = result["prompt_tokens"] + result["completion_tokens"]
 	}
 	return result
 }
@@ -1252,70 +1317,4 @@ func coerceFloatList(value any) []float64 {
 		return nil
 	}
 	return result
-}
-
-// ReadRLFields 读取可选 RL 字段，不复制模型响应数据。
-// Python: spans.py read_rl_fields。
-func ReadRLFields(span map[string]any) map[string]any {
-	attrs := SpanAttributes(span)
-	fields := map[string]any{}
-	for _, pair := range []struct{ outputKey, attrKey string }{
-		{"prompt_token_ids", RLPromptTokenIDs},
-		{"completion_token_ids", RLCompletionTokenIDs},
-		{"logprobs", RLLogprobs},
-		{"reward", RLReward},
-	} {
-		value := attrs[pair.attrKey]
-		if value == nil {
-			continue
-		}
-		switch pair.outputKey {
-		case "prompt_token_ids", "completion_token_ids":
-			if normalized := coerceIntList(value); normalized != nil {
-				fields[pair.outputKey] = normalized
-			}
-		case "logprobs":
-			if normalized := coerceFloatList(value); normalized != nil {
-				fields[pair.outputKey] = normalized
-			}
-		default:
-			fields[pair.outputKey] = DecodeJSONAttribute(value)
-		}
-	}
-	return fields
-}
-
-// SpanError 规范 status/exception 失败信息。
-// Python: spans.py read_span_error 的返回 dict。
-type SpanError struct {
-	Status    string
-	Message   string
-	Exception map[string]any
-}
-
-// ReadSpanError 读取规范的 status/exception 失败信息（无失败时 nil）。
-// Python: spans.py read_span_error。
-func ReadSpanError(span map[string]any) *SpanError {
-	status := SpanStatus(span)
-	code := strings.ToUpper(fmt.Sprint(firstValue(status, "code", "status_code")))
-	message, _ := status["message"].(string)
-	var exceptionEvent map[string]any
-	for _, event := range SpanEvents(span) {
-		if strings.EqualFold(fmt.Sprint(event["name"]), "exception") {
-			exceptionEvent = event
-			break
-		}
-	}
-	if code != "ERROR" && code != "STATUS_CODE_ERROR" && message == "" && exceptionEvent == nil {
-		return nil
-	}
-	displayCode := code
-	if displayCode == "" {
-		displayCode = "ERROR"
-	}
-	err := &SpanError{Status: displayCode, Message: message}
-	if exceptionEvent != nil {
-		err.Exception = AttributesToMap(exceptionEvent["attributes"])
-	}
-	return err
 }

@@ -63,8 +63,15 @@ type OneShotWriter struct {
 	FinalWritten bool
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// decodeStats 严格解码的统计结果。
+type decodeStats struct {
+	// duplicateKey 是否出现重复 key（任一层）
+	duplicateKey bool
+	// nonFinite 是否出现非有限数
+	nonFinite bool
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// readChunkBytes 单次读取块大小。
 	// Python: machine_io.py:28 _READ_CHUNK_BYTES = 8192
@@ -72,7 +79,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // schemaFields 用于 _safe_schema_reason 的字段名前缀表。
 // Python: machine_io.py:29-49 _SCHEMA_FIELDS
 var schemaFields = []string{
@@ -122,6 +128,7 @@ func (e *MachineInputError) Error() string { return e.Message }
 // Python: machine_io.py:55 code = "INVALID_INPUT"
 func (e *MachineInputError) Code() string { return "INVALID_INPUT" }
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ReadRunInputBytes 读取有界的严格 UTF-8 文档字节内容。
 // Python: machine_io.py:69-80 _read_limited
 //
@@ -336,15 +343,6 @@ func (w *OneShotWriter) WriteResult(result *protocol.OneShotRunResult) error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// decodeStats 严格解码的统计结果。
-type decodeStats struct {
-	// duplicateKey 是否出现重复 key（任一层）
-	duplicateKey bool
-	// nonFinite 是否出现非有限数
-	nonFinite bool
-}
-
 // decodeStrict 用 Decoder.Token 逐 token 解析，检测重复 key 与非有限数。
 // Python: machine_io.py:97-115 object_pairs_hook=collect_pairs、parse_constant=reject_constant
 //

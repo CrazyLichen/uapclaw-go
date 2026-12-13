@@ -1,20 +1,3 @@
-// Package agents 提供 MemberOptimizer DeepAgent 的装配与结构化输出助手。
-//
-// 对齐 Python openjiuwen/rsi/harness_rsi/member_optimizer/agents/（17.4c1 落
-// profiles/output/prompts embed 与 factory；planner/executor/repair 工厂依赖的
-// 执行细节随 17.4c2/c3 消费方落地）。
-//
-// 文件目录：
-//
-//	agents/
-//	├── doc.go        # 包文档
-//	├── embed.go     # prompts/*.md go:embed
-//	├── factory.go   # 模型载入与 agent 工厂
-//	├── output.go    # 结构化输出解析与重试循环
-//	├── profiles.go  # 五类 agent 档案
-//	└── prompts/    # 提示词模板（逐字复制 Python agents/prompts/）
-//
-// 对应 Python 代码：openjiuwen/rsi/harness_rsi/member_optimizer/agents/
 package agents
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -36,8 +19,18 @@ type MemberOptimizerAgentProfile struct {
 	EnabledSkills []string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// UnknownProfileError 未知档案键错误（Python KeyError 等价）。
+type UnknownProfileError struct {
+	// Key 档案键
+	Key string
+}
 
+// Error 实现 error 接口（文案逐字对齐 Python KeyError 消息）。
+func (e *UnknownProfileError) Error() string {
+	return "unknown Member Optimizer Agent profile: " + e.Key
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // RoleAttribution 定责 agent 档案。
 // Python: profiles.py ROLE_ATTRIBUTION。
 var RoleAttribution = MemberOptimizerAgentProfile{
@@ -98,7 +91,6 @@ var agentProfiles = []MemberOptimizerAgentProfile{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // GetAgentProfile 返回内建档案；未知键报错（Python KeyError 等价）。
 // Python: profiles.py:72-78 get_agent_profile。
 func GetAgentProfile(key string) (MemberOptimizerAgentProfile, error) {
@@ -116,17 +108,6 @@ func IterAgentProfiles() []MemberOptimizerAgentProfile {
 	out := make([]MemberOptimizerAgentProfile, len(agentProfiles))
 	copy(out, agentProfiles)
 	return out
-}
-
-// UnknownProfileError 未知档案键错误（Python KeyError 等价）。
-type UnknownProfileError struct {
-	// Key 档案键
-	Key string
-}
-
-// Error 实现 error 接口（文案逐字对齐 Python KeyError 消息）。
-func (e *UnknownProfileError) Error() string {
-	return "unknown Member Optimizer Agent profile: " + e.Key
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────

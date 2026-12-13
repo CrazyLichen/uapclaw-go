@@ -37,6 +37,43 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// NormalizeOptions 归一化约束（Python normalize_causal_investigation 关键字参数）
+type NormalizeOptions struct {
+	// FailedRequirementIDs 需求白名单（Python failed_requirement_ids）
+	FailedRequirementIDs []string
+	// MaxRequests 请求上限（Python max_requests）
+	MaxRequests int
+	// MaxHypotheses 假设上限（Python max_hypotheses）
+	MaxHypotheses int
+	// MinHypotheses 最少假设（Python min_hypotheses）
+	MinHypotheses int
+	// MinHypothesesPerRequirement 每需求最少备选假设（Python min_hypotheses_per_requirement）
+	MinHypothesesPerRequirement int
+	// RequireEvidencePerHypothesis 每假设须有证据请求（Python require_evidence_per_hypothesis）
+	RequireEvidencePerHypothesis bool
+}
+
+// pptxSlide pptx 幻灯片 XML 通用节点（递归收集 *t 文本，等价 ElementTree.iter()）
+type pptxSlide struct {
+	XMLName  xml.Name
+	Attrs    []xml.Attr `xml:",any,attr"`
+	Content  string     `xml:",chardata"`
+	Children []pptxNode `xml:",any"`
+}
+
+// asNode 幻灯片根节点转通用节点（collectSlideTexts 入参适配）
+func (s *pptxSlide) asNode() *pptxNode {
+	return &pptxNode{XMLName: s.XMLName, Content: s.Content, Children: s.Children}
+}
+
+// pptxNode 通用子节点
+type pptxNode struct {
+	XMLName  xml.Name
+	Content  string     `xml:",chardata"`
+	Children []pptxNode `xml:",any"`
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// maxHypotheses 假设上限（Python _MAX_HYPOTHESES）
 	maxHypotheses = 6
@@ -68,6 +105,7 @@ const (
 	maxStructuredPages = 100
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // textArtifactSuffixes 文本类 artifact 后缀集（Python _TEXT_ARTIFACT_SUFFIXES）
 var textArtifactSuffixes = map[string]bool{
 	".csv": true, ".diff": true, ".json": true, ".log": true, ".md": true,
@@ -134,26 +172,17 @@ var (
 		`(?i)\b(?:contains?|includes?|present|exists?|records?|shows?|states?)\b|(?:包含|存在|记录|显示|说明)`)
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
+// termTokenPattern Python re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]")（小写后分词）
+var termTokenPattern = regexp.MustCompile(`[a-z0-9_]+|[\x{4e00}-\x{9fff}]`)
 
-// NormalizeOptions 归一化约束（Python normalize_causal_investigation 关键字参数）
-type NormalizeOptions struct {
-	// FailedRequirementIDs 需求白名单（Python failed_requirement_ids）
-	FailedRequirementIDs []string
-	// MaxRequests 请求上限（Python max_requests）
-	MaxRequests int
-	// MaxHypotheses 假设上限（Python max_hypotheses）
-	MaxHypotheses int
-	// MinHypotheses 最少假设（Python min_hypotheses）
-	MinHypotheses int
-	// MinHypothesesPerRequirement 每需求最少备选假设（Python min_hypotheses_per_requirement）
-	MinHypothesesPerRequirement int
-	// RequireEvidencePerHypothesis 每假设须有证据请求（Python require_evidence_per_hypothesis）
-	RequireEvidencePerHypothesis bool
+// repositoryCodeSuffixes 仓库可读文本后缀集（Python _TEXT_ARTIFACT_SUFFIXES | {代码后缀}）
+var repositoryCodeSuffixes = map[string]bool{
+	".c": true, ".cc": true, ".cpp": true, ".go": true, ".h": true, ".hpp": true,
+	".java": true, ".js": true, ".jsx": true, ".py": true, ".rs": true, ".sh": true,
+	".ts": true, ".tsx": true,
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // CausalHypothesisSemanticId 单条因果陈述的稳定语义指纹（Python causal_hypothesis_semantic_id）
 func CausalHypothesisSemanticId(claim string, falsifiedIf string) string {
 	// Python: json.dumps({...}, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
@@ -214,10 +243,98 @@ func NormalizeCausalInvestigation(value any, options ...NormalizeOptions) map[st
 	return normalizePlanBody(raw, &opts)
 }
 
-// ExecuteCausalInvestigation 执行调查计划（Python execute_causal_investigation，Task 7 落地）
+// ExecuteCausalInvestigation 执行调查计划中控制器拥有的只读证据操作（Python execute_causal_investigation）
+func ExecuteCausalInvestigation(
+	caseInput *CaseAnalysisInput,
+	investigation map[string]any,
+	priorCandidateFeedback map[string]any,
+	evidenceRoot string,
+) map[string]any {
+	// Python: trace_data = _read_json(Path(case.result_path).parent / "judge" / "normalized_trace.json")
+	traceData := readJSONInv(filepath.Join(filepath.Dir(caseInput.ResultPath), "judge", "normalized_trace.json"))
+	events := traceEvents(traceData)
+	repositoryDir := repositoryDirInv(evidenceRoot)
+	discoveredRepositoryPaths := map[string]bool{}
+	artifactTextCache := map[string]string{}
+	var results []map[string]any
+	// Python: for request in investigation.get("evidence_requests", [])
+	requestsAny, _ := investigation["evidence_requests"].([]any)
+	for _, reqAny := range requestsAny {
+		request, ok := reqAny.(map[string]any)
+		if !ok {
+			continue
+		}
+		operation := stringValue(request["operation"])
+		var evidence map[string]any
+		switch operation {
+		case "check_relation":
+			evidence = checkRelation(request)
+		case "compare_numeric_change":
+			evidence = compareNumericChange(request)
+		case "search_trace":
+			evidence = searchTrace(events, request)
+		case "read_event":
+			evidence = readEvent(events, request)
+		case "inspect_artifact":
+			evidence = inspectArtifact(caseInput, request, artifactTextCache)
+		case "read_artifact_window":
+			evidence = readArtifactWindow(caseInput, request, artifactTextCache)
+		case "inspect_evaluation":
+			evidence = inspectEvaluation(caseInput, request)
+		case "search_repository":
+			evidence = searchRepository(repositoryDir, request)
+			for _, item := range invStringList2(evidence["files"]) {
+				if p := stringValue(item["relative_path"]); p != "" {
+					discoveredRepositoryPaths[p] = true
+				}
+			}
+		case "read_repository_file":
+			evidence = readRepositoryFile(repositoryDir, request, discoveredRepositoryPaths)
+		case "compare_runs":
+			evidence = compareRuns(priorCandidateFeedback, request)
+		default:
+			continue
+		}
+		result := map[string]any{
+			"request_id":       stringValue(request["request_id"]),
+			"hypothesis_ids":   invStringList(request["hypothesis_ids"]),
+			"operation":        operation,
+			"purpose":          stringValue(request["purpose"]),
+			"proof_obligation": stringValue(request["proof_obligation"]),
+		}
+		for key, value := range evidence {
+			result[key] = value
+		}
+		results = append(results, result)
+	}
+	// Python: 自动窗口闭合
+	automaticRequests, closureResults, closure := closeIncompleteArtifactEvidence(
+		caseInput, investigation, results, artifactTextCache)
+	results = append(results, closureResults...)
+	modelRequestCount := 0
+	if v, ok := investigation["evidence_requests"].([]any); ok {
+		modelRequestCount = len(v)
+	}
+	return map[string]any{
+		"schema_version": 1,
+		"policy": map[string]any{
+			"controller_owned":               true,
+			"read_only":                      true,
+			"arbitrary_shell_or_path_access": false,
+			"display_omissions_are_not_task_agent_observations": true,
+		},
+		"hypotheses":                toAnySlice(investigation["hypotheses"]),
+		"request_count":             modelRequestCount + len(automaticRequests),
+		"model_request_count":       modelRequestCount,
+		"automatic_request_count":   len(automaticRequests),
+		"automatic_requests":        automaticRequests,
+		"completed_request_count":   len(results),
+		"artifact_evidence_closure": closure,
+		"results":                   results,
+	}
+}
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // rawRaw 类型守卫辅助：确认 map 非空类型（Python isinstance(raw, Mapping) 尾检）
 func rawRaw(v map[string]any) (map[string]any, bool) {
 	return v, v != nil
@@ -684,9 +801,6 @@ func normalizedSemantics(value string) string {
 	return strings.Join(matches, " ")
 }
 
-// termTokenPattern Python re.findall(r"[a-z0-9_]+|[\u4e00-\u9fff]")（小写后分词）
-var termTokenPattern = regexp.MustCompile(`[a-z0-9_]+|[\x{4e00}-\x{9fff}]`)
-
 // positiveInt 正整数解析，非法/非正回退默认（Python _positive_int）
 func positiveInt(value any, defaultValue int) int {
 	parsed, err := strconv.Atoi(strings.TrimSpace(stringValue(value)))
@@ -797,99 +911,6 @@ func boundedTolerance(value any) float64 {
 		return 1.0
 	}
 	return *number
-}
-
-// ──────────────────────────── Task 7：执行分发与 trace/数值/check 族 ────────────────────────────
-
-// ExecuteCausalInvestigation 执行调查计划中控制器拥有的只读证据操作（Python execute_causal_investigation）
-func ExecuteCausalInvestigation(
-	caseInput *CaseAnalysisInput,
-	investigation map[string]any,
-	priorCandidateFeedback map[string]any,
-	evidenceRoot string,
-) map[string]any {
-	// Python: trace_data = _read_json(Path(case.result_path).parent / "judge" / "normalized_trace.json")
-	traceData := readJSONInv(filepath.Join(filepath.Dir(caseInput.ResultPath), "judge", "normalized_trace.json"))
-	events := traceEvents(traceData)
-	repositoryDir := repositoryDirInv(evidenceRoot)
-	discoveredRepositoryPaths := map[string]bool{}
-	artifactTextCache := map[string]string{}
-	var results []map[string]any
-	// Python: for request in investigation.get("evidence_requests", [])
-	requestsAny, _ := investigation["evidence_requests"].([]any)
-	for _, reqAny := range requestsAny {
-		request, ok := reqAny.(map[string]any)
-		if !ok {
-			continue
-		}
-		operation := stringValue(request["operation"])
-		var evidence map[string]any
-		switch operation {
-		case "check_relation":
-			evidence = checkRelation(request)
-		case "compare_numeric_change":
-			evidence = compareNumericChange(request)
-		case "search_trace":
-			evidence = searchTrace(events, request)
-		case "read_event":
-			evidence = readEvent(events, request)
-		case "inspect_artifact":
-			evidence = inspectArtifact(caseInput, request, artifactTextCache)
-		case "read_artifact_window":
-			evidence = readArtifactWindow(caseInput, request, artifactTextCache)
-		case "inspect_evaluation":
-			evidence = inspectEvaluation(caseInput, request)
-		case "search_repository":
-			evidence = searchRepository(repositoryDir, request)
-			for _, item := range invStringList2(evidence["files"]) {
-				if p := stringValue(item["relative_path"]); p != "" {
-					discoveredRepositoryPaths[p] = true
-				}
-			}
-		case "read_repository_file":
-			evidence = readRepositoryFile(repositoryDir, request, discoveredRepositoryPaths)
-		case "compare_runs":
-			evidence = compareRuns(priorCandidateFeedback, request)
-		default:
-			continue
-		}
-		result := map[string]any{
-			"request_id":       stringValue(request["request_id"]),
-			"hypothesis_ids":   invStringList(request["hypothesis_ids"]),
-			"operation":        operation,
-			"purpose":          stringValue(request["purpose"]),
-			"proof_obligation": stringValue(request["proof_obligation"]),
-		}
-		for key, value := range evidence {
-			result[key] = value
-		}
-		results = append(results, result)
-	}
-	// Python: 自动窗口闭合
-	automaticRequests, closureResults, closure := closeIncompleteArtifactEvidence(
-		caseInput, investigation, results, artifactTextCache)
-	results = append(results, closureResults...)
-	modelRequestCount := 0
-	if v, ok := investigation["evidence_requests"].([]any); ok {
-		modelRequestCount = len(v)
-	}
-	return map[string]any{
-		"schema_version": 1,
-		"policy": map[string]any{
-			"controller_owned":               true,
-			"read_only":                      true,
-			"arbitrary_shell_or_path_access": false,
-			"display_omissions_are_not_task_agent_observations": true,
-		},
-		"hypotheses":                toAnySlice(investigation["hypotheses"]),
-		"request_count":             modelRequestCount + len(automaticRequests),
-		"model_request_count":       modelRequestCount,
-		"automatic_request_count":   len(automaticRequests),
-		"automatic_requests":        automaticRequests,
-		"completed_request_count":   len(results),
-		"artifact_evidence_closure": closure,
-		"results":                   results,
-	}
 }
 
 // closeIncompleteArtifactEvidence 不完整 artifact 证据的确定性闭合（Python _close_incomplete_artifact_evidence）
@@ -2533,26 +2554,6 @@ func pptxText(path string) string {
 	return clipRunes(strings.Join(lines, "\n"), maxArtifactFileChars)
 }
 
-// pptxSlide pptx 幻灯片 XML 通用节点（递归收集 *t 文本，等价 ElementTree.iter()）
-type pptxSlide struct {
-	XMLName  xml.Name
-	Attrs    []xml.Attr `xml:",any,attr"`
-	Content  string     `xml:",chardata"`
-	Children []pptxNode `xml:",any"`
-}
-
-// asNode 幻灯片根节点转通用节点（collectSlideTexts 入参适配）
-func (s *pptxSlide) asNode() *pptxNode {
-	return &pptxNode{XMLName: s.XMLName, Content: s.Content, Children: s.Children}
-}
-
-// pptxNode 通用子节点
-type pptxNode struct {
-	XMLName  xml.Name
-	Content  string     `xml:",chardata"`
-	Children []pptxNode `xml:",any"`
-}
-
 // collectSlideTexts 递归收集 tag 以 "}t" 结尾的元素文本（等价 Python root.iter() 过滤）
 func collectSlideTexts(node *pptxNode) []string {
 	var texts []string
@@ -2701,13 +2702,6 @@ func searchRepository(repositoryDir string, request map[string]any) map[string]a
 		"matched_file_count": len(ranked),
 		"files":              files,
 	}
-}
-
-// repositoryCodeSuffixes 仓库可读文本后缀集（Python _TEXT_ARTIFACT_SUFFIXES | {代码后缀}）
-var repositoryCodeSuffixes = map[string]bool{
-	".c": true, ".cc": true, ".cpp": true, ".go": true, ".h": true, ".hpp": true,
-	".java": true, ".js": true, ".jsx": true, ".py": true, ".rs": true, ".sh": true,
-	".ts": true, ".tsx": true,
 }
 
 // readRepositoryFile 仓库文件读取（Python _read_repository_file）

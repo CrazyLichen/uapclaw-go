@@ -6,11 +6,6 @@ import (
 	"strings"
 )
 
-// difficultyOrder 难度排序权重（对齐 _DIFFICULTY_ORDER）
-var difficultyOrder = map[string]int{"easy": 0, "medium": 1, "hard": 2}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // BatchPlanner 课程均衡批次规划（对齐 BatchPlanner；静态方法 → 包级函数）
 type BatchPlanner struct{}
 
@@ -34,6 +29,11 @@ func (BatchPlanner) Plan(cases []map[string]any, batchSize int) [][]map[string]a
 	return batches
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// difficultyOrder 难度排序权重（对齐 _DIFFICULTY_ORDER）
+var difficultyOrder = map[string]int{"easy": 0, "medium": 1, "hard": 2}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BatchPlanItem 返回单个批次的可序列化计划条目（对齐 batch_plan_item）
 func BatchPlanItem(batch []map[string]any, batchIndex int) map[string]any {
 	difficulties := make([]string, 0, len(batch))
@@ -72,7 +72,6 @@ func BatchPlanItem(batch []map[string]any, batchIndex int) map[string]any {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // curriculumBalancedCases 难度递进 + 维度轮转（对齐 _curriculum_balanced_cases）
 func curriculumBalancedCases(cases []map[string]any) []map[string]any {
 	byDifficulty := map[string][]map[string]any{}

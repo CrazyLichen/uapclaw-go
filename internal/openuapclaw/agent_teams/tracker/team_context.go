@@ -70,592 +70,6 @@ type TeamContextTracker struct {
 	uncommitted map[string]any
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-// TeamContextStateKey 成员子会话 state 里存投递基线的键。
-// Python: TEAM_CONTEXT_STATE_KEY (team_context.py L92)
-const TeamContextStateKey = "team_prompt_context"
-
-const (
-	// baselineIdentityEmitted 身份正文是否已投递（只投一次）
-	// Python: _IDENTITY_EMITTED (L95)
-	baselineIdentityEmitted = "identity_emitted"
-	// baselineTeamInfoMtime 团队元数据探针的基线值
-	// Python: _TEAM_INFO_MTIME (L96)
-	baselineTeamInfoMtime = "team_info_mtime"
-	// baselineRosterMtime 名册探针的基线值
-	// Python: _ROSTER_MTIME (L97)
-	baselineRosterMtime = "roster_mtime"
-	// baselineRoster 上次宣告的名册快照，用于 diff
-	// Python: _ROSTER (L98)
-	baselineRoster = "roster"
-	// baselineMemberPromptMtime 成员 prompt mtime 基线
-	// Python: _MEMBER_PROMPT_MTIME (L99)
-	baselineMemberPromptMtime = "member_prompt_mtime"
-	// baselinePolicyHash 上次投递的政策文本 sha256
-	// Python: _POLICY_HASH (L103)
-	baselinePolicyHash = "policy_hash"
-	// baselineLastDeliveredText 上次注册到「当前状态」通道的内容
-	// Python: _LAST_DELIVERED_TEXT (L105)
-	baselineLastDeliveredText = "last_delivered_text"
-)
-
-// RosterEventKind <team-event> 的 kind 契约 token（首次全量名册）。
-// Python: ROSTER_EVENT_KIND (team_context.py L108)
-const RosterEventKind = "roster"
-
-// RosterChangeEventKind <team-event> 的 kind 契约 token（名册增量）。
-// Python: ROSTER_CHANGE_EVENT_KIND (team_context.py L109)
-const RosterChangeEventKind = "roster-change"
-
-// RosterNoteKind 每条名册消息携带的 <team-note> kind。
-// Python: ROSTER_NOTE_KIND (team_context.py L112)
-const RosterNoteKind = "announcement-only"
-
-// logComponent 本包日志组件（团队状态属于 agentcore 团队域）。
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewTeamContextTracker 构造 tracker。
-//
-// Python: TeamContextTracker.__init__ (team_context.py L163-203)
-func NewTeamContextTracker(
-	teamBackend *tools.TeamBackend,
-	memberName string,
-	role atschema.TeamRole,
-	displayName, memberWorkspacePath, memberPrompt string,
-	teamWorkspacePath, teamOutputsDir string,
-	exposeHumanAgentsToTeammates bool,
-	language, forkSource string,
-	policyText *string,
-) *TeamContextTracker {
-	// Python: role in (LEADER, HUMAN_AGENT) or expose_human_agents_to_teammates
-	markHumans := role == atschema.TeamRoleLeader ||
-		role == atschema.TeamRoleHumanAgent ||
-		exposeHumanAgentsToTeammates
-	// Python: bool(team_backend and getattr(team_backend, "fork_enabled", lambda: False)())
-	forkCapable := false
-	if teamBackend != nil {
-		forkCapable = teamBackend.ForkEnabled()
-	}
-	return &TeamContextTracker{
-		teamBackend:         teamBackend,
-		policyText:          policyText,
-		memberName:          memberName,
-		role:                role,
-		displayName:         displayName,
-		memberWorkspacePath: memberWorkspacePath,
-		memberPrompt:        memberPrompt,
-		teamWorkspacePath:   teamWorkspacePath,
-		teamOutputsDir:      teamOutputsDir,
-		markHumans:          markHumans,
-		language:            language,
-		forkSource:          forkSource,
-		forkCapable:         forkCapable,
-	}
-}
-
-// SnapshotText 渲染本成员当前完整团队状态，忽略任何基线。
-//
-// PendingText 只给「相对基线新增」的部分；当历史里已不再持有此前说过的内容
-// （首投，或 compaction 丢掉了早先的块），当前状态通道需要完整状态。
-// 本方法不读也不写任何持久化数据，第二个返回值表示是否有内容。
-//
-// Python: snapshot_text (team_context.py L205-225)
-func (t *TeamContextTracker) SnapshotText() (string, bool) {
-	identityBody, _ := t.fullIdentityBody()
-	infoBody, _ := t.fullTeamInfoBody()
-	var rosterBlock *string
-	if t.teamBackend != nil {
-		roster, _ := t.listRoster()
-		rosterBlock = t.renderRosterSnapshot(roster)
-	}
-	blocks := t.composeBlocks(identityBody, infoBody, rosterBlock, t.policyText)
-	if len(blocks) == 0 {
-		return "", false
-	}
-	return strings.Join(blocks, "\n\n"), true
-}
-
-// PendingText 渲染本成员尚未被告知的一切，不推进任何基线。
-//
-// 调用方必须在文本**真正投递之后**调用 Commit。当探针推进但没有可说的文本
-// （空名册、团队尚不存在）时，基线就地推进——那些内容不可能投递失败，
-// 不推进会导致每次调用都重新查 DB。第二个返回值表示是否有内容。
-//
-// Python: pending_text (team_context.py L227-259)
-func (t *TeamContextTracker) PendingText(sess sessioninterfaces.SessionFacade) (string, bool) {
-	t.uncommitted = nil
-	if sess == nil {
-		return "", false
-	}
-	baseline := t.readBaseline(sess)
-	updated := copyBaseline(baseline)
-	identityBody := t.identityBody(baseline, updated)
-	infoBody := t.teamInfoBody(baseline, updated)
-	policyBlock := t.policyBlock(baseline, updated)
-	rosterBlock := t.rosterBlock(baseline, updated)
-	blocks := t.composeBlocks(identityBody, infoBody, rosterBlock, policyBlock)
-	if len(blocks) > 0 {
-		t.uncommitted = updated
-		return strings.Join(blocks, "\n\n"), true
-	}
-	// 探针推进但无文本可说：就地推进基线，避免每次调用重查 DB
-	if !baselineEqual(updated, baseline) {
-		t.persist(sess, updated)
-	}
-	return "", false
-}
-
-// Commit 为刚投递的文本持久化基线。
-//
-// 最后一次 PendingText 无输出且未给 deliveredText 时是 no-op，调用方无需判空。
-// deliveredText 非 nil 时记入基线，供重建后的成员注册同一份内容
-// （内容 hash 不变 → 不产生附件更新）。
-//
-// Python: commit (team_context.py L261-283)
-func (t *TeamContextTracker) Commit(sess sessioninterfaces.SessionFacade, deliveredText *string) {
-	pending := t.uncommitted
-	t.uncommitted = nil
-	if sess == nil {
-		return
-	}
-	if deliveredText != nil {
-		if pending == nil {
-			pending = copyBaseline(t.readBaseline(sess))
-		}
-		pending[baselineLastDeliveredText] = *deliveredText
-	}
-	if pending == nil {
-		return
-	}
-	t.persist(sess, pending)
-}
-
-// PolicyTextForTest 返回已渲染的 <team-policy> 块与是否开启。
-//
-// 仅供其它包的测试断言 policyText 通道是否开启（framework 建队时非 nil）。
-// 生产代码不应读它——政策块的投递一律走 PendingText。
-func (t *TeamContextTracker) PolicyTextForTest() (string, bool) {
-	if t == nil || t.policyText == nil {
-		return "", false
-	}
-	return *t.policyText, true
-}
-
-// LastDeliveredText 返回上次经 deliveredText 提交的内容。
-//
-// 「当前状态」通道一旦某 section 未重新注册就视为撤回，而 PendingText 在成员
-// 已最新时无话可说。原样重注册这份内容能让 section 保持活跃且内容 hash 不变，
-// 从而不产生更新宣告。第二个返回值表示是否记录过。
-//
-// Python: last_delivered_text (team_context.py L285-302)
-func (t *TeamContextTracker) LastDeliveredText(sess sessioninterfaces.SessionFacade) (string, bool) {
-	if sess == nil {
-		return "", false
-	}
-	v, ok := t.readBaseline(sess)[baselineLastDeliveredText].(string)
-	return v, ok
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// composeBlocks 按顺序拼装各通道正文：<team-context> → <team-policy> → 名册。
-//
-// 顺序有语义：模型先读到「我是谁、这是什么团队」（身份与团队元数据同属团队
-// 既成事实，合并进**一个** <team-context>，而不是两个相邻的同类块），
-// 再读到「这个团队怎么运转」，最后读到「还有谁可以派活」。
-//
-// fork 分支要求 identityBody 本身存在：仅团队元数据更新（身份已投递过）时
-// 不能渲染一个空 <identity>，必须落到 flat 路径，保持与 pre-fork 版字节一致。
-//
-// Python: _compose_blocks (team_context.py L304-357)
-func (t *TeamContextTracker) composeBlocks(
-	identityBody, infoBody, rosterBlock, policyBlock *string,
-) []string {
-	blocks := make([]string, 0, 3)
-	hasIdentity := identityBody != nil && *identityBody != ""
-	hasInfo := infoBody != nil && *infoBody != ""
-	if hasIdentity || hasInfo {
-		if t.forkCapable && hasIdentity {
-			var conversion *string
-			if t.forkSource != "" {
-				c := prompts.BuildIdentityConversion(t.forkSource, t.memberName, t.language)
-				conversion = &c
-			}
-			blocks = append(blocks, inboundtags.RenderTeamContextWithIdentity(*identityBody, conversion, infoBody))
-		} else {
-			standing := make([]string, 0, 2)
-			if hasIdentity {
-				standing = append(standing, *identityBody)
-			}
-			if hasInfo {
-				standing = append(standing, *infoBody)
-			}
-			blocks = append(blocks, inboundtags.RenderTeamContext(strings.Join(standing, "\n")))
-		}
-	}
-	if policyBlock != nil && *policyBlock != "" {
-		blocks = append(blocks, *policyBlock)
-	}
-	if rosterBlock != nil && *rosterBlock != "" {
-		blocks = append(blocks, *rosterBlock)
-	}
-	return blocks
-}
-
-// policyBlock 政策文本未投递过时返回该块（基线记 sha256）。
-//
-// 用哈希而非布尔标志：演化后的政策模板重渲染出不同文本，那是重新投递的理由。
-//
-// Python: _policy_block (team_context.py L359-373)
-func (t *TeamContextTracker) policyBlock(baseline, updated map[string]any) *string {
-	if t.policyText == nil {
-		return nil
-	}
-	sum := sha256.Sum256([]byte(*t.policyText))
-	digest := hex.EncodeToString(sum[:])
-	if prev, ok := baseline[baselinePolicyHash].(string); ok && prev == digest {
-		return nil
-	}
-	updated[baselinePolicyHash] = digest
-	return t.policyText
-}
-
-// readBaseline 读本成员已持久化的基线，空或类型不符返回空 map。
-// Python: _read_baseline (team_context.py L648-654)
-func (t *TeamContextTracker) readBaseline(sess sessioninterfaces.SessionFacade) map[string]any {
-	if sess == nil {
-		return map[string]any{}
-	}
-	v, err := sess.GetState(sessionstate.StringKey(TeamContextStateKey))
-	if err != nil || v == nil {
-		return map[string]any{}
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return map[string]any{}
-	}
-	return m
-}
-
-// persist 把基线写进成员 checkpoint 并 flush。
-//
-// commit 是让「中途崩溃 / 暂停」落在一致状态的那一步：成员的对话与本基线
-// 共享同一个 agent-session state bucket，由同一次 AgentStorage.save 写入。
-// 写失败只告警——绝不因为一次 checkpoint 写失败而中断模型调用。
-//
-// **不做回滚**：上游 _persist 同样只告警不回滚。回滚看似更安全，实则有害
-// ——Commit 失败的原因可能与会话环境有关（例如会话尚未注册 agent store），
-// 此时内存态的 UpdateState 其实已经生效，回滚会让基线永远推不动，
-// 每轮都重投同一段状态。真正该保证的是「投递失败时调用方不调 Commit」，
-// 那条由 PendingText/Commit 的两段式契约承担，不在本函数。
-//
-// Python: _persist (team_context.py L656-671)
-func (t *TeamContextTracker) persist(sess sessioninterfaces.SessionFacade, st map[string]any) {
-	if sess == nil {
-		return
-	}
-	sess.UpdateState(map[string]any{TeamContextStateKey: st})
-	committer, ok := sess.(interface {
-		Commit(ctx context.Context) error
-	})
-	if !ok {
-		return
-	}
-	if err := committer.Commit(context.Background()); err != nil {
-		logger.Warn(logComponent).
-			Str("event_type", "team_context_baseline_persist_failed").
-			Str("member_name", t.memberName).
-			Err(err).
-			Msg("failed to persist team context baseline")
-	}
-}
-
-// copyBaseline 浅拷贝基线。
-//
-// 值多为标量或 RosterMember 值类型切片，浅拷贝足够；每轮 updated 都是新 map，
-// 因此不会跨通道改写已持久化的基线。
-func copyBaseline(src map[string]any) map[string]any {
-	out := make(map[string]any, len(src)+1)
-	for k, v := range src {
-		out[k] = v
-	}
-	return out
-}
-
-// baselineEqual 比较两份基线是否等价。
-func baselineEqual(a, b map[string]any) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		other, ok := b[k]
-		if !ok || !reflect.DeepEqual(v, other) {
-			return false
-		}
-	}
-	return true
-}
-
-// ──────────────────────────── 通道：identity ────────────────────────────
-
-// identityBody 渲染身份正文；已投递过则只在 prompt 变化时重播该小节。
-//
-// 恒定字段（member_name / display_name / member_workspace_path）在 spawn 时
-// 固定、永不变化，因此由 BuildIdentityText 一次性投递，identity_emitted 门控。
-// 私有工作约定（member_prompt）是唯一可能中途被手工演进的字段，且它在模型侧
-// 的唯一通道就是身份正文——故一旦投递过，正文改为探测 member_prompt 的
-// updated_at，变了**只**重播该小节（BuildIdentityPromptDelta），恒定字段从不
-// 重述。无单成员探针的后端（演化关闭 / 旧 fake）保持一次性行为。
-//
-// **要等成员自己的 DB 行**，因为 display_name 必须来自那一行：构造参数只是
-// spec 时的默认值，leader 由 build_team 按调用方**当时**给的名字注册，告诉它
-// spec 默认值等于告诉它一个全队不用的名字。teammate 在 spawn 时行已存在，
-// 这个门不花代价；leader 在建队后那次调用同时收到「我是谁」与团队元数据。
-//
-// Python: _identity_body (team_context.py L379-455)
-func (t *TeamContextTracker) identityBody(baseline, updated map[string]any) *string {
-	if emitted, _ := baseline[baselineIdentityEmitted].(bool); emitted {
-		// 已投递：只在 prompt 被演进时重播该小节，恒定字段从不重述
-		if t.teamBackend == nil || t.memberName == "" {
-			return nil
-		}
-		mtime, _ := t.teamBackend.GetMemberUpdatedAtState(context.Background(), t.memberName, "prompt")
-		// 偏差 D-1：present 恒 true，故只保留「已戳过时间戳 → 比 mtime」分支。
-		//
-		// ⤴️ 上游 present=false 分支被整段删掉，但它承载一个必须保留的不变量：
-		//
-		//	present=false 表示「md 的 frontmatter 里 updated_at 字段为空」——
-		//	演化方改了正文却没戳时间戳，这是显式的「必须更新一次」信号。
-		//	上游的处理是：不看基线、直接重投，随后把同一个时间戳 T 回戳进文件
-		//	（仅 meta，正文保留）并记入基线。因为 T 同时是「文件里的值」与
-		//	「基线里的值」，下次探测得到 present=true, mtime=T，比较相等，
-		//	不再触发——空字段因此**恰好强制一次重投，永不形成循环**。
-		//
-		//	Go 侧没有 md mtime 覆盖层（workspace_cache），这个状态不可能出现，
-		//	所以分支不可达。但它是「不回戳就会每轮重投」这一防循环设计的唯一
-		//	记录：将来补上 workspace_cache、让 present 能返回 false 时，必须
-		//	照着上面把「重投 + 回戳 + 记基线」三步一起补回来，只补前两步会死循环。
-		//
-		// 回收条件：25.x 落地 workspace_cache 时按 Python L421-438 完整恢复。
-		if prev, ok := baseline[baselineMemberPromptMtime].(int64); ok && prev == mtime {
-			return nil
-		}
-		member, err := t.teamBackend.GetMember(context.Background(), t.memberName)
-		if err != nil || member == nil {
-			return nil
-		}
-		delta := prompts.BuildIdentityPromptDelta(member.Prompt, t.language)
-		if delta == nil {
-			return nil
-		}
-		updated[baselineMemberPromptMtime] = mtime
-		return delta
-	}
-	body, _ := t.fullIdentityBody()
-	if body == nil || *body == "" {
-		return nil
-	}
-	updated[baselineIdentityEmitted] = true
-	// 记下 prompt mtime，使后续手工演进能让上面的 delta 分支重播该小节
-	if t.teamBackend != nil && t.memberName != "" {
-		mtime, _ := t.teamBackend.GetMemberUpdatedAtState(context.Background(), t.memberName, "prompt")
-		updated[baselineMemberPromptMtime] = mtime
-	}
-	return body
-}
-
-// fullIdentityBody 从成员当前 DB 行渲染完整身份正文。
-//
-// 构造快照是 spec 时的 DB 基线（演化前）；GetMember 返回叠加后的行，其 prompt
-// 可能携带演进值，优先用它，否则演化后的约定会在最后一步被丢弃（F_84 gap #1）。
-// 成员自身行不存在时返回 (nil,false)——无后端时用构造参数原样渲染。
-//
-// Python: _full_identity_body (team_context.py L457-485)
-func (t *TeamContextTracker) fullIdentityBody() (*string, bool) {
-	displayName := t.displayName
-	memberPrompt := t.memberPrompt
-	if t.teamBackend != nil && t.memberName != "" {
-		member, err := t.teamBackend.GetMember(context.Background(), t.memberName)
-		if err != nil || member == nil {
-			return nil, false
-		}
-		displayName = member.DisplayName
-		if member.Prompt != "" {
-			memberPrompt = member.Prompt
-		}
-	}
-	return prompts.BuildIdentityText(
-		t.memberName, displayName, t.memberWorkspacePath, memberPrompt, t.language, t.forkCapable,
-	), true
-}
-
-// ──────────────────────────── 通道：team_info ────────────────────────────
-
-// teamInfoBody 在团队元数据探针推进时渲染团队信息正文。
-//
-// 变化时重播而非替换：先前的块留在历史里，作为当时的事实。
-//
-// **团队行不存在时什么都不宣告。** leader 在 build_team 之前没有团队，而工作
-// 空间路径是构造参数、总是可用的；不加这道门就会先渲染一个「空团队信息」，
-// 真正的信息随即到达，成员被同一件事告知两次且第一次是错的。团队行缺失时
-// 探针读 0，行一建出来探针自然推进。
-//
-// Python: _team_info_body (team_context.py L487-538)
-func (t *TeamContextTracker) teamInfoBody(baseline, updated map[string]any) *string {
-	if t.teamBackend == nil {
-		return nil
-	}
-	mtime, _ := t.teamBackend.GetTeamUpdatedAtState(context.Background())
-	// 偏差 D-1：present 恒 true，只保留 mtime 比较分支
-	if prev, ok := baseline[baselineTeamInfoMtime].(int64); ok && prev == mtime {
-		return nil
-	}
-	updated[baselineTeamInfoMtime] = mtime
-	body, _ := t.fullTeamInfoBody()
-	return body
-}
-
-// fullTeamInfoBody 渲染团队元数据正文，团队行缺失时返回 (nil,false)。
-// Python: _full_team_info_body (team_context.py L540-556)
-func (t *TeamContextTracker) fullTeamInfoBody() (*string, bool) {
-	if t.teamBackend == nil {
-		return nil, false
-	}
-	info, err := t.teamBackend.GetTeamInfo(context.Background())
-	if err != nil || info == nil {
-		return nil, false
-	}
-	teamInfo := map[string]string{
-		"team_name":    info.TeamName,
-		"display_name": info.DisplayName,
-		"desc":         info.Desc,
-	}
-	return prompts.BuildTeamInfoText(teamInfo, t.teamWorkspacePath, t.teamOutputsDir, t.language), true
-}
-
-// ──────────────────────────── 通道：roster ────────────────────────────
-
-// rosterBlock 首次渲染名册快照，之后渲染增量。
-//
-// ListMembers 已排除成员自己，故存下的名册就是「同伴列表」，增量即相对它计算。
-// 基线里没有 roster 键表示从未宣告过——**空的名册**是另一回事，仍走增量路径。
-//
-// Python: _roster_block (team_context.py L558-594)
-func (t *TeamContextTracker) rosterBlock(baseline, updated map[string]any) *string {
-	if t.teamBackend == nil {
-		return nil
-	}
-	mtime := t.teamBackend.GetMembersMaxUpdatedAt(context.Background())
-	if prev, ok := baseline[baselineRosterMtime].(int64); ok && prev == mtime {
-		return nil
-	}
-	roster, _ := t.listRoster()
-	previous, hasPrevious := baseline[baselineRoster].([]prompts.RosterMember)
-	updated[baselineRosterMtime] = mtime
-	if !hasPrevious {
-		block := t.renderRosterSnapshot(roster)
-		// 没有值得宣告的内容（还没有同伴）。只在真的投递了快照之后才记
-		// roster，这样第一个出现的同伴会作为**全量名册**而非增量被宣告。
-		if block != nil {
-			updated[baselineRoster] = roster
-		}
-		return block
-	}
-	body := prompts.BuildRosterDeltaText(prompts.DiffRoster(previous, roster), t.markHumans, t.language)
-	// 探针在成员看不到的字段上推进时，也要把名册写回基线，
-	// 让下一次增量相对最新状态做 diff。
-	updated[baselineRoster] = roster
-	if body == nil {
-		return nil
-	}
-	return t.renderRosterEvent(RosterChangeEventKind, *body)
-}
-
-// listRoster 读同伴名册（backend 已排除本成员）。
-//
-// 模型组池下 leader 的名册还要列组名与每个成员被路由到的模型
-// （members.py 的 model_group_label / get_member_served_models）；
-// label 为空时两字段都不写（Python None → 键不存在，而非写空串）。
-//
-// Python: _list_roster (team_context.py L596-621)
-func (t *TeamContextTracker) listRoster() ([]prompts.RosterMember, bool) {
-	if t.teamBackend == nil {
-		return nil, false
-	}
-	// Python: py:608——仅 leader 携带 label
-	label := ""
-	if t.role == atschema.TeamRoleLeader {
-		label = t.teamBackend.ModelGroupLabel()
-	}
-	members, err := t.teamBackend.ListMembers(context.Background())
-	if err != nil {
-		return nil, false
-	}
-	roster := make([]prompts.RosterMember, 0, len(members))
-	for _, m := range members {
-		rm := prompts.RosterMember{
-			MemberName:  m.MemberName,
-			DisplayName: m.DisplayName,
-			Desc:        m.Desc,
-			Role:        atschema.TeamRole(m.Role),
-		}
-		if label != "" {
-			rm.ModelGroup = label
-			rm.ModelsUsed = renderServedModels(loadMemberServedModels(m.Options))
-		}
-		roster = append(roster, rm)
-	}
-	// 不在此处排序：上游 _list_roster 也按后端返回顺序原样组装，渲染层
-	// （BuildRosterSnapshotText / DiffRoster）保持「按输入顺序」不改写。
-	// 顺序确定性由 DAO 层保证（GetTeamMembers 带 ORDER BY member_name）。
-	return roster, true
-}
-
-// renderRosterSnapshot 渲染全量名册事件，无同伴时返回 nil。
-// Python: _render_roster_snapshot (team_context.py L623-632)
-func (t *TeamContextTracker) renderRosterSnapshot(roster []prompts.RosterMember) *string {
-	body := prompts.BuildRosterSnapshotText(roster, t.markHumans, t.language)
-	if body == nil || *body == "" {
-		return nil
-	}
-	return t.renderRosterEvent(RosterEventKind, *body)
-}
-
-// renderRosterEvent 把名册正文包进 <team-event> 并附「仅公告」note。
-// Python: _render_roster_event (team_context.py L634-642)
-func (t *TeamContextTracker) renderRosterEvent(kind, body string) *string {
-	noteText, err := atschema.T("team_context.roster_announcement_note")
-	if err != nil {
-		noteText = ""
-	}
-	out := inboundtags.RenderEvent(kind, body, inboundtags.EventOptions{
-		NoteKind: RosterNoteKind,
-		NoteText: noteText,
-	})
-	return &out
-}
-
-// ──────────────────────────── 任务通知三兄弟 ────────────────────────────
-
-// TaskOutcomeStateKey 已告知该成员「通过验收」的任务 id 基线键。
-// Python: TASK_OUTCOME_STATE_KEY (team_context.py L675)
-const TaskOutcomeStateKey = "task_outcome_announced"
-
-// TaskVerifiedEventKind <team-event> 的 kind 契约 token（评审通过）。
-// Python: TASK_VERIFIED_EVENT_KIND (team_context.py L678)
-const TaskVerifiedEventKind = "task-verified"
-
-// TaskRevisionStateKey 编辑通知的基线键。
-// Python: TASK_REVISION_STATE_KEY (team_context.py L680)
-const TaskRevisionStateKey = "task_revision_announced"
-
-// TaskRevisedEventKind 自主成员编辑通知的 kind token（F_129）。
-// Python: TASK_REVISED_EVENT_KIND (team_context.py L681)
-const TaskRevisedEventKind = "task-revised"
-
 // ClaimedNotice 已认领待投递的一条任务通知。
 // Python: ClaimedNotice (team_context.py L684-689)
 type ClaimedNotice struct {
@@ -1025,6 +439,634 @@ type TaskOutcomeTracker struct {
 	taskNoticeTracker
 }
 
+// TaskRevisionTracker 告诉自主成员哪些在手任务被编辑过（F_129）。
+//
+// 编辑通知的唯一来源：一个 <team-event kind="task-revised">，列出被编辑的任务、
+// 它错过的修订与编辑说明，并要求重读任务。编辑的 TASK_UPDATED 事件只促成一次
+// 提前 Claim；leader 编辑时恰好离线的成员则由下一次受理的输入告知，因为编辑
+// 仍以 revision > observed_revision 立在行上。调度模式不需要它：调度器把最新
+// 内容作为持久邮件推送。
+//
+// 通知不计入「已看到」——它不携带正文。「已看到」始终是 DB 的
+// observed_revision；条目是 task_id@revision，只用于阻止同一修订播两次，
+// 因此每个任务只保留最新那条。
+//
+// Python: TaskRevisionTracker (team_context.py L918-971)
+type TaskRevisionTracker struct {
+	// taskNoticeTracker 共享基线机制
+	taskNoticeTracker
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// TeamContextStateKey 成员子会话 state 里存投递基线的键。
+// Python: TEAM_CONTEXT_STATE_KEY (team_context.py L92)
+const TeamContextStateKey = "team_prompt_context"
+
+const (
+	// baselineIdentityEmitted 身份正文是否已投递（只投一次）
+	// Python: _IDENTITY_EMITTED (L95)
+	baselineIdentityEmitted = "identity_emitted"
+	// baselineTeamInfoMtime 团队元数据探针的基线值
+	// Python: _TEAM_INFO_MTIME (L96)
+	baselineTeamInfoMtime = "team_info_mtime"
+	// baselineRosterMtime 名册探针的基线值
+	// Python: _ROSTER_MTIME (L97)
+	baselineRosterMtime = "roster_mtime"
+	// baselineRoster 上次宣告的名册快照，用于 diff
+	// Python: _ROSTER (L98)
+	baselineRoster = "roster"
+	// baselineMemberPromptMtime 成员 prompt mtime 基线
+	// Python: _MEMBER_PROMPT_MTIME (L99)
+	baselineMemberPromptMtime = "member_prompt_mtime"
+	// baselinePolicyHash 上次投递的政策文本 sha256
+	// Python: _POLICY_HASH (L103)
+	baselinePolicyHash = "policy_hash"
+	// baselineLastDeliveredText 上次注册到「当前状态」通道的内容
+	// Python: _LAST_DELIVERED_TEXT (L105)
+	baselineLastDeliveredText = "last_delivered_text"
+)
+
+// RosterEventKind <team-event> 的 kind 契约 token（首次全量名册）。
+// Python: ROSTER_EVENT_KIND (team_context.py L108)
+const RosterEventKind = "roster"
+
+// RosterChangeEventKind <team-event> 的 kind 契约 token（名册增量）。
+// Python: ROSTER_CHANGE_EVENT_KIND (team_context.py L109)
+const RosterChangeEventKind = "roster-change"
+
+// RosterNoteKind 每条名册消息携带的 <team-note> kind。
+// Python: ROSTER_NOTE_KIND (team_context.py L112)
+const RosterNoteKind = "announcement-only"
+
+// logComponent 本包日志组件（团队状态属于 agentcore 团队域）。
+const logComponent = logger.ComponentAgentCore
+
+// TaskOutcomeStateKey 已告知该成员「通过验收」的任务 id 基线键。
+// Python: TASK_OUTCOME_STATE_KEY (team_context.py L675)
+const TaskOutcomeStateKey = "task_outcome_announced"
+
+// TaskVerifiedEventKind <team-event> 的 kind 契约 token（评审通过）。
+// Python: TASK_VERIFIED_EVENT_KIND (team_context.py L678)
+const TaskVerifiedEventKind = "task-verified"
+
+// TaskRevisionStateKey 编辑通知的基线键。
+// Python: TASK_REVISION_STATE_KEY (team_context.py L680)
+const TaskRevisionStateKey = "task_revision_announced"
+
+// TaskRevisedEventKind 自主成员编辑通知的 kind token（F_129）。
+// Python: TASK_REVISED_EVENT_KIND (team_context.py L681)
+const TaskRevisedEventKind = "task-revised"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期兜住：两个具体类型都满足 rail 注入用的窄接口。
+var (
+	_ TaskEventTracker = (*TaskOutcomeTracker)(nil)
+	_ TaskEventTracker = (*TaskRevisionTracker)(nil)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewTeamContextTracker 构造 tracker。
+//
+// Python: TeamContextTracker.__init__ (team_context.py L163-203)
+func NewTeamContextTracker(
+	teamBackend *tools.TeamBackend,
+	memberName string,
+	role atschema.TeamRole,
+	displayName, memberWorkspacePath, memberPrompt string,
+	teamWorkspacePath, teamOutputsDir string,
+	exposeHumanAgentsToTeammates bool,
+	language, forkSource string,
+	policyText *string,
+) *TeamContextTracker {
+	// Python: role in (LEADER, HUMAN_AGENT) or expose_human_agents_to_teammates
+	markHumans := role == atschema.TeamRoleLeader ||
+		role == atschema.TeamRoleHumanAgent ||
+		exposeHumanAgentsToTeammates
+	// Python: bool(team_backend and getattr(team_backend, "fork_enabled", lambda: False)())
+	forkCapable := false
+	if teamBackend != nil {
+		forkCapable = teamBackend.ForkEnabled()
+	}
+	return &TeamContextTracker{
+		teamBackend:         teamBackend,
+		policyText:          policyText,
+		memberName:          memberName,
+		role:                role,
+		displayName:         displayName,
+		memberWorkspacePath: memberWorkspacePath,
+		memberPrompt:        memberPrompt,
+		teamWorkspacePath:   teamWorkspacePath,
+		teamOutputsDir:      teamOutputsDir,
+		markHumans:          markHumans,
+		language:            language,
+		forkSource:          forkSource,
+		forkCapable:         forkCapable,
+	}
+}
+
+// SnapshotText 渲染本成员当前完整团队状态，忽略任何基线。
+//
+// PendingText 只给「相对基线新增」的部分；当历史里已不再持有此前说过的内容
+// （首投，或 compaction 丢掉了早先的块），当前状态通道需要完整状态。
+// 本方法不读也不写任何持久化数据，第二个返回值表示是否有内容。
+//
+// Python: snapshot_text (team_context.py L205-225)
+func (t *TeamContextTracker) SnapshotText() (string, bool) {
+	identityBody, _ := t.fullIdentityBody()
+	infoBody, _ := t.fullTeamInfoBody()
+	var rosterBlock *string
+	if t.teamBackend != nil {
+		roster, _ := t.listRoster()
+		rosterBlock = t.renderRosterSnapshot(roster)
+	}
+	blocks := t.composeBlocks(identityBody, infoBody, rosterBlock, t.policyText)
+	if len(blocks) == 0 {
+		return "", false
+	}
+	return strings.Join(blocks, "\n\n"), true
+}
+
+// PendingText 渲染本成员尚未被告知的一切，不推进任何基线。
+//
+// 调用方必须在文本**真正投递之后**调用 Commit。当探针推进但没有可说的文本
+// （空名册、团队尚不存在）时，基线就地推进——那些内容不可能投递失败，
+// 不推进会导致每次调用都重新查 DB。第二个返回值表示是否有内容。
+//
+// Python: pending_text (team_context.py L227-259)
+func (t *TeamContextTracker) PendingText(sess sessioninterfaces.SessionFacade) (string, bool) {
+	t.uncommitted = nil
+	if sess == nil {
+		return "", false
+	}
+	baseline := t.readBaseline(sess)
+	updated := copyBaseline(baseline)
+	identityBody := t.identityBody(baseline, updated)
+	infoBody := t.teamInfoBody(baseline, updated)
+	policyBlock := t.policyBlock(baseline, updated)
+	rosterBlock := t.rosterBlock(baseline, updated)
+	blocks := t.composeBlocks(identityBody, infoBody, rosterBlock, policyBlock)
+	if len(blocks) > 0 {
+		t.uncommitted = updated
+		return strings.Join(blocks, "\n\n"), true
+	}
+	// 探针推进但无文本可说：就地推进基线，避免每次调用重查 DB
+	if !baselineEqual(updated, baseline) {
+		t.persist(sess, updated)
+	}
+	return "", false
+}
+
+// Commit 为刚投递的文本持久化基线。
+//
+// 最后一次 PendingText 无输出且未给 deliveredText 时是 no-op，调用方无需判空。
+// deliveredText 非 nil 时记入基线，供重建后的成员注册同一份内容
+// （内容 hash 不变 → 不产生附件更新）。
+//
+// Python: commit (team_context.py L261-283)
+func (t *TeamContextTracker) Commit(sess sessioninterfaces.SessionFacade, deliveredText *string) {
+	pending := t.uncommitted
+	t.uncommitted = nil
+	if sess == nil {
+		return
+	}
+	if deliveredText != nil {
+		if pending == nil {
+			pending = copyBaseline(t.readBaseline(sess))
+		}
+		pending[baselineLastDeliveredText] = *deliveredText
+	}
+	if pending == nil {
+		return
+	}
+	t.persist(sess, pending)
+}
+
+// PolicyTextForTest 返回已渲染的 <team-policy> 块与是否开启。
+//
+// 仅供其它包的测试断言 policyText 通道是否开启（framework 建队时非 nil）。
+// 生产代码不应读它——政策块的投递一律走 PendingText。
+func (t *TeamContextTracker) PolicyTextForTest() (string, bool) {
+	if t == nil || t.policyText == nil {
+		return "", false
+	}
+	return *t.policyText, true
+}
+
+// LastDeliveredText 返回上次经 deliveredText 提交的内容。
+//
+// 「当前状态」通道一旦某 section 未重新注册就视为撤回，而 PendingText 在成员
+// 已最新时无话可说。原样重注册这份内容能让 section 保持活跃且内容 hash 不变，
+// 从而不产生更新宣告。第二个返回值表示是否记录过。
+//
+// Python: last_delivered_text (team_context.py L285-302)
+func (t *TeamContextTracker) LastDeliveredText(sess sessioninterfaces.SessionFacade) (string, bool) {
+	if sess == nil {
+		return "", false
+	}
+	v, ok := t.readBaseline(sess)[baselineLastDeliveredText].(string)
+	return v, ok
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// composeBlocks 按顺序拼装各通道正文：<team-context> → <team-policy> → 名册。
+//
+// 顺序有语义：模型先读到「我是谁、这是什么团队」（身份与团队元数据同属团队
+// 既成事实，合并进**一个** <team-context>，而不是两个相邻的同类块），
+// 再读到「这个团队怎么运转」，最后读到「还有谁可以派活」。
+//
+// fork 分支要求 identityBody 本身存在：仅团队元数据更新（身份已投递过）时
+// 不能渲染一个空 <identity>，必须落到 flat 路径，保持与 pre-fork 版字节一致。
+//
+// Python: _compose_blocks (team_context.py L304-357)
+func (t *TeamContextTracker) composeBlocks(
+	identityBody, infoBody, rosterBlock, policyBlock *string,
+) []string {
+	blocks := make([]string, 0, 3)
+	hasIdentity := identityBody != nil && *identityBody != ""
+	hasInfo := infoBody != nil && *infoBody != ""
+	if hasIdentity || hasInfo {
+		if t.forkCapable && hasIdentity {
+			var conversion *string
+			if t.forkSource != "" {
+				c := prompts.BuildIdentityConversion(t.forkSource, t.memberName, t.language)
+				conversion = &c
+			}
+			blocks = append(blocks, inboundtags.RenderTeamContextWithIdentity(*identityBody, conversion, infoBody))
+		} else {
+			standing := make([]string, 0, 2)
+			if hasIdentity {
+				standing = append(standing, *identityBody)
+			}
+			if hasInfo {
+				standing = append(standing, *infoBody)
+			}
+			blocks = append(blocks, inboundtags.RenderTeamContext(strings.Join(standing, "\n")))
+		}
+	}
+	if policyBlock != nil && *policyBlock != "" {
+		blocks = append(blocks, *policyBlock)
+	}
+	if rosterBlock != nil && *rosterBlock != "" {
+		blocks = append(blocks, *rosterBlock)
+	}
+	return blocks
+}
+
+// policyBlock 政策文本未投递过时返回该块（基线记 sha256）。
+//
+// 用哈希而非布尔标志：演化后的政策模板重渲染出不同文本，那是重新投递的理由。
+//
+// Python: _policy_block (team_context.py L359-373)
+func (t *TeamContextTracker) policyBlock(baseline, updated map[string]any) *string {
+	if t.policyText == nil {
+		return nil
+	}
+	sum := sha256.Sum256([]byte(*t.policyText))
+	digest := hex.EncodeToString(sum[:])
+	if prev, ok := baseline[baselinePolicyHash].(string); ok && prev == digest {
+		return nil
+	}
+	updated[baselinePolicyHash] = digest
+	return t.policyText
+}
+
+// readBaseline 读本成员已持久化的基线，空或类型不符返回空 map。
+// Python: _read_baseline (team_context.py L648-654)
+func (t *TeamContextTracker) readBaseline(sess sessioninterfaces.SessionFacade) map[string]any {
+	if sess == nil {
+		return map[string]any{}
+	}
+	v, err := sess.GetState(sessionstate.StringKey(TeamContextStateKey))
+	if err != nil || v == nil {
+		return map[string]any{}
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return map[string]any{}
+	}
+	return m
+}
+
+// persist 把基线写进成员 checkpoint 并 flush。
+//
+// commit 是让「中途崩溃 / 暂停」落在一致状态的那一步：成员的对话与本基线
+// 共享同一个 agent-session state bucket，由同一次 AgentStorage.save 写入。
+// 写失败只告警——绝不因为一次 checkpoint 写失败而中断模型调用。
+//
+// **不做回滚**：上游 _persist 同样只告警不回滚。回滚看似更安全，实则有害
+// ——Commit 失败的原因可能与会话环境有关（例如会话尚未注册 agent store），
+// 此时内存态的 UpdateState 其实已经生效，回滚会让基线永远推不动，
+// 每轮都重投同一段状态。真正该保证的是「投递失败时调用方不调 Commit」，
+// 那条由 PendingText/Commit 的两段式契约承担，不在本函数。
+//
+// Python: _persist (team_context.py L656-671)
+func (t *TeamContextTracker) persist(sess sessioninterfaces.SessionFacade, st map[string]any) {
+	if sess == nil {
+		return
+	}
+	sess.UpdateState(map[string]any{TeamContextStateKey: st})
+	committer, ok := sess.(interface {
+		Commit(ctx context.Context) error
+	})
+	if !ok {
+		return
+	}
+	if err := committer.Commit(context.Background()); err != nil {
+		logger.Warn(logComponent).
+			Str("event_type", "team_context_baseline_persist_failed").
+			Str("member_name", t.memberName).
+			Err(err).
+			Msg("failed to persist team context baseline")
+	}
+}
+
+// BuildTaskEventTracker 按 dispatch 模式构造非 leader 成员需要的任务通知器。
+//
+// 调度成员被告知延迟的「评审通过」（F_119）；自主成员被告知它错过的编辑
+// （F_129）。每种模式恰好需要一个，另一种情况由该模式自己的通道覆盖。
+//
+// Python: build_task_event_tracker (team_context.py L974-990)
+func BuildTaskEventTracker(
+	dispatchMode string,
+	tb *tools.TeamBackend,
+	memberName string,
+) TaskEventTracker {
+	if tb == nil {
+		return nil
+	}
+	if dispatchMode == "scheduled" {
+		return newTaskOutcomeTracker(tb, memberName)
+	}
+	return newTaskRevisionTracker(tb, memberName)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// copyBaseline 浅拷贝基线。
+//
+// 值多为标量或 RosterMember 值类型切片，浅拷贝足够；每轮 updated 都是新 map，
+// 因此不会跨通道改写已持久化的基线。
+func copyBaseline(src map[string]any) map[string]any {
+	out := make(map[string]any, len(src)+1)
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
+// baselineEqual 比较两份基线是否等价。
+func baselineEqual(a, b map[string]any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		other, ok := b[k]
+		if !ok || !reflect.DeepEqual(v, other) {
+			return false
+		}
+	}
+	return true
+}
+
+// ──────────────────────────── 通道：identity ────────────────────────────
+
+// identityBody 渲染身份正文；已投递过则只在 prompt 变化时重播该小节。
+//
+// 恒定字段（member_name / display_name / member_workspace_path）在 spawn 时
+// 固定、永不变化，因此由 BuildIdentityText 一次性投递，identity_emitted 门控。
+// 私有工作约定（member_prompt）是唯一可能中途被手工演进的字段，且它在模型侧
+// 的唯一通道就是身份正文——故一旦投递过，正文改为探测 member_prompt 的
+// updated_at，变了**只**重播该小节（BuildIdentityPromptDelta），恒定字段从不
+// 重述。无单成员探针的后端（演化关闭 / 旧 fake）保持一次性行为。
+//
+// **要等成员自己的 DB 行**，因为 display_name 必须来自那一行：构造参数只是
+// spec 时的默认值，leader 由 build_team 按调用方**当时**给的名字注册，告诉它
+// spec 默认值等于告诉它一个全队不用的名字。teammate 在 spawn 时行已存在，
+// 这个门不花代价；leader 在建队后那次调用同时收到「我是谁」与团队元数据。
+//
+// Python: _identity_body (team_context.py L379-455)
+func (t *TeamContextTracker) identityBody(baseline, updated map[string]any) *string {
+	if emitted, _ := baseline[baselineIdentityEmitted].(bool); emitted {
+		// 已投递：只在 prompt 被演进时重播该小节，恒定字段从不重述
+		if t.teamBackend == nil || t.memberName == "" {
+			return nil
+		}
+		mtime, _ := t.teamBackend.GetMemberUpdatedAtState(context.Background(), t.memberName, "prompt")
+		// 偏差 D-1：present 恒 true，故只保留「已戳过时间戳 → 比 mtime」分支。
+		//
+		// ⤴️ 上游 present=false 分支被整段删掉，但它承载一个必须保留的不变量：
+		//
+		//	present=false 表示「md 的 frontmatter 里 updated_at 字段为空」——
+		//	演化方改了正文却没戳时间戳，这是显式的「必须更新一次」信号。
+		//	上游的处理是：不看基线、直接重投，随后把同一个时间戳 T 回戳进文件
+		//	（仅 meta，正文保留）并记入基线。因为 T 同时是「文件里的值」与
+		//	「基线里的值」，下次探测得到 present=true, mtime=T，比较相等，
+		//	不再触发——空字段因此**恰好强制一次重投，永不形成循环**。
+		//
+		//	Go 侧没有 md mtime 覆盖层（workspace_cache），这个状态不可能出现，
+		//	所以分支不可达。但它是「不回戳就会每轮重投」这一防循环设计的唯一
+		//	记录：将来补上 workspace_cache、让 present 能返回 false 时，必须
+		//	照着上面把「重投 + 回戳 + 记基线」三步一起补回来，只补前两步会死循环。
+		//
+		// 回收条件：25.x 落地 workspace_cache 时按 Python L421-438 完整恢复。
+		if prev, ok := baseline[baselineMemberPromptMtime].(int64); ok && prev == mtime {
+			return nil
+		}
+		member, err := t.teamBackend.GetMember(context.Background(), t.memberName)
+		if err != nil || member == nil {
+			return nil
+		}
+		delta := prompts.BuildIdentityPromptDelta(member.Prompt, t.language)
+		if delta == nil {
+			return nil
+		}
+		updated[baselineMemberPromptMtime] = mtime
+		return delta
+	}
+	body, _ := t.fullIdentityBody()
+	if body == nil || *body == "" {
+		return nil
+	}
+	updated[baselineIdentityEmitted] = true
+	// 记下 prompt mtime，使后续手工演进能让上面的 delta 分支重播该小节
+	if t.teamBackend != nil && t.memberName != "" {
+		mtime, _ := t.teamBackend.GetMemberUpdatedAtState(context.Background(), t.memberName, "prompt")
+		updated[baselineMemberPromptMtime] = mtime
+	}
+	return body
+}
+
+// fullIdentityBody 从成员当前 DB 行渲染完整身份正文。
+//
+// 构造快照是 spec 时的 DB 基线（演化前）；GetMember 返回叠加后的行，其 prompt
+// 可能携带演进值，优先用它，否则演化后的约定会在最后一步被丢弃（F_84 gap #1）。
+// 成员自身行不存在时返回 (nil,false)——无后端时用构造参数原样渲染。
+//
+// Python: _full_identity_body (team_context.py L457-485)
+func (t *TeamContextTracker) fullIdentityBody() (*string, bool) {
+	displayName := t.displayName
+	memberPrompt := t.memberPrompt
+	if t.teamBackend != nil && t.memberName != "" {
+		member, err := t.teamBackend.GetMember(context.Background(), t.memberName)
+		if err != nil || member == nil {
+			return nil, false
+		}
+		displayName = member.DisplayName
+		if member.Prompt != "" {
+			memberPrompt = member.Prompt
+		}
+	}
+	return prompts.BuildIdentityText(
+		t.memberName, displayName, t.memberWorkspacePath, memberPrompt, t.language, t.forkCapable,
+	), true
+}
+
+// ──────────────────────────── 通道：team_info ────────────────────────────
+
+// teamInfoBody 在团队元数据探针推进时渲染团队信息正文。
+//
+// 变化时重播而非替换：先前的块留在历史里，作为当时的事实。
+//
+// **团队行不存在时什么都不宣告。** leader 在 build_team 之前没有团队，而工作
+// 空间路径是构造参数、总是可用的；不加这道门就会先渲染一个「空团队信息」，
+// 真正的信息随即到达，成员被同一件事告知两次且第一次是错的。团队行缺失时
+// 探针读 0，行一建出来探针自然推进。
+//
+// Python: _team_info_body (team_context.py L487-538)
+func (t *TeamContextTracker) teamInfoBody(baseline, updated map[string]any) *string {
+	if t.teamBackend == nil {
+		return nil
+	}
+	mtime, _ := t.teamBackend.GetTeamUpdatedAtState(context.Background())
+	// 偏差 D-1：present 恒 true，只保留 mtime 比较分支
+	if prev, ok := baseline[baselineTeamInfoMtime].(int64); ok && prev == mtime {
+		return nil
+	}
+	updated[baselineTeamInfoMtime] = mtime
+	body, _ := t.fullTeamInfoBody()
+	return body
+}
+
+// fullTeamInfoBody 渲染团队元数据正文，团队行缺失时返回 (nil,false)。
+// Python: _full_team_info_body (team_context.py L540-556)
+func (t *TeamContextTracker) fullTeamInfoBody() (*string, bool) {
+	if t.teamBackend == nil {
+		return nil, false
+	}
+	info, err := t.teamBackend.GetTeamInfo(context.Background())
+	if err != nil || info == nil {
+		return nil, false
+	}
+	teamInfo := map[string]string{
+		"team_name":    info.TeamName,
+		"display_name": info.DisplayName,
+		"desc":         info.Desc,
+	}
+	return prompts.BuildTeamInfoText(teamInfo, t.teamWorkspacePath, t.teamOutputsDir, t.language), true
+}
+
+// ──────────────────────────── 通道：roster ────────────────────────────
+
+// rosterBlock 首次渲染名册快照，之后渲染增量。
+//
+// ListMembers 已排除成员自己，故存下的名册就是「同伴列表」，增量即相对它计算。
+// 基线里没有 roster 键表示从未宣告过——**空的名册**是另一回事，仍走增量路径。
+//
+// Python: _roster_block (team_context.py L558-594)
+func (t *TeamContextTracker) rosterBlock(baseline, updated map[string]any) *string {
+	if t.teamBackend == nil {
+		return nil
+	}
+	mtime := t.teamBackend.GetMembersMaxUpdatedAt(context.Background())
+	if prev, ok := baseline[baselineRosterMtime].(int64); ok && prev == mtime {
+		return nil
+	}
+	roster, _ := t.listRoster()
+	previous, hasPrevious := baseline[baselineRoster].([]prompts.RosterMember)
+	updated[baselineRosterMtime] = mtime
+	if !hasPrevious {
+		block := t.renderRosterSnapshot(roster)
+		// 没有值得宣告的内容（还没有同伴）。只在真的投递了快照之后才记
+		// roster，这样第一个出现的同伴会作为**全量名册**而非增量被宣告。
+		if block != nil {
+			updated[baselineRoster] = roster
+		}
+		return block
+	}
+	body := prompts.BuildRosterDeltaText(prompts.DiffRoster(previous, roster), t.markHumans, t.language)
+	// 探针在成员看不到的字段上推进时，也要把名册写回基线，
+	// 让下一次增量相对最新状态做 diff。
+	updated[baselineRoster] = roster
+	if body == nil {
+		return nil
+	}
+	return t.renderRosterEvent(RosterChangeEventKind, *body)
+}
+
+// listRoster 读同伴名册（backend 已排除本成员）。
+//
+// 模型组池下 leader 的名册还要列组名与每个成员被路由到的模型
+// （members.py 的 model_group_label / get_member_served_models）；
+// label 为空时两字段都不写（Python None → 键不存在，而非写空串）。
+//
+// Python: _list_roster (team_context.py L596-621)
+func (t *TeamContextTracker) listRoster() ([]prompts.RosterMember, bool) {
+	if t.teamBackend == nil {
+		return nil, false
+	}
+	// Python: py:608——仅 leader 携带 label
+	label := ""
+	if t.role == atschema.TeamRoleLeader {
+		label = t.teamBackend.ModelGroupLabel()
+	}
+	members, err := t.teamBackend.ListMembers(context.Background())
+	if err != nil {
+		return nil, false
+	}
+	roster := make([]prompts.RosterMember, 0, len(members))
+	for _, m := range members {
+		rm := prompts.RosterMember{
+			MemberName:  m.MemberName,
+			DisplayName: m.DisplayName,
+			Desc:        m.Desc,
+			Role:        atschema.TeamRole(m.Role),
+		}
+		if label != "" {
+			rm.ModelGroup = label
+			rm.ModelsUsed = renderServedModels(loadMemberServedModels(m.Options))
+		}
+		roster = append(roster, rm)
+	}
+	// 不在此处排序：上游 _list_roster 也按后端返回顺序原样组装，渲染层
+	// （BuildRosterSnapshotText / DiffRoster）保持「按输入顺序」不改写。
+	// 顺序确定性由 DAO 层保证（GetTeamMembers 带 ORDER BY member_name）。
+	return roster, true
+}
+
+// renderRosterSnapshot 渲染全量名册事件，无同伴时返回 nil。
+// Python: _render_roster_snapshot (team_context.py L623-632)
+func (t *TeamContextTracker) renderRosterSnapshot(roster []prompts.RosterMember) *string {
+	body := prompts.BuildRosterSnapshotText(roster, t.markHumans, t.language)
+	if body == nil || *body == "" {
+		return nil
+	}
+	return t.renderRosterEvent(RosterEventKind, *body)
+}
+
+// renderRosterEvent 把名册正文包进 <team-event> 并附「仅公告」note。
+// Python: _render_roster_event (team_context.py L634-642)
+func (t *TeamContextTracker) renderRosterEvent(kind, body string) *string {
+	noteText, err := atschema.T("team_context.roster_announcement_note")
+	if err != nil {
+		noteText = ""
+	}
+	out := inboundtags.RenderEvent(kind, body, inboundtags.EventOptions{
+		NoteKind: RosterNoteKind,
+		NoteText: noteText,
+	})
+	return &out
+}
+
 // newTaskOutcomeTracker 构造评审通过通知器。
 func newTaskOutcomeTracker(tb *tools.TeamBackend, memberName string) *TaskOutcomeTracker {
 	tr := &TaskOutcomeTracker{}
@@ -1094,24 +1136,6 @@ func (t *TaskOutcomeTracker) renderVerified(tasks []*database.TeamTaskBase) stri
 		lines = append(lines, "- "+task.TaskID+" · "+task.Title)
 	}
 	return inboundtags.RenderEvent(TaskVerifiedEventKind, strings.Join(lines, "\n"), inboundtags.EventOptions{})
-}
-
-// TaskRevisionTracker 告诉自主成员哪些在手任务被编辑过（F_129）。
-//
-// 编辑通知的唯一来源：一个 <team-event kind="task-revised">，列出被编辑的任务、
-// 它错过的修订与编辑说明，并要求重读任务。编辑的 TASK_UPDATED 事件只促成一次
-// 提前 Claim；leader 编辑时恰好离线的成员则由下一次受理的输入告知，因为编辑
-// 仍以 revision > observed_revision 立在行上。调度模式不需要它：调度器把最新
-// 内容作为持久邮件推送。
-//
-// 通知不计入「已看到」——它不携带正文。「已看到」始终是 DB 的
-// observed_revision；条目是 task_id@revision，只用于阻止同一修订播两次，
-// 因此每个任务只保留最新那条。
-//
-// Python: TaskRevisionTracker (team_context.py L918-971)
-type TaskRevisionTracker struct {
-	// taskNoticeTracker 共享基线机制
-	taskNoticeTracker
 }
 
 // newTaskRevisionTracker 构造编辑通知器。
@@ -1217,26 +1241,6 @@ func (t *TaskRevisionTracker) renderRevised(tasks []*database.TeamTaskBase) stri
 	return inboundtags.RenderEvent(TaskRevisedEventKind, strings.Join(lines, "\n"), inboundtags.EventOptions{})
 }
 
-// BuildTaskEventTracker 按 dispatch 模式构造非 leader 成员需要的任务通知器。
-//
-// 调度成员被告知延迟的「评审通过」（F_119）；自主成员被告知它错过的编辑
-// （F_129）。每种模式恰好需要一个，另一种情况由该模式自己的通道覆盖。
-//
-// Python: build_task_event_tracker (team_context.py L974-990)
-func BuildTaskEventTracker(
-	dispatchMode string,
-	tb *tools.TeamBackend,
-	memberName string,
-) TaskEventTracker {
-	if tb == nil {
-		return nil
-	}
-	if dispatchMode == "scheduled" {
-		return newTaskOutcomeTracker(tb, memberName)
-	}
-	return newTaskRevisionTracker(tb, memberName)
-}
-
 // removeString 从切片中移除首个匹配项。
 func removeString(list []string, target string) []string {
 	for i, v := range list {
@@ -1262,12 +1266,6 @@ func stringSliceEqual(a, b []string) bool {
 	}
 	return true
 }
-
-// 编译期兜住：两个具体类型都满足 rail 注入用的窄接口。
-var (
-	_ TaskEventTracker = (*TaskOutcomeTracker)(nil)
-	_ TaskEventTracker = (*TaskRevisionTracker)(nil)
-)
 
 // renderServedModels 渲染成员被路由到的模型历史（leader 名册用）。
 // 旧的在前，每条带接管的绝对时间（名册进入对话历史并长期驻留，不用相对

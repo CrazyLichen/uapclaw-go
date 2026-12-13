@@ -17,6 +17,30 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// lifecycleHandlerRegistry lifecycle 面的运行时状态（watcher 登记表）。
+type lifecycleHandlerRegistry struct {
+	// wc 目标 channel
+	wc *WebChannel
+	// resolveClient 惰性取 AgentClient（Python resolve_client）
+	resolveClient func() *routing.AgentClient
+	// onSessionDeleted 会话删除成功后的跟进回调（注册处未传 → nil no-op）
+	onSessionDeleted func(projectID, sessionID string)
+	// markSessionsIdle 收尾完成后的 busy 清理钩子。
+	// 偏差登记：Go WebChannel 无 _session_busy 等价物 → 默认 no-op，
+	// 结构保留（Python lifecycle_handlers.py:130 mark_sessions_idle）。
+	markSessionsIdle func(sessionIDs []string)
+	// clearExpertProcessing 事件派生时的专家处理清理钩子（同上偏差）。
+	clearExpertProcessing func(sessionID string)
+
+	// watchMu 保护 watchers
+	watchMu sync.Mutex
+	// watchers scope → watch 退出通道。
+	// 偏差登记：Go WebChannel 无 user_id/_web_routing（单用户个人版）→
+	// scope 恒为单值，watcher 单实例。
+	watchers map[struct{}]chan struct{}
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// logComponentLifecycle 日志组件（web 包已有 logComponent 则复用；此处独立命名防冲突）
 	logComponentLifecycle = logger.ComponentChannel
@@ -28,6 +52,7 @@ const (
 	lifecycleWatchInterval = 2 * time.Second
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // lifecycleMethods WS 注册的 lifecycle 方法集合。
 // Python: lifecycle_handlers.py:242-250。
 var lifecycleMethods = []string{
@@ -66,33 +91,7 @@ var lifecycleDeletedCallbacks = map[string]bool{
 	"project.sessions.delete_archived": true,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// lifecycleHandlerRegistry lifecycle 面的运行时状态（watcher 登记表）。
-type lifecycleHandlerRegistry struct {
-	// wc 目标 channel
-	wc *WebChannel
-	// resolveClient 惰性取 AgentClient（Python resolve_client）
-	resolveClient func() *routing.AgentClient
-	// onSessionDeleted 会话删除成功后的跟进回调（注册处未传 → nil no-op）
-	onSessionDeleted func(projectID, sessionID string)
-	// markSessionsIdle 收尾完成后的 busy 清理钩子。
-	// 偏差登记：Go WebChannel 无 _session_busy 等价物 → 默认 no-op，
-	// 结构保留（Python lifecycle_handlers.py:130 mark_sessions_idle）。
-	markSessionsIdle func(sessionIDs []string)
-	// clearExpertProcessing 事件派生时的专家处理清理钩子（同上偏差）。
-	clearExpertProcessing func(sessionID string)
-
-	// watchMu 保护 watchers
-	watchMu sync.Mutex
-	// watchers scope → watch 退出通道。
-	// 偏差登记：Go WebChannel 无 user_id/_web_routing（单用户个人版）→
-	// scope 恒为单值，watcher 单实例。
-	watchers map[struct{}]chan struct{}
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RegisterLifecycleHandlers 注册 6 个 lifecycle WS 方法。
 // Python: lifecycle_handlers.py register_lifecycle_handlers（:15）+
 // app_web_handlers.py:5713 注册点（on_session_deleted 未传 → nil）。
@@ -423,6 +422,7 @@ func (r *lifecycleHandlerRegistry) watch(done chan struct{}) {
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // completedSessionIDs 从 payload 中挑"真正收尾完成"的 session_id。
 // Python: lifecycle_handlers.py _completed_session_ids（:114-128）。
 func completedSessionIDs(payload map[string]any) []string {

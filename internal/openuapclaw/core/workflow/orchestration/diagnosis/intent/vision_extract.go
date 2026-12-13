@@ -18,6 +18,16 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// VisionExtractor 图片附件现象特征抽取器（models.vision 直调，captioner 同款形态：
+// 读落盘 Path → base64 → ContentPart{image_url} 一次 Invoke；spec 31.3 §3 第 3 条）。
+// 装配侧（31.9）从 config.yaml models.vision 构造 *llm.Model 传入；
+// DedicatedMultimodalModelConfigured("vision") 未配置 → 传 nil → 本类降级跳过。
+type VisionExtractor struct {
+	// visionModel models.vision 构造的多模态模型客户端；nil = 未配置（降级跳过）
+	visionModel *llm.Model
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // visionExtractPrompt 视觉现象特征抽取提示词（31.6b 迁 diagnosis/prompts 模板包
 // vision_extract_zh.md——workspace 覆盖目录同名替换，embed 兜底；spec 31.3 §3；
 // 业界实践：固定 JSON 要素 schema 输出，识别不到返回空值不硬凑）。
@@ -32,19 +42,7 @@ var VisionJSONSchema = map[string]llmjson.SchemaFieldType{
 	"timestamps":     llmjson.FieldList,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// VisionExtractor 图片附件现象特征抽取器（models.vision 直调，captioner 同款形态：
-// 读落盘 Path → base64 → ContentPart{image_url} 一次 Invoke；spec 31.3 §3 第 3 条）。
-// 装配侧（31.9）从 config.yaml models.vision 构造 *llm.Model 传入；
-// DedicatedMultimodalModelConfigured("vision") 未配置 → 传 nil → 本类降级跳过。
-type VisionExtractor struct {
-	// visionModel models.vision 构造的多模态模型客户端；nil = 未配置（降级跳过）
-	visionModel *llm.Model
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewVisionExtractor 构造；visionModel 为 nil 时 ExtractImages 恒返回空 Findings + Warn。
 func NewVisionExtractor(visionModel *llm.Model) *VisionExtractor {
 	if visionModel == nil {
@@ -162,6 +160,7 @@ func (v *VisionExtractor) extractOne(ctx context.Context, att diagstate.ProblemA
 	return llmjson.SchemaRepair(m, VisionJSONSchema)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // asString 值转字符串（nil 安全；转换语义委托公共 llmjson.ForceString——
 // 对齐 Python _force_string，不子包私抄转换逻辑；nil→"" 为视觉抽取契约，
 // ForceString 对 nil 走 fmt.Sprint 会得 "<nil>"，故前置守卫）

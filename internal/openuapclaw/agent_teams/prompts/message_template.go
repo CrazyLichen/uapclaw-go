@@ -38,8 +38,25 @@ type diffOp struct {
 	text string
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// matchBlock 一个匹配块：a[a:a+size] == b[b:b+size]。
+type matchBlock struct {
+	// a 在 a 序列中的起点
+	a int
+	// b 在 b 序列中的起点
+	b int
+	// size 匹配长度
+	size int
+}
 
+// opGroup 一个 hunk 在编辑脚本中的区间 [start, end)。
+type opGroup struct {
+	// start 起始下标（含）
+	start int
+	// end 结束下标（不含）
+	end int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// diffContextLines diff 每处变更的上下文行数
 	// Python: _DIFF_CONTEXT_LINES = 2 (message_template.py L116)
@@ -47,7 +64,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // UnseenChangeNotes 返回认领人尚未看到的修订说明条目，按 revision 升序。
 //
 // 「未看到」的判定是 revision 区间：observed_revision < note.revision <= revision。
@@ -124,7 +140,6 @@ func RevisionDiff(previous, current string) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // noteRevision 取条目里的 revision 数值，缺失按 0（与上游 `or 0` 一致）。
 //
 // 上游：`int(note.get("revision") or 0)` —— 字段缺失、None、0 都得到 0，
@@ -212,16 +227,6 @@ func diffOps(a, b []string) []diffOp {
 		ops = append(ops, diffOp{'+', b[j]})
 	}
 	return ops
-}
-
-// matchBlock 一个匹配块：a[a:a+size] == b[b:b+size]。
-type matchBlock struct {
-	// a 在 a 序列中的起点
-	a int
-	// b 在 b 序列中的起点
-	b int
-	// size 匹配长度
-	size int
 }
 
 // matchingBlocks 复刻 difflib.SequenceMatcher.get_matching_blocks。
@@ -369,14 +374,6 @@ func unifiedDiff(ops []diffOp, context int) []string {
 		}
 	}
 	return out
-}
-
-// opGroup 一个 hunk 在编辑脚本中的区间 [start, end)。
-type opGroup struct {
-	// start 起始下标（含）
-	start int
-	// end 结束下标（不含）
-	end int
 }
 
 // groupOps 按 difflib 的规则把编辑脚本切成 hunk。

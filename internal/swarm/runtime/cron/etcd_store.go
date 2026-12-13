@@ -33,7 +33,6 @@ type EtcdCronJobStore struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// defaultEtcdPrefix 默认键前缀
 	// Python: etcd_store.py:27 _DEFAULT_PREFIX
@@ -46,8 +45,11 @@ const (
 	connectMaxDelay = 30 * time.Second
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ensureInterface 编译期确认实现后端协议。
+var _ CronJobStoreBackend = (*EtcdCronJobStore)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewEtcdCronJobStore 创建 etcd 存储。
 // Python: etcd_store.py:42-61 EtcdCronJobStore.__init__
 func NewEtcdCronJobStore(endpoints []string, prefix string, client *etcd.EtcdJsonClient, timeout time.Duration) *EtcdCronJobStore {
@@ -392,6 +394,7 @@ func (s *EtcdCronJobStore) getJobWithRev(ctx context.Context, jobID string) (*Cr
 	return job, kv.ModRevision, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // sleepCtx 可取消的等待。
 func sleepCtx(ctx context.Context, duration time.Duration) error {
 	timer := time.NewTimer(duration)
@@ -413,6 +416,3 @@ func nextDelay(current time.Duration) time.Duration {
 	}
 	return next
 }
-
-// ensureInterface 编译期确认实现后端协议。
-var _ CronJobStoreBackend = (*EtcdCronJobStore)(nil)

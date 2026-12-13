@@ -16,10 +16,44 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 )
 
+// diagnosisEventSink runtime.EventSink 的 server 侧适配（writeChunk + 历史
+// 追加；runtime 不得反向 import server，依赖倒置注入）。
+type diagnosisEventSink struct {
+	server *AgentServer
+}
+
+// WriteChunk E2A chunk 下行（AgentServer.writeChunk 适配）。
+func (d *diagnosisEventSink) WriteChunk(requestID, channelID string, payload map[string]any, sequence int, isStream bool) bool {
+	chunk := schema.NewAgentResponseChunk(requestID, channelID, payload)
+	return d.server.writeChunk(requestID, channelID, chunk, sequence, isStream)
+}
+
+// AppendHistory 历史追加（31.10 E7 断线重弹兑现）：白名单 chat.final /
+// chat.ask_user_question；ask_user 卡的 questions/answers 载荷经 extra 展开
+// 落记录顶层——history.get 重放时前端按 payload 重弹卡。
+func (d *diagnosisEventSink) AppendHistory(sessionID string, record map[string]any) {
+	eventType, _ := record["event_type"].(string)
+	content, _ := record["content"].(string)
+	if content == "" {
+		if m, ok := record["message"].(string); ok {
+			content = m
+		}
+	}
+	// extra：整份 payload 展开（questions 等卡面字段保留，重放重弹依赖）
+	session.AppendHistoryRecord(sessionID, strOf(record["request_id"]),
+		strOf(record["channel_id"]), "assistant", content, nowFloat(), eventType,
+		record, nil, "agent.workflow.diagnosis")
+}
+
+// simpleError 简单 error 实现。
+type simpleError struct{ msg string }
+
+func (e *simpleError) Error() string { return e.msg }
+
+// ──────────────────────────── 常量 ────────────────────────────
 const logComponentWorkflowDispatch = logger.ComponentAgentServer
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// diagnosisRunnerOnce runner 懒装配单飞（envelope 分流首条 chat.send 触发）
 	diagnosisRunnerOnce sync.Once
@@ -31,7 +65,47 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// ResetDiagnosisRunnerForTest 测试用：重置懒装配状态。
+func ResetDiagnosisRunnerForTest() {
+	diagnosisRunnerOnce = sync.Once{}
+	diagnosisRunnerInstance = nil
+	diagnosisAssembleErr = nil
+}
 
+// DiagnosisKBDomainForTest 测试访问器：集成套件经同一域实例灌种子语料
+// （runner 懒装配与套件共享 getKBDomain 单飞）。非测试代码不得调用。
+func DiagnosisKBDomainForTest() *kbadmin.Domain { return getKBDomain() }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// lazyDiagnosisRunner runner 懒装配（单飞；系统库启动 upsert 在装配期由
+// AssembleDiagnosisWorkflow 驱动——触发权归属诊断域，31.10 拍板 6）。
+func (s *AgentServer) lazyDiagnosisRunner() *runtime.DiagnosisRunner {
+	diagnosisRunnerOnce.Do(func() {
+		kbDomain := getKBDomain()
+		if kbDomain == nil {
+			diagnosisAssembleErr = &simpleError{"kbadmin 域装配失败"}
+			return
+		}
+		asm, err := runtime.AssembleDiagnosisWorkflow(context.Background(),
+			kbDomain, diagstate.LoadWorkflowConfig(workspace.WorkspaceDir()+"/config"))
+		if err != nil {
+			diagnosisAssembleErr = err
+			return
+		}
+		// 图实例复用（31.9 集成实证口径）：挂起恢复依赖实例内输入队列续放；
+		// 稳定卡 ID（DiagnosisWorkflowID）+ comp state 优先装载（b6bf66b97）
+		// 使多轮挂起在同实例下收敛（31.9 I4 多轮挂起恢复实证）。
+		wf := asm.Workflow
+		diagnosisRunnerInstance = runtime.NewDiagnosisRunner(
+			func() (runtime.WorkflowInvoker, error) { return wf, nil },
+			&diagnosisEventSink{server: s},
+		)
+	})
+	return diagnosisRunnerInstance
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isWorkflowModeChatSend chat.send 且目标会话 mode 命中 workflow 族（分流判据；
 // mode 会话级锁定，SyncSessionRequestMetadata 建会话时写入）。
 func isWorkflowModeChatSend(request *schema.AgentRequest) bool {
@@ -100,75 +174,6 @@ func (s *AgentServer) HandleWorkflowChatSend(ctx context.Context, request *schem
 	s.writeResponse(request.RequestID, request.ChannelID, schema.NewAgentResponse(request.RequestID, request.ChannelID))
 }
 
-// ResetDiagnosisRunnerForTest 测试用：重置懒装配状态。
-func ResetDiagnosisRunnerForTest() {
-	diagnosisRunnerOnce = sync.Once{}
-	diagnosisRunnerInstance = nil
-	diagnosisAssembleErr = nil
-}
-
-// DiagnosisKBDomainForTest 测试访问器：集成套件经同一域实例灌种子语料
-// （runner 懒装配与套件共享 getKBDomain 单飞）。非测试代码不得调用。
-func DiagnosisKBDomainForTest() *kbadmin.Domain { return getKBDomain() }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// lazyDiagnosisRunner runner 懒装配（单飞；系统库启动 upsert 在装配期由
-// AssembleDiagnosisWorkflow 驱动——触发权归属诊断域，31.10 拍板 6）。
-func (s *AgentServer) lazyDiagnosisRunner() *runtime.DiagnosisRunner {
-	diagnosisRunnerOnce.Do(func() {
-		kbDomain := getKBDomain()
-		if kbDomain == nil {
-			diagnosisAssembleErr = &simpleError{"kbadmin 域装配失败"}
-			return
-		}
-		asm, err := runtime.AssembleDiagnosisWorkflow(context.Background(),
-			kbDomain, diagstate.LoadWorkflowConfig(workspace.WorkspaceDir()+"/config"))
-		if err != nil {
-			diagnosisAssembleErr = err
-			return
-		}
-		// 图实例复用（31.9 集成实证口径）：挂起恢复依赖实例内输入队列续放；
-		// 稳定卡 ID（DiagnosisWorkflowID）+ comp state 优先装载（b6bf66b97）
-		// 使多轮挂起在同实例下收敛（31.9 I4 多轮挂起恢复实证）。
-		wf := asm.Workflow
-		diagnosisRunnerInstance = runtime.NewDiagnosisRunner(
-			func() (runtime.WorkflowInvoker, error) { return wf, nil },
-			&diagnosisEventSink{server: s},
-		)
-	})
-	return diagnosisRunnerInstance
-}
-
-// diagnosisEventSink runtime.EventSink 的 server 侧适配（writeChunk + 历史
-// 追加；runtime 不得反向 import server，依赖倒置注入）。
-type diagnosisEventSink struct {
-	server *AgentServer
-}
-
-// WriteChunk E2A chunk 下行（AgentServer.writeChunk 适配）。
-func (d *diagnosisEventSink) WriteChunk(requestID, channelID string, payload map[string]any, sequence int, isStream bool) bool {
-	chunk := schema.NewAgentResponseChunk(requestID, channelID, payload)
-	return d.server.writeChunk(requestID, channelID, chunk, sequence, isStream)
-}
-
-// AppendHistory 历史追加（31.10 E7 断线重弹兑现）：白名单 chat.final /
-// chat.ask_user_question；ask_user 卡的 questions/answers 载荷经 extra 展开
-// 落记录顶层——history.get 重放时前端按 payload 重弹卡。
-func (d *diagnosisEventSink) AppendHistory(sessionID string, record map[string]any) {
-	eventType, _ := record["event_type"].(string)
-	content, _ := record["content"].(string)
-	if content == "" {
-		if m, ok := record["message"].(string); ok {
-			content = m
-		}
-	}
-	// extra：整份 payload 展开（questions 等卡面字段保留，重放重弹依赖）
-	session.AppendHistoryRecord(sessionID, strOf(record["request_id"]),
-		strOf(record["channel_id"]), "assistant", content, nowFloat(), eventType,
-		record, nil, "agent.workflow.diagnosis")
-}
-
 // errText error → string。
 func errText(err error) string {
 	if err == nil {
@@ -226,8 +231,3 @@ func derefSessionID(p *string) string {
 	}
 	return *p
 }
-
-// simpleError 简单 error 实现。
-type simpleError struct{ msg string }
-
-func (e *simpleError) Error() string { return e.msg }

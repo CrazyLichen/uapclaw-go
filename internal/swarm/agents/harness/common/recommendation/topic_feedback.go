@@ -67,40 +67,7 @@ type RecordV5SlateEventOptions struct {
 	CreatedAt float64
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// deduplicated 对齐 Python _deduplicated（:23-30）：去空、保序、去重
-func deduplicated(values []any) []string {
-	result := []string{}
-	for _, value := range values {
-		text := strings.TrimSpace(pyStrOr(value, ""))
-		if text != "" && !containsString(result, text) {
-			result = append(result, text)
-		}
-	}
-	return result
-}
-
-// exactInteractionPayload 对齐 Python _exact_interaction_payload（:33-49）
-func exactInteractionPayload(card map[string]any, manifestID, generationBatchID, requestID string) map[string]any {
-	return map[string]any{
-		"manifest_id":            manifestID,
-		"card_revision_id":       card["card_revision_id"],
-		"generation_batch_id":    generationBatchID,
-		"request_id":             requestID,
-		"interest_summary_id":    card["interest_summary_id"],
-		"source_memory_unit_ids": anySliceCopy(card["source_memory_unit_ids"]),
-		"source_locators":        anySliceCopy(card["source_locators"]),
-		"identity_anchor":        pyStr(card["identity_anchor"]),
-		"context_anchors":        anySliceCopy(card["context_anchors"]),
-		"intent":                 pyStr(card["intent"]),
-		"title":                  pyStr(card["title"]),
-		"prompt":                 pyStr(card["prompt"]),
-	}
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // RecordV5Interaction 在精确不可变卡关联之后记录点击/否定反馈
 // （Python record_v5_interaction :42-108，步骤顺序逐条对应）
 func RecordV5Interaction(store *TopicStarterStore, opts RecordV5InteractionOptions) bool {
@@ -419,6 +386,35 @@ func BuildFeedbackContext(store *TopicStarterStore, interestSummaryIDs []any) ma
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// deduplicated 对齐 Python _deduplicated（:23-30）：去空、保序、去重
+func deduplicated(values []any) []string {
+	result := []string{}
+	for _, value := range values {
+		text := strings.TrimSpace(pyStrOr(value, ""))
+		if text != "" && !containsString(result, text) {
+			result = append(result, text)
+		}
+	}
+	return result
+}
+
+// exactInteractionPayload 对齐 Python _exact_interaction_payload（:33-49）
+func exactInteractionPayload(card map[string]any, manifestID, generationBatchID, requestID string) map[string]any {
+	return map[string]any{
+		"manifest_id":            manifestID,
+		"card_revision_id":       card["card_revision_id"],
+		"generation_batch_id":    generationBatchID,
+		"request_id":             requestID,
+		"interest_summary_id":    card["interest_summary_id"],
+		"source_memory_unit_ids": anySliceCopy(card["source_memory_unit_ids"]),
+		"source_locators":        anySliceCopy(card["source_locators"]),
+		"identity_anchor":        pyStr(card["identity_anchor"]),
+		"context_anchors":        anySliceCopy(card["context_anchors"]),
+		"intent":                 pyStr(card["intent"]),
+		"title":                  pyStr(card["title"]),
+		"prompt":                 pyStr(card["prompt"]),
+	}
+}
 
 // exposureTopics 对齐 Python :144-150 的 topics 列表推导
 func exposureTopics(exactCards []map[string]any) []any {

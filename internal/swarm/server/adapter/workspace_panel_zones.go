@@ -8,10 +8,21 @@ import (
 	"strings"
 )
 
+// zonePrefixRule zone 前缀规则。
+type zonePrefixRule struct {
+	prefix string
+	zone   workspaceZone
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // workspaceZone 工作区路径 zone（相对租户根，最长前缀匹配）。
 // Python: jiuwenswarm/enterprise/capabilities/workspace/zones.py WorkspaceZone。
 type workspaceZone string
 
+// workspacePathError 归一化失败原因（对齐 Python ValueError 语义）。
+type workspacePathError string
+
+// ──────────────────────────── 常量 ────────────────────────────
 // zone 枚举成员（Python zones.py:14-24，全量映射不裁剪）。
 const (
 	zoneSessionWorkspace workspaceZone = "session_workspace"
@@ -25,6 +36,12 @@ const (
 	zoneOther            workspaceZone = "other"
 )
 
+const (
+	pathErrTraversal workspacePathError = "path_traversal"
+	pathErrAbsolute  workspacePathError = "absolute_path"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // deletableZones 可删除 zone 白名单：仅 session_workspace / session_todo / artifact。
 // Python: zones.py:27-32 DELETABLE_ZONES。
 var deletableZones = map[workspaceZone]bool{
@@ -41,12 +58,6 @@ var roleMDNames = map[string]bool{
 	"IDENTITY.md":  true,
 	"HEARTBEAT.md": true,
 	"USER.md":      true,
-}
-
-// zonePrefixRule zone 前缀规则。
-type zonePrefixRule struct {
-	prefix string
-	zone   workspaceZone
 }
 
 // prefixRules 前缀规则表（最长前缀匹配）。
@@ -66,16 +77,7 @@ var prefixRules = []zonePrefixRule{
 	{"agent/workspace/received_files/", zoneArtifact},
 }
 
-// workspacePathError 归一化失败原因（对齐 Python ValueError 语义）。
-type workspacePathError string
-
-const (
-	pathErrTraversal workspacePathError = "path_traversal"
-	pathErrAbsolute  workspacePathError = "absolute_path"
-)
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // workspaceNormalizeRelativePath 归一为 posix 相对路径，去前导 ./ 与尾部 /
 // （根除外）。拒绝 ..、NUL 与绝对形态（POSIX /…、UNC //…、Windows C:/…）。
 // Python: zones.py:60-83 normalize_relative_path。

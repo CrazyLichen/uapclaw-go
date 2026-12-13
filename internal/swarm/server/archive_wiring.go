@@ -17,16 +17,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session/archive"
 )
 
-// flusherFunc 把包级刷盘函数适配为 archive.WriterFlusher。
-type flusherFunc func(timeoutSeconds float64) bool
-
-// FlushPendingWrites 实现 archive.WriterFlusher。
-func (f flusherFunc) FlushPendingWrites(timeoutSeconds float64) bool {
-	return f(timeoutSeconds)
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // archiveRuntimeAdapter 把 provisioner 的删除事务桥接为 archive.Service
 // 的 SessionRuntime 面（finalize 阶段只需 DeleteSession）。
 type archiveRuntimeAdapter struct {
@@ -137,4 +127,13 @@ func (a *archiveStopperAdapter) StopSessionForLifecycle(
 // Python: runtime.stop_subagent_runtimes。
 func (a *archiveStopperAdapter) StopSubagentRuntimes(ctx context.Context, sessionID, channelID, reason string) error {
 	return a.server.provisioner.SubagentStopper.StopSubagentRuntimes(ctx, sessionID, reason)
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// flusherFunc 把包级刷盘函数适配为 archive.WriterFlusher。
+type flusherFunc func(timeoutSeconds float64) bool
+
+// FlushPendingWrites 实现 archive.WriterFlusher。
+func (f flusherFunc) FlushPendingWrites(timeoutSeconds float64) bool {
+	return f(timeoutSeconds)
 }

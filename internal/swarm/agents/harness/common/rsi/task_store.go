@@ -22,6 +22,15 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// TaskStore 任务存储 + 状态机（JSON 文件，进程内锁保护）。
+type TaskStore struct {
+	// tasksRoot 任务根目录。
+	tasksRoot string
+	// onStatusChanged P1 状态钩子（SetStatusChangedCallback 可替换）。
+	onStatusChanged func(taskID, oldStatus, newStatus string)
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // statusTransitions 合法状态迁移表（内部 v3 §6）。key=当前状态；value=允许迁移到的状态。
 var statusTransitions = map[TaskStatus]map[TaskStatus]bool{
 	TaskStatusCreated: {TaskStatusQueued: true, TaskStatusTerminated: true},
@@ -41,16 +50,7 @@ var nonDeletableStates = map[TaskStatus]bool{TaskStatusRunning: true, TaskStatus
 // storeLock 进程内文件互斥（对齐 Python 模块级 RLock，D-9-5）。
 var storeLock sync.Mutex
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// TaskStore 任务存储 + 状态机（JSON 文件，进程内锁保护）。
-type TaskStore struct {
-	// tasksRoot 任务根目录。
-	tasksRoot string
-	// onStatusChanged P1 状态钩子（SetStatusChangedCallback 可替换）。
-	onStatusChanged func(taskID, oldStatus, newStatus string)
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTaskStore 构造存储（tasksRoot 不存在则创建）；onStatusChanged 可为 nil。
 func NewTaskStore(tasksRoot string, onStatusChanged func(taskID, oldStatus, newStatus string)) *TaskStore {
 	if err := os.MkdirAll(tasksRoot, 0o755); err != nil {
@@ -64,8 +64,6 @@ func NewTaskStore(tasksRoot string, onStatusChanged func(taskID, oldStatus, newS
 func (s *TaskStore) SetStatusChangedCallback(callback func(taskID, oldStatus, newStatus string)) {
 	s.onStatusChanged = callback
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // TaskDir 任务目录路径。
 func TaskDir(tasksRoot, taskID string) string {
@@ -298,6 +296,7 @@ func (s *TaskStore) readTask(taskID string) (*RsiTask, error) {
 	return payload, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // readTaskDir 读取任务目录内 task.json；缺失/损坏返回 nil（对齐 Python 吞错）。
 func readTaskDir(taskDir string) *RsiTask {
 	data, err := os.ReadFile(filepath.Join(taskDir, "task.json"))

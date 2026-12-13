@@ -19,15 +19,6 @@ type EventStatus struct {
 	status RsiStatus
 }
 
-// NewEventStatus 构造状态事件。
-func NewEventStatus(status RsiStatus) *EventStatus { return &EventStatus{status: status} }
-
-// Status 新状态。
-func (e *EventStatus) Status() RsiStatus { return e.status }
-
-// EventType 恒定事件名。Python: event_type = "status"
-func (e *EventStatus) EventType() string { return "status" }
-
 // EventProgress 已持久化的累计进度快照。
 // Python: EventProgress
 type EventProgress struct {
@@ -37,6 +28,62 @@ type EventProgress struct {
 	baseline        *float64
 	usage           *RsiUsage
 }
+
+// EventNode 已持久化的完整树节点快照。
+// Python: EventNode；artifacts 缺省空列表（Python default_factory=list）。
+type EventNode struct {
+	node      *RsiTreeNode
+	artifacts []map[string]string
+}
+
+// EventUsage 单笔原始用量增量（非累计进度快照）。
+// Python: EventUsage——call_id 在本地账本中保持稳定供服务端去重；
+// 既有事件变体的线上形态保持不变。
+type EventUsage struct {
+	eventID   int
+	taskID    string
+	ts        string
+	callID    string
+	modelCall *RsiModelCall
+	nodeRef   *string
+	stageRef  *string
+}
+
+// NodeStageEvent 既有树节点的子过程流转事件。
+// Python: NodeStageEvent——stage 是有意保留的 JSON 透传对象：阶段分类由
+// 引擎持有，AgentServer 只转发不解释其取值。
+type NodeStageEvent struct {
+	nodeRef string
+	stage   map[string]any
+	note    *string
+}
+
+// EngineEvent RSI 引擎事件联合类型。
+// Python: EngineEvent = EventStatus | EventProgress | EventNode | NodeStageEvent | EventUsage
+type EngineEvent interface {
+	// EventType 恒定事件名（对齐 Python dataclass 的 event_type 字段）。
+	EventType() string
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// EventNodeStage 保留旧 artifact 事件名给调用方使用；规范名随端到端事件契约。
+// Python: EventNodeStage: TypeAlias = NodeStageEvent
+type EventNodeStage = *NodeStageEvent
+
+// OnEvent 事件回调。
+// Python: Callable[[EngineEvent], Awaitable[None]]——回调异常有意不吞：
+// 观察通道由 AgentServer 持有，由其决定如何记录或补偿投递失败。
+type OnEvent func(ctx context.Context, event EngineEvent) error
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewEventStatus 构造状态事件。
+func NewEventStatus(status RsiStatus) *EventStatus { return &EventStatus{status: status} }
+
+// Status 新状态。
+func (e *EventStatus) Status() RsiStatus { return e.status }
+
+// EventType 恒定事件名。Python: event_type = "status"
+func (e *EventStatus) EventType() string { return "status" }
 
 // NewEventProgress 构造进度事件。
 func NewEventProgress(iteration, totalIterations int, score, baseline *float64, usage *RsiUsage) *EventProgress {
@@ -61,13 +108,6 @@ func (e *EventProgress) Usage() *RsiUsage { return e.usage }
 // EventType 恒定事件名。Python: event_type = "progress"
 func (e *EventProgress) EventType() string { return "progress" }
 
-// EventNode 已持久化的完整树节点快照。
-// Python: EventNode；artifacts 缺省空列表（Python default_factory=list）。
-type EventNode struct {
-	node      *RsiTreeNode
-	artifacts []map[string]string
-}
-
 // NewEventNode 构造节点事件；artifacts 传 nil 时取空列表。
 func NewEventNode(node *RsiTreeNode, artifacts []map[string]string) *EventNode {
 	if artifacts == nil {
@@ -84,19 +124,6 @@ func (e *EventNode) Artifacts() []map[string]string { return e.artifacts }
 
 // EventType 恒定事件名。Python: event_type = "node"
 func (e *EventNode) EventType() string { return "node" }
-
-// EventUsage 单笔原始用量增量（非累计进度快照）。
-// Python: EventUsage——call_id 在本地账本中保持稳定供服务端去重；
-// 既有事件变体的线上形态保持不变。
-type EventUsage struct {
-	eventID   int
-	taskID    string
-	ts        string
-	callID    string
-	modelCall *RsiModelCall
-	nodeRef   *string
-	stageRef  *string
-}
 
 // NewEventUsage 构造用量事件。
 func NewEventUsage(eventID int, taskID, ts, callID string, modelCall *RsiModelCall, nodeRef, stageRef *string) *EventUsage {
@@ -152,15 +179,6 @@ func (e *EventUsage) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// NodeStageEvent 既有树节点的子过程流转事件。
-// Python: NodeStageEvent——stage 是有意保留的 JSON 透传对象：阶段分类由
-// 引擎持有，AgentServer 只转发不解释其取值。
-type NodeStageEvent struct {
-	nodeRef string
-	stage   map[string]any
-	note    *string
-}
-
 // NewNodeStageEvent 构造节点阶段事件。
 func NewNodeStageEvent(nodeRef string, stage map[string]any, note *string) *NodeStageEvent {
 	return &NodeStageEvent{nodeRef: nodeRef, stage: stage, note: note}
@@ -177,26 +195,6 @@ func (e *NodeStageEvent) Note() *string { return e.note }
 
 // EventType 恒定事件名。Python: event_type = "node.stage"
 func (e *NodeStageEvent) EventType() string { return "node.stage" }
-
-// ──────────────────────────── 类型别名 ────────────────────────────
-
-// EventNodeStage 保留旧 artifact 事件名给调用方使用；规范名随端到端事件契约。
-// Python: EventNodeStage: TypeAlias = NodeStageEvent
-type EventNodeStage = *NodeStageEvent
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// EngineEvent RSI 引擎事件联合类型。
-// Python: EngineEvent = EventStatus | EventProgress | EventNode | NodeStageEvent | EventUsage
-type EngineEvent interface {
-	// EventType 恒定事件名（对齐 Python dataclass 的 event_type 字段）。
-	EventType() string
-}
-
-// OnEvent 事件回调。
-// Python: Callable[[EngineEvent], Awaitable[None]]——回调异常有意不吞：
-// 观察通道由 AgentServer 持有，由其决定如何记录或补偿投递失败。
-type OnEvent func(ctx context.Context, event EngineEvent) error
 
 // Emit 发出事件：回调为 nil 时跳过；回调错误原样透传不吞。
 // Python: events.py emit()——引擎须在事件引用的 state/node/report/artifact

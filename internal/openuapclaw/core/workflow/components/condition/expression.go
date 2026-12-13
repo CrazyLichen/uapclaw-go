@@ -18,40 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// rules 表达式预翻译规则（Python RULES，expression.py:15-26 逐条复刻；
-// true/false 带词边界——上游注释明确防误伤 is_false_alarm 类标识符）。
-var rules = []struct {
-	pattern     *regexp.Regexp
-	replacement string
-}{
-	{regexp.MustCompile(`&&`), "and"},
-	{regexp.MustCompile(`\|\|`), "or"},
-	{regexp.MustCompile(`\btrue\b`), "True"},
-	{regexp.MustCompile(`\bfalse\b`), "False"},
-	{regexp.MustCompile(`length\(`), "len("},
-	{regexp.MustCompile(`not_in`), "not in"},
-	{regexp.MustCompile(`is_empty\(`), "_safe_is_empty("},
-	{regexp.MustCompile(`is_not_empty\(`), "_safe_is_not_empty("},
-}
-
-var (
-	// varFullPattern ${...} 变量模式（expression.py:33）
-	varFullPattern = regexp.MustCompile(`\$\{[^}]*\}`)
-	// innerVarPattern 变量名内层（expression.py:69）
-	innerVarPattern = regexp.MustCompile(`\$\{([^{}]*)\}`)
-	// stringPattern 字符串字面量（单/双引号含转义，expression.py:138）
-	stringPattern = regexp.MustCompile(`("(?:[^"\\]|\\.)*")|('(?:[^'\\]|\\.)*')`)
-)
-
-// ──────────────────────────── AST 节点对照表 ────────────────────────────
-// Python ast.BoolOp→boolOpNode / ast.Compare→compareNode / ast.BinOp→binOpNode /
-// ast.UnaryOp→unaryOpNode / ast.Name→nameNode / ast.Constant→constantNode /
-// ast.Subscript→subscriptNode / ast.Attribute→attrNode / ast.Call→callNode /
-// ast.List→listNode / ast.Tuple→tupleNode / ast.Dict→dictNode。
-// spec: docs/superpowers/specs/2026-11-21-branch-comp-8.19-design.md §4.2
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // exprNode 求值器 AST 节点统一标记接口（标记接口：节点类型由 Go 类型区分，
 // 不需要方法面——评估逻辑走类型 switch）。
 type exprNode interface{}
@@ -147,241 +113,6 @@ type ExpressionCondition struct {
 	matches []string
 }
 
-// NewExpressionCondition 构造表达式条件（Python __init__：存字段 + findall +
-// 长度护栏）。
-func NewExpressionCondition(expr string) (*ExpressionCondition, error) {
-	if len(expr) > constants.MaxExpressionLength {
-		return nil, exception.BuildError(exception.StatusExpressionEvalError,
-			exception.WithParam("error_msg",
-				fmt.Sprintf("expression length exceeds maximum allowed length of %d", constants.MaxExpressionLength)))
-	}
-	c := &ExpressionCondition{expression: expr, matches: varFullPattern.FindAllString(expr, -1)}
-	c.BaseCondition = NewBaseCondition(c.invokeImpl, nil)
-	return c, nil
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// Invoke 求值实现（Python invoke，expression.py:56-59）。
-func (c *ExpressionCondition) Invoke(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, error) {
-	if len(c.expression) == 0 {
-		return true, nil
-	}
-	return c.evaluateExpression(c.expression, c.getInputs(sess))
-}
-
-// Call 覆写基座（Python __call__ 覆写，expression.py:61-64：直接求值，不走 atomic 链）。
-func (c *ExpressionCondition) Call(_ context.Context, sess session.InnerSession) (bool, error) {
-	if len(c.expression) == 0 {
-		return true, nil
-	}
-	return c.evaluateExpression(c.expression, c.getInputs(sess))
-}
-
-// TraceInfo 返回 dict（Python trace_info，expression.py:42-46）。
-func (c *ExpressionCondition) TraceInfo(sess session.InnerSession) any {
-	return map[string]any{"bool_expression": c.expression, "inputs": c.getInputs(sess)}
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// invokeImpl 基座回调槽（≙ Python invoke；原子链经 NewBaseCondition 接入，
-// 虽然 ExpressionCondition.Call 已覆写不走此链，但 Invoke 直调面保持一致）。
-func (c *ExpressionCondition) invokeImpl(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, map[string]any, error) {
-	if len(c.expression) == 0 {
-		return true, nil, nil
-	}
-	flag, err := c.evaluateExpression(c.expression, c.getInputs(sess))
-	return flag, nil, err // Python invoke 返回裸 bool，无 tuple
-}
-
-// getInputs 变量取值（Python _get_inputs，expression.py:48-54：空表达式或
-// session nil 返回 {}，否则 session.state().get_global(match[2:-1])）。
-func (c *ExpressionCondition) getInputs(sess session.InnerSession) map[string]any {
-	if len(c.expression) == 0 || sess == nil {
-		return map[string]any{}
-	}
-	inputs := map[string]any{}
-	for _, m := range c.matches {
-		inputs[m] = sess.State().GetGlobal(state.StringKey(m[2 : len(m)-1]))
-	}
-	return inputs
-}
-
-// evaluateExpression 入口（Python _evaluate_expression，expression.py:66-128）。
-func (c *ExpressionCondition) evaluateExpression(expression string, inputs map[string]any) (bool, error) {
-	processed := convertCondition(expression, inputs)
-
-	// 变量改名（expression.py:69-77：按出现序编号 var_i，
-	// replacement 按 full match 长度降序应用防前缀串扰）
-	matches := innerVarPattern.FindAllString(processed, -1)
-	type rep struct{ full, safe string }
-	reps := make([]rep, 0, len(matches))
-	for i, m := range matches {
-		reps = append(reps, rep{m, fmt.Sprintf("var_%d", i)})
-	}
-	sort.SliceStable(reps, func(i, j int) bool {
-		return len(reps[i].full) > len(reps[j].full)
-	})
-	for _, r := range reps {
-		processed = strings.ReplaceAll(processed, r.full, r.safe)
-	}
-
-	// runtime 环境（expression.py:79-92）
-	runtime := map[string]any{
-		"len":                wrapLen,
-		"bool":               wrapBool,
-		"sum":                wrapSum,
-		"inputs":             inputs,
-		"_safe_is_empty":     wrapIsEmpty,
-		"_safe_is_not_empty": wrapIsNotEmpty,
-		"is_empty":           wrapIsEmpty,
-		"is_not_empty":       wrapIsNotEmpty,
-	}
-	// 变量值注入 runtime（expression.py:94-97：full match 存在于 inputs 才注入）
-	for i, m := range matches {
-		if v, ok := inputs[m]; ok {
-			runtime[fmt.Sprintf("var_%d", i)] = v
-		}
-	}
-
-	toks, err := tokenize(processed)
-	if err != nil {
-		return false, exception.BuildError(exception.StatusExpressionSyntaxError,
-			exception.WithMsg(err.Error()))
-	}
-	p := &exprParser{toks: toks}
-	tree, err := p.parseExpr()
-	if err != nil {
-		// 求值错误（如深度护栏）已是 BaseError：对齐 Python except BaseError: raise
-		// 原样上抛（expression.py:120-122），不重包成语法错误
-		if be, ok := err.(*exception.BaseError); ok {
-			return false, be
-		}
-		return false, exception.BuildError(exception.StatusExpressionSyntaxError,
-			exception.WithMsg(err.Error()))
-	}
-	if t := p.peek(); t != nil {
-		return false, exception.BuildError(exception.StatusExpressionSyntaxError,
-			exception.WithMsg(fmt.Sprintf("unexpected token %q", t.text)))
-	}
-	result, err := evaluateAST(tree, runtime)
-	if err != nil {
-		return false, err
-	}
-	return truthy(result), nil
-}
-
-// convertCondition 预翻译（Python convert_condition，expression.py:131-161
-// 逐字复刻：字面量保护 → RULES → 还原）。
-func convertCondition(condition string, _ map[string]any) string {
-	var stringLiterals []string
-	protected := stringPattern.ReplaceAllStringFunc(condition, func(s string) string {
-		idx := len(stringLiterals)
-		stringLiterals = append(stringLiterals, s)
-		return fmt.Sprintf("__STRING_LITERAL_%d__", idx)
-	})
-	for _, r := range rules {
-		protected = r.pattern.ReplaceAllString(protected, r.replacement)
-	}
-	for i, lit := range stringLiterals {
-		protected = strings.ReplaceAll(protected,
-			fmt.Sprintf("__STRING_LITERAL_%d__", i), lit)
-	}
-	return protected
-}
-
-// safeLen 安全长度（Python _safe_len，expression.py:164-173：None→0，非序列报错）。
-func safeLen(value any) (int, error) {
-	if value == nil {
-		return 0, nil
-	}
-	v := reflect.ValueOf(value)
-	switch v.Kind() {
-	case reflect.Slice, reflect.Array, reflect.String, reflect.Map, reflect.Chan:
-		return v.Len(), nil
-	}
-	return 0, exception.BuildError(exception.StatusExpressionEvalError,
-		exception.WithParam("error_msg",
-			fmt.Sprintf("len() operate on non-sequence value of type %s", typeName(value))))
-}
-
-// safeIsEmpty 安全判空（Python _safe_is_empty，expression.py:176-196）。
-func safeIsEmpty(value any) (bool, error) {
-	if value == nil {
-		return true, nil
-	}
-	switch value.(type) {
-	case int, int64, float64, bool:
-		return false, exception.BuildError(exception.StatusExpressionEvalError,
-			exception.WithParam("error_msg",
-				fmt.Sprintf("cannot check emptiness of %s type", typeName(value))))
-	}
-	v := reflect.ValueOf(value)
-	switch v.Kind() {
-	case reflect.Slice, reflect.Array, reflect.String, reflect.Map:
-		if v.Len() > constants.MaxCollectionSize {
-			return false, exception.BuildError(exception.StatusExpressionEvalError,
-				exception.WithParam("error_msg",
-					fmt.Sprintf("collection size exceeds maximum allowed size of %d", constants.MaxCollectionSize)))
-		}
-		return v.Len() == 0, nil
-	}
-	// 无 __len__ → False（Python: if not hasattr(value, "__len__"): return False）
-	return false, nil
-}
-
-// safeIsNotEmpty 安全判非空（Python _safe_is_not_empty，expression.py:199-201）。
-func safeIsNotEmpty(value any) (bool, error) {
-	// Python: return not _safe_is_empty(value)
-	empty, err := safeIsEmpty(value)
-	if err != nil {
-		return false, err
-	}
-	return !empty, nil
-}
-
-// typeName 值类型名（Python type(value).__name__ 等价面）。
-func typeName(value any) string {
-	t := reflect.TypeOf(value)
-	if t == nil {
-		return "NoneType"
-	}
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Name() == "" {
-		switch t.Kind() {
-		case reflect.Slice:
-			return "list"
-		case reflect.Map:
-			return "dict"
-		case reflect.String:
-			return "str"
-		case reflect.Bool:
-			return "bool"
-		case reflect.Int:
-			return "int"
-		case reflect.Float64:
-			return "float"
-		}
-		return t.Kind().String()
-	}
-	return t.Name()
-}
-
-// ──────────────────────────── 词法 ────────────────────────────
-
-// tokenKind 词元类型
-type tokenKind int
-
-const (
-	tokNum tokenKind = iota
-	tokStr
-	tokName
-	tokOp // 运算符/分隔符
-)
-
 // token 词元
 type token struct {
 	kind tokenKind
@@ -389,89 +120,6 @@ type token struct {
 	// num 数值字面量（int 解析失败回落 float，对齐 Python 字面量双轨）
 	num any
 }
-
-// opTexts 运算符表（长算子在前保证最长匹配）
-var opTexts = []string{
-	"**", "//", "==", "!=", "<=", ">=", "<<", ">>",
-	"+", "-", "*", "/", "%", "<", ">", "(", ")", "[", "]", "{", "}",
-	",", ":", ".", "=", "~", "!", "&", "|", "^",
-}
-
-// tokenize 词法分析（字面量/标识符/数值/运算符）。
-func tokenize(s string) ([]token, error) {
-	var toks []token
-	i := 0
-	isIdentStart := func(c byte) bool {
-		return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-	}
-	isIdentPart := func(c byte) bool { return isIdentStart(c) || (c >= '0' && c <= '9') }
-	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
-	for i < len(s) {
-		c := s[i]
-		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
-			i++
-		case c == '\'' || c == '"':
-			end := i + 1
-			for end < len(s) {
-				if s[end] == '\\' {
-					end += 2
-					continue
-				}
-				if s[end] == c {
-					break
-				}
-				end++
-			}
-			if end >= len(s) {
-				return nil, fmt.Errorf("unterminated string literal")
-			}
-			lit, err := strconv.Unquote(strconv.Quote(s[i+1 : end]))
-			if err != nil {
-				lit = s[i+1 : end]
-			}
-			toks = append(toks, token{kind: tokStr, text: lit})
-			i = end + 1
-		case isDigit(c):
-			j := i
-			for j < len(s) && (isDigit(s[j]) || s[j] == '.' || s[j] == 'e' || s[j] == 'E' ||
-				((s[j] == '+' || s[j] == '-') && j > i && (s[j-1] == 'e' || s[j-1] == 'E'))) {
-				j++
-			}
-			text := s[i:j]
-			if iv, err := strconv.ParseInt(text, 10, 64); err == nil {
-				toks = append(toks, token{kind: tokNum, num: int(iv)})
-			} else {
-				fv, _ := strconv.ParseFloat(text, 64)
-				toks = append(toks, token{kind: tokNum, num: fv})
-			}
-			i = j
-		case isIdentStart(c):
-			j := i
-			for j < len(s) && isIdentPart(s[j]) {
-				j++
-			}
-			toks = append(toks, token{kind: tokName, text: s[i:j]})
-			i = j
-		default:
-			matched := false
-			for _, op := range opTexts {
-				if strings.HasPrefix(s[i:], op) {
-					toks = append(toks, token{kind: tokOp, text: op})
-					i += len(op)
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return nil, fmt.Errorf("invalid character %q", c)
-			}
-		}
-	}
-	return toks, nil
-}
-
-// ──────────────────────────── parser ────────────────────────────
 
 // exprParser 递归下降 parser。depth 承载 Python _check_ast_depth（parser 期即拦，
 // 超过 MAX_AST_DEPTH 报 EXPRESSION_EVAL_ERROR，语义等价）。
@@ -950,7 +598,348 @@ func (p *exprParser) evalErr(msg string) error {
 		exception.WithParam("error_msg", msg))
 }
 
-// ──────────────────────────── evaluator ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// tokenKind 词元类型
+type tokenKind int
+
+const (
+	tokNum tokenKind = iota
+	tokStr
+	tokName
+	tokOp // 运算符/分隔符
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// rules 表达式预翻译规则（Python RULES，expression.py:15-26 逐条复刻；
+// true/false 带词边界——上游注释明确防误伤 is_false_alarm 类标识符）。
+var rules = []struct {
+	pattern     *regexp.Regexp
+	replacement string
+}{
+	{regexp.MustCompile(`&&`), "and"},
+	{regexp.MustCompile(`\|\|`), "or"},
+	{regexp.MustCompile(`\btrue\b`), "True"},
+	{regexp.MustCompile(`\bfalse\b`), "False"},
+	{regexp.MustCompile(`length\(`), "len("},
+	{regexp.MustCompile(`not_in`), "not in"},
+	{regexp.MustCompile(`is_empty\(`), "_safe_is_empty("},
+	{regexp.MustCompile(`is_not_empty\(`), "_safe_is_not_empty("},
+}
+
+var (
+	// varFullPattern ${...} 变量模式（expression.py:33）
+	varFullPattern = regexp.MustCompile(`\$\{[^}]*\}`)
+	// innerVarPattern 变量名内层（expression.py:69）
+	innerVarPattern = regexp.MustCompile(`\$\{([^{}]*)\}`)
+	// stringPattern 字符串字面量（单/双引号含转义，expression.py:138）
+	stringPattern = regexp.MustCompile(`("(?:[^"\\]|\\.)*")|('(?:[^'\\]|\\.)*')`)
+)
+
+// opTexts 运算符表（长算子在前保证最长匹配）
+var opTexts = []string{
+	"**", "//", "==", "!=", "<=", ">=", "<<", ">>",
+	"+", "-", "*", "/", "%", "<", ">", "(", ")", "[", "]", "{", "}",
+	",", ":", ".", "=", "~", "!", "&", "|", "^",
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewExpressionCondition 构造表达式条件（Python __init__：存字段 + findall +
+// 长度护栏）。
+func NewExpressionCondition(expr string) (*ExpressionCondition, error) {
+	if len(expr) > constants.MaxExpressionLength {
+		return nil, exception.BuildError(exception.StatusExpressionEvalError,
+			exception.WithParam("error_msg",
+				fmt.Sprintf("expression length exceeds maximum allowed length of %d", constants.MaxExpressionLength)))
+	}
+	c := &ExpressionCondition{expression: expr, matches: varFullPattern.FindAllString(expr, -1)}
+	c.BaseCondition = NewBaseCondition(c.invokeImpl, nil)
+	return c, nil
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+
+// Invoke 求值实现（Python invoke，expression.py:56-59）。
+func (c *ExpressionCondition) Invoke(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, error) {
+	if len(c.expression) == 0 {
+		return true, nil
+	}
+	return c.evaluateExpression(c.expression, c.getInputs(sess))
+}
+
+// Call 覆写基座（Python __call__ 覆写，expression.py:61-64：直接求值，不走 atomic 链）。
+func (c *ExpressionCondition) Call(_ context.Context, sess session.InnerSession) (bool, error) {
+	if len(c.expression) == 0 {
+		return true, nil
+	}
+	return c.evaluateExpression(c.expression, c.getInputs(sess))
+}
+
+// TraceInfo 返回 dict（Python trace_info，expression.py:42-46）。
+func (c *ExpressionCondition) TraceInfo(sess session.InnerSession) any {
+	return map[string]any{"bool_expression": c.expression, "inputs": c.getInputs(sess)}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// invokeImpl 基座回调槽（≙ Python invoke；原子链经 NewBaseCondition 接入，
+// 虽然 ExpressionCondition.Call 已覆写不走此链，但 Invoke 直调面保持一致）。
+func (c *ExpressionCondition) invokeImpl(_ context.Context, _ map[string]any, sess session.InnerSession) (bool, map[string]any, error) {
+	if len(c.expression) == 0 {
+		return true, nil, nil
+	}
+	flag, err := c.evaluateExpression(c.expression, c.getInputs(sess))
+	return flag, nil, err // Python invoke 返回裸 bool，无 tuple
+}
+
+// getInputs 变量取值（Python _get_inputs，expression.py:48-54：空表达式或
+// session nil 返回 {}，否则 session.state().get_global(match[2:-1])）。
+func (c *ExpressionCondition) getInputs(sess session.InnerSession) map[string]any {
+	if len(c.expression) == 0 || sess == nil {
+		return map[string]any{}
+	}
+	inputs := map[string]any{}
+	for _, m := range c.matches {
+		inputs[m] = sess.State().GetGlobal(state.StringKey(m[2 : len(m)-1]))
+	}
+	return inputs
+}
+
+// evaluateExpression 入口（Python _evaluate_expression，expression.py:66-128）。
+func (c *ExpressionCondition) evaluateExpression(expression string, inputs map[string]any) (bool, error) {
+	processed := convertCondition(expression, inputs)
+
+	// 变量改名（expression.py:69-77：按出现序编号 var_i，
+	// replacement 按 full match 长度降序应用防前缀串扰）
+	matches := innerVarPattern.FindAllString(processed, -1)
+	type rep struct{ full, safe string }
+	reps := make([]rep, 0, len(matches))
+	for i, m := range matches {
+		reps = append(reps, rep{m, fmt.Sprintf("var_%d", i)})
+	}
+	sort.SliceStable(reps, func(i, j int) bool {
+		return len(reps[i].full) > len(reps[j].full)
+	})
+	for _, r := range reps {
+		processed = strings.ReplaceAll(processed, r.full, r.safe)
+	}
+
+	// runtime 环境（expression.py:79-92）
+	runtime := map[string]any{
+		"len":                wrapLen,
+		"bool":               wrapBool,
+		"sum":                wrapSum,
+		"inputs":             inputs,
+		"_safe_is_empty":     wrapIsEmpty,
+		"_safe_is_not_empty": wrapIsNotEmpty,
+		"is_empty":           wrapIsEmpty,
+		"is_not_empty":       wrapIsNotEmpty,
+	}
+	// 变量值注入 runtime（expression.py:94-97：full match 存在于 inputs 才注入）
+	for i, m := range matches {
+		if v, ok := inputs[m]; ok {
+			runtime[fmt.Sprintf("var_%d", i)] = v
+		}
+	}
+
+	toks, err := tokenize(processed)
+	if err != nil {
+		return false, exception.BuildError(exception.StatusExpressionSyntaxError,
+			exception.WithMsg(err.Error()))
+	}
+	p := &exprParser{toks: toks}
+	tree, err := p.parseExpr()
+	if err != nil {
+		// 求值错误（如深度护栏）已是 BaseError：对齐 Python except BaseError: raise
+		// 原样上抛（expression.py:120-122），不重包成语法错误
+		if be, ok := err.(*exception.BaseError); ok {
+			return false, be
+		}
+		return false, exception.BuildError(exception.StatusExpressionSyntaxError,
+			exception.WithMsg(err.Error()))
+	}
+	if t := p.peek(); t != nil {
+		return false, exception.BuildError(exception.StatusExpressionSyntaxError,
+			exception.WithMsg(fmt.Sprintf("unexpected token %q", t.text)))
+	}
+	result, err := evaluateAST(tree, runtime)
+	if err != nil {
+		return false, err
+	}
+	return truthy(result), nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// convertCondition 预翻译（Python convert_condition，expression.py:131-161
+// 逐字复刻：字面量保护 → RULES → 还原）。
+func convertCondition(condition string, _ map[string]any) string {
+	var stringLiterals []string
+	protected := stringPattern.ReplaceAllStringFunc(condition, func(s string) string {
+		idx := len(stringLiterals)
+		stringLiterals = append(stringLiterals, s)
+		return fmt.Sprintf("__STRING_LITERAL_%d__", idx)
+	})
+	for _, r := range rules {
+		protected = r.pattern.ReplaceAllString(protected, r.replacement)
+	}
+	for i, lit := range stringLiterals {
+		protected = strings.ReplaceAll(protected,
+			fmt.Sprintf("__STRING_LITERAL_%d__", i), lit)
+	}
+	return protected
+}
+
+// safeLen 安全长度（Python _safe_len，expression.py:164-173：None→0，非序列报错）。
+func safeLen(value any) (int, error) {
+	if value == nil {
+		return 0, nil
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array, reflect.String, reflect.Map, reflect.Chan:
+		return v.Len(), nil
+	}
+	return 0, exception.BuildError(exception.StatusExpressionEvalError,
+		exception.WithParam("error_msg",
+			fmt.Sprintf("len() operate on non-sequence value of type %s", typeName(value))))
+}
+
+// safeIsEmpty 安全判空（Python _safe_is_empty，expression.py:176-196）。
+func safeIsEmpty(value any) (bool, error) {
+	if value == nil {
+		return true, nil
+	}
+	switch value.(type) {
+	case int, int64, float64, bool:
+		return false, exception.BuildError(exception.StatusExpressionEvalError,
+			exception.WithParam("error_msg",
+				fmt.Sprintf("cannot check emptiness of %s type", typeName(value))))
+	}
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array, reflect.String, reflect.Map:
+		if v.Len() > constants.MaxCollectionSize {
+			return false, exception.BuildError(exception.StatusExpressionEvalError,
+				exception.WithParam("error_msg",
+					fmt.Sprintf("collection size exceeds maximum allowed size of %d", constants.MaxCollectionSize)))
+		}
+		return v.Len() == 0, nil
+	}
+	// 无 __len__ → False（Python: if not hasattr(value, "__len__"): return False）
+	return false, nil
+}
+
+// safeIsNotEmpty 安全判非空（Python _safe_is_not_empty，expression.py:199-201）。
+func safeIsNotEmpty(value any) (bool, error) {
+	// Python: return not _safe_is_empty(value)
+	empty, err := safeIsEmpty(value)
+	if err != nil {
+		return false, err
+	}
+	return !empty, nil
+}
+
+// typeName 值类型名（Python type(value).__name__ 等价面）。
+func typeName(value any) string {
+	t := reflect.TypeOf(value)
+	if t == nil {
+		return "NoneType"
+	}
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Name() == "" {
+		switch t.Kind() {
+		case reflect.Slice:
+			return "list"
+		case reflect.Map:
+			return "dict"
+		case reflect.String:
+			return "str"
+		case reflect.Bool:
+			return "bool"
+		case reflect.Int:
+			return "int"
+		case reflect.Float64:
+			return "float"
+		}
+		return t.Kind().String()
+	}
+	return t.Name()
+}
+
+// tokenize 词法分析（字面量/标识符/数值/运算符）。
+func tokenize(s string) ([]token, error) {
+	var toks []token
+	i := 0
+	isIdentStart := func(c byte) bool {
+		return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+	}
+	isIdentPart := func(c byte) bool { return isIdentStart(c) || (c >= '0' && c <= '9') }
+	isDigit := func(c byte) bool { return c >= '0' && c <= '9' }
+	for i < len(s) {
+		c := s[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			i++
+		case c == '\'' || c == '"':
+			end := i + 1
+			for end < len(s) {
+				if s[end] == '\\' {
+					end += 2
+					continue
+				}
+				if s[end] == c {
+					break
+				}
+				end++
+			}
+			if end >= len(s) {
+				return nil, fmt.Errorf("unterminated string literal")
+			}
+			lit, err := strconv.Unquote(strconv.Quote(s[i+1 : end]))
+			if err != nil {
+				lit = s[i+1 : end]
+			}
+			toks = append(toks, token{kind: tokStr, text: lit})
+			i = end + 1
+		case isDigit(c):
+			j := i
+			for j < len(s) && (isDigit(s[j]) || s[j] == '.' || s[j] == 'e' || s[j] == 'E' ||
+				((s[j] == '+' || s[j] == '-') && j > i && (s[j-1] == 'e' || s[j-1] == 'E'))) {
+				j++
+			}
+			text := s[i:j]
+			if iv, err := strconv.ParseInt(text, 10, 64); err == nil {
+				toks = append(toks, token{kind: tokNum, num: int(iv)})
+			} else {
+				fv, _ := strconv.ParseFloat(text, 64)
+				toks = append(toks, token{kind: tokNum, num: fv})
+			}
+			i = j
+		case isIdentStart(c):
+			j := i
+			for j < len(s) && isIdentPart(s[j]) {
+				j++
+			}
+			toks = append(toks, token{kind: tokName, text: s[i:j]})
+			i = j
+		default:
+			matched := false
+			for _, op := range opTexts {
+				if strings.HasPrefix(s[i:], op) {
+					toks = append(toks, token{kind: tokOp, text: op})
+					i += len(op)
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return nil, fmt.Errorf("invalid character %q", c)
+			}
+		}
+	}
+	return toks, nil
+}
 
 // evaluateAST 求值器（Python _evaluate_ast，expression.py:261-303；节点分支
 // 顺序对齐源码，BaseError 原样上抛）。
@@ -1403,8 +1392,6 @@ func evalAttribute(n *attrNode, rt map[string]any) (any, error) {
 	}
 	return nil, evalErrAny(fmt.Sprintf("'dict' object has no attribute '%s'", n.attr))
 }
-
-// ──────────────────────────── 辅助 ────────────────────────────
 
 // truthy Python truthiness（None/0/空串/空容器为假；bool 直取）。
 func truthy(v any) bool {

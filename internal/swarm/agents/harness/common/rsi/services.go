@@ -30,6 +30,43 @@ type TaskService struct {
 	harnessActivationStore *HarnessActivationStore
 }
 
+// DatasetService rsi.dataset.validate（I1 主入口）。
+type DatasetService struct {
+	adapter         ScenarioAdapter
+	adapterResolver func(scenario, artifactType string) ScenarioAdapter
+}
+
+// ReportService rsi.report.get（I10）。
+type ReportService struct {
+	store           *TaskStore
+	projector       *Projector
+	usageRecorder   *UsageRecorder
+	artifactService *ArtifactService
+	adapterResolver func(scenario, artifactType string) ScenarioAdapter
+}
+
+// TreeService rsi.tree.get（I13：事件投影 + Provider 快照重建）。
+type TreeService struct {
+	projector       *Projector
+	store           *TaskStore
+	adapterResolver func(scenario, artifactType string) ScenarioAdapter
+}
+
+// UsageService rsi.usage.get（I11；C1 单价预留）。
+type UsageService struct {
+	usageRecorder   *UsageRecorder
+	store           *TaskStore
+	adapterResolver func(scenario, artifactType string) ScenarioAdapter
+}
+
+// ArtifactDownloadService rsi.artifact.download 定位文件或产物目录。
+type ArtifactDownloadService struct {
+	artifactService *ArtifactService
+	store           *TaskStore
+	adapterResolver func(scenario, artifactType string) ScenarioAdapter
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTaskService 构造。
 func NewTaskService(store *TaskStore, adapterResolver func(scenario, artifactType string) ScenarioAdapter,
 	harnessMaterializer *TaskMaterializer, modelResolver *ModelConfigResolver,
@@ -409,14 +446,6 @@ func (s *TaskService) Terminate(params map[string]any, worker *Worker) (map[stri
 	return map[string]any{"status": status}, nil
 }
 
-// ──────────────────────────── Dataset/Report/Tree/Usage/Download ────────────────────────────
-
-// DatasetService rsi.dataset.validate（I1 主入口）。
-type DatasetService struct {
-	adapter         ScenarioAdapter
-	adapterResolver func(scenario, artifactType string) ScenarioAdapter
-}
-
 // NewDatasetService 构造。
 func NewDatasetService(adapter ScenarioAdapter, adapterResolver func(scenario, artifactType string) ScenarioAdapter) *DatasetService {
 	return &DatasetService{adapter: adapter, adapterResolver: adapterResolver}
@@ -455,15 +484,6 @@ func (s *DatasetService) Validate(params map[string]any, adapter ScenarioAdapter
 		return nil, err
 	}
 	return result.ToDict(), nil
-}
-
-// ReportService rsi.report.get（I10）。
-type ReportService struct {
-	store           *TaskStore
-	projector       *Projector
-	usageRecorder   *UsageRecorder
-	artifactService *ArtifactService
-	adapterResolver func(scenario, artifactType string) ScenarioAdapter
 }
 
 // NewReportService 构造。
@@ -516,13 +536,6 @@ func (s *ReportService) Get(params map[string]any, adapter ScenarioAdapter) (map
 	}, nil
 }
 
-// TreeService rsi.tree.get（I13：事件投影 + Provider 快照重建）。
-type TreeService struct {
-	projector       *Projector
-	store           *TaskStore
-	adapterResolver func(scenario, artifactType string) ScenarioAdapter
-}
-
 // NewTreeService 构造。
 func NewTreeService(projector *Projector, store *TaskStore,
 	adapterResolver func(scenario, artifactType string) ScenarioAdapter) *TreeService {
@@ -555,13 +568,6 @@ func (s *TreeService) Get(params map[string]any, adapter ScenarioAdapter) (map[s
 		}
 	}
 	return s.projector.DeriveTree(taskID)
-}
-
-// UsageService rsi.usage.get（I11；C1 单价预留）。
-type UsageService struct {
-	usageRecorder   *UsageRecorder
-	store           *TaskStore
-	adapterResolver func(scenario, artifactType string) ScenarioAdapter
 }
 
 // NewUsageService 构造。
@@ -603,13 +609,6 @@ func (s *UsageService) Get(params map[string]any, adapter ScenarioAdapter) (map[
 		}
 	}
 	return s.usageRecorder.Get(taskID)
-}
-
-// ArtifactDownloadService rsi.artifact.download 定位文件或产物目录。
-type ArtifactDownloadService struct {
-	artifactService *ArtifactService
-	store           *TaskStore
-	adapterResolver func(scenario, artifactType string) ScenarioAdapter
 }
 
 // NewArtifactDownloadService 构造。
@@ -716,8 +715,7 @@ func (s *ArtifactDownloadService) locateProvider(taskID string, artifactID *stri
 	return result, nil
 }
 
-// ──────────────────────────── 模块级助手 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // normalizeWebProxy web_proxy 归一（非法形态 → 错误）。
 func normalizeWebProxy(value any) *string {
 	switch v := value.(type) {

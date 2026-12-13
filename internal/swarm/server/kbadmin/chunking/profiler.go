@@ -84,6 +84,18 @@ func (p *DocProfile) HeuristicMarkerTotal() int {
 		p.AllCapsShortLineCount + p.VisualSepCount + p.FormFeedCount
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// StrategyTier identifies which chunking implementation should run.
+type StrategyTier string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	TierHeading   StrategyTier = "heading"
+	TierHeuristic StrategyTier = "heuristic"
+	TierLegacy    StrategyTier = "legacy"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ProfileDocument runs a single pass over text and returns its profile.
 func ProfileDocument(text string) *DocProfile {
 	p := &DocProfile{
@@ -175,30 +187,6 @@ func ProfileDocument(text string) *DocProfile {
 	return p
 }
 
-// matchHeading checks whether line is an ATX heading and increments the
-// appropriate level counter when so. Returns true on match.
-func matchHeading(line string, counts *map[int]int) bool {
-	m := MarkdownHeadingPattern.FindStringSubmatch(line)
-	if m == nil {
-		return false
-	}
-	level := len(m[1])
-	if level < 1 || level > 6 {
-		return false
-	}
-	(*counts)[level]++
-	return true
-}
-
-// StrategyTier identifies which chunking implementation should run.
-type StrategyTier string
-
-const (
-	TierHeading   StrategyTier = "heading"
-	TierHeuristic StrategyTier = "heuristic"
-	TierLegacy    StrategyTier = "legacy"
-)
-
 // SelectStrategy returns the ordered tier chain to attempt for this document.
 // The first tier is the primary choice; subsequent tiers are fallbacks if
 // validation rejects the previous output. The "legacy" tier is appended as
@@ -224,4 +212,20 @@ func SelectStrategy(p *DocProfile) []StrategyTier {
 	// validation fails, so callers never get an empty result.
 	chain = append(chain, TierLegacy)
 	return chain
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// matchHeading checks whether line is an ATX heading and increments the
+// appropriate level counter when so. Returns true on match.
+func matchHeading(line string, counts *map[int]int) bool {
+	m := MarkdownHeadingPattern.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	level := len(m[1])
+	if level < 1 || level > 6 {
+		return false
+	}
+	(*counts)[level]++
+	return true
 }

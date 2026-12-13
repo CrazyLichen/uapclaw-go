@@ -59,8 +59,13 @@ type BuildComponentsDeps struct {
 	TopicBuilder func(ctx context.Context, teamName string) string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// nopReporter 无上报缝（messager 缺失时兜底）。
+type nopReporter struct{}
 
+// Report no-op。
+func (nopReporter) Report(context.Context, *core.Anomaly) {}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildMemberDetectors 构建成员内 detectors（团队级 pingpong 不在内）。
 //
 // Python: factory.py build_member_detectors。按 enabled 逐个构造，顺序对齐
@@ -201,16 +206,7 @@ func BuildPingPongDetector(config *core.ReliabilityConfig) *detectors.PingPongDe
 	return detectors.NewPingPongDetector(config.Detectors.PingPong.MinVolleys)
 }
 
-// ──────────────────────────── 结构体（包级） ────────────────────────────
-
-// nopReporter 无上报缝（messager 缺失时兜底）。
-type nopReporter struct{}
-
-// Report no-op。
-func (nopReporter) Report(context.Context, *core.Anomaly) {}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // defaultNow 默认时钟（Unix 秒浮点；对齐 Python time.time 默认参数）。
 func defaultNow() float64 { return float64(time.Now().UnixNano()) / 1e9 }
 

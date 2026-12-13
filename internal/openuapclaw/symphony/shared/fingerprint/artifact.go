@@ -13,11 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// FingerprintArtifactFilename 指纹产物文件名（对齐 artifact.py:21）
-const FingerprintArtifactFilename = "fingerprint.json"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // FingerprintArtifactStore 规范指纹产物的读取与原子发布。
 // 对齐 artifact.py:24 FingerprintArtifactStore。
 type FingerprintArtifactStore struct {
@@ -27,8 +22,11 @@ type FingerprintArtifactStore struct {
 	Path string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// FingerprintArtifactFilename 指纹产物文件名（对齐 artifact.py:21）
+const FingerprintArtifactFilename = "fingerprint.json"
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewFingerprintArtifactStore 构造（对齐 artifact.py:26 __init__）
 func NewFingerprintArtifactStore(artifactRoot string) (*FingerprintArtifactStore, error) {
 	expanded := expandUser(artifactRoot)
@@ -110,7 +108,6 @@ func (s *FingerprintArtifactStore) Publish(artifact *models.FingerprintArtifact)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validateArtifactSchemaVersion schema 版本校验（对齐 artifact.py:79 _validate_schema_version）
 func validateArtifactSchemaVersion(value any) error {
 	str, ok := value.(string)

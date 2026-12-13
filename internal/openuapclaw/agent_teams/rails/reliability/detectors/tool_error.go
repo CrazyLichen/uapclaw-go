@@ -1,6 +1,3 @@
-// Package detectors 工具调用错误率检测（25.1g）。
-//
-// 对应 Python：openjiuwen/agent_teams/reliability/detectors/tool_error.py
 package detectors
 
 import (

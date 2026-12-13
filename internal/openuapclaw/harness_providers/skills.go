@@ -26,22 +26,7 @@ type SkillSource struct {
 	EnabledSkills []string
 }
 
-// NewSkillSource 构造并校验 SkillSource。
-// Python: __post_init__（skills.py:31-40）
-func NewSkillSource(dir string, mode string, enabledSkills []string) (SkillSource, error) {
-	if dir == "" {
-		return SkillSource{}, fmt.Errorf("skill dir must be a non-empty path")
-	}
-	if mode != "all" && mode != "auto_list" {
-		return SkillSource{}, fmt.Errorf("skill mode must be all or auto_list")
-	}
-	// Python: enabled_skills 为 None 表示全选；传数组时元素必须全是字符串
-	// （Go 侧 []string 类型系统已保证元素为字符串，保留空参校验语义）
-	return SkillSource{Dir: dir, Mode: mode, EnabledSkills: enabledSkills}, nil
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // scanDirs provider 名 → 发现目录（项目相对路径）。
 // Python: _SCAN_DIRS (skills.py:19)
 var scanDirs = map[string]string{
@@ -49,8 +34,6 @@ var scanDirs = map[string]string{
 	"codex":      ".agents/skills",
 	"dsh":        ".dsh/skills",
 }
-
-// ──────────────────────────── 全局变量 ────────────────────────────
 
 // copyLock 进程内复制互斥锁。
 // Python: _COPY_LOCK (skills.py:20)
@@ -64,6 +47,19 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
+// NewSkillSource 构造并校验 SkillSource。
+// Python: __post_init__（skills.py:31-40）
+func NewSkillSource(dir string, mode string, enabledSkills []string) (SkillSource, error) {
+	if dir == "" {
+		return SkillSource{}, fmt.Errorf("skill dir must be a non-empty path")
+	}
+	if mode != "all" && mode != "auto_list" {
+		return SkillSource{}, fmt.Errorf("skill mode must be all or auto_list")
+	}
+	// Python: enabled_skills 为 None 表示全选；传数组时元素必须全是字符串
+	// （Go 侧 []string 类型系统已保证元素为字符串，保留空参校验语义）
+	return SkillSource{Dir: dir, Mode: mode, EnabledSkills: enabledSkills}, nil
+}
 
 // NormalizeSkills 冻结 provider 配置，构造期不访问源文件。
 // Go 侧收窄（用户 2026-11-28 拍板，偏差 D-15.12-g）：仅接受已构造的
@@ -286,7 +282,6 @@ func InstallSkills(sources []SkillSource, provider string, cwd string, conflict 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // resolvePath EvalSymlinks 组合解析（D-15.12-a：替代 Python resolve(strict=True)）。
 // 不存在 → error（等价 strict 抛 FileNotFoundError）。
 func resolvePath(path string) (string, error) {

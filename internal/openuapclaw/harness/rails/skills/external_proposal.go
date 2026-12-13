@@ -18,26 +18,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// autoTeamSkillCreationFollowUpTag 团队创建自检 follow-up 包裹 tag
-	// Python: _AUTO_TEAM_SKILL_CREATION_FOLLOW_UP_TAG（team_skill_create_rail.py:39）
-	autoTeamSkillCreationFollowUpTag = "auto_team_skill_creation_followup"
-	// maxExternalEvidenceItems 外部证据条数上限
-	// Python: _MAX_EXTERNAL_EVIDENCE_ITEMS（:41）
-	maxExternalEvidenceItems = 12
-	// maxExternalEvidenceChars 外部证据/提示词字符上限
-	// Python: _MAX_EXTERNAL_EVIDENCE_CHARS（:42）
-	maxExternalEvidenceChars = 8000
-	// skillCreationApprovalSource 审批来源标识
-	// Python: _SKILL_CREATION_APPROVAL_SOURCE（:43）
-	skillCreationApprovalSource = "skill_evolution_approval"
-	// skillCreationApprovalSchema 审批 schema 版本
-	// Python: _SKILL_CREATION_APPROVAL_SCHEMA（:44）
-	skillCreationApprovalSchema = "openjiuwen.skill_evolution_approval.v1"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PendingSkillCreationProposal 等待用户审批的审查器驱动新建 Skill 提案。
 // Python: PendingSkillCreationProposal（team_skill_create_rail.py:48-55，frozen dataclass）。
 type PendingSkillCreationProposal struct {
@@ -255,6 +235,26 @@ func (r *TeamSkillCreateRail) buildApprovedCreationPrompt(proposal *PendingSkill
 	return prompt
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// autoTeamSkillCreationFollowUpTag 团队创建自检 follow-up 包裹 tag
+	// Python: _AUTO_TEAM_SKILL_CREATION_FOLLOW_UP_TAG（team_skill_create_rail.py:39）
+	autoTeamSkillCreationFollowUpTag = "auto_team_skill_creation_followup"
+	// maxExternalEvidenceItems 外部证据条数上限
+	// Python: _MAX_EXTERNAL_EVIDENCE_ITEMS（:41）
+	maxExternalEvidenceItems = 12
+	// maxExternalEvidenceChars 外部证据/提示词字符上限
+	// Python: _MAX_EXTERNAL_EVIDENCE_CHARS（:42）
+	maxExternalEvidenceChars = 8000
+	// skillCreationApprovalSource 审批来源标识
+	// Python: _SKILL_CREATION_APPROVAL_SOURCE（:43）
+	skillCreationApprovalSource = "skill_evolution_approval"
+	// skillCreationApprovalSchema 审批 schema 版本
+	// Python: _SKILL_CREATION_APPROVAL_SCHEMA（:44）
+	skillCreationApprovalSchema = "openjiuwen.skill_evolution_approval.v1"
+)
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // ornull 空串回退（Python `reason or default` 语义）。
 func ornull(value, fallback string) string {
 	if value == "" {

@@ -157,8 +157,58 @@ type InteractionRequestProvider interface {
 	RequestMetadata() map[string]any
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// interactionRequest reconcile 从交互项里解析出的中断请求视图。
+type interactionRequest struct {
+	// Kind 中断类型
+	Kind string
+	// Metadata 中断元数据
+	Metadata map[string]any
+	// Value 结构化值（Python 的 request.value 退化形态）
+	Value map[string]any
+}
 
+// raiseIfQuarantinedLocked 已持锁的隔离检查。
+// Python: _raise_if_quarantined_locked
+func (q *RootPermissionQueue) raiseIfQuarantinedLocked(rootSessionID string) error {
+	if _, quarantined := q.quarantined[rootSessionID]; quarantined {
+		return &RootPermissionQueueError{"permission_queue_quarantined"}
+	}
+	return nil
+}
+
+// exactCardLocked 已持锁的精确取卡，不存在或 key 不符时报错。
+// Python: _exact_card_locked
+func (q *RootPermissionQueue) exactCardLocked(key *ToolInvocationKeyV1) (RootPermissionCard, error) {
+	card, exists := q.cards[key.InvocationID]
+	if !exists || !keyEqual(card.Key, key) {
+		return RootPermissionCard{}, &RootPermissionQueueError{"permission_queue_card_mismatch"}
+	}
+	return card, nil
+}
+
+// removeLocked 已持锁的删除，同时清理 active / pending / order 三张索引表。
+// Python: _remove_locked
+func (q *RootPermissionQueue) removeLocked(card RootPermissionCard) {
+	delete(q.cards, card.Key.InvocationID)
+	delete(q.active, activeKeyOf(card.Key))
+	delete(q.pending, pendingCallKey{
+		card.Key.RootSessionID, card.Key.ExecutionSessionID, card.Key.ToolCallID,
+	})
+
+	remaining := make([]string, 0, len(q.order[card.Key.RootSessionID]))
+	for _, item := range q.order[card.Key.RootSessionID] {
+		if item != card.Key.InvocationID {
+			remaining = append(remaining, item)
+		}
+	}
+	if len(remaining) > 0 {
+		q.order[card.Key.RootSessionID] = remaining
+	} else {
+		delete(q.order, card.Key.RootSessionID)
+	}
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // RootPermissionCardState 卡片状态取值。
 // Python: RootPermissionCardState = Literal["active", "pending", "resuming"]
 const (
@@ -169,8 +219,6 @@ const (
 	// RootPermissionCardStateResuming 已预留答案，等待回调认领
 	RootPermissionCardStateResuming = "resuming"
 )
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 const (
 	// MaxRootPermissionCards 单个快照允许的最大卡片数。
@@ -183,7 +231,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // rootPermissionQueueAllowedAnswerKeys reserve_answer 接受的答案键集合。
 // Python: _normalize_answer 的 allowed
 var rootPermissionQueueAllowedAnswerKeys = map[string]struct{}{
@@ -209,6 +256,7 @@ func (e *RootPermissionQueueError) Error() string {
 // 避免 rails ↔ rails/permissions 循环依赖。
 func (q *RootPermissionQueue) IsRootPermissionQueue() {}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRootPermissionQueue 创建根权限队列。
 //
 // Python: RootPermissionQueue(id_factory)
@@ -919,58 +967,6 @@ func (q *RootPermissionQueue) RaiseIfQuarantined(rootSessionID string) error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// interactionRequest reconcile 从交互项里解析出的中断请求视图。
-type interactionRequest struct {
-	// Kind 中断类型
-	Kind string
-	// Metadata 中断元数据
-	Metadata map[string]any
-	// Value 结构化值（Python 的 request.value 退化形态）
-	Value map[string]any
-}
-
-// raiseIfQuarantinedLocked 已持锁的隔离检查。
-// Python: _raise_if_quarantined_locked
-func (q *RootPermissionQueue) raiseIfQuarantinedLocked(rootSessionID string) error {
-	if _, quarantined := q.quarantined[rootSessionID]; quarantined {
-		return &RootPermissionQueueError{"permission_queue_quarantined"}
-	}
-	return nil
-}
-
-// exactCardLocked 已持锁的精确取卡，不存在或 key 不符时报错。
-// Python: _exact_card_locked
-func (q *RootPermissionQueue) exactCardLocked(key *ToolInvocationKeyV1) (RootPermissionCard, error) {
-	card, exists := q.cards[key.InvocationID]
-	if !exists || !keyEqual(card.Key, key) {
-		return RootPermissionCard{}, &RootPermissionQueueError{"permission_queue_card_mismatch"}
-	}
-	return card, nil
-}
-
-// removeLocked 已持锁的删除，同时清理 active / pending / order 三张索引表。
-// Python: _remove_locked
-func (q *RootPermissionQueue) removeLocked(card RootPermissionCard) {
-	delete(q.cards, card.Key.InvocationID)
-	delete(q.active, activeKeyOf(card.Key))
-	delete(q.pending, pendingCallKey{
-		card.Key.RootSessionID, card.Key.ExecutionSessionID, card.Key.ToolCallID,
-	})
-
-	remaining := make([]string, 0, len(q.order[card.Key.RootSessionID]))
-	for _, item := range q.order[card.Key.RootSessionID] {
-		if item != card.Key.InvocationID {
-			remaining = append(remaining, item)
-		}
-	}
-	if len(remaining) > 0 {
-		q.order[card.Key.RootSessionID] = remaining
-	} else {
-		delete(q.order, card.Key.RootSessionID)
-	}
-}
-
 // activeKeyOf 由 key 构造四元组。
 // Python: _active_key(key)
 func activeKeyOf(key *ToolInvocationKeyV1) activeKey {

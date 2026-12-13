@@ -58,20 +58,38 @@ type DiagnosisAgentRuntime struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// diagnosisModelTurnExtraKey 预算轨轮次计数键（Python _diagnosis_model_turn）
 	diagnosisModelTurnExtraKey = "_diagnosis_model_turn"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // diagnosisBashDenyPatterns 诊断 agent bash 拒绝模式（Python _DIAGNOSIS_BASH_DENY_PATTERNS，逐字保留）
 var diagnosisBashDenyPatterns = []string{
 	`(?:^|[;&|]\s*)(?:find|du|ls|tree)\s+/(?:\s|$)`,
 	`(?:^|\s)\.\.(?:[/\\]|\s|$)`,
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// runDeepAgentTextFn 运行注入点（Python 测试对 run_deep_agent_text 的 monkeypatch 等价）
+var runDeepAgentTextFn = func(ctx context.Context, agent interfaces.BaseAgent, prompt string, callOnce func() (string, error)) func() (string, error) {
+	return callOnce
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// wrapBeforeModelCall 适配通用回调签名，转调 BeforeModelCall。
+func (r *DiagnosisBudgetRail) wrapBeforeModelCall(ctx context.Context, cbcAny any) error {
+	cbc, ok := cbcAny.(*interfaces.AgentCallbackContext)
+	if !ok {
+		return nil
+	}
+	return r.BeforeModelCall(ctx, cbc)
+}
+
+// 编译期检查：诊断 bash 拒绝模式必须是合法正则（Python 模块加载即校验）
+var _ = regexp.MustCompile(diagnosisBashDenyPatterns[0])
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDiagnosisAgentExecutionError 构造执行失败错误。
 // Python: __init__(message, *, termination_reason="")
 func NewDiagnosisAgentExecutionError(message string, terminationReason string) *DiagnosisAgentExecutionError {
@@ -236,22 +254,7 @@ func RunDeepAgentText(ctx context.Context, agent interfaces.BaseAgent, prompt st
 	return harnessrsi.RunModelCallWithRetries(ctx, runDeepAgentTextFn(ctx, agent, prompt, callOnce), operationName, maxRetries, 0, 0)
 }
 
-// runDeepAgentTextFn 运行注入点（Python 测试对 run_deep_agent_text 的 monkeypatch 等价）
-var runDeepAgentTextFn = func(ctx context.Context, agent interfaces.BaseAgent, prompt string, callOnce func() (string, error)) func() (string, error) {
-	return callOnce
-}
-
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// wrapBeforeModelCall 适配通用回调签名，转调 BeforeModelCall。
-func (r *DiagnosisBudgetRail) wrapBeforeModelCall(ctx context.Context, cbcAny any) error {
-	cbc, ok := cbcAny.(*interfaces.AgentCallbackContext)
-	if !ok {
-		return nil
-	}
-	return r.BeforeModelCall(ctx, cbc)
-}
-
 // toStringValue 值转字符串（Python str(value or "") 语义：nil/None 归空串）
 func toStringValue(raw any) string {
 	if raw == nil {
@@ -284,6 +287,3 @@ func boolPtr(v bool) *bool {
 func hexUUID() string {
 	return strings.ReplaceAll(uuid.New().String(), "-", "")
 }
-
-// 编译期检查：诊断 bash 拒绝模式必须是合法正则（Python 模块加载即校验）
-var _ = regexp.MustCompile(diagnosisBashDenyPatterns[0])

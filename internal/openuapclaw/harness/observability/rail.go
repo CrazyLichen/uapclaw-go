@@ -25,6 +25,81 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// AgentSpanDecoration 另一 rail 贡献给 agent span 的额外属性。
+// 贡献 rail 在 before_* 钩子构造并 park；本 rail 在开的 span 上应用。
+// 两个镜像键列表存在的原因：贡献方的命名空间常以自己的键复刻通用
+// 输入/输出属性，输出只有 span 关闭时才可知。
+// Python: AgentSpanDecoration（rail.py:145-177）。
+type AgentSpanDecoration struct {
+	// Attributes span 打开时原样应用。
+	Attributes []attribute.KeyValue
+	// InputAttributeKeys 脱敏后 query 镜像进的键。
+	InputAttributeKeys []string
+	// OutputAttributeKeys 关闭时脱敏结果镜像进的键。
+	OutputAttributeKeys []string
+}
+
+// Park 把本贡献递交给即将打开的 agent span。
+// Python: park（rail.py:172-174）。
+func (d *AgentSpanDecoration) Park(cbc *agentinterfaces.AgentCallbackContext) {
+	cbc.Extra()[decorationCtxKeyDecoration] = d
+}
+
+// AgentSpanScope 持有单个开启中 agent span 的生命周期与嵌套决策。
+// 嵌套按结构决定：当前 agent span（OtelSpanState "current" 槽）只要仍在
+// recording 就是合法父——不看任何层枚举。scope 记住嵌套的父，close 时恢复
+// 其为 current。嵌套路径不动继承的 llm/tool 栈（属于仍开启的父，由父的
+// scope 收口）；cascade-close 仅在最外层 agent scope 运行。
+// scope 在 span 存续期挂在 ctx.extra——before_task_iteration/before_invoke 开，
+// 对应 after_* 取回。ctx.extra 按 callback context 隔离，不会像 ContextVar
+// 那样在 iteration/invoke 嵌套下跨任务泄漏。
+// Python: AgentSpanScope（rail.py:183-317）。
+type AgentSpanScope struct {
+	// Span 本 scope 的 agent 层 span。
+	Span trace.Span
+	// Kind iteration / invoke。
+	Kind string
+	// ParentAgentSpan 打开时为 current 的 agent span，close 时恢复；
+	// 直接嵌在运行根下（无 agent 层父）时为 nil。
+	ParentAgentSpan trace.Span
+	// IsOutermost 本 scope 是否拥有子 llm/tool span 的 cascade-close
+	// （迭代路径，或无 agent 父的 invoke scope）。
+	IsOutermost bool
+	// config 开启时捕获的观测配置；nil 时 close 存原始输出串。
+	config *observability.ObservabilityConfig
+	// outputAttributeKeys close 时脱敏输出镜像进的键。
+	outputAttributeKeys []string
+}
+
+// ToolSpanScope 跨 rail 回调持有一个 AbilityManager 调用 span。
+// Python: ToolSpanScope（rail.py:319-363）。
+type ToolSpanScope struct {
+	Span     trace.Span
+	ToolName string
+	config   *observability.ObservabilityConfig
+	// state 所属运行的 span 栈（Python ContextVar 的 Go 显式承载）。
+	state *observability.OtelSpanState
+}
+
+// AgentObservabilityRail 围绕每个任务循环迭代（或单轮 invoke）建 AGENT span。
+// Python: AgentObservabilityRail（rail.py:355-1210），priority=10。
+type AgentObservabilityRail struct {
+	rails.DeepAgentRail
+	// injectedTracer 测试注入的 tracer。
+	injectedTracer trace.Tracer
+	// openInvokeSpan 本 agent 当前开启的 invoke span（before_invoke 打开时）。
+	// 一个 rail 实例归属单个 agent，DeepAgent 一次只跑一个 invoke，无需
+	// per-context 存储——这正是要点：iteration 钩子在不继承 invoke
+	// ContextVar 的任务里触发，仍要找到这个 span 来嵌套。否则同时获得两个
+	// 钩子的 agent 会把 invoke 与 iterations 记成兄弟，invoke 为空。
+	openInvokeSpan trace.Span
+	// openReactStepSpan/openReactStepParent/openReactStepIteration 内层 ReAct Step 状态。
+	openReactStepSpan      trace.Span
+	openReactStepParent    trace.Span
+	openReactStepIteration int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// railTracerNameRail rail 层 tracer 名。
 	// Python: _TRACER_NAME = "openjiuwen.harness.observability.rail"（rail.py:115）。
@@ -57,28 +132,7 @@ const (
 	agentSpanCurrentKey = "current"
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// AgentSpanDecoration 另一 rail 贡献给 agent span 的额外属性。
-// 贡献 rail 在 before_* 钩子构造并 park；本 rail 在开的 span 上应用。
-// 两个镜像键列表存在的原因：贡献方的命名空间常以自己的键复刻通用
-// 输入/输出属性，输出只有 span 关闭时才可知。
-// Python: AgentSpanDecoration（rail.py:145-177）。
-type AgentSpanDecoration struct {
-	// Attributes span 打开时原样应用。
-	Attributes []attribute.KeyValue
-	// InputAttributeKeys 脱敏后 query 镜像进的键。
-	InputAttributeKeys []string
-	// OutputAttributeKeys 关闭时脱敏结果镜像进的键。
-	OutputAttributeKeys []string
-}
-
-// Park 把本贡献递交给即将打开的 agent span。
-// Python: park（rail.py:172-174）。
-func (d *AgentSpanDecoration) Park(cbc *agentinterfaces.AgentCallbackContext) {
-	cbc.Extra()[decorationCtxKeyDecoration] = d
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CollectDecoration 返回本 context 上已递交的贡献，无则空贡献。
 // Python: collect（rail.py:176-180）。
 func CollectDecoration(cbc *agentinterfaces.AgentCallbackContext) *AgentSpanDecoration {
@@ -86,32 +140,6 @@ func CollectDecoration(cbc *agentinterfaces.AgentCallbackContext) *AgentSpanDeco
 		return d
 	}
 	return &AgentSpanDecoration{}
-}
-
-// AgentSpanScope 持有单个开启中 agent span 的生命周期与嵌套决策。
-// 嵌套按结构决定：当前 agent span（OtelSpanState "current" 槽）只要仍在
-// recording 就是合法父——不看任何层枚举。scope 记住嵌套的父，close 时恢复
-// 其为 current。嵌套路径不动继承的 llm/tool 栈（属于仍开启的父，由父的
-// scope 收口）；cascade-close 仅在最外层 agent scope 运行。
-// scope 在 span 存续期挂在 ctx.extra——before_task_iteration/before_invoke 开，
-// 对应 after_* 取回。ctx.extra 按 callback context 隔离，不会像 ContextVar
-// 那样在 iteration/invoke 嵌套下跨任务泄漏。
-// Python: AgentSpanScope（rail.py:183-317）。
-type AgentSpanScope struct {
-	// Span 本 scope 的 agent 层 span。
-	Span trace.Span
-	// Kind iteration / invoke。
-	Kind string
-	// ParentAgentSpan 打开时为 current 的 agent span，close 时恢复；
-	// 直接嵌在运行根下（无 agent 层父）时为 nil。
-	ParentAgentSpan trace.Span
-	// IsOutermost 本 scope 是否拥有子 llm/tool span 的 cascade-close
-	// （迭代路径，或无 agent 父的 invoke scope）。
-	IsOutermost bool
-	// config 开启时捕获的观测配置；nil 时 close 存原始输出串。
-	config *observability.ObservabilityConfig
-	// outputAttributeKeys close 时脱敏输出镜像进的键。
-	outputAttributeKeys []string
 }
 
 // CurrentAgentSpanScope 返回挂在本回调 context 上的 scope，无则 nil。
@@ -179,16 +207,6 @@ func (s *AgentSpanScope) Close(output any, exception error, state *observability
 			state.PopAgentSpan(agentSpanCurrentKey)
 		}
 	}
-}
-
-// ToolSpanScope 跨 rail 回调持有一个 AbilityManager 调用 span。
-// Python: ToolSpanScope（rail.py:319-363）。
-type ToolSpanScope struct {
-	Span     trace.Span
-	ToolName string
-	config   *observability.ObservabilityConfig
-	// state 所属运行的 span 栈（Python ContextVar 的 Go 显式承载）。
-	state *observability.OtelSpanState
 }
 
 // AttachToolSpanScope 把工具 scope 挂上回调 context。
@@ -259,26 +277,6 @@ func (s *ToolSpanScope) Close(output any, exception error) {
 	}
 	span.End()
 }
-
-// AgentObservabilityRail 围绕每个任务循环迭代（或单轮 invoke）建 AGENT span。
-// Python: AgentObservabilityRail（rail.py:355-1210），priority=10。
-type AgentObservabilityRail struct {
-	rails.DeepAgentRail
-	// injectedTracer 测试注入的 tracer。
-	injectedTracer trace.Tracer
-	// openInvokeSpan 本 agent 当前开启的 invoke span（before_invoke 打开时）。
-	// 一个 rail 实例归属单个 agent，DeepAgent 一次只跑一个 invoke，无需
-	// per-context 存储——这正是要点：iteration 钩子在不继承 invoke
-	// ContextVar 的任务里触发，仍要找到这个 span 来嵌套。否则同时获得两个
-	// 钩子的 agent 会把 invoke 与 iterations 记成兄弟，invoke 为空。
-	openInvokeSpan trace.Span
-	// openReactStepSpan/openReactStepParent/openReactStepIteration 内层 ReAct Step 状态。
-	openReactStepSpan      trace.Span
-	openReactStepParent    trace.Span
-	openReactStepIteration int
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // NewAgentObservabilityRail 构造 rail。Python: __init__（rail.py:361-372）。
 func NewAgentObservabilityRail(injectedTracer trace.Tracer) *AgentObservabilityRail {

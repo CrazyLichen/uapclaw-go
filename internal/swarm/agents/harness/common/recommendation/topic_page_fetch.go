@@ -26,24 +26,35 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// fetchedResponse 抓取结果（等价 Python requests.Response 的被使用面）。
+type fetchedResponse struct {
+	statusCode  int
+	finalURL    string
+	contentType string
+	text        string
+	// location 响应 Location 头（重定向逐跳复核用）
+	location string
+	body     interface{ Close() error }
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// defaultRedirectLimit 重定向上限（对齐 Python requests.models.DEFAULT_REDIRECT_LIMIT）。
 	defaultRedirectLimit = 30
 )
 
+// msnDetailAPIURLPrefix msn detail API 前缀（对齐 :56）。
+const msnDetailAPIURLPrefix = "https://assets.msn.com/content/view/v2/Detail/zh-cn/"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // msnHosts msn 文章页宿主（对齐 :54 _MSN_HOSTS）。
 var msnHosts = []string{"msn.com", "msn.cn"}
 
 // msnArticleSegmentRE ar-AAxxxx 段（对齐 :55）。
 var msnArticleSegmentRE = regexp.MustCompile(`ar-(AA[0-9A-Za-z]+)`)
 
-// msnDetailAPIURLPrefix msn detail API 前缀（对齐 :56）。
-const msnDetailAPIURLPrefix = "https://assets.msn.com/content/view/v2/Detail/zh-cn/"
-
 // jinaReaderBaseURL Jina reader 基址（对齐 :216 f-string；测试可注入替换）。
 var jinaReaderBaseURL = "https://r.jina.ai/"
-
-// ──────────────────────────── 全局变量 ────────────────────────────
 
 var (
 	// metaTagRE meta 标签（对齐 :36 _META_TAG_RE）。
@@ -81,7 +92,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ExtractPublishedAt 读取显式发布字段；绝不从正文任意日期推断
 // （对齐 :48-133 extract_published_at）。
 func ExtractPublishedAt(text, urlText string) (string, string) {
@@ -316,18 +326,6 @@ func FetchMsnDetailSync(urlText, apiURL string, timeoutSeconds int, publicHTTPS 
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// fetchedResponse 抓取结果（等价 Python requests.Response 的被使用面）。
-type fetchedResponse struct {
-	statusCode  int
-	finalURL    string
-	contentType string
-	text        string
-	// location 响应 Location 头（重定向逐跳复核用）
-	location string
-	body     interface{ Close() error }
-}
-
 // stringValue 把 any 安全转字符串（对齐 Python str()）。
 func stringValue(value any) string {
 	if s, ok := value.(string); ok {

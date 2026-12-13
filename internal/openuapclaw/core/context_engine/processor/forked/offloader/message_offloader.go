@@ -1,12 +1,3 @@
-// Package offloader 提供 forked 消息卸载器（确定性规则压缩优先 + head/tail 预览兜底）。
-//
-// 对应 Python 代码：openjiuwen/core/context_engine/processor/forked/offloader/message_offloader.py（714 行）
-//
-// 文件目录：
-//
-//	offloader/
-//	├── doc.go                  # 包文档
-//	└── message_offloader.go   # MessageSummaryOffloader（forked 版）
 package offloader
 
 import (
@@ -33,55 +24,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// logComponent 日志组件标识
-	logComponent = logger.ComponentAgentCore
-
-	// omitString 省略标记
-	// Python: message_offloader.py:24 (OMIT_STRING)
-	omitString = "..."
-
-	// MessageOffloaderDebugLogDirEnv 调试目录环境变量（OPENUAPCLAW_* 前缀，D-24.15-b2 同族）
-	// Python: message_offloader.py:25 (MESSAGE_OFFLOADER_DEBUG_LOG_DIR_ENV)
-	MessageOffloaderDebugLogDirEnv = "OPENUAPCLAW_MESSAGE_OFFLOADER_DEBUG_LOG_DIR"
-
-	// messageOffloaderDebugLogFile 调试日志文件名
-	// Python: message_offloader.py:26
-	messageOffloaderDebugLogFile = "message_offloader_debug.jsonl"
-
-	// offloadPreviewHeadTailChars 预览头尾保留字符数
-	// Python: message_offloader.py:30 (_OFFLOAD_PREVIEW_HEAD_TAIL_CHARS)
-	offloadPreviewHeadTailChars = 2000
-)
-
-// OffloadStrategy 卸载策略字面量集合。
-// Python: message_offloader.py:27 (OffloadStrategy Literal)
-type OffloadStrategy = string
-
-const (
-	// OffloadStrategyRuleThenTruncate 默认策略：先规则压缩再截断预览
-	// Python: message_offloader.py:29 (_OFFLOAD_STRATEGY)
-	OffloadStrategyRuleThenTruncate OffloadStrategy = "rule_then_truncate"
-	// OffloadStrategyRuleOnly 仅规则压缩
-	OffloadStrategyRuleOnly OffloadStrategy = "rule_only"
-	// OffloadStrategyTruncateOnly 仅截断
-	OffloadStrategyTruncateOnly OffloadStrategy = "truncate_only"
-)
-
-// offloadStrategy 包级策略（Go 无模块级可变字面量环境，固定默认）。
-var offloadStrategy OffloadStrategy = OffloadStrategyRuleThenTruncate
-
-// nowFunc 时间源（测试可覆盖）。
-var nowFunc = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
-
-// SetNowFunc 覆盖时间源（测试注入 TTL 时序）。
-func SetNowFunc(fn func() float64) { nowFunc = fn }
-
-// NowFunc 当前时间源。
-func NowFunc() float64 { return nowFunc() }
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MessageSummaryOffloaderConfig 上下文相对工具结果卸载的最小配置。
 // Python: message_offloader.py:33 (MessageSummaryOffloaderConfig)
 type MessageSummaryOffloaderConfig struct {
@@ -105,6 +47,84 @@ type MessageSummaryOffloaderConfig struct {
 	// DebugDumpDir 调试记录目录（可选）
 	DebugDumpDir string `json:"debug_dump_dir"`
 }
+
+// MessageSummaryOffloader forked 消息卸载器。
+// Python: message_offloader.py:66 (MessageSummaryOffloader)
+type MessageSummaryOffloader struct {
+	*forked.ContextProcessor
+	*processor.BaseProcessor
+	// rulePipeline 规则压缩管线
+	rulePipeline *rulecompression.RuleCompressionPipeline
+}
+
+// WindowAccessAtProvider 窗口访问时间能力面（TTL 判定消费）。
+// Python: context.last_context_window_access_at()/set_last_context_window_access_at()。
+// 偏差 D-24.15-a6：访问时间落库由 SessionModelContext 实现随批补齐；
+// 未实现该能力面的上下文 TTL 永不触发（等价 PY previous_access None 分支）。
+type WindowAccessAtProvider interface {
+	// LastWindowAccessAt 返回上次窗口访问时间戳与是否已记录
+	LastWindowAccessAt() (float64, bool)
+	// SetWindowAccessAt 写入本次访问时间戳
+	SetWindowAccessAt(float64)
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// OffloadStrategy 卸载策略字面量集合。
+// Python: message_offloader.py:27 (OffloadStrategy Literal)
+type OffloadStrategy = string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// logComponent 日志组件标识
+	logComponent = logger.ComponentAgentCore
+
+	// omitString 省略标记
+	// Python: message_offloader.py:24 (OMIT_STRING)
+	omitString = "..."
+
+	// MessageOffloaderDebugLogDirEnv 调试目录环境变量（OPENUAPCLAW_* 前缀，D-24.15-b2 同族）
+	// Python: message_offloader.py:25 (MESSAGE_OFFLOADER_DEBUG_LOG_DIR_ENV)
+	MessageOffloaderDebugLogDirEnv = "OPENUAPCLAW_MESSAGE_OFFLOADER_DEBUG_LOG_DIR"
+
+	// messageOffloaderDebugLogFile 调试日志文件名
+	// Python: message_offloader.py:26
+	messageOffloaderDebugLogFile = "message_offloader_debug.jsonl"
+
+	// offloadPreviewHeadTailChars 预览头尾保留字符数
+	// Python: message_offloader.py:30 (_OFFLOAD_PREVIEW_HEAD_TAIL_CHARS)
+	offloadPreviewHeadTailChars = 2000
+)
+
+const (
+	// OffloadStrategyRuleThenTruncate 默认策略：先规则压缩再截断预览
+	// Python: message_offloader.py:29 (_OFFLOAD_STRATEGY)
+	OffloadStrategyRuleThenTruncate OffloadStrategy = "rule_then_truncate"
+	// OffloadStrategyRuleOnly 仅规则压缩
+	OffloadStrategyRuleOnly OffloadStrategy = "rule_only"
+	// OffloadStrategyTruncateOnly 仅截断
+	OffloadStrategyTruncateOnly OffloadStrategy = "truncate_only"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// offloadStrategy 包级策略（Go 无模块级可变字面量环境，固定默认）。
+var offloadStrategy OffloadStrategy = OffloadStrategyRuleThenTruncate
+
+// nowFunc 时间源（测试可覆盖）。
+var nowFunc = func() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+
+// 编译期兜底
+var (
+	_ iface.ContextProcessor = (*MessageSummaryOffloader)(nil)
+	_                        = cecontext.CompressionRecallConfigProvider(nil)
+	_                        = sessioninterfaces.SessionFacade(nil)
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// SetNowFunc 覆盖时间源（测试注入 TTL 时序）。
+func SetNowFunc(fn func() float64) { nowFunc = fn }
+
+// NowFunc 当前时间源。
+func NowFunc() float64 { return nowFunc() }
 
 // NewMessageSummaryOffloaderConfig 创建配置，字段使用 Python 默认值。
 func NewMessageSummaryOffloaderConfig() *MessageSummaryOffloaderConfig {
@@ -137,15 +157,6 @@ func (c *MessageSummaryOffloaderConfig) SetModelDefaults(_ *llm_schema.ModelRequ
 
 // GetModel 本配置无模型字段，返回 nil。
 func (c *MessageSummaryOffloaderConfig) GetModel() *llm_schema.ModelRequestConfig { return nil }
-
-// MessageSummaryOffloader forked 消息卸载器。
-// Python: message_offloader.py:66 (MessageSummaryOffloader)
-type MessageSummaryOffloader struct {
-	*forked.ContextProcessor
-	*processor.BaseProcessor
-	// rulePipeline 规则压缩管线
-	rulePipeline *rulecompression.RuleCompressionPipeline
-}
 
 // NewMessageSummaryOffloader 创建卸载器。
 // Python: message_offloader.py:67 (__init__)
@@ -467,6 +478,7 @@ func (mo *MessageSummaryOffloader) isProcessableToolMessage(message llm_schema.B
 	return !mo.isProtectedToolMessage(message, contextMessages)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // isRuleCompressedMessage 规则压缩标记判定。
 // Python: message_offloader.py:430 (_is_rule_compressed_message)
 func isRuleCompressedMessage(message llm_schema.BaseMessage) bool {
@@ -804,8 +816,6 @@ func globMatch(pattern, value string) bool {
 	return err == nil && matched
 }
 
-// ──────────────────────────── 消息助手 ────────────────────────────
-
 // messageContent 取消息文本（MessageContent 解包，铁律）。
 func messageContent(message llm_schema.BaseMessage) string {
 	content := message.GetContent()
@@ -856,26 +866,6 @@ func contextMessagesOf(mc iface.ModelContext) []llm_schema.BaseMessage {
 	messages, _ := mc.GetMessages(0, true)
 	return messages
 }
-
-// ──────────────────────────── 能力面 ────────────────────────────
-
-// WindowAccessAtProvider 窗口访问时间能力面（TTL 判定消费）。
-// Python: context.last_context_window_access_at()/set_last_context_window_access_at()。
-// 偏差 D-24.15-a6：访问时间落库由 SessionModelContext 实现随批补齐；
-// 未实现该能力面的上下文 TTL 永不触发（等价 PY previous_access None 分支）。
-type WindowAccessAtProvider interface {
-	// LastWindowAccessAt 返回上次窗口访问时间戳与是否已记录
-	LastWindowAccessAt() (float64, bool)
-	// SetWindowAccessAt 写入本次访问时间戳
-	SetWindowAccessAt(float64)
-}
-
-// 编译期兜底
-var (
-	_ iface.ContextProcessor = (*MessageSummaryOffloader)(nil)
-	_                        = cecontext.CompressionRecallConfigProvider(nil)
-	_                        = sessioninterfaces.SessionFacade(nil)
-)
 
 // newPipelineWithNow 以指定时间源重建管线（测试辅助）。
 func newPipelineWithNow(now func() float64, config *MessageSummaryOffloaderConfig) *rulecompression.RuleCompressionPipeline {

@@ -73,6 +73,38 @@ type SplitterConfig struct {
 	Languages []string
 }
 
+type span struct {
+	start, end int
+}
+
+// splitUnit is a piece of text with its original position.
+type splitUnit struct {
+	text       string
+	start, end int
+}
+
+type semanticOverlapBoundary struct {
+	start    int
+	end      int
+	priority int
+}
+
+// ParentChildResult holds the two-level chunking output.
+// Parent chunks provide context (large window), child chunks are used for
+// embedding/retrieval (small window). Each child carries its ParentIndex so
+// the caller can wire up ParentChunkID after DB insertion.
+type ParentChildResult struct {
+	Parents  []Chunk
+	Children []ChildChunk
+}
+
+// ChildChunk extends Chunk with a reference to its parent.
+type ChildChunk struct {
+	Chunk
+	ParentIndex int // index into ParentChildResult.Parents
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // Default chunk sizing constants. Single source of truth for the entire
 // chunker package and the knowledge service via NormalizeSplitterConfig.
 // The frontend KnowledgeBaseEditorModal mirrors these numbers in its initial
@@ -104,15 +136,30 @@ const (
 	DefaultChunkOverlap = 80
 )
 
-// DefaultConfig returns sensible defaults.
-func DefaultConfig() SplitterConfig {
-	return SplitterConfig{
-		ChunkSize:    DefaultChunkSize,
-		ChunkOverlap: DefaultChunkOverlap,
-		Separators:   []string{"\n\n", "\n", "。"},
-	}
-}
+// computeOverlap returns the semantic suffix to keep for overlap and its total
+// rune length.
+//
+// The configured overlap is a hard upper bound, not a raw character slice.
+// Boundary detection may inspect up to four additional runes immediately
+// before that tail window so a separator cut by the window boundary remains
+// visible. A candidate is eligible only when its last rune is at position -1
+// relative to the original window, or later, so retained content never exceeds
+// the overlap limit. Eligible boundaries use this priority:
+//
+//  1. paragraph break (\n\n / \r\n\r\n)
+//  2. line break (\n / \r\n)
+//  3. sentence end (。？！, ". ", "? ", "! ")
+//
+// Priority wins first; for boundaries with the same priority, the earliest
+// one in the window wins so the useful overlap is as large as possible. The
+// next chunk starts immediately after the selected separator. If the window
+// has no valid semantic boundary, no overlap is retained. This keeps overlap
+// deterministic and bounded while allowing a boundary inside a large split
+// unit (the previous implementation could only retain whole units and often
+// collapsed to zero overlap for ordinary paragraphs).
+const semanticOverlapLookbehind = 4 // rune length of the longest separator: \r\n\r\n
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // protectedPatterns are regex patterns for content that must not be split.
 //
 // The Markdown link/image patterns deliberately exclude '\n' and bound the
@@ -132,10 +179,117 @@ var protectedPatterns = []*regexp.Regexp{
 	regexp.MustCompile("`[^`\\r\\n]+`"),                                                     // Markdown inline code
 }
 
-type span struct {
-	start, end int
+// ExtractImageRefs extracts markdown image references from text.
+// The URL group supports one level of balanced parentheses so that URLs
+// like https://example.com/item_(abc)/123 are captured in full.
+var imageRefPattern = regexp.MustCompile(`!\[([^\]]*)\]\(([^()\s]*(?:\([^)]*\)[^()\s]*)*)\)`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// DefaultConfig returns sensible defaults.
+func DefaultConfig() SplitterConfig {
+	return SplitterConfig{
+		ChunkSize:    DefaultChunkSize,
+		ChunkOverlap: DefaultChunkOverlap,
+		Separators:   []string{"\n\n", "\n", "。"},
+	}
 }
 
+// SplitText splits text into chunks with overlap, respecting protected patterns.
+func SplitText(text string, cfg SplitterConfig) []Chunk {
+	if text == "" {
+		return nil
+	}
+
+	chunkSize := cfg.ChunkSize
+	chunkOverlap := cfg.ChunkOverlap
+	separators := cfg.Separators
+
+	if chunkSize <= 0 {
+		chunkSize = 512
+	}
+	if chunkOverlap < 0 {
+		chunkOverlap = 0
+	}
+
+	// An explicit token limit is a hard upper bound across every splitting
+	// path, including separator exhaustion and protected spans. ChunkSize may
+	// be larger than the token budget, so clamp the merge window and split any
+	// unit that would otherwise bypass the budget.
+	tokenBudget := tokenRuneBudget(cfg)
+	if tokenBudget > 0 && tokenBudget < chunkSize {
+		chunkSize = tokenBudget
+	}
+
+	// Step 1: Find protected spans；相邻表格行合并为整表原子段（≤chunkSize）
+	protected := mergeFittingTableSpans(text, protectedSpans(text), chunkSize)
+
+	// Step 2: Split non-protected regions by separators, keep protected as atomic units.
+	// chunkSize is forwarded so splitBySeparators can recursively apply lower-priority
+	// separators to oversize pieces (Python-parity recursive split).
+	units := buildUnitsWithProtection(text, protected, separators, chunkSize)
+	if tokenBudget > 0 {
+		units = splitOversizeUnits(units, tokenBudget)
+	}
+
+	// Step 3: Merge units into chunks with overlap
+	return mergeUnits(units, chunkSize, chunkOverlap)
+}
+
+// SplitTextParentChild performs two-level chunking:
+//  1. Split text into large parent chunks (parentCfg).
+//  2. Split each parent into smaller child chunks (childCfg) for embedding.
+//
+// The child Seq is globally unique across the entire document.
+func SplitTextParentChild(text string, parentCfg, childCfg SplitterConfig) ParentChildResult {
+	parents := SplitText(text, parentCfg)
+	if len(parents) == 0 {
+		return ParentChildResult{}
+	}
+
+	var newParents []Chunk
+	var children []ChildChunk
+	childSeq := 0
+	budget := tokenRuneBudget(childCfg)
+	for _, parent := range parents {
+		subs := mapChildrenToSource(parent, SplitText(parent.Content, childCfg))
+		if budget > 0 {
+			subs = enforceChunkBudget(subs, budget)
+		}
+
+		parentIndex := -1
+		if len(subs) > 1 || (len(subs) == 1 && subs[0].Content != parent.Content) {
+			parentIndex = len(newParents)
+			newParents = append(newParents, parent)
+		}
+
+		for _, sub := range subs {
+			sub.Seq = childSeq
+			children = append(children, ChildChunk{
+				Chunk:       sub,
+				ParentIndex: parentIndex,
+			})
+			childSeq++
+		}
+	}
+	return ParentChildResult{Parents: newParents, Children: children}
+}
+
+func ExtractImageRefs(text string) []ImageRef {
+	text = UnwrapLinkedImages(text)
+	matches := imageRefPattern.FindAllStringSubmatchIndex(text, -1)
+	var refs []ImageRef
+	for _, m := range matches {
+		refs = append(refs, ImageRef{
+			OriginalRef: text[m[4]:m[5]], // group 2: URL
+			AltText:     text[m[2]:m[3]], // group 1: alt text
+			Start:       m[0],
+			End:         m[1],
+		})
+	}
+	return refs
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // protectedSpansRune converts byte-offset protected spans to rune offsets
 // in a single forward pass over text. Used by callers that work in rune
 // space (e.g. the heuristic splitter) to avoid choosing chunk boundaries
@@ -204,12 +358,6 @@ func protectedSpans(text string) []span {
 	return result
 }
 
-// splitUnit is a piece of text with its original position.
-type splitUnit struct {
-	text       string
-	start, end int
-}
-
 // splitBySeparators splits text by separators in priority order, recursively
 // applying the next separator to any piece that is still larger than
 // chunkSize. Mirrors the recursive priority semantics of the Python
@@ -270,47 +418,6 @@ func splitBySeparators(text string, separators []string, chunkSize int) []string
 // runeLen returns the number of runes in s.
 func runeLen(s string) int {
 	return utf8.RuneCountInString(s)
-}
-
-// SplitText splits text into chunks with overlap, respecting protected patterns.
-func SplitText(text string, cfg SplitterConfig) []Chunk {
-	if text == "" {
-		return nil
-	}
-
-	chunkSize := cfg.ChunkSize
-	chunkOverlap := cfg.ChunkOverlap
-	separators := cfg.Separators
-
-	if chunkSize <= 0 {
-		chunkSize = 512
-	}
-	if chunkOverlap < 0 {
-		chunkOverlap = 0
-	}
-
-	// An explicit token limit is a hard upper bound across every splitting
-	// path, including separator exhaustion and protected spans. ChunkSize may
-	// be larger than the token budget, so clamp the merge window and split any
-	// unit that would otherwise bypass the budget.
-	tokenBudget := tokenRuneBudget(cfg)
-	if tokenBudget > 0 && tokenBudget < chunkSize {
-		chunkSize = tokenBudget
-	}
-
-	// Step 1: Find protected spans；相邻表格行合并为整表原子段（≤chunkSize）
-	protected := mergeFittingTableSpans(text, protectedSpans(text), chunkSize)
-
-	// Step 2: Split non-protected regions by separators, keep protected as atomic units.
-	// chunkSize is forwarded so splitBySeparators can recursively apply lower-priority
-	// separators to oversize pieces (Python-parity recursive split).
-	units := buildUnitsWithProtection(text, protected, separators, chunkSize)
-	if tokenBudget > 0 {
-		units = splitOversizeUnits(units, tokenBudget)
-	}
-
-	// Step 3: Merge units into chunks with overlap
-	return mergeUnits(units, chunkSize, chunkOverlap)
 }
 
 // buildUnitsWithProtection splits text into units, preserving protected spans as atomic.
@@ -597,29 +704,6 @@ func buildChunk(units []splitUnit, seq int) Chunk {
 	}
 }
 
-// computeOverlap returns the semantic suffix to keep for overlap and its total
-// rune length.
-//
-// The configured overlap is a hard upper bound, not a raw character slice.
-// Boundary detection may inspect up to four additional runes immediately
-// before that tail window so a separator cut by the window boundary remains
-// visible. A candidate is eligible only when its last rune is at position -1
-// relative to the original window, or later, so retained content never exceeds
-// the overlap limit. Eligible boundaries use this priority:
-//
-//  1. paragraph break (\n\n / \r\n\r\n)
-//  2. line break (\n / \r\n)
-//  3. sentence end (。？！, ". ", "? ", "! ")
-//
-// Priority wins first; for boundaries with the same priority, the earliest
-// one in the window wins so the useful overlap is as large as possible. The
-// next chunk starts immediately after the selected separator. If the window
-// has no valid semantic boundary, no overlap is retained. This keeps overlap
-// deterministic and bounded while allowing a boundary inside a large split
-// unit (the previous implementation could only retain whole units and often
-// collapsed to zero overlap for ordinary paragraphs).
-const semanticOverlapLookbehind = 4 // rune length of the longest separator: \r\n\r\n
-
 func computeOverlap(current []splitUnit, chunkOverlap, chunkSize, nextLen int) ([]splitUnit, int) {
 	if chunkOverlap <= 0 {
 		return nil, 0
@@ -713,12 +797,6 @@ func semanticOverlapWindow(current []splitUnit, maxLen int) []splitUnit {
 		window[len(reversed)-1-i] = reversed[i]
 	}
 	return window
-}
-
-type semanticOverlapBoundary struct {
-	start    int
-	end      int
-	priority int
 }
 
 // findSemanticOverlapBoundary returns the rune offset immediately after the
@@ -853,60 +931,6 @@ func trimUnitsPrefix(units []splitUnit, prefixLen int) []splitUnit {
 	return out
 }
 
-// ParentChildResult holds the two-level chunking output.
-// Parent chunks provide context (large window), child chunks are used for
-// embedding/retrieval (small window). Each child carries its ParentIndex so
-// the caller can wire up ParentChunkID after DB insertion.
-type ParentChildResult struct {
-	Parents  []Chunk
-	Children []ChildChunk
-}
-
-// ChildChunk extends Chunk with a reference to its parent.
-type ChildChunk struct {
-	Chunk
-	ParentIndex int // index into ParentChildResult.Parents
-}
-
-// SplitTextParentChild performs two-level chunking:
-//  1. Split text into large parent chunks (parentCfg).
-//  2. Split each parent into smaller child chunks (childCfg) for embedding.
-//
-// The child Seq is globally unique across the entire document.
-func SplitTextParentChild(text string, parentCfg, childCfg SplitterConfig) ParentChildResult {
-	parents := SplitText(text, parentCfg)
-	if len(parents) == 0 {
-		return ParentChildResult{}
-	}
-
-	var newParents []Chunk
-	var children []ChildChunk
-	childSeq := 0
-	budget := tokenRuneBudget(childCfg)
-	for _, parent := range parents {
-		subs := mapChildrenToSource(parent, SplitText(parent.Content, childCfg))
-		if budget > 0 {
-			subs = enforceChunkBudget(subs, budget)
-		}
-
-		parentIndex := -1
-		if len(subs) > 1 || (len(subs) == 1 && subs[0].Content != parent.Content) {
-			parentIndex = len(newParents)
-			newParents = append(newParents, parent)
-		}
-
-		for _, sub := range subs {
-			sub.Seq = childSeq
-			children = append(children, ChildChunk{
-				Chunk:       sub,
-				ParentIndex: parentIndex,
-			})
-			childSeq++
-		}
-	}
-	return ParentChildResult{Parents: newParents, Children: children}
-}
-
 // mapChildrenToSource translates offsets in parent.Content to document offsets.
 // A parent may start with a synthetic table header that occupies no source
 // positions. Keep that context in Content, but exclude it from the mapped span
@@ -923,26 +947,6 @@ func mapChildrenToSource(parent Chunk, children []Chunk) []Chunk {
 		out = append(out, child)
 	}
 	return out
-}
-
-// ExtractImageRefs extracts markdown image references from text.
-// The URL group supports one level of balanced parentheses so that URLs
-// like https://example.com/item_(abc)/123 are captured in full.
-var imageRefPattern = regexp.MustCompile(`!\[([^\]]*)\]\(([^()\s]*(?:\([^)]*\)[^()\s]*)*)\)`)
-
-func ExtractImageRefs(text string) []ImageRef {
-	text = UnwrapLinkedImages(text)
-	matches := imageRefPattern.FindAllStringSubmatchIndex(text, -1)
-	var refs []ImageRef
-	for _, m := range matches {
-		refs = append(refs, ImageRef{
-			OriginalRef: text[m[4]:m[5]], // group 2: URL
-			AltText:     text[m[2]:m[3]], // group 1: alt text
-			Start:       m[0],
-			End:         m[1],
-		})
-	}
-	return refs
 }
 
 // mergeFittingTableSpans 把相邻表格行保护段合并为整表原子段（2026-12-12）。

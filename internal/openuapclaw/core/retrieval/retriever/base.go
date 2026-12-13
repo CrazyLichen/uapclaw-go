@@ -32,22 +32,6 @@ type Retriever interface {
 	Close() error
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// RetrievalMode 检索模式，对齐 Python Literal["vector", "sparse", "hybrid"]。
-type RetrievalMode string
-
-const (
-	// RetrievalModeVector 向量检索
-	RetrievalModeVector RetrievalMode = "vector"
-	// RetrievalModeSparse 稀疏检索（BM25）
-	RetrievalModeSparse RetrievalMode = "sparse"
-	// RetrievalModeHybrid 混合检索
-	RetrievalModeHybrid RetrievalMode = "hybrid"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // RetrieveOptions 检索选项（Python **kwargs 的闭合世界对应物）。
 // 13.21 修订：原 Extra map[string]any 平铺为类型化字段（编译期类型安全，
 // 2026-10-28 拍板）。原"Extra 收纳 **kwargs"设计见 13.19 spec §4.1，
@@ -94,11 +78,24 @@ type RetrieveOptions struct {
 	GraphKeywordExtraction *bool
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// RetrievalMode 检索模式，对齐 Python Literal["vector", "sparse", "hybrid"]。
+type RetrievalMode string
+
 // RetrieveOption RetrieveOptions 的函数选项。
 type RetrieveOption func(*RetrieveOptions)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// RetrievalModeVector 向量检索
+	RetrievalModeVector RetrievalMode = "vector"
+	// RetrievalModeSparse 稀疏检索（BM25）
+	RetrievalModeSparse RetrievalMode = "sparse"
+	// RetrievalModeHybrid 混合检索
+	RetrievalModeHybrid RetrievalMode = "hybrid"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewRetrieveOptions 从可变参数构建 RetrieveOptions。
 func NewRetrieveOptions(opts ...RetrieveOption) RetrieveOptions {
 	o := RetrieveOptions{}

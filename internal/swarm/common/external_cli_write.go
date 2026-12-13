@@ -18,8 +18,6 @@ import (
 // logComponent 写链组件日志。
 const externalCliWriteLogComponent = logger.ComponentAgentServer
 
-// ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// externalCliAgentsConfigPath config 段路径。
 	// Python: EXTERNAL_CLI_AGENTS_CONFIG_PATH (config.py:56)
@@ -37,11 +35,15 @@ const (
 	// Python: EXTERNAL_CLI_AGENT_KEY_SUFFIXES (external_cli_read.py:16)
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // externalCliAgentKeySuffixes 见常量组注释（切片形态供遍历）。
 var externalCliAgentKeySuffixes = []string{"enabled", "use_builtin", "cli_path", "path_histories"}
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// externalCliBuiltinConfigKeys 内置 kind 的设置键闭集。
+// Python: EXTERNAL_CLI_AGENT_CONFIG_KEYS (config_set_handlers.py:462-470)
+var externalCliBuiltinConfigKeys = buildBuiltinConfigKeys()
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // IsExternalCliAgentConfigKey 判断 key 是否为内置或自定义 agent 的设置键。
 // Python: is_external_cli_agent_config_key (config_set_handlers.py:680-682)
 func IsExternalCliAgentConfigKey(key string) bool {
@@ -307,104 +309,6 @@ func UpdateExternalCliPathHistoriesInConfig(cfg *config.Config, histories map[st
 	return cfg.SetRoundTrip(externalCliPathHistoriesConfigPath, normalized)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// resolveWriteConfig 写链配置解析：nil 回落默认路径。
-func resolveWriteConfig(cfg *config.Config) (*config.Config, error) {
-	if cfg != nil {
-		return cfg, nil
-	}
-	return config.New("")
-}
-
-// externalCliBuiltinConfigKeys 内置 kind 的设置键闭集。
-// Python: EXTERNAL_CLI_AGENT_CONFIG_KEYS (config_set_handlers.py:462-470)
-var externalCliBuiltinConfigKeys = buildBuiltinConfigKeys()
-
-func buildBuiltinConfigKeys() map[string]bool {
-	keys := map[string]bool{}
-	for _, kind := range []string{"claude", "codex"} {
-		for _, suffix := range externalCliAgentKeySuffixes {
-			keys[ExternalCliAgentKey(kind, suffix)] = true
-		}
-	}
-	return keys
-}
-
-// externalCliAgentEffectiveState 取某 kind 本次保存的生效状态三元组。
-// Python: external_cli_agent_effective_state (config_set_handlers.py:1136-1149)
-// 返回 (enabled, use_builtin, requested_path)；params 缺键回落当前展平值。
-func externalCliAgentEffectiveState(
-	cliAgent string,
-	current map[string]string,
-	params map[string]any,
-) (bool, bool, string) {
-	enabledKey := ExternalCliAgentKey(cliAgent, "enabled")
-	useBuiltinKey := ExternalCliAgentKey(cliAgent, "use_builtin")
-	cliPathKey := ExternalCliAgentKey(cliAgent, "cli_path")
-	enabled := parseConfigSwitchBool(coalesceParam(params[enabledKey], current[enabledKey]))
-	useBuiltin := parseConfigSwitchBool(coalesceParam(params[useBuiltinKey], current[useBuiltinKey]))
-	if useBuiltin {
-		return enabled, true, ""
-	}
-	return enabled, false, strings.TrimSpace(config.String(coalesceParam(params[cliPathKey], current[cliPathKey])))
-}
-
-// parseConfigSwitchBool 面板开关布尔解析。
-// Python: parse_config_switch_bool (config_set_handlers.py:684-687)
-func parseConfigSwitchBool(value any) bool {
-	if b, ok := value.(bool); ok {
-		return b
-	}
-	switch strings.ToLower(strings.TrimSpace(config.String(value))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
-// coalesceParam Python `params.get(key, current[key])` 语义：params 显式携带
-// （含布尔 false 的显式关闭）优先，否则回落展平值。
-func coalesceParam(param, fallback any) any {
-	if param != nil {
-		if _, isBool := param.(bool); isBool {
-			return param
-		}
-		if s, isStr := param.(string); isStr && s != "" {
-			return param
-		}
-	}
-	return fallback
-}
-
-// cloneStringMap 浅拷贝（untouched 条目原样保留时防共享突变）。
-func cloneStringMap(src map[string]any) map[string]any {
-	dst := make(map[string]any, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
-}
-
-// anyListOf map 切片 → any 切片。
-func anyListOf(dicts []map[string]any) []any {
-	out := make([]any, 0, len(dicts))
-	for _, dict := range dicts {
-		out = append(out, dict)
-	}
-	return out
-}
-
-// orElse Python `a or b`（字符串版）。
-func orElse(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
-}
-
-// ──────────────────────────── 导出函数（保存段，15.16d 收口批） ────────────────────────────
-
 // BuildExternalCliPublishURL 计算外部团队事件发布 URL。
 // Python: build_external_cli_publish_url (config_set_handlers.py:1281-1292)。
 // WEB_HOST 为通配地址时回落 127.0.0.1；IPv6 裸地址加方括号。
@@ -539,7 +443,96 @@ func ApplyExternalCliConfigKeys(raw map[string]any, params map[string]any,
 	return nil
 }
 
-// ──────────────────────────── 非导出函数（保存段） ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// resolveWriteConfig 写链配置解析：nil 回落默认路径。
+func resolveWriteConfig(cfg *config.Config) (*config.Config, error) {
+	if cfg != nil {
+		return cfg, nil
+	}
+	return config.New("")
+}
+
+func buildBuiltinConfigKeys() map[string]bool {
+	keys := map[string]bool{}
+	for _, kind := range []string{"claude", "codex"} {
+		for _, suffix := range externalCliAgentKeySuffixes {
+			keys[ExternalCliAgentKey(kind, suffix)] = true
+		}
+	}
+	return keys
+}
+
+// externalCliAgentEffectiveState 取某 kind 本次保存的生效状态三元组。
+// Python: external_cli_agent_effective_state (config_set_handlers.py:1136-1149)
+// 返回 (enabled, use_builtin, requested_path)；params 缺键回落当前展平值。
+func externalCliAgentEffectiveState(
+	cliAgent string,
+	current map[string]string,
+	params map[string]any,
+) (bool, bool, string) {
+	enabledKey := ExternalCliAgentKey(cliAgent, "enabled")
+	useBuiltinKey := ExternalCliAgentKey(cliAgent, "use_builtin")
+	cliPathKey := ExternalCliAgentKey(cliAgent, "cli_path")
+	enabled := parseConfigSwitchBool(coalesceParam(params[enabledKey], current[enabledKey]))
+	useBuiltin := parseConfigSwitchBool(coalesceParam(params[useBuiltinKey], current[useBuiltinKey]))
+	if useBuiltin {
+		return enabled, true, ""
+	}
+	return enabled, false, strings.TrimSpace(config.String(coalesceParam(params[cliPathKey], current[cliPathKey])))
+}
+
+// parseConfigSwitchBool 面板开关布尔解析。
+// Python: parse_config_switch_bool (config_set_handlers.py:684-687)
+func parseConfigSwitchBool(value any) bool {
+	if b, ok := value.(bool); ok {
+		return b
+	}
+	switch strings.ToLower(strings.TrimSpace(config.String(value))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// coalesceParam Python `params.get(key, current[key])` 语义：params 显式携带
+// （含布尔 false 的显式关闭）优先，否则回落展平值。
+func coalesceParam(param, fallback any) any {
+	if param != nil {
+		if _, isBool := param.(bool); isBool {
+			return param
+		}
+		if s, isStr := param.(string); isStr && s != "" {
+			return param
+		}
+	}
+	return fallback
+}
+
+// cloneStringMap 浅拷贝（untouched 条目原样保留时防共享突变）。
+func cloneStringMap(src map[string]any) map[string]any {
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+// anyListOf map 切片 → any 切片。
+func anyListOf(dicts []map[string]any) []any {
+	out := make([]any, 0, len(dicts))
+	for _, dict := range dicts {
+		out = append(out, dict)
+	}
+	return out
+}
+
+// orElse Python `a or b`（字符串版）。
+func orElse(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
 
 // requiresExternalTransport 是否存在从另一进程到达团队的启用成员。
 // Python: _requires_external_transport (config.py:2622-2631)。claude 进程内

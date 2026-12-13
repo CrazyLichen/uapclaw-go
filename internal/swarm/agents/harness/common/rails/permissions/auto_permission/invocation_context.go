@@ -84,10 +84,7 @@ type TrustedSendIdentityResolution struct {
 	Error string
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// SendFileToolName 文件投递工具名
 	//
@@ -106,7 +103,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// nativePathExecutors 装配期登记的原生路径执行器实例表（工具名 → 实例）。
 	//
@@ -131,8 +127,10 @@ var (
 	}
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 编译期断言：确保 tool.Tool 可用于实例表
+var _ tool.Tool = nil
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SetNativePathExecutors 在装配期登记原生路径执行器实例。
 //
 // 对应 Python 的 `_NATIVE_PATH_EXECUTORS` 静态表；Go 侧因工具无导出具体类型，
@@ -612,7 +610,6 @@ func NormalizeCommandInvocationForExecution(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // registeredNativeExecutor 取装配期登记的执行器实例。
 func registeredNativeExecutor(toolName string) tool.Tool {
 	nativePathExecutorsMu.RLock()
@@ -1009,6 +1006,3 @@ func repairJSONText(text string) string {
 	trimmed = strings.ReplaceAll(trimmed, ",]", "]")
 	return trimmed
 }
-
-// 编译期断言：确保 tool.Tool 可用于实例表
-var _ tool.Tool = nil

@@ -12,6 +12,17 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ArtifactLexicon 一个图谱词法档位的分词与泛型名规则（对齐 lexicon.py:49 ArtifactLexicon）。
+type ArtifactLexicon struct {
+	// stopTerms 停用词集合（已归一化）
+	stopTerms map[string]struct{}
+	// minTokenLength 最短 token 长度
+	minTokenLength int
+	// genericIONames 泛型 IO 名集合（已归一化）
+	genericIONames map[string]struct{}
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // DefaultGraphStopTerms 图谱构建停用词（对齐 lexicon.py:10 DEFAULT_GRAPH_STOP_TERMS）
 var DefaultGraphStopTerms = map[string]struct{}{
 	"and":  {},
@@ -51,18 +62,7 @@ var asciiTokenRe = regexp.MustCompile(`[a-z0-9]+`)
 // cjkChunkRe 对齐 lexicon.py:45 _CJK_CHUNK_RE
 var cjkChunkRe = regexp.MustCompile(`[\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}]+`)
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ArtifactLexicon 一个图谱词法档位的分词与泛型名规则（对齐 lexicon.py:49 ArtifactLexicon）。
-type ArtifactLexicon struct {
-	// stopTerms 停用词集合（已归一化）
-	stopTerms map[string]struct{}
-	// minTokenLength 最短 token 长度
-	minTokenLength int
-	// genericIONames 泛型 IO 名集合（已归一化）
-	genericIONames map[string]struct{}
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CreateArtifactLexicon 构造词法档位（对齐 lexicon.py:57 ArtifactLexicon.create）。
 func CreateArtifactLexicon(stopTerms []string, minTokenLength int, genericIONames []string) *ArtifactLexicon {
 	normalizedStops := make(map[string]struct{}, len(stopTerms))
@@ -115,8 +115,7 @@ func (l *ArtifactLexicon) IsGenericIOName(name string) bool {
 	return ok
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // normalizeText 文本归一化（对齐 lexicon.py:89 normalize_text：NFKC + 小写）。
 func normalizeText(text string) string {
 	return strings.ToLower(norm.NFKC.String(text))
@@ -130,8 +129,6 @@ func normalizeTerms(terms []string) map[string]struct{} {
 	}
 	return normalized
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // cjkTerms CJK 块词展开（对齐 lexicon.py:97 _cjk_terms：整块 + 所有相邻二元切片）。
 func cjkTerms(chunk string) map[string]struct{} {

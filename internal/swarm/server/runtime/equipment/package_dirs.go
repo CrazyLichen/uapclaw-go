@@ -13,16 +13,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// agentGroupKind agent_group 包目录名。
-// Python: extension_package_manager.py:95 _AGENT_GROUP_KIND
-const agentGroupKind = "agent_groups"
-
-// pluginPackagesKind plugin_packages 包目录名。
-// Python: extension_package_manager.py:97 同段 _PLUGIN_PACKAGE_KIND
-const pluginPackagesKind = "plugin_packages"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // PackageDirEntry 三目录扫描的一个包条目。
 // Python: _equipment_package_dirs 返回的 (package dir, source) 元组。
 type PackageDirEntry struct {
@@ -32,8 +22,63 @@ type PackageDirEntry struct {
 	Source string
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// PackageConflictError 包目录冲突（Python ValueError 语义）。
+type PackageConflictError struct {
+	// Message 错误信息
+	Message string
+}
 
+// Error 实现 error 接口。
+func (e *PackageConflictError) Error() string { return e.Message }
+
+// ──────────────────────────── 常量 ────────────────────────────
+// agentGroupKind agent_group 包目录名。
+// Python: extension_package_manager.py:95 _AGENT_GROUP_KIND
+const agentGroupKind = "agent_groups"
+
+// pluginPackagesKind plugin_packages 包目录名。
+// Python: extension_package_manager.py:97 同段 _PLUGIN_PACKAGE_KIND
+const pluginPackagesKind = "plugin_packages"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// EquipmentPackageDirs 三目录扫描合并（resources → built_in → local）+ 冲突校验。
+// Python: _equipment_package_dirs (:923-958)：
+//   - local 与 resources 同名 → "package conflict: %s exists in both local and resources"
+//   - local 与 built_in 同名 → "package conflict: %s exists in both local and built_in"
+//   - resources 与 built_in 同名 → 不报错（resources 优先）
+func EquipmentPackageDirs(kind string) ([]PackageDirEntry, error) {
+	resourceDirs := iterResourcePackageDirs(kind)
+	resourceIDs := map[string]bool{}
+	for _, pkgDir := range resourceDirs {
+		resourceIDs[filepath.Base(pkgDir)] = true
+	}
+	// Python :933-943：仅 resources + local 入列；built_in 只作冲突校验对象
+	// （built_in 的列表化由 list_agent_groups 等调用方单独处理）
+	found := make([]PackageDirEntry, 0, len(resourceDirs)+2)
+	for _, pkgDir := range resourceDirs {
+		found = append(found, PackageDirEntry{Dir: pkgDir, Source: "builtin"})
+	}
+	localDirs := iterLocalPackageDirs(equipmentLocalRoot(kind, ""))
+	for _, pkgDir := range localDirs {
+		name := filepath.Base(pkgDir)
+		if resourceIDs[name] {
+			logger.Warn(logger.ComponentAgentServer).Str("package", name).
+				Msg("package conflict: exists in both local and resources")
+			return nil, &PackageConflictError{
+				Message: "package conflict: " + name + " exists in both local and resources"}
+		}
+		if _, err := os.Stat(filepath.Join(equipmentBuiltInRoot(kind, ""), name)); err == nil {
+			logger.Warn(logger.ComponentAgentServer).Str("package", name).
+				Msg("package conflict: exists in both local and built_in")
+			return nil, &PackageConflictError{
+				Message: "package conflict: " + name + " exists in both local and built_in"}
+		}
+		found = append(found, PackageDirEntry{Dir: pkgDir, Source: "local"})
+	}
+	return found, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // agentGroupKindRoot 分组 kind 根：<home>/.agent_teams/agent_groups。
 // Python: _kind_root (:1017-1023) agent_groups 分支——agent_workspace 非空时
 // home 取 parent.parent，否则 get_user_workspace_dir()。
@@ -158,53 +203,3 @@ func iterPackageDirsFiltered(root string, requireManifest bool) []string {
 	}
 	return out
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// EquipmentPackageDirs 三目录扫描合并（resources → built_in → local）+ 冲突校验。
-// Python: _equipment_package_dirs (:923-958)：
-//   - local 与 resources 同名 → "package conflict: %s exists in both local and resources"
-//   - local 与 built_in 同名 → "package conflict: %s exists in both local and built_in"
-//   - resources 与 built_in 同名 → 不报错（resources 优先）
-func EquipmentPackageDirs(kind string) ([]PackageDirEntry, error) {
-	resourceDirs := iterResourcePackageDirs(kind)
-	resourceIDs := map[string]bool{}
-	for _, pkgDir := range resourceDirs {
-		resourceIDs[filepath.Base(pkgDir)] = true
-	}
-	// Python :933-943：仅 resources + local 入列；built_in 只作冲突校验对象
-	// （built_in 的列表化由 list_agent_groups 等调用方单独处理）
-	found := make([]PackageDirEntry, 0, len(resourceDirs)+2)
-	for _, pkgDir := range resourceDirs {
-		found = append(found, PackageDirEntry{Dir: pkgDir, Source: "builtin"})
-	}
-	localDirs := iterLocalPackageDirs(equipmentLocalRoot(kind, ""))
-	for _, pkgDir := range localDirs {
-		name := filepath.Base(pkgDir)
-		if resourceIDs[name] {
-			logger.Warn(logger.ComponentAgentServer).Str("package", name).
-				Msg("package conflict: exists in both local and resources")
-			return nil, &PackageConflictError{
-				Message: "package conflict: " + name + " exists in both local and resources"}
-		}
-		if _, err := os.Stat(filepath.Join(equipmentBuiltInRoot(kind, ""), name)); err == nil {
-			logger.Warn(logger.ComponentAgentServer).Str("package", name).
-				Msg("package conflict: exists in both local and built_in")
-			return nil, &PackageConflictError{
-				Message: "package conflict: " + name + " exists in both local and built_in"}
-		}
-		found = append(found, PackageDirEntry{Dir: pkgDir, Source: "local"})
-	}
-	return found, nil
-}
-
-// ──────────────────────────── 结构体（错误） ────────────────────────────
-
-// PackageConflictError 包目录冲突（Python ValueError 语义）。
-type PackageConflictError struct {
-	// Message 错误信息
-	Message string
-}
-
-// Error 实现 error 接口。
-func (e *PackageConflictError) Error() string { return e.Message }

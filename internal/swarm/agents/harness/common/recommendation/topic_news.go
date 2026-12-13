@@ -23,6 +23,138 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// BingNewsFeed Bing News RSS 的搜索厂商形态门面（对齐 :125-207）。
+type BingNewsFeed struct {
+	// ProviderId 厂商 ID
+	ProviderId string
+
+	feedFetcher FeedFetcher
+	now         func() float64
+	windowHours int
+}
+
+// HotListFeed 拉取当前热榜并复用 30 分钟内的拉取（对齐 :391-460；
+// 实现 31b 的 HotListFeedInterface 消费缝，⤴️31c 归位即真实类型）。
+type HotListFeed struct {
+	store   *TopicStarterStore
+	fetcher HotListFetcher
+	now     func() float64
+}
+
+// feedEnvelope/feedItem RSS 解析结构（等价 ElementTree ./channel/item）。
+type feedEnvelope struct {
+	XMLName xml.Name    `xml:"rss"`
+	Channel feedChannel `xml:"channel"`
+}
+
+type feedChannel struct {
+	Items []feedItem `xml:"item"`
+}
+
+type feedItem struct {
+	Children []feedChild `xml:",any"`
+}
+
+type feedChild struct {
+	XMLName xml.Name
+	Text    string `xml:",chardata"`
+}
+
+// tagLocalName 去命名空间前缀（等价 child.tag.split("}")[-1].casefold()）。
+func (c *feedChild) tagLocalName() string {
+	name := c.XMLName.Local
+	return strings.ToLower(name)
+}
+
+// hotListPullRecord 记录参数（对齐 :421-447 _record）。
+type hotListPullRecord struct {
+	receiptID  string
+	providerID string
+	listURL    string
+	entries    []*HotListEntry
+	failure    string
+	pulledAt   float64
+	latencyMS  float64
+}
+
+// record 落一条热榜拉取事件（对齐 :421-447）。
+func (f *HotListFeed) record(rec hotListPullRecord) {
+	status := "success"
+	if rec.failure != "" {
+		status = "failure"
+	}
+	entryPayloads := make([]map[string]any, 0, len(rec.entries))
+	for _, entry := range rec.entries {
+		// 对齐 Python asdict：六键恒等（summary/listed_at 为 None 也要有键，
+		// recordedPull 的 HotListEntry(**entry) 恰等契约）
+		payload := map[string]any{
+			"entry_id": entry.EntryID, "provider_id": entry.ProviderID,
+			"rank": entry.Rank, "word": entry.Word,
+			"summary": entry.Summary, "listed_at": entry.ListedAt,
+		}
+		entryPayloads = append(entryPayloads, payload)
+	}
+	_, _ = f.store.RecordEvent(map[string]any{
+		"session_id":        "topic-starter-hot-list",
+		"slate_id":          rec.providerID,
+		"event_type":        HotListPullEventType,
+		"topic_id":          rec.receiptID,
+		"policy_id":         ProductPolicyID,
+		"selection_mode":    "hot_list_pull",
+		"propensity_reason": "not_applicable",
+		"payload": map[string]any{
+			"receipt_version": HotListPullReceiptVersion,
+			"receipt_id":      rec.receiptID,
+			"provider_id":     rec.providerID,
+			"list_url":        rec.listURL,
+			"status":          status,
+			"failure_reason":  newsNilIfEmpty(rec.failure),
+			"entry_count":     len(rec.entries),
+			"latency_ms":      roundOne(rec.latencyMS),
+			"pulled_at":       rec.pulledAt,
+			"entries":         entryPayloads,
+		},
+		"created_at": rec.pulledAt,
+	})
+}
+
+// recentPull 复用窗口内的最近成功拉取（对齐 :449-459 _recent_pull）。
+func (f *HotListFeed) recentPull(now float64) *HotListPull {
+	rows, err := f.store.QueryEvents(QueryEventsOptions{
+		EventType:   HotListPullEventType,
+		PolicyID:    &[]string{ProductPolicyID}[0],
+		Limit:       10,
+		NewestFirst: true,
+	})
+	if err != nil {
+		return nil
+	}
+	for _, row := range rows {
+		payload, _ := row["payload"].(map[string]any)
+		if payload == nil || payload["status"] != "success" {
+			continue
+		}
+		pulledAt, _ := payload["pulled_at"].(float64)
+		if now-pulledAt >= HotListReuseSeconds {
+			return nil
+		}
+		pull, pullErr := recordedPull(payload)
+		if pullErr != nil {
+			return nil
+		}
+		return pull
+	}
+	return nil
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// HotListFetcher 热榜抓取执行器（:250）。
+type HotListFetcher = func(urlText string, timeoutSeconds int, headers map[string]string) (string, error)
+
+// FeedFetcher Feed 抓取执行器（:47）。
+type FeedFetcher = func(urlText string, timeoutSeconds int) (string, error)
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// NewsPreferredWindowHours 首选时间窗小时数（topic_news.py:40）。
 	NewsPreferredWindowHours = 24
@@ -48,19 +180,22 @@ const (
 	maxFeedRedirects = 5
 )
 
-// HotListFetcher 热榜抓取执行器（:250）。
-type HotListFetcher = func(urlText string, timeoutSeconds int, headers map[string]string) (string, error)
-
-// FeedFetcher Feed 抓取执行器（:47）。
-type FeedFetcher = func(urlText string, timeoutSeconds int) (string, error)
-
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // baiduDataRE 百度页面嵌入数据（:247）。
 var baiduDataRE = regexp.MustCompile(`(?s)<!--s-data:(.*?)-->`)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// hotListSources 热榜来源表（对齐 :384-389 _SOURCES）。
+var hotListSources = []struct {
+	providerID string
+	listURL    string
+	headers    map[string]string
+	parse      func(string) ([]*HotListEntry, error)
+}{
+	{WeiboProviderID, WeiboHotBandURL, map[string]string{"Referer": "https://weibo.com/"}, ParseWeiboHotBand},
+	{BaiduProviderID, BaiduRealtimeURL, map[string]string{}, ParseBaiduRealtime},
+}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // FeedURL Bing News RSS 请求地址（对齐 :58-66 feed_url；interval 映射：24h=7、168h=8）。
 func FeedURL(query string, windowHours int) string {
 	interval := "8"
@@ -255,29 +390,6 @@ func ParseBaiduRealtime(htmlText string) ([]*HotListEntry, error) {
 	return entries, nil
 }
 
-// hotListSources 热榜来源表（对齐 :384-389 _SOURCES）。
-var hotListSources = []struct {
-	providerID string
-	listURL    string
-	headers    map[string]string
-	parse      func(string) ([]*HotListEntry, error)
-}{
-	{WeiboProviderID, WeiboHotBandURL, map[string]string{"Referer": "https://weibo.com/"}, ParseWeiboHotBand},
-	{BaiduProviderID, BaiduRealtimeURL, map[string]string{}, ParseBaiduRealtime},
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// BingNewsFeed Bing News RSS 的搜索厂商形态门面（对齐 :125-207）。
-type BingNewsFeed struct {
-	// ProviderId 厂商 ID
-	ProviderId string
-
-	feedFetcher FeedFetcher
-	now         func() float64
-	windowHours int
-}
-
 // NewBingNewsFeed 构造（对齐 __init__：默认 fetcher=FetchFeedText）。
 func NewBingNewsFeed(feedFetcher FeedFetcher, now func() float64, windowHours int) *BingNewsFeed {
 	if feedFetcher == nil {
@@ -338,14 +450,6 @@ func (f *BingNewsFeed) Call(ctx context.Context, query string, maxResults, timeo
 		"result_count":    len(rows),
 	}
 	return &OpenJiuwenNativeSearchResult{Engine: NewsFeedEngine, Rows: rows, Receipt: receipt}, nil
-}
-
-// HotListFeed 拉取当前热榜并复用 30 分钟内的拉取（对齐 :391-460；
-// 实现 31b 的 HotListFeedInterface 消费缝，⤴️31c 归位即真实类型）。
-type HotListFeed struct {
-	store   *TopicStarterStore
-	fetcher HotListFetcher
-	now     func() float64
 }
 
 // NewHotListFeed 构造（对齐 __init__：默认 fetcher=FetchFeedText）。
@@ -420,32 +524,6 @@ func (f *HotListFeed) Pull(ctx context.Context) *HotListPull {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// feedEnvelope/feedItem RSS 解析结构（等价 ElementTree ./channel/item）。
-type feedEnvelope struct {
-	XMLName xml.Name    `xml:"rss"`
-	Channel feedChannel `xml:"channel"`
-}
-
-type feedChannel struct {
-	Items []feedItem `xml:"item"`
-}
-
-type feedItem struct {
-	Children []feedChild `xml:",any"`
-}
-
-type feedChild struct {
-	XMLName xml.Name
-	Text    string `xml:",chardata"`
-}
-
-// tagLocalName 去命名空间前缀（等价 child.tag.split("}")[-1].casefold()）。
-func (c *feedChild) tagLocalName() string {
-	name := c.XMLName.Local
-	return strings.ToLower(name)
-}
-
 // articleURL bing 跳转壳解包（对齐 :72-80 _article_url）。
 func articleURL(link string) string {
 	parsed, err := url.Parse(strings.TrimSpace(link))
@@ -514,87 +592,6 @@ func isTimeoutErr(err error) bool {
 // isHTTPStatusErr HTTP 状态类错误（等价 aiohttp.ClientResponseError）。
 func isHTTPStatusErr(err error) bool {
 	return strings.Contains(err.Error(), "http error: status")
-}
-
-// hotListPullRecord 记录参数（对齐 :421-447 _record）。
-type hotListPullRecord struct {
-	receiptID  string
-	providerID string
-	listURL    string
-	entries    []*HotListEntry
-	failure    string
-	pulledAt   float64
-	latencyMS  float64
-}
-
-// record 落一条热榜拉取事件（对齐 :421-447）。
-func (f *HotListFeed) record(rec hotListPullRecord) {
-	status := "success"
-	if rec.failure != "" {
-		status = "failure"
-	}
-	entryPayloads := make([]map[string]any, 0, len(rec.entries))
-	for _, entry := range rec.entries {
-		// 对齐 Python asdict：六键恒等（summary/listed_at 为 None 也要有键，
-		// recordedPull 的 HotListEntry(**entry) 恰等契约）
-		payload := map[string]any{
-			"entry_id": entry.EntryID, "provider_id": entry.ProviderID,
-			"rank": entry.Rank, "word": entry.Word,
-			"summary": entry.Summary, "listed_at": entry.ListedAt,
-		}
-		entryPayloads = append(entryPayloads, payload)
-	}
-	_, _ = f.store.RecordEvent(map[string]any{
-		"session_id":        "topic-starter-hot-list",
-		"slate_id":          rec.providerID,
-		"event_type":        HotListPullEventType,
-		"topic_id":          rec.receiptID,
-		"policy_id":         ProductPolicyID,
-		"selection_mode":    "hot_list_pull",
-		"propensity_reason": "not_applicable",
-		"payload": map[string]any{
-			"receipt_version": HotListPullReceiptVersion,
-			"receipt_id":      rec.receiptID,
-			"provider_id":     rec.providerID,
-			"list_url":        rec.listURL,
-			"status":          status,
-			"failure_reason":  newsNilIfEmpty(rec.failure),
-			"entry_count":     len(rec.entries),
-			"latency_ms":      roundOne(rec.latencyMS),
-			"pulled_at":       rec.pulledAt,
-			"entries":         entryPayloads,
-		},
-		"created_at": rec.pulledAt,
-	})
-}
-
-// recentPull 复用窗口内的最近成功拉取（对齐 :449-459 _recent_pull）。
-func (f *HotListFeed) recentPull(now float64) *HotListPull {
-	rows, err := f.store.QueryEvents(QueryEventsOptions{
-		EventType:   HotListPullEventType,
-		PolicyID:    &[]string{ProductPolicyID}[0],
-		Limit:       10,
-		NewestFirst: true,
-	})
-	if err != nil {
-		return nil
-	}
-	for _, row := range rows {
-		payload, _ := row["payload"].(map[string]any)
-		if payload == nil || payload["status"] != "success" {
-			continue
-		}
-		pulledAt, _ := payload["pulled_at"].(float64)
-		if now-pulledAt >= HotListReuseSeconds {
-			return nil
-		}
-		pull, pullErr := recordedPull(payload)
-		if pullErr != nil {
-			return nil
-		}
-		return pull
-	}
-	return nil
 }
 
 // feedHTTPGet 底层 GET（等价 aiohttp session.get 的被使用面）。

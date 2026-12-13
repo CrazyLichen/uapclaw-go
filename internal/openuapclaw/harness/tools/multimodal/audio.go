@@ -38,8 +38,41 @@ type AudioMetadataInput struct {
 	AudioPathOrURL string `json:"audio_path_or_url"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// modelClientFactory 模型客户端工厂（测试注入点：单测以桩替换实现
+// mock 注入，对齐 Python 测试 monkeypatch OpenAI 客户端的手法）。
+var modelClientFactory = func(apiKey, apiBase, model string, maxRetries int) modelclients.BaseModelClient {
+	m, err := llm.InitModel("OpenAI", model, apiKey, apiBase,
+		llm.WithInitMaxRetries(maxRetries),
+		llm.WithInitVerifySSL(false),
+	)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Str("model_name", model).
+			Msg("multimodal model client build failed")
+		return nil
+	}
+	return m.GetClient()
+}
 
+// audioTranscribeFn 音频转写调用点（函数级接缝，测试注入点）。
+// Python: _invoke_audio_transcription(config, audio_path)——工具层直接调
+// OpenAI 兼容端点的转写 API，不经模型客户端公共接口（Python Model 无
+// transcribe 能力，对齐后 BaseModelClient 亦不再含 TranscribeAudio）。
+var audioTranscribeFn = func(ctx context.Context, config *hschema.AudioModelConfig,
+	audioPath string, opts ...llmschema.TranscribeAudioOption,
+) (*llmschema.TranscriptionResponse, error) {
+	client := clientFromAudioConfig(config)
+	oc, ok := client.(*openai.OpenAIModelClient)
+	if !ok {
+		return nil, exception.NewBaseError(
+			exception.StatusToolMultimodalAudioConfigInvalid,
+			exception.WithMsg("audio transcription requires an OpenAI-compatible model client"),
+		)
+	}
+	return oc.TranscribeAudio(ctx, audioPath, opts...)
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAudioTranscriptionTool 创建音频转写工具。
 // Python: AudioTranscriptionTool.__init__ + AudioTranscriptionTool.invoke
 // 使用 TranscribeAudio 接口调用 /audio/transcriptions
@@ -320,25 +353,9 @@ func CreateAudioTools(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // roundDuration 四舍五入到2位小数（对齐 Python: round(duration, 2)）
 func roundDuration(d float64) float64 {
 	return float64(int(d*100+0.5)) / 100
-}
-
-// modelClientFactory 模型客户端工厂（测试注入点：单测以桩替换实现
-// mock 注入，对齐 Python 测试 monkeypatch OpenAI 客户端的手法）。
-var modelClientFactory = func(apiKey, apiBase, model string, maxRetries int) modelclients.BaseModelClient {
-	m, err := llm.InitModel("OpenAI", model, apiKey, apiBase,
-		llm.WithInitMaxRetries(maxRetries),
-		llm.WithInitVerifySSL(false),
-	)
-	if err != nil {
-		logger.Error(logComponent).Err(err).Str("model_name", model).
-			Msg("multimodal model client build failed")
-		return nil
-	}
-	return m.GetClient()
 }
 
 // clientFromAudioConfig 音频模型客户端（invoke 期自建）。
@@ -349,22 +366,4 @@ func clientFromAudioConfig(config *hschema.AudioModelConfig) modelclients.BaseMo
 		return nil
 	}
 	return modelClientFactory(config.APIKey, config.BaseURL, config.QAModel, config.MaxRetries)
-}
-
-// audioTranscribeFn 音频转写调用点（函数级接缝，测试注入点）。
-// Python: _invoke_audio_transcription(config, audio_path)——工具层直接调
-// OpenAI 兼容端点的转写 API，不经模型客户端公共接口（Python Model 无
-// transcribe 能力，对齐后 BaseModelClient 亦不再含 TranscribeAudio）。
-var audioTranscribeFn = func(ctx context.Context, config *hschema.AudioModelConfig,
-	audioPath string, opts ...llmschema.TranscribeAudioOption,
-) (*llmschema.TranscriptionResponse, error) {
-	client := clientFromAudioConfig(config)
-	oc, ok := client.(*openai.OpenAIModelClient)
-	if !ok {
-		return nil, exception.NewBaseError(
-			exception.StatusToolMultimodalAudioConfigInvalid,
-			exception.WithMsg("audio transcription requires an OpenAI-compatible model client"),
-		)
-	}
-	return oc.TranscribeAudio(ctx, audioPath, opts...)
 }

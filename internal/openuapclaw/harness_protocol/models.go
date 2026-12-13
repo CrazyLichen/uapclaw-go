@@ -12,18 +12,6 @@ import (
 
 // 类型别名放在结构体之前（规则 2 的特例说明：type X = Y 归枚举区块）。
 
-// JsonValue 一条 JSON 兼容值。
-// Python: models.py:24-26 JsonValue: TypeAlias = str | int | float | bool | None |
-// list["JsonValue"] | tuple["JsonValue", ...] | Mapping[str, "JsonValue"]
-// Go 无递归类型别名能力，用 any + FreezeJsonValue 运行期校验等价（spec §6 B3）。
-type JsonValue = any
-
-// JsonObject 一个 JSON 对象（键必须是字符串）。
-// Python: models.py:27 JsonObject = Mapping[str, JsonValue]
-type JsonObject = map[string]JsonValue
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // HarnessTelemetry 宿主提供的最小 provider-neutral 遥测服务。
 // Python: models.py:70-76 HarnessTelemetry（@runtime_checkable Protocol，1 方法）
 type HarnessTelemetry interface {
@@ -213,11 +201,37 @@ type ContextOptions struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// JsonValue 一条 JSON 兼容值。
+// Python: models.py:24-26 JsonValue: TypeAlias = str | int | float | bool | None |
+// list["JsonValue"] | tuple["JsonValue", ...] | Mapping[str, "JsonValue"]
+// Go 无递归类型别名能力，用 any + FreezeJsonValue 运行期校验等价（spec §6 B3）。
+type JsonValue = any
+
+// JsonObject 一个 JSON 对象（键必须是字符串）。
+// Python: models.py:27 JsonObject = Mapping[str, JsonValue]
+type JsonObject = map[string]JsonValue
 
 // HarnessCapability 外部 harness 可声明的可选能力。
 // Python: models.py:79-100 HarnessCapability（13 项）
 type HarnessCapability string
 
+// HostCapability harness 实现可用的细粒度宿主服务。
+// Python: models.py:103-118 HostCapability（11 项）
+type HostCapability string
+
+// DeliveryMode 输入相对于在飞轮次的投递方式。
+// Python: models.py:121-127 DeliveryMode（3 项）
+type DeliveryMode string
+
+// AbortMode 中止在飞轮次的方式。
+// Python: models.py:129-134 AbortMode（2 项）
+type AbortMode string
+
+// ResumePolicy harness 如何使用 start 时提供的 checkpoint。
+// Python: models.py:136-142 ResumePolicy（3 项）
+type ResumePolicy string
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// HarnessCapabilitySteer 可在轮内转向
 	HarnessCapabilitySteer HarnessCapability = "steer"
@@ -247,10 +261,6 @@ const (
 	HarnessCapabilityAuthFallback HarnessCapability = "auth_fallback"
 )
 
-// HostCapability harness 实现可用的细粒度宿主服务。
-// Python: models.py:103-118 HostCapability（11 项）
-type HostCapability string
-
 const (
 	// HostCapabilityCheckpointSink 宿主提供 checkpoint 持久化
 	HostCapabilityCheckpointSink HostCapability = "checkpoint_sink"
@@ -276,10 +286,6 @@ const (
 	HostCapabilityModelRequestObservation HostCapability = "model_request_observation"
 )
 
-// DeliveryMode 输入相对于在飞轮次的投递方式。
-// Python: models.py:121-127 DeliveryMode（3 项）
-type DeliveryMode string
-
 const (
 	// DeliveryModeAuto 自动判定
 	DeliveryModeAuto DeliveryMode = "auto"
@@ -289,20 +295,12 @@ const (
 	DeliveryModeFollowUp DeliveryMode = "follow_up"
 )
 
-// AbortMode 中止在飞轮次的方式。
-// Python: models.py:129-134 AbortMode（2 项）
-type AbortMode string
-
 const (
 	// AbortModeGraceful 优雅中止
 	AbortModeGraceful AbortMode = "graceful"
 	// AbortModeForce 强制中止
 	AbortModeForce AbortMode = "force"
 )
-
-// ResumePolicy harness 如何使用 start 时提供的 checkpoint。
-// Python: models.py:136-142 ResumePolicy（3 项）
-type ResumePolicy string
 
 const (
 	// ResumePolicyNew 新会话，忽略 checkpoint
@@ -312,8 +310,6 @@ const (
 	// ResumePolicyRequireResume 必须恢复
 	ResumePolicyRequireResume ResumePolicy = "require_resume"
 )
-
-// ──────────────────────────── 常量 ────────────────────────────
 
 const (
 	// ProtocolVersion 当前协议契约版本
@@ -328,7 +324,6 @@ const (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // FreezeJsonValue 校验并递归冻结一个 JSON 兼容值。
 // 返回值不再与入参共享可变容器，调用方修改入参不影响结果。
 // Python: models.py:30-48 freeze_json_value（5 个分支顺序一致）
@@ -743,7 +738,6 @@ func NewHarnessContextWithEnv(agentName, agentID, hostSessionID, systemPrompt st
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // copyStringSet 深拷贝 string 集合，nil 返回 nil。
 func copyStringSet(src map[string]bool) map[string]bool {
 	if src == nil {

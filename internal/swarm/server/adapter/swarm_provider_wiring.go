@@ -20,20 +20,12 @@ import (
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// init 包初始化即注入（早于任何成员构建；工厂闭包构建期才解引用）。
-func init() {
-	InjectSwarmProviderBases()
-}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// providerBasesInjected 注入幂等守卫。
 	providerBasesInjected bool
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // InjectSwarmProviderBases 注入 providers 包的 team/adapter 基座构造函数。
 // 幂等：仅首次生效。
 func InjectSwarmProviderBases() {
@@ -56,4 +48,10 @@ func InjectSwarmProviderBases() {
 		return serverhooks.NewUserHookRail(hookscfg.HooksConfig(config))
 	})
 	providerBasesInjected = true
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// init 包初始化即注入（早于任何成员构建；工厂闭包构建期才解引用）。
+func init() {
+	InjectSwarmProviderBases()
 }

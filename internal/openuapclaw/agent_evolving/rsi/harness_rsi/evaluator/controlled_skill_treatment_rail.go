@@ -21,15 +21,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// ControlledSkillTreatmentCaseKey 受控技能治疗 case 键
-// （Python: CONTROLLED_SKILL_TREATMENT_CASE_KEY）。
-const ControlledSkillTreatmentCaseKey = "_controlled_skill_treatment"
-
-// extraSkipToolKeyLocal 跳过工具 extra 键（与 AgentModeRail 同键名约定）。
-const extraSkipToolKeyLocal = "_skip_tool"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ControlledSkillTreatmentRail 在求解器调查前交付确定的候选技能。
 // Python: controlled_skill_treatment_rail.py:44 ControlledSkillTreatmentRail(DeepAgentRail)。
 type ControlledSkillTreatmentRail struct {
@@ -52,8 +43,15 @@ type ControlledSkillTreatmentRail struct {
 	delivered bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// ControlledSkillTreatmentCaseKey 受控技能治疗 case 键
+// （Python: CONTROLLED_SKILL_TREATMENT_CASE_KEY）。
+const ControlledSkillTreatmentCaseKey = "_controlled_skill_treatment"
 
+// extraSkipToolKeyLocal 跳过工具 extra 键（与 AgentModeRail 同键名约定）。
+const extraSkipToolKeyLocal = "_skip_tool"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewControlledSkillTreatmentRail 构造受控技能治疗护栏。
 // Python: controlled_skill_treatment_rail.py:52-64 __init__。
 func NewControlledSkillTreatmentRail(skillName string) (*ControlledSkillTreatmentRail, error) {
@@ -253,8 +251,7 @@ func (r *ControlledSkillTreatmentRail) rejectTool(cbc *agentinterfaces.AgentCall
 	}
 }
 
-// canonicalToolName 复用 trajectory_usage.go 同名助手（Python 同源静态方法）。
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // toolDefinitionName 工具定义名提取（Python: _tool_definition_name——
 // OpenAI function 信封 / dict / 对象三形态；Go ToolInfoInterface 走 GetName）。
 func toolDefinitionName(raw any) string {

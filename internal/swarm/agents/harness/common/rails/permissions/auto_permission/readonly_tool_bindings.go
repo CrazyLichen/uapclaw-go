@@ -61,16 +61,52 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// progressiveToolRailType ProgressiveToolRail 的具体类型（精确匹配用）
 	progressiveToolRailType = reflect.TypeOf((*rails.ProgressiveToolRail)(nil))
 )
 
+var (
+	// readonlyToolTypes 装配期登记的只读工具具体类型表（工具名 → 类型）。
+	//
+	// Python 的 _CONTROL_TYPES / _invoke_matches 靠类对象常量；Go 的工具是
+	// 函数式实现、无导出具体类型，改由装配期登记。未登记的工具一律
+	// fail-closed（不启用快速路径）。
+	readonlyToolTypesMu sync.RWMutex
+	readonlyToolTypes   = map[string]reflect.Type{}
+)
+
+var (
+	// toolRetrievalRailType 本层目录 rail 的具体类型（精确匹配用）。
+	toolRetrievalRailType = reflect.TypeOf((*commrails.ToolRetrievalPromptRail)(nil))
+	// toolRetrievalToolkitType 检索工具包的具体类型。
+	toolRetrievalToolkitType = reflect.TypeOf((*swarmtools.ToolRetrievalToolkit)(nil))
+	// skillRetrievalRailType 技能检索 rail 的具体类型（16.4b）。
+	skillRetrievalRailType = reflect.TypeOf((*commrails.SkillRetrievalPromptRail)(nil))
+	// skillRetrievalToolkitType 技能检索工具包的具体类型（16.4b）。
+	skillRetrievalToolkitType = reflect.TypeOf((*swarmtools.SkillRetrievalToolkit)(nil))
+	// cronBackendAdapterType cron backend 适配层的包级类型（cronbridge 内部
+	// 类型经 IsRestrictedCronBackend 判定，此处登记接口类型）。
+)
+
 // ──────────────────────────── 导出函数 ────────────────────────────
+// SetReadonlyToolTypes 在装配期登记只读工具的具体类型。
+//
+// 与 SetNativePathExecutors（invocation_context.go）同一设计：
+// 用「装配期登记 + 运行期类型/实例比对」替代 Python 的类对象常量。
+func SetReadonlyToolTypes(types map[string]reflect.Type) {
+	readonlyToolTypesMu.Lock()
+	defer readonlyToolTypesMu.Unlock()
+	readonlyToolTypes = make(map[string]reflect.Type, len(types))
+	for name, toolType := range types {
+		if toolType == nil {
+			continue
+		}
+		readonlyToolTypes[name] = toolType
+	}
+}
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // trustedReadonlyBinding 判定本次调用是否命中受信任的只读快速路径。
 //
 // Python: trusted_readonly_binding(invocation, session_id, *, owner_agent=None)
@@ -202,55 +238,12 @@ func toolSearchToolType() reflect.Type {
 	return registeredReadonlyToolType(toolSearchName)
 }
 
-// ──────────────────────────── 装配期登记（V-4 延伸） ────────────────────────────
-
-var (
-	// readonlyToolTypes 装配期登记的只读工具具体类型表（工具名 → 类型）。
-	//
-	// Python 的 _CONTROL_TYPES / _invoke_matches 靠类对象常量；Go 的工具是
-	// 函数式实现、无导出具体类型，改由装配期登记。未登记的工具一律
-	// fail-closed（不启用快速路径）。
-	readonlyToolTypesMu sync.RWMutex
-	readonlyToolTypes   = map[string]reflect.Type{}
-)
-
-// SetReadonlyToolTypes 在装配期登记只读工具的具体类型。
-//
-// 与 SetNativePathExecutors（invocation_context.go）同一设计：
-// 用「装配期登记 + 运行期类型/实例比对」替代 Python 的类对象常量。
-func SetReadonlyToolTypes(types map[string]reflect.Type) {
-	readonlyToolTypesMu.Lock()
-	defer readonlyToolTypesMu.Unlock()
-	readonlyToolTypes = make(map[string]reflect.Type, len(types))
-	for name, toolType := range types {
-		if toolType == nil {
-			continue
-		}
-		readonlyToolTypes[name] = toolType
-	}
-}
-
 // registeredReadonlyToolType 取登记的具体类型，未登记返回 nil。
 func registeredReadonlyToolType(toolName string) reflect.Type {
 	readonlyToolTypesMu.RLock()
 	defer readonlyToolTypesMu.RUnlock()
 	return readonlyToolTypes[toolName]
 }
-
-// ──────────────────────────── V-6 扩展（9.11b 回填） ────────────────────────
-
-var (
-	// toolRetrievalRailType 本层目录 rail 的具体类型（精确匹配用）。
-	toolRetrievalRailType = reflect.TypeOf((*commrails.ToolRetrievalPromptRail)(nil))
-	// toolRetrievalToolkitType 检索工具包的具体类型。
-	toolRetrievalToolkitType = reflect.TypeOf((*swarmtools.ToolRetrievalToolkit)(nil))
-	// skillRetrievalRailType 技能检索 rail 的具体类型（16.4b）。
-	skillRetrievalRailType = reflect.TypeOf((*commrails.SkillRetrievalPromptRail)(nil))
-	// skillRetrievalToolkitType 技能检索工具包的具体类型（16.4b）。
-	skillRetrievalToolkitType = reflect.TypeOf((*swarmtools.SkillRetrievalToolkit)(nil))
-	// cronBackendAdapterType cron backend 适配层的包级类型（cronbridge 内部
-	// 类型经 IsRestrictedCronBackend 判定，此处登记接口类型）。
-)
 
 // trustedReadonlyBindingV6 扩展分发：tool_search 双归属 + cron_* 绑定。
 // Python: _session_observation_binding 的 tool_retrieval 分支（:168-196）+

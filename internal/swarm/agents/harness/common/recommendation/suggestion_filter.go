@@ -9,6 +9,16 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+const (
+	// minChineseChars 中文建议的最少字符数
+	// Python: _MIN_CHINESE_CHARS = 4
+	minChineseChars = 4
+	// maxSuggestionChars 建议的最大字符数
+	// Python: _MAX_SUGGESTION_CHARS = 240
+	maxSuggestionChars = 240
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // singleWords 单独成句也算完整指令的词表。
 // Python: prompt_suggestion.py:82-88 _SINGLE_WORDS
 var singleWords = map[string]struct{}{
@@ -59,19 +69,7 @@ var (
 	claudeVoiceRe = regexp.MustCompile(`(?i)^(?:let me|i'll|i've|i'm|i can|i would|i think|i notice|here's|here is|here are|that's|this is|this will|you can|you should|you could|sure,|of course|certainly)|^(?:以下是|下面是)`)
 )
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// minChineseChars 中文建议的最少字符数
-	// Python: _MIN_CHINESE_CHARS = 4
-	minChineseChars = 4
-	// maxSuggestionChars 建议的最大字符数
-	// Python: _MAX_SUGGESTION_CHARS = 240
-	maxSuggestionChars = 240
-)
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // SelectSuggestions 返回要展示的建议、无建议时的账本 outcome 与原因。
 // Python: prompt_suggestion.py:164 select_suggestions
 func SelectSuggestions(text string) (suggestions []string, outcome string, reason string) {
@@ -198,7 +196,6 @@ func FilterSuggestion(text string) string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // suggestionLine 去掉行首列表符号与包裹引号。
 // Python: prompt_suggestion.py:144 _suggestion_line
 func suggestionLine(raw string) string {

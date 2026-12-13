@@ -29,8 +29,18 @@ const (
 	constSendFile              = "swarm.send_file"
 )
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// RegisterRuntimeToolProviders 注册 runtime_tools 全部 tool provider。
+// Python: runtime_tools.py @harness_element(kind=TOOL) 段（:55-333）。
+func RegisterRuntimeToolProviders() {
+	hschema.RegisterToolProvider(constOrgOwnerInboxTools, toolProviderAdapter(buildOrganizationOwnerInboxTools))
+	hschema.RegisterToolProvider(constOrgModelTools, toolProviderAdapter(buildOrganizationModelTools))
+	hschema.RegisterToolProvider(constSessionMessagingTools, toolProviderAdapter(buildSessionMessagingTools))
+	hschema.RegisterToolProvider(constCronTools, toolProviderAdapter(buildCronTools))
+	hschema.RegisterToolProvider(constSendFile, toolProviderAdapter(buildSendFileTools))
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // buildOrganizationOwnerInboxTools leader-only Owner 结果确认工具。
 // 基座 OrgAckOwnerResultTool（expert_org/inbox_tool.py）Go 未实施 ⤴️15.20。
 // Python: build_organization_owner_inbox_tools (runtime_tools.py:56-62)
@@ -168,16 +178,4 @@ func isSendFileEnabled(config map[string]any, channelID string) bool {
 		}
 	}
 	return true
-}
-
-// ──────────────────────────── 导出函数（注册） ────────────────────────────
-
-// RegisterRuntimeToolProviders 注册 runtime_tools 全部 tool provider。
-// Python: runtime_tools.py @harness_element(kind=TOOL) 段（:55-333）。
-func RegisterRuntimeToolProviders() {
-	hschema.RegisterToolProvider(constOrgOwnerInboxTools, toolProviderAdapter(buildOrganizationOwnerInboxTools))
-	hschema.RegisterToolProvider(constOrgModelTools, toolProviderAdapter(buildOrganizationModelTools))
-	hschema.RegisterToolProvider(constSessionMessagingTools, toolProviderAdapter(buildSessionMessagingTools))
-	hschema.RegisterToolProvider(constCronTools, toolProviderAdapter(buildCronTools))
-	hschema.RegisterToolProvider(constSendFile, toolProviderAdapter(buildSendFileTools))
 }

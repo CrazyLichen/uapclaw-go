@@ -17,6 +17,13 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// copyFailure 逐条目拷贝失败记录（shutil.Error.args[0] 元组等价）。
+type copyFailure struct {
+	src string
+	err error
+}
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // copyIgnores 拷贝排除集。
 // Python: repository_snapshot.py:13-22 _COPY_IGNORES
 var copyIgnores = map[string]bool{
@@ -31,7 +38,6 @@ var rootRuntimeDirs = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // PrepareRepositorySnapshot 保留部分快照并向诊断披露每一次失败的拷贝。
 // patch 是独立证据：仓库不可用不得阻止其拷贝。
 // Python: repository_snapshot.py:26-81 prepare_repository_snapshot
@@ -133,13 +139,6 @@ func PrepareRepositorySnapshot(workspace, patch, runtimeDir, artifacts string) (
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// copyFailure 逐条目拷贝失败记录（shutil.Error.args[0] 元组等价）。
-type copyFailure struct {
-	src string
-	err error
-}
-
 // copyTree 递归拷贝目录树（shutil.copytree 等价）：
 // ignore 决定跳过项；symlinks=False 意味着跟随符号链接拷贝内容；
 // 单条目失败收集后继续（shutil.Error 语义），根级失败整批上抛。

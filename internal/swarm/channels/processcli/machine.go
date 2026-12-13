@@ -22,10 +22,6 @@ import (
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// streamDriver 驱动一次事件流：内部的 handler 返回 false 即停流。
-// Python: machine.py:348-363 self.stream（async generator，consumer 用 async for 驱动）
-type streamDriver func(handler func(*swruntime.RuntimeEvent) bool) error
-
 // MachineRunError 非交互执行边界的稳定失败。
 // Python: machine.py:63-75 MachineRunError
 type MachineRunError struct {
@@ -75,8 +71,12 @@ type MachineRun struct {
 	sessionLease *SessionLease
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// streamDriver 驱动一次事件流：内部的 handler 返回 false 即停流。
+// Python: machine.py:348-363 self.stream（async generator，consumer 用 async for 驱动）
+type streamDriver func(handler func(*swruntime.RuntimeEvent) bool) error
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// machineShutdownTimeoutSeconds 清理步骤的单步窗口。
 	// Python: machine.py:50 SHUTDOWN_TIMEOUT_SECONDS = 5.0
@@ -87,7 +87,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// interactionEvents 需要交互的事件类型（非交互模式下遇到即失败）。
 	// Python: machine.py:51-53 _INTERACTION_EVENTS
@@ -106,6 +105,107 @@ func (e *MachineRunError) Error() string { return e.Message }
 // CodeValue 稳定错误码（对齐 Python 的 error.code）。
 func (e *MachineRunError) CodeValue() string { return e.Code }
 
+var _ = swruntime.RuntimeEvent{}
+
+// executeConsumeStep 步骤 22：按 control 有无分流消费事件流。
+// Python: machine.py:364-372 if control is not None: control.consume(
+//
+//	stream, client=self.client, request=self.request, observe=self.observe)
+//
+// else consume_noninteractive()
+func (m *MachineRun) executeConsumeStep(ctx context.Context, streamFn streamDriver) (bool, error) {
+	if m.control != nil {
+		return m.control.Consume(ctx, streamFn, m.client, m.request, m.Observe)
+	}
+	return m.consumeNoninteractive(streamFn)
+}
+
+// consumeEvents 非交互消费：写事件、归约、计量、检查交互与完成。
+// Python: machine.py:420-436 _MachineRun.consume_noninteractive
+func (m *MachineRun) consumeNoninteractive(streamFn streamDriver) (bool, error) {
+	completed := false
+	var consumeErr error
+	// Python: :425 async for event in stream: —— 逐条消费，不是先攒完再处理
+	handler := func(event *swruntime.RuntimeEvent) bool {
+		// Python: :426 self.observe(event)
+		if observeErr := m.Observe(event); observeErr != nil {
+			consumeErr = observeErr
+			return false
+		}
+		// Python: :427-428 if self.summary.error is not None: return False
+		if m.summary.Error() != nil {
+			return false
+		}
+		// Python: :429-430 if event.ok and (event.is_complete or event_type == "chat.final")
+		if event.OK && (event.IsComplete || event.EventType() == "chat.final") {
+			completed = true
+		}
+		// Python: :431-435 交互事件在非交互模式下直接失败（立刻中止整个运行）
+		if _, needsInteraction := interactionEvents[event.EventType()]; needsInteraction {
+			consumeErr = &MachineRunError{
+				Message: "This command cannot answer interactions; no approval was granted.",
+				Code:    "INTERACTION_REQUIRED",
+			}
+			return false
+		}
+		return true
+	}
+	if streamErr := streamFn(handler); streamErr != nil {
+		// handler 主动停流时引擎可能返回取消类错误，此时以 consumeErr 为准
+		if consumeErr == nil {
+			return completed, streamErr
+		}
+	}
+	// Python: :436 return completed
+	return completed, consumeErr
+}
+
+// Observe 消费一条事件：写输出、归约、计量限额。
+// Python: machine.py:403-418 _MachineRun.observe
+func (m *MachineRun) Observe(event *swruntime.RuntimeEvent) error {
+	// Python: :404 self.writer.write_event(event)
+	//
+	// Python 的 writer.write_event 直接收 RuntimeEvent；Go 的 WriteEvent 收
+	// protocol.OneShotEvent（序列在 writer 内部管理），故此处先归一。
+	if writeErr := m.writer.WriteEvent(oneShotEventOf(event)); writeErr != nil {
+		return writeErr
+	}
+	// Python: :405 self.summary.observe(event)
+	m.summary.Observe(event)
+	// Python: :406-416 limits.observe(event) 命中即抛 MachineRunError
+	if limitCode := m.limits.Observe(event); limitCode != nil {
+		return &MachineRunError{
+			Message: limitMessage(*limitCode),
+			Code:    *limitCode,
+		}
+	}
+	// Python: :417-418 if summary.error is not None: self.fail(normalize(...))
+	if summaryErr := m.summary.Error(); summaryErr != nil {
+		m.Fail(m.NormalizeRunError(summaryErr), string(protocol.StatusFailed), 1)
+	}
+	return nil
+}
+
+// cleanupStep 执行一步清理，失败只记录不阻断。
+// Python: machine.py:438-454 _MachineRun.cleanup_step
+func (m *MachineRun) cleanupStep(ctx context.Context, name string, operation func(context.Context) error) {
+	// Python: :444 async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS)
+	stepCtx, cancel := context.WithTimeout(
+		ctx, time.Duration(machineShutdownTimeoutSeconds*float64(time.Second)))
+	defer cancel()
+
+	if err := operation(stepCtx); err != nil {
+		// Python: :447-448 self.cleanup_errors.append(name) + warning
+		m.cleanupErrors = append(m.cleanupErrors, name)
+		// Python: :449-454 CancelledError 且尚无错误时置 CANCELLED
+		if errors.Is(err, context.Canceled) && m.err == nil {
+			m.Fail(&protocol.RuntimeErrorInfo{Code: "CANCELLED", Message: "Command interrupted."},
+				string(protocol.StatusCancelled), exitCancelled)
+		}
+	}
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewMachineRun 构造一次机器运行。
 // Python: machine.py:148-178 _MachineRun.__init__
 func NewMachineRun(
@@ -639,7 +739,6 @@ func RunWithSignals(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // permissionLevels 把 permissions.tools 转成 RunContext 的二元组列表。
 // Python: machine.py:160-161 tuple(run_input.permissions["tools"].items())
 func permissionLevels(permissions map[string]any) []runtimectx.ToolPermissionLevel {
@@ -753,106 +852,6 @@ func describeError(err error) string {
 		return ""
 	}
 	return fmt.Sprintf("%T", err)
-}
-
-var _ = swruntime.RuntimeEvent{}
-
-// executeConsumeStep 步骤 22：按 control 有无分流消费事件流。
-// Python: machine.py:364-372 if control is not None: control.consume(
-//
-//	stream, client=self.client, request=self.request, observe=self.observe)
-//
-// else consume_noninteractive()
-func (m *MachineRun) executeConsumeStep(ctx context.Context, streamFn streamDriver) (bool, error) {
-	if m.control != nil {
-		return m.control.Consume(ctx, streamFn, m.client, m.request, m.Observe)
-	}
-	return m.consumeNoninteractive(streamFn)
-}
-
-// consumeEvents 非交互消费：写事件、归约、计量、检查交互与完成。
-// Python: machine.py:420-436 _MachineRun.consume_noninteractive
-func (m *MachineRun) consumeNoninteractive(streamFn streamDriver) (bool, error) {
-	completed := false
-	var consumeErr error
-	// Python: :425 async for event in stream: —— 逐条消费，不是先攒完再处理
-	handler := func(event *swruntime.RuntimeEvent) bool {
-		// Python: :426 self.observe(event)
-		if observeErr := m.Observe(event); observeErr != nil {
-			consumeErr = observeErr
-			return false
-		}
-		// Python: :427-428 if self.summary.error is not None: return False
-		if m.summary.Error() != nil {
-			return false
-		}
-		// Python: :429-430 if event.ok and (event.is_complete or event_type == "chat.final")
-		if event.OK && (event.IsComplete || event.EventType() == "chat.final") {
-			completed = true
-		}
-		// Python: :431-435 交互事件在非交互模式下直接失败（立刻中止整个运行）
-		if _, needsInteraction := interactionEvents[event.EventType()]; needsInteraction {
-			consumeErr = &MachineRunError{
-				Message: "This command cannot answer interactions; no approval was granted.",
-				Code:    "INTERACTION_REQUIRED",
-			}
-			return false
-		}
-		return true
-	}
-	if streamErr := streamFn(handler); streamErr != nil {
-		// handler 主动停流时引擎可能返回取消类错误，此时以 consumeErr 为准
-		if consumeErr == nil {
-			return completed, streamErr
-		}
-	}
-	// Python: :436 return completed
-	return completed, consumeErr
-}
-
-// Observe 消费一条事件：写输出、归约、计量限额。
-// Python: machine.py:403-418 _MachineRun.observe
-func (m *MachineRun) Observe(event *swruntime.RuntimeEvent) error {
-	// Python: :404 self.writer.write_event(event)
-	//
-	// Python 的 writer.write_event 直接收 RuntimeEvent；Go 的 WriteEvent 收
-	// protocol.OneShotEvent（序列在 writer 内部管理），故此处先归一。
-	if writeErr := m.writer.WriteEvent(oneShotEventOf(event)); writeErr != nil {
-		return writeErr
-	}
-	// Python: :405 self.summary.observe(event)
-	m.summary.Observe(event)
-	// Python: :406-416 limits.observe(event) 命中即抛 MachineRunError
-	if limitCode := m.limits.Observe(event); limitCode != nil {
-		return &MachineRunError{
-			Message: limitMessage(*limitCode),
-			Code:    *limitCode,
-		}
-	}
-	// Python: :417-418 if summary.error is not None: self.fail(normalize(...))
-	if summaryErr := m.summary.Error(); summaryErr != nil {
-		m.Fail(m.NormalizeRunError(summaryErr), string(protocol.StatusFailed), 1)
-	}
-	return nil
-}
-
-// cleanupStep 执行一步清理，失败只记录不阻断。
-// Python: machine.py:438-454 _MachineRun.cleanup_step
-func (m *MachineRun) cleanupStep(ctx context.Context, name string, operation func(context.Context) error) {
-	// Python: :444 async with asyncio.timeout(SHUTDOWN_TIMEOUT_SECONDS)
-	stepCtx, cancel := context.WithTimeout(
-		ctx, time.Duration(machineShutdownTimeoutSeconds*float64(time.Second)))
-	defer cancel()
-
-	if err := operation(stepCtx); err != nil {
-		// Python: :447-448 self.cleanup_errors.append(name) + warning
-		m.cleanupErrors = append(m.cleanupErrors, name)
-		// Python: :449-454 CancelledError 且尚无错误时置 CANCELLED
-		if errors.Is(err, context.Canceled) && m.err == nil {
-			m.Fail(&protocol.RuntimeErrorInfo{Code: "CANCELLED", Message: "Command interrupted."},
-				string(protocol.StatusCancelled), exitCancelled)
-		}
-	}
 }
 
 // workspaceParams 构造 workspace 相关参数。

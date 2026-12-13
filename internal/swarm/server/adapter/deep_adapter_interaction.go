@@ -111,8 +111,32 @@ type outputHandoff struct {
 	closeErr error
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+// roundVisibleTextMaxChars 降级去重文本上限（够放完整答案，又有界）。
+// Python: interface_deep.py:208 _ROUND_VISIBLE_TEXT_MAX_CHARS
+const roundVisibleTextMaxChars = 256 * 1024
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
+// trackRoundOutputBoundary 给「当前消费的 chunk 属于哪一轮」盖章。
+// Python: interface_deep.py:15542-15573
+//
+// 输出从队列读，active_round 可能已经指向下一个（goal）轮，而本轮的尾巴
+// 还在队列里。逐 chunk 现查会把尾巴误标成 goal，进而把 user 轮的终止 final
+// 降级、把两个答案糊进同一个气泡。所以每轮只在第一个 chunk 采样一次。
+func (d *DeepAdapter) trackRoundOutputBoundary(output *stream.OutputSchema) {
+	if d.streamRoundOutputEnded {
+		d.resetRoundKindLatch()
+	}
+	if d.streamRoundKindLatch == "" {
+		d.streamRoundKindLatch = d.currentInteractionRunKind()
+	}
+	if isRoundTerminalChunkType(output.Type) {
+		d.streamRoundOutputEnded = true
+	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // newOutputHandoff 构造排空屏障。
 func newOutputHandoff(owner *harness.DeepAgent, stream *hschema.InteractionOutputStream) *outputHandoff {
 	return &outputHandoff{owner: owner, stream: stream, drained: make(chan struct{})}
@@ -459,32 +483,6 @@ func (d *DeepAdapter) abortSharedAgentIfSafe(ctx context.Context, normalizedSID,
 	// 直接取消 TaskScheduler 中运行中的任务，注入取消到 await 点。
 	d.cancelSchedulerRunningTasks()
 	return true
-}
-
-// ──────────────────────────── 常量 ────────────────────────────
-
-// roundVisibleTextMaxChars 降级去重文本上限（够放完整答案，又有界）。
-// Python: interface_deep.py:208 _ROUND_VISIBLE_TEXT_MAX_CHARS
-const roundVisibleTextMaxChars = 256 * 1024
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// trackRoundOutputBoundary 给「当前消费的 chunk 属于哪一轮」盖章。
-// Python: interface_deep.py:15542-15573
-//
-// 输出从队列读，active_round 可能已经指向下一个（goal）轮，而本轮的尾巴
-// 还在队列里。逐 chunk 现查会把尾巴误标成 goal，进而把 user 轮的终止 final
-// 降级、把两个答案糊进同一个气泡。所以每轮只在第一个 chunk 采样一次。
-func (d *DeepAdapter) trackRoundOutputBoundary(output *stream.OutputSchema) {
-	if d.streamRoundOutputEnded {
-		d.resetRoundKindLatch()
-	}
-	if d.streamRoundKindLatch == "" {
-		d.streamRoundKindLatch = d.currentInteractionRunKind()
-	}
-	if isRoundTerminalChunkType(output.Type) {
-		d.streamRoundOutputEnded = true
-	}
 }
 
 // isRoundTerminalChunkType 该类型是否为一轮输出的最后一块。

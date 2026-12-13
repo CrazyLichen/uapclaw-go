@@ -29,11 +29,22 @@ type Triple struct {
 	Code string
 }
 
+// projectInfoConfig 选项载体。
+type projectInfoConfig struct {
+	// defaultID 默认项目 ID（非空时按默认项目形状输出）
+	defaultID string
+	// stats 统计载荷
+	stats map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
 // triple 内部别名。
 type triple = Triple
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ProjectInfoOption ProjectInfoPayload 函数式选项（对齐 Python 关键字参数）。
+type ProjectInfoOption func(*projectInfoConfig)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // AttributeSessionProject 返回会话归属的项目 ID：已移除项目返回 ""（调用方跳过），
 // 无归属回退默认项目（work_mode=code → default_code，否则 default）。
 // Python: project_queries.py attribute_session_project（:40-56）。
@@ -413,19 +424,6 @@ func ProjectInfoPayload(project *Project, opts ...ProjectInfoOption) map[string]
 	}
 }
 
-// ──────────────────────────── 项目信息选项 ────────────────────────────
-
-// ProjectInfoOption ProjectInfoPayload 函数式选项（对齐 Python 关键字参数）。
-type ProjectInfoOption func(*projectInfoConfig)
-
-// projectInfoConfig 选项载体。
-type projectInfoConfig struct {
-	// defaultID 默认项目 ID（非空时按默认项目形状输出）
-	defaultID string
-	// stats 统计载荷
-	stats map[string]any
-}
-
 // WithDefaultID 指定默认项目 ID。
 func WithDefaultID(id string) ProjectInfoOption {
 	return func(c *projectInfoConfig) { c.defaultID = id }
@@ -437,7 +435,6 @@ func WithStats(stats map[string]any) ProjectInfoOption {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // splitProjectIds拆分 (visible, removed) 项目 ID 集合。
 // Python: project_queries.py split_project_ids（:157-162）。
 func splitProjectIDs(projects []Project) (map[string]bool, map[string]bool) {

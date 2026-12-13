@@ -18,31 +18,6 @@ import (
 	diagstate "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/orchestration/diagnosis/state"
 )
 
-const logComponentNode = logger.ComponentAgentCore
-
-// retrieveTopK 检索候选集大小（判定输入；业界 rerank 候选 50-75 上限内的
-// 节点侧收敛值——召回/精排在 KB 编排层已按其 TopK 完成）
-const retrieveTopK = 8
-
-// ActionOut 条件边出口动作常量（Execute 返回 outputs["action"] 的取值闭集；
-// 31.9 装配层 router 表驱动消费，禁止魔法串）。
-const (
-	// ActionOutConfirm 单向命中 → ConfirmNode（⤴️31.7，本批缺位走边界出口）
-	ActionOutConfirm = "confirm"
-	// ActionOutUpgradeBusiness history 无命中/超限 → scope 置位 business 升级重查
-	ActionOutUpgradeBusiness = "upgrade_business"
-	// ActionOutAgent business 无命中/超限 → 放行 AgentNode（⤴️31.6，本批缺位走边界出口）
-	ActionOutAgent = "agent"
-)
-
-// QueryRewriteFunc 查询改写执行（13.24 QueryRewriter 包装注入；nil=改写不可用，
-// 走确定性查询照跑——31.4 §4.2 失败降级纪律）。
-// 31.6：携带 DiagnosisState——改写器历史源=History 对话史（真实 SessionModelContext
-// 装配），组装装在 server 侧（buildDiagnosisRewrite），节点侧零感知。
-type QueryRewriteFunc func(ctx context.Context, st *diagstate.DiagnosisState, query string) (string, error)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // KBSearchNode 检索节点（31.5 spec §3 双节点形态：HistoryKBSearchNode /
 // BusinessKBSearchNode 共享同一执行体，差异仅 scope 与无命中终点——
 // 主 spec §3.6"单节点参数化"勘误后的业界对齐形态）。
@@ -71,8 +46,32 @@ type KBSearchNode struct {
 	component string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// QueryRewriteFunc 查询改写执行（13.24 QueryRewriter 包装注入；nil=改写不可用，
+// 走确定性查询照跑——31.4 §4.2 失败降级纪律）。
+// 31.6：携带 DiagnosisState——改写器历史源=History 对话史（真实 SessionModelContext
+// 装配），组装装在 server 侧（buildDiagnosisRewrite），节点侧零感知。
+type QueryRewriteFunc func(ctx context.Context, st *diagstate.DiagnosisState, query string) (string, error)
 
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponentNode = logger.ComponentAgentCore
+
+// retrieveTopK 检索候选集大小（判定输入；业界 rerank 候选 50-75 上限内的
+// 节点侧收敛值——召回/精排在 KB 编排层已按其 TopK 完成）
+const retrieveTopK = 8
+
+// ActionOut 条件边出口动作常量（Execute 返回 outputs["action"] 的取值闭集；
+// 31.9 装配层 router 表驱动消费，禁止魔法串）。
+const (
+	// ActionOutConfirm 单向命中 → ConfirmNode（⤴️31.7，本批缺位走边界出口）
+	ActionOutConfirm = "confirm"
+	// ActionOutUpgradeBusiness history 无命中/超限 → scope 置位 business 升级重查
+	ActionOutUpgradeBusiness = "upgrade_business"
+	// ActionOutAgent business 无命中/超限 → 放行 AgentNode（⤴️31.6，本批缺位走边界出口）
+	ActionOutAgent = "agent"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewHistoryKBSearchNode 构造历史工单库检索节点（sys-diagnosis-history 实例注入）
 func NewHistoryKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 	guidanceRt *guidance.GuidanceRuntime, rewrite QueryRewriteFunc) *KBSearchNode {
@@ -420,7 +419,6 @@ func AggregateCandidates(res []common.RetrievalResult) []diagstate.RootCauseCand
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newKBSearchNode 共享构造（InvokeFn 槽承载 Execute，8.17 基座同款）
 func newKBSearchNode(cfg *diagstate.WorkflowConfig, deps RetrievalDeps,
 	guidanceRt *guidance.GuidanceRuntime, rewrite QueryRewriteFunc,

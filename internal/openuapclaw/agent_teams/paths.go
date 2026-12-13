@@ -14,25 +14,32 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// taskHomeCtxKey 任务级 home 的 context 键（Python ContextVar 私有承载的对应物）。
+type taskHomeCtxKey struct{}
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// agentTeamsSubDir openjiuwen home 下的 agent_teams 子目录
 	agentTeamsSubDir = ".agent_teams"
 )
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// taskHomeCtxKey 任务级 home 的 context 键（Python ContextVar 私有承载的对应物）。
-type taskHomeCtxKey struct{}
+// SKILL_VISIBILITY_FILENAME 团队/成员 Skill 可见性声明文件名。
+// Python: SKILL_VISIBILITY_FILENAME (paths.py:40)
+const SKILL_VISIBILITY_FILENAME = "skills-visibility.json"
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// configuredHome 覆盖的运行时 home 目录
 	configuredHome string
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+var (
+	// configuredGlobalSkillsDir 平台覆盖的全局 Skill 库目录
+	// Python: _configured_global_skills_dir (paths.py:22)
+	configuredGlobalSkillsDir string
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ConfigureHome 覆盖运行时 home 目录。
 // Python: configure_openjiuwen_home(path)
 func ConfigureHome(path string) {
@@ -123,20 +130,6 @@ func IndependentMemberWorkspace(memberName string) string {
 	return filepath.Join(GetHome(), memberName+"_workspace")
 }
 
-// ──────────────────────────── 全局变量（skills 目录覆盖） ────────────────────────────
-
-var (
-	// configuredGlobalSkillsDir 平台覆盖的全局 Skill 库目录
-	// Python: _configured_global_skills_dir (paths.py:22)
-	configuredGlobalSkillsDir string
-)
-
-// ──────────────────────────── 导出函数（skills 可见性） ────────────────────────────
-
-// SKILL_VISIBILITY_FILENAME 团队/成员 Skill 可见性声明文件名。
-// Python: SKILL_VISIBILITY_FILENAME (paths.py:40)
-const SKILL_VISIBILITY_FILENAME = "skills-visibility.json"
-
 // ConfigureGlobalSkillsDir 把全局唯一的 Skill 库指到宿主拥有的目录。
 // Python: configure_global_skills_dir (paths.py:82-94)
 func ConfigureGlobalSkillsDir(path string) {
@@ -181,8 +174,6 @@ func MemberSkillVisibilityPath(teamName, memberName string) string {
 func TeamSkillVisibilityPath(teamName string) string {
 	return filepath.Join(TeamWorkspaceDir(teamName), SKILL_VISIBILITY_FILENAME)
 }
-
-// ──────────────────────────── 导出函数（25.7 T1 新增段） ────────────────────────────
 
 // SafePathSegment 返回不受信字符串的规范文件系统安全形式。
 // Python: paths.py safe_path_segment(value, fallback="_") (:272-274)
@@ -236,8 +227,7 @@ func ProjectWorktreeHash(projectDir string) (string, error) {
 	return hex.EncodeToString(digest[:])[:12], nil
 }
 
-// ──────────────────────────── 非导出函数（25.7 T1 新增段） ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // safeSegment 把不受信字符串净化为单段安全路径。
 // Python: paths.py _safe_segment(value, fallback="_") (:249-270)
 //

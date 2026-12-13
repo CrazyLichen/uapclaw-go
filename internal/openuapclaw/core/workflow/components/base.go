@@ -2,26 +2,6 @@ package components
 
 import "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/ability"
 
-// ComponentAbility 组件能力枚举：本体在 ability 叶包（破环迁移，偏差 D-17-8），
-// 此处别名保持 components.ComponentAbility 锚点（别名不产生新类型，
-// 与 ability.ComponentAbility 为同一类型身份）。
-// Python: openjiuwen/core/workflow/components/base.py ComponentAbility(Enum)
-type ComponentAbility = ability.ComponentAbility
-
-// 能力成员常量别名（本体见 ability 包）
-const (
-	// ComponentAbilityInvoke 同步批处理（batch in, batch out）
-	ComponentAbilityInvoke = ability.ComponentAbilityInvoke
-	// ComponentAbilityStream 流式输出（batch in, stream out）
-	ComponentAbilityStream = ability.ComponentAbilityStream
-	// ComponentAbilityCollect 聚合输出（stream in, batch out）
-	ComponentAbilityCollect = ability.ComponentAbilityCollect
-	// ComponentAbilityTransform 流到流（stream in, stream out）
-	ComponentAbilityTransform = ability.ComponentAbilityTransform
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // WorkflowComponentMetadata 组件元数据
 // Python: components/base.py:43-46 (WorkflowComponentMetadata dataclass)
 type WorkflowComponentMetadata struct {
@@ -51,8 +31,27 @@ type ComponentState struct {
 	Status any
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ComponentAbility 组件能力枚举：本体在 ability 叶包（破环迁移，偏差 D-17-8），
+// 此处别名保持 components.ComponentAbility 锚点（别名不产生新类型，
+// 与 ability.ComponentAbility 为同一类型身份）。
+// Python: openjiuwen/core/workflow/components/base.py ComponentAbility(Enum)
+type ComponentAbility = ability.ComponentAbility
 
+// ──────────────────────────── 常量 ────────────────────────────
+// 能力成员常量别名（本体见 ability 包）
+const (
+	// ComponentAbilityInvoke 同步批处理（batch in, batch out）
+	ComponentAbilityInvoke = ability.ComponentAbilityInvoke
+	// ComponentAbilityStream 流式输出（batch in, stream out）
+	ComponentAbilityStream = ability.ComponentAbilityStream
+	// ComponentAbilityCollect 聚合输出（stream in, batch out）
+	ComponentAbilityCollect = ability.ComponentAbilityCollect
+	// ComponentAbilityTransform 流到流（stream in, stream out）
+	ComponentAbilityTransform = ability.ComponentAbilityTransform
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // AbilityValues 返回全部能力成员（委托 ability 叶包，锚点保持）
 func AbilityValues() []ComponentAbility {
 	return ability.AbilityValues()

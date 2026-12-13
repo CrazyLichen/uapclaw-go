@@ -12,6 +12,32 @@ import (
 // 归属偏差 O-1：本文件对应 gateway/extensions/video_duplex/backend/tasks/bridge.py，
 // Go 侧归入 duplex/tasks 包（spec §已知偏差登记）。
 
+// GatewayTaskEndpoint 既有 E2A push/ACK 通道上的网关检查点命令端点。
+// 对齐 bridge.py:16-75 GatewayTaskEndpoint（唯一检查点写入方，校验与变更原子）。
+type GatewayTaskEndpoint struct {
+	store *TaskStore
+	id    string
+
+	mu sync.Mutex
+}
+
+// CheckpointFrame 检查点命令帧（bridge 传输载荷；批 2 补移植 video_task/bridge.py 的
+// RemoteTaskEndpoint/resolve_checkpoint_ack 时对齐其消费方）。
+// Python 侧无对应实现：Python 经 e2a chunk 传递，Go 以显式形状在桥上承载。
+type CheckpointFrame struct {
+	// EventType 事件类型
+	EventType string
+	// ChannelID 渠道标识
+	ChannelID string
+	// RequestID 请求标识
+	RequestID string
+	// SessionID 会话标识
+	SessionID string
+	// Payload 帧载荷（即检查点命令）
+	Payload map[string]any
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // DuplexVideoToolChannelID 双工任务渠道标识（与 duplex 包 VideoToolChannelID 同值）。
 // Python 侧无对应实现：Python 直接引用 video_search.VIDEO_TOOL_CHANNEL_ID，
 // tasks 包不能反向导入 duplex，Go 以镜像常量表达。
@@ -25,23 +51,14 @@ const BridgeEvent = "voice.task.command"
 // 对齐 bridge.py:13 ACK_TIMEOUT=15。
 const AckTimeout = 15 * time.Second
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// GatewayTaskEndpoint 既有 E2A push/ACK 通道上的网关检查点命令端点。
-// 对齐 bridge.py:16-75 GatewayTaskEndpoint（唯一检查点写入方，校验与变更原子）。
-type GatewayTaskEndpoint struct {
-	store *TaskStore
-	id    string
-
-	mu sync.Mutex
-}
-
+// ──────────────────────────── 全局变量 ────────────────────────────
 // endpointRegistry 端点注册表（弱引用 → Go 显式登记）。
 // 对齐 bridge.py:14 _endpoints WeakValueDictionary。
 var endpointRegistry = map[string]*GatewayTaskEndpoint{}
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+var _ = fmt.Sprintf
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewGatewayTaskEndpoint 创建并登记端点。
 // 对齐 bridge.py:18-22 __init__。
 func NewGatewayTaskEndpoint(store *TaskStore) (*GatewayTaskEndpoint, error) {
@@ -168,22 +185,6 @@ func (e *GatewayTaskEndpoint) Execute(command map[string]any) (map[string]any, e
 	return result, err
 }
 
-// CheckpointFrame 检查点命令帧（bridge 传输载荷；批 2 补移植 video_task/bridge.py 的
-// RemoteTaskEndpoint/resolve_checkpoint_ack 时对齐其消费方）。
-// Python 侧无对应实现：Python 经 e2a chunk 传递，Go 以显式形状在桥上承载。
-type CheckpointFrame struct {
-	// EventType 事件类型
-	EventType string
-	// ChannelID 渠道标识
-	ChannelID string
-	// RequestID 请求标识
-	RequestID string
-	// SessionID 会话标识
-	SessionID string
-	// Payload 帧载荷（即检查点命令）
-	Payload map[string]any
-}
-
 // HandleCheckpointPush 消费内部任务帧（先于普通用户消息投递）。
 // 对齐 bridge.py:77-107 handle_checkpoint_push。
 // sendAck 为确认投递函数（Python client.send_request 的窄化注入）。
@@ -233,7 +234,6 @@ func HandleCheckpointPush(frame CheckpointFrame, sendAck func(params map[string]
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // pendingOnly 过滤 pending 状态变更（对齐 :62 result = {"changes": changes} 的 claimed 集合）。
 func pendingOnly(changes []any) []any {
 	out := []any{}
@@ -245,5 +245,3 @@ func pendingOnly(changes []any) []any {
 	}
 	return out
 }
-
-var _ = fmt.Sprintf

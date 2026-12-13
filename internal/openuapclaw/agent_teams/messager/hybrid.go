@@ -20,15 +20,6 @@ import (
 	atevents "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema/events"
 )
 
-// logComponent 组件常量。
-const hybridLogComponent = logger.ComponentTeam
-
-// hybridHeartbeatInterval WS 心跳间隔。
-// Python: ws_connect(heartbeat=30.0)（hybrid.py:48）
-const hybridHeartbeatInterval = 30 * time.Second
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // WebSocketEventPublisher 经配置的 Gateway 中继发布标准团队事件。
 // Python: WebSocketEventPublisher (hybrid.py:38-129)
 type WebSocketEventPublisher struct {
@@ -45,6 +36,37 @@ type WebSocketEventPublisher struct {
 	conn *websocket.Conn
 }
 
+// HybridMessager 仅支持发布的 messager：外部进程经 Gateway 中继发布团队事件。
+// subscribe/send 等入站面全部不支持（Python 同款 NotImplementedError）。
+// Python: HybridMessager (hybrid.py:135-170)
+type HybridMessager struct {
+	// publisher 出站发布器
+	publisher EventPublisher
+	// senderID 发布时回填的发送者节点 ID
+	senderID string
+}
+
+// EventPublisher 出站事件发布器抽象（协议接口）。
+// Python: EventPublisher Protocol (hybrid.py:20-28)
+type EventPublisher interface {
+	Start(ctx context.Context) error
+	Stop(ctx context.Context) error
+	Publish(ctx context.Context, topicID string, message *atevents.EventMessage) error
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件常量。
+const hybridLogComponent = logger.ComponentTeam
+
+// hybridHeartbeatInterval WS 心跳间隔。
+// Python: ws_connect(heartbeat=30.0)（hybrid.py:48）
+const hybridHeartbeatInterval = 30 * time.Second
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// 编译期检查：满足 Messager 接口。
+var _ Messager = (*HybridMessager)(nil)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewWebSocketEventPublisher 构造发布器。
 // Python: __init__ (hybrid.py:41-53)
 func NewWebSocketEventPublisher(url, sessionID, teamName string, requestTimeout float64) *WebSocketEventPublisher {
@@ -187,45 +209,6 @@ func (p *WebSocketEventPublisher) awaitAck(requestID string, deadline time.Durat
 	}
 }
 
-// keepAlive 以 ping 帧维持连接活性（gorilla 无内建 heartbeat）。
-// Python 侧无对应实现：aiohttp ws_connect(heartbeat=30.0) 内建；
-// Go 侧以独立 goroutine 补齐同等的保活语义。
-func keepAlive(conn *websocket.Conn) {
-	ticker := time.NewTicker(hybridHeartbeatInterval)
-	defer ticker.Stop()
-	for range ticker.C {
-		if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)); err != nil {
-			return
-		}
-	}
-}
-
-// requestID 生成单次发布的请求标识。
-// Python: f"team-event-{uuid.uuid4()}"（hybrid.py:98）
-func requestID() string {
-	return "team-event-" + strings.ReplaceAll(uuid.New().String(), "-", "")
-}
-
-// ──────────────────────────── HybridMessager ────────────────────────────
-
-// HybridMessager 仅支持发布的 messager：外部进程经 Gateway 中继发布团队事件。
-// subscribe/send 等入站面全部不支持（Python 同款 NotImplementedError）。
-// Python: HybridMessager (hybrid.py:135-170)
-type HybridMessager struct {
-	// publisher 出站发布器
-	publisher EventPublisher
-	// senderID 发布时回填的发送者节点 ID
-	senderID string
-}
-
-// EventPublisher 出站事件发布器抽象（协议接口）。
-// Python: EventPublisher Protocol (hybrid.py:20-28)
-type EventPublisher interface {
-	Start(ctx context.Context) error
-	Stop(ctx context.Context) error
-	Publish(ctx context.Context, topicID string, message *atevents.EventMessage) error
-}
-
 // NewHybridMessager 构造 publish-only messager。
 // Python: __init__ (hybrid.py:141-144)
 func NewHybridMessager(publisher EventPublisher, senderID string) *HybridMessager {
@@ -285,12 +268,29 @@ func (m *HybridMessager) UnregisterDirectMessageHandler(_ context.Context) error
 	return errHybridPublishOnly("unregister_direct_message_handler")
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// keepAlive 以 ping 帧维持连接活性（gorilla 无内建 heartbeat）。
+// Python 侧无对应实现：aiohttp ws_connect(heartbeat=30.0) 内建；
+// Go 侧以独立 goroutine 补齐同等的保活语义。
+func keepAlive(conn *websocket.Conn) {
+	ticker := time.NewTicker(hybridHeartbeatInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(time.Second)); err != nil {
+			return
+		}
+	}
+}
+
+// requestID 生成单次发布的请求标识。
+// Python: f"team-event-{uuid.uuid4()}"（hybrid.py:98）
+func requestID() string {
+	return "team-event-" + strings.ReplaceAll(uuid.New().String(), "-", "")
+}
+
 // errHybridPublishOnly 构造 publish-only 拒绝错误。
 // Python: NotImplementedError(f"HybridMessager only supports publishing")
 func errHybridPublishOnly(op string) error {
 	logger.Warn(hybridLogComponent).Str("op", op).Msg("HybridMessager only supports publishing")
 	return fmt.Errorf("HybridMessager only supports publishing")
 }
-
-// 编译期检查：满足 Messager 接口。
-var _ Messager = (*HybridMessager)(nil)

@@ -22,14 +22,14 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// recentCategories 近期类目集（topic_pipeline.py:232）。
-var recentCategories = map[string]bool{
-	"profile_recent_progress": true, "project_domain_progress": true,
+// d7RankedInterest 全局生成的富秩兴趣（RankedStarterInterest 的 asdict 形态）。
+type d7RankedInterest struct {
+	id      string
+	summary string
+	rank    int
 }
 
-// retainedMinimumRemainingSeconds 携带卡的最短剩余寿命（:212 继承）。
-var retainedMinimumRemainingSeconds = V6BackgroundGenerationDeadlineSeconds
-
+// ──────────────────────────── 常量 ────────────────────────────
 // V6BackgroundGenerationDeadlineSeconds 生成时限（topic_service.py:96）。
 const V6BackgroundGenerationDeadlineSeconds = 300.0
 
@@ -743,6 +743,16 @@ func (p *TopicPipeline) RetainedContinuationPlans(snapshot *V6ContextSnapshot,
 	return plans
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// recentCategories 近期类目集（topic_pipeline.py:232）。
+var recentCategories = map[string]bool{
+	"profile_recent_progress": true, "project_domain_progress": true,
+}
+
+// retainedMinimumRemainingSeconds 携带卡的最短剩余寿命（:212 继承）。
+var retainedMinimumRemainingSeconds = V6BackgroundGenerationDeadlineSeconds
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ValidateGlobalInterestCandidates 全局兴趣候选校验
 // （topic_pipeline.py:6896-6977）。破坏槽血缘的决策单独丢弃；每槽恰一次
 // 决策，只有写下的槽成为候选。
@@ -949,14 +959,6 @@ func ValidateRecentCandidates(response any, ranked []RankedInterest,
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// d7RankedInterest 全局生成的富秩兴趣（RankedStarterInterest 的 asdict 形态）。
-type d7RankedInterest struct {
-	id      string
-	summary string
-	rank    int
-}
-
 // d7ToRankedInterest 转秩形态。
 func d7ToRankedInterest(ranked []d7RankedInterest) []RankedInterest {
 	out := make([]RankedInterest, 0, len(ranked))

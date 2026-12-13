@@ -58,34 +58,6 @@ type GraphInterrupt struct {
 	Interrupts []Interrupt
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// MessageKind 消息种类判别式。
-// 零值（空串）表示未设置种类：此时任何通道都拒绝接收，等价于 Python 基类
-// Message 实例不被任一 isinstance 命中。Python 无此概念（靠 isinstance 判别）。
-type MessageKind string
-
-const (
-	// KindTrigger 1→N 激活消息
-	KindTrigger MessageKind = "trigger"
-	// KindBarrier N→1 汇聚消息
-	KindBarrier MessageKind = "barrier"
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// NewTriggerMessage 构造激活消息（1→N）。
-// Python: TriggerMessage(sender, target)
-func NewTriggerMessage(sender, target string) Message {
-	return Message{Sender: sender, Target: target, kind: KindTrigger}
-}
-
-// NewBarrierMessage 构造汇聚消息（N→1）。
-// Python: BarrierMessage(sender, target)
-func NewBarrierMessage(sender, target string) Message {
-	return Message{Sender: sender, Target: target, kind: KindBarrier}
-}
-
 // messageJSON Message 的 JSON 形态（Go 侧内部存储格式，Python pickle 无对应物，偏差 D-10'）
 type messageJSON struct {
 	Sender  string      `json:"sender"`
@@ -128,6 +100,33 @@ func (m Message) Copy() Message {
 	c := Message{Sender: m.Sender, Target: m.Target, Payload: m.Payload}
 	c.kind = m.kind
 	return c
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// MessageKind 消息种类判别式。
+// 零值（空串）表示未设置种类：此时任何通道都拒绝接收，等价于 Python 基类
+// Message 实例不被任一 isinstance 命中。Python 无此概念（靠 isinstance 判别）。
+type MessageKind string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// KindTrigger 1→N 激活消息
+	KindTrigger MessageKind = "trigger"
+	// KindBarrier N→1 汇聚消息
+	KindBarrier MessageKind = "barrier"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// NewTriggerMessage 构造激活消息（1→N）。
+// Python: TriggerMessage(sender, target)
+func NewTriggerMessage(sender, target string) Message {
+	return Message{Sender: sender, Target: target, kind: KindTrigger}
+}
+
+// NewBarrierMessage 构造汇聚消息（N→1）。
+// Python: BarrierMessage(sender, target)
+func NewBarrierMessage(sender, target string) Message {
+	return Message{Sender: sender, Target: target, kind: KindBarrier}
 }
 
 // PanicGraphInterrupt 触发图级中断 panic。

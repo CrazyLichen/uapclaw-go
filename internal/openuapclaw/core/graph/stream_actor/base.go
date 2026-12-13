@@ -15,10 +15,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/workflow/components/ability"
 )
 
-const logComponent = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // StreamConsumer 流式消费者接口，由 8.11 Vertex 实现。
 // Python: base.py StreamConsumer(ABC) 三抽象方法。
 type StreamConsumer interface {
@@ -125,8 +121,10 @@ type payloadQueue struct {
 	closed   bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const logComponent = logger.ComponentAgentCore
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewStreamGraph 创建流式节点注册表
 func NewStreamGraph() *StreamGraph {
 	return &StreamGraph{streamNodes: map[string]StreamConsumer{}}
@@ -495,7 +493,6 @@ func (r *StreamReader) Next(ctx context.Context) (any, bool) {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newPayloadQueue 创建无界队列
 func newPayloadQueue() *payloadQueue {
 	return &payloadQueue{cond: make(chan struct{})}

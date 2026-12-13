@@ -135,8 +135,117 @@ type SearchHit struct {
 	Enabled bool `json:"enabled"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// SearchEvent 检索流式事件（kb.search.stream 载荷，31.5 收编批）：phase =
+// started / hits / answer_delta / done / error。对齐 WK 聊天流式检索呈现
+// （RagPipelineProgress：检索中 → 命中上屏 → 答案流式）——检索测试面板不再
+// 同步阻塞等全量结果。
+type SearchEvent struct {
+	// SearchID 流次标识（发起 RPC 应答下发，前端按此过滤事件）
+	SearchID string `json:"search_id"`
+	// Phase 事件相位
+	Phase string `json:"phase"`
+	// Hits 命中列表（phase=hits 时有值）
+	Hits []SearchHit `json:"hits,omitempty"`
+	// Delta 答案增量文本（phase=answer_delta 时有值）
+	Delta string `json:"delta,omitempty"`
+	// Answer 完整答案（phase=done 时有值，兜底校验用）
+	Answer string `json:"answer,omitempty"`
+	// Refs 引用映射（phase=done 时有值）
+	Refs []SearchAnswerRef `json:"refs,omitempty"`
+	// Error 错误信息（phase=error 时有值）
+	Error string `json:"error,omitempty"`
+	// ErrorCode 业务错误码（phase=error 时有值；KB_NOT_FOUND 等前端分流消费）
+	ErrorCode string `json:"error_code,omitempty"`
+}
 
+// StreamTest 流式检索编排：started → hits（检索定稿一次性上屏）→
+// answer_delta（LLM 流式增量）→ done（完整答案 + 引用映射）/ error。
+// 0 结果不调 LLM（对齐 WeKnora CLI 语义：0 结果给诊断提示而非空答案）。
+func (s *SearchService) StreamTest(ctx context.Context, req SearchTestRequest, searchID string, emit func(SearchEvent)) error {
+	push := func(ev SearchEvent) {
+		ev.SearchID = searchID
+		emit(ev)
+	}
+	push(SearchEvent{Phase: "started"})
+	start := time.Now()
+	hits, err := s.retrieve(ctx, req)
+	if err != nil {
+		// 取消定位（2026-12-07）：streamCtx 独立于请求（Background+5min），运行期
+		// Canceled 必有外部取消源——区分超时/取消并记录耗时，定位检索测试面板
+		// 触发的 embedding context canceled 归属
+		if errors.Is(err, context.Canceled) {
+			logger.Error(logComponent).Str("event_type", "KB_SEARCH_CANCELED").
+				Str("method", "SearchService.StreamTest").
+				Int64("elapsed_ms", time.Since(start).Milliseconds()).
+				Str("ctx_err", fmt.Sprint(ctx.Err())).
+				Msg("search stream ctx canceled mid-retrieval (external cancel source)")
+		}
+		logger.Error(logComponent).Str("event_type", "KB_SEARCH_ERROR").
+			Str("method", "SearchService.StreamTest").Err(err).
+			Msg("kb search stream retrieve failed")
+		push(SearchEvent{Phase: "error", Error: err.Error(), ErrorCode: searchEventErrCode(err)})
+		return err
+	}
+	push(SearchEvent{Phase: "hits", Hits: hits})
+	if !req.WithAnswer || len(hits) == 0 {
+		push(SearchEvent{Phase: "done"})
+		return nil
+	}
+	answer, refs, aerr := s.streamAnswer(ctx, req.Query, hits, push)
+	if aerr != nil {
+		push(SearchEvent{Phase: "error", Error: aerr.Error(), ErrorCode: searchEventErrCode(aerr), Hits: hits})
+		return aerr
+	}
+	push(SearchEvent{Phase: "done", Answer: answer, Refs: refs, Hits: hits})
+	return nil
+}
+
+// streamAnswer 答案流式生成（2026-12-05 spec §1.2-§1.4 的流式版）：hits 拼
+// 上下文 → WeKnora default_kb 系统消息 + default_context 用户消息 → 主模型
+// Stream 调用逐增量 emit；prompt 对齐 enhance 链路（enhanceLLMHook("") 回落）。
+func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
+	client, _ := enhanceLLMHook("")
+	if client == nil {
+		return "", nil, fmt.Errorf("generate answer: LLM 未装配（config.yaml 无默认模型）")
+	}
+	system, user, err := RenderSearchAnswerPrompts("中文", BuildSearchAnswerContext(hits), query, time.Now())
+	if err != nil {
+		return "", nil, err
+	}
+	chunks, serr := client.Stream(ctx, model_clients.NewMessagesParam(
+		llmschema.NewSystemMessage(system), llmschema.NewUserMessage(user)))
+	if serr != nil {
+		logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
+			Str("method", "SearchService.streamAnswer").
+			Int("hits_count", len(hits)).Bool("with_answer", true).Err(serr).
+			Msg("kb search answer stream open failed")
+		return "", nil, serr
+	}
+	var b strings.Builder
+	for chunk := range chunks {
+		if chunk == nil {
+			continue
+		}
+		if chunk.StreamError != nil {
+			logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
+				Str("method", "SearchService.streamAnswer").
+				Int("hits_count", len(hits)).Bool("with_answer", true).Err(chunk.StreamError).
+				Msg("kb search answer stream failed")
+			return "", nil, chunk.StreamError
+		}
+		if text := chunk.Content.Text(); text != "" {
+			b.WriteString(text)
+			emit(SearchEvent{Phase: "answer_delta", Delta: text})
+		}
+	}
+	refs := make([]SearchAnswerRef, 0, len(hits))
+	for i := range hits {
+		refs = append(refs, SearchAnswerRef{Ref: i + 1, ChunkID: hits[i].ChunkID, DocID: hits[i].DocID})
+	}
+	return b.String(), refs, nil
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewSearchService 构造 SearchService
 func NewSearchService(store *Store, kbFactory *RetrievalKBFactory) *SearchService {
 	return &SearchService{store: store, kbFactory: kbFactory}
@@ -421,116 +530,7 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 	return hits, nil
 }
 
-// SearchEvent 检索流式事件（kb.search.stream 载荷，31.5 收编批）：phase =
-// started / hits / answer_delta / done / error。对齐 WK 聊天流式检索呈现
-// （RagPipelineProgress：检索中 → 命中上屏 → 答案流式）——检索测试面板不再
-// 同步阻塞等全量结果。
-type SearchEvent struct {
-	// SearchID 流次标识（发起 RPC 应答下发，前端按此过滤事件）
-	SearchID string `json:"search_id"`
-	// Phase 事件相位
-	Phase string `json:"phase"`
-	// Hits 命中列表（phase=hits 时有值）
-	Hits []SearchHit `json:"hits,omitempty"`
-	// Delta 答案增量文本（phase=answer_delta 时有值）
-	Delta string `json:"delta,omitempty"`
-	// Answer 完整答案（phase=done 时有值，兜底校验用）
-	Answer string `json:"answer,omitempty"`
-	// Refs 引用映射（phase=done 时有值）
-	Refs []SearchAnswerRef `json:"refs,omitempty"`
-	// Error 错误信息（phase=error 时有值）
-	Error string `json:"error,omitempty"`
-	// ErrorCode 业务错误码（phase=error 时有值；KB_NOT_FOUND 等前端分流消费）
-	ErrorCode string `json:"error_code,omitempty"`
-}
-
-// StreamTest 流式检索编排：started → hits（检索定稿一次性上屏）→
-// answer_delta（LLM 流式增量）→ done（完整答案 + 引用映射）/ error。
-// 0 结果不调 LLM（对齐 WeKnora CLI 语义：0 结果给诊断提示而非空答案）。
-func (s *SearchService) StreamTest(ctx context.Context, req SearchTestRequest, searchID string, emit func(SearchEvent)) error {
-	push := func(ev SearchEvent) {
-		ev.SearchID = searchID
-		emit(ev)
-	}
-	push(SearchEvent{Phase: "started"})
-	start := time.Now()
-	hits, err := s.retrieve(ctx, req)
-	if err != nil {
-		// 取消定位（2026-12-07）：streamCtx 独立于请求（Background+5min），运行期
-		// Canceled 必有外部取消源——区分超时/取消并记录耗时，定位检索测试面板
-		// 触发的 embedding context canceled 归属
-		if errors.Is(err, context.Canceled) {
-			logger.Error(logComponent).Str("event_type", "KB_SEARCH_CANCELED").
-				Str("method", "SearchService.StreamTest").
-				Int64("elapsed_ms", time.Since(start).Milliseconds()).
-				Str("ctx_err", fmt.Sprint(ctx.Err())).
-				Msg("search stream ctx canceled mid-retrieval (external cancel source)")
-		}
-		logger.Error(logComponent).Str("event_type", "KB_SEARCH_ERROR").
-			Str("method", "SearchService.StreamTest").Err(err).
-			Msg("kb search stream retrieve failed")
-		push(SearchEvent{Phase: "error", Error: err.Error(), ErrorCode: searchEventErrCode(err)})
-		return err
-	}
-	push(SearchEvent{Phase: "hits", Hits: hits})
-	if !req.WithAnswer || len(hits) == 0 {
-		push(SearchEvent{Phase: "done"})
-		return nil
-	}
-	answer, refs, aerr := s.streamAnswer(ctx, req.Query, hits, push)
-	if aerr != nil {
-		push(SearchEvent{Phase: "error", Error: aerr.Error(), ErrorCode: searchEventErrCode(aerr), Hits: hits})
-		return aerr
-	}
-	push(SearchEvent{Phase: "done", Answer: answer, Refs: refs, Hits: hits})
-	return nil
-}
-
-// streamAnswer 答案流式生成（2026-12-05 spec §1.2-§1.4 的流式版）：hits 拼
-// 上下文 → WeKnora default_kb 系统消息 + default_context 用户消息 → 主模型
-// Stream 调用逐增量 emit；prompt 对齐 enhance 链路（enhanceLLMHook("") 回落）。
-func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
-	client, _ := enhanceLLMHook("")
-	if client == nil {
-		return "", nil, fmt.Errorf("generate answer: LLM 未装配（config.yaml 无默认模型）")
-	}
-	system, user, err := RenderSearchAnswerPrompts("中文", BuildSearchAnswerContext(hits), query, time.Now())
-	if err != nil {
-		return "", nil, err
-	}
-	chunks, serr := client.Stream(ctx, model_clients.NewMessagesParam(
-		llmschema.NewSystemMessage(system), llmschema.NewUserMessage(user)))
-	if serr != nil {
-		logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
-			Str("method", "SearchService.streamAnswer").
-			Int("hits_count", len(hits)).Bool("with_answer", true).Err(serr).
-			Msg("kb search answer stream open failed")
-		return "", nil, serr
-	}
-	var b strings.Builder
-	for chunk := range chunks {
-		if chunk == nil {
-			continue
-		}
-		if chunk.StreamError != nil {
-			logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
-				Str("method", "SearchService.streamAnswer").
-				Int("hits_count", len(hits)).Bool("with_answer", true).Err(chunk.StreamError).
-				Msg("kb search answer stream failed")
-			return "", nil, chunk.StreamError
-		}
-		if text := chunk.Content.Text(); text != "" {
-			b.WriteString(text)
-			emit(SearchEvent{Phase: "answer_delta", Delta: text})
-		}
-	}
-	refs := make([]SearchAnswerRef, 0, len(hits))
-	for i := range hits {
-		refs = append(refs, SearchAnswerRef{Ref: i + 1, ChunkID: hits[i].ChunkID, DocID: hits[i].DocID})
-	}
-	return b.String(), refs, nil
-}
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // searchEventErrCode 检索错误 → 业务码（前端分流消费；同 handle 层同步映射口径）
 func searchEventErrCode(err error) string {
 	if errors.Is(err, ErrKBNotFound) {

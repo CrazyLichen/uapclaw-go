@@ -63,6 +63,7 @@ type TeamJoinDescriptor struct {
 	WorkspacePath string `json:"workspace_path,omitempty"`
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
 // teamWorkspaceConfig 对 workspace 配置的本地别名引用，保持与
 // team_workspace.TeamWorkspaceConfig 一致的序列化形状。
 //
@@ -70,7 +71,6 @@ type TeamJoinDescriptor struct {
 type teamWorkspaceConfig = team_workspace.TeamWorkspaceConfig
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// TeamJoinEnv 携带 JSON 描述符的唯一环境变量。
 	// Python: TEAM_JOIN_ENV (external/descriptor.py:26)
@@ -83,6 +83,7 @@ const (
 	OpenuapclawHomeEnv = "OPENUAPCLAW_HOME"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // MCPServerEnvVars Codex MCP server 子进程必须从其 Codex App Server 父进程
 // 继承的环境变量。Codex 的 mcp_servers.<key>.env_vars 是白名单——只有列出的
 // 名字能进入 MCP server 进程——所以 server 需要的共享 DB、#file# 内容解引用、
@@ -135,6 +136,9 @@ func (d *TeamJoinDescriptor) ToEnv() map[string]string {
 	return map[string]string{TeamJoinEnv: d.ToJSON()}
 }
 
+var osEnvMu sync.Mutex
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // TeamJoinDescriptorFromJSON 从 JSON 字符串解析描述符。
 // 报文非法时报 AGENT_TEAM_CONFIG_INVALID（对齐 Python ValidationError 分支）；
 // pydantic required 字段（session_id/team_name/member_name，descriptor.py:116-118）
@@ -292,7 +296,6 @@ func WithHomeEnv(env map[string]string) map[string]string {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // osEnvelope 快照进程环境变量（from_env 的默认来源）。
 // Python os.environ 的 Go 等价物；加锁仅保护 map 构建过程。
 func osEnvelope() map[string]string {
@@ -306,5 +309,3 @@ func osEnvelope() map[string]string {
 	}
 	return out
 }
-
-var osEnvMu sync.Mutex

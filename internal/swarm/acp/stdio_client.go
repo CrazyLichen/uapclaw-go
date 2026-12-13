@@ -85,8 +85,11 @@ type AcpStdioClient struct {
 	closeErr error
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ChatOption Chat 可选项。
+type ChatOption func(*chatConfig)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ──────────────────────────── 导出函数 ────────────────────────────// NewAcpStdioClient 构造客户端。
 // env 为 profile env map（Python dict），内部经 BuildAcpSubprocessEnv 合成。
 // Python: __init__ (stdio_client.py L222-238)
@@ -393,9 +396,6 @@ func (c *AcpStdioClient) Close() error {
 	})
 	return c.closeErr
 }
-
-// ChatOption Chat 可选项。
-type ChatOption func(*chatConfig)
 
 // WithChatTimeout 设置 Chat 超时。
 func WithChatTimeout(d time.Duration) ChatOption {
@@ -719,6 +719,7 @@ func (c *AcpStdioClient) updates() chan string {
 	return c.updatesCh
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // resolvedSessionRoot 会话根目录（realpath(abspath(expanduser(cwd)))，空则 getcwd）。
 // Python: _resolved_session_root (L135-138)
 func resolvedSessionRoot(clientCwd string) string {

@@ -10,11 +10,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
 )
 
-// DefaultMaxLoopNumber 数组循环长度兜底上限（array.py:10 DEFAULT_MAX_LOOP_NUMBER=1000）
-const DefaultMaxLoopNumber = 1000
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ArrayCondition 数组条件（死代码，拍板 1 复刻；array.py:12-27）。
 // 鸭子怪癖逐字保留：invoke 按 inputs.get(key, []) 取数组，而 inputs 恒按
 // input_schema 取——min_length 实际不随构造期 arrays 变（Python 如此，不修）。
@@ -24,6 +19,20 @@ type ArrayCondition struct {
 	arrays map[string]any
 }
 
+// ArrayConditionInSession 会话版数组条件（loop_comp.py:177 消费；array.py:29-60）。
+type ArrayConditionInSession struct {
+	BaseCondition
+	// arrays 构造期数组映射（Python self._arrays）
+	arrays map[string]any
+	// minLength 构造期算出的最短数组长度（array.py:33 self._min_length = _check_arrays）
+	minLength int
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
+// DefaultMaxLoopNumber 数组循环长度兜底上限（array.py:10 DEFAULT_MAX_LOOP_NUMBER=1000）
+const DefaultMaxLoopNumber = 1000
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewArrayCondition 构造（array.py:13-15：super().__init__(arrays) 传 input_schema）。
 func NewArrayCondition(arrays map[string]any, inputSchema any) *ArrayCondition {
 	c := &ArrayCondition{arrays: arrays}
@@ -67,15 +76,6 @@ func (c *ArrayCondition) invokeImpl(_ context.Context, inputs map[string]any, se
 		return false, nil, err
 	}
 	return true, updates, nil // Python: return True, io_updates（tuple）
-}
-
-// ArrayConditionInSession 会话版数组条件（loop_comp.py:177 消费；array.py:29-60）。
-type ArrayConditionInSession struct {
-	BaseCondition
-	// arrays 构造期数组映射（Python self._arrays）
-	arrays map[string]any
-	// minLength 构造期算出的最短数组长度（array.py:33 self._min_length = _check_arrays）
-	minLength int
 }
 
 // NewArrayConditionInSession 构造（array.py:30-33：super().__init__() 无 schema；
@@ -131,6 +131,7 @@ func (c *ArrayConditionInSession) invokeImpl(_ context.Context, _ map[string]any
 	return true, updates, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // checkArrays 构造期校验（array.py:52-59 _check_arrays 一比一）。
 func checkArrays(arrays map[string]any) (int, error) {
 	minLength := DefaultMaxLoopNumber

@@ -21,12 +21,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// optimizationIDPattern member_optimization_N 编号模式。
-// Python: path_layout.py:19 _OPTIMIZATION_ID_RE。
-var optimizationIDPattern = regexp.MustCompile(`member_optimization_(\d+)$`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // MemberOptimizerPathLayout 分配短运行时路径同时保留可读审计路径。
 // Python: path_layout.py:22-24 MemberOptimizerPathLayout。
 type MemberOptimizerPathLayout struct {
@@ -36,6 +30,12 @@ type MemberOptimizerPathLayout struct {
 	RuntimeRoot string
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// optimizationIDPattern member_optimization_N 编号模式。
+// Python: path_layout.py:19 _OPTIMIZATION_ID_RE。
+var optimizationIDPattern = regexp.MustCompile(`member_optimization_(\d+)$`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewMemberOptimizerPathLayout 从审计输出根推导布局。
 // Python: path_layout.py:26-31 from_output_root。
 func NewMemberOptimizerPathLayout(outputRoot string) *MemberOptimizerPathLayout {
@@ -135,7 +135,6 @@ func (l *MemberOptimizerPathLayout) WriteRoleMapping(role string) error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // inferRuntimeRoot 从 member_optimizations 推导工作区级短运行时根。
 // Python: path_layout.py:85-99 _infer_runtime_root。
 func inferRuntimeRoot(outputRoot string) string {

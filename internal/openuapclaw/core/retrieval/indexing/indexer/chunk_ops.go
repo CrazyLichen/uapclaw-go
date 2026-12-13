@@ -24,17 +24,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// ErrChunkOpUnsupported 当前 indexer provider 不支持 chunk 级操作
-// （kbadmin 侧映射 CHUNK_OP_UNSUPPORTED；集成测试对 sqlite provider
-// KB 断言该路径）
-var ErrChunkOpUnsupported = errors.New("chunk-level ops unsupported by this indexer provider")
-
-// ErrChunkNotFound 向量库中不存在指定 chunk 条目（台账残留时降级空正文，
-// 非阻塞；Update/SetEnabled 前置取数失败则上抛）
-var ErrChunkNotFound = errors.New("chunk not found in vector store")
-
-// ──────────────────────────── 接口 ────────────────────────────
-
 // ChunkEditor 分块级向量操作能力接口（kbadmin 分块管理编排骨架的向量半边）
 type ChunkEditor interface {
 	// GetChunk 按 chunk id 取回正文与元数据（kb.chunk.list 正文回查；
@@ -54,8 +43,17 @@ type ChunkEditor interface {
 	SetChunkEnabled(ctx context.Context, indexName, chunkID string, enabled bool, embedModel embedding.BaseEmbedding) (bool, error)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// ErrChunkOpUnsupported 当前 indexer provider 不支持 chunk 级操作
+// （kbadmin 侧映射 CHUNK_OP_UNSUPPORTED；集成测试对 sqlite provider
+// KB 断言该路径）
+var ErrChunkOpUnsupported = errors.New("chunk-level ops unsupported by this indexer provider")
 
+// ErrChunkNotFound 向量库中不存在指定 chunk 条目（台账残留时降级空正文，
+// 非阻塞；Update/SetEnabled 前置取数失败则上抛）
+var ErrChunkNotFound = errors.New("chunk not found in vector store")
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // metadataToMap DocumentMetadata → 普通 map（实现类型 DocumentMetadataImpl
 // 持有 Keys()；注意其 GetRaw 返回 MetadataValue 包装体，须二次解包为裸值，
 // 否则 NewDocumentMetadataFromMap 重入时会整条拒收静默丢元数据）

@@ -1,31 +1,3 @@
-// Package providers 提供 swarm 平台能力 provider（config 声明的 rails/tools/subagents
-// 的构造函数），经 harness provider 注册表把 DeepAgentSpec 声明物化为活实例。
-//
-// 每个 provider 是 `factory(params, context) -> rail|list|nil`，由构建期以
-// 每成员 SwarmBuildContext 调用；返回 nil/空列表表示「该成员跳过此 rail」
-// （config 门控）。provider 优先于同名类注册。
-//
-// 对应 Python 代码：jiuwenswarm/agents/swarm/providers/
-// 注册入口：registry.go RegisterSwarmProviders（对齐 registry.py register_swarm_providers）
-//
-// 文件目录：
-//
-//	providers/
-//	├── doc.go              # 包文档
-//	├── member_rails.go    # 15 个成员 rail 工厂（member_rails.py）
-//	├── code_rails.go      # code profile 12 个 rail 工厂（code_rails.py）
-//	├── evolution_rails.go # 技能演进三 rail 子类（evolution_rails.py）
-//	├── code_subagents.go  # 四个子代理工厂（code_subagents.py）
-//	├── runtime_tools.go   # 组织/cron/send_file/session_messaging 工具（runtime_tools.py）
-//	├── tools.go           # ~20 个工具工厂 + 可见性过滤（tools.py）
-//	├── skills.go          # 成员技能可见性（skills.py）
-//	├── design_rails.go    # designer 三 rail 壳（design_rails.py，基座缝 F4）
-//	├── designer_tools.go  # designer 工具壳（designer_tools.py，基座缝 F4）
-//	└── builtin_rails.go  # response_prompt/stream_event 等包装（builtin_rails.py）
-//
-// 上下文承载（2026-12-04 叶包迁移，替代原偏差 D-15.16f-view）：Python
-// providers 直接 import 父包的 SwarmBuildContext；Go 侧 SwarmBuildContext
-// 已挪入 buildctx 叶包，本包直接使用具体类型（访问器接口已删）。
 package providers
 
 import (
@@ -51,30 +23,7 @@ import (
 // D-15.16f-view 的 22 个访问器接口删除；别名保留以减少调用点改动）。
 type SwarmContextView = buildctx.SwarmBuildContext
 
-// SwarmContextOf 从构建上下文取出平台具体类型；非平台上下文返回 nil。
-func SwarmContextOf(ctx hschema.BuildContextInterface) *buildctx.SwarmBuildContext {
-	if view, ok := ctx.(*buildctx.SwarmBuildContext); ok {
-		return view
-	}
-	return nil
-}
-
-// railProviderAdapter 把具体工厂适配成 hschema.RailProvider 签名，
-// 并在上下文非平台形态时返回 nil（跳过该 rail）。
-func railProviderAdapter(
-	build func(params map[string]any, view *buildctx.SwarmBuildContext) (any, error),
-) hschema.RailProvider {
-	return func(params map[string]any, ctx hschema.BuildContextInterface) (any, error) {
-		view := SwarmContextOf(ctx)
-		if view == nil {
-			return nil, nil
-		}
-		return build(params, view)
-	}
-}
-
 // ──────────────────────────── 常量 ────────────────────────────
-
 // 以下注册名常量与 registry.go 常量层同源（Python member_rails.py:71-116）。
 // 为避免双真源，这里只声明包内引用别名；导出常量以 registry.go 为准。
 const (
@@ -89,7 +38,119 @@ const (
 	constSessionMessagingRoute = "swarm.session_messaging_route"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// contextProcessorRailBuilder 上下文压缩 rail 构造（team 包基座，注册段注入）。
+	// 返回类型收窄为 AgentRail（2026-12-04 裁决：注入缝签名类型化，
+	// 落点仍是 RailProvider 的 any 契约，此处不再放大 any）。
+	contextProcessorRailBuilder func(config map[string]any) agentinterfaces.AgentRail
+	// workspaceReportPathCtor 团队工作区报告路径 rail 构造（同上）。
+	// 15.20 ⑨：扩参 rootDir/projectDir/outputsDir/teamID/language（Python :30-46）。
+	workspaceReportPathCtor func(rootDir, projectDir, outputsDir, teamID, language string) agentinterfaces.AgentRail
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// SwarmContextOf 从构建上下文取出平台具体类型；非平台上下文返回 nil。
+func SwarmContextOf(ctx hschema.BuildContextInterface) *buildctx.SwarmBuildContext {
+	if view, ok := ctx.(*buildctx.SwarmBuildContext); ok {
+		return view
+	}
+	return nil
+}
+
+// buildSkillRetrievalPromptRail Skill 目录检索提示 rail（开关门控）。
+// 16.4b 兑现：9.11b 留下的 `swarm.skill_retrieval_prompt` 工厂桩闭合转真身。
+// Python: _build_skill_retrieval_prompt_rail (member_rails.py:246-272)
+func BuildSkillRetrievalPromptRail(params map[string]any, view *buildctx.SwarmBuildContext) (any, error) {
+	_ = params
+	if !isSkillRetrievalEnabled(view.Config) {
+		return nil, nil
+	}
+	// Python: SkillRetrievalPromptInput.resolve(params, context)
+	resolveSkillRetrievalPromptInput(params, view)
+	// Python: toolkit = skill_retrieval_toolkit_for_context(context)
+	toolkit := skillRetrievalToolkitForContext(view)
+	if toolkit == nil {
+		return nil, nil
+	}
+	// Python: SkillRetrievalPromptRail(toolkit=..., session_scope=..., config_base=...)
+	return swarmrails.NewSkillRetrievalPromptRail(swarmrails.RailOptions{
+		Toolkit:      toolkit,
+		SessionScope: toolkit.SessionScope(),
+		ConfigBase:   view.Config,
+	})
+}
+
+// SetContextProcessorRailBuilder 注入上下文压缩 rail 构造（父包注册段调用；
+// 偏差 D-15.16f-view 配套缝——team 基座经父包注入规避 providers↔team 成环）。
+func SetContextProcessorRailBuilder(fn func(config map[string]any) agentinterfaces.AgentRail) {
+	contextProcessorRailBuilder = fn
+}
+
+// SetWorkspaceReportPathCtor 注入团队工作区报告路径 rail 构造。
+func SetWorkspaceReportPathCtor(fn func(rootDir, projectDir, outputsDir, teamID, language string) agentinterfaces.AgentRail) {
+	workspaceReportPathCtor = fn
+}
+
+// RegisterMemberRailProviders 注册 member_rails 全部 provider。
+// 清单顺序按 member_rails.py 声明序（registry.py:50 import 序）。
+// Python: member_rails.py 全部 @harness_element(kind=RAIL) 段。
+func RegisterMemberRailProviders() {
+	// Python 声明序：organization 三件 → session_messaging_route → heartbeat
+	// → personal_context → skill_retrieval_prompt → symphony_orchestration
+	// → runtime_prompt → team_skill_storage_policy → team_skill_library_reload
+	// → team_workspace_report_path → context_processor → model_anomaly_detection
+	// → plugin_rails → team_permission_policy → team_permission
+	hschema.RegisterRailProvider("swarm.organization_owner_inbox",
+		railProviderAdapter(buildOrganizationOwnerInboxRail))
+	hschema.RegisterRailProvider("swarm.organization_model",
+		railProviderAdapter(buildOrganizationModelRail))
+	hschema.RegisterRailProvider("swarm.organization_availability",
+		railProviderAdapter(buildOrganizationAvailabilityRail))
+	hschema.RegisterRailProvider(constSessionMessagingRoute,
+		railProviderAdapter(buildSessionMessagingRouteRail))
+	hschema.RegisterRailProvider(constHeartbeat,
+		railProviderAdapter(buildHeartbeatRail))
+	hschema.RegisterRailProvider(constPersonalContext,
+		railProviderAdapter(buildPersonalContextRail))
+	hschema.RegisterRailProvider(constSkillRetrievalPrompt,
+		railProviderAdapter(BuildSkillRetrievalPromptRail))
+	hschema.RegisterRailProvider(constSymphonyOrchestration,
+		railProviderAdapter(buildSymphonyOrchestrationRail))
+	hschema.RegisterRailProvider(constRuntimePrompt,
+		railProviderAdapter(buildRuntimePromptRail))
+	hschema.RegisterRailProvider("swarm.team_skill_storage_policy",
+		railProviderAdapter(buildTeamSkillStoragePolicyRail))
+	hschema.RegisterRailProvider("swarm.team_skill_library_reload",
+		railProviderAdapter(buildTeamSkillLibraryReloadRail))
+	hschema.RegisterRailProvider("swarm.team_workspace_report_path",
+		railProviderAdapter(buildTeamWorkspaceReportPathRail))
+	hschema.RegisterRailProvider(constContextProcessor,
+		railProviderAdapter(buildContextProcessorRail))
+	hschema.RegisterRailProvider(constModelAnomalyDetection,
+		railProviderAdapter(buildModelAnomalyDetectionRail))
+	hschema.RegisterRailProvider(constPluginRails,
+		railProviderAdapter(buildPluginRails))
+	hschema.RegisterRailProvider("swarm.team_permission_policy",
+		railProviderAdapter(buildTeamPermissionPolicyRail))
+	hschema.RegisterRailProvider("swarm.team_permission",
+		railProviderAdapter(buildTeamPermissionRail))
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// railProviderAdapter 把具体工厂适配成 hschema.RailProvider 签名，
+// 并在上下文非平台形态时返回 nil（跳过该 rail）。
+func railProviderAdapter(
+	build func(params map[string]any, view *buildctx.SwarmBuildContext) (any, error),
+) hschema.RailProvider {
+	return func(params map[string]any, ctx hschema.BuildContextInterface) (any, error) {
+		view := SwarmContextOf(ctx)
+		if view == nil {
+			return nil, nil
+		}
+		return build(params, view)
+	}
+}
 
 // buildOrganizationOwnerInboxRail Owner 有序持久结果注入（leader-only）。
 // 基座 OrganizationOwnerInboxRail Go 未实施 ⤴️15.20（成员 rail 基座缺口批）。
@@ -203,29 +264,6 @@ func buildPersonalContextRail(params map[string]any, view *buildctx.SwarmBuildCo
 	}
 	_ = filepath.Join(home, ".jiuwenswarm", ".personal_context")
 	return nil, nil
-}
-
-// buildSkillRetrievalPromptRail Skill 目录检索提示 rail（开关门控）。
-// 16.4b 兑现：9.11b 留下的 `swarm.skill_retrieval_prompt` 工厂桩闭合转真身。
-// Python: _build_skill_retrieval_prompt_rail (member_rails.py:246-272)
-func BuildSkillRetrievalPromptRail(params map[string]any, view *buildctx.SwarmBuildContext) (any, error) {
-	_ = params
-	if !isSkillRetrievalEnabled(view.Config) {
-		return nil, nil
-	}
-	// Python: SkillRetrievalPromptInput.resolve(params, context)
-	resolveSkillRetrievalPromptInput(params, view)
-	// Python: toolkit = skill_retrieval_toolkit_for_context(context)
-	toolkit := skillRetrievalToolkitForContext(view)
-	if toolkit == nil {
-		return nil, nil
-	}
-	// Python: SkillRetrievalPromptRail(toolkit=..., session_scope=..., config_base=...)
-	return swarmrails.NewSkillRetrievalPromptRail(swarmrails.RailOptions{
-		Toolkit:      toolkit,
-		SessionScope: toolkit.SessionScope(),
-		ConfigBase:   view.Config,
-	})
 }
 
 // resolveSkillRetrievalPromptInput 工厂入参解析（Python SkillRetrievalPromptInput.resolve）。
@@ -448,78 +486,6 @@ func buildTeamPermissionRail(params map[string]any, view *buildctx.SwarmBuildCon
 	// ——orchestrator/narrowing 助手 ⤴️15.20（TeamMessageManager 已有）。
 	return nil, nil
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// contextProcessorRailBuilder 上下文压缩 rail 构造（team 包基座，注册段注入）。
-	// 返回类型收窄为 AgentRail（2026-12-04 裁决：注入缝签名类型化，
-	// 落点仍是 RailProvider 的 any 契约，此处不再放大 any）。
-	contextProcessorRailBuilder func(config map[string]any) agentinterfaces.AgentRail
-	// workspaceReportPathCtor 团队工作区报告路径 rail 构造（同上）。
-	// 15.20 ⑨：扩参 rootDir/projectDir/outputsDir/teamID/language（Python :30-46）。
-	workspaceReportPathCtor func(rootDir, projectDir, outputsDir, teamID, language string) agentinterfaces.AgentRail
-)
-
-// SetContextProcessorRailBuilder 注入上下文压缩 rail 构造（父包注册段调用；
-// 偏差 D-15.16f-view 配套缝——team 基座经父包注入规避 providers↔team 成环）。
-func SetContextProcessorRailBuilder(fn func(config map[string]any) agentinterfaces.AgentRail) {
-	contextProcessorRailBuilder = fn
-}
-
-// SetWorkspaceReportPathCtor 注入团队工作区报告路径 rail 构造。
-func SetWorkspaceReportPathCtor(fn func(rootDir, projectDir, outputsDir, teamID, language string) agentinterfaces.AgentRail) {
-	workspaceReportPathCtor = fn
-}
-
-// RegisterMemberRailProviders 注册 member_rails 全部 provider。
-// 清单顺序按 member_rails.py 声明序（registry.py:50 import 序）。
-// Python: member_rails.py 全部 @harness_element(kind=RAIL) 段。
-func RegisterMemberRailProviders() {
-	// Python 声明序：organization 三件 → session_messaging_route → heartbeat
-	// → personal_context → skill_retrieval_prompt → symphony_orchestration
-	// → runtime_prompt → team_skill_storage_policy → team_skill_library_reload
-	// → team_workspace_report_path → context_processor → model_anomaly_detection
-	// → plugin_rails → team_permission_policy → team_permission
-	hschema.RegisterRailProvider("swarm.organization_owner_inbox",
-		railProviderAdapter(buildOrganizationOwnerInboxRail))
-	hschema.RegisterRailProvider("swarm.organization_model",
-		railProviderAdapter(buildOrganizationModelRail))
-	hschema.RegisterRailProvider("swarm.organization_availability",
-		railProviderAdapter(buildOrganizationAvailabilityRail))
-	hschema.RegisterRailProvider(constSessionMessagingRoute,
-		railProviderAdapter(buildSessionMessagingRouteRail))
-	hschema.RegisterRailProvider(constHeartbeat,
-		railProviderAdapter(buildHeartbeatRail))
-	hschema.RegisterRailProvider(constPersonalContext,
-		railProviderAdapter(buildPersonalContextRail))
-	hschema.RegisterRailProvider(constSkillRetrievalPrompt,
-		railProviderAdapter(BuildSkillRetrievalPromptRail))
-	hschema.RegisterRailProvider(constSymphonyOrchestration,
-		railProviderAdapter(buildSymphonyOrchestrationRail))
-	hschema.RegisterRailProvider(constRuntimePrompt,
-		railProviderAdapter(buildRuntimePromptRail))
-	hschema.RegisterRailProvider("swarm.team_skill_storage_policy",
-		railProviderAdapter(buildTeamSkillStoragePolicyRail))
-	hschema.RegisterRailProvider("swarm.team_skill_library_reload",
-		railProviderAdapter(buildTeamSkillLibraryReloadRail))
-	hschema.RegisterRailProvider("swarm.team_workspace_report_path",
-		railProviderAdapter(buildTeamWorkspaceReportPathRail))
-	hschema.RegisterRailProvider(constContextProcessor,
-		railProviderAdapter(buildContextProcessorRail))
-	hschema.RegisterRailProvider(constModelAnomalyDetection,
-		railProviderAdapter(buildModelAnomalyDetectionRail))
-	hschema.RegisterRailProvider(constPluginRails,
-		railProviderAdapter(buildPluginRails))
-	hschema.RegisterRailProvider("swarm.team_permission_policy",
-		railProviderAdapter(buildTeamPermissionPolicyRail))
-	hschema.RegisterRailProvider("swarm.team_permission",
-		railProviderAdapter(buildTeamPermissionRail))
-}
-
-// ──────────────────────────── 非导出函数（追加段） ────────────────────────────
 
 // buildModelAnomalyDetectionFromParams 从 params.rail_config 构造模型异常
 // 检测 rail（对齐 Python :641-660 的逐参数派生；构造失败 warn + nil）。

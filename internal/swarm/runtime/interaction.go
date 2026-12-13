@@ -70,7 +70,6 @@ type InteractionAnswerError struct {
 func (e *InteractionAnswerError) Error() string { return e.Message }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// InteractionBadRequestCode 交互校验失败的稳定错误码
 	// Python: interaction.py:49 code = "INTERACTION_BAD_REQUEST"
@@ -113,7 +112,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // UserInteractionEvents 会向用户（或其客户端）索取回答、且轮次会等待的事件类型。
 // Python: interaction.py:29 USER_INTERACTION_EVENTS
 var UserInteractionEvents = map[string]struct{}{
@@ -130,7 +128,6 @@ var interactionIDKeys = map[string]string{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // InteractionIDs 返回一个事件所要回答的交互标识（不索取则为空集）。
 // Python: interaction.py:39-45 interaction_ids
 func InteractionIDs(event *RuntimeEvent) map[string]struct{} {
@@ -290,55 +287,6 @@ func (a *InteractionAnswerInput) ToAgentRequest() (*schema.AgentRequest, error) 
 	}, nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// requiredText 取必填文本（去空白后为空即报错）。
-// Python: interaction.py:54-59 _required_text
-func interactionRequiredText(name, value string) (string, error) {
-	text := strings.TrimSpace(value)
-	if text == "" {
-		return "", &InteractionAnswerError{Message: name + " is required"}
-	}
-	return text, nil
-}
-
-// optionalText 取可选文本（去空白）。
-// Python: interaction.py:61-67 _optional_text
-func interactionOptionalText(name, value string) (string, error) {
-	_ = name
-	return strings.TrimSpace(value), nil
-}
-
-// trustedDirs 校验受信目录（不得重复）。
-// Python: interaction.py:83-90 _trusted_dirs
-func trustedDirs(value []string) ([]string, error) {
-	result := make([]string, 0, len(value))
-	seen := make(map[string]struct{}, len(value))
-	for _, item := range value {
-		text, err := interactionRequiredText("trusted_dirs item", item)
-		if err != nil {
-			return nil, err
-		}
-		if _, duplicated := seen[text]; duplicated {
-			return nil, &InteractionAnswerError{
-				Message: "trusted_dirs must not contain duplicates",
-			}
-		}
-		seen[text] = struct{}{}
-		result = append(result, text)
-	}
-	return result, nil
-}
-
-// optionalMapping 取可选映射（键必须是字符串）。
-// Python: interaction.py:92-104 _optional_mapping
-func optionalMapping(name string, value map[string]any) (map[string]any, error) {
-	if value == nil {
-		return nil, nil
-	}
-	return deepCopyMapping(value), nil
-}
-
 // NewInteractionAnswerInput 构造并校验一次交互回答。
 // Python: interaction.py:132-168 InteractionAnswerInput.__post_init__
 //
@@ -416,6 +364,54 @@ func NewInteractionAnswerInput(input InteractionAnswerInput) (*InteractionAnswer
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// requiredText 取必填文本（去空白后为空即报错）。
+// Python: interaction.py:54-59 _required_text
+func interactionRequiredText(name, value string) (string, error) {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return "", &InteractionAnswerError{Message: name + " is required"}
+	}
+	return text, nil
+}
+
+// optionalText 取可选文本（去空白）。
+// Python: interaction.py:61-67 _optional_text
+func interactionOptionalText(name, value string) (string, error) {
+	_ = name
+	return strings.TrimSpace(value), nil
+}
+
+// trustedDirs 校验受信目录（不得重复）。
+// Python: interaction.py:83-90 _trusted_dirs
+func trustedDirs(value []string) ([]string, error) {
+	result := make([]string, 0, len(value))
+	seen := make(map[string]struct{}, len(value))
+	for _, item := range value {
+		text, err := interactionRequiredText("trusted_dirs item", item)
+		if err != nil {
+			return nil, err
+		}
+		if _, duplicated := seen[text]; duplicated {
+			return nil, &InteractionAnswerError{
+				Message: "trusted_dirs must not contain duplicates",
+			}
+		}
+		seen[text] = struct{}{}
+		result = append(result, text)
+	}
+	return result, nil
+}
+
+// optionalMapping 取可选映射（键必须是字符串）。
+// Python: interaction.py:92-104 _optional_mapping
+func optionalMapping(name string, value map[string]any) (map[string]any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	return deepCopyMapping(value), nil
 }
 
 // isEvolutionApprovalRequestID 是否为演进审批的 request_id 前缀。

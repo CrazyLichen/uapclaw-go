@@ -130,8 +130,30 @@ func GetFilePathFromState(stateItem any) string {
 	return extractFilePathFromPayload(payload)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// InterruptIDsOf 从 Invoke 结果中取出 interrupt_ids 字符串切片。
+// 生产侧 BuildInterruptResult 产出 []any（对齐 Python 通用 list），
+// 兼容历史 []string 形态；不存在或形态不符时返回 nil。
+func InterruptIDsOf(result map[string]any) []string {
+	ids, ok := result["interrupt_ids"]
+	if !ok || ids == nil {
+		return nil
+	}
+	switch v := ids.(type) {
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, e := range v {
+			if s, ok := e.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []string:
+		return v
+	}
+	return nil
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // extractToolNameFromPayload 从 payload 中提取 tool_name。
 func extractToolNameFromPayload(payload any) string {
 	if payload == nil {
@@ -180,27 +202,4 @@ func extractFilePathFromPayload(payload any) string {
 		}
 	}
 	return ""
-}
-
-// InterruptIDsOf 从 Invoke 结果中取出 interrupt_ids 字符串切片。
-// 生产侧 BuildInterruptResult 产出 []any（对齐 Python 通用 list），
-// 兼容历史 []string 形态；不存在或形态不符时返回 nil。
-func InterruptIDsOf(result map[string]any) []string {
-	ids, ok := result["interrupt_ids"]
-	if !ok || ids == nil {
-		return nil
-	}
-	switch v := ids.(type) {
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, e := range v {
-			if s, ok := e.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	case []string:
-		return v
-	}
-	return nil
 }

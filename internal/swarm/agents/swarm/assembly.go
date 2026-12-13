@@ -19,11 +19,6 @@ import (
 	swschema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 )
 
-// logComponent 组件级日志组件。
-const logComponent = logger.ComponentAgentServer
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // EnrichSeedParams EnrichTeamSpecForSwarmSeed 的入参。
 // 对齐 Python enrich_team_spec_for_swarm（assembly.py:391-437）签名全集；
 // agent_group_package 由调用方预载（Python :435 同名形参）。
@@ -52,59 +47,16 @@ type EnrichSeedParams struct {
 	AgentGroupPackage *experts.LoadedAgentGroupPackage
 }
 
-// externalTeamPublishURL 按渠道算外部团队事件发布 URL。
-// Python: _external_team_publish_url (assembly.py:85-92)
-// tui → ws://127.0.0.1:{GATEWAY_PORT:-19001}/tui；web（含空渠道）→
-// ws://127.0.0.1:{WEB_PORT:-19000}{WEB_PATH:-/ws}。
-func externalTeamPublishURL(channelID string) string {
-	channel := strings.ToLower(strings.TrimSpace(orDefault(channelID, "web")))
-	if channel == "tui" {
-		port := orDefault(os.Getenv("GATEWAY_PORT"), "19001")
-		return "ws://127.0.0.1:" + port + "/tui"
-	}
-	port := orDefault(os.Getenv("WEB_PORT"), "19000")
-	path := strings.TrimSpace(os.Getenv("WEB_PATH"))
-	if path == "" {
-		path = "/ws"
-	}
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	return "ws://127.0.0.1:" + port + path
-}
+// ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件级日志组件。
+const logComponent = logger.ComponentAgentServer
 
-// ensureExternalTeamTransport 给跨进程 CLI 成员一条回到 Gateway 的实时事件路径。
-// Python: _ensure_external_team_transport (assembly.py:97-112)；调用位 :425。
-// spec.external_transport 已配置则幂等返回。
-func ensureExternalTeamTransport(spec *atschema.TeamAgentSpec, channelID string) {
-	if spec.ExternalTransport != nil {
-		return
-	}
-	publishURL := externalTeamPublishURL(channelID)
-	spec.ExternalTransport = &atschema.TransportSpec{
-		Type: "hybrid",
-		Params: map[string]any{
-			"team_name":            spec.TeamName,
-			"external_publish_url": publishURL,
-		},
-	}
-	logger.Info(logComponent).
-		Str("team_name", spec.TeamName).
-		Str("channel", orDefault(channelID, "web")).
-		Str("url", publishURL).
-		Msg("[swarm.assembly] configured external team relay")
-}
-
-// orDefault Python `x or default` 语义：空串取默认。
-func orDefault(v, fallback string) string {
-	if strings.TrimSpace(v) == "" {
-		return fallback
-	}
-	return v
-}
+// ──────────────────────────── 全局变量 ────────────────────────────
+// memberRoles enrich 装配循环的角色集。
+// Python: _MEMBER_ROLES (assembly.py:76)
+var memberRoles = []string{"leader", "teammate"}
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // EnrichTeamSpecForSwarmSeed 就地 enrich 团队 spec 的 provider 化装配全链：
 // 注册 swarm providers、构建每团队基础 context、按 config 源改写成员 spec、
 // 装配 AgentGroup roster、挂活载体并携带可序列化种子。就地修改 spec，无返回
@@ -292,6 +244,56 @@ func SeedParamsFromRequestMetadata(sessionID string, requestMetadata map[string]
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// externalTeamPublishURL 按渠道算外部团队事件发布 URL。
+// Python: _external_team_publish_url (assembly.py:85-92)
+// tui → ws://127.0.0.1:{GATEWAY_PORT:-19001}/tui；web（含空渠道）→
+// ws://127.0.0.1:{WEB_PORT:-19000}{WEB_PATH:-/ws}。
+func externalTeamPublishURL(channelID string) string {
+	channel := strings.ToLower(strings.TrimSpace(orDefault(channelID, "web")))
+	if channel == "tui" {
+		port := orDefault(os.Getenv("GATEWAY_PORT"), "19001")
+		return "ws://127.0.0.1:" + port + "/tui"
+	}
+	port := orDefault(os.Getenv("WEB_PORT"), "19000")
+	path := strings.TrimSpace(os.Getenv("WEB_PATH"))
+	if path == "" {
+		path = "/ws"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return "ws://127.0.0.1:" + port + path
+}
+
+// ensureExternalTeamTransport 给跨进程 CLI 成员一条回到 Gateway 的实时事件路径。
+// Python: _ensure_external_team_transport (assembly.py:97-112)；调用位 :425。
+// spec.external_transport 已配置则幂等返回。
+func ensureExternalTeamTransport(spec *atschema.TeamAgentSpec, channelID string) {
+	if spec.ExternalTransport != nil {
+		return
+	}
+	publishURL := externalTeamPublishURL(channelID)
+	spec.ExternalTransport = &atschema.TransportSpec{
+		Type: "hybrid",
+		Params: map[string]any{
+			"team_name":            spec.TeamName,
+			"external_publish_url": publishURL,
+		},
+	}
+	logger.Info(logComponent).
+		Str("team_name", spec.TeamName).
+		Str("channel", orDefault(channelID, "web")).
+		Str("url", publishURL).
+		Msg("[swarm.assembly] configured external team relay")
+}
+
+// orDefault Python `x or default` 语义：空串取默认。
+func orDefault(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}
 
 // channelOrDefault Python: channel_id or "default"（assembly.py:491）。
 func channelOrDefault(channelID string) string {
@@ -317,12 +319,6 @@ func strFromAny(v any) string {
 	}
 	return ""
 }
-
-// ──────────────────────────── AgentGroup 装配（assembly.py:140-360） ────────────────────────────
-
-// memberRoles enrich 装配循环的角色集。
-// Python: _MEMBER_ROLES (assembly.py:76)
-var memberRoles = []string{"leader", "teammate"}
 
 // legacyConfigMap 取 config.yaml 规范快照（Python get_config() 的 dict 形态）。
 // Python: get_config (assembly.py:445)——Go 侧 config 读取面（D-15.16-c2①

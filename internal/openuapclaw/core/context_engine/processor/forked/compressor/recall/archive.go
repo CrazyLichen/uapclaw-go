@@ -20,29 +20,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// ArchiveSchemaVersion 归档 schema 版本
-	// Python: archive.py ARCHIVE_SCHEMA_VERSION
-	ArchiveSchemaVersion = 1
-	// DefaultChunkSizeTokens 归档切分的默认单块 token 上限
-	// Python: archive.py DEFAULT_CHUNK_SIZE_TOKENS
-	DefaultChunkSizeTokens = 3000
-	// DefaultChunkOverlapTokens 归档切分的默认相邻块重叠
-	// Python: archive.py DEFAULT_CHUNK_OVERLAP_TOKENS
-	DefaultChunkOverlapTokens = 300
-	// RecallDirName 归档根目录名
-	// Python: archive.py RECALL_DIR_NAME
-	RecallDirName = "compression_recall"
-)
-
-// bareSectionHeaders 渲染产生的裸角色头（无内容提示），chunk slug 跳过它们。
-// Python: archive.py _BARE_SECTION_HEADERS
-var bareSectionHeaders = map[string]bool{
-	"user": true, "assistant": true, "assistant reasoning": true,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CompressionArchive 一次压缩归档的落盘位置。
 // Python: archive.py:33 (CompressionArchive)
 type CompressionArchive struct {
@@ -61,8 +38,30 @@ type turn struct {
 	messages []llm_schema.BaseMessage
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// ArchiveSchemaVersion 归档 schema 版本
+	// Python: archive.py ARCHIVE_SCHEMA_VERSION
+	ArchiveSchemaVersion = 1
+	// DefaultChunkSizeTokens 归档切分的默认单块 token 上限
+	// Python: archive.py DEFAULT_CHUNK_SIZE_TOKENS
+	DefaultChunkSizeTokens = 3000
+	// DefaultChunkOverlapTokens 归档切分的默认相邻块重叠
+	// Python: archive.py DEFAULT_CHUNK_OVERLAP_TOKENS
+	DefaultChunkOverlapTokens = 300
+	// RecallDirName 归档根目录名
+	// Python: archive.py RECALL_DIR_NAME
+	RecallDirName = "compression_recall"
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// bareSectionHeaders 渲染产生的裸角色头（无内容提示），chunk slug 跳过它们。
+// Python: archive.py _BARE_SECTION_HEADERS
+var bareSectionHeaders = map[string]bool{
+	"user": true, "assistant": true, "assistant reasoning": true,
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // ArchiveCompressionMessages 把一次压缩替换掉的消息原子性归档。
 // Python: archive.py:48 (archive_compression_messages)
 func ArchiveCompressionMessages(
@@ -189,8 +188,11 @@ func DeleteCompressionArchive(archive *CompressionArchive) error {
 	return nil
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ExtractQueryText 结构化 user content 的 query 文本抽取（B-15 诊断/扩展点）。
+// Python: archive.py content_to_query_text（内容判型：纯文本直取，多模态 parts 拼接）。
+func ExtractQueryText(content any) string { return contentToQueryText(content) }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // writeTurns 逐轮渲染正文、切 chunk 并写盘，返回轮记录。
 // Python: archive.py:134 (_write_turns)
 func writeTurns(turns []turn, chunksDir string, chunkSizeTokens int, chunkOverlapTokens int) ([]map[string]any, error) {
@@ -628,9 +630,3 @@ func writeJSONLines(path string, values []map[string]any) error {
 	}
 	return os.WriteFile(path, []byte(sb.String()), 0o644)
 }
-
-// utf8CharBytes 已由 runeLen 取代（splitText 改按 rune 索引）
-
-// ExtractQueryText 结构化 user content 的 query 文本抽取（B-15 诊断/扩展点）。
-// Python: archive.py content_to_query_text（内容判型：纯文本直取，多模态 parts 拼接）。
-func ExtractQueryText(content any) string { return contentToQueryText(content) }

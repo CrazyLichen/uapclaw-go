@@ -8,20 +8,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// FingerprintSchemaVersion 指纹产物 schema 版本（对齐 settings.py:9）
-const FingerprintSchemaVersion = "1.0"
-
-// ExtractionProtocolVersion 抽取协议版本（对齐 settings.py:10）
-const ExtractionProtocolVersion = "symphony-capability-extraction-v3"
-
-// EvaluationProtocolVersion 评估协议版本（对齐 settings.py:11）
-const EvaluationProtocolVersion = "symphony-capability-evaluation-v1"
-
-// fingerprintSchemaVersionKey 签名载荷中的 schema 版本键
-const fingerprintSchemaVersionKey = "schema_version"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // FingerprintSettings 显式的、与应用无关的指纹构建设置。
 // 对齐 settings.py:14（frozen dataclass）：LLM 抽取/评估为显式开关（额外模型调用），
 // 确定性元数据抽取与静态评估始终可用。
@@ -52,8 +38,20 @@ type FingerprintSettings struct {
 	ConfigurationSignature string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// FingerprintSchemaVersion 指纹产物 schema 版本（对齐 settings.py:9）
+const FingerprintSchemaVersion = "1.0"
 
+// ExtractionProtocolVersion 抽取协议版本（对齐 settings.py:10）
+const ExtractionProtocolVersion = "symphony-capability-extraction-v3"
+
+// EvaluationProtocolVersion 评估协议版本（对齐 settings.py:11）
+const EvaluationProtocolVersion = "symphony-capability-evaluation-v1"
+
+// fingerprintSchemaVersionKey 签名载荷中的 schema 版本键
+const fingerprintSchemaVersionKey = "schema_version"
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewFingerprintSettings 构造入口：零值字段补齐 Python dataclass 默认（validate_default 语义）
 func NewFingerprintSettings(enableLLMExtraction, enableLLMEvaluation bool, batchSize, maxConcurrency, bodyLimit int,
 	llmMaxTokens *int, llmTimeout *float64, evidenceTextLimit int, cacheEnabled bool,
@@ -142,6 +140,7 @@ func (s *FingerprintSettings) applyDefaults() {
 	}
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // canonicalJSONSorted 键序排序紧凑 JSON（ensure_ascii=True 等价：Go json.Marshal 默认转义非 ASCII 且 map 按 key 排序）
 func canonicalJSONSorted(payload map[string]any) string {
 	data, _ := json.Marshal(payload)

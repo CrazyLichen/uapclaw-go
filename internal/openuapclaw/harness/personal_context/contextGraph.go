@@ -21,50 +21,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// 图谱安全上限。Python: context_graph.py:17-20
-const (
-	maxGraphFiles     = 10_000
-	maxGraphFileBytes = 2 * 1024 * 1024
-	maxGraphPathChars = 1_024
-	maxSliceDepth     = 10
-)
-
-// 搜索常量。Python: context_graph.py:27-28
-const (
-	maxSearchResults = 10
-	maxSnippetChars  = 240
-)
-
-// BM25F 参数。Python: context_graph.py:31-33
-const (
-	bm25K1 = 1.2
-	bm25B  = 0.75
-)
-
-// fieldWeights 字段权重。Python: context_graph.py:30 _FIELD_WEIGHTS
-var fieldWeights = map[string]float64{"title": 4.0, "path": 3.0, "headings": 2.0, "body": 1.0}
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// graphMarkdownLinkPattern Markdown 内链（排除图片 ! 前缀）。
-// Python: context_graph.py:14 _MARKDOWN_LINK —— RE2 无 lookbehind，改用捕获组
-// 排除（匹配时检查前置字符），见 graphMarkdownLinks。
-var graphMarkdownLinkPattern = regexp.MustCompile(`\[([^\]\r\n]*)\]\(([^)\r\n]+)\)`)
-
-// searchTokenPattern 搜索分词：ascii 词 | CJK 段。
-// Python: context_graph.py:21 _SEARCH_TOKEN
-var searchTokenPattern = regexp.MustCompile(`[a-z0-9_]+|[\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}]+`)
-
-// headingPattern 1-3 级标题。
-// Python: context_graph.py:22 _HEADING
-var headingPattern = regexp.MustCompile(`(?m)^(#{1,3})\s+(.+?)\s*$`)
-
-// collapsedWhitespacePattern 空白折叠。
-// Python: context_graph.py:23 _COLLAPSED_WHITESPACE
-var collapsedWhitespacePattern = regexp.MustCompile(`\s+`)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // GraphNode 图谱节点。
 // Python: build_context_slice 内 nodes[node_id] 字典。
 type GraphNode struct {
@@ -138,8 +94,55 @@ type searchPage struct {
 	fieldLengths map[string]int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// contextPage 单页：绝对路径 + 文本。
+type contextPage struct {
+	path string
+	text string
+}
 
+// ──────────────────────────── 常量 ────────────────────────────
+// 图谱安全上限。Python: context_graph.py:17-20
+const (
+	maxGraphFiles     = 10_000
+	maxGraphFileBytes = 2 * 1024 * 1024
+	maxGraphPathChars = 1_024
+	maxSliceDepth     = 10
+)
+
+// 搜索常量。Python: context_graph.py:27-28
+const (
+	maxSearchResults = 10
+	maxSnippetChars  = 240
+)
+
+// BM25F 参数。Python: context_graph.py:31-33
+const (
+	bm25K1 = 1.2
+	bm25B  = 0.75
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// fieldWeights 字段权重。Python: context_graph.py:30 _FIELD_WEIGHTS
+var fieldWeights = map[string]float64{"title": 4.0, "path": 3.0, "headings": 2.0, "body": 1.0}
+
+// graphMarkdownLinkPattern Markdown 内链（排除图片 ! 前缀）。
+// Python: context_graph.py:14 _MARKDOWN_LINK —— RE2 无 lookbehind，改用捕获组
+// 排除（匹配时检查前置字符），见 graphMarkdownLinks。
+var graphMarkdownLinkPattern = regexp.MustCompile(`\[([^\]\r\n]*)\]\(([^)\r\n]+)\)`)
+
+// searchTokenPattern 搜索分词：ascii 词 | CJK 段。
+// Python: context_graph.py:21 _SEARCH_TOKEN
+var searchTokenPattern = regexp.MustCompile(`[a-z0-9_]+|[\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}]+`)
+
+// headingPattern 1-3 级标题。
+// Python: context_graph.py:22 _HEADING
+var headingPattern = regexp.MustCompile(`(?m)^(#{1,3})\s+(.+?)\s*$`)
+
+// collapsedWhitespacePattern 空白折叠。
+// Python: context_graph.py:23 _COLLAPSED_WHITESPACE
+var collapsedWhitespacePattern = regexp.MustCompile(`\s+`)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // BuildContextGraph 构建含引用边的 BFS 图谱切片。
 // Python: context_graph.py:233 build_context_graph
 func BuildContextGraph(contextRoot string, rootID string, depth int) (*GraphSlice, error) {
@@ -241,7 +244,6 @@ func SearchContextGraph(contextRoot string, query string) ([]SearchResult, error
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // graphError 构造 CONTEXT_PROACTIVE_FILE_EXECUTION_ERROR。
 // Python: context_graph.py:33 _graph_error
 func graphError(message string, cause error) error {
@@ -353,12 +355,6 @@ func graphTarget(contextRoot string, page string, rawTarget string, pageIDs map[
 		return ""
 	}
 	return pageIDs[filepath.ToSlash(relative)]
-}
-
-// contextPage 单页：绝对路径 + 文本。
-type contextPage struct {
-	path string
-	text string
 }
 
 // readContextPagesFromRoot 读取受管 Context 根下的全部 Markdown 页。

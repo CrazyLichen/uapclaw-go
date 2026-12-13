@@ -69,9 +69,6 @@ type ParseOptions struct {
 	HTTPClient *http.Client
 }
 
-// ParseOption Parser 可选参数函数。
-type ParseOption func(*ParseOptions)
-
 // BaseParser 解析器默认适配器（模板方法）。
 // 对齐 Python Parser 基类的可复用部分：parse 的单文档包装、
 // lazy_parse 的逐个 yield、process 转发、supports 默认 False、
@@ -83,8 +80,11 @@ type BaseParser struct {
 	self Parser
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ParseOption Parser 可选参数函数。
+type ParseOption func(*ParseOptions)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewParseOptions 从可变参数构建 ParseOptions。
 func NewParseOptions(opts ...ParseOption) *ParseOptions {
 	o := &ParseOptions{}

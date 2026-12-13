@@ -51,22 +51,6 @@ type blockingFileSource struct {
 	fd uintptr
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
-
-const (
-	// MaxDuplexLineBytes 单行字节上限。
-	// Python: duplex_input.py:24 MAX_DUPLEX_LINE_BYTES = 1024 * 1024
-	MaxDuplexLineBytes = 1024 * 1024
-	// duplexReadChunkBytes 单次读取块大小。
-	// Python: duplex_input.py:25 _READ_CHUNK_BYTES = 64 * 1024
-	duplexReadChunkBytes = 64 * 1024
-	// duplexPollInterval 默认轮询间隔。
-	// Python: duplex_input.py:144 poll_interval: float = 0.01
-	duplexPollInterval = 10 * time.Millisecond
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
 // DuplexLineReader 不等 stdin EOF 的有界 JSONL 帧读取器。
 // Python: duplex_input.py:126-161 DuplexLineReader
 //
@@ -96,6 +80,20 @@ type DuplexLineReader struct {
 	reading bool
 }
 
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// MaxDuplexLineBytes 单行字节上限。
+	// Python: duplex_input.py:24 MAX_DUPLEX_LINE_BYTES = 1024 * 1024
+	MaxDuplexLineBytes = 1024 * 1024
+	// duplexReadChunkBytes 单次读取块大小。
+	// Python: duplex_input.py:25 _READ_CHUNK_BYTES = 64 * 1024
+	duplexReadChunkBytes = 64 * 1024
+	// duplexPollInterval 默认轮询间隔。
+	// Python: duplex_input.py:144 poll_interval: float = 0.01
+	duplexPollInterval = 10 * time.Millisecond
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewDuplexLineReader 构造读取器；stream 为 nil 时借 os.Stdin。
 // Python: duplex_input.py:139-161 __init__（_validate_limits + source 适配）
 func NewDuplexLineReader(stream io.Reader, maxLineBytes int, pollInterval time.Duration) (*DuplexLineReader, error) {
@@ -376,6 +374,7 @@ func (s *memorySource) readAvailable(size int) ([]byte, error) {
 	return result, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // min 整数最小值（Go 1.21 前无内建；按仓库工具链显式提供）。
 func min(a, b int) int {
 	if a < b {

@@ -34,21 +34,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// userAgent 视频理解请求 UA。
-// Python: _USER_AGENT:25-29
-const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
-	"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-
-// supportedVideoModelAliases 视频模型选择白名单。
-// Python: _SUPPORTED_VIDEO_MODEL_ALIASES:35-41
-var supportedVideoModelAliases = []string{
-	"video_understanding",
-	"video_tools.py",
-	"jiuwenswarm/agentserver/tools/video_tools.py",
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // VideoUnderstandingRequest 视频理解请求参数。
 // Python: VideoUnderstandingRequest:60-69
 type VideoUnderstandingRequest struct {
@@ -68,8 +53,22 @@ type VideoUnderstandingRequest struct {
 	ThinkingEnabled bool
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+// userAgent 视频理解请求 UA。
+// Python: _USER_AGENT:25-29
+const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+	"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// supportedVideoModelAliases 视频模型选择白名单。
+// Python: _SUPPORTED_VIDEO_MODEL_ALIASES:35-41
+var supportedVideoModelAliases = []string{
+	"video_understanding",
+	"video_tools.py",
+	"jiuwenswarm/agentserver/tools/video_tools.py",
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CreateVideoUnderstandingTool 构造 video_understanding 工具。
 // Python: @tool(name="video_understanding", ...)（video_tools.py:220-235）
 func CreateVideoUnderstandingTool() tool.Tool {
@@ -128,7 +127,6 @@ func IsVideoModelSupported(selection string) bool {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // videoUnderstandingCore 工具主体（对齐 Python 的 try/except 包裹）。
 // Python: video_understanding:220-235
 func videoUnderstandingCore(inputs map[string]any) (result string) {

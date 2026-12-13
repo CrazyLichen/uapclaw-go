@@ -29,8 +29,22 @@ type FileCronJobStore struct {
 	fileLockTimeout time.Duration
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// byteBuffer 极简字节缓冲，避免额外引入 bytes 包别名冲突。
+type byteBuffer struct {
+	// data 缓冲内容
+	data []byte
+}
 
+// Write 实现 io.Writer。
+func (b *byteBuffer) Write(p []byte) (int, error) {
+	b.data = append(b.data, p...)
+	return len(p), nil
+}
+
+// Bytes 返回缓冲内容。
+func (b *byteBuffer) Bytes() []byte { return b.data }
+
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// defaultFileLockTimeout 文件锁默认等待时长
 	// Python: store.py:31 _FILE_LOCK_TIMEOUT_SEC
@@ -41,7 +55,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// ErrJobNotFound 任务不存在
 	// Python: store.py raise KeyError("job not found")
@@ -51,8 +64,10 @@ var (
 	ErrWatchUnsupported = errors.New("FileCronJobStore does not support etcd watch")
 )
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ensureInterface 编译期确认实现后端协议。
+var _ CronJobStoreBackend = (*FileCronJobStore)(nil)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewFileCronJobStore 创建文件存储。
 // Python: store.py:41-55 FileCronJobStore.__init__
 func NewFileCronJobStore(path string, fileLockTimeout time.Duration) *FileCronJobStore {
@@ -415,6 +430,7 @@ func (s *FileCronJobStore) writeJSONUnlocked(data map[string]any) error {
 	return os.Rename(tmp, s.path)
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // storeVersionOf 取数据版本号（缺省 1）。
 // Python: int(data.get("version") or 1)
 func storeVersionOf(data map[string]any) int {
@@ -444,21 +460,6 @@ func marshalIndentNoEscape(data map[string]any) ([]byte, error) {
 	return out, nil
 }
 
-// byteBuffer 极简字节缓冲，避免额外引入 bytes 包别名冲突。
-type byteBuffer struct {
-	// data 缓冲内容
-	data []byte
-}
-
-// Write 实现 io.Writer。
-func (b *byteBuffer) Write(p []byte) (int, error) {
-	b.data = append(b.data, p...)
-	return len(p), nil
-}
-
-// Bytes 返回缓冲内容。
-func (b *byteBuffer) Bytes() []byte { return b.data }
-
 // trimSpace strings.TrimSpace 的本地别名（保持与上游 strip 语义一致）。
 func trimSpace(value string) string {
 	start, end := 0, len(value)
@@ -479,6 +480,3 @@ func isSpaceByte(ch byte) bool {
 	}
 	return false
 }
-
-// ensureInterface 编译期确认实现后端协议。
-var _ CronJobStoreBackend = (*FileCronJobStore)(nil)

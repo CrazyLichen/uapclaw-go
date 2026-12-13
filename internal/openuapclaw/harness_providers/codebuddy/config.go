@@ -10,17 +10,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// defaultCliPath CliPath 零值默认：取 PATH 上的 codebuddy。
-	constDefaultCliPath = "codebuddy"
-	// defaultTurnTimeoutSeconds 单轮超时零值默认（秒）。
-	constDefaultTurnTimeoutSeconds = 600
-	// defaultInactivityTimeoutSeconds 轮内无输出超时零值默认（秒）。
-	constDefaultInactivityTimeoutSeconds = 120
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // CodebuddyConfig provider 自有配置。
 // Python 无对应物（偏差 D-15.22-a）；字段形态参考 dsh/config.py:16-51 的
 // provider 自有配置面，裁剪到 CLI 子进程所需最小集。
@@ -45,8 +34,17 @@ type CodebuddyConfig struct {
 	InactivityTimeoutSeconds int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// defaultCliPath CliPath 零值默认：取 PATH 上的 codebuddy。
+	constDefaultCliPath = "codebuddy"
+	// defaultTurnTimeoutSeconds 单轮超时零值默认（秒）。
+	constDefaultTurnTimeoutSeconds = 600
+	// defaultInactivityTimeoutSeconds 轮内无输出超时零值默认（秒）。
+	constDefaultInactivityTimeoutSeconds = 120
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewCodebuddyConfig 构造并执行零值默认与合法性校验。
 // Python 无对应物（对齐 dsh NewDshHarnessConfig 的 __post_init__ 等价层）。
 func NewCodebuddyConfig(values CodebuddyConfig) (CodebuddyConfig, error) {

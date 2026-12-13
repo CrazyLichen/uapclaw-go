@@ -25,71 +25,6 @@ type TrajectoryStore interface {
 	Query(version, sessionID, teamID, memberID, caseID, source string) ([]*Trajectory, error)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// versionName 校验并归一化版本目录名。
-// Python: store.py _version_name。
-func versionName(version string) (string, error) {
-	if version == "" {
-		return "default", nil
-	}
-	if version == "." || version == ".." || strings.ContainsAny(version, "/\\") {
-		return "", fmt.Errorf("version must be a simple path component")
-	}
-	return version, nil
-}
-
-// queryFilters 收集非空过滤条件。
-// Python: store.py _query_filters。
-func queryFilters(sessionID, teamID, memberID, caseID, source string) map[string]string {
-	filters := map[string]string{}
-	for _, pair := range []struct{ key, value string }{
-		{"session_id", sessionID}, {"team_id", teamID},
-		{"member_id", memberID}, {"case_id", caseID}, {"source", source},
-	} {
-		if pair.value != "" {
-			filters[pair.key] = pair.value
-		}
-	}
-	return filters
-}
-
-// metadataValue 读轨迹的稳定元数据值（按查询键名）。
-// Python: store.py _metadata_value。
-func metadataValue(trajectory *Trajectory, key string) string {
-	attributes := trajectory.ResourceAttributes()
-	switch key {
-	case "trajectory_id":
-		return trajectory.TrajectoryID()
-	case "session_id":
-		return optionalAttrString(attributes[SessionID])
-	case "team_id":
-		return optionalAttrString(attributes[TeamID])
-	case "member_id":
-		return optionalAttrString(attributes[MemberID])
-	case "case_id":
-		return optionalAttrString(attributes[CaseID])
-	case "source":
-		value := optionalAttrString(attributes[TrajectorySource])
-		if value == "" {
-			return "offline"
-		}
-		return value
-	default:
-		return ""
-	}
-}
-
-// optionalAttrString 属性值字符串化（nil 返空串）。
-func optionalAttrString(value any) string {
-	if value == nil {
-		return ""
-	}
-	return fmt.Sprint(value)
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // InMemoryTrajectoryStore 进程内规范轨迹归档。
 // Python: store.py InMemoryTrajectoryStore。
 type InMemoryTrajectoryStore struct {
@@ -99,6 +34,13 @@ type InMemoryTrajectoryStore struct {
 	order map[string][]string
 }
 
+// FileTrajectoryStore 规范轨迹的追加式 JSONL 归档。
+// Python: store.py FileTrajectoryStore。
+type FileTrajectoryStore struct {
+	baseDir string
+}
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewInMemoryTrajectoryStore 创建内存轨迹存储。
 // Python: store.py InMemoryTrajectoryStore.__init__。
 func NewInMemoryTrajectoryStore() *InMemoryTrajectoryStore {
@@ -167,12 +109,6 @@ func (s *InMemoryTrajectoryStore) Query(version, sessionID, teamID, memberID, ca
 		}
 	}
 	return result, nil
-}
-
-// FileTrajectoryStore 规范轨迹的追加式 JSONL 归档。
-// Python: store.py FileTrajectoryStore。
-type FileTrajectoryStore struct {
-	baseDir string
 }
 
 // NewFileTrajectoryStore 创建文件轨迹存储（目录惰性创建）。
@@ -244,6 +180,68 @@ func (s *FileTrajectoryStore) records(path string) []map[string]any {
 		result = append(result, record)
 	}
 	return result
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// versionName 校验并归一化版本目录名。
+// Python: store.py _version_name。
+func versionName(version string) (string, error) {
+	if version == "" {
+		return "default", nil
+	}
+	if version == "." || version == ".." || strings.ContainsAny(version, "/\\") {
+		return "", fmt.Errorf("version must be a simple path component")
+	}
+	return version, nil
+}
+
+// queryFilters 收集非空过滤条件。
+// Python: store.py _query_filters。
+func queryFilters(sessionID, teamID, memberID, caseID, source string) map[string]string {
+	filters := map[string]string{}
+	for _, pair := range []struct{ key, value string }{
+		{"session_id", sessionID}, {"team_id", teamID},
+		{"member_id", memberID}, {"case_id", caseID}, {"source", source},
+	} {
+		if pair.value != "" {
+			filters[pair.key] = pair.value
+		}
+	}
+	return filters
+}
+
+// metadataValue 读轨迹的稳定元数据值（按查询键名）。
+// Python: store.py _metadata_value。
+func metadataValue(trajectory *Trajectory, key string) string {
+	attributes := trajectory.ResourceAttributes()
+	switch key {
+	case "trajectory_id":
+		return trajectory.TrajectoryID()
+	case "session_id":
+		return optionalAttrString(attributes[SessionID])
+	case "team_id":
+		return optionalAttrString(attributes[TeamID])
+	case "member_id":
+		return optionalAttrString(attributes[MemberID])
+	case "case_id":
+		return optionalAttrString(attributes[CaseID])
+	case "source":
+		value := optionalAttrString(attributes[TrajectorySource])
+		if value == "" {
+			return "offline"
+		}
+		return value
+	default:
+		return ""
+	}
+}
+
+// optionalAttrString 属性值字符串化（nil 返空串）。
+func optionalAttrString(value any) string {
+	if value == nil {
+		return ""
+	}
+	return fmt.Sprint(value)
 }
 
 // decodeRecord 记录 → Trajectory（非法载荷返回 nil）。

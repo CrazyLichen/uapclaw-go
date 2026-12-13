@@ -6,18 +6,6 @@ package events
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-// TeamEventAnomalyDetected 可靠性 detector 标记成员不健康状态时发布。
-//
-// Python: events.py TeamEvent.ANOMALY_DETECTED = "anomaly_detected"。
-const TeamEventAnomalyDetected = "anomaly_detected"
-
-// TeamEventExternalRuntimeRetrying 三方 SDK 运行时自动重试中发布。
-//
-// Python: events.py TeamEvent.EXTERNAL_RUNTIME_RETRYING = "external_runtime_retrying"。
-const TeamEventExternalRuntimeRetrying = "external_runtime_retrying"
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // AnomalyDetectedEvent 可靠性 detector 标记成员不健康状态。
 //
 // Python: events.py AnomalyDetectedEvent(BaseEventMessage)。成员级：member_name
@@ -116,3 +104,14 @@ func (e ExternalRuntimeRetryingEvent) ToPayload() map[string]any {
 	}
 	return payload
 }
+
+// ──────────────────────────── 常量 ────────────────────────────
+// TeamEventAnomalyDetected 可靠性 detector 标记成员不健康状态时发布。
+//
+// Python: events.py TeamEvent.ANOMALY_DETECTED = "anomaly_detected"。
+const TeamEventAnomalyDetected = "anomaly_detected"
+
+// TeamEventExternalRuntimeRetrying 三方 SDK 运行时自动重试中发布。
+//
+// Python: events.py TeamEvent.EXTERNAL_RUNTIME_RETRYING = "external_runtime_retrying"。
+const TeamEventExternalRuntimeRetrying = "external_runtime_retrying"

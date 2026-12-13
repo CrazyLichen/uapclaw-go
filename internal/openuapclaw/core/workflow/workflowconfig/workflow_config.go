@@ -74,16 +74,19 @@ type WorkflowConfig struct {
 	WorkflowMaxNestingDepth int `json:"workflow_max_nesting_depth"`
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// WorkflowConfigOption WorkflowConfig 构造选项。
+type WorkflowConfigOption func(*WorkflowConfig)
 
+// NodeSpecOption NodeSpec 构造选项。
+type NodeSpecOption func(*NodeSpec)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewExceptionConfig 创建带 Python 默认值的 ExceptionConfig（handle_type 默认 "interrupt"）。
 // Python: workflow_config.py ExceptionConfig handle_type: str = Field(default="interrupt")。
 func NewExceptionConfig() *ExceptionConfig {
 	return &ExceptionConfig{HandleType: "interrupt"}
 }
-
-// WorkflowConfigOption WorkflowConfig 构造选项。
-type WorkflowConfigOption func(*WorkflowConfig)
 
 // WithWorkflowSpec 设置图结构规格；nil 时构造函数补建空 spec（对齐 default_factory）。
 func WithWorkflowSpec(spec *WorkflowSpec) WorkflowConfigOption {
@@ -94,9 +97,6 @@ func WithWorkflowSpec(spec *WorkflowSpec) WorkflowConfigOption {
 func WithMaxNestingDepth(depth int) WorkflowConfigOption {
 	return func(c *WorkflowConfig) { c.WorkflowMaxNestingDepth = depth }
 }
-
-// NodeSpecOption NodeSpec 构造选项。
-type NodeSpecOption func(*NodeSpec)
 
 // WithMaxRetries 设置最大重试次数；负值由构造函数拒绝（ge=0）。
 func WithMaxRetries(n int) NodeSpecOption {
@@ -183,6 +183,7 @@ func (e *ExceptionConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // errWorkflowConfig 构造校验错误。
 func errWorkflowConfig(format string, args ...any) error {
 	return fmt.Errorf("workflow_config: "+format, args...)

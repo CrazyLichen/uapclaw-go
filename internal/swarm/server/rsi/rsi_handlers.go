@@ -19,6 +19,19 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// AgentServerHandlers AgentServer 侧 RSI 分发 + 推送发送（依赖注入，便于测试）。
+type AgentServerHandlers struct {
+	context          *ServiceContext
+	sendPush         func(map[string]any) error
+	defaultChannelID string
+	recoverySummary  map[string]any
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ServiceContext RSI 服务域最小依赖面（internal/swarm/agents/harness/common/rsi.ServiceContext）。
+type ServiceContext = rsi.ServiceContext
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 推送事件类型（web 契约 v0.3 §4 P1/P2/P3）。
 const (
 	// PushStatusChanged P1 状态变更。
@@ -30,7 +43,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // methodDispatch 18 个 web method → 服务域方法名
 // （I1–I13 + control/artifact/tree + Harness lifecycle，逐字对齐 Python）。
 var methodDispatch = map[string]string{
@@ -54,19 +66,7 @@ var methodDispatch = map[string]string{
 	"rsi.harness.rollback":      "harness_rollback",
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ServiceContext RSI 服务域最小依赖面（internal/swarm/agents/harness/common/rsi.ServiceContext）。
-type ServiceContext = rsi.ServiceContext
-
-// AgentServerHandlers AgentServer 侧 RSI 分发 + 推送发送（依赖注入，便于测试）。
-type AgentServerHandlers struct {
-	context          *ServiceContext
-	sendPush         func(map[string]any) error
-	defaultChannelID string
-	recoverySummary  map[string]any
-}
-
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewAgentServerHandlers 构造（sendPush 必填；harnessRefsProvider 可空）。
 // 构造期：refs 提供方绑定 + recover_workspace 对账 + P1/P2/P3 推送绑定。
 func NewAgentServerHandlers(context *ServiceContext,
@@ -281,8 +281,7 @@ func (h *AgentServerHandlers) push(eventType string, payload map[string]any) {
 	}()
 }
 
-// ──────────────────────────── 小助手 ────────────────────────────
-
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // rsiMethodOf 请求 → method 名。
 func rsiMethodOf(request map[string]any) string {
 	return valueOf(request["req_method"])

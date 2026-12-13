@@ -18,10 +18,36 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
+// ContextWindowProvider 暴露模型名与窗口 token 原料的可选能力面。
+// Python 通过 getattr(context, "_model_name"/"_context_window_tokens"/
+// "_model_context_window_tokens") 读取私有属性；Go 侧 ModelContext 无对应
+// 公开访问器，SessionModelContext 按需实现本接口（偏差 D-24.2-2 平台差异）。
+type ContextWindowProvider interface {
+	// ModelName 当前模型名
+	ModelName() string
+	// ContextWindowTokens 全局上下文窗口 token 数（0 表示未设置）
+	ContextWindowTokens() int
+	// ModelContextWindowTokens 模型名到窗口 token 的映射表
+	ModelContextWindowTokens() map[string]int
+}
+
+// ReinjectedStateBuilderSpec 具名回注构建器描述（support 侧载体）
+// Python: util.py:66 (ReinjectedStateBuilderSpec)
+type ReinjectedStateBuilderSpec struct {
+	// Name 构建器名
+	Name string
+	// Label 展示标签
+	Label string
+	// Builder 构建函数
+	Builder reinjection.ReinjectBuilderFunc
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // StateReinjectionMarker 状态回注标记
 // Python: util.py STATE_REINJECTION_MARKER
 const StateReinjectionMarker = "[STATE_REINJECTION]"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // InternalUserPrefixes 标记"用户角色但携带内部状态"的消息前缀表；
 // 此类消息不得视为真实用户轮次。
 // Python: util.py:38 (INTERNAL_USER_PREFIXES)
@@ -37,23 +63,7 @@ var InternalUserPrefixes = []string{
 	"[STATE_REINJECTION]",
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ContextWindowProvider 暴露模型名与窗口 token 原料的可选能力面。
-// Python 通过 getattr(context, "_model_name"/"_context_window_tokens"/
-// "_model_context_window_tokens") 读取私有属性；Go 侧 ModelContext 无对应
-// 公开访问器，SessionModelContext 按需实现本接口（偏差 D-24.2-2 平台差异）。
-type ContextWindowProvider interface {
-	// ModelName 当前模型名
-	ModelName() string
-	// ContextWindowTokens 全局上下文窗口 token 数（0 表示未设置）
-	ContextWindowTokens() int
-	// ModelContextWindowTokens 模型名到窗口 token 的映射表
-	ModelContextWindowTokens() map[string]int
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // EstimateContentTokens 无 token 计数器时的近似计数（len//3）。
 // Python: util.py estimate_content_tokens
 func EstimateContentTokens(content any) int {
@@ -131,49 +141,6 @@ func ResolveRatioTokenThreshold(contextMax int, ratio float64) int {
 	return t
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// countUsageTokensWithTail 返回模型上报的累计基线 + 尾部消息估算之和。
-// Python: util.py count_usage_tokens_with_tail
-func countUsageTokensWithTail(messages []llm_schema.BaseMessage) (int, bool) {
-	base, tail, ok := lastUsageBase(messages)
-	if !ok {
-		return 0, false
-	}
-	total := base
-	for _, message := range tail {
-		total += len3(message)
-	}
-	return total, true
-}
-
-// lastUsageBase 从尾部向前找最后一条携带有效 usage_metadata 的 AssistantMessage，
-// 返回 (total_tokens, 其后的尾部消息)。
-// Python: util.py _last_usage_base
-func lastUsageBase(messages []llm_schema.BaseMessage) (int, []llm_schema.BaseMessage, bool) {
-	for idx := len(messages) - 1; idx >= 0; idx-- {
-		message := messages[idx]
-		if !iface.HasValidUsageMetadata(message) {
-			continue
-		}
-		assistant, ok := message.(*llm_schema.AssistantMessage)
-		if !ok || assistant.UsageMetadata == nil || assistant.UsageMetadata.TotalTokens <= 0 {
-			continue
-		}
-		return assistant.UsageMetadata.TotalTokens, messages[idx+1:], true
-	}
-	return 0, nil, false
-}
-
-// len3 单消息 len//3 估算（与本模块兜底系数一致）。
-// Python: util.py _len3
-func len3(message llm_schema.BaseMessage) int {
-	return len([]rune(cesupport.SanitizeContentForText(message.GetContent().String()))) / 3
-}
-
-// appendUtilHelpers 以下为 24.15 Task 2 补齐的 util.py 缺失符号（附录 A.2 清单）。
-// Python: util.py:73-258 / :410-453
-
 // IsSkillFilePath 判断路径是否为 skill.md 文件
 // Python: util.py:73 (is_skill_file_path)
 func IsSkillFilePath(filePath string) bool {
@@ -244,22 +211,6 @@ func MessageSignature(message llm_schema.BaseMessage) string {
 	}
 	raw := messageRole(message) + "|" + MessageToText(message) + "|" + strings.Join(toolCallIDs, "|")
 	return raw
-}
-
-// messageRole 取消息角色
-func messageRole(message llm_schema.BaseMessage) string {
-	switch message.(type) {
-	case *llm_schema.UserMessage:
-		return "user"
-	case *llm_schema.AssistantMessage:
-		return "assistant"
-	case *llm_schema.SystemMessage:
-		return "system"
-	case *llm_schema.ToolMessage:
-		return "tool"
-	default:
-		return ""
-	}
 }
 
 // ParseToolArguments 解析工具参数 JSON 文本；失败返回空表
@@ -391,23 +342,6 @@ func ExtractToolResultHint(toolName string, resultText string, allowedToolNames 
 	return ""
 }
 
-// extractNumberedOrQuoted 在结果文本中抽取 `"key":"value"`（字符串值）或 `"key":123`（数值）。
-// Python: util.py:215-238 内联的正则查找
-func extractNumberedOrQuoted(resultText string, key string, quoted bool) string {
-	if quoted {
-		re := regexp.MustCompile(`"` + regexp.QuoteMeta(key) + `"\s*:\s*"([^"]+)"`)
-		if m := re.FindStringSubmatch(resultText); len(m) > 1 {
-			return m[1]
-		}
-		return ""
-	}
-	re := regexp.MustCompile(`"` + regexp.QuoteMeta(key) + `"\s*:\s*(\d+)`)
-	if m := re.FindStringSubmatch(resultText); len(m) > 1 {
-		return m[1]
-	}
-	return ""
-}
-
 // MessageToText 消息内容序列化为文本（清洗图片载荷）
 // Python: util.py:242 (message_to_text)
 func MessageToText(message llm_schema.BaseMessage) string {
@@ -501,19 +435,6 @@ func IterSummaryMergeRanges(messages []llm_schema.BaseMessage, summaryMarker str
 	return ranges
 }
 
-// ───────── 24.15 Task 6：util.py 回注装配符号（附录 A.2 reinjection 半区） ─────────
-
-// ReinjectedStateBuilderSpec 具名回注构建器描述（support 侧载体）
-// Python: util.py:66 (ReinjectedStateBuilderSpec)
-type ReinjectedStateBuilderSpec struct {
-	// Name 构建器名
-	Name string
-	// Label 展示标签
-	Label string
-	// Builder 构建函数
-	Builder reinjection.ReinjectBuilderFunc
-}
-
 // BuildCompressorReinjectedStateMessage 为压缩器装配单条回注状态消息
 // Python: util.py:346 (build_compressor_reinjected_state_message)
 func BuildCompressorReinjectedStateMessage(
@@ -546,30 +467,6 @@ func BuildCompressorReinjectedStateMessage(
 		Context: context,
 	}
 	return reinjection.BuildSingleReinjectedStateMessage(ctx, builderSpecsToReinject(builderNames), nil)
-}
-
-// builderSpecsToReinject 把具名描述转为回注器 spec 列表
-// Python: util.py:369 build_single_reinjected_state_message(ctx, builder_names=...)
-// （Python 侧由调用方传入注册表 specs；Go 侧经 StateReinjector 注册表解析，
-//
-//	24.15-a2 偏差：specs 来源从显式入参改为包级注册表，见 base.go 装配段）
-func builderSpecsToReinject(builderNames []string) []reinjection.ReinjectBuilderSpec {
-	reinjector := reinjection.DefaultStateReinjector()
-	specs := reinjector.IterBuilders()
-	if builderNames == nil {
-		return specs
-	}
-	active := map[string]bool{}
-	for _, name := range builderNames {
-		active[name] = true
-	}
-	out := make([]reinjection.ReinjectBuilderSpec, 0, len(specs))
-	for _, spec := range specs {
-		if active[spec.Name] {
-			out = append(out, spec)
-		}
-	}
-	return out
 }
 
 // GetSessionStateForReinjection best-effort 读取会话状态字典
@@ -619,4 +516,100 @@ func TruncateStateText(text string, maxChars int) string {
 	}
 	tail := string(runes[tailStart:])
 	return head + "\n...[STATE_REINJECTION_TRUNCATED]...\n" + tail
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// countUsageTokensWithTail 返回模型上报的累计基线 + 尾部消息估算之和。
+// Python: util.py count_usage_tokens_with_tail
+func countUsageTokensWithTail(messages []llm_schema.BaseMessage) (int, bool) {
+	base, tail, ok := lastUsageBase(messages)
+	if !ok {
+		return 0, false
+	}
+	total := base
+	for _, message := range tail {
+		total += len3(message)
+	}
+	return total, true
+}
+
+// lastUsageBase 从尾部向前找最后一条携带有效 usage_metadata 的 AssistantMessage，
+// 返回 (total_tokens, 其后的尾部消息)。
+// Python: util.py _last_usage_base
+func lastUsageBase(messages []llm_schema.BaseMessage) (int, []llm_schema.BaseMessage, bool) {
+	for idx := len(messages) - 1; idx >= 0; idx-- {
+		message := messages[idx]
+		if !iface.HasValidUsageMetadata(message) {
+			continue
+		}
+		assistant, ok := message.(*llm_schema.AssistantMessage)
+		if !ok || assistant.UsageMetadata == nil || assistant.UsageMetadata.TotalTokens <= 0 {
+			continue
+		}
+		return assistant.UsageMetadata.TotalTokens, messages[idx+1:], true
+	}
+	return 0, nil, false
+}
+
+// len3 单消息 len//3 估算（与本模块兜底系数一致）。
+// Python: util.py _len3
+func len3(message llm_schema.BaseMessage) int {
+	return len([]rune(cesupport.SanitizeContentForText(message.GetContent().String()))) / 3
+}
+
+// messageRole 取消息角色
+func messageRole(message llm_schema.BaseMessage) string {
+	switch message.(type) {
+	case *llm_schema.UserMessage:
+		return "user"
+	case *llm_schema.AssistantMessage:
+		return "assistant"
+	case *llm_schema.SystemMessage:
+		return "system"
+	case *llm_schema.ToolMessage:
+		return "tool"
+	default:
+		return ""
+	}
+}
+
+// extractNumberedOrQuoted 在结果文本中抽取 `"key":"value"`（字符串值）或 `"key":123`（数值）。
+// Python: util.py:215-238 内联的正则查找
+func extractNumberedOrQuoted(resultText string, key string, quoted bool) string {
+	if quoted {
+		re := regexp.MustCompile(`"` + regexp.QuoteMeta(key) + `"\s*:\s*"([^"]+)"`)
+		if m := re.FindStringSubmatch(resultText); len(m) > 1 {
+			return m[1]
+		}
+		return ""
+	}
+	re := regexp.MustCompile(`"` + regexp.QuoteMeta(key) + `"\s*:\s*(\d+)`)
+	if m := re.FindStringSubmatch(resultText); len(m) > 1 {
+		return m[1]
+	}
+	return ""
+}
+
+// builderSpecsToReinject 把具名描述转为回注器 spec 列表
+// Python: util.py:369 build_single_reinjected_state_message(ctx, builder_names=...)
+// （Python 侧由调用方传入注册表 specs；Go 侧经 StateReinjector 注册表解析，
+//
+//	24.15-a2 偏差：specs 来源从显式入参改为包级注册表，见 base.go 装配段）
+func builderSpecsToReinject(builderNames []string) []reinjection.ReinjectBuilderSpec {
+	reinjector := reinjection.DefaultStateReinjector()
+	specs := reinjector.IterBuilders()
+	if builderNames == nil {
+		return specs
+	}
+	active := map[string]bool{}
+	for _, name := range builderNames {
+		active[name] = true
+	}
+	out := make([]reinjection.ReinjectBuilderSpec, 0, len(specs))
+	for _, spec := range specs {
+		if active[spec.Name] {
+			out = append(out, spec)
+		}
+	}
+	return out
 }

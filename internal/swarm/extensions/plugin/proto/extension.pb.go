@@ -15,13 +15,6 @@ import (
 	unsafe "unsafe"
 )
 
-const (
-	// Verify that this generated code is sufficiently up-to-date.
-	_ = protoimpl.EnforceVersion(20 - protoimpl.MinVersion)
-	// Verify that runtime/protoimpl is sufficiently up-to-date.
-	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
-)
-
 type RegisterRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1082,7 +1075,13 @@ func (x *DecryptResponse) GetPlaintext() string {
 	return ""
 }
 
-var File_internal_swarm_extensions_plugin_proto_extension_proto protoreflect.FileDescriptor
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// Verify that this generated code is sufficiently up-to-date.
+	_ = protoimpl.EnforceVersion(20 - protoimpl.MinVersion)
+	// Verify that runtime/protoimpl is sufficiently up-to-date.
+	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
+)
 
 const file_internal_swarm_extensions_plugin_proto_extension_proto_rawDesc = "" +
 	"\n" +
@@ -1156,19 +1155,16 @@ const file_internal_swarm_extensions_plugin_proto_extension_proto_rawDesc = "" +
 	"\aEncrypt\x12\x1c.extension.v1.EncryptRequest\x1a\x1d.extension.v1.EncryptResponse\x12F\n" +
 	"\aDecrypt\x12\x1c.extension.v1.DecryptRequest\x1a\x1d.extension.v1.DecryptResponseBOZMgithub.com/uapclaw/uapclaw-go/internal/swarm/extensions/plugin/proto;extprotob\x06proto3"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+var File_internal_swarm_extensions_plugin_proto_extension_proto protoreflect.FileDescriptor
+
 var (
 	file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescOnce sync.Once
 	file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescData []byte
 )
 
-func file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescGZIP() []byte {
-	file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescOnce.Do(func() {
-		file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_internal_swarm_extensions_plugin_proto_extension_proto_rawDesc), len(file_internal_swarm_extensions_plugin_proto_extension_proto_rawDesc)))
-	})
-	return file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescData
-}
-
 var file_internal_swarm_extensions_plugin_proto_extension_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+
 var file_internal_swarm_extensions_plugin_proto_extension_proto_goTypes = []any{
 	(*RegisterRequest)(nil),        // 0: extension.v1.RegisterRequest
 	(*ExtensionDecl)(nil),          // 1: extension.v1.ExtensionDecl
@@ -1196,6 +1192,7 @@ var file_internal_swarm_extensions_plugin_proto_extension_proto_goTypes = []any{
 	nil,                            // 23: extension.v1.ExtensionMetadataProto.DependenciesEntry
 	(*structpb.Struct)(nil),        // 24: google.protobuf.Struct
 }
+
 var file_internal_swarm_extensions_plugin_proto_extension_proto_depIdxs = []int32{
 	8,  // 0: extension.v1.ExtensionDecl.metadata:type_name -> extension.v1.ExtensionMetadataProto
 	2,  // 1: extension.v1.ExtensionDecl.event_subs:type_name -> extension.v1.EventSubscription
@@ -1231,7 +1228,16 @@ var file_internal_swarm_extensions_plugin_proto_extension_proto_depIdxs = []int3
 	0,  // [0:7] is the sub-list for field type_name
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
+func file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescGZIP() []byte {
+	file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescOnce.Do(func() {
+		file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_internal_swarm_extensions_plugin_proto_extension_proto_rawDesc), len(file_internal_swarm_extensions_plugin_proto_extension_proto_rawDesc)))
+	})
+	return file_internal_swarm_extensions_plugin_proto_extension_proto_rawDescData
+}
+
 func init() { file_internal_swarm_extensions_plugin_proto_extension_proto_init() }
+
 func file_internal_swarm_extensions_plugin_proto_extension_proto_init() {
 	if File_internal_swarm_extensions_plugin_proto_extension_proto != nil {
 		return

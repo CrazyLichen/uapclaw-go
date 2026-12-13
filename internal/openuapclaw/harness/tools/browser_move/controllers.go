@@ -81,14 +81,6 @@ type ActionController struct {
 	mu sync.Mutex
 }
 
-// ActionHandler 动作处理器函数类型。
-// Python: ActionHandler = Callable[..., Awaitable[Any] | Any]
-type ActionHandler func(ctx context.Context, sessionID string, requestID string, kwargs map[string]any) ActionResult
-
-// RuntimeRunner 运行时运行器函数类型。
-// Python: RuntimeRunner
-type RuntimeRunner func(ctx context.Context, task string, sessionID string, requestID string, timeoutS *int) ActionResult
-
 // ActionSpec 动作元数据。
 // Python: register_action_spec 参数
 type ActionSpec struct {
@@ -104,13 +96,19 @@ type ActionSpec struct {
 type browserWorkerActionKey struct{}
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// ActionHandler 动作处理器函数类型。
+// Python: ActionHandler = Callable[..., Awaitable[Any] | Any]
+type ActionHandler func(ctx context.Context, sessionID string, requestID string, kwargs map[string]any) ActionResult
+
+// RuntimeRunner 运行时运行器函数类型。
+// Python: RuntimeRunner
+type RuntimeRunner func(ctx context.Context, task string, sessionID string, requestID string, timeoutS *int) ActionResult
 
 // ActionResult 动作执行结果。
 // Python: ActionResult = dict[str, Any]
 type ActionResult = map[string]any
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // recursiveBrowserActions 禁止递归调用的浏览器动作集合。
 // Python: _RECURSIVE_BROWSER_ACTIONS
 var recursiveBrowserActions = map[string]bool{
@@ -119,7 +117,6 @@ var recursiveBrowserActions = map[string]bool{
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewActionController 创建动作控制器实例。
 // Python: ActionController.__init__
 func NewActionController() *ActionController {
@@ -456,7 +453,6 @@ func WithBrowserWorkerAction(ctx context.Context) context.Context {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // normalizeActionName 规范化动作名称。
 // Python: _normalize_action_name
 func normalizeActionName(name string) string {
@@ -1004,9 +1000,6 @@ func (c *ActionController) registerListUploadFilesAction() {
 	})
 }
 
-// ─── JavaScript 脚本构建辅助函数 ───
-// Python: controllers/action.py L297-562
-
 // buildRunCodeTask 构建 run_code 任务提示。
 // Python: _build_run_code_task (L297-305)
 // 提示词逐字符复制 Python 原文
@@ -1302,8 +1295,6 @@ func buildDragOperationBody() string {
 		"    : `Dragged from (${source.x}, ${source.y}) to (${target.x}, ${target.y})`;\n" +
 		"  return { ok: true, message, source, target, steps, delay_ms: delayMs, error: null };\n"
 }
-
-// ─── 通用辅助函数 ───
 
 // toIntOrNone 尝试将 any 转为 *int。
 // Python: _to_int_or_none

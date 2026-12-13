@@ -11,22 +11,6 @@ import (
 
 // ──────────────────────────── 枚举 ────────────────────────────
 
-// LogLevel 日志级别枚举。
-// Python: log_compressor.py:12 (LogLevel(str, Enum))
-type LogLevel string
-
-const (
-	LogLevelError   LogLevel = "error"
-	LogLevelFail    LogLevel = "fail"
-	LogLevelWarn    LogLevel = "warn"
-	LogLevelInfo    LogLevel = "info"
-	LogLevelDebug   LogLevel = "debug"
-	LogLevelTrace   LogLevel = "trace"
-	LogLevelUnknown LogLevel = "unknown"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // LogLine 分类后的日志行。
 // Python: log_compressor.py:22 (LogLine, @dataclass(frozen=True))
 type LogLine struct {
@@ -37,45 +21,6 @@ type LogLine struct {
 	Summary    bool
 	Score      int
 }
-
-// levelPatterns 级别模式（顺序即优先级）。
-// Python: log_compressor.py:31 (_LEVEL_PATTERNS)
-var levelPatterns = []struct {
-	level   LogLevel
-	pattern *regexp.Regexp
-}{
-	{LogLevelError, regexp.MustCompile(`(?i)\b(?:error|fatal|critical|exception)\b`)},
-	{LogLevelFail, regexp.MustCompile(`(?i)\b(?:fail|failed|failure)\b`)},
-	{LogLevelWarn, regexp.MustCompile(`(?i)\b(?:warn|warning)\b`)},
-	{LogLevelInfo, regexp.MustCompile(`(?i)\binfo\b`)},
-	{LogLevelDebug, regexp.MustCompile(`(?i)\bdebug\b`)},
-	{LogLevelTrace, regexp.MustCompile(`(?i)\btrace\b`)},
-}
-
-// summaryRe 汇总行模式。
-// Python: log_compressor.py:39 (_SUMMARY_RE)
-var summaryRe = regexp.MustCompile(`^(?:={3,}|-{3,}|\d+\s+(?:passed|failed|skipped|errors?|warnings?)\b|` +
-	`(?:Tests?|Suites?):?\s+\d+|(?:TOTAL|Total|Summary)\b|` +
-	`(?:Build|Compile|Test).*(?:succeeded|failed|complete))`)
-
-// formatMarkers 构建工具格式标记。
-// Python: log_compressor.py:44 (_FORMAT_MARKERS)
-var formatMarkers = map[string][]string{
-	"pytest": {"=== FAILURES", "=== ERRORS", "test session", "collected ", " passed", " failed"},
-	"npm":    {"npm ERR!", "npm WARN", "npm info", "npm http"},
-	"cargo":  {"Compiling ", "Finished ", "Running ", "warning: ", "error[E"},
-	"jest":   {"PASS ", "FAIL ", "Test Suites:"},
-	"make":   {"make[", "make:", "gcc ", "g++ ", "clang "},
-}
-
-// levelScores 级别基础分。
-// Python: log_compressor.py:129 (_classify_lines score map)
-var levelScores = map[LogLevel]int{
-	LogLevelError: 90, LogLevelFail: 90, LogLevelWarn: 45,
-	LogLevelInfo: 12, LogLevelDebug: 4, LogLevelTrace: 2, LogLevelUnknown: 15,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
 
 // LogCompressor 日志压缩器（级别分类 + 栈回溯分组 + 上下文保留）。
 // Python: log_compressor.py:52 (LogCompressor)
@@ -143,6 +88,61 @@ func (LogCompressor) Compress(content string, ctx *RuleContext) RuleCompressionR
 	return RuleCompressionResult{Content: content, ContentType: ContentTypeLog, Modified: false, Lossy: false, Details: details}
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// LogLevel 日志级别枚举。
+// Python: log_compressor.py:12 (LogLevel(str, Enum))
+type LogLevel string
+
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	LogLevelError   LogLevel = "error"
+	LogLevelFail    LogLevel = "fail"
+	LogLevelWarn    LogLevel = "warn"
+	LogLevelInfo    LogLevel = "info"
+	LogLevelDebug   LogLevel = "debug"
+	LogLevelTrace   LogLevel = "trace"
+	LogLevelUnknown LogLevel = "unknown"
+)
+
+// ──────────────────────────── 全局变量 ────────────────────────────
+// levelPatterns 级别模式（顺序即优先级）。
+// Python: log_compressor.py:31 (_LEVEL_PATTERNS)
+var levelPatterns = []struct {
+	level   LogLevel
+	pattern *regexp.Regexp
+}{
+	{LogLevelError, regexp.MustCompile(`(?i)\b(?:error|fatal|critical|exception)\b`)},
+	{LogLevelFail, regexp.MustCompile(`(?i)\b(?:fail|failed|failure)\b`)},
+	{LogLevelWarn, regexp.MustCompile(`(?i)\b(?:warn|warning)\b`)},
+	{LogLevelInfo, regexp.MustCompile(`(?i)\binfo\b`)},
+	{LogLevelDebug, regexp.MustCompile(`(?i)\bdebug\b`)},
+	{LogLevelTrace, regexp.MustCompile(`(?i)\btrace\b`)},
+}
+
+// summaryRe 汇总行模式。
+// Python: log_compressor.py:39 (_SUMMARY_RE)
+var summaryRe = regexp.MustCompile(`^(?:={3,}|-{3,}|\d+\s+(?:passed|failed|skipped|errors?|warnings?)\b|` +
+	`(?:Tests?|Suites?):?\s+\d+|(?:TOTAL|Total|Summary)\b|` +
+	`(?:Build|Compile|Test).*(?:succeeded|failed|complete))`)
+
+// formatMarkers 构建工具格式标记。
+// Python: log_compressor.py:44 (_FORMAT_MARKERS)
+var formatMarkers = map[string][]string{
+	"pytest": {"=== FAILURES", "=== ERRORS", "test session", "collected ", " passed", " failed"},
+	"npm":    {"npm ERR!", "npm WARN", "npm info", "npm http"},
+	"cargo":  {"Compiling ", "Finished ", "Running ", "warning: ", "error[E"},
+	"jest":   {"PASS ", "FAIL ", "Test Suites:"},
+	"make":   {"make[", "make:", "gcc ", "g++ ", "clang "},
+}
+
+// levelScores 级别基础分。
+// Python: log_compressor.py:129 (_classify_lines score map)
+var levelScores = map[LogLevel]int{
+	LogLevelError: 90, LogLevelFail: 90, LogLevelWarn: 45,
+	LogLevelInfo: 12, LogLevelDebug: 4, LogLevelTrace: 2, LogLevelUnknown: 15,
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // selectLogLines 选行（错误/失败/去重警告/栈回溯/汇总）。
 // Python: log_compressor.py:92 (_select)
 func selectLogLines(lines []LogLine, ctx *RuleContext) ([]LogLine, int) {
@@ -174,8 +174,6 @@ func selectLogLines(lines []LogLine, ctx *RuleContext) ([]LogLine, int) {
 	selected = append(selected, summaries...)
 	return dedupeByPosition(selected), len(warnings) - len(dedupedWarnings)
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // nonzeroLevelLabels 非零级别标签。
 // Python: log_compressor.py:110 (_nonzero_level_labels)

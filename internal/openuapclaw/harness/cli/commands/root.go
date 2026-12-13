@@ -38,22 +38,12 @@ type cliOptions struct {
 	workspace string
 }
 
-// loadConfig 三层合并构造 CLIConfig。
-// Python: cli.py:203-228 _run_chat / :230-243 _run_once 的公共前置
-func loadConfig(opts cliOptions) (agent.CLIConfig, error) {
-	return agent.LoadConfig(agent.LoadConfigOptions{
-		Provider:  opts.provider,
-		Model:     opts.model,
-		APIKey:    opts.apiKey,
-		APIBase:   opts.apiBase,
-		ServerURL: opts.remote,
-		Workspace: opts.workspace,
-		Verbose:   opts.verbose,
-	})
-}
+// ──────────────────────────── 全局变量 ────────────────────────────
+// isTerminalFn TTY 判定（测试可替换；go test 的 stdin 是 /dev/null——
+// 它也是字符设备，会误判为 TTY，见 pty-isatty-testing-traps）。
+var isTerminalFn = isTerminalStdin
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewRootCommand 构造根命令。
 // Python: cli.py:274-297 cli（group, invoke_without_command）
 //
@@ -95,7 +85,20 @@ func NewRootCommand(version string) *cobra.Command {
 	return root
 }
 
-// ──────────────────────────── 子命令 ────────────────────────────
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// loadConfig 三层合并构造 CLIConfig。
+// Python: cli.py:203-228 _run_chat / :230-243 _run_once 的公共前置
+func loadConfig(opts cliOptions) (agent.CLIConfig, error) {
+	return agent.LoadConfig(agent.LoadConfigOptions{
+		Provider:  opts.provider,
+		Model:     opts.model,
+		APIKey:    opts.apiKey,
+		APIBase:   opts.apiBase,
+		ServerURL: opts.remote,
+		Workspace: opts.workspace,
+		Verbose:   opts.verbose,
+	})
+}
 
 // newChatCommand 交互 REPL 模式（默认）。
 // Python: cli.py:299-331 chat
@@ -164,12 +167,6 @@ func newAutoHarnessCommand(opts *cliOptions) *cobra.Command {
 	})
 	return group
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// isTerminalFn TTY 判定（测试可替换；go test 的 stdin 是 /dev/null——
-// 它也是字符设备，会误判为 TTY，见 pty-isatty-testing-traps）。
-var isTerminalFn = isTerminalStdin
 
 // runChat 启动 REPL 会话。
 // Python: cli.py:203-228 _run_chat

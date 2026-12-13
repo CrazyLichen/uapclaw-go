@@ -331,55 +331,6 @@ type ProviderInteractionResponseOptions struct {
 	Payload JsonObject
 }
 
-// ──────────────────────────── 枚举 ────────────────────────────
-
-// InteractionResponseStatus 非审批类交互的完成状态。
-// Python: interactions.py:39-45 InteractionResponseStatus（4 项）
-type InteractionResponseStatus string
-
-const (
-	// InteractionResponseStatusCompleted 已完成
-	InteractionResponseStatusCompleted InteractionResponseStatus = "completed"
-	// InteractionResponseStatusDeclined 已拒绝
-	InteractionResponseStatusDeclined InteractionResponseStatus = "declined"
-	// InteractionResponseStatusCancelled 已取消
-	InteractionResponseStatusCancelled InteractionResponseStatus = "cancelled"
-	// InteractionResponseStatusFailed 已失败
-	InteractionResponseStatusFailed InteractionResponseStatus = "failed"
-)
-
-// ToolApprovalDecision 宿主对 provider 请求的工具执行的决策。
-// Python: interactions.py:48-54 ToolApprovalDecision（4 项）
-type ToolApprovalDecision string
-
-const (
-	// ToolApprovalDecisionAllow 允许本次执行
-	ToolApprovalDecisionAllow ToolApprovalDecision = "allow"
-	// ToolApprovalDecisionAllowForSession 本会话内始终允许
-	ToolApprovalDecisionAllowForSession ToolApprovalDecision = "allow_for_session"
-	// ToolApprovalDecisionDeny 拒绝执行
-	ToolApprovalDecisionDeny ToolApprovalDecision = "deny"
-	// ToolApprovalDecisionAbort 拒绝并中止整轮
-	ToolApprovalDecisionAbort ToolApprovalDecision = "abort"
-)
-
-// InteractionCancelReason provider 到宿主交互被取消的原因。
-// Python: interactions.py:57-63 InteractionCancelReason（4 项）
-type InteractionCancelReason string
-
-const (
-	// InteractionCancelReasonProviderWithdrew provider 主动撤销
-	InteractionCancelReasonProviderWithdrew InteractionCancelReason = "provider_withdrew"
-	// InteractionCancelReasonTurnAborted 轮次中止
-	InteractionCancelReasonTurnAborted InteractionCancelReason = "turn_aborted"
-	// InteractionCancelReasonHarnessStopped harness 停止
-	InteractionCancelReasonHarnessStopped InteractionCancelReason = "harness_stopped"
-	// InteractionCancelReasonDeadlineExceeded 超过 deadline
-	InteractionCancelReasonDeadlineExceeded InteractionCancelReason = "deadline_exceeded"
-)
-
-// ──────────────────────────── 结构体（接口定义）────────────────────────────
-
 // HarnessInteractionRequest provider 在活跃轮内发起、必须等待回答的请求。
 // Python: interactions.py:252-254 HarnessInteractionRequest（TypeAlias，5 分支 union）
 type HarnessInteractionRequest interface {
@@ -411,14 +362,60 @@ type HarnessInteractionHandler interface {
 	Cancel(ctx context.Context, requestID string, opts ...CancelOption) error
 }
 
+// ──────────────────────────── 枚举 ────────────────────────────
+// InteractionResponseStatus 非审批类交互的完成状态。
+// Python: interactions.py:39-45 InteractionResponseStatus（4 项）
+type InteractionResponseStatus string
+
+// ToolApprovalDecision 宿主对 provider 请求的工具执行的决策。
+// Python: interactions.py:48-54 ToolApprovalDecision（4 项）
+type ToolApprovalDecision string
+
+// InteractionCancelReason provider 到宿主交互被取消的原因。
+// Python: interactions.py:57-63 InteractionCancelReason（4 项）
+type InteractionCancelReason string
+
 // CancelOption Cancel 的可选参数。
 // Python: interactions.py:331-338 的 keyword-only 参数
 // reason（默认 InteractionCancelReason.PROVIDER_WITHDREW）。
 // Go 无默认参数与关键字参数，改用可省略的函数式选项。
 type CancelOption func(reason *InteractionCancelReason)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// InteractionResponseStatusCompleted 已完成
+	InteractionResponseStatusCompleted InteractionResponseStatus = "completed"
+	// InteractionResponseStatusDeclined 已拒绝
+	InteractionResponseStatusDeclined InteractionResponseStatus = "declined"
+	// InteractionResponseStatusCancelled 已取消
+	InteractionResponseStatusCancelled InteractionResponseStatus = "cancelled"
+	// InteractionResponseStatusFailed 已失败
+	InteractionResponseStatusFailed InteractionResponseStatus = "failed"
+)
 
+const (
+	// ToolApprovalDecisionAllow 允许本次执行
+	ToolApprovalDecisionAllow ToolApprovalDecision = "allow"
+	// ToolApprovalDecisionAllowForSession 本会话内始终允许
+	ToolApprovalDecisionAllowForSession ToolApprovalDecision = "allow_for_session"
+	// ToolApprovalDecisionDeny 拒绝执行
+	ToolApprovalDecisionDeny ToolApprovalDecision = "deny"
+	// ToolApprovalDecisionAbort 拒绝并中止整轮
+	ToolApprovalDecisionAbort ToolApprovalDecision = "abort"
+)
+
+const (
+	// InteractionCancelReasonProviderWithdrew provider 主动撤销
+	InteractionCancelReasonProviderWithdrew InteractionCancelReason = "provider_withdrew"
+	// InteractionCancelReasonTurnAborted 轮次中止
+	InteractionCancelReasonTurnAborted InteractionCancelReason = "turn_aborted"
+	// InteractionCancelReasonHarnessStopped harness 停止
+	InteractionCancelReasonHarnessStopped InteractionCancelReason = "harness_stopped"
+	// InteractionCancelReasonDeadlineExceeded 超过 deadline
+	InteractionCancelReasonDeadlineExceeded InteractionCancelReason = "deadline_exceeded"
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewToolApprovalRequest 创建工具审批请求。
 // Python: interactions.py:82-87 ToolApprovalRequest.__post_init__
 func NewToolApprovalRequest(
@@ -850,7 +847,6 @@ func (r DynamicToolCallResponse) responseKind() string { return "dynamic_tool_ca
 func (r ProviderInteractionResponse) responseKind() string { return "provider_interaction_response" }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // validateRequestCommon 五个请求类型共用的构造期校验。
 // Python: interactions.py:22-31 _validate_request_common（3 步，顺序不可调）
 //

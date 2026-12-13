@@ -157,6 +157,14 @@ func ParseSimpleNodesYAML(text string) map[string]any {
 	return map[string]any{"nodes": SortTreeNodes(nodes)}
 }
 
+// JSONString ensure_ascii=False 的 json.dumps 等价（Go json.Marshal 默认 UTF-8 直出，
+// HTML 转义关闭以对齐 ensure_ascii 语义）。
+func JSONString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // parseSimpleNodeValue 单值解析（对齐 tree.py:109-119 分支序）
 func parseSimpleNodeValue(raw string) any {
 	if raw == "" {
@@ -203,11 +211,4 @@ func strAny(m map[string]any, key string) string {
 	default:
 		return fmt.Sprintf("%v", t)
 	}
-}
-
-// JSONString ensure_ascii=False 的 json.dumps 等价（Go json.Marshal 默认 UTF-8 直出，
-// HTML 转义关闭以对齐 ensure_ascii 语义）。
-func JSONString(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
 }

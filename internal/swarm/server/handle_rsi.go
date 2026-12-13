@@ -24,6 +24,10 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// rsiLogComponent RSI 接线日志组件。
+const rsiLogComponent = logger.ComponentAgentServer
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // rsiHandlers RSI 服务域分发句柄（懒加载，见 getRSIHandlers）。
 var (
 	rsiHandlersInstance *rsihandlers.AgentServerHandlers
@@ -129,6 +133,7 @@ func (s *AgentServer) getRSIHandlers(ctx context.Context) (*rsihandlers.AgentSer
 	return handlers, nil
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // rsiHarnessRefsProvider 显式已装 Plugin 或激活 Harness 的三级解析
 // （对齐 Python _rsi_harness_refs_provider；浏览器任意路径不在此解析）。
 func rsiHarnessRefsProvider(params map[string]any) (string, error) {
@@ -167,8 +172,6 @@ func rsiHarnessRefsProvider(params map[string]any) (string, error) {
 	// auto_harness packages 激活表（D-9-3：17.4e 跳过后恒为空表分支）。
 	return "", nil
 }
-
-// ──────────────────────────── 小助手 ────────────────────────────
 
 // decodeParams 参数 JSON → map。
 func decodeParams(raw json.RawMessage) map[string]any {
@@ -258,6 +261,3 @@ func fileExistsSimple(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && !info.IsDir()
 }
-
-// rsiLogComponent RSI 接线日志组件。
-const rsiLogComponent = logger.ComponentAgentServer

@@ -63,12 +63,6 @@ type HarnessRoundEvent struct {
 	Result map[string]any
 }
 
-// StateHandler 相位事件回调。
-type StateHandler func(ctx context.Context, ev HarnessStateEvent)
-
-// RoundHandler 轮次事件回调。
-type RoundHandler func(ctx context.Context, ev HarnessRoundEvent)
-
 // eventBus 生命周期事件总线。
 // Python: self._events = AsyncCallbackFramework(enable_metrics=False, enable_logging=False)
 // Go 复用 agentcore/runner/callback.CallbackFramework 的自定义事件通道
@@ -82,7 +76,13 @@ type eventBus struct {
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
+// StateHandler 相位事件回调。
+type StateHandler func(ctx context.Context, ev HarnessStateEvent)
 
+// RoundHandler 轮次事件回调。
+type RoundHandler func(ctx context.Context, ev HarnessRoundEvent)
+
+// ──────────────────────────── 常量 ────────────────────────────
 // 事件名常量。
 const (
 	// eventNameState 相位事件名
@@ -94,7 +94,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 // ErrTemplateUnsupported AgentTemplateSpec 热加载尚未实现。
 //
 // ⤵️ 15.7-15.9：AgentTemplateSpec 依赖链（manifest 加载 / extension_binder /
@@ -106,7 +105,6 @@ const (
 var ErrTemplateUnsupported = errors.New("harness: agent template hot-load is not supported yet")
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // newEventBus 创建事件总线。
 func newEventBus() *eventBus {
 	return &eventBus{fw: callback.NewCallbackFramework()}

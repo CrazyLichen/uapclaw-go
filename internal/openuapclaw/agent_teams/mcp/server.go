@@ -41,10 +41,23 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/tools"
 )
 
-// logComponent 组件常量。
-const logComponent = logger.ComponentTeam
+// operatorToolDef 一个 operator 工具的定义与处理器。
+type operatorToolDef struct {
+	// tool MCP 工具定义
+	tool mcp.Tool
+	// handler 调用处理器
+	handler func(ctx context.Context, client *external.ExternalTeamClient) mcpserver.ToolHandlerFunc
+}
+
+// ──────────────────────────── 枚举 ────────────────────────────
+// ClientFactory 生产已连接 ExternalTeamClient 的工厂。
+// Python: ClientFactory = Callable[[], Awaitable[ExternalTeamClient]]（server.py:58）
+// Go 侧为同步构造（descriptor 从 env 或测试注入）。
+type ClientFactory func(ctx context.Context) (*external.ExternalTeamClient, error)
 
 // ──────────────────────────── 常量 ────────────────────────────
+// logComponent 组件常量。
+const logComponent = logger.ComponentTeam
 
 // ServerName MCP server 标识。
 // Python: SERVER_NAME = "openuapclaw-team-member"（server.py:43）
@@ -65,15 +78,7 @@ see the roster, and the task-board tools. Refer to members by name.
 // Python: READ_INBOX = "read_inbox"（server.py:56）
 const readInbox = "read_inbox"
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// ClientFactory 生产已连接 ExternalTeamClient 的工厂。
-// Python: ClientFactory = Callable[[], Awaitable[ExternalTeamClient]]（server.py:58）
-// Go 侧为同步构造（descriptor 从 env 或测试注入）。
-type ClientFactory func(ctx context.Context) (*external.ExternalTeamClient, error)
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ConnectFromEnv 从 OPENUAPCLAW_TEAM_JOIN 环境变量构建并连接客户端。
 // Python: connect_from_env (server.py:60-64)
 func ConnectFromEnv(ctx context.Context) (*external.ExternalTeamClient, error) {
@@ -171,15 +176,6 @@ func MainFromEnv() {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// operatorToolDef 一个 operator 工具的定义与处理器。
-type operatorToolDef struct {
-	// tool MCP 工具定义
-	tool mcp.Tool
-	// handler 调用处理器
-	handler func(ctx context.Context, client *external.ExternalTeamClient) mcpserver.ToolHandlerFunc
-}
-
 // strSchema {"type": "string"} 属性。
 // Python: _STR（server.py:110）
 func strSchema() map[string]any {

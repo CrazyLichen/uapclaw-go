@@ -52,58 +52,6 @@ type ToolAllowlistHolder interface {
 	SetToolAllowlist(allowed map[string]struct{})
 }
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// ErrToolAllowlistWildcard 显式白名单不得包含 "*"
-	// Python: tool_allowlist.py:33-34 raise ValueError("an explicit tool allowlist must not contain '*'")
-	ErrToolAllowlistWildcard = errors.New("an explicit tool allowlist must not contain '*'")
-	// ErrToolAllowlistInstalled 白名单已安装
-	// Python: tool_allowlist.py:35-36 raise ValueError("tool allowlist is already installed")
-	ErrToolAllowlistInstalled = errors.New("tool allowlist is already installed")
-	// ErrToolAllowlistDenied 调用越出白名单
-	// Python: tool_allowlist.py:54-55 raise ValueError(f"Agent tool allowlist denied: ...")
-	ErrToolAllowlistDenied = errors.New("Agent tool allowlist denied")
-)
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// ApplyToolPolicyPrompt 工具策略提示（定义在 schema 包，见 schema/interrupt_payload.go）。
-// Python: tool_allowlist.py:16-26 apply_tool_policy_prompt
-var ApplyToolPolicyPrompt = schema.ApplyToolPolicyPrompt
-
-// InstallToolAllowlist 收窄一个 Agent 面向模型的发现与执行能力。
-// Python: tool_allowlist.py:29-61 install_tool_allowlist
-//
-// 上游是原地替换 manager 的 list / list_tool_info / execute 三个方法；
-// Go 无猴子补丁，改为返回包装后的 manager 与原管理器的新视图。
-func InstallToolAllowlist(manager ToolManager, holder ToolAllowlistHolder, toolNames []string) (ToolManager, error) {
-	// Python:32-34 去重集合 + 拒绝 "*"
-	allowed := make(map[string]struct{}, len(toolNames))
-	for _, name := range toolNames {
-		allowed[name] = struct{}{}
-	}
-	if _, wildcard := allowed["*"]; wildcard {
-		return nil, ErrToolAllowlistWildcard
-	}
-
-	// Python:35-36 已安装则拒绝重复安装
-	if holder != nil && holder.ToolAllowlist() != nil {
-		return nil, ErrToolAllowlistInstalled
-	}
-
-	// Python:38-40 保留原始三方法（由包装器持有原 manager 即可）
-	wrapped := &toolAllowlistManager{inner: manager, allowed: allowed}
-
-	// Python:58-61 替换三方法并打标记
-	if holder != nil {
-		holder.SetToolAllowlist(allowed)
-	}
-	return wrapped, nil
-}
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
 // toolAllowlistManager 白名单包装后的工具管理器。
 // Python: tool_allowlist.py:42-57 limited_list / limited_list_tool_info / limited_execute
 type toolAllowlistManager struct {
@@ -155,6 +103,55 @@ func (m *toolAllowlistManager) Execute(ctx any, toolCall any, session any) (any,
 	return m.inner.Execute(ctx, toolCall, session)
 }
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+var (
+	// ErrToolAllowlistWildcard 显式白名单不得包含 "*"
+	// Python: tool_allowlist.py:33-34 raise ValueError("an explicit tool allowlist must not contain '*'")
+	ErrToolAllowlistWildcard = errors.New("an explicit tool allowlist must not contain '*'")
+	// ErrToolAllowlistInstalled 白名单已安装
+	// Python: tool_allowlist.py:35-36 raise ValueError("tool allowlist is already installed")
+	ErrToolAllowlistInstalled = errors.New("tool allowlist is already installed")
+	// ErrToolAllowlistDenied 调用越出白名单
+	// Python: tool_allowlist.py:54-55 raise ValueError(f"Agent tool allowlist denied: ...")
+	ErrToolAllowlistDenied = errors.New("Agent tool allowlist denied")
+)
+
+// ApplyToolPolicyPrompt 工具策略提示（定义在 schema 包，见 schema/interrupt_payload.go）。
+// Python: tool_allowlist.py:16-26 apply_tool_policy_prompt
+var ApplyToolPolicyPrompt = schema.ApplyToolPolicyPrompt
+
+// ──────────────────────────── 导出函数 ────────────────────────────
+// InstallToolAllowlist 收窄一个 Agent 面向模型的发现与执行能力。
+// Python: tool_allowlist.py:29-61 install_tool_allowlist
+//
+// 上游是原地替换 manager 的 list / list_tool_info / execute 三个方法；
+// Go 无猴子补丁，改为返回包装后的 manager 与原管理器的新视图。
+func InstallToolAllowlist(manager ToolManager, holder ToolAllowlistHolder, toolNames []string) (ToolManager, error) {
+	// Python:32-34 去重集合 + 拒绝 "*"
+	allowed := make(map[string]struct{}, len(toolNames))
+	for _, name := range toolNames {
+		allowed[name] = struct{}{}
+	}
+	if _, wildcard := allowed["*"]; wildcard {
+		return nil, ErrToolAllowlistWildcard
+	}
+
+	// Python:35-36 已安装则拒绝重复安装
+	if holder != nil && holder.ToolAllowlist() != nil {
+		return nil, ErrToolAllowlistInstalled
+	}
+
+	// Python:38-40 保留原始三方法（由包装器持有原 manager 即可）
+	wrapped := &toolAllowlistManager{inner: manager, allowed: allowed}
+
+	// Python:58-61 替换三方法并打标记
+	if holder != nil {
+		holder.SetToolAllowlist(allowed)
+	}
+	return wrapped, nil
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // flattenToolCalls 把单个调用或调用切片统一为切片。
 // Python: tool_allowlist.py:52 calls = tool_call if isinstance(tool_call, list) else [tool_call]
 func flattenToolCalls(toolCall any) []ToolCall {

@@ -71,10 +71,16 @@ type trustedSearchProducerLease struct {
 // trustedSearchProducerKey producer 租约的 context key 类型。
 type trustedSearchProducerKey struct{}
 
-// ──────────────────────────── 枚举 ────────────────────────────
+// trustedSearchError 台账错误类型（携带稳定错误码）。
+type trustedSearchError struct {
+	// msg 错误码文本
+	msg string
+}
+
+// Error 实现 error 接口
+func (e *trustedSearchError) Error() string { return e.msg }
 
 // ──────────────────────────── 常量 ────────────────────────────
-
 const (
 	// MaxTrustedSearchUrlsPerSession 单会话可信搜索 URL 上限
 	// Python: MAX_TRUSTED_SEARCH_URLS_PER_SESSION = 500
@@ -86,10 +92,7 @@ const (
 	trustedSearchDefaultSourceKind = "recent_search_result"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // NewSessionTrustedSearchUrls 构造台账并可选绑定会话。
 //
 // Python: SessionTrustedSearchUrls.__init__(root_session_id="")
@@ -342,6 +345,7 @@ func (l *trustedSearchProducerLease) revoke() {
 	l.mu.Unlock()
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // producerLeaseFromCtx 从 ctx 读取生产者租约（未绑定或显式 nil 返回 nil）。
 func producerLeaseFromCtx(ctx context.Context) *trustedSearchProducerLease {
 	lease, ok := ctx.Value(trustedSearchProducerKey{}).(*trustedSearchProducerLease)
@@ -355,12 +359,3 @@ func producerLeaseFromCtx(ctx context.Context) *trustedSearchProducerLease {
 func errTrustedSearch(msg string) error {
 	return &trustedSearchError{msg: msg}
 }
-
-// trustedSearchError 台账错误类型（携带稳定错误码）。
-type trustedSearchError struct {
-	// msg 错误码文本
-	msg string
-}
-
-// Error 实现 error 接口
-func (e *trustedSearchError) Error() string { return e.msg }

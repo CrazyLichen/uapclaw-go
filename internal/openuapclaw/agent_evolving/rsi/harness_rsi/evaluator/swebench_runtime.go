@@ -36,11 +36,6 @@ import (
 	judger "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/evaluator/judger"
 )
 
-// logComponentSweb SWE-bench runtime 日志组件。
-const logComponentSweb = logger.ComponentAgentCore
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // SWEbenchInfrastructureError 官方验证器无法产出可信模型信号时抛出
 // （Python swebench_runtime.py:46 SWEbenchInfrastructureError(
 // EvaluationInfrastructureError)）。
@@ -82,7 +77,60 @@ type officialRunContext struct {
 	config         map[string]any
 }
 
+// officialRetryParams _run_official_command_with_retries 的重试参数解析结果。
+type officialRetryParams struct {
+	maxAttempts   int
+	retryDelaySec float64
+}
+
+// swebenchOfficialCommandParams _official_command 参数包。
+type swebenchOfficialCommandParams struct {
+	config              map[string]any
+	datasetPath         string
+	predictionsPath     string
+	instanceID          string
+	runID               string
+	timeoutSec          int
+	dependencyCacheRoot string
+}
+
+// swebenchPythonPrefixParams _official_python_prefix 参数包。
+type swebenchPythonPrefixParams struct {
+	pythonPath          string
+	supportDir          string
+	dependencyCacheRoot string
+}
+
+// swebenchFailureReasonParams _infrastructure_failure_reason 参数包。
+type swebenchFailureReasonParams struct {
+	config         map[string]any
+	instanceID     string
+	completed      tbRunResult
+	report         map[string]any
+	instanceReport map[string]any
+	testOutput     string
+}
+
+// swebenchVerifierBridge judger.SwebenchVerifierView 的真身桥
+// （Python script_based.py 直接引用 evaluator.swebench_runtime；Go 包树不可环，
+// 经 judger 注册缝注入——spec §5 语言差异强制缝）。
+type swebenchVerifierBridge struct{}
+
+// CollectModelPatch 桥接 patch 收集。
+func (swebenchVerifierBridge) CollectModelPatch(workspaceDir string) (string, error) {
+	return CollectModelPatch(workspaceDir)
+}
+
+// RunOfficialEvaluation 桥接官方验证。
+func (swebenchVerifierBridge) RunOfficialEvaluation(caseMapping map[string]any, modelPatch, outputDir string) (map[string]any, error) {
+	return RunOfficialSwebenchEvaluation(RunOfficialParams{
+		Case: caseMapping, ModelPatch: modelPatch, OutputDir: outputDir,
+	})
+}
+
 // ──────────────────────────── 常量 ────────────────────────────
+// logComponentSweb SWE-bench runtime 日志组件。
+const logComponentSweb = logger.ComponentAgentCore
 
 const (
 	// swebenchDefaultWslDistro Windows/WSL 分支默认发行版（Python DEFAULT_WSL_DISTRO）
@@ -95,6 +143,14 @@ const (
 	swebenchTestOutputExcerptHeadChars = 1500
 )
 
+// swebenchDependencyCacheRootEnv 依赖缓存根环境变量名（Python
+// SWEBENCH_DEPENDENCY_CACHE_ROOT）。
+const swebenchDependencyCacheRootEnv = "SWEBENCH_DEPENDENCY_CACHE_ROOT"
+
+// swebenchDownloadProxyEnv 依赖清单下载代理环境变量名（Python SWEBENCH_DOWNLOAD_PROXY）。
+const swebenchDownloadProxyEnv = "SWEBENCH_DOWNLOAD_PROXY"
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // swebenchInfrastructureFailurePatterns 环境类失败模式表
 // （Python DEFAULT_INFRASTRUCTURE_FAILURE_PATTERNS 逐字对齐）。
 var swebenchInfrastructureFailurePatterns = []string{
@@ -116,8 +172,6 @@ var swebenchTransientNetworkFailurePatterns = []string{
 	"requests.exceptions.ConnectTimeout",
 	"requests.exceptions.ReadTimeout",
 }
-
-// ──────────────────────────── 全局变量 ────────────────────────────
 
 // swebenchRun Python subprocess.run 注入点（swebench_runtime 全部命令执行共用；
 // 实现与 terminal_bench 共用 subprocessRunWithCwd）。
@@ -146,21 +200,16 @@ var swebenchRun = func(command []string, check bool, timeoutSec int, cwd string,
 // Python os.name == "nt" 语义，测试替换）。
 var swebenchOsName = runtime.GOOS
 
-// swebenchDependencyCacheRootEnv 依赖缓存根环境变量名（Python
-// SWEBENCH_DEPENDENCY_CACHE_ROOT）。
-const swebenchDependencyCacheRootEnv = "SWEBENCH_DEPENDENCY_CACHE_ROOT"
-
-// swebenchDownloadProxyEnv 依赖清单下载代理环境变量名（Python SWEBENCH_DOWNLOAD_PROXY）。
-const swebenchDownloadProxyEnv = "SWEBENCH_DOWNLOAD_PROXY"
-
 // swebenchOfficialSupportFS 嵌入的官方验证支持资产
 // （Python _swebench_official_support/sitecustomize.py 原样保留）。
 //
 //go:embed resource/swebench_official_support/sitecustomize.py
 var swebenchOfficialSupportFS embed.FS
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// 编译期兜底：真身满足判卷侧验证视图。
+var _ judger.SwebenchVerifierView = swebenchVerifierBridge{}
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // SwebenchImageName 官方实例镜像名（Python swebench_image_name L50-58：
 // SWEBENCH_ARCH=arm64 选 arm64 否则 x86_64；instance_id 小写且 __→_1776_）。
 func SwebenchImageName(instanceID string, namespace, tag string) string {
@@ -432,7 +481,6 @@ func RunOfficialSwebenchEvaluation(params RunOfficialParams) (map[string]any, er
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // swebenchDetachContainerSymlinks 在 Windows docker cp 前摘除镜像内符号链接并返回
 // 清单（Python _detach_container_symlinks L110-150：容器内 python 脚本枚举+删除，
 // stdout JSON → 校验相对安全路径）。
@@ -514,12 +562,6 @@ func swebenchConfigureWorkspaceGit(workspaceDir string) error {
 		}
 	}
 	return nil
-}
-
-// officialRetryParams _run_official_command_with_retries 的重试参数解析结果。
-type officialRetryParams struct {
-	maxAttempts   int
-	retryDelaySec float64
 }
 
 // swebenchRunOfficialCommandWithRetries 只对官方 harness 的瞬态网络装机失败重试
@@ -806,17 +848,6 @@ func swebenchAvailableDependencyCache(config map[string]any) string {
 	return ""
 }
 
-// swebenchOfficialCommandParams _official_command 参数包。
-type swebenchOfficialCommandParams struct {
-	config              map[string]any
-	datasetPath         string
-	predictionsPath     string
-	instanceID          string
-	runID               string
-	timeoutSec          int
-	dependencyCacheRoot string
-}
-
 // swebenchOfficialCommand 组装官方验证命令（Python _official_command L557-610：
 // 基础参数 → namespace/instance_image_tag → 非 Windows 加 python 前缀；
 // Windows 走 wsl -d distro -- 前缀且路径翻译）。
@@ -879,13 +910,6 @@ func swebenchOfficialCommand(params swebenchOfficialCommandParams) ([]string, er
 		pythonPath: pythonPath, supportDir: supportDir, dependencyCacheRoot: cacheRoot,
 	})
 	return append([]string{"wsl", "-d", distro, "--"}, append(prefix, translated...)...), nil
-}
-
-// swebenchPythonPrefixParams _official_python_prefix 参数包。
-type swebenchPythonPrefixParams struct {
-	pythonPath          string
-	supportDir          string
-	dependencyCacheRoot string
 }
 
 // swebenchOfficialPythonPrefix python 前缀（Python L613-622：env PYTHONPATH=…
@@ -1069,16 +1093,6 @@ func swebenchEnsureConfiguredImage(config map[string]any, instanceID, image stri
 	return nil
 }
 
-// swebenchFailureReasonParams _infrastructure_failure_reason 参数包。
-type swebenchFailureReasonParams struct {
-	config         map[string]any
-	instanceID     string
-	completed      tbRunResult
-	report         map[string]any
-	instanceReport map[string]any
-	testOutput     string
-}
-
 // swebenchInfrastructureFailureReason 基建失败归因（Python L734-767 步骤序逐条
 // 对齐：非零退出 → 无聚合报告 → error/incomplete → empty patch 合法放行 →
 // 无 per-instance 报告 → 配置模式表合并匹配）。
@@ -1234,30 +1248,8 @@ func copyFilePreservingMode(source, destination string) error {
 	return os.WriteFile(destination, content, info.Mode().Perm())
 }
 
-// ──────────────────────────── 初始化 ────────────────────────────
-
-// swebenchVerifierBridge judger.SwebenchVerifierView 的真身桥
-// （Python script_based.py 直接引用 evaluator.swebench_runtime；Go 包树不可环，
-// 经 judger 注册缝注入——spec §5 语言差异强制缝）。
-type swebenchVerifierBridge struct{}
-
-// CollectModelPatch 桥接 patch 收集。
-func (swebenchVerifierBridge) CollectModelPatch(workspaceDir string) (string, error) {
-	return CollectModelPatch(workspaceDir)
-}
-
-// RunOfficialEvaluation 桥接官方验证。
-func (swebenchVerifierBridge) RunOfficialEvaluation(caseMapping map[string]any, modelPatch, outputDir string) (map[string]any, error) {
-	return RunOfficialSwebenchEvaluation(RunOfficialParams{
-		Case: caseMapping, ModelPatch: modelPatch, OutputDir: outputDir,
-	})
-}
-
 // init 注册官方验证真身（plan Task 1 Step 4：RegisterSwebenchVerifier 真身注册）。
 func init() {
 	judger.RegisterSwebenchVerifier(swebenchVerifierBridge{})
 	logger.Info(logComponentSweb).Msg("swebench official verifier registered")
 }
-
-// 编译期兜底：真身满足判卷侧验证视图。
-var _ judger.SwebenchVerifierView = swebenchVerifierBridge{}

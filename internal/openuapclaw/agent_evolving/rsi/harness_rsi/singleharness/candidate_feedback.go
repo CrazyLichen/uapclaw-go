@@ -17,9 +17,23 @@ import (
 	improverevolution "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi/harness_rsi/improver_evolution"
 )
 
+// candidateRecordParams 候选记录构建参数。
+type candidateRecordParams struct {
+	position                 int
+	cohortParentHarnessRef   string
+	cohortSourceEvalRef      string
+	cohortTargetCaseIDs      map[string]bool
+	cohortEvaluationProtocol string
+	cohortRankFrozen         bool
+	cohortRankingPolicy      string
+	selectedCandidateID      string
+}
+
+// ──────────────────────────── 常量 ────────────────────────────
 // feedbackRankingPolicy 排序策略名（Python _RANKING_POLICY）。
 const feedbackRankingPolicy = "static_priority_v1"
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // instrumentedGroups 有运行时事件插桩的分组（Python _INSTRUMENTED_GROUPS）。
 var instrumentedGroups = map[string]bool{"skill": true, "tool": true}
 
@@ -38,8 +52,10 @@ var uninstrumentedGroups = map[string]bool{"config": true, "control": true, "pro
 // whitespacePattern 空白折叠（Python re \s+）。
 var whitespacePattern = regexp.MustCompile(`\s+`)
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// nfkcNormalizer NFKC 规范化器。
+var nfkcNormalizer = norm.NFKC
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // CanonicalCandidateFingerprint 排除动作 ID 与文件名的语义指纹（Python canonical_candidate_fingerprint）。
 func CanonicalCandidateFingerprint(capabilities []map[string]any) string {
 	semanticCapabilities := make([]any, 0, len(capabilities))
@@ -307,7 +323,6 @@ func BuildCandidateFeedbackCohort(cohort map[string]any, candidates []map[string
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // semanticCapability 语义能力投影（Python _semantic_capability）。
 func semanticCapability(capability map[string]any) map[string]any {
 	leverDecision, _ := capability["lever_decision"].(map[string]any)
@@ -424,18 +439,6 @@ func normalizedValue(value any) any {
 		return normalizeText(v)
 	}
 	return value
-}
-
-// candidateRecordParams 候选记录构建参数。
-type candidateRecordParams struct {
-	position                 int
-	cohortParentHarnessRef   string
-	cohortSourceEvalRef      string
-	cohortTargetCaseIDs      map[string]bool
-	cohortEvaluationProtocol string
-	cohortRankFrozen         bool
-	cohortRankingPolicy      string
-	selectedCandidateID      string
 }
 
 // candidateFeedbackRecord 单候选紧凑反馈记录（Python _candidate_feedback_record）。
@@ -1397,9 +1400,6 @@ func isAllDigits(value string) bool {
 	}
 	return true
 }
-
-// nfkcNormalizer NFKC 规范化器。
-var nfkcNormalizer = norm.NFKC
 
 // marshalCompactJSON 紧凑 JSON（键排序由 encoding/json map 语义保证，非 ASCII 不转义）。
 func marshalCompactJSON(value any) (string, error) {

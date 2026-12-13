@@ -19,16 +19,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// GraphStrategyBeam beam search 扩展策略（13.23 现状，默认值；空串同）
-	GraphStrategyBeam = "beam"
-	// GraphStrategyOneHop LightRAG 一跳扩展策略（2026-12-11 spec，
-	// docs/superpowers/specs/2026-12-11-lightrag-onehop-graph-strategy-design.md）
-	GraphStrategyOneHop = "one_hop"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // GraphSearchStrategy 图检索扩展策略：给定 chunk 种子与三元组种子，产出
 // 扩展融合后的 chunk 结果。GraphRetriever.Retrieve 的扩展内核按此接口分发，
 // 策略实现之间互不感知。
@@ -62,8 +52,16 @@ type OneHopStrategy struct {
 	maxRelatedChunks int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// GraphStrategyBeam beam search 扩展策略（13.23 现状，默认值；空串同）
+	GraphStrategyBeam = "beam"
+	// GraphStrategyOneHop LightRAG 一跳扩展策略（2026-12-11 spec，
+	// docs/superpowers/specs/2026-12-11-lightrag-onehop-graph-strategy-design.md）
+	GraphStrategyOneHop = "one_hop"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewGraphSearchStrategy 按配置名构造图检索扩展策略。
 // 空串回落 beam（存量库兼容）；未知名字报错不静默回退（spec §三）。
 // keywordExtraction：OneHop 关键词抽取 LLM 开关（2026-12-12 拍板：默认
