@@ -79,29 +79,50 @@ func stripWrappingFence(text string) string {
 // 首个成功片段即止（break）。
 func extractBalancedFragments(text string) []string {
 	var fragments []string
+	// 统一 rune 索引（Python str 切片为字符语义；字节偏移在多字节文本上错位）
+	runes := []rune(text)
 	for _, pair := range [2][2]string{{"{", "}"}, {"[", "]"}} {
 		opening, closing := pair[0], pair[1]
-		index := indexOf(text, opening)
+		index := indexOfRune(runes, opening)
 		for index >= 0 {
-			fragment := sliceBalanced(text, index, opening, closing)
+			fragment := sliceBalanced(runes, index, opening, closing)
 			if fragment != "" {
 				fragments = append(fragments, fragment)
 				break
 			}
-			index = indexOfFrom(text, opening, index+1)
+			index = indexOfRuneFrom(runes, opening, index+1)
 		}
 	}
 	return fragments
 }
 
+// indexOfRune rune 序列定位。
+func indexOfRune(runes []rune, sub string) int {
+	for i, r := range runes {
+		if string(r) == sub {
+			return i
+		}
+	}
+	return -1
+}
+
+// indexOfRuneFrom rune 序列定位（自 start 起）。
+func indexOfRuneFrom(runes []rune, sub string, start int) int {
+	for i := start; i < len(runes); i++ {
+		if string(runes[i]) == sub {
+			return i
+		}
+	}
+	return -1
+}
+
 // sliceBalanced 从 start 起截取首个平衡片段（引号感知）。
 // 对齐 json_parser.py:69-92（_slice_balanced）：转义/字符串内部状态机，
 // level 归零即返回切片，未归零返回空串。
-func sliceBalanced(text string, start int, opening, closing string) string {
+func sliceBalanced(runes []rune, start int, opening, closing string) string {
 	level := 0
 	insideString := false
 	escaped := false
-	runes := []rune(text)
 	for cursor := start; cursor < len(runes); cursor++ {
 		char := runes[cursor]
 		if escaped {

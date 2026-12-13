@@ -80,6 +80,18 @@ type ChatResponse struct {
 	RawStatus int
 	// RawBody 原始响应体（错误文本判定用）
 	RawBody string
+	// Usage token 用量（one_shot 统计用；缺失为零值）
+	Usage ChatUsage
+}
+
+// ChatUsage token 用量（对齐 response.usage）。
+type ChatUsage struct {
+	// PromptTokens 提示词 token
+	PromptTokens int
+	// CompletionTokens 补全 token
+	CompletionTokens int
+	// TotalTokens 总 token
+	TotalTokens int
 }
 
 // chatClient LLM 调用面（TreeBuilder.state.client 的类型；fake 实现注入测试）。
@@ -108,6 +120,9 @@ func NewOpenAIClient(apiKey, baseURL string) chatClient {
 		http:    &http.Client{},
 	}
 }
+
+// BaseURL 端点基址访问器（one_shot reasoning plan 用）。
+func (c *openaiClient) BaseURL() string { return c.baseURL }
 
 // ChatCompletion 发送 chat completions 请求（POST {base_url}/chat/completions；
 // Bearer 鉴权；timeout 从请求超时推导；extra_body 平铺进请求体）。
@@ -157,9 +172,19 @@ func (c *openaiClient) ChatCompletion(ctx context.Context, req *ChatRequest) (*C
 				Content any `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			PromptTokens     int `json:"prompt_tokens"`
+			CompletionTokens int `json:"completion_tokens"`
+			TotalTokens      int `json:"total_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return out, err
+	}
+	out.Usage = ChatUsage{
+		PromptTokens:     parsed.Usage.PromptTokens,
+		CompletionTokens: parsed.Usage.CompletionTokens,
+		TotalTokens:      parsed.Usage.TotalTokens,
 	}
 	for _, choice := range parsed.Choices {
 		out.Choices = append(out.Choices, ChatChoice{
