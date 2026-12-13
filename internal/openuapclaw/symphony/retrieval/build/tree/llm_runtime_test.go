@@ -271,9 +271,9 @@ func TestOpenAIClient_请求体与鉴权(t *testing.T) {
 	defer server.Close()
 	client := NewOpenAIClient("sk-x", server.URL)
 	resp, err := client.ChatCompletion(context.Background(), &ChatRequest{
-		Model:    "m",
-		Messages: []ChatMessage{{Role: "user", Content: "q"}},
-			MaxTokens: 100,
+		Model:     "m",
+		Messages:  []ChatMessage{{Role: "user", Content: "q"}},
+		MaxTokens: 100,
 		ExtraBody: map[string]any{"temperature": 0.0},
 	})
 	if err != nil {
