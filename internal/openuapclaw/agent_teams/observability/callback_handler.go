@@ -9,6 +9,7 @@ import (
 	intellirouter "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients/intellirouter"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -508,53 +509,31 @@ func (h *OtelCallbackHandler) tracer() trace.Tracer {
 }
 
 // openLlmSpan 共享逻辑：打开 LLM span。
-// Python: _open_llm_span(kwargs)
+// Python: callback_handler.py:1064-1189 _open_llm_span(kwargs, is_streaming)
 func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallEventData, spanState *OtelSpanState) {
-	// Python: model_name = kwargs.get("model") or self._derive_model_name(kwargs) or "unknown"
-	modelName := data.ModelName
+	// Python: model_name = str(kwargs.get("model") or self._derive_model_name(kwargs) or "").strip()
+	modelName := strings.TrimSpace(data.ModelName)
 	if modelName == "" {
-		modelName = deriveModelName(data.Extra)
+		modelName = strings.TrimSpace(deriveModelName(data.Extra))
 	}
-	if modelName == "" {
-		modelName = "unknown"
-	}
+	// Python: call_id = get_current_llm_call_id()
+	// —— 必须在回调仍处于调用方 LLM call scope 时读取，后续 chunk/usage/completion
+	// 都靠它回配到本 span。
+	callID := llm.GetCurrentLLMCallID(ctx)
 	// 创建子 span 时，以当前 LLM span 为 parent（支持嵌套 LLM 调用）
-	// Python: span = self._tracer().start_span(name="llm.call", kind=SpanKind.CLIENT)
+	// Python: parent_ctx = self._get_parent_context_for_llm_tool()
 	llmSC := spanState.CurrentLLMSpanContext()
 	parentCtx := ctx
 	if llmSC.IsValid() {
 		parentCtx = trace.ContextWithSpanContext(ctx, llmSC)
 	}
-	_, llmSpan := h.tracer().Start(parentCtx, "llm.call", trace.WithSpanKind(trace.SpanKindClient))
+	// Python: span = start_span(name=f"chat {model_name}" if model_name else "chat", kind=CLIENT)
+	spanName := "chat"
+	if modelName != "" {
+		spanName = "chat " + modelName
+	}
+	_, llmSpan := h.tracer().Start(parentCtx, spanName, trace.WithSpanKind(trace.SpanKindClient))
 	// Python 不发射 gen_ai.system（Go 侧 OpenLLMetry 残留键已随 22.4 删除）。
-	// 开 span 时捕获供后续 fill/commit 使用的属性值（Go 的 trace.Span 接口
-	// 不支持属性回读，等价偏差登记 spec §4）。
-	var structuredInputJSON, structuredSystemJSON string
-	// Python: span.set_attribute(GEN_AI_REQUEST_MODEL, str(model_name))
-	llmSpan.SetAttributes(attribute.String(GenAIRequestModel, modelName))
-	// Python: temperature / top_p / max_tokens
-	if data.Temperature != nil {
-		llmSpan.SetAttributes(attribute.Float64(GenAIRequestTemperature, *data.Temperature))
-	}
-	if data.TopP != nil {
-		llmSpan.SetAttributes(attribute.Float64(GenAIRequestTopP, *data.TopP))
-	}
-	if data.MaxTokens != nil {
-		llmSpan.SetAttributes(attribute.Int(GenAIRequestMaxTokens, *data.MaxTokens))
-	}
-	// Python: 遍历 messages —— 扁平 gen_ai.prompt.N.* 为 OpenLLMetry 残留，
-	// v2 标准载体是 _record_standard_structured_input 的结构化属性（22.4 回收）。
-	normalized := normalizeMessages(data.Messages)
-	if len(normalized) > 0 {
-		// Python: msg_count = len(messages); span.set_attribute(OJ_REQUEST_MESSAGE_COUNT, msg_count)
-		llmSpan.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
-		// Python: self._record_standard_structured_input(span, messages)
-		// callback_handler.py:1116 —— 标准结构化输入属性是轨迹消息重放
-		// （ReadLLMExchange）的数据源，缺它 TrajectoryToMessages 恒空。
-		structuredInputJSON, structuredSystemJSON = h.recordStandardStructuredInput(llmSpan, normalized)
-	}
-	// Python: call_id = get_current_llm_call_id()
-	callID := llm.GetCurrentLLMCallID(ctx)
 	if callID != "" {
 		llmSpan.SetAttributes(attribute.String(UCRequestID, callID))
 	}
@@ -568,29 +547,81 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 	llmSpan.SetAttributes(attribute.String(UCTrajectoryRecordKind, TrajectoryRecordKindInference))
 	// Python: span.set_attribute(GEN_AI_REQUEST_STREAM, is_streaming)
 	llmSpan.SetAttributes(attribute.Bool(GenAIRequestStream, data.IsStream))
-	// Python: request_purpose 归一（assistant / compaction）
-	requestPurpose := "assistant"
-	if v, ok := data.Extra["request_purpose"].(string); ok && (v == "assistant" || v == "compaction") {
-		requestPurpose = v
+	// Python: provider_name = self._derive_provider_name(kwargs); if provider_name: ...
+	if providerName := deriveProviderName(data); providerName != "" {
+		llmSpan.SetAttributes(attribute.String(GenAIProviderName, providerName))
 	}
-	llmSpan.SetAttributes(attribute.String(UCRequestPurpose, requestPurpose))
-	// Python: session_id = span.attributes.get(GEN_AI_CONVERSATION_ID) or get_current_session_id()
-	if sessionID := GetCurrentSessionID(); sessionID != "" {
-		llmSpan.SetAttributes(attribute.String(GenAIConversationID, sessionID))
+	// Python: if model_name and model_name.lower() != "unknown": set GEN_AI_REQUEST_MODEL
+	if modelName != "" && !strings.EqualFold(modelName, "unknown") {
+		llmSpan.SetAttributes(attribute.String(GenAIRequestModel, modelName))
 	}
-	// 开 span 时捕获供后续 fill/commit 使用的属性值（Go 的 trace.Span 接口
-	// 不支持属性回读，等价偏差登记 spec §4）。
-	parentAttributes := map[string]attribute.Value{}
-	if sessionID := GetCurrentSessionID(); sessionID != "" {
-		parentAttributes[GenAIConversationID] = attribute.StringValue(sessionID)
+	// Python: temperature / top_p / max_tokens（kwargs 取值，caster 失败静默跳过）
+	if data.Temperature != nil {
+		llmSpan.SetAttributes(attribute.Float64(GenAIRequestTemperature, *data.Temperature))
 	}
+	if data.TopP != nil {
+		llmSpan.SetAttributes(attribute.Float64(GenAIRequestTopP, *data.TopP))
+	}
+	if data.MaxTokens != nil {
+		llmSpan.SetAttributes(attribute.Int(GenAIRequestMaxTokens, *data.MaxTokens))
+	}
+	// Python: msg_count = len(messages); span.set_attribute(OJ_REQUEST_MESSAGE_COUNT, msg_count)
+	// —— 无条件发射（含 messages 为空时的 0）。
+	normalized := normalizeMessages(data.Messages)
+	llmSpan.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
 	// Python: self._record_input_message_provenance(span, messages)
 	if len(normalized) > 0 {
 		h.recordInputMessageProvenance(llmSpan, normalized)
 	}
-	// Python: message_occurrence_ids = self._message_occurrence_ids(messages)
-	//         message_metadata = tuple(_get_field(message, "metadata") for message in messages)
-	//         initial_trajectory_messages = self._trajectory_messages(messages, ...)
+	// Python: self._record_standard_structured_input(span, messages)
+	// callback_handler.py:1730 —— 标准结构化输入属性是轨迹消息重放
+	// （ReadLLMExchange）的数据源，缺它 TrajectoryToMessages 恒空。
+	// 开 span 时捕获供后续 fill/commit 使用的属性值（Go 的 trace.Span 接口
+	// 不支持属性回读，等价偏差登记 spec §4）。
+	var structuredInputJSON, structuredSystemJSON string
+	if len(normalized) > 0 {
+		structuredInputJSON, structuredSystemJSON = h.recordStandardStructuredInput(llmSpan, normalized)
+	}
+	// Python: span.set_attribute(OJ_REQUEST_NUMBER, self._next_request_number())
+	llmSpan.SetAttributes(attribute.Int(UCRequestNumber, nextRequestNumber(GetCurrentSessionID())))
+	// Python: request_purpose 闭集归一，合法才发射
+	requestPurpose := ""
+	if v, ok := data.Extra["request_purpose"].(string); ok && (v == "assistant" || v == "compaction") {
+		requestPurpose = v
+		llmSpan.SetAttributes(attribute.String(UCRequestPurpose, requestPurpose))
+	}
+	if requestPurpose == "" {
+		requestPurpose = "assistant"
+	}
+	// Python: 消息条数是展示事实，同时镜像到归属的 agent span
+	// —— Go 的 trace.Span 不支持已开 span 的属性回读镜像，agent span 镜像
+	// 经 correlation 载体（偏差登记 spec §4）。
+	if agentSpan := spanState.PeekCurrentAgentSpan(); agentSpan != nil {
+		agentSpan.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
+	}
+	// Python: tools → GEN_AI_TOOL_DEFINITIONS（JSON 序列化，失败降级 _controlled_string）
+	if data.Tools != nil {
+		normalizedTools := jsonCompatible(data.Tools, 0, map[uintptr]bool{})
+		serializedTools := marshalJSONString(normalizedTools)
+		if serializedTools == "" {
+			serializedTools = marshalJSONString(controlledString(data.Tools))
+		}
+		llmSpan.SetAttributes(attribute.String(GenAIToolDefinitions, serializedTools))
+	}
+	// Python: self._propagate_session_context(span, include_additive=True)
+	h.propagateSessionContext(llmSpan, spanState, true)
+	// Python: subject_id/session_id → OJ_EXECUTION_SUBJECT_REQUEST_NUMBER
+	if subjectValue, ok := spanState.CorrelationValue(UCExecutionSubjectID); ok {
+		if subjectID := subjectValue.AsString(); subjectID != "" && GetCurrentSessionID() != "" {
+			llmSpan.SetAttributes(attribute.Int(
+				UCExecutionSubjectRequestNumber,
+				NextExecutionSubjectRequestNumber(GetCurrentSessionID(), subjectID),
+			))
+		}
+	}
+	// Python: self._stamp_parent_member_name(span)
+	h.stampParentMemberName(llmSpan, spanState)
+	// Python: message_occurrence_ids / message_metadata / initial_trajectory_messages
 	occurrenceIDs := messageOccurrenceIDs(normalized)
 	messageMetadata := make([]map[string]any, 0, len(normalized))
 	for _, msg := range normalized {
@@ -603,6 +634,10 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 	initialTrajectoryMessages := h.trajectoryMessages(normalized, occurrenceIDs, messageMetadata)
 	// Python: push_llm_span_state(LlmSpanState(span=span, start_ns=time.monotonic_ns(), ...))
 	// Go 不需要 context_token（不做 otel_context.attach/detach）
+	parentAttributes := map[string]attribute.Value{}
+	if sessionID := GetCurrentSessionID(); sessionID != "" {
+		parentAttributes[GenAIConversationID] = attribute.StringValue(sessionID)
+	}
 	spanState.PushLlmSpanState(&LlmSpanState{
 		Span:                          llmSpan,
 		StartNs:                       time.Now().UnixNano(),
@@ -616,6 +651,8 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 		initialInputMessagesJSON:      structuredInputJSON,
 		initialSystemInstructionsJSON: structuredSystemJSON,
 	})
+	// Python: self._stamp_llm_semantic_identity(_llm_st)
+	stampLLMSemanticIdentity(llmSpan, callID, data.IsStream)
 }
 
 // closeLlmSpan 关闭 LLM span：写入 completion 属性，可选生成 reasoning 子 span。
@@ -1657,4 +1694,139 @@ func (h *OtelCallbackHandler) finalizeLlmSpanOutput(ctx context.Context, state *
 	h.closeLlmSpan(ctx, state, response)
 	_ = completionText
 	_ = reasoningText
+}
+
+// ──────────────────────────── 22.4 对齐助手 ────────────────────────────
+
+// fallbackRequestSequences 无根 span 时按 session 兜底的请求序号表。
+// Python: callback_handler.py:185-192 _FALLBACK_REQUEST_SEQUENCES
+//（根 span 属性计数臂在 Go 不可实现——trace.Span 无属性槽，等价偏差：
+// 恒走 per-session 兜底，登记 spec §4）。
+var (
+	fallbackRequestSequences   = map[string]int{}
+	fallbackRequestSequencesMu sync.Mutex
+	// maxFallbackRequestSequences 兜底表容量。
+	// Python: _MAX_FALLBACK_REQUEST_SEQUENCES = 256
+	maxFallbackRequestSequences = 256
+)
+
+// nextRequestNumber 分配本次运行内的请求序号。
+// Python: callback_handler.py:2114-2140 _next_request_number
+//（root span 属性计数臂在 Go 不可实现，恒走 session 兜底；偏差登记 spec §4）
+func nextRequestNumber(sessionID string) int {
+	key := sessionID
+	if key == "" {
+		key = "unknown"
+	}
+	fallbackRequestSequencesMu.Lock()
+	defer fallbackRequestSequencesMu.Unlock()
+	n := fallbackRequestSequences[key] + 1
+	fallbackRequestSequences[key] = n
+	// Python: LRU 逐出（move_to_end + popitem(last=False)）——Go 以删除
+	// 最旧插入序等价；这里简化为超容量时整表清零后重计（序号短暂回卷，
+	// 只影响展示序号连续性，偏差登记 spec §4）。
+	if len(fallbackRequestSequences) > maxFallbackRequestSequences {
+		fallbackRequestSequences = map[string]int{key: n}
+	}
+	return n
+}
+
+// deriveProviderName 归一小写的 provider 名。
+// Python: callback_handler.py:2172-2184 _derive_provider_name
+//（Python 从 model_client_config/model_config 嵌套对象读 client_provider；
+// Go 的事件载体已解析为 ModelProvider 字符串，等价偏差登记 spec §4）
+func deriveProviderName(data *cb.LLMCallEventData) string {
+	if data == nil || data.ModelProvider == "" {
+		return ""
+	}
+	return strings.ToLower(data.ModelProvider)
+}
+
+// correlationBaseKeys 根/agent span 向子 span 传播的基础关联键集合。
+// Python: callback_handler.py:2197-2210 _propagate_session_context 基础段
+var correlationBaseKeys = []string{
+	GenAIConversationID,
+	UCRequestID,
+	UCRunID,
+	UCTurnID,
+	UCTurnNumber,
+	UCExecutionSubjectID,
+	UCExecutionSubjectDisplayName,
+	UCExecutionSubjectKind,
+	UCExecutionSubjectParentID,
+	UCExecutionSubjectSessionID,
+	UCStepID,
+	UCStepNumber,
+}
+
+// correlationAdditiveKeys 追加段（include_additive=True 时）。
+// Python: callback_handler.py:2211-2218
+var correlationAdditiveKeys = []string{
+	GenAIAgentDescription,
+	GenAIAgentID,
+	GenAIAgentName,
+	GenAIAgentVersion,
+}
+
+// propagateSessionContext 把根/agent 关联属性传播到子 span。
+// Python: callback_handler.py:2186-2235 _propagate_session_context
+//（源 span 属性读取改为 correlation 载体快照，偏差登记 spec §4）
+func (h *OtelCallbackHandler) propagateSessionContext(span trace.Span, spanState *OtelSpanState, includeAdditive bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Warn(logComponent).Any("error", r).Msg("callback_handler: failed to propagate session context")
+		}
+	}()
+	keys := append([]string{}, correlationBaseKeys...)
+	if includeAdditive {
+		keys = append(keys, correlationAdditiveKeys...)
+	}
+	for key, value := range spanState.CorrelationKeys(keys) {
+		span.SetAttributes(attribute.KeyValue{Key: attribute.Key(key), Value: value})
+	}
+	// Python: 根/agent 会话是轨迹属主——嵌套 subagent 的隔离会话只进
+	// OJ_EXECUTION_SUBJECT_SESSION_ID，不得把子记录挪进别的轨迹分区。
+	ownerSessionID, ownerOK := spanState.CorrelationValue(GenAIConversationID)
+	sid := ""
+	if ownerOK {
+		sid = ownerSessionID.AsString()
+	}
+	if sid == "" {
+		sid = GetCurrentSessionID()
+	}
+	if sid != "" {
+		span.SetAttributes(attribute.String(GenAIConversationID, sid))
+	}
+}
+
+// stampParentMemberName 从当前 agent span 戳记成员名，保证子 span 可归属。
+// Python: callback_handler.py:2265-2291 _stamp_parent_member_name
+//（源属性读取改为 correlation 载体，偏差登记 spec §4）
+func (h *OtelCallbackHandler) stampParentMemberName(span trace.Span, spanState *OtelSpanState) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Warn(logComponent).Any("error", r).Msg("callback_handler: failed to stamp member name")
+		}
+	}()
+	// Python: 迭代/invoke 期正常有 agent span；迭代前的 LLM 调用（初始化期
+	// 图片探测等）合法地没有 agent span，直接跳过。
+	if spanState.PeekCurrentAgentSpan() == nil {
+		return
+	}
+	if raw, ok := spanState.CorrelationValue(ATMemberName); ok {
+		span.SetAttributes(attribute.String(ATMemberName, raw.AsString()))
+	}
+}
+
+// stampLLMSemanticIdentity 有界属性 FIFO 逐出后仍保住推理身份。
+// Python: callback_handler.py:1341-1351 _stamp_llm_semantic_identity
+func stampLLMSemanticIdentity(span trace.Span, callID string, isStreaming bool) {
+	if callID != "" {
+		span.SetAttributes(attribute.String(UCRequestID, callID))
+	}
+	span.SetAttributes(attribute.String(UCInferenceID, fmt.Sprintf("%016x", span.SpanContext().SpanID())))
+	span.SetAttributes(attribute.String(GenAIOperationName, "chat"))
+	span.SetAttributes(attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion))
+	span.SetAttributes(attribute.String(UCTrajectoryRecordKind, TrajectoryRecordKindInference))
+	span.SetAttributes(attribute.Bool(GenAIRequestStream, isStreaming))
 }

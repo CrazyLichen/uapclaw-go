@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -55,7 +56,8 @@ func TestOtelCallbackHandler_OnLLMInvokeInput_生成span(t *testing.T) {
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
 	s := spans[0]
-	assert.Equal(t, "llm.call", s.Name())
+	// Python: name=f"chat {model_name}"（callback_handler.py:1084）
+	assert.Equal(t, "chat qwen-max", s.Name())
 }
 
 func TestOtelCallbackHandler_OnLLMInvokeOutput_关闭span(t *testing.T) {
@@ -242,7 +244,8 @@ func TestOtelCallbackHandler_OnLLMStreamInput_生成span(t *testing.T) {
 
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
-	assert.Equal(t, "llm.call", spans[0].Name())
+	// Python: name=f"chat {model_name}"（callback_handler.py:1084）
+	assert.Equal(t, "chat qwen-max", spans[0].Name())
 }
 
 func TestOtelCallbackHandler_OnLLMStreamOutput_记录chunk(t *testing.T) {
@@ -528,4 +531,77 @@ func TestOtelCallbackHandler_OnLLMInvokeOutput_流式完整流程(t *testing.T) 
 	assert.Nil(t, spanState.PopLlmSpanState(false))
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
+}
+
+// TestOnLLMInvokeInput_请求侧属性齐套 22.4：请求参数族与结构化消息属性对齐
+// Python _open_llm_span（callback_handler.py:1064-1189）。
+func TestOnLLMInvokeInput_请求侧属性齐套(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	temp := 0.7
+	maxTokens := 1024
+	data := &cb.LLMCallEventData{
+		Event:         cb.LLMInvokeInput,
+		ModelName:     "qwen-max",
+		ModelProvider: "DashScope",
+		Temperature:   &temp,
+		MaxTokens:     &maxTokens,
+		IsStream:      true,
+		Messages: []any{
+			map[string]any{"role": "system", "content": "稳定系统提示"},
+			map[string]any{"role": "user", "content": "你好"},
+		},
+	}
+	handler.OnLLMInvokeInput(ctx, data)
+
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	state.Span.End()
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Equal(t, "chat qwen-max", spans[0].Name())
+	assert.Equal(t, "chat", attrs[GenAIOperationName].AsString())
+	assert.Equal(t, "dashscope", attrs[GenAIProviderName].AsString())
+	assert.Equal(t, "qwen-max", attrs[GenAIRequestModel].AsString())
+	assert.InDelta(t, 0.7, attrs[GenAIRequestTemperature].AsFloat64(), 1e-9)
+	assert.Equal(t, int64(1024), attrs[GenAIRequestMaxTokens].AsInt64())
+	assert.Equal(t, true, attrs[GenAIRequestStream].AsBool())
+	assert.Equal(t, int64(2), attrs[UCRequestMessageCount].AsInt64())
+	// 全局请求序号计数器跨用例共享，只断言已分配（≥1）
+	assert.GreaterOrEqual(t, attrs[UCRequestNumber].AsInt64(), int64(1))
+	// Python 语义：request_purpose 仅在合法闭集（assistant/compaction）时发射；
+	// 未提供时不发射属性。
+	_, hasPurpose := attrs[UCRequestPurpose]
+	assert.False(t, hasPurpose, "未提供 request_purpose 时不得发射")
+	assert.NotEmpty(t, attrs[GenAIInputMessages].AsString())
+	assert.NotEmpty(t, attrs[GenAISystemInstructions].AsString())
+	assert.NotEmpty(t, attrs[UCInferenceID].AsString())
+	assert.Equal(t, TrajectorySpanSchemaVersion, attrs[UCTrajectorySchemaVersion].AsString())
+	assert.Equal(t, "inference", attrs[UCTrajectoryRecordKind].AsString())
+}
+
+// TestOnLLMInvokeInput_unknown模型不发RequestModel unknown 模型名不得发射
+// GEN_AI_REQUEST_MODEL（Python callback_handler.py:1113 model_name.lower() != "unknown" 守卫）。
+func TestOnLLMInvokeInput_unknown模型不发RequestModel(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnLLMInvokeInput(ctx, &cb.LLMCallEventData{Event: cb.LLMInvokeInput})
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	state.Span.End()
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	for _, kv := range spans[0].Attributes() {
+		assert.NotEqual(t, GenAIRequestModel, string(kv.Key), "unknown 模型不得发射 request.model")
+	}
 }

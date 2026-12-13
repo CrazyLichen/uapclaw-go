@@ -83,6 +83,11 @@ type OtelSpanState struct {
 	llmStack     []*LlmSpanState
 	toolSpanMap  map[string][]trace.Span // key=toolName 工具名
 	agentSpanMap map[string][]trace.Span // key=agentID Agent 标识
+	// correlation 关联属性载体（键=semconv 键名）。
+	// Python 的 _propagate_session_context/_copy_correlation_attributes 直接
+	// 读根/agent span 的 span.attributes；Go 的 trace.Span 接口不支持属性
+	// 回读，改为在写入侧同步登记到本载体（偏差登记 spec §4）。
+	correlation map[string]attribute.Value
 }
 
 // spanStateKeyType OtelSpanState 的 context key 类型。
@@ -112,6 +117,7 @@ func InitSpanState() *OtelSpanState {
 	s := &OtelSpanState{
 		toolSpanMap:  make(map[string][]trace.Span),
 		agentSpanMap: make(map[string][]trace.Span),
+		correlation:  make(map[string]attribute.Value),
 	}
 	// 注册到全局注册表，供 ShutdownObservability 时 ResetAll
 	spanStateRegistryMu.Lock()
@@ -387,4 +393,43 @@ func (s *OtelSpanState) PeekAnyToolSpan() trace.Span {
 		latest = stack[len(stack)-1]
 	}
 	return latest
+}
+
+// PeekCurrentAgentSpan 窥视当前 agent span（"current" 槽位栈顶）。
+// Python: get_current_agent_span（span_context.py:881，_current_agent_span ContextVar）
+func (s *OtelSpanState) PeekCurrentAgentSpan() trace.Span {
+	return s.PeekAgentSpan("current")
+}
+
+// SetCorrelation 登记关联属性到载体（写入侧同步）。
+// Go 等价偏差：Python 直接读 span.attributes，Go 的 span 不可回读。
+func (s *OtelSpanState) SetCorrelation(key string, value attribute.Value) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.correlation == nil {
+		s.correlation = make(map[string]attribute.Value)
+	}
+	s.correlation[key] = value
+}
+
+// CorrelationValue 读取关联属性；ok=false 表示键不在场。
+func (s *OtelSpanState) CorrelationValue(key string) (attribute.Value, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.correlation[key]
+	return v, ok
+}
+
+// CorrelationKeys 遍历载体中给定的键集合，返回在场的键值。
+// Python: for key in (...): value = source.attributes.get(key)
+func (s *OtelSpanState) CorrelationKeys(keys []string) map[string]attribute.Value {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]attribute.Value, len(keys))
+	for _, key := range keys {
+		if v, ok := s.correlation[key]; ok {
+			out[key] = v
+		}
+	}
+	return out
 }
