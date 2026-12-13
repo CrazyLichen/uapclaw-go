@@ -5,7 +5,6 @@ package agent
 // 锁，偏差 D-L3）、检索面（branch_explore/peek，fragment 渲染 ⤴️16.5 降级）。
 
 import (
-	"syscall"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
@@ -24,8 +24,8 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
 	commonprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common/prompts"
 	searchartifacts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/artifacts"
-	renderpkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime/render"
 	searchruntime "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime"
+	renderpkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime/render"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 )
 
@@ -72,40 +72,40 @@ func (r *SkillRecord) ResolvedWorkerID() string {
 // SkillIndexBuildConfig 构建配置（对齐 SkillIndexBuildConfig；字段全量默认
 // 逐项对齐）。
 type SkillIndexBuildConfig struct {
-	MaxDepth                            int
-	BranchingFactor                     int
-	MaxWorkers                          int
-	MaxRetries                          int
-	RequestTimeoutSeconds               float64
-	TotalTimeoutSeconds                 float64
-	ClassificationBatchLimit            int
-	RootCategories                      any
-	Caching                             bool
-	ContextWindow                       int
-	MaxOutputTokens                     int
-	DiscoverySeed                       int
-	PostprocessEnabled                  bool
-	PostprocessMaxPasses                int
-	PostprocessMinSkills                int
-	EquivalenceEnabled                  bool
-	EquivalenceMaxGroupsPerParent       int
-	EquivalenceAllowSingletonGroups     bool
-	EquivalenceMinLexicalSimilarity     float64
-	DeterministicPrompts                bool
-	PromptFingerprintVersion            string
-	CacheObservability                  bool
-	SkillProfilesEnabled                bool
-	SkillProfileSelectRulesEnabled      bool
-	SkillProfileBatchSize               int
-	SkillProfileDescriptionLimit        int
-	SkillProfileRuleLimit               int
-	IncrementalMaxChangeRatio           float64
-	IncrementalMinAddConfidence         float64
-	IncrementalMinAddConfidenceMargin   float64
-	IncrementalBranchImbalanceRatio     float64
-	GenerateTreeHTML                    bool
-	PreservePreviousIndexOnFailure      bool
-	StrictFailure                       bool
+	MaxDepth                          int
+	BranchingFactor                   int
+	MaxWorkers                        int
+	MaxRetries                        int
+	RequestTimeoutSeconds             float64
+	TotalTimeoutSeconds               float64
+	ClassificationBatchLimit          int
+	RootCategories                    any
+	Caching                           bool
+	ContextWindow                     int
+	MaxOutputTokens                   int
+	DiscoverySeed                     int
+	PostprocessEnabled                bool
+	PostprocessMaxPasses              int
+	PostprocessMinSkills              int
+	EquivalenceEnabled                bool
+	EquivalenceMaxGroupsPerParent     int
+	EquivalenceAllowSingletonGroups   bool
+	EquivalenceMinLexicalSimilarity   float64
+	DeterministicPrompts              bool
+	PromptFingerprintVersion          string
+	CacheObservability                bool
+	SkillProfilesEnabled              bool
+	SkillProfileSelectRulesEnabled    bool
+	SkillProfileBatchSize             int
+	SkillProfileDescriptionLimit      int
+	SkillProfileRuleLimit             int
+	IncrementalMaxChangeRatio         float64
+	IncrementalMinAddConfidence       float64
+	IncrementalMinAddConfidenceMargin float64
+	IncrementalBranchImbalanceRatio   float64
+	GenerateTreeHTML                  bool
+	PreservePreviousIndexOnFailure    bool
+	StrictFailure                     bool
 }
 
 // NewSkillIndexBuildConfig 默认值构造（对齐 dataclass 默认逐项）。
@@ -717,28 +717,28 @@ func indexFingerprint(records []SkillRecord, config *SkillIndexBuildConfig, reco
 	cfgPayload := map[string]any{
 		"MaxDepth": config.MaxDepth, "BranchingFactor": config.BranchingFactor,
 		"MaxWorkers": config.MaxWorkers, "MaxRetries": config.MaxRetries,
-		"RequestTimeoutSeconds": config.RequestTimeoutSeconds,
-		"TotalTimeoutSeconds":   config.TotalTimeoutSeconds,
+		"RequestTimeoutSeconds":    config.RequestTimeoutSeconds,
+		"TotalTimeoutSeconds":      config.TotalTimeoutSeconds,
 		"ClassificationBatchLimit": config.ClassificationBatchLimit,
-		"Caching": config.Caching, "ContextWindow": config.ContextWindow,
+		"Caching":                  config.Caching, "ContextWindow": config.ContextWindow,
 		"MaxOutputTokens": config.MaxOutputTokens, "DiscoverySeed": config.DiscoverySeed,
-		"PostprocessEnabled": config.PostprocessEnabled,
-		"PostprocessMaxPasses": config.PostprocessMaxPasses,
-		"PostprocessMinSkills": config.PostprocessMinSkills,
-		"EquivalenceEnabled": config.EquivalenceEnabled,
-		"EquivalenceMaxGroupsPerParent":   config.EquivalenceMaxGroupsPerParent,
-		"EquivalenceAllowSingletonGroups": config.EquivalenceAllowSingletonGroups,
-		"EquivalenceMinLexicalSimilarity": config.EquivalenceMinLexicalSimilarity,
-		"DeterministicPrompts":            config.DeterministicPrompts,
-		"PromptFingerprintVersion":        config.PromptFingerprintVersion,
-		"CacheObservability":              config.CacheObservability,
-		"SkillProfilesEnabled":            config.SkillProfilesEnabled,
-		"SkillProfileSelectRulesEnabled":  config.SkillProfileSelectRulesEnabled,
-		"SkillProfileBatchSize":           config.SkillProfileBatchSize,
-		"SkillProfileDescriptionLimit":    config.SkillProfileDescriptionLimit,
-		"SkillProfileRuleLimit":           config.SkillProfileRuleLimit,
-		"IncrementalMaxChangeRatio":       config.IncrementalMaxChangeRatio,
-		"IncrementalMinAddConfidence":     config.IncrementalMinAddConfidence,
+		"PostprocessEnabled":                config.PostprocessEnabled,
+		"PostprocessMaxPasses":              config.PostprocessMaxPasses,
+		"PostprocessMinSkills":              config.PostprocessMinSkills,
+		"EquivalenceEnabled":                config.EquivalenceEnabled,
+		"EquivalenceMaxGroupsPerParent":     config.EquivalenceMaxGroupsPerParent,
+		"EquivalenceAllowSingletonGroups":   config.EquivalenceAllowSingletonGroups,
+		"EquivalenceMinLexicalSimilarity":   config.EquivalenceMinLexicalSimilarity,
+		"DeterministicPrompts":              config.DeterministicPrompts,
+		"PromptFingerprintVersion":          config.PromptFingerprintVersion,
+		"CacheObservability":                config.CacheObservability,
+		"SkillProfilesEnabled":              config.SkillProfilesEnabled,
+		"SkillProfileSelectRulesEnabled":    config.SkillProfileSelectRulesEnabled,
+		"SkillProfileBatchSize":             config.SkillProfileBatchSize,
+		"SkillProfileDescriptionLimit":      config.SkillProfileDescriptionLimit,
+		"SkillProfileRuleLimit":             config.SkillProfileRuleLimit,
+		"IncrementalMaxChangeRatio":         config.IncrementalMaxChangeRatio,
+		"IncrementalMinAddConfidence":       config.IncrementalMinAddConfidence,
 		"IncrementalMinAddConfidenceMargin": config.IncrementalMinAddConfidenceMargin,
 		"IncrementalBranchImbalanceRatio":   config.IncrementalBranchImbalanceRatio,
 		"GenerateTreeHTML":                  config.GenerateTreeHTML,
@@ -1138,9 +1138,9 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 			buildCfg.PreservePreviousIndexOnFailure, fingerprintStr)
 		t.writeState(state, buildID, false, false)
 		return toolkitResult(false, fmt.Sprintf("Skill index build failed: %s", errStr), map[string]any{
-			"index_updated":             false,
-			"previous_index_available":  previousIndexAvailable,
-			"previous_index_preserved":  previousIndexAvailable && buildCfg.PreservePreviousIndexOnFailure,
+			"index_updated":            false,
+			"previous_index_available": previousIndexAvailable,
+			"previous_index_preserved": previousIndexAvailable && buildCfg.PreservePreviousIndexOnFailure,
 		}, nil, map[string]any{"code": "llm_config_missing", "message": errStr})
 	}
 
