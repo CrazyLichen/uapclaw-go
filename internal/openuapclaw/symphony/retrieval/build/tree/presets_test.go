@@ -150,7 +150,7 @@ func TestFlattenCapabilityTree(t *testing.T) {
 	if len(branchCids) != 2 || len(leafCids) != 1 {
 		t.Fatalf("branch=%v leaf=%v", branchCids, leafCids)
 	}
-	if leafCids[0] != "dom-b.SkillOne" {
+	if leafCids[0] != "DomB.Sk1" {
 		t.Fatalf("leaf cid=%q", leafCids[0])
 	}
 }
