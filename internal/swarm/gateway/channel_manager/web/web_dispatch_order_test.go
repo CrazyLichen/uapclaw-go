@@ -157,6 +157,22 @@ func (r *trailRecorder) snapshot() []string {
 	return append([]string(nil), r.items...)
 }
 
+// awaitTags 等待 recorder 收齐 expected 个 tag 再返回快照。
+// 服务端 goroutine 在写出 ack 帧之后才执行回调转发（onMessageCb），
+// 测试 readFrame 拿到 ack 即返回，此时 callback 可能尚未落记录——
+// 直接 snapshot 会与分发 goroutine 竞态（CI 上偶发少一个 tag 假红）。
+func (r *trailRecorder) awaitTags(t *testing.T, expected int) []string {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if snap := r.snapshot(); len(snap) >= expected {
+			return snap
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return r.snapshot()
+}
+
 // wrapWithTrail 用包装器替换已注册方法，记录 handler 实际执行时刻。
 // 包装器与被包装 handler 同在读循环 goroutine 上执行，因此记录顺序即真实分发顺序。
 func wrapWithTrail(wc *WebChannel, method string, recorder *trailRecorder, tag string) {
@@ -206,7 +222,7 @@ func TestDispatch_chatSend_先handler后回调(t *testing.T) {
 	assert.Equal(t, true, frame["ok"])
 	payload, _ := frame["payload"].(map[string]any)
 	assert.Equal(t, true, payload["accepted"])
-	assert.Equal(t, []string{"handler", "callback"}, recorder.snapshot(), "chat.send 必须先本地 ack 再转发")
+	assert.Equal(t, []string{"handler", "callback"}, recorder.awaitTags(t, 2), "chat.send 必须先本地 ack 再转发")
 }
 
 // TestDispatch_普通转发方法_先回调后handler chat.interrupt 不在 handler-before-callback 集合。
