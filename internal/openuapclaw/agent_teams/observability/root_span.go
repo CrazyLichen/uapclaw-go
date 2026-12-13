@@ -20,31 +20,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// OJTraceComplete 迹线完成标记。
-	// Python: semconv.py OJ_TRACE_COMPLETE = "openjiuwen.trace.complete"。
-	OJTraceComplete = "openjiuwen.trace.complete"
-	// OJTraceForcedClose 迹线含被安全网强制收口的子 span。
-	// Python: semconv.py OJ_TRACE_FORCED_CLOSE = "openjiuwen.trace.forced_close"。
-	OJTraceForcedClose = "openjiuwen.trace.forced_close"
-	// OJSpanForcedClose 单 span 被安全网强制收口标记。
-	// Python: semconv.py OJ_SPAN_FORCED_CLOSE。
-	OJSpanForcedClose = "openjiuwen.span.forced_close"
-	// OJSpanForcedCloseReason 强制收口的机器可读原因。
-	// Python: semconv.py OJ_SPAN_FORCED_CLOSE_REASON。
-	OJSpanForcedCloseReason = "openjiuwen.span.forced_close_reason"
-)
-
-// llmOperationNames 判定 llm.call span 的操作名闭集。
-// Python: _is_llm_call —— GEN_AI_OPERATION_NAME ∈ {chat, generate_content, text_completion}。
-var llmOperationNames = map[string]bool{
-	"chat":             true,
-	"generate_content": true,
-	"text_completion":  true,
-}
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // ActiveSpanTracker 跟踪全部活动 span 的 SpanProcessor，用于可靠清理。
 // Python: ActiveSpanTracker(span_context.py:90)——强引用（普通 set）确保 span
 // 在协程取消后仍存活；正常 End 的 span 在 OnEnd 移除防累积，只有从未被显式
@@ -61,27 +36,6 @@ type ActiveSpanTracker struct {
 	onStartCount     int
 	onEndCount       int
 }
-
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-var (
-	// activeSpanTracker 进程级活动 span 跟踪器单例。
-	// Python: _active_span_tracker（get/set_active_span_tracker）。
-	activeSpanTracker *ActiveSpanTracker
-	rootRegistryLock  sync.RWMutex
-	// rootRegistry 以 session id 为键的运行根 span 注册表。
-	// Python: _root_registry。
-	rootRegistry = map[string]trace.Span{}
-	// ambientRootSpan 无上下文传播能力的宿主的进程级兜底根。
-	// Python: _ambient_root_span。
-	ambientRootSpan trace.Span
-	// rootSpanFallback 根 span 解析兜底钩子。
-	// Python: install_root_span_fallback 猴子补丁 get_root_span（span_context.py:139-176）；
-	// Go 无猴子补丁，改为钩子注入（harness/observability 注册 session 注册表回退），
-	// 偏差登记 spec §4。
-	rootSpanFallback      func(sessionID string) trace.Span
-	currentSessionIDValue atomicSessionID
-)
 
 // atomicSessionID 当前通用会话 id（ContextVar 等价；进程级单槽 + context 传播双轨）。
 type atomicSessionID struct {
@@ -114,8 +68,51 @@ type rootSpanBinding struct {
 	sessionID string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// OJTraceComplete 迹线完成标记。
+	// Python: semconv.py OJ_TRACE_COMPLETE = "openjiuwen.trace.complete"。
+	OJTraceComplete = "openjiuwen.trace.complete"
+	// OJTraceForcedClose 迹线含被安全网强制收口的子 span。
+	// Python: semconv.py OJ_TRACE_FORCED_CLOSE = "openjiuwen.trace.forced_close"。
+	OJTraceForcedClose = "openjiuwen.trace.forced_close"
+	// OJSpanForcedClose 单 span 被安全网强制收口标记。
+	// Python: semconv.py OJ_SPAN_FORCED_CLOSE。
+	OJSpanForcedClose = "openjiuwen.span.forced_close"
+	// OJSpanForcedCloseReason 强制收口的机器可读原因。
+	// Python: semconv.py OJ_SPAN_FORCED_CLOSE_REASON。
+	OJSpanForcedCloseReason = "openjiuwen.span.forced_close_reason"
+)
 
+// ──────────────────────────── 全局变量 ────────────────────────────
+// llmOperationNames 判定 llm.call span 的操作名闭集。
+// Python: _is_llm_call —— GEN_AI_OPERATION_NAME ∈ {chat, generate_content, text_completion}。
+var llmOperationNames = map[string]bool{
+	"chat":             true,
+	"generate_content": true,
+	"text_completion":  true,
+}
+
+var (
+	// activeSpanTracker 进程级活动 span 跟踪器单例。
+	// Python: _active_span_tracker（get/set_active_span_tracker）。
+	activeSpanTracker *ActiveSpanTracker
+	rootRegistryLock  sync.RWMutex
+	// rootRegistry 以 session id 为键的运行根 span 注册表。
+	// Python: _root_registry。
+	rootRegistry = map[string]trace.Span{}
+	// ambientRootSpan 无上下文传播能力的宿主的进程级兜底根。
+	// Python: _ambient_root_span。
+	ambientRootSpan trace.Span
+	// rootSpanFallback 根 span 解析兜底钩子。
+	// Python: install_root_span_fallback 猴子补丁 get_root_span（span_context.py:139-176）；
+	// Go 无猴子补丁，改为钩子注入（harness/observability 注册 session 注册表回退），
+	// 偏差登记 spec §4。
+	rootSpanFallback      func(sessionID string) trace.Span
+	currentSessionIDValue atomicSessionID
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // GetActiveSpanTracker 返回进程级活动 span 跟踪器（未初始化为 nil）。
 // Python: get_active_span_tracker(span_context.py:432)。
 func GetActiveSpanTracker() *ActiveSpanTracker {
@@ -392,11 +389,6 @@ func ResetSpanContextState() {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
-// rootSpanFromCtxBinding 已移除——Go 侧根绑定走 context 显式传播
-// （WithRootSpanBinding/GetBoundRootSpan），无 ctx 的 GetRootSpan 入口
-// 按注册表 → 兜底钩子 → ambient 三段解析（偏差登记 spec §4）。
-
 // registeredRootSpan 返回 session 注册的活跃根，顺手清掉陈旧项。
 // Python: _registered_root_span(span_context.py:805)。
 func registeredRootSpan(sessionID string) trace.Span {
@@ -591,8 +583,6 @@ func (t *ActiveSpanTracker) FlushAllSpans() int {
 	}
 	return closed
 }
-
-// ──────────────────────────── 非导出函数（续） ────────────────────────────
 
 // isLLMSpanByAttrs 判定 span 是否 GenAI 推理 span（内部转 ReadOnlySpan 读属性）。
 func isLLMSpanByAttrs(s trace.Span) bool {

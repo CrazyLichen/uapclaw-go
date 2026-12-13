@@ -3,6 +3,8 @@ package exporters
 import (
 	"testing"
 
+	langfuseproj "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/langfuseproj"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
@@ -192,7 +194,7 @@ func TestLegacyPromptProjection(t *testing.T) {
 	}
 
 	legacy := ProjectLangfuseAttributes(spanWith("s", attrs, true),
-		&LangfuseExporterConfig{IngestionVersion: 4, LegacyPromptProjection: true})
+		&langfuseproj.ExporterConfig{IngestionVersion: 4, LegacyPromptProjection: true})
 	found := map[string]string{}
 	for _, kv := range legacy {
 		if kv.Value.Type() == attribute.STRING {

@@ -32,8 +32,13 @@ type TransformingSpanExporter struct {
 	transform SpanTransform
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// SpanTransform 只读 span 变换签名：返回新 span 不突变输入。
+// Python 用 Callable[[ReadableSpan], ReadableSpan] + try/except；Go 显式 error 语义对齐回退分支。
+// Python: transforming.py:23 SpanTransform
+type SpanTransform func(span sdktrace.ReadOnlySpan) (sdktrace.ReadOnlySpan, error)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTransformingSpanExporter 构造包装器。
 // Python: transforming.py:__init__
 func NewTransformingSpanExporter(inner sdktrace.SpanExporter, transform SpanTransform) *TransformingSpanExporter {
@@ -79,10 +84,3 @@ func CloneReadableSpan(span sdktrace.ReadOnlySpan, attributes []attribute.KeyVal
 	// Snapshot 拷贝属性切片，防后续突变；end time 沿用原值（已结束语义）
 	return stub.Snapshot()
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
-
-// SpanTransform 只读 span 变换签名：返回新 span 不突变输入。
-// Python 用 Callable[[ReadableSpan], ReadableSpan] + try/except；Go 显式 error 语义对齐回退分支。
-// Python: transforming.py:23 SpanTransform
-type SpanTransform func(span sdktrace.ReadOnlySpan) (sdktrace.ReadOnlySpan, error)

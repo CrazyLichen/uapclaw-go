@@ -20,6 +20,7 @@ import (
 	otelcommon "github.com/uapclaw/uapclaw-go/internal/common/otel"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/messager"
 	exporters "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/exporters"
+	langfuseproj "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/langfuseproj"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 )
 
@@ -35,9 +36,6 @@ type EventListenerRegistrar interface {
 	RemoveEventListener(handle *messager.EventListenerHandle)
 }
 
-// ObservabilityOption InitObservability 的函数选项。
-type ObservabilityOption func(*observabilityOptions)
-
 // observabilityOptions 可观测性初始化选项。
 type observabilityOptions struct {
 	// spanExporterOverride span 导出器覆盖（测试用）
@@ -50,8 +48,11 @@ type observabilityOptions struct {
 	additionalSpanProcessors []sdktrace.SpanProcessor
 }
 
-// ──────────────────────────── 常量 ────────────────────────────
+// ──────────────────────────── 枚举 ────────────────────────────
+// ObservabilityOption InitObservability 的函数选项。
+type ObservabilityOption func(*observabilityOptions)
 
+// ──────────────────────────── 常量 ────────────────────────────
 const (
 	// namespace 注册回调时使用的命名空间（用于注销）
 	// Python: _NAMESPACE = "agent_teams.observability"
@@ -68,7 +69,6 @@ const (
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
-
 var (
 	// provider 全局 TracerProvider（由 InitObservability 设置）
 	// Python: _provider: Optional[TracerProvider] = None
@@ -92,6 +92,10 @@ var (
 	activeConfig *ObservabilityConfig
 )
 
+// demandMu provider/配置访问锁（extensions demand 层查询用）。
+var demandMu sync.Mutex
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // WithAdditionalSpanProcessors 附加挂载的 SpanProcessor 选项。
 // Python: init_observability(config, additional_span_processors=(...))（demand.py:158 传入）。
 // 调用方须传 demand.GetTrajectorySpanProcessor()（trajectory processor 单例）；
@@ -102,8 +106,6 @@ func WithAdditionalSpanProcessors(processors ...sdktrace.SpanProcessor) Observab
 		o.additionalSpanProcessors = append(o.additionalSpanProcessors, processors...)
 	}
 }
-
-// ──────────────────────────── 导出函数 ────────────────────────────
 
 // WithSpanExporterOverride 设置 span 导出器覆盖（测试用）。
 // Python: init_observability(config, span_exporter_override=...)
@@ -303,8 +305,62 @@ func DetachFromTeamAgent(teamAgent EventListenerRegistrar) {
 	}
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ParseOTLPEndpoint 将 endpoint 拆为 host:port / URL 路径 / 是否明文。
+// 背景：默认配置是 "http://localhost:4317"（完整 URL，对齐 Python），
+// 而 Go 的 otlp exporter（v1.20）WithEndpoint 只接受 host:port。
+// 无 scheme 时按明文处理（对齐 Python grpc 分支的 insecure=True 默认）。
+func ParseOTLPEndpoint(endpoint string) (hostPort, urlPath string, insecure bool) {
+	raw := strings.TrimSpace(endpoint)
+	insecure = true
+	if idx := strings.Index(raw, "://"); idx >= 0 {
+		scheme := strings.ToLower(raw[:idx])
+		raw = raw[idx+3:]
+		insecure = scheme != "https"
+	}
+	if idx := strings.Index(raw, "/"); idx >= 0 {
+		urlPath = raw[idx:]
+		raw = raw[:idx]
+	}
+	return raw, urlPath, insecure
+}
 
+// IsObservabilityInitialized 报告可观测性运行时是否已初始化。
+// Python: extensions/observability/setup.py is_initialized()（⤴️15.11/22.1 最小面）
+func IsObservabilityInitialized() bool {
+	return provider != nil && activeConfig != nil
+}
+
+// GetObservabilityConfig 返回当前生效的可观测性配置，未初始化返回 nil。
+// Python: extensions/observability/setup.py get_config()（⤴️15.11/22.1 最小面）
+func GetObservabilityConfig() *ObservabilityConfig {
+	return activeConfig
+}
+
+// IsInitialized 共享 provider 是否已初始化。
+func IsInitialized() bool {
+	return ProviderInitialized()
+}
+
+// GetConfig 当前生效的共享观测配置。
+func GetConfig() *ObservabilityConfig {
+	return ActiveConfig()
+}
+
+// ProviderInitialized 共享 provider 是否已初始化（extensions demand 层查询用）。
+func ProviderInitialized() bool {
+	demandMu.Lock()
+	defer demandMu.Unlock()
+	return provider != nil
+}
+
+// ActiveConfig 当前生效的共享观测配置（extensions demand 层读取用）。
+func ActiveConfig() *ObservabilityConfig {
+	demandMu.Lock()
+	defer demandMu.Unlock()
+	return activeConfig
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // wireCallbackHandlers 注册 10 个回调到 CallbackFramework。
 // Python: _wire_callback_handlers(handler)
 func wireCallbackHandlers(handler *OtelCallbackHandler) {
@@ -402,7 +458,7 @@ func buildExporter(config *ObservabilityConfig, override sdktrace.SpanExporter) 
 	case "file":
 		// Python: file exporter 是 Langfuse 的文件 WAL（runtime.py:410）——
 		// 经同一投影包裹 TraceFileExporter，落盘行与 langfuse exporter 实发 payload 一致。
-		adapterCfg := &exporters.LangfuseExporterConfig{
+		adapterCfg := &langfuseproj.ExporterConfig{
 			IngestionVersion:       config.LangfuseIngestionVersion,
 			LegacyPromptProjection: config.LangfuseLegacyPromptProjection,
 		}
@@ -414,7 +470,7 @@ func buildExporter(config *ObservabilityConfig, override sdktrace.SpanExporter) 
 		// Python: build_langfuse_span_exporter——投影 + OTLP HTTP + auth 头
 		hostPort, urlPath, insecure := ParseOTLPEndpoint(config.Endpoint)
 		return exporters.BuildLangfuseSpanExporter(context.Background(),
-			exporters.LangfuseExporterParams{
+			langfuseproj.ExporterParams{
 				PublicKey:              config.LangfusePublicKey,
 				SecretKey:              config.LangfuseSecretKey,
 				IngestionVersion:       config.LangfuseIngestionVersion,
@@ -455,66 +511,8 @@ func isConsoleExporter(config *ObservabilityConfig) bool {
 	return config.Exporter == "console"
 }
 
-// ParseOTLPEndpoint 将 endpoint 拆为 host:port / URL 路径 / 是否明文。
-// 背景：默认配置是 "http://localhost:4317"（完整 URL，对齐 Python），
-// 而 Go 的 otlp exporter（v1.20）WithEndpoint 只接受 host:port。
-// 无 scheme 时按明文处理（对齐 Python grpc 分支的 insecure=True 默认）。
-func ParseOTLPEndpoint(endpoint string) (hostPort, urlPath string, insecure bool) {
-	raw := strings.TrimSpace(endpoint)
-	insecure = true
-	if idx := strings.Index(raw, "://"); idx >= 0 {
-		scheme := strings.ToLower(raw[:idx])
-		raw = raw[idx+3:]
-		insecure = scheme != "https"
-	}
-	if idx := strings.Index(raw, "/"); idx >= 0 {
-		urlPath = raw[idx:]
-		raw = raw[:idx]
-	}
-	return raw, urlPath, insecure
-}
-
 // getCallbackFramework 懒加载 CallbackFramework 单例。
 // Python: _runner_callback_framework()
 func getCallbackFramework() *cb.CallbackFramework {
 	return cb.GetCallbackFramework()
-}
-
-// IsObservabilityInitialized 报告可观测性运行时是否已初始化。
-// Python: extensions/observability/setup.py is_initialized()（⤴️15.11/22.1 最小面）
-func IsObservabilityInitialized() bool {
-	return provider != nil && activeConfig != nil
-}
-
-// GetObservabilityConfig 返回当前生效的可观测性配置，未初始化返回 nil。
-// Python: extensions/observability/setup.py get_config()（⤴️15.11/22.1 最小面）
-func GetObservabilityConfig() *ObservabilityConfig {
-	return activeConfig
-}
-
-// demandMu provider/配置访问锁（extensions demand 层查询用）。
-var demandMu sync.Mutex
-
-// IsInitialized 共享 provider 是否已初始化。
-func IsInitialized() bool {
-	return ProviderInitialized()
-}
-
-// GetConfig 当前生效的共享观测配置。
-func GetConfig() *ObservabilityConfig {
-	return ActiveConfig()
-}
-
-// ProviderInitialized 共享 provider 是否已初始化（extensions demand 层查询用）。
-func ProviderInitialized() bool {
-	demandMu.Lock()
-	defer demandMu.Unlock()
-	return provider != nil
-}
-
-// ActiveConfig 当前生效的共享观测配置（extensions demand 层读取用）。
-func ActiveConfig() *ObservabilityConfig {
-	demandMu.Lock()
-	defer demandMu.Unlock()
-	return activeConfig
 }

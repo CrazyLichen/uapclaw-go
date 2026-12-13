@@ -5,10 +5,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+
+	langfuseproj "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability/langfuseproj"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -33,31 +37,20 @@ const (
 	LangfuseIngestionVersionHeader = "x-langfuse-ingestion-version"
 )
 
+// ──────────────────────────── 全局变量 ────────────────────────────
 // generationOperations generation 类操作名闭集。
 // Python: langfuse.py:_GENERATION_OPERATIONS
 var generationOperations = map[string]bool{
 	"chat": true, "generate_content": true, "text_completion": true,
 }
 
-// ──────────────────────────── 结构体 ────────────────────────────
-
-// LangfuseExporterConfig 投影旋钮，与共享观测配置隔离。
-// Python: langfuse.py:73 LangfuseExporterConfig
-type LangfuseExporterConfig struct {
-	// IngestionVersion Langfuse 摄取协议主版本；v4 经 x-langfuse-ingestion-version: 4 头选择
-	IngestionVersion int
-	// LegacyPromptProjection 额外发射废弃的 gen_ai.prompt.{i}.* / gen_ai.completion.{i}.* 属性（旧自建 Langfuse）
-	LegacyPromptProjection bool
-}
-
 // ──────────────────────────── 导出函数 ────────────────────────────
-
 // ProjectLangfuseAttributes 派生单 span 的 Langfuse 投影属性。
 // 返回映射只含 langfuse.*、session.id，以及 legacy 开启时的 gen_ai.prompt.*/completion.*。
 // Python: langfuse.py:project_langfuse_attributes
-func ProjectLangfuseAttributes(span sdktrace.ReadOnlySpan, config *LangfuseExporterConfig) []attribute.KeyValue {
+func ProjectLangfuseAttributes(span sdktrace.ReadOnlySpan, config *langfuseproj.ExporterConfig) []attribute.KeyValue {
 	if config == nil {
-		config = &LangfuseExporterConfig{IngestionVersion: 4}
+		config = &langfuseproj.ExporterConfig{IngestionVersion: 4}
 	}
 	attrs := span.Attributes()
 	derived := make([]attribute.KeyValue, 0, 8)
@@ -97,7 +90,7 @@ func ProjectLangfuseAttributes(span sdktrace.ReadOnlySpan, config *LangfuseExpor
 
 // ProjectLangfuseSpan 返回 Langfuse 投影拷贝；输入不被突变。
 // Python: langfuse.py:project_langfuse_span
-func ProjectLangfuseSpan(span sdktrace.ReadOnlySpan, config *LangfuseExporterConfig) sdktrace.ReadOnlySpan {
+func ProjectLangfuseSpan(span sdktrace.ReadOnlySpan, config *langfuseproj.ExporterConfig) sdktrace.ReadOnlySpan {
 	attrs := make([]attribute.KeyValue, 0, len(span.Attributes())+8)
 	attrs = append(attrs, span.Attributes()...)
 	attrs = append(attrs, ProjectLangfuseAttributes(span, config)...)
@@ -119,25 +112,13 @@ func BuildLangfuseAuthHeaders(publicKey, secretKey string, ingestionVersion int)
 	return headers
 }
 
-// LangfuseExporterParams langfuse 发运 exporter 的全部构造参数
-// （endpoint 解析后的三值由父包 ParseOTLPEndpoint 传入；exporters 包不反向 import 父包）。
-type LangfuseExporterParams struct {
-	// PublicKey/SecretKey Basic auth 双 key
-	PublicKey string
-	SecretKey string
-	// IngestionVersion 摄取协议主版本（3/4）
-	IngestionVersion int
-	// LegacyPromptProjection legacy prompt 投影开关
-	LegacyPromptProjection bool
-}
-
 // BuildLangfuseSpanExporter 构建投影适配器之后的 OTLP HTTP exporter。
 // Python: langfuse.py:build_langfuse_span_exporter——内层复用 OTLP HTTP exporter，
 // 认证头经请求头注入；endpoint 拆分（hostPort/urlPath/insecure）由父包
 // ParseOTLPEndpoint 完成后传入（exporters 包不反向 import 父包）。
-func BuildLangfuseSpanExporter(ctx context.Context, params LangfuseExporterParams,
+func BuildLangfuseSpanExporter(ctx context.Context, params langfuseproj.ExporterParams,
 	hostPort, urlPath string, insecure bool) (sdktrace.SpanExporter, error) {
-	adapterConfig := &LangfuseExporterConfig{
+	adapterConfig := &langfuseproj.ExporterConfig{
 		IngestionVersion:       params.IngestionVersion,
 		LegacyPromptProjection: params.LegacyPromptProjection,
 	}
@@ -160,14 +141,13 @@ func BuildLangfuseSpanExporter(ctx context.Context, params LangfuseExporterParam
 }
 
 // ProjectLangfuseSpanTransform 返回 Langfuse 投影变换函数（供 TransformingSpanExporter）。
-func ProjectLangfuseSpanTransform(config *LangfuseExporterConfig) SpanTransform {
+func ProjectLangfuseSpanTransform(config *langfuseproj.ExporterConfig) SpanTransform {
 	return func(span sdktrace.ReadOnlySpan) (sdktrace.ReadOnlySpan, error) {
 		return ProjectLangfuseSpan(span, config), nil
 	}
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-
 // attrString 按键查字符串属性值（缺失返回 false）。
 func attrString(attrs []attribute.KeyValue, key string) (string, bool) {
 	for _, kv := range attrs {
@@ -196,19 +176,17 @@ func jsonList(value any) []any {
 }
 
 // textOf 将属性值渲染为 Langfuse 兼容文本。
-// Python: langfuse.py:_text
+// Python: langfuse.py:_text——string 直返；其余 json.dumps(ensure_ascii=False, default=str)。
+// Go: 复用 utils.MarshalNoEscape（不转义 HTML/非 ASCII，对齐 ensure_ascii=False），
+// 失败回落 utils.StrVal（对齐 default=str 的 str() 兜底）。
 func textOf(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return typed
-	default:
-		// 数值/布尔等经 JSON 序列化（对齐 json.dumps default=str 兜底）
-		data, err := json.Marshal(value)
-		if err != nil {
-			return fmt.Sprintf("%v", value)
-		}
+	if text, ok := value.(string); ok {
+		return text
+	}
+	if data, err := utils.MarshalNoEscape(value); err == nil {
 		return string(data)
 	}
+	return utils.StrVal(value)
 }
 
 // partsText 拼接一条结构化消息的 parts 文本。
@@ -231,16 +209,7 @@ func partsText(message map[string]any) string {
 			fragments = append(fragments, textOf(part))
 		}
 	}
-	return joinStrings(fragments)
-}
-
-// joinStrings 无分隔拼接。
-func joinStrings(items []string) string {
-	out := ""
-	for _, item := range items {
-		out += item
-	}
-	return out
+	return strings.Join(fragments, "")
 }
 
 // observationTypeOf 将 canonical 操作名/记录类别映射为 Langfuse observation 类型。
@@ -283,7 +252,9 @@ func generationInput(attrs []attribute.KeyValue) *string {
 	if len(combined) == 0 {
 		return nil
 	}
-	data, err := json.Marshal(combined)
+	// Python: json.dumps(combined, ensure_ascii=False, default=str)——复用
+	// utils.MarshalNoEscape（不转义 HTML/非 ASCII）。
+	data, err := utils.MarshalNoEscape(combined)
 	if err != nil {
 		return nil
 	}

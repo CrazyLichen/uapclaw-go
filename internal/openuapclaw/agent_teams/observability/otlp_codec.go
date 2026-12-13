@@ -22,6 +22,21 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
+// snapshotReadOnlySpan 运行中 span 的只读快照：属性/事件/链接切片拷贝防突变，end 为零。
+// Python: otlp_codec.py:snapshot_readable_span（ReadableSpan(end_time=None) 语义）。
+type snapshotReadOnlySpan struct {
+	sdktrace.ReadOnlySpan
+	attrs  []attribute.KeyValue
+	events []sdktrace.Event
+	links  []sdktrace.Link
+}
+
+func (s *snapshotReadOnlySpan) Attributes() []attribute.KeyValue { return s.attrs }
+func (s *snapshotReadOnlySpan) Events() []sdktrace.Event         { return s.events }
+func (s *snapshotReadOnlySpan) Links() []sdktrace.Link           { return s.links }
+func (s *snapshotReadOnlySpan) EndTime() time.Time               { return time.Time{} }
+
+// ──────────────────────────── 全局变量 ────────────────────────────
 // hexIDKeys OTLP JSON 中需由 base64 重写为小写 hex 的标识字段。
 // Python: otlp_codec.py:_HEX_ID_KEYS
 var hexIDKeys = map[string]bool{"traceId": true, "spanId": true, "parentSpanId": true}
@@ -35,8 +50,22 @@ var ADDRESSED_ATTRIBUTE_KEYS = map[string]bool{
 	GenAIToolDefinitions:    true,
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ──────────────────────────── 导出函数 ────────────────────────────
+// EncodeSpanToOTLPJSON 编码一个已结束 span 为 UTF-8 单行 OTLP ExportTraceServiceRequest。
+// trace/span/parent 标识为小写 hex，可直接被既有 JSONL exporter 重放、被轨迹数据面消费。
+// Python: otlp_codec.py:encode_span_to_otlp_json
+func EncodeSpanToOTLPJSON(span sdktrace.ReadOnlySpan) []byte {
+	return encodeReadableSpan(span)
+}
 
+// EncodeRecordingSpanSnapshotToOTLPJSON 编码运行中 span 的当前状态快照（无 end time）。
+// 产物具 OTLP JSON 形状但不是已结束 span 导出。
+// Python: otlp_codec.py:encode_recording_span_snapshot_to_otlp_json
+func EncodeRecordingSpanSnapshotToOTLPJSON(span sdktrace.ReadOnlySpan) []byte {
+	return encodeReadableSpan(snapshotOf(span))
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // b64ToHex 将 protobuf-JSON base64 标识转小写 hex；失败原样返回。
 // Python: otlp_codec.py:_b64_to_hex
 func b64ToHex(value string) string {
@@ -277,20 +306,6 @@ func encodeReadableSpan(span sdktrace.ReadOnlySpan) []byte {
 	return bytes.TrimRight(buf.Bytes(), "\n")
 }
 
-// snapshotReadOnlySpan 运行中 span 的只读快照：属性/事件/链接切片拷贝防突变，end 为零。
-// Python: otlp_codec.py:snapshot_readable_span（ReadableSpan(end_time=None) 语义）。
-type snapshotReadOnlySpan struct {
-	sdktrace.ReadOnlySpan
-	attrs  []attribute.KeyValue
-	events []sdktrace.Event
-	links  []sdktrace.Link
-}
-
-func (s *snapshotReadOnlySpan) Attributes() []attribute.KeyValue { return s.attrs }
-func (s *snapshotReadOnlySpan) Events() []sdktrace.Event         { return s.events }
-func (s *snapshotReadOnlySpan) Links() []sdktrace.Link           { return s.links }
-func (s *snapshotReadOnlySpan) EndTime() time.Time               { return time.Time{} }
-
 // snapshotOf 冻结 span 当前状态：拷贝容器切片，身份字段沿用原值。
 // Python: snapshot_readable_span——比编码便宜两个数量级，供延迟敏感线程先冻结后异步编码。
 func snapshotOf(span sdktrace.ReadOnlySpan) sdktrace.ReadOnlySpan {
@@ -306,20 +321,4 @@ func snapshotOf(span sdktrace.ReadOnlySpan) sdktrace.ReadOnlySpan {
 		events:       events,
 		links:        links,
 	}
-}
-
-// ──────────────────────────── 导出函数 ────────────────────────────
-
-// EncodeSpanToOTLPJSON 编码一个已结束 span 为 UTF-8 单行 OTLP ExportTraceServiceRequest。
-// trace/span/parent 标识为小写 hex，可直接被既有 JSONL exporter 重放、被轨迹数据面消费。
-// Python: otlp_codec.py:encode_span_to_otlp_json
-func EncodeSpanToOTLPJSON(span sdktrace.ReadOnlySpan) []byte {
-	return encodeReadableSpan(span)
-}
-
-// EncodeRecordingSpanSnapshotToOTLPJSON 编码运行中 span 的当前状态快照（无 end time）。
-// 产物具 OTLP JSON 形状但不是已结束 span 导出。
-// Python: otlp_codec.py:encode_recording_span_snapshot_to_otlp_json
-func EncodeRecordingSpanSnapshotToOTLPJSON(span sdktrace.ReadOnlySpan) []byte {
-	return encodeReadableSpan(snapshotOf(span))
 }

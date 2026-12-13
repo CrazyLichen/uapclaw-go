@@ -13,17 +13,6 @@ import (
 
 // ──────────────────────────── 全局变量 ────────────────────────────
 
-// executionSubjectRequestSequences 每 (session, subject) 的请求序号。
-// Python: span_context.py:522-523
-var (
-	executionSubjectRequestSequences  = make(map[subjectKey]int)
-	executionSubjectRequestSequenceMu sync.Mutex
-	trajectorySequenceEpoch           = hexUUID()                // Python: span_context.py:524
-	trajectorySubjectSequences        = make(map[subjectKey]int) // Python: span_context.py:525
-	trajectorySubjectStates           = make(map[subjectKey]*trajectorySubjectState)
-	trajectorySubjectStateMu          sync.Mutex // Python: span_context.py:530
-)
-
 // subjectKey (session_id, subject_id) 复合键
 type subjectKey struct {
 	sessionID string
@@ -43,8 +32,26 @@ type windowMessage struct {
 	fingerprint string
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 全局变量 ────────────────────────────
+// executionSubjectRequestSequences 每 (session, subject) 的请求序号。
+// Python: span_context.py:522-523
+var (
+	executionSubjectRequestSequences  = make(map[subjectKey]int)
+	executionSubjectRequestSequenceMu sync.Mutex
+	trajectorySequenceEpoch           = hexUUID()                // Python: span_context.py:524
+	trajectorySubjectSequences        = make(map[subjectKey]int) // Python: span_context.py:525
+	trajectorySubjectStates           = make(map[subjectKey]*trajectorySubjectState)
+	trajectorySubjectStateMu          sync.Mutex // Python: span_context.py:530
+)
 
+// contextCompactionNumbers 每 (session, subject) 的压缩操作序号表。
+// Python: span_context.py:533-534
+var (
+	contextCompactionNumbers     = make(map[subjectKey]map[string]int)
+	contextCompactionNumbersLock sync.Mutex
+)
+
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NormalizeSessionID 归一化会话标识（nil/空 → 空串）。
 // Python: span_context.py:538-539 _normalize_session_id
 func NormalizeSessionID(sessionID string) string {
@@ -165,8 +172,35 @@ func ResetTrajectoryContextState() {
 	trajectorySubjectStates = make(map[subjectKey]*trajectorySubjectState)
 }
 
-// ──────────────────────────── 非导出函数 ────────────────────────────
+// ContextCompactionNumber 返回一次压缩操作在其主体内的序号（1 起）。
+// 序号属于操作本身而非承载它的模型调用：被限流的压缩会重试，每次尝试必须
+// 陈述同一序号，读者看到的才是一次多试的压缩而非多次压缩。
+// Python: span_context.py:568-602 context_compaction_number。
+// 返回 0 表示调用方无法命名会话、主体或操作。
+func ContextCompactionNumber(sessionID, subjectID, operationID string) int {
+	normalizedOperation := strings.TrimSpace(operationID)
+	normalizedSubject := strings.TrimSpace(subjectID)
+	session := NormalizeSessionID(sessionID)
+	if normalizedOperation == "" || normalizedSubject == "" || session == "" {
+		return 0
+	}
+	key := subjectKey{sessionID: session, subjectID: normalizedSubject}
+	contextCompactionNumbersLock.Lock()
+	defer contextCompactionNumbersLock.Unlock()
+	assigned, ok := contextCompactionNumbers[key]
+	if !ok {
+		assigned = make(map[string]int)
+		contextCompactionNumbers[key] = assigned
+	}
+	if existing, ok := assigned[normalizedOperation]; ok {
+		return existing
+	}
+	number := len(assigned) + 1
+	assigned[normalizedOperation] = number
+	return number
+}
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // nextTrajectorySubjectSequenceLocked 取下一个主体序号（调用方须持锁）。
 // Python: span_context.py:710-713 _next_trajectory_subject_sequence_locked
 func nextTrajectorySubjectSequenceLocked(key subjectKey) int {
@@ -195,39 +229,4 @@ func hexUUID() string {
 	u := uuid.Must(uuid.NewRandom())
 	b, _ := u.MarshalText()
 	return string(b[:])
-}
-
-// contextCompactionNumbers 每 (session, subject) 的压缩操作序号表。
-// Python: span_context.py:533-534
-var (
-	contextCompactionNumbers     = make(map[subjectKey]map[string]int)
-	contextCompactionNumbersLock sync.Mutex
-)
-
-// ContextCompactionNumber 返回一次压缩操作在其主体内的序号（1 起）。
-// 序号属于操作本身而非承载它的模型调用：被限流的压缩会重试，每次尝试必须
-// 陈述同一序号，读者看到的才是一次多试的压缩而非多次压缩。
-// Python: span_context.py:568-602 context_compaction_number。
-// 返回 0 表示调用方无法命名会话、主体或操作。
-func ContextCompactionNumber(sessionID, subjectID, operationID string) int {
-	normalizedOperation := strings.TrimSpace(operationID)
-	normalizedSubject := strings.TrimSpace(subjectID)
-	session := NormalizeSessionID(sessionID)
-	if normalizedOperation == "" || normalizedSubject == "" || session == "" {
-		return 0
-	}
-	key := subjectKey{sessionID: session, subjectID: normalizedSubject}
-	contextCompactionNumbersLock.Lock()
-	defer contextCompactionNumbersLock.Unlock()
-	assigned, ok := contextCompactionNumbers[key]
-	if !ok {
-		assigned = make(map[string]int)
-		contextCompactionNumbers[key] = assigned
-	}
-	if existing, ok := assigned[normalizedOperation]; ok {
-		return existing
-	}
-	number := len(assigned) + 1
-	assigned[normalizedOperation] = number
-	return number
 }

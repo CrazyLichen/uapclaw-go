@@ -14,19 +14,6 @@ import (
 
 // ──────────────────────────── 常量 ────────────────────────────
 
-const (
-	// cleanupInterval 清理最多每 N 次 export 执行一次，摊薄清理延迟。
-	// Python: file_exporter.py:_CLEANUP_INTERVAL
-	cleanupInterval = 64
-	// secondsPerDay 一天的秒数（保留期换算）。
-	// Python: file_exporter.py:_SECONDS_PER_DAY
-	secondsPerDay = 86400
-	// fileExporterLineFormat 按天文件名格式（本地时区，对齐 Python time.strftime）。
-	fileExporterLineFormat = "traces-2006-01-02.jsonl"
-)
-
-// ──────────────────────────── 结构体 ────────────────────────────
-
 // TraceFileExporter 追加 OTLP JSON 行到 <root_dir>/traces-<YYYY-MM-DD>.jsonl。
 // 每行是独立单 span ExportTraceServiceRequest（hex id），可直接 POST /v1/traces 重放；
 // 不同 trace 的 span 交错同一文件，摄取端按 traceId/parentSpanId 重建树。
@@ -44,8 +31,19 @@ type TraceFileExporter struct {
 	writeCount int
 }
 
-// ──────────────────────────── 导出函数 ────────────────────────────
+// ──────────────────────────── 常量 ────────────────────────────
+const (
+	// cleanupInterval 清理最多每 N 次 export 执行一次，摊薄清理延迟。
+	// Python: file_exporter.py:_CLEANUP_INTERVAL
+	cleanupInterval = 64
+	// secondsPerDay 一天的秒数（保留期换算）。
+	// Python: file_exporter.py:_SECONDS_PER_DAY
+	secondsPerDay = 86400
+	// fileExporterLineFormat 按天文件名格式（本地时区，对齐 Python time.strftime）。
+	fileExporterLineFormat = "traces-2006-01-02.jsonl"
+)
 
+// ──────────────────────────── 导出函数 ────────────────────────────
 // NewTraceFileExporter 创建 exporter 并 best-effort 建目录（失败 Warn 不致命）。
 // Python: file_exporter.py:__init__
 func NewTraceFileExporter(rootDir string, retentionDays int) *TraceFileExporter {
@@ -113,6 +111,7 @@ func (e *TraceFileExporter) appendLines(filePath string, lines []string) error {
 	return err
 }
 
+// ──────────────────────────── 非导出函数 ────────────────────────────
 // encodeSpanLine 编码单个已结束 span 为一行 OTLP JSON（hex id、无缩进）。
 // Python: file_exporter.py:_encode_span_line
 func encodeSpanLine(span sdktrace.ReadOnlySpan) string {

@@ -20,22 +20,6 @@ import (
 const RequestSystemSlotPrefix = "openjiuwen:request-system-slot:"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-// stringValueOf 取路由属性中的字符串值（非字符串键返回空串）。
-// Python: parent_span.attributes.get(key) 的取值语义
-func stringValueOf(value attribute.Value) string {
-	if value.Type() == attribute.STRING {
-		return value.AsString()
-	}
-	return ""
-}
-
-// routingValueEmpty 路由透传的空值判定：仅字符串空串视为空
-// （Python: value not in (None, "")，布尔 false 不属空值，照旧透传）。
-func routingValueEmpty(value attribute.Value) bool {
-	return value.Type() == attribute.STRING && value.AsString() == ""
-}
-
 // EmitNativeTrajectoryEvent 用父 span 的具体归属发出一条不可变 v2 事件。
 //
 // 偏差 D-15.11-f：Python 从 parent_span.attributes 读取归属与路由键，
@@ -232,6 +216,20 @@ func EmitCompactionWindowCommit(
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+// stringValueOf 取路由属性中的字符串值（非字符串键返回空串）。
+// Python: parent_span.attributes.get(key) 的取值语义
+func stringValueOf(value attribute.Value) string {
+	if value.Type() == attribute.STRING {
+		return value.AsString()
+	}
+	return ""
+}
+
+// routingValueEmpty 路由透传的空值判定：仅字符串空串视为空
+// （Python: value not in (None, "")，布尔 false 不属空值，照旧透传）。
+func routingValueEmpty(value attribute.Value) bool {
+	return value.Type() == attribute.STRING && value.AsString() == ""
+}
 
 // requireKnownEventKind 事件类别闭集门卫：读者把事件类别集当作闭集处理，
 // 未知类别会被所有读者丢弃，所以在写入处拒绝。
