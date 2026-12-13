@@ -120,13 +120,11 @@ func openOrCreateBleve(path string) (bleve.Index, error) {
 			if m, ok := idx.(interface{ Mapping() mapping.IndexMapping }); ok && m != nil {
 				// DefaultAnalyzer/DefaultMapping 在具体实现上（IndexMappingImpl），窄断言取
 				if impl, ok2 := m.Mapping().(*mapping.IndexMappingImpl); ok2 && impl != nil {
-					hasCollectionField := false
-					for _, fm := range impl.DefaultMapping.Fields {
-						if fm != nil && fm.Name == bleveCollectionField {
-							hasCollectionField = true
-							break
-						}
-					}
+					// 字段注册走 AddFieldMappingsAt(bleveCollectionField,...)——落在
+					// Properties[字段名] 子文档，顶层 Fields 切片恒空（此前遍历
+					// 顶层 Fields 误比 fm.Name，每次跨进程 open 都误判 outdated
+					// 清空索引——2026-12-13 修复）
+					hasCollectionField := impl.DefaultMapping.Properties[bleveCollectionField] != nil
 					if impl.DefaultAnalyzer != defaultAnalyzer || !hasCollectionField {
 						logger.Warn(logComponent).Str("bleve_path", path).
 							Str("old_analyzer", impl.DefaultAnalyzer).
