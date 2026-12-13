@@ -1,7 +1,6 @@
 // skillfs.go 对齐 Python discovery/skillfs.py（902 行）：live 目录与冻结快照。
-// _recoverIndexDirectoryUnlocked 为偏差登记复刻（D-16-4-2）：Python 来源
-// symphony/agent/retrieval_toolkit.py:2003-2037，回收条件=16.5 实施
-// retrieval_toolkit.go 时收口去重。
+// 目录恢复复刻（D-16-4-2）已于批三回收：改调 agent.RecoverIndexDirectoryUnlocked
+// （Python skillfs.py:656 跨包导入 _recover_index_directory_unlocked 同向）。
 package discovery
 
 import (
@@ -16,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/agent"
 	buildio "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/io"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/artifacts"
@@ -703,7 +703,7 @@ func CaptureIndexSnapshot(root string) *SkillIndexSnapshot {
 	if snapshot := loadIndexSnapshot(indexDir); snapshot != nil {
 		return snapshot
 	}
-	recovered := recoverIndexDirectoryUnlocked(indexDir, true, func(candidate string) bool {
+	recovered := agent.RecoverIndexDirectoryUnlocked(indexDir, true, func(candidate string) bool {
 		return loadIndexSnapshot(candidate) != nil
 	})
 	if recovered {
@@ -1148,70 +1148,6 @@ func isCompleteIndex(indexDir string) bool {
 		}
 	}
 	return true
-}
-
-// recoverIndexDirectoryUnlocked 中断目录交换恢复。
-// 偏差登记复刻 D-16-4-2：Python retrieval_toolkit.py:2003-2037 一比一；
-// 回收条件=16.5 实施 retrieval_toolkit.go 时收口去重。
-func recoverIndexDirectoryUnlocked(indexDir string, replaceInvalid bool, validator func(string) bool) bool {
-	if isCompleteIndex(indexDir) && !replaceInvalid {
-		return false
-	}
-	parent := filepath.Dir(indexDir)
-	base := filepath.Base(indexDir)
-	var candidates []string
-	for _, pattern := range []string{"." + base + ".staging-*", "." + base + ".backup-*"} {
-		matches, _ := filepath.Glob(filepath.Join(parent, pattern))
-		for _, path := range matches {
-			valid := false
-			if validator != nil {
-				valid = validator(path)
-			} else {
-				valid = isCompleteIndex(path)
-			}
-			st, serr := os.Stat(path)
-			if serr == nil && st.IsDir() && valid {
-				candidates = append(candidates, path)
-			}
-		}
-	}
-	if len(candidates) == 0 {
-		return false
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		// 排序键（对齐 :2025-2032）：有 commit.json > staging > mtime，降序
-		ki := []int{boolToInt(isCompleteIndex(filepath.Join(candidates[i], commitFilename))), 0, 0}
-		ki[1] = boolToInt(strings.Contains(filepath.Base(candidates[i]), ".staging-"))
-		if st, err := os.Stat(candidates[i]); err == nil {
-			ki[2] = int(st.ModTime().UnixNano() / 1000)
-		}
-		kj := []int{boolToInt(isCompleteIndex(filepath.Join(candidates[j], commitFilename))), 0, 0}
-		kj[1] = boolToInt(strings.Contains(filepath.Base(candidates[j]), ".staging-"))
-		if st, err := os.Stat(candidates[j]); err == nil {
-			kj[2] = int(st.ModTime().UnixNano() / 1000)
-		}
-		for x := range ki {
-			if ki[x] != kj[x] {
-				return ki[x] > kj[x]
-			}
-		}
-		return false
-	})
-	selected := candidates[0]
-	if _, err := os.Stat(indexDir); err == nil {
-		_ = os.RemoveAll(indexDir) // shutil.rmtree(ignore_errors=True)
-	}
-	if err := os.Rename(selected, indexDir); err != nil {
-		return false
-	}
-	return true
-}
-
-func boolToInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // loadIndexSnapshot 无副作用的代际装载与交叉校验。

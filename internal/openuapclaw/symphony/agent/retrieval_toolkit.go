@@ -24,6 +24,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
 	commonprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common/prompts"
 	searchartifacts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/artifacts"
+	renderpkg "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime/render"
 	searchruntime "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared/fingerprint"
 )
@@ -1405,7 +1406,7 @@ func (t *AgenticSkillRetrievalToolkit) readState() map[string]any {
 func (t *AgenticSkillRetrievalToolkit) readCommittedIndexState(fallback map[string]any) map[string]any {
 	_ = os.MkdirAll(t.IndexRoot, 0o755)
 	t.withPublishLock(func() {
-		recoverIndexDirectoryUnlocked(t.IndexDir, false)
+		RecoverIndexDirectoryUnlocked(t.IndexDir, false, nil)
 	})
 	commitPath := filepath.Join(t.IndexDir, ToolkitCommitFilename)
 	if _, err := os.Stat(commitPath); err == nil {
@@ -1511,7 +1512,7 @@ func (t *AgenticSkillRetrievalToolkit) setQueuedState(buildID string, force bool
 	_ = os.MkdirAll(t.IndexRoot, 0o755)
 	var activeID string
 	t.withPublishLock(func() {
-		recoverIndexDirectoryUnlocked(t.IndexDir, false)
+		RecoverIndexDirectoryUnlocked(t.IndexDir, false, nil)
 		state := readJSONObject(filepath.Join(t.IndexRoot, ToolkitStateFilename))
 		previousBuild, _ := state["build"].(map[string]any)
 		if previousBuild == nil {
@@ -1849,7 +1850,7 @@ func (t *AgenticSkillRetrievalToolkit) LoadIndexTree(language string, maxNodes i
 	}
 	var payload map[string]any
 	t.withPublishLock(func() {
-		recoverIndexDirectoryUnlocked(t.IndexDir, false)
+		RecoverIndexDirectoryUnlocked(t.IndexDir, false, nil)
 		p, err := buildTreePresetLoader(filepath.Join(t.IndexDir, build.TreeIndexFilename))
 		if err == nil {
 			payload = p
@@ -2048,7 +2049,7 @@ func (t *AgenticSkillRetrievalToolkit) ensureRuntimeLocked(visibleSkillNames []s
 	}
 	var errStr string
 	t.withPublishLock(func() {
-		recoverIndexDirectoryUnlocked(t.IndexDir, false)
+		RecoverIndexDirectoryUnlocked(t.IndexDir, false, nil)
 		if !isCompleteIndex(t.IndexDir) {
 			errStr = fmt.Sprintf("skill index is not complete: %s", t.IndexDir)
 			return
@@ -2242,7 +2243,7 @@ func (t *AgenticSkillRetrievalToolkit) snapshotIndexBase(destinationDir string) 
 	_ = os.MkdirAll(t.IndexRoot, 0o755)
 	var committed map[string]any
 	t.withPublishLock(func() {
-		recoverIndexDirectoryUnlocked(t.IndexDir, false)
+		RecoverIndexDirectoryUnlocked(t.IndexDir, false, nil)
 		if !isCompleteIndex(t.IndexDir) {
 			committed = map[string]any{}
 			return
@@ -2384,9 +2385,10 @@ func (t *AgenticSkillRetrievalToolkit) publishIndex(candidateDir, expectedBuildI
 	return publishErr
 }
 
-// recoverIndexDirectoryUnlocked 目录恢复（对齐 _recover_index_directory_unlocked：
-// staging/backup 候选排序恢复）。
-func recoverIndexDirectoryUnlocked(indexDir string, replaceInvalid bool) bool {
+// RecoverIndexDirectoryUnlocked 目录恢复（对齐 _recover_index_directory_unlocked
+// :2003-2037 全语义：replace_invalid/validator 参数 + (commit 存在, staging,
+// mtime_ns) 三键降序排序；批三导出供 discovery 去重消费，D-16-4-2 回收）。
+func RecoverIndexDirectoryUnlocked(indexDir string, replaceInvalid bool, validator func(string) bool) bool {
 	if isCompleteIndex(indexDir) && !replaceInvalid {
 		return false
 	}
@@ -2396,7 +2398,13 @@ func recoverIndexDirectoryUnlocked(indexDir string, replaceInvalid bool) bool {
 	for _, pattern := range []string{"." + name + ".staging-*", "." + name + ".backup-*"} {
 		matches, _ := filepath.Glob(filepath.Join(parent, pattern))
 		for _, path := range matches {
-			if info, err := os.Stat(path); err == nil && info.IsDir() && isCompleteIndex(path) {
+			valid := false
+			if validator != nil {
+				valid = validator(path)
+			} else {
+				valid = isCompleteIndex(path)
+			}
+			if info, err := os.Stat(path); err == nil && info.IsDir() && valid {
 				candidates = append(candidates, path)
 			}
 		}
@@ -2405,20 +2413,32 @@ func recoverIndexDirectoryUnlocked(indexDir string, replaceInvalid bool) bool {
 		return false
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		// (commit 存在, staging 优先, mtime) 降序——Go 简化为 commit 优先
-		// + 名序（mtime 细节不影响恢复正确性：恢复目标为完整索引）
-		ci := fileExistsBool(filepath.Join(candidates[i], ToolkitCommitFilename))
-		cj := fileExistsBool(filepath.Join(candidates[j], ToolkitCommitFilename))
-		if ci != cj {
-			return ci
+		// 排序键（对齐 :2025-2032）：(commit 存在, staging, mtime_ns) 降序
+		ki := recoverSortKey(candidates[i])
+		kj := recoverSortKey(candidates[j])
+		for x := range ki {
+			if ki[x] != kj[x] {
+				return ki[x] > kj[x]
+			}
 		}
-		return strings.Contains(candidates[i], ".staging-")
+		return false
 	})
 	selected := candidates[0]
 	if _, err := os.Stat(indexDir); err == nil {
 		os.RemoveAll(indexDir)
 	}
 	return os.Rename(selected, indexDir) == nil
+}
+
+// recoverSortKey 排序键（commit is_file / staging / mtime_ns）。
+func recoverSortKey(path string) []int {
+	key := make([]int, 3)
+	key[0] = boolToInt(fileExistsBool(filepath.Join(path, ToolkitCommitFilename)))
+	key[1] = boolToInt(strings.Contains(filepath.Base(path), ".staging-"))
+	if info, err := os.Stat(path); err == nil {
+		key[2] = int(info.ModTime().UnixNano())
+	}
+	return key
 }
 
 // fileExistsBool 存在布尔。
@@ -2855,4 +2875,181 @@ func buildioLoadTreePreset(path string) (map[string]any, error) {
 // buildTreePresetLoader 树预设装载转发（buildio.LoadTreePreset）。
 func buildTreePresetLoader(path string) (map[string]any, error) {
 	return buildio.LoadTreePreset(path)
+}
+
+// ──────────────────────────── 导出函数（检索面渲染，批三回填） ────────────────────────────
+
+// RenderExploreFragment 探索片段渲染（对齐 _render_explore_fragment：候选
+// resolutions 映射 + 子树渲染）。
+func (t *AgenticSkillRetrievalToolkit) RenderExploreFragment(lines *[]string, node *common.RetrieverNode, fragment *searchruntime.ExposedFragment, candidates *[]map[string]any) {
+	*lines = append(*lines, fmt.Sprintf("## Input Node: `%s`", node.NodeID), "")
+	resolutions := map[string]*searchruntime.SelectableResolution{}
+	for _, resolution := range fragment.CodeToResolution {
+		if resolution.Item != nil {
+			resolutions[resolution.CanonicalID] = resolution
+		}
+	}
+	children := fragment.Root.Children
+	if len(children) == 0 {
+		*lines = append(*lines, "No exposed branches or visible skills.")
+		return
+	}
+	t.renderExposedChildren(lines, children, resolutions, 3, candidates)
+}
+
+// renderExposedChildren 子树渲染（对齐 _render_exposed_children：终态条目
+// 编号列表 + 分支标题递归）。
+func (t *AgenticSkillRetrievalToolkit) renderExposedChildren(lines *[]string, children []renderpkg.ExposedNode, resolutions map[string]*searchruntime.SelectableResolution, level int, candidates *[]map[string]any) {
+	var terminalChildren, branchChildren []renderpkg.ExposedNode
+	for _, child := range children {
+		if terminalResolution(child, resolutions) != nil {
+			terminalChildren = append(terminalChildren, child)
+		} else {
+			branchChildren = append(branchChildren, child)
+		}
+	}
+	if len(terminalChildren) > 0 {
+		for index, child := range terminalChildren {
+			resolution := terminalResolution(child, resolutions)
+			entry := t.skillEntryFromExposed(child, resolution)
+			entryMap := map[string]any{
+				"label":         entry.Label,
+				"description":   entry.Description,
+				"skill_md_path": entry.SkillMDPath,
+			}
+			*candidates = append(*candidates, entryMap)
+			*lines = append(*lines, fmt.Sprintf("%d. `%s`", index+1, entry.Label))
+			if entry.Description != "" {
+				*lines = append(*lines, fmt.Sprintf("   - Description: %s", entry.Description))
+			}
+			if entry.SkillMDPath != "" {
+				*lines = append(*lines, fmt.Sprintf("   - SKILL.md: `%s`", entry.SkillMDPath))
+			}
+		}
+		if len(branchChildren) > 0 {
+			*lines = append(*lines, "")
+		}
+	}
+	for _, child := range branchChildren {
+		nodeID := child.SelectableCanonicalID
+		if nodeID == "" {
+			nodeID = child.CanonicalID
+		}
+		nodeID = strings.TrimSpace(nodeID)
+		title := compactTextForToolkit(pyStrAny2(child.Label), 80)
+		if title == "" {
+			title = nodeID
+		}
+		header := fmt.Sprintf("%s `%s` %s", strings.Repeat("#", maxInt(3, level)), nodeID, title)
+		*lines = append(*lines, strings.TrimRight(header, " "))
+		description := compactTextForToolkit(child.Description, 180)
+		if description != "" {
+			*lines = append(*lines, "", description)
+		}
+		if len(child.Children) > 0 {
+			*lines = append(*lines, "")
+			t.renderExposedChildren(lines, child.Children, resolutions, level+1, candidates)
+			*lines = append(*lines, "")
+		}
+	}
+}
+
+// terminalResolution 终态解析（对齐 _terminal_resolution：selectable/canonical
+// 双键 + payload 回退）。
+func terminalResolution(child renderpkg.ExposedNode, resolutions map[string]*searchruntime.SelectableResolution) *searchruntime.SelectableResolution {
+	selectable := strings.TrimSpace(child.SelectableCanonicalID)
+	if selectable == "" {
+		selectable = strings.TrimSpace(child.CanonicalID)
+	}
+	if resolution, ok := resolutions[selectable]; ok {
+		return resolution
+	}
+	for _, candidate := range resolutions {
+		if candidate.Item != nil && strings.TrimSpace(candidate.Item.Payload) == selectable {
+			return candidate
+		}
+	}
+	return nil
+}
+
+// skillEntryFromExposed 条目提取（对齐 _skill_entry_from_exposed：catalog
+// 元数据四源回退）。
+func (t *AgenticSkillRetrievalToolkit) skillEntryFromExposed(child renderpkg.ExposedNode, resolution *searchruntime.SelectableResolution) SkillEntry {
+	var item *common.RetrieverItem
+	if resolution != nil {
+		item = resolution.Item
+	}
+	payload := ""
+	if item != nil {
+		payload = item.Payload
+	}
+	if payload == "" {
+		payload = child.CanonicalID
+	}
+	payload = strings.TrimSpace(payload)
+	record := t.catalogByPayload[payload]
+	metadata := map[string]any{}
+	if record.Metadata != nil {
+		for k, v := range record.Metadata {
+			metadata[k] = v
+		}
+	}
+	label := ""
+	if record.Name != "" {
+		label = record.Name
+	}
+	if label == "" && item != nil {
+		label = item.Label
+	}
+	if label == "" && child.Label != "" {
+		label = child.Label
+	}
+	if label == "" {
+		label = payload
+	}
+	label = strings.TrimSpace(label)
+	description := record.Description
+	if description == "" && item != nil {
+		description = item.Description
+	}
+	if description == "" && child.Description != "" {
+		description = child.Description
+	}
+	description = strings.TrimSpace(description)
+	skillMDPath := strings.TrimSpace(pyStrAny(metadata["skill_path"]))
+	return SkillEntry{
+		Label:       label,
+		Description: firstDescriptionLine(description),
+		SkillMDPath: skillMDPath,
+	}
+}
+
+// pyStrAny2 any 字符串（test 段已有 pyStrAny 同名避免冲突的别名）。
+func pyStrAny2(v any) string { return pyStrAny(v) }
+
+// firstDescriptionLine 首行（对齐 _first_description_line：跳过选择规则行）。
+func firstDescriptionLine(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		stripped := strings.TrimSpace(line)
+		if stripped != "" && !strings.HasPrefix(stripped, "Select when:") && !strings.HasPrefix(stripped, "Don't select when:") {
+			return stripped
+		}
+	}
+	return ""
+}
+
+// maxInt 大值。
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// boolToInt 布尔 0/1。
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

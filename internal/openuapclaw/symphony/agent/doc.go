@@ -3,8 +3,8 @@
 // 对齐 openjiuwen/symphony/agent/retrieval_toolkit.py（16.4 遗留批二）。
 // AgenticSkillRetrievalToolkit 是索引构建状态机（同步/异步、发布锁、取消/
 // 超时）与检索面（branch_explore/peek/prompt）的单 SDK 入口。发布锁
-// portalocker → Go flock 文件锁（偏差 D-L3）；检索面 fragment 渲染挂
-// ⤴️16.5（render/disclosure），branch_explore 走降级占位。
+// portalocker → Go flock 文件锁（偏差 D-L3）；检索面 fragment 渲染批三已
+// 回填（render/disclosure 真实现）。
 //
 // 文件目录：
 //
