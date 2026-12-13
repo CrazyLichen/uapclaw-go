@@ -104,7 +104,11 @@ func (b *BaseScanner) Scan(showProgress bool) []*ScannedItem {
 	}
 	var subdirs []string
 	for _, entry := range entries {
-		if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+		// Python Path.is_dir() 跟随符号链接：os.Stat（非 DirEntry.IsDir 的
+		// lstat 语义）判定，否则聚合目录符号链接条目会被跳过
+		info, statErr := os.Stat(filepath.Join(b.ItemsDir, entry.Name()))
+		isDir := statErr == nil && info.IsDir()
+		if isDir && !strings.HasPrefix(entry.Name(), ".") {
 			subdirs = append(subdirs, filepath.Join(b.ItemsDir, entry.Name()))
 		}
 	}

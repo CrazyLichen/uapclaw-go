@@ -17,7 +17,18 @@ import (
 // 对齐 Python write_tree_preset（tree.py:13-39）：仅 cid/type 必输出，
 // description/select_when/dont_select_when/source_description/worker_id 非空才输出。
 func WriteTreePreset(payload map[string]any, path string) error {
-	rawNodes, _ := payload["nodes"].([]any)
+	// Python list[dict] 鸭子形态：[]map[string]any（Go 构造方）与 []any
+	//（反序列化方）双形态兼容
+	var rawNodes []any
+	switch v := payload["nodes"].(type) {
+	case []any:
+		rawNodes = v
+	case []map[string]any:
+		rawNodes = make([]any, 0, len(v))
+		for _, item := range v {
+			rawNodes = append(rawNodes, item)
+		}
+	}
 	nodes := SortTreeNodes(rawNodes)
 	var lines []string
 	lines = append(lines, "nodes:")
