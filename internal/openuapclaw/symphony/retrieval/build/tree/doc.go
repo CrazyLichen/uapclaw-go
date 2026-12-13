@@ -22,6 +22,8 @@
 //	├── llm_runtime.go      # TreeLLMRuntime（重试/批量估算/extra_body）
 //	├── openai_client.go    # OpenAI 兼容直连客户端（落地件，非 PY 对应）
 //	├── grouping.go         # 分组聚类
+//	├── prompts.go          # 提示词库（indexing.yaml 八模板）
+//	├── pyutil.go           # dict/str/format 助手
 //	├── expansion.go        # 子树展开引擎
 //	├── expansion_repair.go # 展开+修复 mixin
 //	├── repair.go           # 树修复引擎
@@ -30,9 +32,8 @@
 //	├── context.go          # 构建上下文与状态
 //	├── runtime.go          # 主 mixin
 //	├── adapters.go         # 适配 mixin
-//	├── builder.go          # TreeBuilder 主类
-//	├── mixin.go            # 基础嵌入态
-//	└── visualizer.go      # 树 HTML 可视化
+//	├── builder.go          # TreeBuilder 主类与 Build/BuildTree 入口
+//	└── visualizer.go      # 树 HTML 可视化（D-S1 落码无消费）
 //
 // 对应 Python 代码：openjiuwen/symphony/retrieval/build/tree/
 package tree

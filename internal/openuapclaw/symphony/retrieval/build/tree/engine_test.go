@@ -10,6 +10,12 @@ import (
 
 // newFullBuilder 构造全引擎 builder（fake 端点按提示词阶段应答）。
 func newFullBuilder(t *testing.T, handler http.HandlerFunc) (*TreeBuilder, func()) {
+	if handler == nil {
+		handler = func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{}"}}]}`))
+		}
+	}
 	server := httptest.NewServer(handler)
 	cfg := NewTreeManagerConfig()
 	b := &TreeBuilder{

@@ -298,7 +298,7 @@ func (b *TreeBuilder) discoverEquivalenceCandidates(secondLeafNode *TreeNode, le
 	for _, groupData := range groups {
 		gd, _ := groupData.(map[string]any)
 		rawRefs, _ := gd["leaf_refs"].([]any)
-		ids := []string{}
+		ids := make([]any, 0, len(rawRefs))
 		for _, ref := range rawRefs {
 			ids = append(ids, refToLeafID[pyStrStrip(ref)])
 		}
@@ -476,7 +476,11 @@ func mergeCandidateCompletion(groups map[string]any, completion map[string][]str
 			groupID = fmt.Sprintf("%s-%d", baseGroupID, suffix)
 			suffix++
 		}
-		groups[groupID] = map[string]any{"leaf_refs": refs}
+		refsAny := make([]any, 0, len(refs))
+		for _, ref := range refs {
+			refsAny = append(refsAny, ref)
+		}
+		groups[groupID] = map[string]any{"leaf_refs": refsAny}
 	}
 }
 
