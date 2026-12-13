@@ -40,8 +40,8 @@ type OtelCallbackHandler struct {
 
 const (
 	// tracerName OTel tracer 名称
-	// Python: _TRACER_NAME = "openjiuwen.agent_teams.observability"
-	tracerName = "openjiuwen.agent_teams.observability"
+	// Python: _TRACER_NAME = "uapclaw.agent_teams.observability"
+	tracerName = "uapclaw.agent_teams.observability"
 	// genAISystemValue gen_ai.system 属性值
 	// Python: _GEN_AI_SYSTEM_VALUE = "openjiuwen"
 	genAISystemValue = "openjiuwen"
@@ -132,10 +132,10 @@ func (h *OtelCallbackHandler) OnLLMResponseStarted(ctx context.Context, data *cb
 		return nil
 	}
 	state.ResponseStartedNs = time.Now().UnixNano()
-	state.Span.SetAttributes(attribute.Float64(OJGenAIResponseTimeToFirstByteMs,
+	state.Span.SetAttributes(attribute.Float64(UCGenAIResponseTimeToFirstByteMs,
 		float64(state.ResponseStartedNs-state.StartNs)/1_000_000.0))
 	if data.RetryCount != nil {
-		state.Span.SetAttributes(attribute.Int(OJRequestRetryCount, *data.RetryCount))
+		state.Span.SetAttributes(attribute.Int(UCRequestRetryCount, *data.RetryCount))
 	}
 	return nil
 }
@@ -161,7 +161,7 @@ func (h *OtelCallbackHandler) OnLLMRoute(ctx context.Context, data map[string]an
 	// Python: group_id = str(route_metadata.get("model_group_id") or "").strip()
 	groupID := trimmedString(routeMetadata["model_group_id"])
 	if groupID != "" {
-		state.Span.SetAttributes(attribute.String(OJModelGroupID, groupID))
+		state.Span.SetAttributes(attribute.String(UCModelGroupID, groupID))
 	}
 	modelName := trimmedString(routeMetadata["model_name"])
 	if modelName == "" {
@@ -174,7 +174,7 @@ func (h *OtelCallbackHandler) OnLLMRoute(ctx context.Context, data map[string]an
 	state.Span.SetAttributes(attribute.String(GenAIRequestModel, modelName))
 	routeID := trimmedString(routeMetadata["route_id"])
 	if routeID != "" {
-		state.Span.SetAttributes(attribute.String(OJModelGroupRouteID, routeID))
+		state.Span.SetAttributes(attribute.String(UCModelGroupRouteID, routeID))
 	}
 	routedModel := trimmedString(routeMetadata["routed_model"])
 	if routedModel == "" {
@@ -570,7 +570,7 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 			}
 		}
 		// Python: msg_count = len(messages); span.set_attribute(OJ_REQUEST_MESSAGE_COUNT, msg_count)
-		llmSpan.SetAttributes(attribute.Int(OJRequestMessageCount, len(normalized)))
+		llmSpan.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
 		// Python: self._record_standard_structured_input(span, messages)
 		// callback_handler.py:1116 —— 标准结构化输入属性是轨迹消息重放
 		// （ReadLLMExchange）的数据源，缺它 TrajectoryToMessages 恒空。
@@ -579,16 +579,16 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 	// Python: call_id = get_current_llm_call_id()
 	callID := llm.GetCurrentLLMCallID(ctx)
 	if callID != "" {
-		llmSpan.SetAttributes(attribute.String(OJRequestID, callID))
+		llmSpan.SetAttributes(attribute.String(UCRequestID, callID))
 	}
 	// Python: span.set_attribute(OJ_INFERENCE_ID, f"{span.context.span_id:016x}")
-	llmSpan.SetAttributes(attribute.String(OJInferenceID, fmt.Sprintf("%016x", llmSpan.SpanContext().SpanID())))
+	llmSpan.SetAttributes(attribute.String(UCInferenceID, fmt.Sprintf("%016x", llmSpan.SpanContext().SpanID())))
 	// Python: span.set_attribute(GEN_AI_OPERATION_NAME, "chat")
 	llmSpan.SetAttributes(attribute.String(GenAIOperationName, "chat"))
 	// Python: span.set_attribute(OJ_TRAJECTORY_SCHEMA_VERSION, TRAJECTORY_SPAN_SCHEMA_VERSION)
-	llmSpan.SetAttributes(attribute.String(OJTrajectorySchemaVersion, TrajectorySpanSchemaVersion))
+	llmSpan.SetAttributes(attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion))
 	// Python: span.set_attribute(OJ_TRAJECTORY_RECORD_KIND, "inference")
-	llmSpan.SetAttributes(attribute.String(OJTrajectoryRecordKind, TrajectoryRecordKindInference))
+	llmSpan.SetAttributes(attribute.String(UCTrajectoryRecordKind, TrajectoryRecordKindInference))
 	// Python: span.set_attribute(GEN_AI_REQUEST_STREAM, is_streaming)
 	llmSpan.SetAttributes(attribute.Bool(GenAIRequestStream, data.IsStream))
 	// Python: request_purpose 归一（assistant / compaction）
@@ -596,7 +596,7 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 	if v, ok := data.Extra["request_purpose"].(string); ok && (v == "assistant" || v == "compaction") {
 		requestPurpose = v
 	}
-	llmSpan.SetAttributes(attribute.String(OJRequestPurpose, requestPurpose))
+	llmSpan.SetAttributes(attribute.String(UCRequestPurpose, requestPurpose))
 	// Python: session_id = span.attributes.get(GEN_AI_CONVERSATION_ID) or get_current_session_id()
 	if sessionID := GetCurrentSessionID(); sessionID != "" {
 		llmSpan.SetAttributes(attribute.String(GenAIConversationID, sessionID))
@@ -1021,7 +1021,7 @@ func (h *OtelCallbackHandler) ContextWindowMessages(messages any) []map[string]a
 // Python: callback_handler.py:419-434 record_request_input
 func (h *OtelCallbackHandler) RecordRequestInput(span trace.Span, messages any) {
 	normalized := normalizeMessages(messages)
-	span.SetAttributes(attribute.Int(OJRequestMessageCount, len(normalized)))
+	span.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
 	h.recordInputMessageProvenance(span, normalized)
 	h.recordStandardStructuredInput(span, normalized)
 }
@@ -1222,7 +1222,7 @@ func messageOccurrenceIDs(messages any) []string {
 		if explicit == "" && metadata != nil {
 			if v, ok := metadata["message_id"].(string); ok && v != "" {
 				explicit = v
-			} else if v, ok := metadata["openjiuwen.message_id"].(string); ok && v != "" {
+			} else if v, ok := metadata["uapclaw.message_id"].(string); ok && v != "" {
 				explicit = v
 			}
 		}
@@ -1413,7 +1413,7 @@ func (h *OtelCallbackHandler) recordInputMessageProvenance(span trace.Span, mess
 		inputMessageIndex++
 	}
 	if len(provenanceEntries) > 0 {
-		span.SetAttributes(attribute.String(OJGenAIInputMessageProvenance, marshalJSONString(provenanceEntries)))
+		span.SetAttributes(attribute.String(UCGenAIInputMessageProvenance, marshalJSONString(provenanceEntries)))
 	}
 }
 
@@ -1539,7 +1539,7 @@ func (h *OtelCallbackHandler) structuredMessage(message map[string]any, isOutput
 				switch historyMode := metadata["mode"].(type) {
 				case string:
 					if historyMode == "snapshot" || historyMode == "delta" {
-						structured["openjiuwen"] = map[string]any{
+						structured["uapclaw"] = map[string]any{
 							"kind": "prompt_attachment_history",
 							"mode": historyMode,
 						}
@@ -1707,7 +1707,7 @@ func (h *OtelCallbackHandler) finalizeLlmSpanOutput(ctx context.Context, state *
 		h.recordUsageAttrs(state, usage)
 	}
 	// Python: total_latency_ms = (time.monotonic_ns() - state.start_ns) / 1_000_000.0
-	state.Span.SetAttributes(attribute.Float64(OJGenAIResponseTotalLatencyMs,
+	state.Span.SetAttributes(attribute.Float64(UCGenAIResponseTotalLatencyMs,
 		float64(time.Now().UnixNano()-state.StartNs)/1_000_000.0))
 	// 复用 closeLlmSpan：结构化输出 + completion 索引 + reasoning 子 span + OK 终态 + End。
 	h.closeLlmSpan(ctx, state, response)

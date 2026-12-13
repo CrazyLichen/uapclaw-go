@@ -131,8 +131,8 @@ var contextAttributeKeys = []string{
 	obs.ATAgentID,
 	obs.GenAIAgentName,
 	obs.ATAgentRole,
-	obs.OJSpanInput,
-	obs.OJSpanOutput,
+	obs.UCSpanInput,
+	obs.UCSpanOutput,
 	obs.ATMemberName,
 	obs.ATMemberStatusOld,
 	obs.ATMemberStatusNew,
@@ -949,7 +949,7 @@ func contextAttributes(span map[string]any) map[string]any {
 		if !ok {
 			continue
 		}
-		if key == obs.OJSpanInput || key == obs.OJSpanOutput {
+		if key == obs.UCSpanInput || key == obs.UCSpanOutput {
 			result[key] = boundedValue(value, reviewDetailTextChars)
 			continue
 		}

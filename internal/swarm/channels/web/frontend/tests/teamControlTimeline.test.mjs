@@ -27,7 +27,7 @@ function record(spanId, name, startMs, input, extraAttributes = []) {
             startTimeUnixNano: `${BigInt(startMs) * 1_000_000n}`,
             endTimeUnixNano: `${BigInt(startMs + 1) * 1_000_000n}`,
             attributes: [
-              attribute('openjiuwen.span.input', JSON.stringify(input)),
+              attribute('uapclaw.span.input', JSON.stringify(input)),
               ...extraAttributes,
             ],
           }],
@@ -224,8 +224,8 @@ test('task assignee is read from the semantic convention attribute', () => {
 test('non-main records do not create control tasks', () => {
   const execution = record('0000000000000021', 'llm.call', 1_000, {});
   execution.otlp.resourceSpans[0].scopeSpans[0].spans[0].attributes.push(
-    attribute('openjiuwen.execution.subject.id', 'team-member:test:member'),
-    attribute('openjiuwen.execution.subject.kind', 'team_member'),
+    attribute('uapclaw.execution.subject.id', 'team-member:test:member'),
+    attribute('uapclaw.execution.subject.kind', 'team_member'),
   );
   const model = buildTeamControlModel([execution]);
   assert.equal(model.controlRecordCount, 0);

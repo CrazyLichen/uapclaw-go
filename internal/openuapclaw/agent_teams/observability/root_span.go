@@ -70,18 +70,18 @@ type rootSpanBinding struct {
 
 // ──────────────────────────── 常量 ────────────────────────────
 const (
-	// OJTraceComplete 迹线完成标记。
-	// Python: semconv.py OJ_TRACE_COMPLETE = "openjiuwen.trace.complete"。
-	OJTraceComplete = "openjiuwen.trace.complete"
-	// OJTraceForcedClose 迹线含被安全网强制收口的子 span。
-	// Python: semconv.py OJ_TRACE_FORCED_CLOSE = "openjiuwen.trace.forced_close"。
-	OJTraceForcedClose = "openjiuwen.trace.forced_close"
-	// OJSpanForcedClose 单 span 被安全网强制收口标记。
+	// UCTraceComplete 迹线完成标记。
+	// Python: semconv.py OJ_TRACE_COMPLETE = "uapclaw.trace.complete"。
+	UCTraceComplete = "uapclaw.trace.complete"
+	// UCTraceForcedClose 迹线含被安全网强制收口的子 span。
+	// Python: semconv.py OJ_TRACE_FORCED_CLOSE = "uapclaw.trace.forced_close"。
+	UCTraceForcedClose = "uapclaw.trace.forced_close"
+	// UCSpanForcedClose 单 span 被安全网强制收口标记。
 	// Python: semconv.py OJ_SPAN_FORCED_CLOSE。
-	OJSpanForcedClose = "openjiuwen.span.forced_close"
-	// OJSpanForcedCloseReason 强制收口的机器可读原因。
+	UCSpanForcedClose = "uapclaw.span.forced_close"
+	// UCSpanForcedCloseReason 强制收口的机器可读原因。
 	// Python: semconv.py OJ_SPAN_FORCED_CLOSE_REASON。
-	OJSpanForcedCloseReason = "openjiuwen.span.forced_close_reason"
+	UCSpanForcedCloseReason = "uapclaw.span.forced_close_reason"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -285,13 +285,13 @@ func SetRootSpanFallback(fallback func(sessionID string) trace.Span) {
 // Python: mark_span_forced_close(span_context.py:72)。
 func MarkSpanForcedClose(span trace.Span, reason string) {
 	span.SetAttributes(
-		attribute.Bool(OJSpanForcedClose, true),
-		attribute.String(OJSpanForcedCloseReason, reason),
+		attribute.Bool(UCSpanForcedClose, true),
+		attribute.String(UCSpanForcedCloseReason, reason),
 	)
 	sc := span.SpanContext()
 	root := GetRootSpan("")
 	if root != nil && root.IsRecording() && root.SpanContext().TraceID() == sc.TraceID() {
-		root.SetAttributes(attribute.Bool(OJTraceForcedClose, true))
+		root.SetAttributes(attribute.Bool(UCTraceForcedClose, true))
 	}
 }
 

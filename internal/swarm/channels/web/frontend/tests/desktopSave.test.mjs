@@ -179,7 +179,7 @@ test('browser file picker confirms save completion and preserves archive metadat
   }, class FileReaderStub {});
   try {
     const result = await saveBlobWithResult(
-      new Blob(['{"format":"openjiuwen.trajectory.archive"}'], {
+      new Blob(['{"format":"uapclaw.trajectory.archive"}'], {
         type: 'application/json;charset=utf-8',
       }),
       'trajectory-session.archive.json',
@@ -196,7 +196,7 @@ test('browser file picker confirms save completion and preserves archive metadat
       accept: { 'application/json': ['.json'] },
     }],
   });
-  assert.deepEqual(writes, ['{"format":"openjiuwen.trajectory.archive"}']);
+  assert.deepEqual(writes, ['{"format":"uapclaw.trajectory.archive"}']);
   assert.equal(closed, true);
 });
 

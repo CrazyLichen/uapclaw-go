@@ -26,18 +26,18 @@ const (
 	// 与 span 级 openjiuwen.trajectory.schema_version（span 契约版本）是两个键。
 	TrajectoryProjectionVersion = "1"
 	// TrajectoryScopeName 投影 scope 名。
-	// Python: TRAJECTORY_SCOPE_NAME = "openjiuwen.agent_evolving.trajectory"。
-	TrajectoryScopeName = "openjiuwen.agent_evolving.trajectory"
+	// Python: TRAJECTORY_SCOPE_NAME = "uapclaw.agent_evolving.trajectory"。
+	TrajectoryScopeName = "uapclaw.agent_evolving.trajectory"
 
 	// TrajectoryID 轨迹标识属性键（资源属性）。
-	// Python: TRAJECTORY_ID = "openjiuwen.trajectory_id"。
-	TrajectoryID = "openjiuwen.trajectory_id"
+	// Python: TRAJECTORY_ID = "uapclaw.trajectory_id"。
+	TrajectoryID = "uapclaw.trajectory_id"
 	// TrajectoryProjectionVersionAttr 投影版本属性键。
-	// Python: TRAJECTORY_PROJECTION_VERSION_ATTR = "openjiuwen.trajectory.projection_version"。
-	TrajectoryProjectionVersionAttr = "openjiuwen.trajectory.projection_version"
+	// Python: TRAJECTORY_PROJECTION_VERSION_ATTR = "uapclaw.trajectory.projection_version"。
+	TrajectoryProjectionVersionAttr = "uapclaw.trajectory.projection_version"
 	// TrajectorySource 轨迹来源属性键。
-	// Python: TRAJECTORY_SOURCE = "openjiuwen.trajectory.source"。
-	TrajectorySource = "openjiuwen.trajectory.source"
+	// Python: TRAJECTORY_SOURCE = "uapclaw.trajectory.source"。
+	TrajectorySource = "uapclaw.trajectory.source"
 	// CaseID 离线用例标识属性键。
 	// Python: CASE_ID = "case_id"。
 	CaseID = "case_id"

@@ -17,7 +17,7 @@ import (
 func newTestMonitorHandler() (*OtelTeamMonitorHandler, *sdktrace.TracerProvider, *tracetest.SpanRecorder) {
 	recorder := tracetest.NewSpanRecorder()
 	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	tracer := tp.Tracer("openjiuwen.agent_teams.observability.monitor")
+	tracer := tp.Tracer("uapclaw.agent_teams.observability.monitor")
 	cfg := &ObservabilityConfig{AttributeValueMaxLength: 1000}
 	handler := NewOtelTeamMonitorHandler(cfg, tracer)
 	return handler, tp, recorder

@@ -57,3 +57,23 @@ func AnswersPausedCalls(params map[string]any) bool {
 	requestID, _ := params["request_id"].(string)
 	return strings.TrimSpace(requestID) != ""
 }
+
+// IsInterruptResumeDispatch 该 chat.send 是否为 HITL 续答派发。
+// Python: interface_deep.py:16157 _is_interrupt_resume_dispatch —— 权限 /
+// confirm / ask-user 续答以 chat.send + answers 到达；演进审批可经中断通道
+// 回答（evolution.py is_interrupt_evolution_approval_answer_payload）。
+// 轨迹轮次判定（22.3 _continues_current_turn）与既有交互注入判定共用本集合。
+func IsInterruptResumeDispatch(params map[string]any) bool {
+	if AnswersPausedCalls(params) {
+		return true
+	}
+	return isInterruptResumeDispatchEvolution(params)
+}
+
+// isInterruptResumeDispatchEvolution 演进审批经中断通道的回答判定。
+// Python: evolution.py is_interrupt_evolution_approval_answer_payload
+// （payload 语义：request_id 前缀 call_ / 来源 evolution_interrupt /
+// evolution_meta.approval_transport == "interrupt"）。
+func isInterruptResumeDispatchEvolution(params map[string]any) bool {
+	return isEvolutionApprovalPayload(params)
+}

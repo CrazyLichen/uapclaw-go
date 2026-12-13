@@ -17,13 +17,13 @@ function attribute(key, value) {
 
 function record(spanId, name, startTimeUnixNano, subject) {
   const attributes = subject === undefined ? [] : [
-    attribute('openjiuwen.execution.subject.id', subject.id),
-    attribute('openjiuwen.execution.subject.display_name', subject.displayName),
-    attribute('openjiuwen.execution.subject.kind', subject.kind),
+    attribute('uapclaw.execution.subject.id', subject.id),
+    attribute('uapclaw.execution.subject.display_name', subject.displayName),
+    attribute('uapclaw.execution.subject.kind', subject.kind),
     ...(subject.parentId === null
       ? []
-      : [attribute('openjiuwen.execution.subject.parent_id', subject.parentId)]),
-    attribute('openjiuwen.execution.subject.session_id', subject.sessionId),
+      : [attribute('uapclaw.execution.subject.parent_id', subject.parentId)]),
+    attribute('uapclaw.execution.subject.session_id', subject.sessionId),
   ];
   return {
     resourceSpans: [{
@@ -141,10 +141,10 @@ test('the first schema-v2 subagent event creates a tab without misusing the owne
   const subagentEvent = record('0000000000000019', 'context.window.commit', '400');
   const span = subagentEvent.resourceSpans[0].scopeSpans[0].spans[0];
   span.attributes.push(
-    attribute('openjiuwen.trajectory.schema_version', '2'),
-    attribute('openjiuwen.trajectory.event_kind', 'context.window.commit'),
-    attribute('openjiuwen.trajectory.subject_id', 'subagent:v2-first'),
-    attribute('openjiuwen.trajectory.session_id', 'session-main'),
+    attribute('uapclaw.trajectory.schema_version', '2'),
+    attribute('uapclaw.trajectory.event_kind', 'context.window.commit'),
+    attribute('uapclaw.trajectory.subject_id', 'subagent:v2-first'),
+    attribute('uapclaw.trajectory.session_id', 'session-main'),
   );
 
   const result = groupTrajectorySubjects(
@@ -167,7 +167,7 @@ test('the span schema version alone does not make a span a v2 event', () => {
   // event, so an ordinary span stays with its execution subject.
   const ordinary = record('000000000000001b', 'chat model', '450', main);
   ordinary.resourceSpans[0].scopeSpans[0].spans[0].attributes.push(
-    attribute('openjiuwen.trajectory.schema_version', '2'),
+    attribute('uapclaw.trajectory.schema_version', '2'),
   );
 
   const result = groupTrajectorySubjects(
@@ -192,10 +192,10 @@ test('schema-v2 team leader events remain in the leader lane', () => {
   const compacted = record('000000000000001a', 'compaction.completed', '500', leader);
   const span = compacted.resourceSpans[0].scopeSpans[0].spans[0];
   span.attributes.push(
-    attribute('openjiuwen.trajectory.schema_version', '2'),
-    attribute('openjiuwen.trajectory.event_kind', 'compaction.completed'),
-    attribute('openjiuwen.trajectory.subject_id', leader.id),
-    attribute('openjiuwen.trajectory.session_id', 'session-main'),
+    attribute('uapclaw.trajectory.schema_version', '2'),
+    attribute('uapclaw.trajectory.event_kind', 'compaction.completed'),
+    attribute('uapclaw.trajectory.subject_id', leader.id),
+    attribute('uapclaw.trajectory.session_id', 'session-main'),
   );
 
   const result = groupTrajectorySubjects(
@@ -419,7 +419,7 @@ test('Archive v3 replay produces the same execution-subject groups as live recor
   const text = [
     {
       type: 'header',
-      format: 'openjiuwen.trajectory.archive',
+      format: 'uapclaw.trajectory.archive',
       archive_version: 3,
       session_id: 'session-main',
       store_epoch: 'epoch-1',

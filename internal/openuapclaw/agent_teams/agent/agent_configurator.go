@@ -505,6 +505,9 @@ func (c *AgentConfigurator) SetupAgent(spec atschema.TeamAgentSpec, ctx atschema
 	)
 	c.SetHarness(harness)
 
+	// 22.3 W3：注入团队名并应用成员观测身份（role/member_name 在 build 期已知）。
+	harness.SetTeamName(c.TeamName())
+
 	// 16. 记忆管理器
 	// ⤴️ 9.64 回填完成：构建并设置记忆管理器
 	memMgr := c.BuildMemoryManager(spec, ctx, agentSpec, resolvedLanguage, ctx.MemberName)

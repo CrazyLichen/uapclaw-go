@@ -76,6 +76,8 @@ import (
 type DeepAgent struct {
 	// card Agent 身份卡片
 	card *agentschema.AgentCard
+	// teamIdentity 团队成员观测身份（22.3 W3，nil = 单 agent）
+	teamIdentity *TeamIdentity
 	// abilityManager 能力管理器
 	abilityManager agentinterfaces.AbilityManagerInterface
 	// callbackManager 回调管理器
@@ -787,6 +789,13 @@ func (d *DeepAgent) attachRunContexts(ctx context.Context) context.Context {
 		d.configMu.RUnlock()
 		if state != nil {
 			ctx = observability.WithSpanState(ctx, state)
+		}
+	}
+	// 22.3a：ctx 级 session 绑定（Python _current_session_ctx 随 Start 设置后自动继承；
+	// Go 逐入口重新挂载，等价 contextvar 传播）。
+	if observability.SessionIDFromCtx(ctx) == "" {
+		if sid := observability.GetCurrentSessionID(); sid != "" {
+			ctx = observability.WithSessionID(ctx, sid)
 		}
 	}
 	// worktree 会话态：Python 用 ContextVar（init_session_state() 设置一次即全局可见），
@@ -2811,6 +2820,12 @@ func (d *DeepAgent) Start(ctx context.Context, sess *session.Session) error {
 
 	d.interactionSession = sess
 	d.interactionSessionID = sid
+
+	// 22.3a：session 观测绑定（Python deep_agent.py:3953-3960 set_current_session_id）。
+	// 回调查询经共享观测层的当前 session 解析 parent；Stop 对称清理。
+	if sid != "" {
+		observability.SetCurrentSessionID(sid)
+	}
 
 	// 对齐 Python start() L3953-3962：先建可变 worktree holder，再启动任务循环内核，
 	// 使 scheduler/supervisor/round/工具任务共享同一对象。Go 的 context.Value 不跨
@@ -4904,6 +4919,12 @@ func (d *DeepAgent) stopInteractionLocked(ctx context.Context) error {
 	d.interactionSupervisorMu.Lock()
 	d.interactionStarted = false
 	d.interactionSupervisorMu.Unlock()
+
+	// 22.3a：Stop 对称清理观测 session 绑定（Python clear_current_session_id）。
+	// 仅清本 agent 绑定的值，避免误清并发的其它会话（expected 语义）。
+	if sid := observability.GetCurrentSessionID(); sid != "" && sid == d.interactionSessionID {
+		observability.ClearCurrentSessionID()
+	}
 
 	d.interactionControlMu.Lock()
 	d.interactionEvents.DiscardAllWork()

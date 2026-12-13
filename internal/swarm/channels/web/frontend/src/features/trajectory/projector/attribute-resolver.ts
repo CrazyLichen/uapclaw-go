@@ -145,7 +145,7 @@ interface NormalizedPart {
 interface NormalizedMessage {
   role: string
   parts: readonly NormalizedPart[]
-  openjiuwen?: {
+  uapclaw?: {
     kind: 'prompt_attachment_history'
     mode: 'snapshot' | 'delta'
   }
@@ -155,7 +155,7 @@ interface NormalizedMessage {
 // handler and the Langfuse projection. OpenJiuwen's own emitter writes the
 // standard key alone, so it needs no entry here.
 const COMPATIBILITY = {
-  openJiuwenSessionId: 'openjiuwen.session_id',
+  openJiuwenSessionId: 'uapclaw.session_id',
   langfuseObservationType: 'langfuse.observation.type',
 } as const
 
@@ -358,12 +358,12 @@ function normalizedMessage(value: unknown, defaultRole: string): NormalizedMessa
   if (message === undefined || !Array.isArray(message.parts)) return undefined
   const role = typeof message.role === 'string' ? message.role : defaultRole
   const parts = normalizedContentParts(message.parts, false)
-  const openjiuwen = object(message.openjiuwen)
-  const promptAttachmentHistory = openjiuwen?.kind === 'prompt_attachment_history'
-    && (openjiuwen.mode === 'snapshot' || openjiuwen.mode === 'delta')
+  const uapclawEnvelope = object(message.uapclaw)
+  const promptAttachmentHistory = uapclawEnvelope?.kind === 'prompt_attachment_history'
+    && (uapclawEnvelope.mode === 'snapshot' || uapclawEnvelope.mode === 'delta')
     ? {
-        kind: openjiuwen.kind,
-        mode: openjiuwen.mode,
+        kind: uapclawEnvelope.kind,
+        mode: uapclawEnvelope.mode,
       } as const
     : undefined
   return {
@@ -371,7 +371,7 @@ function normalizedMessage(value: unknown, defaultRole: string): NormalizedMessa
     parts,
     ...(promptAttachmentHistory === undefined
       ? {}
-      : { openjiuwen: promptAttachmentHistory }),
+      : { uapclaw: promptAttachmentHistory }),
   }
 }
 

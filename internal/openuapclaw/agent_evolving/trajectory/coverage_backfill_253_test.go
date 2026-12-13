@@ -341,14 +341,14 @@ func v2CommitSpan(windowID, subjectID string, sequence int, payload map[string]a
 		}
 	}
 	attrs := map[string]any{
-		"openjiuwen.trajectory.record_kind":           "event",
-		"openjiuwen.trajectory.event_id":              "evt-" + windowID + "-" + itoa255(sequence),
-		"openjiuwen.trajectory.event_kind":            ContextWindowCommit,
-		"openjiuwen.trajectory.subject_id":            subjectID,
-		"openjiuwen.trajectory.sequence_epoch":        "ep1",
-		"openjiuwen.trajectory.subject_sequence":      sequence,
-		"openjiuwen.trajectory.recorded_at_unix_nano": 100,
-		"openjiuwen.trajectory.payload":               jsonStringOf(toJsonCompatible(payload)),
+		"uapclaw.trajectory.record_kind":           "event",
+		"uapclaw.trajectory.event_id":              "evt-" + windowID + "-" + itoa255(sequence),
+		"uapclaw.trajectory.event_kind":            ContextWindowCommit,
+		"uapclaw.trajectory.subject_id":            subjectID,
+		"uapclaw.trajectory.sequence_epoch":        "ep1",
+		"uapclaw.trajectory.subject_sequence":      sequence,
+		"uapclaw.trajectory.recorded_at_unix_nano": 100,
+		"uapclaw.trajectory.payload":               jsonStringOf(toJsonCompatible(payload)),
 	}
 	return map[string]any{
 		"traceId": "0123456789abcdef0123456789abcdef", "spanId": itoa255(sequence) + "abcdef01234567",
@@ -385,20 +385,20 @@ func TestIterTrajectoryEvents_ownerEvents(t *testing.T) {
 		"name": "chat", "kind": "SPAN_KIND_INTERNAL",
 		"startTimeUnixNano": "100", "endTimeUnixNano": "200",
 		"attributes": AttributesFromMap(map[string]any{
-			"openjiuwen.trajectory.subject_id":       "s1",
-			"openjiuwen.trajectory.subject_sequence": 5,
-			"openjiuwen.trajectory.sequence_epoch":   "ep1",
+			"uapclaw.trajectory.subject_id":       "s1",
+			"uapclaw.trajectory.subject_sequence": 5,
+			"uapclaw.trajectory.sequence_epoch":   "ep1",
 		}),
 		"events": []any{map[string]any{
 			"name": "ask_user",
 			"attributes": AttributesFromMap(map[string]any{
-				"openjiuwen.trajectory.record_kind":           "event",
-				"openjiuwen.trajectory.event_id":              "evt-ask",
-				"openjiuwen.trajectory.event_kind":            "ask_user",
-				"openjiuwen.trajectory.sequence_epoch":        "ep1",
-				"openjiuwen.trajectory.subject_sequence":      6,
-				"openjiuwen.trajectory.recorded_at_unix_nano": 150,
-				"openjiuwen.trajectory.payload":               "{}",
+				"uapclaw.trajectory.record_kind":           "event",
+				"uapclaw.trajectory.event_id":              "evt-ask",
+				"uapclaw.trajectory.event_kind":            "ask_user",
+				"uapclaw.trajectory.sequence_epoch":        "ep1",
+				"uapclaw.trajectory.subject_sequence":      6,
+				"uapclaw.trajectory.recorded_at_unix_nano": 150,
+				"uapclaw.trajectory.payload":               "{}",
 			}),
 		}},
 	}

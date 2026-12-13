@@ -39,7 +39,7 @@ func TestRecordRequestInput_标准属性(t *testing.T) {
 		t.Fatalf("应导出 1 条 span，实际 %d", len(spans))
 	}
 	st := spans[0]
-	if v, _ := findSpanAttr(st, OJRequestMessageCount); v != "2" {
+	if v, _ := findSpanAttr(st, UCRequestMessageCount); v != "2" {
 		t.Fatalf("消息计数漂移: %q", v)
 	}
 	sysInstr, ok := findSpanAttr(st, GenAISystemInstructions)

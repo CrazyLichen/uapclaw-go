@@ -236,7 +236,7 @@ var categoryByOperation = map[string]string{"chat": "llm", "execute_tool": "tool
 
 // recordKindKey / operationNameKey span 归类读取的属性键（observability 常量）。
 var (
-	recordKindKey    = obs.OJTrajectoryRecordKind
+	recordKindKey    = obs.UCTrajectoryRecordKind
 	operationNameKey = obs.GenAIOperationName
 )
 

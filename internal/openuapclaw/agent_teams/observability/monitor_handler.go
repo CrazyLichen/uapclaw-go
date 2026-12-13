@@ -127,7 +127,7 @@ func (h *OtelTeamMonitorHandler) tracer() trace.Tracer {
 	if h.injectedTracer != nil {
 		return h.injectedTracer
 	}
-	return GetTracer("openjiuwen.agent_teams.observability.monitor")
+	return GetTracer("uapclaw.agent_teams.observability.monitor")
 }
 
 // openTeamSpan 打开长生命周期的 team root span。
@@ -149,6 +149,9 @@ func (h *OtelTeamMonitorHandler) openTeamSpan(ctx context.Context, teamName stri
 		span.SetAttributes(attribute.String(ATTeamLeader, leader))
 	}
 	h.teamSpans[teamName] = span
+	// 22.3 W4：同步进包级 team span 注册表（Python span_context.py set_team_span），
+	// TeamObservabilityRail 的 leader 回填经 GetTeamSpan 解析。
+	SetTeamSpan(teamName, span)
 }
 
 // closeTeamSpan 关闭 team root span。
@@ -163,6 +166,7 @@ func (h *OtelTeamMonitorHandler) closeTeamSpan(teamName string) {
 	span.SetStatus(codes.Ok, "")
 	span.End()
 	delete(h.teamSpans, teamName)
+	RemoveTeamSpan(teamName)
 }
 
 // recordTeamEvent 在 team span 上记录事件。

@@ -10,43 +10,43 @@
       "endTimeUnixNano": "1000001",
       "attributes": [
         {
-          "key": "openjiuwen.trajectory.schema_version",
+          "key": "uapclaw.trajectory.schema_version",
           "value": {
             "stringValue": "2"
           }
         },
         {
-          "key": "openjiuwen.trajectory.record.kind",
+          "key": "uapclaw.trajectory.record.kind",
           "value": {
             "stringValue": "event"
           }
         },
         {
-          "key": "openjiuwen.trajectory.event_id",
+          "key": "uapclaw.trajectory.event_id",
           "value": {
             "stringValue": "event-1"
           }
         },
         {
-          "key": "openjiuwen.trajectory.event_kind",
+          "key": "uapclaw.trajectory.event_kind",
           "value": {
             "stringValue": "context.window.commit"
           }
         },
         {
-          "key": "openjiuwen.trajectory.subject_id",
+          "key": "uapclaw.trajectory.subject_id",
           "value": {
             "stringValue": "main"
           }
         },
         {
-          "key": "openjiuwen.trajectory.subject_sequence",
+          "key": "uapclaw.trajectory.subject_sequence",
           "value": {
             "intValue": "1"
           }
         },
         {
-          "key": "openjiuwen.trajectory.sequence_epoch",
+          "key": "uapclaw.trajectory.sequence_epoch",
           "value": {
             "stringValue": "epoch-1"
           }
@@ -58,13 +58,13 @@
           }
         },
         {
-          "key": "openjiuwen.trajectory.recorded_at_unix_nano",
+          "key": "uapclaw.trajectory.recorded_at_unix_nano",
           "value": {
             "intValue": "1000000"
           }
         },
         {
-          "key": "openjiuwen.trajectory.payload",
+          "key": "uapclaw.trajectory.payload",
           "value": {
             "stringValue": "{\"window_id\": \"window-1\", \"base_window_id\": null, \"complete\": true, \"delta\": [], \"request_purpose\": \"assistant\", \"messages\": [{\"message_id\": \"one\", \"role\": \"user\", \"origin\": \"external_user\", \"source_kind\": \"web\", \"content\": \"one\"}], \"transition_kind\": \"epoch_baseline\", \"baseline_reason\": \"runtime_epoch_start\"}"
           }
@@ -80,43 +80,43 @@
       "endTimeUnixNano": "3000001",
       "attributes": [
         {
-          "key": "openjiuwen.trajectory.schema_version",
+          "key": "uapclaw.trajectory.schema_version",
           "value": {
             "stringValue": "2"
           }
         },
         {
-          "key": "openjiuwen.trajectory.record.kind",
+          "key": "uapclaw.trajectory.record.kind",
           "value": {
             "stringValue": "event"
           }
         },
         {
-          "key": "openjiuwen.trajectory.event_id",
+          "key": "uapclaw.trajectory.event_id",
           "value": {
             "stringValue": "event-3"
           }
         },
         {
-          "key": "openjiuwen.trajectory.event_kind",
+          "key": "uapclaw.trajectory.event_kind",
           "value": {
             "stringValue": "context.window.commit"
           }
         },
         {
-          "key": "openjiuwen.trajectory.subject_id",
+          "key": "uapclaw.trajectory.subject_id",
           "value": {
             "stringValue": "main"
           }
         },
         {
-          "key": "openjiuwen.trajectory.subject_sequence",
+          "key": "uapclaw.trajectory.subject_sequence",
           "value": {
             "intValue": "3"
           }
         },
         {
-          "key": "openjiuwen.trajectory.sequence_epoch",
+          "key": "uapclaw.trajectory.sequence_epoch",
           "value": {
             "stringValue": "epoch-1"
           }
@@ -128,13 +128,13 @@
           }
         },
         {
-          "key": "openjiuwen.trajectory.recorded_at_unix_nano",
+          "key": "uapclaw.trajectory.recorded_at_unix_nano",
           "value": {
             "intValue": "3000000"
           }
         },
         {
-          "key": "openjiuwen.trajectory.payload",
+          "key": "uapclaw.trajectory.payload",
           "value": {
             "stringValue": "{\"window_id\": \"window-3\", \"base_window_id\": \"missing-window\", \"complete\": true, \"delta\": [{\"op\": \"insert\", \"message_id\": \"three\", \"index\": 1, \"message\": {\"message_id\": \"three\", \"role\": \"user\", \"origin\": \"external_user\", \"source_kind\": \"web\", \"content\": \"three\"}}], \"request_purpose\": \"assistant\", \"messages\": [{\"message_id\": \"one\", \"role\": \"user\", \"origin\": \"external_user\", \"source_kind\": \"web\", \"content\": \"one\"}, {\"message_id\": \"three\", \"role\": \"user\", \"origin\": \"external_user\", \"source_kind\": \"web\", \"content\": \"three\"}]}"
           }

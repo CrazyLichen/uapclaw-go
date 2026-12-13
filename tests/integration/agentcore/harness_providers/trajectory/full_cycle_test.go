@@ -130,8 +130,8 @@ func (s *FullCycleSuite) TestFakeProvider全周期() {
 		if st.Name == "context.window.commit" {
 			commits++
 			attrs := attrsOfStub(st)
-			s.Require().Equal("event", attrs[observability.OJTrajectoryRecordKind])
-			s.Require().Contains(attrs[observability.OJTrajectoryPayload], `"transition_kind":"epoch_baseline"`)
+			s.Require().Equal("event", attrs[observability.UCTrajectoryRecordKind])
+			s.Require().Contains(attrs[observability.UCTrajectoryPayload], `"transition_kind":"epoch_baseline"`)
 		}
 	}
 	// span 树骨架
@@ -147,15 +147,15 @@ func (s *FullCycleSuite) TestFakeProvider全周期() {
 			toolAttrs = attrsOfStub(st)
 		}
 	}
-	s.Require().Equal("true", toolAttrs[observability.OJToolAuthoritative])
-	s.Require().Equal("1", toolAttrs[observability.OJStepNumber])
-	s.Require().NotEmpty(toolAttrs[observability.OJInferenceID])
+	s.Require().Equal("true", toolAttrs[observability.UCToolAuthoritative])
+	s.Require().Equal("1", toolAttrs[observability.UCStepNumber])
+	s.Require().NotEmpty(toolAttrs[observability.UCInferenceID])
 	// 轮次身份透传
 	for _, st := range spans {
 		if st.Name == "invoke_agent external-cli" {
 			attrs := attrsOfStub(st)
-			s.Require().Equal("traj-1", attrs[observability.OJTurnID])
-			s.Require().Equal("1", attrs[observability.OJTurnNumber])
+			s.Require().Equal("traj-1", attrs[observability.UCTurnID])
+			s.Require().Equal("1", attrs[observability.UCTurnNumber])
 		}
 	}
 }
@@ -203,7 +203,7 @@ func (s *FullCycleSuite) TestRecorderClose与Restart恢复() {
 	var commitPayload string
 	for _, st := range newSpans {
 		if st.Name == "context.window.commit" {
-			commitPayload = attrsOfStub(st)[observability.OJTrajectoryPayload]
+			commitPayload = attrsOfStub(st)[observability.UCTrajectoryPayload]
 		}
 	}
 	s.Require().NotEmpty(commitPayload, "重启后的观测请求应推进窗口链")

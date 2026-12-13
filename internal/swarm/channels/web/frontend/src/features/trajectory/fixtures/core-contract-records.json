@@ -10,21 +10,21 @@
           "endTimeUnixNano": "5000000000",
           "attributes": [
             { "key": "gen_ai.conversation.id", "value": { "stringValue": "core-session" } },
-            { "key": "openjiuwen.session.id", "value": { "stringValue": "openjiuwen-conflict" } },
+            { "key": "uapclaw.session.id", "value": { "stringValue": "openjiuwen-conflict" } },
             { "key": "session.id", "value": { "stringValue": "legacy-conflict" } },
-            { "key": "openjiuwen.session_id", "value": { "stringValue": "old-openjiuwen-conflict" } },
+            { "key": "uapclaw.session_id", "value": { "stringValue": "old-openjiuwen-conflict" } },
             { "key": "agentteam.session.id", "value": { "stringValue": "team-conflict" } },
             { "key": "gen_ai.operation.name", "value": { "stringValue": "invoke_agent" } },
-            { "key": "openjiuwen.trace.root", "value": { "boolValue": true } },
-            { "key": "openjiuwen.trajectory.schema_version", "value": { "stringValue": "2" } },
-            { "key": "openjiuwen.trace.complete", "value": { "boolValue": true } },
-            { "key": "openjiuwen.trace.forced_close", "value": { "boolValue": true } },
-            { "key": "openjiuwen.request.id", "value": { "stringValue": "web-request-1" } },
-            { "key": "openjiuwen.run.id", "value": { "stringValue": "run-1" } },
-            { "key": "openjiuwen.turn.id", "value": { "stringValue": "turn-1" } },
-            { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } },
-            { "key": "openjiuwen.agent.mode", "value": { "stringValue": "agent.plan" } },
-            { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "turn" } }
+            { "key": "uapclaw.trace.root", "value": { "boolValue": true } },
+            { "key": "uapclaw.trajectory.schema_version", "value": { "stringValue": "2" } },
+            { "key": "uapclaw.trace.complete", "value": { "boolValue": true } },
+            { "key": "uapclaw.trace.forced_close", "value": { "boolValue": true } },
+            { "key": "uapclaw.request.id", "value": { "stringValue": "web-request-1" } },
+            { "key": "uapclaw.run.id", "value": { "stringValue": "run-1" } },
+            { "key": "uapclaw.turn.id", "value": { "stringValue": "turn-1" } },
+            { "key": "uapclaw.turn.number", "value": { "intValue": "1" } },
+            { "key": "uapclaw.agent.mode", "value": { "stringValue": "agent.plan" } },
+            { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "turn" } }
           ],
           "status": { "code": 1 }
         }]
@@ -72,35 +72,35 @@
             { "key": "gen_ai.agent.name", "value": { "stringValue": "Core Agent" } },
             { "key": "gen_ai.agent.version", "value": { "stringValue": "1.0" } },
             { "key": "gen_ai.agent.description", "value": { "stringValue": "Contract fixture" } },
-            { "key": "openjiuwen.request.id", "value": { "stringValue": "web-request-1" } },
-            { "key": "openjiuwen.run.id", "value": { "stringValue": "run-1" } },
-            { "key": "openjiuwen.turn.id", "value": { "stringValue": "turn-1" } },
-            { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } },
-            { "key": "openjiuwen.step.number", "value": { "intValue": "1" } },
-            { "key": "openjiuwen.request.number", "value": { "intValue": "1" } },
-            { "key": "openjiuwen.request.purpose", "value": { "stringValue": "assistant" } },
-            { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } },
-            { "key": "openjiuwen.trajectory.schema_version", "value": { "stringValue": "2" } },
-            { "key": "openjiuwen.gen_ai.usage.input_cost", "value": { "doubleValue": 0 } },
-            { "key": "openjiuwen.gen_ai.usage.output_cost", "value": { "doubleValue": 0.02 } },
-            { "key": "openjiuwen.gen_ai.usage.total_cost", "value": { "doubleValue": 0.02 } },
-            { "key": "openjiuwen.gen_ai.response.total_latency_ms", "value": { "doubleValue": 2000 } },
-            { "key": "openjiuwen.gen_ai.response.tpot_ms", "value": { "doubleValue": 250 } },
-            { "key": "openjiuwen.gen_ai.response.prompt_token_ids", "value": { "stringValue": "[1,2]" } },
-            { "key": "openjiuwen.gen_ai.response.completion_token_ids", "value": { "stringValue": "[3,4]" } },
-            { "key": "openjiuwen.gen_ai.response.logprobs", "value": { "stringValue": "[{\"token\":\"Core\",\"logprob\":-0.1}]" } },
-            { "key": "openjiuwen.gen_ai.response.parser_result", "value": { "stringValue": "{\"ok\":true}" } },
-            { "key": "openjiuwen.gen_ai.response.provider_metadata", "value": { "stringValue": "{\"system_fingerprint\":\"fp\"}" } },
+            { "key": "uapclaw.request.id", "value": { "stringValue": "web-request-1" } },
+            { "key": "uapclaw.run.id", "value": { "stringValue": "run-1" } },
+            { "key": "uapclaw.turn.id", "value": { "stringValue": "turn-1" } },
+            { "key": "uapclaw.turn.number", "value": { "intValue": "1" } },
+            { "key": "uapclaw.step.number", "value": { "intValue": "1" } },
+            { "key": "uapclaw.request.number", "value": { "intValue": "1" } },
+            { "key": "uapclaw.request.purpose", "value": { "stringValue": "assistant" } },
+            { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } },
+            { "key": "uapclaw.trajectory.schema_version", "value": { "stringValue": "2" } },
+            { "key": "uapclaw.gen_ai.usage.input_cost", "value": { "doubleValue": 0 } },
+            { "key": "uapclaw.gen_ai.usage.output_cost", "value": { "doubleValue": 0.02 } },
+            { "key": "uapclaw.gen_ai.usage.total_cost", "value": { "doubleValue": 0.02 } },
+            { "key": "uapclaw.gen_ai.response.total_latency_ms", "value": { "doubleValue": 2000 } },
+            { "key": "uapclaw.gen_ai.response.tpot_ms", "value": { "doubleValue": 250 } },
+            { "key": "uapclaw.gen_ai.response.prompt_token_ids", "value": { "stringValue": "[1,2]" } },
+            { "key": "uapclaw.gen_ai.response.completion_token_ids", "value": { "stringValue": "[3,4]" } },
+            { "key": "uapclaw.gen_ai.response.logprobs", "value": { "stringValue": "[{\"token\":\"Core\",\"logprob\":-0.1}]" } },
+            { "key": "uapclaw.gen_ai.response.parser_result", "value": { "stringValue": "{\"ok\":true}" } },
+            { "key": "uapclaw.gen_ai.response.provider_metadata", "value": { "stringValue": "{\"system_fingerprint\":\"fp\"}" } },
             { "key": "langfuse.observation.output", "value": { "stringValue": "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"Langfuse conflict\"},\"finish_reason\":\"langfuse-conflict\"}],\"usage\":{\"input_tokens\":77,\"output_tokens\":66,\"total_tokens\":143}}" } }
           ],
           "events": [
             {
               "timeUnixNano": "2500000001",
-              "name": "openjiuwen.stream.chunk",
+              "name": "uapclaw.stream.chunk",
               "attributes": [
-                { "key": "openjiuwen.event.sequence", "value": { "intValue": "0" } },
-                { "key": "openjiuwen.stream.kind", "value": { "stringValue": "text-delta" } },
-                { "key": "openjiuwen.stream.text", "value": { "stringValue": "OpenJiuwen wins" } }
+                { "key": "uapclaw.event.sequence", "value": { "intValue": "0" } },
+                { "key": "uapclaw.stream.kind", "value": { "stringValue": "text-delta" } },
+                { "key": "uapclaw.stream.text", "value": { "stringValue": "OpenJiuwen wins" } }
               ]
             },
             {
@@ -134,13 +134,13 @@
             { "key": "gen_ai.tool.call.result", "value": { "stringValue": "null" } },
             { "key": "gen_ai.tool.type", "value": { "stringValue": "function" } },
             { "key": "gen_ai.tool.description", "value": { "stringValue": "Search docs" } },
-            { "key": "openjiuwen.tool.resource_id", "value": { "stringValue": "resource-search" } },
-            { "key": "openjiuwen.tool.authoritative", "value": { "boolValue": true } },
-            { "key": "openjiuwen.span.forced_close", "value": { "boolValue": true } },
-            { "key": "openjiuwen.span.forced_close.reason", "value": { "stringValue": "trace_safety_flush" } },
-            { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } },
-            { "key": "openjiuwen.step.number", "value": { "intValue": "1" } },
-            { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "tool" } }
+            { "key": "uapclaw.tool.resource_id", "value": { "stringValue": "resource-search" } },
+            { "key": "uapclaw.tool.authoritative", "value": { "boolValue": true } },
+            { "key": "uapclaw.span.forced_close", "value": { "boolValue": true } },
+            { "key": "uapclaw.span.forced_close.reason", "value": { "stringValue": "trace_safety_flush" } },
+            { "key": "uapclaw.turn.number", "value": { "intValue": "1" } },
+            { "key": "uapclaw.step.number", "value": { "intValue": "1" } },
+            { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "tool" } }
           ],
           "status": { "code": 1 }
         }]
@@ -163,9 +163,9 @@
             { "key": "gen_ai.tool.call.id", "value": { "stringValue": "call-1" } },
             { "key": "gen_ai.tool.call.arguments", "value": { "stringValue": "{\"q\":\"shadow\"}" } },
             { "key": "gen_ai.tool.call.result", "value": { "stringValue": "{\"shadow\":true}" } },
-            { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } },
-            { "key": "openjiuwen.step.number", "value": { "intValue": "1" } },
-            { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "tool" } }
+            { "key": "uapclaw.turn.number", "value": { "intValue": "1" } },
+            { "key": "uapclaw.step.number", "value": { "intValue": "1" } },
+            { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "tool" } }
           ],
           "status": { "code": 1 }
         }]

@@ -3,7 +3,6 @@
 package web_test
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -61,68 +60,10 @@ func (s *OTLPFileExporterE2ESuite) traceFile() string {
 	return filepath.Join(s.tracesDir, "traces-"+time.Now().Format("2006-01-02")+".jsonl")
 }
 
-// readOTLPSpans 逐行解析 OTLP JSON（严格校验：resourceSpans 数组、有限 JSON、嵌套 ≤256）。
+// readOTLPSpans 逐行解析 OTLP JSON（共享助手委托，otlp_trace_reader_test.go）。
 func (s *OTLPFileExporterE2ESuite) readOTLPSpans() []map[string]any {
 	s.T().Helper()
-	file, err := os.Open(s.traceFile())
-	s.Require().NoError(err, "trace 文件应已落盘")
-	defer file.Close()
-
-	var spans []map[string]any
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 1024*1024), 8*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		s.Require().True(json.Valid([]byte(line)), "每行应为合法 JSON")
-		s.Require().True(checkDepth(line, 0) <= 256, "嵌套深度 ≤256（strict_otlp_payload 语义）")
-		var payload map[string]any
-		s.Require().NoError(json.Unmarshal([]byte(line), &payload))
-		rs, ok := payload["resourceSpans"].([]any)
-		s.Require().True(ok && len(rs) >= 1, "每行应含 resourceSpans 数组")
-		for _, item := range rs {
-			rsMap := item.(map[string]any)
-			for _, ss := range rsMap["scopeSpans"].([]any) {
-				for _, sp := range ss.(map[string]any)["spans"].([]any) {
-					spans = append(spans, sp.(map[string]any))
-				}
-			}
-		}
-	}
-	s.Require().NoError(scanner.Err())
-	return spans
-}
-
-// checkDepth 复刻 validate_json_nesting 的括号深度计数（字符串内不计）。
-func checkDepth(line string, limit int) int {
-	depth, maxDepth := 0, 0
-	inString, escaped := false, false
-	for _, ch := range line {
-		if inString {
-			if escaped {
-				escaped = false
-			} else if ch == '\\' {
-				escaped = true
-			} else if ch == '"' {
-				inString = false
-			}
-			continue
-		}
-		switch ch {
-		case '"':
-			inString = true
-		case '{', '[':
-			depth++
-			if depth > maxDepth {
-				maxDepth = depth
-			}
-		case '}', ']':
-			depth--
-		}
-	}
-	return maxDepth
+	return readOTLPTraceSpans(s.T(), s.traceFile())
 }
 
 // finiteNumbers 递归校验所有数字有限（NaN/Inf 语义，json.Unmarshal 已天然拒绝）。

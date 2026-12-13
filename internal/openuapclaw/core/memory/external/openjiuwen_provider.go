@@ -164,38 +164,38 @@ func NewOpenJiuwenProvider(config map[string]any, opts ...OpenJiuwenProviderOpti
 	return p
 }
 
-// OJWithKVStore 设置 KV 存储。
-func OJWithKVStore(store kv.BaseKVStore) OpenJiuwenProviderOption {
+// UCWithKVStore 设置 KV 存储。
+func UCWithKVStore(store kv.BaseKVStore) OpenJiuwenProviderOption {
 	return func(p *OpenJiuwenProvider) { p.kvStore = store }
 }
 
-// OJWithVectorStore 设置向量存储。
-func OJWithVectorStore(store vector.BaseVectorStore) OpenJiuwenProviderOption {
+// UCWithVectorStore 设置向量存储。
+func UCWithVectorStore(store vector.BaseVectorStore) OpenJiuwenProviderOption {
 	return func(p *OpenJiuwenProvider) { p.vectorStore = store }
 }
 
-// OJWithDbStore 设置数据库存储。
-func OJWithDbStore(store db.BaseDbStore) OpenJiuwenProviderOption {
+// UCWithDbStore 设置数据库存储。
+func UCWithDbStore(store db.BaseDbStore) OpenJiuwenProviderOption {
 	return func(p *OpenJiuwenProvider) { p.dbStore = store }
 }
 
-// OJWithEmbeddingModel 设置嵌入模型。
-func OJWithEmbeddingModel(model embedding.BaseEmbedding) OpenJiuwenProviderOption {
+// UCWithEmbeddingModel 设置嵌入模型。
+func UCWithEmbeddingModel(model embedding.BaseEmbedding) OpenJiuwenProviderOption {
 	return func(p *OpenJiuwenProvider) { p.embeddingModel = model }
 }
 
-// OJWithEngineConfig 设置记忆引擎配置。
-func OJWithEngineConfig(cfg *memconfig.MemoryEngineConfig) OpenJiuwenProviderOption {
+// UCWithEngineConfig 设置记忆引擎配置。
+func UCWithEngineConfig(cfg *memconfig.MemoryEngineConfig) OpenJiuwenProviderOption {
 	return func(p *OpenJiuwenProvider) { p.engineConfig = cfg }
 }
 
-// OJWithScopeConfig 设置记忆作用域配置。
-func OJWithScopeConfig(cfg *memconfig.MemoryScopeConfig) OpenJiuwenProviderOption {
+// UCWithScopeConfig 设置记忆作用域配置。
+func UCWithScopeConfig(cfg *memconfig.MemoryScopeConfig) OpenJiuwenProviderOption {
 	return func(p *OpenJiuwenProvider) { p.scopeConfig = cfg }
 }
 
-// OJWithAgentMemoryConfig 设置 Agent 记忆配置。
-func OJWithAgentMemoryConfig(cfg *memconfig.AgentMemoryConfig) OpenJiuwenProviderOption {
+// UCWithAgentMemoryConfig 设置 Agent 记忆配置。
+func UCWithAgentMemoryConfig(cfg *memconfig.AgentMemoryConfig) OpenJiuwenProviderOption {
 	return func(p *OpenJiuwenProvider) { p.agentMemoryConfig = cfg }
 }
 

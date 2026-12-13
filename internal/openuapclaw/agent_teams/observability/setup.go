@@ -59,13 +59,13 @@ const (
 	namespace = "agent_teams.observability"
 	// callbackTracerName Callback 层 tracer 名称
 	// Python: _CALLBACK_TRACER_NAME
-	callbackTracerName = "openjiuwen.agent_teams.observability"
+	callbackTracerName = "uapclaw.agent_teams.observability"
 	// monitorTracerName Monitor 层 tracer 名称
 	// Python: _MONITOR_TRACER_NAME
-	monitorTracerName = "openjiuwen.agent_teams.observability.monitor"
+	monitorTracerName = "uapclaw.agent_teams.observability.monitor"
 	// compressionTracerName 压缩观测桥 tracer 名
-	// Python: provider.get_tracer("openjiuwen.extensions.observability.context")
-	compressionTracerName = "openjiuwen.extensions.observability.context"
+	// Python: provider.get_tracer("uapclaw.extensions.observability.context")
+	compressionTracerName = "uapclaw.extensions.observability.context"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -209,7 +209,7 @@ func InitObservability(config *ObservabilityConfig, opts ...ObservabilityOption)
 	// Python: _monitor_handler = OtelTeamMonitorHandler(config, tracer=...)
 	monitorHandler = NewOtelTeamMonitorHandler(config, tp.Tracer(monitorTracerName))
 	// Python: context_compression_handler = ContextCompressionObservabilityBridge(
-	//     tracer=provider.get_tracer("openjiuwen.extensions.observability.context"),
+	//     tracer=provider.get_tracer("uapclaw.extensions.observability.context"),
 	//     window_messages=callback_handler.context_window_messages)
 	compressionBridge = NewContextCompressionObservabilityBridge(
 		tp.Tracer(compressionTracerName), callbackHandler.ContextWindowMessages)

@@ -80,7 +80,7 @@ type identityValue struct {
 // ──────────────────────────── 常量 ────────────────────────────
 const (
 	// TracerName 本模块 tracer 名。Python: trajectory.py:115
-	TracerName = "openjiuwen.harness_providers.trajectory"
+	TracerName = "uapclaw.harness_providers.trajectory"
 	// toolItemType 工具 item 类别。Python: trajectory.py:116
 	toolItemType = "tool"
 	// assistantRequestPurpose 助手请求用途。Python: trajectory.py:117
@@ -299,25 +299,25 @@ func (r *HarnessTrajectoryRecorder) popIdentity(turnID string) (string, *int) {
 func (r *HarnessTrajectoryRecorder) turnAttributes(inputText string) map[string]attribute.Value {
 	attributes := map[string]attribute.Value{
 		observability.GenAIOperationName:            attribute.StringValue("invoke_agent"),
-		observability.OJTrajectorySchemaVersion:     attribute.StringValue(observability.TrajectorySpanSchemaVersion),
-		observability.OJTrajectoryRecordKind:        attribute.StringValue("turn"),
-		observability.OJTraceRoot:                   attribute.BoolValue(true),
-		observability.OJAgentMode:                   attribute.StringValue(r.agentMode),
+		observability.UCTrajectorySchemaVersion:     attribute.StringValue(observability.TrajectorySpanSchemaVersion),
+		observability.UCTrajectoryRecordKind:        attribute.StringValue("turn"),
+		observability.UCTraceRoot:                   attribute.BoolValue(true),
+		observability.UCAgentMode:                   attribute.StringValue(r.agentMode),
 		observability.GenAIConversationID:           attribute.StringValue(r.subject.SessionID),
-		observability.OJExecutionSubjectID:          attribute.StringValue(r.subject.SubjectID),
-		observability.OJExecutionSubjectDisplayName: attribute.StringValue(r.subject.DisplayName),
-		observability.OJExecutionSubjectKind:        attribute.StringValue(r.subject.Kind),
-		observability.OJExecutionSubjectSessionID:   attribute.StringValue(r.subject.SessionID),
+		observability.UCExecutionSubjectID:          attribute.StringValue(r.subject.SubjectID),
+		observability.UCExecutionSubjectDisplayName: attribute.StringValue(r.subject.DisplayName),
+		observability.UCExecutionSubjectKind:        attribute.StringValue(r.subject.Kind),
+		observability.UCExecutionSubjectSessionID:   attribute.StringValue(r.subject.SessionID),
 	}
 	if r.subject.ParentSubjectID != "" {
-		attributes[observability.OJExecutionSubjectParentID] = attribute.StringValue(r.subject.ParentSubjectID)
+		attributes[observability.UCExecutionSubjectParentID] = attribute.StringValue(r.subject.ParentSubjectID)
 	}
 	for key, value := range r.attributes {
 		attributes[key] = value
 	}
 	attributes[observability.GenAIAgentName] = attribute.StringValue(r.agentName)
 	if inputText != "" {
-		attributes[observability.OJSpanInput] = attribute.StringValue(
+		attributes[observability.UCSpanInput] = attribute.StringValue(
 			observability.RedactPrompt(inputText, r.config))
 	}
 	return attributes
@@ -350,7 +350,7 @@ func (r *HarnessTrajectoryRecorder) finishTurn(turnID string, result *harness_pr
 		finalOutput := harness_protocol.JsonValueToBuiltin(result.FinalOutput)
 		text := textOf(finalOutput)
 		if text != "" && finalOutput != nil {
-			span.SetAttributes(attribute.String(observability.OJSpanOutput,
+			span.SetAttributes(attribute.String(observability.UCSpanOutput,
 				observability.RedactCompletion(text, r.config)))
 		}
 		if result.Error != nil {
@@ -375,33 +375,33 @@ func (r *HarnessTrajectoryRecorder) observeModelRequest(envelope harness_protoco
 	// 数值/布尔属性保留 OTel 类型（Python: int/float/bool 属性）
 	attrs := map[string]attribute.Value{
 		observability.GenAIOperationName:            attribute.StringValue("chat"),
-		observability.OJTrajectorySchemaVersion:     attribute.StringValue(observability.TrajectorySpanSchemaVersion),
-		observability.OJTrajectoryRecordKind:        attribute.StringValue("inference"),
-		observability.OJRequestID:                   attribute.StringValue(event.RequestID),
-		observability.OJRequestPurpose:              attribute.StringValue(assistantRequestPurpose),
-		observability.OJStepNumber:                  attribute.IntValue(stepNumber),
-		observability.OJAgentMode:                   attribute.StringValue(r.agentMode),
+		observability.UCTrajectorySchemaVersion:     attribute.StringValue(observability.TrajectorySpanSchemaVersion),
+		observability.UCTrajectoryRecordKind:        attribute.StringValue("inference"),
+		observability.UCRequestID:                   attribute.StringValue(event.RequestID),
+		observability.UCRequestPurpose:              attribute.StringValue(assistantRequestPurpose),
+		observability.UCStepNumber:                  attribute.IntValue(stepNumber),
+		observability.UCAgentMode:                   attribute.StringValue(r.agentMode),
 		observability.GenAIAgentName:                attribute.StringValue(r.agentName),
 		observability.GenAIConversationID:           attribute.StringValue(r.subject.SessionID),
-		observability.OJExecutionSubjectID:          attribute.StringValue(r.subject.SubjectID),
-		observability.OJExecutionSubjectDisplayName: attribute.StringValue(r.subject.DisplayName),
-		observability.OJExecutionSubjectKind:        attribute.StringValue(r.subject.Kind),
-		observability.OJExecutionSubjectSessionID:   attribute.StringValue(r.subject.SessionID),
+		observability.UCExecutionSubjectID:          attribute.StringValue(r.subject.SubjectID),
+		observability.UCExecutionSubjectDisplayName: attribute.StringValue(r.subject.DisplayName),
+		observability.UCExecutionSubjectKind:        attribute.StringValue(r.subject.Kind),
+		observability.UCExecutionSubjectSessionID:   attribute.StringValue(r.subject.SessionID),
 	}
 	if r.subject.ParentSubjectID != "" {
-		attrs[observability.OJExecutionSubjectParentID] = attribute.StringValue(r.subject.ParentSubjectID)
+		attrs[observability.UCExecutionSubjectParentID] = attribute.StringValue(r.subject.ParentSubjectID)
 	}
 	for key, value := range record.turnAttributes {
 		// 轮次身份属性（record.turn_attributes）在子 span 上复用；
 		// 本体键（OJ_AGENT_MODE/GEN_AI_AGENT_NAME 等）已在上面按 Python 顺序显式重置
 		switch key {
-		case observability.OJAgentMode, observability.GenAIAgentName:
+		case observability.UCAgentMode, observability.GenAIAgentName:
 			continue
 		}
 		attrs[key] = value
 	}
 	requestNumber := observability.NextExecutionSubjectRequestNumber(r.subject.SessionID, r.subject.SubjectID)
-	attrs[observability.OJExecutionSubjectRequestNumber] = attribute.IntValue(requestNumber)
+	attrs[observability.UCExecutionSubjectRequestNumber] = attribute.IntValue(requestNumber)
 	if model != "" {
 		attrs[observability.GenAIRequestModel] = attribute.StringValue(model)
 		attrs[observability.GenAIResponseModel] = attribute.StringValue(model)
@@ -417,10 +417,10 @@ func (r *HarnessTrajectoryRecorder) observeModelRequest(envelope harness_protoco
 	}
 	if !event.InputObserved {
 		// 仅在为 false 时陈述：进程内推理总是观测自己的请求，缺省保持常态不变
-		attrs[observability.OJInferenceInputObserved] = attribute.BoolValue(false)
+		attrs[observability.UCInferenceInputObserved] = attribute.BoolValue(false)
 	}
 	latencyMS := (event.EndedAt - event.StartedAt) * 1000
-	attrs[observability.OJGenAIResponseTotalLatencyMs] = attribute.Float64Value(latencyMS)
+	attrs[observability.UCGenAIResponseTotalLatencyMs] = attribute.Float64Value(latencyMS)
 	if event.TimeToFirstChunk != nil {
 		attrs[observability.GenAIResponseTimeToFirstChunk] = attribute.Float64Value(*event.TimeToFirstChunk)
 	}
@@ -431,7 +431,7 @@ func (r *HarnessTrajectoryRecorder) observeModelRequest(envelope harness_protoco
 		attrs[key] = value
 	}
 	if event.Cost != nil {
-		attrs[observability.OJGenAIUsageTotalCost] = attribute.Float64Value(float64(event.Cost.Micros) / 1_000_000)
+		attrs[observability.UCGenAIUsageTotalCost] = attribute.Float64Value(float64(event.Cost.Micros) / 1_000_000)
 	}
 	spanName := "chat"
 	if model != "" {
@@ -446,7 +446,7 @@ func (r *HarnessTrajectoryRecorder) observeModelRequest(envelope harness_protoco
 		trace.WithAttributes(valueMapToAttributes(attrs)...),
 	)
 	inferenceID := fmt.Sprintf("%016x", span.SpanContext().SpanID())
-	span.SetAttributes(attribute.String(observability.OJInferenceID, inferenceID))
+	span.SetAttributes(attribute.String(observability.UCInferenceID, inferenceID))
 	requestMessages := r.requestMessages(event, r.turnInputs[turnKey], r.rememberedExternalUserIDs())
 	if len(requestMessages) > 0 {
 		r.handler.RecordRequestInput(span, requestMessages)
@@ -543,23 +543,23 @@ func (r *HarnessTrajectoryRecorder) startTool(record *turnRecord, envelope harne
 		observability.GenAIToolName:                 attribute.StringValue(toolName),
 		observability.GenAIToolCallID:               attribute.StringValue(itemID),
 		observability.GenAIToolCallArguments:        attribute.StringValue(arguments),
-		observability.OJSpanInput:                   attribute.StringValue(arguments),
-		observability.OJTrajectorySchemaVersion:     attribute.StringValue(observability.TrajectorySpanSchemaVersion),
-		observability.OJTrajectoryRecordKind:        attribute.StringValue("tool"),
-		observability.OJAgentMode:                   attribute.StringValue(r.agentMode),
+		observability.UCSpanInput:                   attribute.StringValue(arguments),
+		observability.UCTrajectorySchemaVersion:     attribute.StringValue(observability.TrajectorySpanSchemaVersion),
+		observability.UCTrajectoryRecordKind:        attribute.StringValue("tool"),
+		observability.UCAgentMode:                   attribute.StringValue(r.agentMode),
 		observability.GenAIAgentName:                attribute.StringValue(r.agentName),
 		observability.GenAIConversationID:           attribute.StringValue(r.subject.SessionID),
-		observability.OJExecutionSubjectID:          attribute.StringValue(r.subject.SubjectID),
-		observability.OJExecutionSubjectDisplayName: attribute.StringValue(r.subject.DisplayName),
-		observability.OJExecutionSubjectKind:        attribute.StringValue(r.subject.Kind),
-		observability.OJExecutionSubjectSessionID:   attribute.StringValue(r.subject.SessionID),
+		observability.UCExecutionSubjectID:          attribute.StringValue(r.subject.SubjectID),
+		observability.UCExecutionSubjectDisplayName: attribute.StringValue(r.subject.DisplayName),
+		observability.UCExecutionSubjectKind:        attribute.StringValue(r.subject.Kind),
+		observability.UCExecutionSubjectSessionID:   attribute.StringValue(r.subject.SessionID),
 	}
 	if r.subject.ParentSubjectID != "" {
-		attrs[observability.OJExecutionSubjectParentID] = attribute.StringValue(r.subject.ParentSubjectID)
+		attrs[observability.UCExecutionSubjectParentID] = attribute.StringValue(r.subject.ParentSubjectID)
 	}
 	for key, value := range record.turnAttributes {
 		switch key {
-		case observability.OJAgentMode, observability.GenAIAgentName:
+		case observability.UCAgentMode, observability.GenAIAgentName:
 			continue
 		}
 		attrs[key] = value
@@ -567,9 +567,9 @@ func (r *HarnessTrajectoryRecorder) startTool(record *turnRecord, envelope harne
 	if owner := owningRequest(record, envelope); owner != nil {
 		// 只有与引发它的请求绑定的工具是权威的；
 		// 查看器丢弃它无法归位的权威工具
-		attrs[observability.OJInferenceID] = attribute.StringValue(owner.inferenceID)
-		attrs[observability.OJStepNumber] = attribute.IntValue(owner.stepNumber)
-		attrs[observability.OJToolAuthoritative] = attribute.BoolValue(true)
+		attrs[observability.UCInferenceID] = attribute.StringValue(owner.inferenceID)
+		attrs[observability.UCStepNumber] = attribute.IntValue(owner.stepNumber)
+		attrs[observability.UCToolAuthoritative] = attribute.BoolValue(true)
 	}
 	ctx := trace.ContextWithSpanContext(context.Background(), record.span.SpanContext())
 	_, span := r.tracer.Start(ctx,
@@ -590,7 +590,7 @@ func (r *HarnessTrajectoryRecorder) finishTool(span trace.Span, values map[strin
 	}
 	result := observability.RedactCompletion(textOf(values["result"]), r.config)
 	span.SetAttributes(attribute.String(observability.GenAIToolCallResult, result))
-	span.SetAttributes(attribute.String(observability.OJSpanOutput, result))
+	span.SetAttributes(attribute.String(observability.UCSpanOutput, result))
 	if isErrorTrue(values["is_error"]) {
 		span.SetAttributes(attribute.String(observability.ErrorType, observability.ToolReportedFailure))
 		span.SetStatus(codes.Error, observability.RedactErrorSummary(result, r.config))
@@ -823,10 +823,10 @@ func messageMetadata(message harness_protocol.TurnMessage) map[string]any {
 func turnIdentityAttributes(turnID string, turnNumber *int) map[string]attribute.Value {
 	attributes := map[string]attribute.Value{}
 	if turnID != "" {
-		attributes[observability.OJTurnID] = attribute.StringValue(turnID)
+		attributes[observability.UCTurnID] = attribute.StringValue(turnID)
 	}
 	if turnNumber != nil {
-		attributes[observability.OJTurnNumber] = attribute.IntValue(*turnNumber)
+		attributes[observability.UCTurnNumber] = attribute.IntValue(*turnNumber)
 	}
 	return attributes
 }

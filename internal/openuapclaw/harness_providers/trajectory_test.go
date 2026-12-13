@@ -124,20 +124,20 @@ func TestObserve_Turn三层span树(t *testing.T) {
 	}
 	// schema version 与 record kind
 	turnAttrs := attrsOf(turns[0])
-	if turnAttrs[observability.OJTrajectorySchemaVersion] != "2" {
-		t.Fatalf("schema version 漂移: %q", turnAttrs[observability.OJTrajectorySchemaVersion])
+	if turnAttrs[observability.UCTrajectorySchemaVersion] != "2" {
+		t.Fatalf("schema version 漂移: %q", turnAttrs[observability.UCTrajectorySchemaVersion])
 	}
-	if turnAttrs[observability.OJTrajectoryRecordKind] != "turn" {
-		t.Fatalf("record kind 漂移: %q", turnAttrs[observability.OJTrajectoryRecordKind])
+	if turnAttrs[observability.UCTrajectoryRecordKind] != "turn" {
+		t.Fatalf("record kind 漂移: %q", turnAttrs[observability.UCTrajectoryRecordKind])
 	}
-	if turnAttrs[observability.OJTraceRoot] != "true" {
+	if turnAttrs[observability.UCTraceRoot] != "true" {
 		t.Fatalf("trace root 缺失: %v", turnAttrs)
 	}
 	// subject 属性 → 泳道
 	for key, want := range map[string]string{
-		observability.OJExecutionSubjectID:          "m1",
-		observability.OJExecutionSubjectDisplayName: "成员一",
-		observability.OJExecutionSubjectKind:        "member",
+		observability.UCExecutionSubjectID:          "m1",
+		observability.UCExecutionSubjectDisplayName: "成员一",
+		observability.UCExecutionSubjectKind:        "member",
 		observability.GenAIConversationID:           "session-s1",
 	} {
 		if turnAttrs[key] != want {
@@ -170,17 +170,17 @@ func TestObserve_Authoritative归位(t *testing.T) {
 	rec.Close()
 
 	authored := attrsOf(spanNamesByName(t, f.exp, "execute_tool authored")[0])
-	if authored[observability.OJToolAuthoritative] != "true" {
+	if authored[observability.UCToolAuthoritative] != "true" {
 		t.Fatalf("权威标缺失: %v", authored)
 	}
-	if authored[observability.OJStepNumber] != "1" {
-		t.Fatalf("步号漂移: %q", authored[observability.OJStepNumber])
+	if authored[observability.UCStepNumber] != "1" {
+		t.Fatalf("步号漂移: %q", authored[observability.UCStepNumber])
 	}
-	if authored[observability.OJInferenceID] == "" {
+	if authored[observability.UCInferenceID] == "" {
 		t.Fatal("inference id 缺失")
 	}
 	orphan := attrsOf(spanNamesByName(t, f.exp, "execute_tool orphan")[0])
-	if _, has := orphan[observability.OJToolAuthoritative]; has {
+	if _, has := orphan[observability.UCToolAuthoritative]; has {
 		t.Fatalf("未归位工具不应有权威标: %v", orphan)
 	}
 }
@@ -253,7 +253,7 @@ func TestRecordTurnIdentity_编号透传(t *testing.T) {
 	rec.Close()
 	turns := spanNamesByName(t, f.exp, "invoke_agent test-agent")
 	attrs := attrsOf(turns[0])
-	if attrs[observability.OJTurnID] != "traj-7" || attrs[observability.OJTurnNumber] != "7" {
+	if attrs[observability.UCTurnID] != "traj-7" || attrs[observability.UCTurnNumber] != "7" {
 		t.Fatalf("turn identity 漂移: %v", attrs)
 	}
 }
@@ -331,7 +331,7 @@ func TestObserve_Tool无Start补造收尾(t *testing.T) {
 	if attrs[observability.GenAIToolCallResult] != "done" {
 		t.Fatalf("结果属性缺失: %v", attrs)
 	}
-	if attrs[observability.OJSpanOutput] != "done" {
+	if attrs[observability.UCSpanOutput] != "done" {
 		t.Fatalf("span output 缺失: %v", attrs)
 	}
 }

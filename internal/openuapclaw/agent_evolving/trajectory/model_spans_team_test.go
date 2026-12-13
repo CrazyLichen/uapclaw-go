@@ -199,7 +199,7 @@ func TestTrimTrajectory_Uncounted不计名额(t *testing.T) {
 }
 
 // obsRecordKind 本包测试用的 record kind 键（避免导入环）。
-func obsRecordKind() string { return "openjiuwen.trajectory.record.kind" }
+func obsRecordKind() string { return "uapclaw.trajectory.record.kind" }
 
 // TestSpanCategory_命名前缀表 命名归类全分支。
 // Python: team.py span_category。
@@ -380,14 +380,14 @@ func TestReplayWindows_单提交基线(t *testing.T) {
 		"transition_kind": "epoch_baseline", "baseline_reason": "runtime_epoch_start",
 	}
 	attrs := map[string]any{
-		"openjiuwen.trajectory.event_id":              "e1",
-		"openjiuwen.trajectory.event_kind":            "context.window.commit",
-		"openjiuwen.trajectory.subject_id":            "subj-1",
-		"openjiuwen.trajectory.sequence_epoch":        "epoch-1",
-		"openjiuwen.trajectory.subject_sequence":      0,
-		"openjiuwen.trajectory.recorded_at_unix_nano": 1,
-		"openjiuwen.trajectory.payload":               mustJSON(payload),
-		"openjiuwen.trajectory.record.kind":           "event",
+		"uapclaw.trajectory.event_id":              "e1",
+		"uapclaw.trajectory.event_kind":            "context.window.commit",
+		"uapclaw.trajectory.subject_id":            "subj-1",
+		"uapclaw.trajectory.sequence_epoch":        "epoch-1",
+		"uapclaw.trajectory.subject_sequence":      0,
+		"uapclaw.trajectory.recorded_at_unix_nano": 1,
+		"uapclaw.trajectory.payload":               mustJSON(payload),
+		"uapclaw.trajectory.record.kind":           "event",
 	}
 	span := mkSpan("t", "s1", "context.window.commit", attrs)
 	traj, _ := NewTrajectory(mkPayload(span))
@@ -416,7 +416,7 @@ func TestProjectTrajectoryMessages_无窗口缺窗报告(t *testing.T) {
 	prompts := []map[string]any{{"role": "user", "content": "hi"}}
 	completions := []map[string]any{{"role": "assistant", "content": "hello"}}
 	attrs := WriteLLMExchange(prompts, completions)
-	attrs["openjiuwen.request.purpose"] = "chat"
+	attrs["uapclaw.request.purpose"] = "chat"
 	span := mkSpan("t", "s1", "llm.call", attrs)
 	traj, _ := NewTrajectory(mkPayload(span))
 	messages, issues, err := ProjectTrajectoryMessages(traj, nil, false)
@@ -441,7 +441,7 @@ func TestProjectTrajectoryMessages_无窗口缺窗报告(t *testing.T) {
 // Python: messages.py is_compaction_span 过滤。
 func TestTrajectoryToMessages_压缩请求排除(t *testing.T) {
 	attrs := WriteLLMExchange([]map[string]any{{"role": "user", "content": "summarize"}}, nil)
-	attrs["openjiuwen.request.purpose"] = "compaction"
+	attrs["uapclaw.request.purpose"] = "compaction"
 	span := mkSpan("t", "s1", "llm.call", attrs)
 	traj, _ := NewTrajectory(mkPayload(span))
 	messages, err := TrajectoryToMessages(traj, nil, false)

@@ -83,16 +83,16 @@ var messageOrigins = map[string]struct{}{"external_user": {}, "harness_internal"
 // Python: windows.py read_trajectory_event。
 func ReadTrajectoryEvent(span map[string]any) *TrajectoryEvent {
 	attributes := SpanAttributes(span)
-	eventKind, _ := attributes[obs.OJTrajectoryEventKind].(string)
+	eventKind, _ := attributes[obs.UCTrajectoryEventKind].(string)
 	if eventKind == "" {
 		return nil
 	}
-	eventID, _ := attributes[obs.OJTrajectoryEventID].(string)
-	subjectID, _ := attributes[obs.OJTrajectorySubjectID].(string)
-	sequenceEpoch, _ := attributes[obs.OJTrajectorySequenceEpoch].(string)
-	sequence := positiveInt(attributes[obs.OJTrajectorySubjectSequence])
-	recordedAt := positiveInt(attributes[obs.OJTrajectoryRecordedAtUnixNano])
-	rawPayload := attributes[obs.OJTrajectoryPayload]
+	eventID, _ := attributes[obs.UCTrajectoryEventID].(string)
+	subjectID, _ := attributes[obs.UCTrajectorySubjectID].(string)
+	sequenceEpoch, _ := attributes[obs.UCTrajectorySequenceEpoch].(string)
+	sequence := positiveInt(attributes[obs.UCTrajectorySubjectSequence])
+	recordedAt := positiveInt(attributes[obs.UCTrajectoryRecordedAtUnixNano])
+	rawPayload := attributes[obs.UCTrajectoryPayload]
 	var payload any
 	if text, isString := rawPayload.(string); isString {
 		if json.Unmarshal([]byte(text), &payload) != nil {
@@ -390,10 +390,10 @@ func RebaseWindowChain(history, retained any) (*Trajectory, error) {
 // Python: windows.py is_trajectory_event_span。
 func IsTrajectoryEventSpan(span map[string]any) bool {
 	attributes := SpanAttributes(span)
-	if recordKind, _ := attributes[obs.OJTrajectoryRecordKind].(string); recordKind == "event" {
+	if recordKind, _ := attributes[obs.UCTrajectoryRecordKind].(string); recordKind == "event" {
 		return true
 	}
-	_, hasEventKind := attributes[obs.OJTrajectoryEventKind]
+	_, hasEventKind := attributes[obs.UCTrajectoryEventKind]
 	return hasEventKind
 }
 
@@ -872,11 +872,11 @@ func trimBaselineSpan(first *TrajectoryEvent, baseWindowID string, window []map[
 		"transition_kind": TrimBaseline,
 		"baseline_reason": baselineReasons[TrimBaseline],
 	}
-	attributes[obs.OJTrajectoryEventID] = fmt.Sprintf("trim:%s:%s", first.SubjectID, baseWindowID)
-	attributes[obs.OJTrajectoryEventKind] = ContextWindowCommit
-	attributes[obs.OJTrajectorySubjectSequence] = sequence
+	attributes[obs.UCTrajectoryEventID] = fmt.Sprintf("trim:%s:%s", first.SubjectID, baseWindowID)
+	attributes[obs.UCTrajectoryEventKind] = ContextWindowCommit
+	attributes[obs.UCTrajectorySubjectSequence] = sequence
 	payloadJSON, _ := json.Marshal(toJsonCompatible(payload))
-	attributes[obs.OJTrajectoryPayload] = string(payloadJSON)
+	attributes[obs.UCTrajectoryPayload] = string(payloadJSON)
 	start := timeValue(first.Span, "startTimeUnixNano") - 1
 	if start < 0 {
 		start = 0

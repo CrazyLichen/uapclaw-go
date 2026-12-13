@@ -120,7 +120,7 @@ func TestReviewTrajectoryListFilter(t *testing.T) {
 	trajPayload := map[string]any{
 		"resourceSpans": []any{map[string]any{
 			"resource": map[string]any{"attributes": []any{
-				map[string]any{"key": "openjiuwen.trajectory_id", "value": map[string]any{"stringValue": "traj_1"}},
+				map[string]any{"key": "uapclaw.trajectory_id", "value": map[string]any{"stringValue": "traj_1"}},
 			}},
 			"scopeSpans": []any{map[string]any{"spans": []any{
 				map[string]any{

@@ -15,7 +15,7 @@ import (
 // _span_kind / _context_value 的 Go 等价面——直接走 sdktrace.ReadOnlySpan。
 
 // obsReexport 编译期引用守卫（obs 包常量在本文件使用）。
-var _ = obs.OJTrajectoryRecordKind
+var _ = obs.UCTrajectoryRecordKind
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // spanToOTLP 把一个结束的 span 拷贝为规范 OTLP JSON 表示。

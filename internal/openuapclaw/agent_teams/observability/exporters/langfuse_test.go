@@ -78,7 +78,7 @@ func TestObservationTypeOf(t *testing.T) {
 			attrs = append(attrs, attribute.String("gen_ai.operation.name", tc.operation))
 		}
 		if tc.kind != "" {
-			attrs = append(attrs, attribute.String("openjiuwen.trajectory.record.kind", tc.kind))
+			attrs = append(attrs, attribute.String("uapclaw.trajectory.record.kind", tc.kind))
 		}
 		assert.Equal(t, tc.want, observationTypeOf(attrs), "op=%q kind=%q", tc.operation, tc.kind)
 	}
@@ -107,9 +107,9 @@ func TestObservationInput_Tool(t *testing.T) {
 	assert.Equal(t, `{"q":1}`, *got)
 }
 
-// TestObservationInput_Agent与默认 agent/其余走 OJSpanInput；reasoning 无 input。
+// TestObservationInput_Agent与默认 agent/其余走 UCSpanInput；reasoning 无 input。
 func TestObservationInput_Agent与默认(t *testing.T) {
-	attrs := []attribute.KeyValue{attribute.String("openjiuwen.span.input", `{"x":1}`)}
+	attrs := []attribute.KeyValue{attribute.String("uapclaw.span.input", `{"x":1}`)}
 	got := observationInput(attrs, "agent", "")
 	require.NotNil(t, got)
 	assert.Equal(t, `{"x":1}`, *got)
@@ -123,7 +123,7 @@ func TestObservationInput_Agent与默认(t *testing.T) {
 	assert.Nil(t, observationInput(nil, "span", "reasoning"))
 }
 
-// TestObservationOutput generation/reasoning→output messages；tool→result；默认→OJSpanOutput。
+// TestObservationOutput generation/reasoning→output messages；tool→result；默认→UCSpanOutput。
 func TestObservationOutput(t *testing.T) {
 	outputs := []attribute.KeyValue{
 		attribute.String("gen_ai.output.messages", `[{"role":"assistant","parts":[{"content":"ok"}]}]`),
@@ -137,7 +137,7 @@ func TestObservationOutput(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, "r1", *got)
 
-	others := []attribute.KeyValue{attribute.String("openjiuwen.span.output", "out")}
+	others := []attribute.KeyValue{attribute.String("uapclaw.span.output", "out")}
 	got = observationOutput(others, "span", "")
 	require.NotNil(t, got)
 	assert.Equal(t, "out", *got)

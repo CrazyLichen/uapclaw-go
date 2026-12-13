@@ -115,7 +115,7 @@ func TestActiveSpanTracker_追踪与清算(t *testing.T) {
 	assert.False(t, leaked.IsRecording(), "泄漏 span 应被强制收口")
 
 	// 强制收口标记
-	assert.True(t, hasAttrBool(leaked, OJSpanForcedClose))
+	assert.True(t, hasAttrBool(leaked, UCSpanForcedClose))
 }
 
 // TestCascadeCloseChildren_收口孤儿工具与LLMspan 安全网：孤儿 tool span 直接收口、
@@ -155,7 +155,7 @@ func TestCascadeCloseChildren_收口孤儿工具与LLMspan(t *testing.T) {
 	assert.Equal(t, 2, closed, "tool + llm 各收口一个")
 	assert.False(t, toolSpan.IsRecording())
 	assert.False(t, llmSpan.IsRecording())
-	assert.True(t, hasAttrBool(llmSpan, OJSpanForcedClose))
+	assert.True(t, hasAttrBool(llmSpan, UCSpanForcedClose))
 }
 
 // hasAttrBool 断言 span 是否带某布尔属性（读侧经 ReadOnlySpan）。

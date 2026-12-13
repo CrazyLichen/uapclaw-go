@@ -20,9 +20,9 @@ const (
 	// GenAICompletion gen_ai.completion 属性键
 	GenAICompletion = "gen_ai.completion"
 	// GenAIPromptAttachmentKind 附件消息条目类型标注（openjiuwen.kind）后缀
-	GenAIPromptAttachmentKind = "openjiuwen.kind"
+	GenAIPromptAttachmentKind = "uapclaw.kind"
 	// GenAIPromptAttachmentMode 附件消息交付模式标注（openjiuwen.mode）后缀
-	GenAIPromptAttachmentMode = "openjiuwen.mode"
+	GenAIPromptAttachmentMode = "uapclaw.mode"
 	// PromptAttachmentHistoryKind 附件历史条目类型值
 	PromptAttachmentHistoryKind = "prompt_attachment_history"
 	// GenAIUsagePromptTokens gen_ai.usage.prompt_tokens 属性键
@@ -54,6 +54,8 @@ const (
 	ATTeamName = "agentteam.team.name"
 	// ATTeamDisplayName agentteam.team.display_name 属性键
 	ATTeamDisplayName = "agentteam.team.display_name"
+	// ATTeamID agentteam.team.id 属性键（Python semconv.py:179 AT_TEAM_ID，22.3 W4 补齐）
+	ATTeamID = "agentteam.team.id"
 	// ATEventType agentteam.event_type 属性键
 	ATEventType = "agentteam.event_type"
 	// ATAgentID agentteam.agent.id 属性键
@@ -108,92 +110,92 @@ const (
 // openjiuwen.* 轨迹与关联属性键。
 // Python: extensions/observability/semconv.py:47-125（逐条抄字符串值）
 const (
-	// OJTraceRoot 根 span 标记
-	OJTraceRoot = "openjiuwen.trace.root"
-	// OJSpanInput 无专用标准载体的 span 输入（JSON 字符串）
-	OJSpanInput = "openjiuwen.span.input"
-	// OJSpanOutput 无专用标准载体的 span 输出（JSON 字符串）
-	OJSpanOutput = "openjiuwen.span.output"
-	// OJRequestID 请求标识
-	OJRequestID = "openjiuwen.request.id"
-	// OJRequestMessageCount 请求消息条数
-	OJRequestMessageCount = "openjiuwen.request.message_count"
-	// OJRunID 运行标识
-	OJRunID = "openjiuwen.run.id"
-	// OJTurnID 轮次标识
-	OJTurnID = "openjiuwen.turn.id"
-	// OJTurnNumber 轮次序号（1 起）
-	OJTurnNumber = "openjiuwen.turn.number"
-	// OJStepID 步骤标识
-	OJStepID = "openjiuwen.step.id"
-	// OJStepNumber 步骤序号
-	OJStepNumber = "openjiuwen.step.number"
-	// OJInferenceID 推理 span 标识
-	OJInferenceID = "openjiuwen.inference.id"
-	// OJInferenceInputObserved false=推理未观测到请求本身（缺省=已观测）
-	OJInferenceInputObserved = "openjiuwen.inference.input_observed"
-	// OJRequestNumber 请求序号
-	OJRequestNumber = "openjiuwen.request.number"
-	// OJRequestPurpose 请求用途（assistant / compaction …）
-	OJRequestPurpose = "openjiuwen.request.purpose"
-	// OJTrajectoryRecordKind 轨迹记录类别（闭集见 TrajectoryRecordKinds）
-	OJTrajectoryRecordKind = "openjiuwen.trajectory.record.kind"
-	// OJTrajectorySchemaVersion span 级单一契约版本
-	OJTrajectorySchemaVersion = "openjiuwen.trajectory.schema_version"
-	// OJTrajectoryEventID v2 事件唯一标识
-	OJTrajectoryEventID = "openjiuwen.trajectory.event_id"
-	// OJTrajectoryEventKind v2 事件类别（闭集见 TrajectoryEventKinds）
-	OJTrajectoryEventKind = "openjiuwen.trajectory.event_kind"
-	// OJTrajectorySubjectID 事件归属主体
-	OJTrajectorySubjectID = "openjiuwen.trajectory.subject_id"
-	// OJTrajectorySequenceEpoch 序号纪元
-	OJTrajectorySequenceEpoch = "openjiuwen.trajectory.sequence_epoch"
-	// OJTrajectorySubjectSequence 主体内单调序号
-	OJTrajectorySubjectSequence = "openjiuwen.trajectory.subject_sequence"
-	// OJTrajectoryRecordedAtUnixNano 记录时刻（纳秒）
-	OJTrajectoryRecordedAtUnixNano = "openjiuwen.trajectory.recorded_at_unix_nano"
-	// OJTrajectoryPayload 事件载荷（JSON 字符串）
-	OJTrajectoryPayload = "openjiuwen.trajectory.payload"
-	// OJAgentMode 宿主运行的规范 agent 模式
-	OJAgentMode = "openjiuwen.agent.mode"
-	// OJExecutionSubjectID 执行主体标识
-	OJExecutionSubjectID = "openjiuwen.execution.subject.id"
-	// OJExecutionSubjectDisplayName 执行主体展示名
-	OJExecutionSubjectDisplayName = "openjiuwen.execution.subject.display_name"
-	// OJExecutionSubjectKind 执行主体类别
-	OJExecutionSubjectKind = "openjiuwen.execution.subject.kind"
-	// OJExecutionSubjectParentID 执行主体父标识
-	OJExecutionSubjectParentID = "openjiuwen.execution.subject.parent_id"
-	// OJExecutionSubjectSessionID 执行主体归属会话
-	OJExecutionSubjectSessionID = "openjiuwen.execution.subject.session_id"
-	// OJExecutionSubjectRequestNumber 执行主体请求序号
-	OJExecutionSubjectRequestNumber = "openjiuwen.execution.subject.request.number"
-	// OJGenAIUsageTotalCost 标准不建模的费用事实
-	OJGenAIUsageTotalCost = "openjiuwen.gen_ai.usage.total_cost"
-	// OJGenAIInputMessageProvenance 输入消息来源（附件等）
-	OJGenAIInputMessageProvenance = "openjiuwen.gen_ai.input.message_provenance"
-	// OJGenAIResponseTotalLatencyMs 整次调用端到端毫秒时长
-	OJGenAIResponseTotalLatencyMs = "openjiuwen.gen_ai.response.total_latency_ms"
-	// OJToolAuthoritative 工具可归位到引发它的推理请求
-	OJToolAuthoritative = "openjiuwen.tool.authoritative"
-	// OJRequestRetryCount 传输层在本次响应前完成的重试次数
+	// UCTraceRoot 根 span 标记
+	UCTraceRoot = "uapclaw.trace.root"
+	// UCSpanInput 无专用标准载体的 span 输入（JSON 字符串）
+	UCSpanInput = "uapclaw.span.input"
+	// UCSpanOutput 无专用标准载体的 span 输出（JSON 字符串）
+	UCSpanOutput = "uapclaw.span.output"
+	// UCRequestID 请求标识
+	UCRequestID = "uapclaw.request.id"
+	// UCRequestMessageCount 请求消息条数
+	UCRequestMessageCount = "uapclaw.request.message_count"
+	// UCRunID 运行标识
+	UCRunID = "uapclaw.run.id"
+	// UCTurnID 轮次标识
+	UCTurnID = "uapclaw.turn.id"
+	// UCTurnNumber 轮次序号（1 起）
+	UCTurnNumber = "uapclaw.turn.number"
+	// UCStepID 步骤标识
+	UCStepID = "uapclaw.step.id"
+	// UCStepNumber 步骤序号
+	UCStepNumber = "uapclaw.step.number"
+	// UCInferenceID 推理 span 标识
+	UCInferenceID = "uapclaw.inference.id"
+	// UCInferenceInputObserved false=推理未观测到请求本身（缺省=已观测）
+	UCInferenceInputObserved = "uapclaw.inference.input_observed"
+	// UCRequestNumber 请求序号
+	UCRequestNumber = "uapclaw.request.number"
+	// UCRequestPurpose 请求用途（assistant / compaction …）
+	UCRequestPurpose = "uapclaw.request.purpose"
+	// UCTrajectoryRecordKind 轨迹记录类别（闭集见 TrajectoryRecordKinds）
+	UCTrajectoryRecordKind = "uapclaw.trajectory.record.kind"
+	// UCTrajectorySchemaVersion span 级单一契约版本
+	UCTrajectorySchemaVersion = "uapclaw.trajectory.schema_version"
+	// UCTrajectoryEventID v2 事件唯一标识
+	UCTrajectoryEventID = "uapclaw.trajectory.event_id"
+	// UCTrajectoryEventKind v2 事件类别（闭集见 TrajectoryEventKinds）
+	UCTrajectoryEventKind = "uapclaw.trajectory.event_kind"
+	// UCTrajectorySubjectID 事件归属主体
+	UCTrajectorySubjectID = "uapclaw.trajectory.subject_id"
+	// UCTrajectorySequenceEpoch 序号纪元
+	UCTrajectorySequenceEpoch = "uapclaw.trajectory.sequence_epoch"
+	// UCTrajectorySubjectSequence 主体内单调序号
+	UCTrajectorySubjectSequence = "uapclaw.trajectory.subject_sequence"
+	// UCTrajectoryRecordedAtUnixNano 记录时刻（纳秒）
+	UCTrajectoryRecordedAtUnixNano = "uapclaw.trajectory.recorded_at_unix_nano"
+	// UCTrajectoryPayload 事件载荷（JSON 字符串）
+	UCTrajectoryPayload = "uapclaw.trajectory.payload"
+	// UCAgentMode 宿主运行的规范 agent 模式
+	UCAgentMode = "uapclaw.agent.mode"
+	// UCExecutionSubjectID 执行主体标识
+	UCExecutionSubjectID = "uapclaw.execution.subject.id"
+	// UCExecutionSubjectDisplayName 执行主体展示名
+	UCExecutionSubjectDisplayName = "uapclaw.execution.subject.display_name"
+	// UCExecutionSubjectKind 执行主体类别
+	UCExecutionSubjectKind = "uapclaw.execution.subject.kind"
+	// UCExecutionSubjectParentID 执行主体父标识
+	UCExecutionSubjectParentID = "uapclaw.execution.subject.parent_id"
+	// UCExecutionSubjectSessionID 执行主体归属会话
+	UCExecutionSubjectSessionID = "uapclaw.execution.subject.session_id"
+	// UCExecutionSubjectRequestNumber 执行主体请求序号
+	UCExecutionSubjectRequestNumber = "uapclaw.execution.subject.request.number"
+	// UCGenAIUsageTotalCost 标准不建模的费用事实
+	UCGenAIUsageTotalCost = "uapclaw.gen_ai.usage.total_cost"
+	// UCGenAIInputMessageProvenance 输入消息来源（附件等）
+	UCGenAIInputMessageProvenance = "uapclaw.gen_ai.input.message_provenance"
+	// UCGenAIResponseTotalLatencyMs 整次调用端到端毫秒时长
+	UCGenAIResponseTotalLatencyMs = "uapclaw.gen_ai.response.total_latency_ms"
+	// UCToolAuthoritative 工具可归位到引发它的推理请求
+	UCToolAuthoritative = "uapclaw.tool.authoritative"
+	// UCRequestRetryCount 传输层在本次响应前完成的重试次数
 	// Python: semconv.py:67 OJ_REQUEST_RETRY_COUNT
-	OJRequestRetryCount = "openjiuwen.request.retry_count"
-	// OJModelGroupID 模型组标识
+	UCRequestRetryCount = "uapclaw.request.retry_count"
+	// UCModelGroupID 模型组标识
 	// Python: semconv.py:71 OJ_MODEL_GROUP_ID
-	OJModelGroupID = "openjiuwen.model_group.id"
-	// OJModelGroupRouteID 模型组路由标识
+	UCModelGroupID = "uapclaw.model_group.id"
+	// UCModelGroupRouteID 模型组路由标识
 	// Python: semconv.py:72 OJ_MODEL_GROUP_ROUTE_ID
-	OJModelGroupRouteID = "openjiuwen.model_group.route_id"
-	// OJGenAIResponseTimeToFirstByteMs 响应首字节时延（毫秒）
+	UCModelGroupRouteID = "uapclaw.model_group.route_id"
+	// UCGenAIResponseTimeToFirstByteMs 响应首字节时延（毫秒）
 	// Python: semconv.py:140 OJ_GEN_AI_RESPONSE_TIME_TO_FIRST_BYTE_MS
-	OJGenAIResponseTimeToFirstByteMs = "openjiuwen.gen_ai.response.time_to_first_byte_ms"
-	// OJContextOperationID 上下文操作标识（压缩等）
+	UCGenAIResponseTimeToFirstByteMs = "uapclaw.gen_ai.response.time_to_first_byte_ms"
+	// UCContextOperationID 上下文操作标识（压缩等）
 	// Python: semconv.py:73 OJ_CONTEXT_OPERATION_ID
-	OJContextOperationID = "openjiuwen.context.operation.id"
-	// OJCompactionNumber 压缩操作在主体内的序号（1 起）
+	UCContextOperationID = "uapclaw.context.operation.id"
+	// UCCompactionNumber 压缩操作在主体内的序号（1 起）
 	// Python: semconv.py:78 OJ_COMPACTION_NUMBER
-	OJCompactionNumber = "openjiuwen.compaction.number"
+	UCCompactionNumber = "uapclaw.compaction.number"
 	// ErrorType 错误类别
 	ErrorType = "error.type"
 )
@@ -263,10 +265,10 @@ const (
 	GenAIToolDescription = "gen_ai.tool.description"
 	// GenAIToolType 工具类别（GEN_AI_TOOL_TYPE）
 	GenAIToolType = "gen_ai.tool.type"
-	// OJToolResourceID 工具资源 id（OJ_TOOL_RESOURCE_ID）
-	OJToolResourceID = "openjiuwen.tool.resource.id"
-	// OJToolProtocol 工具协议（OJ_TOOL_PROTOCOL）
-	OJToolProtocol = "openjiuwen.tool.protocol"
+	// UCToolResourceID 工具资源 id（OJ_TOOL_RESOURCE_ID）
+	UCToolResourceID = "uapclaw.tool.resource.id"
+	// UCToolProtocol 工具协议（OJ_TOOL_PROTOCOL）
+	UCToolProtocol = "uapclaw.tool.protocol"
 	// DATaskLoopEvent 触发任务迭代的事件（DA_TASK_LOOP_EVENT）
 	DATaskLoopEvent = "deepagent.task.loop_event"
 )

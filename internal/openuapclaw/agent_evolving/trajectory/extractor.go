@@ -478,8 +478,8 @@ func (e *TracerTrajectoryExtractor) buildSpan(span *tracer.TraceAgentSpan, trace
 		} else {
 			spanName = kind
 		}
-		attrs[obs.OJSpanInput] = extractInputs(span)
-		attrs[obs.OJSpanOutput] = extractOutputs(span)
+		attrs[obs.UCSpanInput] = extractInputs(span)
+		attrs[obs.UCSpanOutput] = extractOutputs(span)
 		if agentID := firstValue(span.MetaData, "agent_id"); agentID != nil {
 			attrs[obs.ATAgentID] = fmt.Sprint(agentID)
 		}

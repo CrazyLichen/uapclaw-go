@@ -29,6 +29,10 @@ type DeepAgentInterface interface {
 	// 任务循环 executor 在消费 goroutine 上调此方法重建链路，否则 LLM/tool span
 	// 永不闭合（22.2 e2e 实证缺口）。
 	AttachObservabilityContext(ctx context.Context) context.Context
+	// TeamIdentity 返回团队成员观测身份（22.3 W3）；nil = 单 agent。
+	TeamIdentity() *TeamIdentity
+	// SetTeamIdentity 注入团队成员观测身份（TeamAgent spawn 成员路径构造期调用）。
+	SetTeamIdentity(ti *TeamIdentity)
 	// Card 返回 Agent 身份卡片。
 	// Python: DeepAgent.card 属性
 	Card() *agentschema.AgentCard
@@ -147,6 +151,14 @@ type UnimplementedDeepAgentInteraction struct{}
 func (UnimplementedDeepAgentInteraction) AttachObservabilityContext(ctx context.Context) context.Context {
 	return ctx
 }
+
+// TeamIdentity 空实现：替身无团队身份（nil = 单 agent）。
+func (UnimplementedDeepAgentInteraction) TeamIdentity() *TeamIdentity {
+	return nil
+}
+
+// SetTeamIdentity 空实现：替身不承载团队身份。
+func (UnimplementedDeepAgentInteraction) SetTeamIdentity(ti *TeamIdentity) {}
 
 // Start 空实现，返回未启动
 func (UnimplementedDeepAgentInteraction) Start(context.Context, *session.Session) error { return nil }

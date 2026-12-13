@@ -6,11 +6,11 @@
       "attributes": [
         { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Repeated output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.execution.subject.id", "value": { "stringValue": "main" } },
-        { "key": "openjiuwen.execution.subject.request.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.execution.subject.id", "value": { "stringValue": "main" } },
+        { "key": "uapclaw.execution.subject.request.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -21,11 +21,11 @@
       "attributes": [
         { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Repeated output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "2" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "2" } },
-        { "key": "openjiuwen.execution.subject.id", "value": { "stringValue": "main" } },
-        { "key": "openjiuwen.execution.subject.request.number", "value": { "intValue": "2" } },
-        { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "2" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "2" } },
+        { "key": "uapclaw.execution.subject.id", "value": { "stringValue": "main" } },
+        { "key": "uapclaw.execution.subject.request.number", "value": { "intValue": "2" } },
+        { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -36,11 +36,11 @@
       "attributes": [
         { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Repeated output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "3" } },
-        { "key": "openjiuwen.execution.subject.id", "value": { "stringValue": "subagent-a" } },
-        { "key": "openjiuwen.execution.subject.request.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "3" } },
+        { "key": "uapclaw.execution.subject.id", "value": { "stringValue": "subagent-a" } },
+        { "key": "uapclaw.execution.subject.request.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -51,11 +51,11 @@
       "attributes": [
         { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Repeated output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "4" } },
-        { "key": "openjiuwen.execution.subject.id", "value": { "stringValue": "subagent-a" } },
-        { "key": "openjiuwen.execution.subject.request.number", "value": { "intValue": "2" } },
-        { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "4" } },
+        { "key": "uapclaw.execution.subject.id", "value": { "stringValue": "subagent-a" } },
+        { "key": "uapclaw.execution.subject.request.number", "value": { "intValue": "2" } },
+        { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -66,11 +66,11 @@
       "attributes": [
         { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Repeated output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "2" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "5" } },
-        { "key": "openjiuwen.execution.subject.id", "value": { "stringValue": "main" } },
-        { "key": "openjiuwen.execution.subject.request.number", "value": { "intValue": "3" } },
-        { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "2" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "5" } },
+        { "key": "uapclaw.execution.subject.id", "value": { "stringValue": "main" } },
+        { "key": "uapclaw.execution.subject.request.number", "value": { "intValue": "3" } },
+        { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -81,11 +81,11 @@
       "attributes": [
         { "key": "gen_ai.operation.name", "value": { "stringValue": "chat" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Repeated output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "6" } },
-        { "key": "openjiuwen.execution.subject.id", "value": { "stringValue": "subagent-b" } },
-        { "key": "openjiuwen.execution.subject.request.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "6" } },
+        { "key": "uapclaw.execution.subject.id", "value": { "stringValue": "subagent-b" } },
+        { "key": "uapclaw.execution.subject.request.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -96,10 +96,10 @@
       "attributes": [
         { "key": "gen_ai.operation.name", "value": { "stringValue": "execute_tool" } },
         { "key": "gen_ai.tool.name", "value": { "stringValue": "lookup" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "2" } },
-        { "key": "openjiuwen.step.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.execution.subject.id", "value": { "stringValue": "main" } },
-        { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "tool" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "2" } },
+        { "key": "uapclaw.step.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.execution.subject.id", "value": { "stringValue": "main" } },
+        { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "tool" } }
       ], "status": { "code": 1 }
     }] }] }]
   }

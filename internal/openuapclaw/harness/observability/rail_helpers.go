@@ -179,8 +179,8 @@ func (r *AgentObservabilityRail) ResolveAgentName(agent agentinterfaces.BaseAgen
 func (r *AgentObservabilityRail) agentAttributes(agent agentinterfaces.BaseAgent, agentName string, rootSpan, scopeParent trace.Span) []attribute.KeyValue {
 	attrs := []attribute.KeyValue{
 		attribute.String(observability.GenAIOperationName, "invoke_agent"),
-		attribute.String(observability.OJTrajectorySchemaVersion, observability.TrajectorySpanSchemaVersion),
-		attribute.String(observability.OJTrajectoryRecordKind, "agent"),
+		attribute.String(observability.UCTrajectorySchemaVersion, observability.TrajectorySpanSchemaVersion),
+		attribute.String(observability.UCTrajectoryRecordKind, "agent"),
 	}
 	if agentName != "" {
 		attrs = append(attrs, attribute.String(observability.GenAIAgentName, agentName))
@@ -197,16 +197,16 @@ func (r *AgentObservabilityRail) agentAttributes(agent agentinterfaces.BaseAgent
 	if rootSpan != nil {
 		attrs = append(attrs, copyAttrsFrom(rootSpan,
 			observability.GenAIConversationID,
-			observability.OJRequestID, observability.OJRunID,
-			observability.OJTurnID, observability.OJTurnNumber,
-			observability.OJExecutionSubjectID, observability.OJExecutionSubjectDisplayName,
-			observability.OJExecutionSubjectKind, observability.OJExecutionSubjectParentID,
-			observability.OJExecutionSubjectSessionID,
+			observability.UCRequestID, observability.UCRunID,
+			observability.UCTurnID, observability.UCTurnNumber,
+			observability.UCExecutionSubjectID, observability.UCExecutionSubjectDisplayName,
+			observability.UCExecutionSubjectKind, observability.UCExecutionSubjectParentID,
+			observability.UCExecutionSubjectSessionID,
 		)...)
 	}
 	// scope parent 陈述了 turn 则以其覆盖。
-	if scopeParent != nil && parentHasAttr(scopeParent, observability.OJTurnID) {
-		attrs = append(attrs, copyAttrsFrom(scopeParent, observability.OJTurnID, observability.OJTurnNumber)...)
+	if scopeParent != nil && parentHasAttr(scopeParent, observability.UCTurnID) {
+		attrs = append(attrs, copyAttrsFrom(scopeParent, observability.UCTurnID, observability.UCTurnNumber)...)
 	}
 	// 会话 id 兜底：根未复制到 gen_ai.conversation.id 时以当前 session 填充
 	// （导出适配器总能推出 session）。根复制的值权威，此处不覆盖。
@@ -226,7 +226,7 @@ func applyDecoration(span trace.Span, decoration *AgentSpanDecoration, query str
 		if config != nil {
 			redactedQuery = observability.RedactPrompt(query, config)
 		}
-		span.SetAttributes(attribute.String(observability.OJSpanInput, redactedQuery))
+		span.SetAttributes(attribute.String(observability.UCSpanInput, redactedQuery))
 		for _, key := range decoration.InputAttributeKeys {
 			span.SetAttributes(attribute.String(key, redactedQuery))
 		}
@@ -243,12 +243,12 @@ func copyParentCorrelation(parent trace.Span, span trace.Span) {
 		observability.GenAIConversationID,
 		observability.GenAIAgentDescription, observability.GenAIAgentID,
 		observability.GenAIAgentName, observability.GenAIAgentVersion,
-		observability.OJRequestID, observability.OJRunID,
-		observability.OJTurnID, observability.OJTurnNumber,
-		observability.OJExecutionSubjectID, observability.OJExecutionSubjectDisplayName,
-		observability.OJExecutionSubjectKind, observability.OJExecutionSubjectParentID,
-		observability.OJExecutionSubjectSessionID,
-		observability.OJStepID, observability.OJStepNumber,
+		observability.UCRequestID, observability.UCRunID,
+		observability.UCTurnID, observability.UCTurnNumber,
+		observability.UCExecutionSubjectID, observability.UCExecutionSubjectDisplayName,
+		observability.UCExecutionSubjectKind, observability.UCExecutionSubjectParentID,
+		observability.UCExecutionSubjectSessionID,
+		observability.UCStepID, observability.UCStepNumber,
 	) {
 		span.SetAttributes(kv)
 	}

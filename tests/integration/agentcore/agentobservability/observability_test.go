@@ -3,6 +3,7 @@
 package agentobservability_test
 
 import (
+	"go.opentelemetry.io/otel/trace"
 	"context"
 	"fmt"
 	"reflect"
@@ -76,7 +77,8 @@ func (s *ObservabilityChainSuite) TestObs_真跑DeepAgent采数() {
 	s.Require().NotNil(proc, "trajectory processor 单例应为具体类型")
 
 	// 宿主开运行根（单 agent 的根来自 OpenAgentRunSpan）
-	root := harnessobs.OpenAgentRunSpan("obs-sess-1", "agent.fast", "", "", "", 0, nil)
+	rootCtx, root := harnessobs.OpenAgentRunSpan(context.Background(), "obs-sess-1", "agent.fast", "", "", "", 0, nil)
+	_ = rootCtx
 	s.Require().NotNil(root, "tracing 已开时运行根必须创建")
 	defer root.End()
 
@@ -121,7 +123,7 @@ func (s *ObservabilityChainSuite) TestObs_TracingOff门卫() {
 	ctx := s.Ctx
 
 	s.Assert().Nil(harnessobs.MaybeAgentObservabilityRail(), "观测未初始化时守卫应返回 nil")
-	s.Assert().Nil(harnessobs.OpenAgentRunSpan("obs-sess-2", "agent.fast", "", "", "", 0, nil),
+	s.Assert().Nil(func() trace.Span { _, sp := harnessobs.OpenAgentRunSpan(context.Background(), "obs-sess-2", "agent.fast", "", "", "", 0, nil); return sp }(),
 		"观测未开启时运行根应返回 nil")
 
 	proc := trajectoryProcessor()
@@ -195,7 +197,8 @@ func (s *ObservabilityChainSuite) TestObs_子agent归属() {
 	s.Require().NotNil(proc, "trajectory processor 单例应为具体类型")
 
 	// 宿主开父运行根
-	root := harnessobs.OpenAgentRunSpan("obs-sess-parent", "agent.fast", "", "", "", 0, nil)
+	rootCtx, root := harnessobs.OpenAgentRunSpan(context.Background(), "obs-sess-parent", "agent.fast", "", "", "", 0, nil)
+	_ = rootCtx
 	s.Require().NotNil(root, "tracing 已开时运行根必须创建")
 	rootTraceID := root.SpanContext().TraceID()
 
