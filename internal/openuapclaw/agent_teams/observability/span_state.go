@@ -25,8 +25,37 @@ type LlmSpanState struct {
 	StartNs int64
 	// FirstChunkNs 首个 stream chunk 的单调时间（0 表示未到达）
 	FirstChunkNs int64
-	// ChunkCount stream chunk 计数
-	ChunkCount int
+	// LastChunkNs 最近一个 stream chunk 的单调时间（0 表示未到达）
+	// Python: last_chunk_ns
+	LastChunkNs int64
+	// StreamEventSequence 附加流事件的序号
+	// Python: stream_event_sequence
+	StreamEventSequence int
+	// FirstTokenNs 首个携带模型输出 chunk 的单调时间（0=未到达；content/
+	// reasoning/工具调用片段都算，纯 framing chunk 不算）
+	// Python: first_token_ns
+	FirstTokenNs int64
+	// LastTokenNs 最近一个携带模型输出 chunk 的单调时间
+	// Python: last_token_ns
+	LastTokenNs int64
+	// ReasoningFirstNs 首个 reasoning chunk 的单调时间
+	// Python: reasoning_first_ns
+	ReasoningFirstNs int64
+	// ReasoningLastNs 最近 reasoning chunk 的单调时间
+	// Python: reasoning_last_ns
+	ReasoningLastNs int64
+	// ReasoningStartWallNs 首个 reasoning chunk 的墙钟时间（time.time_ns）
+	// Python: reasoning_start_wall_ns
+	ReasoningStartWallNs int64
+	// StreamPhase 当前流 phase（类别 + 工具调用 id），闭流后为 nil
+	// Python: stream_phase
+	StreamPhase *StreamPhaseState
+	// StreamPhaseLastSequence 当前 phase 最近一帧的序号
+	// Python: stream_phase_last_sequence
+	StreamPhaseLastSequence int
+	// StreamOpened 流的开标记是否已写
+	// Python: stream_opened
+	StreamOpened bool
 	// CallID 本次 LLM 请求的调用标识（开 span 时从 call scope 读出；
 	// 空=请求未经 call scope 到达回调框架，span 不入索引）
 	// Python: call_id
@@ -68,6 +97,10 @@ type LlmSpanState struct {
 	// trajectoryMessagesCommitted LLM_INPUT 时随 context.window.commit 提交的
 	// 轨迹消息（Python 在 on_llm_input 内局部变量，Go 侧留档便于测试断言）。
 	trajectoryMessagesCommitted []map[string]any
+	// spanState 归属的 OtelSpanState（correlation 载体宿主）。
+	// Python 经 contextvar 读取；Go 在收尾路径（finalize/reasoning span）无
+	// ctx 可用，开 span 时回填引用（偏差 spec §4）。
+	spanState *OtelSpanState
 }
 
 // OtelSpanState 每-DeepAgent 的可变 span 追踪状态容器。
@@ -83,6 +116,13 @@ type OtelSpanState struct {
 	llmStack     []*LlmSpanState
 	toolSpanMap  map[string][]trace.Span // key=toolName 工具名
 	agentSpanMap map[string][]trace.Span // key=agentID Agent 标识
+	// correlation 关联属性载体（键=semconv 键名）。
+	// Python 的 _propagate_session_context/_copy_correlation_attributes 直接
+	// 读根/agent span 的 span.attributes；Go 的 trace.Span 接口不支持属性
+	// 回读，改为在写入侧同步登记到本载体（偏差登记 spec §4）。
+	correlation map[string]attribute.Value
+	// authoritativeTool 权威工具 span 登记（harness rail 写入）。
+	authoritativeTool *AuthoritativeToolRecord
 }
 
 // spanStateKeyType OtelSpanState 的 context key 类型。
@@ -99,19 +139,13 @@ var (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// NextChunkSeq 递增并返回下一个 chunk 序号。
-// Python: LlmSpanState.next_chunk_seq()
-func (s *LlmSpanState) NextChunkSeq() int {
-	s.ChunkCount++
-	return s.ChunkCount
-}
-
 // InitSpanState 创建新的 OtelSpanState 实例，并注册到全局注册表。
 // Python: _llm_span_stack = ContextVar(default=[]) 等 3 个
 func InitSpanState() *OtelSpanState {
 	s := &OtelSpanState{
 		toolSpanMap:  make(map[string][]trace.Span),
 		agentSpanMap: make(map[string][]trace.Span),
+		correlation:  make(map[string]attribute.Value),
 	}
 	// 注册到全局注册表，供 ShutdownObservability 时 ResetAll
 	spanStateRegistryMu.Lock()
@@ -387,4 +421,96 @@ func (s *OtelSpanState) PeekAnyToolSpan() trace.Span {
 		latest = stack[len(stack)-1]
 	}
 	return latest
+}
+
+// PeekCurrentAgentSpan 窥视当前 agent span（"current" 槽位栈顶）。
+// Python: get_current_agent_span（span_context.py:881，_current_agent_span ContextVar）
+func (s *OtelSpanState) PeekCurrentAgentSpan() trace.Span {
+	return s.PeekAgentSpan("current")
+}
+
+// SetCorrelation 登记关联属性到载体（写入侧同步）。
+// Go 等价偏差：Python 直接读 span.attributes，Go 的 span 不可回读。
+func (s *OtelSpanState) SetCorrelation(key string, value attribute.Value) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.correlation == nil {
+		s.correlation = make(map[string]attribute.Value)
+	}
+	s.correlation[key] = value
+}
+
+// CorrelationValue 读取关联属性；ok=false 表示键不在场。
+func (s *OtelSpanState) CorrelationValue(key string) (attribute.Value, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.correlation[key]
+	return v, ok
+}
+
+// CorrelationKeys 遍历载体中给定的键集合，返回在场的键值。
+// Python: for key in (...): value = source.attributes.get(key)
+func (s *OtelSpanState) CorrelationKeys(keys []string) map[string]attribute.Value {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]attribute.Value, len(keys))
+	for _, key := range keys {
+		if v, ok := s.correlation[key]; ok {
+			out[key] = v
+		}
+	}
+	return out
+}
+
+// StreamPhaseState 流 phase 进行中的类别与工具调用 id。
+// Python: span_context.py LlmSpanState.stream_phase（tuple[str, str|None]）
+type StreamPhaseState struct {
+	// Kind phase 类别（text / tool_call）
+	Kind string
+	// ToolCallId tool_call phase 的调用 id（text phase 为空）
+	ToolCallID string
+}
+
+// ──────────────────────────── 权威工具 span 匹配 ────────────────────────────
+
+// AuthoritativeToolRecord 权威工具 span 登记（harness rail 写入侧）。
+// Python 经 span 属性（OJ_TOOL_AUTHORITATIVE/GEN_AI_TOOL_NAME/OJ_TOOL_PROTOCOL/
+// OJ_TOOL_RESOURCE_ID）匹配；Go 的 span 不可回读，改为登记载体（偏差 spec §4）。
+type AuthoritativeToolRecord struct {
+	// Span 权威工具 span
+	Span trace.Span
+	// ToolName 工具名
+	ToolName string
+	// Protocol 工具协议（mcp 等）
+	Protocol string
+	// ResourceID 资源 id（ability 卡片 id 等）
+	ResourceID string
+}
+
+// SetAuthoritativeToolSpan 登记权威工具 span（harness rail 创建时调用）。
+func (s *OtelSpanState) SetAuthoritativeToolSpan(rec *AuthoritativeToolRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authoritativeTool = rec
+}
+
+// AuthoritativeToolSpan 按 Python _matching_authoritative_tool_span 语义匹配：
+// 工具名相等即命中；否则 mcp 协议下按 resource_id 匹配。
+func (s *OtelSpanState) AuthoritativeToolSpan(toolName, toolID string) *AuthoritativeToolRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.authoritativeTool
+	if rec == nil || rec.Span == nil || !rec.Span.IsRecording() {
+		return nil
+	}
+	if rec.ToolName == toolName {
+		return rec
+	}
+	if rec.Protocol != "mcp" || toolID == "" {
+		return nil
+	}
+	if rec.ResourceID == "" || rec.ResourceID != toolID {
+		return nil
+	}
+	return rec
 }

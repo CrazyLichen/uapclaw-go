@@ -123,3 +123,20 @@ func maskSensitiveText(text string) string {
 	})
 	return bearerTokenRE.ReplaceAllString(text, "Bearer "+secretMask)
 }
+
+// RedactErrorStacktrace 对堆栈文本做凭据原位脱敏并截断长度。
+// Python: redaction.py:75-84 redact_error_stacktrace
+// 消费面（record_exception 的 exception.message/exception.stacktrace 掩码
+// 覆盖）随 Go 侧异常属性覆盖缺口 ⤴️ 22.6/22.7，方法本批落位。
+func RedactErrorStacktrace(value any, config *ObservabilityConfig) string {
+	text := ""
+	if value != nil {
+		text = fmt.Sprintf("%v", value)
+	}
+	text = maskSensitiveText(text)
+	maxLength := errorSummaryMaxLength
+	if config != nil && config.AttributeValueMaxLength > 0 {
+		maxLength = config.AttributeValueMaxLength
+	}
+	return truncate(text, maxLength)
+}

@@ -55,7 +55,7 @@ type ObservabilityConfig struct {
 func DefaultObservabilityConfig() *ObservabilityConfig {
 	return &ObservabilityConfig{
 		Enabled:                 true,
-		ServiceName:             "openjiuwen-agent-teams",
+		ServiceName:             "uapclaw-agent-teams",
 		Exporter:                "otlp_grpc",
 		Endpoint:                "http://localhost:4317",
 		SampleRate:              1.0,

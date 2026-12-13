@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -55,7 +57,8 @@ func TestOtelCallbackHandler_OnLLMInvokeInput_生成span(t *testing.T) {
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
 	s := spans[0]
-	assert.Equal(t, "llm.call", s.Name())
+	// Python: name=f"chat {model_name}"（callback_handler.py:1084）
+	assert.Equal(t, "chat qwen-max", s.Name())
 }
 
 func TestOtelCallbackHandler_OnLLMInvokeOutput_关闭span(t *testing.T) {
@@ -155,7 +158,8 @@ func TestOtelCallbackHandler_OnToolCallStarted_生成span(t *testing.T) {
 
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
-	assert.Contains(t, spans[0].Name(), "tool.bash")
+	// Python: name=f"execute_tool {tool_name}"（callback_handler.py:873）
+	assert.Equal(t, "execute_tool bash", spans[0].Name())
 }
 
 func TestOtelCallbackHandler_OnAgentInvokeInput_生成span(t *testing.T) {
@@ -242,7 +246,8 @@ func TestOtelCallbackHandler_OnLLMStreamInput_生成span(t *testing.T) {
 
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
-	assert.Equal(t, "llm.call", spans[0].Name())
+	// Python: name=f"chat {model_name}"（callback_handler.py:1084）
+	assert.Equal(t, "chat qwen-max", spans[0].Name())
 }
 
 func TestOtelCallbackHandler_OnLLMStreamOutput_记录chunk(t *testing.T) {
@@ -266,11 +271,13 @@ func TestOtelCallbackHandler_OnLLMStreamOutput_记录chunk(t *testing.T) {
 	}
 	handler.OnLLMStreamOutput(ctx, outputData)
 
-	// 栈顶应有 span 且 FirstChunkNs 已被设置
+	// 栈顶应有 span 且 FirstChunkNs 已被设置；帧计数走 stream_event_sequence
+	//（Python 已废除 llm.chunk span 事件，帧走 phase 标记，22.4 对齐）
 	state := spanState.PopLlmSpanState(true)
 	require.NotNil(t, state)
 	assert.NotEqual(t, int64(0), state.FirstChunkNs)
-	assert.GreaterOrEqual(t, state.ChunkCount, 1)
+	assert.Equal(t, 1, state.StreamEventSequence)
+	assert.True(t, state.StreamOpened)
 	state.Span.End()
 }
 
@@ -528,4 +535,304 @@ func TestOtelCallbackHandler_OnLLMInvokeOutput_流式完整流程(t *testing.T) 
 	assert.Nil(t, spanState.PopLlmSpanState(false))
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
+}
+
+// TestOnLLMInvokeInput_请求侧属性齐套 22.4：请求参数族与结构化消息属性对齐
+// Python _open_llm_span（callback_handler.py:1064-1189）。
+func TestOnLLMInvokeInput_请求侧属性齐套(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	temp := 0.7
+	maxTokens := 1024
+	data := &cb.LLMCallEventData{
+		Event:         cb.LLMInvokeInput,
+		ModelName:     "qwen-max",
+		ModelProvider: "DashScope",
+		Temperature:   &temp,
+		MaxTokens:     &maxTokens,
+		IsStream:      true,
+		Messages: []any{
+			map[string]any{"role": "system", "content": "稳定系统提示"},
+			map[string]any{"role": "user", "content": "你好"},
+		},
+	}
+	handler.OnLLMInvokeInput(ctx, data)
+
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	state.Span.End()
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Equal(t, "chat qwen-max", spans[0].Name())
+	assert.Equal(t, "chat", attrs[GenAIOperationName].AsString())
+	assert.Equal(t, "dashscope", attrs[GenAIProviderName].AsString())
+	assert.Equal(t, "qwen-max", attrs[GenAIRequestModel].AsString())
+	assert.InDelta(t, 0.7, attrs[GenAIRequestTemperature].AsFloat64(), 1e-9)
+	assert.Equal(t, int64(1024), attrs[GenAIRequestMaxTokens].AsInt64())
+	assert.Equal(t, true, attrs[GenAIRequestStream].AsBool())
+	assert.Equal(t, int64(2), attrs[UCRequestMessageCount].AsInt64())
+	// 全局请求序号计数器跨用例共享，只断言已分配（≥1）
+	assert.GreaterOrEqual(t, attrs[UCRequestNumber].AsInt64(), int64(1))
+	// Python 语义：request_purpose 仅在合法闭集（assistant/compaction）时发射；
+	// 未提供时不发射属性。
+	_, hasPurpose := attrs[UCRequestPurpose]
+	assert.False(t, hasPurpose, "未提供 request_purpose 时不得发射")
+	assert.NotEmpty(t, attrs[GenAIInputMessages].AsString())
+	assert.NotEmpty(t, attrs[GenAISystemInstructions].AsString())
+	assert.NotEmpty(t, attrs[UCInferenceID].AsString())
+	assert.Equal(t, TrajectorySpanSchemaVersion, attrs[UCTrajectorySchemaVersion].AsString())
+	assert.Equal(t, "inference", attrs[UCTrajectoryRecordKind].AsString())
+}
+
+// TestOnLLMInvokeInput_unknown模型不发RequestModel unknown 模型名不得发射
+// GEN_AI_REQUEST_MODEL（Python callback_handler.py:1113 model_name.lower() != "unknown" 守卫）。
+func TestOnLLMInvokeInput_unknown模型不发RequestModel(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnLLMInvokeInput(ctx, &cb.LLMCallEventData{Event: cb.LLMInvokeInput})
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	state.Span.End()
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	for _, kv := range spans[0].Attributes() {
+		assert.NotEqual(t, GenAIRequestModel, string(kv.Key), "unknown 模型不得发射 request.model")
+	}
+}
+
+// TestCloseLlmSpan_响应侧属性齐套 22.4：usage/cache/成本/响应详情对齐
+// Python _record_usage_attrs（callback_handler.py:1353-1428）与
+// _record_response_details（:2008-2052）。
+func TestCloseLlmSpan_响应侧属性齐套(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnLLMInvokeInput(ctx, &cb.LLMCallEventData{
+		Event:     cb.LLMInvokeInput,
+		ModelName: "qwen-max",
+		Messages:  []any{map[string]any{"role": "user", "content": "hi"}},
+	})
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	cacheRead := 30
+	cacheWrite := 5
+	reasoning := 2
+	state.Span.SetAttributes(attribute.String(GenAIOutputMessages, `[{"role":"assistant","parts":[{"type":"text","content":"ok"}]}]`))
+	// 直接驱动收尾链：usage 属性 + 响应详情
+	state.FirstTokenNs = state.StartNs + 1_000_000
+	state.LastTokenNs = state.StartNs + 5_000_000
+	handler.recordUsageAttrs(state, &llmschema.UsageMetadata{
+		InputTokens: 10, OutputTokens: 3,
+		CacheReadTokens: &cacheRead, CacheWriteTokens: &cacheWrite,
+		ReasoningTokens: &reasoning,
+		InputCost:       0.01, OutputCost: 0.02, TotalCost: 0.03,
+		ModelName: "qwen-max-served",
+	})
+	handler.recordResponseDetails(state, map[string]any{
+		"response_id":    "resp-1",
+		"response_model": "qwen-max-served",
+		"provider_metadata": map[string]any{
+			"system_fingerprint": "fp1",
+			"raw_secret":         "should-not-leak",
+		},
+	})
+	state.Span.End()
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Equal(t, int64(10), attrs[GenAIUsageInputTokens].AsInt64())
+	assert.Equal(t, int64(3), attrs[GenAIUsageOutputTokens].AsInt64())
+	assert.Equal(t, int64(30), attrs[GenAIUsageCacheReadInputTokens].AsInt64())
+	assert.Equal(t, int64(5), attrs[GenAIUsageCacheWriteInputTokens].AsInt64())
+	assert.Equal(t, int64(2), attrs[GenAIUsageReasoningOutputTokens].AsInt64())
+	assert.InDelta(t, 0.01, attrs[UCGenAIUsageInputCost].AsFloat64(), 1e-9)
+	assert.InDelta(t, 0.03, attrs[UCGenAIUsageTotalCost].AsFloat64(), 1e-9)
+	assert.Equal(t, "qwen-max-served", attrs[GenAIResponseModel].AsString())
+	assert.Equal(t, "resp-1", attrs[GenAIResponseID].AsString())
+	// 白名单过滤：system_fingerprint 存活，raw_secret 不落属性
+	assert.Contains(t, attrs[UCGenAIResponseProviderMetadata].AsString(), "fp1")
+	assert.NotContains(t, attrs[UCGenAIResponseProviderMetadata].AsString(), "raw_secret")
+}
+
+// TestOnLLMStreamOutput_流式时延与phase标记 22.4：TTFC/TTFT/TPOT 与
+// stream phase 事件对齐（callback_handler.py:566-606 / :1441-1626）。
+func TestOnLLMStreamOutput_流式时延与phase标记(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnLLMStreamInput(ctx, &cb.LLMCallEventData{Event: cb.LLMStreamInput, ModelName: "m1"})
+	// TTFB
+	handler.OnLLMResponseStarted(ctx, &cb.LLMCallEventData{})
+	// 两个携带输出的 chunk
+	handler.OnLLMStreamOutput(ctx, &cb.LLMCallEventData{
+		Event:    cb.LLMStreamOutput,
+		Response: llmschema.NewAssistantMessageChunk("你"),
+	})
+	handler.OnLLMStreamOutput(ctx, &cb.LLMCallEventData{
+		Event:    cb.LLMStreamOutput,
+		Response: llmschema.NewAssistantMessageChunk("好"),
+	})
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	// 模拟 token 窗口（TPOT 需要 first/last token + output tokens>1）
+	state.FirstTokenNs = state.StartNs + 2_000_000
+	state.LastTokenNs = state.StartNs + 6_000_000
+	handler.recordUsageAttrs(state, &llmschema.UsageMetadata{InputTokens: 10, OutputTokens: 5})
+	handler.closeLlmSpan(ctx, state, llmschema.NewAssistantMessage("你好"))
+	state.Span.End()
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	// TTFB / TTFT 已发射
+	assert.NotZero(t, attrs[UCGenAIResponseTimeToFirstByteMs].AsFloat64())
+	assert.NotZero(t, attrs[UCGenAIResponseTimeToFirstTokenMs].AsFloat64())
+	// TTFC 标准秒键已发射
+	assert.NotZero(t, attrs[GenAIResponseTimeToFirstChunk].AsFloat64())
+	// TPOT = (6-2)ms / (5-1) = 1ms
+	assert.InDelta(t, 1.0, attrs[UCGenAIResponseTpotMs].AsFloat64(), 1e-6)
+	// phase 标记：open + phase.open（text-delta）… close 由收尾写
+	var events []string
+	for _, e := range spans[0].Events() {
+		events = append(events, e.Name)
+	}
+	assert.Contains(t, events, UCStreamOpenEvent)
+	assert.Contains(t, events, UCStreamPhaseOpenEvent)
+	assert.Contains(t, events, UCStreamPhaseCloseEvent)
+	assert.Contains(t, events, UCStreamCloseEvent)
+}
+
+// TestOnToolCallFinished_结果失败报错状态 22.4：success=false 的结果必须把
+// span 置为 ERROR（error.type=ToolReportedFailure），对齐
+// callback_handler.py:927-934 + tool_outcome.py。
+func TestOnToolCallFinished_结果失败报错状态(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnToolCallStarted(ctx, &cb.ToolCallEventData{
+		Event: cb.ToolCallStarted, ToolName: "bash", ToolID: "call-1",
+		Inputs: map[string]any{"cmd": "ls"},
+	})
+	handler.OnToolCallFinished(ctx, &cb.ToolCallEventData{
+		Event: cb.ToolCallFinished, ToolName: "bash",
+		Result: map[string]any{"success": false, "error": "exit code 1"},
+	})
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Equal(t, "execute_tool bash", spans[0].Name())
+	assert.Equal(t, "execute_tool", attrs[GenAIOperationName].AsString())
+	assert.Equal(t, "bash", attrs[GenAIToolName].AsString())
+	assert.Equal(t, "call-1", attrs[UCToolResourceID].AsString())
+	assert.Equal(t, TrajectorySpanSchemaVersion, attrs[UCTrajectorySchemaVersion].AsString())
+	assert.Equal(t, "tool", attrs[UCTrajectoryRecordKind].AsString())
+	assert.Equal(t, ToolReportedFailure, attrs[ErrorType].AsString())
+	assert.Equal(t, "exit code 1", spans[0].Status().Description)
+}
+
+// TestOnToolCallFinished_成功结果OK状态 正常结果记 OK。
+func TestOnToolCallFinished_成功结果OK状态(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnToolCallStarted(ctx, &cb.ToolCallEventData{Event: cb.ToolCallStarted, ToolName: "ls"})
+	handler.OnToolCallFinished(ctx, &cb.ToolCallEventData{
+		Event: cb.ToolCallFinished, ToolName: "ls",
+		Result: map[string]any{"success": true},
+	})
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, codes.Ok, spans[0].Status().Code)
+}
+
+// TestOnToolCallError_异常镜像结果文本 22.4：抛异常的调用也要记工具结果
+//（callback_handler.py:968-973，镜像 ability manager 给模型的文本）。
+func TestOnToolCallError_异常镜像结果文本(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnToolCallStarted(ctx, &cb.ToolCallEventData{Event: cb.ToolCallStarted, ToolName: "bash"})
+	handler.OnToolCallError(ctx, &cb.ToolCallEventData{
+		Event: cb.ToolCallError, ToolName: "bash",
+		Error: assertError("boom"),
+	})
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Contains(t, attrs[GenAIToolCallResult].AsString(), "Ability execution error: boom")
+	assert.Equal(t, "assertError", attrs[ErrorType].AsString())
+}
+
+// assertError 测试用错误类型。
+type assertError string
+
+func (e assertError) Error() string { return string(e) }
+
+// TestPropagateSessionContext_关联传播 22.4：agent span 关联属性向 LLM 子
+// span 传播（_propagate_session_context，callback_handler.py:2186-2235）。
+func TestPropagateSessionContext_关联传播(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	// 根会话关联（宿主开根 span 时登记）
+	spanState.SetCorrelation(GenAIConversationID, attribute.StringValue("sess-1"))
+	// agent span 打开并登记关联
+	handler.OnAgentInvokeInput(ctx, &cb.GlobalAgentEventData{
+		Event:   cb.GlobalAgentInvokeInput,
+		AgentID: "planner",
+	})
+	// 其后打开的 LLM span 应带 agent 关联属性
+	handler.OnLLMInvokeInput(ctx, &cb.LLMCallEventData{
+		Event:     cb.LLMInvokeInput,
+		ModelName: "m",
+		Messages:  []any{map[string]any{"role": "user", "content": "q"}},
+	})
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	state.Span.End()
+	spans := recorder.Ended()
+	// agent span 未关闭不入 Ended，只找 llm span
+	var llmSpan sdktrace.ReadOnlySpan
+	for _, s := range spans {
+		if s.Name() == "chat m" {
+			llmSpan = s
+		}
+	}
+	require.NotNil(t, llmSpan)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range llmSpan.Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Equal(t, "planner", attrs[GenAIAgentID].AsString())
+	assert.Equal(t, "planner", attrs[GenAIAgentName].AsString())
+	assert.Equal(t, "sess-1", attrs[GenAIConversationID].AsString())
 }

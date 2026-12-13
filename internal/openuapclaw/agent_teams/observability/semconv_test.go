@@ -10,23 +10,19 @@ func TestGenAI常量值与Python一致(t *testing.T) {
 		got      string
 		expected string
 	}{
-		{"GenAISystem", GenAISystem, "gen_ai.system"},
+		// legacy OpenLLMetry 键已随 22.4 删除（gen_ai.system / gen_ai.prompt /
+		// gen_ai.completion / usage.prompt_tokens 族 / finish_reason 单数 /
+		// time_to_first_token_ms / tool.input / tool.output / tool.id），
+		// v2 标准键对齐见 TestGenAISemconv_注册表完整性。
 		{"GenAIRequestModel", GenAIRequestModel, "gen_ai.request.model"},
 		{"GenAIRequestTemperature", GenAIRequestTemperature, "gen_ai.request.temperature"},
 		{"GenAIRequestTopP", GenAIRequestTopP, "gen_ai.request.top_p"},
 		{"GenAIRequestMaxTokens", GenAIRequestMaxTokens, "gen_ai.request.max_tokens"},
-		{"GenAIPrompt", GenAIPrompt, "gen_ai.prompt"},
-		{"GenAICompletion", GenAICompletion, "gen_ai.completion"},
-		{"GenAIUsagePromptTokens", GenAIUsagePromptTokens, "gen_ai.usage.prompt_tokens"},
-		{"GenAIUsageCompletionTokens", GenAIUsageCompletionTokens, "gen_ai.usage.completion_tokens"},
-		{"GenAIUsageTotalTokens", GenAIUsageTotalTokens, "gen_ai.usage.total_tokens"},
-		{"GenAIResponseFinishReason", GenAIResponseFinishReason, "gen_ai.response.finish_reason"},
 		{"GenAIResponseModel", GenAIResponseModel, "gen_ai.response.model"},
-		{"GenAIResponseTTFTMs", GenAIResponseTTFTMs, "gen_ai.response.time_to_first_token_ms"},
 		{"GenAIToolName", GenAIToolName, "gen_ai.tool.name"},
-		{"GenAIToolInput", GenAIToolInput, "gen_ai.tool.input"},
-		{"GenAIToolOutput", GenAIToolOutput, "gen_ai.tool.output"},
-		{"GenAIToolID", GenAIToolID, "gen_ai.tool.id"},
+		{"GenAIToolCallID", GenAIToolCallID, "gen_ai.tool.call.id"},
+		{"GenAIToolCallArguments", GenAIToolCallArguments, "gen_ai.tool.call.arguments"},
+		{"GenAIToolCallResult", GenAIToolCallResult, "gen_ai.tool.call.result"},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.expected {
@@ -166,5 +162,77 @@ func TestTrajectory闭集(t *testing.T) {
 		if _, ok := TrajectoryEventKinds[kind]; !ok {
 			t.Fatalf("event kind 缺失: %q", kind)
 		}
+	}
+}
+
+// TestSemconv扩展键对照Python 22.4 批补齐的 uapclaw.* 扩展键全表，
+// 逐键对照 Python semconv.py（openjiuwen.* → uapclaw.* 前缀替换）。
+func TestSemconv扩展键对照Python(t *testing.T) {
+	cases := []struct {
+		got  string
+		want string // Python wire 值前缀替换后
+	}{
+		// gen_ai 扩展命名空间（semconv.py:99-142）
+		{UCGenAIUsageInputCost, "uapclaw.gen_ai.usage.input_cost"},
+		{UCGenAIUsageOutputCost, "uapclaw.gen_ai.usage.output_cost"},
+		{UCGenAIUsageTotalCost, "uapclaw.gen_ai.usage.total_cost"},
+		{UCGenAIResponsePromptTokenIds, "uapclaw.gen_ai.response.prompt_token_ids"},
+		{UCGenAIResponseCompletionTokenIds, "uapclaw.gen_ai.response.completion_token_ids"},
+		{UCGenAIResponseLogprobs, "uapclaw.gen_ai.response.logprobs"},
+		{UCGenAIResponseParserResult, "uapclaw.gen_ai.response.parser_result"},
+		{UCGenAIResponseProviderMetadata, "uapclaw.gen_ai.response.provider_metadata"},
+		{UCGenAIResponseProviderContent, "uapclaw.gen_ai.response.provider_content"},
+		{UCGenAIInputMessageProvenance, "uapclaw.gen_ai.input.message_provenance"},
+		{UCGenAIReasoningTiming, "uapclaw.gen_ai.reasoning.timing"},
+		{UCGenAIResponseTotalLatencyMs, "uapclaw.gen_ai.response.total_latency_ms"},
+		{UCGenAIResponseTpotMs, "uapclaw.gen_ai.response.tpot_ms"},
+		{UCGenAIResponseTimeToFirstByteMs, "uapclaw.gen_ai.response.time_to_first_byte_ms"},
+		{UCGenAIResponseTimeToFirstTokenMs, "uapclaw.gen_ai.response.time_to_first_token_ms"},
+		{UCGenAIReasoningDurationMs, "uapclaw.gen_ai.reasoning.duration_ms"},
+		// stream 族（semconv.py:145-167）
+		{UCEventSequence, "uapclaw.event.sequence"},
+		{UCStreamKind, "uapclaw.stream.kind"},
+		{UCStreamText, "uapclaw.stream.text"},
+		{UCStreamToolCallArgumentsDelta, "uapclaw.stream.tool_call.arguments_delta"},
+		{UCStreamFrameEvent, "uapclaw.stream.chunk"},
+		{UCStreamOpenEvent, "uapclaw.stream.open"},
+		{UCStreamPhaseOpenEvent, "uapclaw.stream.phase.open"},
+		{UCStreamPhaseCloseEvent, "uapclaw.stream.phase.close"},
+		{UCStreamCloseEvent, "uapclaw.stream.close"},
+		{UCStreamPhaseFirstSequence, "uapclaw.stream.phase.first_sequence"},
+		{UCStreamPhaseLastSequence, "uapclaw.stream.phase.last_sequence"},
+		{UCStreamFrameCount, "uapclaw.stream.frame_count"},
+		// 轨迹补漏（semconv.py:39-97）
+		{UCTraceComplete, "uapclaw.trace.complete"},
+		{UCTraceForcedClose, "uapclaw.trace.forced_close"},
+		{UCSpanForcedClose, "uapclaw.span.forced_close"},
+		{UCSpanForcedCloseReason, "uapclaw.span.forced_close.reason"},
+		{UCToolResourceID, "uapclaw.tool.resource_id"},
+		{UCToolProtocol, "uapclaw.tool.protocol"},
+		{UCModelGroupID, "uapclaw.model_group.id"},
+		{UCModelGroupRouteID, "uapclaw.model_group.route_id"},
+		{UCRequestRetryCount, "uapclaw.request.retry_count"},
+		{UCContextOperationID, "uapclaw.context.operation.id"},
+		{UCCompactionNumber, "uapclaw.compaction.number"},
+		// agentteam 补漏（semconv.py:203-209）
+		{ATTeamLeader, "agentteam.team.leader"},
+		{ATTaskTag, "agentteam.task.tag"},
+		{ATTaskRecovered, "agentteam.task.recovered"},
+		{ATPlanApproved, "agentteam.plan.approved"},
+		{ATPlanSubmittedBy, "agentteam.plan.submitted_by"},
+		// deepagent 补漏（semconv.py:217）
+		{DATaskLoopEvent, "deepagent.task.loop_event"},
+		// 值常量（semconv.py:239）
+		{GenAIReasoningTimingUnmeasured, "unmeasured: non-streaming call"},
+	}
+	seen := map[string]bool{}
+	for _, c := range cases {
+		if c.got != c.want {
+			t.Errorf("扩展键漂移: got %q want %q", c.got, c.want)
+		}
+		if seen[c.got] {
+			t.Errorf("重复键: %q", c.got)
+		}
+		seen[c.got] = true
 	}
 }
