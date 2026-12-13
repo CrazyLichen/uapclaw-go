@@ -258,6 +258,11 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 		{ReqMethodSkillsTeamSkillsHubInstall, "skills.teamskillshub.install"},
 		{ReqMethodSkillsTeamSkillsHubPublish, "skills.teamskillshub.publish"},
 		{ReqMethodSkillsTeamSkillsHubDelete, "skills.teamskillshub.delete"},
+		{ReqMethodSkillsRetrievalStatus, "skills.retrieval.status"},
+		{ReqMethodSkillsRetrievalTree, "skills.retrieval.tree"},
+		{ReqMethodSkillsRetrievalIndexBuild, "skills.retrieval.index_build"},
+		{ReqMethodSkillsRetrievalIndexCancel, "skills.retrieval.index_cancel"},
+		{ReqMethodSkillsRetrievalSearch, "skills.retrieval.search"},
 		{ReqMethodSkillsEvolutionStatus, "skills.evolution.status"},
 		{ReqMethodSkillsEvolutionGet, "skills.evolution.get"},
 		{ReqMethodSkillsEvolutionSave, "skills.evolution.save"},
@@ -335,9 +340,10 @@ func TestReqMethod常量值与Python对齐(t *testing.T) {
 			t.Errorf("常量值 = %q, want %q", tt.got, tt.want)
 		}
 	}
-	// 验证测试覆盖全部 158 个常量（151 + lifecycle 对齐批新增 7 + session.get_metadata 等 2）
-	if len(tests) != 160 {
-		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 160", len(tests))
+	// 验证测试覆盖全部 163 个常量（151 + lifecycle 7 + session.get_metadata 2
+	// + skills.retrieval 五 handler 5）
+	if len(tests) != 165 {
+		t.Errorf("Python 对齐测试覆盖 %d 个常量，want 165", len(tests))
 	}
 }
 

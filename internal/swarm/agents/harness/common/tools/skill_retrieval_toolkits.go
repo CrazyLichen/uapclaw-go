@@ -18,6 +18,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/discovery"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony/skill_retrieval"
 	skillruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
 )
 
@@ -794,11 +795,25 @@ func (t *SkillRetrievalToolkit) maybeAutoBuild(autoBuildIndex bool, configuredSe
 	}
 }
 
-// startBackgroundIndexBuild 后台构建（Python _start_background_index_build；
-// SkillTaxonomyRuntime ⤴️16.5——当前恒走 import 失败等价分支：日志告警，
-// 会话保持冻结降级，auto_build_result 保持 nil）。
+// startBackgroundIndexBuild 后台构建（对齐 _start_background_index_build：
+// SkillTaxonomyRuntime 启动；批三接线——原 ⤴️16.5 桩按规则 8 删除）。
 func (t *SkillRetrievalToolkit) startBackgroundIndexBuild(artifactRoot string) {
-	autoBuildWarn(nil)
+	runtime, err := skillretrieval.NewSkillTaxonomyRuntime(
+		func() []discovery.SkillRecord {
+			records, err := t.CurrentIndexRecords()
+			if err != nil {
+				return nil
+			}
+			return records
+		},
+		artifactRoot,
+		t.configBase,
+	)
+	if err != nil {
+		autoBuildWarn(err)
+		return
+	}
+	t.autoBuildResult = runtime.StartBuild(false)
 }
 
 // sessionRecordsFn 静态记录集 → RecordsProvider。
@@ -1058,4 +1073,25 @@ func asAnyMap(value any) map[string]any {
 		return m
 	}
 	return nil
+}
+
+// init 批三 hook 注入：skill 包 SkillRetrievalHooks 绑定 tools 实现
+// （Python skill_manager 延迟 import toolkits 的运行时绑定等价，D-L12）。
+func init() {
+	skillruntime.SkillRetrievalHooks.IsEnabled = func(configBase map[string]any) bool {
+		return IsSkillRetrievalEnabled(configBase)
+	}
+	skillruntime.SkillRetrievalHooks.ArtifactRoot = func(configBase map[string]any) string {
+		return SkillRetrievalArtifactRoot(configBase)
+	}
+	skillruntime.SkillRetrievalHooks.ResolveStrategy = func(enabled bool, candidateScale, layout, indexState string) string {
+		return ResolveSkillRetrievalStrategy(enabled, candidateScale, layout, indexState)
+	}
+	skillruntime.SkillRetrievalHooks.NewSearchToolkit = func(skillDirs []string, disabledSkills func() []string, sourceByName map[string]string) (skillruntime.SkillIndexRunner, error) {
+		return NewSkillRetrievalToolkit(ToolkitOptions{
+			SkillDirectories: SkillDirectoriesProvider(func() []string { return skillDirs }),
+			DisabledSkills:   DisabledSkillsProvider(disabledSkills),
+			SourceByName:     SkillSourcesProvider(func() map[string]string { return sourceByName }),
+		})
+	}
 }

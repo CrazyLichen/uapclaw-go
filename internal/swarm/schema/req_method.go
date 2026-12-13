@@ -435,6 +435,16 @@ const (
 	ReqMethodSkillsTeamSkillsHubPublish ReqMethod = "skills.teamskillshub.publish"
 	// ReqMethodSkillsTeamSkillsHubDelete TeamSkillsHub 删除
 	ReqMethodSkillsTeamSkillsHubDelete ReqMethod = "skills.teamskillshub.delete"
+	// ReqMethodSkillsRetrievalStatus 检索索引状态
+	ReqMethodSkillsRetrievalStatus ReqMethod = "skills.retrieval.status"
+	// ReqMethodSkillsRetrievalTree 检索树
+	ReqMethodSkillsRetrievalTree ReqMethod = "skills.retrieval.tree"
+	// ReqMethodSkillsRetrievalIndexBuild 构建检索索引
+	ReqMethodSkillsRetrievalIndexBuild ReqMethod = "skills.retrieval.index_build"
+	// ReqMethodSkillsRetrievalIndexCancel 取消索引构建
+	ReqMethodSkillsRetrievalIndexCancel ReqMethod = "skills.retrieval.index_cancel"
+	// ReqMethodSkillsRetrievalSearch 检索技能
+	ReqMethodSkillsRetrievalSearch ReqMethod = "skills.retrieval.search"
 	// ReqMethodSkillsEvolutionStatus 技能进化状态
 	ReqMethodSkillsEvolutionStatus ReqMethod = "skills.evolution.status"
 	// ReqMethodSkillsEvolutionGet 获取技能进化
