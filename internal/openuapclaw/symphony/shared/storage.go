@@ -1,6 +1,7 @@
 package shared
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -349,4 +350,115 @@ func sortedKeys(m map[string]string) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// UploadLocalDirToS3 本地目录上传（对齐 storage.py:106 upload_local_dir_to_s3：
+// 递归文件按相对路径 put_object；四组 (signing, addressing) 尝试矩阵，
+// retryable 错误（XAmzContentSHA256Mismatch/VirtualHostDomainRequired）换组
+// 重试，其余直抛）。
+func UploadLocalDirToS3(ctx context.Context, localDir, baseURI string) error {
+	info, err := os.Stat(localDir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("not a directory: %s", localDir)
+	}
+	primarySigning := resolvePayloadSigning()
+	primaryAddressing := resolveAddressingStyle()
+	alternativeAddressing := "path"
+	if primaryAddressing == "virtual" {
+		alternativeAddressing = "virtual"
+	}
+	type clientKey struct {
+		signing bool
+		style   string
+	}
+	clients := map[clientKey]*s3.Client{}
+	getClient := func(signing bool, style string) (*s3.Client, error) {
+		key := clientKey{signing, style}
+		if client, ok := clients[key]; ok {
+			return client, nil
+		}
+		signingVal := signing
+		client, err := CreateS3Client(ctx, &signingVal, style)
+		if err != nil {
+			return nil, err
+		}
+		clients[key] = client
+		return client, nil
+	}
+
+	var filePaths []string
+	err = filepath.Walk(localDir, func(path string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() {
+			filePaths = append(filePaths, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	sort.Strings(filePaths)
+	for _, path := range filePaths {
+		relative, err := filepath.Rel(localDir, path)
+		if err != nil {
+			return err
+		}
+		relative = strings.ReplaceAll(relative, "\\", "/")
+		payload, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		destinationURI, err := JoinS3URI(baseURI, relative)
+		if err != nil {
+			return err
+		}
+		location, err := ParseS3URI(destinationURI, true)
+		if err != nil {
+			return err
+		}
+		attempts := [][2]any{
+			{primarySigning, primaryAddressing},
+			{!primarySigning, primaryAddressing},
+			{primarySigning, alternativeAddressing},
+			{!primarySigning, alternativeAddressing},
+		}
+		var lastError error
+		for _, attempt := range attempts {
+			signing := attempt[0].(bool)
+			style := attempt[1].(string)
+			client, cerr := getClient(signing, style)
+			if cerr != nil {
+				return cerr
+			}
+			_, perr := client.PutObject(ctx, &s3.PutObjectInput{
+				Bucket: &location.Bucket, Key: &location.Key, Body: bytes.NewReader(payload)})
+			if perr == nil {
+				lastError = nil
+				break
+			}
+			if !isRetryablePutError(perr) {
+				return perr
+			}
+			lastError = perr
+		}
+		if lastError != nil {
+			return lastError
+		}
+	}
+	return nil
+}
+
+// isRetryablePutError 可重试 put 错误判定（对齐 _is_retryable_put_error）。
+func isRetryablePutError(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := err.Error()
+	return strings.Contains(text, "XAmzContentSHA256Mismatch") ||
+		strings.Contains(text, "VirtualHostDomainRequired")
 }
