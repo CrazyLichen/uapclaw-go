@@ -24,7 +24,7 @@ import (
 //
 // 用法（必须配对，同一协程以使上下文传播进 runner 的 LLM 调用）：
 //
-//	handle := OpenAgentRunSpan(sessionID, mode, ...)
+//	ctx, handle := OpenAgentRunSpan(ctx, sessionID, mode, ...)
 //	defer CloseAgentRunSpan(handle, sessionID, &answer, err, "", "")
 
 // RunSubject 单 agent 运行执行主体的轻量投影。
@@ -63,9 +63,9 @@ func BuildRunSpanName(mode, sessionID string) string {
 // Python: open_agent_run_span（run_span.py:69-175）。返回不透明句柄供
 // CloseAgentRunSpan 使用；tracing 未开 / provider 未初始化时返回 nil（关闭为
 // no-op）。属性对齐 Python base_attributes。
-func OpenAgentRunSpan(sessionID, mode, requestID, runID, turnID string, turnNumber int, subject *RunSubject) trace.Span {
+func OpenAgentRunSpan(ctx context.Context, sessionID, mode, requestID, runID, turnID string, turnNumber int, subject *RunSubject) (context.Context, trace.Span) {
 	if !IsInitialized() || !IsTracingEnabled() {
-		return nil
+		return ctx, nil
 	}
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -116,8 +116,10 @@ func OpenAgentRunSpan(sessionID, mode, requestID, runID, turnID string, turnNumb
 		attrs = append(attrs, attribute.Int(obs.OJTurnNumber, turnNumber))
 	}
 
-	_, span := tracer.Start(
-		context.Background(),
+	// ctx 携带 root span 下传（Python contextvar 自动继承的 Go 等价物，
+	// 偏差 spec D-7）：回调 handler / rail 的 parent 解析经 ctx 读到根。
+	spanCtx, span := tracer.Start(
+		ctx,
 		name,
 		trace.WithAttributes(attrs...),
 		trace.WithSpanKind(trace.SpanKindServer),
@@ -128,7 +130,7 @@ func OpenAgentRunSpan(sessionID, mode, requestID, runID, turnID string, turnNumb
 	obs.SetCurrentSessionID(sessionID)
 	RegisterRunRootSpan(span, sessionID)
 	logger.Info(logComponent).Str("name", name).Msg("[AgentObservability] root span opened")
-	return span
+	return spanCtx, span
 }
 
 // StampRunOutput 把运行最终答案写到根 span 作为迹线输出。
@@ -191,7 +193,13 @@ func CloseAgentRunSpan(handle trace.Span, sessionID string, output *string, err 
 		handle.RecordError(err)
 	}
 	resolvedType := errorTypeName(err)
-	resolvedMessage := err.Error()
+	// err 可能为 nil（正常收口）：nil interface 不能直接调 Error()（历史
+	// 潜伏缺陷，首个真实调用方 err=nil 即触发 panic 被 recover 吞掉，root
+	// span 永不 End 也就永不导出）。
+	resolvedMessage := ""
+	if err != nil {
+		resolvedMessage = err.Error()
+	}
 	if err == nil {
 		resolvedType = strings.TrimSpace(errorType)
 		resolvedMessage = strings.TrimSpace(errorMessage)
