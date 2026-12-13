@@ -659,6 +659,15 @@ func (h *OtelCallbackHandler) OnAgentInvokeInput(ctx context.Context, data *cb.G
 	}
 	// Python: push_agent_span(agent_id, span)
 	spanState.PushAgentSpan(agentID, agentSpan)
+	// 关联属性载体登记（Python 的 _propagate_session_context 从 agent span
+	// 属性读取 GEN_AI_AGENT_*；Go 的 span 不可回读，写入侧同步登记——偏差 spec §4）
+	spanState.SetCorrelation(GenAIAgentID, attribute.StringValue(agentID))
+	spanState.SetCorrelation(GenAIAgentName, attribute.StringValue(agentID))
+	if role != "" {
+		spanState.SetCorrelation(ATAgentRole, attribute.StringValue(role))
+	}
+	// Python: current 槽位（get_current_agent_span）——Go 以 "current" 槽承载
+	spanState.PushAgentSpan("current", agentSpan)
 	return nil
 }
 
@@ -677,6 +686,8 @@ func (h *OtelCallbackHandler) OnAgentInvokeOutput(ctx context.Context, data *cb.
 	if span == nil {
 		return nil
 	}
+	// current 槽位同步弹出（get_current_agent_span 归零）
+	spanState.PopAgentSpan("current")
 	// Python: span.set_attribute(AT_AGENT_OUTPUT, redact_completion(output, self._config))
 	span.SetAttributes(attribute.String(ATAgentOutput, RedactCompletion(data.Result, h.config)))
 	// Python: span.set_status(Status(StatusCode.OK))

@@ -17,7 +17,7 @@ import (
 // 该槽是请求材料而非对话：压缩重写对话但不重写请求材料，
 // 所以压缩产出的窗口保留前一个窗口的槽。
 // Python: trajectory_events.py:58
-const RequestSystemSlotPrefix = "openjiuwen:request-system-slot:"
+const RequestSystemSlotPrefix = "uapclaw:request-system-slot:"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // EmitNativeTrajectoryEvent 用父 span 的具体归属发出一条不可变 v2 事件。

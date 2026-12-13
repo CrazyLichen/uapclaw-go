@@ -795,3 +795,44 @@ func TestOnToolCallError_异常镜像结果文本(t *testing.T) {
 type assertError string
 
 func (e assertError) Error() string { return string(e) }
+
+// TestPropagateSessionContext_关联传播 22.4：agent span 关联属性向 LLM 子
+// span 传播（_propagate_session_context，callback_handler.py:2186-2235）。
+func TestPropagateSessionContext_关联传播(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	// 根会话关联（宿主开根 span 时登记）
+	spanState.SetCorrelation(GenAIConversationID, attribute.StringValue("sess-1"))
+	// agent span 打开并登记关联
+	handler.OnAgentInvokeInput(ctx, &cb.GlobalAgentEventData{
+		Event:   cb.GlobalAgentInvokeInput,
+		AgentID: "planner",
+	})
+	// 其后打开的 LLM span 应带 agent 关联属性
+	handler.OnLLMInvokeInput(ctx, &cb.LLMCallEventData{
+		Event:     cb.LLMInvokeInput,
+		ModelName: "m",
+		Messages:  []any{map[string]any{"role": "user", "content": "q"}},
+	})
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	state.Span.End()
+	spans := recorder.Ended()
+	// agent span 未关闭不入 Ended，只找 llm span
+	var llmSpan sdktrace.ReadOnlySpan
+	for _, s := range spans {
+		if s.Name() == "chat m" {
+			llmSpan = s
+		}
+	}
+	require.NotNil(t, llmSpan)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range llmSpan.Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Equal(t, "planner", attrs[GenAIAgentID].AsString())
+	assert.Equal(t, "planner", attrs[GenAIAgentName].AsString())
+	assert.Equal(t, "sess-1", attrs[GenAIConversationID].AsString())
+}
