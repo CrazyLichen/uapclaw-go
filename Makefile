@@ -35,12 +35,16 @@ build:
 # 构建前端产物（对齐 Python `npm run build`，产物经 go:embed 进二进制）
 #
 # 独立目标而非 build 的依赖：build 保持快速，需要带真前端的二进制时先跑本目标。
-# dist/ 产物不入库（仅 .gitkeep），未构建的二进制里前端是空壳（仅 Warn 提示），
+# dist/ 产物不入库（仅 .gitkeep 占位），未构建的二进制里前端是空壳（仅 Warn 提示），
 # CI 在 go build 之前串本目标，因此发布产物自带前端。
+#
+# 全新构建语义（2026-12-13 用户裁决）：每次打包先清空 dist（保留 .gitkeep 占位）
+# 与 vite 缓存再构建——npm ci 本身重装 node_modules；vite 侧 emptyOutDir:false
+# （见 vite.config.ts build 段注释，防止误删 .gitkeep 占位），清理由本目标负责。
 web-build:
 	@command -v npm >/dev/null 2>&1 || { echo "缺少 npm，请先安装 Node.js（建议 20+）"; exit 1; }
-	cd $(FRONTEND_DIR) && npm ci && npm run build
-	@echo "前端构建完成：$(FRONTEND_DIR)/dist"
+	cd $(FRONTEND_DIR) && rm -rf dist && mkdir -p dist && touch dist/.gitkeep && rm -rf node_modules/.vite node_modules/.cache && npm ci && npm run build
+	@echo "前端构建完成：$(FRONTEND_DIR)/dist（全新构建）"
 
 # 仅构建主程序
 build-cli:

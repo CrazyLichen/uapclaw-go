@@ -11,7 +11,10 @@ import "embed"
 //
 // all: 前缀必须：dist 产物不入库（2026-12-11 用户拍板），未构建时目录里只有
 // .gitkeep——普通 embed 模式跳过点开头文件，会因无可匹配文件直接编译失败。
-// 未构建的二进制里前端是空壳（resolveDist 按占位语义 Warn，提示 make web-build）。
+// .gitkeep 占位与全新构建语义配套（2026-12-13）：Makefile web-build 清空 dist
+// 时保留该文件，vite 侧 emptyOutDir:false 防止构建误删（曾致 fresh clone 编译
+// 失败）。未构建的二进制里前端是空壳（resolveDist 按占位语义 Warn，提示
+// make web-build）。
 //
 //go:embed all:frontend/dist
 var frontendDist embed.FS

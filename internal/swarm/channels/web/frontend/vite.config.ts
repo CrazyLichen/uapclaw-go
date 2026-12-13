@@ -1861,6 +1861,11 @@ export default defineConfig(({ mode }) => ({
   base: process.env.ELECTRON === 'true' ? './' : loadEnv(mode, process.cwd(), '').VITE_BASE_PATH?.trim() || '/',
   plugins: [suppressWsProxySocketErrors(), devWsTrafficLogger(), devFileContentApi(), react(), svgr()],
   build: {
+    // 全新构建由 Makefile web-build 负责（构建前手动清空 dist，保留 .gitkeep
+    // 占位）。这里必须 emptyOutDir:false：vite 默认清空 outDir 会把 dist/.gitkeep
+    // 一并删掉——go:embed all:frontend/dist 依赖该占位文件保证 fresh clone 可
+    // 编译（2026-12-13 修复：.gitkeep 曾被构建误删）。
+    emptyOutDir: false,
     rollupOptions: {
       // 双入口：主应用 + 下载气泡页（Electron 以独立 WebContentsView 悬浮加载）。
       input: {
