@@ -128,8 +128,8 @@ func (s *GraphRecallBenchSuite) SetupSuite() {
 	_ = os.MkdirAll(s.dataDir, 0o755)
 	cfgDir := filepath.Join(s.dataDir, "config")
 	_ = os.MkdirAll(cfgDir, 0o755)
-	// chat = ark doubao-seed-2-1-lite（智谱免费档账号级 RPM 过低实测 51 连 429，
-	// 抽取批量不可用）；embedding = ark coding（doubao-embedding-vision，限速需步调）
+	// chat = 智谱免费档 glm-4.5-flash（零成本；65s 步调可过其账号 RPM——
+	// 12:39 beam 全量一轮成功先例）；embedding = ark coding（doubao-embedding-vision）
 	embJSON, embOK := arkEmbedCfgEmbedding()
 	if !embOK {
 		s.T().Skip("ARK_CODING_API_KEY 未注入，跳过实测")
@@ -143,11 +143,11 @@ embed:
 models:
   defaults:
     - model_client_config:
-        model_name: doubao-seed-2-1-lite-260915
+        model_name: glm-4.5-flash
         client_provider: OpenAI
-        api_key: %s
-        api_base: %s
-        verify_ssl: false
+        api_key: 248437165669436c974ec48bb225ea46.1TijBhebTLsPkzuc
+        api_base: https://open.bigmodel.cn/api/paas/v4
+        verify_ssl: true
         timeout: 180
         stream_first_chunk_timeout: 150
         stream_idle_timeout: 90
@@ -155,9 +155,7 @@ models:
 `, s.dataDir,
 		extractJSONField(embJSON, "api_key"),
 		extractJSONField(embJSON, "base_url"),
-		extractJSONField(embJSON, "model_name"),
-		extractJSONField(embJSON, "api_key"),
-		extractJSONField(embJSON, "base_url"))
+		extractJSONField(embJSON, "model_name"))
 	require.NoError(s.T(), os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(yaml), 0o644))
 	s.T().Setenv(pathutil.EnvDataDir, s.dataDir)
 	s.T().Setenv("UAPCLAW_NO_BROWSER", "1")
@@ -240,7 +238,7 @@ func (s *GraphRecallBenchSuite) setupBenchKB(kbID, kind, strategy string) {
 		s.T().Skip("ARK_CODING_API_KEY 未注入，跳过实测")
 	}
 	cfgJSON := fmt.Sprintf(
-		`{"graph_strategy":%q,"chunker":{"chunk_size":2048,"chunk_overlap":100},"retrieval":{"index_type":"hybrid","use_generated_questions":false}}`,
+		`{"graph_strategy":%q,"chunker":{"chunk_size":6144,"chunk_overlap":200},"retrieval":{"index_type":"hybrid","use_generated_questions":false}}`,
 		strategy)
 	rid := s.env.Send("kb.kb.create", map[string]any{
 		"id": kbID, "name": "召回实测-" + kbID, "type": kind, "config_json": cfgJSON,
