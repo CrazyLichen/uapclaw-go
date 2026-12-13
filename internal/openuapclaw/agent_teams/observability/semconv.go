@@ -54,6 +54,8 @@ const (
 	ATTeamName = "agentteam.team.name"
 	// ATTeamDisplayName agentteam.team.display_name 属性键
 	ATTeamDisplayName = "agentteam.team.display_name"
+	// ATTeamID agentteam.team.id 属性键（Python semconv.py:179 AT_TEAM_ID，22.3 W4 补齐）
+	ATTeamID = "agentteam.team.id"
 	// ATEventType agentteam.event_type 属性键
 	ATEventType = "agentteam.event_type"
 	// ATAgentID agentteam.agent.id 属性键

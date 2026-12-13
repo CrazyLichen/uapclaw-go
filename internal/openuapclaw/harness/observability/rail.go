@@ -139,6 +139,19 @@ func CollectDecoration(cbc *agentinterfaces.AgentCallbackContext) *AgentSpanDeco
 	if d, ok := cbc.Extra()[decorationCtxKeyDecoration].(*AgentSpanDecoration); ok {
 		return d
 	}
+	// 22.3 W4：团队身份装饰（agent_teams/observability 的 teamSpanDecoration）经
+	// 鸭子接口识别——跨包装别不可行（harness/observability 反向依赖该包）。
+	if c, ok := cbc.Extra()[decorationCtxKeyDecoration].(interface {
+		DecorationAttributes() []attribute.KeyValue
+		DecorationInputKeys() []string
+		DecorationOutputKeys() []string
+	}); ok {
+		return &AgentSpanDecoration{
+			Attributes:          c.DecorationAttributes(),
+			InputAttributeKeys:  c.DecorationInputKeys(),
+			OutputAttributeKeys: c.DecorationOutputKeys(),
+		}
+	}
 	return &AgentSpanDecoration{}
 }
 

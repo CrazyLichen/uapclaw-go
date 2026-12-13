@@ -21,6 +21,9 @@
 //	├── context_compression_bridge.go # 压缩观测桥（context_compression_handler.py）
 //	├── callback_handler.go  # OtelCallbackHandler
 //	├── monitor_handler.go   # OtelTeamMonitorHandler
+//	├── team_rail.go         # TeamObservabilityRail 团队身份轨（22.3 W4）
+//	├── team_span_registry.go # team span 包级注册表（22.3 W4）
+//	├── root_span.go         # 运行根 span 注册表三元组（22.2/22.3a）
 //	├── demand.go            # 全局 trajectory span processor 单例面（15.16c）
 //	├── otlp_codec.go        # 单 span OTLP JSON 编码（枚举整数化 + hex id，22.2）
 //	├── file_exporter.go     # 按天 JSONL 文件导出器与惰性保留清理（22.2）

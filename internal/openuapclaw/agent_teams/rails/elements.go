@@ -2,6 +2,7 @@ package rails
 
 import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	teamobservability "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/rails/reliability"
 	reliabilitycore "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/rails/reliability/core"
 	atschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/schema"
@@ -443,12 +444,9 @@ func buildTeamSkillUseRail(params map[string]any, ctx hschema.BuildContextInterf
 	return nil, nil
 }
 
-// buildTeamObservabilityRail 占位工厂：团队可观测性轨的 Go 实现未落地。
-//
-// ⤵️ 归属领域二十二（trajectory v2）。
+// buildTeamObservabilityRail 团队可观测性轨工厂（22.3 W4，替换占位）。
+// Python: maybe_team_observability_rail（agent_teams/observability/rail.py:217-224）——
+// 未初始化返回 nil，上游按未挂载处理。
 func buildTeamObservabilityRail(params map[string]any, ctx hschema.BuildContextInterface) (any, error) {
-	logger.Warn(logComponent).
-		Str("rail_type", TeamObservability).
-		Msg("team observability rail provider is not implemented; skipping")
-	return nil, nil
+	return teamobservability.MaybeTeamObservabilityRail(), nil
 }
