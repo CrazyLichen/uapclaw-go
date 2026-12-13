@@ -3,11 +3,9 @@ package runtime
 // subtree.go 对齐 subtree.py：DefaultCurrentSubtreeProvider 与渐进检索树
 // 构建纯函数族。
 //
-// 范围拍板（批二方案 B）：GetCurrentSubtree 的 fragment 渲染依赖
-// render/disclosure.build_exposed_fragment——挂 ⤴️16.5 回填；当前实现返回
-// 空片段占位（selectable_targets 为空），调用方（toolkit branch_explore）
-// 走降级文案。build_progressive_root/choices_cache_key/freeze_progressive_root
-// 纯函数族全量对齐。
+// 批三回填（拍板 B 兑现）：GetCurrentSubtree 接 render.BuildExposedFragment
+// 真实现（原降级占位按规则 8 删除）；build_progressive_root/choices_cache_key/
+// freeze_progressive_root 纯函数族全量对齐。
 
 import (
 	"crypto/sha256"
@@ -18,12 +16,13 @@ import (
 	"sync"
 
 	commonmodels "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime/render"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // DefaultCurrentSubtreeProvider 默认子树提供器（对齐 DefaultCurrentSubtreeProvider
-// frozen dataclass；fragment 渲染 ⤴️16.5）。
+// frozen dataclass）。
 type DefaultCurrentSubtreeProvider struct {
 	// Config 渐进检索配置
 	Config *ProgressiveRetrieverConfig
@@ -41,7 +40,7 @@ func nodeCacheKey(node *commonmodels.RetrieverNode, branchPath []string) string 
 }
 
 // GetCurrentSubtree 取当前子树（对齐 get_current_subtree：缓存命中直返；
-// 未命中构建——build_exposed_fragment ⤴️16.5，当前返回空片段占位）。
+// 未命中经 render.BuildExposedFragment 构建）。
 func (p *DefaultCurrentSubtreeProvider) GetCurrentSubtree(cursor *SearchCursor) *CurrentSubtree {
 	cacheKey := nodeCacheKey(cursor.Node, cursor.BranchPath)
 	if p.Cache != nil {
@@ -66,12 +65,26 @@ func (p *DefaultCurrentSubtreeProvider) GetCurrentSubtree(cursor *SearchCursor) 
 			}
 		}
 	}
-	// build_exposed_fragment 挂 ⤴️16.5：当前降级为空片段占位
-	fragment := &ExposedFragment{}
+	fragment := render.BuildExposedFragment(
+		cursor.Node,
+		cursor.BranchPath,
+		render.DisclosureConfig{
+			MaxExposureDepthPerCall:     maxInt(0, p.Config.MaxExposureDepthPerCall),
+			ExposureThreshold:           maxInt(0, p.Config.ExposureThreshold),
+			CompactBoundaryCodesEnabled: p.Config.CompactBoundaryCodesEnabled,
+			CompactBoundaryCodebook:     p.Config.CompactBoundaryCodebook,
+			FlattenFullTreeInPrompt:     p.Config.FlattenFullTreeInPrompt,
+		},
+		p.SubtreeItemCount,
+	)
+	var selectableTargets []*SelectableTarget
+	for _, resolution := range fragment.CodeToResolution {
+		selectableTargets = append(selectableTargets, &SelectableTarget{Resolution: resolution})
+	}
 	subtree := &CurrentSubtree{
 		Cursor:            cursor,
 		Fragment:          fragment,
-		SelectableTargets: nil,
+		SelectableTargets: selectableTargets,
 	}
 	if p.Cache != nil {
 		if p.CacheLock == nil {
@@ -253,4 +266,12 @@ func pyOr(s, def string) string {
 		return s
 	}
 	return def
+}
+
+// maxInt 大值。
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
