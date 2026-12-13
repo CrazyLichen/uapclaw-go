@@ -28,8 +28,6 @@ type LlmSpanState struct {
 	// LastChunkNs 最近一个 stream chunk 的单调时间（0 表示未到达）
 	// Python: last_chunk_ns
 	LastChunkNs int64
-	// ChunkCount stream chunk 计数
-	ChunkCount int
 	// StreamEventSequence 附加流事件的序号
 	// Python: stream_event_sequence
 	StreamEventSequence int
@@ -138,13 +136,6 @@ var (
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-
-// NextChunkSeq 递增并返回下一个 chunk 序号。
-// Python: LlmSpanState.next_chunk_seq()
-func (s *LlmSpanState) NextChunkSeq() int {
-	s.ChunkCount++
-	return s.ChunkCount
-}
 
 // InitSpanState 创建新的 OtelSpanState 实例，并注册到全局注册表。
 // Python: _llm_span_stack = ContextVar(default=[]) 等 3 个

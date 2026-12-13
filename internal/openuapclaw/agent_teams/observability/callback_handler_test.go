@@ -269,11 +269,13 @@ func TestOtelCallbackHandler_OnLLMStreamOutput_记录chunk(t *testing.T) {
 	}
 	handler.OnLLMStreamOutput(ctx, outputData)
 
-	// 栈顶应有 span 且 FirstChunkNs 已被设置
+	// 栈顶应有 span 且 FirstChunkNs 已被设置；帧计数走 stream_event_sequence
+	//（Python 已废除 llm.chunk span 事件，帧走 phase 标记，22.4 对齐）
 	state := spanState.PopLlmSpanState(true)
 	require.NotNil(t, state)
 	assert.NotEqual(t, int64(0), state.FirstChunkNs)
-	assert.GreaterOrEqual(t, state.ChunkCount, 1)
+	assert.Equal(t, 1, state.StreamEventSequence)
+	assert.True(t, state.StreamOpened)
 	state.Span.End()
 }
 
@@ -663,4 +665,56 @@ func TestCloseLlmSpan_响应侧属性齐套(t *testing.T) {
 	// 白名单过滤：system_fingerprint 存活，raw_secret 不落属性
 	assert.Contains(t, attrs[UCGenAIResponseProviderMetadata].AsString(), "fp1")
 	assert.NotContains(t, attrs[UCGenAIResponseProviderMetadata].AsString(), "raw_secret")
+}
+
+// TestOnLLMStreamOutput_流式时延与phase标记 22.4：TTFC/TTFT/TPOT 与
+// stream phase 事件对齐（callback_handler.py:566-606 / :1441-1626）。
+func TestOnLLMStreamOutput_流式时延与phase标记(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnLLMStreamInput(ctx, &cb.LLMCallEventData{Event: cb.LLMStreamInput, ModelName: "m1"})
+	// TTFB
+	handler.OnLLMResponseStarted(ctx, &cb.LLMCallEventData{})
+	// 两个携带输出的 chunk
+	handler.OnLLMStreamOutput(ctx, &cb.LLMCallEventData{
+		Event:    cb.LLMStreamOutput,
+		Response: llmschema.NewAssistantMessageChunk("你"),
+	})
+	handler.OnLLMStreamOutput(ctx, &cb.LLMCallEventData{
+		Event:    cb.LLMStreamOutput,
+		Response: llmschema.NewAssistantMessageChunk("好"),
+	})
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	// 模拟 token 窗口（TPOT 需要 first/last token + output tokens>1）
+	state.FirstTokenNs = state.StartNs + 2_000_000
+	state.LastTokenNs = state.StartNs + 6_000_000
+	handler.recordUsageAttrs(state, &llmschema.UsageMetadata{InputTokens: 10, OutputTokens: 5})
+	handler.closeLlmSpan(ctx, state, llmschema.NewAssistantMessage("你好"))
+	state.Span.End()
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	// TTFB / TTFT 已发射
+	assert.NotZero(t, attrs[UCGenAIResponseTimeToFirstByteMs].AsFloat64())
+	assert.NotZero(t, attrs[UCGenAIResponseTimeToFirstTokenMs].AsFloat64())
+	// TTFC 标准秒键已发射
+	assert.NotZero(t, attrs[GenAIResponseTimeToFirstChunk].AsFloat64())
+	// TPOT = (6-2)ms / (5-1) = 1ms
+	assert.InDelta(t, 1.0, attrs[UCGenAIResponseTpotMs].AsFloat64(), 1e-6)
+	// phase 标记：open + phase.open（text-delta）… close 由收尾写
+	var events []string
+	for _, e := range spans[0].Events() {
+		events = append(events, e.Name)
+	}
+	assert.Contains(t, events, UCStreamOpenEvent)
+	assert.Contains(t, events, UCStreamPhaseOpenEvent)
+	assert.Contains(t, events, UCStreamPhaseCloseEvent)
+	assert.Contains(t, events, UCStreamCloseEvent)
 }

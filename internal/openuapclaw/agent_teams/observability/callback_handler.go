@@ -276,30 +276,170 @@ func (h *OtelCallbackHandler) OnLLMStreamOutput(ctx context.Context, data *cb.LL
 	if spanState == nil {
 		return nil
 	}
-	// Python: state = pop_llm_span_state(peek=True)
+	// Python: state = get_current_llm_span() → span.otel_llm_state（peek）
 	state := spanState.PopLlmSpanState(true)
-	if state == nil {
+	if state == nil || !state.Span.IsRecording() {
 		return nil
 	}
-	// Python: seq = state.next_chunk_seq()
-	seq := state.NextChunkSeq()
-	// Python: 首个 chunk 记录 TTFC（标准键以秒为单位）
+	chunk := data.Response
+	nowNs := time.Now().UnixNano()
+	// Python: 首个 chunk 记录 TTFC（标准键以秒为单位；块可能是纯 framing）
 	if state.FirstChunkNs == 0 {
-		state.FirstChunkNs = time.Now().UnixNano()
-		ttfcSec := float64(state.FirstChunkNs-state.StartNs) / 1e9
-		// Python: state.span.set_attribute(GEN_AI_RESPONSE_TIME_TO_FIRST_CHUNK, ttfc_ms / 1000.0)
-		state.Span.SetAttributes(attribute.Float64(GenAIResponseTimeToFirstChunk, ttfcSec))
+		state.FirstChunkNs = nowNs
+		state.Span.SetAttributes(attribute.Float64(GenAIResponseTimeToFirstChunk,
+			float64(state.FirstChunkNs-state.StartNs)/1e9))
 	}
-	// Python: delta = _coerce_message_content(_message_content(chunk))
-	delta := coerceMessageContent(messageContent(data.Response))
-	// Python: state.span.add_event(name="llm.chunk", attributes={"seq": seq, "delta_chars": len(delta)})
-	state.Span.AddEvent("llm.chunk", trace.WithAttributes(
-		attribute.Int("seq", seq),
-		attribute.Int("delta_chars", len(delta)),
-	))
+	state.LastChunkNs = nowNs
+	// Python: 首块可能是纯 framing（prefill 完成前的 role-only delta），
+	// TTFT 等真正携带模型输出的块。
+	if c, ok := chunk.(*llmschema.AssistantMessageChunk); ok && c.CarriesOutputToken() {
+		if state.FirstTokenNs == 0 {
+			state.FirstTokenNs = nowNs
+			state.Span.SetAttributes(attribute.Float64(UCGenAIResponseTimeToFirstTokenMs,
+				float64(nowNs-state.StartNs)/1e6))
+		}
+		state.LastTokenNs = nowNs
+	}
+	delta := coerceMessageContent(messageContent(chunk))
+	// Python: reasoning 分帧计时（SDK chunk 无时间戳，monotonic_ns 是最佳点）
+	reasoningChunk := extractReasoningContent(chunk)
+	if reasoningChunk != "" {
+		nowNs = time.Now().UnixNano()
+		if state.ReasoningFirstNs == 0 {
+			state.ReasoningFirstNs = nowNs
+			state.ReasoningStartWallNs = time.Now().UnixNano()
+		}
+		state.ReasoningLastNs = nowNs
+	}
+	// Python: self._record_stream_event(state, chunk, delta, reasoning_chunk)
+	h.recordStreamEvent(state, chunk, delta, reasoningChunk)
 	// Python: self._maybe_record_response_attrs(state, chunk)
-	h.maybeRecordResponseAttrs(state, data.Response)
+	h.maybeRecordResponseAttrs(state, chunk)
 	return nil
+}
+
+// recordStreamEvent 发送一帧流事件并维护 span 的 phase 标记。
+// Python: callback_handler.py:1441-1478 _record_stream_event
+//（帧经 span_record_processor 的帧通道扇出——该处理器 Go 未移植，发布段
+// ⤵️ 22.6/22.9 登记；span 本体的 phase 标记本批完整落地）
+func (h *OtelCallbackHandler) recordStreamEvent(state *LlmSpanState, chunk any, textDelta, reasoningDelta string) {
+	sequence := state.StreamEventSequence
+	state.StreamEventSequence++
+	kind, _, toolCallID, toolName, _ := h.streamFrameFields(chunk, textDelta, reasoningDelta)
+	// Python: self._publish_stream_frame(...) —— 帧通道未移植，⤵️ 22.6/22.9
+	h.advanceStreamPhase(state, sequence, kind, toolCallID, toolName)
+}
+
+// streamFrameFields 把一次流式回调解析成一帧的字段。
+// Python: callback_handler.py:1479-1520 _stream_frame_fields
+// 返回：kind / text / tool_call_id / tool_name / arguments_delta
+func (h *OtelCallbackHandler) streamFrameFields(chunk any, textDelta, reasoningDelta string) (kind, text, toolCallID, toolName, argumentsDelta string) {
+	toolCalls := fieldOf(chunk, "tool_calls")
+	if reasoningDelta != "" {
+		return "reasoning-delta", redactCompletionFn(h.config)(reasoningDelta), "", "", ""
+	}
+	if hasToolCalls(toolCalls) {
+		var firstTool any
+		if items, ok := toolCalls.([]any); ok && len(items) > 0 {
+			firstTool = items[0]
+		} else {
+			firstTool = toolCalls
+		}
+		id := fieldOf(firstTool, "id")
+		name := fieldOf(firstTool, "name")
+		args := fieldOf(firstTool, "arguments")
+		if args != nil && args != "" {
+			argumentsDelta = redactCompletionFn(h.config)(coerceMessageContent(args))
+		}
+		if id != nil {
+			toolCallID = fmt.Sprintf("%v", id)
+		}
+		if name != nil {
+			toolName = fmt.Sprintf("%v", name)
+		}
+		return "tool-call-delta", "", toolCallID, toolName, argumentsDelta
+	}
+	if fieldOf(chunk, "usage_metadata") != nil && textDelta == "" {
+		return "usage", "", "", "", ""
+	}
+	if textDelta != "" {
+		text = redactCompletionFn(h.config)(textDelta)
+	}
+	return "text-delta", text, "", "", ""
+}
+
+// hasToolCalls 判断 tool_calls 字段是否非空。
+func hasToolCalls(v any) bool {
+	if v == nil {
+		return false
+	}
+	if items, ok := v.([]any); ok {
+		return len(items) > 0
+	}
+	return true
+}
+
+// advanceStreamPhase 让 span 的 phase 标记与帧流同步。
+// Python: callback_handler.py:1559-1596 _advance_stream_phase
+func (h *OtelCallbackHandler) advanceStreamPhase(state *LlmSpanState, sequence int, kind, toolCallID, toolName string) {
+	if kind == "usage" {
+		// Python: usage 不携带内容，不属于任何 phase
+		return
+	}
+	if !state.StreamOpened {
+		state.Span.AddEvent(UCStreamOpenEvent, trace.WithAttributes(attribute.Int(UCEventSequence, sequence)))
+		state.StreamOpened = true
+	}
+	// Python: 一次工具调用自成 phase——连续调用同类但工作不同，读者需要边界
+	samePhase := state.StreamPhase != nil &&
+		state.StreamPhase.Kind == kind &&
+		state.StreamPhase.ToolCallID == toolCallID
+	if samePhase {
+		state.StreamPhaseLastSequence = sequence
+		return
+	}
+	closeStreamPhase(state)
+	phaseAttrs := []attribute.KeyValue{
+		attribute.String(UCStreamKind, kind),
+		attribute.Int(UCStreamPhaseFirstSequence, sequence),
+	}
+	if toolCallID != "" {
+		phaseAttrs = append(phaseAttrs, attribute.String(GenAIToolCallID, toolCallID))
+	}
+	if toolName != "" {
+		phaseAttrs = append(phaseAttrs, attribute.String(GenAIToolName, toolName))
+	}
+	state.Span.AddEvent(UCStreamPhaseOpenEvent, trace.WithAttributes(phaseAttrs...))
+	state.StreamPhase = &StreamPhaseState{Kind: kind, ToolCallID: toolCallID}
+	state.StreamPhaseLastSequence = sequence
+}
+
+// closeStreamPhase 写刚结束 phase 的关闭标记。
+// Python: callback_handler.py:1597-1616 _close_stream_phase —— phase 只有在
+// 下一个 phase 开启或流结束（绝不可能是它自己的最后一帧）时才能确认关闭。
+func closeStreamPhase(state *LlmSpanState) {
+	if state.StreamPhase == nil {
+		return
+	}
+	phaseAttrs := []attribute.KeyValue{
+		attribute.String(UCStreamKind, state.StreamPhase.Kind),
+		attribute.Int(UCStreamPhaseLastSequence, state.StreamPhaseLastSequence),
+	}
+	if state.StreamPhase.ToolCallID != "" {
+		phaseAttrs = append(phaseAttrs, attribute.String(GenAIToolCallID, state.StreamPhase.ToolCallID))
+	}
+	state.Span.AddEvent(UCStreamPhaseCloseEvent, trace.WithAttributes(phaseAttrs...))
+	state.StreamPhase = nil
+}
+
+// closeStreamMarkers 关闭未决 phase 并标记帧流结束。
+// Python: callback_handler.py:1617-1626 _close_stream_markers
+func closeStreamMarkers(state *LlmSpanState) {
+	if !state.StreamOpened {
+		return
+	}
+	closeStreamPhase(state)
+	state.Span.AddEvent(UCStreamCloseEvent, trace.WithAttributes(attribute.Int(UCStreamFrameCount, state.StreamEventSequence)))
 }
 
 // OnLLMInvokeOutput LLM invoke 调用后：关闭 LLM span，可选生成 reasoning 子 span。
@@ -661,7 +801,8 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 func (h *OtelCallbackHandler) closeLlmSpan(ctx context.Context, state *LlmSpanState, response any) {
 	// Python: if not state.span.is_recording(): warn + return
 	// Go 的 trace.Span 无法查询 recording 态，恒继续（偏差 spec §4）。
-	// Python: self._close_stream_markers(state) —— 22.4 Task 6 流式段接线
+	// Python: self._close_stream_markers(state)
+	closeStreamMarkers(state)
 	// Python: raw_content / completion_text / reasoning_text
 	rawContent := messageContent(response)
 	completionText := coerceMessageContent(rawContent)

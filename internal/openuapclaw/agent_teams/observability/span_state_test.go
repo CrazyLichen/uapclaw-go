@@ -65,12 +65,12 @@ func TestLlmSpanStack_Peek(t *testing.T) {
 	assert.Equal(t, int64(1), peeked2.StartNs)
 }
 
-func TestLlmSpanState_NextChunkSeq(t *testing.T) {
+func TestLlmSpanState_StreamEventSequence(t *testing.T) {
 	s := &LlmSpanState{}
-	assert.Equal(t, 1, s.NextChunkSeq())
-	assert.Equal(t, 2, s.NextChunkSeq())
-	assert.Equal(t, 3, s.NextChunkSeq())
-	assert.Equal(t, 3, s.ChunkCount)
+	s.StreamEventSequence++
+	s.StreamEventSequence++
+	s.StreamEventSequence++
+	assert.Equal(t, 3, s.StreamEventSequence)
 }
 
 func TestToolSpanMap_PushPop(t *testing.T) {
