@@ -371,6 +371,13 @@ type DeepAdapter struct {
 	skillRetrievalPromptRail *commrails.SkillRetrievalPromptRail
 	// skillRetrievalSessionEnabled 构建期冻结的检索开关（persist 供体）
 	skillRetrievalSessionEnabled *bool
+	// sessionMcpReconcileStarted 首次 MCP reconcile 已开始（Python :2237/:2654
+	// mark_session_mcp_reconcile_started；读写均在会话锁内）。
+	sessionMcpReconcileStarted bool
+	// mcpPrewarmMu/mcpPrewarmRunning 预热幂等守卫（Python _mcp_prewarm_task
+	// done 判据的 Go 等价；task 句柄本身无消费方，只留运行标志）。
+	mcpPrewarmMu      sync.Mutex
+	mcpPrewarmRunning bool
 	// restoredSkillRetrievalProfile sidecar 恢复的 profile（nil=无恢复）
 	restoredSkillRetrievalProfile map[string]any
 	// initialSkillRetrievalModelName 初始请求模型名（Python :2156）
@@ -841,9 +848,8 @@ func (d *DeepAdapter) CreateInstance(ctx context.Context, configMap map[string]a
 	// 位置与上游一致：在便宜的 config-cache 段之后、model 构建之前。
 	// 先记下惰建所需的入参，供 EnsureInstance 复用。
 	//
-	// ⤵️ 上游此处还有 web channel 的 _start_mcp_prewarm()（fire-and-forget
-	//    预热 connected MCP 的进程级连接缓存）；Go 侧 MCP 生命周期尚未对齐，
-	//    随 R-6 一并回填。
+	// ✅ 上游此处还有 web channel 的 _start_mcp_prewarm()——已随 R-6 收尾批
+	//    回填（见 skipOwnInstanceBuild 分支内的 StartMcpPrewarm 调用）。
 	d.sessionInstanceConfig = configMap
 	d.sessionInstanceMode = mode
 	d.sessionInstanceSubMode = subMode
@@ -856,6 +862,11 @@ func (d *DeepAdapter) CreateInstance(ctx context.Context, configMap map[string]a
 		d.channelID = strings.TrimSpace(v)
 	}
 	if d.skipOwnInstanceBuild() {
+		// Python: interface_deep.py:13110-13121 —— web 渠道 root adapter
+		// 后台预热 connected MCP 的进程级连接缓存（fire-and-forget）。
+		if d.channelID == "web" && !d.isSessionScoped {
+			d.StartMcpPrewarm()
+		}
 		logger.Info(logComponent).
 			Str("mode", mode).
 			Str("sub_mode", subMode).
@@ -1361,7 +1372,7 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 		if d.externalHarnessBinding == nil {
 			chatParams := map[string]any{}
 			_ = jsonUnmarshalParams(req.Params, &chatParams)
-			if err := d.ReconcileSessionMcp(ctx, sid, ComputeChatSendMcpNeeded(chatParams)); err != nil {
+			if err := d.ReconcileSessionMcp(ctx, sid, ComputeChatSendMcpNeeded(chatParams), ChatModelName(chatParams)); err != nil {
 				return schema.NewAgentResponse(req.RequestID, req.ChannelID,
 					schema.WithResponseOK(false),
 					schema.WithPayload(map[string]any{"error": err.Error()}),
@@ -1697,7 +1708,7 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 			}
 			chatParams := map[string]any{}
 			_ = jsonUnmarshalParams(req.Params, &chatParams)
-			if err := d.ReconcileSessionMcp(ctx, streamSid, ComputeChatSendMcpNeeded(chatParams)); err != nil {
+			if err := d.ReconcileSessionMcp(ctx, streamSid, ComputeChatSendMcpNeeded(chatParams), ChatModelName(chatParams)); err != nil {
 				ch := make(chan *schema.AgentResponseChunk, 1)
 				ch <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
 					"event_type": "chat.error",

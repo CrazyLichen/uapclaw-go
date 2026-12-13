@@ -5,12 +5,23 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/resources_manager"
+	swarmtools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	mcpconfig "github.com/uapclaw/uapclaw-go/internal/swarm/common"
+	mcpruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/mcp"
+)
+
+// 预热常量（Python mcp_config.py:30-31 _PREWARM_MAX_CONCURRENCY/_PREWARM_STALL_TIMEOUT_S）。
+const (
+	mcpPrewarmMaxConcurrency = 6
+	mcpPrewarmStallTimeout   = 120 * time.Second
 )
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -231,8 +242,107 @@ func (d *DeepAdapter) unregisterMcpServer(ctx context.Context, serverID string) 
 
 // ──────────────────────────── 按名装卸与会话 reconcile（R-6 回填） ────────────────────────────
 
-// ComputeChatSendMcpNeeded chat.send 装备参数合成会话 MCP needed 集合。
-// Python: compute_chat_send_mcp_needed（interface.py:182-232）——params.mcp
+// childSkillRetrievalSessionEnabled child 冻结的技能检索会话开关。
+// Python: getattr(existing, "_skill_retrieval_session_enabled", False)（:4189-4194）。
+func childSkillRetrievalSessionEnabled(child *DeepAdapter) bool {
+	return child.skillRetrievalSessionEnabled != nil && *child.skillRetrievalSessionEnabled
+}
+
+// mcpChildProfile 首次 reconcile 替换判据消费的 child 能力面（窄接口：DeepAdapter
+// 调用协作方能力；stub/fake 等价物不实现则跳过该判据，语义同 reconcileTarget）。
+type mcpChildProfile interface {
+	// ReconcileStarted 首次 MCP reconcile 是否已开始（Python :4171-4181）。
+	ReconcileStarted() bool
+	// MarkReconcileStarted 认领 immutable first-chat 快照（Python :4235-4240）。
+	MarkReconcileStarted()
+	// FrozenMcpScanNames 冻结的构造期 MCP 扫描名单（Python :4186-4194 frozen）。
+	FrozenMcpScanNames() []string
+	// SkillRetrievalEnabled child 冻结的技能检索会话开关。
+	SkillRetrievalEnabled() bool
+	// SkillRetrievalProfileMatches 请求模型画像是否与 child 冻结画像一致。
+	SkillRetrievalProfileMatches(modelName string) bool
+}
+
+// SkillRetrievalEnabled 导出包装（mcpChildProfile 消费）。
+func (d *DeepAdapter) SkillRetrievalEnabled() bool {
+	return d.skillRetrievalSessionEnabled != nil && *d.skillRetrievalSessionEnabled
+}
+
+// ReconcileStarted 导出包装（mcpChildProfile 消费）。
+func (d *DeepAdapter) ReconcileStarted() bool { return d.sessionMcpReconcileStarted }
+
+// MarkReconcileStarted 导出包装（mcpChildProfile 消费；Python
+// mark_session_mcp_reconcile_started :2654-2656，调用方持会话锁）。
+func (d *DeepAdapter) MarkReconcileStarted() { d.sessionMcpReconcileStarted = true }
+
+// FrozenMcpScanNames 导出包装（mcpChildProfile 消费）。
+func (d *DeepAdapter) FrozenMcpScanNames() []string {
+	return append([]string{}, d.initialSkillScanMCPNames...)
+}
+
+// nameSetOf []string → 归一化 name 集合（去空白、去空）。
+func nameSetOf(names []string) map[string]bool {
+	set := map[string]bool{}
+	for _, n := range names {
+		if trimmed := strings.TrimSpace(n); trimmed != "" {
+			set[trimmed] = true
+		}
+	}
+	return set
+}
+
+// nameSetsEqual 集合相等（键集一致）。
+func nameSetsEqual(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// skillRetrievalModelProfileMatches 请求模型是否与 child 冻结画像一致。
+// Python: skill_retrieval_model_profile_matches（:2620-2626）→
+// _skill_retrieval_model_profile_matches（:7068-7093）。requested 空 → true；
+// 解析失败 → 仅当 child 无冻结上下文模型时一致；命中则比对实际 model_name
+// 与 discovery settings 的 context window。
+// 偏差 b-prof-1：`#index`/stable-id 路由半区随 23.4d 挂账（与
+// resolveSessionSelectionModel 偏差 2 同源），本实现覆盖纯 model_name 命中
+// 与默认模型回退两条主路径。
+func (d *DeepAdapter) skillRetrievalModelProfileMatches(requestedModelName string) bool {
+	requested := strings.TrimSpace(requestedModelName)
+	if requested == "" {
+		return true
+	}
+	selected := d.resolveModelForRequestedName(requested)
+	if selected == nil {
+		return d.skillRetrievalContextModelName == ""
+	}
+	actual := ""
+	if selected.ModelConfig != nil {
+		actual = strings.TrimSpace(selected.ModelConfig.ModelName)
+	}
+	settings := swarmtools.BuildModelDiscoverySettings(d.configBaseSnapshot(), requested, selected.ModelConfig, nil)
+	return actual == d.skillRetrievalContextModelName &&
+		settings.ContextWindowTokens == d.skillRetrievalContextWindowTokens
+}
+
+// resolveModelForRequestedName 按请求名解析模型对象（子集）。
+// Python: _resolve_model_by_name（:8444-…）——纯 model_name 命中 child
+// modelCache；未命中回落默认模型（Python :8470-8474 requested 空分支语义的
+// 非空名等价：缓存缺失时解析 catalog/默认，Go 侧以默认模型快照兜底）。
+func (d *DeepAdapter) resolveModelForRequestedName(name string) *llm.Model {
+	_, cache, _ := d.modelsSnapshot()
+	if m, ok := cache[name]; ok {
+		return m
+	}
+	return d.modelSnapshot()
+}
+
+// ComputeChatSendMcpNeeded chat.send 装备参数合成会话 MCP needed 集合。// Python: compute_chat_send_mcp_needed（interface.py:182-232）——params.mcp
 // ∪ 装备包 connectors，恒返回列表（None/[] 不丢本轮装备声明的 connectors）。
 // 模板/插件 connectors 半区：Go 装备包尚无 MCP 绑定面（equipment gate 步骤 6
 // D-eq-3 / plugin D-eq-4 恒空），随批偏差登记，回收条件：装备 manifest 携带
@@ -255,6 +365,14 @@ func ComputeChatSendMcpNeeded(params map[string]any) []string {
 	}
 	return out
 }
+
+// ChatModelName chat.send params 的 model_name 字段（供 R-6 画像判据）。
+func ChatModelName(params map[string]any) string {
+	name, _ := params["model_name"].(string)
+	return name
+}
+
+// ──────────────────────────── 进程级 MCP 预热（R-6 配套） ────────────────────────────
 
 // GetMCPServerConfig 按名取合并列表中的单个 MCP 条目。
 // Python: get_mcp_server_config（common/config.py:3181）经 common.GetMCPServerConfig。
@@ -369,17 +487,25 @@ func (d *DeepAdapter) UnregisterMcpByName(ctx context.Context, name string) erro
 // （sessionSelectedMcp）diff，只增删差集。None/[] 都清空该集合；
 // init 注册的 config.yaml MCP 不在其中，不受影响。cli/skill-only 经
 // _skill_scan_dirs 呈现（skill rail 随变更刷新）。
+// modelName 为请求模型名（Python reconcile_kwargs["model_name"]，供
+// getOrCreateSessionAdapter 的 R-6 画像判据消费）。
 // Python: reconcile_session_mcp（interface_deep.py:6318-6450）。
 // external_harness binding 早退段随 R-2（Go 侧 binding 判据在
 // getOrCreateSessionAdapter 内）由调用方保证。
-func (d *DeepAdapter) ReconcileSessionMcp(ctx context.Context, sessionID string, needed []string) error {
+func (d *DeepAdapter) ReconcileSessionMcp(ctx context.Context, sessionID string, needed []string, modelName string) error {
 	neededSet := map[string]bool{}
 	for _, n := range needed {
 		if trimmed := strings.TrimSpace(n); trimmed != "" {
 			neededSet[trimmed] = true
 		}
 	}
-	childAny, err := d.getOrCreateSessionAdapter(ctx, sessionID, sessionAdapterOptions{})
+	// Python: :6350-6354 pending_mcp_scan_names=needed_set 恒传入（compute
+	// 恒返回列表，None 缺省形态仅存在于未接线路径）。
+	childAny, err := d.getOrCreateSessionAdapter(ctx, sessionID, sessionAdapterOptions{
+		PendingMcpScanNames:    neededSet,
+		HasPendingMcpScanNames: true,
+		ModelName:              modelName,
+	})
 	if err != nil {
 		return err
 	}
@@ -515,4 +641,92 @@ func (d *DeepAdapter) RegisteredMcpServerIDForTest(name string) string {
 		}
 	}
 	return ""
+}
+
+// StartMcpPrewarm web 渠道 root adapter 后台预热 connected MCP 的进程级连接
+// 缓存。Python: _start_mcp_prewarm（interface_deep.py:6436-6470）+
+// 调用点 :13110-13121（skip_own_instance_build 分支）。
+// 只建 Runner.resource_mgr 缓存，不挂任何会话（不碰 sessionSelectedMcp /
+// registeredMCPServers），保持 default-False 契约。首轮对话 reconcile 命中
+// existing-entry 不重 spawn。失败隔离：单个 MCP 预热失败不阻断其余、不降级
+// state。共享预热注册表段（Python worker/preparation current_preparation_registry
+// "mcp" 槽）Go 无对应对 ⤴️ b-prewarm-1，直接 fire-and-forget。
+func (d *DeepAdapter) StartMcpPrewarm() {
+	if d.channelID != "web" || d.isSessionScoped {
+		return
+	}
+	d.mcpPrewarmMu.Lock()
+	if d.mcpPrewarmRunning {
+		d.mcpPrewarmMu.Unlock()
+		return
+	}
+	d.mcpPrewarmRunning = true
+	d.mcpPrewarmMu.Unlock()
+	go func() {
+		defer func() {
+			d.mcpPrewarmMu.Lock()
+			d.mcpPrewarmRunning = false
+			d.mcpPrewarmMu.Unlock()
+		}()
+		d.prewarmConnectedMcps()
+	}()
+}
+
+// prewarmConnectedMcps 委托预热（Python _do_mcp_prewarm →
+// prewarm_connected_mcps，mcp_config.py:656-712）。并发上限 6、单 MCP 卡死
+// 上限 120s（_PREWARM_MAX_CONCURRENCY/_PREWARM_STALL_TIMEOUT_S），逐 MCP
+// 失败隔离、绝不降级 state。
+func (d *DeepAdapter) prewarmConnectedMcps() {
+	names := []string{}
+	for _, r := range mcpruntime.ListTrulyConnectedMcps() {
+		if n, _ := r["name"].(string); strings.TrimSpace(n) != "" {
+			names = append(names, strings.TrimSpace(n))
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	logger.Info(logComponent).Strs("names", names).
+		Msg("[mcp-prewarm] prewarming connected MCPs")
+	// 预热与 reconcile 同源 server_id（entry server_id_scope，缺省 mcp:<name>），
+	// AddMcpServer 的 existing-entry 去重保证 chat.send 时不重 spawn。
+	sem := make(chan struct{}, mcpPrewarmMaxConcurrency)
+	var wg sync.WaitGroup
+	for _, name := range names {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			// 仅真卡死（远超探活正常最坏耗时）才受超时约束。
+			ctx, cancel := context.WithTimeout(context.Background(), mcpPrewarmStallTimeout)
+			defer cancel()
+			entry := d.GetMCPServerConfig(name)
+			if entry == nil {
+				return // skill-only / 纯 CLI：无 server 可预热
+			}
+			scope, _ := entry["server_id_scope"].(string)
+			if scope == "" {
+				scope = "mcp:" + name
+			}
+			cfg := mcpconfig.BuildMCPServerConfig(entry, mcpconfig.MCPServerConfigOptions{
+				ServerIDScope:      scope,
+				CredentialResolver: mcpconfig.BuildMcpCredentialResolver(name),
+			})
+			if cfg == nil {
+				logger.Warn(logComponent).Str("name", name).
+					Msg("[mcp-prewarm] invalid entry, skipped")
+				return
+			}
+			if _, err := runner.GetResourceMgr().AddMcpServer(ctx, cfg,
+				resources_manager.WithMcpTag(resources_manager.Tag("mcp.probe"))); err != nil {
+				logger.Warn(logComponent).Err(err).Str("name", name).
+					Msg("[mcp-prewarm] prewarm failed")
+				return
+			}
+			logger.Info(logComponent).Str("name", name).
+				Msg("[mcp-prewarm] prewarmed")
+		}(name)
+	}
+	wg.Wait()
 }

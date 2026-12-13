@@ -10,8 +10,8 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
-	mcpclient "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp"
-	mcptypes "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool/mcp/types"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/resources_manager"
 	mcpconfig "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	runtime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
@@ -290,10 +290,16 @@ func (s *AgentServer) runMcpConnectFlow(ctx context.Context, name string) map[st
 	}
 }
 
-// probeMcpLiveConnection 连接前探活：按 entry 构造 McpServerConfig 起临时
-// 客户端连接验证可达。Python: probe_mcp_live_connection（mcp_config.py，
-// common/mcp_config.go 头注释声明未迁——消费方即本 handler，随本批落地）。
+// probeMcpLiveConnection 连接前探活：按 entry 构造 McpServerConfig 经全局
+// Runner.resource_mgr 真实连接。成功后连接**留在进程级缓存**——reconcile 的
+// add_mcp_server 命中 existing-entry 分支不重 spawn（Python probe_mcp_live_connection
+// mcp_config.py:545-608 同语义：server_id 与 reconcile 注册路径同源）。
+// skill-only/纯 CLI 无 server 条目（entry 为 nil）→ 直接放行（经捆绑技能呈现）。
 func (s *AgentServer) probeMcpLiveConnection(ctx context.Context, name string, entry map[string]any) bool {
+	if entry == nil {
+		// skill-only / 纯 CLI：无 server 可连，放行（mcp_config.py:560-563）。
+		return true
+	}
 	scope := mcpParamStr(entry, "server_id_scope")
 	if scope == "" {
 		scope = "mcp:" + name
@@ -304,16 +310,18 @@ func (s *AgentServer) probeMcpLiveConnection(ctx context.Context, name string, e
 	}
 	config := mcpconfig.BuildMCPServerConfig(entry, opts)
 	if config == nil {
+		// skill-only / 纯 CLI（integration_type 非 server 型）：无 server 可注册，
+		// 放行走捆绑技能呈现（Python get_mcp_server_config→None→(True,"")）。
+		itype, _ := entry["integration_type"].(string)
+		if itype == "cli" || itype == "skill-only" {
+			return true
+		}
 		return false
 	}
-	client, err := mcpclient.NewMcpClient(config)
-	if err != nil {
-		logger.Warn(logComponent).Err(err).Str("name", name).
-			Msg("[mcp] probe client create failed")
-		return false
-	}
-	defer func() { _ = client.Close() }()
-	if err := client.Connect(ctx, mcptypes.WithConnectTimeout(10)); err != nil {
+	// Runner.resource_mgr 是进程级单例，不依赖 adapter 实例——冷启动（无会话/
+	// 无 live agent）同样可验证。成功后子进程/HTTP 连接留缓存供 reconcile 复用。
+	if _, err := runner.GetResourceMgr().AddMcpServer(ctx, config,
+		resources_manager.WithMcpTag(resources_manager.Tag("mcp.probe"))); err != nil {
 		logger.Warn(logComponent).Err(err).Str("name", name).
 			Msg("[mcp] probe connect failed")
 		return false

@@ -66,7 +66,7 @@ func TestReconcileSessionMcp_幂等diff(t *testing.T) {
 
 	// 新增 mcp-a + mcp-b，移除已载的 mcp-old
 	child.selected = map[string]bool{"mcp-old": true}
-	require.NoError(t, d.ReconcileSessionMcp(context.Background(), "sess-1", []string{"mcp-a", "mcp-b"}))
+	require.NoError(t, d.ReconcileSessionMcp(context.Background(), "sess-1", []string{"mcp-a", "mcp-b"}, ""))
 	require.Equal(t, 1, child.registered["mcp-a"])
 	require.Equal(t, 1, child.registered["mcp-b"])
 	require.Equal(t, 1, child.unregistered["mcp-old"])
@@ -75,7 +75,7 @@ func TestReconcileSessionMcp_幂等diff(t *testing.T) {
 	require.False(t, child.selected["mcp-old"])
 
 	// 幂等：同集合再跑无动作
-	require.NoError(t, d.ReconcileSessionMcp(context.Background(), "sess-1", []string{"mcp-a", "mcp-b"}))
+	require.NoError(t, d.ReconcileSessionMcp(context.Background(), "sess-1", []string{"mcp-a", "mcp-b"}, ""))
 	require.Equal(t, 1, child.registered["mcp-a"])
 	require.Equal(t, 1, child.refreshed)
 }
@@ -86,7 +86,7 @@ func TestReconcileSessionMcp_空集清空自载(t *testing.T) {
 	child := newFakeMcpChild(true)
 	child.selected = map[string]bool{"mcp-a": true}
 	d.sessionAdapters.remember("sess-2", child)
-	require.NoError(t, d.ReconcileSessionMcp(context.Background(), "sess-2", nil))
+	require.NoError(t, d.ReconcileSessionMcp(context.Background(), "sess-2", nil, ""))
 	require.Equal(t, 1, child.unregistered["mcp-a"])
 	require.Empty(t, child.selected)
 }
@@ -99,7 +99,7 @@ func TestReconcileSessionMcp_注册失败聚合错误(t *testing.T) {
 	// 让 register 报错：替换成会失败的子（registered 无法注入失败——用包装）
 	failing := &failingRegisterChild{fakeMcpChild: *newFakeMcpChild(true)}
 	d.sessionAdapters.entries["sess-3"] = failing
-	err := d.ReconcileSessionMcp(context.Background(), "sess-3", []string{"mcp-x"})
+	err := d.ReconcileSessionMcp(context.Background(), "sess-3", []string{"mcp-x"}, "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "mcp-x")
 }
