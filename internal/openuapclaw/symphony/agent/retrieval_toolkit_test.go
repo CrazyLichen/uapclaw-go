@@ -291,13 +291,3 @@ func TestCoerceProgress(t *testing.T) {
 	}
 }
 
-// firstDescriptionLine 首行（对齐 _first_description_line）。
-func firstDescriptionLine(text string) string {
-	for _, line := range strings.Split(text, "\n") {
-		stripped := strings.TrimSpace(line)
-		if stripped != "" && !strings.HasPrefix(stripped, "Select when:") && !strings.HasPrefix(stripped, "Don't select when:") {
-			return stripped
-		}
-	}
-	return ""
-}

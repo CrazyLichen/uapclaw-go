@@ -9,19 +9,19 @@ package runtime
 // 替换为实现。其余类型全量对齐。
 
 import (
-	commonmodels "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	commonmodels "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/common"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/search/runtime/render"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
-// ExposedFragment 暴露片段占位（对齐 render.disclosure.ExposedFragment；
-// ⤴️16.5 充实字段）。
-type ExposedFragment struct{}
+// ExposedFragment 暴露片段（批三回填：原占位类型 → render 包真实现别名，
+// 规则 8 占位删除）。
+type ExposedFragment = render.ExposedFragment
 
-// SelectableResolution 可选解析占位（对齐 render.disclosure.SelectableResolution；
-// ⤴️16.5 充实字段）。
-type SelectableResolution struct{}
+// SelectableResolution 可选解析（批三回填：render 包真实现别名）。
+type SelectableResolution = render.SelectableResolution
 
 // ProgressiveRetrieverConfig 渐进检索配置（对齐 ProgressiveRetrieverConfig
 // frozen dataclass；字段全量）。
@@ -138,15 +138,22 @@ type SearchCursor struct {
 
 // SelectableTarget 可选目标（对齐 SelectableTarget frozen dataclass）。
 type SelectableTarget struct {
-	// Resolution 解析（⤴️16.5 充实）
+	// Resolution 解析
 	Resolution *SelectableResolution
 }
 
-// IsTerminal 是否终态（对齐 is_terminal 属性；⤴️16.5 真实现）。
-func (t *SelectableTarget) IsTerminal() bool { return false }
+// IsTerminal 是否终态（对齐 is_terminal 属性）。
+func (t *SelectableTarget) IsTerminal() bool {
+	return t.Resolution != nil && t.Resolution.IsTerminal
+}
 
-// BranchPath 分支路径（对齐 branch_path 属性；⤴️16.5 真实现）。
-func (t *SelectableTarget) BranchPath() []string { return nil }
+// BranchPath 分支路径（对齐 branch_path 属性）。
+func (t *SelectableTarget) BranchPath() []string {
+	if t.Resolution == nil {
+		return nil
+	}
+	return append([]string(nil), t.Resolution.BranchPath...)
+}
 
 // CurrentSubtree 当前子树（对齐 CurrentSubtree frozen dataclass）。
 type CurrentSubtree struct {
