@@ -76,6 +76,8 @@ import (
 type DeepAgent struct {
 	// card Agent 身份卡片
 	card *agentschema.AgentCard
+	// teamIdentity 团队成员观测身份（22.3 W3，nil = 单 agent）
+	teamIdentity *TeamIdentity
 	// abilityManager 能力管理器
 	abilityManager agentinterfaces.AbilityManagerInterface
 	// callbackManager 回调管理器
