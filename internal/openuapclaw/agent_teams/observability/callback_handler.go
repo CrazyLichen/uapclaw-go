@@ -490,68 +490,95 @@ func (h *OtelCallbackHandler) OnLLMCallError(ctx context.Context, data *cb.LLMCa
 }
 
 // OnToolCallStarted Tool 调用启动：打开 tool span。
-// Python: on_tool_call_started
+// Python: callback_handler.py:846-891 on_tool_call_started
 func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.ToolCallEventData) any {
 	defer recoverCallback("on_tool_call_started")
 	spanState := SpanStateFromCtx(ctx)
 	if spanState == nil {
 		return nil
 	}
-	// Python: tool_name = str(kwargs.get("tool_name") or "unknown")
 	toolName := data.ToolName
 	if toolName == "" {
 		toolName = "unknown"
 	}
-	// 创建子 span 时，以当前 LLM span 为 parent
-	// Python: span = self._tracer().start_span(name=f"tool.{tool_name}", kind=SpanKind.INTERNAL)
+	// Python: authoritative = self._matching_authoritative_tool_span(tool_name, tool_id)
+	//（tool_spans_suppressed 上游零生产者——suppress_tool_spans 全树无调用点，
+	// 23.11 先例不移植，偏差登记 spec §4）
+	if authoritative := spanState.AuthoritativeToolSpan(toolName, data.ToolID); authoritative != nil {
+		// Python: 调用者已在自己的 lane 记录本调用——补资源 id 与参数即可
+		if data.ToolID != "" {
+			authoritative.Span.SetAttributes(attribute.String(UCToolResourceID, data.ToolID))
+		}
+		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallArguments,
+			RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+		return nil
+	}
+	// Python: parent_ctx = self._get_parent_context_for_llm_tool()
 	llmSC := spanState.CurrentLLMSpanContext()
 	parentCtx := ctx
 	if llmSC.IsValid() {
 		parentCtx = trace.ContextWithSpanContext(ctx, llmSC)
 	}
-	_, toolSpan := h.tracer().Start(parentCtx, "tool."+toolName, trace.WithSpanKind(trace.SpanKindInternal))
-	// Python: span.set_attribute(GEN_AI_TOOL_NAME, tool_name)
+	// Python: start_span(name=f"execute_tool {tool_name}", kind=INTERNAL)
+	_, toolSpan := h.tracer().Start(parentCtx, "execute_tool "+toolName, trace.WithSpanKind(trace.SpanKindInternal))
+	toolSpan.SetAttributes(attribute.String(GenAIOperationName, "execute_tool"))
+	toolSpan.SetAttributes(attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion))
+	toolSpan.SetAttributes(attribute.String(UCTrajectoryRecordKind, "tool"))
 	toolSpan.SetAttributes(attribute.String(GenAIToolName, toolName))
-	// Python: if tool_id is not None: span.set_attribute("gen_ai.tool.id", str(tool_id))
+	// Python: if tool_id is not None: span.set_attribute(OJ_TOOL_RESOURCE_ID, str(tool_id))
 	if data.ToolID != "" {
-		toolSpan.SetAttributes(attribute.String(GenAIToolCallID, data.ToolID))
+		toolSpan.SetAttributes(attribute.String(UCToolResourceID, data.ToolID))
 	}
-	// Python: span.set_attribute(GEN_AI_TOOL_CALL_ARGUMENTS, redact_prompt(self._serialize_tool_inputs(inputs), self._config))
-	toolSpan.SetAttributes(attribute.String(GenAIToolCallArguments, RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+	toolSpan.SetAttributes(attribute.String(GenAIToolCallArguments,
+		RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+	// Python: self._propagate_session_context(span)
+	h.propagateSessionContext(toolSpan, spanState, false)
+	// Python: self._stamp_parent_member_name(span)
+	h.stampParentMemberName(toolSpan, spanState)
 	// Python: push_tool_span(tool_name, span)
 	spanState.PushToolSpan(toolName, toolSpan)
 	return nil
 }
 
-// OnToolCallFinished Tool 调用完成：附加 result 并关闭 tool span。
-// Python: on_tool_call_finished
+// OnToolCallFinished Tool 调用完成：附加 result 并按结果自身成败关闭。
+// Python: callback_handler.py:893-940 on_tool_call_finished
 func (h *OtelCallbackHandler) OnToolCallFinished(ctx context.Context, data *cb.ToolCallEventData) any {
 	defer recoverCallback("on_tool_call_finished")
 	spanState := SpanStateFromCtx(ctx)
 	if spanState == nil {
 		return nil
 	}
-	// Python: tool_name = str(kwargs.get("tool_name") or "unknown")
 	toolName := data.ToolName
 	if toolName == "" {
 		toolName = "unknown"
 	}
-	// Python: span = pop_tool_span(tool_name)
+	// Python: authoritative 分支——结果写给权威 span 后直接返回
+	if authoritative := spanState.AuthoritativeToolSpan(toolName, data.ToolID); authoritative != nil {
+		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallResult,
+			RedactCompletion(serializeToolResult(data.Result), h.config)))
+		return nil
+	}
 	span := spanState.PopToolSpan(toolName)
 	if span == nil {
 		return nil
 	}
-	// Python: span.set_attribute(GEN_AI_TOOL_CALL_RESULT, redact_completion(result, self._config))
-	span.SetAttributes(attribute.String(GenAIToolCallResult, RedactCompletion(data.Result, h.config)))
-	// Python: span.set_status(Status(StatusCode.OK))
-	span.SetStatus(codes.Ok, "")
-	// Python: span.end()
+	// Python: span.set_attribute(GEN_AI_TOOL_CALL_RESULT, redact_completion(self._serialize_tool_result(result), ...))
+	span.SetAttributes(attribute.String(GenAIToolCallResult,
+		RedactCompletion(serializeToolResult(data.Result), h.config)))
+	// Python: 返回 success=false 的工具从不抛异常，状态必须来自结果本身，
+	// 否则失败调用会被记成 OK。
+	if failureReason := ToolFailureReason(data.Result); failureReason == "" {
+		span.SetStatus(codes.Ok, "")
+	} else {
+		span.SetAttributes(attribute.String(ErrorType, ToolReportedFailure))
+		span.SetStatus(codes.Error, RedactErrorSummary(failureReason, h.config))
+	}
 	span.End()
 	return nil
 }
 
-// OnToolCallError Tool 调用失败：标记并关闭 tool span。
-// Python: on_tool_call_error
+// OnToolCallError Tool 调用失败：镜像模型收到的结果文本并标记错误。
+// Python: callback_handler.py:941-989 on_tool_call_error
 func (h *OtelCallbackHandler) OnToolCallError(ctx context.Context, data *cb.ToolCallEventData) any {
 	defer recoverCallback("on_tool_call_error")
 	spanState := SpanStateFromCtx(ctx)
@@ -562,22 +589,44 @@ func (h *OtelCallbackHandler) OnToolCallError(ctx context.Context, data *cb.Tool
 	if toolName == "" {
 		toolName = "unknown"
 	}
-	// Python: span = pop_tool_span(tool_name)
+	// Python: 权威分支直接返回（错误由权威属主记录）
+	if spanState.AuthoritativeToolSpan(toolName, data.ToolID) != nil {
+		return nil
+	}
 	span := spanState.PopToolSpan(toolName)
 	if span == nil {
 		return nil
 	}
-	// Python: if isinstance(exc, BaseException): ...
+	// Python: 抛出的调用 ability manager 仍会给模型一个工具结果文本，
+	// 记录同款文本，避免 span 成为唯一"看起来什么都没返回"的地方。
 	if data.Error != nil {
-		span.RecordError(data.Error)
-		span.SetStatus(codes.Error, data.Error.Error())
-	} else {
-		// Python: span.set_status(Status(StatusCode.ERROR, "tool call error"))
-		span.SetStatus(codes.Error, "tool call error")
+		span.SetAttributes(attribute.String(GenAIToolCallResult,
+			RedactCompletion(ToolResultForException(data.Error), h.config)))
+		// Python: record_span_error（error_reporting.py）——记录异常、设
+		// error.type 与脱敏摘要状态并收口。
+		recordSpanError(span, data.Error, "", "", "", h.config)
+		return nil
 	}
-	// Python: span.end()
+	span.SetStatus(codes.Error, "tool call error")
 	span.End()
 	return nil
+}
+
+// serializeToolResult 工具结果序列化。
+// Python: callback_handler.py:2103-2111 _serialize_tool_result
+func serializeToolResult(result any) string {
+	if result == nil {
+		return ""
+	}
+	if _, ok := result.(map[string]any); !ok {
+		if s, ok := result.(string); ok {
+			return s
+		}
+		if _, ok := result.(error); ok {
+			return fmt.Sprintf("%v", result)
+		}
+	}
+	return marshalJSONString(result)
 }
 
 // OnAgentInvokeInput Agent 调用前：打开 agent span。

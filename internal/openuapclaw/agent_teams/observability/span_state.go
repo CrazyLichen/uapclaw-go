@@ -121,6 +121,8 @@ type OtelSpanState struct {
 	// 读根/agent span 的 span.attributes；Go 的 trace.Span 接口不支持属性
 	// 回读，改为在写入侧同步登记到本载体（偏差登记 spec §4）。
 	correlation map[string]attribute.Value
+	// authoritativeTool 权威工具 span 登记（harness rail 写入）。
+	authoritativeTool *AuthoritativeToolRecord
 }
 
 // spanStateKeyType OtelSpanState 的 context key 类型。
@@ -467,4 +469,48 @@ type StreamPhaseState struct {
 	Kind string
 	// ToolCallId tool_call phase 的调用 id（text phase 为空）
 	ToolCallID string
+}
+
+// ──────────────────────────── 权威工具 span 匹配 ────────────────────────────
+
+// AuthoritativeToolRecord 权威工具 span 登记（harness rail 写入侧）。
+// Python 经 span 属性（OJ_TOOL_AUTHORITATIVE/GEN_AI_TOOL_NAME/OJ_TOOL_PROTOCOL/
+// OJ_TOOL_RESOURCE_ID）匹配；Go 的 span 不可回读，改为登记载体（偏差 spec §4）。
+type AuthoritativeToolRecord struct {
+	// Span 权威工具 span
+	Span trace.Span
+	// ToolName 工具名
+	ToolName string
+	// Protocol 工具协议（mcp 等）
+	Protocol string
+	// ResourceID 资源 id（ability 卡片 id 等）
+	ResourceID string
+}
+
+// SetAuthoritativeToolSpan 登记权威工具 span（harness rail 创建时调用）。
+func (s *OtelSpanState) SetAuthoritativeToolSpan(rec *AuthoritativeToolRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authoritativeTool = rec
+}
+
+// AuthoritativeToolSpan 按 Python _matching_authoritative_tool_span 语义匹配：
+// 工具名相等即命中；否则 mcp 协议下按 resource_id 匹配。
+func (s *OtelSpanState) AuthoritativeToolSpan(toolName, toolID string) *AuthoritativeToolRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.authoritativeTool
+	if rec == nil || rec.Span == nil || !rec.Span.IsRecording() {
+		return nil
+	}
+	if rec.ToolName == toolName {
+		return rec
+	}
+	if rec.Protocol != "mcp" || toolID == "" {
+		return nil
+	}
+	if rec.ResourceID == "" || rec.ResourceID != toolID {
+		return nil
+	}
+	return rec
 }

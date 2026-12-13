@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -157,7 +158,8 @@ func TestOtelCallbackHandler_OnToolCallStarted_生成span(t *testing.T) {
 
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
-	assert.Contains(t, spans[0].Name(), "tool.bash")
+	// Python: name=f"execute_tool {tool_name}"（callback_handler.py:873）
+	assert.Equal(t, "execute_tool bash", spans[0].Name())
 }
 
 func TestOtelCallbackHandler_OnAgentInvokeInput_生成span(t *testing.T) {
@@ -718,3 +720,78 @@ func TestOnLLMStreamOutput_流式时延与phase标记(t *testing.T) {
 	assert.Contains(t, events, UCStreamPhaseCloseEvent)
 	assert.Contains(t, events, UCStreamCloseEvent)
 }
+
+// TestOnToolCallFinished_结果失败报错状态 22.4：success=false 的结果必须把
+// span 置为 ERROR（error.type=ToolReportedFailure），对齐
+// callback_handler.py:927-934 + tool_outcome.py。
+func TestOnToolCallFinished_结果失败报错状态(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnToolCallStarted(ctx, &cb.ToolCallEventData{
+		Event: cb.ToolCallStarted, ToolName: "bash", ToolID: "call-1",
+		Inputs: map[string]any{"cmd": "ls"},
+	})
+	handler.OnToolCallFinished(ctx, &cb.ToolCallEventData{
+		Event: cb.ToolCallFinished, ToolName: "bash",
+		Result: map[string]any{"success": false, "error": "exit code 1"},
+	})
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Equal(t, "execute_tool bash", spans[0].Name())
+	assert.Equal(t, "execute_tool", attrs[GenAIOperationName].AsString())
+	assert.Equal(t, "bash", attrs[GenAIToolName].AsString())
+	assert.Equal(t, "call-1", attrs[UCToolResourceID].AsString())
+	assert.Equal(t, TrajectorySpanSchemaVersion, attrs[UCTrajectorySchemaVersion].AsString())
+	assert.Equal(t, "tool", attrs[UCTrajectoryRecordKind].AsString())
+	assert.Equal(t, ToolReportedFailure, attrs[ErrorType].AsString())
+	assert.Equal(t, "exit code 1", spans[0].Status().Description)
+}
+
+// TestOnToolCallFinished_成功结果OK状态 正常结果记 OK。
+func TestOnToolCallFinished_成功结果OK状态(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnToolCallStarted(ctx, &cb.ToolCallEventData{Event: cb.ToolCallStarted, ToolName: "ls"})
+	handler.OnToolCallFinished(ctx, &cb.ToolCallEventData{
+		Event: cb.ToolCallFinished, ToolName: "ls",
+		Result: map[string]any{"success": true},
+	})
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	assert.Equal(t, codes.Ok, spans[0].Status().Code)
+}
+
+// TestOnToolCallError_异常镜像结果文本 22.4：抛异常的调用也要记工具结果
+//（callback_handler.py:968-973，镜像 ability manager 给模型的文本）。
+func TestOnToolCallError_异常镜像结果文本(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnToolCallStarted(ctx, &cb.ToolCallEventData{Event: cb.ToolCallStarted, ToolName: "bash"})
+	handler.OnToolCallError(ctx, &cb.ToolCallEventData{
+		Event: cb.ToolCallError, ToolName: "bash",
+		Error: assertError("boom"),
+	})
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Contains(t, attrs[GenAIToolCallResult].AsString(), "Ability execution error: boom")
+	assert.Equal(t, "assertError", attrs[ErrorType].AsString())
+}
+
+// assertError 测试用错误类型。
+type assertError string
+
+func (e assertError) Error() string { return string(e) }
