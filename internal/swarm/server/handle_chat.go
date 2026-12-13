@@ -380,6 +380,9 @@ func (r *runSpanContext) close(events []*swruntime.RuntimeEvent, err error) {
 // mode, request_id, run_id, turn_id, turn_number)；观测未初始化时句柄为 nil，
 // 记录/收口全部 no-op（OpenAgentRunSpan/CloseAgentRunSpan 内建守卫）。
 func (s *AgentServer) openRunSpanForRequest(ctx context.Context, request *schema.AgentRequest) (*runSpanContext, context.Context) {
+	// sync_agent_observability：每次 run 前同步观测状态（Python: agent_observability.py
+	// sync_agent_observability；三条宿主路径——invoke/streaming/compact——开根前同位）。
+	harnessobs.SyncAgentObservability()
 	sessionID := ""
 	if request.SessionID != nil {
 		sessionID = *request.SessionID

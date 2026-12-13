@@ -154,7 +154,7 @@ func TestTeamObservabilityRail_leader回填team输出(t *testing.T) {
 	if err := rail.AfterTaskIteration(context.Background(), cbc); err != nil {
 		t.Fatalf("AfterTaskIteration: %v", err)
 	}
-	assertSpanAttrString(t, teamSpan, UCSpanOutput, "map[answer:final]")
+	assertSpanAttrString(t, teamSpan, UCSpanOutput, `{"answer":"final"}`)
 }
 
 // TestTeamObservabilityRail_无活team根不回填 注册表缺根时静默跳过。

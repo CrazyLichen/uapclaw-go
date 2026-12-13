@@ -194,7 +194,14 @@ func (s *AgentServer) handleCommandCompact(ctx context.Context, request *schema.
 		), err
 	}
 
-	resultData, err := agent.CompressContext(ctx, sessionID)
+	// 观测根 span：compact 轮次也开 root（Python: agent_ws_server.py:8945
+	// _handle_command_compact 的 open/close_agent_run_span 同位；output= summary）。
+	runSpanCtx, obsCtx := s.openRunSpanForRequest(ctx, request)
+
+	resultData, err := agent.CompressContext(obsCtx, sessionID)
+	summary := compactSummaryOf(resultData)
+	runSpanCtx.finalOutput, runSpanCtx.hasFinal = summary, true
+	runSpanCtx.close(nil, err)
 	if err != nil {
 		return schema.NewAgentResponse(request.RequestID, request.ChannelID,
 			schema.WithResponseOK(false),
@@ -486,4 +493,20 @@ func (s *AgentServer) handleCommandStatus(_ context.Context, request *schema.Age
 	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
 		schema.WithPayload(status),
 	), nil
+}
+
+// compactSummaryOf 从 compact 结果负载提取 summary 字段（Python close 传参
+// output=summary 的取值来源；缺省空串）。
+func compactSummaryOf(resultData any) string {
+	payload, ok := resultData.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if v, ok := payload["summary"].(string); ok {
+		return v
+	}
+	if v, ok := payload["compact_summary"].(string); ok {
+		return v
+	}
+	return ""
 }
