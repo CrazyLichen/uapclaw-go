@@ -605,3 +605,62 @@ func TestOnLLMInvokeInput_unknown模型不发RequestModel(t *testing.T) {
 		assert.NotEqual(t, GenAIRequestModel, string(kv.Key), "unknown 模型不得发射 request.model")
 	}
 }
+
+// TestCloseLlmSpan_响应侧属性齐套 22.4：usage/cache/成本/响应详情对齐
+// Python _record_usage_attrs（callback_handler.py:1353-1428）与
+// _record_response_details（:2008-2052）。
+func TestCloseLlmSpan_响应侧属性齐套(t *testing.T) {
+	handler, tp, recorder := newTestHandler()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	spanState := InitSpanState()
+	ctx := WithSpanState(context.Background(), spanState)
+	handler.OnLLMInvokeInput(ctx, &cb.LLMCallEventData{
+		Event:     cb.LLMInvokeInput,
+		ModelName: "qwen-max",
+		Messages:  []any{map[string]any{"role": "user", "content": "hi"}},
+	})
+	state := spanState.PopLlmSpanState(true)
+	require.NotNil(t, state)
+	cacheRead := 30
+	cacheWrite := 5
+	reasoning := 2
+	state.Span.SetAttributes(attribute.String(GenAIOutputMessages, `[{"role":"assistant","parts":[{"type":"text","content":"ok"}]}]`))
+	// 直接驱动收尾链：usage 属性 + 响应详情
+	state.FirstTokenNs = state.StartNs + 1_000_000
+	state.LastTokenNs = state.StartNs + 5_000_000
+	handler.recordUsageAttrs(state, &llmschema.UsageMetadata{
+		InputTokens: 10, OutputTokens: 3,
+		CacheReadTokens: &cacheRead, CacheWriteTokens: &cacheWrite,
+		ReasoningTokens: &reasoning,
+		InputCost:       0.01, OutputCost: 0.02, TotalCost: 0.03,
+		ModelName: "qwen-max-served",
+	})
+	handler.recordResponseDetails(state, map[string]any{
+		"response_id":    "resp-1",
+		"response_model": "qwen-max-served",
+		"provider_metadata": map[string]any{
+			"system_fingerprint": "fp1",
+			"raw_secret":         "should-not-leak",
+		},
+	})
+	state.Span.End()
+
+	spans := recorder.Ended()
+	require.Len(t, spans, 1)
+	attrs := map[string]attribute.Value{}
+	for _, kv := range spans[0].Attributes() {
+		attrs[string(kv.Key)] = kv.Value
+	}
+	assert.Equal(t, int64(10), attrs[GenAIUsageInputTokens].AsInt64())
+	assert.Equal(t, int64(3), attrs[GenAIUsageOutputTokens].AsInt64())
+	assert.Equal(t, int64(30), attrs[GenAIUsageCacheReadInputTokens].AsInt64())
+	assert.Equal(t, int64(5), attrs[GenAIUsageCacheWriteInputTokens].AsInt64())
+	assert.Equal(t, int64(2), attrs[GenAIUsageReasoningOutputTokens].AsInt64())
+	assert.InDelta(t, 0.01, attrs[UCGenAIUsageInputCost].AsFloat64(), 1e-9)
+	assert.InDelta(t, 0.03, attrs[UCGenAIUsageTotalCost].AsFloat64(), 1e-9)
+	assert.Equal(t, "qwen-max-served", attrs[GenAIResponseModel].AsString())
+	assert.Equal(t, "resp-1", attrs[GenAIResponseID].AsString())
+	// 白名单过滤：system_fingerprint 存活，raw_secret 不落属性
+	assert.Contains(t, attrs[UCGenAIResponseProviderMetadata].AsString(), "fp1")
+	assert.NotContains(t, attrs[UCGenAIResponseProviderMetadata].AsString(), "raw_secret")
+}
