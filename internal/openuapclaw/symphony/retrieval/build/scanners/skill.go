@@ -34,7 +34,9 @@ func NewSkillScanner(itemsDir, displayItemsDir string) *SkillScanner {
 }
 
 // Scan 覆写基类（Go 无继承：组合类型方法绑定显式转发，偏差 D-L1 伴生）。
-func (s *SkillScanner) Scan(showProgress bool) []*ScannedItem { return s.BaseScanner.Scan(showProgress) }
+func (s *SkillScanner) Scan(showProgress bool) []*ScannedItem {
+	return s.BaseScanner.Scan(showProgress)
+}
 
 // ToDictList 覆写基类（同上转发）。
 func (s *SkillScanner) ToDictList(items []*ScannedItem) []map[string]any {

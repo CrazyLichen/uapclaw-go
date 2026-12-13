@@ -29,7 +29,9 @@ func NewPluginScanner(itemsDir, displayItemsDir string) *PluginScanner {
 }
 
 // Scan 覆写基类（组合转发，同 SkillScanner）。
-func (s *PluginScanner) Scan(showProgress bool) []*ScannedItem { return s.BaseScanner.Scan(showProgress) }
+func (s *PluginScanner) Scan(showProgress bool) []*ScannedItem {
+	return s.BaseScanner.Scan(showProgress)
+}
 
 // ToDictList 覆写基类（同上转发）。
 func (s *PluginScanner) ToDictList(items []*ScannedItem) []map[string]any {

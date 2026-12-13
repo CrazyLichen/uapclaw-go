@@ -4,12 +4,11 @@ import (
 	"encoding/json"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
-	"time"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
+	"time"
 )
 
 // makeSkillDirs 造技能目录集。
@@ -290,4 +289,3 @@ func TestCoerceProgress(t *testing.T) {
 		t.Fatal("钳制漂移")
 	}
 }
-
