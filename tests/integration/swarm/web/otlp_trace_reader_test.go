@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/stretchr/testify/suite"
 )
 
 // readOTLPTraceSpans 逐行解析 OTLP JSON（严格校验：resourceSpans 数组、
@@ -81,4 +82,18 @@ func otlpJSONDepth(line string, limit int) int {
 		}
 	}
 	return maxDepth
+}
+
+// otlpTraceReaderSuite 助手套件壳（规则 7：目录内每个 _test.go 须自带 suite.Run）。
+type otlpTraceReaderSuite struct {
+	suite.Suite
+}
+
+func TestOTLPTraceReaderSuite(t *testing.T) {
+	suite.Run(t, new(otlpTraceReaderSuite))
+}
+
+// Test缺失文件返回nil 读不存在路径应返回空切片而非报错（调用方 Eventually 轮询语义依赖）。
+func (s *otlpTraceReaderSuite) Test缺失文件返回nil() {
+	s.Nil(readOTLPTraceSpans(s.T(), "/nonexistent/traces.jsonl"))
 }
