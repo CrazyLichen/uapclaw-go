@@ -80,8 +80,8 @@ const (
 	// Python: semconv.py OJ_SPAN_FORCED_CLOSE。
 	UCSpanForcedClose = "uapclaw.span.forced_close"
 	// UCSpanForcedCloseReason 强制收口的机器可读原因。
-	// Python: semconv.py OJ_SPAN_FORCED_CLOSE_REASON。
-	UCSpanForcedCloseReason = "uapclaw.span.forced_close_reason"
+	// Python: semconv.py OJ_SPAN_FORCED_CLOSE_REASON = "openjiuwen.span.forced_close.reason"。
+	UCSpanForcedCloseReason = "uapclaw.span.forced_close.reason"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────

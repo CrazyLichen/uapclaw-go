@@ -13,49 +13,34 @@ import (
 	hprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/prompts"
 )
 
-// TestAttachmentMarkOf_消息对象与map两种形态 验证附件标注判据。
+// TestAttachmentMarkOf_消息对象与map两种形态 验证 v2 附件历史判据
+//（metadata 键 `_openjiuwen_prompt_attachment_history`，callback_handler.py:1716-1729）。
 func TestAttachmentMarkOf_消息对象与map两种形态(t *testing.T) {
 	base := llmschema.NewSystemMessage("<system-reminder>x</system-reminder>", llmschema.WithMetadata(map[string]any{
 		hprompts.MetadataKeyAttachmentHistory: true,
 		hprompts.MetadataKeyMode:              hprompts.ModeSnapshot,
 	}))
-	kind, mode := attachmentMarkOf(base)
-	assert.Equal(t, PromptAttachmentHistoryKind, kind)
-	assert.Equal(t, hprompts.ModeSnapshot, mode)
-
+	assert.True(t, isPromptAttachmentHistory(mustMap(base)))
 	// 真 system prompt 不标注
-	kind, mode = attachmentMarkOf(llmschema.NewSystemMessage("稳定系统提示"))
-	assert.Empty(t, kind)
-	assert.Empty(t, mode)
-
-	// map 形态（llm_params 反序列化）
-	kind, mode = attachmentMarkOf(map[string]any{
+	assert.False(t, isPromptAttachmentHistory(map[string]any{"role": "system", "content": "稳定系统提示"}))
+	// map 形态
+	assert.True(t, isPromptAttachmentHistory(map[string]any{
 		"role":    "user",
 		"content": "<system-reminder>x</system-reminder>",
 		"metadata": map[string]any{
 			hprompts.MetadataKeyAttachmentHistory: true,
-			hprompts.MetadataKeyMode:              hprompts.ModeDelta,
 		},
-	})
-	assert.Equal(t, PromptAttachmentHistoryKind, kind)
-	assert.Equal(t, hprompts.ModeDelta, mode)
-
-	// map 形态但 mode 非法
-	kind, _ = attachmentMarkOf(map[string]any{
-		"metadata": map[string]any{
-			hprompts.MetadataKeyAttachmentHistory: true,
-			hprompts.MetadataKeyMode:              "other",
-		},
-	})
-	assert.Empty(t, kind)
-
-	// 非消息类型 / nil / 缺 metadata
-	assert.Empty(t, func() string { k, _ := attachmentMarkOf(nil); return k }())
-	assert.Empty(t, func() string { k, _ := attachmentMarkOf("字符串"); return k }())
-	assert.Empty(t, func() string { k, _ := attachmentMarkOf(map[string]any{"role": "user"}); return k }())
+	}))
+	// 非消息类型 / 缺 metadata
+	assert.False(t, isPromptAttachmentHistory(map[string]any{"role": "user"}))
 }
 
-// TestOnLLMInvokeInput_附件条目带kind标注 验证 span 属性写入。
+// mustMap 把 BaseMessage 归一为 map（测试助手）。
+func mustMap(msg llmschema.BaseMessage) map[string]any { return llmschema.BaseMessageToMap(msg) }
+
+// TestOnLLMInvokeInput_附件条目带kind标注 验证 v2 结构化输入消息载体：
+// 附件历史消息进 gen_ai.input.messages（非 system_instructions），并带
+// kind=prompt_attachment_history 标注（callback_handler.py:1747/:1926）。
 func TestOnLLMInvokeInput_附件条目带kind标注(t *testing.T) {
 	handler, tp, recorder := newTestHandler()
 	defer func() { _ = tp.Shutdown(context.Background()) }()
@@ -63,7 +48,9 @@ func TestOnLLMInvokeInput_附件条目带kind标注(t *testing.T) {
 	spanState := InitSpanState()
 	ctx := WithSpanState(context.Background(), spanState)
 
-	attach := llmschema.NewUserMessage("<system-reminder>x</system-reminder>", llmschema.WithMetadata(map[string]any{
+	// 附件历史 system 消息进 input.messages（v2 载体），带 uapclaw.kind 标注
+	//（callback_handler.py:1921-1930，Go 键前缀 uapclaw）
+	attachSystem := llmschema.NewSystemMessage("<system-reminder>snap</system-reminder>", llmschema.WithMetadata(map[string]any{
 		hprompts.MetadataKeyAttachmentHistory: true,
 		hprompts.MetadataKeyMode:              hprompts.ModeSnapshot,
 	}))
@@ -72,7 +59,7 @@ func TestOnLLMInvokeInput_附件条目带kind标注(t *testing.T) {
 		ModelName: "qwen-max",
 		Messages: []any{
 			map[string]any{"role": "system", "content": "稳定系统提示"},
-			attach,
+			attachSystem,
 		},
 	}
 	handler.OnLLMInvokeInput(ctx, data)
@@ -87,8 +74,14 @@ func TestOnLLMInvokeInput_附件条目带kind标注(t *testing.T) {
 	for _, kv := range spans[0].Attributes() {
 		attrs[string(kv.Key)] = kv.Value
 	}
-	assert.Equal(t, PromptAttachmentHistoryKind, attrs["gen_ai.prompt.1."+GenAIPromptAttachmentKind].AsString())
-	assert.Equal(t, hprompts.ModeSnapshot, attrs["gen_ai.prompt.1."+GenAIPromptAttachmentMode].AsString())
-	_, hasTrueSystemMark := attrs["gen_ai.prompt.0."+GenAIPromptAttachmentKind]
-	assert.False(t, hasTrueSystemMark, "真 system prompt 不得带附件标注")
+	// 稳定 system prompt 进 system_instructions
+	sysRaw := attrs[GenAISystemInstructions].AsString()
+	require.NotEmpty(t, sysRaw)
+	assert.Contains(t, sysRaw, "稳定系统提示")
+	// 附件历史 system 消息保留在 input.messages，带 kind/mode 标注
+	inRaw := attrs[GenAIInputMessages].AsString()
+	require.NotEmpty(t, inRaw)
+	assert.Contains(t, inRaw, "system-reminder")
+	assert.Contains(t, inRaw, PromptAttachmentHistoryKind)
+	assert.Contains(t, inRaw, "snapshot")
 }

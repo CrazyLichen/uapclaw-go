@@ -10,23 +10,19 @@ func TestGenAI常量值与Python一致(t *testing.T) {
 		got      string
 		expected string
 	}{
-		{"GenAISystem", GenAISystem, "gen_ai.system"},
+		// legacy OpenLLMetry 键已随 22.4 删除（gen_ai.system / gen_ai.prompt /
+		// gen_ai.completion / usage.prompt_tokens 族 / finish_reason 单数 /
+		// time_to_first_token_ms / tool.input / tool.output / tool.id），
+		// v2 标准键对齐见 TestGenAISemconv_注册表完整性。
 		{"GenAIRequestModel", GenAIRequestModel, "gen_ai.request.model"},
 		{"GenAIRequestTemperature", GenAIRequestTemperature, "gen_ai.request.temperature"},
 		{"GenAIRequestTopP", GenAIRequestTopP, "gen_ai.request.top_p"},
 		{"GenAIRequestMaxTokens", GenAIRequestMaxTokens, "gen_ai.request.max_tokens"},
-		{"GenAIPrompt", GenAIPrompt, "gen_ai.prompt"},
-		{"GenAICompletion", GenAICompletion, "gen_ai.completion"},
-		{"GenAIUsagePromptTokens", GenAIUsagePromptTokens, "gen_ai.usage.prompt_tokens"},
-		{"GenAIUsageCompletionTokens", GenAIUsageCompletionTokens, "gen_ai.usage.completion_tokens"},
-		{"GenAIUsageTotalTokens", GenAIUsageTotalTokens, "gen_ai.usage.total_tokens"},
-		{"GenAIResponseFinishReason", GenAIResponseFinishReason, "gen_ai.response.finish_reason"},
 		{"GenAIResponseModel", GenAIResponseModel, "gen_ai.response.model"},
-		{"GenAIResponseTTFTMs", GenAIResponseTTFTMs, "gen_ai.response.time_to_first_token_ms"},
 		{"GenAIToolName", GenAIToolName, "gen_ai.tool.name"},
-		{"GenAIToolInput", GenAIToolInput, "gen_ai.tool.input"},
-		{"GenAIToolOutput", GenAIToolOutput, "gen_ai.tool.output"},
-		{"GenAIToolID", GenAIToolID, "gen_ai.tool.id"},
+		{"GenAIToolCallID", GenAIToolCallID, "gen_ai.tool.call.id"},
+		{"GenAIToolCallArguments", GenAIToolCallArguments, "gen_ai.tool.call.arguments"},
+		{"GenAIToolCallResult", GenAIToolCallResult, "gen_ai.tool.call.result"},
 	}
 	for _, tt := range tests {
 		if tt.got != tt.expected {

@@ -19,7 +19,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
-	hprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/prompts"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -42,9 +41,6 @@ const (
 	// tracerName OTel tracer 名称
 	// Python: _TRACER_NAME = "uapclaw.agent_teams.observability"
 	tracerName = "uapclaw.agent_teams.observability"
-	// genAISystemValue gen_ai.system 属性值
-	// Python: _GEN_AI_SYSTEM_VALUE = "openjiuwen"
-	genAISystemValue = "openjiuwen"
 	// logComponent 日志组件
 	logComponent = logger.ComponentTeam
 )
@@ -286,12 +282,12 @@ func (h *OtelCallbackHandler) OnLLMStreamOutput(ctx context.Context, data *cb.LL
 	}
 	// Python: seq = state.next_chunk_seq()
 	seq := state.NextChunkSeq()
-	// Python: 首个 chunk 记录 TTFT
+	// Python: 首个 chunk 记录 TTFC（标准键以秒为单位）
 	if state.FirstChunkNs == 0 {
 		state.FirstChunkNs = time.Now().UnixNano()
-		ttftMs := float64(state.FirstChunkNs-state.StartNs) / 1e6
-		// Python: state.span.set_attribute(GEN_AI_RESPONSE_TTFT_MS, ttft_ms)
-		state.Span.SetAttributes(attribute.Float64(GenAIResponseTTFTMs, ttftMs))
+		ttfcSec := float64(state.FirstChunkNs-state.StartNs) / 1e9
+		// Python: state.span.set_attribute(GEN_AI_RESPONSE_TIME_TO_FIRST_CHUNK, ttfc_ms / 1000.0)
+		state.Span.SetAttributes(attribute.Float64(GenAIResponseTimeToFirstChunk, ttfcSec))
 	}
 	// Python: delta = _coerce_message_content(_message_content(chunk))
 	delta := coerceMessageContent(messageContent(data.Response))
@@ -377,10 +373,10 @@ func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.To
 	toolSpan.SetAttributes(attribute.String(GenAIToolName, toolName))
 	// Python: if tool_id is not None: span.set_attribute("gen_ai.tool.id", str(tool_id))
 	if data.ToolID != "" {
-		toolSpan.SetAttributes(attribute.String(GenAIToolID, data.ToolID))
+		toolSpan.SetAttributes(attribute.String(GenAIToolCallID, data.ToolID))
 	}
-	// Python: span.set_attribute(GEN_AI_TOOL_INPUT, redact_prompt(self._serialize_tool_inputs(inputs), self._config))
-	toolSpan.SetAttributes(attribute.String(GenAIToolInput, RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+	// Python: span.set_attribute(GEN_AI_TOOL_CALL_ARGUMENTS, redact_prompt(self._serialize_tool_inputs(inputs), self._config))
+	toolSpan.SetAttributes(attribute.String(GenAIToolCallArguments, RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
 	// Python: push_tool_span(tool_name, span)
 	spanState.PushToolSpan(toolName, toolSpan)
 	return nil
@@ -404,8 +400,8 @@ func (h *OtelCallbackHandler) OnToolCallFinished(ctx context.Context, data *cb.T
 	if span == nil {
 		return nil
 	}
-	// Python: span.set_attribute(GEN_AI_TOOL_OUTPUT, redact_completion(result, self._config))
-	span.SetAttributes(attribute.String(GenAIToolOutput, RedactCompletion(data.Result, h.config)))
+	// Python: span.set_attribute(GEN_AI_TOOL_CALL_RESULT, redact_completion(result, self._config))
+	span.SetAttributes(attribute.String(GenAIToolCallResult, RedactCompletion(data.Result, h.config)))
 	// Python: span.set_status(Status(StatusCode.OK))
 	span.SetStatus(codes.Ok, "")
 	// Python: span.end()
@@ -530,8 +526,7 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 		parentCtx = trace.ContextWithSpanContext(ctx, llmSC)
 	}
 	_, llmSpan := h.tracer().Start(parentCtx, "llm.call", trace.WithSpanKind(trace.SpanKindClient))
-	// Python: span.set_attribute(GEN_AI_SYSTEM, _GEN_AI_SYSTEM_VALUE)
-	llmSpan.SetAttributes(attribute.String(GenAISystem, genAISystemValue))
+	// Python 不发射 gen_ai.system（Go 侧 OpenLLMetry 残留键已随 22.4 删除）。
 	// 开 span 时捕获供后续 fill/commit 使用的属性值（Go 的 trace.Span 接口
 	// 不支持属性回读，等价偏差登记 spec §4）。
 	var structuredInputJSON, structuredSystemJSON string
@@ -547,28 +542,10 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 	if data.MaxTokens != nil {
 		llmSpan.SetAttributes(attribute.Int(GenAIRequestMaxTokens, *data.MaxTokens))
 	}
-	// Python: 遍历 messages
-	// 扁平 gen_ai.prompt.N.* 为 15.11 子集残留（v2 已改写标准结构化属性，
-	// 全量删除随 22.4 对齐批回收）。
+	// Python: 遍历 messages —— 扁平 gen_ai.prompt.N.* 为 OpenLLMetry 残留，
+	// v2 标准载体是 _record_standard_structured_input 的结构化属性（22.4 回收）。
 	normalized := normalizeMessages(data.Messages)
 	if len(normalized) > 0 {
-		{
-			for i, msg := range normalized {
-				role := messageRole(msg)
-				content := coerceMessageContent(messageContent(msg))
-				llmSpan.SetAttributes(
-					attribute.String(fmt.Sprintf("%s.%d.role", GenAIPrompt, i), role),
-					attribute.String(fmt.Sprintf("%s.%d.content", GenAIPrompt, i), RedactPrompt(content, h.config)),
-				)
-				// 附件投影条目加 kind/mode 标注（真 system prompt 不标注）
-				if kind, mode := attachmentMarkOf(msg); kind != "" {
-					llmSpan.SetAttributes(
-						attribute.String(fmt.Sprintf("%s.%d.%s", GenAIPrompt, i, GenAIPromptAttachmentKind), kind),
-						attribute.String(fmt.Sprintf("%s.%d.%s", GenAIPrompt, i, GenAIPromptAttachmentMode), mode),
-					)
-				}
-			}
-		}
 		// Python: msg_count = len(messages); span.set_attribute(OJ_REQUEST_MESSAGE_COUNT, msg_count)
 		llmSpan.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
 		// Python: self._record_standard_structured_input(span, messages)
@@ -608,9 +585,6 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 		parentAttributes[GenAIConversationID] = attribute.StringValue(sessionID)
 	}
 	// Python: self._record_input_message_provenance(span, messages)
-	if len(normalized) > 0 {
-		h.recordInputMessageProvenance(llmSpan, normalized)
-	}
 	if len(normalized) > 0 {
 		h.recordInputMessageProvenance(llmSpan, normalized)
 	}
@@ -660,22 +634,20 @@ func (h *OtelCallbackHandler) closeLlmSpan(ctx context.Context, state *LlmSpanSt
 	if bm, ok := response.(llmschema.BaseMessage); ok {
 		structuredResponse = llmschema.BaseMessageToMap(bm)
 	}
-	h.recordStructuredOutput(state.Span, structuredResponse)
-	// Python: state.span.set_attribute(f"{GEN_AI_COMPLETION}.0.role", "assistant")
-	state.Span.SetAttributes(
-		attribute.String(fmt.Sprintf("%s.0.role", GenAICompletion), "assistant"),
-		attribute.String(fmt.Sprintf("%s.0.content", GenAICompletion), RedactCompletion(completionText, h.config)),
-	)
+	h.recordStructuredOutput(state.Span, structuredResponse, completionText)
+	// 扁平 gen_ai.completion.0.* 为 OpenLLMetry 残留（v2 载体是
+	// _record_structured_output 的 gen_ai.output.messages，22.4 回收）。
 	// Python: if reasoning_text: 生成 reasoning 子 span
 	if reasoningText != "" {
-		// Python: with self._tracer().start_as_current_span(name="llm.reasoning", context=set_span_in_context(state.span))
+		// Python: with self._tracer().start_as_current_span(name="llm.reasoning", ...)
 		// 对齐 Python: 从 state.Span 构建新 context 作为 reasoning span 的 parent
 		reasoningCtx := trace.ContextWithSpan(ctx, state.Span)
 		_, reasoningSpan := h.tracer().Start(reasoningCtx, "llm.reasoning", trace.WithSpanKind(trace.SpanKindInternal))
 		reasoningSpan.SetAttributes(
-			attribute.String(fmt.Sprintf("%s.0.role", GenAICompletion), "reasoning"),
-			attribute.Bool(fmt.Sprintf("%s.0.is_reasoning", GenAICompletion), true),
-			attribute.String(fmt.Sprintf("%s.0.content", GenAICompletion), RedactCompletion(reasoningText, h.config)),
+			attribute.String(GenAIOutputMessages, marshalJSONString([]map[string]any{{
+				"role":  "reasoning",
+				"parts": []map[string]any{{"type": "text", "content": RedactCompletion(reasoningText, h.config)}},
+			}})),
 		)
 		reasoningSpan.SetStatus(codes.Ok, "")
 		reasoningSpan.End()
@@ -696,27 +668,26 @@ func (h *OtelCallbackHandler) maybeRecordResponseAttrs(state *LlmSpanState, resp
 	// Python: usage = getattr(response, "usage_metadata", None)
 	usage := extractUsageMetadata(response)
 	if usage != nil {
-		// Python: input_tokens → GEN_AI_USAGE_PROMPT_TOKENS
+		// Python: input_tokens → GEN_AI_USAGE_INPUT_TOKENS
 		if usage.InputTokens > 0 {
-			state.Span.SetAttributes(attribute.Int(GenAIUsagePromptTokens, usage.InputTokens))
+			state.Span.SetAttributes(attribute.Int(GenAIUsageInputTokens, usage.InputTokens))
 		}
-		// Python: output_tokens → GEN_AI_USAGE_COMPLETION_TOKENS
+		// Python: output_tokens → GEN_AI_USAGE_OUTPUT_TOKENS
 		if usage.OutputTokens > 0 {
-			state.Span.SetAttributes(attribute.Int(GenAIUsageCompletionTokens, usage.OutputTokens))
+			state.Span.SetAttributes(attribute.Int(GenAIUsageOutputTokens, usage.OutputTokens))
 		}
-		// Python: total_tokens → GEN_AI_USAGE_TOTAL_TOKENS
-		if usage.TotalTokens > 0 {
-			state.Span.SetAttributes(attribute.Int(GenAIUsageTotalTokens, usage.TotalTokens))
-		}
+		// Python 不发射 total_tokens（usage total 键无标准载体，OpenLLMetry 残留已删）
 		// Python: model_name → GEN_AI_RESPONSE_MODEL
 		if usage.ModelName != "" {
 			state.Span.SetAttributes(attribute.String(GenAIResponseModel, usage.ModelName))
 		}
 	}
 	// Python: finish_reason = getattr(response, "finish_reason", None)
+	// v2 标准键为 finish_reasons 列表（JSON）——Task 5 对齐 _record_usage_attrs 全量；
+	// 此处最小切换保持单值语义。
 	finishReason := extractFinishReason(response)
 	if finishReason != "" && finishReason != "null" {
-		state.Span.SetAttributes(attribute.String(GenAIResponseFinishReason, finishReason))
+		state.Span.SetAttributes(attribute.String(GenAIResponseFinishReasons, marshalJSONString([]string{finishReason})))
 	}
 }
 
@@ -726,40 +697,6 @@ func recoverCallback(methodName string) {
 	if r := recover(); r != nil {
 		logger.Warn(logComponent).Any("error", r).Str("method", methodName).Msg("OTel callbackexception")
 	}
-}
-
-// attachmentMarkOf 返回附件消息的观测标注；非附件消息返回空。
-// 上游在新版 semconv 下区分 gen_ai.system_instructions 与 chat history
-// （callback_handler.py:1718-1733 / 1915-1930）；本项目使用 OpenLLMetry 的
-// gen_ai.prompt.<i>.* 扁平属性，等价做法是在消息条目上加 kind/mode 标注。
-func attachmentMarkOf(msg any) (kind string, mode string) {
-	if msg == nil {
-		return "", ""
-	}
-	if base, ok := msg.(llmschema.BaseMessage); ok {
-		if !hprompts.IsPromptAttachmentHistory(base) {
-			return "", ""
-		}
-		raw, _ := base.GetMetadata()[hprompts.MetadataKeyMode].(string)
-		return PromptAttachmentHistoryKind, raw
-	}
-	// map 形态（llm_params 反序列化后的消息）
-	message, ok := msg.(map[string]any)
-	if !ok {
-		return "", ""
-	}
-	meta, ok := message["metadata"].(map[string]any)
-	if !ok {
-		return "", ""
-	}
-	if marked, _ := meta[hprompts.MetadataKeyAttachmentHistory].(bool); !marked {
-		return "", ""
-	}
-	raw, _ := meta[hprompts.MetadataKeyMode].(string)
-	if raw != hprompts.ModeSnapshot && raw != hprompts.ModeDelta {
-		return "", ""
-	}
-	return PromptAttachmentHistoryKind, raw
 }
 
 // coerceMessageContent 将 content（string 或 list）强制转换为扁平字符串。
@@ -1027,9 +964,9 @@ func (h *OtelCallbackHandler) RecordRequestInput(span trace.Span, messages any) 
 }
 
 // RecordResponseOutput 以 gen_ai.output.messages 记录模型回复。
-// Python: callback_handler.py:436-445 record_response_output
+// Python: callback_handler.py:436-445 record_response_output（无 fallback_text 实参）
 func (h *OtelCallbackHandler) RecordResponseOutput(span trace.Span, message any) {
-	h.recordStructuredOutput(span, message)
+	h.recordStructuredOutput(span, message, "")
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -1420,7 +1357,9 @@ func (h *OtelCallbackHandler) recordInputMessageProvenance(span trace.Span, mess
 // recordStructuredOutput 以标准输出属性记录回复。
 // response 为裸文本时由 fallbackText 承载回复（本调用面不传）。
 // Python: callback_handler.py:1818-1852 _record_structured_output
-func (h *OtelCallbackHandler) recordStructuredOutput(span trace.Span, response any) {
+// recordStructuredOutput 写入 gen_ai.output.messages 结构化输出属性。
+// Python: callback_handler.py:1818 _record_structured_output(span, response, fallback_text="")
+func (h *OtelCallbackHandler) recordStructuredOutput(span trace.Span, response any, fallbackText string) {
 	if response == nil {
 		return
 	}
@@ -1439,8 +1378,15 @@ func (h *OtelCallbackHandler) recordStructuredOutput(span trace.Span, response a
 			break
 		}
 	}
+	// Python: fallback_text —— 响应无结构化内容时以裸文本兜底成 assistant 消息
 	if !hasText {
-		return
+		if fallbackText == "" {
+			return
+		}
+		structured = map[string]any{
+			"role":  "assistant",
+			"parts": []map[string]any{{"type": "text", "content": fallbackText}},
+		}
 	}
 	span.SetAttributes(attribute.String(GenAIOutputMessages, marshalJSONString([]map[string]any{structured})))
 }
@@ -1669,12 +1615,10 @@ func (h *OtelCallbackHandler) recordUsageAttrs(state *LlmSpanState, usage *llmsc
 		return
 	}
 	state.Span.SetAttributes(
-		attribute.Int(GenAIUsagePromptTokens, usage.InputTokens),
-		attribute.Int(GenAIUsageCompletionTokens, usage.OutputTokens),
+		attribute.Int(GenAIUsageInputTokens, usage.InputTokens),
+		attribute.Int(GenAIUsageOutputTokens, usage.OutputTokens),
 	)
-	if usage.TotalTokens > 0 {
-		state.Span.SetAttributes(attribute.Int(GenAIUsageTotalTokens, usage.TotalTokens))
-	}
+	// Python: usage total 键无标准载体（OpenLLMetry 残留 total_tokens 已删）
 }
 
 // cloneMessageMaps 深拷贝消息 map 列表（Python dict(item) 逐条浅拷贝等价）。
