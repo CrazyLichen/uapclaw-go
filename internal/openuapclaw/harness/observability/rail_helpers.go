@@ -34,13 +34,6 @@ type abilityCardInfo struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// RecordSpanError 把一次错误结局写到 recording span 上并收口。
-// Python: record_span_error（error_reporting.py:62-119）。
-// 22.4 起真身迁入 observability 包（error_reporting.go），此处保留包内
-// 别名转发既有调用点。
-func RecordSpanError(span trace.Span, exception error, config *observability.ObservabilityConfig) {
-	observability.RecordSpanError(span, exception, config)
-}
 
 // PushToolSpanCurrent / PopToolSpanCurrent "当前 tool span" 栈操作。
 // Python: push_tool_span / pop_tool_span（ToolSpanScope.close 用）。

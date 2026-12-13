@@ -206,7 +206,7 @@ func (s *AgentSpanScope) Close(output any, exception error, state *observability
 	}
 
 	if exception != nil {
-		RecordSpanError(span, exception, s.config)
+		observability.RecordSpanError(span, exception, s.config)
 	} else {
 		span.SetStatus(codes.Ok, "")
 		span.End()
@@ -274,7 +274,7 @@ func (s *ToolSpanScope) Close(output any, exception error) {
 	)
 
 	if exception != nil {
-		RecordSpanError(span, exception, s.config)
+		observability.RecordSpanError(span, exception, s.config)
 		return
 	}
 
@@ -726,7 +726,7 @@ func (r *AgentObservabilityRail) closeReactStep(exception error, state *observab
 	if span.IsRecording() {
 		observability.CascadeCloseChildren(observability.WithSpanState(context.Background(), state))
 		if exception != nil {
-			RecordSpanError(span, exception, extdemand.GetConfig())
+			observability.RecordSpanError(span, exception, extdemand.GetConfig())
 		} else {
 			span.SetStatus(codes.Ok, "")
 			span.End()
