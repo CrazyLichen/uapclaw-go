@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
 )
 
@@ -150,6 +149,3 @@ func (b *BaseScanner) scanItemDir(itemDir string) *ScannedItem { return nil }
 
 // DetectItemRoot 识别条目根（对齐 detect_item_root 抽象方法，由子类型覆写）。
 func (b *BaseScanner) DetectItemRoot(path string) string { return "" }
-
-// resolveSkillFile 引用上层 build 包 find_skill_file（保留依赖面）。
-var resolveSkillFile = build.FindSkillFile

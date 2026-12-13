@@ -346,3 +346,13 @@ func extractCategories(payload any, source string) ([]any, error) {
 	}
 	return nil, fmt.Errorf("%s: expected a root category list or root category object", source)
 }
+
+// FixedRootCategories 固定根类目只读访问器（对齐 schema.py 对
+// FIXED_ROOT_CATEGORIES 的模块级引用；Task7 expansion 引入）。
+func FixedRootCategories() map[string]map[string]any {
+	out := make(map[string]map[string]any, len(fixedRootCategories))
+	for k, v := range fixedRootCategories {
+		out[k] = v
+	}
+	return out
+}

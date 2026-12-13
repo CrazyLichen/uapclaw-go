@@ -540,6 +540,9 @@ type TreeNode struct {
 	ParentID *string
 	// PendingSplit 待拆分标记
 	PendingSplit bool
+	// ConfiguredChildren 配置驱动子节点（对齐 Python 动态属性
+	// _configured_children；Go 以结构体字段承载，偏差 D-L1 伴生）
+	ConfiguredChildren map[string]map[string]any
 }
 
 // NewTreeNode 构造（对齐 __init__：children/skills 为 None 时取空列表）。
@@ -552,6 +555,9 @@ func (n *TreeNode) IsLeaf() bool { return len(n.Children) == 0 }
 
 // IsIntermediate 是否中间节点（对齐 is_intermediate）。
 func (n *TreeNode) IsIntermediate() bool { return !n.IsLeaf() }
+
+// IDCopy 返回 ID 的副本指针（ParentID 赋值用）。
+func (n *TreeNode) IDCopy() string { return n.ID }
 
 // CountAllSkills 统计全部叶子技能数（对齐 count_all_skills：栈遍历，
 // 有 children 的节点不计自身 skills）。
