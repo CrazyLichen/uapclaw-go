@@ -3,9 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
+	"go.opentelemetry.io/otel/trace"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
@@ -118,9 +121,23 @@ func (s *AgentServer) handleUnaryImpl(ctx context.Context, request *schema.Agent
 		return
 	}
 
-	// 2-6. 交给 AgentRuntime（选 agent → ensure_state → 执行 → check_exit → 控制事件）
+	// 2. 观测根 span：单 agent 运行根（22.3 宿主接线）。
+	// Python: interface_deep.py:18426 open_agent_run_span（invoke 路径同位）——
+	// sync_agent_observability 后、runtime invoke 前；收口在 finally。
+	// root span 织入请求 ctx 下传 runtime（Python contextvar 继承的 Go 等价物）。
+	runSpanCtx, obsCtx := s.openRunSpanForRequest(ctx, request)
+	ctx = obsCtx
+
+	// 3-7. 交给 AgentRuntime（选 agent → ensure_state → 执行 → check_exit → 控制事件）
 	// Python: agent_ws_server.py:3941 _handle_unary_impl → runtime.invoke(...)
-	events, err := s.agentRuntime.Invoke(ctx, request)
+	// root span 收口对齐 Python finally close_agent_run_span：错误分支提前
+	// return 也必须收口（BatchSpanProcessor 只导出已 End 的 span）。
+	var (
+		events []*swruntime.RuntimeEvent
+		err    error
+	)
+	defer func() { runSpanCtx.close(events, err) }()
+	events, err = s.agentRuntime.Invoke(ctx, request)
 	if err != nil {
 		logger.Error(logComponent).
 			Err(err).
@@ -178,9 +195,17 @@ func (s *AgentServer) handleStreamImpl(ctx context.Context, request *schema.Agen
 	}, interval)
 	keepalive.Start()
 
+	// 4b. 观测根 span：流式路径同位（Python interface_deep.py:19733）。
+	// 收口对齐 Python finally：defer 保证错误分支提前 return 也 End root span。
+	runSpanCtx, obsCtx := s.openRunSpanForRequest(ctx, request)
+	ctx = obsCtx
+	var streamErr error
+	defer func() { runSpanCtx.close(nil, streamErr) }()
+
 	// 5-6. 流式执行：控制事件不占 sequence、不重置心跳
 	chunkCount := 0
-	streamErr := s.agentRuntime.Stream(ctx, request, func(ev *swruntime.RuntimeEvent) bool {
+	streamErr = s.agentRuntime.Stream(ctx, request, func(ev *swruntime.RuntimeEvent) bool {
+		runSpanCtx.record(ev)
 		// 控制事件正常经 AgentRuntime 的 on_control_event 回调直接推 push 帧；
 		// 此处分流对齐上游 _handle_stream_impl 对自定义 Runtime 的兼容分支
 		// （agent_ws_server.py:4711-4716）。
@@ -219,6 +244,10 @@ func (s *AgentServer) handleStreamImpl(ctx context.Context, request *schema.Agen
 		Int("chunk_count", chunkCount).
 		Msg("stream processing completed")
 }
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+// （22.3 观测根 span 接线辅助，追加于文件尾段）
+
 
 // handleCancel 处理取消/中断请求，对齐 Python _handle_cancel。
 // 流式任务取消留在 server 层（对齐上游 _handle_message 的 intent 判定），
@@ -280,3 +309,99 @@ func (s *AgentServer) sendRuntimeEvent(ev *swruntime.RuntimeEvent, streaming boo
 		Payload:   ev.Payload,
 	})
 }
+// runSpanContext 一次运行根 span 的生命周期上下文（22.3 宿主接线）。
+// Python: interface_deep.py invoke/streaming 的 _run_span / collected_content /
+// _run_error_type 局部变量组；Go 收进结构体以跨越事件回调。
+type runSpanContext struct {
+	span         trace.Span
+	sessionID    string
+	content      strings.Builder
+	finalOutput  string
+	hasFinal     bool
+	errorType    string
+	errorMessage string
+	closed       bool
+}
+
+// record 从运行事件流提取输出与终态错误（对齐 Python 收集分支：
+// interface_deep.py:18505-18555 —— llm_output/answer 累积 content；
+// chat.error/error/execution.error 提取 error_type 与错误文本）。
+func (r *runSpanContext) record(ev *swruntime.RuntimeEvent) {
+	if ev == nil || r.span == nil {
+		return
+	}
+	eventType := ev.EventType()
+	if swruntime.IsTerminalErrorEvent(ev) {
+		if r.errorType == "" {
+			text, _ := ev.Payload["content"].(string)
+			errObj, _ := ev.Payload["error"].(string)
+			r.errorMessage = firstNonEmpty(errObj, text, eventType)
+			etype, _ := ev.Payload["error_type"].(string)
+			r.errorType = firstNonEmpty(etype, eventType)
+		}
+		return
+	}
+	if eventType != string(schema.EventTypeChatDelta) && eventType != string(schema.EventTypeChatFinal) {
+		return
+	}
+	text, _ := ev.Payload["content"].(string)
+	if text == "" {
+		return
+	}
+	if eventType == string(schema.EventTypeChatFinal) {
+		r.finalOutput, r.hasFinal = text, true
+		return
+	}
+	r.content.WriteString(text)
+}
+
+// close 收口运行根 span（Python finally close_agent_run_span 同位；
+// output= "".join(collected_content)，exception/error_type 为运行失败）。
+func (r *runSpanContext) close(events []*swruntime.RuntimeEvent, err error) {
+	if r == nil || r.closed {
+		println("DEBUG-close: skip", r == nil)
+		return
+	}
+	r.closed = true
+	println("DEBUG-close: closing")
+	for _, ev := range events {
+		r.record(ev)
+	}
+	output := r.finalOutput
+	if !r.hasFinal {
+		output = r.content.String()
+	}
+	harnessobs.CloseAgentRunSpan(r.span, r.sessionID, &output, err, r.errorType, r.errorMessage)
+}
+
+// openRunSpanForRequest 打开单 agent 运行根 span 并解析轨迹轮次。
+// Python: interface_deep.py:18420-18437 —— sync_agent_observability →
+// deprecate_mode → _resolve_trajectory_turn → open_agent_run_span(session_id,
+// mode, request_id, run_id, turn_id, turn_number)；观测未初始化时句柄为 nil，
+// 记录/收口全部 no-op（OpenAgentRunSpan/CloseAgentRunSpan 内建守卫）。
+func (s *AgentServer) openRunSpanForRequest(ctx context.Context, request *schema.AgentRequest) (*runSpanContext, context.Context) {
+	sessionID := ""
+	if request.SessionID != nil {
+		sessionID = *request.SessionID
+	}
+	params := map[string]any{}
+	if len(request.Params) > 0 {
+		_ = json.Unmarshal(request.Params, &params)
+	}
+	// mode：Python deprecate_mode(request.params.get("mode")) —— 原样透传 trim。
+	mode, _ := params["mode"].(string)
+	turnIdentity := s.ResolveTrajectoryTurn(request, params)
+	spanCtx, span := harnessobs.OpenAgentRunSpan(
+		ctx,
+		sessionID,
+		strings.TrimSpace(mode),
+		request.RequestID,
+		request.RequestID,
+		turnIdentity.TurnID,
+		turnIdentity.TurnNumber,
+		nil,
+	)
+	s.SyncTrajectoryTurn(request)
+	return &runSpanContext{span: span, sessionID: sessionID}, spanCtx
+}
+

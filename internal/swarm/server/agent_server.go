@@ -18,6 +18,7 @@ import (
 	cronbridge "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools/cron"
 	teamharness "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/team"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/e2a"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/observability/turn"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	personalcontext "github.com/uapclaw/uapclaw-go/internal/swarm/server/personal_context"
@@ -77,6 +78,12 @@ type AgentServer struct {
 	sessionStreamTasks map[string]*streamTaskEntry
 	// sessionStreamTasksMu 保护 sessionStreamTasks 的读写锁
 	sessionStreamTasksMu sync.RWMutex
+	// turnTrackers 轨迹轮次 tracker 表（sessionID → tracker，22.3 agent_turn.go）
+	// Python 每个 session 作用域适配器持有一个 SessionTurnTracker；Go 以
+	// server 生命周期内 per-session map 等价。
+	turnTrackers map[string]*turn.SessionTurnTracker
+	// turnTrackersMu 保护 turnTrackers 的读写锁
+	turnTrackersMu sync.RWMutex
 	// imageModalityWarmupFn 图像模态预热入口（测试注入点；默认走统一防抖槽）
 	// Python: self.schedule_image_modality_warmup（agent_ws_server.py:1857）
 	imageModalityWarmupFn func(reason string, resetCache bool)
@@ -146,6 +153,7 @@ func NewAgentServer(cfg *config.Config, transport transport.AgentTransport) *Age
 		agentManager:            agentManager,
 		agentConfigService:      agentConfigService,
 		sessionStreamTasks:      make(map[string]*streamTaskEntry),
+		turnTrackers:            make(map[string]*turn.SessionTurnTracker),
 		stopCh:                  make(chan struct{}),
 		streamKeepaliveInterval: keepaliveInterval,
 	}
