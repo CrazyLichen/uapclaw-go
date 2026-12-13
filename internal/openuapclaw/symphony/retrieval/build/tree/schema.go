@@ -647,14 +647,14 @@ func (n *TreeNode) ToDict() map[string]any {
 		payload["dont_select_when"] = n.DontSelectWhen
 	}
 	if len(n.Children) > 0 {
-		serialized := make([]map[string]any, 0, len(n.Children))
+		serialized := make([]any, 0, len(n.Children))
 		for _, child := range n.Children {
 			serialized = append(serialized, child.ToDict())
 		}
 		payload["children"] = serialized
 	}
 	if len(n.Skills) > 0 {
-		items := make([]map[string]any, 0, len(n.Skills))
+		items := make([]any, 0, len(n.Skills))
 		for _, item := range n.Skills {
 			items = append(items, item.ToDict(true))
 		}

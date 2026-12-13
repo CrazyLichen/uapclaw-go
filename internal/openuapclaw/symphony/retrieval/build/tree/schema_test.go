@@ -2,6 +2,7 @@ package tree
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -44,7 +45,7 @@ func TestNormalizeRootCategories_字符串条目(t *testing.T) {
 		t.Fatalf("auto description 漂移: %v", out["beta"])
 	}
 	_, err = NormalizeRootCategories([]any{"Alpha", "Alpha"})
-	if err == nil || wantSubstring(err.Error(), "Duplicate") {
+	if err == nil || !strings.Contains(err.Error(), "Duplicate") {
 		t.Fatalf("重复 id 应拒绝, err=%v", err)
 	}
 }
@@ -75,13 +76,24 @@ func TestNormalizeRootCategories_嵌套children(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
-	parent := out["fu"]
-	if parent == nil || parent["select_when"] != "s1" {
+	if len(out) != 1 {
+		t.Fatalf("应恰好一条目: %v", out)
+	}
+	var parent map[string]any
+	for _, v := range out {
+		parent = v
+	}
+	if parent["select_when"] != "s1" {
 		t.Fatalf("parent payload 漂移: %v", parent)
 	}
 	children, _ := parent["children"].(map[string]map[string]any)
-	if children == nil || children["child-1"]["dont_select_when"] != "d1" {
+	if len(children) != 1 {
 		t.Fatalf("children 递归漂移: %v", parent["children"])
+	}
+	for _, child := range children {
+		if child["dont_select_when"] != "d1" {
+			t.Fatalf("child payload 漂移: %v", child)
+		}
 	}
 }
 
