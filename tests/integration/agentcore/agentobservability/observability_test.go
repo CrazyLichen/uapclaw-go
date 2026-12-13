@@ -3,9 +3,9 @@
 package agentobservability_test
 
 import (
-	"go.opentelemetry.io/otel/trace"
 	"context"
 	"fmt"
+	"go.opentelemetry.io/otel/trace"
 	"reflect"
 	"testing"
 	"time"
@@ -123,7 +123,10 @@ func (s *ObservabilityChainSuite) TestObs_TracingOff门卫() {
 	ctx := s.Ctx
 
 	s.Assert().Nil(harnessobs.MaybeAgentObservabilityRail(), "观测未初始化时守卫应返回 nil")
-	s.Assert().Nil(func() trace.Span { _, sp := harnessobs.OpenAgentRunSpan(context.Background(), "obs-sess-2", "agent.fast", "", "", "", 0, nil); return sp }(),
+	s.Assert().Nil(func() trace.Span {
+		_, sp := harnessobs.OpenAgentRunSpan(context.Background(), "obs-sess-2", "agent.fast", "", "", "", 0, nil)
+		return sp
+	}(),
 		"观测未开启时运行根应返回 nil")
 
 	proc := trajectoryProcessor()

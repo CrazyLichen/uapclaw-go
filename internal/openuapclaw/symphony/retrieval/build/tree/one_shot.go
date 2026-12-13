@@ -6,8 +6,10 @@ package tree
 
 import (
 	"context"
+
 	"encoding/json"
 	"fmt"
+	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 	"regexp"
 	"sort"
 	"strings"
@@ -15,7 +17,7 @@ import (
 
 	llmreasoning "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/reasoning"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
-	workflows "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/workflows"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/workflows/treetext"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -686,7 +688,7 @@ func compileOneShotTree(leaves []OneShotLeaf, skills []OneShotSkill) map[string]
 			return children[i].label < children[j].label
 		})
 		for _, child := range children {
-			childCID := workflows.UniqueChildCID(parentCID, workflows.SlugTerm(child.label, "category"), usedCIDs)
+			childCID := treetext.UniqueChildCID(parentCID, treetext.SlugTerm(child.label, "category"), usedCIDs)
 			usedCIDs[childCID] = true
 			description := child.summary
 			if description == "" {
@@ -702,7 +704,7 @@ func compileOneShotTree(leaves []OneShotLeaf, skills []OneShotSkill) map[string]
 			for _, skillName := range child.skillNames {
 				skill := skillByName[skillName]
 				workerID := pyOr(skill.WorkerID, skill.Name)
-				skillCID := workflows.UniqueChildCID(childCID, workflows.SlugTerm(workerID, "skill"), usedCIDs)
+				skillCID := treetext.UniqueChildCID(childCID, treetext.SlugTerm(workerID, "skill"), usedCIDs)
 				usedCIDs[skillCID] = true
 				skillNode := map[string]any{
 					"cid":         skillCID,
@@ -733,21 +735,9 @@ func parseJSONFromResponseWithDefault(responseText string) any {
 	return v
 }
 
-// pyLiteralFormat 字面花括号模板填充（{{}}→{}，{name}→值）。
+// pyLiteralFormat 字面花括号模板填充（pythonsem 共享实现转发）。
 func pyLiteralFormat(template string, args map[string]string) string {
-	literalOpen := "\x00LBRACE\x00"
-	literalClose := "\x00RBRACE\x00"
-	interim := strings.ReplaceAll(template, "{{", literalOpen)
-	interim = strings.ReplaceAll(interim, "}}", literalClose)
-	interim = pyFormatPlaceholderRE.ReplaceAllStringFunc(interim, func(m string) string {
-		name := m[1 : len(m)-1]
-		if v, ok := args[name]; ok {
-			return v
-		}
-		return m
-	})
-	interim = strings.ReplaceAll(interim, literalOpen, "{")
-	return strings.ReplaceAll(interim, literalClose, "}")
+	return pythonsem.PyLiteralFormat(template, args)
 }
 
 // pyJSONKeyOrder JSON 键序抽取（dict 保序语义）。
@@ -766,7 +756,7 @@ func pyJSONKeyOrder(payload any) []string {
 
 // TextTokensOneShot 词元集（workflows.TextTokens 转发）。
 func TextTokensOneShot(value string) map[string]bool {
-	tokens := workflows.TextTokens(value)
+	tokens := treetext.TextTokens(value)
 	return tokens
 }
 

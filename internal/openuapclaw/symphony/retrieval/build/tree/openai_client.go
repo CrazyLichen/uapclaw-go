@@ -94,6 +94,10 @@ type ChatUsage struct {
 	TotalTokens int
 }
 
+// ChatClient LLM 调用面公开别名（workflows/toolkit 侧构造 TreeBuilder 用；
+// Python OpenAI 客户端实例传参形态的等价承载）。
+type ChatClient = chatClient
+
 // chatClient LLM 调用面（TreeBuilder.state.client 的类型；fake 实现注入测试）。
 type chatClient interface {
 	// ChatCompletion 发送 chat completions 请求。
