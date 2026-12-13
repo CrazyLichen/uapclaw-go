@@ -90,7 +90,7 @@ func kbSearchStreamConn(r *require.Assertions, conn *websocket.Conn, id string, 
 	// 事件缓冲：事件帧可能先于应答帧到达（推送 goroutine 与应答写帧无顺序
 	// 保证），先收集再按 searchID 归类
 	var eventBuf []map[string]any
-	deadline := time.Now().Add(300 * time.Second) // CI 覆盖率插桩下检索链可超 2 分钟（负载型偶发）
+	deadline := time.Now().Add(itDeadline(300 * time.Second)) // CI 插桩/负载下检索链耗时放大（见 itDeadline）
 	_ = conn.SetReadDeadline(deadline)
 	for time.Now().Before(deadline) {
 		_, raw, err := conn.ReadMessage()

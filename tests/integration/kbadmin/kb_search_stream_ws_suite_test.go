@@ -62,7 +62,7 @@ func (s *KBSearchStreamWSSuite) TestGatewayWS_检索流式事件监听() {
 	sawStarted := false
 	sawHits := false
 	sawDone := false
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(itDeadline(30 * time.Second))
 	_ = conn.SetReadDeadline(deadline)
 	for time.Now().Before(deadline) && !(sawStarted && sawHits && sawDone) {
 		_, raw, err := conn.ReadMessage()

@@ -10,8 +10,10 @@ package kbadmin
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -190,4 +192,25 @@ func (s *KBAdminSuite) TestCollection_真实持久化() {
 	)
 	s.Require().NoError(err)
 	s.Require().Equal("kb_col-kb", vs2.CollectionName())
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// itDeadline 按运行环境放大等待 deadline：kb 上传/解析/检索真链在
+// 覆盖率插桩（CI 门禁：-coverpkg=./internal/... 全 internal 树插桩）
+// 与全套件并行负载下耗时放大一个数量级，写死 deadline 会被打满成
+// 「WS 读连接失败: i/o timeout」假红（2026-12-13 CI 实证：本地裸跑
+// 6s 绿，CI 插桩 + 并行下 30s/300s 双双打满）。判据：
+//   - 覆盖率插桩运行（testing.CoverMode() 非空）→ ×6
+//   - CI 环境变量（无插桩但负载高，如复跑/调试）→ ×3
+//   - 本地裸跑 → 原值，保持失败暴露速度
+func itDeadline(base time.Duration) time.Duration {
+	switch {
+	case testing.CoverMode() != "":
+		return base * 6
+	case os.Getenv("CI") != "":
+		return base * 3
+	default:
+		return base
+	}
 }

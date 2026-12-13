@@ -144,7 +144,7 @@ func (s *KBSearchWeKnoraDualSuite) awaitAllDocsCompleted(conn *websocket.Conn, k
 	for _, n := range names {
 		pending[n] = true
 	}
-	deadline := time.Now().Add(180 * time.Second)
+	deadline := time.Now().Add(itDeadline(180 * time.Second))
 	for time.Now().Before(deadline) {
 		if resp := s.wsRequest(conn, fmt.Sprintf("poll-dual-%d", time.Now().UnixNano()), "kb.doc.list", map[string]any{"kb_id": kbID}); resp.OK {
 			if docs, ok := resp.Payload["docs"].([]any); ok {
@@ -177,7 +177,7 @@ func (s *KBSearchWeKnoraDualSuite) wsSearchStream(conn *websocket.Conn, id strin
 	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
 	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, payload))
 
-	deadline := time.Now().Add(180 * time.Second)
+	deadline := time.Now().Add(itDeadline(180 * time.Second))
 	_ = conn.SetReadDeadline(deadline)
 	for time.Now().Before(deadline) {
 		_, raw, err := conn.ReadMessage()

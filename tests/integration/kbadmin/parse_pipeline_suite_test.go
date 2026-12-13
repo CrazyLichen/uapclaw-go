@@ -148,7 +148,7 @@ func (s *KBParsePipelineSuite) TestCreateUploadParse_sqlite全链() {
 
 	// 轮询至 completed（解析 + embedding 真链）；失败态即时取错误信息（dump 诊断）
 	var lastTask map[string]any
-	deadline := time.Now().Add(30 * time.Second)
+	deadline := time.Now().Add(itDeadline(30 * time.Second))
 	for time.Now().Before(deadline) {
 		rid = s.env.Send("kb.task.progress", map[string]any{"kb_id": "it-parse-sqlite-kb"}, "", false)
 		resp = s.env.AwaitUnary(rid)

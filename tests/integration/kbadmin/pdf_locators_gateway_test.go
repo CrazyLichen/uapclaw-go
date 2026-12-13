@@ -14,6 +14,7 @@
 package kbadmin
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -35,6 +36,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
 	kbadminserver "github.com/uapclaw/uapclaw-go/internal/swarm/server"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
@@ -44,11 +46,15 @@ import (
 // KBLocatorsGatewaySuite 30.3 gateway 侧真实 WS 全链（客户端拨号 /ws，非直投）。
 type KBLocatorsGatewaySuite struct {
 	isuite.BaseIntegrationSuite
-	embedURL  string
-	wsPort    int
-	dataDir   string
-	origWd    string
-	envBackup [][3]string
+	embedURL string
+	// agentServer/gwServer 进程内 server 引用：TearDownSuite 必须 Stop
+	//（防跨套件消费 goroutine 泄漏，见 chunk_mgmt 套件同款注释）
+	agentServer *server.AgentServer
+	gwServer    *gateway.AppGatewayServer
+	wsPort      int
+	dataDir     string
+	origWd      string
+	envBackup   [][3]string
 }
 
 // wsFrame WS 响应帧形状（B1 契约 ok/error/code，复用 media e2e 同款）。
@@ -101,6 +107,8 @@ models:
 	s.Require().NoError(os.WriteFile(filepath.Join(s.dataDir, "config", "config.yaml"), []byte(yaml), 0o644))
 
 	s.saveAndSetenv("UAPCLAW_DATA_DIR", s.dataDir)
+	// 重置持久化检查点器（理由同 chunk_mgmt 套件 SetupSuite 注释）
+	adapter.ResetPersistentCheckpointer()
 	pathutil.ResetCache()
 	kbadminserver.ResetKBDomainForTest()
 
@@ -113,6 +121,7 @@ models:
 	s.Require().NoError(loadErr)
 	agentServer := server.NewAgentServer(cfg, tr)
 	s.Require().NoError(agentServer.Start(s.Ctx))
+	s.agentServer = agentServer
 
 	s.wsPort = s.pickFreePort()
 	s.saveAndSetenv("UAPCLAW_WEB_PORT", fmt.Sprintf("%d", s.wsPort))
@@ -120,12 +129,20 @@ models:
 
 	gwServer, err := gateway.NewAppGatewayServer(cfg, agentClient)
 	s.Require().NoError(err)
-	s.Require().NoError(gwServer.Start(s.Ctx))
+	s.Require().NoError(gwServer.Start(context.Background()))
+	s.gwServer = gwServer
 	s.Require().NoError(kbWaitTCPReady(s.wsPort, 5*time.Second))
 }
 
-// TearDownSuite 还原工作目录与域单例。
+// TearDownSuite 停止本套件 server（防跨套件 goroutine 泄漏）并还原工作目录与域单例。
 func (s *KBLocatorsGatewaySuite) TearDownSuite() {
+	if s.gwServer != nil {
+		s.Require().NoError(s.gwServer.Stop())
+	}
+	if s.agentServer != nil {
+		s.Require().NoError(s.agentServer.Stop())
+	}
+	s.Cancel()
 	_ = os.Chdir(s.origWd)
 	pathutil.ResetCache()
 	kbadminserver.ResetKBDomainForTest()
@@ -241,7 +258,7 @@ func (s *KBLocatorsGatewaySuite) wsRequest(conn *websocket.Conn, id, method stri
 	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
 	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, payload))
 
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(itDeadline(30 * time.Second)))
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {

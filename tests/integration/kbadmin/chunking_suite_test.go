@@ -78,7 +78,7 @@ func (s *KBChunkingSuite) uploadAndAwaitBytes(conn *websocket.Conn, reqPrefix, k
 	}
 	done := s.wsRequest(conn, reqPrefix+"-complete", "kb.file.upload_complete", completeParams)
 	s.Require().True(done.OK, "upload_complete 应成功: %v", done.Payload)
-	return s.awaitDocCompleted(conn, kbID, fileName, 60*time.Second)
+	return s.awaitDocCompleted(conn, kbID, fileName, itDeadline(60*time.Second))
 }
 
 // awaitDocCompleted 轮询 fileName 对应文档至 parse_status=completed

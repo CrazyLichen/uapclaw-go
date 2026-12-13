@@ -12,6 +12,7 @@
 package kbadmin
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -32,6 +33,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/gateway/routing"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server"
 	kbadminserver "github.com/uapclaw/uapclaw-go/internal/swarm/server"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
@@ -41,8 +43,14 @@ import (
 // KBChunkMgmtSuite 30.6a gateway 侧真实 WS 全链（分块管理面）。
 type KBChunkMgmtSuite struct {
 	isuite.BaseIntegrationSuite
-	embedURL       string
-	rerankURL      string
+	embedURL  string
+	rerankURL string
+	// agentServer/gwServer 进程内 server 引用：TearDownSuite 必须 Stop，
+	// 否则前一套件的消费 goroutine（dispatchRobotMessages/StartRecovery/
+	// ParseWorker 等）跨套件存活并与新套件 server 并存，间歇性劫持/拖死
+	// 请求（2026-12-13 CI 与本地全包跑均实证：WS 读 30s/300s 打满假红）
+	agentServer    *server.AgentServer
+	gwServer       *gateway.AppGatewayServer
 	rerankHits     int
 	rerankTextLens []int
 	wsPort         int
@@ -143,6 +151,14 @@ models:
 	s.Require().NoError(os.WriteFile(filepath.Join(s.dataDir, "config", "config.yaml"), []byte(yaml), 0o644))
 
 	s.saveAndSetenv("UAPCLAW_DATA_DIR", s.dataDir)
+	// 重置持久化检查点器：全局 defaultCheckpointer 绑定的是首个套件的旧目录
+	// SQLite，旧目录被 TearDown 删除后 gorm 空重建 + tableCreated 标志跳过建表
+	// → 心跳/会话 dump 报 "no such table: kv_store"/"disk I/O error"，残留会话
+	// 持续写已删除库（2026-12-13 kbadmin 全包跑实证：红跑 11 条 kv 错、绿跑 0 条；
+	// adapter 包 2026-12-06 同款，见 ResetPersistentCheckpointer 注释。Python 侧
+	// 经 pytest 每测试子进程隔离规避，Go 进程内多套件复用须在重定向数据目录后
+	// 显式重置）。
+	adapter.ResetPersistentCheckpointer()
 	pathutil.ResetCache()
 	kbadminserver.ResetKBDomainForTest()
 
@@ -153,7 +169,13 @@ models:
 	_, loadErr := cfg.Load()
 	s.Require().NoError(loadErr)
 	agentServer := server.NewAgentServer(cfg, tr)
-	s.Require().NoError(agentServer.Start(s.Ctx))
+	// ⚠️ 不得用 s.Ctx 启动：BaseIntegrationSuite.Ctx 是 5 分钟超时 ctx，
+	// AgentServer.Start 会把消费循环挂在其上——CI 覆盖率插桩下单套件轻松
+	// 超 5 分钟（实证 421s/358s），到点消费循环静默退出，网关仍收请求
+	// 转发进死通道，剩余用例全部 WS 读超时假红。生命周期归 TearDownSuite
+	// 的显式 Stop 管，与套件时长解耦。
+	s.Require().NoError(agentServer.Start(context.Background()))
+	s.agentServer = agentServer
 
 	s.wsPort = s.pickFreePort()
 	s.saveAndSetenv("UAPCLAW_WEB_PORT", fmt.Sprintf("%d", s.wsPort))
@@ -161,12 +183,22 @@ models:
 
 	gwServer, err := gateway.NewAppGatewayServer(cfg, agentClient)
 	s.Require().NoError(err)
-	s.Require().NoError(gwServer.Start(s.Ctx))
+	s.Require().NoError(gwServer.Start(context.Background()))
+	s.gwServer = gwServer
 	s.Require().NoError(kbWaitTCPReady(s.wsPort, 5*time.Second))
 }
 
-// TearDownSuite 还原工作目录与域单例。
+// TearDownSuite 停止本套件 server（防跨套件 goroutine 泄漏）并还原工作目录与域单例。
 func (s *KBChunkMgmtSuite) TearDownSuite() {
+	// 先停 server 再清环境：老 server 的消费循环若存活，会与新套件
+	// server 并存抢响应（dump 实证两代 dispatchRobotMessages/StartRecovery 并存）
+	if s.gwServer != nil {
+		s.Require().NoError(s.gwServer.Stop())
+	}
+	if s.agentServer != nil {
+		s.Require().NoError(s.agentServer.Stop())
+	}
+	s.Cancel()
 	_ = os.Chdir(s.origWd)
 	pathutil.ResetCache()
 	kbadminserver.ResetKBDomainForTest()
@@ -221,7 +253,7 @@ func (s *KBChunkMgmtSuite) TestChunkMgmt全链() {
 	}
 	done := s.wsRequest(conn, "req-complete", "kb.file.upload_complete", map[string]any{"upload_id": uploadID})
 	s.Require().True(done.OK, "upload_complete 应成功: %v", done.Payload)
-	task := s.awaitKBStatus(conn, "it-chunk-kb", "completed", 60*time.Second)
+	task := s.awaitKBStatus(conn, "it-chunk-kb", "completed", itDeadline(60*time.Second))
 	docID, _ := task["doc_id"].(string)
 	s.Require().NotEmpty(docID)
 
@@ -371,7 +403,7 @@ func (s *KBChunkMgmtSuite) TestChunkMgmt_sqliteProvider真链() {
 	s.Require().True(fr.OK, "%v", fr.Payload)
 	done := s.wsRequest(conn, "req-done-sq", "kb.file.upload_complete", map[string]any{"upload_id": upload["upload_id"].(string)})
 	s.Require().True(done.OK, "%v", done.Payload)
-	task := s.awaitKBStatus(conn, "it-chunk-sq", "completed", 60*time.Second)
+	task := s.awaitKBStatus(conn, "it-chunk-sq", "completed", itDeadline(60*time.Second))
 	docID, _ := task["doc_id"].(string)
 	s.Require().NotEmpty(docID)
 
@@ -421,7 +453,7 @@ func (s *KBChunkMgmtSuite) wsRequest(conn *websocket.Conn, id, method string, pa
 	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
 	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, payload))
 
-	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+	_ = conn.SetReadDeadline(time.Now().Add(itDeadline(30 * time.Second)))
 	for {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
