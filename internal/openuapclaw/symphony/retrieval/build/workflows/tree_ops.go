@@ -340,15 +340,15 @@ func BuildCatalogRecordsFromExisting(nodes []map[string]any, recordsByWorker map
 			metadata[k] = v
 		}
 		records = append(records, build.CatalogRecord{
-			WorkerID:     record.WorkerID,
-			CID:          cid,
-			Name:         record.Name,
-			Description:  pyOr(pyStr(rawNode["description"]), record.Description),
-			SkillPath:    record.SkillPath,
-			BranchPath:   cidParts[:len(cidParts)-1],
-			Category:     record.Category,
+			WorkerID:      record.WorkerID,
+			CID:           cid,
+			Name:          record.Name,
+			Description:   pyOr(pyStr(rawNode["description"]), record.Description),
+			SkillPath:     record.SkillPath,
+			BranchPath:    cidParts[:len(cidParts)-1],
+			Category:      record.Category,
 			RetrievalText: record.RetrievalText,
-			Metadata:     metadata,
+			Metadata:      metadata,
 		})
 	}
 	sort.SliceStable(records, func(i, j int) bool { return records[i].CID < records[j].CID })
@@ -383,9 +383,9 @@ func TreeNodesToTreeDict(nodes []map[string]any, records []build.CatalogRecord) 
 			label = parts[len(parts)-1]
 		}
 		payload := map[string]any{
-			"name": pyOr(pyStr(node["worker_id"]), label),
-			"cid":  cid,
-			"type": pyOr(pyStr(node["type"]), "branch"),
+			"name":        pyOr(pyStr(node["worker_id"]), label),
+			"cid":         cid,
+			"type":        pyOr(pyStr(node["type"]), "branch"),
 			"description": pyStr(node["description"]),
 		}
 		childCids := append([]string(nil), children[cid]...)

@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
-"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/tree"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/tree"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/workflows/treetext"
 )
 
@@ -371,13 +371,13 @@ func BuildCatalogRecordsFromNodes(nodes []map[string]any, scannedSkills map[stri
 		branchPath := cidParts[:len(cidParts)-1]
 		category := strings.Join(branchPath, ".")
 		records = append(records, build.CatalogRecord{
-			WorkerID:   workerID,
-			CID:        cid,
-			Name:       name,
-			Description: description,
-			SkillPath:  skillPath,
-			BranchPath: branchPath,
-			Category:   category,
+			WorkerID:      workerID,
+			CID:           cid,
+			Name:          name,
+			Description:   description,
+			SkillPath:     skillPath,
+			BranchPath:    branchPath,
+			Category:      category,
 			RetrievalText: BuildRetrievalText(workerID, name, description, content, cid),
 			Metadata: map[string]any{
 				"content":            content,

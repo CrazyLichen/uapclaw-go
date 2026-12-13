@@ -73,3 +73,25 @@ func isSpacePy(r rune) bool {
 	}
 	return false
 }
+
+// ScannerClass 扫描器类包装（对齐 Python get_scanner_class 返回类形态：
+// DetectItemRoot 类级调用 + item_type 属性访问的显式化）。
+type ScannerClass struct {
+	// Scanner 空目录构造的扫描器实例
+	Scanner Scanner
+	// ItemTypeName 条目类型名
+	ItemTypeName string
+}
+
+// GetScannerClass 扫描器类获取（对齐 get_scanner_class：未知类型报错）。
+func GetScannerClass(itemType string) (*ScannerClass, error) {
+	normalized, err := NormalizeItemType(itemType)
+	if err != nil {
+		return nil, err
+	}
+	scanner, err := CreateScanner(normalized, "", "")
+	if err != nil {
+		return nil, err
+	}
+	return &ScannerClass{Scanner: scanner, ItemTypeName: normalized}, nil
+}

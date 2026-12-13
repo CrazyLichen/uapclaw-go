@@ -7,10 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	symshared "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+
+	symshared "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/shared"
 )
 
 // ErrS3NotImplemented S3 分支未实现（偏差 D-16-4-1）
@@ -205,4 +209,47 @@ func firstNonEmpty(m map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// DownloadHTTPObjectToPath http 对象落盘（对齐 download_http_object_to_path：
+// 60s 超时，父目录现建）。
+func DownloadHTTPObjectToPath(uri, destinationPath string) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(destinationPath), 0o755); err != nil {
+		return "", err
+	}
+	client := &http.Client{Timeout: 60 * time.Second}
+	resp, err := client.Get(uri)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("http download failed: %s status=%d", uri, resp.StatusCode)
+	}
+	payload, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(destinationPath, payload, 0o644); err != nil {
+		return "", err
+	}
+	return destinationPath, nil
+}
+
+// ReadHTTPText http 文本读取（对齐 _read_http_text：60s 超时，utf-8 解码）。
+func ReadHTTPText(uri string) (string, error) {
+	client := &http.Client{Timeout: 60 * time.Second}
+	resp, err := client.Get(uri)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("http read failed: %s status=%d", uri, resp.StatusCode)
+	}
+	payload, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+	return string(payload), nil
 }

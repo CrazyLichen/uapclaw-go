@@ -48,10 +48,10 @@ func TestResolveBuildConfigDefaults(t *testing.T) {
 // TestResolveBuildConfigClamps 钳制语义
 func TestResolveBuildConfigClamps(t *testing.T) {
 	cfg := NewBuildConfig()
-	cfg.TreeBranchingFactor = 0    // → 默认 8
-	cfg.TreeMaxDepth = -1          // → 1
-	cfg.TreeEquivMinLexicalSimilarity = 5 // → 1.0
-	cfg.IncrementalBranchImbalanceRatio = 0 // → 1.0
+	cfg.TreeBranchingFactor = 0               // → 默认 8
+	cfg.TreeMaxDepth = -1                     // → 1
+	cfg.TreeEquivMinLexicalSimilarity = 5     // → 1.0
+	cfg.IncrementalBranchImbalanceRatio = 0   // → 1.0
 	cfg.TreeSkillProfileDescriptionLimit = 10 // → 40
 	resolved, err := ResolveBuildConfig(cfg, nil)
 	if err != nil {
