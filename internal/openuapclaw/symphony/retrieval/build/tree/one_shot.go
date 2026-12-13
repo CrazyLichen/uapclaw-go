@@ -7,9 +7,9 @@ package tree
 import (
 	"context"
 
-	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 	"encoding/json"
 	"fmt"
+	"github.com/uapclaw/uapclaw-go/internal/common/pythonsem"
 	"regexp"
 	"sort"
 	"strings"

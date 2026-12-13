@@ -110,6 +110,23 @@ func kbSearchStreamConn(r *require.Assertions, conn *websocket.Conn, id string, 
 				if respPayload != nil {
 					searchID, _ = respPayload["search_id"].(string)
 				}
+				// 事件帧可能先于应答帧到达（推送 goroutine 与应答写帧无顺序保证）：
+				// 此前缓冲的事件在 searchID 空串时被 drainSearchEvents 的 sid 过滤
+				// 全部跳过，res 到达后必须对缓冲回放一次 drain，否则形如
+				// KB_NOT_FOUND 这类"只发 started+error、无后续事件"的流会空转
+				// 到读超时（CI 慢机偶发挂死，本地快机 res 先到恒绿）。
+				if searchID != "" && len(eventBuf) > 0 {
+					h, a, rf, em, ec, done := drainSearchEvents(eventBuf, searchID)
+					if em != "" || ec != "" {
+						return &wsFrame{OK: false, Error: em, Code: ec,
+							Payload: map[string]any{"error": em, "error_code": ec}}
+					}
+					if done {
+						return &wsFrame{OK: true, Payload: map[string]any{
+							"hits": h, "answer": a, "answer_refs": rf, "search_id": searchID,
+						}}
+					}
+				}
 				continue
 			}
 		}

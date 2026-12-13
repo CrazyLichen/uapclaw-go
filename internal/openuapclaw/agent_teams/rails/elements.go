@@ -448,5 +448,12 @@ func buildTeamSkillUseRail(params map[string]any, ctx hschema.BuildContextInterf
 // Python: maybe_team_observability_rail（agent_teams/observability/rail.py:217-224）——
 // 未初始化返回 nil，上游按未挂载处理。
 func buildTeamObservabilityRail(params map[string]any, ctx hschema.BuildContextInterface) (any, error) {
-	return teamobservability.MaybeTeamObservabilityRail(), nil
+	rail := teamobservability.MaybeTeamObservabilityRail()
+	if rail == nil {
+		// 未初始化时必须返回无类型 nil：typed-nil 装箱成 any 后接口非 nil，
+		// ensureInitialized 的 DeepAgentRailProvider 断言会命中并在 nil 接收者上
+		// 调 SetSysOperation → panic。Python 返回 None → 未挂载。
+		return nil, nil
+	}
+	return rail, nil
 }
