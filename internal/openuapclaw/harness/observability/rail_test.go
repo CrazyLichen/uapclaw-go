@@ -58,7 +58,7 @@ func openTestRunRoot(t *testing.T, sessionID string) (trace.Span, func()) {
 	_, root := tp.Tracer("root-test").Start(
 		context.Background(), fmt.Sprintf("agent.run.%s", sessionID),
 		trace.WithAttributes(
-			attribute.Bool(obs.OJTraceRoot, true),
+			attribute.Bool(obs.UCTraceRoot, true),
 			attribute.String(obs.GenAIConversationID, sessionID),
 		),
 	)
@@ -185,7 +185,7 @@ func TestRail_迭代span嵌套根下(t *testing.T) {
 	assert.Equal(t, "writer", spanAttrString(span, obs.GenAIAgentName))
 	assert.Equal(t, int64(1), spanAttrInt64(span, obs.DATaskIteration))
 	// query 镜像（config 为 nil → 原样）
-	assert.Equal(t, "帮我写周报", spanAttrString(span, obs.OJSpanInput))
+	assert.Equal(t, "帮我写周报", spanAttrString(span, obs.UCSpanInput))
 
 	require.NoError(t, rail.AfterTaskIteration(ctx, cbc))
 	assert.False(t, span.IsRecording(), "after_task_iteration 应收口迭代 span")
@@ -218,7 +218,7 @@ func TestRail_工具span嵌套迭代span下(t *testing.T) {
 	require.NotNil(t, toolScope)
 	toolSpan := toolScope.Span
 	assert.Equal(t, "execute_tool search", spanName(t, toolSpan))
-	assert.True(t, spanAttrBool(toolSpan, obs.OJToolAuthoritative))
+	assert.True(t, spanAttrBool(toolSpan, obs.UCToolAuthoritative))
 	assert.Equal(t, "call-1", spanAttrString(toolSpan, obs.GenAIToolCallID))
 	assert.Equal(t, iterationSpan.SpanContext().SpanID().String(), spanParentID(toolSpan),
 		"工具 span 父应为当前迭代 span")

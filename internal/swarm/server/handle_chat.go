@@ -8,10 +8,10 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	harnessobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
-	"go.opentelemetry.io/otel/trace"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -248,7 +248,6 @@ func (s *AgentServer) handleStreamImpl(ctx context.Context, request *schema.Agen
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // （22.3 观测根 span 接线辅助，追加于文件尾段）
 
-
 // handleCancel 处理取消/中断请求，对齐 Python _handle_cancel。
 // 流式任务取消留在 server 层（对齐上游 _handle_message 的 intent 判定），
 // agent 选取与 process_message 交给 runtime.CancelRequest。
@@ -309,6 +308,7 @@ func (s *AgentServer) sendRuntimeEvent(ev *swruntime.RuntimeEvent, streaming boo
 		Payload:   ev.Payload,
 	})
 }
+
 // runSpanContext 一次运行根 span 的生命周期上下文（22.3 宿主接线）。
 // Python: interface_deep.py invoke/streaming 的 _run_span / collected_content /
 // _run_error_type 局部变量组；Go 收进结构体以跨越事件回调。
@@ -404,4 +404,3 @@ func (s *AgentServer) openRunSpanForRequest(ctx context.Context, request *schema
 	s.SyncTrajectoryTurn(request)
 	return &runSpanContext{span: span, sessionID: sessionID}, spanCtx
 }
-

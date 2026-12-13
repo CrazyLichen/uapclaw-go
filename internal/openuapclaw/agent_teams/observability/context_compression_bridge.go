@@ -70,8 +70,8 @@ func (b *ContextCompressionObservabilityBridge) OnLLMRequestInput(ctx context.Co
 		return nil
 	}
 	span.SetAttributes(
-		attribute.String(OJRequestPurpose, "compaction"),
-		attribute.String(OJContextOperationID, operationID),
+		attribute.String(UCRequestPurpose, "compaction"),
+		attribute.String(UCContextOperationID, operationID),
 	)
 	// Python: compaction_number = context_compaction_number(
 	//     session_id=span.attributes.get(GEN_AI_CONVERSATION_ID),
@@ -79,14 +79,14 @@ func (b *ContextCompressionObservabilityBridge) OnLLMRequestInput(ctx context.Co
 	//     operation_id=operation_id)
 	compactionNumber := ContextCompactionNumber(
 		stringOfAny(spanAttributeValue(span, GenAIConversationID)),
-		stringOfAny(spanAttributeValue(span, OJExecutionSubjectID)),
+		stringOfAny(spanAttributeValue(span, UCExecutionSubjectID)),
 		operationID)
 	if compactionNumber > 0 {
-		span.SetAttributes(attribute.Int(OJCompactionNumber, compactionNumber))
+		span.SetAttributes(attribute.Int(UCCompactionNumber, compactionNumber))
 	}
 	requestRef := map[string]string{
-		"request_id":   stringOfAny(spanAttributeValue(span, OJRequestID)),
-		"inference_id": stringOfAny(spanAttributeValue(span, OJInferenceID)),
+		"request_id":   stringOfAny(spanAttributeValue(span, UCRequestID)),
+		"inference_id": stringOfAny(spanAttributeValue(span, UCInferenceID)),
 	}
 	b.modelRequestsLock.Lock()
 	defer b.modelRequestsLock.Unlock()

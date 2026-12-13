@@ -40,7 +40,7 @@ var ContextCategories = map[string]struct{}{
 func SpanCategory(span map[string]any) string {
 	name := strings.ToLower(strings.TrimSpace(fmt.Sprint(span["name"])))
 	attrs := SpanAttributes(span)
-	recordKind, _ := attrs[obs.OJTrajectoryRecordKind].(string)
+	recordKind, _ := attrs[obs.UCTrajectoryRecordKind].(string)
 	// reasoning 语义优先于命名：reasoning span 也以 llm. 前缀命名，但它是
 	// 父 span 输出的复述，只会消耗窗口的 span 名额。
 	if recordKind == "reasoning" || name == "llm.reasoning" || strings.HasPrefix(name, "llm.reasoning.") {

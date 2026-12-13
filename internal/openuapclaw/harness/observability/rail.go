@@ -102,8 +102,8 @@ type AgentObservabilityRail struct {
 // ──────────────────────────── 常量 ────────────────────────────
 const (
 	// railTracerNameRail rail 层 tracer 名。
-	// Python: _TRACER_NAME = "openjiuwen.harness.observability.rail"（rail.py:115）。
-	railTracerNameRail = "openjiuwen.harness.observability.rail"
+	// Python: _TRACER_NAME = "uapclaw.harness.observability.rail"（rail.py:115）。
+	railTracerNameRail = "uapclaw.harness.observability.rail"
 	// orphanAgentForcedCloseReason 孤儿 agent span 强制收口原因。
 	// Python: _ORPHAN_AGENT_FORCED_CLOSE_REASON（rail.py:116）。
 	orphanAgentForcedCloseReason = "missing_agent_terminal_callback"
@@ -193,7 +193,7 @@ func (s *AgentSpanScope) Close(output any, exception error, state *observability
 		if s.config != nil {
 			redacted = observability.RedactCompletion(outputStr, s.config)
 		}
-		span.SetAttributes(attribute.String(observability.OJSpanOutput, redacted))
+		span.SetAttributes(attribute.String(observability.UCSpanOutput, redacted))
 		for _, key := range s.outputAttributeKeys {
 			span.SetAttributes(attribute.String(key, redacted))
 		}
@@ -270,7 +270,7 @@ func (s *ToolSpanScope) Close(output any, exception error) {
 	}
 	span.SetAttributes(
 		attribute.String(observability.GenAIToolCallResult, redactedCallResult),
-		attribute.String(observability.OJSpanOutput, redactedCallResult),
+		attribute.String(observability.UCSpanOutput, redactedCallResult),
 	)
 
 	if exception != nil {
@@ -663,7 +663,7 @@ func (r *AgentObservabilityRail) BeforeModelCall(ctx context.Context, cbc *agent
 	otelParent := scopeParent
 	scopeParentIsTurnChild := false
 	if ro, ok := scopeParent.(sdktrace.ReadOnlySpan); ok && rootSpan != nil && rootSpan.IsRecording() {
-		scopeParentIsTurnChild = readOnlyAttrBool(ro, observability.OJTraceRoot) &&
+		scopeParentIsTurnChild = readOnlyAttrBool(ro, observability.UCTraceRoot) &&
 			ro.Parent().IsValid() && ro.Parent().SpanID() == rootSpan.SpanContext().SpanID()
 	}
 	if scopeParentIsTurnChild {
@@ -685,13 +685,13 @@ func (r *AgentObservabilityRail) BeforeModelCall(ctx context.Context, cbc *agent
 		trace.WithAttributes(r.agentAttributes(agent, agentName, rootSpan, scopeParent)...),
 	)
 	span.SetAttributes(
-		attribute.String(observability.OJTrajectoryRecordKind, "step"),
-		attribute.String(observability.OJTrajectorySchemaVersion, observability.TrajectorySpanSchemaVersion),
+		attribute.String(observability.UCTrajectoryRecordKind, "step"),
+		attribute.String(observability.UCTrajectorySchemaVersion, observability.TrajectorySpanSchemaVersion),
 	)
 	stepID := span.SpanContext().SpanID().String()
 	span.SetAttributes(
-		attribute.String(observability.OJStepID, stepID),
-		attribute.Int(observability.OJStepNumber, iteration),
+		attribute.String(observability.UCStepID, stepID),
+		attribute.Int(observability.UCStepNumber, iteration),
 	)
 	publishOpenStep(cbc, stepID, iteration)
 
@@ -777,9 +777,9 @@ func (r *AgentObservabilityRail) BeforeToolCall(ctx context.Context, cbc *agenti
 	span.SetAttributes(
 		attribute.String(observability.GenAIOperationName, "execute_tool"),
 		attribute.String(observability.GenAIToolName, toolName),
-		attribute.String(observability.OJTrajectorySchemaVersion, observability.TrajectorySpanSchemaVersion),
-		attribute.String(observability.OJTrajectoryRecordKind, "tool"),
-		attribute.Bool(observability.OJToolAuthoritative, true),
+		attribute.String(observability.UCTrajectorySchemaVersion, observability.TrajectorySpanSchemaVersion),
+		attribute.String(observability.UCTrajectoryRecordKind, "tool"),
+		attribute.Bool(observability.UCToolAuthoritative, true),
 	)
 	if inputs.ToolCall != nil && inputs.ToolCall.ID != "" {
 		span.SetAttributes(attribute.String(observability.GenAIToolCallID, inputs.ToolCall.ID))
@@ -789,7 +789,7 @@ func (r *AgentObservabilityRail) BeforeToolCall(ctx context.Context, cbc *agenti
 	card := resolveAbilityCard(agent, toolName)
 	if card != nil {
 		if card.ID != "" {
-			span.SetAttributes(attribute.String(observability.OJToolResourceID, card.ID))
+			span.SetAttributes(attribute.String(observability.UCToolResourceID, card.ID))
 		}
 		if card.Description != "" {
 			span.SetAttributes(attribute.String(observability.GenAIToolDescription, card.Description))
@@ -801,7 +801,7 @@ func (r *AgentObservabilityRail) BeforeToolCall(ctx context.Context, cbc *agenti
 		attribute.String(observability.GenAIToolType, "extension"),
 	)
 	if protocol := abilityProtocol(card); protocol != "" {
-		span.SetAttributes(attribute.String(observability.OJToolProtocol, protocol))
+		span.SetAttributes(attribute.String(observability.UCToolProtocol, protocol))
 	}
 
 	rawArguments := SerializeAbilityValue(inputs.ToolArgs)
@@ -812,21 +812,21 @@ func (r *AgentObservabilityRail) BeforeToolCall(ctx context.Context, cbc *agenti
 	}
 	span.SetAttributes(
 		attribute.String(observability.GenAIToolCallArguments, redactedArguments),
-		attribute.String(observability.OJSpanInput, redactedArguments),
+		attribute.String(observability.UCSpanInput, redactedArguments),
 	)
 	copyParentCorrelation(parent, span)
 	// resume 在循环重开 Step span 前重放被中断 Step 的工具，此处的父是运行根、
 	// 没有 Step 身份可继承——改从会话恢复，让重放工作陈述自己属于哪个 Step。
-	if !parentHasAttr(parent, observability.OJStepID) {
+	if !parentHasAttr(parent, observability.UCStepID) {
 		persisted := resolvePersistedStep(cbc)
 		reactIteration := inputsReactIteration(cbc)
 		if persisted != nil && persisted.stepNumber == reactIteration {
 			span.SetAttributes(
-				attribute.String(observability.OJStepID, persisted.stepID),
-				attribute.Int(observability.OJStepNumber, persisted.stepNumber),
+				attribute.String(observability.UCStepID, persisted.stepID),
+				attribute.Int(observability.UCStepNumber, persisted.stepNumber),
 			)
 		} else if reactIteration > 0 {
-			span.SetAttributes(attribute.Int(observability.OJStepNumber, reactIteration))
+			span.SetAttributes(attribute.Int(observability.UCStepNumber, reactIteration))
 		}
 	}
 

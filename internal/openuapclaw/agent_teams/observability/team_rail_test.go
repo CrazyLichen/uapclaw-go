@@ -118,7 +118,7 @@ func TestTeamObservabilityRail_装饰park与collect(t *testing.T) {
 	if got["gen_ai.conversation.id"] != "s-team-1" {
 		t.Fatalf("conversation.id = %q", got["gen_ai.conversation.id"])
 	}
-	if got["openjiuwen.turn.id"] != "turn-7" || got["openjiuwen.turn.number"] != "7" {
+	if got["uapclaw.turn.id"] != "turn-7" || got["uapclaw.turn.number"] != "7" {
 		t.Fatalf("turn 属性 = %v", got)
 	}
 }
@@ -137,7 +137,7 @@ func TestTeamObservabilityRail_非leader不回填team输出(t *testing.T) {
 	if err := rail.AfterTaskIteration(context.Background(), cbc); err != nil {
 		t.Fatalf("AfterTaskIteration: %v", err)
 	}
-	assertSpanAttrAbsent(t, teamSpan, OJSpanOutput)
+	assertSpanAttrAbsent(t, teamSpan, UCSpanOutput)
 }
 
 // TestTeamObservabilityRail_leader回填team输出 leader 结果（脱敏后）上 team root。
@@ -154,7 +154,7 @@ func TestTeamObservabilityRail_leader回填team输出(t *testing.T) {
 	if err := rail.AfterTaskIteration(context.Background(), cbc); err != nil {
 		t.Fatalf("AfterTaskIteration: %v", err)
 	}
-	assertSpanAttrString(t, teamSpan, OJSpanOutput, "map[answer:final]")
+	assertSpanAttrString(t, teamSpan, UCSpanOutput, "map[answer:final]")
 }
 
 // TestTeamObservabilityRail_无活team根不回填 注册表缺根时静默跳过。

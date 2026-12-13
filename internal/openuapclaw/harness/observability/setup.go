@@ -20,8 +20,8 @@ const (
 	// Python: _RUNTIME_KEY = "agent"（setup.py:47）。
 	runtimeKey = "agent"
 	// runTracerName 单 agent 根 span 的 tracer 名。
-	// Python: run_span.py _RUN_TRACER_NAME = "openjiuwen.harness.observability"。
-	runTracerName = "openjiuwen.harness.observability"
+	// Python: run_span.py _RUN_TRACER_NAME = "uapclaw.harness.observability"。
+	runTracerName = "uapclaw.harness.observability"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────

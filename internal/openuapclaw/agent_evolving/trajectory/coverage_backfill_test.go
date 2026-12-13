@@ -291,14 +291,14 @@ func TestReadTrajectoryEvent_v2事件读取(t *testing.T) {
 	span := map[string]any{
 		"name": "context.commit",
 		"attributes": map[string]any{
-			"openjiuwen.trajectory.record_kind":           "event",
-			"openjiuwen.trajectory.event_kind":            "context.window.commit",
-			"openjiuwen.trajectory.event_id":              "e1",
-			"openjiuwen.trajectory.subject_id":            "subj-1",
-			"openjiuwen.trajectory.sequence_epoch":        "epoch-1",
-			"openjiuwen.trajectory.subject_sequence":      1,
-			"openjiuwen.trajectory.recorded_at_unix_nano": 100,
-			"openjiuwen.trajectory.payload":               map[string]any{"messages": []any{}},
+			"uapclaw.trajectory.record_kind":           "event",
+			"uapclaw.trajectory.event_kind":            "context.window.commit",
+			"uapclaw.trajectory.event_id":              "e1",
+			"uapclaw.trajectory.subject_id":            "subj-1",
+			"uapclaw.trajectory.sequence_epoch":        "epoch-1",
+			"uapclaw.trajectory.subject_sequence":      1,
+			"uapclaw.trajectory.recorded_at_unix_nano": 100,
+			"uapclaw.trajectory.payload":               map[string]any{"messages": []any{}},
 		},
 	}
 	event := ReadTrajectoryEvent(span)
@@ -314,7 +314,7 @@ func TestReadTrajectoryEvent_v2事件读取(t *testing.T) {
 	}
 	incomplete := map[string]any{
 		"name":       "context.commit",
-		"attributes": map[string]any{"openjiuwen.trajectory.event_kind": "context.window.commit"},
+		"attributes": map[string]any{"uapclaw.trajectory.event_kind": "context.window.commit"},
 	}
 	if ReadTrajectoryEvent(incomplete) != nil {
 		t.Fatal("incomplete envelope must be nil")
@@ -911,14 +911,14 @@ func commitEventSpan(subjectID, epoch string, sequence int, payload map[string]a
 	return map[string]any{
 		"name": "context.window.commit",
 		"attributes": map[string]any{
-			"openjiuwen.trajectory.record_kind":           "event",
-			"openjiuwen.trajectory.event_kind":            "context.window.commit",
-			"openjiuwen.trajectory.event_id":              "evt-" + subjectID + "-" + fmt.Sprint(sequence),
-			"openjiuwen.trajectory.subject_id":            subjectID,
-			"openjiuwen.trajectory.sequence_epoch":        epoch,
-			"openjiuwen.trajectory.subject_sequence":      sequence,
-			"openjiuwen.trajectory.recorded_at_unix_nano": 1000 + sequence,
-			"openjiuwen.trajectory.payload":               payloadJSON,
+			"uapclaw.trajectory.record_kind":           "event",
+			"uapclaw.trajectory.event_kind":            "context.window.commit",
+			"uapclaw.trajectory.event_id":              "evt-" + subjectID + "-" + fmt.Sprint(sequence),
+			"uapclaw.trajectory.subject_id":            subjectID,
+			"uapclaw.trajectory.sequence_epoch":        epoch,
+			"uapclaw.trajectory.subject_sequence":      sequence,
+			"uapclaw.trajectory.recorded_at_unix_nano": 1000 + sequence,
+			"uapclaw.trajectory.payload":               payloadJSON,
 		},
 	}
 }
@@ -1001,14 +1001,14 @@ func TestRebaseWindowChain_提交链(t *testing.T) {
 	historySpan := map[string]any{
 		"name": "context.commit", "traceId": "trace-rb", "spanId": "rb1",
 		"attributes": map[string]any{
-			"openjiuwen.trajectory.record_kind":           "event",
-			"openjiuwen.trajectory.event_kind":            "context.window.commit",
-			"openjiuwen.trajectory.event_id":              "e1",
-			"openjiuwen.trajectory.subject_id":            "subj-a",
-			"openjiuwen.trajectory.sequence_epoch":        "ep1",
-			"openjiuwen.trajectory.subject_sequence":      1,
-			"openjiuwen.trajectory.recorded_at_unix_nano": 100,
-			"openjiuwen.trajectory.payload":               map[string]any{"messages": []any{}, "window_id": "w1"},
+			"uapclaw.trajectory.record_kind":           "event",
+			"uapclaw.trajectory.event_kind":            "context.window.commit",
+			"uapclaw.trajectory.event_id":              "e1",
+			"uapclaw.trajectory.subject_id":            "subj-a",
+			"uapclaw.trajectory.sequence_epoch":        "ep1",
+			"uapclaw.trajectory.subject_sequence":      1,
+			"uapclaw.trajectory.recorded_at_unix_nano": 100,
+			"uapclaw.trajectory.payload":               map[string]any{"messages": []any{}, "window_id": "w1"},
 		},
 	}
 	_ = historyJSON
@@ -1285,14 +1285,14 @@ func compactionEvent(subjectID, epoch string, sequence, operationID string) map[
 	return map[string]any{
 		"name": "compaction.completed",
 		"attributes": map[string]any{
-			"openjiuwen.trajectory.record_kind":           "event",
-			"openjiuwen.trajectory.event_kind":            "compaction.completed",
-			"openjiuwen.trajectory.event_id":              "ce-" + sequence,
-			"openjiuwen.trajectory.subject_id":            subjectID,
-			"openjiuwen.trajectory.sequence_epoch":        epoch,
-			"openjiuwen.trajectory.subject_sequence":      sequence,
-			"openjiuwen.trajectory.recorded_at_unix_nano": 2000,
-			"openjiuwen.trajectory.payload":               map[string]any{"operation_id": operationID},
+			"uapclaw.trajectory.record_kind":           "event",
+			"uapclaw.trajectory.event_kind":            "compaction.completed",
+			"uapclaw.trajectory.event_id":              "ce-" + sequence,
+			"uapclaw.trajectory.subject_id":            subjectID,
+			"uapclaw.trajectory.sequence_epoch":        epoch,
+			"uapclaw.trajectory.subject_sequence":      sequence,
+			"uapclaw.trajectory.recorded_at_unix_nano": 2000,
+			"uapclaw.trajectory.payload":               map[string]any{"operation_id": operationID},
 		},
 	}
 }
@@ -1617,26 +1617,26 @@ func TestJsonStringOf_NonEmptyStr(t *testing.T) {
 // TestReadTrajectoryEvent_字符串载荷 JSON 字符串载荷解析（含坏 JSON 回落 nil）。
 func TestReadTrajectoryEvent_字符串载荷(t *testing.T) {
 	base := map[string]any{
-		"openjiuwen.trajectory.event_kind":            "context.window.commit",
-		"openjiuwen.trajectory.event_id":              "e-str",
-		"openjiuwen.trajectory.subject_id":            "subj-str",
-		"openjiuwen.trajectory.sequence_epoch":        "ep-str",
-		"openjiuwen.trajectory.subject_sequence":      1,
-		"openjiuwen.trajectory.recorded_at_unix_nano": 5,
+		"uapclaw.trajectory.event_kind":            "context.window.commit",
+		"uapclaw.trajectory.event_id":              "e-str",
+		"uapclaw.trajectory.subject_id":            "subj-str",
+		"uapclaw.trajectory.sequence_epoch":        "ep-str",
+		"uapclaw.trajectory.subject_sequence":      1,
+		"uapclaw.trajectory.recorded_at_unix_nano": 5,
 	}
 	// 合法 JSON 字符串载荷。
 	good := map[string]any{
 		"name": "context.commit", "attributes": base,
 	}
 	good["attributes"] = map[string]any{
-		"openjiuwen.trajectory.record_kind":           "event",
-		"openjiuwen.trajectory.event_kind":            "context.window.commit",
-		"openjiuwen.trajectory.event_id":              "e-str",
-		"openjiuwen.trajectory.subject_id":            "subj-str",
-		"openjiuwen.trajectory.sequence_epoch":        "ep-str",
-		"openjiuwen.trajectory.subject_sequence":      1,
-		"openjiuwen.trajectory.recorded_at_unix_nano": 5,
-		"openjiuwen.trajectory.payload":               `{"messages":[]}`,
+		"uapclaw.trajectory.record_kind":           "event",
+		"uapclaw.trajectory.event_kind":            "context.window.commit",
+		"uapclaw.trajectory.event_id":              "e-str",
+		"uapclaw.trajectory.subject_id":            "subj-str",
+		"uapclaw.trajectory.sequence_epoch":        "ep-str",
+		"uapclaw.trajectory.subject_sequence":      1,
+		"uapclaw.trajectory.recorded_at_unix_nano": 5,
+		"uapclaw.trajectory.payload":               `{"messages":[]}`,
 	}
 	if event := ReadTrajectoryEvent(good); event == nil {
 		t.Fatal("string payload must parse")
@@ -1644,14 +1644,14 @@ func TestReadTrajectoryEvent_字符串载荷(t *testing.T) {
 	// 坏 JSON 载荷 → payload nil → nil。
 	bad := map[string]any{
 		"name": "context.commit", "attributes": map[string]any{
-			"openjiuwen.trajectory.record_kind":           "event",
-			"openjiuwen.trajectory.event_kind":            "context.window.commit",
-			"openjiuwen.trajectory.event_id":              "e-bad",
-			"openjiuwen.trajectory.subject_id":            "subj-bad",
-			"openjiuwen.trajectory.sequence_epoch":        "ep-bad",
-			"openjiuwen.trajectory.subject_sequence":      1,
-			"openjiuwen.trajectory.recorded_at_unix_nano": 5,
-			"openjiuwen.trajectory.payload":               `{bad json`,
+			"uapclaw.trajectory.record_kind":           "event",
+			"uapclaw.trajectory.event_kind":            "context.window.commit",
+			"uapclaw.trajectory.event_id":              "e-bad",
+			"uapclaw.trajectory.subject_id":            "subj-bad",
+			"uapclaw.trajectory.sequence_epoch":        "ep-bad",
+			"uapclaw.trajectory.subject_sequence":      1,
+			"uapclaw.trajectory.recorded_at_unix_nano": 5,
+			"uapclaw.trajectory.payload":               `{bad json`,
 		},
 	}
 	if ReadTrajectoryEvent(bad) != nil {

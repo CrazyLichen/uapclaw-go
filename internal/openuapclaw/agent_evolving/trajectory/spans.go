@@ -615,7 +615,7 @@ func WriteLLMExchange(prompts, completions []map[string]any) map[string]any {
 // 将其排除；轨迹中保留——它产出的窗口另行提交。
 // Python: spans.py is_compaction_span。
 func IsCompactionSpan(span map[string]any) bool {
-	value, _ := SpanAttributes(span)[obs.OJRequestPurpose].(string)
+	value, _ := SpanAttributes(span)[obs.UCRequestPurpose].(string)
 	return value == "compaction"
 }
 

@@ -106,15 +106,15 @@ func (s *RunSpanHierarchyE2ESuite) Test真实链root_agent_llm_span树() {
 	s.Require().Eventually(func() bool {
 		spans := s.readAllOTLPSpans()
 		for _, sp := range spans {
-			if v, ok := otlpAttr(sp, "openjiuwen.trace.root"); ok && v == "true" {
-				if conversation, _ := otlpAttr(sp, "openjiuwen.session.id"); conversation == sid ||
+			if v, ok := otlpAttr(sp, "uapclaw.trace.root"); ok && v == "true" {
+				if conversation, _ := otlpAttr(sp, "uapclaw.session.id"); conversation == sid ||
 					func() bool { v2, _ := otlpAttr(sp, "gen_ai.conversation.id"); return v2 == sid }() {
 					id, _ := sp["spanId"].(string)
 					rootSpanID = id
 					// turn 身份属性应由宿主接线写入
-					turnID, hasTurn := otlpAttr(sp, "openjiuwen.turn.id")
+					turnID, hasTurn := otlpAttr(sp, "uapclaw.turn.id")
 					s.Require().True(hasTurn && turnID != "", "root span 应带 openjiuwen.turn.id")
-					_, hasTurnNumber := otlpAttr(sp, "openjiuwen.turn.number")
+					_, hasTurnNumber := otlpAttr(sp, "uapclaw.turn.number")
 					s.Require().True(hasTurnNumber, "root span 应带 openjiuwen.turn.number")
 					return true
 				}
@@ -127,7 +127,7 @@ func (s *RunSpanHierarchyE2ESuite) Test真实链root_agent_llm_span树() {
 	s.Require().Eventually(func() bool {
 		for _, sp := range s.readAllOTLPSpans() {
 			if id, _ := sp["spanId"].(string); id == rootSpanID {
-				if v, ok := otlpAttr(sp, "openjiuwen.trace.complete"); ok && v == "true" {
+				if v, ok := otlpAttr(sp, "uapclaw.trace.complete"); ok && v == "true" {
 					return true
 				}
 			}

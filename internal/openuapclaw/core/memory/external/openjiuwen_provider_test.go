@@ -57,9 +57,9 @@ func TestNewOpenJiuwenProvider_默认UserID(t *testing.T) {
 
 func TestNewOpenJiuwenProvider_WithOption(t *testing.T) {
 	p := NewOpenJiuwenProvider(nil,
-		OJWithEngineConfig(memconfig.DefaultMemoryEngineConfig()),
-		OJWithScopeConfig(memconfig.DefaultMemoryScopeConfig()),
-		OJWithAgentMemoryConfig(memconfig.DefaultAgentMemoryConfig()),
+		UCWithEngineConfig(memconfig.DefaultMemoryEngineConfig()),
+		UCWithScopeConfig(memconfig.DefaultMemoryScopeConfig()),
+		UCWithAgentMemoryConfig(memconfig.DefaultAgentMemoryConfig()),
 	)
 	assert.NotNil(t, p.engineConfig)
 	assert.NotNil(t, p.scopeConfig)
@@ -267,30 +267,30 @@ func TestOpenJiuwenProvider_常量默认值(t *testing.T) {
 
 func TestOpenJiuwenProvider_OJWithKVStore(t *testing.T) {
 	store := kv.NewInMemoryKVStore()
-	p := NewOpenJiuwenProvider(nil, OJWithKVStore(store))
+	p := NewOpenJiuwenProvider(nil, UCWithKVStore(store))
 	assert.NotNil(t, p.kvStore)
 	assert.Equal(t, store, p.kvStore)
 }
 
 func TestOpenJiuwenProvider_OJWithVectorStore(t *testing.T) {
-	p := NewOpenJiuwenProvider(nil, OJWithVectorStore(nil))
+	p := NewOpenJiuwenProvider(nil, UCWithVectorStore(nil))
 	// vectorStore 为 nil，但 option 被调用了
 	assert.Nil(t, p.vectorStore)
 }
 
 func TestOpenJiuwenProvider_OJWithDbStore(t *testing.T) {
-	p := NewOpenJiuwenProvider(nil, OJWithDbStore(nil))
+	p := NewOpenJiuwenProvider(nil, UCWithDbStore(nil))
 	assert.Nil(t, p.dbStore)
 }
 
 func TestOpenJiuwenProvider_OJWithEmbeddingModel(t *testing.T) {
-	p := NewOpenJiuwenProvider(nil, OJWithEmbeddingModel(nil))
+	p := NewOpenJiuwenProvider(nil, UCWithEmbeddingModel(nil))
 	assert.Nil(t, p.embeddingModel)
 }
 
 func TestOpenJiuwenProvider_IsAvailable_三store都有(t *testing.T) {
 	p := NewOpenJiuwenProvider(nil,
-		OJWithKVStore(kv.NewInMemoryKVStore()),
+		UCWithKVStore(kv.NewInMemoryKVStore()),
 	)
 	// 只有 kvStore，不够
 	assert.False(t, p.IsAvailable())

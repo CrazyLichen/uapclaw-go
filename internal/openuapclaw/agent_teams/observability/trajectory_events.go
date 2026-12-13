@@ -42,7 +42,7 @@ func EmitNativeTrajectoryEvent(
 		return nil
 	}
 	sessionID := stringValueOf(parentAttributes[GenAIConversationID])
-	subjectID := stringValueOf(parentAttributes[OJExecutionSubjectID])
+	subjectID := stringValueOf(parentAttributes[UCExecutionSubjectID])
 	if subjectID == "" {
 		subjectID = "main"
 	}
@@ -67,24 +67,24 @@ func EmitNativeTrajectoryEvent(
 		payloadJSON, _ = json.Marshal(map[string]any{"error": fmt.Sprintf("%v", payload)})
 	}
 	attrs := []attribute.KeyValue{
-		attribute.String(OJTrajectorySchemaVersion, TrajectorySpanSchemaVersion),
-		attribute.String(OJTrajectoryEventID, eventID),
-		attribute.String(OJTrajectoryEventKind, eventKind),
-		attribute.String(OJTrajectorySubjectID, subjectID),
-		attribute.String(OJTrajectorySequenceEpoch, resolvedEpoch),
-		attribute.Int(OJTrajectorySubjectSequence, sequence),
+		attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion),
+		attribute.String(UCTrajectoryEventID, eventID),
+		attribute.String(UCTrajectoryEventKind, eventKind),
+		attribute.String(UCTrajectorySubjectID, subjectID),
+		attribute.String(UCTrajectorySequenceEpoch, resolvedEpoch),
+		attribute.Int(UCTrajectorySubjectSequence, sequence),
 		attribute.String(GenAIConversationID, sessionID),
-		attribute.Int64(OJTrajectoryRecordedAtUnixNano, recordedAt),
-		attribute.String(OJTrajectoryPayload, string(payloadJSON)),
-		attribute.String(OJTrajectoryRecordKind, "event"),
+		attribute.Int64(UCTrajectoryRecordedAtUnixNano, recordedAt),
+		attribute.String(UCTrajectoryPayload, string(payloadJSON)),
+		attribute.String(UCTrajectoryRecordKind, "event"),
 	}
 	// 路由键透传（Python: trajectory_events.py:112-125 的 routing_key 循环）
 	routingKeys := []string{
-		OJTurnID, OJStepID, OJRequestID, OJRunID, OJAgentMode,
-		OJTurnNumber, OJStepNumber,
-		OJExecutionSubjectID, OJExecutionSubjectDisplayName,
-		OJExecutionSubjectKind, OJExecutionSubjectParentID,
-		OJExecutionSubjectSessionID,
+		UCTurnID, UCStepID, UCRequestID, UCRunID, UCAgentMode,
+		UCTurnNumber, UCStepNumber,
+		UCExecutionSubjectID, UCExecutionSubjectDisplayName,
+		UCExecutionSubjectKind, UCExecutionSubjectParentID,
+		UCExecutionSubjectSessionID,
 	}
 	for _, key := range routingKeys {
 		if value, ok := parentAttributes[key]; ok && !routingValueEmpty(value) {
@@ -129,18 +129,18 @@ func RecordNativeTrajectoryLogEvent(
 		payloadJSON, _ = json.Marshal(map[string]any{"error": fmt.Sprintf("%v", payload)})
 	}
 	attrs := []attribute.KeyValue{
-		attribute.String(OJTrajectorySchemaVersion, TrajectorySpanSchemaVersion),
-		attribute.String(OJTrajectoryEventID, hexUUID()),
-		attribute.String(OJTrajectoryEventKind, eventKind),
-		attribute.String(OJTrajectorySubjectID, subjectID),
-		attribute.String(OJTrajectorySequenceEpoch, resolvedEpoch),
-		attribute.Int(OJTrajectorySubjectSequence, sequence),
+		attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion),
+		attribute.String(UCTrajectoryEventID, hexUUID()),
+		attribute.String(UCTrajectoryEventKind, eventKind),
+		attribute.String(UCTrajectorySubjectID, subjectID),
+		attribute.String(UCTrajectorySequenceEpoch, resolvedEpoch),
+		attribute.Int(UCTrajectorySubjectSequence, sequence),
 		attribute.String(GenAIConversationID, sessionID),
-		attribute.Int64(OJTrajectoryRecordedAtUnixNano, recordedAt),
-		attribute.String(OJTrajectoryPayload, string(payloadJSON)),
+		attribute.Int64(UCTrajectoryRecordedAtUnixNano, recordedAt),
+		attribute.String(UCTrajectoryPayload, string(payloadJSON)),
 	}
 	// 关联键透传（Python: trajectory_events.py:150-156）
-	for _, key := range []string{OJTurnID, OJStepID, OJRequestID} {
+	for _, key := range []string{UCTurnID, UCStepID, UCRequestID} {
 		if value, ok := parentAttributes[key]; ok && !routingValueEmpty(value) {
 			attrs = append(attrs, attribute.KeyValue{Key: attribute.Key(key), Value: value})
 		}
@@ -168,7 +168,7 @@ func EmitContextWindowCommit(
 		return nil
 	}
 	sessionID := stringValueOf(parentAttributes[GenAIConversationID])
-	subjectID := stringValueOf(parentAttributes[OJExecutionSubjectID])
+	subjectID := stringValueOf(parentAttributes[UCExecutionSubjectID])
 	if subjectID == "" {
 		subjectID = "main"
 	}
@@ -192,7 +192,7 @@ func EmitCompactionWindowCommit(
 	parentAttributes map[string]attribute.Value,
 ) trace.Span {
 	sessionID := stringValueOf(parentAttributes[GenAIConversationID])
-	subjectID := stringValueOf(parentAttributes[OJExecutionSubjectID])
+	subjectID := stringValueOf(parentAttributes[UCExecutionSubjectID])
 	if subjectID == "" {
 		subjectID = "main"
 	}

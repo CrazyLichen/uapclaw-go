@@ -46,12 +46,12 @@ func TestEmitContextWindowCommit_compaction拒绝(t *testing.T) {
 	tracer, exp := newTestTracer(t)
 	span := startTestSpan(t, tracer, map[string]string{
 		GenAIConversationID:    "s1",
-		OJExecutionSubjectID:   "m1",
-		OJExecutionSubjectKind: "member",
+		UCExecutionSubjectID:   "m1",
+		UCExecutionSubjectKind: "member",
 	})
 	AdvanceContextWindow("s1", "m1", "w1", []map[string]any{{"message_id": "a", "content": "x"}})
 	got := EmitContextWindowCommit(tracer, span, []map[string]any{{"message_id": "a", "content": "x"}}, "compaction",
-		strAttrs(map[string]string{GenAIConversationID: "s1", OJExecutionSubjectID: "m1"}))
+		strAttrs(map[string]string{GenAIConversationID: "s1", UCExecutionSubjectID: "m1"}))
 	if got != nil {
 		t.Fatal("compaction 请求不得推进链")
 	}
@@ -66,12 +66,12 @@ func TestEmitContextWindowCommit_基线与事件属性(t *testing.T) {
 	tracer, exp := newTestTracer(t)
 	span := startTestSpan(t, tracer, map[string]string{
 		GenAIConversationID:    "s2",
-		OJExecutionSubjectID:   "m2",
-		OJExecutionSubjectKind: "member",
-		OJTurnID:               "turn-1",
+		UCExecutionSubjectID:   "m2",
+		UCExecutionSubjectKind: "member",
+		UCTurnID:               "turn-1",
 	})
 	msgs := []map[string]any{{"message_id": "a", "role": "user", "content": "hi"}}
-	parentAttrs := strAttrs(map[string]string{GenAIConversationID: "s2", OJExecutionSubjectID: "m2", OJTurnID: "turn-1"})
+	parentAttrs := strAttrs(map[string]string{GenAIConversationID: "s2", UCExecutionSubjectID: "m2", UCTurnID: "turn-1"})
 	got := EmitContextWindowCommit(tracer, span, msgs, "assistant", parentAttrs)
 	if got == nil {
 		t.Fatal("应产出事件 span")
@@ -92,16 +92,16 @@ func TestEmitContextWindowCommit_基线与事件属性(t *testing.T) {
 		}
 		return "", false
 	}
-	if v, _ := find(OJTrajectoryRecordKind); v != "event" {
+	if v, _ := find(UCTrajectoryRecordKind); v != "event" {
 		t.Fatalf("record kind 应为 event: %q", v)
 	}
-	if v, _ := find(OJTrajectorySchemaVersion); v != TrajectorySpanSchemaVersion {
+	if v, _ := find(UCTrajectorySchemaVersion); v != TrajectorySpanSchemaVersion {
 		t.Fatalf("schema version 漂移: %q", v)
 	}
-	if _, ok := find(OJTrajectorySequenceEpoch); !ok {
+	if _, ok := find(UCTrajectorySequenceEpoch); !ok {
 		t.Fatal("缺 sequence_epoch")
 	}
-	payload, ok := find(OJTrajectoryPayload)
+	payload, ok := find(UCTrajectoryPayload)
 	if !ok || !strings.Contains(payload, `"transition_kind":"epoch_baseline"`) {
 		t.Fatalf("基线载荷应含完整窗口: %q", payload)
 	}

@@ -76,44 +76,44 @@ func OpenAgentRunSpan(ctx context.Context, sessionID, mode, requestID, runID, tu
 	tracer := obs.GetTracer(runTracerName)
 	name := BuildRunSpanName(mode, sessionID)
 	attrs := []attribute.KeyValue{
-		attribute.String(obs.OJAgentMode, mode),
-		attribute.Bool(obs.OJTraceRoot, true),
-		attribute.String(obs.OJTrajectorySchemaVersion, obs.TrajectorySpanSchemaVersion),
+		attribute.String(obs.UCAgentMode, mode),
+		attribute.Bool(obs.UCTraceRoot, true),
+		attribute.String(obs.UCTrajectorySchemaVersion, obs.TrajectorySpanSchemaVersion),
 		attribute.String(obs.GenAIOperationName, "invoke_agent"),
-		attribute.String(obs.OJTrajectoryRecordKind, "turn"),
+		attribute.String(obs.UCTrajectoryRecordKind, "turn"),
 	}
 	if subject != nil {
 		attrs = append(attrs,
-			attribute.String(obs.OJExecutionSubjectID, subject.SubjectID),
-			attribute.String(obs.OJExecutionSubjectDisplayName, subject.DisplayName),
-			attribute.String(obs.OJExecutionSubjectKind, subject.Kind),
-			attribute.String(obs.OJExecutionSubjectSessionID, orDefault(subject.SessionID, sessionID)),
+			attribute.String(obs.UCExecutionSubjectID, subject.SubjectID),
+			attribute.String(obs.UCExecutionSubjectDisplayName, subject.DisplayName),
+			attribute.String(obs.UCExecutionSubjectKind, subject.Kind),
+			attribute.String(obs.UCExecutionSubjectSessionID, orDefault(subject.SessionID, sessionID)),
 		)
 		if subject.ParentSubjectID != "" {
-			attrs = append(attrs, attribute.String(obs.OJExecutionSubjectParentID, subject.ParentSubjectID))
+			attrs = append(attrs, attribute.String(obs.UCExecutionSubjectParentID, subject.ParentSubjectID))
 		}
 	} else {
 		attrs = append(attrs,
-			attribute.String(obs.OJExecutionSubjectID, "main"),
-			attribute.String(obs.OJExecutionSubjectDisplayName, "Main Agent"),
-			attribute.String(obs.OJExecutionSubjectKind, "main_agent"),
-			attribute.String(obs.OJExecutionSubjectSessionID, sessionID),
+			attribute.String(obs.UCExecutionSubjectID, "main"),
+			attribute.String(obs.UCExecutionSubjectDisplayName, "Main Agent"),
+			attribute.String(obs.UCExecutionSubjectKind, "main_agent"),
+			attribute.String(obs.UCExecutionSubjectSessionID, sessionID),
 		)
 	}
 	if sessionID != "" {
 		attrs = append(attrs, attribute.String(obs.GenAIConversationID, sessionID))
 	}
 	if requestID != "" {
-		attrs = append(attrs, attribute.String(obs.OJRequestID, requestID))
+		attrs = append(attrs, attribute.String(obs.UCRequestID, requestID))
 	}
 	if runID != "" {
-		attrs = append(attrs, attribute.String(obs.OJRunID, runID))
+		attrs = append(attrs, attribute.String(obs.UCRunID, runID))
 	}
 	if turnID != "" {
-		attrs = append(attrs, attribute.String(obs.OJTurnID, turnID))
+		attrs = append(attrs, attribute.String(obs.UCTurnID, turnID))
 	}
 	if turnNumber > 0 {
-		attrs = append(attrs, attribute.Int(obs.OJTurnNumber, turnNumber))
+		attrs = append(attrs, attribute.Int(obs.UCTurnNumber, turnNumber))
 	}
 
 	// ctx 携带 root span 下传（Python contextvar 自动继承的 Go 等价物，
@@ -146,7 +146,7 @@ func StampRunOutput(handle trace.Span, output string, allowEmpty bool) {
 	if cfg := extdemand.GetConfig(); cfg != nil {
 		text = obs.RedactCompletion(text, cfg)
 	}
-	handle.SetAttributes(attribute.String(obs.OJSpanOutput, text))
+	handle.SetAttributes(attribute.String(obs.UCSpanOutput, text))
 }
 
 // CloseAgentRunSpan 收口 OpenAgentRunSpan 打开的根 span 并清除注册。
@@ -182,7 +182,7 @@ func CloseAgentRunSpan(handle trace.Span, sessionID string, output *string, err 
 	forced := obs.CascadeCloseChildren(ctx)
 	forced += obs.FlushChildSpans(traceID)
 	if forced > 0 {
-		handle.SetAttributes(attribute.Bool(obs.OJTraceForcedClose, true))
+		handle.SetAttributes(attribute.Bool(obs.UCTraceForcedClose, true))
 	}
 
 	if output != nil {
@@ -206,7 +206,7 @@ func CloseAgentRunSpan(handle trace.Span, sessionID string, output *string, err 
 		if resolvedType == "" && resolvedMessage == "" {
 			// 无失败事实：正常 OK 收口。
 			handle.SetStatus(codes.Ok, "")
-			handle.SetAttributes(attribute.Bool(obs.OJTraceComplete, true))
+			handle.SetAttributes(attribute.Bool(obs.UCTraceComplete, true))
 			handle.End()
 			obs.ClearRootSpan(sessionID, handle)
 			obs.ClearRootSpan("", nil)
@@ -219,7 +219,7 @@ func CloseAgentRunSpan(handle trace.Span, sessionID string, output *string, err 
 		handle.SetAttributes(attribute.String(obs.ErrorType, resolvedType))
 	}
 	handle.SetStatus(codes.Error, orDefault(resolvedMessage, resolvedType))
-	handle.SetAttributes(attribute.Bool(obs.OJTraceComplete, true))
+	handle.SetAttributes(attribute.Bool(obs.UCTraceComplete, true))
 	handle.End()
 	obs.ClearRootSpan(sessionID, handle)
 	obs.ClearRootSpan("", nil)

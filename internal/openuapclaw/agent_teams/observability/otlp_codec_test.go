@@ -54,8 +54,8 @@ func goldenSpans() []sdktrace.ReadOnlySpan {
 		attribute.String(GenAISystemInstructions, sysInstructions),
 		attribute.String(GenAIInputMessages, inputMessages),
 		attribute.String(GenAIOutputMessages, outputMessages),
-		attribute.String(OJSpanInput, `{"query":"你好"}`),
-		attribute.String(OJSpanOutput, `{"answer":"好的"}`),
+		attribute.String(UCSpanInput, `{"query":"你好"}`),
+		attribute.String(UCSpanOutput, `{"answer":"好的"}`),
 	}
 	childAttrs := []attribute.KeyValue{
 		attribute.String(GenAIOperationName, "chat"),
@@ -64,13 +64,13 @@ func goldenSpans() []sdktrace.ReadOnlySpan {
 		attribute.String(GenAIOutputMessages, outputMessages),
 		attribute.String(GenAISystemInstructions, sysInstructions),
 		attribute.String(GenAIToolCallArguments, `{"tool":"web_search"}`),
-		attribute.String(OJTrajectoryRecordKind, "inference"),
+		attribute.String(UCTrajectoryRecordKind, "inference"),
 	}
 	toolAttrs := []attribute.KeyValue{
 		attribute.String(GenAIOperationName, "execute_tool"),
 		attribute.String(GenAIToolCallArguments, `{"query":"天气"}`),
 		attribute.String(GenAIToolCallResult, `{"temp":25}`),
-		attribute.String(OJTrajectoryRecordKind, "tool"),
+		attribute.String(UCTrajectoryRecordKind, "tool"),
 	}
 
 	stub := func(name string, sc trace.SpanContext, parent trace.SpanContext, attrs []attribute.KeyValue,
@@ -185,5 +185,54 @@ func normalizeJSON(text string) (map[string]any, error) {
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		return nil, err
 	}
+	// golden 真相源为 Python 真跑产物（键名保持 openjiuwen.*）；Go 侧品牌改名
+	// uapclaw.*（spec D-3）。比对前对 Python 侧键名做前缀映射，尾缀逐字保留。
+	mapBrandKeys(out)
 	return out, nil
+}
+
+// mapBrandKeys 递归把形如键的 "openjiuwen.<尾缀>" 字符串值改写为
+// "uapclaw.<尾缀>"（仅匹配键形状：尾缀为 [a-z_.0-9]+，避免误伤内容文本）。
+func mapBrandKeys(v any) {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, val := range t {
+			t[k] = mapBrandValue(val)
+		}
+	case []any:
+		for i, item := range t {
+			t[i] = mapBrandValue(item)
+		}
+	}
+}
+
+// mapBrandValue 返回键映射后的值（string 按键形状改前缀，容器递归）。
+func mapBrandValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		mapBrandKeys(t)
+		return t
+	case []any:
+		for i, item := range t {
+			t[i] = mapBrandValue(item)
+		}
+		return t
+	case string:
+		if strings.HasPrefix(t, "openjiuwen.") && isKeyLike(t[len("openjiuwen."):]) {
+			return "uapclaw." + t[len("openjiuwen."):]
+		}
+		return t
+	default:
+		return v
+	}
+}
+
+// isKeyLike 尾缀是否为键形状。
+func isKeyLike(rest string) bool {
+	for _, r := range rest {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '_') {
+			return false
+		}
+	}
+	return rest != ""
 }

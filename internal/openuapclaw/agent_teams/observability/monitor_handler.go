@@ -127,7 +127,7 @@ func (h *OtelTeamMonitorHandler) tracer() trace.Tracer {
 	if h.injectedTracer != nil {
 		return h.injectedTracer
 	}
-	return GetTracer("openjiuwen.agent_teams.observability.monitor")
+	return GetTracer("uapclaw.agent_teams.observability.monitor")
 }
 
 // openTeamSpan 打开长生命周期的 team root span。

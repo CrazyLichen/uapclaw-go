@@ -62,7 +62,7 @@ func ProjectLangfuseAttributes(span sdktrace.ReadOnlySpan, config *langfuseproj.
 
 	observationType := observationTypeOf(attrs)
 	kind := ""
-	if value, ok := attrString(attrs, "openjiuwen.trajectory.record.kind"); ok {
+	if value, ok := attrString(attrs, "uapclaw.trajectory.record.kind"); ok {
 		kind = value
 	}
 	derived = append(derived, attribute.String(LangfuseObservationType, observationType))
@@ -216,7 +216,7 @@ func partsText(message map[string]any) string {
 // Python: langfuse.py:_observation_type（六分支闭集）
 func observationTypeOf(attrs []attribute.KeyValue) string {
 	operation, _ := attrString(attrs, "gen_ai.operation.name")
-	kind, _ := attrString(attrs, "openjiuwen.trajectory.record.kind")
+	kind, _ := attrString(attrs, "uapclaw.trajectory.record.kind")
 	if generationOperations[operation] {
 		return "generation"
 	}
@@ -285,13 +285,13 @@ func observationInput(attrs []attribute.KeyValue, observationType, kind string) 
 		return nil
 	}
 	if observationType == "agent" {
-		return attrText(attrs, "openjiuwen.span.input")
+		return attrText(attrs, "uapclaw.span.input")
 	}
 	if kind == "reasoning" {
 		// reasoning span 无 input 占位；由适配器决定而非采集层
 		return nil
 	}
-	return attrText(attrs, "openjiuwen.span.input")
+	return attrText(attrs, "uapclaw.span.input")
 }
 
 // observationOutput 按 observation 类型解析输出文本。
@@ -311,7 +311,7 @@ func observationOutput(attrs []attribute.KeyValue, observationType, kind string)
 		}
 		return nil
 	}
-	return attrText(attrs, "openjiuwen.span.output")
+	return attrText(attrs, "uapclaw.span.output")
 }
 
 // attrText 取字符串属性为指针（空串/缺失返回 nil）。

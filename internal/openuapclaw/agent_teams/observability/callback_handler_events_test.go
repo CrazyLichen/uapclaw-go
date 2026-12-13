@@ -97,8 +97,8 @@ func TestOnLLMResponseStarted_首字节时延与重试计数(t *testing.T) {
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
 	attrs := attrMap(spans[0].Attributes())
-	assert.Contains(t, attrs, OJGenAIResponseTimeToFirstByteMs)
-	assert.Equal(t, int64(2), attrs[OJRequestRetryCount].AsInt64())
+	assert.Contains(t, attrs, UCGenAIResponseTimeToFirstByteMs)
+	assert.Equal(t, int64(2), attrs[UCRequestRetryCount].AsInt64())
 }
 
 // ──────────────────────────── OnLLMRoute ────────────────────────────
@@ -136,8 +136,8 @@ func TestOnLLMRoute_改名并回填占位符(t *testing.T) {
 	require.Len(t, spans, 1)
 	attrs := attrMap(spans[0].Attributes())
 	assert.Equal(t, "chat qwen-max", spans[0].Name())
-	assert.Equal(t, "group-1", attrs[OJModelGroupID].AsString())
-	assert.Equal(t, "route-9", attrs[OJModelGroupRouteID].AsString())
+	assert.Equal(t, "group-1", attrs[UCModelGroupID].AsString())
+	assert.Equal(t, "route-9", attrs[UCModelGroupRouteID].AsString())
 	inputMessages := attrs[GenAIInputMessages].AsString()
 	assert.NotEmpty(t, inputMessages)
 	assert.False(t, strings.Contains(inputMessages, intellirouter.RoutedModelPlaceholder),

@@ -120,7 +120,7 @@ func (r *TeamObservabilityRail) AfterTaskIteration(ctx context.Context, cbc *age
 	if config != nil {
 		redacted = RedactCompletion(outputStr, config)
 	}
-	teamSpan.SetAttributes(attribute.String(OJSpanOutput, redacted))
+	teamSpan.SetAttributes(attribute.String(UCSpanOutput, redacted))
 	return nil
 }
 
@@ -160,8 +160,8 @@ func BuildTeamSpanDecoration(cbc *agentinterfaces.AgentCallbackContext) *teamSpa
 
 	return &teamSpanDecoration{
 		attributes:          attrs,
-		inputAttributeKeys:  []string{OJSpanInput},
-		outputAttributeKeys: []string{OJSpanOutput},
+		inputAttributeKeys:  []string{UCSpanInput},
+		outputAttributeKeys: []string{UCSpanOutput},
 	}
 }
 
@@ -177,10 +177,10 @@ func memberTurnAttributes(identity *hinterfaces.TeamIdentity) []attribute.KeyVal
 	}
 	attrs := make([]attribute.KeyValue, 0, 2)
 	if turnID != "" {
-		attrs = append(attrs, attribute.String(OJTurnID, turnID))
+		attrs = append(attrs, attribute.String(UCTurnID, turnID))
 	}
 	if turnNumber != 0 {
-		attrs = append(attrs, attribute.Int(OJTurnNumber, turnNumber))
+		attrs = append(attrs, attribute.Int(UCTurnNumber, turnNumber))
 	}
 	return attrs
 }
