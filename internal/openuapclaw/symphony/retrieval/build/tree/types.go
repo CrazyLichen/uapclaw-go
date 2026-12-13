@@ -23,5 +23,5 @@ type ChildGroup struct {
 	// Skills 挂在该子节点下的技能 dict 列表
 	Skills []map[string]any
 	// ConfiguredChildren 配置驱动的子节点（可为 nil）
-	ConfiguredChildren map[string]any
+	ConfiguredChildren map[string]map[string]any
 }
