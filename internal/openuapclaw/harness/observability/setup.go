@@ -1,11 +1,15 @@
 package harnessobservability
 
 import (
+	"os"
 	"sync"
 
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	"github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 	obs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	extdemand "github.com/uapclaw/uapclaw-go/internal/openuapclaw/extensions/observability/demand"
 )
@@ -27,6 +31,9 @@ const (
 // ──────────────────────────── 全局变量 ────────────────────────────
 
 var (
+	// syncActive 本同步是否持有观测 demand（Python: _agent_observability_active）。
+	// 仅在自身 acquire 过时才 release，避免误释放其他子系统（测试/编程式）的持有。
+	syncActive bool
 	// lifecycleLock 生命周期互斥。Python: _lifecycle_lock（RLock）。
 	lifecycleLock sync.Mutex
 	// tracingEnabled 单 agent 运行是否应开根 span。与"provider 存在"是两件事：
@@ -89,4 +96,135 @@ func IsInitialized() bool {
 // Python: get_config（setup.py:125-127）。
 func GetConfig() *obs.ObservabilityConfig {
 	return extdemand.GetConfig()
+}
+
+// SyncAgentObservability 将单 agent 观测状态与当前配置同步（完整语义，spec D-5）。
+// Python: sync_agent_observability（jiuwenswarm/agents/harness/agent_observability.py:124-215）
+// —— 宿主每次 run 前调用，使 agent_observability.enabled 热加载立即生效：
+//
+//	disabled → enabled : acquire provider（demand 复用已有实例）
+//	enabled → disabled : shutdown（仅释放本同步持有的 demand）
+//	未变化             : no-op
+//
+// want_enabled 判定（agent_observability.py:163-172）：主开关、演进三开关
+// （skill/symphony/TTSE）、trajectory_ui 数据面（22.6 挂账，暂恒 false）、
+// force/sticky（/debug 域，D-5 登记不移植）。Go 无后台写线程可 join（D-5）。
+func SyncAgentObservability() {
+	syncAgentObservabilityLocked()
+}
+
+// syncAgentObservabilityLocked 执行一次观测同步（lifecycleLock 保护）。
+// Python: _sync_agent_observability_locked（agent_observability.py:152-215）。
+func syncAgentObservabilityLocked() {
+	lifecycleLock.Lock()
+	defer lifecycleLock.Unlock()
+
+	// 1. 读配置：get_config() 现读 yaml 语义的 Go 等价物（config.Load 每次读盘）。
+	cfgData := map[string]any{}
+	if global := hooks.GetGlobalConfigForScope(); global != nil {
+		data, err := global.Load()
+		if err != nil {
+			logger.Warn(logComponent).Err(err).Msg("[AgentObservability] config load failed; treating as disabled")
+		} else {
+			cfgData = data
+		}
+	}
+
+	// 2. want_enabled 判定（agent_observability.py:163-172）。
+	trajectoryRequested := false // trajectory_ui 数据面：22.6 挂账（load_trajectory_store_settings 未移植）
+	evolutionRequested := config.SkillEvolutionEnabled(cfgData) ||
+		config.SymphonyEvolutionEnabled(cfgData) ||
+		config.TtseEnabled(cfgData)
+	wantEnabled := config.AgentObservabilityEnabled(cfgData) || trajectoryRequested || evolutionRequested
+
+	// 3. disabled 分支：同步 trajectory runtime（22.6 挂账，no-op）后释放本同步 demand。
+	if !wantEnabled {
+		if syncActive {
+			extdemand.ReleaseObservabilityDemand(runtimeKey)
+			syncActive = false
+			logger.Info(logComponent).Msg("[AgentObservability] disabled: released observability demand")
+		}
+		return
+	}
+
+	// 4. enabled 分支：装配 SDK 配置并 acquire（demand 复用已有 provider）。
+	obsCfg := BuildAgentObservabilityConfig(cfgData)
+	existed, err := extdemand.AcquireObservabilityDemand(runtimeKey, obsCfg,
+		func(cfg *obs.ObservabilityConfig, processors []sdktrace.SpanProcessor) error {
+			return obs.InitObservability(cfg, obs.WithAdditionalSpanProcessors(processors...))
+		})
+	if err != nil {
+		logger.Error(logComponent).Err(err).
+			Str("event_type", "LLM_CALL_ERROR").
+			Msg("[AgentObservability] acquire observability failed")
+		return
+	}
+	wasActive := syncActive
+	syncActive = true
+	obs.SetRootSpanFallback(ResolveRunRootSpan)
+	if !wasActive {
+		if existed {
+			logger.Info(logComponent).
+				Msg("[AgentObservability] reusing existing observability provider (owned by another subsystem)")
+		} else {
+			logger.Info(logComponent).
+				Str("exporter", obsCfg.Exporter).
+				Str("traces_dir", obsCfg.TracesDir).
+				Str("endpoint", obsCfg.Endpoint).
+				Msg("[AgentObservability] enabled")
+		}
+	}
+}
+
+// BuildAgentObservabilityConfig 从 config.yaml 的 agent_observability 节装配
+// SDK 配置。Python: build_observability_config（observability_runtime.py:23-56，
+// dict.get 映射，backend 键告警移除）。
+func BuildAgentObservabilityConfig(cfgData map[string]any) *obs.ObservabilityConfig {
+	section := config.AgentObservabilityConfig(cfgData)
+	str := func(key, def string) string {
+		if v, ok := section[key].(string); ok && v != "" {
+			return v
+		}
+		return def
+	}
+	floatOf := func(key string, def float64) float64 {
+		if v, ok := section[key].(float64); ok {
+			return v
+		}
+		return def
+	}
+	boolOf := func(key string, def bool) bool {
+		if v, ok := section[key].(bool); ok {
+			return v
+		}
+		return def
+	}
+	intOf := func(key string, def int) int {
+		if v, ok := section[key].(float64); ok {
+			return int(v)
+		}
+		return def
+	}
+	// service_name 缺省：出厂配置 jiuwenswarm-agent（品牌值，非遥测键——
+	// 22.3 品牌改名保留原值，spec §8.4）。
+	tracesDir := str("traces_dir", "")
+	if tracesDir == "" {
+		tracesDir = workspace.WorkspaceDir() + string(os.PathSeparator) + ".trace"
+	}
+	return &obs.ObservabilityConfig{
+		// enabled 强制 true：开关判定在 syncAgentObservabilityLocked 的
+		// want_enabled 层（Python build_observability_config enabled=True 同款）。
+		Enabled:                 true,
+		ServiceName:             str("service_name", "jiuwenswarm-agent"),
+		Exporter:                str("exporter", "otlp_grpc"),
+		Endpoint:                str("endpoint", "http://localhost:4317"),
+		SampleRate:              floatOf("sample_rate", 1.0),
+		RedactPrompts:           boolOf("redact_prompts", false),
+		RedactCompletions:       boolOf("redact_completions", false),
+		AttributeValueMaxLength: intOf("attribute_value_max_length", 10240),
+		LangfusePublicKey:       str("langfuse_public_key", ""),
+		LangfuseSecretKey:       str("langfuse_secret_key", ""),
+		TracesDir:               tracesDir,
+		FileRetentionDays:       intOf("file_retention_days", 7),
+	}
 }

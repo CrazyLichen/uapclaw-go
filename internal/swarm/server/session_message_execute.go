@@ -354,9 +354,14 @@ func (s *AgentServer) runInternalSessionMessage(record *SessionMessageRecord, re
 	if !supplementalDelivery {
 		startProcessing()
 	}
+	// 观测根 span：后台续跑/补充投递同 chat 主路径开 root（Python: 
+	// _run_internal_session_message 经 adapter streaming twin 获得 run span，
+	// interface_deep.py:20616 close_agent_run_span 同位）。
+	runSpanCtx, obsCtx := s.openRunSpanForRequest(context.Background(), req)
 	events, streamErr := collectRuntimeEvents(func(cb func(*runtime.RuntimeEvent) bool) error {
-		return s.agentRuntime.Stream(context.Background(), req, cb)
+		return s.agentRuntime.Stream(obsCtx, req, cb)
 	})
+	runSpanCtx.close(events, streamErr)
 	if streamErr != nil {
 		tracker.fail(streamErr.Error())
 	}

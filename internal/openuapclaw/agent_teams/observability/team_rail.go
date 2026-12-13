@@ -11,6 +11,7 @@ package observability
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -56,6 +57,23 @@ func MaybeTeamObservabilityRail() *TeamObservabilityRail {
 		return nil
 	}
 	return &TeamObservabilityRail{}
+}
+
+// teamOutputString 任意值 → 稳定文本：string 直通，其余 JSON 序列化，
+// 失败退回 %v（Python: str(output) 的稳定化等价物；str(dict) 保插入序而
+// Go map 无序，故取 JSON）。
+func teamOutputString(value any) string {
+	if value == nil {
+		return ""
+	}
+	if s, ok := value.(string); ok {
+		return s
+	}
+	b, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Sprintf("%v", value)
+	}
+	return string(b)
 }
 
 // CallbackPriorityFor priority=12（Python: priority=12，高于 agent rail 先执行）。
@@ -115,7 +133,12 @@ func (r *TeamObservabilityRail) AfterTaskIteration(ctx context.Context, cbc *age
 		return nil
 	}
 	config := GetConfig()
-	outputStr := fmt.Sprintf("%v", output)
+	// output 为 any（TaskIterationInputs.Result）：Go %v 对 map 输出键序随机，
+	// 相同输入会产出不同 trace 属性文本——改用 JSON 序列化（同仓
+	// SerializeAbilityValue 的 string 直通 / json.Marshal / %v 兜底三段式，
+	// harness/observability/rail.go:360；因 run_span→obs 反向依赖不可直接
+	// 复用，本包内同形实现）。
+	outputStr := teamOutputString(output)
 	redacted := outputStr
 	if config != nil {
 		redacted = RedactCompletion(outputStr, config)
