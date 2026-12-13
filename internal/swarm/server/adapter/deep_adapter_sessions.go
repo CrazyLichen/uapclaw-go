@@ -76,6 +76,13 @@ type sessionAdapterOptions struct {
 	// HostExternalInput 宿主外部输入（安全边界发布路径）
 	// Python: :3878 host_external_input=True
 	HostExternalInput bool
+	// PendingMcpScanNames + HasPendingMcpScanNames：chat.send reconcile 传入的
+	// needed 集合（Python :3946 pending_mcp_scan_names；nil=字段缺省，非 nil 空
+	// 集合=明确清空）。Has 标志区分两者——Python 用 set|None 单值表达。
+	PendingMcpScanNames    map[string]bool
+	HasPendingMcpScanNames bool
+	// ModelName 请求模型名（Python reconcile_kwargs["model_name"]，:6352）。
+	ModelName string
 }
 
 // sessionAdapterCache 会话级子适配器缓存。
@@ -386,11 +393,45 @@ func (d *DeepAdapter) getOrCreateSessionAdapter(
 	//   ⤵️ R-6 首次 MCP reconcile 需替换     Python :4124-4158
 	//   ⤵️ R-7 模型选择变更                  Python :4046-4182
 
+	//   R-6 首次 MCP reconcile 需替换（✅ 本批回填）
+	//   Python: :4155-4215——已有 child 且本次是首次 reconcile（requested 非 nil
+	//   且 child 未标记 reconcile started）且技能检索会话启用时：冻结 MCP 扫描集
+	//   与请求不一致、或模型画像不匹配 → 重建未使用的 session child（重建后以
+	//   正确集合装配）。仅非 external harness 绑定的 child 走本判据；stub/fake
+	//   等价物不实现 mcpChildProfile 能力面则跳过（同 reconcileTarget 语义）。
+	if existing != nil && externalBinding == nil {
+		if child, ok := existing.(mcpChildProfile); ok &&
+			opts.HasPendingMcpScanNames && !child.ReconcileStarted() && child.SkillRetrievalEnabled() {
+			frozen := nameSetOf(child.FrozenMcpScanNames())
+			if !nameSetsEqual(frozen, opts.PendingMcpScanNames) ||
+				!child.SkillRetrievalProfileMatches(opts.ModelName) {
+				logger.Info(logComponent).
+					Str("event_type", "mcp_reconcile_rebuild").
+					Str("session_id", sid).
+					Msg("[JiuWenSwarmDeepAdapter] replacing unused session adapter before first MCP reconcile")
+				// D-18-11 同款：Go 子适配器无 cleanup() 对应物（实例生命周期由
+				// evict 承担），仅摘缓存条目。
+				d.dropSessionAdapterCacheEntry(sid, false, false)
+				existing = nil
+			}
+		}
+	}
+
 	// 步骤 7: 命中则复用
 	// Python: :4234-4250（MCP 快照声明 + 懒重载 + touch + 登记在飞任务）
-	// ⤵️ R-6 的 mark_session_mcp_reconcile_started 与
-	//    _reload_session_adapter_if_stale 依赖 MCP/热重载链路，随 R-6/R-5 回填。
+	// ⤵️ R-6 的 _reload_session_adapter_if_stale 依赖热重载链路（R-5 段既有）。
 	if existing != nil {
+		// Python: :4235-4240 —— requested 非 nil 时首个 reconcile 调用方在会话
+		// 锁内认领 immutable first-chat 快照；并发后续 reconcile 只做 live 增删，
+		// 不能把 child 从首调用方脚下拆掉。
+		if opts.HasPendingMcpScanNames {
+			// Python: :4235-4240 —— requested 非 nil 时首个 reconcile 调用方在会话
+			// 锁内认领 immutable first-chat 快照；并发后续 reconcile 只做 live 增删，
+			// 不能把 child 从首调用方脚下拆掉。
+			if child, ok := existing.(mcpChildProfile); ok {
+				child.MarkReconcileStarted()
+			}
+		}
 		// Python: :4241-4246 命中复用前先做请求边界懒重载（落后全局配置版本才执行）
 		d.reloadSessionAdapterIfStale(ctx, sid, existing, opts.HostExternalInput, false)
 		d.touchSessionAdapter(sid)

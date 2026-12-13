@@ -106,6 +106,10 @@ Python → Go 一比一映射（规则 9：文件一比一、方法归属不变�
    归一成 []string。双形态并存会让其中一形被静默吞参 → 裸命令 spawn 挂起（集成实测复现后统一）。
 4. **集成验证补强**：新增 TestChatSendWithMcpToolUsable——WS chat.send 带 mcp 字段 → reconcile 注入 →
    MockLLM 脚本化调用 mcp_<server>_echo → 真实 stdio fake server 执行 tools/call → 收尾轮，全链断言。
+5. **R-6 收尾批（用户裁决 2026-12-12「两个都需要做」）**：
+   - `should_replace_unused` 判据（getOrCreateSessionAdapter 步骤 6 R-6 插槽，:4155-4215）+ `mark_session_mcp_reconcile_started`（:4235-4240）+ 画像匹配（:7068-7093，偏差 b-prof-1：`#index`/stable-id 路由半区 ⤴️ 23.4d 同源）；
+   - `_start_mcp_prewarm`（:6436-6470 + :13110-13121；偏差 b-prewarm-1：共享预热注册表 worker/preparation Go 无对应对，直接 fire-and-forget）；
+   - **probe 缓存化修正**：probeMcpLiveConnection 由临时客户端改经全局 Runner.resource_mgr AddMcpServer 留缓存（对齐 mcp_config.py:545-608——Python probe 的连接留进程级缓存供 reconcile existing-entry 复用），skill-only/CLI 放行（(True,"") 语义）。
 
 ## 五、实施顺序
 
