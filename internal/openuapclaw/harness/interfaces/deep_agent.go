@@ -31,6 +31,8 @@ type DeepAgentInterface interface {
 	AttachObservabilityContext(ctx context.Context) context.Context
 	// TeamIdentity 返回团队成员观测身份（22.3 W3）；nil = 单 agent。
 	TeamIdentity() *TeamIdentity
+	// SetTeamIdentity 注入团队成员观测身份（TeamAgent spawn 成员路径构造期调用）。
+	SetTeamIdentity(ti *TeamIdentity)
 	// Card 返回 Agent 身份卡片。
 	// Python: DeepAgent.card 属性
 	Card() *agentschema.AgentCard
@@ -154,6 +156,9 @@ func (UnimplementedDeepAgentInteraction) AttachObservabilityContext(ctx context.
 func (UnimplementedDeepAgentInteraction) TeamIdentity() *TeamIdentity {
 	return nil
 }
+
+// SetTeamIdentity 空实现：替身不承载团队身份。
+func (UnimplementedDeepAgentInteraction) SetTeamIdentity(ti *TeamIdentity) {}
 
 // Start 空实现，返回未启动
 func (UnimplementedDeepAgentInteraction) Start(context.Context, *session.Session) error { return nil }

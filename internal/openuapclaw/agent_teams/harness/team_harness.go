@@ -48,6 +48,8 @@ type TeamHarness struct {
 	role string
 	// memberName 成员名
 	memberName string
+	// teamName 团队名（22.3 W3 观测身份用；agent_configurator 经 SetTeamName 注入）
+	teamName string
 	// initialPlanMode 初始计划模式
 	initialPlanMode bool
 	// taskEventTracker 成员的任务通知器（上游 _task_event_tracker）
@@ -158,7 +160,35 @@ func TeamHarnessBuild(
 	// 保存规格：native 在 Stop 后终止，下一个 run cycle 的 Start 需要按它重建。
 	h.agentSpec = agentSpec
 	h.buildCtx = buildCtx
+	h.applyTeamIdentity()
 	return h
+}
+
+// SetTeamName 注入团队名并应用观测身份（22.3 W3）。
+// agent_configurator.SetupAgent 在 SetHarness 后调用。
+func (h *TeamHarness) SetTeamName(teamName string) {
+	h.teamName = teamName
+	h.applyTeamIdentity()
+}
+
+// applyTeamIdentity 把成员观测身份（role/member_name/team_name/turn）注入内层
+// DeepAgent（22.3 W3，Python：身份长在 agent 对象属性上，spec 偏差 D-2）。
+func (h *TeamHarness) applyTeamIdentity() {
+	if h.deepAgent == nil || h.native == nil {
+		return
+	}
+	h.deepAgent.SetTeamIdentity(&hinterfaces.TeamIdentity{
+		Role:       h.role,
+		TeamName:   h.teamName,
+		MemberName: h.memberName,
+		TurnProvider: func() (string, int) {
+			round := h.native.ActiveRound()
+			if round == nil {
+				return "", 0
+			}
+			return round.Turn.TurnID, round.Turn.TurnNumber
+		},
+	})
 }
 
 // RunAgentCustomizer 调用用户自定义钩子。
@@ -386,6 +416,8 @@ func (h *TeamHarness) Start(ctx context.Context, teamSession any) error {
 		}
 		h.native = rebuilt
 		h.deepAgent = rebuilt.DeepAgent()
+		// 22.3 W3：重建后的 DeepAgent 是新实例，观测身份须重放。
+		h.applyTeamIdentity()
 	}
 
 	// 步骤 3：建子会话（对齐 _make_child_session）
