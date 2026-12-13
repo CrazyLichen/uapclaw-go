@@ -3,7 +3,7 @@ package langfuseproj
 import "testing"
 
 // TestExporterConfig_字段语义 校验契约类型字段可赋值且零值语义明确
-//（IngestionVersion 零值由消费方兜底为 4，见 exporters.ProjectLangfuseAttributes）。
+// （IngestionVersion 零值由消费方兜底为 4，见 exporters.ProjectLangfuseAttributes）。
 func TestExporterConfig_字段语义(t *testing.T) {
 	cfg := ExporterConfig{}
 	if cfg.IngestionVersion != 0 {
