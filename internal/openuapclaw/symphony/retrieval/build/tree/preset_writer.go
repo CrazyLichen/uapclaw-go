@@ -95,15 +95,15 @@ func (w *TreePresetWriter) FlattenCapabilityTree(tree map[string]any) []map[stri
 		branchCid := w.uniqueChildCid(parentCid, cidTerm(branchID, "Category"), usedCids)
 
 		nodes = append(nodes, map[string]any{
-			"cid":               branchCid,
-			"type":              "branch",
-			"description":       branchDescription,
-			"select_when":       branchSelectWhen,
-			"dont_select_when":  branchDontSelectWhen,
-			"keywords":          w.extractKeywords(branchID, branchName, branchDescription, branchSelectWhen, branchDontSelectWhen),
-			"examples":          []any{},
-			"category":          topCategoryID,
-			"source_type":       "capability_group",
+			"cid":              branchCid,
+			"type":             "branch",
+			"description":      branchDescription,
+			"select_when":      branchSelectWhen,
+			"dont_select_when": branchDontSelectWhen,
+			"keywords":         w.extractKeywords(branchID, branchName, branchDescription, branchSelectWhen, branchDontSelectWhen),
+			"examples":         []any{},
+			"category":         topCategoryID,
+			"source_type":      "capability_group",
 		})
 
 		if children, ok := node["children"].([]any); ok {
