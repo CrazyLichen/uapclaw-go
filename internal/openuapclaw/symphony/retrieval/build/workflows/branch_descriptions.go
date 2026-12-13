@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/workflows/treetext"
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -192,7 +193,7 @@ func CollectBranchKeywords(records []build.CatalogRecord, limit int) []string {
 
 // recordTextTokens 记录词元集（对齐 _record_text_tokens）。
 func recordTextTokens(record *build.CatalogRecord) map[string]bool {
-	return TextTokens(record.Name, record.Description, record.WorkerID, record.CID)
+	return treetext.TextTokens(record.Name, record.Description, record.WorkerID, record.CID)
 }
 
 // compactSummary 紧凑化（对齐 _compact_summary：空白归一 + 截断 rstrip+"..."）。

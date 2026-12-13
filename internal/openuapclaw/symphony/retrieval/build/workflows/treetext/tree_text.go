@@ -1,4 +1,4 @@
-package workflows
+package treetext
 
 import (
 	"fmt"
@@ -6,7 +6,8 @@ import (
 	"unicode"
 )
 
-// tree_text.go 对齐 tree_text.py：树文本/条目 cid 纯函数族（one_shot 与
+// tree_text.go 对齐 tree_text.py（Go 侧拆叶子子包 treetext 承载——
+// tree/one_shot 与 workflows/artifacts 双向消费，包粒度破环，偏差 D-L8）：树文本/条目 cid 纯函数族（one_shot 与
 // builder 侧复用；Task10 前移落地）。
 
 // ──────────────────────────── 导出函数 ────────────────────────────
