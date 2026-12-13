@@ -36,6 +36,9 @@ type KBConfig struct {
 	// GraphKeywordExtraction OneHop 关键词抽取 LLM 开关（2026-12-12 拍板：
 	// 默认 false=嵌入直查；config_json graph_keyword_extraction 键）
 	GraphKeywordExtraction bool `json:"graph_keyword_extraction"`
+	// GraphRelatedHops OneHop 关系扩展跳数（2026-12-13 增强项：1=默认一跳 /
+	// 2=对端实体再扩一阶；config_json graph_related_hops 键，0 视为 1）
+	GraphRelatedHops int `json:"graph_related_hops"`
 }
 
 // RerankConfig per-KB rerank 配置（与 EmbeddingEndpointConfig 同构；空段回落全局默认）

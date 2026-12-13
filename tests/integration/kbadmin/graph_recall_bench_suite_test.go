@@ -52,7 +52,10 @@ const (
 // 标注依据语料文档标题——doc 级 Recall 判定口径）。
 var benchQuerySet = []struct {
 	Query  string
-	Golden []string // 任一命中即 doc 命中（标注依据语料文档主题）
+	Golden []string
+	// All true=golden 全部命中才算 doc 命中（跨文档多跳判定——答案要串
+	// 多篇文档）；false（默认）=任一命中
+	All bool
 }{
 	{Query: "如何在 Apple container 上运行 LightRAG 存储栈", Golden: []string{"AppleContainerSetup"}},
 	{Query: "查询和文档使用不同嵌入模型怎么配置", Golden: []string{"AsymmetricEmbedding"}},
@@ -66,12 +69,32 @@ var benchQuerySet = []struct {
 	{Query: "MCP 服务器安装时会带上哪些额外依赖", Golden: []string{"MCPServer"}},
 }
 
+// ops2QuerySet 跨文档多跳查询集（BENCH_QUERYSET=ops2——答案需串两篇
+// 文档，All=true 全命中判定；图策略差异化场景的最终口径）。
+var ops2QuerySet = []struct {
+	Query  string
+	Golden []string
+	All    bool
+}{
+	{Query: "升级前证书检查用什么命令，过期后怎么续期", Golden: []string{"kubeadm-upgrade", "kubeadm-certs"}, All: true},
+	{Query: "控制平面组件间通信加密依赖哪些证书，这些证书怎么轮换", Golden: []string{"control-plane-node-communication", "kubeadm-certs"}, All: true},
+	{Query: "StatefulSet 排障时看哪些事件，失败原因怎么定位", Golden: []string{"debug-statefulset", "determine-reason-pod-failure"}, All: true},
+	{Query: "PVC 动态供给失败和 Pod 失败原因分别怎么查", Golden: []string{"dynamic-provisioning", "determine-reason-pod-failure"}, All: true},
+	{Query: "证书审批的 CSR 和 kubeadm 证书轮换是什么关系", Golden: []string{"certificates", "kubeadm-certs"}, All: true},
+	{Query: "网络策略声明式下发生效后怎么排障 Pod 连通", Golden: []string{"declare-network-policy", "determine-reason-pod-failure"}, All: true},
+	{Query: "升级集群时哪些证书要备份，备份在哪里", Golden: []string{"kubeadm-upgrade", "kubeadm-certs"}, All: true},
+	{Query: "控制平面节点通信的端口和证书分别由什么管理", Golden: []string{"control-plane-node-communication", "kubeadm-certs"}, All: true},
+	{Query: "StatefulSet 卡住和 Pod 失败原因分别要看哪些字段", Golden: []string{"debug-statefulset", "determine-reason-pod-failure"}, All: true},
+	{Query: "动态供给存储类怎么声明，网络策略怎么声明下发", Golden: []string{"dynamic-provisioning", "declare-network-policy"}, All: true},
+}
+
 // opsQuerySet 企业产品运维部署文档多跳/条件查询集（k8s 真实运维文档
 // 语料，BENCH_QUERYSET=ops 消费——单跳事实集测不出图策略差异，本集
 // 侧重跨文档关联与条件链路）。
 var opsQuerySet = []struct {
 	Query  string
 	Golden []string
+	All    bool
 }{
 	{Query: "kubeadm 升级控制平面之前必须先检查什么", Golden: []string{"kubeadm-upgrade"}},
 	{Query: "控制平面升级后证书还没换会出什么问题", Golden: []string{"kubeadm-certs", "kubeadm-upgrade"}},
@@ -89,9 +112,13 @@ var opsQuerySet = []struct {
 func benchQuerySetFor(name string) []struct {
 	Query  string
 	Golden []string
+	All    bool
 } {
-	if name == "ops" {
+	switch name {
+	case "ops":
 		return opsQuerySet
+	case "ops2":
+		return ops2QuerySet
 	}
 	return benchQuerySet
 }
@@ -402,23 +429,43 @@ func (s *GraphRecallBenchSuite) runBenchQueries(kbID string, corpus map[string][
 		result.queries++
 		result.latencySum += elapsed
 
-		// doc 级命中 + MRR（golden 子串匹配 file_name）
+		// doc 级命中 + MRR（golden 子串匹配 file_name；All 模式=全部 golden
+		// 命中才算 doc 命中——跨文档多跳口径）
 		rank := 0
 		chunkHit := false
-		for i, h := range hits {
-			m, _ := h.(map[string]any)
-			fileName := fmt.Sprint(m["file_name"])
-			for _, g := range qc.Golden {
-				if strings.Contains(fileName, g) {
-					if rank == 0 {
-						rank = i + 1
+		if qc.All {
+			matched := make(map[string]struct{}, len(qc.Golden))
+			for i, h := range hits {
+				m, _ := h.(map[string]any)
+				fileName := fmt.Sprint(m["file_name"])
+				for _, g := range qc.Golden {
+					if _, done := matched[g]; !done && strings.Contains(fileName, g) {
+						matched[g] = struct{}{}
+						if len(matched) == 1 {
+							rank = i + 1
+						}
 					}
-					chunkHit = true
-					break
 				}
 			}
-			if chunkHit {
-				break
+			if len(matched) == len(qc.Golden) {
+				chunkHit = true
+			}
+		} else {
+			for i, h := range hits {
+				m, _ := h.(map[string]any)
+				fileName := fmt.Sprint(m["file_name"])
+				for _, g := range qc.Golden {
+					if strings.Contains(fileName, g) {
+						if rank == 0 {
+							rank = i + 1
+						}
+						chunkHit = true
+						break
+					}
+				}
+				if chunkHit {
+					break
+				}
 			}
 		}
 		if rank > 0 {

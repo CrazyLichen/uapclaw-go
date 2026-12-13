@@ -196,6 +196,17 @@ func (f *RetrievalKBFactory) GraphKeywordExtraction(kbID string) bool {
 	return f.configs[kbID].GraphKeywordExtraction
 }
 
+// GraphRelatedHops 读取库级关系扩展跳数（config_json graph_related_hops；
+// 未登记/0 回落 1 = LightRAG 一跳原路径）。
+func (f *RetrievalKBFactory) GraphRelatedHops(kbID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if h := f.configs[kbID].GraphRelatedHops; h > 0 {
+		return h
+	}
+	return 1
+}
+
 // CreateKnowledgeBase 构造检索用 KB 实例（30.6b spec §2；读侧组件取 factory
 // 缓存单例，与 CreateIndexer 同源——不新建装配路径）。kbType 由调用方从
 // kb_info 行传入（factory 不读台账，保持单一职责）。

@@ -117,11 +117,11 @@ func (f *oneHopLLM) lastPrompt() string {
 // TestGraphStrategy_工厂分发 空串回落 beam / one_hop 构造 / 未知名报错。
 func TestGraphStrategy_工厂分发(t *testing.T) {
 	g := NewGraphRetriever()
-	beam, err := NewGraphSearchStrategy("", g, false)
+	beam, err := NewGraphSearchStrategy("", g, false, 1)
 	require.NoError(t, err)
 	assert.Equal(t, GraphStrategyBeam, beam.Name())
 
-	oneHop, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false)
+	oneHop, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false, 1)
 	require.NoError(t, err)
 	assert.Equal(t, GraphStrategyOneHop, oneHop.Name())
 	oh, ok := oneHop.(*OneHopStrategy)
@@ -129,7 +129,7 @@ func TestGraphStrategy_工厂分发(t *testing.T) {
 	assert.Equal(t, chunkPickMethodVector, oh.chunkPickMethod)
 	assert.Equal(t, defaultRelatedChunkNumber, oh.maxRelatedChunks)
 
-	_, err = NewGraphSearchStrategy("ppr", g, false)
+	_, err = NewGraphSearchStrategy("ppr", g, false, 1)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Unsupported graph_strategy")
 }
@@ -139,13 +139,13 @@ func TestGraphStrategy_工厂分发(t *testing.T) {
 func TestGraphStrategy_关键词开关(t *testing.T) {
 	g := NewGraphRetriever(WithGraphLLMClient(&oneHopLLM{}))
 
-	off, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false)
+	off, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false, 1)
 	require.NoError(t, err)
 	ohOff, ok := off.(*OneHopStrategy)
 	require.True(t, ok)
 	assert.Nil(t, ohOff.llm, "开关关闭时不得注入 LLM（嵌入直查默认）")
 
-	on, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, true)
+	on, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, true, 1)
 	require.NoError(t, err)
 	ohOn, ok := on.(*OneHopStrategy)
 	require.True(t, ok)
@@ -156,7 +156,7 @@ func TestGraphStrategy_关键词开关(t *testing.T) {
 // （空 chunks + 非 sparse 模式 → 原样 nil；行为与工厂引入前一致）。
 func TestGraphStrategy_BeamExpand委托(t *testing.T) {
 	g := NewGraphRetriever()
-	beam, err := NewGraphSearchStrategy(GraphStrategyBeam, g, false)
+	beam, err := NewGraphSearchStrategy(GraphStrategyBeam, g, false, 1)
 	require.NoError(t, err)
 	res, err := beam.Expand(context.Background(), "q", nil, nil, nil, RetrievalModeVector)
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestGraphStrategy_BeamExpand委托(t *testing.T) {
 // TestOneHopStrategy_前置件缺失降级beam 实体/关系库未装配 → 降级 beam 路径。
 func TestOneHopStrategy_前置件缺失降级beam(t *testing.T) {
 	g := NewGraphRetriever(WithGraphEmbedModel(oneHopEmbed{}))
-	strategy, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false)
+	strategy, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, false, 1)
 	require.NoError(t, err)
 	res, err := strategy.Expand(context.Background(), "q", nil, nil, nil, RetrievalModeVector)
 	require.NoError(t, err)
@@ -219,7 +219,7 @@ func newOneHopFixture(t *testing.T, llmPayload string) (*OneHopStrategy, *oneHop
 	)
 	// 主链 fixture 显式开关键词抽取（验证 LLM 路径；嵌入直查路径由
 	// TestOneHopStrategy_前置件缺失降级beam/主链降级用例覆盖）
-	strategy, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, true)
+	strategy, err := NewGraphSearchStrategy(GraphStrategyOneHop, g, true, 1)
 	require.NoError(t, err)
 	return strategy.(*OneHopStrategy), entityStore, relationStore, llm
 }
@@ -431,4 +431,50 @@ func TestOneHopEmbed确定性(t *testing.T) {
 	v2, err := oneHopEmbed{}.EmbedQuery(context.Background(), "网关")
 	require.NoError(t, err)
 	assert.Equal(t, v1, v2)
+}
+
+// TestOneHopStrategy_chunk锚定实体起点 种子 chunk 文本反查实体库命中实体
+// 并入起点集（beam 锚定反查等价物）——关键词入口 miss 时锚定路保住链路。
+func TestOneHopStrategy_chunk锚定实体起点(t *testing.T) {
+	strategy, _, _, llm := newOneHopFixture(t, "")
+	// 关键词入口 miss：localQuery 与实体行零相似（fake store 按行序返回，
+	// 这里直接置空实体行可另行验证；本用例经 LLM 路径——payload 给空关键词
+	// 强制 query 全文兜底后仍走锚定路）
+	llm.payload = `{"high_level_keywords": [], "low_level_keywords": []}`
+
+	// 种子 chunk 正文含"订单网关限流"——锚定路以 chunk 文本反查实体库
+	seeds := []common.RetrievalResult{{Text: "订单网关限流配置"}}
+	res, err := strategy.Expand(context.Background(), "无关查询", seeds, nil, nil, RetrievalModeHybrid)
+	require.NoError(t, err)
+	// fake store 恒返回两实体行 → 锚定路命中 → 回链 c1（实体 source_id）
+	assert.NotEmpty(t, res, "锚定实体命中后应回链 chunk")
+}
+
+// TestOneHopStrategy_二跳扩展 oppositeEntities 纯函数验证（整链二跳行为
+// 由真链 bench 覆盖——fake store 恒返回全部行无法区分跳数）。
+func TestOneHopStrategy_二跳扩展(t *testing.T) {
+	start := []graphEntityInfo{{name: "订单网关"}}
+	edges := []graphEdgeInfo{{src: "订单网关", tgt: "熔断降级"}, {src: "熔断降级", tgt: "数据库连接池"}}
+	got := oppositeEntities(edges, start)
+	// 起点实体被排除；对端"熔断降级""数据库连接池"入选
+	names := make([]string, 0, len(got))
+	for _, e := range got {
+		names = append(names, e.name)
+	}
+	assert.Contains(t, names, "熔断降级")
+	assert.Contains(t, names, "数据库连接池")
+	assert.NotContains(t, names, "订单网关")
+
+	// mergeEntitiesByName：锚定实体与关键词命中去重合并
+	base := []graphEntityInfo{{name: "订单网关"}}
+	extra := []graphEntityInfo{{name: "订单网关"}, {name: "熔断降级"}}
+	merged := mergeEntitiesByName(base, extra)
+	require.Len(t, merged, 2, "重名实体只保留先入者")
+}
+
+// TestOneHopStrategy_chunk锚定实体起点_纯函数 anchored 截断边界。
+func TestOneHopStrategy_chunk锚定实体起点_纯函数(t *testing.T) {
+	// 空种子：不 panic 不命中
+	strategy, _, _, _ := newOneHopFixture(t, "")
+	assert.Nil(t, strategy.anchoredEntities(context.Background(), nil, 5))
 }

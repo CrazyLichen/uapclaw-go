@@ -121,6 +121,12 @@ func (s *OneHopStrategy) Expand(ctx context.Context, query string, chunks, tripl
 		logger.Warn(logComponent).Err(err).Msg("[graph-onehop] entity search failed")
 		entities = nil
 	}
+	// ②' chunk 锚定实体起点（2026-12-13 增强项，beam「chunk 锚定反查」的
+	// onehop 等价物）：种子 chunk 文本反查实体库，命中实体并入起点集——
+	// 修复纯关键词入口在字面相似度弱时全空的断链
+	anchored := s.anchoredEntities(ctx, chunks, k)
+	entities = mergeEntitiesByName(entities, anchored)
+
 	edges := s.findMostRelatedEdgesFromEntities(ctx, entities)
 
 	// ③global 路（_get_edge_data）
@@ -130,6 +136,21 @@ func (s *OneHopStrategy) Expand(ctx context.Context, query string, chunks, tripl
 	}
 	globalEdges := s.getEdgeData(ctx, globalQuery, k)
 	edges = mergeEdges(edges, globalEdges)
+
+	// ③' 可选二跳（2026-12-13 增强项，用户拍板）：命中边的对端实体（不在
+	// 起点集）再扩一阶邻边——onehop 固定一跳的深度增强；relatedHops=1（默认）
+	// 保持 LightRAG 原路径不变
+	if s.relatedHops >= 2 {
+		hop2Entities := oppositeEntities(edges, entities)
+		if len(hop2Entities) > 0 {
+			edges2 := s.findMostRelatedEdgesFromEntities(ctx, hop2Entities)
+			edges = mergeEdges(edges, edges2)
+			logger.Info(logComponent).
+				Int("hop2_entities", len(hop2Entities)).
+				Int("hop2_edges", len(edges2)).
+				Msg("[graph-onehop] second hop expansion done")
+		}
+	}
 
 	// ④chunk 选择（_find_related_text_unit_from_entities / _relations；
 	// 关系路排除实体路已交付 chunk——LightRAG chunk_tracking 语义）
@@ -274,6 +295,90 @@ func (s *OneHopStrategy) getEntityData(ctx context.Context, query string, topK i
 		Int("entities", len(entities)).
 		Msg("[graph-onehop] entity search done")
 	return entities, nil
+}
+
+// anchoredEntities chunk 锚定实体起点：取种子 chunk 前 2 条的正文反查
+// 实体库（beam「chunk 锚定反查三元组」的实体侧等价物——关键词入口在字面
+// 相似度弱时可能全空，种子 chunk 的实体锚定保住链路）。失败/空回落 nil。
+func (s *OneHopStrategy) anchoredEntities(ctx context.Context, chunks []common.RetrievalResult, k int) []graphEntityInfo {
+	if len(chunks) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(chunks))
+	merged := make([]graphEntityInfo, 0, k)
+	for i, c := range chunks {
+		if i >= 2 { // 只锚定前 2 条种子——每条一次嵌入调用，控制延迟
+			break
+		}
+		text := c.Text
+		if len(text) > 500 {
+			text = text[:500]
+		}
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		anchors, err := s.getEntityData(ctx, text, k)
+		if err != nil {
+			logger.Warn(logComponent).Err(err).
+				Int("seed_index", i).
+				Msg("[graph-onehop] anchored entity search failed")
+			continue
+		}
+		for _, e := range anchors {
+			if _, dup := seen[e.name]; dup {
+				continue
+			}
+			seen[e.name] = struct{}{}
+			merged = append(merged, e)
+		}
+	}
+	return merged
+}
+
+// mergeEntitiesByName 实体集合并（按 name 去重，保留先入者——关键词命中
+// 优先于锚定命中）。
+func mergeEntitiesByName(base, extra []graphEntityInfo) []graphEntityInfo {
+	if len(extra) == 0 {
+		return base
+	}
+	seen := make(map[string]struct{}, len(base)+len(extra))
+	for _, e := range base {
+		seen[e.name] = struct{}{}
+	}
+	for _, e := range extra {
+		if _, dup := seen[e.name]; dup {
+			continue
+		}
+		seen[e.name] = struct{}{}
+		base = append(base, e)
+	}
+	return base
+}
+
+// oppositeEntities 命中边的对端实体（不在起点集者）——二跳扩展的入口集。
+func oppositeEntities(edges []graphEdgeInfo, start []graphEntityInfo) []graphEntityInfo {
+	inStart := make(map[string]struct{}, len(start))
+	for _, e := range start {
+		inStart[e.name] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(edges)*2)
+	out := make([]graphEntityInfo, 0, len(edges)*2)
+	for _, edge := range edges {
+		for _, name := range []string{edge.src, edge.tgt} {
+			if name == "" {
+				continue
+			}
+			if _, skip := inStart[name]; skip {
+				continue
+			}
+			if _, dup := seen[name]; dup {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, graphEntityInfo{name: name})
+		}
+	}
+	return out
 }
 
 // findMostRelatedEdgesFromEntities _find_most_related_edges_from_entities：

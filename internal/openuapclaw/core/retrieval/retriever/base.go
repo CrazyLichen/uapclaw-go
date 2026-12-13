@@ -76,6 +76,10 @@ type RetrieveOptions struct {
 	// 接受；true=keywords_extraction LLM 抽取。指针类型区分"未设"与显式
 	// false；仅 OneHopStrategy 消费）
 	GraphKeywordExtraction *bool
+	// GraphRelatedHops OneHop 关系扩展跳数（2026-12-13 增强项，用户拍板：
+	// 1=默认一跳（LightRAG 原路径）/ 2=命中边对端实体再扩一阶。指针类型
+	// 区分"未设"；仅 OneHopStrategy 消费）
+	GraphRelatedHops *int
 }
 
 // ──────────────────────────── 枚举 ────────────────────────────
@@ -147,6 +151,12 @@ func WithRetrieveGraphStrategy(v string) RetrieveOption {
 // RetrieveOption（默认 false=嵌入直查）。
 func WithRetrieveGraphKeywordExtraction(v bool) RetrieveOption {
 	return func(o *RetrieveOptions) { o.GraphKeywordExtraction = &v }
+}
+
+// WithRetrieveGraphRelatedHops 设置 OneHop 关系扩展跳数的 RetrieveOption
+// （1=默认一跳 / 2=对端实体再扩一阶）。
+func WithRetrieveGraphRelatedHops(v int) RetrieveOption {
+	return func(o *RetrieveOptions) { o.GraphRelatedHops = &v }
 }
 
 // WithSparseScoreThreshold 设置关键词腿融合前阈值（31.5i WeKnora

@@ -371,7 +371,11 @@ func (g *GraphRetriever) Retrieve(ctx context.Context, query string, topK int, s
 		strategyName = *options.GraphStrategy
 	}
 	keywordExtraction := options.GraphKeywordExtraction != nil && *options.GraphKeywordExtraction
-	strategy, serr := NewGraphSearchStrategy(strategyName, g, keywordExtraction)
+	relatedHops := 1
+	if options.GraphRelatedHops != nil && *options.GraphRelatedHops > 0 {
+		relatedHops = *options.GraphRelatedHops
+	}
+	strategy, serr := NewGraphSearchStrategy(strategyName, g, keywordExtraction, relatedHops)
 	if serr != nil {
 		return nil, serr
 	}

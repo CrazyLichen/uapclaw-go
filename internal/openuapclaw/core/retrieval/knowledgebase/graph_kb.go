@@ -744,7 +744,8 @@ func (g *GraphKnowledgeBase) Retrieve(ctx context.Context, query string,
 		retriever.WithRetrieveFilters(retrievalConfig.Filters),
 		retriever.WithRetrieveGraphExpansion(retrievalConfig.GraphExpansion),
 		retriever.WithRetrieveGraphStrategy(retrievalConfig.GraphStrategy),
-		retriever.WithRetrieveGraphKeywordExtraction(retrievalConfig.GraphKeywordExtraction))
+		retriever.WithRetrieveGraphKeywordExtraction(retrievalConfig.GraphKeywordExtraction),
+		retriever.WithRetrieveGraphRelatedHops(retrievalConfig.GraphRelatedHops))
 	if err != nil {
 		return nil, err
 	}

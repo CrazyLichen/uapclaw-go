@@ -75,3 +75,10 @@ func NewGraphSearchStrategy(name string, g *GraphRetriever) (GraphSearchStrategy
 3. `go build ./... && go vet ./...` + 全量回归 `CGO_ENABLED=1 go test -tags "sqlite_fts5 test" ./...`
 4. 实测（Part B）：graph-beam vs graph-onehop vs hybrid 三库召回对比，语料 `/home/opensource/LightRAG/docs`
 5. IMPLEMENTATION_PLAN.md 登记本节
+
+## §八 拍板归档（2026-12-13，用户确认）
+
+1. **business 库维持 hybrid 主路，不切 graph**——运维多跳集（单文档答案口径）hybrid 10/10 MRR 1.0 / 0.3s 并列最优；跨文档口径（双 golden 全命中）hybrid 亦 10/10 MRR 1.0。
+2. **beam 为默认图策略**（工厂空串回落 beam 即此语义，代码无需改动）——多跳集 MRR 1.0 vs onehop 0.70，延迟 0.9s vs 1.5s；one_hop 保留可配置（实体池/消歧演进方向）。
+3. **缺口 A（跨文档查询集）已补**：ops2 查询集 10 条（All=true 双 golden 全命中判定）实测 hybrid/beam/onehop 全部 10/10——真跨文档场景下 hybrid 仍充分，图策略差异化需更大语料或更长推理链才能显现；onehop chunkRecall@5 8/10 为三者最高。
+4. **缺口 B（OneHop 增强）已补**：①chunk 锚定实体起点（种子 chunk 文本反查实体库并入起点集，beam 锚定反查等价物，修复纯关键词入口断链）②可选二跳 `graph_related_hops`（1=默认一跳 LightRAG 原路径 / 2=对端实体再扩一阶，登记增强非 LightRAG 原路径）。

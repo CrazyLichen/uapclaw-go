@@ -50,6 +50,9 @@ type OneHopStrategy struct {
 	chunkPickMethod string
 	// maxRelatedChunks 每组 chunk 配额（LightRAG DEFAULT_RELATED_CHUNK_NUMBER=5）
 	maxRelatedChunks int
+	// relatedHops 关系扩展跳数（2026-12-13 增强项：1=默认一跳 / 2=对端实体
+	// 再扩一阶；LightRAG 固定一跳，本字段为登记增强）
+	relatedHops int
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -63,12 +66,14 @@ const (
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // NewGraphSearchStrategy 按配置名构造图检索扩展策略。
-// 空串回落 beam（存量库兼容）；未知名字报错不静默回退（spec §三）。
+// 空串回落 beam（存量库兼容；2026-12-13 拍板：beam 为默认图策略——运维
+// 多跳集 MRR 1.0 vs onehop 0.70）；未知名字报错不静默回退（spec §三）。
 // keywordExtraction：OneHop 关键词抽取 LLM 开关（2026-12-12 拍板：默认
 // false=嵌入直查——LLM 抽取单查询 1.5~110s 长尾在线不可接受，实测运维
 // 语料嵌入直查召回无损失；true=keywords_extraction LLM 抽取，spec §五-3
 // 降级路径升级为默认）。
-func NewGraphSearchStrategy(name string, g *GraphRetriever, keywordExtraction bool) (GraphSearchStrategy, error) {
+// relatedHops：OneHop 关系扩展跳数（1=默认一跳 / 2=对端实体再扩一阶）。
+func NewGraphSearchStrategy(name string, g *GraphRetriever, keywordExtraction bool, relatedHops int) (GraphSearchStrategy, error) {
 	if name == "" {
 		name = GraphStrategyBeam
 	}
@@ -80,6 +85,10 @@ func NewGraphSearchStrategy(name string, g *GraphRetriever, keywordExtraction bo
 			g:                g,
 			chunkPickMethod:  defaultKGChunkPickMethod,
 			maxRelatedChunks: defaultRelatedChunkNumber,
+			relatedHops:      relatedHops,
+		}
+		if oh.relatedHops <= 0 {
+			oh.relatedHops = 1
 		}
 		if keywordExtraction {
 			oh.llm = g.llm

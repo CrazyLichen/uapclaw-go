@@ -101,6 +101,9 @@ type RetrievalConfig struct {
 	// 默认 false=查询原文嵌入直查；config_json graph_keyword_extraction 键
 	// 透传；仅 one_hop 策略消费）
 	GraphKeywordExtraction bool
+	// GraphRelatedHops OneHop 关系扩展跳数（2026-12-13 增强项：1=默认一跳 /
+	// 2=对端实体再扩一阶；config_json graph_related_hops 键透传）
+	GraphRelatedHops int
 	// Filters 元数据过滤条件
 	Filters map[string]any
 }
