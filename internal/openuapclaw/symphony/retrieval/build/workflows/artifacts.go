@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -457,7 +458,9 @@ func BuildFallbackTreeNodes(aggregateDir string) ([]map[string]any, error) {
 	}
 	descriptions := map[string]string{}
 	for _, entry := range entries {
-		if entry.IsDir() {
+		// Python path.is_dir() 跟随符号链接（聚合目录物化为符号链接）
+		info, statErr := os.Stat(filepath.Join(aggregateDir, entry.Name()))
+		if statErr == nil && info.IsDir() {
 			descriptions[entry.Name()] = entry.Name()
 		}
 	}
