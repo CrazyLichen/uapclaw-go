@@ -287,6 +287,12 @@ func (e *TaskLoopEventExecutor) ExecuteAbility(
 	}
 
 	// 步骤 16-18：异步执行 ReActAgent 并发送结果
+	// ctx 断链修复：轮次经事件队列跨 goroutine（SubmitRound 提交方 ctx 上的
+	// SpanState/cwd/worktree 会话态到不了消费侧，Go ctx 不跨队列、Python
+	// contextvar 自动继承），消费侧经 provider 重建观测链路——缺注入时
+	// 流式轮 LLM/tool span 永不闭合（22.2 e2e 实证）。
+	ctx = agent.AttachObservabilityContext(ctx)
+
 	go func() {
 		defer close(ch)
 

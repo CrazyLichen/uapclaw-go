@@ -24,6 +24,11 @@ import (
 type DeepAgentInterface interface {
 	// ReactAgent 返回内层 ReActAgent 实例
 	ReactAgent() *agents.ReActAgent
+	// AttachObservabilityContext 轮次消费侧注入可观测 SpanState（含 cwd/worktree
+	// 会话态）。Python: contextvars 跨 asyncio task 自动继承；Go ctx 不跨事件队列，
+	// 任务循环 executor 在消费 goroutine 上调此方法重建链路，否则 LLM/tool span
+	// 永不闭合（22.2 e2e 实证缺口）。
+	AttachObservabilityContext(ctx context.Context) context.Context
 	// Card 返回 Agent 身份卡片。
 	// Python: DeepAgent.card 属性
 	Card() *agentschema.AgentCard
@@ -137,6 +142,11 @@ type DeepAgentInterface interface {
 // 嵌入本结构即可满足接口，不必逐个空写。gRPC 的 UnimplementedXxxServer 同款用法。
 // Python: 无对应物（Python 用 unittest.mock 的动态属性）
 type UnimplementedDeepAgentInteraction struct{}
+
+// AttachObservabilityContext 空实现：ctx 原样返回（替身无观测态）。
+func (UnimplementedDeepAgentInteraction) AttachObservabilityContext(ctx context.Context) context.Context {
+	return ctx
+}
 
 // Start 空实现，返回未启动
 func (UnimplementedDeepAgentInteraction) Start(context.Context, *session.Session) error { return nil }

@@ -4,13 +4,11 @@ package web_test
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -24,17 +22,14 @@ import (
 )
 
 // OTLPFileExporterE2ESuite 22.2 真实服务 e2e：真实网关会话轮的轨迹按 OTLP JSONL 落盘。
-// 覆盖：落盘行严格 OTLP 校验（resourceSpans 信封/有限 JSON/嵌套 ≤256）/ span 覆盖真实链 /
-// id 小写 hex 且 parent 链可重建树 / 枚举整数化。
+// 覆盖：落盘行严格 OTLP 校验（resourceSpans 信封/有限 JSON/嵌套 ≤256）/ span 覆盖真实链
+// （agent + llm.call，消费侧 AttachObservabilityContext 修复 ctx 断链后闭合）/ id 小写
+// hex / 枚举整数化。
 // 注：retention 清理的计数器语义在 file_exporter 单测覆盖（64 次导出阈值在真实链上
 // 不可稳定触发），e2e 只验真实链落盘与读取面。
 type OTLPFileExporterE2ESuite struct {
 	HTTPDispatchE2ESuite // 复用真实网关+AgentServer+mockllm 装配
 	tracesDir            string
-	// firedEvents LLM 事件触发计数（诊断探针 ③，根因定位用）
-	firedMu          sync.Mutex
-	firedEvents      map[string]int
-	spanStateMissing map[string]bool
 }
 
 // TestOTLPFileExporterE2ESuite 套件入口。
@@ -53,26 +48,6 @@ func (s *OTLPFileExporterE2ESuite) SetupSuite() {
 	s.T().Logf("observability provider existed=%v traces_dir=%s", existed, s.tracesDir)
 
 	s.HTTPDispatchE2ESuite.SetupSuite()
-
-	// 诊断探针 ③：观测会话轮真实触发的 LLM 事件流（根因定位用，随根因修复移除）
-	s.firedEvents = map[string]int{}
-	s.spanStateMissing = map[string]bool{}
-	fw := cb.GetCallbackFramework()
-	for _, evt := range []cb.LLMCallEventType{
-		cb.LLMInvokeInput, cb.LLMInvokeOutput, cb.LLMStreamInput,
-		cb.LLMStreamCompleted, cb.LLMOutput, cb.LLMStreamOutput,
-	} {
-		name := string(evt)
-		fw.OnLLM(evt, func(ctx context.Context, data *cb.LLMCallEventData) any {
-			s.firedMu.Lock()
-			s.firedEvents[name]++
-			if _, seen := s.spanStateMissing[name]; !seen {
-				s.spanStateMissing[name] = obs.SpanStateFromCtx(ctx) == nil
-			}
-			s.firedMu.Unlock()
-			return nil
-		}, cb.WithNamespace("e2e-llm-probe"))
-	}
 }
 
 // TearDownSuite 释放观测 demand。
@@ -208,13 +183,6 @@ func (s *OTLPFileExporterE2ESuite) Test真实链轨迹落盘与会话树重建()
 	s.Require().Equal(200, sseStatus)
 	s.Require().NotEmpty(frames)
 
-	// 诊断探针 ③ 输出：会话轮真实触发的 LLM 事件
-	time.Sleep(2 * time.Second)
-	s.firedMu.Lock()
-	s.T().Logf("LLM 事件触发计数: %v", s.firedEvents)
-	s.T().Logf("各事件 ctx 缺 SpanState: %v", s.spanStateMissing)
-	s.firedMu.Unlock()
-
 	// ③ 等 BatchSpanProcessor 批量落盘（默认 5s 批间隔；CI 负载下轮询收敛）
 	s.Require().Eventually(func() bool {
 		_, err := os.Stat(s.traceFile())
@@ -246,12 +214,9 @@ func (s *OTLPFileExporterE2ESuite) Test真实链轨迹落盘与会话树重建()
 		s.Require().True(finiteNumbers(sp), "数字应有限")
 	}
 
-	// ⑥ parent 链可重建树：除 root 外每个 parentSpanId 都在集合内（root 无 parent）
-	// ⚠️ 已知缺口（⤴️ 22.3，2026-12-28 e2e 实证）：web 会话轮的 LLM span 打开后未在
-	// 同 ctx 闭合（探针② 证明 handler 链正常、SpanState 在 ctx 时即产出 llm span；
-	// 会话轮 ctx 断链致 span 悬挂不导出）——其 parent 引用的 agent span 同样缺失，
-	// 因此 22.2 落盘行的 parent 引用可能指向未落盘 span。树重建断言在 golden/单测
-	// 层闭环；e2e 此处只校验 parentSpanId 格式与 root 存在性。
+	// ⑥ parent 链：parentSpanId 格式校验 + root 存在性（agent/llm span 经消费侧
+	// AttachObservabilityContext 注入后已在真实链闭合落盘；llm.call 的 parent 归属
+	// agent span 注册随 22.3 span 层级完善，此处不断言层级树形状）。
 	roots := 0
 	for _, sp := range spans {
 		parentID, ok := sp["parentSpanId"].(string)
@@ -263,9 +228,20 @@ func (s *OTLPFileExporterE2ESuite) Test真实链轨迹落盘与会话树重建()
 	}
 	s.Require().GreaterOrEqual(roots, 1, "应至少一个 root span")
 
-	// ⑦ 覆盖断言：探针② 已证明 handler→codec→file 全链在真实服务进程内产出
-	// llm span（含 gen_ai.* 属性全集编码）；会话轮链路的 span 闭合缺口归 22.3
-	// （span 层级 / ctx 绑定本体），不属 22.2 导出面。
+	// ⑦ 覆盖断言：真实会话轮经事件队列消费侧注入 SpanState 后，LLM span 正常
+	// 开合并落盘（22.2 批曾实证 ctx 断链致 span 悬挂，AttachObservabilityContext
+	// 已修复）。
+	// ⑦ 覆盖断言：真实会话轮经事件队列消费侧注入 SpanState 后，LLM span 应
+	// 正常开合并落盘（22.2 e2e 实证的 ctx 断链已修复）。
+	s.Require().Eventually(func() bool {
+		spans = s.readOTLPSpans()
+		for _, sp := range spans {
+			if name, _ := sp["name"].(string); name == "llm.call" {
+				return true
+			}
+		}
+		return false
+	}, 15*time.Second, 1*time.Second, "真实会话轮应产出已闭合的 llm.call span")
 	s.Require().True(containsSpanName(spans, "probe-direct-span"), "exporter 通路探针 span 应落盘")
 
 	// 诊断输出：全部落盘 span 名 + parent 引用

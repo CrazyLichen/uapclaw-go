@@ -803,6 +803,22 @@ func (d *DeepAgent) attachRunContexts(ctx context.Context) context.Context {
 	return ctx
 }
 
+// AttachObservabilityContext 任务循环消费侧重建观测链路（DeepAgentInterface 实现）。
+// Python: contextvars 跨 asyncio task 自动继承；Go ctx 不跨事件队列——SubmitRound
+// 提交方 ctx 上的 SpanState/cwd/worktree 会话态到不了 executor 消费 goroutine，
+// 需在消费侧经本方法重新挂载（22.2 e2e 实证：缺注入时流式轮 LLM span 永不闭合）。
+// 复用 attachRunContexts 的守卫语义（调用方已带的状态不覆盖）；spanState 未初始化时
+// 与 ensureInitialized 同分支兜底建新实例并回写 d.spanState。
+func (d *DeepAgent) AttachObservabilityContext(ctx context.Context) context.Context {
+	if observability.SpanStateFromCtx(ctx) == nil && d.spanState == nil {
+		spanState := observability.InitSpanState()
+		d.configMu.Lock()
+		d.spanState = spanState
+		d.configMu.Unlock()
+	}
+	return d.attachRunContexts(ctx)
+}
+
 // ensureInitialized 执行懒初始化。
 // Python: DeepAgent._ensure_initialized() (line 813)
 func (d *DeepAgent) ensureInitialized(ctx context.Context) (context.Context, error) {
