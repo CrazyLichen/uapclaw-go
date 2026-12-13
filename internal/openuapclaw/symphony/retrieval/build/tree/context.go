@@ -160,12 +160,14 @@ type TreeBuilderOperations struct {
 	PruneEmptyChildren func(node *TreeNode) int
 	// RepairSmallLeafChildren 修小叶组（返回修复数）
 	RepairSmallLeafChildren func(node *TreeNode) int
-	// DiscoverEquivalenceGroups 发现等价组
-	DiscoverEquivalenceGroups func(nodes []*TreeNode, kwargs map[string]any) map[string]any
+	// DiscoverEquivalenceGroups 发现等价组（parent 为作用域节点，Python
+	// Callable[..., dict] 变参形态的显式化，偏差 D-L1 伴生）
+	DiscoverEquivalenceGroups func(parent *TreeNode, nodes []*TreeNode, kwargs map[string]any) map[string]any
 	// NormalizeEquivalenceGroups 归一化等价组
 	NormalizeEquivalenceGroups func(nodes []*TreeNode, ctx map[string]any) []map[string]any
-	// BuildEquivalenceGroupID 组 ID 构造
-	BuildEquivalenceGroupID func(args ...any) string
+	// BuildEquivalenceGroupID 组 ID 构造（Python Callable[..., str] 关键字
+	// 调用形态的显式化，偏差 D-L1 伴生）
+	BuildEquivalenceGroupID func(groupID, groupName, fallback string) string
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
