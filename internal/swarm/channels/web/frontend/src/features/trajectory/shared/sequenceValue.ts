@@ -22,7 +22,7 @@ export interface SequenceContent {
 }
 
 // Registered, so a copy of this module bundled twice still recognizes it.
-const SEQUENCE_CONTENT: unique symbol = Symbol.for('openjiuwen.trajectory.sequenceContent')
+const SEQUENCE_CONTENT: unique symbol = Symbol.for('uapclaw.trajectory.sequenceContent')
 
 type SequenceBackedValue = { readonly stringValue: string, readonly [SEQUENCE_CONTENT]: SequenceContent }
 

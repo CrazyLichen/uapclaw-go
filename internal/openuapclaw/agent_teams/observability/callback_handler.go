@@ -1539,7 +1539,7 @@ func (h *OtelCallbackHandler) structuredMessage(message map[string]any, isOutput
 				switch historyMode := metadata["mode"].(type) {
 				case string:
 					if historyMode == "snapshot" || historyMode == "delta" {
-						structured["openjiuwen"] = map[string]any{
+						structured["uapclaw"] = map[string]any{
 							"kind": "prompt_attachment_history",
 							"mode": historyMode,
 						}

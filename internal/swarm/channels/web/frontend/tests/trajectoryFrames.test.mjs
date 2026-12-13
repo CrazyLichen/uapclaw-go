@@ -158,12 +158,12 @@ test('a running span carries its streamed answer as chunk events', () => {
   const injected = withStreamFrames([record(runningSpan())], state);
   const events = eventsOf(injected);
 
-  const kinds = events.map((event) => attributeOf(event, 'openjiuwen.stream.kind'));
+  const kinds = events.map((event) => attributeOf(event, 'uapclaw.stream.kind'));
   assert.deepEqual(kinds, ['reasoning-delta', 'text-delta']);
   const text = events.find(
-    (event) => attributeOf(event, 'openjiuwen.stream.kind') === 'text-delta',
+    (event) => attributeOf(event, 'uapclaw.stream.kind') === 'text-delta',
   );
-  assert.equal(attributeOf(text, 'openjiuwen.stream.text'), 'hello world');
+  assert.equal(attributeOf(text, 'uapclaw.stream.text'), 'hello world');
 });
 
 test('an ended span keeps its own output instead of stale frames', () => {
@@ -201,7 +201,7 @@ test('a tool call streams its arguments as one event per call id', () => {
 
   assert.equal(events.length, 1);
   assert.equal(
-    attributeOf(events[0], 'openjiuwen.stream.tool_call.arguments_delta'),
+    attributeOf(events[0], 'uapclaw.stream.tool_call.arguments_delta'),
     '{"path":"/tmp"}',
   );
   assert.equal(attributeOf(events[0], 'gen_ai.tool.call.id'), 'call-7');

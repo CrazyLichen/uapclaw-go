@@ -42,7 +42,7 @@ import {
   type TrajectoryChainBucket,
 } from './trajectoryWindow';
 
-export const TRAJECTORY_ARCHIVE_FORMAT = 'openjiuwen.trajectory.archive';
+export const TRAJECTORY_ARCHIVE_FORMAT = 'uapclaw.trajectory.archive';
 export const TRAJECTORY_ARCHIVE_VERSION = 3;
 export const TRAJECTORY_ARCHIVE_ENTRY_NAME = 'trajectory.jsonl';
 export const MAX_TRAJECTORY_ARCHIVE_RECORDS = 200_000;

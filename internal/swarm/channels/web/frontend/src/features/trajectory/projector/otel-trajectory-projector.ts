@@ -361,10 +361,10 @@ function structuredMessages(value: unknown): readonly StructuredMessage[] {
   return value.flatMap((candidate): StructuredMessage[] => {
     const message = object(candidate)
     if (message === undefined || typeof message.role !== 'string') return []
-    const openjiuwen = object(message.openjiuwen)
-    const historyMode = openjiuwen?.kind === 'prompt_attachment_history'
-      && (openjiuwen.mode === 'snapshot' || openjiuwen.mode === 'delta')
-      ? openjiuwen.mode
+    const uapclawEnvelope = object(message.uapclaw)
+    const historyMode = uapclawEnvelope?.kind === 'prompt_attachment_history'
+      && (uapclawEnvelope.mode === 'snapshot' || uapclawEnvelope.mode === 'delta')
+      ? uapclawEnvelope.mode
       : undefined
     return [{
       role: message.role,
@@ -1642,11 +1642,11 @@ function requestFor(
 // It can also share a trace with other turns: a Team run keeps one trace for
 // every member, and each member takes on several turns inside it.
 //
-// Everything here is read from what the spans state. `openjiuwen.turn.id` is
+// Everything here is read from what the spans state. `uapclaw.turn.id` is
 // the identity, and it is read per span — spans sharing one are one turn
 // whichever traces they sit in and however they are numbered, and spans with
 // different ids stay apart even inside one trace or when they claim the same
-// number. `openjiuwen.turn.number` is only what the turn is shown as. A span
+// number. `uapclaw.turn.number` is only what the turn is shown as. A span
 // that states no id takes its nearest ancestor's, then the id its trace states
 // when the trace states exactly one. Traces predating turn ids fall back to the
 // number as identity, and a trace stating neither belongs to no turn at all (a

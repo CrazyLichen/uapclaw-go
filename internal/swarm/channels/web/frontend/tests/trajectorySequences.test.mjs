@@ -31,7 +31,7 @@ function record(reference, key = 'gen_ai.input.messages') {
             spanId: 'c'.repeat(16),
             name: 'chat',
             attributes: [
-              { key, value: { stringValue: `@oj-seq:1:${reference}:2` } },
+              { key, value: { stringValue: `@uapclaw-seq:1:${reference}:2` } },
               { key: 'gen_ai.request.model', value: { stringValue: 'model-x' } },
             ],
           }],
@@ -50,8 +50,8 @@ function attributesOf(rebuilt) {
 }
 
 test('a reference is recognized and its version enforced', () => {
-  assert.deepEqual(parseSequenceReference(`@oj-seq:1:${HEAD}:5`), { hash: HEAD, depth: 5 });
-  assert.equal(parseSequenceReference(`@oj-seq:9:${HEAD}:5`), null);
+  assert.deepEqual(parseSequenceReference(`@uapclaw-seq:1:${HEAD}:5`), { hash: HEAD, depth: 5 });
+  assert.equal(parseSequenceReference(`@uapclaw-seq:9:${HEAD}:5`), null);
   assert.equal(parseSequenceReference('plain value'), null);
   assert.equal(parseSequenceReference(undefined), null);
 });
@@ -209,7 +209,7 @@ test('rebuilding leaves the received record untouched and shares what it did not
   assert.equal(attributesOf(rebuilt)['gen_ai.input.messages'], '[{"role":"user"},{"role":"assistant"}]');
 });
 
-const SEQUENCE_CONTENT = Symbol.for('openjiuwen.trajectory.sequenceContent');
+const SEQUENCE_CONTENT = Symbol.for('uapclaw.trajectory.sequenceContent');
 
 function rebuiltValueOf(rebuilt, key = 'gen_ai.input.messages') {
   return rebuilt.otlp.resourceSpans[0].scopeSpans[0].spans[0].attributes

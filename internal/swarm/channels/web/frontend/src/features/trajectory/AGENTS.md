@@ -47,7 +47,7 @@ make check-genai-semconv
 
 1. **`trajectoryClient.ts`** — 同源 HTTP 客户端与所有 wire 类型（`TrajectoryDetailRecord` / `TrajectoryStreamFrame` / 各 response）。端点：`/subjects`（chain 清单）、`/{subject}`（分页记录）、`/stream-frames`、`/checkpoints`、`/sequences`、`/usage`、`/archive`。
 2. **`trajectoryWindow.ts`** — 增量窗口事务。核心不变式：按 `revision` 水位翻页、`store_epoch` 轮转即全量重来、每条记录 latest-wins 且**终态吸收**（已 completed/error 的记录不会被后到的 running 覆盖）、stream frame 走自己独立的 `frame_seq` 水位。
-3. **`trajectorySequences.ts`** — 记录里的长属性以 `@oj-seq:...` 引用形式存储，这里按 hash 把链重建成完整内容；因为内容寻址，缓存条目永不过期。
+3. **`trajectorySequences.ts`** — 记录里的长属性以 `@uapclaw-seq:...` 引用形式存储，这里按 hash 把链重建成完整内容；因为内容寻址，缓存条目永不过期。
 4. **`trajectoryCheckpoints.ts`** — 保留策略（`jiuwenswarm/observability/retention.py`）整页删除旧 turn 后留下 checkpoint，这里把它拆成三份 seed（subject 分组 / projector / v2 reducer），使剩余 turn 的渲染结果与旧 turn 仍在时完全一致。
 5. **`trajectorySubjects.ts`** — 按执行主体（main_agent / team_leader / team_member / subagent / unassigned）分组，决定 tab 顺序与重名 subagent 的序号；`createTrajectorySubjectViewCache` 负责跨次发布保持未变分组与其投影的引用身份，避免整表重渲染。
 6. **`projector/`** — 投影成读模型：

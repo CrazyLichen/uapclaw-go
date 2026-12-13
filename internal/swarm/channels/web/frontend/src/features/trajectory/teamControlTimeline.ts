@@ -6,7 +6,7 @@
  * timing relationship with member execution.
  */
 
-import { OPENJIUWEN_ATTRIBUTES, OPENJIUWEN_SEMCONV } from './semconv/constants';
+import { OPENJIUWEN_ATTRIBUTES, UAPCLAW_SEMCONV } from './semconv/constants';
 import type { OtlpSpan } from './shared/otlp';
 import type { TrajectoryDetailRecord } from './trajectoryClient';
 import { rawOtelSpanInterval } from './diagnosis/diagnosisTimeSelection';
@@ -183,7 +183,7 @@ function attributeText(span: OtlpSpan, key: string): string | undefined {
 function taskAssignee(span: OtlpSpan, data: Record<string, unknown>): string | undefined {
   return readString(data.assignee)
     ?? readString(data.member_name)
-    ?? attributeText(span, OPENJIUWEN_SEMCONV.AT_TASK_ASSIGNEE);
+    ?? attributeText(span, UAPCLAW_SEMCONV.AT_TASK_ASSIGNEE);
 }
 
 function readString(value: unknown): string | undefined {
@@ -266,7 +266,7 @@ function parseControlRecord(record: TrajectoryDetailRecord): ParsedControlRecord
   const timestampMs = recordTime(record);
   if (timestampMs === undefined) return null;
   const input = readPayload(span, OPENJIUWEN_ATTRIBUTES.spanInput);
-  const output = readPayload(span, 'openjiuwen.span.output');
+  const output = readPayload(span, 'uapclaw.span.output');
   const data = Object.keys(input).length > 0 ? input : output;
   const base = {
     eventId: attributeText(span, OPENJIUWEN_ATTRIBUTES.trajectoryEventId)

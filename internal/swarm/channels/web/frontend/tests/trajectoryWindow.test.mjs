@@ -285,7 +285,7 @@ function backendArchiveRecord({
 function archiveHeader(overrides = {}) {
   return {
     type: 'header',
-    format: 'openjiuwen.trajectory.archive',
+    format: 'uapclaw.trajectory.archive',
     archive_version: 3,
     session_id: SESSION_ID,
     exported_at: '2026-08-21T00:00:00Z',
@@ -389,7 +389,7 @@ test('archive reader refuses earlier versions, foreign headers and non-string cu
   const record = backendArchiveRecord();
   const read = lines => readTrajectoryArchive(chunkedSource(jsonlBytes(lines)));
   const versionTwo = {
-    format: 'openjiuwen.trajectory.archive',
+    format: 'uapclaw.trajectory.archive',
     archive_version: 2,
     session_id: SESSION_ID,
     records: [],
@@ -465,7 +465,7 @@ test('an addressed archive rebuilds its references from lines defined before the
   const spanId = hexId(1, 16);
   const raw = otlpRecord(traceId, spanId);
   raw.resourceSpans[0].scopeSpans[0].spans[0].attributes = [
-    { key: 'gen_ai.input.messages', value: { stringValue: `@oj-seq:1:${'d'.repeat(64)}:2` } },
+    { key: 'gen_ai.input.messages', value: { stringValue: `@uapclaw-seq:1:${'d'.repeat(64)}:2` } },
   ];
   const replay = await readTrajectoryArchive(chunkedSource(jsonlBytes(archiveLines([
     { type: 'blob', hash: 'e1', text: JSON.stringify({ role: 'user', parts: [] }) },
@@ -490,7 +490,7 @@ test('a reference the archive never defines stays marked as unresolved', async (
   const spanId = hexId(1, 16);
   const raw = otlpRecord(traceId, spanId);
   raw.resourceSpans[0].scopeSpans[0].spans[0].attributes = [
-    { key: 'gen_ai.input.messages', value: { stringValue: `@oj-seq:1:${'d'.repeat(64)}:1` } },
+    { key: 'gen_ai.input.messages', value: { stringValue: `@uapclaw-seq:1:${'d'.repeat(64)}:1` } },
   ];
   const replay = await readTrajectoryArchive(chunkedSource(jsonlBytes(archiveLines([
     { type: 'sequence', hash: 'd'.repeat(64), prev: null, blob: 'lost', depth: 1 },

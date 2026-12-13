@@ -17,13 +17,13 @@ function attribute(key, value) {
 
 function otlpRecord(spanId, name, startTimeUnixNano, subject) {
   const attributes = subject === undefined ? [] : [
-    attribute('openjiuwen.execution.subject.id', subject.id),
-    attribute('openjiuwen.execution.subject.display_name', subject.displayName),
-    attribute('openjiuwen.execution.subject.kind', subject.kind),
+    attribute('uapclaw.execution.subject.id', subject.id),
+    attribute('uapclaw.execution.subject.display_name', subject.displayName),
+    attribute('uapclaw.execution.subject.kind', subject.kind),
     ...(subject.parentId === null
       ? []
-      : [attribute('openjiuwen.execution.subject.parent_id', subject.parentId)]),
-    attribute('openjiuwen.execution.subject.session_id', subject.sessionId),
+      : [attribute('uapclaw.execution.subject.parent_id', subject.parentId)]),
+    attribute('uapclaw.execution.subject.session_id', subject.sessionId),
   ];
   return {
     resourceSpans: [{

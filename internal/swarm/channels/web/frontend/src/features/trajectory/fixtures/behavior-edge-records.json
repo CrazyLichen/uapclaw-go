@@ -12,8 +12,8 @@
         { "key": "gen_ai.request.temperature", "value": { "doubleValue": 0 } },
         { "key": "gen_ai.input.messages", "value": { "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"A\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"B\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"C\"}]}]" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } }, { "key": "openjiuwen.step.number", "value": { "intValue": "1" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "1" } }, { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } }, { "key": "uapclaw.step.number", "value": { "intValue": "1" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "1" } }, { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -30,8 +30,8 @@
         { "key": "gen_ai.request.temperature", "value": { "doubleValue": 0.7 } },
         { "key": "gen_ai.input.messages", "value": { "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"A\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"C\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]}]" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } }, { "key": "openjiuwen.step.number", "value": { "intValue": "2" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "2" } }, { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } }, { "key": "uapclaw.step.number", "value": { "intValue": "2" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "2" } }, { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -47,8 +47,8 @@
         { "key": "gen_ai.request.model", "value": { "stringValue": "model-c" } },
         { "key": "gen_ai.input.messages", "value": { "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"A\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"B\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"C\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]}]" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } }, { "key": "openjiuwen.step.number", "value": { "intValue": "3" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "3" } }, { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } }, { "key": "uapclaw.step.number", "value": { "intValue": "3" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "3" } }, { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -64,8 +64,8 @@
         { "key": "gen_ai.request.model", "value": { "stringValue": "model-d" } },
         { "key": "gen_ai.input.messages", "value": { "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"A\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"C\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"B\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]}]" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Final output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } }, { "key": "openjiuwen.step.number", "value": { "intValue": "4" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "4" } }, { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } }, { "key": "uapclaw.step.number", "value": { "intValue": "4" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "4" } }, { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -81,8 +81,8 @@
         { "key": "gen_ai.request.model", "value": { "stringValue": "model-e" } },
         { "key": "gen_ai.input.messages", "value": { "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"A\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"C\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"B\"}]}]" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Unique output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } }, { "key": "openjiuwen.step.number", "value": { "intValue": "5" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "5" } }, { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } }, { "key": "uapclaw.step.number", "value": { "intValue": "5" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "5" } }, { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   },
@@ -98,8 +98,8 @@
         { "key": "gen_ai.request.model", "value": { "stringValue": "model-f" } },
         { "key": "gen_ai.input.messages", "value": { "stringValue": "[{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"A\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"C\"}]},{\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"content\":\"B\"}]},{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"Same output\"}]}]" } },
         { "key": "gen_ai.output.messages", "value": { "stringValue": "[{\"role\":\"assistant\",\"parts\":[{\"type\":\"text\",\"content\":\"End output\"}]}]" } },
-        { "key": "openjiuwen.turn.number", "value": { "intValue": "1" } }, { "key": "openjiuwen.step.number", "value": { "intValue": "6" } },
-        { "key": "openjiuwen.request.number", "value": { "intValue": "6" } }, { "key": "openjiuwen.trajectory.record.kind", "value": { "stringValue": "inference" } }
+        { "key": "uapclaw.turn.number", "value": { "intValue": "1" } }, { "key": "uapclaw.step.number", "value": { "intValue": "6" } },
+        { "key": "uapclaw.request.number", "value": { "intValue": "6" } }, { "key": "uapclaw.trajectory.record.kind", "value": { "stringValue": "inference" } }
       ], "status": { "code": 1 }
     }] }] }]
   }

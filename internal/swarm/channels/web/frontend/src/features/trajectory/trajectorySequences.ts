@@ -22,7 +22,7 @@ import type { SequenceContent } from './shared/sequenceValue.ts'
 import {
   SEQUENCE_REFERENCE_PREFIX,
   SEQUENCE_REFERENCE_VERSION,
-} from './semconv/openjiuwen-semconv.generated.ts'
+} from './semconv/uapclaw-semconv.generated.ts'
 
 /** Content held by hash, plus the chains seen so far. */
 export interface SequenceCache {

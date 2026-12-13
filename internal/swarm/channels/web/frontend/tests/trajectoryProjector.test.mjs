@@ -71,7 +71,7 @@ function structuredMessage(role, content) {
 function promptAttachmentMessage(mode, content) {
   return {
     ...structuredMessage('system', content),
-    openjiuwen: { kind: 'prompt_attachment_history', mode },
+    uapclaw: { kind: 'prompt_attachment_history', mode },
   };
 }
 
@@ -106,24 +106,24 @@ function v2Record({
           startTimeUnixNano: String(time),
           endTimeUnixNano: String(time + 1),
           attributes: [
-            v2Attribute('openjiuwen.trajectory.schema_version', '2'),
-            v2Attribute('openjiuwen.trajectory.event_id', eventId),
-            v2Attribute('openjiuwen.trajectory.event_kind', eventKind),
-            v2Attribute('openjiuwen.trajectory.subject_id', subjectId),
-            v2Attribute('openjiuwen.trajectory.subject_sequence', sequence, true),
-            v2Attribute('openjiuwen.trajectory.sequence_epoch', sequenceEpoch),
+            v2Attribute('uapclaw.trajectory.schema_version', '2'),
+            v2Attribute('uapclaw.trajectory.event_id', eventId),
+            v2Attribute('uapclaw.trajectory.event_kind', eventKind),
+            v2Attribute('uapclaw.trajectory.subject_id', subjectId),
+            v2Attribute('uapclaw.trajectory.subject_sequence', sequence, true),
+            v2Attribute('uapclaw.trajectory.sequence_epoch', sequenceEpoch),
             v2Attribute('gen_ai.conversation.id', 'session-v2'),
-            v2Attribute('openjiuwen.request.id', requestId),
-            v2Attribute('openjiuwen.trajectory.recorded_at_unix_nano', time, true),
-            v2Attribute('openjiuwen.turn.number', turn, true),
-            v2Attribute('openjiuwen.step.number', step, true),
+            v2Attribute('uapclaw.request.id', requestId),
+            v2Attribute('uapclaw.trajectory.recorded_at_unix_nano', time, true),
+            v2Attribute('uapclaw.turn.number', turn, true),
+            v2Attribute('uapclaw.step.number', step, true),
             ...(stepId === undefined
               ? []
-              : [v2Attribute('openjiuwen.step.id', stepId)]),
+              : [v2Attribute('uapclaw.step.id', stepId)]),
             ...(turnId === undefined
               ? []
-              : [v2Attribute('openjiuwen.turn.id', turnId)]),
-            v2Attribute('openjiuwen.trajectory.payload', JSON.stringify(payload)),
+              : [v2Attribute('uapclaw.turn.id', turnId)]),
+            v2Attribute('uapclaw.trajectory.payload', JSON.stringify(payload)),
             v2Attribute('langfuse.gen_ai.prompt.0.role', 'user'),
             v2Attribute('langfuse.gen_ai.prompt.0.content', 'must never become a v2 row'),
           ],
@@ -157,16 +157,16 @@ function legacyInferenceRecord({
         ...(toolCall === undefined ? [] : [{ type: 'tool_call', ...toolCall }]),
       ],
     }])),
-    v2Attribute('openjiuwen.execution.subject.id', 'team-leader'),
-    v2Attribute('openjiuwen.execution.subject.kind', 'team_leader'),
-    v2Attribute('openjiuwen.execution.subject.session_id', 'team-session'),
-    v2Attribute('openjiuwen.execution.subject.request.number', requestNumber, true),
-    v2Attribute('openjiuwen.request.number', requestNumber, true),
-    v2Attribute('openjiuwen.request.purpose', 'assistant'),
-    v2Attribute('openjiuwen.inference.id', spanId),
-    v2Attribute('openjiuwen.turn.number', 1, true),
-    v2Attribute('openjiuwen.step.number', stepNumber, true),
-    v2Attribute('openjiuwen.step.id', stepId),
+    v2Attribute('uapclaw.execution.subject.id', 'team-leader'),
+    v2Attribute('uapclaw.execution.subject.kind', 'team_leader'),
+    v2Attribute('uapclaw.execution.subject.session_id', 'team-session'),
+    v2Attribute('uapclaw.execution.subject.request.number', requestNumber, true),
+    v2Attribute('uapclaw.request.number', requestNumber, true),
+    v2Attribute('uapclaw.request.purpose', 'assistant'),
+    v2Attribute('uapclaw.inference.id', spanId),
+    v2Attribute('uapclaw.turn.number', 1, true),
+    v2Attribute('uapclaw.step.number', stepNumber, true),
+    v2Attribute('uapclaw.step.id', stepId),
   ];
   return {
     resourceSpans: [{
@@ -197,24 +197,24 @@ function trajectoryLogEventRecord({ eventKind, eventId, payload, sequence, time 
           endTimeUnixNano: String(time + 10),
           attributes: [
             v2Attribute('session.id', 'team-session'),
-            v2Attribute('openjiuwen.execution.subject.id', 'team-leader'),
-            v2Attribute('openjiuwen.execution.subject.kind', 'team_leader'),
-            v2Attribute('openjiuwen.turn.number', 1, true),
-            v2Attribute('openjiuwen.step.number', sequence, true),
+            v2Attribute('uapclaw.execution.subject.id', 'team-leader'),
+            v2Attribute('uapclaw.execution.subject.kind', 'team_leader'),
+            v2Attribute('uapclaw.turn.number', 1, true),
+            v2Attribute('uapclaw.step.number', sequence, true),
           ],
           events: [{
             name: eventKind,
             timeUnixNano: String(time),
             attributes: [
-              v2Attribute('openjiuwen.trajectory.schema_version', '2'),
-              v2Attribute('openjiuwen.trajectory.event_id', eventId),
-              v2Attribute('openjiuwen.trajectory.event_kind', eventKind),
-              v2Attribute('openjiuwen.trajectory.subject_id', 'team-leader'),
-              v2Attribute('openjiuwen.trajectory.subject_sequence', sequence, true),
-              v2Attribute('openjiuwen.trajectory.sequence_epoch', 'ask-user-epoch'),
+              v2Attribute('uapclaw.trajectory.schema_version', '2'),
+              v2Attribute('uapclaw.trajectory.event_id', eventId),
+              v2Attribute('uapclaw.trajectory.event_kind', eventKind),
+              v2Attribute('uapclaw.trajectory.subject_id', 'team-leader'),
+              v2Attribute('uapclaw.trajectory.subject_sequence', sequence, true),
+              v2Attribute('uapclaw.trajectory.sequence_epoch', 'ask-user-epoch'),
               v2Attribute('gen_ai.conversation.id', 'team-session'),
-              v2Attribute('openjiuwen.trajectory.recorded_at_unix_nano', time, true),
-              v2Attribute('openjiuwen.trajectory.payload', JSON.stringify(payload)),
+              v2Attribute('uapclaw.trajectory.recorded_at_unix_nano', time, true),
+              v2Attribute('uapclaw.trajectory.payload', JSON.stringify(payload)),
             ],
           }],
         }],
@@ -290,15 +290,15 @@ test('MCP raw lifecycle span is folded into its authoritative tool by resource i
   const records = await fixtureRecords('core-contract-records.json');
   const tools = spansOf(records).filter(span => span.name.startsWith('tool.'));
   const authoritative = tools.find(span => span.attributes.some(attribute => (
-    attribute.key === 'openjiuwen.tool.authoritative' && attribute.value.boolValue === true
+    attribute.key === 'uapclaw.tool.authoritative' && attribute.value.boolValue === true
   )));
   const lifecycle = tools.find(span => span !== authoritative);
   assert.ok(authoritative && lifecycle);
   const resourceId = 'playwright.playwright-official.browser_navigate';
   setStringAttribute(authoritative, 'gen_ai.tool.type', 'extension');
-  setStringAttribute(authoritative, 'openjiuwen.tool.protocol', 'mcp');
-  setStringAttribute(authoritative, 'openjiuwen.tool.resource_id', resourceId);
-  setStringAttribute(lifecycle, 'openjiuwen.tool.resource_id', resourceId);
+  setStringAttribute(authoritative, 'uapclaw.tool.protocol', 'mcp');
+  setStringAttribute(authoritative, 'uapclaw.tool.resource_id', resourceId);
+  setStringAttribute(lifecycle, 'uapclaw.tool.resource_id', resourceId);
   lifecycle.parentSpanId = authoritative.spanId;
   lifecycle.attributes = lifecycle.attributes.filter(attribute => (
     attribute.key !== 'gen_ai.tool.call.id'
@@ -333,7 +333,7 @@ test('ownerless ask_user result remains one routed TOOL while other ownerless to
   const records = await fixtureRecords('core-contract-records.json');
   const toolRecord = records.find(record => spansOf([record]).some(span => (
     span.attributes.some(attribute => (
-      attribute.key === 'openjiuwen.tool.authoritative'
+      attribute.key === 'uapclaw.tool.authoritative'
         && attribute.value.boolValue === true
     ))
   )));
@@ -355,18 +355,18 @@ test('ownerless ask_user result remains one routed TOOL while other ownerless to
   setStringAttribute(askUser, 'gen_ai.tool.call.result', 'Keep local');
   setStringAttribute(askUser, 'session.id', 'session-ask-user');
   setStringAttribute(askUser, 'gen_ai.conversation.id', 'session-ask-user');
-  setStringAttribute(askUser, 'openjiuwen.execution.subject.id', 'main');
-  setStringAttribute(askUser, 'openjiuwen.execution.subject.kind', 'main_agent');
-  setStringAttribute(askUser, 'openjiuwen.execution.subject.session_id', 'session-ask-user');
-  setStringAttribute(askUser, 'openjiuwen.request.id', 'resume-request');
-  const turn = askUser.attributes.find(attribute => attribute.key === 'openjiuwen.turn.number');
+  setStringAttribute(askUser, 'uapclaw.execution.subject.id', 'main');
+  setStringAttribute(askUser, 'uapclaw.execution.subject.kind', 'main_agent');
+  setStringAttribute(askUser, 'uapclaw.execution.subject.session_id', 'session-ask-user');
+  setStringAttribute(askUser, 'uapclaw.request.id', 'resume-request');
+  const turn = askUser.attributes.find(attribute => attribute.key === 'uapclaw.turn.number');
   assert.ok(turn);
   askUser.attributes = askUser.attributes.filter(attribute => attribute !== turn);
   setStringAttribute(routedRoot, 'session.id', 'session-ask-user');
   setStringAttribute(routedRoot, 'gen_ai.conversation.id', 'session-ask-user');
-  setStringAttribute(routedRoot, 'openjiuwen.execution.subject.id', 'main');
-  setStringAttribute(routedRoot, 'openjiuwen.execution.subject.kind', 'main_agent');
-  setStringAttribute(routedRoot, 'openjiuwen.execution.subject.session_id', 'session-ask-user');
+  setStringAttribute(routedRoot, 'uapclaw.execution.subject.id', 'main');
+  setStringAttribute(routedRoot, 'uapclaw.execution.subject.kind', 'main_agent');
+  setStringAttribute(routedRoot, 'uapclaw.execution.subject.session_id', 'session-ask-user');
 
   const askUserCells = cellsOf(projectOtelTrajectory([routedRootRecord, askUserRecord]));
   assert.equal(askUserCells.length, 1);
@@ -394,12 +394,12 @@ test('system and external user lead pre-model tools while generated context foll
   const records = await fixtureRecords('core-contract-records.json');
   const rootRecord = structuredClone(records.find(record => spansOf([record]).some(span => (
     span.attributes.some(attribute => (
-      attribute.key === 'openjiuwen.trace.root' && attribute.value.boolValue === true
+      attribute.key === 'uapclaw.trace.root' && attribute.value.boolValue === true
     ))
   ))));
   const toolRecord = structuredClone(records.find(record => spansOf([record]).some(span => (
     span.attributes.some(attribute => (
-      attribute.key === 'openjiuwen.tool.authoritative'
+      attribute.key === 'uapclaw.tool.authoritative'
         && attribute.value.boolValue === true
     ))
   ))));
@@ -426,14 +426,14 @@ test('system and external user lead pre-model tools while generated context foll
   for (const span of [root, tool, llm]) {
     setStringAttribute(span, 'session.id', 'session-pre-model');
     setStringAttribute(span, 'gen_ai.conversation.id', 'session-pre-model');
-    setStringAttribute(span, 'openjiuwen.execution.subject.id', 'main');
-    setStringAttribute(span, 'openjiuwen.execution.subject.kind', 'main_agent');
-    setStringAttribute(span, 'openjiuwen.execution.subject.session_id', 'session-pre-model');
-    setStringAttribute(span, 'openjiuwen.request.id', 'request-pre-model');
+    setStringAttribute(span, 'uapclaw.execution.subject.id', 'main');
+    setStringAttribute(span, 'uapclaw.execution.subject.kind', 'main_agent');
+    setStringAttribute(span, 'uapclaw.execution.subject.session_id', 'session-pre-model');
+    setStringAttribute(span, 'uapclaw.request.id', 'request-pre-model');
   }
-  setStringAttribute(llm, 'openjiuwen.inference.id', llm.spanId);
+  setStringAttribute(llm, 'uapclaw.inference.id', llm.spanId);
   const inferenceId = llm.attributes.find(attribute => (
-    attribute.key === 'openjiuwen.inference.id'
+    attribute.key === 'uapclaw.inference.id'
   ))?.value.stringValue;
   assert.ok(inferenceId);
   const system = contextMessage(
@@ -1246,9 +1246,9 @@ test('v2 request context keeps logical input order when its event timestamp foll
   const records = structuredClone(await fixtureRecords('core-contract-records.json'));
   const inferenceRecord = records[1];
   const inference = spansOf([inferenceRecord])[0];
-  setStringAttribute(inference, 'openjiuwen.step.id', 'step-first-request');
-  setStringAttribute(inference, 'openjiuwen.request.id', 'request-first-order');
-  setStringAttribute(inference, 'openjiuwen.inference.id', 'inference-first-request');
+  setStringAttribute(inference, 'uapclaw.step.id', 'step-first-request');
+  setStringAttribute(inference, 'uapclaw.request.id', 'request-first-order');
+  setStringAttribute(inference, 'uapclaw.inference.id', 'inference-first-request');
   inference.startTimeUnixNano = '2000000000';
   inference.endTimeUnixNano = '4000000000';
   const system = contextMessage('system-first', 'system', 'stable system');
@@ -1723,7 +1723,7 @@ test('schema-v2 reducer keeps raw moves without replaying them as timeline rows'
   assert.ok(replaced);
   const rawSpan = spansOf([replaced.traceDetail])[0];
   const payloadAttribute = rawSpan.attributes.find(attribute => (
-    attribute.key === 'openjiuwen.trajectory.payload'
+    attribute.key === 'uapclaw.trajectory.payload'
   ));
   assert.ok(payloadAttribute);
   const rawPayload = JSON.parse(payloadAttribute.value.stringValue);
@@ -1788,10 +1788,10 @@ test('an agent-kind span named llm.call is not projected as an inference', () =>
       stepId: 'step-1',
       stepNumber: 1,
     });
-    setStringAttribute(spansOf([record])[0], 'openjiuwen.trajectory.record.kind', kind);
+    setStringAttribute(spansOf([record])[0], 'uapclaw.trajectory.record.kind', kind);
     // Every canonical span states the span schema version; it must not make
     // an ordinary span look like a v2 event.
-    setStringAttribute(spansOf([record])[0], 'openjiuwen.trajectory.schema_version', '2');
+    setStringAttribute(spansOf([record])[0], 'uapclaw.trajectory.schema_version', '2');
     return record;
   };
   const messages = snapshot => cellsOf(snapshot).filter(cell => cell.kind === 'message');
@@ -1851,7 +1851,7 @@ test('canonical v2 context suppresses legacy input rows by physical inference', 
     structuredMessage('assistant', 'Current assistant response'),
   ]));
   inference.attributes = inference.attributes.filter(attribute => (
-    attribute.key !== 'openjiuwen.request.id'
+    attribute.key !== 'uapclaw.request.id'
   ));
   const system = contextMessage(
     'physical-system',
@@ -2052,7 +2052,7 @@ test('legacy archives deterministically rebuild Request numbers per subject and 
   const records = await fixtureRecords('request-subject-number-records.json');
   for (const span of spansOf(records)) {
     span.attributes = span.attributes.filter(attribute => (
-      attribute.key !== 'openjiuwen.execution.subject.request.number'
+      attribute.key !== 'uapclaw.execution.subject.request.number'
     ));
   }
   const reversed = structuredClone(records).reverse();
@@ -2079,10 +2079,10 @@ test('partially upgraded subject numbers rebuild the whole subject without gaps 
   const inferenceSpans = spansOf(records).filter(span => span.name === 'llm.call');
   assert.ok(inferenceSpans.length > 2);
   inferenceSpans[0].attributes = inferenceSpans[0].attributes.filter(attribute => (
-    attribute.key !== 'openjiuwen.execution.subject.request.number'
+    attribute.key !== 'uapclaw.execution.subject.request.number'
   ));
   const malformed = inferenceSpans[1].attributes.find(attribute => (
-    attribute.key === 'openjiuwen.execution.subject.request.number'
+    attribute.key === 'uapclaw.execution.subject.request.number'
   ));
   assert.ok(malformed);
   malformed.value = { intValue: '99' };
@@ -2251,7 +2251,7 @@ test('additive OpenJiuwen provenance identifies attachments before XML fallback'
           }
           if (provenance.length > 0) {
             span.attributes.push({
-              key: 'openjiuwen.gen_ai.input.message_provenance',
+              key: 'uapclaw.gen_ai.input.message_provenance',
               value: { stringValue: JSON.stringify(provenance) },
             });
           }
@@ -2321,7 +2321,7 @@ test('tool-ancestor branches do not reset the physical main context chain', asyn
   assert.ok(first && second && branchTool && branch && final);
 
   for (const span of spans) {
-    setStringAttribute(span, 'openjiuwen.execution.subject.id', 'subagent-physical-1');
+    setStringAttribute(span, 'uapclaw.execution.subject.id', 'subagent-physical-1');
   }
   setStringAttribute(first, 'gen_ai.input.messages', JSON.stringify([
     structuredMessage('user', 'Root A'),
@@ -2415,7 +2415,7 @@ test('provisional inference projects running lifecycle without a fabricated end 
   const inferenceRecord = records.find(record => record.resourceSpans.some(resource => (
     resource.scopeSpans.some(scope => scope.spans.some(span => (
       span.attributes.some(attribute => (
-        attribute.key === 'openjiuwen.trajectory.record.kind'
+        attribute.key === 'uapclaw.trajectory.record.kind'
           && attribute.value.stringValue === 'inference'
       ))
     )))
@@ -2425,7 +2425,7 @@ test('provisional inference projects running lifecycle without a fabricated end 
     .flatMap(resource => resource.scopeSpans)
     .flatMap(scope => scope.spans)
     .find(span => span.attributes.some(attribute => (
-      attribute.key === 'openjiuwen.trajectory.record.kind'
+      attribute.key === 'uapclaw.trajectory.record.kind'
         && attribute.value.stringValue === 'inference'
     )));
   assert.ok(inferenceSpan);
@@ -2456,7 +2456,7 @@ function setDoubleAttribute(span, key, value) {
 
 function firstInferenceSpan(records) {
   return spansOf(records).find(span => span.attributes.some(attribute => (
-    attribute.key === 'openjiuwen.trajectory.record.kind'
+    attribute.key === 'uapclaw.trajectory.record.kind'
       && attribute.value.stringValue === 'inference'
   )));
 }
@@ -2466,9 +2466,9 @@ test('assistant timing prefers time to first token over a framing-only first chu
   const inferenceSpan = firstInferenceSpan(records);
   assert.ok(inferenceSpan);
   setDoubleAttribute(inferenceSpan, GEN_AI_ATTRIBUTES.GEN_AI_RESPONSE_TIME_TO_FIRST_CHUNK, 0.28);
-  setDoubleAttribute(inferenceSpan, 'openjiuwen.gen_ai.response.time_to_first_token_ms', 4000);
-  setDoubleAttribute(inferenceSpan, 'openjiuwen.gen_ai.response.time_to_first_byte_ms', 150);
-  setIntAttribute(inferenceSpan, 'openjiuwen.request.retry_count', 1);
+  setDoubleAttribute(inferenceSpan, 'uapclaw.gen_ai.response.time_to_first_token_ms', 4000);
+  setDoubleAttribute(inferenceSpan, 'uapclaw.gen_ai.response.time_to_first_byte_ms', 150);
+  setIntAttribute(inferenceSpan, 'uapclaw.request.retry_count', 1);
   const identity = `${inferenceSpan.traceId}:${inferenceSpan.spanId}`;
 
   const assistant = cellsOf(projectOtelTrajectory(records))
@@ -2506,12 +2506,12 @@ test('every inference keeps an independent request identity inside a shared step
         for (const span of scope.spans) {
           if (span.name === 'llm.call') {
             span.attributes.push({
-              key: 'openjiuwen.inference.id',
+              key: 'uapclaw.inference.id',
               value: { stringValue: span.spanId },
             });
           }
           for (const attribute of span.attributes) {
-            if (attribute.key !== 'openjiuwen.step.number') continue;
+            if (attribute.key !== 'uapclaw.step.number') continue;
             attribute.value = { intValue: '1' };
           }
         }
@@ -2772,13 +2772,13 @@ test('a team lane splits one shared trace into the member turns its spans state'
   const traceId = '7'.repeat(32);
   const member = [
     v2Attribute('gen_ai.conversation.id', 'team-session'),
-    v2Attribute('openjiuwen.execution.subject.id', 'team-member:team-session:alpha:researcher'),
-    v2Attribute('openjiuwen.execution.subject.kind', 'team_member'),
+    v2Attribute('uapclaw.execution.subject.id', 'team-member:team-session:alpha:researcher'),
+    v2Attribute('uapclaw.execution.subject.kind', 'team_member'),
   ];
   const memberRound = (index, turnId, startTimeUnixNano) => {
     const turn = [
-      v2Attribute('openjiuwen.turn.id', turnId),
-      v2Attribute('openjiuwen.turn.number', index, true),
+      v2Attribute('uapclaw.turn.id', turnId),
+      v2Attribute('uapclaw.turn.number', index, true),
     ];
     const roundSpanId = `a${index}`.padEnd(16, '0');
     const stepSpanId = `b${index}`.padEnd(16, '0');
@@ -2787,7 +2787,7 @@ test('a team lane splits one shared trace into the member turns its spans state'
       spanId: roundSpanId,
       startTimeUnixNano,
       traceId,
-      attributes: [...member, ...turn, v2Attribute('openjiuwen.trajectory.record.kind', 'agent')],
+      attributes: [...member, ...turn, v2Attribute('uapclaw.trajectory.record.kind', 'agent')],
     });
     round.resourceSpans[0].scopeSpans[0].spans[0].parentSpanId = 'f'.repeat(16);
     const step = turnSpanRecord({
@@ -2798,8 +2798,8 @@ test('a team lane splits one shared trace into the member turns its spans state'
       attributes: [
         ...member,
         ...turn,
-        v2Attribute('openjiuwen.trajectory.record.kind', 'step'),
-        v2Attribute('openjiuwen.step.number', 1, true),
+        v2Attribute('uapclaw.trajectory.record.kind', 'step'),
+        v2Attribute('uapclaw.step.number', 1, true),
       ],
     });
     step.resourceSpans[0].scopeSpans[0].spans[0].parentSpanId = roundSpanId;
@@ -2811,9 +2811,9 @@ test('a team lane splits one shared trace into the member turns its spans state'
       attributes: [
         ...member,
         ...turn,
-        v2Attribute('openjiuwen.trajectory.record.kind', 'inference'),
-        v2Attribute('openjiuwen.step.number', 1, true),
-        v2Attribute('openjiuwen.inference.id', `inference-round-${index}`),
+        v2Attribute('uapclaw.trajectory.record.kind', 'inference'),
+        v2Attribute('uapclaw.step.number', 1, true),
+        v2Attribute('uapclaw.inference.id', `inference-round-${index}`),
         v2Attribute('gen_ai.output.messages', JSON.stringify([
           structuredMessage('assistant', `round ${index} answer`),
         ])),
@@ -2828,11 +2828,11 @@ test('a team lane splits one shared trace into the member turns its spans state'
       traceId,
       attributes: [
         ...member,
-        v2Attribute('openjiuwen.trajectory.record.kind', 'tool'),
+        v2Attribute('uapclaw.trajectory.record.kind', 'tool'),
         v2Attribute('gen_ai.operation.name', 'execute_tool'),
         v2Attribute('gen_ai.tool.name', 'search'),
         v2Attribute('gen_ai.tool.call.result', `round ${index} result`),
-        v2Attribute('openjiuwen.step.number', 1, true),
+        v2Attribute('uapclaw.step.number', 1, true),
       ],
     });
     tool.resourceSpans[0].scopeSpans[0].spans[0].parentSpanId = stepSpanId;
@@ -2864,12 +2864,12 @@ test('a resumed tool rejoins the step the interrupt paused', () => {
     traceId: '5'.repeat(32),
     attributes: [
       v2Attribute('gen_ai.conversation.id', 'session-resume'),
-      v2Attribute('openjiuwen.trajectory.record.kind', 'inference'),
-      v2Attribute('openjiuwen.turn.id', 'turn-paused'),
-      v2Attribute('openjiuwen.turn.number', 3, true),
-      v2Attribute('openjiuwen.step.number', 4, true),
-      v2Attribute('openjiuwen.step.id', 'step-paused'),
-      v2Attribute('openjiuwen.inference.id', 'inference-paused'),
+      v2Attribute('uapclaw.trajectory.record.kind', 'inference'),
+      v2Attribute('uapclaw.turn.id', 'turn-paused'),
+      v2Attribute('uapclaw.turn.number', 3, true),
+      v2Attribute('uapclaw.step.number', 4, true),
+      v2Attribute('uapclaw.step.id', 'step-paused'),
+      v2Attribute('uapclaw.inference.id', 'inference-paused'),
       v2Attribute('gen_ai.output.messages', JSON.stringify([
         structuredMessage('assistant', 'checking with you first'),
       ])),
@@ -2882,14 +2882,14 @@ test('a resumed tool rejoins the step the interrupt paused', () => {
     traceId: '6'.repeat(32),
     attributes: [
       v2Attribute('gen_ai.conversation.id', 'session-resume'),
-      v2Attribute('openjiuwen.trajectory.record.kind', 'tool'),
+      v2Attribute('uapclaw.trajectory.record.kind', 'tool'),
       v2Attribute('gen_ai.operation.name', 'execute_tool'),
       v2Attribute('gen_ai.tool.name', 'search'),
       v2Attribute('gen_ai.tool.call.id', 'call-resumed'),
-      v2Attribute('openjiuwen.turn.id', 'turn-paused'),
-      v2Attribute('openjiuwen.turn.number', 3, true),
-      v2Attribute('openjiuwen.step.number', 4, true),
-      v2Attribute('openjiuwen.step.id', 'step-paused'),
+      v2Attribute('uapclaw.turn.id', 'turn-paused'),
+      v2Attribute('uapclaw.turn.number', 3, true),
+      v2Attribute('uapclaw.step.number', 4, true),
+      v2Attribute('uapclaw.step.id', 'step-paused'),
     ],
   });
 
@@ -2914,13 +2914,13 @@ test('a tool result is the tool message the model read, with the invocation retu
     traceId,
     attributes: [
       v2Attribute('gen_ai.conversation.id', 'session-v2'),
-      v2Attribute('openjiuwen.trajectory.record.kind', 'tool'),
+      v2Attribute('uapclaw.trajectory.record.kind', 'tool'),
       v2Attribute('gen_ai.operation.name', 'execute_tool'),
       v2Attribute('gen_ai.tool.name', name),
       ...(callId === undefined ? [] : [v2Attribute('gen_ai.tool.call.id', callId)]),
       v2Attribute('gen_ai.tool.call.result', result),
-      v2Attribute('openjiuwen.turn.number', 1, true),
-      v2Attribute('openjiuwen.step.number', 1, true),
+      v2Attribute('uapclaw.turn.number', 1, true),
+      v2Attribute('uapclaw.step.number', 1, true),
     ],
   });
   const user = contextMessage('user-1', 'user', 'where am I');
@@ -3036,17 +3036,17 @@ function compactionAttemptRecord({
   const attributes = [
     v2Attribute('gen_ai.operation.name', 'chat'),
     v2Attribute('gen_ai.conversation.id', 'session-compaction'),
-    v2Attribute('openjiuwen.trajectory.record.kind', 'inference'),
-    v2Attribute('openjiuwen.request.purpose', 'compaction'),
-    v2Attribute('openjiuwen.compaction.number', compactionNumber, true),
-    v2Attribute('openjiuwen.context.operation.id', `operation-${compactionNumber}`),
-    v2Attribute('openjiuwen.execution.subject.id', subjectId),
-    v2Attribute('openjiuwen.execution.subject.request.number', sequence, true),
-    v2Attribute('openjiuwen.request.number', sequence, true),
-    v2Attribute('openjiuwen.turn.id', turnId),
-    v2Attribute('openjiuwen.step.id', stepId),
-    v2Attribute('openjiuwen.step.number', 4, true),
-    v2Attribute('openjiuwen.inference.id', `inference-compaction-${sequence}`),
+    v2Attribute('uapclaw.trajectory.record.kind', 'inference'),
+    v2Attribute('uapclaw.request.purpose', 'compaction'),
+    v2Attribute('uapclaw.compaction.number', compactionNumber, true),
+    v2Attribute('uapclaw.context.operation.id', `operation-${compactionNumber}`),
+    v2Attribute('uapclaw.execution.subject.id', subjectId),
+    v2Attribute('uapclaw.execution.subject.request.number', sequence, true),
+    v2Attribute('uapclaw.request.number', sequence, true),
+    v2Attribute('uapclaw.turn.id', turnId),
+    v2Attribute('uapclaw.step.id', stepId),
+    v2Attribute('uapclaw.step.number', 4, true),
+    v2Attribute('uapclaw.inference.id', `inference-compaction-${sequence}`),
   ];
   return {
     resourceSpans: [{
@@ -3100,7 +3100,7 @@ test('every attempt of one compaction is shown under its own numbered group', ()
 function withoutTurn(record) {
   for (const span of spansOf([record])) {
     span.attributes = span.attributes.filter(attribute => (
-      attribute.key !== 'openjiuwen.turn.number' && attribute.key !== 'openjiuwen.turn.id'
+      attribute.key !== 'uapclaw.turn.number' && attribute.key !== 'uapclaw.turn.id'
     ));
   }
   return record;
@@ -3189,7 +3189,7 @@ test('a manual compaction shows between the turns it ran between, and its contex
     stepNumber: 1,
   });
   spansOf([nextInference])[0].traceId = nextTrace;
-  setIntAttribute(spansOf([nextInference])[0], 'openjiuwen.turn.number', 2);
+  setIntAttribute(spansOf([nextInference])[0], 'uapclaw.turn.number', 2);
   const nextCommit = v2Record({
     eventId: 'event-chat-2',
     sequence: 4,
@@ -3320,7 +3320,7 @@ test('content the store no longer holds is told apart from a silent model', () =
   // the reference itself, which no reader can turn back into messages.
   const attributes = record.resourceSpans[0].scopeSpans[0].spans[0].attributes;
   const output = attributes.find(entry => entry.key === 'gen_ai.output.messages');
-  output.value = { stringValue: `@oj-seq:1:${'a'.repeat(64)}:1` };
+  output.value = { stringValue: `@uapclaw-seq:1:${'a'.repeat(64)}:1` };
 
   const messageText = snapshot => cellsOf(snapshot)
     .filter(cell => cell.kind === 'message')
@@ -3354,7 +3354,7 @@ test('an inference rebuilt without its request is told apart from a silent model
   const attributes = record.resourceSpans[0].scopeSpans[0].spans[0].attributes;
   const output = attributes.find(entry => entry.key === 'gen_ai.output.messages');
   output.value = { stringValue: JSON.stringify([{ role: 'assistant', parts: [] }]) };
-  attributes.push({ key: 'openjiuwen.inference.input_observed', value: { boolValue: false } });
+  attributes.push({ key: 'uapclaw.inference.input_observed', value: { boolValue: false } });
 
   const assistant = cellsOf(projectOtelTrajectory([record])).find(cell => cell.kind === 'message');
 
@@ -3439,8 +3439,8 @@ test('a turn that failed before its first model call is still drawn, with its re
   const traceId = '5'.repeat(32);
   const member = [
     v2Attribute('gen_ai.conversation.id', 'team-session'),
-    v2Attribute('openjiuwen.execution.subject.id', 'team-member:team-session:alpha:codex-coder'),
-    v2Attribute('openjiuwen.execution.subject.kind', 'team_member'),
+    v2Attribute('uapclaw.execution.subject.id', 'team-member:team-session:alpha:codex-coder'),
+    v2Attribute('uapclaw.execution.subject.kind', 'team_member'),
   ];
   const failed = turnSpanRecord({
     name: 'invoke_agent Codex',
@@ -3449,12 +3449,12 @@ test('a turn that failed before its first model call is still drawn, with its re
     traceId,
     attributes: [
       ...member,
-      v2Attribute('openjiuwen.turn.id', 'turn-failed'),
-      v2Attribute('openjiuwen.turn.number', 1, true),
-      v2Attribute('openjiuwen.trajectory.record.kind', 'turn'),
-      v2Attribute('openjiuwen.trace.root', 'true'),
+      v2Attribute('uapclaw.turn.id', 'turn-failed'),
+      v2Attribute('uapclaw.turn.number', 1, true),
+      v2Attribute('uapclaw.trajectory.record.kind', 'turn'),
+      v2Attribute('uapclaw.trace.root', 'true'),
       v2Attribute('gen_ai.operation.name', 'invoke_agent'),
-      v2Attribute('openjiuwen.span.input', '<team-inbound from="team-leader">start</team-inbound>'),
+      v2Attribute('uapclaw.span.input', '<team-inbound from="team-leader">start</team-inbound>'),
     ],
   });
   failed.resourceSpans[0].scopeSpans[0].spans[0].status = {
@@ -3468,11 +3468,11 @@ test('a turn that failed before its first model call is still drawn, with its re
     traceId,
     attributes: [
       ...member,
-      v2Attribute('openjiuwen.turn.id', 'turn-answered'),
-      v2Attribute('openjiuwen.turn.number', 2, true),
-      v2Attribute('openjiuwen.trajectory.record.kind', 'inference'),
-      v2Attribute('openjiuwen.step.number', 1, true),
-      v2Attribute('openjiuwen.inference.id', 'inference-answered'),
+      v2Attribute('uapclaw.turn.id', 'turn-answered'),
+      v2Attribute('uapclaw.turn.number', 2, true),
+      v2Attribute('uapclaw.trajectory.record.kind', 'inference'),
+      v2Attribute('uapclaw.step.number', 1, true),
+      v2Attribute('uapclaw.inference.id', 'inference-answered'),
       v2Attribute('gen_ai.output.messages', JSON.stringify([structuredMessage('assistant', 'done')])),
     ],
   });
@@ -3496,10 +3496,10 @@ test('a turn that answered and then failed shows the failure after what it did',
   const traceId = '6'.repeat(32);
   const member = [
     v2Attribute('gen_ai.conversation.id', 'team-session'),
-    v2Attribute('openjiuwen.execution.subject.id', 'team-member:team-session:alpha:codex-coder'),
-    v2Attribute('openjiuwen.execution.subject.kind', 'team_member'),
-    v2Attribute('openjiuwen.turn.id', 'turn-throttled'),
-    v2Attribute('openjiuwen.turn.number', 1, true),
+    v2Attribute('uapclaw.execution.subject.id', 'team-member:team-session:alpha:codex-coder'),
+    v2Attribute('uapclaw.execution.subject.kind', 'team_member'),
+    v2Attribute('uapclaw.turn.id', 'turn-throttled'),
+    v2Attribute('uapclaw.turn.number', 1, true),
   ];
   const answered = turnSpanRecord({
     name: 'llm.call',
@@ -3508,9 +3508,9 @@ test('a turn that answered and then failed shows the failure after what it did',
     traceId,
     attributes: [
       ...member,
-      v2Attribute('openjiuwen.trajectory.record.kind', 'inference'),
-      v2Attribute('openjiuwen.step.number', 1, true),
-      v2Attribute('openjiuwen.inference.id', 'inference-throttled'),
+      v2Attribute('uapclaw.trajectory.record.kind', 'inference'),
+      v2Attribute('uapclaw.step.number', 1, true),
+      v2Attribute('uapclaw.inference.id', 'inference-throttled'),
       v2Attribute('gen_ai.output.messages', JSON.stringify([structuredMessage('assistant', 'on it')])),
     ],
   });
@@ -3521,10 +3521,10 @@ test('a turn that answered and then failed shows the failure after what it did',
     traceId,
     attributes: [
       ...member,
-      v2Attribute('openjiuwen.trajectory.record.kind', 'turn'),
-      v2Attribute('openjiuwen.trace.root', 'true'),
+      v2Attribute('uapclaw.trajectory.record.kind', 'turn'),
+      v2Attribute('uapclaw.trace.root', 'true'),
       v2Attribute('gen_ai.operation.name', 'invoke_agent'),
-      v2Attribute('openjiuwen.span.input', '<team-inbound from="team-leader">start</team-inbound>'),
+      v2Attribute('uapclaw.span.input', '<team-inbound from="team-leader">start</team-inbound>'),
     ],
   });
   const roundSpan = round.resourceSpans[0].scopeSpans[0].spans[0];
@@ -3630,7 +3630,7 @@ test('projecting a schema-v2 record never reads an attribute it does not use', (
       contextMessage('m1', 'user', 'hello', 'external_user'),
     ], []),
   });
-  spansOf([record])[0].attributes.push({ key: 'openjiuwen.test.restated', value: restated });
+  spansOf([record])[0].attributes.push({ key: 'uapclaw.test.restated', value: restated });
 
   projectOtelTrajectory([record], { v2Reducer: createTrajectoryV2Reducer() });
 
