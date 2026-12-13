@@ -26,12 +26,16 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
+	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/resources_manager"
 	mcpconfig "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	adapterpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/mcp"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
+	"github.com/uapclaw/uapclaw-go/tests/integration/mockllm"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
 
@@ -225,4 +229,81 @@ func (s *McpConnectorSuite) TestSaveCredentialsRoundTrip() {
 	s.Require().NoError(err)
 	s.Require().Contains(string(raw), `"ct"`)
 	s.Require().NotContains(string(raw), "s3cret-value")
+}
+
+// TestChatSendWithMcpToolUsable 聊天真链：chat.send 带 mcp 字段 → reconcile
+// 注入（R-6 接线）→ MockLLM 脚本化调用 mcp_itest-mcp_echo → 真实 stdio
+// fake server 执行 tools/call 回显 → 第二轮模型收到工具结果收尾。
+// Python: interface.py:3647 reconcile_session_mcp(compute_chat_send_mcp_needed)
+// （chat.send 处理路径）+ ability_manager.go:576 mcp_<server>_<tool> 命名。
+func (s *McpConnectorSuite) TestChatSendWithMcpToolUsable() {
+	// 模型边界：OpenAI provider 换脚本化 MockLLM（hot_reload 同款替换）。
+	mock := mockllm.NewMockModelClient()
+	registry := model_clients.GetClientRegistry()
+	_ = registry.Unregister("OpenAI", "llm")
+	registry.Register("OpenAI", "llm", func(*llmschema.ModelRequestConfig, *llmschema.ModelClientConfig) (model_clients.BaseModelClient, error) {
+		return mock, nil
+	})
+	s.T().Cleanup(func() { _ = registry.Unregister("OpenAI", "llm") })
+
+	// 数据目录预置 config.yaml（team_pause_chain 同款：client_provider=OpenAI）。
+	dataDir := s.T().TempDir()
+	cfgDir := filepath.Join(dataDir, "config")
+	s.Require().NoError(os.MkdirAll(cfgDir, 0o755))
+	modelCfg := "models:\n  defaults:\n    - model_id: mdl_mcp_itest\n      is_default: true\n      model_client_config:\n        api_base: http://127.0.0.1:1\n        api_key: integration-test-only\n        model_name: mock-model\n        client_provider: OpenAI\n        timeout: 5\n        stream_first_chunk_timeout: 5\n        stream_idle_timeout: 5\n"
+	s.Require().NoError(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(modelCfg), 0o600))
+	prev, had := os.LookupEnv(pathutil.EnvDataDir)
+	s.Require().NoError(os.Setenv(pathutil.EnvDataDir, dataDir))
+	pathutil.ResetCache()
+	s.T().Cleanup(func() {
+		if had {
+			_ = os.Setenv(pathutil.EnvDataDir, prev)
+		} else {
+			_ = os.Unsetenv(pathutil.EnvDataDir)
+		}
+		pathutil.ResetCache()
+	})
+	cfg, err := config.New("")
+	s.Require().NoError(err)
+	env := testhelpers.NewServerEnv(s.T(), cfg, nil)
+
+	// 注册 + 连接（复用本套件 WS 面向）。
+	name := "itest-chat-mcp"
+	regID := env.Send("mcp.register_custom", map[string]any{
+		"name": name, "transport": "stdio", "command": s.serverBin,
+	}, "", false)
+	s.Require().NotNil(env.AwaitUnary(regID))
+	connID := env.Send("mcp.connect", map[string]any{"name": name}, "", false)
+	connResp := env.AwaitUnary(connID)
+	s.Require().NotNil(connResp)
+	s.Require().True(connResp.OK, "连接应成功: %v", connResp.Payload)
+
+	// 建会话 + chat.send 带 mcp 字段（单 agent 非流式，team_pause 同款）。
+	createID := env.Send(string(schema.ReqMethodSessionCreate),
+		map[string]any{"create_token": "mcp-chat-itest"}, "", false)
+	created := env.AwaitUnary(createID)
+	s.Require().NotNil(created)
+	s.Require().True(created.OK, "session.create 应成功: %+v", created.Payload)
+	sessionID, _ := created.Payload["session_id"].(string)
+	s.Require().NotEmpty(sessionID)
+
+	// MockLLM：①调 MCP 工具（mcp_<server>_<tool> 命名，ability_manager.go:576）
+	// ②收最终文本——若 reconcile 接线断裂，工具不可见，模型只走一轮文本。
+	baseline := mock.StreamCallCount() + mock.InvokeCallCount()
+	mock.SetResponses(
+		mockllm.CreateToolCallResponse("mcp_itest-chat-mcp_echo", `{"text":"ping-from-itest"}`),
+		mockllm.CreateTextResponse("已通过 MCP 工具完成回显"),
+	)
+
+	chatID := env.Send(string(schema.ReqMethodChatSend), map[string]any{
+		"session_id": sessionID, "mode": "agent", "query": "调用 echo 工具",
+		"mcp": []any{name},
+	}, sessionID, false)
+	chatResp := env.AwaitUnary(chatID)
+	s.Require().NotNil(chatResp, "chat.send 应有响应")
+	roundCalls := mock.StreamCallCount() + mock.InvokeCallCount()
+	s.Require().Greater(roundCalls, baseline,
+		"chat.send 应触发模型轮次（reconcile 注入链生效）")
+	s.Require().GreaterOrEqual(roundCalls-baseline, 2,
+		"应有工具调用轮+收尾轮——MCP 工具经 chat.send mcp 字段真实可用")
 }

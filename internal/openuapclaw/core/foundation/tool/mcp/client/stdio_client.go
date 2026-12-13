@@ -368,7 +368,9 @@ func extractStringParam(params map[string]any, key string) string {
 }
 
 // extractStringSliceParam 从 Params 中提取字符串切片参数。
-// Params 中的值类型为 []any，需要逐个转换为 string。
+// args 统一为 []string 单一形态——两个生产方（common.BuildMCPServerConfig 与
+// adapter buildMcpServerConfig）负责把 JSON 解码出的 []any 归一成 []string，
+// 这里不再做双形态兼容（双形态会让 []string 产物被 []any 分支误判静默吞参）。
 func extractStringSliceParam(params map[string]any, key string) []string {
 	if params == nil {
 		return nil
@@ -377,17 +379,7 @@ func extractStringSliceParam(params map[string]any, key string) []string {
 	if !ok {
 		return nil
 	}
-	switch slice := val.(type) {
-	case []any:
-		result := make([]string, 0, len(slice))
-		for _, item := range slice {
-			if s, ok := item.(string); ok {
-				result = append(result, s)
-			}
-		}
-		return result
-	case []string:
-		// 双形态兼容：BuildMCPServerConfig 产物/JSON 解码分别是 []string/[]any
+	if slice, ok := val.([]string); ok {
 		return slice
 	}
 	return nil

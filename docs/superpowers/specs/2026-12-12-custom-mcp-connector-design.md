@@ -87,8 +87,25 @@ Python → Go 一比一映射（规则 9：文件一比一、方法归属不变�
 | b-reg-1 | registry.py 的 CLI/OAuth/包安装分支（_connect_cli 等） | 不迁 | 随 b-skip-1 的依赖件缺失而不可达 | 同上 |
 | b-cred-1 | credential.py host_oauth 分支 | 不迁 | host OAuth 属桌面端一键授权链 | 桌面端对齐批随批 |
 | b-inst-1 | mcp.list 对 builtin 预置包目录的扫描 | Go 预置包目录恒空，恒返回空列表 | 无出厂预置包 | 出厂预置需求落地时随批 |
+| b-reg-2 | compute_chat_send_mcp_needed 的 connectors 合成半区（interface.py:192-225 collect_connectors_for_packages） | 只实现 params.mcp 归一段，装备包 connectors 恒空 | Go 装备包无 MCP 绑定面（equipment gate 步骤 6 D-eq-3 / plugin D-eq-4 恒空） | 装备 manifest 携带 mcps 引用时随批补 |
+| b-keep-1 | 前端 install/uninstall/waitAuth/startOAuth API 方法与 store actions | 隐藏不删（UI 入口摘除，代码保留） | 用户裁决 2026-12-12：连接器无"安装"概念后前端应隐藏而非删除，接 Hub 时随批启用 | Hub/安装链落地时随批 |
 
 以上偏差均需用户确认后随 spec 定稿生效（规则 9.6/12.3）。
+
+## 四a、实施期修正（2026-12-12 审查确认，已获用户追认）
+
+1. **R-6 锚点修正**：计划初稿写 deep_agent.py:4124-4158 为猜测锚；实际对齐真相源为
+   RPC handler 层 `server/handlers/mcp_hub.py`（handle_mcp_list/show/connect/register_custom/delete_custom/save_credentials/disconnect/cancel_connect）+
+   `server/dispatch.py:181-191` 分派 + 会话级注册 `agent_adapter/interface_deep.py:6177-6450`（register_mcp_by_name/unregister_mcp_by_name/reconcile_session_mcp:6318-6450）。
+   凭证环境 live 联动对齐 interface_deep.py:5322-5402。
+2. **chat.send mcp 接线**：chat.send 两站点（非流式 deep_adapter.go / 流式 ProcessMessageStreamImpl）在
+   EnsureChatEquipment 门卫后调 `ReconcileSessionMcp(ctx, sid, ComputeChatSendMcpNeeded(params))`，
+   对齐 Python interface.py:3647（非流式）/:3866（流式）；external_harness 分支早退（interface_deep.py:6335-6338）。
+3. **args 单一 []string 口径（用户裁决）**：stdio 客户端 extractStringSliceParam 只认 []string；
+   生产方（common.BuildMCPServerConfig / adapter buildMcpServerConfig）负责把 JSON 解码的 []any
+   归一成 []string。双形态并存会让其中一形被静默吞参 → 裸命令 spawn 挂起（集成实测复现后统一）。
+4. **集成验证补强**：新增 TestChatSendWithMcpToolUsable——WS chat.send 带 mcp 字段 → reconcile 注入 →
+   MockLLM 脚本化调用 mcp_<server>_echo → 真实 stdio fake server 执行 tools/call → 收尾轮，全链断言。
 
 ## 五、实施顺序
 

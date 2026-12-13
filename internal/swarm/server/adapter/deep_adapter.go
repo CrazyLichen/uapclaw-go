@@ -1344,12 +1344,29 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 
 	// External Harness 会话（Python: :18193-18198）——非流式拒绝。
 	// 会话阶段装备门卫（Python :18303 ensure_chat_extensions）。
+	sid := ""
+	if req.SessionID != nil {
+		sid = *req.SessionID
+	}
 	if req.ReqMethod == schema.ReqMethodChatSend {
 		if gateErr := d.EnsureChatEquipment(ctx, req); gateErr != nil {
 			return schema.NewAgentResponse(req.RequestID, req.ChannelID,
 				schema.WithResponseOK(false),
 				schema.WithPayload(map[string]any{"error": gateErr.Error()}),
 			), nil
+		}
+		// Session-level MCP enable（Python interface.py:3647-3659）：chat.send
+		// 处理路径 reconcile_session_mcp(compute_chat_send_mcp_needed(params))；
+		// external_harness 分支早退（interface_deep.py:6335-6338 runtime_binding）。
+		if d.externalHarnessBinding == nil {
+			chatParams := map[string]any{}
+			_ = jsonUnmarshalParams(req.Params, &chatParams)
+			if err := d.ReconcileSessionMcp(ctx, sid, ComputeChatSendMcpNeeded(chatParams)); err != nil {
+				return schema.NewAgentResponse(req.RequestID, req.ChannelID,
+					schema.WithResponseOK(false),
+					schema.WithPayload(map[string]any{"error": err.Error()}),
+				), nil
+			}
 		}
 	}
 	if d.externalHarnessBinding != nil {
@@ -1669,6 +1686,26 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 			}, schema.WithChunkIsComplete(true))
 			close(ch)
 			return ch, nil
+		}
+		// Session-level MCP enable（Python interface.py:3866-3875 流式路径
+		// _stream_control_input 同款 reconcile）；external_harness 分支早退
+		// （interface_deep.py:6335-6338）。
+		if d.externalHarnessBinding == nil {
+			streamSid := ""
+			if req.SessionID != nil {
+				streamSid = *req.SessionID
+			}
+			chatParams := map[string]any{}
+			_ = jsonUnmarshalParams(req.Params, &chatParams)
+			if err := d.ReconcileSessionMcp(ctx, streamSid, ComputeChatSendMcpNeeded(chatParams)); err != nil {
+				ch := make(chan *schema.AgentResponseChunk, 1)
+				ch <- schema.NewAgentResponseChunk(req.RequestID, req.ChannelID, map[string]any{
+					"event_type": "chat.error",
+					"error":      err.Error(),
+				}, schema.WithChunkIsComplete(true))
+				close(ch)
+				return ch, nil
+			}
 		}
 	}
 	if d.externalHarnessBinding != nil {

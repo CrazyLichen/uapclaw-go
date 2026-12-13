@@ -121,6 +121,18 @@ func (d *DeepAdapter) buildMcpServerConfig(entry map[string]any) *mcptypes.McpSe
 		opts = append(opts, mcptypes.WithServerID(id))
 	}
 	if params, ok := entry["params"].(map[string]any); ok {
+		// args 归一成 []string 单一形态（JSON 解码产物是 []any）：
+		// stdio 客户端 extractStringSliceParam 只认 []string，双形态并存
+		// 会让其中一形被静默吞参（本批裁决：args 统一 []string）。
+		if rawArgs, ok := params["args"].([]any); ok {
+			args := make([]string, 0, len(rawArgs))
+			for _, item := range rawArgs {
+				if s, ok := item.(string); ok {
+					args = append(args, s)
+				}
+			}
+			params["args"] = args
+		}
 		opts = append(opts, mcptypes.WithParams(params))
 	}
 	if headers, ok := entry["auth_headers"].(map[string]any); ok {
@@ -218,6 +230,31 @@ func (d *DeepAdapter) unregisterMcpServer(ctx context.Context, serverID string) 
 }
 
 // ──────────────────────────── 按名装卸与会话 reconcile（R-6 回填） ────────────────────────────
+
+// ComputeChatSendMcpNeeded chat.send 装备参数合成会话 MCP needed 集合。
+// Python: compute_chat_send_mcp_needed（interface.py:182-232）——params.mcp
+// ∪ 装备包 connectors，恒返回列表（None/[] 不丢本轮装备声明的 connectors）。
+// 模板/插件 connectors 半区：Go 装备包尚无 MCP 绑定面（equipment gate 步骤 6
+// D-eq-3 / plugin D-eq-4 恒空），随批偏差登记，回收条件：装备 manifest 携带
+// mcps 引用时随批补 collect_connectors_for_packages 等价物。
+func ComputeChatSendMcpNeeded(params map[string]any) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	raw, _ := params["mcp"].([]any)
+	for _, item := range raw {
+		name, ok := item.(string)
+		if !ok {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	return out
+}
 
 // GetMCPServerConfig 按名取合并列表中的单个 MCP 条目。
 // Python: get_mcp_server_config（common/config.py:3181）经 common.GetMCPServerConfig。

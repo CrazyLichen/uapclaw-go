@@ -671,8 +671,8 @@ func TestExtractStringSliceParam(t *testing.T) {
 		{"nil参数", nil, "args", nil},
 		{"键不存在", map[string]any{}, "args", nil},
 		{"值非切片", map[string]any{"args": "not-slice"}, "args", nil},
-		{"混合类型切片", map[string]any{"args": []any{"hello", 123, "world"}}, "args", []string{"hello", "world"}},
-		{"纯字符串切片", map[string]any{"args": []any{"a", "b"}}, "args", []string{"a", "b"}},
+		{"[]string 单一形态", map[string]any{"args": []string{"a", "b"}}, "args", []string{"a", "b"}},
+		{"[]any 不再兼容（生产方负责归一）", map[string]any{"args": []any{"a", "b"}}, "args", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -22,7 +22,9 @@ TOOLS = {
 
 
 def main() -> None:
-    for line in sys.stdin:
+    # 用 readline 迭代而非 `for line in sys.stdin`：后者在管道下有 read-ahead
+    # 缓冲，客户端保持 stdin 打开时单行请求会滞留缓冲直至超时（探活 10s 红）。
+    for line in iter(sys.stdin.readline, ""):
         line = line.strip()
         if not line:
             continue

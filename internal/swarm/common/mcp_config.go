@@ -202,7 +202,8 @@ func BuildMCPServerConfig(entry map[string]any, opts MCPServerConfigOptions) *mc
 			command = resolved
 		}
 		rawArgsList := []string{}
-		if rawArgs, ok := entry["args"].([]any); ok {
+		switch rawArgs := entry["args"].(type) {
+		case []any:
 			// 占位符经 credential_resolver 解析（同 env）：ssh-mcp-server 等
 			// stdio MCP 以 --host ${SSH_HOST} 传参，spawn 进程拿到的是字面
 			// argv（无 shell 展开），必须在这里替换。
@@ -210,6 +211,12 @@ func BuildMCPServerConfig(entry map[string]any, opts MCPServerConfigOptions) *mc
 			rawArgsList = make([]string, 0, len(rawArgs))
 			for _, item := range rawArgs {
 				rawArgsList = append(rawArgsList, resolvePreservedCLIPath(resolveString(config.String(item), opts.CredentialResolver), false))
+			}
+		case []string:
+			// Go 原生形态（registry/state.json 产物）——同样过占位符解析。
+			rawArgsList = make([]string, 0, len(rawArgs))
+			for _, item := range rawArgs {
+				rawArgsList = append(rawArgsList, resolvePreservedCLIPath(resolveString(item, opts.CredentialResolver), false))
 			}
 		}
 		// args 缺省 []，裸命令（无 args）也能干净 spawn。
@@ -219,13 +226,11 @@ func BuildMCPServerConfig(entry map[string]any, opts MCPServerConfigOptions) *mc
 			command, launcherArgs = ResolveNodePackageRunner(command, rawArgsList)
 			rawArgsList = launcherArgs
 		}
-		// args 用 []any（JSON 自然形态）——stdio 客户端 extractStringSliceParam
-		// 只识别 []any；[]string 会被静默丢弃导致裸命令 spawn（无参 REPL 挂起）。
-		anyArgs := make([]any, len(rawArgsList))
-		for i, a := range rawArgsList {
-			anyArgs[i] = a
-		}
-		params := map[string]any{"command": command, "args": anyArgs}
+		// args 统一 []string 单一形态（2026-12-12 用户裁决）：生产方（本函数与
+		// adapter buildMcpServerConfig）负责把 JSON 解码的 []any 归一成 []string，
+		// stdio 客户端 extractStringSliceParam 只认 []string——双形态并存会让
+		// 其中一形被静默丢弃导致裸命令 spawn（无参 REPL 挂起）。
+		params := map[string]any{"command": command, "args": rawArgsList}
 		if cwd, ok := entry["cwd"].(string); ok && strings.TrimSpace(cwd) != "" {
 			// Python: resolve_preserved_cli_path(cwd.strip(), directory=True)
 			params["cwd"] = ResolvePreservedCLIDir(strings.TrimSpace(cwd))

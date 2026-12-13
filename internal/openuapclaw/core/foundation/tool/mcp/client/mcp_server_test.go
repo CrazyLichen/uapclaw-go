@@ -429,8 +429,9 @@ func TestStdioClient_带Params连接(t *testing.T) {
 	config := types.NewMcpServerConfig("test-stdio", "fallback", "stdio")
 	config.Params = map[string]any{
 		"command": "nonexistent_command",
-		"args":    []any{"--flag"},
-		"env":     map[string]any{"KEY": "value"},
+		// args 单一 []string 口径（生产方负责把 JSON []any 归一）。
+		"args": []string{"--flag"},
+		"env":  map[string]any{"KEY": "value"},
 	}
 	_ = NewStdioClient(config) // 仅验证创建不 panic
 
