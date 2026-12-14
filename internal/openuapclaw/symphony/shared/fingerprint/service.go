@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/exception"
@@ -500,28 +499,7 @@ func (s *FingerprintService) raiseIfCancelled() error {
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
-// acquireProcessLock 非阻塞获取进程锁（对齐 FileLock.acquire(timeout=0)：flock LOCK_EX|LOCK_NB）
-func acquireProcessLock(path string) (*processLock, error) {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = file.Close()
-		return nil, err
-	}
-	return &processLock{path: path, file: file}, nil
-}
-
-// releaseProcessLock 释放进程锁（flock 语义：仅解锁关闭，不删锁文件）
-func releaseProcessLock(lock *processLock) error {
-	if lock == nil || lock.file == nil {
-		return nil
-	}
-	_ = syscall.Flock(int(lock.file.Fd()), syscall.LOCK_UN)
-	_ = lock.file.Close()
-	return nil
-}
+// acquireProcessLock/releaseProcessLock 按 GOOS 拆分：lock_unix.go（flock）/ lock_windows.go（LockFileEx）
 
 // providerFailedError 提供方失败（对齐 COMPONENT_SYMPHONY_BUILD_RUNTIME_ERROR 分支）
 func providerFailedError(err error) error {

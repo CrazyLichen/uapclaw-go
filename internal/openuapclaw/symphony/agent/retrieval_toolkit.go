@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
@@ -1017,7 +1016,7 @@ func sha256Hex(text string) string {
 }
 
 // acquireFlock flock 文件锁（portalocker.Lock(mode="a+",timeout=30) 等价，
-// 偏差 D-L3：Go 无 portalocker，用 syscall.Flock 排他锁 + 超时轮询）。
+// 偏差 D-L3：Go 无 portalocker，用 flock 排他锁 + 超时轮询（syscall 体按 GOOS 拆 flock_unix/flock_windows）。)
 func acquireFlock(lockPath string, timeout time.Duration) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return nil, err
@@ -1028,10 +1027,10 @@ func acquireFlock(lockPath string, timeout time.Duration) (func(), error) {
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := flockTryNonBlocking(int(file.Fd()))
 		if err == nil {
 			release := func() {
-				_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+				_ = flockUnlock(int(file.Fd()))
 				_ = file.Close()
 			}
 			return release, nil
