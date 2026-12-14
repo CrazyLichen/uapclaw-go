@@ -80,6 +80,16 @@ func (s *ModelSelectionWSSuite) TearDownSuite() {
 // （pkg-config 只吐 -lmupdf），裸构建失败时按 kb-frontend-batch-pitfalls
 // 坑 2 补 CGO_LDFLAGS 重试；CI 环境裸构建即成功，不受影响。
 func (s *ModelSelectionWSSuite) buildUapclaw() {
+	// 外部指定二进制（UAPCLAW_E2E_BIN）：对着既有发布版（如 dist 0.6.1）复现缺陷，
+	// 跳过本仓构建。
+	if bin := os.Getenv("UAPCLAW_E2E_BIN"); bin != "" {
+		data, err := exec.Command(bin, "--help").CombinedOutput()
+		if err != nil {
+			s.T().Logf("指定二进制 --help 探测失败（不阻塞）: %v\n%s", err, data)
+		}
+		s.binPath = bin
+		return
+	}
 	build := func(ldflags string) error {
 		cmd := exec.Command("go", "build", "-o", s.binPath, "./cmd/uapclaw/")
 		cmd.Dir = repoRoot(s.T())
@@ -116,6 +126,10 @@ func (s *ModelSelectionWSSuite) startFakeLLM() {
 			s.llmChats = append(s.llmChats, payload.Model)
 		}
 		s.llmMu.Unlock()
+		// FAKE_LLM_DELAY_MS：制造稳定"轮内"窗口（排查轮内转发 RPC 静默用）
+		if d, derr := time.ParseDuration(os.Getenv("FAKE_LLM_DELAY_MS") + "ms"); derr == nil && d > 0 {
+			time.Sleep(d)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		flusher, ok := w.(http.Flusher)
 		if !ok {
@@ -501,7 +515,7 @@ func (s *ModelSelectionWSSuite) TestWS_切模型后新轮使用选择模型() {
 	s.awaitLLMModel("m1")
 }
 
-// TestWS_轮内切换响应结束后读回不回滚 覆盖第二条消息响应结束后的读回链：
+// TestWS_轮内切换响应结束后读回不回滚 覆盖轮内切换与响应结束后的读回链：
 // 前端响应结束 effect（App.tsx prevProcessing→loadSessionMetadata→
 // restoreSessionModelSelection）经 session.get_metadata / session.list 还原
 // 显示，任何一条回滚旧值都会让界面显示回到切换前模型。
@@ -529,11 +543,13 @@ func (s *ModelSelectionWSSuite) TestWS_轮内切换响应结束后读回不回�
 	//（chat.send 的 res 在流结束时才回，切模型必须发生在 awaitRes 之前）
 	s.sendReq(conn, "m-chat1", "chat.send", sid, map[string]any{"query": "你好"})
 	s.awaitLLMModel("m2")
-	// 遗留缺陷登记（2026-12-14 实测）：轮次进行中经同连接发起转发型 RPC
-	// （session.selection.set）时，res 拖到流尾之后才回，且该连接后续
-	// get_metadata 读回静默（SIGQUIT dump：server 消费循环收尾期占住单消费者）。
-	// 本用例先覆盖"轮后切换读回"主场景；轮内切换形态待单独修复后补回。
-	s.awaitRes(conn, "m-chat1")
+	// 轮内切 m1（chat.send 的 res 是即时 ack，后续帧消费由 sel2 的 awaitRes
+	// 顺带完成——不再单独 awaitRes(m-chat1)，否则 ack 被消费后等待假超时）
+	s.sendReq(conn, "m-sel2", "session.selection.set", sid, map[string]any{
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m1"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "m-sel2")["ok"],
+		"轮内 session.selection.set 应成功")
 
 	// ④等响应结束（连续两次 is_processing=false，落史/元数据联动完成）后读回——
 	// 前端响应结束 effect 就是此时 loadSessionMetadata → restoreSessionModelSelection
@@ -561,12 +577,12 @@ func (s *ModelSelectionWSSuite) TestWS_轮内切换响应结束后读回不回�
 		time.Sleep(200 * time.Millisecond)
 	}
 	s.Require().NotNil(finalMeta, "60s 内未等到轮次结束")
-	s.Require().Equal("mdl_m2", sessionSelection(finalMeta),
-		"响应结束后 session.get_metadata 读回应保持 mdl_m2: %v", finalMeta)
+	s.Require().Equal("mdl_m1", sessionSelection(finalMeta),
+		"响应结束后 session.get_metadata 读回应保持轮内切换值 mdl_m1: %v", finalMeta)
 
 	// ⑤session.list 投影（前端工作区列表数据源）同样不回滚
 	row := s.awaitSessionList(conn, "m-list", sid)
-	s.Require().Equal("mdl_m2", sessionSelection(row),
+	s.Require().Equal("mdl_m1", sessionSelection(row),
 		"响应结束后 session.list 投影不回滚: %v", row)
 }
 

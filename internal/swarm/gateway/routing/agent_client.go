@@ -487,7 +487,9 @@ func (ac *AgentClient) routeToQueue(msg map[string]any) {
 					Msg("message queue full, discarding message")
 			}
 		} else {
-			logger.Debug(logComponent).
+			// 定位日志（临时升级 Warn）：响应帧到达但等待队列已不存在——
+			// 排查"轮内转发 RPC 响应消失"用，定位完成后回退 Debug。
+			logger.Warn(logComponent).
 				Str("event_type", "agent_client_no_target_queue").
 				Str("request_id", rid).
 				Msg("received message with no target queue")
