@@ -99,10 +99,11 @@ var (
 	// deliveryContextMu 保护缓存的读写锁
 	// Python: _CACHE_LOCK
 	deliveryContextMu sync.RWMutex
-	// metadataFileMu 元数据文件写边界互斥锁：边界内"重读磁盘→合并→写回"必须
-	// 原子完成，防止异步 worker 与同步写方（如 session.selection.set）并发
-	// 整文件覆盖交错损坏 metadata.json。Python: _FILE_LOCK（RLock）
-	metadataFileMu sync.Mutex
+	// metadataFileMu 元数据文件读写锁：写端边界内"重读磁盘→合并→写回"必须
+	// 原子完成（Lock），读端持读锁（RLock，对齐 Python _FILE_LOCK=RLock 的
+	// 读持锁语义 session_metadata.py:578）——防止读者撞上写方截断窗口读到
+	// 半截 JSON。进程内串行；跨进程/散点读路径由落盘原子写（tmp+rename）兜底。
+	metadataFileMu sync.RWMutex
 	// metadataQueue 异步写入队列，对齐 Python _METADATA_QUEUE
 	metadataQueue chan *metadataWriteItem
 	// metadataQueueOnce 确保 worker 只启动一次
@@ -491,6 +492,15 @@ func FlushMetadataQueue(timeoutSeconds float64) bool {
 // 不产生副作用：session 目录不存在时返回 nil 而非创建目录，
 // Python: _read_metadata 的"读路径不应产生副作用"原则。
 func ReadSessionMetadata(sessionsDir, sessionID string) map[string]any {
+	// Python: _read_metadata 持 _FILE_LOCK 读（session_metadata.py:578-579）
+	metadataFileMu.RLock()
+	defer metadataFileMu.RUnlock()
+	return readSessionMetadataNoLock(sessionsDir, sessionID)
+}
+
+// readSessionMetadataNoLock 无锁读内核：仅供已持 metadataFileMu 写锁的写边界
+// （WriteSessionMetadata）复用，避免 Lock 内再 RLock 自锁。
+func readSessionMetadataNoLock(sessionsDir, sessionID string) map[string]any {
 	metaPath := filepath.Join(sessionsDir, sessionID, metadataFileName)
 	data, err := os.ReadFile(metaPath)
 	if err != nil {
@@ -505,6 +515,58 @@ func ReadSessionMetadata(sessionsDir, sessionID string) map[string]any {
 		return nil
 	}
 	return meta
+}
+
+// ReadSessionMetadataFileRaw 持读锁读 metadata.json 原始字节。
+// Python: _read_metadata 的持锁 read_text 同位；供 session 包外的散点读方
+// （model_catalog / model_migration 的会话扫描）复用，保证这些读点同样
+// 不撞写方截断窗口。
+func ReadSessionMetadataFileRaw(sessionsDir, sessionID string) ([]byte, error) {
+	metadataFileMu.RLock()
+	defer metadataFileMu.RUnlock()
+	metaPath := filepath.Join(sessionsDir, sessionID, metadataFileName)
+	return readTextRideOutSharing(metaPath)
+}
+
+// ReadSessionMetadataFileRawFrom 持读锁按完整路径读 metadata.json 原始字节。
+// 供读方已自行解析出路径（含 symlink 归一/逃逸校验）的散点读方
+// （model_selection_store）复用，锁语义与 ReadSessionMetadataFileRaw 一致。
+// Python: model_selection_store.py:31-40 _read_text_ride_out_sharing 的
+// permission 重试语义在此保留（退避 min(0.001*attempt, 0.01) 秒）。
+func ReadSessionMetadataFileRawFrom(path string) ([]byte, error) {
+	metadataFileMu.RLock()
+	defer metadataFileMu.RUnlock()
+	return readTextRideOutSharing(path)
+}
+
+// sharingRetryAttempts permission 错误重试上限。
+// Python: model_selection_store.py:31 _read_text_ride_out_sharing。
+const sharingRetryAttempts = 5
+
+// readTextRideOutSharing 读文件并在 permission 错误上重试。
+// Python: model_selection_store.py:31-40 _read_text_ride_out_sharing。
+// 退避 min(0.001*attempt, 0.01) 秒，与 Python 逐字一致。
+func readTextRideOutSharing(path string) ([]byte, error) {
+	attempt := 0
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			return data, nil
+		}
+		// Python: except PermissionError（Errno 13）
+		if !os.IsPermission(err) {
+			return nil, err
+		}
+		attempt++
+		if attempt >= sharingRetryAttempts {
+			return nil, err
+		}
+		sleep := time.Duration(float64(attempt)) * time.Millisecond
+		if sleep > 10*time.Millisecond {
+			sleep = 10 * time.Millisecond
+		}
+		time.Sleep(sleep)
+	}
 }
 
 // UpdateSessionModelSelection 只更新 model_selection 字段（合并式，其余字段不动）。
@@ -542,7 +604,7 @@ func WriteSessionMetadata(sessionsDir, sessionID string, meta map[string]any, op
 	metadataFileMu.Lock()
 	defer metadataFileMu.Unlock()
 	toWrite := meta
-	if current := ReadSessionMetadata(sessionsDir, sessionID); current != nil {
+	if current := readSessionMetadataNoLock(sessionsDir, sessionID); current != nil {
 		toWrite = mergeProtectedMetadataFields(meta, current, opt)
 	}
 	sessionDir := filepath.Join(sessionsDir, sessionID)

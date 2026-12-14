@@ -34,7 +34,9 @@ func GetSessionModelSelection(sessionID string) (*ModelSelection, error) {
 		// Python: model_selection_store.py:45-46 not path.is_file() → None
 		return nil, nil
 	}
-	raw, readErr := readTextRideOutSharing(path)
+	// Python: _read_metadata 持 _FILE_LOCK 读（session_metadata.py:578）；Go 经
+	// session 包带锁读，防止撞写方截断窗口（sharing 重试语义保留在 helper 内）。
+	raw, readErr := swarmsession.ReadSessionMetadataFileRawFrom(path)
 	if readErr != nil {
 		return nil, NewModelSelectionError(ModelGroupInvalid, "cannot read the session's model selection", map[string]any{"cause": readErr.Error()})
 	}

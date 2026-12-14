@@ -12,6 +12,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -428,7 +429,9 @@ func (c *ModelCatalog) scanSessionReferences(selection *ModelSelection, refs *[]
 // readSessionSelection 读 metadata.json 的 model_selection 字段。
 // Python: model_catalog.py:36-45 _read_session_selection。
 func readSessionSelection(path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path)
+	// Python: _read_metadata 持 _FILE_LOCK 读；Go 经 session 包带锁读，
+	// 防止撞写方截断窗口
+	raw, err := swarmsession.ReadSessionMetadataFileRawFrom(path)
 	if err != nil {
 		// Python: model_catalog.py:40 logger.warning(..., exc_info=True) 后 raise
 		return nil, err
