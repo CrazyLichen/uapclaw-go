@@ -373,7 +373,10 @@ func (s *KBChunkingSuite) TestChunking_父子分块回捞() {
 	s.Require().NotEqual(pid, meta["chunk_id"], "parent_chunk_id 应指回父块而非命中子块")
 	childText, hasChild := meta["child_text"].(string)
 	s.Require().True(hasChild && childText != "", "界面呈现子块：metadata 应携带原子块正文 child_text")
-	s.Require().LessOrEqual(len([]rune(childText)), 240, "child_text 应为子块窗口（界面呈现）: len=%d", len([]rune(childText)))
+	// 子块窗口上限=child_chunk_size 默认回落 384（b167f34b6 对齐 WeKnora
+	// chunkingConfig.childChunkSize；此前误传 ChunkSize(500)，断言曾按旧
+	// 200 窗口写 ≤240）
+	s.Require().LessOrEqual(len([]rune(childText)), 384, "child_text 应为子块窗口（界面呈现）: len=%d", len([]rune(childText)))
 
 	// rerank 输入=父文本（31.5c：回捞下沉检索接口，rerank 移至回捞之后——
 	// WeKnora qa 链语义；rerank 桩记录 documents 文本长度）。存在父块输入即

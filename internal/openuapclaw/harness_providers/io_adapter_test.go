@@ -265,9 +265,11 @@ func TestAdapter_失败轮次保留错误详情(t *testing.T) {
 	_, err := harness.Send(ctx, newTaskInput(t, "任务"), harnessprotocol.DeliveryModeAuto)
 	require.NoError(t, err)
 	// 等投影计数 started+failed=2（等 Idle 会踩「初始 IDLE」竞态，
-	// Stop 会把还没执行的轮次当排队轮次中止）
+	// Stop 会把还没执行的轮次当排队轮次中止）。
+	// ⚠️ 必须按 turn_lifecycle 块数等待：OutputCount 会被 llm_output 等
+	// 非 lifecycle 块提前满足，快照抢在异步终态事件发射前拍下（CI 实测）。
 	require.Eventually(t, func() bool {
-		return adapter.OutputCount() >= 2
+		return len(chunksByType(snapshotOutputs(t, adapter), TurnLifecycleChunkType)) >= 2
 	}, 3*time.Second, 10*time.Millisecond)
 
 	chunks := snapshotOutputs(t, adapter)
@@ -293,9 +295,11 @@ func TestAdapter_中止轮次保留终止类别(t *testing.T) {
 	waitForState(t, harness, harnessprotocol.HarnessStateRunning)
 	require.NoError(t, adapter.Abort(ctx, false))
 	waitForState(t, harness, harnessprotocol.HarnessStateIdle)
-	// 终止类别事件在 Idle 转移后异步发射（偏差 D4），须等 started+aborted=2 条
+	// 终止类别事件在 Idle 转移后异步发射（偏差 D4），须等 started+aborted=2 条。
+	// ⚠️ 按 turn_lifecycle 块数等待：OutputCount 会被非 lifecycle 块提前
+	// 满足，快照抢在异步 aborted 事件发射前拍下（CI 实测假红）。
 	require.Eventually(t, func() bool {
-		return adapter.OutputCount() >= 2
+		return len(chunksByType(snapshotOutputs(t, adapter), TurnLifecycleChunkType)) >= 2
 	}, 3*time.Second, 10*time.Millisecond)
 
 	chunks := snapshotOutputs(t, adapter)

@@ -135,7 +135,11 @@ func (s *RunSpanHierarchyE2ESuite) Test真实链root_agent_llm_span树() {
 		return false
 	}, 30*time.Second, 1*time.Second, "root span 收尾应盖 openjiuwen.trace.complete=true")
 
-	// ⑤ 树形：agent span（parent=root）与 llm.call（parent 链回 root）
+	// ⑤ 树形：agent span（parent=root）与 llm span（parent 链回 root）
+	// ⚠️ llm span 判据不能钉死 name=="llm.call"：route_metadata.model_name
+	// 就绪时 span 会按 Python 对齐语义改名 "chat <model>"（callback_handler.go
+	// SetName，对齐 callback_handler.py update_name）。权威身份=gen_ai.operation.name
+	// ∈ {chat, generate_content, text_completion}（root_span.go llmOperationNames）。
 	s.Require().Eventually(func() bool {
 		spans := s.readAllOTLPSpans()
 		agentUnderRoot, llmClosed := false, false
@@ -145,10 +149,24 @@ func (s *RunSpanHierarchyE2ESuite) Test真实链root_agent_llm_span树() {
 			if parentID == rootSpanID && strings.Contains(name, "agent") {
 				agentUnderRoot = true
 			}
-			if name == "llm.call" && (parentID == rootSpanID || agentUnderRoot) {
+			if isLLMSpan(sp) && (parentID == rootSpanID || agentUnderRoot) {
 				llmClosed = true
 			}
 		}
 		return agentUnderRoot && llmClosed
 	}, 30*time.Second, 1*time.Second, "span 树应 root→agent→llm.call 闭合")
+}
+
+// isLLMSpan 按 gen_ai.operation.name 判定 llm 发射段 span（对齐
+// root_span.go llmOperationNames；改名前后均成立）。
+func isLLMSpan(span map[string]any) bool {
+	if name, _ := span["name"].(string); name == "llm.call" {
+		return true
+	}
+	op, _ := otlpAttr(span, "gen_ai.operation.name")
+	switch op {
+	case "chat", "generate_content", "text_completion":
+		return true
+	}
+	return false
 }
