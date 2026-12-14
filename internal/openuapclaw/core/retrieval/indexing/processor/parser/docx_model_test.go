@@ -93,8 +93,8 @@ func TestDocxParseBlocks(t *testing.T) {
 	if blocks[3].text != "before\tafter_tab\nafter_br" {
 		t.Errorf("blocks[3].text = %q, want %q", blocks[3].text, "before\tafter_tab\nafter_br")
 	}
-	if blocks[4].text != "link text" {
-		t.Errorf("blocks[4].text = %q, want %q", blocks[4].text, "link text")
+	if blocks[4].text != "[link text](https://example.com)" {
+		t.Errorf("blocks[4].text = %q, want %q（2026-12-14 对齐 markitdown：超链接保 [text](target)）", blocks[4].text, "[link text](https://example.com)")
 	}
 	if blocks[5].text != "plain paragraph" {
 		t.Errorf("blocks[5].text = %q, want %q", blocks[5].text, "plain paragraph")
@@ -125,9 +125,9 @@ func summarizeBlocks(blocks []docxBlock) []string {
 
 // TestDocxTableMerge 测试合并单元格展开：vMerge 纵向回填 + gridSpan 横向重复。
 // 黄金基准（python-docx row.cells 实测，fixture_word.golden.json 表格行）：
-// vMerge 表续格输出哨兵占位（2026-12-12 对齐 WeKnora anydoc 折叠口径——
-// 合并区不再按行重复 master 文本；markdown 出口哨兵转空串/整行丢弃）；
-// gridSpan 表第二行输出 ["span2","span2","c2"]（横向重复）。
+// vMerge 表续格回填所在列上方最近 master 文本（2026-12-14 拍板对齐 WeKnora
+// markitdown 实际输出 / fill_vertical_merged_cells_docx——此前折叠哨兵口径
+// 作废）；gridSpan 表第二行输出 ["span2","span2","c2"]（横向重复）。
 func TestDocxTableMerge(t *testing.T) {
 	dm, err := loadDocxModel("testdata/fixture_word.docx")
 	if err != nil {
@@ -140,8 +140,8 @@ func TestDocxTableMerge(t *testing.T) {
 	if len(vm) != 2 {
 		t.Fatalf("vMerge 表行数 = %d, want 2", len(vm))
 	}
-	if vm[0][0] != "master" || vm[1][0] != vMergeContCell {
-		t.Errorf("vMerge r0c0=%q r1c0=%q, want master/续格哨兵（折叠口径）", vm[0][0], vm[1][0])
+	if vm[0][0] != "master" || vm[1][0] != "master" {
+		t.Errorf("vMerge r0c0=%q r1c0=%q, want master/master（续格回填 master 文本）", vm[0][0], vm[1][0])
 	}
 	if vm[0][1] != "r0c1" || vm[1][1] != "r1c1" {
 		t.Errorf("vMerge 右列 = %q/%q, want r0c1/r1c1", vm[0][1], vm[1][1])
@@ -271,5 +271,110 @@ func TestDocxExtractImages_坏图跳过(t *testing.T) {
 	}
 	if !strings.Contains(images[0], "img_0.png") {
 		t.Errorf("好图命名应接续 img_0（跳过不占号）, got %q", images[0])
+	}
+}
+
+// TestDocxRunsBoldAndAnchorLink 测试 run 级格式提取（2026-12-14 对齐 WeKnora
+// markitdown 实际输出）：粗体 run 合并包 **、锚点超链接 [text](#anchor)、
+// pPr 内 w:b 不误入粗体。合成 docx 直驱 loadDocxModel。
+func TestDocxRunsBoldAndAnchorLink(t *testing.T) {
+	body := `<w:body>` +
+		// ① 粗体 run 碎片合并：两个连续粗体 run + 尾部普通 run
+		`<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>任务</w:t></w:r>` +
+		`<w:r><w:rPr><w:b w:val="true"/></w:rPr><w:t>编号</w:t></w:r>` +
+		`<w:r><w:t>说明</w:t></w:r></w:p>` +
+		// ② w:val="false" 粗体关闭 + 纯空白粗体不包裹
+		`<w:p><w:r><w:rPr><w:b w:val="false"/></w:rPr><w:t>非粗体</w:t></w:r>` +
+		`<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve"> </w:t></w:r></w:p>` +
+		// ③ 锚点超链接（TOC 形态）
+		`<w:p><w:hyperlink w:anchor="_Toc123"><w:r><w:t>目次 III</w:t></w:r></w:hyperlink></w:p>` +
+		// ④ pPr 内 w:b（段落标记属性）不得误入粗体
+		`<w:p><w:pPr><w:rPr><w:b/></w:rPr></w:pPr><w:r><w:t>普通段落</w:t></w:r></w:p>` +
+		`</w:body>`
+	dir := t.TempDir()
+	path := dir + "/fmt.docx"
+	if err := writeMinimalDocx(path, body); err != nil {
+		t.Fatalf("writeMinimalDocx: %v", err)
+	}
+	dm, err := loadDocxModel(path)
+	if err != nil {
+		t.Fatalf("loadDocxModel: %v", err)
+	}
+	blocks := dm.parseBlocks()
+	if len(blocks) != 4 {
+		t.Fatalf("blocks = %d, want 4: %v", len(blocks), summarizeBlocks(blocks))
+	}
+	if got := blocks[0].text; got != "**任务编号**说明" {
+		t.Errorf("粗体碎片合并 = %q, want %q", got, "**任务编号**说明")
+	}
+	if got := blocks[1].text; got != "非粗体 " {
+		t.Errorf("粗体关闭+空白粗体 = %q, want %q（w:val=false 关闭；纯空白不包裹）", got, "非粗体 ")
+	}
+	if got := blocks[2].text; got != "[目次 III](#_Toc123)" {
+		t.Errorf("锚点超链接 = %q, want %q", got, "[目次 III](#_Toc123)")
+	}
+	if got := blocks[3].text; got != "普通段落" {
+		t.Errorf("pPr 内 w:b 守卫 = %q, want %q（不得整段粗体）", got, "普通段落")
+	}
+}
+
+// TestDocxTableVMergeFill 多行纵向合并传播：续格逐行回填所在列 master 文本，
+// 合并行不再丢弃（对齐 WeKnora fill_vertical_merged_cells_docx）。
+func TestDocxTableVMergeFill(t *testing.T) {
+	body := `<w:body><w:tbl><w:tr>` +
+		`<w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>字段A</w:t></w:r></w:p></w:tc>` +
+		`<w:tc><w:p><w:r><w:t>r0c1</w:t></w:r></w:p></w:tc>` +
+		`</w:tr><w:tr>` +
+		`<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>` +
+		`<w:tc><w:p><w:r><w:t>r1c1</w:t></w:r></w:p></w:tc>` +
+		`</w:tr><w:tr>` +
+		`<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>` +
+		`<w:tc><w:p><w:r><w:t>r2c1</w:t></w:r></w:p></w:tc>` +
+		`</w:tr></w:tbl></w:body>`
+	dir := t.TempDir()
+	path := dir + "/vm.docx"
+	if err := writeMinimalDocx(path, body); err != nil {
+		t.Fatalf("writeMinimalDocx: %v", err)
+	}
+	dm, err := loadDocxModel(path)
+	if err != nil {
+		t.Fatalf("loadDocxModel: %v", err)
+	}
+	blocks := dm.parseBlocks()
+	if len(blocks) != 1 || blocks[0].kind != "table" {
+		t.Fatalf("blocks = %v, want 1 table", summarizeBlocks(blocks))
+	}
+	rows := blocks[0].rows
+	if len(rows) != 3 {
+		t.Fatalf("行数 = %d, want 3（合并行不再丢弃）", len(rows))
+	}
+	for i, want := range []string{"字段A", "字段A", "字段A"} {
+		if rows[i][0] != want {
+			t.Errorf("rows[%d][0] = %q, want %q（逐行回填传播）", i, rows[i][0], want)
+		}
+	}
+	if rows[0][1] != "r0c1" || rows[1][1] != "r1c1" || rows[2][1] != "r2c1" {
+		t.Errorf("右列 = %v, want [r0c1 r1c1 r2c1]", rows)
+	}
+}
+
+// TestRenderDocxRuns渲染规则 renderDocxRuns 纯函数分支覆盖。
+func TestRenderDocxRuns渲染规则(t *testing.T) {
+	cases := []struct {
+		runs []docxTextRun
+		want string
+	}{
+		{nil, ""},
+		{[]docxTextRun{{Text: "plain"}}, "plain"},
+		{[]docxTextRun{{Text: "a", Bold: true}, {Text: "b", Bold: true}}, "**ab**"},
+		{[]docxTextRun{{Text: "a", Bold: true}, {Text: "b"}}, "**a**b"},
+		{[]docxTextRun{{Text: " ", Bold: true}}, " "},           // 纯空白不包裹
+		{[]docxTextRun{{Text: "t", Link: "#a"}}, "[t](#a)"},     // 链接
+		{[]docxTextRun{{Text: "\n"}, {Text: "x", Bold: true}}, "\n**x**"},
+	}
+	for _, c := range cases {
+		if got := renderDocxRuns(c.runs); got != c.want {
+			t.Errorf("renderDocxRuns(%v) = %q, want %q", c.runs, got, c.want)
+		}
 	}
 }

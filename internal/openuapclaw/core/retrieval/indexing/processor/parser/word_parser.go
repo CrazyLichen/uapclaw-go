@@ -289,29 +289,23 @@ func paragraphToMarkdown(text, styleName string, outlineLvl int) string {
 	return text
 }
 
-// tableToMarkdown 对齐 Python _table_to_markdown。
-// 首行表头 + "---" 分隔 + cell strip + "\|" 转义 + 尾空行。
-// Python: word_parser.py _table_to_markdown
-// cell 内多段落换行折叠为单空格——对齐 WeKnora docx_parser._gfm_cell_text
-// 的 \s+→' ' 语义（openjiuwen 原实现保留裸 \n 会折断 md 表格行，31.5 系列
-// KB 质量对齐目标为 WeKnora；已知偏差：esc 出口折叠空白，Python 符号
-// word_parser.py:25）。
+// tableToMarkdown 对齐 WeKnora markitdown 实际输出形态（2026-12-14 拍板
+// P0 对齐，回收 31.5 时代 `<br>` 口径）：
+//   - esc：cell 文本空白折叠（\s+→' '，cell 内换行折为空格）+ "|" 转义——
+//     对齐 WeKnora docx_parser._gfm_cell_text 与 markitdown 双侧（此前
+//     多段落/软换行折 `<br>` 会在 BM25 倒排引入 br 噪声词）；
+//   - 粗体保留由模型层 run 解析注入（docxTextRun.Bold → **text**，
+//     对齐 markitdown `**序号**` 表头形态；Python word_parser.py 真相源
+//     无此语义，属 WeKnora 质量对齐登记偏差，2026-12-14 用户拍板）。
+// Python: word_parser.py _table_to_markdown（结构骨架）
 func tableToMarkdown(rows [][]string) string {
 	if len(rows) == 0 {
 		return ""
 	}
-	// esc cell 文本转 GFM 单元格：多段落（\n 分隔）→ "<br>" join（2026-12-12
-	// 对齐 WeKnora anydoc/markitdown 口径——合并单元格竖排内容单行化，表格
-	// 行数收敛）；段内空白折叠 + "|" 转义同前。
+	// esc cell 文本转 GFM 单元格：空白折叠（换行折叠为单空格，单元格
+	// 保持单列）+ "|" 转义。
 	esc := func(c string) string {
-		if c == vMergeContCell {
-			return ""
-		}
-		segs := strings.Split(c, "\n")
-		for i, seg := range segs {
-			segs[i] = strings.ReplaceAll(wsCollapse.ReplaceAllString(strings.TrimSpace(seg), " "), "|", "\\|")
-		}
-		return strings.Join(segs, "<br>")
+		return strings.ReplaceAll(wsCollapse.ReplaceAllString(strings.TrimSpace(c), " "), "|", "\\|")
 	}
 	var lines []string
 	head := make([]string, len(rows[0]))

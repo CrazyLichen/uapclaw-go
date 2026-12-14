@@ -79,68 +79,223 @@ const (
 	docxStylesRelKey = "__styles__"
 )
 
-// vMergeContCell vMerge 续格占位哨兵（parseTableBlock 行内标记，
-// tr 收尾/表尾清洗，不进入最终 markdown）。
-const vMergeContCell = "\x00VM"
+// docxTextRun run 级文本段（2026-12-14 对齐 WeKnora markitdown 实际输出：
+// 粗体 run 包 **、超链接保 [text](target)；此前纯文本提取丢失两 类格式）。
+// Link 非空 = 该段整体是一个超链接（anchor → "#anchor"、外链 → rels target）。
+type docxTextRun struct {
+	// Text run 文本（w:t/w:tab/w:br 语义；br → "\n"、tab → "\t"）
+	Text string
+	// Bold 直接 run 粗体（w:rPr/w:b 且 val 非 false/0/off；不做样式继承解析）
+	Bold bool
+	// Link 超链接目标（空 = 普通文本段）
+	Link string
+}
+
+// docxRunsBuilder 流式 run 收集器（parseParagraphBlock/parseTableBlock 共用）。
+// 事件接口对应 w:r/w:b/w:hyperlink 生命周期；flushRun 按 run 边界切段，
+// 相邻同格式段在 renderDocxRuns 出口合并（docx run 常按拼写检查/格式编辑
+// 碎片化，逐 run 包 ** 会产出 **任务**​**编号** 连缀噪声）。
+type docxRunsBuilder struct {
+	// runs 已收段（含中性的 tab/br 分隔段）
+	runs []docxTextRun
+	// cur 当前 run 的累积文本
+	cur strings.Builder
+	// curBold 当前 run 是否粗体（w:rPr/w:b 直属；pPr 内的 b 不计入——由
+	// 调用方 inRun 守卫）
+	curBold bool
+	// link 当前超链接目标（"" = 不在链接内）
+	link string
+	// linkStart 链接起始段下标（endLink 时回卷合并）
+	linkStart int
+	// inLink 是否在 w:hyperlink 内
+	inLink bool
+}
+
+// startRun 进入新 w:r（重置粗体状态）。
+func (b *docxRunsBuilder) startRun() {
+	b.flushRun()
+	b.curBold = false
+}
+
+// setBold 处理 w:b（w:val 缺省 = 粗体；false/0/off = 非粗体）。
+func (b *docxRunsBuilder) setBold(te xml.StartElement) {
+	val := ""
+	for _, a := range te.Attr {
+		if a.Name.Local == "val" {
+			val = a.Value
+		}
+	}
+	b.curBold = val != "false" && val != "0" && val != "off"
+}
+
+// addText 追加 w:t 文本（按当前 run 格式）。
+func (b *docxRunsBuilder) addText(s string) { b.cur.WriteString(s) }
+
+// addNeutral 追加中性分隔（tab → "\t"、br → "\n"）——独占一段不带粗体，
+// 避免粗体包裹吞掉分隔符。
+func (b *docxRunsBuilder) addNeutral(s string) {
+	b.flushRun()
+	b.runs = append(b.runs, docxTextRun{Text: s})
+}
+
+// addBreak cell 内段落分隔（原 cellText "\n" 语义）。
+func (b *docxRunsBuilder) addBreak() {
+	if b.hasContent() {
+		b.addNeutral("\n")
+	}
+}
+
+// hasContent 是否已有任何文本段。
+func (b *docxRunsBuilder) hasContent() bool {
+	return b.cur.Len() > 0 || len(b.runs) > 0
+}
+
+// startLink 进入 w:hyperlink（target 已由调用方解析：anchor → "#anchor"、
+// r:id → rels target）。
+func (b *docxRunsBuilder) startLink(target string) {
+	b.flushRun()
+	b.inLink, b.link, b.linkStart = true, target, len(b.runs)
+}
+
+// endLink 离开 w:hyperlink：链接内各段合并为单 Link 段（内层文本保留粗体
+// 标记；markitdown TOC 输出为纯文本，粗体链接罕见，保留内层格式无损）。
+func (b *docxRunsBuilder) endLink() {
+	b.flushRun()
+	if !b.inLink {
+		return
+	}
+	inner := renderDocxRuns(b.runs[b.linkStart:])
+	b.runs = append(b.runs[:b.linkStart], docxTextRun{Text: inner, Link: b.link})
+	b.inLink, b.link = false, ""
+}
+
+// flushRun 收束当前 run 文本段。
+func (b *docxRunsBuilder) flushRun() {
+	if b.cur.Len() == 0 {
+		return
+	}
+	t := b.cur.String()
+	b.cur.Reset()
+	b.runs = append(b.runs, docxTextRun{Text: t, Bold: b.curBold})
+}
+
+// render 收束并渲染为 markdown 文本。
+func (b *docxRunsBuilder) render() string {
+	b.flushRun()
+	return renderDocxRuns(b.runs)
+}
+
+// renderDocxRuns 段列表渲染：相邻同 (Bold, Link) 段合并；Link 段 →
+// [text](target)；Bold 段 → **text**（纯空白文本不包裹，避免 ** ** 噪声）。
+func renderDocxRuns(runs []docxTextRun) string {
+	var out strings.Builder
+	for i := 0; i < len(runs); {
+		j := i
+		for j < len(runs) && runs[j].Bold == runs[i].Bold && runs[j].Link == runs[i].Link {
+			j++
+		}
+		var text strings.Builder
+		for k := i; k < j; k++ {
+			text.WriteString(runs[k].Text)
+		}
+		t := text.String()
+		switch {
+		case runs[i].Link != "":
+			out.WriteString("[" + t + "](" + runs[i].Link + ")")
+		case runs[i].Bold && strings.TrimSpace(t) != "":
+			out.WriteString("**" + t + "**")
+		default:
+			out.WriteString(t)
+		}
+		i = j
+	}
+	return out.String()
+}
+
+// hyperlinkTarget 解析 w:hyperlink 目标：w:anchor → "#anchor"（文档内锚，
+// markitdown TOC 形态）；r:id → rels 表 target（外链 URL）；都缺 = 空串
+// （空目标按普通文本渲染）。
+func (dm *docxModel) hyperlinkTarget(te xml.StartElement) string {
+	anchor, rID := "", ""
+	for _, a := range te.Attr {
+		switch a.Name.Local {
+		case "anchor":
+			anchor = a.Value
+		case "id":
+			rID = a.Value
+		}
+	}
+	if anchor != "" {
+		return "#" + anchor
+	}
+	if rID != "" {
+		return dm.rels[rID]
+	}
+	return ""
+}
 
 // parseTableBlock 消费一个 w:tbl 元素到结束，产出网格展开的表格块。
 // 对齐 python-docx Table.rows → row.cells 语义：
 //   - gridSpan：cell 横向重复 N 次（同内容）
 //   - vMerge restart：本格是纵向合并 master 起点
-//   - vMerge 续格（无 val 或 val="continue"）：内容视为空，回填所在列
-//     上方最近 master 的已拼装文本（python-docx CT_Tc 跨行合并语义：
-//     续格 cell 与 master 指向同一 tc 元素，读出即 master 文本）
+//   - vMerge 续格（无 val 或 val="continue"）：回填所在列上方最近 master
+//     的已拼装文本（python-docx「续格 cell 与 master 指向同一 tc」+ WeKnora
+//     fill_vertical_merged_cells_docx 同款填充语义，2026-12-14 拍板对齐
+//     markitdown 实际输出——此前折叠哨兵口径作废）
 func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) docxBlock {
 	_ = start // w:tbl 起始无属性消费
 	blk := docxBlock{kind: "table"}
 	// 行级状态
 	var rows [][]string
 	var curRow []string
+	// 上一已保留行的格文本（vMerge 续格回填源）
+	var prevRow []string
 	// 列位置跟踪（gridSpan 展开后）
 	curCol := 0
 
 	depth := 1
 	// cell 级状态
-	var cellText strings.Builder
+	var rb *docxRunsBuilder
 	var gridSpan int
 	var vMergeVal string
 	var hasVMerge bool
+	var inRun bool
 	inCell := false
 
 	endCell := func() {
 		if !inCell {
 			return
 		}
-		text := cellText.String()
+		text := ""
+		if rb != nil {
+			text = rb.render()
+		}
 		span := gridSpan
 		if span < 1 {
 			span = 1
 		}
 		if hasVMerge && vMergeVal != "restart" {
-			// vMerge 续格：占位哨兵（2026-12-12 对齐 WeKnora anydoc 口径——
-			// 合并区域折叠为一格，不再按行重复 master 文本；整行全续格时
-			// 由 tr 收尾整行丢弃）。python-docx「续格读出即 master 文本」
-			// 的重复语义不移植（已登记偏差，回收条件=上游改口径）。
+			// vMerge 续格：回填所在列上方最近 master 文本（越界列回空串）
+			val := ""
+			if curCol < len(prevRow) {
+				val = prevRow[curCol]
+			}
 			for i := 0; i < span; i++ {
-				curRow = append(curRow, vMergeContCell)
+				curRow = append(curRow, val)
+				curCol++
+			}
+		} else {
+			for i := 0; i < span; i++ {
+				curRow = append(curRow, text)
 			}
 			curCol += span
-			inCell = false
-			cellText.Reset()
-			gridSpan = 0
-			vMergeVal = ""
-			hasVMerge = false
-			return
 		}
-		for i := 0; i < span; i++ {
-			curRow = append(curRow, text)
-		}
-		curCol += span
 		inCell = false
-		cellText.Reset()
+		rb = nil
 		gridSpan = 0
 		vMergeVal = ""
 		hasVMerge = false
+		inRun = false
 	}
 
 	for {
@@ -158,10 +313,11 @@ func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) d
 			case "tc":
 				endCell()
 				inCell = true
-				cellText.Reset()
+				rb = &docxRunsBuilder{}
 				gridSpan = 0
 				vMergeVal = ""
 				hasVMerge = false
+				inRun = false
 			case "gridSpan":
 				for _, a := range te.Attr {
 					if a.Name.Local == "val" {
@@ -171,11 +327,22 @@ func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) d
 					}
 				}
 			case "p":
-				// cell 内新段落：python-docx Cell.text = "\n".join(段落文本)——
-				// 多段落 cell 逐段换行分隔（此前无分隔连写，URI 模板与真实
-				// URI 粘连成一段，WeKnora/openjiuwen 双侧均为换行语义）
-				if inCell && cellText.Len() > 0 {
-					cellText.WriteString("\n")
+				// cell 内新段落：python-docx Cell.text = "\n".join(段落文本)
+				if inCell {
+					rb.addBreak()
+				}
+			case "r":
+				if inCell {
+					inRun = true
+					rb.startRun()
+				}
+			case "b":
+				if inCell && inRun {
+					rb.setBold(te)
+				}
+			case "hyperlink":
+				if inCell {
+					rb.startLink(dm.hyperlinkTarget(te))
 				}
 			case "vMerge":
 				hasVMerge = true
@@ -188,37 +355,37 @@ func (dm *docxModel) parseTableBlock(dec *xml.Decoder, start xml.StartElement) d
 				if inCell {
 					if txt, err := dec.Token(); err == nil {
 						if cd, ok := txt.(xml.CharData); ok {
-							cellText.Write(cd)
+							rb.addText(string(cd))
 						}
 					}
 				}
 			case "tab":
 				if inCell {
-					cellText.WriteString("\t")
+					rb.addNeutral("\t")
 				}
 			case "br":
 				if inCell {
-					cellText.WriteString("\n")
+					rb.addNeutral("\n")
 				}
 			}
 		case xml.EndElement:
 			depth--
 			switch te.Name.Local {
+			case "r":
+				if inCell {
+					inRun = false
+					rb.flushRun()
+				}
+			case "hyperlink":
+				if inCell {
+					rb.endLink()
+				}
 			case "tc":
 				endCell()
 			case "tr":
 				if curRow != nil {
-					// 整行全为 vMerge 续格占位 → 整行丢弃（合并区折叠）
-					allCont := true
-					for _, c := range curRow {
-						if c != vMergeContCell {
-							allCont = false
-							break
-						}
-					}
-					if !allCont {
-						rows = append(rows, curRow)
-					}
+					rows = append(rows, curRow)
+					prevRow = append([]string(nil), curRow...)
 					curRow = nil
 				}
 			case "tbl":
@@ -596,17 +763,20 @@ func (dm *docxModel) parseBlocks() []docxBlock {
 }
 
 // parseParagraphBlock 消费一个 w:p 元素到结束，产出段落块。
-// 同遍历完成三件事：text 拼装（w:t/w:tab/w:br/hyperlink 子 runs——
-// 对齐 python-docx paragraph.text：hyperlink 内 w:t 同样计入）、
-// styleID 提取（w:pStyle）、paraXML 重建（EncodeToken 重建原始字节，
-// 保证图片提取时能对 paraXML 再跑一次独立 xml.Decoder 找 a:blip）。
+// 同遍历完成四件事：text 拼装（run 级收集——粗体包 **、hyperlink 保
+// [text](target)，2026-12-14 对齐 WeKnora markitdown 实际输出）、
+// styleID 提取（w:pStyle）、outlineLvl 提取、paraXML 重建（EncodeToken
+// 重建原始字节，保证图片提取时能对 paraXML 再跑一次独立 xml.Decoder 找
+// a:blip）。
 func (dm *docxModel) parseParagraphBlock(dec *xml.Decoder, start xml.StartElement) docxBlock {
 	blk := docxBlock{kind: "para", outlineLvl: -1}
 	var buf bytes.Buffer
 	enc := xml.NewEncoder(&buf)
 	_ = enc.EncodeToken(start)
-	// 段落深度（1 = w:p 自身）
+	rb := &docxRunsBuilder{}
+	// 段落深度（1 = w:p 自身）；inRun 守卫 pPr 内的 w:b 误入粗体状态
 	depth := 1
+	inRun := false
 	for {
 		tok, err := dec.Token()
 		if err != nil {
@@ -632,27 +802,44 @@ func (dm *docxModel) parseParagraphBlock(dec *xml.Decoder, start xml.StartElemen
 						}
 					}
 				}
+			case "r":
+				inRun = true
+				rb.startRun()
+			case "b":
+				if inRun {
+					rb.setBold(te)
+				}
+			case "hyperlink":
+				rb.startLink(dm.hyperlinkTarget(te))
 			case "t":
 				// 文本节点：读 CharData（w:t 是叶子，StartElement 后紧跟
 				// CharData 再 EndElement；空 <w:t></w:t> 时 cd 断言失败不追加，
 				// 由通用 EndElement 分支处理闭合）
 				if txt, err := dec.Token(); err == nil {
 					if cd, ok := txt.(xml.CharData); ok {
-						blk.text += string(cd)
+						rb.addText(string(cd))
 						_ = enc.EncodeToken(cd)
 					}
 				}
 			case "tab":
-				blk.text += "\t"
+				rb.addNeutral("\t")
 			case "br":
-				blk.text += "\n"
+				rb.addNeutral("\n")
 			}
 		case xml.EndElement:
 			depth--
 			_ = enc.EncodeToken(te)
+			switch te.Name.Local {
+			case "r":
+				inRun = false
+				rb.flushRun()
+			case "hyperlink":
+				rb.endLink()
+			}
 			if depth == 0 {
 				_ = enc.Flush()
 				blk.paraXML = buf.Bytes()
+				blk.text = rb.render()
 				// 样式名解析（BabelFish UI 名）
 				blk.styleUI = dm.styleUI(blk.styleID)
 				return blk
