@@ -163,6 +163,10 @@ type ChunkerConfig struct {
 	EnableParentChild bool `json:"enable_parent_child"`
 	// ParentChunkSize 父块大小（0=4096 对齐 WeKnora 默认）
 	ParentChunkSize int `json:"parent_chunk_size,omitempty"`
+	// ChildChunkSize 子块尺寸（WeKnora chunkingConfig childChunkSize 对齐；
+	// 0 = 未配 → 切分器回落默认 384——2026-12-14 对拍确认 WeKnora 生产链
+	// 子块默认 384，此前误传 ChunkSize 作子块尺寸）
+	ChildChunkSize int `json:"child_chunk_size,omitempty"`
 	// Separators 递归切分分隔符集（WeKnora chunkingConfig.separators 对齐；
 	// 空 = 切分器默认 ["\n\n","\n","。"）
 	Separators []string `json:"separators,omitempty"`
@@ -295,6 +299,9 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	cfg.Chunker.EnableParentChild = parsed.Chunker.EnableParentChild
 	if parsed.Chunker.ParentChunkSize > 0 {
 		cfg.Chunker.ParentChunkSize = parsed.Chunker.ParentChunkSize
+	}
+	if parsed.Chunker.ChildChunkSize > 0 {
+		cfg.Chunker.ChildChunkSize = parsed.Chunker.ChildChunkSize
 	}
 	if parsed.Chunker.ChunkOverlap > 0 {
 		cfg.Chunker.ChunkOverlap = parsed.Chunker.ChunkOverlap
