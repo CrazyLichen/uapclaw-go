@@ -222,7 +222,8 @@ func DownloadHTTPObjectToPath(uri, destinationPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	// Close 的返回值无消费方，显式忽略以满足 errcheck
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("http download failed: %s status=%d", uri, resp.StatusCode)
 	}
@@ -243,7 +244,8 @@ func ReadHTTPText(uri string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	// Close 的返回值无消费方，显式忽略以满足 errcheck
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("http read failed: %s status=%d", uri, resp.StatusCode)
 	}
