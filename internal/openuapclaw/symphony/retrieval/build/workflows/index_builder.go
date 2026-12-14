@@ -5,6 +5,7 @@ package workflows
 // 包直调无别名层。
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -175,7 +176,8 @@ func buildAndMaybeUploadS3(outputValue, localOutputDir, tempPrefix string, facto
 		if err != nil {
 			return "", err
 		}
-		defer os.RemoveAll(tmpDir)
+		// 清理失败无恢复路径，显式忽略以满足 errcheck
+		defer func() { _ = os.RemoveAll(tmpDir) }()
 		materializedOutputDir := filepath.Join(tmpDir, "index")
 		runner, err := factory(materializedOutputDir)
 		if err != nil {
@@ -186,7 +188,7 @@ func buildAndMaybeUploadS3(outputValue, localOutputDir, tempPrefix string, facto
 		}
 		var uploadErr error
 		timer.RunPhase("upload_s3_output", func() {
-			uploadErr = shared.UploadLocalDirToS3(nil, materializedOutputDir, outputValue)
+			uploadErr = shared.UploadLocalDirToS3(context.TODO(), materializedOutputDir, outputValue)
 		})
 		if uploadErr != nil {
 			return "", uploadErr

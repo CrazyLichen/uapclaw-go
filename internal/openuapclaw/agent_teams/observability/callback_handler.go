@@ -1976,7 +1976,7 @@ func fieldOf(value any, name string) any {
 		return m[name]
 	}
 	rv := reflect.ValueOf(value)
-	if rv.Kind() == reflect.Ptr {
+	if rv.Kind() == reflect.Pointer {
 		rv = rv.Elem()
 	}
 	if rv.Kind() != reflect.Struct {
@@ -2105,7 +2105,7 @@ func serializeToolCalls(toolCalls any) string {
 		if rv.Len() == 0 {
 			return ""
 		}
-	case reflect.Ptr, reflect.Struct:
+	case reflect.Pointer, reflect.Struct:
 		if rv.IsZero() {
 			return ""
 		}

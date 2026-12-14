@@ -66,7 +66,7 @@ func MaterializeExistingIndexDir(baseIndexDir, cacheNamespace string) (string, e
 	if shared.IsS3URI(raw) {
 		// 对齐 materialize_s3_dir(raw, cache_namespace=...)：相对路径清单
 		// 由 S3 端列出（空表交由 shared 层枚举）
-		return shared.MaterializeS3Dir(nil, raw, nil, cacheNamespace)
+		return shared.MaterializeS3Dir(context.TODO(), raw, nil, cacheNamespace)
 	}
 	abs, err := filepath.Abs(baseIndexDir)
 	if err != nil {
@@ -255,7 +255,8 @@ func SafeExtractZip(zipPath, targetDir string) error {
 	if err != nil {
 		return err
 	}
-	defer reader.Close()
+	// Close 失败无恢复路径，显式忽略以满足 errcheck
+	defer func() { _ = reader.Close() }()
 	targetRoot, err := filepath.Abs(targetDir)
 	if err != nil {
 		return err
@@ -285,12 +286,14 @@ func SafeExtractZip(zipPath, targetDir string) error {
 		}
 		dst, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, member.Mode())
 		if err != nil {
-			src.Close()
+			// 出错路径的清理失败可容忍
+			_ = src.Close()
 			return err
 		}
 		_, err = io.Copy(dst, src)
-		src.Close()
-		dst.Close()
+		// 收尾关闭失败由 Copy 的错误与短写兜底，显式忽略
+		_ = src.Close()
+		_ = dst.Close()
 		if err != nil {
 			return err
 		}
@@ -331,7 +334,8 @@ func MaterializeItemDirsForScan(itemPaths []string, itemType string) (string, []
 	}
 	resolved, err := ResolveMaterializedItemPaths(itemPaths, tmpDir, itemType)
 	if err != nil {
-		os.RemoveAll(tmpDir)
+		// 清理失败可容忍
+		_ = os.RemoveAll(tmpDir)
 		return "", nil, err
 	}
 	return tmpDir, resolved, nil

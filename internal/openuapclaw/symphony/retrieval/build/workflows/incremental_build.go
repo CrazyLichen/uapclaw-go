@@ -51,14 +51,12 @@ func NewIncrementalIndexBuildWorkflow(itemPaths []string, outputDir string, reso
 		return nil, err
 	}
 	copiedScanned := map[string]map[string]any{}
-	if addedScannedSkills != nil {
-		for k, v := range addedScannedSkills {
-			entry := map[string]any{}
-			for kk, vv := range v {
-				entry[kk] = vv
-			}
-			copiedScanned[k] = entry
+	for k, v := range addedScannedSkills {
+		entry := map[string]any{}
+		for kk, vv := range v {
+			entry[kk] = vv
 		}
+		copiedScanned[k] = entry
 	}
 	return &IncrementalIndexBuildWorkflow{
 		IndexBuildWorkflow: base,
@@ -272,7 +270,8 @@ func (w *IncrementalIndexBuildWorkflow) scanAddedSkills() (map[string]map[string
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmpDir)
+	// 清理失败无恢复路径，显式忽略以满足 errcheck
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 	resolvedItemPaths, err := ResolveMaterializedItemPaths(w.addedPaths, tmpDir, w.itemType)
 	if err != nil {
 		return nil, err

@@ -86,7 +86,7 @@ func errorTypeName(err error) string {
 	if t == nil {
 		return "error"
 	}
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t.Name() != "" {

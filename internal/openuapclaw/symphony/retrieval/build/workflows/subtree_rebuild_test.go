@@ -11,9 +11,6 @@ import (
 
 // TestIsDescendantCid 后代判定
 func TestIsDescendantCid(t *testing.T) {
-	if !IsDescendantCid("a.b.c", "a") || !IsDescendantCid("a.b", "a.b") == false {
-		// 自身不算后代
-	}
 	if IsDescendantCid("a.b", "a.b") {
 		t.Fatal("自身不应算后代")
 	}

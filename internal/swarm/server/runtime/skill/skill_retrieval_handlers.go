@@ -285,7 +285,7 @@ func (sm *SkillManager) HandleSkillsRetrievalIndexBuild(ctx context.Context, par
 				"threshold; no taxonomy build is needed.",
 		}, nil
 	}
-	rawForce, _ := params["force"]
+	rawForce := params["force"]
 	force := false
 	switch v := rawForce.(type) {
 	case bool:
@@ -352,7 +352,8 @@ func (sm *SkillManager) HandleSkillsRetrievalSearch(ctx context.Context, params 
 	if err != nil {
 		return nil, err
 	}
-	commandResult, err := toolkit.SkillIndex(map[string]any{
+	// 错误经由 detailed["error"] 判定成功位，此处显式忽略
+	commandResult, _ := toolkit.SkillIndex(map[string]any{
 		"operation": "search",
 		"query":     query,
 		"paths":     []string{"/"},

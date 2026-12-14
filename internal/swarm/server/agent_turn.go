@@ -52,7 +52,8 @@ func (m metadataTurnSession) UpdateState(data map[string]any) {
 	for k := range data {
 		keys = append(keys, k)
 	}
-	swsession.WriteSessionMetadata(swsession.GetSessionsDir(), m.sessionID, metadata, swsession.MetadataWriteOptions{
+	// 写失败无恢复路径，显式忽略以满足 errcheck
+	_ = swsession.WriteSessionMetadata(swsession.GetSessionsDir(), m.sessionID, metadata, swsession.MetadataWriteOptions{
 		MergeFields: keys,
 	})
 }

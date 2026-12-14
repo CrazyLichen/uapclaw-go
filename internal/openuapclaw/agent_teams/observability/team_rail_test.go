@@ -71,8 +71,8 @@ func assertSpanAttrString(t *testing.T, span trace.Span, key, want string) {
 	}
 	for _, kv := range ro.Attributes() {
 		if string(kv.Key) == key {
-			if kv.Value.Emit() != want {
-				t.Fatalf("%s = %q, want %q", key, kv.Value.Emit(), want)
+			if kv.Value.String() != want {
+				t.Fatalf("%s = %q, want %q", key, kv.Value.String(), want)
 			}
 			return
 		}
@@ -101,7 +101,7 @@ func TestTeamObservabilityRail_装饰park与collect(t *testing.T) {
 	}
 	got := map[string]string{}
 	for _, kv := range raw.DecorationAttributes() {
-		got[string(kv.Key)] = kv.Value.Emit()
+		got[string(kv.Key)] = kv.Value.String()
 	}
 	if got["agentteam.agent.id"] != "alpha_alice" {
 		t.Fatalf("agent.id = %q, want alpha_alice", got["agentteam.agent.id"])

@@ -102,7 +102,7 @@ func goAttrMap(t *testing.T, stub sdktrace.ReadOnlySpan) map[string]map[string]a
 		case attribute.BOOL:
 			out[string(kv.Key)] = map[string]any{"boolValue": kv.Value.AsBool()}
 		default:
-			out[string(kv.Key)] = map[string]any{"stringValue": kv.Value.Emit()}
+			out[string(kv.Key)] = map[string]any{"stringValue": kv.Value.String()}
 		}
 	}
 	return out

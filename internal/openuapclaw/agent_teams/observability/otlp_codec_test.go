@@ -230,7 +230,8 @@ func mapBrandValue(v any) any {
 // isKeyLike 尾缀是否为键形状。
 func isKeyLike(rest string) bool {
 	for _, r := range rest {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '_') {
+		// De Morgan 展开：不在 [a-z0-9._] 内即非键字符
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '.' && r != '_' {
 			return false
 		}
 	}

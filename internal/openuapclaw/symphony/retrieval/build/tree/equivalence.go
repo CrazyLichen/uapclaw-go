@@ -487,7 +487,7 @@ func mergeCandidateCompletion(groups map[string]any, completion map[string][]str
 // validateCandidateResponse 校验候选应答（对齐 _validate_candidate_response）。
 func validateCandidateResponse(payload map[string]any, expectedRefs map[string]bool) map[string]any {
 	groups, _ := payload["groups"].(map[string]any)
-	if groups == nil || len(groups) == 0 {
+	if len(groups) == 0 {
 		equivalenceRaise(nil, fmt.Errorf("Equivalence candidate response must contain non-empty groups"))
 	}
 	coveredRefs := map[string]bool{}
