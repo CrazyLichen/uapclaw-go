@@ -554,7 +554,16 @@ func WriteSessionMetadata(sessionsDir, sessionID string, meta map[string]any, op
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(metaPath, data, 0o644)
+	// 原子写（tmp+rename）：os.WriteFile 先截断后写，不持 metadataFileMu 的
+	// 读方（如 GetSessionModelSelection 的请求级模型解析）会读到半截 JSON——
+	// 实测触发 "unexpected end of JSON input"，模型选择解析失败回退默认模型。
+	// Python 读端持 _FILE_LOCK 且事件循环内同步读写不交错，无此窗口；
+	// Go 读链分散且不持锁，落盘必须对读端原子可见。
+	tmpPath := metaPath + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, metaPath)
 }
 
 // defaultMetadataWriteOptions 默认保留策略，对齐 Python _MetadataWriteOptions 缺省值：

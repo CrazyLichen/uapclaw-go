@@ -359,11 +359,9 @@ func (r *runSpanContext) record(ev *swruntime.RuntimeEvent) {
 // output= "".join(collected_content)，exception/error_type 为运行失败）。
 func (r *runSpanContext) close(events []*swruntime.RuntimeEvent, err error) {
 	if r == nil || r.closed {
-		println("DEBUG-close: skip", r == nil)
 		return
 	}
 	r.closed = true
-	println("DEBUG-close: closing")
 	for _, ev := range events {
 		r.record(ev)
 	}

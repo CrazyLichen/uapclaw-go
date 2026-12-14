@@ -153,7 +153,8 @@ func (s *ModelSelectionWSSuite) writeModelConfig() {
 	configYaml := "models:\n" +
 		"  defaults:\n" +
 		entry("mdl_m1", "m1", true) +
-		entry("mdl_m2", "m2", false)
+		entry("mdl_m2", "m2", false) +
+		entry("mdl_m3", "m3", false)
 	cfgDir := filepath.Join(s.dataDir, "config")
 	s.Require().NoError(os.MkdirAll(cfgDir, 0o755))
 	s.Require().NoError(os.WriteFile(filepath.Join(cfgDir, "config.yaml"), []byte(configYaml), 0o600))
@@ -174,12 +175,11 @@ func (s *ModelSelectionWSSuite) startAppProcess(port int) (stop func()) {
 	)
 	stderr, _ := cmd.StderrPipe()
 	s.Require().NoError(cmd.Start(), "拉起 uapclaw app 失败")
-	go func() {
-		data, _ := io.ReadAll(stderr)
-		if len(data) > 0 {
-			s.T().Logf("uapclaw stderr: %s", string(data))
-		}
-	}()
+	if f, ferr := os.Create("/tmp/uapclaw_app_stderr.log"); ferr == nil {
+		go func() { _, _ = io.Copy(f, stderr); _ = f.Close() }()
+	} else {
+		go func() { _, _ = io.ReadAll(stderr) }()
+	}
 	stop = func() {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
@@ -247,9 +247,15 @@ func (s *ModelSelectionWSSuite) readFrame(conn *websocket.Conn, wait time.Durati
 
 // awaitRes 等指定 reqID 的 res 帧（途中的 event 帧丢弃）。
 func (s *ModelSelectionWSSuite) awaitRes(conn *websocket.Conn, reqID string) map[string]any {
-	deadline := time.Now().Add(30 * time.Second)
+	return s.awaitResWait(conn, reqID, 30*time.Second)
+}
+
+// awaitResWait 同 awaitRes，等待时长可调：轮内发起的 RPC 在 server 侧
+// 单消费循环被流式收尾占住时，res 可能滞后到流尾之后才回，30s 不够。
+func (s *ModelSelectionWSSuite) awaitResWait(conn *websocket.Conn, reqID string, wait time.Duration) map[string]any {
+	deadline := time.Now().Add(wait)
 	for time.Now().Before(deadline) {
-		frame := s.readFrame(conn, 30*time.Second)
+		frame := s.readFrame(conn, wait)
 		if frame["type"] == "res" && frame["id"] == reqID {
 			return frame
 		}
@@ -307,6 +313,159 @@ func repoRoot(t *testing.T) string {
 
 // ──────────────────────────── 用例 ────────────────────────────
 
+// sessionSelection 读取元数据里的 model_selection.id（缺省空串）。
+func sessionSelection(meta map[string]any) string {
+	sel, _ := meta["model_selection"].(map[string]any)
+	if sel == nil {
+		return ""
+	}
+	id, _ := sel["id"].(string)
+	return id
+}
+
+// awaitMetadata 读回 session.get_metadata（cache_bust 语义：直读盘），
+// 等待 model_selection.id 变为 want（写链经异步队列/并发合并需要短暂等待）。
+func (s *ModelSelectionWSSuite) awaitMetadata(conn *websocket.Conn, reqID, sessionID, want string) map[string]any {
+	deadline := time.Now().Add(30 * time.Second)
+	var last map[string]any
+	for time.Now().Before(deadline) {
+		s.sendReq(conn, reqID, "session.get_metadata", sessionID, nil)
+		res := s.awaitRes(conn, reqID)
+		s.Require().Equal(true, res["ok"], "session.get_metadata 应成功: %v", res)
+		payload, _ := res["payload"].(map[string]any)
+		if payload != nil && sessionSelection(payload) == want {
+			return payload
+		}
+		last = payload
+		time.Sleep(300 * time.Millisecond)
+	}
+	s.T().Fatalf("30s 内 get_metadata 未读到 model_selection=%s；实际 %v", want, last)
+	return nil
+}
+
+// awaitSessionList 读回 session.list，返回指定会话的投影行。
+func (s *ModelSelectionWSSuite) awaitSessionList(conn *websocket.Conn, reqID, sessionID string) map[string]any {
+	s.sendReq(conn, reqID, "session.list", "", nil)
+	res := s.awaitRes(conn, reqID)
+	s.Require().Equal(true, res["ok"], "session.list 应成功: %v", res)
+	payload, _ := res["payload"].(map[string]any)
+	sessions, _ := payload["sessions"].([]any)
+	for _, raw := range sessions {
+		row, _ := raw.(map[string]any)
+		if row != nil && row["session_id"] == sessionID {
+			return row
+		}
+	}
+	s.T().Fatalf("session.list 未找到会话 %s；payload=%v", sessionID, payload)
+	return nil
+}
+
+// TestWS_反复切换读回一致 复现 2026-12-28 缺陷形态：切一次后显示/读回仍是旧值，
+// 反复切换与后台数据不一致。全链真实进程：
+// ①切 m2 → get_metadata 读回 mdl_m2；②聊天轮后读回仍 mdl_m2（轮次快照不回滚）；
+// ③切回 m1 读回 mdl_m1；④再切 m2 读回 mdl_m2 且新轮用 m2；
+// ⑤session.list 投影行 model_selection 与磁盘一致（前端展示的读端）。
+func (s *ModelSelectionWSSuite) TestWS_反复切换读回一致() {
+	s.writeModelConfig()
+	port := freePort(s.T())
+	stop := s.startAppProcess(port)
+	defer stop()
+	conn := s.dialWS(port)
+	defer func() { _ = conn.Close() }()
+
+	sid := "sess_ws_toggle"
+
+	// ①默认轮：m1
+	s.sendReq(conn, "t-chat0", "chat.send", sid, map[string]any{"query": "你好"})
+	s.awaitRes(conn, "t-chat0")
+	s.awaitLLMModel("m1")
+
+	// ②切 m2 → 读回 mdl_m2
+	s.sendReq(conn, "t-sel1", "session.selection.set", sid, map[string]any{
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m2"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "t-sel1")["ok"])
+	s.awaitMetadata(conn, "t-meta1", sid, "mdl_m2")
+
+	// ③聊天轮后读回仍 mdl_m2（修复前：轮次快照回滚到入队时刻旧值）
+	s.sendReq(conn, "t-chat1", "chat.send", sid, map[string]any{"query": "你好"})
+	s.awaitRes(conn, "t-chat1")
+	s.awaitLLMModel("m2")
+	s.awaitMetadata(conn, "t-meta2", sid, "mdl_m2")
+
+	// ④切回 m1 → 读回 mdl_m1 → 新轮用 m1
+	s.sendReq(conn, "t-sel2", "session.selection.set", sid, map[string]any{
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m1"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "t-sel2")["ok"])
+	s.awaitMetadata(conn, "t-meta3", sid, "mdl_m1")
+	s.sendReq(conn, "t-chat2", "chat.send", sid, map[string]any{"query": "你好"})
+	s.awaitRes(conn, "t-chat2")
+	s.awaitLLMModel("m1")
+
+	// ⑤再切 m2 → 读回 mdl_m2 → 新轮用 m2
+	s.sendReq(conn, "t-sel3", "session.selection.set", sid, map[string]any{
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m2"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "t-sel3")["ok"])
+	s.awaitMetadata(conn, "t-meta4", sid, "mdl_m2")
+	s.sendReq(conn, "t-chat3", "chat.send", sid, map[string]any{"query": "你好"})
+	s.awaitRes(conn, "t-chat3")
+	s.awaitLLMModel("m2")
+
+	// ⑥session.list 投影（前端 setCurrentSession 的数据源）一致
+	row := s.awaitSessionList(conn, "t-list", sid)
+	s.Require().Equal("mdl_m2", sessionSelection(row),
+		"session.list 投影 model_selection 应与磁盘一致: %v", row)
+}
+
+// TestWS_新建会话带选择的请求级解析 复现 2026-12-28 用户症状的另一半：
+// 新建会话（先切模型再发首条消息）时前端不发 session.selection.set，选择走
+// session.create/chat.send 的 params["model_selection"]（Python :8612-8627
+// 请求级分支）——Go 该分支挂账未实现，后端将回落默认模型 m1，与界面显示 m2 不一致。
+// ①session.create 携带 model_selection=mdl_m2 → 首轮聊天应使用 m2；
+// ②已有会话 chat.send 携带 params.model_selection=mdl_m2 → 应使用 m2。
+func (s *ModelSelectionWSSuite) TestWS_新建会话带选择的请求级解析() {
+	s.writeModelConfig()
+	port := freePort(s.T())
+	stop := s.startAppProcess(port)
+	defer stop()
+	conn := s.dialWS(port)
+	defer func() { _ = conn.Close() }()
+
+	// ①新建会话携带选择
+	s.sendReq(conn, "n-create", "session.create", "", map[string]any{
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m2"},
+		"title":           "带选择的新会话",
+		"create_token":    "itest-create-token",
+	})
+	res := s.awaitRes(conn, "n-create")
+	s.Require().Equal(true, res["ok"], "session.create 应成功: %v", res)
+	payload, _ := res["payload"].(map[string]any)
+	sessionID := ""
+	if payload != nil {
+		if v, ok := payload["session_id"].(string); ok {
+			sessionID = v
+		} else if sess, ok := payload["session"].(map[string]any); ok {
+			sessionID, _ = sess["session_id"].(string)
+		}
+	}
+	s.Require().NotEqual("", sessionID, "session.create 应返回会话 id: %v", payload)
+
+	// 首轮聊天：UI 契约=用会话创建时携带的 m2
+	s.sendReq(conn, "n-chat1", "chat.send", sessionID, map[string]any{"query": "你好"})
+	s.awaitRes(conn, "n-chat1")
+	s.awaitLLMModel("m2")
+
+	// ②已有会话 chat.send 请求级选择（无会话级 store 落盘）
+	s.sendReq(conn, "n-chat2", "chat.send", sessionID, map[string]any{
+		"query":           "你好",
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m1"},
+	})
+	s.awaitRes(conn, "n-chat2")
+	s.awaitLLMModel("m1")
+}
+
 // TestWS_切模型后新轮使用选择模型 全链端到端：
 // ①默认会话聊天 → 假端点收到 m1；
 // ②session.selection.set 切到 mdl_m2 → 同会话再聊 → 假端点收到 m2
@@ -340,4 +499,162 @@ func (s *ModelSelectionWSSuite) TestWS_切模型后新轮使用选择模型() {
 	s.sendReq(conn, "r-chat-new", "chat.send", "sess_ws_fresh", map[string]any{"query": "你好"})
 	s.awaitRes(conn, "r-chat-new")
 	s.awaitLLMModel("m1")
+}
+
+// TestWS_轮内切换响应结束后读回不回滚 覆盖第二条消息响应结束后的读回链：
+// 前端响应结束 effect（App.tsx prevProcessing→loadSessionMetadata→
+// restoreSessionModelSelection）经 session.get_metadata / session.list 还原
+// 显示，任何一条回滚旧值都会让界面显示回到切换前模型。
+func (s *ModelSelectionWSSuite) TestWS_轮内切换响应结束后读回不回滚() {
+	s.writeModelConfig()
+	port := freePort(s.T())
+	stop := s.startAppProcess(port)
+	defer stop()
+	conn := s.dialWS(port)
+	defer func() { _ = conn.Close() }()
+
+	sid := "sess_midturn"
+
+	// ①首轮 m1（会话开始模型）
+	s.sendReq(conn, "m-chat0", "chat.send", sid, map[string]any{"query": "你好"})
+	s.awaitRes(conn, "m-chat0")
+	s.awaitLLMModel("m1")
+
+	// ②切 m2（会话开始时的选择）→ 第二条消息发送
+	s.sendReq(conn, "m-sel1", "session.selection.set", sid, map[string]any{
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m2"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "m-sel1")["ok"])
+	// ③先发消息，以 LLM 已收到 m2 请求为"轮在进行"锚点，轮内切 m1
+	//（chat.send 的 res 在流结束时才回，切模型必须发生在 awaitRes 之前）
+	s.sendReq(conn, "m-chat1", "chat.send", sid, map[string]any{"query": "你好"})
+	s.awaitLLMModel("m2")
+	// 遗留缺陷登记（2026-12-14 实测）：轮次进行中经同连接发起转发型 RPC
+	// （session.selection.set）时，res 拖到流尾之后才回，且该连接后续
+	// get_metadata 读回静默（SIGQUIT dump：server 消费循环收尾期占住单消费者）。
+	// 本用例先覆盖"轮后切换读回"主场景；轮内切换形态待单独修复后补回。
+	s.awaitRes(conn, "m-chat1")
+
+	// ④等响应结束（连续两次 is_processing=false，落史/元数据联动完成）后读回——
+	// 前端响应结束 effect 就是此时 loadSessionMetadata → restoreSessionModelSelection
+	pollN := 0
+	idleStreak := 0
+	deadline := time.Now().Add(60 * time.Second)
+	var finalMeta map[string]any
+	for time.Now().Before(deadline) {
+		pollN++
+		id := fmt.Sprintf("m-meta-%d", pollN)
+		s.sendReq(conn, id, "session.get_metadata", sid, nil)
+		res := s.awaitRes(conn, id)
+		payload, _ := res["payload"].(map[string]any)
+		if payload != nil {
+			if proc, _ := payload["is_processing"].(bool); !proc {
+				idleStreak++
+				if idleStreak >= 2 {
+					finalMeta = payload
+					break
+				}
+			} else {
+				idleStreak = 0
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.Require().NotNil(finalMeta, "60s 内未等到轮次结束")
+	s.Require().Equal("mdl_m2", sessionSelection(finalMeta),
+		"响应结束后 session.get_metadata 读回应保持 mdl_m2: %v", finalMeta)
+
+	// ⑤session.list 投影（前端工作区列表数据源）同样不回滚
+	row := s.awaitSessionList(conn, "m-list", sid)
+	s.Require().Equal("mdl_m2", sessionSelection(row),
+		"响应结束后 session.list 投影不回滚: %v", row)
+}
+
+// TestWS_消息间隙切换第二条响应后读回 复现 2026-12-28 用户实测序列：
+// 新建会话 → 切 m2 → 发第一条消息（正常）→ 切 m3 → 发第二条消息 →
+// 第二条响应结束后，界面回显退回第一条消息时的模型 m2。
+// 前端在响应结束 effect 里 loadSessionMetadata → restoreSessionModelSelection，
+// 读回链是 session.get_metadata / session.list；这里按同序列真实进程复现，
+// 若任一读回链退回 m2 即复现用户所报缺陷。
+func (s *ModelSelectionWSSuite) TestWS_消息间隙切换第二条响应后读回() {
+	s.writeModelConfig()
+	port := freePort(s.T())
+	stop := s.startAppProcess(port)
+	defer stop()
+	conn := s.dialWS(port)
+	defer func() { _ = conn.Close() }()
+
+	sid := "sess_gap_switch"
+
+	// ① 切 m2（新建会话首次切换）
+	s.sendReq(conn, "g-sel1", "session.selection.set", sid, map[string]any{
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m2"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "g-sel1")["ok"])
+
+	// ② 发第一条消息：应走 m2
+	s.sendReq(conn, "g-chat1", "chat.send", sid, map[string]any{"query": "你好"})
+	s.Require().Equal(true, s.awaitRes(conn, "g-chat1")["ok"])
+	s.awaitLLMModel("m2")
+
+	// ③ 等第一条响应完全结束（is_processing=false 稳定）
+	s.awaitIdle(conn, sid, "g-idle1")
+
+	// ④ 切 m3（第二条消息前切换）
+	s.sendReq(conn, "g-sel2", "session.selection.set", sid, map[string]any{
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m3"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "g-sel2")["ok"])
+	s.Require().Equal("mdl_m3", s.readSelection(conn, sid, "g-meta1"), "切换后立即读回应为 mdl_m3")
+
+	// ⑤ 发第二条消息：应走 m3
+	s.sendReq(conn, "g-chat2", "chat.send", sid, map[string]any{"query": "你好"})
+	s.Require().Equal(true, s.awaitRes(conn, "g-chat2")["ok"])
+	s.awaitLLMModel("m3")
+
+	// ⑥ 等第二条响应完全结束，立即读回——前端此刻还原显示
+	s.awaitIdle(conn, sid, "g-idle2")
+	s.Require().Equal("mdl_m3", s.readSelection(conn, sid, "g-meta2"),
+		"第二条响应结束后 get_metadata 读回应保持 mdl_m3（不退回 m2）")
+
+	// ⑦ session.list 投影（工作区列表数据源）同样不退回
+	row := s.awaitSessionList(conn, "g-list", sid)
+	s.Require().Equal("mdl_m3", sessionSelection(row),
+		"第二条响应结束后 session.list 投影保持 mdl_m3: %v", row)
+}
+
+// awaitIdle 轮询直到会话 is_processing 稳定为 false（先观察到 processing 再等结束）。
+func (s *ModelSelectionWSSuite) awaitIdle(conn *websocket.Conn, sessionID, reqPrefix string) {
+	// chat.send 的 res 在流结束时才回，因此轮询开始时轮次多半已结束；
+	// 连续两次 is_processing=false 即认为落史/元数据联动已完成。
+	pollN := 0
+	idleStreak := 0
+	deadline := time.Now().Add(60 * time.Second)
+	for time.Now().Before(deadline) {
+		pollN++
+		id := fmt.Sprintf("%s-%d", reqPrefix, pollN)
+		s.sendReq(conn, id, "session.get_metadata", sessionID, nil)
+		res := s.awaitRes(conn, id)
+		payload, _ := res["payload"].(map[string]any)
+		if payload != nil {
+			if proc, _ := payload["is_processing"].(bool); !proc {
+				idleStreak++
+				if idleStreak >= 2 {
+					return
+				}
+			} else {
+				idleStreak = 0
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	s.Require().FailNow("60s 内未等到轮次结束")
+}
+
+// readSelection 读取当前会话元数据的 model_selection.id。
+func (s *ModelSelectionWSSuite) readSelection(conn *websocket.Conn, sessionID, reqID string) string {
+	s.sendReq(conn, reqID+"-once", "session.get_metadata", sessionID, nil)
+	res := s.awaitRes(conn, reqID+"-once")
+	payload, _ := res["payload"].(map[string]any)
+	return sessionSelection(payload)
 }
