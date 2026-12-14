@@ -297,6 +297,7 @@ func paragraphToMarkdown(text, styleName string, outlineLvl int) string {
 //   - 粗体保留由模型层 run 解析注入（docxTextRun.Bold → **text**，
 //     对齐 markitdown `**序号**` 表头形态；Python word_parser.py 真相源
 //     无此语义，属 WeKnora 质量对齐登记偏差，2026-12-14 用户拍板）。
+//
 // Python: word_parser.py _table_to_markdown（结构骨架）
 func tableToMarkdown(rows [][]string) string {
 	if len(rows) == 0 {

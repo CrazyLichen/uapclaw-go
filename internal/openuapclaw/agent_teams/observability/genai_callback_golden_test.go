@@ -48,7 +48,7 @@ func genaiCallbackGoldenFixture(t *testing.T) sdktrace.ReadOnlySpan {
 		InputTokens: 10, OutputTokens: 3,
 		CacheReadTokens: &cacheRead, CacheWriteTokens: &cacheWrite,
 		ReasoningTokens: &reasoning,
-		InputCost: 0.01, OutputCost: 0.02, TotalCost: 0.03,
+		InputCost:       0.01, OutputCost: 0.02, TotalCost: 0.03,
 		ModelName: "qwen-max-served",
 	})
 	handler.recordResponseDetails(state, map[string]any{

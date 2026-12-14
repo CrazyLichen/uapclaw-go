@@ -51,4 +51,3 @@ func isBeneath(root, path string) bool {
 	// 相对路径不得上溯（..）且不得为绝对路径
 	return !filepath.IsAbs(rel) && !strings.HasPrefix(rel, "..")
 }
-

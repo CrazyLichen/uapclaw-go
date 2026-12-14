@@ -2,20 +2,19 @@ package chunking
 
 import "strings"
 
-// markdownFence tracks top-level backtick and tilde fences during line scans.
-// It deliberately does not parse Markdown container blocks (lists/quotes).
+// markdownFence 在逐行扫描时跟踪顶层的反引号/波浪线围栏。刻意不解析
+// Markdown 容器块（列表/引用）。
 type markdownFence struct {
 	marker byte
 	length int
 }
 
-// consume reports whether line belongs to fenced code, including delimiters.
-// The second result identifies opening/closing delimiters, so the profiler can
-// count code content without counting fence lines. An unclosed fence remains
-// active through the end of the scan.
+// consume 判断 line 是否属于围栏代码（含分隔行本身）。第二个返回值标记
+// 开/闭分隔行，便于统计代码内容时排除围栏行。未闭合的围栏在扫描结束前
+// 一直保持生效。
 func (f *markdownFence) consume(line string) (code, delimiter bool) {
 	inside := f.length > 0
-	// Scanners split on LF; remove the line ending's CR for CRLF documents.
+	// 扫描按 LF 切行；CRLF 文档需去掉行尾的 CR。
 	line = strings.TrimSuffix(line, "\r")
 	indent := 0
 	for indent < len(line) && line[indent] == ' ' {
@@ -44,7 +43,7 @@ func (f *markdownFence) consume(line string) (code, delimiter bool) {
 		}
 		return true, false
 	}
-	// Backtick info strings cannot themselves contain backticks.
+	// 反引号围栏的信息串本身不能再包含反引号。
 	if marker == '`' && strings.Contains(rest, "`") {
 		return false, false
 	}

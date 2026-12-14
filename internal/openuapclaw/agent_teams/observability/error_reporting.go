@@ -40,7 +40,7 @@ func ErrorReason(exception error, errorMessage, defaultText string) string {
 // 记录真实异常（保 traceback），status.description 写脱敏后的单行摘要，设
 // error.type 与错误状态，然后收口。
 // Python: error_reporting.py:61-119 record_span_error
-//（Go 侧 stacktrace 脱敏未移植，RecordError 用原始异常——偏差 spec §4）
+// （Go 侧 stacktrace 脱敏未移植，RecordError 用原始异常——偏差 spec §4）
 func RecordSpanError(span trace.Span, exception error, config *ObservabilityConfig) {
 	recordSpanError(span, exception, "", "", "", config)
 }

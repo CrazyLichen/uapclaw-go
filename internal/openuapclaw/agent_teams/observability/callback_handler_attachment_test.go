@@ -14,7 +14,7 @@ import (
 )
 
 // TestAttachmentMarkOf_消息对象与map两种形态 验证 v2 附件历史判据
-//（metadata 键 `_openjiuwen_prompt_attachment_history`，callback_handler.py:1716-1729）。
+// （metadata 键 `_openjiuwen_prompt_attachment_history`，callback_handler.py:1716-1729）。
 func TestAttachmentMarkOf_消息对象与map两种形态(t *testing.T) {
 	base := llmschema.NewSystemMessage("<system-reminder>x</system-reminder>", llmschema.WithMetadata(map[string]any{
 		hprompts.MetadataKeyAttachmentHistory: true,

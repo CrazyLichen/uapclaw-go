@@ -320,7 +320,7 @@ func (h *OtelCallbackHandler) OnLLMStreamOutput(ctx context.Context, data *cb.LL
 
 // recordStreamEvent 发送一帧流事件并维护 span 的 phase 标记。
 // Python: callback_handler.py:1441-1478 _record_stream_event
-//（帧经 span_record_processor 的帧通道扇出——该处理器 Go 未移植，发布段
+// （帧经 span_record_processor 的帧通道扇出——该处理器 Go 未移植，发布段
 // ⤵️ 22.6/22.9 登记；span 本体的 phase 标记本批完整落地）
 func (h *OtelCallbackHandler) recordStreamEvent(state *LlmSpanState, chunk any, textDelta, reasoningDelta string) {
 	sequence := state.StreamEventSequence
@@ -2050,7 +2050,8 @@ func (h *OtelCallbackHandler) finalizeLlmSpanOutput(ctx context.Context, state *
 
 // createReasoningSubSpan 创建 reasoning 子 span（手动生命周期）。
 // Python: callback_handler.py:1288-1338（_finalize_llm_span_output reasoning 段）
-func (h *OtelCallbackHandler) createReasoningSubSpan(ctx context.Context, state *LlmSpanState, reasoningText string, usage *llmschema.UsageMetadata) {	defer func() {
+func (h *OtelCallbackHandler) createReasoningSubSpan(ctx context.Context, state *LlmSpanState, reasoningText string, usage *llmschema.UsageMetadata) {
+	defer func() {
 		if r := recover(); r != nil {
 			logger.Warn(logComponent).Any("error", r).Msg("otel: _finalize_llm_span_output reasoning span failed")
 		}
@@ -2114,7 +2115,7 @@ func serializeToolCalls(toolCalls any) string {
 
 // copyCorrelationAttributes 把已解析的关联属性从 LLM span 复制到目标 span。
 // Python: callback_handler.py:2237-2263 _copy_correlation_attributes
-//（源属性读取改为 correlation 载体，偏差 spec §4）
+// （源属性读取改为 correlation 载体，偏差 spec §4）
 func copyCorrelationAttributes(state *LlmSpanState, target trace.Span) {
 	if state == nil {
 		return
@@ -2128,7 +2129,7 @@ func copyCorrelationAttributes(state *LlmSpanState, target trace.Span) {
 
 // fallbackRequestSequences 无根 span 时按 session 兜底的请求序号表。
 // Python: callback_handler.py:185-192 _FALLBACK_REQUEST_SEQUENCES
-//（根 span 属性计数臂在 Go 不可实现——trace.Span 无属性槽，等价偏差：
+// （根 span 属性计数臂在 Go 不可实现——trace.Span 无属性槽，等价偏差：
 // 恒走 per-session 兜底，登记 spec §4）。
 var (
 	fallbackRequestSequences   = map[string]int{}
@@ -2140,7 +2141,7 @@ var (
 
 // nextRequestNumber 分配本次运行内的请求序号。
 // Python: callback_handler.py:2114-2140 _next_request_number
-//（root span 属性计数臂在 Go 不可实现，恒走 session 兜底；偏差登记 spec §4）
+// （root span 属性计数臂在 Go 不可实现，恒走 session 兜底；偏差登记 spec §4）
 func nextRequestNumber(sessionID string) int {
 	key := sessionID
 	if key == "" {
@@ -2161,7 +2162,7 @@ func nextRequestNumber(sessionID string) int {
 
 // deriveProviderName 归一小写的 provider 名。
 // Python: callback_handler.py:2172-2184 _derive_provider_name
-//（Python 从 model_client_config/model_config 嵌套对象读 client_provider；
+// （Python 从 model_client_config/model_config 嵌套对象读 client_provider；
 // Go 的事件载体已解析为 ModelProvider 字符串，等价偏差登记 spec §4）
 func deriveProviderName(data *cb.LLMCallEventData) string {
 	if data == nil || data.ModelProvider == "" {
@@ -2198,7 +2199,7 @@ var correlationAdditiveKeys = []string{
 
 // propagateSessionContext 把根/agent 关联属性传播到子 span。
 // Python: callback_handler.py:2186-2235 _propagate_session_context
-//（源 span 属性读取改为 correlation 载体快照，偏差登记 spec §4）
+// （源 span 属性读取改为 correlation 载体快照，偏差登记 spec §4）
 func (h *OtelCallbackHandler) propagateSessionContext(span trace.Span, spanState *OtelSpanState, includeAdditive bool) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -2229,7 +2230,7 @@ func (h *OtelCallbackHandler) propagateSessionContext(span trace.Span, spanState
 
 // stampParentMemberName 从当前 agent span 戳记成员名，保证子 span 可归属。
 // Python: callback_handler.py:2265-2291 _stamp_parent_member_name
-//（源属性读取改为 correlation 载体，偏差登记 spec §4）
+// （源属性读取改为 correlation 载体，偏差登记 spec §4）
 func (h *OtelCallbackHandler) stampParentMemberName(span trace.Span, spanState *OtelSpanState) {
 	defer func() {
 		if r := recover(); r != nil {

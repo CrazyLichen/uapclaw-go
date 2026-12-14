@@ -770,7 +770,7 @@ func TestOnToolCallFinished_成功结果OK状态(t *testing.T) {
 }
 
 // TestOnToolCallError_异常镜像结果文本 22.4：抛异常的调用也要记工具结果
-//（callback_handler.py:968-973，镜像 ability manager 给模型的文本）。
+// （callback_handler.py:968-973，镜像 ability manager 给模型的文本）。
 func TestOnToolCallError_异常镜像结果文本(t *testing.T) {
 	handler, tp, recorder := newTestHandler()
 	defer func() { _ = tp.Shutdown(context.Background()) }()

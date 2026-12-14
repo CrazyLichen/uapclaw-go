@@ -368,8 +368,8 @@ func TestRenderDocxRuns渲染规则(t *testing.T) {
 		{[]docxTextRun{{Text: "plain"}}, "plain"},
 		{[]docxTextRun{{Text: "a", Bold: true}, {Text: "b", Bold: true}}, "**ab**"},
 		{[]docxTextRun{{Text: "a", Bold: true}, {Text: "b"}}, "**a**b"},
-		{[]docxTextRun{{Text: " ", Bold: true}}, " "},           // 纯空白不包裹
-		{[]docxTextRun{{Text: "t", Link: "#a"}}, "[t](#a)"},     // 链接
+		{[]docxTextRun{{Text: " ", Bold: true}}, " "},       // 纯空白不包裹
+		{[]docxTextRun{{Text: "t", Link: "#a"}}, "[t](#a)"}, // 链接
 		{[]docxTextRun{{Text: "\n"}, {Text: "x", Bold: true}}, "\n**x**"},
 	}
 	for _, c := range cases {
