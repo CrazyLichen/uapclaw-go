@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_CHUNKER, extractChunker, buildKBConfigJSON, validateBasic, validateChunker, needsReparseHint,
+  uploadChunkerPrefill,
 } from '../node_modules/.cache/kb-settings-presentation/kbSettingsPresentation.mjs';
 
 const CFG = JSON.stringify({ embedding: { model: 'm1' }, chunker: { type: 'char', chunk_size: 500, chunk_overlap: 50 }, retrieval: { top_k: 5 } });
@@ -64,4 +65,24 @@ test('needsReparseHint 分块参数任一变更即需全库重解析提示（31.
   assert.equal(needsReparseHint(base, { ...base, enable_parent_child: true }), true);
   assert.equal(needsReparseHint(base, { ...base, enable_parent_child: true, parent_chunk_size: 8192 }), true);
   assert.equal(needsReparseHint(base, { ...base, parent_chunk_size: 8192 }), true);
+});
+
+test('uploadChunkerPrefill 上传弹窗库级预填：出厂父子配置整段带入，旧值 text 归一 legacy', () => {
+  // 出厂系统库配置（auto/500/50 + 父子开 + parent 4096）应整段预填——此前
+  // chunker 段漏回显，上传默认 512/80/父子关整段覆盖库级配置（2026-12-14 真实
+  // docx 排查确认的检索丢父块根因）
+  assert.deepEqual(
+    uploadChunkerPrefill(JSON.stringify({ chunker: { type: 'auto', chunk_size: 500, chunk_overlap: 50, enable_parent_child: true, parent_chunk_size: 4096 } })),
+    { strategy: 'auto', chunkSize: 500, chunkOverlap: 50, parentChild: true, parentChunkSize: 4096 },
+  );
+  // 存量旧值 text 不在合法集 → 归一 legacy（下拉可匹配，提交经后端 WeknoraStrategy 兼容）
+  assert.deepEqual(
+    uploadChunkerPrefill(JSON.stringify({ chunker: { type: 'text', chunk_size: 500, chunk_overlap: 50 } })),
+    { strategy: 'legacy', chunkSize: 500, chunkOverlap: 50, parentChild: false, parentChunkSize: 4096 },
+  );
+  // 空配置回退 DEFAULT_CHUNKER（预填后表单仍等于上传默认，行为不回归）
+  assert.deepEqual(
+    uploadChunkerPrefill('{}'),
+    { strategy: 'auto', chunkSize: 512, chunkOverlap: 80, parentChild: false, parentChunkSize: 4096 },
+  );
 });

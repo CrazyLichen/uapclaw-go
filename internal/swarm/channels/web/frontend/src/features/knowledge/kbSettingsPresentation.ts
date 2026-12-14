@@ -44,6 +44,26 @@ export function buildKBConfigJSON(configJson: string, chunker: WizardChunkerConf
 // legacy 前端展示为 text——两者同为定长递归切分语义，用户口径统一叫 text）
 export const CHUNKER_STRATEGY_OPTIONS = ['auto', 'heading', 'heuristic', 'recursive', 'legacy'] as const;
 
+// uploadChunkerPrefill 上传弹窗 chunker 表单的库级预填值（2026-12-14 修复：
+// 此前 DocUploadFlow 只预填 enhance 段，chunker 段用组件默认 auto/512/80/父子关
+// 整段覆盖库级配置——出厂系统库的父子分块被静默关闭、检索丢父块上下文。
+// WeKnora UploadConfirmDialog 同款 kb.chunking_config 预填语义）。
+// type 归一：存量旧值 text（及任何非法值）→ legacy（合法集内值原样直传）。
+export function uploadChunkerPrefill(configJson: string): {
+  strategy: string; chunkSize: number; chunkOverlap: number;
+  parentChild: boolean; parentChunkSize: number;
+} {
+  const c = extractChunker(configJson);
+  const strategy = (CHUNKER_STRATEGY_OPTIONS as readonly string[]).includes(c.type) ? c.type : 'legacy';
+  return {
+    strategy,
+    chunkSize: c.chunk_size,
+    chunkOverlap: c.chunk_overlap,
+    parentChild: c.enable_parent_child === true,
+    parentChunkSize: c.parent_chunk_size ?? 4096,
+  };
+}
+
 // KBEnhanceConfig 库级 AI 增强（问题生成）配置（2026-12-10 恢复库级解析；
 // 库级不支持自定义指令——doc 级保留）
 export interface KBEnhanceConfig {

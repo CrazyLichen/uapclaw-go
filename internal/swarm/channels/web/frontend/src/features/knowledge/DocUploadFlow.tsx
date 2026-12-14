@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Plus, X } from 'lucide-react';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBTagItem, PreviewResult } from './api/kbAdminApi';
-import { CHUNKER_STRATEGY_OPTIONS, extractEnhance } from './kbSettingsPresentation';
+import { CHUNKER_STRATEGY_OPTIONS, extractEnhance, uploadChunkerPrefill } from './kbSettingsPresentation';
 import { kbUploadTasks } from './uploadTasks/uploadTasksState';
 
 // SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 parser registry 报错清单；前端选择时即校验；
@@ -192,12 +192,21 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
     return () => { cancelled = true; };
   }, [kbId]);
 
-  // 库级 enhance 预填（2026-12-10 两级合并语义：表单默认=库级配置，用户
-  // 修改后提交即整体覆盖）
+  // 库级预填（2026-12-10 两级合并语义：表单默认=库级配置，用户修改后提交即
+  // 整体覆盖）。chunker 段与 enhance 段同样预填——此前 chunker 漏回显，上传
+  // 默认值（512/80/父子关）整段覆盖库级配置（如出厂系统库 500/50/父子开），
+  // 父子分块被静默关闭、检索丢父块上下文（WeKnora UploadConfirmDialog 同款
+  // 库级 chunking_config 预填语义，2026-12-14 真实 docx 排查确认）
   useEffect(() => {
     let cancelled = false;
     kbAdminApi.getKB(kbId).then((kb) => {
       if (cancelled) return;
+      const p = uploadChunkerPrefill(kb.config_json);
+      setStrategy(p.strategy);
+      setChunkSize(p.chunkSize);
+      setChunkOverlap(p.chunkOverlap);
+      setParentChild(p.parentChild);
+      setParentChunkSize(p.parentChunkSize);
       const e = extractEnhance(kb.config_json);
       if (e.enabled) {
         setQuestionEnabled(true);
