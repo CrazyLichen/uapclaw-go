@@ -295,7 +295,10 @@ func (*sessionOpsAdapter) InitSessionMetadata(params swruntime.InitMetadataParam
 	if params.ChannelMetadata != nil {
 		metadata["channel_metadata"] = params.ChannelMetadata
 	}
-	if err := swarmsession.WriteSessionMetadata(sessionsDir, params.SessionID, metadata); err != nil {
+	// 写方拥有 moa_enabled（Python :1398 owns_moa_enabled=moa_enabled is not None）
+	if err := swarmsession.WriteSessionMetadata(sessionsDir, params.SessionID, metadata, swarmsession.MetadataWriteOptions{
+		OwnsMoaEnabled: true,
+	}); err != nil {
 		return err
 	}
 	// 让后续 GetSessionMetadata 立即读到新值

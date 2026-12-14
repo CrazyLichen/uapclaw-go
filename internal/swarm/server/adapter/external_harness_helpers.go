@@ -925,8 +925,22 @@ func updateSessionMetadataFields(sessionID string, fields map[string]any) {
 	for key, value := range fields {
 		metadata[key] = value
 	}
-	_ = session.WriteSessionMetadata(session.GetSessionsDir(), sessionID, metadata)
+	// Python: update_session_metadata(sync_write=True) —— 本次显式给定的字段由
+	// 写方拥有（moa/checkpoint/装备），未给定的受保护字段保留磁盘值
+	options := session.MetadataWriteOptions{
+		PreservePinFields:        true,
+		OwnsMoaEnabled:           hasKey(fields, "moa_enabled"),
+		ReplaceHarnessCheckpoint: hasKey(fields, "session_harness_checkpoint"),
+		PreserveEquipment:        !hasKey(fields, "session_equipment"),
+	}
+	_ = session.WriteSessionMetadata(session.GetSessionsDir(), sessionID, metadata, options)
 	session.RemoveSessionMetadataCache(sessionID)
+}
+
+// hasKey 判断 map 是否含指定键。
+func hasKey(m map[string]any, key string) bool {
+	_, ok := m[key]
+	return ok
 }
 
 // storedString 从元数据 map 取字符串字段（非字符串归空串）。
