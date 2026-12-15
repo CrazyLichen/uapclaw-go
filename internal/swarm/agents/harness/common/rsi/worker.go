@@ -12,14 +12,17 @@ package rsi
 
 import (
 	"context"
-	"log"
 	"sync"
 	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_evolving/rsi"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
+
+// logComponent 本包日志组件标识
+const logComponent = logger.ComponentAgentCore
 
 // ScenarioAdapter worker 公共契约（HarnessEngineAdapter 满足）。
 type ScenarioAdapter interface {
@@ -294,7 +297,7 @@ func (w *Worker) runLoop() {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("[RSI] 任务执行异常 task=%s panic=%v，跳过继续取下一个", taskID, r)
+					logger.Warn(logComponent).Str("task_id", taskID).Any("panic", r).Msg("RSI 任务执行异常，跳过继续取下一个")
 				}
 				w.mu.Lock()
 				delete(w.terminationRequested, taskID)
@@ -305,7 +308,7 @@ func (w *Worker) runLoop() {
 				[]string{string(TaskStatusQueued), string(TaskStatusPaused)},
 				string(TaskStatusRunning), "worker.start"); err != nil {
 				// 状态推进失败仅记录，不阻断任务执行
-				log.Printf("[RSI] 任务置 RUNNING 失败 task=%s err=%v", taskID, err)
+				logger.Error(logComponent).Str("task_id", taskID).Err(err).Msg("RSI 任务置 RUNNING 失败")
 			}
 			w.mu.Lock()
 			resume := w.resumeTaskIDs[taskID]
@@ -334,7 +337,7 @@ func (w *Worker) executeTask(ctx context.Context, taskID string, resume bool) {
 		if _, err := w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(TaskStatusFailed),
 			"scenario adapter not registered: "+taskView.Scenario); err != nil {
 			// 状态推进失败仅记录
-			log.Printf("[RSI] 任务置 FAILED 失败 task=%s err=%v", taskID, err)
+			logger.Error(logComponent).Str("task_id", taskID).Err(err).Msg("RSI 任务置 FAILED 失败")
 		}
 		return
 	}
@@ -356,7 +359,7 @@ func (w *Worker) executeTask(ctx context.Context, taskID string, resume bool) {
 		defer func() {
 			if r := recover(); r != nil {
 				execErr = &RsiError{Code: "INTERNAL_ERROR", Message: "任务执行失败"}
-				log.Printf("[RSI] 任务执行失败 task=%s: %v", taskID, r)
+				logger.Error(logComponent).Str("task_id", taskID).Any("panic", r).Msg("RSI 任务执行失败")
 				w.markFailedIfRunning(taskID, "任务执行失败")
 			}
 		}()
@@ -390,7 +393,7 @@ func (w *Worker) executeTask(ctx context.Context, taskID string, resume bool) {
 				// 取消（worker terminate 路径）不算失败。
 				return
 			}
-			log.Printf("[RSI] 任务执行失败 task=%s: %v", taskID, execErr)
+			logger.Error(logComponent).Str("task_id", taskID).Err(execErr).Msg("RSI 任务执行失败")
 			w.markFailedIfRunning(taskID, FailureReason(execErr, "任务执行失败"))
 			return
 		}
@@ -463,7 +466,7 @@ func (w *Worker) waitForProviderTerminal(ctx context.Context, taskID string, ada
 		time.Sleep(providerPollInterval)
 	}
 	// 超时：fail-safe 收尾（对齐 Python PROVIDER_TIMEOUT 形状）。
-	log.Printf("[RSI] Provider 未在预算内进入终态，task=%s", taskID)
+	logger.Warn(logComponent).Str("task_id", taskID).Msg("RSI Provider 未在预算内进入终态")
 	w.terminateProviderAfterTimeout(taskID, adapter)
 	return map[string]any{
 		"task_id":       taskID,
@@ -476,7 +479,7 @@ func (w *Worker) waitForProviderTerminal(ctx context.Context, taskID string, ada
 // terminateProviderAfterTimeout 超时 Provider 尽力清理。
 func (w *Worker) terminateProviderAfterTimeout(taskID string, adapter ScenarioAdapter) {
 	if adapter == nil || !adapter.SupportsTerminate() {
-		log.Printf("[RSI] Provider 超时但不支持 terminate，task=%s", taskID)
+		logger.Warn(logComponent).Str("task_id", taskID).Msg("RSI Provider 超时但不支持 terminate")
 		return
 	}
 	done := make(chan struct{})
@@ -487,7 +490,7 @@ func (w *Worker) terminateProviderAfterTimeout(taskID string, adapter ScenarioAd
 	select {
 	case <-done:
 	case <-time.After(providerTerminateTimeout):
-		log.Printf("[RSI] Provider 超时清理失败，task=%s", taskID)
+		logger.Warn(logComponent).Str("task_id", taskID).Msg("RSI Provider 超时清理失败")
 	}
 }
 
@@ -518,7 +521,7 @@ func (w *Worker) applyResultStatus(taskID string, result map[string]any, adapter
 	}
 	if _, err := w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(target), cause); err != nil {
 		// 状态推进失败仅记录
-		log.Printf("[RSI] 应用 Provider 结果状态失败 task=%s err=%v", taskID, err)
+		logger.Error(logComponent).Str("task_id", taskID).Err(err).Msg("RSI 应用 Provider 结果状态失败")
 	}
 }
 
@@ -549,7 +552,7 @@ func (w *Worker) markTerminated(taskID string) {
 	case string(TaskStatusCreated), string(TaskStatusQueued), string(TaskStatusRunning), string(TaskStatusPaused):
 		if _, err := w.store.UpdateStatus(taskID, []string{current.Status}, string(TaskStatusTerminated), "worker.cancelled"); err != nil {
 			// 状态推进失败仅记录
-			log.Printf("[RSI] 任务置 TERMINATED 失败 task=%s err=%v", taskID, err)
+			logger.Error(logComponent).Str("task_id", taskID).Err(err).Msg("RSI 任务置 TERMINATED 失败")
 		}
 	}
 }
@@ -562,7 +565,7 @@ func (w *Worker) markFailedIfRunning(taskID string, cause string) {
 	}
 	if _, err := w.store.UpdateStatus(taskID, []string{string(TaskStatusRunning)}, string(TaskStatusFailed), cause); err != nil {
 		// 状态推进失败仅记录
-		log.Printf("[RSI] 任务置 FAILED 失败 task=%s err=%v", taskID, err)
+		logger.Error(logComponent).Str("task_id", taskID).Err(err).Msg("RSI 任务置 FAILED 失败")
 	}
 }
 
@@ -601,7 +604,7 @@ func (w *Worker) persistResults(taskID string, result map[string]any, adapter Sc
 		}
 	}
 	if err := w.store.MergeResults(taskID, results); err != nil {
-		log.Printf("[RSI] 持久化引擎结果失败 task=%s err=%v", taskID, err)
+		logger.Error(logComponent).Str("task_id", taskID).Err(err).Msg("RSI 持久化引擎结果失败")
 	}
 }
 
@@ -623,7 +626,7 @@ func (w *Worker) scheduleProviderControl(taskID string, adapter ScenarioAdapter,
 	go func() {
 		result, err := invoke()
 		if err != nil {
-			log.Printf("[RSI] Provider.%s failed task=%s: %v", mode, taskID, err)
+			logger.Error(logComponent).Str("mode", mode).Str("task_id", taskID).Err(err).Msg("RSI Provider 执行失败")
 			return
 		}
 		w.applyControlResult(taskID, mode, result)
@@ -643,7 +646,7 @@ func (w *Worker) applyControlResult(taskID string, mode string, result map[strin
 		"PAUSED": TaskStatusPaused, "TERMINATED": TaskStatusTerminated,
 	}[status]
 	if target == "" {
-		log.Printf("[RSI] Provider.%s returned an unusable status task=%s status=%q", mode, taskID, rawStatus)
+		logger.Error(logComponent).Str("mode", mode).Str("task_id", taskID).Str("status", rawStatus).Msg("RSI Provider 返回不可用状态")
 		return
 	}
 	task, err := w.store.Get(taskID)
@@ -668,7 +671,7 @@ func (w *Worker) applyControlResult(taskID string, mode string, result map[strin
 	}
 	if _, err := w.store.UpdateStatus(taskID, []string{current}, string(target), cause); err != nil {
 		// 状态推进失败仅记录
-		log.Printf("[RSI] Provider 控制收敛状态失败 task=%s err=%v", taskID, err)
+		logger.Error(logComponent).Str("task_id", taskID).Err(err).Msg("RSI Provider 控制收敛状态失败")
 	}
 }
 

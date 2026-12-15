@@ -13,7 +13,7 @@ package rsi
 // （纯拉取模式仍可用）。
 
 import (
-	"log"
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
 // UsageRecorderSink 消费方对 usage 记账的最小依赖面
@@ -87,7 +87,7 @@ func (c *EventConsumer) OnEngineEvent(event map[string]any) {
 	// observability 不得阻断训练（对齐 Python journal append try/except）。
 	if c.eventJournal != nil {
 		if _, err := c.eventJournal.Append(c.taskID, event); err != nil {
-			log.Printf("[RSI] 引擎事件日志写入失败: task=%s err=%v", c.taskID, err)
+			logger.Warn(logComponent).Str("task_id", c.taskID).Err(err).Msg("RSI 引擎事件日志写入失败")
 		}
 	}
 	providerEventType := valueToString(event["event_type"])
@@ -303,5 +303,5 @@ func ConsumeQueue(queue <-chan map[string]any, consumer *EventConsumer, done cha
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // log 事件消费失败日志（对齐 Python logger.exception 分支——单事件失败不终止消费者）。
 func logConsumeFailure(event map[string]any, err any) {
-	log.Printf("[RSI] 事件消费失败: %v err=%v", valueToString(event["event_type"]), err)
+	logger.Error(logComponent).Str("event_type", valueToString(event["event_type"])).Any("err", err).Msg("RSI 事件消费失败")
 }

@@ -15,14 +15,14 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
-	"regexp"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	wspath "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -57,8 +57,8 @@ const MaxContextImages = 3
 // VisionImageLimits vision 聊天 API 的图片格式/大小约束（对齐 WeKnora：
 // 各家最小公共集 PNG/JPEG/WebP/GIF + Anthropic 5MB 上限）
 var VisionImageLimits = struct {
-	MaxBytes   int64
-	MIMETypes  map[string]string
+	MaxBytes  int64
+	MIMETypes map[string]string
 }{MaxBytes: 5_000_000, MIMETypes: map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 	".webp": "image/webp", ".gif": "image/gif",
