@@ -674,3 +674,41 @@ func (s *ModelSelectionWSSuite) readSelection(conn *websocket.Conn, sessionID, r
 	payload, _ := res["payload"].(map[string]any)
 	return sessionSelection(payload)
 }
+
+// TestWS_请求级params选择真实前端形态 复现 2026-12-15 用户实测根因：
+// web 前端切模型不发 session.selection.set，只把 model_selection 随下一条
+// chat.send params 带上。Python _requested_model_name 个人版分支步骤①
+// （interface_deep.py:8614-8627）消费 params.model_selection，优先于会话
+// store 与 legacy model_name；此前 Go 缺此步导致切换后第一条消息永远用
+// 旧模型（切换总是慢一拍生效）。
+func (s *ModelSelectionWSSuite) TestWS_请求级params选择真实前端形态() {
+	s.writeModelConfig()
+	port := freePort(s.T())
+	stop := s.startAppProcess(port)
+	defer stop()
+	conn := s.dialWS(port)
+	defer func() { _ = conn.Close() }()
+
+	sid := "sess_params_sel"
+
+	// ①不带选择的默认轮：m1
+	s.sendReq(conn, "ps-chat0", "chat.send", sid, map[string]any{"query": "你好"})
+	s.Require().Equal(true, s.awaitRes(conn, "ps-chat0")["ok"])
+	s.awaitLLMModel("m1")
+
+	// ②params 带 model_selection=mdl_m2：主轮走 m2
+	s.sendReq(conn, "ps-chat1", "chat.send", sid, map[string]any{
+		"query":            "你好",
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m2"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "ps-chat1")["ok"])
+	s.awaitLLMModel("m2")
+
+	// ③再切回：params 带 mdl_m3 → 立即生效（此前慢一拍用 m2）
+	s.sendReq(conn, "ps-chat2", "chat.send", sid, map[string]any{
+		"query":            "你好",
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m3"},
+	})
+	s.Require().Equal(true, s.awaitRes(conn, "ps-chat2")["ok"])
+	s.awaitLLMModel("m3")
+}
