@@ -140,25 +140,25 @@ func TestResolveModelForRequest_各分支(t *testing.T) {
 	}
 
 	// 1. 未指定 model_name → 默认模型
-	if got := d.resolveModelForRequest(agentRequestWithParams(t, nil)); got != model {
+	if got, _ := d.resolveModelForRequest(agentRequestWithParams(t, nil)); got != model {
 		t.Error("未指定模型时应返回默认模型")
 	}
 
 	// 2. 精确命中 #index key
 	params := map[string]any{"model_name": "m2#0"}
-	if got := d.resolveModelForRequest(agentRequestWithParams(t, params)); got == nil {
+	if got, _ := d.resolveModelForRequest(agentRequestWithParams(t, params)); got == nil {
 		t.Error("按 #index 应命中缓存模型")
 	}
 
 	// 3. 纯 model_name 回退（nameToKeys 命中）
 	params = map[string]any{"model_name": "m2"}
-	if got := d.resolveModelForRequest(agentRequestWithParams(t, params)); got == nil {
+	if got, _ := d.resolveModelForRequest(agentRequestWithParams(t, params)); got == nil {
 		t.Error("按纯 model_name 应回退命中缓存模型")
 	}
 
 	// 4. 完全未知 → 默认模型
 	params = map[string]any{"model_name": "unknown"}
-	if got := d.resolveModelForRequest(agentRequestWithParams(t, params)); got != model {
+	if got, _ := d.resolveModelForRequest(agentRequestWithParams(t, params)); got != model {
 		t.Errorf("未知模型应回退默认模型")
 	}
 }

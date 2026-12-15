@@ -280,7 +280,7 @@ func TestResolveModelForRequest_默认模型(t *testing.T) {
 	d.modelNameToKeys = map[string][]string{"gpt-4": {"gpt-4#0"}}
 
 	req := schema.NewAgentRequest("req-1", "ch-1", schema.ReqMethod("chat.send"), nil)
-	got := d.resolveModelForRequest(req)
+	got, _ := d.resolveModelForRequest(req)
 	if got != nil {
 		t.Errorf("默认模型为 nil，got %v", got)
 	}
@@ -296,7 +296,7 @@ func TestResolveModelForRequest_精确匹配(t *testing.T) {
 
 	params, _ := json.Marshal(map[string]any{"model_name": "qwen-max"})
 	req := schema.NewAgentRequest("req-1", "ch-1", schema.ReqMethod("chat.send"), params)
-	got := d.resolveModelForRequest(req)
+	got, _ := d.resolveModelForRequest(req)
 	if got != fakeModel {
 		t.Error("应精确匹配到 qwen-max 模型")
 	}

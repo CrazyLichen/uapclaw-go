@@ -3,6 +3,7 @@ package adapter
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
@@ -83,7 +84,7 @@ func TestResolveModelForRequest_会话选择生效(t *testing.T) {
 	isolationSessionsDir(t)
 	d, models := selectionModelAdapter(t)
 	setSelection(t, "sess_ok", &modelcommon.ModelSelection{Type: "model", ID: "mdl_m2"})
-	got := d.resolveModelForRequest(selectionRequest(t, "sess_ok", nil))
+	got, _ := d.resolveModelForRequest(selectionRequest(t, "sess_ok", nil))
 	if got == nil || got != models["m2"] {
 		t.Fatalf("应解析到会话选择的 m2 模型，实际 %v", got)
 	}
@@ -95,7 +96,7 @@ func TestResolveModelForRequest_会话选择优先于model_name(t *testing.T) {
 	d, models := selectionModelAdapter(t)
 	setSelection(t, "sess_prio", &modelcommon.ModelSelection{Type: "model", ID: "mdl_m2"})
 	params := map[string]any{"model_name": "m1"}
-	got := d.resolveModelForRequest(selectionRequest(t, "sess_prio", params))
+	got, _ := d.resolveModelForRequest(selectionRequest(t, "sess_prio", params))
 	if got == nil || got != models["m2"] {
 		t.Fatalf("会话选择应优先于 params.model_name，实际 %v", got)
 	}
@@ -107,7 +108,7 @@ func TestResolveModelForRequest_会话选择已删除回退默认(t *testing.T) 
 	isolationSessionsDir(t)
 	d, models := selectionModelAdapter(t)
 	setSelection(t, "sess_gone", &modelcommon.ModelSelection{Type: "model", ID: "mdl_gone"})
-	got := d.resolveModelForRequest(selectionRequest(t, "sess_gone", nil))
+	got, _ := d.resolveModelForRequest(selectionRequest(t, "sess_gone", nil))
 	if got == nil || got != models["default"] {
 		t.Fatalf("已删除的选择应回退默认模型，实际 %v", got)
 	}
@@ -118,7 +119,7 @@ func TestResolveModelForRequest_无会话选择保持legacy(t *testing.T) {
 	isolationSessionsDir(t)
 	d, models := selectionModelAdapter(t)
 	params := map[string]any{"model_name": "m2"}
-	got := d.resolveModelForRequest(selectionRequest(t, "sess_legacy", params))
+	got, _ := d.resolveModelForRequest(selectionRequest(t, "sess_legacy", params))
 	if got == nil || got != models["m2"] {
 		t.Fatalf("无会话选择时应走 legacy model_name 匹配，实际 %v", got)
 	}
@@ -128,7 +129,7 @@ func TestResolveModelForRequest_无会话选择保持legacy(t *testing.T) {
 func TestResolveModelForRequest_空请求回退默认(t *testing.T) {
 	isolationSessionsDir(t)
 	d, models := selectionModelAdapter(t)
-	got := d.resolveModelForRequest(selectionRequest(t, "sess_empty", nil))
+	got, _ := d.resolveModelForRequest(selectionRequest(t, "sess_empty", nil))
 	if got == nil || got != models["default"] {
 		t.Fatalf("应回退默认模型，实际 %v", got)
 	}
@@ -139,7 +140,7 @@ func TestResolveModelForRequest_模型组选择挂账回退(t *testing.T) {
 	isolationSessionsDir(t)
 	d, models := selectionModelAdapter(t)
 	setSelection(t, "sess_group", &modelcommon.ModelSelection{Type: "model_group", ID: "grp_1"})
-	got := d.resolveModelForRequest(selectionRequest(t, "sess_group", nil))
+	got, _ := d.resolveModelForRequest(selectionRequest(t, "sess_group", nil))
 	if got == nil || got != models["default"] {
 		t.Fatalf("model_group 选择挂账期应回退默认模型，实际 %v", got)
 	}
@@ -167,5 +168,48 @@ func TestResolveModelForRequest_请求序列化契约(t *testing.T) {
 	}
 	if req.SessionID == nil || *req.SessionID != "sess_wire" {
 		t.Fatal("session_id 应透传")
+	}
+}
+
+// TestResolveModelForRequest_params校验失败上抛 params.model_selection 非法时
+// 应返回错误而非静默回退。对齐 Python: interface_deep.py:8626-8627
+// ValidationError → raise ValueError(f"invalid model_selection: ...")；
+// 校验规则对齐 gateway/common/model_selection.py:12-40。
+func TestResolveModelForRequest_params校验失败上抛(t *testing.T) {
+	isolationSessionsDir(t)
+	d, _ := selectionModelAdapter(t)
+	cases := []struct {
+		name string
+		raw  map[string]any
+	}{
+		{"type非法", map[string]any{"type": "agent", "id": "mdl_m2"}},
+		{"id为空", map[string]any{"type": "model", "id": "  "}},
+		{"model携带route_id", map[string]any{"type": "model", "id": "mdl_m2", "route_id": "r1"}},
+	}
+	for _, tc := range cases {
+		_, err := d.resolveModelForRequest(selectionRequest(t, "sess_bad", map[string]any{"model_selection": tc.raw}))
+		if err == nil {
+			t.Fatalf("%s: 非法 model_selection 应上抛错误", tc.name)
+		}
+		if !strings.Contains(err.Error(), "invalid model_selection") {
+			t.Fatalf("%s: 错误文案应对齐 Python ValueError: %v", tc.name, err)
+		}
+	}
+}
+
+// TestResolveModelForRequest_params选择生效 params.model_selection 为最高优先。
+// 对齐 Python: interface_deep.py:8614-8627 个人版分支步骤①。
+func TestResolveModelForRequest_params选择生效(t *testing.T) {
+	isolationSessionsDir(t)
+	d, models := selectionModelAdapter(t)
+	// 会话 store 与 params.model_name 同时存在，params.model_selection 应最优先
+	setSelection(t, "sess_param", &modelcommon.ModelSelection{Type: "model", ID: "mdl_m1"})
+	params := map[string]any{
+		"model_name":      "m1",
+		"model_selection": map[string]any{"type": "model", "id": "mdl_m2"},
+	}
+	got, _ := d.resolveModelForRequest(selectionRequest(t, "sess_param", params))
+	if got == nil || got != models["m2"] {
+		t.Fatalf("params.model_selection 应最优先解析到 m2，实际 %v", got)
 	}
 }
