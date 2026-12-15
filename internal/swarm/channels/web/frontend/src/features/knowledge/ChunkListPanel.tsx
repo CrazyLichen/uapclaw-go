@@ -14,6 +14,7 @@ import { chunkTypes, filterByType, paginate, isRevisionConflict, latestRevisionF
 import { parseLocators, describeLocators } from './locatorsPresentation';
 import { CHUNK_PAGE_SIZE } from './chunkListPresentation';
 import { Pagination } from '../../components/common/Pagination';
+import { MarkdownRenderer } from '../../components/MarkdownRenderer/MarkdownRenderer';
 
 // ChunkListPanelProps 分块列表入参
 interface ChunkListPanelProps {
@@ -313,7 +314,15 @@ export function ChunkListPanel({ kbId, docId, onLocate, sealed }: ChunkListPanel
                   </div>
                 </div>
               ) : (
-                <div className="kb-chunk-card__text whitespace-pre-wrap [overflow-wrap:anywhere] px-3 pb-2 text-sm" data-testid={`chunk-text-${c.id}`}>{c.text}</div>
+                /* 2026-12-15 批：正文含 kbimg:// 占位时经 MarkdownRenderer 渲染为图片
+                   （检索命中面板同款口径）；纯文本块保持既有 whitespace 面板 */
+                (c.text ?? '').includes('kbimg://') ? (
+                  <div className="kb-chunk-card__text px-3 pb-2 text-sm" data-testid={`chunk-text-${c.id}`}>
+                    <MarkdownRenderer content={c.text} />
+                  </div>
+                ) : (
+                  <div className="kb-chunk-card__text whitespace-pre-wrap [overflow-wrap:anywhere] px-3 pb-2 text-sm" data-testid={`chunk-text-${c.id}`}>{c.text}</div>
+                )
               )}
               {/* 卡片脚：定位描述 + 非 PDF 定位提示 */}
               {(locatorText || locateHintChunkId === c.id) && (
