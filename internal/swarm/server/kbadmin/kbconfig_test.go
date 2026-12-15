@@ -7,8 +7,49 @@ func TestParseKBConfig_默认值(t *testing.T) {
 	if cfg.MaxFileMB != 50 {
 		t.Fatalf("默认上限应 50MB, got %d", cfg.MaxFileMB)
 	}
-	if cfg.Chunker.Type != "auto" || cfg.Chunker.ChunkSize != 512 || cfg.Chunker.ChunkOverlap != 80 { // 31.5b：出厂策略 auto；31.5c 反馈：默认值 WeKnora 对齐 512/80
+	// 2026-12-29 拍板：解析默认对齐系统业务知识库——auto/500/50、父子分块
+	// 默认开（父块 4096）、图像描述默认显式关
+	if cfg.Chunker.Type != "auto" || cfg.Chunker.ChunkSize != 500 || cfg.Chunker.ChunkOverlap != 50 {
 		t.Fatalf("默认 chunker 配置不符: %+v", cfg.Chunker)
+	}
+	if !cfg.Chunker.EnableParentChild || cfg.Chunker.ParentChunkSize != 4096 {
+		t.Fatalf("父子分块默认应开且父块 4096: %+v", cfg.Chunker)
+	}
+	if cfg.ImageCaption == nil || cfg.ImageCaption.Enabled {
+		t.Fatalf("图像描述默认应显式关闭: %+v", cfg.ImageCaption)
+	}
+}
+
+// TestParseKBConfig_父子分块显式覆盖（2026-12-29）：默认开 + 指针探针区分
+// 显式 false 与段缺省
+func TestParseKBConfig_父子分块显式覆盖(t *testing.T) {
+	// 显式 false：探针取到显式值，覆盖默认 true
+	cfg := ParseKBConfig(`{"chunker":{"enable_parent_child":false}}`)
+	if cfg.Chunker.EnableParentChild {
+		t.Fatalf("显式 false 应关闭父子分块: %+v", cfg.Chunker)
+	}
+	// 显式 true + 自定义父块大小
+	cfg2 := ParseKBConfig(`{"chunker":{"enable_parent_child":true,"parent_chunk_size":2048}}`)
+	if !cfg2.Chunker.EnableParentChild || cfg2.Chunker.ParentChunkSize != 2048 {
+		t.Fatalf("显式配置应生效: %+v", cfg2.Chunker)
+	}
+	// chunker 段无 enable_parent_child 键 → 保持默认开
+	cfg3 := ParseKBConfig(`{"chunker":{"type":"text","chunk_size":512}}`)
+	if !cfg3.Chunker.EnableParentChild {
+		t.Fatalf("段缺省应保持默认开: %+v", cfg3.Chunker)
+	}
+}
+
+// TestParseKBConfig_图像描述显式覆盖（2026-12-29）：默认显式关，显式 true 才启用
+func TestParseKBConfig_图像描述显式覆盖(t *testing.T) {
+	cfg := ParseKBConfig(`{"image_caption":{"enabled":true,"model":"vlm-1"}}`)
+	if cfg.ImageCaption == nil || !cfg.ImageCaption.Enabled || cfg.ImageCaption.Model != "vlm-1" {
+		t.Fatalf("显式开启应生效: %+v", cfg.ImageCaption)
+	}
+	// 段缺省 → 默认关（坏 JSON 同样回落默认关）
+	cfg2 := ParseKBConfig("{bad json")
+	if cfg2.ImageCaption == nil || cfg2.ImageCaption.Enabled {
+		t.Fatalf("坏 JSON 应回落默认关: %+v", cfg2.ImageCaption)
 	}
 }
 

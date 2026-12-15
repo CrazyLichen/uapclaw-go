@@ -104,10 +104,11 @@ func toggleFingerprint(cfg KBConfig) string {
 }
 
 // specToggleFingerprint 系统库期望开关指纹（与 systemKBConfigJSON 保持一致：
-// 业务库全关、历史库问题生成开）
+// 业务库全关、历史库问题生成开；2026-12-29 拍板后 image_caption 解析默认
+// 显式关——历史库段缺省同样落 caption_off=true，无段也一致）
 func specToggleFingerprint(spec systemKBSpec) string {
 	if spec.History {
-		return "enhance=true,caption_off=false"
+		return "enhance=true,caption_off=true"
 	}
 	return "enhance=false,caption_off=true"
 }
@@ -199,9 +200,9 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 		},
 	}
 	if !spec.History {
-		// 图像描述（2026-12-14 用户拍板：业务库默认显式关闭——nil=自动语义下
-		// 配置了 LLM 即逐图 caption，数百图文档无并发治理前不默认开；对齐
-		// WeKnora image_processing_config 默认空）。历史库不写段（保持自动语义）
+		// 图像描述（2026-12-14 用户拍板：业务库默认显式关闭；2026-12-29 拍板
+		// 后解析默认已是显式关，此段保留为显式声明）。历史库段缺省同样落
+		// 解析默认 {enabled:false}（nil=自动语义已随默认值拍板退役）
 		cfg["image_caption"] = map[string]any{
 			"enabled": false,
 		}

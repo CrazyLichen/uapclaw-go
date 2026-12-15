@@ -57,8 +57,10 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 	// 2026-12-10 恢复库级增强：历史库归档统一走 enhance 问题生成
 	require.True(t, cHist.Enhance.Enabled)
 	require.Equal(t, 3, cHist.Enhance.QuestionCount)
-	// 历史库图像描述未配置段（nil=自动语义）
-	require.Nil(t, cHist.ImageCaption)
+	// 2026-12-29 拍板：图像描述解析默认显式关——历史库段缺省同样落默认关
+	// （nil=自动语义已退役）
+	require.NotNil(t, cHist.ImageCaption)
+	require.False(t, cHist.ImageCaption.Enabled)
 }
 
 // TestUpsertSystemKBs_幂等指纹一致 已存在且 embedding 指纹一致 → 跳过（不重建）

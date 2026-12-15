@@ -29,8 +29,9 @@ type KBConfig struct {
 	// Enhance AI 增强（问题生成）库级配置（2026-12-10 恢复；文档级
 	// DocParseOverride.Enhance 整体覆盖；都不存在 = 关闭）
 	Enhance EnhanceConfig `json:"enhance"`
-	// ImageCaption 图像描述库级覆盖（2026-12-14 用户拍板：业务系统库默认
-	// 显式关闭；nil = 自动——有可用视觉模型即启用，文档级覆盖优先于库级）
+	// ImageCaption 图像描述库级覆盖（2026-12-29 用户拍板：解析默认显式关闭——
+	// 段缺失/未配时回落 {enabled:false}，不再走 nil=自动；库级显式配置
+	// {"enabled":true} 才启用；文档级 DocParseOverride.ImageCaption 仍优先于库级）
 	ImageCaption *DocImageCaptionOverride `json:"image_caption,omitempty"`
 	// GraphStrategy 图扩展策略（graph 类型库检索段 graph_strategy 键：
 	// "beam"=默认 / "one_hop"=LightRAG 复刻；2026-12-11 spec §三。
@@ -162,9 +163,10 @@ type ChunkerConfig struct {
 	// ChunkOverlap 块重叠
 	ChunkOverlap int `json:"chunk_overlap"`
 	// EnableParentChild 父子分块开关（31.5c：子块检索、父块回答——WeKnora
-	// enable_parent_child 对齐；子块大小=ChunkSize，父块=ParentChunkSize）
+	// enable_parent_child 对齐；2026-12-29 用户拍板：解析默认 true（子块检索、
+	// 父块回答），显式 false 才关闭）
 	EnableParentChild bool `json:"enable_parent_child"`
-	// ParentChunkSize 父块大小（0=4096 对齐 WeKnora 默认）
+	// ParentChunkSize 父块大小（默认 4096 对齐 WeKnora/业务库）
 	ParentChunkSize int `json:"parent_chunk_size,omitempty"`
 	// ChildChunkSize 子块尺寸（WeKnora chunkingConfig childChunkSize 对齐；
 	// 0 = 未配 → 切分器回落默认 384——2026-12-14 对拍确认 WeKnora 生产链
@@ -204,10 +206,14 @@ const (
 	// defaultChunkerType 默认切分策略（31.5b WeKnora 对齐：auto=文档画像自适应，
 	// 合法值 auto/heading/heuristic/recursive/legacy；旧值 text/char 兼容映射 legacy）
 	defaultChunkerType = "auto"
-	// defaultChunkerChunkSize 默认块大小（WeKnora chunking 包 DefaultChunkSize 对齐）
-	defaultChunkerChunkSize = 512
-	// defaultChunkerChunkOverlap 默认块重叠（DefaultChunkOverlap 对齐，约 15%）
-	defaultChunkerChunkOverlap = 80
+	// defaultChunkerChunkSize 默认块大小（2026-12-29 用户拍板：新建库对齐系统
+	// 业务知识库口径 500——WeKnora chunking 包 DefaultChunkSize 对齐）
+	defaultChunkerChunkSize = 500
+	// defaultChunkerChunkOverlap 默认块重叠（同上拍板对齐业务库 50，约 10%）
+	defaultChunkerChunkOverlap = 50
+	// defaultChunkerParentChunkSize 默认父块大小（父子分块开启时生效；对齐
+	// 业务库 4096 = WeKnora parent_chunk_size 默认）
+	defaultChunkerParentChunkSize = 4096
 	// defaultQuestionCount 每 chunk 生成问题数默认（WK question_count 对齐）
 	defaultQuestionCount = 3
 	// defaultQuestionCountMax 生成问题数上限（WK 上限 10）
@@ -270,10 +276,15 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 		o.globalRerank = config.GetGlobalRerank()
 		o.globalSet = true
 	}
+	// 2026-12-29 用户拍板：解析默认对齐系统业务知识库口径——父子分块默认开
+	// （父块 4096）、图像描述默认显式关；显式配置逐项覆盖（enable_parent_child
+	// 经指针探针区分显式 false 与段缺省）
 	cfg := KBConfig{
 		MaxFileMB: defaultMaxFileMB,
 		Chunker: ChunkerConfig{Type: defaultChunkerType,
-			ChunkSize: defaultChunkerChunkSize, ChunkOverlap: defaultChunkerChunkOverlap},
+			ChunkSize: defaultChunkerChunkSize, ChunkOverlap: defaultChunkerChunkOverlap,
+			EnableParentChild: true, ParentChunkSize: defaultChunkerParentChunkSize},
+		ImageCaption: &DocImageCaptionOverride{Enabled: false},
 	}
 	if raw == "" {
 		return applyGlobalFallback(cfg, o)
@@ -298,8 +309,8 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	if parsed.Chunker.ChunkSize > 0 {
 		cfg.Chunker.ChunkSize = parsed.Chunker.ChunkSize
 	}
-	// 31.5c：父子分块开关/父块大小（显式配置才生效；false 缺省=关闭）
-	cfg.Chunker.EnableParentChild = parsed.Chunker.EnableParentChild
+	// 31.5c：父子分块开关/父块大小——开关经下方指针探针取显式值（段缺省 =
+	// 默认开，显式 false 才关）；父块大小显式 >0 覆盖默认 4096
 	if parsed.Chunker.ParentChunkSize > 0 {
 		cfg.Chunker.ParentChunkSize = parsed.Chunker.ParentChunkSize
 	}
@@ -318,7 +329,8 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	if parsed.Store.Provider != "" {
 		cfg.Store = parsed.Store
 	}
-	// 图像描述库级段（2026-12-14：业务系统库默认显式关闭；nil = 自动语义）
+	// 图像描述库级段（2026-12-29：段缺省 = 默认显式关，cfg 初始值已置
+	// {enabled:false}；显式段整体覆盖——true 才启用）
 	if parsed.ImageCaption != nil {
 		cfg.ImageCaption = parsed.ImageCaption
 	}
@@ -327,12 +339,20 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	if raw != "" {
 		var probe struct {
 			Chunker *struct {
-				ChunkOverlap *int `json:"chunk_overlap"`
+				ChunkOverlap      *int  `json:"chunk_overlap"`
+				EnableParentChild *bool `json:"enable_parent_child"`
 			} `json:"chunker"`
 		}
 		if json.Unmarshal([]byte(raw), &probe) == nil {
-			if probe.Chunker != nil && probe.Chunker.ChunkOverlap != nil {
-				cfg.Chunker.ChunkOverlap = *probe.Chunker.ChunkOverlap
+			if probe.Chunker != nil {
+				if probe.Chunker.ChunkOverlap != nil {
+					cfg.Chunker.ChunkOverlap = *probe.Chunker.ChunkOverlap
+				}
+				// 2026-12-29：父子分块默认开——仅显式写入 enable_parent_child 键
+				// （含 false）才覆盖默认值
+				if probe.Chunker.EnableParentChild != nil {
+					cfg.Chunker.EnableParentChild = *probe.Chunker.EnableParentChild
+				}
 			}
 		}
 	}
