@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -117,8 +118,9 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 	var content []string
 	paraMaps := make([]sourceloc.ParagraphMap, 0)
 	var imageItems []imageDocItem
+	budget := &inlineImageBudget{}
 	for paragraphNum, blk := range blocks {
-		lines, err := parseWordBlock(ctx, dm, blk, paragraphNum, filename, baseDir, captioner, &imageItems)
+		lines, err := parseWordBlock(ctx, dm, blk, paragraphNum, filename, baseDir, captioner, &imageItems, budget)
 		if err != nil {
 			return "", nil, nil, err
 		}
@@ -204,7 +206,7 @@ func parseWordDocx(ctx context.Context, filePath, filename string, captioner *Im
 // 31.5l：caption 脱离正文流——图片提取+描述收集为独立 image 条目（原文档文本
 // 不再追加 caption；此前 docx 侧连标签都没有的裸文本漏网一并修复）。
 // Python: word_parser.py WordParser._parse_block
-func parseWordBlock(ctx context.Context, dm *docxModel, blk docxBlock, paragraphNum int, filename, baseDir string, captioner *ImageCaptioner, items *[]imageDocItem) ([]string, error) {
+func parseWordBlock(ctx context.Context, dm *docxModel, blk docxBlock, paragraphNum int, filename, baseDir string, captioner *ImageCaptioner, items *[]imageDocItem, budget *inlineImageBudget) ([]string, error) {
 	if blk.kind == "para" {
 		var paraText []string
 		if md := paragraphToMarkdown(blk.text, blk.styleUI, dm.styleOutlineLvl(blk)); md != "" {
@@ -227,12 +229,23 @@ func parseWordBlock(ctx context.Context, dm *docxModel, blk docxBlock, paragraph
 				if i >= len(images) {
 					continue
 				}
+				// 图标过滤（对齐 WeKnora isIconImage：<64px/<512B 删除，
+				// 不落 image 子文档也不产正文占位）
+				if isIconImageFile(images[i]) {
+					continue
+				}
 				*items = append(*items, imageDocItem{
 					Kind:   ImageSourceCaption,
 					Text:   caption,
 					Path:   images[i],
 					ParaNo: paragraphNum,
 				})
+				// 2026-12-14 批：正文内联 kbimg:// 占位（回收 spec §17 偏差，
+				// 对齐 WeKnora provider:// 原地改写语义——占位与 caption 开关
+				// 无关，检索命中后 vision 模型可回读原图、前端可渲染）
+				if ref := kbimgRefFromPath(images[i]); ref != "" && budget.allow(fileSizeOf(images[i])) {
+					paraText = append(paraText, fmt.Sprintf("![%s](%s)", filepath.Base(images[i]), ref))
+				}
 			}
 		}
 		return paraText, nil

@@ -133,6 +133,18 @@ type SearchHit struct {
 	Metadata map[string]any `json:"metadata,omitempty"`
 	// Enabled 台账启停标记（缺行视为 true——生成问题条目 chunk_id 指原文块）
 	Enabled bool `json:"enabled"`
+	// MatchedImages 冻结的原图证据（image_evidence.go CaptureImageEvidence
+	// 产出；vision 回答链 ContextImages 与前端命中图渲染消费）
+	MatchedImages []MatchedImage `json:"matched_images,omitempty"`
+}
+
+// MetadataKBID 命中的来源库（聚合单库取 KBIDs 首元素；多库时非图片证据
+// 场景不用——图片证据仅单库命中产生）
+func (h SearchHit) MetadataKBID() string {
+	if len(h.KBIDs) > 0 {
+		return h.KBIDs[0]
+	}
+	return ""
 }
 
 // SearchEvent 检索流式事件（kb.search.stream 载荷，31.5 收编批）：phase =
@@ -212,8 +224,33 @@ func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []S
 	if err != nil {
 		return "", nil, err
 	}
-	chunks, serr := client.Stream(ctx, model_clients.NewMessagesParam(
-		llmschema.NewSystemMessage(system), llmschema.NewUserMessage(user)))
+	// 2026-12-14 批：vision 回答模型附命中原图（对齐 WeKnora
+	// attachContextImages——caption 可能漏掉命中点，直接给原图；严格门控
+	// supports_vision 显式 true，WeKnora ChatModelSupportsVision 同口径）。
+	// 非 vision 模型保持纯文本（占位符仍在上下文中由模型自行引用）。
+	var msgParams model_clients.MessagesParam
+	visionAttached := false
+	if answerModelSupportsVision(client) {
+		images, _ := ContextImages(hits, MaxContextImages)
+		if len(images) > 0 {
+			visionAttached = true
+			parts := []llmschema.ContentPart{{Type: "text", Text: user + ImageSourcesNote(images)}}
+			for _, img := range images {
+				parts = append(parts, llmschema.ContentPart{
+					Type:     "image_url",
+					ImageURL: &llmschema.ImageURL{URL: img.DataURI},
+				})
+			}
+			msgParams = model_clients.NewMessagesParam(
+				llmschema.NewSystemMessage(system),
+				llmschema.NewUserMessage("", llmschema.WithMultiModalContent(parts...)))
+		}
+	}
+	if !visionAttached {
+		msgParams = model_clients.NewMessagesParam(
+			llmschema.NewSystemMessage(system), llmschema.NewUserMessage(user))
+	}
+	chunks, serr := client.Stream(ctx, msgParams)
 	if serr != nil {
 		logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
 			Str("method", "SearchService.streamAnswer").

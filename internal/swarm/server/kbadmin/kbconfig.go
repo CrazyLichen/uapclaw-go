@@ -29,6 +29,9 @@ type KBConfig struct {
 	// Enhance AI 增强（问题生成）库级配置（2026-12-10 恢复；文档级
 	// DocParseOverride.Enhance 整体覆盖；都不存在 = 关闭）
 	Enhance EnhanceConfig `json:"enhance"`
+	// ImageCaption 图像描述库级覆盖（2026-12-14 用户拍板：业务系统库默认
+	// 显式关闭；nil = 自动——有可用视觉模型即启用，文档级覆盖优先于库级）
+	ImageCaption *DocImageCaptionOverride `json:"image_caption,omitempty"`
 	// GraphStrategy 图扩展策略（graph 类型库检索段 graph_strategy 键：
 	// "beam"=默认 / "one_hop"=LightRAG 复刻；2026-12-11 spec §三。
 	// 31.5m 摘除检索配置段后此处是唯一的库级图检索配置入口）
@@ -314,6 +317,10 @@ func ParseKBConfig(raw string, opts ...ParseOption) KBConfig {
 	}
 	if parsed.Store.Provider != "" {
 		cfg.Store = parsed.Store
+	}
+	// 图像描述库级段（2026-12-14：业务系统库默认显式关闭；nil = 自动语义）
+	if parsed.ImageCaption != nil {
+		cfg.ImageCaption = parsed.ImageCaption
 	}
 	// chunker 段指针探针：显式 0（整单不切，31.5 历史工单库）与未配回落默认的区分
 	// （31.5m：retrieval/enhance 段摘除，旧 config_json 残留键由 unmarshal 容错忽略）

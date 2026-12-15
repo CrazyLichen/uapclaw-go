@@ -363,3 +363,6 @@ require (
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.11
 )
+
+// 本地 fork：修复内嵌 OLE 对象同名流错配（WordDocument/1Table 按名 last-match 取到 ObjectPool 子流）
+replace github.com/bytexlee/doc => ./third_party/bytexlee-doc-fork

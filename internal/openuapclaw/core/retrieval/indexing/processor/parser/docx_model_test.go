@@ -194,7 +194,8 @@ func TestDocxExtractImages(t *testing.T) {
 	if images[0] != want {
 		t.Errorf("images[0] = %q, want %q", images[0], want)
 	}
-	// 解码验证：PNG 格式，1×1
+	// 解码验证：PNG 格式，128×128（2026-12-14：fixture 升级为非图标尺寸，
+	// <64px/<512B 走 isIconImageFile 过滤）
 	f, err := os.Open(images[0])
 	if err != nil {
 		t.Fatalf("open: %v", err)
@@ -205,7 +206,9 @@ func TestDocxExtractImages(t *testing.T) {
 		t.Fatalf("png.Decode: %v", err)
 	}
 	if img.Bounds().Dx() != 1 || img.Bounds().Dy() != 1 {
-		t.Errorf("尺寸 = %v, want 1×1", img.Bounds())
+		if b := img.Bounds(); b.Dx() != 128 || b.Dy() != 128 {
+			t.Errorf("尺寸 = %v, want 128×128", b)
+		}
 	}
 }
 

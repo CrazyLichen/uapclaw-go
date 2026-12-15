@@ -507,7 +507,13 @@ func injectFigureMarkdownBeforeCaptionsText(pageText string, items []imageDocIte
 		}
 		refPath := items[clipIdx].Path
 		fname := refPath[strings.LastIndex(refPath, "/")+1:]
-		lines[i] = fmt.Sprintf("![%s](%s)\n\n%s", fname, refPath, ln)
+		// 2026-12-14 批：内联统一 kbimg:// scheme（与 docx 同口径，检索命中
+		// 后端点可回读原图）；归档形态不符时回落本地路径（软降级不丢图注锚）
+		ref := kbimgRefFromPath(refPath)
+		if ref == "" {
+			ref = refPath
+		}
+		lines[i] = fmt.Sprintf("![%s](%s)\n\n%s", fname, ref, ln)
 		clipIdx++
 	}
 	return strings.Join(lines, "\n")

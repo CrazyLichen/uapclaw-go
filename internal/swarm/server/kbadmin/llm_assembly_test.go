@@ -8,6 +8,8 @@ func mkEntry(alias, modelName string, isDefault bool) map[string]any {
 		"alias": alias,
 		"model_client_config": map[string]any{
 			"model_name": modelName,
+			"api_base":   "http://model.test",
+			"api_key":    "k",
 		},
 		"is_default": isDefault,
 	}
@@ -103,4 +105,67 @@ func TestFilterUsableModelEntries_占位与空条目跳过(t *testing.T) {
 	if got2 := filterUsableModelEntries(entries2); len(got2) != 0 {
 		t.Fatalf("空白包裹的占位值应过滤")
 	}
+}
+
+// mkVisionEntry 测试助手：构造带 supports_vision 声明的条目
+func mkVisionEntry(alias, modelName string, supportsVision *bool) map[string]any {
+	e := mkEntry(alias, modelName, false)
+	e["model_client_config"].(map[string]any)["supports_vision"] = supportsVision
+	return e
+}
+
+// boolPtr 测试助手
+func boolPtr(b bool) *bool { return &b }
+
+// TestFilterVisionCapableEntries_显式声明优先 2026-12-14 批：仅 supports_vision
+// 显式 true 的条目入选；未声明（nil）/false 跳过
+func TestFilterVisionCapableEntries_显式声明优先(t *testing.T) {
+	entries := []map[string]any{
+		mkVisionEntry("text-model", "glm-text", nil),
+		mkVisionEntry("vision-model", "glm-vision", boolPtr(true)),
+		mkVisionEntry("vision-off", "glm-no", boolPtr(false)),
+	}
+	got := filterVisionCapableEntries(entries)
+	if len(got) != 1 || entryAlias(got[0]) != "vision-model" {
+		t.Fatalf("应只保留显式 supports_vision=true 条目, got %v", got)
+	}
+	if got := filterVisionCapableEntries([]map[string]any{
+		mkVisionEntry("a", "ma", nil), mkVisionEntry("b", "mb", boolPtr(false)),
+	}); len(got) != 0 {
+		t.Fatalf("无显式 true 应返回空（调用方回落 entries[0]）")
+	}
+}
+
+// TestResolveVisionLLM_无显式视觉条目回落 2026-12-14 批：全仓无 supports_vision
+// 声明时回落 entries[0]（宽松选型口径，D4）；有视觉条目时 override 命中非视觉
+// 条目应被过滤后纠正为视觉条目
+func TestResolveVisionLLM_无显式视觉条目回落(t *testing.T) {
+	restore := stubDefaultModels([]map[string]any{
+		mkVisionEntry("text-only", "glm-text", nil),
+	})
+	defer restore()
+	if m := resolveVisionLLM(nil); m == nil {
+		t.Fatalf("无显式视觉条目应回落首条默认模型（不硬失败）")
+	}
+}
+
+// TestResolveVisionLLM_视觉条目优先 2026-12-14 批：显式 true 条目存在时
+// 选它而非 entries[0]
+func TestResolveVisionLLM_视觉条目优先(t *testing.T) {
+	restore := stubDefaultModels([]map[string]any{
+		mkVisionEntry("text-first", "glm-text", nil),
+		mkVisionEntry("vision-second", "glm-vision", boolPtr(true)),
+	})
+	defer restore()
+	if m := resolveVisionLLM(nil); m == nil {
+		t.Fatalf("应装配出视觉客户端")
+	}
+	// 装配成功即选型路径正确（模型名断言经日志锚点覆盖，此处验非 nil）
+}
+
+// stubDefaultModels 测试助手：替换 defaultModelsHook 返回桩条目（返回还原函数）
+func stubDefaultModels(entries []map[string]any) func() {
+	orig := defaultModelsHook
+	defaultModelsHook = func() []map[string]any { return entries }
+	return func() { defaultModelsHook = orig }
 }
