@@ -70,10 +70,13 @@ export interface KBEnhanceConfig {
   enabled: boolean;
   model: string;
   question_count: number;
+  // summary_enabled 摘要开关（2026-12-15 预填补齐：缺省 true=开启，对齐
+  // 后端 EnhanceConfig.SummaryEnabled nil=开启语义）
+  summary_enabled: boolean;
 }
 
-// DEFAULT_ENHANCE 默认增强配置（与后端 EnhanceConfig 缺省口径一致：关/3 问）
-export const DEFAULT_ENHANCE: KBEnhanceConfig = { enabled: false, model: '', question_count: 3 };
+// DEFAULT_ENHANCE 默认增强配置（与后端 EnhanceConfig 缺省口径一致：关/3 问/摘要开）
+export const DEFAULT_ENHANCE: KBEnhanceConfig = { enabled: false, model: '', question_count: 3, summary_enabled: true };
 
 // extractEnhance 从 config_json 提取增强配置（坏 JSON/缺段回退默认）
 export function extractEnhance(configJson: string): KBEnhanceConfig {
@@ -85,6 +88,7 @@ export function extractEnhance(configJson: string): KBEnhanceConfig {
       model: typeof e.model === 'string' ? e.model : '',
       question_count: Number.isFinite(e.question_count) && (e.question_count ?? 0) > 0
         ? e.question_count! : DEFAULT_ENHANCE.question_count,
+      summary_enabled: e.summary_enabled !== false,
     };
   } catch {
     return { ...DEFAULT_ENHANCE };
@@ -133,4 +137,29 @@ export function validateChunker(c: WizardChunkerConfig): string {
 export function needsReparseHint(a: WizardChunkerConfig, b: WizardChunkerConfig): boolean {
   return a.type !== b.type || a.chunk_size !== b.chunk_size || a.chunk_overlap !== b.chunk_overlap
     || a.enable_parent_child !== b.enable_parent_child || a.parent_chunk_size !== b.parent_chunk_size;
+}
+
+// KBCaptionConfig 库级图像描述配置（2026-12-14 批：KBConfig.ImageCaption
+// enabled=false 业务系统库默认关；nil 段 = 自动）
+export interface KBCaptionConfig {
+  enabled: boolean;
+  model: string;
+  language: string;
+}
+
+// extractImageCaption 从 config_json 提取图像描述配置（段缺失 = 自动 → enabled
+// 回 true；显式 false 硬关；坏 JSON 回退自动）
+export function extractImageCaption(configJson: string): KBCaptionConfig {
+  try {
+    const c = JSON.parse(configJson) as { image_caption?: Partial<KBCaptionConfig> };
+    const ic = (typeof c === 'object' && c !== null ? c.image_caption : undefined);
+    if (!ic) return { enabled: true, model: '', language: '' };
+    return {
+      enabled: ic.enabled !== false,
+      model: typeof ic.model === 'string' ? ic.model : '',
+      language: typeof ic.language === 'string' ? ic.language : '',
+    };
+  } catch {
+    return { enabled: true, model: '', language: '' };
+  }
 }

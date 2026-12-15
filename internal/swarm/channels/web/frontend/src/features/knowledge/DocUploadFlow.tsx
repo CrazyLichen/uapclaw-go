@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Plus, X } from 'lucide-react';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBTagItem, PreviewResult } from './api/kbAdminApi';
-import { CHUNKER_STRATEGY_OPTIONS, extractEnhance, uploadChunkerPrefill } from './kbSettingsPresentation';
+import { CHUNKER_STRATEGY_OPTIONS, extractEnhance, extractImageCaption, uploadChunkerPrefill } from './kbSettingsPresentation';
 import { kbUploadTasks } from './uploadTasks/uploadTasksState';
 
 // SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 parser registry 报错清单；前端选择时即校验；
@@ -208,11 +208,18 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
       setParentChild(p.parentChild);
       setParentChunkSize(p.parentChunkSize);
       const e = extractEnhance(kb.config_json);
-      if (e.enabled) {
-        setQuestionEnabled(true);
-        if (e.model) setEnhanceModel(e.model);
-        setEnhanceCount(e.question_count);
-      }
+      // 2026-12-15 修复：库级 false 也要显式同步（此前只正向预填，库级关闭
+      // 时 UI 保持自身默认再整体下发覆盖库级——业务系统库问题生成被静默打开）
+      setQuestionEnabled(e.enabled);
+      setSummaryEnabled(e.summary_enabled);
+      if (e.model) setEnhanceModel(e.model);
+      setEnhanceCount(e.question_count);
+      // image_caption 段库级预填（此前完全漏回显——UI 恒 true 整体下发，
+      // 业务系统库默认关闭被文档级覆盖强制打开，逐图 caption 回归）
+      const ic = extractImageCaption(kb.config_json);
+      setCaptionEnabled(ic.enabled);
+      if (ic.model) setCaptionModel(ic.model);
+      if (ic.language) setCaptionLanguage(ic.language);
     }).catch(() => { /* 配置读取失败保持默认 */ });
     return () => { cancelled = true; };
   }, [kbId]);
