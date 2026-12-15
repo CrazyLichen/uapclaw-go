@@ -252,7 +252,9 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
               {result?.answer && (
                 <div className="search-panel__answer mb-3 rounded border p-3 text-sm" data-testid="search-answer">
                   <div className="mb-1 text-xs font-medium text-text-secondary">{t('knowledge.searchAnswerTitle', { defaultValue: '回答' })}</div>
-                  <div className="whitespace-pre-wrap">{result.answer}</div>
+                  {/* 2026-12-15 批：回答走 markdown 渲染——模型回显 kbimg:// 占位时
+                      图片可经网关端点展示（对齐 WeKnora 引用源 verbatim 渲染语义） */}
+                  <MarkdownRenderer content={result.answer} />
                   {result.answer_refs && result.answer_refs.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1">
                       {result.answer_refs.map((r) => (
