@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"regexp"
 	"path"
 	"path/filepath"
 	"strings"
@@ -136,6 +137,17 @@ func ContextImages(hits []SearchHit, maxImages int) ([]ContextImage, []int) {
 	var positions []int
 	for i := range hits {
 		CaptureImageEvidence(&hits[i])
+		// 2026-12-15 扩展（spec 偏差：本仓无多模态 embedder、image_vector 腿
+		// 恒缺——WK vision 看图依赖 image_vector 命中路径，本仓正文命中即图片
+		// 证据等价物）：从命中正文内联的 kbimg:// 占位解析图片证据，与冻结的
+		// MatchedImages 合并（同 (kb,path) 去重、保持命中顺序）
+		for _, ref := range extractKbimgRefs(hits[i].Text) {
+			hits[i].MatchedImages = append(hits[i].MatchedImages, MatchedImage{
+				ChunkID: hits[i].ChunkID,
+				KBID:    hits[i].MetadataKBID(),
+				Path:    ref,
+			})
+		}
 		for _, m := range hits[i].MatchedImages {
 			k := key{m.KBID, m.Path}
 			if seen[k] {
@@ -213,4 +225,19 @@ func answerModelSupportsVision(client *llm.Model) bool {
 		return false
 	}
 	return *client.ClientConfig.SupportsVision
+}
+
+// kbimgRefRe 正文内联占位提取（kbimg:// 到首个右括号；markdown 图片语法限定）
+var kbimgRefRe = regexp.MustCompile(`kbimg://[^)\s]+`)
+
+// extractKbimgRefs 从命中正文提取 kbimg:// 相对路径集（保持出现顺序）
+func extractKbimgRefs(text string) []string {
+	if !strings.Contains(text, "kbimg://") {
+		return nil
+	}
+	out := make([]string, 0, 2)
+	for _, m := range kbimgRefRe.FindAllString(text, -1) {
+		out = append(out, strings.TrimPrefix(m, "kbimg://"))
+	}
+	return out
 }
