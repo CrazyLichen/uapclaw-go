@@ -234,6 +234,15 @@ func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []S
 		images, _ := ContextImages(hits, MaxContextImages)
 		if len(images) > 0 {
 			visionAttached = true
+			// 附图日志锚点（对齐 WeKnora attachContextImages 的 pipelineInfo
+			// "context_images"——运维确认"图是否真给了 LLM"的观测点；上限
+			// MaxContextImages=3，超限命中仅带占位符文本不附原图）
+			logger.Info(logComponent).Str("event_type", "context_images").
+				Str("method", "SearchService.streamAnswer").
+				Int("count", len(images)).
+				Int("hits_count", len(hits)).
+				Bool("vision_attached", true).
+				Msg("kb search answer context images attached")
 			parts := []llmschema.ContentPart{{Type: "text", Text: user + ImageSourcesNote(images)}}
 			for _, img := range images {
 				parts = append(parts, llmschema.ContentPart{
