@@ -827,12 +827,16 @@ func (m *SessionMemoryManager) SetOnTaskDone(cb SessionMemoryTaskCallback) {
 
 // Shutdown 取消所有后台任务。
 // Python: SessionMemoryManager.shutdown()
+// 注意：这里只 cancel，不从 tasks 表删除——注销由任务 goroutine 退出时的
+// defer 统一执行（RunningTaskCount 注释声明的不变量）。否则 Shutdown 后
+// RunningTaskCount 立即归零，但 goroutine 仍在收尾写盘，等待方（测试的
+// TempDir 清理、生产侧的停止序列）会与仍在进行的文件写入竞态
+// （unlinkat: directory not empty，2026-12-15 CI 实测）。
 func (m *SessionMemoryManager) Shutdown() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for sessionID, cancel := range m.tasks {
+	for _, cancel := range m.tasks {
 		cancel()
-		delete(m.tasks, sessionID)
 	}
 }
 
