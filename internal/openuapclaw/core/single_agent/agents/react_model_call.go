@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -472,6 +473,9 @@ func (a *ReActAgent) callLLMStream(
 
 	var accumulated *llmschema.AssistantMessageChunk
 	chunkIndex := 0
+	// 时延计时戳（对齐 Python react_agent.py:1873-1875）：仅流式路径采集。
+	callStartTime := time.Now()
+	var callFirstTokenTime, callLastTokenTime time.Time
 	// 每次流式调用开始时复位可见输出标志（对齐 Python: react_agent.py L1878）。
 	if cbc != nil {
 		cbc.SetModelVisibleOutputEmitted(false)
@@ -505,6 +509,14 @@ func (a *ReActAgent) callLLMStream(
 		} else {
 			accumulated = accumulated.Merge(chunk)
 		}
+
+		// 首/末 chunk 时间戳（对齐 Python react_agent.py:1891-1893）：
+		// 首 chunk 即记（semconv time_to_first_token_ms 的 token-carrying
+		// 区分属发射面，已随 22.4 闭合）；末戳每 chunk 刷新。
+		if callFirstTokenTime.IsZero() {
+			callFirstTokenTime = time.Now()
+		}
+		callLastTokenTime = time.Now()
 
 		// 流式分片检查器（对齐 Python: react_agent.py L1897-1905）：
 		// 在写流之前跑——被判为重复的文本不应再发给用户。
@@ -581,15 +593,46 @@ func (a *ReActAgent) callLLMStream(
 		finalMsg = llmschema.NewAssistantMessage("")
 	}
 
-	// 写入 usage_metadata（对齐 Python L804-809）
+	// 时延指标组装与回填（对齐 Python react_agent.py:1976-2005）：
+	// perfMetrics 仅供 UI 帧；usage_metadata 回填供 OTel 发射面与下游共享。
+	var perfMetrics map[string]any
+	if um := finalMsg.UsageMetadata; um != nil {
+		callLatencyMs := float64(time.Since(callStartTime).Microseconds()) / 1000.0
+		perfMetrics = map[string]any{
+			"total_latency_ms": math.Round(callLatencyMs*100) / 100,
+		}
+		if !callFirstTokenTime.IsZero() {
+			ttftMs := float64(callFirstTokenTime.Sub(callStartTime).Microseconds()) / 1000.0
+			perfMetrics["ttft_ms"] = math.Round(ttftMs*100) / 100
+			ttftSec := math.Round(ttftMs/1000*1e6) / 1e6
+			um.TtftSeconds = &ttftSec
+		}
+		// 总时延一并回填（单位秒，与 TtftSeconds 对齐）：只回填 TTFT 会让 span
+		// 出现「TTFT 有、total latency 为 0」的半缺失状态（Python :1994-1996）。
+		totalLatSec := math.Round(callLatencyMs/1000*1e6) / 1e6
+		um.TotalLatency = totalLatSec
+		if !callFirstTokenTime.IsZero() && !callLastTokenTime.IsZero() && um.OutputTokens > 1 {
+			tpotMs := math.Round(float64(callLastTokenTime.Sub(callFirstTokenTime).Microseconds())/
+				1000.0/float64(um.OutputTokens-1)*100) / 100
+			perfMetrics["tpot_ms"] = tpotMs
+			um.InterTokenLatencyMs = &tpotMs
+		}
+	}
+
+	// 写入 usage_metadata（对齐 Python L804-809）；perf_metrics 以嵌套子对象
+	// 承载（D-22.5-1，Python 为 **perf_metrics 顶层展开，偏差见 spec §7）。
 	if sess != nil && finalMsg.UsageMetadata != nil {
+		payload := map[string]any{
+			"usage_metadata": finalMsg.UsageMetadata,
+			"result_type":    "answer",
+		}
+		if perfMetrics != nil {
+			payload["perf_metrics"] = perfMetrics
+		}
 		_ = sess.WriteStream(ctx, &stream.OutputSchema{
-			Type:  "llm_usage",
-			Index: 0,
-			Payload: map[string]any{
-				"usage_metadata": finalMsg.UsageMetadata,
-				"result_type":    "answer",
-			},
+			Type:    "llm_usage",
+			Index:   0,
+			Payload: payload,
 		})
 	}
 

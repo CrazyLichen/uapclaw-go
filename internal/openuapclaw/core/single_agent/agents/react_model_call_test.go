@@ -12,6 +12,7 @@ import (
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	model_clients "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 
 	"github.com/stretchr/testify/assert"
@@ -636,4 +637,107 @@ func (f *fakeStreamClient) SupportsKVCacheAffinity() bool { return false }
 // BuildKVCacheAffinityInvokeKwargs 测试替身：返回空亲和参数。
 func (f *fakeStreamClient) BuildKVCacheAffinityInvokeKwargs(_ any, _, _ string, _ int) map[string]any {
 	return map[string]any{}
+}
+
+// ──────────────────────────── 22.5 时延指标 ────────────────────────────
+
+// latencyCaptureSession 捕获 llm_usage 帧的会话桩（嵌入既有 testSessionFacade）。
+type latencyCaptureSession struct {
+	*testSessionFacade
+	// usageFrames 收到的 OutputSchema（Type=llm_usage 的帧）
+	usageFrames []*stream.OutputSchema
+}
+
+func (f *latencyCaptureSession) WriteStream(_ context.Context, out any) error {
+	if os, ok := out.(*stream.OutputSchema); ok && os.Type == "llm_usage" {
+		f.usageFrames = append(f.usageFrames, os)
+	}
+	return nil
+}
+
+// TestCallLLMStream_时延回填 22.5：多 chunk 流 → 三字段回填 + 帧带 perf_metrics。
+// 对齐 Python react_agent.py:1976-2005。
+func TestCallLLMStream_时延回填(t *testing.T) {
+	a := &ReActAgent{}
+	usage := &llmschema.UsageMetadata{OutputTokens: 3}
+	model := newFakeLLMModel(t, &fakeStreamClient{chunks: []*llmschema.AssistantMessageChunk{
+		llmschema.NewAssistantMessageChunk("", llmschema.WithChunkReasoningContent("think")),
+		llmschema.NewAssistantMessageChunk("ans"),
+		llmschema.NewAssistantMessageChunk("!", llmschema.WithChunkUsageMetadata(usage)),
+	}})
+	sess := &latencyCaptureSession{testSessionFacade: &testSessionFacade{id: "s1"}}
+
+	msg, err := a.callLLMStream(context.Background(), nil, model, "mock-model", nil, nil, sess, nil)
+	if err != nil {
+		t.Fatalf("callLLMStream: %v", err)
+	}
+	um := msg.UsageMetadata
+	if um == nil || um.TtftSeconds == nil {
+		t.Fatalf("TtftSeconds 未回填: %+v", um)
+	}
+	if *um.TtftSeconds <= 0 {
+		t.Fatalf("TtftSeconds 应为正相对延迟: %v", *um.TtftSeconds)
+	}
+	if um.TotalLatency <= 0 {
+		t.Fatalf("TotalLatency 应无条件回填且为正: %+v", um)
+	}
+	if um.InterTokenLatencyMs == nil || *um.InterTokenLatencyMs <= 0 {
+		t.Fatalf("InterTokenLatencyMs 应回填 TPOT: %+v", um)
+	}
+	if um.ReasoningDurationMs != nil {
+		t.Fatalf("ReasoningDurationMs 零生产者，不应被赋值: %v", *um.ReasoningDurationMs)
+	}
+
+	// llm_usage 帧带嵌套 perf_metrics（D-22.5-1）
+	if len(sess.usageFrames) != 1 {
+		t.Fatalf("应恰有一帧 llm_usage，实际 %d", len(sess.usageFrames))
+	}
+	payload, ok := sess.usageFrames[0].Payload.(map[string]any)
+	if !ok {
+		t.Fatalf("帧 payload 类型异常: %+v", sess.usageFrames[0].Payload)
+	}
+	pm, ok := payload["perf_metrics"].(map[string]any)
+	if !ok {
+		t.Fatalf("帧缺 perf_metrics 子对象: %+v", payload)
+	}
+	for _, key := range []string{"ttft_ms", "tpot_ms", "total_latency_ms"} {
+		v, ok := pm[key].(float64)
+		if !ok || v <= 0 {
+			t.Fatalf("perf_metrics[%s] 应为正数，实际 %v", key, pm[key])
+		}
+	}
+}
+
+// TestCallLLMStream_TPOT边界不回填 output_tokens=1 → InterTokenLatencyMs 保持 nil。
+// 对齐 Python react_agent.py:1981（output_tokens > 1 才算 TPOT）。
+func TestCallLLMStream_TPOT边界不回填(t *testing.T) {
+	a := &ReActAgent{}
+	usage := &llmschema.UsageMetadata{OutputTokens: 1}
+	model := newFakeLLMModel(t, &fakeStreamClient{chunks: []*llmschema.AssistantMessageChunk{
+		llmschema.NewAssistantMessageChunk("one chunk", llmschema.WithChunkUsageMetadata(usage)),
+	}})
+
+	msg, err := a.callLLMStream(context.Background(), nil, model, "mock-model", nil, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("callLLMStream: %v", err)
+	}
+	if msg.UsageMetadata == nil || msg.UsageMetadata.InterTokenLatencyMs != nil {
+		t.Fatalf("output_tokens=1 不应回填 TPOT: %+v", msg.UsageMetadata)
+	}
+}
+
+// TestCallLLMStream_无UsageMetadata不发帧 usage 缺席 → 整帧不发（Python :1972 守卫）。
+func TestCallLLMStream_无UsageMetadata不发帧(t *testing.T) {
+	a := &ReActAgent{}
+	model := newFakeLLMModel(t, &fakeStreamClient{chunks: []*llmschema.AssistantMessageChunk{
+		llmschema.NewAssistantMessageChunk("no usage"),
+	}})
+	sess := &latencyCaptureSession{testSessionFacade: &testSessionFacade{id: "s2"}}
+
+	if _, err := a.callLLMStream(context.Background(), nil, model, "mock-model", nil, nil, sess, nil); err != nil {
+		t.Fatalf("callLLMStream: %v", err)
+	}
+	if len(sess.usageFrames) != 0 {
+		t.Fatalf("usage_metadata 缺席不应发 llm_usage 帧: %d 帧", len(sess.usageFrames))
+	}
 }
