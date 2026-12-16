@@ -1075,23 +1075,20 @@ func asAnyMap(value any) map[string]any {
 	return nil
 }
 
-// init 批三 hook 注入：skill 包 SkillRetrievalHooks 绑定 tools 实现
-// （Python skill_manager 延迟 import toolkits 的运行时绑定等价，D-L12）。
-func init() {
-	skillruntime.SkillRetrievalHooks.IsEnabled = func(configBase map[string]any) bool {
-		return IsSkillRetrievalEnabled(configBase)
-	}
-	skillruntime.SkillRetrievalHooks.ArtifactRoot = func(configBase map[string]any) string {
-		return SkillRetrievalArtifactRoot(configBase)
-	}
-	skillruntime.SkillRetrievalHooks.ResolveStrategy = func(enabled bool, candidateScale, layout, indexState string) string {
-		return ResolveSkillRetrievalStrategy(enabled, candidateScale, layout, indexState)
-	}
-	skillruntime.SkillRetrievalHooks.NewSearchToolkit = func(skillDirs []string, disabledSkills func() []string, sourceByName map[string]string) (skillruntime.SkillIndexRunner, error) {
-		return NewSkillRetrievalToolkit(ToolkitOptions{
-			SkillDirectories: SkillDirectoriesProvider(func() []string { return skillDirs }),
-			DisabledSkills:   DisabledSkillsProvider(disabledSkills),
-			SourceByName:     SkillSourcesProvider(func() map[string]string { return sourceByName }),
-		})
+// WireSkillRetrievalDeps skill_manager 检索能力依赖显式注入（批四拍板：
+// 替代批三 D-L12 包级 hook init 注入——装配方在构造 SkillManager 后调用，
+// 依赖关系经调用点可 grep；Python skill_manager 延迟 import toolkits 的
+// 显式化承载，偏差 D-L12 修订）。
+func WireSkillRetrievalDeps(sm *skillruntime.SkillManager) {
+	sm.RetrievalDeps = &skillruntime.SkillRetrievalDeps{
+		IsEnabled:       IsSkillRetrievalEnabled,
+		ArtifactRoot:    SkillRetrievalArtifactRoot,
+		ResolveStrategy: ResolveSkillRetrievalStrategy,
+		NewSearchToolkit: func(skillDirs []string, disabledSkills func() []string) (skillruntime.SkillIndexRunner, error) {
+			return NewSkillRetrievalToolkit(ToolkitOptions{
+				SkillDirectories: SkillDirectoriesProvider(func() []string { return skillDirs }),
+				DisabledSkills:   DisabledSkillsProvider(disabledSkills),
+			})
+		},
 	}
 }

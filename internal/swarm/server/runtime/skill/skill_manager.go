@@ -36,6 +36,9 @@ import (
 type SkillManager struct {
 	// mu 状态读写锁
 	mu sync.RWMutex
+	// RetrievalDeps harness tools 层检索能力依赖（构造期经
+	// tools.WireSkillRetrievalDeps 显式注入；nil → 检索面禁用降级）
+	RetrievalDeps *SkillRetrievalDeps
 	// agentRoot Agent 根目录
 	agentRoot string
 	// skillsDir 技能目录

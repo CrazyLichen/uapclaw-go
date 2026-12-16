@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build/tree"
 	"os"
 	"path/filepath"
 	"strings"
@@ -288,4 +290,60 @@ func TestCoerceProgress(t *testing.T) {
 	if coerceProgress(1.5) != 1 || coerceProgress(-0.5) != 0 || coerceProgress(0.5) != 0.5 {
 		t.Fatal("钳制漂移")
 	}
+}
+
+// slowLLMClient 慢速 fake LLM（2.5s 延迟，模拟真实构建时长）。
+type slowLLMClient struct{}
+
+// ChatCompletion 慢速应答。
+func (slowLLMClient) ChatCompletion(ctx context.Context, req *tree.ChatRequest) (*tree.ChatResponse, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(2500 * time.Millisecond):
+	}
+	return &tree.ChatResponse{Choices: []tree.ChatChoice{{MessageContent: "{}"}}}, nil
+}
+
+// TestAsyncBuildStatusNotBlocked 异步构建期间状态轮询不阻塞（批四锁对齐回归：
+// Python build 线程不持实例锁——Status 须在构建进行中即时返回 running，
+// 而非阻塞到构建结束）。
+func TestAsyncBuildStatusNotBlocked(t *testing.T) {
+	cfg := NewSkillIndexBuildConfig()
+	cfg.StrictFailure = true
+	cfg.PreservePreviousIndexOnFailure = false
+	toolkit, err := NewAgenticSkillRetrievalToolkit(t.TempDir(), nil, "", cfg, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillsDir := t.TempDir()
+	makeSkillDirs(t, skillsDir, []string{"alpha"})
+	llmCfg := &LLMConfig{Model: "fake", APIKey: "k", Client: slowLLMClient{}}
+	start := time.Now()
+	result := toolkit.BuildIndexAsync(nil, skillsDir, true, nil, llmCfg, false)
+	if result["success"] != true {
+		t.Fatalf("异步启动应成功: %v", result)
+	}
+	// 轮询 Status：须在远小于构建时长内返回（锁对齐前会阻塞 2.5s+）
+	deadline := time.Now().Add(800 * time.Millisecond)
+	observed := ""
+	for time.Now().Before(deadline) {
+		result := toolkit.CheckBuildStatus("", false, false, false)
+		if data, ok := result["data"].(map[string]any); ok {
+			observed = pyStrAny(data["status"])
+			if observed != "" {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	elapsed := time.Since(start)
+	if observed == "" {
+		t.Fatalf("状态轮询被构建阻塞（elapsed=%v）：锁未对齐", elapsed)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("首次状态返回过慢 elapsed=%v", elapsed)
+	}
+	// 取消并等待 goroutine 退出（避免泄漏）
+	toolkit.CancelBuild("", true, 3)
 }

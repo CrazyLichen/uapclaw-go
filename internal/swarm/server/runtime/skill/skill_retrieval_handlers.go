@@ -14,11 +14,11 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/symphony/skill_retrieval"
 )
 
-// SkillRetrievalHooks harness tools 层运行时绑定（tools 包 init 注入）。
-// Python skill_manager 对 toolkits 为函数内延迟 import——运行时绑定语义的
-// Go 承载；tools→skill 单向依赖（SkillSourcesFromManager(manager) 反向依赖
-// 本包）决定不可直接 import（偏差 D-L12）。
-var SkillRetrievalHooks = struct {
+// SkillRetrievalDeps harness tools 层能力依赖（批四拍板：显式构造期注入，
+// 替代批三 D-L12 包级 hook——依赖关系可 grep、无全局可变状态）。装配方
+// （interface.go 等）经 tools.WireSkillRetrievalDeps(sm) 注入；nil 时检索
+// 面按禁用降级（IsEnabled=false 形态，不会 panic）。
+type SkillRetrievalDeps struct {
 	// IsEnabled 检索开关判定
 	IsEnabled func(configBase map[string]any) bool
 	// ArtifactRoot 索引产物根
@@ -26,14 +26,46 @@ var SkillRetrievalHooks = struct {
 	// ResolveStrategy 策略四态推导
 	ResolveStrategy func(enabled bool, candidateScale, layout, indexState string) string
 	// NewSearchToolkit 检索工具箱构造（skill_index 消费面）
-	NewSearchToolkit func(skillDirs []string, disabledSkills func() []string, sourceByName map[string]string) (SkillIndexRunner, error)
-}{}
+	NewSearchToolkit func(skillDirs []string, disabledSkills func() []string) (SkillIndexRunner, error)
+}
 
 // SkillIndexRunner skill_index 检索面（tools.SkillRetrievalToolkit.SkillIndex
 // 的消费切片）。
 type SkillIndexRunner interface {
 	// SkillIndex 执行检索指令
 	SkillIndex(arguments map[string]any) (discovery.SkillDCICommandResult, error)
+}
+
+// depsIsEnabled 依赖 nil 安全读（nil → 禁用降级）。
+func (sm *SkillManager) depsIsEnabled() bool {
+	if sm.RetrievalDeps == nil || sm.RetrievalDeps.IsEnabled == nil {
+		return false
+	}
+	return sm.RetrievalDeps.IsEnabled(nil)
+}
+
+// depsArtifactRoot 依赖 nil 安全读。
+func (sm *SkillManager) depsArtifactRoot() string {
+	if sm.RetrievalDeps == nil || sm.RetrievalDeps.ArtifactRoot == nil {
+		return ""
+	}
+	return sm.RetrievalDeps.ArtifactRoot(nil)
+}
+
+// depsResolveStrategy 依赖 nil 安全读（nil → flat 降级）。
+func (sm *SkillManager) depsResolveStrategy(enabled bool, candidateScale, layout, indexState string) string {
+	if sm.RetrievalDeps == nil || sm.RetrievalDeps.ResolveStrategy == nil {
+		return ""
+	}
+	return sm.RetrievalDeps.ResolveStrategy(enabled, candidateScale, layout, indexState)
+}
+
+// depsNewSearchToolkit 依赖 nil 安全读。
+func (sm *SkillManager) depsNewSearchToolkit(skillDirs []string, disabledSkills func() []string) (SkillIndexRunner, error) {
+	if sm.RetrievalDeps == nil || sm.RetrievalDeps.NewSearchToolkit == nil {
+		return nil, fmt.Errorf("skill retrieval deps not wired")
+	}
+	return sm.RetrievalDeps.NewSearchToolkit(skillDirs, disabledSkills)
 }
 
 // ──────────────────────────── 非导出函数（装配） ────────────────────────────
@@ -79,7 +111,7 @@ func (sm *SkillManager) skillTaxonomyRuntime(recordsProvider func() []discovery.
 		recordsProvider = sm.skillRetrievalRecords
 	}
 	return skillretrieval.NewSkillTaxonomyRuntime(recordsProvider,
-		SkillRetrievalHooks.ArtifactRoot(nil), nil)
+		sm.depsArtifactRoot(), nil)
 }
 
 // skillRetrievalMode 检索模式（对齐 _skill_retrieval_mode：raw mode 非格即
@@ -126,7 +158,7 @@ func (sm *SkillManager) HandleSkillsRetrievalStatus(ctx context.Context, params 
 			visibleDocuments = append(visibleDocuments, record)
 		}
 	}
-	configuredEnabled := SkillRetrievalHooks.IsEnabled(nil)
+	configuredEnabled := sm.depsIsEnabled()
 	enabled := configuredEnabled
 	// flat 视图快照形态：Python SkillFS(use_existing_index=False).prompt_snapshot()
 	// 的 candidate_scale 切片——Go 侧 budget 判定经 small 阈值（12 条内全量）
@@ -210,8 +242,7 @@ func (sm *SkillManager) HandleSkillsRetrievalStatus(ctx context.Context, params 
 		if containsStr([]string{"small_full", "large_flat", "indexed", "indexed_stale"}, requestedStrategy) {
 			effectiveStrategy = requestedStrategy
 		} else {
-			effectiveStrategy = SkillRetrievalHooks.ResolveStrategy(
-				true, candidateScale, layout, publicIndexState)
+			effectiveStrategy = sm.depsResolveStrategy(true, candidateScale, layout, publicIndexState)
 		}
 	}
 	buildSupported := configuredEnabled && candidateScale == "large"
@@ -266,7 +297,7 @@ func (sm *SkillManager) HandleSkillsRetrievalIndexBuild(ctx context.Context, par
 	if err != nil {
 		return nil, err
 	}
-	if !SkillRetrievalHooks.IsEnabled(nil) {
+	if !sm.depsIsEnabled() {
 		return map[string]any{
 			"success":            false,
 			"error_code":         "skill_retrieval_disabled",
@@ -347,8 +378,7 @@ func (sm *SkillManager) HandleSkillsRetrievalSearch(ctx context.Context, params 
 			"matches": []map[string]any{},
 		}, nil
 	}
-	toolkit, err := SkillRetrievalHooks.NewSearchToolkit(
-		[]string{sm.skillsDir}, sm.ListExecutionDisabledSkills, nil)
+	toolkit, err := sm.depsNewSearchToolkit([]string{sm.skillsDir}, sm.ListExecutionDisabledSkills)
 	if err != nil {
 		return nil, err
 	}
