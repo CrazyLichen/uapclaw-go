@@ -44,6 +44,9 @@ type ParseWorker struct {
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
+// pendingRescanInterval pending 兜底扫描周期（Enqueue 丢弃唤醒的运行期补偿）
+const pendingRescanInterval = 2 * time.Second
+
 // NewParseWorker 构造（size 并发度）
 func NewParseWorker(store *Store, factory *RetrievalKBFactory, size int) *ParseWorker {
 	if size <= 0 {
@@ -95,7 +98,7 @@ func (w *ParseWorker) CancelTask(taskID string) bool {
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // recoverOrphans 启动轮询：processing → cancelled(server_restart)（只认确切信号，
-// 不推断中途进度——videotask 结算纪律）；pending → 重新入队
+// 不推断中途进度——videotask 结算纪律）；pending → requeuePending 兜底重捞
 func (w *ParseWorker) recoverOrphans() {
 	orphans, err := w.store.Task().ListByStatus("processing")
 	if err == nil {
@@ -112,23 +115,40 @@ func (w *ParseWorker) recoverOrphans() {
 			w.syncDocStatus(t.DocID, "cancelled", "")
 		}
 	}
+	w.requeuePending()
+}
+
+// requeuePending 运行期 pending 兜底重捞：把台账中全部 pending 任务重新 Enqueue。
+// Enqueue 非阻塞投递在批量上传（任务数 > wake 缓冲）时会静默丢弃唤醒——丢弃后
+// worker 处理完在途任务即永久空转，队列断粮（2026-12-16 批量上传卡死实测根因）。
+// 此方法由 loop 内 ticker 周期调用兜底；重复投递无害（claimTask CAS 幂等去重）
+func (w *ParseWorker) requeuePending() {
 	pending, err := w.store.Task().ListByStatus("pending")
-	if err == nil {
-		for i := range pending {
-			w.Enqueue(pending[i].ID)
-		}
+	if err != nil {
+		logger.Error(logComponent).Err(err).
+			Msg("pending task rescan failed")
+		return
+	}
+	for i := range pending {
+		w.Enqueue(pending[i].ID)
 	}
 }
 
-// loop worker 主循环
+// loop worker 主循环：wake 唤醒 + pending 兜底扫描双源驱动
 func (w *ParseWorker) loop() {
 	defer w.wg.Done()
+	ticker := time.NewTicker(pendingRescanInterval)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-w.stopCh:
 			return
 		case taskID := <-w.wake:
 			w.runOne(taskID)
+		case <-ticker.C:
+			// pending 兜底扫描：任务认领有 claimTask CAS 保护，多 worker 重复
+			// 扫描/重复投递均安全；空闲期扫描是 O(pending) 小查询
+			w.requeuePending()
 		}
 	}
 }

@@ -172,9 +172,11 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		}
 	}()
 	// 30.2 解析任务链装配：worker 池 + 进度观察者 + 任务提交/取消接线 +
-	// 停滞扫描周期任务（spec §2）
+	// 停滞扫描周期任务（spec §2）。池并发度 4（2026-12-16 批量上传实测调升：
+	// 2 池配合 embedding 120ms+ 外部 IO 是吞吐瓶颈；任务认领有 claimTask CAS
+	// 保护，多 worker 安全；chroma 写路径由 store 内 mu 串行保护）
 	d.Sink = NewProgressSink(store)
-	d.Worker = NewParseWorker(store, kbFactory, 2)
+	d.Worker = NewParseWorker(store, kbFactory, 4)
 	d.Worker.SetSink(d.Sink)
 	// 删库前置：在途解析任务取消接线（KBService.Delete ①）
 	kbSvc.cancelTask = d.Worker.CancelTask
@@ -385,6 +387,13 @@ func HandleKBRequest(domain *Domain, request *schema.AgentRequest) *schema.Agent
 		}
 		slot, err := domain.Doc.InitUpload(p.KBID, p.FileName, p.Size, p.FileHash)
 		if err != nil {
+			// 超限拒绝补防御性日志（规则 3.4）：此前该路径零日志，前端"文件过大"
+			// 无从排查（2026-12-16 用户实测反馈）
+			if errors.Is(err, ErrFileTooLarge) {
+				logger.Warn(logComponent).Str("kb_id", p.KBID).
+					Str("file_name", p.FileName).Int64("size", p.Size).
+					Msg("kb upload rejected: file too large")
+			}
 			return errorResponse(request, err.Error(), uploadErrCode(err))
 		}
 		return okResponse(request, map[string]any{"upload": mustJSONValue(slot)})
