@@ -141,32 +141,34 @@ func TestRequestCacheFromUsage(t *testing.T) {
 	}
 }
 
-// TestAggregateSessionCache 覆盖空集/全未上报/部分缺失。
-func TestAggregateSessionCache(t *testing.T) {
-	empty := AggregateSessionCache(nil)
+// TestAggregator_混合质量 空快照/全未上报/部分缺失在状态版聚合器下的等价语义。
+func TestAggregator_混合质量(t *testing.T) {
+	agg := NewSessionKVCacheAggregator()
+	key := CacheAggregationKey{SessionID: "s1", Provider: "ark", Model: "m"}
+	empty := agg.Snapshot(key)
 	if empty.CallsTotal != 0 || empty.Status != "not_reported" {
-		t.Fatalf("空集应 not_reported: %+v", empty)
+		t.Fatalf("空快照应 not_reported: %+v", empty)
 	}
 
 	input, read := 1000, 400
 	partialInput := 500
-	aggregated := AggregateSessionCache([]RequestKVCacheUsage{
-		{InputTokens: &input, CacheReadTokens: &read},
-		{InputTokens: &partialInput},
-		{},
-	})
+	agg.Record("r1", key, RequestKVCacheUsage{InputTokens: &input, CacheReadTokens: &read})
+	agg.Record("r2", key, RequestKVCacheUsage{InputTokens: &partialInput})
+	agg.Record("r3", key, RequestKVCacheUsage{})
+	aggregated := agg.Snapshot(key)
 	if aggregated.CallsTotal != 3 || aggregated.CallsObserved != 1 ||
 		aggregated.CallsPartial != 1 || aggregated.CallsNotReported != 1 {
 		t.Fatalf("计数错误: %+v", aggregated)
 	}
-	if aggregated.InputTokensTotal != 1500 || aggregated.CacheReadTokensTotal != 400 {
+	// Python 语义：仅 observed 分支累计合计，partial/not_reported 不进合计
+	if aggregated.InputTokensTotal != 1000 || aggregated.CacheReadTokensTotal != 400 {
 		t.Fatalf("合计错误: %+v", aggregated)
 	}
 	if aggregated.WeightedHitRate == nil {
 		t.Fatal("应有加权命中率")
 	}
-	if aggregated.DataQuality != "partial" {
-		t.Fatalf("数据完整度应为 partial，got %s", aggregated.DataQuality)
+	if aggregated.DataQuality != "mixed" {
+		t.Fatalf("数据完整度应为 mixed（authoritative+partial+not_reported），got %s", aggregated.DataQuality)
 	}
 }
 
@@ -437,3 +439,105 @@ func TestAnalyzer_MeasurementCache(t *testing.T) {
 
 // ptrInt 测试 helper
 func ptrInt(v int) *int { return &v }
+
+// ──────────────────────────── 聚合器 ────────────────────────────
+
+// TestAggregator_RecordIdempotent 同 request_id 重复 record 不累计
+func TestAggregator_RecordIdempotent(t *testing.T) {
+	agg := NewSessionKVCacheAggregator()
+	key := CacheAggregationKey{SessionID: "s1", Provider: "ark", Model: "m"}
+	usage := RequestKVCacheUsage{InputTokens: ptrInt(100), CacheReadTokens: ptrInt(50), CacheMissTokens: ptrInt(50),
+		Status: "reported", Source: "provider_usage"}
+	agg.Record("r1", key, usage)
+	snap := agg.Record("r1", key, usage) // 重复
+	if snap.CallsTotal != 1 {
+		t.Fatalf("幂等失败 calls_total=%d", snap.CallsTotal)
+	}
+	if snap.WeightedHitRate == nil || *snap.WeightedHitRate != 0.5 {
+		t.Fatalf("hit rate = %v", snap.WeightedHitRate)
+	}
+	if snap.Status != "partial_hit" {
+		t.Fatalf("status = %s", snap.Status)
+	}
+	if snap.CacheMissTokensTotal != 50 {
+		t.Fatalf("miss 合计 = %d", snap.CacheMissTokensTotal)
+	}
+}
+
+// TestAggregator_InvalidObservedUsage read > input 记 invalid 质量不计入
+func TestAggregator_InvalidObservedUsage(t *testing.T) {
+	agg := NewSessionKVCacheAggregator()
+	key := CacheAggregationKey{SessionID: "s1", Provider: "ark", Model: "m"}
+	usage := RequestKVCacheUsage{InputTokens: ptrInt(10), CacheReadTokens: ptrInt(50), Status: "reported"}
+	snap := agg.Record("r1", key, usage)
+	if snap.CallsObserved != 0 || snap.DataQuality != "invalid" {
+		t.Fatalf("observed=%d quality=%s", snap.CallsObserved, snap.DataQuality)
+	}
+	if snap.Status != "invalid" {
+		t.Fatalf("status = %s", snap.Status)
+	}
+}
+
+// TestAggregator_InvalidReason invalid_reason 直接走 invalid 分支
+func TestAggregator_InvalidReason(t *testing.T) {
+	agg := NewSessionKVCacheAggregator()
+	key := CacheAggregationKey{SessionID: "s1", Provider: "ark", Model: "m"}
+	snap := agg.Record("r1", key, RequestKVCacheUsage{InvalidReason: "provider_error", Status: "reported"})
+	if snap.CallsObserved != 0 || snap.DataQuality != "invalid" || snap.Status != "invalid" {
+		t.Fatalf("invalid_reason 未生效: %+v", snap)
+	}
+}
+
+// TestAggregator_PartialUsage 只报部分字段记 partial
+func TestAggregator_PartialUsage(t *testing.T) {
+	agg := NewSessionKVCacheAggregator()
+	key := CacheAggregationKey{SessionID: "s1", Provider: "ark", Model: "m"}
+	snap := agg.Record("r1", key, RequestKVCacheUsage{InputTokens: ptrInt(100), Status: "reported"})
+	if snap.CallsPartial != 1 || snap.DataQuality != "partial" {
+		t.Fatalf("partial 未生效: %+v", snap)
+	}
+	// 完全没上报记 not_reported
+	snap = agg.Record("r2", key, RequestKVCacheUsage{})
+	if snap.CallsNotReported != 1 {
+		t.Fatalf("not_reported 未生效: %+v", snap)
+	}
+}
+
+// TestAggregator_ScopeIsolation 不同 scope 键互不污染
+func TestAggregator_ScopeIsolation(t *testing.T) {
+	agg := NewSessionKVCacheAggregator()
+	k1 := CacheAggregationKey{SessionID: "s1", Provider: "ark", Model: "m", AgentID: "a1"}
+	k2 := CacheAggregationKey{SessionID: "s1", Provider: "ark", Model: "m", AgentID: "a2"}
+	u := RequestKVCacheUsage{InputTokens: ptrInt(100), CacheReadTokens: ptrInt(100), CacheMissTokens: ptrInt(0), Status: "reported"}
+	agg.Record("r1", k1, u)
+	snap := agg.Record("r2", k2, u)
+	if snap.CallsTotal != 1 {
+		t.Fatalf("scope 串了 calls_total=%d", snap.CallsTotal)
+	}
+	// miss=0 全命中 → full_hit
+	if snap.Status != "full_hit" {
+		t.Fatalf("status = %s", snap.Status)
+	}
+}
+
+// TestAggregator_WriteCoverage cache_write 全覆盖时才出 write 合计
+func TestAggregator_WriteCoverage(t *testing.T) {
+	agg := NewSessionKVCacheAggregator()
+	key := CacheAggregationKey{SessionID: "s1", Provider: "ark", Model: "m"}
+	write := 20
+	snap := agg.Record("r1", key, RequestKVCacheUsage{
+		InputTokens: ptrInt(100), CacheReadTokens: ptrInt(50), CacheMissTokens: ptrInt(50),
+		CacheWriteTokens: &write, Status: "reported"})
+	if snap.CacheWriteTokensTotal == nil || *snap.CacheWriteTokensTotal != 20 {
+		t.Fatalf("write 合计 = %v", snap.CacheWriteTokensTotal)
+	}
+	if snap.CacheWriteCoverage != "complete" {
+		t.Fatalf("coverage = %s", snap.CacheWriteCoverage)
+	}
+	// 第二次无 write：覆盖降为 partial，write 合计隐藏
+	snap = agg.Record("r2", key, RequestKVCacheUsage{
+		InputTokens: ptrInt(100), CacheReadTokens: ptrInt(50), CacheMissTokens: ptrInt(50), Status: "reported"})
+	if snap.CacheWriteCoverage != "partial" || snap.CacheWriteTokensTotal != nil {
+		t.Fatalf("coverage = %s write = %v", snap.CacheWriteCoverage, snap.CacheWriteTokensTotal)
+	}
+}
