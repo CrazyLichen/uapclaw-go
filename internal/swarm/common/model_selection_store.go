@@ -71,11 +71,10 @@ func SetSessionModelSelection(sessionID string, selection *ModelSelection) error
 	}
 	var payload map[string]any
 	if selection != nil {
-		payload = map[string]any{
-			"type":     selection.Type,
-			"id":       selection.ID,
-			"route_id": selection.RouteID,
-		}
+		// 统一走 ToMap：route_id 空串序列化为 nil（Python None → JSON null），
+		// 与前端 parseModelSelection 的 model 引用校验兼容（手写 map 曾落 ""，
+		// 导致刷新恢复时界面模型回退会话创建模型）。
+		payload = selection.ToMap()
 	}
 	return swarmsession.UpdateSessionModelSelection(sessionID, payload)
 }

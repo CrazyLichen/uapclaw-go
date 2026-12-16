@@ -34,13 +34,19 @@ export function parseModelSelection(value: unknown): ModelSelection | null {
   const id = value.id;
   if ((type !== 'model' && type !== 'model_group') || typeof id !== 'string' || !id.trim()) return null;
   const normalizedId = id.trim();
+  // Legacy tolerance: Go backend before the route_id null fix persisted
+  // `route_id: ""` for model references (Python emits None). Treat an empty
+  // string as unset so restored sessions do not fall back to the creation model.
+  const rawRouteId = typeof value.route_id === 'string' && !value.route_id.trim()
+    ? null
+    : value.route_id;
   if (type === 'model') {
-    if (value.route_id !== undefined && value.route_id !== null) return null;
+    if (rawRouteId !== undefined && rawRouteId !== null) return null;
     return { type, id: normalizedId };
   }
-  if (value.route_id === undefined || value.route_id === null) return { type, id: normalizedId };
-  if (typeof value.route_id !== 'string' || !value.route_id.trim()) return null;
-  return { type, id: normalizedId, route_id: value.route_id.trim() };
+  if (rawRouteId === undefined || rawRouteId === null) return { type, id: normalizedId };
+  if (typeof rawRouteId !== 'string' || !rawRouteId.trim()) return null;
+  return { type, id: normalizedId, route_id: rawRouteId.trim() };
 }
 
 export function selectionFromModel(model: ModelEntry | null | undefined): ModelSelection | null {
