@@ -71,19 +71,15 @@ func (s *UsageBaselineSuite) TestContextUsageSnapshot_压缩后回落且四类�
 	s.Require().NotEqual(50000, afterCompress, "压缩后不得沿用压缩前的基线数字")
 	s.Require().Positive(afterCompress, "压缩后应回落到现算值")
 
-	// 3) 分类独立计数 + 快照
-	systemTokens, toolsTokens, messageTokens := iface.CountCategoryTokens(compressed, nil, mc.TokenCounter())
-	s.Require().Positive(systemTokens, "系统提示词分类应有非零值")
-	s.Require().Positive(messageTokens, "消息分类应有非零值")
-
-	snapshot := usage.BuildSnapshot(usage.SnapshotInput{
-		Phase:              usage.PhasePostCompact,
-		RequestID:          "req-integration-1",
-		SessionID:          "sess-usage",
-		LimitTokens:        200000,
-		SystemPromptTokens: systemTokens,
-		ToolsTokens:        toolsTokens,
-		MessagesTokens:     messageTokens,
+	// 3) 快照（分类计量改由 analyzer 驱动；系统消息随整体消息计入 messages）
+	analyzer := usage.NewContextUsageAnalyzer(mc.TokenCounter(), "", ptrIntI(200000))
+	snapshot := analyzer.Analyze(&iface.ContextWindow{
+		ContextMessages: compressed,
+		Tools:           nil,
+	}, usage.AnalyzeParams{
+		Phase:     usage.PhasePostCompact,
+		RequestID: "req-integration-1",
+		SessionID: "sess-usage",
 	})
 
 	// 4) 前端契约：八个必填项 + 四类端点都出现
@@ -96,12 +92,14 @@ func (s *UsageBaselineSuite) TestContextUsageSnapshot_压缩后回落且四类�
 	s.Equal(200000, *snapshot.ContextWindow.LimitTokens)
 	s.Len(snapshot.Parts, 4, "四类端点（系统/工具/技能/消息）都必须出现")
 
+	// 现量路径无分节清单（Python system_prompt_sections=None 同款）：
+	// 系统消息随整体消息计入 messages 分类，system_prompt 分类为 0；
+	// 精确分类由 engine emit 携带分节（24.14b Task 6）。
 	systemPart := snapshot.Parts[usage.CategorySystemPrompt]
-	s.Require().Positive(systemPart.Tokens, "系统提示词 token 应非零")
 	s.Require().NotNil(systemPart.PercentageOfWindow, "窗口已知时应有占比")
 
 	messagePart := snapshot.Parts[usage.CategoryMessages]
-	s.Require().Positive(messagePart.Tokens, "消息 token 应非零")
+	s.Require().Positive(messagePart.Tokens, "消息 token 应非零（含系统消息）")
 	s.Require().NotNil(messagePart.PercentageOfWindow)
 
 	// 技能类别本期无独立来源，允许为 0，但必须存在（前端按 category 取值）
@@ -150,3 +148,6 @@ func (s *UsageBaselineSuite) TestContextUsageSnapshot_压缩上下文窗口读�
 func TestUsageBaselineSuite(t *testing.T) {
 	suite.Run(t, new(UsageBaselineSuite))
 }
+
+// ptrIntI 测试 helper
+func ptrIntI(v int) *int { return &v }

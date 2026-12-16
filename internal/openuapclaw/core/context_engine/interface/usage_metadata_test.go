@@ -90,24 +90,3 @@ func TestStatMessages_过期基线回落到逐条计数(t *testing.T) {
 	}
 }
 
-// TestCountCategoryTokens_不依赖基线 验证即使存在有效基线也照常分类计数。
-func TestCountCategoryTokens_不依赖基线(t *testing.T) {
-	messages := []llm_schema.BaseMessage{
-		llm_schema.NewSystemMessage("你是助手"),
-		llm_schema.NewUserMessage("问题"),
-		assistantWithUsage("答复", 9999),
-	}
-	system, tools, conversation := CountCategoryTokens(messages, nil, nil)
-	if system <= 0 {
-		t.Fatalf("系统提示词 token 应 >0，got %d", system)
-	}
-	if conversation <= 0 {
-		t.Fatalf("消息 token 应 >0，got %d", conversation)
-	}
-	if tools != 0 {
-		t.Fatalf("未传工具时工具类别应为 0，got %d", tools)
-	}
-	if conversation == 9999 {
-		t.Fatal("分类计数不得复用 usage 基线数字")
-	}
-}

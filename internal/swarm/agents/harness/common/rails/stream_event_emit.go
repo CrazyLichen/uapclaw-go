@@ -223,9 +223,6 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 			contextTools = mcInputs.Tools
 		}
 	}
-	systemTokens, toolsTokens, messageTokens := ceiface.CountCategoryTokens(
-		contextMessages, contextTools, modelCtx.TokenCounter())
-
 	// provider 上报的用量（权威总量）
 	var usage *llmschema.UsageMetadata
 	if inputs := cbCtx.Inputs(); inputs != nil {
@@ -234,17 +231,30 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 		}
 	}
 
-	snapshot := usage_snapshot.BuildSnapshot(usage_snapshot.SnapshotInput{
+	// 兜底快照走 analyzer 现量路径（Python legacy rail 语义；Task 7 降兜底后
+	// 仅在 core 未发帧时触发）。窗口上限 >0 时传入，否则 nil 表示未知。
+	var limitPtr *int
+	if limitTokens > 0 {
+		limit := limitTokens
+		limitPtr = &limit
+	}
+	var providerInput *int
+	if usage != nil && usage.InputTokens > 0 {
+		input := usage.InputTokens
+		providerInput = &input
+	}
+	analyzer := usage_snapshot.NewContextUsageAnalyzer(
+		modelCtx.TokenCounter(), modelName, limitPtr)
+	snapshot := analyzer.Analyze(&ceiface.ContextWindow{
+		ContextMessages: contextMessages,
+		Tools:           contextTools,
+	}, usage_snapshot.AnalyzeParams{
 		Phase: usage_snapshot.PhasePostCall,
 		// 前端只要求非空字符串；用"会话 id + 纳秒"保证同会话内可区分轮次
-		RequestID:          session.GetSessionID() + "-" + strconv.FormatInt(time.Now().UnixNano(), 10),
-		SessionID:          session.GetSessionID(),
-		ProductSessionID:   session.GetSessionID(),
-		LimitTokens:        limitTokens,
-		SystemPromptTokens: systemTokens,
-		ToolsTokens:        toolsTokens,
-		MessagesTokens:     messageTokens,
-		Usage:              usage,
+		RequestID:           session.GetSessionID() + "-" + strconv.FormatInt(time.Now().UnixNano(), 10),
+		SessionID:           session.GetSessionID(),
+		ProviderInputTokens: providerInput,
+		Usage:               usage,
 		// 归属：owner 与调用血缘由内层 ReActAgent 解析后挂在回调上下文上
 		Attribution: cbCtx.ContextUsageAttribution(),
 	})

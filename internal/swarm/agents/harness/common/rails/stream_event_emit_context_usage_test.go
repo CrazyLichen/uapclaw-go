@@ -88,8 +88,11 @@ func TestEmitContextUsage_分母取ceConfig分子取总量(t *testing.T) {
 	require.NotNil(t, snapshot.ContextWindow.OccupancyRate)
 	assert.InDelta(t, 0.25, *snapshot.ContextWindow.OccupancyRate, 1e-6)
 	assert.Len(t, snapshot.Parts, 4, "四类用量都应出现")
-	assert.Positive(t, snapshot.Parts["system_prompt"].Tokens, "系统提示词分类应有非零值")
-	assert.Positive(t, snapshot.Parts["messages"].Tokens, "消息分类应有非零值")
+	// 兜底路径拿不到分节清单（Python legacy rail 同款）：系统消息在 inputs.Messages
+	// 里随整体消息一起计入 messages 分类，system_prompt 分类恒为 0；
+	// 精确分类由 core 层 engine emit（Task 6）承担。
+	assert.Equal(t, 0, snapshot.Parts["system_prompt"].Tokens, "兜底路径 system_prompt 无独立来源")
+	assert.Positive(t, snapshot.Parts["messages"].Tokens, "消息分类应有非零值（含系统消息）")
 }
 
 // contextUsageSnapshotFromPayload 把 map 载荷还原成快照，便于逐字段断言。

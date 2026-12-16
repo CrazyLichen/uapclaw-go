@@ -159,22 +159,21 @@ func (d *DeepAdapter) emitPostCompactUsage(
 	}
 	limitTokens := cecontext.ResolveContextMax(modelName, fallbackWindow, ceConfig.ModelContextWindowTokens)
 
-	// 分类独立计数：Statistic 在有 usage 基线时早退，分类字段恒为 0，
-	// 直接拿它会让快照显示"消息占 100%"。
+	// 压缩路径拿不到本轮工具清单（工具定义不含在消息里），工具类别按空清单计量
 	messages, _ := modelCtx.GetMessages(0, true)
-	// 压缩路径拿不到本轮工具清单（工具定义不含在消息里），工具类别留 0 并在文档说明
-	systemTokens, toolsTokens, messageTokens := ceinterface.CountCategoryTokens(
-		messages, nil, modelCtx.TokenCounter())
 
-	snapshot := usage_snapshot.BuildSnapshot(usage_snapshot.SnapshotInput{
-		Phase:              usage_snapshot.PhasePostCompact,
-		RequestID:          sessionID + "-compact-" + strconv.FormatInt(time.Now().UnixNano(), 10),
-		SessionID:          sessionID,
-		ProductSessionID:   sessionID,
-		LimitTokens:        limitTokens,
-		SystemPromptTokens: systemTokens,
-		ToolsTokens:        toolsTokens,
-		MessagesTokens:     messageTokens,
+	var limitPtr *int
+	if limitTokens > 0 {
+		limit := limitTokens
+		limitPtr = &limit
+	}
+	analyzer := usage_snapshot.NewContextUsageAnalyzer(modelCtx.TokenCounter(), modelName, limitPtr)
+	snapshot := analyzer.Analyze(&ceinterface.ContextWindow{
+		ContextMessages: messages,
+	}, usage_snapshot.AnalyzeParams{
+		Phase:     usage_snapshot.PhasePostCompact,
+		RequestID: sessionID + "-compact-" + strconv.FormatInt(time.Now().UnixNano(), 10),
+		SessionID: sessionID,
 	})
 	if err := session.WriteStream(ctx, &stream.OutputSchema{
 		Type:    usage_snapshot.EventTypeContextUsage,
