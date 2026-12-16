@@ -83,6 +83,15 @@ func ResetKBDomainForTest() {
 // getKBDomain 懒装配 kb_admin 域（真实 SQLite + 真实 Chroma 本地向量库；
 // 数据目录 = workspace/kbadmin）。装配失败时返回 nil Domain，分发层
 // nil-service 调用会 panic —— 防线上挂死改为装配失败也走错误响应。
+// StopKBDomain kbadmin 域停止（AgentServer.Stop 接线：域 Worker 停止 +
+// CloseIndexers → chroma client flush 落盘；域未装配则 no-op。38144e255
+// 断链修复：调用点已入 main 而定义未提交——2026-12-16 批四收口期补齐）。
+func StopKBDomain() {
+	if kbDomainInstance != nil {
+		kbDomainInstance.Stop()
+	}
+}
+
 func getKBDomain() *kbadmin.Domain {
 	kbWiringMu.Lock()
 	defer kbWiringMu.Unlock()
