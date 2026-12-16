@@ -69,17 +69,18 @@ func mapString(m map[string]any, key string) string {
 	return v
 }
 
-// GetKBAnswerImageLimit 检索回答附图上限（config.yaml 顶层 kb.answer_image_limit；
-// 默认 3 对齐 WeKnora MaxContextImages，ark 等 endpoint 有每请求图片数上限时
-// 显式配置降低）。非法/缺省值回落 3；下限钳 1。
+// GetKBAnswerImageLimit 检索回答附图上限（config.yaml 顶层 kb.answer_image_limit）。
+// 默认 2（2026-12-16 用户拍板：ark deepseek 等上游每请求图片数上限 2，出厂默认
+// 取保守值；WeKnora MaxContextImages=3 的偏差登记 spec）。非法/缺省回落 2。
 func GetKBAnswerImageLimit() int {
+	const defaultLimit = 2
 	m, err := loadDefaultConfigMap()
 	if err != nil {
-		return 3
+		return defaultLimit
 	}
 	sec, _ := m["kb"].(map[string]any)
 	if sec == nil {
-		return 3
+		return defaultLimit
 	}
 	v, _ := sec["answer_image_limit"].(int)
 	if v == 0 {
@@ -88,7 +89,7 @@ func GetKBAnswerImageLimit() int {
 		}
 	}
 	if v < 1 {
-		return 3
+		return defaultLimit
 	}
 	return v
 }
