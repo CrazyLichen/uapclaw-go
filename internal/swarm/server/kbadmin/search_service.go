@@ -12,7 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/retrieval/common"
@@ -215,6 +217,47 @@ func (s *SearchService) StreamTest(ctx context.Context, req SearchTestRequest, s
 // streamAnswer 答案流式生成（2026-12-05 spec §1.2-§1.4 的流式版）：hits 拼
 // 上下文 → WeKnora default_kb 系统消息 + default_context 用户消息 → 主模型
 // Stream 调用逐增量 emit；prompt 对齐 enhance 链路（enhanceLLMHook("") 回落）。
+// buildAnswerMessages 构造回答消息：limit>0 且模型 supports_vision 时附命中原图
+// （严格门控 answerModelSupportsVision；limit=0 纯文本）。
+func (s *SearchService) buildAnswerMessages(client *llm.Model, hits []SearchHit, system, user string, limit int) model_clients.MessagesParam {
+	if limit > 0 && answerModelSupportsVision(client) {
+		images, _ := ContextImages(hits, limit)
+		if len(images) > 0 {
+			// 附图日志锚点（对齐 WeKnora attachContextImages 的 pipelineInfo
+			// "context_images"——运维确认"图是否真给了 LLM"的观测点）
+			logger.Info(logComponent).Str("event_type", "context_images").
+				Str("method", "SearchService.streamAnswer").
+				Int("count", len(images)).
+				Int("hits_count", len(hits)).
+				Int("limit", limit).
+				Bool("vision_attached", true).
+				Msg("kb search answer context images attached")
+			parts := []llmschema.ContentPart{{Type: "text", Text: user + ImageSourcesNote(images)}}
+			for _, img := range images {
+				parts = append(parts, llmschema.ContentPart{
+					Type:     "image_url",
+					ImageURL: &llmschema.ImageURL{URL: img.DataURI},
+				})
+			}
+			return model_clients.NewMessagesParam(
+				llmschema.NewSystemMessage(system),
+				llmschema.NewUserMessage("", llmschema.WithMultiModalContent(parts...)))
+		}
+	}
+	return model_clients.NewMessagesParam(
+		llmschema.NewSystemMessage(system), llmschema.NewUserMessage(user))
+}
+
+// isImageLimitError endpoint 图片数超限错误识别（HTTP 400 + "image(s) may be
+// provided"——ark/openai 兼容面常见文案）。
+func isImageLimitError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "400") && strings.Contains(msg, "image(s) may be provided")
+}
+
 func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
 	client, _ := enhanceLLMHook("")
 	if client == nil {
@@ -228,38 +271,27 @@ func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []S
 	// attachContextImages——caption 可能漏掉命中点，直接给原图；严格门控
 	// supports_vision 显式 true，WeKnora ChatModelSupportsVision 同口径）。
 	// 非 vision 模型保持纯文本（占位符仍在上下文中由模型自行引用）。
-	var msgParams model_clients.MessagesParam
-	visionAttached := false
-	if answerModelSupportsVision(client) {
-		images, _ := ContextImages(hits, MaxContextImages)
-		if len(images) > 0 {
-			visionAttached = true
-			// 附图日志锚点（对齐 WeKnora attachContextImages 的 pipelineInfo
-			// "context_images"——运维确认"图是否真给了 LLM"的观测点；上限
-			// MaxContextImages=3，超限命中仅带占位符文本不附原图）
-			logger.Info(logComponent).Str("event_type", "context_images").
-				Str("method", "SearchService.streamAnswer").
-				Int("count", len(images)).
-				Int("hits_count", len(hits)).
-				Bool("vision_attached", true).
-				Msg("kb search answer context images attached")
-			parts := []llmschema.ContentPart{{Type: "text", Text: user + ImageSourcesNote(images)}}
-			for _, img := range images {
-				parts = append(parts, llmschema.ContentPart{
-					Type:     "image_url",
-					ImageURL: &llmschema.ImageURL{URL: img.DataURI},
-				})
-			}
-			msgParams = model_clients.NewMessagesParam(
-				llmschema.NewSystemMessage(system),
-				llmschema.NewUserMessage("", llmschema.WithMultiModalContent(parts...)))
+	// 2026-12-16 修复：附图上限可配置（config.yaml kb.answer_image_limit，默认 3
+	// 对齐 WeKnora MaxContextImages）+ endpoint 图片数超限自适应降级——ark 等
+	// 上游限制每请求图片数（实测 deepseek-v4-1-flash 限 2："At most 2 image(s)
+	// may be provided in one prompt"），超限 400 时逐次减 1 重试直至 0（纯文本）。
+	limit := config.GetKBAnswerImageLimit()
+	if limit > MaxContextImages {
+		limit = MaxContextImages
+	}
+	var chunks <-chan *llmschema.AssistantMessageChunk
+	var serr error
+	for {
+		msgParams := s.buildAnswerMessages(client, hits, system, user, limit)
+		chunks, serr = client.Stream(ctx, msgParams)
+		if serr == nil || limit <= 0 || !isImageLimitError(serr) {
+			break
 		}
+		logger.Warn(logComponent).Str("method", "SearchService.streamAnswer").
+			Int("prev_limit", limit).
+			Msg("endpoint rejected image count, retrying with fewer images")
+		limit--
 	}
-	if !visionAttached {
-		msgParams = model_clients.NewMessagesParam(
-			llmschema.NewSystemMessage(system), llmschema.NewUserMessage(user))
-	}
-	chunks, serr := client.Stream(ctx, msgParams)
 	if serr != nil {
 		logger.Error(logComponent).Str("event_type", "LLM_CALL_ERROR").
 			Str("method", "SearchService.streamAnswer").

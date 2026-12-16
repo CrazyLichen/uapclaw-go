@@ -68,3 +68,27 @@ func mapString(m map[string]any, key string) string {
 	v, _ := m[key].(string)
 	return v
 }
+
+// GetKBAnswerImageLimit 检索回答附图上限（config.yaml 顶层 kb.answer_image_limit；
+// 默认 3 对齐 WeKnora MaxContextImages，ark 等 endpoint 有每请求图片数上限时
+// 显式配置降低）。非法/缺省值回落 3；下限钳 1。
+func GetKBAnswerImageLimit() int {
+	m, err := loadDefaultConfigMap()
+	if err != nil {
+		return 3
+	}
+	sec, _ := m["kb"].(map[string]any)
+	if sec == nil {
+		return 3
+	}
+	v, _ := sec["answer_image_limit"].(int)
+	if v == 0 {
+		if f, ok := sec["answer_image_limit"].(float64); ok {
+			v = int(f)
+		}
+	}
+	if v < 1 {
+		return 3
+	}
+	return v
+}
