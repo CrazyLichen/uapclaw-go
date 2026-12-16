@@ -181,8 +181,10 @@ release: web-build mupdf-win64 chroma-shim-win64 chroma-shim-linux vcredist-dlls
 	cp packaging/release/README.md packaging/release/start.sh $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/
 	cp packaging/release/README.md packaging/release/start.bat $(RELEASE_STAGE)/uapclaw-$(VERSION)-windows-amd64/
 	# 0.5.24：linux 二进制优先用容器构建产物（glibc≤2.35 兼容老发行版；
-	# scripts/container-build-linux.sh 预产，缺失则用宿主构建版）
-	if [ -f build/container-build/uapclaw ]; then \
+	# scripts/container-build-linux.sh 预产。2026-12-16 修复：原实现无条件覆盖
+	# 宿主新编译产物——build/container-build 残留旧二进制时（如 0.6.4~0.6.6
+	# 三版）Linux 包静默回退旧源码。改为仅当预产物比宿主刚编译的产物新时覆盖。
+	if [ -f build/container-build/uapclaw ] && [ build/container-build/uapclaw -nt $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw ]; then \
 		cp build/container-build/uapclaw build/container-build/uapclaw-process $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/ \
 		&& strip --strip-all $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw $(RELEASE_STAGE)/uapclaw-$(VERSION)-linux-amd64/uapclaw-process; \
 	fi
