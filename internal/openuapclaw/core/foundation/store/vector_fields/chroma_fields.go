@@ -20,6 +20,12 @@ type ChromaVectorField struct {
 	EfConstruction int `vf:"construct,name=ef_construction"`
 	// EfSearch 搜索时探索的候选数（Python 标记为 construct 阶段，chroma_fields.py L60-67）
 	EfSearch float64 `vf:"construct,name=ef_search"`
+	// SyncThreshold hnsw 内存索引自动落盘阈值（每 N 条同步一次磁盘）。
+	// 2026-12-16 修复：默认 1000（shim 内置）远大于单文档 chunk 数——进程
+	// 异常终止（kill -9/叉终端，未经优雅停机 Close flush）时索引全丢。
+	// 默认下调 50：kill 最多丢最近 50 条，与退出方式解耦。偏差登记：
+	// Python chroma_fields.py 无此字段（shim 内置默认），属 Go 侧增强。
+	SyncThreshold int `vf:"construct,name=sync_threshold"`
 	// ExtraSearch 额外搜索参数，支持 resize_factor/num_threads/batch_size/sync_threshold
 	ExtraSearch map[string]any `vf:"search"`
 }
@@ -33,6 +39,9 @@ const (
 	defaultEfConstruction = 100
 	// defaultEfSearch 默认搜索候选数，对齐 Python ef_search=100
 	defaultEfSearch = 100.0
+	// defaultSyncThreshold hnsw 内存索引自动落盘阈值（2026-12-16 批：默认
+	// 1000 下调至 50——进程异常终止时最多丢最近 50 条向量，与优雅停机解耦）
+	defaultSyncThreshold = 50
 )
 
 // ──────────────────────────── 导出函数 ────────────────────────────
@@ -45,6 +54,7 @@ func NewChromaVectorField(fieldName string, maxNeighbors, efConstruction int, ef
 		MaxNeighbors:   maxNeighbors,
 		EfConstruction: efConstruction,
 		EfSearch:       efSearch,
+		SyncThreshold:  defaultSyncThreshold,
 	}
 }
 
