@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -196,6 +197,55 @@ func TestUsageMetadata_缓存与推理字段序列化(t *testing.T) {
 	if restored.CacheReadTokens == nil || *restored.CacheReadTokens != 30 ||
 		restored.CacheMissTokens == nil || *restored.CacheMissTokens != 10 ||
 		restored.ReasoningTokens == nil || *restored.ReasoningTokens != 900 {
+		t.Errorf("往返: %+v", restored)
+	}
+}
+
+// TestUsageMetadata_时延字段序列化 验证 22.5 三时延字段的三态与 JSON 键名。
+// Python: schema/message.py UsageMetadata.ttft_seconds/inter_token_latency_ms/reasoning_duration_ms
+func TestUsageMetadata_时延字段序列化(t *testing.T) {
+	// 未回填：三字段缺席（omitempty，区别于 0）
+	empty := NewUsageMetadata()
+	b, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, key := range []string{"ttft_seconds", "inter_token_latency_ms", "reasoning_duration_ms"} {
+		if strings.Contains(string(b), key) {
+			t.Fatalf("未回填字段 %s 不应出现在序列化结果: %s", key, b)
+		}
+	}
+
+	// 已回填：键名与值正确
+	ttft := 0.35
+	inter := 42.5
+	reason := 1200.0
+	m := NewUsageMetadata()
+	m.TtftSeconds = &ttft
+	m.InterTokenLatencyMs = &inter
+	m.ReasoningDurationMs = &reason
+	b, err = json.Marshal(m)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got["ttft_seconds"].(float64) != 0.35 ||
+		got["inter_token_latency_ms"].(float64) != 42.5 ||
+		got["reasoning_duration_ms"].(float64) != 1200.0 {
+		t.Fatalf("回填值不符: %s", b)
+	}
+
+	// 往返：指针值保持
+	var restored UsageMetadata
+	if err := json.Unmarshal(b, &restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored.TtftSeconds == nil || *restored.TtftSeconds != 0.35 ||
+		restored.InterTokenLatencyMs == nil || *restored.InterTokenLatencyMs != 42.5 ||
+		restored.ReasoningDurationMs == nil || *restored.ReasoningDurationMs != 1200.0 {
 		t.Errorf("往返: %+v", restored)
 	}
 }
