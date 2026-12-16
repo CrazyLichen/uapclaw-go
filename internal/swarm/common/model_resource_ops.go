@@ -40,6 +40,7 @@ func RecoverExistingModelFields(models map[string]any) bool {
 	return recoverExistingModelFields(models)
 }
 
+// UpsertModelResource 新增或更新一条模型资源：先做条目归一校验，再写回配置。
 func UpsertModelResource(cfg *config.Config, entry map[string]any) (map[string]any, error) {
 	saved, err := normalizeModelEntry(entry)
 	if err != nil {

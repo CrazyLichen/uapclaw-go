@@ -57,8 +57,10 @@ func WithWorkflowSpec(spec *WorkflowSpec) WorkflowConfigOption {
 	return workflowconfig.WithWorkflowSpec(spec)
 }
 
+// WithMaxNestingDepth 设置 workflow 允许的最大嵌套深度选项。
 func WithMaxNestingDepth(depth int) WorkflowConfigOption {
 	return workflowconfig.WithMaxNestingDepth(depth)
 }
 
+// WithMaxRetries 设置节点失败后的最大重试次数选项。
 func WithMaxRetries(n int) NodeSpecOption { return workflowconfig.WithMaxRetries(n) }
