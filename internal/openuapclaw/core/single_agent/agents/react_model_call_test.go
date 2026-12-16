@@ -657,6 +657,8 @@ func (f *latencyCaptureSession) WriteStream(_ context.Context, out any) error {
 
 // TestCallLLMStream_时延回填 22.5：多 chunk 流 → 三字段回填 + 帧带 perf_metrics。
 // 对齐 Python react_agent.py:1976-2005。
+// 注意：fake 流瞬时送达，首末 chunk 差可能为 0（µs 分辨率）→ tpot/ttft 允许为 0
+// （Python 同语义，瞬时流写 0.0）；正数断言由带 GapBetween 的集成用例承担。
 func TestCallLLMStream_时延回填(t *testing.T) {
 	a := &ReActAgent{}
 	usage := &llmschema.UsageMetadata{OutputTokens: 3}
@@ -675,14 +677,14 @@ func TestCallLLMStream_时延回填(t *testing.T) {
 	if um == nil || um.TtftSeconds == nil {
 		t.Fatalf("TtftSeconds 未回填: %+v", um)
 	}
-	if *um.TtftSeconds <= 0 {
-		t.Fatalf("TtftSeconds 应为正相对延迟: %v", *um.TtftSeconds)
+	if *um.TtftSeconds < 0 {
+		t.Fatalf("TtftSeconds 不应为负: %v", *um.TtftSeconds)
 	}
-	if um.TotalLatency <= 0 {
-		t.Fatalf("TotalLatency 应无条件回填且为正: %+v", um)
+	if um.TotalLatency < 0 {
+		t.Fatalf("TotalLatency 应无条件回填且不为负: %+v", um)
 	}
-	if um.InterTokenLatencyMs == nil || *um.InterTokenLatencyMs <= 0 {
-		t.Fatalf("InterTokenLatencyMs 应回填 TPOT: %+v", um)
+	if um.InterTokenLatencyMs == nil || *um.InterTokenLatencyMs < 0 {
+		t.Fatalf("InterTokenLatencyMs 应回填 TPOT（瞬时流允许 0）: %+v", um)
 	}
 	if um.ReasoningDurationMs != nil {
 		t.Fatalf("ReasoningDurationMs 零生产者，不应被赋值: %v", *um.ReasoningDurationMs)
@@ -702,8 +704,8 @@ func TestCallLLMStream_时延回填(t *testing.T) {
 	}
 	for _, key := range []string{"ttft_ms", "tpot_ms", "total_latency_ms"} {
 		v, ok := pm[key].(float64)
-		if !ok || v <= 0 {
-			t.Fatalf("perf_metrics[%s] 应为正数，实际 %v", key, pm[key])
+		if !ok || v < 0 {
+			t.Fatalf("perf_metrics[%s] 应为非负数值，实际 %v", key, pm[key])
 		}
 	}
 }
