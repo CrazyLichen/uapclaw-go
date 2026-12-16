@@ -352,7 +352,7 @@ func (a *ContextUsageAnalyzer) AnalyzeFromReport(report *ContextWindowTokenRepor
 		Timestamp:             time.Now().UTC().Format("2006-01-02T15:04:05.000000Z07:00"),
 		ContextSnapshotID:     report.ContextSnapshotID,
 		ContextChanges:        report.ContextChanges,
-		MeasurementCache:      report.MeasurementCacheInfo,
+		MeasurementCache:      report.MeasurementCache,
 		ContextWindow:         contextWindow,
 		Parts:                 parts,
 		KVCache:               emptyIfNilAny(params.KVCache),

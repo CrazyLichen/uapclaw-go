@@ -265,19 +265,67 @@ type ContextUsageMeasurement struct {
 // ContextWindowTokenReport 请求级上下文窗口 token 报表（调模型前冻结）。
 // Python: usage/models.py ContextWindowTokenReport (L143+)
 type ContextWindowTokenReport struct {
+	// ContextSnapshotID 快照标识
+	ContextSnapshotID string `json:"context_snapshot_id"`
+	// ContextID 上下文标识
+	ContextID string `json:"context_id"`
+	// SessionID 会话标识
+	SessionID string `json:"session_id"`
+	// ProductSessionID 产品侧会话标识
+	ProductSessionID string `json:"product_session_id,omitempty"`
+	// ExecutionSessionID 执行侧会话标识
+	ExecutionSessionID string `json:"execution_session_id,omitempty"`
+	// ContextOwnerID 上下文归属方
+	ContextOwnerID string `json:"context_owner_id,omitempty"`
+	// AgentID agent 标识
+	AgentID string `json:"agent_id,omitempty"`
+	// TeamID 团队标识
+	TeamID string `json:"team_id,omitempty"`
+	// MemberName 团队成员名
+	MemberName string `json:"member_name,omitempty"`
+	// InvocationID 本次 agent 执行标识
+	InvocationID string `json:"invocation_id,omitempty"`
+	// ParentInvocationID 父级执行标识
+	ParentInvocationID string `json:"parent_invocation_id,omitempty"`
+	// DelegationID 委派链任务标识
+	DelegationID string `json:"delegation_id,omitempty"`
+	// AgentPath 调用链路径
+	AgentPath []string `json:"agent_path"`
+	// Depth 调用深度
+	Depth int `json:"depth"`
+	// CacheIdentity provider 侧缓存身份
+	CacheIdentity string `json:"cache_identity,omitempty"`
+	// ParentCacheIdentity 父级缓存身份
+	ParentCacheIdentity string `json:"parent_cache_identity,omitempty"`
+	// CacheMode 缓存模式
+	CacheMode string `json:"cache_mode,omitempty"`
+	// CacheScope 缓存作用域
+	CacheScope string `json:"cache_scope,omitempty"`
+	// MessageRevision 保留消息的单调修订号
+	MessageRevision int `json:"message_revision"`
+	// PromptRevision 系统提示词组件修订号
+	PromptRevision int `json:"prompt_revision"`
+	// SkillsRevision 技能组件修订号
+	SkillsRevision int `json:"skills_revision"`
+	// AttachmentRevision 附件组件修订号
+	AttachmentRevision int `json:"attachment_revision"`
+	// ToolsSignature 工具签名
+	ToolsSignature string `json:"tools_signature"`
+	// TokenizerIdentity 计分器标识
+	TokenizerIdentity string `json:"tokenizer_identity"`
+	// ComponentSignatures 组件签名（system_prompt/skills/attachments/tools/messages）
+	ComponentSignatures map[string]string `json:"component_signatures"`
 	// Parts 各分类计量结果
 	Parts map[string]ContextPartUsage `json:"parts"`
 	// ContextWindow 窗口用量
 	ContextWindow ContextWindowUsage `json:"context_window"`
+	// ContextStats 窗口统计
+	ContextStats map[string]any `json:"context_stats"`
 	// Measurement 计量元数据
 	Measurement ContextUsageMeasurement `json:"measurement"`
-	// MeasurementCache 量测缓存
+	// MeasurementCache 量测缓存公共信息（hit/reused_parts/recomputed_parts）
 	MeasurementCache map[string]any `json:"measurement_cache"`
-	// MeasurementCacheInfo 缓存命中信息
-	MeasurementCacheInfo map[string]any `json:"measurement_cache_info"`
-	// ContextSnapshotID 快照标识
-	ContextSnapshotID string `json:"context_snapshot_id"`
-	// ContextChanges 相对上次报表的变化（added/removed/compressed）
+	// ContextChanges 相对上次报表的变化
 	ContextChanges map[string]any `json:"context_changes"`
 }
 
