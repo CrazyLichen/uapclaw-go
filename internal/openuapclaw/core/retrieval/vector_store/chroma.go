@@ -48,6 +48,9 @@ type chromaMapWhereDocumentFilter struct {
 // 支持向量搜索、稀疏搜索（文本匹配）和混合搜索（RRF 融合）。
 // 对齐 Python retrieval/vector_store/chroma_store.py (ChromaVectorStore)。
 type ChromaVectorStore struct {
+	// closeOnce Close 幂等保护（CloseAll 与域重建双路径）
+	closeOnce sync.Once
+
 	// config 向量存储配置
 	config common.VectorStoreConfig
 	// collectionName 集合名称
@@ -834,6 +837,18 @@ func (s *ChromaVectorStore) DeleteTable(ctx context.Context, tableName string) e
 // KB/Indexer 等其他持有者，且关闭后同进程重建可能取到已关闭实例。因此生命周期
 // 交给进程退出，仓储层 Close 不做任何释放。
 func (s *ChromaVectorStore) Close() error {
+	// 2026-12-16 修复：真关闭 chroma client——chroma shim 的 hnsw 索引是
+	// 内存态 + sync_threshold(1000) 阈值落盘，client.Close() 才强制 flush；
+	// 原空操作导致优雅停机不落盘、重启后 hnsw 段目录缺失（检索恒 0 hits）
+	s.closeOnce.Do(func() {
+		if s.client != nil {
+			if err := s.client.Close(); err != nil {
+				logger.Warn(logComponent).Err(err).
+					Str("collection", s.collectionName).
+					Msg("chroma client close failed")
+			}
+		}
+	})
 	return nil
 }
 

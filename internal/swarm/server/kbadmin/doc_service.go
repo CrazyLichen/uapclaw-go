@@ -125,6 +125,11 @@ func (s *DocService) Delete(ctx context.Context, docID string) error {
 			return fmt.Errorf("删除向量分块失败 %d/%d（如 %s...）", len(failed), len(metas), failed[0])
 		}
 	}
+	// 2026-12-16 修复：删除向量随 compact 从索引剔除（shim 无启动 WAL 回放，
+	// 不 compact 则重启后陈旧向量复活命中已删文档——片段详情 doc not found）
+	if s.kbFactory != nil && doc.KBID != "" {
+		s.kbFactory.compactKBAfterWrite(doc.KBID)
+	}
 	// DAO 半边（文档删除清台账行；revision 历史保留）
 	if err := s.store.Chunk().DeleteByDoc(docID); err != nil {
 		return err

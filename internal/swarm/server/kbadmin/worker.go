@@ -248,6 +248,7 @@ func (w *ParseWorker) runOne(taskID string) {
 		// triple 残留会让预览与检索出现幽灵数据；doc 行保留 parse_status=failed
 		// + error_msg 供列表展示失败原因与重试（rollbackDoc 只清 chunks 层）
 		w.rollbackDoc(job, ctx)
+		w.factory.compactKBAfterWrite(job.KBID)
 		w.finishTask(task, "failed", err.Error())
 		w.syncDocStatus(doc.ID, "failed", err.Error())
 		return
@@ -257,6 +258,9 @@ func (w *ParseWorker) runOne(taskID string) {
 	// 失败已降级落库），任务终态恒 completed
 	job.docName = doc.FileName
 	w.runEnhanceStage(task, job, env, ctx)
+	// 2026-12-16 修复：写后 chroma compact（WAL 消费 + hnsw 落盘）——shim 无
+	// 启动 WAL 回放，从不 compact 则重启后索引空、检索恒 0 hits
+	w.factory.compactKBAfterWrite(job.KBID)
 	w.finishTask(task, "completed", "")
 	w.syncDocStatus(doc.ID, "completed", "")
 }

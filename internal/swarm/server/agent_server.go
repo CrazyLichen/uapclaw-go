@@ -387,6 +387,10 @@ func (s *AgentServer) Stop() error {
 	// 1. 取消所有流式任务
 	s.cancelAllStreamTasks()
 	logger.Info(logComponent).Msg("all streaming tasks cancelled")
+	// 0. kbadmin 域停止（chroma client 全量释放——chroma shim hnsw 为内存态
+	// + sync_threshold(1000) 阈值落盘，Close 才强制 flush；不停域则重启后
+	// hnsw 段目录缺失、检索恒 0 hits。2026-12-16 用户 Windows 实测 + 本地复现）
+	StopKBDomain()
 
 	// 2. 取消所有进行中的任务（对齐 Python agent_ws_server.py L726）
 	s.cancelAllInflightWork()
