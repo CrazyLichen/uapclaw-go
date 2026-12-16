@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 
@@ -35,26 +34,6 @@ type abilityCardInfo struct {
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────
-// RecordSpanError 把一次错误结局写到 recording span 上并收口。
-// 记录真实异常（保 stacktrace，message 换成脱敏摘要），设 error.type 与错误
-// 状态，然后收口。Python: record_span_error（error_reporting.py:62-119）；
-// Go 侧 stacktrace 脱敏函数未移植，RecordError 用原始异常（message 经
-// RedactErrorSummary 体现在 status）——偏差登记 spec §4。
-func RecordSpanError(span trace.Span, exception error, config *observability.ObservabilityConfig) {
-	if span == nil || !span.IsRecording() {
-		return
-	}
-	reason := ""
-	if exception != nil {
-		reason = observability.RedactErrorSummary(exception.Error(), config)
-	}
-	span.RecordError(exception)
-	if exception != nil {
-		span.SetAttributes(attribute.String(observability.ErrorType, errorTypeName(exception)))
-	}
-	span.SetStatus(codes.Error, reason)
-	span.End()
-}
 
 // PushToolSpanCurrent / PopToolSpanCurrent "当前 tool span" 栈操作。
 // Python: push_tool_span / pop_tool_span（ToolSpanScope.close 用）。

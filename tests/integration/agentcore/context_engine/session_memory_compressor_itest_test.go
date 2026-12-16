@@ -264,7 +264,7 @@ func (s *SessionMemoryCompressorSuite) TestIT3_同会话调度单飞() {
 		// IT2 同款收尾：阻塞 agent 释放后后台任务才会走完写盘路径，
 		// 必须等任务注销再返回，否则 TempDir 清理会撞上仍在写入的 goroutine
 		//（unlinkat: directory not empty，CI 上偶发假红）。
-		deadline := time.Now().Add(3 * time.Second)
+		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
 			if mgr.RunningTaskCount() == 0 {
 				break

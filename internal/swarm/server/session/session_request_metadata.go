@@ -195,7 +195,8 @@ func SyncSessionRequestMetadata(in SessionRequestMetadataSync) string {
 		}
 	}
 
-	EnqueueMetadataWrite(sessionID, metadata)
+	// Python: :2016 —— 首次锁定语义写方不拥有置顶字段，保留磁盘最新置顶状态
+	EnqueueMetadataWrite(sessionID, metadata, MetadataWriteOptions{PreservePinFields: true})
 	if effectiveProjectDir == "" {
 		if locked, ok := metadata["project_dir"].(string); ok {
 			effectiveProjectDir = strings.TrimSpace(locked)

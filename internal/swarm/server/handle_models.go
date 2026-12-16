@@ -517,8 +517,6 @@ func (s *AgentServer) HandleSessionSelectionSet(_ context.Context, request *sche
 		return modelSelectionErrorResponse(request, err), nil
 	}
 	return schema.NewAgentResponse(request.RequestID, request.ChannelID,
-		schema.WithPayload(map[string]any{"model_selection": map[string]any{
-			"type": selection.Type, "id": selection.ID, "route_id": selection.RouteID,
-		}}),
+		schema.WithPayload(map[string]any{"model_selection": selection.ToMap()}),
 	), nil
 }

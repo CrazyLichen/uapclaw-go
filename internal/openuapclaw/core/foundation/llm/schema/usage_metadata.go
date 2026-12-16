@@ -53,6 +53,21 @@ type UsageMetadata struct {
 	OutputCost float64 `json:"output_cost"`
 	// TotalCost 总费用
 	TotalCost float64 `json:"total_cost"`
+	// TtftSeconds 首 chunk 的相对延迟（秒）。与 FirstTokenTime 是两种东西：
+	// 后者是「首 token 时刻」（与 RequestStartTime 同族的时刻字符串），
+	// 这里是「等了多久」。分开之后 OTel 侧与按字段名理解的下游不会对同一
+	// 字段给出两种解释。
+	// Python: schema/message.py:44 UsageMetadata.ttft_seconds
+	TtftSeconds *float64 `json:"ttft_seconds,omitempty"`
+	// InterTokenLatencyMs 流式时延指标，由流式生产者（ReAct 引擎按调用回填
+	// TTFT / inter-token 时延）写回；OTel 消费方读这些键打 span 属性。
+	// Python: schema/message.py:46（毫秒，与 TtftSeconds 的秒不可混用）
+	InterTokenLatencyMs *float64 `json:"inter_token_latency_ms,omitempty"`
+	// ReasoningDurationMs 推理时长（毫秒）。上游零生产者字段落位（D-22.4-2
+	// 先例）：Python 全仓无生产者，仅 legacy tracer_otel 读取（该发射面按
+	// D-22.4-1 不移植）。
+	// Python: schema/message.py:47
+	ReasoningDurationMs *float64 `json:"reasoning_duration_ms,omitempty"`
 }
 
 // ──────────────────────────── 导出函数 ────────────────────────────

@@ -491,7 +491,7 @@ func (b *OneShotSkillTreeBuilder) validateResponse(responseText string, skills [
 		for i := range parts {
 			parts[i] = strings.TrimSpace(parts[i])
 		}
-		if len(parts) < 2 || strings.EqualFold(parts[0], "skills") == false || containsEmpty(parts) {
+		if len(parts) < 2 || !strings.EqualFold(parts[0], "skills") || containsEmpty(parts) {
 			return nil, nil, &responseValidationError{issues: []string{fmt.Sprintf("classification key %q must be a full path below skills/", rawPath)}}
 		}
 		path := parts[1:]
@@ -501,7 +501,7 @@ func (b *OneShotSkillTreeBuilder) validateResponse(responseText string, skills [
 		}
 		var invalidLabels []string
 		for _, label := range path {
-			if kebabCaseRE.MatchString(label) == false {
+			if !kebabCaseRE.MatchString(label) {
 				invalidLabels = append(invalidLabels, label)
 			}
 		}

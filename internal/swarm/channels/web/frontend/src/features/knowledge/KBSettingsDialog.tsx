@@ -131,7 +131,7 @@ export function KBSettingsDialog({ kb, onClose, onSaveBasic, onSetConfig, onGene
               <span className="text-xs text-text-secondary">{t(`knowledge.chunkerStrategyHint.${chunker.type}`, '')}</span>
             </label>
             {/* 31.5c 反馈②：块大小/块重叠不再在库配置暴露（默认 512/80，文档级编辑时展示） */}
-            {/* 31.5w：父子分块开关 + 父块大小（child=chunk_size，对齐 WeKnora chunking） */}
+            {/* 31.5w：父子分块开关 + 父块大小（child 尺寸未配 → 后端回落 WeKnora 默认 384） */}
             <label className="flex items-center gap-2" data-testid="kb-settings-parent-child">
               <input type="checkbox" checked={chunker.enable_parent_child === true}
                 onChange={(e) => setChunker({ ...chunker, enable_parent_child: e.target.checked })} />

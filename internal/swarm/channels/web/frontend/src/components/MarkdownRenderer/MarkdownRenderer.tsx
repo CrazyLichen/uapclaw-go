@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type AnchorHTMLAttributes, type HTMLAttributes } from 'react';
+import { createContext, useContext, useMemo, type AnchorHTMLAttributes, type HTMLAttributes, type ImgHTMLAttributes } from 'react';
 import ReactMarkdown from 'react-markdown';
 import type { Element as HastElement } from 'hast';
 import { unescapeLiteralNewlines } from '../../utils/finalContent';
@@ -88,8 +88,21 @@ function MarkdownTable({ children, ...props }: HTMLAttributes<HTMLTableElement>)
   );
 }
 
+// kbimgImgSrc kbimg://{文档目录}/images/{文件名} → 网关图片回读端点 URL
+// （2026-12-14 批：KB 图片占位符检索语义对齐 WeKnora provider:// 前端改写）
+export function kbimgImgSrc(src: string | undefined): string | undefined {
+  if (!src?.startsWith('kbimg://')) return src;
+  const rel = src.slice('kbimg://'.length);
+  return `/api/v1/kb/images?path=${encodeURIComponent(rel)}`;
+}
+
+function MarkdownImg({ src, alt, ...props }: ImgHTMLAttributes<HTMLImageElement>): JSX.Element {
+  return <img src={kbimgImgSrc(src)} alt={alt} loading="lazy" {...props} />;
+}
+
 const MARKDOWN_COMPONENTS = {
   a: MarkdownLink,
+  img: MarkdownImg,
   pre: MarkdownPre,
   table: MarkdownTable,
 };

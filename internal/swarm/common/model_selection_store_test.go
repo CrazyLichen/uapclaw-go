@@ -1,6 +1,7 @@
 package common
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,36 @@ func TestSessionModelSelection_RoundTrip(t *testing.T) {
 	raw, _ := os.ReadFile(metaPath)
 	if !strings.Contains(string(raw), "\"session_id\"") {
 		t.Errorf("metadata 应含 session_id 字段: %s", raw)
+	}
+}
+
+// model 引用落盘时 route_id 必须为 null（Python None），不得为空串。
+// 回归 0.6.5 界面模型回退：前端 parseModelSelection 对 model 引用拒绝
+// 非 undefined/null 的 route_id，落 "" 会导致刷新恢复解析失败回退会话创建模型。
+func TestSessionModelSelection_Model引用RouteId落Null(t *testing.T) {
+	setSessionsRoot(t)
+	if err := SetSessionModelSelection("sess_route_null", &ModelSelection{Type: "model", ID: "mdl_a"}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	metaPath := filepath.Join(os.Getenv("UAPCLAW_DATA_DIR"), "agent", "sessions", "sess_route_null", "metadata.json")
+	raw, readErr := os.ReadFile(metaPath)
+	if readErr != nil {
+		t.Fatalf("读 metadata 失败: %v", readErr)
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatalf("metadata 非法 JSON: %v", err)
+	}
+	sel, _ := meta["model_selection"].(map[string]any)
+	if sel == nil {
+		t.Fatalf("metadata 缺 model_selection: %s", raw)
+	}
+	routeID, present := sel["route_id"]
+	if !present {
+		t.Fatalf("model_selection 缺 route_id 键（Python model_dump 恒含键）: %v", sel)
+	}
+	if routeID != nil {
+		t.Errorf("model 引用 route_id 应为 null（JSON），实际: %v (%T)", routeID, routeID)
 	}
 }
 

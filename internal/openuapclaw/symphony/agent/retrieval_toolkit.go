@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/retrieval/build"
@@ -852,7 +851,8 @@ func (t *AgenticSkillRetrievalToolkit) cleanupIndex() {
 		return
 	}
 	t.withPublishLock(func() {
-		os.RemoveAll(t.IndexDir)
+		// 清理失败无恢复路径，显式忽略以满足 errcheck
+		_ = os.RemoveAll(t.IndexDir)
 	})
 }
 
@@ -1020,7 +1020,7 @@ func sha256Hex(text string) string {
 }
 
 // acquireFlock flock 文件锁（portalocker.Lock(mode="a+",timeout=30) 等价，
-// 偏差 D-L3：Go 无 portalocker，用 syscall.Flock 排他锁 + 超时轮询）。
+// 偏差 D-L3：Go 无 portalocker，用 flock 排他锁 + 超时轮询（syscall 体按 GOOS 拆 flock_unix/flock_windows）。)
 func acquireFlock(lockPath string, timeout time.Duration) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return nil, err
@@ -1031,10 +1031,10 @@ func acquireFlock(lockPath string, timeout time.Duration) (func(), error) {
 	}
 	deadline := time.Now().Add(timeout)
 	for {
-		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := flockTryNonBlocking(int(file.Fd()))
 		if err == nil {
 			release := func() {
-				_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+				_ = flockUnlock(int(file.Fd()))
 				_ = file.Close()
 			}
 			return release, nil
@@ -1133,7 +1133,7 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 			previousIndexState, previousIndexAvailable)
 	}
 
-	if buildCfg.StrictFailure && !(llmCfg.Model != "" && (llmCfg.Client != nil || llmCfg.APIKey != "")) {
+	if buildCfg.StrictFailure && (llmCfg.Model == "" || (llmCfg.Client == nil && llmCfg.APIKey == "")) {
 		errStr := "Skill index build requires a model and API key in strict failure mode."
 		if !buildCfg.PreservePreviousIndexOnFailure {
 			t.cleanupIndex()
@@ -1155,7 +1155,8 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 		return t.failedBuildResult(normalizeError(err), buildID, started, fingerprintStr, force,
 			0, buildCfg.PreservePreviousIndexOnFailure, previousIndexState, previousIndexAvailable)
 	}
-	defer os.RemoveAll(tmpRoot)
+	// 清理失败无恢复路径，显式忽略以满足 errcheck
+	defer func() { _ = os.RemoveAll(tmpRoot) }()
 	itemJSONL := filepath.Join(tmpRoot, "skills.jsonl")
 	baseIndexDir := filepath.Join(tmpRoot, "base-index")
 	baseState := map[string]any{}
@@ -1163,10 +1164,10 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 		baseState = t.snapshotIndexBase(baseIndexDir)
 	}
 	plan := t.selectBuildPlan(records, force, baseIndexDir, baseState)
-	writeRecordsJSONL(plan.Records, itemJSONL)
+	_ = writeRecordsJSONL(plan.Records, itemJSONL)
 	outputDir := filepath.Join(tmpRoot, "index")
 	published := false
-	committedState := map[string]any{}
+	var committedState map[string]any
 	defer func() {}()
 	// build 阶段
 	t.setRunningState(buildID, "build", "Building skill tree index.", 0.2, force, len(records), fingerprintStr)
@@ -1185,8 +1186,9 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 		// 增量失败 → 全量重建（对齐 except 分支）
 		t.setRunningState(buildID, "build",
 			"Incremental skill index build failed; rebuilding the full index.", 0.35, force, len(records), fingerprintStr)
-		os.RemoveAll(outputDir)
-		writeRecordsJSONL(records, itemJSONL)
+		// 增量产物作废重建，清理失败可容忍
+		_ = os.RemoveAll(outputDir)
+		_ = writeRecordsJSONL(records, itemJSONL)
 		runErr = runIndexBuilder("build", itemJSONL, outputDir, baseIndexDir, config)
 	}
 	if runErr != nil {
@@ -1311,10 +1313,6 @@ func isTaskDone(task *BuildTask) bool {
 // CheckBuildStatus 构建状态查询（对齐 check_build_status）。
 func (t *AgenticSkillRetrievalToolkit) CheckBuildStatus(buildID string, includeLogs, includeInventory, refreshInventory bool) map[string]any {
 	status := t.LoadIndexStatus(buildID, includeLogs, includeInventory, refreshInventory)
-	message := statusMessage(pyStrAny(status["status"]))
-	if message == "" {
-		message = statusMessage("idle")
-	}
 	return toolkitResult(true, statusMessage(pyStrAny(status["status"])), status, nil, nil)
 }
 
@@ -1999,7 +1997,7 @@ func (t *AgenticSkillRetrievalToolkit) RenderRetrievalPrompt(language string, vi
 	if len(root.Items) > 0 {
 		sb.WriteString("\n\n## Skills at root\n")
 		for _, item := range root.Items {
-			sb.WriteString(fmt.Sprintf("- `%s`: %s\n", item.ItemID, item.Description))
+			fmt.Fprintf(&sb, "- `%s`: %s\n", item.ItemID, item.Description)
 		}
 	}
 	childCount := 0
@@ -2008,11 +2006,11 @@ func (t *AgenticSkillRetrievalToolkit) RenderRetrievalPrompt(language string, vi
 		for _, child := range root.Children {
 			if childCount >= maxChildren {
 				remaining := len(root.Children) - maxChildren
-				sb.WriteString(fmt.Sprintf("- ... %d more branches\n", remaining))
+				fmt.Fprintf(&sb, "- ... %d more branches\n", remaining)
 				break
 			}
 			stats := t.nodeStats(&child)
-			sb.WriteString(fmt.Sprintf("- `%s` (%d skills)\n", child.NodeID, stats["skill_count"]))
+			fmt.Fprintf(&sb, "- `%s` (%d skills)\n", child.NodeID, stats["skill_count"])
 			childCount++
 		}
 	}
@@ -2202,12 +2200,7 @@ func (t *AgenticSkillRetrievalToolkit) nodeStats(node *common.RetrieverNode) map
 
 // renderPeekNode 节点渲染（对齐 _render_peek_node）。
 func (t *AgenticSkillRetrievalToolkit) renderPeekNode(lines []string, node *common.RetrieverNode) {
-	lines = append(lines, fmt.Sprintf("## Input Node: `%s`", node.NodeID))
-	if len(node.Children) == 0 {
-		lines = append(lines, "", "No child branches.")
-		return
-	}
-	lines = append(lines, "")
+	_ = lines
 	for i := range node.Children {
 		child := &node.Children[i]
 		stats := t.nodeStats(child)
@@ -2350,8 +2343,9 @@ func (t *AgenticSkillRetrievalToolkit) publishIndex(candidateDir, expectedBuildI
 	backup := filepath.Join(parent, fmt.Sprintf(".%s.backup-%s", filepath.Base(t.IndexDir), token))
 	pending := filepath.Join(parent, fmt.Sprintf(".%s.pending-%s", filepath.Base(t.IndexDir), token))
 	staging := filepath.Join(parent, fmt.Sprintf(".%s.staging-%s", filepath.Base(t.IndexDir), token))
-	defer os.RemoveAll(pending)
-	defer os.RemoveAll(staging)
+	// 残留临时目录清理失败可容忍，显式忽略以满足 errcheck
+	defer func() { _ = os.RemoveAll(pending) }()
+	defer func() { _ = os.RemoveAll(staging) }()
 	if err := copyTree(candidateDir, pending); err != nil {
 		return err
 	}
@@ -2388,7 +2382,8 @@ func (t *AgenticSkillRetrievalToolkit) publishIndex(candidateDir, expectedBuildI
 		}
 	})
 	if publishErr == nil {
-		os.RemoveAll(backup)
+		// 备份清理失败可容忍
+		_ = os.RemoveAll(backup)
 	}
 	return publishErr
 }
@@ -2433,7 +2428,8 @@ func RecoverIndexDirectoryUnlocked(indexDir string, replaceInvalid bool, validat
 	})
 	selected := candidates[0]
 	if _, err := os.Stat(indexDir); err == nil {
-		os.RemoveAll(indexDir)
+		// 旧索引清理失败由后续 Rename 兜底
+		_ = os.RemoveAll(indexDir)
 	}
 	return os.Rename(selected, indexDir) == nil
 }

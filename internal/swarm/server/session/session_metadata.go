@@ -44,12 +44,33 @@ type SessionMetadataUpdate struct {
 	SessionEquipment map[string]any
 }
 
+// MetadataWriteOptions 会话元数据写入的并发字段保留策略。
+// Python: session_metadata.py _MetadataWriteOptions。
+// 写边界（WriteSessionMetadata）在落盘前重读磁盘当前值：未被写方"拥有"的
+// 受保护字段一律保留磁盘最新值，防止入队较早的陈旧快照把并发更新的字段
+// 回滚到读取时刻的旧值（如响应轮次快照回滚用户刚切换的 model_selection）。
+type MetadataWriteOptions struct {
+	// MergeFields 部分字段写回集合：非空时仅将这些字段合并到磁盘当前值，
+	// 其余字段以磁盘为准（Python merge_fields）。会话文件不存在时仍写完整 meta。
+	MergeFields []string
+	// PreservePinFields 保留磁盘 pinned/pin_order（写方不拥有置顶字段时置 true）
+	PreservePinFields bool
+	// PreserveEquipment 整份回写未携带 session_equipment 时保留磁盘装备
+	PreserveEquipment bool
+	// OwnsMoaEnabled 本次写入拥有 moa_enabled（否则保留磁盘值）
+	OwnsMoaEnabled bool
+	// ReplaceHarnessCheckpoint 允许覆盖磁盘 session_harness_checkpoint
+	ReplaceHarnessCheckpoint bool
+}
+
 // metadataWriteItem 异步写入队列条目
 type metadataWriteItem struct {
 	// sessionID 会话标识
 	sessionID string
 	// metadata 元数据映射
 	metadata map[string]any
+	// options 写边界并发字段保留策略
+	options MetadataWriteOptions
 	// flushDone 刷盘确认通道（非 nil 时，worker 处理完此条目后发送信号）
 	flushDone chan struct{}
 	// processed worker 处理完此条目（无论是否写盘）后关闭，供重置流程等待旧 worker 退出
@@ -78,6 +99,11 @@ var (
 	// deliveryContextMu 保护缓存的读写锁
 	// Python: _CACHE_LOCK
 	deliveryContextMu sync.RWMutex
+	// metadataFileMu 元数据文件读写锁：写端边界内"重读磁盘→合并→写回"必须
+	// 原子完成（Lock），读端持读锁（RLock，对齐 Python _FILE_LOCK=RLock 的
+	// 读持锁语义 session_metadata.py:578）——防止读者撞上写方截断窗口读到
+	// 半截 JSON。进程内串行；跨进程/散点读路径由落盘原子写（tmp+rename）兜底。
+	metadataFileMu sync.RWMutex
 	// metadataQueue 异步写入队列，对齐 Python _METADATA_QUEUE
 	metadataQueue chan *metadataWriteItem
 	// metadataQueueOnce 确保 worker 只启动一次
@@ -183,8 +209,9 @@ func SetSessionDeliveryContext(
 	deliveryContextCache[sessionID] = DeepCopyMap(meta)
 	deliveryContextMu.Unlock()
 
-	// Python: _enqueue_write(metadata) — 异步写入队列
-	EnqueueMetadataWrite(sessionID, meta)
+	// Python: _enqueue_write(metadata) — 异步写入队列（写方不拥有置顶字段，
+	// 保留磁盘最新置顶状态，对齐 Python preserve_pin_fields=True）
+	EnqueueMetadataWrite(sessionID, meta, MetadataWriteOptions{PreservePinFields: true})
 
 	return DeepCopyMap(deliveryContext)
 }
@@ -375,7 +402,11 @@ func UpdateSessionMetadata(update SessionMetadataUpdate) {
 		metadata["last_message_at"] = CurrentTimestamp()
 	}
 
-	EnqueueMetadataWrite(update.SessionID, metadata)
+	// Python: :1396 —— 更新方不拥有置顶字段；装备字段仅在本次显式提供时拥有
+	EnqueueMetadataWrite(update.SessionID, metadata, MetadataWriteOptions{
+		PreservePinFields: true,
+		PreserveEquipment: update.SessionEquipment == nil,
+	})
 }
 
 // IncrementSessionRoundCount 递增并持久化 session 的 round_id，返回递增后的值。
@@ -461,6 +492,15 @@ func FlushMetadataQueue(timeoutSeconds float64) bool {
 // 不产生副作用：session 目录不存在时返回 nil 而非创建目录，
 // Python: _read_metadata 的"读路径不应产生副作用"原则。
 func ReadSessionMetadata(sessionsDir, sessionID string) map[string]any {
+	// Python: _read_metadata 持 _FILE_LOCK 读（session_metadata.py:578-579）
+	metadataFileMu.RLock()
+	defer metadataFileMu.RUnlock()
+	return readSessionMetadataNoLock(sessionsDir, sessionID)
+}
+
+// readSessionMetadataNoLock 无锁读内核：仅供已持 metadataFileMu 写锁的写边界
+// （WriteSessionMetadata）复用，避免 Lock 内再 RLock 自锁。
+func readSessionMetadataNoLock(sessionsDir, sessionID string) map[string]any {
 	metaPath := filepath.Join(sessionsDir, sessionID, metadataFileName)
 	data, err := os.ReadFile(metaPath)
 	if err != nil {
@@ -477,10 +517,63 @@ func ReadSessionMetadata(sessionsDir, sessionID string) map[string]any {
 	return meta
 }
 
+// ReadSessionMetadataFileRaw 持读锁读 metadata.json 原始字节。
+// Python: _read_metadata 的持锁 read_text 同位；供 session 包外的散点读方
+// （model_catalog / model_migration 的会话扫描）复用，保证这些读点同样
+// 不撞写方截断窗口。
+func ReadSessionMetadataFileRaw(sessionsDir, sessionID string) ([]byte, error) {
+	metadataFileMu.RLock()
+	defer metadataFileMu.RUnlock()
+	metaPath := filepath.Join(sessionsDir, sessionID, metadataFileName)
+	return readTextRideOutSharing(metaPath)
+}
+
+// ReadSessionMetadataFileRawFrom 持读锁按完整路径读 metadata.json 原始字节。
+// 供读方已自行解析出路径（含 symlink 归一/逃逸校验）的散点读方
+// （model_selection_store）复用，锁语义与 ReadSessionMetadataFileRaw 一致。
+// Python: model_selection_store.py:31-40 _read_text_ride_out_sharing 的
+// permission 重试语义在此保留（退避 min(0.001*attempt, 0.01) 秒）。
+func ReadSessionMetadataFileRawFrom(path string) ([]byte, error) {
+	metadataFileMu.RLock()
+	defer metadataFileMu.RUnlock()
+	return readTextRideOutSharing(path)
+}
+
+// sharingRetryAttempts permission 错误重试上限。
+// Python: model_selection_store.py:31 _read_text_ride_out_sharing。
+const sharingRetryAttempts = 5
+
+// readTextRideOutSharing 读文件并在 permission 错误上重试。
+// Python: model_selection_store.py:31-40 _read_text_ride_out_sharing。
+// 退避 min(0.001*attempt, 0.01) 秒，与 Python 逐字一致。
+func readTextRideOutSharing(path string) ([]byte, error) {
+	attempt := 0
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			return data, nil
+		}
+		// Python: except PermissionError（Errno 13）
+		if !os.IsPermission(err) {
+			return nil, err
+		}
+		attempt++
+		if attempt >= sharingRetryAttempts {
+			return nil, err
+		}
+		sleep := time.Duration(float64(attempt)) * time.Millisecond
+		if sleep > 10*time.Millisecond {
+			sleep = 10 * time.Millisecond
+		}
+		time.Sleep(sleep)
+	}
+}
+
 // UpdateSessionModelSelection 只更新 model_selection 字段（合并式，其余字段不动）。
 // Python: session_metadata.py:801-810 update_session_model_selection —— 经共享的
 // 生命周期/原子写边界 _write_metadata_sync（merge_fields={"model_selection"}），
 // 写后清除该会话的元数据缓存。selection 为 nil 表示清除选择。
+// MergeFields 声明本写方唯一拥有 model_selection；其他受保护字段仍以磁盘为准。
 func UpdateSessionModelSelection(sessionID string, selection map[string]any) error {
 	sessionsDir := GetSessionsDir()
 	current := ReadSessionMetadata(sessionsDir, sessionID)
@@ -488,7 +581,9 @@ func UpdateSessionModelSelection(sessionID string, selection map[string]any) err
 		current = map[string]any{"session_id": sessionID}
 	}
 	current["model_selection"] = selection
-	if err := WriteSessionMetadata(sessionsDir, sessionID, current); err != nil {
+	if err := WriteSessionMetadata(sessionsDir, sessionID, current, MetadataWriteOptions{
+		MergeFields: []string{"model_selection"},
+	}); err != nil {
 		return err
 	}
 	RemoveSessionMetadataCache(sessionID)
@@ -496,17 +591,138 @@ func UpdateSessionModelSelection(sessionID string, selection map[string]any) err
 }
 
 // WriteSessionMetadata 写入会话元数据文件。
-func WriteSessionMetadata(sessionsDir, sessionID string, meta map[string]any) error {
+// Python: _write_metadata_unfenced —— 写边界内重读磁盘当前值并应用并发字段
+// 保留策略（model_selection/moa_enabled/置顶/装备/运行时绑定/检查点/身份字段），
+// 防止陈旧快照整文件覆盖回滚并发更新；可通过 options 声明写方拥有的字段。
+func WriteSessionMetadata(sessionsDir, sessionID string, meta map[string]any, options ...MetadataWriteOptions) error {
+	opt := defaultMetadataWriteOptions()
+	if len(options) > 0 {
+		opt = options[0]
+	}
+	// Python: _write_metadata_unfenced —— 持 _FILE_LOCK 重读磁盘当前值；
+	// Go 用 metadataFileMu 保证"重读→合并→写回"原子完成
+	metadataFileMu.Lock()
+	defer metadataFileMu.Unlock()
+	toWrite := meta
+	if current := readSessionMetadataNoLock(sessionsDir, sessionID); current != nil {
+		toWrite = mergeProtectedMetadataFields(meta, current, opt)
+	}
 	sessionDir := filepath.Join(sessionsDir, sessionID)
 	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
 		return err
 	}
 	metaPath := filepath.Join(sessionDir, metadataFileName)
-	data, err := json.MarshalIndent(meta, "", "  ")
+	data, err := json.MarshalIndent(toWrite, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(metaPath, data, 0o644)
+	// 原子写（tmp+rename）：os.WriteFile 先截断后写，不持 metadataFileMu 的
+	// 读方（如 GetSessionModelSelection 的请求级模型解析）会读到半截 JSON——
+	// 实测触发 "unexpected end of JSON input"，模型选择解析失败回退默认模型。
+	// Python 读端持 _FILE_LOCK 且事件循环内同步读写不交错，无此窗口；
+	// Go 读链分散且不持锁，落盘必须对读端原子可见。
+	tmpPath := metaPath + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, metaPath)
+}
+
+// defaultMetadataWriteOptions 默认保留策略，对齐 Python _MetadataWriteOptions 缺省值：
+// 装备字段保留（preserve_equipment=True），其余由显式 options 声明。
+func defaultMetadataWriteOptions() MetadataWriteOptions {
+	return MetadataWriteOptions{PreserveEquipment: true}
+}
+
+// mergeProtectedMetadataFields 在写边界合并磁盘当前值与待写快照。
+// Python: _write_metadata_unfenced 的并发字段保留段，字段语义逐条对齐：
+//   - merge_fields 非空 → 仅合并这些字段到磁盘当前值（其余以磁盘为准）
+//   - 身份恢复：payload 缺 session_id 而磁盘有时，恢复磁盘字段防身份抹除
+//   - session_runtime_binding 磁盘权威（首次绑定字段，写方不可覆盖）
+//   - session_harness_checkpoint 磁盘权威（除非 ReplaceHarnessCheckpoint）
+//   - model_selection / moa_enabled 磁盘权威（除非写方拥有）
+//   - pinned/pin_order 磁盘权威（PreservePinFields 时）
+//   - session_equipment 磁盘补齐（payload 未携带时）
+func mergeProtectedMetadataFields(meta, current map[string]any, opt MetadataWriteOptions) map[string]any {
+	toWrite := meta
+	if len(opt.MergeFields) > 0 {
+		// Python: to_write = current.copy(); 仅合并 merge_fields 中的字段
+		merged := DeepCopyMap(current)
+		for _, field := range opt.MergeFields {
+			if value, ok := meta[field]; ok {
+				merged[field] = value
+			}
+		}
+		toWrite = merged
+	} else if currentID, _ := current["session_id"].(string); currentID != "" {
+		if payloadID, _ := meta["session_id"].(string); payloadID == "" {
+			// Python: needs_identity_recovery —— payload 无身份字段时从磁盘恢复，
+			// 防止空/残缺 payload 整文件覆盖抹除 session_id/title/created_at 等
+			merged := DeepCopyMap(current)
+			for key, value := range meta {
+				merged[key] = value
+			}
+			logger.Warn(logComponent).
+				Str("session_id", currentID).
+				Msg("blocked overwrite of session identity, restored fields from disk")
+			toWrite = merged
+		}
+	}
+	// 后续合并要修改 toWrite，避免污染调用方传入的 map
+	toWrite = DeepCopyMap(toWrite)
+
+	// Python: session_runtime_binding 磁盘权威保留
+	if binding, ok := current["session_runtime_binding"].(map[string]any); ok {
+		toWrite["session_runtime_binding"] = DeepCopyMap(binding)
+	}
+	// Python: session_harness_checkpoint 磁盘权威保留（除非显式替换）
+	if checkpoint, ok := current["session_harness_checkpoint"].(map[string]any); ok && !opt.ReplaceHarnessCheckpoint {
+		toWrite["session_harness_checkpoint"] = DeepCopyMap(checkpoint)
+	}
+	// Python: owns_selection —— 陈旧快照不得回滚较新的选择（含显式清除）
+	if !containsString(opt.MergeFields, "model_selection") {
+		if value, ok := current["model_selection"]; ok {
+			toWrite["model_selection"] = value
+		} else {
+			delete(toWrite, "model_selection")
+		}
+	}
+	// Python: owns_moa —— moa_enabled 同理
+	if !opt.OwnsMoaEnabled && !containsString(opt.MergeFields, "moa_enabled") {
+		if value, ok := current["moa_enabled"]; ok {
+			toWrite["moa_enabled"] = value
+		} else {
+			delete(toWrite, "moa_enabled")
+		}
+	}
+	// Python: _merge_pin_fields —— 保留磁盘最新置顶状态
+	if opt.PreservePinFields {
+		if pinned, ok := current["pinned"]; ok {
+			toWrite["pinned"] = pinned
+		}
+		if order, ok := current["pin_order"]; ok {
+			toWrite["pin_order"] = order
+		}
+	}
+	// Python: _merge_session_equipment —— 整份回写没带装备时保留磁盘专家
+	if opt.PreserveEquipment {
+		if _, ok := toWrite["session_equipment"]; !ok {
+			if equipment, ok := current["session_equipment"].(map[string]any); ok {
+				toWrite["session_equipment"] = DeepCopyMap(equipment)
+			}
+		}
+	}
+	return toWrite
+}
+
+// containsString 判断列表是否含指定元素。
+func containsString(list []string, target string) bool {
+	for _, item := range list {
+		if item == target {
+			return true
+		}
+	}
+	return false
 }
 
 // ReadSessionMetadataWithCache 优先从内存缓存读取 metadata，否则从磁盘读取。
@@ -550,29 +766,38 @@ func IncrementSessionRoundCountWithDir(sessionsDir, sessionID string) (int, erro
 	deliveryContextCache[sessionID] = DeepCopyMap(meta)
 	deliveryContextMu.Unlock()
 
-	if err := WriteSessionMetadata(sessionsDir, sessionID, meta); err != nil {
+	// Python: :1945 merge_fields={"round_id","last_message_at"}，preserve_pin_fields=True
+	if err := WriteSessionMetadata(sessionsDir, sessionID, meta, MetadataWriteOptions{
+		MergeFields:       []string{"round_id", "last_message_at"},
+		PreservePinFields: true,
+	}); err != nil {
 		return 0, err
 	}
 	return newRound, nil
 }
 
 // EnqueueMetadataWrite 将写入操作放入异步队列，队列满时退化为同步写。
-// Python: _enqueue_write()
-func EnqueueMetadataWrite(sessionID string, metadata map[string]any) {
+// Python: _enqueue_write() —— options 随队列项传递到 worker 的写边界。
+func EnqueueMetadataWrite(sessionID string, metadata map[string]any, options ...MetadataWriteOptions) {
+	opt := defaultMetadataWriteOptions()
+	if len(options) > 0 {
+		opt = options[0]
+	}
 	// 先更新缓存，确保后续读取能看到最新状态
 	deliveryContextMu.Lock()
 	deliveryContextCache[sessionID] = DeepCopyMap(metadata)
 	deliveryContextMu.Unlock()
 
 	queue := metadataWorkerQueue()
+	item := &metadataWriteItem{sessionID: sessionID, metadata: metadata, options: opt, processed: make(chan struct{})}
 	select {
-	case queue <- &metadataWriteItem{sessionID: sessionID, metadata: metadata, processed: make(chan struct{})}:
+	case queue <- item:
 	default:
 		// 队列满，退化为同步写入
 		logger.Warn(logComponent).
 			Str("session_id", sessionID).
 			Msg("metadata write queue full, degrading to synchronous write")
-		_ = WriteSessionMetadata(GetSessionsDir(), sessionID, metadata)
+		_ = WriteSessionMetadata(GetSessionsDir(), sessionID, metadata, opt)
 	}
 }
 
@@ -625,7 +850,7 @@ func metadataWorkerHandle(item *metadataWriteItem) {
 		}
 		return
 	}
-	if err := WriteSessionMetadata(GetSessionsDir(), item.sessionID, item.metadata); err != nil {
+	if err := WriteSessionMetadata(GetSessionsDir(), item.sessionID, item.metadata, item.options); err != nil {
 		logger.Warn(logComponent).
 			Str("session_id", item.sessionID).
 			Err(err).

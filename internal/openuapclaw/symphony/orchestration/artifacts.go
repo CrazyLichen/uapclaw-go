@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -627,7 +626,7 @@ func withPublishLockErr(root string, fn func() error) error {
 		if err != nil {
 			return err
 		}
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		if err := flockTryNonBlocking(int(f.Fd())); err == nil {
 			file = f
 			break
 		}
@@ -638,7 +637,7 @@ func withPublishLockErr(root string, fn func() error) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	defer func() {
-		_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
+		_ = flockUnlock(int(file.Fd()))
 		_ = file.Close()
 	}()
 	return fn()

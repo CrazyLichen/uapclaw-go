@@ -9,8 +9,8 @@ func TestDefaultObservabilityConfig(t *testing.T) {
 	if !cfg.Enabled {
 		t.Error("期望 Enabled=true")
 	}
-	if cfg.ServiceName != "openjiuwen-agent-teams" {
-		t.Errorf("期望 ServiceName=openjiuwen-agent-teams，实际 %s", cfg.ServiceName)
+	if cfg.ServiceName != "uapclaw-agent-teams" {
+		t.Errorf("期望 ServiceName=uapclaw-agent-teams，实际 %s", cfg.ServiceName)
 	}
 	if cfg.Exporter != "otlp_grpc" {
 		t.Errorf("期望 Exporter=otlp_grpc，实际 %s", cfg.Exporter)

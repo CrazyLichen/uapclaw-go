@@ -203,8 +203,13 @@ func (w *ParseWorker) runOne(taskID string) {
 		job.enhanceInstructions = ""
 	}
 	job.Enhance = enhanceCfg
-	// 31.5m：文档级图像描述覆盖（nil = 自动；Enabled=false 显式关闭 captioner）
+	// 31.5m：文档级图像描述覆盖（nil = 自动；Enabled=false 显式关闭 captioner）。
+	// 库级回落（2026-12-14 用户拍板）：文档级缺省时回落 KBConfig.ImageCaption
+	// （业务系统库默认显式关闭），两级都缺省保持自动语义
 	job.CaptionOverride = meta.ImageCaption
+	if job.CaptionOverride == nil {
+		job.CaptionOverride = job.Config.ImageCaption
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	w.cancels.Store(taskID, cancel)

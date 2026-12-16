@@ -122,7 +122,14 @@ func ModelSelectionFromMap(raw map[string]any) (*ModelSelection, error) {
 }
 
 // ToMap 序列化为 RPC/store 载荷。
-// Python: selection.model_dump()。
+// Python: selection.model_dump() —— route_id 是 Optional[str]，未设置时 pydantic
+// 序列化为 None（JSON null）。Go 侧不得落空串：前端 parseModelSelection 对
+// model 引用拒绝任何非 undefined/null 的 route_id（modelGroupAdapters.ts:38-40），
+// 落 "" 会导致刷新恢复时解析失败回退会话创建模型（0.6.5 界面模型回退根因）。
 func (s *ModelSelection) ToMap() map[string]any {
-	return map[string]any{"type": s.Type, "id": s.ID, "route_id": s.RouteID}
+	routeID := any(s.RouteID)
+	if s.RouteID == "" {
+		routeID = nil
+	}
+	return map[string]any{"type": s.Type, "id": s.ID, "route_id": routeID}
 }

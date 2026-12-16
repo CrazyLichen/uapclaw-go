@@ -412,3 +412,215 @@ func TestFlushMetadataQueue(t *testing.T) {
 	FlushMetadataQueue(5.0)
 	// 无 panic 或 error 即通过
 }
+
+// ──────────────────────────── 写边界并发字段保留（bug：切模型后被响应轮次快照回滚） ────────────────────────────
+
+// TestWriteSessionMetadata_ModelSelection快照不回滚 陈旧整份快照写入时，
+// 磁盘上较新的 model_selection 必须保留（Python owns_selection 语义）。
+func TestWriteSessionMetadata_ModelSelection快照不回滚(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	// 磁盘已有最新选择：用户刚切换模型
+	fresh := map[string]any{
+		"session_id":      "sess_sel",
+		"model_selection": map[string]any{"type": "model", "id": "mdl-new"},
+	}
+	if err := WriteSessionMetadata(tmpDir, "sess_sel", fresh); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+
+	// 响应轮次的陈旧快照：读取时刻选择尚不存在（或不含该键）
+	stale := map[string]any{
+		"session_id":    "sess_sel",
+		"message_count": float64(3),
+	}
+	if err := WriteSessionMetadata(tmpDir, "sess_sel", stale); err != nil {
+		t.Fatalf("陈旧快照写入失败: %v", err)
+	}
+	got := ReadSessionMetadata(tmpDir, "sess_sel")
+	sel, ok := got["model_selection"].(map[string]any)
+	if !ok || sel["id"] != "mdl-new" {
+		t.Fatalf("model_selection 被陈旧快照回滚: %v", got["model_selection"])
+	}
+	if got["message_count"] != float64(3) {
+		t.Errorf("message_count = %v, want 3", got["message_count"])
+	}
+
+	// 快照携带旧选择值同样不得覆盖磁盘新值
+	staleWithOld := map[string]any{
+		"session_id":      "sess_sel",
+		"model_selection": map[string]any{"type": "model", "id": "mdl-old"},
+	}
+	if err := WriteSessionMetadata(tmpDir, "sess_sel", staleWithOld); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	got = ReadSessionMetadata(tmpDir, "sess_sel")
+	if sel, _ := got["model_selection"].(map[string]any); sel["id"] != "mdl-new" {
+		t.Fatalf("携带旧值的快照覆盖了磁盘新选择: %v", got["model_selection"])
+	}
+}
+
+// TestWriteSessionMetadata_ModelSelection清除不被快照复活 显式清除后，
+// 陈旧快照携带的旧选择不得复活（磁盘 null 权威）。
+func TestWriteSessionMetadata_ModelSelection清除不被快照复活(t *testing.T) {
+	tmpDir := t.TempDir()
+	if err := WriteSessionMetadata(tmpDir, "sess_clear", map[string]any{
+		"session_id":      "sess_clear",
+		"model_selection": nil,
+	}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	if err := WriteSessionMetadata(tmpDir, "sess_clear", map[string]any{
+		"session_id":      "sess_clear",
+		"model_selection": map[string]any{"type": "model", "id": "mdl-old"},
+	}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	got := ReadSessionMetadata(tmpDir, "sess_clear")
+	if value, ok := got["model_selection"]; ok && value != nil {
+		t.Fatalf("清除后的选择被陈旧快照复活: %v", value)
+	}
+}
+
+// TestUpdateSessionModelSelection_写方拥有可覆盖 声明 MergeFields 的写方
+// 必须能真正修改 model_selection，且其余字段以磁盘为准。
+func TestUpdateSessionModelSelection_写方拥有可覆盖(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
+	resetWorkspaceCache()
+	if err := WriteSessionMetadata(GetSessionsDir(), "sess_own", map[string]any{
+		"session_id": "sess_own",
+		"title":      "原标题",
+	}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	if err := UpdateSessionModelSelection("sess_own", map[string]any{"type": "model", "id": "mdl-a"}); err != nil {
+		t.Fatalf("设置失败: %v", err)
+	}
+	if err := UpdateSessionModelSelection("sess_own", map[string]any{"type": "model", "id": "mdl-b"}); err != nil {
+		t.Fatalf("切换失败: %v", err)
+	}
+	got := ReadSessionMetadata(GetSessionsDir(), "sess_own")
+	if sel, _ := got["model_selection"].(map[string]any); sel["id"] != "mdl-b" {
+		t.Fatalf("写方应可覆盖选择: %v", got["model_selection"])
+	}
+	if got["title"] != "原标题" {
+		t.Errorf("merge_fields 外字段应以磁盘为准: title = %v", got["title"])
+	}
+}
+
+// TestWriteSessionMetadata_合并保留受保护字段 验证 binding/checkpoint/pin/moa/
+// equipment 各字段的磁盘权威保留与写方所有权。
+func TestWriteSessionMetadata_合并保留受保护字段(t *testing.T) {
+	tmpDir := t.TempDir()
+	if err := WriteSessionMetadata(tmpDir, "sess_prot", map[string]any{
+		"session_id":                 "sess_prot",
+		"session_runtime_binding":    map[string]any{"template": "t1"},
+		"session_harness_checkpoint": map[string]any{"gen": float64(1)},
+		"moa_enabled":                true,
+		"pinned":                     true,
+		"pin_order":                  float64(2),
+		"session_equipment":          map[string]any{"agent_template_name": "expert"},
+	}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+
+	// 陈旧快照不含这些字段：写方不拥有置顶/装备，全部保留
+	if err := WriteSessionMetadata(tmpDir, "sess_prot", map[string]any{
+		"session_id": "sess_prot",
+		"title":      "新标题",
+	}, MetadataWriteOptions{PreservePinFields: true, PreserveEquipment: true}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	got := ReadSessionMetadata(tmpDir, "sess_prot")
+	if got["title"] != "新标题" {
+		t.Errorf("非保护字段应随快照更新: %v", got["title"])
+	}
+	if b, _ := got["session_runtime_binding"].(map[string]any); b["template"] != "t1" {
+		t.Errorf("binding 应保留磁盘值: %v", got["session_runtime_binding"])
+	}
+	if c, _ := got["session_harness_checkpoint"].(map[string]any); c["gen"] != float64(1) {
+		t.Errorf("checkpoint 应保留磁盘值: %v", got["session_harness_checkpoint"])
+	}
+	if got["moa_enabled"] != true {
+		t.Errorf("moa_enabled 应保留磁盘值: %v", got["moa_enabled"])
+	}
+	if got["pinned"] != true || got["pin_order"] != float64(2) {
+		t.Errorf("置顶字段应保留磁盘值: %v/%v", got["pinned"], got["pin_order"])
+	}
+	if e, _ := got["session_equipment"].(map[string]any); e["agent_template_name"] != "expert" {
+		t.Errorf("装备应从磁盘补齐: %v", got["session_equipment"])
+	}
+
+	// 写方拥有 checkpoint / moa：可覆盖
+	if err := WriteSessionMetadata(tmpDir, "sess_prot", map[string]any{
+		"session_id":                 "sess_prot",
+		"session_harness_checkpoint": map[string]any{"gen": float64(2)},
+		"moa_enabled":                false,
+	}, MetadataWriteOptions{ReplaceHarnessCheckpoint: true, OwnsMoaEnabled: true}); err != nil {
+		t.Fatalf("写方写入失败: %v", err)
+	}
+	got = ReadSessionMetadata(tmpDir, "sess_prot")
+	if c, _ := got["session_harness_checkpoint"].(map[string]any); c["gen"] != float64(2) {
+		t.Errorf("写方应可替换 checkpoint: %v", got["session_harness_checkpoint"])
+	}
+	if got["moa_enabled"] != false {
+		t.Errorf("写方应可覆盖 moa_enabled: %v", got["moa_enabled"])
+	}
+}
+
+// TestWriteSessionMetadata_身份恢复 payload 缺 session_id 时从磁盘恢复身份字段。
+func TestWriteSessionMetadata_身份恢复(t *testing.T) {
+	tmpDir := t.TempDir()
+	if err := WriteSessionMetadata(tmpDir, "sess_id", map[string]any{
+		"session_id": "sess_id",
+		"title":      "原标题",
+		"created_at": float64(111),
+	}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	if err := WriteSessionMetadata(tmpDir, "sess_id", map[string]any{
+		"message_count": float64(1),
+	}); err != nil {
+		t.Fatalf("写入失败: %v", err)
+	}
+	got := ReadSessionMetadata(tmpDir, "sess_id")
+	if got["session_id"] != "sess_id" || got["title"] != "原标题" || got["created_at"] != float64(111) {
+		t.Fatalf("身份字段应从磁盘恢复: %v", got)
+	}
+	if got["message_count"] != float64(1) {
+		t.Errorf("payload 字段应正常写入: %v", got["message_count"])
+	}
+}
+
+// TestEnqueueMetadataWrite_陈旧快照异步刷盘不回滚选择 复现原始缺陷链路：
+// 响应轮次入队（不含选择）→ 用户切模型（同步写盘）→ worker 刷盘 → 选择保留。
+func TestEnqueueMetadataWrite_陈旧快照异步刷盘不回滚选择(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("UAPCLAW_DATA_DIR", tmpDir)
+	resetWorkspaceCache()
+
+	// 模拟轮次开始：入队一个不含选择的快照（先于用户切模型）
+	EnqueueMetadataWrite("sess_race", map[string]any{
+		"session_id":    "sess_race",
+		"message_count": float64(2),
+	}, MetadataWriteOptions{PreservePinFields: true})
+
+	// 用户切换模型：同步写盘
+	if err := UpdateSessionModelSelection("sess_race", map[string]any{"type": "model", "id": "mdl-new"}); err != nil {
+		t.Fatalf("设置失败: %v", err)
+	}
+
+	// 响应结束：worker 刷盘陈旧快照
+	if !FlushMetadataQueue(5.0) {
+		t.Fatal("刷盘超时")
+	}
+
+	got := ReadSessionMetadata(GetSessionsDir(), "sess_race")
+	if sel, _ := got["model_selection"].(map[string]any); sel["id"] != "mdl-new" {
+		t.Fatalf("异步陈旧快照回滚了 model_selection: %v", got["model_selection"])
+	}
+	if got["message_count"] != float64(2) {
+		t.Errorf("message_count = %v, want 2", got["message_count"])
+	}
+}

@@ -1507,7 +1507,10 @@ func (d *DeepAdapter) ProcessMessageImpl(ctx context.Context, req *schema.AgentR
 	}
 
 	// 步骤 12-13: 模型选择 + 应用到 ReActAgent
-	resolvedModel := d.resolveModelForRequest(req)
+	resolvedModel, mErr := d.resolveModelForRequest(req)
+	if mErr != nil {
+		return nil, mErr
+	}
 	d.applyModelToReactAgent(resolvedModel)
 
 	// 步骤 14: mark_session_active
@@ -1812,7 +1815,11 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 		// 步骤 1-2: 模型解析与应用
 		// Python: resolved_model = self._resolve_model_for_request(request)
 		//         self._apply_model_to_react_agent(resolved_model)
-		d.applyModelToReactAgent(d.resolveModelForRequest(req))
+		resolvedModel, mErr := d.resolveModelForRequest(req)
+		if mErr != nil {
+			return nil, mErr
+		}
+		d.applyModelToReactAgent(resolvedModel)
 		// 步骤 3: 语言解析
 		// Python: resolved_language = self._resolve_runtime_language()
 		resolvedLanguage := d.resolveRuntimeLanguage()
@@ -1922,7 +1929,10 @@ func (d *DeepAdapter) ProcessMessageStreamImpl(ctx context.Context, req *schema.
 	}
 
 	// 步骤 12-13: 模型选择 + 应用到 ReActAgent
-	resolvedModelStream := d.resolveModelForRequest(req)
+	resolvedModelStream, mErr := d.resolveModelForRequest(req)
+	if mErr != nil {
+		return nil, mErr
+	}
 	d.applyModelToReactAgent(resolvedModelStream)
 
 	// 步骤 15: mark_session_active
@@ -3544,7 +3554,7 @@ func (d *DeepAdapter) setAppliedModel(model *llm.Model) {
 // Python 个人版分支的步骤顺序：①params["model_selection"]（挂账 ⤴️）
 // ②会话级 model_selection store ③legacy model_name / 会话存储名。
 // 企业版分支（_enterprise_requested_model_name :8576-8601）挂账不实现。
-func (d *DeepAdapter) resolveModelForRequest(req *schema.AgentRequest) *llm.Model {
+func (d *DeepAdapter) resolveModelForRequest(req *schema.AgentRequest) (*llm.Model, error) {
 	params := parseParams(req.Params)
 	requested := ""
 	if v, ok := params["model_name"]; ok {
@@ -3552,34 +3562,131 @@ func (d *DeepAdapter) resolveModelForRequest(req *schema.AgentRequest) *llm.Mode
 			requested = strings.TrimSpace(s)
 		}
 	}
-	// Python 个人版分支：会话级选择 store 优先于 legacy model_name
+	// Python 个人版分支步骤①：params["model_selection"] 最高优先
+	// （interface_deep.py:8614-8627 —— ModelSelection.model_validate 后按
+	// "model:<id>[:<route_id>]" 引用查 catalog）。web 前端切模型不发
+	// session.selection.set，只随下一条 chat.send params 带选择，此步缺位
+	// 导致切换后第一条消息永远用旧模型（2026-12-15 用户实测回归）。
+	// 校验失败对齐 Python：ValidationError → raise ValueError 上抛
+	// （:8626-8627），请求失败而非静默回退。
+	if raw, ok := params["model_selection"].(map[string]any); ok {
+		model, err := d.resolveSelectionFromCatalog(raw, "params")
+		if err != nil {
+			return nil, err
+		}
+		if model != nil {
+			return model, nil
+		}
+	}
+	// Python 个人版分支步骤②：会话级选择 store 优先于 legacy model_name
 	// （interface_deep.py:8629-8646，"Stable explicit/session selections
 	// win over legacy display names"）。
 	if req.SessionID != nil {
 		if sessionID := strings.TrimSpace(*req.SessionID); sessionID != "" {
 			if model := d.resolveSessionSelectionModel(sessionID); model != nil {
-				return model
+				return model, nil
 			}
 		}
 	}
 	if requested == "" {
-		return d.modelSnapshot()
+		return d.modelSnapshot(), nil
 	}
 
 	model, cache, nameToKeys := d.modelsSnapshot()
 	// 精确匹配（#index 格式或纯 model_name key）
 	if m, ok := cache[requested]; ok {
-		return m
+		return m, nil
 	}
 
 	// 回退：按纯 model_name 查找 is_default=true 的条目
 	if _, ok := nameToKeys[requested]; ok {
 		if m, ok := cache[requested]; ok {
-			return m
+			return m, nil
 		}
 	}
 
-	return model
+	return model, nil
+}
+
+// resolveSelectionFromCatalog 将 raw selection（{type,id,route_id}）经
+// ModelCatalog 定位模型实例；不可解析/model_group/已删除时返回 nil（调用方
+// 继续后续回退）。type/id 校验对齐 Python ModelSelection.model_validate
+// （gateway/common/model_selection.py）。scope 仅用于日志定位来源
+// （"params"/"session_store"）。
+// Python: interface_deep.py:8619-8627（params 段）/ :8636-8653（store 段）
+// 共享的 catalog 命中与降级语义。
+func (d *DeepAdapter) resolveSelectionFromCatalog(raw map[string]any, scope string) (*llm.Model, error) {
+	// 校验一比一 Python ModelSelection.model_validate
+	// （gateway/common/model_selection.py:12-40）：type ∈ {model, model_group}、
+	// id trim 非空、route_id trim 非空（可选字段）、model 不携带 route_id。
+	selectionType, _ := raw["type"].(string)
+	selectionID, _ := raw["id"].(string)
+	routeID, _ := raw["route_id"].(string)
+	invalid := func(reason string) error {
+		// Python: raise ValueError(f"invalid model_selection: {exc}")（:8627）
+		return fmt.Errorf("invalid model_selection: %s", reason)
+	}
+	if selectionType != "model" && selectionType != "model_group" {
+		return nil, invalid("type must be 'model' or 'model_group'")
+	}
+	if strings.TrimSpace(selectionID) == "" {
+		return nil, invalid("id must not be empty")
+	}
+	if strings.TrimSpace(routeID) == "" && selectionType == "model" && routeID != "" {
+		return nil, invalid("route_id must not be empty")
+	}
+	if selectionType == "model" && routeID != "" {
+		return nil, invalid("route_id is only valid for a model_group selection")
+	}
+	catalog := modelcommon.NewModelCatalog(d.configBaseSnapshot())
+	sel := &modelcommon.ModelSelection{Type: selectionType, ID: selectionID, RouteID: routeID}
+	if !catalog.HasSelection(sel) {
+		// Python: logger.info("session %s selects deleted %s %s; using
+		// current default") → 回退当前默认（偏差 3）
+		logger.Info(logComponent).
+			Str("scope", scope).
+			Str("selection_type", selectionType).
+			Str("selection_id", selectionID).
+			Msg("selection references deleted model; using current default")
+		// Python: ModelSelectionResolver(catalog).choose 当前默认（store 段
+		// :8649-8653；params 段无此分支，默认回退语义取两者交集，偏差 3）
+		return d.modelSnapshot(), nil
+	}
+	// Python: model_group 走 ModelSelectionResolver；Go 偏差 2 降级回退
+	if selectionType != "model" {
+		logger.Warn(logComponent).
+			Str("scope", scope).
+			Str("selection_type", selectionType).
+			Str("selection_id", selectionID).
+			Msg("model_group selection routing not implemented yet; falling back")
+		return nil, nil
+	}
+	hit, ok := catalog.Snapshot.ByID[selectionID]
+	if !ok {
+		return nil, nil
+	}
+	mcc, _ := hit.Entry["model_client_config"].(map[string]any)
+	modelName, _ := mcc["model_name"].(string)
+	alias, _ := hit.Entry["alias"].(string)
+	_, cache, nameToKeys := d.modelsSnapshot()
+	for _, candidate := range []string{modelName, alias} {
+		if candidate == "" {
+			continue
+		}
+		if m, ok := cache[candidate]; ok {
+			return m, nil
+		}
+		if keys, ok := nameToKeys[candidate]; ok && len(keys) > 0 {
+			if m, ok := cache[keys[0]]; ok {
+				return m, nil
+			}
+		}
+	}
+	logger.Warn(logComponent).
+		Str("scope", scope).
+		Str("model_name", modelName).
+		Msg("selection resolved model_name not found in model cache; falling back")
+	return nil, nil
 }
 
 // resolveSessionSelectionModel 消费会话级模型选择（session.selection.set 落盘的

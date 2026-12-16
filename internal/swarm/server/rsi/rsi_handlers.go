@@ -11,13 +11,16 @@ package rsi
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 
+	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/rsi"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
+
+// logComponent 本包日志组件标识
+const logComponent = logger.ComponentAgentServer
 
 // AgentServerHandlers AgentServer 侧 RSI 分发 + 推送发送（依赖注入，便于测试）。
 type AgentServerHandlers struct {
@@ -272,11 +275,11 @@ func (h *AgentServerHandlers) push(eventType string, payload map[string]any) {
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				log.Printf("[RSI] push failed: %s", eventType)
+				logger.Warn(logComponent).Str("event_type", eventType).Msg("RSI push 失败")
 			}
 		}()
 		if err := h.sendPush(h.buildPushMessage(eventType, payload)); err != nil {
-			log.Printf("[RSI] push failed: %s", eventType)
+			logger.Warn(logComponent).Str("event_type", eventType).Msg("RSI push 失败")
 		}
 	}()
 }
@@ -319,6 +322,6 @@ func errorPayload(err error, method string) map[string]any {
 	if re, ok := err.(*rsi.RsiError); ok {
 		return map[string]any{"ok": false, "error": re.Message, "code": re.Code}
 	}
-	log.Printf("[RSI] %s failed: %v", method, err)
+	logger.Error(logComponent).Str("method", method).Err(err).Msg("RSI 方法处理失败")
 	return map[string]any{"ok": false, "error": err.Error(), "code": "INTERNAL_ERROR"}
 }

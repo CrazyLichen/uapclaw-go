@@ -6,11 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
+	"github.com/uapclaw/uapclaw-go/internal/common/workspace"
 )
 
 // sessionCreateBody POST /api/v1/sessions body。
@@ -92,6 +97,19 @@ var httpErrorCodeStatus = map[string]int{
 // Python: web_http_routes.py:216-519 register_web_http_api_routes。
 func RegisterWebHTTPAPIRoutes(r chi.Router, wc *WebChannel) {
 	mappedRoutesList := mappedRoutesForEdition()
+
+	// GET /api/v1/kb/images 图片回读端点（2026-12-14 批：kbimg:// 占位符
+	// 解析终点，对齐 WeKnora message-scoped 文件代理语义——单机形态下按
+	// 登录鉴权 + kb_uploads 路径防逃逸 + 扩展名白名单直出，偏差 D1/D2）。
+	// 鉴权复用 unary 分发的登录校验（kb.kb.list 只读探针）。
+	r.Get("/api/v1/kb/images", func(w http.ResponseWriter, req *http.Request) {
+		access := runUnaryInternal(req, wc, "kb.kb.list", map[string]any{"offset": 0, "limit": 1}, false, false)
+		if access.status >= 400 {
+			writeJSONResponse(w, access.headers, access.status, access.body)
+			return
+		}
+		serveKBImageHTTP(w, req.URL.Query().Get("path"))
+	})
 
 	// GET /api/v1/health 探活（Python :234-240）
 	r.Get("/api/v1/health", func(w http.ResponseWriter, req *http.Request) {
@@ -965,4 +983,53 @@ func mappedHandler(route *webHTTPMappedRoute, wc *WebChannel) http.HandlerFunc {
 		params := paramsFromMappedRoute(req, route, body)
 		handleUnary(w, req, wc, route.rpcMethod, params, route.created, route.bindSessionParam)
 	}
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// kbImageContentTypes kbimg:// 端点允许的图片扩展名→Content-Type 白名单
+// （对齐 WeKnora VisionImageLimits 的格式集 PNG/JPEG/WebP/GIF）
+var kbImageContentTypes = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+}
+
+// serveKBImageHTTP kbimg://{文档目录名}/images/{文件名} 直出（路径防逃逸：
+// path.Clean 后拒绝 .. 与绝对化残留，落点必须仍在 kb_uploads 根内——30.10
+// 护栏同款口径）。
+func serveKBImageHTTP(w http.ResponseWriter, rel string) {
+	rel = strings.TrimSpace(rel)
+	if rel == "" {
+		http.Error(w, "missing path", http.StatusBadRequest)
+		return
+	}
+	clean := path.Clean("/" + rel) // 前导 "/" 锚定 + Clean 抹平 ..，残留 ".." 段拒绝
+	if strings.Contains(clean, "..") {
+		http.Error(w, "forbidden path", http.StatusForbidden)
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(clean))
+	ctype, ok := kbImageContentTypes[ext]
+	if !ok {
+		http.Error(w, "forbidden type", http.StatusForbidden)
+		return
+	}
+	root := filepath.Join(workspace.WorkspaceDir(), "kb_uploads")
+	full := filepath.Join(root, filepath.FromSlash(clean))
+	if !strings.HasPrefix(full, root+string(os.PathSeparator)) {
+		http.Error(w, "forbidden path", http.StatusForbidden)
+		return
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
 }

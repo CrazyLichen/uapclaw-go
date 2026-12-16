@@ -543,6 +543,15 @@ export function ModelDialog({
     switchLabel: t('settingsPanel.models.supportsVisionSwitch'),
     helpTips: t('settingsPanel.models.supportsVisionHint'),
   });
+  // 是否默认模型：is_default 直通 models.upsert，后端落库互斥（config.py
+  // :2027-2029 对齐）——设为 true 时其余条目自动取消默认
+  formItems.push({
+    name: 'is_default',
+    label: t('settingsPanel.models.setDefault'),
+    component: 'switch',
+    switchLabel: t('settingsPanel.models.setDefaultSwitch'),
+    helpTips: t('settingsPanel.models.setDefaultHint'),
+  });
   if (reasoning && reasoning.options.length > 0) {
     formItems.push({
       name: 'reasoning_level',

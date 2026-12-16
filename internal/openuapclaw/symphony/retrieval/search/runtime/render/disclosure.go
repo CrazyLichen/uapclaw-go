@@ -843,7 +843,7 @@ func renderFlatList(selectableNodes []ExposedNode, resolutionByCanonicalID map[s
 				first = false
 				key, _ := json.Marshal(field)
 				val, _ := json.Marshal(item[field])
-				sb.WriteString(fmt.Sprintf("    %s: %s", key, val))
+				fmt.Fprintf(&sb, "    %s: %s", key, val)
 			}
 			sb.WriteString("\n  }")
 		}

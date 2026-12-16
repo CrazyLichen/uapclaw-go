@@ -47,7 +47,15 @@ func (m metadataTurnSession) UpdateState(data map[string]any) {
 	for k, v := range data {
 		metadata[k] = v
 	}
-	swsession.WriteSessionMetadata(swsession.GetSessionsDir(), m.sessionID, metadata)
+	// Python: session.update_state —— 仅写本次给定键，其余字段以磁盘为准
+	keys := make([]string, 0, len(data))
+	for k := range data {
+		keys = append(keys, k)
+	}
+	// 写失败无恢复路径，显式忽略以满足 errcheck
+	_ = swsession.WriteSessionMetadata(swsession.GetSessionsDir(), m.sessionID, metadata, swsession.MetadataWriteOptions{
+		MergeFields: keys,
+	})
 }
 
 // Commit 元数据为直写存储，无独立检查点，no-op。

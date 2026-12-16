@@ -42,13 +42,22 @@ jobs:
 
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
-          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
-          # 三次重试 + 失败间 apt-get update 刷新镜像列表
+          # 2026-12-15 起 runner 镜像上的 packages.microsoft.com prod 源 403/unsigned，
+          # apt-get update 整体失败 → libmupdf-dev 未安装 → gomupdf cgo 缺 mupdf/fitz.h
+          # （Lint typecheck 报 could not import gomupdf）。先摘掉该故障源再 update。
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连：
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表；仍失败则真正报错退出（勿静默吞错）
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.save
+          ok=0
           for i in 1 2 3; do
             sudo apt-get update && \
             sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
-            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+            { ok=1; break; } || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
           done
+          if [ "$ok" != 1 ]; then
+            echo "::error::mupdf 开发依赖安装失败（gomupdf cgo 编译必需）"
+            exit 1
+          fi
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -104,13 +113,22 @@ jobs:
 
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
-          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
-          # 三次重试 + 失败间 apt-get update 刷新镜像列表
+          # 2026-12-15 起 runner 镜像上的 packages.microsoft.com prod 源 403/unsigned，
+          # apt-get update 整体失败 → libmupdf-dev 未安装 → gomupdf cgo 缺 mupdf/fitz.h
+          # （Lint typecheck 报 could not import gomupdf）。先摘掉该故障源再 update。
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连：
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表；仍失败则真正报错退出（勿静默吞错）
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.save
+          ok=0
           for i in 1 2 3; do
             sudo apt-get update && \
             sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
-            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+            { ok=1; break; } || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
           done
+          if [ "$ok" != 1 ]; then
+            echo "::error::mupdf 开发依赖安装失败（gomupdf cgo 编译必需）"
+            exit 1
+          fi
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -171,13 +189,22 @@ jobs:
 
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
-          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
-          # 三次重试 + 失败间 apt-get update 刷新镜像列表
+          # 2026-12-15 起 runner 镜像上的 packages.microsoft.com prod 源 403/unsigned，
+          # apt-get update 整体失败 → libmupdf-dev 未安装 → gomupdf cgo 缺 mupdf/fitz.h
+          # （Lint typecheck 报 could not import gomupdf）。先摘掉该故障源再 update。
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连：
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表；仍失败则真正报错退出（勿静默吞错）
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.save
+          ok=0
           for i in 1 2 3; do
             sudo apt-get update && \
             sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
-            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+            { ok=1; break; } || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
           done
+          if [ "$ok" != 1 ]; then
+            echo "::error::mupdf 开发依赖安装失败（gomupdf cgo 编译必需）"
+            exit 1
+          fi
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6
@@ -223,13 +250,22 @@ jobs:
 
       - name: 安装 mupdf 开发依赖（30.3 gomupdf cgo）
         run: |
-          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连，
-          # 三次重试 + 失败间 apt-get update 刷新镜像列表
+          # 2026-12-15 起 runner 镜像上的 packages.microsoft.com prod 源 403/unsigned，
+          # apt-get update 整体失败 → libmupdf-dev 未安装 → gomupdf cgo 缺 mupdf/fitz.h
+          # （Lint typecheck 报 could not import gomupdf）。先摘掉该故障源再 update。
+          # apt 镜像对个别包（libgumbo-dev 走 security.ubuntu.com）间歇 503/拒连：
+          # 三次重试 + 失败间 apt-get update 刷新镜像列表；仍失败则真正报错退出（勿静默吞错）
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.save
+          ok=0
           for i in 1 2 3; do
             sudo apt-get update && \
             sudo apt-get install -y libmupdf-dev libgumbo-dev libmujs-dev libharfbuzz-dev libopenjp2-7-dev libjbig2dec0-dev libjpeg-dev zlib1g-dev libfreetype-dev && \
-            break || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
+            { ok=1; break; } || { echo "apt 安装失败（第 $i 次），重试..."; sudo rm -rf /var/lib/apt/lists/*; sleep 15; }
           done
+          if [ "$ok" != 1 ]; then
+            echo "::error::mupdf 开发依赖安装失败（gomupdf cgo 编译必需）"
+            exit 1
+          fi
 
       - name: 设置 Go 环境
         uses: actions/setup-go@v6

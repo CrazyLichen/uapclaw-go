@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"image"
 	"mime"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -322,4 +324,81 @@ func copyFile(src, dest string) error {
 		return err
 	}
 	return os.WriteFile(dest, data, 0o644)
+}
+
+// kbimgSchemeRetrievalPlaceholder 正文图片占位 scheme（2026-12-14 批，对齐
+// WeKnora provider:// 占位语义——解析层恒定行为，与 caption 开关无关）。
+// 单机本地盘无多 storage backend，不复刻 provider:// 六前缀与 storageurl
+// 改写层（spec 已知偏差 D1）：单一 kbimg:// scheme，占位形态
+// `![{name}](kbimg://{文档目录名}/images/{文件名})`，HTTP 端点按路径前缀
+// 反查 kb_uploads 根（偏差 D2：parser 不穿透 kb_id）。
+const kbimgScheme = "kbimg://"
+
+// 图标过滤阈值（对齐 WeKnora isIconImage：<64px 或 <512B；EMF/WMF 头部
+// 兜底不移植——Go 侧此类格式在解码层已跳过）
+const (
+	iconImageMaxPixel = 64
+	iconImageMaxBytes = 512
+)
+
+// 内联配额（对齐 WeKnora image_resolver：每文档 ≤1000 张 / 100MiB；
+// 超限只落盘+产 image 子文档，不产正文占位）
+const (
+	inlineImageMaxCount = 1000
+	inlineImageMaxTotal = 100 << 20
+)
+
+// kbimgRefFromPath 归档图片路径 → kbimg:// 占位 URL。
+// 仅识别 {docDir}/images/{name} 归档形态（其余返回空串，调用方不产占位）。
+func kbimgRefFromPath(imagePath string) string {
+	dir := filepath.Base(filepath.Dir(imagePath))
+	if dir != imageSubDir {
+		return ""
+	}
+	docDir := filepath.Base(filepath.Dir(filepath.Dir(imagePath)))
+	return kbimgScheme + path.Join(docDir, imageSubDir, filepath.Base(imagePath))
+}
+
+// isIconImageFile 图标过滤（对齐 WeKnora isIconImage：宽/高 <64px 或
+// 文件 <512B；解码失败按非图标处理——宁多不漏）
+func isIconImageFile(imagePath string) bool {
+	st, err := os.Stat(imagePath)
+	if err != nil || st.Size() < iconImageMaxBytes {
+		return err == nil // 文件不存在按非图标（由上游落盘链路负责）
+	}
+	f, err := os.Open(imagePath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	cfg, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return false
+	}
+	return cfg.Width < iconImageMaxPixel || cfg.Height < iconImageMaxPixel
+}
+
+// inlineImageBudget 单文档内联配额账本（对齐 WeKnora image_resolver 内联
+// 配额：≤1000 张 / 100MiB；超限只落盘不占位）
+type inlineImageBudget struct {
+	count      int
+	totalBytes int64
+}
+
+// allow 判断当前图片是否还在配额内（计入时返回 true）
+func (b *inlineImageBudget) allow(size int64) bool {
+	if b.count >= inlineImageMaxCount || b.totalBytes+size > inlineImageMaxTotal {
+		return false
+	}
+	b.count++
+	b.totalBytes += size
+	return true
+}
+
+// fileSizeOf 图片文件字节数（Stat 失败返回 0——配额按 0 计，不阻塞占位）
+func fileSizeOf(p string) int64 {
+	if st, err := os.Stat(p); err == nil {
+		return st.Size()
+	}
+	return 0
 }

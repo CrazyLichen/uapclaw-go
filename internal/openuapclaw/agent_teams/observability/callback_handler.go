@@ -9,6 +9,7 @@ import (
 	intellirouter "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients/intellirouter"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -19,7 +20,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
-	hprompts "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/prompts"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
@@ -42,9 +42,6 @@ const (
 	// tracerName OTel tracer 名称
 	// Python: _TRACER_NAME = "uapclaw.agent_teams.observability"
 	tracerName = "uapclaw.agent_teams.observability"
-	// genAISystemValue gen_ai.system 属性值
-	// Python: _GEN_AI_SYSTEM_VALUE = "openjiuwen"
-	genAISystemValue = "openjiuwen"
 	// logComponent 日志组件
 	logComponent = logger.ComponentTeam
 )
@@ -279,30 +276,170 @@ func (h *OtelCallbackHandler) OnLLMStreamOutput(ctx context.Context, data *cb.LL
 	if spanState == nil {
 		return nil
 	}
-	// Python: state = pop_llm_span_state(peek=True)
+	// Python: state = get_current_llm_span() → span.otel_llm_state（peek）
 	state := spanState.PopLlmSpanState(true)
-	if state == nil {
+	if state == nil || !state.Span.IsRecording() {
 		return nil
 	}
-	// Python: seq = state.next_chunk_seq()
-	seq := state.NextChunkSeq()
-	// Python: 首个 chunk 记录 TTFT
+	chunk := data.Response
+	nowNs := time.Now().UnixNano()
+	// Python: 首个 chunk 记录 TTFC（标准键以秒为单位；块可能是纯 framing）
 	if state.FirstChunkNs == 0 {
-		state.FirstChunkNs = time.Now().UnixNano()
-		ttftMs := float64(state.FirstChunkNs-state.StartNs) / 1e6
-		// Python: state.span.set_attribute(GEN_AI_RESPONSE_TTFT_MS, ttft_ms)
-		state.Span.SetAttributes(attribute.Float64(GenAIResponseTTFTMs, ttftMs))
+		state.FirstChunkNs = nowNs
+		state.Span.SetAttributes(attribute.Float64(GenAIResponseTimeToFirstChunk,
+			float64(state.FirstChunkNs-state.StartNs)/1e9))
 	}
-	// Python: delta = _coerce_message_content(_message_content(chunk))
-	delta := coerceMessageContent(messageContent(data.Response))
-	// Python: state.span.add_event(name="llm.chunk", attributes={"seq": seq, "delta_chars": len(delta)})
-	state.Span.AddEvent("llm.chunk", trace.WithAttributes(
-		attribute.Int("seq", seq),
-		attribute.Int("delta_chars", len(delta)),
-	))
+	state.LastChunkNs = nowNs
+	// Python: 首块可能是纯 framing（prefill 完成前的 role-only delta），
+	// TTFT 等真正携带模型输出的块。
+	if c, ok := chunk.(*llmschema.AssistantMessageChunk); ok && c.CarriesOutputToken() {
+		if state.FirstTokenNs == 0 {
+			state.FirstTokenNs = nowNs
+			state.Span.SetAttributes(attribute.Float64(UCGenAIResponseTimeToFirstTokenMs,
+				float64(nowNs-state.StartNs)/1e6))
+		}
+		state.LastTokenNs = nowNs
+	}
+	delta := coerceMessageContent(messageContent(chunk))
+	// Python: reasoning 分帧计时（SDK chunk 无时间戳，monotonic_ns 是最佳点）
+	reasoningChunk := extractReasoningContent(chunk)
+	if reasoningChunk != "" {
+		nowNs = time.Now().UnixNano()
+		if state.ReasoningFirstNs == 0 {
+			state.ReasoningFirstNs = nowNs
+			state.ReasoningStartWallNs = time.Now().UnixNano()
+		}
+		state.ReasoningLastNs = nowNs
+	}
+	// Python: self._record_stream_event(state, chunk, delta, reasoning_chunk)
+	h.recordStreamEvent(state, chunk, delta, reasoningChunk)
 	// Python: self._maybe_record_response_attrs(state, chunk)
-	h.maybeRecordResponseAttrs(state, data.Response)
+	h.maybeRecordResponseAttrs(state, chunk)
 	return nil
+}
+
+// recordStreamEvent 发送一帧流事件并维护 span 的 phase 标记。
+// Python: callback_handler.py:1441-1478 _record_stream_event
+// （帧经 span_record_processor 的帧通道扇出——该处理器 Go 未移植，发布段
+// ⤵️ 22.6/22.9 登记；span 本体的 phase 标记本批完整落地）
+func (h *OtelCallbackHandler) recordStreamEvent(state *LlmSpanState, chunk any, textDelta, reasoningDelta string) {
+	sequence := state.StreamEventSequence
+	state.StreamEventSequence++
+	kind, _, toolCallID, toolName, _ := h.streamFrameFields(chunk, textDelta, reasoningDelta)
+	// Python: self._publish_stream_frame(...) —— 帧通道未移植，⤵️ 22.6/22.9
+	h.advanceStreamPhase(state, sequence, kind, toolCallID, toolName)
+}
+
+// streamFrameFields 把一次流式回调解析成一帧的字段。
+// Python: callback_handler.py:1479-1520 _stream_frame_fields
+// 返回：kind / text / tool_call_id / tool_name / arguments_delta
+func (h *OtelCallbackHandler) streamFrameFields(chunk any, textDelta, reasoningDelta string) (kind, text, toolCallID, toolName, argumentsDelta string) {
+	toolCalls := fieldOf(chunk, "tool_calls")
+	if reasoningDelta != "" {
+		return "reasoning-delta", redactCompletionFn(h.config)(reasoningDelta), "", "", ""
+	}
+	if hasToolCalls(toolCalls) {
+		var firstTool any
+		if items, ok := toolCalls.([]any); ok && len(items) > 0 {
+			firstTool = items[0]
+		} else {
+			firstTool = toolCalls
+		}
+		id := fieldOf(firstTool, "id")
+		name := fieldOf(firstTool, "name")
+		args := fieldOf(firstTool, "arguments")
+		if args != nil && args != "" {
+			argumentsDelta = redactCompletionFn(h.config)(coerceMessageContent(args))
+		}
+		if id != nil {
+			toolCallID = fmt.Sprintf("%v", id)
+		}
+		if name != nil {
+			toolName = fmt.Sprintf("%v", name)
+		}
+		return "tool-call-delta", "", toolCallID, toolName, argumentsDelta
+	}
+	if fieldOf(chunk, "usage_metadata") != nil && textDelta == "" {
+		return "usage", "", "", "", ""
+	}
+	if textDelta != "" {
+		text = redactCompletionFn(h.config)(textDelta)
+	}
+	return "text-delta", text, "", "", ""
+}
+
+// hasToolCalls 判断 tool_calls 字段是否非空。
+func hasToolCalls(v any) bool {
+	if v == nil {
+		return false
+	}
+	if items, ok := v.([]any); ok {
+		return len(items) > 0
+	}
+	return true
+}
+
+// advanceStreamPhase 让 span 的 phase 标记与帧流同步。
+// Python: callback_handler.py:1559-1596 _advance_stream_phase
+func (h *OtelCallbackHandler) advanceStreamPhase(state *LlmSpanState, sequence int, kind, toolCallID, toolName string) {
+	if kind == "usage" {
+		// Python: usage 不携带内容，不属于任何 phase
+		return
+	}
+	if !state.StreamOpened {
+		state.Span.AddEvent(UCStreamOpenEvent, trace.WithAttributes(attribute.Int(UCEventSequence, sequence)))
+		state.StreamOpened = true
+	}
+	// Python: 一次工具调用自成 phase——连续调用同类但工作不同，读者需要边界
+	samePhase := state.StreamPhase != nil &&
+		state.StreamPhase.Kind == kind &&
+		state.StreamPhase.ToolCallID == toolCallID
+	if samePhase {
+		state.StreamPhaseLastSequence = sequence
+		return
+	}
+	closeStreamPhase(state)
+	phaseAttrs := []attribute.KeyValue{
+		attribute.String(UCStreamKind, kind),
+		attribute.Int(UCStreamPhaseFirstSequence, sequence),
+	}
+	if toolCallID != "" {
+		phaseAttrs = append(phaseAttrs, attribute.String(GenAIToolCallID, toolCallID))
+	}
+	if toolName != "" {
+		phaseAttrs = append(phaseAttrs, attribute.String(GenAIToolName, toolName))
+	}
+	state.Span.AddEvent(UCStreamPhaseOpenEvent, trace.WithAttributes(phaseAttrs...))
+	state.StreamPhase = &StreamPhaseState{Kind: kind, ToolCallID: toolCallID}
+	state.StreamPhaseLastSequence = sequence
+}
+
+// closeStreamPhase 写刚结束 phase 的关闭标记。
+// Python: callback_handler.py:1597-1616 _close_stream_phase —— phase 只有在
+// 下一个 phase 开启或流结束（绝不可能是它自己的最后一帧）时才能确认关闭。
+func closeStreamPhase(state *LlmSpanState) {
+	if state.StreamPhase == nil {
+		return
+	}
+	phaseAttrs := []attribute.KeyValue{
+		attribute.String(UCStreamKind, state.StreamPhase.Kind),
+		attribute.Int(UCStreamPhaseLastSequence, state.StreamPhaseLastSequence),
+	}
+	if state.StreamPhase.ToolCallID != "" {
+		phaseAttrs = append(phaseAttrs, attribute.String(GenAIToolCallID, state.StreamPhase.ToolCallID))
+	}
+	state.Span.AddEvent(UCStreamPhaseCloseEvent, trace.WithAttributes(phaseAttrs...))
+	state.StreamPhase = nil
+}
+
+// closeStreamMarkers 关闭未决 phase 并标记帧流结束。
+// Python: callback_handler.py:1617-1626 _close_stream_markers
+func closeStreamMarkers(state *LlmSpanState) {
+	if !state.StreamOpened {
+		return
+	}
+	closeStreamPhase(state)
+	state.Span.AddEvent(UCStreamCloseEvent, trace.WithAttributes(attribute.Int(UCStreamFrameCount, state.StreamEventSequence)))
 }
 
 // OnLLMInvokeOutput LLM invoke 调用后：关闭 LLM span，可选生成 reasoning 子 span。
@@ -353,68 +490,95 @@ func (h *OtelCallbackHandler) OnLLMCallError(ctx context.Context, data *cb.LLMCa
 }
 
 // OnToolCallStarted Tool 调用启动：打开 tool span。
-// Python: on_tool_call_started
+// Python: callback_handler.py:846-891 on_tool_call_started
 func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.ToolCallEventData) any {
 	defer recoverCallback("on_tool_call_started")
 	spanState := SpanStateFromCtx(ctx)
 	if spanState == nil {
 		return nil
 	}
-	// Python: tool_name = str(kwargs.get("tool_name") or "unknown")
 	toolName := data.ToolName
 	if toolName == "" {
 		toolName = "unknown"
 	}
-	// 创建子 span 时，以当前 LLM span 为 parent
-	// Python: span = self._tracer().start_span(name=f"tool.{tool_name}", kind=SpanKind.INTERNAL)
+	// Python: authoritative = self._matching_authoritative_tool_span(tool_name, tool_id)
+	//（tool_spans_suppressed 上游零生产者——suppress_tool_spans 全树无调用点，
+	// 23.11 先例不移植，偏差登记 spec §4）
+	if authoritative := spanState.AuthoritativeToolSpan(toolName, data.ToolID); authoritative != nil {
+		// Python: 调用者已在自己的 lane 记录本调用——补资源 id 与参数即可
+		if data.ToolID != "" {
+			authoritative.Span.SetAttributes(attribute.String(UCToolResourceID, data.ToolID))
+		}
+		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallArguments,
+			RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+		return nil
+	}
+	// Python: parent_ctx = self._get_parent_context_for_llm_tool()
 	llmSC := spanState.CurrentLLMSpanContext()
 	parentCtx := ctx
 	if llmSC.IsValid() {
 		parentCtx = trace.ContextWithSpanContext(ctx, llmSC)
 	}
-	_, toolSpan := h.tracer().Start(parentCtx, "tool."+toolName, trace.WithSpanKind(trace.SpanKindInternal))
-	// Python: span.set_attribute(GEN_AI_TOOL_NAME, tool_name)
+	// Python: start_span(name=f"execute_tool {tool_name}", kind=INTERNAL)
+	_, toolSpan := h.tracer().Start(parentCtx, "execute_tool "+toolName, trace.WithSpanKind(trace.SpanKindInternal))
+	toolSpan.SetAttributes(attribute.String(GenAIOperationName, "execute_tool"))
+	toolSpan.SetAttributes(attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion))
+	toolSpan.SetAttributes(attribute.String(UCTrajectoryRecordKind, "tool"))
 	toolSpan.SetAttributes(attribute.String(GenAIToolName, toolName))
-	// Python: if tool_id is not None: span.set_attribute("gen_ai.tool.id", str(tool_id))
+	// Python: if tool_id is not None: span.set_attribute(OJ_TOOL_RESOURCE_ID, str(tool_id))
 	if data.ToolID != "" {
-		toolSpan.SetAttributes(attribute.String(GenAIToolID, data.ToolID))
+		toolSpan.SetAttributes(attribute.String(UCToolResourceID, data.ToolID))
 	}
-	// Python: span.set_attribute(GEN_AI_TOOL_INPUT, redact_prompt(self._serialize_tool_inputs(inputs), self._config))
-	toolSpan.SetAttributes(attribute.String(GenAIToolInput, RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+	toolSpan.SetAttributes(attribute.String(GenAIToolCallArguments,
+		RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+	// Python: self._propagate_session_context(span)
+	h.propagateSessionContext(toolSpan, spanState, false)
+	// Python: self._stamp_parent_member_name(span)
+	h.stampParentMemberName(toolSpan, spanState)
 	// Python: push_tool_span(tool_name, span)
 	spanState.PushToolSpan(toolName, toolSpan)
 	return nil
 }
 
-// OnToolCallFinished Tool 调用完成：附加 result 并关闭 tool span。
-// Python: on_tool_call_finished
+// OnToolCallFinished Tool 调用完成：附加 result 并按结果自身成败关闭。
+// Python: callback_handler.py:893-940 on_tool_call_finished
 func (h *OtelCallbackHandler) OnToolCallFinished(ctx context.Context, data *cb.ToolCallEventData) any {
 	defer recoverCallback("on_tool_call_finished")
 	spanState := SpanStateFromCtx(ctx)
 	if spanState == nil {
 		return nil
 	}
-	// Python: tool_name = str(kwargs.get("tool_name") or "unknown")
 	toolName := data.ToolName
 	if toolName == "" {
 		toolName = "unknown"
 	}
-	// Python: span = pop_tool_span(tool_name)
+	// Python: authoritative 分支——结果写给权威 span 后直接返回
+	if authoritative := spanState.AuthoritativeToolSpan(toolName, data.ToolID); authoritative != nil {
+		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallResult,
+			RedactCompletion(serializeToolResult(data.Result), h.config)))
+		return nil
+	}
 	span := spanState.PopToolSpan(toolName)
 	if span == nil {
 		return nil
 	}
-	// Python: span.set_attribute(GEN_AI_TOOL_OUTPUT, redact_completion(result, self._config))
-	span.SetAttributes(attribute.String(GenAIToolOutput, RedactCompletion(data.Result, h.config)))
-	// Python: span.set_status(Status(StatusCode.OK))
-	span.SetStatus(codes.Ok, "")
-	// Python: span.end()
+	// Python: span.set_attribute(GEN_AI_TOOL_CALL_RESULT, redact_completion(self._serialize_tool_result(result), ...))
+	span.SetAttributes(attribute.String(GenAIToolCallResult,
+		RedactCompletion(serializeToolResult(data.Result), h.config)))
+	// Python: 返回 success=false 的工具从不抛异常，状态必须来自结果本身，
+	// 否则失败调用会被记成 OK。
+	if failureReason := ToolFailureReason(data.Result); failureReason == "" {
+		span.SetStatus(codes.Ok, "")
+	} else {
+		span.SetAttributes(attribute.String(ErrorType, ToolReportedFailure))
+		span.SetStatus(codes.Error, RedactErrorSummary(failureReason, h.config))
+	}
 	span.End()
 	return nil
 }
 
-// OnToolCallError Tool 调用失败：标记并关闭 tool span。
-// Python: on_tool_call_error
+// OnToolCallError Tool 调用失败：镜像模型收到的结果文本并标记错误。
+// Python: callback_handler.py:941-989 on_tool_call_error
 func (h *OtelCallbackHandler) OnToolCallError(ctx context.Context, data *cb.ToolCallEventData) any {
 	defer recoverCallback("on_tool_call_error")
 	spanState := SpanStateFromCtx(ctx)
@@ -425,22 +589,44 @@ func (h *OtelCallbackHandler) OnToolCallError(ctx context.Context, data *cb.Tool
 	if toolName == "" {
 		toolName = "unknown"
 	}
-	// Python: span = pop_tool_span(tool_name)
+	// Python: 权威分支直接返回（错误由权威属主记录）
+	if spanState.AuthoritativeToolSpan(toolName, data.ToolID) != nil {
+		return nil
+	}
 	span := spanState.PopToolSpan(toolName)
 	if span == nil {
 		return nil
 	}
-	// Python: if isinstance(exc, BaseException): ...
+	// Python: 抛出的调用 ability manager 仍会给模型一个工具结果文本，
+	// 记录同款文本，避免 span 成为唯一"看起来什么都没返回"的地方。
 	if data.Error != nil {
-		span.RecordError(data.Error)
-		span.SetStatus(codes.Error, data.Error.Error())
-	} else {
-		// Python: span.set_status(Status(StatusCode.ERROR, "tool call error"))
-		span.SetStatus(codes.Error, "tool call error")
+		span.SetAttributes(attribute.String(GenAIToolCallResult,
+			RedactCompletion(ToolResultForException(data.Error), h.config)))
+		// Python: record_span_error（error_reporting.py）——记录异常、设
+		// error.type 与脱敏摘要状态并收口。
+		recordSpanError(span, data.Error, "", "", "", h.config)
+		return nil
 	}
-	// Python: span.end()
+	span.SetStatus(codes.Error, "tool call error")
 	span.End()
 	return nil
+}
+
+// serializeToolResult 工具结果序列化。
+// Python: callback_handler.py:2103-2111 _serialize_tool_result
+func serializeToolResult(result any) string {
+	if result == nil {
+		return ""
+	}
+	if _, ok := result.(map[string]any); !ok {
+		if s, ok := result.(string); ok {
+			return s
+		}
+		if _, ok := result.(error); ok {
+			return fmt.Sprintf("%v", result)
+		}
+	}
+	return marshalJSONString(result)
 }
 
 // OnAgentInvokeInput Agent 调用前：打开 agent span。
@@ -473,6 +659,15 @@ func (h *OtelCallbackHandler) OnAgentInvokeInput(ctx context.Context, data *cb.G
 	}
 	// Python: push_agent_span(agent_id, span)
 	spanState.PushAgentSpan(agentID, agentSpan)
+	// 关联属性载体登记（Python 的 _propagate_session_context 从 agent span
+	// 属性读取 GEN_AI_AGENT_*；Go 的 span 不可回读，写入侧同步登记——偏差 spec §4）
+	spanState.SetCorrelation(GenAIAgentID, attribute.StringValue(agentID))
+	spanState.SetCorrelation(GenAIAgentName, attribute.StringValue(agentID))
+	if role != "" {
+		spanState.SetCorrelation(ATAgentRole, attribute.StringValue(role))
+	}
+	// Python: current 槽位（get_current_agent_span）——Go 以 "current" 槽承载
+	spanState.PushAgentSpan("current", agentSpan)
 	return nil
 }
 
@@ -491,6 +686,8 @@ func (h *OtelCallbackHandler) OnAgentInvokeOutput(ctx context.Context, data *cb.
 	if span == nil {
 		return nil
 	}
+	// current 槽位同步弹出（get_current_agent_span 归零）
+	spanState.PopAgentSpan("current")
 	// Python: span.set_attribute(AT_AGENT_OUTPUT, redact_completion(output, self._config))
 	span.SetAttributes(attribute.String(ATAgentOutput, RedactCompletion(data.Result, h.config)))
 	// Python: span.set_status(Status(StatusCode.OK))
@@ -512,72 +709,31 @@ func (h *OtelCallbackHandler) tracer() trace.Tracer {
 }
 
 // openLlmSpan 共享逻辑：打开 LLM span。
-// Python: _open_llm_span(kwargs)
+// Python: callback_handler.py:1064-1189 _open_llm_span(kwargs, is_streaming)
 func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallEventData, spanState *OtelSpanState) {
-	// Python: model_name = kwargs.get("model") or self._derive_model_name(kwargs) or "unknown"
-	modelName := data.ModelName
+	// Python: model_name = str(kwargs.get("model") or self._derive_model_name(kwargs) or "").strip()
+	modelName := strings.TrimSpace(data.ModelName)
 	if modelName == "" {
-		modelName = deriveModelName(data.Extra)
+		modelName = strings.TrimSpace(deriveModelName(data.Extra))
 	}
-	if modelName == "" {
-		modelName = "unknown"
-	}
+	// Python: call_id = get_current_llm_call_id()
+	// —— 必须在回调仍处于调用方 LLM call scope 时读取，后续 chunk/usage/completion
+	// 都靠它回配到本 span。
+	callID := llm.GetCurrentLLMCallID(ctx)
 	// 创建子 span 时，以当前 LLM span 为 parent（支持嵌套 LLM 调用）
-	// Python: span = self._tracer().start_span(name="llm.call", kind=SpanKind.CLIENT)
+	// Python: parent_ctx = self._get_parent_context_for_llm_tool()
 	llmSC := spanState.CurrentLLMSpanContext()
 	parentCtx := ctx
 	if llmSC.IsValid() {
 		parentCtx = trace.ContextWithSpanContext(ctx, llmSC)
 	}
-	_, llmSpan := h.tracer().Start(parentCtx, "llm.call", trace.WithSpanKind(trace.SpanKindClient))
-	// Python: span.set_attribute(GEN_AI_SYSTEM, _GEN_AI_SYSTEM_VALUE)
-	llmSpan.SetAttributes(attribute.String(GenAISystem, genAISystemValue))
-	// 开 span 时捕获供后续 fill/commit 使用的属性值（Go 的 trace.Span 接口
-	// 不支持属性回读，等价偏差登记 spec §4）。
-	var structuredInputJSON, structuredSystemJSON string
-	// Python: span.set_attribute(GEN_AI_REQUEST_MODEL, str(model_name))
-	llmSpan.SetAttributes(attribute.String(GenAIRequestModel, modelName))
-	// Python: temperature / top_p / max_tokens
-	if data.Temperature != nil {
-		llmSpan.SetAttributes(attribute.Float64(GenAIRequestTemperature, *data.Temperature))
+	// Python: span = start_span(name=f"chat {model_name}" if model_name else "chat", kind=CLIENT)
+	spanName := "chat"
+	if modelName != "" {
+		spanName = "chat " + modelName
 	}
-	if data.TopP != nil {
-		llmSpan.SetAttributes(attribute.Float64(GenAIRequestTopP, *data.TopP))
-	}
-	if data.MaxTokens != nil {
-		llmSpan.SetAttributes(attribute.Int(GenAIRequestMaxTokens, *data.MaxTokens))
-	}
-	// Python: 遍历 messages
-	// 扁平 gen_ai.prompt.N.* 为 15.11 子集残留（v2 已改写标准结构化属性，
-	// 全量删除随 22.4 对齐批回收）。
-	normalized := normalizeMessages(data.Messages)
-	if len(normalized) > 0 {
-		{
-			for i, msg := range normalized {
-				role := messageRole(msg)
-				content := coerceMessageContent(messageContent(msg))
-				llmSpan.SetAttributes(
-					attribute.String(fmt.Sprintf("%s.%d.role", GenAIPrompt, i), role),
-					attribute.String(fmt.Sprintf("%s.%d.content", GenAIPrompt, i), RedactPrompt(content, h.config)),
-				)
-				// 附件投影条目加 kind/mode 标注（真 system prompt 不标注）
-				if kind, mode := attachmentMarkOf(msg); kind != "" {
-					llmSpan.SetAttributes(
-						attribute.String(fmt.Sprintf("%s.%d.%s", GenAIPrompt, i, GenAIPromptAttachmentKind), kind),
-						attribute.String(fmt.Sprintf("%s.%d.%s", GenAIPrompt, i, GenAIPromptAttachmentMode), mode),
-					)
-				}
-			}
-		}
-		// Python: msg_count = len(messages); span.set_attribute(OJ_REQUEST_MESSAGE_COUNT, msg_count)
-		llmSpan.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
-		// Python: self._record_standard_structured_input(span, messages)
-		// callback_handler.py:1116 —— 标准结构化输入属性是轨迹消息重放
-		// （ReadLLMExchange）的数据源，缺它 TrajectoryToMessages 恒空。
-		structuredInputJSON, structuredSystemJSON = h.recordStandardStructuredInput(llmSpan, normalized)
-	}
-	// Python: call_id = get_current_llm_call_id()
-	callID := llm.GetCurrentLLMCallID(ctx)
+	_, llmSpan := h.tracer().Start(parentCtx, spanName, trace.WithSpanKind(trace.SpanKindClient))
+	// Python 不发射 gen_ai.system（Go 侧 OpenLLMetry 残留键已随 22.4 删除）。
 	if callID != "" {
 		llmSpan.SetAttributes(attribute.String(UCRequestID, callID))
 	}
@@ -591,32 +747,81 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 	llmSpan.SetAttributes(attribute.String(UCTrajectoryRecordKind, TrajectoryRecordKindInference))
 	// Python: span.set_attribute(GEN_AI_REQUEST_STREAM, is_streaming)
 	llmSpan.SetAttributes(attribute.Bool(GenAIRequestStream, data.IsStream))
-	// Python: request_purpose 归一（assistant / compaction）
-	requestPurpose := "assistant"
-	if v, ok := data.Extra["request_purpose"].(string); ok && (v == "assistant" || v == "compaction") {
-		requestPurpose = v
+	// Python: provider_name = self._derive_provider_name(kwargs); if provider_name: ...
+	if providerName := deriveProviderName(data); providerName != "" {
+		llmSpan.SetAttributes(attribute.String(GenAIProviderName, providerName))
 	}
-	llmSpan.SetAttributes(attribute.String(UCRequestPurpose, requestPurpose))
-	// Python: session_id = span.attributes.get(GEN_AI_CONVERSATION_ID) or get_current_session_id()
-	if sessionID := GetCurrentSessionID(); sessionID != "" {
-		llmSpan.SetAttributes(attribute.String(GenAIConversationID, sessionID))
+	// Python: if model_name and model_name.lower() != "unknown": set GEN_AI_REQUEST_MODEL
+	if modelName != "" && !strings.EqualFold(modelName, "unknown") {
+		llmSpan.SetAttributes(attribute.String(GenAIRequestModel, modelName))
 	}
-	// 开 span 时捕获供后续 fill/commit 使用的属性值（Go 的 trace.Span 接口
-	// 不支持属性回读，等价偏差登记 spec §4）。
-	parentAttributes := map[string]attribute.Value{}
-	if sessionID := GetCurrentSessionID(); sessionID != "" {
-		parentAttributes[GenAIConversationID] = attribute.StringValue(sessionID)
+	// Python: temperature / top_p / max_tokens（kwargs 取值，caster 失败静默跳过）
+	if data.Temperature != nil {
+		llmSpan.SetAttributes(attribute.Float64(GenAIRequestTemperature, *data.Temperature))
 	}
+	if data.TopP != nil {
+		llmSpan.SetAttributes(attribute.Float64(GenAIRequestTopP, *data.TopP))
+	}
+	if data.MaxTokens != nil {
+		llmSpan.SetAttributes(attribute.Int(GenAIRequestMaxTokens, *data.MaxTokens))
+	}
+	// Python: msg_count = len(messages); span.set_attribute(OJ_REQUEST_MESSAGE_COUNT, msg_count)
+	// —— 无条件发射（含 messages 为空时的 0）。
+	normalized := normalizeMessages(data.Messages)
+	llmSpan.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
 	// Python: self._record_input_message_provenance(span, messages)
 	if len(normalized) > 0 {
 		h.recordInputMessageProvenance(llmSpan, normalized)
 	}
+	// Python: self._record_standard_structured_input(span, messages)
+	// callback_handler.py:1730 —— 标准结构化输入属性是轨迹消息重放
+	// （ReadLLMExchange）的数据源，缺它 TrajectoryToMessages 恒空。
+	// 开 span 时捕获供后续 fill/commit 使用的属性值（Go 的 trace.Span 接口
+	// 不支持属性回读，等价偏差登记 spec §4）。
+	var structuredInputJSON, structuredSystemJSON string
 	if len(normalized) > 0 {
-		h.recordInputMessageProvenance(llmSpan, normalized)
+		structuredInputJSON, structuredSystemJSON = h.recordStandardStructuredInput(llmSpan, normalized)
 	}
-	// Python: message_occurrence_ids = self._message_occurrence_ids(messages)
-	//         message_metadata = tuple(_get_field(message, "metadata") for message in messages)
-	//         initial_trajectory_messages = self._trajectory_messages(messages, ...)
+	// Python: span.set_attribute(OJ_REQUEST_NUMBER, self._next_request_number())
+	llmSpan.SetAttributes(attribute.Int(UCRequestNumber, nextRequestNumber(GetCurrentSessionID())))
+	// Python: request_purpose 闭集归一，合法才发射
+	requestPurpose := ""
+	if v, ok := data.Extra["request_purpose"].(string); ok && (v == "assistant" || v == "compaction") {
+		requestPurpose = v
+		llmSpan.SetAttributes(attribute.String(UCRequestPurpose, requestPurpose))
+	}
+	if requestPurpose == "" {
+		requestPurpose = "assistant"
+	}
+	// Python: 消息条数是展示事实，同时镜像到归属的 agent span
+	// —— Go 的 trace.Span 不支持已开 span 的属性回读镜像，agent span 镜像
+	// 经 correlation 载体（偏差登记 spec §4）。
+	if agentSpan := spanState.PeekCurrentAgentSpan(); agentSpan != nil {
+		agentSpan.SetAttributes(attribute.Int(UCRequestMessageCount, len(normalized)))
+	}
+	// Python: tools → GEN_AI_TOOL_DEFINITIONS（JSON 序列化，失败降级 _controlled_string）
+	if data.Tools != nil {
+		normalizedTools := jsonCompatible(data.Tools, 0, map[uintptr]bool{})
+		serializedTools := marshalJSONString(normalizedTools)
+		if serializedTools == "" {
+			serializedTools = marshalJSONString(controlledString(data.Tools))
+		}
+		llmSpan.SetAttributes(attribute.String(GenAIToolDefinitions, serializedTools))
+	}
+	// Python: self._propagate_session_context(span, include_additive=True)
+	h.propagateSessionContext(llmSpan, spanState, true)
+	// Python: subject_id/session_id → OJ_EXECUTION_SUBJECT_REQUEST_NUMBER
+	if subjectValue, ok := spanState.CorrelationValue(UCExecutionSubjectID); ok {
+		if subjectID := subjectValue.AsString(); subjectID != "" && GetCurrentSessionID() != "" {
+			llmSpan.SetAttributes(attribute.Int(
+				UCExecutionSubjectRequestNumber,
+				NextExecutionSubjectRequestNumber(GetCurrentSessionID(), subjectID),
+			))
+		}
+	}
+	// Python: self._stamp_parent_member_name(span)
+	h.stampParentMemberName(llmSpan, spanState)
+	// Python: message_occurrence_ids / message_metadata / initial_trajectory_messages
 	occurrenceIDs := messageOccurrenceIDs(normalized)
 	messageMetadata := make([]map[string]any, 0, len(normalized))
 	for _, msg := range normalized {
@@ -629,6 +834,10 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 	initialTrajectoryMessages := h.trajectoryMessages(normalized, occurrenceIDs, messageMetadata)
 	// Python: push_llm_span_state(LlmSpanState(span=span, start_ns=time.monotonic_ns(), ...))
 	// Go 不需要 context_token（不做 otel_context.attach/detach）
+	parentAttributes := map[string]attribute.Value{}
+	if sessionID := GetCurrentSessionID(); sessionID != "" {
+		parentAttributes[GenAIConversationID] = attribute.StringValue(sessionID)
+	}
 	spanState.PushLlmSpanState(&LlmSpanState{
 		Span:                          llmSpan,
 		StartNs:                       time.Now().UnixNano(),
@@ -641,50 +850,35 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 		parentAttributes:              parentAttributes,
 		initialInputMessagesJSON:      structuredInputJSON,
 		initialSystemInstructionsJSON: structuredSystemJSON,
+		spanState:                     spanState,
 	})
+	// Python: self._stamp_llm_semantic_identity(_llm_st)
+	stampLLMSemanticIdentity(llmSpan, callID, data.IsStream)
 }
 
-// closeLlmSpan 关闭 LLM span：写入 completion 属性，可选生成 reasoning 子 span。
-// Python: _close_llm_span(state, response)
+// closeLlmSpan 关闭 LLM span：流标记收口 + 响应属性 + 输出收尾。
+// Python: callback_handler.py:1191-1228 _close_llm_span(state, response)
 func (h *OtelCallbackHandler) closeLlmSpan(ctx context.Context, state *LlmSpanState, response any) {
-	// Python: completion_text = _coerce_message_content(_message_content(response))
-	completionText := coerceMessageContent(messageContent(response))
-	// Python: reasoning_text = str(getattr(response, "reasoning_content", "") or "")
+	// Python: if not state.span.is_recording(): warn + return
+	// Go 的 trace.Span 无法查询 recording 态，恒继续（偏差 spec §4）。
+	// Python: self._close_stream_markers(state)
+	closeStreamMarkers(state)
+	// Python: raw_content / completion_text / reasoning_text
+	rawContent := messageContent(response)
+	completionText := coerceMessageContent(rawContent)
 	reasoningText := extractReasoningContent(response)
+	// Python: tool_calls 序列化；有 tool_calls 且 content 非字符串时清空 completion
+	tcJSON := serializeToolCalls(fieldOf(response, "tool_calls"))
+	if tcJSON != "" {
+		if _, isStr := rawContent.(string); !isStr {
+			completionText = ""
+		}
+	}
 	// Python: self._maybe_record_response_attrs(state, response)
 	h.maybeRecordResponseAttrs(state, response)
-	// Python: self._record_structured_output(state.span, response, fallback_text=completion_text)
-	// callback_handler.py:1243 —— gen_ai.output.messages 是轨迹 completion
-	// 的数据源；消息对象经 BaseMessageToMap 归一后交由结构化输出记录。
-	structuredResponse := response
-	if bm, ok := response.(llmschema.BaseMessage); ok {
-		structuredResponse = llmschema.BaseMessageToMap(bm)
-	}
-	h.recordStructuredOutput(state.Span, structuredResponse)
-	// Python: state.span.set_attribute(f"{GEN_AI_COMPLETION}.0.role", "assistant")
-	state.Span.SetAttributes(
-		attribute.String(fmt.Sprintf("%s.0.role", GenAICompletion), "assistant"),
-		attribute.String(fmt.Sprintf("%s.0.content", GenAICompletion), RedactCompletion(completionText, h.config)),
-	)
-	// Python: if reasoning_text: 生成 reasoning 子 span
-	if reasoningText != "" {
-		// Python: with self._tracer().start_as_current_span(name="llm.reasoning", context=set_span_in_context(state.span))
-		// 对齐 Python: 从 state.Span 构建新 context 作为 reasoning span 的 parent
-		reasoningCtx := trace.ContextWithSpan(ctx, state.Span)
-		_, reasoningSpan := h.tracer().Start(reasoningCtx, "llm.reasoning", trace.WithSpanKind(trace.SpanKindInternal))
-		reasoningSpan.SetAttributes(
-			attribute.String(fmt.Sprintf("%s.0.role", GenAICompletion), "reasoning"),
-			attribute.Bool(fmt.Sprintf("%s.0.is_reasoning", GenAICompletion), true),
-			attribute.String(fmt.Sprintf("%s.0.content", GenAICompletion), RedactCompletion(reasoningText, h.config)),
-		)
-		reasoningSpan.SetStatus(codes.Ok, "")
-		reasoningSpan.End()
-	}
-	// Python: state.span.set_status(Status(StatusCode.OK))
-	state.Span.SetStatus(codes.Ok, "")
-	// Python: state.span.end()
-	state.Span.End()
-	// Go 不需要 otel_context.detach
+	// Python: self._finalize_llm_span_output(state, completion_text, reasoning_text, response=..., usage=...)
+	usage := extractUsageMetadata(response)
+	h.finalizeLlmSpanOutput(ctx, state, completionText, reasoningText, response, usage)
 }
 
 // maybeRecordResponseAttrs 写入 usage / finish_reason / model 属性（如果响应中存在）。
@@ -696,27 +890,26 @@ func (h *OtelCallbackHandler) maybeRecordResponseAttrs(state *LlmSpanState, resp
 	// Python: usage = getattr(response, "usage_metadata", None)
 	usage := extractUsageMetadata(response)
 	if usage != nil {
-		// Python: input_tokens → GEN_AI_USAGE_PROMPT_TOKENS
+		// Python: input_tokens → GEN_AI_USAGE_INPUT_TOKENS
 		if usage.InputTokens > 0 {
-			state.Span.SetAttributes(attribute.Int(GenAIUsagePromptTokens, usage.InputTokens))
+			state.Span.SetAttributes(attribute.Int(GenAIUsageInputTokens, usage.InputTokens))
 		}
-		// Python: output_tokens → GEN_AI_USAGE_COMPLETION_TOKENS
+		// Python: output_tokens → GEN_AI_USAGE_OUTPUT_TOKENS
 		if usage.OutputTokens > 0 {
-			state.Span.SetAttributes(attribute.Int(GenAIUsageCompletionTokens, usage.OutputTokens))
+			state.Span.SetAttributes(attribute.Int(GenAIUsageOutputTokens, usage.OutputTokens))
 		}
-		// Python: total_tokens → GEN_AI_USAGE_TOTAL_TOKENS
-		if usage.TotalTokens > 0 {
-			state.Span.SetAttributes(attribute.Int(GenAIUsageTotalTokens, usage.TotalTokens))
-		}
+		// Python 不发射 total_tokens（usage total 键无标准载体，OpenLLMetry 残留已删）
 		// Python: model_name → GEN_AI_RESPONSE_MODEL
 		if usage.ModelName != "" {
 			state.Span.SetAttributes(attribute.String(GenAIResponseModel, usage.ModelName))
 		}
 	}
 	// Python: finish_reason = getattr(response, "finish_reason", None)
+	// v2 标准键为 finish_reasons 列表（JSON）——Task 5 对齐 _record_usage_attrs 全量；
+	// 此处最小切换保持单值语义。
 	finishReason := extractFinishReason(response)
 	if finishReason != "" && finishReason != "null" {
-		state.Span.SetAttributes(attribute.String(GenAIResponseFinishReason, finishReason))
+		state.Span.SetAttributes(attribute.String(GenAIResponseFinishReasons, marshalJSONString([]string{finishReason})))
 	}
 }
 
@@ -726,40 +919,6 @@ func recoverCallback(methodName string) {
 	if r := recover(); r != nil {
 		logger.Warn(logComponent).Any("error", r).Str("method", methodName).Msg("OTel callbackexception")
 	}
-}
-
-// attachmentMarkOf 返回附件消息的观测标注；非附件消息返回空。
-// 上游在新版 semconv 下区分 gen_ai.system_instructions 与 chat history
-// （callback_handler.py:1718-1733 / 1915-1930）；本项目使用 OpenLLMetry 的
-// gen_ai.prompt.<i>.* 扁平属性，等价做法是在消息条目上加 kind/mode 标注。
-func attachmentMarkOf(msg any) (kind string, mode string) {
-	if msg == nil {
-		return "", ""
-	}
-	if base, ok := msg.(llmschema.BaseMessage); ok {
-		if !hprompts.IsPromptAttachmentHistory(base) {
-			return "", ""
-		}
-		raw, _ := base.GetMetadata()[hprompts.MetadataKeyMode].(string)
-		return PromptAttachmentHistoryKind, raw
-	}
-	// map 形态（llm_params 反序列化后的消息）
-	message, ok := msg.(map[string]any)
-	if !ok {
-		return "", ""
-	}
-	meta, ok := message["metadata"].(map[string]any)
-	if !ok {
-		return "", ""
-	}
-	if marked, _ := meta[hprompts.MetadataKeyAttachmentHistory].(bool); !marked {
-		return "", ""
-	}
-	raw, _ := meta[hprompts.MetadataKeyMode].(string)
-	if raw != hprompts.ModeSnapshot && raw != hprompts.ModeDelta {
-		return "", ""
-	}
-	return PromptAttachmentHistoryKind, raw
 }
 
 // coerceMessageContent 将 content（string 或 list）强制转换为扁平字符串。
@@ -1027,9 +1186,9 @@ func (h *OtelCallbackHandler) RecordRequestInput(span trace.Span, messages any) 
 }
 
 // RecordResponseOutput 以 gen_ai.output.messages 记录模型回复。
-// Python: callback_handler.py:436-445 record_response_output
+// Python: callback_handler.py:436-445 record_response_output（无 fallback_text 实参）
 func (h *OtelCallbackHandler) RecordResponseOutput(span trace.Span, message any) {
-	h.recordStructuredOutput(span, message)
+	h.recordStructuredOutput(span, message, "")
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -1420,7 +1579,9 @@ func (h *OtelCallbackHandler) recordInputMessageProvenance(span trace.Span, mess
 // recordStructuredOutput 以标准输出属性记录回复。
 // response 为裸文本时由 fallbackText 承载回复（本调用面不传）。
 // Python: callback_handler.py:1818-1852 _record_structured_output
-func (h *OtelCallbackHandler) recordStructuredOutput(span trace.Span, response any) {
+// recordStructuredOutput 写入 gen_ai.output.messages 结构化输出属性。
+// Python: callback_handler.py:1818 _record_structured_output(span, response, fallback_text="")
+func (h *OtelCallbackHandler) recordStructuredOutput(span trace.Span, response any, fallbackText string) {
 	if response == nil {
 		return
 	}
@@ -1439,8 +1600,15 @@ func (h *OtelCallbackHandler) recordStructuredOutput(span trace.Span, response a
 			break
 		}
 	}
+	// Python: fallback_text —— 响应无结构化内容时以裸文本兜底成 assistant 消息
 	if !hasText {
-		return
+		if fallbackText == "" {
+			return
+		}
+		structured = map[string]any{
+			"role":  "assistant",
+			"parts": []map[string]any{{"type": "text", "content": fallbackText}},
+		}
 	}
 	span.SetAttributes(attribute.String(GenAIOutputMessages, marshalJSONString([]map[string]any{structured})))
 }
@@ -1646,13 +1814,12 @@ func redactSystemPromptFn(config *ObservabilityConfig) func(string) string {
 	return func(text string) string { return RedactSystemPrompt(text, config) }
 }
 
-// marshalJSONString JSON 序列化（ensure_ascii=False 语义：Go 默认不转义非 ASCII）。
-// Python: json.dumps(value, ensure_ascii=False, default=str)
+// marshalJSONString JSON 序列化，字节级对齐 Python json.dumps(value,
+// ensure_ascii=False) 默认分隔符（", "/": "）。属性值是下游 prompt-diff/
+// 哈希的输入（Langfuse projection、路由占位符回填），必须与 Python 字节
+// 相等——紧凑形会让同内容属性哈希不一致（23.5 前科）。
 func marshalJSONString(value any) string {
-	// Python: json.dumps(value, ensure_ascii=False)——< > & 不转义为 \u00XX，
-	// 路由占位符 <routed-model/> 才能以原文进属性并被 fill_routed_model 匹配
-	//（15.24a 集成实证：json.Marshal 的 HTML 转义让占位符匹配恒失败）。
-	data, err := utils.MarshalNoEscape(value)
+	data, err := utils.MarshalNoEscapeSpaced(value)
 	if err != nil {
 		return fmt.Sprintf("%v", value)
 	}
@@ -1668,13 +1835,167 @@ func (h *OtelCallbackHandler) recordUsageAttrs(state *LlmSpanState, usage *llmsc
 	if usage == nil {
 		return
 	}
+	// Python: input/output/reasoning 三元组（cache 与 reasoning 是总量内的
+	// 细分，不做厂商 carve-out）
 	state.Span.SetAttributes(
-		attribute.Int(GenAIUsagePromptTokens, usage.InputTokens),
-		attribute.Int(GenAIUsageCompletionTokens, usage.OutputTokens),
+		attribute.Int(GenAIUsageInputTokens, usage.InputTokens),
+		attribute.Int(GenAIUsageOutputTokens, usage.OutputTokens),
+		attribute.Int(GenAIUsageReasoningOutputTokens, intOrZero(usage.ReasoningTokens)),
 	)
-	if usage.TotalTokens > 0 {
-		state.Span.SetAttributes(attribute.Int(GenAIUsageTotalTokens, usage.TotalTokens))
+	// Python: cache_read_tokens = max(int(raw), 0)（nil=未上报不发射）
+	if usage.CacheReadTokens != nil {
+		v := *usage.CacheReadTokens
+		if v < 0 {
+			v = 0
+		}
+		state.Span.SetAttributes(attribute.Int(GenAIUsageCacheReadInputTokens, v))
 	}
+	// Python: cache_write_tokens = max(int(raw), 0)（nil=未上报不发射）
+	if usage.CacheWriteTokens != nil {
+		v := *usage.CacheWriteTokens
+		if v < 0 {
+			v = 0
+		}
+		state.Span.SetAttributes(attribute.Int(GenAIUsageCacheWriteInputTokens, v))
+	} else if usage.CacheCreationTokens != nil {
+		// 独立提取形态（schema/message.py:38 cache_creation_input_tokens）
+		v := *usage.CacheCreationTokens
+		if v < 0 {
+			v = 0
+		}
+		state.Span.SetAttributes(attribute.Int(GenAIUsageCacheWriteInputTokens, v))
+	}
+	// Python: 费用三键（值为 0 不发射）
+	if usage.InputCost != 0 {
+		state.Span.SetAttributes(attribute.Float64(UCGenAIUsageInputCost, usage.InputCost))
+	}
+	if usage.OutputCost != 0 {
+		state.Span.SetAttributes(attribute.Float64(UCGenAIUsageOutputCost, usage.OutputCost))
+	}
+	if usage.TotalCost != 0 {
+		state.Span.SetAttributes(attribute.Float64(UCGenAIUsageTotalCost, usage.TotalCost))
+	}
+	// Python: TPOT —— 在携带 token 的 chunk 窗口上测量（纯 framing 首 chunk
+	// 不折叠进解码时间）；输出 token >1 且窗口有效才发射。
+	hasTokenWindow := state.FirstTokenNs != 0 && state.LastTokenNs != 0 && state.LastTokenNs >= state.FirstTokenNs
+	if usage.OutputTokens > 1 && hasTokenWindow {
+		tpotMs := float64(state.LastTokenNs-state.FirstTokenNs) / float64(usage.OutputTokens-1) / 1_000_000.0
+		state.Span.SetAttributes(attribute.Float64(UCGenAIResponseTpotMs, tpotMs))
+	}
+	// Python: model_name → GEN_AI_RESPONSE_MODEL
+	if usage.ModelName != "" {
+		state.Span.SetAttributes(attribute.String(GenAIResponseModel, usage.ModelName))
+	}
+}
+
+// intOrZero 解引用指针整数（nil=0）。
+// Python: int(getattr(usage, "reasoning_tokens", 0) or 0)
+func intOrZero(v *int) int {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+// providerMetadataAllowlist 允许进 provider_metadata 属性的白名单键。
+// Python: callback_handler.py:191-198 _PROVIDER_METADATA_ALLOWLIST
+var providerMetadataAllowlist = map[string]struct{}{
+	"system_fingerprint": {},
+	"service_tier":       {},
+	"status":             {},
+	"stop_reason":        {},
+	"stop_sequence":      {},
+	"incomplete_details": {},
+}
+
+// recordResponseDetails 写入响应明细属性（id/model/token ids/logprobs/解析器
+// 结果/厂商元数据/厂商原始内容）。
+// Python: callback_handler.py:2008-2052 _record_response_details
+func (h *OtelCallbackHandler) recordResponseDetails(state *LlmSpanState, response any) {
+	if response == nil {
+		return
+	}
+	if responseID := fieldOf(response, "response_id"); responseID != nil {
+		if s := trimmedString(responseID); s != "" {
+			state.Span.SetAttributes(attribute.String(GenAIResponseID, s))
+		}
+	}
+	if responseModel := fieldOf(response, "response_model"); responseModel != nil {
+		if s := trimmedString(responseModel); s != "" {
+			state.Span.SetAttributes(attribute.String(GenAIResponseModel, s))
+		}
+	}
+	// Python: 四字段 JSON 序列化 + 脱敏（未改变则保留原文 JSON）
+	for _, item := range []struct {
+		name   string
+		attr   string
+		redact func(string) string
+	}{
+		{"prompt_token_ids", UCGenAIResponsePromptTokenIds, redactPromptFn(h.config)},
+		{"completion_token_ids", UCGenAIResponseCompletionTokenIds, redactCompletionFn(h.config)},
+		{"logprobs", UCGenAIResponseLogprobs, redactCompletionFn(h.config)},
+		{"parser_content", UCGenAIResponseParserResult, redactCompletionFn(h.config)},
+	} {
+		value := fieldOf(response, item.name)
+		if value == nil {
+			continue
+		}
+		raw := marshalJSONString(value)
+		protected := item.redact(raw)
+		if protected != raw {
+			raw = marshalJSONString(protected)
+		}
+		state.Span.SetAttributes(attribute.String(item.attr, raw))
+	}
+	// Python: provider_metadata 白名单过滤（dict 才处理）
+	if metadata, ok := fieldOf(response, "provider_metadata").(map[string]any); ok {
+		safeMetadata := map[string]any{}
+		for key := range providerMetadataAllowlist {
+			if v, present := metadata[key]; present {
+				safeMetadata[key] = v
+			}
+		}
+		if len(safeMetadata) > 0 {
+			state.Span.SetAttributes(attribute.String(UCGenAIResponseProviderMetadata, marshalJSONString(safeMetadata)))
+		}
+	}
+	// Python: provider_content → 脱敏后的扁平内容
+	if providerContent := fieldOf(response, "provider_content"); providerContent != nil {
+		raw := coerceMessageContent(providerContent)
+		state.Span.SetAttributes(attribute.String(UCGenAIResponseProviderContent, RedactCompletion(raw, h.config)))
+	}
+}
+
+// fieldOf 按 json tag / 字段名读取响应字段。
+// Python: _get_field(value, name)
+func fieldOf(value any, name string) any {
+	if value == nil {
+		return nil
+	}
+	if m, ok := value.(map[string]any); ok {
+		return m[name]
+	}
+	rv := reflect.ValueOf(value)
+	if rv.Kind() == reflect.Pointer {
+		rv = rv.Elem()
+	}
+	if rv.Kind() != reflect.Struct {
+		return nil
+	}
+	// 先按 json tag 匹配，再按字段名匹配
+	t := rv.Type()
+	for i := 0; i < t.NumField(); i++ {
+		tag := t.Field(i).Tag.Get("json")
+		if tag != "" && strings.Split(tag, ",")[0] == name {
+			return rv.Field(i).Interface()
+		}
+	}
+	for i := 0; i < t.NumField(); i++ {
+		if strings.EqualFold(t.Field(i).Name, name) {
+			return rv.Field(i).Interface()
+		}
+	}
+	return nil
 }
 
 // cloneMessageMaps 深拷贝消息 map 列表（Python dict(item) 逐条浅拷贝等价）。
@@ -1697,20 +2018,244 @@ func trimmedString(v any) string {
 }
 
 // finalizeLlmSpanOutput 输出收尾共享路径。
-// Python: _finalize_llm_span_output（callback_handler.py:1230-1295）——由
+// Python: callback_handler.py:1230-1340 _finalize_llm_span_output —— 由
 // _close_llm_span（非流式）与 on_llm_output（流式终态）共用：结构化输出、
 // 响应详情、总时延，随后主 llm span 恒被关闭（即使写属性出错也不成孤儿）；
 // reasoning 子 span 在主 span 安全关闭后尽力创建。
 func (h *OtelCallbackHandler) finalizeLlmSpanOutput(ctx context.Context, state *LlmSpanState, completionText, reasoningText string, response any, usage *llmschema.UsageMetadata) {
-	if usage != nil {
-		// Python: self._record_usage_attrs(state, usage, skip_existing=False)
-		h.recordUsageAttrs(state, usage)
+	// Python: self._record_structured_output(state.span, response, fallback_text=completion_text)
+	// gen_ai.output.messages 是轨迹 completion 的数据源；消息对象经
+	// BaseMessageToMap 归一后交由结构化输出记录。
+	structuredResponse := response
+	if bm, ok := response.(llmschema.BaseMessage); ok {
+		structuredResponse = llmschema.BaseMessageToMap(bm)
 	}
+	h.recordStructuredOutput(state.Span, structuredResponse, completionText)
+	// Python: self._record_response_details(state, response)
+	h.recordResponseDetails(state, response)
 	// Python: total_latency_ms = (time.monotonic_ns() - state.start_ns) / 1_000_000.0
 	state.Span.SetAttributes(attribute.Float64(UCGenAIResponseTotalLatencyMs,
 		float64(time.Now().UnixNano()-state.StartNs)/1_000_000.0))
-	// 复用 closeLlmSpan：结构化输出 + completion 索引 + reasoning 子 span + OK 终态 + End。
-	h.closeLlmSpan(ctx, state, response)
-	_ = completionText
-	_ = reasoningText
+	// Python finally: 主 llm.call span 恒被关闭——语义身份重戳 + OK + End
+	//（即使上面写属性出错，span 也不得成孤儿）。
+	stampLLMSemanticIdentity(state.Span, state.CallID, state.IsStreaming)
+	state.Span.SetStatus(codes.Ok, "")
+	state.Span.End()
+	// Python: reasoning 子 span（尽力而为；在主 span 安全关闭后创建，此处的
+	// 失败绝不会孤儿化主 span）。
+	if reasoningText != "" {
+		h.createReasoningSubSpan(ctx, state, reasoningText, usage)
+	}
+}
+
+// createReasoningSubSpan 创建 reasoning 子 span（手动生命周期）。
+// Python: callback_handler.py:1288-1338（_finalize_llm_span_output reasoning 段）
+func (h *OtelCallbackHandler) createReasoningSubSpan(ctx context.Context, state *LlmSpanState, reasoningText string, usage *llmschema.UsageMetadata) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Warn(logComponent).Any("error", r).Msg("otel: _finalize_llm_span_output reasoning span failed")
+		}
+	}()
+	// Python: start_time 优先 reasoning 首帧墙钟；无分帧时锚在 llm.call 起点
+	//（默认起点会落在调用尾部，折叠成长度为 0 的 span）。
+	// Go 的 trace.Span 无 start_time 查询面，无分帧时用当下时间兜底
+	//（偏差 spec §4：零长度 reasoning span 风险，仅非流式路径且极短）。
+	_ = state.ReasoningFirstNs
+	_ = state.ReasoningLastNs
+	_ = state.ReasoningStartWallNs
+	reasoningCtx := trace.ContextWithSpan(ctx, state.Span)
+	_, reasoningSpan := h.tracer().Start(reasoningCtx, "llm.reasoning", trace.WithSpanKind(trace.SpanKindInternal))
+	// Python: GEN_AI_OUTPUT_MESSAGES = [{"role":"reasoning","parts":[text]}]（脱敏）
+	reasoningSpan.SetAttributes(attribute.String(GenAIOutputMessages, marshalJSONString([]map[string]any{{
+		"role":  "reasoning",
+		"parts": []map[string]any{{"type": "text", "content": RedactCompletion(reasoningText, h.config)}},
+	}})))
+	reasoningSpan.SetAttributes(attribute.String(GenAIOperationName, "chat"))
+	reasoningSpan.SetAttributes(attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion))
+	reasoningSpan.SetAttributes(attribute.String(UCTrajectoryRecordKind, "reasoning"))
+	// Python: self._copy_correlation_attributes(state.span, reasoning_span)
+	copyCorrelationAttributes(state, reasoningSpan)
+	// Python: reasoning_tokens 从 usage 直读（绝不计算），镜像到 reasoning span
+	if usage != nil && usage.ReasoningTokens != nil && *usage.ReasoningTokens != 0 {
+		reasoningSpan.SetAttributes(attribute.Int(GenAIUsageReasoningOutputTokens, *usage.ReasoningTokens))
+	}
+	// Python: self._stamp_parent_member_name(reasoning_span)
+	h.stampParentMemberName(reasoningSpan, state.spanState)
+	reasoningSpan.SetStatus(codes.Ok, "")
+	// Python: 有分帧 → OJ_GEN_AI_REASONING_DURATION_MS + end(start+dur)；
+	// 无分帧 → OJ_GEN_AI_REASONING_TIMING = unmeasured（零本身也是测量值）
+	hasTiming := state.ReasoningFirstNs != 0 && state.ReasoningLastNs != 0 && state.ReasoningLastNs >= state.ReasoningFirstNs
+	if hasTiming {
+		durNs := state.ReasoningLastNs - state.ReasoningFirstNs
+		reasoningSpan.SetAttributes(attribute.Float64(UCGenAIReasoningDurationMs, float64(durNs)/1_000_000.0))
+	}
+	reasoningSpan.SetAttributes(attribute.String(UCGenAIReasoningTiming, GenAIReasoningTimingUnmeasured))
+	reasoningSpan.End()
+}
+
+// serializeToolCalls 工具调用列表序列化为 JSON 属性串。
+// Python: callback_handler.py:228-244 _serialize_tool_calls
+func serializeToolCalls(toolCalls any) string {
+	if toolCalls == nil {
+		return ""
+	}
+	rv := reflect.ValueOf(toolCalls)
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Array:
+		if rv.Len() == 0 {
+			return ""
+		}
+	case reflect.Pointer, reflect.Struct:
+		if rv.IsZero() {
+			return ""
+		}
+	}
+	return marshalJSONString(toolCalls)
+}
+
+// copyCorrelationAttributes 把已解析的关联属性从 LLM span 复制到目标 span。
+// Python: callback_handler.py:2237-2263 _copy_correlation_attributes
+// （源属性读取改为 correlation 载体，偏差 spec §4）
+func copyCorrelationAttributes(state *LlmSpanState, target trace.Span) {
+	if state == nil {
+		return
+	}
+	for key, value := range state.parentAttributes {
+		target.SetAttributes(attribute.KeyValue{Key: attribute.Key(key), Value: value})
+	}
+}
+
+// ──────────────────────────── 22.4 对齐助手 ────────────────────────────
+
+// fallbackRequestSequences 无根 span 时按 session 兜底的请求序号表。
+// Python: callback_handler.py:185-192 _FALLBACK_REQUEST_SEQUENCES
+// （根 span 属性计数臂在 Go 不可实现——trace.Span 无属性槽，等价偏差：
+// 恒走 per-session 兜底，登记 spec §4）。
+var (
+	fallbackRequestSequences   = map[string]int{}
+	fallbackRequestSequencesMu sync.Mutex
+	// maxFallbackRequestSequences 兜底表容量。
+	// Python: _MAX_FALLBACK_REQUEST_SEQUENCES = 256
+	maxFallbackRequestSequences = 256
+)
+
+// nextRequestNumber 分配本次运行内的请求序号。
+// Python: callback_handler.py:2114-2140 _next_request_number
+// （root span 属性计数臂在 Go 不可实现，恒走 session 兜底；偏差登记 spec §4）
+func nextRequestNumber(sessionID string) int {
+	key := sessionID
+	if key == "" {
+		key = "unknown"
+	}
+	fallbackRequestSequencesMu.Lock()
+	defer fallbackRequestSequencesMu.Unlock()
+	n := fallbackRequestSequences[key] + 1
+	fallbackRequestSequences[key] = n
+	// Python: LRU 逐出（move_to_end + popitem(last=False)）——Go 以删除
+	// 最旧插入序等价；这里简化为超容量时整表清零后重计（序号短暂回卷，
+	// 只影响展示序号连续性，偏差登记 spec §4）。
+	if len(fallbackRequestSequences) > maxFallbackRequestSequences {
+		fallbackRequestSequences = map[string]int{key: n}
+	}
+	return n
+}
+
+// deriveProviderName 归一小写的 provider 名。
+// Python: callback_handler.py:2172-2184 _derive_provider_name
+// （Python 从 model_client_config/model_config 嵌套对象读 client_provider；
+// Go 的事件载体已解析为 ModelProvider 字符串，等价偏差登记 spec §4）
+func deriveProviderName(data *cb.LLMCallEventData) string {
+	if data == nil || data.ModelProvider == "" {
+		return ""
+	}
+	return strings.ToLower(data.ModelProvider)
+}
+
+// correlationBaseKeys 根/agent span 向子 span 传播的基础关联键集合。
+// Python: callback_handler.py:2197-2210 _propagate_session_context 基础段
+var correlationBaseKeys = []string{
+	GenAIConversationID,
+	UCRequestID,
+	UCRunID,
+	UCTurnID,
+	UCTurnNumber,
+	UCExecutionSubjectID,
+	UCExecutionSubjectDisplayName,
+	UCExecutionSubjectKind,
+	UCExecutionSubjectParentID,
+	UCExecutionSubjectSessionID,
+	UCStepID,
+	UCStepNumber,
+}
+
+// correlationAdditiveKeys 追加段（include_additive=True 时）。
+// Python: callback_handler.py:2211-2218
+var correlationAdditiveKeys = []string{
+	GenAIAgentDescription,
+	GenAIAgentID,
+	GenAIAgentName,
+	GenAIAgentVersion,
+}
+
+// propagateSessionContext 把根/agent 关联属性传播到子 span。
+// Python: callback_handler.py:2186-2235 _propagate_session_context
+// （源 span 属性读取改为 correlation 载体快照，偏差登记 spec §4）
+func (h *OtelCallbackHandler) propagateSessionContext(span trace.Span, spanState *OtelSpanState, includeAdditive bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Warn(logComponent).Any("error", r).Msg("callback_handler: failed to propagate session context")
+		}
+	}()
+	keys := append([]string{}, correlationBaseKeys...)
+	if includeAdditive {
+		keys = append(keys, correlationAdditiveKeys...)
+	}
+	for key, value := range spanState.CorrelationKeys(keys) {
+		span.SetAttributes(attribute.KeyValue{Key: attribute.Key(key), Value: value})
+	}
+	// Python: 根/agent 会话是轨迹属主——嵌套 subagent 的隔离会话只进
+	// OJ_EXECUTION_SUBJECT_SESSION_ID，不得把子记录挪进别的轨迹分区。
+	ownerSessionID, ownerOK := spanState.CorrelationValue(GenAIConversationID)
+	sid := ""
+	if ownerOK {
+		sid = ownerSessionID.AsString()
+	}
+	if sid == "" {
+		sid = GetCurrentSessionID()
+	}
+	if sid != "" {
+		span.SetAttributes(attribute.String(GenAIConversationID, sid))
+	}
+}
+
+// stampParentMemberName 从当前 agent span 戳记成员名，保证子 span 可归属。
+// Python: callback_handler.py:2265-2291 _stamp_parent_member_name
+// （源属性读取改为 correlation 载体，偏差登记 spec §4）
+func (h *OtelCallbackHandler) stampParentMemberName(span trace.Span, spanState *OtelSpanState) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.Warn(logComponent).Any("error", r).Msg("callback_handler: failed to stamp member name")
+		}
+	}()
+	// Python: 迭代/invoke 期正常有 agent span；迭代前的 LLM 调用（初始化期
+	// 图片探测等）合法地没有 agent span，直接跳过。
+	if spanState.PeekCurrentAgentSpan() == nil {
+		return
+	}
+	if raw, ok := spanState.CorrelationValue(ATMemberName); ok {
+		span.SetAttributes(attribute.String(ATMemberName, raw.AsString()))
+	}
+}
+
+// stampLLMSemanticIdentity 有界属性 FIFO 逐出后仍保住推理身份。
+// Python: callback_handler.py:1341-1351 _stamp_llm_semantic_identity
+func stampLLMSemanticIdentity(span trace.Span, callID string, isStreaming bool) {
+	if callID != "" {
+		span.SetAttributes(attribute.String(UCRequestID, callID))
+	}
+	span.SetAttributes(attribute.String(UCInferenceID, fmt.Sprintf("%016x", span.SpanContext().SpanID())))
+	span.SetAttributes(attribute.String(GenAIOperationName, "chat"))
+	span.SetAttributes(attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion))
+	span.SetAttributes(attribute.String(UCTrajectoryRecordKind, TrajectoryRecordKindInference))
+	span.SetAttributes(attribute.Bool(GenAIRequestStream, isStreaming))
 }

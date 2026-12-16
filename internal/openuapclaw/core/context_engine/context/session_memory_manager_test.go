@@ -1396,8 +1396,11 @@ func TestShutdown_有运行中任务(t *testing.T) {
 	if ctx.Err() == nil {
 		t.Error("Shutdown 后 context 应已取消")
 	}
-	if len(mgr.tasks) != 0 {
-		t.Error("Shutdown 后 tasks 应为空")
+	// Shutdown 只 cancel 不删表：注销由任务 goroutine 退出时的 defer 统一执行
+	//（见 Shutdown 注释——否则等待方会与 goroutine 收尾写盘竞态）。
+	// 手动注册的假任务无 goroutine，表仍保留该条目属预期行为。
+	if len(mgr.tasks) != 1 {
+		t.Errorf("Shutdown 只 cancel 不删表，tasks 应仍为 1，实际 %d", len(mgr.tasks))
 	}
 }
 

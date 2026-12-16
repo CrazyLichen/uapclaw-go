@@ -15,8 +15,6 @@ import (
 	"fmt"
 	"sync"
 
-	"os"
-
 	sessioninteraction "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	saschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/schema"
@@ -614,11 +612,6 @@ func (q *RootPermissionQueue) Reconcile(
 	if err != nil {
 		return nil, err
 	}
-	// TEMP-PROBE
-	if f, e := os.OpenFile("/tmp/pqa5.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); e == nil {
-		fmt.Fprintf(f, "PROBE reconcile enter resultType=%q stateLen=%d idsLen=%d\n", resultType, len(state), len(interruptIDs))
-		_ = f.Close()
-	}
 	if resultType != "interrupt" {
 		return nil, nil
 	}
@@ -651,11 +644,6 @@ func (q *RootPermissionQueue) Reconcile(
 			return nil, &RootPermissionQueueError{"permission_queue_snapshot_invalid"}
 		}
 		interaction := interactionOf(state[index])
-		// TEMP-PROBE
-		if f, e := os.OpenFile("/tmp/pqa5.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644); e == nil {
-			fmt.Fprintf(f, "PROBE reconcile id=%q inner=%q nil=%v\n", interaction["id"], innerID, interaction == nil)
-			_ = f.Close()
-		}
 		if interaction == nil || interaction["id"] != innerID {
 			q.Quarantine(rootSessionID)
 			return nil, &RootPermissionQueueError{"permission_queue_snapshot_mismatch"}

@@ -14,7 +14,7 @@ import { useTranslation } from 'react-i18next';
 import { ChevronDown, Plus, X } from 'lucide-react';
 import { kbAdminApi } from './api/kbAdminApi';
 import type { KBTagItem, PreviewResult } from './api/kbAdminApi';
-import { CHUNKER_STRATEGY_OPTIONS, extractEnhance } from './kbSettingsPresentation';
+import { CHUNKER_STRATEGY_OPTIONS, extractEnhance, extractImageCaption, uploadChunkerPrefill } from './kbSettingsPresentation';
 import { kbUploadTasks } from './uploadTasks/uploadTasksState';
 
 // SUPPORTED_EXTS 后端解析链支持的扩展名（对齐 parser registry 报错清单；前端选择时即校验；
@@ -192,18 +192,34 @@ export function DocUploadFlow({ kbId, kbName, initialFiles, onUploaded, onClose,
     return () => { cancelled = true; };
   }, [kbId]);
 
-  // 库级 enhance 预填（2026-12-10 两级合并语义：表单默认=库级配置，用户
-  // 修改后提交即整体覆盖）
+  // 库级预填（2026-12-10 两级合并语义：表单默认=库级配置，用户修改后提交即
+  // 整体覆盖）。chunker 段与 enhance 段同样预填——此前 chunker 漏回显，上传
+  // 默认值（512/80/父子关）整段覆盖库级配置（如出厂系统库 500/50/父子开），
+  // 父子分块被静默关闭、检索丢父块上下文（WeKnora UploadConfirmDialog 同款
+  // 库级 chunking_config 预填语义，2026-12-14 真实 docx 排查确认）
   useEffect(() => {
     let cancelled = false;
     kbAdminApi.getKB(kbId).then((kb) => {
       if (cancelled) return;
+      const p = uploadChunkerPrefill(kb.config_json);
+      setStrategy(p.strategy);
+      setChunkSize(p.chunkSize);
+      setChunkOverlap(p.chunkOverlap);
+      setParentChild(p.parentChild);
+      setParentChunkSize(p.parentChunkSize);
       const e = extractEnhance(kb.config_json);
-      if (e.enabled) {
-        setQuestionEnabled(true);
-        if (e.model) setEnhanceModel(e.model);
-        setEnhanceCount(e.question_count);
-      }
+      // 2026-12-15 修复：库级 false 也要显式同步（此前只正向预填，库级关闭
+      // 时 UI 保持自身默认再整体下发覆盖库级——业务系统库问题生成被静默打开）
+      setQuestionEnabled(e.enabled);
+      setSummaryEnabled(e.summary_enabled);
+      if (e.model) setEnhanceModel(e.model);
+      setEnhanceCount(e.question_count);
+      // image_caption 段库级预填（此前完全漏回显——UI 恒 true 整体下发，
+      // 业务系统库默认关闭被文档级覆盖强制打开，逐图 caption 回归）
+      const ic = extractImageCaption(kb.config_json);
+      setCaptionEnabled(ic.enabled);
+      if (ic.model) setCaptionModel(ic.model);
+      if (ic.language) setCaptionLanguage(ic.language);
     }).catch(() => { /* 配置读取失败保持默认 */ });
     return () => { cancelled = true; };
   }, [kbId]);

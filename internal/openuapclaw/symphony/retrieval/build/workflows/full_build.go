@@ -57,14 +57,12 @@ func NewIndexBuildWorkflow(itemPaths []string, outputDir string, resolvedConfig 
 		return nil, err
 	}
 	copiedScanned := map[string]map[string]any{}
-	if preScannedSkills != nil {
-		for k, v := range preScannedSkills {
-			entry := map[string]any{}
-			for kk, vv := range v {
-				entry[kk] = vv
-			}
-			copiedScanned[k] = entry
+	for k, v := range preScannedSkills {
+		entry := map[string]any{}
+		for kk, vv := range v {
+			entry[kk] = vv
 		}
+		copiedScanned[k] = entry
 	}
 	trimmedManifest := []string{}
 	for _, path := range manifestItemPaths {
@@ -99,7 +97,8 @@ func (w *IndexBuildWorkflow) Build() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(tmpDir)
+	// 清理失败无恢复路径，显式忽略以满足 errcheck
+	defer func() { _ = os.RemoveAll(tmpDir) }()
 	aggregateDir := filepath.Join(tmpDir, "skills")
 	if err := os.MkdirAll(aggregateDir, 0o755); err != nil {
 		return "", err
@@ -156,8 +155,7 @@ func (w *IndexBuildWorkflow) buildTreePreset(aggregateDir, treeOutputPath string
 			Float64("timeout_seconds", w.config.TreeTimeoutSeconds).
 			Msg("tree llm runtime")
 		var result map[string]any
-		var buildErr error
-		buildErr = timerPhase("build_tree_llm", func() error {
+		buildErr := timerPhase("build_tree_llm", func() error {
 			if w.itemType == "skill" {
 				var err error
 				result, err = w.buildOneShotTree(aggregateDir, preScannedSkills)

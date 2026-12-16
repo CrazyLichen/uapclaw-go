@@ -206,7 +206,7 @@ func (s *AgentSpanScope) Close(output any, exception error, state *observability
 	}
 
 	if exception != nil {
-		RecordSpanError(span, exception, s.config)
+		observability.RecordSpanError(span, exception, s.config)
 	} else {
 		span.SetStatus(codes.Ok, "")
 		span.End()
@@ -274,7 +274,7 @@ func (s *ToolSpanScope) Close(output any, exception error) {
 	)
 
 	if exception != nil {
-		RecordSpanError(span, exception, s.config)
+		observability.RecordSpanError(span, exception, s.config)
 		return
 	}
 
@@ -726,7 +726,7 @@ func (r *AgentObservabilityRail) closeReactStep(exception error, state *observab
 	if span.IsRecording() {
 		observability.CascadeCloseChildren(observability.WithSpanState(context.Background(), state))
 		if exception != nil {
-			RecordSpanError(span, exception, extdemand.GetConfig())
+			observability.RecordSpanError(span, exception, extdemand.GetConfig())
 		} else {
 			span.SetStatus(codes.Ok, "")
 			span.End()
@@ -831,8 +831,27 @@ func (r *AgentObservabilityRail) BeforeToolCall(ctx context.Context, cbc *agenti
 	}
 
 	PushToolSpanCurrent(state, toolName, span)
+	// 22.4：登记权威工具 span（callback handler 的
+	// _matching_authoritative_tool_span 经载体匹配，span 属性不可回读偏差）
+	state.SetAuthoritativeToolSpan(&observability.AuthoritativeToolRecord{
+		Span:       span,
+		ToolName:   toolName,
+		Protocol:   abilityProtocol(card),
+		ResourceID: cardResourceID(card, inputs),
+	})
 	AttachToolSpanScope(cbc, &ToolSpanScope{Span: span, ToolName: toolName, config: config, state: state})
 	return nil
+}
+
+// cardResourceID 权威工具的资源 id（ability 卡片 id，退化为 call id）。
+func cardResourceID(card *abilityCardInfo, inputs *agentinterfaces.ToolCallInputs) string {
+	if card != nil && card.ID != "" {
+		return card.ID
+	}
+	if inputs.ToolCall != nil {
+		return inputs.ToolCall.ID
+	}
+	return ""
 }
 
 // AfterToolCall 工具执行后收口。

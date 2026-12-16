@@ -81,18 +81,36 @@ func (d *Domain) upsertOneSystemKB(ctx context.Context, spec systemKBSpec, ge co
 		// 不存在 → 创建
 		return d.createSystemKB(ctx, spec)
 	}
-	// 已存在 → 指纹对比（库内解析出的 embedding vs config.yaml 当前全局段）
+	// 已存在 → 指纹对比（库内解析出的配置 vs 系统默认，2026-12-14 扩展：
+	// embedding 段 + enhance/caption 开关段——改开关须触发全量重解析才生效）
 	cfg := ParseKBConfig(kb.ConfigJSON)
 	if embedFingerprint(cfg.Embedding.ModelName, cfg.Embedding.BaseURL) ==
-		embedFingerprint(ge.Model, ge.BaseURL) {
+		embedFingerprint(ge.Model, ge.BaseURL) &&
+		toggleFingerprint(cfg) == specToggleFingerprint(spec) {
 		return nil // 指纹一致 → 跳过（幂等）
 	}
 	logger.Warn(logComponentKBSystem).
 		Str("kb_id", spec.ID).
 		Str("old_model", cfg.Embedding.ModelName).
 		Str("new_model", ge.Model).
-		Msg("system kb embedding fingerprint changed, triggering full re-embed")
+		Msg("system kb fingerprint changed, triggering full re-embed")
 	return d.rebuildSystemKB(ctx, spec)
+}
+
+// toggleFingerprint 库内 enhance/image_caption 开关指纹（改动应触发重建）
+func toggleFingerprint(cfg KBConfig) string {
+	capOff := cfg.ImageCaption != nil && !cfg.ImageCaption.Enabled
+	return fmt.Sprintf("enhance=%v,caption_off=%v", cfg.Enhance.Enabled, capOff)
+}
+
+// specToggleFingerprint 系统库期望开关指纹（与 systemKBConfigJSON 保持一致：
+// 业务库全关、历史库问题生成开；2026-12-29 拍板后 image_caption 解析默认
+// 显式关——历史库段缺省同样落 caption_off=true，无段也一致）
+func specToggleFingerprint(spec systemKBSpec) string {
+	if spec.History {
+		return "enhance=true,caption_off=true"
+	}
+	return "enhance=false,caption_off=true"
 }
 
 // createSystemKB 首次创建：固定参数 config_json + Pinned/Readonly/Sealed 标记
@@ -174,13 +192,20 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 		},
 		"embedding": map[string]any{},
 		"rerank":    map[string]any{},
-		// 2026-12-10 恢复库级增强（用户拍板）：两系统库走库级问题生成——
-		// 业务库上传文档经解析管线 enhance 阶段生成；历史库案例归档统一走
-		// 同款问题生成（一次 LLM 调用锚首子块，见 archive.go enhance 段）。
+		// 问题生成（2026-12-14 用户拍板：业务库默认关闭——对齐 WeKnora
+		// question_generation_config 默认 null；历史库保持 2026-12-10 拍板开启）。
 		// Model 留空回落 models.defaults is_default 条目
 		"enhance": map[string]any{
-			"enabled": true, "question_count": 3,
+			"enabled": false, "question_count": 3,
 		},
+	}
+	if !spec.History {
+		// 图像描述（2026-12-14 用户拍板：业务库默认显式关闭；2026-12-29 拍板
+		// 后解析默认已是显式关，此段保留为显式声明）。历史库段缺省同样落
+		// 解析默认 {enabled:false}（nil=自动语义已随默认值拍板退役）
+		cfg["image_caption"] = map[string]any{
+			"enabled": false,
+		}
 	}
 	if spec.History {
 		// 历史工单库切分定稿（31.5x）：父子分块——子块 512 精确匹配、父块
@@ -190,6 +215,11 @@ func systemKBConfigJSON(spec systemKBSpec) string {
 		cfg["chunker"] = map[string]any{
 			"type": "text", "chunk_size": 512, "chunk_overlap": 50,
 			"enable_parent_child": true, "parent_chunk_size": 4096,
+		}
+		// 历史库问题生成维持 2026-12-10 拍板开启（案例归档经 enhance 段
+		// 一次 LLM 调用锚首子块）——业务库默认关闭不影响历史库
+		cfg["enhance"] = map[string]any{
+			"enabled": true, "question_count": 3,
 		}
 	}
 	data, err := json.Marshal(cfg)

@@ -50,7 +50,7 @@ func MigrateLegacyModelSelections(catalog *ModelCatalog) (*MigrationReport, erro
 		if info, statErr := os.Stat(path); statErr != nil || info.IsDir() {
 			continue
 		}
-		raw, readErr := os.ReadFile(path)
+		raw, readErr := swarmsession.ReadSessionMetadataFileRawFrom(path)
 		if readErr != nil {
 			// Python: :40 except (OSError, ValueError): continue
 			continue

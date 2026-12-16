@@ -18,6 +18,10 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 )
 
+// defaultModelsHook 默认模型条目读取钩子（生产恒为 config.GetDefaultModels(nil)；
+// 测试经测试助手替换——对齐 enhanceLLMHook 先例，不做 Set 函数直改包级变量）
+var defaultModelsHook = func() []map[string]any { return config.GetDefaultModels(nil) }
+
 // resolveVisionLLM 从平台默认模型配置解析视觉 LLM 客户端（caption 用）。
 // override 为文档级图像描述覆盖（31.5m）：nil = 自动（首条默认模型）；
 // Enabled=false 调用方（parseStep）短路不进本函数；Model 非 nil 按三级匹配
@@ -28,10 +32,20 @@ func resolveVisionLLM(override *DocImageCaptionOverride) *llm.Model {
 		return nil
 	}
 	// Python: from jiuwenswarm.common.config import get_default_models
-	entries := filterUsableModelEntries(config.GetDefaultModels(nil))
+	entries := filterUsableModelEntries(defaultModelsHook())
 	if len(entries) == 0 {
 		logger.Warn(logComponent).Msg("no usable default models, image caption disabled")
 		return nil
+	}
+	// supports_vision 过滤（2026-12-14 用户拍板）：显式声明支持的条目优先——
+	// 文本模型生成的 caption 是无语义占位描述（32MB 开局指导书 298 图实测）。
+	// 全仓无显式 true → Warn 回落原 entries 口径（宽松选型，与回答链看图的
+	// 严格门控口径区分，见 spec 已知偏差 D4）。
+	if vision := filterVisionCapableEntries(entries); len(vision) > 0 {
+		entries = vision
+	} else {
+		logger.Warn(logComponent).
+			Msg("no explicit supports_vision model entry, caption fallback to first default")
 	}
 
 	entry := entries[0]
@@ -197,4 +211,24 @@ func filterUsableModelEntries(entries []map[string]any) []map[string]any {
 func isUnresolvedModelValue(v string) bool {
 	t := strings.TrimSpace(v)
 	return t == "" || strings.Contains(t, "${")
+}
+
+// filterVisionCapableEntries 过滤出显式声明 supports_vision=true 的条目。
+// supports_vision 经 llmschema.ModelClientConfig 反序列化判定（json tag 单
+// 事实源，对齐 harness/rails ModelSupportsVision 字段读取；kbadmin 不 import
+// harness，避免依赖倒挂）。未声明（nil）/false 的条目跳过。
+func filterVisionCapableEntries(entries []map[string]any) []map[string]any {
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		var cfg llmschema.ModelClientConfig
+		if mcc, ok := e["model_client_config"].(map[string]any); ok {
+			if data, err := json.Marshal(mcc); err == nil {
+				_ = json.Unmarshal(data, &cfg)
+			}
+		}
+		if cfg.SupportsVision != nil && *cfg.SupportsVision {
+			out = append(out, e)
+		}
+	}
+	return out
 }

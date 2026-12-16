@@ -172,7 +172,11 @@ func SplitDocParentChild(docs []reranker.Document, cfg ChunkerConfig) ([]common.
 		TokenLimit:   cfg.TokenLimit,
 		Languages:    cfg.Languages,
 	}
-	parentCfg, childCfg := chunking.DeriveParentChildConfigs(base, cfg.ParentChunkSize, cfg.ChunkSize)
+	// 子块尺寸：child_chunk_size 显式配置优先（WeKnora chunkingConfig
+	// childChunkSize 同款）；未配（0）→ DeriveParentChildConfigs 内回落
+	// WeKnora 默认 384——此前误传 ChunkSize(500) 作子块尺寸，子块粒度与
+	// WeKnora 生产链错位（2026-12-14 真实 docx 对拍：同文本 103 vs 165 子块）。
+	parentCfg, childCfg := chunking.DeriveParentChildConfigs(base, cfg.ParentChunkSize, cfg.ChildChunkSize)
 	parents := make([]common.TextChunk, 0)
 	children := make([]common.TextChunk, 0)
 	for _, doc := range docs {

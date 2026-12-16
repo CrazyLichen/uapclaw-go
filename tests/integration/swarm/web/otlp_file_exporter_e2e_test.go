@@ -72,6 +72,31 @@ func finiteNumbers(payload map[string]any) bool {
 	return !strings.Contains(string(data), "NaN") && !strings.Contains(string(data), "Infinity")
 }
 
+// chatSpanHasGenAIAttributes 校验 22.4 发射段核心属性齐套（请求侧+操作名+轨迹身份）。
+func (s *OTLPFileExporterE2ESuite) chatSpanHasGenAIAttributes(sp map[string]any) bool {
+	attrs, _ := sp["attributes"].([]any)
+	keys := map[string]bool{}
+	for _, rawKV := range attrs {
+		kv, _ := rawKV.(map[string]any)
+		k, _ := kv["key"].(string)
+		keys[k] = true
+	}
+	for _, want := range []string{
+		obs.GenAIOperationName,
+		obs.GenAIRequestStream,
+		obs.UCRequestMessageCount,
+		obs.UCInferenceID,
+		obs.UCTrajectorySchemaVersion,
+		obs.UCTrajectoryRecordKind,
+	} {
+		if !keys[want] {
+			s.T().Logf("chat span 缺属性 %s", want)
+			return false
+		}
+	}
+	return true
+}
+
 // Test真实链轨迹落盘与会话树重建 建会话 → SSE 聊天 → 轨迹文件逐行严格校验 + span 链断言。
 func (s *OTLPFileExporterE2ESuite) Test真实链轨迹落盘与会话树重建() {
 	// 探针 ①：直接经全局 provider 发一个已结束 span，验证 exporter 通路
@@ -103,12 +128,13 @@ func (s *OTLPFileExporterE2ESuite) Test真实链轨迹落盘与会话树重建()
 	s.Require().Eventually(func() bool {
 		spans := s.readOTLPSpans()
 		for _, sp := range spans {
-			if name, _ := sp["name"].(string); strings.Contains(strings.ToLower(name), "llm") {
+			// 22.4：llm span 名对齐 Python "chat <model>"（callback_handler.py:1084）
+			if name, _ := sp["name"].(string); strings.Contains(strings.ToLower(name), "llm") || strings.HasPrefix(name, "chat ") {
 				return true
 			}
 		}
 		return false
-	}, 15*time.Second, 500*time.Millisecond, "探针② LLM 事件应产出 llm span")
+	}, 15*time.Second, 500*time.Millisecond, "探针② LLM 事件应产出 chat(llm) span")
 
 	base := s.baseURL()
 
@@ -177,12 +203,13 @@ func (s *OTLPFileExporterE2ESuite) Test真实链轨迹落盘与会话树重建()
 	s.Require().Eventually(func() bool {
 		spans = s.readOTLPSpans()
 		for _, sp := range spans {
-			if name, _ := sp["name"].(string); name == "llm.call" {
-				return true
+			// 22.4：span 名对齐 Python f"chat {model_name}"（callback_handler.py:1084）
+			if name, _ := sp["name"].(string); strings.HasPrefix(name, "chat ") {
+				return s.chatSpanHasGenAIAttributes(sp)
 			}
 		}
 		return false
-	}, 15*time.Second, 1*time.Second, "真实会话轮应产出已闭合的 llm.call span")
+	}, 15*time.Second, 1*time.Second, "真实会话轮应产出已闭合且携带 GenAI 属性的 chat span")
 	s.Require().True(containsSpanName(spans, "probe-direct-span"), "exporter 通路探针 span 应落盘")
 
 	// 诊断输出：全部落盘 span 名 + parent 引用

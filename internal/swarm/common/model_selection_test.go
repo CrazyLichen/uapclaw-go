@@ -39,6 +39,19 @@ func TestModelSelectionValidate_三个约束(t *testing.T) {
 	}
 }
 
+// ToMap 序列化：route_id 空串落 nil（Python model_dump → None → JSON null）。
+// 前端 parseModelSelection 对 model 引用拒绝非 undefined/null 的 route_id。
+func TestModelSelectionToMap_RouteId空串落Null(t *testing.T) {
+	model := (&ModelSelection{Type: "model", ID: "mdl_a"}).ToMap()
+	if model["route_id"] != nil {
+		t.Errorf("model 引用 route_id 应为 nil, 实际: %v (%T)", model["route_id"], model["route_id"])
+	}
+	group := (&ModelSelection{Type: "model_group", ID: "mgp_a", RouteID: "rte_1"}).ToMap()
+	if group["route_id"] != "rte_1" {
+		t.Errorf("model_group 引用 route_id 应保留: %v", group["route_id"])
+	}
+}
+
 // ResolvedModelGroup JSON round-trip：序列化键名与上游契约逐字一致。
 func TestResolvedModelGroup_JSON键名快照(t *testing.T) {
 	group := ResolvedModelGroup{
