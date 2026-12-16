@@ -220,8 +220,10 @@ func NewDomain(store *Store, kbFactory *RetrievalKBFactory) (*Domain, error) {
 		}
 		// 2026-12-16 修复：启动自愈——chroma WAL 有 pending 记录即补 compact
 		//（shim 无启动 WAL 回放；修复既有"重启后检索恒空"损坏数据，用户无需
-		// 删 collections 目录重传）
-		kbFactory.selfHealKBChromaStores(kbIDs(kbs))
+		// 删 collections 目录重传）。⚠️ 库层缺口（scout_logs 未实现）下 compact
+		// 为 no-op；独立 Embedded 与主 client 存在 sqlite 锁竞争——放后台
+		// goroutine 串行执行，不阻塞域启动
+		go kbFactory.selfHealKBChromaStores(kbIDs(kbs))
 	}
 	return d, nil
 }
