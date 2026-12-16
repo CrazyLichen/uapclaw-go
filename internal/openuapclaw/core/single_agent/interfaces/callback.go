@@ -10,6 +10,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	cschema2 "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interaction"
@@ -241,6 +242,15 @@ type ModelCallInputs struct {
 	// ContextUsageAttribution 本次上报的用量归属快照
 	// Python: ctx.inputs.context_usage_attribution（动态属性，react_agent.py L1483/L1703/L1779）
 	ContextUsageAttribution map[string]any
+	// ContextUsageRequestID 本请求的用量请求标识
+	// Python: ctx.inputs.context_usage_request_id（react_agent.py L1481）
+	ContextUsageRequestID string
+	// ContextUsageSequence 本请求的会话内序号
+	// Python: ctx.inputs.context_usage_sequence（react_agent.py L1482）
+	ContextUsageSequence int
+	// ContextUsageReport 请求级报表（engine 写回，rail 三查守卫数据源）
+	// Python: ctx.inputs.context_usage_report（react_agent.py L1484）
+	ContextUsageReport *usage.ContextWindowTokenReport
 	// ReactIteration 内层 ReAct 循环的当前轮次（1-based）。
 	// Python: rail/base.py:319 react_iteration: int = 0
 	// 来源：cbc.extra["_react_iteration"]（由 ReAct 循环写入）
