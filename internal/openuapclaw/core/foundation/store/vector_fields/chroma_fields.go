@@ -20,11 +20,12 @@ type ChromaVectorField struct {
 	EfConstruction int `vf:"construct,name=ef_construction"`
 	// EfSearch 搜索时探索的候选数（Python 标记为 construct 阶段，chroma_fields.py L60-67）
 	EfSearch float64 `vf:"construct,name=ef_search"`
-	// SyncThreshold hnsw 内存索引自动落盘阈值（每 N 条同步一次磁盘）。
-	// 2026-12-16 修复：默认 1000（shim 内置）远大于单文档 chunk 数——进程
-	// 异常终止（kill -9/叉终端，未经优雅停机 Close flush）时索引全丢。
-	// 默认下调 50：kill 最多丢最近 50 条，与退出方式解耦。偏差登记：
-	// Python chroma_fields.py 无此字段（shim 内置默认），属 Go 侧增强。
+	// SyncThreshold hnsw 自动落盘阈值——⚠️ shim（chroma-go-local v0.3.4/5）
+	// **未实现** sync 落盘逻辑（无定时、无阈值触发；仅 Close flush 与 compact
+	// 两个落盘路径，后者因 scout_logs 缺口静默 no-op）。本字段随 schema 透传，
+	// 当前无生效路径；异常终止（kill -9）下索引仍会丢——kill 安全待 shim
+	// 升级（对齐官方 local_persistent_hnsw.py 的 sync 语义）。保留字段供
+	// shim 升级后直接生效。
 	SyncThreshold int `vf:"construct,name=sync_threshold"`
 	// ExtraSearch 额外搜索参数，支持 resize_factor/num_threads/batch_size/sync_threshold
 	ExtraSearch map[string]any `vf:"search"`

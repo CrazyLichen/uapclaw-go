@@ -27,6 +27,13 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
+// ──────────────────────────── 常量 ────────────────────────────
+
+// KBChunkCollectionName KB 的 chroma+bleve 统一 collection/index 名
+// （kb_<kbID>_chunks；写入/检索/删除三链跨进程对称绑定，见 kb_service
+// CreateCollection 注释）
+func KBChunkCollectionName(kbID string) string { return "kb_" + kbID + "_chunks" }
+
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // CompactKBChromaStore 对 KB 的 chroma 库执行显式 compact（WAL 消费 + hnsw
@@ -109,7 +116,7 @@ func ChromaWALPendingCount(chromaPath string) int64 {
 // 主链，重启自愈兜底）
 func (f *RetrievalKBFactory) compactKBAfterWrite(kbID string) {
 	chromaPath := filepath.Join(f.dataDir, kbID, "chroma")
-	if err := CompactKBChromaStore(chromaPath, "kb_"+kbID, "kb_"+kbID); err != nil {
+	if err := CompactKBChromaStore(chromaPath, "kb_"+kbID, KBChunkCollectionName(kbID)); err != nil {
 		logger.Warn(logComponent).Str("kb_id", kbID).Err(err).
 			Msg("kb chroma compact after write failed (startup self-heal will retry)")
 	}
@@ -125,7 +132,7 @@ func (f *RetrievalKBFactory) selfHealKBChromaStores(kbIDs []string) {
 		}
 		logger.Warn(logComponent).Str("kb_id", kbID).
 			Msg("chroma wal pending detected on startup, self-heal compact")
-		if err := CompactKBChromaStore(chromaPath, "kb_"+kbID, "kb_"+kbID); err != nil {
+		if err := CompactKBChromaStore(chromaPath, "kb_"+kbID, KBChunkCollectionName(kbID)); err != nil {
 			logger.Error(logComponent).Str("kb_id", kbID).Err(err).
 				Msg("kb chroma startup self-heal compact failed")
 		}

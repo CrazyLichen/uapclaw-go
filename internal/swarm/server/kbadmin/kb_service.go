@@ -122,8 +122,14 @@ func (f *RetrievalKBFactory) CreateCollection(_ context.Context, kbID, configJSO
 			Msg("kb collection dir creation failed")
 		return fmt.Errorf("创建 kb collection 目录失败: %w", err)
 	}
+	// 2026-12-16 修复（重启检索恒空主因）：chroma 向量半边 collection 与
+	// bleve 稀疏半边统一为 kb_<kbID>_chunks——写入链（chroma_bleve_indexer
+	// BuildIndex Scoped 切换）与检索链的数据归属跨进程对称。原主名 kb_<kbID>
+	// collection 恒空：进程内共享 store 被 BuildIndex 切走"碰巧"命中 chunks
+	// 库，重启后 store 初始化回主名查空库。存量数据已在 chunks 库（历史写入
+	// 全落该名下），改名后存量直接可用，无需重建。
 	vsConfig := common.VectorStoreConfig{
-		CollectionName: "kb_" + kbID,
+		CollectionName: KBChunkCollectionName(kbID),
 		DistanceMetric: common.DistanceMetricCosine,
 	}
 	var store vs.VectorStore
@@ -394,8 +400,11 @@ func (f *RetrievalKBFactory) CreateIndexer(_ context.Context, kbID string) (inde
 			Msg("kb indexer dir creation failed")
 		return nil, fmt.Errorf("创建 kb collection 目录失败: %w", err)
 	}
+	// 2026-12-16 修复：chroma collection 名统一 KBChunkCollectionName（对齐
+	// graph_kb.chunkCollectionName 分派语义 + CreateCollection 同款）——原主名
+	// kb_<kbID> 与写入链 Scoped 切换的 chunks 名错位（见 CreateCollection 注释）
 	vsConfig := common.VectorStoreConfig{
-		CollectionName: "kb_" + kbID,
+		CollectionName: KBChunkCollectionName(kbID),
 		DistanceMetric: common.DistanceMetricCosine,
 		// 与 BuildIndex 的 database_name extra 同源（kb_<kbID>）：client 建在
 		// 正确 database 上，否则 DeleteIndex 在默认库中查不到 collection 恒
@@ -477,7 +486,7 @@ func (f *RetrievalKBFactory) DeleteCollection(ctx context.Context, kbID string) 
 	// 最后删 collection 落盘目录（DeleteTable 只删 collection/表，
 	// <dataDir>/<kbID>/ 父目录残留——chroma 持久化目录与 sqlite kbvector.db）。
 	if ok && store != nil {
-		if err := store.DeleteTable(ctx, "kb_"+kbID); err != nil {
+		if err := store.DeleteTable(ctx, KBChunkCollectionName(kbID)); err != nil {
 			logger.Error(logComponent).Str("kb_id", kbID).Err(err).
 				Msg("kb collection deletion failed")
 			return fmt.Errorf("删除 kb collection 失败: %w", err)

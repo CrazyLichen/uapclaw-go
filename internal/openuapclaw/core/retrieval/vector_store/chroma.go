@@ -868,6 +868,23 @@ func (s *ChromaVectorStore) SetCollectionName(name string) {
 	defer s.mu.Unlock()
 	s.collectionName = name
 	s.collection = nil
+	// 2026-12-16 修复：立即重建集合句柄——缓存清空后 Collection() 直接返回
+	// nil（GetChunk 等直调消费方 SIGSEGV；13.23 原实现依赖"调用方恰好先走
+	// 惰性 getCollection"的隐式时序）。client 未装配（注入桩场景）保持 nil
+	// 由既有空判兜底。
+	if s.client == nil {
+		return
+	}
+	s.mu.Unlock()
+	collection, err := s.client.GetOrCreateCollection(context.Background(), name,
+		append(
+			buildChromaHNSWCreateOptions(s.distanceMetric, s.constructConfig, s.searchConfig),
+			chromav2.WithEmbeddingFunctionCreate(embeddings.NewConsistentHashEmbeddingFunction()),
+		)...)
+	s.mu.Lock()
+	if err == nil {
+		s.collection = collection
+	}
 }
 
 // clampChromaNResults n_results 钳制到集合实际行数。
