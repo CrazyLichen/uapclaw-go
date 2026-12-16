@@ -289,3 +289,27 @@ func TestBuildSnapshot_无归属保留缺省(t *testing.T) {
 		t.Fatalf("无归属时不应填血缘/缓存字段: %+v", snapshot)
 	}
 }
+
+// TestContextUsageSnapshot_NewFieldsJSON 序列化含新增字段且不改既有键
+func TestContextUsageSnapshot_NewFieldsJSON(t *testing.T) {
+	snap := BuildSnapshot(SnapshotInput{Phase: PhasePostCall, RequestID: "r1", SessionID: "s1"})
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"sequence", "timestamp", "kv_cache", "context_changes", "measurement_cache", "measurement"} {
+		if _, ok := m[key]; !ok {
+			t.Fatalf("缺字段 %s", key)
+		}
+	}
+	// 既有必填键不回归
+	for _, key := range []string{"event_type", "schema_version", "phase", "request_id", "product_session_id", "context_window", "parts"} {
+		if _, ok := m[key]; !ok {
+			t.Fatalf("既有字段 %s 丢失", key)
+		}
+	}
+}
