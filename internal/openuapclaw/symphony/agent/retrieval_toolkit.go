@@ -267,7 +267,10 @@ type AgenticSkillRetrievalToolkit struct {
 	pathByID          map[string][]string
 	statsByID         map[string]map[string]int
 	catalogByPayload  map[string]searchartifacts.CatalogRecord
-	// toolkitMu 实例级状态锁（Python 单线程假设 → Go 显式串行化）
+	// toolkitMu 实例内存态锁（批四对齐修正：Python 无实例锁、构建线程不持
+	// 锁——本锁只护内存字段 skills/buildConfig/loadedIndex 等短临界区，绝不
+	// 跨文件 IO/LLM 调用持有；状态文件写走 publish flock D-L9，任务表走
+	// tasksLock）
 	toolkitMu sync.Mutex
 }
 
@@ -1063,8 +1066,10 @@ func (e *SkillIndexBuildTimeoutError) Error() string { return e.Msg }
 // BuildIndex 同步构建（对齐 build_index 全流程：记录快照 → 指纹 → 复用判定
 // → 严格失败校验 → 临时区计划构建 → 校验/提交/发布 → 状态落盘）。
 func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDir string, force bool, buildConfig *SkillIndexBuildConfig, llmConfig *LLMConfig, progressCallback func(map[string]any), cancelToken *syncToken, cancelCallable func() bool, buildIDArg string) map[string]any {
+	// 锁对齐 Python（批四修正）：Python build_index 构建全程不持实例锁
+	// （状态一致性由文件 flock + atomic_write_json 保证）——这里只在内存
+	// 字段读写短临界区持锁，LLM 构建/状态文件段不持锁，Status 轮询不阻塞
 	t.toolkitMu.Lock()
-	defer t.toolkitMu.Unlock()
 	records := []SkillRecord{}
 	for _, record := range t.resolveRecords(skills, skillsDir) {
 		records = append(records, snapshotRecordSource(record))
@@ -1083,6 +1088,7 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 		llmCfg = llmConfig
 		t.llmConfig = llmCfg
 	}
+	t.toolkitMu.Unlock()
 	started := time.Now()
 	buildID := buildIDArg
 	if buildID == "" {
@@ -1121,7 +1127,7 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 	cancelCheck := cancelCheckToken(cancelToken, cancelCallable)
 	buildChecker := buildCheck(cancelCheck, started, buildCfg.TotalTimeoutSeconds)
 	t.setRunningState(buildID, "prepare", "Preparing skill index build.", 0.05, force, len(records), fingerprintStr)
-	emit(progressCallback, t.loadIndexStatusLocked("", true, false, false))
+	emit(progressCallback, t.LoadIndexStatus("", true, false, false))
 	if err := buildChecker("prepare"); err != nil {
 		return t.cancelledOrFailedResult(err, buildID, started, fingerprintStr, force, buildCfg,
 			previousIndexState, previousIndexAvailable)
@@ -1165,7 +1171,7 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 	defer func() {}()
 	// build 阶段
 	t.setRunningState(buildID, "build", "Building skill tree index.", 0.2, force, len(records), fingerprintStr)
-	emit(progressCallback, t.loadIndexStatusLocked("", true, false, false))
+	emit(progressCallback, t.LoadIndexStatus("", true, false, false))
 	if err := buildChecker("build"); err != nil {
 		return t.cancelledOrFailedResult(err, buildID, started, fingerprintStr, force, buildCfg,
 			previousIndexState, previousIndexAvailable)
@@ -1221,7 +1227,9 @@ func (t *AgenticSkillRetrievalToolkit) BuildIndex(skills []SkillRecord, skillsDi
 			0, buildCfg.PreservePreviousIndexOnFailure, previousIndexState, previousIndexAvailable)
 	}
 	published = true
+	t.toolkitMu.Lock()
 	t.clearLoadedIndex()
+	t.toolkitMu.Unlock()
 	elapsed := time.Since(started).Seconds()
 	state := buildStatePayload("success", "success", "Skill index build completed.", 1.0, buildID, force,
 		len(records), fingerprintStr, "", recordHashesAny(recordHashesMap), sourceFileHashesAny(sourceFileHashesMap), true, elapsed)
@@ -1721,7 +1729,7 @@ func (t *AgenticSkillRetrievalToolkit) LoadIndexStatus(buildID string, includeLo
 	return t.loadIndexStatusLocked(buildID, includeLogs, includeInventory, refreshInventory)
 }
 
-// loadIndexStatusLocked 锁内实现（BuildIndex 持锁路径直调）。
+// loadIndexStatusLocked 锁内实现（公开 LoadIndexStatus 转发；调用方须持锁）。
 func (t *AgenticSkillRetrievalToolkit) loadIndexStatusLocked(buildID string, includeLogs, includeInventory, refreshInventory bool) map[string]any {
 	state := t.readState()
 	buildState, _ := state["build"].(map[string]any)

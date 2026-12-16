@@ -970,6 +970,8 @@ func NewUapClaw() *UapClawSwarm {
 	// unload-live 联动；Python: interface_deep.py unload_equipment_if_loaded
 	// 经 self._adapter 属性探测）。懒初始化适配器，未启动前 no-op。
 	equipment.SetUnloadLiveAdapter(&uapClawUnloadAdapter{swarm: uc})
+	// skill_manager 检索能力依赖显式注入（批四拍板：替代包级 hook，D-L12 修订）
+	swarmtools.WireSkillRetrievalDeps(uc.skillManager)
 	return uc
 }
 

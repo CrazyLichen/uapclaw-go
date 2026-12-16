@@ -338,6 +338,8 @@ func loadSkillVisibilitySets(view *buildctx.SwarmBuildContext) (map[string]struc
 func buildSkillToolkitTools() []tool.Tool {
 	// Python: SkillManager(workspace_dir=str(get_agent_workspace_dir()))
 	manager := skill.NewSkillManager(agentWorkspaceDir())
+	// 检索能力依赖显式注入（批四拍板：替代包级 hook，D-L12 修订）
+	teamtools.WireSkillRetrievalDeps(manager)
 	toolkit := agenttoolkits.NewSkillToolkit(manager)
 	return toolkit.GetTools()
 }

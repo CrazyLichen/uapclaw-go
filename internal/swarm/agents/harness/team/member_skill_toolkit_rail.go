@@ -8,6 +8,7 @@ import (
 	runner "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	agentinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails"
+	skillretrievaldeps "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/tools"
 	skilltools "github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/tools"
 	skillruntime "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/skill"
 )
@@ -60,6 +61,8 @@ func (r *MemberSkillToolkitRail) Init(ctx context.Context, agent agentinterfaces
 	// Python: str(agent.card.id or agent.card.name)
 
 	r.manager = skillruntime.NewSkillManager(r.workspaceDir)
+	// 检索能力依赖显式注入（批四拍板：替代包级 hook，D-L12 修订）
+	skillretrievaldeps.WireSkillRetrievalDeps(r.manager)
 	toolkit := skilltools.NewSkillToolkit(r.manager)
 	tools := toolkit.GetTools()
 
