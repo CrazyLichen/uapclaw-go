@@ -107,7 +107,7 @@ func GetConfig() *obs.ObservabilityConfig {
 //	未变化             : no-op
 //
 // want_enabled 判定（agent_observability.py:163-172）：主开关、演进三开关
-// （skill/symphony/TTSE）、trajectory_ui 数据面（22.6 挂账，暂恒 false）、
+// （skill/symphony/TTSE）、trajectory_ui 数据面（22.6 已接线：LoadTrajectoryStoreSettings）、
 // force/sticky（/debug 域，D-5 登记不移植）。Go 无后台写线程可 join（D-5）。
 func SyncAgentObservability() {
 	syncAgentObservabilityLocked()
@@ -130,15 +130,18 @@ func syncAgentObservabilityLocked() {
 		}
 	}
 
-	// 2. want_enabled 判定（agent_observability.py:163-172）。
-	trajectoryRequested := false // trajectory_ui 数据面：22.6 挂账（load_trajectory_store_settings 未移植）
+	// 2. want_enabled 判定（agent_observability.py:163-172）：
+	// trajectory_ui 数据面 settings（config.py:117 解析；enabled = 开关 OR 诊断）。
+	trajectorySettings := config.LoadTrajectoryStoreSettings(cfgData)
 	evolutionRequested := config.SkillEvolutionEnabled(cfgData) ||
 		config.SymphonyEvolutionEnabled(cfgData) ||
 		config.TtseEnabled(cfgData)
-	wantEnabled := config.AgentObservabilityEnabled(cfgData) || trajectoryRequested || evolutionRequested
+	wantEnabled := config.AgentObservabilityEnabled(cfgData) || trajectorySettings.Enabled || evolutionRequested
 
-	// 3. disabled 分支：同步 trajectory runtime（22.6 挂账，no-op）后释放本同步 demand。
+	// 3. disabled 分支：先同步 trajectory runtime（Python :175-181 停止分支），
+	// 再释放本同步 demand。
 	if !wantEnabled {
+		SyncTrajectoryRuntime(trajectorySettings, "agent")
 		if syncActive {
 			extdemand.ReleaseObservabilityDemand(runtimeKey)
 			syncActive = false
@@ -159,6 +162,9 @@ func syncAgentObservabilityLocked() {
 			Msg("[AgentObservability] acquire observability failed")
 		return
 	}
+	// Python: :194-198 sync_trajectory_runtime(trajectory_settings, demand="agent")——
+	// 轨迹读 store 是可选扇出，file/OTLP/Langfuse exporter 不受其失败影响。
+	SyncTrajectoryRuntime(trajectorySettings, "agent")
 	wasActive := syncActive
 	syncActive = true
 	obs.SetRootSpanFallback(ResolveRunRootSpan)
