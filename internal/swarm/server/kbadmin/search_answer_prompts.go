@@ -140,9 +140,9 @@ func buildDocumentHeader(hits []SearchHit) string {
 	b.WriteString("<documents>\n")
 	for _, d := range docs {
 		b.WriteString("<document>\n")
-		b.WriteString(fmt.Sprintf("<title>%s</title>\n", html.EscapeString(d.title)))
+		fmt.Fprintf(&b, "<title>%s</title>\n", html.EscapeString(d.title))
 		if d.description != "" {
-			b.WriteString(fmt.Sprintf("<description>%s</description>\n", html.EscapeString(d.description)))
+			fmt.Fprintf(&b, "<description>%s</description>\n", html.EscapeString(d.description))
 		}
 		b.WriteString("</document>\n")
 	}

@@ -13,7 +13,6 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	cschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
-	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/support"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
@@ -145,7 +144,7 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 	var messages []llmschema.BaseMessage
 	var contextTools []cschema.ToolInfoInterface
 	// contextWindow 提升到函数级：engine emit 需要冻结窗口（24.14b）
-	var contextWindow *ceiface.ContextWindow
+	var contextWindow *ceinterface.ContextWindow
 
 	// buildWindow 拉取本轮上下文窗口；压缩后重试时也用它重建（消息已变）。
 	buildWindow := func() error {

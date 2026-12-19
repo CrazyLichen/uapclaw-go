@@ -139,9 +139,7 @@ func RecordNativeTrajectoryLogEvent(
 		attribute.String(UCTrajectoryPayload, string(payloadJSON)),
 	}
 	// 关联键透传（Python: trajectory_events.py:150-156，str(value) 恒字符串化）
-	for _, kv := range correlationAttrs(parentAttributes) {
-		attrs = append(attrs, kv)
-	}
+	attrs = append(attrs, correlationAttrs(parentAttributes)...)
 	parentSpan.AddEvent(eventKind, trace.WithAttributes(attrs...), trace.WithTimestamp(time.Unix(0, recordedAt)))
 	return true
 }
@@ -282,7 +280,7 @@ func pythonStrOf(value attribute.Value) string {
 		}
 		return "False"
 	default:
-		return value.Emit()
+		return value.String()
 	}
 }
 

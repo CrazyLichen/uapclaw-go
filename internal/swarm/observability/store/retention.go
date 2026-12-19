@@ -1306,13 +1306,10 @@ func bigintValue(attributes map[string]any, key string) (int64, bool) {
 // physicalInferenceIds 事件所属的模型请求。Python: :948-979。
 func physicalInferenceIds(eventKind string, payload map[string]any, parentSpanID any) []string {
 	modelRequests, _ := payload["model_requests"].([]any)
-	isCompactionCommit := eventKind == contextWindowCommit &&
-		payload["transition_kind"] == "compaction" || payload["correlation_kind"] == "compaction" &&
-		modelRequests != nil
 	// Python 原式：event_kind == COMMIT and (transition==compaction or correlation==compaction) and isinstance(model_requests, list)
-	isCompactionCommit = eventKind == contextWindowCommit &&
+	isCompactionCommit := eventKind == contextWindowCommit &&
 		(payload["transition_kind"] == "compaction" || payload["correlation_kind"] == "compaction") &&
-		modelRequests != nil
+		len(modelRequests) > 0
 	if eventKind == contextWindowCommit && !isCompactionCommit {
 		if text, isStr := parentSpanID.(string); isStr && trimSpaceASCII(text) != "" {
 			return []string{trimSpaceASCII(text)}
@@ -1914,10 +1911,7 @@ func holdCompactionContext(heldBase []map[string]any, heldOperations []map[strin
 	if heldOperations != nil && heldBase != nil {
 		heldFrom = heldBase
 	} else {
-		heldFrom = make([]map[string]any, 0, len(base))
-		for _, message := range base {
-			heldFrom = append(heldFrom, message)
-		}
+		heldFrom = append([]map[string]any{}, base...)
 	}
 	return heldFrom, append(earlier, operations...)
 }

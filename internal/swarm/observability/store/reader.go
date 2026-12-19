@@ -377,9 +377,7 @@ func (r *AsyncTrajectoryReader) IterSessionArchiveLines(sessionID string, yield 
 				raw  []byte
 				otlp map[string]any
 			}{row, raw, otlp})
-			for _, head := range referenceHeads(recordSequenceReferences(otlp)) {
-				heads = append(heads, head)
-			}
+			heads = append(heads, referenceHeads(recordSequenceReferences(otlp))...)
 		}
 		sort.Strings(heads)
 		nodes, err := fetchSequenceNodes(connection, heads)

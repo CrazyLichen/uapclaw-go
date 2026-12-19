@@ -3,6 +3,7 @@
 package session_usage
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -141,7 +142,7 @@ func TestSessionTokenUsageRail_SubagentTeammate(t *testing.T) {
 	inputs := cbc.Inputs().(*sainterfaces.ModelCallInputs)
 	inputs.ContextUsageRequestID = "r1"
 
-	if err := rail.AfterModelCall(nil, cbc); err != nil {
+	if err := rail.AfterModelCall(context.TODO(), cbc); err != nil {
 		t.Fatal(err)
 	}
 	if len(*recorded) != 1 {
@@ -161,7 +162,7 @@ func TestSessionTokenUsageRail_AfterInvokeCleanup(t *testing.T) {
 	rail.InvocationProducts["inv-1"] = usageProductRef{ProductID: "p", SessionID: "c1"}
 	inputs := &sainterfaces.InvokeInputs{ConversationID: "c1"}
 	cbc := sainterfaces.NewAgentCallbackContext(nil, inputs, nil)
-	_ = rail.AfterInvoke(nil, cbc)
+	_ = rail.AfterInvoke(context.TODO(), cbc)
 	if _, ok := rail.InvocationProducts["inv-1"]; ok {
 		t.Fatalf("映射未清理")
 	}

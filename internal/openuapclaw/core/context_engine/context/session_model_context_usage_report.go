@@ -335,7 +335,7 @@ func usageCanonicalize(value any) any {
 // Python: _usage_context_changes (context.py L1165-1188)
 func (mc *SessionModelContext) usageContextChanges(previous *usage.ContextWindowTokenReport, signatures map[string]string) map[string]any {
 	var event string
-	changed := map[string]bool{}
+	var changed map[string]bool
 	if previous == nil {
 		event = "initial"
 		changed = map[string]bool{

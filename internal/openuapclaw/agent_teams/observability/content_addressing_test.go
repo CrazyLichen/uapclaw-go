@@ -8,7 +8,8 @@ import (
 // TestContentHash_同内容同地址 内容哈希对相同字节稳定（sha256 hex 64 位）。
 // Python: content_addressing.py:84-87 content_hash
 func TestContentHash_同内容同地址(t *testing.T) {
-	if ContentHash([]byte("abc")) != ContentHash([]byte("abc")) {
+	h1, h2 := ContentHash([]byte("abc")), ContentHash([]byte("abc"))
+	if h1 != h2 {
 		t.Fatal("同内容必须同哈希")
 	}
 	if len(ContentHash([]byte("abc"))) != 64 {

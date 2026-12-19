@@ -161,7 +161,7 @@ func (l *SessionTokenUsageLedger) Record(requestID, category string, inputTokens
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.Exec(`PRAGMA busy_timeout = 10000`); err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func (l *SessionTokenUsageLedger) Snapshot() map[string]any {
 		logger.Warn(tokenUsageLogComponent).Err(err).Msg("session token usage snapshot open failed")
 		return emptyUsageSnapshot(l.sessionID)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var tables int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table'
 		AND name IN ('usage_events', 'usage_state')`).Scan(&tables); err != nil || tables < 2 {
@@ -270,11 +270,11 @@ func (l *SessionTokenUsageLedger) connect() (*sql.DB, error) {
 	if l.journalMode == "DELETE" {
 		var actual string
 		if err := db.QueryRow("PRAGMA journal_mode=DELETE").Scan(&actual); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, err
 		}
 		if strings.ToUpper(actual) != l.journalMode {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("could not select SQLite DELETE journal mode")
 		}
 	}

@@ -15,7 +15,6 @@ import (
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	tracesdk "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
@@ -359,7 +358,7 @@ func TestCompressionBridge_完成态透传路由键(t *testing.T) {
 		Context:   []map[string]any{{"role": "user", "content": "hi"}},
 	})
 
-	var compactionSpan tracesdk.ReadOnlySpan
+	var compactionSpan sdktrace.ReadOnlySpan
 	for _, s := range recorder.Ended() {
 		if s.Name() == "context.window.commit" {
 			compactionSpan = s

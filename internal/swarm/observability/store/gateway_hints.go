@@ -16,8 +16,8 @@ const hintLogComponent = logger.ComponentChannel
 
 // 推送重试退避常量（Python: :22-24）。
 const (
-	retryDelaySeconds    = 100 * time.Millisecond
-	maxRetryDelaySeconds = 5 * time.Second
+	retryDelayDefault = 100 * time.Millisecond
+	maxRetryDelay     = 5 * time.Second
 )
 
 // GatewayPushSender 经既有 AgentServer 推送面发送一条提示；false/err 即推送失败。
@@ -45,7 +45,7 @@ func NewTrajectoryGatewayHintBridge() *TrajectoryGatewayHintBridge {
 	return &TrajectoryGatewayHintBridge{
 		pending:     map[string]CommittedTraceUpdate{},
 		drainWakeup: make(chan struct{}, 1),
-		retryDelay:  retryDelaySeconds,
+		retryDelay:  retryDelayDefault,
 	}
 }
 
@@ -54,7 +54,7 @@ func (b *TrajectoryGatewayHintBridge) Bind(sender GatewayPushSender) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sender = sender
-	b.retryDelay = retryDelaySeconds
+	b.retryDelay = retryDelayDefault
 }
 
 // NotifyAvailable Gateway 推送连接恢复，立即重试未决提示。Python: :56-63。
@@ -64,7 +64,7 @@ func (b *TrajectoryGatewayHintBridge) NotifyAvailable() {
 		b.mu.Unlock()
 		return
 	}
-	b.retryDelay = retryDelaySeconds
+	b.retryDelay = retryDelayDefault
 	b.mu.Unlock()
 	b.wakeupMu.Lock()
 	select {
@@ -141,7 +141,7 @@ func (b *TrajectoryGatewayHintBridge) drain() {
 		message := pushMessage(update)
 		if sender(message) {
 			b.mu.Lock()
-			b.retryDelay = retryDelaySeconds
+			b.retryDelay = retryDelayDefault
 			b.mu.Unlock()
 			continue
 		}
@@ -150,8 +150,8 @@ func (b *TrajectoryGatewayHintBridge) drain() {
 		b.mu.Lock()
 		delay := b.retryDelay
 		b.retryDelay *= 2
-		if b.retryDelay > maxRetryDelaySeconds {
-			b.retryDelay = maxRetryDelaySeconds
+		if b.retryDelay > maxRetryDelay {
+			b.retryDelay = maxRetryDelay
 		}
 		b.mu.Unlock()
 		select {

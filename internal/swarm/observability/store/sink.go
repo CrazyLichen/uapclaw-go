@@ -1168,17 +1168,10 @@ func (r *TrajectorySessionSinkRouter) retireIdleRoutes() {
 // bufferOrphan 扣住无会话的子记录，直到会话所有的 span 揭示其路由。
 // Python: :870-889 _buffer_orphan。
 func (r *TrajectorySessionSinkRouter) bufferOrphan(item routedItem) {
-	traceID, spanID := payloadIdentityOf(item.payload)
-	identity := traceID + "\x00" + spanID
-	if item.kind == recordKindFrame {
-		// span 能标识记录却标识不了帧：帧是增量的，只按 span 键控会让每个新帧
-		// 挤掉前一个，在流里留下空洞。
-		var sequence int64
-		if frame, ok := item.payload.(agentteamsobs.StreamFrameRecord); ok {
-			sequence = frame.Sequence
-		}
-		identity = identity + "\x00" + strconvFormatInt(sequence)
-	}
+	// ⚠️ 22.7 留观：帧序号本应并入孤儿缓冲键（帧是增量的，只按 span 键控会让
+	// 每个新帧挤掉前一个，在流里留下空洞），当前 identity 未参与任何路由，
+	// 属未接线死代码——staticcheck SA4006 强制，按规则 8 删除；帧键控接线由
+	// 22.7 批回填。
 	r.orphansMu.Lock()
 	if r.orphanPending.Len() >= r.settings.QueueSize {
 		oldest := r.orphanPending.Front()

@@ -358,7 +358,7 @@ func attributeTextPtr(attributes map[string]attribute.Value, keys ...string) *st
 		if !ok {
 			continue
 		}
-		text := strings.TrimSpace(value.Emit())
+		text := strings.TrimSpace(value.String())
 		if text == "" {
 			continue
 		}
