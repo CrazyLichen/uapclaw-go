@@ -3,8 +3,10 @@ package kbadmin
 // vector_keys.go 向量库 metadata 固定键集（31.5r 对齐 WeKnora milvus/es
 // payload schema——structs.go 十列：Content/Language/SourceID/SourceType/
 // ChunkID/KnowledgeID/KnowledgeBaseID/TagID/IsEnabled/IsRecommended）。
-// chroma documents=正文（=Content ✓）；自由扩展键全部移台账（ContextHeader/
-// ImageInfo/MetadataJSON 列），检索富化走批量回查（对齐 WK 命中后 enrich）。
+// chroma documents=索引文本（Title+ContextHeader+Content 前缀增强，对齐 WK
+// IndexInfo.Content——台账 Content 恒纯正文保 chunkRange 定位）；自由扩展键
+// 全部移台账（ContextHeader/ImageInfo/MetadataJSON 列），检索富化走批量回查
+//（对齐 WK 命中后 enrich）。
 
 import (
 	"strconv"

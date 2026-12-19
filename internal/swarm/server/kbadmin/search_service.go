@@ -64,17 +64,17 @@ type SearchTestRequest struct {
 // SearchTestResult kb.search.test 响应（2026-12-05 spec §1.5）：
 // hits 既有契约不变；answer/answer_refs 仅 WithAnswer 且调用成功时存在。
 type SearchTestResult struct {
-	// Hits 检索命中（顺序即 [ref-N] 序号序，N 从 1 起）
+	// Hits 检索命中（顺序即 <context id=N> 序号序，N 从 1 起）
 	Hits []SearchHit `json:"hits"`
 	// Answer LLM 答案原文（未开启答案渲染时为空）
 	Answer string `json:"answer,omitempty"`
-	// AnswerRefs 引用清单（与上下文 [ref-N] 一一对应，前端据此跳转）
+	// AnswerRefs 引用清单（与上下文 <context id=N> 一一对应，前端据此跳转）
 	AnswerRefs []SearchAnswerRef `json:"answer_refs,omitempty"`
 }
 
 // SearchAnswerRef 答案引用条目
 type SearchAnswerRef struct {
-	// Ref 引用序号（context 中 [ref-N]）
+	// Ref 引用序号（context 中 <context id=N>）
 	Ref int `json:"ref"`
 	// ChunkID 来源分块
 	ChunkID string `json:"chunk_id"`
@@ -94,6 +94,12 @@ type SearchHit struct {
 	ChunkID string `json:"chunk_id,omitempty"`
 	// FileName 来源文档名（回查 kb_doc；展示用，缺失留空）
 	FileName string `json:"file_name,omitempty"`
+	// DocTitle 文档标题（对齐 WK KnowledgeTitle；<documents> 头 <title> 节点源，
+	// 回查 doc.Title 透传，空由 buildDocumentHeader 回退 FileName）
+	DocTitle string `json:"title,omitempty"`
+	// Summary 文档 AI 摘要（doc.Summary 透传；<documents> 头 <description> 源，
+	// 对齐 WK Description=summary）
+	Summary string `json:"summary,omitempty"`
 	// Locators 原文定位原文（kb_chunk_meta.locators_json 原样透传，前端 parseLocators 消费）
 	Locators string `json:"locators,omitempty"`
 	// Source 召回来源徽标：generated_question（逐条精确）/ vector / sparse / hybrid（mode 级；
@@ -208,7 +214,7 @@ func (s *SearchService) StreamTest(ctx context.Context, req SearchTestRequest, s
 		push(SearchEvent{Phase: "done", Hits: hits})
 		return nil
 	}
-	answer, refs, aerr := s.streamAnswer(ctx, req.Query, hits, push)
+	answer, refs, aerr := s.streamAnswer(ctx, req.Query, hits, req.KBID, push)
 	if aerr != nil {
 		push(SearchEvent{Phase: "error", Error: aerr.Error(), ErrorCode: searchEventErrCode(aerr), Hits: hits})
 		return aerr
@@ -261,15 +267,19 @@ func isImageLimitError(err error) bool {
 	return strings.Contains(msg, "400") && strings.Contains(msg, "image(s) may be provided")
 }
 
-func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
+func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []SearchHit, kbID string, emit func(SearchEvent)) (string, []SearchAnswerRef, error) {
 	client, _ := enhanceLLMHook("")
 	if client == nil {
 		return "", nil, fmt.Errorf("generate answer: LLM 未装配（config.yaml 无默认模型）")
 	}
-	system, user, err := RenderSearchAnswerPrompts("中文", BuildSearchAnswerContext(hits), query, time.Now())
+	system, user, reg, err := PrepareAnswerMessagesWithModelContext(hits, kbID, query, time.Now())
 	if err != nil {
 		return "", nil, err
 	}
+	// 流式解码器（对齐 WK chat_completion_stream.go:127 answerDecoder）：
+	// 模型输出的 <ref id="chunk://N"/> 经 decoder 展开为 <kb> 标签并扣住
+	// 半截 tag 不出线（citations.go citationStreamExpander）。
+	answerDecoder := reg.StreamDecoder()
 	// 2026-12-14 批：vision 回答模型附命中原图（对齐 WeKnora
 	// attachContextImages——caption 可能漏掉命中点，直接给原图；严格门控
 	// supports_vision 显式 true，WeKnora ChatModelSupportsVision 同口径）。
@@ -315,9 +325,17 @@ func (s *SearchService) streamAnswer(ctx context.Context, query string, hits []S
 			return "", nil, chunk.StreamError
 		}
 		if text := chunk.Content.Text(); text != "" {
+			text = answerDecoder.Feed(text) // <ref/> 展开为 <kb>；半截 tag 扣字
+			if text == "" {
+				continue
+			}
 			b.WriteString(text)
 			emit(SearchEvent{Phase: "answer_delta", Delta: text})
 		}
+	}
+	if tail := answerDecoder.Flush(); tail != "" { // 流末尾尾差补发（WK flushDecoders 语义）
+		b.WriteString(tail)
+		emit(SearchEvent{Phase: "answer_delta", Delta: tail})
 	}
 	refs := make([]SearchAnswerRef, 0, len(hits))
 	for i := range hits {
@@ -597,6 +615,11 @@ func (s *SearchService) retrieve(ctx context.Context, req SearchTestRequest) ([]
 			if !ok {
 				if doc, err := s.store.Doc().Get(sd.docID); err == nil {
 					name = doc.FileName
+					// 答案面 <title>/<description> 数据源（DocTitle 空回退
+					// FileName 在 buildDocumentHeader；Summary 对齐 WK
+					// Description=summary）
+					hit.DocTitle = doc.Title
+					hit.Summary = doc.Summary
 				}
 				docNames[sd.docID] = name
 			}

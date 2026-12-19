@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, type AnchorHTMLAttributes, type HTMLAttributes, type ImgHTMLAttributes } from 'react';
 import ReactMarkdown from 'react-markdown';
+import { preprocessKbCitationTags, stripIncompleteCitationTag } from '../../utils/citationMarkdown';
 import type { Element as HastElement } from 'hast';
 import { unescapeLiteralNewlines } from '../../utils/finalContent';
 import { getFencedCodeBlock } from './codeBlocks/fencedCode';
@@ -108,7 +109,13 @@ const MARKDOWN_COMPONENTS = {
 };
 
 export function MarkdownRenderer({ content, className, testId, isStreaming = false, mermaidCanvasMinHeight, onLinkClick }: MarkdownRendererProps): JSX.Element {
-  const markdown = useMemo(() => repairCollapsedGfmTables(unescapeLiteralNewlines(content)), [content]);
+  // 2026-12-30 B2 批：KB 引用协议（对齐 WeKnora chatMarkdownRenderer.ts:512-513
+  // citationSafeText→preserveCitationTags 预处理位）：①流式半截 <kb/> tag 剥离；
+  // ②<kb doc chunk_id/> → kb-cite:// markdown 链接（MarkdownLink 渲染徽标）
+  const markdown = useMemo(
+    () => preprocessKbCitationTags(stripIncompleteCitationTag(repairCollapsedGfmTables(unescapeLiteralNewlines(content)))),
+    [content],
+  );
   const contentLines = useMemo(() => markdown.split(/\r\n|\n|\r/), [markdown]);
   const includeMathML = useContext(MarkdownIncludeMathMLContext);
 

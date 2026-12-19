@@ -9,39 +9,83 @@ import (
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 )
 
-// TestRenderSearchAnswerPrompts_占位符全量渲染 五个占位符均渲染为真实值、无残留
-func TestRenderSearchAnswerPrompts_占位符全量渲染(t *testing.T) {
-	now := time.Date(2026, 12, 5, 10, 30, 0, 0, time.Local)
-	system, user, err := RenderSearchAnswerPrompts("中文", "[ref-1]\n正文", "退款流程", now)
+// TestPrepareAnswerMessagesWithModelContext 终态装配对齐 WK references.go:16-110：
+// ①system 含 ProtocolPrompt（source handling 协议）；②user 为 ModelToolResult
+// JSON（display_type=search_results，行含 knowledge_title/content）；③chunk_id
+// 编码为 chunk://N 句柄；④无占位符残留；⑤旧 [ref-N] 锚点已删（规则 8）
+func TestPrepareAnswerMessagesWithModelContext(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 30, 0, 0, time.Local)
+	hits := []SearchHit{
+		{DocID: "d1", DocTitle: "ESA9100手册", ChunkID: "ck-1", FileName: "esa9100.pdf", Text: "正文一"},
+	}
+	system, user, reg, err := PrepareAnswerMessagesWithModelContext(hits, "kb1", "ESA9100 有哪些要求", now)
 	require.NoError(t, err)
+	require.NotNil(t, reg)
 	require.NotContains(t, system, "{{")
 	require.NotContains(t, user, "{{")
-	require.Contains(t, system, "Default response language: 中文")
-	require.Contains(t, user, "[ref-1]\n正文")
-	require.Contains(t, user, "2026-12-05 10:30:00")
-	require.Contains(t, user, "星期") // 中文星期
-	require.Contains(t, user, "退款流程")
+	// ProtocolPrompt 注入（source handling 协议 + <ref/> 引用语法）
+	require.Contains(t, system, "chunk://")
+	require.Contains(t, system, `<ref id="`)
+	// 终态 = ModelToolResult 渲染（采样：WK sources.ModelOutput 对
+	// search_results 行的忠实形态为 <retrieval type="knowledge" mode="semantic">
+	// XML 树，document/chunk 节点带句柄；中间态 <context id>/<documents> 被整体替换）
+	require.Contains(t, user, `<retrieval type="knowledge" mode="semantic">`)
+	require.Contains(t, user, `title="ESA9100手册"`)
+	require.Contains(t, user, `<chunk id="chunk://1" index="0" view="full" type="text">`)
+	require.Contains(t, user, `<content>正文一</content>`)
+	require.Contains(t, user, `kb="kb://1"`)
+	require.NotContains(t, user, "<context id=")
+	require.NotContains(t, user, "[ref-")
+	// 时间与查询渲染
+	require.Contains(t, user, "2026-12-30 10:30:00")
+	require.Contains(t, user, "ESA9100 有哪些要求")
 }
 
-// TestRenderSearchAnswerPrompts_星期映射 周日正确映射为星期日
-func TestRenderSearchAnswerPrompts_星期映射(t *testing.T) {
-	sunday := time.Date(2026, 12, 6, 0, 0, 0, 0, time.Local)
-	_, user, err := RenderSearchAnswerPrompts("中文", "c", "q", sunday)
-	require.NoError(t, err)
-	require.Contains(t, user, "星期日")
+// TestBuildDocumentHeader 对齐 WeKnora into_chat_message.go:292-345：
+// DocID 去重 / Title 空回退 FileName / 双空跳过 / html 转义 / 空集返回空串
+func TestBuildDocumentHeader(t *testing.T) {
+	hits := []SearchHit{
+		{DocID: "d1", DocTitle: "ESA9100手册", Summary: "设备规程", Text: "a"},
+		{DocID: "d1", Text: "b"},                           // 同文档第二命中 → 去重
+		{DocID: "d2", FileName: "fallback.pdf", Text: "c"}, // Title 空 → FileName
+		{DocID: "", Text: "d"},                             // 无 DocID → 跳过
+		{DocID: "d3", Text: "e"},                           // Title/FileName 双空 → 跳过
+	}
+	got := buildDocumentHeader(hits)
+	want := "<documents>\n" +
+		"<document>\n" +
+		"<title>ESA9100手册</title>\n" +
+		"<description>设备规程</description>\n" +
+		"</document>\n" +
+		"<document>\n" +
+		"<title>fallback.pdf</title>\n" +
+		"</document>\n" +
+		"</documents>"
+	require.Equal(t, want, got)
+	require.Empty(t, buildDocumentHeader(nil))
+	// html 转义（对齐 WK html.EscapeString）
+	esc := buildDocumentHeader([]SearchHit{{DocID: "d", DocTitle: "a<b&c"}})
+	require.Contains(t, esc, "a&lt;b&amp;c")
 }
 
-// TestRenderSearchAnswerPrompts_占位漏渲报错 contexts 含占位符 → 校验拦截
-func TestRenderSearchAnswerPrompts_占位漏渲报错(t *testing.T) {
-	_, _, err := RenderSearchAnswerPrompts("中文", "{{contexts}}", "q", time.Now())
-	require.ErrorContains(t, err, "占位符")
-}
-
-// TestBuildSearchAnswerContext 序号从 1 起与 hits 对齐、空行分隔
+// TestBuildSearchAnswerContext_contextID 装配顺序对齐 into_chat_message.go:159-186
+// else 分支：docHeader 前置 + <context id="N"> 逐条 "\n" 分隔；序号与
+// SearchAnswerRef.Ref 共用 i+1（前端 ref 徽标跳转映射不变）
 func TestBuildSearchAnswerContext(t *testing.T) {
-	hits := []SearchHit{{Text: "甲"}, {Text: "乙"}}
-	ctx := BuildSearchAnswerContext(hits)
-	require.Equal(t, "[ref-1]\n甲\n\n[ref-2]\n乙", ctx)
+	hits := []SearchHit{
+		{DocID: "d1", DocTitle: "ESA9100手册", Text: "正文一"},
+		{DocID: "d1", Text: "正文二"},
+	}
+	got := BuildSearchAnswerContext(hits)
+	want := "<documents>\n<document>\n<title>ESA9100手册</title>\n</document>\n</documents>\n" +
+		"<context id=\"1\">正文一</context>\n" +
+		"<context id=\"2\">正文二</context>"
+	require.Equal(t, want, got)
+	// 旧 [ref-N] 拼法已删除（规则 8 锚点）
+	require.NotContains(t, got, "[ref-")
+	// 无 DocID 命中：无 documents 头，纯 <context id> 序列
+	plain := BuildSearchAnswerContext([]SearchHit{{Text: "甲"}, {Text: "乙"}})
+	require.Equal(t, "<context id=\"1\">甲</context>\n<context id=\"2\">乙</context>", plain)
 }
 
 // TestEffectiveRerankOverride 开关与覆盖段合成优先级

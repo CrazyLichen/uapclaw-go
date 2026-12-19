@@ -101,7 +101,8 @@ func SplitDocTextWithDiagnostics(docs []reranker.Document, cfg ChunkerConfig) ([
 		}
 		// WeKnora Split：文档画像 → Tier 链（heading/heuristic/legacy）→ 校验 → 回退；
 		// 面包屑 ContextHeader 只入 metadata（不拼正文——保 chunkRange 精确子串定位；
-		// embedding 前缀增强挂后续批，spec 偏差登记）
+		// 标题+面包屑索引前缀增强已实施（embedStep embedIndexText）——对齐 WeKnora
+		// buildKnowledgeIndexContent + EmbeddingContent 语义）
 		subs, diag := chunking.SplitWithDiagnostics(docText, splitterCfg)
 		logChunkerDiagnostics(doc, diag, splitterCfg)
 		lastDiag = diag

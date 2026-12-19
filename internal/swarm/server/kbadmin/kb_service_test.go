@@ -403,3 +403,28 @@ func TestKBService_Delete_落盘目录与上传源文件清理(t *testing.T) {
 	require.Error(t, taskErr, "task 行应删除")
 	require.Empty(t, cancelled, "completed 任务不在途不应触发取消")
 }
+
+// TestEnrichChunks_Title优先于FileName rerank passage 标题源对齐 WeKnora
+// ModelPassage 的 KnowledgeTitle（Title 空回退 FileName）——ChunkEnrich.FileName
+// 承载 passage 标题槽位，赋值优先 Doc.Title
+func TestEnrichChunks_Title优先于FileName(t *testing.T) {
+	store, err := OpenStore(filepath.Join(t.TempDir(), "kbadmin.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+	require.NoError(t, store.Doc().Create(&KBDoc{ID: "doc-t", KBID: "kb-t",
+		FileName: "esa9100.pdf", Title: "ESA9100设备手册", CreatedAt: 1, UpdatedAt: 1}))
+	require.NoError(t, store.Doc().Create(&KBDoc{ID: "doc-fb", KBID: "kb-t",
+		FileName: "fallback.pdf", CreatedAt: 1, UpdatedAt: 1}))
+	require.NoError(t, store.Chunk().CreateMeta(&KBChunkMeta{ID: "c1", DocID: "doc-t",
+		KBID: "kb-t", ChunkType: "text", Enabled: true, Revision: 1, Content: "正文"}))
+	require.NoError(t, store.Chunk().CreateMeta(&KBChunkMeta{ID: "c2", DocID: "doc-fb",
+		KBID: "kb-t", ChunkType: "text", Enabled: true, Revision: 1, Content: "正文"}))
+
+	p := chunkMetaEnrichProvider{store: store}
+	out := p.EnrichChunks(context.Background(), []string{"c1", "c2", "missing"})
+	require.Equal(t, "ESA9100设备手册", out["c1"].FileName, "Title 非空应优先")
+	require.Equal(t, "fallback.pdf", out["c2"].FileName, "Title 空应回退 FileName")
+	require.Equal(t, "正文", out["c1"].Content)
+	_, found := out["missing"]
+	require.False(t, found, "缺失 ID 不产出条目（Found false 由 enrich 层语义处理）")
+}

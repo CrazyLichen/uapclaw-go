@@ -153,3 +153,16 @@ func TestImageSourcesNote(t *testing.T) {
 		t.Fatalf("说明文字应含图片路径: %s", note)
 	}
 }
+
+// TestContextImages_正文命中不附图 2026-12-30 回退（D-KB-T-3 反转）：正文
+// chunk 命中含 kbimg:// 占位但无 image_vector 标记 → 不产生图片证据
+// （对齐 WeKnora IsImageEvidence :27-36 口径）
+func TestContextImages_正文命中不附图(t *testing.T) {
+	hits := []SearchHit{
+		{ChunkID: "t1", Text: "看图 ![x](kbimg://doc1/images/a.png)", Metadata: map[string]any{"source_type": "text"}},
+	}
+	images, positions := ContextImages(hits, MaxContextImages)
+	if len(images) != 0 || len(positions) != 0 {
+		t.Fatalf("正文命中不应产生图片证据: %v %v", images, positions)
+	}
+}

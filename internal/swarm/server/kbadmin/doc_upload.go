@@ -60,6 +60,9 @@ type DocUploadMeta struct {
 	FolderPath string `json:"folder_path,omitempty"`
 	// TagIDs 指派的库标签 ID 集（校验归属后落 kb_doc.tag_ids_json）
 	TagIDs []string `json:"tag_ids,omitempty"`
+	// Title 文档标题覆盖（URL 导入网页标题抽取链写入；空 = 跟随 FileName，
+	// 对齐 WeKnora file 上传 Title=FileName 双列同值）
+	Title string `json:"title,omitempty"`
 }
 
 // CompleteUploadWithOverride 完成上传并应用文档级解析覆盖（nil = 跟随 KB）。

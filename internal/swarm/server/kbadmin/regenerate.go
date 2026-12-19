@@ -34,7 +34,7 @@ func (s *DocService) RegenerateSummary(ctx context.Context, docID string) (*KBDo
 	if err != nil {
 		return nil, err
 	}
-	job := &ParseJob{DocID: docID, KBID: doc.KBID, docName: doc.FileName, chunks: chunks,
+	job := &ParseJob{DocID: docID, KBID: doc.KBID, docName: doc.FileName, docTitle: doc.Title, chunks: chunks,
 		Enhance: docEnhanceRuntime(doc)}
 	summary, tagsJSON, err := enhanceSummaryAndTags(ctx, client, job)
 	if err != nil {
@@ -88,7 +88,7 @@ func (s *ChunkService) GenerateQuestions(ctx context.Context, chunkID string) (*
 	}
 	// 向量半边（buildQuestionIndex 同款；env 按需组装）
 	env := &pipelineEnv{store: s.store, kbFactory: s.kbFactory, embedModel: emb}
-	job := &ParseJob{DocID: meta.DocID, KBID: meta.KBID, docName: doc.FileName, Enhance: enh}
+	job := &ParseJob{DocID: meta.DocID, KBID: meta.KBID, docName: doc.FileName, docTitle: doc.Title, Enhance: enh}
 	for seq, q := range qs {
 		if err := buildQuestionIndex(ctx, env, job, chunkID, q, seq+1); err != nil {
 			return nil, err

@@ -10,8 +10,11 @@ package kbadmin
 
 import (
 	"fmt"
+	"html"
 	"strings"
 	"time"
+
+	mctx "github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin/modelcontext"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────
@@ -36,36 +39,133 @@ const wkKBAnswerContextTemplate = "## Reference materials (source data)" + "\n" 
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 
-// RenderSearchAnswerPrompts 渲染检索测试答案 prompt 双消息。
-// language 固定「中文」（对齐 WeKnora 租户默认 zh-CN，spec §1.4）；
-// contexts 为已拼好的 [ref-N] 序列；query 为用户查询原文；
-// now 注入时间（单测可固定时钟）。
-// 渲染后校验：任一消息残留 {{ 占位符即报错（spec §1.4 防占位漏渲）。
-func RenderSearchAnswerPrompts(language, contexts, query string, now time.Time) (system, user string, err error) {
+// PrepareAnswerMessagesWithModelContext 检索答案面终态装配（WK chat_pipeline
+// prepareMessagesWithModelContext，references.go:16-110 等价）：
+// ①hits → modelcontext.SearchResult 注册（chunk/doc/kb 三级句柄）；
+// ②{{contexts}} 先以 rendered_content 中间态（buildDocumentHeader +
+// <context id>，B1 装配）填充渲染，再整体替换为 registry.ModelToolResult
+// JSON（对齐 WK references.go:104-106 的 RenderedContexts 替换语义——中间态
+// 供对拍/调试，LLM 终态只见 JSON）；③system 消息追加 ProtocolPrompt
+// （chunk://N 句柄协议 + <ref/> 引用语法，citations.go:58-71）。
+// language 固定「中文」（对齐 WK 租户默认 zh-CN，spec §1.4）；now 注入时间。
+func PrepareAnswerMessagesWithModelContext(hits []SearchHit, kbID, query string, now time.Time) (system, user string, reg *mctx.Registry, err error) {
+	reg = mctx.NewRegistry(true)
+	srs := make([]*mctx.SearchResult, 0, len(hits))
+	rows := make([]map[string]interface{}, 0, len(hits))
+	for i := range hits {
+		title := hits[i].DocTitle
+		if title == "" {
+			title = hits[i].FileName // 对齐 WK KnowledgeTitle 空回退 KnowledgeFilename
+		}
+		srs = append(srs, &mctx.SearchResult{
+			ID:                hits[i].ChunkID,
+			KnowledgeID:       hits[i].DocID,
+			KnowledgeBaseID:   kbID,
+			KnowledgeTitle:    title,
+			KnowledgeFilename: hits[i].FileName,
+			ChunkIndex:        i,
+			ChunkType:         "text",
+		})
+		// 行结构对齐 WK references.go:57-64 knowledgeRows
+		rows = append(rows, map[string]interface{}{
+			"chunk_id":        hits[i].ChunkID,
+			"knowledge_id":    hits[i].DocID,
+			"knowledge_base_id": kbID,
+			"knowledge_title": title,
+			"chunk_index":     i,
+			"chunk_type":      "text",
+			"content":         hits[i].Text,
+		})
+	}
+	reg.RegisterSearchResults(srs)
+
+	// 中间态渲染（{{contexts}} = rendered_content），随后整体替换为终态 JSON
+	// ——替换语义对齐 WK references.go:104-106（按 RenderedContexts 字面匹配）。
+	rendered := BuildSearchAnswerContext(hits)
+	user = strings.ReplaceAll(wkKBAnswerContextTemplate, "{{contexts}}", rendered)
 	weeks := []string{"星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"}
 	week := weeks[int(now.Weekday()+6)%7] // time.Weekday 以周日为 0，映射到中文周序
-
-	system = strings.ReplaceAll(wkKBAnswerSystemPrompt, "{{language}}", language)
-	user = strings.ReplaceAll(wkKBAnswerContextTemplate, "{{contexts}}", contexts)
 	user = strings.ReplaceAll(user, "{{current_time}}", now.Format("2006-01-02 15:04:05"))
 	user = strings.ReplaceAll(user, "{{current_week}}", week)
 	user = strings.ReplaceAll(user, "{{query}}", query)
+	user = strings.ReplaceAll(user, rendered, reg.ModelToolResult(&mctx.ToolResult{
+		Success: true,
+		Data: map[string]interface{}{
+			"display_type": "search_results",
+			"results":      rows,
+		},
+	}))
+
+	system = strings.ReplaceAll(wkKBAnswerSystemPrompt, "{{language}}", "中文") + reg.ProtocolPrompt()
 	if strings.Contains(system, "{{") || strings.Contains(user, "{{") {
-		return "", "", fmt.Errorf("检索答案 prompt 渲染后仍残留占位符")
+		return "", "", nil, fmt.Errorf("检索答案 prompt 渲染后仍残留占位符")
 	}
-	return system, user, nil
+	return system, user, reg, nil
 }
 
-// BuildSearchAnswerContext 检索命中 → [ref-N] 上下文文本（N 从 1 起，
-// 与响应 hits/answer_refs 顺序一致；单条格式：[ref-N]\n正文，空行分隔）。
+// buildDocumentHeader 命中文档元数据头（WeKnora into_chat_message.go:292-345
+// buildDocumentHeader 一比一）：按 DocID 去重（对应 KnowledgeID），title=
+// DocTitle 空回退 FileName（KBDoc 无独立 Title 时 DocTitle 即 FileName 回查值），
+// 双空跳过；<description> 取 Summary（对齐 WK Description=AI summary）；
+// KBDoc 无用户自定义元数据 → <metadata> 节点缺源（偏差 D-KB-T-1）；
+// html.EscapeString 转义；空集返回空串
+func buildDocumentHeader(hits []SearchHit) string {
+	type docMeta struct {
+		title       string
+		description string
+	}
+	seen := make(map[string]struct{})
+	var docs []docMeta
+	for i := range hits {
+		if hits[i].DocID == "" {
+			continue
+		}
+		if _, ok := seen[hits[i].DocID]; ok {
+			continue
+		}
+		seen[hits[i].DocID] = struct{}{}
+		title := hits[i].DocTitle
+		if title == "" {
+			title = hits[i].FileName
+		}
+		if title == "" {
+			continue
+		}
+		docs = append(docs, docMeta{title: title, description: hits[i].Summary})
+	}
+	if len(docs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<documents>\n")
+	for _, d := range docs {
+		b.WriteString("<document>\n")
+		b.WriteString(fmt.Sprintf("<title>%s</title>\n", html.EscapeString(d.title)))
+		if d.description != "" {
+			b.WriteString(fmt.Sprintf("<description>%s</description>\n", html.EscapeString(d.description)))
+		}
+		b.WriteString("</document>\n")
+	}
+	b.WriteString("</documents>")
+	return b.String()
+}
+
+// BuildSearchAnswerContext 检索命中 → LLM 上下文（WeKnora
+// into_chat_message.go:159-186 else 分支一比一：docHeader 前置 + 逐条
+// <context id="N">，"\n" 分隔；N 与 SearchAnswerRef.Ref 共用 i+1——前端
+// ref 徽标跳转映射不变）。FAQPriority 分支不移植（偏差 D-KB-T-2）；
+// passage 不内嵌图链（图片走 vision 附图，偏差 D-KB-T-3）
 func BuildSearchAnswerContext(hits []SearchHit) string {
 	var b strings.Builder
+	if header := buildDocumentHeader(hits); header != "" {
+		b.WriteString(header)
+		b.WriteString("\n")
+	}
 	for i := range hits {
-		ref := i + 1
 		if i > 0 {
-			b.WriteString("\n\n")
+			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "[ref-%d]\n%s", ref, hits[i].Text)
+		fmt.Fprintf(&b, "<context id=\"%d\">%s</context>", i+1, hits[i].Text)
 	}
 	return b.String()
 }
