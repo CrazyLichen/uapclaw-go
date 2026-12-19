@@ -73,3 +73,7 @@ type Message struct {
 	// ToolCalls 工具调用
 	ToolCalls []ToolCall
 }
+
+// WikiSourceKnowledgeID wiki 来源知识 ID（WK types 同名类型别名；sources.go
+// spaceDocumentRef 分支消费——stored refs "knowledgeID|title" 只取 ID 段）
+type WikiSourceKnowledgeID = string
