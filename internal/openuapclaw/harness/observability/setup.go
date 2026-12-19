@@ -141,7 +141,7 @@ func syncAgentObservabilityLocked() {
 	// 3. disabled 分支：先同步 trajectory runtime（Python :175-181 停止分支），
 	// 再释放本同步 demand。
 	if !wantEnabled {
-		SyncTrajectoryRuntime(trajectorySettings, "agent")
+		SyncTrajectoryRuntime(&trajectorySettings, nil, "agent")
 		if syncActive {
 			extdemand.ReleaseObservabilityDemand(runtimeKey)
 			syncActive = false
@@ -164,7 +164,7 @@ func syncAgentObservabilityLocked() {
 	}
 	// Python: :194-198 sync_trajectory_runtime(trajectory_settings, demand="agent")——
 	// 轨迹读 store 是可选扇出，file/OTLP/Langfuse exporter 不受其失败影响。
-	SyncTrajectoryRuntime(trajectorySettings, "agent")
+	SyncTrajectoryRuntime(&trajectorySettings, nil, "agent")
 	wasActive := syncActive
 	syncActive = true
 	obs.SetRootSpanFallback(ResolveRunRootSpan)
