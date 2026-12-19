@@ -322,6 +322,8 @@ func spanIdentityOfReadOnly(span sdktrace.ReadOnlySpan) ([2]string, error) {
 }
 
 // spanIsRecording recording span 是否仍在记录。Python: span.is_recording()
+// ReadOnlySpan 无 IsRecording 面：SDK recording span 额外实现（鸭子式断言）；
+// 已结束 span 由 SDK 内部实现该面，noop/自实现 span 判 false（保守不发布）。
 func spanIsRecording(span sdktrace.ReadOnlySpan) bool {
 	if rs, ok := span.(interface{ IsRecording() bool }); ok {
 		return rs.IsRecording()
@@ -512,22 +514,22 @@ func (p *SpanRecordProcessor) OnStart(_ context.Context, span sdktrace.ReadWrite
 }
 
 // PublishSnapshot 发布一份仍记录中 span 的完整当前快照。
-// Python: :415-443 publish_snapshot（span: Any——Go 以 trace.Span 收宽，
-// recording/identity 判定内联鸭子式防护对齐）
-func (p *SpanRecordProcessor) PublishSnapshot(span trace.Span, updateKind string) {
+// 入参收窄为 sdktrace.ReadOnlySpan（2026-12-19 用户裁决：显式契约优于宽接口；
+// 生产 provider 恒为 sdktrace provider，recording span 天然实现该面；
+// 非 SDK noop span 的跳过语义由调用方 asReadOnlySpan 承担）。
+// Python: :415-443 publish_snapshot
+func (p *SpanRecordProcessor) PublishSnapshot(span sdktrace.ReadOnlySpan, updateKind string) {
 	registrations := p.acquireSnapshotLeases()
 	if len(registrations) == 0 {
 		return
 	}
-	identity, err := spanIdentity(span)
+	identity, err := spanIdentityOfReadOnly(span)
 	if err != nil {
 		releaseAll(p, registrations)
 		logger.Warn(logComponent).Err(err).Msg("span_record_processor: failed to identify recording span")
 		return
 	}
-	ro, isRO := span.(sdktrace.ReadOnlySpan)
-	recording, canAsk := span.(interface{ IsRecording() bool })
-	if !isRO || (canAsk && !recording.IsRecording()) {
+	if !spanIsRecording(span) {
 		// Python: not span.is_recording() → 释放租约返回
 		for _, registration := range registrations {
 			p.releaseLease(registration)
@@ -538,7 +540,7 @@ func (p *SpanRecordProcessor) PublishSnapshot(span trace.Span, updateKind string
 	revision := p.spanRevisions[identity] + 1
 	p.spanRevisions[identity] = revision
 	p.mu.Unlock()
-	record, err := p.buildSnapshotRecord(ro, updateKind, revision)
+	record, err := p.buildSnapshotRecord(span, updateKind, revision)
 	if err != nil {
 		releaseAll(p, registrations)
 		logger.Warn(logComponent).Err(err).Msg("span_record_processor: failed to encode recording span")

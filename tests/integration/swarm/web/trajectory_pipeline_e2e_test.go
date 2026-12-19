@@ -202,6 +202,8 @@ func (s *TrajectoryPipelineE2ESuite) triggerCompactionChain(sessionID string) bo
 	agentSpan.SetAttributes(
 		attribute.String(obs.UCExecutionSubjectID, "main"),
 		attribute.String(obs.GenAIConversationID, sessionID),
+		// 路由键透传断言的标记值（经 ReadOnlySpan 读面回读）
+		attribute.String(obs.UCRunID, "e2e-run-777"),
 	)
 
 	data := &cb.ContextCallEventData{
@@ -232,7 +234,11 @@ func (s *TrajectoryPipelineE2ESuite) triggerCompactionChain(sessionID string) bo
 		for _, sp := range spans {
 			m := attributeMap(s.T(), sp["attributes"].([]any))
 			if m[obs.UCTrajectoryEventKind] == "compaction.completed" {
-				return true
+				// 路由键透传 = spanAttributesOf(parentSpan) 断言成功的直接证据：
+				// run_id 只存在于触发 agent span 上，桥经 ReadOnlySpan 读面抄写
+				if m[obs.UCRunID] == "e2e-run-777" {
+					return true
+				}
 			}
 		}
 		time.Sleep(500 * time.Millisecond)

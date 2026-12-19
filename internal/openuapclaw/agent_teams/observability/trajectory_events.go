@@ -229,6 +229,14 @@ func spanAttributesOf(span trace.Span) map[string]attribute.Value {
 	return out
 }
 
+// asReadOnlySpan trace.Span → ReadOnlySpan 断言（PublishSnapshot 收窄后的
+// 调用方转换面）；非本 SDK recording span（noop/自实现）返回 nil，
+// 对齐 Python NonRecordingSpan 不可发布语义。
+func asReadOnlySpan(span trace.Span) sdktrace.ReadOnlySpan {
+	ro, _ := span.(sdktrace.ReadOnlySpan)
+	return ro
+}
+
 // stringValueOf 取路由属性中的字符串值（非字符串键返回空串）。
 // Python: parent_span.attributes.get(key) 的取值语义
 func stringValueOf(value attribute.Value) string {
