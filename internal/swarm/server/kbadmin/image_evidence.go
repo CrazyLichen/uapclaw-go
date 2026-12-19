@@ -17,7 +17,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -137,17 +136,10 @@ func ContextImages(hits []SearchHit, maxImages int) ([]ContextImage, []int) {
 	var positions []int
 	for i := range hits {
 		CaptureImageEvidence(&hits[i])
-		// 2026-12-15 扩展（spec 偏差：本仓无多模态 embedder、image_vector 腿
-		// 恒缺——WK vision 看图依赖 image_vector 命中路径，本仓正文命中即图片
-		// 证据等价物）：从命中正文内联的 kbimg:// 占位解析图片证据，与冻结的
-		// MatchedImages 合并（同 (kb,path) 去重、保持命中顺序）
-		for _, ref := range extractKbimgRefs(hits[i].Text) {
-			hits[i].MatchedImages = append(hits[i].MatchedImages, MatchedImage{
-				ChunkID: hits[i].ChunkID,
-				KBID:    hits[i].MetadataKBID(),
-				Path:    ref,
-			})
-		}
+		// 2026-12-30 用户拍板回退 2026-12-15「正文 kbimg:// 占位即图片证据」
+		// 扩展（偏差 D-KB-T-3 反转）：对齐 WeKnora IsImageEvidence 口径——仅
+		// image_vector 型命中/合并替身产生图片证据；本仓无多模态 embedder 时
+		// 附图路径不触发，vision 看图待 image_vector 腿建立后恢复。
 		for _, m := range hits[i].MatchedImages {
 			k := key{m.KBID, m.Path}
 			if seen[k] {
@@ -227,17 +219,3 @@ func answerModelSupportsVision(client *llm.Model) bool {
 	return *client.ClientConfig.SupportsVision
 }
 
-// kbimgRefRe 正文内联占位提取（kbimg:// 到首个右括号；markdown 图片语法限定）
-var kbimgRefRe = regexp.MustCompile(`kbimg://[^)\s]+`)
-
-// extractKbimgRefs 从命中正文提取 kbimg:// 相对路径集（保持出现顺序）
-func extractKbimgRefs(text string) []string {
-	if !strings.Contains(text, "kbimg://") {
-		return nil
-	}
-	out := make([]string, 0, 2)
-	for _, m := range kbimgRefRe.FindAllString(text, -1) {
-		out = append(out, strings.TrimPrefix(m, "kbimg://"))
-	}
-	return out
-}
