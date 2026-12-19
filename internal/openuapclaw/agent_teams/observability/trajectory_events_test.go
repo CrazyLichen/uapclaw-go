@@ -115,3 +115,29 @@ func TestEmitContextWindowCommit_基线与事件属性(t *testing.T) {
 		t.Fatal("父 span 已结束应返回 nil")
 	}
 }
+
+// TestCorrelationAttrs_关联键字符串化 关联键按 Python str(value) 恒为字符串。
+// Python: trajectory_events.py:155-158
+func TestCorrelationAttrs_关联键字符串化(t *testing.T) {
+	in := map[string]attribute.Value{
+		UCTurnID:    attribute.Int64Value(3),
+		UCStepID:    attribute.StringValue("s-1"),
+		UCRequestID: attribute.BoolValue(true),
+		"other.key": attribute.StringValue("ignored"),
+	}
+	out := correlationAttrs(in)
+	if len(out) != 3 {
+		t.Fatalf("应透传 3 条关联键，实际 %d：%v", len(out), out)
+	}
+	for _, kv := range out {
+		if kv.Value.Type() != attribute.STRING {
+			t.Fatalf("关联键 %s 应为字符串，实际 %s", kv.Key, kv.Value.Type())
+		}
+	}
+	if got := out[0].Value.AsString(); got != "3" {
+		t.Fatalf("int 关联键应字符串化为 \"3\"，实际 %q", got)
+	}
+	if got := out[2].Value.AsString(); got != "True" {
+		t.Fatalf("bool 关联键应 Python str 化为 \"True\"，实际 %q", got)
+	}
+}

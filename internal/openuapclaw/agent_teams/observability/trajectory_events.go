@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -139,11 +140,9 @@ func RecordNativeTrajectoryLogEvent(
 		attribute.Int64(UCTrajectoryRecordedAtUnixNano, recordedAt),
 		attribute.String(UCTrajectoryPayload, string(payloadJSON)),
 	}
-	// 关联键透传（Python: trajectory_events.py:150-156）
-	for _, key := range []string{UCTurnID, UCStepID, UCRequestID} {
-		if value, ok := parentAttributes[key]; ok && !routingValueEmpty(value) {
-			attrs = append(attrs, attribute.KeyValue{Key: attribute.Key(key), Value: value})
-		}
+	// 关联键透传（Python: trajectory_events.py:150-156，str(value) 恒字符串化）
+	for _, kv := range correlationAttrs(parentAttributes) {
+		attrs = append(attrs, kv)
 	}
 	parentSpan.AddEvent(eventKind, trace.WithAttributes(attrs...), trace.WithTimestamp(time.Unix(0, recordedAt)))
 	return true
@@ -229,6 +228,40 @@ func stringValueOf(value attribute.Value) string {
 // （Python: value not in (None, "")，布尔 false 不属空值，照旧透传）。
 func routingValueEmpty(value attribute.Value) bool {
 	return value.Type() == attribute.STRING && value.AsString() == ""
+}
+
+// correlationAttrs log 事件的关联键透传：Python str(value) 恒字符串化
+// （trajectory_events.py:155-158），Go 按类型转字符串等价。
+// Python: correlation_key in (OJ_TURN_ID, OJ_STEP_ID, OJ_REQUEST_ID)
+func correlationAttrs(parentAttributes map[string]attribute.Value) []attribute.KeyValue {
+	var out []attribute.KeyValue
+	for _, key := range []string{UCTurnID, UCStepID, UCRequestID} {
+		value, ok := parentAttributes[key]
+		if !ok || routingValueEmpty(value) {
+			continue
+		}
+		out = append(out, attribute.KeyValue{Key: attribute.Key(key), Value: attribute.StringValue(pythonStrOf(value))})
+	}
+	return out
+}
+
+// pythonStrOf 以 Python str() 语义取属性字符串（int/float 十进制，bool 首字母大写）
+func pythonStrOf(value attribute.Value) string {
+	switch value.Type() {
+	case attribute.STRING:
+		return value.AsString()
+	case attribute.INT64:
+		return strconv.FormatInt(value.AsInt64(), 10)
+	case attribute.FLOAT64:
+		return strconv.FormatFloat(value.AsFloat64(), 'g', -1, 64)
+	case attribute.BOOL:
+		if value.AsBool() {
+			return "True"
+		}
+		return "False"
+	default:
+		return value.Emit()
+	}
 }
 
 // requireKnownEventKind 事件类别闭集门卫：读者把事件类别集当作闭集处理，
