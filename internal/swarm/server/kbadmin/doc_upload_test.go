@@ -96,12 +96,12 @@ func TestDocUpload_KB不存在(t *testing.T) {
 	require.Equal(t, ErrCodeKBNotFound, resp.Payload["error_code"])
 }
 
-// TestDocUpload_超限拒绝 测试超 50MiB 返回 FILE_TOO_LARGE
+// TestDocUpload_超限拒绝 测试超默认上限（256MiB，2026-12-16 拍板）返回 FILE_TOO_LARGE
 func TestDocUpload_超限拒绝(t *testing.T) {
 	d := newTestDomainWithUpload(t)
 	resp := HandleKBRequest(d, &schema.AgentRequest{
 		RequestID: "r1", ReqMethod: schema.ReqMethodKBDocUpload,
-		Params: []byte(`{"kb_id":"kb1","file_name":"big.bin","size":52428801,"file_hash":""}`),
+		Params: []byte(`{"kb_id":"kb1","file_name":"big.bin","size":268435457,"file_hash":""}`),
 	})
 	require.False(t, resp.OK)
 	require.Equal(t, "FILE_TOO_LARGE", resp.Payload["error_code"])

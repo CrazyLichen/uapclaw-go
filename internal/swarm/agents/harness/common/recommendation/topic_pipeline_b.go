@@ -551,6 +551,8 @@ func DefaultV6SourceClassifier(targetURL, _ string) SourceAssessment {
 	return SourceAssessment{Kind: kind, Publisher: publisher}
 }
 
+// NormalizeNewsQuery 归一化新闻检索 query：剔除版本号/日期类噪声 token，
+// 只保留有效检索词。
 func NormalizeNewsQuery(query string) string {
 	var tokens []string
 	for _, token := range strings.Fields(query) {

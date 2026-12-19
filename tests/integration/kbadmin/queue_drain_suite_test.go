@@ -200,6 +200,63 @@ func (s *KBQueueDrainSuite) TestRestart_队列续跑与数据可检索() {
 		"重启后已完成文档应可检索命中")
 }
 
+// TestUpload100MB_默认上限内可用 真实 100MiB 文件上传全链（2026-12-16 默认上限
+// 50→256MiB 后用户实测诉求）：100MiB > 旧默认 50MiB、< 新默认 256MiB——验证
+// 默认配置下大文件分帧上传 + sha256 复算收尾可用（上传走 file.upload_chunk
+// 分帧，单帧 4MiB 远小于 150MiB WS 帧上限）。收尾后取消解析任务（本用例验证
+// 上传半链，不做全量 embedding）。
+func (s *KBQueueDrainSuite) TestUpload100MB_默认上限内可用() {
+	const size = 100 << 20 // 100MiB
+	data := make([]byte, size)
+	// 填充可重复文本避免全零（sha256 任意内容均可，但保持与真实文件形态接近）
+	for i := 0; i < len(data); i += len("upload-100mb-payload\n") {
+		copy(data[i:], "upload-100mb-payload\n")
+	}
+
+	rid := s.env.Send("kb.doc.upload", map[string]any{
+		"kb_id": "it-queue-kb", "file_name": "big-100mb.txt",
+		"size": size, "file_hash": kbSha256Hex(data),
+	}, "", false)
+	resp := s.env.AwaitUnary(rid)
+	s.Require().True(resp.OK, "100MiB 文件 upload 发起应成功（默认 256MiB 内）: %v", resp.Payload)
+	upload := resp.Payload["upload"].(map[string]any)
+	uploadID := upload["upload_id"].(string)
+	resolved := upload["resolved_path"].(string)
+
+	// 4MiB 分帧上传（25 帧）
+	const frame = 4 << 20
+	for off := 0; off < size; off += frame {
+		end := off + frame
+		if end > size {
+			end = size
+		}
+		final := end >= size
+		rid = s.env.Send("file.upload_chunk", map[string]any{
+			"upload_id": uploadID, "resolved_path": resolved,
+			"target_rel_path": "kb_queue_tmp/big-100mb.txt",
+			"data":            kbB64(data[off:end]), "final": final,
+		}, "", false)
+		resp = s.env.AwaitUnary(rid)
+		s.Require().True(resp.OK, "分帧 %d 落盘失败: %v", off, resp.Payload)
+	}
+
+	// 收尾：sha256 复算一致
+	rid = s.env.Send("kb.file.upload_complete", map[string]any{"upload_id": uploadID}, "", false)
+	resp = s.env.AwaitUnary(rid)
+	s.Require().True(resp.OK, "upload_complete 应成功: %v", resp.Payload)
+
+	// 落盘体积核对（真实文件 100MiB）
+	fi, err := os.Stat(resolved)
+	s.Require().NoError(err)
+	s.Require().Equal(int64(size), fi.Size(), "落盘文件应 100MiB")
+
+	// 取消解析（上传半链验证边界；终态 cancelled 即可）
+	task := s.queueTaskByDoc("it-queue-kb", "big-100mb.txt")
+	rid = s.env.Send("kb.doc.cancel_parse", map[string]any{"task_id": task["id"].(string)}, "", false)
+	resp = s.env.AwaitUnary(rid)
+	s.Require().True(resp.OK, "cancel_parse 应成功: %v", resp.Payload)
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
 // uploadBatch 连续上传 batch 份文档并触发 upload_complete 建任务，返回任务 ID 列表。

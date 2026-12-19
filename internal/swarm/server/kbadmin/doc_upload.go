@@ -32,7 +32,7 @@ func (s *DocService) InitUpload(kbID, fileName string, totalSize int64, expected
 	if err != nil {
 		return nil, ErrKBNotFound
 	}
-	// D-30-5-1 收口：上限按 KB config 可调（无配置回退固定 50MiB）
+	// D-30-5-1 收口：上限按 KB config 可调（无配置回退 defaultMaxFileMB=256，2026-12-16 拍板偏离 WeKnora 50 口径）
 	cfg := ParseKBConfig(kb.ConfigJSON)
 	return s.uploads.InitUpload(kbID, fileName, totalSize, expectedHash,
 		int64(cfg.MaxFileMB)*1024*1024)

@@ -1120,8 +1120,8 @@ func (r *RuntimePromptRail) agentModelOf(cbc *agentinterfaces.AgentCallbackConte
 //
 // Python: _agent_model_name (runtime_prompt_rail.py:346-360)——三级回退：
 // model.model_config → config.model_config_obj → config.model_name。
-// Model calls run on the inner ReActAgent; before_invoke can run on the
-// outer DeepAgent, whose config holds the same Model directly.
+// 模型调用发生在内层 ReActAgent；before_invoke 可能运行在外层 DeepAgent 上，
+// 其 config 直接持有同一个 Model。
 func (r *RuntimePromptRail) agentModelName(cbc *agentinterfaces.AgentCallbackContext) string {
 	model, config := r.agentModelOf(cbc)
 	// 1) 活模型的请求配置

@@ -21,14 +21,19 @@ var _ ChunkEditor = (*ChromaBleveIndexer)(nil)
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
-// newChunkOpsStore 测试用组合存储（对齐 kbadmin factory CreateCollection 同构参数）
+// newChunkOpsStore 测试用组合存储（对齐 kbadmin factory CreateCollection 同构参数）。
+// 默认 collection 即 chunks 库（kb_<x>_chunks 命名约定）：88e34c150 起
+// BuildIndex 的 collection 切换改 Scoped（defer 恢复原名），共享 store 不再
+// 把切走状态泄漏给后续 chunk 级操作——chunk 级操作读写的正是 store 初始化
+// 时的默认 collection，与 kb_service 写/读/删三链统一 KBChunkCollectionName
+// 的跨进程对称语义一致。
 func newChunkOpsStore(t *testing.T) *vs.ChromaBleveStore {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := vs.NewChromaBleveStore(
 		common.VectorStoreConfig{
-			CollectionName: "kb_cetest", DistanceMetric: common.DistanceMetricCosine,
-			StoreProvider: common.StoreTypeChroma, DatabaseName: "kb_cetest",
+			CollectionName: "kb_cetest_chunks", DistanceMetric: common.DistanceMetricCosine,
+			StoreProvider: common.StoreTypeChroma, DatabaseName: "kb_cetest_chunks",
 		},
 		filepath.Join(dir, "chroma"), filepath.Join(dir, "bleve"),
 		"content", vector_fields.NewDefaultChromaVectorField(),
@@ -84,7 +89,7 @@ func TestChunkEditor_哨兵错误语义(t *testing.T) {
 func TestGetDeleteChunk_真链(t *testing.T) {
 	idx := NewChromaBleveIndexer(newChunkOpsStore(t))
 	ctx := context.Background()
-	indexName := "kb_test_chunks"
+	indexName := "kb_cetest_chunks"
 	seedChunkOps(t, idx, "ck1", "原始正文")
 
 	got, err := idx.GetChunk(ctx, indexName, "ck1")
@@ -111,7 +116,7 @@ func TestGetChunk_缺席(t *testing.T) {
 func TestUpdateChunk_真链(t *testing.T) {
 	idx := NewChromaBleveIndexer(newChunkOpsStore(t))
 	ctx := context.Background()
-	indexName := "kb_test_chunks"
+	indexName := "kb_cetest_chunks"
 	seedChunkOps(t, idx, "ck2", "旧文")
 
 	ok, err := idx.UpdateChunk(ctx, indexName, "ck2", "新正文", &fakeChunkEmbed{})
@@ -128,7 +133,7 @@ func TestUpdateChunk_真链(t *testing.T) {
 func TestSetChunkEnabled_真链(t *testing.T) {
 	idx := NewChromaBleveIndexer(newChunkOpsStore(t))
 	ctx := context.Background()
-	indexName := "kb_test_chunks"
+	indexName := "kb_cetest_chunks"
 	seedChunkOps(t, idx, "ck3", "启停正文")
 
 	ok, err := idx.SetChunkEnabled(ctx, indexName, "ck3", false, &fakeChunkEmbed{})

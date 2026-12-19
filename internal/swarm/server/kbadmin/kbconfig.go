@@ -199,10 +199,13 @@ type EmbeddingEndpointConfig struct {
 type ParseOption func(*parseOptions)
 
 // ──────────────────────────── 常量 ────────────────────────────
-// 默认值常量（spec §1：上限无配置回退 50MiB；chunker 默认对齐 13.x 文本切分基线）
+// 默认值常量（spec §1：上限无配置回退 256MiB——2026-12-16 用户拍板有意偏离
+// WeKnora MAX_FILE_SIZE_MB=50 出厂口径（对齐其 MAX_SKILL_BUNDLE_SIZE_MB=256），
+// WeKnora 上限为部署期 env 可调、本侧为 KB config max_file_mb 库级可调；
+// chunker 默认对齐 13.x 文本切分基线）
 const (
 	// defaultMaxFileMB 默认单文件上限（MB）
-	defaultMaxFileMB = 50
+	defaultMaxFileMB = 256
 	// defaultChunkerType 默认切分策略（31.5b WeKnora 对齐：auto=文档画像自适应，
 	// 合法值 auto/heading/heuristic/recursive/legacy；旧值 text/char 兼容映射 legacy）
 	defaultChunkerType = "auto"

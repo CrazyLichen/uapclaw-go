@@ -39,7 +39,7 @@ type UploadStore struct {
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
-// MaxFileBytes KB 单文件字节上限（30.5 固定 50MiB；KB config 可调 ⤵️30.2，D-30-5-1）
+// MaxFileBytes KB 单文件字节上限（默认 256MiB，2026-12-16 拍板；KB config max_file_mb 可调，D-30-5-1）
 const MaxFileBytes = attachments.MaxFileBytes
 
 // uploadTTLDefault 槽位默认存活时长（超时未 complete 视为泄漏，自动清理）
@@ -67,7 +67,7 @@ func NewUploadStore(root string) *UploadStore {
 
 // InitUpload 登记槽位：超限拒绝 → 建落盘目录 → 认领去重路径。
 // maxBytes 可选传入 KB config 上限（D-30-5-1：编排层读 config 后传入；
-// 缺省回退 MaxFileBytes 固定 50MiB）。
+// 缺省回退 defaultMaxFileMB=256）。
 func (s *UploadStore) InitUpload(kbID, fileName string, totalSize int64, expectedHash string, maxBytes ...int64) (*UploadSlot, error) {
 	limit := int64(MaxFileBytes)
 	if len(maxBytes) > 0 && maxBytes[0] > 0 {

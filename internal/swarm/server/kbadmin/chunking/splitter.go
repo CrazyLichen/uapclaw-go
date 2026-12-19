@@ -274,6 +274,8 @@ func SplitTextParentChild(text string, parentCfg, childCfg SplitterConfig) Paren
 	return ParentChildResult{Parents: newParents, Children: children}
 }
 
+// ExtractImageRefs 从文本中提取图片引用（含 markdown 链接式图片），
+// 返回解析出的图片引用列表。
 func ExtractImageRefs(text string) []ImageRef {
 	text = UnwrapLinkedImages(text)
 	matches := imageRefPattern.FindAllStringSubmatchIndex(text, -1)

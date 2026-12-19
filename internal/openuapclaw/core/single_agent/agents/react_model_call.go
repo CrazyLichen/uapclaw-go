@@ -624,8 +624,8 @@ func (a *ReActAgent) callLLMStream(
 	var perfMetrics map[string]any
 	if um := finalMsg.UsageMetadata; um != nil {
 		// 精度口径对齐 Python：time.monotonic() 浮点秒（ns 级）——差值用
-	// Sub().Seconds() 计算，不做 Microseconds() 截断（D-22.5-2 回收）。
-	callLatencyMs := time.Since(callStartTime).Seconds() * 1000
+		// Sub().Seconds() 计算，不做 Microseconds() 截断（D-22.5-2 回收）。
+		callLatencyMs := time.Since(callStartTime).Seconds() * 1000
 		perfMetrics = map[string]any{
 			"total_latency_ms": math.Round(callLatencyMs*100) / 100,
 		}
@@ -640,8 +640,8 @@ func (a *ReActAgent) callLLMStream(
 		totalLatSec := math.Round(callLatencyMs/1000*1e6) / 1e6
 		um.TotalLatency = totalLatSec
 		if !callFirstTokenTime.IsZero() && !callLastTokenTime.IsZero() && um.OutputTokens > 1 {
-			tpotMs := math.Round(callLastTokenTime.Sub(callFirstTokenTime).Seconds() * 1000 /
-				float64(um.OutputTokens-1) * 100) / 100
+			tpotMs := math.Round(callLastTokenTime.Sub(callFirstTokenTime).Seconds()*1000/
+				float64(um.OutputTokens-1)*100) / 100
 			perfMetrics["tpot_ms"] = tpotMs
 			um.InterTokenLatencyMs = &tpotMs
 		}
