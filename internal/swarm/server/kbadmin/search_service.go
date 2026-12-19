@@ -64,17 +64,17 @@ type SearchTestRequest struct {
 // SearchTestResult kb.search.test 响应（2026-12-05 spec §1.5）：
 // hits 既有契约不变；answer/answer_refs 仅 WithAnswer 且调用成功时存在。
 type SearchTestResult struct {
-	// Hits 检索命中（顺序即 [ref-N] 序号序，N 从 1 起）
+	// Hits 检索命中（顺序即 <context id=N> 序号序，N 从 1 起）
 	Hits []SearchHit `json:"hits"`
 	// Answer LLM 答案原文（未开启答案渲染时为空）
 	Answer string `json:"answer,omitempty"`
-	// AnswerRefs 引用清单（与上下文 [ref-N] 一一对应，前端据此跳转）
+	// AnswerRefs 引用清单（与上下文 <context id=N> 一一对应，前端据此跳转）
 	AnswerRefs []SearchAnswerRef `json:"answer_refs,omitempty"`
 }
 
 // SearchAnswerRef 答案引用条目
 type SearchAnswerRef struct {
-	// Ref 引用序号（context 中 [ref-N]）
+	// Ref 引用序号（context 中 <context id=N>）
 	Ref int `json:"ref"`
 	// ChunkID 来源分块
 	ChunkID string `json:"chunk_id"`

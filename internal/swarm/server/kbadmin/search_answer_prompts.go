@@ -10,6 +10,7 @@ package kbadmin
 
 import (
 	"fmt"
+	"html"
 	"strings"
 	"time"
 )
@@ -38,7 +39,7 @@ const wkKBAnswerContextTemplate = "## Reference materials (source data)" + "\n" 
 
 // RenderSearchAnswerPrompts 渲染检索测试答案 prompt 双消息。
 // language 固定「中文」（对齐 WeKnora 租户默认 zh-CN，spec §1.4）；
-// contexts 为已拼好的 [ref-N] 序列；query 为用户查询原文；
+// contexts 为已拼好的 <documents> 头 + <context id=N> 序列；query 为用户查询原文；
 // now 注入时间（单测可固定时钟）。
 // 渲染后校验：任一消息残留 {{ 占位符即报错（spec §1.4 防占位漏渲）。
 func RenderSearchAnswerPrompts(language, contexts, query string, now time.Time) (system, user string, err error) {
@@ -56,16 +57,69 @@ func RenderSearchAnswerPrompts(language, contexts, query string, now time.Time) 
 	return system, user, nil
 }
 
-// BuildSearchAnswerContext 检索命中 → [ref-N] 上下文文本（N 从 1 起，
-// 与响应 hits/answer_refs 顺序一致；单条格式：[ref-N]\n正文，空行分隔）。
+// buildDocumentHeader 命中文档元数据头（WeKnora into_chat_message.go:292-345
+// buildDocumentHeader 一比一）：按 DocID 去重（对应 KnowledgeID），title=
+// DocTitle 空回退 FileName（KBDoc 无独立 Title 时 DocTitle 即 FileName 回查值），
+// 双空跳过；<description> 取 Summary（对齐 WK Description=AI summary）；
+// KBDoc 无用户自定义元数据 → <metadata> 节点缺源（偏差 D-KB-T-1）；
+// html.EscapeString 转义；空集返回空串
+func buildDocumentHeader(hits []SearchHit) string {
+	type docMeta struct {
+		title       string
+		description string
+	}
+	seen := make(map[string]struct{})
+	var docs []docMeta
+	for i := range hits {
+		if hits[i].DocID == "" {
+			continue
+		}
+		if _, ok := seen[hits[i].DocID]; ok {
+			continue
+		}
+		seen[hits[i].DocID] = struct{}{}
+		title := hits[i].DocTitle
+		if title == "" {
+			title = hits[i].FileName
+		}
+		if title == "" {
+			continue
+		}
+		docs = append(docs, docMeta{title: title, description: hits[i].Summary})
+	}
+	if len(docs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<documents>\n")
+	for _, d := range docs {
+		b.WriteString("<document>\n")
+		b.WriteString(fmt.Sprintf("<title>%s</title>\n", html.EscapeString(d.title)))
+		if d.description != "" {
+			b.WriteString(fmt.Sprintf("<description>%s</description>\n", html.EscapeString(d.description)))
+		}
+		b.WriteString("</document>\n")
+	}
+	b.WriteString("</documents>")
+	return b.String()
+}
+
+// BuildSearchAnswerContext 检索命中 → LLM 上下文（WeKnora
+// into_chat_message.go:159-186 else 分支一比一：docHeader 前置 + 逐条
+// <context id="N">，"\n" 分隔；N 与 SearchAnswerRef.Ref 共用 i+1——前端
+// ref 徽标跳转映射不变）。FAQPriority 分支不移植（偏差 D-KB-T-2）；
+// passage 不内嵌图链（图片走 vision 附图，偏差 D-KB-T-3）
 func BuildSearchAnswerContext(hits []SearchHit) string {
 	var b strings.Builder
+	if header := buildDocumentHeader(hits); header != "" {
+		b.WriteString(header)
+		b.WriteString("\n")
+	}
 	for i := range hits {
-		ref := i + 1
 		if i > 0 {
-			b.WriteString("\n\n")
+			b.WriteString("\n")
 		}
-		fmt.Fprintf(&b, "[ref-%d]\n%s", ref, hits[i].Text)
+		fmt.Fprintf(&b, "<context id=\"%d\">%s</context>", i+1, hits[i].Text)
 	}
 	return b.String()
 }

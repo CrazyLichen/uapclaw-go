@@ -12,12 +12,12 @@ import (
 // TestRenderSearchAnswerPrompts_占位符全量渲染 五个占位符均渲染为真实值、无残留
 func TestRenderSearchAnswerPrompts_占位符全量渲染(t *testing.T) {
 	now := time.Date(2026, 12, 5, 10, 30, 0, 0, time.Local)
-	system, user, err := RenderSearchAnswerPrompts("中文", "[ref-1]\n正文", "退款流程", now)
+	system, user, err := RenderSearchAnswerPrompts("中文", "<context id=\"1\">正文</context>", "退款流程", now)
 	require.NoError(t, err)
 	require.NotContains(t, system, "{{")
 	require.NotContains(t, user, "{{")
 	require.Contains(t, system, "Default response language: 中文")
-	require.Contains(t, user, "[ref-1]\n正文")
+	require.Contains(t, user, "<context id=\"1\">正文</context>")
 	require.Contains(t, user, "2026-12-05 10:30:00")
 	require.Contains(t, user, "星期") // 中文星期
 	require.Contains(t, user, "退款流程")
@@ -37,11 +37,51 @@ func TestRenderSearchAnswerPrompts_占位漏渲报错(t *testing.T) {
 	require.ErrorContains(t, err, "占位符")
 }
 
-// TestBuildSearchAnswerContext 序号从 1 起与 hits 对齐、空行分隔
+// TestBuildDocumentHeader 对齐 WeKnora into_chat_message.go:292-345：
+// DocID 去重 / Title 空回退 FileName / 双空跳过 / html 转义 / 空集返回空串
+func TestBuildDocumentHeader(t *testing.T) {
+	hits := []SearchHit{
+		{DocID: "d1", DocTitle: "ESA9100手册", Summary: "设备规程", Text: "a"},
+		{DocID: "d1", Text: "b"},                            // 同文档第二命中 → 去重
+		{DocID: "d2", FileName: "fallback.pdf", Text: "c"},  // Title 空 → FileName
+		{DocID: "", Text: "d"},                              // 无 DocID → 跳过
+		{DocID: "d3", Text: "e"},                            // Title/FileName 双空 → 跳过
+	}
+	got := buildDocumentHeader(hits)
+	want := "<documents>\n" +
+		"<document>\n" +
+		"<title>ESA9100手册</title>\n" +
+		"<description>设备规程</description>\n" +
+		"</document>\n" +
+		"<document>\n" +
+		"<title>fallback.pdf</title>\n" +
+		"</document>\n" +
+		"</documents>"
+	require.Equal(t, want, got)
+	require.Empty(t, buildDocumentHeader(nil))
+	// html 转义（对齐 WK html.EscapeString）
+	esc := buildDocumentHeader([]SearchHit{{DocID: "d", DocTitle: "a<b&c"}})
+	require.Contains(t, esc, "a&lt;b&amp;c")
+}
+
+// TestBuildSearchAnswerContext_contextID 装配顺序对齐 into_chat_message.go:159-186
+// else 分支：docHeader 前置 + <context id="N"> 逐条 "\n" 分隔；序号与
+// SearchAnswerRef.Ref 共用 i+1（前端 ref 徽标跳转映射不变）
 func TestBuildSearchAnswerContext(t *testing.T) {
-	hits := []SearchHit{{Text: "甲"}, {Text: "乙"}}
-	ctx := BuildSearchAnswerContext(hits)
-	require.Equal(t, "[ref-1]\n甲\n\n[ref-2]\n乙", ctx)
+	hits := []SearchHit{
+		{DocID: "d1", DocTitle: "ESA9100手册", Text: "正文一"},
+		{DocID: "d1", Text: "正文二"},
+	}
+	got := BuildSearchAnswerContext(hits)
+	want := "<documents>\n<document>\n<title>ESA9100手册</title>\n</document>\n</documents>\n" +
+		"<context id=\"1\">正文一</context>\n" +
+		"<context id=\"2\">正文二</context>"
+	require.Equal(t, want, got)
+	// 旧 [ref-N] 拼法已删除（规则 8 锚点）
+	require.NotContains(t, got, "[ref-")
+	// 无 DocID 命中：无 documents 头，纯 <context id> 序列
+	plain := BuildSearchAnswerContext([]SearchHit{{Text: "甲"}, {Text: "乙"}})
+	require.Equal(t, "<context id=\"1\">甲</context>\n<context id=\"2\">乙</context>", plain)
 }
 
 // TestEffectiveRerankOverride 开关与覆盖段合成优先级
