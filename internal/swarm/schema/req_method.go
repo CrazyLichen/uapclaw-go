@@ -167,6 +167,29 @@ const (
 	// Python: message.py:59 PROMPT_SUGGESTION_CANCEL = "prompt_suggestion.cancel"
 	ReqMethodPromptSuggestionCancel ReqMethod = "prompt_suggestion.cancel"
 
+	// ─── 轨迹查询（22.7；Python: message.py:68-77 _ensure_req_method 注册）───
+
+	// ReqMethodTrajectorySubjectsList 列执行主体
+	ReqMethodTrajectorySubjectsList ReqMethod = "trajectory.subjects.list"
+	// ReqMethodTrajectoryStreamFramesGet 取流帧页
+	ReqMethodTrajectoryStreamFramesGet ReqMethod = "trajectory.stream_frames.get"
+	// ReqMethodTrajectorySequencesGet 解析内容寻址链
+	ReqMethodTrajectorySequencesGet ReqMethod = "trajectory.sequences.get"
+	// ReqMethodTrajectoryCheckpointsGet 取 retention checkpoint
+	ReqMethodTrajectoryCheckpointsGet ReqMethod = "trajectory.checkpoints.get"
+	// ReqMethodTrajectoryUsageGet 取会话累计用量
+	ReqMethodTrajectoryUsageGet ReqMethod = "trajectory.usage.get"
+	// ReqMethodTrajectorySubjectGet 取一个主体的详情页
+	ReqMethodTrajectorySubjectGet ReqMethod = "trajectory.subject.get"
+	// ReqMethodTrajectoryRawGet 取原始记录字节
+	ReqMethodTrajectoryRawGet ReqMethod = "trajectory.raw.get"
+	// ReqMethodTrajectoryArchiveOpen 开启 zip 导出
+	ReqMethodTrajectoryArchiveOpen ReqMethod = "trajectory.archive.open"
+	// ReqMethodTrajectoryBlobRead 分块读导出 blob
+	ReqMethodTrajectoryBlobRead ReqMethod = "trajectory.blob.read"
+	// ReqMethodTrajectoryBlobClose 关闭导出 blob
+	ReqMethodTrajectoryBlobClose ReqMethod = "trajectory.blob.close"
+
 	// ─── 模型目录（23.4d）───
 	// wire 名逐字对齐上游注册名（app_web_handlers.py:5629-5660 与 vendors.* :5677-5678）。
 

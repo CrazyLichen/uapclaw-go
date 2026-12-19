@@ -598,6 +598,17 @@ func RegisterWebHandlers(bind *WebHandlersBindParams) *WebChannel {
 		wc.registerMethod(ms, sessionProxyForward(wc, agentClient, ms), false)
 	}
 
+	// ─── 轨迹查询 trajectory.* 方法族（22.7，全 WS 拍板：gateway 薄转发 E2A，
+	// 业务在 AgentServer handleTrajectoryRequest；blob.read/close 为无会话
+	// 分块搬运，同样转发）───
+	for _, m := range schema.AllReqMethods() {
+		ms := string(m)
+		if !strings.HasPrefix(ms, "trajectory.") {
+			continue
+		}
+		wc.registerMethod(ms, configForwardToAgent(wc, agentClient, ms), false)
+	}
+
 	// ─── session 薄代理（B1b-7） ───
 	// Python: app_web_handlers.py:5692-5693（两个都是 proxy_unary_request 薄代理）
 	wc.registerMethod("session.rename", sessionProxyForward(wc, agentClient, "session.rename"), false)

@@ -254,6 +254,18 @@ func (s *AgentServer) handleMessage(ctx context.Context, envelope *e2a.E2AEnvelo
 		resp, err = s.handleRecommendation(ctx, request)
 	case schema.ReqMethodPromptSuggestionCancel:
 		resp, err = s.handlePromptSuggestionCancel(ctx, request)
+	// 轨迹查询（22.7）
+	case schema.ReqMethodTrajectorySubjectsList,
+		schema.ReqMethodTrajectoryStreamFramesGet,
+		schema.ReqMethodTrajectorySequencesGet,
+		schema.ReqMethodTrajectoryCheckpointsGet,
+		schema.ReqMethodTrajectoryUsageGet,
+		schema.ReqMethodTrajectorySubjectGet,
+		schema.ReqMethodTrajectoryRawGet,
+		schema.ReqMethodTrajectoryArchiveOpen,
+		schema.ReqMethodTrajectoryBlobRead,
+		schema.ReqMethodTrajectoryBlobClose:
+		resp, err = s.handleTrajectoryRequest(ctx, request)
 	// 团队
 	case schema.ReqMethodTeamDelete:
 		resp, err = s.handleTeamDelete(ctx, request)
