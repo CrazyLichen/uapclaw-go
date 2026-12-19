@@ -15,6 +15,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/recommendation"
+	trajstore "github.com/uapclaw/uapclaw-go/internal/swarm/observability/store"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/agents/harness/common/sessionops"
 	modelcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	swruntime "github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
@@ -43,9 +44,9 @@ type planControllerAdapter struct {
 // sessionOpsAdapter 把 session 包的函数适配到 provisioner 的窄接口。
 type sessionOpsAdapter struct{}
 
-// noopTrajectoryHook 轨迹删除钩子桩。
-// spec §10 R-8：等领域二十二（可观测性与 Trajectory v2）落地后回填。
-type noopTrajectoryHook struct{}
+// lifecycleTrajectoryHook 轨迹删除钩子真实现，接全局 Session 删除生命周期。
+// 回填 22.1 R-8（22.7 归档 v2 落地）。Python: session_delete.py 三个函数。
+type lifecycleTrajectoryHook struct{}
 
 // noopTeamBindingUnbinder 团队绑定解绑桩。
 // spec §10 R-1 同批缺口：团队绑定解绑（team_binding_store 迁移后回填，
@@ -107,7 +108,7 @@ func newSessionProvisioner(
 	prov := swruntime.NewRuntimeSessionProvisioner(swruntime.ProvisionerDeps{
 		AgentManager:            agentManager,
 		PlanController:          planController,
-		TrajectoryHook:          noopTrajectoryHook{},
+		TrajectoryHook:          lifecycleTrajectoryHook{},
 		TeamBinding:             noopTeamBindingUnbinder{},
 		LifecycleJournal:        lifecycleJournal{},
 		ParticipantRegistry:     sessionpkg.NewRuntimeParticipantRegistry(),
@@ -324,18 +325,35 @@ func (*sessionOpsAdapter) HistoryExists(sessionID string) bool {
 	return err == nil
 }
 
-// BeginSessionDelete 桩：告警并放行。
-func (noopTrajectoryHook) BeginSessionDelete(_ context.Context, sessionID string) error {
-	logger.Debug(logComponent).Str("session_id", sessionID).
-		Msg("trajectory delete not implemented (see 10.3.28 spec R-8)")
+// BeginSessionDelete 准备删除一个 Session 的轨迹存储（装墓碑 + 排空写者）。
+func (lifecycleTrajectoryHook) BeginSessionDelete(_ context.Context, sessionID string) error {
+	if err := trajstore.BeginTrajectorySessionDelete(sessionID); err != nil {
+		logger.Error(logComponent).Err(err).Str("session_id", sessionID).
+			Msg("trajectory session delete begin failed")
+		return err
+	}
 	return nil
 }
 
-// AbortSessionDelete 桩。
-func (noopTrajectoryHook) AbortSessionDelete(context.Context, string) error { return nil }
+// AbortSessionDelete 回滚围栏并允许 Session 再次写入。
+func (lifecycleTrajectoryHook) AbortSessionDelete(_ context.Context, sessionID string) error {
+	if err := trajstore.AbortTrajectorySessionDelete(sessionID); err != nil {
+		logger.Error(logComponent).Err(err).Str("session_id", sessionID).
+			Msg("trajectory session delete abort failed")
+		return err
+	}
+	return nil
+}
 
-// CommitSessionDelete 桩。
-func (noopTrajectoryHook) CommitSessionDelete(context.Context, string) error { return nil }
+// CommitSessionDelete 提交并删除 Session 的库文件。
+func (lifecycleTrajectoryHook) CommitSessionDelete(_ context.Context, sessionID string) error {
+	if err := trajstore.CommitTrajectorySessionDelete(sessionID); err != nil {
+		logger.Error(logComponent).Err(err).Str("session_id", sessionID).
+			Msg("trajectory session delete commit failed")
+		return err
+	}
+	return nil
+}
 
 // UnbindSession 桩：告警并放行。
 func (noopTeamBindingUnbinder) UnbindSession(teamName, sessionID string) error {
