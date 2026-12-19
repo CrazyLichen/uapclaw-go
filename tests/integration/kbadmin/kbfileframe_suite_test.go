@@ -190,9 +190,12 @@ func (s *KBFileFrameSuite) TestUploadFrame_cancel与未知槽位() {
 		s.Require().Equal("KB_UPLOAD_NOT_FOUND", resp.Payload["error_code"], m)
 	}
 
-	// 超限：FILE_TOO_LARGE
+	// 超限：FILE_TOO_LARGE（默认上限 256MiB=268435457 字节+1——2026-12-16
+	// 上限 50→256MiB，旧用例硬编码 50MiB+1 过期致既有红；上限走
+	// ParseKBConfig 默认 defaultMaxFileMB=256，非 attachments.MaxFileBytes 的
+	// 50MiB 旧值）
 	rid = s.env.Send("kb.doc.upload", map[string]any{
-		"kb_id": "it-frame-kb", "file_name": "big.bin", "size": 52428801, "file_hash": "",
+		"kb_id": "it-frame-kb", "file_name": "big.bin", "size": 268435457, "file_hash": "",
 	}, "", false)
 	resp = s.env.AwaitUnary(rid)
 	s.Require().False(resp.OK)
