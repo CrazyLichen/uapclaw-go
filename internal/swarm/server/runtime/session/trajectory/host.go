@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
+	hookscfg "github.com/uapclaw/uapclaw-go/internal/common/hooks"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/observability/store"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
@@ -139,12 +140,20 @@ func NewTrajectoryHost(settings *config.TrajectoryStoreSettings, reader *store.A
 	}
 }
 
-// Settings 返回钉住的快照或活设置。Python: :114-121 settings。
+// Settings 返回钉住的快照或活设置。
+// Python :114-121 settings —— 每次 load_trajectory_store_settings() 读活配置；
+// Go 经全局配置 scope 读 yaml 语义的等价物（hooks.GetGlobalConfigForScope）。
 func (h *TrajectoryHost) Settings() config.TrajectoryStoreSettings {
 	if h.pinnedSettings != nil {
 		return *h.pinnedSettings
 	}
-	return config.LoadTrajectoryStoreSettings(nil)
+	cfgData := map[string]any{}
+	if global := hookscfg.GetGlobalConfigForScope(); global != nil {
+		if data, err := global.Load(); err == nil {
+			cfgData = data
+		}
+	}
+	return config.LoadTrajectoryStoreSettings(cfgData)
 }
 
 // ReaderFor 返回绑定 settings.database_path 的读者。Python: :122-134。
