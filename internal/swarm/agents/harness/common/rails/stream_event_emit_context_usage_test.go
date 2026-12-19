@@ -104,3 +104,103 @@ func contextUsageSnapshotFromPayload(payload map[string]any) (usage_snapshot.Con
 	}
 	return snapshot, json.Unmarshal(raw, &snapshot)
 }
+
+// ──────────────────────────── 三查守卫（24.14b Task 7） ────────────────────────────
+
+// newGuardCBC 构造带响应/归属/请求标识的回调上下文。
+func newGuardCBC(sess *fakeSession, response *llmschema.AssistantMessage, attribution map[string]any) *sainterfaces.AgentCallbackContext {
+	inputs := &sainterfaces.ModelCallInputs{
+		Response:                response,
+		ContextUsageAttribution: attribution,
+		ContextUsageRequestID:   "req-1",
+	}
+	return sainterfaces.NewAgentCallbackContext(&usageStubAgent{cfg: saconfig.NewReActAgentConfig()}, inputs, sess)
+}
+
+// TestAfterModelCall_Guard_CoreEmitted core 已发完整帧 → rail 不再发
+func TestAfterModelCall_Guard_CoreEmitted(t *testing.T) {
+	rail := NewJiuClawStreamEventRail()
+	sess := &fakeSession{}
+	cbc := newGuardCBC(sess, llmschema.NewAssistantMessage("ok"), map[string]any{"product_session_id": "p1"})
+	cbc.SetExtra("_context_usage_event_emitted", true)
+
+	require.NoError(t, rail.AfterModelCall(context.Background(), cbc))
+	for _, out := range sess.written {
+		if schema, ok := out.(*stream.OutputSchema); ok {
+			assert.NotEqual(t, usage_snapshot.EventTypeContextUsage, schema.Type, "core 已发帧后 rail 不得再发")
+		}
+	}
+}
+
+// TestAfterModelCall_Guard_ReportOnCBC cbc.report 存在 → 跳过兜底
+func TestAfterModelCall_Guard_ReportOnCBC(t *testing.T) {
+	rail := NewJiuClawStreamEventRail()
+	sess := &fakeSession{}
+	cbc := newGuardCBC(sess, llmschema.NewAssistantMessage("ok"), map[string]any{"product_session_id": "p1"})
+	cbc.SetExtra("_context_usage_report", &usage_snapshot.ContextWindowTokenReport{})
+
+	require.NoError(t, rail.AfterModelCall(context.Background(), cbc))
+	for _, out := range sess.written {
+		if schema, ok := out.(*stream.OutputSchema); ok {
+			assert.NotEqual(t, usage_snapshot.EventTypeContextUsage, schema.Type)
+		}
+	}
+}
+
+// TestAfterModelCall_Guard_ReportOnInputs inputs.report 存在 → 跳过兜底
+func TestAfterModelCall_Guard_ReportOnInputs(t *testing.T) {
+	rail := NewJiuClawStreamEventRail()
+	sess := &fakeSession{}
+	cbc := newGuardCBC(sess, llmschema.NewAssistantMessage("ok"), map[string]any{"product_session_id": "p1"})
+	cbc.Inputs().(*sainterfaces.ModelCallInputs).ContextUsageReport = &usage_snapshot.ContextWindowTokenReport{}
+
+	require.NoError(t, rail.AfterModelCall(context.Background(), cbc))
+	for _, out := range sess.written {
+		if schema, ok := out.(*stream.OutputSchema); ok {
+			assert.NotEqual(t, usage_snapshot.EventTypeContextUsage, schema.Type)
+		}
+	}
+}
+
+// TestAfterModelCall_Fallback_Fires 三查全无 → 兜底简化快照 + llm_call_end 信号
+func TestAfterModelCall_Fallback_Fires(t *testing.T) {
+	rail := NewJiuClawStreamEventRail()
+	sess := &fakeSession{}
+	cbc := newGuardCBC(sess, llmschema.NewAssistantMessage("回答文本"), map[string]any{"product_session_id": "p1"})
+	// 兜底 emitContextUsage 需要 ModelContext（缺则静默早退）
+	cbc.SetModelContext(&usageStubModelContext{})
+
+	require.NoError(t, rail.AfterModelCall(context.Background(), cbc))
+	types := []string{}
+	for _, out := range sess.written {
+		if schema, ok := out.(*stream.OutputSchema); ok {
+			types = append(types, schema.Type)
+		}
+	}
+	assert.Contains(t, types, "llm_call_end", "应发 llm_call_end 信号")
+	assert.Contains(t, types, usage_snapshot.EventTypeContextUsage, "守卫通过应发兜底快照")
+}
+
+// TestEmitLLMCallSignal_PromptPreview llm_call_start 携带全量 prompt 预览（图片占位）
+func TestEmitLLMCallSignal_PromptPreview(t *testing.T) {
+	rail := NewJiuClawStreamEventRail()
+	sess := &fakeSession{}
+	inputs := &sainterfaces.ModelCallInputs{Messages: []llmschema.BaseMessage{
+		llmschema.NewSystemMessage("sys"),
+		llmschema.NewUserMessage("data:image/png;base64,xxx"),
+	}}
+	cbc := sainterfaces.NewAgentCallbackContext(&usageStubAgent{cfg: saconfig.NewReActAgentConfig()}, inputs, sess)
+
+	require.NoError(t, rail.BeforeModelCall(context.Background(), cbc))
+	var found bool
+	for _, out := range sess.written {
+		if schema, ok := out.(*stream.OutputSchema); ok && schema.Type == "llm_call_start" {
+			found = true
+			payload := schema.Payload.(map[string]any)
+			prompt, _ := payload["prompt"].(string)
+			assert.Contains(t, prompt, "<system>")
+			assert.Contains(t, prompt, "[image]")
+		}
+	}
+	assert.True(t, found, "应发 llm_call_start 信号")
+}

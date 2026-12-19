@@ -104,6 +104,9 @@ type DeepAgentInterface interface {
 	// Python: DeepAgent.add_rail(rail)
 	// M-02: 补齐接口面（customizer 回填后 team 层需通过接口调用 agent.add_rail）
 	AddRail(r agentinterfaces.AgentRail)
+	// PendingRails 返回尚未注册的待注册 Rail 列表。
+	// Python: DeepAgent.configured_rails()（session_token_usage_rail.py attach 去重探测）
+	PendingRails() []agentinterfaces.AgentRail
 	// UnregisterRail 注销 Rail。
 	// Python: DeepAgent.unregister_rail(rail)
 	UnregisterRail(ctx context.Context, r agentinterfaces.AgentRail) error
@@ -146,6 +149,9 @@ type DeepAgentInterface interface {
 // 嵌入本结构即可满足接口，不必逐个空写。gRPC 的 UnimplementedXxxServer 同款用法。
 // Python: 无对应物（Python 用 unittest.mock 的动态属性）
 type UnimplementedDeepAgentInteraction struct{}
+
+// PendingRails 空实现：替身无待注册 Rail。
+func (UnimplementedDeepAgentInteraction) PendingRails() []agentinterfaces.AgentRail { return nil }
 
 // AttachObservabilityContext 空实现：ctx 原样返回（替身无观测态）。
 func (UnimplementedDeepAgentInteraction) AttachObservabilityContext(ctx context.Context) context.Context {

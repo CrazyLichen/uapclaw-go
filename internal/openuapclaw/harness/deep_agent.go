@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sarail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/rail"
 	harnessobservability "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
+	usagerail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/session_usage"
 	"math"
 	"path/filepath"
 	"reflect"
@@ -1810,6 +1812,7 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 			// Python: install_subagent_observability_hook 包 create_subagent，
 			// 覆写路径同样补挂（attach 幂等）。Go 显式调用（偏差 spec §4）。
 			harnessobservability.AttachSubagentObservability(subagent)
+			d.attachUsageRailToSubagent(ctx, subagent, subSessionID)
 		}
 		return subagent, err
 	}
@@ -1833,6 +1836,7 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 		d.configMu.RUnlock()
 		deepAgent.InheritInvocationLogDir(parentLogDir)
 		harnessobservability.AttachSubagentObservability(deepAgent)
+		d.attachUsageRailToSubagent(ctx, deepAgent, subSessionID)
 		return deepAgent, nil
 	}
 
@@ -1854,11 +1858,23 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 
 	switch normalizedFactory {
 	case "browser_agent", "browser_runtime":
-		return CreateBrowserAgent(ctx, kwargs)
+		agent, err := CreateBrowserAgent(ctx, kwargs)
+		if err == nil {
+			d.attachUsageRailToSubagent(ctx, agent, subSessionID)
+		}
+		return agent, err
 	case "code_agent":
-		return CreateCodeAgent(ctx, kwargs)
+		agent, err := CreateCodeAgent(ctx, kwargs)
+		if err == nil {
+			d.attachUsageRailToSubagent(ctx, agent, subSessionID)
+		}
+		return agent, err
 	case "research_agent":
-		return CreateResearchAgent(ctx, kwargs)
+		agent, err := CreateResearchAgent(ctx, kwargs)
+		if err == nil {
+			d.attachUsageRailToSubagent(ctx, agent, subSessionID)
+		}
+		return agent, err
 	case "mobile_gui_agent", "mobile_agent":
 		return nil, fmt.Errorf("mobile_gui_agent 工厂尚未实现，⤵️ 9.31 回填")
 	default:
@@ -1888,8 +1904,41 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 		}
 		// Python: create_subagent_with_observability 包裹层（subagent.py:70-77）。
 		harnessobservability.AttachSubagentObservability(subAgent)
+		d.attachUsageRailToSubagent(ctx, subAgent, subSessionID)
 		return subAgent, nil
 	}
+}
+
+// attachUsageRailToSubagent 在动态创建的子 Agent 上挂会话 token 用量记账 rail（幂等）。
+// Python: create_subagent_with_usage（session_token_usage_rail.py:167-198，monkey-patch
+// create_subagent 的等价构造期形态）；product_id 三级回退：usage_build_context.session_id
+// （Go 缺失，偏差 D-13）→ 宿主已挂 SessionTokenUsageRail 的 invocation 映射 →
+// ctx 归属盒子的 product_session_id。
+func (d *DeepAgent) attachUsageRailToSubagent(ctx context.Context, subagent hinterfaces.DeepAgentInterface, subsessionID string) {
+	if subagent == nil {
+		return
+	}
+	productID := ""
+	// 宿主已挂记账 rail 时查 invocation 映射（Python: rail.invocation_products 查询）
+	for _, configured := range d.PendingRails() {
+		if usageRail, ok := configured.(*usagerail.SessionTokenUsageRail); ok {
+			invocationID := attrMapStringForUsage(sarail.CurrentUsageAttribution(ctx), "invocation_id")
+			if owner, ok := usageRail.InvocationProducts[invocationID]; ok {
+				productID = owner.ProductID
+			}
+			break
+		}
+	}
+	if productID == "" {
+		productID = attrMapStringForUsage(sarail.CurrentUsageAttribution(ctx), "product_session_id")
+	}
+	usagerail.AttachSessionTokenUsageRail(subagent, subsessionID, productID)
+}
+
+// attrMapStringForUsage 归属字典字符串读取（本文件局部，nil 安全）。
+func attrMapStringForUsage(values map[string]any, key string) string {
+	v, _ := values[key].(string)
+	return v
 }
 
 // SetSessionToolkit 设置会话工具包。

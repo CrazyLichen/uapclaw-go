@@ -13,6 +13,8 @@
 //	├── session_rename.go   # 会话重命名三种语义
 //	├── session_startup.go  # 启动清理 + 分页查询
 //	├── session_manager.go  # 会话任务队列（同会话串行 LIFO、跨会话并发）+ GetSessionID
+//	├── session_token_usage.go # 产品会话 token 用量持久台账（request_id 幂等 + main/others 归类）
+//	└── session_token_usage_test.go # 台账单测
 //
 // 对应 Python 代码：jiuwenswarm/server/runtime/session/
 package session
