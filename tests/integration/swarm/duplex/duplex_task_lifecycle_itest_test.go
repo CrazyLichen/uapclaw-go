@@ -24,7 +24,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/extensions/duplex"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/extensions/duplex/tasks"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
 

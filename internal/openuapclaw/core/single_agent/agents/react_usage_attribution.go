@@ -341,3 +341,18 @@ func joinNonEmpty(sep string, values ...string) string {
 	}
 	return strings.Join(parts, sep)
 }
+
+// UsageBuildSessionID 返回构建上下文携带的会话 id（无则空串）。
+// 能力方法：供 adapter 记账面（harness/session_usage）鸭子探测读取，
+// 对齐 Python getattr(agent._usage_build_context, "session_id", None)
+// （session_token_usage_rail.py:73-78）——基类 BuildContext 无 session_id，
+// 平台子类（SwarmBuildContext）携带真实值，探测默认落空。
+func (a *ReActAgent) UsageBuildSessionID() string {
+	if a.usageBuildContext == nil {
+		return ""
+	}
+	if provider, ok := a.usageBuildContext.(interface{ GetSessionID() string }); ok {
+		return provider.GetSessionID()
+	}
+	return ""
+}

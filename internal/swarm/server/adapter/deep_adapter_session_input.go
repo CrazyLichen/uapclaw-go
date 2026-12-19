@@ -24,7 +24,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	hist "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	hist "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────

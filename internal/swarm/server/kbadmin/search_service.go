@@ -202,7 +202,10 @@ func (s *SearchService) StreamTest(ctx context.Context, req SearchTestRequest, s
 	}
 	push(SearchEvent{Phase: "hits", Hits: hits})
 	if !req.WithAnswer || len(hits) == 0 {
-		push(SearchEvent{Phase: "done"})
+		// done 携带 Hits 兜底（2026-12-19 缺陷修复：gateway server_push 乱序
+		// 防线二——即使 hits 帧因排队晚于 done 到达，前端在 done 里也能拿到
+		// 完整命中列表渲染，不再出现"检索面板空"假象）
+		push(SearchEvent{Phase: "done", Hits: hits})
 		return nil
 	}
 	answer, refs, aerr := s.streamAnswer(ctx, req.Query, hits, push)

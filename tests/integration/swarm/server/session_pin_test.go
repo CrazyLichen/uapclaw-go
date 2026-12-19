@@ -13,7 +13,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/config"
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
@@ -24,7 +24,7 @@ import (
 // repositories 控制面仓库 → session 元数据磁盘写回（紧凑重编号 1..N）。
 //
 // 跨子系统：swarm/server（E2A 信封分发）+ swarm/server/control/repositories
-// （控制面分派与 lifecycle guard）+ swarm/server/session（metadata.json 落盘）
+// （控制面分派与 lifecycle guard）+ swarm/server/runtime/session（metadata.json 落盘）
 // + swarm/runtime/session/lifecycle（guard 状态读）。
 type SessionPinSuite struct {
 	isuite.BaseIntegrationSuite

@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // handleSessionPlanStatus 只读查询当前会话是否处于计划模式。

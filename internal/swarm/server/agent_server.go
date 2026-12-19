@@ -23,8 +23,8 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
 	personalcontext "github.com/uapclaw/uapclaw-go/internal/swarm/server/personal_context"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session/archive"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session/archive"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/transport"
 	"path/filepath"
 )

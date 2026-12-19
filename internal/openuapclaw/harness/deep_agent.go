@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	sarail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/rail"
 	harnessobservability "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/observability"
+	usagerail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/session_usage"
 	"math"
 	"path/filepath"
 	"reflect"
@@ -104,7 +106,13 @@ type DeepAgent struct {
 	scheduleAutoInvokeOverride func(ctx context.Context, steerText string, delay float64) error
 
 	// deepConfig Harness 编排配置
-	deepConfig *hschema.DeepAgentConfig
+	// atomic.Pointer 承载、DeepConfig() 无锁读（2026-12-19 死锁修复）：
+	// hotReconfigure 持 configMu 写锁期间，refreshSubagentToolDescriptions 会
+	// 同步回调 SubagentRail.RefreshAvailableAgents → DeepConfig()；若读路径
+	// 走 configMu.RLock，则同 goroutine 持写锁再取读锁永久阻塞（对齐 Python
+	// 的属性直读语义——Python 无锁单线程，Go 以原子读等价）。写点仅
+	// initialConfigure / hotReconfigure 两处，configure 之外不可变。
+	deepConfig atomic.Pointer[hschema.DeepAgentConfig]
 	// steeringQueueOverride 测试注入的 steering 通道（跨包测试专用；
 	// 生产恒 nil，EnqueueSteerEntry/SteeringQueueChan 优先走活跃 controller）。
 	steeringQueueOverride chan string
@@ -317,8 +325,8 @@ func (d *DeepAgent) refreshSubagentToolDescriptions() {
 }
 
 func (d *DeepAgent) hotReconfigure(ctx context.Context, config *hschema.DeepAgentConfig) {
-	previousConfig := d.deepConfig
-	d.deepConfig = config
+	previousConfig := d.deepConfig.Load()
+	d.deepConfig.Store(config)
 	if config.Card != nil {
 		d.card = config.Card
 	}
@@ -648,7 +656,7 @@ func (d *DeepAgent) queuePendingRails(config *hschema.DeepAgentConfig) {
 // createReactAgent 从当前 DeepAgentConfig 构建内层 ReActAgent。
 // Python: DeepAgent._create_react_agent() (line 703)
 func (d *DeepAgent) createReactAgent(ctx context.Context) *agents.ReActAgent {
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	if cfg == nil {
 		panic("DeepAgentConfig 为空，请先调用 Configure()")
 	}
@@ -840,7 +848,7 @@ func (d *DeepAgent) ensureInitialized(ctx context.Context) (context.Context, err
 	defer d.initMu.Unlock()
 
 	d.configMu.RLock()
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 
 	// 初始化工作空间 CWD
@@ -933,7 +941,7 @@ func (d *DeepAgent) ensureInitialized(ctx context.Context) (context.Context, err
 		// Python: isinstance(rail_inst, DeepAgentRail) → set_sys_operation / set_workspace
 		if provider, ok := r.(rails.DeepAgentRailProvider); ok {
 			d.configMu.RLock()
-			cfg := d.deepConfig
+			cfg := d.deepConfig.Load()
 			d.configMu.RUnlock()
 			if cfg != nil {
 				provider.SetSysOperation(cfg.SysOperation)
@@ -1009,7 +1017,7 @@ func (d *DeepAgent) finalizeProgressiveRails(ctx context.Context) {
 // Python: DeepAgent._needs_workspace_init() (line 854)
 func (d *DeepAgent) needsWorkspaceInit() bool {
 	d.configMu.RLock()
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 	if cfg == nil {
 		return false
@@ -1021,7 +1029,7 @@ func (d *DeepAgent) needsWorkspaceInit() bool {
 // Python: DeepAgent._register_pending_mcps() (line 773)
 func (d *DeepAgent) registerPendingMCPs(ctx context.Context) {
 	d.configMu.RLock()
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 
 	if cfg == nil || len(cfg.Mcps) == 0 {
@@ -1188,7 +1196,7 @@ func (d *DeepAgent) ConfigureDeepConfig(ctx context.Context, deepCfg *hschema.De
 	d.configMu.Lock()
 	d.filterDisabledTools(deepCfg)
 
-	if d.deepConfig == nil {
+	if d.deepConfig.Load() == nil {
 		d.initialConfigure(ctx, deepCfg)
 	} else {
 		d.hotReconfigure(ctx, deepCfg)
@@ -1222,7 +1230,7 @@ func (d *DeepAgent) Invoke(ctx context.Context, inputs map[string]any, opts ...a
 
 	d.configMu.RLock()
 	reactAgent := d.reactAgent
-	deepConfig := d.deepConfig
+	deepConfig := d.deepConfig.Load()
 	d.configMu.RUnlock()
 
 	if reactAgent == nil {
@@ -1318,7 +1326,7 @@ func (d *DeepAgent) Stream(ctx context.Context, inputs map[string]any, opts ...a
 
 	d.configMu.RLock()
 	reactAgent := d.reactAgent
-	deepConfig := d.deepConfig
+	deepConfig := d.deepConfig.Load()
 	d.configMu.RUnlock()
 
 	if reactAgent == nil {
@@ -1465,7 +1473,7 @@ func (d *DeepAgent) prepareSingleRoundSession(
 		return sess, nil
 	}
 	d.configMu.RLock()
-	deepConfig := d.deepConfig
+	deepConfig := d.deepConfig.Load()
 	d.configMu.RUnlock()
 	if deepConfig != nil && deepConfig.EnableTaskLoop && !isResumeInput(inputs) {
 		return nil, nil // 任务循环会话由调用方持有
@@ -1500,10 +1508,10 @@ func LoadRecordLabels(record hres.LoadRecord) []string {
 func (d *DeepAgent) deepConfigModel() *llm.Model {
 	d.configMu.RLock()
 	defer d.configMu.RUnlock()
-	if d.deepConfig == nil {
+	if d.deepConfig.Load() == nil {
 		return nil
 	}
-	return d.deepConfig.Model
+	return d.deepConfig.Load().Model
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -1585,7 +1593,7 @@ func (d *DeepAgent) RegisterRail(ctx context.Context, r agentinterfaces.AgentRai
 	// 注入必须在 Init 之前：rail 的 Init 会用这两个引用构造工具上下文。
 	if provider, ok := r.(rails.DeepAgentRailProvider); ok {
 		d.configMu.RLock()
-		cfg := d.deepConfig
+		cfg := d.deepConfig.Load()
 		d.configMu.RUnlock()
 		if cfg != nil {
 			provider.SetSysOperation(cfg.SysOperation)
@@ -1728,9 +1736,11 @@ func (d *DeepAgent) LoadState(sess sessioninterfaces.SessionFacade) *hschema.Dee
 // DeepConfig 返回 DeepAgent 配置。
 // Python: DeepAgent.deep_config 属性 (line 474)
 func (d *DeepAgent) DeepConfig() *hschema.DeepAgentConfig {
-	d.configMu.RLock()
-	defer d.configMu.RUnlock()
-	return d.deepConfig
+	// 无锁读：deepConfig 为 atomic.Pointer。此访问器会被 hotReconfigure 的
+	// 临界区（refreshSubagentToolDescriptions → SubagentRail.RefreshAvailableAgents）
+	// 同步回调，若取 configMu.RLock 则同 goroutine 持写锁再取读锁自死锁
+	// （2026-12-18 生产 chat.send 挂死事故根因）。
+	return d.deepConfig.Load()
 }
 
 // IsInvokeActive 判断是否有活跃的 invoke。
@@ -1810,6 +1820,7 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 			// Python: install_subagent_observability_hook 包 create_subagent，
 			// 覆写路径同样补挂（attach 幂等）。Go 显式调用（偏差 spec §4）。
 			harnessobservability.AttachSubagentObservability(subagent)
+			d.attachUsageRailToSubagent(ctx, subagent, subSessionID)
 		}
 		return subagent, err
 	}
@@ -1827,12 +1838,13 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 		//         spec.inherit_invocation_log_dir(parent_log_dir)（deep_agent.py:1647-1648）
 		d.configMu.RLock()
 		parentLogDir := ""
-		if d.deepConfig != nil {
-			parentLogDir = d.deepConfig.InvocationLogDir
+		if d.deepConfig.Load() != nil {
+			parentLogDir = d.deepConfig.Load().InvocationLogDir
 		}
 		d.configMu.RUnlock()
 		deepAgent.InheritInvocationLogDir(parentLogDir)
 		harnessobservability.AttachSubagentObservability(deepAgent)
+		d.attachUsageRailToSubagent(ctx, deepAgent, subSessionID)
 		return deepAgent, nil
 	}
 
@@ -1854,11 +1866,23 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 
 	switch normalizedFactory {
 	case "browser_agent", "browser_runtime":
-		return CreateBrowserAgent(ctx, kwargs)
+		agent, err := CreateBrowserAgent(ctx, kwargs)
+		if err == nil {
+			d.attachUsageRailToSubagent(ctx, agent, subSessionID)
+		}
+		return agent, err
 	case "code_agent":
-		return CreateCodeAgent(ctx, kwargs)
+		agent, err := CreateCodeAgent(ctx, kwargs)
+		if err == nil {
+			d.attachUsageRailToSubagent(ctx, agent, subSessionID)
+		}
+		return agent, err
 	case "research_agent":
-		return CreateResearchAgent(ctx, kwargs)
+		agent, err := CreateResearchAgent(ctx, kwargs)
+		if err == nil {
+			d.attachUsageRailToSubagent(ctx, agent, subSessionID)
+		}
+		return agent, err
 	case "mobile_gui_agent", "mobile_agent":
 		return nil, fmt.Errorf("mobile_gui_agent 工厂尚未实现，⤵️ 9.31 回填")
 	default:
@@ -1888,8 +1912,42 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 		}
 		// Python: create_subagent_with_observability 包裹层（subagent.py:70-77）。
 		harnessobservability.AttachSubagentObservability(subAgent)
+		d.attachUsageRailToSubagent(ctx, subAgent, subSessionID)
 		return subAgent, nil
 	}
+}
+
+// attachUsageRailToSubagent 在动态创建的子 Agent 上挂会话 token 用量记账 rail（幂等）。
+// Python: create_subagent_with_usage（session_token_usage_rail.py:167-198，monkey-patch
+// create_subagent 的等价构造期形态）；product_id 回退：usage_build_context.session_id
+// （宿主 DeepAgent 不携带 _usage_build_context——Python 同款，该属性只挂内层
+// ReActAgent，此腿恒空）→ 宿主已挂 SessionTokenUsageRail 的 invocation 映射 →
+// ctx 归属盒子的 product_session_id。
+func (d *DeepAgent) attachUsageRailToSubagent(ctx context.Context, subagent hinterfaces.DeepAgentInterface, subsessionID string) {
+	if subagent == nil {
+		return
+	}
+	productID := ""
+	// 宿主已挂记账 rail 时查 invocation 映射（Python: rail.invocation_products 查询）
+	for _, configured := range d.PendingRails() {
+		if usageRail, ok := configured.(*usagerail.SessionTokenUsageRail); ok {
+			invocationID := attrMapStringForUsage(sarail.CurrentUsageAttribution(ctx), "invocation_id")
+			if owner, ok := usageRail.InvocationProducts[invocationID]; ok {
+				productID = owner.ProductID
+			}
+			break
+		}
+	}
+	if productID == "" {
+		productID = attrMapStringForUsage(sarail.CurrentUsageAttribution(ctx), "product_session_id")
+	}
+	usagerail.AttachSessionTokenUsageRail(subagent, subsessionID, productID)
+}
+
+// attrMapStringForUsage 归属字典字符串读取（本文件局部，nil 安全）。
+func attrMapStringForUsage(values map[string]any, key string) string {
+	v, _ := values[key].(string)
+	return v
 }
 
 // SetSessionToolkit 设置会话工具包。
@@ -2206,7 +2264,7 @@ func (d *DeepAgent) GetPlanFilePath(sess sessioninterfaces.SessionFacade) string
 		return ""
 	}
 	d.configMu.RLock()
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 	if cfg == nil || cfg.Workspace == nil {
 		return ""
@@ -2378,7 +2436,7 @@ func (d *DeepAgent) EnsureInitialized(ctx context.Context) (context.Context, err
 // Python: DeepAgent.init_workspace() (line 869)
 func (d *DeepAgent) InitWorkspace(ctx context.Context) error {
 	d.configMu.RLock()
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 
 	if cfg == nil || cfg.Workspace == nil {
@@ -2598,7 +2656,7 @@ func (d *DeepAgent) getContextOrError(sessionID string, contextID string) (ceint
 func (d *DeepAgent) resolveContextWindowTokens() int {
 	d.configMu.RLock()
 	reactAgent := d.reactAgent
-	deepCfg := d.deepConfig
+	deepCfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 
 	var modelName string
@@ -2984,8 +3042,8 @@ func (d *DeepAgent) RunOneRound(ctx context.Context, work *hschema.RoundWorkItem
 			} else {
 				timeout := hschema.DefaultCompletionTimeout
 				d.configMu.RLock()
-				if d.deepConfig != nil && d.deepConfig.CompletionTimeout > 0 {
-					timeout = d.deepConfig.CompletionTimeout
+				if d.deepConfig.Load() != nil && d.deepConfig.Load().CompletionTimeout > 0 {
+					timeout = d.deepConfig.Load().CompletionTimeout
 				}
 				d.configMu.RUnlock()
 
@@ -3112,10 +3170,10 @@ func (d *DeepAgent) ContextEngineForCheckpoint() ceinterface.ContextEngine {
 func (d *DeepAgent) goalPromptLanguage() string {
 	d.configMu.RLock()
 	defer d.configMu.RUnlock()
-	if d.deepConfig == nil {
+	if d.deepConfig.Load() == nil {
 		return hprompts.ResolveLanguage("")
 	}
-	return d.deepConfig.EffectiveLanguage()
+	return d.deepConfig.Load().EffectiveLanguage()
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -3130,7 +3188,7 @@ func (d *DeepAgent) goalPromptLanguage() string {
 // Python: DeepAgent._resolve_read_image_multimodal (deep_agent.py:1364-1400)
 func (d *DeepAgent) resolveReadImageMultimodal() {
 	d.configMu.RLock()
-	config := d.deepConfig
+	config := d.deepConfig.Load()
 	d.configMu.RUnlock()
 	// Python: config is None or config.enable_read_image_multimodal is not None → return
 	if config == nil || config.EnableReadImageMultimodal != nil {
@@ -3201,7 +3259,7 @@ func (d *DeepAgent) filterDisabledTools(config *hschema.DeepAgentConfig) {
 // initialConfigure 首次配置：持久化配置、创建内层 ReActAgent、排队 Rails。
 // Python: DeepAgent._initial_configure(config) (line 230)
 func (d *DeepAgent) initialConfigure(ctx context.Context, config *hschema.DeepAgentConfig) {
-	d.deepConfig = config
+	d.deepConfig.Store(config)
 	if config.Card != nil {
 		d.card = config.Card
 	}
@@ -3642,8 +3700,8 @@ func (d *DeepAgent) runTaskLoop(ctx context.Context, cbc *agentinterfaces.AgentC
 
 		d.configMu.RLock()
 		timeout := hschema.DefaultCompletionTimeout
-		if d.deepConfig != nil && d.deepConfig.CompletionTimeout > 0 {
-			timeout = d.deepConfig.CompletionTimeout
+		if d.deepConfig.Load() != nil && d.deepConfig.Load().CompletionTimeout > 0 {
+			timeout = d.deepConfig.Load().CompletionTimeout
 		}
 		d.configMu.RUnlock()
 
@@ -3944,8 +4002,8 @@ func (d *DeepAgent) setupTaskLoop(ctx context.Context, sess *session.Session) (*
 	// Python: context_engine = ContextEngine() (line 1717)
 	var ceOpts []ceinterface.ContextEngineOption
 	d.configMu.RLock()
-	if d.deepConfig != nil && d.deepConfig.SysOperation != nil {
-		ceOpts = append(ceOpts, ceinterface.WithEngineSysOperation(d.deepConfig.SysOperation))
+	if d.deepConfig.Load() != nil && d.deepConfig.Load().SysOperation != nil {
+		ceOpts = append(ceOpts, ceinterface.WithEngineSysOperation(d.deepConfig.Load().SysOperation))
 	}
 	d.configMu.RUnlock()
 	ce := context_engine.NewContextEngine(ceschema.NewContextEngineConfig(), ceOpts...)
@@ -4045,7 +4103,7 @@ func (d *DeepAgent) hasPendingSessionSpawn() bool {
 // Python: DeepAgent._find_subagent_spec(subagent_type) (line 1032)
 func (d *DeepAgent) findSubagentSpec(subagentType string) hschema.SubagentSpec {
 	d.configMu.RLock()
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 
 	if cfg == nil {
@@ -4064,7 +4122,7 @@ func (d *DeepAgent) findSubagentSpec(subagentType string) hschema.SubagentSpec {
 // Python: DeepAgent.create_subagent L938-982
 func (d *DeepAgent) buildSubagentCreateKwargs(subCfg *hschema.SubAgentConfig, subSessionID string) *hschema.SubagentCreateParams {
 	d.configMu.RLock()
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 
 	if cfg == nil {
@@ -4478,10 +4536,10 @@ func (d *DeepAgent) buildTaskLoopEvaluators() []task_loop.StopConditionEvaluator
 	if d.taskCompletionRail != nil {
 		evaluators = taskCompRailEvaluators(d.taskCompletionRail)
 	}
-	if d.deepConfig == nil {
+	if d.deepConfig.Load() == nil {
 		return evaluators
 	}
-	guard := d.deepConfig.TaskLoopNoProgressGuard
+	guard := d.deepConfig.Load().TaskLoopNoProgressGuard
 	if !guard.Enabled {
 		return evaluators
 	}
@@ -5471,8 +5529,8 @@ func (d *DeepAgent) syncExpertRoleAttachment(invokeInputs *agentinterfaces.Invok
 		return
 	}
 	language := hprompts.ResolveLanguage("")
-	if d.deepConfig != nil {
-		language = hprompts.ResolveLanguage(d.deepConfig.Language)
+	if d.deepConfig.Load() != nil {
+		language = hprompts.ResolveLanguage(d.deepConfig.Load().Language)
 	}
 
 	if d.activeAgentTemplate != nil {
@@ -5535,7 +5593,7 @@ func (d *DeepAgent) newExtensionContext(context hschema.BuildContextInterface) *
 		// 非具体 BuildContext（平台自定义实现）：走最小构造兜底
 	}
 	d.configMu.RLock()
-	deepCfg := d.deepConfig
+	deepCfg := d.deepConfig.Load()
 	language := ""
 	workspaceObj := (*workspace.Workspace)(nil)
 	if deepCfg != nil {

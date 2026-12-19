@@ -11,14 +11,24 @@ import (
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	sessioninterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/interfaces"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/state"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/session/stream"
 	sainterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
 	interruptrail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/rails/interrupt"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
+	usagerail "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/session_usage"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/tools/todo"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/workspace"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
+
+// engine emit 写入 cbc extra 的键（与 agents 包同字面量；跨包不导出故本地常量）。
+const (
+	// extraKeyContextUsageEventEmitted core 已发完整 context.usage 帧
+	extraKeyContextUsageEventEmitted = "_context_usage_event_emitted"
+	// extraKeyContextUsageReport 请求级报表
+	extraKeyContextUsageReport = "_context_usage_report"
+)
 
 // JiuClawStreamEventRail 前端流事件发射 + 暂停/终止检查点 + 上下文修复。
 // 对齐 Python: JiuClawStreamEventRail (priority=80)
@@ -508,6 +518,10 @@ func (r *JiuClawStreamEventRail) BeforeModelCall(ctx context.Context, cbc *saint
 		return fmt.Errorf("agent abort requested")
 	}
 
+	// llm_call_start 信号（IDE 首卡顿前"思考中"指示），对齐
+	// Python: await self._emit_llm_call_signal(ctx, "llm_call_start")
+	r.emitLLMCallSignal(ctx, cbc, "llm_call_start")
+
 	// 上下文修复，对齐 Python: await self._fix_incomplete_tool_context(ctx.context)
 	if cbc.ModelContext() != nil {
 		if err := fixIncompleteToolContext(ctx, cbc.ModelContext(), r.getPromptLanguage); err != nil {
@@ -518,10 +532,109 @@ func (r *JiuClawStreamEventRail) BeforeModelCall(ctx context.Context, cbc *saint
 	return nil
 }
 
-// AfterModelCall LLM 响应后：发送 context.usage，对齐 Python: after_model_call
+// AfterModelCall LLM 响应后：llm_call_end 信号 + token 用量记账 + compat 兜底快照。
+// core 层新版本自己发完整 context.usage 快照；cbc 上的 report 是能力标记，
+// 兜底再发会在完整帧后多一条不完整的 context.usage 帧。
+// Python: after_model_call (stream_event_rail.py:1033-1050)
 func (r *JiuClawStreamEventRail) AfterModelCall(ctx context.Context, cbc *sainterfaces.AgentCallbackContext) error {
+	// ① llm_call_end 信号。Python: await self._emit_llm_call_signal(ctx, "llm_call_end")
+	r.emitLLMCallSignal(ctx, cbc, "llm_call_end")
+	// ② token 用量记账（fallback_role 取本 rail 归一角色）。
+	//    Python: await record_model_token_usage(ctx, fallback_role=usage_role, product_session_id=...)
+	var usageRole string
+	if r.role != "" {
+		usageRole = r.role
+	}
+	usagerail.RecordModelTokenUsage(cbc, usagerail.RecordTokenUsageOptions{FallbackRole: usageRole})
+	// ③ 三查守卫：core 已发标记 / cbc.report / inputs.report 任一存在 → 跳过兜底。
+	if raw, ok := cbc.GetExtra(extraKeyContextUsageEventEmitted); ok {
+		if emitted, _ := raw.(bool); emitted {
+			return nil
+		}
+	}
+	if _, ok := cbc.GetExtra(extraKeyContextUsageReport); ok {
+		return nil
+	}
+	if inputs, ok := cbc.Inputs().(*sainterfaces.ModelCallInputs); ok && inputs.ContextUsageReport != nil {
+		return nil
+	}
+	// ④ compat 兜底简化快照（legacy rail 语义保留）
 	emitContextUsage(ctx, cbc)
 	return nil
+}
+
+// emitLLMCallSignal 发送 llm_call_start / llm_call_end 流事件：
+// IDE 在模型调用开始（首 token 前）即可显示"思考中"指示。每次模型调用都发；
+// 团队模式 member_name/role 标识成员泳道。
+// Python: _emit_llm_call_signal (stream_event_rail.py:1060-1085)
+func (r *JiuClawStreamEventRail) emitLLMCallSignal(ctx context.Context, cbc *sainterfaces.AgentCallbackContext, phase string) {
+	session := cbc.Session()
+	if session == nil {
+		return
+	}
+	payload := map[string]any{}
+	if r.memberName != "" {
+		payload["member_name"] = r.memberName
+	}
+	if r.role != "" {
+		payload["role"] = r.role
+	}
+	switch phase {
+	case "llm_call_start":
+		if preview := summarizeCallPrompt(cbc); preview != "" {
+			payload["prompt"] = preview
+		}
+	case "llm_call_end":
+		if text := extractResponseText(cbc); text != "" {
+			payload["content"] = text
+		}
+	}
+	if err := session.WriteStream(ctx, &stream.OutputSchema{Type: phase, Index: 0, Payload: payload}); err != nil {
+		logger.Debug(logComponent).Err(err).Msg("[StreamEventRail] llm_call signal emit failed")
+	}
+}
+
+// summarizeCallPrompt 序列化发给模型的完整 prompt：system 消息含入、工具结果保留、
+// 默认不截断；内联 base64 图片替换为 [image]。
+// Python: _summarize_call_prompt (stream_event_rail.py:1142-1183)
+func summarizeCallPrompt(cbc *sainterfaces.AgentCallbackContext) string {
+	var messages []llmschema.BaseMessage
+	if inputs, ok := cbc.Inputs().(*sainterfaces.ModelCallInputs); ok {
+		messages = inputs.Messages
+	}
+	if len(messages) == 0 {
+		return ""
+	}
+	parts := []string{}
+	for _, msg := range messages {
+		role := "?"
+		if r := msg.GetRole(); r != llmschema.RoleType(0) || r.String() != "" {
+			role = r.String()
+		}
+		text := msg.GetContent().Text()
+		if strings.Contains(text, "data:image") {
+			text = "[image]"
+		}
+		parts = append(parts, "<"+role+">\n"+text)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// extractResponseText 尽力提取模型文本输出（llm_call_end 载荷）：容忍纯字符串、
+// content parts 列表（[{"type":"text","text":...}]）与嵌套 message.content，上限 16000 字符。
+// Python: _extract_response_text (stream_event_rail.py:1087-1140)
+func extractResponseText(cbc *sainterfaces.AgentCallbackContext) string {
+	inputs, ok := cbc.Inputs().(*sainterfaces.ModelCallInputs)
+	if !ok || inputs.Response == nil {
+		return ""
+	}
+	response := inputs.Response
+	text := ""
+	text = response.GetContent().Text()
+	if len(text) > 16000 {
+		text = text[:16000]
+	}
+	return text
 }
 
 // BeforeToolCall 工具执行前：暂停检查 + 发送 tool_call/tool_update + 跟踪 in-flight，对齐 Python: before_tool_call

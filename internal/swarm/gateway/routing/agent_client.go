@@ -50,6 +50,14 @@ type AgentClient struct {
 	cancelFunc context.CancelFunc
 	// receiverWg 用于等待 receiverLoop goroutine 完全退出
 	receiverWg sync.WaitGroup
+	// serverPushCh server_push 有序队列（receiverLoop 投递、单 worker 顺序消费）。
+	// 2026-12-19 缺陷修复：原实现每帧 `go onServerPush(msg)` 并发处理，帧间
+	// 顺序不保证——大 payload 帧（kb.search.event hits 数十 KB）marshal 慢，
+	// done 等小帧先到网关，前端按 done 终止流后 hits 永不渲染（"检索无结果"
+	// 假象）。Python asyncio 单线程投递语义为顺序处理，Go 改单 worker 对齐。
+	serverPushCh chan map[string]any
+	// pushWg 用于等待 serverPushWorker goroutine 完全退出
+	pushWg sync.WaitGroup
 }
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -61,6 +69,10 @@ const (
 	streamTrailingGraceSeconds = 0.7
 	// connectionAckTimeoutSeconds 等待 connection.ack 超时秒数
 	connectionAckTimeoutSeconds = 5
+	// serverPushQueueSize server_push 有序队列缓冲（单 worker 消费内存级路由
+	// 操作，正常远快于产生速度；满时降级丢弃保 receiverLoop 不卡——与
+	// robotMessages 非阻塞同款语义）
+	serverPushQueueSize = 1024
 	// delayedCleanupSeconds 已取消 request_id 延迟清理秒数
 	delayedCleanupSeconds = 2
 	// messageQueueBufferSize 消息队列缓冲大小
@@ -77,6 +89,7 @@ func NewAgentClient(transport transport.AgentTransport) *AgentClient {
 		transport:         transport,
 		messageQueues:     make(map[string]chan map[string]any),
 		cancelledRequests: make(map[string]struct{}),
+		serverPushCh:      make(chan map[string]any, serverPushQueueSize),
 	}
 }
 
@@ -111,6 +124,10 @@ func (ac *AgentClient) Connect(ctx context.Context) error {
 	ac.runningMu.Unlock()
 	ac.receiverWg.Add(1)
 	go ac.receiverLoop(loopCtx)
+
+	// server_push 有序 worker：单 goroutine 顺序消费（帧间顺序 = 发送顺序）
+	ac.pushWg.Add(1)
+	go ac.serverPushWorker(loopCtx)
 
 	logger.Info(logComponent).
 		Str("event_type", "agent_client_loop_started").
@@ -152,6 +169,8 @@ func (ac *AgentClient) Disconnect() {
 
 	// 等待 receiverLoop 完全退出（对齐 Python await self._receiver_task）
 	ac.receiverWg.Wait()
+	// 等待 server_push worker 退出（ctx 已随 loopCtx 取消）
+	ac.pushWg.Wait()
 
 	// 清理所有队列
 	ac.messageQueuesMu.Lock()
@@ -430,6 +449,21 @@ func (ac *AgentClient) receiverLoop(ctx context.Context) {
 
 			// 3. 正常响应 → 按 request_id 路由到 messageQueues
 			ac.routeToQueue(msg)
+		}
+	}
+}
+
+// serverPushWorker server_push 有序消费 worker：顺序调用 onServerPush，
+// 保证帧间顺序与 AgentServer 发送顺序一致（kb.search.event hits/done 等
+// 分阶段事件的前后语义依赖此顺序）。
+func (ac *AgentClient) serverPushWorker(ctx context.Context) {
+	defer ac.pushWg.Done()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case msg := <-ac.serverPushCh:
+			ac.onServerPush(msg)
 		}
 	}
 }

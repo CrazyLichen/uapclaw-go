@@ -17,6 +17,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/processor"
 	ceschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/token"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
 	llm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	llm_schema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/tool"
@@ -89,6 +90,30 @@ type SessionModelContext struct {
 	// compressionRecall 压缩召回全局配置快照（热重载时整体替换）
 	// Python: SessionModelContext 读 config.compression_recall_config
 	compressionRecall *ceschema.CompressionRecallConfig
+	// messageRevision 保留消息的单调修订号
+	// Python: self._message_revision (context.py L99)
+	messageRevision int
+	// lastMessageMutation 最近一次消息变更类型（initial/append/remove/replace/clear/compress/load）
+	// Python: self._last_message_mutation (context.py L100)
+	lastMessageMutation string
+	// usageMeasurementCache 计量缓存（512 上限、超限裁最旧 128）
+	// Python: self._usage_measurement_cache (context.py L101)
+	usageMeasurementCache map[string]token.TokenMeasurement
+	// usageReportCache 报表缓存（32 条 LRU）
+	// Python: self._usage_report_cache (context.py L102)
+	usageReportCache map[string]*usage.ContextWindowTokenReport
+	usageReportCacheKeys []string
+	// lastUsageReport 最近一次报表（context_changes diff 基线）
+	// Python: self._last_usage_report (context.py L103)
+	lastUsageReport *usage.ContextWindowTokenReport
+	// usageComponentRevisions 组件修订计数
+	// Python: self._usage_component_revisions (context.py L104-109)
+	usageComponentRevisions map[string]int
+	// usageOwnerID 用量缓存命名空间缺省值
+	// Python: self._usage_owner_id (context.py L110)
+	usageOwnerID string
+	// usageMu 用量缓存互斥（Python 单线程；Go 并发安全，偏差 D-9）
+	usageMu sync.Mutex
 }
 
 // WindowMutators 返回持久投影链快照。
@@ -189,6 +214,18 @@ func NewSessionModelContext(
 		compressionRecall:         config.CompressionRecall,
 	}
 	mc.contextWindowTokens = mc.effectiveGlobalWindow()
+	// 用量报表缓存初始化（Python context.py L99-110）
+	mc.messageRevision = 0
+	mc.lastMessageMutation = "initial"
+	mc.usageMeasurementCache = map[string]token.TokenMeasurement{}
+	mc.usageReportCache = map[string]*usage.ContextWindowTokenReport{}
+	mc.usageComponentRevisions = map[string]int{
+		"system_prompt": 0,
+		"skills":        0,
+		"attachments":   0,
+		"tools":         0,
+	}
+	mc.usageOwnerID = mc.sessionID + "|" + mc.contextID
 
 	// 5. 创建状态记录器
 	mc.stateRecorder = NewProcessorStateRecorder(
@@ -238,6 +275,18 @@ func (mc *SessionModelContext) ApplyRuntimeConfig(config ceschema.ContextEngineC
 	mc.globalContextWindowTokens = config.ContextWindowTokens
 	mc.modelWindowOverride = config.ModelContextWindowTokensOverride
 	mc.contextWindowTokens = mc.effectiveGlobalWindow()
+	// 用量报表缓存初始化（Python context.py L99-110）
+	mc.messageRevision = 0
+	mc.lastMessageMutation = "initial"
+	mc.usageMeasurementCache = map[string]token.TokenMeasurement{}
+	mc.usageReportCache = map[string]*usage.ContextWindowTokenReport{}
+	mc.usageComponentRevisions = map[string]int{
+		"system_prompt": 0,
+		"skills":        0,
+		"attachments":   0,
+		"tools":         0,
+	}
+	mc.usageOwnerID = mc.sessionID + "|" + mc.contextID
 	mc.modelContextWindowTokens = config.ModelContextWindowTokens
 	mc.enableReload = config.EnableReload
 	mc.defaultWindowSize = config.DefaultWindowMessageNum
@@ -303,6 +352,18 @@ func (mc *SessionModelContext) UpdateModelContext(modelName string, contextWindo
 		mc.modelWindowOverride = contextWindowTokens
 	}
 	mc.contextWindowTokens = mc.effectiveGlobalWindow()
+	// 用量报表缓存初始化（Python context.py L99-110）
+	mc.messageRevision = 0
+	mc.lastMessageMutation = "initial"
+	mc.usageMeasurementCache = map[string]token.TokenMeasurement{}
+	mc.usageReportCache = map[string]*usage.ContextWindowTokenReport{}
+	mc.usageComponentRevisions = map[string]int{
+		"system_prompt": 0,
+		"skills":        0,
+		"attachments":   0,
+		"tools":         0,
+	}
+	mc.usageOwnerID = mc.sessionID + "|" + mc.contextID
 	// 换模型后所有历史用量都是在旧绑定下测的（对齐 context.py:260）
 	iface.InvalidateUsageMetadata(mc.messageBuffer.GetBack(0, true))
 	logger.Info(logComponent).
@@ -353,6 +414,7 @@ func (mc *SessionModelContext) SetMessages(messages []llm_schema.BaseMessage, wi
 	mc.messageBuffer.SetMessages(messages, withHistory)
 	// 改写后旧 usage 基线不再描述当前前缀（对齐 context.py:540 set_messages）
 	iface.InvalidateUsageMetadata(mc.messageBuffer.GetBack(0, true))
+	mc.markMessageChanged("replace")
 }
 
 // PopMessages 从尾部弹出消息。
@@ -371,6 +433,7 @@ func (mc *SessionModelContext) PopMessages(size int, withHistory bool) []llm_sch
 	if len(popped) > 0 {
 		// 弹出后前缀变短，旧 usage 基线作废（对齐 context.py:524 pop_messages）
 		iface.InvalidateUsageMetadata(mc.messageBuffer.GetBack(0, true))
+		mc.markMessageChanged("remove")
 	}
 	return popped
 }
@@ -386,6 +449,8 @@ func (mc *SessionModelContext) ClearMessages(ctx context.Context, withHistory bo
 	if totalSize > 0 {
 		clearedCount = len(mc.messageBuffer.PopBack(totalSize, withHistory))
 	}
+	mc.markMessageChanged("clear")
+	mc.ClearUsageCaches()
 
 	// 重置卸载缓冲区
 	mc.offloadMessageBuffer = NewOffloadMessageBuffer(nil)
@@ -431,6 +496,9 @@ func (mc *SessionModelContext) AddMessages(ctx context.Context, messages []llm_s
 			// 无法获取锁，仅入队不执行处理器
 			retained := mc.messageBuffer.GetBack(0, true)
 			mc.messageBuffer.AddBack(messages)
+			if len(messages) > 0 {
+				mc.markMessageChanged("append")
+			}
 			mc.invalidateUsageIfAppendChangedPrefix(retained)
 			logger.Info(logComponent).
 				Str("event_type", "CONTEXT_ADD_MESSAGES_FAST_PATH").
@@ -458,6 +526,9 @@ func (mc *SessionModelContext) AddMessages(ctx context.Context, messages []llm_s
 		_, messages, _ = mc.runAddProcessors(ctx, messages, false, nil, false, ceschema.PhaseAddMessages, "passive", opts...)
 		// 入队
 		mc.messageBuffer.AddBack(messages)
+		if len(messages) > 0 {
+			mc.markMessageChanged("append")
+		}
 		mc.invalidateUsageIfAppendChangedPrefix(retained)
 		mc.processorLock.Unlock()
 	}
@@ -815,6 +886,8 @@ func (mc *SessionModelContext) LoadState(state map[string]any) {
 			}
 			EnsureContextMessageIDs(messages)
 			mc.messageBuffer.Rebuild(messages)
+			mc.markMessageChanged("load")
+			mc.ClearUsageCaches()
 			// 恢复的上下文开启新的统计生命周期：旧 usage 基线来自另一段会话状态
 			// （对齐 context.py:1571 load_state）
 			iface.InvalidateUsageMetadata(mc.messageBuffer.GetBack(0, true))
@@ -956,6 +1029,11 @@ func (mc *SessionModelContext) CompressContext(ctx context.Context, opts ...ifac
 	resultStatus := "compressed"
 	if !changed {
 		resultStatus = "noop"
+	}
+	if changed {
+		// 压缩改写了上下文消息（Python context.py L500-501）
+		mc.markMessageChanged("compress")
+		mc.ClearUsageCaches()
 	}
 
 	mc.activeCompressionInProgress.Store(false)

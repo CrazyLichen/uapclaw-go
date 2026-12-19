@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
-	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────

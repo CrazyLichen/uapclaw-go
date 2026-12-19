@@ -13,8 +13,10 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	cschema "github.com/uapclaw/uapclaw-go/internal/common/schema"
 	"github.com/uapclaw/uapclaw-go/internal/common/utils"
+	ceiface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/support"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/model_clients"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
@@ -142,6 +144,8 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 
 	var messages []llmschema.BaseMessage
 	var contextTools []cschema.ToolInfoInterface
+	// contextWindow 提升到函数级：engine emit 需要冻结窗口（24.14b）
+	var contextWindow *ceiface.ContextWindow
 
 	// buildWindow 拉取本轮上下文窗口；压缩后重试时也用它重建（消息已变）。
 	buildWindow := func() error {
@@ -167,10 +171,11 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 		if syncPromptAttachments(ctx, a.promptAttachments, modelCtx) {
 			runCommitCallbacks(cbc)
 		}
-		contextWindow, err := modelCtx.GetContextWindow(ctx, systemMsgs, inputTools, 0, 0, contextWindowOpts...)
+		cw, err := modelCtx.GetContextWindow(ctx, systemMsgs, inputTools, 0, 0, contextWindowOpts...)
 		if err != nil {
 			return fmt.Errorf("获取上下文窗口失败: %w", err)
 		}
+		contextWindow = cw
 		messages = contextWindow.GetMessages()
 		contextTools = contextWindow.GetTools()
 		return nil
@@ -227,6 +232,9 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 		}
 	}
 
+	// 冻结归属：同一请求级对象供 post_call 使用（Python :1770-1772）
+	usageAttribution := a.resolveContextUsageAttribution(cbc)
+
 	isStreaming := false
 	if val, ok := cbc.GetExtra("_streaming"); ok {
 		isStreaming, _ = val.(bool)
@@ -249,6 +257,11 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 	routeWriteOff := writeLLMRouteDuring(sess)
 	defer routeWriteOff()
 	for {
+		// 分配本请求用量身份 + 冻结最终窗口报表（Python :1759-1781）：
+		// begin 在调用前执行，恢复重试因此成为新请求而非复用失败尝试的序号
+		//（Python :1425-1429 注释语义）；post_call 不得回查共享上下文。
+		a.beginContextUsageRequest(cbc)
+		a.freezeContextUsageReport(ctx, cbc, contextWindow, usageAttribution)
 		var err error
 		if isStreaming {
 			aiMsg, err = a.callLLMStream(ctx, cbc, llmModel, modelName, messages, contextTools, sess, extraKVPairs)
@@ -256,6 +269,11 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 			aiMsg, err = a.callLLMInvoke(ctx, llmModel, modelName, messages, contextTools, extraKVPairs)
 		}
 		if err == nil {
+			// 成功路径 emit（Python :1861/:1967）
+			a.emitContextUsage(ctx, cbc, sess, contextWindow, EmitParams{
+				Phase:         usage.PhasePostCall,
+				UsageMetadata: aiMsg.UsageMetadata,
+			})
 			break
 		}
 		// 拒图降级：请求里带了图、且错误属于「模型/端点不支持图片输入」时，
@@ -266,6 +284,11 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 			cbc.SetExtra("_last_image_unsupported", true)
 			if inputs, ok := cbc.Inputs().(*interfaces.ModelCallInputs); ok {
 				inputs.Response = degraded
+			}
+			// Python :1928-1936（stream 分支）emit 后返回降级消息；
+			// :1850-1859（invoke 分支）不 emit——以实际调用形态区分
+			if isStreaming {
+				a.emitContextUsage(ctx, cbc, sess, contextWindow, EmitParams{Phase: usage.PhasePostCall})
 			}
 			logger.Info(logComponent).
 				Str("event_type", "image_input_unsupported").
@@ -292,6 +315,7 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 			if recovered {
 				overflowRecovered = true
 				if buildErr := buildWindow(); buildErr != nil {
+					a.emitContextUsage(ctx, cbc, sess, contextWindow, EmitParams{Phase: usage.PhasePostCall})
 					return nil, buildErr
 				}
 				if inputs, ok := cbc.Inputs().(*interfaces.ModelCallInputs); ok {
@@ -301,6 +325,8 @@ func (a *ReActAgent) railedModelCall(ctx context.Context, cbc *interfaces.AgentC
 				continue
 			}
 		}
+		// 异常路径也发 post_call 快照（Python :1854/:1945）
+		a.emitContextUsage(ctx, cbc, sess, contextWindow, EmitParams{Phase: usage.PhasePostCall})
 		return nil, err
 	}
 	// 写回 Response（对齐 Python: ctx.inputs.response = ai_message）
@@ -597,12 +623,14 @@ func (a *ReActAgent) callLLMStream(
 	// perfMetrics 仅供 UI 帧；usage_metadata 回填供 OTel 发射面与下游共享。
 	var perfMetrics map[string]any
 	if um := finalMsg.UsageMetadata; um != nil {
-		callLatencyMs := float64(time.Since(callStartTime).Microseconds()) / 1000.0
+		// 精度口径对齐 Python：time.monotonic() 浮点秒（ns 级）——差值用
+		// Sub().Seconds() 计算，不做 Microseconds() 截断（D-22.5-2 回收）。
+		callLatencyMs := time.Since(callStartTime).Seconds() * 1000
 		perfMetrics = map[string]any{
 			"total_latency_ms": math.Round(callLatencyMs*100) / 100,
 		}
 		if !callFirstTokenTime.IsZero() {
-			ttftMs := float64(callFirstTokenTime.Sub(callStartTime).Microseconds()) / 1000.0
+			ttftMs := callFirstTokenTime.Sub(callStartTime).Seconds() * 1000
 			perfMetrics["ttft_ms"] = math.Round(ttftMs*100) / 100
 			ttftSec := math.Round(ttftMs/1000*1e6) / 1e6
 			um.TtftSeconds = &ttftSec
@@ -612,8 +640,8 @@ func (a *ReActAgent) callLLMStream(
 		totalLatSec := math.Round(callLatencyMs/1000*1e6) / 1e6
 		um.TotalLatency = totalLatSec
 		if !callFirstTokenTime.IsZero() && !callLastTokenTime.IsZero() && um.OutputTokens > 1 {
-			tpotMs := math.Round(float64(callLastTokenTime.Sub(callFirstTokenTime).Microseconds())/
-				1000.0/float64(um.OutputTokens-1)*100) / 100
+			tpotMs := math.Round(callLastTokenTime.Sub(callFirstTokenTime).Seconds()*1000/
+				float64(um.OutputTokens-1)*100) / 100
 			perfMetrics["tpot_ms"] = tpotMs
 			um.InterTokenLatencyMs = &tpotMs
 		}

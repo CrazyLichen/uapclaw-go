@@ -14,7 +14,7 @@ import (
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/equipment"
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 	"github.com/uapclaw/uapclaw-go/tests/integration/testhelpers"
 )
@@ -26,7 +26,7 @@ import (
 //
 // 跨子系统：swarm/server（信封分发）+ swarm/server/control（分派口径）+
 // swarm/server/runtime/equipment（本地半区）+ swarm/server/adapter（unload-live）
-// + swarm/server/session（技能目录）。
+// + swarm/server/runtime/session（技能目录）。
 type EquipmentCatalogSuite struct {
 	isuite.BaseIntegrationSuite
 	env     *testhelpers.ServerEnv

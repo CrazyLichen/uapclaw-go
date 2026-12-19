@@ -998,6 +998,8 @@ func RelationCollectionName(kbID string) string {
 	return "kb_" + kbID + "_relations"
 }
 
+// TriplesToTextChunks 把三元组转成可入库的文本块（LightRAG 实体关系描述对应物），
+// 原三元组元数据整体保留进块 metadata。
 func TriplesToTextChunks(triples []common.Triple) []common.TextChunk {
 	chunks := make([]common.TextChunk, 0, len(triples))
 	for i, t := range triples {

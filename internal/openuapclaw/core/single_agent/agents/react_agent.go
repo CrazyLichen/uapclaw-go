@@ -5,6 +5,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	ceinterface "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/interface"
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/context_engine/usage"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/kv_cache"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
@@ -55,6 +56,14 @@ type ReActAgent struct {
 	// usageBuildContext 团队成员的构建上下文（成员名来源，可空）
 	// Python: ReActAgent._usage_build_context（native_harness.py L186 注入）
 	usageBuildContext UsageIdentityProvider
+	// contextUsageAggregator 会话级 KV cache 聚合器
+	// Python: self._context_usage_aggregator（react_agent.py L592）
+	contextUsageAggregator *usage.SessionKVCacheAggregator
+	// contextUsageSequences 会话级 sequence 计数（session_id → 已发序号）
+	// Python: self._context_usage_sequences（react_agent.py L593）
+	contextUsageSequences map[string]int
+	// contextUsageSequencesMu 序列表并发保护（Python 单线程，Go 偏差 D-9）
+	contextUsageSequencesMu sync.Mutex
 	// usageMemberName 宿主动态挂在 ReActAgent 上的成员名（Python 侧无声明、无赋值点）
 	// Python: getattr(self, "member_name", None)（react_agent.py L1370-1371）
 	usageMemberName string
@@ -114,11 +123,13 @@ func NewReActAgent(
 	config *saconfig.ReActAgentConfig,
 ) *ReActAgent {
 	agent := &ReActAgent{
-		card:            card,
-		abilityManager:  ability.NewAbilityManager(runner.GetResourceMgr()),
-		callbackManager: interfaces.NewAgentCallbackManager(card.ID),
-		config:          config,
-		promptBuilder:   prompts.NewSystemPromptBuilder(),
+		card:                   card,
+		abilityManager:         ability.NewAbilityManager(runner.GetResourceMgr()),
+		callbackManager:        interfaces.NewAgentCallbackManager(card.ID),
+		config:                 config,
+		promptBuilder:          prompts.NewSystemPromptBuilder(),
+		contextUsageAggregator: usage.NewSessionKVCacheAggregator(),
+		contextUsageSequences:  map[string]int{},
 	}
 
 	// 初始化 HITL 中断处理器

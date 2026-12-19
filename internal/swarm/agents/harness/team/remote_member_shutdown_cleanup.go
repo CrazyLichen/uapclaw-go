@@ -13,7 +13,7 @@ import (
 	runner "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner"
 	resourcesmanager "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/resources_manager"
 	hinterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/interfaces"
-	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // 本文件对齐 Python remote_member_bootstrap.py 的 shutdown cleanup 切片（S-04）：

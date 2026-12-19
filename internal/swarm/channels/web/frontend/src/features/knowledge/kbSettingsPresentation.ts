@@ -4,10 +4,11 @@ import type { WizardChunkerConfig } from './knowledgePresentation';
 
 // DEFAULT_CHUNKER 与 CreateKBWizard 默认值一致（auto/512/80；对齐 WeKnora chunking 包默认，
 // type=auto 文档画像自适应，后端 WeknoraStrategy 合法集 auto/heading/heuristic/recursive/legacy；
-// 31.5w：父子分块默认关、父块 4096 对齐 WeKnora default）
+// 2026-12-19 用户拍板：新建库默认开启父子分块（父块 4096、子块缺省 384 对齐
+// WeKnora default），base chunk 对齐 WeKnora 512/80）
 export const DEFAULT_CHUNKER: WizardChunkerConfig = {
   type: 'auto', chunk_size: 512, chunk_overlap: 80,
-  enable_parent_child: false, parent_chunk_size: 4096,
+  enable_parent_child: true, parent_chunk_size: 4096,
 };
 
 // extractChunker 从 config_json 提取分块参数（坏 JSON/缺段/字段不合法回退默认值）

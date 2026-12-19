@@ -8,7 +8,7 @@ import (
 
 	"github.com/uapclaw/uapclaw-go/internal/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	serversession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	serversession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────

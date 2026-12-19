@@ -13,7 +13,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/kbadmin"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // diagnosisEventSink runtime.EventSink 的 server 侧适配（writeChunk + 历史

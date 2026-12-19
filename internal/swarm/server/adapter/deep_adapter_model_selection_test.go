@@ -135,6 +135,36 @@ func TestResolveModelForRequest_空请求回退默认(t *testing.T) {
 	}
 }
 
+// TestResolveModelForRequest_默认标志在非首条 偏差 D-23.4d-18：显式默认落库在
+// 列表第二条时，运行时默认应取它而非列表首位（上游推断语义下会退化成首位）。
+func TestResolveModelForRequest_默认标志在非首条(t *testing.T) {
+	isolationSessionsDir(t)
+	d := NewDeepAdapter()
+	configBase := map[string]any{
+		"models": map[string]any{
+			"defaults": []any{
+				modelEntryWithID("m1", "mdl_m1", false, ""),
+				modelEntryWithID("m2", "mdl_m2", true, ""),
+			},
+		},
+	}
+	if model := d.createModel(configBase); model == nil {
+		t.Fatal("模型构建失败")
+	}
+	d.SetConfigSnapshotsForTest(map[string]any{}, configBase)
+	cache := d.ModelCache()
+	got, _ := d.resolveModelForRequest(selectionRequest(t, "sess_second_default", nil))
+	if got == nil || got != cache["m2#0"] {
+		t.Fatalf("运行时默认应取落库 is_default=true 的 m2，实际 %v", got)
+	}
+	// 非默认模型 legacy model_name 解析仍可用（纯名 key 回退注册组内首条）
+	params := map[string]any{"model_name": "m1"}
+	legacy, _ := d.resolveModelForRequest(selectionRequest(t, "sess_second_legacy", params))
+	if legacy == nil || legacy != cache["m1#0"] {
+		t.Fatalf("非默认 m1 的 legacy model_name 解析应仍可用，实际 %v", legacy)
+	}
+}
+
 // TestResolveModelForRequest_模型组选择挂账回退 model_group 引用路由挂账，降级回退默认。
 func TestResolveModelForRequest_模型组选择挂账回退(t *testing.T) {
 	isolationSessionsDir(t)

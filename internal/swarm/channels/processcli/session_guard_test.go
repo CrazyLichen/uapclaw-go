@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	lifecycle "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session/lifecycle"
-	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // isolateSessionDir 为单测隔离会话根目录。

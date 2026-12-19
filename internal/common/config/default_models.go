@@ -68,13 +68,17 @@ func GetDefaultModels(cfg map[string]any) []map[string]any {
 	return append(buildEnvFallbackModelEntry(), GetAgentosModels(configMap)...)
 }
 
-// InferIsDefault 为模型条目列表推断 is_default 字段。
-// 对齐 Python: _infer_is_default (L622-665)
+// InferIsDefault 归一模型条目列表的 is_default 字段。
+// 基础推断规则对齐 Python: _infer_is_default (config.py:1553)；显式优先为
+// 本仓已知偏差（见 docs/superpowers/specs 23.4d「已知偏差」D-23.4d-18）。
 //
-// 规则（按 model_client_config.model_name 分组，保持出现顺序）：
-//   - 同组仅一个条目 → is_default = true
-//   - 同组多个条目 → 第一个为 true，其余为 false
-//   - 组内已有显式 is_default=true → 首个 true 保留，同组其余置 false
+// 偏差语义（显式优先）：列表中任一条目存在显式 is_default 字段（写路径互斥
+// 保证恰一个 true）时，原样尊重落库值——缺失/非布尔归 false，脏配置多 true
+// 保首个。仅当整个列表都没有该字段（老配置）才走 Python 原推断兜底：
+//
+//	按 model_client_config.model_name 分组（保持出现顺序）：
+//	  - 同组仅一个条目 → is_default = true
+//	  - 同组多个条目 → 第一个为 true，其余为 false
 //
 // 返回深拷贝结果，不修改入参。
 func InferIsDefault(entries []map[string]any) []map[string]any {
@@ -87,7 +91,31 @@ func InferIsDefault(entries []map[string]any) []map[string]any {
 		result[i] = copied
 	}
 
-	// 按 model_name 分组（保持首次出现顺序，对齐 Python OrderedDict）
+	// 显式优先：任一条目落库过 is_default → 尊重存量值，不再重推。
+	// Python 无条件重推会把不同名模型的显式 false 盖回 true（界面开关全开、
+	// 运行时默认退化为列表首位），偏差回收条件见 spec D-23.4d-18。
+	hasExplicit := false
+	for _, entry := range result {
+		if _, ok := entry["is_default"]; ok {
+			hasExplicit = true
+			break
+		}
+	}
+	if hasExplicit {
+		firstTrue := true
+		for _, entry := range result {
+			b, _ := entry["is_default"].(bool)
+			if b && firstTrue {
+				entry["is_default"] = true
+				firstTrue = false
+			} else {
+				entry["is_default"] = false
+			}
+		}
+		return result
+	}
+
+	// 老配置兜底：按 model_name 分组推断（保持首次出现顺序，对齐 Python OrderedDict）
 	groups := make(map[string][]int)
 	order := make([]string, 0)
 	for i, entry := range result {
@@ -105,33 +133,10 @@ func InferIsDefault(entries []map[string]any) []map[string]any {
 
 	for _, name := range order {
 		indices := groups[name]
-		if len(indices) == 1 {
-			result[indices[0]]["is_default"] = true
-			continue
-		}
-
-		hasExplicit := false
-		for _, idx := range indices {
-			if b, ok := result[idx]["is_default"].(bool); ok && b {
-				hasExplicit = true
-				break
-			}
-		}
-
-		if hasExplicit {
-			firstTrue := true
-			for _, idx := range indices {
-				if b, ok := result[idx]["is_default"].(bool); ok && b && firstTrue {
-					result[idx]["is_default"] = true
-					firstTrue = false
-				} else {
-					result[idx]["is_default"] = false
-				}
-			}
-		} else {
-			for j, idx := range indices {
-				result[idx]["is_default"] = j == 0
-			}
+		// 走到此处时全列表都无显式 is_default 字段：单条组即默认，多条组首个为默认
+		// （对齐 Python _infer_is_default 无显式标记分支）。
+		for j, idx := range indices {
+			result[idx]["is_default"] = len(indices) == 1 || j == 0
 		}
 	}
 	return result

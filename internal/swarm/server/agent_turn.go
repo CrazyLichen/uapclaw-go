@@ -8,7 +8,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime"
 	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
-	swsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // agent_turn.go 轨迹轮次身份与 root span 的宿主接线辅助。

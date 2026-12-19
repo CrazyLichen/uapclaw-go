@@ -84,9 +84,8 @@ func NewAgentServerHandlers(context *ServiceContext,
 	if harnessRefsProvider != nil {
 		context.BindTaskService(harnessRefsProvider)
 	}
-	// Provider registration is complete before handlers are constructed.
-	// Reconcile durable active tasks before accepting the first RSI call;
-	// recovery never re-enqueues work or invokes the engine.
+	// Provider 注册须先于 handler 构造完成：接受第一个 RSI 调用前，
+	// 先对账恢复持久化的活跃任务；恢复只对账记录，不重新入队、不触发引擎。
 	h.recoverySummary = context.RecoverWorkspace()
 	// P1 状态钩子：TaskStore.update_status → send_push（服务侧权威，不依赖引擎事件）。
 	h.bindStatusPush()

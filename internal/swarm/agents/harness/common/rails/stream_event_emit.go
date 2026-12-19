@@ -2,7 +2,6 @@ package rails
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -223,9 +222,6 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 			contextTools = mcInputs.Tools
 		}
 	}
-	systemTokens, toolsTokens, messageTokens := ceiface.CountCategoryTokens(
-		contextMessages, contextTools, modelCtx.TokenCounter())
-
 	// provider 上报的用量（权威总量）
 	var usage *llmschema.UsageMetadata
 	if inputs := cbCtx.Inputs(); inputs != nil {
@@ -234,28 +230,37 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 		}
 	}
 
-	snapshot := usage_snapshot.BuildSnapshot(usage_snapshot.SnapshotInput{
+	// 兜底快照走 analyzer 现量路径（Python legacy rail 语义；Task 7 降兜底后
+	// 仅在 core 未发帧时触发）。窗口上限 >0 时传入，否则 nil 表示未知。
+	var limitPtr *int
+	if limitTokens > 0 {
+		limit := limitTokens
+		limitPtr = &limit
+	}
+	var providerInput *int
+	if usage != nil && usage.InputTokens > 0 {
+		input := usage.InputTokens
+		providerInput = &input
+	}
+	analyzer := usage_snapshot.NewContextUsageAnalyzer(
+		modelCtx.TokenCounter(), modelName, limitPtr)
+	snapshot := analyzer.Analyze(&ceiface.ContextWindow{
+		ContextMessages: contextMessages,
+		Tools:           contextTools,
+	}, usage_snapshot.AnalyzeParams{
 		Phase: usage_snapshot.PhasePostCall,
 		// 前端只要求非空字符串；用"会话 id + 纳秒"保证同会话内可区分轮次
-		RequestID:          session.GetSessionID() + "-" + strconv.FormatInt(time.Now().UnixNano(), 10),
-		SessionID:          session.GetSessionID(),
-		ProductSessionID:   session.GetSessionID(),
-		LimitTokens:        limitTokens,
-		SystemPromptTokens: systemTokens,
-		ToolsTokens:        toolsTokens,
-		MessagesTokens:     messageTokens,
-		Usage:              usage,
+		RequestID:           session.GetSessionID() + "-" + strconv.FormatInt(time.Now().UnixNano(), 10),
+		SessionID:           session.GetSessionID(),
+		ProviderInputTokens: providerInput,
+		Usage:               usage,
 		// 归属：owner 与调用血缘由内层 ReActAgent 解析后挂在回调上下文上
 		Attribution: cbCtx.ContextUsageAttribution(),
 	})
 
 	// Payload 用 map 形态：ParseStreamChunk 只认 map[string]any（结构体会被断言丢弃），
-	// 且前端按 v1 字段逐项校验。
-	payload, err := contextUsageSnapshotPayload(snapshot)
-	if err != nil {
-		logger.Debug(logComponent).Err(err).Msg("context_usage payload marshal failed")
-		return
-	}
+	// 且前端按 v1 字段逐项校验。map 由快照的 json tag 直接驱动（usage.ContextUsageSnapshot.ToMap）。
+	payload := snapshot.ToMap()
 	if err := session.WriteStream(ctx, &stream.OutputSchema{
 		Type:    usage_snapshot.EventTypeContextUsage,
 		Index:   0,
@@ -263,20 +268,4 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 	}); err != nil {
 		logger.Debug(logComponent).Err(err).Msg("context_usage emit failed")
 	}
-}
-
-// contextUsageSnapshotPayload 把快照转成 map 形态的流载荷。
-// 两步必要性：①ParseStreamChunk 对 context.usage 只做 map 断言，结构体会被
-// 兜成空载荷；②前端校验 v1 必填字段（schema_version/phase/request_id/
-// product_session_id/context_window/parts），字段名必须是 json tag。
-func contextUsageSnapshotPayload(snapshot usage_snapshot.ContextUsageSnapshot) (map[string]any, error) {
-	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		return nil, err
-	}
-	payload := make(map[string]any)
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, err
-	}
-	return payload, nil
 }

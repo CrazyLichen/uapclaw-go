@@ -10,7 +10,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	duplexpk "github.com/uapclaw/uapclaw-go/internal/swarm/extensions/duplex"
 	dupextasks "github.com/uapclaw/uapclaw-go/internal/swarm/extensions/duplex/tasks"
-	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // seedTask 经账本事务种入任务行（对齐 Execute 的 owner/core_session_id/request_id 三元组校验）。

@@ -95,8 +95,14 @@ func (ci *ChromaBleveIndexer) BuildIndex(
 	// 双双缺失；旧路径能跑通纯粹因为检索侧同样缺切换、错查本集合碰巧有数据）。
 	// IndexName 空 = chunk 级操作重插语义（SetChunkEnabled 无 IndexName），
 	// 保持当前 collection 不切换
+	// 2026-12-16 修复（重启检索恒空主因）：共享 store 的 collection 名被本
+	// 函数永久切走且不切回——进程内检索沿被切状态"碰巧"命中，重启后共享
+	// store 按配置初始化回主名 → 查空库 → 0 hits。改为 Scoped 语义：切换仅
+	// 覆盖本次 BuildIndex，结束（含错误路径）恢复原名，跨进程对称。
 	if config.IndexName != "" {
+		prev := ci.store.CollectionName()
 		ci.store.SetCollectionName(config.IndexName)
+		defer ci.store.SetCollectionName(prev)
 	}
 	// 向量字段名从 store 配置取（缺陷修复：原硬编码 "vector" 与
 	// NewDefaultChromaVectorField 的 "embedding" 不一致，向量被 addBatch
