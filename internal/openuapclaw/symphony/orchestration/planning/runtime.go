@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/observation"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
 
 // runtime.go 全部 Symphony 图规划器共享的运行时边解析（一比一对齐 runtime.py）。
@@ -17,7 +16,7 @@ import (
 // （对齐 runtime.py:14 RuntimeEdgeResolver）。
 type RuntimeEdgeResolver struct {
 	// artifacts 图谱工件
-	artifacts *orchestration.GraphArtifacts
+	artifacts *Artifacts
 	// minEdgeConfidence 静态边置信度下限
 	minEdgeConfidence float64
 	// candidateSkillIDs 候选短名单（frozenset 语义）
@@ -34,7 +33,7 @@ type RuntimeEdgeResolver struct {
 
 // NewRuntimeEdgeResolver 构造解析器（对齐 runtime.py:17 __init__）。
 func NewRuntimeEdgeResolver(
-	artifacts *orchestration.GraphArtifacts,
+	artifacts *Artifacts,
 	minEdgeConfidence float64,
 	candidateSkillIDs []string,
 	dynamicOverlay map[string]any,

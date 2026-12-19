@@ -12,8 +12,8 @@ import (
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/model"
+	orchestrationlanguage "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -67,7 +67,7 @@ Schema:
 // FastOneShotPlanner 从紧凑图子图请求 LLM 给出单个经验证计划（对齐 fast.py:74）。
 type FastOneShotPlanner struct {
 	// artifacts 图谱工件
-	artifacts *orchestration.GraphArtifacts
+	artifacts *Artifacts
 	// model 模型客户端
 	model *corellm.Model
 	// modelResponseObserver 模型响应观察者
@@ -92,7 +92,7 @@ type FastOneShotPlanner struct {
 
 // NewFastOneShotPlanner 构造（对齐 fast.py:85 __init__；maxDepth 钳制 ≥1）。
 func NewFastOneShotPlanner(
-	artifacts *orchestration.GraphArtifacts,
+	artifacts *Artifacts,
 	modelClient *corellm.Model,
 	modelResponseObserver interfaces.ModelResponseObserver,
 	minEdgeConfidence float64,
@@ -143,7 +143,7 @@ func (p *FastOneShotPlanner) Plan(ctx context.Context, query string) (map[string
 	raw, err := model.InvokeJSON(
 		ctx,
 		p.model,
-		FastPlannerSystemPrompt+"\n"+orchestration.PlannerLanguageInstruction(p.language),
+		FastPlannerSystemPrompt+"\n"+orchestrationlanguage.PlannerLanguageInstruction(p.language),
 		payloadJSON,
 		nil,
 		"Symphony one-shot fast planning",
@@ -156,7 +156,7 @@ func (p *FastOneShotPlanner) Plan(ctx context.Context, query string) (map[string
 	base := map[string]any{
 		"query":                  query,
 		"language":               p.language,
-		"graph_dir":              p.artifacts.GraphDir,
+		"graph_dir":              p.artifacts.GraphDir(),
 		"planning_mode":          "one_shot_fast",
 		"llm_call_count":         1,
 		"candidate_skill_count":  len(subgraph["skills"].([]map[string]any)),
@@ -716,7 +716,7 @@ func (p *FastOneShotPlanner) materializeSelection(
 			"valid": true,
 			"detail": "",
 			"plan": map[string]any{
-				"title":               strings.TrimSpace(pyString(orDefault(selection["title"], orchestration.DefaultFastNoPlanTitle(p.language)))),
+				"title":               strings.TrimSpace(pyString(orDefault(selection["title"], orchestrationlanguage.DefaultFastNoPlanTitle(p.language)))),
 				"status":              "no_plan",
 				"steps":               []map[string]any{},
 				"stages":              []map[string]any{},

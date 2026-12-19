@@ -1,4 +1,4 @@
-package orchestration
+package language
 
 // language.go 用户可见编排输出的语言助手（一比一对齐 language.py）。
 

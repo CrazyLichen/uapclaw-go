@@ -10,7 +10,6 @@ import (
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
 
 // closeableServer 可关闭的 fake 端点（对齐仓内 closeTransport 纪律）。
@@ -61,9 +60,8 @@ func fakeModel(t *testing.T, server *closeableServer) *corellm.Model {
 }
 
 // fastArtifacts 三技能链 a→b→c（b/c 依赖上游产出）。
-func fastArtifacts() *orchestration.GraphArtifacts {
-	return &orchestration.GraphArtifacts{
-		GraphDir: "/tmp/fake-graph",
+func fastArtifacts() *Artifacts {
+	return &Artifacts{		GraphDirStr: "/tmp/fake-graph",
 		Skills: []map[string]any{
 			{"id": "a", "name": "A", "inputs": []any{}, "outputs": []any{map[string]any{"name": "report", "type": "text"}}},
 			{"id": "b", "name": "B", "inputs": []any{map[string]any{"name": "report", "type": "text", "required": true}}, "outputs": []any{}},

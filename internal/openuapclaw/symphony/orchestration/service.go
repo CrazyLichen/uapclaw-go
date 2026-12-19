@@ -360,10 +360,7 @@ func (s *OrchestrationService) CancelBuild(ctx context.Context) (*GraphArtifactS
 	return s.store.Status(nil, building && !s.buildDone())
 }
 
-// Plan 在线编排（对齐 service.py:238；D-16-2-c 转发 ⤴️16.6）。
-func (s *OrchestrationService) Plan(ctx context.Context, query string, candidateIDs []string, language string, progress ProgressCallback, disabledCapabilityIDs []string, graphScopeID, mergedRevision, taskClusterID, mode string, progressCallback ProgressCallback, snapshot *GraphSnapshot) (OrchestrationPlan, error) {
-	return planNotImplemented()
-}
+// Plan 在线编排真身见 service_plan.go（对齐 service.py:238 plan；D-16-2-c 已回收）。
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
 
@@ -1089,10 +1086,7 @@ func canonicalJSONValue(value any) string {
 	return string(encoded)
 }
 
-// planNotImplemented D-16-2-c 转发桩（⤴️16.6）
-func planNotImplemented() (OrchestrationPlan, error) {
-	return nil, fmt.Errorf("OrchestrationService.plan is not implemented until 16.6 (D-16-2-c).")
-}
+// planNotImplemented D-16-2-c 转发桩已由 service_plan.go 真实现回收（16.6a 批一）。
 
 // matcherGraphConfig matcher 图配置（对齐 matcher.graph_config）
 func matcherGraphConfig(inst *matcher.OntologyMatcher) map[string]any {

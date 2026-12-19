@@ -5,13 +5,11 @@ import (
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/observation"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
 
 // runtimeArtifacts 两技能 a→b can_feed 0.9 的最小工件（另含孤立技能 c 供 runtime-only 边端点）。
-func runtimeArtifacts() *orchestration.GraphArtifacts {
-	return &orchestration.GraphArtifacts{
-		Skills: []map[string]any{
+func runtimeArtifacts() *Artifacts {
+	return &Artifacts{		Skills: []map[string]any{
 			{"id": "a", "name": "A"},
 			{"id": "b", "name": "B"},
 			{"id": "c", "name": "C"},

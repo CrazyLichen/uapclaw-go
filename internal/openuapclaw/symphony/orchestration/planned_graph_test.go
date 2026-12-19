@@ -3,34 +3,36 @@ package orchestration
 import (
 	"strings"
 	"testing"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 )
 
 func TestResolveOrchestrationLanguage(t *testing.T) {
 	cases := map[string]string{"zh": "cn", "CN": "cn", "en": "en", "fr": "cn", "": "cn"}
 	for in, want := range cases {
-		if got := ResolveOrchestrationLanguage(in); got != want {
+		if got := language.ResolveOrchestrationLanguage(in); got != want {
 			t.Fatalf("Resolve(%q)=%q want %q", in, got, want)
 		}
 	}
 }
 
 func TestPlannerLanguageInstruction_含语言名(t *testing.T) {
-	if !strings.Contains(PlannerLanguageInstruction("cn"), "Simplified Chinese") {
+	if !strings.Contains(language.PlannerLanguageInstruction("cn"), "Simplified Chinese") {
 		t.Fatal("cn 指令文案不符")
 	}
-	if !strings.Contains(PlannerLanguageInstruction("en"), "English") {
+	if !strings.Contains(language.PlannerLanguageInstruction("en"), "English") {
 		t.Fatal("en 指令文案不符")
 	}
 }
 
 func TestDefaultPlanTitles_双语(t *testing.T) {
-	if DefaultPlanTitle("en") != "Symphony plan" || DefaultPlanTitle("cn") != "Symphony 编排计划" {
+	if language.DefaultPlanTitle("en") != "Symphony plan" || language.DefaultPlanTitle("cn") != "Symphony 编排计划" {
 		t.Fatal("plan 标题不符")
 	}
-	if DefaultFastNoPlanTitle("en") != "No Symphony fast plan" || DefaultFastNoPlanTitle("cn") != "未生成 Symphony 快速编排计划" {
+	if language.DefaultFastNoPlanTitle("en") != "No Symphony fast plan" || language.DefaultFastNoPlanTitle("cn") != "未生成 Symphony 快速编排计划" {
 		t.Fatal("fast no-plan 标题不符")
 	}
-	if DefaultBeamPlanTitle("en") != "Symphony beam plan" || DefaultBeamPlanTitle("cn") != "Symphony 束搜索编排计划" {
+	if language.DefaultBeamPlanTitle("en") != "Symphony beam plan" || language.DefaultBeamPlanTitle("cn") != "Symphony 束搜索编排计划" {
 		t.Fatal("beam 标题不符")
 	}
 }
@@ -134,5 +136,17 @@ func TestCapabilityIDOf(t *testing.T) {
 		if got := capabilityIDOf(in); got != want {
 			t.Fatalf("capabilityIDOf(%q)=%q want %q", in, got, want)
 		}
+	}
+}
+
+func TestBuildPlannedGraph_SelectPrimaryPlan空结果(t *testing.T) {
+	// plans 键为非列表 → 空 primary → status no_plan（planned_graph.py:54）
+	g, err := BuildPlannedGraph(map[string]any{}, &GraphArtifacts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := g["graph"].(map[string]any)["metadata"].(map[string]any)
+	if metadata["status"] != "no_plan" {
+		t.Fatalf("status = %v", metadata["status"])
 	}
 }

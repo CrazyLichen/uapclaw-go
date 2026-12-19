@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 )
 
 // parseJudgeAndRespond 解析 judge 载荷中的 candidates 并按给定分数回应。
@@ -27,9 +26,8 @@ func parseJudgeAndRespond(user string, score float64) string {
 }
 
 // beamArtifacts 链式图：a→b→c（b 依赖 a 的 report）。
-func beamArtifacts() *orchestration.GraphArtifacts {
-	return &orchestration.GraphArtifacts{
-		GraphDir: "/tmp/fake-graph",
+func beamArtifacts() *Artifacts {
+	return &Artifacts{		GraphDirStr: "/tmp/fake-graph",
 		Skills: []map[string]any{
 			{"id": "a", "name": "A", "type": "skill", "inputs": []any{}, "outputs": []any{map[string]any{"name": "report", "type": "text"}}},
 			{"id": "b", "name": "B", "type": "skill", "inputs": []any{map[string]any{"name": "report", "type": "text", "required": true}}, "outputs": []any{}},

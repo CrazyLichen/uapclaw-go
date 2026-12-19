@@ -18,8 +18,8 @@ import (
 
 	corellm "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/interfaces"
-	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/model"
+	orchestrationlanguage "github.com/uapclaw/uapclaw-go/internal/openuapclaw/symphony/orchestration/language"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -318,7 +318,7 @@ func (g *BeamSearchGraph) isSeed(currentSkillID string) bool {
 
 // BidirectionalBeamPlanner 语义双向束搜索规划器（对齐 beam.py:317）。
 type BidirectionalBeamPlanner struct {
-	artifacts              *orchestration.GraphArtifacts
+	artifacts              *Artifacts
 	model                  *corellm.Model
 	modelResponseObserver  interfaces.ModelResponseObserver
 	minEdgeConfidence      float64
@@ -351,7 +351,7 @@ type BidirectionalBeamPlanner struct {
 // NewBidirectionalBeamPlanner 构造（对齐 beam.py:320 __init__；topK/maxDepth/
 // maxConcurrentJudges 钳制 ≥1）。
 func NewBidirectionalBeamPlanner(
-	artifacts *orchestration.GraphArtifacts,
+	artifacts *Artifacts,
 	modelClient *corellm.Model,
 	modelResponseObserver interfaces.ModelResponseObserver,
 	minEdgeConfidence float64,
@@ -504,7 +504,7 @@ func (p *BidirectionalBeamPlanner) Plan(ctx context.Context, query string) (map[
 	return map[string]any{
 		"query":                  query,
 		"language":               p.language,
-		"graph_dir":              p.artifacts.GraphDir,
+		"graph_dir":              p.artifacts.GraphDir(),
 		"planning_mode":          "bidirectional_beam",
 		"llm_call_count":         p.llmCallCount + p.finalRerankCallCount,
 		"candidate_skill_count":  len(uniqueSkillIDs),
@@ -568,7 +568,7 @@ func (p *BidirectionalBeamPlanner) JudgeExpansions(ctx context.Context, query st
 	raw, err := model.InvokeJSON(
 		ctx,
 		p.model,
-		BeamJudgeSystemPrompt+"\n"+orchestration.PlannerLanguageInstruction(p.language),
+		BeamJudgeSystemPrompt+"\n"+orchestrationlanguage.PlannerLanguageInstruction(p.language),
 		payloadJSON,
 		nil,
 		"Symphony bidirectional beam judgement",
@@ -675,7 +675,7 @@ func (p *BidirectionalBeamPlanner) finalRerankPlans(ctx context.Context, query s
 	raw, invokeErr := model.InvokeJSON(
 		ctx,
 		p.model,
-		BeamFinalRerankSystemPrompt+"\n"+orchestration.PlannerLanguageInstruction(p.language),
+		BeamFinalRerankSystemPrompt+"\n"+orchestrationlanguage.PlannerLanguageInstruction(p.language),
 		payloadJSON,
 		nil,
 		"Symphony beam final rerank",
@@ -1889,7 +1889,7 @@ func clampScore(value any) float64 {
 func queryPlanTitle(query, language string) string {
 	title := strings.Join(strings.Fields(query), " ")
 	if title == "" {
-		return orchestration.DefaultBeamPlanTitle(language)
+		return orchestrationlanguage.DefaultBeamPlanTitle(language)
 	}
 	runes := []rune(title)
 	if len(runes) <= 80 {
