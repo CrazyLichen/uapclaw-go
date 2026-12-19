@@ -14,6 +14,9 @@ import (
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	cb "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/runner/callback"
 	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	tracesdk "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 // ──────────────────────────── OnLLMInput ────────────────────────────
@@ -320,4 +323,59 @@ func (b *ContextCompressionObservabilityBridge) expectNoRequestRef(t *testing.T,
 	defer b.modelRequestsLock.Unlock()
 	_, ok := b.modelRequestsByOperation[op]
 	assert.False(t, ok)
+}
+
+// TestCompressionBridge_完成态透传路由键 Python 从 parent_span.attributes 读路由
+// 键（trajectory_events.py:103-119），Go 以 ReadOnlySpan 断言等价读面；成员 alice
+// 的压缩事件 subject_id 必须是 alice 而非兜底 "main"。
+func TestCompressionBridge_完成态透传路由键(t *testing.T) {
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	tracer := tp.Tracer(tracerName)
+
+	bridge := NewContextCompressionObservabilityBridge(tracer, func(messages any) []map[string]any {
+		if msgs, ok := messages.([]map[string]any); ok {
+			return msgs
+		}
+		return nil
+	})
+
+	// 存活的 agent span，携带执行主体与运行路由键（run_span.go 同款属性）
+	ctx := context.Background()
+	ctx, agentSpan := tracer.Start(ctx, "agent")
+	agentSpan.SetAttributes(
+		attribute.String(UCExecutionSubjectID, "alice"),
+		attribute.String(UCExecutionSubjectDisplayName, "Alice"),
+		attribute.String(UCRunID, "run-1"),
+		attribute.String(UCAgentMode, "agent"),
+	)
+
+	state := &cbschema.ContextCompressionState{OperationID: "op-a", Status: cbschema.CompressionCompleted}
+	bridge.OnContextCompressionState(ctx, &cb.ContextCallEventData{
+		State:     state,
+		SessionID: "sess-1",
+		ContextID: "ctx-1",
+		Context:   []map[string]any{{"role": "user", "content": "hi"}},
+	})
+
+	var compactionSpan tracesdk.ReadOnlySpan
+	for _, s := range recorder.Ended() {
+		if s.Name() == "context.window.commit" {
+			compactionSpan = s
+		}
+	}
+	if compactionSpan == nil {
+		t.Fatal("应发出压缩 commit 事件 span")
+	}
+	attrs := attrMap(compactionSpan.Attributes())
+	if got := attrs[UCExecutionSubjectID].AsString(); got != "alice" {
+		t.Fatalf("subject_id 应为 alice（Python 读 parent attributes），实际 %q", got)
+	}
+	if got := attrs[UCRunID].AsString(); got != "run-1" {
+		t.Fatalf("run_id 应透传，实际 %q", got)
+	}
+	if got := attrs[UCTrajectoryEventKind].AsString(); got != "context.window.commit" {
+		t.Fatalf("event_kind 不符: %v", got)
+	}
 }

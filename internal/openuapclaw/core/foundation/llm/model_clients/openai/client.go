@@ -203,11 +203,17 @@ func (c *OpenAIModelClient) Invoke(
 		return nil, c.WrapError("invoke", err)
 	}
 
-	// 7. 触发 LLMInput 回调（对齐 Python trigger(LLM_INPUT)）
+	// 7. 触发 LLMInput 回调（对齐 Python trigger(LLM_INPUT)，:1675-1685——
+	// messages/tools/temperature/top_p/max_tokens 随事件携带，commit 链依赖 messages）
 	_ = callback.GetCallbackFramework().TriggerLLM(ctx, &callback.LLMCallEventData{
 		Event:         callback.LLMInput,
 		ModelName:     reqParams["model"].(string),
 		ModelProvider: c.ClientConfig.ClientProvider,
+		Messages:      reqParams["messages"],
+		Tools:         reqParams["tools"],
+		Temperature:   floatPtrOf(reqParams["temperature"]),
+		TopP:          floatPtrOf(reqParams["top_p"]),
+		MaxTokens:     intPtrOf(reqParams["max_tokens"], reqParams["max_output_tokens"]),
 		IsStream:      false,
 	})
 
@@ -421,11 +427,16 @@ func (c *OpenAIModelClient) Stream(
 		return nil, c.WrapError("stream", err)
 	}
 
-	// 触发 LLMInput 回调（对齐 Python trigger(LLM_INPUT)）
+	// 触发 LLMInput 回调（对齐 Python trigger(LLM_INPUT)，:1754-1764——messages/tools 随事件携带）
 	_ = callback.GetCallbackFramework().TriggerLLM(ctx, &callback.LLMCallEventData{
 		Event:         callback.LLMInput,
 		ModelName:     reqParams["model"].(string),
 		ModelProvider: c.ClientConfig.ClientProvider,
+		Messages:      reqParams["messages"],
+		Tools:         reqParams["tools"],
+		Temperature:   floatPtrOf(reqParams["temperature"]),
+		TopP:          floatPtrOf(reqParams["top_p"]),
+		MaxTokens:     intPtrOf(reqParams["max_tokens"], reqParams["max_output_tokens"]),
 		IsStream:      true,
 	})
 
@@ -873,4 +884,32 @@ func truncateSSEFrame(data string) string {
 		return data
 	}
 	return string(runes[:max]) + "...(truncated)"
+}
+
+// ──────────────────────────── 非导出函数 ────────────────────────────
+
+// floatPtrOf 事件数值字段提取（缺失/类型不符返回 nil）。
+func floatPtrOf(value any) *float64 {
+	switch v := value.(type) {
+	case float64:
+		return &v
+	case int:
+		f := float64(v)
+		return &f
+	}
+	return nil
+}
+
+// intPtrOf 事件整数字段提取（max_tokens/max_output_tokens 两键，Python :1683）。
+func intPtrOf(values ...any) *int {
+	for _, value := range values {
+		switch v := value.(type) {
+		case int:
+			return &v
+		case float64:
+			n := int(v)
+			return &n
+		}
+	}
+	return nil
 }

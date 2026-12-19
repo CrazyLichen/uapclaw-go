@@ -138,7 +138,7 @@ func (b *ContextCompressionObservabilityBridge) OnContextCompressionState(ctx co
 		return nil
 	}
 	event := EmitNativeTrajectoryEvent(ctx, b.tracer, parentSpan, "compaction.completed",
-		payload, nil, nil, nil)
+		payload, nil, nil)
 	if event == nil {
 		return nil
 	}
@@ -151,7 +151,7 @@ func (b *ContextCompressionObservabilityBridge) OnContextCompressionState(ctx co
 	}
 	// Python: emit_compaction_window_commit(..., messages=self._window_messages(context.get_messages()), ...)
 	EmitCompactionWindowCommit(b.tracer, parentSpan, b.windowMessages(contextMessages(data.Context)),
-		state.OperationID, modelRequests, nil)
+		state.OperationID, modelRequests)
 	return nil
 }
 
@@ -169,8 +169,6 @@ func (b *ContextCompressionObservabilityBridge) resolveParentSpan(ctx context.Co
 	}
 	return nil
 }
-
-// ──────────────────────────── 非导出函数 ────────────────────────────
 
 // stringOfAny 取 any 的字符串形态（Python str(v or "")）。
 func stringOfAny(v any) string {

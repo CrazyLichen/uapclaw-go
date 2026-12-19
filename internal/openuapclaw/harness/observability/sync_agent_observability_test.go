@@ -110,3 +110,53 @@ func (s *SyncAgentObservabilitySuite) Test装配节覆盖() {
 	s.Equal(0.5, cfg.SampleRate)
 	s.Equal(s.dir, cfg.TracesDir)
 }
+
+// TestTrajectoryUIEnabled兜底拉起 trajectory_ui.enabled=true 单独拉起数据面
+// （22.3 挂账①接线；agent_observability.py:163-172 OR 门）。
+func (s *SyncAgentObservabilitySuite) TestTrajectoryUIEnabled兜底拉起() {
+	s.write([]byte("trajectory_ui:\n  enabled: true\nagent_observability:\n  enabled: false\n"))
+	SyncAgentObservability()
+	s.True(syncActive, "trajectory_ui.enabled 开应兜底拉起")
+
+	// 收尾复原 disabled。
+	s.write([]byte("trajectory_ui:\n  enabled: false\n"))
+	SyncAgentObservability()
+	s.False(syncActive)
+}
+
+// TestDiagnosisEnabled兜底拉起 diagnosis_enabled=true 单独拉起（诊断读轨迹，
+// 开诊断即开数据面；config.py:140 OR 语义）。
+func (s *SyncAgentObservabilitySuite) TestDiagnosisEnabled兜底拉起() {
+	s.write([]byte("trajectory_ui:\n  enabled: false\n  diagnosis_enabled: true\nagent_observability:\n  enabled: false\n"))
+	SyncAgentObservability()
+	s.True(syncActive, "diagnosis 开应兜底拉起")
+
+	// 收尾复原 disabled。
+	s.write([]byte("trajectory_ui:\n  enabled: false\n  diagnosis_enabled: false\n"))
+	SyncAgentObservability()
+	s.False(syncActive)
+}
+
+// TestSyncTrajectoryRuntime空转 runtime 同步调用链全通：settings 只登记不启动
+// 扇出/store（22.6 裁决：store 拉起 ⤴️ 22.7）。
+func (s *SyncAgentObservabilitySuite) TestSyncTrajectoryRuntime空转() {
+	settings := config.LoadTrajectoryStoreSettings(map[string]any{
+		"trajectory_ui": map[string]any{"enabled": true},
+	})
+	SyncTrajectoryRuntime(settings, "agent")
+	registered := TrajectoryRuntimeSettingsForTest()
+	s.True(registered.Enabled, "settings 应登记")
+
+	// 关闭分支：demand 注销 + 空转 no-op。
+	off := config.LoadTrajectoryStoreSettings(nil)
+	SyncTrajectoryRuntime(off, "agent")
+	registered = TrajectoryRuntimeSettingsForTest()
+	s.False(registered.Enabled, "关闭分支应登记 disabled 态")
+}
+
+// Test出厂默认不采集 开关全关：sync 后零采集态（e2e 关态断言的单元版）。
+func (s *SyncAgentObservabilitySuite) Test出厂默认不采集() {
+	s.write([]byte("agent_observability:\n  enabled: false\ntrajectory_ui:\n  enabled: false\n  diagnosis_enabled: false\nreact:\n  evolution:\n    skill_evolution: false\n    symphony_evolution: false\n    ttse: false\n"))
+	SyncAgentObservability()
+	s.False(syncActive)
+}

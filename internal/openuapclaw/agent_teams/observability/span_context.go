@@ -102,9 +102,14 @@ func AdvanceContextWindow(sessionID, subjectID, windowID string, messages []map[
 	current := make([]windowMessage, 0, len(messages))
 	currentByID := make(map[string]int, len(messages)) // message_id -> current 下标
 	for i, message := range messages {
+		// Python: str(message.get("message_id", ""))，非字符串同样字符串化
 		id := ""
 		if v, ok := message["message_id"]; ok {
-			id, _ = v.(string)
+			if s, ok := v.(string); ok {
+				id = s
+			} else {
+				id = fmt.Sprintf("%v", v)
+			}
 		}
 		current = append(current, windowMessage{messageID: id, fingerprint: stableJSONFingerprint(message)})
 		currentByID[id] = i
@@ -121,7 +126,11 @@ func AdvanceContextWindow(sessionID, subjectID, windowID string, messages []map[
 	}
 	var delta []map[string]any
 	if !isBaseline {
-		// 移除：before 有、current 无
+		beforeByID := make(map[string]int, len(previous.messages))
+		for i, wm := range previous.messages {
+			beforeByID[wm.messageID] = i
+		}
+		// 移除：before 有、current 无（Python 先扫 before_by_id）
 		for i, wm := range previous.messages {
 			if _, ok := currentByID[wm.messageID]; !ok {
 				delta = append(delta, map[string]any{
@@ -129,19 +138,32 @@ func AdvanceContextWindow(sessionID, subjectID, windowID string, messages []map[
 				})
 			}
 		}
-		// 插入：current 有、before 无（message 深拷贝）
-		beforeByID := make(map[string]int, len(previous.messages))
-		for i, wm := range previous.messages {
-			beforeByID[wm.messageID] = i
-		}
+		// 插入/移动/替换：按 current 顺序逐条判定（Python 同一循环三分支：
+		// prior 无 → insert；位次变 → move；指纹变 → replace）
 		for i, wm := range current {
-			if _, ok := beforeByID[wm.messageID]; !ok {
+			priorIndex, ok := beforeByID[wm.messageID]
+			if !ok {
 				var message map[string]any
 				if err := json.Unmarshal([]byte(wm.fingerprint), &message); err != nil {
 					message = map[string]any{}
 				}
 				delta = append(delta, map[string]any{
 					"op": "insert", "message_id": wm.messageID, "index": i, "message": message,
+				})
+				continue
+			}
+			if priorIndex != i {
+				delta = append(delta, map[string]any{
+					"op": "move", "message_id": wm.messageID, "from_index": priorIndex, "index": i,
+				})
+			}
+			if previous.messages[priorIndex].fingerprint != wm.fingerprint {
+				var message map[string]any
+				if err := json.Unmarshal([]byte(wm.fingerprint), &message); err != nil {
+					message = map[string]any{}
+				}
+				delta = append(delta, map[string]any{
+					"op": "replace", "message_id": wm.messageID, "index": i, "message": message,
 				})
 			}
 		}

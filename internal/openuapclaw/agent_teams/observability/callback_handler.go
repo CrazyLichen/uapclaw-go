@@ -107,11 +107,11 @@ func (h *OtelCallbackHandler) OnLLMInput(ctx context.Context, data *cb.LLMCallEv
 	} else {
 		state.trajectoryMessagesCommitted = cloneMessageMaps(state.InitialTrajectoryMessages)
 	}
-	// Python: publish_span_snapshot(state.span, "attributes")——span_record
-	// 落盘域未移植（偏差 spec §4），跳过。
+	// Python: publish_span_snapshot(state.span, "attributes")（:555，帧通道快照面）
+	GetSpanRecordProcessor().PublishSnapshot(state.Span, "attributes")
 	// Python: emit_context_window_commit(tracer, llm_span, messages, request_purpose)
 	EmitContextWindowCommit(h.tracer(), state.Span, state.trajectoryMessagesCommitted,
-		state.RequestPurpose, state.parentAttributes)
+		state.RequestPurpose)
 	state.ContextWindowCommitted = true
 	return nil
 }
@@ -325,9 +325,42 @@ func (h *OtelCallbackHandler) OnLLMStreamOutput(ctx context.Context, data *cb.LL
 func (h *OtelCallbackHandler) recordStreamEvent(state *LlmSpanState, chunk any, textDelta, reasoningDelta string) {
 	sequence := state.StreamEventSequence
 	state.StreamEventSequence++
-	kind, _, toolCallID, toolName, _ := h.streamFrameFields(chunk, textDelta, reasoningDelta)
-	// Python: self._publish_stream_frame(...) —— 帧通道未移植，⤵️ 22.6/22.9
+	kind, text, toolCallID, toolName, argumentsDelta := h.streamFrameFields(chunk, textDelta, reasoningDelta)
+	// Python: self._publish_stream_frame(state, sequence=..., kind=..., ...)（:1521-1556）
+	h.publishStreamFrame(state, sequence, kind, text, toolCallID, toolName, argumentsDelta)
 	h.advanceStreamPhase(state, sequence, kind, toolCallID, toolName)
+}
+
+// publishStreamFrame 把一帧交给流帧通道。
+// Python: callback_handler.py:1520-1556 _publish_stream_frame
+func (h *OtelCallbackHandler) publishStreamFrame(state *LlmSpanState, sequence int, kind, text, toolCallID, toolName, argumentsDelta string) {
+	spanContext := state.Span.SpanContext()
+	attributes := spanAttributesOf(state.Span)
+	recordedAt := time.Now().UnixNano()
+	record := NewStreamFrameRecord()
+	record.EventName = UCStreamFrameEvent
+	record.TimestampUnixNano = recordedAt
+	record.ObservedTimestampUnixNano = recordedAt
+	record.TraceID = spanContext.TraceID().String()
+	record.SpanID = spanContext.SpanID().String()
+	record.Sequence = int64(sequence)
+	record.Kind = kind
+	record.SessionID = attributeTextPtr(attributes, GenAIConversationID)
+	record.ExecutionSubjectID = attributeTextPtr(attributes, UCExecutionSubjectID)
+	record.ExecutionSubjectSessionID = attributeTextPtr(attributes, UCExecutionSubjectSessionID)
+	if text != "" {
+		record.Text = &text
+	}
+	if toolCallID != "" {
+		record.ToolCallID = &toolCallID
+	}
+	if toolName != "" {
+		record.ToolName = &toolName
+	}
+	if argumentsDelta != "" {
+		record.ArgumentsDelta = &argumentsDelta
+	}
+	GetSpanRecordProcessor().PublishStreamFrame(record)
 }
 
 // streamFrameFields 把一次流式回调解析成一帧的字段。
@@ -511,6 +544,8 @@ func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.To
 		}
 		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallArguments,
 			RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+		// Python: publish_span_snapshot(authoritative, "attributes")（:865）
+		GetSpanRecordProcessor().PublishSnapshot(authoritative.Span, "attributes")
 		return nil
 	}
 	// Python: parent_ctx = self._get_parent_context_for_llm_tool()
@@ -537,6 +572,8 @@ func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.To
 	h.stampParentMemberName(toolSpan, spanState)
 	// Python: push_tool_span(tool_name, span)
 	spanState.PushToolSpan(toolName, toolSpan)
+	// Python: publish_span_snapshot(span, "attributes")（:889）
+	GetSpanRecordProcessor().PublishSnapshot(toolSpan, "attributes")
 	return nil
 }
 
@@ -556,6 +593,8 @@ func (h *OtelCallbackHandler) OnToolCallFinished(ctx context.Context, data *cb.T
 	if authoritative := spanState.AuthoritativeToolSpan(toolName, data.ToolID); authoritative != nil {
 		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallResult,
 			RedactCompletion(serializeToolResult(data.Result), h.config)))
+		// Python: publish_span_snapshot(authoritative, "output")（:903）
+		GetSpanRecordProcessor().PublishSnapshot(authoritative.Span, "output")
 		return nil
 	}
 	span := spanState.PopToolSpan(toolName)
@@ -834,10 +873,6 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 	initialTrajectoryMessages := h.trajectoryMessages(normalized, occurrenceIDs, messageMetadata)
 	// Python: push_llm_span_state(LlmSpanState(span=span, start_ns=time.monotonic_ns(), ...))
 	// Go 不需要 context_token（不做 otel_context.attach/detach）
-	parentAttributes := map[string]attribute.Value{}
-	if sessionID := GetCurrentSessionID(); sessionID != "" {
-		parentAttributes[GenAIConversationID] = attribute.StringValue(sessionID)
-	}
 	spanState.PushLlmSpanState(&LlmSpanState{
 		Span:                          llmSpan,
 		StartNs:                       time.Now().UnixNano(),
@@ -847,7 +882,6 @@ func (h *OtelCallbackHandler) openLlmSpan(ctx context.Context, data *cb.LLMCallE
 		MessageOccurrenceIDs:          occurrenceIDs,
 		MessageMetadata:               messageMetadata,
 		InitialTrajectoryMessages:     initialTrajectoryMessages,
-		parentAttributes:              parentAttributes,
 		initialInputMessagesJSON:      structuredInputJSON,
 		initialSystemInstructionsJSON: structuredSystemJSON,
 		spanState:                     spanState,
@@ -2074,7 +2108,7 @@ func (h *OtelCallbackHandler) createReasoningSubSpan(ctx context.Context, state 
 	reasoningSpan.SetAttributes(attribute.String(UCTrajectorySchemaVersion, TrajectorySpanSchemaVersion))
 	reasoningSpan.SetAttributes(attribute.String(UCTrajectoryRecordKind, "reasoning"))
 	// Python: self._copy_correlation_attributes(state.span, reasoning_span)
-	copyCorrelationAttributes(state, reasoningSpan)
+	copyCorrelationAttributes(state.Span, reasoningSpan)
 	// Python: reasoning_tokens 从 usage 直读（绝不计算），镜像到 reasoning span
 	if usage != nil && usage.ReasoningTokens != nil && *usage.ReasoningTokens != 0 {
 		reasoningSpan.SetAttributes(attribute.Int(GenAIUsageReasoningOutputTokens, *usage.ReasoningTokens))
@@ -2113,16 +2147,42 @@ func serializeToolCalls(toolCalls any) string {
 	return marshalJSONString(toolCalls)
 }
 
-// copyCorrelationAttributes 把已解析的关联属性从 LLM span 复制到目标 span。
-// Python: callback_handler.py:2237-2263 _copy_correlation_attributes
-// （源属性读取改为 correlation 载体，偏差 spec §4）
-func copyCorrelationAttributes(state *LlmSpanState, target trace.Span) {
-	if state == nil {
+// copyCorrelationAttributes 把已解析的关联属性从源 trajectory span 复制到目标 span。
+// Python: callback_handler.py:2237-2263 _copy_correlation_attributes（19 键全量，
+// 从 source.attributes 读取；Go 以 ReadOnlySpan 等价读面，原 correlation 载体偏差已还原）
+func copyCorrelationAttributes(source trace.Span, target trace.Span) {
+	parentAttributes := spanAttributesOf(source)
+	if parentAttributes == nil {
 		return
 	}
-	for key, value := range state.parentAttributes {
-		target.SetAttributes(attribute.KeyValue{Key: attribute.Key(key), Value: value})
+	for _, key := range correlationCopyKeys {
+		if value, ok := parentAttributes[key]; ok {
+			target.SetAttributes(attribute.KeyValue{Key: attribute.Key(key), Value: value})
+		}
 	}
+}
+
+// correlationCopyKeys Python _copy_correlation_attributes 的键序（callback_handler.py:2239-2258）
+var correlationCopyKeys = []string{
+	GenAIConversationID,
+	GenAIAgentDescription,
+	GenAIAgentID,
+	GenAIAgentName,
+	GenAIAgentVersion,
+	UCInferenceID,
+	UCRequestID,
+	UCRunID,
+	UCTurnID,
+	UCTurnNumber,
+	UCExecutionSubjectID,
+	UCExecutionSubjectDisplayName,
+	UCExecutionSubjectKind,
+	UCExecutionSubjectParentID,
+	UCExecutionSubjectRequestNumber,
+	UCExecutionSubjectSessionID,
+	UCStepID,
+	UCStepNumber,
+	UCRequestNumber,
 }
 
 // ──────────────────────────── 22.4 对齐助手 ────────────────────────────

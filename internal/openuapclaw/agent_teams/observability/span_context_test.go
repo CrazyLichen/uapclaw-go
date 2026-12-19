@@ -44,10 +44,10 @@ func TestContextWindow_读回与推进(t *testing.T) {
 	if seq2 != 2 || base2 != "w1" {
 		t.Fatalf("序号与基窗不符: seq=%d base=%q", seq2, base2)
 	}
-	if len(delta2) != 2 {
-		t.Fatalf("应为 remove+insert 两条，实际 %v", delta2)
+	if len(delta2) != 3 {
+		t.Fatalf("应为 remove+move+insert 三条（b 换位 1→0 触发 move，对齐 Python），实际 %v", delta2)
 	}
-	if delta2[0]["op"] != "remove" || delta2[1]["op"] != "insert" {
+	if delta2[0]["op"] != "remove" || delta2[1]["op"] != "move" || delta2[2]["op"] != "insert" {
 		t.Fatalf("delta 顺序漂移: %v", delta2)
 	}
 }
@@ -60,5 +60,84 @@ func TestNextTrajectorySubjectPosition_共享序号(t *testing.T) {
 	_, s2 := NextTrajectorySubjectPosition("s9", "m1")
 	if s2 != s1+1 {
 		t.Fatalf("共享序号应递增: %d -> %d", s1, s2)
+	}
+}
+
+// TestAdvanceContextWindow_操作顺序与组合 delta 顺序对齐 Python：先扫 before 产
+// remove，再按 current 顺序产 insert/move/replace（span_context.py:629-699）。
+func TestAdvanceContextWindow_操作顺序与组合(t *testing.T) {
+	ResetTrajectoryContextState()
+	msgs := []map[string]any{
+		{"message_id": "a", "role": "user", "content": "hi"},
+		{"message_id": "b", "role": "assistant", "content": "yo"},
+		{"message_id": "c", "role": "user", "content": "q"},
+	}
+	AdvanceContextWindow("s1", "m1", "w1", msgs)
+	// a 同位内容变（replace）、c 移除（remove）、d 新增（insert）、b 不变
+	msgs2 := []map[string]any{
+		{"message_id": "a", "role": "user", "content": "hi~"},
+		{"message_id": "b", "role": "assistant", "content": "yo"},
+		{"message_id": "d", "role": "user", "content": "n"},
+	}
+	_, _, _, delta, _ := AdvanceContextWindow("s1", "m1", "w2", msgs2)
+	ops := make([]string, 0, len(delta))
+	for _, d := range delta {
+		ops = append(ops, d["op"].(string))
+	}
+	want := []string{"remove", "replace", "insert"}
+	if len(ops) != len(want) {
+		t.Fatalf("操作数应为 %d，实际 %v（%v）", len(want), ops, delta)
+	}
+	for i := range want {
+		if ops[i] != want[i] {
+			t.Fatalf("delta 顺序漂移：want %v got %v", want, ops)
+		}
+	}
+}
+
+// TestAdvanceContextWindow_换位触发move 同 id 换位产生 move（from_index→index）。
+func TestAdvanceContextWindow_换位触发move(t *testing.T) {
+	ResetTrajectoryContextState()
+	msgs := []map[string]any{
+		{"message_id": "a", "role": "user", "content": "hi"},
+		{"message_id": "b", "role": "assistant", "content": "yo"},
+	}
+	AdvanceContextWindow("s1", "m1", "w1", msgs)
+	msgs2 := []map[string]any{
+		{"message_id": "b", "role": "assistant", "content": "yo"},
+		{"message_id": "a", "role": "user", "content": "hi"},
+	}
+	_, _, _, delta, _ := AdvanceContextWindow("s1", "m1", "w2", msgs2)
+	var move map[string]any
+	for _, d := range delta {
+		if d["op"] == "move" {
+			move = d
+		}
+	}
+	if move == nil {
+		t.Fatalf("同 id 换位应产生 move，实际 %v", delta)
+	}
+	// current 顺序：b 先（1→0），a 后（0→1）；最后一条 move 即 a 的
+	if move["from_index"] != 0 || move["index"] != 1 || move["message_id"] != "a" {
+		t.Fatalf("move 字段不符: %v", move)
+	}
+}
+
+// TestAdvanceContextWindow_同位内容变触发replace 同 id 同位但指纹变产生 replace。
+func TestAdvanceContextWindow_同位内容变触发replace(t *testing.T) {
+	ResetTrajectoryContextState()
+	msgs := []map[string]any{
+		{"message_id": "a", "role": "user", "content": "hi"},
+	}
+	AdvanceContextWindow("s1", "m1", "w1", msgs)
+	msgs2 := []map[string]any{
+		{"message_id": "a", "role": "user", "content": "hi~"},
+	}
+	_, _, _, delta, _ := AdvanceContextWindow("s1", "m1", "w2", msgs2)
+	if len(delta) != 1 || delta[0]["op"] != "replace" {
+		t.Fatalf("应为单条 replace，实际 %v", delta)
+	}
+	if delta[0]["message_id"] != "a" || delta[0]["index"] != 0 {
+		t.Fatalf("replace 字段不符: %v", delta[0])
 	}
 }
