@@ -108,6 +108,8 @@ export function SearchTestPanel({ kbId }: SearchTestPanelProps) {
         case 'done':
           setAnswer((cur) => data.answer || cur);
           setAnswerRefs(data.refs ?? []);
+          // done 兜底携带 hits（2026-12-19）：hits 帧晚于 done 到达时仍可渲染
+          if (data.hits?.length) setHits(data.hits);
           setHits((cur) => cur ?? []);
           setPhase('done');
           break;
