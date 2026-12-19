@@ -41,6 +41,9 @@ type ParseJob struct {
 	Enhance EnhanceConfig
 	// docName 文档名（enhance 问题生成 prompt 用；runOne 从 doc.FileName 填入）
 	docName string
+	// docTitle 文档标题（索引前缀增强用；runOne/regenerate 从 doc.Title 填入——
+	// 空回退 FileName 由消费方 embedIndexText 侧处理）
+	docTitle string
 	// enhanceInstructions 文档级问题生成自定义指令（31.5m；空 = 无追加）
 	enhanceInstructions string
 	// CaptionOverride 文档级图像描述覆盖（31.5m；nil = 自动：有可用视觉模型即启用）
@@ -362,7 +365,17 @@ func embedStep(ctx context.Context, job *ParseJob, env *pipelineEnv) error {
 		embeddable = append(embeddable, vectorChunks...)
 	}
 	// 31.5r：向量 metadata 收敛为对齐键集（WeKnora payload schema——固定
-	// 键；扩展键已移台账列，检索富化走批量回查）
+	// 键；扩展键已移台账列，检索富化走批量回查）。索引前缀增强在前：
+	// 标题+面包屑拼入 Text（对齐 WeKnora buildKnowledgeIndexContent——
+	// 只进向量库 documents，台账已在 chunkStep 落盘，此处改 Text 无台账
+	// 副作用；NormalizeVectorMetadata 会删 context_header，必须先拼）
+	docTitle := job.docTitle
+	if docTitle == "" {
+		docTitle = job.docName // 对齐 WK KnowledgeTitle 空回退 KnowledgeFilename
+	}
+	for i := range embeddable {
+		embeddable[i].Text = embedIndexText(docTitle, embeddable[i])
+	}
 	for i := range embeddable {
 		embeddable[i].Metadata = NormalizeVectorMetadata(embeddable[i].Metadata)
 	}
