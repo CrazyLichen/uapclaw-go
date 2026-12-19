@@ -52,8 +52,8 @@ type KBTitleSuite struct {
 	embedURL string
 	llmURL   string
 	// llmPrompts LLM 端点收到的请求体（with-answer prompt 对拍用；加锁）
-	llmPrompts []string
-	llmMu      sync.Mutex
+	llmPrompts  []string
+	llmMu       sync.Mutex
 	agentServer *server.AgentServer
 	gwServer    *gateway.AppGatewayServer
 	wsPort      int
@@ -174,7 +174,7 @@ func (s *KBTitleSuite) TearDownSuite() {
 }
 
 // IT-T1 标题进索引文本：文件名含 ESA9100、正文不含 → 标题型查询真命中
-//（标题只存在于索引文本前缀——use_generated_questions=false 排除 gq 旁路，
+// （标题只存在于索引文本前缀——use_generated_questions=false 排除 gq 旁路，
 // 正文无该词，命中即证明 Title 前缀进了索引文本）。
 func (s *KBTitleSuite) TestA_标题入库与标题型检索() {
 	conn := s.dial()
