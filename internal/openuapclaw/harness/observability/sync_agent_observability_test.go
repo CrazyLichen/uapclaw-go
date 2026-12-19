@@ -137,21 +137,22 @@ func (s *SyncAgentObservabilitySuite) TestDiagnosisEnabled兜底拉起() {
 	s.False(syncActive)
 }
 
-// TestSyncTrajectoryRuntime空转 runtime 同步调用链全通：settings 只登记不启动
-// 扇出/store（22.6 裁决：store 拉起 ⤴️ 22.7）。
-func (s *SyncAgentObservabilitySuite) TestSyncTrajectoryRuntime空转() {
+// TestSyncTrajectoryRuntime关停链 runtime 同步调用链全通：enabled=true 时真实
+// 拉起 sink（22.7 归档 v2 已接通），disabled 时 demand 注销 + 关停。
+func (s *SyncAgentObservabilitySuite) TestSyncTrajectoryRuntime关停链() {
 	settings := config.LoadTrajectoryStoreSettings(map[string]any{
 		"trajectory_ui": map[string]any{"enabled": true},
 	})
-	SyncTrajectoryRuntime(settings, "agent")
-	registered := TrajectoryRuntimeSettingsForTest()
-	s.True(registered.Enabled, "settings 应登记")
+	sink := SyncTrajectoryRuntime(&settings, nil, "agent")
+	s.NotNil(sink, "enabled 应拉起路由 sink")
+	enabledSink := GetTrajectoryRuntimeSink()
+	s.NotNil(enabledSink, "运行时单例应持有 sink")
 
-	// 关闭分支：demand 注销 + 空转 no-op。
+	// 关闭分支：demand 注销 + 关停。
 	off := config.LoadTrajectoryStoreSettings(nil)
-	SyncTrajectoryRuntime(off, "agent")
-	registered = TrajectoryRuntimeSettingsForTest()
-	s.False(registered.Enabled, "关闭分支应登记 disabled 态")
+	stopped := SyncTrajectoryRuntime(&off, nil, "agent")
+	s.Nil(stopped, "disabled 应关闭 sink")
+	s.Nil(GetTrajectoryRuntimeSink(), "关停后单例应清空")
 }
 
 // Test出厂默认不采集 开关全关：sync 后零采集态（e2e 关态断言的单元版）。
