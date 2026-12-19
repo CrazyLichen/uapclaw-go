@@ -131,11 +131,11 @@ func (s *HotReloadDeadlockSuite) TestLazyReload_热重载后新轮次不挂死�
 		modelEntry(1, "model-a", true, 800, 200),
 		modelEntry(0, "model-b", false, 800, 200),
 	})
-	// 已知独立缺陷（2026-12-19 排查发现，另行处置）：第二次 config.save_all
-	// 后 child 的懒重载未跟随新默认模型（ReactConfig 停留 model-b），且
-	// save 重写 config.yaml 会丢弃 react.subagents 段。本批回归防线只锁定
-	// 「不挂死」：二次保存+对话必须在期限内完成。
+	// 二次保存后必须完整跟随：模型切回 model-a（2026-12-19 排查中曾发现
+	// 第二次保存不跟随的缺陷，修复后此断言守住回归）。
 	s.runTurnWithDeadline(d, "sess_dl_main", "req-dl-3", "第三句", 30*time.Second)
+	s.Require().Equal([]string{"model-a"}, s.log.modelsUsed("stream"),
+		"二次保存后主循环应切回 model-a，实际: %v", s.log.modelsUsed("stream"))
 }
 
 // TestLazyReload_连续多轮热重载稳定性 连续保存+对话三循环：热重载是高频路径，
@@ -162,8 +162,9 @@ func (s *HotReloadDeadlockSuite) TestLazyReload_连续多轮热重载稳定性()
 		}
 		s.log.reset()
 		s.uiSaveConfig(entries)
-		_ = want
 		s.runTurnWithDeadline(d, "sess_dl_loop", fmt.Sprintf("req-dl-loop-%d", i), "继续", 30*time.Second)
+		s.Require().Equal([]string{want}, s.log.modelsUsed("stream"),
+			"第 %d 轮保存后主循环应使用 %s，实际: %v", i+1, want, s.log.modelsUsed("stream"))
 	}
 }
 
