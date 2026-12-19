@@ -46,11 +46,16 @@ func BuildPlannedGraph(planningResult map[string]any, artifacts *GraphArtifacts)
 // SelectPrimaryPlan 返回规划器选中计划，不合兜底（对齐 planned_graph.py:40）。
 func SelectPrimaryPlan(planningResult map[string]any) map[string]any {
 	for _, key := range []string{"recommended_plans", "plans"} {
-		if plans, ok := planningResult[key].([]any); ok {
+		switch plans := planningResult[key].(type) {
+		case []any:
 			for _, plan := range plans {
 				if m, isMap := plan.(map[string]any); isMap {
 					return m
 				}
+			}
+		case []map[string]any:
+			for _, plan := range plans {
+				return plan
 			}
 		}
 	}
@@ -81,27 +86,24 @@ func planText(primaryPlan, planningResult map[string]any, key string) string {
 func plannedNodes(primaryPlan map[string]any, artifacts *GraphArtifacts) (map[string]map[string]any, error) {
 	nodes := map[string]map[string]any{}
 	skillByID := artifacts.SkillByID()
-	steps, _ := primaryPlan["steps"].([]any)
-	for _, stepRaw := range steps {
-		step, isMap := stepRaw.(map[string]any)
-		if !isMap {
-			continue
-		}
-		capabilityID := capabilityIDOf(firstNonNilValue(step["capability_id"], step["skill_id"], step["id"]))
-		if capabilityID == "" {
-			continue
-		}
-		if _, exists := nodes[capabilityID]; exists {
-			continue
-		}
-		capability, found := skillByID[capabilityID]
-		if !found {
-			return nil, fmt.Errorf("Planned graph references unknown capability: %q.", capabilityID)
-		}
-		nodeType := pyStr(orDefaultAny(firstNonNilValue(capability["type"], capability["capability_type"]), "skill"))
-		nodes[capabilityID] = map[string]any{
-			"label":    pyStr(orDefaultAny(capability["name"], capabilityID)),
-			"metadata": map[string]any{"type": nodeType},
+	for _, step := range pyMapSlice(primaryPlan["steps"]) {
+		{
+			capabilityID := capabilityIDOf(firstNonNilValue(step["capability_id"], step["skill_id"], step["id"]))
+			if capabilityID == "" {
+				continue
+			}
+			if _, exists := nodes[capabilityID]; exists {
+				continue
+			}
+			capability, found := skillByID[capabilityID]
+			if !found {
+				return nil, fmt.Errorf("Planned graph references unknown capability: %q.", capabilityID)
+			}
+			nodeType := pyStr(orDefaultAny(firstNonNilValue(capability["type"], capability["capability_type"]), "skill"))
+			nodes[capabilityID] = map[string]any{
+				"label":    pyStr(orDefaultAny(capability["name"], capabilityID)),
+				"metadata": map[string]any{"type": nodeType},
+			}
 		}
 	}
 	return nodes, nil
@@ -110,25 +112,22 @@ func plannedNodes(primaryPlan map[string]any, artifacts *GraphArtifacts) (map[st
 // plannedEdges 计划边投影（对齐 planned_graph.py:86；端点必须在节点集，文案逐字）。
 func plannedEdges(primaryPlan map[string]any, nodes map[string]map[string]any) ([]map[string]any, error) {
 	edges := []map[string]any{}
-	edgeItems, _ := primaryPlan["can_feed_edges"].([]any)
-	for _, edgeRaw := range edgeItems {
-		edge, isMap := edgeRaw.(map[string]any)
-		if !isMap {
-			continue
+	for _, edge := range pyMapSlice(primaryPlan["can_feed_edges"]) {
+		{
+			source := capabilityIDOf(firstNonNilValue(edge["source"], edge["source_id"]))
+			target := capabilityIDOf(firstNonNilValue(edge["target"], edge["target_id"]))
+			if _, sourceExists := nodes[source]; !sourceExists {
+				return nil, fmt.Errorf(
+					"Planned graph edge endpoints must be selected capability nodes: source=%q, target=%q.",
+					source, target)
+			}
+			if _, targetExists := nodes[target]; !targetExists {
+				return nil, fmt.Errorf(
+					"Planned graph edge endpoints must be selected capability nodes: source=%q, target=%q.",
+					source, target)
+			}
+			edges = append(edges, map[string]any{"source": source, "target": target, "relation": "can_feed"})
 		}
-		source := capabilityIDOf(firstNonNilValue(edge["source"], edge["source_id"]))
-		target := capabilityIDOf(firstNonNilValue(edge["target"], edge["target_id"]))
-		if _, sourceExists := nodes[source]; !sourceExists {
-			return nil, fmt.Errorf(
-				"Planned graph edge endpoints must be selected capability nodes: source=%q, target=%q.",
-				source, target)
-		}
-		if _, targetExists := nodes[target]; !targetExists {
-			return nil, fmt.Errorf(
-				"Planned graph edge endpoints must be selected capability nodes: source=%q, target=%q.",
-				source, target)
-		}
-		edges = append(edges, map[string]any{"source": source, "target": target, "relation": "can_feed"})
 	}
 	return edges, nil
 }
@@ -143,34 +142,46 @@ func capabilityIDOf(value any) string {
 // missingInputNames 提升缺失输入名（对齐 planned_graph.py:106；name/description/
 // reason 首个非空，去重保序）。
 func missingInputNames(rawItems any) []string {
-	items, isList := rawItems.([]any)
-	if !isList {
-		return []string{}
-	}
 	names := []string{}
-	for _, item := range items {
-		var value any
-		if m, isMap := item.(map[string]any); isMap {
-			value = firstNonNilValue(m["name"], m["description"], m["reason"])
-		} else {
-			value = item
-		}
-		text := strings.TrimSpace(pyStr(value))
-		if text == "" {
-			continue
-		}
-		duplicated := false
-		for _, existing := range names {
-			if existing == text {
-				duplicated = true
-				break
+	for _, item := range pyMapSlice(rawItems) {
+		{
+			value := firstNonNilValue(item["name"], item["description"], item["reason"])
+			text := strings.TrimSpace(pyStr(value))
+			if text == "" {
+				continue
 			}
-		}
-		if !duplicated {
-			names = append(names, text)
+			duplicated := false
+			for _, existing := range names {
+				if existing == text {
+					duplicated = true
+					break
+				}
+			}
+			if !duplicated {
+				names = append(names, text)
+			}
 		}
 	}
 	return names
+}
+
+// pyMapSlice 计划字段 map 列表双形态提取（[]any 或 []map[string]any；
+// fast 计划内存态为 []map[string]any——D-16.6a-10 同族语言层兼容）。
+func pyMapSlice(raw any) []map[string]any {
+	switch items := raw.(type) {
+	case []map[string]any:
+		return items
+	case []any:
+		out := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return []map[string]any{}
+	}
 }
 
 // ──────────────────────────── 非导出函数（本文件局部语言层助手） ────────────────────────────

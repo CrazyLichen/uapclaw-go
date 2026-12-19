@@ -139,3 +139,23 @@ func pyAnyListRepr(items []any) string {
 	}
 	return "[" + strings.Join(parts, ", ") + "]"
 }
+
+
+// mapSliceOfAny 计划字段的 map 列表双形态提取（[]any 或 []map[string]any——
+// fast 计划内存态为 []map[string]any，rerank/图投影消费需兼容两形态）。
+func mapSliceOfAny(raw any) []map[string]any {
+	switch items := raw.(type) {
+	case []map[string]any:
+		return items
+	case []any:
+		out := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			if m, ok := item.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	default:
+		return []map[string]any{}
+	}
+}

@@ -214,34 +214,22 @@ func (g *BeamSearchGraph) ApplyJudgement(expansion *NeighborExpansion, judgement
 
 // MarkFinalPlan 标记最终计划（对齐 beam.py:223）。
 func (g *BeamSearchGraph) MarkFinalPlan(plan map[string]any) {
-	if steps, ok := plan["steps"].([]any); ok {
-		for _, stepRaw := range steps {
-			step, isMap := stepRaw.(map[string]any)
-			if !isMap {
-				continue
-			}
-			currentSkillID := strings.TrimSpace(pyString(step["skill_id"]))
-			if currentSkillID == "" {
-				continue
-			}
-			g.ensureNode(currentSkillID, "final", false)
+	for _, step := range mapSliceOfAny(plan["steps"]) {
+		currentSkillID := strings.TrimSpace(pyString(step["skill_id"]))
+		if currentSkillID == "" {
+			continue
 		}
+		g.ensureNode(currentSkillID, "final", false)
 	}
-	if edges, ok := plan["can_feed_edges"].([]any); ok {
-		for _, edgeRaw := range edges {
-			edge, isMap := edgeRaw.(map[string]any)
-			if !isMap {
-				continue
-			}
-			sourceID := strings.TrimSpace(pyString(orDefaultAny(edge["source_id"], edge["source"])))
-			targetID := strings.TrimSpace(pyString(orDefaultAny(edge["target_id"], edge["target"])))
-			edgeID := g.existingEdgeID(sourceID, targetID)
-			if edgeID == "" {
-				continue
-			}
-			g.graphEdges[edgeID]["status"] = dominantStatus(
-				pyString(g.graphEdges[edgeID]["status"]), "final")
+	for _, edge := range mapSliceOfAny(plan["can_feed_edges"]) {
+		sourceID := strings.TrimSpace(pyString(orDefaultAny(edge["source_id"], edge["source"])))
+		targetID := strings.TrimSpace(pyString(orDefaultAny(edge["target_id"], edge["target"])))
+		edgeID := g.existingEdgeID(sourceID, targetID)
+		if edgeID == "" {
+			continue
 		}
+		g.graphEdges[edgeID]["status"] = dominantStatus(
+			pyString(g.graphEdges[edgeID]["status"]), "final")
 	}
 }
 
@@ -1639,13 +1627,8 @@ func stateSignature(state *BeamState) string {
 
 // dictPlanSignature 计划签名序列（对齐 beam.py:1344）。
 func dictPlanSignature(plan map[string]any) []string {
-	steps, _ := plan["steps"].([]any)
 	out := []string{}
-	for _, stepRaw := range steps {
-		step, isMap := stepRaw.(map[string]any)
-		if !isMap {
-			continue
-		}
+	for _, step := range mapSliceOfAny(plan["steps"]) {
 		id := strings.TrimSpace(pyString(step["skill_id"]))
 		if id != "" {
 			out = append(out, id)
@@ -1731,12 +1714,7 @@ func shortText(value string) string {
 func planStepsBySkill(plans []map[string]any) map[string]map[string]any {
 	output := map[string]map[string]any{}
 	for _, plan := range plans {
-		steps, _ := plan["steps"].([]any)
-		for _, stepRaw := range steps {
-			step, isMap := stepRaw.(map[string]any)
-			if !isMap {
-				continue
-			}
+		for _, step := range mapSliceOfAny(plan["steps"]) {
 			currentSkillID := strings.TrimSpace(pyString(step["skill_id"]))
 			if currentSkillID == "" {
 				continue
@@ -2037,7 +2015,7 @@ func compactPlansForRerank(plans []map[string]any) []map[string]any {
 		out = append(out, map[string]any{
 			"plan_index":          index + 1,
 			"skills":              dictPlanSignature(plan),
-			"missing_input_count": len(anySliceOfAny(plan["missing_inputs"])),
+			"missing_input_count": len(mapSliceOfAny(plan["missing_inputs"])),
 			"status":              plan["status"],
 		})
 	}
