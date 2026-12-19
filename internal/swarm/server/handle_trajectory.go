@@ -31,6 +31,14 @@ func GetTrajectoryHost() *trajectory.TrajectoryHost {
 	return trajectoryHost
 }
 
+// SetTrajectoryHost 替换进程级宿主（测试注入钉住设置；生产默认活配置）。
+// Python host.py 支持构造时钉住 TrajectoryStoreSettings，同一能力面。
+func SetTrajectoryHost(host *trajectory.TrajectoryHost) {
+	trajectoryHostMu.Lock()
+	defer trajectoryHostMu.Unlock()
+	trajectoryHost = host
+}
+
 // handleTrajectoryRequest 分发 trajectory.* 方法。Python: host.py:170-212 handle。
 func (s *AgentServer) handleTrajectoryRequest(ctx context.Context, request *schema.AgentRequest) (*schema.AgentResponse, error) {
 	params := map[string]any{}

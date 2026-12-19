@@ -389,13 +389,17 @@ func (s *AgentServer) openRunSpanForRequest(ctx context.Context, request *schema
 	if len(request.Params) > 0 {
 		_ = json.Unmarshal(request.Params, &params)
 	}
-	// mode：Python deprecate_mode(request.params.get("mode")) —— 原样透传 trim。
+	// mode：Python deprecate_mode(request.params.get("mode"))。请求流继续用
+	// 原串（adapter 选择语义不变）；轨迹 root span 的 uapclaw.agent_mode 以
+	// 归一后的 canonical 值盖戳（22.7 修复：旧串 "agent" 无法通过轨迹
+	// eligible_traces 资格判定，与 Python deprecate_mode 行为漂移）。
 	mode, _ := params["mode"].(string)
+	spanMode := schema.DeprecateMode(strings.TrimSpace(mode))
 	turnIdentity := s.ResolveTrajectoryTurn(request, params)
 	spanCtx, span := harnessobs.OpenAgentRunSpan(
 		ctx,
 		sessionID,
-		strings.TrimSpace(mode),
+		spanMode,
 		request.RequestID,
 		request.RequestID,
 		turnIdentity.TurnID,
