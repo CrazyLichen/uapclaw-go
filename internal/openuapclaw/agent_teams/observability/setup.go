@@ -182,9 +182,12 @@ func InitObservability(config *ObservabilityConfig, opts ...ObservabilityOption)
 	// 作为 additional_span_processors 传入，经 runtime._register_span_processors →
 	// add_span_processor(SafeSpanProcessor(processor)) 挂进 provider；
 	// existing is processor 同实例去重对齐 runtime.py:225-228。
-	// get_span_record_processor 在 Go 无对应物（span_record 落盘域未移植），偏差登记 spec §4。
+	// Go: trajectory processor 在 demand 子包（引父包会环，Python 同包单例的
+	// Go 等价拆分）；span record processor 单例在本包（GetSpanRecordProcessor）。
+	additionalProcessors := append([]sdktrace.SpanProcessor{}, o.additionalSpanProcessors...)
+	additionalProcessors = append(additionalProcessors, GetSpanRecordProcessor())
 	mounted := map[sdktrace.SpanProcessor]bool{}
-	for _, proc := range o.additionalSpanProcessors {
+	for _, proc := range additionalProcessors {
 		if proc == nil || mounted[proc] {
 			continue
 		}
