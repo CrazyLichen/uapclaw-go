@@ -2,6 +2,7 @@ package schema
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -529,4 +530,19 @@ func containsModeText(items []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// TrajectoryEligibleModes 单 agent 与 Team canonical 模式的并集（稳定升序），
+// 供轨迹库 eligible_traces 判定使用。Python: store.py:31-34
+// _TRAJECTORY_MODE_VALUES = sorted(SINGLE_AGENT_CANONICAL_MODES | TEAM_CANONICAL_MODES)。
+func TrajectoryEligibleModes() []string {
+	out := make([]string, 0, len(singleAgentCanonicalModes)+len(teamCanonicalModes))
+	for mode := range singleAgentCanonicalModes {
+		out = append(out, mode)
+	}
+	for mode := range teamCanonicalModes {
+		out = append(out, mode)
+	}
+	sort.Strings(out)
+	return out
 }
