@@ -98,6 +98,17 @@ func firstNonNilValue(values ...any) any {
 	return nil
 }
 
+// orDefaultAny 等价 Python `x or default`（nil/空串回默认）。
+func orDefaultAny(value, def any) any {
+	if value == nil {
+		return def
+	}
+	if s, ok := value.(string); ok && s == "" {
+		return def
+	}
+	return value
+}
+
 // pyListRepr 等价 Python repr(['a', 'b'])（错误文案对齐用）。
 func pyListRepr(items []string) string {
 	parts := make([]string, 0, len(items))

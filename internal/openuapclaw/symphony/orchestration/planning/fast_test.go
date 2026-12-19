@@ -282,3 +282,61 @@ func TestFastPlan_无候选技能时全量回落(t *testing.T) {
 		t.Fatalf("candidate_skill_count = %v", res["candidate_skill_count"])
 	}
 }
+
+func TestFastPlan_短名单Overlay合并路径(t *testing.T) {
+	// 检索短名单 + dynamic_overlay 激活 → retrievalCandidateSubgraph 合并分支（fast.py:188-226）
+	overlay := map[string]any{"edges": map[string]any{
+		"e1": map[string]any{
+			"identity_schema": "symphony.point-edge.v1",
+			"source_id":       "skill:b",
+			"target_id":       "skill:c",
+			"relation_type":   "can_feed",
+			"binding_status":  "active_runtime_only",
+			"runtime_only":    true,
+			"attempt_count":   2,
+			"success_count":   2,
+		},
+	}}
+	server := fakeLLMServerFor(func(user string) string {
+		// 子图应含 runtime-only 边 b→c 与静态边 a→b
+		if !strings.Contains(user, "b") {
+			t.Errorf("子图应含 b: %s", user)
+		}
+		return fastReadyJSON()
+	})
+	defer server.Close()
+	p := NewFastOneShotPlanner(fastArtifacts(), fakeModel(t, server), nil, 0.7, 4, []string{"a", "b", "c"}, "cn", overlay, "")
+	res, err := p.Plan(context.Background(), "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["dynamic_overlay_used"] != true {
+		t.Fatalf("overlay 应生效: %v", res["runtime_scoring_summary"])
+	}
+	if res["candidate_edge_count"].(int) < 2 {
+		t.Fatalf("应含静态+runtime-only 边: %v", res["candidate_edge_count"])
+	}
+}
+
+func TestPathRankLess与QueueLess_分支(t *testing.T) {
+	a := pathRankKey{length: 1, negMin: -0.5, negSum: -1.0, edgeIDs: [][2]string{{"a", "b"}}}
+	b := pathRankKey{length: 2, negMin: -0.5, negSum: -1.0, edgeIDs: [][2]string{{"a", "b"}}}
+	if !pathRankLess(a, b) || pathRankLess(b, a) {
+		t.Fatal("长度序")
+	}
+	c := pathRankKey{length: 1, negMin: -0.5, negSum: -1.0, edgeIDs: [][2]string{{"a", "c"}}}
+	if !pathRankLess(a, c) || pathRankLess(c, a) {
+		t.Fatal("edge_ids 序")
+	}
+	// queue less：nodes 序
+	q := pathPriorityQueue{
+		&pathQueueItem{hops: 1, negMin: -0.5, negTotal: -1, nodes: []string{"a"}},
+		&pathQueueItem{hops: 1, negMin: -0.5, negTotal: -1, nodes: []string{"b"}},
+	}
+	if !q.Less(0, 1) || q.Less(1, 0) {
+		t.Fatal("nodes 序")
+	}
+	if q.Less(0, 0) {
+		t.Fatal("相等不应 less")
+	}
+}
