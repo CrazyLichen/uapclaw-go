@@ -88,3 +88,71 @@ func TestRealModelBuildSmoke(t *testing.T) {
 		t.Fatalf("二次构建失败: %v", err)
 	}
 }
+
+// TestRealModelPlanFastSmoke 真模型 fast 模式 plan（16.6a 批一；复用 BuildSmoke
+// 的构建产物 artifact，先构建后规划的真实链路）。
+func TestRealModelPlanFastSmoke(t *testing.T) {
+	model := realModelFromEnv(t)
+	root := t.TempDir()
+	config, err := orchestration.DefaultOrchestrationConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := orchestration.NewOrchestrationService(orchestration.ServiceParams{
+		GraphArtifactRoot:  root,
+		CapabilityProvider: nil,
+		Model:              model,
+		Config:             config,
+		FingerprintService: &llmSmokeFingerprintService{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Build(context.Background(), true, nil, nil, nil); err != nil {
+		t.Fatalf("真模型构建失败: %v", err)
+	}
+	result, err := svc.Plan(context.Background(), "generate a report", nil, "cn", nil, nil, nil, "", nil, "", "fast", nil)
+	if err != nil {
+		t.Fatalf("真模型 fast plan 失败: %v", err)
+	}
+	graph := result["planned_graph"].(map[string]any)["graph"].(map[string]any)
+	metadata := graph["metadata"].(map[string]any)
+	status := metadata["status"].(string)
+	if status != "ready" && status != "needs_input" && status != "no_plan" {
+		t.Fatalf("非法 status: %s", status)
+	}
+}
+
+// TestRealModelPlanBeamSmoke 真模型 beam 模式（小图谱，真调用出计划）。
+func TestRealModelPlanBeamSmoke(t *testing.T) {
+	model := realModelFromEnv(t)
+	root := t.TempDir()
+	config, err := orchestration.DefaultOrchestrationConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := orchestration.NewOrchestrationService(orchestration.ServiceParams{
+		GraphArtifactRoot:  root,
+		CapabilityProvider: nil,
+		Model:              model,
+		Config:             config,
+		FingerprintService: &llmSmokeFingerprintService{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Build(context.Background(), true, nil, nil, nil); err != nil {
+		t.Fatalf("真模型构建失败: %v", err)
+	}
+	result, err := svc.Plan(context.Background(), "generate a report", nil, "cn", nil, nil, nil, "", nil, "", "beam", nil)
+	if err != nil {
+		t.Fatalf("真模型 beam plan 失败: %v", err)
+	}
+	if _, ok := result["planned_graph"]; !ok {
+		t.Fatal("应有 planned_graph")
+	}
+	decision := result["decision"].(map[string]any)
+	if _, ok := decision["judge_llm_call_count"]; !ok {
+		t.Fatal("decision 应含 judge 计数字段")
+	}
+}
