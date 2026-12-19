@@ -107,8 +107,8 @@ func (h *OtelCallbackHandler) OnLLMInput(ctx context.Context, data *cb.LLMCallEv
 	} else {
 		state.trajectoryMessagesCommitted = cloneMessageMaps(state.InitialTrajectoryMessages)
 	}
-	// Python: publish_span_snapshot(state.span, "attributes")——span_record
-	// 落盘域未移植（偏差 spec §4），跳过。
+	// Python: publish_span_snapshot(state.span, "attributes")（:555，帧通道快照面）
+	GetSpanRecordProcessor().PublishSnapshot(state.Span, "attributes")
 	// Python: emit_context_window_commit(tracer, llm_span, messages, request_purpose)
 	EmitContextWindowCommit(h.tracer(), state.Span, state.trajectoryMessagesCommitted,
 		state.RequestPurpose)
@@ -325,9 +325,42 @@ func (h *OtelCallbackHandler) OnLLMStreamOutput(ctx context.Context, data *cb.LL
 func (h *OtelCallbackHandler) recordStreamEvent(state *LlmSpanState, chunk any, textDelta, reasoningDelta string) {
 	sequence := state.StreamEventSequence
 	state.StreamEventSequence++
-	kind, _, toolCallID, toolName, _ := h.streamFrameFields(chunk, textDelta, reasoningDelta)
-	// Python: self._publish_stream_frame(...) —— 帧通道未移植，⤵️ 22.6/22.9
+	kind, text, toolCallID, toolName, argumentsDelta := h.streamFrameFields(chunk, textDelta, reasoningDelta)
+	// Python: self._publish_stream_frame(state, sequence=..., kind=..., ...)（:1521-1556）
+	h.publishStreamFrame(state, sequence, kind, text, toolCallID, toolName, argumentsDelta)
 	h.advanceStreamPhase(state, sequence, kind, toolCallID, toolName)
+}
+
+// publishStreamFrame 把一帧交给流帧通道。
+// Python: callback_handler.py:1520-1556 _publish_stream_frame
+func (h *OtelCallbackHandler) publishStreamFrame(state *LlmSpanState, sequence int, kind, text, toolCallID, toolName, argumentsDelta string) {
+	spanContext := state.Span.SpanContext()
+	attributes := spanAttributesOf(state.Span)
+	recordedAt := time.Now().UnixNano()
+	record := NewStreamFrameRecord()
+	record.EventName = UCStreamFrameEvent
+	record.TimestampUnixNano = recordedAt
+	record.ObservedTimestampUnixNano = recordedAt
+	record.TraceID = spanContext.TraceID().String()
+	record.SpanID = spanContext.SpanID().String()
+	record.Sequence = int64(sequence)
+	record.Kind = kind
+	record.SessionID = attributeTextPtr(attributes, GenAIConversationID)
+	record.ExecutionSubjectID = attributeTextPtr(attributes, UCExecutionSubjectID)
+	record.ExecutionSubjectSessionID = attributeTextPtr(attributes, UCExecutionSubjectSessionID)
+	if text != "" {
+		record.Text = &text
+	}
+	if toolCallID != "" {
+		record.ToolCallID = &toolCallID
+	}
+	if toolName != "" {
+		record.ToolName = &toolName
+	}
+	if argumentsDelta != "" {
+		record.ArgumentsDelta = &argumentsDelta
+	}
+	GetSpanRecordProcessor().PublishStreamFrame(record)
 }
 
 // streamFrameFields 把一次流式回调解析成一帧的字段。
@@ -511,6 +544,8 @@ func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.To
 		}
 		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallArguments,
 			RedactPrompt(serializeToolInputs(data.Inputs), h.config)))
+		// Python: publish_span_snapshot(authoritative, "attributes")（:865）
+		GetSpanRecordProcessor().PublishSnapshot(authoritative.Span, "attributes")
 		return nil
 	}
 	// Python: parent_ctx = self._get_parent_context_for_llm_tool()
@@ -537,6 +572,8 @@ func (h *OtelCallbackHandler) OnToolCallStarted(ctx context.Context, data *cb.To
 	h.stampParentMemberName(toolSpan, spanState)
 	// Python: push_tool_span(tool_name, span)
 	spanState.PushToolSpan(toolName, toolSpan)
+	// Python: publish_span_snapshot(span, "attributes")（:889）
+	GetSpanRecordProcessor().PublishSnapshot(toolSpan, "attributes")
 	return nil
 }
 
@@ -556,6 +593,8 @@ func (h *OtelCallbackHandler) OnToolCallFinished(ctx context.Context, data *cb.T
 	if authoritative := spanState.AuthoritativeToolSpan(toolName, data.ToolID); authoritative != nil {
 		authoritative.Span.SetAttributes(attribute.String(GenAIToolCallResult,
 			RedactCompletion(serializeToolResult(data.Result), h.config)))
+		// Python: publish_span_snapshot(authoritative, "output")（:903）
+		GetSpanRecordProcessor().PublishSnapshot(authoritative.Span, "output")
 		return nil
 	}
 	span := spanState.PopToolSpan(toolName)

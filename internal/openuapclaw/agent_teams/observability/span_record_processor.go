@@ -20,6 +20,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -303,7 +304,16 @@ func frameConsumerOf(consumer OtlpSpanRecordConsumer) StreamFrameConsumer {
 
 // spanIdentity span 的 (32 位 trace hex, 16 位 span hex) 身份；缺失即错。
 // Python: :642-648 _span_identity
-func spanIdentity(span sdktrace.ReadOnlySpan) ([2]string, error) {
+func spanIdentity(span trace.Span) ([2]string, error) {
+	sc := span.SpanContext()
+	if !sc.IsValid() {
+		return [2]string{}, errSpanIdentityMissing
+	}
+	return [2]string{sc.TraceID().String(), sc.SpanID().String()}, nil
+}
+
+// spanIdentityOfReadOnly ReadOnlySpan 直取身份（不绕 trace.Span 断言）。
+func spanIdentityOfReadOnly(span sdktrace.ReadOnlySpan) ([2]string, error) {
 	sc := span.SpanContext()
 	if !sc.IsValid() {
 		return [2]string{}, errSpanIdentityMissing
@@ -410,13 +420,12 @@ var _ sdktrace.SpanProcessor = (*SpanRecordProcessor)(nil)
 // put_nowait）；持久化、重试与队列归属属于宿主应用而非 Agent Core。
 // Python: span_record_processor.py:320-753 SpanRecordProcessor
 type SpanRecordProcessor struct {
-	registrations       []*consumerRegistration
-	spanRevisions       map[[2]string]int
-	currentRegistration sync.Pool // 回调本地：当前在途 registration（goroutine 局部语义由 Acquire/Release 配对保证）
-	callbackCurrent     *consumerRegistration
-	callbackDepth       int
-	mu                  sync.Mutex
-	cond                *sync.Cond
+	registrations   []*consumerRegistration
+	spanRevisions   map[[2]string]int
+	callbackCurrent *consumerRegistration
+	callbackDepth   int
+	mu              sync.Mutex
+	cond            *sync.Cond
 }
 
 // NewSpanRecordProcessor 构造。Python: span_record_processor.py:328-333
@@ -503,8 +512,9 @@ func (p *SpanRecordProcessor) OnStart(_ context.Context, span sdktrace.ReadWrite
 }
 
 // PublishSnapshot 发布一份仍记录中 span 的完整当前快照。
-// Python: :415-443 publish_snapshot
-func (p *SpanRecordProcessor) PublishSnapshot(span sdktrace.ReadOnlySpan, updateKind string) {
+// Python: :415-443 publish_snapshot（span: Any——Go 以 trace.Span 收宽，
+// recording/identity 判定内联鸭子式防护对齐）
+func (p *SpanRecordProcessor) PublishSnapshot(span trace.Span, updateKind string) {
 	registrations := p.acquireSnapshotLeases()
 	if len(registrations) == 0 {
 		return
@@ -515,18 +525,20 @@ func (p *SpanRecordProcessor) PublishSnapshot(span sdktrace.ReadOnlySpan, update
 		logger.Warn(logComponent).Err(err).Msg("span_record_processor: failed to identify recording span")
 		return
 	}
-	p.mu.Lock()
-	if !spanIsRecording(span) {
+	ro, isRO := span.(sdktrace.ReadOnlySpan)
+	recording, canAsk := span.(interface{ IsRecording() bool })
+	if !isRO || (canAsk && !recording.IsRecording()) {
+		// Python: not span.is_recording() → 释放租约返回
 		for _, registration := range registrations {
-			p.releaseLeaseLocked(registration)
+			p.releaseLease(registration)
 		}
-		p.mu.Unlock()
 		return
 	}
+	p.mu.Lock()
 	revision := p.spanRevisions[identity] + 1
 	p.spanRevisions[identity] = revision
 	p.mu.Unlock()
-	record, err := p.buildSnapshotRecord(span, updateKind, revision)
+	record, err := p.buildSnapshotRecord(ro, updateKind, revision)
 	if err != nil {
 		releaseAll(p, registrations)
 		logger.Warn(logComponent).Err(err).Msg("span_record_processor: failed to encode recording span")
@@ -562,7 +574,7 @@ func (p *SpanRecordProcessor) PublishStreamFrame(record StreamFrameRecord) {
 // Python: :479-527 on_end
 func (p *SpanRecordProcessor) OnEnd(span sdktrace.ReadOnlySpan) {
 	registrations := p.acquireLeases()
-	identity, idErr := spanIdentity(span)
+	identity, idErr := spanIdentityOfReadOnly(span)
 	if len(registrations) == 0 {
 		if idErr != nil {
 			logger.Warn(logComponent).Err(idErr).Msg("span_record_processor: failed to identify ended span")
@@ -744,7 +756,7 @@ func (p *SpanRecordProcessor) popCallbackCurrent() {
 
 // buildRecord 组装一条结束 span 的 record。Python: :651-696 _build_record
 func (p *SpanRecordProcessor) buildRecord(span sdktrace.ReadOnlySpan, recordRevision int) (OtlpSpanRecord, error) {
-	identity, idErr := spanIdentity(span)
+	identity, idErr := spanIdentityOfReadOnly(span)
 	if idErr != nil {
 		return OtlpSpanRecord{}, idErr
 	}
@@ -786,7 +798,7 @@ func (p *SpanRecordProcessor) buildRecord(span sdktrace.ReadOnlySpan, recordRevi
 // buildSnapshotRecord 组装一条 recording span 的快照记录。
 // Python: :698-742 _build_snapshot_record
 func (p *SpanRecordProcessor) buildSnapshotRecord(span sdktrace.ReadOnlySpan, updateKind string, recordRevision int) (OtlpSpanSnapshotRecord, error) {
-	identity, idErr := spanIdentity(span)
+	identity, idErr := spanIdentityOfReadOnly(span)
 	if idErr != nil {
 		return OtlpSpanSnapshotRecord{}, idErr
 	}

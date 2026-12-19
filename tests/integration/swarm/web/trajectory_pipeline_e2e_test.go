@@ -311,10 +311,17 @@ func (s *TrajectoryPipelineE2ESuite) Test帧通道Record与Span一一对应() {
 		processor.PublishStreamFrame(frame)
 	}
 	s.Require().Eventually(func() bool {
-		_, _, frames := s.sink.counts()
-		return frames >= 3
-	}, 5*time.Second, 100*time.Millisecond, "流帧应直通 consumer")
-	for i, frame := range s.sink.frames[:3] {
+		for _, frame := range s.sink.framesOfSpan("e2eframe00000001") {
+			_ = frame
+			if frame.Sequence == 2 {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 100*time.Millisecond, "合成流帧应直通 consumer")
+	// 合成帧按自身 span id 过滤：真实链的流帧（本批已接线）序号独立
+	synthetic := s.sink.framesOfSpan("e2eframe00000001")
+	for i, frame := range synthetic {
 		s.Require().Equal(int64(i), frame.Sequence, "帧序应连续无空洞")
 	}
 }
@@ -353,4 +360,17 @@ func (f *recordSink) counts() (int, int, int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.records), len(f.snaps), len(f.frames)
+}
+
+// framesOfSpan 按 span id 过滤帧（真实链与合成帧分账）。
+func (f *recordSink) framesOfSpan(spanID string) []obs.StreamFrameRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []obs.StreamFrameRecord
+	for _, frame := range f.frames {
+		if frame.SpanID == spanID {
+			out = append(out, frame)
+		}
+	}
+	return out
 }
