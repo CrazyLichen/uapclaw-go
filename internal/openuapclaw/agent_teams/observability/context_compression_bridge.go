@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
@@ -137,8 +138,11 @@ func (b *ContextCompressionObservabilityBridge) OnContextCompressionState(ctx co
 			Msg("otel: no live parent for completed context compression operation")
 		return nil
 	}
+	// Python: emit_native_trajectory_event 从 parent_span.attributes 读归属与路由键；
+	// Go 以 ReadOnlySpan 断言读存活 recording span 属性（等价读面，非 recording 则空表）
+	parentAttributes := spanAttributesOf(parentSpan)
 	event := EmitNativeTrajectoryEvent(ctx, b.tracer, parentSpan, "compaction.completed",
-		payload, nil, nil, nil)
+		payload, nil, nil, parentAttributes)
 	if event == nil {
 		return nil
 	}
@@ -151,7 +155,7 @@ func (b *ContextCompressionObservabilityBridge) OnContextCompressionState(ctx co
 	}
 	// Python: emit_compaction_window_commit(..., messages=self._window_messages(context.get_messages()), ...)
 	EmitCompactionWindowCommit(b.tracer, parentSpan, b.windowMessages(contextMessages(data.Context)),
-		state.OperationID, modelRequests, nil)
+		state.OperationID, modelRequests, spanAttributesOf(parentSpan))
 	return nil
 }
 
@@ -171,6 +175,21 @@ func (b *ContextCompressionObservabilityBridge) resolveParentSpan(ctx context.Co
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// spanAttributesOf 读存活 recording span 的属性快照，Python parent_span.attributes
+// 的等价读面：SDK recording span 实现 tracesdk.ReadOnlySpan；非本 SDK 实现
+// （noop/自实现 tracer）返回 nil，对齐 Python NonRecordingSpan 的空属性行为。
+func spanAttributesOf(span trace.Span) map[string]attribute.Value {
+	rs, ok := span.(sdktrace.ReadOnlySpan)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]attribute.Value)
+	for _, kv := range rs.Attributes() {
+		out[string(kv.Key)] = kv.Value
+	}
+	return out
+}
 
 // stringOfAny 取 any 的字符串形态（Python str(v or "")）。
 func stringOfAny(v any) string {
