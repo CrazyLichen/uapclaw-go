@@ -251,7 +251,7 @@ func TestPrepareSingleRoundSession_无会话ID(t *testing.T) {
 // TestPrepareSingleRoundSession_任务循环跳过 验证任务循环模式下会话归调用方。
 func TestPrepareSingleRoundSession_任务循环跳过(t *testing.T) {
 	d := newBareDeepAgent(t)
-	d.deepConfig = &hschema.DeepAgentConfig{EnableTaskLoop: true}
+	d.deepConfig.Store(&hschema.DeepAgentConfig{EnableTaskLoop: true})
 
 	sess, err := d.prepareSingleRoundSession(context.Background(),
 		&agentinterfaces.InvokeInputs{ConversationID: "conv-3"}, nil)

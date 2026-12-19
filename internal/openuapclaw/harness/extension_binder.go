@@ -938,8 +938,8 @@ func (d *DeepAgent) ApplyPromptBuilderToReactAgent(ctx context.Context) error {
 func (d *DeepAgent) deepConfigLanguage() string {
 	d.configMu.RLock()
 	defer d.configMu.RUnlock()
-	if d.deepConfig == nil {
+	if d.deepConfig.Load() == nil {
 		return ""
 	}
-	return d.deepConfig.Language
+	return d.deepConfig.Load().Language
 }

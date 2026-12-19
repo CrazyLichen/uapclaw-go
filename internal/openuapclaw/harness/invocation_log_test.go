@@ -15,14 +15,14 @@ import (
 func TestInheritInvocationLogDir(t *testing.T) {
 	d := NewDeepAgent(agentschema.NewAgentCard(agentschema.WithAgentName("test-deep")))
 	d.configMu.Lock()
-	d.deepConfig = schema.NewDeepAgentConfig()
+	d.deepConfig.Store(schema.NewDeepAgentConfig())
 	d.configMu.Unlock()
 	// 父目录为空：不覆盖
 	d.InheritInvocationLogDir("")
 	// 父目录非空且本 agent 未配置：继承
 	d.InheritInvocationLogDir("/tmp/parent-logs")
 	d.configMu.RLock()
-	got := d.deepConfig.InvocationLogDir
+	got := d.deepConfig.Load().InvocationLogDir
 	d.configMu.RUnlock()
 	if got != "/tmp/parent-logs" {
 		t.Fatalf("未继承父目录: %q", got)
@@ -30,7 +30,7 @@ func TestInheritInvocationLogDir(t *testing.T) {
 	// 本 agent 已有配置：不覆盖
 	d.InheritInvocationLogDir("/tmp/other-logs")
 	d.configMu.RLock()
-	got = d.deepConfig.InvocationLogDir
+	got = d.deepConfig.Load().InvocationLogDir
 	d.configMu.RUnlock()
 	if got != "/tmp/parent-logs" {
 		t.Fatalf("已有配置被覆盖: %q", got)
@@ -51,10 +51,10 @@ func TestStartInvocationLogContext(t *testing.T) {
 	// 配置目录：start 记录产生，finish 写 end 记录
 	dir := t.TempDir()
 	d.configMu.Lock()
-	if d.deepConfig == nil {
-		d.deepConfig = schema.NewDeepAgentConfig()
+	if d.deepConfig.Load() == nil {
+		d.deepConfig.Store(schema.NewDeepAgentConfig())
 	}
-	d.deepConfig.InvocationLogDir = dir
+	d.deepConfig.Load().InvocationLogDir = dir
 	d.configMu.Unlock()
 	ctx2, finish2, err2 := d.startInvocationLogContext(context.Background(), nil)
 	if err2 != nil {
@@ -82,10 +82,10 @@ func TestStartInvocationLogContext(t *testing.T) {
 	filePath := filepath.Join(dir, "occupied")
 	os.WriteFile(filePath, []byte("x"), 0o600)
 	d.configMu.Lock()
-	if d.deepConfig == nil {
-		d.deepConfig = schema.NewDeepAgentConfig()
+	if d.deepConfig.Load() == nil {
+		d.deepConfig.Store(schema.NewDeepAgentConfig())
 	}
-	d.deepConfig.InvocationLogDir = filePath
+	d.deepConfig.Load().InvocationLogDir = filePath
 	d.configMu.Unlock()
 	_, finish3, err3 := d.startInvocationLogContext(context.Background(), nil)
 	if err3 == nil || finish3 != nil {
@@ -97,8 +97,8 @@ func TestStartInvocationLogContext(t *testing.T) {
 func TestBuildSubagentKwargs_InvocationLogDir(t *testing.T) {
 	d := NewDeepAgent(agentschema.NewAgentCard(agentschema.WithAgentName("test-deep")))
 	d.configMu.Lock()
-	d.deepConfig = schema.NewDeepAgentConfig()
-	d.deepConfig.InvocationLogDir = "/parent/logs"
+	d.deepConfig.Store(schema.NewDeepAgentConfig())
+	d.deepConfig.Load().InvocationLogDir = "/parent/logs"
 	d.configMu.Unlock()
 	// spec 自带 → 优先
 	subCfg := schema.NewSubAgentConfig()

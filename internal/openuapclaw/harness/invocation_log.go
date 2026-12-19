@@ -23,11 +23,16 @@ func (d *DeepAgent) InheritInvocationLogDir(parentDir string) {
 	}
 	d.configMu.Lock()
 	defer d.configMu.Unlock()
-	if d.deepConfig == nil || d.deepConfig.InvocationLogDir != "" {
+	cfg := d.deepConfig.Load()
+	if cfg == nil || cfg.InvocationLogDir != "" {
 		return
 	}
 	// Python: self._deep_config = replace(self._deep_config, invocation_log_dir=parent_dir)
-	d.deepConfig.InvocationLogDir = parentDir
+	// 对齐 Python replace 语义：浅拷贝出新配置整体替换（deepConfig 为
+	// atomic.Pointer，不可原地改共享结构体，否则并发 Load() 撕裂读）。
+	newCfg := *cfg
+	newCfg.InvocationLogDir = parentDir
+	d.deepConfig.Store(&newCfg)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
@@ -36,7 +41,7 @@ func (d *DeepAgent) InheritInvocationLogDir(parentDir string) {
 // 返回注入后的 ctx 与收尾函数（写 invocation_end 并关闭文件）；目录未配置返回原 ctx 与 nil 收尾。
 func (d *DeepAgent) startInvocationLogContext(ctx context.Context, sess sessioninterfaces.SessionFacade) (context.Context, func(error), error) {
 	d.configMu.RLock()
-	cfg := d.deepConfig
+	cfg := d.deepConfig.Load()
 	d.configMu.RUnlock()
 	// Python: directory = self._deep_config.invocation_log_dir if ... else None
 	if cfg == nil || cfg.InvocationLogDir == "" {
