@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────

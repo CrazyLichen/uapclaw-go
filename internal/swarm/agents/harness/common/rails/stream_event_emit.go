@@ -2,7 +2,6 @@ package rails
 
 import (
 	"context"
-	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -260,12 +259,8 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 	})
 
 	// Payload 用 map 形态：ParseStreamChunk 只认 map[string]any（结构体会被断言丢弃），
-	// 且前端按 v1 字段逐项校验。
-	payload, err := contextUsageSnapshotPayload(snapshot)
-	if err != nil {
-		logger.Debug(logComponent).Err(err).Msg("context_usage payload marshal failed")
-		return
-	}
+	// 且前端按 v1 字段逐项校验。map 由快照的 json tag 直接驱动（usage.ContextUsageSnapshot.ToMap）。
+	payload := snapshot.ToMap()
 	if err := session.WriteStream(ctx, &stream.OutputSchema{
 		Type:    usage_snapshot.EventTypeContextUsage,
 		Index:   0,
@@ -273,20 +268,4 @@ func emitContextUsage(ctx context.Context, cbCtx *sainterfaces.AgentCallbackCont
 	}); err != nil {
 		logger.Debug(logComponent).Err(err).Msg("context_usage emit failed")
 	}
-}
-
-// contextUsageSnapshotPayload 把快照转成 map 形态的流载荷。
-// 两步必要性：①ParseStreamChunk 对 context.usage 只做 map 断言，结构体会被
-// 兜成空载荷；②前端校验 v1 必填字段（schema_version/phase/request_id/
-// product_session_id/context_window/parts），字段名必须是 json tag。
-func contextUsageSnapshotPayload(snapshot usage_snapshot.ContextUsageSnapshot) (map[string]any, error) {
-	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		return nil, err
-	}
-	payload := make(map[string]any)
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, err
-	}
-	return payload, nil
 }

@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/uapclaw/uapclaw-go/internal/swarm/runtime/session/lifecycle"
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // sessionsDirOverride 会话目录测试注入点（生产恒走 GetSessionsDir；

@@ -234,7 +234,7 @@ func (a *ReActAgent) emitContextUsage(ctx context.Context, cbc *interfaces.Agent
 			ProviderInputTokens: inputTokens, KVCache: kvCache,
 			Deployment: a.deployment(), Attribution: attribution,
 		})
-		snapshotPayload = snapshotToPayload(snapshot)
+		snapshotPayload = snapshot.ToMap()
 	} else {
 		if window == nil {
 			window = &ceiface.ContextWindow{}
@@ -246,7 +246,7 @@ func (a *ReActAgent) emitContextUsage(ctx context.Context, cbc *interfaces.Agent
 			SystemPromptSections: a.contextUsagePromptSections(),
 			Deployment:           a.deployment(), Attribution: attribution,
 		})
-		snapshotPayload = snapshotToPayload(snapshot)
+		snapshotPayload = snapshot.ToMap()
 	}
 
 	// 写流 + 打标（Python :1601-1613）：打标只在完整 core 事件被 session
@@ -347,7 +347,7 @@ func (a *ReActAgent) buildContextUsageSnapshot(ctx context.Context, cbc *interfa
 			Deployment: a.deployment(), Attribution: attribution,
 		})
 	}
-	return snapshotToPayload(snapshot), nil
+	return snapshot.ToMap(), nil
 }
 
 // contextUsagePromptSections 系统提示词分节（D-6 定稿形态）。
@@ -540,15 +540,6 @@ func providerInputFromRequestUsage(params EmitParams, requestUsage usage.Request
 		return nil
 	}
 	return requestUsage.InputTokens
-}
-
-// snapshotToPayload 快照转 map 载荷（ParseStreamChunk 只认 map[string]any）。
-func snapshotToPayload(snapshot usage.ContextUsageSnapshot) map[string]any {
-	payload := map[string]any{}
-	if raw, err := json.Marshal(snapshot); err == nil {
-		_ = json.Unmarshal(raw, &payload)
-	}
-	return payload
 }
 
 // cbcExtraString 读 extra 字符串值。

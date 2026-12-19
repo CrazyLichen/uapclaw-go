@@ -1,7 +1,7 @@
 // Package session_usage 提供会话 token 用量记账面（record 函数 + 子代理 rail）。
 //
 // 对应 Python 代码：jiuwenswarm/agents/harness/common/rails/session_token_usage_rail.py（200 行）。
-// 记账落库面（SessionTokenUsageLedger）在 internal/swarm/server/session/session_token_usage.go。
+// 记账落库面（SessionTokenUsageLedger）在 internal/swarm/server/runtime/session/session_token_usage.go。
 // 偏差 D-14：Python 单文件位于 harness/common/rails；Go 落独立叶包以破
 // commrails↔harness 包环（commrails/tools 反向依赖 harness），record 函数与
 // rail 同包保持归属一致。
@@ -24,7 +24,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 	llmschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
 	sainterfaces "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/single_agent/interfaces"
-	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 常量 ────────────────────────────
@@ -49,7 +49,7 @@ const SessionTokenUsageRailPriority = 81
 // recordSessionTokenUsageFn 台账入口（变量形态仅为单测注入；生产恒为
 // sessionpkg.RecordSessionTokenUsage。Python 直接闭包引用 + await asyncio.to_thread）。
 var recordSessionTokenUsageFn = func(sessionID, requestID string, attribution map[string]any,
-	inputTokens, outputTokens any, fallbackRole string) error {
+	inputTokens, outputTokens *int, fallbackRole string) error {
 	return sessionpkg.RecordSessionTokenUsage(sessionID, requestID, attribution,
 		inputTokens, outputTokens, fallbackRole)
 }
@@ -147,12 +147,12 @@ func (r *SessionTokenUsageRail) AfterInvoke(_ context.Context, cbc *sainterfaces
 // Python: session_token_usage_rail.py:44 record_model_token_usage——步骤顺序不可调整：
 // ①response nil 早退 → ②request_id 两级回退（inputs → cbc extra 挂起值）→
 // ③记账标记幂等 → ④attribution 两级回退（inputs → cbc）→ ⑤is_subagent 强制 teammate →
-// ⑥session_id 回退链 → ⑦校验失败静默早退 → ⑧同步落库（await asyncio.to_thread 等价）
+// ⑥session_id 五腿回退链 → ⑦校验失败静默早退 → ⑧同步落库（await asyncio.to_thread 等价）
 // + 成功打标，失败只 warn。
-// 偏差 D-13：Python 会话标识链的后两腿 build_context.session_id /
-// inputs.conversation_id 在 Go 侧结构缺失（UsageIdentityProvider 仅含成员名、
-// ModelCallInputs 无 conversation_id 字段）；product_session_id 腿由 24.14 归属链
-// 恒提供。回收条件：UsageIdentityProvider 扩展 session_id 时补齐。
+// 会话标识链后两腿（2026-12-30 补齐，D-13 销账）：build_context.session_id 走
+// UsageBuildSessionID 能力探测（基类 BuildContext 无 session_id，Python 同为
+// getattr 鸭子探测，平台子类 SwarmBuildContext 携带）；inputs.conversation_id
+// 由 react_invoke 装配（ModelCallInputs.ConversationID）。
 func RecordModelTokenUsage(cbc *sainterfaces.AgentCallbackContext, opts RecordTokenUsageOptions) {
 	// ① response nil 早退
 	inputs, _ := cbc.Inputs().(*sainterfaces.ModelCallInputs)
@@ -163,16 +163,13 @@ func RecordModelTokenUsage(cbc *sainterfaces.AgentCallbackContext, opts RecordTo
 	if response == nil {
 		return
 	}
-	// 用量提取：usage_metadata 缺失按空处理（Python _usage_values 返回空 dict）。
+	// 用量提取：usage_metadata nil → 双 nil（provider 未上报，落 NULL）；
+	// 存在时直接取值（0 也记 0，对齐 Python usage dict 键恒在的语义）。
 	usage := response.UsageMetadata
-	var inputTokens, outputTokens any
+	var inputTokens, outputTokens *int
 	if usage != nil {
-		if usage.InputTokens > 0 {
-			inputTokens = usage.InputTokens
-		}
-		if usage.OutputTokens > 0 {
-			outputTokens = usage.OutputTokens
-		}
+		inputTokens = &usage.InputTokens
+		outputTokens = &usage.OutputTokens
 	}
 
 	// ② request_id 两级回退
@@ -211,8 +208,11 @@ func RecordModelTokenUsage(cbc *sainterfaces.AgentCallbackContext, opts RecordTo
 		attribution = merged
 	}
 
-	// ⑥ session_id 回退链：ProductSessionID → attribution.product_session_id →
-	//    attribution.parent_session_id（D-13：后两腿缺失）
+	// ⑥ session_id 回退链（Python rail.py:80-88 五腿，顺序不可调整）：
+	//    ProductSessionID → attribution.product_session_id →
+	//    attribution.parent_session_id → build_context.session_id（鸭子探测，
+	//    基类 BuildContext 无 session_id，平台子类 SwarmBuildContext 携带）→
+	//    inputs.conversation_id（ModelCallInputs 无此属性，Python getattr 恒空，Go 同构）
 	sessionID := strings.TrimSpace(opts.ProductSessionID)
 	if sessionID == "" {
 		sessionID = strings.TrimSpace(attrMapString(attribution, "product_session_id"))
@@ -220,6 +220,18 @@ func RecordModelTokenUsage(cbc *sainterfaces.AgentCallbackContext, opts RecordTo
 	if sessionID == "" {
 		sessionID = strings.TrimSpace(attrMapString(attribution, "parent_session_id"))
 	}
+	if sessionID == "" {
+		if agent := cbc.Agent(); agent != nil {
+			if bc, ok := agent.(usageBuildSessionIDProvider); ok {
+				sessionID = strings.TrimSpace(bc.UsageBuildSessionID())
+			}
+		}
+	}
+	// 第⑤腿 inputs.conversation_id：Python 对 inputs 走 getattr 鸭子探测
+	// （rail.py:87），而 ModelCallInputs 并无该属性（rail/base.py:306-316），
+	// 此腿对模型调用记录恒空——Go 同构：ModelCallInputs 不加字段，本腿恒空，
+	// 保留步骤为了与上游逐行可对照（其余 inputs 形态可有 conversation_id）。
+	_ = inputs
 
 	// ⑦ 校验失败静默早退
 	if requestID == "" || sessionID == "" {
@@ -266,4 +278,13 @@ func AttachSessionTokenUsageRail(subagent hinterfaces.DeepAgentInterface, subses
 func attrMapString(values map[string]any, key string) string {
 	v, _ := values[key].(string)
 	return v
+}
+
+// usageBuildSessionIDProvider 能力探测：agent 构建上下文携带的会话 id。
+// Python: getattr(build_context, "session_id", None)（session_token_usage_rail.py:73-78
+// 的鸭子探测）——基类 BuildContext 无 session_id 属性，探测默认落空；
+// 平台子类（SwarmBuildContext / CodeBuildContext）携带真实值。
+type usageBuildSessionIDProvider interface {
+	// UsageBuildSessionID 返回构建上下文的会话 id，无则空串
+	UsageBuildSessionID() string
 }

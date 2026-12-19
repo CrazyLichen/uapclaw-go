@@ -1911,8 +1911,9 @@ func (d *DeepAgent) CreateSubagent(ctx context.Context, subagentType string, sub
 
 // attachUsageRailToSubagent 在动态创建的子 Agent 上挂会话 token 用量记账 rail（幂等）。
 // Python: create_subagent_with_usage（session_token_usage_rail.py:167-198，monkey-patch
-// create_subagent 的等价构造期形态）；product_id 三级回退：usage_build_context.session_id
-// （Go 缺失，偏差 D-13）→ 宿主已挂 SessionTokenUsageRail 的 invocation 映射 →
+// create_subagent 的等价构造期形态）；product_id 回退：usage_build_context.session_id
+// （宿主 DeepAgent 不携带 _usage_build_context——Python 同款，该属性只挂内层
+// ReActAgent，此腿恒空）→ 宿主已挂 SessionTokenUsageRail 的 invocation 映射 →
 // ctx 归属盒子的 product_session_id。
 func (d *DeepAgent) attachUsageRailToSubagent(ctx context.Context, subagent hinterfaces.DeepAgentInterface, subsessionID string) {
 	if subagent == nil {

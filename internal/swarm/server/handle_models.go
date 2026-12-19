@@ -18,7 +18,7 @@ import (
 	modelcommon "github.com/uapclaw/uapclaw-go/internal/swarm/common"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	rt "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime"
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 全局变量 ────────────────────────────

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // newStoreTestEnv 隔离数据根：UAPCLAW_DATA_DIR 在 WorkspaceDir 槽初始化前设置，

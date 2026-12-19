@@ -25,7 +25,7 @@ import (
 	agentschema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	evolutionhelpers "github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter/evolution"
 	evolutionlogic "github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter/evolution/logic"
-	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionmd "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	"github.com/uapclaw/uapclaw-go/internal/swarm/server/utils"
 )
 

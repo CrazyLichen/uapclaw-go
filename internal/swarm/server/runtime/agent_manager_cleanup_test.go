@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	"github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // TestAgentManager_CleanupSessionRuntime_空会话ID 返回 false。

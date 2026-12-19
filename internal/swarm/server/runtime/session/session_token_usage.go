@@ -4,7 +4,7 @@
 // jiuwenswarm/common/sqlite_config.py（normalize_journal_mode/workspace_sqlite_journal_mode，
 // Go 侧仅本文件消费，随本文件落——一文件对一文件例外同 session_message_store.go 先例，
 // 落位偏差见 24.14b spec D-12：Python 目录 server/runtime/session/ 的 Go 同家是
-// internal/swarm/server/session/）。
+// internal/swarm/server/runtime/session/）。
 //
 // 文件目录：
 //
@@ -107,7 +107,7 @@ func ClassifyUsageOwner(attribution map[string]any, fallbackRole string) string 
 // RecordSessionTokenUsage 记一次 provider 结果到持久产品会话。
 // Python: session_token_usage.py:194 record_session_token_usage
 func RecordSessionTokenUsage(sessionID, requestID string, attribution map[string]any,
-	inputTokens, outputTokens any, fallbackRole string) error {
+	inputTokens, outputTokens *int, fallbackRole string) error {
 	sessionDir, ok := resolveSessionDirForUsage(sessionID)
 	if !ok {
 		return fmt.Errorf("invalid session_id")
@@ -137,7 +137,7 @@ func GetSessionTokenUsage(sessionID string) map[string]any {
 
 // Record 记一笔用量（request_id 幂等；category 白名单；越界 token 记 NULL）。
 // Python: session_token_usage.py:67 record——步骤顺序不可调整。
-func (l *SessionTokenUsageLedger) Record(requestID, category string, inputTokens, outputTokens any) error {
+func (l *SessionTokenUsageLedger) Record(requestID, category string, inputTokens, outputTokens *int) error {
 	normalizedRequestID := strings.TrimSpace(requestID)
 	if normalizedRequestID == "" {
 		return fmt.Errorf("request_id is required")
@@ -292,23 +292,15 @@ func resolveSessionDirForUsage(sessionID string) (string, bool) {
 	return dir, exists
 }
 
-// normalizeTokenCount token 计数归一：非 int（含 *int）/ bool / 越界 → NULL（nil）。
-// Python: _token_count (session_token_usage.py:15)——Go 调用方传 *int（用量
-// 字段在 Go 侧是指针形态，nil=未上报），一并归一。
-func normalizeTokenCount(value any) any {
-	switch count := value.(type) {
-	case int:
-		if count < 0 || count > maxTokenCount {
-			return nil
-		}
-		return count
-	case *int:
-		if count == nil || *count < 0 || *count > maxTokenCount {
-			return nil
-		}
-		return *count
+// normalizeTokenCount token 计数归一：nil / 越界 → NULL（nil）。
+// Python: _token_count (session_token_usage.py:15)——bool 挡板（JSON true/false 是
+// int 实例）在 Go 侧不适用：调用方签名收敛为 *int（2026-12-30 用户裁决），nil=
+// provider 未上报，其余负数/超 2^53-1 越界记 NULL。
+func normalizeTokenCount(value *int) any {
+	if value == nil || *value < 0 || *value > maxTokenCount {
+		return nil
 	}
-	return nil
+	return *value
 }
 
 // nullableSum SUM 聚合结果语义：无行 → 0；有行但全 NULL → nil（Python 三元逻辑）。

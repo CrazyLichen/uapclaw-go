@@ -1,6 +1,10 @@
 package usage
 
-import "github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+import (
+	"encoding/json"
+
+	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/core/foundation/llm/schema"
+)
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
@@ -366,6 +370,24 @@ const SchemaVersion = "context-usage.v1"
 
 // EventTypeContextUsage 事件类型。
 const EventTypeContextUsage = "context.usage"
+
+// ToMap 把快照转成流载荷 map（json tag 直接驱动，无字段映射）。
+// 存在原因：ParseStreamChunk 对 context.usage 只认 map[string]any（WS 协议约束，
+// 结构体会被断言丢成空载荷），且前端按 v1 字段名逐项校验。
+// Python: snapshot.model_dump(mode="json")——pydantic 的 dict 出口即本方法。
+// （2026-12-30 用户裁决：收敛此前 engine/rail 两处各自的 marshal→unmarshal
+// 重复实现为本单点，json tag 是唯一事实源。）
+func (s ContextUsageSnapshot) ToMap() map[string]any {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		// ContextUsageSnapshot 全字段可序列化（string/int/map），marshal 不会失败；
+		// 兜底空 map 语义同 Python model_dump 失败面（上层 Warn 后丢帧）。
+		return map[string]any{}
+	}
+	payload := map[string]any{}
+	_ = json.Unmarshal(raw, &payload)
+	return payload
+}
 
 // upstreamUsage 判断模型是否上报了可用的输入量。
 func providerInputTokens(meta *schema.UsageMetadata) *int {

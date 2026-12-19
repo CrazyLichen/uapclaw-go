@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	swarmsession "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // cardFields 卡字段全集（topic_product.py:294-330 _CARD_FIELDS）。

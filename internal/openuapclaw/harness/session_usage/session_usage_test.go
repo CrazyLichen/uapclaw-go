@@ -18,7 +18,7 @@ type usageLedgerCall struct {
 	sessionID   string
 	requestID   string
 	category    string
-	inputTokens any
+	inputTokens *int
 }
 
 // installUsageRecorder 替换台账入口为内存记录器。
@@ -27,7 +27,7 @@ func installUsageRecorder(t *testing.T) (calls *[]usageLedgerCall) {
 	mu := sync.Mutex{}
 	recorded := &[]usageLedgerCall{}
 	original := recordSessionTokenUsageFn
-	recordSessionTokenUsageFn = func(sessionID, requestID string, attribution map[string]any, inputTokens, outputTokens any, fallbackRole string) error {
+	recordSessionTokenUsageFn = func(sessionID, requestID string, attribution map[string]any, inputTokens, outputTokens *int, fallbackRole string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		category := "main"
@@ -65,7 +65,7 @@ func TestRecordModelTokenUsage_Basic(t *testing.T) {
 		t.Fatalf("期望记账 1 次，得 %d", len(*recorded))
 	}
 	call := (*recorded)[0]
-	if call.sessionID != "p1" || call.requestID != "req-1" || call.category != "main" || call.inputTokens != 120 {
+	if call.sessionID != "p1" || call.requestID != "req-1" || call.category != "main" || call.inputTokens == nil || *call.inputTokens != 120 {
 		t.Fatalf("记账参数不符: %+v", call)
 	}
 }
