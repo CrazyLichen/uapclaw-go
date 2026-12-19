@@ -18,11 +18,41 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	swarmSchema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
+	agentteamsobs "github.com/uapclaw/uapclaw-go/internal/openuapclaw/agent_teams/observability"
 	"github.com/google/uuid"
 	"github.com/uapclaw/uapclaw-go/internal/common/logger"
 )
 
 const logComponent = logger.ComponentChannel
+
+// sequenceFetchChunk 链元素分批取回上限（SQLite 默认变量上限 999 之内）。
+// Python: _SEQUENCE_FETCH_CHUNK :344
+const sequenceFetchChunk = 400
+
+// reachableNodesSQL 从一组头出发沿 prev_hash 走回根的每条链节点。
+// Python: _REACHABLE_NODES_SQL :355-366
+const reachableNodesSQL = `
+	WITH RECURSIVE reachable(seq_hash, prev_hash, blob_hash, depth) AS (
+		SELECT seq_hash, prev_hash, blob_hash, depth
+		FROM trajectory_sequences
+		WHERE seq_hash IN (?)
+		UNION
+		SELECT s.seq_hash, s.prev_hash, s.blob_hash, s.depth
+		FROM trajectory_sequences AS s
+		JOIN reachable AS r ON s.seq_hash = r.prev_hash
+	)
+	SELECT seq_hash, prev_hash, blob_hash, depth FROM reachable
+`
+
+// currentArchiveJoin final 记录的当前态行与归档行的连接。Python: _CURRENT_ARCHIVE_JOIN :368-372
+const currentArchiveJoin = `
+	LEFT JOIN otlp_span_records AS archive
+		ON archive.trace_id = current.trace_id
+	   AND archive.span_id = current.span_id
+`
+
+// currentRawJSON 当前态空 BLOB 回落归档载荷的取值表达式。Python: _CURRENT_RAW_JSON :373
+const currentRawJSONExpr = "COALESCE(NULLIF(current.raw_json, X''), archive.raw_json)"
 
 // ──────────────────────────── 常量 ────────────────────────────
 
@@ -1764,4 +1794,866 @@ func boolToInt(value bool) int {
 		return 1
 	}
 	return 0
+}
+
+// ──────────────────────────── 超期清理（store.py:1065-1355） ────────────────────────────
+
+// DeleteExpired 以整页为单位退役每个会话最旧的过期 turn 页。
+// 一个事务移除 plan_session_retention 选出的页、把它们留下的东西折叠进每个
+// subject 的 checkpoint，然后回收不再被任何剩余记录或 checkpoint 可达的内容。
+// 读者以新 store epoch 看到移除并从 checkpoint 重建。文件随后由增量 vacuum
+// 收缩。retention 天数为零时跳过全部过期工作。Python: :1065-1098。
+func (s *TrajectoryStore) DeleteExpired(now *int64) (int, error) {
+	if s.RetentionDays == 0 {
+		return 0, nil
+	}
+	connection, err := s.RequireConnection()
+	if err != nil {
+		return 0, err
+	}
+	currentTime := time.Now().Unix()
+	if now != nil {
+		currentTime = *now
+	}
+	cutoff := currentTime - int64(s.RetentionDays)*86400
+	tx, err := connection.Begin()
+	if err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to begin expiry transaction")
+		return 0, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+		}
+	}()
+	removed, err := s.retireExpiredPages(tx, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	if removed > 0 {
+		if err := collectUnreachableContent(tx); err != nil {
+			return 0, err
+		}
+		if err := rotateStoreEpochTx(tx); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to commit expiry")
+		return 0, err
+	}
+	committed = true
+	return removed, nil
+}
+
+// retireExpiredPages 移除过期 turn 页并推进它们留下的 checkpoint。
+// Python: :1100-1168。
+func (s *TrajectoryStore) retireExpiredPages(tx *sql.Tx, cutoff int64) (int, error) {
+	// 页要等它上面每条记录都过期才过期，因此一条过期记录都没有的库无需规划。
+	var one int
+	err := tx.QueryRow(
+		"SELECT 1 FROM trajectory_current_records WHERE created_at < ? LIMIT 1", cutoff).Scan(&one)
+	hasExpired := err == nil
+	if err != nil && err != sql.ErrNoRows {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to probe expired records")
+		return 0, err
+	}
+	if !hasExpired {
+		if err := deleteOrphanFrames(tx, cutoff); err != nil {
+			return 0, err
+		}
+		return 0, nil
+	}
+	rows, err := tx.Query(
+		`SELECT session_id, trace_id, span_id, parent_span_id, agent_mode,
+		        view_subject_id, view_subject_kind, view_subject_session_id, view_projected,
+		        turn_id, turn_number, start_time_unix_nano,
+		        observed_time_unix_nano, lifecycle, created_at, change_seq
+		 FROM trajectory_current_records
+		 ORDER BY change_seq ASC`)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to read current records")
+		return 0, err
+	}
+	rowsBySession := map[string][]RetentionRow{}
+	var sessionOrder []string
+	for rows.Next() {
+		row, scanErr := scanRetentionRow(rows)
+		if scanErr != nil {
+			_ = rows.Close()
+			return 0, scanErr
+		}
+		key := checkpointSessionKey(derefOr(row.SessionID, ""))
+		if _, ok := rowsBySession[key]; !ok {
+			sessionOrder = append(sessionOrder, key)
+		}
+		rowsBySession[key] = append(rowsBySession[key], row)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, err
+	}
+	_ = rows.Close()
+	resolver := newSequenceValueResolver(tx)
+	removed := 0
+	for _, sessionKey := range sessionOrder {
+		sessionRows := rowsBySession[sessionKey]
+		allFresh := true
+		for _, row := range sessionRows {
+			if row.CreatedAt < cutoff {
+				allFresh = false
+				break
+			}
+		}
+		if allFresh {
+			continue
+		}
+		var sessionID *string
+		if sessionKey != "" {
+			sessionID = &sessionKey
+		}
+		turnIDs, err := checkpointTraceTurnIDs(tx, sessionID)
+		if err != nil {
+			return 0, err
+		}
+		plan := PlanSessionRetention(sessionID, sessionRows, turnIDs, cutoff, trajectoryModesSet())
+		if len(plan.DeletedRows) == 0 {
+			continue
+		}
+		// 只有丢页的会话才付回读 checkpoint（连消息列表一起）的代价。
+		checkpoints, err := s.loadCheckpoints(tx, sessionID, resolver)
+		if err != nil {
+			return 0, err
+		}
+		payloads, err := retiredPayloads(tx, plan.DeletedRows)
+		if err != nil {
+			return 0, err
+		}
+		updated := map[string]*RetentionCheckpoint{}
+		subjectIDs := make([]string, 0, len(plan.Groups))
+		for subjectID := range plan.Groups {
+			subjectIDs = append(subjectIDs, subjectID)
+		}
+		sort.Strings(subjectIDs)
+		for _, subjectID := range subjectIDs {
+			retention := plan.Groups[subjectID]
+			updated[subjectID] = AdvanceCheckpoint(checkpoints[subjectID], retention, payloads, resolver.value)
+		}
+		for subjectID, usage := range retiredUsage(plan.DeletedRows, payloads) {
+			checkpoint := updated[subjectID]
+			if checkpoint == nil {
+				checkpoint = checkpoints[subjectID]
+			}
+			if checkpoint == nil {
+				checkpoint = NewRetentionCheckpoint(subjectID)
+			}
+			checkpoint.AddUsage(usage)
+			updated[subjectID] = checkpoint
+		}
+		if err := deleteRetiredRecords(tx, plan.DeletedRows); err != nil {
+			return 0, err
+		}
+		values := make([]*RetentionCheckpoint, 0, len(updated))
+		for _, subjectID := range subjectIDs {
+			if checkpoint, ok := updated[subjectID]; ok {
+				values = append(values, checkpoint)
+			}
+		}
+		if err := writeCheckpoints(tx, sessionID, values); err != nil {
+			return 0, err
+		}
+		removed += len(plan.DeletedRows)
+	}
+	if err := deleteOrphanFrames(tx, cutoff); err != nil {
+		return 0, err
+	}
+	return removed, nil
+}
+
+// trajectoryModesSet 模式闭集的 set 形态。
+func trajectoryModesSet() map[string]bool {
+	out := map[string]bool{}
+	for _, mode := range trajectoryModeValues {
+		out[mode] = true
+	}
+	return out
+}
+
+// scanRetentionRow 读一行当前态记录为 RetentionRow（store.py:2669-2689）。
+func scanRetentionRow(rows *sql.Rows) (RetentionRow, error) {
+	var row RetentionRow
+	var sessionID, parentSpanID, agentMode, subjectSessionID, turnID sql.NullString
+	var turnNumber sql.NullInt64
+	err := rows.Scan(
+		&sessionID, &row.TraceID, &row.SpanID, &parentSpanID, &agentMode,
+		&row.SubjectID, &row.SubjectKind, &subjectSessionID, &row.Projected,
+		&turnID, &turnNumber, &row.StartTimeUnixNano,
+		&row.ObservedTimeUnixNano, &row.Lifecycle, &row.CreatedAt, &row.ChangeSeq,
+	)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to scan retention row")
+		return row, err
+	}
+	if sessionID.Valid {
+		row.SessionID = &sessionID.String
+	}
+	if parentSpanID.Valid {
+		row.ParentSpanID = &parentSpanID.String
+	}
+	if agentMode.Valid {
+		row.AgentMode = &agentMode.String
+	}
+	if subjectSessionID.Valid {
+		row.SubjectSessionID = &subjectSessionID.String
+	}
+	if turnID.Valid {
+		row.TurnID = &turnID.String
+	}
+	if turnNumber.Valid {
+		value := turnNumber.Int64
+		row.TurnNumber = &value
+	}
+	return row, nil
+}
+
+// loadCheckpoints 读一个会话的 checkpoint，消息列表一并解析。
+// Python: :1170-1194 _load_checkpoints。
+func (s *TrajectoryStore) loadCheckpoints(tx *sql.Tx, sessionID *string, resolver *sequenceValueResolver) (map[string]*RetentionCheckpoint, error) {
+	checkpoints := map[string]*RetentionCheckpoint{}
+	sessionKey := checkpointSessionKey(derefOr(sessionID, ""))
+	rows, err := tx.Query(
+		`SELECT subject_id, boundary_turn_id, boundary_change_seq, state_json
+		 FROM trajectory_retention_checkpoints
+		 WHERE session_id = ?`, sessionKey)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Str("session_id", sessionKey).
+			Msg("[trajectory] failed to read checkpoints")
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var subjectID string
+		var boundaryTurnID sql.NullString
+		var boundaryChangeSeq int64
+		var stateJSON string
+		if scanErr := rows.Scan(&subjectID, &boundaryTurnID, &boundaryChangeSeq, &stateJSON); scanErr != nil {
+			logger.Error(logComponent).Err(scanErr).Msg("[trajectory] failed to scan checkpoint")
+			return nil, scanErr
+		}
+		var state map[string]any
+		if err := jsonUnmarshal([]byte(stateJSON), &state); err != nil {
+			logger.Error(logComponent).Err(err).Str("subject_id", subjectID).
+				Msg("[trajectory] failed to parse checkpoint state")
+			return nil, err
+		}
+		var boundaryKey *string
+		if boundaryTurnID.Valid {
+			boundaryKey = &boundaryTurnID.String
+		}
+		checkpoints[subjectID] = RetentionCheckpointFromState(
+			subjectID, state, resolver.messages, boundaryKey, boundaryChangeSeq)
+	}
+	return checkpoints, rows.Err()
+}
+
+// deleteRetiredRecords 移除退役记录及其归档副本、冲突账、帧与引用。
+// Python: :1195-1234 _delete_retired_records。
+func deleteRetiredRecords(tx *sql.Tx, rows []RetentionRow) error {
+	if _, err := tx.Exec(
+		`CREATE TEMP TABLE IF NOT EXISTS retention_retired (
+			trace_id TEXT NOT NULL,
+			span_id TEXT NOT NULL,
+			PRIMARY KEY (trace_id, span_id)
+		)`); err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to create retired temp table")
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM temp.retention_retired"); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err := tx.Exec(
+			"INSERT OR IGNORE INTO temp.retention_retired (trace_id, span_id) VALUES (?, ?)",
+			row.TraceID, row.SpanID); err != nil {
+			return err
+		}
+	}
+	retired := "(trace_id, span_id) IN (SELECT trace_id, span_id FROM temp.retention_retired)"
+	for _, table := range []string{
+		"trajectory_current_records", "otlp_span_records", "otlp_record_conflicts",
+	} {
+		if _, err := tx.Exec("DELETE FROM " + table + " WHERE " + retired); err != nil {
+			logger.Error(logComponent).Err(err).Str("table", table).
+				Msg("[trajectory] failed to delete retired records")
+			return err
+		}
+	}
+	if _, err := tx.Exec(
+		`DELETE FROM trajectory_stream_frames
+		 WHERE span_ref IN (SELECT span_ref FROM trajectory_frame_spans WHERE ` + retired + `)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM trajectory_frame_spans WHERE " + retired); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err := tx.Exec(
+			"DELETE FROM trajectory_sequence_refs WHERE owner_kind = ? AND owner_id = ?",
+			recordOwnerKind, recordOwnerID(row.TraceID, row.SpanID)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("DELETE FROM temp.retention_retired"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// deleteOrphanFrames 老化从未产出记录的 span 的帧。
+// 有记录的 span 的帧由记录释放——提交时，或配置为保留时随其 turn 页。流在
+// span 结束前被切断会给帧留下永无记录释放的局面，这些帧仍按模型产出时刻老化。
+// Python: :1235-1269 _delete_orphan_frames。
+func deleteOrphanFrames(tx *sql.Tx, cutoff int64) error {
+	if _, err := tx.Exec(
+		`DELETE FROM trajectory_stream_frames
+		 WHERE timestamp_unix_nano < ?
+		   AND span_ref IN (
+		       SELECT spans.span_ref FROM trajectory_frame_spans AS spans
+		       WHERE NOT EXISTS (
+		           SELECT 1 FROM trajectory_current_records AS current
+		           WHERE current.trace_id = spans.trace_id
+		             AND current.span_id = spans.span_id
+		       )
+		   )`, cutoff*1_000_000_000); err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to delete orphan frames")
+		return err
+	}
+	// span 之被命名只是为了让帧指向它，retention 收走最后一帧后它的名字一文不值。
+	if _, err := tx.Exec(
+		`DELETE FROM trajectory_frame_spans
+		 WHERE NOT EXISTS (
+		     SELECT 1 FROM trajectory_stream_frames AS frames
+		     WHERE frames.span_ref = trajectory_frame_spans.span_ref
+		 )`); err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to delete empty frame spans")
+		return err
+	}
+	return nil
+}
+
+// writeCheckpoints 持久化 checkpoint、其消息列表为内容及其引用。
+// Python: :1271-1320 _write_checkpoints。
+func writeCheckpoints(tx *sql.Tx, sessionID *string, checkpoints []*RetentionCheckpoint) error {
+	sessionKey := checkpointSessionKey(derefOr(sessionID, ""))
+	updatedAt := time.Now().Unix()
+	for _, checkpoint := range checkpoints {
+		state := checkpoint.ToState(func(messages []map[string]any) any {
+			return storeMessageSequence(tx, messages, updatedAt)
+		})
+		stateJSON, err := json.Marshal(state)
+		if err != nil {
+			logger.Error(logComponent).Err(err).Str("subject_id", checkpoint.SubjectID).
+				Msg("[trajectory] failed to encode checkpoint state")
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO trajectory_retention_checkpoints (
+				session_id, subject_id, boundary_turn_id,
+				boundary_change_seq, state_json, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(session_id, subject_id) DO UPDATE SET
+				boundary_turn_id = excluded.boundary_turn_id,
+				boundary_change_seq = excluded.boundary_change_seq,
+				state_json = excluded.state_json,
+				updated_at = excluded.updated_at`,
+			sessionKey, checkpoint.SubjectID, checkpoint.BoundaryTurnKey,
+			checkpoint.BoundaryChangeSeq, string(stateJSON), updatedAt); err != nil {
+			logger.Error(logComponent).Err(err).Str("subject_id", checkpoint.SubjectID).
+				Msg("[trajectory] failed to write checkpoint")
+			return err
+		}
+		ownerID := checkpointOwnerID(sessionKey, checkpoint.SubjectID)
+		if _, err := tx.Exec(
+			"DELETE FROM trajectory_sequence_refs WHERE owner_kind = ? AND owner_id = ?",
+			checkpointOwnerKind, ownerID); err != nil {
+			return err
+		}
+		for _, seqHash := range CheckpointSequenceHeads(state) {
+			if _, err := tx.Exec(
+				`INSERT INTO trajectory_sequence_refs (owner_kind, owner_id, seq_hash)
+				 VALUES (?, ?, ?)
+				 ON CONFLICT(owner_kind, owner_id, seq_hash) DO NOTHING`,
+				checkpointOwnerKind, ownerID, seqHash); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// collectUnreachableContent 删除无记录或 checkpoint 可达的链节点与元素。
+// Python: :1322-1354 _collect_unreachable_content。
+func collectUnreachableContent(tx *sql.Tx) error {
+	if _, err := tx.Exec(
+		"CREATE TEMP TABLE IF NOT EXISTS retention_reachable (seq_hash TEXT PRIMARY KEY)"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM temp.retention_reachable"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`WITH RECURSIVE reachable(seq_hash) AS (
+		     SELECT seq_hash FROM trajectory_sequence_refs
+		     UNION
+		     SELECT sequences.prev_hash
+		     FROM trajectory_sequences AS sequences
+		     JOIN reachable ON sequences.seq_hash = reachable.seq_hash
+		     WHERE sequences.prev_hash IS NOT NULL
+		 )
+		 INSERT INTO temp.retention_reachable (seq_hash)
+		 SELECT seq_hash FROM reachable`); err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to collect reachable sequences")
+		return err
+	}
+	if _, err := tx.Exec(
+		"DELETE FROM trajectory_sequences WHERE seq_hash NOT IN (SELECT seq_hash FROM temp.retention_reachable)"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		"DELETE FROM trajectory_blobs WHERE blob_hash NOT IN (SELECT blob_hash FROM trajectory_sequences)"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM temp.retention_reachable"); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ──────────────────────────── 退役读取助手（store.py:2669-2854） ────────────────────────────
+
+// retiredPayloads 读取每条即将退役记录的已存 OTLP 载荷。
+// Python: :2690-2717。
+func retiredPayloads(tx *sql.Tx, rows []RetentionRow) (map[string]map[string]any, error) {
+	payloads := map[string]map[string]any{}
+	const chunkSize = sequenceFetchChunk / 2
+	for start := 0; start < len(rows); start += chunkSize {
+		end := start + chunkSize
+		if end > len(rows) {
+			end = len(rows)
+		}
+		chunk := rows[start:end]
+		clauses := make([]string, 0, len(chunk))
+		args := make([]any, 0, len(chunk)*2)
+		for _, row := range chunk {
+			clauses = append(clauses, "(current.trace_id = ? AND current.span_id = ?)")
+			args = append(args, row.TraceID, row.SpanID)
+		}
+		query := "SELECT current.trace_id AS trace_id, current.span_id AS span_id, " +
+			currentRawJSONExpr + " AS raw_json FROM trajectory_current_records AS current " +
+			currentArchiveJoin + " WHERE " + strings.Join(clauses, " OR ")
+		stored, err := tx.Query(query, args...)
+		if err != nil {
+			logger.Error(logComponent).Err(err).Msg("[trajectory] failed to read retired payloads")
+			return nil, err
+		}
+		for stored.Next() {
+			var traceID, spanID string
+			var rawJSON []byte
+			if scanErr := stored.Scan(&traceID, &spanID, &rawJSON); scanErr != nil {
+				_ = stored.Close()
+				return nil, scanErr
+			}
+			payload := ParseOtlpPayload(decodePayload(rawJSON))
+			if payload != nil {
+				payloads[traceID+"\x00"+spanID] = payload
+			}
+		}
+		if err := stored.Err(); err != nil {
+			_ = stored.Close()
+			return nil, err
+		}
+		_ = stored.Close()
+	}
+	return payloads, nil
+}
+
+// retiredUsage 按用量主体汇总退役请求的 token 用量。
+// Python: :2719-2742。
+func retiredUsage(rows []RetentionRow, payloads map[string]map[string]any) map[string]map[string]int64 {
+	facts := map[string]usageFact{}
+	for _, row := range rows {
+		payload := payloads[rowIdentity(row)]
+		if payload == nil {
+			continue
+		}
+		fact := requestUsageFactFromPayload(payload, row.TraceID, row.StartTimeUnixNano)
+		if fact != nil {
+			facts[fact.TraceID+"\x00"+fact.InferenceID] = *fact
+		}
+	}
+	totals := map[string]map[string]int64{}
+	for _, fact := range facts {
+		subjectTotals, ok := totals[fact.SubjectID]
+		if !ok {
+			subjectTotals = map[string]int64{}
+			totals[fact.SubjectID] = subjectTotals
+		}
+		for key, value := range fact.Usage {
+			subjectTotals[key] += value
+		}
+	}
+	return totals
+}
+
+// usageFact 一次推断的用量事实。
+type usageFact struct {
+	TraceID           string
+	InferenceID       string
+	SubjectID         string
+	StartTimeUnixNano int64
+	Usage             map[string]int64
+}
+
+// otlpAttributeValue 读 OTLP AnyValue 的四个标量分支。Python: :2929-2941。
+func otlpAttributeValue(value any) any {
+	valueMap, isMap := value.(map[string]any)
+	if !isMap {
+		return nil
+	}
+	for _, key := range []string{"stringValue", "intValue", "doubleValue", "boolValue"} {
+		if inner, present := valueMap[key]; present {
+			return inner
+		}
+	}
+	return nil
+}
+
+// requestUsageFactFromPayload 从已解析 OTLP 载荷提取一次推断的用量。
+// Python: :2957-3021。
+func requestUsageFactFromPayload(payload map[string]any, traceID string, startTimeUnixNano int64) *usageFact {
+	var spans []any
+	resources, _ := payload["resourceSpans"].([]any)
+	for _, resourceSpan := range resources {
+		resourceMap, isMap := resourceSpan.(map[string]any)
+		if !isMap {
+			continue
+		}
+		scopeSpans, _ := resourceMap["scopeSpans"].([]any)
+		for _, scopeSpan := range scopeSpans {
+			scopeMap, isScope := scopeSpan.(map[string]any)
+			if !isScope {
+				continue
+			}
+			inner, _ := scopeMap["spans"].([]any)
+			spans = append(spans, inner...)
+		}
+	}
+	if len(spans) != 1 {
+		return nil
+	}
+	span, isMap := spans[0].(map[string]any)
+	if !isMap {
+		return nil
+	}
+	attributeEntriesMap := map[string]any{}
+	attrs, _ := span["attributes"].([]any)
+	for _, attribute := range attrs {
+		attributeMap, isAttr := attribute.(map[string]any)
+		if !isAttr {
+			continue
+		}
+		key, isStr := attributeMap["key"].(string)
+		if !isStr {
+			continue
+		}
+		attributeEntriesMap[key] = attributeMap["value"]
+	}
+	attributes := map[string]any{}
+	for key, value := range attributeEntriesMap {
+		attributes[key] = otlpAttributeValue(value)
+	}
+	operation, _ := attributes["gen_ai.operation.name"].(string)
+	if operation != "chat" && operation != "generate_content" && operation != "text_completion" {
+		return nil
+	}
+	// viewer 按它读到的 inference id（精确字符串值）把累计用量接到请求上，
+	// 因此按同一方式键控。
+	inferenceValue, hasInference := attributeEntriesMap["openjiuwen.inference.id"]
+	inferenceID := ""
+	if inferenceMap, isMap := inferenceValue.(map[string]any); hasInference && isMap {
+		inferenceID, _ = inferenceMap["stringValue"].(string)
+	}
+	if strings.TrimSpace(inferenceID) == "" {
+		return nil
+	}
+	subjectID := strings.TrimSpace(asString(attributes["openjiuwen.execution.subject.id"]))
+	if subjectID == "" {
+		subjectID = "main"
+	}
+	// token 计数按 viewer 读请求自身用量的方式：只读 int64 分支，且为它能精确
+	// 表示的非负整数。
+	usage := map[string]int64{}
+	usageKeys := [][2]string{
+		{"input", "gen_ai.usage.input_tokens"},
+		{"cacheRead", "gen_ai.usage.cache_read.input_tokens"},
+		{"cacheWrite", "gen_ai.usage.cache_write.input_tokens"},
+		{"output", "gen_ai.usage.output_tokens"},
+		{"reasoning", "gen_ai.usage.reasoning.output_tokens"},
+	}
+	for _, pair := range usageKeys {
+		value, ok := Int64AttributeValue(attributeEntriesMap[pair[1]])
+		if ok && value >= 0 && value <= MaxSafeInteger {
+			usage[pair[0]] = value
+		}
+	}
+	inputTokens, hasInput := usage["input"]
+	outputTokens, hasOutput := usage["output"]
+	if hasInput && hasOutput {
+		total := inputTokens + outputTokens
+		if total <= MaxSafeInteger {
+			usage["total"] = total
+		}
+	}
+	return &usageFact{
+		TraceID:           traceID,
+		InferenceID:       inferenceID,
+		SubjectID:         subjectID,
+		StartTimeUnixNano: startTimeUnixNano,
+		Usage:             usage,
+	}
+}
+
+// checkpointTraceTurnIDs 读一个会话每个 checkpoint 记录的 turn id，按 subject
+// 与 trace。Python: :2654-2667。
+func checkpointTraceTurnIDs(tx *sql.Tx, sessionID *string) (map[string]map[string][]string, error) {
+	turnIDs := map[string]map[string][]string{}
+	sessionKey := checkpointSessionKey(derefOr(sessionID, ""))
+	rows, err := tx.Query(
+		"SELECT subject_id, state_json FROM trajectory_retention_checkpoints WHERE session_id = ?",
+		sessionKey)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to read checkpoint turn ids")
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var subjectID, stateJSON string
+		if err := rows.Scan(&subjectID, &stateJSON); err != nil {
+			return nil, err
+		}
+		var state map[string]any
+		if err := jsonUnmarshal([]byte(stateJSON), &state); err != nil {
+			return nil, err
+		}
+		turns, _ := state["turns"].(map[string]any)
+		byTrace := map[string][]string{}
+		if raw, ok := turns["trace_turn_ids"].(map[string]any); ok {
+			for traceID, idsAny := range raw {
+				var ids []string
+				if list, isList := idsAny.([]any); isList {
+					for _, id := range list {
+						ids = append(ids, asString(id))
+					}
+				}
+				byTrace[traceID] = ids
+			}
+		}
+		turnIDs[subjectID] = byTrace
+	}
+	return turnIDs, rows.Err()
+}
+
+// storeMessageSequence 把一个消息列表存成内容寻址链并返回其引用。
+// 链与所有持有相同消息的列表共享节点与元素，因此一个 checkpoint 的代价是
+// 它的窗口新增的部分。Python: :2744-2792。
+func storeMessageSequence(tx *sql.Tx, messages []map[string]any, createdAt int64) map[string]any {
+	text, err := json.Marshal(messages)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Msg("[trajectory] failed to encode messages")
+		return map[string]any{"hash": nil, "depth": 0}
+	}
+	sequence := agentteamsobs.BuildSequence(checkpointMessagesKey, string(text))
+	if sequence == nil {
+		return map[string]any{"hash": nil, "depth": 0}
+	}
+	firstChangeSeq, err := storedMaxChangeSeqTx(tx)
+	if err != nil {
+		return map[string]any{"hash": nil, "depth": 0}
+	}
+	for blobHash, content := range sequence.Blobs {
+		if _, err := tx.Exec(
+			`INSERT INTO trajectory_blobs (
+				blob_hash, content, byte_size, first_change_seq, created_at
+			) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(blob_hash) DO NOTHING`,
+			blobHash, encodePayload(content), len(content), firstChangeSeq, createdAt); err != nil {
+			logger.Error(logComponent).Err(err).Str("blob_hash", blobHash).
+				Msg("[trajectory] failed to store checkpoint blob")
+		}
+	}
+	for _, node := range sequence.Nodes {
+		var prevHash any
+		if node.PrevHash != "" {
+			prevHash = node.PrevHash
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO trajectory_sequences (
+				seq_hash, prev_hash, blob_hash, depth, created_at
+			) VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(seq_hash) DO NOTHING`,
+			node.SeqHash, prevHash, node.BlobHash, node.Depth, createdAt); err != nil {
+			logger.Error(logComponent).Err(err).Str("seq_hash", node.SeqHash).
+				Msg("[trajectory] failed to store checkpoint node")
+		}
+	}
+	return map[string]any{"hash": sequence.SeqHash, "depth": sequence.Depth}
+}
+
+// sequenceValueResolver 在写事务内重建链值，每链一次。Python: :2794-2843。
+type sequenceValueResolver struct {
+	tx     *sql.Tx
+	values map[string]*string
+}
+
+// newSequenceValueResolver 构造。
+func newSequenceValueResolver(tx *sql.Tx) *sequenceValueResolver {
+	return &sequenceValueResolver{tx: tx, values: map[string]*string{}}
+}
+
+// value 返回一条链陈述的值；无法重建即 nil。Python: :2799-2828。
+func (r *sequenceValueResolver) value(seqHash string) *string {
+	if cached, ok := r.values[seqHash]; ok {
+		return cached
+	}
+	rows, err := r.tx.Query(reachableNodesSQL, seqHash)
+	if err != nil {
+		logger.Error(logComponent).Err(err).Str("seq_hash", seqHash).
+			Msg("[trajectory] failed to walk sequence chain")
+		r.values[seqHash] = nil
+		return nil
+	}
+	nodes := map[string][2]any{} // seq_hash -> (prev_hash any, blob_hash string)
+	for rows.Next() {
+		var seq, blobHash string
+		var prevHash any
+		if scanErr := rows.Scan(&seq, &prevHash, &blobHash, new(int)); scanErr != nil {
+			_ = rows.Close()
+			r.values[seqHash] = nil
+			return nil
+		}
+		nodes[seq] = [2]any{prevHash, blobHash}
+	}
+	_ = rows.Close()
+	var elements []string
+	cursor := seqHash
+	for cursor != "" {
+		node, ok := nodes[cursor]
+		if !ok {
+			break
+		}
+		elements = append(elements, node[1].(string))
+		prev, isStr := node[0].(string)
+		if !isStr {
+			break
+		}
+		cursor = prev
+	}
+	// elements 已从尾到头，反转。
+	for i, j := 0, len(elements)-1; i < j; i, j = i+1, j-1 {
+		elements[i], elements[j] = elements[j], elements[i]
+	}
+	contents := map[string]string{}
+	seen := map[string]bool{}
+	var distinct []string
+	for _, element := range elements {
+		if !seen[element] {
+			seen[element] = true
+			distinct = append(distinct, element)
+		}
+	}
+	for start := 0; start < len(distinct); start += sequenceFetchChunk {
+		end := start + sequenceFetchChunk
+		if end > len(distinct) {
+			end = len(distinct)
+		}
+		chunk := distinct[start:end]
+		marks := strings.Repeat("?,", len(chunk))
+		marks = marks[:len(marks)-1]
+		args := make([]any, 0, len(chunk))
+		for _, hash := range chunk {
+			args = append(args, hash)
+		}
+		blobRows, err := r.tx.Query(
+			"SELECT blob_hash, content FROM trajectory_blobs WHERE blob_hash IN ("+marks+")", args...)
+		if err != nil {
+			logger.Error(logComponent).Err(err).Msg("[trajectory] failed to fetch sequence blobs")
+			r.values[seqHash] = nil
+			return nil
+		}
+		for blobRows.Next() {
+			var hash string
+			var content []byte
+			if scanErr := blobRows.Scan(&hash, &content); scanErr != nil {
+				_ = blobRows.Close()
+				r.values[seqHash] = nil
+				return nil
+			}
+			contents[hash] = string(decodePayload(content))
+		}
+		_ = blobRows.Close()
+	}
+	var resolved *string
+	complete := len(elements) > 0
+	for _, element := range elements {
+		if _, ok := contents[element]; !ok {
+			complete = false
+			break
+		}
+	}
+	if complete {
+		values := make([]string, 0, len(elements))
+		for _, element := range elements {
+			values = append(values, contents[element])
+		}
+		rebuilt := agentteamsobs.RebuildValue(values)
+		resolved = &rebuilt
+	}
+	r.values[seqHash] = resolved
+	return resolved
+}
+
+// messages 返回 checkpoint 引用陈述的消息列表；无即 nil。Python: :2830-2842。
+func (r *sequenceValueResolver) messages(reference any) []map[string]any {
+	referenceMap, isMap := reference.(map[string]any)
+	if !isMap {
+		return nil
+	}
+	seqHash, hasHash := referenceMap["hash"]
+	if !hasHash || seqHash == nil {
+		depth, _ := referenceMap["depth"].(int64)
+		if depth == 0 {
+			return []map[string]any{}
+		}
+		return nil
+	}
+	value := r.value(asString(seqHash))
+	if value == nil {
+		return nil
+	}
+	var parsed any
+	if err := jsonUnmarshal([]byte(*value), &parsed); err != nil {
+		return nil
+	}
+	list, isList := parsed.([]any)
+	if !isList {
+		return nil
+	}
+	var messages []map[string]any
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			messages = append(messages, m)
+		}
+	}
+	return messages
 }
