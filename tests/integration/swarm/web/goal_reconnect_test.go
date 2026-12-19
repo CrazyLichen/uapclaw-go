@@ -14,7 +14,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/goal"
 	hschema "github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/schema"
 	"github.com/uapclaw/uapclaw-go/internal/openuapclaw/harness/task_loop"
-	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
 

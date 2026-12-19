@@ -16,7 +16,7 @@ import (
 	"github.com/uapclaw/uapclaw-go/internal/common/utils/path"
 	schema "github.com/uapclaw/uapclaw-go/internal/swarm/schema"
 	adapter "github.com/uapclaw/uapclaw-go/internal/swarm/server/adapter"
-	session "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	session "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 	isuite "github.com/uapclaw/uapclaw-go/tests/integration/suite"
 )
 

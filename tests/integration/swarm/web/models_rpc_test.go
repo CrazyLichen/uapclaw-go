@@ -14,14 +14,14 @@ import (
 	"github.com/stretchr/testify/suite"
 
 	pathutil "github.com/uapclaw/uapclaw-go/internal/common/utils/path"
-	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/session"
+	sessionpkg "github.com/uapclaw/uapclaw-go/internal/swarm/server/runtime/session"
 )
 
 // ──────────────────────────── 结构体 ────────────────────────────
 
 // ModelsRPCSuite 10 个模型目录 RPC 的 payload 契约快照。
 // 跨子系统：swarm/schema（分发）+ swarm/server（RPC handlers）+ swarm/common
-// （目录/resolver/store/resource ops）+ swarm/server/session（metadata）。
+// （目录/resolver/store/resource ops）+ swarm/server/runtime/session（metadata）。
 type ModelsRPCSuite struct {
 	goalContractSuite
 }
