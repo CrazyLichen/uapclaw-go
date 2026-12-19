@@ -1734,8 +1734,10 @@ func (d *DeepAgent) LoadState(sess sessioninterfaces.SessionFacade) *hschema.Dee
 // DeepConfig 返回 DeepAgent 配置。
 // Python: DeepAgent.deep_config 属性 (line 474)
 func (d *DeepAgent) DeepConfig() *hschema.DeepAgentConfig {
-	d.configMu.RLock()
-	defer d.configMu.RUnlock()
+	// 无锁读：deepConfig 为 atomic.Pointer。此访问器会被 hotReconfigure 的
+	// 临界区（refreshSubagentToolDescriptions → SubagentRail.RefreshAvailableAgents）
+	// 同步回调，若取 configMu.RLock 则同 goroutine 持写锁再取读锁自死锁
+	// （2026-12-18 生产 chat.send 挂死事故根因）。
 	return d.deepConfig.Load()
 }
 
