@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	"github.com/stretchr/testify/suite"
 )
 
@@ -49,22 +51,31 @@ func (s *KBSearchStreamWSSuite) TestGatewayWS_检索流式事件监听() {
 	})
 	s.Require().True(resp.OK, "create 应成功: %v", resp.Payload)
 
-	// kb.search.stream：应答只回 search_id，结果经 kb.search.event 推送
-	searchResp := s.wsRequest(conn, "req-ss-run", "kb.search.stream", map[string]any{
-		"kb_id": "it-ss-kb", "query": "任何查询", "top_k": 3, "with_answer": false,
+	// kb.search.stream：手工发送请求。不能用 wsRequest——started 等推送帧由
+	// 后台 goroutine 发出，与 RPC 应答写出竞速，先到的推送帧会被 wsRequest
+	// 当噪声 frame-skip 消费掉，导致 started 永远收不到（CI 偶发红根因）。
+	// 这里单循环同时收应答与事件帧，事件按 search_id 归账。
+	reqBytes, err := json.Marshal(map[string]any{
+		"type": "req", "id": "req-ss-run", "method": "kb.search.stream",
+		"params": map[string]any{
+			"kb_id": "it-ss-kb", "query": "任何查询", "top_k": 3, "with_answer": false,
+		},
 	})
-	s.Require().True(searchResp.OK, "stream 请求应成功: %v", searchResp.Payload)
-	searchID, _ := searchResp.Payload["search_id"].(string)
-	s.Require().NotEmpty(searchID, "应答应携带 search_id")
+	s.Require().NoError(err)
+	s.Require().NoError(conn.SetWriteDeadline(time.Now().Add(10 * time.Second)))
+	s.Require().NoError(conn.WriteMessage(websocket.TextMessage, reqBytes))
 
 	// 同一 WS 连接监听事件帧：收集 kb.search.event 直至 done
 	// 线格式（WebChannel.Send full-payload 分支）：{"event":"kb.search.event","payload":{search_id, phase,...}}
-	sawStarted := false
-	sawHits := false
-	sawDone := false
+	// 事件可能先于应答到达（此刻 searchID 未知），先按事件自带 search_id 分桶，
+	// 收到应答后再按流次归账（单流次独占连接，先到的必属本次）。
+	phasesByID := map[string]map[string]bool{}
+	sawDoneHitsEmpty := false // done 前的 hits 必为空库 0 命中；兜底校验 done.Hits 也可
+	var respSearchID string
+	sawResp := false
 	deadline := time.Now().Add(itDeadline(30 * time.Second))
 	_ = conn.SetReadDeadline(deadline)
-	for time.Now().Before(deadline) && !(sawStarted && sawHits && sawDone) {
+	for time.Now().Before(deadline) && !(sawResp && s.allSeen(phasesByID, respSearchID)) {
 		_, raw, err := conn.ReadMessage()
 		if err != nil {
 			s.T().Logf("WS 读结束（或超时）: %v", err)
@@ -74,6 +85,18 @@ func (s *KBSearchStreamWSSuite) TestGatewayWS_检索流式事件监听() {
 		if jsonErr := json.Unmarshal(raw, &envelope); jsonErr != nil {
 			continue
 		}
+		if t, _ := envelope["type"].(string); t == "res" || t == "response" || t == "" {
+			if envelope["id"] != "req-ss-run" || sawResp {
+				continue // 其他请求的应答/重复帧不归本次
+			}
+			pl, _ := envelope["payload"].(map[string]any)
+			if pl == nil {
+				continue
+			}
+			respSearchID, _ = pl["search_id"].(string)
+			sawResp = true
+			continue
+		}
 		if ev, _ := envelope["event"].(string); ev != "kb.search.event" {
 			continue
 		}
@@ -81,21 +104,45 @@ func (s *KBSearchStreamWSSuite) TestGatewayWS_检索流式事件监听() {
 		if ev == nil {
 			continue
 		}
-		if id, _ := ev["search_id"].(string); id != searchID {
-			continue // 其他流次的事件不归本次
+		id, _ := ev["search_id"].(string)
+		phase, _ := ev["phase"].(string)
+		if phasesByID[id] == nil {
+			phasesByID[id] = map[string]bool{}
 		}
-		switch phase, _ := ev["phase"].(string); phase {
-		case "started":
-			sawStarted = true
-		case "hits":
-			sawHits = true
+		phasesByID[id][phase] = true
+		if phase == "error" {
+			errMsg, _ := ev["error"].(string)
+			s.Require().FailNow("检索流报 error 相位: " + errMsg)
+		}
+		if phase == "hits" {
 			hits, _ := ev["hits"].([]any)
 			s.Require().Empty(hits, "空库应 0 命中")
-		case "done":
-			sawDone = true
+		}
+		if phase == "done" {
+			hits, _ := ev["hits"].([]any)
+			sawDoneHitsEmpty = len(hits) == 0
 		}
 	}
-	s.Require().True(sawStarted, "应收到 started 事件")
-	s.Require().True(sawHits, "应收到 hits 事件")
-	s.Require().True(sawDone, "应收到 done 事件")
+	// 流次归账：优先应答下发的 search_id；应答未知而连接上只有一个流次时取唯一桶
+	if !sawResp && len(phasesByID) == 1 {
+		for only := range phasesByID {
+			respSearchID = only
+		}
+	}
+	seen := phasesByID[respSearchID]
+	s.Require().True(sawResp, "应收到 kb.search.stream 应答")
+	s.Require().True(seen["started"], "应收到 started 事件")
+	s.Require().True(seen["hits"], "应收到 hits 事件")
+	s.Require().True(seen["done"], "应收到 done 事件")
+	s.Require().True(sawDoneHitsEmpty, "done 的兜底 Hits 应为空（空库）")
+}
+
+// allSeen 判断指定流次是否已收齐 started/hits/done 三相位（流次未知时视为未收齐，
+// 继续读帧——归账在循环结束后进行）。
+func (s *KBSearchStreamWSSuite) allSeen(phasesByID map[string]map[string]bool, searchID string) bool {
+	if searchID == "" {
+		return false
+	}
+	seen := phasesByID[searchID]
+	return seen["started"] && seen["hits"] && seen["done"]
 }
