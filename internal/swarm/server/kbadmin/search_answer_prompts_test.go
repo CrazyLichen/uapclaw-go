@@ -42,10 +42,10 @@ func TestRenderSearchAnswerPrompts_占位漏渲报错(t *testing.T) {
 func TestBuildDocumentHeader(t *testing.T) {
 	hits := []SearchHit{
 		{DocID: "d1", DocTitle: "ESA9100手册", Summary: "设备规程", Text: "a"},
-		{DocID: "d1", Text: "b"},                            // 同文档第二命中 → 去重
-		{DocID: "d2", FileName: "fallback.pdf", Text: "c"},  // Title 空 → FileName
-		{DocID: "", Text: "d"},                              // 无 DocID → 跳过
-		{DocID: "d3", Text: "e"},                            // Title/FileName 双空 → 跳过
+		{DocID: "d1", Text: "b"},                           // 同文档第二命中 → 去重
+		{DocID: "d2", FileName: "fallback.pdf", Text: "c"}, // Title 空 → FileName
+		{DocID: "", Text: "d"},                             // 无 DocID → 跳过
+		{DocID: "d3", Text: "e"},                           // Title/FileName 双空 → 跳过
 	}
 	got := buildDocumentHeader(hits)
 	want := "<documents>\n" +
