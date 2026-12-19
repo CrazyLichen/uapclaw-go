@@ -7,9 +7,9 @@ func TestParseKBConfig_默认值(t *testing.T) {
 	if cfg.MaxFileMB != 256 {
 		t.Fatalf("默认上限应 256MB, got %d", cfg.MaxFileMB)
 	}
-	// 2026-12-29 拍板：解析默认对齐系统业务知识库——auto/500/50、父子分块
+	// 2026-12-19 拍板：解析默认对齐 WeKnora——auto/512/80、父子分块
 	// 默认开（父块 4096）、图像描述默认显式关
-	if cfg.Chunker.Type != "auto" || cfg.Chunker.ChunkSize != 500 || cfg.Chunker.ChunkOverlap != 50 {
+	if cfg.Chunker.Type != "auto" || cfg.Chunker.ChunkSize != 512 || cfg.Chunker.ChunkOverlap != 80 {
 		t.Fatalf("默认 chunker 配置不符: %+v", cfg.Chunker)
 	}
 	if !cfg.Chunker.EnableParentChild || cfg.Chunker.ParentChunkSize != 4096 {

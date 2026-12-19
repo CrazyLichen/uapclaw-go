@@ -36,8 +36,9 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 	// 参数锁死断言（spec §2.1 差异表；31.5m：retrieval/enhance 段已从库配置摘除）
 	cBiz := ParseKBConfig(biz.ConfigJSON)
 	require.Equal(t, "auto", cBiz.Chunker.Type) // 31.5b：业务库切分策略 auto
-	require.Equal(t, 500, cBiz.Chunker.ChunkSize)
-	require.Equal(t, 50, cBiz.Chunker.ChunkOverlap)
+	// 2026-12-19 用户拍板：全部库默认 base chunk 对齐 WeKnora 512/80
+	require.Equal(t, 512, cBiz.Chunker.ChunkSize)
+	require.Equal(t, 80, cBiz.Chunker.ChunkOverlap)
 	// 2026-12-10 用户拍板：业务库开父子分块（父块缺省 4096 对齐 WeKnora）
 	require.True(t, cBiz.Chunker.EnableParentChild)
 	require.Equal(t, 4096, cBiz.Chunker.ParentChunkSize)
@@ -48,10 +49,10 @@ func TestUpsertSystemKBs_首次创建(t *testing.T) {
 	require.False(t, cBiz.ImageCaption.Enabled)
 
 	cHist := ParseKBConfig(hist.ConfigJSON)
-	// 31.5x：历史库父子切分定稿——子块 512/50，父块 4096（原 4000/0 整单不切
-	// 的全文语义由父块回捞承接）
+	// 31.5x：历史库父子切分定稿——父块 4096（原 4000/0 整单不切的全文语义
+	// 由父块回捞承接）；2026-12-19 拍板 overlap 对齐 WeKnora 80
 	require.Equal(t, 512, cHist.Chunker.ChunkSize)
-	require.Equal(t, 50, cHist.Chunker.ChunkOverlap)
+	require.Equal(t, 80, cHist.Chunker.ChunkOverlap)
 	require.True(t, cHist.Chunker.EnableParentChild)
 	require.Equal(t, 4096, cHist.Chunker.ParentChunkSize)
 	// 2026-12-10 恢复库级增强：历史库归档统一走 enhance 问题生成
@@ -74,6 +75,27 @@ func TestUpsertSystemKBs_幂等指纹一致(t *testing.T) {
 	require.NoError(t, d.UpsertSystemKBs(t.Context()))
 	kb2, _ := d.KB.Get(SystemHistoryKBID)
 	require.Equal(t, before, kb2.UpdatedAt)
+}
+
+// TestUpsertSystemKBs_chunker指纹不一致触发重建 chunker 段变化（2026-12-19 新增
+// 指纹维度）→ 同样触发 config 回写 + 全量重解析，存量系统库随 seed 升级
+func TestUpsertSystemKBs_chunker指纹不一致触发重建(t *testing.T) {
+	d := newTestDomain(t)
+	require.NoError(t, d.UpsertSystemKBs(t.Context()))
+
+	// 模拟旧 seed 存量库：业务库 chunker 段停留在 500/50（无父子）
+	kb, _ := d.KB.Get(SystemBusinessKBID)
+	kb.ConfigJSON = `{"chunker":{"type":"auto","chunk_size":500,"chunk_overlap":50},"embedding":{},"enhance":{"enabled":false},"image_caption":{"enabled":false}}`
+	_, err := d.KB.Update(kb)
+	require.NoError(t, err)
+
+	require.NoError(t, d.UpsertSystemKBs(t.Context()))
+	kb2, _ := d.KB.Get(SystemBusinessKBID)
+	c := ParseKBConfig(kb2.ConfigJSON)
+	require.Equal(t, 512, c.Chunker.ChunkSize)
+	require.Equal(t, 80, c.Chunker.ChunkOverlap)
+	require.True(t, c.Chunker.EnableParentChild)
+	require.Equal(t, 4096, c.Chunker.ParentChunkSize)
 }
 
 // TestUpsertSystemKBs_指纹不一致触发重建 embedding 指纹变化 → 触发全量重解析路径
