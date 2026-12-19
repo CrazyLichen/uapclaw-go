@@ -1316,7 +1316,7 @@ func physicalInferenceIds(eventKind string, payload map[string]any, parentSpanID
 		}
 		return nil
 	}
-	if modelRequests == nil || len(modelRequests) == 0 {
+	if len(modelRequests) == 0 {
 		return nil
 	}
 	if !isCompactionCommit && eventKind != "compaction.completed" {
