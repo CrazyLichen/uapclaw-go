@@ -12,7 +12,9 @@
 //	├── wkshim.go         # WK 外部类型最小 shim（chat.Message/types.SearchResult/ToolResult）
 //	├── handles.go        # 简单句柄表（WK 逐字）
 //	├── handle_table.go   # 泛型句柄表（WK 逐字）
-//	├── sources.go        # 检索命中注册 + 文本编解码（WK 逐字）
+//	├── source_text.go    # 句柄文本编解码 + 流式句柄展开（WK 逐字）
+//	├── source_keys.go    # ID 键空间分类表（WK tool_policy.go:21-52 忠实抽取）
+//	├── sources.go        # 检索命中注册 + 文本编解码（WK 逐字，去 agent 工具循环函数）
 //	├── citations.go      # ProtocolPrompt + <ref/> 展开（WK 逐字）
 //	├── stream.go         # 流式扣字（WK 逐字，去资源分支）
 //	├── model_output.go   # ModelToolResult 渲染（WK 逐字）

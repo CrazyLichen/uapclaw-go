@@ -101,7 +101,10 @@ func (s *KBTitleSuite) SetupSuite() {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.Contains(string(body), `"stream":true`) {
 			w.Header().Set("Content-Type", "text/event-stream")
-			_, _ = fmt.Fprint(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"it-title-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"根据资料作答\"},\"finish_reason\":null}]}\n\n"+
+			// B2 引用协议 e2e：模型输出跨帧 <ref id="chunk://1"/>——首帧带半截
+			// tag（`<ref id="`），验证流式扣字 + <kb> 展开全链（decoder.Feed/Flush）
+			_, _ = fmt.Fprint(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"it-title-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"根据资料 <ref id=\\\"\"},\"finish_reason\":null}]}\n\n"+
+				"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"it-title-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"chunk://1\\\"/> 作答\"},\"finish_reason\":null}]}\n\n"+
 				"data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"it-title-model\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"+
 				"data: [DONE]\n\n")
 			return
@@ -259,10 +262,42 @@ func (s *KBTitleSuite) TestB_答案PromptDocuments头() {
 		}
 	}
 	rendered := all.String()
-	s.Require().Contains(rendered, "<documents>", "user 消息应含 documents 头")
-	s.Require().Contains(rendered, "<title>ESA9100设备手册.md</title>")
-	s.Require().Contains(rendered, "<context id=\"1\">", "contexts 应为 <context id> 序列")
+	// B2 终态（对齐 WK prepareMessagesWithModelContext）：中间态
+	// <documents>/<context id> 被整体替换为 ModelToolResult <retrieval> XML
+	s.Require().Contains(rendered, "<retrieval type=\"knowledge\"", "user 消息应为 ModelToolResult 渲染")
+	s.Require().Contains(rendered, "chunk://1", "chunk_id 应编码为句柄")
+	s.Require().Contains(rendered, "title=\"ESA9100设备手册.md\"", "document 节点应带标题")
+	s.Require().NotContains(rendered, "<context id=", "中间态应被替换")
 	s.Require().NotContains(rendered, "[ref-", "旧 [ref-N] 拼法应已删除")
+	// system 消息含 source handling 协议（ProtocolPrompt 注入，citations.go:58-71）
+	s.Require().Contains(rendered, "Source handling protocol", "system 应含句柄协议")
+}
+
+// IT-T6 引用协议端到端（B2）：模型流式输出跨帧 <ref id="chunk://1"/> →
+// decoder 扣字 + <kb> 展开进入前端可见 answer；answer_refs 契约不变
+func (s *KBTitleSuite) TestE_CitationRef展开() {
+	conn := s.dial()
+	defer func() { _ = conn.Close() }()
+
+	frame := kbSearchStreamConn(s.Require(), conn,
+		fmt.Sprintf("req-cite-%d", time.Now().UnixNano()),
+		map[string]any{"kb_id": "it-title-kb", "query": "ESA9100", "top_k": 5, "with_answer": true})
+	s.Require().True(frame.OK, "stream 应成功: %v %v", frame.Error, frame.Code)
+
+	answer, _ := frame.Payload["answer"].(string)
+	s.Require().NotEmpty(answer, "with_answer 应返回答案")
+	// <ref id="chunk://1"/> 跨帧展开为 <kb .../>（citationTag：doc=DocumentTitle
+	// chunk_id=真实 chunk 主键 kb_id=库 ID）；半截 tag 不出线（无裸 <ref 残留）
+	s.Require().Contains(answer, "<kb ", "引用应展开为 <kb> 标签")
+	s.Require().Contains(answer, "doc=\"ESA9100设备手册.md\"", "<kb> 应带文档标题")
+	s.Require().Contains(answer, "chunk_id=\"", "<kb> 应带真实 chunk 主键")
+	s.Require().NotContains(answer, "<ref", "半截/未展开 <ref> 不得出线")
+	s.Require().Contains(answer, "根据资料", "展开外正文应保留")
+
+	refs, _ := frame.Payload["answer_refs"].([]any)
+	s.Require().NotEmpty(refs, "answer_refs 契约不变")
+	ref0, _ := refs[0].(map[string]any)
+	s.Require().Equal(float64(1), ref0["ref"], "Ref 序号与 <context id>/句柄 N 同源")
 }
 
 // IT-T3 URL 导入网页标题抽取：kb.doc.import_url 真链 → doc.title=网页 <title>。
