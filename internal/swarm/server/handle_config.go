@@ -35,6 +35,23 @@ func (s *AgentServer) handleConfigCacheClear(_ context.Context, request *schema.
 	), nil
 }
 
+// freshConfigPayload 读盘最新配置快照（Python get_config() 的 server 直调等价物）。
+// 供 configpanel 写链的 in-process reload 使用：Python apply_config_change_set /
+// _apply_models_change 均以 get_config() 之后的快照作为 reload 的 config_payload，
+// AgentManager 的 reload 指纹据此区分两次连续保存。读取失败返回 nil（与传 nil
+// 的旧行为等价，由指纹去重兜底），并以 Warn 记录。
+func (s *AgentServer) freshConfigPayload() map[string]any {
+	if s.config == nil {
+		return nil
+	}
+	data, err := s.config.Load()
+	if err != nil {
+		logger.Warn(logComponentAgentServer).Err(err).Msg("fresh config payload load failed")
+		return nil
+	}
+	return data
+}
+
 // handleAgentReloadConfig 处理 agent.reload_config 请求。
 // 从 request.Params 提取 config / env / target_channel_id / target_session_id /
 // reload_scopes，调用 AgentManager.ReloadAgentsConfig。
@@ -231,7 +248,13 @@ func (s *AgentServer) handleConfigPanelRequest(ctx context.Context, request *sch
 		scopes := changeSet.ReloadScopes()
 		if changeSet.Changed() && configpanel.NeedsAgentReload(scopes) {
 			opts := rt.ReloadOptions{ReloadScopes: scopes}
-			if err := s.agentManager.ReloadAgentsConfig(ctx, nil, result.EnvUpdates, opts); err != nil {
+			// Python: apply_config_change_set 先 config_payload = get_config()
+			// （写盘后的最新快照）再回调 on_config_saved——快照随保存内容变化，
+			// AgentManager 的 reload 指纹才能区分两次连续保存。传 nil 会使
+			// 指纹恒等，第二次保存被判"未变更"整体跳过（2026-12-19 缺陷：
+			// 连续两次 config.save_all 后 child 懒重载不跟随新默认模型）。
+			configPayload := s.freshConfigPayload()
+			if err := s.agentManager.ReloadAgentsConfig(ctx, configPayload, result.EnvUpdates, opts); err != nil {
 				logger.Warn(logComponentAgentServer).Err(err).Msg("config reload after save failed")
 			}
 		}
@@ -260,7 +283,8 @@ func (s *AgentServer) handleConfigPanelRequest(ctx context.Context, request *sch
 		payload, err := configpanel.ModelsReplaceAll(ctx, params, resolveServerCrypto(),
 			func() error {
 				// Python: _apply_models_change(["models.defaults"], force=True)
-				return s.agentManager.ReloadAgentsConfig(ctx, nil, nil, rt.ReloadOptions{ReloadScopes: []string{"model"}})
+				// → on_config_saved(config_payload=get_config())——指纹须含最新盘上快照
+				return s.agentManager.ReloadAgentsConfig(ctx, s.freshConfigPayload(), nil, rt.ReloadOptions{ReloadScopes: []string{"model"}})
 			})
 		if err != nil {
 			return applyErrorResponse(request, err), nil
@@ -292,8 +316,9 @@ func (s *AgentServer) handleConfigPanelRequest(ctx context.Context, request *sch
 			return applyErrorResponse(request, &configpanel.ConfigPanelBadRequest{Message: "params must be object"}), nil
 		}
 		configpanel.UpdatePermissionsOwnerScopes(params["owner_scopes"], params["deny_guidance_message"])
-		// Python: A5 写入后 server 侧 in-process reload（reload_scopes=["permissions"]）
-		if err := s.agentManager.ReloadAgentsConfig(ctx, nil, nil, rt.ReloadOptions{ReloadScopes: []string{"permissions"}}); err != nil {
+		// Python: A5 写入后 server 侧 in-process reload（reload_scopes=["permissions"]，
+		// config_payload=get_config()——同 save_all，指纹须含最新快照）
+		if err := s.agentManager.ReloadAgentsConfig(ctx, s.freshConfigPayload(), nil, rt.ReloadOptions{ReloadScopes: []string{"permissions"}}); err != nil {
 			logger.Warn(logComponentAgentServer).Err(err).Msg("permissions scope reload failed")
 		}
 		return okResp(map[string]any{"ok": true, "applied_without_restart": true}), nil
