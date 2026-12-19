@@ -9,6 +9,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -22,11 +23,6 @@ const RequestSystemSlotPrefix = "uapclaw:request-system-slot:"
 
 // ──────────────────────────── 导出函数 ────────────────────────────
 // EmitNativeTrajectoryEvent 用父 span 的具体归属发出一条不可变 v2 事件。
-//
-// 偏差 D-15.11-f：Python 从 parent_span.attributes 读取归属与路由键，
-// go-otel 的 trace.Span 不暴露属性读面，故改为调用方显式传入
-// parentAttributes（trajectory.go 从 turnRecord.turnAttributes 组装，
-// 数据同源语义等价）。
 // Python: trajectory_events.py:62-125 emit_native_trajectory_event
 func EmitNativeTrajectoryEvent(
 	ctx context.Context,
@@ -36,12 +32,14 @@ func EmitNativeTrajectoryEvent(
 	payload map[string]any,
 	subjectSequence *int,
 	sequenceEpoch *string,
-	parentAttributes map[string]attribute.Value,
 ) trace.Span {
 	requireKnownEventKind(eventKind)
 	if !parentSpan.IsRecording() {
 		return nil
 	}
+	// Python: 从 parent_span.attributes 读归属与路由键；Go 以 ReadOnlySpan
+	// 断言等价读面（原 D-15.11-f 手工传参 state 已还原删除）
+	parentAttributes := spanAttributesOf(parentSpan)
 	sessionID := stringValueOf(parentAttributes[GenAIConversationID])
 	subjectID := stringValueOf(parentAttributes[UCExecutionSubjectID])
 	if subjectID == "" {
@@ -107,12 +105,12 @@ func RecordNativeTrajectoryLogEvent(
 	subjectID string,
 	subjectSequence *int,
 	sequenceEpoch *string,
-	parentAttributes map[string]attribute.Value,
 ) bool {
 	requireKnownEventKind(eventKind)
 	if !parentSpan.IsRecording() {
 		return false
 	}
+	parentAttributes := spanAttributesOf(parentSpan)
 	sessionID := stringValueOf(parentAttributes[GenAIConversationID])
 	var resolvedEpoch string
 	var sequence int
@@ -159,13 +157,13 @@ func EmitContextWindowCommit(
 	llmSpan trace.Span,
 	messages []map[string]any,
 	requestPurpose string,
-	parentAttributes map[string]attribute.Value,
 ) trace.Span {
 	if requestPurpose == "compaction" {
 		// 提前返回、不推进：推进动作会重写主体的规范状态，
 		// 让压缩触达它既会污染链、也会让下一真实轮的 delta 变成近全量窗口。
 		return nil
 	}
+	parentAttributes := spanAttributesOf(llmSpan)
 	sessionID := stringValueOf(parentAttributes[GenAIConversationID])
 	subjectID := stringValueOf(parentAttributes[UCExecutionSubjectID])
 	if subjectID == "" {
@@ -174,7 +172,7 @@ func EmitContextWindowCommit(
 	sequenceEpoch, sequence, payload := contextWindowCommitPayload(
 		sessionID, subjectID, messages, requestPurpose)
 	return EmitNativeTrajectoryEvent(context.Background(), tracer, llmSpan, "context.window.commit",
-		payload, &sequence, &sequenceEpoch, parentAttributes)
+		payload, &sequence, &sequenceEpoch)
 }
 
 // EmitCompactionWindowCommit 提交一次完成的压缩产出的上下文窗口。
@@ -188,8 +186,8 @@ func EmitCompactionWindowCommit(
 	messages []map[string]any,
 	operationID string,
 	modelRequests []map[string]string,
-	parentAttributes map[string]attribute.Value,
 ) trace.Span {
+	parentAttributes := spanAttributesOf(parentSpan)
 	sessionID := stringValueOf(parentAttributes[GenAIConversationID])
 	subjectID := stringValueOf(parentAttributes[UCExecutionSubjectID])
 	if subjectID == "" {
@@ -211,10 +209,26 @@ func EmitCompactionWindowCommit(
 		payload["transition_kind"] = "compaction"
 	}
 	return EmitNativeTrajectoryEvent(context.Background(), tracer, parentSpan, "context.window.commit",
-		payload, &sequence, &sequenceEpoch, parentAttributes)
+		payload, &sequence, &sequenceEpoch)
 }
 
 // ──────────────────────────── 非导出函数 ────────────────────────────
+
+// spanAttributesOf 读存活 recording span 的属性快照，Python parent_span.attributes
+// 的等价读面：SDK recording span 实现 sdktrace.ReadOnlySpan；非本 SDK 实现
+// （noop/自实现 tracer）返回 nil，对齐 Python NonRecordingSpan 的空属性行为。
+func spanAttributesOf(span trace.Span) map[string]attribute.Value {
+	rs, ok := span.(sdktrace.ReadOnlySpan)
+	if !ok {
+		return nil
+	}
+	out := make(map[string]attribute.Value)
+	for _, kv := range rs.Attributes() {
+		out[string(kv.Key)] = kv.Value
+	}
+	return out
+}
+
 // stringValueOf 取路由属性中的字符串值（非字符串键返回空串）。
 // Python: parent_span.attributes.get(key) 的取值语义
 func stringValueOf(value attribute.Value) string {

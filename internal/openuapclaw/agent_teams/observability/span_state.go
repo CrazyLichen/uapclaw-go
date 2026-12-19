@@ -86,9 +86,6 @@ type LlmSpanState struct {
 	// 不支持属性回读，改为开 span 时一次性捕获（语义等价：属性此后只被
 	// fill 改写，首记值即原值）。偏差登记 spec §4。
 	RoutedInputOriginal map[string]string
-	// parentAttributes 开 span 时捕获的父属性快照（会话标识等），
-	// 供 context.window.commit 等价 Python 读 span.attributes 的路径使用。
-	parentAttributes map[string]attribute.Value
 	// initialInputMessagesJSON 开 span 时记录的 gen_ai.input.messages 原文
 	// （路由占位符回填用，Python 惰性从 span.attributes 读，Go 开期捕获）。
 	initialInputMessagesJSON string

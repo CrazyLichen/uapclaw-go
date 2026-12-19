@@ -464,8 +464,7 @@ func (r *HarnessTrajectoryRecorder) observeModelRequest(envelope harness_protoco
 	if event.InputObserved && len(requestMessages) > 0 {
 		observability.EmitContextWindowCommit(r.tracer, span,
 			r.handler.ContextWindowMessages(requestMessages),
-			assistantRequestPurpose,
-			attrs)
+			assistantRequestPurpose)
 	}
 	setRequestStatus(span, event, r.config)
 	span.End(trace.WithTimestamp(nsTime(event.EndedAt)))
