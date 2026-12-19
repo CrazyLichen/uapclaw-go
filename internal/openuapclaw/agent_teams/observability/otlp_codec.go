@@ -65,6 +65,92 @@ func EncodeRecordingSpanSnapshotToOTLPJSON(span sdktrace.ReadOnlySpan) []byte {
 	return encodeReadableSpan(snapshotOf(span))
 }
 
+// EncodeSpanWithAddressedSequences 存储路径编码：restated 属性替换为内容寻址引用。
+// exporter 路径继续收到完整 span；存储路径没有义务重复它已持有的内容。
+// 编码已构建解码后的文档，寻址只比原路径多一次属性遍历，不需要下游二次解析。
+// 返回携带引用的 OTLP JSON 与全部被引用序列（读者重建 span 需要）。
+// Python: otlp_codec.py:83-123 encode_span_with_addressed_sequences
+func EncodeSpanWithAddressedSequences(span sdktrace.ReadOnlySpan) ([]byte, []AddressedSequence) {
+	request := buildSpanProto(span)
+	marshaler := jsonpb.Marshaler{EnumsAsInts: true}
+	payload, err := marshaler.MarshalToString(request)
+	if err != nil {
+		// 防御性日志（规则 3.4）：序列化失败时丢弃该行但不中断导出链
+		logger.Error(logComponent).Str("span_name", span.Name()).Err(err).
+			Msg("otlp_codec: failed to marshal span")
+		return nil, nil
+	}
+	var node any
+	if jsonErr := json.Unmarshal([]byte(payload), &node); jsonErr != nil {
+		logger.Error(logComponent).Str("span_name", span.Name()).Err(jsonErr).
+			Msg("otlp_codec: failed to re-parse marshaled span")
+		return nil, nil
+	}
+	fixHexIds(node)
+
+	// Python: for attribute in addressable_attributes(payload, ADDRESSED_ATTRIBUTE_KEYS)
+	// 文档序遍历，命中闭集且为 stringValue 的属性以寻址序列替换原值
+	sequences := make([]AddressedSequence, 0, 4)
+	for _, entry := range addressableAttributes(node) {
+		stated, ok := entry["value"].(map[string]any)["stringValue"].(string)
+		if !ok {
+			continue
+		}
+		key, _ := entry["key"].(string)
+		sequence := BuildSequence(key, stated)
+		if sequence == nil {
+			continue
+		}
+		sequences = append(sequences, *sequence)
+		entry["value"].(map[string]any)["stringValue"] = SequenceReference(sequence.SeqHash, sequence.Depth)
+	}
+
+	// Go json 默认转义 < > 等；用 Encoder+SetEscapeHTML(false) 对齐 Python ensure_ascii=False
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if encodeErr := encoder.Encode(node); encodeErr != nil {
+		logger.Error(logComponent).Str("span_name", span.Name()).Err(encodeErr).
+			Msg("otlp_codec: failed to encode span json")
+		return nil, nil
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), sequences
+}
+
+// addressableAttributes 按 OTLP 文档序收集闭集命中的属性条目（原地可替换）。
+// Python: content_addressing.py:209-243 addressable_attributes
+func addressableAttributes(payload any) []map[string]any {
+	root, ok := payload.(map[string]any)
+	if !ok {
+		return nil
+	}
+	var found []map[string]any
+	resourceSpans, _ := root["resourceSpans"].([]any)
+	for _, rs := range resourceSpans {
+		rsMap, _ := rs.(map[string]any)
+		scopeSpans, _ := rsMap["scopeSpans"].([]any)
+		for _, ss := range scopeSpans {
+			ssMap, _ := ss.(map[string]any)
+			spans, _ := ssMap["spans"].([]any)
+			for _, sp := range spans {
+				spanMap, _ := sp.(map[string]any)
+				attributes, _ := spanMap["attributes"].([]any)
+				for _, attr := range attributes {
+					attrMap, ok := attr.(map[string]any)
+					if !ok {
+						continue
+					}
+					key, _ := attrMap["key"].(string)
+					if ADDRESSED_ATTRIBUTE_KEYS[key] {
+						found = append(found, attrMap)
+					}
+				}
+			}
+		}
+	}
+	return found
+}
+
 // ──────────────────────────── 非导出函数 ────────────────────────────
 // b64ToHex 将 protobuf-JSON base64 标识转小写 hex；失败原样返回。
 // Python: otlp_codec.py:_b64_to_hex

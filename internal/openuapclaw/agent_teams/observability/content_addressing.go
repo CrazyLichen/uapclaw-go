@@ -71,13 +71,6 @@ const (
 	SequenceReferencePrefix = "@oj-seq"
 )
 
-// ──────────────────────────── 全局变量 ────────────────────────────
-
-// compactJSONEncoder 元素 JSON 紧凑写出并按同法读回。
-// 刻意不追求原属性值的逐字节往返：原始空格无语义，复现它会让哈希依赖
-// 调用方恰好如何序列化。Python: _COMPACT_SEPARATORS = (",", ":")
-var compactJSONEncoder = json.Marshal
-
 // ──────────────────────────── 导出函数 ────────────────────────────
 
 // ContentHash 一块内容的地址。Python: content_addressing.py:84-87 content_hash
@@ -117,23 +110,22 @@ func ParseSequenceReference(value any) (string, int, bool) {
 // 正是链条无歧义的保证：每条链都由数组构建，每条链都重建为数组。
 // 标量当作单元素序列会与单元素数组不可区分，两条重建路径都会猜错；
 // 一条消息的答案——assistant 轮的常态——正是那个猜错的现场。
+//
+// 元素文本取自原文（RawMessage 保序）后仅做紧凑化（去字符串外空白），
+// 与 Python json.dumps(ensure_ascii=False, separators=(",",":")) 逐字节同构：
+// Python 按插入序保留键序，Go 若经 map 重编码会按字母序重排，哈希随之漂移。
 // Python: content_addressing.py:126-156 split_elements
 func SplitElements(value string) []string {
-	var parsed any
-	if err := json.Unmarshal([]byte(value), &parsed); err != nil {
+	var raw []json.RawMessage
+	if err := json.Unmarshal([]byte(value), &raw); err != nil {
 		return nil
 	}
-	list, ok := parsed.([]any)
-	if !ok {
+	if len(raw) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(list))
-	for _, element := range list {
-		encoded, err := compactJSONEncoder(element)
-		if err != nil {
-			return nil
-		}
-		out = append(out, string(encoded))
+	out := make([]string, 0, len(raw))
+	for _, element := range raw {
+		out = append(out, compactJSONText(string(element)))
 	}
 	return out
 }
@@ -213,4 +205,40 @@ func chainHash(previous string, blobHash string) string {
 	digest.Write([]byte{0x00})
 	digest.Write([]byte(blobHash))
 	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// compactJSONText 去除字符串字面量以外的空白（对齐 Python dumps
+// separators=(",", ":") 且保持键序与原文形状）。
+func compactJSONText(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	inString := false
+	escaped := false
+	for _, r := range text {
+		if inString {
+			b.WriteRune(r)
+			if escaped {
+				escaped = false
+				continue
+			}
+			if r == '\\' {
+				escaped = true
+				continue
+			}
+			if r == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch r {
+		case '"':
+			inString = true
+			b.WriteRune(r)
+		case ' ', '\t', '\n', '\r':
+			// 字符串外空白：Python dumps 不会输出
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
