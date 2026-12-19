@@ -902,7 +902,13 @@ func (c chunkMetaEnrichProvider) EnrichChunks(ctx context.Context, ids []string)
 		var docs []KBDoc
 		if err := c.store.db.Where("id IN ?", docIDs).Find(&docs).Error; err == nil {
 			for i := range docs {
-				docNames[docs[i].ID] = docs[i].FileName
+				// passage 标题源对齐 WeKnora ModelPassage 的 KnowledgeTitle——
+				// Title 空回退 FileName（WK 回退序 KnowledgeTitle→KnowledgeFilename）
+				title := docs[i].Title
+				if title == "" {
+					title = docs[i].FileName
+				}
+				docNames[docs[i].ID] = title
 			}
 		}
 	}
