@@ -527,6 +527,15 @@ export function ModelsSettings({ tabs, defaultTab, disabled = false }: ModelsSet
             >
               {presentation.customName}
             </h3>
+            {model.is_default ? (
+              <Tag
+                variant="info"
+                data-testid="settings-models-card-default-tag"
+                data-variant={model.model_id ?? model.origin_index ?? 'new'}
+              >
+                {t('settingsPanel.models.defaultBadge')}
+              </Tag>
+            ) : null}
             {readOnly ? (
               <Tag
                 variant="neutral"

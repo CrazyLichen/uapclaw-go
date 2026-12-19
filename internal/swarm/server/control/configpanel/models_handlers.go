@@ -258,7 +258,9 @@ func BuildModelsDefaultsFromFrontend(rawModels any, cryptoProv crypto.CryptoProv
 		}
 	}
 	resolvedDefaults := config.GetDefaultModels(rawCfg)
-	return inferIsDefault(mergeModelsForReplaceAll(parsed, rawDefaults, resolvedDefaults, cryptoProv)), nil
+	// Python :661 调 _infer_is_default；本仓为已知偏差 D-23.4d-18：落库值显式优先，
+	// 不把推断结果覆盖写回（否则显式 is_default 被持久化污染，读展示与运行时默认失真）。
+	return config.InferIsDefault(mergeModelsForReplaceAll(parsed, rawDefaults, resolvedDefaults, cryptoProv)), nil
 }
 
 // ReplaceModelsDefaults 写回 models.defaults（Python update_default_models_in_config；
@@ -286,10 +288,19 @@ func IsLoginModel(entry map[string]any) bool {
 
 // ModelsListPayload models.list payload（Python: models_handlers.py:803
 // models_list_handler：{models, model_groups, active_model}）。
+// 偏差 D-23.4d-18：active_model 不再取列表首行，而是取首个 is_default=true 行
+// （读取推断已显式优先，此即落库真实默认）；无显式默认兜底首行（对齐 Python 原版
+// active_model = rows[0] 的语义）。
 func ModelsListPayload(cfg map[string]any) map[string]any {
 	rows := modelsListRows(cfg)
 	activeModel := ""
-	if len(rows) > 0 {
+	for _, row := range rows {
+		if b, _ := row["is_default"].(bool); b {
+			activeModel = orString(row["model_name"])
+			break
+		}
+	}
+	if activeModel == "" && len(rows) > 0 {
 		activeModel = orString(rows[0]["model_name"])
 	}
 	catalog := common.NewModelCatalog(cfg)
@@ -628,25 +639,6 @@ func encryptValue(val string, cryptoProv crypto.CryptoProvider) string {
 		return val
 	}
 	return enc
-}
-
-// inferIsDefault 默认模型推断（Python config.py:1553 _infer_is_default：
-// 无显式默认时首条为默认）。
-func inferIsDefault(entries []map[string]any) []map[string]any {
-	hasDefault := false
-	for _, e := range entries {
-		if boolOr(e["is_default"]) {
-			hasDefault = true
-			break
-		}
-	}
-	if hasDefault {
-		return entries
-	}
-	for i, e := range entries {
-		e["is_default"] = i == 0
-	}
-	return entries
 }
 
 // keyExists 键存在性判定（Python: "api_key" in item）。
